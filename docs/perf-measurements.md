@@ -2877,7 +2877,7 @@ Rahmen: Apple M4 Max (16 Kerne, macOS, Load Average 2–8 durch parallele Builds
 ### Was geändert wurde
 
 In `Terrain.outletIncision`:
-- **Fusion des Inzisionsterms in `areaPow`:** Die Berechnung von `kFactor = kOut * max(0, 1 - 0.6 * ptf[pcls[k]] * veg[k]) * lith` und `(kFactor * dt) * pow(A, m)` erfolgt direkt im parallelen Vorab-Pass in den Puffer `areaPow`.
+- **Fusion des Inzisionsterms in `incisionCoeff` (vormals `areaPow`, umbenannt, weil der Puffer nicht mehr nur `A^m` hält):** Die Berechnung von `kFactor = kOut * max(0, 1 - 0.6 * ptf[pcls[k]] * veg[k]) * lith` und `(kFactor * dt) * pow(A, m)` erfolgt direkt im parallelen Vorab-Pass in den Puffer `incisionCoeff`.
 - **Eliminierung von `incisionKErode`:** Der separate Puffer `incisionKErode` (518.400 `Double`-Einträge = 4,15 MB residenter Arbeitsspeicher bei n = 720, einmal je Welt angelegt) und das zugehörige Klassen-Property in `Terrain` entfallen vollständig.
 - **Weniger Arbeit im seriellen Lauf:** Der serielle Lauf entlang `order` spart das Öffnen des `incisionKErode`-Puffers sowie den gestreuten Lesezugriff `pker[k]` je besuchter Zelle; die beiden Gleitkomma-Multiplikationen (`pker[k] * dt * pap[k]`) fallen nicht weg, sondern wandern aus dem seriellen Hot-Loop in den parallelen Vorab-Pass (`pap[k] / dist` im seriellen Loop).
 - **Bit-Identität:** Identische Gleitkomma-Assoziativität `(kFactor * dt) * pow(A, m)` und identische Operationen; alle Zustands-Fingerprints stimmen bit-identisch überein.
@@ -2915,9 +2915,9 @@ Aggregation über alle 6 Paare (M4 Max nativ):
 - **Maschine:** Linux-Host `agentbox` (Debian 13 trixie, 4 vCPUs AMD EPYC-Genoa, 7,8 GB RAM), Swift 6.3.3 (`swift-6.3.3-RELEASE`).
 - **Anteil am Sim-Schritt:** `outletIncision` trug dort 6,2–7,0 % (~9,0–10,0 ms von ~145–150 ms).
 - **3 Paare interleaved (`--repeat 3`):**
-  - Paar 1 (Basis → Opt): 148,8 → 146,8 ms, Pass 9,95 → 9,07 ms (−0,88 ms / −8,8 %)
-  - Paar 2 (Opt → Basis): 147,5 → 140,5 ms, Pass 10,74 → 9,02 ms (−1,72 ms / −16,0 %)
-  - Paar 3 (Basis → Opt, Opt unter VM-Hintergrundlast): 145,3 → 161,2 ms (+15,9 ms), Pass 9,97 → 10,06 ms (+0,09 ms / +0,9 %)
+  - Paar 1 (Laufreihenfolge Basis, dann Opt): Schritt Basis 148,8 / Opt 146,8 ms (−2,0 ms), Pass Basis 9,95 / Opt 9,07 ms (−0,88 ms / −8,8 %)
+  - Paar 2 (Laufreihenfolge Opt, dann Basis): Schritt Basis 147,5 / Opt 140,5 ms (−7,0 ms), Pass Basis 10,74 / Opt 9,02 ms (−1,72 ms / −16,0 %)
+  - Paar 3 (Laufreihenfolge Basis, dann Opt; Opt unter VM-Hintergrundlast): Schritt Basis 145,3 / Opt 161,2 ms (+15,9 ms), Pass Basis 9,97 / Opt 10,06 ms (+0,09 ms / +0,9 %)
 - **Einordnung:** Über alle 3 Paare lag der Pass-Median bei 9,97 → 9,07 ms (−0,90 ms / −9,0 %), das Schritt-Minimum-Delta bei 147,5 → 146,8 ms (−0,70 ms / −0,5 %) weit innerhalb der Spanne (140,5–161,2 ms); Paar 3 verfehlte wegen VM-Last beide Kriterien. Diese historische Reihe dient daher nur als Kontext neben der sauberen 6-Paar-Reihe oben.
 
 ### Bit-Identität
