@@ -6204,6 +6204,27 @@ public final class Terrain {
             if remaining == 0 { condition.broadcast() }
             condition.unlock()
         }
+
+        /// Arbeitet den Graphen mit bis zu `workers` Threads ab; `work(index,
+        /// worker)` läuft je Knoten genau einmal, erst nach allen überlappenden
+        /// Vorgängern. Die EINE Ausführungsschleife für `parallelBeltRuns` und
+        /// `beltStampBatch`.
+        ///
+        /// Swift 6 (Issue #201): `work` erfasst absichtlich nicht-`Sendable`
+        /// Sim-Zustand und Roh-Puffer; die Exklusivität kommt von diesem
+        /// Graphen (disjunkte Footprints laufen gleichzeitig, überlappende in
+        /// Index-Reihenfolge), nicht vom Typsystem. Eine zentrale
+        /// `nonisolated(unsafe)`-Erfassungsstelle statt Aufruf-Streuung —
+        /// dieselbe Begründung wie bei `parallel` (s. dort).
+        func run(workers: Int, _ work: @escaping (_ index: Int, _ worker: Int) -> Void) {
+            nonisolated(unsafe) let unsafeWork = work
+            DispatchQueue.concurrentPerform(iterations: workers) { worker in
+                while let index = self.take() {
+                    unsafeWork(index, worker)
+                    self.finish(index)
+                }
+            }
+        }
     }
 
     /// Abhängigkeiten behalten für jedes überlappende Paar i < j dessen
@@ -6221,16 +6242,8 @@ public final class Terrain {
         let schedule = BeltSchedule(runs.map(\.footprint))
         mark("belt.parallel")
         let nn = n, maxc = Double(n - 1), config = cfg, time = years
-        hf.withUnsafeBufferPointer { hfb in
-        veg.withUnsafeMutableBufferPointer { vb in
-        isChannel.withUnsafeMutableBufferPointer { icb in
-        inBelt.withUnsafeMutableBufferPointer { ibb in
-        barAge.withUnsafeMutableBufferPointer { bab in
-        dropletGateBuf.withUnsafeMutableBufferPointer { glb in
-        withBed { bed in
-            let buffers = BeltStampBuffers(bed: bed, hf: hfb.baseAddress!, veg: vb.baseAddress!,
-                                           channel: icb.baseAddress!, belt: ibb.baseAddress!, age: bab.baseAddress!,
-                                           lock: glb.count == config.count ? glb.baseAddress : nil)
+        withBeltStampBuffers { buffers in
+            let bed = buffers.bed
             let heightAt: (MeanderNode) -> Double = { Terrain.bilinear(bed.h, nn, $0.x, $0.z) }
             let work: (Int) -> Void = { index in
                 let run = runs[index], state = run.state
@@ -6258,19 +6271,9 @@ public final class Terrain {
                     for oi in ox0..<state.oxbows.count { self.plugOxbow(state.oxbows[oi], bed: bed, nn: nn) }
                 }
             }
-            // Swift 6 (Issue #201): `work` erfasst absichtlich nicht-`Sendable`
-            // Sim-Zustand (jeder Lauf seinen eigenen); die Exklusivität kommt
-            // vom `BeltSchedule`-Graphen, nicht vom Typsystem. Eine zentrale
-            // `nonisolated(unsafe)`-Erfassungsstelle statt Aufruf-Streuung —
-            // dieselbe Begründung wie bei `parallel` (s. dort).
-            nonisolated(unsafe) let unsafeWork = work
-            DispatchQueue.concurrentPerform(iterations: min(Terrain.coreCount, runs.count)) { _ in
-                while let index = schedule.take() {
-                    unsafeWork(index)
-                    schedule.finish(index)
-                }
-            }
-        }}}}}}}
+            // Jeder Lauf hat seinen eigenen Zustand; s. `BeltSchedule.run`.
+            schedule.run(workers: min(Terrain.coreCount, runs.count)) { index, _ in work(index) }
+        }
         for run in runs {
             meander.channels[run.channel] = run.state.channels[0]
             meander.appendBeltHistory(run.state)
@@ -6358,16 +6361,7 @@ public final class Terrain {
     private func beltStamp(dt: Double, only: Int?, ageAtEnd: Double) -> BeltGeometry? {
         let cs = cfg.cellSize
         guard cs > 0, cs.isFinite else { return nil }
-        return hf.withUnsafeBufferPointer { hfb in
-        veg.withUnsafeMutableBufferPointer { vb in
-        isChannel.withUnsafeMutableBufferPointer { icb in
-        inBelt.withUnsafeMutableBufferPointer { ibb in
-        barAge.withUnsafeMutableBufferPointer { bab in
-        dropletGateBuf.withUnsafeMutableBufferPointer { glb in
-        withBed { bed in
-        let buffers = BeltStampBuffers(bed: bed, hf: hfb.baseAddress!, veg: vb.baseAddress!,
-                                       channel: icb.baseAddress!, belt: ibb.baseAddress!, age: bab.baseAddress!,
-                                       lock: glb.count == cfg.count ? glb.baseAddress : nil)
+        return withBeltStampBuffers { buffers in
         let split = cfg.meanderBeltCoupling
         if let ci = only {
             let ch = meander.channels[ci]
@@ -6381,15 +6375,25 @@ public final class Terrain {
             let mob = MeanderState.migrates(ch, cfg)
             guard split || !mob else { continue }
             guard ch.nodes.count >= 3 else { continue }
+            // Mit Kopplung (#187) stempelt der Teilschritt eines wandernden
+            // Laufs nur dessen FLACHE Knoten (Mobilität > 0, `only != nil`);
+            // seine steilen Strecken bekommen hier wie die festen Läufe einen
+            // Linien-Carve über den ganzen Schritt (`part == 2`). Seit die
+            // wandernden Läufe die ganzen Flüsse von der Quelle bis zur
+            // Mündung sind, stempelte jeder Teilschritt sonst den ganzen
+            // Gebirgsabschnitt mit (gemessen belt.stamp 3,8 → 8,0 ms je Schritt).
             items.append((ch, !split ? 0 : (mob ? 2 : 0)))
         }
         beltStampBatch(items, dt: dt, ageAtEnd: ageAtEnd, lockHere: false, buffers: buffers)
         return nil
-        }}}}}}}
+        }
     }
 
     /// Diagnose-Spur für Test-Läufe von `beltStampBatch` (im Produktionspfad `nil`).
-    /// Alle veränderlichen Felder werden ausschließlich unter `lock` gelesen und geschrieben.
+    /// Geschrieben wird jedes veränderliche Feld nur unter `lock` (von den
+    /// Arbeiter-Threads); die öffentlichen Getter lesen ohne Lock und sind erst
+    /// nach dem Join von `concurrentPerform` (Rückkehr von `beltStampBatch`)
+    /// zulässig — so lesen es die Tests.
     final class BeltStampBatchTrace: @unchecked Sendable {
         private let lock = NSLock()
         private(set) var usedSchedule = false
@@ -6505,21 +6509,14 @@ public final class Terrain {
         }
         let schedule = BeltSchedule(footprints)
         trace?.markScheduled()
-        let work: (Int) -> Void = { idx in
+        // `BeltSchedule` sichert disjunkte Lese-/Schreibfenster aller
+        // gleichzeitig laufenden Stempel (s. `BeltSchedule.run`).
+        schedule.run(workers: min(Terrain.coreCount, items.count)) { idx, worker in
+            trace?.begin(worker: worker)
             let item = items[idx]
             _ = self.beltStampChannel(item.ch, dt: dt, part: item.part, ageAtEnd: ageAtEnd,
                                       lockHere: lockHere, buffers: buffers)
-        }
-        // Swift 6 (Issue #201): wie in `parallelBeltRuns` sichert `BeltSchedule`
-        // disjunkte Lese-/Schreibfenster aller gleichzeitig laufenden Stempel.
-        nonisolated(unsafe) let unsafeWork = work
-        DispatchQueue.concurrentPerform(iterations: min(Terrain.coreCount, items.count)) { worker in
-            while let idx = schedule.take() {
-                trace?.begin(worker: worker)
-                unsafeWork(idx)
-                trace?.end()
-                schedule.finish(idx)
-            }
+            trace?.end()
         }
     }
 
@@ -6533,19 +6530,10 @@ public final class Terrain {
         if lockHere && dropletGateBuf.count != cfg.count {
             dropletGateBuf = [Bool](repeating: false, count: cfg.count)
         }
-        hf.withUnsafeBufferPointer { hfb in
-        veg.withUnsafeMutableBufferPointer { vb in
-        isChannel.withUnsafeMutableBufferPointer { icb in
-        inBelt.withUnsafeMutableBufferPointer { ibb in
-        barAge.withUnsafeMutableBufferPointer { bab in
-        dropletGateBuf.withUnsafeMutableBufferPointer { glb in
-        withBed { bed in
-            let buffers = BeltStampBuffers(bed: bed, hf: hfb.baseAddress!, veg: vb.baseAddress!,
-                                           channel: icb.baseAddress!, belt: ibb.baseAddress!, age: bab.baseAddress!,
-                                           lock: glb.count == cfg.count ? glb.baseAddress : nil)
+        withBeltStampBuffers { buffers in
             beltStampBatch(items, dt: dt, ageAtEnd: ageAtEnd, lockHere: lockHere,
                            buffers: buffers, forceSerial: serial, trace: trace)
-        }}}}}}}
+        }
         return trace
     }
 
@@ -6563,18 +6551,7 @@ public final class Terrain {
             items.append((ch, 1))
         }
         guard !items.isEmpty else { return }
-        hf.withUnsafeBufferPointer { hfb in
-        veg.withUnsafeMutableBufferPointer { vb in
-        isChannel.withUnsafeMutableBufferPointer { icb in
-        inBelt.withUnsafeMutableBufferPointer { ibb in
-        barAge.withUnsafeMutableBufferPointer { bab in
-        dropletGateBuf.withUnsafeMutableBufferPointer { glb in
-        withBed { bed in
-            let buffers = BeltStampBuffers(bed: bed, hf: hfb.baseAddress!, veg: vb.baseAddress!,
-                                           channel: icb.baseAddress!, belt: ibb.baseAddress!, age: bab.baseAddress!,
-                                           lock: glb.count == cfg.count ? glb.baseAddress : nil)
-            beltStampBatch(items, dt: dt, ageAtEnd: 0, lockHere: true, buffers: buffers)
-        }}}}}}}
+        withBeltStampBuffers { beltStampBatch(items, dt: dt, ageAtEnd: 0, lockHere: true, buffers: $0) }
     }
 
     private struct BeltStampBuffers {
@@ -6585,6 +6562,24 @@ public final class Terrain {
         let belt: UnsafeMutablePointer<Bool>
         let age: UnsafeMutablePointer<Double>
         let lock: UnsafeMutablePointer<Bool>?
+    }
+
+    /// Öffnet alle Puffer, die ein Gürtel-Stempel liest oder schreibt, als
+    /// Roh-Zeiger: die EINE Stelle für Produktion und Test-Haken. `lock` nur,
+    /// wenn die Tropfen-Sperrmaske angelegt ist.
+    private func withBeltStampBuffers<R>(_ body: (BeltStampBuffers) -> R) -> R {
+        let count = cfg.count
+        return hf.withUnsafeBufferPointer { hfb in
+        veg.withUnsafeMutableBufferPointer { vb in
+        isChannel.withUnsafeMutableBufferPointer { icb in
+        inBelt.withUnsafeMutableBufferPointer { ibb in
+        barAge.withUnsafeMutableBufferPointer { bab in
+        dropletGateBuf.withUnsafeMutableBufferPointer { glb in
+        withBed { bed in
+            body(BeltStampBuffers(bed: bed, hf: hfb.baseAddress!, veg: vb.baseAddress!,
+                                  channel: icb.baseAddress!, belt: ibb.baseAddress!, age: bab.baseAddress!,
+                                  lock: glb.count == count ? glb.baseAddress : nil))
+        }}}}}}}
     }
 
     /// Ein Lauf auf offenen Roh-Puffern. Der Aufrufer garantiert disjunkte
