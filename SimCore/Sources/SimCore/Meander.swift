@@ -1104,6 +1104,12 @@ extension MeanderState {
     /// Varianz ∝ dt: in Verteilung schrittweiten-unabhängig (Wiener-Prozess),
     /// nicht pfadgleich. ξ ist ein Hash aus Zeit, Lauf und Knoten —
     /// deterministisch und nach `restore` reproduzierbar, ohne neuen Zustand.
+    ///
+    /// **Parallelplan-Vertrag:** Die Exklusivität paralleler Läufe
+    /// (`Terrain.BeltRWFootprint`) hängt über `perturbMaxTotalDisplacement`
+    /// direkt an dieser Formel (`|ξ| ≤ √3`, `erod ≤ 1`, Fenster `±kr`,
+    /// Normierer `/√cnt`). Änderungen an Verteilung, Glättungsbreite oder
+    /// Gewichtung müssen die Schranken direkt darunter mitziehen.
     static func perturb(_ nodes: inout [MeanderNode], _ g: BeltGeometry, _ erod: [Double],
                         dt: Double, time: Double, channel ci: Int, config: SimConfig, maxStep: Double) {
         let amp = config.meanderBeltNoise
@@ -1116,6 +1122,7 @@ extension MeanderState {
         var xi = [Double](repeating: 0, count: c)
         for i in firstE...lastE where erod[i] > 0 { xi[i] = 3.0.squareRoot() * hashUnit(key, i) }
         let base = amp * (config.meanderBeltRate * dt).squareRoot()
+        var maxW = 0.0, maxAbsM = 0.0
         for i in firstE...lastE where erod[i] > 0 {
             let kr = max(1, Terrain.gridRound(0.5 * g.width[i] / sp))
             let lo = max(1, i - kr), hi = min(c - 2, i + kr)
@@ -1123,8 +1130,44 @@ extension MeanderState {
             for j in lo...hi { acc += xi[j] }
             let cnt = Double(hi - lo + 1)
             let m = max(-maxStep, min(maxStep, base * g.width[i] * erod[i] * acc / cnt.squareRoot()))
+            if g.width[i] > maxW { maxW = g.width[i] }
+            let am = abs(m)
+            if am > maxAbsM { maxAbsM = am }
             nodes[i].x += m * g.nx[i]; nodes[i].z += m * g.nz[i]
         }
+        precondition(maxAbsM <= Self.perturbMaxStep(maxWidth: maxW, dt: dt, config: config, maxStep: maxStep) * (1 + 1e-12),
+                     "perturb überschreitet die Parallelplan-Schranke")
+    }
+
+    /// Geländeunabhängige Obergrenze der `perturb`-Auslenkung in EINEM Teilschritt
+    /// der Dauer `dt` (maximale Kanalbreite `maxWidth`, Klemme `maxStep`).
+    /// Einzige Quelle zusammen mit `perturbMaxTotalDisplacement` für `perturb`
+    /// und `Terrain.BeltRWFootprint`.
+    static func perturbMaxStep(maxWidth: Double, dt: Double, config: SimConfig, maxStep: Double) -> Double {
+        let amp = max(0, config.meanderBeltNoise)
+        let rate = max(0, config.meanderBeltRate)
+        guard amp > 0, rate > 0, dt > 0, maxWidth > 0 else { return 0 }
+        let sp = max(1e-6, config.meanderNodeSpacing)
+        let krMax = max(1, Int((0.5 * maxWidth / sp).rounded()))
+        let bound = amp * (rate * dt).squareRoot() * maxWidth * (3.0 * Double(2 * krMax + 1)).squareRoot()
+        return min(maxStep, bound)
+    }
+
+    /// Geländeunabhängige Obergrenze der kumulierten `perturb`-Auslenkung über bis
+    /// zu `maxSubsteps` Teilschritte (Gesamtdauer `dt`). Für `1 ≤ nsub ≤ maxSubsteps`
+    /// und `dt_sub = dt / nsub` gilt `nsub · perturbMaxStep(..., dt: dt_sub) ≤ Rückgabe`,
+    /// weil `nsub · √(dt / nsub) = √(dt · nsub) ≤ √(dt · maxSubsteps)`.
+    static func perturbMaxTotalDisplacement(maxWidth: Double, dt: Double, maxSubsteps: Int,
+                                            config: SimConfig) -> Double {
+        let sp = max(1e-6, config.meanderNodeSpacing)
+        let sub = Double(max(1, maxSubsteps))
+        let maxStep = 0.5 * sp
+        let amp = max(0, config.meanderBeltNoise)
+        let rate = max(0, config.meanderBeltRate)
+        guard amp > 0, rate > 0, dt > 0, maxWidth > 0 else { return 0 }
+        let krMax = max(1, Int((0.5 * maxWidth / sp).rounded()))
+        let bound = amp * (rate * dt * sub).squareRoot() * maxWidth * (3.0 * Double(2 * krMax + 1)).squareRoot()
+        return min(sub * maxStep, bound)
     }
 
     #if RS_BELT_CLAMP_DIAGNOSTIC

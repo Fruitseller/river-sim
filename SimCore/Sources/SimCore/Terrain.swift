@@ -5980,7 +5980,7 @@ public final class Terrain {
 
     /// Verkorkt die Altarme ab Index `from` — der Gürtel erkennt neue Altarme
     /// am Index, nicht am Alter 0: sie tragen seit #187 ihr Alter am Schrittende.
-    func plugOxbows(from: Int) {
+    private func plugOxbows(from: Int) {
         guard from < meander.oxbows.count else { return }
         plugOxbows(indices: Array(from..<meander.oxbows.count))
     }
@@ -5988,21 +5988,24 @@ public final class Terrain {
     private func plugOxbows(indices: [Int]) {
         let nn = n
         withBed { bed in
-        for oi in indices { plugOxbow(meander.oxbows[oi], bed: bed, nn: nn) }
+        for oi in indices { plugOxbow(meander.oxbows[oi], bed: bed, nn: nn, observer: NoopBeltAccessObserver()) }
         }
     }
 
-    private func plugOxbow(_ loop: [MeanderNode], bed: Bed, nn: Int) {
+    private func plugOxbow<Observer: BeltAccessObserver>(_ loop: [MeanderNode], bed: Bed, nn: Int,
+                                                         observer: Observer) {
         let ph = bed.h
+        @inline(__always) func readH(_ k: Int) -> Double { observer.read(k); return ph[k] }
         guard loop.count >= 4 else { return }
         for nd in [loop[1], loop[loop.count - 2]] {
             let ci = min(max(Int(nd.x.rounded()), 1), nn - 2)
             let cj = min(max(Int(nd.z.rounded()), 1), nn - 2)
             let k = cj * nn + ci
-            var lip = ph[k]
-            lip = max(lip, ph[k - 1]); lip = max(lip, ph[k + 1])
-            lip = max(lip, ph[k - nn]); lip = max(lip, ph[k + nn])
-            depositCell(k, max(0, lip - ph[k]), bed)
+            var lip = readH(k)
+            lip = max(lip, readH(k - 1)); lip = max(lip, readH(k + 1))
+            lip = max(lip, readH(k - nn)); lip = max(lip, readH(k + nn))
+            observer.write(k)
+            depositCell(k, max(0, lip - readH(k)), bed)
         }
     }
 
@@ -6266,10 +6269,8 @@ public final class Terrain {
                 }
                 maxW *= 1.001
                 let sub = Double(fp.maxSubsteps), migDist = sub * 0.5 * sp
-                let krMax = max(1, Int((0.5 * maxW / sp).rounded()))
-                let pertDist = min(migDist, max(0, cfg.meanderBeltNoise)
-                                   * (max(0, cfg.meanderBeltRate) * dt * sub).squareRoot()
-                                   * maxW * (3.0 * Double(2 * krMax + 1)).squareRoot())
+                let pertDist = MeanderState.perturbMaxTotalDisplacement(maxWidth: maxW, dt: dt,
+                                                                        maxSubsteps: fp.maxSubsteps, config: cfg)
                 let moveDist = (migDist + pertDist + maxStaticCut) * 1.001
                 let wE = moveDist + max(0.5 * maxW + 0.5, barReach * maxW)
                 let rE = moveDist + max(0.5 * maxW + 0.5, readReach * maxW)
@@ -6371,6 +6372,102 @@ public final class Terrain {
         }
     }
 
+    /// Protokolliert reale Zell-Lese- und Schreibzugriffe eines parallelen
+    /// Gürtel-Arbeiters. Im Produktionspfad spezialisiert Swift
+    /// `NoopBeltAccessObserver` vollständig weg (null Laufzeitkosten).
+    private protocol BeltAccessObserver {
+        func recordChannel(_ nodes: [MeanderNode])
+        func read(_ k: Int)
+        func readBilinear(x: Double, z: Double, n: Int)
+        func write(_ k: Int)
+    }
+
+    private struct NoopBeltAccessObserver: BeltAccessObserver {
+        @inline(__always) func recordChannel(_ nodes: [MeanderNode]) {}
+        @inline(__always) func read(_ k: Int) {}
+        @inline(__always) func readBilinear(x: Double, z: Double, n: Int) {}
+        @inline(__always) func write(_ k: Int) {}
+    }
+
+    private final class RecordingBeltAccessObserver: BeltAccessObserver {
+        var currentNodes: [MeanderNode] = []
+        var visitedNodes: [MeanderNode] = []
+        var readCells: Set<Int> = []
+        var stampReadCells: Set<Int> = []
+        var writeCells: Set<Int> = []
+        var bilinearReads = 0
+        var farWallReads = 0
+
+        func recordChannel(_ nodes: [MeanderNode]) {
+            currentNodes = nodes
+            visitedNodes.append(contentsOf: nodes)
+        }
+
+        func read(_ k: Int) {
+            readCells.insert(k)
+            stampReadCells.insert(k)
+        }
+
+        func readBilinear(x: Double, z: Double, n: Int) {
+            bilinearReads += 1
+            if !currentNodes.contains(where: { hypot($0.x - x, $0.z - z) < 2.0 }) {
+                farWallReads += 1
+            }
+            let xi = min(max(Int(x), 0), n - 2)
+            let yi = min(max(Int(z), 0), n - 2)
+            let k = yi * n + xi
+            readCells.insert(k)
+            readCells.insert(k + 1)
+            readCells.insert(k + n)
+            readCells.insert(k + n + 1)
+        }
+
+        func write(_ k: Int) {
+            writeCells.insert(k)
+        }
+    }
+
+    /// Arbeiter-Körper eines wandernden Laufs (gemeinsam für `parallelBeltRuns`
+    /// und den Zugriffs-Vertragstest `runBeltParallelWorkForTests`).
+    private func executeBeltRun<Observer: BeltAccessObserver>(_ run: BeltRun, dt: Double, time: Double,
+                                                              nn: Int, maxc: Double, config: SimConfig,
+                                                              buffers: BeltStampBuffers, observer: Observer) {
+        let bed = buffers.bed
+        let heightAt: (MeanderNode) -> Double = { p in
+            observer.readBilinear(x: p.x, z: p.z, n: nn)
+            return Terrain.bilinear(bed.h, nn, p.x, p.z)
+        }
+        let state = run.state
+        observer.recordChannel(state.channels[0].nodes)
+        let plan = state.beltMigrationPlan(channel: 0, config: config, heightAt: heightAt)
+        let nsub = max(1, min(4096, Int((plan.rate * dt / (0.5 * config.meanderNodeSpacing)).rounded(.up))))
+        precondition(nsub <= run.footprint.maxSubsteps)
+        run.substeps = nsub
+        let sub = dt / Double(nsub)
+        var geometry: BeltGeometry?
+        for si in 0..<nsub {
+            let ageAtEnd = dt - Double(si + 1) * sub
+            let ox0 = state.oxbows.count
+            observer.recordChannel(state.channels[0].nodes)
+            if si == 0 {
+                state.applyBeltMigrationPlan(0, plan: plan, dt: sub, time: time, config: config,
+                                             noiseChannel: run.channel)
+            } else {
+                state.migrateBeltChannel(0, dt: sub, time: time + Double(si) * sub, config: config,
+                                         heightAt: heightAt, geometry: geometry, noiseChannel: run.channel)
+            }
+            for oi in ox0..<state.oxbowAge.count { state.oxbowAge[oi] = ageAtEnd }
+            state.channels[0].clampToWorld(maxCoord: maxc)
+            observer.recordChannel(state.channels[0].nodes)
+            let stampDt = config.meanderBeltSymmetricStamp ? 0.5 * sub : sub
+            geometry = self.beltStampChannel(state.channels[0], dt: stampDt, part: 1, ageAtEnd: ageAtEnd,
+                                             lockHere: true, buffers: buffers, observer: observer)
+            for oi in ox0..<state.oxbows.count {
+                self.plugOxbow(state.oxbows[oi], bed: bed, nn: nn, observer: observer)
+            }
+        }
+    }
+
     /// Abhängigkeiten behalten für jedes überlappende Paar i < j dessen
     /// Reihenfolge. Gleichzeitig arbeiten nur vollständig unabhängige Läufe.
     /// Gemeinsame Arrays sind währenddessen ausschließlich als Roh-Puffer offen;
@@ -6400,32 +6497,9 @@ public final class Terrain {
             let buffers = BeltStampBuffers(bed: bed, hf: hfb.baseAddress!, veg: vb.baseAddress!,
                                            channel: icb.baseAddress!, belt: ibb.baseAddress!, age: bab.baseAddress!,
                                            lock: glb.count == config.count ? glb.baseAddress : nil)
-            let heightAt: (MeanderNode) -> Double = { Terrain.bilinear(bed.h, nn, $0.x, $0.z) }
             let work: (Int) -> Void = { index in
-                let run = runs[index], state = run.state
-                let plan = state.beltMigrationPlan(channel: 0, config: config, heightAt: heightAt)
-                let nsub = max(1, min(4096, Int((plan.rate * dt / (0.5 * config.meanderNodeSpacing)).rounded(.up))))
-                precondition(nsub <= run.footprint.maxSubsteps)
-                run.substeps = nsub
-                let sub = dt / Double(nsub)
-                var geometry: BeltGeometry?
-                for si in 0..<nsub {
-                    let ageAtEnd = dt - Double(si + 1) * sub
-                    let ox0 = state.oxbows.count
-                    if si == 0 {
-                        state.applyBeltMigrationPlan(0, plan: plan, dt: sub, time: time, config: config,
-                                                     noiseChannel: run.channel)
-                    } else {
-                        state.migrateBeltChannel(0, dt: sub, time: time + Double(si) * sub, config: config,
-                                                  heightAt: heightAt, geometry: geometry, noiseChannel: run.channel)
-                    }
-                    for oi in ox0..<state.oxbowAge.count { state.oxbowAge[oi] = ageAtEnd }
-                    state.channels[0].clampToWorld(maxCoord: maxc)
-                    let stampDt = config.meanderBeltSymmetricStamp ? 0.5 * sub : sub
-                    geometry = self.beltStampChannel(state.channels[0], dt: stampDt, part: 1, ageAtEnd: ageAtEnd,
-                                                     lockHere: true, buffers: buffers)
-                    for oi in ox0..<state.oxbows.count { self.plugOxbow(state.oxbows[oi], bed: bed, nn: nn) }
-                }
+                self.executeBeltRun(runs[index], dt: dt, time: time, nn: nn, maxc: maxc,
+                                    config: config, buffers: buffers, observer: NoopBeltAccessObserver())
             }
             // Swift 6 (Issue #201): `work` erfasst absichtlich nicht-`Sendable`
             // Sim-Zustand (jeder Lauf seinen eigenen); die Exklusivität kommt
@@ -6524,12 +6598,9 @@ public final class Terrain {
     ///   Schrittweite. Eine bestehende Bank verjüngt sich, wenn die Ablage mehr
     ///   als 0,2 Tiefen Lücke bis zur Oberkante schließt.
     @discardableResult
-    func beltStamp(dt: Double, only: Int?, ageAtEnd: Double) -> BeltGeometry? {
+    private func beltStamp(dt: Double, only: Int?, ageAtEnd: Double) -> BeltGeometry? {
         let cs = cfg.cellSize
         guard cs > 0, cs.isFinite else { return nil }
-        if cfg.meanderBeltCoupling && only != nil && dropletGateBuf.count != cfg.count {
-            dropletGateBuf = .init(repeating: false, count: cfg.count)
-        }
         return hf.withUnsafeBufferPointer { hfb in
         veg.withUnsafeMutableBufferPointer { vb in
         isChannel.withUnsafeMutableBufferPointer { icb in
@@ -6555,7 +6626,8 @@ public final class Terrain {
             guard only != nil || split || !MeanderState.migrates(ch, cfg) else { continue }
             let part = !split ? 0 : (only != nil ? 1 : (MeanderState.migrates(ch, cfg) ? 2 : 0))
             geometry = beltStampChannel(ch, dt: dt, part: part, ageAtEnd: ageAtEnd,
-                                        lockHere: split && only != nil, buffers: buffers)
+                                        lockHere: split && only != nil, buffers: buffers,
+                                        observer: NoopBeltAccessObserver())
         }
         return geometry
         }}}}}}}
@@ -6573,8 +6645,10 @@ public final class Terrain {
 
     /// Ein Lauf auf offenen Roh-Puffern. Der Aufrufer garantiert disjunkte
     /// Lese- UND Schreibfenster aller gleichzeitig laufenden Stempel.
-    private func beltStampChannel(_ ch: RiverChannel, dt: Double, part: Int, ageAtEnd: Double,
-                                  lockHere: Bool, buffers: BeltStampBuffers) -> BeltGeometry? {
+    private func beltStampChannel<Observer: BeltAccessObserver>(_ ch: RiverChannel, dt: Double, part: Int,
+                                                                ageAtEnd: Double, lockHere: Bool,
+                                                                buffers: BeltStampBuffers,
+                                                                observer: Observer) -> BeltGeometry? {
         let cs = cfg.cellSize, nn = n
         let rel = Terrain.relaxFraction(dt: dt, tau: max(1e-6, cfg.meanderBeltRelaxYears))
         let capF = stepCapFraction(dt)
@@ -6594,15 +6668,27 @@ public final class Terrain {
         @inline(__always) func cell(_ x: Double, _ z: Double) -> Int {
             Terrain.cellIndex(x, z, n: nn)
         }
+        @inline(__always) func readH(_ k: Int) -> Double {
+            observer.read(k)
+            return bed.h[k]
+        }
+        @inline(__always) func readHf(_ k: Int) -> Double {
+            observer.read(k)
+            return phf[k]
+        }
+        @inline(__always) func readBilinearH(_ p: MeanderNode) -> Double {
+            observer.readBilinear(x: p.x, z: p.z, n: nn)
+            return Terrain.bilinear(bed.h, nn, p.x, p.z)
+        }
         @inline(__always) func blocked(_ k: Int) -> Bool {
-            phf[k] - bed.h[k] > 0.02 || (iceOn && pice![k])
+            observer.read(k)
+            return phf[k] - bed.h[k] > 0.02 || (iceOn && pice![k])
         }
             let nodes = ch.nodes, c = nodes.count
             guard c >= 3 else { return nil }
             // 0: alle Knoten; 1: nur flache (Teilschritt eines wandernden Laufs);
             // 2: nur steile (wandernder Lauf am Schrittende).
-            let g = MeanderState.beltGeometry(ch, config: cfg,
-                                              heightAt: { Terrain.bilinear(bed.h, nn, $0.x, $0.z) })
+            let g = MeanderState.beltGeometry(ch, config: cfg, heightAt: { readBilinearH($0) })
             let firstMob = g.mob.firstIndex(where: { $0 > 0 })
             let lastMob = g.mob.lastIndex(where: { $0 > 0 })
             if part == 1 && firstMob == nil { return g }
@@ -6628,7 +6714,7 @@ public final class Terrain {
                     let w = 0.5 * g.width[i]
                     var lo = Double.infinity, s = -w
                     while s <= w + 1e-9 {
-                        lo = min(lo, bed.h[cell(nodes[i].x + g.nx[i] * s, nodes[i].z + g.nz[i] * s)])
+                        lo = min(lo, readH(cell(nodes[i].x + g.nx[i] * s, nodes[i].z + g.nz[i] * s)))
                         s += 0.5
                     }
                     floorH[i] = lo
@@ -6651,7 +6737,7 @@ public final class Terrain {
                                 floorH[i] = runMin - 0.25 * depth
                             }
                         }
-                        runMin = min(runMin, phf[cell(nodes[i].x, nodes[i].z)])
+                        runMin = min(runMin, readHf(cell(nodes[i].x, nodes[i].z)))
                     }
                 }
             }
@@ -6668,8 +6754,8 @@ public final class Terrain {
                     // Steile Strecke: Linien-Carve wie `meanderStamp` (Teil 1).
                     let a = nodes[i], bn = nodes[i + 1]
                     let d = dist(a, bn)
-                    let hbn = Terrain.bilinear(bed.h, nn, bn.x, bn.z)
-                    let ha = Terrain.bilinear(bed.h, nn, a.x, a.z)
+                    let hbn = readBilinearH(bn)
+                    let ha = readBilinearH(a)
                     let segSlope = d > 1e-6 ? max(0, ha - hbn) / (d * cs) : 0
                     let qA = 0.5 * (ch.discharge[i] + ch.discharge[i + 1]) * cellArea
                     let carveRate = cfg.meanderCarve * pow(max(qA, 0), m) * segSlope * dt
@@ -6678,8 +6764,9 @@ public final class Terrain {
                         let t = Double(sIdx) / Double(steps)
                         let k = cell(a.x + (bn.x - a.x) * t, a.z + (bn.z - a.z) * t)
                         if blocked(k) { continue }
+                        observer.write(k)
                         pchan[k] = true; pveg[k] = 0
-                        _ = erodeCell(k, min(carveRate, max(0, bed.h[k] - hbn) * capF), bed)
+                        _ = erodeCell(k, min(carveRate, max(0, readH(k) - hbn) * capF), bed)
                     }
                     budget = 0
                     continue
@@ -6718,22 +6805,28 @@ public final class Terrain {
                         // Nie über die Bank-Oberkante: ab κ·η < −1 kippt der Faktor
                         // (1 + κη) ins Negative, das Ziel läge über bankfull.
                         let target = min(barTarget, zbf - depth * (1 - e * e) * (1 + kap * e))
+                        observer.write(k)
                         pchan[k] = true; pbelt[k] = true; pveg[k] = 0
                         if lockHere { plock![k] = true }
                         if eta > -0.5 { page[k] = -1 }
-                        if bed.h[k] > target {
-                            budget += erodeCell(k, (bed.h[k] - target) * rel, bed)
+                        let hk = readH(k)
+                        if hk > target {
+                            budget += erodeCell(k, (hk - target) * rel, bed)
                         } else if budget > 0 {
-                            let dep = min(budget, (target - bed.h[k]) * rel)
+                            let dep = min(budget, (target - hk) * rel)
                             depositCell(k, dep, bed); budget -= dep
                         }
-                    } else if bed.h[k] < barTarget && budget > 0 {
-                        let gap = barTarget - bed.h[k]
-                        let dep = min(budget, gap * rel)
-                        depositCell(k, dep, bed); budget -= dep
-                        let atBar = barTarget - bed.h[k] <= 0.25 * depth
-                        if atBar && (page[k] < 0 || gap > 0.2 * depth) { page[k] = ageAtEnd; pveg[k] = 0 }
-                        if page[k] >= 0 { pbelt[k] = true; if lockHere { plock![k] = true } }
+                    } else {
+                        let hk = readH(k)
+                        if hk < barTarget && budget > 0 {
+                            observer.write(k)
+                            let gap = barTarget - hk
+                            let dep = min(budget, gap * rel)
+                            depositCell(k, dep, bed); budget -= dep
+                            let atBar = barTarget - readH(k) <= 0.25 * depth
+                            if atBar && (page[k] < 0 || gap > 0.2 * depth) { page[k] = ageAtEnd; pveg[k] = 0 }
+                            if page[k] >= 0 { pbelt[k] = true; if lockHere { plock![k] = true } }
+                        }
                     }
                 }
             }
@@ -7194,6 +7287,84 @@ public final class Terrain {
 
     /// Gürtelbett-Sperre der Tropfen an Zelle `k` (Diagnose).
     func beltBedLockedForTests(_ k: Int) -> Bool { dropletGateBuf.count > k && dropletGateBuf[k] }
+
+    /// Protokoll der realen Zellzugriffe eines parallelen Gürtel-Arbeiters
+    /// (nur Tests, `BeltParallelTests`).
+    struct BeltParallelAccessReportForTests {
+        let footprint: MeanderState.BeltFootprint
+        let rw: BeltRWFootprint
+        let substeps: Int
+        let oxbowsPlugged: Int
+        let bilinearReads: Int
+        let farWallReads: Int
+        let stampReadCells: Set<Int>
+        let readCells: Set<Int>
+        let writeCells: Set<Int>
+        let visitedNodes: [MeanderNode]
+        let mutatedCells: Set<Int>
+        let mutatedInBeltCells: Set<Int>
+        let mutatedDropletLockCells: Set<Int>
+    }
+
+    /// Zugang für die Parallelplan-Wächter (`BeltParallelTests`): bereitet
+    /// `dropletGateBuf` wie `meanderBeltStep` explizit vor, führt genau den
+    /// Arbeiter-Pfad von `parallelBeltRuns` (`executeBeltRun`) aus und
+    /// protokolliert alle tatsächlich gelesenen, geschriebenen und veränderten
+    /// Zellen — inklusive `inBelt` und Tropfen-Sperre.
+    func runBeltParallelWorkForTests(channel ci: Int, dt: Double) -> BeltParallelAccessReportForTests? {
+        guard cfg.meanderBeltCoupling, ci >= 0, ci < meander.channels.count,
+              cfg.cellSize > 0, cfg.cellSize.isFinite else { return nil }
+        let ch = meander.channels[ci]
+        guard let footprint = meander.beltFootprint(ch, dt: dt, config: cfg) else { return nil }
+        let rw = BeltRWFootprint.build(channel: ch, dt: dt, footprint: footprint, config: cfg)
+        fill(&isChannel, false)
+        fill(&inBelt, false)
+        if dropletGateBuf.count != cfg.count { dropletGateBuf = .init(repeating: false, count: cfg.count) }
+        fill(&dropletGateBuf, false)
+        let h0 = h, sed0 = sed, rock0 = rock, veg0 = veg
+        let chan0 = isChannel, belt0 = inBelt, age0 = barAge, lock0 = dropletGateBuf
+        let run = BeltRun(channel: ci, line: ch, footprint: footprint, rw: rw)
+        let observer = RecordingBeltAccessObserver()
+        let nn = n, maxc = Double(n - 1), config = cfg, time = years
+        hf.withUnsafeBufferPointer { hfb in
+        veg.withUnsafeMutableBufferPointer { vb in
+        isChannel.withUnsafeMutableBufferPointer { icb in
+        inBelt.withUnsafeMutableBufferPointer { ibb in
+        barAge.withUnsafeMutableBufferPointer { bab in
+        dropletGateBuf.withUnsafeMutableBufferPointer { glb in
+        withBed { bed in
+            let buffers = BeltStampBuffers(bed: bed, hf: hfb.baseAddress!, veg: vb.baseAddress!,
+                                           channel: icb.baseAddress!, belt: ibb.baseAddress!, age: bab.baseAddress!,
+                                           lock: glb.count == config.count ? glb.baseAddress : nil)
+            self.executeBeltRun(run, dt: dt, time: time, nn: nn, maxc: maxc,
+                                config: config, buffers: buffers, observer: observer)
+        }}}}}}}
+        meander.channels[ci] = run.state.channels[0]
+        meander.appendBeltHistory(run.state)
+        var mutated: Set<Int> = []
+        var mutatedInBelt: Set<Int> = []
+        var mutatedLock: Set<Int> = []
+        for k in 0..<cfg.count {
+            let beltChanged = inBelt[k] != belt0[k]
+            let lockChanged = dropletGateBuf[k] != lock0[k]
+            if beltChanged { mutatedInBelt.insert(k) }
+            if lockChanged { mutatedLock.insert(k) }
+            if h[k] != h0[k] || sed[k] != sed0[k] || rock[k] != rock0[k]
+                || veg[k] != veg0[k] || isChannel[k] != chan0[k] || barAge[k] != age0[k]
+                || beltChanged || lockChanged {
+                mutated.insert(k)
+            }
+        }
+        return BeltParallelAccessReportForTests(
+            footprint: footprint, rw: rw, substeps: run.substeps,
+            oxbowsPlugged: run.state.oxbows.count,
+            bilinearReads: observer.bilinearReads, farWallReads: observer.farWallReads,
+            stampReadCells: observer.stampReadCells,
+            readCells: observer.readCells, writeCells: observer.writeCells,
+            visitedNodes: observer.visitedNodes,
+            mutatedCells: mutated, mutatedInBeltCells: mutatedInBelt,
+            mutatedDropletLockCells: mutatedLock)
+    }
 
     /// Zugang für die Kopplungs-Wächter (`BeltCouplingTests`): EIN
     /// Kopplungs-Pass auf dem aktuellen Abflussfeld, ohne Migration und Stempel.
