@@ -329,4 +329,163 @@ final class VegetationTests: XCTestCase {
         XCTAssertEqual(t.vegClass, restored.vegClass)
         XCTAssertEqual(t.state.riparian, restored.state.riparian)
     }
+
+    /// Äquivalenz-Wächter (PR #229): Die separable 7×7-Tschebyschow-Dilatation
+    /// in `updateVegClass` (Pass 1 + Pass 2) muss für alle Gittergrößen und
+    /// Randfälle bit-identisch zu drei Runden der alten 3×3-`dilateDamped` sein.
+    func testSeparableRiparianDilationMatchesThreeRoundOracle() {
+        func dilateDampedOracle(_ mask: [Double], n: Int) -> [Double] {
+            var src = mask
+            var dst = [Double](repeating: 0, count: n * n)
+            for _ in 0..<3 {
+                for j in 0..<n {
+                    for i in 0..<n {
+                        let k = j * n + i
+                        var m = 0.0
+                        for dj in -1...1 {
+                            let nj = j + dj
+                            guard nj >= 0 && nj < n else { continue }
+                            for di in -1...1 {
+                                let ni = i + di
+                                guard ni >= 0 && ni < n, !(di == 0 && dj == 0) else { continue }
+                                m = max(m, src[nj * n + ni])
+                            }
+                        }
+                        dst[k] = max(src[k], 0.65 * m)
+                    }
+                }
+                swap(&src, &dst)
+            }
+            return src
+        }
+
+        func verifyMask(n: Int, mask: [Bool], standingWater: [Bool], label: String) {
+            var c = SimConfig()
+            c.n = n
+            c.world = calibrationWorld
+            c.vegDispersalStrength = 0
+            c.disturbanceEnabled = false
+            c.heightBandsOverride = .legacyAbsolute
+
+            let minA = c.braidMinCells * c.cellSize * c.cellSize
+            let t = Terrain(allocating: c, seed: 1337)
+            var s = t.state
+            s.h = [Double](repeating: c.sea + 0.1, count: c.count)
+            s.hf = s.h
+            s.area = [Double](repeating: 0, count: c.count)
+            for k in 0..<c.count {
+                if mask[k] {
+                    if standingWater[k] {
+                        s.hf[k] = s.h[k] + 0.05
+                    } else {
+                        s.area[k] = minA + 1
+                    }
+                } else if minA == 0 {
+                    // Bei n == 1 ist cellSize == 0 → minA == 0; area == 0 wäre
+                    // sonst ≥ minA. Unter Meeresspiegel bleibt die Zelle trocken.
+                    s.h[k] = c.sea - 0.1
+                    s.hf[k] = s.h[k]
+                }
+            }
+            t.restore(s)
+            t.updateVegetation(years: 0)
+
+            let expected = dilateDampedOracle(mask.map { $0 ? 1.0 : 0.0 }, n: n)
+            let actual = t.state.riparian
+            XCTAssertEqual(actual.count, expected.count, label)
+            for k in 0..<expected.count {
+                XCTAssertEqual(actual[k].bitPattern, expected[k].bitPattern,
+                               "\(label) n=\(n) k=\(k): actual=\(actual[k]) expected=\(expected[k])")
+            }
+        }
+
+        var rng: UInt64 = 0x5EED_C0DE_1234_5678
+        func nextBit(threshold: UInt64) -> Bool {
+            rng = rng &* 6364136223846793005 &+ 1442695040888963407
+            return (rng >> 32) < threshold
+        }
+
+        for n in [1, 2, 3, 5, 7, 8, 16] {
+            let cnt = n * n
+            let none = [Bool](repeating: false, count: cnt)
+
+            // 1. Komplett wasserfrei (prüft !anyWater-Abkürzung in jeder Zeile).
+            verifyMask(n: n, mask: none, standingWater: none, label: "empty")
+
+            // 2. Einzelne Wasserzellen an allen vier Ecken und in der Mitte.
+            let probes = [(0, 0), (0, n - 1), (n - 1, 0), (n - 1, n - 1), (n / 2, n / 2)]
+            for (j, i) in probes {
+                var m = none
+                m[j * n + i] = true
+                verifyMask(n: n, mask: m, standingWater: none, label: "single(\(j),\(i))")
+            }
+
+            // 3. Zufällige dünne (~8 %, mit wasserfreien Zeilen) und dichte (~35 %)
+            //    Masken mit gemischtem area- und stehendem Wasser-Auslöser.
+            for (name, pct) in [("sparse", UInt64(343_597_384)), ("dense", UInt64(1_503_238_553))] {
+                var m = none
+                var sw = none
+                for k in 0..<cnt {
+                    m[k] = nextBit(threshold: pct)
+                    sw[k] = nextBit(threshold: UInt64(1) << 31)
+                }
+                verifyMask(n: n, mask: m, standingWater: sw, label: name)
+            }
+        }
+    }
+
+    /// Äquivalenz-Wächter (PR #229): Die fusionierte 5-Zeilen-Reduktion im
+    /// vertikalen Dispersal-Pass (`dr == 2`) muss bit-identisch zum naiven
+    /// 5×5-Box-Maximum über alle Rand- und Innenzeilen sein.
+    func testDispersalFusedVerticalMaxMatchesNaiveBoxOracle() {
+        var rng: UInt64 = 0xD15A_B1E5_9876_5432
+        func nextUnit() -> Double {
+            rng = rng &* 6364136223846793005 &+ 1442695040888963407
+            return Double(rng >> 11) / Double(UInt64(1) << 53)
+        }
+
+        for n in [5, 7, 16] {
+            var c = SimConfig()
+            c.n = n
+            c.world = calibrationWorld
+            c.vegDispersalRadius = 2
+            c.vegDispersalStrength = 0.85
+            c.disturbanceEnabled = false
+            c.heightBandsOverride = .legacyAbsolute
+
+            let t = Terrain(allocating: c, seed: 1337)
+            var s = t.state
+            s.h = [Double](repeating: c.sea + 0.1, count: c.count)
+            s.hf = s.h
+            s.rain = [Double](repeating: 0.1, count: c.count)
+            for k in 0..<c.count {
+                s.veg[k] = nextUnit() < 0.25 ? nextUnit() : 0.0
+            }
+            let vegBefore = s.veg
+            t.restore(s)
+
+            let years = 100.0
+            let f = Terrain.relaxFraction(dt: years, tau: c.vegTimeConstant)
+            t.updateVegetation(years: years)
+
+            let bands = t.heightBands
+            for j in 2..<(n - 2) {
+                for i in 2..<(n - 2) {
+                    let k = j * n + i
+                    var boxMax = 0.0
+                    for dj in -2...2 {
+                        for di in -2...2 {
+                            boxMax = max(boxMax, vegBefore[(j + dj) * n + (i + di)])
+                        }
+                    }
+                    let suit = Terrain.vegetationSuitability(height: c.sea + 0.1, slope: 0,
+                                                             rain: 0.1, bands: bands)
+                    let target = max(suit, boxMax * c.vegDispersalStrength)
+                    let expected = vegBefore[k] + (target - vegBefore[k]) * f
+                    XCTAssertEqual(t.veg[k].bitPattern, expected.bitPattern,
+                                   "n=\(n) (\(j),\(i)): actual=\(t.veg[k]) expected=\(expected)")
+                }
+            }
+        }
+    }
 }
