@@ -3026,7 +3026,7 @@ Rahmen der ursprünglichen Messreihe:
 
 ### Bit-Identität
 
-Fingerprints (`simperf --hash`, Pro-Maschine-Vergleich) vor und nach der Änderung für alle vier Seed-/Zeitschritt-Konfigurationen exakt identisch; die Äquivalenz der separablen 7×7-Dilatation und der 5-Zeilen-Dispersal-Reduktion über Randfälle und kleine Gitter (`n = 1…16`) wird zusätzlich dauerhaft durch `VegetationTests` in CI geprüft.
+Fingerprints (`simperf --hash`, Pro-Maschine-Vergleich) vor und nach der Änderung für alle vier Seed-/Zeitschritt-Konfigurationen exakt identisch; zusätzlich prüft `VegetationTests` in CI dauerhaft die Äquivalenz der separablen 7×7-Dilatation über Randfälle und kleine Gitter (`n = 1…16`) und die der 5-Zeilen-Dispersal-Reduktion auf den Innenzellen `2..<n-2` (`n = 5, 7, 16`; nur diese liest `updateVegetation`).
 
 | Seed / Konfiguration | Linux x86_64 (`a243e25` vs. Opt) | Apple M4 Max Swift 6 (`c673a30` vs. Opt) | Status |
 | --- | --- | --- | --- |
