@@ -110,22 +110,18 @@ final class BeltParallelTests: XCTestCase {
         }
     }
 
-    /// Stempel-Charge über den parallelen `BeltSchedule`-Pfad muss bit-identisch
-    /// zur seriellen Schleife stempeln — sowohl für eng überlappende und
-    /// radius-nahe Kanalpaare als auch für knapp über der Disjunktheitsgrenze
-    /// liegende parallele Läufe (`part` 0, 1 und 2, mit und ohne `lockHere`).
-    /// Zusätzlich prüft der Test deterministisch je Einzellauf, dass alle
-    /// geänderten Zellen im berechneten `BeltFootprint` liegen, und belegt über
-    /// `BeltStampBatchTrace`, dass der parallele Zweig tatsächlich über mehrere
-    /// Arbeiter/Threads lief.
-    func testBeltStampBatchParallelMatchesSerialBitIdentically() throws {
-        try XCTSkipIf(ProcessInfo.processInfo.activeProcessorCount <= 1,
-                      "beltStampBatch fällt bei activeProcessorCount <= 1 in die serielle Schleife")
-
+    /// Gemeinsamer synthetischer Kanal- und Gelände-Aufbau für die
+    /// `beltStampBatch`-Wächter (`part` 0, 1 und 2, überlappende sowie knapp
+    /// unter/über `2 · radius` platzierte Nachbarn). Nutzt `Terrain(allocating:)`
+    /// ohne `generate()`, weil alle für den Stempel relevanten Felder explizit
+    /// gesetzt werden und `inBelt`/`dropletGateBuf` damit garantiert leer starten.
+    private func makeBeltStampBatchFixture() -> (cfg: SimConfig, baseState: TerrainState,
+                                                 items: [(ch: RiverChannel, part: Int)],
+                                                 coreReach: Double) {
         var cfg = SimConfig.production
         cfg.n = 192
         cfg.world = SimConfig.production.world * (Double(cfg.n) / Double(SimConfig.production.n))
-        let nn = cfg.n, count = cfg.count, maxCoord = Double(nn - 1)
+        let nn = cfg.n, count = cfg.count
 
         // Synthetisches Gelände: sanftes Talgefälle mit seitlicher Welligkeit
         // (damit Außenkurven abtragen und Gleithang-Bänke bis `(0.5 + barW)·b`
@@ -147,7 +143,7 @@ final class BeltParallelTests: XCTestCase {
         let sed = [Double](repeating: 0.02, count: count)
         let rock = zip(h, sed).map { $0 - $1 }
 
-        let template = Terrain(config: cfg, seed: 42)
+        let template = Terrain(allocating: cfg, seed: 42)
         var baseState = template.state
         baseState.h = h
         baseState.sed = sed
@@ -207,6 +203,24 @@ final class BeltParallelTests: XCTestCase {
             (ch4, 1), (ch5, 0),
             (ch6, 2), (ch7, 2), (ch8, 2),
         ]
+        return (cfg, baseState, items, coreReach)
+    }
+
+    /// Stempel-Charge über den parallelen `BeltSchedule`-Pfad muss bit-identisch
+    /// zur seriellen Schleife stempeln — sowohl für eng überlappende und
+    /// radius-nahe Kanalpaare als auch für knapp über der Disjunktheitsgrenze
+    /// liegende parallele Läufe (`part` 0, 1 und 2, mit und ohne `lockHere`).
+    /// Zusätzlich prüft der Test deterministisch je Einzellauf, dass alle
+    /// geänderten Zellen im berechneten `BeltFootprint` liegen, und belegt über
+    /// `BeltStampBatchTrace`, dass `BeltSchedule` tatsächlich betreten wurde
+    /// (`usedSchedule`/`itemsScheduled`). Der timing-abhängige Nachweis echter
+    /// Thread-Gleichzeitigkeit liegt in `testBeltStampBatchConcurrencyDiagnostic`.
+    func testBeltStampBatchParallelMatchesSerialBitIdentically() throws {
+        try XCTSkipIf(ProcessInfo.processInfo.activeProcessorCount <= 1,
+                      "beltStampBatch fällt bei activeProcessorCount <= 1 in die serielle Schleife")
+
+        let (cfg, baseState, items, coreReach) = makeBeltStampBatchFixture()
+        let nn = cfg.n, count = cfg.count, maxCoord = Double(nn - 1)
 
         // Footprint-Beziehungen explizit prüfen (damit der Kanal-Satz garantiert die Grenze trifft):
         let footprints = try items.map { item in
@@ -229,7 +243,7 @@ final class BeltParallelTests: XCTestCase {
         touchedPerItem.reserveCapacity(items.count)
         var boundaryPairReachedBarZone = false
         for (idx, item) in items.enumerated() {
-            let solo = Terrain(config: cfg, seed: 42)
+            let solo = Terrain(allocating: cfg, seed: 42)
             solo.restore(baseState)
             solo.beltStampBatchForTests([item], dt: 100, ageAtEnd: 0, lockHere: true, serial: true)
             let fp = footprints[idx]
@@ -271,14 +285,11 @@ final class BeltParallelTests: XCTestCase {
                       "Disjunktes Grenzpaar (4, 5) muss seitliche Gleithang-Ablagen jenseits der halben Kanalbreite (0.5·b + 0.5) auslösen")
 
         // Mehrfache Wiederholung (mit und ohne `lockHere`) für den Bit-Vergleich seriell
-        // gegen den parallelen `BeltSchedule`-Pfad; Spur belegt echte Parallelität.
-        var peakConcurrent = 0
-        var maxWorkerSlots = 0
-        var maxDistinctThreads = 0
+        // gegen den parallelen `BeltSchedule`-Pfad.
         for lockHere in [false, true] {
             for round in 0..<4 {
-                let serial = Terrain(config: cfg, seed: 42)
-                let parallel = Terrain(config: cfg, seed: 42)
+                let serial = Terrain(allocating: cfg, seed: 42)
+                let parallel = Terrain(allocating: cfg, seed: 42)
                 serial.restore(baseState)
                 parallel.restore(baseState)
 
@@ -289,9 +300,6 @@ final class BeltParallelTests: XCTestCase {
                 XCTAssertFalse(serialTrace.usedSchedule, "Serielle Referenz darf BeltSchedule nicht betreten")
                 XCTAssertTrue(parallelTrace.usedSchedule, "Paralleler Lauf muss den BeltSchedule-Zweig betreten")
                 XCTAssertEqual(parallelTrace.itemsScheduled, items.count, "Alle Läufe müssen über BeltSchedule.take() verteilt werden")
-                peakConcurrent = max(peakConcurrent, parallelTrace.maxConcurrent)
-                maxWorkerSlots = max(maxWorkerSlots, parallelTrace.workerSlots.count)
-                maxDistinctThreads = max(maxDistinctThreads, parallelTrace.threadIds.count)
 
                 // Gegenprobe gegen leere/unveränderte Puffer: alle Ziel-Felder
                 // müssen tatsächlich vom Stempel berührt worden sein.
@@ -323,9 +331,35 @@ final class BeltParallelTests: XCTestCase {
                 }
             }
         }
-        XCTAssertGreaterThan(maxWorkerSlots, 1, "BeltSchedule muss Arbeit an mehr als einen Arbeiter-Slot verteilen")
-        XCTAssertGreaterThan(maxDistinctThreads, 1, "BeltSchedule muss Arbeit an mehr als einen Thread verteilen")
-        XCTAssertGreaterThan(peakConcurrent, 1, "Mindestens zwei disjunkte Stempel müssen gleichzeitig gelaufen sein")
+    }
+
+    /// Beobachtet echte Thread-Gleichzeitigkeit von `beltStampBatch` über
+    /// `BeltStampBatchTrace`. Liegt bewusst hinter `skipUnlessMeasuring()`,
+    /// weil `DispatchQueue.concurrentPerform` bei kurzen Stempeln auf
+    /// ausgelasteten CI-Runnern alle Iterationen auf einem Thread abarbeiten
+    /// darf (kein deterministischer Pflichtsuite-Wächter).
+    func testBeltStampBatchConcurrencyDiagnostic() throws {
+        try skipUnlessMeasuring()
+        try XCTSkipIf(ProcessInfo.processInfo.activeProcessorCount <= 1,
+                      "beltStampBatch fällt bei activeProcessorCount <= 1 in die serielle Schleife")
+
+        let (cfg, baseState, items, _) = makeBeltStampBatchFixture()
+        var peakConcurrent = 0
+        var maxWorkerSlots = 0
+        var maxDistinctThreads = 0
+        for round in 0..<8 {
+            let parallel = Terrain(allocating: cfg, seed: 42)
+            parallel.restore(baseState)
+            let trace = parallel.beltStampBatchForTests(items, dt: 100, ageAtEnd: Double(round) * 12.5,
+                                                        lockHere: round.isMultiple(of: 2), serial: false)
+            XCTAssertTrue(trace.usedSchedule)
+            XCTAssertEqual(trace.itemsScheduled, items.count)
+            peakConcurrent = max(peakConcurrent, trace.maxConcurrent)
+            maxWorkerSlots = max(maxWorkerSlots, trace.workerSlots.count)
+            maxDistinctThreads = max(maxDistinctThreads, trace.threadIds.count)
+        }
+        print("[BELT-STAMP-CONCURRENCY] cores=\(ProcessInfo.processInfo.activeProcessorCount) workerSlots=\(maxWorkerSlots) distinctThreads=\(maxDistinctThreads) peakConcurrent=\(peakConcurrent)")
+        flushStdout()
     }
 
     /// Konservative Lauf-Fenster: jede der beiden geklemmten Verschiebungen
