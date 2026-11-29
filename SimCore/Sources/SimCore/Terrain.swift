@@ -3450,7 +3450,7 @@ public final class Terrain {
     /// Der explizite laterale Sediment-Term aus M&P entfällt bewusst: die radiale
     /// MFD-Verteilung (bis 8 tiefere Nachbarn) übernimmt die Quer-Streuung —
     /// Bänke entstehen nachweislich (testBraidingBuildsBars).
-    private func braidPass(dt: Double) {
+    func braidPass(dt: Double) {
         let cellArea = cfg.cellSize * cfg.cellSize
         // cellSize 0 (keine definierte Schrittweite): keine Kapazität ohne Zellfläche,
         // sonst Division durch 0 und NaN-Vergiftung im Frachtpuffer qs.
@@ -3462,18 +3462,28 @@ public final class Terrain {
         let sea = cfg.sea, nn = n, cnt = cfg.count
         let barHeight = cfg.braidBarHeight, deltaCeiling = cfg.braidDeltaCeiling
         fill(&qs, 0)
-        // PERF: Alle Eingangsgrößen der aktiven Zellen (`hf`, `areaMFD`, `h[k]`,
-        // `h[nb]`, `veg`, `vegClass`) bleiben bis zum eigenen Besuch unverändert:
-        // `hf`/`areaMFD`/`veg*` schreibt der Pass nicht, `erodeCell`/`depositCell`
-        // schreiben nur die besuchte Zelle selbst, und jeder tiefere Nachbar `nb`
-        // (`phf[nb] < phf[k]`) liegt in `order` rückwärts strikt hinter `k`.
+        // PERF: Außerhalb gedeckelter endorheischer Becken bleiben alle Eingangs-
+        // größen der aktiven Zellen (`hf`, `areaMFD`, `h[k]`, `h[nb]`, `veg`,
+        // `vegClass`) bis zum eigenen Besuch unverändert: `hf`/`areaMFD`/`veg*`
+        // schreibt der Pass nicht, `erodeCell`/`depositCell` schreiben nur die
+        // besuchte Zelle selbst, und jeder tiefere Nachbar `nb` (`phf[nb] < phf[k]`)
+        // sowie jeder `floodParent` liegt in `order` rückwärts strikt hinter `k`.
         // Pass 1 sammelt deshalb die wenigen aktiven Zellen (~3–4 % des Gitters)
         // in `order`-Reihenfolge parallel je Scheibe und berechnet MFD-Nachbarn,
         // `powFast`/`pow`-Kapazitäten, `vegDamp` (Roh-Puffer statt Property) und
         // Scour-Grenze vorab. Inaktive Landzellen (`st == 1`) schreiben weder `qs`
-        // noch beeinflussen sie frühere Zellen — nur tatsächlich belieferte werden
-        // in `touchedSt1` gesammelt und am Ende abgelagert. Bit-identisch.
+        // noch beeinflussen sie spätere Zellen — nur tatsächlich belieferte werden
+        // in `touchedSt1` gesammelt und am Ende abgelagert. Bei gedeckelten Becken
+        // (`capEndorheicBasins` sortiert `order` lokal um, während `floodParent`
+        // auf den Vollstand-Flood zeigt und trockene Sill-Zellen in `order` vor
+        // abgesenkten Beckenzellen stehen bleiben) sichert `orderPos` exakt das
+        // Verhalten des seriellen Rückwärtslaufs (bit-identisch).
         if braidStatus.count != cnt { braidStatus = .init(repeating: 0, count: cnt) }
+        let hasCappedBasin = endorheicBasin.withUnsafeBufferPointer { eb -> Bool in
+            let p = eb.baseAddress!
+            for k in 0..<cnt where p[k] != .none { return true }
+            return false
+        }
         // Pass 1a (linear über k): Status-Maske ohne False Sharing aufbauen.
         hf.withUnsafeBufferPointer { hfb in
         areaMFD.withUnsafeBufferPointer { amb in
@@ -3505,6 +3515,8 @@ public final class Terrain {
         let fastMod = UInt64.max / UInt64(nn) &+ 1
         let lastRow = cnt - nn
         order.withUnsafeBufferPointer { ob in
+        orderPos.withUnsafeBufferPointer { opb in
+        endorheicBasin.withUnsafeBufferPointer { eb in
         hf.withUnsafeBufferPointer { hfb in
         areaMFD.withUnsafeBufferPointer { amb in
         h.withUnsafeBufferPointer { hb in
@@ -3513,7 +3525,8 @@ public final class Terrain {
         vegTypeFactor.withUnsafeBufferPointer { tfb in
         braidStatus.withUnsafeBufferPointer { stb in
         activeChunks.withUnsafeMutableBufferPointer { acb in
-            let pord = ob.baseAddress!, phf = hfb.baseAddress!, pamf = amb.baseAddress!
+            let pord = ob.baseAddress!, ppos = opb.baseAddress!, pend = eb.baseAddress!
+            let phf = hfb.baseAddress!, pamf = amb.baseAddress!
             let ph0 = hb.baseAddress!, pveg = vb.baseAddress!, pcls = vcb.baseAddress!
             let ptf = tfb.baseAddress!, pst = stb.baseAddress!, pach = acb.baseAddress!
             parallel(chunks) { cLo, cHi in
@@ -3527,7 +3540,8 @@ public final class Terrain {
                     var localNbK: [Int32] = []
                     var localNbQc: [Double] = []
                     for t in lo..<hi {
-                        let k = Int(pord[cnt - 1 - t])
+                        let posK = Int32(cnt - 1 - t)
+                        let k = Int(pord[Int(posK)])
                         if pst[k] != 2 { continue }
                         if localCells.isEmpty {
                             localCells.reserveCapacity(1024)
@@ -3587,20 +3601,32 @@ public final class Terrain {
                         let kq = kb * (amf / cellArea)
                         var qcTot = 0.0
                         var lowest = hk
+                        var invertedNb = false
                         for u in 0..<nbCnt {
                             let nb = pNbK[u]
                             let qc = kq * pNbS[u] * pow(pNbW[u] / wsum, mB)
                             localNbK.append(nb)
                             localNbQc.append(qc)
                             qcTot += qc
-                            lowest = min(lowest, ph0[Int(nb)])
+                            if hasCappedBasin && pend[Int(nb)] != .none && ppos[Int(nb)] >= posK {
+                                invertedNb = true
+                            } else {
+                                lowest = min(lowest, ph0[Int(nb)])
+                            }
                         }
                         let vDamp = max(0, 1 - 0.6 * ptf[Int(pcls[k])] * pveg[k])
                         // Der SCOUR-Deckel bleibt bewusst bei festen 0.5 je Schritt und
                         // wird NICHT auf `stepCapFraction` umgestellt (Issue #2 nennt
-                        // die DEPOSITIONS-Deckel; dies ist die Erosionsseite; s.
-                        // docs/dt-invariance-measurements.md §5).
-                        let maxScour = max(0, hk - lowest) * 0.5
+                        // die DEPOSITIONS-Deckel; dies ist die Erosionsseite): mit der
+                        // Rate darf ein 200-Jahr-Schritt 0.75 statt 0.5 der lokalen
+                        // Differenz ausräumen, und der Braid-Scour gräbt damit den
+                        // Boden der abflusslosen Becken tiefer — gemessen fiel die
+                        // trockengefallene, verkrustete Playa-Fläche von >100 auf 35
+                        // Zellen und die #11-Wächter `testDriedBedIsRenderedAsPlaya`
+                        // und `testBasinLevelIsRateLimited` kippten. Damit bleibt hier
+                        // eine bekannte (kleine) Schrittweiten-Abhängigkeit stehen;
+                        // sie ist in docs/dt-invariance-measurements.md §5 vermerkt.
+                        let maxScour = invertedNb ? -1.0 : max(0, hk - lowest) * 0.5
                         localCells.append(BraidActive(
                             k: Int32(k), cnt: Int32(nbCnt),
                             qcTot: qcTot, vegDamp: vDamp, maxScour: maxScour))
@@ -3609,14 +3635,17 @@ public final class Terrain {
                 }
                 }}}
             }
-        }}}}}}}}}
+        }}}}}}}}}}}
         // Pass 2 (seriell in exakter `order`-Reihenfolge rückwärts): nur aktive Zellen.
         var touchedSt1: [Int32] = []
         touchedSt1.reserveCapacity(4096)
+        orderPos.withUnsafeBufferPointer { opb in
+        endorheicBasin.withUnsafeBufferPointer { eb in
         qs.withUnsafeMutableBufferPointer { qb in
         hf.withUnsafeBufferPointer { hfb in
         floodParent.withUnsafeBufferPointer { fpb in
         braidStatus.withUnsafeBufferPointer { stb in
+        let ppos = opb.baseAddress!, pend = eb.baseAddress!
         let pqs = qb.baseAddress!, phf = hfb.baseAddress!
         let pfp = fpb.baseAddress!, pst = stb.baseAddress!
         withBed { bed in
@@ -3642,7 +3671,12 @@ public final class Terrain {
                         let fp = Int(pfp[k])
                         if fp >= 0 {
                             let nbSt = pst[fp]
-                            if nbSt != 0 {
+                            // Nach `capEndorheicBasins` ist `order` im Becken lokal
+                            // umsortiert, `floodParent` zeigt aber weiter auf den
+                            // Vollstand-Flood. Ein `fp` mit `orderPos[fp] >= orderPos[k]`
+                            // wurde rückwärts schon VOR `k` besucht — Pass 3 darf den
+                            // späten Zuschlag nicht nachträglich ablagern (bit-identisch).
+                            if nbSt != 0 && (!hasCappedBasin || ppos[fp] < ppos[k]) {
                                 let add = qin - dep
                                 if nbSt == 1 && pqs[fp] == 0 && add > 0 { touchedSt1.append(Int32(fp)) }
                                 pqs[fp] += add
@@ -3660,8 +3694,36 @@ public final class Terrain {
                     } else {
                         // Unterlast → Faden scourt (Vegetation bremst, nie unter den
                         // tiefsten Empfänger — halber Weg wie transportLimited).
+                        let maxScour: Double
+                        if e.maxScour >= 0 {
+                            maxScour = e.maxScour
+                        } else {
+                            // Randfall an der Sill eines gedeckelten Beckens: ein tieferer
+                            // Nachbar wurde rückwärts schon VOR `k` besucht und kann sein
+                            // `bed.h` bereits geändert haben. Ein belieferter `st == 1`-
+                            // Nachbar trägt seine volle Fracht bereits in `pqs[nb]` und
+                            // lagert hier vorab ab (`pqs[nb] = 0`, damit Pass 3 ihn
+                            // überspringt).
+                            var lowest = bed.h[k]
+                            if let pNbK {
+                                let routeEnd = routeOff + nbCnt
+                                for u in routeOff..<routeEnd {
+                                    let nb = Int(pNbK[u])
+                                    if pst[nb] == 1 && ppos[nb] > ppos[k] {
+                                        let qnb = pqs[nb]
+                                        if qnb > 0 {
+                                            let ceil = max(0, phf[nb] + deltaCeiling - bed.h[nb])
+                                            depositCell(nb, min(qnb, ceil), bed)
+                                            pqs[nb] = 0
+                                        }
+                                    }
+                                    lowest = min(lowest, bed.h[nb])
+                                }
+                            }
+                            maxScour = max(0, bed.h[k] - lowest) * 0.5
+                        }
                         let want = (qcTot - qin) * e.vegDamp
-                        let er = erodeCell(k, min(want, e.maxScour), bed)
+                        let er = erodeCell(k, min(want, maxScour), bed)
                         qout += er
                     }
                     // Fracht folgt der Kapazität (∝ qcᵢ): der starke Faden trägt sie weiter.
@@ -3671,6 +3733,7 @@ public final class Terrain {
                             let nb = Int(pNbK[u])
                             let nbSt = pst[nb]
                             if nbSt == 0 { continue }
+                            if hasCappedBasin && pend[nb] != .none && ppos[nb] >= ppos[k] { continue }
                             let add = qout * (pNbQc[u] / qcTot)
                             if nbSt == 1 && pqs[nb] == 0 && add > 0 { touchedSt1.append(Int32(nb)) }
                             pqs[nb] += add
@@ -3681,9 +3744,26 @@ public final class Terrain {
             }}}
         }
         // Pass 3: Inaktive Landzellen (`st == 1`), die Fracht erhalten haben —
-        // gegenseitig unabhängig und strikt nach allen sie speisenden aktiven Zellen.
-        // Depositions-Deckel als GEOMETRISCHE OBERGRENZE über dem Wasserspiegel
-        // (`hf + braidDeltaCeiling`, Issue #2; Kalibrier-Logbuch in Config.swift).
+        // gegenseitig unabhängig; alle sie speisenden aktiven Zellen mit
+        // `orderPos > orderPos[k]` haben bereits geschrieben (spätere Beiträge
+        // über umgeordnete Becken-Zeiger wurden oben wie im seriellen Lauf
+        // verworfen, ggf. vorab abgelagerte Sill-Nachbarn stehen auf `pqs[k] == 0`).
+        //
+        // Kein Braid-Reach: Fracht landet hier ab (Delta/Seerand), Überschuss
+        // über den Stauraum hinaus gilt als exportiert (wie transportLimited).
+        //
+        // Depositions-Deckel als GEOMETRISCHE OBERGRENZE über dem
+        // Wasserspiegel statt als Zugabe JE SCHRITT (Issue #2). Vorher
+        // stand hier `max(0, hf−h) + 0.005` — das `max` INNEN, der
+        // Aufschlag also über dem aktuellen h statt über dem Spiegel:
+        // sobald die Schüttung den Spiegel erreicht hatte, durfte jeder
+        // weitere Schritt nochmal 0.005 draufsetzen, der Uferaufbau
+        // wuchs mit der SCHRITTZAHL statt mit der Zeit. Als Obergrenze
+        // `hf + braidDeltaCeiling` addiert er sich nicht mehr auf:
+        // viele kleine Schritte laufen gegen dieselbe Kante wie ein
+        // großer. Warum die Höhe 0.05 und nicht `braidBarHeight` ist —
+        // und was bei zu engem Deckel kippt — steht im Kalibrier-Logbuch
+        // bei `SimConfig.braidDeltaCeiling`.
         for k32 in touchedSt1 {
             let k = Int(k32)
             let qin = pqs[k]
@@ -3693,7 +3773,7 @@ public final class Terrain {
             }
         }
         }
-        }}}}
+        }}}}}}
     }
 
     // MARK: - Transport-limitierte Fluss-Erosion (SPACE-artig) — TESTPFAD
