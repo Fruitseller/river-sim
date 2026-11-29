@@ -262,149 +262,128 @@ final class BeltParallelTests: XCTestCase {
         return RiverChannel(nodes: nodes, discharge: discharge)
     }
 
-    /// Regressionstest für den Vertrag von `BeltRWFootprint`: jede tatsächlich
-    /// gelesene Zelle (bilineare Knoten-/Talwand-Abfragen bei `3,5·b`,
-    /// Sohlen-Querschnitt, `plugOxbow`-Nachbarn `k±1`/`k±nn`) liegt in
-    /// `rw.readHulls`, jede tatsächlich geschriebene Zelle (seitlicher Stempel
-    /// `w+0,5` außen / `w+barW·b` innen, `plugOxbow`-Pfropfen und reale
-    /// Bett-Mutationen aus `beltStamp` + `plugOxbows`) liegt in `rw.writeHulls`.
+    /// Prüft die einzige Quelle der Störungs-Schranke (`perturbMaxStep` /
+    /// `perturbMaxTotalDisplacement`) gegen echte `MeanderState.perturb`-Aufrufe.
+    func testPerturbStepAndTotalDisplacementBound() {
+        let cfg = SimConfig.production
+        let ch = mixedDiagonalLine()
+        let g = MeanderState.beltGeometry(ch, config: cfg, heightAt: { _ in cfg.sea + 0.3 })
+        let erod = ch.discharge.map { $0 >= cfg.meanderBeltMinCells ? 1.0 : 0.0 }
+        let maxW = g.width.max() ?? 0
+        let maxStep = 0.5 * cfg.meanderNodeSpacing
+
+        for dt in [15.0, 100.0, 1000.0] {
+            for maxSub in [1, 4, 25] {
+                let totalBound = MeanderState.perturbMaxTotalDisplacement(
+                    maxWidth: maxW, dt: dt, maxSubsteps: maxSub, config: cfg)
+                for nsub in 1...maxSub {
+                    let subDt = dt / Double(nsub)
+                    let stepBound = MeanderState.perturbMaxStep(
+                        maxWidth: maxW, dt: subDt, config: cfg, maxStep: maxStep)
+                    XCTAssertLessThanOrEqual(Double(nsub) * stepBound, totalBound * (1 + 1e-12),
+                                             "Teilschritt-Summe muss durch Gesamtschranke begrenzt sein")
+                }
+            }
+            var nodes = ch.nodes
+            MeanderState.perturb(&nodes, g, erod, dt: dt, time: 123.0, channel: 0, config: cfg, maxStep: maxStep)
+            let stepBound = MeanderState.perturbMaxStep(maxWidth: maxW, dt: dt, config: cfg, maxStep: maxStep)
+            var moved = false
+            for i in nodes.indices {
+                let d = hypot(nodes[i].x - ch.nodes[i].x, nodes[i].z - ch.nodes[i].z)
+                XCTAssertLessThanOrEqual(d, stepBound * (1 + 1e-12))
+                if d > 0 { moved = true }
+            }
+            XCTAssertTrue(moved)
+        }
+    }
+
+    /// Regressionstest für den Vertrag von `BeltRWFootprint`: führt den echten
+    /// parallelen Arbeiter-Pfad (`runBeltParallelWorkForTests` → `executeBeltRun`
+    /// → `beltMigrationPlan`/`migrateBeltChannel`/`beltStampChannel`/`plugOxbow`)
+    /// auf einem realen `Terrain` aus und prüft alle tatsächlich gelesenen,
+    /// geschriebenen und veränderten Zellen (inkl. `inBelt` und Tropfen-Sperre)
+    /// gegen `rw.readHulls` und `rw.writeHulls`.
     func testBeltRWFootprintBoundsSubstepsReadsStampsAndOxbows() throws {
         let cfg = SimConfig.production
-        let nn = cfg.n, maxc = Double(nn - 1)
-        let barW = cfg.meanderBarWidths
+        let nn = cfg.n
+        let t = Terrain(config: cfg, seed: 1337)
+        // Sanfte Ebene oberhalb des Meeresspiegels, damit der mobile Abschnitt
+        // voll wandert, Talwand-Abfragen bei 3,5·b auslöst und seitlich stempelt.
+        var baseSnap = t.state
+        for j in 0..<nn {
+            let ripple = sin(Double(j) * 0.08) * 0.0005
+            for i in 0..<nn {
+                let k = j * nn + i
+                let elev = cfg.sea + 0.35 - Double(i) * 1e-5 + ripple
+                baseSnap.rock[k] = elev - 0.05
+                baseSnap.sed[k] = 0.05
+                baseSnap.h[k] = elev
+                baseSnap.hf[k] = elev
+                baseSnap.veg[k] = 0.8
+                baseSnap.isChannel[k] = false
+                baseSnap.barAge[k] = -1
+            }
+        }
+        baseSnap.oxbows = []
+        baseSnap.oxbowAge = []
 
         func verifyChannel(_ initial: RiverChannel, dt: Double, expectSplitHulls: Bool,
                            expectOxbow: Bool) throws {
-            let state = MeanderState()
-            state.channels = [initial]
-            let fp = try XCTUnwrap(state.beltFootprint(initial, dt: dt, config: cfg))
-            let rw = Terrain.BeltRWFootprint.build(channel: initial, dt: dt, footprint: fp, config: cfg)
+            var snap = baseSnap
+            snap.meanderChannels = [initial]
+            t.restore(snap)
+
+            let report = try XCTUnwrap(t.runBeltParallelWorkForTests(channel: 0, dt: dt))
+            let fp = report.footprint
+            let rw = report.rw
             if expectSplitHulls {
                 XCTAssertGreaterThan(rw.writeHulls.count, 1, "Gemischter Lauf muss statische + mobile Hüllen trennen")
             }
+            XCTAssertLessThanOrEqual(report.substeps, fp.maxSubsteps)
 
-            func assertReadCell(_ ci: Int, _ cj: Int, _ label: String) {
+            for p in report.visitedNodes {
+                XCTAssertTrue(rw.containsWrite(x: p.x, z: p.z), "Knoten außerhalb rw.writeHulls (dt=\(dt))")
+                XCTAssertTrue(rw.containsRead(x: p.x, z: p.z), "Knoten außerhalb rw.readHulls (dt=\(dt))")
+            }
+
+            for k in report.readCells {
+                let ci = k % nn, cj = k / nn
                 let x = Double(ci), z = Double(cj)
                 XCTAssertTrue(x >= fp.minX && x <= fp.maxX && z >= fp.minZ && z <= fp.maxZ,
-                              "\(label): Zelle (\(ci),\(cj)) außerhalb BeltFootprint")
+                              "Reale Lesezelle (\(ci),\(cj)) außerhalb BeltFootprint (dt=\(dt))")
                 XCTAssertTrue(rw.containsRead(x: x, z: z),
-                              "\(label): Zelle (\(ci),\(cj)) außerhalb rw.readHulls (dt=\(dt))")
+                              "Reale Lesezelle (\(ci),\(cj)) außerhalb rw.readHulls (dt=\(dt))")
             }
-            func assertWriteCell(_ ci: Int, _ cj: Int, _ label: String) {
+
+            for k in report.writeCells {
+                let ci = k % nn, cj = k / nn
                 let x = Double(ci), z = Double(cj)
                 XCTAssertTrue(x >= fp.minX && x <= fp.maxX && z >= fp.minZ && z <= fp.maxZ,
-                              "\(label): Zelle (\(ci),\(cj)) außerhalb BeltFootprint")
+                              "Reale Schreibzelle (\(ci),\(cj)) außerhalb BeltFootprint (dt=\(dt))")
                 XCTAssertTrue(rw.containsWrite(x: x, z: z),
-                              "\(label): Zelle (\(ci),\(cj)) außerhalb rw.writeHulls (dt=\(dt))")
+                              "Reale Schreibzelle (\(ci),\(cj)) außerhalb rw.writeHulls (dt=\(dt))")
             }
 
-            var farWallReads = 0
-            var stampCells = 0
-            var oxbowsPlugged = 0
-
-            let heightAt: (MeanderNode) -> Double = { p in
-                let xi = min(max(Int(p.x), 0), nn - 2)
-                let yi = min(max(Int(p.z), 0), nn - 2)
-                assertReadCell(xi, yi, "bilinear")
-                assertReadCell(xi + 1, yi, "bilinear")
-                assertReadCell(xi, yi + 1, "bilinear")
-                assertReadCell(xi + 1, yi + 1, "bilinear")
-                if !state.channels[0].nodes.contains(where: { hypot($0.x - p.x, $0.z - p.z) < 2.0 }) {
-                    farWallReads += 1
-                }
-                return 0.35 - p.x * 0.00001 + sin(p.z * 0.08) * 0.0005
+            for k in report.mutatedCells {
+                let ci = k % nn, cj = k / nn
+                XCTAssertTrue(report.writeCells.contains(k),
+                              "Veränderte Zelle (\(ci),\(cj)) nicht vom Schreib-Observer erfasst (dt=\(dt))")
+                XCTAssertTrue(rw.containsWrite(x: Double(ci), z: Double(cj)),
+                              "Reale mutierte Zelle (\(ci),\(cj)) liegt außerhalb rw.writeHulls (dt=\(dt))")
             }
 
-            let plan = state.beltMigrationPlan(channel: 0, config: cfg, heightAt: heightAt)
-            let nsub = max(1, min(4096, Int((plan.rate * dt / (0.5 * cfg.meanderNodeSpacing)).rounded(.up))))
-            XCTAssertLessThanOrEqual(nsub, fp.maxSubsteps)
-            let sub = dt / Double(nsub)
-            var geometry: BeltGeometry?
-
-            for si in 0..<nsub {
-                let ox0 = state.oxbows.count
-                if si == 0 {
-                    state.applyBeltMigrationPlan(0, plan: plan, dt: sub, time: 0, config: cfg, noiseChannel: 0)
-                } else {
-                    state.migrateBeltChannel(0, dt: sub, time: Double(si) * sub, config: cfg,
-                                             heightAt: heightAt, geometry: geometry, noiseChannel: 0)
-                }
-                state.channels[0].clampToWorld(maxCoord: maxc)
-                let ch = state.channels[0]
-                let nodes = ch.nodes, c = nodes.count
-                for p in nodes {
-                    XCTAssertTrue(rw.containsWrite(x: p.x, z: p.z), "Knoten außerhalb rw.writeHulls")
-                    XCTAssertTrue(rw.containsRead(x: p.x, z: p.z), "Knoten außerhalb rw.readHulls")
-                }
-
-                // Exakte Abbildung der Lese- und Schreibzellen von `beltStampChannel(..., part: 1)`.
-                let g = MeanderState.beltGeometry(ch, config: cfg, heightAt: heightAt)
-                geometry = g
-                if let firstMob = g.mob.firstIndex(where: { $0 > 0 }),
-                   let lastMob = g.mob.lastIndex(where: { $0 > 0 }) {
-                    let bendCurv = MeanderState.bendCurvature(g, config: cfg, activeRange: firstMob...lastMob)
-                    let fLo = max(0, firstMob - 2), fHi = min(c - 1, lastMob + 2)
-                    for i in fLo...fHi {
-                        var flat = false
-                        for j in max(0, i - 2)...min(c - 1, i + 2) where g.mob[j] > 0 { flat = true; break }
-                        if !flat { continue }
-                        let w = 0.5 * g.width[i]
-                        var s = -w
-                        while s <= w + 1e-9 {
-                            let k = Terrain.cellIndex(nodes[i].x + g.nx[i] * s, nodes[i].z + g.nz[i] * s, n: nn)
-                            assertReadCell(k % nn, k / nn, "floorRef")
-                            s += 0.5
-                        }
-                    }
-                    if cfg.meanderBeltSillCutDepths > 0 {
-                        for i in 0..<c {
-                            let k = Terrain.cellIndex(nodes[i].x, nodes[i].z, n: nn)
-                            assertReadCell(k % nn, k / nn, "sillCut")
-                        }
-                    }
-                    let sLo = max(1, firstMob), sHi = min(c - 2, lastMob)
-                    if sLo <= sHi {
-                        for i in sLo...sHi where g.mob[i] > 0 {
-                            let ck = Terrain.cellIndex(nodes[i].x, nodes[i].z, n: nn)
-                            assertReadCell(ck % nn, ck / nn, "stampCenter")
-                            let b = g.width[i], w = 0.5 * b
-                            let sgn = bendCurv[i] > 0 ? -1.0 : 1.0
-                            let ox = sgn * g.nx[i], oz = sgn * g.nz[i]
-                            var s = w + 0.5
-                            let inner = -(w + barW * b)
-                            while s >= inner - 1e-9 {
-                                let k = Terrain.cellIndex(nodes[i].x + ox * s, nodes[i].z + oz * s, n: nn)
-                                assertWriteCell(k % nn, k / nn, "lateralStamp")
-                                assertReadCell(k % nn, k / nn, "lateralStamp")
-                                stampCells += 1
-                                s -= 0.5
-                            }
-                        }
-                    }
-                }
-
-                // Exakte Abbildung von `plugOxbow`: Schreibzelle `k` + 4 Nachbarn `k±1`/`k±nn`.
-                for oi in ox0..<state.oxbows.count {
-                    let loop = state.oxbows[oi]
-                    guard loop.count >= 4 else { continue }
-                    oxbowsPlugged += 1
-                    for nd in [loop[1], loop[loop.count - 2]] {
-                        let ci = min(max(Int(nd.x.rounded()), 1), nn - 2)
-                        let cj = min(max(Int(nd.z.rounded()), 1), nn - 2)
-                        assertWriteCell(ci, cj, "plugOxbowWrite")
-                        assertReadCell(ci, cj, "plugOxbowRead")
-                        assertReadCell(ci - 1, cj, "plugOxbowRead-x")
-                        assertReadCell(ci + 1, cj, "plugOxbowRead+x")
-                        assertReadCell(ci, cj - 1, "plugOxbowRead-z")
-                        assertReadCell(ci, cj + 1, "plugOxbowRead+z")
-                    }
-                }
-            }
-
-            XCTAssertGreaterThan(farWallReads, 0, "Talwand-Abfragen bei 3,5·b müssen tatsächlich ausgeführt werden")
-            XCTAssertGreaterThan(stampCells, 0, "Seitliche Stempelzellen müssen tatsächlich geprüft werden")
+            XCTAssertGreaterThan(report.farWallReads, 0,
+                                 "Talwand-Abfragen bei 3,5·b müssen tatsächlich ausgeführt werden")
+            XCTAssertGreaterThan(report.stampReadCells.count, 0,
+                                 "Reale Stempel-/Pfropfen-Lesezellen müssen tatsächlich geprüft werden")
+            XCTAssertGreaterThan(report.mutatedCells.count, 0)
+            XCTAssertGreaterThan(report.mutatedInBeltCells.count, 0,
+                                 "`inBelt`-Mutationen müssen tatsächlich abgedeckt sein")
+            XCTAssertGreaterThan(report.mutatedDropletLockCells.count, 0,
+                                 "Tropfen-Sperren-Mutationen müssen tatsächlich abgedeckt sein")
             if expectOxbow {
-                XCTAssertGreaterThan(oxbowsPlugged, 0, "Hufeisenschleife muss mindestens einen Altarm für plugOxbow erzeugen")
+                XCTAssertGreaterThan(report.oxbowsPlugged, 0,
+                                     "Hufeisenschleife muss mindestens einen Altarm für plugOxbow erzeugen")
             }
         }
 
@@ -413,85 +392,6 @@ final class BeltParallelTests: XCTestCase {
         }
         try verifyChannel(oxbowProneLine(originX: 120, originZ: 200, scale: 1.0), dt: 100.0,
                           expectSplitHulls: true, expectOxbow: true)
-
-        // End-to-End-Gegenprobe auf realem `Terrain` (`beltStamp` + `plugOxbows`):
-        // jede tatsächlich veränderte Zelle in h/sed/rock/veg/isChannel/barAge
-        // muss in `rw.writeHulls` liegen.
-        var smallCfg = SimConfig.production
-        smallCfg.n = 160
-        let t = Terrain(config: smallCfg, seed: 1337)
-        let sn = smallCfg.n, smaxc = Double(sn - 1)
-        // Sanfte Ebene oberhalb des Meeresspiegels, damit der Lauf voll mobil stempelt.
-        var snap = t.state
-        for j in 0..<sn {
-            for i in 0..<sn {
-                let k = j * sn + i
-                let elev = smallCfg.sea + 0.25 - Double(i) * 1e-5
-                snap.rock[k] = elev - 0.05
-                snap.sed[k] = 0.05
-                snap.h[k] = elev
-                snap.hf[k] = elev
-                snap.veg[k] = 0.8
-                snap.isChannel[k] = false
-                snap.barAge[k] = -1
-            }
-        }
-        let realCh = oxbowProneLine(originX: 25, originZ: 70, scale: 0.75)
-        snap.meanderChannels = [realCh]
-        snap.oxbows = []
-        snap.oxbowAge = []
-        t.restore(snap)
-        let realDt = 100.0
-        let realFp = try XCTUnwrap(t.meander.beltFootprint(realCh, dt: realDt, config: smallCfg))
-        let realRW = Terrain.BeltRWFootprint.build(channel: realCh, dt: realDt, footprint: realFp, config: smallCfg)
-
-        let h0 = t.h, sed0 = t.sed, rock0 = t.rock, veg0 = t.veg
-        let chan0 = t.isChannel, age0 = t.barAge
-
-        let plan = t.h.withUnsafeBufferPointer { hb in
-            let ph = hb.baseAddress!
-            return t.meander.beltMigrationPlan(channel: 0, config: smallCfg,
-                                               heightAt: { Terrain.bilinear(ph, sn, $0.x, $0.z) })
-        }
-        let nsub = max(1, min(4096, Int((plan.rate * realDt / (0.5 * smallCfg.meanderNodeSpacing)).rounded(.up))))
-        XCTAssertLessThanOrEqual(nsub, realFp.maxSubsteps)
-        let sub = realDt / Double(nsub)
-        var geom: BeltGeometry?
-        var realOxbows = 0
-        for si in 0..<nsub {
-            let ageAtEnd = realDt - Double(si + 1) * sub
-            let ox0 = t.meander.oxbows.count
-            t.h.withUnsafeBufferPointer { hb in
-                let ph = hb.baseAddress!
-                if si == 0 {
-                    t.meander.applyBeltMigrationPlan(0, plan: plan, dt: sub, time: 0, config: smallCfg, noiseChannel: 0)
-                } else {
-                    t.meander.migrateBeltChannel(0, dt: sub, time: Double(si) * sub, config: smallCfg,
-                                                 heightAt: { Terrain.bilinear(ph, sn, $0.x, $0.z) },
-                                                 geometry: geom, noiseChannel: 0)
-                }
-            }
-            for oi in ox0..<t.meander.oxbowAge.count { t.meander.oxbowAge[oi] = ageAtEnd }
-            t.meander.channels[0].clampToWorld(maxCoord: smaxc)
-            let stampDt = smallCfg.meanderBeltSymmetricStamp ? 0.5 * sub : sub
-            geom = t.beltStamp(dt: stampDt, only: 0, ageAtEnd: ageAtEnd)
-            realOxbows += t.meander.oxbows.count - ox0
-            t.plugOxbows(from: ox0)
-        }
-
-        var mutatedCells = 0
-        for k in 0..<smallCfg.count {
-            let changed = t.h[k] != h0[k] || t.sed[k] != sed0[k] || t.rock[k] != rock0[k]
-                || t.veg[k] != veg0[k] || t.isChannel[k] != chan0[k] || t.barAge[k] != age0[k]
-            if changed {
-                mutatedCells += 1
-                let ci = k % sn, cj = k / sn
-                XCTAssertTrue(realRW.containsWrite(x: Double(ci), z: Double(cj)),
-                              "Reale Schreibzelle (\(ci),\(cj)) liegt außerhalb rw.writeHulls")
-            }
-        }
-        XCTAssertGreaterThan(mutatedCells, 0)
-        XCTAssertGreaterThan(realOxbows, 0)
     }
 
     /// Konservative Lauf-Fenster: jede der beiden geklemmten Verschiebungen
