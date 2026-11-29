@@ -210,7 +210,9 @@ public final class Terrain {
     /// Flussnähe 0..1 (gedämpfte Dilatation der Wasser-Maske) — Eingangsgröße
     /// der Auwald-Klasse, geglättet, damit die Klassen-Grenzen weich bleiben.
     private var riparian: [Double]
-    private var vegScratch: [Double] // Pingpong-Puffer der Riparian-Dilatation
+    /// Arbeitspuffer für den Samen-Druck (`updateVegetation`) und Pass 1 der
+    /// separablen Riparian-Dilatation (`updateVegClass`).
+    private var vegScratch: [Double]
     /// Zwischenstufe des separablen Samen-Druck-Maximums (s. `updateVegetation`).
     private var vegScratchRow: [Double] = []
     /// Erosionsschutz-Faktoren je Klasse ([kahl, Gras, Wald, Auwald], aus cfg):
@@ -2488,8 +2490,12 @@ public final class Terrain {
                         // Sukzession: Samen-Druck hebt das Ziel NUR auf bewohnbaren
                         // Standorten (geografisches Ziel > 0.05) — steile Hänge und
                         // Höhenwüste bleiben kahl, kein Spontanwald auf kargen Inseln.
+                        // Bei Radius 0 (`dr == 0`) ist das 1×1-Nachbarschafts-Maximum
+                        // die Zelle selbst (`pveg[k]`), nicht ein veralteter Rest in
+                        // `vegScratch`.
                         if dispersal > 0 && target > 0.05 {
-                            target = max(target, pseed[k] * dispersal)
+                            let seed = dr > 0 ? pseed[k] : pveg[k]
+                            target = max(target, seed * dispersal)
                         }
                         // Salzpfanne (Issue #11): der Verdunstungsrückstand eines
                         // ausgetrockneten abflusslosen Beckens ist ein kahler

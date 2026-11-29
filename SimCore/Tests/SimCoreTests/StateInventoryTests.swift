@@ -136,7 +136,8 @@ final class StateInventoryTests: XCTestCase {
         ("vegClass", .persistent(.sameName)),
         ("riparian", .persistent(.sameName)),
         ("vegScratch", .scratch(reason:
-            "Pingpong-Puffer der Riparian-Dilatation, je Aufruf neu gefüllt.")),
+            "Arbeitspuffer für Samen-Druck (`updateVegetation`) und horizontale "
+            + "Riparian-Dilatation (`updateVegClass`), je Aufruf neu gefüllt.")),
         ("vegScratchRow", .scratch(reason:
             "Zwischenstufe des separablen Samen-Druck-Maximums in "
             + "`updateVegetation`.")),
