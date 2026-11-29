@@ -174,7 +174,7 @@ final class StateInventoryTests: XCTestCase {
         ("scratch", .scratch(reason:
             "Arbeitspuffer der Hangdiffusion — der Pass schreibt jede Zelle, "
             + "bevor er sie liest.")),
-        ("areaPow", .scratch(reason:
+        ("incisionCoeff", .scratch(reason:
             "Kombinierter Inzisionsfaktor `(kFactor * dt) * pow(A, m)` "
             + "(Vegetation/Lithologie × dt × A^m) je Zelle für `outletIncision`, "
             + "je Aufruf vorab parallel neu gerechnet.")),

@@ -287,7 +287,7 @@ public final class Terrain {
     private var visited: [Bool]
     private var scratch: [Double] // Arbeitspuffer für die Diffusion
     /// `(kFactor * dt) * pow(A, m)` je Zelle für `outletIncision` — reiner Arbeitspuffer, s. dort.
-    private var areaPow: [Double] = []
+    private var incisionCoeff: [Double] = []
     /// Gate-Status der Auslass-Inzision (Runde 7, s. dort): 0 überspringen,
     /// 1 normal, 2 Weltrand. Reiner Arbeitspuffer, je Aufruf neu gesetzt.
     private var incisionGate: [Int8] = []
@@ -334,7 +334,7 @@ public final class Terrain {
     private var streamRate: [Double] // EWMA der Besuche/Jahr
     private var trackBuf: [Double]   // je Schritt: Tropfen-Besuchszahl je Zelle
     /// Je Schritt: Faktor der Tropfen-Deposition je Zelle (Issue #108, s.
-    /// `buildDepositDamp`). Reiner Arbeitspuffer wie `trackBuf`/`areaPow` —
+    /// `buildDepositDamp`). Reiner Arbeitspuffer wie `trackBuf`/`incisionCoeff` —
     /// leitet sich vollständig aus `area` und der Config ab und gehört deshalb
     /// nicht ins Zustands-Inventar.
     private var depositDampBuf: [Double] = []
@@ -603,7 +603,7 @@ public final class Terrain {
         iceAvFeed = []
         iceAvPhi = []
         vegScratchRow = []
-        areaPow = []
+        incisionCoeff = []
         depositDampBuf = []
         dropletGateBuf = []
         segOwner = []
@@ -3711,7 +3711,7 @@ public final class Terrain {
     /// laufend veränderten Bett abhängen, laufen vorab und parallel: die
     /// Gate-Kette (Meer/Breack-Fläche/Beckenwasser/Weltrand) als Int8 in
     /// `incisionGate` und der kombinierte Inzisionsfaktor `(kErode * dt) * pow(A, m)`
-    /// in `areaPow`. Bit-identisch, weil der Pass nur je BESUCHTER Zelle
+    /// in `incisionCoeff`. Bit-identisch, weil der Pass nur je BESUCHTER Zelle
     /// schreibt (`h`/`sed`/`rock` an `k` selbst) — jede Zelle sieht also bei
     /// ihrem Besuch noch exakt die Werte des Pass-Starts — und weil
     /// `underIce`/`area`/`receiver`/`endorheicBasin`/`veg*`/`lith*` im Pass
@@ -3733,15 +3733,15 @@ public final class Terrain {
         // 1-Element-Dummy und Faktor exakt 1.0 → bit-identische Arithmetik.
         let lithOn = lithErodeK.count == cnt
         let lithArr = lithOn ? lithErodeK : [1.0]
-        // PERF (Issue #43, XIII): `pow(A, m)` je Zelle war mit ~16 ms/Schritt der
+        // PERF (Issue #43, perf-measurements §XIV): `pow(A, m)` je Zelle war mit ~16 ms/Schritt der
         // größte Einzelposten des Passes. Der kombinierte Inzisionsterm
         // `(kFactor * dt) * pow(A, m)` wird vorab parallel berechnet. Das spart
         // 4,15 MB residenten Arbeitsspeicher, eliminiert im seriellen Hot-Loop
         // einen gestreuten Lesezugriff je besuchter Zelle und verlagert zwei
         // Multiplikationen aus der seriellen Schleife in den parallelen Vorab-Pass.
-        if areaPow.count != cnt { areaPow = .init(repeating: 0, count: cnt) }
+        if incisionCoeff.count != cnt { incisionCoeff = .init(repeating: 0, count: cnt) }
         if incisionGate.count != cnt { incisionGate = .init(repeating: 0, count: cnt) }
-        areaPow.withUnsafeMutableBufferPointer { apb in
+        incisionCoeff.withUnsafeMutableBufferPointer { apb in
         incisionGate.withUnsafeMutableBufferPointer { gb in
         area.withUnsafeBufferPointer { ab in
         h.withUnsafeBufferPointer { hb in
@@ -3751,7 +3751,7 @@ public final class Terrain {
         vegTypeFactor.withUnsafeBufferPointer { tfb in
         receiver.withUnsafeBufferPointer { rb in
         endorheicBasin.withUnsafeBufferPointer { eb in
-            let pap = apb.baseAddress!, pa = ab.baseAddress!, ph0 = hb.baseAddress!
+            let pcoef = apb.baseAddress!, pa = ab.baseAddress!, ph0 = hb.baseAddress!
             let pgate = gb.baseAddress!
             let pveg = vb.baseAddress!, pcls = vcb.baseAddress!, ptf = tfb.baseAddress!
             let prec0 = rb.baseAddress!, pend = eb.baseAddress!
@@ -3802,7 +3802,7 @@ public final class Terrain {
                     let p = pow(pa[k], m)
                     let kFactor = kOut * max(0, 1 - 0.6 * ptf[Int(pcls[k])] * pveg[k])
                                       * (lithOn ? plith[k] : 1.0)
-                    pap[k] = (kFactor * dt) * p
+                    pcoef[k] = (kFactor * dt) * p
                 }
             }
         }}}}}}}}}}
@@ -3810,11 +3810,11 @@ public final class Terrain {
         // die der Funnel schreibt (Issue #96); die Ziel-Fassung `erodeCellTo`
         // trägt Zerlegung UND Eis-Gate und setzt die Zielhöhe exakt (s. dort).
         withBed { bed in
-        areaPow.withUnsafeBufferPointer { apb in
+        incisionCoeff.withUnsafeBufferPointer { apb in
         incisionGate.withUnsafeBufferPointer { gb in
         order.withUnsafeBufferPointer { ob in
         receiver.withUnsafeBufferPointer { rb in
-            let ph = bed.h, pap = apb.baseAddress!
+            let ph = bed.h, pcoef = apb.baseAddress!
             let pgate = gb.baseAddress!
             let pord = ob.baseAddress!, prec = rb.baseAddress!
         // Stromabwärts→aufwärts (order = aufsteigende Füllhöhe): der Empfänger ist
@@ -3857,8 +3857,8 @@ public final class Terrain {
             // ein → See entwässert zum Meer.
             // Vegetation bremst — klassen-gewichtet wie vegDamp; der Faktor stand
             // schon vor dem Pass fest (kein Bett-Feld geht in ihn ein) und
-            // reist deshalb vorab berechnet und mit dt sowie A^m fusioniert in `areaPow`.
-            let f = pap[k] / dist
+            // reist deshalb vorab berechnet und mit dt sowie A^m fusioniert in `incisionCoeff`.
+            let f = pcoef[k] / dist
             let hNew = (ph[k] + f * hr) / (1 + f)
             // Bett-Regel (erst Sediment, dann Fels) UND Gletscher-Gate: der
             // Funnel (Issue #96). Die Ziel-Fassung setzt `hNew` EXAKT —
