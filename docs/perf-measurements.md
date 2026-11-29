@@ -2716,17 +2716,29 @@ In `SimCore/Sources/SimCore/Meander.swift` (`MeanderState`, Schwerpunkt im Pass 
 Rahmen der Messreihe:
 
 - **Maschine:** Linux x86_64 VM (`Linux 6.12.113+deb13-amd64`, 4 vCPUs, AMD EPYC-Genoa Processor), Swift 6.3.3 (`swift-6.3.3-RELEASE`, `-c release`).
-- **Konfiguration:** Produktions-Paarung aus `SimConfig()` (`n = 720`, `world = 112.4789`), Seed 1337, Einlauf `100 × 100` Jahre, `30` Messschritte à `dt = 100` — `simperf --repeat 3`.
-- **Aggregationsregel:** Kennzahl je Lauf ist das Block-Minimum aus `--repeat 3`; der Pass-Wert stammt aus der Pass-Tabelle des letzten Blocks desselben Laufs. Sechs verschränkte A/B-Paare in derselben Sitzung mit abwechselnder Reihenfolge (ungerade Basis → Opt, gerade Opt → Basis).
-- **Anteil am Sim-Schritt:** `belt.parallel` trägt auf der Basis ~20,1 % des Schrittes (`30,64–33,49 ms`).
+- **Lastbedingungen:** Alle sechs A/B-Paare liefen nacheinander in derselben nächtlichen VM-Sitzung ohne andere eigene Hintergrund-Jobs; die VM läuft auf einem geteilten Virtualisierungs-Host ohne exklusives CPU-Pinning (erkennbar an einzelnen Block-Schwankungen in Paaren 5–6).
+- **Konfiguration:** Produktions-Paarung aus `SimConfig.production` (`n = 720`, `world = 112.4789`), Seed 1337, Einlauf `100 × 100` Jahre, `30` Messschritte à `dt = 100` — `simperf --repeat 3`.
+- **Aggregationsregel:** Kennzahl je Lauf ist das Block-Minimum aus `--repeat 3`; der Pass-Wert und sein Anteil am Sim-Schritt stammen jeweils zusammengehörig aus der Pass-Tabelle des letzten Blocks (Block 3) desselben Laufs. Sechs verschränkte A/B-Paare in derselben Sitzung mit abwechselnder Reihenfolge (ungerade Basis → Opt, gerade Opt → Basis).
+- **Anteil am Sim-Schritt (zusammengehörig aus Block 3 der 6 A/B-Paare):** `belt.parallel` fällt im Median von `20,35 %` (Spanne `19,70–21,07 %`, `30,64–33,49 ms`) auf `18,64 %` (Spanne `17,47–19,57 %`, `27,09–29,33 ms`), entsprechend `−1,71` Prozentpunkten. (Im separaten Einzel-Vorher/Nachher-Lauf vor/nach dem Umbau entsprechend `19,9 %` → `18,2 %`, `32,76 / 164,8 ms` → `28,92 / 158,8 ms`.)
 
 | Kennzahl (6 Paare, je `--repeat 3`) | Basis Median (Spanne) | Opt Median (Spanne) | Δ Median |
 | --- | --- | --- | --- |
 | Pass `belt.parallel` (letzter Block) | 31,55 ms (30,64–33,49) | 28,25 ms (27,09–29,33) | −3,30 ms (−10,5 %) |
+| Anteil `belt.parallel` (letzter Block) | 20,35 % (19,70–21,07 %) | 18,64 % (17,47–19,57 %) | −1,71 Pp. |
 | Schritt-Minimum (`--repeat 3`) | 151,65 ms (143,2–153,5) | 148,10 ms (141,2–150,8) | −3,55 ms (−2,3 %) |
 
-In `belt.parallel` ist die optimierte Fassung in allen 6 Paaren ohne Überlappung schneller (`−2,06` bis `−5,50 ms` je Paar). Im Einzel-Vorher/Nachher-Vergleich vor bzw. nach dem Umbau fielen alle drei Blöcke von `162,2 / 170,8 / 164,8 ms` (Pass `belt.parallel` `32,76 ms`) auf `151,0 / 146,9 / 158,8 ms` (Pass `28,92 ms`). Bei den Schritt-Minima der 6 verschränkten Paare lag die optimierte Fassung in Paaren 1–4 über alle Blöcke hinweg vorn (`144,0` vs `151,9`, `148,7` vs `153,5`, `141,2` vs `151,4`, `147,7` vs `153,3 ms`); in den Paaren 5–6 drückte je ein Ausreißer-Block 1 der Basis (`143,2` / `143,3 ms`, gefolgt von `162,1 / 160,6` bzw. `157,3 / 162,9 ms`) das Paar-Minimum unter das der optimierten Fassung (`150,8` / `148,5 ms`), während Blöcke 2 und 3 sowie `belt.parallel` jeweils schneller blieben.
+In `belt.parallel` ist die optimierte Fassung in allen 6 Paaren ohne Überlappung schneller (`−2,06` bis `−5,50 ms` je Paar). Im Einzel-Vorher/Nachher-Vergleich vor bzw. nach dem Umbau fielen alle drei Blöcke von `162,2 / 170,8 / 164,8 ms` (Pass `belt.parallel` `32,76 ms`, `19,9 %`) auf `151,0 / 146,9 / 158,8 ms` (Pass `28,92 ms`, `18,2 %`). Bei den Schritt-Minima der 6 verschränkten Paare lag die optimierte Fassung in Paaren 1–4 über alle Blöcke hinweg vorn (`144,0` vs `151,9`, `148,7` vs `153,5`, `141,2` vs `151,4`, `147,7` vs `153,3 ms`); in den Paaren 5–6 drückte je ein Ausreißer-Block 1 der Basis (`143,2` / `143,3 ms`, gefolgt von `162,1 / 160,6` bzw. `157,3 / 162,9 ms`) das Paar-Minimum unter das der optimierten Fassung (`150,8` / `148,5 ms`), während Blöcke 2 und 3 sowie `belt.parallel` jeweils schneller blieben.
+
+**Verifikation nach Rebase auf `c673a30` (Referenz-Mac):** Apple M4 Max (16 Kerne, macOS 27.2, Swift 6.4.2 `-c release`), sechs verschränkte A/B-Paare (`simperf --repeat 3`) unter paralleler Build-/Test-Last auf demselben Host (`uptime`-Last ~18):
+
+| Kennzahl (M4 Max, 6 Paare, je `--repeat 3`) | Basis Median (Spanne) | Opt Median (Spanne) | Δ Median |
+| --- | --- | --- | --- |
+| Pass `belt.parallel` (letzter Block) | 13,94 ms (13,13–15,71) | 13,48 ms (12,39–14,23) | −0,46 ms (−3,3 %) |
+| Anteil `belt.parallel` (letzter Block) | 22,45 % (21,8–23,0 %) | 21,20 % (19,8–22,6 %) | −1,25 Pp. |
+| Schritt-Minimum (`--repeat 3`) | 58,85 ms (57,1–60,7) | 58,15 ms (56,5–63,2) | −0,70 ms (−1,2 %) |
+
+In `belt.parallel` liegt die optimierte Fassung trotz der Parallellast in 5 von 6 Paaren vorn. Die SimCore-Pflichtsuite nach dem Rebase ist grün (680 Tests, 81 Mess-Gates übersprungen, 0 Fehler).
 
 ### Bit-Identität
 
-Alle geprüften `simperf --hash`-Fingerabdrücke (`Seed 1337 / dt = 100`, `Seed 42 / dt = 100`, `Seed 20 / dt = 100`, `Seed 1337 / dt = 15`) sind auf derselben Maschine vor und nach der Änderung exakt bit-identisch (Pro-Maschine-Vergleich; keine Hex-Werte im Repo).
+Alle geprüften `simperf --hash`-Fingerabdrücke (`Seed 1337 / dt = 100`, `Seed 42 / dt = 100`, `Seed 20 / dt = 100`, `Seed 1337 / dt = 15`) sind auf derselben Maschine vor und nach der Änderung exakt bit-identisch — sowohl im ursprünglichen Linux-Lauf als auch nach dem Rebase auf `c673a30` auf dem Referenz-Mac (Pro-Maschine-Vergleich; keine Hex-Werte im Repo).
