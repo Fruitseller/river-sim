@@ -2729,7 +2729,7 @@ Rahmen der Messreihe:
 
 In `belt.parallel` ist die optimierte Fassung in allen 6 Paaren ohne Überlappung schneller (`−2,06` bis `−5,50 ms` je Paar). Im Einzel-Vorher/Nachher-Vergleich vor bzw. nach dem Umbau fielen alle drei Blöcke von `162,2 / 170,8 / 164,8 ms` (Pass `belt.parallel` `32,76 ms`, `19,9 %`) auf `151,0 / 146,9 / 158,8 ms` (Pass `28,92 ms`, `18,2 %`). Bei den Schritt-Minima der 6 verschränkten Paare lag die optimierte Fassung in Paaren 1–4 über alle Blöcke hinweg vorn (`144,0` vs `151,9`, `148,7` vs `153,5`, `141,2` vs `151,4`, `147,7` vs `153,3 ms`); in den Paaren 5–6 drückte je ein Ausreißer-Block 1 der Basis (`143,2` / `143,3 ms`, gefolgt von `162,1 / 160,6` bzw. `157,3 / 162,9 ms`) das Paar-Minimum unter das der optimierten Fassung (`150,8` / `148,5 ms`), während Blöcke 2 und 3 sowie `belt.parallel` jeweils schneller blieben.
 
-**Verifikation nach Rebase auf `c673a30` (Referenz-Mac):** Apple M4 Max (16 Kerne, macOS 27.2, Swift 6.4.2 `-c release`), sechs verschränkte A/B-Paare (`simperf --repeat 3`) unter paralleler Build-/Test-Last auf demselben Host (`uptime`-Last ~18):
+**Verifikation nach Rebase auf `c673a30` (Referenz-Mac, nur Bit-Identität belastbar):** Apple M4 Max (16 Kerne, macOS 27.2, Swift 6.4.2 `-c release`), sechs verschränkte A/B-Paare (`simperf --repeat 3`) unter paralleler Build-/Test-Last auf demselben Host (`uptime`-Last ~18):
 
 | Kennzahl (M4 Max, 6 Paare, je `--repeat 3`) | Basis Median (Spanne) | Opt Median (Spanne) | Δ Median |
 | --- | --- | --- | --- |
@@ -2737,7 +2737,7 @@ In `belt.parallel` ist die optimierte Fassung in allen 6 Paaren ohne Überlappun
 | Anteil `belt.parallel` (letzter Block) | 22,45 % (21,8–23,0 %) | 21,20 % (19,8–22,6 %) | −1,25 Pp. |
 | Schritt-Minimum (`--repeat 3`) | 58,85 ms (57,1–60,7) | 58,15 ms (56,5–63,2) | −0,70 ms (−1,2 %) |
 
-In `belt.parallel` liegt die optimierte Fassung trotz der Parallellast in 5 von 6 Paaren vorn. Die SimCore-Pflichtsuite nach dem Rebase ist grün (680 Tests, 81 Mess-Gates übersprungen, 0 Fehler).
+**Wirkung unter Last nicht signifikant:** Die Spannen überlappen fast vollständig, Δ −0,46 ms bzw. −0,70 ms liegt im Rauschen der Parallellast (`belt.parallel` liegt in 5 von 6 Paaren vorn, mehr sagt die Reihe nicht). Diese Gegenprobe belegt nur, dass der Umbau nach dem Rebase bit-identisch bleibt und nicht langsamer wird; die tragende Perf-Messung ist die Linux-Reihe oben. Die SimCore-Pflichtsuite nach dem Rebase ist grün (680 Tests, 81 Mess-Gates übersprungen, 0 Fehler).
 
 ### Bit-Identität
 
