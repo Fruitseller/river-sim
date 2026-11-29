@@ -436,7 +436,9 @@ final class VegetationTests: XCTestCase {
 
     /// Äquivalenz-Wächter (PR #229): Die fusionierte 5-Zeilen-Reduktion im
     /// vertikalen Dispersal-Pass (`dr == 2`) muss bit-identisch zum naiven
-    /// 5×5-Box-Maximum über alle Rand- und Innenzeilen sein.
+    /// 5×5-Box-Maximum sein, geprüft auf den Innenzellen `2..<n-2` (n = 5, 7, 16).
+    /// Nur diese liest die Hauptschleife von `updateVegetation`; die Randzeilen
+    /// des vertikalen Passes erreichen kein beobachtbares Ergebnis.
     func testDispersalFusedVerticalMaxMatchesNaiveBoxOracle() {
         var rng: UInt64 = 0xD15A_B1E5_9876_5432
         func nextUnit() -> Double {
