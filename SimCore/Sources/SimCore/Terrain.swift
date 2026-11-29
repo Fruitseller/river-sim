@@ -2440,7 +2440,7 @@ public final class Terrain {
                             let jEnd = min(nn - 1, j + dr)
                             let src0 = prow + jStart * nn
                             for i in 0..<nn { dst[i] = src0[i] }
-                            for rj in (jStart + 1)...jEnd {
+                            for rj in (jStart + 1)..<(jEnd + 1) {
                                 let src = prow + rj * nn
                                 for i in 0..<nn {
                                     dst[i] = max(dst[i], src[i])
@@ -2455,6 +2455,7 @@ public final class Terrain {
         // kein Standort. Ohne aktive Störung ist das Feld exakt 0 und der
         // Faktor exakt 1.0 → bit-identische Arithmetik zum Stand vor #26.
         let disturbSuppress = cfg.disturbanceEnabled ? cfg.disturbanceVegSuppress : 0
+        if nn > 4 {
         h.withUnsafeBufferPointer { hb in
         hf.withUnsafeBufferPointer { hfb in
         rain.withUnsafeBufferPointer { rnb in
@@ -2519,6 +2520,7 @@ public final class Terrain {
             }
             }
         }}}}}}}
+        }
         updateVegClass()
     }
 
@@ -2643,6 +2645,7 @@ public final class Terrain {
         }}
         // Pass 3: Klassen. Der 2er-Rand bleibt kahl (wie in updateVegetation,
         // die dort auch kein veg aufbaut).
+        guard nn > 4 else { return }
         h.withUnsafeBufferPointer { hb in
         hf.withUnsafeBufferPointer { hfb in
         veg.withUnsafeBufferPointer { vb in

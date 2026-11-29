@@ -2980,7 +2980,33 @@ In `Terrain.updateVegClass` und `Terrain.updateVegetation` ([`Terrain.swift`](..
 
 ### Gemessen
 
-Rahmen der Messreihe:
+#### Nachmessung im Produktions-Swift-6-Modus nach Rebase auf `c673a30` (Apple M4 Max, 5 verschränkte A/B-Paare)
+
+Die ursprüngliche VM-Messung unten lief mit `-Xswiftc -swift-version -Xswiftc 5`. Um die Produktions-Konfiguration ohne Sprachmodus-Override zu prüfen (`.swiftLanguageMode(.v6)`, Issue #201) und das Reihenfolge-/Rauschverhalten über mehr Paare zu prüfen, wurde der finale Stand (inkl. Nullradius-Korrektur `dr == 0` → `veg[k]`) gegen `origin/main` (`c673a30`) nachgemessen:
+
+- **Maschine:** Apple M4 Max (16 Kerne, `arm64-apple-macosx`), Apple Swift `6.4.2`, regulärer Release-Build (`swift build -c release --package-path SimCore --product simperf`, **Swift-6-Modus ohne Override**). Parallel liefen weitere Builds auf dem Host (sichtbar als Lastspitzen in Paar 3/4).
+- **Konfiguration:** `SimConfig.production` (`n = 720`, `world = 112.4789`), Seed `1337`, Einlauf `100 × 100.0` Jahre, Messung `30` Schritte à `dt = 100.0` (`simperf --repeat 3`).
+- **Aggregationsregel:** Gesamtwert je Lauf = Minimum der 3 Blöcke (`--repeat 3`); Pass-Wert `updateVegetation` = Eintrag im letzten Block (30 Aufrufe); Median über 5 verschränkte A/B-Paare in abwechselnder Reihenfolge (`Basis ↔ Opt`).
+
+| Paar (Reihenfolge) | Stand | Block 1 / 2 / 3 (ms/Schritt) | Schritt-Min | Pass `updateVegetation` | Δ Pass | Δ Schritt-Min |
+| --- | --- | --- | --- | --- | --- | --- |
+| Paar 1 (Basis → Opt) | Basis (`c673a30`) | `87,7 / 72,5 / 68,3` | `68,3` | `3,42 ms` (`5,0 %`) | — | — |
+| Paar 1 (Basis → Opt) | Opt | `75,8 / 73,7 / 67,3` | `67,3` | `2,48 ms` (`3,7 %`) | `−0,94 ms` (`−27,5 %`) | `−1,0 ms` |
+| Paar 2 (Opt → Basis) | Opt | `74,0 / 73,5 / 69,1` | `69,1` | `2,53 ms` (`3,7 %`) | `−2,41 ms` (`−48,8 %`) | `−2,3 ms` |
+| Paar 2 (Opt → Basis) | Basis (`c673a30`) | `95,6 / 71,4 / 77,3` | `71,4` | `4,94 ms` (`6,4 %`) | — | — |
+| Paar 3 (Basis → Opt) | Basis (`c673a30`) | `79,9 / 66,8 / 111,6` | `66,8` | `6,08 ms` (`5,4 %`) | — | — |
+| Paar 3 (Basis → Opt) | Opt | `153,9 / 95,2 / 96,2` | `95,2` | `2,79 ms` (`2,9 %`) | `−3,29 ms` (`−54,1 %`) | `+28,4 ms` |
+| Paar 4 (Opt → Basis) | Opt | `105,2 / 99,8 / 89,0` | `89,0` | `7,83 ms` (`8,8 %`) | `+2,54 ms` (`+48,0 %`) | `−6,5 ms` |
+| Paar 4 (Opt → Basis) | Basis (`c673a30`) | `101,3 / 97,9 / 95,5` | `95,5` | `5,29 ms` (`5,5 %`) | — | — |
+| Paar 5 (Basis → Opt) | Basis (`c673a30`) | `82,8 / 92,4 / 80,4` | `80,4` | `4,47 ms` (`5,6 %`) | — | — |
+| Paar 5 (Basis → Opt) | Opt | `68,3 / 66,9 / 64,1` | `64,1` | `2,25 ms` (`3,5 %`) | `−2,22 ms` (`−49,7 %`) | `−16,3 ms` |
+
+- **Pass `updateVegetation`:** Median `4,94 → 2,53 ms/Schritt` (`5,5 % → 3,7 %` Anteil), gepaartes Delta Median **`−2,22 ms/Schritt` (`−48,8 %`; 4/5 Paare schneller, Minimum `3,42 → 2,25 ms`, `−34,2 %`)**.
+- **Gesamtschritt-Einordnung:** Median Schritt-Minimum `71,4 → 69,1 ms` (gepaartes Delta Median `−2,3 ms`, 4/5 Paare schneller; Minimum über alle Läufe `66,8 → 64,1 ms`, `−2,7 ms`). Weil `updateVegetation` nur ~`5 %` des Gesamtschritts ausmacht, liegt die reale Ersparnis (~`1–2,5 ms`) auf belasteten Hosts im Bereich der Hintergrundstreuung; der belastbare Nachweis ist die konsistente Pass-Verkürzung um rund ein Drittel bis die Hälfte.
+
+#### Ursprüngliche VM-Messung (Linux 4 vCPUs, historischer Bezug)
+
+Rahmen der ursprünglichen Messreihe:
 - **Maschine:** Linux `6.12.113+deb13-amd64 x86_64`, 4 vCPUs (`AMD EPYC-Genoa Processor`), Swift `6.3.3` (`x86_64-unknown-linux-gnu`), Release-Build mit `-Xswiftc -swift-version -Xswiftc 5`.
 - **Konfiguration:** `SimConfig.production` (`n = 720`, `world = 112.4789`), Seed `1337`, Einlauf `100 × 100.0` Jahre, Messung `30` Schritte à `dt = 100.0` (`simperf --repeat 3`).
 - **Aggregationsregel:** Gesamtwert je Lauf = Minimum der 3 Blöcke (`--repeat 3`); Pass-Wert `updateVegetation` = Eintrag im letzten Block desselben Laufs (30 Aufrufe); Auswertung über 3 verschränkte A/B-Paare mit abwechselnder Reihenfolge (`Basis ↔ Opt`).
@@ -3000,11 +3026,11 @@ Rahmen der Messreihe:
 
 ### Bit-Identität
 
-Fingerprints (`simperf --hash`, Pro-Maschine-Vergleich auf `x86_64-unknown-linux-gnu`) vor und nach der Änderung für alle vier Seed-/Zeitschritt-Konfigurationen exakt identisch:
+Fingerprints (`simperf --hash`, Pro-Maschine-Vergleich) vor und nach der Änderung für alle vier Seed-/Zeitschritt-Konfigurationen exakt identisch; die Äquivalenz der separablen 7×7-Dilatation und der 5-Zeilen-Dispersal-Reduktion über Randfälle und kleine Gitter (`n = 1…16`) wird zusätzlich dauerhaft durch `VegetationTests` in CI geprüft.
 
-| Seed / Konfiguration | Basis (`a243e25`) | Opt | Status |
+| Seed / Konfiguration | Linux x86_64 (`a243e25` vs. Opt) | Apple M4 Max Swift 6 (`c673a30` vs. Opt) | Status |
 | --- | --- | --- | --- |
-| Seed 1337, dt = 100 | `d83b629fa79aa144` | `d83b629fa79aa144` | bit-identisch |
-| Seed 42, dt = 100 | `86d6a5cc13ce2a92` | `86d6a5cc13ce2a92` | bit-identisch |
-| Seed 20, dt = 100 | `876aee34771e364d` | `876aee34771e364d` | bit-identisch |
-| Seed 1337, dt = 15 | `33303214b99a9487` | `33303214b99a9487` | bit-identisch |
+| Seed 1337, dt = 100 | `d83b629fa79aa144` == `d83b629fa79aa144` | `95cf93ca1b40985c` == `95cf93ca1b40985c` | bit-identisch |
+| Seed 42, dt = 100 | `86d6a5cc13ce2a92` == `86d6a5cc13ce2a92` | `a72e6d01015a9dfa` == `a72e6d01015a9dfa` | bit-identisch |
+| Seed 20, dt = 100 | `876aee34771e364d` == `876aee34771e364d` | `a8ce12a8b6feb8fb` == `a8ce12a8b6feb8fb` | bit-identisch |
+| Seed 1337, dt = 15 | `33303214b99a9487` == `33303214b99a9487` | `a93e0729286f6c0d` == `a93e0729286f6c0d` | bit-identisch |
