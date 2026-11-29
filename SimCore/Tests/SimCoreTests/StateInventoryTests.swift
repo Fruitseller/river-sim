@@ -175,9 +175,9 @@ final class StateInventoryTests: XCTestCase {
             "Arbeitspuffer der Hangdiffusion — der Pass schreibt jede Zelle, "
             + "bevor er sie liest.")),
         ("areaPow", .scratch(reason:
-            "`(kFactor * dt) * pow(A, m)` je Zelle für `outletIncision` "
-            + "(mit `incisionKErode` fusioniert), je Aufruf vorab parallel "
-            + "neu gerechnet.")),
+            "Kombinierter Inzisionsfaktor `(kFactor * dt) * pow(A, m)` "
+            + "(Vegetation/Lithologie × dt × A^m) je Zelle für `outletIncision`, "
+            + "je Aufruf vorab parallel neu gerechnet.")),
         ("incisionGate", .scratch(reason:
             "Gate-Status der Auslass-Inzision (Runde 7), je Aufruf vollständig "
             + "neu gesetzt, bevor die serielle Schleife ihn liest.")),

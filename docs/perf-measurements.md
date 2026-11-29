@@ -2872,52 +2872,61 @@ Rahmen: Apple M4 Max (16 Kerne, macOS, Load Average 2–8 durch parallele Builds
 
 `simperf --hash` auf derselben Maschine, Basis = Opt für Seed 1337/dt=100, Seed 42/dt=100, Seed 20/dt=100 und Seed 1337/dt=15 (Pro-Maschine-Vergleich; keine Hex-Werte im Repo).
 
-## XVI. Auslass-Inzision: Inzisionsfaktor mit dt und Potenz vorab fusioniert und incisionKErode eliminiert (November 2026) — bit-identisch
+## XVI. Auslass-Inzision: Inzisionsfaktor mit dt und Potenz vorab fusioniert — Pass −6,5 % (M4 Max), 4,15 MB Speicher gespart, Schritt im Rauschen, bit-identisch (November 2026)
 
 ### Was geändert wurde
 
 In `Terrain.outletIncision`:
 - **Fusion des Inzisionsterms in `areaPow`:** Die Berechnung von `kFactor = kOut * max(0, 1 - 0.6 * ptf[pcls[k]] * veg[k]) * lith` und `(kFactor * dt) * pow(A, m)` erfolgt direkt im parallelen Vorab-Pass in den Puffer `areaPow`.
-- **Eliminierung von `incisionKErode`:** Der separate Puffer `incisionKErode` (518.400 `Double`-Einträge = 4,15 MB) und das zugehörige Klassen-Property in `Terrain` entfallen vollständig.
-- **Reduktion von Operationen und Cache-Misses:** Der serielle Lauf entlang `order` spart die Öffnung des `incisionKErode`-Puffers, den gestreuten Lesezugriff `pker[k]` je besuchter Zelle und zwei Gleitkomma-Multiplikationen (`pker[k] * dt * pap[k] / dist` wird zu `pap[k] / dist`).
-- **Bit-Identität:** Mathematisch identische Assoziativität und Operationen; alle Zustands-Fingerprints stimmen bit-identisch überein.
+- **Eliminierung von `incisionKErode`:** Der separate Puffer `incisionKErode` (518.400 `Double`-Einträge = 4,15 MB residenter Arbeitsspeicher bei n = 720, einmal je Welt angelegt) und das zugehörige Klassen-Property in `Terrain` entfallen vollständig.
+- **Weniger Arbeit im seriellen Lauf:** Der serielle Lauf entlang `order` spart das Öffnen des `incisionKErode`-Puffers sowie den gestreuten Lesezugriff `pker[k]` je besuchter Zelle; die beiden Gleitkomma-Multiplikationen (`pker[k] * dt * pap[k]`) fallen nicht weg, sondern wandern aus dem seriellen Hot-Loop in den parallelen Vorab-Pass (`pap[k] / dist` im seriellen Loop).
+- **Bit-Identität:** Identische Gleitkomma-Assoziativität `(kFactor * dt) * pow(A, m)` und identische Operationen; alle Zustands-Fingerprints stimmen bit-identisch überein.
 
 ### Gemessen
 
+**Nachbesserung nach Review (ungestörte 6-Paar-Reihe nach Rebase auf `origin/main` `c673a30` sowie präzisierte Formulierung der Ersparnis).**
+
+#### Referenzmaschine (M4 Max nativ, nach Rebase auf `c673a30`)
+
 Rahmen der Messreihe:
 
+- **Maschine:** Apple M4 Max (Referenz-Mac des Projekts, 16 Kerne, 64 GB RAM, macOS 27.2, Apple Swift 6.4.2).
+- **Konfiguration:** Produktions-Paarung aus `SimConfig.production` (n = 720, world = 112,4789), Seed 1337, Einlauf 100 × 100 Jahre, 30 Messschritte à dt = 100,0 — der simperf-Standard (`SimPerf/main.swift`).
+- **Aggregationsregel:** Kennzahl je Lauf ist das Block-MINIMUM aus `--repeat 3` (simperf-Semantik: der am wenigsten gestörte Block); der Pass-Wert stammt aus der Pass-Tabelle des LETZTEN Blocks desselben Laufs. Über die 6 Paare hinweg wird je Seite der Median über die Läufe angegeben (interleaved A/B, Reihenfolge abwechselnd).
+- **Anteil am Sim-Schritt:** `outletIncision` trägt nativ 4,2–4,8 % (~2,4–2,6 ms von ~54 ms).
+
+Verschränkte A/B-Messung in einer Sitzung (6 Paare mit wechselnder Reihenfolge, je `--repeat 3`):
+
+| Paar, Reihenfolge | Schritt-Min Basis | Schritt-Min Opt | Δ Schritt | `outletIncision` Basis | `outletIncision` Opt | Δ Pass |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1, Basis → Opt | 57,2 ms | 55,6 ms | −1,6 ms | 2,69 ms (4,7 %) | 2,42 ms (4,3 %) | −0,27 ms (−10,0 %) |
+| 2, Opt → Basis | 54,2 ms | 54,1 ms | −0,1 ms | 2,62 ms (4,8 %) | 2,46 ms (4,5 %) | −0,16 ms (−6,1 %) |
+| 3, Basis → Opt | 53,9 ms | 53,7 ms | −0,2 ms | 2,52 ms (4,6 %) | 2,35 ms (4,3 %) | −0,17 ms (−6,7 %) |
+| 4, Opt → Basis | 53,3 ms | 54,1 ms | +0,8 ms | 2,57 ms (4,7 %) | 2,45 ms (4,4 %) | −0,12 ms (−4,7 %) |
+| 5, Basis → Opt | 53,5 ms | 53,2 ms | −0,3 ms | 2,53 ms (4,6 %) | 2,29 ms (4,2 %) | −0,24 ms (−9,5 %) |
+| 6, Opt → Basis | 53,5 ms | 54,3 ms | +0,8 ms | 2,44 ms (4,5 %) | 2,32 ms (4,2 %) | −0,12 ms (−4,9 %) |
+
+Aggregation über alle 6 Paare (M4 Max nativ):
+- **Pass `outletIncision` (Median, Spanne):** Basis 2,55 ms (2,44–2,69 ms) vs. Opt 2,39 ms (2,29–2,46 ms) → **Δ Pass: −0,17 ms (−6,5 %)**; alle 6 von 6 Paaren sind im Pass schneller (−0,12 bis −0,27 ms, −4,7 % bis −10,0 %), der Pass-Anteil sinkt in jedem Paar um 0,3–0,4 Prozentpunkte.
+- **Schritt-Minimum (Median, Spanne):** Basis 53,7 ms (53,3–57,2 ms) vs. Opt 54,1 ms (53,2–55,6 ms), paarweiser Median −0,15 ms (4 von 6 Paaren schneller, 2 langsamer). Die Pass-Ersparnis von ~0,17 ms entspricht ~0,3 % des ~54-ms-Schritts und liegt auf Gesamtschritt-Ebene innerhalb der Lauf-zu-Lauf-Streuung (±0,8 ms); ein Gesamtschritt-Gewinn ist auf dem M4 Max daher nicht separat messbar.
+
+#### Historische Messreihe (`agentbox`, vor Rebase auf `a243e25`)
+
 - **Maschine:** Linux-Host `agentbox` (Debian 13 trixie, 4 vCPUs AMD EPYC-Genoa, 7,8 GB RAM), Swift 6.3.3 (`swift-6.3.3-RELEASE`).
-- **Konfiguration:** Produktions-Paarung aus `SimConfig.production` (n = 720, world = 112,4789), Seed 1337, Einlauf 100 × 100 Jahre, 30 Messschritte à dt = 100.0 — der simperf-Standard (`SimPerf/main.swift`).
-- **Aggregationsregel:** Kennzahl je Lauf ist das Block-MINIMUM aus `--repeat 3` (simperf-Semantik: der am wenigsten gestörte Block); der Pass-Wert stammt aus der Pass-Tabelle des LETZTEN Blocks desselben Laufs. Über die Paare hinweg wird je Seite der Median über die Läufe angegeben (interleaved A/B, Reihenfolge abwechselnd).
-- **Anteil am Sim-Schritt:** `outletIncision` trägt rund 6,2–7,0 % (Median ~9,0–10,0 ms von ~145–150 ms).
-
-Verschränkte A/B-Messung in einer Sitzung (3 Paare mit wechselnder Reihenfolge, je `--repeat 3`):
-
-- **Paar 1 (Baseline → Opt):**
-  - Baseline: 153,6 / 150,0 / 148,8 ms/Schritt (Minimum: 148,8 ms), `outletIncision`: 9,95 ms (6,7 %)
-  - Opt: 151,8 / 148,6 / 146,8 ms/Schritt (Minimum: 146,8 ms), `outletIncision`: 9,07 ms (6,2 %) (−0,88 ms / −8,8 %)
-- **Paar 2 (Opt → Baseline):**
-  - Opt: 147,7 / 145,0 / 140,5 ms/Schritt (Minimum: 140,5 ms), `outletIncision`: 9,02 ms (6,4 %) (−1,72 ms / −16,0 %)
-  - Baseline: 150,2 / 147,5 / 152,4 ms/Schritt (Minimum: 147,5 ms), `outletIncision`: 10,74 ms (7,0 %)
-- **Paar 3 (Baseline → Opt):**
-  - Baseline: 148,6 / 154,6 / 145,3 ms/Schritt (Minimum: 145,3 ms), `outletIncision`: 9,97 ms (6,9 %)
-  - Opt: 161,2 / 164,1 / 161,2 ms/Schritt (unter VM-Hintergrundlast), `outletIncision`: 10,06 ms (6,2 % relative Pass-Last)
-
-Aggregation über alle drei Paare:
-- **Pass `outletIncision` (Median, Spanne):** Basis 9,97 ms (9,95–10,74 ms) vs. Opt 9,07 ms (9,02–10,06 ms) → Δ Pass: −0,90 ms (−9,0 %).
-- **Schritt-Minimum (Median, Spanne):** Basis 147,5 ms (145,3–148,8 ms) vs. Opt 146,8 ms (140,5–161,2 ms) → Δ Schritt-Minimum: −0,70 ms (−0,5 %).
-
-Ehrliche Einordnung von Paar 3 und Nacht-Kriterium:
-- In den ersten beiden ungestörten Paaren sank der Pass `outletIncision` reproduzierbar von 9,95–10,74 ms auf 9,02–9,07 ms (−0,88 bis −1,72 ms, rund −9 % bis −16 %); das Schritt-Minimum sank jeweils messbar (148,8 → 146,8 ms bzw. 147,5 → 140,5 ms).
-- In Paar 3 war Opt jedoch sowohl beim Pass (9,97 → 10,06 ms, +0,09 ms / +0,9 %) als auch beim Schritt-Minimum (145,3 → 161,2 ms, +15,9 ms) langsamer. Dies darf nicht über den scheinbar gesunkenen relativen Passanteil (6,9 % → 6,2 %) als Gewinn uminterpretiert oder wegerklärt werden: Das harte Nacht-Kriterium verlangt einen Gewinn bei ms/Schritt in jedem Block des unabhängigen A/B-Nachweises; relativer Passanteil alleine reicht nicht. Paar 3 erfüllt dieses Kriterium nicht. Die Spanne von −9 % bis −16 % (−0,88 bis −1,72 ms) beschreibt daher ausschließlich die ersten beiden Paare statt eines pauschalen Reproduzierbarkeitsbelegs über alle drei Paare.
+- **Anteil am Sim-Schritt:** `outletIncision` trug dort 6,2–7,0 % (~9,0–10,0 ms von ~145–150 ms).
+- **3 Paare interleaved (`--repeat 3`):**
+  - Paar 1 (Basis → Opt): 148,8 → 146,8 ms, Pass 9,95 → 9,07 ms (−0,88 ms / −8,8 %)
+  - Paar 2 (Opt → Basis): 147,5 → 140,5 ms, Pass 10,74 → 9,02 ms (−1,72 ms / −16,0 %)
+  - Paar 3 (Basis → Opt, Opt unter VM-Hintergrundlast): 145,3 → 161,2 ms (+15,9 ms), Pass 9,97 → 10,06 ms (+0,09 ms / +0,9 %)
+- **Einordnung:** Über alle 3 Paare lag der Pass-Median bei 9,97 → 9,07 ms (−0,90 ms / −9,0 %), das Schritt-Minimum-Delta bei 147,5 → 146,8 ms (−0,70 ms / −0,5 %) weit innerhalb der Spanne (140,5–161,2 ms); Paar 3 verfehlte wegen VM-Last beide Kriterien. Diese historische Reihe dient daher nur als Kontext neben der sauberen 6-Paar-Reihe oben.
 
 ### Bit-Identität
 
-Fingerprints (`simperf --hash`) auf allen vier Standard-Konfigurationen exakt identisch:
+Fingerprints (`simperf --hash`) auf allen vier Standard-Konfigurationen exakt identisch (Pro-Maschine-Vergleich, AGENTS.md):
 
-| Seed / Konfiguration | Fingerprint vorher | Fingerprint nachher | Status |
-| --- | --- | --- | --- |
-| Seed 1337, dt = 100 | `d83b629fa79aa144` | `d83b629fa79aa144` | bit-identisch |
-| Seed 1337, dt = 15 | `33303214b99a9487` | `33303214b99a9487` | bit-identisch |
-| Seed 42, dt = 100 | `86d6a5cc13ce2a92` | `86d6a5cc13ce2a92` | bit-identisch |
-| Seed 20, dt = 100 | `876aee34771e364d` | `876aee34771e364d` | bit-identisch |
+| Seed / Konfiguration | `agentbox` (Swift 6.3.3, Basis `a243e25`) | M4 Max nativ (Swift 6.4.2, Basis `c673a30`) |
+| --- | --- | --- |
+| Seed 1337, dt = 100 | `d83b629fa79aa144` == `d83b629fa79aa144` | `95cf93ca1b40985c` == `95cf93ca1b40985c` |
+| Seed 1337, dt = 15 | `33303214b99a9487` == `33303214b99a9487` | `a93e0729286f6c0d` == `a93e0729286f6c0d` |
+| Seed 42, dt = 100 | `86d6a5cc13ce2a92` == `86d6a5cc13ce2a92` | `a72e6d01015a9dfa` == `a72e6d01015a9dfa` |
+| Seed 20, dt = 100 | `876aee34771e364d` == `876aee34771e364d` | `a8ce12a8b6feb8fb` == `a8ce12a8b6feb8fb` |

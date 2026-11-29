@@ -3736,9 +3736,9 @@ public final class Terrain {
         // PERF (Issue #43, XIII): `pow(A, m)` je Zelle war mit ~16 ms/Schritt der
         // größte Einzelposten des Passes. Der kombinierte Inzisionsterm
         // `(kFactor * dt) * pow(A, m)` wird vorab parallel berechnet. Das spart
-        // die separate Allokation des 4,15-MB-Puffers `incisionKErode` und
-        // eliminiert im seriellen Hot-Loop einen gestreuten Cache-Miss-Zugriff
-        // sowie zwei Multiplikationen je besuchter Zelle.
+        // 4,15 MB residenten Arbeitsspeicher, eliminiert im seriellen Hot-Loop
+        // einen gestreuten Lesezugriff je besuchter Zelle und verlagert zwei
+        // Multiplikationen aus der seriellen Schleife in den parallelen Vorab-Pass.
         if areaPow.count != cnt { areaPow = .init(repeating: 0, count: cnt) }
         if incisionGate.count != cnt { incisionGate = .init(repeating: 0, count: cnt) }
         areaPow.withUnsafeMutableBufferPointer { apb in
