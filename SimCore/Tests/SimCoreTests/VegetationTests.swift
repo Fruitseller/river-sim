@@ -280,4 +280,53 @@ final class VegetationTests: XCTestCase {
         XCTAssertEqual(a.veg, b.veg)
         XCTAssertEqual(a.vegClass, b.vegClass)
     }
+
+    /// Bei `vegDispersalRadius = 0` ist das 1×1-Nachbarschafts-Maximum die Zelle
+    /// selbst (`veg[k]`) — nicht ein veralteter `vegScratch`-Rest aus dem
+    /// vorherigen `updateVegClass`-Aufruf. Zwei aufeinanderfolgende Aufrufe
+    /// dürfen weder Flussnähe in Nachbarzellen einschleppen noch von einem
+    /// Snapshot-Restore abweichen.
+    func testZeroDispersalRadiusReadsOwnVegWithoutScratchLeakAcrossCalls() {
+        var c = SimConfig()
+        c.n = 16
+        c.world = calibrationWorld
+        c.vegDispersalRadius = 0
+        c.vegDispersalStrength = 0.75
+        c.disturbanceEnabled = false
+        c.heightBandsOverride = .legacyAbsolute
+
+        let t = Terrain(allocating: c, seed: 1337)
+        var s = t.state
+        s.h = [Double](repeating: c.sea + 0.1, count: c.count)
+        s.hf = s.h
+        s.rain = [Double](repeating: 0.1, count: c.count)
+        s.area[8 * c.n + 8] = c.braidMinCells * c.cellSize * c.cellSize + 1
+        // Vorbewachsene Zelle (4, 4) prüft Selbst-Samen-Druck (0.9 * 0.75 = 0.675),
+        // ohne auf die Nachbarzelle (4, 5) überzugreifen.
+        s.veg[4 * c.n + 4] = 0.9
+        t.restore(s)
+
+        // 1. Aufruf: kein Nachbarschafts-Übertrag, nur eigene veg bzw. Eignung (0.13).
+        t.updateVegetation(years: 10_000)
+        XCTAssertEqual(t.veg[4 * c.n + 4], 0.9 * 0.75, accuracy: 1e-12)
+        XCTAssertEqual(t.veg[4 * c.n + 5], 0.13, accuracy: 1e-12)
+        XCTAssertEqual(t.veg[9 * c.n + 8], 0.13, accuracy: 1e-12)
+        XCTAssertEqual(t.veg[10 * c.n + 8], 0.13, accuracy: 1e-12)
+
+        // Gegenprobe: Snapshot-Restore vor dem 2. Aufruf leert vegScratch;
+        // beide Pfade müssen bit-identisch bleiben (kein Zustand im Scratch).
+        let restored = Terrain(allocating: c, seed: 1337)
+        restored.restore(t.state)
+
+        // 2. Aufruf: vegScratch aus updateVegClass darf nicht als Samen-Druck wirken.
+        t.updateVegetation(years: 10_000)
+        restored.updateVegetation(years: 10_000)
+        XCTAssertEqual(t.veg[9 * c.n + 8], 0.13, accuracy: 1e-12)
+        XCTAssertEqual(t.veg[10 * c.n + 8], 0.13, accuracy: 1e-12)
+        XCTAssertEqual(t.veg[10 * c.n + 10], 0.13, accuracy: 1e-12)
+        XCTAssertEqual(t.veg[4 * c.n + 5], 0.13, accuracy: 1e-12)
+        XCTAssertEqual(t.veg, restored.veg)
+        XCTAssertEqual(t.vegClass, restored.vegClass)
+        XCTAssertEqual(t.state.riparian, restored.state.riparian)
+    }
 }
