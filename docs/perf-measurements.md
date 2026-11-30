@@ -2879,12 +2879,10 @@ Rahmen: Apple M4 Max (16 Kerne, macOS, Load Average 2–8 durch parallele Builds
 In `Terrain.outletIncision`:
 - **Fusion des Inzisionsterms in `incisionCoeff` (vormals `areaPow`, umbenannt, weil der Puffer nicht mehr nur `A^m` hält):** Die Berechnung von `kFactor = kOut * max(0, 1 - 0.6 * ptf[pcls[k]] * veg[k]) * lith` und `(kFactor * dt) * pow(A, m)` erfolgt direkt im parallelen Vorab-Pass in den Puffer `incisionCoeff`.
 - **Eliminierung von `incisionKErode`:** Der separate Puffer `incisionKErode` (518.400 `Double`-Einträge = 4,15 MB residenter Arbeitsspeicher bei n = 720, einmal je Welt angelegt) und das zugehörige Klassen-Property in `Terrain` entfallen vollständig.
-- **Weniger Arbeit im seriellen Lauf:** Der serielle Lauf entlang `order` spart das Öffnen des `incisionKErode`-Puffers sowie den gestreuten Lesezugriff `pker[k]` je besuchter Zelle; die beiden Gleitkomma-Multiplikationen (`pker[k] * dt * pap[k]`) fallen nicht weg, sondern wandern aus dem seriellen Hot-Loop in den parallelen Vorab-Pass (`pap[k] / dist` im seriellen Loop).
+- **Weniger Arbeit im seriellen Lauf:** Der serielle Lauf entlang `order` spart das Öffnen des `incisionKErode`-Puffers sowie den gestreuten Lesezugriff `pker[k]` je besuchter Zelle; die beiden Gleitkomma-Multiplikationen (vorher `pker[k] * dt * pap[k]`) fallen nicht weg, sondern wandern aus dem seriellen Hot-Loop in den parallelen Vorab-Pass (`pcoef[k] / dist` im seriellen Loop).
 - **Bit-Identität:** Identische Gleitkomma-Assoziativität `(kFactor * dt) * pow(A, m)` und identische Operationen; alle Zustands-Fingerprints stimmen bit-identisch überein.
 
 ### Gemessen
-
-**Nachbesserung nach Review (ungestörte 6-Paar-Reihe nach Rebase auf `origin/main` `c673a30` sowie präzisierte Formulierung der Ersparnis).**
 
 #### Referenzmaschine (M4 Max nativ, nach Rebase auf `c673a30`)
 
@@ -2893,7 +2891,7 @@ Rahmen der Messreihe:
 - **Maschine:** Apple M4 Max (Referenz-Mac des Projekts, 16 Kerne, 64 GB RAM, macOS 27.2, Apple Swift 6.4.2).
 - **Konfiguration:** Produktions-Paarung aus `SimConfig.production` (n = 720, world = 112,4789), Seed 1337, Einlauf 100 × 100 Jahre, 30 Messschritte à dt = 100,0 — der simperf-Standard (`SimPerf/main.swift`).
 - **Aggregationsregel:** Kennzahl je Lauf ist das Block-MINIMUM aus `--repeat 3` (simperf-Semantik: der am wenigsten gestörte Block); der Pass-Wert stammt aus der Pass-Tabelle des LETZTEN Blocks desselben Laufs. Über die 6 Paare hinweg wird je Seite der Median über die Läufe angegeben (interleaved A/B, Reihenfolge abwechselnd).
-- **Anteil am Sim-Schritt:** `outletIncision` trägt nativ 4,2–4,8 % (~2,4–2,6 ms von ~54 ms).
+- **Anteil am Sim-Schritt:** `outletIncision` trägt nativ 4,2–4,8 % (gemessene Spanne 2,29–2,69 ms von 53,2–57,2 ms, s. Tabelle).
 
 Verschränkte A/B-Messung in einer Sitzung (6 Paare mit wechselnder Reihenfolge, je `--repeat 3`):
 
@@ -2913,7 +2911,7 @@ Aggregation über alle 6 Paare (M4 Max nativ):
 #### Historische Messreihe (`agentbox`, vor Rebase auf `a243e25`)
 
 - **Maschine:** Linux-Host `agentbox` (Debian 13 trixie, 4 vCPUs AMD EPYC-Genoa, 7,8 GB RAM), Swift 6.3.3 (`swift-6.3.3-RELEASE`).
-- **Anteil am Sim-Schritt:** `outletIncision` trug dort 6,2–7,0 % (~9,0–10,0 ms von ~145–150 ms).
+- **Anteil am Sim-Schritt:** `outletIncision` lag dort bei 9,02–10,74 ms von 140,5–161,2 ms je Schritt (gemessene Spannen der drei Paare unten).
 - **3 Paare interleaved (`--repeat 3`):**
   - Paar 1 (Laufreihenfolge Basis, dann Opt): Schritt Basis 148,8 / Opt 146,8 ms (−2,0 ms), Pass Basis 9,95 / Opt 9,07 ms (−0,88 ms / −8,8 %)
   - Paar 2 (Laufreihenfolge Opt, dann Basis): Schritt Basis 147,5 / Opt 140,5 ms (−7,0 ms), Pass Basis 10,74 / Opt 9,02 ms (−1,72 ms / −16,0 %)
@@ -2922,11 +2920,4 @@ Aggregation über alle 6 Paare (M4 Max nativ):
 
 ### Bit-Identität
 
-Fingerprints (`simperf --hash`) auf allen vier Standard-Konfigurationen exakt identisch (Pro-Maschine-Vergleich, AGENTS.md):
-
-| Seed / Konfiguration | `agentbox` (Swift 6.3.3, Basis `a243e25`) | M4 Max nativ (Swift 6.4.2, Basis `c673a30`) |
-| --- | --- | --- |
-| Seed 1337, dt = 100 | `d83b629fa79aa144` == `d83b629fa79aa144` | `95cf93ca1b40985c` == `95cf93ca1b40985c` |
-| Seed 1337, dt = 15 | `33303214b99a9487` == `33303214b99a9487` | `a93e0729286f6c0d` == `a93e0729286f6c0d` |
-| Seed 42, dt = 100 | `86d6a5cc13ce2a92` == `86d6a5cc13ce2a92` | `a72e6d01015a9dfa` == `a72e6d01015a9dfa` |
-| Seed 20, dt = 100 | `876aee34771e364d` == `876aee34771e364d` | `a8ce12a8b6feb8fb` == `a8ce12a8b6feb8fb` |
+Alle geprüften `simperf --hash`-Fingerabdrücke (`Seed 1337 / dt = 100`, `Seed 1337 / dt = 15`, `Seed 42 / dt = 100`, `Seed 20 / dt = 100`) sind auf derselben Maschine vor und nach der Änderung exakt bit-identisch: auf `agentbox` (Swift 6.3.3, Basis `a243e25`) und auf dem Referenz-Mac (Swift 6.4.2, Basis `c673a30` und erneut nach dem Rebase auf `8dc488f`). Pro-Maschine-Vergleich, keine Hex-Werte im Repo (AGENTS.md).
