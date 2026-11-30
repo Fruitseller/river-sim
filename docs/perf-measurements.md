@@ -2996,6 +2996,7 @@ Basis `origin/main` (`8dc488f`), Opt = Stand dieses PRs nach Rebase; Apple M4 Ma
 
 - **Pass `updateVegetation`:** Median `2,54 → 1,96 ms/Schritt`, Anteil am Sim-Schritt Median `4,35 % → 3,4 %`; gepaartes Delta Median **`−0,58 ms/Schritt` (rund `−23 %`), 6/6 Paare schneller**.
 - **Sim-Schritt:** Median Schritt-Min `57,2 → 56,25 ms`, gepaartes Delta Median `−1,15 ms` (rund `−2 %`), 6/6 Paare schneller. Das Schritt-Delta ist größer als das Pass-Delta und liegt damit im Rauschen des Gesamtschritts; belastbar ist das durchgehend gleiche Vorzeichen, nicht die Größe. Der erwartbare Gewinn ist das Pass-Delta, also rund `1 %` des Schritts.
+- **Gegenprobe nach Rebase auf `main` `e75bee9`** (nach dem Braid-Pass-Umbau, 4 verschränkte Paare, gleiche Maschine und Konfiguration, Load 6,4): Pass `updateVegetation` Median `2,23 → 1,69 ms/Schritt` (Anteil `4,35 % → 3,3 %`), gepaartes Delta Median `−0,54 ms`, 4/4 Paare schneller; Schritt-Min `48,6–49,5 ms` auf beiden Seiten (im Rauschen). Fingerprints unverändert.
 - Eine erste Reihe auf demselben Stand unter stärkerer Fremdlast (Load bis 15,8, Basis `c673a30`) ergab im Pass `3,02 → 2,24 ms` (6/6 Paare schneller, Δ Median `−0,78 ms`).
 
 #### Überholter Zwischenstand: Nachmessung MIT bedingten Schreibzugriffen nach Rebase auf `c673a30` (Apple M4 Max, 5 verschränkte A/B-Paare)
@@ -3048,7 +3049,7 @@ Rahmen der ursprünglichen Messreihe:
 
 ### Bit-Identität
 
-Fingerprints (`simperf --hash`, Pro-Maschine-Vergleich, Produktions-Config mit `vegDispersalRadius = 2`) vor und nach der Änderung für alle vier Seed-/Zeitschritt-Konfigurationen exakt identisch; bei `vegDispersalRadius < 0,5` ändert die Nullradius-Korrektur das Ergebnis bewusst (s. o.). Für den gemergten Stand belegt das die M4-Max-Spalte (zuletzt gegen `main` `0b2670b`, gleiche Werte wie gegen `62b577f`, `eed5b36`, `8dc488f` und `c673a30`); die Linux-Spalte stammt von einem frühen PR-Stand (gegen `a243e25`, mit bedingten Schreibzugriffen) und ist für den gemergten Code nicht nachgemessen; zusätzlich prüft `VegetationTests` in CI dauerhaft die Äquivalenz der separablen 7×7-Dilatation über Randfälle und kleine Gitter (`n ∈ {1, 2, 3, 5, 7, 8, 16}`) und die der 5-Zeilen-Dispersal-Reduktion auf den Innenzellen `2..<n-2` (`n = 5, 7, 16`; nur diese liest `updateVegetation`).
+Fingerprints (`simperf --hash`, Pro-Maschine-Vergleich, Produktions-Config mit `vegDispersalRadius = 2`) vor und nach der Änderung für alle vier Seed-/Zeitschritt-Konfigurationen exakt identisch; bei `vegDispersalRadius < 0,5` ändert die Nullradius-Korrektur das Ergebnis bewusst (s. o.). Für den gemergten Stand belegt das die M4-Max-Spalte (zuletzt gegen `main` `e75bee9`, gleiche Werte wie gegen `0b2670b`, `62b577f`, `eed5b36`, `8dc488f` und `c673a30`); die Linux-Spalte stammt von einem frühen PR-Stand (gegen `a243e25`, mit bedingten Schreibzugriffen) und ist für den gemergten Code nicht nachgemessen; zusätzlich prüft `VegetationTests` in CI dauerhaft die Äquivalenz der separablen 7×7-Dilatation über Randfälle und kleine Gitter (`n ∈ {1, 2, 3, 5, 7, 8, 16}`) und die der 5-Zeilen-Dispersal-Reduktion auf den Innenzellen `2..<n-2` (`n = 5, 7, 16`; nur diese liest `updateVegetation`).
 
 | Seed / Konfiguration | Linux x86_64, früher PR-Stand (`a243e25` vs. Opt) | Apple M4 Max Swift 6, gemergter Stand (`main` vs. Opt) | Status |
 | --- | --- | --- | --- |
