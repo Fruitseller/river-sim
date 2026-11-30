@@ -3710,7 +3710,7 @@ public final class Terrain {
     /// PERF (Runde 7): Alle ENTSCHEIDUNGEN, die während des Passes NICHT vom
     /// laufend veränderten Bett abhängen, laufen vorab und parallel: die
     /// Gate-Kette (Meer/Breack-Fläche/Beckenwasser/Weltrand) als Int8 in
-    /// `incisionGate` und der kombinierte Inzisionsfaktor `(kErode * dt) * pow(A, m)`
+    /// `incisionGate` und der kombinierte Inzisionsfaktor `(kFactor * dt) * pow(A, m)`
     /// in `incisionCoeff`. Bit-identisch, weil der Pass nur je BESUCHTER Zelle
     /// schreibt (`h`/`sed`/`rock` an `k` selbst) — jede Zelle sieht also bei
     /// ihrem Besuch noch exakt die Werte des Pass-Starts — und weil
@@ -3737,10 +3737,10 @@ public final class Terrain {
         // größte Einzelposten des Passes (Messung: mit einer Multiplikation statt
         // pow fiel er von 41 auf 25 ms). `area` ändert sich WÄHREND des Passes
         // nicht, also läuft die Potenz vorab und parallel (bit-identisch).
-        // Seit perf-measurements §XV steckt der ganze Inzisionsterm
+        // Seit perf-measurements §XVI steckt der ganze Inzisionsterm
         // `(kFactor * dt) * pow(A, m)` in diesem Puffer: kein eigener
-        // `kErode`-Puffer mehr (bei n = 720 4,15 MB), kein gestreuter Lesezugriff
-        // im seriellen Lauf, die zwei Multiplikationen laufen im Vorab-Pass.
+        // `incisionKErode`-Puffer mehr (bei n = 720 4,15 MB), ein gestreuter
+        // Lesezugriff weniger im seriellen Lauf, die zwei Multiplikationen laufen im Vorab-Pass.
         if incisionCoeff.count != cnt { incisionCoeff = .init(repeating: 0, count: cnt) }
         if incisionGate.count != cnt { incisionGate = .init(repeating: 0, count: cnt) }
         incisionCoeff.withUnsafeMutableBufferPointer { apb in
@@ -3797,7 +3797,7 @@ public final class Terrain {
                     }
                     pgate[k] = g
                     // Inaktive Zellen (g == 0: Meer, See) übergeht die
-                    // serielle Schleife; pow(A, m) und kErode werden dort nie
+                    // serielle Schleife; pow(A, m) und kFactor werden dort nie
                     // gelesen und müssen gar nicht erst berechnet werden.
                     // (Eis-Zellen rechnen mit — der Funnel verwirft.)
                     guard g != 0 else { continue }
