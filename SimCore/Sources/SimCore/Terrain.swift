@@ -2669,8 +2669,9 @@ public final class Terrain {
                         // BETT-Klasse: die Quellmaske-Zellen SELBST sind der
                         // Wasserlauf, und ein Flussbett trägt kein Gehölz.
                         // Nach der Dilatation gilt `riparian == 1` exakt für die
-                        // Maskenzellen (dst = max(src, 0.65·maxNb) hält 1.0 und
-                        // hebt Nicht-Masken-Zellen auf höchstens 0.65) — das
+                        // Maskenzellen (Abstand d = 0 ergibt 1.0, jede andere
+                        // Zelle höchstens w1 = 0.65 über `lut` bzw. `min(w1, …)`
+                        // der separablen Dilatation) — das
                         // identifiziert das Bett ohne Zusatzpuffer. Dieselbe
                         // Doktrin wie meanderStamp, das die Bett-Vegetation
                         // wegreißt (testMeanderStampKillsBedVegetation).

@@ -2977,13 +2977,12 @@ In `Terrain.updateVegClass` und `Terrain.updateVegetation` ([`Terrain.swift`](..
   - Im vertikalen Dispersal-Pass (`dr == 2`, innere Zeilen `2 ≤ j < nn - 2`) werden die 5 Quellzeilen in einem Durchgang links-assoziativ reduziert (`max(max(max(max(r0[i], r1[i]), r2[i]), r3[i]), r4[i])`), statt pro Zeile 4× Zwischenwerte in `vegScratch` zu lesen und zu schreiben.
 - **Verhaltensänderung bei `vegDispersalRadius < 0,5` (`dr == 0`, Fehler-Fix, nicht bit-identisch):** Der Samen-Druck liest dann `veg[k]` (das 1×1-Nachbarschafts-Maximum) statt des veralteten `vegScratch`-Rests. Auf `main` war das die zweite Dilatationsrunde der Flussnähe aus dem vorigen `updateVegClass`-Aufruf, ein Zustand im Scratch, den ein Snapshot-Restore nicht mitnahm. Wächter: `VegetationTests.testZeroDispersalRadiusReadsOwnVegWithoutScratchLeakAcrossCalls`.
 - **Mini-Gitter:** Schutzbedingungen `nn > 4` (Hauptschleifen über `2..<(nn - 2)`), `nn > 0` (`updateVegClass`) und der halboffene Bereich `(jStart + 1)..<(jEnd + 1)` verhindern Abstürze bei `n < 5` bzw. `n = 1`; das brauchen erst die Orakel-Tests auf kleinen Gittern. Bei Produktionsgrößen ohne Wirkung.
-- **Zurückgenommen (Review):** Bedingte Schreibzugriffe (`if pveg[k] != 0`, `if target != 0 || pveg[k] != 0`, `if pcls[k] != cls`) waren nicht einzeln gemessen und hätten `−0.0` in `veg` stehen lassen; die Schreibzugriffe sind wieder unbedingt wie auf `main`. Maßgeblich ist die Ergebnis-Nachmessung unten; die frühere Messung mit ihnen ist als überholter Zwischenstand gekennzeichnet.
 
 ### Gemessen
 
-#### Ergebnis: Nachmessung des gemergten Stands (ohne bedingte Schreibzugriffe; Apple M4 Max, 6 verschränkte A/B-Paare)
+#### Apple M4 Max, 6 verschränkte A/B-Paare
 
-Basis `origin/main` (`8dc488f`), Opt = Stand dieses PRs nach Rebase; Apple M4 Max (16 Kerne), Apple Swift `6.4.2`, Release-Build im Swift-6-Modus, `SimConfig.production` (`n = 720`, `world = 112.4789`), Seed `1337`, Einlauf `100 × 100.0` Jahre, Messung `30` Schritte à `dt = 100.0`, `simperf --repeat 3`, Reihenfolge je Paar abwechselnd. Aggregation: Schritt-Min = Minimum der 3 Blöcke; Pass-Wert und Anteil aus der Pass-Tabelle des letzten Blocks. Host nicht exklusiv (Load 2,6 vor, 8,6–9,2 während der Reihe; parallele Builds anderer Worktrees). Fingerprints (Seeds 1337/42/20 bei `dt = 100`, 1337 bei `dt = 15`) bit-identisch zu `main` (`95cf93ca1b40985c`, `a72e6d01015a9dfa`, `a8ce12a8b6feb8fb`, `a93e0729286f6c0d`).
+Basis `origin/main` (`8dc488f`), Opt = Stand dieses PRs nach Rebase; Apple M4 Max (16 Kerne), Apple Swift `6.4.2`, Release-Build im Swift-6-Modus, `SimConfig.production` (`n = 720`, `world = 112.4789`), Seed `1337`, Einlauf `100 × 100.0` Jahre, Messung `30` Schritte à `dt = 100.0`, `simperf --repeat 3`, Reihenfolge je Paar abwechselnd. Aggregation: Schritt-Min = Minimum der 3 Blöcke; Pass-Wert und Anteil aus der Pass-Tabelle des letzten Blocks. Host nicht exklusiv (Load 2,6 vor, 8,6–9,2 während der Reihe; parallele Builds anderer Worktrees).
 
 | Paar (Reihenfolge) | Basis Schritt-Min | Opt Schritt-Min | Δ Schritt | Basis `updateVegetation` (Anteil) | Opt `updateVegetation` (Anteil) | Δ Pass |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -2997,63 +2996,7 @@ Basis `origin/main` (`8dc488f`), Opt = Stand dieses PRs nach Rebase; Apple M4 Ma
 - **Pass `updateVegetation`:** Median `2,54 → 1,96 ms/Schritt`, Anteil am Sim-Schritt Median `4,35 % → 3,4 %`; gepaartes Delta Median **`−0,58 ms/Schritt` (rund `−23 %`), 6/6 Paare schneller**.
 - **Sim-Schritt:** Median Schritt-Min `57,2 → 56,25 ms`, gepaartes Delta Median `−1,15 ms` (rund `−2 %`), 6/6 Paare schneller. Das Schritt-Delta ist größer als das Pass-Delta und liegt damit im Rauschen des Gesamtschritts; belastbar ist das durchgehend gleiche Vorzeichen, nicht die Größe. Der erwartbare Gewinn ist das Pass-Delta, also rund `1 %` des Schritts.
 - **Gegenprobe nach Rebase auf `main` `e75bee9`** (nach dem Braid-Pass-Umbau, 4 verschränkte Paare, gleiche Maschine und Konfiguration, Load 6,4): Pass `updateVegetation` Median `2,23 → 1,69 ms/Schritt` (Anteil `4,35 % → 3,3 %`), gepaartes Delta Median `−0,54 ms`, 4/4 Paare schneller; Schritt-Min `48,6–49,5 ms` auf beiden Seiten (im Rauschen). Fingerprints unverändert.
-- Eine erste Reihe auf demselben Stand unter stärkerer Fremdlast (Load bis 15,8, Basis `c673a30`) ergab im Pass `3,02 → 2,24 ms` (6/6 Paare schneller, Δ Median `−0,78 ms`).
-
-#### Überholter Zwischenstand: Nachmessung MIT bedingten Schreibzugriffen nach Rebase auf `c673a30` (Apple M4 Max, 5 verschränkte A/B-Paare)
-
-**Gilt nicht für den gemergten Code:** Dieser Stand enthielt noch die inzwischen zurückgenommenen bedingten Schreibzugriffe. Maßgeblich ist die Nachmessung oben (gepaart Median `−0,58 ms`, rund `−23 %` im Pass); die Zahlen hier bleiben nur als Protokoll stehen.
-
-Die ursprüngliche VM-Messung unten lief mit `-Xswiftc -swift-version -Xswiftc 5`. Um die Produktions-Konfiguration ohne Sprachmodus-Override zu prüfen (`.swiftLanguageMode(.v6)`, Issue #201) und das Reihenfolge-/Rauschverhalten über mehr Paare zu prüfen, wurde der damalige Stand (inkl. Nullradius-Korrektur `dr == 0` → `veg[k]`, noch mit bedingten Schreibzugriffen) gegen `origin/main` (`c673a30`) nachgemessen:
-
-- **Maschine:** Apple M4 Max (16 Kerne, `arm64-apple-macosx`), Apple Swift `6.4.2`, regulärer Release-Build (`swift build -c release --package-path SimCore --product simperf`, **Swift-6-Modus ohne Override**). Parallel liefen weitere Builds auf dem Host (sichtbar als Lastspitzen in Paar 3/4).
-- **Konfiguration:** `SimConfig.production` (`n = 720`, `world = 112.4789`), Seed `1337`, Einlauf `100 × 100.0` Jahre, Messung `30` Schritte à `dt = 100.0` (`simperf --repeat 3`).
-- **Aggregationsregel:** Gesamtwert je Lauf = Minimum der 3 Blöcke (`--repeat 3`); Pass-Wert `updateVegetation` = Eintrag im letzten Block (30 Aufrufe); Median über 5 verschränkte A/B-Paare in abwechselnder Reihenfolge (`Basis ↔ Opt`).
-
-| Paar (Reihenfolge) | Stand | Block 1 / 2 / 3 (ms/Schritt) | Schritt-Min | Pass `updateVegetation` | Δ Pass | Δ Schritt-Min |
-| --- | --- | --- | --- | --- | --- | --- |
-| Paar 1 (Basis → Opt) | Basis (`c673a30`) | `87,7 / 72,5 / 68,3` | `68,3` | `3,42 ms` (`5,0 %`) | — | — |
-| Paar 1 (Basis → Opt) | Opt | `75,8 / 73,7 / 67,3` | `67,3` | `2,48 ms` (`3,7 %`) | `−0,94 ms` (`−27,5 %`) | `−1,0 ms` |
-| Paar 2 (Opt → Basis) | Opt | `74,0 / 73,5 / 69,1` | `69,1` | `2,53 ms` (`3,7 %`) | `−2,41 ms` (`−48,8 %`) | `−2,3 ms` |
-| Paar 2 (Opt → Basis) | Basis (`c673a30`) | `95,6 / 71,4 / 77,3` | `71,4` | `4,94 ms` (`6,4 %`) | — | — |
-| Paar 3 (Basis → Opt) | Basis (`c673a30`) | `79,9 / 66,8 / 111,6` | `66,8` | `6,08 ms` (`5,4 %`) | — | — |
-| Paar 3 (Basis → Opt) | Opt | `153,9 / 95,2 / 96,2` | `95,2` | `2,79 ms` (`2,9 %`) | `−3,29 ms` (`−54,1 %`) | `+28,4 ms` |
-| Paar 4 (Opt → Basis) | Opt | `105,2 / 99,8 / 89,0` | `89,0` | `7,83 ms` (`8,8 %`) | `+2,54 ms` (`+48,0 %`) | `−6,5 ms` |
-| Paar 4 (Opt → Basis) | Basis (`c673a30`) | `101,3 / 97,9 / 95,5` | `95,5` | `5,29 ms` (`5,5 %`) | — | — |
-| Paar 5 (Basis → Opt) | Basis (`c673a30`) | `82,8 / 92,4 / 80,4` | `80,4` | `4,47 ms` (`5,6 %`) | — | — |
-| Paar 5 (Basis → Opt) | Opt | `68,3 / 66,9 / 64,1` | `64,1` | `2,25 ms` (`3,5 %`) | `−2,22 ms` (`−49,7 %`) | `−16,3 ms` |
-
-- **Pass `updateVegetation`:** Median `4,94 → 2,53 ms/Schritt` (`5,5 % → 3,7 %` Anteil), gepaartes Delta Median **`−2,22 ms/Schritt` (Paar 5: `−49,7 %`; Median der relativen Deltas `−48,8 %`; 4/5 Paare schneller, Minimum `3,42 → 2,25 ms`, `−34,2 %`)**.
-- **Gesamtschritt-Einordnung:** Median Schritt-Minimum `71,4 → 69,1 ms` (gepaartes Delta Median `−2,3 ms`, 4/5 Paare schneller; Minimum über alle Läufe `66,8 → 64,1 ms`, `−2,7 ms`). Weil `updateVegetation` nur ~`5 %` des Gesamtschritts ausmacht, liegt die reale Ersparnis (~`1–2,5 ms`) auf belasteten Hosts im Bereich der Hintergrundstreuung; die Pass-Verkürzung zeigt sich in 4 von 5 Paaren (Paar 4 invertiert, unter Fremdlast).
-
-#### Ursprüngliche VM-Messung (Linux 4 vCPUs, Vorstand — gilt nicht für den gemergten Code)
-
-Gemessen auf einem frühen PR-Stand gegen Basis `a243e25`, noch mit den bedingten Schreibzugriffen und ohne Nullradius-Korrektur. Nur als Protokoll.
-
-Rahmen der ursprünglichen Messreihe:
-- **Maschine:** Linux `6.12.113+deb13-amd64 x86_64`, 4 vCPUs (`AMD EPYC-Genoa Processor`), Swift `6.3.3` (`x86_64-unknown-linux-gnu`), Release-Build mit `-Xswiftc -swift-version -Xswiftc 5`.
-- **Konfiguration:** `SimConfig.production` (`n = 720`, `world = 112.4789`), Seed `1337`, Einlauf `100 × 100.0` Jahre, Messung `30` Schritte à `dt = 100.0` (`simperf --repeat 3`).
-- **Aggregationsregel:** Gesamtwert je Lauf = Minimum der 3 Blöcke (`--repeat 3`); Pass-Wert `updateVegetation` = Eintrag im letzten Block desselben Laufs (30 Aufrufe); Auswertung über 3 verschränkte A/B-Paare mit abwechselnder Reihenfolge (`Basis ↔ Opt`).
-- **Anteil am Sim-Schritt:** `updateVegetation` sinkt von median `5,1 %` (`7,65 ms`) auf median `3,4 %` (`5,33 ms`).
-
-| Paar (Reihenfolge) | Stand | Block 1 / 2 / 3 (ms/Schritt) | Schritt-Min | Pass `updateVegetation` | Δ Pass |
-| --- | --- | --- | --- | --- | --- |
-| Paar 1 (Basis → Opt) | Basis (`a243e25`) | `151,2 / 176,6 / 153,8` | `151,2` | `7,94 ms` (`5,2 %`) | — |
-| Paar 1 (Basis → Opt) | Opt | `164,5 / 166,5 / 156,7` | `156,7` | `5,33 ms` (`3,4 %`) | `−2,61 ms` (`−32,9 %`) |
-| Paar 2 (Opt → Basis) | Opt | `148,3 / 157,2 / 168,2` | `148,3` | `6,01 ms` (`3,6 %`) | `−1,63 ms` (`−21,3 %`) |
-| Paar 2 (Opt → Basis) | Basis (`a243e25`) | `155,4 / 151,7 / 153,2` | `151,7` | `7,64 ms` (`5,0 %`) | — |
-| Paar 3 (Basis → Opt) | Basis (`a243e25`) | `160,9 / 164,8 / 148,5` | `148,5` | `7,65 ms` (`5,1 %`) | — |
-| Paar 3 (Basis → Opt) | Opt | `157,6 / 160,3 / 151,7` | `151,7` | `5,13 ms` (`3,4 %`) | `−2,52 ms` (`−32,9 %`) |
-
-- **Pass `updateVegetation`:** Median `7,65 → 5,33 ms/Schritt`, gepaartes Delta über alle 3 Paare Median **`−2,52 ms/Schritt` (`−32,9 %` im letzten Block; Spanne `−1,63` bis `−2,61 ms`)**.
-- **Gesamtschritt-Einordnung:** Auf der 4-Kern-VM schwanken die großen Pässe (`priorityFlood` `34,76–38,64 ms`, `belt.parallel` `29,95–35,87 ms`) zwischen Blöcken und Prozessen um `±5–10 %` (bis ~25 ms innerhalb desselben Laufs). Die Pass-Einsparung von `~2,5 ms` (`~1,7 %` von ~151 ms) geht deshalb in den Gesamt-Blockminima im Rauschen unter (Median Schritt-Minimum `151,2 → 151,7 ms`).
 
 ### Bit-Identität
 
-Fingerprints (`simperf --hash`, Pro-Maschine-Vergleich, Produktions-Config mit `vegDispersalRadius = 2`) vor und nach der Änderung für alle vier Seed-/Zeitschritt-Konfigurationen exakt identisch; bei `vegDispersalRadius < 0,5` ändert die Nullradius-Korrektur das Ergebnis bewusst (s. o.). Für den gemergten Stand belegt das die M4-Max-Spalte (zuletzt gegen `main` `e75bee9`, gleiche Werte wie gegen `0b2670b`, `62b577f`, `eed5b36`, `8dc488f` und `c673a30`); die Linux-Spalte stammt von einem frühen PR-Stand (gegen `a243e25`, mit bedingten Schreibzugriffen) und ist für den gemergten Code nicht nachgemessen; zusätzlich prüft `VegetationTests` in CI dauerhaft die Äquivalenz der separablen 7×7-Dilatation über Randfälle und kleine Gitter (`n ∈ {1, 2, 3, 5, 7, 8, 16}`) und die der 5-Zeilen-Dispersal-Reduktion auf den Innenzellen `2..<n-2` (`n = 5, 7, 16`; nur diese liest `updateVegetation`).
-
-| Seed / Konfiguration | Linux x86_64, früher PR-Stand (`a243e25` vs. Opt) | Apple M4 Max Swift 6, gemergter Stand (`main` vs. Opt) | Status |
-| --- | --- | --- | --- |
-| Seed 1337, dt = 100 | `d83b629fa79aa144` == `d83b629fa79aa144` | `95cf93ca1b40985c` == `95cf93ca1b40985c` | bit-identisch |
-| Seed 42, dt = 100 | `86d6a5cc13ce2a92` == `86d6a5cc13ce2a92` | `a72e6d01015a9dfa` == `a72e6d01015a9dfa` | bit-identisch |
-| Seed 20, dt = 100 | `876aee34771e364d` == `876aee34771e364d` | `a8ce12a8b6feb8fb` == `a8ce12a8b6feb8fb` | bit-identisch |
-| Seed 1337, dt = 15 | `33303214b99a9487` == `33303214b99a9487` | `a93e0729286f6c0d` == `a93e0729286f6c0d` | bit-identisch |
+`simperf --hash` (Pro-Maschine-Vergleich, Produktions-Config mit `vegDispersalRadius = 2`) ist vor und nach der Änderung für Seed 1337/42/20 bei `dt = 100` und Seed 1337 bei `dt = 15` bit-identisch, zuletzt gegen `main` `e75bee9` auf dem M4 Max; die Werte stehen im PR #229. Bei `vegDispersalRadius < 0,5` ändert die Nullradius-Korrektur das Ergebnis bewusst (s. o.). Dauerhaft prüft `VegetationTests` in CI die Äquivalenz der separablen 7×7-Dilatation gegen drei Runden `dilateDamped` über Randfälle und kleine Gitter (`n ∈ {1, 2, 3, 5, 7, 8, 16}`) und die der 5-Zeilen-Dispersal-Reduktion gegen ein naives 5×5-Box-Maximum auf den Innenzellen `2..<n-2` (`n = 5, 7, 16`; nur diese liest `updateVegetation`).
