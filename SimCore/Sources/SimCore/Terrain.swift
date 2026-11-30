@@ -3733,12 +3733,14 @@ public final class Terrain {
         // 1-Element-Dummy und Faktor exakt 1.0 → bit-identische Arithmetik.
         let lithOn = lithErodeK.count == cnt
         let lithArr = lithOn ? lithErodeK : [1.0]
-        // PERF (Issue #43, perf-measurements §XIV): `pow(A, m)` je Zelle war mit ~16 ms/Schritt der
-        // größte Einzelposten des Passes. Der kombinierte Inzisionsterm
-        // `(kFactor * dt) * pow(A, m)` wird vorab parallel berechnet. Das spart
-        // 4,15 MB residenten Arbeitsspeicher, eliminiert im seriellen Hot-Loop
-        // einen gestreuten Lesezugriff je besuchter Zelle und verlagert zwei
-        // Multiplikationen aus der seriellen Schleife in den parallelen Vorab-Pass.
+        // PERF (Issue #43): `pow(A, m)` je Zelle war damals mit ~16 ms/Schritt der
+        // größte Einzelposten des Passes (Messung: mit einer Multiplikation statt
+        // pow fiel er von 41 auf 25 ms). `area` ändert sich WÄHREND des Passes
+        // nicht, also läuft die Potenz vorab und parallel (bit-identisch).
+        // Seit perf-measurements §XV steckt der ganze Inzisionsterm
+        // `(kFactor * dt) * pow(A, m)` in diesem Puffer: kein eigener
+        // `kErode`-Puffer mehr (bei n = 720 4,15 MB), kein gestreuter Lesezugriff
+        // im seriellen Lauf, die zwei Multiplikationen laufen im Vorab-Pass.
         if incisionCoeff.count != cnt { incisionCoeff = .init(repeating: 0, count: cnt) }
         if incisionGate.count != cnt { incisionGate = .init(repeating: 0, count: cnt) }
         incisionCoeff.withUnsafeMutableBufferPointer { apb in
