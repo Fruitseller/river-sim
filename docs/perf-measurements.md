@@ -2975,13 +2975,30 @@ In `Terrain.updateVegClass` und `Terrain.updateVegetation` ([`Terrain.swift`](..
   - Pass 2 reduziert 7 Zeilen vertikal (`r0`, `rm1..rm3`, `rp1..rp3`; innere Zeilen `3 ≤ j < nn - 3` ohne Randprüfungen) in einem linearen Durchgang nach `riparian`. Die bisherige Hilfsfunktion `dilateDamped` entfällt.
 - **5-Zeilen-Maximum (`updateVegetation`):**
   - Im vertikalen Dispersal-Pass (`dr == 2`, innere Zeilen `2 ≤ j < nn - 2`) werden die 5 Quellzeilen in einem Durchgang links-assoziativ reduziert (`max(max(max(max(r0[i], r1[i]), r2[i]), r3[i]), r4[i])`), statt pro Zeile 4× Zwischenwerte in `vegScratch` zu lesen und zu schreiben.
-- **Zurückgenommen (Review):** Bedingte Schreibzugriffe (`if pveg[k] != 0`, `if target != 0 || pveg[k] != 0`, `if pcls[k] != cls`) waren nicht einzeln gemessen und hätten `−0.0` in `veg` stehen lassen; die Schreibzugriffe sind wieder unbedingt wie auf `main`. Die zweite Nachmessung unten gilt für den Stand ohne sie.
+- **Zurückgenommen (Review):** Bedingte Schreibzugriffe (`if pveg[k] != 0`, `if target != 0 || pveg[k] != 0`, `if pcls[k] != cls`) waren nicht einzeln gemessen und hätten `−0.0` in `veg` stehen lassen; die Schreibzugriffe sind wieder unbedingt wie auf `main`. Maßgeblich ist die Ergebnis-Nachmessung unten; die frühere Messung mit ihnen ist als überholter Zwischenstand gekennzeichnet.
 
 ### Gemessen
 
-#### Nachmessung im Produktions-Swift-6-Modus nach Rebase auf `c673a30` (Apple M4 Max, 5 verschränkte A/B-Paare)
+#### Ergebnis: Nachmessung des gemergten Stands (ohne bedingte Schreibzugriffe; Apple M4 Max, 6 verschränkte A/B-Paare)
 
-Die ursprüngliche VM-Messung unten lief mit `-Xswiftc -swift-version -Xswiftc 5`. Um die Produktions-Konfiguration ohne Sprachmodus-Override zu prüfen (`.swiftLanguageMode(.v6)`, Issue #201) und das Reihenfolge-/Rauschverhalten über mehr Paare zu prüfen, wurde der finale Stand (inkl. Nullradius-Korrektur `dr == 0` → `veg[k]`) gegen `origin/main` (`c673a30`) nachgemessen:
+Nach Rücknahme der drei bedingten Schreibzugriffe gegen `origin/main` (`c673a30`), gleiche Maschine, Toolchain und Konfiguration wie im Zwischenstand unten, `simperf --repeat 3`, Reihenfolge je Paar abwechselnd; Host mit Fremdlast (Load 3,6 → 15,8 während der Reihe). Fingerprints (Seeds 1337/42/20 bei `dt = 100`, 1337 bei `dt = 15`) unverändert bit-identisch zu `main` (`95cf93ca1b40985c`, `a72e6d01015a9dfa`, `a8ce12a8b6feb8fb`, `a93e0729286f6c0d`).
+
+| Paar (Reihenfolge) | Basis `updateVegetation` | Opt `updateVegetation` | Δ |
+| --- | --- | --- | --- |
+| 1 (Basis → Opt) | `2,17 ms` | `1,73 ms` | `−0,44 ms` |
+| 2 (Opt → Basis) | `2,99 ms` | `1,73 ms` | `−1,26 ms` |
+| 3 (Basis → Opt) | `2,90 ms` | `2,39 ms` | `−0,51 ms` |
+| 4 (Opt → Basis) | `3,17 ms` | `2,27 ms` | `−0,90 ms` |
+| 5 (Basis → Opt) | `3,40 ms` | `2,21 ms` | `−1,19 ms` |
+| 6 (Opt → Basis) | `3,05 ms` | `2,40 ms` | `−0,65 ms` |
+
+- **Pass `updateVegetation`:** Median `3,02 → 2,24 ms/Schritt`, gepaartes Delta Median **`−0,78 ms/Schritt` (rund `−26 %`), 6/6 Paare schneller**. Die Ersparnis trägt die separable Dilatation samt fusionierter Dispersal-Reduktion; bedingte Schreibzugriffe sind dafür nicht nötig.
+
+#### Überholter Zwischenstand: Nachmessung MIT bedingten Schreibzugriffen nach Rebase auf `c673a30` (Apple M4 Max, 5 verschränkte A/B-Paare)
+
+**Gilt nicht für den gemergten Code:** Dieser Stand enthielt noch die inzwischen zurückgenommenen bedingten Schreibzugriffe. Maßgeblich ist die Nachmessung oben (`−0,78 ms`, rund `−26 %` im Pass); die Zahlen hier bleiben nur als Protokoll stehen.
+
+Die ursprüngliche VM-Messung unten lief mit `-Xswiftc -swift-version -Xswiftc 5`. Um die Produktions-Konfiguration ohne Sprachmodus-Override zu prüfen (`.swiftLanguageMode(.v6)`, Issue #201) und das Reihenfolge-/Rauschverhalten über mehr Paare zu prüfen, wurde der damalige Stand (inkl. Nullradius-Korrektur `dr == 0` → `veg[k]`, noch mit bedingten Schreibzugriffen) gegen `origin/main` (`c673a30`) nachgemessen:
 
 - **Maschine:** Apple M4 Max (16 Kerne, `arm64-apple-macosx`), Apple Swift `6.4.2`, regulärer Release-Build (`swift build -c release --package-path SimCore --product simperf`, **Swift-6-Modus ohne Override**). Parallel liefen weitere Builds auf dem Host (sichtbar als Lastspitzen in Paar 3/4).
 - **Konfiguration:** `SimConfig.production` (`n = 720`, `world = 112.4789`), Seed `1337`, Einlauf `100 × 100.0` Jahre, Messung `30` Schritte à `dt = 100.0` (`simperf --repeat 3`).
@@ -3002,21 +3019,6 @@ Die ursprüngliche VM-Messung unten lief mit `-Xswiftc -swift-version -Xswiftc 5
 
 - **Pass `updateVegetation`:** Median `4,94 → 2,53 ms/Schritt` (`5,5 % → 3,7 %` Anteil), gepaartes Delta Median **`−2,22 ms/Schritt` (`−48,8 %`; 4/5 Paare schneller, Minimum `3,42 → 2,25 ms`, `−34,2 %`)**.
 - **Gesamtschritt-Einordnung:** Median Schritt-Minimum `71,4 → 69,1 ms` (gepaartes Delta Median `−2,3 ms`, 4/5 Paare schneller; Minimum über alle Läufe `66,8 → 64,1 ms`, `−2,7 ms`). Weil `updateVegetation` nur ~`5 %` des Gesamtschritts ausmacht, liegt die reale Ersparnis (~`1–2,5 ms`) auf belasteten Hosts im Bereich der Hintergrundstreuung; die Pass-Verkürzung zeigt sich in 4 von 5 Paaren (Paar 4 invertiert, unter Fremdlast).
-
-#### Nachmessung ohne bedingte Schreibzugriffe (Apple M4 Max, 6 verschränkte A/B-Paare)
-
-Nach Rücknahme der drei bedingten Schreibzugriffe gegen `origin/main` (`c673a30`), gleiche Maschine, Toolchain und Konfiguration wie oben, `simperf --repeat 3`, Reihenfolge je Paar abwechselnd; Host mit Fremdlast (Load 3,6 → 15,8 während der Reihe). Fingerprints (Seeds 1337/42/20 bei `dt = 100`, 1337 bei `dt = 15`) unverändert bit-identisch zu `main` (`95cf93ca1b40985c`, `a72e6d01015a9dfa`, `a8ce12a8b6feb8fb`, `a93e0729286f6c0d`).
-
-| Paar (Reihenfolge) | Basis `updateVegetation` | Opt `updateVegetation` | Δ |
-| --- | --- | --- | --- |
-| 1 (Basis → Opt) | `2,17 ms` | `1,73 ms` | `−0,44 ms` |
-| 2 (Opt → Basis) | `2,99 ms` | `1,73 ms` | `−1,26 ms` |
-| 3 (Basis → Opt) | `2,90 ms` | `2,39 ms` | `−0,51 ms` |
-| 4 (Opt → Basis) | `3,17 ms` | `2,27 ms` | `−0,90 ms` |
-| 5 (Basis → Opt) | `3,40 ms` | `2,21 ms` | `−1,19 ms` |
-| 6 (Opt → Basis) | `3,05 ms` | `2,40 ms` | `−0,65 ms` |
-
-- **Pass `updateVegetation`:** Median `3,02 → 2,24 ms/Schritt`, gepaartes Delta Median **`−0,78 ms/Schritt` (rund `−26 %`), 6/6 Paare schneller**. Die Ersparnis trägt die separable Dilatation samt fusionierter Dispersal-Reduktion; bedingte Schreibzugriffe sind dafür nicht nötig.
 
 #### Ursprüngliche VM-Messung (Linux 4 vCPUs, historischer Bezug)
 

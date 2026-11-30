@@ -321,6 +321,11 @@ final class VegetationTests: XCTestCase {
         // 2. Aufruf: vegScratch aus updateVegClass darf nicht als Samen-Druck wirken.
         t.updateVegetation(years: 10_000)
         restored.updateVegetation(years: 10_000)
+        // Nur die Wasserzeile j = 8 trägt nach Pass 1 von `updateVegClass` einen
+        // Scratch-Rest ungleich 0 (1.0 bzw. 0.65 daneben); mit Leck stünde dort
+        // 0.75 bzw. 0.4875 statt der Eignung.
+        XCTAssertEqual(t.veg[8 * c.n + 8], 0.13, accuracy: 1e-12)
+        XCTAssertEqual(t.veg[8 * c.n + 9], 0.13, accuracy: 1e-12)
         XCTAssertEqual(t.veg[9 * c.n + 8], 0.13, accuracy: 1e-12)
         XCTAssertEqual(t.veg[10 * c.n + 8], 0.13, accuracy: 1e-12)
         XCTAssertEqual(t.veg[10 * c.n + 10], 0.13, accuracy: 1e-12)
