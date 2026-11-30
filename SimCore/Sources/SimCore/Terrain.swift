@@ -2476,7 +2476,7 @@ public final class Terrain {
                     // statt Relaxation. Auwald steht am tiefsten und säuft
                     // zuerst ab, dann Wald — emergent aus der Topografie.
                     if phf[k] - ph[k] > killDepth {
-                        if pveg[k] != 0 { pveg[k] -= pveg[k] * fKill }
+                        pveg[k] -= pveg[k] * fKill
                         continue
                     }
                     var target = 0.0
@@ -2513,9 +2513,7 @@ public final class Terrain {
                             target *= max(0, 1 - disturbSuppress * pdist[k])
                         }
                     }
-                    if target != 0 || pveg[k] != 0 {
-                        pveg[k] += (target - pveg[k]) * f
-                    }
+                    pveg[k] += (target - pveg[k]) * f
                 }
             }
             }
@@ -2694,7 +2692,7 @@ public final class Terrain {
                             cls = 1
                         }
                     }
-                    if pcls[k] != cls { pcls[k] = cls }
+                    pcls[k] = cls
                 }
             }
             }
