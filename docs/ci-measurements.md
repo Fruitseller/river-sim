@@ -115,6 +115,15 @@ mit 0,08 s. Kein Budget-Posten. Gegenprobe in CI: der Job `test` lag auf dem
 PR-Head bei **6:41 min** (Lauf vom 2026-08-31), weiter klar unter dem
 15-min-Budget.
 
+**Nachtrag PR #231 (`braidPass` parallel):** ein neuer Wächter,
+`BraidPassTests.testBraidPassMatchesSerialReferenceOnOddGridAndCappedBasin`
+(bitgenauer Vergleich gegen die serielle Referenz: ein Welt-Paar n = 193 über
+5 Schritte, vier Paare n = 256 über je 4 Schritte, inkrementell statt je
+Schritt neu generiert). Laufzeit **1,6 s** (release, M4-Max-Referenz-Mac) bzw.
+**1,7 s** im CI-Image `swift:6.3.3-jammy` (Docker auf demselben Mac). Die
+Vorfassung mit je Schritt neu generierten Welten brauchte auf dem Runner 4,2 s.
+Kein Budget-Posten.
+
 ### Godot-Vertrag (Job `godot-contract`)
 
 Lokal gemessen im Worktree gegen den geteilten Build-Cache des Haupt-Repos

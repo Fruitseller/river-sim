@@ -241,3 +241,28 @@ func builtRibbons(_ terrain: Terrain,
     ribbons.build(terrain, hscale: hscale, lift: lift)
     return ribbons
 }
+
+/// Seeds und Schrittzahl, auf denen `BraidPassTests` die seltenen Ränder des
+/// parallelen `braidPass` im gedeckelten Becken-Regime (#11, κ = 6, n = 256,
+/// dt = 200) bitgenau gegen die serielle Referenz prüft: den umgeordneten
+/// `floodParent` und den Sill-Zweig (`maxScour < 0`), dessen Fall mit
+/// vorgezogener `st == 1`-Ablagerung je Seed und Schritt nur 0–2-mal vorkommt.
+///
+/// Dieselbe Doktrin wie oben: gepinnt ist die Welt, an der die Abdeckung
+/// gemessen wurde. Welcher Seed den Fall trifft, hängt an der System-libm, deshalb
+/// sind die Seeds auf BEIDEN Plattformen ausgezählt (Summe über Schritte 1–4,
+/// Sill-Fälle / davon mit vorgezogener Ablagerung):
+///
+/// | Seed | macOS (M4 Max) | Linux-CI (`swift:6.3.3-jammy`) |
+/// | --- | --- | --- |
+/// | 1337 | 0 / 0 | 2 / 2 |
+/// | 2024 | 8 / 2 | 2 / 2 |
+/// | 8675309 | 4 / 0 | 11 / 4 |
+/// | 77 | 5 / 1 | 6 / 1 |
+/// | Summe | 17 / 3 | 21 / 9 |
+///
+/// Seed 1337 bleibt drin, weil er den `floodParent`-Fall am häufigsten trifft.
+/// Kippt eine der Summen auf einer Plattform auf 0, wird hier ein Seed ergänzt,
+/// nicht die Schranke im Test gesenkt.
+let braidSillSeeds: [UInt32] = [1337, 2024, 8675309, 77]
+let braidSillSteps = 4

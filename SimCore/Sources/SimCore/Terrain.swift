@@ -270,6 +270,11 @@ public final class Terrain {
     private var basinCells: [Int32] // Zellen des aktuellen Beckens (Bilanz-Sortierung)
     private var basinSlots: [Int32] // deren Plätze in `order` (lokale Umsortierung)
     private var orderPos: [Int32]   // Umkehrabbildung zu `order` (nur beim Deckeln gefüllt)
+    /// `orderPos` passt zu `order` und `endorheicBasin` DIESES Flow-Laufs:
+    /// gesetzt zusammen mit `orderPos` in `capEndorheicBasins`, gelöscht vor
+    /// jedem Deckeln (`floodAndRoute`) und beim Laden. `braidPass` liest
+    /// `orderPos` nur, wenn das hier steht.
+    private var orderPosValid = false
     public private(set) var receiver: [Int32] // Abfluss-Nachbar (-1 = Senke/Meer)
     /// Einzugsgebiet (Single-Flow/D8 → Erosion). Ohne `cfg.rainWeightedFlow`
     /// reine Zellflächen; mit Schalter (Produktion) ABFLUSS = Fläche ×
@@ -2708,6 +2713,7 @@ public final class Terrain {
         // Schritt für Schritt weiter absenken kann). Pass 1 ist deshalb immer die
         // vollständige, verdunstungs-freie Entwässerung.
         mark("clearEndorheicBasins")
+        orderPosValid = false
         clearEndorheicBasins()
         mark("computeReceiversAndArea")
         computeReceiversAndArea()
@@ -3132,6 +3138,7 @@ public final class Terrain {
                             for t in lo..<hi { ppos[Int(pord[t])] = Int32(t) }
                         }
                         orderPosBuilt = true
+                        orderPosValid = true
                     }
                     slots.removeAll(keepingCapacity: true)
                     for kk in cells { slots.append(ppos[Int(kk)]) }
@@ -3479,11 +3486,11 @@ public final class Terrain {
         // abgesenkten Beckenzellen stehen bleiben) sichert `orderPos` exakt das
         // Verhalten des seriellen Rückwärtslaufs (bit-identisch).
         if braidStatus.count != cnt { braidStatus = .init(repeating: 0, count: cnt) }
-        let hasCappedBasin = endorheicBasin.withUnsafeBufferPointer { eb -> Bool in
-            let p = eb.baseAddress!
-            for k in 0..<cnt where p[k] != .none { return true }
-            return false
-        }
+        // Gedeckelte Becken gibt es genau dann, wenn `capEndorheicBasins` in
+        // diesem Flow-Lauf `orderPos` gebaut hat (jedes gedeckelte Becken
+        // sortiert `order` um). Der Schalter ist damit an die Gültigkeit von
+        // `orderPos` gebunden statt an einen Scan über `endorheicBasin`.
+        let hasCappedBasin = orderPosValid
         // Pass 1a (linear über k): Status-Maske ohne False Sharing aufbauen.
         hf.withUnsafeBufferPointer { hfb in
         areaMFD.withUnsafeBufferPointer { amb in
@@ -8332,6 +8339,7 @@ extension Terrain {
         hf = s.hf; waterLevel = s.waterLevel; lakeBalance = s.lakeBalance
         saltCrust = s.saltCrust; endorheicInflow = s.endorheicInflow
         endorheicBasin = s.endorheicBasin.map(BasinRole.init(persisted:)); playaBed = s.playaBed
+        orderPosValid = false
         receiver = s.receiver; order = s.order; floodParent = s.floodParent
         area = s.area; areaMFD = s.areaMFD
         isChannel = s.isChannel; streamMap = s.streamMap; streamRate = s.streamRate

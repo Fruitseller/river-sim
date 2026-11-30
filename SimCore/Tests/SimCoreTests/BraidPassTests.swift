@@ -155,27 +155,31 @@ final class BraidPassTests: XCTestCase {
         return stats
     }
 
-    private func assertBitIdenticalBraidPass(
-        cfg: SimConfig, seed: UInt32, warmupSteps: Int, warmupDt: Double, testDt: Double,
-        label: String
-    ) -> SerialStats {
+    /// Ein Welt-Paar schreitet `steps` Schritte voran; nach jedem Schritt laufen
+    /// `computeFlow`, dann `braidPass` (Paar A) bzw. die serielle Referenz (Paar B),
+    /// und beide Welten werden bitgenau verglichen. Weil sie danach identisch
+    /// sind, geht dasselbe Paar weiter, statt je Schritt neu zu generieren.
+    /// Rückgabe: Zähler je Schritt.
+    private func assertBitIdenticalBraidPassSeries(
+        cfg: SimConfig, seed: UInt32, steps: Int, dt: Double, label: String
+    ) -> [SerialStats] {
         let tFast = Terrain(config: cfg, seed: seed)
         let tRef = Terrain(config: cfg, seed: seed)
-        for _ in 0..<warmupSteps {
-            tFast.step(dtYears: warmupDt)
-            tRef.step(dtYears: warmupDt)
+        var perStep: [SerialStats] = []
+        for stepIdx in 1...steps {
+            tFast.step(dtYears: dt)
+            tRef.step(dtYears: dt)
+            tFast.computeFlow(includeMFD: true, dtYears: dt)
+            tRef.computeFlow(includeMFD: true, dtYears: dt)
+            tFast.braidPass(dt: dt)
+            perStep.append(runSerialReferenceBraidPass(tRef, dt: dt))
+            let l = "\(label) step \(stepIdx)"
+            assertBitIdenticalArray(tFast.h, tRef.h, label: "\(l): h")
+            assertBitIdenticalArray(tFast.sed, tRef.sed, label: "\(l): sed")
+            assertBitIdenticalArray(tFast.rock, tRef.rock, label: "\(l): rock")
+            XCTAssertEqual(tFast.fingerprint(), tRef.fingerprint(), "\(l): fingerprint")
         }
-        tFast.computeFlow(includeMFD: true, dtYears: testDt)
-        tRef.computeFlow(includeMFD: true, dtYears: testDt)
-
-        tFast.braidPass(dt: testDt)
-        let stats = runSerialReferenceBraidPass(tRef, dt: testDt)
-
-        assertBitIdenticalArray(tFast.h, tRef.h, label: "\(label): h")
-        assertBitIdenticalArray(tFast.sed, tRef.sed, label: "\(label): sed")
-        assertBitIdenticalArray(tFast.rock, tRef.rock, label: "\(label): rock")
-        XCTAssertEqual(tFast.fingerprint(), tRef.fingerprint(), "\(label): fingerprint")
-        return stats
+        return perStep
     }
 
     private func assertBitIdenticalArray(
@@ -201,10 +205,9 @@ final class BraidPassTests: XCTestCase {
         var prodOdd = SimConfig.production
         prodOdd.n = 193
         prodOdd.world = Double(prodOdd.n) * SimConfig.production.cellSize
-        let oddStats = assertBitIdenticalBraidPass(
-            cfg: prodOdd, seed: 42, warmupSteps: 5, warmupDt: 100, testDt: 100,
-            label: "odd-production-193")
-        XCTAssertGreaterThan(oddStats.activeCells, 0)
+        let oddStats = assertBitIdenticalBraidPassSeries(
+            cfg: prodOdd, seed: 42, steps: 5, dt: 100, label: "odd-production-193")
+        XCTAssertGreaterThan(oddStats.reduce(0) { $0 + $1.activeCells }, 0)
 
         // Trockenes Becken-Regime aus #11 (`EndorheicEvaporation`, κ = 6):
         // erzwingt verdunstungs-gedeckelte Becken mit umgeordneter `order`
@@ -217,39 +220,24 @@ final class BraidPassTests: XCTestCase {
         dry.endorheicEvaporation = true
         dry.endorheicEvapRatio = 6
         dry.endorheicResponseYears = 0
-        dry.braidMinCells = 5 // mehr flache Seezellen aktiv, damit die Kante sicher feuert
-        var totalInvertedFp = 0
-        var totalInvertedFpCarry = 0
-        for stepIdx in 1...4 {
-            let s = assertBitIdenticalBraidPass(
-                cfg: dry, seed: 1337, warmupSteps: stepIdx, warmupDt: 200, testDt: 200,
-                label: "capped-basin-step-\(stepIdx)")
-            totalInvertedFp += s.invertedFloodParentToSt1
-            totalInvertedFpCarry += s.invertedFloodParentWithCarry
+        dry.braidMinCells = 5 // mehr flache Seezellen aktiv, damit die Kanten sicher feuern
+        var total = SerialStats()
+        for seed in braidSillSeeds {
+            for s in assertBitIdenticalBraidPassSeries(
+                cfg: dry, seed: seed, steps: braidSillSteps, dt: 200, label: "capped-basin-seed-\(seed)") {
+                total.invertedFloodParentToSt1 += s.invertedFloodParentToSt1
+                total.invertedFloodParentWithCarry += s.invertedFloodParentWithCarry
+                total.sillScour += s.sillScour
+                total.sillScourCarry += s.sillScourCarry
+            }
         }
-        XCTAssertGreaterThan(totalInvertedFp, 0,
+        XCTAssertGreaterThan(total.invertedFloodParentToSt1, 0,
                              "Wächter muss den umgeordneten floodParent→st==1-Fall auslösen")
-        XCTAssertGreaterThan(totalInvertedFpCarry, 0,
+        XCTAssertGreaterThan(total.invertedFloodParentWithCarry, 0,
                              "Wächter muss den Fall mit echter Fracht (qin - dep > 0) auslösen")
-
-        // Sill-Zweig (`maxScour < 0`-Sentinel): Scour an einer trockenen Sill-Zelle,
-        // deren tieferer MFD-Nachbar im gedeckelten Becken schon besucht ist. Seed
-        // 1337 trifft ihn in diesem Regime nicht, Seed 2024 schon. Welcher Schritt
-        // den Fall mit belieferten `st == 1`-Nachbarn (vorgezogene Ablagerung)
-        // enthält, hängt an der System-libm: macOS Schritt 1 und 4, Linux-CI
-        // (glibc, `swift:6.3.3-jammy`) nur Schritt 2. Deshalb laufen alle vier.
-        var totalSill = 0
-        var totalSillCarry = 0
-        for stepIdx in 1...4 {
-            let s = assertBitIdenticalBraidPass(
-                cfg: dry, seed: 2024, warmupSteps: stepIdx, warmupDt: 200, testDt: 200,
-                label: "capped-basin-sill-step-\(stepIdx)")
-            totalSill += s.sillScour
-            totalSillCarry += s.sillScourCarry
-        }
-        XCTAssertGreaterThan(totalSill, 0,
+        XCTAssertGreaterThan(total.sillScour, 0,
                              "Wächter muss den Sill-Scour-Zweig (Live-Lesen von bed.h) auslösen")
-        XCTAssertGreaterThan(totalSillCarry, 0,
+        XCTAssertGreaterThan(total.sillScourCarry, 0,
                              "Wächter muss den Sill-Zweig mit vorgezogener st==1-Ablagerung auslösen")
     }
 }
