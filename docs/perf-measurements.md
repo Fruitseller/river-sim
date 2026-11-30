@@ -2951,7 +2951,15 @@ Der Pass `braidPass` sinkt in allen drei Paaren um **3,04 bis 3,16 ms/Schritt (�
 
 Nach dem Review-Fix (Ersatz der `SIMD8`-Felder und `assumingMemoryBound`-Casts aus `a216ab1` durch skalar gebundene `BraidChunk`-Puffer `cells`/`nbK`/`nbQc`) bestätigt eine Vorher/Nachher-Gegenprüfung in einer Sitzung (`simperf --repeat 3`, `a216ab1` → Fix) den Geschwindigkeitsvorteil ohne Regression: `braidPass` 3,77 → 3,27 ms/Schritt, Gesamtschritt-Blöcke `158,7 / 167,5 / 151,2` (Min 151,2) → `151,9 / 155,4 / 146,6` ms/Schritt (Min 146,6); alle vier Fingerprints bleiben bit-identisch. Die 3-Paar-Tabelle oben dokumentiert weiterhin den ursprünglichen A/B-Lauf `a243e25` vs. `a216ab1`.
 
-Nach Rebase auf `origin/main` (`c673a30`) und dem zweiten Review-Fix (`orderPos`-Guard für gedeckelte endorheische Becken, Kalibrier-Kommentare wiederhergestellt, Bit-Identitäts-Wächter `BraidPassTests`) bestätigt ein verschränkter A/B-Lauf auf dem M4 Max (3 Paare, `--repeat 3`, unter paralleler Rechnerlast) weiterhin die deutliche Pass-Ersparnis: `braidPass` 2,29 → 1,23 ms (−46,3 %), 1,99 → 1,28 ms (−35,7 %), 2,04 → 1,62 ms (−20,6 %; gepaarter Median −35,7 %).
+**Finaler Stand gegen `c673a30` (maßgebliche Messung für diesen PR).** Nach Rebase auf `origin/main` (`c673a30`) und dem zweiten Review-Fix (`orderPos`-Guard für gedeckelte endorheische Becken, Kalibrier-Kommentare wiederhergestellt, Bit-Identitäts-Wächter `BraidPassTests`), gemessen auf dem M4-Max-Referenz-Mac (Mac16,5, 16 Kerne, macOS, Swift-Release), sonst gleicher Rahmen wie oben (Produktions-Config, Seed 1337, Einlauf 100 × 100 J., `simperf --repeat 3`, Block-Minimum, Pass-Zeile aus dem dritten Block). Der Lauf startete erst, als kein fremder Prozess über 50 % CPU lag (geprüft vor jedem Lauf); in Paar 3 begann während des Opt-Laufs ein fremder `swift-frontend` (100 % CPU), dessen Gesamtschritt-Zeiten sind deshalb nicht belastbar.
+
+| Paar, Reihenfolge | Basis Blöcke 1/2/3 (Min) | Opt Blöcke 1/2/3 (Min) | Pass `braidPass` Basis → Opt | Δ Pass | Anteil Basis → Opt |
+| --- | --- | --- | --- | ---: | --- |
+| 1, Basis → Opt | 54,5 / 53,2 / 54,2 (**53,2**) | 53,3 / 52,4 / 53,4 (**52,4**) | 1,57 → **0,97 ms** | −0,60 ms (−38,2 %) | 2,9 % → 1,8 % |
+| 2, Opt → Basis | 54,9 / 53,5 / 53,9 (**53,5**) | 53,8 / 52,2 / 53,5 (**52,2**) | 1,55 → **0,91 ms** | −0,64 ms (−41,3 %) | 2,9 % → 1,7 % |
+| 3, Basis → Opt (Fremdlast im Opt-Lauf) | 55,4 / 56,7 / 57,2 (**55,4**) | 56,8 / 56,8 / 56,9 (**56,8**) | 1,65 → **1,05 ms** | −0,60 ms (−36,4 %) | 2,9 % → 1,8 % |
+
+`braidPass` sinkt in allen drei Paaren um 0,60 bis 0,64 ms/Schritt (gepaarter Median **−0,60 ms, −38,2 %**), der Anteil am Sim-Schritt von 2,9 % auf 1,7–1,8 %. Im Gesamtschritt liegen die beiden unbelasteten Paare bei −0,8 und −1,3 ms (Block-Minimum); das passt zur Pass-Ersparnis plus Rauschen und ist kein eigener Effekt. Fingerprints bleiben bit-identisch (s. u.). Die Linux-Tabelle oben misst den überholten Stand `a216ab1`, sie bleibt als Herkunft stehen.
 
 ### Bit-Identität
 
