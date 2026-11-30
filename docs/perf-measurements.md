@@ -2747,8 +2747,9 @@ Alle geprüften `simperf --hash`-Fingerabdrücke (`Seed 1337 / dt = 100`, `Seed 
 
 ### Was geändert wurde
 
-In `Terrain.computeReceiversAndArea`:
-1. **Diagonale Gleitkomma-Divisionen übersprungen:** In `considerDiag` wurde bisher nach dem Vorzeichentest `d <= 0` stets `s = d / sqrt2` berechnet, selbst wenn `d <= bestSlope` galt. Da `sqrt2 = 1.4142... > 1.0` gilt und die IEEE-754-Rundung monoton ist, gilt für jedes endliche `d <= bestSlope` (mit `bestSlope >= 0`) stets `fl(d / sqrt2) <= d <= bestSlope` (einschließlich `d == bestSlope == 0` und subnormaler Werte). Ein solches `d` kann `bestSlope` also nie übertreffen (`s > bestSlope` bleibt immer falsch; `NaN` gewinnt in beiden Fassungen nicht). Durch `if d <= bestSlope { return }` entfällt die Division, sobald ein früherer Nachbar bereits ein größeres oder gleiches Gefälle gesetzt hat.
+Betroffen ist `Terrain.computeReceiversAndArea`.
+**Diagonale Gleitkomma-Divisionen übersprungen:** In `considerDiag` wurde bisher nach dem Vorzeichentest `d <= 0` stets `s = d / sqrt2` berechnet, selbst wenn `d <= bestSlope` galt. Da `sqrt2 = 1.4142... > 1.0` gilt und die IEEE-754-Rundung monoton ist, gilt für jedes endliche `d <= bestSlope` (mit `bestSlope >= 0`) stets `fl(d / sqrt2) <= d <= bestSlope` (einschließlich `d == bestSlope == 0` und subnormaler Werte). Ein solches `d` kann `bestSlope` also nie übertreffen (`s > bestSlope` bleibt immer falsch; `NaN` gewinnt in beiden Fassungen nicht). Durch `if d <= bestSlope { return }` entfällt die Division, sobald ein früherer Nachbar bereits ein größeres oder gleiches Gefälle gesetzt hat.
+
 Ursprünglich enthielt der PR zusätzlich einen zweiten Umbau: die Randprüfung `innerRow && i > 0 && i < nn - 1` aus der Spaltenschleife zu ziehen (`processCell(_:isInner:)` mit konstantem Argument). Die Dreifach-Messung unten zeigt, dass dieser Teil nichts Messbares beiträgt; er ist deshalb wieder entfernt. Die Erstmessung und die erste Mac-Reihe weiter unten messen noch BEIDE Umbauten zusammen.
 
 ### Erstmessung auf Linux-VM `agentbox` (historischer Kontext)
