@@ -638,6 +638,7 @@ public final class Terrain {
         fill(&playaBed, false)
         fill(&basinSeen, false)
         fill(&orderPos, 0)
+        orderPosValid = false
         fill(&receiver, -1)
         fill(&area, 0)
         fill(&areaMFD, 0)

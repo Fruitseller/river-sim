@@ -261,7 +261,15 @@ func builtRibbons(_ terrain: Terrain,
 /// | 77 | 5 / 1 | 6 / 1 |
 /// | Summe | 17 / 3 | 21 / 9 |
 ///
-/// Seed 1337 bleibt drin, weil er den `floodParent`-Fall am häufigsten trifft.
+/// Der umgeordnete `floodParent` → `st == 1` (davon mit Fracht) ist häufig,
+/// Summe über alle vier Seeds: macOS 1359 / 353, Linux-CI 1274 / 373; je Seed
+/// mindestens 130 / 9. Seed 1337 bleibt drin, weil er ihn am häufigsten trifft.
+///
+/// Der Lauf auf dem Flow-Stand vom Schrittanfang (`recomputeFlow: false`) fährt
+/// nur `braidSillSeeds[1]` (2024) über dieselben Schritte. Gemessen
+/// (`floodParent` / mit Fracht / Sill / Sill mit vorgezogener Ablagerung):
+/// macOS 191 / 26 / 9 / 2, Linux-CI 145 / 39 / 2 / 2. Geprüft wird dort nur der
+/// `floodParent`-Fall, die Sill-Zählung steht zur Einordnung hier.
 /// Kippt eine der Summen auf einer Plattform auf 0, wird hier ein Seed ergänzt,
 /// nicht die Schranke im Test gesenkt.
 let braidSillSeeds: [UInt32] = [1337, 2024, 8675309, 77]
