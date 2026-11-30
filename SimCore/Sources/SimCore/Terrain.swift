@@ -6483,24 +6483,15 @@ public final class Terrain {
                                 forceSerial: Bool = false,
                                 trace: BeltStampBatchTrace? = nil) {
         guard !items.isEmpty else { return }
-        if forceSerial || items.count == 1 || Terrain.coreCount <= 1 {
-            for item in items {
-                _ = beltStampChannel(item.ch, dt: dt, part: item.part, ageAtEnd: ageAtEnd,
-                                     lockHere: lockHere, buffers: buffers)
-            }
-            return
-        }
+        // Footprints nur, wenn parallel überhaupt in Frage kommt; `nil` bei
+        // einem Lauf ohne gültigen Footprint. Dann gibt es genau EINE serielle
+        // Referenzschleife.
         let maxCoord = Double(n - 1)
-        var footprints: [MeanderState.BeltFootprint] = []
-        footprints.reserveCapacity(items.count)
-        var canParallel = true
-        for item in items {
-            guard let fp = Terrain.beltStampFootprint(item.ch, part: item.part, config: cfg, maxCoord: maxCoord) else {
-                canParallel = false; break
-            }
-            footprints.append(fp)
-        }
-        guard canParallel else {
+        let parallelOK = !forceSerial && items.count > 1 && Terrain.coreCount > 1
+        let footprints = parallelOK ? items.compactMap {
+            Terrain.beltStampFootprint($0.ch, part: $0.part, config: cfg, maxCoord: maxCoord)
+        } : []
+        guard parallelOK, footprints.count == items.count else {
             for item in items {
                 _ = beltStampChannel(item.ch, dt: dt, part: item.part, ageAtEnd: ageAtEnd,
                                      lockHere: lockHere, buffers: buffers)

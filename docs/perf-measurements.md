@@ -2759,7 +2759,7 @@ In `Terrain.swift`:
 Rahmen der Messreihe:
 - **Maschine:** Linux x86_64 (`6.12.113+deb13-amd64`), 4 Kerne, Swift 6.3.3 (Nightly-VM; absolute Werte sind maschinenspezifisch).
 - **Konfiguration:** `SimConfig.production` (n = 720, world = 112,4789), Seed 1337, Einlauf 100 × 100 Jahre, 30 Messschritte à dt = 100 (`simperf --repeat 3`).
-- **Aggregationsregel:** Kennzahl je Lauf ist das Block-Minimum aus `--repeat 3`; die Pass-Zeilen stammen aus Block 3 desselben Laufs. Verschränkte A/B-Messung (3 Paare, Kandidat → Basis, jeweils ein Prozess nacheinander bei Load < 1,3).
+- **Aggregationsregel:** Kennzahl je Lauf ist das Block-Minimum aus `--repeat 3`; die Pass-Zeilen stammen aus Block 3 desselben Laufs. Gepaarte A/B-Messung (3 Paare, jeweils ein Prozess nacheinander bei Load < 1,3), **nicht alterniert**: in allen drei Paaren lief zuerst der Kandidat, dann die Basis; Reihenfolge-Effekte (Wärme, Page-Cache, Turbo) fallen also immer auf dieselbe Seite. Auf Pass-Ebene (−30 bis −40 %) ist der Effekt deutlich größer als solche Effekte, die Schrittzeit-Differenz trägt sie mit.
 - **Anteil am Sim-Schritt (Baseline):** `belt.fixedStamp` ~3,1–3,4 % (4,26–4,80 ms) und `belt.finishProfile` ~1,5–1,7 % (2,06–2,47 ms), zusammen ~4,6–5,1 % (~6,3–7,3 ms/Schritt).
 
 | Paar | Basis Blöcke 1/2/3 (Min) | Kandidat Blöcke 1/2/3 (Min) | Δ Min gesamt | `belt.fixedStamp` Basis → Kand. | `belt.finishProfile` Basis → Kand. | `belt.parallel` Basis → Kand. |
@@ -2771,7 +2771,7 @@ Rahmen der Messreihe:
 - **Hauptergebnis (Pass-Ebene, Median der gepaarten Differenzen über die 3 Paare):** `belt.fixedStamp` **−1,50 ms** (Paar-Differenzen −1,50 / −1,20 / −1,93; Basis-Median 4,60 ms, ≈ −33 %); `belt.finishProfile` **−0,84 ms** (−0,84 / −0,32 / −1,29; Basis-Median 2,16 ms, ≈ −39 %); Summe beider Pässe **−2,34 ms/Schritt** (−2,34 / −1,52 / −3,22), rund 1,6 % der Schrittzeit.
 - **Gesamtschritt (Median der gepaarten Differenzen):** −7,0 ms (−3,4 / −7,0 / −14,1; im Median-Paar −5,1 %). Das ist ein Mehrfaches der Ersparnis der beiden geänderten Pässe und liegt in der Block-zu-Block-Streuung dieser VM (±5 %); die Schrittzeit ist deshalb kein belastbarer Beleg, s. die Gegenmessung unten.
 - Beide geänderten Pässe sind in jedem der drei Paare schneller.
-- **Unabhängige Gegenmessung (Orchestrator, HEAD nach den Fix-Runden, 4 verschränkte Paare, Load 1,4–3,1):** `belt.fixedStamp` **4,72 → 3,31 ms** (−30 %) und `belt.finishProfile` **2,26 → 1,38 ms** (−39 %), auf Pass-Ebene in 8 von 8 Läufen schneller (Summe −2,3 ms/Schritt ≈ −1,6 % Schrittzeit). Die **Gesamtzeit** war dort nur in 3 von 4 Paaren niedriger (Block-Minima-Median 144,7 → 142,1 ms, −1,8 %): Der Pass-Gewinn liegt in der Größenordnung der Block-zu-Block-Streuung dieser VM (±5 %), die Gesamtzeit-Differenz der Messreihe oben ist also nicht in jeder Sitzung reproduzierbar. Belastbar ist der Pass-Gewinn.
+- **Unabhängige Gegenmessung (Orchestrator, HEAD nach den Fix-Runden, 4 Paare, Reihenfolge innerhalb der Paare nicht protokolliert, Load 1,4–3,1):** `belt.fixedStamp` **4,72 → 3,31 ms** (−30 %) und `belt.finishProfile` **2,26 → 1,38 ms** (−39 %), auf Pass-Ebene in 8 von 8 Läufen schneller (Summe −2,3 ms/Schritt ≈ −1,6 % Schrittzeit). Die **Gesamtzeit** war dort nur in 3 von 4 Paaren niedriger (Block-Minima-Median 144,7 → 142,1 ms, −1,8 %): Der Pass-Gewinn liegt in der Größenordnung der Block-zu-Block-Streuung dieser VM (±5 %), die Gesamtzeit-Differenz der Messreihe oben ist also nicht in jeder Sitzung reproduzierbar. Belastbar ist der Pass-Gewinn.
 
 ### Bit-Identität
 
