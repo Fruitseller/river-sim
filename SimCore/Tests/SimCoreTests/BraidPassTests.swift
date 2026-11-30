@@ -20,7 +20,13 @@ final class BraidPassTests: XCTestCase {
         var flatHits = 0
         var invertedFloodParentToSt1 = 0
         var invertedFloodParentWithCarry = 0
-        var invertedMfdNeighbor = 0
+        /// Scour-Zweig (`qin <= qcTot`) mit einem schon besuchten MFD-Nachbarn
+        /// im gedeckelten Becken: genau der `maxScour < 0`-Sentinel-Zweig des
+        /// Parallel-Pfads (Live-Lesen von `bed.h`).
+        var sillScour = 0
+        /// Davon mit einem schon besuchten, belieferten `st == 1`-Nachbarn
+        /// (`qs[nb] > 0`): der Zweig mit vorgezogener Ablagerung (`pqs[nb] = 0`).
+        var sillScourCarry = 0
     }
 
     @discardableResult
@@ -40,6 +46,7 @@ final class BraidPassTests: XCTestCase {
         let hf = state.hf
         let areaMFD = state.areaMFD
         let floodParent = state.floodParent
+        let basin = t.endorheicBasin
 
         var orderPos = [Int](repeating: 0, count: cnt)
         for pos in 0..<cnt { orderPos[Int(order[pos])] = pos }
@@ -119,7 +126,6 @@ final class BraidPassTests: XCTestCase {
             var nbQc = [Double](repeating: 0, count: nbK.count)
             var qcTot = 0.0
             for u in 0..<nbK.count {
-                if orderPos[nbK[u]] >= orderPos[k] { stats.invertedMfdNeighbor += 1 }
                 nbQc[u] = kb * q * nbS[u] * pow(nbW[u] / wsum, mB)
                 qcTot += nbQc[u]
             }
@@ -129,6 +135,13 @@ final class BraidPassTests: XCTestCase {
                 _ = t.depositCellViaPropertyForTests(k, dep)
                 qout -= dep
             } else {
+                var sill = false, sillCarry = false
+                for nb in nbK where basin[nb] != .none && orderPos[nb] > orderPos[k] {
+                    sill = true
+                    if status[nb] == 1 && qs[nb] > 0 { sillCarry = true }
+                }
+                if sill { stats.sillScour += 1 }
+                if sillCarry { stats.sillScourCarry += 1 }
                 var lowest = t.h[k]
                 for nb in nbK { lowest = min(lowest, t.h[nb]) }
                 let want = (qcTot - qin) * t.vegDamp(k)
@@ -207,19 +220,35 @@ final class BraidPassTests: XCTestCase {
         dry.braidMinCells = 5 // mehr flache Seezellen aktiv, damit die Kante sicher feuert
         var totalInvertedFp = 0
         var totalInvertedFpCarry = 0
-        var totalInvertedMfd = 0
         for stepIdx in 1...4 {
             let s = assertBitIdenticalBraidPass(
                 cfg: dry, seed: 1337, warmupSteps: stepIdx, warmupDt: 200, testDt: 200,
                 label: "capped-basin-step-\(stepIdx)")
             totalInvertedFp += s.invertedFloodParentToSt1
             totalInvertedFpCarry += s.invertedFloodParentWithCarry
-            totalInvertedMfd += s.invertedMfdNeighbor
         }
         XCTAssertGreaterThan(totalInvertedFp, 0,
                              "Wächter muss den umgeordneten floodParent→st==1-Fall auslösen")
         XCTAssertGreaterThan(totalInvertedFpCarry, 0,
                              "Wächter muss den Fall mit echter Fracht (qin - dep > 0) auslösen")
-        print("[BRAID-REF] invertedFpToSt1=\(totalInvertedFp) carry=\(totalInvertedFpCarry) invertedMfd=\(totalInvertedMfd)")
+
+        // Sill-Zweig (`maxScour < 0`-Sentinel): Scour an einer trockenen Sill-Zelle,
+        // deren tieferer MFD-Nachbar im gedeckelten Becken schon besucht ist. Seed
+        // 1337 trifft ihn in diesem Regime nicht, Seed 2024 schon (gemessen: 1–4
+        // Fälle je Schritt, davon in Schritt 1 und 4 je einer mit belieferten
+        // `st == 1`-Nachbarn, also mit vorgezogener Ablagerung).
+        var totalSill = 0
+        var totalSillCarry = 0
+        for stepIdx in [1, 4] {
+            let s = assertBitIdenticalBraidPass(
+                cfg: dry, seed: 2024, warmupSteps: stepIdx, warmupDt: 200, testDt: 200,
+                label: "capped-basin-sill-step-\(stepIdx)")
+            totalSill += s.sillScour
+            totalSillCarry += s.sillScourCarry
+        }
+        XCTAssertGreaterThan(totalSill, 0,
+                             "Wächter muss den Sill-Scour-Zweig (Live-Lesen von bed.h) auslösen")
+        XCTAssertGreaterThan(totalSillCarry, 0,
+                             "Wächter muss den Sill-Zweig mit vorgezogener st==1-Ablagerung auslösen")
     }
 }
