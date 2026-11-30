@@ -6455,9 +6455,15 @@ public final class Terrain {
             // Nur steile Strecken (Linien-Carve + bilineare Knoten-Abfrage): <= 2 Zellen.
             radius = 2.0
         } else {
-            var maxQ = 0.0
-            for q in ch.discharge where q > maxQ { maxQ = q }
-            let w = MeanderState.beltWidthCells(discharge: maxQ, config: cfg) * 1.001
+            // Breite je Knoten wie im Stempel (`g.width[i]`), Maximum über alle
+            // Knoten: unabhängig davon, ob die Breitenkurve im Abfluss monoton
+            // ist (wie `MeanderState.beltFootprint` über `g.width.max()`).
+            var maxW = 0.0
+            for q in ch.discharge {
+                let wq = MeanderState.beltWidthCells(discharge: q, config: cfg)
+                if wq > maxW { maxW = wq }
+            }
+            let w = maxW * 1.001
             radius = max(0.5 * w + 0.5, (0.5 + cfg.meanderBarWidths) * w) + 2.0
         }
         guard radius.isFinite else { return nil }
