@@ -3716,7 +3716,9 @@ public final class Terrain {
                                 let routeEnd = routeOff + nbCnt
                                 for u in routeOff..<routeEnd {
                                     let nb = Int(pNbK[u])
-                                    if pst[nb] == 1 && ppos[nb] > ppos[k] {
+                                    // Dieselbe „schon besucht"-Bedingung wie `invertedNb` (Pass 1b)
+                                    // und der Routing-Guard unten: nur Beckenzellen.
+                                    if pst[nb] == 1 && pend[nb] != .none && ppos[nb] > ppos[k] {
                                         let qnb = pqs[nb]
                                         if qnb > 0 {
                                             let ceil = max(0, phf[nb] + deltaCeiling - bed.h[nb])
