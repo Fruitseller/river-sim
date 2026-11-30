@@ -2879,6 +2879,8 @@ Rahmen: Apple M4 Max (16 Kerne, macOS), sonst wie oben (`SimConfig.production`, 
 - **`belt.parallel`:** **−2,70 ms/Schritt (−21,0 %)** im Median; die Spannen beider Seiten überlappen nicht.
 - **Gesamtschritt:** −1,2 ms (−1,9 %) im Median, kleiner als die Streuung einzelner Läufe (±4 ms); auf 16 Kernen ist der Gürtel ein kleinerer Teil des kritischen Pfads als auf der 4-vCPU-VM.
 
+**Gegenprobe nach dem Rebase auf `8dc488f` (mit §XIII), unter Last:** gleicher Aufbau (8 Runden `--repeat 1`, abwechselnde Reihenfolge), aber bei paralleler Fremdlast (Load Average ~28 auf 16 Kernen). `belt.parallel` Median 12,47 → 10,45 ms (−16 %), in 7 von 8 Runden vorn; die Gesamtzeit streut unter der Last von 60 bis 141 ms und ist nicht auswertbar. Die Gegenprobe belegt, dass der Gewinn im Pass neben §XIII bestehen bleibt (§XIII beschleunigt die Arbeit INNERHALB eines Laufs, dieser Umbau die Planung ZWISCHEN den Läufen); die tragende Zahl ist die Nachmessung oben.
+
 ### Bit-Identität
 
-`simperf --hash` wurde auf derselben Maschine vor und nach der Änderung für vier Konfigurationen geprüft (Seed 1337/dt=100, Seed 42/dt=100, Seed 20/dt=100, Seed 1337/dt=15): alle vier Fingerprints sind exakt bit-identisch. Auf dem M4 Max nach dem letzten Review-Commit erneut geprüft, Basis = Opt: `95cf93ca1b40985c`, `a72e6d01015a9dfa`, `a8ce12a8b6feb8fb`, `a93e0729286f6c0d`.
+`simperf --hash` wurde auf derselben Maschine vor und nach der Änderung für vier Konfigurationen geprüft (Seed 1337/dt=100, Seed 42/dt=100, Seed 20/dt=100, Seed 1337/dt=15): alle vier Fingerprints sind exakt bit-identisch. Auf dem M4 Max nach dem letzten Review-Commit und erneut nach dem Rebase auf `8dc488f` (mit §XIII) geprüft: Basis = Opt in allen vier Konfigurationen (Pro-Maschine-Vergleich; keine Hex-Werte im Repo).
