@@ -2846,7 +2846,8 @@ public final class Terrain {
     /// PERF wie im Flood: Roh-Puffer, i/j aus der Schleife statt `%`/`/` je Zelle,
     /// innere Zellen mit 8 festen Offsets ohne Rand-Checks. Vergleichsreihenfolge
     /// bleibt unverändert (strict `>` → der erste steilste gewinnt); die
-    /// orthogonale Division durch 1 entfällt.
+    /// orthogonale Division durch 1 entfällt, die diagonale durch `sqrt2`
+    /// nur, wo sie das Ergebnis ändern kann (s. `considerDiag`).
     private func computeReceiversAndArea() {
         let cellArea = cfg.cellSize * cfg.cellSize
         let cnt = cfg.count, nn = n, sea = cfg.sea
@@ -2887,10 +2888,14 @@ public final class Terrain {
                         let d = hk - phf[nb]
                         if d > bestSlope { bestSlope = d; best = Int32(nb) }
                     }
-                    // Diagonal: Division durch sqrt2 erst nach Vorzeichen-Test.
+                    // Diagonal: Division durch sqrt2 nur, wenn d > bestSlope. Wegen
+                    // sqrt2 > 1 und monotoner IEEE-754-Rundung gilt für endliches
+                    // d <= bestSlope (bestSlope >= 0) stets fl(d / sqrt2) <= d <= bestSlope,
+                    // s > bestSlope tritt also nie ein; NaN gewinnt in keiner Fassung.
+                    // Bit-identisch zum früheren Vorzeichen-Test `d <= 0`.
                     @inline(__always) func considerDiag(_ nb: Int) {
                         let d = hk - phf[nb]
-                        if d <= 0 { return }
+                        if d <= bestSlope { return }
                         let s = d / sqrt2
                         if s > bestSlope { bestSlope = s; best = Int32(nb) }
                     }
