@@ -21,7 +21,12 @@ final class BeltParallelTests: XCTestCase {
             let x = Double(i % 8) * 4, z = Double(i / 8) * 4
             return .init(minX: x, maxX: x + 5, minZ: z, maxZ: z + 5, maxSubsteps: 1)
         }
-        let schedule = Terrain.BeltSchedule(boxes)
+        // Derselbe Initialisierer wie `parallelBeltRuns`: Konflikt aus dem
+        // Überlappungs-Prädikat, Gewicht wie dort Teilschritte × Knotenzahl
+        // (hier je Box ungleich, damit die Priorität die Reihenfolge mischt).
+        let schedule = Terrain.BeltSchedule(count: boxes.count,
+                                            weights: boxes.indices.map { boxes[$0].maxSubsteps * (1 + ($0 * 7) % 5) },
+                                            conflicts: { boxes[$0].overlaps(boxes[$1]) })
         let lock = NSLock()
         // Swift 6 (Issue #201): beide Mengen werden ausschließlich unter dem
         // obigen `lock` gelesen und geschrieben — der Wächter PRÜFT hier ja
@@ -44,7 +49,7 @@ final class BeltParallelTests: XCTestCase {
         }
         XCTAssertEqual(completed, Set(boxes.indices))
         XCTAssertTrue(active.isEmpty)
-        XCTAssertNil(Terrain.BeltSchedule([]).take())
+        XCTAssertNil(Terrain.BeltSchedule(count: 0, weights: [], conflicts: { _, _ in true }).take())
     }
 
     private func line(_ count: Int = 120) -> RiverChannel {

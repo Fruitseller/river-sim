@@ -6318,12 +6318,6 @@ public final class Terrain {
         private var ready: [Int]
         private var remaining: Int
 
-        convenience init(_ footprints: [MeanderState.BeltFootprint]) {
-            self.init(count: footprints.count,
-                      weights: footprints.map(\.maxSubsteps),
-                      conflicts: { footprints[$0].overlaps(footprints[$1]) })
-        }
-
         init(count: Int, weights: [Int], conflicts: (Int, Int) -> Bool) {
             var waiting = [Int](repeating: 0, count: count)
             var successors = [[Int]](repeating: [], count: count)

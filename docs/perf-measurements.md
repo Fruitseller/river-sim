@@ -2852,21 +2852,33 @@ In `Terrain.parallelBeltRuns` und `Terrain.BeltSchedule` (`SimCore/Sources/SimCo
    - **Trennung beweglich vs. unbewegt:** Knoten mit `discharge < meanderBeltMinCells` migrieren, stören und diffundieren nicht (`r = erod = a = 0`); sie werden in überlappenden 16-Knoten-Segment-Hüllen mit engem lokalem Cutoff-/Stempel-Radius erfasst statt mit dem globalen Migrationsradius.
    - **Exakte Störungs-Schranke:** `perturb` bewegt je Teilschritt höchstens `min(0,5·spacing, amp·√(rate·dt_sub)·maxW·√(3·cnt))`, summiert über `nsub ≤ maxSubsteps` also `amp·√(rate·dt·maxSubsteps)·maxW·√(3·cnt)` statt pauschal `0,5·spacing·maxSubsteps`.
    - **Getrennte Schreib-/Lese-Abstände und 8-DOP:** Schreiben reicht nur bis `max(0,5·w + 0,5, (0,5 + barW)·w) + 2` (nicht `3,5·w` der Talwand-Leseabfrage); 8-DOP (`x`, `z`, `x+z`, `x−z`) umschließt die konvexe Hülle vollständig und schneidet leere Rechteck-Ecken diagonaler Flüsse ab. Ein Konflikt besteht nur bei Schreib/Lese- oder Schreib/Schreib-Überlappung — reine Lese/Lese-Überlappungen laufen parallel.
-2. **Kritischer-Pfad-Priorität in `BeltSchedule`:** Statt LIFO (`ready.popLast()`) startet `take()` den bereiten Lauf mit dem höchsten Rest-Pfadgewicht (`maxSubsteps · Knoten + max(Nachfolger)`). Die bestehende Signatur `BeltSchedule(_ footprints:)` bleibt unverändert.
+2. **Kritischer-Pfad-Priorität in `BeltSchedule`:** Statt LIFO (`ready.popLast()`) startet `take()` den bereiten Lauf mit dem höchsten Rest-Pfadgewicht (`maxSubsteps · Knoten + max(Nachfolger)`). Der frühere Convenience-Initialisierer `BeltSchedule(_ footprints:)` (Gewicht nur `maxSubsteps`) ist entfernt; Produktion und Wächter `testBeltScheduleReleasesOnlyIndependentReadyRuns` bauen den Plan über denselben `init(count:weights:conflicts:)`.
 
 ### Gemessen
 
-Rahmen: Linux-VM (4 vCPUs, AMD EPYC-Genoa), `SimConfig.production` (`n = 720`, `world = 112.4789`), Seed 1337, Einlauf `100 × 100` Jahre, Messung `30 × 100` Jahre, verschränkte A/B-Messung in einer Sitzung (3 Paare mit wechselnder Reihenfolge A/B, B/A, A/B, je `--repeat 3`). Kennzahl ist das Block-Minimum aus `--repeat 3`; die Pass-Werte stammen jeweils aus der Pass-Tabelle des dritten Blocks.
+Rahmen: Linux-VM (4 vCPUs, AMD EPYC-Genoa), `SimConfig.production` (`n = 720`, `world = 112.4789`), Seed 1337, Einlauf `100 × 100` Jahre, Messung `30 × 100` Jahre, verschränkte A/B-Messung in einer Sitzung (3 Paare mit wechselnder Reihenfolge A/B, B/A, A/B, je `--repeat 3`). Kennzahl ist das Block-Minimum aus `--repeat 3`; die Pass-Werte stammen jeweils aus der Pass-Tabelle des dritten Blocks (`simperf` druckt nur dessen Tabelle) und sind deshalb nur mit der Gesamtzeit DESSELBEN Blocks vergleichbar, nicht mit dem Minimum.
 
-| Paar (Reihenfolge) | Basis Blöcke 1/2/3 (Min) | Opt Blöcke 1/2/3 (Min) | Δ Min | `belt.parallel` Basis → Opt | `belt.schedule` Basis → Opt |
+| Paar (Reihenfolge) | Basis Blöcke 1/2/3 (Min) | Opt Blöcke 1/2/3 (Min) | Δ Min | `belt.parallel` Basis → Opt (Block 3) | `belt.schedule` Basis → Opt |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | 1 (Basis → Opt) | 144,9 / 141,4 / 141,5 (**141,4**) | 137,6 / 144,3 / 132,4 (**132,4**) | **−9,0 ms (−6,4 %)** | 28,04 → **19,72 ms** (−29,7 %) | 0,49 → 0,83 ms |
 | 2 (Opt → Basis) | 140,4 / 145,5 / 161,4 (**140,4**) | 147,6 / 149,2 / 136,6 (**136,6**) | **−3,8 ms (−2,7 %)** | 32,31 → **21,84 ms** (−32,4 %) | 0,56 → 0,57 ms |
 | 3 (Basis → Opt) | 141,8 / 147,7 / 154,9 (**141,8**) | 149,8 / 147,7 / 135,7 (**135,7**) | **−6,1 ms (−4,3 %)** | 32,18 → **21,74 ms** (−32,4 %) | 0,54 → 0,53 ms |
 
-- **`belt.parallel`:** sinkt in allen drei Paaren stabil um **8,32 bis 10,47 ms/Schritt** (**−29,7 % bis −32,4 %**, Anteil von 19,8–23,0 % auf 14,9–16,0 % des Schritts) bei vernachlässigbarer Planungszeit (`belt.schedule` 0,53–0,83 ms).
+- **`belt.parallel`:** sinkt in allen drei Paaren um **8,32 bis 10,47 ms/Schritt**, bezogen auf die Gesamtzeit des eigenen Blocks 3 von **19,8 / 20,0 / 20,8 %** auf **14,9 / 16,0 / 16,0 %** des Schritts, bei vernachlässigbarer Planungszeit (`belt.schedule` 0,53–0,83 ms). Die relativen −32,4 % in Paar 2 und 3 sind zu hoch gegriffen: dort stammt der Basis-Wert aus gestörten Blöcken (161,4 bzw. 154,9 ms). Die saubere Zahl liefert die Nachmessung unten (Median, Pass-Wert und Gesamtzeit aus demselben Block).
 - **Gesamtschritt-Minimum:** sinkt in allen drei Paaren um **3,8 bis 9,0 ms/Schritt** (Median **141,4 → 135,7 ms**, **−5,7 ms / −4,0 %**). Einzelne gestörte Blöcke der geteilten VM streuen weiterhin bis ~15 ms (z. B. Basis Paar 2 Block 3 mit 161,4 ms).
+
+### Nachmessung: Median, Pass-Wert und Gesamtzeit aus demselben Block
+
+Rahmen: Apple M4 Max (16 Kerne, macOS), sonst wie oben (`SimConfig.production`, Seed 1337, Einlauf `100 × 100` J., Messung `30 × 100` J.). Je Lauf `simperf --repeat 1`, damit Pass-Tabelle und Gesamtzeit aus DEMSELBEN Block stammen; 8 Runden, Reihenfolge je Runde abwechselnd (Basis → Opt, Opt → Basis, …), also 8 Läufe je Seite. Basis = `origin/main` (c673a30), Opt = dieser PR.
+
+| Seite | Gesamt ms/Schritt, Median (Spanne) | `belt.parallel` ms/Schritt, Median (Spanne) | Anteil am eigenen Block, Median (Spanne) |
+| --- | ---: | ---: | ---: |
+| Basis | 63,6 (60,6–67,6) | 12,86 (12,36–13,57) | 20,1 % (19,5–20,7 %) |
+| Opt | 62,4 (57,9–65,0) | **10,16** (9,73–10,51) | **16,3 %** (15,7–16,8 %) |
+
+- **`belt.parallel`:** **−2,70 ms/Schritt (−21,0 %)** im Median; die Spannen beider Seiten überlappen nicht.
+- **Gesamtschritt:** −1,2 ms (−1,9 %) im Median, kleiner als die Streuung einzelner Läufe (±4 ms); auf 16 Kernen ist der Gürtel ein kleinerer Teil des kritischen Pfads als auf der 4-vCPU-VM.
 
 ### Bit-Identität
 
-`simperf --hash` wurde auf derselben Maschine vor und nach der Änderung für vier Konfigurationen geprüft (Seed 1337/dt=100, Seed 42/dt=100, Seed 20/dt=100, Seed 1337/dt=15): alle vier Fingerprints sind exakt bit-identisch.
+`simperf --hash` wurde auf derselben Maschine vor und nach der Änderung für vier Konfigurationen geprüft (Seed 1337/dt=100, Seed 42/dt=100, Seed 20/dt=100, Seed 1337/dt=15): alle vier Fingerprints sind exakt bit-identisch. Auf dem M4 Max nach dem letzten Review-Commit erneut geprüft, Basis = Opt: `95cf93ca1b40985c`, `a72e6d01015a9dfa`, `a8ce12a8b6feb8fb`, `a93e0729286f6c0d`.
