@@ -160,8 +160,15 @@ final class BraidPassTests: XCTestCase {
     /// und beide Welten werden bitgenau verglichen. Weil sie danach identisch
     /// sind, geht dasselbe Paar weiter, statt je Schritt neu zu generieren.
     /// Rückgabe: Zähler je Schritt.
+    ///
+    /// `recomputeFlow: false` lässt das zusätzliche `computeFlow` weg: dann läuft
+    /// der Pass auf dem Flow-Stand vom Anfang des Schritts, während `h` schon den
+    /// ganzen Schritt hinter sich hat — wie in `step()`, wo zwischen `computeFlow`
+    /// und `braidPass` Gletscher, Gürtel, `outletIncision`, `channelCarve` und
+    /// `fillShallowPonds` das Bett verändern (etwa `h > hf` nach Ablagerung).
     private func assertBitIdenticalBraidPassSeries(
-        cfg: SimConfig, seed: UInt32, steps: Int, dt: Double, label: String
+        cfg: SimConfig, seed: UInt32, steps: Int, dt: Double, label: String,
+        recomputeFlow: Bool = true
     ) -> [SerialStats] {
         let tFast = Terrain(config: cfg, seed: seed)
         let tRef = Terrain(config: cfg, seed: seed)
@@ -169,8 +176,10 @@ final class BraidPassTests: XCTestCase {
         for stepIdx in 1...steps {
             tFast.step(dtYears: dt)
             tRef.step(dtYears: dt)
-            tFast.computeFlow(includeMFD: true, dtYears: dt)
-            tRef.computeFlow(includeMFD: true, dtYears: dt)
+            if recomputeFlow {
+                tFast.computeFlow(includeMFD: true, dtYears: dt)
+                tRef.computeFlow(includeMFD: true, dtYears: dt)
+            }
             tFast.braidPass(dt: dt)
             perStep.append(runSerialReferenceBraidPass(tRef, dt: dt))
             let l = "\(label) step \(stepIdx)"
@@ -208,6 +217,11 @@ final class BraidPassTests: XCTestCase {
         let oddStats = assertBitIdenticalBraidPassSeries(
             cfg: prodOdd, seed: 42, steps: 5, dt: 100, label: "odd-production-193")
         XCTAssertGreaterThan(oddStats.reduce(0) { $0 + $1.activeCells }, 0)
+        // Flow-Stand vom Schrittanfang, `h` vom Schrittende (s. Helfer).
+        let staleStats = assertBitIdenticalBraidPassSeries(
+            cfg: prodOdd, seed: 42, steps: 3, dt: 100, label: "odd-production-193-stale-flow",
+            recomputeFlow: false)
+        XCTAssertGreaterThan(staleStats.reduce(0) { $0 + $1.activeCells }, 0)
 
         // Trockenes Becken-Regime aus #11 (`EndorheicEvaporation`, κ = 6):
         // erzwingt verdunstungs-gedeckelte Becken mit umgeordneter `order`
@@ -231,6 +245,12 @@ final class BraidPassTests: XCTestCase {
                 total.sillScourCarry += s.sillScourCarry
             }
         }
+        // Dasselbe Regime auf dem Flow-Stand vom Schrittanfang (gedeckelte Becken,
+        // `orderPos` dieses Flow-Laufs, `h` schon weiter).
+        let staleBasin = assertBitIdenticalBraidPassSeries(
+            cfg: dry, seed: braidSillSeeds[1], steps: braidSillSteps, dt: 200,
+            label: "capped-basin-stale-flow", recomputeFlow: false)
+        XCTAssertGreaterThan(staleBasin.reduce(0) { $0 + $1.invertedFloodParentToSt1 }, 0)
         XCTAssertGreaterThan(total.invertedFloodParentToSt1, 0,
                              "Wächter muss den umgeordneten floodParent→st==1-Fall auslösen")
         XCTAssertGreaterThan(total.invertedFloodParentWithCarry, 0,
