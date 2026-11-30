@@ -2556,7 +2556,7 @@ public final class Terrain {
     /// ausschließlich seinen eigenen Index → parallel bit-identisch.
     private func updateVegClass() {
         let nn = n, sea = cfg.sea, cnt = cfg.count
-        guard nn > 0, cnt == nn * nn else { return }
+        guard nn > 0 else { return }
         let cellArea = cfg.cellSize * cfg.cellSize
         let minA = cfg.braidMinCells * cellArea
         // PERF: Drei Runden 3×3-Max-Dilatation (Abfall 0,65 je Ring) auf einer
