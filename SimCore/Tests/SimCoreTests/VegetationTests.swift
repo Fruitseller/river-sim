@@ -309,6 +309,10 @@ final class VegetationTests: XCTestCase {
         // als Literal: eine Kalibrier-Änderung soll den Wächter nicht kippen.
         let suit = Terrain.vegetationSuitability(height: c.sea + 0.1, slope: 0,
                                                  rain: 0.1, bands: t.heightBands)
+        // Vorbedingungen des Samen-Drucks in der Sim (bewohnbar, Ziel > 0.05),
+        // dazu Eignung unter dem Selbst-Samen-Druck 0.9 · 0.75.
+        XCTAssertLessThan(c.sea + 0.1, t.heightBands.vegNone)
+        XCTAssertGreaterThan(suit, 0.05)
         XCTAssertLessThan(suit, 0.9 * 0.75)
 
         // 1. Aufruf: kein Nachbarschafts-Übertrag, nur eigene veg bzw. Eignung.
