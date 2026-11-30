@@ -2884,14 +2884,14 @@ In `Terrain.outletIncision`:
 
 ### Gemessen
 
-#### Referenzmaschine (M4 Max nativ, nach Rebase auf `c673a30`)
+#### Referenzmaschine (M4 Max nativ, Basis `c673a30`)
 
 Rahmen der Messreihe:
 
 - **Maschine:** Apple M4 Max (Referenz-Mac des Projekts, 16 Kerne, 64 GB RAM, macOS 27.2, Apple Swift 6.4.2).
 - **Konfiguration:** Produktions-Paarung aus `SimConfig.production` (n = 720, world = 112,4789), Seed 1337, Einlauf 100 × 100 Jahre, 30 Messschritte à dt = 100,0 — der simperf-Standard (`SimPerf/main.swift`).
 - **Aggregationsregel:** Kennzahl je Lauf ist das Block-MINIMUM aus `--repeat 3` (simperf-Semantik: der am wenigsten gestörte Block); der Pass-Wert stammt aus der Pass-Tabelle des LETZTEN Blocks desselben Laufs. Über die 6 Paare hinweg wird je Seite der Median über die Läufe angegeben (interleaved A/B, Reihenfolge abwechselnd).
-- **Anteil am Sim-Schritt:** `outletIncision` trägt nativ 4,2–4,8 % (gemessene Spanne 2,29–2,69 ms von 53,2–57,2 ms, s. Tabelle).
+- **Anteil am Sim-Schritt:** `outletIncision` trägt nativ 4,2–4,8 % (Pass 2,29–2,69 ms). Die Prozente in Text und Tabelle stammen wie der Pass-Wert aus der Pass-Tabelle des LETZTEN Blocks und beziehen sich auf dessen Schritt, nicht auf das Block-Minimum der Spalte „Schritt-Min“; aus den Tabellenspalten lassen sie sich deshalb nicht nachrechnen.
 
 Verschränkte A/B-Messung in einer Sitzung (6 Paare mit wechselnder Reihenfolge, je `--repeat 3`):
 
@@ -2905,10 +2905,10 @@ Verschränkte A/B-Messung in einer Sitzung (6 Paare mit wechselnder Reihenfolge,
 | 6, Opt → Basis | 53,5 ms | 54,3 ms | +0,8 ms | 2,44 ms (4,5 %) | 2,32 ms (4,2 %) | −0,12 ms (−4,9 %) |
 
 Aggregation über alle 6 Paare (M4 Max nativ):
-- **Pass `outletIncision` (Median, Spanne):** Basis 2,55 ms (2,44–2,69 ms) vs. Opt 2,39 ms (2,29–2,46 ms) → **Δ Pass: −0,17 ms (−6,5 %)**; alle 6 von 6 Paaren sind im Pass schneller (−0,12 bis −0,27 ms, −4,7 % bis −10,0 %), der Pass-Anteil sinkt in jedem Paar um 0,3–0,4 Prozentpunkte.
-- **Schritt-Minimum (Median, Spanne):** Basis 53,7 ms (53,3–57,2 ms) vs. Opt 54,1 ms (53,2–55,6 ms), paarweiser Median −0,15 ms (4 von 6 Paaren schneller, 2 langsamer). Die Pass-Ersparnis von ~0,17 ms entspricht ~0,3 % des ~54-ms-Schritts und liegt auf Gesamtschritt-Ebene innerhalb der Lauf-zu-Lauf-Streuung (±0,8 ms); ein Gesamtschritt-Gewinn ist auf dem M4 Max daher nicht separat messbar.
+- **Pass `outletIncision` (Median, Spanne):** Basis 2,55 ms (2,44–2,69 ms) vs. Opt 2,39 ms (2,29–2,46 ms) → **Δ Pass: −0,17 ms (−6,5 %)**; alle 6 von 6 Paaren sind im Pass schneller (−0,12 bis −0,27 ms, −4,7 % bis −10,0 %), der Pass-Anteil sinkt in jedem Paar um 0,3–0,4 Prozentpunkte. Einschränkung: Der Pass-Wert stammt aus einem einzelnen Block, das Schritt-Minimum aus dem besten von drei; der Pass-Wert ist also schwächer gegen Störungen gefiltert, das −6,5-%-Ergebnis stützt sich vor allem darauf, dass alle 6 Paare in dieselbe Richtung zeigen.
+- **Schritt-Minimum (Median, Spanne):** Basis 53,7 ms (53,3–57,2 ms) vs. Opt 54,1 ms (53,2–55,6 ms), paarweiser Median −0,15 ms (4 von 6 Paaren schneller, 2 langsamer). Die Pass-Ersparnis von ~0,17 ms entspricht ~0,3 % des ~54-ms-Schritts und liegt auf Gesamtschritt-Ebene innerhalb der beobachteten Streuung (paarweise Δ Schritt −1,6 bis +0,8 ms, Schritt-Minimum der Basis 53,3–57,2 ms); ein Gesamtschritt-Gewinn ist auf dem M4 Max daher nicht separat messbar.
 
-#### Historische Messreihe (`agentbox`, vor Rebase auf `a243e25`)
+#### Historische Messreihe (`agentbox`, Basis `a243e25`, vor dem Rebase auf `c673a30`)
 
 - **Maschine:** Linux-Host `agentbox` (Debian 13 trixie, 4 vCPUs AMD EPYC-Genoa, 7,8 GB RAM), Swift 6.3.3 (`swift-6.3.3-RELEASE`).
 - **Anteil am Sim-Schritt:** `outletIncision` lag dort bei 9,02–10,74 ms von 140,5–161,2 ms je Schritt (gemessene Spannen der drei Paare unten).
@@ -2920,4 +2920,4 @@ Aggregation über alle 6 Paare (M4 Max nativ):
 
 ### Bit-Identität
 
-Alle geprüften `simperf --hash`-Fingerabdrücke (`Seed 1337 / dt = 100`, `Seed 1337 / dt = 15`, `Seed 42 / dt = 100`, `Seed 20 / dt = 100`) sind auf derselben Maschine vor und nach der Änderung exakt bit-identisch: auf `agentbox` (Swift 6.3.3, Basis `a243e25`) und auf dem Referenz-Mac (Swift 6.4.2, Basis `c673a30` und erneut nach den Rebases auf `8dc488f` und `eed5b36`). Pro-Maschine-Vergleich, keine Hex-Werte im Repo (AGENTS.md).
+Alle geprüften `simperf --hash`-Fingerabdrücke (`Seed 1337 / dt = 100`, `Seed 1337 / dt = 15`, `Seed 42 / dt = 100`, `Seed 20 / dt = 100`) sind auf derselben Maschine vor und nach der Änderung exakt bit-identisch: auf `agentbox` (Swift 6.3.3, Basis `a243e25`) und auf dem Referenz-Mac (Swift 6.4.2, Basis `c673a30` und erneut nach den Rebases auf `8dc488f`, `eed5b36` und `62b577f`). Pro-Maschine-Vergleich, keine Hex-Werte im Repo (AGENTS.md).
