@@ -3021,7 +3021,7 @@ Die ursprüngliche VM-Messung unten lief mit `-Xswiftc -swift-version -Xswiftc 5
 | Paar 5 (Basis → Opt) | Basis (`c673a30`) | `82,8 / 92,4 / 80,4` | `80,4` | `4,47 ms` (`5,6 %`) | — | — |
 | Paar 5 (Basis → Opt) | Opt | `68,3 / 66,9 / 64,1` | `64,1` | `2,25 ms` (`3,5 %`) | `−2,22 ms` (`−49,7 %`) | `−16,3 ms` |
 
-- **Pass `updateVegetation`:** Median `4,94 → 2,53 ms/Schritt` (`5,5 % → 3,7 %` Anteil), gepaartes Delta Median **`−2,22 ms/Schritt` (`−48,8 %`; 4/5 Paare schneller, Minimum `3,42 → 2,25 ms`, `−34,2 %`)**.
+- **Pass `updateVegetation`:** Median `4,94 → 2,53 ms/Schritt` (`5,5 % → 3,7 %` Anteil), gepaartes Delta Median **`−2,22 ms/Schritt` (Paar 5: `−49,7 %`; Median der relativen Deltas `−48,8 %`; 4/5 Paare schneller, Minimum `3,42 → 2,25 ms`, `−34,2 %`)**.
 - **Gesamtschritt-Einordnung:** Median Schritt-Minimum `71,4 → 69,1 ms` (gepaartes Delta Median `−2,3 ms`, 4/5 Paare schneller; Minimum über alle Läufe `66,8 → 64,1 ms`, `−2,7 ms`). Weil `updateVegetation` nur ~`5 %` des Gesamtschritts ausmacht, liegt die reale Ersparnis (~`1–2,5 ms`) auf belasteten Hosts im Bereich der Hintergrundstreuung; die Pass-Verkürzung zeigt sich in 4 von 5 Paaren (Paar 4 invertiert, unter Fremdlast).
 
 #### Ursprüngliche VM-Messung (Linux 4 vCPUs, Vorstand — gilt nicht für den gemergten Code)

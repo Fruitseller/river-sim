@@ -481,6 +481,13 @@ final class VegetationTests: XCTestCase {
             t.updateVegetation(years: years)
 
             let bands = t.heightBands
+            let suit = Terrain.vegetationSuitability(height: c.sea + 0.1, slope: 0,
+                                                     rain: 0.1, bands: bands)
+            // Vorbedingungen des Samen-Drucks in der Sim (bewohnbar, Ziel > 0.05):
+            // sonst wäre ein Fehlschlag eine verschobene Kalibrierung, keine
+            // Abweichung der fusionierten Reduktion.
+            XCTAssertLessThan(c.sea + 0.1, bands.vegNone)
+            XCTAssertGreaterThan(suit, 0.05)
             for j in 2..<(n - 2) {
                 for i in 2..<(n - 2) {
                     let k = j * n + i
@@ -490,8 +497,6 @@ final class VegetationTests: XCTestCase {
                             boxMax = max(boxMax, vegBefore[(j + dj) * n + (i + di)])
                         }
                     }
-                    let suit = Terrain.vegetationSuitability(height: c.sea + 0.1, slope: 0,
-                                                             rain: 0.1, bands: bands)
                     let target = max(suit, boxMax * c.vegDispersalStrength)
                     let expected = vegBefore[k] + (target - vegBefore[k]) * f
                     XCTAssertEqual(t.veg[k].bitPattern, expected.bitPattern,
