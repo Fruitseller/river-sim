@@ -2742,3 +2742,99 @@ In `belt.parallel` ist die optimierte Fassung in allen 6 Paaren ohne Überlappun
 ### Bit-Identität
 
 Alle geprüften `simperf --hash`-Fingerabdrücke (`Seed 1337 / dt = 100`, `Seed 42 / dt = 100`, `Seed 20 / dt = 100`, `Seed 1337 / dt = 15`) sind auf derselben Maschine vor und nach der Änderung exakt bit-identisch — sowohl im ursprünglichen Linux-Lauf als auch nach dem Rebase auf `c673a30` auf dem Referenz-Mac (Pro-Maschine-Vergleich; keine Hex-Werte im Repo).
+
+## XIV. D8-Empfängersuche: Diagonale Divisionen bei d <= bestSlope übersprungen (November 2026) — bit-identisch
+
+### Was geändert wurde
+
+In `Terrain.computeReceiversAndArea`:
+1. **Diagonale Gleitkomma-Divisionen übersprungen:** In `considerDiag` wurde bisher nach dem Vorzeichentest `d <= 0` stets `s = d / sqrt2` berechnet, selbst wenn `d <= bestSlope` galt. Da `sqrt2 = 1.4142... > 1.0` gilt und die IEEE-754-Rundung monoton ist, gilt für jedes endliche `d <= bestSlope` (mit `bestSlope >= 0`) stets `fl(d / sqrt2) <= d <= bestSlope` (einschließlich `d == bestSlope == 0` und subnormaler Werte). Ein solches `d` kann `bestSlope` also nie übertreffen (`s > bestSlope` bleibt immer falsch; `NaN` gewinnt in beiden Fassungen nicht). Durch `if d <= bestSlope { return }` entfällt die Division, sobald ein früherer Nachbar bereits ein größeres oder gleiches Gefälle gesetzt hat.
+Ursprünglich enthielt der PR zusätzlich einen zweiten Umbau: die Randprüfung `innerRow && i > 0 && i < nn - 1` aus der Spaltenschleife zu ziehen (`processCell(_:isInner:)` mit konstantem Argument). Die Dreifach-Messung unten zeigt, dass dieser Teil nichts Messbares beiträgt; er ist deshalb wieder entfernt. Die Erstmessung und die erste Mac-Reihe weiter unten messen noch BEIDE Umbauten zusammen.
+
+### Erstmessung auf Linux-VM `agentbox` (historischer Kontext)
+
+- **Maschine / Host:** Linux-VM `agentbox` (Debian GNU/Linux 13 (trixie), x86_64, Kernel 6.12, 4 vCPUs AMD EPYC-Genoa, Swift 6.3.3 / `swift-6.3.3-RELEASE`).
+- **Konfiguration:** `SimConfig.production` (n = 720, world = 112,4789), Seed 1337, Einlauf 100 × 100 Jahre, 30 Messschritte à dt = 100 (`SimPerf/main.swift`).
+- **Aggregationsregel:** Gesamtschrittzeit = Block-Minimum aus `--repeat 3`; Pass-Wert `computeReceiversAndArea` = Einzelblock-Wert aus der Pass-Tabelle des dritten Blocks (`SimPerf/main.swift:140–165`).
+- **Anteil am Sim-Schritt:** ~7,3–8,6 ms je Schritt (~4,7–5,6 % bei ~150–160 ms/Schritt).
+
+Verschränkte A/B-Messung (3 Paare, abwechselnde Reihenfolge, je `--repeat 3`):
+
+- **Paar 1 (Base → Opt):**
+  - Base: 147.9 / 160.2 / 153.0 ms/Schritt (Min: 147.9 ms), `computeReceiversAndArea`: 8.56 ms (5.6%)
+  - Opt: 150.5 / 165.1 / 156.3 ms/Schritt (Min: 150.5 ms), `computeReceiversAndArea`: 7.72 ms (4.9%) (−0.84 ms / −9.8 %)
+- **Paar 2 (Opt → Base):**
+  - Opt: 158.2 / 157.1 / 152.9 ms/Schritt (Min: 152.9 ms), `computeReceiversAndArea`: 7.33 ms (4.8%)
+  - Base: 160.9 / 159.9 / 153.7 ms/Schritt (Min: 153.7 ms), `computeReceiversAndArea`: 7.68 ms (5.0%) (−0.35 ms / −4.6 %)
+- **Paar 3 (Base → Opt):**
+  - Base: 150.0 / 157.0 / 151.9 ms/Schritt (Min: 150.0 ms), `computeReceiversAndArea`: 7.69 ms (5.1%)
+  - Opt: 164.4 / 162.6 / 159.3 ms/Schritt (Min: 159.3 ms), `computeReceiversAndArea`: 7.54 ms (4.7%) (−0.15 ms / −2.0 %)
+
+Zusammenfassung VM-Lauf: Pass-Median Basis 7,69 ms (Spanne 7,68–8,56 ms) vs. Opt 7,54 ms (Spanne 7,33–7,72 ms), Delta der Mediane −0,15 ms (−2,0 %), Median der gepaarten Pass-Deltas −0,35 ms (Deltas −0,84 / −0,35 / −0,15); Gesamtschritt-Minima Basis-Median 150,0 ms vs. Opt-Median 152,9 ms; Gegenlauf des Orchestrators 7,44 → 7,39 ms (Δ −0,05 ms). Wegen der kleinen Stichprobe (3 Einzelblock-Werte je Stand), überlappender Spannen und starker VM-Streuung (±5–9 ms) ist der Pass-Effekt **auf der Linux-VM nicht von der Streuung unterscheidbar**.
+
+### Erste Mac-Reihe nach Rebase auf `origin/main` (beide Umbauten, unter Fremdlast)
+
+- **Maschine / Host:** Apple M4 Max (Referenz-Mac des Projekts, arm64, macOS 27.2 / Darwin 27.2.0, Apple Swift 6.4.2). Basis: `origin/main` (`c673a30`), Opt: rebasierter PR-Stand (gleiches Paket, einziger Unterschied ist `Terrain.swift`).
+- **Konfiguration:** `SimConfig.production` (n = 720, world = 112,4789), Seed 1337, Einlauf 100 × 100 Jahre, 30 Messschritte à dt = 100, je Lauf `--repeat 3`.
+- **Aggregationsregel:** 6 balancierte, verschränkte A/B-Paare in einer Sitzung (3× Base → Opt, 3× Opt → Base). Gesamtschritt = Block-Minimum aus `--repeat 3`; Pass `computeReceiversAndArea` = Wert des dritten Blocks (je 50 Aufrufe in 30 Schritten). Über die 6 Paare wird je Stand der Median samt Spanne sowie der Median der gepaarten Pass-Deltas ausgewiesen. Hinweis: Auf dem Host liefen parallel andere Builds/Tests.
+- **Anteil am Sim-Schritt:** ~2,0–2,9 ms je Schritt (~2,8–4,3 % bei ~60–68 ms/Schritt).
+
+| Paar | Reihenfolge | Basis Blöcke 1/2/3 (Min) | Opt Blöcke 1/2/3 (Min) | Pass Basis → Opt (Anteil, 50 Aufrufe) | Δ Pass (Opt − Basis) |
+| --- | --- | --- | --- | --- | ---: |
+| 1 | Base → Opt | 65.4 / 77.9 / 66.2 (65.4) | 64.3 / 63.0 / 63.0 (63.0) | 2.23 ms (3.4%) → 1.87 ms (3.0%) | −0.36 ms (−16.1 %) |
+| 2 | Opt → Base | 67.4 / 65.3 / 71.6 (65.3) | 73.0 / 69.6 / 65.2 (65.2) | 2.49 ms (3.5%) → 2.01 ms (3.1%) | −0.48 ms (−19.3 %) |
+| 3 | Base → Opt | 75.5 / 62.1 / 67.2 (62.1) | 64.8 / 63.3 / 59.0 (59.0) | 2.89 ms (4.3%) → 1.67 ms (2.8%) | −1.22 ms (−42.2 %) |
+| 4 | Opt → Base | 80.3 / 67.7 / 65.6 (65.6) | 62.8 / 60.4 / 75.9 (60.4) | 1.92 ms (2.9%) → 2.88 ms (3.8%) | +0.96 ms (+50.0 %) |
+| 5 | Base → Opt | 64.0 / 63.3 / 66.9 (63.3) | 61.6 / 59.7 / 66.5 (59.7) | 2.40 ms (3.6%) → 1.96 ms (2.9%) | −0.44 ms (−18.3 %) |
+| 6 | Opt → Base | 66.2 / 69.6 / 70.9 (66.2) | 71.6 / 79.4 / 68.2 (68.2) | 2.75 ms (3.9%) → 2.28 ms (3.3%) | −0.47 ms (−17.1 %) |
+
+**Zusammenfassung (M4 Max, 6 Paare):**
+- **Pass `computeReceiversAndArea` (letzter Block):**
+  - Basis: Median **2,45 ms** (Spanne 1,92–2,89 ms)
+  - Opt: Median **1,99 ms** (Spanne 1,67–2,88 ms)
+  - Delta der Mediane: **−0,46 ms (−18,8 %)**
+  - Median der gepaarten Pass-Deltas: **−0,46 ms** (5 von 6 Paaren schneller um 0,36–1,22 ms; einziger Ausreißer ist Paar 4 mit einer Lastspitze von 75,9 ms im dritten Opt-Block)
+- **Gesamtschritt-Minima:** Basis-Median 65,35 ms (Spanne 62,1–66,2 ms) vs. Opt-Median 61,70 ms (Spanne 59,0–68,2 ms).
+
+### Dreifach-Messung: Basis / nur Gate / beide Umbauten (Referenz-Mac)
+
+Auf das Review hin (welcher Teil bringt die Einsparung?) drei Binärdateien aus demselben Paket, einziger Unterschied `Terrain.swift`: **Basis** = `origin/main` (`c673a30`), **Gate** = Basis plus nur `if d <= bestSlope { return }`, **Voll** = Gate plus Schleifenteilung (der damalige PR-Stand `eef0ce0`).
+
+- **Maschine:** Apple M4 Max, macOS 27.2, Apple Swift 6.4.2. Ein ruhiger Host war nicht zu haben: parallel liefen andere Builds, die 1-Minuten-Last lag während der Reihe bei 9,5–17. Die Zahlen sind deshalb ein Lastbefund, kein Ruhewert.
+- **Konfiguration:** `SimConfig.production` (n = 720, world = 112,4789), Seed 1337, Einlauf 100 × 100 Jahre, 30 Messschritte à dt = 100, je Lauf `--repeat 3`.
+- **Aggregationsregel:** 6 Runden, jede der 6 Reihenfolgen der drei Stände genau einmal (jeder Stand steht je zweimal an Position 1, 2 und 3). Pass-Wert = Pass-Tabelle des dritten Blocks (50 Aufrufe). Je Stand Median samt Spanne, dazu der Median der gepaarten Deltas innerhalb derselben Runde.
+
+| Runde | Reihenfolge | Basis | Gate | Voll |
+| --- | --- | ---: | ---: | ---: |
+| 1 | Basis, Gate, Voll | 1.82 | 1.66 | 1.88 |
+| 2 | Gate, Voll, Basis | 1.70 | 2.72 | 1.77 |
+| 3 | Voll, Basis, Gate | 1.71 | 1.60 | 1.64 |
+| 4 | Basis, Voll, Gate | 2.31 | 1.86 | 1.75 |
+| 5 | Gate, Basis, Voll | 1.97 | 1.63 | 1.67 |
+| 6 | Voll, Gate, Basis | 2.20 | 1.56 | 1.61 |
+
+(ms je Schritt im Pass `computeReceiversAndArea`, Anteil ~2,6–4,4 % am Schritt von ~57–63 ms.)
+
+- Basis: Median **1,90 ms** (Spanne 1,70–2,31)
+- Gate: Median **1,65 ms** (Spanne 1,56–2,72; der Ausreißer 2,72 ms in Runde 2 ist der einzige Wert über 1,9 ms)
+- Voll: Median **1,71 ms** (Spanne 1,61–1,88)
+- Gepaarte Deltas Gate − Basis: −0,16 / +1,02 / −0,11 / −0,45 / −0,34 / −0,64, Median **−0,25 ms** (5 von 6 Runden schneller)
+- Gepaarte Deltas Voll − Gate: +0,22 / −0,95 / +0,04 / −0,11 / +0,04 / +0,05, Median **+0,04 ms**
+
+### Einordnung
+
+Die Einsparung kommt aus dem Gate allein. Die Schleifenteilung bringt gegenüber dem Gate nichts Messbares (Median der gepaarten Deltas +0,04 ms, Vorzeichen wechselnd) und ist deshalb nicht im Code geblieben. Das hält auch die Kontrollstruktur der Schleife unverändert; das Risiko aus PR #169 (Umbau der Kontrollstruktur bricht die Vektorisierung) stellt sich damit nicht.
+
+Wie groß der Gewinn genau ist, lässt sich unter dieser Fremdlast nicht festschreiben: die beiden Mac-Reihen geben für den Pass −0,25 ms (Gate allein) bzw. −0,46 ms (beide Umbauten) als Median der gepaarten Deltas, in beiden Reihen mit 5 von 6 Paaren schneller und je einem Ausreißer mit umgekehrtem Vorzeichen; auf der Linux-VM war der Effekt nicht von der Streuung zu unterscheiden. Belegt ist damit ein kleiner Pass-Gewinn in der Größenordnung von 0,2–0,5 ms je Schritt (unter 1 % des Schritts), keine feste Prozentzahl und kein Gewinn am Gesamtschritt: dessen Block-Minima streuen unter der Last um mehrere Millisekunden. Behalten wird die Änderung, weil sie bit-identisch ist (s. u.), eine einzige Vergleichszeile ändert und in keiner Reihe langsamer war. Eine Wiederholung auf einem ruhigen Host würde die Größe des Effekts schärfen.
+
+### Bit-Identität
+
+Fingerprints (`simperf --hash`, Produktions-Config `n = 720`, `world = 112,4789`, Einlauf 100 × 100 Jahre, 30 Messschritte) nach Rebase auf `origin/main` (`c673a30`) auf dem M4 Max für vier Konfigurationen vor und nach der Änderung exakt bit-identisch (`vorher == nachher`):
+- Seed 1337, dt = 100
+- Seed 1337, dt = 15
+- Seed 42, dt = 100
+- Seed 20, dt = 100
+
+Der Gate-allein-Stand (heutiger Code) ist gegen die Basis `c673a30` für dieselben vier Konfigurationen ebenfalls bit-identisch nachgeprüft (M4 Max), nach dem Rebase auf `8dc488f` (mit § XIII) noch einmal gegen diese Basis, ebenfalls für alle vier Konfigurationen.
+
+Die konkreten maschinenspezifischen Hash-Werte (System-libm) stehen im PR; Erwartungswerte gehören gemäß AGENTS.md nicht ins Repository.
