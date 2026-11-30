@@ -162,6 +162,8 @@ final class StateInventoryTests: XCTestCase {
             "Plätze der Beckenzellen in `order` (lokale Umsortierung).")),
         ("orderPos", .scratch(reason:
             "Umkehrabbildung zu `order`, nur beim Deckeln gefüllt.")),
+        ("orderPosValid", .scratch(reason:
+            "Gültigkeit von `orderPos` im aktuellen Flow-Lauf, je Lauf neu gesetzt.")),
         ("receiver", .persistent(.sameName)),
         ("area", .persistent(.sameName)),
         ("areaMFD", .persistent(.sameName)),
