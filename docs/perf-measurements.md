@@ -2981,18 +2981,20 @@ In `Terrain.updateVegClass` und `Terrain.updateVegetation` ([`Terrain.swift`](..
 
 #### Ergebnis: Nachmessung des gemergten Stands (ohne bedingte Schreibzugriffe; Apple M4 Max, 6 verschränkte A/B-Paare)
 
-Nach Rücknahme der drei bedingten Schreibzugriffe gegen `origin/main` (`c673a30`), gleiche Maschine, Toolchain und Konfiguration wie im Zwischenstand unten, `simperf --repeat 3`, Reihenfolge je Paar abwechselnd; Host mit Fremdlast (Load 3,6 → 15,8 während der Reihe). Fingerprints (Seeds 1337/42/20 bei `dt = 100`, 1337 bei `dt = 15`) unverändert bit-identisch zu `main` (`95cf93ca1b40985c`, `a72e6d01015a9dfa`, `a8ce12a8b6feb8fb`, `a93e0729286f6c0d`).
+Basis `origin/main` (`8dc488f`), Opt = Stand dieses PRs nach Rebase; Apple M4 Max (16 Kerne), Apple Swift `6.4.2`, Release-Build im Swift-6-Modus, `SimConfig.production` (`n = 720`, `world = 112.4789`), Seed `1337`, Einlauf `100 × 100.0` Jahre, Messung `30` Schritte à `dt = 100.0`, `simperf --repeat 3`, Reihenfolge je Paar abwechselnd. Aggregation: Schritt-Min = Minimum der 3 Blöcke; Pass-Wert und Anteil aus der Pass-Tabelle des letzten Blocks. Host nicht exklusiv (Load 2,6 vor, 8,6–9,2 während der Reihe; parallele Builds anderer Worktrees). Fingerprints (Seeds 1337/42/20 bei `dt = 100`, 1337 bei `dt = 15`) bit-identisch zu `main` (`95cf93ca1b40985c`, `a72e6d01015a9dfa`, `a8ce12a8b6feb8fb`, `a93e0729286f6c0d`).
 
-| Paar (Reihenfolge) | Basis `updateVegetation` | Opt `updateVegetation` | Δ |
-| --- | --- | --- | --- |
-| 1 (Basis → Opt) | `2,17 ms` | `1,73 ms` | `−0,44 ms` |
-| 2 (Opt → Basis) | `2,99 ms` | `1,73 ms` | `−1,26 ms` |
-| 3 (Basis → Opt) | `2,90 ms` | `2,39 ms` | `−0,51 ms` |
-| 4 (Opt → Basis) | `3,17 ms` | `2,27 ms` | `−0,90 ms` |
-| 5 (Basis → Opt) | `3,40 ms` | `2,21 ms` | `−1,19 ms` |
-| 6 (Opt → Basis) | `3,05 ms` | `2,40 ms` | `−0,65 ms` |
+| Paar (Reihenfolge) | Basis Schritt-Min | Opt Schritt-Min | Δ Schritt | Basis `updateVegetation` (Anteil) | Opt `updateVegetation` (Anteil) | Δ Pass |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 (Basis → Opt) | `56,0 ms` | `55,6 ms` | `−0,4 ms` | `2,41 ms` (`4,2 %`) | `2,06 ms` (`3,6 %`) | `−0,35 ms` |
+| 2 (Opt → Basis) | `56,8 ms` | `55,4 ms` | `−1,4 ms` | `2,46 ms` (`4,3 %`) | `2,03 ms` (`3,6 %`) | `−0,43 ms` |
+| 3 (Basis → Opt) | `57,0 ms` | `56,6 ms` | `−0,4 ms` | `2,47 ms` (`4,3 %`) | `1,97 ms` (`3,4 %`) | `−0,50 ms` |
+| 4 (Opt → Basis) | `57,8 ms` | `56,3 ms` | `−1,5 ms` | `3,20 ms` (`5,4 %`) | `1,73 ms` (`3,1 %`) | `−1,47 ms` |
+| 5 (Basis → Opt) | `59,0 ms` | `57,9 ms` | `−1,1 ms` | `2,61 ms` (`4,4 %`) | `1,95 ms` (`3,4 %`) | `−0,66 ms` |
+| 6 (Opt → Basis) | `57,4 ms` | `56,2 ms` | `−1,2 ms` | `2,64 ms` (`4,6 %`) | `1,81 ms` (`3,2 %`) | `−0,83 ms` |
 
-- **Pass `updateVegetation`:** Median `3,02 → 2,24 ms/Schritt`, gepaartes Delta Median **`−0,78 ms/Schritt` (rund `−26 %`), 6/6 Paare schneller**. Die Ersparnis trägt die separable Dilatation samt fusionierter Dispersal-Reduktion; bedingte Schreibzugriffe sind dafür nicht nötig.
+- **Pass `updateVegetation`:** Median `2,54 → 1,96 ms/Schritt`, Anteil am Sim-Schritt Median `4,35 % → 3,4 %`; gepaartes Delta Median **`−0,58 ms/Schritt` (rund `−23 %`), 6/6 Paare schneller**.
+- **Sim-Schritt:** Median Schritt-Min `57,2 → 56,25 ms`, gepaartes Delta Median `−1,15 ms` (rund `−2 %`), 6/6 Paare schneller. Das Schritt-Delta ist größer als das Pass-Delta und liegt damit im Rauschen des Gesamtschritts; belastbar ist das durchgehend gleiche Vorzeichen, nicht die Größe. Der erwartbare Gewinn ist das Pass-Delta, also rund `1 %` des Schritts.
+- Eine erste Reihe auf demselben Stand unter stärkerer Fremdlast (Load bis 15,8, Basis `c673a30`) ergab im Pass `3,02 → 2,24 ms` (6/6 Paare schneller, Δ Median `−0,78 ms`).
 
 #### Überholter Zwischenstand: Nachmessung MIT bedingten Schreibzugriffen nach Rebase auf `c673a30` (Apple M4 Max, 5 verschränkte A/B-Paare)
 
@@ -3020,7 +3022,9 @@ Die ursprüngliche VM-Messung unten lief mit `-Xswiftc -swift-version -Xswiftc 5
 - **Pass `updateVegetation`:** Median `4,94 → 2,53 ms/Schritt` (`5,5 % → 3,7 %` Anteil), gepaartes Delta Median **`−2,22 ms/Schritt` (`−48,8 %`; 4/5 Paare schneller, Minimum `3,42 → 2,25 ms`, `−34,2 %`)**.
 - **Gesamtschritt-Einordnung:** Median Schritt-Minimum `71,4 → 69,1 ms` (gepaartes Delta Median `−2,3 ms`, 4/5 Paare schneller; Minimum über alle Läufe `66,8 → 64,1 ms`, `−2,7 ms`). Weil `updateVegetation` nur ~`5 %` des Gesamtschritts ausmacht, liegt die reale Ersparnis (~`1–2,5 ms`) auf belasteten Hosts im Bereich der Hintergrundstreuung; die Pass-Verkürzung zeigt sich in 4 von 5 Paaren (Paar 4 invertiert, unter Fremdlast).
 
-#### Ursprüngliche VM-Messung (Linux 4 vCPUs, historischer Bezug)
+#### Ursprüngliche VM-Messung (Linux 4 vCPUs, Vorstand — gilt nicht für den gemergten Code)
+
+Gemessen auf einem frühen PR-Stand gegen Basis `a243e25`, noch mit den bedingten Schreibzugriffen und ohne Nullradius-Korrektur. Nur als Protokoll.
 
 Rahmen der ursprünglichen Messreihe:
 - **Maschine:** Linux `6.12.113+deb13-amd64 x86_64`, 4 vCPUs (`AMD EPYC-Genoa Processor`), Swift `6.3.3` (`x86_64-unknown-linux-gnu`), Release-Build mit `-Xswiftc -swift-version -Xswiftc 5`.
@@ -3042,9 +3046,9 @@ Rahmen der ursprünglichen Messreihe:
 
 ### Bit-Identität
 
-Fingerprints (`simperf --hash`, Pro-Maschine-Vergleich) vor und nach der Änderung für alle vier Seed-/Zeitschritt-Konfigurationen exakt identisch; zusätzlich prüft `VegetationTests` in CI dauerhaft die Äquivalenz der separablen 7×7-Dilatation über Randfälle und kleine Gitter (`n ∈ {1, 2, 3, 5, 7, 8, 16}`) und die der 5-Zeilen-Dispersal-Reduktion auf den Innenzellen `2..<n-2` (`n = 5, 7, 16`; nur diese liest `updateVegetation`).
+Fingerprints (`simperf --hash`, Pro-Maschine-Vergleich) vor und nach der Änderung für alle vier Seed-/Zeitschritt-Konfigurationen exakt identisch. Für den gemergten Stand belegt das die M4-Max-Spalte (zuletzt gegen `main` `8dc488f`, gleiche Werte wie gegen `c673a30`); die Linux-Spalte stammt von einem frühen PR-Stand (gegen `a243e25`, mit bedingten Schreibzugriffen) und ist für den gemergten Code nicht nachgemessen; zusätzlich prüft `VegetationTests` in CI dauerhaft die Äquivalenz der separablen 7×7-Dilatation über Randfälle und kleine Gitter (`n ∈ {1, 2, 3, 5, 7, 8, 16}`) und die der 5-Zeilen-Dispersal-Reduktion auf den Innenzellen `2..<n-2` (`n = 5, 7, 16`; nur diese liest `updateVegetation`).
 
-| Seed / Konfiguration | Linux x86_64 (`a243e25` vs. Opt) | Apple M4 Max Swift 6 (`c673a30` vs. Opt) | Status |
+| Seed / Konfiguration | Linux x86_64, früher PR-Stand (`a243e25` vs. Opt) | Apple M4 Max Swift 6, gemergter Stand (`main` vs. Opt) | Status |
 | --- | --- | --- | --- |
 | Seed 1337, dt = 100 | `d83b629fa79aa144` == `d83b629fa79aa144` | `95cf93ca1b40985c` == `95cf93ca1b40985c` | bit-identisch |
 | Seed 42, dt = 100 | `86d6a5cc13ce2a92` == `86d6a5cc13ce2a92` | `a72e6d01015a9dfa` == `a72e6d01015a9dfa` | bit-identisch |
