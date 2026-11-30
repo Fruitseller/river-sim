@@ -234,12 +234,13 @@ final class BraidPassTests: XCTestCase {
 
         // Sill-Zweig (`maxScour < 0`-Sentinel): Scour an einer trockenen Sill-Zelle,
         // deren tieferer MFD-Nachbar im gedeckelten Becken schon besucht ist. Seed
-        // 1337 trifft ihn in diesem Regime nicht, Seed 2024 schon (gemessen: 1–4
-        // Fälle je Schritt, davon in Schritt 1 und 4 je einer mit belieferten
-        // `st == 1`-Nachbarn, also mit vorgezogener Ablagerung).
+        // 1337 trifft ihn in diesem Regime nicht, Seed 2024 schon. Welcher Schritt
+        // den Fall mit belieferten `st == 1`-Nachbarn (vorgezogene Ablagerung)
+        // enthält, hängt an der System-libm: macOS Schritt 1 und 4, Linux-CI
+        // (glibc, `swift:6.3.3-jammy`) nur Schritt 2. Deshalb laufen alle vier.
         var totalSill = 0
         var totalSillCarry = 0
-        for stepIdx in [1, 4] {
+        for stepIdx in 1...4 {
             let s = assertBitIdenticalBraidPass(
                 cfg: dry, seed: 2024, warmupSteps: stepIdx, warmupDt: 200, testDt: 200,
                 label: "capped-basin-sill-step-\(stepIdx)")
