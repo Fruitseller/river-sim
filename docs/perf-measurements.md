@@ -2965,7 +2965,7 @@ Nach dem Review-Fix (Ersatz der `SIMD8`-Felder und `assumingMemoryBound`-Casts a
 
 Fingerprints (`simperf --hash`) auf Seed 1337 (dt = 100 und dt = 15), Seed 42 (dt = 100) und Seed 20 (dt = 100) sind vor und nach der Änderung auf derselben Maschine bit-identisch (Pro-Maschine-Vergleich; keine Hex-Werte im Repo): auf Linux im ursprünglichen Lauf (Basis `a243e25`), auf dem M4 Max zuletzt mit Basis = `origin/main` (`0b2670b`, Umbauten aus XIII bis XVI schon enthalten) gegen den finalen `braidPass` dieses PRs (nach dem `orderPosValid`-Review-Fix). Zusätzlich prüft `BraidPassTests.testBraidPassMatchesSerialReferenceOnOddGridAndCappedBasin` bitgenau gegen die serielle Referenz auf einem ungeraden Gitter (`n = 193`) sowie im gedeckelten endorheischen Becken-Regime (`κ = 6`, inkl. umgeordneter `floodParent`-Ziele mit echter Fracht und des Sill-Zweigs, auf macOS und auf der glibc-libm des CI-Images).
 
-## XVIII. Separable Tschebyschow-Dilatation und fusionierte Dispersal-Reduktion in `updateVegetation` (November 2026) — bit-identisch
+## XVIII. Separable Tschebyschow-Dilatation und fusionierte Dispersal-Reduktion in `updateVegetation` (November 2026) — bit-identisch für `vegDispersalRadius ≥ 0,5` (Produktion: 2)
 
 ### Was geändert wurde
 
@@ -2975,6 +2975,8 @@ In `Terrain.updateVegClass` und `Terrain.updateVegetation` ([`Terrain.swift`](..
   - Pass 2 reduziert 7 Zeilen vertikal (`r0`, `rm1..rm3`, `rp1..rp3`; innere Zeilen `3 ≤ j < nn - 3` ohne Randprüfungen) in einem linearen Durchgang nach `riparian`. Die bisherige Hilfsfunktion `dilateDamped` entfällt.
 - **5-Zeilen-Maximum (`updateVegetation`):**
   - Im vertikalen Dispersal-Pass (`dr == 2`, innere Zeilen `2 ≤ j < nn - 2`) werden die 5 Quellzeilen in einem Durchgang links-assoziativ reduziert (`max(max(max(max(r0[i], r1[i]), r2[i]), r3[i]), r4[i])`), statt pro Zeile 4× Zwischenwerte in `vegScratch` zu lesen und zu schreiben.
+- **Verhaltensänderung bei `vegDispersalRadius < 0,5` (`dr == 0`, Fehler-Fix, nicht bit-identisch):** Der Samen-Druck liest dann `veg[k]` (das 1×1-Nachbarschafts-Maximum) statt des veralteten `vegScratch`-Rests. Auf `main` war das die zweite Dilatationsrunde der Flussnähe aus dem vorigen `updateVegClass`-Aufruf, ein Zustand im Scratch, den ein Snapshot-Restore nicht mitnahm. Wächter: `VegetationTests.testZeroDispersalRadiusReadsOwnVegWithoutScratchLeakAcrossCalls`.
+- **Mini-Gitter:** Schutzbedingungen `nn > 4` (Hauptschleifen über `2..<(nn - 2)`), `nn > 0` (`updateVegClass`) und der halboffene Bereich `(jStart + 1)..<(jEnd + 1)` verhindern Abstürze bei `n < 5` bzw. `n = 1`; das brauchen erst die Orakel-Tests auf kleinen Gittern. Bei Produktionsgrößen ohne Wirkung.
 - **Zurückgenommen (Review):** Bedingte Schreibzugriffe (`if pveg[k] != 0`, `if target != 0 || pveg[k] != 0`, `if pcls[k] != cls`) waren nicht einzeln gemessen und hätten `−0.0` in `veg` stehen lassen; die Schreibzugriffe sind wieder unbedingt wie auf `main`. Maßgeblich ist die Ergebnis-Nachmessung unten; die frühere Messung mit ihnen ist als überholter Zwischenstand gekennzeichnet.
 
 ### Gemessen
@@ -2998,7 +3000,7 @@ Basis `origin/main` (`8dc488f`), Opt = Stand dieses PRs nach Rebase; Apple M4 Ma
 
 #### Überholter Zwischenstand: Nachmessung MIT bedingten Schreibzugriffen nach Rebase auf `c673a30` (Apple M4 Max, 5 verschränkte A/B-Paare)
 
-**Gilt nicht für den gemergten Code:** Dieser Stand enthielt noch die inzwischen zurückgenommenen bedingten Schreibzugriffe. Maßgeblich ist die Nachmessung oben (`−0,78 ms`, rund `−26 %` im Pass); die Zahlen hier bleiben nur als Protokoll stehen.
+**Gilt nicht für den gemergten Code:** Dieser Stand enthielt noch die inzwischen zurückgenommenen bedingten Schreibzugriffe. Maßgeblich ist die Nachmessung oben (gepaart Median `−0,58 ms`, rund `−23 %` im Pass); die Zahlen hier bleiben nur als Protokoll stehen.
 
 Die ursprüngliche VM-Messung unten lief mit `-Xswiftc -swift-version -Xswiftc 5`. Um die Produktions-Konfiguration ohne Sprachmodus-Override zu prüfen (`.swiftLanguageMode(.v6)`, Issue #201) und das Reihenfolge-/Rauschverhalten über mehr Paare zu prüfen, wurde der damalige Stand (inkl. Nullradius-Korrektur `dr == 0` → `veg[k]`, noch mit bedingten Schreibzugriffen) gegen `origin/main` (`c673a30`) nachgemessen:
 
@@ -3046,7 +3048,7 @@ Rahmen der ursprünglichen Messreihe:
 
 ### Bit-Identität
 
-Fingerprints (`simperf --hash`, Pro-Maschine-Vergleich) vor und nach der Änderung für alle vier Seed-/Zeitschritt-Konfigurationen exakt identisch. Für den gemergten Stand belegt das die M4-Max-Spalte (zuletzt gegen `main` `eed5b36`, gleiche Werte wie gegen `8dc488f` und `c673a30`); die Linux-Spalte stammt von einem frühen PR-Stand (gegen `a243e25`, mit bedingten Schreibzugriffen) und ist für den gemergten Code nicht nachgemessen; zusätzlich prüft `VegetationTests` in CI dauerhaft die Äquivalenz der separablen 7×7-Dilatation über Randfälle und kleine Gitter (`n ∈ {1, 2, 3, 5, 7, 8, 16}`) und die der 5-Zeilen-Dispersal-Reduktion auf den Innenzellen `2..<n-2` (`n = 5, 7, 16`; nur diese liest `updateVegetation`).
+Fingerprints (`simperf --hash`, Pro-Maschine-Vergleich, Produktions-Config mit `vegDispersalRadius = 2`) vor und nach der Änderung für alle vier Seed-/Zeitschritt-Konfigurationen exakt identisch; bei `vegDispersalRadius < 0,5` ändert die Nullradius-Korrektur das Ergebnis bewusst (s. o.). Für den gemergten Stand belegt das die M4-Max-Spalte (zuletzt gegen `main` `eed5b36`, gleiche Werte wie gegen `8dc488f` und `c673a30`); die Linux-Spalte stammt von einem frühen PR-Stand (gegen `a243e25`, mit bedingten Schreibzugriffen) und ist für den gemergten Code nicht nachgemessen; zusätzlich prüft `VegetationTests` in CI dauerhaft die Äquivalenz der separablen 7×7-Dilatation über Randfälle und kleine Gitter (`n ∈ {1, 2, 3, 5, 7, 8, 16}`) und die der 5-Zeilen-Dispersal-Reduktion auf den Innenzellen `2..<n-2` (`n = 5, 7, 16`; nur diese liest `updateVegetation`).
 
 | Seed / Konfiguration | Linux x86_64, früher PR-Stand (`a243e25` vs. Opt) | Apple M4 Max Swift 6, gemergter Stand (`main` vs. Opt) | Status |
 | --- | --- | --- | --- |

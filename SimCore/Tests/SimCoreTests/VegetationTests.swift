@@ -305,13 +305,18 @@ final class VegetationTests: XCTestCase {
         // ohne auf die Nachbarzelle (4, 5) überzugreifen.
         s.veg[4 * c.n + 4] = 0.9
         t.restore(s)
+        // Eignung der flachen Testfläche aus derselben Quelle wie die Sim, nicht
+        // als Literal: eine Kalibrier-Änderung soll den Wächter nicht kippen.
+        let suit = Terrain.vegetationSuitability(height: c.sea + 0.1, slope: 0,
+                                                 rain: 0.1, bands: t.heightBands)
+        XCTAssertLessThan(suit, 0.9 * 0.75)
 
-        // 1. Aufruf: kein Nachbarschafts-Übertrag, nur eigene veg bzw. Eignung (0.13).
+        // 1. Aufruf: kein Nachbarschafts-Übertrag, nur eigene veg bzw. Eignung.
         t.updateVegetation(years: 10_000)
         XCTAssertEqual(t.veg[4 * c.n + 4], 0.9 * 0.75, accuracy: 1e-12)
-        XCTAssertEqual(t.veg[4 * c.n + 5], 0.13, accuracy: 1e-12)
-        XCTAssertEqual(t.veg[9 * c.n + 8], 0.13, accuracy: 1e-12)
-        XCTAssertEqual(t.veg[10 * c.n + 8], 0.13, accuracy: 1e-12)
+        XCTAssertEqual(t.veg[4 * c.n + 5], suit, accuracy: 1e-12)
+        XCTAssertEqual(t.veg[9 * c.n + 8], suit, accuracy: 1e-12)
+        XCTAssertEqual(t.veg[10 * c.n + 8], suit, accuracy: 1e-12)
 
         // Gegenprobe: Snapshot-Restore vor dem 2. Aufruf leert vegScratch;
         // beide Pfade müssen bit-identisch bleiben (kein Zustand im Scratch).
@@ -324,12 +329,12 @@ final class VegetationTests: XCTestCase {
         // Nur die Wasserzeile j = 8 trägt nach Pass 1 von `updateVegClass` einen
         // Scratch-Rest ungleich 0 (1.0 bzw. 0.65 daneben); mit Leck stünde dort
         // 0.75 bzw. 0.4875 statt der Eignung.
-        XCTAssertEqual(t.veg[8 * c.n + 8], 0.13, accuracy: 1e-12)
-        XCTAssertEqual(t.veg[8 * c.n + 9], 0.13, accuracy: 1e-12)
-        XCTAssertEqual(t.veg[9 * c.n + 8], 0.13, accuracy: 1e-12)
-        XCTAssertEqual(t.veg[10 * c.n + 8], 0.13, accuracy: 1e-12)
-        XCTAssertEqual(t.veg[10 * c.n + 10], 0.13, accuracy: 1e-12)
-        XCTAssertEqual(t.veg[4 * c.n + 5], 0.13, accuracy: 1e-12)
+        XCTAssertEqual(t.veg[8 * c.n + 8], suit, accuracy: 1e-12)
+        XCTAssertEqual(t.veg[8 * c.n + 9], suit, accuracy: 1e-12)
+        XCTAssertEqual(t.veg[9 * c.n + 8], suit, accuracy: 1e-12)
+        XCTAssertEqual(t.veg[10 * c.n + 8], suit, accuracy: 1e-12)
+        XCTAssertEqual(t.veg[10 * c.n + 10], suit, accuracy: 1e-12)
+        XCTAssertEqual(t.veg[4 * c.n + 5], suit, accuracy: 1e-12)
         XCTAssertEqual(t.veg, restored.veg)
         XCTAssertEqual(t.vegClass, restored.vegClass)
         XCTAssertEqual(t.state.riparian, restored.state.riparian)
