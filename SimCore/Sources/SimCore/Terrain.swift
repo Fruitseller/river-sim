@@ -6188,12 +6188,13 @@ public final class Terrain {
         }
     }
 
-    /// Geländeunabhängige Lese- und Schreib-Hüllen eines wandernden Laufs (8-DOP):
-    /// trennt den bewegten Abschnitt (`discharge >= meanderBeltMinCells`) mit
-    /// exakter Störungs-Schranke und getrenntem Schreib- (`0,5 + barW`) vs.
-    /// Lese-Abstand (`3,5` Talwand) von den unbewegten Oberlauf-Segmenten.
-    /// Konflikt besteht nur bei Schreib/Lese- oder Schreib/Schreib-Überlappung —
-    /// reine Lese/Lese-Überlappungen laufen parallel.
+    /// Geländeunabhängige Lese- und Schreib-Hülle eines wandernden Laufs (8-DOP
+    /// über alle Knoten, Begründung der Konvexität in `build`): Bewegungs-Budget
+    /// aus Klemme und `perturb`-Schranke, getrennter Schreib- (`0,5 + barW`) vs.
+    /// Lese-Abstand (`3,5` Talwand). Konflikt besteht nur bei Schreib/Lese- oder
+    /// Schreib/Schreib-Überlappung — reine Lese/Lese-Überlappungen laufen
+    /// parallel. `build` liefert je genau eine Hülle; die Listen erlauben den
+    /// Wächtern, Konflikt-Fälle direkt zu bauen.
     struct BeltRWFootprint {
         let fp: MeanderState.BeltFootprint
         let writeHulls: [BeltHull]
@@ -6226,61 +6227,34 @@ public final class Terrain {
                                     minV: fp.minX - fp.maxZ, maxV: fp.maxX - fp.minZ)
                 return BeltRWFootprint(fp: fp, writeHulls: [full], readHulls: [full])
             }
+            // EINE konvexe Hülle über alle Knoten (Beweis über Konvexität):
+            // Sei C die 8-DOP-Hülle der Ausgangsknoten. Jeder Teilschritt bewegt
+            // jeden Knoten (auch unbewegte Oberlauf-Knoten, die über die
+            // Ratenglättung ±kr eine Rate erben) um höchstens `0,5·spacing`
+            // Migration plus die `perturb`-Schranke. Cutoffs entfernen nur
+            // Knoten, `resample` legt neue auf Strecken zwischen vorhandenen
+            // Knoten, also in deren konvexe Hülle. Damit liegt jeder Knoten nach
+            // k Teilschritten in C ⊕ (bisher verbrauchtes Budget), auch über
+            // beliebig verkettete Cutoffs hinweg. Getrennte Hüllen für
+            // unbewegte Abschnitte hielten diese Konvexität nicht (Review #246:
+            // eine Cutoff-Sehne verbindet Hüllen, ihre Resample-Knoten wandern).
             let sqrt2 = 2.0.squareRoot(), sp = max(1e-6, cfg.meanderNodeSpacing)
-            let minQ = cfg.meanderBeltMinCells, chuteQ = cfg.meanderChuteMinCells
             let barReach = 0.5 + max(0, cfg.meanderBarWidths), readReach = max(3.5, barReach)
-            var firstMob = c, lastMob = -1
-            for i in 0..<c where dis[i] >= minQ {
-                if i < firstMob { firstMob = i }
-                lastMob = i
-            }
-            // ±1 Nachbarknoten gehören zu Segmenten, über die `resample` Abfluss interpoliert.
-            if firstMob <= lastMob { firstMob = max(0, firstMob - 1); lastMob = min(c - 1, lastMob + 1) }
-            var writeHulls: [BeltHull] = [], readHulls: [BeltHull] = []
-            var maxStaticCut = 0.0
-            func addStaticRange(_ start: Int, _ end: Int) {
-                var i = start
-                while i < end {
-                    let hi = min(end, i + 17)
-                    var maxW = 0.0, maxCut = cfg.meanderNeckDist
-                    for k in i..<hi {
-                        let w = MeanderState.beltWidthCells(discharge: dis[k], config: cfg)
-                        if w > maxW { maxW = w }
-                        let neck = max(cfg.meanderNeckDist, cfg.meanderBeltNeckWidths * w)
-                        let chute = dis[k] >= chuteQ ? cfg.meanderChuteWidths * w : 0
-                        maxCut = max(maxCut, max(neck, chute))
-                    }
-                    if maxCut > maxStaticCut { maxStaticCut = maxCut }
-                    maxW *= 1.001
-                    let euclid = 0.5 * maxCut * 1.001 + max(0.5 * maxW + 0.5, barReach * maxW)
-                    let hull = BeltHull.from(nodes: nodes, range: i..<hi,
-                                             padAxis: euclid + 2, padDiag: sqrt2 * euclid + 4, clamp: fp)
-                    writeHulls.append(hull); readHulls.append(hull)
-                    if hi == end { break }
-                    i += 16
-                }
-            }
-            if firstMob <= lastMob {
-                if firstMob > 0 { addStaticRange(0, firstMob + 1) }
-                if lastMob + 1 < c { addStaticRange(lastMob, c) }
-                var maxW = 0.0
-                for i in firstMob...lastMob {
-                    maxW = max(maxW, MeanderState.beltWidthCells(discharge: dis[i], config: cfg))
-                }
-                maxW *= 1.001
-                let sub = Double(fp.maxSubsteps), migDist = sub * 0.5 * sp
-                let pertDist = MeanderState.perturbMaxTotalDisplacement(maxWidth: maxW, dt: dt,
-                                                                        maxSubsteps: fp.maxSubsteps, config: cfg)
-                let moveDist = (migDist + pertDist + maxStaticCut) * 1.001
-                let wE = moveDist + max(0.5 * maxW + 0.5, barReach * maxW)
-                let rE = moveDist + max(0.5 * maxW + 0.5, readReach * maxW)
-                writeHulls.append(BeltHull.from(nodes: nodes, range: firstMob..<(lastMob + 1),
-                                                padAxis: wE + 2, padDiag: sqrt2 * wE + 4, clamp: fp))
-                readHulls.append(BeltHull.from(nodes: nodes, range: firstMob..<(lastMob + 1),
-                                               padAxis: rE + 2, padDiag: sqrt2 * rE + 4, clamp: fp))
-            } else {
-                addStaticRange(0, c)
-            }
+            // Breite wächst monoton mit dem Abfluss, `resample` interpoliert ihn
+            // nur: das Maximum der Ausgangsknoten deckt jeden späteren Knoten.
+            var maxW = 0.0
+            for q in dis { maxW = max(maxW, MeanderState.beltWidthCells(discharge: q, config: cfg)) }
+            maxW *= 1.001
+            let sub = Double(fp.maxSubsteps), migDist = sub * MeanderState.beltMaxStep(spacing: sp)
+            let pertDist = MeanderState.perturbMaxTotalDisplacement(maxWidth: maxW, dt: dt,
+                                                                    maxSubsteps: fp.maxSubsteps, config: cfg)
+            let moveDist = (migDist + pertDist) * 1.001
+            let wE = moveDist + max(0.5 * maxW + 0.5, barReach * maxW)
+            let rE = moveDist + max(0.5 * maxW + 0.5, readReach * maxW)
+            let writeHulls = [BeltHull.from(nodes: nodes, range: 0..<c,
+                                            padAxis: wE + 2, padDiag: sqrt2 * wE + 4, clamp: fp)]
+            let readHulls = [BeltHull.from(nodes: nodes, range: 0..<c,
+                                           padAxis: rE + 2, padDiag: sqrt2 * rE + 4, clamp: fp)]
             return BeltRWFootprint(fp: fp, writeHulls: writeHulls, readHulls: readHulls)
         }
     }
@@ -7289,6 +7263,7 @@ public final class Terrain {
         let rw: BeltRWFootprint
         let substeps: Int
         let oxbowsPlugged: Int
+        let oxbows: [[MeanderNode]]
         let bilinearReads: Int
         let farWallReads: Int
         let stampReadCells: Set<Int>
@@ -7351,7 +7326,7 @@ public final class Terrain {
         }
         return BeltParallelAccessReportForTests(
             footprint: footprint, rw: rw, substeps: run.substeps,
-            oxbowsPlugged: run.state.oxbows.count,
+            oxbowsPlugged: run.state.oxbows.count, oxbows: run.state.oxbows,
             bilinearReads: observer.bilinearReads, farWallReads: observer.farWallReads,
             stampReadCells: observer.stampReadCells,
             readCells: observer.readCells, writeCells: observer.writeCells,

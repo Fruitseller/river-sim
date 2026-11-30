@@ -916,7 +916,7 @@ extension MeanderState {
     func applyBeltMigrationPlan(_ ci: Int, plan: BeltMigrationPlan, dt: Double, time: Double, config: SimConfig,
                                 noiseChannel: Int? = nil) {
         let spacing = config.meanderNodeSpacing
-        let maxStep = 0.5 * spacing
+        let maxStep = Self.beltMaxStep(spacing: spacing)
         let kappaK = abs(config.meanderBeltLocalWeight) * config.meanderBeltRate / max(1e-12, spacing * spacing)
         var ch = channels[ci]
         let g = plan.g, r = plan.r, erod = plan.erod
@@ -956,7 +956,7 @@ extension MeanderState {
     func migrateBeltChannel(_ ci: Int, dt: Double, time: Double, config: SimConfig,
                             heightAt: (MeanderNode) -> Double, geometry: BeltGeometry? = nil, noiseChannel: Int? = nil) {
         let spacing = config.meanderNodeSpacing
-        let maxStep = 0.5 * spacing
+        let maxStep = Self.beltMaxStep(spacing: spacing)
         let kappaK = abs(config.meanderBeltLocalWeight) * config.meanderBeltRate / max(1e-12, spacing * spacing)
         var ch = channels[ci]
         if ch.nodes.count >= 3 {
@@ -1122,7 +1122,6 @@ extension MeanderState {
         var xi = [Double](repeating: 0, count: c)
         for i in firstE...lastE where erod[i] > 0 { xi[i] = 3.0.squareRoot() * hashUnit(key, i) }
         let base = amp * (config.meanderBeltRate * dt).squareRoot()
-        var maxW = 0.0, maxAbsM = 0.0
         for i in firstE...lastE where erod[i] > 0 {
             let kr = max(1, Terrain.gridRound(0.5 * g.width[i] / sp))
             let lo = max(1, i - kr), hi = min(c - 2, i + kr)
@@ -1130,44 +1129,42 @@ extension MeanderState {
             for j in lo...hi { acc += xi[j] }
             let cnt = Double(hi - lo + 1)
             let m = max(-maxStep, min(maxStep, base * g.width[i] * erod[i] * acc / cnt.squareRoot()))
-            if g.width[i] > maxW { maxW = g.width[i] }
-            let am = abs(m)
-            if am > maxAbsM { maxAbsM = am }
             nodes[i].x += m * g.nx[i]; nodes[i].z += m * g.nz[i]
         }
-        precondition(maxAbsM <= Self.perturbMaxStep(maxWidth: maxW, dt: dt, config: config, maxStep: maxStep) * (1 + 1e-12),
-                     "perturb überschreitet die Parallelplan-Schranke")
     }
+
+    /// Klemme je Teilschritt für Migration und Störung (CFL: kein Knoten
+    /// springt weiter als einen halben Knotenabstand). EINE Quelle für
+    /// `applyBeltMigrationPlan`, `migrateBeltChannel` und die Parallelplan-
+    /// Schranke `Terrain.BeltRWFootprint`.
+    @inline(__always) static func beltMaxStep(spacing: Double) -> Double { 0.5 * spacing }
 
     /// Geländeunabhängige Obergrenze der `perturb`-Auslenkung in EINEM Teilschritt
     /// der Dauer `dt` (maximale Kanalbreite `maxWidth`, Klemme `maxStep`).
-    /// Einzige Quelle zusammen mit `perturbMaxTotalDisplacement` für `perturb`
-    /// und `Terrain.BeltRWFootprint`.
+    /// Dieselben Größen wie `perturb` (Rate ungeklemmt; eine nicht endliche
+    /// Basis klemmt `perturb` auf `maxStep`, also auch die Schranke). Geprüft
+    /// gegen echte `perturb`-Aufrufe im Wächter
+    /// `testPerturbStepAndTotalDisplacementBound`, nicht zur Laufzeit.
     static func perturbMaxStep(maxWidth: Double, dt: Double, config: SimConfig, maxStep: Double) -> Double {
-        let amp = max(0, config.meanderBeltNoise)
-        let rate = max(0, config.meanderBeltRate)
-        guard amp > 0, rate > 0, dt > 0, maxWidth > 0 else { return 0 }
+        let amp = config.meanderBeltNoise
+        guard amp > 0, dt > 0, maxWidth > 0 else { return 0 }
         let sp = max(1e-6, config.meanderNodeSpacing)
-        let krMax = max(1, Int((0.5 * maxWidth / sp).rounded()))
-        let bound = amp * (rate * dt).squareRoot() * maxWidth * (3.0 * Double(2 * krMax + 1)).squareRoot()
-        return min(maxStep, bound)
+        let krMax = max(1, Terrain.gridRound(0.5 * maxWidth / sp))
+        let bound = amp * (config.meanderBeltRate * dt).squareRoot() * maxWidth * (3.0 * Double(2 * krMax + 1)).squareRoot()
+        return bound.isFinite ? min(maxStep, bound) : maxStep
     }
 
-    /// Geländeunabhängige Obergrenze der kumulierten `perturb`-Auslenkung über bis
-    /// zu `maxSubsteps` Teilschritte (Gesamtdauer `dt`). Für `1 ≤ nsub ≤ maxSubsteps`
-    /// und `dt_sub = dt / nsub` gilt `nsub · perturbMaxStep(..., dt: dt_sub) ≤ Rückgabe`,
+    /// Obergrenze der kumulierten `perturb`-Auslenkung über bis zu
+    /// `maxSubsteps` Teilschritte (Gesamtdauer `dt`), aus `perturbMaxStep`:
+    /// für `1 ≤ nsub ≤ maxSubsteps` und `dt_sub = dt / nsub` gilt
+    /// `nsub · perturbMaxStep(dt: dt_sub) ≤ min(nsub · maxStep, perturbMaxStep(dt: dt · maxSubsteps, maxStep: ∞))`,
     /// weil `nsub · √(dt / nsub) = √(dt · nsub) ≤ √(dt · maxSubsteps)`.
     static func perturbMaxTotalDisplacement(maxWidth: Double, dt: Double, maxSubsteps: Int,
                                             config: SimConfig) -> Double {
-        let sp = max(1e-6, config.meanderNodeSpacing)
         let sub = Double(max(1, maxSubsteps))
-        let maxStep = 0.5 * sp
-        let amp = max(0, config.meanderBeltNoise)
-        let rate = max(0, config.meanderBeltRate)
-        guard amp > 0, rate > 0, dt > 0, maxWidth > 0 else { return 0 }
-        let krMax = max(1, Int((0.5 * maxWidth / sp).rounded()))
-        let bound = amp * (rate * dt * sub).squareRoot() * maxWidth * (3.0 * Double(2 * krMax + 1)).squareRoot()
-        return min(sub * maxStep, bound)
+        let maxStep = beltMaxStep(spacing: config.meanderNodeSpacing)
+        return min(sub * maxStep, perturbMaxStep(maxWidth: maxWidth, dt: dt * sub, config: config,
+                                                 maxStep: .infinity))
     }
 
     #if RS_BELT_CLAMP_DIAGNOSTIC
