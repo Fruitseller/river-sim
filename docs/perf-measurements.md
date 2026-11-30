@@ -2842,45 +2842,32 @@ Die konkreten maschinenspezifischen Hash-Werte (System-libm) stehen im PR; Erwar
 
 ---
 
-## XV. Mäandergürtel parallel: engere Lese-/Schreib-Hüllen (8-DOP) und Kritischer-Pfad-Planung (November 2026) — bit-identisch
+## XV. Mäandergürtel parallel: konvexe Lese-/Schreib-Hüllen (8-DOP) und Kritischer-Pfad-Planung (November 2026) — bit-identisch
 
 ### Was geändert wurde
 
 In `Terrain.parallelBeltRuns` und `Terrain.BeltSchedule` (`SimCore/Sources/SimCore/Terrain.swift`):
 
-1. **Getrennte, geländeunabhängige Lese- und Schreib-Hüllen (`BeltRWFootprint`, 8-DOP `BeltHull`):** Bisher erzeugte jeder wandernde Lauf ein einzelnes achsenparalleles Rechteck (`MeanderState.BeltFootprint`) über alle Knoten — einschließlich der unbewegten Oberläufe (`discharge < meanderBeltMinCells`) — mit dem gemeinsamen Worst-Case-Radius `substeps · spacing + 3,5 · maxWidth + 2`. Dadurch überlappten sich am zentralen Gebirgskamm fast alle großen Läufe und bildeten eine weitgehend serielle Kette (~90 % kritischer Pfad, effektiv ~1,1 Kerne auf 4 Kernen).
-   - **Trennung beweglich vs. unbewegt:** Knoten mit `discharge < meanderBeltMinCells` migrieren, stören und diffundieren nicht (`r = erod = a = 0`); sie werden in überlappenden 16-Knoten-Segment-Hüllen mit engem lokalem Cutoff-/Stempel-Radius erfasst statt mit dem globalen Migrationsradius.
-   - **Exakte Störungs-Schranke:** `perturb` bewegt je Teilschritt höchstens `min(0,5·spacing, amp·√(rate·dt_sub)·maxW·√(3·cnt))`, summiert über `nsub ≤ maxSubsteps` also `amp·√(rate·dt·maxSubsteps)·maxW·√(3·cnt)` statt pauschal `0,5·spacing·maxSubsteps`.
-   - **Getrennte Schreib-/Lese-Abstände und 8-DOP:** Schreiben reicht nur bis `max(0,5·w + 0,5, (0,5 + barW)·w) + 2` (nicht `3,5·w` der Talwand-Leseabfrage); 8-DOP (`x`, `z`, `x+z`, `x−z`) umschließt die konvexe Hülle vollständig und schneidet leere Rechteck-Ecken diagonaler Flüsse ab. Ein Konflikt besteht nur bei Schreib/Lese- oder Schreib/Schreib-Überlappung — reine Lese/Lese-Überlappungen laufen parallel.
-2. **Kritischer-Pfad-Priorität in `BeltSchedule`:** Statt LIFO (`ready.popLast()`) startet `take()` den bereiten Lauf mit dem höchsten Rest-Pfadgewicht (`maxSubsteps · Knoten + max(Nachfolger)`). Der frühere Convenience-Initialisierer `BeltSchedule(_ footprints:)` (Gewicht nur `maxSubsteps`) ist entfernt; Produktion und Wächter `testBeltScheduleReleasesOnlyIndependentReadyRuns` bauen den Plan über denselben `init(count:weights:conflicts:)`.
+1. **Lese- und Schreib-Hülle je Lauf (`BeltRWFootprint`, 8-DOP `BeltHull`)** statt eines achsenparallelen Rechtecks (`MeanderState.BeltFootprint`, Radius `substeps · spacing + 3,5 · maxWidth + 2` für Lesen und Schreiben):
+   - **8-DOP** (`x`, `z`, `x+z`, `x−z`) über ALLE Knoten des Laufs, also konvex; schneidet bei diagonalen Flüssen die leeren Ecken des Rechtecks ab.
+   - **Getrennte Abstände:** Schreiben reicht bis `max(0,5·w + 0,5, (0,5 + barW)·w)`, Lesen bis `3,5·w` (Talwand-Abfrage). Konflikt nur bei Schreib/Schreib- oder Schreib/Lese-Überlappung, reine Lese/Lese-Überlappungen laufen parallel.
+   - **Störungs-Schranke** statt pauschal `0,5·spacing` je Teilschritt: `MeanderState.perturbMaxTotalDisplacement` = `min(maxSubsteps · 0,5·spacing, amp·√(rate·dt·maxSubsteps)·maxW·√(3·(2·krMax + 1)))`, abgeleitet aus `perturbMaxStep` neben `perturb`; die Klemme `0,5·spacing` steht EINMAL in `MeanderState.beltMaxStep`.
+   - **Warum EINE konvexe Hülle (Review #246):** Jeder Knoten bewegt sich je Teilschritt um höchstens Klemme + Störung, auch unbewegte Oberlauf-Knoten, die über die Ratenglättung (±kr) eine Rate erben. Cutoffs entfernen nur Knoten, `resample` legt neue auf Strecken zwischen vorhandenen. Damit liegt jeder Knoten in jedem Teilschritt in Hülle(Ausgangsknoten) ⊕ verbrauchtes Budget, auch über verkettete Cutoffs hinweg. Eine erste Fassung trennte unbewegte Oberläufe in eigene, eng gepolsterte Segment-Hüllen; das war schneller (`belt.parallel` gemessen −21 %), hielt aber diese Konvexität nicht: Eine Cutoff-Sehne vom unbewegten Hals-Eingang zum wandernden Ausgang verbindet zwei Hüllen, ihre Resample-Knoten können wandern, und bei verketteten Cutoffs reichte der eine Zuschlag `maxStaticCut` nicht nachweisbar. Die Zahlen dieser Fassung sind deshalb verworfen. Wächter: `testBeltRWFootprintBoundsSubstepsReadsStampsAndOxbows` (alle real gelesenen, geschriebenen und veränderten Zellen des echten Arbeiter-Pfads in der Hülle, darunter ein Hals-Cutoff von einem unbewegten auf einen wandernden Knoten) und `testPerturbStepAndTotalDisplacementBound`.
+2. **Kritischer-Pfad-Priorität in `BeltSchedule`:** Statt LIFO (`ready.popLast()`) startet `take()` den bereiten Lauf mit dem höchsten Rest-Pfadgewicht (`maxSubsteps · Knoten + max(Nachfolger)`). Produktion und Wächter `testBeltScheduleReleasesOnlyIndependentReadyRuns` bauen den Plan über denselben `init(count:weights:conflicts:)`; den früheren Convenience-Initialisierer `BeltSchedule(_ footprints:)` gibt es nicht mehr.
 
 ### Gemessen
 
-Rahmen: Linux-VM (4 vCPUs, AMD EPYC-Genoa), `SimConfig.production` (`n = 720`, `world = 112.4789`), Seed 1337, Einlauf `100 × 100` Jahre, Messung `30 × 100` Jahre, verschränkte A/B-Messung in einer Sitzung (3 Paare mit wechselnder Reihenfolge A/B, B/A, A/B, je `--repeat 3`). Kennzahl ist das Block-Minimum aus `--repeat 3`; die Pass-Werte stammen jeweils aus der Pass-Tabelle des dritten Blocks (`simperf` druckt nur dessen Tabelle) und sind deshalb nur mit der Gesamtzeit DESSELBEN Blocks vergleichbar, nicht mit dem Minimum.
-
-| Paar (Reihenfolge) | Basis Blöcke 1/2/3 (Min) | Opt Blöcke 1/2/3 (Min) | Δ Min | `belt.parallel` Basis → Opt (Block 3) | `belt.schedule` Basis → Opt |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| 1 (Basis → Opt) | 144,9 / 141,4 / 141,5 (**141,4**) | 137,6 / 144,3 / 132,4 (**132,4**) | **−9,0 ms (−6,4 %)** | 28,04 → **19,72 ms** (−29,7 %) | 0,49 → 0,83 ms |
-| 2 (Opt → Basis) | 140,4 / 145,5 / 161,4 (**140,4**) | 147,6 / 149,2 / 136,6 (**136,6**) | **−3,8 ms (−2,7 %)** | 32,31 → **21,84 ms** (−32,4 %) | 0,56 → 0,57 ms |
-| 3 (Basis → Opt) | 141,8 / 147,7 / 154,9 (**141,8**) | 149,8 / 147,7 / 135,7 (**135,7**) | **−6,1 ms (−4,3 %)** | 32,18 → **21,74 ms** (−32,4 %) | 0,54 → 0,53 ms |
-
-- **`belt.parallel`:** sinkt in allen drei Paaren um **8,32 bis 10,47 ms/Schritt**, bezogen auf die Gesamtzeit des eigenen Blocks 3 von **19,8 / 20,0 / 20,8 %** auf **14,9 / 16,0 / 16,0 %** des Schritts, bei vernachlässigbarer Planungszeit (`belt.schedule` 0,53–0,83 ms). Die relativen −32,4 % in Paar 2 und 3 sind zu hoch gegriffen: dort stammt der Basis-Wert aus gestörten Blöcken (161,4 bzw. 154,9 ms). Die saubere Zahl liefert die Nachmessung unten (Median, Pass-Wert und Gesamtzeit aus demselben Block).
-- **Gesamtschritt-Minimum:** sinkt in allen drei Paaren um **3,8 bis 9,0 ms/Schritt** (Median **141,4 → 135,7 ms**, **−5,7 ms / −4,0 %**). Einzelne gestörte Blöcke der geteilten VM streuen weiterhin bis ~15 ms (z. B. Basis Paar 2 Block 3 mit 161,4 ms).
-
-### Nachmessung: Median, Pass-Wert und Gesamtzeit aus demselben Block
-
-Rahmen: Apple M4 Max (16 Kerne, macOS), sonst wie oben (`SimConfig.production`, Seed 1337, Einlauf `100 × 100` J., Messung `30 × 100` J.). Je Lauf `simperf --repeat 1`, damit Pass-Tabelle und Gesamtzeit aus DEMSELBEN Block stammen; 8 Runden, Reihenfolge je Runde abwechselnd (Basis → Opt, Opt → Basis, …), also 8 Läufe je Seite. Basis = `origin/main` (c673a30), Opt = dieser PR.
+Rahmen: Apple M4 Max (16 Kerne, macOS, Load Average 2–8 durch parallele Builds), `SimConfig.production` (`n = 720`, `world = 112.4789`), Seed 1337, Einlauf `100 × 100` J., Messung `30 × 100` J. Je Lauf `simperf --repeat 1`, damit Pass-Wert und Gesamtzeit aus DEMSELBEN Block stammen; 8 Runden, Reihenfolge je Runde abwechselnd (Basis → Opt, Opt → Basis, …), also 8 Läufe je Seite. Basis = `origin/main` (`8dc488f`, mit §XIII), Opt = dieser Umbau.
 
 | Seite | Gesamt ms/Schritt, Median (Spanne) | `belt.parallel` ms/Schritt, Median (Spanne) | Anteil am eigenen Block, Median (Spanne) |
 | --- | ---: | ---: | ---: |
-| Basis | 63,6 (60,6–67,6) | 12,86 (12,36–13,57) | 20,1 % (19,5–20,7 %) |
-| Opt | 62,4 (57,9–65,0) | **10,16** (9,73–10,51) | **16,3 %** (15,7–16,8 %) |
+| Basis | 55,95 (53,1–69,3) | 11,23 (10,64–12,88) | 20,0 % (18,6–20,3 %) |
+| Opt | 54,95 (51,7–62,3) | **10,15** (9,74–10,76) | **18,5 %** (17,3–18,9 %) |
 
-- **`belt.parallel`:** **−2,70 ms/Schritt (−21,0 %)** im Median; die Spannen beider Seiten überlappen nicht.
-- **Gesamtschritt:** −1,2 ms (−1,9 %) im Median, kleiner als die Streuung einzelner Läufe (±4 ms); auf 16 Kernen ist der Gürtel ein kleinerer Teil des kritischen Pfads als auf der 4-vCPU-VM.
-
-**Gegenprobe nach dem Rebase auf `8dc488f` (mit §XIII), unter Last:** gleicher Aufbau (8 Runden `--repeat 1`, abwechselnde Reihenfolge), aber bei paralleler Fremdlast (Load Average ~28 auf 16 Kernen). `belt.parallel` Median 12,47 → 10,45 ms (−16 %), in 7 von 8 Runden vorn; die Gesamtzeit streut unter der Last von 60 bis 141 ms und ist nicht auswertbar. Die Gegenprobe belegt, dass der Gewinn im Pass neben §XIII bestehen bleibt (§XIII beschleunigt die Arbeit INNERHALB eines Laufs, dieser Umbau die Planung ZWISCHEN den Läufen); die tragende Zahl ist die Nachmessung oben.
+- **`belt.parallel`:** −1,08 ms/Schritt (−9,6 %) im Median, in allen 8 Runden schneller (gepaarte Differenz im Median −1,0 ms).
+- **Gesamtschritt:** −1,0 ms (−1,8 %) im Median, in 6 von 8 Runden schneller; das liegt innerhalb der Streuung einzelner Läufe, belastbar ist nur die Pass-Zahl.
+- Neben §XIII bleibt der Gewinn bestehen: §XIII beschleunigt die Arbeit INNERHALB eines Laufs, dieser Umbau die Planung ZWISCHEN den Läufen.
 
 ### Bit-Identität
 
-`simperf --hash` wurde auf derselben Maschine vor und nach der Änderung für vier Konfigurationen geprüft (Seed 1337/dt=100, Seed 42/dt=100, Seed 20/dt=100, Seed 1337/dt=15): alle vier Fingerprints sind exakt bit-identisch. Auf dem M4 Max nach dem letzten Review-Commit und erneut nach dem Rebase auf `8dc488f` (mit §XIII) geprüft: Basis = Opt in allen vier Konfigurationen (Pro-Maschine-Vergleich; keine Hex-Werte im Repo).
+`simperf --hash` auf derselben Maschine, Basis = Opt für Seed 1337/dt=100, Seed 42/dt=100, Seed 20/dt=100 und Seed 1337/dt=15 (Pro-Maschine-Vergleich; keine Hex-Werte im Repo).

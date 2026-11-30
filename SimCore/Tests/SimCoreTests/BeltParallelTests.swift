@@ -236,7 +236,11 @@ final class BeltParallelTests: XCTestCase {
 
     /// Lauf mit enger Hufeisenschleife knapp über Hals-Cutoff-Distanz, damit im
     /// Teilschritt-Lauf tatsächlich Altarme abgeschnürt und `plugOxbow` ausgeführt wird.
-    private func oxbowProneLine(originX: Double = 45, originZ: Double = 80, scale: Double = 1.0) -> RiverChannel {
+    /// `staticEntrance`: die erste Hälfte der Schleife (mit dem Hals-Eingang)
+    /// bleibt unter `meanderBeltMinCells`, der Hals-Cutoff verbindet dann einen
+    /// unbewegten Knoten mit einem wandernden (Review #246).
+    private func oxbowProneLine(originX: Double = 45, originZ: Double = 80, scale: Double = 1.0,
+                                staticEntrance: Bool = false) -> RiverChannel {
         var nodes: [MeanderNode] = []
         var discharge: [Double] = []
         // Unbewegter Oberlauf (20 Knoten, Abfluss < 2000)
@@ -256,7 +260,8 @@ final class BeltParallelTests: XCTestCase {
             let x = cx + loopRadius * cos(ang)
             let z = cz + loopRadius * sin(ang)
             nodes.append(MeanderNode(x: x, z: z))
-            discharge.append(2600.0 + Double(k) * 80.0)
+            discharge.append(staticEntrance && k < steps / 2 ? 1500.0 + Double(k) * 10.0
+                                                            : 2600.0 + Double(k) * 80.0)
         }
         let exitX = nodes.last!.x
         for i in 1...25 {
@@ -275,7 +280,7 @@ final class BeltParallelTests: XCTestCase {
         let g = MeanderState.beltGeometry(ch, config: cfg, heightAt: { _ in cfg.sea + 0.3 })
         let erod = ch.discharge.map { $0 >= cfg.meanderBeltMinCells ? 1.0 : 0.0 }
         let maxW = g.width.max() ?? 0
-        let maxStep = 0.5 * cfg.meanderNodeSpacing
+        let maxStep = MeanderState.beltMaxStep(spacing: cfg.meanderNodeSpacing)
 
         for dt in [15.0, 100.0, 1000.0] {
             for maxSub in [1, 4, 25] {
@@ -299,6 +304,18 @@ final class BeltParallelTests: XCTestCase {
                 if d > 0 { moved = true }
             }
             XCTAssertTrue(moved)
+        }
+        // Negative Rate (Config reist im Spielstand mit): `perturb` läuft
+        // weiter (seriell, `beltFootprint` lehnt ab) und klemmt die nicht
+        // endliche Auslenkung auf `maxStep`; die Schranke sagt dasselbe.
+        var bad = cfg
+        bad.meanderBeltRate = -1
+        var nodes = ch.nodes
+        MeanderState.perturb(&nodes, g, erod, dt: 100, time: 7, channel: 0, config: bad, maxStep: maxStep)
+        let badBound = MeanderState.perturbMaxStep(maxWidth: maxW, dt: 100, config: bad, maxStep: maxStep)
+        XCTAssertEqual(badBound, maxStep)
+        for i in nodes.indices {
+            XCTAssertLessThanOrEqual(hypot(nodes[i].x - ch.nodes[i].x, nodes[i].z - ch.nodes[i].z), badBound * (1 + 1e-12))
         }
     }
 
@@ -332,8 +349,8 @@ final class BeltParallelTests: XCTestCase {
         baseSnap.oxbows = []
         baseSnap.oxbowAge = []
 
-        func verifyChannel(_ initial: RiverChannel, dt: Double, expectSplitHulls: Bool,
-                           expectOxbow: Bool) throws {
+        func verifyChannel(_ initial: RiverChannel, dt: Double, expectOxbow: Bool,
+                           expectStaticCutoff: Bool = false) throws {
             var snap = baseSnap
             snap.meanderChannels = [initial]
             t.restore(snap)
@@ -341,9 +358,6 @@ final class BeltParallelTests: XCTestCase {
             let report = try XCTUnwrap(t.runBeltParallelWorkForTests(channel: 0, dt: dt))
             let fp = report.footprint
             let rw = report.rw
-            if expectSplitHulls {
-                XCTAssertGreaterThan(rw.writeHulls.count, 1, "Gemischter Lauf muss statische + mobile Hüllen trennen")
-            }
             XCTAssertLessThanOrEqual(report.substeps, fp.maxSubsteps)
 
             for p in report.visitedNodes {
@@ -390,13 +404,26 @@ final class BeltParallelTests: XCTestCase {
                 XCTAssertGreaterThan(report.oxbowsPlugged, 0,
                                      "Hufeisenschleife muss mindestens einen Altarm für plugOxbow erzeugen")
             }
+            if expectStaticCutoff {
+                // Der Altarm beginnt am Hals-Eingang, also auf einem Knoten
+                // unter `meanderBeltMinCells`: der Cutoff ging über die Grenze.
+                let staticIdx = initial.discharge.indices.filter { initial.discharge[$0] < cfg.meanderBeltMinCells }
+                let crossed = report.oxbows.contains { ox in
+                    guard let first = ox.first else { return false }
+                    return staticIdx.contains { hypot(initial.nodes[$0].x - first.x, initial.nodes[$0].z - first.z) < 1.0 }
+                        && !initial.discharge.indices.filter({ initial.discharge[$0] >= cfg.meanderBeltMinCells })
+                            .contains { hypot(initial.nodes[$0].x - first.x, initial.nodes[$0].z - first.z) < 1.0 }
+                }
+                XCTAssertTrue(crossed, "Hals-Cutoff muss von einem unbewegten auf einen wandernden Knoten gehen")
+            }
         }
 
         for dt in [15.0, 100.0, 1000.0] {
-            try verifyChannel(mixedDiagonalLine(), dt: dt, expectSplitHulls: true, expectOxbow: false)
+            try verifyChannel(mixedDiagonalLine(), dt: dt, expectOxbow: false)
         }
-        try verifyChannel(oxbowProneLine(originX: 120, originZ: 200, scale: 1.0), dt: 100.0,
-                          expectSplitHulls: true, expectOxbow: true)
+        try verifyChannel(oxbowProneLine(originX: 120, originZ: 200, scale: 1.0), dt: 100.0, expectOxbow: true)
+        try verifyChannel(oxbowProneLine(originX: 120, originZ: 200, scale: 1.0, staticEntrance: true),
+                          dt: 100.0, expectOxbow: true, expectStaticCutoff: true)
     }
 
     /// Konservative Lauf-Fenster: jede der beiden geklemmten Verschiebungen
