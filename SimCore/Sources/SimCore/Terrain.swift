@@ -6468,15 +6468,20 @@ public final class Terrain {
         }
     }
 
-    /// Ein gemeinsamer Parallelstart für den Abhängigkeitsgraphen. Ein Lauf
-    /// wartet nur auf seine überlappenden Vorgänger, nicht auf unabhängige
-    /// langsame Läufe derselben Ebene. Alle Warteschlangen-Zugriffe sind unter
-    /// dem Condition-Lock; Sim-Zustand wird hier nie angefasst.
+    /// Ein gemeinsamer Parallelstart für den Abhängigkeitsgraphen (sowohl
+    /// wandernde Gürtel-Läufe als auch statische Stempel-Batches `belt.fixedStamp`
+    /// und `belt.finishProfile`). Ein Lauf wartet nur auf seine überlappenden
+    /// Vorgänger, nicht auf unabhängige langsame Läufe derselben Ebene. Die
+    /// Ready-Warteschlange ist ein binärer Max-Heap nach Kritischer-Pfad-Priorität
+    /// (`O(log k)` in `take`/`finish`, sodass die Priorität auch nach `finish`
+    /// gilt); `signal()`/`broadcast()` werden nur bei wartenden Arbeitern gerufen.
+    /// Alle Warteschlangen-Zugriffe stehen unter dem Condition-Lock; Sim-Zustand
+    /// wird hier nie angefasst.
     ///
     /// `@unchecked Sendable` (Issue #201): dieser Typ IST der Parallelstart,
     /// wird also von allen Worker-Threads gleichzeitig benutzt — der
     /// Condition-Lock macht jeden Zugriff sicher. Die Prüfung übernimmt der
-    /// Compiler nicht (`waiting`/`ready` sind veränderlich), deshalb die
+    /// Compiler nicht (`waiting`/`ready`/`waiters` sind veränderlich), deshalb die
     /// ausdrückliche, begründete Markierung statt Umbau.
     final class BeltSchedule: @unchecked Sendable {
         private let condition = NSCondition()
@@ -6485,16 +6490,10 @@ public final class Terrain {
         private let priority: [Int]
         private var ready: [Int]
         private var remaining: Int
+        private var waiters = 0
 
-        init(count: Int, weights: [Int], conflicts: (Int, Int) -> Bool) {
-            var waiting = [Int](repeating: 0, count: count)
-            var successors = [[Int]](repeating: [], count: count)
-            for j in 0..<count {
-                for i in 0..<j where conflicts(i, j) {
-                    waiting[j] += 1
-                    successors[i].append(j)
-                }
-            }
+        private init(waiting: [Int], successors: [[Int]], weights: [Int]) {
+            let count = waiting.count
             // Kritischer-Pfad-Priorität: Läufe auf der längsten Kette zuerst starten.
             var priority = [Int](repeating: 0, count: count)
             for i in stride(from: count - 1, through: 0, by: -1) {
@@ -6507,29 +6506,159 @@ public final class Terrain {
             self.priority = priority
             self.ready = waiting.indices.filter { waiting[$0] == 0 }
             self.remaining = count
+            if self.ready.count > 1 {
+                for i in stride(from: (self.ready.count >> 1) - 1, through: 0, by: -1) {
+                    siftDown(i)
+                }
+            }
+        }
+
+        convenience init(count: Int, weights: [Int], conflicts: (Int, Int) -> Bool) {
+            var waiting = [Int](repeating: 0, count: count)
+            var successors = [[Int]](repeating: [], count: count)
+            for j in 0..<count {
+                for i in 0..<j where conflicts(i, j) {
+                    waiting[j] += 1
+                    successors[i].append(j)
+                }
+            }
+            self.init(waiting: waiting, successors: successors, weights: weights)
+        }
+
+        /// O(m)-Konfliktbau über ein flaches 16×16-Bin-Gitter für 8-DOP-Hüllen
+        /// (`belt.fixedStamp`, `belt.finishProfile`).
+        convenience init(hulls: [BeltHull], weights: [Int], gridN: Int) {
+            let m = hulls.count
+            guard m > 0 else {
+                self.init(waiting: [], successors: [], weights: [])
+                return
+            }
+            var waiting = [Int](repeating: 0, count: m)
+            var successors = [[Int]](repeating: [], count: m)
+            let gw = 16
+            let scale = Double(gw) / Double(max(1, gridN)), maxBin = Double(gw - 1)
+            var binHead = [Int32](repeating: -1, count: gw * gw)
+            var binVal: [Int32] = [], binNext: [Int32] = []
+            binVal.reserveCapacity(m * 2); binNext.reserveCapacity(m * 2)
+            var seen = [Int](repeating: -1, count: m)
+            hulls.withUnsafeBufferPointer { hb in
+            seen.withUnsafeMutableBufferPointer { sb in
+            binHead.withUnsafeMutableBufferPointer { bhb in
+                let ph = hb.baseAddress!, ps = sb.baseAddress!, phead = bhb.baseAddress!
+                @inline(__always) func bin(_ v: Double) -> Int {
+                    let s = v * scale
+                    return s >= maxBin ? gw - 1 : (s > 0 ? Int(s) : 0)
+                }
+                for j in 0..<m {
+                    let hj = ph[j]
+                    let bx0 = bin(hj.minX), bx1 = bin(hj.maxX), bz0 = bin(hj.minZ), bz1 = bin(hj.maxZ)
+                    guard bx0 <= bx1, bz0 <= bz1 else { continue }
+                    for bz in bz0...bz1 {
+                        let row = bz * gw
+                        for bx in bx0...bx1 {
+                            let bIdx = row + bx
+                            var node = phead[bIdx]
+                            while node >= 0 {
+                                let ni = Int(node), i = Int(binVal[ni])
+                                node = binNext[ni]
+                                if ps[i] == j { continue }
+                                ps[i] = j
+                                if ph[i].overlaps(hj) {
+                                    waiting[j] += 1
+                                    successors[i].append(j)
+                                }
+                            }
+                            let nextIdx = Int32(binVal.count)
+                            binVal.append(Int32(j)); binNext.append(phead[bIdx])
+                            phead[bIdx] = nextIdx
+                        }
+                    }
+                }
+            }}}
+            self.init(waiting: waiting, successors: successors, weights: weights)
+        }
+
+        @inline(__always) private func siftUp(_ start: Int) {
+            var child = start
+            let item = ready[child]
+            let itemPri = priority[item]
+            while child > 0 {
+                let parent = (child - 1) >> 1
+                let parentItem = ready[parent]
+                if priority[parentItem] >= itemPri { break }
+                ready[child] = parentItem
+                child = parent
+            }
+            ready[child] = item
+        }
+
+        @inline(__always) private func siftDown(_ start: Int) {
+            let count = ready.count
+            var parent = start
+            let item = ready[parent]
+            let itemPri = priority[item]
+            while true {
+                let left = (parent << 1) + 1
+                if left >= count { break }
+                let right = left + 1
+                var best = left
+                if right < count && priority[ready[right]] > priority[ready[left]] {
+                    best = right
+                }
+                let bestItem = ready[best]
+                if itemPri >= priority[bestItem] { break }
+                ready[parent] = bestItem
+                parent = best
+            }
+            ready[parent] = item
+        }
+
+        @inline(__always) private func heapPush(_ item: Int) {
+            ready.append(item)
+            siftUp(ready.count - 1)
+        }
+
+        @inline(__always) private func heapPop() -> Int {
+            let top = ready[0]
+            let last = ready.removeLast()
+            if !ready.isEmpty {
+                ready[0] = last
+                siftDown(0)
+            }
+            return top
+        }
+
+        /// Nur für Wächter (`BeltParallelTests`): gibt den gebauten
+        /// Abhängigkeitsgraphen vor Start zurück.
+        func dependencyGraphForTests() -> (waiting: [Int], successors: [[Int]]) {
+            condition.lock()
+            defer { condition.unlock() }
+            return (waiting, successors)
         }
 
         func take() -> Int? {
             condition.lock()
             defer { condition.unlock() }
-            while ready.isEmpty && remaining > 0 { condition.wait() }
-            guard !ready.isEmpty else { return nil }
-            var bestPos = 0, bestPri = priority[ready[0]]
-            for p in 1..<ready.count {
-                let pri = priority[ready[p]]
-                if pri > bestPri { bestPri = pri; bestPos = p }
+            while ready.isEmpty && remaining > 0 {
+                waiters += 1
+                condition.wait()
+                waiters -= 1
             }
-            return ready.remove(at: bestPos)
+            return ready.isEmpty ? nil : heapPop()
         }
 
         func finish(_ index: Int) {
             condition.lock()
             remaining -= 1
+            var woken = 0
             for j in successors[index] {
                 waiting[j] -= 1
-                if waiting[j] == 0 { ready.append(j); condition.signal() }
+                if waiting[j] == 0 {
+                    heapPush(j)
+                    if woken < waiters { condition.signal(); woken += 1 }
+                }
             }
-            if remaining == 0 { condition.broadcast() }
+            if remaining == 0 && waiters > 0 { condition.broadcast() }
             condition.unlock()
         }
     }
@@ -6798,102 +6927,9 @@ public final class Terrain {
         }}}}}}}
     }
 
-    /// Abhängigkeitsplan für statische Stempel-Batches (`belt.fixedStamp`,
-    /// `belt.finishProfile`): flaches 16×16-Bin-Gitter für O(m)-Konfliktbau,
-    /// O(1)-`removeLast()` nach Kritischer-Pfad-Sortierung und `waiters`-gegatetes
-    /// `signal()`. `@unchecked Sendable` (Issue #201): alle veränderlichen Felder
-    /// stehen ausschließlich unter `condition`.
-    private final class StampSchedule: @unchecked Sendable {
-        private let condition = NSCondition()
-        private var waiting: [Int]
-        private let successors: [[Int]]
-        private var ready: [Int]
-        private var remaining: Int
-        private var waiters = 0
-
-        init(hulls: [BeltHull], weights: [Int], gridN: Int) {
-            let m = hulls.count
-            var waiting = [Int](repeating: 0, count: m)
-            var successors = [[Int]](repeating: [], count: m)
-            let gw = 16
-            let scale = Double(gw) / Double(max(1, gridN)), maxBin = Double(gw - 1)
-            var binHead = [Int32](repeating: -1, count: gw * gw)
-            var binVal: [Int32] = [], binNext: [Int32] = []
-            binVal.reserveCapacity(m * 2); binNext.reserveCapacity(m * 2)
-            var seen = [Int](repeating: -1, count: m)
-            hulls.withUnsafeBufferPointer { hb in
-            seen.withUnsafeMutableBufferPointer { sb in
-            binHead.withUnsafeMutableBufferPointer { bhb in
-                let ph = hb.baseAddress!, ps = sb.baseAddress!, phead = bhb.baseAddress!
-                @inline(__always) func bin(_ v: Double) -> Int {
-                    let s = v * scale
-                    return s <= 0 ? 0 : (s >= maxBin ? gw - 1 : Int(s))
-                }
-                for j in 0..<m {
-                    let hj = ph[j]
-                    let bx0 = bin(hj.minX), bx1 = bin(hj.maxX), bz0 = bin(hj.minZ), bz1 = bin(hj.maxZ)
-                    for bz in bz0...bz1 {
-                        let row = bz * gw
-                        for bx in bx0...bx1 {
-                            let bIdx = row + bx
-                            var node = phead[bIdx]
-                            while node >= 0 {
-                                let ni = Int(node), i = Int(binVal[ni])
-                                node = binNext[ni]
-                                if ps[i] == j { continue }
-                                ps[i] = j
-                                if ph[i].overlaps(hj) {
-                                    waiting[j] += 1
-                                    successors[i].append(j)
-                                }
-                            }
-                            let nextIdx = Int32(binVal.count)
-                            binVal.append(Int32(j)); binNext.append(phead[bIdx])
-                            phead[bIdx] = nextIdx
-                        }
-                    }
-                }
-            }}}
-            var priority = [Int](repeating: 0, count: m)
-            for i in stride(from: m - 1, through: 0, by: -1) {
-                var best = 0
-                for j in successors[i] where priority[j] > best { best = priority[j] }
-                priority[i] = max(1, weights[i]) + best
-            }
-            var ready = waiting.indices.filter { waiting[$0] == 0 }
-            ready.sort { priority[$0] < priority[$1] }
-            self.waiting = waiting; self.successors = successors
-            self.ready = ready; self.remaining = m
-        }
-
-        func take() -> Int? {
-            condition.lock()
-            defer { condition.unlock() }
-            while ready.isEmpty && remaining > 0 {
-                waiters += 1; condition.wait(); waiters -= 1
-            }
-            return ready.isEmpty ? nil : ready.removeLast()
-        }
-
-        func finish(_ index: Int) {
-            condition.lock()
-            remaining -= 1
-            var woken = 0
-            for j in successors[index] {
-                waiting[j] -= 1
-                if waiting[j] == 0 {
-                    ready.append(j)
-                    if woken < waiters { condition.signal(); woken += 1 }
-                }
-            }
-            if remaining == 0 && waiters > 0 { condition.broadcast() }
-            condition.unlock()
-        }
-    }
-
     /// Konservative 8-DOP-Hülle (`BeltHull`) für einen statischen Stempel ohne
     /// Migration (`nil` bei Rand-/NaN-Fall → serieller Rückfall).
-    private func staticStampHull(channel ch: RiverChannel, part: Int) -> BeltHull? {
+    func staticStampHull(channel ch: RiverChannel, part: Int) -> BeltHull? {
         let c = ch.nodes.count
         guard c >= 3, ch.discharge.count == c else { return nil }
         let maxC = Double(n - 1)
@@ -6943,7 +6979,7 @@ public final class Terrain {
     }
 
     /// Stempelt Läufe ohne Migration auf einmal geöffneten Roh-Puffern parallel
-    /// über `StampSchedule`: überlappende Paare `i < j` behalten strikt ihre
+    /// über `BeltSchedule`: überlappende Paare `i < j` behalten strikt ihre
     /// Index-Reihenfolge, disjunkte Läufe laufen gleichzeitig (bit-identisch).
     private func beltStampBatch(dt: Double, entries: [(channel: Int, part: Int)],
                                 lockHere: Bool, ageAtEnd: Double) {
@@ -6979,13 +7015,13 @@ public final class Terrain {
                 }
                 return
             }
-            let schedule = StampSchedule(hulls: hulls, weights: weights, gridN: n)
+            let schedule = BeltSchedule(hulls: hulls, weights: weights, gridN: n)
             let work: (Int) -> Void = { idx in
                 let e = active[idx]
                 _ = self.beltStampChannel(channels[e.channel], dt: dt, part: e.part, ageAtEnd: ageAtEnd,
                                           lockHere: lockHere, buffers: buffers, observer: NoopBeltAccessObserver())
             }
-            // Swift 6 (Issue #201): `StampSchedule` garantiert disjunkte
+            // Swift 6 (Issue #201): `BeltSchedule` garantiert disjunkte
             // Lese-/Schreibfenster je gleichzeitig aktivem Laufpaar.
             nonisolated(unsafe) let unsafeWork = work
             DispatchQueue.concurrentPerform(iterations: min(Terrain.coreCount, active.count)) { _ in
@@ -7728,6 +7764,74 @@ public final class Terrain {
             readCells: observer.readCells, writeCells: observer.writeCells,
             visitedNodes: observer.visitedNodes,
             mutatedCells: mutated, mutatedInBeltCells: mutatedInBelt,
+            mutatedDropletLockCells: mutatedLock)
+    }
+
+    /// Protokoll der realen Zellzugriffe eines statischen Stempels (`belt.fixedStamp`,
+    /// `belt.finishProfile`) gegen `staticStampHull` (nur Tests, `BeltParallelTests`).
+    struct StaticStampAccessReportForTests {
+        let hull: BeltHull
+        let bilinearReads: Int
+        let stampReadCells: Set<Int>
+        let readCells: Set<Int>
+        let writeCells: Set<Int>
+        let mutatedCells: Set<Int>
+        let mutatedInBeltCells: Set<Int>
+        let mutatedDropletLockCells: Set<Int>
+    }
+
+    /// Zugang für den Hüllen-Wächter (`BeltParallelTests`): führt genau
+    /// `beltStampChannel` (part 0/1/2) mit `RecordingBeltAccessObserver` aus
+    /// und protokolliert alle gelesenen, geschriebenen und veränderten Zellen
+    /// samt `inBelt` und Tropfen-Sperre gegen `staticStampHull`.
+    func runStaticStampForTests(channel ci: Int, part: Int, dt: Double,
+                                lockHere: Bool, ageAtEnd: Double = 0) -> StaticStampAccessReportForTests? {
+        guard ci >= 0, ci < meander.channels.count,
+              cfg.cellSize > 0, cfg.cellSize.isFinite else { return nil }
+        let ch = meander.channels[ci]
+        guard let hull = staticStampHull(channel: ch, part: part) else { return nil }
+        fill(&isChannel, false)
+        fill(&inBelt, false)
+        if dropletGateBuf.count != cfg.count { dropletGateBuf = .init(repeating: false, count: cfg.count) }
+        fill(&dropletGateBuf, false)
+        let h0 = h, sed0 = sed, rock0 = rock, veg0 = veg
+        let chan0 = isChannel, belt0 = inBelt, age0 = barAge, lock0 = dropletGateBuf
+        let observer = RecordingBeltAccessObserver()
+        hf.withUnsafeBufferPointer { hfb in
+        veg.withUnsafeMutableBufferPointer { vb in
+        isChannel.withUnsafeMutableBufferPointer { icb in
+        inBelt.withUnsafeMutableBufferPointer { ibb in
+        barAge.withUnsafeMutableBufferPointer { bab in
+        dropletGateBuf.withUnsafeMutableBufferPointer { glb in
+        withBed { bed in
+            let buffers = BeltStampBuffers(bed: bed, hf: hfb.baseAddress!, veg: vb.baseAddress!,
+                                           channel: icb.baseAddress!, belt: ibb.baseAddress!, age: bab.baseAddress!,
+                                           lock: glb.count == cfg.count ? glb.baseAddress : nil)
+            _ = self.beltStampChannel(ch, dt: dt, part: part, ageAtEnd: ageAtEnd,
+                                      lockHere: lockHere, buffers: buffers, observer: observer)
+        }}}}}}}
+        var mutated: Set<Int> = []
+        var mutatedInBelt: Set<Int> = []
+        var mutatedLock: Set<Int> = []
+        for k in 0..<cfg.count {
+            let beltChanged = inBelt[k] != belt0[k]
+            let lockChanged = dropletGateBuf[k] != lock0[k]
+            if beltChanged { mutatedInBelt.insert(k) }
+            if lockChanged { mutatedLock.insert(k) }
+            if h[k] != h0[k] || sed[k] != sed0[k] || rock[k] != rock0[k]
+                || veg[k] != veg0[k] || isChannel[k] != chan0[k] || barAge[k] != age0[k]
+                || beltChanged || lockChanged {
+                mutated.insert(k)
+            }
+        }
+        return StaticStampAccessReportForTests(
+            hull: hull,
+            bilinearReads: observer.bilinearReads,
+            stampReadCells: observer.stampReadCells,
+            readCells: observer.readCells,
+            writeCells: observer.writeCells,
+            mutatedCells: mutated,
+            mutatedInBeltCells: mutatedInBelt,
             mutatedDropletLockCells: mutatedLock)
     }
 

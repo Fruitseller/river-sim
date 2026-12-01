@@ -212,6 +212,100 @@ final class BeltParallelTests: XCTestCase {
         XCTAssertNil(priSched.take())
     }
 
+    /// Prüft den 16×16-Bin-Gitter-Konfliktbau von `BeltSchedule(hulls:weights:gridN:)`:
+    /// exakte Gleichheit zum naiven Paarvergleich (keine fehlenden und keine doppelten
+    /// Kanten über mehrere Bins), parallele Exklusivität/Reihenfolge sowie
+    /// Kritischer-Pfad-Priorität auch für erst in `finish` frei werdende Läufe.
+    func testBeltScheduleBinGridMatchesPairwiseAndPreservesPriorityAfterFinish() {
+        let hulls: [Terrain.BeltHull] = {
+            var list: [Terrain.BeltHull] = []
+            // 1. Gitter-Boxen, teils über mehrere 16×16-Bins hinweg (bei gridN = 720 ist 1 Bin = 45 Zellen).
+            for i in 0..<32 {
+                let x = Double(i % 8) * 85.0 - 5.0
+                let z = Double(i / 8) * 160.0 - 5.0
+                let w = 65.0 + Double((i * 19) % 55)
+                let h = 95.0 + Double((i * 23) % 85)
+                list.append(hullBox(x, x + w, z, z + h))
+            }
+            // 2. Diagonale 8-DOP-Trennung im selben AABB/Bin-Satz (kein Konflikt trotz gemeinsamer Bins).
+            list.append(Terrain.BeltHull(minX: 100, maxX: 260, minZ: 100, maxZ: 260,
+                                         minU: 200, maxU: 520, minV: -4, maxV: 4))
+            list.append(Terrain.BeltHull(minX: 100, maxX: 260, minZ: 100, maxZ: 260,
+                                         minU: 200, maxU: 520, minV: 20, maxV: 28))
+            // 3. Rand- und Überlauf-Hüllen (klemmen an Bin 0 bzw. Bin 15).
+            list.append(hullBox(-40, 12, -40, 12))
+            list.append(hullBox(705, 760, 705, 760))
+            list.append(hullBox(710, 740, 710, 740))
+            return list
+        }()
+
+        let weights = hulls.indices.map { 1 + (($0 * 11) % 17) }
+        let binSched = Terrain.BeltSchedule(hulls: hulls, weights: weights, gridN: 720)
+        let pairSched = Terrain.BeltSchedule(count: hulls.count, weights: weights,
+                                             conflicts: { hulls[$0].overlaps(hulls[$1]) })
+        let binGraph = binSched.dependencyGraphForTests()
+        let pairGraph = pairSched.dependencyGraphForTests()
+        XCTAssertEqual(binGraph.waiting, pairGraph.waiting)
+        XCTAssertEqual(binGraph.successors.count, pairGraph.successors.count)
+        for i in hulls.indices {
+            // Gleichheit von Anzahl UND Menge schließt doppelte Kanten über mehrere Bins aus.
+            XCTAssertEqual(binGraph.successors[i].count, pairGraph.successors[i].count,
+                           "Doppelte oder fehlende Nachfolger-Kante für Lauf \(i)")
+            XCTAssertEqual(Set(binGraph.successors[i]), Set(pairGraph.successors[i]),
+                           "Abweichende Nachfolger-Menge für Lauf \(i)")
+        }
+
+        let lock = NSLock()
+        // Swift 6 (Issue #201): beide Mengen stehen ausschließlich unter `lock`.
+        nonisolated(unsafe) var active: Set<Int> = [], completed: Set<Int> = []
+        DispatchQueue.concurrentPerform(iterations: 4) { _ in
+            while let index = binSched.take() {
+                lock.lock()
+                XCTAssertTrue(active.allSatisfy { !hulls[$0].overlaps(hulls[index]) })
+                XCTAssertTrue((0..<index).allSatisfy { !hulls[$0].overlaps(hulls[index]) || completed.contains($0) })
+                XCTAssertFalse(completed.contains(index))
+                active.insert(index)
+                lock.unlock()
+                lock.lock()
+                active.remove(index)
+                completed.insert(index)
+                lock.unlock()
+                binSched.finish(index)
+            }
+        }
+        XCTAssertEqual(completed, Set(hulls.indices))
+        XCTAssertTrue(active.isEmpty)
+        XCTAssertNil(Terrain.BeltSchedule(hulls: [], weights: [], gridN: 720).take())
+
+        // Kritischer-Pfad-Priorität nach `finish`: ein hoher Nachfolger überholt
+        // wartende kleinere Läufe, und ein kleiner Nachfolger verdrängt KEINE
+        // bereits bereiten größeren Läufe (Gegenprobe gegen LIFO).
+        let highAfterFinish = Terrain.BeltSchedule(
+            hulls: [hullBox(0, 10, 0, 10), hullBox(5, 15, 5, 15),
+                    hullBox(100, 110, 0, 10), hullBox(200, 210, 0, 10), hullBox(300, 310, 0, 10)],
+            weights: [10, 50, 30, 5, 20], gridN: 720)
+        XCTAssertEqual(highAfterFinish.take(), 0) // pri 60
+        highAfterFinish.finish(0)                 // schaltet 1 (pri 50) frei
+        XCTAssertEqual(highAfterFinish.take(), 1) // pri 50 vor 2 (30), 4 (20), 3 (5)
+        XCTAssertEqual(highAfterFinish.take(), 2)
+        XCTAssertEqual(highAfterFinish.take(), 4)
+        XCTAssertEqual(highAfterFinish.take(), 3)
+        highAfterFinish.finish(1); highAfterFinish.finish(2); highAfterFinish.finish(4); highAfterFinish.finish(3)
+        XCTAssertNil(highAfterFinish.take())
+
+        let lowAfterFinish = Terrain.BeltSchedule(
+            hulls: [hullBox(0, 10, 0, 10), hullBox(5, 15, 5, 15),
+                    hullBox(100, 110, 0, 10), hullBox(200, 210, 0, 10)],
+            weights: [50, 10, 40, 20], gridN: 720)
+        XCTAssertEqual(lowAfterFinish.take(), 0) // pri 60
+        lowAfterFinish.finish(0)                 // schaltet 1 (pri 10) frei
+        XCTAssertEqual(lowAfterFinish.take(), 2) // pri 40 muss vor 1 (10) kommen
+        XCTAssertEqual(lowAfterFinish.take(), 3) // pri 20 vor 1 (10)
+        XCTAssertEqual(lowAfterFinish.take(), 1) // pri 10 zuletzt
+        lowAfterFinish.finish(2); lowAfterFinish.finish(3); lowAfterFinish.finish(1)
+        XCTAssertNil(lowAfterFinish.take())
+    }
+
     /// Gemischter diagonaler Lauf: unbewegter Oberlauf (`discharge < meanderBeltMinCells`),
     /// Übergang an der ±1-Interpolationsgrenze und beweglicher Mäander-Unterlauf.
     private func mixedDiagonalLine() -> RiverChannel {
@@ -424,6 +518,100 @@ final class BeltParallelTests: XCTestCase {
         try verifyChannel(oxbowProneLine(originX: 120, originZ: 200, scale: 1.0), dt: 100.0, expectOxbow: true)
         try verifyChannel(oxbowProneLine(originX: 120, originZ: 200, scale: 1.0, staticEntrance: true),
                           dt: 100.0, expectOxbow: true, expectStaticCutoff: true)
+    }
+
+    /// Regressionstest für `staticStampHull`: prüft wie
+    /// `testBeltRWFootprintBoundsSubstepsReadsStampsAndOxbows` alle realen
+    /// Lese-, Schreib- und mutierten Zellen von `beltStampChannel` (part 0/1/2)
+    /// gegen die konservative 8-DOP-Hülle, die `beltStampBatch` für die
+    /// Disjunktheit im `BeltSchedule` nutzt.
+    func testStaticStampHullBoundsReadsWritesAndMutationsForAllParts() throws {
+        let cfg = SimConfig.production
+        let nn = cfg.n
+        let t = Terrain(config: cfg, seed: 1337)
+        // Steiler Oberhang (i + j < 320 → mob == 0 → Linien-Carve in part 0/2)
+        // geht stetig in eine flache Aue über (i + j >= 320 → mob > 0 →
+        // Querprofil + Gleithang + inBelt + Tropfen-Sperre in part 0/1).
+        var baseSnap = t.state
+        for j in 0..<nn {
+            let ripple = sin(Double(j) * 0.08) * 0.0005
+            for i in 0..<nn {
+                let k = j * nn + i
+                let diag = i + j
+                let steepDrop = Double(max(0, 320 - diag)) * 0.02
+                let flatDrop = Double(max(0, diag - 320)) * 1e-5
+                let elev = cfg.sea + 0.35 + steepDrop - flatDrop + ripple
+                baseSnap.rock[k] = elev - 0.05
+                baseSnap.sed[k] = 0.05
+                baseSnap.h[k] = elev
+                baseSnap.hf[k] = elev
+                baseSnap.veg[k] = 0.8
+                baseSnap.isChannel[k] = false
+                baseSnap.barAge[k] = -1
+            }
+        }
+        baseSnap.oxbows = []
+        baseSnap.oxbowAge = []
+
+        let channel = mixedDiagonalLine()
+        let cases: [(part: Int, lockHere: Bool, expectInBelt: Bool, expectLock: Bool)] = [
+            (0, false, true, false),  // Vollstempel (steile + flache Knoten)
+            (1, true,  true, true),   // belt.finishProfile (flache Knoten + Tropfen-Sperre)
+            (2, false, false, false), // belt.fixedStamp wandernder Läufe (nur steiler Linien-Carve)
+        ]
+        for c in cases {
+            var snap = baseSnap
+            snap.meanderChannels = [channel]
+            t.restore(snap)
+
+            let report = try XCTUnwrap(t.runStaticStampForTests(channel: 0, part: c.part, dt: 100.0,
+                                                                lockHere: c.lockHere, ageAtEnd: 0))
+            let hull = report.hull
+            for k in report.readCells {
+                let ci = k % nn, cj = k / nn
+                XCTAssertTrue(hull.contains(x: Double(ci), z: Double(cj)),
+                              "Reale Lesezelle (\(ci),\(cj)) außerhalb staticStampHull (part=\(c.part))")
+            }
+            for k in report.writeCells {
+                let ci = k % nn, cj = k / nn
+                XCTAssertTrue(hull.contains(x: Double(ci), z: Double(cj)),
+                              "Reale Schreibzelle (\(ci),\(cj)) außerhalb staticStampHull (part=\(c.part))")
+            }
+            for k in report.mutatedCells {
+                let ci = k % nn, cj = k / nn
+                XCTAssertTrue(report.writeCells.contains(k),
+                              "Veränderte Zelle (\(ci),\(cj)) nicht vom Schreib-Observer erfasst (part=\(c.part))")
+                XCTAssertTrue(hull.contains(x: Double(ci), z: Double(cj)),
+                              "Reale mutierte Zelle (\(ci),\(cj)) außerhalb staticStampHull (part=\(c.part))")
+            }
+            XCTAssertGreaterThan(report.bilinearReads, 0, "Bilineare Höhenabfragen müssen laufen (part=\(c.part))")
+            XCTAssertGreaterThan(report.stampReadCells.count, 0, "Stempel-Lesezellen müssen laufen (part=\(c.part))")
+            XCTAssertGreaterThan(report.mutatedCells.count, 0, "Stempel muss Zellen verändern (part=\(c.part))")
+            if c.expectInBelt {
+                XCTAssertGreaterThan(report.mutatedInBeltCells.count, 0,
+                                     "`inBelt`-Mutationen müssen abgedeckt sein (part=\(c.part))")
+            }
+            if c.expectLock {
+                XCTAssertGreaterThan(report.mutatedDropletLockCells.count, 0,
+                                     "Tropfen-Sperren-Mutationen müssen abgedeckt sein (part=\(c.part))")
+            }
+        }
+
+        // Defensive Rückfälle (`nil` → serieller Pfad): zu kurz, Abfluss-Länge
+        // ungleich, Knoten außerhalb des Gitters, nicht-endlicher Abfluss.
+        let short = RiverChannel(nodes: [MeanderNode(x: 10, z: 10), MeanderNode(x: 12, z: 10)],
+                                 discharge: [100, 100])
+        XCTAssertNil(t.staticStampHull(channel: short, part: 0))
+        var mismatch = RiverChannel(nodes: [MeanderNode(x: 10, z: 10), MeanderNode(x: 12, z: 10), MeanderNode(x: 14, z: 10)],
+                                    discharge: [100, 100, 100])
+        mismatch.discharge.removeLast()
+        XCTAssertNil(t.staticStampHull(channel: mismatch, part: 0))
+        let outOfBounds = RiverChannel(nodes: [MeanderNode(x: -1, z: 10), MeanderNode(x: 12, z: 10), MeanderNode(x: 14, z: 10)],
+                                       discharge: [100, 100, 100])
+        XCTAssertNil(t.staticStampHull(channel: outOfBounds, part: 2))
+        let nanQ = RiverChannel(nodes: [MeanderNode(x: 10, z: 10), MeanderNode(x: 12, z: 10), MeanderNode(x: 14, z: 10)],
+                                discharge: [100, .nan, 100])
+        XCTAssertNil(t.staticStampHull(channel: nanQ, part: 0))
     }
 
     /// Konservative Lauf-Fenster: jede der beiden geklemmten Verschiebungen
