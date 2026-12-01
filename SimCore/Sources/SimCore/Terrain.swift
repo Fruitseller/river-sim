@@ -6763,17 +6763,6 @@ public final class Terrain {
     private func beltStamp(dt: Double, only: Int?, ageAtEnd: Double) -> BeltGeometry? {
         let cs = cfg.cellSize
         guard cs > 0, cs.isFinite else { return nil }
-        return hf.withUnsafeBufferPointer { hfb in
-        veg.withUnsafeMutableBufferPointer { vb in
-        isChannel.withUnsafeMutableBufferPointer { icb in
-        inBelt.withUnsafeMutableBufferPointer { ibb in
-        barAge.withUnsafeMutableBufferPointer { bab in
-        dropletGateBuf.withUnsafeMutableBufferPointer { glb in
-        withBed { bed in
-        let buffers = BeltStampBuffers(bed: bed, hf: hfb.baseAddress!, veg: vb.baseAddress!,
-                                       channel: icb.baseAddress!, belt: ibb.baseAddress!, age: bab.baseAddress!,
-                                       lock: glb.count == cfg.count ? glb.baseAddress : nil)
-        var geometry: BeltGeometry?
         // Mit Kopplung (#187) stempelt der Teilschritt eines wandernden Laufs
         // nur dessen FLACHE Knoten (Mobilität > 0); seine steilen Strecken
         // bekommen wie die festen Läufe einen Linien-Carve über den ganzen
@@ -6782,16 +6771,229 @@ public final class Terrain {
         // sonst den ganzen Gebirgsabschnitt mit (gemessen belt.stamp 3,8 →
         // 8,0 ms je Schritt).
         let split = cfg.meanderBeltCoupling
-        let channelRange = only.map { $0..<($0 + 1) } ?? meander.channels.indices
-        for ci in channelRange {
-            let ch = meander.channels[ci]
-            guard only != nil || split || !MeanderState.migrates(ch, cfg) else { continue }
-            let part = !split ? 0 : (only != nil ? 1 : (MeanderState.migrates(ch, cfg) ? 2 : 0))
-            geometry = beltStampChannel(ch, dt: dt, part: part, ageAtEnd: ageAtEnd,
-                                        lockHere: split && only != nil, buffers: buffers,
-                                        observer: NoopBeltAccessObserver())
+        if only == nil {
+            var entries: [(channel: Int, part: Int)] = []
+            entries.reserveCapacity(meander.channels.count)
+            for ci in meander.channels.indices {
+                let ch = meander.channels[ci]
+                guard split || !MeanderState.migrates(ch, cfg) else { continue }
+                let part = !split ? 0 : (MeanderState.migrates(ch, cfg) ? 2 : 0)
+                entries.append((ci, part))
+            }
+            beltStampBatch(dt: dt, entries: entries, lockHere: false, ageAtEnd: ageAtEnd)
+            return nil
         }
-        return geometry
+        return hf.withUnsafeBufferPointer { hfb in
+        veg.withUnsafeMutableBufferPointer { vb in
+        isChannel.withUnsafeMutableBufferPointer { icb in
+        inBelt.withUnsafeMutableBufferPointer { ibb in
+        barAge.withUnsafeMutableBufferPointer { bab in
+        dropletGateBuf.withUnsafeMutableBufferPointer { glb in
+        withBed { bed in
+            let buffers = BeltStampBuffers(bed: bed, hf: hfb.baseAddress!, veg: vb.baseAddress!,
+                                           channel: icb.baseAddress!, belt: ibb.baseAddress!, age: bab.baseAddress!,
+                                           lock: glb.count == cfg.count ? glb.baseAddress : nil)
+            return beltStampChannel(meander.channels[only!], dt: dt, part: split ? 1 : 0, ageAtEnd: ageAtEnd,
+                                    lockHere: split, buffers: buffers, observer: NoopBeltAccessObserver())
+        }}}}}}}
+    }
+
+    /// Abhängigkeitsplan für statische Stempel-Batches (`belt.fixedStamp`,
+    /// `belt.finishProfile`): flaches 16×16-Bin-Gitter für O(m)-Konfliktbau,
+    /// O(1)-`removeLast()` nach Kritischer-Pfad-Sortierung und `waiters`-gegatetes
+    /// `signal()`. `@unchecked Sendable` (Issue #201): alle veränderlichen Felder
+    /// stehen ausschließlich unter `condition`.
+    private final class StampSchedule: @unchecked Sendable {
+        private let condition = NSCondition()
+        private var waiting: [Int]
+        private let successors: [[Int]]
+        private var ready: [Int]
+        private var remaining: Int
+        private var waiters = 0
+
+        init(hulls: [BeltHull], weights: [Int], gridN: Int) {
+            let m = hulls.count
+            var waiting = [Int](repeating: 0, count: m)
+            var successors = [[Int]](repeating: [], count: m)
+            let gw = 16
+            let scale = Double(gw) / Double(max(1, gridN)), maxBin = Double(gw - 1)
+            var binHead = [Int32](repeating: -1, count: gw * gw)
+            var binVal: [Int32] = [], binNext: [Int32] = []
+            binVal.reserveCapacity(m * 2); binNext.reserveCapacity(m * 2)
+            var seen = [Int](repeating: -1, count: m)
+            hulls.withUnsafeBufferPointer { hb in
+            seen.withUnsafeMutableBufferPointer { sb in
+            binHead.withUnsafeMutableBufferPointer { bhb in
+                let ph = hb.baseAddress!, ps = sb.baseAddress!, phead = bhb.baseAddress!
+                @inline(__always) func bin(_ v: Double) -> Int {
+                    let s = v * scale
+                    return s <= 0 ? 0 : (s >= maxBin ? gw - 1 : Int(s))
+                }
+                for j in 0..<m {
+                    let hj = ph[j]
+                    let bx0 = bin(hj.minX), bx1 = bin(hj.maxX), bz0 = bin(hj.minZ), bz1 = bin(hj.maxZ)
+                    for bz in bz0...bz1 {
+                        let row = bz * gw
+                        for bx in bx0...bx1 {
+                            let bIdx = row + bx
+                            var node = phead[bIdx]
+                            while node >= 0 {
+                                let ni = Int(node), i = Int(binVal[ni])
+                                node = binNext[ni]
+                                if ps[i] == j { continue }
+                                ps[i] = j
+                                if ph[i].overlaps(hj) {
+                                    waiting[j] += 1
+                                    successors[i].append(j)
+                                }
+                            }
+                            let nextIdx = Int32(binVal.count)
+                            binVal.append(Int32(j)); binNext.append(phead[bIdx])
+                            phead[bIdx] = nextIdx
+                        }
+                    }
+                }
+            }}}
+            var priority = [Int](repeating: 0, count: m)
+            for i in stride(from: m - 1, through: 0, by: -1) {
+                var best = 0
+                for j in successors[i] where priority[j] > best { best = priority[j] }
+                priority[i] = max(1, weights[i]) + best
+            }
+            var ready = waiting.indices.filter { waiting[$0] == 0 }
+            ready.sort { priority[$0] < priority[$1] }
+            self.waiting = waiting; self.successors = successors
+            self.ready = ready; self.remaining = m
+        }
+
+        func take() -> Int? {
+            condition.lock()
+            defer { condition.unlock() }
+            while ready.isEmpty && remaining > 0 {
+                waiters += 1; condition.wait(); waiters -= 1
+            }
+            return ready.isEmpty ? nil : ready.removeLast()
+        }
+
+        func finish(_ index: Int) {
+            condition.lock()
+            remaining -= 1
+            var woken = 0
+            for j in successors[index] {
+                waiting[j] -= 1
+                if waiting[j] == 0 {
+                    ready.append(j)
+                    if woken < waiters { condition.signal(); woken += 1 }
+                }
+            }
+            if remaining == 0 && waiters > 0 { condition.broadcast() }
+            condition.unlock()
+        }
+    }
+
+    /// Konservative 8-DOP-Hülle (`BeltHull`) für einen statischen Stempel ohne
+    /// Migration (`nil` bei Rand-/NaN-Fall → serieller Rückfall).
+    private func staticStampHull(channel ch: RiverChannel, part: Int) -> BeltHull? {
+        let c = ch.nodes.count
+        guard c >= 3, ch.discharge.count == c else { return nil }
+        let maxC = Double(n - 1)
+        let padAxis: Double, padDiag: Double
+        if part == 2 {
+            // Nur Linien-Carve (steile Knoten): bilineare Abfrage ±1, Rundung ±0,5.
+            padAxis = 2.0; padDiag = 4.0
+        } else {
+            var maxQ = 0.0, qValid = true
+            ch.discharge.withUnsafeBufferPointer { qb in
+                guard let pq = qb.baseAddress else { return }
+                for i in 0..<qb.count {
+                    let q = pq[i]
+                    if !q.isFinite { qValid = false; break }
+                    if q > maxQ { maxQ = q }
+                }
+            }
+            guard qValid else { return nil }
+            let maxW = MeanderState.beltWidthCells(discharge: maxQ, config: cfg)
+            let reach = max(0.5 * maxW + 0.5, (0.5 + max(0, cfg.meanderBarWidths)) * maxW)
+            padAxis = reach + 2.0
+            padDiag = 2.0.squareRoot() * reach + 4.0
+        }
+        guard padAxis.isFinite, padDiag.isFinite else { return nil }
+        var minX = Double.infinity, maxX = -Double.infinity
+        var minZ = Double.infinity, maxZ = -Double.infinity
+        var minU = Double.infinity, maxU = -Double.infinity
+        var minV = Double.infinity, maxV = -Double.infinity
+        var valid = true
+        ch.nodes.withUnsafeBufferPointer { nb in
+            let pn = nb.baseAddress!
+            for i in 0..<c {
+                let x = pn[i].x, z = pn[i].z
+                if !(x >= 0 && x <= maxC && z >= 0 && z <= maxC) { valid = false; break }
+                let u = x + z, v = x - z
+                if x < minX { minX = x }; if x > maxX { maxX = x }
+                if z < minZ { minZ = z }; if z > maxZ { maxZ = z }
+                if u < minU { minU = u }; if u > maxU { maxU = u }
+                if v < minV { minV = v }; if v > maxV { maxV = v }
+            }
+        }
+        guard valid else { return nil }
+        return BeltHull(minX: minX - padAxis, maxX: maxX + padAxis,
+                        minZ: minZ - padAxis, maxZ: maxZ + padAxis,
+                        minU: minU - padDiag, maxU: maxU + padDiag,
+                        minV: minV - padDiag, maxV: maxV + padDiag)
+    }
+
+    /// Stempelt Läufe ohne Migration auf einmal geöffneten Roh-Puffern parallel
+    /// über `StampSchedule`: überlappende Paare `i < j` behalten strikt ihre
+    /// Index-Reihenfolge, disjunkte Läufe laufen gleichzeitig (bit-identisch).
+    private func beltStampBatch(dt: Double, entries: [(channel: Int, part: Int)],
+                                lockHere: Bool, ageAtEnd: Double) {
+        let cs = cfg.cellSize
+        guard cs > 0, cs.isFinite, !entries.isEmpty else { return }
+        let channels = meander.channels
+        var active: [(channel: Int, part: Int)] = [], hulls: [BeltHull] = [], weights: [Int] = []
+        var useParallel = entries.count > 1 && n >= 2
+        if useParallel {
+            active.reserveCapacity(entries.count); hulls.reserveCapacity(entries.count); weights.reserveCapacity(entries.count)
+            for e in entries {
+                let ch = channels[e.channel]
+                if ch.nodes.count < 3 { continue }
+                guard let hull = staticStampHull(channel: ch, part: e.part) else { useParallel = false; break }
+                active.append(e); hulls.append(hull); weights.append(ch.nodes.count)
+            }
+            if active.count <= 1 { useParallel = false }
+        }
+        hf.withUnsafeBufferPointer { hfb in
+        veg.withUnsafeMutableBufferPointer { vb in
+        isChannel.withUnsafeMutableBufferPointer { icb in
+        inBelt.withUnsafeMutableBufferPointer { ibb in
+        barAge.withUnsafeMutableBufferPointer { bab in
+        dropletGateBuf.withUnsafeMutableBufferPointer { glb in
+        withBed { bed in
+            let buffers = BeltStampBuffers(bed: bed, hf: hfb.baseAddress!, veg: vb.baseAddress!,
+                                           channel: icb.baseAddress!, belt: ibb.baseAddress!, age: bab.baseAddress!,
+                                           lock: glb.count == cfg.count ? glb.baseAddress : nil)
+            guard useParallel else {
+                for e in entries {
+                    _ = beltStampChannel(channels[e.channel], dt: dt, part: e.part, ageAtEnd: ageAtEnd,
+                                         lockHere: lockHere, buffers: buffers, observer: NoopBeltAccessObserver())
+                }
+                return
+            }
+            let schedule = StampSchedule(hulls: hulls, weights: weights, gridN: n)
+            let work: (Int) -> Void = { idx in
+                let e = active[idx]
+                _ = self.beltStampChannel(channels[e.channel], dt: dt, part: e.part, ageAtEnd: ageAtEnd,
+                                          lockHere: lockHere, buffers: buffers, observer: NoopBeltAccessObserver())
+            }
+            // Swift 6 (Issue #201): `StampSchedule` garantiert disjunkte
+            // Lese-/Schreibfenster je gleichzeitig aktivem Laufpaar.
+            nonisolated(unsafe) let unsafeWork = work
+            DispatchQueue.concurrentPerform(iterations: min(Terrain.coreCount, active.count)) { _ in
+                while let idx = schedule.take() {
+                    unsafeWork(idx)
+                    schedule.finish(idx)
+                }
+            }
         }}}}}}}
     }
 
@@ -7834,9 +8036,10 @@ public final class Terrain {
             // großen Schritt viel mehr Profil verschwinden als im Zeitraffer.
             // Die erste Hälfte steckt in den Migrations-Teilschritten oben.
             mark("belt.finishProfile")
-            for ci in meander.channels.indices where MeanderState.migrates(meander.channels[ci], cfg) {
-                beltStamp(dt: 0.5 * dt, only: ci, ageAtEnd: 0)
-            }
+            let mobileEntries = meander.channels.indices
+                .filter { MeanderState.migrates(meander.channels[$0], cfg) }
+                .map { (channel: $0, part: 1) }
+            beltStampBatch(dt: 0.5 * dt, entries: mobileEntries, lockHere: true, ageAtEnd: 0)
         }
         // Klima-Vertikale (Issue #33) am Schrittende: Temperatur liest die FINALEN
         // Höhen, und die Schneebilanz muss vor `updateVegetation` stehen — dort

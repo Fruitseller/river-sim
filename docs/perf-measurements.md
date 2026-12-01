@@ -3000,3 +3000,38 @@ Basis `origin/main` (`8dc488f`), Opt = Stand dieses PRs nach Rebase; Apple M4 Ma
 ### Bit-Identität
 
 `simperf --hash` (Pro-Maschine-Vergleich, Produktions-Config mit `vegDispersalRadius = 2`) ist vor und nach der Änderung für Seed 1337/42/20 bei `dt = 100` und Seed 1337 bei `dt = 15` bit-identisch, zuletzt gegen `main` `e75bee9` auf dem M4 Max; die Werte stehen im PR #229. Bei `vegDispersalRadius < 0,5` ändert die Nullradius-Korrektur das Ergebnis bewusst (s. o.). Dauerhaft prüft `VegetationTests` in CI die Äquivalenz der separablen 7×7-Dilatation gegen drei Runden `dilateDamped` über Randfälle und kleine Gitter (`n ∈ {1, 2, 3, 5, 7, 8, 16}`) und die der 5-Zeilen-Dispersal-Reduktion gegen ein naives 5×5-Box-Maximum auf den Innenzellen `2..<n-2` (`n = 5, 7, 16`; nur diese liest `updateVegetation`).
+
+---
+
+## XIX. Statische Mäandergürtel-Stempel parallel (`belt.fixedStamp` & `belt.finishProfile`) (Dezember 2026) — bit-identisch
+
+### Was geändert wurde
+
+In `Terrain.swift` ([`Terrain.swift`](../SimCore/Sources/SimCore/Terrain.swift)):
+- **Parallele Ausführung über `beltStampBatch` + `StampSchedule`:** Bisher liefen `belt.fixedStamp` (~679 feste bzw. steile Läufe) und `belt.finishProfile` (zweite Stempelhälfte der wandernden Läufe am Schrittende, bislang zusätzlich als Einzelschleife mit wiederholtem Öffnen der 10 Roh-Puffer je Lauf) streng seriell auf einem Kern. Beide Pässe migrieren die Linien nicht mehr; ihre Knoten stehen vor dem Stempel fest.
+- **Konservative 8-DOP-Hülle (`staticStampHull`):** Für jeden Lauf berechnet `staticStampHull` ohne Migrations-Budget eine konservative `BeltHull` über alle Knoten (`part == 2`: Linien-Carve mit `padAxis = 2,0`, `padDiag = 4,0`; `part == 0/1`: maximale Querprofil-Reichweite `max(0,5·maxW + 0,5, (0,5 + max(0, meanderBarWidths))·maxW)` plus Rundungs-/Bilinear-Reserve `+2,0` bzw. `√2·reach + 4,0`). Bei weniger als 3 Knoten, inkonsistenter Abflussliste oder nicht-endlichen/Rand-Koordinaten fällt der Batch defensiv auf die serielle Schleife zurück.
+- **Abhängigkeitsgraph im flachen 16×16-Bin-Gitter (`StampSchedule`):** Überlappende Paare `i < j` werden über ein allokationsarmes 16×16-Bin-Gitter (`binHead`/`binVal`/`binNext`) bestimmt und behalten strikt ihre Index-Reihenfolge (`i` vor `j`), während räumlich disjunkte Läufe gleichzeitig über `DispatchQueue.concurrentPerform` auf einmal geöffneten Roh-Puffern laufen. Die anfängliche Ready-Liste wird nach Kritischer-Pfad-Priorität aufsteigend sortiert (O(1)-`removeLast()`), und `condition.signal()` wird nur bei `waiters > 0` aufgerufen. Ein vorher getesteter Ebenen-Ansatz (Barriere je Ebene) zerfiel bei ~679 Läufen in ~59 sequenzielle Ebenen und sparte in `belt.fixedStamp` kaum Zeit; erst die dynamische Warteschlange nutzt alle Kerne aus.
+
+### Gemessen
+
+Rahmen der Messreihe:
+- **Maschine / Toolchain:** Linux x86_64 (Debian 13 trixie, 4 vCPUs AMD EPYC-Genoa, 7,8 GB RAM), Swift `6.3.3` (`swift-6.3.3-RELEASE`, Release-Build, zusätzlich im Swift-6-Modus verifiziert), Basis `0136188`.
+- **Konfiguration:** `SimConfig.production` (`n = 720`, `world = 112.4789`), Seed `1337`, Einlauf `100 × 100,0` Jahre, Messung `30` Schritte à `dt = 100,0` (`simperf --repeat 3`).
+- **Aggregationsregel:** Kennzahl je Lauf ist das Block-Minimum aus `--repeat 3`; die Pass-Werte und Anteile stammen aus der Pass-Tabelle des dritten Blocks desselben Laufs. Drei verschränkte Paare in einer Sitzung (Basis → Opt, Opt → Basis, Basis → Opt).
+- **Anteil am Sim-Schritt:** `belt.fixedStamp` + `belt.finishProfile` tragen in der Basis zusammen `4,8–5,6 %` (`7,11–8,06 ms/Schritt`) und sinken auf `2,3–2,8 %` (`3,36–4,02 ms/Schritt`).
+
+| Paar, Reihenfolge | Basis Blöcke 1/2/3 (Min) | Opt Blöcke 1/2/3 (Min) | Δ Schritt-Min | `belt.fixedStamp` Basis → Opt (Anteil) | `belt.finishProfile` Basis → Opt (Anteil) | Summe Pässe Basis → Opt (Δ) |
+| --- | --- | --- | ---: | --- | --- | --- |
+| 1, Basis → Opt | 148,5 / 154,6 / 152,0 (**148,5**) | 140,3 / 148,3 / 143,8 (**140,3**) | −8,2 ms | 4,85 → **2,28 ms** (3,2 % → 1,6 %) | 2,45 → **1,08 ms** (1,6 % → 0,7 %) | 7,30 → **3,36 ms** (−3,94 ms / −54,0 %) |
+| 2, Opt → Basis | 146,2 / 144,1 / 143,9 (**143,9**) | 134,4 / 147,5 / 140,1 (**134,4**) | −9,5 ms | 5,68 → **2,86 ms** (3,9 % → 2,0 %) | 2,38 → **1,16 ms** (1,7 % → 0,8 %) | 8,06 → **4,02 ms** (−4,04 ms / −50,1 %) |
+| 3, Basis → Opt | 145,7 / 155,9 / 146,4 (**145,7**) | 151,4 / 149,9 / 142,4 (**142,4**) | −3,3 ms | 4,87 → **2,45 ms** (3,3 % → 1,7 %) | 2,24 → **1,40 ms** (1,5 % → 1,0 %) | 7,11 → **3,85 ms** (−3,26 ms / −45,9 %) |
+
+- **Pass `belt.fixedStamp`:** Median `4,87 → 2,45 ms/Schritt` (Anteil `3,3 % → 1,7 %`), gepaartes Delta Median **`−2,57 ms/Schritt` (`−53,0 %`), 3/3 Paare schneller**.
+- **Pass `belt.finishProfile`:** Median `2,38 → 1,16 ms/Schritt` (Anteil `1,6 % → 0,8 %`), gepaartes Delta Median **`−1,22 ms/Schritt` (`−51,3 %`), 3/3 Paare schneller**.
+- **Summe beider Pässe:** Median `7,30 → 3,85 ms/Schritt`, gepaartes Delta Median **`−3,94 ms/Schritt` (`−54,0 %`), 3/3 Paare schneller** (`−3,26` bis `−4,04 ms/Schritt`).
+- **Sim-Schritt:** Median Schritt-Min `145,7 → 140,3 ms/Schritt` (3/3 Paare schneller, 7/9 gepaarte Blöcke schneller; Block-Mediane über die 3 Paare: Block 1 `146,2 → 140,3`, Block 2 `154,6 → 148,3`, Block 3 `146,4 → 142,4 ms`). Die größeren Schritt-Deltas in Paar 1 und 2 (`−8,2` / `−9,5 ms`) enthalten VM-Streuung fremder Pässe; der belastbare Gewinn ist das Pass-Delta von rund `−3,9 ms/Schritt` (~`−2,7 %` des Sim-Schritts).
+
+### Bit-Identität
+
+`simperf --hash` (Pro-Maschine-Vergleich; keine Hex-Werte im Repo) ist vor und nach der Änderung auf derselben Maschine für alle vier geprüften Konfigurationen exakt bit-identisch: `Seed 1337 / dt = 100`, `Seed 1337 / dt = 15`, `Seed 42 / dt = 100` und `Seed 20 / dt = 100`.
+
