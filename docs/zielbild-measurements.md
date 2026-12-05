@@ -3057,9 +3057,11 @@ Bewuchsklassen nach NDVI: kahl ≤ 0,2, halb 0,2–0,4, bewachsen > 0,4.
 Die im Recherche-Bericht (#288) genannten Zahlen stimmen: Schwelle
 C = 0,3 („taken here as C < 0.3 for convenience" aus 0,25–0,5) und 26 %
 mit χ > 2. Feldmediane für χ, λ/W und C je Bogen stehen nur in den
-Abbildungen, nicht im Text, und sind hier nicht übernommen. Die Spanne
-λ ≈ 7–12 W (Leopold & Wolman 1957) ist aus dem Recherche-Bericht und nicht
-nachgelesen.
+Abbildungen, nicht im Text, und sind hier nicht übernommen. Für die
+Wellenlänge gilt λ ≈ 10,9 · W^1,01, rund 10–14 W (Leopold & Wolman 1960,
+GSA Bulletin 71; Sollwert nach der Korrektur von Issue #290 und
+Recherche-Bericht, hier nicht im Original nachgelesen). Die früher genannte
+Spanne 7–12 W (PP 282-B) war falsch zugeordnet.
 
 Definitionen wie im Paper (Methods): Halbbogen zwischen zwei Wendepunkten
 der geglätteten Krümmung, χ = ℓ/L (Bogenlänge / Luftlinie), C = C*·B
@@ -3168,9 +3170,10 @@ Außerhalb der Feldspannen:
 
 Innerhalb der Feldspannen bzw. ohne Widerspruch:
 
-- **Wellenlänge:** λ/W voll im Median 10,8–11,1, Q25–Q75 9,0–13,8. Die Mitte
-  liegt in 7–12 W, das obere Viertel darüber. Paket B zielt auf 10–14
-  (Abnahmepunkt 10), also absichtlich am oberen Rand.
+- **Wellenlänge:** λ/W voll im Median 10,8–11,1, Q25–Q75 9,0–13,8, also
+  im Feldbereich 10–14 W (Leopold & Wolman 1960) und auf dem Ziel von
+  Paket B (Abnahmepunkt 10, ebenfalls 10–14). Das untere Viertel liegt
+  knapp darunter (Q25 9,0).
 - **χ > 2 über alle Bögen:** 18–20 %, zwischen den Feldklassen (7–26 %).
 - **β bei C ≤ 0,3, Zeile „alle":** β50 2,8–3,4 und β95 4,3–5,2, zwischen
   kahl und bewachsen im Feld. Die Proportionalität selbst ist da. Je Klasse
