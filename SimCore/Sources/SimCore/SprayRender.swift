@@ -82,10 +82,13 @@ public enum SprayRender {
 
     // MARK: Flug und Aussehen (spray.gdshader)
 
-    /// Schwerkraft (Welt-Einheiten/s²). Physikalisch wären es 0,098 (9,81 m/s²
-    /// bei 100 m je Einheit); bei der Überhöhung und dem Zeitraffer-Maßstab
-    /// fiele die Gischt damit wie in Zeitlupe. Dreifach: eine Stufe von 0,3
-    /// Einheiten fällt in rund 1,4 s.
+    /// Schwerkraft (Welt-Einheiten/s²) der BAHNFORM, nicht der Fallzeit: Seit
+    /// die Phase am festen Zyklus hängt (`cycleSeconds`), fällt jedes Partikel
+    /// unabhängig von der Fallhöhe in `cycleSeconds / (1 + afterImpact)`
+    /// ≈ 1,19 s. Die Schwerkraft legt nur fest, wie weit es in dieser Zeit
+    /// stromab geworfen wird (`throwSpeed · √(2·Fallhöhe/gravity)`) und wie
+    /// weit der Nebel danach aufquillt. Physikalisch wären es 0,098 (9,81 m/s²
+    /// bei 100 m je Einheit); dreifach hält den Wurf bei der Überhöhung kurz.
     public static let gravity = 0.3
 
     /// Wurfgeschwindigkeit stromab (Welt-Einheiten/s) an der Kante, je Partikel
@@ -111,10 +114,11 @@ public enum SprayRender {
     /// Zyklusdauer eines Partikels (s): die Phase hängt nur an ihr und an
     /// der Zeit. Hinge sie an der Lebenszeit (aus der Fallhöhe), würfelte
     /// jede kleine Fallhöhen-Änderung beim Band-Bau die Phasen neu, sobald
-    /// die Uhr groß ist (Zeitraffer, Review #302). Die Bahn läuft in dieser
-    /// Zeit ab; eine Stufe von 0,3 Welt-Y (Lebenszeit rund 1,9 s) fällt damit
-    /// etwas schneller als frei. Die Partikelzahl je Quelle ist Rate ×
-    /// Zyklusdauer.
+    /// die Uhr groß ist (Zeitraffer, Review #302). Die ganze Bahn (Fall und
+    /// Aufquellen) läuft in dieser Zeit ab, bewusst für jede Fallhöhe gleich
+    /// schnell: eine Stufe von 0,12 Welt-Y fällt damit langsamer als frei,
+    /// eine von 1,0 rund 2,2-mal schneller. Die Partikelzahl je Quelle ist
+    /// Rate × Zyklusdauer.
     public static let cycleSeconds = 1.6
 
     /// Deckkraft eines Partikels (vor dem weichen Rand und dem Ausblenden).

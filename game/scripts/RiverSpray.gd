@@ -11,9 +11,13 @@
 extends RefCounted
 
 const SprayShader := preload("res://shaders/spray.gdshader")
+const Atmosphere := preload("res://scripts/Atmosphere.gd")
 
 const STRIDE := 8
-## Partikel je Quelle: Rate × Lebenszeit, gedeckelt.
+## Partikel je Quelle: Rate × Zyklusdauer, gedeckelt. Mit
+## `SprayRender.rateMin`/`rateMax` (8/60) und 1,6 s sind es 13…96; die
+## Untergrenze greift heute nicht, sie schützt nur vor einer kleineren
+## Kalibrierung.
 const MIN_PARTICLES := 6
 const MAX_PARTICLES := 64
 var mmi: MultiMeshInstance3D
@@ -28,8 +32,8 @@ var particle_count := 0
 func setup(parent: Node) -> void:
 	mat = ShaderMaterial.new()
 	mat.shader = SprayShader
-	# Nach dem Wasser (Priorität 0): der Schleier liegt über dem Band.
-	mat.render_priority = 1
+	# Eigene Stufe zwischen Bändern und Talnebel (Atmosphere.gd).
+	mat.render_priority = Atmosphere.SPRAY_PRIORITY
 	var quad := QuadMesh.new()
 	quad.size = Vector2.ONE
 	var mm := MultiMesh.new()
