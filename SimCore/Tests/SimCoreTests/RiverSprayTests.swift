@@ -115,6 +115,13 @@ final class RiverSprayTests: XCTestCase {
                        "Fall von der Kante bis zum Fuß, nicht ab dem Messpunkt davor")
     }
 
+    /// Knapp über der Schwelle ab dem Messpunkt, knapp darunter ab der
+    /// Kante: keine Quelle (Review #302). 1,30 → 1,28 (Kante) → 1,17.
+    func testStepBelowThresholdFromTheLipStaysCalm() {
+        let hs = [Double](repeating: 1.3, count: 8) + [1.28] + [Double](repeating: 1.17, count: 10)
+        XCTAssertTrue(RiverSpray.emitters(strip(hs), cellSize: cs).isEmpty)
+    }
+
     /// Spawnrate ∝ Abfluss: breiter (w ∝ √Q) und höher heißt mehr Partikel,
     /// in den Grenzen `rateMin`…`rateMax`.
     func testRateFollowsDischargeAndDrop() throws {

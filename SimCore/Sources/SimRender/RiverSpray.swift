@@ -152,6 +152,8 @@ public enum RiverSpray {
             // Gemessen wurde ab `a`; die Kante liegt bis zu `lipTolerance ·
             // dropMin` tiefer, um so viel ist der Fall ab ihr kürzer.
             let fall = drop[a] - Double(center[a].y - center[lip].y)
+            // Ab der Kante muss die Stufe die Schwelle weiter erfüllen.
+            guard fall >= SprayRender.dropMin else { continue }
             // Fallrichtung: Bandtangente zum tieferen Nachbarn.
             let next = max(0, min(m - 1, lip + dir))
             var dx = center[next].x - center[lip].x, dz = center[next].z - center[lip].z

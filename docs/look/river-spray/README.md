@@ -25,10 +25,11 @@ ist der Fall selbst kurz.
 Bandmitte fällt über drei Zellen um mindestens 0,12 Welt-Y, nur auf Land
 (Korridor-Anteil 1), lokales Maximum im Abstand von sechs Zellen, höchstens
 96 Quellen; ausgeblendete Stützpunkte (Verdeckung, Einwachsen, Versiegen)
-zählen weder als Kante noch als Fuß, die Fallhöhe gilt ab der Kante. Seed 7,
-Jahr 20.000: 67 Quellen, 1699 Partikel. In der ersten Fassung (Bildzeit unten)
-waren es 56: dort unterdrückten verdeckte Stützpunkte mit großem Sprung
-sichtbare Stufen daneben (Review #302). Ohne die Land-Sperre waren es damals 62; die sechs übrigen lagen an Mündungen und Seen, wo
+zählen weder als Kante noch als Fuß, die Fallhöhe gilt ab der Kante und muss
+auch dort `dropMin` erreichen. Seed 7, Jahr 20.000: 50 Quellen, 1415 Partikel.
+In der ersten Fassung (Bildzeit unten) waren es 56; dort unterdrückten
+verdeckte Stützpunkte mit großem Sprung sichtbare Stufen daneben, und die
+Fallhöhe wurde vor der Kante gemessen (Review #302). Ohne die Land-Sperre waren es damals 62; die sechs übrigen lagen an Mündungen und Seen, wo
 das Band auf den Spiegel springt, und erschienen als Reihe weißer Bäusche
 quer über dem Fluss.
 
