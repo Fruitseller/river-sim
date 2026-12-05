@@ -28,7 +28,8 @@ Code: `SimCore/Tests/SimCoreTests/RiverPattern.swift`.
   Abfluss, den `areaMFD` auf flachem Boden über mehrere Rinnen verteilt, ohne
   Bank dazwischen. Sie lagen bei niedriger Strömungsleistung, deshalb trennte ω
   dort verkehrt herum (AUC 0,36).
-- Mäander liegen nicht bevorzugt auf den flachsten Strecken. Die Mobilitätsschwelle
+- Das Gefälle trennt Mäander nicht von geraden Abschnitten (AUC 0,50), und
+  Mäander liegen steiler als feste, gewundene Strecken. Die Mobilitätsschwelle
   entspricht im Physik-Maßstab 8 % Gefälle.
 - Uferbewuchs verschiebt das Muster nicht messbar.
 - Der Physik-Maßstab ist jetzt festgelegt (1 Welteinheit = 1 km, 1 Sim-Höhe =
@@ -51,7 +52,7 @@ fallen heraus (gezählt).
 | Abfluss Q | mittleres `area` (regengewichtet über `flowWeight`) × Bankvoll-Spende |
 | Gefälle S | Sohlhöhe Anfang − Ende über die D8-Lauflänge |
 | Breite W | `WaterRender.ribbonHalfWidthCells`, also die gemalte Breite |
-| Tiefe D | Querprofil je zweite Zelle: niedrigere Uferkante (halbe Breite + 1 Zelle) − tiefste Sohle im Kanal, Median |
+| Tiefe D | Querprofil je zweite Zelle: tiefste Sohle im Fenster ±halbe Breite um die D8-Zelle; niedrigere Uferkante (halbe Breite + 1 Zelle beiderseits dieser Sohle) − Sohle, Median |
 | Bewuchs | `veg` an beiden Uferpunkten, Mittel |
 | ω | ρ·g·Q·S / W |
 | Leopold-Wolman | S / (0,012 · Q^−0,44); über 1 heißt „verzweigt" |
@@ -126,9 +127,9 @@ Gepoolt über alle 309 Abschnitte (Mediane, aus den `REACH`-Zeilen):
 
 | Muster | n | Q (m³/s) | S | ω (W/m²) | W/D | Bewuchs | Fadenzahl | MFD-Fäden |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| mäandrierend | 23 | 130 | 0,0143 | 30 | 126 | 0,60 | 1,00 | 1,04 |
-| gewunden, fest | 40 | 123 | 0,0098 | 11 | 290 | 0,60 | 1,00 | 1,25 |
-| gerade | 246 | 128 | 0,0162 | 23 | 102 | 0,51 | 1,00 | 1,13 |
+| mäandrierend | 23 | 130 | 0,0143 | 30 | 115 | 0,62 | 1,00 | 1,04 |
+| gewunden, fest | 40 | 123 | 0,0098 | 11 | 264 | 0,60 | 1,00 | 1,25 |
+| gerade | 246 | 128 | 0,0162 | 23 | 88 | 0,52 | 1,00 | 1,13 |
 
 Eine frühere Fassung dieser Tabelle (Review zu PR #301) meldete noch zwei
 verzweigte Abschnitte (Seed 1337 Zelle 267/336, Seed 42 282/270, Fadenzahl
@@ -139,11 +140,15 @@ Acht der 31 Mäander verdankten ihre Sinuosität einer Schleife zwischen zwei
 getroffenen Bögen desselben Laufs (Min/Max- statt Quantil-Knoten); sie sind
 jetzt gerade, ebenso zwei „gewunden, fest".
 
-**Empfindlichkeit der Bankhöhe.** Verzweigte Abschnitte über alle neun Welten:
+**Empfindlichkeit der Bankhöhe.** Verzweigte Abschnitte über alle neun Welten.
+Die Zeilen 0,1 bis 0,5 sind mit dem Laufkriterium gemessen (Fäden neben dem
+Kanal brauchen ein eigenes D8-Einzugsgebiet unter der Fadenschwelle),
+`RS_BAR_DEPTHS` setzt nur die Bankhöhe. Die erste Zeile ist keine Stufe dieser
+Reihe, sondern die Spalte „MFD-Fäden ≥ 1,5" (ohne Bank- und Laufkriterium):
 
 | Bank ab | verzweigt |
 | ---: | ---: |
-| 0 (erste Fassung, jede Lücke trennt, auch fremde Läufe) | 25 |
+| MFD-Fäden, ohne beide Kriterien | 25 |
 | 0,1 Bankvoll-Tiefen (~0,8 m) | 2 |
 | 0,25 | 0 |
 | 0,5 (Standard) | 0 |
@@ -173,18 +178,22 @@ Nachbarn verteilt; mit Bank- und Laufkriterium verschwinden alle 25 Fälle.
 2. **MFD-Fäden sind keine Verzweigung.** Wer Verzweigung über `areaMFD` misst
    oder malt, sieht überströmte Ebenen. Sie liegen bei niedrigem ω und Gefälle,
    also genau gegen die Literatur (erste Fassung, AUC ω 0,36).
-3. **Mäander liegen nicht auf den flachsten Strecken.** Mäandrierende Abschnitte
-   haben das höhere Gefälle (1,4 % gegen 1,0 % bei „gewunden, fest") und das
-   höhere ω. Die Mobilitäts-Schwelle `meanderFlatSlope` = 0,02 Sim-Höhe je
+3. **Das Gefälle trennt Mäander nicht.** Gegen „gewunden, fest" liegen
+   mäandrierende Abschnitte steiler (1,4 % gegen 1,0 %, höheres ω). Gegen die
+   geraden liegt der Median zwar flacher (1,4 % gegen 1,6 %), die Verteilungen
+   überlappen aber vollständig: P(S mäandrierend < S gerade) = 0,50. Mobile
+   Läufe mit Sinuosität ≤ 1,3 liegen im Median bei 2,1 %, die mit > 1,3 bei
+   1,4 %. Die Mobilitäts-Schwelle `meanderFlatSlope` = 0,02 Sim-Höhe je
    Welteinheit entspricht im Physik-Maßstab 8 % Gefälle; mobile Gürtel-Läufe
    liegen im Median bei 2 %. Von 147 mobil gedeckten Abschnitten sind nur 23
    sinuöser als 1,3.
 4. **Uferbewuchs trennt nicht.** Weder zwischen den Fadenklassen (erste Fassung,
-   AUC 0,45) noch zwischen mäandrierend und fest (Bewuchs-Median 0,60 gegen 0,58).
+   AUC 0,45) noch zwischen mäandrierend, fest und gerade (Bewuchs-Median 0,62,
+   0,60 und 0,52).
 5. **Der Mäandergürtel ist zu flach für einen Mäander.** `meanderBeltDepthPerWidth`
    war als Breite/Tiefe 20 gedacht, im festgelegten Maßstab ergibt derselbe Wert
    Breite/Tiefe ≈ 120 (1 km Breite, 8,4 m Tiefe). Gemessen am Querprofil liegen
-   mäandrierende Abschnitte bei 126. Das ist das Verhältnis verzweigter Flüsse
+   mäandrierende Abschnitte bei 115. Das ist das Verhältnis verzweigter Flüsse
    (> 40–50), nicht das mäandrierender (~10–30). Der Wert bleibt in diesem PR
    unverändert, er trägt die Gürtel-Kalibrierung.
 6. **Die absoluten Schwellen passen nicht zu den Gefällen.** Im Physik-Maßstab
@@ -203,18 +212,24 @@ Nachbarn verteilt; mit Bank- und Laufkriterium verschwinden alle 25 Fälle.
 
 - Das Bank-Kriterium sieht nur Bänke, die mindestens eine Zelle (156 m) breit
   sind und in der Querschnittsabtastung (halbe Zelle) liegen.
-- Die Tiefe misst den Einschnitt bis zur niedrigeren Uferkante. Im Kerbtal ist das
-  die Talwand, auf Deltaebenen 0 (W/D unendlich, Mediane deshalb schief).
+- Die Tiefe misst den Einschnitt bis zur niedrigeren Uferkante, zentriert auf
+  die tiefste Sohle innerhalb einer halben Breite um die D8-Zelle. Liegt die
+  tiefste Rinne weiter abseits, fällt ein Uferpunkt in den Kanal und die Tiefe
+  zu klein aus (W/D zu groß). Vor der Zentrierung lag W/D der mäandrierenden
+  Abschnitte bei 126, danach bei 115. Im Kerbtal misst die Tiefe die Talwand,
+  auf Deltaebenen 0 (20 von 309 Abschnitten, W/D unendlich, Mediane deshalb
+  schief).
 - Kleine Stichproben: 23 mäandrierende Abschnitte über neun Welten. Einzelne
   Seed-Jahre sind nicht belastbar.
 
 ## Entscheidung Wächter
 
 Noch keiner. Die Messung zeigt einen fehlenden Mechanismus (keine Verzweigung,
-Mäander nicht ans Flachland gebunden), keinen Stand, den ein Wächter halten
+Gefälle trennt Mäander nicht), keinen Stand, den ein Wächter halten
 sollte. Ein Wächter wird sinnvoll, sobald ein Physik-Issue das Muster an den
 richtigen Ort bringt; dann prüft er die Richtung (AUC ω > 0,5 für verzweigt,
-Gefälle mäandrierend < gerade). Folge-Issues: #304 (Energie-Gate für `braidPass`,
+P(S mäandrierend < S gerade) deutlich über 0,5; der Median allein erfüllt das
+heute schon zufällig). Folge-Issues: #304 (Energie-Gate für `braidPass`,
 Gefälle × Abfluss statt nur `areaMFD`), #305 (Mäander-Mobilität,
 `meanderFlatSlope`) und #306 (Bankvoll-Profil, `meanderBeltDepthPerWidth`) im
 festgelegten Maßstab.

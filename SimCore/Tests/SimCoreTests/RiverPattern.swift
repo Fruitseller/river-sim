@@ -251,13 +251,19 @@ enum RiverPattern {
                     func cellAt(_ d: Double) -> Int {
                         Int((oz + pz * d).rounded()) * n + Int((ox + px * d).rounded())
                     }
-                    var bed = Double.infinity, d = -halfW
-                    while d <= halfW + 1e-9 { bed = min(bed, hAtD(d)); d += 0.5 }
+                    // Die D8-Rinne liegt irgendwo im Kanal, nicht in seiner
+                    // Mitte: das Profil zentriert auf die tiefste Sohle im
+                    // Fenster ±halfW, sonst fiele ein Uferpunkt in den Kanal
+                    // und die Tiefe käme zu klein heraus.
+                    var bed = Double.infinity, mid = 0.0, d = -halfW
+                    while d <= halfW + 1e-9 { let hd = hAtD(d); if hd < bed { bed = hd; mid = d }; d += 0.5 }
                     var topL = -Double.infinity, topR = -Double.infinity
                     d = bank
-                    while d <= bank + 1 + 1e-9 { topL = max(topL, hAtD(-d)); topR = max(topR, hAtD(d)); d += 0.5 }
+                    while d <= bank + 1 + 1e-9 {
+                        topL = max(topL, hAtD(mid - d)); topR = max(topR, hAtD(mid + d)); d += 0.5
+                    }
                     depths.append(max(0, min(topL, topR) - bed) * hUnit)
-                    veg += t.veg[cellAt(-bank)] + t.veg[cellAt(bank)]; vegN += 2
+                    veg += t.veg[cellAt(mid - bank)] + t.veg[cellAt(mid + bank)]; vegN += 2
                     // Fäden: zusammenhängende Läufe von Zellen, die mindestens
                     // `threadFraction` des Abflusses führen; Lücke ab einer Zelle.
                     // Je Lauf die tiefste Sohle, je Lücke die höchste.
