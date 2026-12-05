@@ -126,7 +126,6 @@ public enum RiverSpray {
         let spacing = SprayRender.spacingCells * cs
         var out: [SprayEmitter] = []
         for a in 0..<m where drop[a] >= SprayRender.dropMin {
-            let v = lo + 2 * a
             // Größtes lokales Maximum im Mindestabstand (bei Gleichstand der
             // erste Stützpunkt, damit flache Plateaus nicht doppelt zählen).
             var isMax = true
@@ -154,7 +153,8 @@ public enum RiverSpray {
             let len = (dx * dx + dz * dz).squareRoot()
             guard len > 1e-6 else { continue }
             dx /= len; dz /= len
-            let width = Double(mesh.flows[v].w)
+            // Breite (Rate, Querstreuung) wie Ort und Fall ab der Kante.
+            let width = Double(mesh.flows[lo + 2 * lip].w)
             let widthCells = width / cs
             let strength = min(1, max(0, fall - SprayRender.dropMin)
                                    / max(1e-9, SprayRender.dropFull - SprayRender.dropMin))
