@@ -14,12 +14,9 @@ const SprayShader := preload("res://shaders/spray.gdshader")
 const Atmosphere := preload("res://scripts/Atmosphere.gd")
 
 const STRIDE := 8
-## Partikel je Quelle: Rate × Zyklusdauer, gedeckelt. Mit
-## `SprayRender.rateMin`/`rateMax` (8/60) und 1,6 s sind es 13…96; die
-## Untergrenze greift heute nicht, sie schützt nur vor einer kleineren
-## Kalibrierung.
-const MIN_PARTICLES := 6
-const MAX_PARTICLES := 64
+## Partikel je Quelle: Rate × Zyklusdauer. Kein eigener Deckel: die Rate
+## kommt aus SimRender schon auf `SprayRender.rateMin…rateMax` geklemmt, mit
+## 1,6 s sind es 13…64 je Quelle.
 var mmi: MultiMeshInstance3D
 var mat: ShaderMaterial
 var cycle_seconds := 0.0
@@ -59,7 +56,7 @@ func configure(calib: Dictionary) -> void:
 ## Partikelzahl einer Quelle: Rate (Partikel/s) über die Zyklusdauer, in der
 ## jedes Partikel einmal fällt. Statisch für den Godot-Wächter.
 static func particles_for(rate: float, cycle: float) -> int:
-	return clampi(int(round(rate * cycle)), MIN_PARTICLES, MAX_PARTICLES)
+	return maxi(1, int(round(rate * cycle)))
 
 ## Neuer Band-Stand: Quellen aus dem Frame in das MultiMesh. Je Instanz drei
 ## `set_instance_*`-Aufrufe; ein in GDScript gefüllter `MultiMesh.buffer` war
@@ -73,12 +70,14 @@ func upload(frame: Dictionary) -> void:
 	var counts := PackedInt32Array()
 	counts.resize(emitter_count)
 	var total := 0
+	var most := 0
 	for e in emitter_count:
 		var b := e * STRIDE
 		counts[e] = particles_for(data[b + 7], cycle_seconds)
 		total += counts[e]
+		most = maxi(most, counts[e])
 	particle_count = total
-	_ensure_jitter(MAX_PARTICLES)
+	_ensure_jitter(most)
 	var mm := mmi.multimesh
 	mm.instance_count = total
 	var i := 0
@@ -99,6 +98,7 @@ func upload(frame: Dictionary) -> void:
 	if OS.has_environment("RS_SPRAY_STATS"):
 		_print_stats(data)
 
+## Wächst nur; derselbe Seed, also bleibt die Tabelle vorn gleich.
 func _ensure_jitter(n: int) -> void:
 	if _jitter.size() >= n * 4:
 		return
