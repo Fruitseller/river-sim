@@ -3034,7 +3034,7 @@ Definitionen in `SimCore/Tests/SimCoreTests/MeanderFieldMetrics.swift`.
 Produktions-Config mit Einlauf, 1000-Jahr-Schritte, Stützstellen alle
 2000 Jahre in den Fenstern von Paket B. Die Tabellen unten sind das
 Ensemble der 24 Seeds aus § Ensemble statt drei Seeds, je Fenster gepoolt
-(M4 Max, 562 s).
+(M4 Max, 530 s).
 
 ### Feldwerte (Finotello et al. 2024, nachgelesen)
 
@@ -3078,7 +3078,10 @@ der geglätteten Krümmung, χ = ℓ/L (Bogenlänge / Luftlinie), C = C*·B
   Haupt-Trajektorie die von Paket B bleibt. Knoten über 2 W Abstand
   (abgeschnürte Schlingen) fallen heraus, M ist wie C über ±1 W geglättet,
   und je Lauf wird M um den Versatz zur Krümmung stromab verschoben (Paper:
-  Δ_CM). Der Versatz liegt im Median bei 1,4–1,6 Breiten. Bei 20 und 200
+  Δ_CM). Der Versatz liegt im Median bei 1,4–1,6 Breiten. Läufe, in denen
+  kein Versatz auf mindestens 10 Knotenpaare kommt, fallen ganz heraus,
+  statt mit Versatz 0 gepaart zu werden (Review #300: 5 von 6379 Läufen,
+  9 Knoten, alle im späten Fenster). Bei 20 und 200
   statt 50 Jahren liegt der Median von M_R bei 0,0007 bzw. 0,0005 (Seed 1337,
   10.000–20.000), die Messung hängt also kaum am Intervall.
 - **Bewuchs:** `Terrain.riparianVeg` (Auwald-veg im Ufer-Streifen, 0…1) aus
@@ -3109,13 +3112,13 @@ Wellen liegt über 13,8 Breiten.
 | 10.000–20.000 | alle | 93.540 | 0,0007 (0,0003–0,0016) | 0,0026 | 0,24 / 2,78 | 1,40 / 4,25 | 2,15 / 4,75 |
 | | kahl | 25.416 | 0,0012 (0,0005–0,0020) | 0,0030 | 0,41 / 2,56 | 1,68 / 2,93 | 1,71 / 4,35 |
 | | Auwald | 43.816 | 0,0006 (0,0002–0,0013) | 0,0023 | 0,24 / 2,47 | 1,33 / 4,25 | 2,32 / 4,51 |
-| 50.000–100.000 | alle | 484.293 | 0,0009 (0,0003–0,0019) | 0,0031 | 0,21 / 3,36 | 1,31 / 5,20 | 2,08 / 4,10 |
-| | kahl | 167.649 | 0,0013 (0,0007–0,0023) | 0,0035 | 0,39 / 2,99 | 1,55 / 4,59 | 1,75 / 3,73 |
-| | Auwald | 214.867 | 0,0008 (0,0003–0,0017) | 0,0029 | 0,20 / 3,12 | 1,26 / 5,12 | 2,32 / 4,37 |
+| 50.000–100.000 | alle | 484.284 | 0,0009 (0,0003–0,0019) | 0,0031 | 0,21 / 3,36 | 1,31 / 5,20 | 2,08 / 4,10 |
+| | kahl | 167.645 | 0,0013 (0,0007–0,0023) | 0,0035 | 0,39 / 2,99 | 1,55 / 4,59 | 1,75 / 3,73 |
+| | Auwald | 214.863 | 0,0008 (0,0003–0,0017) | 0,0029 | 0,20 / 3,12 | 1,26 / 5,12 | 2,32 / 4,37 |
 
 m50 je Krümmungsklasse (24 gleich große Klassen, alle Knoten, 50.000–100.000):
 C 0,01 → 0,25, C 0,15 → 0,71, C 0,29 → 1,18, C 0,38 → 1,51, C 0,51 → 1,73,
-C 0,68 → 2,09. Die Kurve steigt über C = 0,3 hinaus weiter, nur etwas
+C 0,68 → 2,10. Die Kurve steigt über C = 0,3 hinaus weiter, nur etwas
 flacher (β50 3,4 → 2,1).
 
 ### Einordnung
@@ -3156,8 +3159,11 @@ Innerhalb der Feldspannen bzw. ohne Widerspruch:
   liegt in 7–12 W, das obere Viertel darüber. Paket B zielt auf 10–14
   (Abnahmepunkt 10), also absichtlich am oberen Rand.
 - **χ > 2 über alle Bögen:** 18–20 %, zwischen den Feldklassen (7–26 %).
-- **β bei C ≤ 0,3:** 2,5–3,4 (β50) und 4,3–5,2 (β95), zwischen kahl und
-  bewachsen im Feld. Die Proportionalität selbst ist da.
+- **β bei C ≤ 0,3, Zeile „alle":** β50 2,8–3,4 und β95 4,3–5,2, zwischen
+  kahl und bewachsen im Feld. Die Proportionalität selbst ist da. Je Klasse
+  reicht β50 von 2,47 bis 3,52 (alle zwischen den Feldwerten 1,39 und 4,19),
+  β95 von 2,93 bis 5,62; die kahle Klasse im jungen Fenster (β95 2,93) liegt
+  dabei UNTER dem Feldwert kahl (4,43).
 
 Kein Wächter: die Messung zeigt Abweichungen der Mechanik, keinen Stand, den
 die Pflichtsuite festhalten sollte. Eine Krümmungs-Sättigung und ein

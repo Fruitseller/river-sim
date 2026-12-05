@@ -103,9 +103,11 @@ enum MeanderFieldMetrics {
     /// Cutoffs. Je Knoten in A: Abstand zum nächsten Segment desselben Laufs in
     /// B (Finotello: dynamic time warping, s. Doku), Knoten über 2 Breiten
     /// (abgeschnürte Schlinge) fallen heraus. Krümmung aus A.
-    /// Rückgabe: Punkte und je Lauf die Verschiebung (Knoten), um die die
-    /// Migration der Krümmung stromab folgt (Finotello Δ_CM, bereits angewandt).
-    static func migration(_ world: Terrain, dt: Double, runBase: Int) -> (points: [MigrationPoint], lagWidths: [Double]) {
+    /// Rückgabe: Punkte, je Lauf die Verschiebung (Breiten), um die die
+    /// Migration der Krümmung stromab folgt (Finotello Δ_CM, bereits
+    /// angewandt), und die Zahl der Läufe ohne bestimmbaren Versatz.
+    static func migration(_ world: Terrain, dt: Double, runBase: Int)
+        -> (points: [MigrationPoint], lagWidths: [Double], skippedRuns: Int) {
         let state = world.state
         let t = Terrain(allocating: world.cfg, seed: state.seed)
         t.restore(state)
@@ -125,8 +127,8 @@ enum MeanderFieldMetrics {
         let vegA = runsA.map { (ci, r) in r.map { world.riparianVegAt(before[ci].nodes[$0].x, before[ci].nodes[$0].z) } }
         t.step(dtYears: dt)
         let after = t.meander.channels
-        guard after.count == before.count else { return ([], []) }
-        var points: [MigrationPoint] = [], lags: [Double] = []
+        guard after.count == before.count else { return ([], [], 0) }
+        var points: [MigrationPoint] = [], lags: [Double] = [], skipped = 0
         for (k, (ci, r)) in runsA.enumerated() {
             let a = before[ci].nodes, b = after[ci].nodes
             guard let ca = curvA[ci], a.count >= 2, b.count >= 2 else { continue }
@@ -161,13 +163,17 @@ enum MeanderFieldMetrics {
                 let corr = pearson(xs, ys)
                 if corr > bestCorr { bestCorr = corr; bestLag = lag }
             }
+            // Kein Versatz mit mindestens 10 Paaren (kurzer Lauf, viele Knoten
+            // über der 2-W-Schranke): der Lauf fällt ganz heraus, statt mit
+            // Versatz 0 falsch gepaart in die Statistik zu gehen.
+            guard bestCorr > -.infinity else { skipped += 1; continue }
             lags.append(Double(bestLag) * t.cfg.meanderNodeSpacing / wMean)
             for j in 0..<(nodes.count - bestLag) where !ms[j + bestLag].isNaN {
                 points.append(MigrationPoint(c: absC[j], rate: ms[j + bestLag] / ca.w[j] / dt,
                                              veg: vegA[k][j], run: runBase + k))
             }
         }
-        return (points, lags)
+        return (points, lags, skipped)
     }
 
     static func segDist(_ p: MeanderNode, _ a: MeanderNode, _ b: MeanderNode) -> Double {
@@ -238,7 +244,8 @@ final class MeanderFieldTests: XCTestCase {
                 let mig = M.migration(t, dt: migDt, runBase: runBase)
                 runBase += 1000
                 for w in hits { bends[w] += b; points[w] += mig.points; lags[w] += mig.lagWidths }
-                print("FIELD s\(seed) Jahr \(Int(y)): \(b.count) Halbbögen, \(mig.points.count) Migrationsknoten")
+                print("FIELD s\(seed) Jahr \(Int(y)): \(b.count) Halbbögen, \(mig.points.count) Migrationsknoten, "
+                      + "\(mig.lagWidths.count) Läufe, \(mig.skippedRuns) ohne Versatz")
             }
         }
         func q(_ v: [Double], _ f: String = "%.2f") -> String {
