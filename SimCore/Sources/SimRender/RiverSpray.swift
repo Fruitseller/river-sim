@@ -158,9 +158,15 @@ public enum RiverSpray {
             let widthCells = width / cs
             let strength = min(1, max(0, fall - SprayRender.dropMin)
                                    / max(1e-9, SprayRender.dropFull - SprayRender.dropMin))
+            // Versiegende und einwachsende Arme blenden über Sim-Jahre
+            // (`alpha`); die Gischt blendet mit, statt an `minAlpha` hart zu
+            // kippen (Review #302).
+            let a0 = SprayRender.minAlpha
+            let fade = min(1, max(0, (Double(mesh.colors[lo + 2 * lip].w) - a0) / (1 - a0)))
             let rate = min(SprayRender.rateMax,
                            max(SprayRender.rateMin,
                                SprayRender.ratePerWidthSquared * widthCells * widthCells * (0.25 + 0.75 * strength)))
+                * fade * fade * (3 - 2 * fade)
             out.append(SprayEmitter(position: center[lip], direction: SIMD2(dx, dz),
                                     drop: Float(fall), width: Float(width), rate: Float(rate)))
         }

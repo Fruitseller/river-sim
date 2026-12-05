@@ -88,6 +88,16 @@ final class RiverSprayTests: XCTestCase {
                                           cellSize: cs).isEmpty)
     }
 
+    /// Ein versiegender oder einwachsender Arm (Band-Deckkraft knapp über
+    /// `minAlpha`) sprüht schwach, nicht mit voller Rate: die Gischt blendet
+    /// mit dem Band (Review #302).
+    func testFadingBandSpraysWeakly() throws {
+        let full = try XCTUnwrap(RiverSpray.emitters(strip(step), cellSize: cs).first).rate
+        let fading = try XCTUnwrap(RiverSpray.emitters(strip(step, alpha: 0.35), cellSize: cs).first).rate
+        XCTAssertGreaterThan(fading, 0)
+        XCTAssertLessThan(fading, full * 0.05)
+    }
+
     /// Wechselt das Band auf einen See- oder Meeresspiegel, springt seine
     /// Höhe auf den Spiegel; dort läuft der Korridor aus. Das ist keine Stufe.
     func testNoSprayWhereTheBandDropsOntoStandingWater() {
@@ -196,7 +206,7 @@ final class RiverSprayTests: XCTestCase {
         XCTAssertGreaterThan(mesh.spray.count, 0, "Testwelt ohne jede Stufe")
         for e in mesh.spray {
             XCTAssertGreaterThanOrEqual(Double(e.drop), SprayRender.dropMin - 1e-6)
-            XCTAssert((SprayRender.rateMin...SprayRender.rateMax).contains(Double(e.rate)))
+            XCTAssert((0...SprayRender.rateMax).contains(Double(e.rate)))
             XCTAssertEqual(Double((e.direction * e.direction).sum()), 1, accuracy: 1e-4)
             // Die Gischt fällt mit der Strömung (COLOR.rg des Bands).
             if let v = stride(from: 0, to: mesh.vertices.count, by: 2).first(where: {
