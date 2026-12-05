@@ -22,6 +22,9 @@ uniform float spray_gravity;
 uniform float spray_throw_speed;
 uniform float spray_lateral_spread;
 uniform float spray_billow;
+// Anteil der Lebenszeit nach dem Aufschlag (Aufquellen und Auflösen);
+// RiverSpray.gd rechnet mit demselben Wert die Partikelzahl.
+uniform float spray_after_impact;
 uniform float spray_size_start;
 uniform float spray_size_end;
 uniform float spray_opacity;
@@ -29,9 +32,6 @@ uniform float spray_fade_near;
 uniform float spray_fade_far;
 uniform vec3 spray_color;
 uniform float u_time = 0.0;
-
-// Anteil der Lebenszeit nach dem Aufschlag (Aufquellen und Auflösen).
-const float AFTER_IMPACT = 0.35;
 
 varying float v_alpha;
 
@@ -43,7 +43,7 @@ void vertex() {
 	float lateral = COLOR.g * 2.0 - 1.0;
 	float jitter = COLOR.b;
 	float fall = sqrt(2.0 * drop / max(spray_gravity, 1e-4));
-	float life = max(fall * (1.0 + AFTER_IMPACT), 1e-3);
+	float life = max(fall * (1.0 + spray_after_impact), 1e-3);
 	float t = fract(u_time / life + COLOR.r) * life;
 	float tf = min(t, fall);
 	float after = max(t - fall, 0.0);
@@ -66,7 +66,7 @@ void vertex() {
 	float keep = 1.0 - smoothstep(spray_fade_near, max(spray_fade_far, spray_fade_near + 1e-3),
 		distance(cam, origin));
 	float visible = step(COLOR.a, keep);
-	v_alpha = spray_opacity * smoothstep(0.0, 0.08, u) * (1.0 - smoothstep(1.0 / (1.0 + AFTER_IMPACT), 1.0, u))
+	v_alpha = spray_opacity * smoothstep(0.0, 0.08, u) * (1.0 - smoothstep(1.0 / (1.0 + spray_after_impact), 1.0, u))
 		* smoothstep(0.0, 0.35, keep) * visible;
 
 	// Billboard zur Kamera; unsichtbare Partikel fallen auf einen Punkt.

@@ -80,11 +80,23 @@ func _run() -> void:
 	var expected := 0
 	for e in count:
 		var b := e * stride
-		expected += RiverSpray.particles_for(data[b + 7], data[b + 5], calib["spray_gravity"])
+		expected += RiverSpray.particles_for(data[b + 7], data[b + 5], calib["spray_gravity"],
+			calib["spray_after_impact"])
 	_check(spray.emitter_count == count, "RiverSpray.gd zählt %d Quellen, Frame %d" % [spray.emitter_count, count])
 	_check(spray.mmi.multimesh.instance_count == expected,
 		"MultiMesh hat %d Partikel, erwartet %d" % [spray.mmi.multimesh.instance_count, expected])
 	print("spray_particles=", expected)
+	# Instanzdaten: die erste Instanz trägt Ort, Richtung, Fallhöhe und
+	# Breite der ersten Quelle. Headless speichert der RenderingServer keine
+	# Instanzen (Dummy); geprüft wird dann nur die Zahl oben.
+	if count > 0 and DisplayServer.get_name() != "headless":
+		var mm := spray.mmi.multimesh
+		var o := mm.get_instance_transform(0).origin
+		var c := mm.get_instance_custom_data(0)
+		_check(o.is_equal_approx(Vector3(data[0], data[1], data[2])),
+			"Instanz 0 sitzt bei %s, Quelle 0 bei %s" % [o, Vector3(data[0], data[1], data[2])])
+		_check(c.is_equal_approx(Color(data[3], data[4], data[5], data[6])),
+			"Instanz 0 trägt Zusatzdaten %s" % c)
 	var declared := 0
 	for u in spray.mat.shader.get_shader_uniform_list():
 		var name: String = u["name"]
