@@ -30,6 +30,8 @@ final class CalibrationRegistryTests: XCTestCase {
         "game/shaders/relief_bake.gdshader",
         // Ufer und Bett des Korridors: Bettfarbe und Uferlinie (Gremium, Befund 1).
         "game/shaders/corridor.gdshaderinc",
+        // Gischt an Stufen der Fluss-Bänder (#293).
+        "game/shaders/spray.gdshader",
     ]
 
     private static func color(_ c: (r: Double, g: Double, b: Double)) -> Value {
@@ -234,6 +236,20 @@ final class CalibrationRegistryTests: XCTestCase {
             "material_outcrop_slope_hi": .scalar(MaterialRender.outcropSlopeHi),
             "material_scree_streak": .scalar(MaterialRender.screeStreak),
         ],
+        .spray: [
+            "spray_gravity": .scalar(SprayRender.gravity),
+            "spray_throw_speed": .scalar(SprayRender.throwSpeed),
+            "spray_lateral_spread": .scalar(SprayRender.lateralSpread),
+            "spray_billow": .scalar(SprayRender.billow),
+            "spray_after_impact": .scalar(SprayRender.afterImpact),
+            "spray_cycle_seconds": .scalar(SprayRender.cycleSeconds),
+            "spray_size_start": .scalar(SprayRender.sizeStart),
+            "spray_size_end": .scalar(SprayRender.sizeEnd),
+            "spray_opacity": .scalar(SprayRender.opacity),
+            "spray_fade_near": .scalar(SprayRender.fadeNear),
+            "spray_fade_far": .scalar(SprayRender.fadeFar),
+            "spray_color": color(SprayRender.color),
+        ],
         .contract: [
             "heightScale": .scalar(RenderContract.heightScale),
             "riverLift": .scalar(RenderContract.riverLift),
@@ -342,6 +358,8 @@ final class CalibrationRegistryTests: XCTestCase {
                        hint: "Terrain bekommt die Kronen-Gruppe")
         assertContains(main, "apply_calibration(sim, \"material\", [terrain_mat])",
                        hint: "Terrain bekommt die Material-Gruppe")
+        assertContains(main, "apply_calibration(sim, \"spray\", spray.materials())",
+                       hint: "die Gischt bekommt die Spray-Gruppe")
         for gone in ["apply_water_calibration", "relief_calibration(", "canopy_calibration(",
                      "material_calibration("] {
             XCTAssertFalse(main.contains(gone), "\(gone): kopierte Variante ist weg (#213)")

@@ -210,6 +210,10 @@ jobs:
         run: |
           scripts/godot-test.sh res://tests/river_ribbons.gd RIVER_RIBBONS_OK
 
+      - name: Gischt an Stufen der Fluss-Bänder (Issue #293)
+        run: |
+          scripts/godot-test.sh res://tests/river_spray.gd RIVER_SPRAY_OK
+
       - name: Wasser-Kalibrierung über die Brücke (Issue #91)
         run: |
           scripts/godot-test.sh res://tests/water_uniforms.gd WATER_UNIFORMS_OK
