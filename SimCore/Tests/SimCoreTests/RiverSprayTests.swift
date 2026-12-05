@@ -91,6 +91,25 @@ final class RiverSprayTests: XCTestCase {
     /// Ein versiegender oder einwachsender Arm (Band-Deckkraft knapp über
     /// `minAlpha`) sprüht schwach, nicht mit voller Rate: die Gischt blendet
     /// mit dem Band (Review #302).
+    /// Eine kurze Mulde im Spiegel, nach der das Wasser wieder auf die alte
+    /// Höhe steigt, ist keine Stufe (Review #302).
+    func testBriefDipIsNoStep() {
+        let dip = [Double](repeating: 1.3, count: 10) + [1.1] + [Double](repeating: 1.3, count: 10)
+        XCTAssertTrue(RiverSpray.emitters(strip(dip), cellSize: cs).isEmpty)
+    }
+
+    /// Ein halb ausgeblendeter Stützpunkt mit etwas größerer Fallhöhe im
+    /// Mindestabstand verdrängt keine voll sichtbare Stufe (Review #302).
+    func testFadedSampleDoesNotSuppressAVisibleStep() throws {
+        // Stufe 1 (0,4, fast ausgeblendet) vor Stufe 2 (0,3, voll sichtbar),
+        // drei Stützpunkte auseinander, also im Mindestabstand.
+        let h = [Double](repeating: 2.0, count: 8) + [1.6, 1.6, 1.6] + [Double](repeating: 1.3, count: 10)
+        var mesh = strip(h)
+        for v in 0..<(8 * 2) { mesh.colors[v].w = 0.35 }
+        let e = RiverSpray.emitters(mesh, cellSize: cs)
+        XCTAssertTrue(e.contains { abs(Double($0.position.y) - 1.6) < 1e-5 }, "sichtbare Stufe fehlt: \(e.map(\.position))")
+    }
+
     func testFadingBandSpraysWeakly() throws {
         let full = try XCTUnwrap(RiverSpray.emitters(strip(step), cellSize: cs).first).rate
         let fading = try XCTUnwrap(RiverSpray.emitters(strip(step, alpha: 0.35), cellSize: cs).first).rate
