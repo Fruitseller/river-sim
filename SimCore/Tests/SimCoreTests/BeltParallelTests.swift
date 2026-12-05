@@ -651,4 +651,42 @@ final class BeltParallelTests: XCTestCase {
         for _ in 0..<30 { t.step(dtYears: 100) }
         print("[BELT-OVERLAP] samples=\(samples) runs=\(runs) isolated=\(isolated) overlappingPairs=\(overlaps)/\(pairs) levels=\(levels) parallelSlots=\(slots) runs/levels=\(bounds.joined(separator: ","))")
     }
+
+    /// Bit-Identität des parallelen Pfads auf einer ECHTEN Welt (Review #287):
+    /// `belt.fixedStamp` und `belt.finishProfile` mit allen Läufen, so wie
+    /// `step()` die Chargen bildet, einmal seriell, einmal über `BeltSchedule`.
+    /// Der Hüllen-Wächter prüft je Einzellauf ohne Nebenläufigkeit; erst dieser
+    /// Vergleich deckt Reihenfolge- und Überlappungsfehler zwischen vielen
+    /// gleichzeitig laufenden Stempeln ab. Mehrere Runden, weil ein Rennen nur
+    /// bei passendem Timing sichtbar wird.
+    func testStaticStampPassesParallelMatchSerialOnARealWorld() throws {
+        try XCTSkipIf(ProcessInfo.processInfo.activeProcessorCount <= 1,
+                      "ohne zweiten Kern läuft beltStampBatch immer seriell")
+        // Produktionsgröße: erst dort gibt es viele wandernde Läufe (n = 240
+        // hatte nach 600 Jahren nur einen, finishProfile lief dann seriell).
+        let cfg = SimConfig.production
+        let world = Terrain(config: cfg, seed: 1337)
+        world.step(dtYears: 600)
+        let base = world.state
+        let channels = world.meander.channels
+        let mobile = channels.filter { MeanderState.migrates($0, cfg) }.count
+        XCTAssertGreaterThan(channels.count, 8, "Welt braucht viele Läufe, sonst prüft der Test nichts")
+        XCTAssertGreaterThan(mobile, 1, "finishProfile braucht mehrere wandernde Läufe")
+
+        let serial = Terrain(allocating: cfg, seed: 1337)
+        serial.restore(base)
+        let ranSerial = serial.staticStampPassesForTests(dt: 100, serial: true)
+        XCTAssertFalse(ranSerial.fixed || ranSerial.finish)
+        let expected = serial.fingerprint()
+        XCTAssertNotEqual(expected, world.fingerprint(), "die Stempel müssen etwas verändern")
+
+        for round in 0..<6 {
+            let parallel = Terrain(allocating: cfg, seed: 1337)
+            parallel.restore(base)
+            let ran = parallel.staticStampPassesForTests(dt: 100, serial: false)
+            XCTAssertTrue(ran.fixed, "belt.fixedStamp muss den parallelen Pfad nehmen")
+            XCTAssertTrue(ran.finish, "belt.finishProfile muss den parallelen Pfad nehmen")
+            XCTAssertEqual(parallel.fingerprint(), expected, "Runde \(round): parallel != seriell")
+        }
+    }
 }

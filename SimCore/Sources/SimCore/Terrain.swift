@@ -6981,13 +6981,16 @@ public final class Terrain {
     /// Stempelt Läufe ohne Migration auf einmal geöffneten Roh-Puffern parallel
     /// über `BeltSchedule`: überlappende Paare `i < j` behalten strikt ihre
     /// Index-Reihenfolge, disjunkte Läufe laufen gleichzeitig (bit-identisch).
+    /// `forceSerial` nur für den Bit-Identitäts-Wächter (serielle Referenz).
+    /// Rückgabe: ob der parallele `BeltSchedule`-Pfad lief.
+    @discardableResult
     private func beltStampBatch(dt: Double, entries: [(channel: Int, part: Int)],
-                                lockHere: Bool, ageAtEnd: Double) {
+                                lockHere: Bool, ageAtEnd: Double, forceSerial: Bool = false) -> Bool {
         let cs = cfg.cellSize
-        guard cs > 0, cs.isFinite, !entries.isEmpty else { return }
+        guard cs > 0, cs.isFinite, !entries.isEmpty else { return false }
         let channels = meander.channels
         var active: [(channel: Int, part: Int)] = [], hulls: [BeltHull] = [], weights: [Int] = []
-        var useParallel = entries.count > 1 && n >= 2
+        var useParallel = !forceSerial && entries.count > 1 && n >= 2
         if useParallel {
             active.reserveCapacity(entries.count); hulls.reserveCapacity(entries.count); weights.reserveCapacity(entries.count)
             for e in entries {
@@ -6998,6 +7001,7 @@ public final class Terrain {
             }
             if active.count <= 1 { useParallel = false }
         }
+        let ranParallel = useParallel
         hf.withUnsafeBufferPointer { hfb in
         veg.withUnsafeMutableBufferPointer { vb in
         isChannel.withUnsafeMutableBufferPointer { icb in
@@ -7031,6 +7035,28 @@ public final class Terrain {
                 }
             }
         }}}}}}}
+        return ranParallel
+    }
+
+    /// Bit-Identitäts-Wächter (`BeltParallelTests`): fährt die Stempel-Chargen
+    /// von `belt.fixedStamp` und `belt.finishProfile` genau wie `step()`
+    /// zusammenstellt, wahlweise seriell oder über den parallelen Pfad.
+    /// Rückgabe: ob beide Chargen parallel liefen.
+    func staticStampPassesForTests(dt: Double, serial: Bool) -> (fixed: Bool, finish: Bool) {
+        if dropletGateBuf.count != cfg.count { dropletGateBuf = [Bool](repeating: false, count: cfg.count) }
+        let split = cfg.meanderBeltCoupling
+        var fixed: [(channel: Int, part: Int)] = []
+        for ci in meander.channels.indices {
+            let ch = meander.channels[ci]
+            guard split || !MeanderState.migrates(ch, cfg) else { continue }
+            fixed.append((ci, !split ? 0 : (MeanderState.migrates(ch, cfg) ? 2 : 0)))
+        }
+        let a = beltStampBatch(dt: dt, entries: fixed, lockHere: false, ageAtEnd: 0, forceSerial: serial)
+        let mobile = meander.channels.indices
+            .filter { MeanderState.migrates(meander.channels[$0], cfg) }
+            .map { (channel: $0, part: 1) }
+        let b = beltStampBatch(dt: 0.5 * dt, entries: mobile, lockHere: true, ageAtEnd: 0, forceSerial: serial)
+        return (a, b)
     }
 
     private struct BeltStampBuffers {

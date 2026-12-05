@@ -3058,3 +3058,5 @@ Hintergrund: Der Vorläufer-PR #245 (Rechteck-Footprints, Paarvergleich über al
 
 `simperf --hash` (Pro-Maschine-Vergleich; keine Hex-Werte im Repo) ist vor und nach der Änderung auf derselben Maschine für alle vier geprüften Konfigurationen exakt bit-identisch: `Seed 1337 / dt = 100`, `Seed 1337 / dt = 15`, `Seed 42 / dt = 100` und `Seed 20 / dt = 100`.
 
+Dauerhaft prüft `BeltParallelTests.testStaticStampPassesParallelMatchSerialOnARealWorld` den parallelen Pfad: Produktionswelt (Seed 1337, nach 600 Jahren), beide Chargen (`belt.fixedStamp`, `belt.finishProfile`) so wie `step()` sie bildet, seriell gegen parallel über `Terrain.fingerprint()`, 6 Runden; der Test verlangt, dass beide Chargen wirklich parallel laufen. Gegenprobe: mit einem absichtlich falschen Abhängigkeitsgraphen (alle Hüllen disjunkt) schlägt er in jeder Runde fehl. `testStaticStampHullBoundsReadsWritesAndMutationsForAllParts` prüft dazu je Einzellauf alle gelesenen und geschriebenen Zellen gegen die Hülle.
+
