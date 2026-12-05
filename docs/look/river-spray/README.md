@@ -70,8 +70,12 @@ Quellen mit der Mittellinie), sie liest sie aus einer festen Tabelle je
 Partikel-Index. Das spart das Neu-Setzen des Zufallsgenerators je Quelle.
 Die Phase jedes Partikels hängt an einer festen Zyklusdauer
 (`SprayRender.cycleSeconds`) statt an der Lebenszeit aus der Fallhöhe; sonst
-würfelte im Zeitraffer jede kleine Fallhöhen-Änderung die Phasen neu. Ein
-Neubau der Bänder verschiebt die Partikel damit nur. Offen bleibt: Kommt eine
+würfelte im Zeitraffer jede kleine Fallhöhen-Änderung die Phasen neu. Die
+Phase des k-ten Partikels ist `k · 0,618… mod 1` (goldener Schnitt), also
+unabhängig von der Partikelzahl der Quelle: Ein Neubau der Bänder verschiebt
+die Partikel nur, auch wenn sich die Rate ändert. Versiegende und einwachsende
+Arme sprühen mit der Band-Deckkraft schwächer (Rate × smoothstep über
+`minAlpha…1`). Offen bleibt: Kommt eine
 Quelle hinzu oder fällt eine weg, wechselt die Belegung ohne Überblenden
 (die Bänder blenden über `ribbon_fade`). Die Bildzeit-Tabelle oben lief mit
 der ersten Fassung.
