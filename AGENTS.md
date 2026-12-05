@@ -195,6 +195,7 @@ GODOT="$(scripts/fetch-godot.sh)"
 "$GODOT" --headless --path game --script res://tests/smoke.gd
 "$GODOT" --headless --path game --script res://tests/pickaxe_repro.gd
 "$GODOT" --headless --path game --script res://tests/river_ribbons.gd
+"$GODOT" --headless --path game --script res://tests/river_spray.gd
 "$GODOT" --headless --path game --script res://tests/water_geometry.gd
 "$GODOT" --headless --path game --script res://tests/water_uniforms.gd
 "$GODOT" --headless --path game --script res://tests/lighting.gd      # ohne GDExtension
@@ -216,7 +217,7 @@ grüner Lauf nichts über den lokalen Stand.
 
 In CI laufen die Vertragstests nicht direkt, sondern über
 `scripts/godot-test.sh <res://…gd> <ERFOLGSMARKE>`. Gewertet wird die
-Erfolgsmarke des Skripts (`SMOKE_OK`, `WATER_GEOMETRY_OK`, `RIVER_RIBBONS_OK`,
+Erfolgsmarke des Skripts (`SMOKE_OK`, `WATER_GEOMETRY_OK`, `RIVER_RIBBONS_OK`, `RIVER_SPRAY_OK`,
 `WATER_UNIFORMS_OK`, `BUILD_STAMP_PARITY_OK`, `GRAPHICS_STUDY_OK`, `LIGHTING_OK`, `RELIEF_OK`, `CANOPY_OK`, `UI_LAYOUT_OK`, `TERRAIN_TILES_OK`, `AMPLIFY_OK`, `WATER_GPU_TAIL_OK`), nicht der
 Exit-Code der Engine: Godot 4.7.1 reißt auf dem Runner sporadisch beim
 HERUNTERFAHREN ab (Exit 139, Issue #61) — beim Import und seit 2026-08-27 auch
@@ -298,7 +299,9 @@ Prozess-Iterationsrate unter dem `max_fps`-Deckel, nicht mehr gerenderte
 Frames — ältere Leerlauf-Messreihen sind damit nicht 1:1 vergleichbar),
 `RS_FLATTEN`, `RS_NO_MEANDER_PAINT`, `RS_NO_TREES` (Kronendach statt
 Einzelbäume, A/B im selben Build; `RS_TREE_STATS` druckt die Baumzahlen,
-beide in `ForestTrees.gd`/`Main.gd`), `RS_RATE` (Zeitraffer gleich beim Start in
+beide in `ForestTrees.gd`/`Main.gd`), `RS_NO_SPRAY` (Gischt an den Stufen
+weglassen, A/B im selben Build; `RS_SPRAY_STATS` druckt Quellen und Partikel,
+beide in `Main.gd`/`RiverSpray.gd`), `RS_RATE` (Zeitraffer gleich beim Start in
 diesem Tempo, J./Sek.; für Bildschirmvideos der Übergänge, s.
 `docs/zielbild-measurements.md` § Übergänge im Zeitraffer),
 `RS_WATER_STAMP` (Issues #31/#34: zurück auf den alten Raster-Stempel-Pfad statt
@@ -344,7 +347,7 @@ des langsameren Jobs, nicht die Summe:
 | Job | Prüft | Lokal reproduzieren |
 | --- | --- | --- |
 | `test` | Sim-Kern: die SimCore-Pflichtsuite (ohne `RS_MEASURE`) | `swift test -c release --package-path SimCore …` |
-| `godot-contract` | Godot-Vertrag: GDExtension-Build (release), Projekt-Import, Build-Stempel-Parität, `smoke.gd`, `water_geometry.gd`, `river_ribbons.gd`, `water_uniforms.gd`, `graphics_study.gd`, `lighting.gd`, `relief.gd`, `canopy.gd`, `ui_layout.gd`, `terrain_tiles.gd`, `amplify.gd` (dort ohne GPU-Teil), `water_gpu_tail.gd` (mit Renderer über xvfb + llvmpipe) (alle über `scripts/godot-test.sh`, s. o.) | `scripts/build.sh release` + die `"$GODOT" --headless`-Zeilen oben |
+| `godot-contract` | Godot-Vertrag: GDExtension-Build (release), Projekt-Import, Build-Stempel-Parität, `smoke.gd`, `water_geometry.gd`, `river_ribbons.gd`, `river_spray.gd`, `water_uniforms.gd`, `graphics_study.gd`, `lighting.gd`, `relief.gd`, `canopy.gd`, `ui_layout.gd`, `terrain_tiles.gd`, `amplify.gd` (dort ohne GPU-Teil), `water_gpu_tail.gd` (mit Renderer über xvfb + llvmpipe) (alle über `scripts/godot-test.sh`, s. o.) | `scripts/build.sh release` + die `"$GODOT" --headless`-Zeilen oben |
 
 Beide Jobs richten die Toolchain über dieselbe lokale Composite-Action ein
 (`.github/actions/swift-toolchain`). Die Einrichtung ist nicht generisch (feste
@@ -611,6 +614,15 @@ Dirty-Snapshots), liest das Terrain und ändert es nie:
   durch das Wasser selten (Schluchtsohle, die Höhe ist ungebunden), Flussmitte
   (Thalweg) höchstens in 0,2 % der Querschnitte, Fuß auf dem Gelände) und
   `tests/river_ribbons.gd` (Marshalling),
+- `RiverSpray` (Issue #293): Gischt-Quellen an Stufen und Kaskaden der
+  Fluss-Bänder, aus dem fertigen Band-Mesh gewählt (Wasserspiegel der
+  Bandmitte fällt über `SprayRender.dropReachCells` um mindestens
+  `dropMin`, nur auf Land, Rate ∝ Bandbreite² ∝ Abfluss), Frame-Schlüssel
+  `spray`. Godot-Seite: `game/scripts/RiverSpray.gd`, EIN MultiMesh mit
+  einem Partikel je Instanz, die Bahn (Wurf, Fall, Aufquellen) rechnet
+  `shaders/spray.gdshader` aus der Zeit; in Forward+ und Compatibility
+  gleich, in der Totale ausgeblendet (`SprayRender.fadeNear/Far`). Wächter:
+  `SimCoreTests/RiverSprayTests.swift` und `tests/river_spray.gd`,
 - `TerrainColorRenderer`: Makrofarbe + Materialgewichte für Biom, Fels,
   Schnee/Eis und Lithologie plus Bodenbedeckung (Schutthalde, blankes
   Gletschereis, Rohboden, Talboden-Wiese, Issue #174 D) in einem gemeinsamen
@@ -814,7 +826,7 @@ kleiner. Auf der anderen Seite der Brücke: `game/scripts/Main.gd` ~2600 Zeilen,
 `SimRender` ~5500 Zeilen und die eigentliche GDExtension nur noch
 `SimNode.swift` mit ~550 Zeilen; `BrushTool` liegt seit #79 in `SimCore`.
 
-Sechs Dateien im Target `SimCore` sind bewusst **Render**-Ableitungen ohne
+Sieben Dateien im Target `SimCore` sind bewusst **Render**-Ableitungen ohne
 Sim-Zustand; sie bilden den gemeinsamen Vertrag für `SimRender`, Godot und
 Shader: `Strahler.swift` (Rang-Hierarchie der Ribbons, Issue #31),
 `WaterRender.swift` (Kalibrier-Paarungen des Wasserfelds:
@@ -825,9 +837,10 @@ die Übergabe Band ↔ Raster: `deltaFrontDepth == lakeRawWetDepth`,
 (Issue #153: Rinnenskala, Gratschärfung, Kodierung der Backtextur) und
 `CanopyRender.swift` (Issue #152: Schwellen der Waldmaske, Kronengröße und
 Dachhöhe) sowie `MaterialRender.swift` (Issue #174 D: Fels auf steil-konvex,
-Schutthalden, Firn/Eis, Rohboden, Talboden; Klüftung, Spalten, Moränen). Alle
+Schutthalden, Firn/Eis, Rohboden, Talboden; Klüftung, Spalten, Moränen) und
+`SprayRender.swift` (Issue #293: Stufen-Schwellen und Flug der Gischt). Alle
 Werte davon, die GDScript oder ein Shader braucht, reisen über das EINE
-Kalibrier-Register (s. u.). Alle sechs sind aus
+Kalibrier-Register (s. u.). Alle sieben sind aus
 `SimCoreTests` gepinnt; Werte dort ändern heißt `SimRender`, Shader und
 gegebenenfalls `SimNode`/`Main.gd` mitziehen (der Test sagt, wo).
 
@@ -845,7 +858,7 @@ Shader, sondern reisen als `water_*`-Uniforms über die Brücke (Expand #91,
 Contract #92). Seit **Issue #213** nehmen ALLE Werte, die die Godot-Seite
 braucht, denselben Weg: das **Kalibrier-Register**
 `SimRender.CalibrationRegistry` vergibt Namen in Gruppen (`water`,
-`water_contract`, `relief`, `canopy`, `material`, `contract`), die Zahlen
+`water_contract`, `relief`, `canopy`, `material`, `spray`, `contract`), die Zahlen
 bleiben in `WaterRender`, `ReliefRender`, `CanopyRender`, `MaterialRender`
 und `RenderContract`. Die Brücke hat dafür EIN Callable
 (`SimNode.calibration(group)` → Dictionary Name → Wert), `Main.gd` EINE
