@@ -167,7 +167,7 @@ bei zwanzig.
 neun Welten. „Mit Laufkriterium" ist der heutige Code (Fäden neben dem Kanal
 brauchen ein eigenes D8-Einzugsgebiet unter der Fadenschwelle), `RS_BAR_DEPTHS`
 setzt die Bankhöhe; die Spalte „ohne" stammt aus dem Stand vor dem Laufkriterium
-(4962110), gleiche Welten. Die Zeile „keins" ist die Spalte „MFD-Fäden ≥ 1,5".
+(168947e), gleiche Welten. Die Zeile „keins" ist die Spalte „MFD-Fäden ≥ 1,5".
 
 | Bank ab | ohne Laufkriterium | mit Laufkriterium |
 | ---: | ---: | ---: |
