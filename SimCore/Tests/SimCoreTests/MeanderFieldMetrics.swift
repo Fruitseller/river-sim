@@ -111,7 +111,7 @@ enum MeanderFieldMetrics {
     /// der zweite Schritt, `coupleBeltToDrainage` ordnet die Läufe neu, und
     /// die Paarung über den Index `ci` maße gegen fremde Läufe.
     static func migration(_ world: Terrain, dt: Double, runBase: Int)
-        -> (points: [MigrationPoint], lagWidths: [Double], skippedRuns: Int, mismatch: Bool) {
+        -> (points: [MigrationPoint], lagWidths: [Double], skippedRuns: Int, mismatch: Bool, cutoffNodes: Int) {
         precondition(dt < world.cfg.meanderBeltCouplingYears, "RS_MIG_DT muss unter dem Kopplungstakt liegen")
         let state = world.state
         let t = Terrain(allocating: world.cfg, seed: state.seed)
@@ -132,7 +132,17 @@ enum MeanderFieldMetrics {
         let vegA = runsA.map { (ci, r) in r.map { world.riparianVegAt(before[ci].nodes[$0].x, before[ci].nodes[$0].z) } }
         t.step(dtYears: dt)
         let after = t.meander.channels
-        guard after.count == before.count else { return ([], [], 0, true) }
+        guard after.count == before.count else { return ([], [], 0, true, 0) }
+        // Zwischen A und B abgeschnürte Schlingen (im zweiten Schritt neu:
+        // Alter unter `dt`, der Schritt altert die vorhandenen zuerst um `dt`).
+        // A-Knoten bis 1 Breite an so einem Altarm — die Schlinge selbst und
+        // ihr Hals — fallen heraus: ihr Abstand zur Abkürzung ist ein Sprung
+        // von 0,5–2 Breiten, keine Migration, und läge in den engen Bögen
+        // (Review #300). Die 2-W-Schranke unten fängt nur die Schlingenmitte.
+        let newOxbows = t.meander.oxbows.indices
+            .filter { t.meander.oxbowAge[$0] < dt && t.meander.oxbows[$0].count >= 2 }
+            .map { t.meander.oxbows[$0] }
+        var cutoffNodes = 0
         var points: [MigrationPoint] = [], lags: [Double] = [], skipped = 0
         for (k, (ci, r)) in runsA.enumerated() {
             let a = before[ci].nodes, b = after[ci].nodes
@@ -143,6 +153,10 @@ enum MeanderFieldMetrics {
             // (A → B) hält die Krümmung am selben Knoten.
             var m = [Double](repeating: .nan, count: nodes.count)
             for (j, p) in nodes.enumerated() {
+                let nearCutoff = newOxbows.contains { ox in
+                    (1..<ox.count).contains { segDist(p, ox[$0 - 1], ox[$0]) <= ca.w[j] }
+                }
+                if nearCutoff { cutoffNodes += 1; continue }
                 var best = Double.infinity
                 for s in 1..<b.count { best = min(best, segDist(p, b[s - 1], b[s])) }
                 if best <= 2 * ca.w[j] { m[j] = best }
@@ -178,7 +192,7 @@ enum MeanderFieldMetrics {
                                              veg: vegA[k][j], run: runBase + k))
             }
         }
-        return (points, lags, skipped, false)
+        return (points, lags, skipped, false, cutoffNodes)
     }
 
     static func segDist(_ p: MeanderNode, _ a: MeanderNode, _ b: MeanderNode) -> Double {
@@ -232,7 +246,7 @@ final class MeanderFieldTests: XCTestCase {
         let migDt = env["RS_MIG_DT"].flatMap(Double.init) ?? 50
         try XCTSkipUnless(migDt < SimConfig.production.meanderBeltCouplingYears,
                           "RS_MIG_DT muss unter meanderBeltCouplingYears liegen (keine Kopplung zwischen A und B)")
-        var runsTotal = 0, runsNoLag = 0, samplesMismatch = 0
+        var runsTotal = 0, runsNoLag = 0, samplesMismatch = 0, cutoffNodes = 0
         let windows = ZielbildMetrics.meanderWindows.filter { $0.lowerBound <= maxYear }
         var bends = [[MeanderFieldMetrics.Bend]](repeating: [], count: windows.count)
         var points = [[MeanderFieldMetrics.MigrationPoint]](repeating: [], count: windows.count)
@@ -254,6 +268,7 @@ final class MeanderFieldTests: XCTestCase {
                 runsTotal += mig.lagWidths.count + mig.skippedRuns
                 runsNoLag += mig.skippedRuns
                 if mig.mismatch { samplesMismatch += 1 }
+                cutoffNodes += mig.cutoffNodes
                 for w in hits { bends[w] += b; points[w] += mig.points; lags[w] += mig.lagWidths }
                 print("FIELD s\(seed) Jahr \(Int(y)): \(b.count) Halbbögen, \(mig.points.count) Migrationsknoten, "
                       + "\(mig.lagWidths.count) Läufe, \(mig.skippedRuns) ohne Versatz"
@@ -323,7 +338,8 @@ final class MeanderFieldTests: XCTestCase {
             }
         }
         print("Läufe gemessen \(runsTotal - runsNoLag) von \(runsTotal), ohne Versatz \(runsNoLag); "
-              + "Stützstellen verworfen (Laufzahl A ≠ B): \(samplesMismatch)")
+              + "Stützstellen verworfen (Laufzahl A ≠ B): \(samplesMismatch); "
+              + "Knoten an neuen Altarmen verworfen: \(cutoffNodes)")
         print("=== ENDE FELDDATEN ===\n")
     }
 }
