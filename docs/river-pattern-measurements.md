@@ -25,9 +25,15 @@ Code: `SimCore/Tests/SimCoreTests/RiverPattern.swift`.
 - Auf Abschnitten ab Strahler-Ordnung 3 verzweigt die Sim nicht: keiner von
   309 Abschnitten hat Fäden desselben Laufs, zwischen denen eine Bank steht.
 - Die 25 Abschnitte, die die erste Fassung der Messung „verzweigt" nannte, sind
-  Abfluss, den `areaMFD` auf flachem Boden über mehrere Rinnen verteilt, ohne
-  Bank dazwischen. Sie lagen bei niedriger Strömungsleistung, deshalb trennte ω
-  dort verkehrt herum (AUC 0,36).
+  keine Verzweigung: `areaMFD`-Läufe nebeneinander, die meist zu einem anderen
+  D8-Lauf gehören (das Laufkriterium allein streicht 23) und meist ohne Bank
+  dazwischen liegen (eine Bank ab 0,1 Bankvoll-Tiefen allein streicht 20). Sie
+  lagen auf flacheren Strecken (AUC Gefälle 0,40, Leopold-Wolman 0,38), also
+  gegen die Literatur.
+- Beide Literatur-Kriterien sagen für die meisten Abschnitte „verzweigt":
+  72 % liegen über der van-den-Berg-Schwelle (potenzielle Strömungsleistung mit
+  Regime-Breite), 94 % über der Leopold-Wolman-Linie. Die Sim verzweigt auf
+  keinem.
 - Das Gefälle trennt Mäander nicht von geraden Abschnitten (AUC 0,49), und
   Mäander liegen steiler als feste, gewundene Strecken. Die Mobilitätsschwelle
   entspricht im Physik-Maßstab 8 % Gefälle.
@@ -54,12 +60,15 @@ fallen heraus (gezählt).
 | Breite W | `WaterRender.ribbonHalfWidthCells`, also die gemalte Breite |
 | Tiefe D | Querprofil je zweite Zelle: tiefste Sohle im Fenster ±halbe Breite um die D8-Zelle; niedrigere Uferkante (halbe Breite + 1 Zelle beiderseits dieser Sohle) − Sohle, Median |
 | Bewuchs | `veg` an beiden Uferpunkten, Mittel |
-| ω | ρ·g·Q·S / W |
+| ω_v | ρ·g·Q·S / (4,7·√Q), potenzielle spezifische Strömungsleistung mit Regime-Breite nach van den Berg (1995); die van-den-Berg-Schwelle ist für diese Größe kalibriert, nicht für die beobachtete Breite |
+| ω_sim | ρ·g·Q·S / W mit der gemalten Breite, nur zum Vergleich (W ≈ 1 km bei 150 m³/s, das 17-Fache der Regime-Breite) |
 | Leopold-Wolman | S / (0,012 · Q^−0,44); über 1 heißt „verzweigt" |
 
 Das Gefälle kommt NICHT aus `Terrain.macroSlope`, anders als im Issue vorgeschlagen.
 `macroSlope` ist der Betrag des Geländegradienten über ±2 Zellen; im Kerbtal misst
-er die Talflanke quer zum Lauf. ω braucht das Gefälle entlang des Laufs.
+er die Talflanke quer zum Lauf. ω braucht das Gefälle entlang des Laufs. Van den
+Berg nimmt das Talgefälle; das Sohlgefälle entlang der D8-Linie liegt darunter,
+sobald die Linie sich windet, ω_v ist damit eher zu klein als zu groß.
 
 **Beobachtetes Muster.**
 
@@ -103,10 +112,10 @@ Welteinheit wäre ein Einzugsgebiet von 2000 Zellen 0,5 km² groß und trotzdem
 `ReliefRender`) beschreiben den Bildeindruck.
 
 Für ω setzt die Messung zusätzlich eine Bankvoll-Spende von 1 m³/s je km² und
-D50 = 20 mm an (van-den-Berg-Schwelle ω = 900·D50^0,42 ≈ 174 W/m²). Vom Maßstab
+D50 = 20 mm an (van-den-Berg-Schwelle ω_v = 900·D50^0,42 ≈ 174 W/m²). Vom Maßstab
 hängen nur die Schwellen ab. Die **AUC** (Wahrscheinlichkeit, dass ein
 verzweigter Abschnitt einen höheren Wert trägt als ein einfädiger; 0,5 = keine
-Trennung) ist maßstabsfrei, weil jede Umrechnung ω und S·Q^0,44 nur mit einem
+Trennung) ist maßstabsfrei, weil jede Umrechnung ω_v und S·Q^0,44 nur mit einem
 konstanten Faktor multipliziert.
 
 ## Messreihe
@@ -131,17 +140,18 @@ Ohne verzweigte Abschnitte gibt es keine AUC; das Skript druckt `nan`.
 Gepoolt über alle 309 Abschnitte (Mediane; Tabelle und die Kennzahlen darunter
 druckt der Messlauf im Abschnitt „gepoolt"):
 
-| Muster | n | Q (m³/s) | S | ω (W/m²) | W/D | Bewuchs | Fadenzahl | MFD-Fäden |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| mäandrierend | 31 | 159 | 0,0143 | 30 | 99 | 0,57 | 1,00 | 1,07 |
-| gewunden, fest | 42 | 137 | 0,0098 | 10 | 228 | 0,59 | 1,00 | 1,23 |
-| gerade | 236 | 126 | 0,0163 | 23 | 89 | 0,52 | 1,00 | 1,13 |
+| Muster | n | Q (m³/s) | S | ω_v (W/m²) | ω_sim (W/m²) | W/D | Bewuchs | Fadenzahl | MFD-Fäden |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| mäandrierend | 31 | 159 | 0,0143 | 432 | 30 | 99 | 0,57 | 1,00 | 1,07 |
+| gewunden, fest | 42 | 137 | 0,0098 | 170 | 10 | 228 | 0,59 | 1,00 | 1,23 |
+| gerade | 236 | 126 | 0,0163 | 388 | 23 | 89 | 0,52 | 1,00 | 1,13 |
 
 P(S mäandrierend < S gerade) = 0,49, gegen „gewunden, fest" 0,28. Mobil gedeckt
 146 Abschnitte, davon 31 mit Sinuosität > 1,3; Median-Gefälle der mobilen 2,1 %
-(Sinuosität ≤ 1,3) bzw. 1,4 % (> 1,3). 99 % der Abschnitte liegen unter
-ω_vdB, 94 % über der Leopold-Wolman-Linie; höchstes ω 248 W/m², höchstes
-Gefälle 6,8 %.
+(Sinuosität ≤ 1,3) bzw. 1,4 % (> 1,3). 72 % der Abschnitte liegen über
+ω_vdB, 94 % über der Leopold-Wolman-Linie; höchstes ω_v 2437 W/m², höchstes
+Gefälle 6,8 %. Je ω_v-Dekade (alle Seeds und Jahre): 10–100 W/m² 42
+Abschnitte, 100–1000 W/m² 242, ab 1000 W/m² 20, keiner davon verzweigt.
 
 Eine frühere Fassung dieser Tabelle (Review zu PR #301) meldete noch zwei
 verzweigte Abschnitte (Seed 1337 Zelle 267/336, Seed 42 282/270, Fadenzahl
@@ -153,47 +163,51 @@ Knotenindizes (23 Mäander) schnitt bei acht Abschnitten echte Kreuzungen eines
 schlingenden Laufs ab, der größte lückenlose Knotenblock (10 Mäander) tat das
 bei zwanzig.
 
-**Empfindlichkeit der Bankhöhe.** Verzweigte Abschnitte über alle neun Welten.
-Die Zeilen 0,1 bis 0,5 sind mit dem Laufkriterium gemessen (Fäden neben dem
-Kanal brauchen ein eigenes D8-Einzugsgebiet unter der Fadenschwelle),
-`RS_BAR_DEPTHS` setzt nur die Bankhöhe. Die erste Zeile ist keine Stufe dieser
-Reihe, sondern die Spalte „MFD-Fäden ≥ 1,5" (ohne Bank- und Laufkriterium):
+**Empfindlichkeit von Bank- und Laufkriterium.** Verzweigte Abschnitte über alle
+neun Welten. „Mit Laufkriterium" ist der heutige Code (Fäden neben dem Kanal
+brauchen ein eigenes D8-Einzugsgebiet unter der Fadenschwelle), `RS_BAR_DEPTHS`
+setzt die Bankhöhe; die Spalte „ohne" stammt aus dem Stand vor dem Laufkriterium
+(4962110), gleiche Welten. Die Zeile „keins" ist die Spalte „MFD-Fäden ≥ 1,5".
 
-| Bank ab | verzweigt |
-| ---: | ---: |
-| MFD-Fäden, ohne beide Kriterien | 25 |
-| 0,1 Bankvoll-Tiefen (~0,8 m) | 2 |
-| 0,25 | 0 |
-| 0,5 (Standard) | 0 |
+| Bank ab | ohne Laufkriterium | mit Laufkriterium |
+| ---: | ---: | ---: |
+| keins (jede Lücke trennt) | 25 | – |
+| 0 (Lücke mindestens auf Fadenhöhe) | – | 2 |
+| 0,1 Bankvoll-Tiefen (~0,8 m) | 5 | 2 |
+| 0,25 | 4 | 0 |
+| 0,5 (Standard) | 2 | 0 |
 
-Schon eine Bank von knapp einem Meter streicht 23 der 25 MFD-Fäden. Die Lücken
-zwischen ihnen liegen also praktisch auf Fadenhöhe.
+Jedes Kriterium allein streicht den Großteil: das Laufkriterium 23 der 25, eine
+Bank von knapp einem Meter 20. Die MFD-Fäden sind also überwiegend benachbarte
+D8-Läufe auf flachem Boden, ohne Rücken dazwischen.
 
 ### Erste Fassung (ohne Bank-Kriterium)
 
-Die erste Fassung zählte jede Lücke als Trennung. Sie fand 25 verzweigte
-Abschnitte mit Median S = 1,0 %, ω = 16 W/m², D = 3,2 m gegen S = 1,6 %,
-ω = 24 W/m², D = 7,5 m bei den geraden. AUC verzweigt gegen den Rest, gepoolt:
-ω 0,36, Leopold-Wolman 0,38, S 0,40, W/D 0,58, niedriger Bewuchs 0,45. Je Jahr lag
-die AUC für ω bei 0,31 / 0,33 / 0,34. Die verkehrte Richtung entstand, weil
-`areaMFD` den Abfluss gerade auf flachen, seichten Strecken auf mehrere tiefere
-Nachbarn verteilt; mit Bank- und Laufkriterium verschwinden alle 25 Fälle.
+Die erste Fassung zählte jede Lücke als Trennung und rechnete ω noch mit der
+gemalten Breite (heute ω_sim). Sie fand 25 verzweigte Abschnitte mit Median
+S = 1,0 %, ω_sim = 16 W/m², D = 3,2 m gegen S = 1,6 %, ω_sim = 24 W/m²,
+D = 7,5 m bei den geraden. AUC verzweigt gegen den Rest, gepoolt: ω_sim 0,36,
+Leopold-Wolman 0,38, S 0,40, W/D 0,58, niedriger Bewuchs 0,45. Die maßstabsfreien
+Werte (S, Leopold-Wolman) zeigen die verkehrte Richtung auch ohne die Breite:
+`areaMFD` verteilt den Abfluss gerade auf flachen, seichten Strecken auf mehrere
+Nachbarn. Mit Bank- und Laufkriterium verschwinden alle 25 Fälle.
 
 ## Wo Sim und Vorhersage auseinanderliegen
 
 1. **Es gibt keine verzweigten Abschnitte.** Die Literatur erwartet Verzweigung auf
    steilen, energiereichen Strecken mit schwachen Ufern. Die Sim hat solche
-   Strecken (bis ω ≈ 250 W/m² und 6,8 % Gefälle im Physik-Maßstab), aber auf
+   Strecken (bis ω_v ≈ 2400 W/m² und 6,8 % Gefälle im Physik-Maßstab), aber auf
    keiner davon stehen Bänke zwischen Fäden. An der Obergrenze des `braidPass`
    liegt es nicht: `braidBarHeight` = 0,006 Sim-Höhe sind im Physik-Maßstab
    24 m über `hf`, das Kriterium verlangt bei 1 km Breite 4,2 m. Offen ist, ob
    die Bänke nicht entstehen, nicht bestehen bleiben oder schmaler als eine Zelle
    sind; das misst dieser Lauf nicht.
 2. **MFD-Fäden sind keine Verzweigung.** Wer Verzweigung über `areaMFD` misst
-   oder malt, sieht überströmte Ebenen. Sie liegen bei niedrigem ω und Gefälle,
-   also genau gegen die Literatur (erste Fassung, AUC ω 0,36).
+   oder malt, sieht benachbarte Läufe auf flachem Boden. Sie liegen bei
+   niedrigem Gefälle, also genau gegen die Literatur (erste Fassung, AUC S 0,40,
+   Leopold-Wolman 0,38).
 3. **Das Gefälle trennt Mäander nicht.** Gegen „gewunden, fest" liegen
-   mäandrierende Abschnitte steiler (1,4 % gegen 1,0 %, höheres ω). Gegen die
+   mäandrierende Abschnitte steiler (1,4 % gegen 1,0 %, höheres ω_v). Gegen die
    geraden liegt der Median zwar flacher (1,4 % gegen 1,6 %), die Verteilungen
    überlappen aber vollständig: P(S mäandrierend < S gerade) = 0,49. Mobile
    Läufe mit Sinuosität ≤ 1,3 liegen im Median bei 2,1 %, die mit > 1,3 bei
@@ -210,12 +224,15 @@ Nachbarn verteilt; mit Bank- und Laufkriterium verschwinden alle 25 Fälle.
    mäandrierende Abschnitte bei 99. Das ist das Verhältnis verzweigter Flüsse
    (> 40–50), nicht das mäandrierender (~10–30). Der Wert bleibt in diesem PR
    unverändert, er trägt die Gürtel-Kalibrierung.
-6. **Die absoluten Schwellen passen nicht zu den Gefällen.** Im Physik-Maßstab
-   liegen 99 % der Abschnitte unter der van-den-Berg-Schwelle und 94 % über der
-   Leopold-Wolman-Linie. Die Gefälle (Median 1–1,6 %) sind für Flüsse mit
-   100–200 m³/s steil; Tieflandflüsse liegen bei 0,01–0,1 %. Hier entscheidet der
-   vertikale Maßstab mit: 4000 m je Sim-Höhe macht schon kleine Höhenunterschiede
-   steil.
+6. **Beide Schwellen sagen „verzweigt", die Sim verzweigt nicht.** Im
+   Physik-Maßstab liegen 72 % der Abschnitte über der van-den-Berg-Schwelle
+   (ω_v, Median 390–430 W/m² bei geraden und mäandrierenden Abschnitten) und
+   94 % über der Leopold-Wolman-Linie. Die Gefälle (Median 1–1,6 %) sind für
+   Flüsse mit 100–200 m³/s steil; Tieflandflüsse liegen bei 0,01–0,1 %. Hier
+   entscheidet der vertikale Maßstab mit: 4000 m je Sim-Höhe macht schon kleine
+   Höhenunterschiede steil. Eine frühere Fassung rechnete ω mit der gemalten
+   Breite (ω_sim, 17-fach über der Regime-Breite) und fand 99 % unter der
+   van-den-Berg-Schwelle; das war ein Artefakt der Breite (Review zu PR #301).
 7. **D8 und Gürtel decken sich nur zur Hälfte.** Ein Gürtel-Lauf deckt 41–73 %
    der Abschnitte (Stempel halbe Kanalbreite + 1 Zelle). Der Rest sind Strecken,
    auf denen die gemalte Linie vom heutigen D8-Abfluss abweicht, oder Läufe, die
@@ -241,7 +258,7 @@ Nachbarn verteilt; mit Bank- und Laufkriterium verschwinden alle 25 Fälle.
 Noch keiner. Die Messung zeigt einen fehlenden Mechanismus (keine Verzweigung,
 Gefälle trennt Mäander nicht), keinen Stand, den ein Wächter halten
 sollte. Ein Wächter wird sinnvoll, sobald ein Physik-Issue das Muster an den
-richtigen Ort bringt; dann prüft er die Richtung (AUC ω > 0,5 für verzweigt,
+richtigen Ort bringt; dann prüft er die Richtung (AUC ω_v > 0,5 für verzweigt,
 P(S mäandrierend < S gerade) deutlich über 0,5; der Median allein erfüllt das
 heute schon zufällig). Folge-Issues: #304 (Energie-Gate für `braidPass`,
 Gefälle × Abfluss statt nur `areaMFD`), #305 (Mäander-Mobilität,

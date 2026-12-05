@@ -15,9 +15,11 @@ public struct SimConfig: Sendable, Codable, Equatable {
     // Maßstab für jeden Vergleich mit Felddaten und Literaturschwellen
     // (Abfluss, Gefälle, Breite/Tiefe, Strömungsleistung). Die Darstellung
     // (`RenderContract.heightScale` = 24 Welteinheiten je Sim-Höhe) ist damit
-    // 6-fach überhöht; Render-Kommentare mit „1 Einheit ≈ 100 m"
-    // (`CanopyRender`, `ReliefRender`) beschreiben den Bildeindruck, nicht die
-    // Physik. Begründung und Messung: `docs/river-pattern-measurements.md`.
+    // 6-fach überhöht. Render-Kommentare im Bild-Maßstab (1 Welteinheit
+    // ≈ 100 m, Zelle ≈ 16 m, 1 Sim-Höhe ≈ 2,4 km) beschreiben den
+    // Bildeindruck, nicht die Physik: `CanopyRender`, `ReliefRender`,
+    // `MaterialRender` und in `WaterRender` die Meter-Angaben zu Küste und
+    // Meer (`oceanDepthSpan`, `coastReachCells`, Strandbreiten, Kliff-Fenster). Begründung und Messung: `docs/river-pattern-measurements.md`.
     //
     // n und world ZUSAMMEN von 832/130 auf 720/112,4789 gesenkt (Aug 2026):
     // cellSize 112,4789/719 = 0,156438 == 130/831 auf sechs Stellen, alle

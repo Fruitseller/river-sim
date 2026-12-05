@@ -10,7 +10,7 @@ import XCTest
 // MASSSTAB. ω und die Leopold-Wolman-Linie brauchen physikalische Einheiten;
 // die Messung nimmt den Physik-Maßstab aus dem Kopf von `SimConfig`
 // (s. `metersPerWorldUnit` ff.).
-// Die Trennschärfe (AUC) ist davon unabhängig: ω und S·Q^0,44 skalieren mit
+// Die Trennschärfe (AUC) ist davon unabhängig: ω_v und S·Q^0,44 skalieren mit
 // jedem Maßstab nur um einen konstanten Faktor, die Rangfolge der Abschnitte
 // bleibt gleich. Vom Maßstab hängen nur die Schwellen der Vorhersage ab.
 enum RiverPattern {
@@ -35,8 +35,14 @@ enum RiverPattern {
     /// keine Korngröße.
     static let d50 = 0.02
     /// Übergang mäandrierend → verzweigt nach van den Berg (1995):
-    /// ω = 900 · D50^0,42 (W/m², D50 in m), bei 20 mm ≈ 174 W/m².
+    /// ω_v = 900 · D50^0,42 (W/m², D50 in m), bei 20 mm ≈ 174 W/m². Die
+    /// Schwelle gilt für die POTENZIELLE spezifische Strömungsleistung mit
+    /// Regime-Breite `vdbWidthCoefficient`·√Q statt der beobachteten Breite:
+    /// die Breite hängt selbst vom Muster ab, und die Sim malt sie aus `area`
+    /// (~1 km bei 150 m³/s, das 17-Fache der Regime-Breite).
     static var omegaBraidThreshold: Double { 900 * pow(d50, 0.42) }
+    /// Regime-Breite W = 4,7 · √Q (m, Q in m³/s) nach van den Berg (1995).
+    static let vdbWidthCoefficient = 4.7
     /// Leopold & Wolman (1957): verzweigt oberhalb S = 0,012 · Q^−0,44 (Q in m³/s).
     static let lwCoefficient = 0.012
     static let lwExponent = -0.44
@@ -120,7 +126,11 @@ enum RiverPattern {
         var beltMobile = false
         /// Anteil der Abschnittszellen, die ein Lauf-Knoten (innerhalb der halben Kanalbreite plus eine Zelle) deckt.
         var beltCover = 0.0
+        /// Potenzielle spezifische Strömungsleistung ω_v = ρgQS / (4,7·√Q),
+        /// der Prädiktor nach van den Berg.
         var omega = 0.0
+        /// ω mit der gemalten Sim-Breite statt der Regime-Breite (nur Ausgabe).
+        var omegaSim = 0.0
         /// S / S_LW; über 1 sagt Leopold-Wolman „verzweigt".
         var lwIndex = 0.0
         var observed = Pattern.straight
@@ -363,7 +373,8 @@ enum RiverPattern {
                     r.sinuosity = chord > 1e-9 ? arc / chord : 1
                 }
 
-                r.omega = 1000 * 9.81 * r.discharge * r.slope / r.width
+                r.omega = 1000 * 9.81 * r.discharge * r.slope / (vdbWidthCoefficient * r.discharge.squareRoot())
+                r.omegaSim = 1000 * 9.81 * r.discharge * r.slope / r.width
                 r.lwIndex = r.slope / (lwCoefficient * pow(r.discharge, lwExponent))
                 if r.braidIndex >= braidIndexMin { r.observed = .braided }
                 else if r.sinuosity > sinuosityMin { r.observed = r.beltMobile ? .meandering : .sinuousFixed }
@@ -474,27 +485,27 @@ final class RiverPatternMeasurements: XCTestCase {
                 if dumpReaches {
                     for r in s.reaches {
                         let k = r.cells[r.cells.count / 2]
-                        print(String(format: "REACH %d %.0f %d %d %@ q=%.1f S=%.5f W=%.0f D=%.2f veg=%.2f BI=%.2f mfd=%.2f sin=%.3f cover=%.2f belt=%d mob=%d ω=%.1f lw=%.2f",
+                        print(String(format: "REACH %d %.0f %d %d %@ q=%.1f S=%.5f W=%.0f D=%.2f veg=%.2f BI=%.2f mfd=%.2f sin=%.3f cover=%.2f belt=%d mob=%d ω_v=%.1f ω_sim=%.1f lw=%.2f",
                                      seed, year, k % t.cfg.n, k / t.cfg.n, r.observed.label,
                                      r.discharge, r.slope, r.width, r.depth, r.bankVeg, r.braidIndex, r.mfdThreadIndex,
-                                     r.sinuosity, r.beltCover, r.beltMatched ? 1 : 0, r.beltMobile ? 1 : 0, r.omega, r.lwIndex))
+                                     r.sinuosity, r.beltCover, r.beltMatched ? 1 : 0, r.beltMobile ? 1 : 0, r.omega, r.omegaSim, r.lwIndex))
                     }
                 }
             }
         }
         print("\n=== FLUSSMUSTER #289: Übersicht ===")
-        print("| Seed | Jahr | Abschnitte | Becken / ohne Gefälle | verzweigt | MFD-Fäden ≥ 1,5 | mäandrierend | gewunden, fest | gerade | Treffer ω (vdB) | Treffer LW | AUC ω | AUC LW | AUC W/D | AUC Bewuchs (niedrig) | Gürtel deckt |")
+        print("| Seed | Jahr | Abschnitte | Becken / ohne Gefälle | verzweigt | MFD-Fäden ≥ 1,5 | mäandrierend | gewunden, fest | gerade | Treffer ω_v (vdB) | Treffer LW | AUC ω_v | AUC LW | AUC W/D | AUC Bewuchs (niedrig) | Gürtel deckt |")
         print("| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |")
         summary.forEach { print($0) }
         print("\n=== FLUSSMUSTER #289: Mediane je beobachtetem Muster ===")
-        print("| Seed | Jahr | Muster | n | Q (m³/s) | S | W (m) | D (m) | W/D | Bewuchs | ω (W/m²) | S/S_LW | Fadenzahl | MFD-Fäden | ω sagt verzweigt | LW sagt verzweigt |")
+        print("| Seed | Jahr | Muster | n | Q (m³/s) | S | W (m) | D (m) | W/D | Bewuchs | ω_v (W/m²) | S/S_LW | Fadenzahl | MFD-Fäden | ω_v sagt verzweigt | LW sagt verzweigt |")
         print("| ---: | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |")
         perClass.forEach { print($0) }
         // Anteil verzweigt je ω-Dekade und je Bewuchs-Stufe, über alle Seeds.
-        print("\n=== FLUSSMUSTER #289: Anteil verzweigt je ω-Dekade (alle Seeds) ===")
+        print("\n=== FLUSSMUSTER #289: Anteil verzweigt je ω_v-Dekade (alle Seeds) ===")
         let bins: [(String, Double, Double)] = [("< 1", 0, 1), ("1–10", 1, 10), ("10–100", 10, 100),
                                                 ("100–1000", 100, 1000), ("≥ 1000", 1000, .infinity)]
-        print("| Jahr | " + bins.map { "ω \($0.0)" }.joined(separator: " | ") + " |")
+        print("| Jahr | " + bins.map { "ω_v \($0.0)" }.joined(separator: " | ") + " |")
         print("| ---: |" + String(repeating: " ---: |", count: bins.count))
         for year in byYear.keys.sorted() {
             let rs = byYear[year]!
@@ -523,14 +534,14 @@ final class RiverPatternMeasurements: XCTestCase {
         // Gepoolt über alle Seeds und Jahre: die Zahlen der Kurzfassung.
         let all = byYear.keys.sorted().flatMap { byYear[$0]! }
         print("\n=== FLUSSMUSTER #289: gepoolt (alle Seeds und Jahre, \(all.count) Abschnitte) ===")
-        print("| Muster | n | Q (m³/s) | S | ω (W/m²) | W/D | Bewuchs | Fadenzahl | MFD-Fäden |")
-        print("| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |")
+        print("| Muster | n | Q (m³/s) | S | ω_v (W/m²) | ω_sim (W/m²) | W/D | Bewuchs | Fadenzahl | MFD-Fäden |")
+        print("| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |")
         for p in P.Pattern.allCases {
             let rs = all.filter { $0.observed == p }
             guard !rs.isEmpty else { continue }
-            print(String(format: "| %@ | %d | %.0f | %.4f | %.0f | %.0f | %.2f | %.2f | %.2f |",
+            print(String(format: "| %@ | %d | %.0f | %.4f | %.0f | %.0f | %.0f | %.2f | %.2f | %.2f |",
                          p.label, rs.count, P.median(rs.map(\.discharge)), P.median(rs.map(\.slope)),
-                         P.median(rs.map(\.omega)), P.median(rs.map(\.widthDepth)), P.median(rs.map(\.bankVeg)),
+                         P.median(rs.map(\.omega)), P.median(rs.map(\.omegaSim)), P.median(rs.map(\.widthDepth)), P.median(rs.map(\.bankVeg)),
                          P.median(rs.map(\.braidIndex)), P.median(rs.map(\.mfdThreadIndex))))
         }
         let slopes = { (p: P.Pattern) in all.filter { $0.observed == p }.map(\.slope) }
@@ -542,8 +553,8 @@ final class RiverPatternMeasurements: XCTestCase {
         print(String(format: "mobil gedeckt: %d, davon Sinuosität > %.1f: %d; Median-Gefälle mobil %.4f (Sinuosität ≤ %.1f) / %.4f (> %.1f)",
                      mob.count, P.sinuosityMin, mobSin.count, P.median(mobStraight.map(\.slope)), P.sinuosityMin,
                      P.median(mobSin.map(\.slope)), P.sinuosityMin))
-        print(String(format: "unter ω_vdB: %.0f %%, über Leopold-Wolman: %.0f %%, Tiefe 0: %d, max ω %.0f W/m², max S %.4f",
-                     100 * Double(all.filter { !$0.predictedBraidedOmega }.count) / tot,
+        print(String(format: "über ω_vdB (ω_v): %.0f %%, über Leopold-Wolman: %.0f %%, Tiefe 0: %d, max ω_v %.0f W/m², max S %.4f",
+                     100 * Double(all.filter(\.predictedBraidedOmega).count) / tot,
                      100 * Double(all.filter(\.predictedBraidedLW).count) / tot,
                      all.filter { $0.depth == 0 }.count,
                      all.map(\.omega).max() ?? 0, all.map(\.slope).max() ?? 0))
