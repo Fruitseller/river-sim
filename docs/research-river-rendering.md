@@ -21,8 +21,9 @@ Kamera bei (0; 1,5; 4) mit Blick auf (0; 0,5; −2), Boden metallisch mit Rauhei
 unshaded Fläche 6 × 2 bei z = −5, `ssr_max_steps` 128, Mittel von R + G + B im unteren
 Bilddrittel. Die SSR-Zahlen sind nur untereinander vergleichbar (die Normierung teilt
 durch eine um 0,8 % zu kleine Pixelzahl). Es ist eine logische Prüfung (liegt das Objekt
-im Puffer oder nicht), deshalb genügt das kleine Viewport. Die Szene liegt im Verlauf
-von PR #288 (Commit 564b2fe, `docs/data/godot-render-limits/`).
+im Puffer oder nicht), deshalb genügt das kleine Viewport. Die Szene liegt nicht auf
+`main`, nur im Verlauf von PR #288:
+[`docs/data/godot-render-limits/` @ 564b2fe](https://github.com/Fruitseller/river-sim/tree/564b2fe6c8cc5f193e0f12f545e4368cc6ac24ab/docs/data/godot-render-limits).
 
 | Aussage | Doku 4.7 | Messung 4.7.2 | Urteil |
 | --- | --- | --- | --- |
@@ -36,8 +37,9 @@ von PR #288 (Commit 564b2fe, `docs/data/godot-render-limits/`).
 `depth_draw_never`), der trockene Korridor schreibt die Tiefe des Deckels
 (`corridor_common.gdshaderinc`, `corridor_clip_ref`), das nasse Bett gar keine. Die
 Wassertiefe muss bis #249 aus dem Querprofil kommen (`ribbon_profile`).
-Auch Refraktion über `hint_screen_texture` sieht das Bett heute nicht: beide
-Korridor-Shader schreiben `ALPHA` (`corridor.gdshaderinc`) und laufen damit in der
+Auch Refraktion über `hint_screen_texture` sieht das Bett heute nicht: alle
+Korridor-Shader (`corridor`, `corridor_wet`, `corridor_outgoing`) schreiben `ALPHA`
+(`corridor.gdshaderinc`) und laufen damit in der
 Alpha-Blend-Pipeline, die in § 1 in keiner der beiden Kopien steht. Die Deckel-Tiefe des
 trockenen Korridors landet im Tiefenpuffer, aber nicht in `hint_depth_texture`. Unter dem
 Band zeigen beide Texturen also das Gelände. Für Refraktion oder Weglänge müsste das Bett
