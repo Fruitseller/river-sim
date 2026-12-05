@@ -88,6 +88,33 @@ final class RiverSprayTests: XCTestCase {
         XCTAssertTrue(RiverSpray.emitters(strip(step, presence: presence), cellSize: cs).isEmpty)
     }
 
+    /// Ein ausgeblendetes Teilstück (verdecktes Zubringer-Ende) mit großem
+    /// Sprung unterdrückt keine sichtbare Stufe daneben (Review #302).
+    func testHiddenSegmentDoesNotSuppressAVisibleStep() throws {
+        // Sichtbare Stufe 0,2 bei Stützpunkt 9/10, vier Zellen weiter ein
+        // Sprung von 0,6 im ausgeblendeten Ende.
+        let hs = [Double](repeating: 2.0, count: 10) + [Double](repeating: 1.8, count: 4)
+            + [Double](repeating: 1.2, count: 6)
+        var mesh = strip(hs)
+        for v in (2 * 13)..<mesh.colors.count { mesh.colors[v].w = 0 }
+        let e = RiverSpray.emitters(mesh, cellSize: cs)
+        XCTAssertEqual(e.count, 1)
+        let s = try XCTUnwrap(e.first)
+        XCTAssertEqual(Double(s.position.x), 9 * cs, accuracy: 1e-5)
+        XCTAssertEqual(Double(s.drop), 0.2, accuracy: 1e-5)
+    }
+
+    /// Liegt die Kante etwas unter dem Stützpunkt, ab dem die Fallhöhe
+    /// gemessen wurde, zählt der Fall ab der Kante (Review #302).
+    func testDropIsMeasuredFromTheLip() throws {
+        // 1,30 … 1,28 (Kante, innerhalb der Kanten-Toleranz) … Fuß 1,00.
+        let hs = [Double](repeating: 1.3, count: 8) + [1.29, 1.28] + [Double](repeating: 1.0, count: 10)
+        let s = try XCTUnwrap(RiverSpray.emitters(strip(hs), cellSize: cs).first)
+        XCTAssertEqual(Double(s.position.y), 1.28, accuracy: 1e-5)
+        XCTAssertEqual(Double(s.drop), 0.28, accuracy: 1e-5,
+                       "Fall von der Kante bis zum Fuß, nicht ab dem Messpunkt davor")
+    }
+
     /// Spawnrate ∝ Abfluss: breiter (w ∝ √Q) und höher heißt mehr Partikel,
     /// in den Grenzen `rateMin`…`rateMax`.
     func testRateFollowsDischargeAndDrop() throws {
