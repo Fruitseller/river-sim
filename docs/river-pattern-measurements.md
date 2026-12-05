@@ -202,7 +202,7 @@ Noch keiner. Die Messung zeigt einen fehlenden Mechanismus (kaum Verzweigung,
 Mäander nicht ans Flachland gebunden), keinen Stand, den ein Wächter halten
 sollte. Ein Wächter wird sinnvoll, sobald ein Physik-Issue das Muster an den
 richtigen Ort bringt; dann prüft er die Richtung (AUC ω > 0,5 für verzweigt,
-Gefälle mäandrierend < gerade). Kandidaten für Folge-Issues: ein Energie-Gate
-für `braidPass` (Gefälle × Abfluss statt nur `areaMFD`), die Mäander-Mobilität
-(`meanderFlatSlope`) und das Bankvoll-Profil (`meanderBeltDepthPerWidth`) im
+Gefälle mäandrierend < gerade). Folge-Issues: #304 (Energie-Gate für `braidPass`,
+Gefälle × Abfluss statt nur `areaMFD`), #305 (Mäander-Mobilität,
+`meanderFlatSlope`) und #306 (Bankvoll-Profil, `meanderBeltDepthPerWidth`) im
 festgelegten Maßstab.
