@@ -112,21 +112,16 @@ public enum RiverSpray {
                 && Double(mesh.colors[lo + 2 * a].w) >= SprayRender.minAlpha
         }
         let reach = SprayRender.dropReachCells * cs
-        // Fallhöhe je Stützpunkt, in beide Richtungen gemessen: die Reihenfolge
-        // der Stützpunkte sagt nichts über stromauf/stromab. Fällt das Wasser
-        // zu beiden Seiten (Kuppe aus Höhen-Rauschen), ist es keine Stufe.
+        // Fallhöhe je Stützpunkt, nur stromab gemessen: die Stützpunkte laufen
+        // von der Quelle zur Mündung (Vertrag von `RiverRibbonRenderer.emitRibbon`,
+        // COLOR.rg = Fließrichtung). Steigt die gemalte Fläche stromab an
+        // (Buckel unter der Seen-Schwelle), fällt das Wasser dort nicht, und
+        // Gischt gegen die Strömung wäre falsch (Review #302).
         var drop = [Double](repeating: 0, count: m)
-        var forward = [Bool](repeating: true, count: m)
         for a in 0..<m where usable[a] {
             let y = Double(center[a].y)
-            var down = 0.0, up = 0.0
             var b = a + 1
-            while b < m, usable[b], arc[b] - arc[a] <= reach { down = max(down, y - Double(center[b].y)); b += 1 }
-            b = a - 1
-            while b >= 0, usable[b], arc[a] - arc[b] <= reach { up = max(up, y - Double(center[b].y)); b -= 1 }
-            guard min(down, up) < SprayRender.dropMin else { continue }
-            drop[a] = max(down, up)
-            forward[a] = down >= up
+            while b < m, usable[b], arc[b] - arc[a] <= reach { drop[a] = max(drop[a], y - Double(center[b].y)); b += 1 }
         }
         let spacing = SprayRender.spacingCells * cs
         var out: [SprayEmitter] = []
@@ -143,19 +138,18 @@ public enum RiverSpray {
             // Die Fallhöhe gilt ab jedem Stützpunkt, von dem aus die Stufe in
             // Reichweite liegt; die Quelle gehört an die Kante selbst: in
             // Fallrichtung weiter, solange das Wasser noch oben steht.
-            let dir = forward[a] ? 1 : -1
             var lip = a
-            while lip + dir >= 0, lip + dir < m, usable[lip + dir],
-                  Double(center[a].y - center[lip + dir].y) < lipTolerance * SprayRender.dropMin {
-                lip += dir
+            while lip + 1 < m, usable[lip + 1],
+                  Double(center[a].y - center[lip + 1].y) < lipTolerance * SprayRender.dropMin {
+                lip += 1
             }
             // Gemessen wurde ab `a`; die Kante liegt bis zu `lipTolerance ·
             // dropMin` tiefer, um so viel ist der Fall ab ihr kürzer.
             let fall = drop[a] - Double(center[a].y - center[lip].y)
             // Ab der Kante muss die Stufe die Schwelle weiter erfüllen.
             guard fall >= SprayRender.dropMin else { continue }
-            // Fallrichtung: Bandtangente zum tieferen Nachbarn.
-            let next = max(0, min(m - 1, lip + dir))
+            // Fallrichtung: Bandtangente zum nächsten Stützpunkt stromab.
+            let next = min(m - 1, lip + 1)
             var dx = center[next].x - center[lip].x, dz = center[next].z - center[lip].z
             let len = (dx * dx + dz * dz).squareRoot()
             guard len > 1e-6 else { continue }
