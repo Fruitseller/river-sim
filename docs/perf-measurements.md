@@ -3029,7 +3029,30 @@ Rahmen der Messreihe:
 - **Pass `belt.fixedStamp`:** Median `4,87 → 2,45 ms/Schritt` (Anteil `3,3 % → 1,7 %`), gepaartes Delta Median **`−2,57 ms/Schritt` (`−53,0 %`), 3/3 Paare schneller**.
 - **Pass `belt.finishProfile`:** Median `2,38 → 1,16 ms/Schritt` (Anteil `1,6 % → 0,8 %`), gepaartes Delta Median **`−1,22 ms/Schritt` (`−51,3 %`), 3/3 Paare schneller**.
 - **Summe beider Pässe:** Median `7,30 → 3,85 ms/Schritt`, gepaartes Delta Median **`−3,94 ms/Schritt` (`−54,0 %`), 3/3 Paare schneller** (`−3,26` bis `−4,04 ms/Schritt`).
-- **Sim-Schritt:** Median Schritt-Min `145,7 → 140,3 ms/Schritt` (3/3 Paare schneller, 7/9 gepaarte Blöcke schneller; Block-Mediane über die 3 Paare: Block 1 `146,2 → 140,3`, Block 2 `154,6 → 148,3`, Block 3 `146,4 → 142,4 ms`). Die größeren Schritt-Deltas in Paar 1 und 2 (`−8,2` / `−9,5 ms`) enthalten VM-Streuung fremder Pässe; der belastbare Gewinn ist das Pass-Delta von rund `−3,9 ms/Schritt` (~`−2,7 %` des Sim-Schritts).
+- **Sim-Schritt:** gepaartes Delta Median Schritt-Min **`−8,2 ms/Schritt`** (`−8,2` / `−9,5` / `−3,3`; Arm-Mediane `145,7 → 140,3 ms/Schritt`; 3/3 Paare schneller, 7/9 gepaarte Blöcke schneller; Block-Mediane über die 3 Paare: Block 1 `146,2 → 140,3`, Block 2 `154,6 → 148,3`, Block 3 `146,4 → 142,4 ms`). Die größeren Schritt-Deltas in Paar 1 und 2 (`−8,2` / `−9,5 ms`) enthalten VM-Streuung fremder Pässe; der belastbare Gewinn ist das Pass-Delta von rund `−3,9 ms/Schritt` (~`−2,7 %` des Sim-Schritts).
+
+### Gegenmessung auf dem M4-Max-Referenz-Mac (alterniert)
+
+Hintergrund: Der Vorläufer-PR #245 (Rechteck-Footprints, Paarvergleich über alle Läufe, Ready-Liste ohne Heap) war auf Linux schneller, auf dem M4 Max aber gemessen LANGSAMER (`belt.fixedStamp` +1,53 ms, +88 %; Schritt +3,3 %, 6/6 Runden). Ein Gewinn auf 4 Kernen trägt sich also nicht von selbst auf 16 Kerne; deshalb hier dieselbe Gegenprobe.
+
+- **Maschine:** Mac16,5 (M4 Max, 16 Kerne), Release-Build, Basis `origin/main` `0136188`, Opt `ec555f4`; beide Binärdateien vorab gebaut, `simperf --repeat 3`, Produktions-Config wie oben.
+- **Protokoll:** 8 Runden, Reihenfolge je Runde gewechselt. Unter Fremdlast (Load 8–16: Spotlight, MDM-Agent, zwei Godot-Instanzen); der Wechsel der Reihenfolge verteilt sie auf beide Seiten.
+- Kennzahl je Lauf: Block-Minimum; Pass-Werte aus dem letzten Block.
+
+| Runde, Reihenfolge | Schritt-Min Basis → Opt (ms) | `belt.fixedStamp` | `belt.finishProfile` | Summe Pässe |
+| --- | --- | --- | --- | --- |
+| 1, Basis → Opt | 53,4 → 52,4 | 1,75 → 1,47 | 0,76 → 0,56 | 2,51 → 2,03 |
+| 2, Opt → Basis | 53,7 → 52,7 | 1,72 → 1,50 | 0,76 → 0,56 | 2,48 → 2,06 |
+| 3, Basis → Opt | 53,7 → 52,4 | 1,76 → 1,52 | 0,77 → 0,56 | 2,53 → 2,08 |
+| 4, Opt → Basis | 53,5 → 52,6 | 1,75 → 1,48 | 0,76 → 0,55 | 2,51 → 2,03 |
+| 5, Basis → Opt | 54,1 → 52,4 | 1,75 → 1,46 | 0,77 → 0,55 | 2,52 → 2,01 |
+| 6, Opt → Basis | 54,7 → 52,9 | 1,78 → 1,43 | 0,76 → 0,54 | 2,54 → 1,97 |
+| 7, Basis → Opt | 53,5 → 52,2 | 1,73 → 1,41 | 0,77 → 0,55 | 2,50 → 1,96 |
+| 8, Opt → Basis | 53,5 → 53,2 | 1,74 → 1,42 | 0,75 → 0,55 | 2,49 → 1,97 |
+
+- **Median der gepaarten Differenzen:** Schritt **−1,15 ms (≈ −2,1 %)**, `belt.fixedStamp` **−0,29 ms (≈ −16 %)**, `belt.finishProfile` **−0,21 ms (≈ −28 %)**, Summe **−0,50 ms**; 8/8 Runden schneller in allen drei Größen, unabhängig von der Reihenfolge. Das Schritt-Delta ist größer als die Pass-Summe; der Rest liegt außerhalb der beiden Pässe und ist unter dieser Fremdlast nicht belastbar. Belastbar ist das Pass-Delta.
+- Auf dem Mac sind beide Pässe schon seriell klein (zusammen ~2,5 ms von ~54 ms); der relative Gewinn ist deshalb kleiner als auf der Linux-VM, aber eindeutig und ohne Regression.
+- `simperf --hash` (Seed 1337, `dt = 100`) ist auf dem Mac für Basis und Opt identisch.
 
 ### Bit-Identität
 
