@@ -77,8 +77,12 @@ public enum SprayRender {
     /// Rate einer Quelle (Partikel/s): Untergrenze, damit auch ein schmaler
     /// Bach an der Stufe sichtbar sprüht, und Obergrenze je Quelle.
     public static let rateMin = 8.0
-    /// s. `rateMin`.
-    public static let rateMax = 60.0
+    /// s. `rateMin`. 40 statt der ersten 60: `RiverSpray.gd` deckelte je
+    /// Quelle bei 64 Partikeln, über 40/s (64 / `cycleSeconds`) sahen alle
+    /// Quellen gleich aus (Review #302). Jetzt ist `rateMax × cycleSeconds`
+    /// der Deckel selbst; 96 Quellen × 64 Partikel ist der gemessene
+    /// Deckelfall des Hochladens (Wächter: `RiverSprayTests`).
+    public static let rateMax = 40.0
 
     // MARK: Flug und Aussehen (spray.gdshader)
 

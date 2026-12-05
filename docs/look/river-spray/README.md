@@ -26,7 +26,7 @@ Bandmitte fällt über drei Zellen um mindestens 0,12 Welt-Y, nur auf Land
 (Korridor-Anteil 1), lokales Maximum im Abstand von sechs Zellen, höchstens
 96 Quellen; ausgeblendete Stützpunkte (Verdeckung, Einwachsen, Versiegen)
 zählen weder als Kante noch als Fuß, die Fallhöhe gilt ab der Kante und muss
-auch dort `dropMin` erreichen. Seed 7, Jahr 20.000: 50 Quellen, 1545 Partikel.
+auch dort `dropMin` erreichen. Seed 7, Jahr 20.000: 50 Quellen, 1541 Partikel; Fallhöhe nur stromab (Stützpunkte laufen von der Quelle zur Mündung), Rate je Quelle höchstens 40/s.
 In der ersten Fassung (Bildzeit unten) waren es 56; dort unterdrückten
 verdeckte Stützpunkte mit großem Sprung sichtbare Stufen daneben, und die
 Fallhöhe wurde vor der Kante gemessen (Review #302). Ohne die Land-Sperre waren es damals 62; die sechs übrigen lagen an Mündungen und Seen, wo
@@ -53,7 +53,7 @@ MultiMesh einmal je Band-Bau) liegt im Rauschen.
 ## Hochladen im Deckelfall (Review #302)
 
 `RiverSpray.upload` mit 96 Quellen × 64 Partikeln (6144 Instanzen, der Deckel
-aus `SprayRender.maxEmitters` und `MAX_PARTICLES`), Forward+, maximiert,
+aus `SprayRender.maxEmitters` und `rateMax × cycleSeconds`), Forward+, maximiert,
 21 Aufrufe je Prozess, je Fassung drei Prozesse nacheinander (Median je
 Prozess):
 

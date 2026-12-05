@@ -54,13 +54,20 @@ final class RiverSprayTests: XCTestCase {
         XCTAssertEqual(Double(s.width), 0.6, accuracy: 1e-6)
     }
 
-    /// Die Reihenfolge der Stützpunkte sagt nichts über die Fließrichtung:
-    /// rückwärts gespeichert zeigt die Quelle trotzdem zur tieferen Seite.
-    func testDirectionFollowsTheDropNotTheVertexOrder() throws {
-        let s = try XCTUnwrap(RiverSpray.emitters(strip(step.reversed()), cellSize: cs).first)
-        XCTAssertEqual(Double(s.direction.x), -1, accuracy: 1e-5)
-        XCTAssertEqual(Double(s.position.y), 1.3, accuracy: 1e-5)
-        XCTAssertEqual(Double(s.position.x), 10 * cs, accuracy: 1e-5)
+    /// Die Stützpunkte laufen von der Quelle zur Mündung: steigt die gemalte
+    /// Fläche stromab an (Buckel unter der Seen-Schwelle), fällt dort kein
+    /// Wasser, und Gischt gegen die Strömung gibt es nicht (Review #302).
+    func testRisingWaterDownstreamStaysCalm() {
+        XCTAssertTrue(RiverSpray.emitters(strip(step.reversed()), cellSize: cs).isEmpty)
+    }
+
+    /// Der Partikeldeckel je Quelle in `RiverSpray.gd` ist `rateMax ×
+    /// cycleSeconds`; der Deckelfall (96 Quellen × 64 Partikel) ist so
+    /// gemessen (docs/look/river-spray/README.md). Wer eine der beiden Zahlen
+    /// hebt, misst das Hochladen neu.
+    func testParticleCapMatchesTheMeasuredWorstCase() {
+        XCTAssertEqual(SprayRender.rateMax * SprayRender.cycleSeconds, 64, accuracy: 1e-9)
+        XCTAssertEqual(SprayRender.maxEmitters, 96)
     }
 
     /// Kein Gischt-Saum über ganze Läufe: eine gleichmäßige Rampe unter der
@@ -190,6 +197,12 @@ final class RiverSprayTests: XCTestCase {
             XCTAssertGreaterThanOrEqual(Double(e.drop), SprayRender.dropMin - 1e-6)
             XCTAssert((SprayRender.rateMin...SprayRender.rateMax).contains(Double(e.rate)))
             XCTAssertEqual(Double((e.direction * e.direction).sum()), 1, accuracy: 1e-4)
+            // Die Gischt fällt mit der Strömung (COLOR.rg des Bands).
+            if let v = stride(from: 0, to: mesh.vertices.count, by: 2).first(where: {
+                (mesh.vertices[$0] + mesh.vertices[$0 + 1]) * 0.5 == e.position }) {
+                let flow = SIMD2(mesh.colors[v].x, mesh.colors[v].y) * 2 - 1
+                XCTAssertGreaterThan((flow * e.direction).sum(), 0, "Quelle \(e.position) wirft gegen die Strömung")
+            }
             // Die Quelle liegt in der Mitte eines Kantenpaars eines Fluss-Bands.
             let onRiver = stride(from: 0, to: mesh.vertices.count, by: 2).contains { v in
                 Double(mesh.uv2s[v].x) == WaterRender.ribbonKindRiver
