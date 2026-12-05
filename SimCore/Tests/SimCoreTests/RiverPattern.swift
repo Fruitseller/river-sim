@@ -7,9 +7,9 @@ import XCTest
 // Reine Messung, ändert keinen Sim-Zustand. Messreihe und Befunde:
 // `docs/river-pattern-measurements.md`.
 //
-// MASSSTAB. Die Sim hat keinen einheitlichen Meter-Maßstab. Für ω und die
-// Leopold-Wolman-Linie braucht es aber physikalische Einheiten; die Messung
-// legt deshalb EINEN Maßstab fest und nennt ihn (s. `metersPerWorldUnit` ff.).
+// MASSSTAB. ω und die Leopold-Wolman-Linie brauchen physikalische Einheiten;
+// die Messung nimmt den Physik-Maßstab aus dem Kopf von `SimConfig`
+// (s. `metersPerWorldUnit` ff.).
 // Die Trennschärfe (AUC) ist davon unabhängig: ω und S·Q^0,44 skalieren mit
 // jedem Maßstab nur um einen konstanten Faktor, die Rangfolge der Abschnitte
 // bleibt gleich. Vom Maßstab hängen nur die Schwellen der Vorhersage ab.
@@ -17,11 +17,10 @@ enum RiverPattern {
 
     // MARK: - Maßstab und Literaturwerte
 
-    /// 1 Welteinheit = 1 km, also `cellSize` ≈ 156 m (so rechnet auch die
-    /// Recherche, § 4). Die Insel ist damit ~110 km breit. `meanderBeltDepthPerWidth`
-    /// nimmt dagegen 1 Welteinheit ≈ 100 m an (Render-isotrop) — damit wäre ein
-    /// Einzugsgebiet von 2000 Zellen 0,5 km² groß, aber 60 m breit gemalt; das
-    /// passt zu keiner hydraulischen Geometrie.
+    /// 1 Welteinheit = 1 km, also `cellSize` ≈ 156 m (Physik-Maßstab, Kopf von
+    /// `SimConfig`). Mit dem früher an `meanderBeltDepthPerWidth` angenommenen
+    /// 1 Welteinheit ≈ 100 m wäre ein Einzugsgebiet von 2000 Zellen 0,5 km²
+    /// groß, aber 60 m breit gemalt; das passt zu keiner hydraulischen Geometrie.
     static let metersPerWorldUnit = 1000.0
     /// 1 Sim-Höhe = 4000 m, der Bezug des Klima-Gradienten (`climateLapseRate`,
     /// Gipfel der frischen Insel ≈ 2400 m).
@@ -58,13 +57,24 @@ enum RiverPattern {
     static let threadFraction = 0.15
     /// Verzweigt ab einem mittleren Fadenzahl-Index (braiding index) von 1,5.
     static let braidIndexMin = 1.5
+    /// Zwei Fäden zählen nur getrennt, wenn zwischen ihnen eine Bank steht: die
+    /// höchste Sohle in der Lücke liegt mindestens so viele Bankvoll-Tiefen
+    /// über der höheren der beiden Fadensohlen. Bankvoll-Tiefe nach dem eigenen
+    /// Gesetz der Sim (`meanderBeltDepthPerWidth` × Breite); eine Bank wächst
+    /// real bis etwa auf Bankvoll-Höhe, die Hälfte lässt Spielraum für junge
+    /// Bänke. Ohne das Kriterium zählte jede Rinne, in die `areaMFD` auf
+    /// flachem Boden Abfluss verteilt, als eigener Faden (Messreihe, erste
+    /// Fassung, `docs/river-pattern-measurements.md`).
+    /// `RS_BAR_DEPTHS` überschreibt den Wert für die Empfindlichkeits-Probe.
+    static let barMinDepths = ProcessInfo.processInfo.environment["RS_BAR_DEPTHS"]
+        .flatMap { Double($0) } ?? 0.5
     /// Mäandrierend ab Sinuosität 1,3 (Issue #289).
     static let sinuosityMin = 1.3
     /// Wassersäule `hf − h`, ab der eine Zelle Becken ist (wie im `braidPass`).
     static let pondDepth = 0.015
 
     enum Pattern: Int, CaseIterable {
-        /// Fadenzahl-Index ≥ `braidIndexMin`.
+        /// Fadenzahl-Index mit Bank-Kriterium ≥ `braidIndexMin`.
         case braided
         /// Auf einem wandernden Gürtel-Lauf mit Sinuosität > `sinuosityMin`.
         case meandering
@@ -98,7 +108,11 @@ enum RiverPattern {
         var widthDepth: Double { depth > 0 ? width / depth : .infinity }
         /// Mittlerer Bewuchs (`veg`) an beiden Ufern.
         var bankVeg = 0.0
+        /// Mittlere Fadenzahl je Querschnitt, Fäden durch Bänke getrennt
+        /// (`barMinDepths`).
         var braidIndex = 0.0
+        /// Dasselbe ohne Bank-Kriterium: jede Lücke trennt (erste Fassung).
+        var mfdThreadIndex = 0.0
         /// Sinuosität: des zugeordneten Gürtel-Laufs, sonst der geglätteten D8-Linie.
         var sinuosity = 0.0
         /// Ein Gürtel-Lauf deckt den Abschnitt, und er ist dort überwiegend mobil.
@@ -221,7 +235,8 @@ enum RiverPattern {
                 // Querschnitte je zweite Zelle: Tiefe, Ufer-Bewuchs, Fäden.
                 let bank = max(1.5, halfW + 1)
                 let reachR = max(4.0, 4 * halfW)
-                var depths: [Double] = [], veg = 0.0, vegN = 0, threads = 0, sections = 0
+                let barHeight = barMinDepths * t.cfg.meanderBeltDepthPerWidth * 2 * halfW * cs
+                var depths: [Double] = [], veg = 0.0, vegN = 0, threads = 0, rawThreads = 0, sections = 0
                 for i in stride(from: 0, to: c, by: 2) {
                     let a = path[max(0, i - 3)], b = path[min(c - 1, i + 3)]
                     let tx = Double(b % n - a % n), tz = Double(b / n - a / n)
@@ -245,27 +260,40 @@ enum RiverPattern {
                     veg += t.veg[cellAt(-bank)] + t.veg[cellAt(bank)]; vegN += 2
                     // Fäden: zusammenhängende Läufe von Zellen, die mindestens
                     // `threadFraction` des Abflusses führen; Lücke ab einer Zelle.
+                    // Je Lauf die tiefste Sohle, je Lücke die höchste.
                     let qRef = max(threadFraction * t.area[path[i]], t.cfg.braidMinCells * cellArea)
-                    var runs = 0, inRun = false, gap = 0
+                    var runBed: [Double] = [], gapTop: [Double] = []
+                    var inRun = false, gap = 0, top = -Double.infinity
                     d = -reachR
                     while d <= reachR + 1e-9 {
                         let k = cellAt(d)
                         if t.hf[k] > t.cfg.sea && t.areaMFD[k] >= qRef {
-                            if !inRun { runs += 1; inRun = true }
-                            gap = 0
+                            if !inRun {
+                                if !runBed.isEmpty { gapTop.append(top) }
+                                runBed.append(t.h[k]); inRun = true
+                            } else {
+                                runBed[runBed.count - 1] = min(runBed[runBed.count - 1], t.h[k])
+                            }
+                            gap = 0; top = -Double.infinity
                         } else {
-                            gap += 1
+                            gap += 1; top = max(top, t.h[k])
                             if gap >= 2 { inRun = false }
                         }
                         d += 0.5
                     }
-                    threads += max(1, runs); sections += 1
+                    var barred = 1
+                    for g in gapTop.indices where gapTop[g] - max(runBed[g], runBed[g + 1]) >= barHeight {
+                        barred += 1
+                    }
+                    threads += runBed.isEmpty ? 1 : barred
+                    rawThreads += max(1, runBed.count); sections += 1
                 }
                 guard sections > 0 else { continue }
                 depths.sort()
                 r.depth = depths[depths.count / 2]
                 r.bankVeg = vegN > 0 ? veg / Double(vegN) : 0
                 r.braidIndex = Double(threads) / Double(sections)
+                r.mfdThreadIndex = Double(rawThreads) / Double(sections)
 
                 // Gürtel-Zuordnung: der Lauf mit den meisten gestempelten Zellen.
                 var hits: [Int32: (count: Int, lo: Int, hi: Int)] = [:]
@@ -345,7 +373,8 @@ enum RiverPattern {
 ///         --filter testRiverPatternDiagnostic
 ///
 /// `RS_SEED` beschränkt auf einen Seed, `RS_YEARS` kürzt den Lauf,
-/// `RS_REACHES=1` druckt zusätzlich jeden Abschnitt (für Karten).
+/// `RS_BAR_DEPTHS` setzt `RiverPattern.barMinDepths`, `RS_REACHES=1` druckt
+/// zusätzlich jeden Abschnitt (für Karten).
 final class RiverPatternMeasurements: XCTestCase {
     static let seeds: [UInt32] = [1337, 42, 20]
     static let years: [Double] = [20_000, 50_000, 100_000]
@@ -357,8 +386,8 @@ final class RiverPatternMeasurements: XCTestCase {
         let maxYear = env["RS_YEARS"].flatMap { Double($0) } ?? 100_000
         let dumpReaches = env["RS_REACHES"] == "1"
         typealias P = RiverPattern
-        print(String(format: "\n=== FLUSSMUSTER #289: Schwelle ω_vdB = %.0f W/m² (D50 %.0f mm) ===",
-                     P.omegaBraidThreshold, 1000 * P.d50))
+        print(String(format: "\n=== FLUSSMUSTER #289: Schwelle ω_vdB = %.0f W/m² (D50 %.0f mm), Bank ab %.2f Bankvoll-Tiefen ===",
+                     P.omegaBraidThreshold, 1000 * P.d50, P.barMinDepths))
 
         var summary: [String] = [], perClass: [String] = []
         var byYear: [Double: [RiverPattern.Reach]] = [:]
@@ -380,9 +409,10 @@ final class RiverPatternMeasurements: XCTestCase {
                 let hitL = s.reaches.filter { $0.predictedBraidedLW == ($0.observed == .braided) }.count
                 let tot = max(1, s.reaches.count)
                 let line = String(
-                    format: "| %d | %.0f | %d | %d / %d | %d | %d | %d | %d | %.0f %% | %.0f %% | %.2f | %.2f | %.2f | %.2f | %.0f %% |",
+                    format: "| %d | %.0f | %d | %d / %d | %d | %d | %d | %d | %d | %.0f %% | %.0f %% | %.2f | %.2f | %.2f | %.2f | %.0f %% |",
                     seed, year, s.reaches.count, s.lakeReaches, s.flatReaches,
-                    count(.braided), count(.meandering), count(.sinuousFixed), count(.straight),
+                    count(.braided), s.reaches.filter { $0.mfdThreadIndex >= P.braidIndexMin }.count,
+                    count(.meandering), count(.sinuousFixed), count(.straight),
                     100 * Double(hitO) / Double(tot), 100 * Double(hitL) / Double(tot),
                     P.auc(braided.map(\.omega), single.map(\.omega)),
                     P.auc(braided.map(\.lwIndex), single.map(\.lwIndex)),
@@ -394,34 +424,34 @@ final class RiverPatternMeasurements: XCTestCase {
                     let rs = s.reaches.filter { $0.observed == p }
                     guard !rs.isEmpty else { continue }
                     perClass.append(String(
-                        format: "| %d | %.0f | %@ | %d | %.1f | %.4f | %.0f | %.2f | %.0f | %.2f | %.1f | %.2f | %.2f | %.0f %% | %.0f %% |",
+                        format: "| %d | %.0f | %@ | %d | %.1f | %.4f | %.0f | %.2f | %.0f | %.2f | %.1f | %.2f | %.2f | %.2f | %.0f %% | %.0f %% |",
                         seed, year, p.label, rs.count,
                         P.median(rs.map(\.discharge)), P.median(rs.map(\.slope)),
                         P.median(rs.map(\.width)), P.median(rs.map(\.depth)),
                         P.median(rs.map(\.widthDepth)), P.median(rs.map(\.bankVeg)),
                         P.median(rs.map(\.omega)), P.median(rs.map(\.lwIndex)),
-                        P.median(rs.map(\.braidIndex)),
+                        P.median(rs.map(\.braidIndex)), P.median(rs.map(\.mfdThreadIndex)),
                         100 * Double(rs.filter(\.predictedBraidedOmega).count) / Double(rs.count),
                         100 * Double(rs.filter(\.predictedBraidedLW).count) / Double(rs.count)))
                 }
                 if dumpReaches {
                     for r in s.reaches {
                         let k = r.cells[r.cells.count / 2]
-                        print(String(format: "REACH %d %.0f %d %d %@ q=%.1f S=%.5f W=%.0f D=%.2f veg=%.2f BI=%.2f sin=%.2f cover=%.2f belt=%d mob=%d ω=%.1f lw=%.2f",
+                        print(String(format: "REACH %d %.0f %d %d %@ q=%.1f S=%.5f W=%.0f D=%.2f veg=%.2f BI=%.2f mfd=%.2f sin=%.2f cover=%.2f belt=%d mob=%d ω=%.1f lw=%.2f",
                                      seed, year, k % t.cfg.n, k / t.cfg.n, r.observed.label,
-                                     r.discharge, r.slope, r.width, r.depth, r.bankVeg, r.braidIndex,
+                                     r.discharge, r.slope, r.width, r.depth, r.bankVeg, r.braidIndex, r.mfdThreadIndex,
                                      r.sinuosity, r.beltCover, r.beltMatched ? 1 : 0, r.beltMobile ? 1 : 0, r.omega, r.lwIndex))
                     }
                 }
             }
         }
         print("\n=== FLUSSMUSTER #289: Übersicht ===")
-        print("| Seed | Jahr | Abschnitte | Becken / ohne Gefälle | verzweigt | mäandrierend | gewunden, fest | gerade | Treffer ω (vdB) | Treffer LW | AUC ω | AUC LW | AUC W/D | AUC Bewuchs (niedrig) | Gürtel deckt |")
-        print("| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |")
+        print("| Seed | Jahr | Abschnitte | Becken / ohne Gefälle | verzweigt | MFD-Fäden ≥ 1,5 | mäandrierend | gewunden, fest | gerade | Treffer ω (vdB) | Treffer LW | AUC ω | AUC LW | AUC W/D | AUC Bewuchs (niedrig) | Gürtel deckt |")
+        print("| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |")
         summary.forEach { print($0) }
         print("\n=== FLUSSMUSTER #289: Mediane je beobachtetem Muster ===")
-        print("| Seed | Jahr | Muster | n | Q (m³/s) | S | W (m) | D (m) | W/D | Bewuchs | ω (W/m²) | S/S_LW | Fadenzahl | ω sagt verzweigt | LW sagt verzweigt |")
-        print("| ---: | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |")
+        print("| Seed | Jahr | Muster | n | Q (m³/s) | S | W (m) | D (m) | W/D | Bewuchs | ω (W/m²) | S/S_LW | Fadenzahl | MFD-Fäden | ω sagt verzweigt | LW sagt verzweigt |")
+        print("| ---: | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |")
         perClass.forEach { print($0) }
         // Anteil verzweigt je ω-Dekade und je Bewuchs-Stufe, über alle Seeds.
         print("\n=== FLUSSMUSTER #289: Anteil verzweigt je ω-Dekade (alle Seeds) ===")
