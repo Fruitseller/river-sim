@@ -116,12 +116,28 @@ public enum RiverSpray {
         // von der Quelle zur Mündung (Vertrag von `RiverRibbonRenderer.emitRibbon`,
         // COLOR.rg = Fließrichtung). Steigt die gemalte Fläche stromab an
         // (Buckel unter der Seen-Schwelle), fällt das Wasser dort nicht, und
-        // Gischt gegen die Strömung wäre falsch (Review #302).
+        // Gischt gegen die Strömung wäre falsch (Review #302). Gezählt wird
+        // nur, was unten BLEIBT: ein Fuß zählt mit dem höchsten Spiegel der
+        // nächsten Reichweite hinter ihm. Eine kurze Mulde, nach der das
+        // Wasser wieder steigt (die Bandmitte sinkt, wo eine Kante kurz einer
+        // Senke am Ufer folgt), ist keine Stufe (Review #302).
+        var stays = [Double](repeating: 0, count: m)
+        for b in 0..<m where usable[b] {
+            var top = Double(center[b].y)
+            var c = b + 1
+            while c < m, usable[c], arc[c] - arc[b] <= reach { top = max(top, Double(center[c].y)); c += 1 }
+            stays[b] = top
+        }
         var drop = [Double](repeating: 0, count: m)
+        var score = [Double](repeating: 0, count: m)
         for a in 0..<m where usable[a] {
             let y = Double(center[a].y)
             var b = a + 1
-            while b < m, usable[b], arc[b] - arc[a] <= reach { drop[a] = max(drop[a], y - Double(center[b].y)); b += 1 }
+            while b < m, usable[b], arc[b] - arc[a] <= reach { drop[a] = max(drop[a], y - stays[b]); b += 1 }
+            // Rangfolge im Mindestabstand nach Fallhöhe × Ausblendung, also
+            // nach demselben Maß wie die Rate: ein halb ausgeblendeter
+            // Stützpunkt verdrängt keine voll sichtbare Stufe (Review #302).
+            score[a] = drop[a] * fade(Double(mesh.colors[lo + 2 * a].w))
         }
         let spacing = SprayRender.spacingCells * cs
         var out: [SprayEmitter] = []
@@ -130,9 +146,9 @@ public enum RiverSpray {
             // erste Stützpunkt, damit flache Plateaus nicht doppelt zählen).
             var isMax = true
             var b = a - 1
-            while isMax, b >= 0, arc[a] - arc[b] < spacing { if drop[b] >= drop[a] { isMax = false }; b -= 1 }
+            while isMax, b >= 0, arc[a] - arc[b] < spacing { if score[b] >= score[a] { isMax = false }; b -= 1 }
             b = a + 1
-            while isMax, b < m, arc[b] - arc[a] < spacing { if drop[b] > drop[a] { isMax = false }; b += 1 }
+            while isMax, b < m, arc[b] - arc[a] < spacing { if score[b] > score[a] { isMax = false }; b += 1 }
             guard isMax else { continue }
             // Die Fallhöhe gilt ab jedem Stützpunkt, von dem aus die Stufe in
             // Reichweite liegt; die Quelle gehört an die Kante selbst: in
@@ -161,15 +177,21 @@ public enum RiverSpray {
             // Versiegende und einwachsende Arme blenden über Sim-Jahre
             // (`alpha`); die Gischt blendet mit, statt an `minAlpha` hart zu
             // kippen (Review #302).
-            let a0 = SprayRender.minAlpha
-            let fade = min(1, max(0, (Double(mesh.colors[lo + 2 * lip].w) - a0) / (1 - a0)))
             let rate = min(SprayRender.rateMax,
                            max(SprayRender.rateMin,
                                SprayRender.ratePerWidthSquared * widthCells * widthCells * (0.25 + 0.75 * strength)))
-                * fade * fade * (3 - 2 * fade)
+                * fade(Double(mesh.colors[lo + 2 * lip].w))
             out.append(SprayEmitter(position: center[lip], direction: SIMD2(dx, dz),
                                     drop: Float(fall), width: Float(width), rate: Float(rate)))
         }
         return out
+    }
+
+    /// Ausblendung der Gischt mit der Band-Deckkraft: smoothstep über
+    /// `minAlpha…1`.
+    static func fade(_ alpha: Double) -> Double {
+        let a0 = SprayRender.minAlpha
+        let f = min(1, max(0, (alpha - a0) / (1 - a0)))
+        return f * f * (3 - 2 * f)
     }
 }
