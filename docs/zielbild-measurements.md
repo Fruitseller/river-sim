@@ -3036,7 +3036,7 @@ Definitionen in `SimCore/Tests/SimCoreTests/MeanderFieldMetrics.swift`.
 Produktions-Config mit Einlauf, 1000-Jahr-Schritte, Stützstellen alle
 2000 Jahre in den Fenstern von Paket B. Die Tabellen unten sind das
 Ensemble der 24 Seeds aus § Ensemble statt drei Seeds, je Fenster gepoolt
-(M4 Max, 523 s).
+(M4 Max, 518 s).
 
 ### Feldwerte (Finotello et al. 2024, nachgelesen)
 
@@ -3082,12 +3082,16 @@ der geglätteten Krümmung, χ = ℓ/L (Bogenlänge / Luftlinie), C = C*·B
   und je Lauf wird M um den Versatz zur Krümmung stromab verschoben (Paper:
   Δ_CM). Der Versatz liegt im Median bei 1,4–1,6 Breiten. Läufe, in denen
   kein Versatz auf mindestens 10 Knotenpaare kommt, fallen ganz heraus,
-  statt mit Versatz 0 gepaart zu werden (Review #300: 5 von 6384 Läufen,
-  9 Knoten, alle im späten Fenster). A und B werden über den Lauf-Index
+  statt mit Versatz 0 gepaart zu werden (Review #300: 7 von 6384 Läufen). A und B werden über den Lauf-Index
   gepaart; das gilt nur ohne Kopplung dazwischen, `RS_MIG_DT` muss deshalb
   unter `meanderBeltCouplingYears` liegen (sonst überspringt der Messlauf).
   Stützstellen mit abweichender Laufzahl A ≠ B würden ganz verworfen und
-  gezählt; im Ensemble: 0. Bei 20 und 200
+  gezählt; im Ensemble: 0. Ebenso fallen Knoten bis 1 Breite an einer
+  zwischen A und B abgeschnürten Schlinge heraus (Schlinge und Hals: ihr
+  Abstand zur Abkürzung ist ein Sprung, keine Migration, und läge in den
+  engen Bögen); im Ensemble 622 von rund 578.000 Knoten, die Tabellen
+  verschieben sich dadurch höchstens in der zweiten Nachkommastelle von β.
+  Bei 20 und 200
   statt 50 Jahren liegt der Median von M_R bei 0,0007 bzw. 0,0005 (Seed 1337,
   10.000–20.000), die Messung hängt also kaum am Intervall.
 - **Bewuchs:** `Terrain.riparianVeg` (Auwald-veg im Ufer-Streifen, 0…1) aus
@@ -3115,14 +3119,14 @@ Wellen liegt über 13,8 Breiten.
 
 | Fenster | Bewuchs | Knoten | M_R je Jahr Median (Q25–Q75) | Q90 | C ≤ 0,3: α50 / β50 | α95 / β95 | C > 0,3: β50 / β95 |
 | --- | --- | ---: | --- | ---: | --- | --- | --- |
-| 10.000–20.000 | alle | 93.540 | 0,0007 (0,0003–0,0016) | 0,0026 | 0,24 / 2,78 | 1,40 / 4,25 | 2,15 / 4,75 |
-| | kahl | 25.416 | 0,0012 (0,0005–0,0020) | 0,0030 | 0,41 / 2,56 | 1,68 / 2,93 | 1,71 / 4,35 |
+| 10.000–20.000 | alle | 93.529 | 0,0007 (0,0003–0,0016) | 0,0026 | 0,24 / 2,78 | 1,40 / 4,26 | 2,14 / 4,74 |
+| | kahl | 25.416 | 0,0012 (0,0006–0,0020) | 0,0030 | 0,41 / 2,57 | 1,68 / 2,93 | 1,71 / 4,36 |
 | | halb | 24.308 | 0,0006 (0,0002–0,0014) | 0,0025 | 0,14 / 3,08 | 1,32 / 5,19 | 2,13 / 5,31 |
-| | Auwald | 43.816 | 0,0006 (0,0002–0,0013) | 0,0023 | 0,24 / 2,47 | 1,33 / 4,25 | 2,32 / 4,51 |
-| 50.000–100.000 | alle | 484.284 | 0,0009 (0,0003–0,0019) | 0,0031 | 0,21 / 3,36 | 1,31 / 5,20 | 2,08 / 4,10 |
-| | kahl | 167.645 | 0,0013 (0,0007–0,0023) | 0,0035 | 0,39 / 2,99 | 1,55 / 4,59 | 1,74 / 3,73 |
-| | halb | 101.776 | 0,0006 (0,0002–0,0015) | 0,0028 | 0,09 / 3,52 | 1,15 / 5,62 | 2,34 / 4,29 |
-| | Auwald | 214.863 | 0,0008 (0,0003–0,0017) | 0,0029 | 0,20 / 3,12 | 1,26 / 5,12 | 2,32 / 4,37 |
+| | Auwald | 43.805 | 0,0006 (0,0002–0,0013) | 0,0023 | 0,24 / 2,49 | 1,33 / 4,29 | 2,34 / 4,54 |
+| 50.000–100.000 | alle | 484.137 | 0,0009 (0,0003–0,0019) | 0,0031 | 0,21 / 3,36 | 1,31 / 5,20 | 2,08 / 4,11 |
+| | kahl | 167.567 | 0,0013 (0,0007–0,0023) | 0,0035 | 0,39 / 2,99 | 1,55 / 4,59 | 1,74 / 3,74 |
+| | halb | 101.756 | 0,0006 (0,0002–0,0015) | 0,0028 | 0,09 / 3,52 | 1,16 / 5,60 | 2,34 / 4,31 |
+| | Auwald | 214.814 | 0,0008 (0,0003–0,0017) | 0,0029 | 0,20 / 3,12 | 1,26 / 5,12 | 2,32 / 4,42 |
 
 m50 je Krümmungsklasse (24 gleich große Klassen, alle Knoten, 50.000–100.000):
 C 0,01 → 0,25, C 0,15 → 0,71, C 0,29 → 1,18, C 0,38 → 1,51, C 0,51 → 1,73,
@@ -3139,7 +3143,7 @@ Außerhalb der Feldspannen:
    Sinuosität (`meanderBeltSinuosityStart`/`Full`) und die Talwand, nicht
    über die Krümmung.
 2. **Migration 10–20× zu langsam, gemessen in Sim-Jahren.** Median M_R
-   0,0007–0,0013 W/Jahr gegen 0,010–0,019 im Feld, selbst das 90. Perzentil
+   0,0006–0,0013 W/Jahr (je Klasse und Fenster) gegen 0,010–0,019 im Feld, selbst das 90. Perzentil
    (0,003) liegt unter einem Drittel des Feld-Medians. Der Kommentar an
    `meanderBeltRate` („≈ 1–2 % der Breite je Jahr in engen Bögen") trifft
    die gemessene Rate nicht. Ob Sim-Jahre hier Feldjahre sind, ist eine
@@ -3170,8 +3174,8 @@ Innerhalb der Feldspannen bzw. ohne Widerspruch:
 - **χ > 2 über alle Bögen:** 18–20 %, zwischen den Feldklassen (7–26 %).
 - **β bei C ≤ 0,3, Zeile „alle":** β50 2,8–3,4 und β95 4,3–5,2, zwischen
   kahl und bewachsen im Feld. Die Proportionalität selbst ist da. Je Klasse
-  reicht β50 von 2,47 bis 3,52 (alle zwischen den Feldwerten 1,39 und 4,19),
-  β95 von 2,93 bis 5,62; die kahle Klasse im jungen Fenster (β95 2,93) liegt
+  reicht β50 von 2,49 bis 3,52 (alle zwischen den Feldwerten 1,39 und 4,19),
+  β95 von 2,93 bis 5,60; die kahle Klasse im jungen Fenster (β95 2,93) liegt
   dabei UNTER dem Feldwert kahl (4,43).
 
 Kein Wächter: die Messung zeigt Abweichungen der Mechanik, keinen Stand, den
