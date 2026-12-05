@@ -80,8 +80,7 @@ func _run() -> void:
 	var expected := 0
 	for e in count:
 		var b := e * stride
-		expected += RiverSpray.particles_for(data[b + 7], data[b + 5], calib["spray_gravity"],
-			calib["spray_after_impact"])
+		expected += RiverSpray.particles_for(data[b + 7], calib["spray_cycle_seconds"])
 	_check(spray.emitter_count == count, "RiverSpray.gd zählt %d Quellen, Frame %d" % [spray.emitter_count, count])
 	_check(spray.mmi.multimesh.instance_count == expected,
 		"MultiMesh hat %d Partikel, erwartet %d" % [spray.mmi.multimesh.instance_count, expected])

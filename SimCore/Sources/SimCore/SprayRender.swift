@@ -105,9 +105,17 @@ public enum SprayRender {
     public static let sizeEnd = 0.24
 
     /// Anteil der Lebenszeit nach dem Aufschlag (Aufquellen und Auflösen),
-    /// bezogen auf die Fallzeit. Liest der Shader für Bahn und Ausblenden und
-    /// `RiverSpray.gd` für die Partikelzahl je Quelle (Rate × Lebenszeit).
+    /// bezogen auf die Fallzeit (Bahn und Ausblenden im Shader).
     public static let afterImpact = 0.35
+
+    /// Zyklusdauer eines Partikels (s): die Phase hängt nur an ihr und an
+    /// der Zeit. Hinge sie an der Lebenszeit (aus der Fallhöhe), würfelte
+    /// jede kleine Fallhöhen-Änderung beim Band-Bau die Phasen neu, sobald
+    /// die Uhr groß ist (Zeitraffer, Review #302). Die Bahn läuft in dieser
+    /// Zeit ab; eine Stufe von 0,3 Welt-Y (Lebenszeit rund 1,9 s) fällt damit
+    /// etwas schneller als frei. Die Partikelzahl je Quelle ist Rate ×
+    /// Zyklusdauer.
+    public static let cycleSeconds = 1.6
 
     /// Deckkraft eines Partikels (vor dem weichen Rand und dem Ausblenden).
     public static let opacity = 0.3

@@ -25,6 +25,10 @@ uniform float spray_billow;
 // Anteil der Lebenszeit nach dem Aufschlag (Aufquellen und Auflösen);
 // RiverSpray.gd rechnet mit demselben Wert die Partikelzahl.
 uniform float spray_after_impact;
+// Feste Zyklusdauer (s) jedes Partikels. Die Phase hängt nur an ihr und an
+// der Zeit, nicht an der Fallhöhe: ein Band-Bau mit leicht anderer
+// Fallhöhe würfelt die Phasen nicht neu (Review #302).
+uniform float spray_cycle_seconds;
 uniform float spray_size_start;
 uniform float spray_size_end;
 uniform float spray_opacity;
@@ -44,7 +48,10 @@ void vertex() {
 	float jitter = COLOR.b;
 	float fall = sqrt(2.0 * drop / max(spray_gravity, 1e-4));
 	float life = max(fall * (1.0 + spray_after_impact), 1e-3);
-	float t = fract(u_time / life + COLOR.r) * life;
+	// Phase aus dem festen Zyklus; die Bahn läuft in derselben Zeit ab,
+	// ihre Lebenszeit skaliert nur das Tempo (Fallhöhe → `life`).
+	float u = fract(u_time / max(spray_cycle_seconds, 1e-3) + COLOR.r);
+	float t = u * life;
 	float tf = min(t, fall);
 	float after = max(t - fall, 0.0);
 
@@ -58,7 +65,6 @@ void vertex() {
 	// Unten: der Nebel quillt auf und treibt auseinander.
 	p += vec3(0.0, spray_billow * after, 0.0) + (down + side * lateral) * spray_billow * after;
 
-	float u = t / life;
 	float size = mix(spray_size_start, spray_size_end, smoothstep(0.0, 1.0, u));
 	// Totale: dünnt nach Kameraabstand aus (Rang gegen Anteil) und fehlt
 	// jenseits von `spray_fade_far` ganz.
