@@ -3017,3 +3017,150 @@ aufgenommen: `screenshots/zielbild-174/presets_20k.jpg` und `presets_100k.jpg`
   Render, die Physik bleibt bit-gleich: § Übergänge im Zeitraffer oben.
 - **Performance**: noch nicht gut genug, wird iterativ weiter verbessert.
 
+
+## Mäanderform gegen Felddaten (#290)
+
+Paket B wertet Mittelwerte gegen ein Bild-Zielbild. Hier stehen die
+Verteilungen je Bogen und je Knoten gegen Feldstudien. Reine Messung,
+`SimCore/Sources` unverändert.
+
+```sh
+RS_MEASURE=1 swift test -c release --package-path SimCore \
+    --filter testMeanderFieldDistributionDiagnostic
+# RS_SEEDS=<Komma-Liste> (Standard: Matrix-Seeds), RS_YEARS, RS_MIG_DT (Standard 50)
+```
+
+Definitionen in `SimCore/Tests/SimCoreTests/MeanderFieldMetrics.swift`.
+Produktions-Config mit Einlauf, 1000-Jahr-Schritte, Stützstellen alle
+2000 Jahre in den Fenstern von Paket B. Die Tabellen unten sind das
+Ensemble der 24 Seeds aus § Ensemble statt drei Seeds, je Fenster gepoolt
+(M4 Max, 562 s).
+
+### Feldwerte (Finotello et al. 2024, nachgelesen)
+
+Finotello et al. 2024, Nat. Commun. 15:1968
+([doi:10.1038/s41467-024-46292-x](https://doi.org/10.1038/s41467-024-46292-x),
+Volltext PMC10912106): 54 Einzelbett-Mäanderflüsse, Migration an 32 davon.
+Bewuchsklassen nach NDVI: kahl ≤ 0,2, halb 0,2–0,4, bewachsen > 0,4.
+
+| Größe | bewachsen | halb | kahl | Stelle im Paper |
+| --- | ---: | ---: | ---: | --- |
+| Anteil Bögen mit χ > 2 | 26 % | – | 7 % | Results, zu Abb. 2 |
+| Anteil Bögen mit C > 0,3 | 13 % | – | 5 % | Results, zu Abb. 2 |
+| M_R = M/W je Jahr, Median ± SD | 0,010 ± 0,058 | 0,012 ± 0,051 | 0,019 ± 0,022 | Abb. 4a |
+| m = M_R / Lauf-Mittel, C ≤ 0,3: α50 / β50 | 0,78 / 4,19 | 1,04 / 2,04 | 1,15 / 1,39 | Abb. 4c |
+| dito α95 / β95 | 2,15 / 9,93 | 2,79 / 7,04 | 2,79 / 4,43 | Abb. 4c |
+| C > 0,3 | Plateau („nearly horizontal") | | | Abb. 4c |
+
+Die im Recherche-Bericht (#288) genannten Zahlen stimmen: Schwelle
+C = 0,3 („taken here as C < 0.3 for convenience" aus 0,25–0,5) und 26 %
+mit χ > 2. Feldmediane für χ, λ/W und C je Bogen stehen nur in den
+Abbildungen, nicht im Text, und sind hier nicht übernommen. Die Spanne
+λ ≈ 7–12 W (Leopold & Wolman 1957) ist aus dem Recherche-Bericht und nicht
+nachgelesen.
+
+Definitionen wie im Paper (Methods): Halbbogen zwischen zwei Wendepunkten
+der geglätteten Krümmung, χ = ℓ/L (Bogenlänge / Luftlinie), C = C*·B
+(Krümmung mal mittlere Breite des Bogens), M_R = M*/B*/Δt. Abweichungen:
+
+- **Glättung:** Finotello Savitzky–Golay über 21 Punkte bei W/10 Abstand
+  (±1 W), hier gleitendes Mittel über ±1 W (`ZielbildMetrics.smoothedCurvature`).
+  Das Mittel kappt Spitzen stärker, C ist hier also eher zu klein gemessen.
+- **Wendepunkte:** wie Paket B verschmelzen Halbwellen unter ½ W Höhe
+  (`ZielbildMetrics.bends`). Finotellos Tiefpass löscht dieselben „spurious
+  inflection points", aber nicht nach derselben Regel.
+- **C je Bogen:** das Paper sagt nicht, ob der Anteil C > 0,3 am Bogen-Mittel
+  oder am Scheitel gemessen ist. Beide stehen in der Tabelle, dazu der Anteil
+  je Knoten.
+- **Migration:** Finotello gleicht Linien per Dynamic Time Warping ab. Hier
+  ist es der Abstand jedes Knotens zur Linie 50 Jahre später (derselbe Lauf,
+  ohne Kopplung dazwischen), gemessen auf einer Kopie der Welt, damit die
+  Haupt-Trajektorie die von Paket B bleibt. Knoten über 2 W Abstand
+  (abgeschnürte Schlingen) fallen heraus, M ist wie C über ±1 W geglättet,
+  und je Lauf wird M um den Versatz zur Krümmung stromab verschoben (Paper:
+  Δ_CM). Der Versatz liegt im Median bei 1,4–1,6 Breiten. Bei 20 und 200
+  statt 50 Jahren liegt der Median von M_R bei 0,0007 bzw. 0,0005 (Seed 1337,
+  10.000–20.000), die Messung hängt also kaum am Intervall.
+- **Bewuchs:** `Terrain.riparianVeg` (Auwald-veg im Ufer-Streifen, 0…1) aus
+  der Haupt-Welt, je Bogen gemittelt bzw. je Knoten. Die Grenzen 0,2 und
+  0,4 sind von Finotellos NDVI-Klassen übernommen, die Skala ist eine andere.
+  Finotello klassiert je Fluss, hier je Bogen.
+
+### Form je Halbbogen (Median, in Klammern Q25–Q75)
+
+| Fenster | Bewuchs | Halbbögen | χ | χ > 2 | λ/W voll | C Mittel | C Scheitel | C̄ > 0,3 | C Scheitel > 0,3 |
+| --- | --- | ---: | --- | ---: | --- | --- | --- | ---: | ---: |
+| 10.000–20.000 | alle | 1781 | 1,35 (1,13–1,84) | 20 % | 10,8 (9,1–13,3) | 0,25 (0,19–0,31) | 0,44 (0,34–0,59) | 27 % | 82 % |
+| | kahl | 486 | 1,66 (1,27–2,16) | 32 % | 10,9 (9,2–13,5) | 0,27 | 0,47 | 35 % | 90 % |
+| | halb | 766 | 1,39 (1,16–1,86) | 21 % | 10,9 (9,2–13,5) | 0,25 | 0,45 | 26 % | 85 % |
+| | Auwald | 529 | 1,15 (1,07–1,41) | 9 % | 10,7 (8,8–12,9) | 0,21 | 0,39 | 21 % | 71 % |
+| 50.000–100.000 | alle | 8565 | 1,34 (1,12–1,76) | 18 % | 11,1 (9,0–13,8) | 0,24 (0,18–0,30) | 0,41 (0,31–0,57) | 25 % | 78 % |
+| | kahl | 2491 | 1,45 (1,19–1,92) | 23 % | 11,1 (9,0–13,8) | 0,26 | 0,44 | 30 % | 86 % |
+| | halb | 3493 | 1,42 (1,17–1,86) | 21 % | 11,0 (9,0–13,8) | 0,24 | 0,42 | 25 % | 82 % |
+| | Auwald | 2581 | 1,16 (1,07–1,45) | 9 % | 11,2 (9,0–13,9) | 0,20 | 0,36 | 18 % | 65 % |
+
+Q10–Q90 von λ/W voll: 7,4–16,7 bzw. 7,3–17,2. Ein knappes Viertel der
+Wellen liegt über 13,8 Breiten.
+
+### Migration je Knoten
+
+| Fenster | Bewuchs | Knoten | M_R je Jahr Median (Q25–Q75) | Q90 | C ≤ 0,3: α50 / β50 | α95 / β95 | C > 0,3: β50 / β95 |
+| --- | --- | ---: | --- | ---: | --- | --- | --- |
+| 10.000–20.000 | alle | 93.540 | 0,0007 (0,0003–0,0016) | 0,0026 | 0,24 / 2,78 | 1,40 / 4,25 | 2,15 / 4,75 |
+| | kahl | 25.416 | 0,0012 (0,0005–0,0020) | 0,0030 | 0,41 / 2,56 | 1,68 / 2,93 | 1,71 / 4,35 |
+| | Auwald | 43.816 | 0,0006 (0,0002–0,0013) | 0,0023 | 0,24 / 2,47 | 1,33 / 4,25 | 2,32 / 4,51 |
+| 50.000–100.000 | alle | 484.293 | 0,0009 (0,0003–0,0019) | 0,0031 | 0,21 / 3,36 | 1,31 / 5,20 | 2,08 / 4,10 |
+| | kahl | 167.649 | 0,0013 (0,0007–0,0023) | 0,0035 | 0,39 / 2,99 | 1,55 / 4,59 | 1,75 / 3,73 |
+| | Auwald | 214.867 | 0,0008 (0,0003–0,0017) | 0,0029 | 0,20 / 3,12 | 1,26 / 5,12 | 2,32 / 4,37 |
+
+m50 je Krümmungsklasse (24 gleich große Klassen, alle Knoten, 50.000–100.000):
+C 0,01 → 0,25, C 0,15 → 0,71, C 0,29 → 1,18, C 0,38 → 1,51, C 0,51 → 1,73,
+C 0,68 → 2,09. Die Kurve steigt über C = 0,3 hinaus weiter, nur etwas
+flacher (β50 3,4 → 2,1).
+
+### Einordnung
+
+Außerhalb der Feldspannen:
+
+1. **Keine Sättigung der Migration über C = 0,3.** Im Feld wird m dort
+   flach oder fällt, in der Sim steigt es mit β50 ≈ 2 weiter, β95 bleibt bei
+   4–5 (so hoch wie darunter). Der Gürtel bremst nur über die örtliche
+   Sinuosität (`meanderBeltSinuosityStart`/`Full`) und die Talwand, nicht
+   über die Krümmung.
+2. **Migration 10–20× zu langsam, gemessen in Sim-Jahren.** Median M_R
+   0,0007–0,0013 W/Jahr gegen 0,010–0,019 im Feld, selbst das 90. Perzentil
+   (0,003) liegt unter einem Drittel des Feld-Medians. Der Kommentar an
+   `meanderBeltRate` („≈ 1–2 % der Breite je Jahr in engen Bögen") trifft
+   die gemessene Rate nicht. Ob Sim-Jahre hier Feldjahre sind, ist eine
+   eigene Frage: der Gürtel ist auf Bildziele im 10.000-Jahre-Fenster
+   kalibriert, nicht auf Raten.
+3. **Zu viel Krümmung.** 25–27 % der Bögen haben ein Bogen-Mittel C > 0,3,
+   78–82 % einen Scheitel darüber, je Knoten 25–28 %. Feld: 13 % (bewachsen)
+   bzw. 5 % (kahl). Selbst die milde Lesart liegt doppelt so hoch wie die
+   bewachsenen Flüsse.
+4. **Bewuchs wirkt verkehrt herum.** Im Feld sind bewachsene Flüsse
+   sinuoser (26 % χ > 2 gegen 7 %) und haben den steileren Anstieg β bei
+   kleinem C. In der Sim haben Auwald-Bögen 9 % χ > 2, kahle 23–32 %, β50 ist
+   in beiden Klassen gleich (2,5–3,1). Ursache: die Gürtel-Migration der
+   Produktion (`MeanderState.migrateBeltChannel`) liest keinen Bewuchs,
+   `meanderCohesion` wirkt nur im alten Pfad `lateralStep`
+   (`meanderBelt = false`). Der Unterschied zwischen den Klassen ist also
+   Ortsauswahl (Auwald steht, wo der Lauf ruhig liegt), kein Mechanismus.
+5. **Achsenabschnitt zu klein.** α50 0,2–0,4 gegen 0,78–1,15: bei kleiner
+   Krümmung wandert die Sim relativ zu ihrem Mittel kaum, im Feld fast mit
+   Mittel-Rate.
+
+Innerhalb der Feldspannen bzw. ohne Widerspruch:
+
+- **Wellenlänge:** λ/W voll im Median 10,8–11,1, Q25–Q75 9,0–13,8. Die Mitte
+  liegt in 7–12 W, das obere Viertel darüber. Paket B zielt auf 10–14
+  (Abnahmepunkt 10), also absichtlich am oberen Rand.
+- **χ > 2 über alle Bögen:** 18–20 %, zwischen den Feldklassen (7–26 %).
+- **β bei C ≤ 0,3:** 2,5–3,4 (β50) und 4,3–5,2 (β95), zwischen kahl und
+  bewachsen im Feld. Die Proportionalität selbst ist da.
+
+Kein Wächter: die Messung zeigt Abweichungen der Mechanik, keinen Stand, den
+die Pflichtsuite festhalten sollte. Eine Krümmungs-Sättigung und ein
+Bewuchs-Koeffizient in `beltRatesAndErodibility` sind das Folge-Issue, das
+#290 nennt; beide verschieben die Kalibrierung von Paket B (Rate,
+Sinuosität, Altarme) und brauchen dessen Zeitmittel-Abnahme erneut.
