@@ -88,19 +88,22 @@ von 200 Jahren (6,3·10⁹ s) bräuchte rund 3,7·10⁸ Teilschritte. Implizite 
 weiter die Zeitskala von Hochwasserwellen auf. Möglich bleibt eine stationäre Näherung
 (Normalabfluss je Zelle), wie sie D8/MFD heute schon darstellen.
 
-**dt-Invarianz:** Der benannte Rest „Operator-Splitting-Drift" (Issue #275) ist in der
-LEM-Literatur das Gegenstück zur impliziten FastScape-Lösung. Minimaler Weg bleibt der im
-ROADMAP genannte: Tropfen eines großen Schritts in Teilchargen mit zwischenzeitlichem
-`computeFlow`.
+**dt-Invarianz:** Zwei Dinge, die man nicht verwechseln darf. Die implizite
+FastScape-Lösung (Braun & Willett 2013) hebt die Stabilitätsgrenze des
+Stream-Power-Schritts auf; das Abflussnetz bestimmt sie aber auch nur einmal je Schritt,
+ist also genauso gesplittet. Der benannte Rest „Operator-Splitting-Drift" (Issue #275)
+ist, dass die Tropfen `dt·Rate`-fach gegen ein veraltetes Abflussfeld laufen; ein
+impliziter Solver hilft dagegen nicht. Abhilfe bleibt der im ROADMAP genannte Weg:
+Tropfen eines großen Schritts in Teilchargen mit zwischenzeitlichem `computeFlow`.
 
 ## 5. Abgeleitete Vorschläge
 
 | Vorschlag | Aufwand | Stand |
 | --- | --- | --- |
-| Flussmuster-Kennzahlen je Abschnitt (ω, Breite/Tiefe, Musterklasse) als headless Messlauf | klein–mittel | Issue |
-| Mäanderform gegen Felddaten (λ/W, Sinuosität, Krümmungsverteilung) | klein | Issue |
-| Krümmungs-Sättigung und Vegetations-Koeffizient der Migration | mittel, verschiebt Kalibrierung | Issue, nach der Formmessung |
-| Delta-Verteilerarme über Paket-Routing (DeltaRCM-artig) | groß | Issue |
+| Flussmuster-Kennzahlen je Abschnitt (ω, Breite/Tiefe, Musterklasse) als headless Messlauf | klein–mittel | #289 |
+| Mäanderform gegen Felddaten (λ/W, Sinuosität, Krümmungsverteilung) | klein | #290 |
+| Krümmungs-Sättigung und Vegetations-Koeffizient der Migration | mittel, verschiebt Kalibrierung | #291, nach der Formmessung |
+| Delta-Verteilerarme über Paket-Routing (DeltaRCM-artig) | groß | #292 |
 | Teilchargen gegen die Splitting-Drift | mittel | Kommentar an #275 |
 | Anastomose über Avulsion in kohäsiven Auen | groß, Forschung | Kommentar an #251 |
 | Cutoff-Typ aus der Auen-Neigung | – | verworfen, Quelle unbegutachtet |

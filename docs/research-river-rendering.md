@@ -5,12 +5,24 @@ Stand 2026-12-05. Literaturrecherche mit DeepSeek V4.1 Flash, Godot-Grenzen in d
 fast alle an Issue #249 (Bett ins gezeigte Gelände schneiden, eine Wasserfläche): wer
 die Wasser-Shader vorher anfasst, baut auf einem Aufbau, den #249 ersetzt.
 
+Prüfstand: § 1 ist in der Doku nachgelesen und nachgemessen. §§ 2–4 stammen aus der
+DeepSeek-Recherche; die Links sind die dort genannten Quellen, inhaltlich nachgelesen
+wurden sie nicht. Einzelzahlen ohne Gegenprüfung sind gestrichen.
+
 ## 1. Godot-Grenzen, geprüft
 
 Doku: docs.godotengine.org/en/4.7. Messung: Wegwerf-Szene in Godot 4.7.2.stable
-(Apple M4 Max, Forward+ und Compatibility), je Transparenz-Modus ein Testobjekt vor einer
-opaken Wand, ein Prüf-Shader liest Depth- bzw. Screen-Texture; für SSR ein spiegelnder
-Boden unter einer hellen Fläche, Helligkeit im unteren Bilddrittel.
+(Apple M4 Max, Forward+ und Compatibility), SubViewport 256×256, MSAA aus, linearer
+Tonemapper, keine Render-Skalierung. Depth/Screen: Kamera im Ursprung (FOV 60°), opake
+blaue Wand bei z = −10, das Testobjekt (je Transparenz-Modus, unshaded, rot) bei z = −5
+nur in der linken Bildhälfte, davor bei z = −1 ein Prüf-Quad, das `hint_depth_texture`
+linearisiert bzw. `hint_screen_texture` ausgibt; gewertet wird links gegen rechts. SSR:
+Kamera bei (0; 1,5; 4) mit Blick auf (0; 0,5; −2), Boden metallisch mit Rauheit 0, helle
+unshaded Fläche 6 × 2 bei z = −5, `ssr_max_steps` 128, Mittel von R + G + B im unteren
+Bilddrittel. Die SSR-Zahlen sind nur untereinander vergleichbar (die Normierung teilt
+durch eine um 0,8 % zu kleine Pixelzahl). Es ist eine logische Prüfung (liegt das Objekt
+im Puffer oder nicht), deshalb genügt das kleine Viewport. Die Szene liegt im Verlauf
+von PR #288 (Commit 564b2fe, `docs/data/godot-render-limits/`).
 
 | Aussage | Doku 4.7 | Messung 4.7.2 | Urteil |
 | --- | --- | --- | --- |
@@ -22,17 +34,21 @@ Boden unter einer hellen Fläche, Helligkeit im unteren Bilddrittel.
 
 **Folge für den heutigen Aufbau:** Das Band schreibt keine Tiefe (`water.gdshader`,
 `depth_draw_never`), der trockene Korridor schreibt die Tiefe des Deckels
-(`corridor_common.gdshaderinc`, `corridor_clip_ref`), das nasse Bett gar keine. Eine
-Weglänge im Wasser aus `hint_depth_texture` misst unter dem Band also nicht bis zum
-Bett. Die Wassertiefe muss bis #249 aus dem Querprofil kommen (`ribbon_profile`).
-Refraktion über `hint_screen_texture` geht: das nasse Bett ist opak und steht in der Kopie.
+(`corridor_common.gdshaderinc`, `corridor_clip_ref`), das nasse Bett gar keine. Die
+Wassertiefe muss bis #249 aus dem Querprofil kommen (`ribbon_profile`).
+Auch Refraktion über `hint_screen_texture` sieht das Bett heute nicht: beide
+Korridor-Shader schreiben `ALPHA` (`corridor.gdshaderinc`) und laufen damit in der
+Alpha-Blend-Pipeline, die in § 1 in keiner der beiden Kopien steht. Die Deckel-Tiefe des
+trockenen Korridors landet im Tiefenpuffer, aber nicht in `hint_depth_texture`. Unter dem
+Band zeigen beide Texturen also das Gelände. Für Refraktion oder Weglänge müsste das Bett
+auf opak oder Alpha-Scissor/-Hash umgestellt werden; mit #249 entfällt die Frage.
 
 ## 2. Wasseroberfläche in Spielen
 
 - **Flow Maps** (Vlachos, SIGGRAPH 2010, [Folien](https://cdn.akamai.steamstatic.com/apps/valve/2010/siggraph2010_vlachos_waterflow.pdf)):
   Normal-Map entlang eines Richtungsfelds verzerren, zwei Phasen mit halbem Versatz,
-  Rauschen gegen gleichzeitiges Pulsieren, Stärke nach Geschwindigkeit. In L4D2-Playtests
-  17 % weniger Fehlwege. Der Band-Shader macht das schon. Offen: Ableitungs- statt
+  Rauschen gegen gleichzeitiges Pulsieren, Stärke nach Geschwindigkeit. Der Band-Shader
+  macht das schon. Offen: Ableitungs- statt
   Normal-Maps beim Mischen der Phasen und ein Sprung-Versatz je Phase gegen Wiederholung
   auf langen Läufen ([Catlike Coding](https://catlikecoding.com/unity/tutorials/flow/texture-distortion/)).
 - **Flüsse brauchen keine Wellen-Geometrie.** Unreal gibt Flüssen bewusst keine
