@@ -1,0 +1,47 @@
+# Gischt an Stufen der Fluss-Bänder (Issue #293)
+
+Seed 7, Jahr 20.000, `RS_QUALITY=quality`, maximiert auf dem eingebauten
+Bildschirm des M4-Max-Referenz-Macs (Viewport 3456×2104, Render-Skalierung
+`quality` = 1,0). Je Bild links vorher (`RS_NO_SPRAY=1`), rechts nachher,
+derselbe Build.
+
+- `nahsicht.jpg`: `RS_TARGET=-14.95,-14.77 RS_DIST=4 RS_YAW=1.5 RS_PITCH=0.4`,
+  die Quelle mit der höchsten Rate dieser Welt (Fallhöhe 0,28 Welt-Y,
+  Bandbreite 1,0).
+- `nahsicht-ausschnitt.jpg`: derselbe Blick, volle Auflösung, Ausschnitt um
+  die zwei Stufen in der Bildmitte.
+- `totale.jpg`: `RS_CAMERA=diorama`. Die Gischt fehlt hier bewusst
+  (`SprayRender.fadeFar` 45, die Totale liegt bei rund 150); die Bilder
+  unterscheiden sich nur im animierten Meer.
+
+Befund: Die Quellen sitzen an den Kanten, an denen das Band heute stumpf
+endet, und der Nebel verdeckt den Sprung. Er liest sich eher als Bausch am
+Fuß als als fallender Schleier; bei 0,3 Welt-Y Fallhöhe (rund zwei Zellen)
+ist der Fall selbst kurz.
+
+## Auswahl
+
+`SimRender.RiverSpray` aus dem fertigen Band-Mesh: Wasserspiegel der
+Bandmitte fällt über drei Zellen um mindestens 0,12 Welt-Y, nur auf Land
+(Korridor-Anteil 1), lokales Maximum im Abstand von sechs Zellen, höchstens
+96 Quellen. Seed 7, Jahr 20.000: 56 Quellen, 1658 Partikel. Ohne die
+Land-Sperre waren es 62; die sechs übrigen lagen an Mündungen und Seen, wo
+das Band auf den Spiegel springt, und erschienen als Reihe weißer Bäusche
+quer über dem Fluss.
+
+## Bildzeit
+
+`scripts/timelapse-timing.sh`, interleaved, 6 Runden je Stand,
+`RS_TIMING_EXCLUSIVE=1` (kein fremdes Godot), Stufe `balanced` (Faktor 0,67,
+MetalFX Spatial), Seed 7, Jahr 20.000, Kamera `-14.95,-14.77;8;1.5;0.5`
+(mehrere Quellen im Bild). A = ohne Gischt (Main.gd-Kopie mit abgeschalteter
+Gischt, sonst dieselbe Library), B = mit.
+
+| Stand | Läufe | Mittel | p95 | p99 | Max | Hochladen Median | Hochladen Max | Viewport |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| A ohne | 6 | 8,1 ms | 8,7 ms | 15,1 ms | 16,2 ms | 2,2 ms | 6,8 ms | 3456×2104 |
+| B mit | 6 | 8,1 ms | 8,7 ms | 15,0 ms | 16,4 ms | 2,2 ms | 7,1 ms | 3456×2104 |
+
+Beide Stände laufen am 120-Hz-Takt des Bildschirms; ein Unterschied liegt
+unter der Auflösung dieser Messung. Das Hochladen (GDScript füllt das
+MultiMesh einmal je Band-Bau) liegt im Rauschen.

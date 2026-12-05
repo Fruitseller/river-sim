@@ -12,6 +12,9 @@ const TerrainAmplifier = preload("res://scripts/TerrainAmplifier.gd")
 # Ufer und Bett unter den Bändern (Look E, #239).
 const RiverCorridor = preload("res://scripts/RiverCorridor.gd")
 var corridor: RiverCorridor
+## Gischt an Stufen der Bänder (#293); `RS_NO_SPRAY` lässt sie weg (A/B).
+const RiverSpray = preload("res://scripts/RiverSpray.gd")
+var spray: RiverSpray
 # Render-Gitter der billigsten Stufe; `balanced` und `quality` zeigen seit #153
 # das volle Sim-Gitter (`terrain_grid_for`).
 const PERFORMANCE_TERRAIN_GRID := 256
@@ -743,8 +746,9 @@ func _diag() -> void:
 # ---------------------------------------------------------------- Szene / UI
 
 ## Kalibrier-Register über die Brücke (Issue #213): Name → Wert EINER Gruppe
-## (`water`, `water_contract`, `relief`, `canopy`, `material`, `contract`) aus
-## SimRender.CalibrationRegistry; die Zahlen stehen in den SimCore-Verträgen.
+## (`water`, `water_contract`, `relief`, `canopy`, `material`, `spray`,
+## `contract`) aus SimRender.CalibrationRegistry; die Zahlen stehen in den
+## SimCore-Verträgen.
 ## Statisch, damit die Godot-Wächter dieselbe Funktion headless benutzen.
 static func calibration(sim_node: Object, group: String) -> Dictionary:
 	var calib: Dictionary = sim_node.calibration(group)
@@ -957,6 +961,10 @@ func _setup_scene() -> void:
 	if corridor != null:
 		# Bettfarbe und Uferlinie teilt der Korridor mit dem Band darüber.
 		apply_calibration(sim, "water", corridor.materials())
+	if river_mat != null and not OS.has_environment("RS_NO_SPRAY"):
+		spray = RiverSpray.new()
+		spray.setup(self)
+		spray.configure(apply_calibration(sim, "spray", spray.materials()))
 	# Wolkenkörper über dem Kamm (#174 D) teilen Rauschen und Basis mit den
 	# Wolkenschatten; `cloud_mats` sind alle Materialien, die beides lesen.
 	cloud_bodies = Lighting.make_cloud_bodies(render_quality, world_size, hscale, N)
@@ -1805,6 +1813,8 @@ func _process(delta: float) -> void:
 		river_prev_mi.visible = ribbon_fade.mix < 1.0
 		corridor.advance(u_time, ribbon_fade.mix, float(get_viewport().size.y),
 			[river_mat, river_prev_mat])
+	if spray != null:
+		spray.advance(u_time)
 	for mat in Lighting.cloud_body_materials(cloud_bodies):
 		mat.set_shader_parameter("u_time", u_time)
 	if debug_dirty:
@@ -2356,6 +2366,8 @@ func _upload_ribbon_mesh(frame: Dictionary) -> void:
 			(Mesh.ARRAY_CUSTOM_RGBA_FLOAT << Mesh.ARRAY_FORMAT_CUSTOM0_SHIFT)
 			| (Mesh.ARRAY_CUSTOM_RGBA_FLOAT << Mesh.ARRAY_FORMAT_CUSTOM1_SHIFT))
 	corridor.upload(frame, fade)
+	if spray != null:
+		spray.upload(frame)
 
 # ---------------------------------------------------------------- Kamera & Eingabe
 

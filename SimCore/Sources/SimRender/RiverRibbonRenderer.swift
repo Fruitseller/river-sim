@@ -59,6 +59,9 @@ public struct RibbonMesh: Equatable {
     public var profile: [SIMD4<Float>]
     /// Ufer und Bett unter den Fluss-Bändern (Look E, #239).
     public var corridor: RiverCorridorMesh
+    /// Gischt-Quellen an Stufen und Kaskaden (Issue #293), aus diesem Mesh
+    /// ausgewählt (`RiverSpray.emitters`), Frame-Schlüssel `spray`.
+    public var spray: [SprayEmitter]
 
     public init(vertices: [SIMD3<Float>] = [], colors: [SIMD4<Float>] = [],
                 uvs: [SIMD2<Float>] = [], uv2s: [SIMD2<Float>] = [],
@@ -66,7 +69,9 @@ public struct RibbonMesh: Equatable {
                 indices: [Int32] = [], stripStarts: [Int32] = [],
                 bandChannelFlags: [Bool] = [], bandCoverage: [Double] = [],
                 bandOwner: [Int32] = [], profile: [SIMD4<Float>] = [],
-                corridor: RiverCorridorMesh = RiverCorridorMesh()) {
+                corridor: RiverCorridorMesh = RiverCorridorMesh(),
+                spray: [SprayEmitter] = []) {
+        self.spray = spray
         self.profile = profile
         self.corridor = corridor
         self.vertices = vertices
@@ -334,6 +339,7 @@ public final class RiverRibbonRenderer {
         mesh.flows.removeAll(keepingCapacity: true)
         mesh.profile.removeAll(keepingCapacity: true)
         mesh.corridor.removeAll()
+        mesh.spray.removeAll(keepingCapacity: true)
         corridorBands.removeAll(keepingCapacity: true)
         corridorWater.removeAll(keepingCapacity: true)
         corridorBandCount = 0
@@ -1000,6 +1006,7 @@ public final class RiverRibbonRenderer {
         inTransition = growing || !ghosts.isEmpty
         fadeCorridorsInForeignWater(n: n, cellSize: terrain.cfg.cellSize, worldHalf: terrain.cfg.world / 2)
         swap(&mesh.bandOwner, &owners)
+        mesh.spray = RiverSpray.emitters(mesh, cellSize: terrain.cfg.cellSize)
         return mesh
     }
 

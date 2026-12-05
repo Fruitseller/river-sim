@@ -220,7 +220,8 @@ final class SimNode: Node {
     ///   `ribbon_colors`, `ribbon_uvs`, `ribbon_uv2s`, `ribbon_flows`
     ///   (Lauf-Größen, `CUSTOM0`), `ribbon_indices` und
     ///   `ribbon_strip_starts` (Vertex-Index je Band-Anfang; Main malt einen
-    ///   Dreiecks-Supp und braucht ihn nicht, die Godot-Wächter zählen je Band).
+    ///   Dreiecks-Supp und braucht ihn nicht, die Godot-Wächter zählen je Band),
+    ///   dazu `spray` (Gischt-Quellen an Stufen, #293, `SprayEmitter.flatten`).
     /// Fehlende Schlüssel heißen „in diesem Frame nicht neu".
     private static func packFrame(_ world: WorldFrame) -> VariantDictionary {
         let out = VariantDictionary()
@@ -261,6 +262,8 @@ final class SimNode: Node {
             out[Variant("corridor_uv2s")] = PackedVector2Array(c.uv2s.map { Vector2(x: $0.x, y: $0.y) }).toVariant()
             out[Variant("corridor_custom")] = flatten4(c.custom).toVariant()
             out[Variant("corridor_indices")] = PackedInt32Array(c.indices).toVariant()
+            // Gischt an Stufen (#293): je Quelle `SprayEmitter.stride` Floats.
+            out[Variant("spray")] = PackedFloat32Array(SprayEmitter.flatten(world.ribbons.spray)).toVariant()
         }
         return out
     }
@@ -305,7 +308,7 @@ final class SimNode: Node {
     // MARK: Kalibrier-Register über die Brücke (Issue #213)
 
     /// Name → Wert EINER Gruppe aus `SimRender.CalibrationRegistry` (`water`,
-    /// `water_contract`, `relief`, `canopy`, `material`, `contract`), in
+    /// `water_contract`, `relief`, `canopy`, `material`, `spray`, `contract`), in
     /// Deklarationsreihenfolge. Skalare reisen als `float`, Farben als
     /// `Vector3`. Uniform-Gruppen werden auf Float32 verengt (GLSL-Uniforms
     /// sind ohnehin einfach genau, und GDScript rechnet mit genau dem Wert,

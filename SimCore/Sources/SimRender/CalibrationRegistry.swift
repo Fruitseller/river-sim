@@ -12,7 +12,7 @@ import SimCore
 /// Kopie, die #51/#92 abgeschafft haben.
 ///
 /// Zwei Arten von Gruppen (`Group.isUniform`):
-///  - Uniform-Gruppen (`water`, `relief`, `canopy`, `material`): jeder Name
+///  - Uniform-Gruppen (`water`, `relief`, `canopy`, `material`, `spray`): jeder Name
 ///    trägt den Gruppen-Präfix und setzt eine gleichnamige Shader-Uniform. Die
 ///    Shader deklarieren sie OHNE Default (#92): die Editor-Vorschau ohne
 ///    SimNode ist bewusst unkalibriert (alles Null); damit das nur
@@ -35,12 +35,13 @@ public enum CalibrationRegistry {
         case relief
         case canopy
         case material
+        case spray
         case contract
 
         /// Setzt die Gruppe Shader-Uniforms (Präfix `<gruppe>_`)?
         public var isUniform: Bool {
             switch self {
-            case .water, .relief, .canopy, .material: return true
+            case .water, .relief, .canopy, .material, .spray: return true
             case .waterContract, .contract: return false
             }
         }
@@ -60,7 +61,7 @@ public enum CalibrationRegistry {
 
     /// Alle Einträge, gruppenweise in Deklarationsreihenfolge.
     public static let entries: [Entry] =
-        water + waterContract + relief + canopy + material + contract
+        water + waterContract + relief + canopy + material + spray + contract
 
     /// Die Einträge EINER Gruppe in Deklarationsreihenfolge.
     public static func entries(_ group: Group) -> [Entry] {
@@ -295,6 +296,23 @@ public enum CalibrationRegistry {
         ("material_outcrop_slope_lo", MaterialRender.outcropSlopeLo),
         ("material_outcrop_slope_hi", MaterialRender.outcropSlopeHi),
         ("material_scree_streak", MaterialRender.screeStreak),
+    ])
+
+    // MARK: spray — Gischt an Stufen der Fluss-Bänder (#293)
+
+    /// WO Gischt entsteht, steht nicht hier: das wählt `RiverSpray` CPU-seitig.
+    private static let spray: [Entry] = scalars(.spray, [
+        ("spray_gravity", SprayRender.gravity),
+        ("spray_throw_speed", SprayRender.throwSpeed),
+        ("spray_lateral_spread", SprayRender.lateralSpread),
+        ("spray_billow", SprayRender.billow),
+        ("spray_size_start", SprayRender.sizeStart),
+        ("spray_size_end", SprayRender.sizeEnd),
+        ("spray_opacity", SprayRender.opacity),
+        ("spray_fade_near", SprayRender.fadeNear),
+        ("spray_fade_far", SprayRender.fadeFar),
+    ]) + colors(.spray, [
+        ("spray_color", SprayRender.color),
     ])
 
     // MARK: contract — Render-Vertrag, den GDScript selbst rechnet (#51)
