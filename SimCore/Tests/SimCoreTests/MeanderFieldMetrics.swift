@@ -1,4 +1,5 @@
 import XCTest
+import Foundation
 @testable import SimCore
 
 // Mäanderform und -migration gegen Felddaten (Issue #290). Verteilungen statt
@@ -241,7 +242,17 @@ final class MeanderFieldTests: XCTestCase {
         try skipUnlessMeasuring()
         typealias M = MeanderFieldMetrics
         let env = ProcessInfo.processInfo.environment
-        let seeds = env["RS_SEEDS"].map { $0.split(separator: ",").compactMap { UInt32($0) } } ?? ZielbildBaseline.seeds
+        var seeds = ZielbildBaseline.seeds
+        if let raw = env["RS_SEEDS"] {
+            let parts = raw.split(separator: ",", omittingEmptySubsequences: false)
+                .map { $0.trimmingCharacters(in: .whitespaces) }
+            let parsed = parts.compactMap { UInt32($0) }
+            guard !parts.isEmpty, parsed.count == parts.count else {
+                XCTFail("RS_SEEDS enthält ungültige oder leere Einträge: \(raw)")
+                return
+            }
+            seeds = parsed
+        }
         let maxYear = env["RS_YEARS"].flatMap(Double.init) ?? 100_000
         let migDt = env["RS_MIG_DT"].flatMap(Double.init) ?? 50
         try XCTSkipUnless(migDt < SimConfig.production.meanderBeltCouplingYears,
