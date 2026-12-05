@@ -35,7 +35,7 @@ public enum SprayRender {
     /// das Band an einer Kante endet und tiefer weiterläuft (`emitRibbon`
     /// legt jede Kante auf ihr Gelände). Dort zeigt das Band einen stumpfen
     /// Absatz, den die Gischt verdecken soll. Gewählt nach den Bildern
-    /// (Seed 7, Jahr 20.000, `docs/look/river-spray/`): 56 Quellen; die in
+    /// (Seed 7, Jahr 20.000, `docs/look/river-spray/`): 67 Quellen; die in
     /// Nahsicht geprüften sitzen an sichtbaren Absätzen des Bands.
     public static let dropMin = 0.12
 
@@ -55,8 +55,9 @@ public enum SprayRender {
     /// Mindest-Korridor-Anteil (`RibbonMesh.profile.x`) an Kante und Fuß der
     /// Stufe. Er ist 1 auf Land und läuft zu See- und Meeresspiegeln hin auf 0
     /// aus; dort springt das Band auf den Spiegel. Gemessen Seed 7, Jahr
-    /// 20.000: ohne diese Sperre waren es 62 statt 56 Quellen, die sechs
-    /// zusätzlichen an Mündungen und Seen auf dem Spiegel.
+    /// 20.000 (erste Fassung der Auswahl): ohne diese Sperre waren es 62 statt
+    /// 56 Quellen, die sechs zusätzlichen an Mündungen und Seen auf dem
+    /// Spiegel.
     public static let minCorridorPresence = 0.999
 
     /// Mindestabstand zweier Quellen (Zellen). Auf einer langen Kaskade folgen

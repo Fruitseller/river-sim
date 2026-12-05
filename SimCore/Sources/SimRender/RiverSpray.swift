@@ -98,13 +98,18 @@ public enum RiverSpray {
                 arc[a] = arc[a - 1] + (dx * dx + dz * dz).squareRoot()
             }
         }
-        // Nur auf Land: wo das Band auf einen See- oder Meeresspiegel
+        // Nur sichtbar und auf Land. Ein ausgeblendeter Stützpunkt
+        // (Verdeckung, Einwachsen, Versiegen) ist weder Kante noch Fuß: sonst
+        // unterdrückte er in der Maximum-Suche eine sichtbare Stufe daneben,
+        // ohne selbst Gischt zu werfen (verdecktes Zubringer-Ende am
+        // Zusammenfluss, Review #302). Wo das Band auf einen See- oder Meeresspiegel
         // wechselt, springt seine Höhe von Gelände + Anhebung auf den Spiegel
         // (`RiverRibbonRenderer.emitRibbon`). Das ist keine Stufe im Lauf;
         // dort läuft auch der Korridor aus (`corridorPresence`).
-        var land = [Bool](repeating: false, count: m)
+        var usable = [Bool](repeating: false, count: m)
         for a in 0..<m {
-            land[a] = Double(mesh.profile[lo + 2 * a].x) >= SprayRender.minCorridorPresence
+            usable[a] = Double(mesh.profile[lo + 2 * a].x) >= SprayRender.minCorridorPresence
+                && Double(mesh.colors[lo + 2 * a].w) >= SprayRender.minAlpha
         }
         let reach = SprayRender.dropReachCells * cs
         // Fallhöhe je Stützpunkt, in beide Richtungen gemessen: die Reihenfolge
@@ -112,13 +117,13 @@ public enum RiverSpray {
         // zu beiden Seiten (Kuppe aus Höhen-Rauschen), ist es keine Stufe.
         var drop = [Double](repeating: 0, count: m)
         var forward = [Bool](repeating: true, count: m)
-        for a in 0..<m where land[a] {
+        for a in 0..<m where usable[a] {
             let y = Double(center[a].y)
             var down = 0.0, up = 0.0
             var b = a + 1
-            while b < m, land[b], arc[b] - arc[a] <= reach { down = max(down, y - Double(center[b].y)); b += 1 }
+            while b < m, usable[b], arc[b] - arc[a] <= reach { down = max(down, y - Double(center[b].y)); b += 1 }
             b = a - 1
-            while b >= 0, land[b], arc[a] - arc[b] <= reach { up = max(up, y - Double(center[b].y)); b -= 1 }
+            while b >= 0, usable[b], arc[a] - arc[b] <= reach { up = max(up, y - Double(center[b].y)); b -= 1 }
             guard min(down, up) < SprayRender.dropMin else { continue }
             drop[a] = max(down, up)
             forward[a] = down >= up
@@ -127,7 +132,6 @@ public enum RiverSpray {
         var out: [SprayEmitter] = []
         for a in 0..<m where drop[a] >= SprayRender.dropMin {
             let v = lo + 2 * a
-            guard Double(mesh.colors[v].w) >= SprayRender.minAlpha else { continue }
             // Größtes lokales Maximum im Mindestabstand (bei Gleichstand der
             // erste Stützpunkt, damit flache Plateaus nicht doppelt zählen).
             var isMax = true
@@ -141,10 +145,13 @@ public enum RiverSpray {
             // Fallrichtung weiter, solange das Wasser noch oben steht.
             let dir = forward[a] ? 1 : -1
             var lip = a
-            while lip + dir >= 0, lip + dir < m, land[lip + dir],
+            while lip + dir >= 0, lip + dir < m, usable[lip + dir],
                   Double(center[a].y - center[lip + dir].y) < lipTolerance * SprayRender.dropMin {
                 lip += dir
             }
+            // Gemessen wurde ab `a`; die Kante liegt bis zu `lipTolerance ·
+            // dropMin` tiefer, um so viel ist der Fall ab ihr kürzer.
+            let fall = drop[a] - Double(center[a].y - center[lip].y)
             // Fallrichtung: Bandtangente zum tieferen Nachbarn.
             let next = max(0, min(m - 1, lip + dir))
             var dx = center[next].x - center[lip].x, dz = center[next].z - center[lip].z
@@ -153,13 +160,13 @@ public enum RiverSpray {
             dx /= len; dz /= len
             let width = Double(mesh.flows[v].w)
             let widthCells = width / cs
-            let strength = min(1, (drop[a] - SprayRender.dropMin)
+            let strength = min(1, max(0, fall - SprayRender.dropMin)
                                    / max(1e-9, SprayRender.dropFull - SprayRender.dropMin))
             let rate = min(SprayRender.rateMax,
                            max(SprayRender.rateMin,
                                SprayRender.ratePerWidthSquared * widthCells * widthCells * (0.25 + 0.75 * strength)))
             out.append(SprayEmitter(position: center[lip], direction: SIMD2(dx, dz),
-                                    drop: Float(drop[a]), width: Float(width), rate: Float(rate)))
+                                    drop: Float(fall), width: Float(width), rate: Float(rate)))
         }
         return out
     }
