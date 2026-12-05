@@ -315,19 +315,21 @@ enum RiverPattern {
                 r.mfdThreadIndex = Double(rawThreads) / Double(sections)
 
                 // Gürtel-Zuordnung: der Lauf mit den meisten gestempelten Zellen.
-                // Die Bogenlänge läuft zwischen dem 10- und dem 90-%-Quantil
-                // der getroffenen Knoten, nicht zwischen Minimum und Maximum:
-                // streift die D8-Linie über einen Mäanderhals einen zweiten
-                // Bogen desselben Laufs, nähme `min...max` die ganze Schleife
-                // dazwischen mit.
+                // Die Bogenlänge läuft zwischen Anfang und Ende der längsten
+                // in Fließrichtung nicht fallenden Folge getroffener Knoten
+                // (Knoten in der Reihenfolge der Abschnittszellen). Kreuzt die
+                // D8-Linie einen schlingenden Lauf, steigen die Knoten mit
+                // Sprüngen: die Schleifen dazwischen gehören zur Lauflänge,
+                // das ist die Sinuosität. Streift sie dagegen über einen
+                // Mäanderhals einen anderen Bogen und kehrt zurück, fallen die
+                // Knoten danach wieder; dieser Ausflug liegt nicht in der Folge.
                 var hits: [Int32: [Int]] = [:]
                 for k in path where stampCh[k] >= 0 { hits[stampCh[k], default: []].append(Int(stampNode[k])) }
                 r.beltCover = Double(path.filter { stampCh[$0] >= 0 }.count) / Double(c)
                 if let best = hits.max(by: { $0.value.count != $1.value.count
                                              ? $0.value.count < $1.value.count : $0.key > $1.key }),
                    2 * best.value.count >= c {
-                    let sorted = best.value.sorted()
-                    let lo = sorted[sorted.count / 10], hi = sorted[(sorted.count - 1) * 9 / 10]
+                    let (lo, hi) = longestRising(best.value)
                     if hi - lo >= 4 {
                         let nodes = channels[Int(best.key)].nodes
                         var arc = 0.0
@@ -370,6 +372,20 @@ enum RiverPattern {
             }
         }
         return s
+    }
+
+    /// Erstes und letztes Glied der längsten nicht fallenden Teilfolge
+    /// (bei Gleichstand die früheste). O(m²), m ≤ `reachCells`.
+    static func longestRising(_ v: [Int]) -> (Int, Int) {
+        var len = [Int](repeating: 1, count: v.count), first = v
+        var best = 0
+        for i in v.indices {
+            for j in 0..<i where v[j] <= v[i] && len[j] + 1 > len[i] {
+                len[i] = len[j] + 1; first[i] = first[j]
+            }
+            if len[i] > len[best] { best = i }
+        }
+        return (first[best], v[best])
     }
 
     /// Fläche unter der ROC-Kurve: Wahrscheinlichkeit, dass ein zufälliger
@@ -504,6 +520,33 @@ final class RiverPatternMeasurements: XCTestCase {
                              year, b.0, inBin.count, c[0], c[1], c[2], c[3]))
             }
         }
+        // Gepoolt über alle Seeds und Jahre: die Zahlen der Kurzfassung.
+        let all = byYear.keys.sorted().flatMap { byYear[$0]! }
+        print("\n=== FLUSSMUSTER #289: gepoolt (alle Seeds und Jahre, \(all.count) Abschnitte) ===")
+        print("| Muster | n | Q (m³/s) | S | ω (W/m²) | W/D | Bewuchs | Fadenzahl | MFD-Fäden |")
+        print("| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |")
+        for p in P.Pattern.allCases {
+            let rs = all.filter { $0.observed == p }
+            guard !rs.isEmpty else { continue }
+            print(String(format: "| %@ | %d | %.0f | %.4f | %.0f | %.0f | %.2f | %.2f | %.2f |",
+                         p.label, rs.count, P.median(rs.map(\.discharge)), P.median(rs.map(\.slope)),
+                         P.median(rs.map(\.omega)), P.median(rs.map(\.widthDepth)), P.median(rs.map(\.bankVeg)),
+                         P.median(rs.map(\.braidIndex)), P.median(rs.map(\.mfdThreadIndex))))
+        }
+        let slopes = { (p: P.Pattern) in all.filter { $0.observed == p }.map(\.slope) }
+        let mob = all.filter(\.beltMobile)
+        let mobSin = mob.filter { $0.sinuosity > P.sinuosityMin }, mobStraight = mob.filter { $0.sinuosity <= P.sinuosityMin }
+        let tot = Double(max(1, all.count))
+        print(String(format: "P(S mäandrierend < S gerade) = %.2f, P(S mäandrierend < S gewunden, fest) = %.2f",
+                     P.auc(slopes(.straight), slopes(.meandering)), P.auc(slopes(.sinuousFixed), slopes(.meandering))))
+        print(String(format: "mobil gedeckt: %d, davon Sinuosität > %.1f: %d; Median-Gefälle mobil %.4f (Sinuosität ≤ %.1f) / %.4f (> %.1f)",
+                     mob.count, P.sinuosityMin, mobSin.count, P.median(mobStraight.map(\.slope)), P.sinuosityMin,
+                     P.median(mobSin.map(\.slope)), P.sinuosityMin))
+        print(String(format: "unter ω_vdB: %.0f %%, über Leopold-Wolman: %.0f %%, Tiefe 0: %d, max ω %.0f W/m², max S %.4f",
+                     100 * Double(all.filter { !$0.predictedBraidedOmega }.count) / tot,
+                     100 * Double(all.filter(\.predictedBraidedLW).count) / tot,
+                     all.filter { $0.depth == 0 }.count,
+                     all.map(\.omega).max() ?? 0, all.map(\.slope).max() ?? 0))
         print("=== ENDE FLUSSMUSTER ===\n")
     }
 }
