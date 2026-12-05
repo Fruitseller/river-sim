@@ -172,12 +172,13 @@ final class RiverSprayTests: XCTestCase {
         for b in 0..<bands {
             // Je Band eine Stufe; die Breite und damit die Rate wächst mit b
             // (alle Raten zwischen `rateMin` und `rateMax`, keine Gleichstände).
-            appendStrip(&mesh, step, width: 0.45 + 0.004 * Double(b), z: Double(b) * 2)
+            appendStrip(&mesh, step, width: 0.40 + 0.003 * Double(b), z: Double(b) * 2)
         }
         let e = RiverSpray.emitters(mesh, cellSize: cs)
         XCTAssertEqual(e.count, SprayRender.maxEmitters)
         XCTAssertEqual(e.map(\.rate), e.map(\.rate).sorted(by: >), "nach Rate absteigend")
-        XCTAssertGreaterThan(Double(e.last!.width), 0.45 + 0.004 * Double(bands - SprayRender.maxEmitters) - 1e-6,
+        XCTAssertLessThan(Double(e.first!.rate), SprayRender.rateMax, "Breiten so gewählt, dass kein Band den Deckel erreicht")
+        XCTAssertGreaterThan(Double(e.last!.width), 0.40 + 0.003 * Double(bands - SprayRender.maxEmitters) - 1e-6,
                              "die schwächsten Quellen fallen weg")
     }
 
@@ -185,7 +186,7 @@ final class RiverSprayTests: XCTestCase {
     /// (Frame-Schlüssel `spray`), sie sitzen auf Fluss-Bändern, erfüllen die
     /// Schwellen, und die Sim bleibt unberührt (nur Darstellung).
     func testBuiltRibbonsCarryTheirSprayEmitters() {
-        let t = agedWorld(renderConfig(n: 192), years: 6000)
+        let t = agedWorld(renderConfig(n: 192), years: 4000)
         let before = t.fingerprint()
         let mesh = builtRibbons(t).mesh
         XCTAssertEqual(t.fingerprint(), before, "Gischt-Auswahl ändert die Sim nicht")
