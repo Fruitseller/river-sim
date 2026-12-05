@@ -14,6 +14,7 @@ const SprayShader := preload("res://shaders/spray.gdshader")
 const Atmosphere := preload("res://scripts/Atmosphere.gd")
 
 const STRIDE := 8
+const GOLDEN := 0.6180339887
 ## Partikel je Quelle: Rate × Zyklusdauer. Kein eigener Deckel: die Rate
 ## kommt aus SimRender schon auf `SprayRender.rateMin…rateMax` geklemmt, mit
 ## 1,6 s sind es 13…64 je Quelle.
@@ -90,9 +91,12 @@ func upload(frame: Dictionary) -> void:
 			var j := k * 4
 			mm.set_instance_transform(i, place)
 			mm.set_instance_custom_data(i, custom)
-			# Phase gleichmäßig verteilt plus Zittern (stetiger Strom),
-			# Querlage, Wurf-Streuung, Rang.
-			mm.set_instance_color(i, Color((float(k) + _jitter[j] * 0.8) / float(n),
+			# Phase nach dem goldenen Schnitt (k · 0,618… mod 1): für jede
+			# Partikelzahl gleichmäßig verteilt und unabhängig von ihr, ein
+			# Band-Bau mit anderem `n` lässt die Phasen der übrigen Partikel
+			# stehen (Review #302); dazu wenig Zittern. Querlage,
+			# Wurf-Streuung, Rang.
+			mm.set_instance_color(i, Color(fposmod(float(k) * GOLDEN + _jitter[j] * 0.1, 1.0),
 				_jitter[j + 1], _jitter[j + 2], _jitter[j + 3]))
 			i += 1
 	if OS.has_environment("RS_SPRAY_STATS"):
