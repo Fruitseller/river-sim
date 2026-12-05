@@ -22,8 +22,8 @@ uniform float spray_gravity;
 uniform float spray_throw_speed;
 uniform float spray_lateral_spread;
 uniform float spray_billow;
-// Anteil der Lebenszeit nach dem Aufschlag (Aufquellen und Auflösen);
-// RiverSpray.gd rechnet mit demselben Wert die Partikelzahl.
+// Anteil der Lebenszeit nach dem Aufschlag (Aufquellen und Auflösen),
+// bezogen auf die Fallzeit der Bahnform.
 uniform float spray_after_impact;
 // Feste Zyklusdauer (s) jedes Partikels. Die Phase hängt nur an ihr und an
 // der Zeit, nicht an der Fallhöhe: ein Band-Bau mit leicht anderer
@@ -48,8 +48,10 @@ void vertex() {
 	float jitter = COLOR.b;
 	float fall = sqrt(2.0 * drop / max(spray_gravity, 1e-4));
 	float life = max(fall * (1.0 + spray_after_impact), 1e-3);
-	// Phase aus dem festen Zyklus; die Bahn läuft in derselben Zeit ab,
-	// ihre Lebenszeit skaliert nur das Tempo (Fallhöhe → `life`).
+	// Phase aus dem festen Zyklus: die ganze Bahn läuft in
+	// `spray_cycle_seconds` ab, für jede Fallhöhe gleich schnell. `fall` und
+	// `life` (aus der Schwerkraft) bestimmen nur die FORM der Bahn: Wurfweite
+	// und Weg des Aufquellens.
 	float u = fract(u_time / max(spray_cycle_seconds, 1e-3) + COLOR.r);
 	float t = u * life;
 	float tf = min(t, fall);

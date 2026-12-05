@@ -73,11 +73,15 @@ const FOG_DIST_LO := 18.0
 const FOG_DIST_HI := 60.0
 ## Sonnenfarbe, aufgehellt: der Nebel streut das warme Licht.
 const FOG_COLOR := Color(1.05, 1.0, 0.92)
-## Zeichenreihenfolge der transparenten Flächen: Nebel nach den Flussbändern
-## (Priorität 0), Wolkenkörper über den Kämmen danach (Main.gd hebt sie auf
-## CLOUD_PRIORITY), die Pinselkuppel zuletzt (RENDER_PRIORITY_MAX).
-const FOG_PRIORITY := 1
-const CLOUD_PRIORITY := 2
+## Zeichenreihenfolge der transparenten Flächen: Flussbänder (Priorität 0),
+## Gischt an den Stufen (RiverSpray.gd, SPRAY_PRIORITY), dann der Nebel, die
+## Wolkenkörper über den Kämmen danach (Main.gd hebt sie auf CLOUD_PRIORITY),
+## die Pinselkuppel zuletzt (RENDER_PRIORITY_MAX). Eigene Stufen statt
+## gleicher Priorität: Godot sortierte sonst nach der AABB-Mitte, und die
+## liegt bei Gischt und Nebel beide etwa in der Weltmitte (Review #302).
+const SPRAY_PRIORITY := 1
+const FOG_PRIORITY := 2
+const CLOUD_PRIORITY := 3
 
 var attrs: CameraAttributesPractical
 var fog: Node3D
