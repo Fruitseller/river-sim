@@ -241,6 +241,7 @@ final class CalibrationRegistryTests: XCTestCase {
             "spray_throw_speed": .scalar(SprayRender.throwSpeed),
             "spray_lateral_spread": .scalar(SprayRender.lateralSpread),
             "spray_billow": .scalar(SprayRender.billow),
+            "spray_after_impact": .scalar(SprayRender.afterImpact),
             "spray_size_start": .scalar(SprayRender.sizeStart),
             "spray_size_end": .scalar(SprayRender.sizeEnd),
             "spray_opacity": .scalar(SprayRender.opacity),
