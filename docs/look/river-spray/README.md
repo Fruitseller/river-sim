@@ -26,7 +26,7 @@ Bandmitte fällt über drei Zellen um mindestens 0,12 Welt-Y, nur auf Land
 (Korridor-Anteil 1), lokales Maximum im Abstand von sechs Zellen, höchstens
 96 Quellen; ausgeblendete Stützpunkte (Verdeckung, Einwachsen, Versiegen)
 zählen weder als Kante noch als Fuß, die Fallhöhe gilt ab der Kante und muss
-auch dort `dropMin` erreichen. Seed 7, Jahr 20.000: 50 Quellen, 1415 Partikel.
+auch dort `dropMin` erreichen. Seed 7, Jahr 20.000: 50 Quellen, 1545 Partikel.
 In der ersten Fassung (Bildzeit unten) waren es 56; dort unterdrückten
 verdeckte Stützpunkte mit großem Sprung sichtbare Stufen daneben, und die
 Fallhöhe wurde vor der Kante gemessen (Review #302). Ohne die Land-Sperre waren es damals 62; die sechs übrigen lagen an Mündungen und Seen, wo
@@ -67,6 +67,11 @@ Der Puffer kostet in GDScript elf Einzelschreibzugriffe je Partikel statt drei
 nativer Aufrufe und ist deshalb langsamer. Die jetzige Fassung würfelt die
 Streuung nicht mehr je Band-Bau aus dem Ort neu (im Zeitraffer wandern die
 Quellen mit der Mittellinie), sie liest sie aus einer festen Tabelle je
-Partikel-Index. Das spart das Neu-Setzen des Zufallsgenerators je Quelle und
-lässt die Partikel bei einem Neubau nur mitwandern. Die Bildzeit-Tabelle oben
-lief mit der ersten Fassung.
+Partikel-Index. Das spart das Neu-Setzen des Zufallsgenerators je Quelle.
+Die Phase jedes Partikels hängt an einer festen Zyklusdauer
+(`SprayRender.cycleSeconds`) statt an der Lebenszeit aus der Fallhöhe; sonst
+würfelte im Zeitraffer jede kleine Fallhöhen-Änderung die Phasen neu. Ein
+Neubau der Bänder verschiebt die Partikel damit nur. Offen bleibt: Kommt eine
+Quelle hinzu oder fällt eine weg, wechselt die Belegung ohne Überblenden
+(die Bänder blenden über `ribbon_fade`). Die Bildzeit-Tabelle oben lief mit
+der ersten Fassung.

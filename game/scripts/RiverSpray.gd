@@ -18,8 +18,7 @@ const MIN_PARTICLES := 6
 const MAX_PARTICLES := 64
 var mmi: MultiMeshInstance3D
 var mat: ShaderMaterial
-var gravity := 0.0
-var after_impact := 0.0
+var cycle_seconds := 0.0
 ## Streuung je Partikel-Index (Phase-Zittern, Querlage, Wurf, Rang), fest:
 ## ein Band-Bau verschiebt die Quellen nur, er würfelt sie nicht neu.
 var _jitter := PackedFloat32Array()
@@ -48,17 +47,15 @@ func setup(parent: Node) -> void:
 func materials() -> Array[ShaderMaterial]:
 	return [mat]
 
-## Werte der Gruppe `spray`, die GDScript selbst braucht (Lebenszeit je
-## Quelle, dieselbe wie im Shader).
+## Wert der Gruppe `spray`, den GDScript selbst braucht: die Zyklusdauer,
+## mit der auch der Shader die Phase rechnet.
 func configure(calib: Dictionary) -> void:
-	gravity = calib.get("spray_gravity", 0.0)
-	after_impact = calib.get("spray_after_impact", 0.0)
+	cycle_seconds = calib.get("spray_cycle_seconds", 0.0)
 
-## Partikelzahl einer Quelle: Rate (Partikel/s) über ihre Lebenszeit, die aus
-## der Fallhöhe folgt. Statisch für den Godot-Wächter.
-static func particles_for(rate: float, drop: float, g: float, after: float) -> int:
-	var life := sqrt(2.0 * maxf(drop, 0.0) / maxf(g, 1e-4)) * (1.0 + after)
-	return clampi(int(round(rate * life)), MIN_PARTICLES, MAX_PARTICLES)
+## Partikelzahl einer Quelle: Rate (Partikel/s) über die Zyklusdauer, in der
+## jedes Partikel einmal fällt. Statisch für den Godot-Wächter.
+static func particles_for(rate: float, cycle: float) -> int:
+	return clampi(int(round(rate * cycle)), MIN_PARTICLES, MAX_PARTICLES)
 
 ## Neuer Band-Stand: Quellen aus dem Frame in das MultiMesh. Je Instanz drei
 ## `set_instance_*`-Aufrufe; ein in GDScript gefüllter `MultiMesh.buffer` war
@@ -74,7 +71,7 @@ func upload(frame: Dictionary) -> void:
 	var total := 0
 	for e in emitter_count:
 		var b := e * STRIDE
-		counts[e] = particles_for(data[b + 7], data[b + 5], gravity, after_impact)
+		counts[e] = particles_for(data[b + 7], cycle_seconds)
 		total += counts[e]
 	particle_count = total
 	_ensure_jitter(MAX_PARTICLES)
