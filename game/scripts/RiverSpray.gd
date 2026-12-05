@@ -15,9 +15,10 @@ const Atmosphere := preload("res://scripts/Atmosphere.gd")
 
 const STRIDE := 8
 const GOLDEN := 0.6180339887
-## Partikel je Quelle: Rate × Zyklusdauer. Kein eigener Deckel: die Rate
-## kommt aus SimRender schon auf `SprayRender.rateMin…rateMax` geklemmt, mit
-## 1,6 s sind es 13…64 je Quelle.
+## Partikel je Quelle: Rate × Zyklusdauer, ohne eigene Grenzen. Die Rate
+## kommt aus SimRender auf höchstens `SprayRender.rateMax` geklemmt (64
+## Partikel) und mit der Band-Deckkraft ausgeblendet; eine fast ausgeblendete
+## Quelle hat damit 0 Partikel, die Gischt blendet bis zum Ende mit.
 var mmi: MultiMeshInstance3D
 var mat: ShaderMaterial
 var cycle_seconds := 0.0
@@ -57,7 +58,7 @@ func configure(calib: Dictionary) -> void:
 ## Partikelzahl einer Quelle: Rate (Partikel/s) über die Zyklusdauer, in der
 ## jedes Partikel einmal fällt. Statisch für den Godot-Wächter.
 static func particles_for(rate: float, cycle: float) -> int:
-	return maxi(1, int(round(rate * cycle)))
+	return int(round(rate * cycle))
 
 ## Neuer Band-Stand: Quellen aus dem Frame in das MultiMesh. Je Instanz drei
 ## `set_instance_*`-Aufrufe; ein in GDScript gefüllter `MultiMesh.buffer` war

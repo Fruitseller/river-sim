@@ -26,7 +26,7 @@ Bandmitte fällt über drei Zellen um mindestens 0,12 Welt-Y, nur auf Land
 (Korridor-Anteil 1), lokales Maximum im Abstand von sechs Zellen, höchstens
 96 Quellen; ausgeblendete Stützpunkte (Verdeckung, Einwachsen, Versiegen)
 zählen weder als Kante noch als Fuß, die Fallhöhe gilt ab der Kante und muss
-auch dort `dropMin` erreichen. Seed 7, Jahr 20.000: 50 Quellen, 1541 Partikel; Fallhöhe nur stromab (Stützpunkte laufen von der Quelle zur Mündung), Rate je Quelle höchstens 40/s.
+auch dort `dropMin` erreichen. Seed 7, Jahr 20.000: 42 Quellen, 1139 Partikel. Fallhöhe nur stromab (Stützpunkte laufen von der Quelle zur Mündung) und nur, was eine weitere Reichweite unten bleibt (keine kurzen Mulden); Rangfolge im Mindestabstand nach Fallhöhe × Ausblendung; Rate je Quelle höchstens 40/s.
 In der ersten Fassung (Bildzeit unten) waren es 56; dort unterdrückten
 verdeckte Stützpunkte mit großem Sprung sichtbare Stufen daneben, und die
 Fallhöhe wurde vor der Kante gemessen (Review #302). Ohne die Land-Sperre waren es damals 62; die sechs übrigen lagen an Mündungen und Seen, wo
