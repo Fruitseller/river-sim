@@ -3093,9 +3093,13 @@ der geglätteten Krümmung, χ = ℓ/L (Bogenlänge / Luftlinie), C = C*·B
   Abstand zur Abkürzung ist ein Sprung, keine Migration, und läge in den
   engen Bögen); im Ensemble 622 von rund 578.000 Knoten, die Tabellen
   verschieben sich dadurch höchstens in der zweiten Nachkommastelle von β.
-  Bei 20 und 200
-  statt 50 Jahren liegt der Median von M_R bei 0,0007 bzw. 0,0005 (Seed 1337,
-  10.000–20.000), die Messung hängt also kaum am Intervall.
+  Das Intervall wirkt gerichtet: auf Seed 1337, 10.000–20.000, liegt der
+  Median von M_R bei 20/50/200 Jahren bei 0,0007/0,0006/0,0005, von 20 auf
+  200 Jahre rund 30 % weniger. So sieht ein Anteil aus, der nicht mit dt
+  wächst (ungerichtetes Hin und Her, Neuabtasten der Linie). Er hebt die
+  Rate bei kurzem Intervall an und trifft am stärksten die kleinen Raten bei
+  kleinem C (Punkt 5 der Einordnung). Die Befunde 1–3 tragen das, sie
+  liegen um einen Faktor 10 und mehr daneben.
 - **Bewuchs:** `Terrain.riparianVeg` (Auwald-veg im Ufer-Streifen, 0…1) aus
   der Haupt-Welt, je Bogen gemittelt bzw. je Knoten. Die Grenzen 0,2 und
   0,4 sind von Finotellos NDVI-Klassen übernommen, die Skala ist eine andere.
@@ -3166,7 +3170,9 @@ Außerhalb der Feldspannen:
 5. **Achsenabschnitt zu klein.** α50 0,09–0,41 gegen 0,78–1,15: bei kleiner
    Krümmung wandert die Sim relativ zu ihrem Mittel kaum, im Feld fast mit
    Mittel-Rate. Am weitesten weg liegt die Klasse „halb" (0,09–0,14 gegen
-   1,04 im Feld).
+   1,04 im Feld). Der Grundpegel aus dem Messintervall (s. Methode) hebt
+   α50 bei 50 Jahren eher an; ohne ihn läge die Sim noch weiter unter dem
+   Feld.
 
 Innerhalb der Feldspannen bzw. ohne Widerspruch:
 
