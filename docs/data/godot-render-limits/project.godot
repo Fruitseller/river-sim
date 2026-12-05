@@ -1,7 +1,0 @@
-config_version=5
-
-[application]
-config/name="probe"
-
-[rendering]
-renderer/rendering_method="forward_plus"

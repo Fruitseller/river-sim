@@ -7,8 +7,10 @@ die Wasser-Shader vorher anfasst, baut auf einem Aufbau, den #249 ersetzt.
 
 ## 1. Godot-Grenzen, geprüft
 
-Doku: docs.godotengine.org/en/4.7. Test: `docs/data/godot-render-limits/probe.gd`
-(Godot 4.7.2.stable, Apple M4 Max, Forward+ und Compatibility; Aufruf im Kopf des Skripts).
+Doku: docs.godotengine.org/en/4.7. Messung: Wegwerf-Szene in Godot 4.7.2.stable
+(Apple M4 Max, Forward+ und Compatibility), je Transparenz-Modus ein Testobjekt vor einer
+opaken Wand, ein Prüf-Shader liest Depth- bzw. Screen-Texture; für SSR ein spiegelnder
+Boden unter einer hellen Fläche, Helligkeit im unteren Bilddrittel.
 
 | Aussage | Doku 4.7 | Messung 4.7.2 | Urteil |
 | --- | --- | --- | --- |
