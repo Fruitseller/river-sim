@@ -3025,9 +3025,11 @@ Verteilungen je Bogen und je Knoten gegen Feldstudien. Reine Messung,
 `SimCore/Sources` unverändert.
 
 ```sh
-RS_MEASURE=1 swift test -c release --package-path SimCore \
+# Tabellen unten: das 24-Seed-Ensemble (ohne RS_SEEDS nur die drei Matrix-Seeds)
+RS_MEASURE=1 RS_SEEDS=1337,42,20,7,99,123,5,11,3,64,777,2024,1,2,4,6,8,9,10,12,13,14,15,16 \
+    swift test -c release --package-path SimCore \
     --filter testMeanderFieldDistributionDiagnostic
-# RS_SEEDS=<Komma-Liste> (Standard: Matrix-Seeds), RS_YEARS, RS_MIG_DT (Standard 50)
+# weitere Schalter: RS_YEARS, RS_MIG_DT (Standard 50, unter meanderBeltCouplingYears)
 ```
 
 Definitionen in `SimCore/Tests/SimCoreTests/MeanderFieldMetrics.swift`.
@@ -3155,9 +3157,10 @@ Außerhalb der Feldspannen:
    `meanderCohesion` wirkt nur im alten Pfad `lateralStep`
    (`meanderBelt = false`). Der Unterschied zwischen den Klassen ist also
    Ortsauswahl (Auwald steht, wo der Lauf ruhig liegt), kein Mechanismus.
-5. **Achsenabschnitt zu klein.** α50 0,2–0,4 gegen 0,78–1,15: bei kleiner
+5. **Achsenabschnitt zu klein.** α50 0,09–0,41 gegen 0,78–1,15: bei kleiner
    Krümmung wandert die Sim relativ zu ihrem Mittel kaum, im Feld fast mit
-   Mittel-Rate.
+   Mittel-Rate. Am weitesten weg liegt die Klasse „halb" (0,09–0,14 gegen
+   1,04 im Feld).
 
 Innerhalb der Feldspannen bzw. ohne Widerspruch:
 
