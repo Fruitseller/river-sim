@@ -61,7 +61,7 @@ Es fehlt die Messung, ob das Muster an der richtigen Stelle entsteht.
   `braidPass`, sondern aus einem Auen-/Avulsions-Mechanismus (vgl. geparktes
   `floodplainAggradation`, Issue #251).
 - **Avulsion**: Aufhöhung des Gerinnes über die Aue (Superelevation) löst den
-  Laufwechsel aus (Jerolmack & Paola, zellulär). Auf Deltas sitzt der Avulsionsknoten
+  Laufwechsel aus (Jerolmack & Paola 2007, „Complexity in a cellular model of river avulsion", Geomorphology 91). Auf Deltas sitzt der Avulsionsknoten
   etwa eine Backwater-Länge L_b = H/S oberhalb der Küste (Ganti et al. 2014, GRL;
   Chadwick et al. 2019, [GRL](https://agupubs.onlinelibrary.wiley.com/doi/full/10.1029/2019GL082491)).
 - **Deltas**: Galloway-Dreieck Fluss/Welle/Gezeiten, seit Paniagua-Arroyave et al. 2024
