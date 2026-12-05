@@ -45,3 +45,24 @@ Gischt, sonst dieselbe Library), B = mit.
 Beide Stände laufen am 120-Hz-Takt des Bildschirms; ein Unterschied liegt
 unter der Auflösung dieser Messung. Das Hochladen (GDScript füllt das
 MultiMesh einmal je Band-Bau) liegt im Rauschen.
+
+## Hochladen im Deckelfall (Review #302)
+
+`RiverSpray.upload` mit 96 Quellen × 64 Partikeln (6144 Instanzen, der Deckel
+aus `SprayRender.maxEmitters` und `MAX_PARTICLES`), Forward+, maximiert,
+21 Aufrufe je Prozess, je Fassung drei Prozesse nacheinander (Median je
+Prozess):
+
+| Fassung | Median | Max |
+| --- | ---: | ---: |
+| erste Fassung: `set_instance_*`, Seed je Quelle aus dem Ort | 0,96–0,98 ms | 1,06–1,17 ms |
+| `MultiMesh.buffer`, in GDScript gefüllt (20 Floats je Instanz) | 1,40–1,50 ms | 1,59–1,62 ms |
+| jetzt: `set_instance_*`, feste Streuung je Partikel-Index | 0,81–0,82 ms | 0,93–0,97 ms |
+
+Der Puffer kostet in GDScript elf Einzelschreibzugriffe je Partikel statt drei
+nativer Aufrufe und ist deshalb langsamer. Die jetzige Fassung würfelt die
+Streuung nicht mehr je Band-Bau aus dem Ort neu (im Zeitraffer wandern die
+Quellen mit der Mittellinie), sie liest sie aus einer festen Tabelle je
+Partikel-Index. Das spart das Neu-Setzen des Zufallsgenerators je Quelle und
+lässt die Partikel bei einem Neubau nur mitwandern. Die Bildzeit-Tabelle oben
+lief mit der ersten Fassung.

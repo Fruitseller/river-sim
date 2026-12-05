@@ -306,6 +306,7 @@ public enum CalibrationRegistry {
         ("spray_throw_speed", SprayRender.throwSpeed),
         ("spray_lateral_spread", SprayRender.lateralSpread),
         ("spray_billow", SprayRender.billow),
+        ("spray_after_impact", SprayRender.afterImpact),
         ("spray_size_start", SprayRender.sizeStart),
         ("spray_size_end", SprayRender.sizeEnd),
         ("spray_opacity", SprayRender.opacity),

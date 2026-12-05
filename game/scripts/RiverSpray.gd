@@ -16,12 +16,13 @@ const STRIDE := 8
 ## Partikel je Quelle: Rate × Lebenszeit, gedeckelt.
 const MIN_PARTICLES := 6
 const MAX_PARTICLES := 64
-## Anteil der Lebenszeit nach dem Aufschlag, wie AFTER_IMPACT im Shader.
-const AFTER_IMPACT := 0.35
-
 var mmi: MultiMeshInstance3D
 var mat: ShaderMaterial
 var gravity := 0.0
+var after_impact := 0.0
+## Streuung je Partikel-Index (Phase-Zittern, Querlage, Wurf, Rang), fest:
+## ein Band-Bau verschiebt die Quellen nur, er würfelt sie nicht neu.
+var _jitter := PackedFloat32Array()
 var emitter_count := 0
 var particle_count := 0
 
@@ -47,17 +48,22 @@ func setup(parent: Node) -> void:
 func materials() -> Array[ShaderMaterial]:
 	return [mat]
 
-## Werte der Gruppe `spray`, die GDScript selbst braucht (Lebenszeit je Quelle).
+## Werte der Gruppe `spray`, die GDScript selbst braucht (Lebenszeit je
+## Quelle, dieselbe wie im Shader).
 func configure(calib: Dictionary) -> void:
 	gravity = calib.get("spray_gravity", 0.0)
+	after_impact = calib.get("spray_after_impact", 0.0)
 
 ## Partikelzahl einer Quelle: Rate (Partikel/s) über ihre Lebenszeit, die aus
 ## der Fallhöhe folgt. Statisch für den Godot-Wächter.
-static func particles_for(rate: float, drop: float, g: float) -> int:
-	var life := sqrt(2.0 * maxf(drop, 0.0) / maxf(g, 1e-4)) * (1.0 + AFTER_IMPACT)
+static func particles_for(rate: float, drop: float, g: float, after: float) -> int:
+	var life := sqrt(2.0 * maxf(drop, 0.0) / maxf(g, 1e-4)) * (1.0 + after)
 	return clampi(int(round(rate * life)), MIN_PARTICLES, MAX_PARTICLES)
 
-## Neuer Band-Stand: Quellen aus dem Frame in das MultiMesh.
+## Neuer Band-Stand: Quellen aus dem Frame in das MultiMesh. Je Instanz drei
+## `set_instance_*`-Aufrufe; ein in GDScript gefüllter `MultiMesh.buffer` war
+## im Deckelfall (96 × 64 Partikel) gemessen langsamer, s.
+## `docs/look/river-spray/README.md` § Hochladen.
 func upload(frame: Dictionary) -> void:
 	if not frame.has("spray"):
 		return
@@ -68,28 +74,38 @@ func upload(frame: Dictionary) -> void:
 	var total := 0
 	for e in emitter_count:
 		var b := e * STRIDE
-		counts[e] = particles_for(data[b + 7], data[b + 5], gravity)
+		counts[e] = particles_for(data[b + 7], data[b + 5], gravity, after_impact)
 		total += counts[e]
 	particle_count = total
+	_ensure_jitter(MAX_PARTICLES)
 	var mm := mmi.multimesh
 	mm.instance_count = total
-	# Feste Streuung je Partikel, damit ein Neubau der Bänder nicht flimmert.
-	var rng := RandomNumberGenerator.new()
 	var i := 0
 	for e in emitter_count:
 		var b := e * STRIDE
-		var origin := Vector3(data[b], data[b + 1], data[b + 2])
+		var n := counts[e]
+		var place := Transform3D(Basis.IDENTITY, Vector3(data[b], data[b + 1], data[b + 2]))
 		var custom := Color(data[b + 3], data[b + 4], data[b + 5], data[b + 6])
-		rng.seed = hash(Vector2i(int(origin.x * 64.0), int(origin.z * 64.0)))
-		for k in counts[e]:
-			mm.set_instance_transform(i, Transform3D(Basis.IDENTITY, origin))
+		for k in n:
+			var j := k * 4
+			mm.set_instance_transform(i, place)
 			mm.set_instance_custom_data(i, custom)
-			# Phase gleichmäßig verteilt plus Zittern: ein stetiger Strom.
-			var phase := (float(k) + rng.randf() * 0.8) / float(counts[e])
-			mm.set_instance_color(i, Color(phase, rng.randf(), rng.randf(), rng.randf()))
+			# Phase gleichmäßig verteilt plus Zittern (stetiger Strom),
+			# Querlage, Wurf-Streuung, Rang.
+			mm.set_instance_color(i, Color((float(k) + _jitter[j] * 0.8) / float(n),
+				_jitter[j + 1], _jitter[j + 2], _jitter[j + 3]))
 			i += 1
 	if OS.has_environment("RS_SPRAY_STATS"):
 		_print_stats(data)
+
+func _ensure_jitter(n: int) -> void:
+	if _jitter.size() >= n * 4:
+		return
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 293
+	_jitter.resize(n * 4)
+	for i in _jitter.size():
+		_jitter[i] = rng.randf()
 
 func advance(u_time: float) -> void:
 	mat.set_shader_parameter("u_time", u_time)

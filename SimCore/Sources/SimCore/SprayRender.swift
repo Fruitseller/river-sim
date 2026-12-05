@@ -27,10 +27,16 @@ public enum SprayRender {
 
     /// Mindest-Fallhöhe (Welt-Y) des Wasserspiegels in der Bandmitte über
     /// `dropReachCells` stromab, ab der eine Stelle als Stufe zählt.
-    /// 0,12 Einheiten ≈ 12 m bei 0,47 Einheiten Weg: rund 15 % Gefälle über
-    /// drei Zellen. Das Weißwasser im Band setzt mit `ribbonWhiteSlopeHi`
-    /// (0,012 Sim-Höhe je Zelle ≈ 18 %) voll ein; die Gischt sitzt damit auf
-    /// den Stufen, die im Band schon weiß schäumen, und nicht auf jeder Riffel.
+    /// 0,12 Welt-Y sind bei `RenderContract.heightScale` 24 nur 0,005
+    /// Sim-Höhe, über drei Zellen also im Mittel 0,0017 je Zelle, unter dem
+    /// Einsatz des Weißwassers im Band (`ribbonWhiteSlopeLo` 0,004 je Zelle).
+    /// Die Schwelle ist damit NICHT ans Weißwasser gekoppelt: sie misst den
+    /// Sprung der GEMALTEN Wasserfläche, und der entsteht vor allem dort, wo
+    /// das Band an einer Kante endet und tiefer weiterläuft (`emitRibbon`
+    /// legt jede Kante auf ihr Gelände). Dort zeigt das Band einen stumpfen
+    /// Absatz, den die Gischt verdecken soll. Gewählt nach den Bildern
+    /// (Seed 7, Jahr 20.000, `docs/look/river-spray/`): 56 Quellen; die in
+    /// Nahsicht geprüften sitzen an sichtbaren Absätzen des Bands.
     public static let dropMin = 0.12
 
     /// Weg stromab (Zellen), über den die Fallhöhe gemessen wird. Kurz genug,
@@ -96,6 +102,11 @@ public enum SprayRender {
     public static let sizeStart = 0.06
     /// s. `sizeStart`.
     public static let sizeEnd = 0.24
+
+    /// Anteil der Lebenszeit nach dem Aufschlag (Aufquellen und Auflösen),
+    /// bezogen auf die Fallzeit. Liest der Shader für Bahn und Ausblenden und
+    /// `RiverSpray.gd` für die Partikelzahl je Quelle (Rate × Lebenszeit).
+    public static let afterImpact = 0.35
 
     /// Deckkraft eines Partikels (vor dem weichen Rand und dem Ausblenden).
     public static let opacity = 0.3
