@@ -262,31 +262,44 @@ enum RiverPattern {
                     // `threadFraction` des Abflusses führen; Lücke ab einer Zelle.
                     // Je Lauf die tiefste Sohle, je Lücke die höchste.
                     let qRef = max(threadFraction * t.area[path[i]], t.cfg.braidMinCells * cellArea)
-                    var runBed: [Double] = [], gapTop: [Double] = []
-                    var inRun = false, gap = 0, top = -Double.infinity
-                    d = -reachR
-                    while d <= reachR + 1e-9 {
-                        let k = cellAt(d)
-                        if t.hf[k] > t.cfg.sea && t.areaMFD[k] >= qRef {
-                            if !inRun {
-                                if !runBed.isEmpty { gapTop.append(top) }
-                                runBed.append(t.h[k]); inRun = true
+                    func scan(_ isThread: (Int, Double) -> Bool) -> (bed: [Double], gapTop: [Double]) {
+                        var runBed: [Double] = [], gapTop: [Double] = []
+                        var inRun = false, gap = 0, top = -Double.infinity
+                        var d = -reachR
+                        while d <= reachR + 1e-9 {
+                            let k = cellAt(d)
+                            if t.hf[k] > t.cfg.sea && t.areaMFD[k] >= qRef && isThread(k, d) {
+                                if !inRun {
+                                    if !runBed.isEmpty { gapTop.append(top) }
+                                    runBed.append(t.h[k]); inRun = true
+                                } else {
+                                    runBed[runBed.count - 1] = min(runBed[runBed.count - 1], t.h[k])
+                                }
+                                gap = 0; top = -Double.infinity
                             } else {
-                                runBed[runBed.count - 1] = min(runBed[runBed.count - 1], t.h[k])
+                                gap += 1; top = max(top, t.h[k])
+                                if gap >= 2 { inRun = false }
                             }
-                            gap = 0; top = -Double.infinity
-                        } else {
-                            gap += 1; top = max(top, t.h[k])
-                            if gap >= 2 { inRun = false }
+                            d += 0.5
                         }
-                        d += 0.5
+                        return (runBed, gapTop)
                     }
+                    // Ein Nebenfaden bekommt seinen Abfluss nur über die
+                    // MFD-Teilung aus diesem Lauf; sein eigenes D8-Einzugsgebiet
+                    // bleibt klein. Führt eine Zelle abseits des Hauptkanals
+                    // schon über D8 `qRef`, ist sie ein anderer Lauf: ein
+                    // Zubringer kurz vor dem Zusammenfluss, ein Nachbarlauf im
+                    // Fenster oder eine zweite Schlinge desselben Laufs.
+                    let own = scan { k, d in t.area[k] < qRef || abs(d) <= halfW + 1 }
                     var barred = 1
-                    for g in gapTop.indices where gapTop[g] - max(runBed[g], runBed[g + 1]) >= barHeight {
+                    for g in own.gapTop.indices
+                    where own.gapTop[g] - max(own.bed[g], own.bed[g + 1]) >= barHeight {
                         barred += 1
                     }
-                    threads += runBed.isEmpty ? 1 : barred
-                    rawThreads += max(1, runBed.count); sections += 1
+                    threads += own.bed.isEmpty ? 1 : barred
+                    // Erste Fassung: jede Lücke trennt, jeder Lauf zählt.
+                    let raw = scan { _, _ in true }
+                    rawThreads += max(1, raw.bed.count); sections += 1
                 }
                 guard sections > 0 else { continue }
                 depths.sort()
@@ -296,27 +309,29 @@ enum RiverPattern {
                 r.mfdThreadIndex = Double(rawThreads) / Double(sections)
 
                 // Gürtel-Zuordnung: der Lauf mit den meisten gestempelten Zellen.
-                var hits: [Int32: (count: Int, lo: Int, hi: Int)] = [:]
-                for k in path where stampCh[k] >= 0 {
-                    let node = Int(stampNode[k])
-                    if let e = hits[stampCh[k]] {
-                        hits[stampCh[k]] = (e.count + 1, min(e.lo, node), max(e.hi, node))
-                    } else {
-                        hits[stampCh[k]] = (1, node, node)
-                    }
-                }
+                // Die Bogenlänge läuft zwischen dem 10- und dem 90-%-Quantil
+                // der getroffenen Knoten, nicht zwischen Minimum und Maximum:
+                // streift die D8-Linie über einen Mäanderhals einen zweiten
+                // Bogen desselben Laufs, nähme `min...max` die ganze Schleife
+                // dazwischen mit.
+                var hits: [Int32: [Int]] = [:]
+                for k in path where stampCh[k] >= 0 { hits[stampCh[k], default: []].append(Int(stampNode[k])) }
                 r.beltCover = Double(path.filter { stampCh[$0] >= 0 }.count) / Double(c)
                 if let best = hits.max(by: { $0.value.count != $1.value.count
                                              ? $0.value.count < $1.value.count : $0.key > $1.key }),
-                   2 * best.value.count >= c, best.value.hi - best.value.lo >= 4 {
-                    let nodes = channels[Int(best.key)].nodes
-                    var arc = 0.0
-                    for i in (best.value.lo + 1)...best.value.hi { arc += dist(nodes[i - 1], nodes[i]) }
-                    let chord = dist(nodes[best.value.lo], nodes[best.value.hi])
-                    r.sinuosity = chord > 1e-9 ? arc / chord : 1
-                    r.beltMatched = true
-                    let mob = mobile[Int(best.key)][best.value.lo...best.value.hi]
-                    r.beltMobile = 2 * mob.filter { $0 }.count >= mob.count
+                   2 * best.value.count >= c {
+                    let sorted = best.value.sorted()
+                    let lo = sorted[sorted.count / 10], hi = sorted[(sorted.count - 1) * 9 / 10]
+                    if hi - lo >= 4 {
+                        let nodes = channels[Int(best.key)].nodes
+                        var arc = 0.0
+                        for i in (lo + 1)...hi { arc += dist(nodes[i - 1], nodes[i]) }
+                        let chord = dist(nodes[lo], nodes[hi])
+                        r.sinuosity = chord > 1e-9 ? arc / chord : 1
+                        r.beltMatched = true
+                        let mob = mobile[Int(best.key)][lo...hi]
+                        r.beltMobile = 2 * mob.filter { $0 }.count >= mob.count
+                    }
                 }
 
                 if !r.beltMatched {
@@ -437,7 +452,7 @@ final class RiverPatternMeasurements: XCTestCase {
                 if dumpReaches {
                     for r in s.reaches {
                         let k = r.cells[r.cells.count / 2]
-                        print(String(format: "REACH %d %.0f %d %d %@ q=%.1f S=%.5f W=%.0f D=%.2f veg=%.2f BI=%.2f mfd=%.2f sin=%.2f cover=%.2f belt=%d mob=%d ω=%.1f lw=%.2f",
+                        print(String(format: "REACH %d %.0f %d %d %@ q=%.1f S=%.5f W=%.0f D=%.2f veg=%.2f BI=%.2f mfd=%.2f sin=%.3f cover=%.2f belt=%d mob=%d ω=%.1f lw=%.2f",
                                      seed, year, k % t.cfg.n, k / t.cfg.n, r.observed.label,
                                      r.discharge, r.slope, r.width, r.depth, r.bankVeg, r.braidIndex, r.mfdThreadIndex,
                                      r.sinuosity, r.beltCover, r.beltMatched ? 1 : 0, r.beltMobile ? 1 : 0, r.omega, r.lwIndex))
