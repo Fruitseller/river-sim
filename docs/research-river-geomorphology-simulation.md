@@ -45,7 +45,7 @@ Es fehlt die Messung, ob das Muster an der richtigen Stelle entsteht.
   W ∝ Q^0,5, D ∝ Q^0,4, V ∝ Q^0,1 stromab; real streut der Breiten-Exponent 0,35–0,65.
 - Einzelne Arme verzweigter Flüsse folgen derselben Breiten-Abfluss-Beziehung wie
   Einzelgerinne (Gaurav et al. 2017), passt zu `ribbonHalfWidthCells` ∝ √Abfluss.
-- Mäander-Wellenlänge λ ≈ 7–12 W (Leopold & Wolman 1957). Finotello 2024: alle
+- Mäander-Wellenlänge λ ≈ 10,9 · W^1,01, also rund 10–14 W (Leopold & Wolman 1960, „River meanders", GSA Bulletin 71; nur aus der Literatur übernommen, nicht im Prüfstand nachgelesen). Finotello 2024: alle
   Formmaße skalieren etwa linear mit W.
 - Migration wächst mit der breiten-normierten Krümmung und sättigt bei hoher Krümmung
   (Finotello 2024; Sylvester et al. 2019, [Geology](https://doi.org/10.1130/G45608.1)).
