@@ -3091,7 +3091,7 @@ der geglätteten Krümmung, χ = ℓ/L (Bogenlänge / Luftlinie), C = C*·B
   gezählt; im Ensemble: 0. Ebenso fallen Knoten bis 1 Breite an einer
   zwischen A und B abgeschnürten Schlinge heraus (Schlinge und Hals: ihr
   Abstand zur Abkürzung ist ein Sprung, keine Migration, und läge in den
-  engen Bögen); im Ensemble 622 von rund 578.000 Knoten, die Tabellen
+  engen Bögen); im Ensemble 622 Knoten neben rund 578.000 verwerteten, die Tabellen
   verschieben sich dadurch höchstens in der zweiten Nachkommastelle von β.
   Das Intervall wirkt gerichtet: auf Seed 1337, 10.000–20.000, liegt der
   Median von M_R bei 20/50/200 Jahren bei 0,0007/0,0006/0,0005, von 20 auf
@@ -3125,18 +3125,18 @@ Wellen liegt über 13,8 Breiten.
 
 | Fenster | Bewuchs | Knoten | M_R je Jahr Median (Q25–Q75) | Q90 | C ≤ 0,3: α50 / β50 | α95 / β95 | C > 0,3: β50 / β95 |
 | --- | --- | ---: | --- | ---: | --- | --- | --- |
-| 10.000–20.000 | alle | 93.529 | 0,0007 (0,0003–0,0016) | 0,0026 | 0,24 / 2,78 | 1,40 / 4,26 | 2,14 / 4,74 |
-| | kahl | 25.416 | 0,0012 (0,0006–0,0020) | 0,0030 | 0,41 / 2,57 | 1,68 / 2,93 | 1,71 / 4,36 |
-| | halb | 24.308 | 0,0006 (0,0002–0,0014) | 0,0025 | 0,14 / 3,08 | 1,32 / 5,19 | 2,13 / 5,31 |
-| | Auwald | 43.805 | 0,0006 (0,0002–0,0013) | 0,0023 | 0,24 / 2,49 | 1,33 / 4,29 | 2,34 / 4,54 |
-| 50.000–100.000 | alle | 484.137 | 0,0009 (0,0003–0,0019) | 0,0031 | 0,21 / 3,36 | 1,31 / 5,20 | 2,08 / 4,11 |
-| | kahl | 167.567 | 0,0013 (0,0007–0,0023) | 0,0035 | 0,39 / 2,99 | 1,55 / 4,59 | 1,74 / 3,74 |
-| | halb | 101.756 | 0,0006 (0,0002–0,0015) | 0,0028 | 0,09 / 3,52 | 1,16 / 5,60 | 2,34 / 4,31 |
-| | Auwald | 214.814 | 0,0008 (0,0003–0,0017) | 0,0029 | 0,20 / 3,12 | 1,26 / 5,12 | 2,32 / 4,42 |
+| 10.000–20.000 | alle | 93.529 | 0,0007 (0,0003–0,0015) | 0,0025 | 0,23 / 2,82 | 1,40 / 4,22 | 2,17 / 4,78 |
+| | kahl | 25.416 | 0,0011 (0,0005–0,0020) | 0,0030 | 0,41 / 2,60 | 1,68 / 2,87 | 1,75 / 4,40 |
+| | halb | 24.308 | 0,0006 (0,0002–0,0013) | 0,0024 | 0,14 / 3,10 | 1,30 / 5,24 | 2,16 / 5,20 |
+| | Auwald | 43.805 | 0,0006 (0,0002–0,0013) | 0,0023 | 0,24 / 2,52 | 1,32 / 4,27 | 2,40 / 4,78 |
+| 50.000–100.000 | alle | 484.137 | 0,0009 (0,0003–0,0019) | 0,0031 | 0,20 / 3,39 | 1,30 / 5,24 | 2,10 / 4,13 |
+| | kahl | 167.567 | 0,0013 (0,0007–0,0023) | 0,0034 | 0,38 / 3,02 | 1,55 / 4,61 | 1,77 / 3,73 |
+| | halb | 101.756 | 0,0006 (0,0002–0,0015) | 0,0027 | 0,08 / 3,54 | 1,15 / 5,59 | 2,33 / 4,32 |
+| | Auwald | 214.814 | 0,0008 (0,0003–0,0016) | 0,0028 | 0,20 / 3,14 | 1,24 / 5,18 | 2,36 / 4,44 |
 
 m50 je Krümmungsklasse (24 gleich große Klassen, alle Knoten, 50.000–100.000):
 C 0,01 → 0,25, C 0,15 → 0,71, C 0,29 → 1,18, C 0,38 → 1,51, C 0,51 → 1,73,
-C 0,68 → 2,10. Die Kurve steigt über C = 0,3 hinaus weiter, nur etwas
+C 0,68 → 2,11. Die Kurve steigt über C = 0,3 hinaus weiter, nur etwas
 flacher (β50 3,4 → 2,1).
 
 ### Einordnung
@@ -3167,9 +3167,9 @@ Außerhalb der Feldspannen:
    `meanderCohesion` wirkt nur im alten Pfad `lateralStep`
    (`meanderBelt = false`). Der Unterschied zwischen den Klassen ist also
    Ortsauswahl (Auwald steht, wo der Lauf ruhig liegt), kein Mechanismus.
-5. **Achsenabschnitt zu klein.** α50 0,09–0,41 gegen 0,78–1,15: bei kleiner
+5. **Achsenabschnitt zu klein.** α50 0,08–0,41 gegen 0,78–1,15: bei kleiner
    Krümmung wandert die Sim relativ zu ihrem Mittel kaum, im Feld fast mit
-   Mittel-Rate. Am weitesten weg liegt die Klasse „halb" (0,09–0,14 gegen
+   Mittel-Rate. Am weitesten weg liegt die Klasse „halb" (0,08–0,14 gegen
    1,04 im Feld). Der Grundpegel aus dem Messintervall (s. Methode) hebt
    α50 bei 50 Jahren eher an; ohne ihn läge die Sim noch weiter unter dem
    Feld.
@@ -3181,10 +3181,10 @@ Innerhalb der Feldspannen bzw. ohne Widerspruch:
   Paket B (Abnahmepunkt 10, ebenfalls 10–14). Das untere Viertel liegt
   knapp darunter (Q25 9,0).
 - **χ > 2 über alle Bögen:** 18–20 %, zwischen den Feldklassen (7–26 %).
-- **β bei C ≤ 0,3, Zeile „alle":** β50 2,8–3,4 und β95 4,3–5,2, zwischen
+- **β bei C ≤ 0,3, Zeile „alle":** β50 2,8–3,4 und β95 4,2–5,2, zwischen
   kahl und bewachsen im Feld. Die Proportionalität selbst ist da. Je Klasse
-  reicht β50 von 2,49 bis 3,52 (alle zwischen den Feldwerten 1,39 und 4,19),
-  β95 von 2,93 bis 5,60; die kahle Klasse im jungen Fenster (β95 2,93) liegt
+  reicht β50 von 2,52 bis 3,54 (alle zwischen den Feldwerten 1,39 und 4,19),
+  β95 von 2,87 bis 5,59; die kahle Klasse im jungen Fenster (β95 2,87) liegt
   dabei UNTER dem Feldwert kahl (4,43).
 
 Kein Wächter: die Messung zeigt Abweichungen der Mechanik, keinen Stand, den

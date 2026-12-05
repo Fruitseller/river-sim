@@ -107,7 +107,8 @@ enum MeanderFieldMetrics {
     /// Rückgabe: Punkte, je Lauf die Verschiebung (Breiten), um die die
     /// Migration der Krümmung stromab folgt (Finotello Δ_CM, bereits
     /// angewandt), die Zahl der Läufe ohne bestimmbaren Versatz und ob die
-    /// Stützstelle wegen abweichender Laufzahl ganz verworfen wurde.
+    /// Stützstelle wegen abweichender Laufzahl oder einer Kopplung zwischen A
+    /// und B ganz verworfen wurde.
     /// `dt` muss unter `meanderBeltCouplingYears` liegen: sonst koppelt auch
     /// der zweite Schritt, `coupleBeltToDrainage` ordnet die Läufe neu, und
     /// die Paarung über den Index `ci` maße gegen fremde Läufe.
@@ -118,6 +119,13 @@ enum MeanderFieldMetrics {
         let t = Terrain(allocating: world.cfg, seed: state.seed)
         t.restore(state)
         t.step(dtYears: dt)
+        // Zweite Bedingung neben `dt` < Takt: der Übertrag nach dem ersten
+        // Schritt muss unter dem Takt liegen, sonst koppelt auch der zweite
+        // (anderes Schrittmuster des Aufrufers). Direkt geprüft statt aus der
+        // 1000-Jahr-Taktung von Paket B gefolgert.
+        guard t.state.beltCouplingCarry < t.cfg.meanderBeltCouplingYears else {
+            return ([], [], 0, true, 0)
+        }
         let before = t.meander.channels
         let runsA = reaches(t)
         var curvA: [Int: (range: Range<Int>, c: [Double], w: [Double])] = [:]
@@ -189,7 +197,7 @@ enum MeanderFieldMetrics {
             guard bestCorr > -.infinity else { skipped += 1; continue }
             lags.append(Double(bestLag) * t.cfg.meanderNodeSpacing / wMean)
             for j in 0..<(nodes.count - bestLag) where !ms[j + bestLag].isNaN {
-                points.append(MigrationPoint(c: absC[j], rate: ms[j + bestLag] / ca.w[j] / dt,
+                points.append(MigrationPoint(c: absC[j], rate: ms[j + bestLag] / ca.w[j + bestLag] / dt,
                                              veg: vegA[k][j], run: runBase + k))
             }
         }
@@ -283,7 +291,7 @@ final class MeanderFieldTests: XCTestCase {
                 for w in hits { bends[w] += b; points[w] += mig.points; lags[w] += mig.lagWidths }
                 print("FIELD s\(seed) Jahr \(Int(y)): \(b.count) Halbbögen, \(mig.points.count) Migrationsknoten, "
                       + "\(mig.lagWidths.count) Läufe, \(mig.skippedRuns) ohne Versatz"
-                      + (mig.mismatch ? ", VERWORFEN (Laufzahl A ≠ B)" : ""))
+                      + (mig.mismatch ? ", VERWORFEN (Kopplung oder Laufzahl A ≠ B)" : ""))
             }
         }
         func q(_ v: [Double], _ f: String = "%.2f") -> String {
@@ -320,14 +328,14 @@ final class MeanderFieldTests: XCTestCase {
                     guard let o = mean[p.run], o.0 > 0 else { return nil }
                     return (p.c, p.rate / (o.0 / Double(o.1)))
                 }.sorted { $0.0 < $1.0 }
-                let per = max(20, rows.count / 24)
+                // Grenzen über rows.count · k / nb: kein Rest fällt heraus (er
+                // läge, nach C sortiert, immer am oberen Ende).
+                let nb = min(24, rows.count / 20)
                 var bc: [Double] = [], b50: [Double] = [], b95: [Double] = []
-                var i = 0
-                while i + per <= rows.count {
-                    let s = rows[i..<(i + per)]
+                for k in 0..<nb {
+                    let s = rows[(rows.count * k / nb)..<(rows.count * (k + 1) / nb)]
                     bc.append(M.quantile(s.map(\.0), 0.5)); let ms = s.map(\.1)
                     b50.append(M.quantile(ms, 0.5)); b95.append(M.quantile(ms, 0.95))
-                    i += per
                 }
                 func reg(_ y: [Double], low: Bool) -> (alpha: Double, beta: Double)? {
                     let idx = bc.indices.filter { low ? bc[$0] <= M.saturationC : bc[$0] > M.saturationC }
@@ -349,7 +357,7 @@ final class MeanderFieldTests: XCTestCase {
             }
         }
         print("Läufe gemessen \(runsTotal - runsNoLag) von \(runsTotal), ohne Versatz \(runsNoLag); "
-              + "Stützstellen verworfen (Laufzahl A ≠ B): \(samplesMismatch); "
+              + "Stützstellen verworfen (Kopplung oder Laufzahl A ≠ B): \(samplesMismatch); "
               + "Knoten an neuen Altarmen verworfen: \(cutoffNodes)")
         print("=== ENDE FELDDATEN ===\n")
     }
