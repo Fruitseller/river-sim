@@ -41,8 +41,10 @@ enum RiverPattern {
     /// die Breite hängt selbst vom Muster ab, und die Sim malt sie aus `area`
     /// (~1 km bei 150 m³/s, das 17-Fache der Regime-Breite).
     static var omegaBraidThreshold: Double { 900 * pow(d50, 0.42) }
-    /// Regime-Breite W = 4,7 · √Q (m, Q in m³/s) nach van den Berg (1995).
-    static let vdbWidthCoefficient = 4.7
+    /// Regime-Breite W = α · √Q (m, Q in m³/s) nach van den Berg (1995);
+    /// Kleinhans & van den Berg (2011) geben α = 4,7 für Sand- und 3,0 für
+    /// Kiesbett-Flüsse. Zu `d50` = 20 mm (Kies) gehört 3,0.
+    static let vdbWidthCoefficient = 3.0
     /// Leopold & Wolman (1957): verzweigt oberhalb S = 0,012 · Q^−0,44 (Q in m³/s).
     static let lwCoefficient = 0.012
     static let lwExponent = -0.44
@@ -119,6 +121,14 @@ enum RiverPattern {
         var braidIndex = 0.0
         /// Dasselbe ohne Bank-Kriterium: jede Lücke trennt (erste Fassung).
         var mfdThreadIndex = 0.0
+        /// Nur Laufkriterium, ohne Bank: jede Lücke trennt, Fäden neben dem
+        /// Kanal brauchen ein eigenes D8-Einzugsgebiet unter der Schwelle.
+        var courseThreadIndex = 0.0
+        /// Gürtel-Knoten des zugeordneten Laufs, die nicht in der längsten
+        /// steigenden Folge liegen (Ausflüge zu einem anderen Bogen), und ob
+        /// die Folge dadurch einen anderen Knotenbereich als min…max misst.
+        var droppedHits = 0
+        var rangeTrimmed = false
         /// Sinuosität: des zugeordneten Gürtel-Laufs, sonst der geglätteten D8-Linie.
         var sinuosity = 0.0
         /// Ein Gürtel-Lauf deckt den Abschnitt, und er ist dort überwiegend mobil.
@@ -126,7 +136,7 @@ enum RiverPattern {
         var beltMobile = false
         /// Anteil der Abschnittszellen, die ein Lauf-Knoten (innerhalb der halben Kanalbreite plus eine Zelle) deckt.
         var beltCover = 0.0
-        /// Potenzielle spezifische Strömungsleistung ω_v = ρgQS / (4,7·√Q),
+        /// Potenzielle spezifische Strömungsleistung ω_v = ρgQS / (α·√Q),
         /// der Prädiktor nach van den Berg.
         var omega = 0.0
         /// ω mit der gemalten Sim-Breite statt der Regime-Breite (nur Ausgabe).
@@ -246,7 +256,7 @@ enum RiverPattern {
                 let bank = max(1.5, halfW + 1)
                 let reachR = max(4.0, 4 * halfW)
                 let barHeight = barMinDepths * t.cfg.meanderBeltDepthPerWidth * 2 * halfW * cs
-                var depths: [Double] = [], veg = 0.0, vegN = 0, threads = 0, rawThreads = 0, sections = 0
+                var depths: [Double] = [], veg = 0.0, vegN = 0, threads = 0, rawThreads = 0, courseThreads = 0, sections = 0
                 for i in stride(from: 0, to: c, by: 2) {
                     let a = path[max(0, i - 3)], b = path[min(c - 1, i + 3)]
                     let tx = Double(b % n - a % n), tz = Double(b / n - a / n)
@@ -316,6 +326,7 @@ enum RiverPattern {
                     // Erste Fassung: jede Lücke trennt, jeder Lauf zählt.
                     let raw = scan { _, _ in true }
                     rawThreads += max(1, raw.bed.count); sections += 1
+                    courseThreads += max(1, own.bed.count)
                 }
                 guard sections > 0 else { continue }
                 depths.sort()
@@ -323,6 +334,7 @@ enum RiverPattern {
                 r.bankVeg = vegN > 0 ? veg / Double(vegN) : 0
                 r.braidIndex = Double(threads) / Double(sections)
                 r.mfdThreadIndex = Double(rawThreads) / Double(sections)
+                r.courseThreadIndex = Double(courseThreads) / Double(sections)
 
                 // Gürtel-Zuordnung: der Lauf mit den meisten gestempelten Zellen.
                 // Die Bogenlänge läuft zwischen Anfang und Ende der längsten
@@ -339,7 +351,9 @@ enum RiverPattern {
                 if let best = hits.max(by: { $0.value.count != $1.value.count
                                              ? $0.value.count < $1.value.count : $0.key > $1.key }),
                    2 * best.value.count >= c {
-                    let (lo, hi) = longestRising(best.value)
+                    let (lo, hi, kept) = longestRising(best.value)
+                    r.droppedHits = best.value.count - kept
+                    r.rangeTrimmed = lo != best.value.min()! || hi != best.value.max()!
                     if hi - lo >= 4 {
                         let nodes = channels[Int(best.key)].nodes
                         var arc = 0.0
@@ -385,9 +399,10 @@ enum RiverPattern {
         return s
     }
 
-    /// Erstes und letztes Glied der längsten nicht fallenden Teilfolge
-    /// (bei Gleichstand die früheste). O(m²), m < `reachCells + minReachCells`.
-    static func longestRising(_ v: [Int]) -> (Int, Int) {
+    /// Erstes und letztes Glied und Länge der längsten nicht fallenden
+    /// Teilfolge (bei Gleichstand die früheste). O(m²),
+    /// m < `reachCells + minReachCells`.
+    static func longestRising(_ v: [Int]) -> (Int, Int, Int) {
         var len = [Int](repeating: 1, count: v.count), first = v
         var best = 0
         for i in v.indices {
@@ -396,7 +411,7 @@ enum RiverPattern {
             }
             if len[i] > len[best] { best = i }
         }
-        return (first[best], v[best])
+        return (first[best], v[best], len[best])
     }
 
     /// Fläche unter der ROC-Kurve: Wahrscheinlichkeit, dass ein zufälliger
@@ -558,6 +573,13 @@ final class RiverPatternMeasurements: XCTestCase {
                      100 * Double(all.filter(\.predictedBraidedLW).count) / tot,
                      all.filter { $0.depth == 0 }.count,
                      all.map(\.omega).max() ?? 0, all.map(\.slope).max() ?? 0))
+        print(String(format: "Fadenindex ≥ %.1f: MFD-Fäden %d, nur Laufkriterium %d, Lauf- und Bankkriterium %d",
+                     P.braidIndexMin, all.filter { $0.mfdThreadIndex >= P.braidIndexMin }.count,
+                     all.filter { $0.courseThreadIndex >= P.braidIndexMin }.count,
+                     all.filter { $0.braidIndex >= P.braidIndexMin }.count))
+        print(String(format: "Gürtel zugeordnet: %d; mit verworfenen Knoten (Ausflug): %d (%d Knoten); Bereich ≠ min…max: %d",
+                     all.filter(\.beltMatched).count, all.filter { $0.droppedHits > 0 }.count,
+                     all.reduce(0) { $0 + $1.droppedHits }, all.filter(\.rangeTrimmed).count))
         print("=== ENDE FLUSSMUSTER ===\n")
     }
 }
