@@ -150,8 +150,9 @@ P(S mäandrierend < S gerade) = 0,49, gegen „gewunden, fest" 0,28. Mobil gedec
 146 Abschnitte, davon 31 mit Sinuosität > 1,3; Median-Gefälle der mobilen 2,1 %
 (Sinuosität ≤ 1,3) bzw. 1,4 % (> 1,3). 72 % der Abschnitte liegen über
 ω_vdB, 94 % über der Leopold-Wolman-Linie; höchstes ω_v 2437 W/m², höchstes
-Gefälle 6,8 %. Je ω_v-Dekade (alle Seeds und Jahre): 10–100 W/m² 42
-Abschnitte, 100–1000 W/m² 242, ab 1000 W/m² 20, keiner davon verzweigt.
+Gefälle 6,8 %. Je ω_v-Dekade (alle Seeds und Jahre): unter 1 W/m² 1
+Abschnitt, 1–10 W/m² 4, 10–100 W/m² 42, 100–1000 W/m² 242, ab 1000 W/m² 20,
+keiner davon verzweigt.
 
 Eine frühere Fassung dieser Tabelle (Review zu PR #301) meldete noch zwei
 verzweigte Abschnitte (Seed 1337 Zelle 267/336, Seed 42 282/270, Fadenzahl
