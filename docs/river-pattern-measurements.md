@@ -26,12 +26,12 @@ Code: `SimCore/Tests/SimCoreTests/RiverPattern.swift`.
   309 Abschnitten hat Fäden desselben Laufs, zwischen denen eine Bank steht.
 - Die 25 Abschnitte, die die erste Fassung der Messung „verzweigt" nannte, sind
   keine Verzweigung: `areaMFD`-Läufe nebeneinander, die meist zu einem anderen
-  D8-Lauf gehören (das Laufkriterium allein streicht 23) und meist ohne Bank
+  D8-Lauf gehören (das Laufkriterium allein streicht 21) und meist ohne Bank
   dazwischen liegen (eine Bank ab 0,1 Bankvoll-Tiefen allein streicht 20). Sie
   lagen auf flacheren Strecken (AUC Gefälle 0,40, Leopold-Wolman 0,38), also
   gegen die Literatur.
 - Beide Literatur-Kriterien sagen für die meisten Abschnitte „verzweigt":
-  72 % liegen über der van-den-Berg-Schwelle (potenzielle Strömungsleistung mit
+  83 % liegen über der van-den-Berg-Schwelle (potenzielle Strömungsleistung mit
   Regime-Breite), 94 % über der Leopold-Wolman-Linie. Die Sim verzweigt auf
   keinem.
 - Das Gefälle trennt Mäander nicht von geraden Abschnitten (AUC 0,49), und
@@ -60,7 +60,7 @@ fallen heraus (gezählt).
 | Breite W | `WaterRender.ribbonHalfWidthCells`, also die gemalte Breite |
 | Tiefe D | Querprofil je zweite Zelle: tiefste Sohle im Fenster ±halbe Breite um die D8-Zelle; niedrigere Uferkante (halbe Breite + 1 Zelle beiderseits dieser Sohle) − Sohle, Median |
 | Bewuchs | `veg` an beiden Uferpunkten, Mittel |
-| ω_v | ρ·g·Q·S / (4,7·√Q), potenzielle spezifische Strömungsleistung mit Regime-Breite nach van den Berg (1995); die van-den-Berg-Schwelle ist für diese Größe kalibriert, nicht für die beobachtete Breite |
+| ω_v | ρ·g·Q·S / (3,0·√Q), potenzielle spezifische Strömungsleistung mit Regime-Breite nach van den Berg (1995), Koeffizient 3,0 für Kiesbett (Kleinhans & van den Berg 2011; Sandbett 4,7); die van-den-Berg-Schwelle ist für diese Größe kalibriert, nicht für die beobachtete Breite |
 | ω_sim | ρ·g·Q·S / W mit der gemalten Breite, nur zum Vergleich (W ≈ 1 km bei 150 m³/s, das 17-Fache der Regime-Breite) |
 | Leopold-Wolman | S / (0,012 · Q^−0,44); über 1 heißt „verzweigt" |
 
@@ -92,9 +92,11 @@ sobald die Linie sich windet, ω_v ist damit eher zu klein als zu groß.
   D8-Linie einen schlingenden Lauf, steigen die Knoten mit Sprüngen; die
   Schleifen dazwischen sind Lauflänge und gehören in die Sinuosität. Streift die
   Linie über einen Mäanderhals einen anderen Bogen und kehrt zurück, fallen die
-  Knoten danach wieder, und der Ausflug fällt aus der Folge. In allen 309
-  Abschnitten dieses Laufs ist die Folge die ganze Trefferliste: Ausflüge kommen
-  nicht vor, das Ergebnis gleicht dem mit Minimum und Maximum.
+  Knoten danach wieder, und der Ausflug fällt aus der Folge. Der Messlauf
+  druckt, wie oft das greift: von 167 Abschnitten mit Gürtel-Lauf haben 60
+  verworfene Knoten (89 insgesamt, meist einzelne Stempel-Überlappungen im
+  Innern), nur bei 2 misst die Folge einen anderen Knotenbereich als
+  Minimum…Maximum, und keiner davon wechselt dadurch die Klasse.
 - *gewunden, fest*: Sinuosität > 1,3, aber kein mobiler Gürtel-Lauf (Kerbtal oder
   feste D8-Linie). Ohne Gürtel-Lauf zählt die Sinuosität der über ±3 Zellen
   geglätteten D8-Linie.
@@ -142,17 +144,16 @@ druckt der Messlauf im Abschnitt „gepoolt"):
 
 | Muster | n | Q (m³/s) | S | ω_v (W/m²) | ω_sim (W/m²) | W/D | Bewuchs | Fadenzahl | MFD-Fäden |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| mäandrierend | 31 | 159 | 0,0143 | 432 | 30 | 99 | 0,57 | 1,00 | 1,07 |
-| gewunden, fest | 42 | 137 | 0,0098 | 170 | 10 | 228 | 0,59 | 1,00 | 1,23 |
-| gerade | 236 | 126 | 0,0163 | 388 | 23 | 89 | 0,52 | 1,00 | 1,13 |
+| mäandrierend | 31 | 159 | 0,0143 | 677 | 30 | 99 | 0,57 | 1,00 | 1,07 |
+| gewunden, fest | 42 | 137 | 0,0098 | 266 | 10 | 228 | 0,59 | 1,00 | 1,23 |
+| gerade | 236 | 126 | 0,0163 | 608 | 23 | 89 | 0,52 | 1,00 | 1,13 |
 
 P(S mäandrierend < S gerade) = 0,49, gegen „gewunden, fest" 0,28. Mobil gedeckt
 146 Abschnitte, davon 31 mit Sinuosität > 1,3; Median-Gefälle der mobilen 2,1 %
-(Sinuosität ≤ 1,3) bzw. 1,4 % (> 1,3). 72 % der Abschnitte liegen über
-ω_vdB, 94 % über der Leopold-Wolman-Linie; höchstes ω_v 2437 W/m², höchstes
-Gefälle 6,8 %. Je ω_v-Dekade (alle Seeds und Jahre): unter 1 W/m² 1
-Abschnitt, 1–10 W/m² 4, 10–100 W/m² 42, 100–1000 W/m² 242, ab 1000 W/m² 20,
-keiner davon verzweigt.
+(Sinuosität ≤ 1,3) bzw. 1,4 % (> 1,3). 83 % der Abschnitte liegen über
+ω_vdB, 94 % über der Leopold-Wolman-Linie; höchstes ω_v 3817 W/m², höchstes
+Gefälle 6,8 %. Je ω_v-Dekade (alle Seeds und Jahre): 1–10 W/m² 4 Abschnitte,
+10–100 W/m² 31, 100–1000 W/m² 200, ab 1000 W/m² 74, keiner davon verzweigt.
 
 Eine frühere Fassung dieser Tabelle (Review zu PR #301) meldete noch zwei
 verzweigte Abschnitte (Seed 1337 Zelle 267/336, Seed 42 282/270, Fadenzahl
@@ -168,17 +169,18 @@ bei zwanzig.
 neun Welten. „Mit Laufkriterium" ist der heutige Code (Fäden neben dem Kanal
 brauchen ein eigenes D8-Einzugsgebiet unter der Fadenschwelle), `RS_BAR_DEPTHS`
 setzt die Bankhöhe; die Spalte „ohne" stammt aus dem Stand vor dem Laufkriterium
-(168947e), gleiche Welten. Die Zeile „keins" ist die Spalte „MFD-Fäden ≥ 1,5".
+(168947e), gleiche Welten. Die Zeile „keins" druckt der Messlauf als
+„Fadenindex ≥ 1,5: MFD-Fäden … nur Laufkriterium …".
 
 | Bank ab | ohne Laufkriterium | mit Laufkriterium |
 | ---: | ---: | ---: |
-| keins (jede Lücke trennt) | 25 | – |
+| keins (jede Lücke trennt) | 25 | 4 |
 | 0 (Lücke mindestens auf Fadenhöhe) | – | 2 |
 | 0,1 Bankvoll-Tiefen (~0,8 m) | 5 | 2 |
 | 0,25 | 4 | 0 |
 | 0,5 (Standard) | 2 | 0 |
 
-Jedes Kriterium allein streicht den Großteil: das Laufkriterium 23 der 25, eine
+Jedes Kriterium allein streicht den Großteil: das Laufkriterium 21 der 25, eine
 Bank von knapp einem Meter 20. Die MFD-Fäden sind also überwiegend benachbarte
 D8-Läufe auf flachem Boden, ohne Rücken dazwischen.
 
@@ -197,7 +199,7 @@ Nachbarn. Mit Bank- und Laufkriterium verschwinden alle 25 Fälle.
 
 1. **Es gibt keine verzweigten Abschnitte.** Die Literatur erwartet Verzweigung auf
    steilen, energiereichen Strecken mit schwachen Ufern. Die Sim hat solche
-   Strecken (bis ω_v ≈ 2400 W/m² und 6,8 % Gefälle im Physik-Maßstab), aber auf
+   Strecken (bis ω_v ≈ 3800 W/m² und 6,8 % Gefälle im Physik-Maßstab), aber auf
    keiner davon stehen Bänke zwischen Fäden. An der Obergrenze des `braidPass`
    liegt es nicht: `braidBarHeight` = 0,006 Sim-Höhe sind im Physik-Maßstab
    24 m über `hf`, das Kriterium verlangt bei 1 km Breite 4,2 m. Offen ist, ob
@@ -226,8 +228,8 @@ Nachbarn. Mit Bank- und Laufkriterium verschwinden alle 25 Fälle.
    (> 40–50), nicht das mäandrierender (~10–30). Der Wert bleibt in diesem PR
    unverändert, er trägt die Gürtel-Kalibrierung.
 6. **Beide Schwellen sagen „verzweigt", die Sim verzweigt nicht.** Im
-   Physik-Maßstab liegen 72 % der Abschnitte über der van-den-Berg-Schwelle
-   (ω_v, Median 390–430 W/m² bei geraden und mäandrierenden Abschnitten) und
+   Physik-Maßstab liegen 83 % der Abschnitte über der van-den-Berg-Schwelle
+   (ω_v, Median 610–680 W/m² bei geraden und mäandrierenden Abschnitten) und
    94 % über der Leopold-Wolman-Linie. Die Gefälle (Median 1–1,6 %) sind für
    Flüsse mit 100–200 m³/s steil; Tieflandflüsse liegen bei 0,01–0,1 %. Hier
    entscheidet der vertikale Maßstab mit: 4000 m je Sim-Höhe macht schon kleine
