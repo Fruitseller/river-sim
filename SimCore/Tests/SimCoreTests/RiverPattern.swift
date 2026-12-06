@@ -29,7 +29,9 @@ enum RiverPattern {
     /// Abfluss in m³/s, nur das regengewichtete Einzugsgebiet (`area` aus
     /// `flowWeight`, Σ Gewicht über Land = Zahl der Landzellen). Für kleine bis
     /// mittlere humide Einzugsgebiete liegt die Hochwasserspende bei
-    /// 0,1–2 m³/s/km²; ω wächst linear mit dem Wert.
+    /// 0,1–2 m³/s/km²; ω_v wächst mit der Wurzel der Spende, der
+    /// Leopold-Wolman-Index mit Spende^0,44, ω_sim (feste gemalte Breite)
+    /// linear.
     static let bankfullYield = 1.0e-6     // m³/s je m²
     /// Mittlere Korngröße für die van-den-Berg-Linie: Kies, 20 mm. Die Sim führt
     /// keine Korngröße.
