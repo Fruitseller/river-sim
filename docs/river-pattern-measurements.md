@@ -230,7 +230,10 @@ Nachbarn. Mit Bank- und Laufkriterium verschwinden alle 25 Fälle.
 6. **Beide Schwellen sagen „verzweigt", die Sim verzweigt nicht.** Im
    Physik-Maßstab liegen 83 % der Abschnitte über der van-den-Berg-Schwelle
    (ω_v, Median 610–680 W/m² bei geraden und mäandrierenden Abschnitten) und
-   94 % über der Leopold-Wolman-Linie. Die Gefälle (Median 1–1,6 %) sind für
+   94 % über der Leopold-Wolman-Linie. Die Bankvoll-Spende (1 m³/s/km²) geht
+   mit √ in ω_v und mit ^0,44 in den Leopold-Wolman-Index ein; bei 0,1 m³/s/km²
+   blieben 52 % bzw. 85 % darüber, bei 2 m³/s/km² 86 % bzw. 96 % (aus den
+   `REACH`-Zeilen umgerechnet). Die Gefälle (Median 1–1,6 %) sind für
    Flüsse mit 100–200 m³/s steil; Tieflandflüsse liegen bei 0,01–0,1 %. Hier
    entscheidet der vertikale Maßstab mit: 4000 m je Sim-Höhe macht schon kleine
    Höhenunterschiede steil. Eine frühere Fassung rechnete ω mit der gemalten
