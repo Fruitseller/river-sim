@@ -520,13 +520,14 @@ public enum WaterRender {
     /// ab `ribbonUphillFadeEnd`; dort malt das Raster das echte D8-Wasser
     /// (`bandCoverage`). Die Höhen bleiben unangetastet (Vertrag
     /// `river_ribbons.gd`: jede Kante auf ihrem Gelände).
-    /// 0,004 ≈ 10 m bei 1 Sim-Höhe ≈ 2,4 km, rund zwei Bankfull-Tiefen des
-    /// Hauptlaufs (`SimConfig.meanderBeltDepthPerWidth`): Kolke und Schwellen
+    /// 0,004 = 16 m im Physik-Maßstab (Kopf von `SimConfig`), rund zwei
+    /// Bankvoll-Tiefen des Hauptlaufs (`SimConfig.meanderBeltDepthPerWidth`,
+    /// 8,4 m bei 1 km Breite): Kolke und Schwellen
     /// des Gürtel-Stempels bleiben sichtbar, der Bogen, der eine Talwand oder
     /// einen Hügel hinaufläuft, nicht.
     /// GEMESSEN: `docs/zielbild-measurements.md` § Flüsse laufen bergauf.
     public static let ribbonUphillFadeStart = 0.004
-    /// s. `ribbonUphillFadeStart` (≈ 19 m).
+    /// s. `ribbonUphillFadeStart` (32 m im Physik-Maßstab).
     public static let ribbonUphillFadeEnd = 0.008
 
     /// Deckkraft-Faktor eines Band-Stützpunkts, dessen Gelände `rise`

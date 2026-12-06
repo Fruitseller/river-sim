@@ -9,6 +9,18 @@ import Foundation
 /// Serialisierer. Die Konformität steht deshalb absichtlich HIER (Swift
 /// synthetisiert nur in der Ursprungsdatei) und nicht als Extension dort.
 public struct SimConfig: Sendable, Codable, Equatable {
+    // PHYSIK-MASSSTAB (Issue #289): 1 Welteinheit = 1 km horizontal (Zelle
+    // ≈ 156 m, Insel ~110 km), 1 Sim-Höhe = 4000 m vertikal (Bezug von
+    // `climateLapseRate`, Gipfel der frischen Insel ≈ 2400 m). Das ist der
+    // Maßstab für jeden Vergleich mit Felddaten und Literaturschwellen
+    // (Abfluss, Gefälle, Breite/Tiefe, Strömungsleistung). Die Darstellung
+    // (`RenderContract.heightScale` = 24 Welteinheiten je Sim-Höhe) ist damit
+    // 6-fach überhöht. Render-Kommentare im Bild-Maßstab (1 Welteinheit
+    // ≈ 100 m, Zelle ≈ 16 m, 1 Sim-Höhe ≈ 2,4 km) beschreiben den
+    // Bildeindruck, nicht die Physik: `CanopyRender`, `ReliefRender`,
+    // `MaterialRender` und in `WaterRender` die Meter-Angaben zu Küste und
+    // Meer (`oceanDepthSpan`, `coastReachCells`, Strandbreiten, Kliff-Fenster). Begründung und Messung: `docs/river-pattern-measurements.md`.
+    //
     // n und world ZUSAMMEN von 832/130 auf 720/112,4789 gesenkt (Aug 2026):
     // cellSize 112,4789/719 = 0,156438 == 130/831 auf sechs Stellen, alle
     // per-Zell-Kalibrierungen (Braid-Gates, Droplet-Dichte, kappa) gelten also
@@ -1830,11 +1842,16 @@ public struct SimConfig: Sendable, Codable, Equatable {
     /// Anbindung an seinen Vorfluter, und frei wandernde Zubringer kreuzten
     /// gemessen die Hauptläufe als Knäuel. 2000 ≈ Kanalbreite 4 Zellen.
     public var meanderBeltMinCells: Double = 2000
-    /// Bankfull-Tiefe in Sim-Höhe je Welteinheit Kanalbreite. 0,0021 ≈
-    /// Breite/Tiefe 20 (Mäanderflüsse ~10–30) bei 1 Welteinheit ≈ 100 m und
-    /// 1 Sim-Höhe ≈ 2,4 km: 100 m Breite → 5 m Tiefe. Bewusst ein fester
-    /// Physik-Wert, nicht aus `RenderContract.heightScale` abgeleitet (dieselbe
-    /// Begründung wie bei `channelTargetDepth`).
+    /// Bankfull-Tiefe in Sim-Höhe je Welteinheit Kanalbreite. Kalibriert als
+    /// Breite/Tiefe 20 (Mäanderflüsse ~10–30) unter der früheren Annahme
+    /// 1 Welteinheit ≈ 100 m und 1 Sim-Höhe ≈ 2,4 km (100 m Breite → 5 m
+    /// Tiefe). Im Physik-Maßstab (Kopf von `SimConfig`, Issue #289) heißt
+    /// derselbe Wert Breite/Tiefe ≈ 1 / (0,0021 · 4) ≈ 120: 1 km Breite →
+    /// 8,4 m Tiefe, das Verhältnis eines verzweigten, nicht eines
+    /// mäandrierenden Flusses. Wert bewusst unverändert (er trägt die
+    /// Gürtel-Kalibrierung); offen in `docs/river-pattern-measurements.md`.
+    /// Bewusst ein fester Physik-Wert, nicht aus `RenderContract.heightScale`
+    /// abgeleitet (dieselbe Begründung wie bei `channelTargetDepth`).
     public var meanderBeltDepthPerWidth: Double = 0.0021
     /// Schwellen im Gürtelbett (Issue #187, Vorschlag 1): ein Fluss fließt nicht
     /// bergauf. Ragt die Querschnittssohle eines wandernden Knotens über den
