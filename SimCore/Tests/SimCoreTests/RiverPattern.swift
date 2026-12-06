@@ -386,7 +386,7 @@ enum RiverPattern {
     }
 
     /// Erstes und letztes Glied der längsten nicht fallenden Teilfolge
-    /// (bei Gleichstand die früheste). O(m²), m ≤ `reachCells`.
+    /// (bei Gleichstand die früheste). O(m²), m < `reachCells + minReachCells`.
     static func longestRising(_ v: [Int]) -> (Int, Int) {
         var len = [Int](repeating: 1, count: v.count), first = v
         var best = 0
