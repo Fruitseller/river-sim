@@ -39,7 +39,7 @@ enum RiverPattern {
     /// Schwelle gilt für die POTENZIELLE spezifische Strömungsleistung mit
     /// Regime-Breite `vdbWidthCoefficient`·√Q statt der beobachteten Breite:
     /// die Breite hängt selbst vom Muster ab, und die Sim malt sie aus `area`
-    /// (~1 km bei 150 m³/s, das 17-Fache der Regime-Breite).
+    /// (~1 km bei 150 m³/s, das 27-Fache der Regime-Breite).
     static var omegaBraidThreshold: Double { 900 * pow(d50, 0.42) }
     /// Regime-Breite W = α · √Q (m, Q in m³/s) nach van den Berg (1995);
     /// Kleinhans & van den Berg (2011) geben α = 4,7 für Sand- und 3,0 für
@@ -352,9 +352,9 @@ enum RiverPattern {
                                              ? $0.value.count < $1.value.count : $0.key > $1.key }),
                    2 * best.value.count >= c {
                     let (lo, hi, kept) = longestRising(best.value)
-                    r.droppedHits = best.value.count - kept
-                    r.rangeTrimmed = lo != best.value.min()! || hi != best.value.max()!
                     if hi - lo >= 4 {
+                        r.droppedHits = best.value.count - kept
+                        r.rangeTrimmed = lo != best.value.min()! || hi != best.value.max()!
                         let nodes = channels[Int(best.key)].nodes
                         var arc = 0.0
                         for i in (lo + 1)...hi { arc += dist(nodes[i - 1], nodes[i]) }
@@ -425,7 +425,8 @@ enum RiverPattern {
     }
 
     static func median(_ v: [Double]) -> Double {
-        let f = v.filter(\.isFinite).sorted()
+        // +∞ (W/D bei Tiefe 0) bleibt drin und sortiert ans Ende, wie in der AUC.
+        let f = v.filter { !$0.isNaN }.sorted()
         return f.isEmpty ? .nan : f[f.count / 2]
     }
 }

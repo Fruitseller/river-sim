@@ -61,7 +61,7 @@ fallen heraus (gezählt).
 | Tiefe D | Querprofil je zweite Zelle: tiefste Sohle im Fenster ±halbe Breite um die D8-Zelle; niedrigere Uferkante (halbe Breite + 1 Zelle beiderseits dieser Sohle) − Sohle, Median |
 | Bewuchs | `veg` an beiden Uferpunkten, Mittel |
 | ω_v | ρ·g·Q·S / (3,0·√Q), potenzielle spezifische Strömungsleistung mit Regime-Breite nach van den Berg (1995), Koeffizient 3,0 für Kiesbett (Kleinhans & van den Berg 2011; Sandbett 4,7); die van-den-Berg-Schwelle ist für diese Größe kalibriert, nicht für die beobachtete Breite |
-| ω_sim | ρ·g·Q·S / W mit der gemalten Breite, nur zum Vergleich (W ≈ 1 km bei 150 m³/s, das 17-Fache der Regime-Breite) |
+| ω_sim | ρ·g·Q·S / W mit der gemalten Breite, nur zum Vergleich (W ≈ 1 km bei 150 m³/s, das 27-Fache der Regime-Breite) |
 | Leopold-Wolman | S / (0,012 · Q^−0,44); über 1 heißt „verzweigt" |
 
 Das Gefälle kommt NICHT aus `Terrain.macroSlope`, anders als im Issue vorgeschlagen.
@@ -145,8 +145,8 @@ druckt der Messlauf im Abschnitt „gepoolt"):
 | Muster | n | Q (m³/s) | S | ω_v (W/m²) | ω_sim (W/m²) | W/D | Bewuchs | Fadenzahl | MFD-Fäden |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | mäandrierend | 31 | 159 | 0,0143 | 677 | 30 | 99 | 0,57 | 1,00 | 1,07 |
-| gewunden, fest | 42 | 137 | 0,0098 | 266 | 10 | 228 | 0,59 | 1,00 | 1,23 |
-| gerade | 236 | 126 | 0,0163 | 608 | 23 | 89 | 0,52 | 1,00 | 1,13 |
+| gewunden, fest | 42 | 137 | 0,0098 | 266 | 10 | 266 | 0,59 | 1,00 | 1,23 |
+| gerade | 236 | 126 | 0,0163 | 608 | 23 | 106 | 0,52 | 1,00 | 1,13 |
 
 P(S mäandrierend < S gerade) = 0,49, gegen „gewunden, fest" 0,28. Mobil gedeckt
 146 Abschnitte, davon 31 mit Sinuosität > 1,3; Median-Gefälle der mobilen 2,1 %
@@ -234,7 +234,7 @@ Nachbarn. Mit Bank- und Laufkriterium verschwinden alle 25 Fälle.
    Flüsse mit 100–200 m³/s steil; Tieflandflüsse liegen bei 0,01–0,1 %. Hier
    entscheidet der vertikale Maßstab mit: 4000 m je Sim-Höhe macht schon kleine
    Höhenunterschiede steil. Eine frühere Fassung rechnete ω mit der gemalten
-   Breite (ω_sim, 17-fach über der Regime-Breite) und fand 99 % unter der
+   Breite (ω_sim, die gemalte Breite ist das 27-Fache der Regime-Breite) und fand 99 % unter der
    van-den-Berg-Schwelle; das war ein Artefakt der Breite (Review zu PR #301).
 7. **D8 und Gürtel decken sich nur zur Hälfte.** Ein Gürtel-Lauf deckt 41–73 %
    der Abschnitte (Stempel halbe Kanalbreite + 1 Zelle). Der Rest sind Strecken,
@@ -251,8 +251,9 @@ Nachbarn. Mit Bank- und Laufkriterium verschwinden alle 25 Fälle.
   tiefste Rinne weiter abseits, fällt ein Uferpunkt in den Kanal und die Tiefe
   zu klein aus (W/D zu groß). Die Zentrierung senkte das W/D der
   mäandrierenden Abschnitte um rund 10 %. Im Kerbtal misst die Tiefe die Talwand,
-  auf Deltaebenen 0 (20 von 309 Abschnitten, W/D unendlich, Mediane deshalb
-  schief).
+  auf Deltaebenen 0 (20 von 309 Abschnitten, W/D unendlich). Die Mediane
+  zählen diese Abschnitte als größtes W/D mit, wie die AUC; der Median der
+  mäandrierenden (99) enthält keinen davon.
 - Kleine Stichproben: 31 mäandrierende Abschnitte über neun Welten. Einzelne
   Seed-Jahre sind nicht belastbar.
 
