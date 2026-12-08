@@ -8318,20 +8318,42 @@ public final class Terrain {
         var hist = [Int](repeating: 0, count: bins)
         var total = 0
         let top = sea + span
+        // PERF: Der Zählpass läuft je Schritt zweimal über alle Zellen
+        // (Relief-Servo in `applyUplift`, Höhenbänder in `updateVegetation`).
+        // Ganzzahl-Zählungen sind reihenfolge-unabhängig: jeder Block zählt in
+        // sein eigenes Teil-Histogramm, die Summe der Teile ist exakt dasselbe
+        // Histogramm wie der serielle Lauf (bit-identische Quantile).
+        let cnt = heights.count
+        let blocks = cnt >= 65_536 ? 16 : 1
+        var part = [Int](repeating: 0, count: blocks * bins)
+        var partTotal = [Int](repeating: 0, count: blocks)
         heights.withUnsafeBufferPointer { hb in
-        hist.withUnsafeMutableBufferPointer { histb in
-            guard let ph = hb.baseAddress, let phist = histb.baseAddress else { return }
-            let cnt = hb.count
-            for k in 0..<cnt {
-                let v = ph[k]
-                guard v > sea && v.isFinite else { continue }
-                let b = v >= top
-                    ? bins - 1
-                    : min(bins - 1, max(0, Int((v - sea) / span * Double(bins))))
-                phist[b] += 1
-                total += 1
+        part.withUnsafeMutableBufferPointer { pb in
+        partTotal.withUnsafeMutableBufferPointer { tb in
+            guard let base = hb.baseAddress else { return }
+            // Swift 6 (Issue #201): jeder Block schreibt nur sein eigenes
+            // Teil-Histogramm `phist + c·bins` und `ptot[c]`, gelesen wird nur.
+            nonisolated(unsafe) let ph = base, pp = pb.baseAddress!, ptot = tb.baseAddress!
+            DispatchQueue.concurrentPerform(iterations: blocks) { c in
+                let phist = pp + c * bins
+                var t = 0
+                for k in (cnt * c / blocks)..<(cnt * (c + 1) / blocks) {
+                    let v = ph[k]
+                    guard v > sea && v.isFinite else { continue }
+                    let b = v >= top
+                        ? bins - 1
+                        : min(bins - 1, max(0, Int((v - sea) / span * Double(bins))))
+                    phist[b] += 1
+                    t += 1
+                }
+                ptot[c] = t
             }
-        }}
+        }}}
+        for c in 0..<blocks {
+            total += partTotal[c]
+            let o = c * bins
+            for b in 0..<bins { hist[b] += part[o + b] }
+        }
         guard total >= 20 else { return nil }
         var out = [Double](repeating: sea + span, count: probs.count)
         var cum = 0, next = 0
