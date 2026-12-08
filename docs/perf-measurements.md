@@ -3060,3 +3060,45 @@ Hintergrund: Der Vorläufer-PR #245 (Rechteck-Footprints, Paarvergleich über al
 
 Dauerhaft prüft `BeltParallelTests.testStaticStampPassesParallelMatchSerialOnARealWorld` den parallelen Pfad: Produktionswelt (Seed 1337, nach 600 Jahren), beide Chargen (`belt.fixedStamp`, `belt.finishProfile`) so wie `step()` sie bildet, seriell gegen parallel über `Terrain.fingerprint()`, 6 Runden; der Test verlangt, dass beide Chargen wirklich parallel laufen. Gegenprobe: mit einem absichtlich falschen Abhängigkeitsgraphen (alle Hüllen disjunkt) schlägt er in jeder Runde fehl. `testStaticStampHullBoundsReadsWritesAndMutationsForAllParts` prüft dazu je Einzellauf alle gelesenen und geschriebenen Zellen gegen die Hülle.
 
+
+## XX. Höhen-Histogramm in `landHeightQuantiles` parallel gezählt (Dezember 2026) — bit-identisch
+
+### Was geändert wurde
+
+`Terrain.landHeightQuantiles` zählt die Landhöhen in ein Histogramm (4096 Bins)
+und läuft je Schritt **zweimal** über alle 518.400 Zellen: über
+`reliefServoRate()` in `applyUplift` und über `updateHeightBands()` in
+`updateVegetation`. Der Zählpass lief seriell. Jetzt zählen 16 feste Blöcke
+(`DispatchQueue.concurrentPerform`) in eigene Teil-Histogramme, die danach
+aufsummiert werden. Ganzzahl-Zählungen hängen nicht von der Reihenfolge ab: das
+summierte Histogramm, `total` und damit alle Quantile sind exakt dieselben wie
+seriell. Unter 65.536 Zellen (Tests mit kleinen Feldern) bleibt es ein Block.
+Die frühere Fehlmessung „auf Roh-Puffern" (§I) betraf nur den Zugriffsweg,
+nicht die Parallelisierung.
+
+### Gemessen (Linux-VM, 4 Kerne, n = 720, Produktions-Config)
+
+Isoliert, Funktion alt (serielle Kopie) gegen neu im selben Prozess auf der
+gealterten Produktionswelt (Seed 1337, 100 × 100 Jahre), je Runde 100 Aufrufe
+je Fassung, Reihenfolge abwechselnd, Ergebnisse vorab auf Gleichheit geprüft:
+
+| Runde | alt Median (ms) | neu Median (ms) |
+| --- | --- | --- |
+| 1 | 0,774 | 0,397 |
+| 2 | 0,774 | 0,423 |
+| 3 | 0,778 | 0,456 |
+| 4 | 0,770 | 0,437 |
+| 5 | 0,821 | 0,437 |
+
+Je Aufruf rund −0,35 ms (−45 %), je Schritt zwei Aufrufe, also ~−0,7 ms. In
+`simperf --repeat 3` (interleaved, 4 Paare) sinken die beiden Pässe, die den
+Aufruf enthalten: `applyUplift` 1,48–1,69 → 1,04–1,49 ms, `updateVegetation`
+5,19–5,82 → 4,36–4,97 ms. Der Gesamtschritt (~135–145 ms) streut auf der VM
+zwischen Prozessläufen stärker als der Gewinn (~0,5 %); belastbar sind die
+isolierte Messung und die Pass-Zeilen.
+
+### Bit-Identität
+
+`simperf --hash` (Pro-Maschine-Vergleich; keine Hex-Werte im Repo) vor und nach
+der Änderung auf derselben Maschine identisch für Seed 1337 / dt = 100,
+Seed 1337 / dt = 15, Seed 42 / dt = 100 und Seed 20 / dt = 100.
