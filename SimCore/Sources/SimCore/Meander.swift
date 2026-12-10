@@ -1014,12 +1014,12 @@ extension MeanderState {
         // Bin-Gitter statt Dictionary (Allokationen, s. `applyBeltCutoffs`).
         let snap = channels
         let gw = max(1, Int(Double(config.n) * invCell) + 3)
-        var head = [Int32](repeating: -1, count: gw * gw)
-        var flatC: [Int32] = [], next: [Int32] = []
-        var flatNode: [MeanderNode] = [], flatWidth: [Double] = [], flatQEnd: [Double] = []
+        var headB = [Int32](repeating: -1, count: gw * gw)
+        var flatCB: [Int32] = [], nextB: [Int32] = []
+        var flatNodeB: [MeanderNode] = [], flatWidthB: [Double] = [], flatQEndB: [Double] = []
         let estCount = snap.reduce(0) { $0 + $1.nodes.count }
-        flatC.reserveCapacity(estCount); next.reserveCapacity(estCount)
-        flatNode.reserveCapacity(estCount); flatWidth.reserveCapacity(estCount); flatQEnd.reserveCapacity(estCount)
+        flatCB.reserveCapacity(estCount); nextB.reserveCapacity(estCount)
+        flatNodeB.reserveCapacity(estCount); flatWidthB.reserveCapacity(estCount); flatQEndB.reserveCapacity(estCount)
         @inline(__always) func bin(_ v: Double) -> Int { min(gw - 1, max(0, Int(v * invCell) + 1)) }
         // Mit Kopplung (#187) enden feste Läufe ohnehin an ihrem
         // D8-Zusammenfluss; neu heranrücken kann nur ein WANDERNDER Vorfluter.
@@ -1033,58 +1033,81 @@ extension MeanderState {
             for ni in 0..<limit {
                 let p = ch.nodes[ni]
                 let b = bin(p.z) * gw + bin(p.x)
-                next.append(head[b]); head[b] = Int32(flatC.count)
-                flatC.append(Int32(ci))
-                flatNode.append(p)
-                flatWidth.append(Self.beltWidthCells(discharge: ch.discharge[ni], config: config))
-                flatQEnd.append(qEnd)
+                nextB.append(headB[b]); headB[b] = Int32(flatCB.count)
+                flatCB.append(Int32(ci))
+                flatNodeB.append(p)
+                flatWidthB.append(Self.beltWidthCells(discharge: ch.discharge[ni], config: config))
+                flatQEndB.append(qEnd)
             }
         }
-        @inline(__always) func nearestBigger(_ ci: Int, _ p: MeanderNode, _ qaEnd: Double,
-                                             _ bA: Double, _ isTributary: Bool) -> (MeanderNode, Double)? {
-            var best: (MeanderNode, Double)? = nil
-            let bx = bin(p.x), bz = bin(p.z)
-            for zz in max(0, bz - 2)...min(gw - 1, bz + 2) {
-                let row = zz * gw
-                for xx in max(0, bx - 2)...min(gw - 1, bx + 2) {
-                    var e = head[row + xx]
-                    while e >= 0 {
-                        let idx = Int(e)
-                        let cj = Int(flatC[idx]); e = next[idx]
-                        guard cj != ci else { continue }
-                        let qbEnd = flatQEnd[idx]
-                        guard qbEnd > qaEnd || (qbEnd == qaEnd && cj < ci) else { continue }
-                        let o = flatNode[idx]
-                        let d = dist(p, o)
-                        let bB = flatWidth[idx]
-                        let reach = isTributary ? 0.5 * (bA + bB) : 2 * bB
-                        if d < reach, best == nil || d < best!.1 { best = (o, d) }
+        // Ab hier ist das Gitter fest (unveränderliche Kopien für die Arbeiter).
+        let head = headB, flatC = flatCB, next = nextB
+        let flatNode = flatNodeB, flatWidth = flatWidthB, flatQEnd = flatQEndB
+        // PERF: Die Suche je Lauf liest nur `snap` und das feste Gitter und
+        // bestimmt allein das Ergebnis DIESES Laufs (Kürzung bzw. Endknoten) —
+        // die Läufe sind also unabhängig und laufen parallel; geschrieben wird
+        // danach seriell in Laufreihenfolge. Bit-identisch zur seriellen
+        // Schleife: dieselben Vergleiche je Lauf, `channels[ci]` war dort beim
+        // Lesen ohnehin noch `snap[ci]` (nur der eigene Durchlauf ändert ihn).
+        enum Attach: Sendable { case keep, cut(RiverChannel), end(Int, MeanderNode) }
+        var results = [Attach](repeating: .keep, count: snap.count)
+        results.withUnsafeMutableBufferPointer { rb in
+            // Swift 6 (Issue #201): jeder Arbeiter schreibt nur seinen Index `ci`.
+            nonisolated(unsafe) let pr = rb.baseAddress!
+            DispatchQueue.concurrentPerform(iterations: snap.count) { ci in
+                @inline(__always) func binL(_ v: Double) -> Int { min(gw - 1, max(0, Int(v * invCell) + 1)) }
+                @inline(__always) func nearestBigger(_ ci: Int, _ p: MeanderNode, _ qaEnd: Double,
+                                                     _ bA: Double, _ isTributary: Bool) -> (MeanderNode, Double)? {
+                    var best: (MeanderNode, Double)? = nil
+                    let bx = binL(p.x), bz = binL(p.z)
+                    for zz in max(0, bz - 2)...min(gw - 1, bz + 2) {
+                        let row = zz * gw
+                        for xx in max(0, bx - 2)...min(gw - 1, bx + 2) {
+                            var e = head[row + xx]
+                            while e >= 0 {
+                                let idx = Int(e)
+                                let cj = Int(flatC[idx]); e = next[idx]
+                                guard cj != ci else { continue }
+                                let qbEnd = flatQEnd[idx]
+                                guard qbEnd > qaEnd || (qbEnd == qaEnd && cj < ci) else { continue }
+                                let o = flatNode[idx]
+                                let d = dist(p, o)
+                                let bB = flatWidth[idx]
+                                let reach = isTributary ? 0.5 * (bA + bB) : 2 * bB
+                                if d < reach, best == nil || d < best!.1 { best = (o, d) }
+                            }
+                        }
+                    }
+                    return best
+                }
+                let ch = snap[ci]
+                let c = ch.nodes.count
+                guard c >= 3 else { return }
+                let qaEnd = ch.discharge.last ?? 0
+                // Mündung in einen größeren Lauf: erster Knoten (ab Index 2) in Reichweite.
+                for j in 2..<c {
+                    let q = ch.discharge[j]
+                    let bA = Self.beltWidthCells(discharge: q, config: config)
+                    if let (o, _) = nearestBigger(ci, ch.nodes[j], qaEnd, bA, true) {
+                        var nodes = Array(ch.nodes[0...j]), dis = Array(ch.discharge[0...j])
+                        nodes[j] = o; dis[j] = q
+                        if j + 1 < c || nodes[j] != ch.nodes[j] {
+                            pr[ci] = .cut(RiverChannel(nodes: nodes, discharge: dis,
+                                                       born: ch.born.isEmpty ? [] : Array(ch.born[0...j])))
+                        }
+                        break
+                    }
+                    if j == c - 1, let (o, _) = nearestBigger(ci, ch.nodes[j], qaEnd, bA, false) {
+                        pr[ci] = .end(j, o)   // angeschlossenes Ende folgt dem Vorfluter
                     }
                 }
             }
-            return best
         }
-        for ci in channels.indices {
-            let ch = channels[ci]
-            let c = ch.nodes.count
-            guard c >= 3 else { continue }
-            let qaEnd = snap[ci].discharge.last ?? 0
-            // Mündung in einen größeren Lauf: erster Knoten (ab Index 2) in Reichweite.
-            for j in 2..<c {
-                let q = ch.discharge[j]
-                let bA = Self.beltWidthCells(discharge: q, config: config)
-                if let (o, _) = nearestBigger(ci, ch.nodes[j], qaEnd, bA, true) {
-                    var nodes = Array(ch.nodes[0...j]), dis = Array(ch.discharge[0...j])
-                    nodes[j] = o; dis[j] = q
-                    if j + 1 < c || nodes[j] != ch.nodes[j] {
-                        channels[ci] = RiverChannel(nodes: nodes, discharge: dis,
-                                                    born: ch.born.isEmpty ? [] : Array(ch.born[0...j]))
-                    }
-                    break
-                }
-                if j == c - 1, let (o, _) = nearestBigger(ci, ch.nodes[j], qaEnd, bA, false) {
-                    channels[ci].nodes[j] = o   // angeschlossenes Ende folgt dem Vorfluter
-                }
+        for ci in results.indices {
+            switch results[ci] {
+            case .keep: break
+            case .cut(let ch): channels[ci] = ch
+            case .end(let j, let o): channels[ci].nodes[j] = o
             }
         }
     }

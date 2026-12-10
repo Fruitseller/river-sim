@@ -3060,3 +3060,55 @@ Hintergrund: Der Vorläufer-PR #245 (Rechteck-Footprints, Paarvergleich über al
 
 Dauerhaft prüft `BeltParallelTests.testStaticStampPassesParallelMatchSerialOnARealWorld` den parallelen Pfad: Produktionswelt (Seed 1337, nach 600 Jahren), beide Chargen (`belt.fixedStamp`, `belt.finishProfile`) so wie `step()` sie bildet, seriell gegen parallel über `Terrain.fingerprint()`, 6 Runden; der Test verlangt, dass beide Chargen wirklich parallel laufen. Gegenprobe: mit einem absichtlich falschen Abhängigkeitsgraphen (alle Hüllen disjunkt) schlägt er in jeder Runde fehl. `testStaticStampHullBoundsReadsWritesAndMutationsForAllParts` prüft dazu je Einzellauf alle gelesenen und geschriebenen Zellen gegen die Hülle.
 
+
+## XX. Zuflüsse an Vorfluter anbinden: Suche je Lauf parallel (`belt.attach`) (Dezember 2026) — Pass −55 %, Schritt im Rauschen, bit-identisch
+
+### Was geändert wurde
+
+`MeanderState.attachTributaries` sucht für jeden Lauf den ersten Knoten, an dem
+er einem größeren Vorfluter nahekommt, und kürzt ihn dort bzw. setzt seinen
+Endknoten nach (Abschnitt IX). Die Suche las bisher seriell, Lauf für Lauf.
+Sie liest aber nur die unveränderte Kopie `snap` und das daraus gebaute
+Bin-Gitter, und ihr Ergebnis betrifft allein den eigenen Lauf: `channels[ci]`
+war beim Lesen auch in der seriellen Schleife immer noch `snap[ci]`, weil nur
+der eigene Durchlauf ihn ändert. Die Läufe sind damit unabhängig.
+
+Jetzt rechnet `DispatchQueue.concurrentPerform` je Lauf das Ergebnis
+(`keep` / `cut(RiverChannel)` / `end(j, Knoten)`) in einen eigenen Platz; die
+Übernahme nach `channels` läuft danach seriell in Laufreihenfolge. Vergleiche,
+Reihenfolge der Kandidaten und Arithmetik je Lauf sind unverändert. Der Aufbau
+des Bin-Gitters bleibt seriell (seine Verkettung hängt an der Einfüge-
+Reihenfolge).
+
+### Gemessen
+
+Linux-VM (AMD EPYC Genoa, 4 Kerne), Release, Produktions-Config (`n = 720`,
+Seed 1337, 100 × 100 J. Vorlauf, 30 Schritte à dt = 100); beide Binärdateien
+vorab gebaut, `simperf --repeat 3`, sechs Runden, Reihenfolge ab Runde 4
+gewechselt. Pass-Wert aus dem letzten Block, Schritt als Block-Minimum.
+
+| Runde, Reihenfolge | Schritt-Min alt → neu (ms) | `belt.attach` alt → neu (ms) |
+| --- | --- | --- |
+| 1, alt → neu | 121,7 → 125,2 | 1,47 → 0,69 |
+| 2, alt → neu | 132,3 → 133,5 | 1,78 → 0,83 |
+| 3, alt → neu | 131,6 → 128,7 | 1,72 → 0,67 |
+| 4, neu → alt | 128,1 → 125,4 | 1,88 → 0,76 |
+| 5, neu → alt | 132,2 → 129,4 | 1,62 → 0,68 |
+| 6, neu → alt | 125,8 → 127,9 | 1,49 → 0,67 |
+
+- `belt.attach`: Median der gepaarten Differenzen **−0,94 ms (−55 %)**, 6/6
+  Runden schneller, die Wertebereiche überlappen nicht (alt 1,47–1,88, neu
+  0,67–0,83).
+- Schritt: die erwarteten −0,9 ms (0,7 %) liegen unter dem Prozess-Rauschen der
+  VM (±5 %); die Schritt-Minima streuen in beide Richtungen. Belastbar ist das
+  Pass-Delta.
+- Auf dem 16-Kern-Referenz-Mac nicht gegengemessen (vgl. Abschnitt XIX: ein
+  Gewinn auf 4 Kernen trägt sich nicht von selbst auf 16).
+
+### Bit-Identität
+
+`simperf --hash` (Produktions-Config, Seed 1337, dt = 100) vor und nach der
+Änderung auf derselben Maschine identisch. Der Hash deckt nur den
+Produktionszweig mit Gürtel-Kopplung (`meanderBeltCoupling`, nur wandernde Läufe
+im Gitter) ab; der Zweig ohne Kopplung läuft durch denselben, unveränderten
+Such-Code, wird vom Mess-Harness aber nicht ausgeführt.
