@@ -255,6 +255,7 @@ final class CalibrationRegistryTests: XCTestCase {
         .contract: [
             "heightScale": .scalar(RenderContract.heightScale),
             "riverLift": .scalar(RenderContract.riverLift),
+            "defaultSeed": .scalar(Double(RenderContract.defaultSeed)),
         ],
     ]
 

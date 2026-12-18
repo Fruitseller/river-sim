@@ -40,9 +40,10 @@ public enum RenderContract {
     /// Stelle, und beide müssen deutlich kleiner bleiben als dieser Wert.
     public static let riverLift = 0.35
 
-    /// Start-Seed der Welt. Zwei Schichten legen ihn fest: `Main.gd` zeigt und
-    /// verwürfelt ihn („Neue Welt"), die GDExtension baut ihr erstes `Terrain`
-    /// damit. Beide lesen dieselbe Zahl, damit die angezeigte Welt und der
+    /// Start-Seed der Welt. Zwei Schichten brauchen ihn: die GDExtension baut
+    /// ihr erstes `Terrain` damit, `Main.gd` zeigt und verwürfelt ihn („Neue
+    /// Welt") und holt ihn dafür aus der Register-Gruppe `contract` (#253).
+    /// Beide lesen dieselbe Zahl, damit die angezeigte Welt und der
     /// angezeigte Seed dieselben bleiben.
     public static let defaultSeed: UInt32 = 1337
 }
