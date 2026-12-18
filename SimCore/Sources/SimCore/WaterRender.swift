@@ -1920,8 +1920,11 @@ public enum WaterRender {
     /// Sichtbarer Breiten-Anteil eines Bands mit Deckkraft `alpha`
     /// (Vertex-Alpha): `water.gdshader` schrumpft den Querschnitt statt ihn
     /// durchsichtig zu machen, `visible = smoothstep(lo, hi, presence)`.
-    /// Spiegel der Shader-Literale (Wächter `RenderContractTests`); gelesen
-    /// von `RiverRibbonRenderer.bandVisibleCoverage` (Look-Iteration 12).
+    /// Der Shader liest das Fenster als `water_ribbon_visible_lo/hi` über das
+    /// Kalibrier-Register (#284; Wächter `CalibrationRegistryTests`, die
+    /// Formel im Shader `CanopyTests`); gelesen außerdem von
+    /// `RiverRibbonRenderer.bandVisibleCoverage` (Look-Iteration 12) und
+    /// `CorridorProfile.lidPresence`.
     public static let ribbonVisibleLo = 0.05
     /// s. `ribbonVisibleLo`.
     public static let ribbonVisibleHi = 0.75

@@ -97,6 +97,8 @@ uniform float water_ribbon_still_lo;
 uniform float water_ribbon_still_hi;
 uniform float water_ribbon_delta_lo;
 uniform float water_ribbon_delta_hi;
+uniform float water_ribbon_visible_lo;
+uniform float water_ribbon_visible_hi;
 uniform float water_fresnel_exponent;
 uniform float water_opacity_shallow;
 uniform float water_opacity_deep;
@@ -283,8 +285,8 @@ void fragment() {
 	// Glasrohr. Seit dem Review zu #174 schrumpft der GANZE Querschnitt
 	// (Ufer und Wasser): vorher wurde nur das Wasser schmaler, das nasse Ufer
 	// blieb voll breit und lag bei ausgeblendeten Bändern als leere dunkle
-	// Rinne im Gelände. Das Fenster ist eine eigene Optik-Zahl dieses
-	// Shaders, keine WaterRender-Konstante.
+	// Rinne im Gelände. Das Fenster (WaterRender.ribbonVisibleLo/Hi) teilt
+	// das Band mit der Waldsperre und dem Korridor auf der CPU-Seite.
 	// Mündung ins Meer (#174): ab der Wasserlinie blendet das Band über wenige
 	// Zellen weich in die Meeresfarbe und Deckkraft 0 aus, statt mit gerader
 	// Kante über dem türkisen Schelf abzubrechen. Der Ufersaum (Bank) entfällt im Meer.
@@ -296,7 +298,7 @@ void fragment() {
 	float in_sea = clamp((sea_level - h_terrain) / max(water_ocean_depth_span * 0.1, 1e-5), 0.0, 1.0);
 
 	float presence = clamp(v_alpha, 0.0, 1.0);
-	float visible = smoothstep(0.05, 0.75, mix(presence, 1.0, in_sea));
+	float visible = calib_window(water_ribbon_visible_lo, water_ribbon_visible_hi, mix(presence, 1.0, in_sea));
 	// Ableitungen VOR jedem bedingten Pfad (s. ocean.gdshader).
 	float across_band = 1.0 - abs(UV.x * 2.0 - 1.0); // 0 = Bandkante, 1 = Mitte
 	float across = clamp((across_band - (1.0 - visible)) / max(visible, 1e-3), 0.0, 1.0);

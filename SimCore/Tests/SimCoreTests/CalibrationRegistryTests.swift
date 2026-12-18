@@ -59,6 +59,8 @@ final class CalibrationRegistryTests: XCTestCase {
             "water_ribbon_still_hi": .scalar(WaterRender.ribbonStillHi),
             "water_ribbon_delta_lo": .scalar(WaterRender.ribbonDeltaLo),
             "water_ribbon_delta_hi": .scalar(WaterRender.ribbonDeltaHi),
+            "water_ribbon_visible_lo": .scalar(WaterRender.ribbonVisibleLo),
+            "water_ribbon_visible_hi": .scalar(WaterRender.ribbonVisibleHi),
             "water_fresnel_exponent": .scalar(WaterRender.fresnelExponent),
             "water_opacity_shallow": .scalar(WaterRender.waterOpacityShallow),
             "water_opacity_deep": .scalar(WaterRender.waterOpacityDeep),

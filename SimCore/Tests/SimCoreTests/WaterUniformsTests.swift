@@ -35,6 +35,8 @@ final class WaterUniformsTests: XCTestCase {
     private static let ribbonScalars = [
         "water_ribbon_still_lo", "water_ribbon_still_hi",
         "water_ribbon_delta_lo", "water_ribbon_delta_hi",
+        // Sichtbarer Breiten-Anteil aus der Deckkraft (#284).
+        "water_ribbon_visible_lo", "water_ribbon_visible_hi",
     ]
     private static let opticsScalars = [
         "water_fresnel_exponent", "water_roughness", "water_specular",
