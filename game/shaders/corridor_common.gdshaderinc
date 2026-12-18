@@ -3,7 +3,9 @@
 //
 // Erwartet vom einbindenden Shader die Felder height_tex/height_prev_tex,
 // height_blend, world_size und grid_n (dieselben, die Main.gd für Band und
-// Terrain spiegelt) sowie die Uniform corridor_hscale.
+// Terrain spiegelt) sowie die Uniform corridor_hscale. Den Deckel-Abstand
+// (water_corridor_lid_clearance, Kalibrier-Register) deklarieren und lesen
+// die einbindenden Shader selbst.
 //
 // Zwei Kunstgriffe, beide nur Darstellung:
 //
@@ -33,9 +35,8 @@ uniform float corridor_viewport_h = 1080.0;
 const float CORRIDOR_MIN_WATER_PX = 5.0;   // Wasserbreite in der Totalen, Bildpunkte
 const float CORRIDOR_MAX_WIDEN = 3.5;      // höchstens so viel breiter als echt
 const float CORRIDOR_DEPTH_KEEP = 0.08;    // Anteil der wahren Tiefe hinter dem Deckel …
-const float CORRIDOR_DEPTH_KEEP_MAX = 0.008; // … höchstens so weit unter dem Deckel (Welt-Y, < Abstand/2)
+const float CORRIDOR_DEPTH_KEEP_MAX = 0.008; // … höchstens so weit unter dem Deckel (Welt-Y, < water_corridor_lid_clearance/2)
 const float CORRIDOR_LID_REACH = 3.0;      // Deckelpunkt höchstens (Deckel − Punkt) × so weit vor dem Punkt
-const float CORRIDOR_LID_CLEAR = 0.02;     // = CorridorProfile.lidClearance
 const float CORRIDOR_PRESENCE_LO = 0.35;  // Korridor blendet ab dieser Band-Deckkraft ein …
 const float CORRIDOR_PRESENCE_HI = 0.85;  // … voll ab dieser
 

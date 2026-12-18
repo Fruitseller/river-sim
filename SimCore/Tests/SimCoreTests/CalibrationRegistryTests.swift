@@ -1,6 +1,6 @@
 import XCTest
 @testable import SimCore
-import SimRender
+@testable import SimRender
 
 /// Wächter für das Kalibrier-Register der Brücke (Issue #213).
 ///
@@ -121,6 +121,7 @@ final class CalibrationRegistryTests: XCTestCase {
             "water_ribbon_waterline_scale": .scalar(WaterRender.ribbonWaterlineScale),
             "water_corridor_shore": .scalar(WaterRender.corridorShoreFraction),
             "water_corridor_shore_bend": .scalar(WaterRender.corridorShoreBendShift),
+            "water_corridor_lid_clearance": .scalar(CorridorProfile.lidClearance),
             "water_ribbon_bank_opacity": .scalar(WaterRender.ribbonBankOpacity),
             "water_ribbon_ripple_frequency": .scalar(WaterRender.ribbonRippleFrequency),
             "water_ribbon_ripple_amplitude": .scalar(WaterRender.ribbonRippleAmplitude),

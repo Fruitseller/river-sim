@@ -129,7 +129,11 @@ enum CorridorProfile {
     static func maxReachCells(halfWidthCells hw: Double) -> Double {
         hw + 0.5 + Double(WaterRender.protectSeamCells) - maskMarginCells
     }
-    /// Deckel über der höchsten Geländehöhe im Querschnitt (Welt-Y).
+    /// Deckel über der höchsten Geländehöhe im Querschnitt (Welt-Y). Die
+    /// Shader heben den Deckel an verbreiterten Kanten um denselben Abstand
+    /// über das Gelände: `water_corridor_lid_clearance` über das
+    /// Kalibrier-Register (#261). `CORRIDOR_DEPTH_KEEP_MAX` in
+    /// `corridor_common.gdshaderinc` muss unter der Hälfte davon bleiben.
     static let lidClearance = 0.02
     /// Höchstens so weit (Welt-Y) liegt der Deckel über dem Wasserspiegel.
     /// In einer Schlucht stieg die Uferkante sonst die Felswand hoch und der

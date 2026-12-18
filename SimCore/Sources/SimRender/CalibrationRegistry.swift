@@ -8,8 +8,9 @@ import SimCore
 ///
 /// Das Register vergibt nur NAMEN. Die einzige Quelle der Zahlen bleiben die
 /// SimCore-Verträge (`WaterRender`, `ReliefRender`, `CanopyRender`,
-/// `MaterialRender`, `RenderContract`); eine eigene Zahl hier wäre wieder die
-/// Kopie, die #51/#92 abgeschafft haben.
+/// `MaterialRender`, `RenderContract`) bzw. die Profil-Konstanten des
+/// Korridors (`CorridorProfile`, hier in SimRender); eine eigene Zahl hier
+/// wäre wieder die Kopie, die #51/#92 abgeschafft haben.
 ///
 /// Zwei Arten von Gruppen (`Group.isUniform`):
 ///  - Uniform-Gruppen (`water`, `relief`, `canopy`, `material`, `spray`): jeder Name
@@ -160,6 +161,8 @@ public enum CalibrationRegistry {
         ("water_ribbon_waterline_scale", WaterRender.ribbonWaterlineScale),
         ("water_corridor_shore", WaterRender.corridorShoreFraction),
         ("water_corridor_shore_bend", WaterRender.corridorShoreBendShift),
+        // Abstand des Deckels über dem Gelände (#261).
+        ("water_corridor_lid_clearance", CorridorProfile.lidClearance),
         ("water_ribbon_bank_opacity", WaterRender.ribbonBankOpacity),
         ("water_ribbon_ripple_frequency", WaterRender.ribbonRippleFrequency),
         ("water_ribbon_ripple_amplitude", WaterRender.ribbonRippleAmplitude),
