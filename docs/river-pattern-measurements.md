@@ -306,16 +306,19 @@ Auf dem Mac entstehen andere Welten als auf der agentbox (System-libm), daher
 **Ergebnis** (alle Welten, 1000-Jahr-Schritt, Höhen im Physik-Maßstab je
 1000 Jahre und aktive Kanalzelle):
 
-| Gefälle | Abschnitte | ω_v Median (W/m²) | aktiv | Gate zu wegen `areaMFD` | lagert ab | Ablagerung (m) | Abtrag (m) | über Spiegel gehoben | Bank-Deckel greift | Scour-Deckel greift | Bankbreite Median / P90 (Zellen) | Querschnitte mit Bank zwischen Fäden ≥ Kriterium |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| < 1 % | 110 | 192 | 20 % | 79 % | 21 % | +0,86 | −0,70 | 11,9 % | 7,5 % | 67 % | 1 / 2 | 13 / 3120 (0,4 %) |
-| 1–2 % | 78 | 571 | 27 % | 73 % | 25 % | +1,57 | −1,48 | 15,2 % | 11,4 % | 60 % | 1 / 2 | 24 / 2259 (1,1 %) |
-| 2–4 % | 92 | 791 | 30 % | 69 % | 28 % | +2,38 | −2,07 | 18,3 % | 14,4 % | 55 % | 1 / 2 | 44 / 2566 (1,7 %) |
-| ≥ 4 % | 37 | 1728 | 31 % | 68 % | 30 % | +3,33 | −3,61 | 17,7 % | 15,8 % | 55 % | 1 / 2 | 13 / 1031 (1,3 %) |
-| alle | 317 | 584 | 26 % | 74 % | 25 % | +1,87 | −1,74 | 15,6 % | 12,3 % | 59 % | 1 / 2 | 94 / 8976 (1,0 %) |
+| Gefälle | Abschnitte | ω_v Median (W/m²) | aktiv | Gate zu wegen `areaMFD` | lagert ab | Ablagerung (m) | Abtrag (m) | über Spiegel gehoben | Bank-Deckel greift | Scour-Deckel greift | unverändert (davon Bank voll / Scour-Deckel 0) | Bankbreite Median / P90 (Zellen) | Querschnitte mit Bank zwischen Fäden ≥ Kriterium |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| < 1 % | 110 | 192 | 20 % | 79 % | 21 % | +0,86 | −0,70 | 11,9 % | 7,5 % | 67 % | 32 % (2 % / 99 %) | 1 / 2 | 13 / 3120 (0,4 %) |
+| 1–2 % | 78 | 571 | 27 % | 73 % | 25 % | +1,57 | −1,48 | 15,2 % | 11,4 % | 60 % | 11 % (13 % / 91 %) | 1 / 2 | 24 / 2259 (1,1 %) |
+| 2–4 % | 92 | 791 | 30 % | 69 % | 28 % | +2,38 | −2,07 | 18,3 % | 14,4 % | 55 % | 7 % (22 % / 81 %) | 1 / 2 | 44 / 2566 (1,7 %) |
+| ≥ 4 % | 37 | 1728 | 31 % | 68 % | 30 % | +3,33 | −3,61 | 17,7 % | 15,8 % | 55 % | 3 % (23 % / 80 %) | 1 / 2 | 13 / 1031 (1,3 %) |
+| alle | 317 | 584 | 26 % | 74 % | 25 % | +1,87 | −1,74 | 15,6 % | 12,3 % | 59 % | 15 % (8 % / 94 %) | 1 / 2 | 94 / 8976 (1,0 %) |
 
 „Bank-Deckel" ist der Anteil an den ablagernden Zellen, „Scour-Deckel" der an
-den abtragenden. Die Prozente „aktiv" und „Gate zu" beziehen sich auf alle
+den abtragenden. „unverändert" sind aktive Zellen ohne Höhenänderung; davon
+liegt ein Teil schon auf `hf + braidBarHeight` (Bank voll, Ablagerung 0), und
+bei den meisten liegt kein Empfänger mit tieferem `hf` auch in `h` tiefer
+(Scour-Deckel 0). Die Prozente „aktiv" und „Gate zu" beziehen sich auf alle
 Kanalzellen, die übrigen auf die aktiven.
 
 1. **Das Gate ist auf steilen Strecken offen.** Aktiv ist der Faden selbst, auf
@@ -328,11 +331,18 @@ Kanalzellen, die übrigen auf die aktiven.
    ab 2 % Gefälle mehr als darunter; die Ablagerung wächst mit dem Gefälle
    (+0,86 m auf +3,33 m je 1000 Jahre). Fracht und Kapazität liegen dicht
    beieinander (Median Fracht/Kapazität 0,92, flach 1,02, ab 4 % 0,89).
-3. **Die Deckel halten ihn nicht auf.** Der Bank-Deckel greift bei 8–16 % der
-   Ablagerungen; dann steht die Bank 24 m über dem Spiegel, das Kriterium
-   verlangt ~4 m. Der Scour-Deckel greift bei 55–67 % der Abtragszellen, im
-   100-Jahr-Schritt (unten) nur noch bei 13–26 %, und Bänke zwischen Fäden
-   sind dann noch seltener.
+3. **Auf steilen Strecken halten die Deckel ihn nicht auf.** Der Bank-Deckel
+   greift bei 8–16 % der Ablagerungen; dann steht die Bank 24 m über dem
+   Spiegel, das Kriterium verlangt ~4 m. Der Scour-Deckel greift bei 55–67 %
+   der Abtragszellen, im 100-Jahr-Schritt (unten) nur noch bei 13–26 %, und
+   Bänke zwischen Fäden sind dann noch seltener. Diese Quoten zählen nur Zellen
+   mit Höhenänderung. Rechnet man die unveränderten Zellen mit einem Deckel
+   bei 0 dazu, hält der Bank-Deckel ab 4 % Gefälle 5,4 % der aktiven Zellen
+   (30 % · 15,8 % + 3 % · 23 %; unter 1 %: 2,2 %), der Scour-Deckel höchstens
+   39 % (unter 1 %: höchstens 63 %; „höchstens", weil eine unveränderte Zelle
+   ohne tieferen Empfänger nicht abtragen wollen muss). Auf den steilen
+   Strecken ändert das die Folgerung nicht; auf flachen ist ein Drittel der
+   aktiven Zellen gegen Abtrag gesperrt (Review zu #313).
 4. **Die Bänke sind eine Zelle breit** (Median 1, P90 2, größte 11 Zellen),
    also 156 m. 19 % der Bänke sind Mittelbänke (908 von 4717), Median 2,7 m,
    P90 16,6 m über dem höheren Nachbarn; 403 erreichen die Bankhöhe aus #289.
@@ -357,7 +367,8 @@ Kanalzellen, die übrigen auf die aktiven.
 
 **Gegenprobe 100-Jahr-Schritt** (`RS_BRAID_DT=100`, nur der gemessene Schritt
 kürzer, 338 Abschnitte): Scour-Deckel 18 % statt 59 %, Bank-Deckel 0,7 % statt
-12,3 %, Mittelbänke im Median 0,9 m UNTER dem höheren Nachbarn, Bank zwischen
+12,3 %, unverändert 14 % der aktiven Zellen (davon 2 % Bank voll, 99 %
+Scour-Deckel 0), Mittelbänke im Median 0,9 m UNTER dem höheren Nachbarn, Bank zwischen
 Fäden in 23 von 9385 Querschnitten (0,2 %). Je 1000 Jahre gerechnet setzt der
 Pass dabei dreimal so viel um (Ablagerung +5,6 statt +1,9 m); das ist der
 benannte Schrittweiten-Rest des Scour-Deckels (AGENTS.md), keine neue
