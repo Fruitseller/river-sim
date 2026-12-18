@@ -129,19 +129,42 @@ public enum RiverSpray {
             stays[b] = top
         }
         var drop = [Double](repeating: 0, count: m)
-        var score = [Double](repeating: 0, count: m)
         for a in 0..<m where usable[a] {
             let y = Double(center[a].y)
             var b = a + 1
             while b < m, usable[b], arc[b] - arc[a] <= reach { drop[a] = max(drop[a], y - stays[b]); b += 1 }
-            // Rangfolge im Mindestabstand nach Fallhöhe × Ausblendung, also
-            // nach demselben Maß wie die Rate: ein halb ausgeblendeter
-            // Stützpunkt verdrängt keine voll sichtbare Stufe (Review #302).
-            score[a] = drop[a] * fade(Double(mesh.colors[lo + 2 * a].w))
+        }
+        // Kante und Fall je Stützpunkt VOR der Maximum-Suche: Die Fallhöhe
+        // gilt ab jedem Stützpunkt, von dem aus die Stufe in Reichweite
+        // liegt; die Quelle gehört an die Kante selbst, in Fallrichtung
+        // weiter, solange das Wasser noch oben steht. Gemessen wurde ab `a`;
+        // die Kante liegt bis zu `lipTolerance · dropMin` tiefer, um so viel
+        // ist der Fall ab ihr kürzer. Nur wo die Stufe ab der Kante die
+        // Schwelle hält, ist der Stützpunkt Kandidat (`score` ≥ 0). Ein
+        // Stützpunkt, dessen Kante sie verfehlt, verdrängt sonst gültige
+        // Stufen im Mindestabstand, ohne selbst zu sprühen (Review #302).
+        var lip = [Int](repeating: 0, count: m)
+        var fall = [Double](repeating: 0, count: m)
+        var score = [Double](repeating: -1, count: m)
+        for a in 0..<m where drop[a] >= SprayRender.dropMin {
+            var l = a
+            while l + 1 < m, usable[l + 1],
+                  Double(center[a].y - center[l + 1].y) < lipTolerance * SprayRender.dropMin {
+                l += 1
+            }
+            lip[a] = l
+            fall[a] = drop[a] - Double(center[a].y - center[l].y)
+            // Rangfolge im Mindestabstand nach dem Maß, das die Quelle
+            // tatsächlich trägt: Fall ab der Kante × Ausblendung an der Kante.
+            // Ein halb ausgeblendeter Stützpunkt verdrängt so keine voll
+            // sichtbare Stufe (Review #302).
+            if fall[a] >= SprayRender.dropMin {
+                score[a] = fall[a] * fade(Double(mesh.colors[lo + 2 * l].w))
+            }
         }
         let spacing = SprayRender.spacingCells * cs
         var out: [SprayEmitter] = []
-        for a in 0..<m where drop[a] >= SprayRender.dropMin {
+        for a in 0..<m where score[a] >= 0 {
             // Größtes lokales Maximum im Mindestabstand (bei Gleichstand der
             // erste Stützpunkt, damit flache Plateaus nicht doppelt zählen).
             var isMax = true
@@ -150,19 +173,7 @@ public enum RiverSpray {
             b = a + 1
             while isMax, b < m, arc[b] - arc[a] < spacing { if score[b] > score[a] { isMax = false }; b += 1 }
             guard isMax else { continue }
-            // Die Fallhöhe gilt ab jedem Stützpunkt, von dem aus die Stufe in
-            // Reichweite liegt; die Quelle gehört an die Kante selbst: in
-            // Fallrichtung weiter, solange das Wasser noch oben steht.
-            var lip = a
-            while lip + 1 < m, usable[lip + 1],
-                  Double(center[a].y - center[lip + 1].y) < lipTolerance * SprayRender.dropMin {
-                lip += 1
-            }
-            // Gemessen wurde ab `a`; die Kante liegt bis zu `lipTolerance ·
-            // dropMin` tiefer, um so viel ist der Fall ab ihr kürzer.
-            let fall = drop[a] - Double(center[a].y - center[lip].y)
-            // Ab der Kante muss die Stufe die Schwelle weiter erfüllen.
-            guard fall >= SprayRender.dropMin else { continue }
+            let lip = lip[a], fall = fall[a]
             // Fallrichtung: Bandtangente zum nächsten Stützpunkt stromab.
             let next = min(m - 1, lip + 1)
             var dx = center[next].x - center[lip].x, dz = center[next].z - center[lip].z

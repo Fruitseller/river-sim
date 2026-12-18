@@ -35,8 +35,9 @@ public enum SprayRender {
     /// das Band an einer Kante endet und tiefer weiterläuft (`emitRibbon`
     /// legt jede Kante auf ihr Gelände). Dort zeigt das Band einen stumpfen
     /// Absatz, den die Gischt verdecken soll. Gewählt nach den Bildern
-    /// (Seed 7, Jahr 20.000, `docs/look/river-spray/`): 50 Quellen; die in
-    /// Nahsicht geprüften sitzen an sichtbaren Absätzen des Bands.
+    /// (Seed 7, Jahr 20.000, `docs/look/river-spray/`; die Quellenzahl je
+    /// Fassung der Auswahl steht dort unter § Auswahl). Die in Nahsicht
+    /// geprüften Quellen sitzen an sichtbaren Absätzen des Bands.
     public static let dropMin = 0.12
 
     /// Weg stromab (Zellen), über den die Fallhöhe gemessen wird. Kurz genug,
