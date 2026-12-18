@@ -4,8 +4,7 @@ extends SceneTree
 ## (b) RENDER: das Wasser-Overlay (frame["water"]) zeigt den neuen Lauf.
 ##   godot --headless --path game --script res://tests/pickaxe_repro.gd
 
-# Rohwert von FrameTrigger.settled (Main.gd FRAME_SETTLED).
-const FRAME_SETTLED := 0
+const Main = preload("res://scripts/Main.gd")
 
 var done := false
 
@@ -67,6 +66,7 @@ func _run() -> void:
 		if h[k] <= sea: # Küste erreicht
 			break
 		trench.append(k)
+	var pickaxe := Main.tool_mode("pickaxe")
 	for pass_i in range(24):
 		var h_now: PackedFloat32Array = sim.heights()
 		var open := 0
@@ -75,7 +75,7 @@ func _run() -> void:
 			var target := maxf(sea + 0.04, depth_start - 0.0015 * (idx + 1))
 			if h_now[k] > target:
 				open += 1
-				sim.brush(5, float(k % n), float(k / n), 0.3, 1.0, 0.0)
+				sim.brush(pickaxe, float(k % n), float(k / n), 0.3, 1.0, 0.0)
 		if open == 0:
 			break
 	sim.recomputeFlow()
@@ -139,7 +139,7 @@ func _run() -> void:
 	# Seit Issue #214 kommen Wasser und Bänder aus EINEM Frame (`renderFrame`,
 	# FRAME_SETTLED) — derselbe Weg wie Main.gd, inklusive der Kopplung: das
 	# Wasserfeld sieht die bandChannelFlags DIESES Baus.
-	var frame: Dictionary = sim.renderFrame(FRAME_SETTLED, 1.0)
+	var frame: Dictionary = sim.renderFrame(Main.FRAME_SETTLED, 1.0)
 	var wb: PackedByteArray = frame["water"]
 	var band_cells := {}
 	if frame.has("ribbons"):
@@ -212,7 +212,7 @@ func _run() -> void:
 	var spot_j := bj + 60 * di
 	var h3: PackedFloat32Array = sim.heights()
 	for r in range(20):
-		sim.brush(5, float(spot_i), float(spot_j), 10.0, 3.0, 0.0)
+		sim.brush(Main.tool_mode("pickaxe"), float(spot_i), float(spot_j), 10.0, 3.0, 0.0)
 	var h4: PackedFloat32Array = sim.heights()
 	var max_reach := 0
 	for off in range(1, 40):
@@ -232,7 +232,7 @@ func _run() -> void:
 ## #214 gibt es keinen Einzelschritt-Callable dafür mehr.
 func _trench_pond_depth(sim: Object, trench: Array[int]) -> float:
 	var hh: PackedFloat32Array = sim.heights()
-	var frame: Dictionary = sim.renderFrame(FRAME_SETTLED, 2.0)
+	var frame: Dictionary = sim.renderFrame(Main.FRAME_SETTLED, 2.0)
 	var hfx: PackedFloat32Array = (frame["filled"] as PackedByteArray).to_float32_array()
 	var s := 0.0
 	for k in trench:

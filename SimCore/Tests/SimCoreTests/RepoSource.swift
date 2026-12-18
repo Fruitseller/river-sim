@@ -74,6 +74,22 @@ enum RepoSource {
         return SourceProbe(joined, language: .swift, joinedFromMultipleFiles: true)
     }
 
+    /// Alle GDScript-Dateien unter `directory` (rekursiv), als Pfade relativ
+    /// zur Repo-Wurzel, sortiert. Für Wächter, die eine Regel über ALLE
+    /// Skripte legen statt über eine benannte Datei.
+    static func gdscripts(under directory: String) throws -> [String] {
+        let base = try root()
+        let enumerator = try XCTUnwrap(
+            FileManager.default.enumerator(atPath: base.appendingPathComponent(directory).path),
+            "\(directory) fehlt")
+        let paths = enumerator.compactMap { $0 as? String }
+            .filter { $0.hasSuffix(".gd") && !$0.hasPrefix(".godot/") }
+            .map { "\(directory)/\($0)" }
+            .sorted()
+        XCTAssertFalse(paths.isEmpty, "Keine GDScript-Dateien unter \(directory)")
+        return paths
+    }
+
     private static func root() throws -> URL {
         // #filePath = <repo>/SimCore/Tests/SimCoreTests/RepoSource.swift
         var root = URL(fileURLWithPath: #filePath)

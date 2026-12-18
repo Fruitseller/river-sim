@@ -284,4 +284,23 @@ final class RenderFrameTests: XCTestCase {
                            + "gehören in RenderState.frame (Issue #94)")
         }
     }
+
+    /// Außer `Main.gd` selbst kopiert kein Godot-Skript die Rohwerte von
+    /// `FrameTrigger` oder `BrushTool` (Issue #257): Tests und Werkzeuge nehmen
+    /// `Main.FRAME_*` und `Main.tool_mode(icon)`. Eine Zahl als Auslöser oder
+    /// Pinsel-Modus hielte sonst nur ein Kommentar mit Main zusammen.
+    func testGodotScriptsTakeTriggerAndToolValuesFromMain() throws {
+        for path in try RepoSource.gdscripts(under: "game") where path != "game/scripts/Main.gd" {
+            let probe = try RepoSource.probe(path)
+            XCTAssertEqual(probe.count(of: "const FRAME_"), 0,
+                           "\(path) deklariert eine eigene FRAME_*-Kopie — Main.FRAME_* lesen")
+            for pattern in [#"renderFrame\(\s*([0-9]+)"#,
+                            #"beginStep\([^,()]+,\s*([0-9]+)"#,
+                            #"\bbrush\(\s*([0-9]+)"#] {
+                XCTAssertEqual(try probe.captures(pattern: pattern), [],
+                               "\(path) übergibt eine Rohzahl (\(pattern)) — "
+                               + "Main.FRAME_* bzw. Main.tool_mode(icon) nehmen")
+            }
+        }
+    }
 }

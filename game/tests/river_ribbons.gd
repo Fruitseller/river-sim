@@ -16,11 +16,6 @@ extends SceneTree
 const BuildStamp = preload("res://scripts/BuildStamp.gd")
 const Main = preload("res://scripts/Main.gd")
 
-# Rohwerte von FrameTrigger (Main.gd FRAME_*; der Unicode-Vertrag dazu pinnt
-# SimCoreTests/RenderFrameTests.testMainUsesTheFrameTriggerValues). SETTLED
-# baut die Bänder ungedrosselt — genau der Weg, den Main.gd am Strich-Ende fährt.
-const FRAME_SETTLED := 0
-
 ## Monotone Uhr der Drosseln: aufsteigend, damit kein Deckel einen Frame schluckt.
 var now := 0.0
 
@@ -92,7 +87,7 @@ func _run() -> void:
 	# Dirty-Vertrag: vor dem ersten Build ist das Delta „riesig" (kein
 	# Vergleichsstand) — der erste Frame MUSS die Bänder bauen.
 	now += 1.0
-	var frame: Dictionary = sim.renderFrame(FRAME_SETTLED, now)
+	var frame: Dictionary = sim.renderFrame(Main.FRAME_SETTLED, now)
 	if not frame.has("ribbons"):
 		push_error("FAIL: erster Frame baut die Bänder nicht (Delta-Meldung versagt)")
 		quit(1)
@@ -105,7 +100,7 @@ func _run() -> void:
 	# `RenderStateTests` am `RiverRibbonRenderer`.)
 	var h_before: PackedFloat32Array = sim.heights()
 	now += 1.0
-	sim.renderFrame(FRAME_SETTLED, now)
+	sim.renderFrame(Main.FRAME_SETTLED, now)
 	var h_after: PackedFloat32Array = sim.heights()
 	if h_before != h_after:
 		push_error("FAIL: der Frame verändert die Sim-Höhen")
@@ -379,7 +374,7 @@ func _run() -> void:
 	# migrieren, das Delta übersteigt die Rebuild-Schwelle).
 	sim.step(1000.0)
 	now += 1.0
-	var d2: Dictionary = sim.renderFrame(FRAME_SETTLED, now)
+	var d2: Dictionary = sim.renderFrame(Main.FRAME_SETTLED, now)
 	print("delta_after_step=", "rebuild" if d2.has("ribbons") else "still")
 	if not d2.has("ribbons"):
 		push_error("FAIL: Migration meldet kein Delta")

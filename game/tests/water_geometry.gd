@@ -19,10 +19,6 @@ extends SceneTree
 const BuildStamp = preload("res://scripts/BuildStamp.gd")
 const Main = preload("res://scripts/Main.gd")
 
-# Rohwerte von FrameTrigger (Main.gd FRAME_*; der Unicode-Vertrag dazu pinnt
-# SimCoreTests/RenderFrameTests.testMainUsesTheFrameTriggerValues).
-const FRAME_SETTLED := 0
-
 # Vertragswerte aus SimCore/WaterRender.swift (dort begründet) — seit Issue #92
 # über die Brücke geholt (Gruppe `water_contract` des Kalibrier-Registers,
 # Issue #213) statt als eigene Konstanten kopiert; die Paarung Name ↔
@@ -108,7 +104,7 @@ func _run() -> void:
 		if strict and y >= 20000.0:
 			sim.recomputeFlow()
 			now += 1.0
-			var frame: Dictionary = sim.renderFrame(FRAME_SETTLED, now)
+			var frame: Dictionary = sim.renderFrame(Main.FRAME_SETTLED, now)
 			if frame.has("ribbons"):
 				banded = frame
 			if _has_kind(banded, kind_oxbow) and _has_kind(banded, kind_delta):
@@ -116,7 +112,7 @@ func _run() -> void:
 	years = y
 	sim.recomputeFlow()
 	now += 1.0
-	var frame: Dictionary = sim.renderFrame(FRAME_SETTLED, now)
+	var frame: Dictionary = sim.renderFrame(Main.FRAME_SETTLED, now)
 	if frame.has("ribbons"):
 		banded = frame
 	if banded.is_empty():
@@ -127,7 +123,7 @@ func _run() -> void:
 	var h_before: PackedFloat32Array = sim.heights()
 	var t0 := Time.get_ticks_usec()
 	now += 1.0
-	sim.renderFrame(FRAME_SETTLED, now)
+	sim.renderFrame(Main.FRAME_SETTLED, now)
 	var build_ms := (Time.get_ticks_usec() - t0) / 1000.0
 	if sim.heights() != h_before:
 		push_error("FAIL: der Frame verändert die Sim-Höhen")

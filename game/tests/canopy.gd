@@ -21,9 +21,6 @@ const BuildStamp = preload("res://scripts/BuildStamp.gd")
 const Main = preload("res://scripts/Main.gd")
 const SHADER := "res://shaders/terrain.gdshader"
 
-# Rohwert von FrameTrigger.settled (Main.gd FRAME_SETTLED).
-const FRAME_SETTLED := 0
-
 var failures := 0
 var main: Node
 var done := false
@@ -37,7 +34,7 @@ var frame_clock := 0.0
 ## bit-gleich zu dem, was Main hochgeladen hat.
 func _frame(sim: Object) -> Dictionary:
 	frame_clock += 1.0
-	return sim.renderFrame(FRAME_SETTLED, frame_clock)
+	return sim.renderFrame(Main.FRAME_SETTLED, frame_clock)
 
 func _initialize() -> void:
 	if not ClassDB.class_exists("SimNode"):
@@ -257,7 +254,7 @@ func _check_brush(main: Node) -> void:
 	var gx := float(cell % n)
 	var gz := float(cell / n)
 	for _r in 6:  # Einebnen nähert sich dem Ziel, ein Hieb reicht nicht
-		main.sim.brush(3, gx, gz, 4.0, 3.0, main.sea - 0.05)
+		main.sim.brush(Main.tool_mode("flatten"), gx, gz, 4.0, 3.0, main.sea - 0.05)
 	main._finish_stroke()
 	_check(main.forest_img.get_data()[cell] == 0,
 		"Pinselstrich: unter den Meeresspiegel eingeebneter Wald verschwindet (%d)"

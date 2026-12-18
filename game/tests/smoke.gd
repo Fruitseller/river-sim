@@ -6,6 +6,7 @@ extends SceneTree
 ## Exit-Code != 0 bei Fehler.
 
 const BuildStamp = preload("res://scripts/BuildStamp.gd")
+const Main = preload("res://scripts/Main.gd")
 
 var done := false
 
@@ -52,7 +53,7 @@ func _run() -> void:
 	# pro Sim-Zelle. Ein fehlender Kanal würde erst als schwarzes Terrain auf der
 	# GPU auffallen; deshalb Größe und tatsächliches Materialsignal hier prüfen.
 	# Seit Issue #214 über den Frame (derselbe Weg wie Main.gd).
-	var frame: Dictionary = sim.renderFrame(0, 1.0)  # FRAME_SETTLED
+	var frame: Dictionary = sim.renderFrame(Main.FRAME_SETTLED, 1.0)
 	var color_bytes: PackedByteArray = frame["color"]
 	var surface_bytes: PackedByteArray = frame["surface"]
 	if color_bytes.size() != n * n * 4 or surface_bytes.size() != n * n * 4:
@@ -82,13 +83,13 @@ func _run() -> void:
 
 	# Welt-Formung über das Werkzeug: Zentrum anheben. Seit Issue #214 gibt es
 	# keinen eigenen sculpt-Callable mehr (das Spiel hebt über den Pinsel);
-	# Modus 0 (`BrushTool.raise`) fährt auf Swift-Seite denselben
+	# das Werkzeug `raise` (`BrushTool.raise`) fährt auf Swift-Seite denselben
 	# `terrain.sculpt(dir: 1)`-Weg. Das Verhalten von sculpt selbst pins
 	# WorldSessionTests headless an der Sitzung.
 	var before: PackedFloat32Array = sim.heights()
 	var c := (n / 2) * n + (n / 2)
 	for k in range(50):
-		sim.brush(0, float(n) / 2.0, float(n) / 2.0, 12.0, 1.0, 0.0)  # Heben
+		sim.brush(Main.tool_mode("raise"), float(n) / 2.0, float(n) / 2.0, 12.0, 1.0, 0.0)
 	sim.recomputeFlow()
 	var after: PackedFloat32Array = sim.heights()
 	print("sculpt_delta_center=", after[c] - before[c])
@@ -97,12 +98,12 @@ func _run() -> void:
 		quit(1)
 		return
 
-	# Brush-Werkzeuge (Modi siehe SimNode.brush): Spitzhacke senkt, Einebnen
+	# Brush-Werkzeuge (Modi aus Main.TOOLS): Spitzhacke senkt, Einebnen
 	# zieht zur Zielhöhe, Glätten reduziert die lokale Rauheit.
 	var cx := float(n) / 2.0
 	before = sim.heights()
 	for k in range(30):
-		sim.brush(5, cx, cx, 8.0, 1.0, 0.0) # Spitzhacke
+		sim.brush(Main.tool_mode("pickaxe"), cx, cx, 8.0, 1.0, 0.0)
 	after = sim.heights()
 	print("pickaxe_delta_center=", after[c] - before[c])
 	if after[c] - before[c] >= 0.0:
@@ -112,7 +113,7 @@ func _run() -> void:
 
 	var target := after[c] + 0.1
 	for k in range(200):
-		sim.brush(3, cx, cx, 8.0, 2.0, target) # Einebnen
+		sim.brush(Main.tool_mode("flatten"), cx, cx, 8.0, 2.0, target)
 	after = sim.heights()
 	print("flatten_dist_to_target=", absf(after[c] - target))
 	if absf(after[c] - target) > 0.02:
@@ -121,11 +122,11 @@ func _run() -> void:
 		return
 
 	for k in range(20):
-		sim.brush(4, cx, cx, 10.0, 1.0, 0.0) # Aufrauen
+		sim.brush(Main.tool_mode("roughen"), cx, cx, 10.0, 1.0, 0.0)
 	var rough: PackedFloat32Array = sim.heights()
 	var vr_before := _local_roughness(rough, n, c)
 	for k in range(60):
-		sim.brush(2, cx, cx, 10.0, 2.0, 0.0) # Glätten
+		sim.brush(Main.tool_mode("smooth"), cx, cx, 10.0, 2.0, 0.0)
 	var smoothed: PackedFloat32Array = sim.heights()
 	var vr_after := _local_roughness(smoothed, n, c)
 	print("roughness_before=", vr_before, " after_smooth=", vr_after)
@@ -275,7 +276,6 @@ func _check_sculpt_owns_clock() -> bool:
 ##    `TimelapseTransitionTests` headless.
 ## Lädt am Ende die Welt aus `abs_save` zurück, der Aufrufer prüft danach das Laden.
 func _check_background_step(sim: Object, abs_save: String) -> bool:
-	const SETTLED := 0  # FRAME_SETTLED: Wasser ohne Überblenden, vergleichbar
 	var ok := true
 	if sim.stepInFlight() or not (sim.finishStep() as Dictionary).is_empty():
 		push_error("FAIL: ohne beginStep ist ein Schritt unterwegs")
@@ -287,7 +287,7 @@ func _check_background_step(sim: Object, abs_save: String) -> bool:
 		push_error("FAIL: loadWorld: %s" % reset)
 		return false
 	var year0: float = sim.currentYear()
-	sim.beginStep(15.0, SETTLED, 100.0)
+	sim.beginStep(15.0, Main.FRAME_SETTLED, 100.0)
 	if not sim.stepInFlight():
 		push_error("FAIL: beginStep startet keinen Schritt")
 		return false
@@ -296,7 +296,7 @@ func _check_background_step(sim: Object, abs_save: String) -> bool:
 		push_error("FAIL: ein wartender Aufruf hat das Ergebnis verworfen")
 		ok = false
 	print("(erwartet: ein Fehler 'beginStep: der vorige Schritt ist noch unterwegs')")
-	sim.beginStep(15.0, SETTLED, 100.0)
+	sim.beginStep(15.0, Main.FRAME_SETTLED, 100.0)
 	var frame: Dictionary = sim.finishStep()
 	if sim.stepInFlight():
 		push_error("FAIL: finishStep lässt den Schritt unterwegs")
@@ -319,7 +319,7 @@ func _check_background_step(sim: Object, abs_save: String) -> bool:
 		push_error("FAIL: loadWorld: %s" % err)
 		return false
 	sim.step(15.0)
-	var sync: Dictionary = sim.renderFrame(SETTLED, 100.0)
+	var sync: Dictionary = sim.renderFrame(Main.FRAME_SETTLED, 100.0)
 	for key in ["year", "heights", "filled", "water"]:
 		if sync[key] != frame[key]:
 			push_error("FAIL: Hintergrund-Schritt weicht vom synchronen ab (%s)" % key)

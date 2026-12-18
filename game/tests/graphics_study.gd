@@ -3,6 +3,8 @@ extends SceneTree
 ## erzeugt einen `SimNode` und damit die Produktionswelt samt Einlauf (wie
 ## `smoke.gd`; Laufzeit in docs/ci-measurements.md).
 
+const Main = preload("res://scripts/Main.gd")
+
 var failures := 0
 
 func _initialize() -> void:
@@ -34,7 +36,7 @@ func _check_protect_mask() -> void:
 	var study = load("res://studies/flusstal/Flusstal.gd").new()
 	study.sim = sim
 	study.N = sim.gridSize()
-	var frame: Dictionary = sim.renderFrame(0, 1.0)  # FRAME_SETTLED
+	var frame: Dictionary = sim.renderFrame(Main.FRAME_SETTLED, 1.0)
 	var water: PackedByteArray = frame["water"]
 	var mask: Image = study._protect_mask(frame["protect"])
 	_check(mask.get_format() == Image.FORMAT_R8, "Schutzmaske muss im Format R8 vorliegen")
@@ -53,7 +55,7 @@ func _check_protect_mask() -> void:
 			free_cells += 1
 	_check(water_cells > 0, "Produktionswelt muss sichtbares Wasser haben")
 	_check(free_cells > bytes.size() / 4, "Trockenes Land muss frei bleiben")
-	var again: Dictionary = sim.renderFrame(0, 2.0)
+	var again: Dictionary = sim.renderFrame(Main.FRAME_SETTLED, 2.0)
 	_check(again["water"] == water, "Schutzmaske darf das Render-Wasserfeld nicht ändern")
 	study.free()
 	sim.free()

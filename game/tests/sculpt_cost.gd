@@ -19,7 +19,6 @@ extends SceneTree
 
 const BuildStamp = preload("res://scripts/BuildStamp.gd")
 
-const FRAME_STROKE := 3   # FrameTrigger.stroke — Main.gd FRAME_STROKE
 const Main = preload("res://scripts/Main.gd")
 const YEARS := 2000.0      # eingelaufenes Flussnetz, nicht der Startzustand
 
@@ -48,7 +47,7 @@ func _process(_delta: float) -> bool:
 	var measure := func(label: String, call: Callable) -> void:
 		var best := INF
 		for _i in 3:
-			sim.brush(0, mid, mid, 10.0, 1.0, 0.0)  # Hieb wie im Strich
+			sim.brush(Main.tool_mode("raise"), mid, mid, 10.0, 1.0, 0.0)  # Hieb wie im Strich
 			var t0 := Time.get_ticks_usec()
 			call.call()
 			best = minf(best, (Time.get_ticks_usec() - t0) / 1000.0)
@@ -58,6 +57,6 @@ func _process(_delta: float) -> bool:
 	# FRAME_STROKE ist ungedrosselt — die Uhr spielt für die Messung keine Rolle.
 	measure.call("heightsBytes", func() -> void: sim.heightsBytes())
 	measure.call("recomputeFlow", func() -> void: sim.recomputeFlow())
-	measure.call("renderFrame(STROKE)", func() -> void: sim.renderFrame(FRAME_STROKE, 0.0))
+	measure.call("renderFrame(STROKE)", func() -> void: sim.renderFrame(Main.FRAME_STROKE, 0.0))
 	quit(0)
 	return true

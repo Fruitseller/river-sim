@@ -518,6 +518,16 @@ const TOOLS := [
 	{"icon": "pickaxe", "name": "Spitzhacke", "mode": 5, "stroke_spacing": 1.5,
 		"strength_factor": 1.5, "radius_capped": true, "falloff_power": 4},
 ]
+
+## Brush-Modus (Rohwert von BrushTool) des Werkzeugs mit diesem Icon. Für
+## Aufrufer außerhalb der Bedienung (Godot-Tests), damit sie keine Modus-Zahl
+## kopieren.
+static func tool_mode(icon: String) -> int:
+	for tool in TOOLS:
+		if tool["icon"] == icon:
+			return tool["mode"]
+	push_error("Kein Werkzeug mit Icon '%s' in Main.TOOLS" % icon)
+	return -1
 ## Zeitraffer-Stufen in Jahren je Sekunde. ▶ spielt die zuletzt gewählte,
 ## ⏩ schaltet reihum eine weiter (nach der schnellsten wieder die langsamste).
 const SPEEDS := [10.0, 30.0, 60.0]
