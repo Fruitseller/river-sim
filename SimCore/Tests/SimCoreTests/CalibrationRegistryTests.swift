@@ -129,6 +129,8 @@ final class CalibrationRegistryTests: XCTestCase {
             "water_ribbon_fade_cap": .scalar(WaterRender.ribbonFadeOpacityCap),
             "water_wall_slope_lo": .scalar(WaterRender.rasterWallSlopeLo),
             "water_wall_slope_hi": .scalar(WaterRender.rasterWallSlopeHi),
+            "water_flow_detail_gain_lo": .scalar(WaterRender.flowDetailGainLo),
+            "water_flow_detail_gain_hi": .scalar(WaterRender.flowDetailGainHi),
             "water_shallow_color": color(WaterRender.waterShallowColor),
             "water_deep_color": color(WaterRender.waterDeepColor),
             "water_flow_shimmer_color": color(WaterRender.flowShimmerColor),
