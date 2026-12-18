@@ -34,7 +34,9 @@ import XCTest
 ///    schreiben nach #96 ausschließlich über den Funnel. Das prüfen
 ///    Verhaltens-Tests (Pinsel unter Eis) und Quelltext-Proben (keine
 ///    ausgeschriebene Zerlegung mehr in `outletIncision`, `Hydraulic.erode`,
-///    `applyDelta`, `applyRegenDelta`).
+///    `applyDelta`, `applyRegenDelta`). Seit Issue #272 gehört die
+///    Pfützen-Verlandung `fillShallowPonds` dazu: Quelltext-Probe plus
+///    Verhaltens-Test (verlandet eisfrei, lässt das Bett unter Eis stehen).
 final class BedFunnelTests: XCTestCase {
 
     private let n = 32
@@ -385,6 +387,74 @@ final class BedFunnelTests: XCTestCase {
         }
     }
 
+    // MARK: - Pfützen-Verlandung (Issue #272)
+
+    /// Die Pfützen-Verlandung legt über den Funnel ab: eine seichte Pfütze
+    /// verlandet um `Defizit · relaxFraction` als SEDIMENT (Fels unberührt,
+    /// `h = rock + sed`), dieselbe Pfütze unter Eis bleibt bit-gleich stehen.
+    /// Bis #272 schrieb der Pass `h`/`sed` selbst und trug ein eigenes Eis-Gate.
+    ///
+    /// Aufbau: echte Welt (damit `hf`, `area` und Becken-Rollen zueinander
+    /// passen), dann einzelne trockene Landzellen um 0,03 in den Fels
+    /// abgesenkt — `hf` bleibt stehen, die Zelle liest sich als Pfütze unter
+    /// dem Tiefen-Deckel `puddleFillDepth`. Jede zweite davon bekommt Eis.
+    func testPondFillDepositsThroughTheFunnel() {
+        var c = SimConfig()
+        c.n = 96; c.world = calibrationWorld
+        let t = Terrain(config: c, seed: 1337)
+        let dig = 0.03, dt = 100.0
+        XCTAssertLessThan(dig, c.puddleFillDepth, "Testaufbau: die Pfütze wäre ein See")
+        let flowLimit = c.channelFlowMinCells * c.cellSize * c.cellSize
+        var h = t.h, rock = t.rock
+        var ice = [Bool](repeating: false, count: c.count)
+        var dug: [Int] = []
+        // Abstand 5 Zellen: die Pfützen bleiben einzelne Komponenten.
+        for j in stride(from: 3, to: c.n - 3, by: 5) {
+            for i in stride(from: 3, to: c.n - 3, by: 5) {
+                let k = j * c.n + i
+                guard t.hf[k] > c.sea + 0.1, t.hf[k] == t.h[k], t.area[k] <= flowLimit,
+                      t.endorheicBasin[k] != .water, !t.isChannel[k] else { continue }
+                h[k] -= dig; rock[k] -= dig
+                // Der Funnel-Aufbau verlangt h = rock + sed auf 1e-12.
+                h[k] = rock[k] + t.sed[k]
+                ice[k] = dug.count % 2 == 1
+                dug.append(k)
+            }
+        }
+        XCTAssertGreaterThan(dug.count, 20, "Testaufbau: kaum trockene Landzellen gefunden")
+        t.setBedForTests(h: h, sed: t.sed, rock: rock, underIce: ice)
+        let h0 = t.h, sed0 = t.sed, rock0 = t.rock
+        t.fillShallowPondsForTests(dt: dt)
+
+        let rate = Terrain.relaxFraction(dt: dt, tau: c.puddleFillYears)
+        XCTAssertGreaterThan(rate, 0, "Testaufbau: die Verlandung ist abgeschaltet")
+        var filled = 0, frozen = 0
+        for k in dug {
+            XCTAssertEqual(t.rock[k].bitPattern, rock0[k].bitPattern,
+                           "Zelle \(k): die Verlandung hat Fels bewegt")
+            if ice[k] {
+                XCTAssertEqual(t.h[k].bitPattern, h0[k].bitPattern,
+                               "Zelle \(k): unter Eis verlandet")
+                XCTAssertEqual(t.sed[k].bitPattern, sed0[k].bitPattern,
+                               "Zelle \(k): unter Eis Sediment abgelegt")
+                frozen += 1
+                continue
+            }
+            let add = (t.hf[k] - h0[k]) * rate
+            XCTAssertEqual(t.sed[k].bitPattern, (sed0[k] + add).bitPattern,
+                           "Zelle \(k): Sediment nicht um Defizit · Rate gewachsen")
+            XCTAssertEqual(t.h[k].bitPattern, (h0[k] + add).bitPattern,
+                           "Zelle \(k): Höhe nicht um Defizit · Rate gewachsen")
+            filled += 1
+        }
+        XCTAssertGreaterThan(filled, 10, "Testaufbau: keine eisfreie Pfütze geprüft")
+        XCTAssertGreaterThan(frozen, 10, "Testaufbau: keine vergletscherte Pfütze geprüft")
+        // Kein Eis-Bett bewegt sich, auch außerhalb der gegrabenen Zellen nicht.
+        for k in 0..<c.count where ice[k] {
+            XCTAssertEqual(t.h[k].bitPattern, h0[k].bitPattern, "Zelle \(k): Bett unter Eis bewegt")
+        }
+    }
+
     // MARK: - Alle Schreiber über den Funnel (Issue #96)
 
     /// Quelltext-Wächter: die drei ehemaligen Kopie-Halter schreiben
@@ -444,6 +514,17 @@ final class BedFunnelTests: XCTestCase {
         for forbidden in ["psed[k] -=", "prock[k] -=", "psed[k] +=", "iceOn && pice"] {
             XCTAssertFalse(droplets.contains(forbidden),
                            "Tropfenschleife trägt noch die ausgeschriebene Kopie: \(forbidden)")
+        }
+
+        // 5) Pfützen-Verlandung (Issue #272): Ablage über den Funnel, keine
+        //    eigenen Bett-Zeiger und kein zweites Eis-Gate mehr.
+        let ponds = try body(of: "fillShallowPonds")
+        XCTAssertTrue(ponds.contains("withBed") && ponds.contains("depositCell("),
+                      "Pfützen-Verlandung legt nicht über den Funnel ab")
+        for forbidden in ["psed", "sed.withUnsafeMutableBufferPointer",
+                          "h.withUnsafeMutableBufferPointer", "iceArr", "underIce"] {
+            XCTAssertFalse(ponds.contains(forbidden),
+                           "Pfützen-Verlandung schreibt das Bett noch selbst: \(forbidden)")
         }
     }
 
