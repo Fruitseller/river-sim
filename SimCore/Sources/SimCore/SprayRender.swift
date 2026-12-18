@@ -20,6 +20,15 @@
 /// Maßstab: 1 Welt-Einheit ≈ 100 m (s. `CanopyRender`), eine Zelle der
 /// Produktionswelt 0,156 Einheiten, Welt-Y = Sim-Höhe × `RenderContract.heightScale`.
 ///
+/// Zeit: Alle Sekunden in diesem Vertrag (Raten je s, `throwSpeed`,
+/// `gravity`, `billow`, `cycleSeconds`) laufen auf der Wasser-Uhr `u_time`
+/// aus `Main.gd`, nicht in Echtzeit. Sie geht im Zeitraffer 2,5-mal, sonst
+/// 0,7-mal so schnell wie die Echtzeit; ein Zyklus von 1,6 dauert also real
+/// 0,64 s bzw. 2,3 s. Gewollt: Strömungsstriche, Schaum und Schimmer der
+/// Bänder (`water.gdshader`) und der Korridor laufen auf derselben Uhr, die
+/// Gischt bleibt damit im Takt des Wassers, das sie abwirft, und wechselt beim
+/// Starten oder Anhalten des Zeitraffers ihr Tempo mit ihm (Review #302).
+///
 /// Wächter: `SimCoreTests/RiverSprayTests.swift`, End-to-End `game/tests/river_spray.gd`.
 public enum SprayRender {
 
