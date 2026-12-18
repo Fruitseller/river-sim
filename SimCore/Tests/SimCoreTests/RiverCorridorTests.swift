@@ -285,4 +285,21 @@ final class RiverCorridorTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(Double(lidPairs), 0.99 * Double(fullSections),
                                     "Band trägt nicht den Deckel des Korridors (\(lidPairs)/\(fullSections))")
     }
+
+    /// Der Tiefen-Versatz hinter dem Deckel (`CORRIDOR_DEPTH_KEEP_MAX`,
+    /// Geschmackswert im Shader) bleibt unter dem halben Deckel-Abstand, den
+    /// der Shader seit #261 aus dem Register liest
+    /// (`water_corridor_lid_clearance` = `CorridorProfile.lidClearance`).
+    /// Sonst kippt die Tiefen-Reihenfolge Band ↔ Korridor an verbreiterten
+    /// Kanten. Beide Zahlen stehen seit #261 auf verschiedenen Seiten der
+    /// Brücke, deshalb prüft der Vertrag sie hier gemeinsam (Review zu #310).
+    func testCorridorDepthKeepStaysBelowHalfTheLidClearance() throws {
+        let inc = try RepoSource.probe("game/shaders/corridor_common.gdshaderinc")
+        let found = try inc.captures(pattern: #"const float CORRIDOR_DEPTH_KEEP_MAX = ([0-9.]+);"#)
+        XCTAssertEqual(found.count, 1, "CORRIDOR_DEPTH_KEEP_MAX genau einmal deklariert")
+        let keepMax = try XCTUnwrap(found.first.flatMap(Double.init))
+        XCTAssertGreaterThan(keepMax, 0)
+        XCTAssertLessThan(keepMax, CorridorProfile.lidClearance / 2,
+                          "CORRIDOR_DEPTH_KEEP_MAX muss unter lidClearance/2 bleiben")
+    }
 }
