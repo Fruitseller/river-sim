@@ -252,6 +252,8 @@ uniform float material_snow_slope_hi;
 uniform float material_snow_breakup;
 uniform float material_rock_fray;
 uniform float material_redistribute_fade;
+uniform float material_snow_redistribute_onset;
+uniform float material_rock_redistribute_onset;
 uniform float material_outcrop;
 uniform float material_outcrop_slope_lo;
 uniform float material_outcrop_slope_hi;
@@ -853,10 +855,11 @@ void fragment() {
 		float rock_cell = rock;
 		float scree_cell = scree;
 		float n_mix = (breakup - 0.5) * 1.8;
-		// Beide Umverteilungen blenden ab ihrer Schwelle über
-		// `material_redistribute_fade` ein (SimCore.MaterialRender, Review
-		// Neon Nr. 4: vorher harter Sprung an der Schwelle).
-		if (cold > 0.002) {
+		// Beide Umverteilungen blenden ab ihrer Schwelle
+		// (`material_*_redistribute_onset`) über `material_redistribute_fade`
+		// ein (SimCore.MaterialRender, Review Neon Nr. 4: vorher harter Sprung
+		// an der Schwelle).
+		if (cold > material_snow_redistribute_onset) {
 			float lie = cold * 1.45 + n_mix * material_snow_breakup - cavity * material_snow_cavity
 			          - calib_window(material_snow_slope_lo, material_snow_slope_hi, world_slope);
 			// Nur der SCHNEE-Anteil rutscht: `cold` trägt Schnee und Eis. Der
@@ -869,16 +872,16 @@ void fragment() {
 			float ice_part = cold * ice_share;
 			float snow_part = cold - ice_part;
 			float snow_lie = mix(snow_part, smoothstep(0.30, 0.62, lie) * (1.0 - ice_share),
-			                     calib_window(0.002, material_redistribute_fade, cold));
+			                     calib_window(material_snow_redistribute_onset, material_redistribute_fade, cold));
 			rock += max(snow_part - snow_lie, 0.0);
 			cold = ice_part + snow_lie;
 			ice_share = cold > 1e-4 ? ice_part / cold : ice_share;
 		}
 		float pair = rock + vegetation;
-		if (rock > 0.005) {
+		if (rock > material_rock_redistribute_onset) {
 			float t = rock / pair + (n_mix + cavity * 0.5) * material_rock_fray;
 			float rock_fray = mix(rock, pair * smoothstep(0.25, 0.75, t),
-			                      calib_window(0.005, material_redistribute_fade, rock));
+			                      calib_window(material_rock_redistribute_onset, material_redistribute_fade, rock));
 			vegetation = pair - rock_fray;
 			rock = rock_fray;
 		}
