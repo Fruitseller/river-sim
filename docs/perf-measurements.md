@@ -3097,8 +3097,27 @@ Aufruf enthalten: `applyUplift` 1,48–1,69 → 1,04–1,49 ms, `updateVegetatio
 zwischen Prozessläufen stärker als der Gewinn (~0,5 %); belastbar sind die
 isolierte Messung und die Pass-Zeilen.
 
+### Gemessen (M4-Max-Referenz-Mac, 16 Kerne)
+
+`simperf --repeat 3`, Produktions-Config (n = 720, Seed 1337), Basis `main`
+gegen den PR rebased auf dieselbe Basis, 8 Paare interleaved (Reihenfolge je
+Paar abwechselnd), Hintergrundlast: Spotlight-Indizierung. Mediane über die
+8 Läufe (Pass-Zeilen: letzter Block je Lauf; Schritt: alle 24 Blöcke):
+
+| | alt | neu | Δ |
+| --- | ---: | ---: | ---: |
+| `applyUplift` | 0,53 ms | 0,39 ms | −0,14 ms (−26 %) |
+| `updateVegetation` | 1,72 ms | 1,51 ms | −0,21 ms (−12 %) |
+| Schritt | 51,95 ms | 51,40 ms | −0,55 ms (−1,1 %) |
+
+Die beiden Pässe sind in allen 8 Paaren schneller, zusammen −0,36 ms/Schritt
+(0,7 % des Schritts). Das schnellste Block-Minimum je Lauf ist in 6 von 8
+Paaren beim neuen Stand kleiner; den Gesamtschritt belegen auch hier nur die
+Pass-Zeilen, nicht die Streuung der Blöcke.
+
 ### Bit-Identität
 
 `simperf --hash` (Pro-Maschine-Vergleich; keine Hex-Werte im Repo) vor und nach
 der Änderung auf derselben Maschine identisch für Seed 1337 / dt = 100,
 Seed 1337 / dt = 15, Seed 42 / dt = 100 und Seed 20 / dt = 100.
+Auf dem Mac ebenso: `simperf --hash` alt == neu (Seed 1337, dt = 100).
