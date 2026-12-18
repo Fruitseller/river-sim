@@ -240,6 +240,67 @@ final class HeightBandTests: XCTestCase {
     /// Nicht-endliche (NaN, ±inf) oder extrem große Höhenwerte dürfen bei der
     /// Quantilberechnung weder zu Speicherzugriffsfehlern noch zu fatalen
     /// Int-Konvertierungsabbrüchen führen.
+    /// Der parallele Zählpass (16 Blöcke ab 65.536 Zellen) liefert exakt die
+    /// Quantile der seriellen Zählung (Review #307). Zellzahl nicht durch 16
+    /// teilbar; dicht: Meer, NaN, ±inf und Werte ≥ sea + span gemischt;
+    /// dünn: Land nur an den Blockgrenzen, damit jede doppelt oder gar nicht
+    /// gezählte Grenzzelle ein Quantil verschiebt.
+    func testParallelLandHeightQuantilesMatchSerialCount() {
+        let sea = 0.2, cnt = 100_003, blocks = 16
+        let probs = [0.0, 0.05, 0.25, 0.5, 0.75, 0.95, 1.0]
+        func serial(_ heights: [Double]) -> [Double]? {
+            let bins = 4096, span = 2.0, top = sea + span
+            var hist = [Int](repeating: 0, count: bins)
+            var total = 0
+            for v in heights where v > sea && v.isFinite {
+                hist[v >= top ? bins - 1 : min(bins - 1, max(0, Int((v - sea) / span * Double(bins))))] += 1
+                total += 1
+            }
+            guard total >= 20 else { return nil }
+            var out = [Double](repeating: sea + span, count: probs.count)
+            var cum = 0, next = 0
+            for b in 0..<bins {
+                cum += hist[b]
+                while next < probs.count, cum > Int((Double(total - 1) * probs[next]).rounded()) {
+                    out[next] = sea + (Double(b) + 0.5) * span / Double(bins)
+                    next += 1
+                }
+                if next == probs.count { break }
+            }
+            return out
+        }
+        var rng: UInt64 = 0x9E37_79B9_7F4A_7C15
+        func next() -> Double {
+            rng = rng &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
+            return Double(rng >> 11) / Double(1 << 53)
+        }
+        var dense = [Double](repeating: 0, count: cnt)
+        for k in 0..<cnt {
+            let r = next()
+            switch k % 97 {
+            case 0: dense[k] = .nan
+            case 1: dense[k] = .infinity
+            case 2: dense[k] = -.infinity
+            case 3: dense[k] = sea + 2.0 + 10 * r
+            default: dense[k] = sea - 0.5 + 3.0 * r
+            }
+        }
+        XCTAssertNotNil(serial(dense))
+        XCTAssertEqual(Terrain.landHeightQuantiles(heights: dense, sea: sea, probs: probs), serial(dense))
+
+        var sparse = [Double](repeating: 0.0, count: cnt)
+        var land = 0
+        for c in 0...blocks {
+            for k in [cnt * c / blocks - 1, cnt * c / blocks] where k >= 0 && k < cnt {
+                sparse[k] = sea + 0.01 + 0.05 * Double(land)
+                land += 1
+            }
+        }
+        XCTAssertGreaterThanOrEqual(land, 20)
+        XCTAssertNotNil(serial(sparse))
+        XCTAssertEqual(Terrain.landHeightQuantiles(heights: sparse, sea: sea, probs: probs), serial(sparse))
+    }
+
     func testLandHeightQuantilesHandlesNonFiniteAndExtremeHeights() {
         let sea = 0.2
         var heights = [Double](repeating: 0.1, count: 50) // Meer
