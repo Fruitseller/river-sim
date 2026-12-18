@@ -125,6 +125,16 @@ Laufzeit **2,0 s** (release, M4-Max-Referenz-Mac), im CI-Image
 Vorfassung mit je Schritt neu generierten Welten brauchte auf dem Runner 4,2 s.
 Kein Budget-Posten.
 
+**Nachtrag #276 (V→U-Wächter ohne 50k-Arm):**
+`Glacier.testGlaciatedValleysWidenTowardsU` läuft nur noch bis 30.000 statt
+50.000 Jahre (zwei Welten, n = 384). Laufzeit im Median **3,87 s → 2,55 s**
+(−1,3 s, −34 %; release, M4-Max-Referenz-Mac, 7 Runden alt/neu abwechselnd,
+dabei fremde Agenten-Last auf der Maschine, Load 6…8). Spannen: alt
+3,76…4,03 s, neu 2,48…3,51 s. Der Wert bei 30k ist auf beiden Ständen derselbe
+(Δb +0,173, n = 57). Auf dem 4-Kern-Runner nicht gemessen. Kein Budget-Posten;
+der Arm ging, weil seine Schranke nichts mehr prüfte (`docs/glacier-measurements.md`
+§M „Der Mechanik-Wächter bei 50k“).
+
 ### Godot-Vertrag (Job `godot-contract`)
 
 Lokal gemessen im Worktree gegen den geteilten Build-Cache des Haupt-Repos
