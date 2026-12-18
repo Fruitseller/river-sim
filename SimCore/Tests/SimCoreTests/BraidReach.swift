@@ -47,6 +47,12 @@ enum BraidReach {
         var channel = 0, active = 0, lowArea = 0, pond = 0, sea = 0
         var deposit = 0, depositBarCapped = 0
         var erode = 0, erodeScourCapped = 0, unchanged = 0
+        /// Unveränderte aktive Zellen, an denen ein Deckel schon bei 0 steht:
+        /// Bank schon auf `hf + braidBarHeight` (Ablagerung 0) bzw. kein
+        /// Empfänger mit tieferem `hf` liegt auch in `h` tiefer (Scour 0).
+        /// Ohne diese Zähler fielen sie unter „unverändert“ und die Deckel-
+        /// Quoten oben unterschätzten die Deckelwirkung (Review zu #313).
+        var unchangedBankFull = 0, unchangedNoScour = 0
         /// Σ Höhenänderung durch `braidPass` im Kanal (Sim-Höhe), getrennt.
         var sumDeposit = 0.0, sumErode = 0.0
         /// Σ Höhenänderung der restlichen Pässe des Schritts auf den Zellen,
@@ -90,6 +96,7 @@ enum BraidReach {
             channel += o.channel; active += o.active; lowArea += o.lowArea; pond += o.pond; sea += o.sea
             deposit += o.deposit; depositBarCapped += o.depositBarCapped
             erode += o.erode; erodeScourCapped += o.erodeScourCapped; unchanged += o.unchanged
+            unchangedBankFull += o.unchangedBankFull; unchangedNoScour += o.unchangedNoScour
             sumDeposit += o.sumDeposit; sumErode += o.sumErode; sumLaterOnDeposit += o.sumLaterOnDeposit
             aboveAfterPass += o.aboveAfterPass; raisedAbove += o.raisedAbove; raisedAboveAtEnd += o.raisedAboveAtEnd
             sumRiseAbove += o.sumRiseAbove; maxAbove = max(maxAbove, o.maxAbove)
@@ -185,6 +192,21 @@ enum BraidReach {
                 i = j + 1
             }
             if sectionHasBar { s.sectionsWithBar += 1 }
+            // Scour-Deckel wie im Pass: halber Weg zum tiefsten Empfänger
+            // (Nachbarn mit tieferem `hf`, ihr `h` von vor dem Pass).
+            func scourCap(_ k: Int) -> Double {
+                let i = k % n, j = k / n, hk = c.h0[k], hfk = c.hf[k]
+                var lowest = hk
+                for dj in -1...1 {
+                    for di in -1...1 where di != 0 || dj != 0 {
+                        let ni = i + di, nj = j + dj
+                        guard ni >= 0, nj >= 0, ni < n, nj < n else { continue }
+                        let nb = nj * n + ni
+                        if c.hf[nb] < hfk { lowest = min(lowest, c.h0[nb]) }
+                    }
+                }
+                return max(0, hk - lowest) * 0.5
+            }
             for (idx, k) in cells.enumerated() where inChannel[idx] {
                 guard seen.insert(k).inserted else { continue }
                 s.channel += 1
@@ -217,18 +239,7 @@ enum BraidReach {
                 } else if dh < 0 {
                     s.erode += 1
                     s.sumErode += dh
-                    // Scour-Deckel wie im Pass: halber Weg zum tiefsten Empfänger.
-                    let i = k % n, j = k / n
-                    var lowest = hk
-                    for dj in -1...1 {
-                        for di in -1...1 where di != 0 || dj != 0 {
-                            let ni = i + di, nj = j + dj
-                            guard ni >= 0, nj >= 0, ni < n, nj < n else { continue }
-                            let nb = nj * n + ni
-                            if c.hf[nb] < hfk { lowest = min(lowest, c.h0[nb]) }
-                        }
-                    }
-                    let maxScour = max(0, hk - lowest) * 0.5
+                    let maxScour = scourCap(k)
                     if -dh >= maxScour * (1 - 1e-9) {
                         s.erodeScourCapped += 1
                     } else if c.vegDamp[k] > 0 {
@@ -237,6 +248,8 @@ enum BraidReach {
                     }
                 } else {
                     s.unchanged += 1
+                    if hk >= hfk + bar - 1e-12 { s.unchangedBankFull += 1 }
+                    if scourCap(k) == 0 { s.unchangedNoScour += 1 }
                 }
             }
         }
@@ -326,8 +339,8 @@ final class BraidReachMeasurements: XCTestCase {
         print("\n=== BRAIDPASS #304: Gate-Zellen über dem Spiegel vor dem Pass, Änderung je Pass ===")
         aboveLines.forEach { print($0) }
         print("\n=== BRAIDPASS #304: Gate und Bilanz je Gefälle-Klasse (alle Welten, \(pooled.count) Abschnitte) ===")
-        print("| Gefälle | Abschnitte | ω_v Median (W/m²) | Kanalbreite (Zellen) | Kanalzellen | aktiv | areaMFD zu klein | Becken | Meer | Ablagerung | Abtrag | unverändert | Bank-Deckel (von Abl.) | Scour-Deckel (von Abtrag) |")
-        print("| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |")
+        print("| Gefälle | Abschnitte | ω_v Median (W/m²) | Kanalbreite (Zellen) | Kanalzellen | aktiv | areaMFD zu klein | Becken | Meer | Ablagerung | Abtrag | unverändert | davon Bank schon voll | davon Scour-Deckel 0 | Bank-Deckel (von Abl.) | Scour-Deckel (von Abtrag) |")
+        print("| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |")
         var bins: [(String, [RiverPattern.Reach], B.Stats)] = []
         for b in B.slopeBins {
             let sel = pooled.filter { $0.0.slope >= b.lo && $0.0.slope < b.hi }
@@ -347,11 +360,12 @@ final class BraidReachMeasurements: XCTestCase {
             bins.append((label, sel.map(\.0), s))
         }
         for (label, rs, s) in bins {
-            print(String(format: "| %@ | %d | %.0f | %.1f | %d | %.0f %% | %.0f %% | %.0f %% | %.0f %% | %.0f %% | %.0f %% | %.0f %% | %.1f %% | %.0f %% |",
+            print(String(format: "| %@ | %d | %.0f | %.1f | %d | %.0f %% | %.0f %% | %.0f %% | %.0f %% | %.0f %% | %.0f %% | %.0f %% | %.0f %% | %.0f %% | %.1f %% | %.0f %% |",
                          label, rs.count, RiverPattern.median(rs.map(\.omega)),
                          RiverPattern.median(rs.map { 2 * $0.halfWidthCells }), s.channel,
                          B.pct(s.active, s.channel), B.pct(s.lowArea, s.channel), B.pct(s.pond, s.channel), B.pct(s.sea, s.channel),
                          B.pct(s.deposit, s.active), B.pct(s.erode, s.active), B.pct(s.unchanged, s.active),
+                         B.pct(s.unchangedBankFull, s.unchanged), B.pct(s.unchangedNoScour, s.unchanged),
                          B.pct(s.depositBarCapped, s.deposit), B.pct(s.erodeScourCapped, s.erode)))
         }
         print("\n=== BRAIDPASS #304: Bank-Aufbau je Gefälle-Klasse (aktive Kanalzellen, m je 1000 J.) ===")
