@@ -84,11 +84,48 @@ final class SourceProbeTests: XCTestCase {
         XCTAssertEqual(probe.code, "float a = 0.5; \nfloat b  = 1.0;")
     }
 
-    func testProbeShaderHasNoStrings() {
+    func testProbeShaderHasNoStringsOutsideDirectives() {
         // GLSL kennt keine Zeichenketten: ein `"` ist ein gewöhnliches Zeichen
         // und darf keinen String-Modus öffnen, der den Rest der Datei schluckt.
         let probe = SourceProbe("a \" b // weg\nc", language: .gdshader)
         XCTAssertEqual(probe.code, "a \" b \nc")
+    }
+
+    func testProbeShaderKeepsIncludePathsOnDirectiveLines() {
+        // Issue #281: das `//` in `res://` ist kein Kommentar.
+        let source = "shader_type spatial;\n#include \"res://shaders/a.gdshaderinc\" // weg\n"
+            + "  #include \"res://shaders/b.gdshaderinc\"\nfloat x; // weg"
+        let probe = SourceProbe(source, language: .gdshader)
+        XCTAssertEqual(probe.code, "shader_type spatial;\n#include \"res://shaders/a.gdshaderinc\" \n"
+                       + "  #include \"res://shaders/b.gdshaderinc\"\nfloat x; ")
+        XCTAssertEqual(probe.codeWithoutStrings, "shader_type spatial;\n#include  \n  #include \nfloat x; ",
+                       "die String-lose Sicht lässt den Pfad samt Anführungszeichen weg")
+    }
+
+    func testProbeShaderCommentedOutIncludeIsNoCode() {
+        let source = "// #include \"res://shaders/a.gdshaderinc\"\n"
+            + "/* #include \"res://shaders/b.gdshaderinc\" */\n"
+            + "/*\n#include \"res://shaders/c.gdshaderinc\"\n*/\n"
+            + "#include \"res://shaders/d.gdshaderinc\"\n"
+        let probe = SourceProbe(source, language: .gdshader)
+        XCTAssertFalse(probe.contains("a.gdshaderinc"), "auskommentiert: kein Vertrag")
+        XCTAssertFalse(probe.contains("b.gdshaderinc"), "im Blockkommentar: kein Vertrag")
+        XCTAssertFalse(probe.contains("c.gdshaderinc"), "eigene Zeile im Blockkommentar: kein Vertrag")
+        XCTAssertTrue(probe.contains("\n#include \"res://shaders/d.gdshaderinc\"\n"))
+    }
+
+    func testProbeShaderUnterminatedDirectiveStringEndsAtTheLineEnd() {
+        let probe = SourceProbe("#include \"res://offen\nfloat x; // weg", language: .gdshader)
+        XCTAssertEqual(probe.code, "#include \"res://offen\nfloat x; ",
+                       "ein fehlendes Schlusszeichen schluckt nicht die Datei")
+    }
+
+    func testProbeShaderBlockCommentsDoNotNest() {
+        // GLSL schachtelt nicht: das erste `*/` schließt (Issue #281).
+        let probe = SourceProbe("a /* x /* y */ code */ b", language: .gdshader)
+        XCTAssertEqual(probe.code, "a  code */ b")
+        XCTAssertEqual(SourceProbe("/* a /* b */ code", language: .gdshader).code, " code",
+                       "ein `/*` im Kommentar darf den Code danach nicht mitnehmen")
     }
 
     // MARK: Abfragen laufen auf der Code-Sicht

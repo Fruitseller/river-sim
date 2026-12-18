@@ -357,10 +357,8 @@ final class MaterialTests: XCTestCase {
     /// übernimmt; das Bild prüft der Mensch.
     func testRockAndScreeComeFromTheScans() throws {
         let shader = try RepoSource.probe("game/shaders/terrain.gdshader")
-        // Präprozessor-Zeilen stehen nicht in der Code-Sicht der Probe.
-        XCTAssertTrue(try RepoSource.file("game/shaders/terrain.gdshader")
-                        .contains("\n#include \"res://shaders/scan_material.gdshaderinc\"\n"),
-                      "Scan-Materialien als eigenes Include (#237)")
+        assertContains(shader, "\n#include \"res://shaders/scan_material.gdshaderinc\"\n",
+                       hint: "Scan-Materialien als eigenes Include (#237)")
         assertContains(shader, "scan_triplanar(SCAN_ROCK_BEDDED, material_pos,",
                        hint: "Fels triplanar aus dem Scan")
         assertContains(shader, "scan_triplanar(SCAN_SCREE, material_pos,",
@@ -418,14 +416,14 @@ final class MaterialTests: XCTestCase {
     /// mit derselben Funktion wie der Schatten, alle drei Schatten-Shader
     /// übergeben die Weltposition samt Höhe (Projektion entlang der Sonne).
     func testCloudBodiesShareTheShadowNoise() throws {
-        let body = try RepoSource.file("game/shaders/cloud_body.gdshader")
-        XCTAssertTrue(body.contains("\n#include \"res://shaders/clouds.gdshaderinc\"\n"),
-                      "Wolkenkörper lesen dieselbe Rauschquelle wie die Schatten")
-        XCTAssertTrue(body.contains("float density = cloud_density(xz, u_time);"),
-                      "Körper aus derselben Dichte wie der Schatten")
-        let include = try RepoSource.file("game/shaders/clouds.gdshaderinc")
-        XCTAssertTrue(include.contains("return 1.0 - cloud_cover(at, t) * cloud_strength * fade;"),
-                      "Schatten aus derselben Deckung wie der Körper")
+        let body = try RepoSource.probe("game/shaders/cloud_body.gdshader")
+        assertContains(body, "\n#include \"res://shaders/clouds.gdshaderinc\"\n",
+                       hint: "Wolkenkörper lesen dieselbe Rauschquelle wie die Schatten")
+        assertContains(body, "float density = cloud_density(xz, u_time);",
+                       hint: "Körper aus derselben Dichte wie der Schatten")
+        let include = try RepoSource.probe("game/shaders/clouds.gdshaderinc")
+        assertContains(include, "return 1.0 - cloud_cover(at, t) * cloud_strength * fade;",
+                       hint: "Schatten aus derselben Deckung wie der Körper")
         for path in ["game/shaders/terrain.gdshader", "game/shaders/water.gdshader",
                      "game/shaders/ocean.gdshader"] {
             let shader = try RepoSource.probe(path)
