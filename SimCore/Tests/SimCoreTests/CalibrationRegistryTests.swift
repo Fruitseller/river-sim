@@ -231,6 +231,8 @@ final class CalibrationRegistryTests: XCTestCase {
             "material_snow_breakup": .scalar(MaterialRender.snowBreakup),
             "material_rock_fray": .scalar(MaterialRender.rockFray),
             "material_redistribute_fade": .scalar(MaterialRender.redistributeFade),
+            "material_snow_redistribute_onset": .scalar(MaterialRender.snowRedistributeOnset),
+            "material_rock_redistribute_onset": .scalar(MaterialRender.rockRedistributeOnset),
             "material_outcrop": .scalar(MaterialRender.outcrop),
             "material_outcrop_slope_lo": .scalar(MaterialRender.outcropSlopeLo),
             "material_outcrop_slope_hi": .scalar(MaterialRender.outcropSlopeHi),

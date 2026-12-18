@@ -292,6 +292,8 @@ public enum CalibrationRegistry {
         ("material_snow_breakup", MaterialRender.snowBreakup),
         ("material_rock_fray", MaterialRender.rockFray),
         ("material_redistribute_fade", MaterialRender.redistributeFade),
+        ("material_snow_redistribute_onset", MaterialRender.snowRedistributeOnset),
+        ("material_rock_redistribute_onset", MaterialRender.rockRedistributeOnset),
         ("material_outcrop", MaterialRender.outcrop),
         ("material_outcrop_slope_lo", MaterialRender.outcropSlopeLo),
         ("material_outcrop_slope_hi", MaterialRender.outcropSlopeHi),

@@ -322,6 +322,21 @@ final class MaterialTests: XCTestCase {
 
     // MARK: - Uniform-Weg (Struktur)
 
+    /// Schnee- und Fels-Umverteilung setzen an ihrer Schwelle ein und blenden
+    /// von dort ein (#268): Bedingung UND Einblend-Fenster lesen dieselbe
+    /// Uniform, sonst sprängen sie wieder hart an einer Shader-Zahl. Die
+    /// Werte pinnt der Spiegel in `CalibrationRegistryTests`.
+    func testRedistributionStartsAtTheOnsetFromTheContract() throws {
+        let shader = try RepoSource.probe("game/shaders/terrain.gdshader")
+        for (weight, onset) in [("cold", "material_snow_redistribute_onset"),
+                                ("rock", "material_rock_redistribute_onset")] {
+            assertContains(shader, "if (\(weight) > \(onset)) {",
+                           hint: "Umverteilung setzt an MaterialRender-Schwelle ein (\(weight))")
+            assertContains(shader, "calib_window(\(onset), material_redistribute_fade, \(weight))",
+                           hint: "Einblendung beginnt an derselben Schwelle (\(weight))")
+        }
+    }
+
     /// Die `material_*`-Zahlen selbst (Spiegel, default-freie Deklaration,
     /// nichts am Register vorbei) prüft `CalibrationRegistryTests`; hier
     /// bleibt, woher der Terrain-Shader die Verteilung nimmt.
