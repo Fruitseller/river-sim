@@ -457,12 +457,15 @@ final class CanopyTests: XCTestCase {
     /// bleibt, WIE der Terrain-Shader das Dach baut.
     /// Der Bandkern der Waldsperre (`RiverRibbonRenderer.bandVisibleCoverage`)
     /// rechnet die sichtbare Bandbreite mit demselben Fenster wie
-    /// `water.gdshader` (`visible = smoothstep(lo, hi, …presence…)`); ändert
-    /// sich das Fenster dort, stünde der Wald über Wasser oder zu weit weg.
+    /// `water.gdshader` (`visible = smoothstep(lo, hi, …presence…)`); wiche
+    /// das Fenster dort ab, stünde der Wald über Wasser oder zu weit weg. Die
+    /// Zahlen reisen seit #284 als `water_ribbon_visible_lo/hi` über das
+    /// Register (Spiegel: `CalibrationRegistryTests`); hier bleibt, dass der
+    /// Shader genau diese Uniforms in genau dieser Formel liest.
     func testBandCoreUsesTheShaderVisibilityWindow() throws {
         let shader = try RepoSource.probe("game/shaders/water.gdshader")
-        assertContains(shader, "smoothstep(\(glsl(WaterRender.ribbonVisibleLo)), \(glsl(WaterRender.ribbonVisibleHi)), mix(presence",
-                       hint: "Fenster in water.gdshader und WaterRender.ribbonVisibleLo/Hi gemeinsam ändern")
+        assertContains(shader, "calib_window(water_ribbon_visible_lo, water_ribbon_visible_hi, mix(presence",
+                       hint: "water.gdshader liest das Sichtbarkeits-Fenster aus WaterRender.ribbonVisibleLo/Hi")
         XCTAssertEqual(WaterRender.ribbonVisibleWidth(0), 0)
         XCTAssertEqual(WaterRender.ribbonVisibleWidth(1), 1)
     }

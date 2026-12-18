@@ -91,6 +91,9 @@ public enum CalibrationRegistry {
         ("water_ribbon_still_hi", WaterRender.ribbonStillHi),
         ("water_ribbon_delta_lo", WaterRender.ribbonDeltaLo),
         ("water_ribbon_delta_hi", WaterRender.ribbonDeltaHi),
+        // Sichtbarer Breiten-Anteil des Bands aus seiner Deckkraft (#284).
+        ("water_ribbon_visible_lo", WaterRender.ribbonVisibleLo),
+        ("water_ribbon_visible_hi", WaterRender.ribbonVisibleHi),
         // Gemeinsame Wasser-Optik aller drei Shader.
         ("water_fresnel_exponent", WaterRender.fresnelExponent),
         ("water_opacity_shallow", WaterRender.waterOpacityShallow),
