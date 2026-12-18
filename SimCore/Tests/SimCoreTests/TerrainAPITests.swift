@@ -53,6 +53,12 @@ final class TerrainAPITests: XCTestCase {
     /// 1337 → 7: 1049 von 9216 Zellen unterschiedlich). Seit `resetToAllocated`
     /// (Issue #174) startet auch die Vegetation leer; die drei Felder stehen
     /// deshalb hier einzeln, der volle Zustand über `fingerprint()` dahinter.
+    ///
+    /// Den vollen Fingerprint-Vergleich auf `SimConfig.production` mit Einlauf
+    /// hält schon `FingerprintTests.testGenerateOnUsedTerrainYieldsFreshWorld`.
+    /// Dieser Test ist die zweite Variante: kleines Gitter (`cfg()`, n = 96)
+    /// ohne Einlauf, damit die Vegetationsfelder einzeln mit Zellangabe
+    /// scheitern und der Lauf in der Pflichtsuite billig bleibt.
     func testGenerateResetsAnAgedTerrain() {
         let c = cfg()
         let reused = Terrain(config: c, seed: 1337)
