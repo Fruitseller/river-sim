@@ -88,9 +88,6 @@ final class RiverSprayTests: XCTestCase {
                                           cellSize: cs).isEmpty)
     }
 
-    /// Ein versiegender oder einwachsender Arm (Band-Deckkraft knapp über
-    /// `minAlpha`) sprüht schwach, nicht mit voller Rate: die Gischt blendet
-    /// mit dem Band (Review #302).
     /// Eine kurze Mulde im Spiegel, nach der das Wasser wieder auf die alte
     /// Höhe steigt, ist keine Stufe (Review #302).
     func testBriefDipIsNoStep() {
@@ -110,6 +107,9 @@ final class RiverSprayTests: XCTestCase {
         XCTAssertTrue(e.contains { abs(Double($0.position.y) - 1.6) < 1e-5 }, "sichtbare Stufe fehlt: \(e.map(\.position))")
     }
 
+    /// Ein versiegender oder einwachsender Arm (Band-Deckkraft knapp über
+    /// `minAlpha`) sprüht schwach, nicht mit voller Rate: die Gischt blendet
+    /// mit dem Band (Review #302).
     func testFadingBandSpraysWeakly() throws {
         let full = try XCTUnwrap(RiverSpray.emitters(strip(step), cellSize: cs).first).rate
         let fading = try XCTUnwrap(RiverSpray.emitters(strip(step, alpha: 0.35), cellSize: cs).first).rate
@@ -138,6 +138,21 @@ final class RiverSprayTests: XCTestCase {
         let s = try XCTUnwrap(e.first)
         XCTAssertEqual(Double(s.position.x), 9 * cs, accuracy: 1e-5)
         XCTAssertEqual(Double(s.drop), 0.2, accuracy: 1e-5)
+    }
+
+    /// Ein Stützpunkt, dessen Kante die Schwelle verfehlt, verdrängt keine
+    /// gültige Stufe im Mindestabstand (Review #302). Ab 1,30 misst der
+    /// Fall 0,13, ab der Kante 1,28 aber nur 0,11; die Stufe 1,17 → 1,045
+    /// drei bis vier Zellen weiter hält die Schwelle und sprüht.
+    func testRejectedLipDoesNotSuppressAValidStep() throws {
+        let hs = [Double](repeating: 1.30, count: 7) + [1.28] + [Double](repeating: 1.17, count: 4)
+            + [Double](repeating: 1.045, count: 8)
+        let e = RiverSpray.emitters(strip(hs), cellSize: cs)
+        XCTAssertEqual(e.count, 1, "\(e.map(\.position))")
+        let s = try XCTUnwrap(e.first)
+        XCTAssertEqual(Double(s.position.y), 1.17, accuracy: 1e-5)
+        XCTAssertEqual(Double(s.position.x), 11 * cs, accuracy: 1e-5)
+        XCTAssertEqual(Double(s.drop), 0.125, accuracy: 1e-5)
     }
 
     /// Liegt die Kante etwas unter dem Stützpunkt, ab dem die Fallhöhe
