@@ -41,7 +41,8 @@ enum ZielbildMetrics {
         var iceCells = 0
         /// Zerklüftung des Tieflands: mittlerer Betrag des diskreten Laplace
         /// (Höhe je Zelle) über die Tieflandzellen (Punkt 14, Gegenprobe zum
-        /// geparkten `floodplainAggradation`, dort gemessen als „2,7×").
+        /// früheren Auen-Pass `floodplainAggradation`, entfernt mit #251;
+        /// dort gemessen als „2,7×").
         var lowlandRuggedness = 0.0
         /// Tiefland-Maske für die Mäander-Kennzahlen.
         var lowland: [Bool] = []
@@ -665,7 +666,7 @@ final class ZielbildLandformTests: XCTestCase {
             XCTAssertGreaterThan(bars, 1000, "Seed \(seed): kaum Gleithang-Bänke (\(bars) Zellen)")
             // Schranke 0,0017 (vorher 0,00165, gemessen vor der Schwellen-Kappung
             // des Gürtelbetts, #187). Punkt 14 zielt auf eine verkrustete Aue
-            // (der geparkte `floodplainAggradation` machte sie 2,7-mal
+            // (der mit #251 entfernte `floodplainAggradation` machte sie 2,7-mal
             // zerklüfteter), nicht auf das Relief des Gürtels selbst. Gleiche
             // Welt mit und ohne Gürtel, Jahr 20.000, Stand 694d31e: Mac
             // 0,001466 / 0,001562 / 0,001577 gegen 0,001329 / 0,001537 /

@@ -91,7 +91,8 @@ nicht:
 | Altarme | 5500 | 0.044 → **0.043** | 0.36 → **0.305** |
 
 (links alt, rechts neu). `floodplainAggradation` (geparkt, `false`) ist
-mitgezogen, damit kein bekannt dt-abhängiger Pass als Referenz liegenbleibt.
+mitgezogen, damit kein bekannt dt-abhängiger Pass als Referenz liegenbleibt
+(der Pass ist seit Issue #251 entfernt).
 
 ### 2.3 Tropfenzahl als Bruchteil — und der Tropfen-STROM
 

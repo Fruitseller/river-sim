@@ -742,7 +742,6 @@ applyUplift (abklingende Hebung + Relief-Servo als Untergrenze)
 → outletIncision → channelCarve (separat über channelTargetDepth abschaltbar)
 → fillLakes (geparkt, `basinFill = false`) → fillShallowPonds
 → braidPass → Droplet-Erosion (Hydraulic.erode) + Stream-Map-EWMA
-→ floodplainAggradation (geparkt, `floodplainEnabled = false`)
 → deltaDeposit (Mündungsbarren: Einzugsgebiet × mittlerer Abtrag von
   outletIncision + channelCarve dieses Schritts, Höhensummen davor/danach, #174)
 → Hangdiffusion (sub-getaktet) → wavePass (sub-getaktet)
@@ -777,7 +776,7 @@ eigenes Erosionsgesetz mit (Flux-Modell `E = K·q^m·S`, nicht Stream-Power auf
 Höhenänderung**, weil seine Maske `Terrain.underIce` den fluvialen Abtrag
 gatet. Seit Issue #96 schreibt JEDE Bett-Bewegung über den EINEN Funnel
 und trägt damit das Gate automatisch: Mäander-Carve und -Ufer, Altarme,
-Braid-Fracht, Auen-Aggradation, Pfützen-Verlandung (`fillShallowPonds`,
+Braid-Fracht, Pfützen-Verlandung (`fillShallowPonds`,
 Issue #272), im Testpfad `transportLimited`, die
 Auslass-Inzision (Ziel-Fassung `erodeCellTo`, setzt die Zielhöhe exakt —
 der Rundtrip `h − (h − hNew)` wäre nicht bit-gleich), die Tropfenschleife
@@ -1027,7 +1026,7 @@ Drei Konfigurations-Ebenen, die absichtlich auseinanderlaufen:
   die Invariante ist beschränktes Relief / Fließgleichgewicht; Wächter:
   `Tests/SimCoreTests/LongRunCollapse.swift`.
 - `ROADMAP.md` ist ein lebendes Dokument (Stand, offene Punkte, geparkter Code wie
-  `fillLakes`/`floodplainAggradation`), bei Änderungen mitziehen.
+  `fillLakes`), bei Änderungen mitziehen.
 - Recherche-Belege in `docs/`; `docs/nickmcd-behavior-verification.md` hält je
   Ziel-Verhalten fest, wie es umgesetzt und womit es belegt ist.
 

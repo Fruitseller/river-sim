@@ -487,6 +487,36 @@ final class WorldSnapshotTests: XCTestCase {
         }
     }
 
+    /// Die Gegenrichtung (Issue #251): ein ENTFERNTES Config-Feld macht alte
+    /// Dateien nicht unlesbar. `floodplainEnabled` und die sechs
+    /// `floodplain*`-Parameter des geparkten Auen-Passes sind aus `SimConfig`
+    /// gestrichen, ohne Versions-Sprung; ein Spielstand von davor trägt die
+    /// sieben Schlüssel noch. Die synthetisierte Dekodierung ignoriert sie,
+    /// und die übrige Config kommt unverändert an.
+    func testConfigWithRemovedFloodplainKeysStillDecodes() throws {
+        let encoder = PropertyListEncoder()
+        encoder.outputFormat = .binary
+        var config = SimConfig()
+        config.kRock = 1.0 / 3.0            // nicht der Default, muss überleben
+        var blob = try PropertyListSerialization.propertyList(
+            from: try encoder.encode(config), options: [], format: nil) as! [String: Any]
+        // Schlüssel und Werte so, wie sie bis #251 in jeder Datei standen.
+        let removed: [String: Any] = [
+            "floodplainEnabled": false, "floodplainMinArea": 500.0,
+            "floodplainMaxElev": 0.50, "floodplainDepth": 0.016,
+            "floodplainDepthK": 0.020, "floodplainWidthK": 1.8,
+            "floodplainFillYears": 2500.0,
+        ]
+        for (key, value) in removed {
+            XCTAssertNil(blob[key], "\(key) steht wieder in der Config — Wächter anpassen")
+            blob[key] = value
+        }
+        let old = try PropertyListSerialization.data(
+            fromPropertyList: blob, format: .binary, options: 0)
+        XCTAssertEqual(try PropertyListDecoder().decode(SimConfig.self, from: old), config,
+                       "Config mit den entfernten Auen-Schlüsseln lädt nicht unverändert")
+    }
+
     /// Vollständigkeits-Wächter für die HANDGESCHRIEBENE Serialisierung der
     /// Pre-Erosions-Parameter (`ErosionFilter.Params`, Extension am Ende von
     /// `WorldSnapshot.swift`). Sie ist die einzige Stelle im Config-Graphen ohne

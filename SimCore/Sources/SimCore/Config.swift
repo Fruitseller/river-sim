@@ -393,7 +393,7 @@ public struct SimConfig: Sendable, Codable, Equatable {
     // Tropfen-Deposition (der Lauf transportiert durch) und — geparkt, s. unten —
     // die Pfützen-Verlandung. Die Schwelle steht deshalb EINMAL, sonst hängt an
     // drei Stellen dieselbe Kalibrier-Zahl und sie laufen auseinander. Größe = D8-`area` in ZELLEN (Erosions-Netz, nicht
-    // MFD — AGENTS.md § Rollentrennung), wie `braidMinCells`/`floodplainMinArea`.
+    // MFD — AGENTS.md § Rollentrennung), wie `braidMinCells`.
     // Hinweis: „Zellen" meint hier äquivalente Zellen über die #10-Normierung der
     // D8-Akkumulation auf das Landmittel des Regens (Σ über Land = Landzellen · cellArea;
     // gesichert durch den Wächter `testWeightedFlowKeepsDrainageTotal`).
@@ -405,8 +405,8 @@ public struct SimConfig: Sendable, Codable, Equatable {
     // Kanal die Strömung genau dieses einkriechende Material wieder abräumt
     // (Hangfuß-Entfernung — der Grund, warum reale Kerbtäler ihre Form halten).
     // Deshalb wird das lokale kappa auf Zellen mit großem Einzugsgebiet
-    // gedrosselt. Größe = D8-`area` in ZELLEN (wie `braidMinCells`,
-    // `floodplainMinArea`), Übergang als smoothstep → keine Kante im Gelände.
+    // gedrosselt. Größe = D8-`area` in ZELLEN (wie `braidMinCells`),
+    // Übergang als smoothstep → keine Kante im Gelände.
     // Von den beiden Hebeln dieser Runde ist das der stärkere: er allein hebt
     // den Quereinschnitt (Kennzahl `ChannelIncision`, n=720, Seed 1337) von
     // 0.155 auf 0.306 Welt-Y bei Jahr 0 und von 0.059 auf 0.092 bei 100k.
@@ -455,21 +455,6 @@ public struct SimConfig: Sendable, Codable, Equatable {
     // ENTWÄSSERT statt sie nur nicht mehr zu füllen — offener Punkt in
     // `docs/channel-incision-measurements.md` §E.
     public var puddleFillSkipsFlowCells = false
-    // ---- Auen/Schwemmebenen (Überflutungs-Aggradation) ----
-    // Flüsse lagern seitlich Sediment ab und bauen flache Auenböden — die breiten
-    // Niedrig-Gradient-Reaches, in denen sie mäandern/verflechten können. Ohne sie
-    // sind die Talböden zu schmal (V-Täler) für sichtbare Fluss-Dynamik. Füllt nur
-    // tal-nahe Zellen bis knapp über Bett-Niveau → steile Talwände bleiben unberührt
-    // (die Berge werden NICHT zugeschüttet). Physisch = Overbank-Deposition.
-    public var floodplainEnabled = false // AUS: die per-Zell-Aggradation fügt feine Krusten hinzu (gemessen 2.7× Zerklüftung bei 3000 J.) für unbestätigten Auen-Nutzen → zurückgenommen. Seit Issue #174 entsteht die Aue stattdessen aus der lateralen Planation des Mäandergürtels (`meanderBelt`: Gleithang-Bank gedeckelt auf bankfull, gemessen GLATTER als vorher, `docs/zielbild-measurements.md` § Paket B). Code bleibt als Referenz.
-    // #10: unverändert (Pass ist ohnehin aus) — dieselbe Begründung wie bei
-    // braidMinCells: der normierte Abfluss zählt weiter in Zellen.
-    public var floodplainMinArea: Double = 500  // ab so viel Einzugsgebiet (Zellen): NUR Hauptflüsse bauen Auen. Niedrig (60) → jedes Rinnsal baut Levees → Krusten-Rauschen (verworfen). Bergbäche haben real keine Aue.
-    public var floodplainMaxElev: Double = 0.50 // NUR Tiefland-Reaches (Kanalbett unter dieser Höhe) bauen Auen — Schwemmebenen sind Tiefland-Features, nicht am Berg.
-    public var floodplainDepth: Double = 0.016  // Bett+Auenhöhe (bankfull): bis hierher wird tal-nah aufgefüllt (kleine Flüsse)
-    public var floodplainDepthK: Double = 0.020 // zusätzliche Auenhöhe ∝ log(Abfluss) → große Flüsse breitere/höhere Auen
-    public var floodplainWidthK: Double = 1.8   // Auen-Halbbreite (Zellen) ∝ floodplainWidthK·log(Abfluss)
-    public var floodplainFillYears: Double = 2500 // Zeitkonstante der Auen-Aggradation
 
     // ---- Becken-Entwässerung bei der Generierung (antezedente Täler) ----
     // Die Makro-Generierung erzeugt Insel-Formen mit geschlossenen Becken, die

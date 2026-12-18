@@ -7,8 +7,7 @@ import XCTest
 /// Die Regel — erst Sediment, dann Fels, `h = rock + sed`, Gletscher-Gate —
 /// steht einzig in `Terrain.Bed.erode(_:_)`/`deposit(_:_:)`. Den ruft man auf
 /// VIER Wegen: über die Klassen-Property (Testpfad `transportLimited`,
-/// geparkte `floodplainAggradation`, Pinsel-Trichter `applyDelta`/
-/// `applyRegenDelta`), über die Roh-Puffer-Sicht (Hot-Loops, s.
+/// Pinsel-Trichter `applyDelta`/`applyRegenDelta`), über die Roh-Puffer-Sicht (Hot-Loops, s.
 /// `docs/perf-measurements.md` §I), über die Ziel-Fassung `erodeCellTo`
 /// (Auslass-Inzision — sie setzt die Zielhöhe EXAKT, s. unten) und direkt
 /// (Tropfenschleife `Hydraulic.erode`, mit ihrer strengeren Maske aus Eis
@@ -143,43 +142,38 @@ final class BedFunnelTests: XCTestCase {
         XCTAssertGreaterThan(moved, c.count / 4, "\(what): der Wächter hat kaum etwas bewegt")
     }
 
-    /// **Bit-Identitäts-Instrument für die Pfade, die sich wirklich geändert
-    /// haben** (Issue #81).
+    /// **Bit-Identitäts-Instrument für den Pfad, den der Produktions-Hash
+    /// nicht sieht** (Issue #81).
     ///
     /// `simperf --hash` fährt `SimConfig()` — den Produktionspfad. Seit #96
     /// ruft der die Bed-Regel direkt (Auslass-Inzision über die Ziel-Fassung,
     /// Tropfen über `Terrain.Bed`), der Fingerprint deckt sie also ab. Die
-    /// PROPERTY-Fassung erreichen ihre zwei Aufrufer weiterhin nur außerhalb
-    /// der Produktion — und das sind ZWEI, nicht eine: `floodplainAggradation`
-    /// hängt an `floodplainEnabled`, steht aber INNERHALB des
-    /// `hydraulicEnabled`-Zweigs; `transportLimited` steht im Gegenzweig. KEIN
-    /// Wert von `hydraulicEnabled` erreicht beide, ein einzelner Lauf belegt
-    /// also immer nur einen Aufrufer. Deshalb zwei Arme, jeder mit
-    /// `Terrain.fingerprint()` darüber (voller State-Fingerprint, Issue #78).
+    /// PROPERTY-Fassung erreicht im Zeitschritt nur `transportLimited`, und
+    /// der steht im Nicht-Droplet-Zweig (`hydraulicEnabled = false`): dieser
+    /// Lauf druckt `Terrain.fingerprint()` darüber (voller State-Fingerprint,
+    /// Issue #78). Bis Issue #251 gab es einen zweiten Arm für den geparkten
+    /// Auen-Pass `floodplainAggradation`; der Pass ist entfernt.
     ///
     /// `n = 96` ist die Kantenlänge der übrigen Kopplungstests dieser Suite
     /// (`meanderCfg`), 20.000 Jahre dieselbe Marke, an der `Glacier.swift` den
-    /// Grid-Pfad prüft, Seed 1337 der Seed des Mess-Harness. Zusammen 0,5 s —
-    /// nicht die Laufzeit ist der Grund fürs Gate, sondern die Konvention
+    /// Grid-Pfad prüft, Seed 1337 der Seed des Mess-Harness. Nicht die
+    /// Laufzeit ist der Grund fürs Gate, sondern die Konvention
     /// (`MeasurementGate.swift`).
     ///
     /// Ein Erwartungswert steht bewusst NICHT hier: der Fingerprint ist ein
     /// Pro-Maschine-Vergleich (System-libm, AGENTS.md „Laufzeit messen").
-    /// Vorher/Nachher-Werte dieses Umbaus: `docs/perf-measurements.md` §K;
-    /// die Umbau-Belege von #96 (Auslass-Inzision, Tropfen, Pinsel) stehen im
-    /// PR zu Issue #96.
+    /// Vorher/Nachher-Werte des Umbaus von #81: `docs/perf-measurements.md`
+    /// §K; die Umbau-Belege von #96 (Auslass-Inzision, Tropfen, Pinsel) stehen
+    /// im PR zu Issue #96.
     func testChangedPathFingerprintDiagnostic() throws {
         try skipUnlessMeasuring()
-        for (arm, hydraulic) in [("transportLimited", false), ("floodplainAggradation", true)] {
-            var c = SimConfig()
-            c.n = 96; c.world = calibrationWorld
-            c.hydraulicEnabled = hydraulic
-            c.floodplainEnabled = true
-            let t = Terrain(config: c, seed: 1337)
-            while t.years < 20_000 { t.step(dtYears: 500) }
-            print("[FUNNEL] Arm \(arm) (hydraulicEnabled=\(hydraulic)): fingerprint "
-                  + String(format: "%016llx", t.fingerprint()))
-        }
+        var c = SimConfig()
+        c.n = 96; c.world = calibrationWorld
+        c.hydraulicEnabled = false
+        let t = Terrain(config: c, seed: 1337)
+        while t.years < 20_000 { t.step(dtYears: 500) }
+        print("[FUNNEL] Arm transportLimited (hydraulicEnabled=false): fingerprint "
+              + String(format: "%016llx", t.fingerprint()))
     }
 
     func testErodeParityWithoutIce() { checkParity(withIce: false, \.erode, "erodeCell") }
