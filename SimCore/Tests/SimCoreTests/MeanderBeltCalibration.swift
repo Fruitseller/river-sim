@@ -76,24 +76,18 @@ final class MeanderBeltCalibration: XCTestCase {
         let every = env["RS_EVERY"].flatMap { Double($0) }
         // Mittel über die Stützstellen ab der Hälfte des Laufs, alle 2000 Jahre:
         // ein Einzelzeitpunkt ist chaotisch.
-        var avg = [Double](repeating: 0, count: 9), nAvg = 0.0, nLam = 0.0, nAsym = 0.0, nRaw = 0.0, nRawA = 0.0
+        var avg = [Double](repeating: 0, count: 6), nAvg = 0.0, nLam = 0.0, nAsym = 0.0
         while t.years < years - 1e-6 {
             t.step(dtYears: 1000); ZielbildMetrics.markSwept(t, &swept)
             if t.years >= 0.5 * years - 1e-6, Int(t.years) % 2000 == 0 {
                 let lf = ZielbildMetrics.landform(t)
-                ZielbildMetrics.rawInflections = true
-                let raw = ZielbildMetrics.beltAll(t, lowland: lf.lowland, swept: swept)
-                ZielbildMetrics.rawInflections = false
-                if raw.wavelength > 0 { avg[5] += raw.wavelengthPerWidth; nRaw += 1 }
-                if raw.asymmetry > 0 { avg[6] += raw.asymmetry; nRawA += 1 }
-                avg[7] += raw.beltPerAmplitude
                 let a = ZielbildMetrics.beltAll(t, lowland: lf.lowland, swept: swept)
                 let o = ZielbildMetrics.belt(t, lowland: lf.lowland, swept: swept, channel: RiverChannel(nodes: [], discharge: []))
                 avg[0] += a.sinuosity; nAvg += 1
                 if a.wavelength > 0 { avg[1] += a.wavelengthPerWidth; nLam += 1 }
                 if a.asymmetry > 0 { avg[2] += a.asymmetry; nAsym += 1 }
                 avg[3] += Double(o.openLowlandOxbows); avg[4] += a.beltPerAmplitude
-                avg[8] += Double(o.wetLowlandOxbows)
+                avg[5] += Double(o.wetLowlandOxbows)
             }
             if let e = every, Int(t.years) % Int(e) == 0, t.years < years - 1e-6 {
                 let a = ZielbildMetrics.beltAll(t, lowland: ZielbildMetrics.landform(t).lowland, swept: swept)
@@ -128,10 +122,10 @@ final class MeanderBeltCalibration: XCTestCase {
         let lf = ZielbildMetrics.landform(t)
         let all = ZielbildMetrics.beltAll(t, lowland: lf.lowland, swept: swept)
         let main = ZielbildMetrics.belt(t, lowland: lf.lowland, swept: swept)
-        print(String(format: "AVG s%d %-40@ sinu %.2f λ/b %.1f (roh %.1f) asym %.2f (roh %.2f) ox-offen %.1f nass %.1f b/a %.1f (roh %.1f)",
-                     seed, env["RS_VARIANT"] ?? "base", avg[0] / max(1, nAvg), avg[1] / max(1, nLam), avg[5] / max(1, nRaw),
-                     avg[2] / max(1, nAsym), avg[6] / max(1, nRawA), avg[3] / max(1, nAvg), avg[8] / max(1, nAvg),
-                     avg[4] / max(1, nAvg), avg[7] / max(1, nAvg)))
+        print(String(format: "AVG s%d %-40@ sinu %.2f λ/b %.1f asym %.2f ox-offen %.1f nass %.1f b/a %.1f",
+                     seed, env["RS_VARIANT"] ?? "base", avg[0] / max(1, nAvg), avg[1] / max(1, nLam),
+                     avg[2] / max(1, nAsym), avg[3] / max(1, nAvg), avg[5] / max(1, nAvg),
+                     avg[4] / max(1, nAvg)))
         print(String(format: "BELT s%d %-30@ %6.0f läufe %d sinu %.2f λ/b %.1f amp %.1f b/a %.1f asym %.2f | ox %d/%d cut %d/%d sub %d",
                      seed, env["RS_VARIANT"] ?? "base", t.years, all.reachNodes, all.sinuosity,
                      all.wavelengthPerWidth, all.amplitude, all.beltPerAmplitude, all.asymmetry,

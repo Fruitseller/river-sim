@@ -712,8 +712,15 @@ diesem Schritt unverändert, geändert wurde nur `ZielbildMetrics`.
 ```sh
 RS_MEASURE=1 swift test -c release --package-path SimCore \
     --filter testZielbildMeanderTimeMeanDiagnostic
-# Messung von vorher: zusätzlich RS_BELT_AXIS=1
 ```
+
+Die Messung von vorher (Querschnitt ab der Talachse, Mittel über alle Läufe)
+lief bis Issue #282 über `RS_BELT_AXIS=1` im selben Lauf. Schalter und Zweig
+sind entfernt, ihre Werte stehen in den „vorher"-Zeilen dieses Abschnitts.
+Ebenso die Roh-Messung von vor der Kalibrierung (`rawInflections`: jeder
+Vorzeichenwechsel ein Wendepunkt, Asymmetrie gegen den höchsten Punkt im
+Querschnitt): ihre Werte sind die „(roh)"-Spalten in § Paket B — Kalibrierung
+auf dem Produktionsgelände.
 
 ### Punkt 11: die Gürtel-Messung sah den eigenen Bogenzug nicht
 

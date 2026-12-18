@@ -272,15 +272,6 @@ enum ZielbildMetrics {
     /// Sehne, die die Wellenlänge um 1–3 Breiten drückten
     /// (`docs/zielbild-measurements.md` § Paket B, Kalibrierung).
     static let bendMinAmplitudeWidths = 0.5
-    /// Nur für den Vorher/Nachher-Vergleich: die Messung vor der Kalibrierung
-    /// von Paket B (jeder Vorzeichenwechsel ist ein Wendepunkt, Asymmetrie gegen
-    /// den höchsten Punkt im Querschnitt).
-    nonisolated(unsafe) static var rawInflections = false
-    /// Nur für den Vorher/Nachher-Vergleich: die Gürtel-Messung bis zum
-    /// Zeitmittel-Abschluss (#174 Paket B) — Querschnitt ab dem Talachsen-Punkt
-    /// statt ab dem Lauf, und `beltAll` mittelte die Amplitude auch über Läufe
-    /// ohne Bogen (als 0). S. `belt`, Gürtelbreite.
-    nonisolated(unsafe) static var beltFromAxis = false
 
     struct Bends {
         /// Wendepunkte (Knotenindizes) nach dem Verschmelzen flacher Halbwellen.
@@ -375,8 +366,7 @@ enum ZielbildMetrics {
 
         // Wendepunkte, Wellenlänge, Amplitude.
         let curv = smoothedCurvature(nodes, window: max(2, Int((r.width / max(1e-6, t.cfg.meanderNodeSpacing)).rounded())))
-        let bendSet = Self.bends(nodes, curv: curv, width: r.width,
-                                 minAmplitudeWidths: rawInflections ? 0 : bendMinAmplitudeWidths)
+        let bendSet = Self.bends(nodes, curv: curv, width: r.width)
         r.wavelength = bendSet.wavelength
         r.amplitude = bendSet.amplitude
 
@@ -391,14 +381,14 @@ enum ZielbildMetrics {
         // eine Mäanderwellenlänge entlang des Laufs (λ · Sinuosität), mindestens
         // ±12 Knoten; mit festen ±12 Knoten (±18 Zellen) folgte sie bei
         // ausgebildeten Bögen (λ ≈ 60–80 Zellen) dem Lauf selbst (bis zur
-        // Kalibrierung von Paket B, `rawInflections`).
-        // Bis zum Zeitmittel-Abschluss (`beltFromAxis`) lief EIN Querschnitt ab
+        // Kalibrierung von Paket B).
+        // Bis zum Zeitmittel-Abschluss lief EIN Querschnitt ab
         // dem Talachsen-Punkt: lag der in einer Lücke (Innenseite eines
         // Bogens, die keine Bank trägt), endete die Messung dort. Auf Seed 20,
         // Jahr 10.000, maß sie am längsten Lauf 5,9 Breiten Gürtel bei 5,2
         // Breiten Amplitude — schmaler als der Bogenzug selbst (≥ 11,3 Breiten),
         // docs/zielbild-measurements.md § Paket B — Gürtel-Messung und Wellenlänge.
-        let w = rawInflections || r.wavelength <= 0 ? 12
+        let w = r.wavelength <= 0 ? 12
             : max(12, Int((0.5 * r.wavelength * r.sinuosity / max(1e-6, t.cfg.meanderNodeSpacing)).rounded()))
         func sweptRun(_ ox: Double, _ oz: Double, _ dx: Double, _ dz: Double) -> Double {
             var s = 0.0, last = 0.0, gap = 0.0
@@ -419,10 +409,6 @@ enum ZielbildMetrics {
             let tl = (tx * tx + tz * tz).squareRoot()
             guard tl > 1e-9 else { continue }
             let px = -tz / tl, pz = tx / tl
-            if rawInflections || beltFromAxis {
-                widths.append(sweptRun(ax, az, -px, -pz) + sweptRun(ax, az, px, pz))
-                continue
-            }
             var vMax = -Double.infinity, vMin = Double.infinity
             for j in stride(from: a, through: b, by: 2) {
                 let p = nodes[j]
@@ -454,25 +440,18 @@ enum ZielbildMetrics {
                 func hAt(_ d: Double) -> Double {
                     Terrain.bilinear(p, n, b.x + ox * d, b.z + oz * d)
                 }
-                var ref = -Double.infinity
-                if rawInflections {
-                    // Bis zur Kalibrierung von Paket B: höchster Punkt im
-                    // benetzten Querschnitt.
-                    var d = -half
-                    while d <= half + 1e-9 { ref = max(ref, hAt(d)); d += 0.5 }
-                } else {
-                    // Bezug: Wasserspiegel bei bankfull = die NIEDRIGERE der beiden
-                    // Uferkanten (Oberkante je Seite über 0,75–1,25 Halbbreiten) —
-                    // über sie tritt das Wasser zuerst aus. Der höchste Punkt im
-                    // Querschnitt war an jedem Prallhang gegen eine Talwand die
-                    // Wand selbst (gemessen 10–50 Kanaltiefen), das Verhältnis
-                    // maß dort die Wand statt der Wassertiefe (≈ 0,7 statt ≈ 2,4
-                    // im selben Bogen). Ebenso stauchte früher die Rinnen-Wand
-                    // von `channelCarve` (≈ 35 m) das Verhältnis.
-                    var topOut = -Double.infinity, topIn = -Double.infinity, d = 0.75 * half
-                    while d <= 1.25 * half + 1e-9 { topOut = max(topOut, hAt(d)); topIn = max(topIn, hAt(-d)); d += 0.25 * half }
-                    ref = min(topOut, topIn)
-                }
+                // Bezug: Wasserspiegel bei bankfull = die NIEDRIGERE der beiden
+                // Uferkanten (Oberkante je Seite über 0,75–1,25 Halbbreiten) —
+                // über sie tritt das Wasser zuerst aus. Der höchste Punkt im
+                // Querschnitt (Bezug bis zur Kalibrierung von Paket B) war an
+                // jedem Prallhang gegen eine Talwand die Wand selbst (gemessen
+                // 10–50 Kanaltiefen), das Verhältnis maß dort die Wand statt
+                // der Wassertiefe (≈ 0,7 statt ≈ 2,4 im selben Bogen). Ebenso
+                // stauchte früher die Rinnen-Wand von `channelCarve` (≈ 35 m)
+                // das Verhältnis.
+                var topOut = -Double.infinity, topIn = -Double.infinity, d = 0.75 * half
+                while d <= 1.25 * half + 1e-9 { topOut = max(topOut, hAt(d)); topIn = max(topIn, hAt(-d)); d += 0.25 * half }
+                let ref = min(topOut, topIn)
                 dOut += max(0, ref - hAt(off)); dIn += max(0, ref - hAt(-off)); bends += 1
             }
         }
@@ -487,7 +466,7 @@ enum ZielbildMetrics {
     /// Zahl der gemittelten Läufe in `reachNodes`.
     /// Wie λ und Asymmetrie mitteln Amplitude und Gürtel nur über Läufe, auf
     /// denen sie messbar sind (mindestens ein Bogen, also zwei Wendepunkte).
-    /// Bis zum Zeitmittel-Abschluss (`beltFromAxis`) ging ein Lauf ohne Bogen
+    /// Bis zum Zeitmittel-Abschluss ging ein Lauf ohne Bogen
     /// mit Amplitude 0 und seinem Gürtel ins Mittel ein — „nicht messbar" als
     /// 0, was `Series` für die Stützstellen ausdrücklich ausschließt.
     static func beltAll(_ t: Terrain, lowland: [Bool], swept: [Bool], minNodes: Int = 40) -> Belt {
@@ -500,7 +479,7 @@ enum ZielbildMetrics {
             let q = ch.discharge[reach].reduce(0, +) / Double(reach.count)
             count += 1; w += q
             sinu += q * b.sinuosity; width += q * b.width
-            if beltFromAxis || rawInflections || b.amplitude > 0 { amp += q * b.amplitude; beltW += q * b.beltWidth; wb += q }
+            if b.amplitude > 0 { amp += q * b.amplitude; beltW += q * b.beltWidth; wb += q }
             if b.wavelength > 0 { lam += q * b.wavelength; wl += q }
             if b.asymmetry > 0 { asym += q * b.asymmetry; wa += q }
         }
@@ -735,7 +714,7 @@ final class ZielbildLandformTests: XCTestCase {
         XCTAssertGreaterThan(wavelength, 7.5, "Zacken statt Bögen: \(windows.map(\.wavelength.values))")
         XCTAssertLessThan(wavelength, 16.5, "Bögen zu lang: \(windows.map(\.wavelength.values))")
         // … der junge Gürtel blieb schmal (kleinstes Dreier-Mittel 2,80; mit
-        // der Messung vor dem Zeitmittel-Abschluss, `beltFromAxis`, 1,77) …
+        // der Messung vor dem Zeitmittel-Abschluss 1,77) …
         XCTAssertGreaterThan(belt, 2.7, "Gürtel schmal: \(windows.map(\.belt.values))")
         // … das Querprofil war symmetrisch (1,16) …
         XCTAssertGreaterThan(asymmetry, 1.7, "Querprofil symmetrisch: \(windows.map(\.asymmetry.values))")
@@ -840,12 +819,9 @@ final class ZielbildBaseline: XCTestCase {
     ///
     /// `RS_SEED` wählt einen Seed (auch außerhalb der drei Matrix-Seeds; die
     /// Läufe sind unabhängig und lassen sich parallel starten), `RS_VARIANT`
-    /// Parameter-Varianten wie `MeanderBeltCalibration`, `RS_BELT_AXIS=1` die
-    /// Gürtel-Messung von vorher (`ZielbildMetrics.beltFromAxis`).
+    /// Parameter-Varianten wie `MeanderBeltCalibration`.
     func testZielbildMeanderTimeMeanDiagnostic() throws {
         try skipUnlessMeasuring()
-        ZielbildMetrics.beltFromAxis = ProcessInfo.processInfo.environment["RS_BELT_AXIS"] == "1"
-        defer { ZielbildMetrics.beltFromAxis = false }
         let onlySeed = ProcessInfo.processInfo.environment["RS_SEED"].flatMap { UInt32($0) }
         let variant = ProcessInfo.processInfo.environment["RS_VARIANT"] ?? "Produktion"
         func cell(_ s: ZielbildMetrics.Series, _ f: String) -> String {
