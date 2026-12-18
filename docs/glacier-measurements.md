@@ -1296,8 +1296,8 @@ nachher = dieser Zweig auf `d32e915`), dazu `…_eisfrei.jpg` (Seeds 1337 / 20,
 
 ### Der Mechanik-Wächter bei 50k
 
-`testGlaciatedValleysWidenTowardsU` (alte Welt, gepinnt) verlangt Δb > +0,1 bei 30k
-und 50k. Nach einer Quelltext-Änderung weit außerhalb des Eises (anderer Inlining-/
+`testGlaciatedValleysWidenTowardsU` (alte Welt, gepinnt) verlangte Δb > +0,1 bei 30k
+und 50k (bis Issue #276, s. u.). Nach einer Quelltext-Änderung weit außerhalb des Eises (anderer Inlining-/
 FMA-Zuschnitt: auch der eisfreie Referenzarm wanderte, b 1,186 → 1,131) kippte die
 50k-Schranke von +0,162 auf +0,027. Fünf Läufe derselben Welt mit `iceFlowK` um
 1e-5 … 1e-3 (relativ) verschoben: Δb bei 30k +0,173 / +0,174 / +0,152 / +0,131 /
