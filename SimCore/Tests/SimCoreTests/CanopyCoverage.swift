@@ -91,13 +91,19 @@ final class CanopyCoverageTests: XCTestCase {
 extension CanopyCoverageTests {
 
     /// Messlauf (Issue #167): warum Waldflächen im Zeitraffer springen, und was
-    /// das Gedächtnis der Waldmaske dagegen tut. Alte Produktionswelt, Seed
-    /// 1337, ab Jahr 100.000 20 Takte zu je 100 Jahren; die Maske entsteht
-    /// alle 25 Jahre wie bei 60 J/s (Overlay-Drossel 0,30 s ≈ 18 J.).
+    /// das Gedächtnis der Waldmaske dagegen tut. Produktionswelt, Seed 1337,
+    /// ab Jahr 100.000 20 Takte zu je 100 Jahren; alle 25 Jahre ein
+    /// Zeitraffer-Frame wie bei 60 J/s (`RenderState.frame(.timelapse)`, die
+    /// Uhr läuft je Frame 25/60 s weiter, Drosseln und Band-Deckel sind damit
+    /// die des Spiels).
     /// „Umkippen" = die Waldmaske kreuzt zwischen zwei Takten die 0,5, in %
-    /// der Landfläche je Takt. τ = 0 ist der Stand vor #167 (kein Gedächtnis);
-    /// die letzte Zeile rechnet ganz ohne Schutzmaske und ohne Gedächtnis,
-    /// also nur das Umkippen, das die Sim-Vegetation selbst verursacht.
+    /// der Landfläche je Takt. Je τ läuft ein eigenes Gedächtnis gegen das
+    /// Ziel DESSELBEN Frames (`RenderState.forestTarget`), variiert wird nur
+    /// `CanopyRender.regrowYears`; Auwald- und Rückzugs-Zeitkonstante bleiben
+    /// die der Produktion. τ = 0 ist der Stand vor #167 (kein Gedächtnis); die
+    /// letzte Zeile rechnet den Grundwald ohne Schutzmaske, ohne Galeriewald
+    /// und ohne Gedächtnis, also nur das Umkippen, das die Sim-Vegetation
+    /// selbst verursacht.
     func testCanopyChurnDiagnostic() throws {
         try skipUnlessMeasuring()
         let terrain = Terrain(config: SimConfig.production, seed: 1337,
@@ -106,35 +112,23 @@ extension CanopyCoverageTests {
         let render = RenderState(geometryMode: true)
         let n = terrain.cfg.n
         let clump = ForestCanopyMask.clumpField(n: n, world: terrain.cfg.world)
-        let taus: [Double] = [0, 100, 200, 300, 500, 800, 1200]
+        let taus: [Double] = [0, 100, 200, 300, 500, CanopyRender.regrowYears, 1200]
+        let production = taus.firstIndex(of: CanopyRender.regrowYears)!
         var memories = [[Float]](repeating: [], count: taus.count)
         var lastYear = terrain.years
-        /// Ein Render-Takt wie `RenderState.frame(.timelapse)`, dann je τ das
-        /// Gedächtnis über die verstrichenen Sim-Jahre. Die Reihenfolge steht
-        /// hier von Hand statt über `forestMaskBytes`, weil der Lauf mehrere τ
-        /// gegen DASSELBE Ziel vergleicht; ändert sich das Frame-Protokoll,
-        /// zieht dieser Takt mit. Die Bänder folgen dem Produktionsdeckel
-        /// (`rebuildRibbonsIfDue`): geprüft jeden dritten Takt (75 J.; bei
-        /// 60 J/s prüft der 1-Hz-Deckel jeden vierten Overlay-Upload, ≈ 72 J.),
-        /// gebaut nur ab `ribbonRebuildDelta`.
-        var frames = 0
+        var clock = 0.0
         func frame() -> [[UInt8]] {
             render.invalidate(terrain, .advanced)
-            if frames % 3 == 0, render.riversMaxDelta(terrain) > RenderState.ribbonRebuildDelta {
-                render.buildRiverRibbons(terrain, hscale: RenderContract.heightScale,
-                                         lift: RenderContract.riverLift)
-                render.markRiversBuilt(terrain)
-            }
-            frames += 1
-            _ = render.waterFieldBytes(terrain, blend: RenderState.timelapseWaterBlend)
-            let target = ForestCanopyMask.bytes(terrain, surfaces: render.terrainSurfaceBytes(terrain),
-                                                protect: render.protectMaskBytes(terrain), clump: clump)
+            let overlays = frameOverlays(render, terrain, trigger: .timelapse, now: clock)
+            clock += 25.0 / 60
+            let target = render.forestTarget(terrain)
             let dt = terrain.years - lastYear
             lastYear = terrain.years
-            return taus.indices.map {
-                ForestCanopyMask.regrow(&memories[$0], toward: target, dtYears: dt, tau: taus[$0])
-            } + [ForestCanopyMask.bytes(terrain, surfaces: render.terrainSurfaceBytes(terrain),
-                                        protect: [UInt8](repeating: 0, count: n * n), clump: clump)]
+            let masks = taus.indices.map { target.regrow(&memories[$0], dtYears: dt, tau: taus[$0]) }
+            XCTAssertEqual(masks[production], overlays.forestMask,
+                           "das Produktions-τ muss die Waldmaske des Frames treffen")
+            return masks + [ForestCanopyMask.bytes(terrain, surfaces: overlays.surfaces,
+                                                   protect: [UInt8](repeating: 0, count: n * n), clump: clump)]
         }
         // Einlauf: Gedächtnis und Wasser-EWMA auf den Zeitraffer einschwingen.
         for _ in 0..<80 { terrain.step(dtYears: 25); _ = frame() }

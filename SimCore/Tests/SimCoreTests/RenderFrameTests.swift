@@ -87,6 +87,36 @@ final class RenderFrameTests: XCTestCase {
                       "Testwelt ohne Wald — der Vergleich sagt dann nichts")
     }
 
+    /// Issue #273: `forestTarget` und `ForestTarget.regrow` sind die Waldmaske
+    /// des Frames, zerlegt in Ziel und Gedächtnis. Ein eigenes Gedächtnis mit
+    /// dem Produktions-τ trifft `overlays.forestMask` Frame für Frame
+    /// bit-gleich, und das Ziel zu lesen verändert die Frames nicht (Zwilling
+    /// ohne Abfrage). Darauf stützt sich `testCanopyChurnDiagnostic`.
+    func testForestTargetAndMemoryReproduceTheFrameMask() {
+        let terrain = agedWorld(renderConfig(n: 192), years: 4000)
+        let probed = RenderState(geometryMode: true), plain = RenderState(geometryMode: true)
+        var memory: [Float] = [], instant: [Float] = []
+        var lastYear = terrain.years
+        var lagging = 0
+        for frame in 0..<6 {
+            if frame > 0 { terrain.step(dtYears: 100) }
+            let now = Double(frame) * 0.5
+            probed.invalidate(terrain, .advanced); plain.invalidate(terrain, .advanced)
+            let mask = frameOverlays(probed, terrain, trigger: .timelapse, now: now).forestMask
+            let target = probed.forestTarget(terrain)
+            XCTAssertEqual(target.regrow(&memory, dtYears: terrain.years - lastYear), mask,
+                           "Frame \(frame): Ziel + Gedächtnis weichen von der Frame-Waldmaske ab")
+            XCTAssertEqual(target.regrow(&instant, dtYears: terrain.years - lastYear, tau: 0), target.mask,
+                           "Frame \(frame): ohne Gedächtnis (τ = 0) bleibt das Ziel")
+            XCTAssertEqual(frameOverlays(plain, terrain, trigger: .timelapse, now: now).forestMask, mask,
+                           "Frame \(frame): das Ziel zu lesen hat den Frame verändert")
+            lagging += zip(mask, target.mask).filter { $0 != $1 }.count
+            lastYear = terrain.years
+        }
+        XCTAssertGreaterThan(lagging, 100,
+                             "das Gedächtnis hält nichts zurück — der Vergleich sagt dann nichts")
+    }
+
     // MARK: - Drosseln
 
     /// Der 1-Hz-Band-Deckel unterdrückt den Rebuild und lässt ihn nach Ablauf

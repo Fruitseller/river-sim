@@ -865,6 +865,46 @@ Studie keinen Hebel mehr.
   das Wasser mit 0,15 blendet und die Bänder nur im Produktionsdeckel
   (≈ alle 75 J., ab `ribbonRebuildDelta`) neu baut.
 
+  **Nachtrag #273 (2026-12-19): der Messlauf fährt den echten Frame.** Bis
+  dahin baute er den Render-Takt von Hand nach und rechnete dabei das Ziel
+  von #167 (Grundwald an der Schutzmaske, Gedächtnis nur mit τ). Die
+  Produktion hat seit dem Look-Hill-Climber (Nr. 12–14) ein anderes Ziel
+  (Galeriewald am Wasser) und ein anderes Gedächtnis (Auwald wächst über
+  `CanopyRender.riparianRegrowYears` = 150 J. nach, Rückzug über
+  `retreatYears`). Jetzt ruft der Lauf `RenderState.frame(.timelapse)` und
+  variiert über `RenderState.forestTarget` nur τ. Heutige Produktionswelt,
+  Seed 1337, M4 Max, Umkippen je Takt / Waldanteil:
+
+  | Fassung | alter Messlauf | echter Frame |
+  | --- | ---: | ---: |
+  | ohne Gedächtnis (τ = 0) | 1,45 % / 12,7 % | 3,99 % / 19,1 % |
+  | τ = 300 J. | 0,88 % / 11,2 % | 2,68 % / 17,2 % |
+  | τ = 500 J. | 0,70 % / 10,6 % | 2,63 % / 17,0 % |
+  | **τ = 800 J. (Produktion)** | 0,51 % / 9,8 % | **2,58 % / 16,8 %** |
+  | τ = 1200 J. | 0,35 % / 9,2 % | 2,55 % / 16,7 % |
+  | ganz ohne Schutzmaske, ohne Gedächtnis | 1,01 % / 19,6 % | 1,01 % / 19,6 % |
+
+  Die Reihenfolge und die Drosseln des Handbaus stimmten: das alte Ziel mit
+  dem alten Gedächtnis, auf den Puffern des echten Frames gerechnet, gibt
+  dieselben Zahlen wie der alte Lauf (τ = 0: 1,45 % / 12,7 %, τ = 800:
+  0,51 % / 9,8 %). Der Unterschied liegt in Ziel und Gedächtnis, bei
+  τ = 800 zerlegt (einmaliger Lauf, nicht im Repo):
+
+  | Ziel und Gedächtnis | Umkippen je Takt | Waldanteil |
+  | --- | ---: | ---: |
+  | altes Ziel, nur τ | 0,51 % | 9,8 % |
+  | Produktions-Ziel (Galeriewald), nur τ | 1,01 % | 12,9 % |
+  | dazu Rückzug über `retreatYears` | 1,03 % | 13,1 % |
+  | dazu Auwald über 150 J. statt Rückzug | 2,59 % | 16,4 % |
+  | Produktion (beides) | 2,58 % | 16,8 % |
+
+  Das Umkippen im Spiel liegt damit beim Fünffachen dessen, was der alte
+  Messlauf auf derselben Welt zeigte, und weit über dem Zielwert von #167
+  (≤ 0,32 %, damals auf einer anderen Welt gemessen); der größte Teil kommt
+  vom schnellen Nachwachsen des Auwalds. τ ist kaum noch ein Hebel (2,81 % bei 100 J., 2,55 % bei 1200 J.).
+  Ob das so bleiben soll, ist offen; die Zahlen der Tabelle oben sind der
+  Stand von #167 und mit heutigen nicht vergleichbar.
+
   Grenzen: Die dt-Invarianz gilt für das Nachwachsen gegen ein festes Ziel.
   Ein Zeitsprung baut die Maske nur je 2000-Jahre-Chunk und sieht die
   Zwischenlagen der Flüsse nicht; nach einem Sprung stehen die Auen deshalb
