@@ -14,9 +14,13 @@ extends SceneTree
 ##    Lighting.gd) und wird gesetzt; die Shader kompilieren mit dem gemeinsamen
 ##    Include;
 ##  - Wolkenkörper (#174 D): über dem Kamm, auf der Basis der Schatten, in
-##    `performance` aus, Schatten fallen entlang der Sonne.
+##    `performance` aus, Schatten fallen entlang der Sonne;
+##  - Talnebel (#237): jede Uniform außer der Höhentextur (bindet Main.gd)
+##    setzt Atmosphere.gd, die Kantenblende bezieht sich auf die halbe
+##    Kantenlänge der Nebel-Ebene (`fog_half_size`, #263).
 
 const Lighting = preload("res://scripts/Lighting.gd")
+const Atmosphere = preload("res://scripts/Atmosphere.gd")
 const SHADERS := [
 	"res://shaders/terrain.gdshader",
 	"res://shaders/water.gdshader",
@@ -38,6 +42,7 @@ func _initialize() -> void:
 	_check_quality()
 	_check_clouds()
 	_check_cloud_bodies()
+	_check_valley_fog()
 	if failures > 0:
 		quit(1)
 		return
@@ -169,3 +174,24 @@ func _check_cloud_bodies() -> void:
 		_check(shift.dot(Vector2(to_sun.x, to_sun.z)) > 0.0,
 			"Schatten kommen von der Wolke in Richtung Sonne")
 		bodies.free()
+
+func _check_valley_fog() -> void:
+	var cam := Camera3D.new()
+	var atmosphere := Atmosphere.new(cam, "balanced")
+	var world_size := 112.0
+	var fog: Node3D = atmosphere.make_valley_fog("balanced", world_size, 30.0, 96, 0.5)
+	var shader: Shader = load("res://shaders/valley_fog.gdshader")
+	_check(fog.get_child_count() == Atmosphere.FOG_LAYERS, "Talnebel muss FOG_LAYERS Lagen haben")
+	for mi in fog.get_children():
+		var mat: ShaderMaterial = mi.material_override
+		for u in shader.get_shader_uniform_list():
+			if u["name"] == "height_tex":
+				continue
+			_check(mat.get_shader_parameter(u["name"]) != null,
+				"Talnebel-Uniform %s wird nicht gesetzt" % u["name"])
+		var plane: PlaneMesh = mi.mesh
+		var half = mat.get_shader_parameter("fog_half_size")
+		_check(half is float and is_equal_approx(half, plane.size.x * 0.5),
+			"fog_half_size muss die halbe Kantenlänge der Nebel-Ebene sein")
+	fog.free()
+	cam.free()

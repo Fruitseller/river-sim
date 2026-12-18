@@ -71,6 +71,10 @@ const FOG_LAYERS := 2
 const FOG_GRID := 96
 const FOG_DIST_LO := 18.0
 const FOG_DIST_HI := 60.0
+## Kantenlänge der Nebel-Ebene relativ zur Welt: über den Inselrand hinaus,
+## der Dunst liegt auch flach über dem Meer. Die Kantenblende im Shader
+## bezieht sich auf die halbe Kantenlänge (Uniform `fog_half_size`).
+const FOG_EXTENT := 1.6
 ## Sonnenfarbe, aufgehellt: der Nebel streut das warme Licht.
 const FOG_COLOR := Color(1.05, 1.0, 0.92)
 ## Zeichenreihenfolge der transparenten Flächen: Flussbänder (Priorität 0),
@@ -103,8 +107,7 @@ func make_valley_fog(quality: String, world_size: float, hscale: float, grid_n: 
 	for i in FOG_LAYERS:
 		var mi := MeshInstance3D.new()
 		var plane := PlaneMesh.new()
-		# Über den Inselrand hinaus: der Dunst liegt auch flach über dem Meer.
-		plane.size = Vector2(world_size, world_size) * 1.6
+		plane.size = Vector2(world_size, world_size) * FOG_EXTENT
 		plane.subdivide_width = FOG_GRID
 		plane.subdivide_depth = FOG_GRID
 		mi.mesh = plane
@@ -116,6 +119,7 @@ func make_valley_fog(quality: String, world_size: float, hscale: float, grid_n: 
 		# die Bänder auf dem Nebel statt darunter.
 		mat.render_priority = FOG_PRIORITY
 		mat.set_shader_parameter("world_size", world_size)
+		mat.set_shader_parameter("fog_half_size", plane.size.x * 0.5)
 		mat.set_shader_parameter("grid_n", float(grid_n))
 		mat.set_shader_parameter("hscale", hscale)
 		mat.set_shader_parameter("sea_y", sea_y)
