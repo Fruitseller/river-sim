@@ -384,6 +384,39 @@ public final class RenderState {
     /// `internal` seit Issue #214: im Frame entsteht sie nach der Schutzmaske.
     func forestMaskBytes(_ terrain: Terrain) -> [UInt8] {
         if let forestMaskCache { return forestMaskCache }
+        let target = forestTarget(terrain)
+        // Eine Uhr, die rückwärts läuft, gehört zu keiner fortgeschriebenen Welt.
+        if terrain.years < forestMemoryYear { forestMemory = [] }
+        let mask = target.regrow(&forestMemory, dtYears: terrain.years - forestMemoryYear)
+        forestMemoryYear = terrain.years
+        forestMaskCache = mask
+        return mask
+    }
+
+    /// Ziel der Waldmaske VOR dem Gedächtnis, mit dem, was das Gedächtnis
+    /// dazu liest. Eigener Wert, damit `testCanopyChurnDiagnostic` den echten
+    /// Frame fährt und nur die Zeitkonstante variiert (Issue #273).
+    struct ForestTarget {
+        let mask: [UInt8]
+        /// Zellen in Galeriewald-Reichweite: wachsen über
+        /// `CanopyRender.riparianRegrowYears` nach.
+        let riparian: [Bool]
+        /// Sichtbares Wasser JETZT: dort weicht der Wald sofort.
+        let wet: WetNow
+
+        /// Das Gedächtnis (`ForestCanopyMask.regrow`) in der Parametrierung
+        /// der Produktion. Nur der Messlauf übergibt ein anderes `tau`.
+        func regrow(_ memory: inout [Float], dtYears: Double,
+                    tau: Double = CanopyRender.regrowYears) -> [UInt8] {
+            ForestCanopyMask.regrow(&memory, toward: mask, dtYears: dtYears, tau: tau,
+                                    wet: wet, retreatTau: CanopyRender.retreatYears,
+                                    fast: riparian, fastTau: CanopyRender.riparianRegrowYears)
+        }
+    }
+
+    /// Das Ziel der Waldmaske zum Stand des letzten Frames (Bänder, Wasser,
+    /// Schutzmaske, Material), ohne das Gedächtnis anzufassen.
+    func forestTarget(_ terrain: Terrain) -> ForestTarget {
         let n = terrain.cfg.n
         if clumpField.count != n * n || clumpWorld != terrain.cfg.world {
             clumpField = ForestCanopyMask.clumpField(n: n, world: terrain.cfg.world)
@@ -398,20 +431,11 @@ public final class RenderState {
             bandCore: ribbons.bandVisibleCoverage, waterBytes: visibleWater ?? [],
             wetMeadow: visibleWetMeadow, barSand: barMaterial(terrain).sand,
             clump: clumpField, riparianNoise: riparianNoise, protect: protectMaskBytes(terrain))
-        // Eine Uhr, die rückwärts läuft, gehört zu keiner fortgeschriebenen Welt.
-        if terrain.years < forestMemoryYear { forestMemory = [] }
-        let mask = ForestCanopyMask.regrow(&forestMemory, toward: target,
-                                           dtYears: terrain.years - forestMemoryYear,
-                                           tau: CanopyRender.regrowYears,
-                                           wet: WetNow(bandCoverage: ribbons.bandCoverage,
-                                                       waterBytes: visibleWater ?? [],
-                                                       bandThreshold: CanopyRender.retreatInstantBandCoverage),
-                                           retreatTau: CanopyRender.retreatYears,
-                                           fast: distance.map { Int($0) <= Int(CanopyRender.riparianWidthHi) + 1 },
-                                           fastTau: CanopyRender.riparianRegrowYears)
-        forestMemoryYear = terrain.years
-        forestMaskCache = mask
-        return mask
+        return ForestTarget(
+            mask: target,
+            riparian: distance.map { Int($0) <= Int(CanopyRender.riparianWidthHi) + 1 },
+            wet: WetNow(bandCoverage: ribbons.bandCoverage, waterBytes: visibleWater ?? [],
+                        bandThreshold: CanopyRender.retreatInstantBandCoverage))
     }
 
     // MARK: - Diagnose
