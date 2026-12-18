@@ -42,25 +42,22 @@ final class TerrainAPITests: XCTestCase {
     }
 
     /// `generate` auf einem BESTEHENDEN, gealterten Terrain (im Spiel: neuer
-    /// Seed auf demselben `SimNode`) liefert dieselbe LANDSCHAFT wie ein frisches
-    /// Terrain mit diesem Seed. Das ist die Zusicherung, an der die Aufräum-
-    /// Zeilen in `generate` hängen (Kryo-Felder, Becken-Bilanz, Baustellen,
-    /// Zähler) — bliebe eines davon stehen, entschiede nicht mehr der Seed
-    /// allein über Relief und Entwässerung.
+    /// Seed auf demselben `SimNode`) liefert dieselbe Welt wie ein frisches
+    /// Terrain mit diesem Seed. Das ist die Zusicherung, an der
+    /// `resetToAllocated` hängt — bliebe ein Feld stehen, entschiede nicht mehr
+    /// der Seed allein über Relief, Entwässerung und Bewuchs.
     ///
-    /// AUSGENOMMEN ist bewusst `veg` (und die daraus abgeleiteten `vegClass`/
-    /// `riparian`): der Sukzessions-Pass liest über den Samen-Druck
-    /// (`vegDispersalRadius`) das VORHANDENE Feld, und `generate` leert es nicht
-    /// — die Neugenerierung startet also mit dem Samen-Druck der alten Welt
-    /// (gemessen n=96, Seed 1337 → 7: 1049 von 9216 Zellen unterschiedlich).
-    /// Höhen, Sediment, Regen und Stream-Map sind davon unberührt (alle
-    /// bit-gleich); der Unterschied lebt erst ab dem nächsten Schritt über
-    /// `vegDamp` weiter. Nicht hier repariert: das wäre eine
-    /// Verhaltensänderung, dieser Test dokumentiert sie nur.
+    /// Bis Issue #280 nahm dieser Test `veg`/`vegClass`/`riparian` aus: der
+    /// Sukzessions-Pass liest über den Samen-Druck (`vegDispersalRadius`) das
+    /// vorhandene Feld, und `generate` leerte es nicht (gemessen n=96, Seed
+    /// 1337 → 7: 1049 von 9216 Zellen unterschiedlich). Seit `resetToAllocated`
+    /// (Issue #174) startet auch die Vegetation leer; die drei Felder stehen
+    /// deshalb hier einzeln, der volle Zustand über `fingerprint()` dahinter.
     func testGenerateResetsAnAgedTerrain() {
         let c = cfg()
         let reused = Terrain(config: c, seed: 1337)
         for _ in 0..<4 { reused.step(dtYears: 500) }
+        XCTAssertTrue(reused.veg.contains { $0 > 0 }, "Testaufbau: die alte Welt trägt keinen Bewuchs")
         reused.generate(seed: 7)
 
         let fresh = Terrain(config: c, seed: 7)
@@ -72,6 +69,23 @@ final class TerrainAPITests: XCTestCase {
         XCTAssertEqual(reused.rain, fresh.rain, "Regen hängt am Vorleben des Terrains")
         XCTAssertEqual(reused.upliftBase, fresh.upliftBase, "Tektonik hängt am Vorleben")
         XCTAssertEqual(reused.streamMap, fresh.streamMap, "Stream-Map hängt am Vorleben")
+        func differing<T: Equatable>(_ a: [T], _ b: [T]) -> Int {
+            a.count == b.count ? zip(a, b).filter { $0 != $1 }.count : max(a.count, b.count)
+        }
+        XCTAssertEqual(differing(reused.veg.map(\.bitPattern), fresh.veg.map(\.bitPattern)), 0,
+                       "Vegetation hängt am Vorleben des Terrains (Zellen mit Abweichung)")
+        XCTAssertEqual(differing(reused.vegClass, fresh.vegClass), 0,
+                       "Vegetationsklasse hängt am Vorleben des Terrains")
+        XCTAssertEqual(differing(reused.state.riparian.map(\.bitPattern), fresh.state.riparian.map(\.bitPattern)), 0,
+                       "Auwald-Nähe hängt am Vorleben des Terrains")
+        XCTAssertEqual(reused.fingerprint(), fresh.fingerprint(),
+                       "Zustand hängt am Vorleben des Terrains (voller Fingerprint)")
+
+        // Der Unterschied lebte über `vegDamp` in der Erosion weiter — also
+        // auch die Folgeschritte vergleichen.
+        for _ in 0..<2 { reused.step(dtYears: 500); fresh.step(dtYears: 500) }
+        XCTAssertEqual(reused.fingerprint(), fresh.fingerprint(),
+                       "Folgeschritte nach generate laufen auseinander")
     }
 
     /// Was eine frische Welt IST: endliche Höhen im erlaubten Band, eine Insel
