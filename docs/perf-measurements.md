@@ -673,8 +673,9 @@ Bestätigt: die `Bed`-**Sicht** in den Hot-Loops ist der gemessene Gewinn
 (−3,3 ms, `meanderStamp` 4,69 → 2,92, `braidPass` 2,97 → 2,21). Daran ändert
 diese Runde nichts — `meanderStamp`, `braidPass`, `fillOxbows` und `plugOxbows`
 öffnen die Sicht weiterhin EINMAL je Pass und reichen sie durch.
-(`fillShallowPonds` steht in §I daneben, benutzt aber eigene Roh-Puffer statt
-`Bed` und rührt den Funnel nicht an.)
+(`fillShallowPonds` stand in §I daneben mit eigenen Roh-Puffern am Funnel
+vorbei; seit Issue #272 öffnet auch dieser Pass die `Bed`-Sicht und legt über
+`depositCell` ab, bit-identisch.)
 
 Nicht getragen hat §I dagegen die zweite ausgeschriebene Regel. Die
 Property-Fassung hat genau zwei Aufrufer, und **keiner davon läuft in der

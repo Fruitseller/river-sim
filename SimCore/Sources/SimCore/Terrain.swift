@@ -4278,7 +4278,9 @@ public final class Terrain {
     /// und machte die Gletscher-Erosion damit schrittweitenabhängig: am Gipfel
     /// gemessen +0,017 Wiederauffüllung in 4000 Jahren bei dt = 1000 gegen
     /// +0,002 bei dt = 100 (`docs/glacier-measurements.md` §L). Ohne Eis ist die
-    /// Maske leer und der Pass rechnet bit-identisch zu vorher.
+    /// Maske leer und der Pass rechnet bit-identisch zu vorher. Die Ausnahme
+    /// steht nicht hier, sondern am Bett-Funnel: die Ablage läuft über
+    /// `depositCell(_:_:_:)` (Issue #272), dessen Gate dieselbe Maske liest.
     private func fillShallowPonds(dt: Double) {
         // Exponentielle Relaxation (Issue #2, s. fillLakes): die lineare Form
         // verlandete den Zeitraffer (viele kleine dt) und den Sprung
@@ -4296,9 +4298,9 @@ public final class Terrain {
         // rund ein Drittel des Passes in der Swift-Laufzeit). Jetzt liegen alle
         // Felder als Roh-Puffer offen; der BFS-Schritt ist als lokales `push`
         // darauf ausgeschrieben (er hatte keinen zweiten Aufrufer). Werte,
-        // Reihenfolge und Vergleiche unverändert;
-        // `h`/`sed` schreibt der Pass bewusst DIREKT (kein Gletscher-Gate — das
-        // war schon vorher so, die Verlandung ist kein fluvialer Bett-Pass).
+        // Reihenfolge und Vergleiche unverändert. Das Bett liegt als
+        // `Bed`-Sicht offen: die Ablage läuft über den Funnel (Issue #272),
+        // der auch das Gletscher-Gate trägt.
         var comp: [Int32] = []
         var stack: [Int32] = []
         // Wasserführende Läufe bleiben aus der Verlandung heraus (Issue #108),
@@ -4308,20 +4310,14 @@ public final class Terrain {
         let flowLimit = cfg.puddleFillSkipsFlowCells && area.count == cnt
             ? cfg.channelFlowMinCells * cfg.cellSize * cfg.cellSize
             : .infinity
-        // Gletscher-Maske: leer, solange nirgends Eis über der Schwelle liegt.
-        let iceGate = underIce.count == cnt
-        let iceArr = iceGate ? underIce : [false]
         hf.withUnsafeBufferPointer { hfb in
-        h.withUnsafeMutableBufferPointer { hb in
-        sed.withUnsafeMutableBufferPointer { sb in
         pondSeen.withUnsafeMutableBufferPointer { psb in
         endorheicBasin.withUnsafeBufferPointer { ebb in
         isChannel.withUnsafeBufferPointer { icb in
         regenPending.withUnsafeBufferPointer { rpb in
         area.withUnsafeBufferPointer { arb in
-        iceArr.withUnsafeBufferPointer { iab in
-        let phf = hfb.baseAddress!, ph = hb.baseAddress!, psed = sb.baseAddress!
-        let punder = iab.baseAddress!
+        withBed { bed in
+        let phf = hfb.baseAddress!, ph = UnsafePointer(bed.h)
         let pseen = psb.baseAddress!, pend = ebb.baseAddress!
         let pchan = icb.baseAddress!, pregen = rpb.baseAddress!
         let parea = arb.baseAddress!
@@ -4368,7 +4364,6 @@ public final class Terrain {
                 let k = Int(kk)
                 if pchan[k] { continue }
                 if parea[k] > flowLimit { continue }  // Flussbett, keine Pfütze (#108)
-                if iceGate && punder[k] { continue }  // Gletscherbett, keine Pfütze (s. o.)
                 // Frische Baustelle (Issue #26): solange an dieser Zelle noch
                 // Regeneration aussteht, NICHT verlanden. Die Pfützen-Verlandung
                 // ist ein Aufräum-Pass gegen Flachwasser-Sprenkel in reifen Auen
@@ -4388,13 +4383,13 @@ public final class Terrain {
                 if disturbActive && pregen[k] != 0 { continue }
                 let deficit = phf[k] - ph[k]
                 if deficit > 0.001 && deficit <= deepThresh {
-                    let add = deficit * rate
-                    ph[k] += add
-                    psed[k] += add
+                    // Gletscherbett ist keine Pfütze (s. o.): das Gate trägt
+                    // der Funnel.
+                    depositCell(k, deficit * rate, bed)
                 }
             }
         }
-        }}}}}}}}}
+        }}}}}}}
     }
 
     // MARK: - Auen-Aggradation (Overbank-Deposition → flache Schwemmebenen)
@@ -5692,6 +5687,12 @@ public final class Terrain {
     /// Wächter ruft den Pass deshalb einzeln auf.
     func transportLimitedForTests(dt: Double) { transportLimited(dt: dt) }
 
+    /// Zugang für den Funnel-Wächter
+    /// (`BedFunnelTests.testPondFillDepositsThroughTheFunnel`, Issue #272):
+    /// die Pfützen-Verlandung einzeln, gegen `hf` aus dem letzten
+    /// `computeFlow`.
+    func fillShallowPondsForTests(dt: Double) { fillShallowPonds(dt: dt) }
+
     /// Testfenster auf die Delta-Schüttung (Issue #174): `yieldPerCell` steht
     /// für den mittleren Abtrag eines Schritts je Landzelle, Flussnetz aus dem
     /// letzten `computeFlow`.
@@ -5873,7 +5874,7 @@ public final class Terrain {
     /// **Aufrufer** (seit Issue #96: jede Bett-Schreibung außer den zwei
     /// benannten Ausnahmen): Mäander-Bett-Carve und laterale Ufer,
     /// Altarm-Pfropf und -Verlandung, Braid-Fracht, Auen-Aggradation,
-    /// `channelCarve`, der Testpfad `transportLimited` (über die
+    /// Pfützen-Verlandung (`fillShallowPonds`, Issue #272), `channelCarve`, der Testpfad `transportLimited` (über die
     /// Property-Fassung), die Auslass-Inzision (über die Ziel-Fassung
     /// `erodeCellTo(_:_:_:)`, s. dort) und der Pinsel samt Nachzug
     /// (`applyDelta`/`applyRegenDelta`, über die Property-Fassung). Die

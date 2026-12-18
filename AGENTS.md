@@ -777,7 +777,8 @@ eigenes Erosionsgesetz mit (Flux-Modell `E = K·q^m·S`, nicht Stream-Power auf
 Höhenänderung**, weil seine Maske `Terrain.underIce` den fluvialen Abtrag
 gatet. Seit Issue #96 schreibt JEDE Bett-Bewegung über den EINEN Funnel
 und trägt damit das Gate automatisch: Mäander-Carve und -Ufer, Altarme,
-Braid-Fracht, Auen-Aggradation, im Testpfad `transportLimited`, die
+Braid-Fracht, Auen-Aggradation, Pfützen-Verlandung (`fillShallowPonds`,
+Issue #272), im Testpfad `transportLimited`, die
 Auslass-Inzision (Ziel-Fassung `erodeCellTo`, setzt die Zielhöhe exakt —
 der Rundtrip `h − (h − hNew)` wäre nicht bit-gleich), die Tropfenschleife
 (direkt über die Bed-Regel, mit ihrer STÄRKEREN Maske aus Eis ∪ Gürtelbett,
