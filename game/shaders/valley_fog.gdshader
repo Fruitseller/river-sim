@@ -36,6 +36,9 @@ uniform vec3 fog_color;
 // Abstand Kamera → Fokuspunkt (ValleyFog/Atmosphere.gd): dahinter wird der
 // Nebel dichter, davor dünner. Das staffelt die Tiefe.
 uniform float fog_ref_dist;
+// Halbe Kantenlänge der Nebel-Ebene in Welteinheiten (Atmosphere.gd setzt sie
+// aus der Ebenengröße); die Kantenblende bezieht sich darauf.
+uniform float fog_half_size;
 
 // Geschmackswerte (Welteinheiten ≈ 100 m).
 const float ABOVE_FLOOR = 1.2;      // Schichtdicke über dem tiefsten Gelände
@@ -46,10 +49,10 @@ const float SEA_OPACITY = 0.35;     // über dem Meer nur ein Hauch
 const float LAND_OPACITY = 0.4;
 const float SMOOTH_TEXELS = 11.0;   // Abstand der Taps (±22 Zellen)
 
-// Halbe Kantenlänge der Lage relativ zur Welt (ValleyFog: 1,6 × world_size);
-// davor läuft der Meeresdunst aus, statt als Rechteck zu enden.
-const float EDGE_FADE_LO = 0.55;
-const float EDGE_FADE_HI = 0.78;
+// Anteil der halben Kantenlänge (fog_half_size), über den der Meeresdunst
+// ausläuft, statt als Rechteck zu enden.
+const float EDGE_FADE_LO = 0.6875;
+const float EDGE_FADE_HI = 0.975;
 
 varying vec3 v_world;
 varying float v_sea; // 1 über dem Meer
@@ -120,7 +123,7 @@ void fragment() {
 	float near = smoothstep(6.0, 22.0, d);
 	float ref = max(fog_ref_dist, 1.0);
 	near *= mix(0.35, 1.0, smoothstep(ref * 0.75, ref * 1.35, d));
-	float edge = max(abs(v_world.x), abs(v_world.z)) / max(world_size, 1e-4);
+	float edge = max(abs(v_world.x), abs(v_world.z)) / max(fog_half_size, 1e-4);
 	near *= 1.0 - smoothstep(EDGE_FADE_LO, EDGE_FADE_HI, edge);
 	ALPHA = cover * wisps * opacity * fog_strength * near;
 	ALBEDO = fog_color;
