@@ -138,6 +138,7 @@ Lokal gemessen im Worktree gegen den geteilten Build-Cache des Haupt-Repos
 | `smoke.gd` | TBD |
 | `water_geometry.gd` | TBD |
 | `river_ribbons.gd` | TBD |
+| `river_spray.gd` (Issue #293; Generierung + `sim.step(4000)` wie `river_ribbons.gd`) | 6,8 s (M4 Max, `river_ribbons.gd` ebenso 6,8 s) |
 | `water_uniforms.gd` (Issue #91; keine Sim-Schritte, nur Aufbau + Textabgleich) | TBD |
 
 Der **Kaltbau** der Extension ist der dominierende Posten und in CI nur beim
@@ -153,7 +154,10 @@ lokal (M4 Max) 1,4 s gegen 3,2 s für `smoke.gd`, auf dem Runner also in der
 Größenordnung von `smoke.gd`. Seit Issue #153 dazu `relief.gd` (Produktionswelt,
 `Main` im Baum, drei Sim-Schritte Zeitraffer): lokal 2,4 s gegen 2,9 s für
 `smoke.gd`. Seit Issue #152 dazu `canopy.gd` (Produktionswelt, `Main` im Baum,
-einmal Neugenerieren): lokal 2,4 s. Der Rest des Jobs (Toolchain,
+einmal Neugenerieren): lokal 2,4 s. Seit Issue #293 dazu `river_spray.gd`
+(Produktionswelt, `sim.step(4000)` wie `river_ribbons.gd`): auf dem Runner
+(Lauf 50395423354, Cache-Hit) 16 s als ganzer Schritt samt Godot-Start, im
+selben Lauf `river_ribbons.gd` 17 s; der Job blieb mit 11,8 min im Budget. Der Rest des Jobs (Toolchain,
 Godot-Download aus dem Cache) liegt zusammen unter 40 s. **Achtung beim
 Iterieren:** `actions/cache` schreibt seinen Eintrag nur bei ERFOLGREICHEM Job —
 solange `godot-contract` rot ist, kostet jede Runde den vollen Kaltbau.
