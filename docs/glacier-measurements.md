@@ -1306,8 +1306,10 @@ galt deshalb bei 30k (+0,1) und bei 50k nur als „keine starke Umkehr“ (> −
 die Produktion prüft `testProductionGlaciersCarveTroughs` gepoolt.
 
 Seit Issue #276 läuft der Wächter nur noch bis 30k. Die 50k-Schranke von −0,15
-ließ einen DEUTLICH weniger U-förmigen Eis-Arm durch, prüfte also nichts mehr,
-und kostete 20.000 Simulationsjahre je Arm in der Pflichtsuite (Laufzeit:
-`docs/ci-measurements.md`). Die Aussage tragen der 30k-Arm (Δb > +0,1) und der
-gepoolte Produktions-Wächter (W 10 gepoolt Δb > +0,05, W 6 und W 14 > 0, Zungen
-unter der Firn-Grenze > +0,05).
+ließ einen DEUTLICH weniger U-förmigen Eis-Arm durch, prüfte also nur noch
+eine starke Umkehr (Δb < −0,15), nicht mehr die V→U-Aussage, und kostete
+20.000 Simulationsjahre je Arm in der Pflichtsuite (Laufzeit:
+`docs/ci-measurements.md`). Die V→U-Aussage tragen der 30k-Arm (Δb > +0,1) und
+der gepoolte Produktions-Wächter (W 10 gepoolt Δb > +0,05, W 6 und W 14 > 0,
+Zungen unter der Firn-Grenze > +0,05; läuft 20.000 Jahre). Die Talform nach
+30k ist seitdem von keinem Wächter mehr geprüft.
