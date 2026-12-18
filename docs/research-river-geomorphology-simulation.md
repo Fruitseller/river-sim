@@ -58,8 +58,9 @@ Es fehlt die Messung, ob das Muster an der richtigen Stelle entsteht.
 - **Anastomosierende Flüsse** (Nanson & Knighton 1996, ESPL 21; Makaske 2001): mehrere
   stabile Arme um bewachsene Inseln, entstehen durch Avulsion bei kleinem Gefälle und
   kohäsiven Ufern, nicht durch Bankdynamik wie Braiding. In der Sim also nicht aus
-  `braidPass`, sondern aus einem Auen-/Avulsions-Mechanismus (vgl. geparktes
-  `floodplainAggradation`, Issue #251).
+  `braidPass`, sondern aus einem Auen-/Avulsions-Mechanismus. Der frühere
+  Auen-Pass `floodplainAggradation` war keiner davon (per-Zell-Aggradation ohne
+  Superelevation und Laufwechsel) und ist mit Issue #251 entfernt.
 - **Avulsion**: Aufhöhung des Gerinnes über die Aue (Superelevation) löst den
   Laufwechsel aus (Jerolmack & Paola 2007, „Complexity in a cellular model of river avulsion", Geomorphology 91). Auf Deltas sitzt der Avulsionsknoten
   etwa eine Backwater-Länge L_b = H/S oberhalb der Küste (Ganti et al. 2014, GRL;

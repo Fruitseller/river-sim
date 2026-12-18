@@ -111,6 +111,13 @@ public enum WorldSnapshot {
     /// Gürtelbett (`meanderBeltSillCutDepths`) reist über die synthetisierte
     /// Config-Kodierung mit — eine Version-11-Datei hat den Schlüssel nicht
     /// (Begründung wie bei Version 4).
+    /// OHNE Sprung (Issue #251): `floodplainEnabled` und die sechs
+    /// `floodplain*`-Parameter sind aus der Config entfernt. Eine ältere
+    /// Version-12-Datei trägt die Schlüssel noch; die synthetisierte
+    /// Dekodierung ignoriert unbekannte Schlüssel, die Datei lädt also
+    /// weiter (Wächter
+    /// `WorldSnapshotTests.testConfigWithRemovedFloodplainKeysStillDecodes`).
+    /// Ein Sprung hätte genau diese Dateien grundlos abgelehnt.
     public static let version: UInt32 = 12
 
     /// Übliche Dateiendung („river-sim world").

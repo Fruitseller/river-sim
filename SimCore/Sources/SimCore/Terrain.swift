@@ -4392,64 +4392,6 @@ public final class Terrain {
         }}}}}}}
     }
 
-    // MARK: - Auen-Aggradation (Overbank-Deposition → flache Schwemmebenen)
-
-    /// Baut flache Auenböden entlang der Flüsse: für jede Fluss-Zelle (großes
-    /// Einzugsgebiet) werden die tal-nahen *tieferen* Zellen mit Sediment bis knapp
-    /// über das Bett-Niveau (bankfull) aufgefüllt. Ergebnis: breite Niedrig-Gradient-
-    /// Reaches, in denen ein Fluss lateral wandern kann (mäandern/verflechten) —
-    /// ohne sie sind die gecarvten V-Täler zu schmal dafür (gemessen: nur ~1500
-    /// Zellen größte zusammenhängende Aue).
-    ///
-    /// NUR tal-nahe Zellen UNTER `bett+Auenhöhe` werden gefüllt → steile Talwände
-    /// und Berge (darüber) bleiben unberührt. Deposition-only und auf die Auenhöhe
-    /// gedeckelt → konvergiert. Größere Flüsse → höhere & breitere Auen (∝ log
-    /// Abfluss). Physisch = Overbank-/Schwemm-Deposition.
-    ///
-    /// STABILITÄT (wichtig): die **Kanalzellen sind die Referenz und werden NIE
-    /// angehoben** — nur *Nicht*-Kanal-Zellen werden aggradiert. Sonst pumpen sich
-    /// auf flachen Reaches benachbarte Kanalzellen (Slope < depth) gegenseitig hoch
-    /// (A hebt B→A+depth, B hebt A→B+depth) → Runaway (gemessen: maxH 0.95→10.7).
-    /// Da Nicht-Kanal-Zellen ihrerseits nichts anheben, gibt es keine Rückkopplung:
-    /// jede Aue-Zelle konvergiert gegen max(Kanalbett+Auenhöhe) in ihrer Nähe.
-    private func floodplainAggradation(dt: Double) {
-        let cellArea = cfg.cellSize * cfg.cellSize
-        // cellSize 0 (keine definierte Schrittweite): keine D8-Fläche ohne Zellfläche.
-        guard cellArea > 0, cellArea.isFinite else { return }
-        let minA = cfg.floodplainMinArea
-        // Exponentiell (Issue #2, s. fillLakes) — der Pass ist zwar geparkt
-        // (`floodplainEnabled = false`), soll aber nicht mit einer bekannt
-        // dt-abhängigen Relaxation als Referenz liegenbleiben.
-        let rate = Terrain.relaxFraction(dt: dt, tau: cfg.floodplainFillYears)
-        if rate <= 0 { return }
-        for k in 0..<cfg.count {
-            if hf[k] <= cfg.sea || h[k] <= cfg.sea { continue }
-            if h[k] > cfg.floodplainMaxElev { continue }      // nur Tiefland-Reaches (Auen sind Tiefland)
-            let cu = area[k] / cellArea
-            if cu < minA { continue }                         // nur Hauptflüsse bauen Auen
-            let mag = log(cu / minA + 1)
-            let level = h[k] + cfg.floodplainDepth + cfg.floodplainDepthK * mag // bankfull-Referenz
-            let w = min(9, max(1, Int((cfg.floodplainWidthK * mag).rounded())))
-            let i = k % n, j = k / n
-            let jLo = max(0, j - w), jHi = min(n - 1, j + w)
-            let iLo = max(0, i - w), iHi = min(n - 1, i + w)
-            for nj in jLo...jHi {
-                for ni in iLo...iHi {
-                    let nb = nj * n + ni
-                    if nb == k { continue }
-                    if area[nb] / cellArea >= minA { continue } // andere Kanalzelle = Referenz, NIE anheben
-                    if h[nb] <= cfg.sea { continue }            // Meer nicht auffüllen
-                    if h[nb] >= level { continue }              // Talwand/über Aue → unberührt
-                    let add = (level - h[nb]) * rate
-                    // Aggradation (Sediment) über den gemeinsamen Funnel — der
-                    // trägt das Gletscher-Gate (#35). `add` ist hier immer > 0
-                    // (h < level, rate > 0), der Pass rechnet also unverändert.
-                    depositCell(nb, add)
-                }
-            }
-        }
-    }
-
     // MARK: - Hangdiffusion (linear, uniformes kappa) — TESTPFAD
 
     /// **Nur im Nicht-Droplet-Zweig** (`cfg.hydraulicEnabled = false`) — dort
@@ -5877,7 +5819,7 @@ public final class Terrain {
     ///
     /// **Aufrufer** (seit Issue #96: jede Bett-Schreibung außer den zwei
     /// benannten Ausnahmen): Mäander-Bett-Carve und laterale Ufer,
-    /// Altarm-Pfropf und -Verlandung, Braid-Fracht, Auen-Aggradation,
+    /// Altarm-Pfropf und -Verlandung, Braid-Fracht,
     /// Pfützen-Verlandung (`fillShallowPonds`, Issue #272), `channelCarve`, der Testpfad `transportLimited` (über die
     /// Property-Fassung), die Auslass-Inzision (über die Ziel-Fassung
     /// `erodeCellTo(_:_:_:)`, s. dort) und der Pinsel samt Nachzug
@@ -5981,21 +5923,20 @@ public final class Terrain {
     /// Bis #81 war das hier eine zweite, von Hand synchron gehaltene
     /// Ausschreibung derselben Regel.
     ///
-    /// Aufrufer sind nur der Testpfad `transportLimited` und die geparkte
-    /// `floodplainAggradation`; kein Produktionspass läuft hier durch, das
+    /// Aufrufer im Zeitschritt ist nur der Testpfad `transportLimited`
+    /// (Nicht-Droplet-Zweig); kein Produktionspass läuft hier durch, das
     /// Öffnen je Aufruf kostet die Produktion also nichts
-    /// (`docs/perf-measurements.md` §K). Die zwei liegen in GEGENLÄUFIGEN
-    /// Zweigen von `step()` — `floodplainAggradation` steht innerhalb des
-    /// `hydraulicEnabled`-Zweigs, `transportLimited` im Gegenzweig —, ein
-    /// Beleglauf über beide braucht also zwei Konfigurationen. Beide Pässe adressieren `h`/`sed` rings
-    /// um den Funnel weiter über die Klassen-Property — sie auf eine offene
-    /// Sicht umzustellen wäre möglich, würde aber einen Testpfad-Pass umbauen,
+    /// (`docs/perf-measurements.md` §K). Der zweite Aufrufer von damals, der
+    /// geparkte Auen-Pass `floodplainAggradation`, ist mit Issue #251
+    /// entfernt. `transportLimited` adressiert `h`/`sed` rings um den Funnel
+    /// weiter über die Klassen-Property — ihn auf eine offene Sicht
+    /// umzustellen wäre möglich, würde aber einen Testpfad-Pass umbauen,
     /// dessen Laufzeit niemanden interessiert.
     ///
     /// Ein Unterschied bleibt und ist beabsichtigt: die Bed-Fassung schreibt
     /// über Roh-Zeiger, die Property-Fassung tat es über `Array`-Subscripts.
     /// Ein `k` außerhalb des Feldes trifft damit keine Bereichsprüfung mehr,
-    /// sondern fremden Speicher. Beide Aufrufer beziehen ihr `k` aus `order`
+    /// sondern fremden Speicher. Die Aufrufer beziehen ihr `k` aus `order`
     /// bzw. aus den eigenen Schleifengrenzen, und der Wächter prüft die
     /// Feldlängen beim Aufbau — aber „dünner Adapter" heißt nicht „in jeder
     /// Hinsicht dasselbe".
@@ -8127,10 +8068,6 @@ public final class Terrain {
                     }
                 }
             }}}
-            // 2b) Auen-Aggradation: Flüsse schütten seitlich flache Schwemmböden auf
-            //     (bankfull) → breite Niedrig-Gradient-Reaches für Mäander/Braiding.
-            //     Nach dem Carve (Bett steht), vor der Diffusion (glättet die Aue).
-            if cfg.floodplainEnabled { mark("floodplainAggradation"); floodplainAggradation(dt: dt) }
             // 2c) Delta-Schüttung (Issue #174): die Fracht des fluvialen Blocks
             //     landet vor der Mündung, VOR Hangdiffusion und Wellen — die
             //     überarbeiten die frische Front im selben Schritt.

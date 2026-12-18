@@ -242,9 +242,9 @@ Der Verhaltens-Abgleich mit dieser Referenz steht in
 Howard–Knutson mit implizitem Lokalterm, Stromab-Anteil und Störquelle,
 asymmetrisches Bett (Kolk außen, Gleithang innen), Gleithang-Bank auf bankfull
 mit `barAge`, Chute-Cutoff, Hauptstamm-Trasse und angeschlossene Zubringer; im
-Gürtelbett tragen die Tropfen nicht ab. Der geparkte Auen-Pass
-`floodplainAggradation` bleibt geparkt, die Aue entsteht aus der lateralen
-Planation. Abnahme der Punkte 9–13 im Zeitmittel je Seed (Jahr
+Gürtelbett tragen die Tropfen nicht ab. Die Aue entsteht aus der lateralen
+Planation; der damals geparkte Auen-Pass `floodplainAggradation` ist seit
+Issue #251 entfernt. Abnahme der Punkte 9–13 im Zeitmittel je Seed (Jahr
 10.000–20.000 und 50.000–100.000): auf den Matrix-Seeds 28 von 30 erfüllt
 (Sinuosität 1,63–1,85, Asymmetrie 2,35–3,67, sichtbare junge Altarme
 3,2–11,2); offen Gürtel/Amplitude Seed 20 im ersten Fenster (2,6) und λ
@@ -497,7 +497,7 @@ Messreihen `docs/dt-invariance-measurements.md`):
   **1.0 %**.
 - `fillShallowPonds`/`fillLakes`/`fillOxbows`/`updateVegetation` relaxierten
   linear gedeckelt (`min(cap, dt/τ)`) statt exponentiell (`1 − e^(−dt/τ)`);
-  `floodplainAggradation` (geparkt) ist mitgezogen. Die τ-Werte sind
+  `floodplainAggradation` (damals geparkt, seit #251 entfernt) war mitgezogen. Die τ-Werte sind
   unverändert, die Config-Kommentare halten die neue Bedeutung fest.
 - Tropfenzahl `max(1, dt·Rate)` rundete jeden Frame-Schritt auf (bei dt = 0.2 J.
   11× zu viel) → angebrochener Rest wandert über `Terrain.dropCarry` weiter.
@@ -740,13 +740,18 @@ Messreihen `docs/dt-invariance-measurements.md`):
   Hebung niedrig ist (Auslass-Inzision hält den See-Anteil von allein bei ~15%
   diskreten Seen), aber der dokumentierte Rückfall für Konfigurationen mit hoher
   Hebung. Begründung im Config-Kommentar.
-- `floodplainAggradation` liegt deaktiviert als Referenz herum
-  (`floodplainEnabled=false`): die per-Zell-Aggradation fügte gemessen 2.7×
-  Zerklüftung/Krusten hinzu. Seit #174 entsteht die Aue aus der lateralen
-  Planation des Mäandergürtels (`meanderBelt`: Gleithang-Bank gedeckelt auf
-  bankfull, gemessen glatter als vorher, `docs/zielbild-measurements.md`
-  § Paket B); der Gürtel liefert die Aue, der Pass bleibt geparkt
-  (Begründung im Config-Kommentar an `floodplainEnabled`).
+- `floodplainAggradation` samt `floodplainEnabled` und den sechs
+  `floodplain*`-Parametern ist ENTFERNT (Issue #251; letzter Stand mit dem
+  Code: `8cfec84c`). Er lag seit der Abschaltung als Referenz herum: die
+  per-Zell-Aggradation fügte gemessen 2.7× Zerklüftung/Krusten hinzu. Seit
+  #174 entsteht die Aue aus der lateralen Planation des Mäandergürtels
+  (`meanderBelt`: Gleithang-Bank gedeckelt auf bankfull, gemessen glatter als
+  vorher, `docs/zielbild-measurements.md` § Paket B). Alte Spielstände tragen
+  die sieben Schlüssel noch und laden weiter (der Decoder ignoriert sie,
+  Wächter `WorldSnapshotTests.testConfigWithRemovedFloodplainKeysStillDecodes`).
+  Ein Auen-Mechanismus für anastomosierende Läufe wäre ein neuer Entwurf mit
+  Superelevation und Avulsion, kein Wiedereinschalten dieses Passes
+  (`docs/research-river-geomorphology-simulation.md` § 3).
 - PR #110, Review-Nacharbeit: Bett-Inzision unabhängig von `outletIncision`,
   separat über `channelTargetDepth = 0` abschaltbar. Render-Übergabe prüft nur
   die Doppelmalungs-Obergrenze 0.045; Bett-Tiefe bleibt ein Sim-Wächter.

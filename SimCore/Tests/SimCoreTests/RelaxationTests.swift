@@ -108,9 +108,9 @@ final class RelaxationTests: XCTestCase {
     }
 
     /// RANDVERHALTEN, auf das Aufrufer sich verlassen: `tau = 0` heißt „sofort
-    /// ganz" (1.0), nicht NaN — `floodplainAggradation` liest das so (`rate <= 0
-    /// → return`, also greift der Pass bei τ = 0 voll durch). Der Helfer prüft
-    /// bewusst nicht selbst; hier steht, was dabei herauskommt.
+    /// ganz" (1.0), nicht NaN — ein Pass mit τ = 0 greift also voll durch,
+    /// statt auszufallen. Der Helfer prüft bewusst nicht selbst; hier steht,
+    /// was dabei herauskommt.
     func testZeroTimeConstantMeansInstantaneous() {
         XCTAssertEqual(Terrain.relaxFraction(dt: 100, tau: 0), 1)
         XCTAssertEqual(Terrain.relaxFraction(dt: 0.2, tau: 0), 1)
