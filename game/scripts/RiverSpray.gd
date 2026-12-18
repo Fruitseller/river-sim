@@ -15,6 +15,14 @@ const Atmosphere := preload("res://scripts/Atmosphere.gd")
 
 const STRIDE := 8
 const GOLDEN := 0.6180339887
+## Phasenversatz je Quelle (Zyklen je Welt-Einheit in x bzw. z), stetig im
+## Ort: Ohne ihn liefe Partikel k an jeder Quelle im Gleichtakt mit derselben
+## Querlage und demselben Wurf, alle Quellen im Bild wären Klone. Wandert
+## eine Quelle beim Band-Bau um eine Zelle (0,156), verschiebt sich ihre Phase
+## nur um ~0,05 bis 0,07 Zyklen statt neu zu würfeln; Quellen im Mindestabstand
+## (6 Zellen) liegen rund ein Viertel Zyklus auseinander (Review #302).
+const PHASE_PER_X := 0.31
+const PHASE_PER_Z := 0.47
 ## Partikel je Quelle: Rate × Zyklusdauer, ohne eigene Grenzen. Die Rate
 ## kommt aus SimRender auf höchstens `SprayRender.rateMax` geklemmt (64
 ## Partikel) und mit der Band-Deckkraft ausgeblendet; eine fast ausgeblendete
@@ -88,6 +96,7 @@ func upload(frame: Dictionary) -> void:
 		var n := counts[e]
 		var place := Transform3D(Basis.IDENTITY, Vector3(data[b], data[b + 1], data[b + 2]))
 		var custom := Color(data[b + 3], data[b + 4], data[b + 5], data[b + 6])
+		var shift := data[b] * PHASE_PER_X + data[b + 2] * PHASE_PER_Z
 		for k in n:
 			var j := k * 4
 			mm.set_instance_transform(i, place)
@@ -95,9 +104,9 @@ func upload(frame: Dictionary) -> void:
 			# Phase nach dem goldenen Schnitt (k · 0,618… mod 1): für jede
 			# Partikelzahl gleichmäßig verteilt und unabhängig von ihr, ein
 			# Band-Bau mit anderem `n` lässt die Phasen der übrigen Partikel
-			# stehen (Review #302); dazu wenig Zittern. Querlage,
-			# Wurf-Streuung, Rang.
-			mm.set_instance_color(i, Color(fposmod(float(k) * GOLDEN + _jitter[j] * 0.1, 1.0),
+			# stehen (Review #302); dazu wenig Zittern und der Versatz der
+			# Quelle. Querlage, Wurf-Streuung, Rang.
+			mm.set_instance_color(i, Color(fposmod(float(k) * GOLDEN + _jitter[j] * 0.1 + shift, 1.0),
 				_jitter[j + 1], _jitter[j + 2], _jitter[j + 3]))
 			i += 1
 	if OS.has_environment("RS_SPRAY_STATS"):
