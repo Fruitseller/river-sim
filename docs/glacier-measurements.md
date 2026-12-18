@@ -209,7 +209,8 @@ U-iger als ohne Eis.**
 Das ist das Signal des Tickets: die eisfreien Täler laufen unter der fluvialen
 Alterung von b ≈ 1.5 auf b ≈ 1.1 (also Richtung Kerbtal), die vergletscherten
 bleiben bei b ≈ 1.4 (parabolisch). Gepinnt von
-`testGlaciatedValleysWidenTowardsU` (30k und 50k, Schranke Δ > 0.1).
+`testGlaciatedValleysWidenTowardsU` (30k, Schranke Δ > 0.1; der 50k-Arm ist seit
+Issue #276 gestrichen, s. §M „Der Mechanik-Wächter bei 50k“).
 
 Verworfene Arme derselben Messreihe:
 
@@ -1301,5 +1302,12 @@ FMA-Zuschnitt: auch der eisfreie Referenzarm wanderte, b 1,186 → 1,131) kippte
 50k-Schranke von +0,162 auf +0,027. Fünf Läufe derselben Welt mit `iceFlowK` um
 1e-5 … 1e-3 (relativ) verschoben: Δb bei 30k +0,173 / +0,174 / +0,152 / +0,131 /
 +0,116, bei 50k +0,027 / +0,028 / +0,293 / −0,082 / −0,077 (n ≈ 50). Die Schranke
-gilt deshalb bei 30k (+0,1) und bei 50k nur als „keine starke Umkehr“ (> −0,15);
+galt deshalb bei 30k (+0,1) und bei 50k nur als „keine starke Umkehr“ (> −0,15);
 die Produktion prüft `testProductionGlaciersCarveTroughs` gepoolt.
+
+Seit Issue #276 läuft der Wächter nur noch bis 30k. Die 50k-Schranke von −0,15
+ließ einen DEUTLICH weniger U-förmigen Eis-Arm durch, prüfte also nichts mehr,
+und kostete 20.000 Simulationsjahre je Arm in der Pflichtsuite (Laufzeit:
+`docs/ci-measurements.md`). Die Aussage tragen der 30k-Arm (Δb > +0,1) und der
+gepoolte Produktions-Wächter (W 10 gepoolt Δb > +0,05, W 6 und W 14 > 0, Zungen
+unter der Firn-Grenze > +0,05).
