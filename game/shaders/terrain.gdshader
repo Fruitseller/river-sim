@@ -79,6 +79,10 @@ uniform sampler2D water_tex : filter_linear, repeat_disable;
 // degeneriert der Layer auf gealterten, gleichförmig flachen Hängen zu einem
 // uniformen Tapeten-Muster (PR #106). Kalibrierung: WaterRender (SimCore).
 uniform sampler2D flow_tex : filter_linear, repeat_disable;
+// Stärke-Fenster dazu (WaterRender.flowDetailGainLo/Hi, Gruppe `water` des
+// Kalibrier-Registers, #262), default-frei wie die übrigen water_*.
+uniform float water_flow_detail_gain_lo;
+uniform float water_flow_detail_gain_hi;
 // Default == RenderContract.heightScale (Issue #51). Im Spiel setzt Main.gd
 // den Uniform mit dem Wert aus der Brücke (Gruppe `contract`, Issue #213); der Default zählt, wo das Material OHNE
 // SimNode läuft (Editor-Vorschau) — er stand auf 26.0 und zeigte dort ein 8 %
@@ -778,10 +782,10 @@ void fragment() {
 		float fade_target = clamp((hval - sea_level) / 0.6 * 2.0 - 1.0, -1.0, 1.0);
 		float det_mag;
 		vec4 det = erosion_detail(v_uv, coarse_slope, fade_target, det_mag);
-		// Stärke folgt dem echten Abfluss (WaterRender.flowDetailGainLo/Hi):
-		// Rinnen bündeln sich in Abflussbahnen, abseits davon beruhigt sich
-		// der Layer unter den früheren Uniform-Look.
-		float flow_gain = mix(0.3, 1.8, flow_at(v_uv));
+		// Stärke folgt dem echten Abfluss: Rinnen bündeln sich in
+		// Abflussbahnen, abseits davon beruhigt sich der Layer unter den
+		// früheren Uniform-Look.
+		float flow_gain = mix(water_flow_detail_gain_lo, water_flow_detail_gain_hi, flow_at(v_uv));
 		// Fels trägt die Rinnen schärfer (MaterialRender.rockReliefGain):
 		// Runsen und Rippen mit echtem Licht und dunklen Rinnenböden statt
 		// einer glatt verputzten Wand (Befund #174).

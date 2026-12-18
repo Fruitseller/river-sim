@@ -169,6 +169,9 @@ public enum CalibrationRegistry {
         ("water_ribbon_fade_cap", WaterRender.ribbonFadeOpacityCap),
         ("water_wall_slope_lo", WaterRender.rasterWallSlopeLo),
         ("water_wall_slope_hi", WaterRender.rasterWallSlopeHi),
+        // Stärke-Fenster des Erosionsdetails nach dem Abfluss (#262).
+        ("water_flow_detail_gain_lo", WaterRender.flowDetailGainLo),
+        ("water_flow_detail_gain_hi", WaterRender.flowDetailGainHi),
     ]) + colors(.water, [
         ("water_shallow_color", WaterRender.waterShallowColor),
         ("water_deep_color", WaterRender.waterDeepColor),

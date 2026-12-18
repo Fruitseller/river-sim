@@ -140,10 +140,13 @@ final class WaterUniformsTests: XCTestCase {
     /// Nur das Raster: Fließen an Steilstrecken und Seefarbe.
     private static let rasterRunScalars = ["water_raster_steep_lo", "water_raster_steep_hi"]
     private static let rasterRunColors = ["water_lake_color"]
+    /// Nur das Terrain: Stärke-Fenster des Erosionsdetails nach dem echten
+    /// Abfluss (#262).
+    private static let flowDetailScalars = ["water_flow_detail_gain_lo", "water_flow_detail_gain_hi"]
 
     private static let expectedScalars: [String: [String]] = [
         "game/shaders/terrain.gdshader": windowScalars + opticsScalars + opacityScalars + barScalars
-            + wallScalars + runScalars + rasterRunScalars,
+            + wallScalars + runScalars + rasterRunScalars + flowDetailScalars,
         "game/shaders/water.gdshader": ribbonScalars + opticsScalars + opacityScalars + bendScalars
             + profileScalars + sharedWaveScalars + lakeMaskScalars + ribbonFadeScalars
             + runScalars + ribbonFoamScalars + corridorShoreScalars + ribbonBodyScalars

@@ -90,7 +90,8 @@ final class RenderContractTests: XCTestCase {
     /// bindet an keine echte Geländestruktur. Seit PR #106 bündelt die
     /// Abfluss-Textur (`flow_tex`, R8 aus `WaterFieldRenderer.flowDetailField`)
     /// die Rinnen dort, wo Wasser wirklich abfließt; das Stärke-Fenster des
-    /// Shaders muss dem Kalibrier-Vertrag in `WaterRender` folgen.
+    /// Shaders folgt dem Kalibrier-Vertrag in `WaterRender` (seit #262 über
+    /// das Register, Spiegel: `CalibrationRegistryTests`).
     func testTerrainDetailFollowsRealDischarge() throws {
         let main = try RepoSource.probe("game/scripts/Main.gd")
         let shader = try RepoSource.probe("game/shaders/terrain.gdshader")
@@ -101,9 +102,8 @@ final class RenderContractTests: XCTestCase {
         assertContains(shader, "uniform sampler2D flow_tex",
                        hint: "Terrain-Shader kennt die Abfluss-Textur")
         assertContains(shader,
-                       "mix(\(glsl(WaterRender.flowDetailGainLo)), "
-                       + "\(glsl(WaterRender.flowDetailGainHi)), flow_at(v_uv))",
-                       hint: "Stärke-Fenster == WaterRender.flowDetailGainLo/Hi")
+                       "mix(water_flow_detail_gain_lo, water_flow_detail_gain_hi, flow_at(v_uv))",
+                       hint: "Stärke-Fenster liest WaterRender.flowDetailGainLo/Hi über das Register")
         // Das Feld selbst reist seit Issue #214 ausschließlich im Frame
         // (`flow`-Schlüssel) — dass die Brücke ihn setzt und Main.gd ihn
         // liest, pinnt RenderFrameTests.testMainUsesTheFrameTriggerValues.

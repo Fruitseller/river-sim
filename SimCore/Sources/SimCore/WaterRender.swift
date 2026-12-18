@@ -1001,8 +1001,9 @@ public enum WaterRender {
     public static let flowDetailFloorCells = 3.0
     /// Stärke-Fenster der Shader-Modulation: `mix(lo, hi, flow)` auf
     /// `detail_strength`. Abseits der Abflussbahnen sinkt das Detail unter den
-    /// bisherigen Uniform-Look, in den Bahnen bündelt es sich. Die Literale im
-    /// Shader pinnt `RenderContractTests`.
+    /// bisherigen Uniform-Look, in den Bahnen bündelt es sich. Der Shader
+    /// liest beide als `water_flow_detail_gain_lo/hi` über das
+    /// Kalibrier-Register (#262).
     public static let flowDetailGainLo = 0.3
     /// s. `flowDetailGainLo`.
     public static let flowDetailGainHi = 1.8
