@@ -501,16 +501,17 @@ final class WorldSnapshotTests: XCTestCase {
         var config = SimConfig()
         config.kRock = 1.0 / 3.0            // nicht binär darstellbare Dezimalzahl
         config.hydraulic.evaporate = .pi / 100
-        config.preErodeParams.rounding = (0.1, 1e-17, -0.25, 2.0)
-        config.preErodeParams.assumedSlope = (0.7, 1.0 / 7.0)
+        config.preErodeParams.rounding = .init(ridge: 0.1, crease: 1e-17,
+                                               inputMultiplier: -0.25, octaveMultiplier: 2.0)
+        config.preErodeParams.assumedSlope = .init(slope: 0.7, amount: 1.0 / 7.0)
         let encoder = PropertyListEncoder()
         encoder.outputFormat = .binary
         let back = try PropertyListDecoder().decode(SimConfig.self,
                                                     from: try encoder.encode(config))
         XCTAssertEqual(back, config)
         XCTAssertEqual(back.kRock.bitPattern, config.kRock.bitPattern)
-        XCTAssertEqual(back.preErodeParams.rounding.1.bitPattern,
-                       config.preErodeParams.rounding.1.bitPattern)
+        XCTAssertEqual(back.preErodeParams.rounding.crease.bitPattern,
+                       config.preErodeParams.rounding.crease.bitPattern)
     }
 
     /// Der Schwellen-Schnitt (`meanderBeltSillCutDepths`, #187) reist als
@@ -567,68 +568,77 @@ final class WorldSnapshotTests: XCTestCase {
                        "Config mit den entfernten Auen-Schlüsseln lädt nicht unverändert")
     }
 
-    /// Vollständigkeits-Wächter für die HANDGESCHRIEBENE Serialisierung der
-    /// Pre-Erosions-Parameter (`ErosionFilter.Params`, Extension am Ende von
-    /// `WorldSnapshot.swift`). Sie ist die einzige Stelle im Config-Graphen ohne
-    /// Codable-Synthese und listet ihre zwölf Felder VIERMAL von Hand auf
-    /// (CodingKeys, `init(from:)`, `encode(to:)`, `==`).
+    /// Die Pre-Erosions-Parameter behalten ihr Dateiformat (Issue #266): die
+    /// Fixture ist ein binäres Plist von `ErosionFilter.Params`, erzeugt vom
+    /// Stand VOR dem Umbau, als `rounding`, `onset` und `assumedSlope` noch
+    /// Tupel waren und als Arrays fester Länge geschrieben wurden. Jedes der
+    /// zwölf Felder trägt einen eigenen, vom Default verschiedenen Wert, die
+    /// Komponenten innerhalb einer Gruppe sind paarweise verschieden — eine
+    /// vertauschte Komponente fällt also auf. Geprüft wird beides:
     ///
-    /// Ein dort vergessenes Feld reist still nicht mit UND entschärft
-    /// `testConfigSurvivesEncodingExactly`: dessen `XCTAssertEqual(back, config)`
-    /// delegiert für diesen Teilbaum an genau dieses `==`. Beide Hälften prüft
-    /// dieser Wächter deshalb gemeinsam — je Feld eine Störung, die
-    ///
-    /// 1. `==` sehen muss (sonst fehlt das Feld im Vergleich) und
-    /// 2. den Round-Trip überleben muss (sonst fehlt es in
-    ///    CodingKeys/`init(from:)`/`encode(to:)`).
-    ///
-    /// Die Störtabelle selbst wird gegen `Mirror` gespiegelt: ein neu
-    /// hinzugefügtes Feld ohne Eintrag macht den Test rot, statt ungedeckt zu
-    /// bleiben — dieselbe Bauform wie
-    /// `FingerprintTests.testEveryStoredPropertyIsAccountedFor`.
-    func testEveryPreErosionParameterIsSerialisedAndCompared() throws {
-        // Die Tupel-Felder werden VOLLSTÄNDIG ersetzt: eine Störung nur der
-        // ersten Komponente bliebe blind für eine halb geschriebene Tupel-Zeile.
-        let disturbances: [(field: String, apply: (inout ErosionFilter.Params) -> Void)] = [
-            ("strength", { $0.strength = 0.37 }),
-            ("gullyWeight", { $0.gullyWeight = 0.41 }),
-            ("detail", { $0.detail = 2.75 }),
-            ("rounding", { $0.rounding = (0.31, 0.43, 0.57, 3.25) }),
-            ("onset", { $0.onset = (2.25, 3.5, 4.75, 5.5) }),
-            ("assumedSlope", { $0.assumedSlope = (0.35, 0.65) }),
-            ("scale", { $0.scale = 0.135 }),
-            ("octaves", { $0.octaves = 7 }),
-            ("lacunarity", { $0.lacunarity = 2.75 }),
-            ("gain", { $0.gain = 0.375 }),
-            ("cellScale", { $0.cellScale = 0.45 }),
-            ("normalization", { $0.normalization = 0.875 }),
-        ]
-        let base = ErosionFilter.Params()
-        let fields = Mirror(reflecting: base).children.compactMap { $0.label }
-        let listed = Set(disturbances.map { $0.field })
-        for field in fields {
-            XCTAssertTrue(listed.contains(field),
-                          "ErosionFilter.Params.\(field) hat keine Störung in diesem "
-                          + "Wächter — die handgeschriebene Serialisierung wäre "
-                          + "dafür blind")
+    /// 1. die alte Datei dekodiert in genau diese Werte (Spielstände der
+    ///    Version 12 laden weiter, ohne Versionssprung), und
+    /// 2. der neue Code schreibt dieselbe Plist-Struktur (Arrays, keine
+    ///    Objekte), alte Programmstände lesen neue Dateien also auch.
+    func testPreErosionParamsKeepTheirFileFormat() throws {
+        let tupleEraFixture = """
+            YnBsaXN0MDDcAQIDBAUGBwgJCgsMDQ4PEBUaHR4PHyAhWHN0cmVuZ3RoW2d1bGx5V2VpZ2h0\
+            VmRldGFpbFhyb3VuZGluZ1VvbnNldFxhc3N1bWVkU2xvcGVVc2NhbGVXb2N0YXZlc1psYWN1\
+            bmFyaXR5VGdhaW5ZY2VsbFNjYWxlXW5vcm1hbGl6YXRpb24jP9euFHrhR64jP9o9cKPXCj0j\
+            QAYAAAAAAACkERITFCM/09cKPXCj1yM/24UeuFHrhSM/4j1wo9cKPSNACgAAAAAAAKQWFxgZ\
+            I0ACAAAAAAAAI0AMAAAAAAAAI0ATAAAAAAAAI0AWAAAAAAAAohscIz/WZmZmZmZmIz/kzMzM\
+            zMzNIz/BR64UeuFIEAcjP9gAAAAAAAAjP9zMzMzMzM0jP+wAAAAAAAAACAAhACoANgA9AEYA\
+            TABZAF8AZwByAHcAgQCPAJgAoQCqAK8AuADBAMoA0wDYAOEA6gDzAPwA/wEIAREBGgEcASUB\
+            LgAAAAAAAAIBAAAAAAAAACIAAAAAAAAAAAAAAAAAAAE3
+            """
+        let blob = try XCTUnwrap(Data(base64Encoded: tupleEraFixture))
+
+        var expected = ErosionFilter.Params()
+        expected.strength = 0.37
+        expected.gullyWeight = 0.41
+        expected.detail = 2.75
+        expected.rounding = .init(ridge: 0.31, crease: 0.43,
+                                  inputMultiplier: 0.57, octaveMultiplier: 3.25)
+        expected.onset = .init(input: 2.25, octave: 3.5, ridgeMapInput: 4.75, ridgeMapOctave: 5.5)
+        expected.assumedSlope = .init(slope: 0.35, amount: 0.65)
+        expected.scale = 0.135
+        expected.octaves = 7
+        expected.lacunarity = 2.75
+        expected.gain = 0.375
+        expected.cellScale = 0.45
+        expected.normalization = 0.875
+        for field in Mirror(reflecting: ErosionFilter.Params()).children.compactMap({ $0.label }) {
+            let defaultValue = Mirror(reflecting: ErosionFilter.Params()).descendant(field)
+            let fixtureValue = Mirror(reflecting: expected).descendant(field)
+            XCTAssertNotEqual("\(defaultValue!)", "\(fixtureValue!)",
+                              "\(field): Fixture-Wert gleich dem Default, prüft nichts")
         }
-        XCTAssertEqual(disturbances.count, fields.count,
-                       "Störtabelle und Feldbestand sind auseinandergelaufen")
+
+        let decoded = try PropertyListDecoder().decode(ErosionFilter.Params.self, from: blob)
+        XCTAssertEqual(decoded, expected, "Datei aus dem Tupel-Stand lädt nicht in dieselben Werte")
 
         let encoder = PropertyListEncoder()
         encoder.outputFormat = .binary
-        for (field, apply) in disturbances {
-            var disturbed = base
-            apply(&disturbed)
-            XCTAssertNotEqual(disturbed, base,
-                              "\(field): `==` vergleicht das Feld nicht — ein Verlust "
-                              + "beim Speichern bliebe unsichtbar")
-            let back = try PropertyListDecoder().decode(
-                ErosionFilter.Params.self, from: try encoder.encode(disturbed))
-            XCTAssertEqual(back, disturbed,
-                           "\(field): überlebt den Round-Trip nicht — fehlt in "
-                           + "CodingKeys/`init(from:)`/`encode(to:)`")
-        }
+        let old = try PropertyListSerialization.propertyList(from: blob, options: [], format: nil)
+        let new = try PropertyListSerialization.propertyList(
+            from: try encoder.encode(expected), options: [], format: nil)
+        XCTAssertEqual(old as? NSDictionary, new as? NSDictionary,
+                       "neue Plist-Struktur weicht vom Tupel-Stand ab")
+        XCTAssertTrue((new as? [String: Any])?["rounding"] is [Double],
+                      "rounding muss als Array fester Länge reisen")
+
+        var tooLong = old as! [String: Any]
+        tooLong["assumedSlope"] = [0.35, 0.65, 1.0]
+        XCTAssertThrowsError(try PropertyListDecoder().decode(
+            ErosionFilter.Params.self,
+            from: try PropertyListSerialization.data(fromPropertyList: tooLong,
+                                                     format: .binary, options: 0)))
+        var tooShort = old as! [String: Any]
+        tooShort["onset"] = [2.25, 3.5, 4.75]
+        XCTAssertThrowsError(try PropertyListDecoder().decode(
+            ErosionFilter.Params.self,
+            from: try PropertyListSerialization.data(fromPropertyList: tooShort,
+                                                     format: .binary, options: 0)))
     }
 
     /// Die Datei bleibt auch für eine Welt ohne jeden Eingriff kompakt: Felder,

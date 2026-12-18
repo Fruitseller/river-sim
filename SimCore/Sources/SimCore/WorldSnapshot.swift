@@ -894,69 +894,60 @@ private extension String {
 // Determinismus-Bruch. `Equatable` ist der Wächter dafür: der Round-Trip-Test
 // vergleicht die ganze Config, nicht einzelne Felder.
 
-/// Handgeschrieben, weil `ErosionFilter.Params` Tupel führt (`rounding`,
-/// `onset`, `assumedSlope`) — Tupel sind nicht `Codable`. Sie werden als Arrays
-/// fester Länge geschrieben; eine falsche Länge ist ein Dekodier-Fehler.
-///
-/// Damit ist dies die EINZIGE Stelle im Config-Graphen ohne Synthese: die zwölf
-/// Felder stehen hier viermal von Hand (CodingKeys, `init(from:)`,
-/// `encode(to:)`, `==`). Ein dort vergessenes Feld reist nicht mit und
-/// entschärft zugleich den Config-Round-Trip-Test, dessen Vergleich für diesen
-/// Teilbaum an genau dieses `==` delegiert. Wer hier ein Feld ergänzt, ergänzt
-/// alle vier Listen; Wächter dafür:
-/// `WorldSnapshotTests.testEveryPreErosionParameterIsSerialisedAndCompared`.
-extension ErosionFilter.Params: Codable, Equatable {
-    private enum CodingKeys: String, CodingKey {
-        case strength, gullyWeight, detail, rounding, onset, assumedSlope
-        case scale, octaves, lacunarity, gain, cellScale, normalization
-    }
+// `ErosionFilter.Params` ist ebenfalls synthetisiert. Nur seine drei
+// GLSL-Vektor-Gruppen kodieren sich von Hand, und zwar als Array fester Länge
+// in Komponenten-Reihenfolge (x, y, z, w): so standen sie als Tupel in der
+// Datei, und so bleiben sie, damit vorhandene Spielstände ohne Versionssprung
+// weiter laden (Issue #266). Eine falsche Länge ist ein
+// Dekodier-Fehler. Wächter: `WorldSnapshotTests.testPreErosionParamsKeepTheirFileFormat`
+// (Fixture aus dem Tupel-Stand).
 
+extension ErosionFilter.Params.Rounding: Codable {
     public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.init()
-        strength = try c.decode(Double.self, forKey: .strength)
-        gullyWeight = try c.decode(Double.self, forKey: .gullyWeight)
-        detail = try c.decode(Double.self, forKey: .detail)
-        let r = try c.decode([Double].self, forKey: .rounding)
-        let o = try c.decode([Double].self, forKey: .onset)
-        let a = try c.decode([Double].self, forKey: .assumedSlope)
-        guard r.count == 4, o.count == 4, a.count == 2 else {
-            throw DecodingError.dataCorruptedError(
-                forKey: .rounding, in: c,
-                debugDescription: "Tupel-Längen der Pre-Erosions-Parameter passen nicht")
-        }
-        rounding = (r[0], r[1], r[2], r[3])
-        onset = (o[0], o[1], o[2], o[3])
-        assumedSlope = (a[0], a[1])
-        scale = try c.decode(Double.self, forKey: .scale)
-        octaves = try c.decode(Int.self, forKey: .octaves)
-        lacunarity = try c.decode(Double.self, forKey: .lacunarity)
-        gain = try c.decode(Double.self, forKey: .gain)
-        cellScale = try c.decode(Double.self, forKey: .cellScale)
-        normalization = try c.decode(Double.self, forKey: .normalization)
+        var c = try decoder.unkeyedContainer()
+        self.init(ridge: try c.decode(Double.self), crease: try c.decode(Double.self),
+                  inputMultiplier: try c.decode(Double.self),
+                  octaveMultiplier: try c.decode(Double.self))
+        try requireEnd(c)
     }
 
     public func encode(to encoder: Encoder) throws {
-        var c = encoder.container(keyedBy: CodingKeys.self)
-        try c.encode(strength, forKey: .strength)
-        try c.encode(gullyWeight, forKey: .gullyWeight)
-        try c.encode(detail, forKey: .detail)
-        try c.encode([rounding.0, rounding.1, rounding.2, rounding.3], forKey: .rounding)
-        try c.encode([onset.0, onset.1, onset.2, onset.3], forKey: .onset)
-        try c.encode([assumedSlope.0, assumedSlope.1], forKey: .assumedSlope)
-        try c.encode(scale, forKey: .scale)
-        try c.encode(octaves, forKey: .octaves)
-        try c.encode(lacunarity, forKey: .lacunarity)
-        try c.encode(gain, forKey: .gain)
-        try c.encode(cellScale, forKey: .cellScale)
-        try c.encode(normalization, forKey: .normalization)
+        var c = encoder.unkeyedContainer()
+        try c.encode(contentsOf: [ridge, crease, inputMultiplier, octaveMultiplier])
+    }
+}
+
+extension ErosionFilter.Params.Onset: Codable {
+    public init(from decoder: Decoder) throws {
+        var c = try decoder.unkeyedContainer()
+        self.init(input: try c.decode(Double.self), octave: try c.decode(Double.self),
+                  ridgeMapInput: try c.decode(Double.self),
+                  ridgeMapOctave: try c.decode(Double.self))
+        try requireEnd(c)
     }
 
-    public static func == (l: Self, r: Self) -> Bool {
-        l.strength == r.strength && l.gullyWeight == r.gullyWeight && l.detail == r.detail
-            && l.rounding == r.rounding && l.onset == r.onset
-            && l.assumedSlope == r.assumedSlope && l.scale == r.scale
-            && l.octaves == r.octaves && l.lacunarity == r.lacunarity && l.gain == r.gain
-            && l.cellScale == r.cellScale && l.normalization == r.normalization
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.unkeyedContainer()
+        try c.encode(contentsOf: [input, octave, ridgeMapInput, ridgeMapOctave])
+    }
+}
+
+extension ErosionFilter.Params.AssumedSlope: Codable {
+    public init(from decoder: Decoder) throws {
+        var c = try decoder.unkeyedContainer()
+        self.init(slope: try c.decode(Double.self), amount: try c.decode(Double.self))
+        try requireEnd(c)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.unkeyedContainer()
+        try c.encode(contentsOf: [slope, amount])
+    }
+}
+
+private func requireEnd(_ c: UnkeyedDecodingContainer) throws {
+    guard c.isAtEnd else {
+        throw DecodingError.dataCorruptedError(
+            in: c, debugDescription: "Vektor-Länge der Pre-Erosions-Parameter passt nicht")
     }
 }

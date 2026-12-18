@@ -123,17 +123,17 @@ final class ErosionFilterTests: XCTestCase {
         p.detail = .nan
         XCTAssertEqual(ErosionFilter.evaluate(px: 0.5, py: 0.5, h: 0.5, sx: 0.01, sy: 0.01, fadeTarget: 0, p: p).dh, 0)
 
-        // Nicht-endliche Tupel-Parameter
+        // Nicht-endliche Vektor-Parameter
         p = ErosionFilter.Params()
-        p.rounding.0 = .nan
+        p.rounding.ridge = .nan
         XCTAssertEqual(ErosionFilter.evaluate(px: 0.5, py: 0.5, h: 0.5, sx: 0.01, sy: 0.01, fadeTarget: 0, p: p).dh, 0)
 
         p = ErosionFilter.Params()
-        p.onset.2 = .infinity
+        p.onset.ridgeMapInput = .infinity
         XCTAssertEqual(ErosionFilter.evaluate(px: 0.5, py: 0.5, h: 0.5, sx: 0.01, sy: 0.01, fadeTarget: 0, p: p).dh, 0)
 
         p = ErosionFilter.Params()
-        p.assumedSlope.1 = .nan
+        p.assumedSlope.amount = .nan
         XCTAssertEqual(ErosionFilter.evaluate(px: 0.5, py: 0.5, h: 0.5, sx: 0.01, sy: 0.01, fadeTarget: 0, p: p).dh, 0)
     }
 

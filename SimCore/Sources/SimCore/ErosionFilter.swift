@@ -87,16 +87,19 @@ public enum ErosionFilter {
 
     // MARK: - Filter-Parameter
 
-    public struct Params: Sendable {
+    /// Codable und Equatable sind synthetisiert; die drei Gruppen unten
+    /// (`Rounding`, `Onset`, `AssumedSlope`) entsprechen den `vec4`/`vec2` des
+    /// GLSL-Originals (`EROSION_ROUNDING`, `EROSION_ONSET`,
+    /// `EROSION_ASSUMED_SLOPE`), Feldreihenfolge = Komponenten x, y, z, w.
+    public struct Params: Sendable, Codable, Equatable {
         public var strength = 0.20      // Gesamtstärke (× scale = Höhen-Offset Oktave 0)
         public var gullyWeight = 0.5    // 0 = nur Peak-Schärfung, 1 = volle Rinnen
         public var detail = 1.5         // < groß: feine Rinnen nur an steilen Hängen
-        // rounding: (Grat-Rundung, Kerben-Rundung, Mult. Eingangsfeld, Mult. je Oktave)
-        public var rounding = (0.1, 0.0, 0.1, 2.0)
-        // onset: (Eingangsfeld, je Oktave, RidgeMap-Eingang, RidgeMap je Oktave)
-        public var onset = (1.25, 1.25, 2.8, 1.5)
-        // assumedSlope: (angenommene Steigung, Anteil 0..1 der Ersetzung)
-        public var assumedSlope = (0.7, 1.0)
+        public var rounding = Rounding(ridge: 0.1, crease: 0.0,
+                                       inputMultiplier: 0.1, octaveMultiplier: 2.0)
+        public var onset = Onset(input: 1.25, octave: 1.25,
+                                 ridgeMapInput: 2.8, ridgeMapOctave: 1.5)
+        public var assumedSlope = AssumedSlope(slope: 0.7, amount: 1.0)
         public var scale = 0.06         // horizontale Skala der größten Rinnen (p-Einheiten)
         public var octaves = 5
         public var lacunarity = 2.0
@@ -110,9 +113,9 @@ public enum ErosionFilter {
             strength.isFinite &&
             gullyWeight.isFinite &&
             detail.isFinite &&
-            rounding.0.isFinite && rounding.1.isFinite && rounding.2.isFinite && rounding.3.isFinite &&
-            onset.0.isFinite && onset.1.isFinite && onset.2.isFinite && onset.3.isFinite &&
-            assumedSlope.0.isFinite && assumedSlope.1.isFinite &&
+            rounding.isFinite &&
+            onset.isFinite &&
+            assumedSlope.isFinite &&
             scale.isFinite && scale > 0 &&
             octaves > 0 &&
             lacunarity.isFinite &&
@@ -121,6 +124,63 @@ public enum ErosionFilter {
             normalization.isFinite &&
             (scale * cellScale) > 0 &&
             (1.0 / (scale * cellScale)).isFinite
+        }
+
+        /// Rundung an Graten und Kerben (`EROSION_ROUNDING`).
+        public struct Rounding: Sendable, Equatable {
+            /// Rundung der Grate.
+            public var ridge: Double
+            /// Rundung der Kerben.
+            public var crease: Double
+            /// Multiplikator auf das Eingangs-Höhenfeld.
+            public var inputMultiplier: Double
+            /// Multiplikator je weiterer Rinnen-Oktave.
+            public var octaveMultiplier: Double
+            public init(ridge: Double, crease: Double,
+                        inputMultiplier: Double, octaveMultiplier: Double) {
+                self.ridge = ridge
+                self.crease = crease
+                self.inputMultiplier = inputMultiplier
+                self.octaveMultiplier = octaveMultiplier
+            }
+            var isFinite: Bool {
+                ridge.isFinite && crease.isFinite && inputMultiplier.isFinite && octaveMultiplier.isFinite
+            }
+        }
+
+        /// Wie weit von Graten/Kerben die Erosion einsetzt (`EROSION_ONSET`).
+        public struct Onset: Sendable, Equatable {
+            /// Einsatz auf dem Eingangs-Höhenfeld.
+            public var input: Double
+            /// Einsatz je Rinnen-Oktave.
+            public var octave: Double
+            /// RidgeMap-Einsatz auf dem Eingangs-Höhenfeld.
+            public var ridgeMapInput: Double
+            /// RidgeMap-Einsatz je Rinnen-Oktave.
+            public var ridgeMapOctave: Double
+            public init(input: Double, octave: Double,
+                        ridgeMapInput: Double, ridgeMapOctave: Double) {
+                self.input = input
+                self.octave = octave
+                self.ridgeMapInput = ridgeMapInput
+                self.ridgeMapOctave = ridgeMapOctave
+            }
+            var isFinite: Bool {
+                input.isFinite && octave.isFinite && ridgeMapInput.isFinite && ridgeMapOctave.isFinite
+            }
+        }
+
+        /// Angenommene Steigung des Eingangsfelds (`EROSION_ASSUMED_SLOPE`).
+        public struct AssumedSlope: Sendable, Equatable {
+            /// Steigung, die die tatsächliche ersetzt.
+            public var slope: Double
+            /// Anteil 0…1 der Ersetzung.
+            public var amount: Double
+            public init(slope: Double, amount: Double) {
+                self.slope = slope
+                self.amount = amount
+            }
+            var isFinite: Bool { slope.isFinite && amount.isFinite }
         }
     }
 
@@ -157,15 +217,15 @@ public enum ErosionFilter {
         var roundingMult = 1.0
         var strength = strength0
 
-        let roundingForInput = (p.rounding.1 + (p.rounding.0 - p.rounding.1) * clamp01(fadeTarget + 0.5)) * p.rounding.2
-        var combiMask = easeOut(smoothStart(slopeLength * p.onset.0, roundingForInput * p.onset.0))
+        let roundingForInput = (p.rounding.crease + (p.rounding.ridge - p.rounding.crease) * clamp01(fadeTarget + 0.5)) * p.rounding.inputMultiplier
+        var combiMask = easeOut(smoothStart(slopeLength * p.onset.input, roundingForInput * p.onset.input))
 
-        var ridgeMapCombiMask = easeOut(slopeLength * p.onset.2)
+        var ridgeMapCombiMask = easeOut(slopeLength * p.onset.ridgeMapInput)
         var ridgeMapFadeTarget = fadeTarget
 
         // Rinnen-Richtung: Mix aus echter und angenommener Steigung.
-        var gsx = sx + (sx / slopeLength * p.assumedSlope.0 - sx) * p.assumedSlope.1
-        var gsy = sy + (sy / slopeLength * p.assumedSlope.0 - sy) * p.assumedSlope.1
+        var gsx = sx + (sx / slopeLength * p.assumedSlope.slope - sx) * p.assumedSlope.amount
+        var gsy = sy + (sy / slopeLength * p.assumedSlope.slope - sy) * p.assumedSlope.amount
 
         for _ in 0..<p.octaves {
             guard freq.isFinite && strength.isFinite && roundingMult.isFinite else { break }
@@ -196,16 +256,16 @@ public enum ErosionFilter {
 
             fadeTarget = fg.0
 
-            let roundingForOctave = (p.rounding.1 + (p.rounding.0 - p.rounding.1) * clamp01(ph.c + 0.5)) * roundingMult
-            let newMask = easeOut(smoothStart(sloping * p.onset.1, roundingForOctave * p.onset.1))
+            let roundingForOctave = (p.rounding.crease + (p.rounding.ridge - p.rounding.crease) * clamp01(ph.c + 0.5)) * roundingMult
+            let newMask = easeOut(smoothStart(sloping * p.onset.octave, roundingForOctave * p.onset.octave))
             combiMask = powInv(combiMask, p.detail) * newMask
 
             ridgeMapFadeTarget += (g.0 - ridgeMapFadeTarget) * ridgeMapCombiMask
-            ridgeMapCombiMask *= easeOut(sloping * p.onset.3)
+            ridgeMapCombiMask *= easeOut(sloping * p.onset.ridgeMapOctave)
 
             strength *= p.gain
             freq *= p.lacunarity
-            roundingMult *= p.rounding.3
+            roundingMult *= p.rounding.octaveMultiplier
         }
 
         let ridgeMap = ridgeMapFadeTarget * (1.0 - ridgeMapCombiMask)

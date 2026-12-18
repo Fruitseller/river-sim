@@ -125,8 +125,10 @@ Stellschraube aus `Config.swift` mit. Eine vergessene Stellschraube wäre ein
 stiller Determinismus-Bruch — deshalb steht die Konformität `Codable, Equatable`
 direkt an `SimConfig` (Swift synthetisiert nur in der Ursprungsdatei) und der
 Wächter `testConfigSurvivesEncodingExactly` vergleicht die GANZE Config, nicht
-einzelne Felder. `ErosionFilter.Params` braucht eine handgeschriebene Kodierung,
-weil es Tupel führt (Tupel sind nicht `Codable`).
+einzelne Felder. Auch `ErosionFilter.Params` ist synthetisiert; nur seine drei
+GLSL-Vektor-Gruppen (`rounding`, `onset`, `assumedSlope`) kodieren sich von
+Hand als Array fester Länge, so wie früher die Tupel, die dort standen (Issue
+#266, Format unverändert, Wächter `testPreErosionParamsKeepTheirFileFormat`).
 
 Dateigröße gemessen (`testConstantFieldsAreStoredCompactly` gibt den Wert aus):
 n = 128 (16 384 Zellen) = 2 979 301 Byte, also **181,8 Byte je Zelle** → n = 832

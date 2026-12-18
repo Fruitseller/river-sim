@@ -936,9 +936,10 @@ Spielstand mit (`Codable`):
 - `ErosionFilter.Params` (`ErosionFilter.swift`): die Pre-Erosion bei der
   Generierung, erreichbar als `cfg.preErodeParams`, unverändert übernommen. Sie
   liegt beim Portierten-Code, weil ihre Werte gegen das GLSL-Original stehen
-  (`docs/references/runevision-erosion/`, MPL-2.0). Ihre `Codable`-Konformität
-  steht als handgeschriebene Extension in `WorldSnapshot.swift`; die Struktur
-  führt Tupel, die der Compiler nicht synthetisieren kann.
+  (`docs/references/runevision-erosion/`, MPL-2.0). `Codable` und `Equatable`
+  sind synthetisiert; nur die drei GLSL-Vektor-Gruppen (`Rounding`, `Onset`,
+  `AssumedSlope`) kodieren sich in `WorldSnapshot.swift` als Array fester
+  Länge, damit das Dateiformat der früheren Tupel bleibt (Issue #266).
 
 KEINE Stellschrauben in diesem Sinn sind dagegen `WaterRender` und
 `RenderContract`: das sind Render-KALIBRIERUNGEN mit Verhaltenswächtern in
