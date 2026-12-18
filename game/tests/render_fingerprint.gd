@@ -16,11 +16,7 @@ extends SceneTree
 ## Werkzeugfassung gegen ihren Bau laufen lassen.
 
 const BuildStamp = preload("res://scripts/BuildStamp.gd")
-
-# Rohwerte von FrameTrigger (Main.gd FRAME_*; der Unicode-Vertrag dazu pinnt
-# SimCoreTests/RenderFrameTests.testMainUsesTheFrameTriggerValues).
-const FRAME_SETTLED := 0
-const FRAME_TIMELAPSE := 2
+const Main = preload("res://scripts/Main.gd")
 
 const YEARS := 20000.0
 # Über der Overlay-Drossel (0,30 s): der zweite Frame muss durchkommen.
@@ -65,7 +61,7 @@ func _run() -> void:
 	# (`RenderState.frame`): Bänder → Wasser → Farbe/Material/Deckung → Abfluss
 	# → Schutzmaske → Waldmaske → Sedimentfahnen. Der erste Frame nach dem Lauf
 	# MUSS die Bänder bauen (kein Vergleichsstand → Riesen-Delta).
-	var frame: Dictionary = sim.renderFrame(FRAME_SETTLED, 0.0)
+	var frame: Dictionary = sim.renderFrame(Main.FRAME_SETTLED, 0.0)
 	if not frame.has("ribbons"):
 		push_error("FAIL: erster Frame baut keine Fluss-Bänder")
 		quit(1)
@@ -82,7 +78,7 @@ func _run() -> void:
 	# Blend 0.15: derselbe Weg dauert die EWMA-Puffer aus dem ersten Frame
 	# fort, beide Hashes gehören zum Vertrag. Die Zeitraffer-Drossel umgeht der
 	# Werkzeuglauf über die Uhr des Aufrufers (SECOND_FRAME_NOW).
-	var second: Dictionary = sim.renderFrame(FRAME_TIMELAPSE, SECOND_FRAME_NOW)
+	var second: Dictionary = sim.renderFrame(Main.FRAME_TIMELAPSE, SECOND_FRAME_NOW)
 	if not second.has("water"):
 		push_error("FAIL: zweiter Frame trotz freier Drossel ohne Wasser")
 		quit(1)

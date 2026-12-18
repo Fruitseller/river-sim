@@ -28,13 +28,11 @@ extends SceneTree
 ## --script res://tests/water_gpu_tail.gd`.
 
 const BuildStamp = preload("res://scripts/BuildStamp.gd")
+const Main = preload("res://scripts/Main.gd")
 const WaterGpuTailScript = preload("res://scripts/WaterGpuTail.gd")
 
-# Auslöser == SimRender.FrameTrigger / Main.FRAME_*: 0 = settled (Blende 1.0,
-# wie Start/Neu/Laden), 2 = timelapse (Blende aus RenderState, 0.15). Die
-# Blende wird je Takt AUS dem Frame gelesen, nicht hier gepinnt.
-const FRAME_SETTLED := 0
-const FRAME_TIMELAPSE := 2
+# Die Blende je Auslöser (settled 1.0, timelapse aus RenderState) wird je Takt
+# AUS dem Frame gelesen, nicht hier gepinnt.
 # Zeitraffer-Takte: je 1000 Jahre — genug, dass die EWMA mehrere Zwischen-
 # stände mischt, wenig genug für die CI-Laufzeit (vgl. water_rings.gd).
 const TIMELAPSE_TICKS := 6
@@ -217,12 +215,12 @@ func _run() -> void:
 func _collect_frames(sim: Object, defer: bool, out: Array) -> void:
 	sim.setDeferWaterTail(defer)
 	var now := 1.0
-	var frame: Dictionary = sim.renderFrame(FRAME_SETTLED, now)
+	var frame: Dictionary = sim.renderFrame(Main.FRAME_SETTLED, now)
 	out.push_back({"water": frame["water"], "blend": frame["water_blend"]})
 	for _k in TIMELAPSE_TICKS:
 		sim.step(STEP_YEARS)
 		now += TICK_SECONDS
-		frame = sim.renderFrame(FRAME_TIMELAPSE, now)
+		frame = sim.renderFrame(Main.FRAME_TIMELAPSE, now)
 		out.push_back({"water": frame["water"], "blend": frame["water_blend"]})
 
 ## Rendert ein magentafarbenes Rechteck in einen SubViewport und liest es

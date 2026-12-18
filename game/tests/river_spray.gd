@@ -16,9 +16,6 @@ const BuildStamp = preload("res://scripts/BuildStamp.gd")
 const Main = preload("res://scripts/Main.gd")
 const RiverSpray = preload("res://scripts/RiverSpray.gd")
 
-# Rohwert von FrameTrigger.settled (s. river_ribbons.gd).
-const FRAME_SETTLED := 0
-
 var done := false
 var failed := false
 
@@ -44,7 +41,7 @@ func _run() -> void:
 		quit(1)
 		return
 	sim.step(4000.0)
-	var frame: Dictionary = sim.renderFrame(FRAME_SETTLED, 1.0)
+	var frame: Dictionary = sim.renderFrame(Main.FRAME_SETTLED, 1.0)
 	_check(frame.has("ribbons"), "erster Frame baut die Bänder nicht")
 	_check(frame.has("spray"), "Frame mit Band-Bau ohne spray")
 	if failed:
