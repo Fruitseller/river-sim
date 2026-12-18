@@ -859,8 +859,8 @@ Contract #92). Seit **Issue #213** nehmen ALLE Werte, die die Godot-Seite
 braucht, denselben Weg: das **Kalibrier-Register**
 `SimRender.CalibrationRegistry` vergibt Namen in Gruppen (`water`,
 `water_contract`, `relief`, `canopy`, `material`, `spray`, `contract`), die Zahlen
-bleiben in `WaterRender`, `ReliefRender`, `CanopyRender`, `MaterialRender`
-und `RenderContract`. Die Brücke hat dafür EIN Callable
+bleiben in `WaterRender`, `ReliefRender`, `CanopyRender`, `MaterialRender`,
+`SprayRender` und `RenderContract`. Die Brücke hat dafür EIN Callable
 (`SimNode.calibration(group)` → Dictionary Name → Wert), `Main.gd` EINE
 Funktion zum Lesen (`Main.calibration`) und EINE zum Anwenden auf Materialien
 (`Main.apply_calibration`). Uniform-Gruppen tragen ihren Gruppen-Präfix und
