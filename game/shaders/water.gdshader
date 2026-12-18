@@ -141,6 +141,9 @@ uniform vec3 water_ocean_shallow_color;
 // das Band endet GENAU dort, wo die Böschung aus dem Wasser steigt.
 uniform float water_corridor_shore;
 uniform float water_corridor_shore_bend;
+// Deckel über dem Gelände an verbreiterten Kanten, wie der Korridor
+// (CorridorProfile.lidClearance).
+uniform float water_corridor_lid_clearance;
 
 #include "res://shaders/corridor_common.gdshaderinc"
 
@@ -265,7 +268,7 @@ void vertex() {
 		vec2 perp = vec2(-dir.y, dir.x);
 		float off = half_band * (UV.x * 2.0 - 1.0);
 		p.xz += perp * (corridor_widened_offset(off, max(CUSTOM1.z, 1e-4), f) - off);
-		v_profile.y = max(v_profile.y, corridor_terrain_y(p.xz) + CORRIDOR_LID_CLEAR);
+		v_profile.y = max(v_profile.y, corridor_terrain_y(p.xz) + water_corridor_lid_clearance);
 	}
 	VERTEX = p;
 	v_world = p;

@@ -137,6 +137,9 @@ final class WaterUniformsTests: XCTestCase {
     /// Uferlinie des Korridors: das Band endet dort, der Korridor setzt dort
     /// seinen nassen Saum an (Gremium, Befund 1).
     private static let corridorShoreScalars = ["water_corridor_shore", "water_corridor_shore_bend"]
+    /// Deckel-Abstand über dem Gelände an verbreiterten Kanten: Band und
+    /// Korridor heben ihren Deckel gleich weit (`CorridorProfile.lidClearance`, #261).
+    private static let corridorLidScalars = ["water_corridor_lid_clearance"]
     /// Nur das Raster: Fließen an Steilstrecken und Seefarbe.
     private static let rasterRunScalars = ["water_raster_steep_lo", "water_raster_steep_hi"]
     private static let rasterRunColors = ["water_lake_color"]
@@ -149,9 +152,10 @@ final class WaterUniformsTests: XCTestCase {
             + wallScalars + runScalars + rasterRunScalars + flowDetailScalars,
         "game/shaders/water.gdshader": ribbonScalars + opticsScalars + opacityScalars + bendScalars
             + profileScalars + sharedWaveScalars + lakeMaskScalars + ribbonFadeScalars
-            + runScalars + ribbonFoamScalars + corridorShoreScalars + ribbonBodyScalars
+            + runScalars + ribbonFoamScalars + corridorShoreScalars + corridorLidScalars
+            + ribbonBodyScalars
             + ["water_ocean_depth_span"],
-        "game/shaders/corridor.gdshaderinc": corridorShoreScalars,
+        "game/shaders/corridor.gdshaderinc": corridorShoreScalars + corridorLidScalars,
         // Das offene Meer ist opak (ALPHA = 1.0) — keine Deckkraft-Rampe.
         "game/shaders/ocean.gdshader": opticsScalars + oceanScalars,
     ]

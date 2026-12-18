@@ -31,6 +31,8 @@ uniform float grid_n = 256.0;
 uniform vec3 water_bed_color;
 uniform float water_corridor_shore;
 uniform float water_corridor_shore_bend;
+// Deckel über dem Gelände an verbreiterten Kanten (CorridorProfile.lidClearance).
+uniform float water_corridor_lid_clearance;
 
 #include "res://shaders/corridor_common.gdshaderinc"
 #include "res://shaders/clouds.gdshaderinc"
@@ -85,7 +87,7 @@ void vertex() {
 		if (CUSTOM0.x < 0.0) {
 			p.y = mix(p.y, max(p.y, yt), clamp((f - 1.0) * 2.0, 0.0, 1.0));
 		}
-		lid = max(lid, yt + CORRIDOR_LID_CLEAR);
+		lid = max(lid, yt + water_corridor_lid_clearance);
 	}
 	VERTEX = p;
 	v_world = p;
