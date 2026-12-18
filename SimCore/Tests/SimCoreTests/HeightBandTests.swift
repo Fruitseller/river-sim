@@ -237,9 +237,6 @@ final class HeightBandTests: XCTestCase {
         XCTAssertEqual(b.coniferShare(-Double.infinity), 0.1)
     }
 
-    /// Nicht-endliche (NaN, ±inf) oder extrem große Höhenwerte dürfen bei der
-    /// Quantilberechnung weder zu Speicherzugriffsfehlern noch zu fatalen
-    /// Int-Konvertierungsabbrüchen führen.
     /// Der parallele Zählpass (16 Blöcke ab 65.536 Zellen) liefert exakt die
     /// Quantile der seriellen Zählung (Review #307). Zellzahl nicht durch 16
     /// teilbar; dicht: Meer, NaN, ±inf und Werte ≥ sea + span gemischt;
@@ -301,6 +298,9 @@ final class HeightBandTests: XCTestCase {
         XCTAssertEqual(Terrain.landHeightQuantiles(heights: sparse, sea: sea, probs: probs), serial(sparse))
     }
 
+    /// Nicht-endliche (NaN, ±inf) oder extrem große Höhenwerte dürfen bei der
+    /// Quantilberechnung weder zu Speicherzugriffsfehlern noch zu fatalen
+    /// Int-Konvertierungsabbrüchen führen.
     func testLandHeightQuantilesHandlesNonFiniteAndExtremeHeights() {
         let sea = 0.2
         var heights = [Double](repeating: 0.1, count: 50) // Meer
