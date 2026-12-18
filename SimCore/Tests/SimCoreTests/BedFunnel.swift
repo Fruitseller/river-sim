@@ -521,8 +521,11 @@ final class BedFunnelTests: XCTestCase {
         let ponds = try body(of: "fillShallowPonds")
         XCTAssertTrue(ponds.contains("withBed") && ponds.contains("depositCell("),
                       "Pfützen-Verlandung legt nicht über den Funnel ab")
+        // Auch über die offene Bett-Sicht kein direkter Schreibzugriff: er
+        // umginge das Gletscher-Gate wie die alte Fassung (Review zu #312).
         for forbidden in ["psed", "sed.withUnsafeMutableBufferPointer",
-                          "h.withUnsafeMutableBufferPointer", "iceArr", "underIce"] {
+                          "h.withUnsafeMutableBufferPointer", "iceArr", "underIce",
+                          "bed.h[", "bed.sed[", "bed.rock["] {
             XCTAssertFalse(ponds.contains(forbidden),
                            "Pfützen-Verlandung schreibt das Bett noch selbst: \(forbidden)")
         }
