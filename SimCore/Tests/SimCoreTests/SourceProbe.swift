@@ -30,10 +30,10 @@ struct SourceProbe {
         case swift
         /// `#`, `"…"`, `'…'`, `"""…"""`, `'''…'''` (Escape `\`), keine Blockkommentare.
         case gdscript
-        /// `//`, `/* */` (GLSL schachtelt nicht — großzügig wie Swift gelesen,
-        /// daher kann ein verschachteltes `/*` in einem echten GLSL-Kommentar
-        /// zu viel nachfolgenden Code strippen und einen legitimen Vertragstreffer
-        /// verschwinden lassen). Keine Zeichenketten: `"` ist ein Zeichen.
+        /// `//`, `/* */` ohne Schachtelung (das erste `*/` schließt, wie in
+        /// GLSL). Zeichenketten `"…"` nur auf Präprozessor-Zeilen
+        /// (`#include "res://…"`); sonst kennt GLSL keine, dort bleibt `"` ein
+        /// Zeichen.
         case gdshader
     }
 
@@ -228,6 +228,15 @@ struct SourceProbe {
             return backslashes % 2 == 1
         }
 
+        /// Steht `i` auf einer Präprozessor-Zeile (erstes Zeichen nach der
+        /// Einrückung ist `#`)?
+        func onDirectiveLine() -> Bool {
+            var start = i
+            while start > 0, chars[start - 1] != "\n" { start -= 1 }
+            while start < i, chars[start] == " " || chars[start] == "\t" { start += 1 }
+            return chars[start] == "#"
+        }
+
         /// Öffnet an `i` eine Zeichenkette? Liefert (Öffner, Schließer).
         /// Dreifach-Zitate VOR den einfachen prüfen, sie beginnen gleich.
         func stringDelimiter() -> (open: String, close: String)? {
@@ -235,7 +244,7 @@ struct SourceProbe {
             switch language {
             case .swift: forms = ["\"\"\"", "\""]
             case .gdscript: forms = ["\"\"\"", "'''", "\"", "'"]
-            case .gdshader: return nil
+            case .gdshader: forms = at("\"") && onDirectiveLine() ? ["\""] : []
             }
             for form in forms where at(form) { return (form, form) }
             return nil
@@ -243,6 +252,7 @@ struct SourceProbe {
 
         let lineComment = language == .gdscript ? "#" : "//"
         let blockComments = language != .gdscript
+        let nestedBlockComments = language == .swift
 
         while i < chars.count {
             if at(lineComment) {
@@ -251,7 +261,7 @@ struct SourceProbe {
                 var depth = 1
                 i += 2
                 while i < chars.count, depth > 0 {
-                    if at("/*") { depth += 1; i += 2 }
+                    if nestedBlockComments, at("/*") { depth += 1; i += 2 }
                     else if at("*/") { depth -= 1; i += 2 }
                     else {
                         if chars[i] == "\n" { emit("\n") }

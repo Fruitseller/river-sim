@@ -151,10 +151,8 @@ final class UiContractTests: XCTestCase {
 
         for (file, hidden) in [("brush_dome.gdshader", false), ("brush_dome_hidden.gdshader", true)] {
             let pass = try RepoSource.probe("game/shaders/\(file)")
-            // Roh gelesen: der Shader-Lexer kennt keine Zeichenketten und hielte
-            // das `//` in `res://` für einen Kommentar.
-            XCTAssertTrue(pass.raw.contains("\n#include \"res://shaders/brush_dome.gdshaderinc\"\n"),
-                          "\(file) teilt den Körper")
+            assertContains(pass, "\n#include \"res://shaders/brush_dome.gdshaderinc\"\n",
+                           hint: "\(file) teilt den Körper")
             for mode in ["unshaded", "fog_disabled", "depth_draw_never"] {
                 assertContains(pass, mode, hint: "\(file): \(mode)")
             }
