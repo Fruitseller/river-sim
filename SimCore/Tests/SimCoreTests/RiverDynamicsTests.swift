@@ -247,7 +247,9 @@ final class RiverDynamicsTests: XCTestCase {
     /// Randfälle und Puffer-Mismatches: `Hydraulic.erode` bricht bei ungültigen
     /// Zellzahlen oder fehlerhaften Hauptpuffern sicher ab (keine Veränderung, kein Crash),
     /// schützt vor nicht-positiven Erosionsradien (`erodeRadius <= 0`) ohne NaN/Trap
-    /// und ignoriert größen-inkompatible optionale Puffer sowie ungültige Empfänger-Indizes.
+    /// und ignoriert ungültige Empfänger-Indizes. Optionale Puffer falscher
+    /// Länge sind seit Issue #267 KEIN stiller No-op mehr, sondern ein
+    /// `precondition`-Abbruch — s. `testOptionalBufferLengthCheckNamesOffenders`.
     func testDropletHandlesEdgeCasesAndBufferMismatches() {
         var c = SimConfig(); c.n = 32; c.world = calibrationWorld
         let t = Terrain(config: c, seed: 99)
@@ -284,17 +286,13 @@ final class RiverDynamicsTests: XCTestCase {
             XCTAssertTrue(sedBadR.allSatisfy(\.isFinite))
         }
 
-        // 4. Mismatch in optionalen Puffern (track, hf, receiver, stream) wird sicher ignoriert
-        var hMismatched = hOrig, rockMismatched = rockOrig, sedMismatched = sedOrig
-        var shortTrack = [Double](repeating: 0, count: 5)
-        Hydraulic.erode(h: &hMismatched, rock: &rockMismatched, sed: &sedMismatched, n: c.n, count: 50, seed: 7,
-                        floor: c.floor, p: c.hydraulic,
-                        hf: [Double](repeating: 1.0, count: 5),
-                        receiver: [Int32](repeating: 0, count: c.count),
-                        stream: [Double](repeating: 0.5, count: 5),
-                        track: &shortTrack)
-        XCTAssertTrue(hMismatched.allSatisfy(\.isFinite))
-        XCTAssertEqual(shortTrack, [Double](repeating: 0, count: 5), "Mismatched track-Puffer darf nicht modifiziert werden")
+        // 4. LEERE optionale Puffer (auch `track`) heißen „aus": kein Zugriff, kein Crash.
+        var hNoTrack = hOrig, rockNoTrack = rockOrig, sedNoTrack = sedOrig
+        var noTrack: [Double] = []
+        Hydraulic.erode(h: &hNoTrack, rock: &rockNoTrack, sed: &sedNoTrack, n: c.n, count: 50, seed: 7,
+                        floor: c.floor, p: c.hydraulic, track: &noTrack)
+        XCTAssertTrue(hNoTrack.allSatisfy(\.isFinite))
+        XCTAssertTrue(noTrack.isEmpty, "leerer track-Puffer darf nicht wachsen")
 
         // 5. Ungültige Empfänger-Indizes (r >= n * n) führen bei See-Traversierung nicht zum OOB-Crash
         var hLake = hOrig, rockLake = rockOrig, sedLake = sedOrig
@@ -313,6 +311,78 @@ final class RiverDynamicsTests: XCTestCase {
                         floor: c.floor, p: c.hydraulic,
                         hf: deepHf, receiver: [], track: &trkLakeNoRec)
         XCTAssertTrue(hLakeNoRec.allSatisfy(\.isFinite))
+    }
+
+    /// Die Längenregel der optionalen Tropfen-Puffer (Issue #267): leer = aus,
+    /// volle Länge = an, alles andere ist ein Aufruferfehler. `Hydraulic.erode`
+    /// bricht dann per `precondition` ab; den Abbruch kann XCTest nicht fangen,
+    /// deshalb prüft der Test die Regel an der reinen Funktion dahinter.
+    func testOptionalBufferLengthCheckNamesOffenders() {
+        let cells = 1024
+        XCTAssertEqual(Hydraulic.mismatchedOptionalBuffers([:], cells: cells), [])
+        XCTAssertEqual(Hydraulic.mismatchedOptionalBuffers(
+            ["track": cells, "hf": 0, "channel": cells, "bedLocked": 0], cells: cells), [],
+                       "leer und volle Länge sind beide gültig")
+        XCTAssertEqual(Hydraulic.mismatchedOptionalBuffers(
+            ["track": 5, "hf": 0, "stream": cells - 1, "channel": cells, "bedLocked": cells + 1],
+            cells: cells), ["track", "stream", "bedLocked"],
+                       "falsche Längen werden in Übergabe-Reihenfolge benannt")
+    }
+
+    /// Leere optionale Puffer bedeuten weiter „aus" (Issue #267): die Charge
+    /// rechnet bit-gleich zu voll langen Puffern mit NEUTRALEM Inhalt — keine
+    /// Kanalzelle, Dämpfer 1, nichts gesperrt, Referenzgestein, konstantes
+    /// Abfluss-Gewicht, kein See (`hf` weit unter dem Gelände), keine
+    /// etablierten Läufe.
+    func testEmptyOptionalBuffersStillMeanOff() {
+        var c = SimConfig(); c.n = 96; c.world = calibrationWorld
+        let t = Terrain(config: c, seed: 99)
+        var h = t.h, rock = t.rock, sed = t.sed
+        var h2 = h, rock2 = rock, sed2 = sed
+        var trk: [Double] = []
+        var trk2 = [Double](repeating: 0, count: c.count)
+        Hydraulic.erode(h: &h, rock: &rock, sed: &sed, n: c.n, count: 2000, seed: 7,
+                        floor: c.floor, p: c.hydraulic, track: &trk)
+        Hydraulic.erode(h: &h2, rock: &rock2, sed: &sed2, n: c.n, count: 2000, seed: 7,
+                        floor: c.floor, p: c.hydraulic,
+                        hf: [Double](repeating: -1e9, count: c.count),
+                        receiver: [Int32](repeating: -1, count: c.count),
+                        stream: [Double](repeating: 0, count: c.count),
+                        channel: [Bool](repeating: false, count: c.count),
+                        depositDamp: [Double](repeating: 1, count: c.count),
+                        bedLocked: [Bool](repeating: false, count: c.count),
+                        flowWeight: [Double](repeating: 1, count: c.count),
+                        erodibility: [Double](repeating: 1, count: c.count),
+                        track: &trk2)
+        // Bool statt Feldvergleich: die Fehlermeldung druckte sonst 9216 Werte.
+        func bitEqual(_ a: [Double], _ b: [Double]) -> Bool {
+            a.elementsEqual(b) { $0.bitPattern == $1.bitPattern }
+        }
+        XCTAssertFalse(bitEqual(h, t.h), "Testaufbau: die Charge hat nichts bewegt")
+        XCTAssertTrue(bitEqual(h, h2), "Höhe weicht ab")
+        XCTAssertTrue(bitEqual(rock, rock2), "Fels weicht ab")
+        XCTAssertTrue(bitEqual(sed, sed2), "Sediment weicht ab")
+        XCTAssertTrue(trk.isEmpty, "leerer track-Puffer darf nicht wachsen")
+        XCTAssertGreaterThan(trk2.reduce(0, +), 0, "voll langer track-Puffer blieb leer")
+    }
+
+    /// Der Aufruf aus `Terrain` übergibt nur leere oder voll lange Puffer
+    /// (Issue #267) — sonst bräche `Hydraulic.erode` hier per `precondition`
+    /// ab und risse den Testprozess mit. Zwei Arme: die Produktion (Masken
+    /// und Dämpfer an) und alles Abschaltbare aus (Puffer leer).
+    func testTerrainHandsDropletsOnlyEmptyOrFullBuffers() {
+        var on = SimConfig.production
+        on.world = on.world * 96 / Double(on.n); on.n = 96   // Produktions-Zellgröße
+        var off = on
+        off.meanderEnabled = false
+        off.iceEnabled = false
+        off.flowDepositDamp = 1
+        for (name, c) in [("Produktion", on), ("alles aus", off)] {
+            let t = Terrain(config: c, seed: 1337)
+            let h0 = t.h
+            for _ in 0..<5 { t.step(dtYears: 200) }
+            XCTAssertFalse(t.h.elementsEqual(h0), "\(name): der Schritt hat nichts bewegt")
+        }
     }
 
     /// DIAGNOSE (print-only): Wie flach sind die Reaches, in denen Flüsse laufen?

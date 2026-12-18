@@ -134,10 +134,23 @@ public enum Hydraulic {
         return (px, py)
     }
 
+    /// **Zentrale Längenprüfung der optionalen Zellpuffer** von `erode`
+    /// (Issue #267): gibt die Namen der Puffer zurück, die weder leer (= aus)
+    /// noch genau `cells` lang (= an) sind, in Übergabe-Reihenfolge. `erode`
+    /// bricht bei einem Treffer per `precondition` ab; als reine Funktion ist
+    /// die Regel testbar, ohne den Abbruch auszulösen.
+    static func mismatchedOptionalBuffers(_ counts: KeyValuePairs<String, Int>,
+                                          cells: Int) -> [String] {
+        counts.filter { $0.value != 0 && $0.value != cells }.map(\.key)
+    }
+
     /// Führt `count` Tropfen aus und modifiziert `h`/`rock`/`sed` massenkonsistent
     /// (h = rock + sed). `seed` steuert die (deterministischen) Startpositionen.
     ///
-    /// nickmcd-Kopplung (Procedural Hydrology), alle optional:
+    /// nickmcd-Kopplung (Procedural Hydrology), alle optional. Für jeden dieser
+    /// Puffer gilt: leeres Array = aus; sonst muss er genau `n * n` Zellen lang
+    /// sein, jede andere Länge bricht per `precondition` ab
+    /// (`mismatchedOptionalBuffers`, Issue #267):
     /// - `track`: besuchte Zellen werden markiert → `Terrain.streamMap`
     ///   (zeitgemittelte Partikel-Pfade = seine Stream-Map).
     /// - `stream`: etablierte Läufe (0..1) senken die Verdunstung → Tropfen leben
@@ -243,17 +256,27 @@ public enum Hydraulic {
             for i in bw.indices { bw[i] /= wsum }
         }
 
-        // Optionale Puffer aktivieren, wenn ihre Länge exakt zur Zellzahl passt
-        // (verhindert Out-of-Bounds-Zugriffe bei fehlerhaften Puffergrößen).
-        let chanOn = channel.count == h.count
-        let ddOn = depositDamp.count == h.count
-        let lithOn = erodibility.count == h.count
-        let iceOn = bedLocked.count == h.count
-        let trackOn = track.count == h.count
-        let poolOn = hf.count == h.count
-        let recOn = receiver.count == h.count
-        let streamOn = stream.count == h.count
-        let flowOn = flowWeight.count == h.count
+        // Optionale Puffer: leer = aus. Ein nicht leerer Puffer falscher Länge
+        // ist ein Aufruferfehler und bricht ab (Issue #267) — still ignoriert
+        // liefen die Tropfen sonst mit anderer Physik (etwa ohne Sperr-Maske).
+        let mismatched = mismatchedOptionalBuffers(
+            ["track": track.count, "hf": hf.count, "receiver": receiver.count,
+             "stream": stream.count, "channel": channel.count,
+             "depositDamp": depositDamp.count, "bedLocked": bedLocked.count,
+             "flowWeight": flowWeight.count, "erodibility": erodibility.count],
+            cells: h.count)
+        precondition(mismatched.isEmpty,
+                     "Hydraulic.erode: optionale Puffer weder leer noch \(h.count) Zellen lang: "
+                     + mismatched.joined(separator: ", "))
+        let chanOn = !channel.isEmpty
+        let ddOn = !depositDamp.isEmpty
+        let lithOn = !erodibility.isEmpty
+        let iceOn = !bedLocked.isEmpty
+        let trackOn = !track.isEmpty
+        let poolOn = !hf.isEmpty
+        let recOn = !receiver.isEmpty
+        let streamOn = !stream.isEmpty
+        let flowOn = !flowWeight.isEmpty
 
         // PERF: `Array.max()` nimmt den generischen Sequence-Pfad (Iterator plus
         // Closure je Element) und tastet hier 692k Zellen ab. Die
