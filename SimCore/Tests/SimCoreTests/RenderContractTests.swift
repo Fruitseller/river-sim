@@ -220,9 +220,13 @@ final class RenderContractTests: XCTestCase {
 
     func testDefaultSeedIsTheSameInEveryLayer() throws {
         XCTAssertEqual(RenderContract.defaultSeed, 1337)
+        // Die Zahl reist seit #253 über die Register-Gruppe `contract`
+        // (Spiegel: `CalibrationRegistryTests`); Main.gd hält keine Kopie.
         let main = try RepoSource.probe("game/scripts/Main.gd")
-        assertContains(main, "var sim_seed := \(RenderContract.defaultSeed)",
-                       hint: "Start-Seed der Anzeige == RenderContract.defaultSeed")
+        assertContains(main, "sim_seed = int(calibration(sim, \"contract\")[\"defaultSeed\"])",
+                       hint: "Start-Seed der Anzeige kommt über die Brücke")
+        XCTAssertFalse(main.contains("\(RenderContract.defaultSeed)"),
+                       "Main.gd führt den Start-Seed nicht mehr als Literal")
         let bridge = try RepoSource.extensionSources()
         assertContains(bridge, "seed: RenderContract.defaultSeed",
                        hint: "Erstes Terrain der GDExtension == RenderContract.defaultSeed")

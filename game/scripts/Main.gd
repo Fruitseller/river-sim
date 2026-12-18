@@ -432,10 +432,10 @@ var flatten_target := 0.0     # Zielhöhe fürs Einebnen — beim Strich-Beginn 
 var last_rate := 30.0         # für Leertaste: Pause ↔ letztes Tempo
 var u_time := 0.0
 var year_label: Label
-# Start-Seed == RenderContract.defaultSeed (SimCore): dieselbe Zahl baut das
-# erste Terrain in der GDExtension, sonst zeigte die Anzeige einen anderen Seed
-# als die sichtbare Welt (Issue #51).
-var sim_seed := 1337
+# Start-Seed: _ready setzt ihn aus RenderContract.defaultSeed (Gruppe
+# `contract`, #253), derselben Zahl, mit der die GDExtension das erste Terrain
+# baut; sonst zeigte die Anzeige einen anderen Seed als die sichtbare Welt.
+var sim_seed := 0
 
 # Entwicklungsdiagnose: Referenzvergleich macht sichtbar, ob Relief durch
 # Abtragung nur freigelegt oder durch Hebung/Ablagerung tatsächlich aufgebaut wird.
@@ -606,6 +606,7 @@ func _ready() -> void:
 	sim = ClassDB.instantiate("SimNode")
 	add_child(sim)
 	hscale = calibration(sim, "contract")["heightScale"]
+	sim_seed = int(calibration(sim, "contract")["defaultSeed"])
 	if OS.has_environment("RS_SEED"): # für Screenshot-Vergleiche verschiedener Terrains
 		sim_seed = int(OS.get_environment("RS_SEED"))
 		sim.generate(sim_seed)
