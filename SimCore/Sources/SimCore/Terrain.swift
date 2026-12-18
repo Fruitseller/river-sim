@@ -313,7 +313,12 @@ public final class Terrain {
     /// Disbursive MFD-Gewichte — nur für canDisperse-Zellen geschrieben
     /// (Runde 7, s. `MFDRoute`). Reiner Arbeitspuffer.
     private var mfdDispersed: [MFDDispersion] = []
-    private var qs: [Double]      // Sedimentfracht in Transit (transport-limitiert)
+    /// Sedimentfracht in Transit (transport-limitiert bzw. `braidPass`). Nach
+    /// `braidPass` steht hier je Zelle die angekommene Fracht `qin` des
+    /// Schritts; lesbar (nur `internal`) für den Messlauf
+    /// `testBraidReachDiagnostic` (Issue #304). Reiner Arbeitspuffer der
+    /// beiden Pässe, kein Zustand.
+    private(set) var qs: [Double]
     /// Zellen unter einer Mäander-Zentrumslinie (M3-Maske). Reconciliation-Maske für
     /// BEIDE Erosionspfade: `transportLimited` (Grid) und `Hydraulic.erode` (Droplet).
     private(set) var isChannel: [Bool]
