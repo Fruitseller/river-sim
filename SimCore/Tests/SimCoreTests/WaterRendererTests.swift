@@ -513,27 +513,13 @@ final class WaterRendererTests: XCTestCase {
     XCTAssertGreaterThan(verifiedNonTrivialDrainage, 100, "Referenzvergleich muss echte Gefällerichtungen im Trockenen prüfen")
   }
 
-  func testRiverRibbonRendererHandlesEmptyTerrain() {
-    let config = renderConfig(n: 0)
-    let empty = Terrain(allocating: config, seed: 1337)
-    let renderer = RiverRibbonRenderer()
-    let mesh = renderer.build(empty, hscale: 24, lift: 0.35)
-    XCTAssertTrue(mesh.vertices.isEmpty, "Leeres Terrain darf keine Vertices emittieren")
-    XCTAssertTrue(mesh.colors.isEmpty)
-    XCTAssertTrue(mesh.uvs.isEmpty)
-    XCTAssertTrue(mesh.uv2s.isEmpty)
-    XCTAssertTrue(mesh.indices.isEmpty)
-    XCTAssertTrue(mesh.stripStarts.isEmpty)
-    XCTAssertTrue(mesh.bandChannelFlags.isEmpty)
-    XCTAssertTrue(mesh.bandCoverage.isEmpty)
-    XCTAssertEqual(renderer.maxDelta(empty), 1e9)
+  /// Der Band-Bau selbst setzt ein gültiges Gitter voraus (Issue #270:
+  /// `SimConfig.gridViolation`, geprüft bei `Terrain(config:)` und beim
+  /// Laden); die freien Helfer darum fangen ein leeres Terrain weiter ab.
+  func testRibbonHelpersHandleEmptyTerrain() {
+    let empty = Terrain(allocating: renderConfig(n: 0), seed: 1337)
+    XCTAssertEqual(RiverRibbonRenderer().maxDelta(empty), 1e9)
     XCTAssertTrue(mouthPath(empty, fromX: 0, fromZ: 0).isEmpty)
-
-    // Auch über RenderState absichern
-    let ribbons = RiverRibbonRenderer()
-    ribbons.build(empty, hscale: 24, lift: 0.35)
-    XCTAssertTrue(ribbons.mesh.vertices.isEmpty)
-    XCTAssertTrue(ribbons.mesh.bandCoverage.isEmpty)
   }
 
   func testBilinearGridAndRenderSurfaceHeightHandleEmptyAndNonFiniteInputs() {
@@ -747,38 +733,11 @@ final class WaterRendererTests: XCTestCase {
     XCTAssertNil(openWaterSurface(terrain.h.count + 10, h: terrain.h, wl: terrain.waterLevel, sea: terrain.cfg.sea))
   }
 
-  func testRiverRibbonRendererHandlesBufferMismatchAndCorruptedNodes() {
+  /// Puffergrößen, Schrittweite und Lauf-Knoten prüft seit Issue #270 die
+  /// Lade-Grenze (`WorldSnapshotTests.testBrokenWorldIsRejectedOnLoad`), nicht
+  /// mehr der Band-Bau. Altarme liegen außerhalb dieser Invariante.
+  func testRiverRibbonRendererSkipsOxbowsWithNonFiniteNodes() {
     let renderer = RiverRibbonRenderer()
-
-    // 1. Puffergrößen-Mismatch liefert defensiv leeres Mesh statt OOB-Crash
-    let baseTerrain = Terrain(allocating: renderConfig(n: 16), seed: 1337)
-    var mismatchState = baseTerrain.state
-    mismatchState.h = [1.0, 2.0]
-    let mismatchTerrain = Terrain(allocating: renderConfig(n: 16), seed: 1337)
-    mismatchTerrain.restore(mismatchState)
-    let meshH = renderer.build(mismatchTerrain, hscale: 24, lift: 0.35)
-    XCTAssertTrue(meshH.vertices.isEmpty, "Mismatch in h muss leeres Mesh liefern")
-    XCTAssertTrue(meshH.bandCoverage.isEmpty)
-
-    var mismatchWlState = baseTerrain.state
-    mismatchWlState.waterLevel = []
-    let mismatchWlTerrain = Terrain(allocating: renderConfig(n: 16), seed: 1337)
-    mismatchWlTerrain.restore(mismatchWlState)
-    let meshWl = renderer.build(mismatchWlTerrain, hscale: 24, lift: 0.35)
-    XCTAssertTrue(meshWl.vertices.isEmpty, "Mismatch in waterLevel muss leeres Mesh liefern")
-    XCTAssertTrue(meshWl.bandCoverage.isEmpty)
-
-    // 2. Kanäle mit nicht-endlichen Koordinaten (NaN, ±inf) überspringen statt Int-Cast-Trap
-    let nanTerrain = Terrain(allocating: renderConfig(n: 16), seed: 1337)
-    let badChannel = RiverChannel(
-      nodes: [MeanderNode(x: Double.nan, z: 0), MeanderNode(x: 10, z: 10)],
-      discharge: [100.0, 100.0]
-    )
-    nanTerrain.meander.channels = [badChannel]
-    let nanMesh = renderer.build(nanTerrain, hscale: 24, lift: 0.35)
-    XCTAssertTrue(nanMesh.vertices.isEmpty, "Kanal mit NaN-Knoten muss sicher übersprungen werden")
-
-    // 3. Altarme mit nicht-endlichen Koordinaten überspringen
     let oxbowTerrain = Terrain(allocating: renderConfig(n: 16), seed: 1337)
     var oxbowNodes = (0..<24).map { MeanderNode(x: Double($0 % 16), z: Double($0 % 16)) }
     oxbowNodes[5] = MeanderNode(x: Double.infinity, z: 0)
@@ -883,31 +842,6 @@ final class WaterRendererTests: XCTestCase {
     XCTAssertGreaterThan(bytesOxbow[cell4 * 4 + 1], 0)
     XCTAssertGreaterThan(bytesOxbow[cell6 * 4 + 1], 0)
     XCTAssertEqual(bytesOxbow[cellClamp * 4 + 1], 0)
-  }
-
-  /// Regression: ohne Schrittweite (`cellSize == 0`) gibt `emitRibbon` kein
-  /// Band aus. Ohne den `cellSize > 0`-Guard entstanden Kanten-Offsets aus
-  /// `0 / 0 = NaN`. Gegenprobe im selben Aufbau mit `world > 0`: derselbe
-  /// Altarm wird sehr wohl gebaut, das leere Mesh liegt also am Guard.
-  func testRibbonWithoutCellSpacingEmitsNothing() {
-    func oxbowMesh(world: Double) -> RibbonMesh {
-      var config = renderConfig(n: 16)
-      config.world = world
-      let terrain = Terrain(allocating: config, seed: 1337)
-      var state = terrain.state
-      state.h = [Double](repeating: 0.5, count: 16 * 16)
-      state.waterLevel = [Double](repeating: 0.51, count: 16 * 16)
-      terrain.restore(state)
-      terrain.meander.oxbows = [(0..<24).map { MeanderNode(x: Double($0 % 16), z: Double($0 % 16)) }]
-      terrain.meander.oxbowAge = [10.0]
-      return RiverRibbonRenderer().build(terrain, hscale: 24, lift: 0.35)
-    }
-    XCTAssertFalse(oxbowMesh(world: calibrationWorld).vertices.isEmpty,
-                   "Testaufbau: Altarm ergibt auch mit Schrittweite kein Band")
-    let mesh = oxbowMesh(world: 0)
-    XCTAssertTrue(mesh.vertices.isEmpty, "Band ohne Schrittweite emittiert")
-    XCTAssertTrue(mesh.indices.isEmpty)
-    XCTAssertTrue(mesh.stripStarts.isEmpty)
   }
 
   /// Regression: ohne definierte Schrittweite (`cellSize == 0`, etwa bei `world <= 0`)

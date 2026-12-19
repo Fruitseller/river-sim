@@ -306,6 +306,9 @@ public enum WorldSnapshot {
         } catch {
             throw SnapshotError.configDecodingFailed(reason: "\(error)")
         }
+        if let violation = config.gridViolation {
+            throw SnapshotError.invalidState(reason: violation)
+        }
         let count = config.count
 
         var state = TerrainState()
@@ -362,6 +365,8 @@ public enum WorldSnapshot {
                 nodes.append(MeanderNode(x: try body.f64(), z: try body.f64()))
             }
             let discharge = try body.doubles(nodeCount)
+            try validateChannel(index: channels.count, nodes: nodes, discharge: discharge,
+                                maxCoord: Double(config.n - 1))
             channels.append(RiverChannel(nodes: nodes, discharge: discharge))
         }
         state.meanderChannels = channels
@@ -388,6 +393,28 @@ public enum WorldSnapshot {
         let terrain = Terrain(allocating: config, seed: state.seed)
         terrain.restore(state)
         return terrain
+    }
+
+    /// Lauf-Invariante (Issue #270): jeder Knoten endlich und im Gitter
+    /// [0, n − 1] (die Sim klemmt jeden Lauf nach der Migration dorthin,
+    /// `RiverChannel.clampToWorld`), jeder Abfluss endlich. Dass Knoten- und
+    /// Abflusszahl gleich sind, folgt schon aus dem Format (eine Zahl für
+    /// beide). Eine Datei, die das verletzt, ist kaputt und wird abgelehnt,
+    /// statt im Band-Bau still Flüsse zu verlieren.
+    private static func validateChannel(index: Int, nodes: [MeanderNode],
+                                        discharge: [Double], maxCoord: Double) throws {
+        for (k, node) in nodes.enumerated() {
+            let inGrid = { (v: Double) in v.isFinite && v >= 0 && v <= maxCoord }
+            guard inGrid(node.x), inGrid(node.z) else {
+                throw SnapshotError.invalidState(
+                    reason: "Mäander-Lauf \(index), Knoten \(k) liegt bei (\(node.x), \(node.z)), "
+                        + "außerhalb des Gitters [0, \(maxCoord)]")
+            }
+        }
+        if let k = discharge.firstIndex(where: { !$0.isFinite }) {
+            throw SnapshotError.invalidState(
+                reason: "Mäander-Lauf \(index), Knoten \(k): Abfluss \(discharge[k]) ist nicht endlich")
+        }
     }
 
     private struct Header {
@@ -611,6 +638,7 @@ public enum SnapshotError: Error, CustomStringConvertible {
     case fieldNameMismatch(expected: String, found: String)
     case fieldKindMismatch(field: String)
     case fieldLengthMismatch(field: String, expected: Int, found: Int)
+    case invalidState(reason: String)
     case readFailed(path: String, reason: String)
     case writeFailed(path: String, reason: String)
 
@@ -643,6 +671,8 @@ public enum SnapshotError: Error, CustomStringConvertible {
         case let .fieldLengthMismatch(field, expected, found):
             return "Feld „\(field)“: \(found) Elemente, erwartet \(expected) "
                 + "(passt nicht zur Gitterauflösung der Datei)."
+        case let .invalidState(reason):
+            return "Welt ungültig: \(reason) — die Datei ist beschädigt und wird nicht geladen."
         case let .readFailed(path, reason):
             return "„\(path)“ nicht lesbar: \(reason)"
         case let .writeFailed(path, reason):
