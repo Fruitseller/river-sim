@@ -16,17 +16,23 @@ import XCTest
 /// Die REIHENFOLGE in den PNGs sieht er nicht: wer `LAYERS` und `SCAN_*`
 /// gemeinsam umsortiert, muss neu packen.
 ///
+/// Geprüft ist nur die Richtung `LAYERS` → Shader: ein zusätzlicher
+/// Ebenen-Index im Shader ohne `LAYERS`-Eintrag fällt nicht auf, weil
+/// Ebenen-Indizes und Stellwerte (`SCAN_ROCK_TILE`, …) dasselbe Präfix tragen.
+///
 /// Dasselbe gilt für den WERT von `SCAN_ALBEDO_MEAN`: die PNGs sind auf ihn
-/// normiert, der Shader teilt durch ihn. Den gepackten Stand hält
-/// `MANIFEST.md` fest, und der Wächter vergleicht ihn mit dem Shader; wer die
-/// Konstante ändert, packt neu und trägt den Wert dort nach.
+/// normiert, der Shader teilt durch ihn. Das Packskript druckt die Zeile für
+/// `MANIFEST.md` mit aus, und der Wächter vergleicht den dort notierten Wert
+/// mit dem Shader. Dass MANIFEST und PNGs zusammengehören, sieht er nicht:
+/// wer die Konstante ändert, packt neu und übernimmt die Zeile aus dem
+/// Packprotokoll.
 final class ScanMaterialPackTests: XCTestCase {
 
     private static let script = "scripts/look/pack_scan_materials.py"
     private static let shader = "game/shaders/scan_material.gdshaderinc"
     private static let manifest = "game/assets/materials/MANIFEST.md"
 
-    func testShaderAlbedoMeanMatchesThePackedPngs() throws {
+    func testShaderAlbedoMeanMatchesTheManifest() throws {
         let shaderMean = try RepoSource.probe(Self.shader)
             .captures(pattern: #"const\s+float\s+SCAN_ALBEDO_MEAN\s*=\s*([-+0-9.eE]+)\s*;"#)
         let packedMean = try Self.captures(#"Gepackt mit `SCAN_ALBEDO_MEAN = ([-+0-9.eE]+)`"#,
