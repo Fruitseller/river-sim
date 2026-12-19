@@ -360,27 +360,19 @@ final class Lithology: XCTestCase {
     /// umgekehrt: **mit** Lithologie, über mehrere Seeds.
     ///
     /// Geprüft wird (a) es entstehen weiterhin Salzpfannen (trockengefallener
-    /// Beckenboden mit Kruste) und (b) der Bilanz-Spiegel bleibt ratenbegrenzt —
-    /// der ratenbegrenzte Arm springt weniger als der instantane. Die absolute
-    /// Sprung-Schwelle (0.002) bleibt bewusst dem #11-Wächter auf uniformem
-    /// Gestein: sie ist eine Eigenschaft des dort fixierten Beckens.
+    /// Beckenboden mit Kruste) und (b) der Bilanz-Spiegel bleibt ratenbegrenzt:
+    /// als Stufenantwort über EINEN Schritt, gepoolt über alle gedeckelten
+    /// Becken von vier Seeds (Begründung an der Probe unten).
+    ///
+    /// Der Wächter läuft seit #277 auf der Eis- und Gürtel-Physik der Produktion:
+    /// die beiden Pins (`pinIceBeforeAvalanche`,
+    /// `calibrationMeanderBeltSillCutDepths`) standen nur wegen der alten
+    /// Ratenprobe hier.
     func testEndorheicMechanicsSurviveLithology() {
         var c = SimConfig(); c.n = 256; c.world = calibrationWorld; c.endorheicEvapRatio = 6   // dryCfg von #11, Lithologie AN
         c.rangeLandform = calibrationRangeLandform  // Großform vor #174
-        // Die Ratenbegrenzungs-Probe unten (`levelWalk`) ist, wie dort beschrieben,
-        // Realisierungs-Glück eines diskreten Sill-Ereignisses; der Lawinen-Abgang
-        // des Firns (#174) verschiebt über Eis und Moränen die Realisierung
-        // (Sprung 0.01117 gegen Schranke 0.01048), ohne etwas am Becken-Mechanismus
-        // zu ändern — gepinnt wie die übrigen Eis-Stellschrauben (`TestCalibration`).
-        c.pinIceBeforeAvalanche()
-        // Schwellen-Kappung des Gürtelbetts (#187): wie der Lawinen-Abgang
-        // verschiebt sie über das Gürtelbett die Realisierung dieser Welt, ohne
-        // den Becken-Mechanismus zu ändern (Sprung/Spanne 0,01008/0,01346 =
-        // 0,75 gegen Schranke 0,6 auf dem Linux-Runner, mit Pin
-        // 0,00511/0,01971 = 0,26; Mac blieb in beiden Läufen grün) —
-        // gepinnt (`calibrationMeanderBeltSillCutDepths`, Begründung dort).
-        c.meanderBeltSillCutDepths = calibrationMeanderBeltSillCutDepths
         var ref = c; ref.lithologyEnabled = false                  // derselbe Arm wie der #11-Wächter
+        let seeds: [UInt32] = [1337, 42, 2024, 7]
 
         /// Salzpfannen-Bilanz eines Seeds: (Krustenzellen > 0.5, > 0.9, Becken).
         func playa(_ config: SimConfig, _ seed: UInt32) -> (bed: Int, crusted: Int, basins: Int) {
@@ -395,7 +387,7 @@ final class Lithology: XCTestCase {
         }
 
         var playaOn = 0, playaOff = 0
-        for seed: UInt32 in [1337, 42, 2024, 7] {
+        for seed in seeds {
             let on = playa(c, seed), off = playa(ref, seed)
             print("[#12] Lithologie × #11 Seed \(seed) — an: Kruste>0.5 \(on.bed) / >0.9 \(on.crusted) "
                   + "/ Becken \(on.basins); aus: \(off.bed) / \(off.crusted) / \(off.basins)")
@@ -407,61 +399,104 @@ final class Lithology: XCTestCase {
         XCTAssertGreaterThanOrEqual(playaOn, playaOff,
             "Lithologie kostet Salzpfannen-Seeds (an \(playaOn) gegen aus \(playaOff))")
 
-        // Ratenbegrenzung, gemessen wie in #11 (dort ist das Gesteinsfeld
-        // ausgepinnt — deshalb steht die Messung hier überhaupt): der
-        // Bilanz-Spiegel darf auch MIT Gestein nicht springen, sein größter
-        // Einzelsprung bleibt also klar unter der Spanne, die er insgesamt
-        // durchwandert.
+        // Ratenbegrenzung MIT Gesteinsfeld (in #11 ist es ausgepinnt, deshalb
+        // steht die Messung hier), als STUFENANTWORT wie
+        // `EndorheicEvaporation.testBasinLevelFollowsTargetRateLimited`: einen
+        // eingeschwungenen Zustand festhalten, daraus zwei bit-gleiche Terrains
+        // laden, beiden dieselbe Ziel-Verschiebung geben (κ 6 → 12) und EINEN
+        // Schritt à 20 Jahren rechnen, einmal unbegrenzt (τ = 0), einmal mit
+        // τ = 500. Beide Arme sehen dasselbe Gelände, dasselbe Ziel und denselben
+        // Vorstand `P` (das Gedächtnis `lakeBalance`), der unbegrenzte Arm steht
+        // danach auf dem Ziel. Je Beckenzelle ist deshalb
+        //     (L_τ − P) / (L_0 − P) = λ = 1 − e^(−20/500) = 0.0392,
+        // und zwar exakt, solange das Becken seinen Vorstand behält. Das ist die
+        // Ratenbegrenzung selbst, keine Folge von ihr.
         //
-        // Der frühere Vergleich „ratenbegrenzt springt weniger als instantan"
-        // ist GESTRICHEN, weil er nachweislich nicht die Ratenbegrenzung misst
-        // (Issue #2, docs/dt-invariance-measurements.md §6):
-        //   * Verglichen wurde der größte Einzelsprung ZWEIER UNABHÄNGIGER
-        //     Läufe. Der kommt in beiden Armen von einem diskreten
-        //     Gelände-Ereignis (eine Sill bricht, der Priority-Flood pegelt das
-        //     Becken um; die flache Becken-Hypsometrie bewegt dabei hunderte
-        //     Zellen Wasserfläche). Welcher Arm das größere Ereignis erwischt,
-        //     ist Realisierungs-Glück — der Vergleich kippte in diesem Branch
-        //     unter VIER voneinander unabhängigen, je einzeln verifizierten
-        //     Änderungen.
-        //   * Auf der Mechanik-Ebene ist die Erwartung sogar umgekehrt: über
-        //     RUHIGE Schritte (Wasserfläche nahezu unverändert) bewegt sich der
-        //     ratenbegrenzte Arm MEHR als der instantane — er relaxiert
-        //     dauernd einem wandernden Ziel hinterher, während der Snap-Arm
-        //     nach seinem Sprung stillsteht. Gemessen auf BEIDEN Ständen:
-        //     `main` 0.00132 gegen 0.00056, dieser Branch 0.00046 gegen
-        //     0.00027 (Mittel 0.000070/0.000041 bzw. 0.000094/0.000043).
-        // Die Ratenbegrenzung selbst hat ihre eigenen, gepinnten Wächter in
-        // `EndorheicEvaporation` (`testBasinLevelIsRateLimited`,
-        // `testBalanceLevelIsFramerateIndependent`).
-        func levelWalk(tau: Double) -> (jump: Double, span: Double) {
-            var rc = c; rc.endorheicResponseYears = tau
-            let t = Terrain(config: rc, seed: 1337)
-            var cells: [Int] = []
-            for k in 0..<t.cfg.count where t.endorheicBasin[k] != .none { cells.append(k) }
-            guard cells.count > 200 else { return (0, 1) }
-            let inv = 1.0 / Double(cells.count)
-            func mean() -> Double { cells.reduce(0.0) { $0 + t.hf[$1] * inv } }
-            var prev = mean(), jump = 0.0, lo = prev, hi = prev
-            for _ in 0..<200 {
+        // Davor stand hier der größte Einzelsprung des mittleren Beckenspiegels
+        // über 200 Schritte, relativ zur durchwanderten Spanne (Schranke 0.6),
+        // und noch davor der Vergleich mit einem zweiten, unbegrenzten Langlauf.
+        // Beide hingen daran, ob im Lauf eine Sill bricht (dann pegelt der
+        // Priority-Flood das Becken in einem Schritt um): gemessen 0.206 und
+        // 0.474 auf zwei Ständen, und zwei Physik-Änderungen ohne Bezug zum
+        // Becken (Lawinen-Abgang des Firns, Schwellen-Kappung des Gürtelbetts)
+        // kippten die Probe und wurden per Pin abgefangen (Issue #277,
+        // docs/dt-invariance-measurements.md §6). Die abgeschaltete
+        // Ratenbegrenzung fing sie dagegen nicht: mit τ = 0 las sie 0.293 (mit
+        // den Pins) bzw. 0.313 (ohne), mit τ = 500 0.333 bzw. 0.295. Ein Schritt
+        // aus gemeinsamem Zustand hat kein Sill-Ereignis im Weg.
+        //
+        // Zwei Zahlen, gepoolt über alle Zellen, die in beiden Armen gedeckelt
+        // sind:
+        // * ANTEIL der Zellen, deren Schritt λ auf 1 % trifft. Die übrigen
+        //   liegen in Becken, deren Vorstand sich im Schritt ändert (Becken
+        //   wachsen zusammen, teilen sich oder wechseln die Rolle; der Vorstand
+        //   wird dort auf [h, Sill] geklemmt, s. `capEndorheicBasins`) — die
+        //   Kante, die das Gesteinsfeld häufiger trifft
+        //   (docs/lithology-measurements.md §E).
+        // * WEG-VERHÄLTNIS Σ|L_τ − P| / Σ|L_0 − P|: wie viel des unbegrenzten
+        //   Wegs der begrenzte Arm insgesamt geht, die Zellen neben λ
+        //   eingeschlossen.
+        // GEMESSEN (Mac, n = 256, je Seed 20×20 J. Vorlauf): Anteil 0.964,
+        // Weg-Verhältnis 0.041, 6035 Zellen, unbegrenzter Weg im Mittel 0.0104.
+        // Streuung über 8 Seeds × Vorlauf 5/20/60 Schritte × mit/ohne die beiden
+        // früheren Pins (48 Welten): Anteil je Seed 0.78 … 1.00, gepoolt über
+        // die vier Seeds 0.90 … 0.98; Weg-Verhältnis je Seed 0.039 … 0.072,
+        // gepoolt 0.040 … 0.047. Mit den Pins: Anteil 0.972, Verhältnis 0.040.
+        // Schranken: Anteil > 0.6 (die Mehrheit der Beckenfläche folgt der EWMA;
+        // ein Drittel unter dem kleinsten gepoolten Wert) und Weg-Verhältnis
+        // < 0.25 (wie in #11; das Sechsfache von λ, ein Fünftel davon gemessen).
+        // Ohne Ratenbegrenzung sind es 0 und 1.0 (Mutationsprobe, Issue #277).
+        let lam = Terrain.relaxFraction(dt: 20, tau: 500)
+        var cells = 0, onLambda = 0, limitedPath = 0.0, instantPath = 0.0
+        for seed in seeds {
+            var base = c; base.endorheicResponseYears = 500
+            let src = Terrain(config: base, seed: seed)
+            for _ in 0..<20 { src.step(dtYears: 20) }
+            let snapshot = src.state
+            /// Ein Schritt aus dem festgehaltenen Zustand, mit verschobenem Ziel.
+            func stepResponse(tau: Double) -> Terrain {
+                var rc = base
+                rc.endorheicResponseYears = tau
+                rc.endorheicEvapRatio = 12 // Ziel-Stufe: trockeneres Klima
+                let t = Terrain(allocating: rc, seed: seed)
+                t.restore(snapshot)
                 t.step(dtYears: 20)
-                let m = mean()
-                jump = max(jump, abs(m - prev))
-                lo = min(lo, m); hi = max(hi, m); prev = m
+                return t
             }
-            return (jump, max(1e-9, hi - lo))
+            let instant = stepResponse(tau: 0), limited = stepResponse(tau: 500)
+            let before = snapshot.lakeBalance
+            let levelInstant = instant.state.lakeBalance, levelLimited = limited.state.lakeBalance
+            var seedCells = 0, seedOnLambda = 0, seedLimited = 0.0, seedInstant = 0.0
+            for k in 0..<c.count where instant.endorheicBasin[k] != .none
+                                       && limited.endorheicBasin[k] != .none {
+                let full = levelInstant[k] - before[k], part = levelLimited[k] - before[k]
+                seedCells += 1
+                seedLimited += abs(part); seedInstant += abs(full)
+                if abs(part - lam * full) <= 0.01 * lam * abs(full) { seedOnLambda += 1 }
+            }
+            print(String(format: "[#12] Lithologie × #11 Stufenantwort Seed %u — %d Zellen, "
+                         + "auf λ %.3f, Weg τ=500 %.5f / τ=0 %.5f = %.4f",
+                         seed, seedCells, Double(seedOnLambda) / Double(max(1, seedCells)),
+                         seedLimited / Double(max(1, seedCells)),
+                         seedInstant / Double(max(1, seedCells)),
+                         seedLimited / max(1e-12, seedInstant)))
+            cells += seedCells; onLambda += seedOnLambda
+            limitedPath += seedLimited; instantPath += seedInstant
         }
-        let limited = levelWalk(tau: 500)
-        print(String(format: "[#12] Lithologie × #11 Ratenbegrenzung Seed 1337 — τ=500 "
-                     + "max Sprung %.5f / Spanne %.5f = %.3f",
-                     limited.jump, limited.span, limited.jump / limited.span))
-        // Schranke aus der Messung beider Stände: `main` 0.00325/0.01577 = 0.206,
-        // dieser Branch 0.01221/0.02574 = 0.474 — der Absolutwert hängt daran,
-        // ob in den 200 Schritten eine Sill bricht. 0.6 fängt weiterhin ab, dass
-        // der Spiegel seine Spanne in einem Schritt durchläuft (das wäre ~1.0).
-        XCTAssertLessThan(limited.jump, 0.6 * limited.span,
-            "Beckenspiegel springt mit Gesteinsfeld sichtbar "
-            + "(\(limited.jump) gegen Spanne \(limited.span))")
+        let share = Double(onLambda) / Double(max(1, cells))
+        let pathRatio = limitedPath / max(1e-12, instantPath)
+        print(String(format: "[#12] Lithologie × #11 Stufenantwort gepoolt — %d Zellen, auf λ %.3f "
+                     + "(λ = %.4f), Weg-Verhältnis %.4f, unbegrenzter Weg %.5f",
+                     cells, share, lam, pathRatio, instantPath / Double(max(1, cells))))
+        XCTAssertGreaterThan(cells, 2000,
+            "kaum gedeckelte Beckenfläche (\(cells) Zellen) — die Stufenantwort wäre leer")
+        XCTAssertGreaterThan(instantPath / Double(max(1, cells)), 0.003,
+            "das Ziel hat sich kaum verschoben — die Stufenantwort wäre leer")
+        XCTAssertGreaterThan(share, 0.6,
+            "mit Gesteinsfeld folgt nur noch \(share) der Beckenfläche der Ratenbegrenzung λ = \(lam)")
+        XCTAssertLessThan(pathRatio, 0.25,
+            "Bilanz-Spiegel folgt der Ziel-Stufe mit Gesteinsfeld fast unbegrenzt "
+            + "(\(limitedPath) gegen \(instantPath))")
     }
 
     /// Gegenprobe zur Weich-Grenze: mit Bias +1 liegt die Härte spiegelbildlich in

@@ -154,15 +154,17 @@ let calibrationIceAvalancheSlopeHi: Double = 0
 /// Sohle des Gürtelbetts, wo die Linie über Rücken und Bänke wandert, und
 /// verschiebt damit die Realisierung jeder Welt mit Mäandergürtel — nicht
 /// deren Mechanik. Auf dem Mac blieb die Suite grün, auf dem Linux-Runner
-/// (andere System-libm, andere Realisierung) kippte die Ratenbegrenzungs-Probe
-/// in `Lithology.testEndorheicMechanicsSurviveLithology` (Sprung/Spanne
-/// 0,01008/0,01346 = 0,75 gegen Schranke 0,6) und die Mündungs-Realisierung in
-/// `WaterRendererTests.testRiverBandsReachTheSeaAtFullWidthAndOpacity`
+/// (andere System-libm, andere Realisierung) kippte die Mündungs-Realisierung
+/// in `WaterRendererTests.testRiverBandsReachTheSeaAtFullWidthAndOpacity`
 /// (Seed 42: eine Mündung biegt am Übergang zur Mündungs-Kette auf 24 %
 /// Halbbreite bei voller Deckkraft; am Mac biegt dieselbe Mündung nicht).
-/// Beide Wächter messen ihre eigene Mechanik (Becken-Bilanz, RENDER-Übergabe
-/// an der Wasserlinie), nicht die Kappung — gepinnt wie der Lawinen-Abgang
-/// des Firns (`pinIceBeforeAvalanche`). Die Kappung selbst ist gemessen
+/// Der Wächter misst seine eigene Mechanik (RENDER-Übergabe an der
+/// Wasserlinie), nicht die Kappung — gepinnt wie der Lawinen-Abgang des Firns
+/// (`pinIceBeforeAvalanche`). Der zweite Kipper von damals, die
+/// Ratenbegrenzungs-Probe in
+/// `Lithology.testEndorheicMechanicsSurviveLithology` (Sprung/Spanne
+/// 0,01008/0,01346 = 0,75 gegen Schranke 0,6), ist seit #277 eine
+/// Stufenantwort und läuft ohne diesen Pin. Die Kappung selbst ist gemessen
 /// (`SimConfig.meanderBeltSillCutDepths`, Wächter des Band-Verlaufs und der
 /// Zeitmittel in `MeanderBeltCalibration` mit dem Varianten-Schlüssel `sill`),
 /// und die Zielbild-Abnahme läuft weiter auf der Produktion inklusive

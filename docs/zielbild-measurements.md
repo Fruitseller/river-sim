@@ -1157,7 +1157,9 @@ A/B gemessen (Kappung 3 gegen 0):
   Schranke 0,6) und der Mündungs-Wächter (Seed 42: eine Mündung biegt
   am Übergang zur Mündungs-Kette auf 24 % Halbbreite bei voller
   Deckkraft; am Mac biegt dieselbe Mündung nicht). Wie beim Lawinen-
-  Abgang des Firns und beim Delta-Pass.
+  Abgang des Firns und beim Delta-Pass. Nachtrag #277: die
+  Lithologie-Probe misst seitdem die Stufenantwort eines Schritts und
+  läuft ohne diesen Pin (`docs/dt-invariance-measurements.md` §6).
 - Der Bank-Wächter (`RasterBeltTests`) prüft seitdem die Abzweig-
   Freistellung nach, die der Renderer schon immer trifft: Ein D8-Lauf,
   der nicht zum Band zurückkehrt, ist keine Abkürzung über die Bank und
