@@ -191,7 +191,7 @@ scripts/fetch-godot.sh                               # holt die gepinnte Godot-V
 GODOT="$(scripts/fetch-godot.sh)"
 "$GODOT" --headless --path game --import             # EINMALIG pro Arbeitsverzeichnis
 ./scripts/start.sh                                   # GODOT=… überschreibt die Binärdatei
-./scripts/start.sh --rendering-method gl_compatibility # ohne Vulkan
+./scripts/start.sh --rendering-method gl_compatibility # ohne Vulkan; Gelände ohne Zeitraffer-Überblendung (#336)
 "$GODOT" --headless --path game --script res://tests/smoke.gd
 "$GODOT" --headless --path game --script res://tests/pickaxe_repro.gd
 "$GODOT" --headless --path game --script res://tests/river_ribbons.gd
