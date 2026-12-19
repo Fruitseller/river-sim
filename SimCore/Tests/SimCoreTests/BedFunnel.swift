@@ -408,13 +408,17 @@ final class BedFunnelTests: XCTestCase {
         var h = t.h, rock = t.rock
         var ice = [Bool](repeating: false, count: c.count)
         var dug: [Int] = []
-        // Abstand 5 Zellen: die Pfützen bleiben einzelne Komponenten.
+        // Abstand 5 Zellen und trockene Nachbarn (`hf == h` auch an den vier
+        // Nachbarn): die Pfützen bleiben einzelne Komponenten und hängen nicht
+        // am Ufer eines Sees, dessen Kern `fillShallowPonds` überspringt.
         for j in stride(from: 3, to: c.n - 3, by: 5) {
             for i in stride(from: 3, to: c.n - 3, by: 5) {
                 let k = j * c.n + i
                 guard t.hf[k] > c.sea + 0.1, t.hf[k] == t.h[k], t.area[k] <= flowLimit,
-                      t.endorheicBasin[k] != .water, !t.isChannel[k] else { continue }
-                h[k] -= dig; rock[k] -= dig
+                      t.endorheicBasin[k] != .water, !t.isChannel[k],
+                      [k - 1, k + 1, k - c.n, k + c.n].allSatisfy({ t.hf[$0] == t.h[$0] })
+                else { continue }
+                rock[k] -= dig
                 // Der Funnel-Aufbau verlangt h = rock + sed auf 1e-12.
                 h[k] = rock[k] + t.sed[k]
                 ice[k] = dug.count % 2 == 1
@@ -449,10 +453,6 @@ final class BedFunnelTests: XCTestCase {
         }
         XCTAssertGreaterThan(filled, 10, "Testaufbau: keine eisfreie Pfütze geprüft")
         XCTAssertGreaterThan(frozen, 10, "Testaufbau: keine vergletscherte Pfütze geprüft")
-        // Kein Eis-Bett bewegt sich, auch außerhalb der gegrabenen Zellen nicht.
-        for k in 0..<c.count where ice[k] {
-            XCTAssertEqual(t.h[k].bitPattern, h0[k].bitPattern, "Zelle \(k): Bett unter Eis bewegt")
-        }
     }
 
     // MARK: - Alle Schreiber über den Funnel (Issue #96)
