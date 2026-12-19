@@ -872,12 +872,17 @@ Studie keinen Hebel mehr.
   (Galeriewald am Wasser) und ein anderes Gedächtnis (Auwald wächst über
   `CanopyRender.riparianRegrowYears` = 150 J. nach, Rückzug über
   `retreatYears`). Jetzt ruft der Lauf `RenderState.frame(.timelapse)` und
-  variiert über `RenderState.forestTarget` nur τ. Heutige Produktionswelt,
+  variiert über `RenderState.forestTarget` τ (`regrowYears`); Auwald und
+  Rückzug bleiben die der Produktion. Ausnahme ist die Zeile τ = 0:
+  `ForestCanopyMask.regrow` bricht bei τ ≤ 0 sofort ab, dort fehlen also auch
+  Auwald-Nachwachsen und Rückzug. Heutige Produktionswelt,
   Seed 1337, M4 Max, Umkippen je Takt / Waldanteil:
 
   | Fassung | alter Messlauf | echter Frame |
   | --- | ---: | ---: |
-  | ohne Gedächtnis (τ = 0) | 1,45 % / 12,7 % | 3,99 % / 19,1 % |
+  | ohne Gedächtnis (τ = 0, auch ohne Auwald und Rückzug) | 1,45 % / 12,7 % | 3,99 % / 19,1 % |
+  | τ = 100 J. | 1,24 % / 12,1 % | 2,81 % / 17,5 % |
+  | τ = 200 J. | 1,00 % / 11,6 % | 2,73 % / 17,3 % |
   | τ = 300 J. | 0,88 % / 11,2 % | 2,68 % / 17,2 % |
   | τ = 500 J. | 0,70 % / 10,6 % | 2,63 % / 17,0 % |
   | **τ = 800 J. (Produktion)** | 0,51 % / 9,8 % | **2,58 % / 16,8 %** |
@@ -901,7 +906,10 @@ Studie keinen Hebel mehr.
   Das Umkippen im Spiel liegt damit beim Fünffachen dessen, was der alte
   Messlauf auf derselben Welt zeigte, und weit über dem Zielwert von #167
   (≤ 0,32 %, damals auf einer anderen Welt gemessen); der größte Teil kommt
-  vom schnellen Nachwachsen des Auwalds. τ ist kaum noch ein Hebel (2,81 % bei 100 J., 2,55 % bei 1200 J.).
+  vom schnellen Nachwachsen des Auwalds. `regrowYears` ist kaum noch ein Hebel
+  (2,81 % bei 100 J., 2,55 % bei 1200 J.); der Sprung von τ = 0 auf τ = 100
+  (3,99 % → 2,81 %) ist kein reiner τ-Effekt, weil bei τ = 0 auch Auwald und
+  Rückzug wegfallen.
   Ob das so bleiben soll, ist offen; die Zahlen der Tabelle oben sind der
   Stand von #167 und mit heutigen nicht vergleichbar.
 

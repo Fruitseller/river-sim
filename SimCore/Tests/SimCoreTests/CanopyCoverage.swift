@@ -98,9 +98,11 @@ extension CanopyCoverageTests {
     /// die des Spiels).
     /// „Umkippen" = die Waldmaske kreuzt zwischen zwei Takten die 0,5, in %
     /// der Landfläche je Takt. Je τ läuft ein eigenes Gedächtnis gegen das
-    /// Ziel DESSELBEN Frames (`RenderState.forestTarget`), variiert wird nur
-    /// `CanopyRender.regrowYears`; Auwald- und Rückzugs-Zeitkonstante bleiben
-    /// die der Produktion. τ = 0 ist der Stand vor #167 (kein Gedächtnis); die
+    /// Ziel DESSELBEN Frames (`RenderState.forestTarget`). Für τ > 0 wird nur
+    /// `CanopyRender.regrowYears` variiert; Auwald- und Rückzugs-Zeitkonstante
+    /// bleiben die der Produktion. τ = 0 ist das heutige Produktions-Ziel
+    /// (mit Galeriewald) ganz ohne Gedächtnis: `ForestCanopyMask.regrow` bricht
+    /// bei τ ≤ 0 sofort ab, also auch ohne Auwald-Nachwachsen und Rückzug. Die
     /// letzte Zeile rechnet den Grundwald ohne Schutzmaske, ohne Galeriewald
     /// und ohne Gedächtnis, also nur das Umkippen, das die Sim-Vegetation
     /// selbst verursacht.
