@@ -248,6 +248,13 @@ jobs:
       - name: Gelände-Verfeinerung (Issue #238)
         run: |
           scripts/godot-test.sh res://tests/amplify.gd AMPLIFY_OK
+      # Schattenkarte des Geländes (scripts/SunBake.gd): rechnet ebenfalls auf
+      # dem RenderingDevice. Hier läuft nur der Teil ohne GPU (setup meldet
+      # das Fehlen, nichts schaltet um); die Schattenhöhe prüft der Test lokal
+      # mit Fenster, die Struktur SimCoreTests/SunBakeContractTests.swift.
+      - name: Schattenkarte des Geländes
+        run: |
+          scripts/godot-test.sh res://tests/sun_bake.gd SUN_BAKE_OK
 
       # GPU-Wasser-Schwanz (Issue #95): der EINZIGE Vertragstest, der einen
       # Renderer braucht (SubViewport-Readbacks; alle anderen laufen headless).
