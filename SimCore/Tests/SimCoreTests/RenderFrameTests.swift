@@ -289,6 +289,14 @@ final class RenderFrameTests: XCTestCase {
     /// `FrameTrigger` oder `BrushTool` (Issue #257): Tests und Werkzeuge nehmen
     /// `Main.FRAME_*` und `Main.tool_mode(icon)`. Eine Zahl als Auslöser oder
     /// Pinsel-Modus hielte sonst nur ein Kommentar mit Main zusammen.
+    /// `Main.gd` selbst ist nur von der Deklarations-Prüfung ausgenommen (dort
+    /// stehen die `FRAME_*`), nicht von den Rohzahl-Mustern.
+    ///
+    /// Grenzen: erkannt werden Zahl-Literale direkt im Aufruf
+    /// (`renderFrame(0, …)`, `brush(3, …)`, zweites Argument von `beginStep`
+    /// innerhalb einer Zeile) und Deklarationen `const`/`var FRAME_*`. Eine
+    /// Zahl unter anderem Namen (`const SETTLED := 0`), die dann übergeben
+    /// wird, sieht der Wächter nicht.
     func testGodotScriptsTakeTriggerAndToolValuesFromMain() throws {
         // `Main.tool_mode` meldet ein unbekanntes Icon nur per `push_error`
         // und gibt −1 zurück; `godot-test.sh` wertet das nicht als Fehler.
@@ -297,16 +305,18 @@ final class RenderFrameTests: XCTestCase {
         let icons = Set(try RepoSource.probe("game/scripts/Main.gd")
             .captures(pattern: #"\{"icon": "([^"]+)", "name""#))
         XCTAssertFalse(icons.isEmpty, "Main.TOOLS nicht gefunden")
-        for path in try RepoSource.gdscripts(under: "game") where path != "game/scripts/Main.gd" {
+        for path in try RepoSource.gdscripts(under: "game") {
             let probe = try RepoSource.probe(path)
             for icon in try probe.captures(pattern: #"tool_mode\(\s*"([^"]+)""#) {
                 XCTAssertTrue(icons.contains(icon),
                               "\(path): tool_mode(\"\(icon)\") — kein solches Icon in Main.TOOLS")
             }
-            XCTAssertEqual(probe.count(of: "const FRAME_"), 0,
-                           "\(path) deklariert eine eigene FRAME_*-Kopie — Main.FRAME_* lesen")
+            if path != "game/scripts/Main.gd" {
+                XCTAssertEqual(probe.count(of: "const FRAME_") + probe.count(of: "var FRAME_"), 0,
+                               "\(path) deklariert eine eigene FRAME_*-Kopie — Main.FRAME_* lesen")
+            }
             for pattern in [#"renderFrame\(\s*([0-9]+)"#,
-                            #"beginStep\([^,()]+,\s*([0-9]+)"#,
+                            #"beginStep\(.*?,\s*([0-9]+)\s*[,)]"#,
                             #"\bbrush\(\s*([0-9]+)"#] {
                 XCTAssertEqual(try probe.captures(pattern: pattern), [],
                                "\(path) übergibt eine Rohzahl (\(pattern)) — "

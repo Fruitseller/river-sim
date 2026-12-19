@@ -681,7 +681,7 @@ func _ready() -> void:
 			while gz <= last + fstep:
 				var gx := 0.0
 				while gx <= last + fstep:
-					sim.brush(3, minf(gx, last), minf(gz, last), fr, 3.0, sea + 0.25)
+					sim.brush(tool_mode("flatten"), minf(gx, last), minf(gz, last), fr, 3.0, sea + 0.25)
 					gx += fstep
 				gz += fstep
 		sim.recomputeFlow()
