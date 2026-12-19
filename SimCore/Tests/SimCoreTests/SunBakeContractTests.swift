@@ -103,6 +103,18 @@ final class SunBakeContractTests: XCTestCase {
         }
     }
 
+    /// Der Leerlauf hält den Renderloop erst an, wenn die Karte den gezeigten
+    /// Stand trägt: sonst fröre das Pausenbild nach „Neu", Laden oder einem
+    /// langen Sprung mit dem Schatten des vorigen Stands ein.
+    func testIdleWaitsForTheShadowMap() throws {
+        let main = try RepoSource.probe("game/scripts/Main.gd")
+        assertContains(main, "and not (sun_bake != null and sun_bake.busy())",
+                       hint: "Der Leerlauf wartet nicht auf die Schattenkarte")
+        let script = try RepoSource.probe("game/scripts/SunBake.gd")
+        assertContains(script, "return enabled and (dirty or _baking or blend < 1.0)",
+                       hint: "SunBake.busy deckt ausstehend, unterwegs und Blende nicht mehr ab")
+    }
+
     /// Bindet der Shader die Schattenkarte ein, direkt oder über ein Include?
     static func includes(_ path: String, seen: Set<String> = []) throws -> Bool {
         guard !seen.contains(path) else { return false }

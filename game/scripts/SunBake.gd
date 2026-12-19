@@ -116,6 +116,17 @@ func set_enabled(on: bool) -> void:
 func mark_dirty(seconds: float) -> void:
 	dirty = true
 	fade_next = seconds
+	# Ein Sofort-Stand (Pinsel, Sprung, Laden, Neu) wartet nicht auf eine
+	# laufende Zeitraffer-Blende: das Gelände springt auch.
+	if seconds <= 0.0 and blend < 1.0:
+		blend = 1.0
+		_apply_blend()
+
+## Ein Stand ist ausstehend, unterwegs oder blendet noch ein. Main hält so
+## lange den Renderloop an (Leerlauf-Drossel): sonst fröre das Pausenbild mit
+## dem Schatten des vorigen Stands ein.
+func busy() -> bool:
+	return enabled and (dirty or _baking or blend < 1.0)
 
 ## Die Materialien lesen die Karte, und das Gelände fällt aus den Kaskaden,
 ## erst wenn ein Stand gebacken ist: sonst stünde es einige Bilder ohne
@@ -169,7 +180,8 @@ func _baked(ok: bool, target: int, fade_wanted: float) -> void:
 	if not enabled or _tex2d.is_empty():
 		return
 	# Der erste gezeigte Stand hat keinen Vorgänger.
-	var fade := _shown and fade_wanted > 0.0
+	# Auch nicht, wenn inzwischen ein Sofort-Stand ansteht.
+	var fade := _shown and fade_wanted > 0.0 and not (dirty and fade_next <= 0.0)
 	fade_seconds = fade_wanted
 	_front = target
 	bakes += 1

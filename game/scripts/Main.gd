@@ -1802,6 +1802,7 @@ func _process(delta: float) -> void:
 		and not OS.has_environment("RS_SHOT") \
 		and not sim.stepInFlight() \
 		and not (amplifier != null and (amplifier.busy() or relief_mix < 1.0)) \
+		and not (sun_bake != null and sun_bake.busy()) \
 		and Time.get_ticks_msec() - last_activity_msec > IDLE_FPS_DELAY_MSEC
 	if idle:
 		Engine.max_fps = IDLE_FPS_CAP

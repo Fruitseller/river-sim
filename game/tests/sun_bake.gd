@@ -15,7 +15,9 @@ extends SceneTree
 ## bake.glsl, die Reihenfolge der Push-Konstanten und die Sonnenrichtung.
 ## Dazu der Umschalt-Vertrag: die Materialien lesen die Karte und die Kacheln
 ## fallen aus den Kaskaden erst NACH dem ersten Stand, `set_enabled(false)`
-## stellt beides zurück.
+## stellt beides zurück. `busy()` hält, bis der Stand gezeigt ist (Main hält
+## so lange den Renderloop an), und ein Sofort-Stand bricht eine laufende
+## Blende ab.
 
 const SunBake = preload("res://scripts/SunBake.gd")
 const Lighting = preload("res://scripts/Lighting.gd")
@@ -36,6 +38,7 @@ var mat: ShaderMaterial
 var tiles: Tiles
 var frames := 0
 var done := false
+var phase := 0
 
 func _initialize() -> void:
 	mat = ShaderMaterial.new()
@@ -62,19 +65,38 @@ func _process(_delta: float) -> bool:
 	if done or bake == null or not SunBake.available():
 		return false
 	frames += 1
-	var img: Image = bake.shadow_image()
-	if img == null or img.is_empty():
-		if frames > MAX_FRAMES:
-			_check(false, "Nach %d Bildern liegt kein gebackener Stand vor" % MAX_FRAMES)
-			_finish()
+	if frames > MAX_FRAMES:
+		_check(false, "Phase %d nach %d Bildern nicht erreicht" % [phase, MAX_FRAMES])
+		_finish()
 		return false
-	_check_heights(img)
-	_check(mat.get_shader_parameter("sun_bake_enabled") == true and not _casts(),
-		"Nach dem ersten Stand lesen die Materialien die Karte, die Kacheln werfen nicht mehr")
-	bake.set_enabled(false)
-	_check(mat.get_shader_parameter("sun_bake_enabled") == false and _casts(),
-		"set_enabled(false) stellt Materialien und Kaskaden zurück")
-	_finish()
+	match phase:
+		0:  # erster Stand
+			var img: Image = bake.shadow_image()
+			if img == null or img.is_empty():
+				_check_once(bake.busy(), "busy() hält, solange der erste Stand aussteht")
+				return false
+			_check_heights(img)
+			_check(mat.get_shader_parameter("sun_bake_enabled") == true and not _casts(),
+				"Nach dem ersten Stand lesen die Materialien die Karte, die Kacheln werfen nicht mehr")
+			_check(not bake.busy(), "busy() endet mit dem gezeigten Stand")
+			bake.mark_dirty(10.0)  # Zeitraffer-Stand mit langer Blende
+			phase = 1
+		1:  # die Blende läuft
+			if bake.bakes < 2:
+				return false
+			_check(bake.blend < 1.0 and bake.busy(), "Ein Zeitraffer-Stand blendet ein und hält busy()")
+			bake.mark_dirty(0.0)  # Sofort-Stand (Pinsel, Laden)
+			_check(bake.blend == 1.0, "Ein Sofort-Stand bricht die laufende Blende ab")
+			phase = 2
+		2:  # der Sofort-Stand
+			if bake.bakes < 3:
+				return false
+			_check(bake.blend == 1.0 and not bake.busy(), "Der Sofort-Stand gilt ohne Blende")
+			bake.set_enabled(false)
+			_check(mat.get_shader_parameter("sun_bake_enabled") == false and _casts(),
+				"set_enabled(false) stellt Materialien und Kaskaden zurück")
+			_check(not bake.busy(), "Abgeschaltet hält busy() nichts auf")
+			_finish()
 	return false
 
 ## Ebene auf Höhe 0 mit einem Block in der Mitte.
@@ -116,6 +138,13 @@ func _sample(img: Image, world_xz: Vector2) -> Color:
 
 func _casts() -> bool:
 	return tiles.instances[0].cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+
+## Wie `_check`, aber je Aussage nur einmal (Prüfungen, die jedes Bild laufen).
+var _checked := {}
+func _check_once(ok: bool, what: String) -> void:
+	if not _checked.has(what) or not ok:
+		_checked[what] = true
+		_check(ok, what)
 
 func _check(ok: bool, what: String) -> void:
 	if ok:
