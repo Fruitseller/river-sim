@@ -188,7 +188,8 @@ final class WaterRendererTests: XCTestCase {
       handoverRender.invalidate(handoverWorld, .edited)
       now += 1
       _ = handoverRender.frame(handoverWorld, .settled, now: now)
-      let candidate = bandRasterHandover(handoverWorld, handoverRender.riverRibbonMesh)
+      let candidate = bandRasterHandover(
+        handoverWorld, handoverRender.riverRibbonMesh, joinOverlap: false)
       if candidate.oxbowCount > 0 && candidate.deltaCount > 0 {
         handover = candidate
         break
@@ -386,7 +387,12 @@ final class WaterRendererTests: XCTestCase {
     var mouthGaps = 0
   }
 
-  func bandRasterHandover(_ terrain: Terrain, _ mesh: RibbonMesh) -> BandRasterHandover {
+  /// `joinOverlap`: die Zubringer-Ausnahme (Fall 2 unten) zulassen. Die
+  /// Produktionswelt prüft ohne sie, wie der gelöschte `water_geometry.gd`
+  /// (dort war `_inside_other_river` die einzige Ausnahme).
+  func bandRasterHandover(
+    _ terrain: Terrain, _ mesh: RibbonMesh, joinOverlap: Bool = true
+  ) -> BandRasterHandover {
     var out = BandRasterHandover()
     for strip in mesh.stripStarts.indices {
       let start = Int(mesh.stripStarts[strip])
@@ -420,7 +426,7 @@ final class WaterRendererTests: XCTestCase {
       }
 
       let last = end - 2
-      var cell = cellIndex(mesh.vertices[last], mesh.vertices[last + 1], terrain)
+      let cell = cellIndex(mesh.vertices[last], mesh.vertices[last + 1], terrain)
       if isMouthWater(terrain, cell) { continue }
       // Kein Spalt, wenn ein ANDERES Band das Ende aufnimmt; das eigene zählt
       // nie, sonst hielte ein Band ohne Enden-Taper sich selbst für den
@@ -437,9 +443,15 @@ final class WaterRendererTests: XCTestCase {
       //    Band (Kalibrierwelt: fremd 0,77 … 1,0 in 1–2 Zellen). Gesucht wird
       //    deshalb in diesem Umkreis eine Zelle, die ein FREMDER Kanal
       //    (`bandOwner`, eigener Kanal = häufigster Besitzer entlang der
-      //    Mittellinie) zu `ribbonJoinCoverage` deckt.
+      //    Mittellinie) zu `ribbonJoinCoverage` deckt. Nur auf der
+      //    Kalibrierwelt (`joinOverlap`); die Produktionswelt braucht ihn
+      //    nicht und prüft damit so streng wie der frühere Godot-Wächter.
       let endPoint = (mesh.vertices[last] + mesh.vertices[last + 1]) * 0.5
       if insideOtherRiver(mesh, ownStrip: strip, point: endPoint, cellSize: terrain.cfg.cellSize) {
+        continue
+      }
+      if !joinOverlap {
+        if mouthGapDownstream(terrain, from: cell) { out.mouthGaps += 1 }
         continue
       }
       var votes: [Int32: Int] = [:]
@@ -461,17 +473,22 @@ final class WaterRendererTests: XCTestCase {
         }
       }
       if joinsOther { continue }
-      for _ in 0..<WaterRender.mouthSearchCells {
-        let receiver = terrain.receiver[cell]
-        if receiver < 0 { break }
-        cell = Int(receiver)
-        if isMouthWater(terrain, cell) {
-          out.mouthGaps += 1
-          break
-        }
-      }
+      if mouthGapDownstream(terrain, from: cell) { out.mouthGaps += 1 }
     }
     return out
+  }
+
+  /// Erreicht der D8-Lauf ab `cell` binnen `mouthSearchCells` Wasser, endet
+  /// das Band davor: ein Mündungsspalt.
+  func mouthGapDownstream(_ terrain: Terrain, from start: Int) -> Bool {
+    var cell = start
+    for _ in 0..<WaterRender.mouthSearchCells {
+      let receiver = terrain.receiver[cell]
+      if receiver < 0 { return false }
+      cell = Int(receiver)
+      if isMouthWater(terrain, cell) { return true }
+    }
+    return false
   }
 
   /// Selbsttest für `insideOtherRiver` (Port von
