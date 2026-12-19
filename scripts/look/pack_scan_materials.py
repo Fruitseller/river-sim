@@ -58,10 +58,10 @@ LAYERS = [
 def shader_contract(path: Path = SHADER) -> float:
     """Liest SCAN_ALBEDO_MEAN aus dem Shader-Include und prüft die Ebenen-
     Indizes gegen LAYERS. Gibt den Albedo-Mittelwert zurück."""
-    # Dieselbe Code-Sicht wie der Swift-Wächter (SourceProbe): Block- und
-    # Zeilenkommentare weg, bei doppelter Definition gilt die erste.
-    code = re.sub(r"/\*.*?\*/", "", path.read_text(encoding="utf-8"), flags=re.S)
-    code = re.sub(r"//[^\n]*", "", code)
+    # Wie der Swift-Wächter (SourceProbe): Kommentare in EINEM Durchlauf von
+    # links (ein `/*` in einem `//`-Kommentar öffnet keinen Block), bei
+    # doppelter Definition gilt die erste.
+    code = re.sub(r"//[^\n]*|/\*.*?\*/", "", path.read_text(encoding="utf-8"), flags=re.S)
     consts = {}
     for key, value in re.findall(r"const\s+float\s+(SCAN_\w+)\s*=\s*([-+0-9.eE]+)\s*;", code):
         consts.setdefault(key, value)
