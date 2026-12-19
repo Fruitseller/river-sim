@@ -62,6 +62,23 @@ uniform sampler2D cover_tex : filter_linear, repeat_disable, hint_default_black;
 // Rinnen-Detail, Seespiegel, Wald, Raster-Wasser). Gelesen wird nur über die
 // `*_at`-Helfer unten, damit Form, Normalen und Farbe denselben Zwischenstand
 // zeigen.
+//
+// Unter gl_compatibility gibt es die Vorgänger-Texturen nicht (#336): macOS-GL
+// erlaubt 16 aktive Sampler je Fragment-Shader, Godot belegt in manchen
+// Varianten selbst zwei, und mit ihnen deklarierte der Shader 23. Die Namen
+// zeigen dort auf den aktuellen Stand, jede Blende mischt also Gleiches mit
+// Gleichem: der Zeitraffer springt statt überzublenden, sonst bleibt alles.
+// Dasselbe für relief_prev_tex, forest_prev_tex und amplify_prev_tex.
+// Budget-Wächter: SimCoreTests/CompatSamplerBudgetTests.swift.
+#if CURRENT_RENDERER == RENDERER_COMPATIBILITY
+#define height_prev_tex height_tex
+#define hf_prev_tex hf_tex
+#define color_prev_tex color_tex
+#define surface_prev_tex surface_tex
+#define cover_prev_tex cover_tex
+#define flow_prev_tex flow_tex
+#define water_prev_tex water_tex
+#else
 uniform sampler2D height_prev_tex : filter_linear, repeat_disable;
 uniform sampler2D hf_prev_tex : filter_linear, repeat_disable;
 uniform sampler2D color_prev_tex : filter_linear, repeat_disable;
@@ -69,6 +86,7 @@ uniform sampler2D surface_prev_tex : filter_linear, repeat_disable;
 uniform sampler2D cover_prev_tex : filter_linear, repeat_disable, hint_default_black;
 uniform sampler2D flow_prev_tex : filter_linear, repeat_disable;
 uniform sampler2D water_prev_tex : filter_linear, repeat_disable;
+#endif
 uniform float height_blend = 1.0;
 uniform float overlay_blend = 1.0;
 uniform sampler2D debug_difference_tex : filter_linear, repeat_disable;
@@ -185,7 +203,11 @@ uniform sampler2D relief_tex : filter_linear_mipmap_anisotropic, repeat_disable;
 // Vorheriger Back-Stand und Blende dorthin (`bake_blend`, Main.gd `_bake_relief`): im
 // Zeitraffer gleitet die Verschiebung über einen Sim-Takt, statt zu springen.
 // Die Kodierung ist linear, gemischt wird also direkt auf den Kanälen.
+#if CURRENT_RENDERER == RENDERER_COMPATIBILITY
+#define relief_prev_tex relief_tex
+#else
 uniform sampler2D relief_prev_tex : filter_linear_mipmap_anisotropic, repeat_disable;
+#endif
 uniform float bake_blend = 1.0;
 // Kalibrierung über die Brücke (SimCore.ReliefRender), default-frei.
 uniform float relief_height_code;
@@ -209,7 +231,11 @@ uniform sampler2D forest_tex : filter_linear, repeat_disable, hint_default_black
 // Verschiebung backt jeden Sim-Takt, die Waldmaske kommt nur mit den
 // gedrosselten Overlays; geteilt sprang der Wald an jedem Takt ohne neue Maske
 // auf den alten Stand zurück und glitt wieder vor (#170).
+#if CURRENT_RENDERER == RENDERER_COMPATIBILITY
+#define forest_prev_tex forest_tex
+#else
 uniform sampler2D forest_prev_tex : filter_linear, repeat_disable, hint_default_black;
+#endif
 // Einzelbäume (#236, ForestTrees.gd): Dach ohne Anhebung und ohne gemalte
 // Kronen, nur noch Waldboden. Schalter, keine Kalibrier-Zahl.
 uniform bool tree_instances = false;

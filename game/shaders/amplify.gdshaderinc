@@ -7,7 +7,12 @@
 // Strang C (#237) liest dieselbe Textur als Material-Eingang.
 uniform bool amplify_enabled = false;
 uniform sampler2D amplify_tex : filter_linear_mipmap_anisotropic, repeat_disable, hint_default_black;
+// gl_compatibility ohne Vorgänger-Textur (Sampler-Budget, #336, s. terrain.gdshader).
+#if CURRENT_RENDERER == RENDERER_COMPATIBILITY
+#define amplify_prev_tex amplify_tex
+#else
 uniform sampler2D amplify_prev_tex : filter_linear_mipmap_anisotropic, repeat_disable, hint_default_black;
+#endif
 // Mip-Stufe, auf der die Vertex-Stufe `relief_tex` liest: Texel der Textur je
 // Vertexabstand als Zweierlogarithmus. Das Sim-Netz (ein Vertex je Zelle)
 // liest die 2880²-Fläche auf Stufe 2, also ihr Zellmittel; ungefiltert
