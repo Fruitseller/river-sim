@@ -34,15 +34,42 @@ layout(set = 0, binding = 11, std430) restrict buffer ConCmd { uint c[5]; } con_
 layout(set = 0, binding = 12, std430) restrict buffer BroadCmd { uint c[5]; } broad_cmd;
 layout(set = 0, binding = 13, std430) restrict buffer FarCmd { uint c[5]; } far_cmd;
 layout(set = 0, binding = 14, std430) restrict buffer ShadowCmd { uint c[5]; } shadow_cmd;
+// Skalare Felder in Byte-Reihenfolge (std140: je 4 Byte, `planes` ab Byte
+// 128). ForestTrees.gd baut den Block über PARAMS in derselben Reihenfolge,
+// Wächter: SimCoreTests/TreePlaceParamsTests.swift (#265).
 layout(set = 0, binding = 15, std140) uniform Params {
-	vec4 view;     // xyz Auge, w hscale
-	vec4 blends;   // height_blend, overlay_blend, bake_blend, relief an (1/0)
-	vec4 relief;   // relief_height_code, relief_geometry_age, sim_year, world_size
-	vec4 grid;     // grid_n, conifer_lo, conifer_hi, –
-	vec4 symbol;   // k_near, d_near, k_exp, k_max
-	vec4 tree;     // thin_exp, tree_height, crown_reach, mask_lo
-	vec4 tree2;    // mask_spread, lod_dist, shadow_range, shadow_margin
-	vec4 caps;     // conifer, broad, far, shadow (Instanzen)
+	float eye_x;
+	float eye_y;
+	float eye_z;
+	float hscale;
+	float height_blend;
+	float overlay_blend;
+	float bake_blend;
+	float relief_on;          // 1/0
+	float relief_height_code;
+	float relief_geometry_age;
+	float sim_year;
+	float world_size;
+	float grid_n;
+	float conifer_lo;
+	float conifer_hi;
+	float pad0;
+	float k_near;
+	float d_near;
+	float k_exp;
+	float k_max;
+	float thin_exp;
+	float tree_height;
+	float crown_reach;
+	float mask_lo;
+	float mask_spread;
+	float lod_dist;
+	float shadow_range;
+	float shadow_margin;
+	float cap_conifer;        // Instanzen je MultiMesh
+	float cap_broad;
+	float cap_far;
+	float cap_shadow;
 	vec4 planes[6]; // Frustum, Normale nach außen: xyz·p − w > 0 heißt außen
 } p;
 
@@ -56,30 +83,30 @@ layout(push_constant, std430) uniform Level {
 } lv;
 
 vec2 world_uv(vec2 xz) {
-	float n = max(p.grid.x, 2.0);
-	return ((xz / p.relief.w + 0.5) * (n - 1.0) + 0.5) / n;
+	float n = max(p.grid_n, 2.0);
+	return ((xz / p.world_size + 0.5) * (n - 1.0) + 0.5) / n;
 }
 
 float height_at(vec2 uv) {
 	float h = textureLod(height_tex, uv, 0.0).r;
-	return p.blends.x < 1.0 ? mix(textureLod(height_prev_tex, uv, 0.0).r, h, p.blends.x) : h;
+	return p.height_blend < 1.0 ? mix(textureLod(height_prev_tex, uv, 0.0).r, h, p.height_blend) : h;
 }
 
 float forest_at(vec2 uv) {
 	float f = textureLod(forest_tex, uv, 0.0).r;
-	return p.blends.y < 1.0 ? mix(textureLod(forest_prev_tex, uv, 0.0).r, f, p.blends.y) : f;
+	return p.overlay_blend < 1.0 ? mix(textureLod(forest_prev_tex, uv, 0.0).r, f, p.overlay_blend) : f;
 }
 
 // Wie terrain.gdshader `relief_lift`.
 float relief_lift(vec2 uv) {
-	if (p.blends.w < 0.5) {
+	if (p.relief_on < 0.5) {
 		return 0.0;
 	}
 	vec4 cur = textureLod(relief_tex, uv, 0.0);
-	if (p.blends.z < 1.0) {
-		cur = mix(textureLod(relief_prev_tex, uv, 0.0), cur, p.blends.z);
+	if (p.bake_blend < 1.0) {
+		cur = mix(textureLod(relief_prev_tex, uv, 0.0), cur, p.bake_blend);
 	}
-	return (cur.r - 0.5) / max(p.relief.x, 1e-6) * smoothstep(0.0, p.relief.y, p.relief.z);
+	return (cur.r - 0.5) / max(p.relief_height_code, 1e-6) * smoothstep(0.0, p.relief_geometry_age, p.sim_year);
 }
 
 // pcg3d (Jarzynski & Olano 2020), vier Werte 0 … 1.
@@ -145,10 +172,10 @@ void main() {
 		if (gl_LocalInvocationIndex != 0u) {
 			return;
 		}
-		con_cmd.c[1] = min(counts.n[0], uint(p.caps.x));
-		broad_cmd.c[1] = min(counts.n[1], uint(p.caps.y));
-		far_cmd.c[1] = min(counts.n[2], uint(p.caps.z));
-		shadow_cmd.c[1] = min(counts.n[3], uint(p.caps.w));
+		con_cmd.c[1] = min(counts.n[0], uint(p.cap_conifer));
+		broad_cmd.c[1] = min(counts.n[1], uint(p.cap_broad));
+		far_cmd.c[1] = min(counts.n[2], uint(p.cap_far));
+		shadow_cmd.c[1] = min(counts.n[3], uint(p.cap_shadow));
 		return;
 	}
 	ivec2 cell = ivec2(gl_GlobalInvocationID.xy);
@@ -158,7 +185,7 @@ void main() {
 	ivec2 g = lv.origin + cell;
 	uint salt = uint(lv.level) * 7919u + 236u;
 	vec4 r = hash4(g, salt);
-	float world = p.relief.w;
+	float world = p.world_size;
 	vec2 xz = (vec2(g) + 0.15 + r.xy * 0.7) * lv.spacing - world * 0.5;
 	vec2 uv = world_uv(xz);
 	if (any(lessThanEqual(uv, vec2(0.0))) || any(greaterThanEqual(uv, vec2(1.0)))) {
@@ -166,15 +193,15 @@ void main() {
 	}
 	// Billige Abbrüche zuerst: Rang (eine Höhe), dann die Maske in der Mitte.
 	float hraw = height_at(uv);
-	vec3 base = vec3(xz.x, hraw * p.view.w, xz.y);
-	float d = max(distance(p.view.xyz, base), 1e-3);
-	float k = clamp(p.symbol.x * pow(d / p.symbol.y, p.symbol.z), 1.0, p.symbol.w);
+	vec3 base = vec3(xz.x, hraw * p.hscale, xz.y);
+	float d = max(distance(vec3(p.eye_x, p.eye_y, p.eye_z), base), 1e-3);
+	float k = clamp(p.k_near * pow(d / p.d_near, p.k_exp), 1.0, p.k_max);
 	float rank = mix(lv.rank_lo, lv.rank_hi, r.z);
-	float vis = 1.0 - smoothstep(0.7, 1.0, rank * pow(k, p.tree.x));
+	float vis = 1.0 - smoothstep(0.7, 1.0, rank * pow(k, p.thin_exp));
 	if (vis <= 0.0) {
 		return;
 	}
-	float thr = p.tree.w + p.tree2.x * r.w;
+	float thr = p.mask_lo + p.mask_spread * r.w;
 	float f = forest_at(uv);
 	if (f <= thr) {
 		return;
@@ -186,7 +213,7 @@ void main() {
 	// großer Baum mit Rand-Abgriffen allein hinwegreichte; die diagonalen
 	// Ecken von Schnee- und Fels-Zellen, in die die bilineare Maske sonst
 	// hineinläuft.
-	float reach = p.tree.z * k * s / world;
+	float reach = p.crown_reach * k * s / world;
 	const vec2 dirs[8] = vec2[8](vec2(1.0, 0.0), vec2(-1.0, 0.0), vec2(0.0, 1.0), vec2(0.0, -1.0),
 		vec2(0.7071, 0.7071), vec2(-0.7071, 0.7071), vec2(0.7071, -0.7071), vec2(-0.7071, -0.7071));
 	for (int i = 0; i < 8; i++) {
@@ -206,7 +233,7 @@ void main() {
 	vec2 swp = xz + world * 0.5;
 	float stand = vnoise(swp * 0.55 + vec2(3.7, 11.3));
 	float region = vnoise(swp * 0.13 + vec2(19.1, 5.4));
-	float alt = clamp((hraw - p.grid.y) / max(p.grid.z - p.grid.y, 1e-6), 0.0, 1.0);
+	float alt = clamp((hraw - p.conifer_lo) / max(p.conifer_hi - p.conifer_lo, 1e-6), 0.0, 1.0);
 	float share = clamp(alt * 0.9 + (region - 0.5) * 1.4 + (stand - 0.5) * 0.6 + 0.3, 0.05, 0.95);
 	float con = 1.0 - smoothstep(share - 0.04, share + 0.04, r2.y);
 	float yellow = smoothstep(0.72, 0.86, stand) * (1.0 - share) * 0.6;
@@ -215,7 +242,7 @@ void main() {
 	vec3 tint = mix(decid, conif, con) * mix(0.75, 1.25, r2.w);
 
 	// Nadelbäume schlanker und höher, Breite je Baum gestreut.
-	float h = p.tree.y * size * k * mix(1.0, 1.15, con);
+	float h = p.tree_height * size * k * mix(1.0, 1.15, con);
 	float w = h * mix(0.85, 1.15, fract(r.w * 7.0)) * mix(1.0, 0.85, con);
 	float a = r2.z * 6.2831853;
 	float ca = cos(a);
@@ -231,28 +258,28 @@ void main() {
 		// Formwechsel je Baum gestreut, keine Kante im Bild.
 		// Nah die eigene Form je Art (die Mischform nur für Grob und
 		// Schatten); der Formwechsel je Baum gestreut, keine Kante im Bild.
-		if (d < p.tree2.y * mix(0.85, 1.15, fract(r.z * 13.0))) {
+		if (d < p.lod_dist * mix(0.85, 1.15, fract(r.z * 13.0))) {
 			if (con >= 0.5) {
 				uint i = atomicAdd(counts.n[0], 1u);
-				if (i < uint(p.caps.x)) {
+				if (i < uint(p.cap_conifer)) {
 					write_con(i, row0, row1, row2, cu);
 				}
 			} else {
 				uint i = atomicAdd(counts.n[1], 1u);
-				if (i < uint(p.caps.y)) {
+				if (i < uint(p.cap_broad)) {
 					write_broad(i, row0, row1, row2, cu);
 				}
 			}
 		} else {
 			uint i = atomicAdd(counts.n[2], 1u);
-			if (i < uint(p.caps.z)) {
+			if (i < uint(p.cap_far)) {
 				write_far(i, row0, row1, row2, cu);
 			}
 		}
 	}
-	if (d < p.tree2.z && in_frustum(centre, radius, p.tree2.w)) {
+	if (d < p.shadow_range && in_frustum(centre, radius, p.shadow_margin)) {
 		uint i = atomicAdd(counts.n[3], 1u);
-		if (i < uint(p.caps.w)) {
+		if (i < uint(p.cap_shadow)) {
 			write_shadow(i, row0, row1, row2, cu);
 		}
 	}
