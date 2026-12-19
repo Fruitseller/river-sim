@@ -50,14 +50,18 @@ final class ScanMaterialPackTests: XCTestCase {
         XCTAssertEqual(try Self.captures(#"(?m)^SHADER\s*=.*("game/shaders/scan_material\.gdshaderinc")"#,
                                          in: python).count, 1,
                        "Das Packskript liest den Vertrag nicht mehr aus dem Shader")
-        XCTAssertTrue(python.contains("consts[\"SCAN_ALBEDO_MEAN\"]"),
-                      "Das Packskript nimmt SCAN_ALBEDO_MEAN nicht aus dem Shader")
+        // Zeilenverankert auf Code (kein führendes `#`): eine auskommentierte
+        // Zeile oder eine Docstring-Erwähnung erfüllt keinen Vertrag (#83).
+        XCTAssertEqual(try Self.captures(#"(?m)^[ \t]*return float\(consts\["SCAN_ALBEDO_MEAN"\]\)"#,
+                                         in: python).count, 1,
+                       "Das Packskript nimmt SCAN_ALBEDO_MEAN nicht aus dem Shader")
         // Positive Bindung: die Normierung rechnet mit dem Rückgabewert von
         // `shader_contract()`, nicht mit einer eigenen Zahl.
         XCTAssertEqual(try Self.captures(#"(?m)^\s*albedo_mean\s*=\s*shader_contract\(\)\s*$"#, in: python).count, 1,
                        "pack() holt albedo_mean nicht aus shader_contract()")
-        XCTAssertTrue(python.contains("lin *= albedo_mean / max(lum.mean(), 1e-4)"),
-                      "Die Normierung rechnet nicht mit albedo_mean")
+        XCTAssertEqual(try Self.captures(#"(?m)^[ \t]*lin \*= albedo_mean / max\(lum\.mean\(\), 1e-4\)[ \t]*$"#,
+                                         in: python).count, 1,
+                       "Die Normierung rechnet nicht mit albedo_mean")
         XCTAssertTrue(try Self.captures(#"(?m)^\s*ALBEDO_MEAN\s*=\s*[0-9.]"#, in: python).isEmpty,
                       "Das Packskript führt den Albedo-Mittelwert wieder als eigene Zahl")
     }
