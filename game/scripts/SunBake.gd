@@ -43,6 +43,7 @@ var _init_key: Array[RID] = []
 var _front := 0
 var _steps := 1
 var _shown := false                # die Materialien lesen die Karte
+var _baking := false               # ein Stand ist unterwegs zum Render-Thread
 
 static func available() -> bool:
 	return RenderingServer.get_rendering_device() != null
@@ -132,7 +133,7 @@ func _process(delta: float) -> void:
 	if blend < 1.0:
 		blend = minf(blend + delta / FADE_SECONDS, 1.0)
 		_apply_blend()
-	if not dirty or blend < 1.0:
+	if not dirty or blend < 1.0 or _baking:
 		return
 	var inputs: Array[RID] = []
 	for name in [&"height_tex", &"relief_tex"]:
@@ -143,18 +144,30 @@ func _process(delta: float) -> void:
 			return  # vor dem ersten Frame
 		inputs.append(t.get_rid())
 	dirty = false
+	_baking = true
 	var relief_on: bool = terrain_mat.get_shader_parameter(&"relief_enabled") == true \
 		and terrain_mat.get_shader_parameter(&"relief_tex") != null
 	var relief_scale := 0.0
 	if relief_on:
 		relief_scale = 1.0 / maxf(_num(&"relief_height_code", 1.0), 1e-6) \
 			* smoothstep(0.0, _num(&"relief_geometry_age", 1.0), _num(&"sim_year", 0.0))
-	_front = 1 - _front
-	# Der erste Stand hat keinen Vorgänger.
-	var fade := bakes > 0 and _shown and fade_next
+	RenderingServer.call_on_render_thread(_bake.bind(inputs, 1 - _front, relief_scale,
+		_num(&"amplify_vertex_lod", 0.0), fade_next))
+
+## Hauptthread, nach dem Pass: erst jetzt lesen die Materialien den neuen
+## Stand. Scheitert das Backen (eine Eingabe hat gerade keine RD-Textur),
+## bleibt der alte Stand stehen und der nächste Durchlauf versucht es neu.
+func _baked(ok: bool, target: int, fade_wanted: bool) -> void:
+	_baking = false
+	if not ok:
+		dirty = true
+		return
+	if not enabled or _tex2d.is_empty():
+		return
+	# Der erste gezeigte Stand hat keinen Vorgänger.
+	var fade := _shown and fade_wanted
+	_front = target
 	bakes += 1
-	RenderingServer.call_on_render_thread(_bake.bind(inputs, _front, relief_scale,
-		_num(&"amplify_vertex_lod", 0.0)))
 	for mat in mats:
 		mat.set_shader_parameter("sun_bake_tex", _tex2d[_front])
 		mat.set_shader_parameter("sun_bake_prev_tex", _tex2d[1 - _front] if fade else _tex2d[_front])
@@ -171,13 +184,15 @@ func _num(name: StringName, fallback: float) -> float:
 	return float(v) if v != null else fallback
 
 ## Render-Thread: Anfangspass, dann `_steps` Verdopplungen; die letzte schreibt
-## ins Ergebnis `target`.
-func _bake(inputs: Array[RID], target: int, relief_scale: float, relief_lod: float) -> void:
+## ins Ergebnis `target`. Meldet das Ergebnis an `_baked` auf dem Hauptthread
+## und fasst selbst keinen Zustand an, den der Hauptthread liest.
+func _bake(inputs: Array[RID], target: int, relief_scale: float, relief_lod: float,
+		fade_wanted: bool) -> void:
 	var rd_in: Array[RID] = []
 	for rid in inputs:
 		var t := RenderingServer.texture_get_rd_texture(rid)
 		if not t.is_valid():
-			dirty = true
+			_baked.call_deferred(false, target, fade_wanted)
 			return
 		rd_in.append(t)
 	if rd_in != _init_key or not _rd.uniform_set_is_valid(_init_set):
@@ -204,6 +219,12 @@ func _bake(inputs: Array[RID], target: int, relief_scale: float, relief_lod: flo
 				_shaders["step"], 0)
 		_run("step", _sets[key], _push(e * m, texel * slope * m, texel * m, 0.0, 0.0))
 		src = dst
+	_baked.call_deferred(true, target, fade_wanted)
+
+## Schattenhöhe (R, Welt-Y) und Abstand zum Werfer (G) des gezeigten Stands,
+## für tests/sun_bake.gd. Leer, solange nichts gebacken ist.
+func shadow_image() -> Image:
+	return _tex2d[_front].get_image() if _shown else null
 
 func _run(variant: String, uniform_set: RID, pc: PackedByteArray) -> void:
 	var cl := _rd.compute_list_begin()
