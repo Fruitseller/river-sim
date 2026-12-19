@@ -118,6 +118,11 @@ enum BraidReach {
         /// Zum Vergleich: dieselben Bänke aus neu gehobenen UND aufgestockten
         /// Zellen (die Zählung der ersten Fassung).
         var barsInclTopped = 0, midBarsThreadedMeetInclTopped = 0, sectionsWithBarInclTopped = 0
+        /// Nur aus AKTIVEN Zellen (Gate offen). `raisedNew` sieht auch
+        /// gate-geschlossene Zellen, die `braidPass` in Pass 3 bis
+        /// `hf + braidDeltaCeiling` beschüttet (Delta-Schüttung); diese
+        /// Zählung trennt sie heraus (Review zu #313).
+        var barsActiveOnly = 0, midBarsThreadedMeetActiveOnly = 0, sectionsWithBarActiveOnly = 0
 
         mutating func add(_ o: Stats) {
             channel += o.channel; active += o.active; lowArea += o.lowArea; pond += o.pond; sea += o.sea
@@ -138,6 +143,8 @@ enum BraidReach {
             sections += o.sections; sectionsWithBar += o.sectionsWithBar
             barsInclTopped += o.barsInclTopped; midBarsThreadedMeetInclTopped += o.midBarsThreadedMeetInclTopped
             sectionsWithBarInclTopped += o.sectionsWithBarInclTopped
+            barsActiveOnly += o.barsActiveOnly; midBarsThreadedMeetActiveOnly += o.midBarsThreadedMeetActiveOnly
+            sectionsWithBarActiveOnly += o.sectionsWithBarActiveOnly
         }
     }
 
@@ -258,6 +265,10 @@ enum BraidReach {
             s.barsInclTopped += broad.bars
             s.midBarsThreadedMeetInclTopped += broad.threadedMeet
             if broad.threadedMeet > 0 { s.sectionsWithBarInclTopped += 1 }
+            let activeOnly = scanBars({ active($0) && raisedNew($0) }, count: false)
+            s.barsActiveOnly += activeOnly.bars
+            s.midBarsThreadedMeetActiveOnly += activeOnly.threadedMeet
+            if activeOnly.threadedMeet > 0 { s.sectionsWithBarActiveOnly += 1 }
             // Scour-Deckel wie im Pass: halber Weg zum tiefsten Empfänger
             // (Nachbarn mit tieferem `hf`, ihr `h` von vor dem Pass).
             func scourCap(_ k: Int) -> Double {
@@ -471,11 +482,11 @@ final class BraidReachMeasurements: XCTestCase {
                          B.quantile(s.loadRatio, 0.5), s.loadRatio.count, B.quantile(s.qin, 0.5) * m))
         }
         print("\n=== BRAIDPASS #304: Lage der Bänke je Gefälle-Klasse ===")
-        print("| Gefälle | aktives Band Median / P90 (Zellen) | neu gehobene Läufe | davon Mittelbank | Mittelbank-Höhe über Flanke Median / P90 (m) | Mittelbänke ≥ Bank-Kriterium #289 | Mittelbänke zwischen Fäden #289 (davon ≥ Kriterium) | Querschnitte mit solcher Bank | mit aufgestockten: Läufe / Bänke zwischen Fäden ≥ Kriterium / Querschnitte | aktiv schon vor dem Pass über Spiegel | inaktive Kanalzellen mit Ablagerung (m/1000 J. je Kanalzelle) |")
-        print("| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |")
+        print("| Gefälle | aktives Band Median / P90 (Zellen) | neu gehobene Läufe | davon Mittelbank | Mittelbank-Höhe über Flanke Median / P90 (m) | Mittelbänke ≥ Bank-Kriterium #289 | Mittelbänke zwischen Fäden #289 (davon ≥ Kriterium) | Querschnitte mit solcher Bank | mit aufgestockten: Läufe / Bänke zwischen Fäden ≥ Kriterium / Querschnitte | nur aktive Zellen: Läufe / Bänke zwischen Fäden ≥ Kriterium / Querschnitte | aktiv schon vor dem Pass über Spiegel | inaktive Kanalzellen mit Ablagerung (m/1000 J. je Kanalzelle) |")
+        print("| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |")
         for (label, _, s) in bins {
             let band = s.activeBand.map(Double.init)
-            print(String(format: "| %@ | %.0f / %.0f | %d | %d (%.0f %%) | %.2f / %.2f | %d | %d (%d) | %d / %d (%.1f %%) | %d / %d / %d (%.1f %%) | %.1f %% | %d (%+.3f) |",
+            print(String(format: "| %@ | %.0f / %.0f | %d | %d (%.0f %%) | %.2f / %.2f | %d | %d (%d) | %d / %d (%.1f %%) | %d / %d / %d (%.1f %%) | %d / %d / %d (%.1f %%) | %.1f %% | %d (%+.3f) |",
                          label, B.quantile(band, 0.5), B.quantile(band, 0.9), s.barWidths.count,
                          s.midBars, B.pct(s.midBars, s.barWidths.count),
                          B.quantile(s.midBarRelief, 0.5) * m, B.quantile(s.midBarRelief, 0.9) * m,
@@ -483,6 +494,8 @@ final class BraidReachMeasurements: XCTestCase {
                          s.sectionsWithBar, s.sections, B.pct(s.sectionsWithBar, s.sections),
                          s.barsInclTopped, s.midBarsThreadedMeetInclTopped, s.sectionsWithBarInclTopped,
                          B.pct(s.sectionsWithBarInclTopped, s.sections),
+                         s.barsActiveOnly, s.midBarsThreadedMeetActiveOnly, s.sectionsWithBarActiveOnly,
+                         B.pct(s.sectionsWithBarActiveOnly, s.sections),
                          B.pct(s.aboveBefore, s.active), s.inactiveDeposit,
                          s.sumInactiveDeposit * m * per1000 / Double(max(1, s.channel))))
         }

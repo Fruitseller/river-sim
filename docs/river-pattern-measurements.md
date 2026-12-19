@@ -267,8 +267,9 @@ Nachbarn. Mit Bank- und Laufkriterium verschwinden alle 25 Fälle.
 
 Stand 2026-12-19. Frage: Baut `braidPass` auf den steilen Strecken überhaupt
 Bänke, oder hält ihn ein Gate oder ein Deckel auf? Reine Messung, keine
-Physik-Änderung (`simperf --hash` vor und nach dem Commit `95cf93ca1b40985c`
-auf dem M4-Max-Referenz-Mac). Einzige Änderung im Sim-Kern: die Fracht `qs`
+Physik-Änderung: `simperf --hash` gibt auf `main` und auf dem Branch denselben
+Wert `95cf93ca1b40985c` (ein Fingerabdruck des Zustands, keine Commit-ID; auf
+dem M4-Max-Referenz-Mac). Einzige Änderung im Sim-Kern: die Fracht `qs`
 ist `internal` lesbar (`private(set)`), damit der Messlauf sie sieht.
 
 ```sh
@@ -365,7 +366,12 @@ je Schritt an den aktiven Zellen:
    #289. Zwischen zwei Fäden liegen nur 62, davon 43 hoch genug, in 43 von 8976
    Querschnitten (0,5 %). Zählt man aufgestockte Zellen mit, sind es 94
    Querschnitte (1,0 %); in gut der Hälfte davon lag die Bank also schon vor
-   dem Pass über dem Spiegel.
+   dem Pass über dem Spiegel. Neu gehobene Läufe enthalten auch
+   gate-geschlossene Zellen, die der Pass in Pass 3 bis
+   `hf + braidDeltaCeiling` beschüttet (Delta-Schüttung, Deckel 200 m statt
+   24 m). Nur aus aktiven Zellen sind es 1195 statt 1282 Läufe; die Bänke
+   zwischen Fäden bleiben dieselben 43 Querschnitte, die Delta-Schüttung
+   trägt zu ihnen nichts bei.
    Für einen Fadenzahl-Index von 1,5 bräuchte es eine solche Bank in rund der
    Hälfte der Querschnitte. Daneben läuft in der Regel nur ein schwacher
    Seitenarm: der Abfluss bleibt in einem Faden.
