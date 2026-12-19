@@ -269,8 +269,12 @@ Stand 2026-12-19. Frage: Baut `braidPass` auf den steilen Strecken überhaupt
 Bänke, oder hält ihn ein Gate oder ein Deckel auf? Reine Messung, keine
 Physik-Änderung: `simperf --hash` gibt auf `main` und auf dem Branch denselben
 Wert `95cf93ca1b40985c` (ein Fingerabdruck des Zustands, keine Commit-ID; auf
-dem M4-Max-Referenz-Mac). Einzige Änderung im Sim-Kern: die Fracht `qs`
-ist `internal` lesbar (`private(set)`), damit der Messlauf sie sieht.
+dem M4-Max-Referenz-Mac, gemessen auf dem Branch vor und nach dem Umbau zu
+benannten Konstanten). Änderungen im Sim-Kern: die Fracht `qs` ist
+`internal` lesbar (`private(set)`), damit der Messlauf sie sieht, und Gate
+und Scour-Deckel von `braidPass` stehen als benannte Konstanten
+(`Terrain.braidShallowDepth` = 0,015, `Terrain.braidScourFraction` = 0,5,
+dieselben Werte wie vorher als Literale), die Pass und Messlauf beide lesen.
 
 ```sh
 RS_MEASURE=1 swift test -c release --package-path SimCore \

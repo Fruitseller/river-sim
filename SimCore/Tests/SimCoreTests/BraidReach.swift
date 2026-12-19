@@ -392,6 +392,13 @@ final class BraidReachMeasurements: XCTestCase {
         let onlySeed = env["RS_SEED"].flatMap { UInt32($0) }
         let maxYear = env["RS_YEARS"].flatMap { Double($0) } ?? 100_000
         let dtM = env["RS_BRAID_DT"].flatMap { Double($0) } ?? 1000
+        // Über 0 und höchstens bis zum ersten Messjahr (20.000): sonst wäre
+        // die Rate je 1000 J. unendlich, `step` liefe rückwärts, oder der
+        // gemessene Schritt endete hinter dem Messjahr.
+        guard dtM > 0, dtM <= 20_000 else {
+            XCTFail("RS_BRAID_DT = \(dtM) liegt außerhalb von (0, 20000]")
+            return
+        }
         typealias B = BraidReach
         let m = RiverPattern.metersPerHeightUnit
         let per1000 = 1000 / dtM
