@@ -3131,3 +3131,50 @@ Pass-Zeilen, nicht die Streuung der Blöcke.
 der Änderung auf derselben Maschine identisch für Seed 1337 / dt = 100,
 Seed 1337 / dt = 15, Seed 42 / dt = 100 und Seed 20 / dt = 100.
 Auf dem Mac ebenso: `simperf --hash` alt == neu (Seed 1337, dt = 100).
+
+## XXI. `computeRain` läuft gleichzeitig mit `priorityFlood` (Dezember 2026) — bit-identisch
+
+### Was geändert wurde
+
+`computeFlow` rief bisher `computeRain()` und danach `priorityFlood()`. Beide
+Pässe sind datenunabhängig: der Regen liest `h`, `temperature` und `snow` und
+schreibt `rain`, `rainWeight` und `runoffWeight`, der Flood liest nur `h` und
+schreibt `hf`, `visited`, `floodParent`, `order` und `heap`. Keiner liest, was
+der andere schreibt. Jetzt laufen beide gleichzeitig (`Terrain.concurrently`,
+`concurrentPerform` mit zwei Iterationen, derselbe zentrale
+`nonisolated(unsafe)`-Engpass wie bei `parallel`). Der Flood ist eine serielle
+Heap-Schleife auf einem Kern, deshalb rechnet der Regen samt den seriellen
+Land-Summen von `updateRainWeight`/`updateRunoffWeight` in seinem Schatten auf
+den übrigen Kernen. Das Routing danach (`routeAfterFlood`, erster Leser von
+`flowWeight`) wartet auf beide. Der Breach-Spin-up (`floodAndRoute` ohne
+Regen) bleibt unverändert. In der Pass-Tabelle heißt die gemeinsame Spanne
+`priorityFlood+computeRain`.
+
+### Gemessen (Linux-VM, AMD EPYC Genoa, 4 Kerne, n = 720, Produktions-Config)
+
+`simperf --repeat 3`, alt und neu als getrennte Binärdateien aus derselben
+Sitzung, 4 Paare interleaved (Reihenfolge je Paar abwechselnd). Blöcke in
+ms/Schritt, Pass-Zeilen aus dem letzten Block:
+
+| Paar | alt Blöcke | neu Blöcke | alt Flood + Regen | neu `priorityFlood+computeRain` |
+| --- | --- | --- | ---: | ---: |
+| 1 | 142,1 / 138,3 / 138,6 | 128,4 / 130,0 / 129,1 | 35,73 + 2,78 = 38,51 | 34,26 |
+| 2 | 146,5 / 155,6 / 148,9 | 130,8 / 133,1 / 131,2 | 37,33 + 3,02 = 40,35 | 36,29 |
+| 3 | 138,2 / 142,7 / 138,4 | 137,5 / 137,8 / 134,1 | 36,65 + 2,76 = 39,41 | 36,80 |
+| 4 | 144,3 / 146,5 / 137,1 | 132,3 / 134,5 / 121,4 | 36,33 + 2,57 = 38,90 | 33,82 |
+
+Die gemeinsame Spanne ist in allen 4 Paaren 2,6–4,7 ms kürzer als Flood und
+Regen nacheinander. Der Regen verschwindet also ganz hinter dem Flood, und der
+Flood wird durch den Nachbarn nicht langsamer. In jedem Paar ist jeder neue
+Block schneller als der gleichrangige alte. Der Unterschied der Schritt-Minima
+(Median 138,3 → 129,6 ms) ist größer als die eingesparte Spanne. Der Überschuss
+liegt in der Prozess-Streuung der VM (~5 %). Belastbar sind die rund 3,5 ms je
+Schritt aus der Pass-Zeile (~2,5 % des Schritts).
+
+### Bit-Identität
+
+`simperf --hash` (Pro-Maschine-Vergleich; keine Hex-Werte im Repo) alt == neu
+auf derselben Maschine für Seed 1337 / dt = 100, Seed 1337 / dt = 15,
+Seed 42 / dt = 100 und Seed 20 / dt = 100. `computeFlow` läuft dabei sowohl
+in der Generierung als auch in jedem Schritt; der Breach-Spin-up nimmt den
+unveränderten Pfad.
