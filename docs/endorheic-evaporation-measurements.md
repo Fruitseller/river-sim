@@ -248,8 +248,7 @@ nur die Summe zu, die Seed-Mehrheit bei den Inseln.
 
 Die Wirkung baut sich über die Arm-Länge auf, deshalb 16 Schritte. Gezählt wird
 nach jedem Schritt, weil Bänke transient sind und die Seed-Mehrheit mit weniger
-Stichproben wieder wackelt (Ausfallrate unten: 0.1 % bei jedem Schritt, 5 % bei
-jedem zweiten). Die Gegenrichtung misst dasselbe von der anderen Seite (ohne
+Stichproben wieder wackelt (Seeds 11:3 statt 12:1, Tabelle oben). Die Gegenrichtung misst dasselbe von der anderen Seite (ohne
 Pass gehen die Inseln zurück); der Wächter gabelt die Welt ohne Pass, weil das
 die Aussage „der Pass BAUT Bänke" direkt prüft.
 
