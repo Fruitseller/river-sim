@@ -168,7 +168,7 @@ enum BraidReach {
             if afterFlow, let name, cap == nil {
                 var above = 0
                 for k in 0..<cfg.count where t.hf[k] > cfg.sea && t.h[k] > cfg.sea && t.areaMFD[k] >= minA
-                    && t.hf[k] - t.h[k] < 0.015 && t.h[k] > t.hf[k] { above += 1 }
+                    && t.hf[k] - t.h[k] < Terrain.braidShallowDepth && t.h[k] > t.hf[k] { above += 1 }
                 aboveByPass.append((name, above))
             }
             if name == "braidPass" {
@@ -190,7 +190,7 @@ enum BraidReach {
         let bankCriterion = RiverPattern.barMinDepths * cfg.meanderBeltDepthPerWidth
             * 2 * r.halfWidthCells * cfg.cellSize
         func active(_ k: Int) -> Bool {
-            c.hf[k] > cfg.sea && c.h0[k] > cfg.sea && c.areaMFD[k] >= minA && c.hf[k] - c.h0[k] < 0.015
+            c.hf[k] > cfg.sea && c.h0[k] > cfg.sea && c.areaMFD[k] >= minA && c.hf[k] - c.h0[k] < Terrain.braidShallowDepth
         }
         func raisedNew(_ k: Int) -> Bool { c.h0[k] <= c.hf[k] && c.h1[k] > c.hf[k] }
         func raisedAny(_ k: Int) -> Bool { c.h1[k] > c.hf[k] && c.h1[k] > c.h0[k] }
@@ -294,7 +294,7 @@ enum BraidReach {
                         if c.hf[nb] < hfk { lowest = min(lowest, c.h0[nb]) }
                     }
                 }
-                return max(0, hk - lowest) * 0.5
+                return max(0, hk - lowest) * Terrain.braidScourFraction
             }
             for (idx, k) in cells.enumerated() where inChannel[idx] {
                 guard seen.insert(k).inserted else { continue }
