@@ -522,10 +522,17 @@ final class BedFunnelTests: XCTestCase {
         XCTAssertTrue(ponds.contains("withBed") && ponds.contains("depositCell("),
                       "Pfützen-Verlandung legt nicht über den Funnel ab")
         // Auch über die offene Bett-Sicht kein direkter Schreibzugriff: er
-        // umginge das Gletscher-Gate wie die alte Fassung (Review zu #312).
+        // umginge das Gletscher-Gate wie die alte Fassung. Positiv geprüft
+        // (Review zu #312): `bed.sed`/`bed.rock` kommen im Körper gar nicht
+        // vor, `bed.h` nur als Lese-Sicht `UnsafePointer(bed.h)`.
+        func hits(_ needle: String) -> Int { ponds.components(separatedBy: needle).count - 1 }
+        XCTAssertEqual(hits("bed.sed"), 0, "Pfützen-Verlandung fasst bed.sed direkt an")
+        XCTAssertEqual(hits("bed.rock"), 0, "Pfützen-Verlandung fasst bed.rock direkt an")
+        XCTAssertGreaterThan(hits("UnsafePointer(bed.h)"), 0, "Testaufbau: Lese-Sicht auf bed.h nicht gefunden")
+        XCTAssertEqual(hits("bed.h"), hits("UnsafePointer(bed.h)"),
+                       "Pfützen-Verlandung nutzt bed.h anders als lesend über UnsafePointer(bed.h)")
         for forbidden in ["psed", "sed.withUnsafeMutableBufferPointer",
-                          "h.withUnsafeMutableBufferPointer", "iceArr", "underIce",
-                          "bed.h[", "bed.sed[", "bed.rock["] {
+                          "h.withUnsafeMutableBufferPointer", "iceArr", "underIce"] {
             XCTAssertFalse(ponds.contains(forbidden),
                            "Pfützen-Verlandung schreibt das Bett noch selbst: \(forbidden)")
         }
