@@ -290,8 +290,19 @@ final class RenderFrameTests: XCTestCase {
     /// `Main.FRAME_*` und `Main.tool_mode(icon)`. Eine Zahl als Auslöser oder
     /// Pinsel-Modus hielte sonst nur ein Kommentar mit Main zusammen.
     func testGodotScriptsTakeTriggerAndToolValuesFromMain() throws {
+        // `Main.tool_mode` meldet ein unbekanntes Icon nur per `push_error`
+        // und gibt −1 zurück; `godot-test.sh` wertet das nicht als Fehler.
+        // Deshalb hier: jedes Icon in `tool_mode("…")` steht in `Main.TOOLS`
+        // (Review zu #320).
+        let icons = Set(try RepoSource.probe("game/scripts/Main.gd")
+            .captures(pattern: #"\{"icon": "([^"]+)", "name""#))
+        XCTAssertFalse(icons.isEmpty, "Main.TOOLS nicht gefunden")
         for path in try RepoSource.gdscripts(under: "game") where path != "game/scripts/Main.gd" {
             let probe = try RepoSource.probe(path)
+            for icon in try probe.captures(pattern: #"tool_mode\(\s*"([^"]+)""#) {
+                XCTAssertTrue(icons.contains(icon),
+                              "\(path): tool_mode(\"\(icon)\") — kein solches Icon in Main.TOOLS")
+            }
             XCTAssertEqual(probe.count(of: "const FRAME_"), 0,
                            "\(path) deklariert eine eigene FRAME_*-Kopie — Main.FRAME_* lesen")
             for pattern in [#"renderFrame\(\s*([0-9]+)"#,
