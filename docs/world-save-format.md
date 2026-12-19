@@ -177,7 +177,7 @@ Weitere kontrollierte Ablehnungen, alle mit deutscher Meldung für den Dialog:
 | Config-Feld fehlt | `configDecodingFailed` |
 | Feld umbenannt/vertauscht | `fieldNameMismatch` / `fieldCountMismatch` |
 | Feldlänge passt nicht zu `n` | `fieldLengthMismatch` |
-| Gitter ungültig (`n < 2`, Weltgröße nicht endlich/positiv), Mäander-Knoten nicht endlich oder auf keine Gitterzelle rundend (außerhalb (−0,5, n − 0,5)), Abfluss nicht endlich | `invalidState` |
+| Gitter ungültig (`n < 2`, Weltgröße nicht endlich/positiv, Zellgröße unterläuft auf 0), Mäander-Knoten nicht endlich oder auf keine Gitterzelle rundend (außerhalb (−0,5, n − 0,5)), Abfluss nicht endlich | `invalidState` |
 
 `invalidState` (Issue #270) ist die Lade-Grenze der Welt-Invariante
 (`SimConfig.gridViolation`, `WorldSnapshot.validateChannel`); `Terrain(config:)`
