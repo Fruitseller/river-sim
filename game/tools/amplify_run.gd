@@ -14,6 +14,12 @@ extends SceneTree
 ## g Maske), `maps_<t>.rgba` (fein), dazu `run.json` mit den Zeiten.
 
 const TerrainAmplifier = preload("res://scripts/TerrainAmplifier.gd")
+## Pflichtfelder von `meta.json`. Die Kalibrierwerte (`pond`, `height_code`,
+## `slope_code`) stammen aus dem Kalibrier-Register zum Zeitpunkt des Dumps;
+## fehlt eines, ist der Dump zu alt und wird mit `tools/amplify_dump.gd` neu
+## erzeugt, statt mit geratenen Werten zu rechnen.
+const META_FIELDS := ["n", "world_size", "hscale", "sea_level", "ticks",
+	"pond", "height_code", "slope_code"]
 
 var started := false
 
@@ -23,7 +29,18 @@ func _process(_delta: float) -> bool:
 	started = true
 	var dump := OS.get_environment("AMPLIFY_DUMP")
 	var out := OS.get_environment("AMPLIFY_OUT")
-	var meta: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(dump.path_join("meta.json")))
+	var parsed = JSON.parse_string(FileAccess.get_file_as_string(dump.path_join("meta.json")))
+	if not parsed is Dictionary:
+		print("FAIL: %s fehlt oder ist kein JSON-Objekt" % dump.path_join("meta.json"))
+		quit(1)
+		return true
+	var meta: Dictionary = parsed
+	var missing := META_FIELDS.filter(func(key: String) -> bool: return not meta.has(key))
+	if not missing.is_empty():
+		print("FAIL: meta.json ohne %s — Dump mit tools/amplify_dump.gd neu erzeugen"
+			% ", ".join(PackedStringArray(missing)))
+		quit(1)
+		return true
 	if not TerrainAmplifier.available():
 		print("AMPLIFY_RUN_SKIP kein RenderingDevice")
 		quit(0)
@@ -34,10 +51,8 @@ func _process(_delta: float) -> bool:
 		var over: Dictionary = JSON.parse_string(OS.get_environment("AMPLIFY_PARAMS"))
 		for key in over:
 			amp.params[key] = over[key]
-	# Tümpeltiefe und Codes aus dem Dump (WaterRender.pondContourLo,
-	# ReliefRender.heightCode und slopeCode); ältere Dumps tragen sie nicht.
 	if not amp.setup(int(meta["n"]), meta["world_size"], meta["hscale"], meta["sea_level"],
-			meta.get("pond", 0.003), meta.get("height_code", 0.2), meta.get("slope_code", 0.015)):
+			meta["pond"], meta["height_code"], meta["slope_code"]):
 		print("FAIL: Verfeinerer nicht eingerichtet")
 		quit(1)
 		return true
