@@ -58,19 +58,8 @@ varying vec2 v_dir;
 varying float v_off;
 varying float v_water_half;
 
-float cor_hash(vec2 p) {
-	p = fract(p * vec2(123.34, 345.45));
-	p += dot(p, p + 34.345);
-	return fract(p.x * p.y);
-}
-
-float cor_noise(vec2 p) {
-	vec2 i = floor(p);
-	vec2 f = fract(p);
-	vec2 u = f * f * (3.0 - 2.0 * f);
-	return mix(mix(cor_hash(i), cor_hash(i + vec2(1.0, 0.0)), u.x),
-	           mix(cor_hash(i + vec2(0.0, 1.0)), cor_hash(i + vec2(1.0)), u.x), u.y);
-}
+// Wertrauschen aus derselben Quelle wie Ozean und Bänder (Issue #264).
+#include "res://shaders/value_noise.gdshaderinc"
 
 void vertex() {
 	vec3 p = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
@@ -123,12 +112,12 @@ void fragment() {
 	// seinen Sand (SimRender.BarMaterial); beide zusammen lagen als zwei
 	// helle Bänder nebeneinander (Gremium, Befund 1). Direkt an der
 	// Uferlinie ein schmaler nasser, dunkler Saum.
-	float pebble = cor_noise(v_world.xz * 55.0) * 0.6 + cor_noise(v_world.xz * 140.0) * 0.4;
+	float pebble = noise2(v_world.xz * 55.0) * 0.6 + noise2(v_world.xz * 140.0) * 0.4;
 	vec3 gravel = BANK_GRAVEL * mix(0.8, 1.12, pebble);
-	vec3 soil = BANK_SOIL * mix(0.8, 1.1, cor_noise(v_world.xz * 30.0));
+	vec3 soil = BANK_SOIL * mix(0.8, 1.1, noise2(v_world.xz * 30.0));
 	float above = max(-v_depth, 0.0);
 	float top = smoothstep(1.0 - 2.0 * EDGE_FADE, 1.0, across);
-	float patch = smoothstep(0.3, 0.55, cor_noise(vec2(UV.y * 1.3, v_bend * 3.0) + 11.0));
+	float patch = smoothstep(0.3, 0.55, noise2(vec2(UV.y * 1.3, v_bend * 3.0) + 11.0));
 	float bar = smoothstep(0.12, 0.5, v_bar) * (1.0 - smoothstep(0.35, 0.7, steep))
 		* mix(0.35, 1.0, patch) * (1.0 - top);
 	// Erde nur auf Flächen, die zum Fluss schauen: die Außenflanke eines
@@ -173,7 +162,7 @@ void fragment() {
 	SPECULAR = mix(mix(0.3, 0.5, wet), 0.0, submerged);
 	// Kiesel als Normalen-Rauschen auf der Bank, nur wo sie Pixel tragen.
 	float near = 1.0 - smoothstep(0.01, 0.04, footprint);
-	vec2 pg = vec2(cor_noise(v_world.xz * 140.0 + 3.1), cor_noise(v_world.xz * 140.0 + 7.7)) - 0.5;
+	vec2 pg = vec2(noise2(v_world.xz * 140.0 + 3.1), noise2(v_world.xz * 140.0 + 7.7)) - 0.5;
 	vec3 n2 = normalize(n_ws + vec3(pg.x, 0.0, pg.y) * 0.35 * bar * near * (1.0 - submerged));
 	NORMAL = normalize(mat3(VIEW_MATRIX) * n2);
 

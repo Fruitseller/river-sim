@@ -189,6 +189,15 @@ final class WaterRenderTests: XCTestCase {
         assertContains(shader,
             "calib_window(water_lake_gate_lo, water_lake_gate_hi, lake_gate)",
             hint: "Pixel-Stufe liest das See-Gate aus demselben Abgriff wie den Fluss-Kanal")
+        // Die Aufrufstellen im Terrain-Fragment selbst, auf der NICHT
+        // aufgelösten Datei: die Körper in lake_mask.gdshaderinc erfüllen die
+        // Prüfungen oben immer, auch wenn das Terrain die See-Maske anders
+        // rechnete (#264).
+        let terrainOwn = try RepoSource.probe("game/shaders/terrain.gdshader")
+        for call in ["float lakeMask = lake_mask_of(pond, lake_gate);",
+                     "float dry = 1.0 - pond_contour(pond);"] {
+            XCTAssertTrue(terrainOwn.contains(call), "terrain.gdshader ruft nicht mehr: \(call)")
+        }
         assertContains(shader,
             "calib_window(water_shore_lo, water_shore_hi, max(stream, lake_gate))",
             hint: "Ufer-Saum liest WaterRender.shore*")
@@ -789,6 +798,7 @@ final class WaterRenderTests: XCTestCase {
             "game/shaders/water.gdshader": ["calib", "grid", "lake_mask", "value_noise"],
             "game/shaders/ocean.gdshader": ["calib", "grid", "value_noise"],
             "game/shaders/corridor_common.gdshaderinc": ["grid"],
+            "game/shaders/corridor.gdshaderinc": ["value_noise"],
         ]
         for (path, includes) in users {
             // Präprozessor-Zeilen auf dem Rohtext: die Code-Sicht der Probe
@@ -805,6 +815,13 @@ final class WaterRenderTests: XCTestCase {
         // RD-Compute-Shader (`.glsl`, Baum-Platzierung und Verfeinerung) sind
         // vorübersetzt und können kein `.gdshaderinc` einbinden; ihre Kopien
         // pinnen die Körpervergleiche in `MaterialTests`.
+        // Umbenannte Kopien (vor #264 der Normalfall: `ribbon_hash`,
+        // `corridor_grid_uv`, `cor_noise`) fängt die Signatur nicht; dafür
+        // die charakteristischen Rümpfe. Wolkenkörper und Talnebel behalten
+        // ihre Abbildung mit gegen 0 geklemmtem `world_size` und sind unten
+        // an `grid_uv` gepinnt.
+        let bodies = ["fract(p * vec2(123.34, 345.45))", "* (n - 1.0) + 0.5) / n"]
+        let ownMapping: Set = ["game/shaders/cloud_body.gdshader", "game/shaders/valley_fog.gdshader"]
         for path in try RepoSource.files(under: "game/shaders", suffixes: [".gdshader", ".gdshaderinc"])
         where homes[path] == nil {
             let own = try RepoSource.probe(path)
@@ -814,6 +831,22 @@ final class WaterRenderTests: XCTestCase {
                                    "\(path) definiert \(definition)…) selbst — Kopie statt Include (#264)")
                 }
             }
+            for body in bodies where !(ownMapping.contains(path) && body.hasPrefix("* (n")) {
+                XCTAssertFalse(own.contains(body),
+                               "\(path) enthält den Rumpf „\(body)“ — umbenannte Kopie statt Include (#264)")
+            }
+        }
+        // Die geklemmten Abbildungen rechnen `grid_uv` mit
+        // `max(world_size, 1e-4)` statt `world_size`.
+        let grid = try RepoSource.probe("game/shaders/grid.gdshaderinc")
+        let mapping = try XCTUnwrap(
+            try grid.captures(pattern: #"return (\(\(xz / world_size[^;]*);"#).first,
+            "grid_uv: Rückgabe-Ausdruck nicht gefunden")
+        let clamped = mapping.replacingOccurrences(of: "world_size", with: "max(world_size, 1e-4)")
+        for path in ownMapping.sorted() {
+            let own = try RepoSource.probe(path)
+            XCTAssertTrue(own.contains(clamped), "\(path) weicht von grid_uv ab (erwartet \(clamped))")
+            XCTAssertTrue(own.contains("float n = max(grid_n, 2.0);"), "\(path): Gitterkante wie grid_uv")
         }
         for (path, definitions) in homes {
             let home = try RepoSource.probe(path)
