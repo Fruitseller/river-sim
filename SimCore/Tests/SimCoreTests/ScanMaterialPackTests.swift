@@ -36,8 +36,11 @@ final class ScanMaterialPackTests: XCTestCase {
 
     func testPackScriptReadsTheAlbedoMeanFromTheShader() throws {
         let python = try RepoSource.file(Self.script)
-        XCTAssertTrue(python.contains("scan_material.gdshaderinc"),
-                      "Das Packskript liest den Vertrag nicht mehr aus dem Shader")
+        // Auf die Zuweisung selbst, nicht auf den Text: der Docstring nennt
+        // den Shader ebenfalls.
+        XCTAssertEqual(try Self.captures(#"(?m)^SHADER\s*=.*("game/shaders/scan_material\.gdshaderinc")"#,
+                                         in: python).count, 1,
+                       "Das Packskript liest den Vertrag nicht mehr aus dem Shader")
         XCTAssertTrue(python.contains("consts[\"SCAN_ALBEDO_MEAN\"]"),
                       "Das Packskript nimmt SCAN_ALBEDO_MEAN nicht aus dem Shader")
         XCTAssertTrue(try Self.captures(#"(?m)^\s*ALBEDO_MEAN\s*=\s*[0-9.]"#, in: python).isEmpty,
