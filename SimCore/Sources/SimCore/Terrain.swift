@@ -5922,11 +5922,13 @@ public final class Terrain {
     /// Bis #81 war das hier eine zweite, von Hand synchron gehaltene
     /// Ausschreibung derselben Regel.
     ///
-    /// Aufrufer im Zeitschritt ist nur der Testpfad `transportLimited`
-    /// (Nicht-Droplet-Zweig); kein Produktionspass läuft hier durch, das
-    /// Öffnen je Aufruf kostet die Produktion also nichts
-    /// (`docs/perf-measurements.md` §K). Der zweite Aufrufer von damals, der
-    /// geparkte Auen-Pass `floodplainAggradation`, ist mit Issue #251
+    /// Aufrufer: der Testpfad `transportLimited` (Nicht-Droplet-Zweig) und
+    /// die Pinsel-Trichter `applyDelta`/`applyRegenDelta` — Letzterer auch im
+    /// Zeitschritt, aus `regenerateDisturbed`, solange ein Pinselstrich
+    /// nachwirkt, und nur auf dessen gestörten Zellen. Ohne Pinsel-Eingriff
+    /// läuft im Produktions-Schritt also kein Pass hier durch, das Öffnen je
+    /// Aufruf kostet dort nichts (`docs/perf-measurements.md` §K). Der
+    /// geparkte Auen-Pass von damals, `floodplainAggradation`, ist mit Issue #251
     /// entfernt. `transportLimited` adressiert `h`/`sed` rings um den Funnel
     /// weiter über die Klassen-Property — ihn auf eine offene Sicht
     /// umzustellen wäre möglich, würde aber einen Testpfad-Pass umbauen,

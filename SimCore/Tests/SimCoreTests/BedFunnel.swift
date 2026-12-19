@@ -148,7 +148,9 @@ final class BedFunnelTests: XCTestCase {
     /// `simperf --hash` fährt `SimConfig()` — den Produktionspfad. Seit #96
     /// ruft der die Bed-Regel direkt (Auslass-Inzision über die Ziel-Fassung,
     /// Tropfen über `Terrain.Bed`), der Fingerprint deckt sie also ab. Die
-    /// PROPERTY-Fassung erreicht im Zeitschritt nur `transportLimited`, und
+    /// PROPERTY-Fassung erreicht im Zeitschritt ohne Pinsel-Eingriff nur
+    /// `transportLimited` (die Pinsel-Trichter `applyDelta`/`applyRegenDelta`
+    /// schreiben ebenfalls über sie, laufen in diesem Lauf aber nicht), und
     /// der steht im Nicht-Droplet-Zweig (`hydraulicEnabled = false`): dieser
     /// Lauf druckt `Terrain.fingerprint()` darüber (voller State-Fingerprint,
     /// Issue #78). Bis Issue #251 gab es einen zweiten Arm für den geparkten

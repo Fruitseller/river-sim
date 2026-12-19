@@ -696,9 +696,13 @@ Schritt gar nichts kosten. Seit dieser Runde ist die Property-Fassung ein
 dünner Adapter, und Regel plus Gletscher-Gate stehen genau einmal.
 
 Nachtrag (Issue #251): `floodplainAggradation` und seine Config-Felder sind
-entfernt. Die Property-Fassung hat im Zeitschritt nur noch `transportLimited`
-als Aufrufer, `testChangedPathFingerprintDiagnostic` druckt nur noch diesen
-Arm. Der Rest dieses Abschnitts ist der Stand der Messung von damals.
+entfernt. Ohne Pinsel-Eingriff erreicht im Zeitschritt nur noch
+`transportLimited` die Property-Fassung, `testChangedPathFingerprintDiagnostic`
+druckt nur noch diesen Arm. Die Tabelle oben ließ schon damals die
+Pinsel-Trichter weg: `applyDelta` und `applyRegenDelta` schreiben ebenfalls
+über die Property-Fassung, Letzterer auch im Zeitschritt (aus
+`regenerateDisturbed`, solange ein Strich nachwirkt, nur auf dessen gestörten
+Zellen). Der Rest dieses Abschnitts ist der Stand der Messung von damals.
 
 ### Gemessen
 
