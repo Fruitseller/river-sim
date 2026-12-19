@@ -5717,7 +5717,11 @@ public final class Terrain {
     /// `rock` und `underIce`. Wer hier einen Test aufhängt, der einen PASS
     /// aufruft, baut sich einen inkonsistenten Zustand; solche Tests bauen ihren
     /// Zustand über `Terrain`s eigene Läufe auf (s. `Glacier.swift`) oder über
-    /// `restore(_:)`.
+    /// `restore(_:)`. Eine begründete Ausnahme:
+    /// `testPondFillDepositsThroughTheFunnel` ruft danach `fillShallowPonds`.
+    /// Der Pass liest neben dem Bett nur `hf`, `area`, `endorheicBasin`,
+    /// `isChannel` und `regenPending`, und die Lücke `hf > h` ist dort das
+    /// Prüfobjekt (künstliche Pfützen unter dem stehenden Füllstand).
     func setBedForTests(h nh: [Double], sed ns: [Double], rock nr: [Double], underIce nu: [Bool]) {
         // Der Funnel HÄLT `h = rock + sed`; ein Aufbau, der das schon verletzt,
         // würde eine Abweichung messen, die nicht vom Funnel kommt. Die Maske
