@@ -292,6 +292,9 @@ Kanalnetz umschlossen", nicht „über dem Wasserspiegel".
 Laufzeit des Wächters (release, M4-Max-Referenz-Mac, 4 Runden alt / neu
 abwechselnd, fremde Agenten-Last, Load 2…6): Median **12,9 s → 21,3 s**
 (alt 12,5…13,7 s, neu 20,2…22,7 s). Die Gabel kostet je Seed 48 Schritte und
-96 Zählungen mehr, der Lauf ohne Pass 16 Schritte. Budget:
+88 Zählungen mehr, der Lauf ohne Pass 16 Schritte. Gezählt in `braidMetrics`-
+Aufrufen: alt 2 × 15 = 30; neu 15 (Langlauf mit Pass) + 55 (Welt ohne Pass:
+15 Stichproben + 48 Kontrollschritte − 8, die auf beides fallen, 12k…18k und
+22k…28k teilen sich einen Aufruf) + 48 (Arme) = 118. Budget:
 `docs/ci-measurements.md` § Nachtrag #279.
 
