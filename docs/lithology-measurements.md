@@ -158,6 +158,15 @@ Reaches, und mit variablem Gestein liegen die Braid-Reaches je Seed in unterschi
 hartem Fels. Behandlung wie beim Wasserhaushalt in #11: der Wächter **pinnt das Feld
 aus** (`cOn.lithologyEnabled = false`) und trägt die Messung im Kommentar.
 
+**Nachtrag Issue #279: der Pin ist weg.** Der Wächter vergleicht keine zwei
+Langläufe mehr, sondern gabelt die Welt ohne Pass und lässt beide Arme aus
+demselben Zustand 8000 Jahre laufen. Mit Gesteinsfeld und Verdunstung misst er
+auf den 16 Seeds Inseln 443 / 237 (1.87×, Seeds 12 : 1), Bank-Fläche 1172 / 656,
+Splits auf 16 von 16 Seeds. Die Tabelle oben ist auf dem heutigen Stand nicht
+mehr reproduzierbar (uniform 272 / 204 bei 7 : 3, mit Feld 341 / 230 bei 12 : 2).
+Tabellen, Schranken und Mutationsproben:
+`docs/endorheic-evaporation-measurements.md` §F.
+
 **3./4. `EndorheicEvaporation.testDriedBedIsRenderedAsPlaya` und
 `testBasinLevelIsRateLimited`.** Beide prüfen die #11-Mechanik am *größten* abflusslosen
 Becken von Seed 1337 bei n=256 — und welches Becken das ist, entscheidet die Lithologie

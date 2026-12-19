@@ -150,14 +150,11 @@ bestehende `LakeLevelStability`.
   erhöht den gemessenen Zufluss, deckelt also weniger — die Wahl κ = 1.25 liegt
   damit auf der sicheren Seite, aber die Spätphase gehört nachgemessen
   (Jahr-0-Zeilen sind unberührt: bei der Generierung startet die Maske leer).
-* **Wechselwirkung mit dem Braiding.** `testBraidingBuildsBars` (Bank-FLÄCHE über
-  16 Seeds, an/aus) fällt mit eingeschaltetem Wasserhaushalt von an=160 / aus=81
-  (Seeds dafür 9 / dagegen 3) auf an=124 / aus=84 (6 / 5) — der Pass baut weiter
-  mehr Bänke als ohne, aber die Seed-Mehrheit reißt die geforderte Schranke.
-  Ursache-Kandidat: Bänke wachsen bis knapp über `hf` (`braidBarHeight`), und in
-  den Braid-Plains fällt Ponding je Seed unterschiedlich trocken. Der Wächter
-  pinnt den Wasserhaushalt deshalb AUS (dieselbe Doktrin wie `meanderCfg()`);
-  die Kalibrierung Braiding × Verdunstung gehört eigens gemessen.
+* **Wechselwirkung mit dem Braiding: geschlossen (Issue #279), s. §F.**
+  `testBraidingBuildsBars` pinnte den Wasserhaushalt aus, weil die Seed-Mehrheit
+  seines Langlauf-Vergleichs mit Verdunstung riss (damals an=124 / aus=84 bei
+  6 : 5 statt 160 / 81 bei 9 : 3). Der Pass war nicht schwächer, die Messgröße
+  war es. Der Wächter misst jetzt eine Gabel und läuft mit Wasserhaushalt.
 * Sediment-Haushalt der Playa: ein trockengefallenes Becken ist von der
   Pfützen-Verlandung ausgenommen (`fillShallowPonds`), und seine Sill wird nicht
   mehr eingeschnitten (kein Abfluss → kein A^m). Real füllt eine Playa mit
@@ -165,3 +162,128 @@ bestehende `LakeLevelStability`.
 * `endorheicAridity` (Klima-Kopplung der Verdunstung ans Regenfeld) ist
   mechanisch belegt, aber nicht seed-breit gemessen: offen ist eine Luv/Lee-
   Messreihe wie in `docs/rain-weighted-flow-measurements.md` §E.
+
+## §F Braiding × Verdunstung × Gestein: die Gabel-Messung (Issue #279)
+
+`RiverDynamicsTests.testBraidingBuildsBars` verglich je Seed zwei getrennte
+30.000-Jahre-Läufe, einen mit `braidPass`, einen ohne, und forderte eine
+Seed-Mehrheit bei den Inseln (Abstand 3). Die zwei Welten laufen dabei
+auseinander, die Insel-Zahl je Seed (0…29) ist dann vor allem Trajektorien-Glück.
+Seit #11 und #12 lief der Wächter deshalb ohne Becken-Verdunstung und ohne
+Gesteinsfeld. Dieselbe Frage hat `docs/lithology-measurements.md` §E gestellt;
+die Antwort steht für beide hier.
+
+Alle Zahlen: Mac (M4 Max), n = 256, `calibrationWorld`, Schrittweite 500 J.,
+„an / aus" heißt mit / ohne `braidPass`, in Klammern Seeds dafür : dagegen.
+
+### Arbeitspunkt des alten Langlauf-Vergleichs auf `main`
+
+16 Wächter-Seeds, Summe der Stichproben alle 2000 J. über 30.000 J. (Splits:
+Summe der Maxima je Seed):
+
+| #11 Verdunstung | #12 Gestein | Bank-Fläche | Inseln | Splits |
+| --- | --- | --- | --- | --- |
+| aus | aus (alter Wächter) | 272 / 204 (7:7) | 94 / 64 (7:3) | 3796 / 3178 (15:1) |
+| an | aus | 215 / 215 (7:6) | 90 / 67 (8:4) | 3793 / 3048 (15:1) |
+| aus | an | 341 / 230 (10:4) | 117 / 70 (12:2) | 3698 / 3195 (14:2) |
+| an | an (Produktion) | 317 / 189 (8:6) | 112 / 66 (8:4) | 3711 / 3196 (13:3) |
+
+Linux-CI, alter Wächter (Zeile 1): 334 / 178, 119 / 66 (10:3), 3818 / 3140. Die
+im Test früher notierten 160 / 81 bei 9 : 3 und 132 / 119 bei 8 : 2 gelten
+nicht mehr. In drei der vier Zeilen ist es EIN Seed-Flip bis zur Schranke
+„Abstand 3", mit Verdunstung allein steht die Bank-Summe gleich. Der Vergleich
+trennt den Pass, aber knapp und je nach Welt verschieden.
+
+### Die Gabel
+
+Die Welt läuft ohne den Pass. Bei 10k, 20k und 30k Jahren wird ihr Zustand
+festgehalten (`Terrain.state`) und mit Pass neu geladen; dieser Arm und die
+Welt selbst rechnen 16 Schritte (8000 J.), nach jedem Schritt zählt
+`braidMetrics` Inseln, Bank-Fläche und Splits. Beide Arme teilen Gelände,
+Flussnetz, Seen, Klima und Gestein. Der Arm ohne Pass ist die Welt selbst:
+Laden und Weiterrechnen ist bit-gleich zum Weiterrechnen
+(`WorldSnapshotTests.testRoundTripContinuesBitIdentically`), ein zweites Laden
+wäre dieselbe Rechnung noch einmal (gemessen: beide Fassungen liefern dieselben
+Summen, die mit zweitem Laden braucht 26 s statt 21 s).
+
+16 Wächter-Seeds, Summe über 3 Gabeln × 16 Schritte:
+
+| #11 | #12 | Inseln | Bank-Fläche | Splits |
+| --- | --- | --- | --- | --- |
+| aus | aus | 384 / 182 = 2.11× (11:2) | 1147 / 557 = 2.06× (12:2) | 1.168× (13:3) |
+| an | aus | 429 / 199 = 2.16× (11:1) | 1333 / 735 = 1.81× (12:1) | 1.176× (14:2) |
+| aus | an | 395 / 233 = 1.70× (14:0) | 1116 / 764 = 1.46× (13:1) | 1.151× (16:0) |
+| an | an (Produktion) | **443 / 237 = 1.87× (12:1)** | **1172 / 656 = 1.79× (12:2)** | **1.175× (16:0)** |
+
+Der Pass baut in allen vier Welten 1.7- bis 2.2-mal so viele Inseln. Verdunstung
+und Gestein schwächen ihn nicht.
+
+Gegenprobe auf 24 Seeds, die der Wächter nie sieht (Produktion, zwei
+16er-Blöcke; `testBraidingForkSpreadDiagnostic`):
+
+| Seeds | #11 / #12 | Inseln | Bank-Fläche | Splits |
+| --- | --- | --- | --- | --- |
+| 17–32 | an / an | 465 / 284 = 1.64× (13:3) | 1147 / 798 = 1.44× (9:6) | 1.159× (16:0) |
+| 25–40 | an / an | 484 / 284 = 1.70× (14:1) | 1322 / 969 = 1.36× (10:6) | 1.170× (16:0) |
+| alle 40 | an / an | 1151 / 647 = 1.78× (32:4) | 3100 / 1925 = 1.61× (27:10) | 1.166× (40:0) |
+| alle 40 | aus / aus | 1092 / 535 = 2.04× (33:4) | 3049 / 1644 = 1.85× (32:6) | 1.156× (37:3) |
+| alle 40 | an / aus | 1138 / 553 = 2.06× (34:2) | 3224 / 1809 = 1.78× (34:3) | 1.168× (38:2) |
+| alle 40 | aus / an | 1159 / 626 = 1.85× (36:2) | 3130 / 1902 = 1.65× (30:6) | 1.166× (40:0) |
+
+Auf den fremden Seeds hält jede Schranke des Wächters. Am knappsten ist die
+Bank-Fläche je Seed (9:6 und 10:6): deshalb sichert der Wächter bei der Fläche
+nur die Summe zu, die Seed-Mehrheit bei den Inseln.
+
+### Warum diese Form
+
+| Variante (Produktion, 16 Seeds) | Inseln | Seeds |
+| --- | --- | --- |
+| Arm-Länge 4 Schritte (2000 J.) | 86 / 61 = 1.41× | 10:2 |
+| Arm-Länge 8 Schritte (4000 J.) | 207 / 127 = 1.63× | 9:2 |
+| Arm-Länge 16 Schritte (8000 J.) | 443 / 237 = 1.87× | 12:1 |
+| 16 Schritte, nur jeder 2. gezählt | 230 / 123 = 1.87× | 11:3 |
+| 16 Schritte, nur jeder 4. gezählt | 124 / 64 = 1.94× | 11:2 |
+| Gegenrichtung: Welt MIT Pass gabeln, Pass im Arm abschalten | 494 / 277 = 1.78× | 14:1 |
+
+Die Wirkung baut sich über die Arm-Länge auf, deshalb 16 Schritte. Gezählt wird
+nach jedem Schritt, weil Bänke transient sind und die Seed-Mehrheit mit weniger
+Stichproben wieder wackelt (Ausfallrate unten: 0.1 % bei jedem Schritt, 5 % bei
+jedem zweiten). Die Gegenrichtung misst dasselbe von der anderen Seite (ohne
+Pass gehen die Inseln zurück); der Wächter gabelt die Welt ohne Pass, weil das
+die Aussage „der Pass BAUT Bänke" direkt prüft.
+
+### Schranken
+
+| Zusicherung | gemessen | Schranke | Ausfallrate |
+| --- | --- | --- | --- |
+| Splits: Seeds dafür | 16 von 16 | ≥ 12 | 0.00 % |
+| Insel-Summe an / aus | 1.87× | > 1.25× | 0.1–0.2 % |
+| Insel-Mehrheit dafür − dagegen | 11 | ≥ 3 | 0.1 % |
+| Bank-Fläche an / aus | 1.79× | > 1× | 0.01 % |
+
+Ausfallrate: Anteil von 20.000 Stichproben, in denen die Zusicherung reißt,
+wenn man die 16 Seeds mit Zurücklegen neu zieht. Das ist der Ersatz für eine
+fremde Realisierung (die Linux-CI rechnet mit der glibc-libm eine andere Welt
+je Seed; Docker stand bei dieser Messung nicht zur Verfügung). Der alte
+Langlauf-Vergleich im selben Verfahren: seine Insel-Mehrheit (Abstand 3) reißt
+in 32 % der Stichproben (Produktion) bzw. 31 % (alter Wächter ohne #11/#12),
+seine Bank-Summe an > aus in 3 % bzw. 17 %.
+
+Mutationsproben in `braidPass` (lokal, nicht eingecheckt):
+
+| Mutation | Inseln | Seeds | Bank-Fläche | Splits | Test |
+| --- | --- | --- | --- | --- | --- |
+| Pass tut nichts | 237 / 237 = 1.00× | 0:0 | 656 / 656 | 0:0 | rot (alle vier) |
+| Bänke nicht über den Spiegel (`braidBarHeight` 0) | 321 / 237 = 1.35× | 8:5 | 1018 / 656 | 15:1 | grün, Insel-Mehrheit genau auf der Schranke |
+| lineare Kapazität (`braidExponent` 1) | 410 / 237 = 1.73× | 11:2 | 1178 / 656 | 16:0 | grün |
+
+Der Wächter fängt den fehlenden Pass, eine halbierte Wirkung nur knapp, die
+Form der Kapazitätskurve gar nicht. Die Insel-Zählung liest „trocken und vom
+Kanalnetz umschlossen", nicht „über dem Wasserspiegel".
+
+Laufzeit des Wächters (release, M4-Max-Referenz-Mac, 4 Runden alt / neu
+abwechselnd, fremde Agenten-Last, Load 2…6): Median **12,9 s → 21,3 s**
+(alt 12,5…13,7 s, neu 20,2…22,7 s). Die Gabel kostet je Seed 48 Schritte und
+96 Zählungen mehr, der Lauf ohne Pass 16 Schritte. Budget:
+`docs/ci-measurements.md` § Nachtrag #279.
+
