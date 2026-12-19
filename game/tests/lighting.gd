@@ -181,10 +181,17 @@ func _check_valley_fog() -> void:
 	var world_size := 112.0
 	var fog: Node3D = atmosphere.make_valley_fog("balanced", world_size, 30.0, 96, 0.5)
 	var shader: Shader = load("res://shaders/valley_fog.gdshader")
+	# Ohne Übersetzung ist die Liste leer, und get_shader_parameter liefert
+	# lokal gesetzte Werte auch ohne deklarierte Uniform: dann prüfte der
+	# Rest nichts.
+	var uniforms := shader.get_shader_uniform_list()
+	_check(not uniforms.is_empty(), "Talnebel-Shader muss kompilieren")
+	_check(uniforms.any(func(u): return u["name"] == "fog_half_size"),
+		"Talnebel-Shader deklariert fog_half_size")
 	_check(fog.get_child_count() == Atmosphere.FOG_LAYERS, "Talnebel muss FOG_LAYERS Lagen haben")
 	for mi in fog.get_children():
 		var mat: ShaderMaterial = mi.material_override
-		for u in shader.get_shader_uniform_list():
+		for u in uniforms:
 			if u["name"] == "height_tex":
 				continue
 			_check(mat.get_shader_parameter(u["name"]) != null,
