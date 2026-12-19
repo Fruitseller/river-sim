@@ -321,6 +321,11 @@ Auf dem Mac entstehen andere Welten als auf der agentbox (System-libm), daher
   der Kanalbreite zählt keine Zelle, die selbst schon so viel über D8 führt
   (Zubringer oder Nachbarlauf). *≥ Kriterium*: die Bank steht mindestens die
   Bankhöhe aus #289 (halbe Bankvoll-Tiefe, ~4 m) über dem höheren Nachbarn.
+  Der Bezug ist die direkt angrenzende Fadenzelle direkt nach dem Pass, nicht
+  wie in #289 (`RiverPattern`) die tiefste Sohle jedes Fadenlaufs am
+  Schrittende. Weil die Nachbarzelle nie tiefer liegt als die Sohle ihres
+  Laufs, ist diese Zählung strenger als #289, eine Untergrenze; bei Fäden von
+  1–2 Zellen Breite fallen beide Bezüge meist zusammen (nicht gemessen).
 
 **Ergebnis** (alle Welten, 1000-Jahr-Schritt). Gate und Deckel; „aktiv" und
 „Gate zu" beziehen sich auf alle Kanalzellen, „kein Empfänger", „lagert ab",
