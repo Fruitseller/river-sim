@@ -17,14 +17,23 @@ layout(set = 0, binding = 3, rg32f) uniform writeonly image2D dst_height;
 layout(set = 0, binding = 4, rgba16f) uniform writeonly image2D dst_flux;
 layout(set = 0, binding = 5, rgba16f) uniform writeonly image2D dst_accum;
 layout(push_constant, std430) uniform Params {
-	vec4 size;    // xy Zielgröße, z Texel je Sim-Zelle (Ziel)
-	vec4 hard_freq;    // Härte-Rauschen: Frequenz je Oktave (1/Zellen)
-	vec4 hard_weight;  // und Gewicht je Oktave (Summe 1)
+	float width;   // Zielgröße
+	float height;
+	float texels_per_cell;   // Texel je Sim-Zelle (Ziel)
+	float pad0;
+	float hard_freq_a;   // Härte-Rauschen: Frequenz je Oktave (1/Zellen)
+	float hard_freq_b;
+	float hard_freq_c;
+	float pad1;
+	float hard_weight_a;   // und Gewicht je Oktave (Summe 1)
+	float hard_weight_b;
+	float hard_weight_c;
+	float pad2;
 } pc;
 
 void main() {
 	ivec2 p = ivec2(gl_GlobalInvocationID.xy);
-	ivec2 size = ivec2(pc.size.xy);
+	ivec2 size = ivec2(pc.width, pc.height);
 	if (p.x >= size.x || p.y >= size.y) {
 		return;
 	}
@@ -46,10 +55,10 @@ void main() {
 	vec2 uv = (vec2(p) + 0.5) / vec2(size);
 	vec4 s = textureLod(src_flux, uv, 0.0);
 	vec4 a = textureLod(src_accum, uv, 0.0);
-	vec2 cell = (vec2(p) + 0.5) / pc.size.z - 0.5;
+	vec2 cell = (vec2(p) + 0.5) / pc.texels_per_cell - 0.5;
 	imageStore(dst_height, p, vec4(h, h, 0.0, 0.0));
 	// Normierung null: der erste Schritt der Stufe verteilt noch nichts und
 	// rechnet sie neu.
 	imageStore(dst_flux, p, vec4(s.r * 0.5, 0.0, s.b * 0.5, s.a));
-	imageStore(dst_accum, p, vec4(a.rgb, hardness_at(cell, pc.hard_freq.xyz, pc.hard_weight.xyz)));
+	imageStore(dst_accum, p, vec4(a.rgb, hardness_at(cell, vec3(pc.hard_freq_a, pc.hard_freq_b, pc.hard_freq_c), vec3(pc.hard_weight_a, pc.hard_weight_b, pc.hard_weight_c))));
 }

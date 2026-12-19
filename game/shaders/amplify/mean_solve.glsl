@@ -1,7 +1,7 @@
 // Korrekturfeld zum Mittel der Abweichung; bind.glsl zieht es BILINEAR ab,
 // damit an Zellgrenzen keine Stufe entsteht. Zwei Fassungen:
 //
-// Fenster (`size.y` = σ in Sim-Zellen > 0): das Zellmittel, mit einer
+// Fenster (`window` = σ in Sim-Zellen > 0): das Zellmittel, mit einer
 // Gauß-Glocke geglättet. Die Verfeinerung erhält dann das Mittel über einige
 // Zellen, nicht je Zelle: Rinnen von ein bis vier Zellen Breite bleiben
 // stehen, eine großräumige Abweichung von der Sim gibt es nicht.
@@ -16,7 +16,10 @@ layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
 layout(set = 0, binding = 0) uniform sampler2D src_mean;
 layout(set = 0, binding = 1, r32f) uniform writeonly image2D dst_correction;
 layout(push_constant, std430) uniform Params {
-	vec4 size;   // x Sim-Gitter n, y Fensterbreite σ in Zellen (0 = streng)
+	float grid_n;
+	float window;   // Fensterbreite σ in Zellen (0 = streng)
+	float pad0;
+	float pad1;
 } pc;
 
 const float R = -0.17157288;
@@ -25,11 +28,11 @@ const int REACH = 8;
 
 void main() {
 	ivec2 p = ivec2(gl_GlobalInvocationID.xy);
-	int n = int(pc.size.x);
+	int n = int(pc.grid_n);
 	if (p.x >= n || p.y >= n) {
 		return;
 	}
-	float sigma = pc.size.y;
+	float sigma = pc.window;
 	float sum = 0.0;
 	if (sigma > 0.0) {
 		int reach = min(REACH, int(ceil(2.5 * sigma)));

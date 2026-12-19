@@ -73,12 +73,13 @@ vec4 cubic_slopes(float t) {
 	             1.5 * t2 - t);
 }
 
-// Abweichung in der Schranke, an Steilwänden überhöht. `bound`: x Schranke
-// nach unten, y nach oben, z Stärke im sanften Gelände. `steep`: x Stärke an
-// Steilwänden, yz Gefälle der Sim-Fläche, zwischen dem die Stärke anwächst.
+// Abweichung in der Schranke `down` … `up`, Stärke `gentle` im sanften
+// Gelände, an Steilwänden überhöht auf `steep`; die Stärke wächst zwischen
+// den Gefällen `steep_lo` und `steep_hi` der Sim-Fläche an.
 // Ohne die Überhöhung bleibt eine Felswand in der Totalen glatt: der Abtrag
 // formt dort Rinnen von wenigen Metern, die Wand selbst ist hunderte hoch.
-float shaped(float raw, float sim_slope, vec4 bound, vec4 steep) {
-	float gain = mix(bound.z, steep.x, smoothstep(steep.y, max(steep.z, steep.y + 1e-6), sim_slope));
-	return soft_bound(raw * gain, bound.x, bound.y);
+float shaped(float raw, float sim_slope, float down, float up, float gentle, float steep,
+		float steep_lo, float steep_hi) {
+	float gain = mix(gentle, steep, smoothstep(steep_lo, max(steep_hi, steep_lo + 1e-6), sim_slope));
+	return soft_bound(raw * gain, down, up);
 }

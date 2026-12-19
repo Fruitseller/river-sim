@@ -12,14 +12,23 @@ layout(set = 0, binding = 2) uniform sampler2D src_accum;
 layout(set = 0, binding = 3, rgba16f) uniform writeonly image2D dst_relief;
 layout(set = 0, binding = 4, rgba8) uniform writeonly image2D dst_maps;
 layout(push_constant, std430) uniform Params {
-	vec4 size;    // xy Größe, z Überhöhung, w Tiefe für volle Rinne/Rippe
-	vec4 code;    // x Höhen-Code, y Steigungs-Code
-	vec4 maps;    // x Abtrag-, y Ablagerungs-, z Schutt-Maß, w Abfluss-Sättigung
+	float width;
+	float height;
+	float hscale;
+	float cavity_depth;   // Tiefe für volle Rinne/Rippe
+	float height_code;
+	float slope_code;
+	float pad0;
+	float pad1;
+	float map_erosion;   // Maße der Karten: Abtrag, Ablagerung, Schutt
+	float map_deposit;
+	float map_scree;
+	float map_flow;      // Abfluss-Sättigung
 } pc;
 
 void main() {
 	ivec2 p = ivec2(gl_GlobalInvocationID.xy);
-	ivec2 size = ivec2(pc.size.xy);
+	ivec2 size = ivec2(pc.width, pc.height);
 	if (p.x >= size.x || p.y >= size.y) {
 		return;
 	}
@@ -30,14 +39,14 @@ void main() {
 	float d = texelFetch(src_offset, clamp(p - ivec2(0, 1), ivec2(0), hi), 0).r;
 	float u = texelFetch(src_offset, clamp(p + ivec2(0, 1), ivec2(0), hi), 0).r;
 	// Steigung in Sim-Höhe je UV, wie `coarse_slope` im Terrain-Shader.
-	vec2 slope = vec2(r - l, u - d) * 0.5 * pc.size.x / pc.size.z;
-	float cavity = clamp(o.r / pc.size.w, -1.0, 1.0);
-	imageStore(dst_relief, p, vec4(o.r * pc.code.x + 0.5, slope * pc.code.y + 0.5, cavity * 0.5 + 0.5));
+	vec2 slope = vec2(r - l, u - d) * 0.5 * pc.width / pc.hscale;
+	float cavity = clamp(o.r / pc.cavity_depth, -1.0, 1.0);
+	imageStore(dst_relief, p, vec4(o.r * pc.height_code + 0.5, slope * pc.slope_code + 0.5, cavity * 0.5 + 0.5));
 
 	vec4 acc = texelFetch(src_accum, p, 0);
 	float stream = texelFetch(src_flux, p, 0).r;
-	vec4 m = vec4(1.0 - exp(-acc.r / pc.maps.x), 1.0 - exp(-acc.g / pc.maps.y),
-	              clamp(log2(1.0 + stream) / log2(1.0 + pc.maps.w), 0.0, 1.0),
-	              1.0 - exp(-acc.b / pc.maps.z));
+	vec4 m = vec4(1.0 - exp(-acc.r / pc.map_erosion), 1.0 - exp(-acc.g / pc.map_deposit),
+	              clamp(log2(1.0 + stream) / log2(1.0 + pc.map_flow), 0.0, 1.0),
+	              1.0 - exp(-acc.b / pc.map_scree));
 	imageStore(dst_maps, p, m * o.g);
 }

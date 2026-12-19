@@ -8,12 +8,15 @@ layout(set = 0, binding = 0) uniform sampler2D sim_protect;
 layout(set = 0, binding = 1) uniform sampler2D sim_height;
 layout(set = 0, binding = 2, r16f) uniform writeonly image2D dst_mask;
 layout(push_constant, std430) uniform Params {
-	vec4 size;   // x Sim-Gitter n, y Meeresspiegel (Sim-Höhe)
+	float grid_n;
+	float sea_level;   // Sim-Höhe
+	float pad0;
+	float pad1;
 } pc;
 
 void main() {
 	ivec2 p = ivec2(gl_GlobalInvocationID.xy);
-	int n = int(pc.size.x);
+	int n = int(pc.grid_n);
 	if (p.x >= n || p.y >= n) {
 		return;
 	}
@@ -36,7 +39,7 @@ void main() {
 	// liest die Maske bilinear, und erst mit dem Ring ist sie auf der GANZEN
 	// Fläche einer geschützten Zelle null, nicht nur in deren Mitte.
 	float free = min(1.0 - near, 1.0 - smoothstep(0.0, 0.55, sum / norm));
-	float sea = pc.size.y;
+	float sea = pc.sea_level;
 	float coast = smoothstep(sea + 0.008, sea + 0.04, texelFetch(sim_height, p, 0).r);
 	imageStore(dst_mask, p, vec4(free * coast));
 }

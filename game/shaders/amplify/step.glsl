@@ -24,16 +24,31 @@ layout(set = 0, binding = 2, rg32f) uniform writeonly image2D dst_height;
 layout(set = 0, binding = 3, rgba16f) uniform writeonly image2D dst_flux;
 layout(set = 0, binding = 4, rgba16f) uniform image2D accum;
 layout(push_constant, std430) uniform Params {
-	vec4 size;     // xy Größe, z Texelweite in Welteinheiten, w Eigenfläche
-	vec4 ero;      // x Stärke, y Abfluss-Exponent, z Verteil-Exponent, w Härte-Hub
-	vec4 thermal;  // x Rate, y Schüttwinkel (tan), z frei, w Abfluss-Mittelung
-	vec4 ero2;     // x Schüttwinkel als Vielfaches des Sim-Gefälles
-	vec4 dep;      // x Transportkraft, y Hangkriechen, z Rate, w Deckel je Schritt (Anteil der Texelweite)
+	float width;
+	float height;
+	float dx;             // Texelweite in Welteinheiten
+	float own_area;       // Eigenfläche
+	float erode;          // Stärke des Abtrags
+	float erode_m;        // Abfluss-Exponent
+	float flow_p;         // Verteil-Exponent
+	float hard_gain;      // Härte-Hub
+	float thermal_rate;
+	float talus;          // Schüttwinkel (tan)
+	float pad0;
+	float stream_blur;    // Abfluss-Mittelung
+	float talus_sim;      // Schüttwinkel als Vielfaches des Sim-Gefälles
+	float pad1;
+	float pad2;
+	float pad3;
+	float capacity;       // Transportkraft
+	float creep;          // Hangkriechen
+	float deposit_rate;
+	float deposit_cap;    // Deckel je Schritt (Anteil der Texelweite)
 } pc;
 
 void main() {
 	ivec2 p = ivec2(gl_GlobalInvocationID.xy);
-	ivec2 size = ivec2(pc.size.xy);
+	ivec2 size = ivec2(pc.width, pc.height);
 	if (p.x >= size.x || p.y >= size.y) {
 		return;
 	}
@@ -41,19 +56,19 @@ void main() {
 	vec4 fc = texelFetch(src_flux, p, 0);
 	vec4 acc = imageLoad(accum, p);
 	float h = hc.r;
-	float dx = pc.size.z;
+	float dx = pc.dx;
 	float hard = acc.a;
 	// Schüttwinkel: je härter, desto steiler, und nie flacher als die
-	// Sim-Fläche selbst (mal `ero2.x`). Mit dem festen Winkel allein rutschten
+	// Sim-Fläche selbst (mal `talus_sim`). Mit dem festen Winkel allein rutschten
 	// die Steilwände der Sim über mehrere Zellen ab: das Gebirge wurde weich,
 	// und am Wandfuß lief alles in die Schranke.
 	// Schüttwinkel je PAAR aus den Werten beider Texel, damit der Ausgleich
 	// erhält: was das eine abgibt, bekommt das andere. Nie flacher als die
-	// Sim-Fläche selbst (mal `ero2.x`). Mit dem festen Winkel allein rutschten
+	// Sim-Fläche selbst (mal `talus_sim`). Mit dem festen Winkel allein rutschten
 	// die Steilwände der Sim über mehrere Zellen ab: das Gebirge wurde weich,
 	// und am Wandfuß lief alles in die Schranke.
 
-	float stream = pc.size.w;
+	float stream = pc.own_area;
 	float sed_in = 0.0;
 	float out_sum = 0.0;   // Σ Gefälle^p zu tieferen Nachbarn, auf den neuen Höhen
 	float steepest = 0.0;
@@ -78,17 +93,17 @@ void main() {
 		// des Nachbarn gehört: die Anteile summieren exakt zu eins.
 		float old_sl = (hq.g - hc.g) / d;
 		if (old_sl > 0.0) {
-			float w = pow(old_sl, pc.ero.z) * fq.g;
+			float w = pow(old_sl, pc.flow_p) * fq.g;
 			stream += w * fq.r;
 			sed_in += w * fq.b;
 		}
 		float sl = (hq.r - h) / d;   // > 0: Nachbar liegt höher
-		float talus = max(pc.thermal.y, 0.5 * (fc.a + fq.a) * pc.ero2.x);
+		float talus = max(pc.talus, 0.5 * (fc.a + fq.a) * pc.talus_sim);
 		if (sl > 0.0) {
 			th_in += max(sl - talus, 0.0) * d;
 		} else if (sl < 0.0) {
 			float o = -sl;
-			out_sum += pow(o, pc.ero.z);
+			out_sum += pow(o, pc.flow_p);
 			steepest = max(steepest, o);
 			lowest = min(lowest, hq.r);
 			th_out += max(o - talus, 0.0) * d;
@@ -109,23 +124,23 @@ void main() {
 
 	// Stream-Power-Abtrag, weiches Gestein trägt stärker ab.
 	float speed = min(steepest * steepest, 1.0);
-	float k = pc.ero.x * (1.0 + pc.ero.w * (0.5 - hard) * 2.0);
+	float k = pc.erode * (1.0 + pc.hard_gain * (0.5 - hard) * 2.0);
 	// Weich gesättigt bei der halben Stufe zum tiefsten Nachbarn: mit dem
 	// harten Deckel des Vorbilds (bis auf dessen Höhe) fiel ein Texel in
 	// starken Rinnen je Schritt ganz hinunter; es entstanden Ebenen und ein
 	// Schachbrett, weil der Abfluss auf Ebenen nicht eindeutig ist.
 	// Der Abtrag liest den Abfluss über die 3×3-Nachbarschaft gemittelt
-	// (`thermal.w`): ohne das wächst auf Diagonalhängen ein Riefenmuster von
+	// (`stream_blur`): ohne das wächst auf Diagonalhängen ein Riefenmuster von
 	// einem Texel Breite, das Gitter statt Gelände zeigt.
-	float carve = mix(stream, stream_sum / max(count, 1.0), pc.thermal.w);
+	float carve = mix(stream, stream_sum / max(count, 1.0), pc.stream_blur);
 	float drop = max(h - lowest, 1e-7);
-	float eroded = 0.5 * drop * (1.0 - exp(-2.0 * k * pow(carve, pc.ero.y) * speed / drop));
+	float eroded = 0.5 * drop * (1.0 - exp(-2.0 * k * pow(carve, pc.erode_m) * speed / drop));
 	float hn = h - eroded;
 	// Hangkriechen: schwacher Ausgleich zum Nachbarmittel.
-	hn += pc.dep.y * (h_sum / max(count, 1.0) - h);
+	hn += pc.creep * (h_sum / max(count, 1.0) - h);
 
 	// Thermisch: Material über dem Schüttwinkel rutscht zum Nachbarn.
-	float th = pc.thermal.x * (th_in - th_out);
+	float th = pc.thermal_rate * (th_in - th_out);
 	hn += th;
 
 	// Ablagerung: das Abgetragene wandert mit dem Abfluss und bleibt liegen,
@@ -133,10 +148,10 @@ void main() {
 	// das Sediment frei aus der Transportkraft; in unseren Einheiten
 	// (Welteinheit = 100 m) schüttete das je Schritt mehrere Meter auf.
 	// Hier trägt der Abfluss nur, was oben abgetragen wurde, und je Schritt
-	// bleibt höchstens `dep.w` der Texelweite liegen.
+	// bleibt höchstens `deposit_cap` der Texelweite liegen.
 	float sed = (fc.g == 0.0 ? fc.b : 0.0) + sed_in + eroded;
-	float capacity = pc.dep.x * sqrt(stream) * speed;
-	float deposit = min(max(sed - capacity, 0.0) * pc.dep.z, pc.dep.w * dx);
+	float capacity = pc.capacity * sqrt(stream) * speed;
+	float deposit = min(max(sed - capacity, 0.0) * pc.deposit_rate, pc.deposit_cap * dx);
 	hn += deposit;
 	sed = min(sed - deposit, STREAM_MAX);
 

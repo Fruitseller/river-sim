@@ -87,6 +87,32 @@ var params := {
 ## Ruckler (sonst holte ein langes Bild alles auf einmal nach).
 const MAX_SHARE_PER_FRAME := 0.25
 
+## Push-Constant-Blöcke der Shader (#265), Feld für Feld in Byte-Reihenfolge,
+## je Datei unter `shaders/amplify/`. Jeder Name steht dort als `float` im
+## Block `pc`; `padN` füllt auf 16 Byte auf und bleibt 0. `_pass` baut die
+## Bytes nur über diese Liste und verlangt jedes übrige Feld genau einmal.
+## Wächter: SimCoreTests/ComputePushConstantTests.swift.
+const PUSH_CONSTANTS := {
+	"mask": ["grid_n", "sea_level", "pad0", "pad1"],
+	"ingest": ["width", "height", "grid_n", "hscale", "own_area", "sim_cell", "pad0", "pad1",
+		"hard_freq_a", "hard_freq_b", "hard_freq_c", "pad2",
+		"hard_weight_a", "hard_weight_b", "hard_weight_c", "pad3"],
+	"refine": ["width", "height", "texels_per_cell", "pad0",
+		"hard_freq_a", "hard_freq_b", "hard_freq_c", "pad1",
+		"hard_weight_a", "hard_weight_b", "hard_weight_c", "pad2"],
+	"step": ["width", "height", "dx", "own_area", "erode", "erode_m", "flow_p", "hard_gain",
+		"thermal_rate", "talus", "pad0", "stream_blur", "talus_sim", "pad1", "pad2", "pad3",
+		"capacity", "creep", "deposit_rate", "deposit_cap"],
+	"mean": ["grid_n", "texels_per_cell", "hscale", "pad0"],
+	"mean_solve": ["grid_n", "window", "pad0", "pad1"],
+	"bind": ["width", "height", "hscale", "sea_level", "bound_down", "bound_up", "strength",
+		"pond_depth", "strength_steep", "steep_lo", "steep_hi", "region_cells", "region_floor",
+		"grid_n", "pad0", "pad1"],
+	"encode": ["width", "height", "hscale", "cavity_depth", "height_code", "slope_code",
+		"pad0", "pad1", "map_erosion", "map_deposit", "map_scree", "map_flow"],
+	"mip": ["width", "height", "pad0", "pad1"],
+}
+
 var rd: RenderingDevice
 var n := 0
 var world_size := 0.0
@@ -98,6 +124,7 @@ var slope_code := 0.0
 
 var _shaders := {}
 var _pipelines := {}
+var _files := {}                 # Shader-Name → Datei (mip_relief/mip_maps → mip)
 var _linear: RID
 var _nearest: RID
 var _rids: Array[RID] = []       # alles, was am Ende freigegeben wird
@@ -348,11 +375,12 @@ func _plan() -> Array:
 	var p := params
 	plan.append(_pass("mask", "mask", n,
 		[_tex(0, _sim_protect, _nearest), _tex(1, _sim_height, _nearest), _img(2, _mask)],
-		[n, sea, 0, 0]))
+		{"grid_n": n, "sea_level": sea}))
 	plan.append(_pass("ingest", "ingest", s1,
 		[_tex(0, _sim_height, _nearest), _img(1, _height[0][0]), _img(2, _flux[0][0]),
 			_img(3, _accum[0])],
-		[s1, s1, n, hscale, 4.0, world_size / float(n - 1), 0, 0] + _hardness()))
+		_with_hardness({"width": s1, "height": s1, "grid_n": n, "hscale": hscale,
+			"own_area": 4.0, "sim_cell": world_size / float(n - 1)})))
 	var steps_1: int = p["steps_1"]
 	for i in steps_1:
 		plan.append(_step(0, i, s1, dx1, 4.0, p["erode_1"], p["stream_blur_1"]))
@@ -361,7 +389,7 @@ func _plan() -> Array:
 		[_tex(0, _height[0][from], _nearest), _tex(1, _flux[0][from], _linear),
 			_tex(2, _accum[0], _linear), _img(3, _height[1][0]), _img(4, _flux[1][0]),
 			_img(5, _accum[1])],
-		[s2, s2, FACTOR, 0] + _hardness()))
+		_with_hardness({"width": s2, "height": s2, "texels_per_cell": FACTOR})))
 	var steps_2: int = p["steps_2"]
 	for i in steps_2:
 		plan.append(_step(1, i, s2, dx2, 1.0, p["erode_2"], p["stream_blur_2"]))
@@ -370,23 +398,27 @@ func _plan() -> Array:
 	var tag := "%d" % last
 	plan.append(_pass("mean", "mean_" + tag, n,
 		[_tex(0, fin, _nearest), _tex(1, _sim_height, _linear), _img(2, _mean)],
-		[n, FACTOR, hscale, 0]))
+		{"grid_n": n, "texels_per_cell": FACTOR, "hscale": hscale}))
 	plan.append(_pass("mean_solve", "mean_solve", n,
-		[_tex(0, _mean, _nearest), _img(1, _correction)], [n, p["mean_window"], 0, 0]))
+		[_tex(0, _mean, _nearest), _img(1, _correction)], {"grid_n": n, "window": p["mean_window"]}))
 	plan.append(_pass("bind", "bind_" + tag, s2,
 		[_tex(0, fin, _nearest), _tex(1, _sim_height, _linear), _tex(2, _sim_filled, _linear),
 			_tex(3, _mask, _linear), _tex(4, _correction, _linear), _img(5, _offset),
 			_tex(6, _flux[1][last], _nearest)],
-		[s2, s2, hscale, sea, p["bound_down"], p["bound_up"], p["strength"], pond_depth]
-			+ [p["strength_steep"], p["steep_lo"], p["steep_hi"], p["region_cells"],
-				p["region_floor"], n, 0, 0]))
+		{"width": s2, "height": s2, "hscale": hscale, "sea_level": sea,
+			"bound_down": p["bound_down"], "bound_up": p["bound_up"], "strength": p["strength"],
+			"pond_depth": pond_depth, "strength_steep": p["strength_steep"],
+			"steep_lo": p["steep_lo"], "steep_hi": p["steep_hi"],
+			"region_cells": p["region_cells"], "region_floor": p["region_floor"], "grid_n": n}))
 	# Ab hier wird das hintere Ausgabe-Ziel beschrieben.
 	var back := 1 - _front if _valid else _front
 	var enc := _pass("encode", "encode_%s_%d" % [tag, back], s2,
 		[_tex(0, _offset, _nearest), _tex(1, _flux[1][last], _nearest), _tex(2, _accum[1], _nearest),
 			_img(3, _relief_mips[back][0]), _img(4, _maps_mips[back][0])],
-		[s2, s2, hscale, p["cavity_depth"], height_code, slope_code, 0, 0,
-			p["map_erosion"], p["map_deposit"], p["map_scree"], p["map_flow"]])
+		{"width": s2, "height": s2, "hscale": hscale, "cavity_depth": p["cavity_depth"],
+			"height_code": height_code, "slope_code": slope_code,
+			"map_erosion": p["map_erosion"], "map_deposit": p["map_deposit"],
+			"map_scree": p["map_scree"], "map_flow": p["map_flow"]})
 	enc["output"] = true
 	plan.append(enc)
 	var size := s2
@@ -395,15 +427,20 @@ func _plan() -> Array:
 		for kind in ["relief", "maps"]:
 			var views: Array = _relief_mips[back] if kind == "relief" else _maps_mips[back]
 			var m := _pass("mip_" + kind, "mip_%s_%d_%d" % [kind, back, mip], size,
-				[_tex(0, views[mip - 1], _linear), _img(1, views[mip])], [size, size, 0, 0])
+				[_tex(0, views[mip - 1], _linear), _img(1, views[mip])], {"width": size, "height": size})
 			m["output"] = true
 			plan.append(m)
 	return plan
 
-func _hardness() -> Array:
+## `fields` plus das Härte-Rauschen (ingest, refine).
+func _with_hardness(fields: Dictionary) -> Dictionary:
 	var p := params
-	return [1.0 / p["hard_wave_a"], 1.0 / p["hard_wave_b"], 1.0 / p["hard_wave_c"], 0,
-		p["hard_weight_a"], p["hard_weight_b"], p["hard_weight_c"], 0]
+	fields.merge({
+		"hard_freq_a": 1.0 / p["hard_wave_a"], "hard_freq_b": 1.0 / p["hard_wave_b"],
+		"hard_freq_c": 1.0 / p["hard_wave_c"],
+		"hard_weight_a": p["hard_weight_a"], "hard_weight_b": p["hard_weight_b"],
+		"hard_weight_c": p["hard_weight_c"]})
+	return fields
 
 func _step(level: int, i: int, size: int, dx: float, area: float, erode: float,
 		blur: float) -> Dictionary:
@@ -413,11 +450,11 @@ func _step(level: int, i: int, size: int, dx: float, area: float, erode: float,
 	return _pass("step", "step_%d_%d" % [level, src], size,
 		[_tex(0, _height[level][src], _nearest), _tex(1, _flux[level][src], _nearest),
 			_img(2, _height[level][dst]), _img(3, _flux[level][dst]), _img(4, _accum[level])],
-		[size, size, dx, area,
-			erode, p["erode_m"], p["flow_p"], p["hard_gain"],
-			p["thermal_rate"], p["talus"], 0, blur,
-			p["talus_sim"], 0, 0, 0,
-			p["capacity"], p["creep"], p["deposit_rate"], p["deposit_cap"]])
+		{"width": size, "height": size, "dx": dx, "own_area": area,
+			"erode": erode, "erode_m": p["erode_m"], "flow_p": p["flow_p"], "hard_gain": p["hard_gain"],
+			"thermal_rate": p["thermal_rate"], "talus": p["talus"], "stream_blur": blur,
+			"talus_sim": p["talus_sim"], "capacity": p["capacity"], "creep": p["creep"],
+			"deposit_rate": p["deposit_rate"], "deposit_cap": p["deposit_cap"]})
 
 func _publish() -> void:
 	if _valid:
@@ -440,13 +477,34 @@ func _run(job: Dictionary) -> void:
 
 # ------------------------------------------------------------------ Bausteine
 
-func _pass(shader: String, key: String, size: int, uniforms: Array, pc: Array) -> Dictionary:
+func _pass(shader: String, key: String, size: int, uniforms: Array, fields: Dictionary) -> Dictionary:
 	return {
 		"shader": shader, "key": key, "size": size, "uniforms": uniforms,
-		"pc": PackedFloat32Array(pc).to_byte_array(),
+		"pc": _push_constant(_files[shader], fields),
 		"cost": float(size) * float(size) / 1.0e6 * (1.0 if shader == "step" else 0.5),
 		"output": false,
 	}
+
+## Bytes des Push-Constant-Blocks von `file` aus benannten Werten.
+static func _push_constant(file: String, fields: Dictionary) -> PackedByteArray:
+	return pack_fields(PUSH_CONSTANTS[file], fields, file + ".glsl").to_byte_array()
+
+## Benannte Werte als Floats in der Feldreihenfolge `layout` eines Shader-
+## Blocks aus lauter `float`-Feldern (auch ForestTrees.gd); `padN` bleibt 0.
+## Fehlt ein Feld oder ist eines zu viel, ist das ein Fehler im Aufrufer,
+## kein stiller Nullwert.
+static func pack_fields(layout: Array, fields: Dictionary, source: String) -> PackedFloat32Array:
+	var values := PackedFloat32Array()
+	var used := 0
+	for field: String in layout:
+		if field.begins_with("pad"):
+			values.append(0.0)
+		else:
+			assert(fields.has(field), "%s: Feld %s fehlt" % [source, field])
+			values.append(fields.get(field, 0.0))
+			used += 1
+	assert(used == fields.size(), "%s: unbekannte Felder in %s" % [source, fields.keys()])
+	return values
 
 ## Uniform-Sets hängen nur an den Texturen, nicht am Auftrag: einmal anlegen.
 func _uniform_set(job: Dictionary) -> RID:
@@ -482,6 +540,7 @@ func _compile(name: String, file: String, common: String, defines: String) -> bo
 	if not shader.is_valid():
 		return false
 	_shaders[name] = _keep(shader)
+	_files[name] = file
 	_pipelines[name] = _keep(rd.compute_pipeline_create(shader))
 	return true
 

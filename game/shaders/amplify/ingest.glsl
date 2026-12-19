@@ -6,18 +6,30 @@ layout(set = 0, binding = 1, rg32f) uniform writeonly image2D dst_height;
 layout(set = 0, binding = 2, rgba16f) uniform writeonly image2D dst_flux;
 layout(set = 0, binding = 3, rgba16f) uniform writeonly image2D dst_accum;
 layout(push_constant, std430) uniform Params {
-	vec4 size;    // xy Zielgröße, z Sim-Gitter n, w Überhöhung
-	vec4 flow;    // x Eigenfläche je Texel, y Sim-Zellweite in Welteinheiten
-	vec4 hard_freq;    // Härte-Rauschen: Frequenz je Oktave (1/Zellen)
-	vec4 hard_weight;  // und Gewicht je Oktave (Summe 1)
+	float width;   // Zielgröße
+	float height;
+	float grid_n;
+	float hscale;
+	float own_area;   // Eigenfläche je Texel
+	float sim_cell;   // Sim-Zellweite in Welteinheiten
+	float pad0;
+	float pad1;
+	float hard_freq_a;   // Härte-Rauschen: Frequenz je Oktave (1/Zellen)
+	float hard_freq_b;
+	float hard_freq_c;
+	float pad2;
+	float hard_weight_a;   // und Gewicht je Oktave (Summe 1)
+	float hard_weight_b;
+	float hard_weight_c;
+	float pad3;
 } pc;
 
 void main() {
 	ivec2 p = ivec2(gl_GlobalInvocationID.xy);
-	if (p.x >= int(pc.size.x) || p.y >= int(pc.size.y)) {
+	if (p.x >= int(pc.width) || p.y >= int(pc.height)) {
 		return;
 	}
-	int n = int(pc.size.z);
+	int n = int(pc.grid_n);
 	vec2 g = (vec2(p) + 0.5) * 0.5 - 0.5;
 	ivec2 i = ivec2(floor(g));
 	vec2 f = g - vec2(i);
@@ -39,11 +51,11 @@ void main() {
 		h += wy[b] * row;
 		grad += vec2(wy[b] * row_dx, dwy[b] * row);
 	}
-	h *= pc.size.w;
+	h *= pc.hscale;
 	// Gefälle der Sim-Fläche selbst: der thermische Abtrag lässt stehen, was
 	// die Sim so steil gebaut hat (step.glsl).
-	float sim_slope = length(grad) * pc.size.w / pc.flow.y;
+	float sim_slope = length(grad) * pc.hscale / pc.sim_cell;
 	imageStore(dst_height, p, vec4(h, h, 0.0, 0.0));
-	imageStore(dst_flux, p, vec4(pc.flow.x, 0.0, 0.0, sim_slope));
-	imageStore(dst_accum, p, vec4(0.0, 0.0, 0.0, hardness_at(g, pc.hard_freq.xyz, pc.hard_weight.xyz)));
+	imageStore(dst_flux, p, vec4(pc.own_area, 0.0, 0.0, sim_slope));
+	imageStore(dst_accum, p, vec4(0.0, 0.0, 0.0, hardness_at(g, vec3(pc.hard_freq_a, pc.hard_freq_b, pc.hard_freq_c), vec3(pc.hard_weight_a, pc.hard_weight_b, pc.hard_weight_c))));
 }

@@ -37,7 +37,7 @@ enum RepoSource {
         switch (relativePath as NSString).pathExtension {
         case "swift": language = .swift
         case "gd": language = .gdscript
-        case "gdshader", "gdshaderinc": language = .gdshader
+        case "gdshader", "gdshaderinc", "glsl": language = .gdshader
         default:
             // Laut fehlschlagen, nie überspringen: ein Skip hier wäre genau die
             // stille Entschärfung, die `file(_:)` oben ausschließt.
@@ -90,7 +90,7 @@ enum RepoSource {
         return paths
     }
 
-    private static func root() throws -> URL {
+    static func root() throws -> URL {
         // #filePath = <repo>/SimCore/Tests/SimCoreTests/RepoSource.swift
         var root = URL(fileURLWithPath: #filePath)
         for _ in 0..<4 { root.deleteLastPathComponent() }
