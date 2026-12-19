@@ -381,7 +381,10 @@ enum BraidReach {
 /// 20k/50k/100k Jahre, Schritte zu 1000 Jahren); gemessen wird der LETZTE
 /// Schritt vor jedem Messjahr. `RS_SEED` und `RS_YEARS` wie dort,
 /// `RS_BRAID_DT` setzt die Länge des gemessenen Schritts (Standard 1000;
-/// der Scour-Deckel gilt je Schritt, s. AGENTS.md § benannte Reste).
+/// der Scour-Deckel gilt je Schritt, s. AGENTS.md § benannte Reste). Der
+/// Vorlauf fährt Schritte zu höchstens 1000 Jahren bis `Messjahr − dt`; mit
+/// einem anderen `dt` verschiebt sich damit das ganze Schrittraster, die Welt
+/// ist eine andere als im Standardlauf.
 final class BraidReachMeasurements: XCTestCase {
     func testBraidReachDiagnostic() throws {
         try skipUnlessMeasuring()
