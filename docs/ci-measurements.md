@@ -158,18 +158,18 @@ die Geometrie-Prüfungen, die bis #258 `river_ribbons.gd` und `water_geometry.gd
 in GDScript auf der Welt der Brücke rechneten (n = 720, `SimConfig.production`,
 3000 J. Einlauf, Seed 1337; Zustand A nach `step(4000)`, Zustand B im ersten
 Jahr ab 20.000 mit Altarm- und Delta-Bändern, auf dem Mac Jahr 20.000).
-Laufzeit **16,3 s** (release, M4-Max-Referenz-Mac), davon je ~6 s die beiden
-Generierungen. Auf dem Runner **65,4 s** (Job `test` von PR #333, Run
-50475422528); die ganze Pflichtsuite lief dort 879,7 s (731 Tests). Das liegt
-knapp unter den 15 min, ist aber zum Teil Runner-Streuung: dieselbe Suite auf
-`main` lief am selben Tag 462,1 s (Run 50472956783) und 776,1 s (Run
-50455975984). Liegt B auf dem Runner später als Jahr 20.000, wächst der Lauf um
-~0,4 s je 1000 Jahre (Mac-Wert, Deckel Jahr 80.000). Die beiden Godot-Skripte
-werden dafür um die Nachrechnung leichter (Tabelle unten). Seit dem Review
-generiert der Test nur noch einmal und klont die Welt für B über
-`WorldSnapshot`: Mac 12,8 s statt 16,3 s, im Linux-Docker (`swift:6.3.3-jammy`,
-M4 Max) 12,5 s; die Runner-Zahl oben stammt noch von der Fassung mit zwei
-Generierungen.
+Der Test generiert die Welt EINMAL und klont sie für B über `WorldSnapshot`.
+Laufzeit **12,8 s** (release, M4-Max-Referenz-Mac), im Linux-Docker
+(`swift:6.3.3-jammy`, M4 Max) 12,5 s. Auf dem Runner **23,7 s** (Job `test`
+von PR #333 auf 8c3a2c60, Run 50482854370); die ganze Pflichtsuite lief dort
+487,7 s (735 Tests), bleibt also deutlich im Budget von 15 min. Die erste
+Fassung mit zwei Generierungen kostete auf dem Runner 65,4 s bei 879,7 s
+Suite (Run 50475422528); dieselbe Suite auf `main` lief am selben Tag
+462,1 s (Run 50472956783) und 776,1 s (Run 50455975984), die Streuung des
+Runners ist größer als der neue Posten. Liegt B auf dem Runner später als
+Jahr 20.000, wächst der Lauf um ~0,4 s je 1000 Jahre (Mac-Wert, Deckel Jahr
+80.000). Die beiden Godot-Skripte werden dafür um die Nachrechnung leichter
+(Tabelle unten).
 
 ### Godot-Vertrag (Job `godot-contract`)
 
