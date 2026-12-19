@@ -40,6 +40,25 @@ final class CompatSamplerBudgetTests: XCTestCase {
         XCTAssertLessThan(compat.count, forward.count)
     }
 
+    /// Ohne Vorgänger-Texturen springt das Gelände unter gl_compatibility;
+    /// Bänder, Meer und Nebel deklarieren die Felder aber selbst. Main.gd
+    /// startet dort deshalb keine Textur-Blende, sonst blendeten sie gegen
+    /// ein Gelände nach, das schon den neuen Stand zeigt (doppeltes Wasser
+    /// oder Spalt an wandernden Ufern).
+    func testMainSkipsTextureFadesUnderCompatibility() throws {
+        let main = try RepoSource.probe("game/scripts/Main.gd")
+        assertContains(main, "var texture_fading := RenderingServer.get_current_rendering_method() != \"gl_compatibility\"",
+                       hint: "Main.gd erkennt den Compatibility-Renderer nicht mehr")
+        assertContains(main, "return texture_fading and _timelapse_fading()",
+                       hint: "_texture_fading hängt nicht an texture_fading")
+        for needle in ["height_fade.start(_now(), _texture_fading())",
+                       "overlay_fade.start(_now(), _texture_fading())"] {
+            assertContains(main, needle, hint: "Textur-Blende startet ohne _texture_fading")
+        }
+        XCTAssertEqual(try main.captures(pattern: #"(var fade := _texture_fading\(\))"#).count, 1,
+                       "Der Relief-Back-Pass blendet nicht über _texture_fading")
+    }
+
     /// Namen der Sampler-Uniforms, die im gewählten Renderer-Zweig stehen,
     /// wie Godots Präprozessor sie sieht: `#define`/`#ifdef`/`#ifndef`
     /// (Include-Guards, `CORRIDOR_DRY`, …) und die Renderer-Bedingung. Was

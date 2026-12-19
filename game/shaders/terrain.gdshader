@@ -67,7 +67,9 @@ uniform sampler2D cover_tex : filter_linear, repeat_disable, hint_default_black;
 // erlaubt 16 aktive Sampler je Fragment-Shader, Godot belegt in manchen
 // Varianten selbst zwei, und mit ihnen deklarierte der Shader 23. Die Namen
 // zeigen dort auf den aktuellen Stand, jede Blende mischt also Gleiches mit
-// Gleichem: der Zeitraffer springt statt überzublenden, sonst bleibt alles.
+// Gleichem: der Zeitraffer springt statt überzublenden. Damit Bänder, Meer und
+// Nebel, die die Felder selbst deklarieren, nicht gegen den neuen Stand
+// nachblenden, startet Main.gd dort keine Textur-Blende (`texture_fading`).
 // Dasselbe für relief_prev_tex, forest_prev_tex und amplify_prev_tex.
 // Budget-Wächter: SimCoreTests/CompatSamplerBudgetTests.swift.
 #if CURRENT_RENDERER == RENDERER_COMPATIBILITY
