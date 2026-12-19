@@ -21,7 +21,7 @@ import XCTest
 //   Nachbarn mit tieferem `hf` (wie im Pass). Die tieferen Nachbarn besucht der
 //   Pass erst NACH der Zelle, ihr `h` ist also das von vor dem Pass.
 // * Kapazität: wo kein Deckel greift, ist die Höhenänderung genau
-//   Kapazität − Fracht (Ablagerung) bzw. (Kapazität − Fracht) · vegDamp
+//   Fracht − Kapazität (Ablagerung) bzw. (Fracht − Kapazität) · vegDamp
 //   (Abtrag). Daraus folgt das Verhältnis Fracht/Kapazität je Zelle.
 // * Kein Empfänger: hat eine aktive Zelle keinen Nachbarn mit tieferem `hf`
 //   (gefüllte Fläche, `priorityFlood` ohne Epsilon) oder ist die Summe der
@@ -112,7 +112,9 @@ enum BraidReach {
         /// Bankhöhe des Faden-Kriteriums aus #289 erreichen.
         var midBars = 0, midBarsMeetCriterion = 0
         /// Davon mit Fäden auf beiden Seiten im Sinn von #289 (`areaMFD` ≥
-        /// `threadFraction` × D8-Abfluss der Abschnittszelle), und wie viele
+        /// `threadFraction` × D8-Abfluss der Abschnittszelle, und die Flanke
+        /// gehört zum eigenen Lauf: außerhalb der Kanalbreite keine Zelle, die
+        /// selbst schon so viel über D8 führt), und wie viele
         /// davon die Bankhöhe erreichen; Querschnitte mit mindestens einer
         /// solchen Bank (zählt für den Fadenzahl-Index) von allen.
         var midBarsThreaded = 0, midBarsThreadedMeet = 0
@@ -247,7 +249,14 @@ enum BraidReach {
                             let top = (i...j).map { c.h1[cells[$0]] }.max()!
                             let flank = max(c.h1[cells[i - 1]], c.h1[cells[j + 1]])
                             let meets = top - flank >= bankCriterion
-                            let threaded = c.areaMFD[cells[i - 1]] >= qRef && c.areaMFD[cells[j + 1]] >= qRef
+                            // Faden wie #289 (`RiverPattern`): Flanke führt ≥ qRef über
+                            // MFD und gehört zum eigenen Lauf — außerhalb der Kanalbreite
+                            // zählt keine Zelle, die selbst schon qRef über D8 führt
+                            // (Zubringer oder Nachbarlauf).
+                            func ownThread(_ x: Int) -> Bool {
+                                c.areaMFD[cells[x]] >= qRef && (t.area[cells[x]] < qRef || inChannel[x])
+                            }
+                            let threaded = ownThread(i - 1) && ownThread(j + 1)
                             if count {
                                 s.midBars += 1
                                 s.midBarRelief.append(top - flank)
