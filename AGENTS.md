@@ -879,9 +879,8 @@ STRUKTUR: welche Shader-Stelle welche Uniform liest), `WaterRendererTests`
 (führen `SimRender` aus) und End-to-End `game/tests/water_uniforms.gd`,
 `relief.gd`, `canopy.gd` (jede deklarierte Uniform wird gesetzt).
 `RenderContractTests` hält die verbleibenden Verträge zu `Main.gd`, Shader und
-`SimNode`; der `hscale`-Default im Terrain-Shader bleibt dort bewusst als
-EINZIGE gepinnte Shader-Zahl stehen (Editor-Vorschau ohne SimNode,
-Begründung am Uniform).
+`SimNode`; auch `hscale` im Terrain-Shader ist seit #269 default-frei (die
+Editor-Vorschau ohne SimNode zeigt damit bewusst ein flaches Terrain).
 Gemeinsame Quelltext-Helfer (Issue #83):
 `Tests/SimCoreTests/RepoSource.swift` (Dateizugriff) und `SourceProbe.swift`
 (DER eine Lexer + Abfragen aller Text-Wächter; gematcht wird auf der
@@ -889,7 +888,7 @@ Code-Sicht, eine auskommentierte Zeile der Gegenseite erfüllt keinen
 Vertrag). Die frühere Regel „Zahlen im Shader in Swift-Schreibweise notieren"
 trug nur die mit #92 entfallenen Zahl-Wächter; sie gilt nur noch für die
 wenigen per `glsl(_:)` gepinnten Literale (verbliebene `Main.gd`-Konstanten
-wie `RIBBON_FADE_SECONDS`, `hscale`-Default — Begründung am Helfer).
+wie `RIBBON_FADE_SECONDS` — Begründung am Helfer).
 
 **Binnenwasser rendert auf ZWEI Wegen, mit einer scharfen Grenze dazwischen**
 (Issue #34, Messprotokoll `docs/geometry-water-measurements.md`): die
