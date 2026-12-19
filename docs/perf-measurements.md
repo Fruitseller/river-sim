@@ -3131,3 +3131,97 @@ Pass-Zeilen, nicht die Streuung der Blöcke.
 der Änderung auf derselben Maschine identisch für Seed 1337 / dt = 100,
 Seed 1337 / dt = 15, Seed 42 / dt = 100 und Seed 20 / dt = 100.
 Auf dem Mac ebenso: `simperf --hash` alt == neu (Seed 1337, dt = 100).
+
+## XXI. Sonnenschatten des Geländes als gebackene Schattenkarte (Dezember 2026) — Bildabstand −8 %, GPU-Arbeit −8 bis −13 %, Bild im Rauschen
+
+Frage: Wo liegt in der Bildzeit noch ein größerer Posten, der sich ohne
+Bildverlust streichen lässt? Die Zerlegung auf der Messbühne (§ V.1, um die
+Lagen seit #235 ergänzt) zeigte die vier Schattenkaskaden der Sonne mit 3,5 bis
+3,8 ms GPU-Arbeit je Bild, rund ein Fünftel. Etwa die Hälfte davon zeichnet
+das Gelände, die andere Hälfte die Bäume. Die Sonne steht fest (`Lighting.gd`),
+das Gelände ändert sich höchstens im Sim-Takt: sein Schatten muss nicht je
+Bild neu gezeichnet werden.
+
+### Umbau
+
+`scripts/SunBake.gd` rechnet einmal je Gelände-Update eine Schattenkarte
+(1440², RG32F): je Texel die **Schattenhöhe** `H(p) = max_k S(p + k·e) − k·Abfall`
+über die sichtbare Fläche `S` (Sim-Höhe plus Verschiebung der Verfeinerung),
+durch Verdopplung in ⌈log₂ Reichweite⌉ Compute-Pässen
+(`shaders/sun_bake/bake.glsl`), dazu den Abstand zum Werfer für den
+Halbschatten. Gelände, Meer, Flussband, Korridor und Bäume vergleichen ihre
+Welt-Höhe damit (`shaders/sun_bake.gdshaderinc`); das Gelände fällt aus den
+Kaskaden, die Bäume bleiben drin. Godot lässt nur die ganze Lichtformel
+ersetzen, die Einbindung trägt deshalb eine Abschrift von Godots
+Standard-`light()`. Aktiv nur auf dem Standardweg (Verfeinerung und
+Einzelbäume); `RS_SUN_BAKE=0` nimmt die Kaskaden wie vorher. Speicher: vier
+Texturen, zusammen 66 MB.
+
+### Verfahren
+
+M4 Max (Referenz-Mac), Godot 4.7.2, Metal, `balanced` (MetalFX Spatial 0,67),
+eingebauter Bildschirm maximiert, Viewport 3456×2104, Seed 1337, Jahr 20.000.
+Getrennte Prozesse streuten um ±2 ms, sobald ein fremdes Godot die GPU teilte
+(das war fast durchgehend so). Belastbar war nur EINE Metal-System-Spur
+(`xctrace`, 20 s) über die Messbühne, die mit `RS_PROBE_FIXED=1` die Zustände
+je 120 Bilder in fester Reihenfolge durchläuft; die Blöcke finden sich an der
+Encoder-Zahl je Bild wieder (ohne Kaskaden 15 statt 21). Zustände:
+`base` (Karte an), `nosunbake` (Kaskaden wie vorher), `nosunbake-noshadow`
+(gar kein Schatten, die Untergrenze). „GPU-Arbeit" ist die Summe der aktiven
+Encoder-Zeiten über Vertex-, Fragment- und Compute-Kanal; die Kanäle laufen
+teils nebeneinander, der Bildabstand sinkt deshalb weniger als diese Summe.
+
+### Gemessen
+
+GPU-Arbeit je Bild, Median, Endstand, je Zustand 360 bis 450 Bilder:
+
+| Lauf | Kaskaden (`nosunbake`) | Karte (`base`) | Δ | ohne Schatten |
+| --- | ---: | ---: | ---: | ---: |
+| Tal, statisch | 17,09 ms | 14,88 ms | −13 % | 11,88 ms |
+| Tal, statisch (Reihenfolge getauscht) | 16,59 ms | 14,35 ms | −13 % | 11,90 ms |
+| Nah, statisch | 17,06 ms | 15,19 ms | −11 % | 11,86 ms |
+| Tal, Zeitraffer `RS_RATE=60` | 20,64 ms | 18,92 ms | −8 % | 14,60 ms |
+| Tal, statisch, ohne fremdes Godot | 17,78 ms | 16,43 ms | −8 % | 11,31 ms |
+| Tal, statisch, ohne fremdes Godot (getauscht) | 17,76 ms | 16,31 ms | −8 % | 11,28 ms |
+
+Bei den ersten vier Läufen teilte ein fremdes Godot die GPU, bei den letzten
+beiden nicht.
+
+Fünf Läufe am Prototyp davor (gleiche Stufe, andere Zustandsnamen) lagen bei
+−9 bis −13 %. Je Pass (Tal, erster Lauf): die vier Kaskaden zusammen
+3,69 → 1,77 ms, der Hauptpass 4,92 → 4,96 ms (die Abfrage der Karte ist nicht
+messbar), das Backen selbst im Zeitraffer unter 0,1 ms je Bild.
+
+Bildabstand auf der Messbühne am Endstand (Tal, statisch, Zustände je Runde
+gedreht, 8 Runden, ohne fremdes Godot): 12,57 → 11,58 ms (−8 %), in allen acht
+Runden (Kaskaden 12,54 bis 12,62 ms, Karte 11,56 bis 11,62 ms); ganz ohne
+Schatten 9,57 ms. Am Prototyp derselben Stufe, mit fremdem Godot: statisch
+17,30 → 16,64 ms (−4 %), Zeitraffer 25,62 → 23,83 ms (−7 %).
+
+Nicht gewertet: zwei kurze Läufe (76 bis 180 Bilder je Zustand) bei 6 bis 7 %
+Akkustand. Die Maschine war gedrosselt (GPU-Arbeit 23 bis 29 ms statt 15 bis
+17 ms), der Unterschied lag bei −4 % und +1 %. Unter Drosselung ist der Gewinn
+also nicht belegt.
+
+Unter dem Profiler meldete Godot in 5 von 8 Spuren mit Karte ein- bis viermal
+`timeout waiting for fence` (Metal-Treiber), in 3 Spuren ohne Karte nie. Ohne
+Profiler trat die Meldung in drei Läufen der Messbühne mit Karte (zusammen
+rund 3 min, in zweien wechselten die Zustände laufend) und in den Aufnahmen
+nicht auf. Ursache ungeklärt.
+
+### Bild
+
+`RS_SHOT` vorher gegen nachher, mittlere absolute Abweichung je Kanal:
+Diorama 0,66, Tal 0,52, Nah 0,56 von 255; zwei Aufnahmen desselben Stands
+unterscheiden sich um 0,14. Mit `RS_SUN_BAKE=0` (nur die Abschrift der
+Lichtformel, ohne Karte) sind es 0,43, die Helligkeit verschiebt sich im
+Mittel um −0,1. Über 10 % weichen 0,04 bis 0,26 % der Pixel ab, das sind
+Schattenkanten. Unter `gl_compatibility` ändert sich nichts (0,014).
+
+### Verworfen
+
+- **Auch die Bäume in die Karte** (Wald als Kronenhöhe 0,25 auf die Fläche,
+  Kaskaden ganz aus): −26 bis −34 % GPU-Arbeit, aber harte, zu dunkle
+  Waldränder und keine Einzelbaum-Schatten. Sichtbar schlechter.
+- **Baum-Kaskaden nur nah** (120 statt 420 Reichweite, zwei Kaskaden): −17 %,
+  die Baumschatten im Mittelgrund fehlen sichtbar.

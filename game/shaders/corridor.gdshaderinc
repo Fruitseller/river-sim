@@ -36,6 +36,7 @@ uniform float water_corridor_lid_clearance;
 
 #include "res://shaders/corridor_common.gdshaderinc"
 #include "res://shaders/clouds.gdshaderinc"
+#include "res://shaders/sun_bake.gdshaderinc"
 
 // Geschmackswerte des Korridors.
 const vec3 BANK_SOIL = vec3(0.24, 0.18, 0.12);      // Böschung, Prallhang (Erde)
@@ -197,5 +198,7 @@ void fragment() {
 	ALPHA = alpha;
 
 	vec3 cam = CAMERA_POSITION_WORLD;
-	LIGHT_VERTEX = (VIEW_MATRIX * vec4(corridor_lid_point_ref(v_world, v_lid, cam, v_world.y + max(v_depth, 0.0)), 1.0)).xyz;
+	vec3 lid_w = corridor_lid_point_ref(v_world, v_lid, cam, v_world.y + max(v_depth, 0.0));
+	LIGHT_VERTEX = (VIEW_MATRIX * vec4(lid_w, 1.0)).xyz;
+	SUN_BAKE_FRAGMENT(lid_w)
 }

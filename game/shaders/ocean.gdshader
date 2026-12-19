@@ -79,6 +79,7 @@ varying vec2 v_world;
 
 // Wolkenschatten (#151): gemeinsame Funktion mit Terrain und Bändern.
 #include "res://shaders/clouds.gdshaderinc"
+#include "res://shaders/sun_bake.gdshaderinc"
 
 // Welt → Textur, Kalibrier-Fenster und Wertrauschen aus denselben Includes
 // wie Terrain und Fluss-Bänder (Issue #264).
@@ -243,4 +244,5 @@ void fragment() {
 	ROUGHNESS = water_roughness;
 	METALLIC = 0.0;
 	SPECULAR = water_specular;
+	SUN_BAKE_FRAGMENT(vec3(p.x, NODE_POSITION_WORLD.y, p.y))
 }

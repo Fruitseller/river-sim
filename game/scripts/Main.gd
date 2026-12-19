@@ -585,6 +585,11 @@ const UiIcon = preload("res://scripts/UiIcon.gd")
 ## Wald aus Einzelbäumen (#236); ohne RenderingDevice (Compatibility,
 ## headless) oder mit `RS_NO_TREES` das Kronendach von #152.
 const ForestTrees = preload("res://scripts/ForestTrees.gd")
+## Sonnenschatten des Geländes aus einer Schattenkarte, einmal je
+## Gelände-Update gerechnet statt je Bild gezeichnet; `RS_SUN_BAKE=0` nimmt
+## die Schattenkaskaden wie vorher (A/B im selben Build).
+const SunBake = preload("res://scripts/SunBake.gd")
+var sun_bake: Node
 var forest_trees: Node3D
 const UI_MARGIN := 16.0
 ## Weichzeichner hinter den Glas-Panels (#174 E): ein Shader (Material eines
@@ -979,6 +984,22 @@ func _setup_scene() -> void:
 		cloud_mats.append_array(corridor.materials())
 	cloud_mats.append_array(Lighting.cloud_body_materials(cloud_bodies))
 	Lighting.apply_clouds(cloud_mats, render_quality)
+	# Sonnenschatten des Geländes aus einer Schattenkarte statt aus den
+	# Kaskaden (scripts/SunBake.gd). Nur auf dem Standardweg: die Karte liest
+	# die Fläche der Verfeinerung, und ohne Einzelbäume hebt das Kronendach
+	# das Gelände an, was sie nicht nachbildet. `RS_SUN_BAKE=0` für A/B.
+	if amplifier != null and forest_trees != null and OS.get_environment("RS_SUN_BAKE") != "0":
+		var lit_mats: Array[ShaderMaterial] = []
+		lit_mats.assign(water_mats)
+		if corridor != null:
+			lit_mats.append_array(corridor.materials())
+		lit_mats.append(forest_trees.material)
+		sun_bake = SunBake.new()
+		add_child(sun_bake)
+		if not sun_bake.setup(terrain_mat, lit_mats, terrain_tiles, world_size, N, hscale,
+				(sim.heightCeiling() - sea) * hscale):
+			sun_bake.queue_free()
+			sun_bake = null
 	add_child(atmosphere.make_valley_fog(render_quality, world_size, hscale, N, sea * hscale))
 	for mat in atmosphere.fog_materials():
 		height_field.mirror_to(mat)
@@ -2084,6 +2105,8 @@ func _apply_frame(frame: Dictionary) -> void:
 func _upload_heights(bytes: PackedByteArray, year: float) -> void:
 	height_fade.start(_now(), _texture_fading())
 	height_field.upload(terrain_mat, N, bytes)
+	if sun_bake != null:
+		sun_bake.mark_dirty(_texture_fading())
 	shown_heights = bytes
 	shown_year = year
 	_invalidate_h_cache()
@@ -2264,6 +2287,8 @@ func _adopt_amplified(fade: bool) -> void:
 	relief_fade_seconds = AMPLIFY_FADE_SECONDS
 	terrain_mat.set_shader_parameter("bake_blend", relief_mix)
 	relief_bake_frame = Engine.get_frames_drawn()
+	if sun_bake != null:
+		sun_bake.mark_dirty(fade)
 
 ## Holt den Höhenzuschlag der zuletzt gebackenen Verschiebung auf die CPU,
 ## verkleinert aufs Sim-Gitter (gleiche Indizierung wie `h_cache`). Lesbar erst
