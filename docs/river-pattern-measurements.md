@@ -356,12 +356,18 @@ je Schritt an den aktiven Zellen:
    +0,86 auf +3,33 m. Weitere 8–11 % der aktiven Zellen lagen schon über
    `hf` und werden aufgestockt. Fracht und Kapazität liegen nah beieinander
    (Median 0,84, flach 0,88, ab 4 % 0,81).
-3. **Auf steilen Strecken halten die Deckel ihn nicht auf.** Der Bank-Deckel
-   greift bei 11–19 % der Ablagerungen; dann steht die Bank 24 m über dem
-   Spiegel, das Kriterium verlangt ~4 m. Der Scour-Deckel greift bei 55–67 %
-   der Abtragszellen, im 100-Jahr-Schritt (unten) nur noch bei 13–26 %, und
-   Bänke zwischen Fäden werden dann noch seltener. Unverändert bleiben nur
-   2–4 % der aktiven Zellen.
+3. **Der Bank-Deckel hält ihn nicht auf, der Scour-Deckel ist offen.** Der
+   Bank-Deckel greift bei 11–19 % der Ablagerungen; dann steht die Bank 24 m
+   über dem Spiegel, das Kriterium verlangt ~4 m. Der Scour-Deckel greift bei
+   55–67 % der Abtragszellen, auf steilen Strecken also bei gut einem Drittel
+   aller aktiven Zellen: sie graben nur bis zum halben Weg zum tiefsten
+   Empfänger. Gerade dieser Deckel begrenzt, wie tief sich ein Faden neben
+   einer Bank einschneidet, und damit die Höhe der Bank über der Flanke, an
+   der das #289-Kriterium misst. Im 100-Jahr-Schritt (unten) greift er nur
+   noch bei 13–26 %, und Bänke zwischen Fäden werden dort noch seltener; weil
+   diese Gegenprobe nicht repräsentativ sein muss, schließt sie den
+   Scour-Deckel als Hebel nicht aus. Unverändert bleiben nur 2–4 % der
+   aktiven Zellen.
 4. **Die Bänke sind eine Zelle breit** (Median 1, P90 1, größte 3 Zellen),
    also 156 m. 23 % der neuen Bänke sind Mittelbänke (301 von 1282), Median
    6,0 m, P90 22,7 m über dem höheren Nachbarn; 181 erreichen die Bankhöhe aus
@@ -432,8 +438,10 @@ schmaler als eine Zelle sein müsste (die Bänke sind eine Zelle breit, nicht
 schmaler), wohl aber, dass das aktive Band kaum Platz für zwei Fäden lässt.
 Hebel kämen aus der seitlichen Aufteilung des Abflusses auf energiereichen
 Strecken (MFD-Exponent, Breite des aktiven Bands) oder aus dem Gürtel-Stempel,
-der dieselben Strecken jeden Schritt als Einzelgerinne prägt (#305, #306); das
-ist eine andere Änderung als das Gate aus #304.
+der dieselben Strecken jeden Schritt als Einzelgerinne prägt (#305, #306).
+Nicht ausgeschlossen ist außerdem der Scour-Deckel (Befund 3), der begrenzt, wie
+tief sich ein Faden neben einer Bank einschneidet. Das alles sind andere
+Änderungen als das Gate aus #304.
 
 **Grenzen.** Ein gemessener Schritt je Welt, also eine Momentaufnahme. Ob die
 Bänke den nächsten Abflusslauf überstehen (neues `areaMFD` um die Bank herum),
