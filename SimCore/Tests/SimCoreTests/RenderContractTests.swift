@@ -118,8 +118,11 @@ final class RenderContractTests: XCTestCase {
         assertContains(main, "terrain_mat.set_shader_parameter(\"hscale\", hscale)",
                        hint: "Shader-Uniform der Überhöhung == Main.gd hscale (Brücke)")
         let shader = try RepoSource.probe("game/shaders/terrain.gdshader")
-        assertContains(shader, "uniform float hscale = \(glsl(RenderContract.heightScale));",
-                       hint: "Shader-Default der Überhöhung == RenderContract.heightScale")
+        // Default-frei (Issue #269): bis dahin stand hier eine gepinnte Kopie
+        // von RenderContract.heightScale für die Editor-Vorschau ohne SimNode.
+        // Ein Default wäre wieder eine zweite Quelle derselben Zahl.
+        assertContains(shader, "uniform float hscale;",
+                       hint: "Überhöhung im Terrain-Shader default-frei, der Wert kommt über die Brücke")
         // Nicht nur die DEKLARATION pinnen, sondern jede ANWENDUNG: ein
         // zusätzlicher Faktor am Displacement (`* hscale * 1.08`) oder eine
         // eigene Konstante in den Normalen ließe den Vertrag grün und das

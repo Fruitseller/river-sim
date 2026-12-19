@@ -333,9 +333,9 @@ public enum CalibrationRegistry {
     /// Überhöhung, Band-Anhebung und Start-Seed. Bis #213 (Seed: #253)
     /// standen sie als kopierte Literale (`HSCALE`, `RIVER_LIFT`,
     /// `sim_seed := 1337`) in `Main.gd`, nur von Grep-Wächtern synchron
-    /// gehalten. Der `hscale`-Default im Terrain-Shader bleibt als
-    /// dokumentierte Ausnahme (Editor-Vorschau ohne SimNode). Der Seed ist ein
-    /// `UInt32` und reist als Double; GDScript castet zurück.
+    /// gehalten. Seit #269 trägt auch der `hscale`-Uniform im Terrain-Shader
+    /// keinen kopierten Default mehr. Der Seed ist ein `UInt32` und reist als
+    /// Double; GDScript castet zurück.
     private static let contract: [Entry] = scalars(.contract, [
         ("heightScale", RenderContract.heightScale),
         ("riverLift", RenderContract.riverLift),

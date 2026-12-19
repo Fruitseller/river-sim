@@ -83,14 +83,12 @@ uniform sampler2D flow_tex : filter_linear, repeat_disable;
 // Kalibrier-Registers, #262), default-frei wie die übrigen water_*.
 uniform float water_flow_detail_gain_lo;
 uniform float water_flow_detail_gain_hi;
-// Default == RenderContract.heightScale (Issue #51). Im Spiel setzt Main.gd
-// den Uniform mit dem Wert aus der Brücke (Gruppe `contract`, Issue #213); der Default zählt, wo das Material OHNE
-// SimNode läuft (Editor-Vorschau) — er stand auf 26.0 und zeigte dort ein 8 %
-// zu hohes Terrain. Wächter: SimCoreTests/RenderContractTests.swift.
-// Bewusst MIT Literal-Default trotz #92 (das die water_*-Defaults abgeschafft
-// hat): ohne ihn wäre die Editor-Vorschau ein flaches Brett, während
-// unkalibriertes Wasser dort nur falsch getönt ist — der Wächter hält die Kopie.
-uniform float hscale = 24.0;
+// Überhöhung, RenderContract.heightScale: Main.gd setzt sie in `_setup_scene`
+// mit dem Wert aus der Brücke (Gruppe `contract`, Issue #213), bevor das
+// erste Bild entsteht. Default-frei wie alle Register-Uniforms (Issue #269):
+// ohne SimNode (Editor-Vorschau) bleibt das Terrain bewusst flach statt mit
+// einer kopierten Zahl. Wächter: SimCoreTests/RenderContractTests.swift.
+uniform float hscale;
 uniform float world_size = 100.0;
 uniform float grid_n = 256.0;
 uniform float u_time = 0.0;
