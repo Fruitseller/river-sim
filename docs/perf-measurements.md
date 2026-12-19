@@ -686,11 +686,6 @@ Produktion**:
 | `transportLimited` | nur im Nicht-Droplet-Zweig (`hydraulicEnabled = false`), reiner Testpfad |
 | `floodplainAggradation` | geparkt (`floodplainEnabled = false`) — und der Aufruf steht INNERHALB des `hydraulicEnabled`-Zweigs, braucht also zusätzlich `hydraulicEnabled = true` |
 
-Nachtrag (Issue #251): `floodplainAggradation` und seine Config-Felder sind
-entfernt. Die Property-Fassung hat im Zeitschritt nur noch `transportLimited`
-als Aufrufer, `testChangedPathFingerprintDiagnostic` druckt nur noch diesen
-Arm. Der Rest dieses Abschnitts ist der Stand der Messung von damals.
-
 Die zweite Zeile ist keine Fußnote: die beiden Aufrufer liegen in
 **gegenläufigen** Zweigen von `step()`. Keine einzelne Konfiguration fährt
 beide, ein einzelner Beleglauf deckt also immer nur einen ab — s. den
@@ -699,6 +694,11 @@ Fingerprint-Abschnitt unten, der genau daran zuerst gescheitert ist.
 Damit kann das Öffnen der Sicht je Aufruf (`withBed { … }`) im Produktions-
 Schritt gar nichts kosten. Seit dieser Runde ist die Property-Fassung ein
 dünner Adapter, und Regel plus Gletscher-Gate stehen genau einmal.
+
+Nachtrag (Issue #251): `floodplainAggradation` und seine Config-Felder sind
+entfernt. Die Property-Fassung hat im Zeitschritt nur noch `transportLimited`
+als Aufrufer, `testChangedPathFingerprintDiagnostic` druckt nur noch diesen
+Arm. Der Rest dieses Abschnitts ist der Stand der Messung von damals.
 
 ### Gemessen
 
