@@ -109,15 +109,21 @@ enum RepoSource {
     /// zur Repo-Wurzel, sortiert. Für Wächter, die eine Regel über ALLE
     /// Skripte legen statt über eine benannte Datei.
     static func gdscripts(under directory: String) throws -> [String] {
+        try files(under: directory, suffixes: [".gd"])
+    }
+
+    /// Alle Dateien unter `directory` (rekursiv) mit einer der Endungen, als
+    /// Pfade relativ zur Repo-Wurzel, sortiert; `.godot/` bleibt außen vor.
+    static func files(under directory: String, suffixes: [String]) throws -> [String] {
         let base = try root()
         let enumerator = try XCTUnwrap(
             FileManager.default.enumerator(atPath: base.appendingPathComponent(directory).path),
             "\(directory) fehlt")
         let paths = enumerator.compactMap { $0 as? String }
-            .filter { $0.hasSuffix(".gd") && !$0.hasPrefix(".godot/") }
+            .filter { path in suffixes.contains { path.hasSuffix($0) } && !path.hasPrefix(".godot/") }
             .map { "\(directory)/\($0)" }
             .sorted()
-        XCTAssertFalse(paths.isEmpty, "Keine GDScript-Dateien unter \(directory)")
+        XCTAssertFalse(paths.isEmpty, "Keine Dateien \(suffixes) unter \(directory)")
         return paths
     }
 

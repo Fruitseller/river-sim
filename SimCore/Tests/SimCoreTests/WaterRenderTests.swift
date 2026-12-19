@@ -780,7 +780,8 @@ final class WaterRenderTests: XCTestCase {
             "game/shaders/value_noise.gdshaderinc": ["float hash21(", "float noise2("],
             "game/shaders/lake_mask.gdshaderinc": [
                 "float height_at(", "float hf_at(", "vec4 water_at(", "float pond_of(",
-                "float pond_at(", "float lake_gate_at(", "float lake_mask_of(", "float lake_mask_at(",
+                "float pond_at(", "float pond_contour(", "float lake_gate_at(", "float lake_mask_of(",
+                "float lake_mask_at(",
             ],
         ]
         let users: [String: [String]] = [
@@ -790,7 +791,6 @@ final class WaterRenderTests: XCTestCase {
             "game/shaders/corridor_common.gdshaderinc": ["grid"],
         ]
         for (path, includes) in users {
-            let own = try RepoSource.probe(path)
             // Präprozessor-Zeilen auf dem Rohtext: die Code-Sicht der Probe
             // behält sie nicht.
             let raw = try RepoSource.file(path).components(separatedBy: "\n")
@@ -799,6 +799,15 @@ final class WaterRenderTests: XCTestCase {
                 XCTAssertTrue(raw.contains("#include \"res://shaders/\(inc).gdshaderinc\""),
                               "\(path) bindet \(inc).gdshaderinc ein")
             }
+        }
+        // Keine eigene Fassung in IRGENDEINEM Godot-Shader außer der Heimat,
+        // auch nicht in einem, der (noch) in keiner Liste steht. Die
+        // RD-Compute-Shader (`.glsl`, Baum-Platzierung und Verfeinerung) sind
+        // vorübersetzt und können kein `.gdshaderinc` einbinden; ihre Kopien
+        // pinnen die Körpervergleiche in `MaterialTests`.
+        for path in try RepoSource.files(under: "game/shaders", suffixes: [".gdshader", ".gdshaderinc"])
+        where homes[path] == nil {
+            let own = try RepoSource.probe(path)
             for definitions in homes.values {
                 for definition in definitions {
                     XCTAssertFalse(own.contains(definition),
