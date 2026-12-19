@@ -5,8 +5,12 @@ extends Node
 ## rechnet ein Compute-Pass einmal je Gelände-Update seine Schattenhöhe in
 ## eine Textur. Alle Materialien, die die Sonne beleuchtet, lesen sie
 ## (shaders/sun_bake.gdshaderinc). Die Kaskaden zeichnen nur noch die Bäume.
-## Im Zeitraffer blendet der Schatten vom alten zum neuen Stand; ein neuer
-## Stand wartet, bis die laufende Blende fertig ist.
+## Im Zeitraffer blendet der Schatten vom alten zum neuen Stand, so lange
+## wie die Höhe selbst (Main gibt die Dauer ihrer Blende mit): bei
+## gleichmäßigem Takt ist die Blende fertig, wenn der nächste Stand kommt, und
+## der Schatten läuft mit dem Gelände. Ein neuer Stand wartet, bis die
+## laufende Blende fertig ist; jede Blende gehört damit zu genau einem Stand
+## und springt nie zurück (#170).
 ##
 ## Main schaltet das nur auf dem Standardweg ein (Gelände-Verfeinerung und
 ## Einzelbäume, also Forward+ ab `balanced`); `RS_SUN_BAKE=0` nimmt die
@@ -14,13 +18,13 @@ extends Node
 ## docs/perf-measurements.md § XXI.
 const Lighting = preload("res://scripts/Lighting.gd")
 const SHADER := "res://shaders/sun_bake/bake.glsl"
-const FADE_SECONDS := 0.3
 ## Kantenlänge der Schattenkarte in Texeln (zwei je Sim-Zelle bei n = 720).
 const SIZE := 1440
 
 var enabled := true
 var dirty := true
-var fade_next := false
+var fade_next := 0.0             # Dauer der Blende zum nächsten Stand, 0 = sofort
+var fade_seconds := 0.0          # Dauer der laufenden Blende
 var blend := 1.0
 var bakes := 0
 
@@ -103,15 +107,15 @@ func setup(p_terrain_mat: ShaderMaterial, p_mats: Array[ShaderMaterial], p_tiles
 func set_enabled(on: bool) -> void:
 	enabled = on
 	if on:
-		mark_dirty(false)
+		mark_dirty(0.0)
 	else:
 		_show(false)
 
-## Das Gelände hat sich geändert; `fade` blendet den neuen Stand ein
-## (Zeitraffer), sonst gilt er sofort.
-func mark_dirty(fade: bool) -> void:
+## Das Gelände hat sich geändert; der neue Stand blendet über `seconds` ein
+## (Zeitraffer: die Dauer der Höhenblende), mit 0 gilt er sofort.
+func mark_dirty(seconds: float) -> void:
 	dirty = true
-	fade_next = fade
+	fade_next = seconds
 
 ## Die Materialien lesen die Karte, und das Gelände fällt aus den Kaskaden,
 ## erst wenn ein Stand gebacken ist: sonst stünde es einige Bilder ohne
@@ -131,7 +135,7 @@ func _process(delta: float) -> void:
 	if not enabled or _tex.is_empty() or not RenderingServer.render_loop_enabled:
 		return
 	if blend < 1.0:
-		blend = minf(blend + delta / FADE_SECONDS, 1.0)
+		blend = minf(blend + delta / fade_seconds, 1.0)
 		_apply_blend()
 	if not dirty or blend < 1.0 or _baking:
 		return
@@ -157,7 +161,7 @@ func _process(delta: float) -> void:
 ## Hauptthread, nach dem Pass: erst jetzt lesen die Materialien den neuen
 ## Stand. Scheitert das Backen (eine Eingabe hat gerade keine RD-Textur),
 ## bleibt der alte Stand stehen und der nächste Durchlauf versucht es neu.
-func _baked(ok: bool, target: int, fade_wanted: bool) -> void:
+func _baked(ok: bool, target: int, fade_wanted: float) -> void:
 	_baking = false
 	if not ok:
 		dirty = true
@@ -165,7 +169,8 @@ func _baked(ok: bool, target: int, fade_wanted: bool) -> void:
 	if not enabled or _tex2d.is_empty():
 		return
 	# Der erste gezeigte Stand hat keinen Vorgänger.
-	var fade := _shown and fade_wanted
+	var fade := _shown and fade_wanted > 0.0
+	fade_seconds = fade_wanted
 	_front = target
 	bakes += 1
 	for mat in mats:
@@ -187,7 +192,7 @@ func _num(name: StringName, fallback: float) -> float:
 ## ins Ergebnis `target`. Meldet das Ergebnis an `_baked` auf dem Hauptthread
 ## und fasst selbst keinen Zustand an, den der Hauptthread liest.
 func _bake(inputs: Array[RID], target: int, relief_scale: float, relief_lod: float,
-		fade_wanted: bool) -> void:
+		fade_wanted: float) -> void:
 	var rd_in: Array[RID] = []
 	for rid in inputs:
 		var t := RenderingServer.texture_get_rd_texture(rid)
