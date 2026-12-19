@@ -38,10 +38,12 @@ uniform float sun_bake_world = 100.0;
 uniform vec3 sun_bake_soft = vec3(0.03, 0.03, 0.012);
 
 float sun_bake_lit(vec3 world_pos) {
-	if (!sun_bake_enabled) {
+	vec2 uv = world_pos.xz / sun_bake_world + 0.5;
+	// Außerhalb des Gelände-Quadrats (das Meer reicht bis zum Horizont) gibt
+	// es keine Karte; der geklemmte Randtexel zöge sonst Schattenstreifen.
+	if (!sun_bake_enabled || any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0)))) {
 		return 1.0;
 	}
-	vec2 uv = world_pos.xz / sun_bake_world + 0.5;
 	vec2 hd = textureLod(sun_bake_tex, uv, 0.0).rg;
 	if (sun_bake_blend < 1.0) {
 		hd = mix(textureLod(sun_bake_prev_tex, uv, 0.0).rg, hd, sun_bake_blend);
