@@ -17,9 +17,9 @@ final class DiagStatsContractTests: XCTestCase {
     config.world = calibrationWorld
     let provided = Set(TerrainDiagnostics().stats(Terrain(config: config, seed: 1337)).keys)
     let main = try RepoSource.probe("game/scripts/Main.gd")
-    let read = Set(try main.captures(pattern: #"(?<![A-Za-z0-9_])stats\["([a-z0-9_]+)"\]"#))
+    let read = Set(try main.captures(pattern: #"(?<![A-Za-z0-9_])diag\["([a-z0-9_]+)"\]"#))
 
-    XCTAssertFalse(read.isEmpty, "Main.gd liest keine Kennzahl nach Namen (stats[\"…\"])")
+    XCTAssertFalse(read.isEmpty, "Main.gd liest keine Kennzahl nach Namen (diag[\"…\"] in _update_debug_ui)")
     XCTAssertEqual(
       read.subtracting(provided), [],
       "Main.gd liest Kennzahlen, die TerrainDiagnostics.stats nicht liefert")
