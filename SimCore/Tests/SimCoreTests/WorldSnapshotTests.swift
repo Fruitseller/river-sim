@@ -306,6 +306,13 @@ final class WorldSnapshotTests: XCTestCase {
         good.step(dtYears: 2000)
         XCTAssertFalse(good.meander.channels.isEmpty, "Testaufbau: kein Mäander-Lauf")
         XCTAssertNoThrow(try WorldSnapshot.decode(WorldSnapshot.encode(good)))
+        // Ein ulp hinter dem Rand (Endknoten aus `meander.resampled`, ohne
+        // `clampToWorld`) ist ein Stand, den die Sim selbst schreibt: lädt.
+        let edge = try WorldSnapshot.decode(WorldSnapshot.encode(good))
+        edge.meander.channels[0].nodes[0].x = Double(95).nextUp
+        edge.meander.channels[0].nodes[1].z = Double(0).nextDown
+        XCTAssertNoThrow(try WorldSnapshot.decode(WorldSnapshot.encode(edge)),
+                         "Knoten ein ulp hinter dem Gitterrand wird abgelehnt")
 
         func broken(_ edit: (inout RiverChannel) -> Void) throws -> Data {
             let t = try WorldSnapshot.decode(WorldSnapshot.encode(good))

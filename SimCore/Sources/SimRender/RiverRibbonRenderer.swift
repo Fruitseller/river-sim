@@ -350,7 +350,12 @@ public final class RiverRibbonRenderer {
                                        count: terrain.meander.channels.count)
         let cnt = n * n
         // Gültiges Gitter und Feldlängen sichern `Terrain.init` und
-        // `WorldSnapshot.decode` zu (Issue #270).
+        // `WorldSnapshot.decode` zu (Issue #270). Die `assert`s hier und unten
+        // prüfen das nur im Debug-Build; Pflichtsuite und Brücke laufen im
+        // Release-Build, dort sind sie Dokumentation. Kein `precondition`:
+        // der Frame-Wächter `testWaterFieldRendererHandlesEmptyTerrain` fährt
+        // bewusst ein leeres Terrain (n = 0) durch den ganzen Frame, und den
+        // Band-Bau trägt dieser Fall ohne Zugriff (Review zu #325).
         assert(terrain.cfg.gridViolation == nil && terrain.h.count == cnt
                && terrain.waterLevel.count == cnt && terrain.streamMap.count == cnt)
         // Die Deckung des vorigen Baus bleibt für die Übergänge stehen.

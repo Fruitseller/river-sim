@@ -366,7 +366,7 @@ public enum WorldSnapshot {
             }
             let discharge = try body.doubles(nodeCount)
             try validateChannel(index: channels.count, nodes: nodes, discharge: discharge,
-                                maxCoord: Double(config.n - 1))
+                                n: config.n)
             channels.append(RiverChannel(nodes: nodes, discharge: discharge))
         }
         state.meanderChannels = channels
@@ -395,20 +395,26 @@ public enum WorldSnapshot {
         return terrain
     }
 
-    /// Lauf-Invariante (Issue #270): jeder Knoten endlich und im Gitter
-    /// [0, n − 1] (die Sim klemmt jeden Lauf nach der Migration dorthin,
-    /// `RiverChannel.clampToWorld`), jeder Abfluss endlich. Dass Knoten- und
+    /// Lauf-Invariante (Issue #270): jeder Knoten endlich und so nah am
+    /// Gitter, dass er auf eine Gitterzelle rundet, also in (−0,5, n − 0,5);
+    /// jeder Abfluss endlich. Nicht exakt [0, n − 1]: migrierende Läufe klemmt
+    /// die Sim dorthin (`RiverChannel.clampToWorld`), Läufe ohne Migration aus
+    /// `meander.resampled` aber nicht, und deren Endknoten kann um ein ulp
+    /// hinter dem Gitterrand liegen (Review zu #325). Der Band-Bau rundet und
+    /// klemmt jeden Index ohnehin; abgelehnt wird, was nicht mehr auf eine
+    /// Zelle rundet (kaputte Datei). Dass Knoten- und
     /// Abflusszahl gleich sind, folgt schon aus dem Format (eine Zahl für
     /// beide). Eine Datei, die das verletzt, ist kaputt und wird abgelehnt,
     /// statt im Band-Bau still Flüsse zu verlieren.
     private static func validateChannel(index: Int, nodes: [MeanderNode],
-                                        discharge: [Double], maxCoord: Double) throws {
+                                        discharge: [Double], n: Int) throws {
+        let lo = -0.5, hi = Double(n) - 0.5
         for (k, node) in nodes.enumerated() {
-            let inGrid = { (v: Double) in v.isFinite && v >= 0 && v <= maxCoord }
+            let inGrid = { (v: Double) in v.isFinite && v > lo && v < hi }
             guard inGrid(node.x), inGrid(node.z) else {
                 throw SnapshotError.invalidState(
                     reason: "Mäander-Lauf \(index), Knoten \(k) liegt bei (\(node.x), \(node.z)), "
-                        + "außerhalb des Gitters [0, \(maxCoord)]")
+                        + "außerhalb des Gitters (\(lo), \(hi))")
             }
         }
         if let k = discharge.firstIndex(where: { !$0.isFinite }) {
