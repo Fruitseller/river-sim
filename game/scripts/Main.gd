@@ -1974,36 +1974,36 @@ func _update_debug_ui() -> void:
 	if debug_stats_label == null:
 		return
 	# Name → Wert aus TerrainDiagnostics.stats (dort beschrieben).
-	var stats: Dictionary = sim.debugTerrainStats()
-	if stats.is_empty():
+	var diag: Dictionary = sim.debugTerrainStats()
+	if diag.is_empty():
 		push_warning("Keine Diagnose-Kennzahlen (leere Welt?)")
 		return
-	debug_difference_scale = clampf(maxf(stats["max_removed"], stats["max_added"]), 0.005, 0.25)
+	debug_difference_scale = clampf(maxf(diag["max_removed"], diag["max_added"]), 0.005, 0.25)
 	# Gratkrümmung ist die Alterungs-Kennzahl: stark negativ = junge spitze Grate,
 	# gegen 0 = alt/rund (SimCore: Terrain.ridgeCurvature).
 	debug_stats_label.text = (
-		"Höhe  min %.3f  Ø %.3f  max %.3f\n" % [stats["min"], stats["mean"], stats["max"]]
+		"Höhe  min %.3f  Ø %.3f  max %.3f\n" % [diag["min"], diag["mean"], diag["max"]]
 		+ "Relief %.3f (hoch %.3f / tal %.3f)  Δmax %+.3f  ΔØ %+.3f\n" % [
-			stats["relief"], stats["relief_signal"], stats["relief_low"],
-			stats["delta_max"], stats["delta_mean"]]
-		+ "Gratkrümmung %+.3f\n" % stats["ridge_curvature"]
+			diag["relief"], diag["relief_signal"], diag["relief_low"],
+			diag["delta_max"], diag["delta_mean"]]
+		+ "Gratkrümmung %+.3f\n" % diag["ridge_curvature"]
 		+ "Unter/über Ref. %.1f / %.1f\n" % [
-			stats["below_reference_volume"], stats["above_reference_volume"]]
-		+ "ΔVol %+.1f  ·  Ref. Jahr %s" % [stats["net_volume"], _fmt(int(stats["reference_year"]))])
+			diag["below_reference_volume"], diag["above_reference_volume"]]
+		+ "ΔVol %+.1f  ·  Ref. Jahr %s" % [diag["net_volume"], _fmt(int(diag["reference_year"]))])
 	debug_legend_label.text = "Blau −  Grau 0  Rot +   Skala ±%.3f" % debug_difference_scale
-	if stats["invalid"] > 0:
-		debug_warning_label.text = "⚠ %d ungültige Höhenwerte (Magenta)" % int(stats["invalid"])
+	if diag["invalid"] > 0:
+		debug_warning_label.text = "⚠ %d ungültige Höhenwerte (Magenta)" % int(diag["invalid"])
 		debug_warning_label.theme_type_variation = &"AlertLabel"
-	elif stats["servo"] > stats["uplift"]:
+	elif diag["servo"] > diag["uplift"]:
 		# Der Servo ist nur noch UNTERGRENZE: er übernimmt erst, wenn die
 		# abklingende Hebung U(t) das Relief nicht mehr über dem Ziel hält.
 		# Regelsignal ist p95 − Median der Landhöhen, nicht max − min.
 		debug_warning_label.text = "⚠ Relief-Untergrenze aktiv: +%.5f / 100 J.\nReliefsignal hoch %.3f / tal %.3f / Ziel %.3f (Hebung U(t) %.5f)" % [
-			stats["servo"], stats["relief_signal"], stats["relief_low"],
-			stats["relief_target"], stats["uplift"]]
+			diag["servo"], diag["relief_signal"], diag["relief_low"],
+			diag["relief_target"], diag["uplift"]]
 		debug_warning_label.theme_type_variation = &"WarnLabel"
 	else:
-		debug_warning_label.text = "Abklingende Hebung U(t) %.5f / 100 J. · Untergrenze inaktiv" % stats["uplift"]
+		debug_warning_label.text = "Abklingende Hebung U(t) %.5f / 100 J. · Untergrenze inaktiv" % diag["uplift"]
 		debug_warning_label.theme_type_variation = &"OkLabel"
 
 func _fmt(v: int) -> String:
