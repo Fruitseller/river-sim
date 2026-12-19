@@ -766,7 +766,14 @@ final class RiverDynamicsTests: XCTestCase {
             "Braiding-Pass muss aktive Verzweigungen erzeugen "
             + "(Splits je Seed dafür \(splitSeedsFor) / dagegen \(splitSeedsAgainst))")
         // Mittelbänke: mindestens ein Viertel mehr Inseln als ohne Pass
-        // (gemessen 1.87×) …
+        // (gemessen 1.87×, Linux 1.97×) … Bewusst locker: die Schranke soll
+        // den fehlenden Pass fangen, nicht seine Stärke messen. Bootstrap über
+        // die 16 Seeds (20.000 Züge mit Zurücklegen, Ersatz für eine fremde
+        // Realisierung): 1.25× reißt in 0,16 % (Mac) bzw. 0,03 % (Linux),
+        // 1.4× in 1,35 % / 0,51 %, 1.5× in 4,2 % / 2,1 %. Eine Schranke, die in
+        // jeder 25. Realisierung reißt, brächte die Pins zurück, die #279
+        // abschafft; die halbierte Wirkung (`braidBarHeight` 0 → 1.35×) fängt
+        // der Wächter deshalb nicht (docs/endorheic-evaporation-measurements.md §F).
         XCTAssertGreaterThan(Double(forkOn.islands), 1.25 * Double(forkOff.islands),
             "Braiding-Pass muss Mittelbänke bauen (Inseln an \(forkOn.islands) / aus \(forkOff.islands))")
         // … und zwar systematisch, nicht über einen Ausreißer-Seed: der Pass muss
@@ -805,8 +812,15 @@ final class RiverDynamicsTests: XCTestCase {
                       + "Bank-Fläche \(on.barCells) / \(off.barCells), Splits \(on.splits) / \(off.splits)")
                 flushStdout()
             }
-            for (name, range) in [("Wächter-Seeds", 0..<16), ("Seeds 17–32", 16..<32),
-                                  ("Seeds 25–40", 24..<40), ("alle 40", 0..<40)] {
+            // Blöcke aus den Längen abgeleitet: die Wächter-Seeds, dann zwei
+            // 16er-Blöcke über die übrigen (bei 24 überlappen sie sich in 8).
+            let g = Self.braidSeeds.count, total = seeds.count, block = min(16, total - g)
+            let blocks: [(String, Range<Int>)] = [
+                ("Wächter-Seeds", 0..<g),
+                ("Seeds \(g + 1)–\(g + block)", g..<(g + block)),
+                ("Seeds \(total - block + 1)–\(total)", (total - block)..<total),
+                ("alle \(total)", 0..<total)]
+            for (name, range) in blocks {
                 var on = BraidTally(), off = BraidTally()
                 var islFor = 0, islAgainst = 0, barFor = 0, barAgainst = 0, splitFor = 0, splitAgainst = 0
                 for s in perSeed[range] {
