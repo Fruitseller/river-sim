@@ -174,6 +174,21 @@ final class RenderContractTests: XCTestCase {
                        hint: "Felsbänke stehen in Welt-Höhe (ReliefRender.benchSpacing)")
         XCTAssertEqual(bake.count(ofIdentifier: "hscale"), 5,
                        "Neue oder entfernte `hscale`-Anwendung im Back-Pass")
+        // Fluss-Korridor (#239), seit #269 ebenfalls default-frei: Main.gd
+        // setzt die Überhöhung für die Band-Materialien, RiverCorridor.setup
+        // (mit Main.gd hscale aufgerufen) für Ufer, Bett und die auslaufende
+        // Generation. Fehlt ein Setzer, ist der Uniform still 0 und Deckel und
+        // Bett fallen auf Meereshöhe.
+        let corridor = try RepoSource.probe("game/shaders/corridor_common.gdshaderinc")
+        assertContains(corridor, "uniform float corridor_hscale;",
+                       hint: "Korridor deklariert die Überhöhung default-frei")
+        assertContains(main, "mat.set_shader_parameter(\"corridor_hscale\", hscale)",
+                       hint: "Band-Materialien bekommen die Überhöhung aus Main.gd hscale")
+        assertContains(main, "corridor.setup(self, hscale,",
+                       hint: "RiverCorridor bekommt die Überhöhung aus Main.gd hscale")
+        let riverCorridor = try RepoSource.probe("game/scripts/RiverCorridor.gd")
+        assertContains(riverCorridor, "m.set_shader_parameter(\"corridor_hscale\", hscale)",
+                       hint: "RiverCorridor.setup setzt die Überhöhung auf allen Korridor-Materialien")
     }
 
     func testRiverLiftIsTheSameInEveryLayer() throws {
