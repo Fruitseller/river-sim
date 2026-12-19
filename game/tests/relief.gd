@@ -190,7 +190,7 @@ func _check_bake_cadence(main: Node) -> void:
 	# (`Crossfade.start`, höchstens `MAX_SECONDS` = 0,6 s); auf einem
 	# langsamen Runner lag der über den 0,4 s, die 20 Test-Frames abdeckten,
 	# und die Blende endete nicht. Gewartet wird deshalb bis zur Obergrenze,
-	# nicht bis zum Messwert: eine Blende über der Grenze lassen so die
+	# nicht bis zum Messwert: eine Blende über der Grenze lässt so die
 	# Prüfungen danach rot werden, statt dass der Test sie einfach abwartet.
 	var max_fade: float = main.get_script().Crossfade.MAX_SECONDS
 	var settle_seconds: float = maxf(max_fade, main.relief_fade_seconds)
