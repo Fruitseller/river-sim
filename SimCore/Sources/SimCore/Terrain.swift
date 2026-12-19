@@ -504,6 +504,20 @@ public final class Terrain {
         }
     }
 
+    /// Führt `a` und `b` gleichzeitig aus und kehrt zurück, wenn beide fertig
+    /// sind. Nur für Pässe, die gegenseitig KEIN Feld lesen, das der andere
+    /// schreibt (und keines gemeinsam schreiben) — dann ist das Ergebnis
+    /// bit-identisch zu `a(); b()`. Derselbe zentrale `nonisolated(unsafe)`-
+    /// Engpass wie `parallel` (Swift 6, Issue #201); die Datenunabhängigkeit
+    /// steht an der Aufrufstelle begründet.
+    @inline(__always) private func concurrently(_ a: () -> Void, _ b: () -> Void) {
+        nonisolated(unsafe) let unsafeA = a
+        nonisolated(unsafe) let unsafeB = b
+        DispatchQueue.concurrentPerform(iterations: 2) { c in
+            if c == 0 { unsafeA() } else { unsafeB() }
+        }
+    }
+
     /// Setzt ein ganzes Feld auf `value`.
     ///
     /// PERF (Issue #43): `for k in 0..<count { feld[k] = wert }` auf einer
@@ -2712,9 +2726,18 @@ public final class Terrain {
     /// Spieler-Eingriff via `SimNode.recomputeFlow`) — alles andere ist
     /// dt-unabhängig.
     public func computeFlow(includeMFD: Bool = true, dtYears: Double = 0) {
-        mark("computeRain")
-        computeRain()
-        floodAndRoute(dt: dtYears)
+        // PERF: `computeRain` und `priorityFlood` laufen GLEICHZEITIG. Sie sind
+        // datenunabhängig: der Regen liest `h`, `temperature`, `snow` und
+        // schreibt `rain`, `rainWeight`, `runoffWeight`; der Flood liest nur
+        // `h` und schreibt `hf`, `visited`, `floodParent`, `order`, `heap`.
+        // Keiner liest, was der andere schreibt → bit-identisch zur Folge
+        // Regen, dann Flood. Der Flood ist eine serielle Heap-Schleife auf
+        // EINEM Kern; der Regen (Zeilen-Sweep plus die seriellen Land-Summen
+        // der Gewichte) läuft in seinem Schatten auf den übrigen. Erst das
+        // Routing danach liest `flowWeight`.
+        mark("priorityFlood+computeRain")
+        concurrently({ computeRain() }, { priorityFlood() })
+        routeAfterFlood(dt: dtYears)
         if includeMFD { mark("computeMFDArea"); computeMFDArea() }
     }
 
@@ -2735,6 +2758,12 @@ public final class Terrain {
     private func floodAndRoute(dt: Double, applyBalance: Bool = true) {
         mark("priorityFlood")
         priorityFlood()
+        routeAfterFlood(dt: dt, applyBalance: applyBalance)
+    }
+
+    /// Schritte 2–4 von `floodAndRoute` auf dem frischen Flood-Ergebnis
+    /// (`computeFlow` fährt den Flood selbst, parallel zum Regen).
+    private func routeAfterFlood(dt: Double, applyBalance: Bool = true) {
         // Becken-Rollen VOR der Zufluss-Messung löschen: mit den Rollen des
         // VORIGEN Schritts wären die Seeflächen schon terminal, die Akkumulation
         // käme an der Auslasszelle des Beckens nie an und der gemessene Zufluss
