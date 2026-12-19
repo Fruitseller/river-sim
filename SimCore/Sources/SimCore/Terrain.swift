@@ -405,6 +405,9 @@ public final class Terrain {
     public convenience init(config: SimConfig = SimConfig(),
                             seed: UInt32 = RenderContract.defaultSeed,
                             settleYears: Double = 0) {
+        if let violation = config.gridViolation {
+            preconditionFailure("Terrain(config:): \(violation)")
+        }
         self.init(allocating: config, seed: seed)
         generate(seed: seed, settleYears: settleYears)
     }

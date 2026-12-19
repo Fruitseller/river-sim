@@ -140,8 +140,9 @@ final class SimRenderTests: XCTestCase {
   }
 
   func testRenderersHandleChannelsWithMismatchedOrCorruptedDischarge() {
+    // Nur das Raster-Wasserfeld: den Band-Bau schützt seit Issue #270 die
+    // Lade-Grenze (`WorldSnapshotTests.testBrokenWorldIsRejectedOnLoad`).
     let terrain = Terrain(config: renderConfig(n: 64), seed: 1337)
-    let ribbonRenderer = RiverRibbonRenderer()
     func renderWater() -> [UInt8] {
       WaterFieldRenderer().bytes(
         terrain, blend: 1.0, geometryMode: false,
@@ -164,13 +165,10 @@ final class SimRenderTests: XCTestCase {
 
     // 1. Kanal mit unvollständigem Abflusspuffer (discharge.count < nodes.count).
     // Gültig konstruieren (RiverChannel.init erzwingt nodes.count == discharge.count),
-    // danach discharge verkürzen, um den Renderer-Guard zu testen.
+    // danach discharge verkürzen, um den Guard des Wasserfelds zu testen.
     var truncatedChannel = RiverChannel(nodes: nodes, discharge: [500.0, 500.0, 500.0])
     truncatedChannel.discharge = [500.0]
     terrain.meander.channels = [truncatedChannel]
-
-    let meshTruncated = ribbonRenderer.build(terrain, hscale: 24, lift: 0.35)
-    XCTAssertTrue(meshTruncated.vertices.isEmpty, "Kanal mit zu kurzem Abflusspuffer muss übersprungen werden")
 
     let bytesTruncated = renderWater()
     XCTAssertEqual(bytesTruncated.count, terrain.cfg.count * 4)
@@ -180,18 +178,12 @@ final class SimRenderTests: XCTestCase {
     let nanChannel = RiverChannel(nodes: nodes, discharge: [500.0, Double.nan, 500.0])
     terrain.meander.channels = [nanChannel]
 
-    let meshNan = ribbonRenderer.build(terrain, hscale: 24, lift: 0.35)
-    XCTAssertTrue(meshNan.vertices.isEmpty, "Kanal mit NaN-Abfluss muss übersprungen werden")
-
     let bytesNan = renderWater()
     XCTAssertEqual(bytesNan.count, terrain.cfg.count * 4)
     XCTAssertEqual(bytesNan, bytesOhneKanal, "Kanal mit NaN-Abfluss darf nicht gestempelt werden")
 
     let infChannel = RiverChannel(nodes: nodes, discharge: [500.0, Double.infinity, 500.0])
     terrain.meander.channels = [infChannel]
-
-    let meshInf = ribbonRenderer.build(terrain, hscale: 24, lift: 0.35)
-    XCTAssertTrue(meshInf.vertices.isEmpty, "Kanal mit inf-Abfluss muss übersprungen werden")
 
     let bytesInf = renderWater()
     XCTAssertEqual(bytesInf.count, terrain.cfg.count * 4)

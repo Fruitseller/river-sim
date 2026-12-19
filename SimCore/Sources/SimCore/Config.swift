@@ -2132,6 +2132,20 @@ public struct SimConfig: Sendable, Codable, Equatable {
         let (prod, overflow) = n.multipliedReportingOverflow(by: n)
         return overflow ? 0 : prod
     }
+
+    /// Gitter-Invariante jeder Welt (Issue #270): mindestens 2×2 Punkte,
+    /// endliche positive Weltgröße, also `cellSize > 0` und endlich, und eine
+    /// Zellzahl ohne Überlauf. `nil` heißt gültig, sonst die Begründung.
+    /// `Terrain(config:)` setzt sie voraus, `WorldSnapshot.decode` lehnt eine
+    /// Datei ab, die sie verletzt; die Renderer prüfen sie danach nicht mehr.
+    public var gridViolation: String? {
+        guard n >= 2 else { return "Gitterauflösung n = \(n), mindestens 2 nötig" }
+        guard world.isFinite, world > 0 else {
+            return "Weltgröße \(world) ist nicht endlich und positiv"
+        }
+        guard count > 0 else { return "Gitterauflösung n = \(n) läuft über" }
+        return nil
+    }
 }
 
 // MARK: - Produktions-Konfiguration (Issue #97)

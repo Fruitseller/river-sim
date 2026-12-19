@@ -295,6 +295,45 @@ final class WorldSnapshotTests: XCTestCase {
         XCTAssertThrowsError(try WorldSnapshot.peekVersion(at: path))
     }
 
+    /// Lade-Grenze der Welt-Invariante (Issue #270): eine Datei mit
+    /// ungültigem Gitter, einem Mäander-Knoten außerhalb des Gitters oder
+    /// einem nicht-endlichen Abfluss wird beim Laden abgelehnt
+    /// (`SnapshotError.invalidState`), statt dass der Band-Bau später still
+    /// Flüsse verliert. Die Dateien sind sonst intakt (gültige Prüfsumme),
+    /// geprüft wird also wirklich die Invariante.
+    func testBrokenWorldIsRejectedOnLoad() throws {
+        let good = Terrain(config: cfg(n: 96), seed: 7)
+        good.step(dtYears: 2000)
+        XCTAssertFalse(good.meander.channels.isEmpty, "Testaufbau: kein Mäander-Lauf")
+        XCTAssertNoThrow(try WorldSnapshot.decode(WorldSnapshot.encode(good)))
+
+        func broken(_ edit: (inout RiverChannel) -> Void) throws -> Data {
+            let t = try WorldSnapshot.decode(WorldSnapshot.encode(good))
+            edit(&t.meander.channels[0])
+            return try WorldSnapshot.encode(t)
+        }
+        var gridless = cfg(n: 96)
+        gridless.world = 0
+        let cases: [(name: String, data: Data, mentions: String)] = [
+            ("NaN-Knoten", try broken { $0.nodes[1].x = .nan }, "Knoten 1"),
+            ("Knoten außerhalb", try broken { $0.nodes[0].z = 96 }, "außerhalb des Gitters"),
+            ("Knoten weit draußen", try broken { $0.nodes[2].x = -1e300 }, "außerhalb des Gitters"),
+            ("unendlicher Abfluss", try broken { $0.discharge[3] = .infinity }, "Abfluss"),
+            ("Welt ohne Schrittweite",
+             try WorldSnapshot.encode(Terrain(allocating: gridless, seed: 7)), "Weltgröße"),
+        ]
+        for c in cases {
+            XCTAssertThrowsError(try WorldSnapshot.decode(c.data), c.name) { error in
+                guard case SnapshotError.invalidState = error else {
+                    XCTFail("\(c.name): erwartet invalidState, bekam \(error)")
+                    return
+                }
+                XCTAssertTrue("\(error)".contains(c.mentions),
+                              "\(c.name): Meldung nennt die Ursache nicht: \(error)")
+            }
+        }
+    }
+
     /// Vorprüfung ohne Vollladen: Version und Config stehen am Dateianfang, damit
     /// ein Frontend entscheiden kann, ob es die Welt darstellen kann (`Main.gd`
     /// prüft so die Gitterauflösung, bevor es die laufende Welt ersetzt).

@@ -177,6 +177,13 @@ Weitere kontrollierte Ablehnungen, alle mit deutscher Meldung für den Dialog:
 | Config-Feld fehlt | `configDecodingFailed` |
 | Feld umbenannt/vertauscht | `fieldNameMismatch` / `fieldCountMismatch` |
 | Feldlänge passt nicht zu `n` | `fieldLengthMismatch` |
+| Gitter ungültig (`n < 2`, Weltgröße nicht endlich/positiv), Mäander-Knoten außerhalb `[0, n − 1]` oder nicht endlich, Abfluss nicht endlich | `invalidState` |
+
+`invalidState` (Issue #270) ist die Lade-Grenze der Welt-Invariante
+(`SimConfig.gridViolation`, `WorldSnapshot.validateChannel`); `Terrain(config:)`
+setzt dieselbe Gitter-Invariante per `precondition` voraus. Der Band-Bau
+(`RiverRibbonRenderer`) prüft sie danach nicht mehr selbst, er hatte solche
+Welten früher still ohne Flüsse gezeichnet.
 
 Geschrieben wird **atomar** (`Data.write(options: .atomic)` → temporäre Datei +
 `rename`): ein Absturz mitten im Speichern lässt den vorherigen Spielstand

@@ -349,16 +349,10 @@ public final class RiverRibbonRenderer {
         mesh.bandChannelFlags = [Bool](repeating: false,
                                        count: terrain.meander.channels.count)
         let cnt = n * n
-        // Bei leerem Terrain oder fehlerhaften Puffergrößen defensiv abbrechen, um
-        // Out-of-Bounds-Zugriffe im Rendernetz und Traps auf 0-zähligen Pufferzeigern
-        // sicher auszuschließen (vgl. #122).
-        guard n > 0, terrain.h.count == cnt,
-              terrain.waterLevel.count == cnt,
-              terrain.streamMap.count == cnt else {
-            mesh.bandCoverage = []
-            bandVisibleCoverage = []
-            return mesh
-        }
+        // Gültiges Gitter und Feldlängen sichern `Terrain.init` und
+        // `WorldSnapshot.decode` zu (Issue #270).
+        assert(terrain.cfg.gridViolation == nil && terrain.h.count == cnt
+               && terrain.waterLevel.count == cnt && terrain.streamMap.count == cnt)
         // Die Deckung des vorigen Baus bleibt für die Übergänge stehen.
         swap(&previousCoverage, &mesh.bandCoverage)
         // Kanal je Zelle: eigener Puffer während des Baus (`stampCoverage`
@@ -367,34 +361,20 @@ public final class RiverRibbonRenderer {
         if owners.count != cnt {
             owners = [Int32](repeating: -1, count: cnt)
         } else {
-            owners.withUnsafeMutableBufferPointer {
-                guard let base = $0.baseAddress else { return }
-                base.update(repeating: -1, count: cnt)
-            }
+            owners.withUnsafeMutableBufferPointer { $0.update(repeating: -1) }
         }
         stampOwner = -1
         if bandVisibleCoverage.count != cnt {
             bandVisibleCoverage = [Double](repeating: 0, count: cnt)
         } else {
-            bandVisibleCoverage.withUnsafeMutableBufferPointer {
-                guard let base = $0.baseAddress else { return }
-                base.update(repeating: 0, count: cnt)
-            }
+            bandVisibleCoverage.withUnsafeMutableBufferPointer { $0.update(repeating: 0) }
         }
         if mesh.bandCoverage.count != cnt {
             mesh.bandCoverage = [Double](repeating: 0, count: cnt)
         } else {
-            mesh.bandCoverage.withUnsafeMutableBufferPointer {
-                // Defensiver Guard statt Force-Unwrap/assertionFailure: Ein harter Trap
-                // mitten im Frame ist im GDExtension-Render-Pfad unakzeptabel (vgl. #122).
-                guard let base = $0.baseAddress else { return }
-                base.update(repeating: 0, count: cnt)
-            }
+            mesh.bandCoverage.withUnsafeMutableBufferPointer { $0.update(repeating: 0) }
         }
         let cs = terrain.cfg.cellSize
-        // cellSize 0 (keine definierte Schrittweite): kein Band ohne Schrittweite,
-        // spart Catmull-Rom- und Stützpunkt-Interpolation mit NaN-Offsets ein.
-        guard cs > 0, cs.isFinite else { return mesh }
         // Übergänge (Einwachsen/Versiegen): ausgewachsene Deckung des vorigen
         // Baus merken; eine Kopplung seit dem letzten Bau (jüngerer Knoten)
         // legt dessen Fluss-Bänder als versiegende Arme ab.
@@ -403,10 +383,7 @@ public final class RiverRibbonRenderer {
         if matureCoverage.count != cnt {
             matureCoverage = [Double](repeating: 0, count: cnt)
         } else {
-            matureCoverage.withUnsafeMutableBufferPointer {
-                guard let base = $0.baseAddress else { return }
-                base.update(repeating: 0, count: cnt)
-            }
+            matureCoverage.withUnsafeMutableBufferPointer { $0.update(repeating: 0) }
         }
         var coupled = -Double.infinity
         if let since = lastBuildYear, year >= since {
@@ -437,11 +414,7 @@ public final class RiverRibbonRenderer {
         // Knoten-Cutoff; ein Cache nur nach Mäander-Struktur wäre fachlich alt.
         // Die Allokationsrate deckelt Main.gd gemeinsam für Echtzeit/_jump auf 1 Hz.
         let orders = terrain.strahlerOrders(minCells: terrain.cfg.meanderMinCells)
-        guard orders.count == cnt else {
-            mesh.bandCoverage = []
-            bandVisibleCoverage = []
-            return mesh
-        }
+        assert(orders.count == cnt)
 
         let subdivisions = 3 // Samples je Knoten-Segment (Knotenabstand ~1.5 Zellen)
         // Große Läufe ZUERST: jedes Band blendet dort aus, wo ein früheres
@@ -463,13 +436,8 @@ public final class RiverRibbonRenderer {
             // Befund 1): dort faltete sich das Band über sich selbst.
             let mTrim = renderNodeCount(nodes)
             if mTrim < 2 { continue }
-            // Kanäle mit unvollständigem/nicht-endlichem Abfluss oder extremen Koordinaten
-            // überspringen, um OOB-Traps und Double-to-Int-Konvertierungsfehler zu verhindern.
-            guard ch.discharge.count >= mTrim, ch.born.isEmpty || ch.born.count >= mTrim else { continue }
-            guard !nodes.contains(where: {
-                !$0.x.isFinite || !$0.z.isFinite || abs($0.x) > 1e9 || abs($0.z) > 1e9
-            }) else { continue }
-            guard !ch.discharge.prefix(mTrim).contains(where: { !$0.isFinite || abs($0) > 1e9 }) else { continue }
+            assert(ch.discharge.count == nodes.count
+                   && (ch.born.isEmpty || ch.born.count == nodes.count))
             // Bogenstärke je Knoten aus der Gürtel-Geometrie der Sim (dieselbe
             // Größe, mit der `beltStamp` den Kolk nach außen legt).
             let hgridBend = terrain.h
@@ -609,7 +577,7 @@ public final class RiverRibbonRenderer {
             // Roh-Zeiger: `youngYear` ist ein Klassen-Property, je Zelle
             // gelesen und im Kopplungsbau flächig gestempelt.
             youngYear.withUnsafeMutableBufferPointer { yb in
-                guard let py = yb.baseAddress else { return }
+                let py = yb.baseAddress!
                 for a in 0..<cnt {
                     var g = 1.0
                     if pBorn[a].isFinite {
@@ -1317,9 +1285,7 @@ public final class RiverRibbonRenderer {
     private func emitRibbon(_ samples: [RibbonSample], _ terrain: Terrain,
                             kind: Double, still: Bool,
                             hscale: Double, lift: Double) {
-        // cellSize 0 (keine definierte Schrittweite): kein Band, sonst 0/0 = NaN
-        // in den Kanten-Offsets.
-        guard samples.count >= 2, terrain.cfg.cellSize > 0 else { return }
+        guard samples.count >= 2 else { return }
         let n = terrain.cfg.n
         let cs = terrain.cfg.cellSize
         let half = terrain.cfg.world / 2
@@ -1359,7 +1325,7 @@ public final class RiverRibbonRenderer {
         // Längs-Glättung die sichtbaren Nachbarn mit herunter.
         if !occludedMature.isEmpty, matureCoverage.count == n * n {
             matureCoverage.withUnsafeMutableBufferPointer { mb in
-                guard let pm = mb.baseAddress else { return }
+                let pm = mb.baseAddress!
                 for a in occludedMature {
                     let r = max(0, samples[a].halfWidth) + 0.5
                     let ci = samples[a].x, cj = samples[a].z
