@@ -174,8 +174,15 @@ final class SimNode: Node {
 
     /// Kompakter Diagnosevertrag für GDScript — Reihenfolge und Bedeutung der
     /// Werte: `TerrainDiagnostics.stats`.
-    @Callable func debugTerrainStats() -> PackedFloat32Array {
-        PackedFloat32Array(session.debugTerrainStats())
+    /// Diagnose-Kennzahlen, Name → Wert (`TerrainDiagnostics.stats`). Nach
+    /// Namen sortiert eingefügt, damit die Reihenfolge im Dictionary (und in
+    /// `render_fingerprint.gd`) nicht vom Swift-Hash abhängt.
+    @Callable func debugTerrainStats() -> VariantDictionary {
+        let out = VariantDictionary()
+        for (name, value) in session.debugTerrainStats().sorted(by: { $0.key < $1.key }) {
+            out[Variant(name)] = Variant(Double(value))
+        }
+        return out
     }
 
     /// Δ-Karte gegen den Vergleichspunkt (blau = abgetragen, rot = aufgebaut).

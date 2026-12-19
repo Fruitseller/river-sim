@@ -94,8 +94,8 @@ struct SourceProbe {
 
     /// Alle Treffer der ersten Capture-Gruppe, in Vorkommens-Reihenfolge.
     /// Reihenfolge über MEHRERE Dateien wäre Sortier-Zufall — Verträge, die
-    /// Reihenfolge prüfen, lesen deshalb genau EINE Datei (Werkzeug-Tabelle,
-    /// `DBG_*`-Tabelle). Auf einer zusammengefügten Quelle wie
+    /// Reihenfolge prüfen, lesen deshalb genau EINE Datei (Werkzeug-Tabelle).
+    /// Auf einer zusammengefügten Quelle wie
     /// `RepoSource.extensionSources()` verweigert sich der Aufruf laut,
     /// statt eine Alphabetisierungs-Reihenfolge als Vertrag auszugeben.
     func captures(pattern: String) throws -> [String] {

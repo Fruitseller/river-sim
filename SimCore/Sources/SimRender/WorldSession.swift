@@ -240,7 +240,7 @@ public final class WorldSession<Packed> {
     // Diagnose, `deferWaterTail` und `renderGrid`.
 
     public func captureDebugReference() { render.captureDebugReference(world) }
-    public func debugTerrainStats() -> [Float] { render.debugTerrainStats(world) }
+    public func debugTerrainStats() -> [String: Float] { render.debugTerrainStats(world) }
     public func heightDifferenceBytes(scale: Double) -> [UInt8] {
         render.heightDifferenceBytes(world, scale: scale)
     }

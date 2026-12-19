@@ -54,7 +54,7 @@ final class RenderByteTests: XCTestCase {
     /// statt den Prozess abzureißen. Ein Abbruch der Extension wäre die
     /// schlechtere Antwort als ein sichtbar falsches Pixel — ungültige Zahlen
     /// sind hier ein angezeigter Zustand und keine Unmöglichkeit
-    /// (`TerrainDiagnostics` zählt sie als `DBG_INVALID` und malt sie magenta).
+    /// (`TerrainDiagnostics` zählt sie als Kennzahl `invalid` und malt sie magenta).
     func testByte01IsTotalForNonFiniteValues() {
         XCTAssertEqual(byte01(Double.nan), 0)
         XCTAssertEqual(byte01(Double.infinity), 255)

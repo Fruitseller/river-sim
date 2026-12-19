@@ -5,65 +5,30 @@ import XCTest
 
 /// Wächter für den DIAGNOSE-Vertrag zwischen GDExtension und Game-Layer.
 ///
-/// Über die Brücke geht ein namenloser `PackedFloat32Array`
-/// (`SimNode.debugTerrainStats` → `TerrainDiagnostics.stats`). Was an welchem
-/// Index steht, ist Konvention — und sie steht zwangsläufig doppelt: als
-/// ausführbarer `[Float]`-Puffer in `SimRender` und als `DBG_*`-Indizes plus
-/// `DEBUG_STATS_COUNT` in `Main.gd`. Der Renderer wird hier direkt ausgeführt;
-/// nur die GDScript-Tabelle bleibt ein Quelltext-Vertrag.
-///
-/// Was der Test verhindert: einen Wert im Renderer anhängen, einfügen,
-/// entfernen oder UMSTELLEN, ohne `Main.gd` mitzuziehen. Die semantische
-/// Belegung der ausführbaren Indizes prüft `SimRenderTests`.
+/// Über die Brücke geht ein Dictionary Name → Wert (`SimNode.debugTerrainStats`
+/// → `TerrainDiagnostics.stats`), `Main.gd` liest nach Namen. Vertrag bleibt
+/// nur die Namensliste: was `Main.gd` als `stats["…"]` liest, liefert der
+/// Renderer, und jede gelieferte Kennzahl wird angezeigt. Die Belegung der
+/// Werte prüft `SimRenderTests` ausführbar.
 final class DiagStatsContractTests: XCTestCase {
-  private static let expectedLayout = [
-    "DBG_MIN",
-    "DBG_MEAN",
-    "DBG_MAX",
-    "DBG_RELIEF",
-    "DBG_DELTA_MEAN",
-    "DBG_DELTA_MAX",
-    "DBG_BELOW_REFERENCE_VOLUME",
-    "DBG_ABOVE_REFERENCE_VOLUME",
-    "DBG_NET_VOLUME",
-    "DBG_MAX_REMOVED",
-    "DBG_MAX_ADDED",
-    "DBG_SERVO",
-    "DBG_UPLIFT",
-    "DBG_RELIEF_TARGET",
-    "DBG_REFERENCE_YEAR",
-    "DBG_INVALID",
-    "DBG_RELIEF_SIGNAL",
-    "DBG_RIDGE_CURVATURE",
-    "DBG_RELIEF_LOW",
-  ]
-
-  func testDiagnosticStatsLayoutMatchesTheGameIndexTable() throws {
+  func testMainReadsExactlyTheStatsTheRendererProvides() throws {
     var config = SimConfig()
     config.n = 96
     config.world = calibrationWorld
-    let stats = TerrainDiagnostics().stats(Terrain(config: config, seed: 1337))
+    let provided = Set(TerrainDiagnostics().stats(Terrain(config: config, seed: 1337)).keys)
     let main = try RepoSource.probe("game/scripts/Main.gd")
-    let expected = Self.expectedLayout
+    let read = Set(try main.captures(pattern: #"stats\["([a-z_]+)"\]"#))
 
+    XCTAssertFalse(read.isEmpty, "Main.gd liest keine Kennzahl nach Namen (stats[\"…\"])")
     XCTAssertEqual(
-      stats.count, expected.count,
-      "Ausführbarer Diagnosepuffer und Vertragstabelle sind verschieden lang")
-
-    let named = try main.pairs(pattern: "const (DBG_[A-Z0-9_]+) := ([0-9]+)")
+      read.subtracting(provided), [],
+      "Main.gd liest Kennzahlen, die TerrainDiagnostics.stats nicht liefert")
     XCTAssertEqual(
-      named.map(\.0), expected,
-      "Die DBG_*-Konstanten in Main.gd stehen in anderer Reihenfolge")
-    XCTAssertEqual(
-      named.compactMap { Int($0.1) }, Array(0..<stats.count),
-      "Die DBG_*-Indizes in Main.gd müssen lückenlos und doppelfrei sein")
-
-    let declared = try main.integers(pattern: "const DEBUG_STATS_COUNT := ([0-9]+)")
-    XCTAssertEqual(
-      declared.count, 1,
-      "DEBUG_STATS_COUNT in Main.gd nicht (oder mehrfach) gefunden")
-    XCTAssertEqual(
-      declared.first, stats.count,
-      "TerrainDiagnostics.stats und DEBUG_STATS_COUNT weichen ab")
+      provided.subtracting(read), [],
+      "TerrainDiagnostics.stats liefert Kennzahlen, die Main.gd nicht anzeigt")
+    assertContains(
+      try RepoSource.probe("Extension/Sources/RiverSimGD/SimNode.swift"),
+      "@Callable func debugTerrainStats() -> VariantDictionary",
+      hint: "SimNode reicht die Kennzahlen als Dictionary Name → Wert weiter")
   }
 }
