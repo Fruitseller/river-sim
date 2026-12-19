@@ -14,6 +14,8 @@ shader_type canvas_item;
 render_mode blend_disabled;
 
 #include "res://shaders/erosion_filter.gdshaderinc"
+// Kalibrier-Fenster wie Terrain, Bänder und Ozean (Issue #264).
+#include "res://shaders/calib.gdshaderinc"
 
 uniform sampler2D height_tex : filter_linear, repeat_disable;
 uniform sampler2D protect_tex : filter_linear, repeat_disable;
@@ -93,7 +95,7 @@ void fragment() {
 		// abgetastet, damit sie nicht in Phase mit der groben Schar liegt.
 		float wslope = length(slope) * hscale / max(world_size, 1e-6);
 		float steep = mix(relief_rib_floor, 1.0,
-		                  smoothstep(relief_rib_slope_lo, max(relief_rib_slope_hi, relief_rib_slope_lo + 1e-6), wslope));
+		                  calib_window(relief_rib_slope_lo, relief_rib_slope_hi, wslope));
 		float rib_mag;
 		vec4 rib = erosion_detail_at(uv + vec2(0.37, 0.61), slope, fade_target, relief_rib_scale,
 		                             relief_rib_strength, 3, rib_mag);

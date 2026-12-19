@@ -803,6 +803,7 @@ final class WaterRenderTests: XCTestCase {
             "game/shaders/terrain.gdshader": ["grid", "lake_mask"],
             "game/shaders/water.gdshader": ["calib", "grid", "lake_mask", "value_noise"],
             "game/shaders/ocean.gdshader": ["calib", "grid", "value_noise"],
+            "game/shaders/relief_bake.gdshader": ["calib"],
             "game/shaders/corridor_common.gdshaderinc": ["grid"],
             "game/shaders/corridor.gdshaderinc": ["value_noise"],
         ]
@@ -824,12 +825,15 @@ final class WaterRenderTests: XCTestCase {
         // Umbenannte Kopien (vor #264 der Normalfall: `ribbon_hash`,
         // `corridor_grid_uv`, `cor_noise`) fängt die Signatur nicht; dafür
         // die charakteristischen Rümpfe: je einer für Wertrauschen, Gitter-
-        // Abbildung, Fenster (`calib_window`) und See-Tiefe (die alte
-        // See-Maske in water.gdshader war genau so eine inline umbenannte
-        // Kopie). Wolkenkörper und Talnebel behalten ihre Abbildung mit gegen
+        // Abbildung und See-Tiefe (die alte See-Maske in water.gdshader war
+        // genau so eine inline umbenannte Kopie), dazu das Fenster
+        // (`calib_window`) als Muster mit beliebigen Namen (relief_bake
+        // rechnete es inline nach). Wolkenkörper und Talnebel behalten ihre Abbildung mit gegen
         // 0 geklemmtem `world_size` und sind unten an `grid_uv` gepinnt.
         let bodies = ["fract(p * vec2(123.34, 345.45))", "* (n - 1.0) + 0.5) / n",
-                      "max(hi, lo + 1e-6)", "* step(sea_level, "]
+                      "* step(sea_level, "]
+        // Das Fenster mit beliebigen Namen: `smoothstep(lo, max(hi, lo + 1e-6), x)`.
+        let windowCopy = #"smoothstep\(\s*(\w+)\s*,\s*max\(\s*\w+\s*,\s*\1\s*\+\s*1e-6\s*\)"#
         let ownMapping: Set = ["game/shaders/cloud_body.gdshader", "game/shaders/valley_fog.gdshader"]
         for path in try RepoSource.files(under: "game/shaders", suffixes: [".gdshader", ".gdshaderinc"])
         where homes[path] == nil {
@@ -844,6 +848,8 @@ final class WaterRenderTests: XCTestCase {
                 XCTAssertFalse(own.contains(body),
                                "\(path) enthält den Rumpf „\(body)“ — umbenannte Kopie statt Include (#264)")
             }
+            XCTAssertTrue(try own.captures(pattern: windowCopy).isEmpty,
+                          "\(path) rechnet calib_window inline nach — Include statt Kopie (#264)")
         }
         // Die geklemmten Abbildungen rechnen `grid_uv` mit
         // `max(world_size, 1e-4)` statt `world_size`.
