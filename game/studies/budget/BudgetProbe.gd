@@ -11,12 +11,20 @@ extends "res://scripts/Main.gd"
 ##                    Ein Zustand ist eine Folge von Schaltern, z. B.
 ##                    "native-noshadow": noshadow, noterrain, noclouds,
 ##                    noocean, noriver, nodetail, nomaterial, nocanopy,
-##                    nomsaa, nossao, nofog, native (Skalierung 1),
+##                    nomsaa, nossao, nofog, notrees (Einzelbäume
+##                    ausgeblendet, der Platzierungs-Pass läuft weiter),
+##                    nodof, novalleyfog, nospray, nocorridor,
+##                    nosunbake (Geländeschatten aus den Kaskaden statt
+##                    aus der Schattenkarte, scripts/SunBake.gd), notreecast
+##                    (Bäume werfen keinen Schatten),
+##                    native (Skalierung 1),
 ##                    scale50/scale67 (bilinear), mfxs67/mfxt67/fsr167/fsr267
 ##                    (Verfahren + Prozent), grid360 (halbes PlaneMesh, nur
 ##                    alter Stand), tilesNN (Kacheln im alten Stand), am,
 ##                    rev…, …tight (Diagnose der Dreiecks-Reihenfolge).
 ##   RS_PROBE_ROUNDS  gezählte Runden (Standard 6)
+##   RS_PROBE_FIXED   Zustände in fester Reihenfolge statt je Runde gedreht
+##                    (für GPU-Spuren, die die Blöcke am Muster wiederfinden)
 const BLOCK_FRAMES := 120
 const SKIP_FRAMES := 20
 
@@ -87,6 +95,8 @@ func _probe_set(state: String) -> void:
 	var sd := state.find("shd")
 	probe_sun.directional_shadow_max_distance = float(state.substr(sd + 3, 3).to_int()) if sd >= 0 else 420.0
 	RenderingServer.directional_shadow_atlas_set_size(4096 if state.contains("atl4k") else 8192, true)
+	if sun_bake != null and sun_bake.enabled == state.contains("nosunbake"):
+		sun_bake.set_enabled(not state.contains("nosunbake"))
 	vp.scaling_3d_mode = probe_defaults["mode"]
 	vp.scaling_3d_scale = probe_defaults["scale"]
 	if state.contains("native"):
@@ -119,6 +129,24 @@ func _probe_set(state: String) -> void:
 	if env != null:
 		env.ssao_enabled = not state.contains("nossao")
 		env.fog_enabled = not state.contains("nofog")
+	# Lagen, die nach #235 dazukamen (#236 Bäume, #237 Tiefenschärfe und
+	# Talnebel, #239 Ufer, #293 Gischt).
+	if atmosphere != null:
+		var atmo := Atmosphere.enabled(render_quality)
+		if atmosphere.fog != null:
+			atmosphere.fog.visible = atmo and not state.contains("novalleyfog")
+		atmosphere.attrs.dof_blur_near_enabled = atmo and not state.contains("nodof")
+		atmosphere.attrs.dof_blur_far_enabled = atmo and not state.contains("nodof")
+	if forest_trees != null:
+		forest_trees.visible = not state.contains("notrees")
+		RenderingServer.instance_set_visible(forest_trees.lists[3]["inst"],
+			not state.contains("notreecast") and not state.contains("notrees"))
+	if spray != null and spray.mmi != null:
+		spray.mmi.visible = not state.contains("nospray")
+	if corridor != null:
+		for inst in [corridor.mi, corridor.wet_mi]:
+			if inst != null:
+				inst.visible = not state.contains("nocorridor")
 	# Im alten Stand (PlaneMesh) dieselben Kacheln im SELBEN Prozess: "tilesNN"
 	# (NN Gitterabstände je Kachel), "am" = PlaneMesh als ArrayMesh.
 	if probe_mesh_full != null:
@@ -216,7 +244,8 @@ func _probe_drawn() -> void:
 	var in_block := probe_frame % BLOCK_FRAMES
 	var n := probe_states.size()
 	var round_index := block / n
-	var state: String = probe_states[(block % n + round_index) % n]
+	var state: String = probe_states[block % n if OS.has_environment("RS_PROBE_FIXED")
+		else (block % n + round_index) % n]
 	if in_block == 0:
 		_probe_set(state)
 	elif in_block >= SKIP_FRAMES and round_index > 0:
