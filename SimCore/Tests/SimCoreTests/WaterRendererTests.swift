@@ -126,8 +126,9 @@ final class WaterRendererTests: XCTestCase {
   ///
   /// Zwei Zustände, je mit den Jahren des gelöschten GDScript-Laufs:
   /// - A wie `river_ribbons.gd`: EIN `step(4000)` nach dem Einlauf, dann der
-  ///   erste Frame; geprüft Kante je Kantenpaar, versunkene Mitte, Rang,
-  ///   Breite, Alpha-Sprung im Land-Abschnitt.
+  ///   erste Frame; geprüft Kante je Kantenpaar ALLER Bandtypen (Fluss,
+  ///   Delta, Altarm, wie die Schleife des alten Skripts), versunkene Mitte,
+  ///   dazu nur auf Fluss-Bändern Rang, Breite, Alpha-Sprung im Land-Abschnitt.
   /// - B wie `water_geometry.gd`: 1000er-Schritte, ab Jahr 20.000 je Schritt
   ///   `recomputeFlow` + Frame, bis der erste Zustand Altarm- UND Delta-Bänder
   ///   trägt (höchstens 80.000); geprüft Mündungsspalt, doppeltes Wasser und
@@ -137,15 +138,19 @@ final class WaterRendererTests: XCTestCase {
   /// Kanten-Rest 6,7e-6 (Vertrag 0,002), 0,5 % versunkene Mitten (Vertrag
   /// 10 %), Alpha-Sprung 0,35 (Vertrag 0,40); B ist Jahr 20.000 (Bänder
   /// {Fluss 119, Delta 35, Altarm 1}), Mündungsspalte 0, doppeltes Wasser 0,0.
-  /// Laufzeit 16 s (M4 Max, release), davon je ~6 s die beiden Generierungen.
-  func testProductionWorldRibbonsHoldGeometryAndHandover() {
-    func productionWorld() -> Terrain {
-      Terrain(config: SimConfig.production, seed: RenderContract.defaultSeed,
-              settleYears: SimConfig.productionSettleYears)
-    }
+  /// Laufzeit 16 s (M4 Max, release) mit zwei Generierungen; seit B einen
+  /// Klon über `WorldSnapshot` fährt, kostet nur noch eine (~6 s).
+  func testProductionWorldRibbonsHoldGeometryAndHandover() throws {
+    // EINE Generierung: B startet von einem Klon über den Speicherstand.
+    // Dass der Rundlauf bit-gleich ist, prüfen `FingerprintTests` und
+    // `WorldSnapshotTests`; A und B starten damit vom selben Zustand wie
+    // zwei getrennte Generierungen, die Generierung ist deterministisch.
+    let ribbonWorld = Terrain(
+      config: SimConfig.production, seed: RenderContract.defaultSeed,
+      settleYears: SimConfig.productionSettleYears)
+    let settled = try WorldSnapshot.encode(ribbonWorld)
 
     // A — `river_ribbons.gd`.
-    let ribbonWorld = productionWorld()
     let ribbonRender = RenderState(geometryMode: true)
     ribbonWorld.step(dtYears: 4000)
     ribbonRender.invalidate(ribbonWorld, .advanced)
@@ -169,7 +174,7 @@ final class WaterRendererTests: XCTestCase {
       "Bandmitte verschwindet unter dem Gelände")
 
     // B — `water_geometry.gd`.
-    let handoverWorld = productionWorld()
+    let handoverWorld = try WorldSnapshot.decode(settled)
     let handoverRender = RenderState(geometryMode: true)
     var now = 1.0
     var years = 0.0
@@ -207,10 +212,14 @@ final class WaterRendererTests: XCTestCase {
   // und Anhebung sind Parameter, damit die Produktionswelt mit
   // `RenderContract.heightScale`/`riverLift` rechnet statt mit Literalen.
 
-  /// Messwerte des Kanten-, Rang-, Breiten- und Glattheits-Vertrags der
-  /// Fluss-Bänder (Typ Fluss) eines gebauten Meshes.
+  /// Messwerte des Kanten-, Rang-, Breiten- und Glattheits-Vertrags eines
+  /// gebauten Meshes. Die Kante prüft jeden Bandtyp (Fluss, Delta, Altarm
+  /// laufen durch dasselbe `emitRibbon`), Rang, Breite und Alpha-Sprung nur
+  /// die Fluss-Bänder, wie im gelöschten `river_ribbons.gd`.
   struct RibbonGeometry {
     var riverStrips = 0
+    /// Delta- und Altarm-Bänder, nur auf der Kante geprüft.
+    var otherStrips = 0
     var edgePairs = 0
     /// Größter Rest je Kante: min(Überstand übers Gelände, Abstand zum
     /// Wasserspiegel) — Vertrag ≤ 0,002.
@@ -235,8 +244,9 @@ final class WaterRendererTests: XCTestCase {
       let end =
         strip + 1 < mesh.stripStarts.count
         ? Int(mesh.stripStarts[strip + 1]) : mesh.vertices.count
-      guard mesh.uv2s[start].x < Float(WaterRender.ribbonDeltaLo) else { continue }
-      out.riverStrips += 1
+      let kind = mesh.uv2s[start].x
+      let isRiver = kind < Float(WaterRender.ribbonDeltaLo)
+      if isRiver { out.riverStrips += 1 } else { out.otherStrips += 1 }
       var maximumRank: Float = 0
       var previousLandAlpha: Float?
       for vertex in stride(from: start, to: end, by: 2) {
@@ -245,9 +255,11 @@ final class WaterRendererTests: XCTestCase {
         let dx = left.x - right.x
         let dz = left.z - right.z
         let width = (dx * dx + dz * dz).squareRoot()
-        out.minimumWidth = min(out.minimumWidth, width)
-        out.maximumWidth = max(out.maximumWidth, width)
-        maximumRank = max(maximumRank, mesh.colors[vertex].z)
+        if isRiver {
+          out.minimumWidth = min(out.minimumWidth, width)
+          out.maximumWidth = max(out.maximumWidth, width)
+          maximumRank = max(maximumRank, mesh.colors[vertex].z)
+        }
         let middle = (left + right) * 0.5
         let centerX = (Double(middle.x) + half) / cellSize
         let centerZ = (Double(middle.z) + half) / cellSize
@@ -316,11 +328,12 @@ final class WaterRendererTests: XCTestCase {
             out.edgeFailures += 1
             if out.firstEdgeFailure == nil {
               out.firstEdgeFailure = String(
-                format: "Band %d, Stützpunkt %d, Kante %@ bei Zelle (%.2f, %.2f): Rest %.4f",
-                strip, vertex, side, x, z, error)
+                format: "Band %d (Typ %.2f), Stützpunkt %d, Kante %@ bei Zelle (%.2f, %.2f): Rest %.4f",
+                strip, kind, vertex, side, x, z, error)
             }
           }
         }
+        guard isRiver else { continue }
         let waterError = min(leftWaterError, rightWaterError)
         if waterError <= 0.05 {
           previousLandAlpha = nil
@@ -333,7 +346,9 @@ final class WaterRendererTests: XCTestCase {
           previousLandAlpha = mesh.colors[vertex].w
         }
       }
-      if maximumRank < Float(WaterRender.ribbonMinimumRank) { out.stripsWithoutRank += 1 }
+      if isRiver && maximumRank < Float(WaterRender.ribbonMinimumRank) {
+        out.stripsWithoutRank += 1
+      }
     }
     return out
   }
