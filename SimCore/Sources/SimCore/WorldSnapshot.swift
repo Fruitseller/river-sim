@@ -117,7 +117,12 @@ public enum WorldSnapshot {
     /// Dekodierung ignoriert unbekannte Schlüssel, die Datei lädt also
     /// weiter (Wächter
     /// `WorldSnapshotTests.testConfigWithRemovedFloodplainKeysStillDecodes`).
-    /// Ein Sprung hätte genau diese Dateien grundlos abgelehnt.
+    /// Ein Sprung hätte genau diese Dateien grundlos abgelehnt. Bewusster
+    /// Kompromiss in der Gegenrichtung: eine Datei dieses Builds trägt
+    /// ebenfalls Version 12, aber keine `floodplain*`-Schlüssel; ein Build
+    /// von vor #251 besteht die Versionsprüfung und scheitert erst beim
+    /// Dekodieren (`configDecodingFailed` statt der klaren Versionsmeldung).
+    /// Für eine lokale Einzelnutzer-App vertretbar.
     public static let version: UInt32 = 12
 
     /// Übliche Dateiendung („river-sim world").
