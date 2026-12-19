@@ -163,8 +163,8 @@ Lokal gemessen im Worktree gegen den geteilten Build-Cache des Haupt-Repos
 | `godot --headless --path game --import` | TBD |
 | `build_stamp_parity.gd` | TBD |
 | `smoke.gd` | TBD |
-| `water_geometry.gd` | TBD |
-| `river_ribbons.gd` | TBD |
+| `water_geometry.gd` (seit Issue #258 nur Marshalling, Suche bis Altarm + Delta unverändert) | 13 s (M4 Max unter Parallellast) |
+| `river_ribbons.gd` (seit Issue #258 nur Marshalling) | 7 s (M4 Max unter Parallellast) |
 | `river_spray.gd` (Issue #293; Generierung + `sim.step(4000)` wie `river_ribbons.gd`) | 6,8 s (M4 Max, `river_ribbons.gd` ebenso 6,8 s) |
 | `water_uniforms.gd` (Issue #91; keine Sim-Schritte, nur Aufbau + Textabgleich) | TBD |
 

@@ -798,7 +798,7 @@ public final class RiverRibbonRenderer {
                 // Die D8-Kette schreitet in GANZEN Zellen; der Enden-Taper
                 // (`taperTail`, 2 Zellen) fiele damit in ~0.5er-Alpha-Stufen je
                 // Segment — als Stufen sichtbar und Bruch des
-                // Glattheits-Vertrags (river_ribbons.gd: max 0.40 je Segment;
+                // Glattheits-Vertrags (WaterRendererTests: max 0.40 je Segment;
                 // gekippt auf eingelaufenen Welten, deren Läufe öfter über
                 // flache Aprons münden). Ein Mittelpunkt je Kettenglied
                 // halbiert die Schrittweite auf die der regulären Samples;
@@ -1107,7 +1107,7 @@ public final class RiverRibbonRenderer {
             // Der SEE-Fade liest die Wassersäule BILINEAR am Stützpunkt — wie
             // der Alpha-Pass die Stream-Map: nearest-cell sprang an den
             // Zellkanten des Ufersaums um bis zu ~0.5 Deckkraft in EINEM
-            // Segment (river_ribbons-Vertrag: max 0.40; auf eingelaufenen
+            // Segment (Glattheits-Vertrag: max 0.40; auf eingelaufenen
             // Welten mit vielen flachen Ponds entlang der Läufe kippte er).
             // Er wirkt auch auf dem letzten TROCKENEN Stück vor dem Ufer
             // (bilinearer Pond > 0 durch die Nachbarzelle): die Blende beginnt

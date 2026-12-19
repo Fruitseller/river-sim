@@ -201,31 +201,18 @@ public enum CalibrationRegistry {
     // MARK: water_contract — Vertragswerte der Godot-Wasser-Wächter (#92)
 
     /// Die Zahlen, gegen die `game/tests/water_geometry.gd` und
-    /// `river_ribbons.gd` prüfen. `pondContourLo` und `ribbonDeltaLo` speisen
-    /// ZUSÄTZLICH gleichnamige Uniforms in `water` — beide Zeilen lesen
-    /// dieselbe Konstante, es entsteht keine zweite Zahl. `mouthSearchCells`
-    /// ist ein Int und reist als Double; die GDScript-Seite castet zurück.
+    /// `river_ribbons.gd` prüfen. Seit Issue #258 prüfen beide nur noch
+    /// Marshalling (Typ-Kanal, Rang, Altarm-Deckkraft); die Werte, mit denen
+    /// sie die Band-Geometrie nachrechneten, sind mit dem Nachbau entfallen.
+    /// `ribbonDeltaLo` speist ZUSÄTZLICH eine gleichnamige Uniform in `water`
+    /// — beide Zeilen lesen dieselbe Konstante, es entsteht keine zweite Zahl.
     private static let waterContract: [Entry] = scalars(.waterContract, [
         ("ribbonKindRiver", WaterRender.ribbonKindRiver),
         ("ribbonKindDelta", WaterRender.ribbonKindDelta),
         ("ribbonKindOxbow", WaterRender.ribbonKindOxbow),
-        ("pondContourLo", WaterRender.pondContourLo),
-        ("lakeRawWetDepth", WaterRender.lakeRawWetDepth),
         ("oxbowMaximumOpacity", WaterRender.oxbowMaximumOpacity),
-        ("mouthSearchCells", Double(WaterRender.mouthSearchCells)),
-        ("ribbonLakeSurfaceLift", WaterRender.ribbonLakeSurfaceLift),
-        ("ribbonSeaSurfaceSink", WaterRender.ribbonSeaSurfaceSink),
         ("ribbonMinimumRank", WaterRender.ribbonMinimumRank),
-        ("ribbonMaxCrossSlope", WaterRender.ribbonMaxCrossSlope),
-        ("ribbonWaterlineLift", WaterRender.ribbonWaterlineLift),
-        ("ribbonWaterlineReach", WaterRender.ribbonWaterlineReach),
-        ("ribbonWaterlineReachMin", WaterRender.ribbonWaterlineReachMin),
-        ("ribbonWaterlineInner", WaterRender.ribbonWaterlineInner),
-        ("ribbonCenterRaiseMax", WaterRender.ribbonCenterRaiseMax),
-        ("ribbonVisibleLo", WaterRender.ribbonVisibleLo),
-        ("ribbonVisibleHi", WaterRender.ribbonVisibleHi),
         ("ribbonDeltaLo", WaterRender.ribbonDeltaLo),
-        ("ribbonJoinCoverage", WaterRender.ribbonJoinCoverage),
     ])
 
     // MARK: relief — Render-Verschiebung von Rinnen und Graten (#153)

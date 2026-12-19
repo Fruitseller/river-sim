@@ -475,8 +475,7 @@ public enum WaterRender {
     /// einen einzigen Punkt darüber werden gar nicht erst emittiert.
     public static let ribbonMinimumAlpha = 0.02
     /// Größter Deckkraft-Sprung zwischen zwei benachbarten Stützpunkten eines
-    /// Bands. Der Glattheits-Vertrag (`river_ribbons.gd`,
-    /// `WaterRendererTests`) erlaubt 0.40 je Segment; der Deckel steht mit
+    /// Bands. Der Glattheits-Vertrag (`WaterRendererTests`) erlaubt 0.40 je Segment; der Deckel steht mit
     /// Abstand darunter, damit Float-Rundung ihn nicht reißt. Er SENKT nur
     /// (s. `RiverRibbonRenderer.limitAlphaSteps`): eine quer liegende
     /// Ein-Zellen-Pfütze ließ die See-Übergabe sonst in EINEM halben
@@ -519,7 +518,7 @@ public enum WaterRender {
     /// (Sim-Höhe) über dem tiefsten Punkt stromauf, blendet das Band aus, voll
     /// ab `ribbonUphillFadeEnd`; dort malt das Raster das echte D8-Wasser
     /// (`bandCoverage`). Die Höhen bleiben unangetastet (Vertrag
-    /// `river_ribbons.gd`: jede Kante auf ihrem Gelände).
+    /// `WaterRendererTests`: jede Kante auf ihrem Gelände).
     /// 0,004 = 16 m im Physik-Maßstab (Kopf von `SimConfig`), rund zwei
     /// Bankvoll-Tiefen des Hauptlaufs (`SimConfig.meanderBeltDepthPerWidth`,
     /// 8,4 m bei 1 km Breite): Kolke und Schwellen
