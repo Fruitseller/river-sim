@@ -474,8 +474,12 @@ final class Lithology: XCTestCase {
             for k in 0..<c.count where instant.endorheicBasin[k] != .none
                                        && limited.endorheicBasin[k] != .none {
                 let full = levelInstant[k] - before[k], part = levelLimited[k] - before[k]
-                seedCells += 1
                 seedLimited += abs(part); seedInstant += abs(full)
+                // Bewegt der unbegrenzte Arm den Spiegel nicht, misst die Zelle
+                // nichts über die Ratenbegrenzung (`part == 0` läge sonst
+                // trivial „auf λ“); sie zählt nur im Weg mit.
+                guard abs(full) > 1e-12 else { continue }
+                seedCells += 1
                 if abs(part - lam * full) <= 0.01 * lam * abs(full) { seedOnLambda += 1 }
             }
             print(String(format: "[#12] Lithologie × #11 Stufenantwort Seed %u — %d Zellen, "
