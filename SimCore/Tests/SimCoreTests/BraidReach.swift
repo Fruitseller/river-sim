@@ -345,7 +345,10 @@ enum BraidReach {
                     s.erode += 1
                     s.sumErode += dh
                     let maxScour = scourCap(k)
-                    if -dh >= maxScour * (1 - 1e-9) {
+                    // Relativ UND absolut wie die Bank-Seite: `dh` trägt einen
+                    // absoluten Rundungsfehler von ~ulp(h)/2, der bei winzigem
+                    // `maxScour` die relative Toleranz übersteigt.
+                    if -dh >= maxScour * (1 - 1e-9) - 1e-12 {
                         s.erodeScourCapped += 1
                     } else if c.vegDamp[k] > 0 {
                         let cap = c.qin[k] + (-dh) / c.vegDamp[k]
