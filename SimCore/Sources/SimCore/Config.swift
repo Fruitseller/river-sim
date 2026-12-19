@@ -2143,6 +2143,11 @@ public struct SimConfig: Sendable, Codable, Equatable {
         guard world.isFinite, world > 0 else {
             return "Weltgröße \(world) ist nicht endlich und positiv"
         }
+        // Die abgeleitete Größe selbst: eine subnormale Weltgröße ist positiv,
+        // `world / (n − 1)` unterläuft aber auf 0.
+        guard cellSize > 0 else {
+            return "Zellgröße aus Weltgröße \(world) und n = \(n) unterläuft auf 0"
+        }
         guard count > 0 else { return "Gitterauflösung n = \(n) läuft über" }
         return nil
     }
