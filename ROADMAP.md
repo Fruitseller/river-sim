@@ -741,7 +741,7 @@ Messreihen `docs/dt-invariance-measurements.md`):
   diskreten Seen), aber der dokumentierte Rückfall für Konfigurationen mit hoher
   Hebung. Begründung im Config-Kommentar.
 - `floodplainAggradation` samt `floodplainEnabled` und den sechs
-  `floodplain*`-Parametern ist ENTFERNT (Issue #251; letzter Stand mit dem
+  `floodplain*`-Parametern ist ENTFERNT (Issue #251; ein Stand mit dem
   Code: `8cfec84c`). Er lag seit der Abschaltung als Referenz herum: die
   per-Zell-Aggradation fügte gemessen 2.7× Zerklüftung/Krusten hinzu. Seit
   #174 entsteht die Aue aus der lateralen Planation des Mäandergürtels
