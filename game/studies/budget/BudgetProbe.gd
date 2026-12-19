@@ -141,15 +141,19 @@ func _probe_set(state: String) -> void:
 		atmosphere.attrs.dof_blur_near_enabled = atmo and not state.contains("nodof")
 		atmosphere.attrs.dof_blur_far_enabled = atmo and not state.contains("nodof")
 	if forest_trees != null:
-		forest_trees.visible = not state.contains("notrees")
-		RenderingServer.instance_set_visible(forest_trees.lists[3]["inst"],
-			not state.contains("notreecast") and not state.contains("notrees"))
+		# Die Baumlisten sind RenderingServer-Instanzen, keine Kinder des Nodes:
+		# `visible` am Node erreicht sie nicht. Liste 3 wirft nur Schatten.
+		for i in forest_trees.lists.size():
+			RenderingServer.instance_set_visible(forest_trees.lists[i]["inst"],
+				not state.contains("notrees") and not (i == 3 and state.contains("notreecast")))
 	if spray != null and spray.mmi != null:
 		spray.mmi.visible = not state.contains("nospray")
 	if corridor != null:
-		for inst in [corridor.mi, corridor.wet_mi]:
+		# Über die Render-Lage statt `visible`: die ausblendende Fassung
+		# (prev_mi) schaltet ihr `visible` im Zeitraffer selbst.
+		for inst in [corridor.mi, corridor.wet_mi, corridor.prev_mi]:
 			if inst != null:
-				inst.visible = not state.contains("nocorridor")
+				inst.layers = 0 if state.contains("nocorridor") else 1
 	# Im alten Stand (PlaneMesh) dieselben Kacheln im SELBEN Prozess: "tilesNN"
 	# (NN Gitterabstände je Kachel), "am" = PlaneMesh als ArrayMesh.
 	if probe_mesh_full != null:
