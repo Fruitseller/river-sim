@@ -20,8 +20,15 @@ final class TreePlaceParamsTests: XCTestCase {
         // Hinter den Skalaren steht genau das Frustum-Feld. std140 legt ein
         // vec4-Array auf 16 Byte, die Skalare davor müssen also auf 16 Byte
         // enden, sonst entstünde eine Lücke, die GDScript nicht kennt.
-        let parts = block.components(separatedBy: "vec4 planes[6];")
-        XCTAssertEqual(parts.count, 2, "tree_place.glsl: `vec4 planes[6];` fehlt im Block Params")
+        let gdPlanes = try RepoSource.probe("game/scripts/ForestTrees.gd")
+            .captures(pattern: #"const PLANE_COUNT := ([0-9]+)"#)
+        XCTAssertEqual(gdPlanes.count, 1, "ForestTrees.gd: `const PLANE_COUNT` fehlt")
+        let planeCount = gdPlanes.first ?? "?"
+        // Die Puffergröße leitet ForestTrees.gd aus PARAMS und PLANE_COUNT ab
+        // (`params_bytes_size`); PLANE_COUNT muss also das Array im Block sein.
+        let parts = block.components(separatedBy: "vec4 planes[\(planeCount)];")
+        XCTAssertEqual(parts.count, 2,
+                       "tree_place.glsl: `vec4 planes[\(planeCount)];` (PLANE_COUNT aus ForestTrees.gd) fehlt im Block Params")
         XCTAssertEqual(parts.last?.trimmingCharacters(in: .whitespacesAndNewlines), "",
                        "tree_place.glsl: nach `planes` darf im Block nichts mehr folgen")
         var fields: [String] = []
