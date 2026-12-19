@@ -165,7 +165,11 @@ knapp unter den 15 min, ist aber zum Teil Runner-Streuung: dieselbe Suite auf
 `main` lief am selben Tag 462,1 s (Run 50472956783) und 776,1 s (Run
 50455975984). Liegt B auf dem Runner später als Jahr 20.000, wächst der Lauf um
 ~0,4 s je 1000 Jahre (Mac-Wert, Deckel Jahr 80.000). Die beiden Godot-Skripte
-werden dafür um die Nachrechnung leichter (Tabelle unten).
+werden dafür um die Nachrechnung leichter (Tabelle unten). Seit dem Review
+generiert der Test nur noch einmal und klont die Welt für B über
+`WorldSnapshot`: Mac 12,8 s statt 16,3 s, im Linux-Docker (`swift:6.3.3-jammy`,
+M4 Max) 12,5 s; die Runner-Zahl oben stammt noch von der Fassung mit zwei
+Generierungen.
 
 ### Godot-Vertrag (Job `godot-contract`)
 
