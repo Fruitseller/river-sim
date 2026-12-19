@@ -622,8 +622,11 @@ final class WorldSnapshotTests: XCTestCase {
         let old = try PropertyListSerialization.propertyList(from: blob, options: [], format: nil)
         let new = try PropertyListSerialization.propertyList(
             from: try encoder.encode(expected), options: [], format: nil)
-        XCTAssertEqual(old as? NSDictionary, new as? NSDictionary,
-                       "neue Plist-Struktur weicht vom Tupel-Stand ab")
+        // Erst auspacken: zwei fehlgeschlagene Casts (nil == nil) prüften
+        // sonst nichts (Review zu #319).
+        let oldDict = try XCTUnwrap(old as? NSDictionary, "Tupel-Stand ist kein Dictionary")
+        let newDict = try XCTUnwrap(new as? NSDictionary, "neue Plist ist kein Dictionary")
+        XCTAssertEqual(oldDict, newDict, "neue Plist-Struktur weicht vom Tupel-Stand ab")
         XCTAssertTrue((new as? [String: Any])?["rounding"] is [Double],
                       "rounding muss als Array fester Länge reisen")
 
