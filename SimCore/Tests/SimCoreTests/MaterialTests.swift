@@ -400,6 +400,31 @@ final class MaterialTests: XCTestCase {
                        hint: "Pixelgröße der triplanaren Materialien")
     }
 
+    /// Die Baum-Platzierung (`tree_place.glsl`, RD-Compute, #236) rechnet die
+    /// Bestände mit demselben Wertrauschen wie der Terrain-Shader. Eine
+    /// gemeinsame Datei geht dort nicht ohne Umbau: der Compute-Shader wird
+    /// beim Import vorübersetzt (`RDShaderFile`), und Godots Import sieht eine
+    /// geänderte eingebundene Datei nicht als Grund zum Neu-Import. Deshalb
+    /// vergleicht dieser Wächter die Funktionskörper (Issue #264); der
+    /// Parameter heißt im Compute-Shader `q`, weil `p` dort der
+    /// Parameter-Block ist.
+    func testTreePlacementUsesTheTerrainValueNoise() throws {
+        let terrain = try RepoSource.probe("game/shaders/terrain.gdshader")
+        let trees = try RepoSource.probe("game/shaders/tree_place.glsl")
+        func body(_ probe: SourceProbe, _ signature: String) throws -> String {
+            let pattern = NSRegularExpression.escapedPattern(for: signature) + " \\{([\\s\\S]*?)\\n\\}"
+            let found = try probe.captures(pattern: pattern)
+            XCTAssertEqual(found.count, 1, "\(signature) genau einmal")
+            return (found.first ?? "").split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        }
+        XCTAssertEqual(try body(trees, "float vhash(vec2 c)"), try body(terrain, "float vhash(vec2 c)"),
+                       "vhash in tree_place.glsl weicht vom Terrain-Shader ab")
+        let treeNoise = try body(trees, "float vnoise(vec2 q)")
+            .replacingOccurrences(of: "(q)", with: "(p)")
+        XCTAssertEqual(treeNoise, try body(terrain, "float vnoise(vec2 p)"),
+                       "vnoise in tree_place.glsl weicht vom Terrain-Shader ab")
+    }
+
     func testBridgeAndMainCarryTheMaterials() throws {
         let bridge = try RepoSource.extensionSources()
         for needle in ["out[Variant(\"cover\")]"] {

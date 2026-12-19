@@ -25,7 +25,8 @@ final class TimelapseFadeTests: XCTestCase {
     ]
 
     func testTerrainShaderReadsEveryFieldThroughItsBlend() throws {
-        let shader = try RepoSource.probe("game/shaders/terrain.gdshader")
+        // Samt Includes (#264): die Lese-Helfer liegen in lake_mask.gdshaderinc.
+        let shader = try RepoSource.shader("game/shaders/terrain.gdshader")
         for f in Self.fields {
             let prev = f.tex.replacingOccurrences(of: "_tex", with: "_prev_tex")
             assertContains(shader, "uniform sampler2D \(prev)",

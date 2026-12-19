@@ -184,7 +184,7 @@ final class WaterUniformsTests: XCTestCase {
         // Substring-Zähler ließe eine Lesung von `water_shore_lo_scaled` als
         // Lesung von `water_shore_lo` durchgehen.
         for (path, names) in Self.expectedScalars {
-            let shader = try RepoSource.probe(path)
+            let shader = try RepoSource.shader(path)  // samt Includes (#264)
             for name in names {
                 assertContains(shader, "uniform float \(name);",
                                hint: "\(path): \(name) default-frei deklariert (#92)")
@@ -193,7 +193,7 @@ final class WaterUniformsTests: XCTestCase {
             }
         }
         for (path, names) in Self.expectedColors {
-            let shader = try RepoSource.probe(path)
+            let shader = try RepoSource.shader(path)  // samt Includes (#264)
             for name in names {
                 assertContains(shader, "uniform vec3 \(name);",
                                hint: "\(path): \(name) default-frei deklariert (#92)")

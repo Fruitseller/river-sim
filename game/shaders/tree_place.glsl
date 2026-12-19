@@ -120,7 +120,8 @@ vec4 hash4(ivec2 c, uint salt) {
 	return vec4(vec3(v), float(w)) / 4294967295.0;
 }
 
-// Wertrauschen wie im Terrain-Shader (`vnoise`), für Bestände.
+// Wertrauschen wie im Terrain-Shader (`vnoise`), für Bestände; die Körper
+// hält MaterialTests.testTreePlacementUsesTheTerrainValueNoise gleich (#264).
 float vhash(vec2 c) {
 	const vec2 k = vec2(0.3183099, 0.3678794);
 	vec2 x = fract(c * k) * 17.0 + k.yx;

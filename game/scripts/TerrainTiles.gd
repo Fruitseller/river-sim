@@ -12,7 +12,7 @@ extends Node3D
 ## Raycast nichts von den Kacheln wissen müssen):
 ## - Vertices liegen in WELTkoordinaten (die Instanz steht im Ursprung). Der
 ##   Terrain-Vertex-Shader leitet seine UV wie bisher aus `VERTEX.xz` ab
-##   (`world_uv`), er sieht keinen Unterschied zum PlaneMesh.
+##   (`grid_uv`), er sieht keinen Unterschied zum PlaneMesh.
 ## - Bei Dichte 1 liegen die Vertices genau auf den Punkten des Render-Gitters
 ##   (`grid` Punkte je Seite, Abstand world_size / (grid − 1)), und jedes Quad
 ##   ist entlang der Anti-Diagonale geteilt wie Godots PlaneMesh. Die sichtbare

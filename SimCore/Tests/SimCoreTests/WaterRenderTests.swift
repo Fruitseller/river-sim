@@ -763,11 +763,62 @@ final class WaterRenderTests: XCTestCase {
         XCTAssertLessThanOrEqual(WaterRender.flowDetailIntensity(dischargeCells: 10.0, creekCells: Double.nan), 1.0)
     }
 
+    /// Issue #264: Welt → Textur, Kalibrier-Fenster, See-Maske samt
+    /// überblendeten Lesezugriffen und das Wertrauschen der Wasserflächen
+    /// stehen je EINMAL in einem Include. Jeder Shader, der sie braucht,
+    /// bindet das Include ein und definiert keine eigene Fassung — sonst
+    /// malten Band und Raster-See wieder nach zwei verschiedenen Masken.
+    /// (Wolkenkörper und Talnebel klemmen `world_size` gegen 0 und behalten
+    /// ihre eigene Abbildung; `tree_place.glsl` prüft
+    /// `MaterialTests.testTreePlacementUsesTheTerrainValueNoise`.)
+    func testSharedShaderHelpersHaveOneSource() throws {
+        let homes: [String: [String]] = [
+            "game/shaders/grid.gdshaderinc": ["vec2 grid_uv("],
+            "game/shaders/calib.gdshaderinc": ["float calib_window("],
+            "game/shaders/value_noise.gdshaderinc": ["float hash21(", "float noise2("],
+            "game/shaders/lake_mask.gdshaderinc": [
+                "float height_at(", "float hf_at(", "vec4 water_at(", "float pond_of(",
+                "float pond_at(", "float lake_gate_at(", "float lake_mask_of(", "float lake_mask_at(",
+            ],
+        ]
+        let users: [String: [String]] = [
+            "game/shaders/terrain.gdshader": ["grid", "lake_mask"],
+            "game/shaders/water.gdshader": ["calib", "grid", "lake_mask", "value_noise"],
+            "game/shaders/ocean.gdshader": ["calib", "grid", "value_noise"],
+            "game/shaders/corridor_common.gdshaderinc": ["grid"],
+        ]
+        for (path, includes) in users {
+            let own = try RepoSource.probe(path)
+            // Präprozessor-Zeilen auf dem Rohtext: die Code-Sicht der Probe
+            // behält sie nicht.
+            let raw = try RepoSource.file(path).components(separatedBy: "\n")
+                .map { $0.trimmingCharacters(in: .whitespaces) }
+            for inc in includes {
+                XCTAssertTrue(raw.contains("#include \"res://shaders/\(inc).gdshaderinc\""),
+                              "\(path) bindet \(inc).gdshaderinc ein")
+            }
+            for definitions in homes.values {
+                for definition in definitions {
+                    XCTAssertFalse(own.contains(definition),
+                                   "\(path) definiert \(definition)…) selbst — Kopie statt Include (#264)")
+                }
+            }
+        }
+        for (path, definitions) in homes {
+            let home = try RepoSource.probe(path)
+            for definition in definitions {
+                XCTAssertEqual(home.count(of: definition), 1, "\(path): \(definition)…) genau einmal")
+            }
+        }
+    }
+
     // MARK: Hilfen
 
     /// Quelltext einer anderen Schicht — s. `RepoSource` (gemeinsam mit
-    /// `RenderContractTests`).
+    /// `RenderContractTests`). Shader samt Includes (#264): Fenster-Helfer
+    /// und See-Maske liegen in gemeinsamen `*.gdshaderinc`.
     private func repoFile(_ relativePath: String) throws -> SourceProbe {
-        try RepoSource.probe(relativePath)
+        relativePath.hasSuffix(".gdshader")
+            ? try RepoSource.shader(relativePath) : try RepoSource.probe(relativePath)
     }
 }

@@ -427,7 +427,12 @@ Drei Schichten, bewusst getrennt (Begründung: `PLAN.md` §1):
    Tempo-Icons zeichnet `scripts/UiIcon.gd`, Issue #174, Wächter
    `SimCoreTests/UiContractTests.swift` und `tests/ui_layout.gd`),
    `shaders/terrain.gdshader` (Land + Raster-Wasser), `water.gdshader`
-   (Flussbänder) und `ocean.gdshader` (offenes Meer); Licht, Atmosphäre und
+   (Flussbänder) und `ocean.gdshader` (offenes Meer); was sie gemeinsam
+   rechnen (Welt → Textur `grid_uv`, `calib_window`, See-Maske samt
+   überblendeten Lesezugriffen, Wertrauschen), steht je EINMAL in
+   `shaders/grid|calib|lake_mask|value_noise.gdshaderinc` (#264, Wächter
+   `WaterRenderTests.testSharedShaderHelpersHaveOneSource`; Text-Wächter
+   lesen Shader samt Includes über `RepoSource.shader`); Licht, Atmosphäre und
    die mit allen drei geteilten Wolkenschatten (`clouds.gdshaderinc`) stellt
    `scripts/Lighting.gd` ein (feste Welt-Sonne, Issue #151, Wächter
    `tests/lighting.gd`); dieselbe Rauschquelle zeichnet seit #174 D die

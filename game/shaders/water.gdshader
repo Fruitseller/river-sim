@@ -147,12 +147,12 @@ uniform float water_corridor_lid_clearance;
 
 #include "res://shaders/corridor_common.gdshaderinc"
 
-// Kalibrier-Fenster, total auch mit Null-Uniforms (Editor-Vorschau ohne
-// SimNode, s. Deklarationsblock oben) — dasselbe Epsilon wie im
-// Terrain-Shader: Mindest-Fensterbreite, keine Kalibrier-Kopie.
-float calib_window(float lo, float hi, float x) {
-	return smoothstep(lo, max(hi, lo + 1e-6), x);
-}
+// Kalibrier-Fenster, Welt → Textur und See-Maske GENAU wie im Terrain:
+// dieselben Includes (Issue #264). Was dort als See gemalt wird, malt hier
+// niemand ein zweites Mal.
+#include "res://shaders/calib.gdshaderinc"
+#include "res://shaders/grid.gdshaderinc"
+#include "res://shaders/lake_mask.gdshaderinc"
 
 // Deckkraft dieses Stands in der Überblende: Anteil `share` an der optischen
 // Dicke −ln(1 − a). Gedeckelt (water_ribbon_fade_cap), sonst wäre sie bei
@@ -187,45 +187,8 @@ uniform float water_ribbon_steep_ripple_gain; // Kräuselung an Gefälle/Riffel
 uniform float water_ribbon_steep_specular;   // Glanz an Gefällestrecken × (1 − dies × Gefälle)
 uniform float water_ribbon_glint_gain;       // Emission des Sonnenglitzerns
 
-// Wertrauschen wie im Ozean-Shader (Hash-Konstanten sind keine Kalibrierung).
-float ribbon_hash(vec2 p) {
-	p = fract(p * vec2(123.34, 345.45));
-	p += dot(p, p + 34.345);
-	return fract(p.x * p.y);
-}
-
-float ribbon_noise(vec2 p) {
-	vec2 i = floor(p);
-	vec2 f = fract(p);
-	vec2 u = f * f * (3.0 - 2.0 * f);
-	return mix(mix(ribbon_hash(i), ribbon_hash(i + vec2(1.0, 0.0)), u.x),
-	           mix(ribbon_hash(i + vec2(0.0, 1.0)), ribbon_hash(i + vec2(1.0)), u.x), u.y);
-}
-
-// Welt-xz → Texturkoordinate des Sim-Gitters, texelzentriert wie `world_uv`
-// im Terrain-Shader (Zelle k = Texel k mit Mitte (k + ½)/grid_n).
-vec2 grid_uv(vec2 xz) {
-	float n = max(grid_n, 2.0);
-	return ((xz / world_size + 0.5) * (n - 1.0) + 0.5) / n;
-}
-
-// Wasserfeld mit derselben Zeitraffer-Blende wie `water_at` im Terrain-Shader.
-float water_g_at(vec2 uv) {
-	float g = texture(water_tex, uv).g;
-	return overlay_blend < 1.0 ? mix(texture(water_prev_tex, uv).g, g, overlay_blend) : g;
-}
-
-// See-Maske GENAU wie terrain.gdshader (height_at/hf_at/pond_at/lake_gate_at):
-// was dort als See gemalt wird, malt hier niemand ein zweites Mal.
-float lake_mask_at(vec2 uv) {
-	float h = texture(height_tex, uv).r;
-	h = height_blend < 1.0 ? mix(texture(height_prev_tex, uv).r, h, height_blend) : h;
-	float hf = texture(hf_tex, uv).r;
-	hf = overlay_blend < 1.0 ? mix(texture(hf_prev_tex, uv).r, hf, overlay_blend) : hf;
-	float pond = max(hf - h, 0.0) * step(sea_level, hf);
-	return calib_window(water_pond_contour_lo, water_pond_contour_hi, pond)
-		* calib_window(water_lake_gate_lo, water_lake_gate_hi, water_g_at(uv));
-}
+// Wertrauschen derselben Quelle wie der Ozean-Shader (Issue #264).
+#include "res://shaders/value_noise.gdshaderinc"
 
 // Kräusel-Gradient in Strömungs-Koordinaten (x längs, y quer): Rausch-Oktaven,
 // längs gestreckt und stromab verschoben. Jede Oktave blendet aus, sobald ihre
@@ -239,8 +202,8 @@ vec2 ribbon_ripple_grad(vec2 q, float footprint) {
 	for (int o = 0; o < 3; o++) {
 		vec2 p = q * freq + vec2(float(o) * 13.7, float(o) * 7.1);
 		float e = 0.08;
-		float n0 = ribbon_noise(p);
-		vec2 d = vec2(ribbon_noise(p + vec2(e, 0.0)) - n0, ribbon_noise(p + vec2(0.0, e)) - n0) / e;
+		float n0 = noise2(p);
+		vec2 d = vec2(noise2(p + vec2(e, 0.0)) - n0, noise2(p + vec2(0.0, e)) - n0) / e;
 		g += d * amp * (1.0 - calib_window(water_ocean_wave_fade_lo, water_ocean_wave_fade_hi, footprint * freq));
 		freq *= water_ocean_wave_lacunarity;
 		amp *= water_ocean_wave_gain;
@@ -319,7 +282,7 @@ void fragment() {
 	// Lineal-Kante parallel zur Zentrumslinie läuft; Glättung nach Pixelgröße
 	// (scharf in der Nähe, weich in der Übersicht, nie treppig).
 	float line = water_ribbon_waterline
-		+ (ribbon_noise(v_world.xz * water_ribbon_waterline_scale) - 0.5) * 2.0 * water_ribbon_waterline_jitter;
+		+ (noise2(v_world.xz * water_ribbon_waterline_scale) - 0.5) * 2.0 * water_ribbon_waterline_jitter;
 	float wet = smoothstep(line - aa, line + aa, across);
 	float profile = calib_window(line, 1.0, across); // 0 Wasserlinie … 1 Mitte
 	// Mit Korridor endet das Wasser an SEINER Uferlinie (CorridorProfile:
@@ -416,7 +379,7 @@ void fragment() {
 	// Strömungs-Schimmer stromab: lange, langsam wandernde Schlieren aus
 	// demselben Rauschen (Bewegung im Zeitraffer ablesbar, aber kein
 	// Streifenmuster). Ein Altarm hat KEINE Fließrichtung mehr.
-	float flow = (ribbon_noise(vec2(q.x * 0.35 - u_time * speed * 0.5, q.y * 2.2) * water_ribbon_ripple_frequency + 5.3) - 0.5) * 2.0;
+	float flow = (noise2(vec2(q.x * 0.35 - u_time * speed * 0.5, q.y * 2.2) * water_ribbon_ripple_frequency + 5.3) - 0.5) * 2.0;
 	water += flow * water_flow_shimmer_color * (1.0 - still);
 
 	// Flachwasser: das Bett scheint durch (dieselbe Deckkraft-Rampe wie das
@@ -432,18 +395,18 @@ void fragment() {
 	// der Ferne gröbere Flecken (Zellen ≥ 1 px quer). Die Faktoren sind
 	// Optik-Zahlen dieses Shaders (Seitenverhältnis der Striche), die
 	// Grundfrequenz kommt als water_foam_scale.
-	float streak_far = ribbon_noise(vec2(q.x * 0.8 - u_time * speed * 0.8, q.y * 2.8) * water_foam_scale * 0.3 + 2.7);
+	float streak_far = noise2(vec2(q.x * 0.8 - u_time * speed * 0.8, q.y * 2.8) * water_foam_scale * 0.3 + 2.7);
 	// Nah: zwei Rauschfelder multipliziert, das zweite quer sehr fein —
 	// schmale, abreißende Striche statt runder Flecken.
-	float streak_near = sqrt(ribbon_noise(vec2(q.x * 1.2 - u_time * speed, q.y * 2.4) * water_foam_scale + 9.1)
-		* ribbon_noise(vec2(q.x * 0.6 - u_time * speed, q.y * 4.0) * water_foam_scale + 4.4));
+	float streak_near = sqrt(noise2(vec2(q.x * 1.2 - u_time * speed, q.y * 2.4) * water_foam_scale + 9.1)
+		* noise2(vec2(q.x * 0.6 - u_time * speed, q.y * 4.0) * water_foam_scale + 4.4));
 	float near_w = 1.0 - smoothstep(0.3, 1.0, footprint * water_foam_scale * 8.0);
 	float streak = mix(streak_far, streak_near, near_w);
 	// Riffel: belüftete, hellere Oberfläche, entlang der Striche gebrochen.
 	water_final = mix(water_final, water_riffle_color, riffle * mix(0.4, 1.0, smoothstep(0.3, 0.7, streak)) * plateau);
 	// Gleithang: Kiesbank nur als schmale, unterbrochene Kante an der
 	// Wasserlinie (über den ganzen Lauf gezogen las sie sich als heller Saum).
-	float shoal_gate = smoothstep(0.55, 0.75, ribbon_noise(vec2(q.x * 4.0, q.y * 2.0) + 31.0));
+	float shoal_gate = smoothstep(0.55, 0.75, noise2(vec2(q.x * 4.0, q.y * 2.0) + 31.0));
 	water_final = mix(water_final, water_ribbon_shoal_color,
 		water_ribbon_shoal_mix * max(-outward, 0.0) * shoal_gate * (1.0 - smoothstep(0.0, water_ribbon_shoal_reach, profile)));
 	// Weißwasser: Schaumfahnen in Fließrichtung nur, wo die Lauf-Größen es
@@ -455,7 +418,7 @@ void fragment() {
 	// das Fenster (0,25 breit, ab Antrieb 0,15) deckte bei vollem Antrieb die
 	// halbe Fläche; jetzt schmaler, später und erst bei kräftigem Antrieb.
 	float foam_drive = clamp(whitewater + 0.5 * riffle * (1.0 - 0.5 * depth), 0.0, 1.0);
-	float blob = ribbon_noise(vec2(q.x * 2.5, q.y) * water_foam_scale * 0.5 + 17.0);
+	float blob = noise2(vec2(q.x * 2.5, q.y) * water_foam_scale * 0.5 + 17.0);
 	float foam_n = streak * 0.55 + blob * 0.45;
 	float foam = smoothstep(0.84 - 0.2 * foam_drive, 1.0 - 0.2 * foam_drive, foam_n)
 		* smoothstep(0.3, 0.85, foam_drive) * plateau * water_foam_amount * mix(0.6, 1.0, near_w);
@@ -477,8 +440,8 @@ void fragment() {
 	vec2 g_pos = v_world.xz / g_size;
 	vec2 cell = floor(g_pos);
 	float g_tick = floor(u_time * 3.0);
-	vec2 jit = vec2(ribbon_hash(cell + g_tick), ribbon_hash(cell.yx + 17.0 + g_tick)) - 0.5;
-	vec2 g_ctr = vec2(ribbon_hash(cell + 41.0 + g_tick), ribbon_hash(cell.yx + 73.0 + g_tick)) * 0.5 + 0.25;
+	vec2 jit = vec2(hash21(cell + g_tick), hash21(cell.yx + 17.0 + g_tick)) - 0.5;
+	vec2 g_ctr = vec2(hash21(cell + 41.0 + g_tick), hash21(cell.yx + 73.0 + g_tick)) * 0.5 + 0.25;
 	float g_dot = 1.0 - smoothstep(0.1, 0.3, length(fract(g_pos) - g_ctr));
 	vec3 n_glint = normalize(water_n_ws + vec3(jit.x, 0.0, jit.y) * 0.5);
 	float glint = pow(max(dot(reflect(-view_g, n_glint), normalize(corridor_sun_dir)), 0.0), 900.0)
