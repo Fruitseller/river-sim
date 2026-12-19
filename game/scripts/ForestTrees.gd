@@ -211,24 +211,47 @@ func _process(_delta: float) -> void:
 	var windows := _windows() if terrain_mat.get_shader_parameter(&"canopy_enabled") == true else []
 	RenderingServer.call_on_render_thread(_dispatch.bind(_params_bytes(swapped), windows, tex_rids))
 
+## Skalare Felder des std140-Blocks `Params` in tree_place.glsl, in
+## Byte-Reihenfolge (#265); `padN` bleibt 0, danach folgen die sechs
+## Frustum-Ebenen. Wächter: SimCoreTests/TreePlaceParamsTests.swift.
+const PARAMS := ["eye_x", "eye_y", "eye_z", "hscale",
+	"height_blend", "overlay_blend", "bake_blend", "relief_on",
+	"relief_height_code", "relief_geometry_age", "sim_year", "world_size",
+	"grid_n", "conifer_lo", "conifer_hi", "pad0",
+	"k_near", "d_near", "k_exp", "k_max",
+	"thin_exp", "tree_height", "crown_reach", "mask_lo",
+	"mask_spread", "lod_dist", "shadow_range", "shadow_margin",
+	"cap_conifer", "cap_broad", "cap_far", "cap_shadow"]
+
 ## Kamera, Blenden und Werte als std140-Block (s. `Params` im Compute-Shader).
 func _params_bytes(relief_swapped := false) -> PackedByteArray:
 	var eye := camera.global_position
 	var m := terrain_mat
 	var relief_on: bool = m.get_shader_parameter(&"relief_enabled") == true \
 		and m.get_shader_parameter(&"relief_tex") != null
-	var f := PackedFloat32Array([
-		eye.x, eye.y, eye.z, hscale,
-		_num(m, &"height_blend", 1.0), _num(m, &"overlay_blend", 1.0),
-		0.0 if relief_swapped else _num(m, &"bake_blend", 1.0), 1.0 if relief_on else 0.0,
-		_num(m, &"relief_height_code", 1.0), _num(m, &"relief_geometry_age", 1.0),
-		_num(m, &"sim_year", 0.0), world_size,
-		float(n), _num(m, &"conifer_lo", 0.3), _num(m, &"conifer_hi", 0.6), 0.0,
-		K_NEAR, D_NEAR, K_EXP, K_MAX,
-		THIN_EXP, TREE_HEIGHT, CROWN_REACH, MASK_LO,
-		MASK_SPREAD, LOD_DIST, SHADOW_RANGE, SHADOW_MARGIN,
-		float(CONIFER_CAP), float(BROAD_CAP), float(FAR_CAP), float(SHADOW_CAP),
-	])
+	var values := {
+		"eye_x": eye.x, "eye_y": eye.y, "eye_z": eye.z, "hscale": hscale,
+		"height_blend": _num(m, &"height_blend", 1.0), "overlay_blend": _num(m, &"overlay_blend", 1.0),
+		"bake_blend": 0.0 if relief_swapped else _num(m, &"bake_blend", 1.0),
+		"relief_on": 1.0 if relief_on else 0.0,
+		"relief_height_code": _num(m, &"relief_height_code", 1.0),
+		"relief_geometry_age": _num(m, &"relief_geometry_age", 1.0),
+		"sim_year": _num(m, &"sim_year", 0.0), "world_size": world_size,
+		"grid_n": float(n), "conifer_lo": _num(m, &"conifer_lo", 0.3),
+		"conifer_hi": _num(m, &"conifer_hi", 0.6),
+		"k_near": K_NEAR, "d_near": D_NEAR, "k_exp": K_EXP, "k_max": K_MAX,
+		"thin_exp": THIN_EXP, "tree_height": TREE_HEIGHT, "crown_reach": CROWN_REACH, "mask_lo": MASK_LO,
+		"mask_spread": MASK_SPREAD, "lod_dist": LOD_DIST, "shadow_range": SHADOW_RANGE,
+		"shadow_margin": SHADOW_MARGIN,
+		"cap_conifer": float(CONIFER_CAP), "cap_broad": float(BROAD_CAP),
+		"cap_far": float(FAR_CAP), "cap_shadow": float(SHADOW_CAP),
+	}
+	var f := PackedFloat32Array()
+	for field: String in PARAMS:
+		assert(field.begins_with("pad") or values.has(field), "tree_place.glsl: Feld %s fehlt" % field)
+		f.append(values.get(field, 0.0))
+	assert(values.keys().all(func(k: String) -> bool: return k in PARAMS),
+		"tree_place.glsl: unbekannte Felder in %s" % [values.keys()])
 	# Frustum mit Normalen nach außen: ein Punkt mitten im Sichtkegel muss
 	# innen liegen, sonst wird die Ebene umgedreht.
 	var inside := eye - camera.global_transform.basis.z * (camera.near + 1.0)
