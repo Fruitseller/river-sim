@@ -168,6 +168,15 @@ Die Sim-Zeit ist unberührt (114 vs. 115 ms — Rauschen), wie es sein muss.
 - `game/tests/river_ribbons.gd` — der Band-Vertrag aus #31, um die
   Wasserspiegel-Ausnahme erweitert.
 
+Seit Issue #258 prüfen die beiden Godot-Skripte nur noch das Marshalling
+(Typen, Stillwasser-Kodierung, Puffer, Physik-Neutralität). Mündungs-Abschluss,
+Overdraw und Kantenhöhen rechneten sie in GDScript nach; diese Aussagen prüft
+headless `WaterRendererTests` gegen den echten Renderer
+(`testBuiltBandsAndRasterHandOverWithoutGapOrDoubleWater`,
+`testRibbonMeshIsPODDeterministicAndPhysicsNeutral`), den Determinismus
+`RenderStateTests.testRibbonBuildIsDeterministic`. Die Spalten „mit Spalt" und
+„max. Fluss-Alpha" in §B druckt `water_geometry.gd` deshalb nicht mehr.
+
 ## H. Raster-Läufe ohne Kästen (Issue #174)
 
 Messung am 18.10.2026 auf dem M4 Max, 16 CPU-Kerne, macOS 26.7,

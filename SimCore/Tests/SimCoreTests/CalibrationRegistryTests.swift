@@ -157,23 +157,9 @@ final class CalibrationRegistryTests: XCTestCase {
             "ribbonKindRiver": .scalar(WaterRender.ribbonKindRiver),
             "ribbonKindDelta": .scalar(WaterRender.ribbonKindDelta),
             "ribbonKindOxbow": .scalar(WaterRender.ribbonKindOxbow),
-            "pondContourLo": .scalar(WaterRender.pondContourLo),
-            "lakeRawWetDepth": .scalar(WaterRender.lakeRawWetDepth),
             "oxbowMaximumOpacity": .scalar(WaterRender.oxbowMaximumOpacity),
-            "mouthSearchCells": .scalar(Double(WaterRender.mouthSearchCells)),
-            "ribbonLakeSurfaceLift": .scalar(WaterRender.ribbonLakeSurfaceLift),
-            "ribbonSeaSurfaceSink": .scalar(WaterRender.ribbonSeaSurfaceSink),
             "ribbonMinimumRank": .scalar(WaterRender.ribbonMinimumRank),
-            "ribbonMaxCrossSlope": .scalar(WaterRender.ribbonMaxCrossSlope),
-            "ribbonWaterlineLift": .scalar(WaterRender.ribbonWaterlineLift),
-            "ribbonWaterlineReach": .scalar(WaterRender.ribbonWaterlineReach),
-            "ribbonWaterlineReachMin": .scalar(WaterRender.ribbonWaterlineReachMin),
-            "ribbonWaterlineInner": .scalar(WaterRender.ribbonWaterlineInner),
-            "ribbonCenterRaiseMax": .scalar(WaterRender.ribbonCenterRaiseMax),
-            "ribbonVisibleLo": .scalar(WaterRender.ribbonVisibleLo),
-            "ribbonVisibleHi": .scalar(WaterRender.ribbonVisibleHi),
             "ribbonDeltaLo": .scalar(WaterRender.ribbonDeltaLo),
-            "ribbonJoinCoverage": .scalar(WaterRender.ribbonJoinCoverage),
         ],
         .relief: [
             "relief_scale": .scalar(ReliefRender.scale),
@@ -381,10 +367,10 @@ final class CalibrationRegistryTests: XCTestCase {
         // Main.gd (`HSCALE`, `RIVER_LIFT`), von Grep-Wächtern auf die Zahl
         // gehalten. Jetzt holt GDScript sie aus der Gruppe `contract`; welche
         // Zahl sie tragen, pinnt der Spiegel oben. Seit #214 fahren die
-        // Godot-Werkzeuge den Frame: WER die Werte selbst braucht
-        // (river_ribbons.gd rechnet die Band-Höhen nach), holt sie über die
-        // Brücke — die übrigen kapselt der Frame, für sie bleibt „keine Kopie"
-        // (kein `RIVER_LIFT`/`HSCALE`-Literal) als ganzer Vertrag.
+        // Godot-Werkzeuge den Frame; die Werte kapselt er, für die Skripte
+        // bleibt „keine Kopie" (kein `RIVER_LIFT`/`HSCALE`-Literal) als ganzer
+        // Vertrag. (river_ribbons.gd rechnete bis Issue #258 die Band-Höhen
+        // nach; die Geometrie prüfen seitdem die Swift-Wächter.)
         let main = try RepoSource.probe("game/scripts/Main.gd")
         assertContains(main, "calibration(sim, \"contract\")[\"heightScale\"]",
                        hint: "Main.gd holt die Überhöhung über die Brücke")
@@ -399,10 +385,6 @@ final class CalibrationRegistryTests: XCTestCase {
             XCTAssertFalse(script.contains("HSCALE"),
                            "\(path): Überhöhung nicht als Kopie")
         }
-        let ribbons = try RepoSource.probe("game/tests/river_ribbons.gd")
-        assertContains(ribbons, "Main.calibration(sim, \"contract\")",
-                       hint: "river_ribbons.gd rechnet Band-Höhen selbst nach "
-                           + "und holt Überhöhung und Anhebung über die Brücke")
     }
 
     func testGodotGuardsReadTheWaterContractOverTheBridge() throws {
