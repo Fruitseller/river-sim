@@ -15,10 +15,28 @@ import XCTest
 /// eingecheckten PNGs (`slices/vertical` der `.import`-Dateien) gegen `LAYERS`.
 /// Die REIHENFOLGE in den PNGs sieht er nicht: wer `LAYERS` und `SCAN_*`
 /// gemeinsam umsortiert, muss neu packen.
+///
+/// Dasselbe gilt für den WERT von `SCAN_ALBEDO_MEAN`: die PNGs sind auf ihn
+/// normiert, der Shader teilt durch ihn. Den gepackten Stand hält
+/// `MANIFEST.md` fest, und der Wächter vergleicht ihn mit dem Shader; wer die
+/// Konstante ändert, packt neu und trägt den Wert dort nach.
 final class ScanMaterialPackTests: XCTestCase {
 
     private static let script = "scripts/look/pack_scan_materials.py"
     private static let shader = "game/shaders/scan_material.gdshaderinc"
+    private static let manifest = "game/assets/materials/MANIFEST.md"
+
+    func testShaderAlbedoMeanMatchesThePackedPngs() throws {
+        let shaderMean = try RepoSource.probe(Self.shader)
+            .captures(pattern: #"const\s+float\s+SCAN_ALBEDO_MEAN\s*=\s*([-+0-9.eE]+)\s*;"#)
+        let packedMean = try Self.captures(#"Gepackt mit `SCAN_ALBEDO_MEAN = ([-+0-9.eE]+)`"#,
+                                           in: RepoSource.file(Self.manifest))
+        XCTAssertEqual(shaderMean.count, 1, "\(Self.shader): SCAN_ALBEDO_MEAN nicht genau einmal")
+        XCTAssertEqual(packedMean.count, 1, "\(Self.manifest): gepackter SCAN_ALBEDO_MEAN fehlt")
+        XCTAssertEqual(shaderMean.first.flatMap(Double.init), packedMean.first.flatMap(Double.init),
+                       "SCAN_ALBEDO_MEAN im Shader ≠ Wert, mit dem die PNGs gepackt sind: "
+                       + "neu packen und \(Self.manifest) nachtragen")
+    }
 
     func testPackLayerOrderMatchesShaderIndices() throws {
         let python = try RepoSource.file(Self.script)
@@ -51,7 +69,8 @@ final class ScanMaterialPackTests: XCTestCase {
                                          in: python).count, 1,
                        "Das Packskript liest den Vertrag nicht mehr aus dem Shader")
         // Zeilenverankert auf Code (kein führendes `#`): eine auskommentierte
-        // Zeile oder eine Docstring-Erwähnung erfüllt keinen Vertrag (#83).
+        // Zeile erfüllt keinen Vertrag (#83). Docstrings liest das Muster mit;
+        // die des Skripts nennen keine dieser Zeilen wörtlich.
         XCTAssertEqual(try Self.captures(#"(?m)^[ \t]*return float\(consts\["SCAN_ALBEDO_MEAN"\]\)"#,
                                          in: python).count, 1,
                        "Das Packskript nimmt SCAN_ALBEDO_MEAN nicht aus dem Shader")
