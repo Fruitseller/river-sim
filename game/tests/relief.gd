@@ -186,7 +186,14 @@ func _check_bake_cadence(main: Node) -> void:
 	# #172: Höhe und Overlays gleiten ebenso, jede mit ihrer eigenen Blende.
 	_check(height_faded, "Zeitraffer blendet die Höhe über")
 	_check(overlay_faded, "Zeitraffer blendet Farbe, Material und Wald über")
-	for i in 20:
+	# Jede Blende läuft ihre eigene Dauer. Die Overlay-Blende misst dafür den
+	# ECHTEN Abstand zweier Uploads (`Crossfade.start`, bis `MAX_SECONDS`
+	# 0,6 s); auf einem langsamen Runner liegt der über den 0,4 s, die 20
+	# Test-Frames hier abdecken, und die Blende endete nicht.
+	var fade_seconds: float = maxf(main.relief_fade_seconds,
+		maxf(main.height_fade.seconds, main.overlay_fade.seconds))
+	var settle_frames: int = maxi(20, ceili(fade_seconds / 0.02) + 1)
+	for i in settle_frames:
 		main.last_activity_msec = Time.get_ticks_msec()
 		main._process(0.02)
 	_check(main.relief_mix == 1.0 and main.terrain_mat.get_shader_parameter("bake_blend") == 1.0,
@@ -196,7 +203,7 @@ func _check_bake_cadence(main: Node) -> void:
 			"%s endet auf dem neuen Stand" % param)
 	_check(main.ocean_mat.get_shader_parameter("height_blend") == 1.0,
 		"Das Meer blendet die Höhe mit dem Terrain")
-	for i in 40: # zusammen mit den 20 Frames oben länger als RIBBON_FADE_SECONDS
+	for i in 40: # zusammen mit den ≥ 20 Frames oben länger als RIBBON_FADE_SECONDS
 		main.last_activity_msec = Time.get_ticks_msec()
 		main._process(0.02)
 	_check(main.ribbon_fade.mix == 1.0 and not main.river_prev_mi.visible
