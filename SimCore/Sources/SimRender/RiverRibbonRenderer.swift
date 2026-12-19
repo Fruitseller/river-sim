@@ -355,8 +355,9 @@ public final class RiverRibbonRenderer {
         // Release-Build, dort sind sie Dokumentation. Kein `precondition`:
         // der Frame-Wächter `testWaterFieldRendererHandlesEmptyTerrain` fährt
         // bewusst ein leeres Terrain (n = 0) durch den ganzen Frame, und den
-        // Band-Bau trägt dieser Fall ohne Zugriff (Review zu #325).
-        assert(terrain.cfg.gridViolation == nil && terrain.h.count == cnt
+        // Band-Bau trägt dieser Fall ohne Zugriff (Review zu #325). Das leere
+        // Terrain ist deshalb auch im Debug-Build vom Gitter-Teil ausgenommen.
+        assert((cnt == 0 || terrain.cfg.gridViolation == nil) && terrain.h.count == cnt
                && terrain.waterLevel.count == cnt && terrain.streamMap.count == cnt)
         // Die Deckung des vorigen Baus bleibt für die Übergänge stehen.
         swap(&previousCoverage, &mesh.bandCoverage)
