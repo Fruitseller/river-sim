@@ -285,8 +285,8 @@ Mutationsproben in `braidPass` (lokal, nicht eingecheckt):
 | Bänke nicht über den Spiegel (`braidBarHeight` 0) | 321 / 237 = 1.35× | 8:5 | 1018 / 656 | 15:1 | grün, Insel-Mehrheit genau auf der Schranke |
 | lineare Kapazität (`braidExponent` 1) | 410 / 237 = 1.73× | 11:2 | 1178 / 656 | 16:0 | grün |
 
-Der Wächter fängt den fehlenden Pass, eine halbierte Wirkung nur knapp, die
-Form der Kapazitätskurve gar nicht. Die Insel-Zählung liest „trocken und vom
+Der Wächter fängt den fehlenden Pass, eine halbierte Wirkung nicht (sie
+besteht knapp, s. Tabelle), die Form der Kapazitätskurve gar nicht. Die Insel-Zählung liest „trocken und vom
 Kanalnetz umschlossen", nicht „über dem Wasserspiegel".
 
 Laufzeit des Wächters (release, M4-Max-Referenz-Mac, 4 Runden alt / neu
