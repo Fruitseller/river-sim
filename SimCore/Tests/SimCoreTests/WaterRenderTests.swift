@@ -769,8 +769,10 @@ final class WaterRenderTests: XCTestCase {
     /// bindet das Include ein und definiert keine eigene Fassung — sonst
     /// malten Band und Raster-See wieder nach zwei verschiedenen Masken.
     /// (Wolkenkörper und Talnebel klemmen `world_size` gegen 0 und behalten
-    /// ihre eigene Abbildung; `tree_place.glsl` prüft
-    /// `MaterialTests.testTreePlacementUsesTheTerrainValueNoise`.)
+    /// ihre eigene Abbildung. `tree_place.glsl` ist ein vorübersetzter
+    /// Compute-Shader ohne Include und hält Kopien: Abbildung und Rauschen
+    /// pinnen `MaterialTests.testTreePlacementUsesTheGridMapping` und
+    /// `testTreePlacementUsesTheTerrainValueNoise` per Körpervergleich.)
     func testSharedShaderHelpersHaveOneSource() throws {
         let homes: [String: [String]] = [
             "game/shaders/grid.gdshaderinc": ["vec2 grid_uv("],

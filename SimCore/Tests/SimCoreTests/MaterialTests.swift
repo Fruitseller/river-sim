@@ -411,18 +411,38 @@ final class MaterialTests: XCTestCase {
     func testTreePlacementUsesTheTerrainValueNoise() throws {
         let terrain = try RepoSource.probe("game/shaders/terrain.gdshader")
         let trees = try RepoSource.probe("game/shaders/tree_place.glsl")
-        func body(_ probe: SourceProbe, _ signature: String) throws -> String {
-            let pattern = NSRegularExpression.escapedPattern(for: signature) + " \\{([\\s\\S]*?)\\n\\}"
-            let found = try probe.captures(pattern: pattern)
-            XCTAssertEqual(found.count, 1, "\(signature) genau einmal")
-            return (found.first ?? "").split(whereSeparator: \.isWhitespace).joined(separator: " ")
-        }
+        let body = shaderFunctionBody
         XCTAssertEqual(try body(trees, "float vhash(vec2 c)"), try body(terrain, "float vhash(vec2 c)"),
                        "vhash in tree_place.glsl weicht vom Terrain-Shader ab")
         let treeNoise = try body(trees, "float vnoise(vec2 q)")
             .replacingOccurrences(of: "(q)", with: "(p)")
         XCTAssertEqual(treeNoise, try body(terrain, "float vnoise(vec2 p)"),
                        "vnoise in tree_place.glsl weicht vom Terrain-Shader ab")
+    }
+
+    /// Aus demselben Grund wie oben hält die Baum-Platzierung ihre eigene
+    /// Abbildung Welt → Textur (`world_uv`); sie muss rechnerisch
+    /// `grid_uv` aus `grid.gdshaderinc` sein, sonst stehen die Bäume um bis
+    /// zu einen halben Texel versetzt zur Waldmaske (Issue #264). Verglichen
+    /// werden die Körper, mit den Feldern des Parameter-Blocks
+    /// (`p.grid.x` = `grid_n`, `p.relief.w` = `world_size`) statt der Uniforms.
+    func testTreePlacementUsesTheGridMapping() throws {
+        let grid = try RepoSource.probe("game/shaders/grid.gdshaderinc")
+        let trees = try RepoSource.probe("game/shaders/tree_place.glsl")
+        let treeMapping = try shaderFunctionBody(trees, "vec2 world_uv(vec2 xz)")
+            .replacingOccurrences(of: "p.grid.x", with: "grid_n")
+            .replacingOccurrences(of: "p.relief.w", with: "world_size")
+        XCTAssertEqual(treeMapping, try shaderFunctionBody(grid, "vec2 grid_uv(vec2 xz)"),
+                       "world_uv in tree_place.glsl weicht von grid_uv ab")
+    }
+
+    /// Körper einer Shader-Funktion (genau einmal definiert), Leerraum
+    /// zusammengefasst; für die Körpervergleiche mit `tree_place.glsl`.
+    private func shaderFunctionBody(_ probe: SourceProbe, _ signature: String) throws -> String {
+        let pattern = NSRegularExpression.escapedPattern(for: signature) + " \\{([\\s\\S]*?)\\n\\}"
+        let found = try probe.captures(pattern: pattern)
+        XCTAssertEqual(found.count, 1, "\(signature) genau einmal")
+        return (found.first ?? "").split(whereSeparator: \.isWhitespace).joined(separator: " ")
     }
 
     func testBridgeAndMainCarryTheMaterials() throws {
