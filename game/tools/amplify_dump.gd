@@ -10,7 +10,8 @@ extends SceneTree
 ## Je Takt `t`: `heights_<t>.f32` (n², Float32, Sim-Höhe 0…1),
 ## `filled_<t>.f32` (Seespiegel), `protect_<t>.u8` (Schutzmaske),
 ## `flow_<t>.u8`, `surface_<t>.rgba`, `cover_<t>.rgba`, `water_<t>.rgba`,
-## dazu einmal `meta.json` (n, Weltgröße, Überhöhung, Meeresspiegel).
+## dazu einmal `meta.json` (n, Weltgröße, Überhöhung, Meeresspiegel und die
+## Kalibrierwerte, die der Verfeinerer braucht; `amplify_run.gd` verlangt sie).
 ## Takt 0 ist der eingeschwungene Stand (FRAME_SETTLED), danach
 ## Zeitraffer-Takte wie in `Main._process`.
 
