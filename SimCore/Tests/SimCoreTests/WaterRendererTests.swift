@@ -131,15 +131,17 @@ final class WaterRendererTests: XCTestCase {
   ///   dazu nur auf Fluss-Bändern Rang, Breite, Alpha-Sprung im Land-Abschnitt.
   /// - B wie `water_geometry.gd`: 1000er-Schritte, ab Jahr 20.000 je Schritt
   ///   `recomputeFlow` + Frame, bis der erste Zustand Altarm- UND Delta-Bänder
-  ///   trägt (höchstens 80.000); geprüft Mündungsspalt, doppeltes Wasser und
+  ///   trägt (höchstens 80.000); geprüft Mündungsspalt (wie dort nur mit
+  ///   `insideOtherRiver` als Ausnahme), doppeltes Wasser und
   ///   Altarm-Kodierung.
   ///
   /// Gemessen auf dem M4 Max (macOS, 2026-12-19): A 106 Fluss-Bänder, größter
   /// Kanten-Rest 6,7e-6 (Vertrag 0,002), 0,5 % versunkene Mitten (Vertrag
   /// 10 %), Alpha-Sprung 0,35 (Vertrag 0,40); B ist Jahr 20.000 (Bänder
   /// {Fluss 119, Delta 35, Altarm 1}), Mündungsspalte 0, doppeltes Wasser 0,0.
-  /// Laufzeit 16 s (M4 Max, release) mit zwei Generierungen; seit B einen
-  /// Klon über `WorldSnapshot` fährt, kostet nur noch eine (~6 s).
+  /// Laufzeit 12,8 s (M4 Max, release), auf dem CI-Runner 23,7 s; EINE
+  /// Generierung, B fährt einen Klon über `WorldSnapshot`
+  /// (`docs/ci-measurements.md`).
   func testProductionWorldRibbonsHoldGeometryAndHandover() throws {
     // EINE Generierung: B startet von einem Klon über den Speicherstand.
     // Dass der Rundlauf bit-gleich ist, prüfen `FingerprintTests` und
