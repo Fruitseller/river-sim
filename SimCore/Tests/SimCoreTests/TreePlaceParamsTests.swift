@@ -35,7 +35,7 @@ final class TreePlaceParamsTests: XCTestCase {
         for line in parts[0].split(separator: "\n") {
             let text = line.trimmingCharacters(in: .whitespaces)
             if text.isEmpty { continue }
-            let name = try Self.captures(#"^float (\w+);$"#, in: text)
+            let name = try RepoSource.captures(#"^float (\w+);$"#, in: text)
             XCTAssertEqual(name.count, 1, "tree_place.glsl: kein float-Feld vor `planes`: \(text)")
             fields += name
         }
@@ -44,7 +44,7 @@ final class TreePlaceParamsTests: XCTestCase {
         let gd = try RepoSource.probe("game/scripts/ForestTrees.gd")
         let list = try XCTUnwrap(try gd.captures(pattern: #"(?s)const PARAMS := \[(.*?)\]"#).first,
                                  "ForestTrees.gd: PARAMS fehlt")
-        let params = try Self.captures(#""(\w+)""#, in: list)
+        let params = try RepoSource.captures(#""(\w+)""#, in: list)
         XCTAssertEqual(params, fields,
                        "PARAMS in ForestTrees.gd weicht vom Block Params in tree_place.glsl ab "
                        + "(Name oder Reihenfolge)")
@@ -55,16 +55,9 @@ final class TreePlaceParamsTests: XCTestCase {
         // in CI; ein Tippfehler im Schlüssel fiele sonst erst im Bild auf.
         let table = try XCTUnwrap(try gd.captures(pattern: #"(?s)var values := \{(.*?)\n\t\}"#).first,
                                   "ForestTrees.gd: Werte-Tabelle `var values := {…}` fehlt")
-        let keys = try Self.captures(#""(\w+)":"#, in: table)
+        let keys = try RepoSource.captures(#""(\w+)":"#, in: table)
         XCTAssertEqual(keys.count, Set(keys).count, "ForestTrees.gd: doppelter Schlüssel in `values`")
         XCTAssertEqual(Set(keys), Set(params.filter { !$0.hasPrefix("pad") }),
                        "Schlüssel von `values` in ForestTrees.gd weichen von PARAMS (ohne pad*) ab")
-    }
-
-    private static func captures(_ pattern: String, in text: String) throws -> [String] {
-        let regex = try NSRegularExpression(pattern: pattern)
-        return regex.matches(in: text, range: NSRange(text.startIndex..., in: text)).compactMap {
-            Range($0.range(at: 1), in: text).map { String(text[$0]) }
-        }
     }
 }

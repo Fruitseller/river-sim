@@ -29,6 +29,17 @@ enum RepoSource {
                              + "Kalibrierung wäre damit ungeprüft")
     }
 
+    /// Erste Capture-Gruppe (ohne Gruppe der ganze Treffer) aller Treffer von
+    /// `pattern` in `text`, in Reihenfolge. Für Rohtext ohne Sprachregel in
+    /// `SourceProbe` (`.py`, `.md`, `.import`, Ausschnitte daraus); Quelltext
+    /// mit Sprachregel fragt `SourceProbe.captures(pattern:)` auf der Code-Sicht.
+    static func captures(_ pattern: String, in text: String) throws -> [String] {
+        let regex = try NSRegularExpression(pattern: pattern)
+        return regex.matches(in: text, range: NSRange(text.startIndex..., in: text)).compactMap { m in
+            Range(m.range(at: m.numberOfRanges > 1 ? 1 : 0), in: text).map { String(text[$0]) }
+        }
+    }
+
     /// s. `file(_:)` — als `SourceProbe`, Sprache nach Dateiendung. Die Wächter
     /// matchen damit auf der Code-Sicht: eine auskommentierte Zeile der
     /// Gegenseite erfüllt keinen Vertrag mehr (Issue #83).

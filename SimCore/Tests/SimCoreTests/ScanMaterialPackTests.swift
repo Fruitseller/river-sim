@@ -35,7 +35,7 @@ final class ScanMaterialPackTests: XCTestCase {
     func testShaderAlbedoMeanMatchesTheManifest() throws {
         let shaderMean = try RepoSource.probe(Self.shader)
             .captures(pattern: #"const\s+float\s+SCAN_ALBEDO_MEAN\s*=\s*([-+0-9.eE]+)\s*;"#)
-        let packedMean = try Self.captures(#"Gepackt mit `SCAN_ALBEDO_MEAN = ([-+0-9.eE]+)`"#,
+        let packedMean = try RepoSource.captures(#"Gepackt mit `SCAN_ALBEDO_MEAN = ([-+0-9.eE]+)`"#,
                                            in: RepoSource.file(Self.manifest))
         XCTAssertEqual(shaderMean.count, 1, "\(Self.shader): SCAN_ALBEDO_MEAN nicht genau einmal")
         XCTAssertEqual(packedMean.count, 1, "\(Self.manifest): gepackter SCAN_ALBEDO_MEAN fehlt")
@@ -46,7 +46,7 @@ final class ScanMaterialPackTests: XCTestCase {
 
     func testPackLayerOrderMatchesShaderIndices() throws {
         let python = try RepoSource.file(Self.script)
-        let layers = try Self.captures(#"(?m)^\s*\("(\w+)",\s*""#, in: python)
+        let layers = try RepoSource.captures(#"(?m)^\s*\("(\w+)",\s*""#, in: python)
         XCTAssertFalse(layers.isEmpty, "\(Self.script): keine Ebene in LAYERS gefunden")
         let consts = Dictionary(
             try RepoSource.probe(Self.shader)
@@ -54,7 +54,7 @@ final class ScanMaterialPackTests: XCTestCase {
             uniquingKeysWith: { first, _ in first })
         for texture in ["scan_albedo", "scan_normal"] {
             let path = "game/assets/materials/\(texture).png.import"
-            let slices = try Self.captures(#"(?m)^slices/vertical=(\d+)$"#, in: RepoSource.file(path))
+            let slices = try RepoSource.captures(#"(?m)^slices/vertical=(\d+)$"#, in: RepoSource.file(path))
             XCTAssertEqual(slices, [String(layers.count)],
                            "\(path): Ebenenzahl der gepackten Textur ≠ \(layers.count) Ebenen in LAYERS")
         }
@@ -71,33 +71,24 @@ final class ScanMaterialPackTests: XCTestCase {
         let python = try RepoSource.file(Self.script)
         // Auf die Zuweisung selbst, nicht auf den Text: der Docstring nennt
         // den Shader ebenfalls.
-        XCTAssertEqual(try Self.captures(#"(?m)^SHADER\s*=.*("game/shaders/scan_material\.gdshaderinc")"#,
+        XCTAssertEqual(try RepoSource.captures(#"(?m)^SHADER\s*=.*("game/shaders/scan_material\.gdshaderinc")"#,
                                          in: python).count, 1,
                        "Das Packskript liest den Vertrag nicht mehr aus dem Shader")
         // Zeilenverankert auf Code (kein führendes `#`): eine auskommentierte
         // Zeile erfüllt keinen Vertrag (#83). Docstrings liest das Muster mit;
         // die des Skripts nennen keine dieser Zeilen wörtlich.
-        XCTAssertEqual(try Self.captures(#"(?m)^[ \t]*return\b.*"SCAN_ALBEDO_MEAN""#,
+        XCTAssertEqual(try RepoSource.captures(#"(?m)^[ \t]*return\b.*"SCAN_ALBEDO_MEAN""#,
                                          in: python).count, 1,
                        "Das Packskript nimmt SCAN_ALBEDO_MEAN nicht aus dem Shader")
         // Positive Bindung: die Normierung rechnet mit dem Rückgabewert von
         // `shader_contract()`, nicht mit einer eigenen Zahl. Gepinnt ist nur,
         // DASS die Normierung `albedo_mean` liest, nicht ihr Epsilon.
-        XCTAssertEqual(try Self.captures(#"(?m)^\s*albedo_mean\s*=\s*shader_contract\(\)\s*$"#, in: python).count, 1,
+        XCTAssertEqual(try RepoSource.captures(#"(?m)^\s*albedo_mean\s*=\s*shader_contract\(\)\s*$"#, in: python).count, 1,
                        "pack() holt albedo_mean nicht aus shader_contract()")
-        XCTAssertEqual(try Self.captures(#"(?m)^[ \t]*lin \*=.*\balbedo_mean\b"#,
+        XCTAssertEqual(try RepoSource.captures(#"(?m)^[ \t]*lin \*=.*\balbedo_mean\b"#,
                                          in: python).count, 1,
                        "Die Normierung rechnet nicht mit albedo_mean")
-        XCTAssertTrue(try Self.captures(#"(?m)^\s*ALBEDO_MEAN\s*=\s*[0-9.]"#, in: python).isEmpty,
+        XCTAssertTrue(try RepoSource.captures(#"(?m)^\s*ALBEDO_MEAN\s*=\s*[0-9.]"#, in: python).isEmpty,
                       "Das Packskript führt den Albedo-Mittelwert wieder als eigene Zahl")
-    }
-
-    /// Erste Capture-Gruppe (bzw. ganzer Treffer) aller Treffer, in Reihenfolge.
-    private static func captures(_ pattern: String, in text: String) throws -> [String] {
-        let regex = try NSRegularExpression(pattern: pattern)
-        let range = NSRange(text.startIndex..., in: text)
-        return regex.matches(in: text, range: range).compactMap { m in
-            Range(m.range(at: m.numberOfRanges > 1 ? 1 : 0), in: text).map { String(text[$0]) }
-        }
     }
 }
