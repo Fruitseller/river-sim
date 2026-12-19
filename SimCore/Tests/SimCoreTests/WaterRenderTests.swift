@@ -198,6 +198,12 @@ final class WaterRenderTests: XCTestCase {
                      "float dry = 1.0 - pond_contour(pond);"] {
             XCTAssertTrue(terrainOwn.contains(call), "terrain.gdshader ruft nicht mehr: \(call)")
         }
+        // Gegenseite: das Band blendet über DIESELBE See-Maske aus. Hängt an
+        // einer Zeile; eine eigene Rechnung dort ließe Band und Raster-See
+        // still auseinanderlaufen.
+        let waterOwn = try RepoSource.probe("game/shaders/water.gdshader")
+        XCTAssertEqual(waterOwn.count(of: "float lake = lake_mask_at(guv);"), 1,
+                       "water.gdshader nimmt die See-Maske nicht mehr aus lake_mask.gdshaderinc")
         assertContains(shader,
             "calib_window(water_shore_lo, water_shore_hi, max(stream, lake_gate))",
             hint: "Ufer-Saum liest WaterRender.shore*")
@@ -817,10 +823,13 @@ final class WaterRenderTests: XCTestCase {
         // pinnen die Körpervergleiche in `MaterialTests`.
         // Umbenannte Kopien (vor #264 der Normalfall: `ribbon_hash`,
         // `corridor_grid_uv`, `cor_noise`) fängt die Signatur nicht; dafür
-        // die charakteristischen Rümpfe. Wolkenkörper und Talnebel behalten
-        // ihre Abbildung mit gegen 0 geklemmtem `world_size` und sind unten
-        // an `grid_uv` gepinnt.
-        let bodies = ["fract(p * vec2(123.34, 345.45))", "* (n - 1.0) + 0.5) / n"]
+        // die charakteristischen Rümpfe: je einer für Wertrauschen, Gitter-
+        // Abbildung, Fenster (`calib_window`) und See-Tiefe (die alte
+        // See-Maske in water.gdshader war genau so eine inline umbenannte
+        // Kopie). Wolkenkörper und Talnebel behalten ihre Abbildung mit gegen
+        // 0 geklemmtem `world_size` und sind unten an `grid_uv` gepinnt.
+        let bodies = ["fract(p * vec2(123.34, 345.45))", "* (n - 1.0) + 0.5) / n",
+                      "max(hi, lo + 1e-6)", "* step(sea_level, "]
         let ownMapping: Set = ["game/shaders/cloud_body.gdshader", "game/shaders/valley_fog.gdshader"]
         for path in try RepoSource.files(under: "game/shaders", suffixes: [".gdshader", ".gdshaderinc"])
         where homes[path] == nil {
