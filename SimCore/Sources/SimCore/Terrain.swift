@@ -53,8 +53,7 @@ public enum BasinRole: UInt8, Sendable {
 /// legt den fluvialen Abtrag unter dem Eis still — seit Issue #96 über den
 /// EINEN Bett-Funnel (`erodeCell`/`depositCell` samt ihrer Fassungen), über
 /// den JEDE fluviale Bett-Bewegung schreibt: Mäander-Carve und -Ufer,
-/// Altarme, Braid-Fracht, Auen-Aggradation, Auslass-Inzision, Tropfen und
-/// Pinsel. Nur die Hangdiffusion läuft bewusst auch auf Eiszellen
+/// Altarme, Braid-Fracht, Auslass-Inzision, Tropfen und Pinsel. Nur die Hangdiffusion läuft bewusst auch auf Eiszellen
 /// (kein fluvialer Pass, s. `docs/glacier-measurements.md` §I.1).
 ///
 /// Die fluviale Makro-Inzision ist damit `outletIncision` (Flächen-Stream-Power
