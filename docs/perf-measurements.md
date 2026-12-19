@@ -3167,7 +3167,8 @@ Getrennte Prozesse streuten um ±2 ms, sobald ein fremdes Godot die GPU teilte
 je 120 Bilder in fester Reihenfolge durchläuft; die Blöcke finden sich an der
 Encoder-Zahl je Bild wieder (ohne Kaskaden 15 statt 21). Zustände:
 `base` (Karte an), `nosunbake` (Kaskaden wie vorher), `nosunbake-noshadow`
-(gar kein Schatten, die Untergrenze). „GPU-Arbeit" ist die Summe der aktiven
+(gar kein Schatten, die Untergrenze; seit der Review schaltet `noshadow`
+allein die Karte mit ab und misst dasselbe). „GPU-Arbeit" ist die Summe der aktiven
 Encoder-Zeiten über Vertex-, Fragment- und Compute-Kanal; die Kanäle laufen
 teils nebeneinander, der Bildabstand sinkt deshalb weniger als diese Summe.
 

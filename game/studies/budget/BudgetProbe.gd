@@ -16,7 +16,8 @@ extends "res://scripts/Main.gd"
 ##                    nodof, novalleyfog, nospray, nocorridor,
 ##                    nosunbake (Geländeschatten aus den Kaskaden statt
 ##                    aus der Schattenkarte, scripts/SunBake.gd), notreecast
-##                    (Bäume werfen keinen Schatten),
+##                    (Bäume werfen keinen Schatten); noshadow schaltet
+##                    Kaskaden UND Schattenkarte ab,
 ##                    native (Skalierung 1),
 ##                    scale50/scale67 (bilinear), mfxs67/mfxt67/fsr167/fsr267
 ##                    (Verfahren + Prozent), grid360 (halbes PlaneMesh, nur
@@ -95,8 +96,10 @@ func _probe_set(state: String) -> void:
 	var sd := state.find("shd")
 	probe_sun.directional_shadow_max_distance = float(state.substr(sd + 3, 3).to_int()) if sd >= 0 else 420.0
 	RenderingServer.directional_shadow_atlas_set_size(4096 if state.contains("atl4k") else 8192, true)
-	if sun_bake != null and sun_bake.enabled == state.contains("nosunbake"):
-		sun_bake.set_enabled(not state.contains("nosunbake"))
+	# "noshadow" heißt ganz ohne Sonnenschatten, also auch ohne Schattenkarte.
+	var bake_on := not (state.contains("nosunbake") or state.contains("noshadow"))
+	if sun_bake != null and sun_bake.enabled != bake_on:
+		sun_bake.set_enabled(bake_on)
 	vp.scaling_3d_mode = probe_defaults["mode"]
 	vp.scaling_3d_scale = probe_defaults["scale"]
 	if state.contains("native"):
