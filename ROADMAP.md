@@ -822,8 +822,8 @@ im Review standen, in Wächter überführt. Was seitdem gilt:
   (`SimRender.WaterUniforms` → `SimNode` → `Main.gd`), die Shader deklarieren
   sie default-frei und an Shader-Quelltext wird nur noch STRUKTUR verglichen
   (welche Stelle welche Uniform liest); die frühere Schreibweisen-Regel gilt
-  nur noch für die restlichen `glsl(_:)`-Pins (`Main.gd`-Konstanten,
-  `hscale`-Default). Seit #213 laufen alle diese Werte (Wasser, Relief,
+  nur noch für die restlichen `glsl(_:)`-Pins (`Main.gd`-Konstanten; der
+  `hscale`-Default ist seit #269 entfallen). Seit #213 laufen alle diese Werte (Wasser, Relief,
   Kronendach, Material, Wächter-Verträge, `heightScale`/`riverLift`) über EIN
   Kalibrier-Register (`SimRender.CalibrationRegistry`, Brücke
   `SimNode.calibration(group)`, `Main.apply_calibration`); `HSCALE` und

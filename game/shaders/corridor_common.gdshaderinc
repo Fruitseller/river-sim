@@ -23,7 +23,7 @@
 //    Bildpunkte und verschwindet. Das Band wächst dann quer mit dem
 //    Kameraabstand (Kartografen-Regel: Flüsse breiter zeichnen, als sie sind).
 
-uniform float corridor_hscale = 24.0;
+uniform float corridor_hscale;  // RenderContract.heightScale, setzen Main.gd und RiverCorridor.gd (default-frei, #269)
 // Richtung ZUR Sonne (Lighting.sun_direction), fürs Glitzern.
 uniform vec3 corridor_sun_dir = vec3(0.0, 1.0, 0.0);
 // Höhe des Viewports in Bildpunkten (RiverCorridor.advance). VIEWPORT_SIZE

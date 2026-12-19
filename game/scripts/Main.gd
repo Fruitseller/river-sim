@@ -44,8 +44,8 @@ const TERRAIN_DETAIL_AGE_YEARS := 100000.0
 var sim: Object
 # Höhen-Skalierung fürs Mesh: RenderContract.heightScale, kommt in `_ready`
 # über die Brücke (Gruppe `contract`, Issue #213). Bis dahin stand sie hier als
-# kopiertes Literal; nur der `hscale`-Default in terrain.gdshader bleibt als
-# Kopie für die Editor-Vorschau ohne SimNode.
+# kopiertes Literal. Auch terrain.gdshader deklariert `hscale` seit #269
+# default-frei; die Editor-Vorschau ohne SimNode zeigt flaches Gelände.
 var hscale := 0.0
 var N: int
 var world_size: float
