@@ -293,8 +293,9 @@ final class RenderFrameTests: XCTestCase {
     /// stehen die `FRAME_*`), nicht von den Rohzahl-Mustern.
     ///
     /// Grenzen: erkannt werden Zahl-Literale direkt im Aufruf
-    /// (`renderFrame(0, …)`, `brush(3, …)`, zweites Argument von `beginStep`
-    /// innerhalb einer Zeile) und Deklarationen `const`/`var FRAME_*`. Eine
+    /// (`renderFrame(0, …)`, `brush(3, …)`, genau das zweite Argument von
+    /// `beginStep`, solange das erste kein Komma enthält, innerhalb einer
+    /// Zeile) und Deklarationen `const`/`var FRAME_*`. Eine
     /// Zahl unter anderem Namen (`const SETTLED := 0`), die dann übergeben
     /// wird, sieht der Wächter nicht.
     func testGodotScriptsTakeTriggerAndToolValuesFromMain() throws {
@@ -316,7 +317,7 @@ final class RenderFrameTests: XCTestCase {
                                "\(path) deklariert eine eigene FRAME_*-Kopie — Main.FRAME_* lesen")
             }
             for pattern in [#"renderFrame\(\s*([0-9]+)"#,
-                            #"beginStep\(.*?,\s*([0-9]+)\s*[,)]"#,
+                            #"beginStep\(\s*[^,\n]*,\s*([0-9]+)\s*[,)]"#,
                             #"\bbrush\(\s*([0-9]+)"#] {
                 XCTAssertEqual(try probe.captures(pattern: pattern), [],
                                "\(path) übergibt eine Rohzahl (\(pattern)) — "
