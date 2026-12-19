@@ -177,6 +177,7 @@ varying vec4 v_profile;
 
 // Wolkenschatten (#151) laufen ohne Kante über die Bänder weiter.
 #include "res://shaders/clouds.gdshaderinc"
+#include "res://shaders/sun_bake.gdshaderinc"
 
 // Band mit Korridor (Gremium 4): Deckkraft, Kiesbank-Tönung, Kräuselung,
 // Glanz und Glitzern; Werte und Logbuch in `WaterRender`.
@@ -471,7 +472,8 @@ void fragment() {
 	ALPHA = ribbon_fade_alpha(sea_alpha * max(wet * body, bank * water_ribbon_bank_opacity)
 		* (1.0 - lake * (1.0 - delta) * (1.0 - corridor)));
 	vec3 cam_w = CAMERA_POSITION_WORLD;
-	LIGHT_VERTEX = (VIEW_MATRIX * vec4(corridor_lid_point(v_world, v_profile.y, cam_w), 1.0)).xyz;
+	vec3 lid_w = corridor_lid_point(v_world, v_profile.y, cam_w);
+	LIGHT_VERTEX = (VIEW_MATRIX * vec4(lid_w, 1.0)).xyz;
 	// Die 0.55 ist die Stillwasser-Rauheit des Altarms (nur dieser Shader kennt
 	// Stillwasser) — numerisch zufällig gleich waterOpacityShallow,
 	// KEINE WaterRender-Konstante. Das nasse Ufer glänzt matt (0.6).
@@ -501,4 +503,5 @@ void fragment() {
 	// Chrom und Eis; beide gedämpft.
 	EMISSION = vec3(0.9, 0.93, 0.97) * cloud_hit * cloud_w * (0.35 + 0.65 * fresnel)
 		+ vec3(1.0, 0.92, 0.78) * glint * water_ribbon_glint_gain;
+	SUN_BAKE_FRAGMENT(lid_w)
 }

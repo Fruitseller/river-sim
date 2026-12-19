@@ -320,7 +320,9 @@ Glas-Panels weg (A/B im selben Build, Kosten: `docs/zielbild-measurements.md`
 Mauszeiger (Aufnahmen der Kuppel ohne Maus). In eigenen Dateien stehen
 `RS_RENDER_SCALE` und `RS_SCALING` (`RenderScale.gd`, s. o.) sowie
 `RS_TILE_QUADS` (Kachelgröße) in `TerrainTiles.gd`, alle für A/B im selben
-Build. Gelände-Verfeinerung (#238):
+Build. `RS_SUN_BAKE=0` (`Main.gd`) nimmt den Geländeschatten wieder aus den
+Schattenkaskaden statt aus der Schattenkarte (`SunBake.gd`, s. Architektur).
+Gelände-Verfeinerung (#238):
 `RS_AMPLIFY=0` nimmt den alten Back-Pass (A/B im selben Build),
 `RS_AMPLIFY_DETAIL=1` lässt den Erosionsfilter je Pixel an,
 `RS_AMPLIFY_DEBUG=<1…6>` malt Abweichung bzw. Karten aufs Gelände,
@@ -437,7 +439,16 @@ Drei Schichten, bewusst getrennt (Begründung: `PLAN.md` §1):
    `scripts/Lighting.gd` ein (feste Welt-Sonne, Issue #151, Wächter
    `tests/lighting.gd`); dieselbe Rauschquelle zeichnet seit #174 D die
    Wolkenkörper über dem Kamm (`cloud_body.gdshader`, in `performance` aus),
-   die Schatten fallen entlang der Sonne von deren Basis. Tiefenschärfe als
+   die Schatten fallen entlang der Sonne von deren Basis. Den Sonnenschatten
+   des GELÄNDES zeichnen auf dem Standardweg (Verfeinerung und Einzelbäume,
+   also Forward+ ab `balanced`) nicht mehr die Schattenkaskaden:
+   `scripts/SunBake.gd` rechnet ihn einmal je Gelände-Update als Schattenhöhe
+   je Texel (`shaders/sun_bake/bake.glsl`, Compute), alle von der Sonne
+   beleuchteten Shader lesen sie über `shaders/sun_bake.gdshaderinc`. Weil
+   Godot nur die ganze Lichtformel ersetzen lässt, steht dort eine Abschrift
+   von Godots Standard-`light()` (bei einem Godot-Update neu vergleichen); die
+   Kaskaden zeichnen nur noch die Bäume. Messung und Bildvergleich:
+   `docs/perf-measurements.md` § XXI. Tiefenschärfe als
    Tilt-Shift (Fokus auf Pinselpunkt bzw. Kameraziel) und Talnebel als eigene
    transparente Lagen stellt `scripts/Atmosphere.gd` ein (Shader
    `valley_fog.gdshader`, #237). WO Fels, Schutthalden,

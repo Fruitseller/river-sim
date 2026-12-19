@@ -9,6 +9,9 @@ shader_type spatial;
 // die inverse Transponierte.
 render_mode cull_back, depth_draw_opaque, ensure_correct_normals;
 
+#define SUN_BAKE_BACKLIGHT
+#include "res://shaders/sun_bake.gdshaderinc"
+
 varying vec3 v_tint;
 varying float v_shade;
 varying float v_crown;
@@ -30,4 +33,5 @@ void fragment() {
 	SPECULAR = 0.2;
 	// Laub lässt Licht durch: Gegenlicht leuchtet die Kronenränder grün an.
 	BACKLIGHT = v_tint * 0.35 * v_crown;
+	SUN_BAKE_FRAGMENT((INV_VIEW_MATRIX * vec4(VERTEX, 1.0)).xyz)
 }

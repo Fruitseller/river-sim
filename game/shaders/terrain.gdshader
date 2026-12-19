@@ -614,6 +614,7 @@ void canopy(vec2 wp, float h, float px, vec2 f_grad, out vec3 col, out float amo
 #endif
 // Wolkenschatten (#151): gemeinsame Funktion mit Ozean und Bändern.
 #include "res://shaders/clouds.gdshaderinc"
+#include "res://shaders/sun_bake.gdshaderinc"
 // Scan-Materialien für Fels, Schutt, Kies und Sand (#237).
 #include "res://shaders/scan_material.gdshaderinc"
 
@@ -1318,4 +1319,5 @@ void fragment() {
 	// übergeben (Review zu #174 D).
 	vec3 shadow_pos = (INV_VIEW_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	ALBEDO *= cloud_light(shadow_pos, u_time);
+	SUN_BAKE_FRAGMENT(shadow_pos)
 }
