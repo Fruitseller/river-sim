@@ -119,7 +119,7 @@ final class SimCoreTests: XCTestCase {
             XCTAssertLessThan(r, 2.0, "Relief läuft weg: \(reliefs)")
         }
         // Höhen bleiben in physikalisch sinnvollen Grenzen.
-        XCTAssertLessThanOrEqual(t.maxHeight(), 1.4)
+        XCTAssertLessThanOrEqual(t.maxHeight(), SimConfig.toolCeiling)
         XCTAssertGreaterThanOrEqual(t.minHeight(), t.cfg.floor - 1e-9)
     }
 

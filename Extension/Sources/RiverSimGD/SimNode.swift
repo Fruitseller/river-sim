@@ -133,6 +133,12 @@ final class SimNode: Node {
     @Callable func gridSize() -> Int { session.config.n }
     @Callable func worldSize() -> Double { session.config.world }
     @Callable func seaLevel() -> Double { session.config.sea }
+    /// Höhenbereich der Welt (normiert): Untergrenze aus der Config der
+    /// aktuellen Welt (eine geladene Datei bringt ihre eigene mit), Obergrenze
+    /// der Werkzeug-Deckel aus SimCore. Godot plant damit die Kachel-AABBs
+    /// (Issue #254), statt die Zahlen abzuschreiben.
+    @Callable func heightFloor() -> Double { session.config.floor }
+    @Callable func heightCeiling() -> Double { SimConfig.toolCeiling }
     @Callable func currentYear() -> Double { session.year }
 
     /// Zur Bauzeit eingebrannter Stempel der Quellen (Extension/Sources +

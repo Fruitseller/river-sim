@@ -837,6 +837,15 @@ func _setup_canopy() -> void:
 		forest_trees.setup(terrain_mat, cam, world_size, N, hscale)
 		terrain_mat.set_shader_parameter("tree_instances", true)
 
+## Höhenbereich der Kachel-AABBs in Welt-Y (Issue #254): der ganze
+## Sim-Bereich (`heightFloor` … `heightCeiling`, der Pinsel reicht bis an
+## beide Enden) mal hscale, dazu die Render-Verschiebung
+## (±0,5 / relief_height_code) und das Kronendach. Die Untergrenze kommt aus
+## der Config der aktuellen Welt; `_load_world` zieht den Bereich deshalb nach.
+func _tile_height_range() -> Vector2:
+	var lift := 0.5 / maxf(relief_height_code, 1e-3) + float(canopy_calib["canopy_height"]) + 0.5
+	return Vector2(sim.heightFloor() * hscale - lift, sim.heightCeiling() * hscale + lift)
+
 func _setup_scene() -> void:
 	# Licht und Atmosphäre (#151): feste Welt-Sonne, Werte und Qualitätsstufen
 	# stehen in Lighting.gd.
@@ -870,14 +879,11 @@ func _setup_scene() -> void:
 	terrain_mat.set_shader_parameter("material_enabled", render_quality != "performance")
 	_setup_relief()
 	_setup_canopy()
-	# Höhenbereich der Kachel-AABBs: der ganze Sim-Bereich (Config.swift,
-	# −0,3 … 1,4; der Pinsel reicht bis an beide Enden) mal hscale, dazu die
-	# Render-Verschiebung (±0,5 / relief_height_code) und das Kronendach.
-	var lift := 0.5 / maxf(relief_height_code, 1e-3) + float(canopy_calib["canopy_height"]) + 0.5
 	terrain_tiles = TerrainTiles.new()
 	terrain_tiles.name = "TerrainTiles"
 	add_child(terrain_tiles)
-	terrain_tiles.build(world_size, terrain_grid, terrain_mat, -0.3 * hscale - lift, 1.4 * hscale + lift)
+	var y_range := _tile_height_range()
+	terrain_tiles.build(world_size, terrain_grid, terrain_mat, y_range.x, y_range.y)
 	# Material-Kalibrierung (#174 D); die Gewichte kommen mit jedem
 	# Overlay-Frame (`cover`, `surface`).
 	apply_calibration(sim, "material", [terrain_mat])
@@ -1632,6 +1638,8 @@ func _load_world(path: String = SAVE_PATH) -> void:
 	water_mi.position.y = sea * hscale
 	if amplifier != null:
 		amplifier.sea = sea  # Küstensaum der Verfeinerung
+	var y_range := _tile_height_range()
+	terrain_tiles.set_height_range(y_range.x, y_range.y)
 	_after_sim(FRAME_SETTLED) # Wasser-Blend 1.0 → kein Überblenden aus der alten Welt
 	_refresh_debug()
 	_set_status("Geladen: Jahr %s · pausiert" % _fmt(int(sim.currentYear())))
