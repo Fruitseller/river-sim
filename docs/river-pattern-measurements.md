@@ -373,8 +373,11 @@ je Schritt an den aktiven Zellen:
    6,0 m, P90 22,7 m über dem höheren Nachbarn; 181 erreichen die Bankhöhe aus
    #289. Zwischen zwei Fäden liegen nur 61, davon 43 hoch genug, in 43 von 8976
    Querschnitten (0,5 %). Zählt man aufgestockte Zellen mit, sind es 91
-   Querschnitte (1,0 %); in gut der Hälfte davon lag die Bank also schon vor
-   dem Pass über dem Spiegel. Dass eine Flanke wie in #289 zum eigenen Lauf
+   Querschnitte (1,0 %). Die beiden Zählungen sind keine Teilmengen
+   voneinander: aufgestockte Zellen verlängern einen Lauf und ändern damit
+   seine Flanken, ein Querschnitt der engen Zählung kann in der weiten
+   herausfallen. Die Differenz 91 − 43 zählt also nicht die Querschnitte mit
+   vorab gehobener Bank. Dass eine Flanke wie in #289 zum eigenen Lauf
    gehören muss, nimmt nur eine Mittelbank heraus (vorher 62) und keine, die
    hoch genug ist. Neu gehobene Läufe enthalten auch
    gate-geschlossene Zellen, die der Pass in Pass 3 bis
@@ -418,16 +421,20 @@ wenige (unverändert 4 %). Die Richtung der Befunde bleibt: steil baut der
 Pass mehr neue Bänke als flach, der Abstand ist sogar größer (2,7 % gegen
 9,8 % statt 11,9 % gegen 17,7 %).
 
-**Gegenprobe 100-Jahr-Schritt** (`RS_BRAID_DT=100`, nur der gemessene Schritt
-kürzer, 338 Abschnitte): Scour-Deckel 18 % statt 59 %, Bank-Deckel 0,8 % statt
+**Gegenprobe 100-Jahr-Schritt** (`RS_BRAID_DT=100`, 338 Abschnitte). Der Lauf
+fährt bis zum Messschritt Schritte zu höchstens 1000 Jahren, also bis 19.900
+neunzehnmal 1000 und einmal 900 Jahre (vor 50k und 100k entsprechend); das
+Schrittraster und damit die Welt sind andere als im 1000-Jahr-Lauf (daher 338
+statt 317 Abschnitte): Scour-Deckel 18 % statt 59 %, Bank-Deckel 0,8 % statt
 15,2 %, kein Empfänger 17,7 %, unverändert 1 % der aktiven Zellen, neu über
 Spiegel 7,77 % je Schritt, Mittelbänke im Median 1,45 m UNTER dem höheren
 Nachbarn, neue Bank zwischen Fäden in 5 von 9385 Querschnitten (0,1 %; mit
 aufgestockten 23, 0,2 %). Je 1000 Jahre gerechnet setzt der Pass dabei dreimal
 so viel um (Ablagerung +5,6 statt +1,9 m). Das passt zum benannten
 Schrittweiten-Rest des Scour-Deckels (AGENTS.md), belegt ihn aber nicht: der
-gemessene Schritt folgt auf eine Geschichte aus 1000-Jahr-Schritten und muss
-nicht repräsentativ sein, und auch der Bank-Deckel greift kaum noch. Ein
+gemessene Schritt folgt auf eine Geschichte aus Schritten bis 1000 Jahre in
+einem anderen Raster, gemessen wird also eine andere Welt, und der Schritt muss
+nicht repräsentativ sein; auch der Bank-Deckel greift kaum noch. Ein
 Vergleich 10 × 100 gegen 1 × 1000 Jahre aus demselben Startzustand fehlt.
 
 **Folgerung für Schritt 2.** Ein Energie-Gate, das `braidPass` nach ω
