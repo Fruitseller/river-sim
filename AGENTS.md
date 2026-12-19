@@ -907,10 +907,13 @@ dendritischen Zubringer und Seen. Die Grenze ist die Wassersäule
 `WaterRender.lakeRawWetDepth`: darunter malt nur die Geometrie, darüber nur das
 Raster. Wer eine der beiden Seiten verschiebt, bekommt entweder einen Spalt oder
 doppeltes Wasser; das prüft `WaterRendererTests` headless gegen den echten
-Renderer. Die Godot-Wächter `game/tests/water_geometry.gd` und
-`river_ribbons.gd` prüfen seit Issue #258 nur noch, was über die Brücke kommt
-(Puffer vollständig und stimmig, Typ-Kanal, Rang, Dirty-Vertrag); sie rechnen
-keine Renderer-Logik in GDScript nach. Wer eine Geometrie-Prüfung braucht,
+Renderer, auf den Kalibrierwelten und auf der Welt der Brücke
+(`testProductionWorldRibbonsHoldGeometryAndHandover`: `SimConfig.production`,
+Seed, Einlauf und Jahre der früheren Godot-Läufe). Die Godot-Wächter
+`game/tests/water_geometry.gd` und `river_ribbons.gd` prüfen seit Issue #258
+nur noch, was über die Brücke kommt (Puffer vollständig und stimmig,
+Typ-Kanal, Rang, Dirty-Vertrag); sie rechnen keine Renderer-Logik in GDScript
+nach. Wer eine Geometrie-Prüfung braucht,
 schreibt sie als Swift-Test gegen `RiverRibbonRenderer`.
 
 Das offene Meer ist eine dritte, rein visuelle Fläche (`ocean.gdshader`). Sie

@@ -152,6 +152,17 @@ Gegenprobe auf 24 weiteren Seeds läuft hinter `RS_MEASURE`
 (`testBraidingForkSpreadDiagnostic`, gemessen 144 s auf dem M4-Max-Referenz-Mac,
 release, unter Fremdlast mit Load 3…6).
 
+**Nachtrag #258 (Band-Geometrie auf der Produktionswelt):**
+`WaterRendererTests.testProductionWorldRibbonsHoldGeometryAndHandover` übernimmt
+die Geometrie-Prüfungen, die bis #258 `river_ribbons.gd` und `water_geometry.gd`
+in GDScript auf der Welt der Brücke rechneten (n = 720, `SimConfig.production`,
+3000 J. Einlauf, Seed 1337; Zustand A nach `step(4000)`, Zustand B im ersten
+Jahr ab 20.000 mit Altarm- und Delta-Bändern, auf dem Mac Jahr 20.000).
+Laufzeit **16,3 s** (release, M4-Max-Referenz-Mac), davon je ~6 s die beiden
+Generierungen. Auf dem 4-Kern-Runner nicht gemessen; liegt B dort später, wächst
+der Lauf um ~0,4 s je 1000 Jahre (Deckel Jahr 80.000). Die beiden Godot-Skripte
+werden dafür um die Nachrechnung leichter (Tabelle unten).
+
 ### Godot-Vertrag (Job `godot-contract`)
 
 Lokal gemessen im Worktree gegen den geteilten Build-Cache des Haupt-Repos

@@ -800,7 +800,8 @@ public final class RiverRibbonRenderer {
                 // Segment — als Stufen sichtbar und Bruch des
                 // Glattheits-Vertrags (WaterRendererTests: max 0.40 je Segment;
                 // gekippt auf eingelaufenen Welten, deren Läufe öfter über
-                // flache Aprons münden). Ein Mittelpunkt je Kettenglied
+                // flache Aprons münden — die deckt
+                // `testProductionWorldRibbonsHoldGeometryAndHandover`). Ein Mittelpunkt je Kettenglied
                 // halbiert die Schrittweite auf die der regulären Samples;
                 // den Spiegel bestimmt `applyWaterHandover` pro Stützpunkt
                 // ohnehin selbst.
@@ -1108,7 +1109,9 @@ public final class RiverRibbonRenderer {
             // der Alpha-Pass die Stream-Map: nearest-cell sprang an den
             // Zellkanten des Ufersaums um bis zu ~0.5 Deckkraft in EINEM
             // Segment (Glattheits-Vertrag: max 0.40; auf eingelaufenen
-            // Welten mit vielen flachen Ponds entlang der Läufe kippte er).
+            // Welten mit vielen flachen Ponds entlang der Läufe kippte er,
+            // Wächter dort: `WaterRendererTests.
+            // testProductionWorldRibbonsHoldGeometryAndHandover`).
             // Er wirkt auch auf dem letzten TROCKENEN Stück vor dem Ufer
             // (bilinearer Pond > 0 durch die Nachbarzelle): die Blende beginnt
             // damit stetig VOR der nass/trocken-Zellkante statt auf ihr.
