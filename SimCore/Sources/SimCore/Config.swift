@@ -223,12 +223,13 @@ public struct SimConfig: Sendable, Codable, Equatable {
     //   Berge); die Alterung selbst bleibt intakt.
     // RÜCKWIRKUNG auf bestehende Wächter (Details: die Kommentare an den
     // gepinnten Stellen und docs/lithology-measurements.md §E): die
-    // Mechanik-Wächter von #11 (`EndorheicEvaporation`) und der Braiding-A/B
-    // (`testBraidingBuildsBars`) pinnen das Feld AUS — sie prüfen ihre Mechanik an
-    // einem konkreten Becken bzw. an einer Seed-Mehrheit, und beides entscheidet
-    // die Lithologie mit. Dass die Mechaniken MIT Feld intakt bleiben, ist eigens
-    // gemessen (`Lithology.testEndorheicMechanicsSurviveLithology`; Braiding mit
-    // Feld: Bank-Fläche 177/106 gegen 132/119 uniform, also stärkerer Kontrast).
+    // Mechanik-Wächter von #11 (`EndorheicEvaporation`) pinnen das Feld AUS — sie
+    // prüfen ihre Mechanik an einem konkreten Becken, und welches das ist,
+    // entscheidet die Lithologie mit. Dass die Mechanik MIT Feld intakt bleibt,
+    // ist eigens gemessen (`Lithology.testEndorheicMechanicsSurviveLithology`).
+    // Der Braiding-Wächter (`testBraidingBuildsBars`) pinnte das Feld bis #279
+    // ebenfalls aus und läuft seitdem mit ihm (Gabel-Messung: Inseln mit/ohne
+    // Pass 443/237 mit Feld und Verdunstung, 384/182 ohne beide).
     // NICHT gemessen (offener Punkt, s. docs/lithology-measurements.md §F): die
     // Gegenprobe in PRODUKTIONSAUFLÖSUNG (n=832) und über mehrere Seeds. Alle
     // Zahlen hier stammen aus n=160/192/256.

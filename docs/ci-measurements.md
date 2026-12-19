@@ -135,6 +135,21 @@ dabei fremde Agenten-Last auf der Maschine, Load 6…8). Spannen: alt
 der Arm ging, weil seine Schranke nichts mehr prüfte (`docs/glacier-measurements.md`
 §M „Der Mechanik-Wächter bei 50k“).
 
+**Nachtrag #279 (Braiding-Wächter als Gabel):**
+`RiverDynamicsTests.testBraidingBuildsBars` misst je Seed drei Gabeln à
+16 Schritte statt zwei getrennte 30k-Läufe zu vergleichen. Laufzeit im Median
+**12,9 s → 21,3 s** (+8,4 s, +65 %; release, M4-Max-Referenz-Mac, 4 Runden
+alt/neu abwechselnd, dabei fremde Agenten-Last, Load 2…6). Spannen: alt
+12,5…13,7 s, neu 20,2…22,7 s. Auf dem Runner brauchte die alte Fassung 27,1 s
+(Lauf auf `main` vom 2026-12-19); mit demselben Faktor sind dort rund 45 s zu
+erwarten, also etwa +18 s auf einen Suite-Schritt von rund 12,5 min (+2,4 %).
+Das ist ein Budget-Posten: die Suite steht damit bei rund 12,8 von 15 min. Den
+Preis zahlt der Wächter dafür, dass er unter Produktionsphysik (mit #11 und
+#12) trennt, statt auf einer Seed-Mehrheit zu stehen, die in jeder dritten
+Realisierung reißt (`docs/endorheic-evaporation-measurements.md` §F). Die
+Gegenprobe auf 24 weiteren Seeds läuft hinter `RS_MEASURE`
+(`testBraidingForkSpreadDiagnostic`, rund 200 s).
+
 ### Godot-Vertrag (Job `godot-contract`)
 
 Lokal gemessen im Worktree gegen den geteilten Build-Cache des Haupt-Repos

@@ -449,10 +449,10 @@ Verdunstung noch aus dem Zufluss deckt. Messreihen:
   (Vegetations-Ziel × (1 − Kruste)).
 - Offen: Sediment-Haushalt der Playa (Evaporite/Schwemmfächer), seed-breite
   Luv/Lee-Messreihe für `endorheicAridity`, Nachmessen der Spätphase nach dem
-  Zufluss-Fix (s. Doku §E) — und die **Wechselwirkung mit dem Braiding**:
-  `testBraidingBuildsBars` pinnt den Wasserhaushalt aus, weil die Bank-Fläche an
-  der Wasserfläche hängt (an=124/aus=84 statt 160/81, Seeds 6:5 statt 9:3 — der
-  Pass bleibt stärker als ohne, aber die Seed-Mehrheit reißt).
+  Zufluss-Fix (s. Doku §E). Die **Wechselwirkung mit dem Braiding** ist
+  geschlossen (#279): `testBraidingBuildsBars` misst eine Gabel aus gemeinsamem
+  Zustand statt zweier Langläufe und läuft mit Wasserhaushalt und Gesteinsfeld
+  (Inseln 443 / 237, Seeds 12 : 1; Doku §F).
 
 **Lithologie-Feld — ERLEDIGT (Aug 2026, Issue #12):** die Erodierbarkeit ist nicht
 mehr global. Ein deterministisches, seed-abhängiges Gesteinsfeld
