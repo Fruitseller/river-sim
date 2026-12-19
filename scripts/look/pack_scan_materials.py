@@ -134,7 +134,7 @@ def pack(src: Path, dst: Path):
         Image.fromarray(arr, "RGBA").save(dst / fname, optimize=True)
         sha = hashlib.sha256((dst / fname).read_bytes()).hexdigest()
         print(f"{fname}: {(dst / fname).stat().st_size / 1e6:.1f} MB  sha256 {sha}")
-    print(f"Gepackt mit `SCAN_ALBEDO_MEAN = {albedo_mean:g}` (Zeile für MANIFEST.md)")
+    print(f"Gepackt mit `SCAN_ALBEDO_MEAN = {albedo_mean!r}` (Zeile für MANIFEST.md)")
     print("Quellen:")
     for f in used:
         print(f"  {hashlib.sha256(f.read_bytes()).hexdigest()}  {f.relative_to(src)}")
