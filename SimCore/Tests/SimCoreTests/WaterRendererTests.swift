@@ -407,16 +407,26 @@ final class WaterRendererTests: XCTestCase {
       let last = end - 2
       var cell = cellIndex(mesh.vertices[last], mesh.vertices[last + 1], terrain)
       if isMouthWater(terrain, cell) { continue }
-      // Ein Zubringer, der in das Band eines größeren Laufs mündet
-      // (`WaterRender.ribbonJoinSearchCells`), endet in diesem, und das andere
-      // Band trägt das Wasser weiter. Gezählt wird dafür nur ein FREMDES
-      // Fluss-Band (wie früher `_inside_other_river` in water_geometry.gd),
-      // sonst hielte ein Band ohne Enden-Taper sich selbst für den
-      // Zusammenfluss. Gesucht wird es in `ribbonJoinOverlapCells` Zellen um
-      // die Endzelle: so weit läuft der Zubringer über den Eintritt hinaus,
-      // und an seinen eigenen Zellen überdeckt er im Max-Feld `bandCoverage`
-      // den Hauptlauf oft (gemessen 0,78 eigen neben 0,77 … 1,0 fremd).
-      // Das eigene Band ist der häufigste `bandOwner` entlang der Mittellinie.
+      // Kein Spalt, wenn ein ANDERES Band das Ende aufnimmt; das eigene zählt
+      // nie, sonst hielte ein Band ohne Enden-Taper sich selbst für den
+      // Zusammenfluss. Das Max-Feld `bandCoverage` taugt dafür allein nicht:
+      // an seinen eigenen Zellen überdeckt der Zubringer den Hauptlauf. Zwei
+      // Fälle, je mit eigener Prüfung:
+      // 1. Der Lauf blendet auf Deckkraft 0 aus und geht als nächster Strip
+      //    weiter (derselbe Kanal), oder sein Ende liegt in einem fremden
+      //    Band: `insideOtherRiver`, geometrisch, nur der eigene STRIP
+      //    ausgenommen (Port von `_inside_other_river` aus water_geometry.gd).
+      // 2. Ein Zubringer mündet in einen größeren Lauf
+      //    (`WaterRender.ribbonJoin*`) und läuft `ribbonJoinOverlapCells`
+      //    über den Eintritt hinaus, bei schmalem Hauptlauf bis neben dessen
+      //    Band (Kalibrierwelt: fremd 0,77 … 1,0 in 1–2 Zellen). Gesucht wird
+      //    deshalb in diesem Umkreis eine Zelle, die ein FREMDER Kanal
+      //    (`bandOwner`, eigener Kanal = häufigster Besitzer entlang der
+      //    Mittellinie) zu `ribbonJoinCoverage` deckt.
+      let endPoint = (mesh.vertices[last] + mesh.vertices[last + 1]) * 0.5
+      if insideOtherRiver(mesh, ownStrip: strip, point: endPoint, cellSize: terrain.cfg.cellSize) {
+        continue
+      }
       var votes: [Int32: Int] = [:]
       for vertex in stride(from: start, to: end, by: 2) {
         let owner = mesh.bandOwner[cellIndex(mesh.vertices[vertex], mesh.vertices[vertex + 1], terrain)]
@@ -447,6 +457,93 @@ final class WaterRendererTests: XCTestCase {
       }
     }
     return out
+  }
+
+  /// Selbsttest für `insideOtherRiver` (Port von
+  /// `_check_inside_other_river_guard` aus water_geometry.gd): das eigene
+  /// Band, schwach deckende Segmente (< `ribbonJoinCoverage`), unsichtbare
+  /// Quellenanfänge, degenerierte Nullbreiten und Punkte hinter dem offenen
+  /// Bandende dürfen die Spaltprüfung nicht überspringen; ein deckendes
+  /// Fremdsegment schon.
+  func testInsideOtherRiverIgnoresOwnWeakAndDegenerateBands() {
+    let cs = 2.0
+    func v(_ x: Float, _ z: Float) -> SIMD3<Float> { SIMD3(x, 0, z) }
+    let low = Float(WaterRender.ribbonJoinCoverage) * 0.5
+    let vertices: [SIMD3<Float>] = [
+      // Strip 0 (eigen): voll deckend am Ursprung.
+      v(0, -2), v(0, 2), v(4, -2), v(4, 2),
+      // Strip 1: fremd, aber schwach deckend.
+      v(0, -2), v(0, 2), v(4, -2), v(4, 2),
+      // Strip 2: fremd, Quellenanfang (Breite 0, Deckkraft 0) bei x = 6,
+      // deckendes Segment ab x = 14 … 18 (der Quellenpunkt liegt außerhalb
+      // dessen Überhangs hw + cs).
+      v(6, 0), v(6, 0), v(14, -2), v(14, 2), v(18, -2), v(18, 2),
+      // Strip 3: fremd, Deckkraft 1, aber Halbbreite 0 bei x = 30 … 34.
+      v(30, 0), v(30, 0), v(34, 0), v(34, 0),
+    ]
+    let alphas: [Float] = [1, 1, 1, 1, low, low, low, low, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1]
+    let mesh = RibbonMesh(
+      vertices: vertices, colors: alphas.map { SIMD4(0.5, 0.5, 1, $0) },
+      uv2s: Array(repeating: SIMD2(Float(WaterRender.ribbonKindRiver), 0), count: vertices.count),
+      stripStarts: [0, 4, 8, 14])
+    XCTAssertFalse(insideOtherRiver(mesh, ownStrip: 0, point: v(2, 0), cellSize: cs),
+                   "eigenes oder zu schwach deckendes Band")
+    XCTAssertFalse(insideOtherRiver(mesh, ownStrip: 0, point: v(6, 0), cellSize: cs),
+                   "unsichtbarer Quellenanfang (Deckkraft 0, Breite 0)")
+    XCTAssertFalse(insideOtherRiver(mesh, ownStrip: 0, point: v(19.5, 0), cellSize: cs),
+                   "Punkt hinter offenem Bandende")
+    XCTAssertFalse(insideOtherRiver(mesh, ownStrip: 0, point: v(32, 0), cellSize: cs),
+                   "degeneriertes Band mit Halbbreite 0")
+    XCTAssertTrue(insideOtherRiver(mesh, ownStrip: 0, point: v(16, 1), cellSize: cs),
+                  "gedeckter Zusammenfluss im Hauptlauf")
+  }
+
+  /// Liegt `point` in einem ANDEREN Fluss-Strip als `ownStrip`, der dort zu
+  /// mindestens `ribbonJoinCoverage` deckt? Port von `_inside_other_river`
+  /// (water_geometry.gd, bis #258): Spiegelbild von
+  /// `RiverRibbonRenderer.stampCoverage` und `joinPath`, Segment zwischen zwei
+  /// Kantenpaaren mit linear interpolierter Halbbreite und Deckkraft, halbe
+  /// Zelle Längsüberhang an offenen Enden. QUER gilt `hw + cellSize` statt
+  /// `hw + halbe Zelle`: gefragt ist der exakte Endpunkt, `stampCoverage`
+  /// urteilt über Zellmitten. Unsichtbare Quellenanfänge (Halbbreite 0) und
+  /// schwach deckende Ausläufer zählen nicht.
+  func insideOtherRiver(_ mesh: RibbonMesh, ownStrip: Int, point: SIMD3<Float>,
+                        cellSize: Double) -> Bool {
+    let px = Double(point.x), pz = Double(point.z)
+    let join = Float(WaterRender.ribbonJoinCoverage)
+    for strip in mesh.stripStarts.indices where strip != ownStrip {
+      let from = Int(mesh.stripStarts[strip])
+      guard mesh.uv2s[from].x == Float(WaterRender.ribbonKindRiver) else { continue }
+      let to = strip + 1 < mesh.stripStarts.count ? Int(mesh.stripStarts[strip + 1]) : mesh.vertices.count
+      for q in stride(from: from, to: to - 3, by: 2) {
+        let a0 = mesh.colors[q].w, a1 = mesh.colors[q + 2].w
+        if max(a0, a1) < join { continue }
+        func halfWidth(_ v: Int) -> Double {
+          let dx = Double(mesh.vertices[v].x - mesh.vertices[v + 1].x)
+          let dz = Double(mesh.vertices[v].z - mesh.vertices[v + 1].z)
+          return (dx * dx + dz * dz).squareRoot() * 0.5
+        }
+        let hw0 = halfWidth(q), hw1 = halfWidth(q + 2)
+        if max(hw0, hw1) <= 0 { continue }
+        let m0x = Double(mesh.vertices[q].x + mesh.vertices[q + 1].x) * 0.5
+        let m0z = Double(mesh.vertices[q].z + mesh.vertices[q + 1].z) * 0.5
+        let dx = Double(mesh.vertices[q + 2].x + mesh.vertices[q + 3].x) * 0.5 - m0x
+        let dz = Double(mesh.vertices[q + 2].z + mesh.vertices[q + 3].z) * 0.5 - m0z
+        let len2 = dx * dx + dz * dz
+        let tRaw = len2 > 1e-12 ? ((px - m0x) * dx + (pz - m0z) * dz) / len2 : 0
+        let overhang = len2 > 1e-12 ? 0.5 * cellSize / len2.squareRoot() : 0
+        if q == from && tRaw < -overhang { continue }
+        if q + 2 == to - 2 && tRaw > 1 + overhang { continue }
+        let t = min(max(tRaw, 0), 1)
+        let alpha = Double(a0) + (Double(a1) - Double(a0)) * t
+        let hw = hw0 + (hw1 - hw0) * t
+        let ex = px - (m0x + dx * t), ez = pz - (m0z + dz * t)
+        if alpha >= Double(join), hw > 0, (ex * ex + ez * ez).squareRoot() <= hw + cellSize {
+          return true
+        }
+      }
+    }
+    return false
   }
 
   func assertBandRasterHandover(
