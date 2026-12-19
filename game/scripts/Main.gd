@@ -247,6 +247,11 @@ var flow_field := FieldTexture.new("flow_tex", Image.FORMAT_R8, true)
 var height_fade := Crossfade.new(&"height_blend")
 # Auslöser des Frames, der gerade hochlädt (s. `_timelapse_fading`).
 var _frame_trigger := FRAME_SETTLED
+# Unter gl_compatibility fehlen dem Terrain-Shader die Vorgänger-Texturen
+# (Sampler-Grenze von macOS-GL, #336), das Gelände springt dort. Höhe, Overlays
+# und Relief springen deshalb überall mit (`_texture_fading`), sonst blendeten
+# Bänder, Meer und Nebel gegen ein Gelände nach, das schon den neuen Stand zeigt.
+var texture_fading := RenderingServer.get_current_rendering_method() != "gl_compatibility"
 var overlay_fade := Crossfade.new(&"overlay_blend")
 # Dritter Takt: die Bänder (s. RIBBON_FADE_SECONDS).
 var ribbon_fade := Crossfade.new(&"ribbon_blend", RIBBON_FADE_SECONDS)
@@ -2074,7 +2079,7 @@ func _apply_frame(frame: Dictionary) -> void:
 ## `to_byte_array()` kostete je Update eine zusätzliche ~2,7-MB-Kopie.
 ## `year` ist das Sim-Jahr DIESER Höhen; zusammen sind sie der gezeigte Stand.
 func _upload_heights(bytes: PackedByteArray, year: float) -> void:
-	height_fade.start(_now(), _timelapse_fading())
+	height_fade.start(_now(), _texture_fading())
 	height_field.upload(terrain_mat, N, bytes)
 	shown_heights = bytes
 	shown_year = year
@@ -2095,9 +2100,15 @@ func _timelapse_fading() -> bool:
 	return _frame_trigger == FRAME_TIMELAPSE and year_rate > 0.0 \
 		and not sculpting and not _jumping
 
+## Blenden, die über Vorgänger-Texturen laufen (Höhe, Overlays, Relief): wie
+## `_timelapse_fading`, unter gl_compatibility nie (s. `texture_fading`). Die
+## Bänder blenden zwei Meshes und bleiben bei `_timelapse_fading`.
+func _texture_fading() -> bool:
+	return texture_fading and _timelapse_fading()
+
 ## Alles außer der Höhe: im Zeitraffer gedrosselt (RenderState.frame).
 func _upload_overlays(frame: Dictionary) -> void:
-	overlay_fade.start(_now(), _timelapse_fading())
+	overlay_fade.start(_now(), _texture_fading())
 	# Seespiegel-Feld (hf): der Vertex-Shader hebt See-Zellen auf diese Höhe →
 	# Seen liegen als horizontale Flächen im Becken statt den Hang anzumalen.
 	hf_field.upload(terrain_mat, N, frame["filled"])
@@ -2207,7 +2218,7 @@ func _bake_relief() -> void:
 		return
 	relief_mat.set_shader_parameter("height_tex", height_field._tex)
 	relief_mat.set_shader_parameter("protect_tex", protect_tex)
-	var fade := _timelapse_fading()
+	var fade := _texture_fading()
 	if relief_mix >= 1.0 or not fade:
 		terrain_mat.set_shader_parameter("relief_prev_tex", relief_vp.get_texture())
 		relief_vp = relief_vps[1] if relief_vp == relief_vps[0] else relief_vps[0]
