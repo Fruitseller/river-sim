@@ -72,8 +72,11 @@ enum BraidReach {
         /// Unveränderte aktive Zellen, an denen ein Deckel schon bei 0 steht:
         /// Bank schon auf `hf + braidBarHeight` (Ablagerung 0) bzw. kein
         /// Empfänger mit tieferem `hf` liegt auch in `h` tiefer (Scour 0).
-        /// Ohne diese Zähler fielen sie unter „unverändert“ und die Deckel-
-        /// Quoten oben unterschätzten die Deckelwirkung (Review zu #313).
+        /// Das sind ZUSTÄNDE, keine Ursachen: der Lauf weiß nicht, welchen
+        /// Zweig der Pass genommen hat, beide können auf dieselbe Zelle
+        /// zutreffen (nicht disjunkt). Ohne Zuordnung bleiben in „unverändert“
+        /// Zellen mit `vegDamp == 0` und eisgesperrte Zellen (`underIce`, dort
+        /// gibt `Bed.deposit/erode` 0 zurück). Review zu #313.
         var unchangedBankFull = 0, unchangedNoScour = 0
         /// Σ Höhenänderung durch `braidPass` im Kanal (Sim-Höhe), getrennt.
         var sumDeposit = 0.0, sumErode = 0.0
@@ -434,7 +437,7 @@ final class BraidReachMeasurements: XCTestCase {
         print("\n=== BRAIDPASS #304: Gate-Zellen über dem Spiegel vor dem Pass, Änderung je Pass ===")
         aboveLines.forEach { print($0) }
         print("\n=== BRAIDPASS #304: Gate und Bilanz je Gefälle-Klasse (alle Welten, \(pooled.count) Abschnitte) ===")
-        print("| Gefälle | Abschnitte | ω_v Median (W/m²) | Kanalbreite (Zellen) | Kanalzellen | aktiv | areaMFD zu klein | Becken | Meer | kein Empfänger (davon mit Abl.) | Ablagerung | Abtrag | unverändert | davon Bank schon voll | davon Scour-Deckel 0 | Bank-Deckel (von Abl.) | Scour-Deckel (von Abtrag) |")
+        print("| Gefälle | Abschnitte | ω_v Median (W/m²) | Kanalbreite (Zellen) | Kanalzellen | aktiv | areaMFD zu klein | Becken | Meer | kein Empfänger (davon mit Abl.) | Ablagerung | Abtrag | unverändert | davon im Zustand Bank voll (nicht disjunkt) | davon im Zustand Scour-Deckel 0 (nicht disjunkt) | Bank-Deckel (von Abl.) | Scour-Deckel (von Abtrag) |")
         print("| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |")
         var bins: [(String, [RiverPattern.Reach], B.Stats)] = []
         for b in B.slopeBins {
