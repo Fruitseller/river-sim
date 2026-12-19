@@ -216,7 +216,7 @@ enum BraidReach {
         }
         var s = Stats()
         var seen = Set<Int>()
-        for sec in r.sections {
+        for (si, sec) in r.sections.enumerated() {
             // Querschnitt über die ganze Länge, aufeinanderfolgende Doppel
             // (halbe Zellen) zusammengefasst; Kanal = |d| ≤ halbe Breite + 1.
             var cells: [Int] = [], inChannel: [Bool] = []
@@ -225,14 +225,16 @@ enum BraidReach {
                 if cells.last == k { inChannel[inChannel.count - 1] = inChannel.last! || abs(d) <= r.halfWidthCells + 1; continue }
                 cells.append(k); inChannel.append(abs(d) <= r.halfWidthCells + 1)
             }
-            // Breite des aktiven Bands (längster Lauf aktiver Zellen).
+            // Breite des aktiven Bands: längster Lauf aktiver Zellen im GANZEN
+            // Querschnitt (±`sectionReach`), nicht auf den Kanal beschränkt;
+            // ein aktiver Nachbarlauf im Fenster kann ihn stellen. Das Band im
+            // Kanal ist damit höchstens so breit.
             var band = 0, bandRun = 0
             for k in cells { if active(k) { bandRun += 1; band = max(band, bandRun) } else { bandRun = 0 } }
             s.activeBand.append(band)
             // Gehobene Läufe (über den Spiegel geschüttet): Breite, Lage, Höhe.
-            // Fadenschwelle wie #289: Anteil am D8-Abfluss der Abschnittszelle
-            // (Mitte des Querschnitts).
-            let qRef = max(RiverPattern.threadFraction * t.area[sec[sec.count / 2]], minA)
+            // Fadenschwelle wie #289: Anteil am D8-Abfluss der Abschnittszelle.
+            let qRef = max(RiverPattern.threadFraction * t.area[r.sectionCenters[si]], minA)
             s.sections += 1
             // Läufe gehobener Zellen; `count` = Hauptgröße (neu gehoben).
             func scanBars(_ raised: (Int) -> Bool, count: Bool) -> (bars: Int, threadedMeet: Int) {

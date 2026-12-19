@@ -153,6 +153,9 @@ enum RiverPattern {
         /// D8-Zelle, dieselben Punkte, die das Faden-Kriterium liest. Für den
         /// Braid-Messlauf (Issue #304, `BraidReach.swift`).
         var sections: [[Int]] = []
+        /// Die D8-Abschnittszelle je Querschnitt (`path[i]`), aus deren
+        /// Abfluss das Faden-Kriterium `qRef` liest; parallel zu `sections`.
+        var sectionCenters: [Int] = []
         /// Halbe Querschnittslänge in Zellen (±4 Halbbreiten, mindestens 4).
         var sectionReach = 0.0
         var predictedBraidedOmega: Bool { omega > RiverPattern.omegaBraidThreshold }
@@ -330,6 +333,7 @@ enum RiverPattern {
                     // Zubringer kurz vor dem Zusammenfluss, ein Nachbarlauf im
                     // Fenster oder eine zweite Schlinge desselben Laufs.
                     r.sections.append(stride(from: -reachR, through: reachR + 1e-9, by: 0.5).map { cellAt($0) })
+                    r.sectionCenters.append(path[i])
                     let own = scan { k, d in t.area[k] < qRef || abs(d) <= halfW + 1 }
                     var barred = 1
                     for g in own.gapTop.indices

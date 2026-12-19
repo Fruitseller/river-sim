@@ -361,9 +361,12 @@ je Schritt an den aktiven Zellen:
 
 1. **Das Gate ist auf steilen Strecken offen.** Aktiv ist der Faden selbst, auf
    steilen Strecken sogar ein größerer Teil des Kanals (31 % gegen 20 %). Der
-   Rest scheitert an `areaMFD` ≥ 120 Zellen: der Abfluss läuft in einem Band
-   von 2 Zellen (Median, P90 4; flach 1 bzw. 3) innerhalb der gemalten Breite
-   von 5,5–6,4 Zellen. Auf flachen Strecken hat ein Drittel der aktiven Zellen
+   Rest scheitert an `areaMFD` ≥ 120 Zellen: der längste aktive Lauf im
+   Querschnitt ist 2 Zellen breit (Median, P90 4; flach 1 bzw. 3), bei einer
+   gemalten Breite von 5,5–6,4 Zellen. Gezählt über den ganzen Querschnitt
+   (±4 Halbbreiten), nicht nur über den Kanal; ein aktiver Nachbarlauf im
+   Fenster kann den Wert stellen, das Band im Kanal ist also höchstens so
+   breit. Auf flachen Strecken hat ein Drittel der aktiven Zellen
    keinen Empfänger (35 %, ab 4 % Gefälle 7 %): gefüllte Flächen, auf denen
    der Pass nur bis zum Spiegel auffüllen kann.
 2. **`braidPass` hebt auf steilen Strecken mehr Zellen neu über den Spiegel als
