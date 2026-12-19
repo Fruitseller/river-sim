@@ -259,6 +259,7 @@ die Aussage „der Pass BAUT Bänke" direkt prüft.
 | --- | --- | --- | --- |
 | Splits: Seeds dafür | 16 von 16 | ≥ 12 | 0.00 % |
 | Insel-Summe an / aus | 1.87× | > 1.25× | 0.1–0.2 % |
+| (zum Vergleich: Insel-Summe bei 1.4× / 1.5×) | | | 1,35 % / 4,2 % (Linux 0,51 % / 2,1 %) |
 | Insel-Mehrheit dafür − dagegen | 11 | ≥ 3 | 0.1 % |
 | Bank-Fläche an / aus | 1.79× | > 1× | 0.01 % |
 
@@ -269,6 +270,13 @@ je Seed; Docker stand bei dieser Messung nicht zur Verfügung). Der alte
 Langlauf-Vergleich im selben Verfahren: seine Insel-Mehrheit (Abstand 3) reißt
 in 32 % der Stichproben (Produktion) bzw. 31 % (alter Wächter ohne #11/#12),
 seine Bank-Summe an > aus in 3 % bzw. 17 %.
+
+Die Insel-Schranke bleibt bewusst bei 1.25×: 1.5× finge die halbierte
+Wirkung (`braidBarHeight` 0, 1.35×) über die Summe, risse aber in 4,2 % der
+Stichproben (Linux-Seeds aus dem `test`-Job von PR #331: 2,1 %); 1.4× fängt
+dieselbe Mutation nur knapp (1.35× gegen 1.4×) bei 1,35 % / 0,51 %. Der
+Wächter soll den fehlenden Pass fangen, ohne bei der nächsten Realisierung
+einen Pin zu brauchen.
 
 Mutationsproben in `braidPass` (lokal, nicht eingecheckt):
 
