@@ -819,9 +819,12 @@ final class WaterRenderTests: XCTestCase {
         }
         // Keine eigene Fassung in IRGENDEINEM Godot-Shader außer der Heimat,
         // auch nicht in einem, der (noch) in keiner Liste steht. Die
-        // RD-Compute-Shader (`.glsl`, Baum-Platzierung und Verfeinerung) sind
-        // vorübersetzt und können kein `.gdshaderinc` einbinden; ihre Kopien
-        // pinnen die Körpervergleiche in `MaterialTests`.
+        // RD-Compute-Shader (`.glsl`) sind vorübersetzt und können kein
+        // `.gdshaderinc` einbinden. Die Kopien der Baum-Platzierung
+        // (`tree_place.glsl`) pinnen die Körpervergleiche in `MaterialTests`;
+        // das Fenster der Verfeinerung (`amplify/common.glsl`, `shaped`, mit
+        // Swizzle-Operanden) und die 1e-4-Fassung der Wolkenkörper
+        // (`cloud_body.gdshader`) prüft hier niemand.
         // Umbenannte Kopien (vor #264 der Normalfall: `ribbon_hash`,
         // `corridor_grid_uv`, `cor_noise`) fängt die Signatur nicht; dafür
         // die charakteristischen Rümpfe: je einer für Wertrauschen, Gitter-
