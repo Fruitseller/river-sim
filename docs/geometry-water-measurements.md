@@ -171,10 +171,19 @@ Die Sim-Zeit ist unberührt (114 vs. 115 ms — Rauschen), wie es sein muss.
 Seit Issue #258 prüfen die beiden Godot-Skripte nur noch das Marshalling
 (Typen, Stillwasser-Kodierung, Puffer, Physik-Neutralität). Mündungs-Abschluss,
 Overdraw und Kantenhöhen rechneten sie in GDScript nach; diese Aussagen prüft
-headless `WaterRendererTests` gegen den echten Renderer
+headless `WaterRendererTests` gegen den echten Renderer, mit DENSELBEN Helfern
+auf zwei Welten: auf den Kalibrierwelten
 (`testBuiltBandsAndRasterHandOverWithoutGapOrDoubleWater`,
-`testRibbonMeshIsPODDeterministicAndPhysicsNeutral`), den Determinismus
-`RenderStateTests.testRibbonBuildIsDeterministic`. Die Spalten „mit Spalt" und
+`testRibbonMeshIsPODDeterministicAndPhysicsNeutral`) und auf der Welt der Brücke
+(`testProductionWorldRibbonsHoldGeometryAndHandover`: `SimConfig.production`,
+Seed 1337, 3000 J. Einlauf, `RenderContract.heightScale`/`riverLift`, volles
+Render-Gitter, dieselben Jahre wie die gelöschten GDScript-Läufe). Gemessen am
+19.12.2026 auf dem M4 Max: nach `step(4000)` größter Kanten-Rest 6,7e-6
+(Vertrag 0,002), 0,5 % versunkene Bandmitten (Vertrag 10 %), Alpha-Sprung
+0,35 (Vertrag 0,40); in Jahr 20.000 (Bänder Fluss 119, Delta 35, Altarm 1)
+kein Mündungsspalt und doppeltes Wasser 0,0 (Schranke 0,02 wie zuvor in
+`water_geometry.gd`; die Kalibrierwelt braucht 0,045, s. #108). Den
+Determinismus prüft `RenderStateTests.testRibbonBuildIsDeterministic`. Die Spalten „mit Spalt" und
 „max. Fluss-Alpha" in §B druckt `water_geometry.gd` deshalb nicht mehr.
 
 ## H. Raster-Läufe ohne Kästen (Issue #174)
