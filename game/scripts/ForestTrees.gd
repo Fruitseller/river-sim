@@ -157,7 +157,7 @@ func _create_pipeline() -> void:
 	var file: RDShaderFile = load(PLACE_SHADER)
 	_shader = _rd.shader_create_from_spirv(file.get_spirv())
 	_pipeline = _rd.compute_pipeline_create(_shader)
-	_params = _rd.uniform_buffer_create(14 * 16)
+	_params = _rd.uniform_buffer_create(params_bytes_size())
 	_counts = _rd.storage_buffer_create(16)
 	var ss := RDSamplerState.new()
 	ss.min_filter = RenderingDevice.SAMPLER_FILTER_LINEAR
@@ -222,6 +222,14 @@ const PARAMS := ["eye_x", "eye_y", "eye_z", "hscale",
 	"thin_exp", "tree_height", "crown_reach", "mask_lo",
 	"mask_spread", "lod_dist", "shadow_range", "shadow_margin",
 	"cap_conifer", "cap_broad", "cap_far", "cap_shadow"]
+## Frustum-Ebenen hinter den Skalaren (`vec4 planes[6]` in tree_place.glsl).
+const PLANE_COUNT := 6
+
+## Größe des Blocks `Params` in Byte: die Skalare aus PARAMS plus die
+## Frustum-Ebenen, je 4 Byte je float. Aus der Liste abgeleitet, damit kein
+## zweites Abbild des Blocks übrig bleibt.
+static func params_bytes_size() -> int:
+	return (PARAMS.size() + PLANE_COUNT * 4) * 4
 
 ## Kamera, Blenden und Werte als std140-Block (s. `Params` im Compute-Shader).
 func _params_bytes(relief_swapped := false) -> PackedByteArray:
@@ -256,7 +264,9 @@ func _params_bytes(relief_swapped := false) -> PackedByteArray:
 	# Frustum mit Normalen nach außen: ein Punkt mitten im Sichtkegel muss
 	# innen liegen, sonst wird die Ebene umgedreht.
 	var inside := eye - camera.global_transform.basis.z * (camera.near + 1.0)
-	for plane: Plane in camera.get_frustum():
+	var planes := camera.get_frustum()
+	assert(planes.size() == PLANE_COUNT, "tree_place.glsl: %d Frustum-Ebenen erwartet" % PLANE_COUNT)
+	for plane: Plane in planes:
 		var pl := plane
 		if pl.distance_to(inside) > 0.0:
 			pl = -pl
