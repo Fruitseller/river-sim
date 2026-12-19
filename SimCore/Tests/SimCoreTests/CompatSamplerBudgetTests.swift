@@ -30,15 +30,14 @@ final class CompatSamplerBudgetTests: XCTestCase {
         XCTAssertGreaterThan(checked, 10, "zu wenige Shader gefunden")
     }
 
-    /// Der Terrain-Shader braucht den Compat-Zweig wirklich: ohne ihn läge er
-    /// über dem Budget. Fällt der Zweig weg, soll das hier auffallen, nicht
-    /// erst auf einem Mac ohne Vulkan.
-    func testTerrainNeedsItsCompatibilityBranch() throws {
+    /// Der Compat-Zweig des Terrain-Shaders spart wirklich Sampler: Der
+    /// Wächter oben sähe nur das Budget, nicht ob die Renderer-Bedingung
+    /// überhaupt greift. Ein Forward+-Minimum schreibt das bewusst nicht fest.
+    func testTerrainCompatibilityBranchDropsSamplers() throws {
         let code = try RepoSource.shader("game/shaders/terrain.gdshader").code
         let compat = try Self.compatSamplers(in: code, path: "terrain.gdshader")
         let forward = try Self.compatSamplers(in: code, path: "terrain.gdshader", compatibility: false)
-        XCTAssertGreaterThan(forward.count, Self.budget)
-        XCTAssertLessThanOrEqual(compat.count, Self.budget)
+        XCTAssertLessThan(compat.count, forward.count)
     }
 
     /// Namen der Sampler-Uniforms, die im gewählten Renderer-Zweig stehen,
