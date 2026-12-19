@@ -301,7 +301,9 @@ final class CalibrationRegistryTests: XCTestCase {
             .map(\.rawValue).joined(separator: "|")
         var declared = Set<String>()
         for path in Self.shaders {
-            let shader = try RepoSource.probe(path)
+            // Mit aufgelösten Includes (#264): gelesen wird eine Uniform oft
+            // im gemeinsamen Helfer, den der Shader einbindet.
+            let shader = try RepoSource.shader(path)
             // Typ BREIT matchen und dann prüfen: eine künftige `uniform vec2
             // water_*` soll laut scheitern, nicht still am Wächter vorbei.
             let found = try shader.pairs(

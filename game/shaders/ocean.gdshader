@@ -80,30 +80,11 @@ varying vec2 v_world;
 // Wolkenschatten (#151): gemeinsame Funktion mit Terrain und Bändern.
 #include "res://shaders/clouds.gdshaderinc"
 
-// Welt-xz → Texturkoordinate des Sim-Gitters, texelzentriert wie `world_uv`
-// im Terrain-Shader (Zelle k = Texel k mit Mitte (k + ½)/grid_n).
-vec2 grid_uv(vec2 xz) {
-	float n = max(grid_n, 2.0);
-	return ((xz / world_size + 0.5) * (n - 1.0) + 0.5) / n;
-}
-
-float calib_window(float lo, float hi, float x) {
-	return smoothstep(lo, max(hi, lo + 1e-6), x);
-}
-
-float hash21(vec2 p) {
-	p = fract(p * vec2(123.34, 345.45));
-	p += dot(p, p + 34.345);
-	return fract(p.x * p.y);
-}
-
-float noise2(vec2 p) {
-	vec2 i = floor(p);
-	vec2 f = fract(p);
-	vec2 u = f * f * (3.0 - 2.0 * f);
-	return mix(mix(hash21(i), hash21(i + vec2(1.0, 0.0)), u.x),
-	           mix(hash21(i + vec2(0.0, 1.0)), hash21(i + vec2(1.0)), u.x), u.y);
-}
+// Welt → Textur, Kalibrier-Fenster und Wertrauschen aus denselben Includes
+// wie Terrain und Fluss-Bänder (Issue #264).
+#include "res://shaders/grid.gdshaderinc"
+#include "res://shaders/calib.gdshaderinc"
+#include "res://shaders/value_noise.gdshaderinc"
 
 // Normalen-Gradient aus Rausch-Oktaven. Jede Oktave blendet aus, sobald
 // ihre Rausch-Zellen unter die Pixelgröße fallen: die Ferne bleibt ruhig statt

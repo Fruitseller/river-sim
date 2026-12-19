@@ -41,15 +41,13 @@ const float CORRIDOR_MAX_WIDEN = 3.5;      // höchstens so viel breiter als ech
 const float CORRIDOR_PRESENCE_LO = 0.35;  // Korridor blendet ab dieser Band-Deckkraft ein …
 const float CORRIDOR_PRESENCE_HI = 0.85;  // … voll ab dieser
 
-vec2 corridor_grid_uv(vec2 xz) {
-	float n = max(grid_n, 2.0);
-	return ((xz / world_size + 0.5) * (n - 1.0) + 0.5) / n;
-}
+// Welt → Textur wie Terrain, Bänder und Ozean (Issue #264).
+#include "res://shaders/grid.gdshaderinc"
 
 // Sichtbare Geländehöhe (Welt-Y), bilinear: nur für die verbreiterten
 // Kanten in der Totalen, wo die Triangulierung keine Rolle mehr spielt.
 float corridor_terrain_y(vec2 xz) {
-	vec2 uv = corridor_grid_uv(xz);
+	vec2 uv = grid_uv(xz);
 	float h = textureLod(height_tex, uv, 0.0).r;
 	if (height_blend < 1.0) {
 		h = mix(textureLod(height_prev_tex, uv, 0.0).r, h, height_blend);

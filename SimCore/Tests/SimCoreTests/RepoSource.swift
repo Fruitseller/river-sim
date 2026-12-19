@@ -48,6 +48,32 @@ enum RepoSource {
         return SourceProbe(try file(relativePath), language: language)
     }
 
+    /// Godot-Shader samt aufgelöster `#include "res://…"` als EINE Probe:
+    /// der Text, den Godot tatsächlich übersetzt. Seit Issue #264 teilen
+    /// Terrain, Bänder, Korridor und Ozean ihre Helfer über Includes; ein
+    /// Wächter, der „liest der Terrain-Shader X über Y?" fragt, muss den
+    /// eingebundenen Helfer mitsehen. Jede Datei wird höchstens einmal
+    /// eingesetzt, wie es die Include-Wächter (`#ifndef`) der Dateien tun.
+    static func shader(_ relativePath: String) throws -> SourceProbe {
+        var seen = Set<String>()
+        func expand(_ path: String) throws -> String {
+            guard seen.insert(path).inserted else { return "" }
+            var lines: [String] = []
+            for line in try file(path).components(separatedBy: "\n") {
+                let trimmed = line.trimmingCharacters(in: .whitespaces)
+                let prefix = "#include \"res://"
+                if trimmed.hasPrefix(prefix), trimmed.hasSuffix("\"") {
+                    let target = trimmed.dropFirst(prefix.count).dropLast()
+                    lines.append(try expand("game/" + target))
+                } else {
+                    lines.append(line)
+                }
+            }
+            return lines.joined(separator: "\n")
+        }
+        return SourceProbe(try expand(relativePath), language: .gdshader)
+    }
+
     /// ALLE Swift-Quellen der GDExtension als EINE Probe.
     ///
     /// Die Verträge fragen „steht dieser Wert in der Brücke?", nicht „steht er in

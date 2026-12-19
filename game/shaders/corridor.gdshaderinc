@@ -104,7 +104,7 @@ void vertex() {
 }
 
 void fragment() {
-	vec2 guv = corridor_grid_uv(v_world.xz);
+	vec2 guv = grid_uv(v_world.xz);
 	vec3 terrain_col = texture(color_tex, guv).rgb;
 	if (overlay_blend < 1.0) {
 		terrain_col = mix(texture(color_prev_tex, guv).rgb, terrain_col, overlay_blend);
