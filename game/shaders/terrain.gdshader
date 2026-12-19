@@ -1151,7 +1151,7 @@ void fragment() {
 	float lakeMask = lake_mask_of(pond, lake_gate);
 	float wet = max(riverMask, lakeMask);
 
-	float dry = 1.0 - calib_window(water_pond_contour_lo, water_pond_contour_hi, pond);
+	float dry = 1.0 - pond_contour(pond);
 	float shore = calib_window(water_shore_lo, water_shore_hi, max(stream, lake_gate)) * (1.0 - wet) * dry;
 	// Ufersaum feucht und beschattet statt beige (Look-Iteration 12): bis
 	// hierher malte der Saum einen grau-beigen Streifen um jedes Band, der

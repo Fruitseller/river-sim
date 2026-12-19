@@ -52,10 +52,15 @@ float lake_gate_at(vec2 uv) {
 	return calib_window(water_lake_gate_lo, water_lake_gate_hi, water_at(uv).g);
 }
 
+// Kontur-Fenster der Wassersäule (WaterRender.pondContour*): See-Maske und
+// Trockenanteil des Terrains lesen DIESELBE Kontur.
+float pond_contour(float pond) {
+	return calib_window(water_pond_contour_lo, water_pond_contour_hi, pond);
+}
+
 // See-Maske aus Wassersäule und Gate (beide Fenster aus WaterRender).
 float lake_mask_of(float pond, float lake_gate) {
-	return calib_window(water_pond_contour_lo, water_pond_contour_hi, pond)
-	     * calib_window(water_lake_gate_lo, water_lake_gate_hi, lake_gate);
+	return pond_contour(pond) * calib_window(water_lake_gate_lo, water_lake_gate_hi, lake_gate);
 }
 
 float lake_mask_at(vec2 uv) {

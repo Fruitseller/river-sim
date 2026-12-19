@@ -75,7 +75,7 @@ uniform float height_blend = 1.0;
 uniform float overlay_blend = 1.0;
 uniform float world_size = 100.0;
 // Kantenlänge des Sim-Gitters (Main.gd `N`) für die texelzentrierte
-// Abbildung Welt → Textur, wie `world_uv` im Terrain-Shader.
+// Abbildung Welt → Textur (`grid_uv`, grid.gdshaderinc).
 uniform float grid_n = 256.0;
 uniform float sea_level = 0.15;
 

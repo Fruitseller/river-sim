@@ -21,7 +21,8 @@ uniform float u_time = 0.0;
 uniform sampler2D height_tex : filter_linear, repeat_disable, hint_default_black;
 uniform float world_size;
 // Kantenlänge des Sim-Gitters (Main.gd `N`) für die texelzentrierte
-// Abbildung Welt → Textur wie `world_uv` im Terrain-Shader.
+// Abbildung Welt → Textur wie `grid_uv` (grid.gdshaderinc); hier eigene
+// Fassung, die `world_size` gegen 0 klemmt.
 uniform float grid_n;
 uniform float hscale;
 uniform float cloud_body_layer;
