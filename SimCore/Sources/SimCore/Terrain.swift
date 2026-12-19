@@ -314,8 +314,9 @@ public final class Terrain {
     /// (Runde 7, s. `MFDRoute`). Reiner Arbeitspuffer.
     private var mfdDispersed: [MFDDispersion] = []
     /// Sedimentfracht in Transit (transport-limitiert bzw. `braidPass`). Nach
-    /// `braidPass` steht hier je Zelle die angekommene Fracht `qin` des
-    /// Schritts; lesbar (nur `internal`) für den Messlauf
+    /// `braidPass` steht hier je aktiver Zelle die angekommene Fracht `qin` des
+    /// Schritts; belieferte Sill-Nachbarn gedeckelter Becken, die Pass 2 vorab
+    /// ablagert, stehen auf 0. Lesbar (nur `internal`) für den Messlauf
     /// `testBraidReachDiagnostic` (Issue #304). Reiner Arbeitspuffer der
     /// beiden Pässe, kein Zustand.
     private(set) var qs: [Double]
@@ -3471,6 +3472,14 @@ public final class Terrain {
         var nbQc: [Double] = []
     }
 
+    /// Gate von `braidPass`: Wassersäule `hf − h`, unter der eine Zelle als
+    /// seicht überströmt gilt und aktiv wird (Begründung am Gate im Pass).
+    static let braidShallowDepth = 0.015
+    /// Scour-Deckel von `braidPass`: Anteil der lokalen Höhendifferenz zum
+    /// tiefsten Nachbarn, den ein Schritt höchstens ausräumt (fest je Schritt,
+    /// keine Rate; Begründung am Deckel im Pass).
+    static let braidScourFraction = 0.5
+
     /// Baut Mittelbänke und Fäden auf den großen Läufen — die Verflechtung
     /// (braiding). Minimal-Rezept nach Murray & Paola (Nature 371): (a) Wasser,
     /// das sich lateral aufteilen kann (unser MFD-Feld), plus (b) Bedload-Transport
@@ -3491,6 +3500,10 @@ public final class Terrain {
     /// Der explizite laterale Sediment-Term aus M&P entfällt bewusst: die radiale
     /// MFD-Verteilung (bis 8 tiefere Nachbarn) übernimmt die Quer-Streuung —
     /// Bänke entstehen nachweislich (testBraidingBuildsBars).
+    ///
+    /// Gate und Scour-Deckel stehen als benannte Konstanten
+    /// (`braidShallowDepth`, `braidScourFraction`), damit der Messlauf
+    /// `testBraidReachDiagnostic` (#304) dieselben Zahlen liest statt Kopien.
     func braidPass(dt: Double) {
         let cellArea = cfg.cellSize * cfg.cellSize
         // cellSize 0 (keine definierte Schrittweite): keine Kapazität ohne Zellfläche,
@@ -3502,6 +3515,7 @@ public final class Terrain {
         let sqrt2 = 2.0.squareRoot()
         let sea = cfg.sea, nn = n, cnt = cfg.count
         let barHeight = cfg.braidBarHeight, deltaCeiling = cfg.braidDeltaCeiling
+        let shallowDepth = Self.braidShallowDepth, scourFraction = Self.braidScourFraction
         fill(&qs, 0)
         // PERF: Außerhalb gedeckelter endorheischer Becken bleiben alle Eingangs-
         // größen der aktiven Zellen (`hf`, `areaMFD`, `h[k]`, `h[nb]`, `veg`,
@@ -3539,13 +3553,13 @@ public final class Terrain {
                         pst[k] = 0
                         continue
                     }
-                    // Seicht überströmte Reaches (< 0.015) sind aktiv — dort
+                    // Seicht überströmte Reaches (< braidShallowDepth) sind aktiv — dort
                     // schütten Braid-Deltas Bänke bis über den Wasserspiegel.
                     // Tiefere Ponds/Seen NICHT: Bänke-Bau dort macht die
                     // Becken-Böden rau um die See-Render-Schwelle (0.03) herum
                     // → sichtbares Speckle statt Verflechtung.
                     let hk = ph0[k]
-                    pst[k] = (pamf[k] >= minA && hk > sea && hfk - hk < 0.015) ? 2 : 1
+                    pst[k] = (pamf[k] >= minA && hk > sea && hfk - hk < shallowDepth) ? 2 : 1
                 }
             }
         }}}}
@@ -3667,7 +3681,7 @@ public final class Terrain {
                         // und `testBasinLevelIsRateLimited` kippten. Damit bleibt hier
                         // eine bekannte (kleine) Schrittweiten-Abhängigkeit stehen;
                         // sie ist in docs/dt-invariance-measurements.md §5 vermerkt.
-                        let maxScour = invertedNb ? -1.0 : max(0, hk - lowest) * 0.5
+                        let maxScour = invertedNb ? -1.0 : max(0, hk - lowest) * scourFraction
                         localCells.append(BraidActive(
                             k: Int32(k), cnt: Int32(nbCnt),
                             qcTot: qcTot, vegDamp: vDamp, maxScour: maxScour))
@@ -3763,7 +3777,7 @@ public final class Terrain {
                                     lowest = min(lowest, bed.h[nb])
                                 }
                             }
-                            maxScour = max(0, bed.h[k] - lowest) * 0.5
+                            maxScour = max(0, bed.h[k] - lowest) * scourFraction
                         }
                         let want = (qcTot - qin) * e.vegDamp
                         let er = erodeCell(k, min(want, maxScour), bed)
