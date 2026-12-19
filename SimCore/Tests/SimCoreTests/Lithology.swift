@@ -394,6 +394,10 @@ final class Lithology: XCTestCase {
             if on.bed > 100 && on.crusted > 20 { playaOn += 1 }
             if off.bed > 100 && off.crusted > 20 { playaOff += 1 }
         }
+        // Ohne Pins (seit #277) trägt auf Mac und Linux nur Seed 1337 eine
+        // Pfanne, in beiden Armen mit Abstand zu den Schwellen; die Streuung
+        // über weitere Seeds ist ungemessen (`docs/lithology-measurements.md`
+        // § F). Kippt der Vergleich, Messgröße umbauen statt neu pinnen.
         XCTAssertGreaterThan(playaOn, 0,
             "mit Lithologie entsteht auf keinem Seed mehr eine Salzpfanne — #11 wäre kaputt")
         XCTAssertGreaterThanOrEqual(playaOn, playaOff,
