@@ -25,20 +25,23 @@ public final class TerrainDiagnostics {
         referenceYear = terrain.years
     }
 
-    /// Kompakter Diagnosevertrag für GDScript (alles Float32, damit kein Dictionary-
-    /// Marshalling im Renderpfad anfällt):
-    /// min, mean, max, Landrelief, deltaMean, deltaMax, Volumen unter Referenz,
-    /// Volumen über Referenz, Nettovolumen, maxAbtrag, maxAufbau, Relief-Servo/100 J.,
-    /// abklingende Hebung U(t)/100 J., Reliefziel, Referenzjahr, ungültige Zellen,
-    /// robustes Relief-Signal (das REGELSIGNAL des Servo-Bodens, p95 − Median),
-    /// mittlere Grat-Krümmung (Alterungs-Kennzahl: negativ = spitz, → 0 = rund),
-    /// Talseitenrelief (Median − p05, die Gegenprobe zum Regelsignal).
+    /// Diagnose-Kennzahlen für die Anzeige, Name → Wert (Float32). `SimNode`
+    /// reicht sie als Dictionary weiter, `Main.gd` liest sie nach Namen
+    /// (Wächter: `SimCoreTests/DiagStatsContractTests.swift`). Leeres Terrain
+    /// liefert ein leeres Dictionary.
     ///
-    /// Die Indizes dieser Reihenfolge stehen als `DBG_*` in `Main.gd`, ihre Zahl
-    /// als `DEBUG_STATS_COUNT`; Wächter: `SimCoreTests/DiagStatsContractTests.swift`.
-    public func stats(_ terrain: Terrain) -> [Float] {
+    /// Neben Höhe (`min`, `mean`, `max`) und Landrelief (`relief`): Differenz
+    /// zum Vergleichspunkt (`delta_mean`, `delta_max`, Volumen unter/über der
+    /// Referenz und netto, größter Abtrag/Aufbau einer Zelle), Relief-Servo und
+    /// abklingende Hebung U(t) je 100 J. (`servo`, `uplift`), Reliefziel,
+    /// Referenzjahr, ungültige Zellen (`invalid`), robustes Relief-Signal
+    /// (`relief_signal`, das REGELSIGNAL des Servo-Bodens, p95 − Median),
+    /// mittlere Grat-Krümmung (`ridge_curvature`, Alterungs-Kennzahl: negativ =
+    /// spitz, → 0 = rund) und Talseitenrelief (`relief_low`, Median − p05, die
+    /// Gegenprobe zum Regelsignal).
+    public func stats(_ terrain: Terrain) -> [String: Float] {
         let h = terrain.h
-        guard !h.isEmpty else { return [] }
+        guard !h.isEmpty else { return [:] }
         if referenceHeights.count != h.count { capture(terrain) }
         let reference = referenceHeights
 
@@ -97,13 +100,25 @@ public final class TerrainDiagnostics {
         let reliefLow = halves.low
         let servo = terrain.reliefServoRate(reliefSignal: reliefSignal)
         return [
-            Float(minimum), Float(sum / divisor), Float(maximum), Float(relief),
-            Float((sum - referenceSum) / divisor), Float(maximum - referenceMaximum),
-            Float(belowReference * cellArea), Float(aboveReference * cellArea),
-            Float((aboveReference - belowReference) * cellArea), Float(maxRemoved), Float(maxAdded),
-            Float(servo), Float(terrain.upliftDecayRatePer100y()), Float(terrain.cfg.reliefTarget),
-            Float(referenceYear), Float(invalid), Float(reliefSignal),
-            Float(terrain.ridgeCurvature()), Float(reliefLow),
+            "min": Float(minimum),
+            "mean": Float(sum / divisor),
+            "max": Float(maximum),
+            "relief": Float(relief),
+            "delta_mean": Float((sum - referenceSum) / divisor),
+            "delta_max": Float(maximum - referenceMaximum),
+            "below_reference_volume": Float(belowReference * cellArea),
+            "above_reference_volume": Float(aboveReference * cellArea),
+            "net_volume": Float((aboveReference - belowReference) * cellArea),
+            "max_removed": Float(maxRemoved),
+            "max_added": Float(maxAdded),
+            "servo": Float(servo),
+            "uplift": Float(terrain.upliftDecayRatePer100y()),
+            "relief_target": Float(terrain.cfg.reliefTarget),
+            "reference_year": Float(referenceYear),
+            "invalid": Float(invalid),
+            "relief_signal": Float(reliefSignal),
+            "ridge_curvature": Float(terrain.ridgeCurvature()),
+            "relief_low": Float(reliefLow),
         ]
     }
 

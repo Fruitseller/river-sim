@@ -91,7 +91,7 @@ func smoothstep(_ edge0: Double, _ edge1: Double, _ x: Double) -> Double {
 /// Absicherung — der letzte Schritt hält jetzt unabhängig davon.
 ///
 /// Dass ungültige Zahlen hier nicht als „kann nicht passieren" gelten, steht im
-/// Modul selbst: `TerrainDiagnostics` zählt sie (Index `DBG_INVALID`), malt sie
+/// Modul selbst: `TerrainDiagnostics` zählt sie (Kennzahl `invalid`), malt sie
 /// in der Δ-Karte magenta, und `Main.gd` warnt darüber. Ein Abbruch der
 /// Extension wäre die schlechtere Antwort als ein sichtbar falsches Pixel.
 /// NaN wird deshalb zu 0, ±∞ zu 0 bzw. 255.

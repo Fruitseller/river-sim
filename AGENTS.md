@@ -679,9 +679,9 @@ Dirty-Snapshots), liest das Terrain und ändert es nie:
   `WaterProtectMask` (Kalibrierung:
   `WaterRender` § Mäandergürtel im Render; Wächter:
   `SimCoreTests/BarMaterialTests.swift`),
-- `TerrainDiagnostics`: Kennzahlen und Δ-Karte; die Reihenfolge der Kennzahlen ist
-  ein Vertrag mit den `DBG_*`-Indizes in `Main.gd` (Wächter:
-  `SimCoreTests/DiagStatsContractTests.swift`),
+- `TerrainDiagnostics`: Kennzahlen und Δ-Karte; die Kennzahlen reisen als
+  Dictionary Name → Wert (`SimNode.debugTerrainStats`), `Main.gd` liest nach
+  Namen (Wächter: `SimCoreTests/DiagStatsContractTests.swift`),
 - `RenderSupport.swift`: was mehrere brauchen (`parallelChunks`,
   `openWaterSurface`, `mouthPath`, Band-Halbbreite): die beiden Wasser-Pfade
   müssen sich über die Uferlinie und die Mündung exakt einig sein.

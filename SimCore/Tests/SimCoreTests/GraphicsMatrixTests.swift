@@ -390,8 +390,8 @@ final class GraphicsMatrixTests: XCTestCase {
                 }
 
                 let stats = diag.stats(t)
-                let maxY = Double(stats[2]) * RenderContract.heightScale
-                let robustRelief = Double(stats[16]) * RenderContract.heightScale
+                let maxY = Double(stats["max"]!) * RenderContract.heightScale
+                let robustRelief = Double(stats["relief_signal"]!) * RenderContract.heightScale
 
                 let seaLevel = t.cfg.sea
                 var lakeCount = 0

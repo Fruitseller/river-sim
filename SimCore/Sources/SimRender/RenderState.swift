@@ -424,8 +424,8 @@ public final class RenderState {
 
     public func captureDebugReference(_ terrain: Terrain) { diagnostics.capture(terrain) }
 
-    /// Kennzahlen-Vertrag für GDScript — Reihenfolge: `TerrainDiagnostics.stats`.
-    public func debugTerrainStats(_ terrain: Terrain) -> [Float] { diagnostics.stats(terrain) }
+    /// Diagnose-Kennzahlen, Name → Wert: `TerrainDiagnostics.stats`.
+    public func debugTerrainStats(_ terrain: Terrain) -> [String: Float] { diagnostics.stats(terrain) }
 
     /// Δ-Karte gegen den Vergleichspunkt (blau = abgetragen, rot = aufgebaut).
     public func heightDifferenceBytes(_ terrain: Terrain, scale: Double) -> [UInt8] {

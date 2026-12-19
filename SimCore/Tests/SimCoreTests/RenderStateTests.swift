@@ -174,10 +174,10 @@ final class RenderStateTests: XCTestCase {
         XCTAssertTrue(render.frame(terrain, .settled, now: 2).ribbonsRebuilt,
                      "Andere Welt: Bänder müssen neu gebaut werden")
         // Vergleichspunkt der Diagnose steht auf dem NEUEN Stand: Δ-Karte leer,
-        // Referenzjahr = jetzt (Indizes: `TerrainDiagnostics.stats`).
+        // Referenzjahr = jetzt.
         let stats = render.debugTerrainStats(terrain)
-        XCTAssertEqual(stats[5], 0, "deltaMax nach .replaced nicht 0")
-        XCTAssertEqual(stats[14], Float(terrain.years), "Referenzjahr nicht mitgezogen")
+        XCTAssertEqual(stats["delta_max"], 0, "deltaMax nach .replaced nicht 0")
+        XCTAssertEqual(stats["reference_year"], Float(terrain.years), "Referenzjahr nicht mitgezogen")
     }
 
     /// Der Band-Vergleichsstand muss auch dann fallen, wenn die NEUE Welt gar
