@@ -6,34 +6,42 @@ import SimCore
 /// `direction` die Fallrichtung (xz, Einheitsvektor, stromab zur tieferen
 /// Seite), `drop` die Fallhöhe bis zum Wasserspiegel unter der Stufe
 /// (Welt-Y), `width` die gemalte Bandbreite (Welt) und `rate` die Partikel je
-/// Sekunde (∝ Abfluss, s. `SprayRender.ratePerWidthSquared`).
+/// Sekunde (∝ Abfluss, s. `SprayRender.ratePerWidthSquared`). `lid` ist der
+/// Deckel des Bands an der Kante (Welt-Y, `RibbonMesh.profile.y`): die
+/// Partikel schreiben ihre Tiefe wie das Wasser darunter auf einen Deckel,
+/// der je Partikel um `lid − position.y` über ihm liegt
+/// (`spray.gdshader`, `corridor_lid.gdshaderinc`). Ohne ihn verdeckte das
+/// Gelände, über dem das Band dank Deckel liegt, die fallende Gischt mit
+/// gezackter Unterkante.
 public struct SprayEmitter: Equatable, Sendable {
     public var position: SIMD3<Float>
     public var direction: SIMD2<Float>
     public var drop: Float
     public var width: Float
     public var rate: Float
+    public var lid: Float
 
     public init(position: SIMD3<Float>, direction: SIMD2<Float>, drop: Float,
-                width: Float, rate: Float) {
+                width: Float, rate: Float, lid: Float) {
         self.position = position
         self.direction = direction
         self.drop = drop
         self.width = width
         self.rate = rate
+        self.lid = lid
     }
 
     /// Floats je Quelle in `flatten` (Frame-Schlüssel `spray`).
-    public static let stride = 8
+    public static let stride = 9
 
     /// Flach für die Brücke: x, y, z, Richtung x, Richtung z, Fallhöhe,
-    /// Breite, Rate — je Quelle `stride` Floats.
+    /// Breite, Rate, Deckel — je Quelle `stride` Floats.
     public static func flatten(_ emitters: [SprayEmitter]) -> [Float] {
         var out: [Float] = []
         out.reserveCapacity(emitters.count * stride)
         for e in emitters {
             out += [e.position.x, e.position.y, e.position.z,
-                    e.direction.x, e.direction.y, e.drop, e.width, e.rate]
+                    e.direction.x, e.direction.y, e.drop, e.width, e.rate, e.lid]
         }
         return out
     }
@@ -43,7 +51,8 @@ public struct SprayEmitter: Equatable, Sendable {
 ///
 /// Gelesen wird nur, was ohnehin im Frame reist: die Wasserfläche der Bänder
 /// (Mitte des Kantenpaars), ihr Typ (`uv2s.x`), ihre Deckkraft (`colors.w`)
-/// und Breite (`flows.w`), dazu der Korridor-Anteil (`profile.x`). Eine Stufe ist, wo der Wasserspiegel über
+/// und Breite (`flows.w`), dazu Korridor-Anteil und Deckel (`profile.x`,
+/// `profile.y`). Eine Stufe ist, wo der Wasserspiegel über
 /// `SprayRender.dropReachCells` um mindestens `SprayRender.dropMin` fällt.
 /// Weil die Fallhöhe aus dem Mesh kommt, folgt die Gischt jeder späteren
 /// Änderung der Band-Höhen (#249) ohne eigene Nachführung.
@@ -192,8 +201,12 @@ public enum RiverSpray {
                            max(SprayRender.rateMin,
                                SprayRender.ratePerWidthSquared * widthCells * widthCells * (0.25 + 0.75 * strength)))
                 * fade(Double(mesh.colors[lo + 2 * lip].w))
+            // Deckel: der höhere der beiden Kanten-Deckel an der Kante, nie
+            // unter dem Wasser selbst.
+            let lid = max(center[lip].y, mesh.profile[lo + 2 * lip].y, mesh.profile[lo + 2 * lip + 1].y)
             out.append(SprayEmitter(position: center[lip], direction: SIMD2(dx, dz),
-                                    drop: Float(fall), width: Float(width), rate: Float(rate)))
+                                    drop: Float(fall), width: Float(width), rate: Float(rate),
+                                    lid: lid))
         }
         return out
     }

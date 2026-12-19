@@ -19,6 +19,70 @@ endet, und der Nebel verdeckt den Sprung. Er liest sich eher als Bausch am
 Fuß als als fallender Schleier; bei 0,3 Welt-Y Fallhöhe (rund zwei Zellen)
 ist der Fall selbst kurz.
 
+## Tiefe auf dem Deckel (Eigner-Befund „harte Kante an den Stufen“)
+
+Das Band liegt im Gelände und gewinnt nur über den Deckel gegen es
+(`corridor_lid.gdshaderinc`, Look E). Die Gischt schrieb bis hierhin ihre
+wahre Tiefe: Wo sie unter die Deckelhöhe fiel, verdeckte sie dasselbe Gelände,
+das das Wasser darunter nicht verdeckt. Ihre Unterkante lief dann als
+Zackenlinie quer über den Fluss. Ohne Tiefentest war sie eine weiche Wolke
+(Probe, nicht übernommen).
+
+Seitdem trägt jede Quelle den Deckel des Bands an der Kante (`SprayEmitter.lid`,
+der höhere der beiden Kanten aus `RibbonMesh.profile.y`). `spray.gdshader`
+projiziert mit derselben Funktion wie Band und Korridor, `corridor_clip` aus
+`corridor_lid.gdshaderinc` (dafür aus `corridor_common` herausgelöst, ohne
+Uniforms). Der Deckel liegt JE PARTIKEL um den Deckel-Abstand der Kante über
+ihm. Mit dem festen Deckel der Kante lag er für den Nebel am Fuß eine
+Fallhöhe zu hoch, und bei flachem Blick deckte die Gischt das Ufer davor zu
+(`nahsicht-deckel.jpg`, mittlere Fassung verworfen). Den Abstand trägt der
+vierte Kanal von `INSTANCE_CUSTOM`, die Fallrichtung reist dafür als Winkel.
+Auswahl, Quellen und Partikel bleiben unverändert (Seed 7, Jahr 20.000: 53 /
+1283).
+
+- `stufe-deckel.jpg`: `RS_TARGET=-22.78,-3.38 RS_DIST=12 RS_YAW=4.71
+  RS_PITCH=0.55`, links `main`, rechts mit Deckel; Ausschnitt 600×450 aus
+  3456×2104.
+- `nahsicht-deckel.jpg`: Blick der `nahsicht.jpg`, links `main`, rechts mit
+  Deckel. Die Gischt hinter dem nahen Ufer bleibt verdeckt.
+
+Bildzeit, Aufbau wie unter „Bildzeit“ unten (interleaved, 6 Runden je
+Stand, `RS_TIMING_EXCLUSIVE=1`, `balanced` 0,67, Kamera
+`-14.95,-14.77;8;1.5;0.5`), A = `main`, B = mit Deckel, je eigene Library:
+
+| Stand | Läufe | Mittel | p95 | p99 | Max | Hochladen Median | Hochladen Max | Viewport |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| A `main` | 6 | 8,1 ms | 8,8 ms | 15,2 ms | 16,2 ms | 2,3 ms | 7,0 ms | 3456×2104 |
+| B Deckel | 6 | 8,1 ms | 8,7 ms | 15,1 ms | 16,1 ms | 2,2 ms | 7,0 ms | 3456×2104 |
+
+Die zusätzliche Projektion je Partikel-Ecke (höchstens 6144 × 4 Vertices)
+liegt unter der Auflösung dieser Messung.
+
+### Was die Wasserfläche an diesen Stellen tut (gemessen, nicht geändert)
+
+An der stärksten Quelle (x −22,78, z −3,38) ist die „Stufe“ kein Fall des
+ganzen Querschnitts. Die Bandmitte läuft dort über einen Geländesporn neben
+der Rinne. Eine Kante steht deshalb auf `yCenter + lift`, die andere auf der
+tiefen Uferseite: Das Band ist quer um bis zu 0,5 Welt-Y geneigt, steigt an
+der Mündung des Zuflusses an einer Kante stromab um 0,44 an und fällt danach
+binnen zwei Stützpunkten wieder ab. Diese Facette bleibt; die Gischt deckt
+den Abbruch. Drei Eingriffe in die Bandhöhen wurden gemessen und verworfen,
+alle senken nur ab (Testwelt von `testCorridorOnAgedWorld`, n = 384; Schranken
+66 Durchstöße, 2 in der Flussmitte; `main` 11 / 0):
+
+| Eingriff | Gelände durchs Wasser | davon Flussmitte | Bild |
+| --- | ---: | ---: | --- |
+| Längsneigung jeder Kante ≤ 1 (auf- und abwärts) | 85 | 13 | Facette kleiner, bleibt |
+| dazu Anstieg stromab ≤ 0,1 | 145 | 18 | Facette weg |
+| Querneigung ≤ 0,25 | 135 | 23 | Facette weg, Fluss schmaler |
+| Querneigung ≤ 0,12 | 166 | 25 | Facette weg, Fluss schmaler |
+| Längsneigung ≤ 1, nur das Band (Korridor und Deckel wie bisher) | 11 | 0 | Facette bleibt, Gischt an der Mündung entfällt |
+| dazu Anstieg stromab ≤ 0,1, nur das Band | 11 | 0 | Facette weg, dafür nasses Bett frei und ein heller Querstreifen an der Mündung |
+
+Wer das Band absenkt, senkt auch den Deckel, und das Gelände sticht durch.
+Senkt er nur das Band, liegt das Korridor-Bett frei. Die Ursache sitzt in der
+Lage der Mittellinie zur Rinne, nicht im Band.
+
 ## Auswahl
 
 `SimRender.RiverSpray` aus dem fertigen Band-Mesh: Wasserspiegel der

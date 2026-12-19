@@ -599,9 +599,10 @@ Dirty-Snapshots), liest das Terrain und ändert es nie:
   NICHT abgesenkt: Korridor (`corridor.gdshader`) und Band schreiben als Tiefe
   die ihres Strahls auf dem Deckel (`lid`, höchste Geländehöhe im Querschnitt,
   gekappt auf Wasserspiegel + `CorridorProfile.lidMaxAboveWater`: in Schluchten
-  verdeckt die Wand den Korridor, statt dass er vor den Grat gezogen wird),
-  Licht über `LIGHT_VERTEX` am Deckel (`corridor_common.gdshaderinc`, dort auch
-  die Mindestbreite in der Totalen). Tiefe schreibt nur das trockene Ufer;
+  verdeckt die Wand den Korridor, statt dass er vor den Grat gezogen wird;
+  die Projektion steht allein in `corridor_lid.gdshaderinc`, die auch die
+  Gischt einbindet), Licht über `LIGHT_VERTEX` am Deckel
+  (`corridor_common.gdshaderinc`, dort auch die Mindestbreite in der Totalen). Tiefe schreibt nur das trockene Ufer;
   das Bett unter Wasser zeichnet `corridor_wet.gdshader` ohne Tiefe, das Band
   deckt es mit der gemeinsamen Deckkraft-Rampe und endet an der Uferlinie des
   Korridors (`WaterRender.corridorShore*`, Register `water_corridor_shore*`;
@@ -621,7 +622,10 @@ Dirty-Snapshots), liest das Terrain und ändert es nie:
   `spray`. Godot-Seite: `game/scripts/RiverSpray.gd`, EIN MultiMesh mit
   einem Partikel je Instanz, die Bahn (Wurf, Fall, Aufquellen) rechnet
   `shaders/spray.gdshader` aus der Zeit; in Forward+ und Compatibility
-  gleich, in der Totale ausgeblendet (`SprayRender.fadeNear/Far`). Wächter:
+  gleich, in der Totale ausgeblendet (`SprayRender.fadeNear/Far`). Tiefe wie
+  das Band auf dem Deckel (`SprayEmitter.lid`, je Partikel um den
+  Deckel-Abstand der Kante über ihm), sonst schneidet das Gelände, über dem
+  das Band nur dank Deckel liegt, die Gischt zackig ab. Wächter:
   `SimCoreTests/RiverSprayTests.swift` und `tests/river_spray.gd`,
 - `TerrainColorRenderer`: Makrofarbe + Materialgewichte für Biom, Fels,
   Schnee/Eis und Lithologie plus Bodenbedeckung (Schutthalde, blankes
