@@ -653,8 +653,9 @@ final class RiverDynamicsTests: XCTestCase {
     ///   Inseln       443 / 237 (1.87×), je Seed dafür 12 / dagegen 1
     ///   Bank-Fläche 1172 / 656 (1.79×), je Seed dafür 12 / dagegen 2
     ///   Splits       1.175×,            je Seed dafür 16 / dagegen 0
-    /// Die 24 Seeds, die der Wächter nie sieht, in zwei 16er-Blöcken
-    /// (`testBraidingForkSpreadDiagnostic`): Inseln 1.64× (13:3) und 1.70×
+    /// Die 24 Seeds, die der Wächter nie sieht, in zwei 16er-Blöcken, die sich
+    /// in 8 Seeds überlappen (17–32 und 25–40, also nur zum Teil unabhängig;
+    /// `testBraidingForkSpreadDiagnostic`): Inseln 1.64× (13:3) und 1.70×
     /// (14:1), Bank-Fläche 1.44× und 1.36×, Splits 16:0 und 16:0. Dieselbe Gabel
     /// ohne #11/#12: Inseln 384 / 182 (11:2), Bank 1147 / 557, Splits 13:3 —
     /// Verdunstung und Gestein schwächen den Pass nicht, sie verschoben nur die
@@ -784,8 +785,9 @@ final class RiverDynamicsTests: XCTestCase {
     /// über 40 Seeds (die 16 des Wächters plus `braidSpreadSeeds`) und über die
     /// vier Kombinationen aus Becken-Verdunstung (#11) und Gesteinsfeld (#12).
     /// Druckt je Kombination die Summen für die Wächter-Seeds und für die 24
-    /// Seeds daneben; die Tabelle steht in
-    /// docs/endorheic-evaporation-measurements.md §E. Laufzeit ~4 min.
+    /// Seeds daneben (zwei 16er-Blöcke, die sich in 8 Seeds überlappen); die
+    /// Tabelle steht in docs/endorheic-evaporation-measurements.md §F.
+    /// Laufzeit gemessen 144 s (release, M4-Max-Referenz-Mac, unter Fremdlast).
     func testBraidingForkSpreadDiagnostic() throws {
         try skipUnlessMeasuring()
         let seeds = Self.braidSeeds + Self.braidSpreadSeeds

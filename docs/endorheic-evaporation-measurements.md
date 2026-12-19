@@ -219,7 +219,8 @@ Der Pass baut in allen vier Welten 1.7- bis 2.2-mal so viele Inseln. Verdunstung
 und Gestein schwächen ihn nicht.
 
 Gegenprobe auf 24 Seeds, die der Wächter nie sieht (Produktion, zwei
-16er-Blöcke; `testBraidingForkSpreadDiagnostic`):
+16er-Blöcke, die sich in 8 Seeds überlappen, also nur zum Teil unabhängige
+Gegenproben; `testBraidingForkSpreadDiagnostic`):
 
 | Seeds | #11 / #12 | Inseln | Bank-Fläche | Splits |
 | --- | --- | --- | --- | --- |

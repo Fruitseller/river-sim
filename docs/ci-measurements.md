@@ -141,14 +141,16 @@ der Arm ging, weil seine Schranke nichts mehr prüfte (`docs/glacier-measurement
 **12,9 s → 21,3 s** (+8,4 s, +65 %; release, M4-Max-Referenz-Mac, 4 Runden
 alt/neu abwechselnd, dabei fremde Agenten-Last, Load 2…6). Spannen: alt
 12,5…13,7 s, neu 20,2…22,7 s. Auf dem Runner brauchte die alte Fassung 27,1 s
-(Lauf auf `main` vom 2026-12-19); mit demselben Faktor sind dort rund 45 s zu
-erwarten, also etwa +18 s auf einen Suite-Schritt von rund 12,5 min (+2,4 %).
-Das ist ein Budget-Posten: die Suite steht damit bei rund 12,8 von 15 min. Den
+(Lauf auf `main` vom 2026-12-19); mit demselben Faktor waren dort rund 45 s zu
+erwarten. Gemessen im `test`-Job von PR #331 (Run 50431141223): 37,8 s, also
+etwa +11 s; die ganze Pflichtsuite lief dort 651,6 s (719 Tests). Das ist ein
+Budget-Posten innerhalb der 15 min. Den
 Preis zahlt der Wächter dafür, dass er unter Produktionsphysik (mit #11 und
 #12) trennt, statt auf einer Seed-Mehrheit zu stehen, die in jeder dritten
 Realisierung reißt (`docs/endorheic-evaporation-measurements.md` §F). Die
 Gegenprobe auf 24 weiteren Seeds läuft hinter `RS_MEASURE`
-(`testBraidingForkSpreadDiagnostic`, rund 200 s).
+(`testBraidingForkSpreadDiagnostic`, gemessen 144 s auf dem M4-Max-Referenz-Mac,
+release, unter Fremdlast mit Load 3…6).
 
 ### Godot-Vertrag (Job `godot-contract`)
 
