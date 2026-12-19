@@ -395,6 +395,56 @@ einem Millimeter Bilanz-Pegel hunderte Zellen Wasserfläche (1319 → 1908 in
 EINEM Schritt). Was am Ufer abgelagert werden darf, verschiebt genau diese
 Fläche.
 
+### Nachtrag Issue #277: die Probe misst jetzt die Stufenantwort
+
+Auch „Sprung relativ zur Spanne" hing am Sill-Ereignis. Zwei Änderungen ohne
+Bezug zum Becken kippten die Probe und wurden per Pin abgefangen: der
+Lawinen-Abgang des Firns (Sprung 0.01117 gegen Schranke 0.01048) und die
+Schwellen-Kappung des Gürtelbetts (0.75 gegen 0.6 auf dem Linux-Runner, Mac
+grün). Die abgeschaltete Ratenbegrenzung fing sie dagegen nie (Mac, Seed 1337,
+200×20 J.):
+
+| Sprung / Spanne | τ = 500 | τ = 0 (unbegrenzt) |
+|---|---|---|
+| mit beiden Pins | 0.00667 / 0.02000 = 0.333 | 0.00576 / 0.01966 = 0.293 |
+| ohne Pins | 0.00547 / 0.01854 = 0.295 | 0.00664 / 0.02119 = 0.313 |
+
+Der Wächter misst seitdem die Stufenantwort wie
+`EndorheicEvaporation.testBasinLevelFollowsTargetRateLimited`, aber mit
+Gesteinsfeld, inselweit und über vier Seeds: Zustand nach 20×20 J. festhalten,
+zwei bit-gleiche Terrains daraus laden, κ von 6 auf 12 stellen, EINEN Schritt à
+20 J. mit τ = 0 und mit τ = 500 rechnen. Beide Arme haben dasselbe Gelände,
+dasselbe Ziel und denselben Vorstand `P` (`lakeBalance`); je Beckenzelle ist
+`(L_τ − P) / (L_0 − P) = λ = 1 − e^(−20/500) = 0.0392`, solange das Becken
+seinen Vorstand behält. Gezählt wird über alle Zellen, die in beiden Armen
+gedeckelt sind: der Anteil, der λ auf 1 % trifft, und das Weg-Verhältnis
+`Σ|L_τ − P| / Σ|L_0 − P|`.
+
+Gemessen (Mac, n = 256, Seeds 1337/42/2024/7, ohne die beiden Pins):
+
+| Seed | Zellen | Anteil auf λ | Weg τ = 500 / τ = 0 | Verhältnis |
+|---|---|---|---|---|
+| 1337 | 2549 | 0.953 | 0.00046 / 0.01084 | 0.0426 |
+| 42 | 780 | 1.000 | 0.00020 / 0.00503 | 0.0392 |
+| 2024 | 1427 | 0.947 | 0.00063 / 0.01587 | 0.0398 |
+| 7 | 1279 | 0.983 | 0.00026 / 0.00674 | 0.0392 |
+| gepoolt | 6035 | **0.964** | 0.00043 / 0.01041 | **0.0409** |
+
+Schranken: Anteil > 0.6, Weg-Verhältnis < 0.25. Streuung als Ersatz für fremde
+Realisierungen (8 Seeds × Vorlauf 5/20/60 Schritte × mit/ohne Pins, 48 Welten):
+Anteil je Seed 0.78 … 1.00, gepoolt über die vier Wächter-Seeds 0.90 … 0.98;
+Weg-Verhältnis je Seed 0.039 … 0.072, gepoolt 0.040 … 0.047. Mit den Pins liest
+der Wächter 0.972 und 0.040. Die Zellen neben λ liegen in Becken, deren
+Vorstand sich im Schritt ändert (Zusammenwachsen, Teilung, Rollenwechsel).
+
+Mutationsproben in `capEndorheicBasins` (jeweils rot, nicht eingecheckt):
+
+| Mutation | Anteil auf λ | Weg-Verhältnis |
+|---|---|---|
+| `lam = 1` (Ratenbegrenzung aus) | 0.000 | 1.000 |
+| `prev = sill` (Gedächtnis verloren) | 0.000 | 0.015 |
+| τ / 10 (zehnfach zu schnell) | 0.000 | 0.330 |
+
 ## 7. Was der Braiding-Wächter über dt = 1000 zeigte
 
 Der Wächter vergleicht denselben Seed mit und ohne `braidPass` und zählt unter

@@ -184,6 +184,16 @@ Behandlung: die #11-Wächter pinnen das Feld aus (`cfg()` in `EndorheicEvaporati
 umgekehrt hält `Lithology.testEndorheicMechanicsSurviveLithology` fest, dass die
 #11-Mechanik **mit** Feld intakt bleibt (Playa-Seeds an ≥ aus, Ratenbegrenzung wirksam).
 
+Die Ratenbegrenzung misst der Wächter seit Issue #277 als Stufenantwort eines
+Schritts statt am größten Einzelsprung eines Langlaufs: gepoolt über vier Seeds
+folgen 96 % der gedeckelten Beckenfläche exakt λ = 0.0392, der begrenzte Arm geht
+4.1 % des unbegrenzten Wegs. Die übrigen 4 % sind die Kante von oben (Becken, deren
+Vorstand sich im Schritt ändert). Seitdem läuft er auch ohne die Pins für
+Lawinen-Abgang und Schwellen-Kappung. Der Playa-Teil liest damit auf dem Mac
+Seed 1337 an 391 / 361 gegen aus 726 / 674 Krustenzellen (> 0.5 / > 0.9), die drei
+anderen Seeds bleiben ohne Pfanne. Tabellen und Mutationsproben:
+`docs/dt-invariance-measurements.md` §6.
+
 ## F. Offene Punkte
 
 * **Produktionsauflösung ungemessen.** Alle Zahlen hier stammen aus n=160/192. Die
