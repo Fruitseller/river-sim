@@ -107,7 +107,7 @@ final class TerrainAPITests: XCTestCase {
             for k in 0..<c.count {
                 XCTAssertTrue(t.h[k].isFinite, "Seed \(seed): h[\(k)] nicht endlich")
                 XCTAssertGreaterThanOrEqual(t.h[k], c.floor, "Seed \(seed): h[\(k)] unter dem Boden")
-                XCTAssertLessThanOrEqual(t.h[k], 1.4, "Seed \(seed): h[\(k)] über der Decke")
+                XCTAssertLessThanOrEqual(t.h[k], SimConfig.toolCeiling, "Seed \(seed): h[\(k)] über der Decke")
                 XCTAssertGreaterThanOrEqual(t.hf[k], t.h[k] - 1e-12,
                                             "Seed \(seed): Füllstand unter Gelände bei \(k)")
                 if t.h[k] > c.sea { land += 1 }

@@ -1,7 +1,8 @@
 import Foundation
 
 /// Alle kalibrierbaren Konstanten des Simulationskerns an einem Ort.
-/// Höhen sind normiert (~ -0.3 .. 1.4). Weltkoordinaten in abstrakten Einheiten.
+/// Höhen sind normiert (~ `floor` .. `toolCeiling`, also −0,3 … 1,4).
+/// Weltkoordinaten in abstrakten Einheiten.
 ///
 /// `Codable`/`Equatable` sind Codable-SYNTHESE für das Weltformat (Issue #8,
 /// `WorldSnapshot.swift`): die Config reist vollständig im Spielstand mit, und
@@ -42,6 +43,14 @@ public struct SimConfig: Sendable, Codable, Equatable {
     public var world: Double = 112.4789   // Kantenlänge in Welteinheiten — gehört zu `n` (Begründung und Messreihe im Block darüber). Historie der Paarung: 640/100 → 832/130 (Insel ~1,7× größer) → 720/112,4789. cellSize blieb bei allen dreien ~0,1564; die auf n=640 kalibrierten Per-Zell-Parameter gelten seit damals unverändert.
     public var sea: Double = 0.15     // Meeresspiegel (normiert)
     public var floor: Double = -0.3   // tiefster Punkt (Tiefseegraben)
+    /// Höchste Höhe, die ein Werkzeug setzt (Deckel von Pinsel und Einebnen,
+    /// `Terrain.applyDelta`/`flatten`); zusammen mit `floor` der Höhenbereich,
+    /// den die Darstellung einplanen muss (Kachel-AABBs in `Main.gd`, über
+    /// `SimNode.heightCeiling`). Bewusst `static` und nicht im Spielstand:
+    /// eine neue gespeicherte Stellschraube bräche das Laden älterer Dateien
+    /// (synthetisiertes `Codable` verlangt jeden Schlüssel), und der Wert hat
+    /// sich nie je Welt unterschieden (Issue #254).
+    public static let toolCeiling: Double = 1.4
 
     // ---- Terrain-Generierung ----
     public var baseOctaves: Int = 9    // viele Oktaven → feine Grate bis zur Auflösungsgrenze

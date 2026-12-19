@@ -78,6 +78,14 @@ func build(world: float, grid_points: int, mat: Material, aabb_y_lo: float, aabb
 			instances.append(mi)
 			_rebuild(tz * tiles_per_side + tx)
 
+## Höhenbereich der AABBs neu setzen, ohne die Meshes neu zu bauen (eine
+## geladene Welt kann eine andere Untergrenze mitbringen, Issue #254).
+func set_height_range(aabb_y_lo: float, aabb_y_hi: float) -> void:
+	y_lo = aabb_y_lo
+	y_hi = aabb_y_hi
+	for tile in instances.size():
+		instances[tile].mesh.custom_aabb = tile_aabb(tile)
+
 ## Zahl der Kacheln.
 func tile_count() -> int:
 	return instances.size()

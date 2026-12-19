@@ -11,6 +11,8 @@ extends SceneTree
 ##  - die Zahl der Quads ist (grid − 1)², keine Lücke, keine Doppelung;
 ##  - jede Kachel-AABB enthält alle ihre Vertices (sonst cullt Godot eine
 ##    sichtbare Kachel), auch bei Dichte 2 und 4;
+##  - `set_height_range` zieht die AABB aller Kacheln nach (eine geladene Welt
+##    kann eine andere Untergrenze mitbringen, Issue #254);
 ##  - eine explizit gesetzte Kachelgröße gewinnt gegen `RS_TILE_QUADS`.
 
 const TerrainTiles = preload("res://scripts/TerrainTiles.gd")
@@ -97,4 +99,11 @@ func _check_aabb_and_density() -> void:
 					break
 			_check(t.instances[tile].mesh.custom_aabb.is_equal_approx(t.tile_aabb(tile)),
 				"Kachel %d: Mesh-AABB ist nicht die Kachel-AABB" % tile)
+	t.set_height_range(-3.0, 5.0)
+	for tile in t.tile_count():
+		var box: AABB = t.instances[tile].mesh.custom_aabb
+		_check(is_equal_approx(box.position.y, -3.0) and is_equal_approx(box.end.y, 5.0),
+			"Kachel %d: set_height_range zieht die Mesh-AABB nicht nach" % tile)
+		_check(box.is_equal_approx(t.tile_aabb(tile)),
+			"Kachel %d: Mesh-AABB nach set_height_range nicht die Kachel-AABB" % tile)
 	t.free()

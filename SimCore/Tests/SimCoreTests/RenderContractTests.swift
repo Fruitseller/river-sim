@@ -335,6 +335,31 @@ final class RenderContractTests: XCTestCase {
         }
     }
 
+    /// Höhenbereich der Kachel-AABBs (Issue #254): `Main.gd` stand mit
+    /// `-0.3 * hscale … 1.4 * hscale` auf zwei abgeschriebenen Zahlen. Wird
+    /// der Sim-Bereich größer, cullt Godot sichtbare Kacheln weg, ohne dass
+    /// etwas rot wird. Jetzt kommt der Bereich über die Brücke: Untergrenze
+    /// aus der Config der aktuellen Welt, Obergrenze der benannte
+    /// Werkzeug-Deckel, den auch `Terrain` liest.
+    func testTileHeightRangeComesOverTheBridge() throws {
+        let bridge = try RepoSource.extensionSources()
+        assertContains(bridge, "func heightFloor() -> Double { session.config.floor }",
+                       hint: "Untergrenze aus der Config der aktuellen Welt")
+        assertContains(bridge, "func heightCeiling() -> Double { SimConfig.toolCeiling }",
+                       hint: "Obergrenze ist der Werkzeug-Deckel aus SimCore")
+        let main = try RepoSource.probe("game/scripts/Main.gd")
+        assertContains(main, "sim.heightFloor() * hscale", hint: "Kachel-AABB unten über die Brücke")
+        assertContains(main, "sim.heightCeiling() * hscale", hint: "Kachel-AABB oben über die Brücke")
+        assertContains(main, "terrain_tiles.set_height_range(",
+                       hint: "Laden zieht den Bereich nach (Datei-Config)")
+        for copy in ["-0.3 * hscale", "1.4 * hscale"] {
+            XCTAssertFalse(main.contains(copy), "Main.gd hält den Sim-Höhenbereich wieder als Kopie: \(copy)")
+        }
+        let terrain = try RepoSource.probe("SimCore/Sources/SimCore/Terrain.swift")
+        XCTAssertFalse(terrain.contains("min(1.4,"),
+                       "Terrain deckelt wieder mit einem Literal statt SimConfig.toolCeiling")
+    }
+
     /// Der Default des `Terrain`-Initialisierers ist die dritte Kopie derselben
     /// Zahl — und die einzige, die sich hier AUSFÜHREN lässt: gleicher Seed →
     /// bit-gleiches Feld (Determinismus-Invariante des Projekts).

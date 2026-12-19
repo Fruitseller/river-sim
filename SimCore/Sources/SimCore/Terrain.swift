@@ -5229,7 +5229,7 @@ public final class Terrain {
               abs(targetHeight) < 1e9, abs(strength) < 1e9 else { return }
         let pull = min(1.0, max(0.0, 0.18 * strength))
         guard pull > 0 else { return }
-        let target = min(1.4, max(cfg.floor, targetHeight))
+        let target = min(SimConfig.toolCeiling, max(cfg.floor, targetHeight))
         forEachBrushCell(gx: gx, gz: gz, radiusWorld: radiusWorld) { k, w in
             applyDelta(k, (target - h[k]) * pull * w, asRock: false)
         }
@@ -5311,7 +5311,7 @@ public final class Terrain {
     @discardableResult
     private func applyDelta(_ k: Int, _ dhRaw: Double, asRock: Bool) -> Bool {
         guard dhRaw.isFinite, abs(dhRaw) < 1e9, dhRaw != 0 else { return false }
-        let dh = min(1.4, max(cfg.floor, h[k] + dhRaw)) - h[k]
+        let dh = min(SimConfig.toolCeiling, max(cfg.floor, h[k] + dhRaw)) - h[k]
         let moved: Double
         if dh >= 0 {
             moved = asRock ? raiseRockCell(k, dh) : depositCell(k, dh)
@@ -5452,7 +5452,7 @@ public final class Terrain {
 
     /// Höhenänderung des Regenerations-Passes mit Fels/Sediment-Buchhaltung.
     /// Wie `applyDelta`, aber OHNE erneute Störungs-Buchung (sonst hielte sich
-    /// der Pfad selbst am Leben) und ohne den Werkzeug-Deckel bei 1.4.
+    /// der Pfad selbst am Leben) und ohne den Werkzeug-Deckel `SimConfig.toolCeiling`.
     /// Schreibt seit Issue #96 über den Bett-Funnel (`raiseRockCell` für die
     /// Hebung, `erodeCell` für den Abtrag) — damit trägt auch der Nachzug das
     /// Gletscher-Gate: Regeneration auf vergletschertem Grund bleibt aus,
