@@ -172,8 +172,6 @@ final class SimNode: Node {
     /// Setzt den Vergleichspunkt der Diagnose auf den aktuellen Zustand.
     @Callable func captureDebugReference() { session.captureDebugReference() }
 
-    /// Kompakter Diagnosevertrag für GDScript — Reihenfolge und Bedeutung der
-    /// Werte: `TerrainDiagnostics.stats`.
     /// Diagnose-Kennzahlen, Name → Wert (`TerrainDiagnostics.stats`). Nach
     /// Namen sortiert eingefügt, damit die Reihenfolge im Dictionary (und in
     /// `render_fingerprint.gd`) nicht vom Swift-Hash abhängt.
