@@ -424,14 +424,14 @@ final class MaterialTests: XCTestCase {
     /// Abbildung Welt → Textur (`world_uv`); sie muss rechnerisch
     /// `grid_uv` aus `grid.gdshaderinc` sein, sonst stehen die Bäume um bis
     /// zu einen halben Texel versetzt zur Waldmaske (Issue #264). Verglichen
-    /// werden die Körper, mit den Feldern des Parameter-Blocks
-    /// (`p.grid.x` = `grid_n`, `p.relief.w` = `world_size`) statt der Uniforms.
+    /// werden die Körper, mit den gleichnamigen Feldern des Parameter-Blocks
+    /// (`p.grid_n`, `p.world_size`, #265) statt der Uniforms.
     func testTreePlacementUsesTheGridMapping() throws {
         let grid = try RepoSource.probe("game/shaders/grid.gdshaderinc")
         let trees = try RepoSource.probe("game/shaders/tree_place.glsl")
         let treeMapping = try shaderFunctionBody(trees, "vec2 world_uv(vec2 xz)")
-            .replacingOccurrences(of: "p.grid.x", with: "grid_n")
-            .replacingOccurrences(of: "p.relief.w", with: "world_size")
+            .replacingOccurrences(of: "p.grid_n", with: "grid_n")
+            .replacingOccurrences(of: "p.world_size", with: "world_size")
         XCTAssertEqual(treeMapping, try shaderFunctionBody(grid, "vec2 grid_uv(vec2 xz)"),
                        "world_uv in tree_place.glsl weicht von grid_uv ab")
     }
