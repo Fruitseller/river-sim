@@ -302,7 +302,7 @@ Auf dem Mac entstehen andere Welten als auf der agentbox (System-libm), daher
 - *Bank-Deckel*: Ablagerung endet genau bei `hf + braidBarHeight`.
 - *Scour-Deckel*: Abtrag genau 0,5 · (h − tiefster Empfänger), wie im Pass.
 - *Fracht/Kapazität*: wo kein Deckel greift, ist die Höhenänderung genau
-  Kapazität − Fracht (bzw. mal `vegDamp` beim Abtrag); daraus das Verhältnis.
+  Fracht − Kapazität (bzw. mal `vegDamp` beim Abtrag); daraus das Verhältnis.
 - *neu über Spiegel*: vor dem Pass auf oder unter `hf`, danach darüber
   (h0 ≤ hf < h1). *Aufgestockt*: lag schon über `hf`, der Pass legt drauf
   (hf < h0 < h1). Zusammenhängende NEU gehobene Zellen in einem Querschnitt
@@ -313,7 +313,9 @@ Auf dem Mac entstehen andere Welten als auf der agentbox (System-libm), daher
   aus beiden Arten zusammen (so zählte die erste Fassung).
 - *Mittelbank*: eine Bank mit aktiven Zellen auf beiden Seiten. *Zwischen
   Fäden*: beide Nachbarn führen mindestens 15 % des D8-Abflusses (`areaMFD`, das
-  Faden-Kriterium aus #289). *≥ Kriterium*: die Bank steht mindestens die
+  Faden-Kriterium aus #289) und gehören wie dort zum eigenen Lauf: außerhalb
+  der Kanalbreite zählt keine Zelle, die selbst schon so viel über D8 führt
+  (Zubringer oder Nachbarlauf). *≥ Kriterium*: die Bank steht mindestens die
   Bankhöhe aus #289 (halbe Bankvoll-Tiefe, ~4 m) über dem höheren Nachbarn.
 
 **Ergebnis** (alle Welten, 1000-Jahr-Schritt). Gate und Deckel; „aktiv" und
@@ -335,10 +337,10 @@ je Schritt an den aktiven Zellen:
 | Gefälle | Ablagerung (m) | Abtrag (m) | neu über Spiegel | davon am Schrittende noch darüber | aufgestockt | Zuwachs über Spiegel neu / aufgestockt (m) | Bankbreite Median / P90 / max (Zellen) | Mittelbänke | Querschnitte mit Bank zwischen Fäden ≥ Kriterium | dasselbe mit aufgestockten Zellen |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | < 1 % | +0,86 | −0,70 | 2,65 % | 75 % | 9,23 % | +0,20 / +0,44 | 1 / 1 / 3 | 36 | 5 / 3120 (0,2 %) | 13 (0,4 %) |
-| 1–2 % | +1,57 | −1,48 | 5,57 % | 66 % | 9,64 % | +0,51 / +0,54 | 1 / 1 / 3 | 74 | 8 / 2259 (0,4 %) | 24 (1,1 %) |
-| 2–4 % | +2,38 | −2,07 | 7,78 % | 68 % | 10,54 % | +0,83 / +0,68 | 1 / 1 / 3 | 130 | 23 / 2566 (0,9 %) | 44 (1,7 %) |
+| 1–2 % | +1,57 | −1,48 | 5,57 % | 66 % | 9,64 % | +0,51 / +0,54 | 1 / 1 / 3 | 74 | 8 / 2259 (0,4 %) | 23 (1,0 %) |
+| 2–4 % | +2,38 | −2,07 | 7,78 % | 68 % | 10,54 % | +0,83 / +0,68 | 1 / 1 / 3 | 130 | 23 / 2566 (0,9 %) | 42 (1,6 %) |
 | ≥ 4 % | +3,33 | −3,61 | 9,83 % | 63 % | 7,87 % | +1,20 / +0,52 | 1 / 1 / 3 | 61 | 7 / 1031 (0,7 %) | 13 (1,3 %) |
-| alle | +1,87 | −1,74 | 6,04 % | 67 % | 9,57 % | +0,62 / +0,55 | 1 / 1 / 3 | 301 | 43 / 8976 (0,5 %) | 94 (1,0 %) |
+| alle | +1,87 | −1,74 | 6,04 % | 67 % | 9,57 % | +0,62 / +0,55 | 1 / 1 / 3 | 301 | 43 / 8976 (0,5 %) | 91 (1,0 %) |
 
 1. **Das Gate ist auf steilen Strecken offen.** Aktiv ist der Faden selbst, auf
    steilen Strecken sogar ein größerer Teil des Kanals (31 % gegen 20 %). Der
@@ -363,10 +365,12 @@ je Schritt an den aktiven Zellen:
 4. **Die Bänke sind eine Zelle breit** (Median 1, P90 1, größte 3 Zellen),
    also 156 m. 23 % der neuen Bänke sind Mittelbänke (301 von 1282), Median
    6,0 m, P90 22,7 m über dem höheren Nachbarn; 181 erreichen die Bankhöhe aus
-   #289. Zwischen zwei Fäden liegen nur 62, davon 43 hoch genug, in 43 von 8976
-   Querschnitten (0,5 %). Zählt man aufgestockte Zellen mit, sind es 94
+   #289. Zwischen zwei Fäden liegen nur 61, davon 43 hoch genug, in 43 von 8976
+   Querschnitten (0,5 %). Zählt man aufgestockte Zellen mit, sind es 91
    Querschnitte (1,0 %); in gut der Hälfte davon lag die Bank also schon vor
-   dem Pass über dem Spiegel. Neu gehobene Läufe enthalten auch
+   dem Pass über dem Spiegel. Dass eine Flanke wie in #289 zum eigenen Lauf
+   gehören muss, nimmt nur eine Mittelbank heraus (vorher 62) und keine, die
+   hoch genug ist. Neu gehobene Läufe enthalten auch
    gate-geschlossene Zellen, die der Pass in Pass 3 bis
    `hf + braidDeltaCeiling` beschüttet (Delta-Schüttung, Deckel 200 m statt
    24 m). Nur aus aktiven Zellen sind es 1195 statt 1282 Läufe; die Bänke
@@ -410,8 +414,11 @@ kürzer, 338 Abschnitte): Scour-Deckel 18 % statt 59 %, Bank-Deckel 0,8 % statt
 Spiegel 7,77 % je Schritt, Mittelbänke im Median 1,45 m UNTER dem höheren
 Nachbarn, neue Bank zwischen Fäden in 5 von 9385 Querschnitten (0,1 %; mit
 aufgestockten 23, 0,2 %). Je 1000 Jahre gerechnet setzt der Pass dabei dreimal
-so viel um (Ablagerung +5,6 statt +1,9 m); das ist der benannte
-Schrittweiten-Rest des Scour-Deckels (AGENTS.md), keine neue Abhängigkeit.
+so viel um (Ablagerung +5,6 statt +1,9 m). Das passt zum benannten
+Schrittweiten-Rest des Scour-Deckels (AGENTS.md), belegt ihn aber nicht: der
+gemessene Schritt folgt auf eine Geschichte aus 1000-Jahr-Schritten und muss
+nicht repräsentativ sein, und auch der Bank-Deckel greift kaum noch. Ein
+Vergleich 10 × 100 gegen 1 × 1000 Jahre aus demselben Startzustand fehlt.
 
 **Folgerung für Schritt 2.** Ein Energie-Gate, das `braidPass` nach ω
 freischaltet, hat keinen Hebel: der Pass läuft auf den energiereichen Strecken
