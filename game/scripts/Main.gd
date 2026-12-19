@@ -2106,7 +2106,7 @@ func _upload_heights(bytes: PackedByteArray, year: float) -> void:
 	height_fade.start(_now(), _texture_fading())
 	height_field.upload(terrain_mat, N, bytes)
 	if sun_bake != null:
-		sun_bake.mark_dirty(_texture_fading())
+		sun_bake.mark_dirty(height_fade.seconds if _texture_fading() else 0.0)
 	shown_heights = bytes
 	shown_year = year
 	_invalidate_h_cache()
@@ -2288,7 +2288,9 @@ func _adopt_amplified(fade: bool) -> void:
 	terrain_mat.set_shader_parameter("bake_blend", relief_mix)
 	relief_bake_frame = Engine.get_frames_drawn()
 	if sun_bake != null:
-		sun_bake.mark_dirty(fade)
+		# Im Takt der Höhe, nicht der Verschiebung: sonst hielte die längere
+		# Blende den Schatten des nächsten Höhenstands auf.
+		sun_bake.mark_dirty(height_fade.seconds if relief_mix < 1.0 else 0.0)
 
 ## Holt den Höhenzuschlag der zuletzt gebackenen Verschiebung auf die CPU,
 ## verkleinert aufs Sim-Gitter (gleiche Indizierung wie `h_cache`). Lesbar erst

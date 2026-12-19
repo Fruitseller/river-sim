@@ -95,8 +95,11 @@ final class SunBakeContractTests: XCTestCase {
                        "lit_mats.append(forest_trees.material)"] {
             assertContains(main, needle, hint: "Ein beleuchtetes Material liest die Schattenkarte nicht")
         }
-        for needle in ["sun_bake.mark_dirty(_texture_fading())", "sun_bake.mark_dirty(fade)"] {
-            assertContains(main, needle, hint: "Ein Gelände-Upload meldet sich nicht bei der Schattenkarte")
+        // Beide Uploads melden sich, und beide mit der Dauer der Höhenblende:
+        // eine längere Blende hielte den Schatten des nächsten Stands auf.
+        for needle in ["sun_bake.mark_dirty(height_fade.seconds if _texture_fading() else 0.0)",
+                       "sun_bake.mark_dirty(height_fade.seconds if relief_mix < 1.0 else 0.0)"] {
+            assertContains(main, needle, hint: "Ein Gelände-Upload meldet sich nicht im Takt der Höhe bei der Schattenkarte")
         }
     }
 
