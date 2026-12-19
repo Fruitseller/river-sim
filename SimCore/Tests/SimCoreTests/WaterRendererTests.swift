@@ -409,10 +409,33 @@ final class WaterRendererTests: XCTestCase {
       if isMouthWater(terrain, cell) { continue }
       // Ein Zubringer, der in das Band eines größeren Laufs mündet
       // (`WaterRender.ribbonJoinSearchCells`), endet in diesem, und das andere
-      // Band trägt das Wasser weiter. Ein Ende ohne Mündung läuft dagegen
-      // spitz aus (Enden-Taper bis Deckkraft 0): dort deckt kein Band die
-      // Endzelle zu `ribbonJoinCoverage`.
-      if mesh.bandCoverage[cell] >= WaterRender.ribbonJoinCoverage { continue }
+      // Band trägt das Wasser weiter. Gezählt wird dafür nur ein FREMDES
+      // Fluss-Band (wie früher `_inside_other_river` in water_geometry.gd),
+      // sonst hielte ein Band ohne Enden-Taper sich selbst für den
+      // Zusammenfluss. Gesucht wird es in `ribbonJoinOverlapCells` Zellen um
+      // die Endzelle: so weit läuft der Zubringer über den Eintritt hinaus,
+      // und an seinen eigenen Zellen überdeckt er im Max-Feld `bandCoverage`
+      // den Hauptlauf oft (gemessen 0,78 eigen neben 0,77 … 1,0 fremd).
+      // Das eigene Band ist der häufigste `bandOwner` entlang der Mittellinie.
+      var votes: [Int32: Int] = [:]
+      for vertex in stride(from: start, to: end, by: 2) {
+        let owner = mesh.bandOwner[cellIndex(mesh.vertices[vertex], mesh.vertices[vertex + 1], terrain)]
+        if owner >= 0 { votes[owner, default: 0] += 1 }
+      }
+      let own = votes.max { $0.value < $1.value || ($0.value == $1.value && $0.key > $1.key) }?.key
+      let n = terrain.cfg.n, reach = WaterRender.ribbonJoinOverlapCells
+      var joinsOther = false
+      for j in max(0, cell / n - reach)...min(n - 1, cell / n + reach) where !joinsOther {
+        for i in max(0, cell % n - reach)...min(n - 1, cell % n + reach) {
+          let k = j * n + i
+          if mesh.bandOwner[k] >= 0, mesh.bandOwner[k] != own,
+             mesh.bandCoverage[k] >= WaterRender.ribbonJoinCoverage {
+            joinsOther = true
+            break
+          }
+        }
+      }
+      if joinsOther { continue }
       for _ in 0..<WaterRender.mouthSearchCells {
         let receiver = terrain.receiver[cell]
         if receiver < 0 { break }

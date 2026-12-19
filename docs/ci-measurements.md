@@ -159,8 +159,12 @@ in GDScript auf der Welt der Brücke rechneten (n = 720, `SimConfig.production`,
 3000 J. Einlauf, Seed 1337; Zustand A nach `step(4000)`, Zustand B im ersten
 Jahr ab 20.000 mit Altarm- und Delta-Bändern, auf dem Mac Jahr 20.000).
 Laufzeit **16,3 s** (release, M4-Max-Referenz-Mac), davon je ~6 s die beiden
-Generierungen. Auf dem 4-Kern-Runner nicht gemessen; liegt B dort später, wächst
-der Lauf um ~0,4 s je 1000 Jahre (Deckel Jahr 80.000). Die beiden Godot-Skripte
+Generierungen. Auf dem Runner **65,4 s** (Job `test` von PR #333, Run
+50475422528); die ganze Pflichtsuite lief dort 879,7 s (731 Tests). Das liegt
+knapp unter den 15 min, ist aber zum Teil Runner-Streuung: dieselbe Suite auf
+`main` lief am selben Tag 462,1 s (Run 50472956783) und 776,1 s (Run
+50455975984). Liegt B auf dem Runner später als Jahr 20.000, wächst der Lauf um
+~0,4 s je 1000 Jahre (Mac-Wert, Deckel Jahr 80.000). Die beiden Godot-Skripte
 werden dafür um die Nachrechnung leichter (Tabelle unten).
 
 ### Godot-Vertrag (Job `godot-contract`)
