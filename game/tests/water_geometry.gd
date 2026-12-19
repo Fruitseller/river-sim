@@ -17,6 +17,9 @@ extends SceneTree
 ##    in das Band des Hauptlaufs) und kein doppeltes Wasser (Band-Deckkraft im
 ##    Raster-Seewasser):
 ##    `WaterRendererTests.testBuiltBandsAndRasterHandOverWithoutGapOrDoubleWater`
+##    (Kalibrierwelt) und auf der Welt der Brücke ab Jahr 20.000, wie der
+##    frühere Strict-Lauf dieses Skripts:
+##    `WaterRendererTests.testProductionWorldRibbonsHoldGeometryAndHandover`
 ##  - Zubringer-Ende im Band des Hauptlaufs:
 ##    `RiverContinuityTests.testTributaryEndFollowsItsReceiverIntoTheMainBand`
 ##  - Determinismus des Band-Baus: `RenderStateTests.testRibbonBuildIsDeterministic`

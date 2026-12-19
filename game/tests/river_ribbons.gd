@@ -17,6 +17,9 @@ extends SceneTree
 ##  - Bandkanten im Gelände oder auf dem Wasserspiegel, Alpha längs
 ##    kohärent, Breite ∝ Abfluss, Strahler-Anschluss:
 ##    `WaterRendererTests.testRibbonMeshIsPODDeterministicAndPhysicsNeutral`
+##    (Kalibrierwelt); Kanten, versunkene Mitten und Alpha-Sprung auf der
+##    Welt der Brücke (`SimConfig.production`, wie dieses Skript sie bisher
+##    prüfte): `WaterRendererTests.testProductionWorldRibbonsHoldGeometryAndHandover`
 ##  - Wasserlinie schwebt nicht, Bandmitte versinkt nicht:
 ##    `RibbonFloatTests.testRibbonWaterlineDoesNotFloat`
 ##  - Korridor-Geometrie: `RiverCorridorTests`

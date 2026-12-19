@@ -397,7 +397,7 @@ final class WaterRendererTests: XCTestCase {
 
       let last = end - 2
       var cell = cellIndex(mesh.vertices[last], mesh.vertices[last + 1], terrain)
-      if pondDepth(terrain, cell) > WaterRender.pondContourLo { continue }
+      if isMouthWater(terrain, cell) { continue }
       // Ein Zubringer, der in das Band eines größeren Laufs mündet
       // (`WaterRender.ribbonJoinSearchCells`), endet in diesem, und das andere
       // Band trägt das Wasser weiter. Ein Ende ohne Mündung läuft dagegen
@@ -408,7 +408,7 @@ final class WaterRendererTests: XCTestCase {
         let receiver = terrain.receiver[cell]
         if receiver < 0 { break }
         cell = Int(receiver)
-        if pondDepth(terrain, cell) > WaterRender.pondContourLo {
+        if isMouthWater(terrain, cell) {
           out.mouthGaps += 1
           break
         }
@@ -489,6 +489,17 @@ final class WaterRendererTests: XCTestCase {
       + field[index + 1] * fx * (1 - fz)
       + field[index + n] * (1 - fx) * fz
       + field[index + n + 1] * fx * fz
+  }
+
+  /// Wasser für die Mündungsprüfung, wie im früheren `water_geometry.gd`
+  /// (`_is_water`): jede Zelle unter dem Meeresspiegel, sonst Wassersäule
+  /// über `pondContourLo`. Seit #174 endet ein Band auf den ersten, kaum
+  /// überfluteten Meereszellen; auf dem Linux-Runner lag das Ende bei Seed
+  /// 1337, Jahr 20.000, auf `sea − 0,0002`, und erst drei Zellen weiter griff
+  /// die Kontur-Schwelle. Nur über die Wassersäule gezählt, galt dieses Ende
+  /// als offen und die Suche stromab meldete einen Spalt.
+  private func isMouthWater(_ terrain: Terrain, _ index: Int) -> Bool {
+    terrain.h[index] < terrain.cfg.sea || pondDepth(terrain, index) > WaterRender.pondContourLo
   }
 
   private func pondDepth(_ terrain: Terrain, _ index: Int) -> Double {
