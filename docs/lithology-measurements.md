@@ -189,12 +189,20 @@ Schritts statt am größten Einzelsprung eines Langlaufs: gepoolt über vier See
 folgen 96 % der gedeckelten Beckenfläche exakt λ = 0.0392, der begrenzte Arm geht
 4.1 % des unbegrenzten Wegs. Die übrigen 4 % sind die Kante von oben (Becken, deren
 Vorstand sich im Schritt ändert). Seitdem läuft er auch ohne die Pins für
-Lawinen-Abgang und Schwellen-Kappung. Der Playa-Teil liest damit auf dem Mac
-Seed 1337 an 391 / 361 gegen aus 726 / 674 Krustenzellen (> 0.5 / > 0.9), die drei
-anderen Seeds bleiben ohne Pfanne. Tabellen und Mutationsproben:
-`docs/dt-invariance-measurements.md` §6.
+Lawinen-Abgang und Schwellen-Kappung. Der Playa-Teil liest damit auf Seed 1337
+an gegen aus (Krustenzellen > 0.5 / > 0.9, Schwellen 100 / 20): Mac 391 / 361 gegen
+726 / 674, Linux (CI-Job `test` von PR #329, ohne Pins, grün) 1231 / 453 gegen
+2924 / 2463. Die drei anderen Seeds tragen auf beiden Realisierungen in keinem Arm
+Kruste. `an ≥ aus` steht also auf beiden 1 gegen 1 und hängt an diesem einen Seed
+(s. § F). Tabellen und Mutationsproben: `docs/dt-invariance-measurements.md` §6.
 
 ## F. Offene Punkte
+
+* **Playa-Teil von `testEndorheicMechanicsSurviveLithology` hängt an einem Seed.**
+  Seit #277 läuft er ohne Pins; auf Mac und Linux trägt nur Seed 1337 eine Pfanne
+  (§ E). Die Streuung über weitere Seeds oder Vorläufe ist nicht gemessen. Kippt
+  `an ≥ aus` auf einer anderen Realisierung, ist die Messgröße umzubauen (z. B.
+  Krustenfläche gepoolt über mehr Seeds), nicht ein Pin zurückzuholen.
 
 * **Produktionsauflösung ungemessen.** Alle Zahlen hier stammen aus n=160/192. Die
   Gegenprobe bei n=832 (Relief, reliefRobust, Kanalzellen, See-Anteil, aus → an, bei
