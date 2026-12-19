@@ -34,7 +34,10 @@ const float SCAN_GRAVEL = 3.0;       // Flusskies, gerundet
 const float SCAN_SAND = 4.0;         // Sand
 // Mittlere lineare Helligkeit, auf die der Packer jede Albedo normiert hat:
 // Albedo / SCAN_ALBEDO_MEAN ist damit Detail um 1, die Grundfarbe bleibt beim
-// Shader (Fels dunkelgrau wie seit #174 D).
+// Shader (Fels dunkelgrau wie seit #174 D). Kein freier Geschmackswert: die
+// eingecheckten PNGs tragen den Wert, mit dem gepackt wurde (MANIFEST.md).
+// Wert ändern heißt neu packen und ihn dort nachtragen
+// (Wächter: SimCoreTests/ScanMaterialPackTests.swift).
 const float SCAN_ALBEDO_MEAN = 0.18;
 
 // Weltgröße einer Kachel (Welteinheiten ≈ 100 m). Fels groß, damit eine Wand

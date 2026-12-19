@@ -27,6 +27,11 @@ Download: Poly Haven 1K-PNG je Karte unter
 
 ## Gepackte Dateien (im Repo)
 
+Gepackt mit `SCAN_ALBEDO_MEAN = 0.18`: auf diese mittlere lineare Helligkeit
+ist jede Albedo-Ebene normiert, der Shader teilt durch denselben Wert. Wer ihn
+in `scan_material.gdshaderinc` ändert, packt neu und trägt ihn hier nach;
+`SimCoreTests/ScanMaterialPackTests.swift` vergleicht beide.
+
 | Datei | Inhalt | SHA-256 |
 | --- | --- | --- |
 | `scan_albedo.png` | RGB Albedo (sRGB, Helligkeit normiert), A Höhe | `7480a8f98be30e8b74d05743842f912aadbabbfae16e754f375c484c4bfc3251` |
