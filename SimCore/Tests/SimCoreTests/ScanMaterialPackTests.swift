@@ -46,7 +46,12 @@ final class ScanMaterialPackTests: XCTestCase {
 
     func testPackLayerOrderMatchesShaderIndices() throws {
         let python = try RepoSource.file(Self.script)
-        let layers = try RepoSource.captures(#"(?m)^\s*\("(\w+)",\s*""#, in: python)
+        // Erst den Block `LAYERS = [ … ]` ausschneiden (wie
+        // `TreePlaceParamsTests` den von `PARAMS`), sonst zählte eine andere
+        // Tupel-Tabelle im Skript als weitere Ebenen.
+        let block = try RepoSource.captures(#"(?ms)^LAYERS\s*=\s*\[(.*?)^\]"#, in: python)
+        XCTAssertEqual(block.count, 1, "\(Self.script): LAYERS nicht genau einmal")
+        let layers = try RepoSource.captures(#"(?m)^\s*\("(\w+)",\s*""#, in: block.first ?? "")
         XCTAssertFalse(layers.isEmpty, "\(Self.script): keine Ebene in LAYERS gefunden")
         let consts = Dictionary(
             try RepoSource.probe(Self.shader)
