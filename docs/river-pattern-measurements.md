@@ -321,7 +321,11 @@ Auf dem Mac entstehen andere Welten als auf der agentbox (System-libm), daher
 **Ergebnis** (alle Welten, 1000-Jahr-Schritt). Gate und Deckel; „aktiv" und
 „Gate zu" beziehen sich auf alle Kanalzellen, „kein Empfänger", „lagert ab",
 „trägt ab" und „unverändert" auf die aktiven, „Bank-Deckel" auf die
-ablagernden, „Scour-Deckel" auf die abtragenden Zellen:
+ablagernden, „Scour-Deckel" auf die abtragenden Zellen. Gezählt wird je
+Abschnitt: innerhalb eines Abschnitts geht jede Zelle einmal ein, wo sich
+die Querschnitte zweier Abschnitte überlappen (aneinanderstoßende Abschnitte,
+Zusammenflüsse), in beide. Die gepoolten Anteile sind damit Anteile über
+diese Zählung, absolute Zellzahlen keine Zahl verschiedener Zellen:
 
 | Gefälle | Abschnitte | ω_v Median (W/m²) | aktiv | Gate zu wegen `areaMFD` | kein Empfänger | lagert ab | trägt ab | unverändert | Bank-Deckel greift | Scour-Deckel greift | Fracht/Kapazität Median |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
