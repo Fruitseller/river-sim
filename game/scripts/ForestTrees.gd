@@ -249,7 +249,8 @@ func _params_bytes(relief_swapped := false) -> PackedByteArray:
 	var f := PackedFloat32Array()
 	for field: String in PARAMS:
 		assert(field.begins_with("pad") or values.has(field), "tree_place.glsl: Feld %s fehlt" % field)
-		f.append(values.get(field, 0.0))
+		# Ohne `get`-Fallback: ein fehlender Schlüssel scheitert auch im Release laut.
+		f.append(0.0 if field.begins_with("pad") else values[field])
 	assert(values.keys().all(func(k: String) -> bool: return k in PARAMS),
 		"tree_place.glsl: unbekannte Felder in %s" % [values.keys()])
 	# Frustum mit Normalen nach außen: ein Punkt mitten im Sichtkegel muss

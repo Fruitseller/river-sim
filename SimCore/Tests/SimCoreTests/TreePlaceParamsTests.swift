@@ -37,9 +37,21 @@ final class TreePlaceParamsTests: XCTestCase {
         let gd = try RepoSource.probe("game/scripts/ForestTrees.gd")
         let list = try XCTUnwrap(try gd.captures(pattern: #"(?s)const PARAMS := \[(.*?)\]"#).first,
                                  "ForestTrees.gd: PARAMS fehlt")
-        XCTAssertEqual(try Self.captures(#""(\w+)""#, in: list), fields,
+        let params = try Self.captures(#""(\w+)""#, in: list)
+        XCTAssertEqual(params, fields,
                        "PARAMS in ForestTrees.gd weicht vom Block Params in tree_place.glsl ab "
                        + "(Name oder Reihenfolge)")
+
+        // Zweite Hälfte des Vertrags: die Werte-Tabelle in `_params` trägt genau
+        // die Felder aus PARAMS außer den Füllfeldern `pad*`. Die `assert`s in
+        // ForestTrees.gd laufen nur mit RenderingDevice im Debug-Build, also nie
+        // in CI; ein Tippfehler im Schlüssel fiele sonst erst im Bild auf.
+        let table = try XCTUnwrap(try gd.captures(pattern: #"(?s)var values := \{(.*?)\n\t\}"#).first,
+                                  "ForestTrees.gd: Werte-Tabelle `var values := {…}` fehlt")
+        let keys = try Self.captures(#""(\w+)":"#, in: table)
+        XCTAssertEqual(keys.count, Set(keys).count, "ForestTrees.gd: doppelter Schlüssel in `values`")
+        XCTAssertEqual(Set(keys), Set(params.filter { !$0.hasPrefix("pad") }),
+                       "Schlüssel von `values` in ForestTrees.gd weichen von PARAMS (ohne pad*) ab")
     }
 
     private static func captures(_ pattern: String, in text: String) throws -> [String] {
