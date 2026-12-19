@@ -52,8 +52,13 @@ enum RepoSource {
     /// der Text, den Godot tatsächlich übersetzt. Seit Issue #264 teilen
     /// Terrain, Bänder, Korridor und Ozean ihre Helfer über Includes; ein
     /// Wächter, der „liest der Terrain-Shader X über Y?" fragt, muss den
-    /// eingebundenen Helfer mitsehen. Jede Datei wird höchstens einmal
-    /// eingesetzt, wie es die Include-Wächter (`#ifndef`) der Dateien tun.
+    /// eingebundenen Helfer mitsehen. Das ist eine Text-Sicht, kein
+    /// Präprozessor: jede Datei wird höchstens einmal eingesetzt, auch eine
+    /// ohne Include-Wächter (`#ifndef`), die Godot bei doppelter Einbindung
+    /// mit doppelten Definitionen ablehnen würde, und bedingte Blöcke
+    /// (`#ifdef`) bleiben unausgewertet stehen. Für Struktur-Fragen („liest
+    /// Shader X die Uniform Y?") genügt das; ob der Shader übersetzt, prüft
+    /// erst Godot (`game/tests`).
     static func shader(_ relativePath: String) throws -> SourceProbe {
         var seen = Set<String>()
         func expand(_ path: String) throws -> String {
