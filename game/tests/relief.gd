@@ -186,14 +186,18 @@ func _check_bake_cadence(main: Node) -> void:
 	# #172: Höhe und Overlays gleiten ebenso, jede mit ihrer eigenen Blende.
 	_check(height_faded, "Zeitraffer blendet die Höhe über")
 	_check(overlay_faded, "Zeitraffer blendet Farbe, Material und Wald über")
-	# Jede Blende läuft ihre eigene Dauer. Die Overlay-Blende misst dafür den
-	# ECHTEN Abstand zweier Uploads (`Crossfade.start`, bis `MAX_SECONDS`
-	# 0,6 s); auf einem langsamen Runner liegt der über den 0,4 s, die 20
-	# Test-Frames hier abdecken, und die Blende endete nicht.
-	var fade_seconds: float = maxf(main.relief_fade_seconds,
-		maxf(main.height_fade.seconds, main.overlay_fade.seconds))
-	var settle_frames: int = maxi(20, ceili(fade_seconds / 0.02) + 1)
-	for i in settle_frames:
+	# Höhe und Overlays messen ihre Dauer am ECHTEN Abstand zweier Uploads
+	# (`Crossfade.start`, höchstens `MAX_SECONDS` = 0,6 s); auf einem
+	# langsamen Runner lag der über den 0,4 s, die 20 Test-Frames abdeckten,
+	# und die Blende endete nicht. Gewartet wird deshalb bis zur Obergrenze,
+	# nicht bis zum Messwert: eine Blende über der Grenze wird so rot,
+	# statt einfach länger abgewartet zu werden.
+	var max_fade: float = main.get_script().Crossfade.MAX_SECONDS
+	_check(main.height_fade.seconds <= max_fade and main.overlay_fade.seconds <= max_fade,
+		"Höhen- und Overlay-Blende enden binnen Crossfade.MAX_SECONDS (%.2f / %.2f s)"
+		% [main.height_fade.seconds, main.overlay_fade.seconds])
+	var settle_seconds: float = maxf(max_fade, main.relief_fade_seconds)
+	for i in maxi(20, ceili(settle_seconds / 0.02) + 1):
 		main.last_activity_msec = Time.get_ticks_msec()
 		main._process(0.02)
 	_check(main.relief_mix == 1.0 and main.terrain_mat.get_shader_parameter("bake_blend") == 1.0,
