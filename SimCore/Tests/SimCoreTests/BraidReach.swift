@@ -443,7 +443,7 @@ final class BraidReachMeasurements: XCTestCase {
         print("| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |")
         lines.forEach { print($0) }
 
-        print("\n=== BRAIDPASS #304: Gate-Zellen über dem Spiegel vor dem Pass, Änderung je Pass ===")
+        print("\n=== BRAIDPASS #304: Gate-Zellen über dem Spiegel vor dem Pass, NETTO-Änderung je Pass ===")
         aboveLines.forEach { print($0) }
         print("\n=== BRAIDPASS #304: Gate und Bilanz je Gefälle-Klasse (alle Welten, \(pooled.count) Abschnitte) ===")
         print("| Gefälle | Abschnitte | ω_v Median (W/m²) | Kanalbreite (Zellen) | Kanalzellen | aktiv | areaMFD zu klein | Becken | Meer | kein Empfänger (davon mit Abl.) | Ablagerung | Abtrag | unverändert | davon im Zustand Bank voll (nicht disjunkt) | davon im Zustand Scour-Deckel 0 (nicht disjunkt) | Bank-Deckel (von Abl.) | Scour-Deckel (von Abtrag) |")

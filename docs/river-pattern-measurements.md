@@ -392,9 +392,13 @@ je Schritt an den aktiven Zellen:
    Schrittende 67 % noch über `hf` (flach 75 %, ab 4 % 63 %), von den
    aufgestockten 94 %.
 6. **Vor `braidPass` formt der Mäandergürtel das Bett um.** Gezählt über die ganze
-   Insel: der Gürtel-Schritt hebt 2700–7400 Gate-Zellen über `hf`
-   (`belt.parallel`, Migration und Stempel; dazu `belt.fixedStamp` 700–1800), die Auslass-Inzision senkt
-   1200–2600 wieder darunter, `braidPass` selbst hebt 350–670. Im Kanal der
+   Insel, NETTO je Pass (Gate-Zellen über `hf` nach dem Pass minus davor): der
+   Gürtel-Schritt hebt netto 2700–7400 Gate-Zellen über `hf` (`belt.parallel`,
+   Migration und Stempel; dazu `belt.fixedStamp` 700–1800), die
+   Auslass-Inzision senkt netto 1200–2600 wieder darunter, `braidPass` selbst
+   hebt netto 350–670. Bei `braidPass` ist das neu Gehobene minus das unter den
+   Spiegel Abgetragene, mit den Anteilen „neu über Spiegel“ der Tabellen also
+   nicht direkt vergleichbar. Im Kanal der
    Abschnitte lagen 49 % der aktiven Zellen schon vor dem Pass über `hf`. Ob der
    Gürtel die Bänke danach wieder einebnet, misst der Lauf nicht; Abschnitte
    mit Gürtel-Lauf (≥ 50 % gedeckt) zeigen nicht weniger neue Bänke zwischen
