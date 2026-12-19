@@ -280,7 +280,7 @@ Code: `SimCore/Tests/SimCoreTests/BraidReach.swift`. Welten und Abschnitte wie
 `testRiverPatternDiagnostic` (dieselbe `RiverPattern.survey`), gemessen wird
 jeweils der letzte 1000-Jahr-Schritt vor dem Messjahr. `RS_BRAID_DT` setzt die
 Länge dieses Schritts, `RS_SEED`/`RS_YEARS` wie oben. Laufzeit auf dem Mac
-(16 Kerne): 97 s für 3 Seeds bis 100.000 Jahre.
+(16 Kerne): 82–97 s für 3 Seeds bis 100.000 Jahre.
 
 Auf dem Mac entstehen andere Welten als auf der agentbox (System-libm), daher
 317 statt 309 Abschnitte.
@@ -292,106 +292,144 @@ Auf dem Mac entstehen andere Welten als auf der agentbox (System-libm), daher
 
 - *aktiv*: das Gate des Passes (Land, `areaMFD` ≥ `braidMinCells`, Wassersäule
   < 0,015).
+- *kein Empfänger*: aktive Zelle ohne Nachbarn mit tieferem `hf` (gefüllte
+  Fläche, `priorityFlood` ohne Epsilon) oder mit MFD-Gewichtssumme 0. Der Pass
+  nimmt dort den Seespiegel-Zweig (`nbCnt == 0 || wsum <= 0`): keine Kapazität,
+  kein Scour-Deckel, Ablagerung höchstens bis `hf`. Diese Zellen stehen in
+  keiner der Klassen *lagert ab*, *trägt ab*, *unverändert* und nicht in
+  Fracht/Kapazität; ihre Ablagerung zählt in den Summen mit.
 - *Bank-Deckel*: Ablagerung endet genau bei `hf + braidBarHeight`.
 - *Scour-Deckel*: Abtrag genau 0,5 · (h − tiefster Empfänger), wie im Pass.
 - *Fracht/Kapazität*: wo kein Deckel greift, ist die Höhenänderung genau
   Kapazität − Fracht (bzw. mal `vegDamp` beim Abtrag); daraus das Verhältnis.
-- *über Spiegel gehoben*: der Pass schüttet die Zelle über `hf`. Zusammenhängende
-  solche Zellen in einem Querschnitt sind eine Bank, ihre Zahl die Bankbreite.
+- *neu über Spiegel*: vor dem Pass auf oder unter `hf`, danach darüber
+  (h0 ≤ hf < h1). *Aufgestockt*: lag schon über `hf`, der Pass legt drauf
+  (hf < h0 < h1). Zusammenhängende NEU gehobene Zellen in einem Querschnitt
+  sind eine Bank, ihre Zahl die Bankbreite. Aufgestockte Zellen zählen nicht
+  als Bank, weil fast die Hälfte der aktiven Zellen schon vor dem Pass über
+  `hf` liegt (Befund 6), vor allem durch den Gürtel-Stempel; gefragt ist, welche
+  Bänke `braidPass` selbst baut. Zum Vergleich druckt der Lauf die Bänke auch
+  aus beiden Arten zusammen (so zählte die erste Fassung).
 - *Mittelbank*: eine Bank mit aktiven Zellen auf beiden Seiten. *Zwischen
   Fäden*: beide Nachbarn führen mindestens 15 % des D8-Abflusses (`areaMFD`, das
   Faden-Kriterium aus #289). *≥ Kriterium*: die Bank steht mindestens die
   Bankhöhe aus #289 (halbe Bankvoll-Tiefe, ~4 m) über dem höheren Nachbarn.
 
-**Ergebnis** (alle Welten, 1000-Jahr-Schritt, Höhen im Physik-Maßstab je
-1000 Jahre und aktive Kanalzelle):
+**Ergebnis** (alle Welten, 1000-Jahr-Schritt). Gate und Deckel; „aktiv" und
+„Gate zu" beziehen sich auf alle Kanalzellen, „kein Empfänger", „lagert ab",
+„trägt ab" und „unverändert" auf die aktiven, „Bank-Deckel" auf die
+ablagernden, „Scour-Deckel" auf die abtragenden Zellen:
 
-| Gefälle | Abschnitte | ω_v Median (W/m²) | aktiv | Gate zu wegen `areaMFD` | lagert ab | Ablagerung (m) | Abtrag (m) | über Spiegel gehoben | Bank-Deckel greift | Scour-Deckel greift | unverändert (davon Bank voll / Scour-Deckel 0) | Bankbreite Median / P90 (Zellen) | Querschnitte mit Bank zwischen Fäden ≥ Kriterium |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| < 1 % | 110 | 192 | 20 % | 79 % | 21 % | +0,86 | −0,70 | 11,9 % | 7,5 % | 67 % | 32 % (2 % / 99 %) | 1 / 2 | 13 / 3120 (0,4 %) |
-| 1–2 % | 78 | 571 | 27 % | 73 % | 25 % | +1,57 | −1,48 | 15,2 % | 11,4 % | 60 % | 11 % (13 % / 91 %) | 1 / 2 | 24 / 2259 (1,1 %) |
-| 2–4 % | 92 | 791 | 30 % | 69 % | 28 % | +2,38 | −2,07 | 18,3 % | 14,4 % | 55 % | 7 % (22 % / 81 %) | 1 / 2 | 44 / 2566 (1,7 %) |
-| ≥ 4 % | 37 | 1728 | 31 % | 68 % | 30 % | +3,33 | −3,61 | 17,7 % | 15,8 % | 55 % | 3 % (23 % / 80 %) | 1 / 2 | 13 / 1031 (1,3 %) |
-| alle | 317 | 584 | 26 % | 74 % | 25 % | +1,87 | −1,74 | 15,6 % | 12,3 % | 59 % | 15 % (8 % / 94 %) | 1 / 2 | 94 / 8976 (1,0 %) |
+| Gefälle | Abschnitte | ω_v Median (W/m²) | aktiv | Gate zu wegen `areaMFD` | kein Empfänger | lagert ab | trägt ab | unverändert | Bank-Deckel greift | Scour-Deckel greift | Fracht/Kapazität Median |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| < 1 % | 110 | 192 | 20 % | 79 % | 35,0 % | 14 % | 47 % | 4 % | 11,0 % | 67 % | 0,88 |
+| 1–2 % | 78 | 571 | 27 % | 73 % | 12,3 % | 20 % | 64 % | 3 % | 13,8 % | 60 % | 0,82 |
+| 2–4 % | 92 | 791 | 30 % | 69 % | 8,1 % | 25 % | 65 % | 3 % | 16,6 % | 55 % | 0,83 |
+| ≥ 4 % | 37 | 1728 | 31 % | 68 % | 6,8 % | 25 % | 67 % | 2 % | 18,9 % | 55 % | 0,81 |
+| alle | 317 | 584 | 26 % | 74 % | 16,5 % | 21 % | 60 % | 3 % | 15,2 % | 59 % | 0,84 |
 
-„Bank-Deckel" ist der Anteil an den ablagernden Zellen, „Scour-Deckel" der an
-den abtragenden. „unverändert" sind aktive Zellen ohne Höhenänderung; davon
-liegt ein Teil schon auf `hf + braidBarHeight` (Bank voll, Ablagerung 0), und
-bei den meisten liegt kein Empfänger mit tieferem `hf` auch in `h` tiefer
-(Scour-Deckel 0). Die Prozente „aktiv" und „Gate zu" beziehen sich auf alle
-Kanalzellen, die übrigen auf die aktiven.
+Bänke; Höhen im Physik-Maßstab je 1000 Jahre und aktive Kanalzelle, Anteile
+je Schritt an den aktiven Zellen:
+
+| Gefälle | Ablagerung (m) | Abtrag (m) | neu über Spiegel | davon am Schrittende noch darüber | aufgestockt | Zuwachs über Spiegel neu / aufgestockt (m) | Bankbreite Median / P90 / max (Zellen) | Mittelbänke | Querschnitte mit Bank zwischen Fäden ≥ Kriterium | dasselbe mit aufgestockten Zellen |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| < 1 % | +0,86 | −0,70 | 2,65 % | 75 % | 9,23 % | +0,20 / +0,44 | 1 / 1 / 3 | 36 | 5 / 3120 (0,2 %) | 13 (0,4 %) |
+| 1–2 % | +1,57 | −1,48 | 5,57 % | 66 % | 9,64 % | +0,51 / +0,54 | 1 / 1 / 3 | 74 | 8 / 2259 (0,4 %) | 24 (1,1 %) |
+| 2–4 % | +2,38 | −2,07 | 7,78 % | 68 % | 10,54 % | +0,83 / +0,68 | 1 / 1 / 3 | 130 | 23 / 2566 (0,9 %) | 44 (1,7 %) |
+| ≥ 4 % | +3,33 | −3,61 | 9,83 % | 63 % | 7,87 % | +1,20 / +0,52 | 1 / 1 / 3 | 61 | 7 / 1031 (0,7 %) | 13 (1,3 %) |
+| alle | +1,87 | −1,74 | 6,04 % | 67 % | 9,57 % | +0,62 / +0,55 | 1 / 1 / 3 | 301 | 43 / 8976 (0,5 %) | 94 (1,0 %) |
 
 1. **Das Gate ist auf steilen Strecken offen.** Aktiv ist der Faden selbst, auf
    steilen Strecken sogar ein größerer Teil des Kanals (31 % gegen 20 %). Der
    Rest scheitert an `areaMFD` ≥ 120 Zellen: der Abfluss läuft in einem Band
    von 2 Zellen (Median, P90 4; flach 1 bzw. 3) innerhalb der gemalten Breite
-   von 5,5–6,4 Zellen.
-2. **`braidPass` baut auf steilen Strecken mehr Bänke als auf flachen.** Je
-   Schritt schüttet er 12–18 % der aktiven Zellen über den Wasserspiegel,
-   ab 2 % Gefälle mehr als darunter; die Ablagerung wächst mit dem Gefälle
-   (+0,86 m auf +3,33 m je 1000 Jahre). Fracht und Kapazität liegen dicht
-   beieinander (Median Fracht/Kapazität 0,92, flach 1,02, ab 4 % 0,89).
+   von 5,5–6,4 Zellen. Auf flachen Strecken hat ein Drittel der aktiven Zellen
+   keinen Empfänger (35 %, ab 4 % Gefälle 7 %): gefüllte Flächen, auf denen
+   der Pass nur bis zum Spiegel auffüllen kann.
+2. **`braidPass` hebt auf steilen Strecken mehr Zellen neu über den Spiegel als
+   auf flachen.** Je Schritt sind es 2,7 % der aktiven Zellen unter 1 %
+   Gefälle und 9,8 % ab 4 %; der neu geschaffene Zuwachs über dem Spiegel
+   steigt von +0,20 auf +1,20 m je 1000 Jahre, die Ablagerung insgesamt von
+   +0,86 auf +3,33 m. Weitere 8–11 % der aktiven Zellen lagen schon über
+   `hf` und werden aufgestockt. Fracht und Kapazität liegen nah beieinander
+   (Median 0,84, flach 0,88, ab 4 % 0,81).
 3. **Auf steilen Strecken halten die Deckel ihn nicht auf.** Der Bank-Deckel
-   greift bei 8–16 % der Ablagerungen; dann steht die Bank 24 m über dem
+   greift bei 11–19 % der Ablagerungen; dann steht die Bank 24 m über dem
    Spiegel, das Kriterium verlangt ~4 m. Der Scour-Deckel greift bei 55–67 %
    der Abtragszellen, im 100-Jahr-Schritt (unten) nur noch bei 13–26 %, und
-   Bänke zwischen Fäden sind dann noch seltener. Diese Quoten zählen nur Zellen
-   mit Höhenänderung. Rechnet man die unveränderten Zellen mit einem Deckel
-   bei 0 dazu, hält der Bank-Deckel ab 4 % Gefälle 5,4 % der aktiven Zellen
-   (30 % · 15,8 % + 3 % · 23 %; unter 1 %: 2,2 %), der Scour-Deckel höchstens
-   39 % (unter 1 %: höchstens 63 %; „höchstens", weil eine unveränderte Zelle
-   ohne tieferen Empfänger nicht abtragen wollen muss). Auf den steilen
-   Strecken ändert das die Folgerung nicht; auf flachen ist ein Drittel der
-   aktiven Zellen gegen Abtrag gesperrt (Review zu #313).
-4. **Die Bänke sind eine Zelle breit** (Median 1, P90 2, größte 11 Zellen),
-   also 156 m. 19 % der Bänke sind Mittelbänke (908 von 4717), Median 2,7 m,
-   P90 16,6 m über dem höheren Nachbarn; 403 erreichen die Bankhöhe aus #289.
-   Zwischen zwei Fäden liegen nur 145, davon 95 hoch genug, in 94 von 8976
-   Querschnitten (1,0 %). Für einen Fadenzahl-Index von 1,5 bräuchte es eine
-   solche Bank in rund der Hälfte der Querschnitte. Daneben läuft in der Regel
-   nur ein schwacher Seitenarm: der Abfluss bleibt in einem Faden.
+   Bänke zwischen Fäden werden dann noch seltener. Unverändert bleiben nur
+   2–4 % der aktiven Zellen.
+4. **Die Bänke sind eine Zelle breit** (Median 1, P90 1, größte 3 Zellen),
+   also 156 m. 23 % der neuen Bänke sind Mittelbänke (301 von 1282), Median
+   6,0 m, P90 22,7 m über dem höheren Nachbarn; 181 erreichen die Bankhöhe aus
+   #289. Zwischen zwei Fäden liegen nur 62, davon 43 hoch genug, in 43 von 8976
+   Querschnitten (0,5 %). Zählt man aufgestockte Zellen mit, sind es 94
+   Querschnitte (1,0 %); in gut der Hälfte davon lag die Bank also schon vor
+   dem Pass über dem Spiegel.
+   Für einen Fadenzahl-Index von 1,5 bräuchte es eine solche Bank in rund der
+   Hälfte der Querschnitte. Daneben läuft in der Regel nur ein schwacher
+   Seitenarm: der Abfluss bleibt in einem Faden.
 5. **Die Bänke halten den Schritt über, aber nicht vollständig.** Die Pässe nach
    `braidPass` (Tropfen, Hangdiffusion, Brandung, Gürtel-Profil u. a.) senken
    die Ablagerungszellen im selben Schritt netto um 31–46 % der Ablagerung,
-   auf steilen Strecken am meisten.
-   84 % der gehobenen Zellen liegen am Schrittende noch über `hf` (ab 4 %
-   Gefälle 74 %).
+   auf steilen Strecken am meisten. Von den neu gehobenen Zellen liegen am
+   Schrittende 67 % noch über `hf` (flach 75 %, ab 4 % 63 %), von den
+   aufgestockten 94 %.
 6. **Vor `braidPass` formt der Mäandergürtel das Bett um.** Gezählt über die ganze
    Insel: der Gürtel-Schritt hebt 2700–7400 Gate-Zellen über `hf`
    (`belt.parallel`, Migration und Stempel; dazu `belt.fixedStamp` 700–1800), die Auslass-Inzision senkt
    1200–2600 wieder darunter, `braidPass` selbst hebt 350–670. Im Kanal der
    Abschnitte lagen 49 % der aktiven Zellen schon vor dem Pass über `hf`. Ob der
    Gürtel die Bänke danach wieder einebnet, misst der Lauf nicht; Abschnitte
-   mit Gürtel-Lauf (≥ 50 % gedeckt) zeigen nicht weniger Bänke zwischen Fäden
-   (1,2 % der Querschnitte gegen 0,7 %).
+   mit Gürtel-Lauf (≥ 50 % gedeckt) zeigen nicht weniger neue Bänke zwischen
+   Fäden (0,6 % der Querschnitte gegen 0,2 %), und `braidPass` hebt dort mehr
+   Zellen neu über den Spiegel (7,5 % gegen 3,2 %).
+
+**Korrektur gegenüber der ersten Fassung (Review zu #313).** Die erste Fassung
+zählte als „über Spiegel gehoben" jede Zelle, die nach dem Pass über `hf` lag
+und gewachsen war, auch aufgestockte; dort standen 12–18 % je Schritt, 4717
+Bänke und Bänke zwischen Fäden in 1,0 % der Querschnitte. Neu gehoben sind es
+3–10 %, 1282 Bänke und 0,5 %. Zellen ohne Empfänger liefen dort als
+„unverändert, Scour-Deckel 0" und in Fracht/Kapazität mit: daher stammten der
+Median 1,02 auf flachen Strecken (jetzt 0,88) und die Aussage, auf flachen
+Strecken sei ein Drittel der aktiven Zellen gegen Abtrag gesperrt. Richtig
+ist: ein Drittel hat keinen Empfänger, gesperrt durch einen Deckel sind nur
+wenige (unverändert 4 %). Die Richtung der Befunde bleibt: steil baut der
+Pass mehr neue Bänke als flach, der Abstand ist sogar größer (2,7 % gegen
+9,8 % statt 11,9 % gegen 17,7 %).
 
 **Gegenprobe 100-Jahr-Schritt** (`RS_BRAID_DT=100`, nur der gemessene Schritt
-kürzer, 338 Abschnitte): Scour-Deckel 18 % statt 59 %, Bank-Deckel 0,7 % statt
-12,3 %, unverändert 14 % der aktiven Zellen (davon 2 % Bank voll, 99 %
-Scour-Deckel 0), Mittelbänke im Median 0,9 m UNTER dem höheren Nachbarn, Bank zwischen
-Fäden in 23 von 9385 Querschnitten (0,2 %). Je 1000 Jahre gerechnet setzt der
-Pass dabei dreimal so viel um (Ablagerung +5,6 statt +1,9 m); das ist der
-benannte Schrittweiten-Rest des Scour-Deckels (AGENTS.md), keine neue
-Abhängigkeit.
+kürzer, 338 Abschnitte): Scour-Deckel 18 % statt 59 %, Bank-Deckel 0,8 % statt
+15,2 %, kein Empfänger 17,7 %, unverändert 1 % der aktiven Zellen, neu über
+Spiegel 7,77 % je Schritt, Mittelbänke im Median 1,45 m UNTER dem höheren
+Nachbarn, neue Bank zwischen Fäden in 5 von 9385 Querschnitten (0,1 %; mit
+aufgestockten 23, 0,2 %). Je 1000 Jahre gerechnet setzt der Pass dabei dreimal
+so viel um (Ablagerung +5,6 statt +1,9 m); das ist der benannte
+Schrittweiten-Rest des Scour-Deckels (AGENTS.md), keine neue Abhängigkeit.
 
 **Folgerung für Schritt 2.** Ein Energie-Gate, das `braidPass` nach ω
 freischaltet, hat keinen Hebel: der Pass läuft auf den energiereichen Strecken
-schon und baut dort Bänke. Was fehlt, ist der zweite Faden. Der Abfluss bleibt
-in einem 1–2 Zellen breiten Band, eine Bank füllt eine Zelle davon, und daneben
-führt fast nie eine zweite Rinne 15 % des Abflusses. Die Messung zeigt nicht,
-dass eine Bank schmaler als eine Zelle sein müsste (die Bänke sind eine Zelle
-breit, nicht schmaler), wohl aber, dass das aktive Band kaum Platz für zwei
-Fäden lässt. Hebel kämen aus der seitlichen Aufteilung des Abflusses auf
-energiereichen Strecken (MFD-Exponent, Breite des aktiven Bands) oder aus dem
-Gürtel-Stempel, der dieselben Strecken jeden Schritt als Einzelgerinne prägt
-(#305, #306); das ist eine andere Änderung als das Gate aus #304.
+schon und hebt dort mehr Zellen neu über den Spiegel als auf flachen. Die
+Korrektur ändert daran nichts; sie halbiert die Bänke zwischen Fäden, die der
+Pass selbst baut (0,5 % der Querschnitte), und stützt damit dieselbe Lesart.
+Was fehlt, ist der zweite Faden. Der Abfluss bleibt in einem 1–2 Zellen
+breiten Band, eine Bank füllt eine Zelle davon, und daneben führt fast nie eine
+zweite Rinne 15 % des Abflusses. Die Messung zeigt nicht, dass eine Bank
+schmaler als eine Zelle sein müsste (die Bänke sind eine Zelle breit, nicht
+schmaler), wohl aber, dass das aktive Band kaum Platz für zwei Fäden lässt.
+Hebel kämen aus der seitlichen Aufteilung des Abflusses auf energiereichen
+Strecken (MFD-Exponent, Breite des aktiven Bands) oder aus dem Gürtel-Stempel,
+der dieselben Strecken jeden Schritt als Einzelgerinne prägt (#305, #306); das
+ist eine andere Änderung als das Gate aus #304.
 
 **Grenzen.** Ein gemessener Schritt je Welt, also eine Momentaufnahme. Ob die
 Bänke den nächsten Abflusslauf überstehen (neues `areaMFD` um die Bank herum),
 misst der Lauf nicht; dafür steht die #289-Messung am Schrittende (Fadenzahl-
 Index), und die findet keinen verzweigten Abschnitt. Der Haken zählt die Gate-
 Zellen über `hf` nach jedem Pass über die ganze Insel, nicht nur in den
-Abschnitten.
+Abschnitten. Den Randfall an der Schwelle gedeckelter Becken (Scour-Deckel aus
+schon besuchten Nachbarn) bildet der Lauf nicht nach; er rechnet dort den
+Deckel aus den Höhen vor dem Pass.
 
 ## Entscheidung Wächter
 

@@ -23,6 +23,23 @@ import XCTest
 // * Kapazität: wo kein Deckel greift, ist die Höhenänderung genau
 //   Kapazität − Fracht (Ablagerung) bzw. (Kapazität − Fracht) · vegDamp
 //   (Abtrag). Daraus folgt das Verhältnis Fracht/Kapazität je Zelle.
+// * Kein Empfänger: hat eine aktive Zelle keinen Nachbarn mit tieferem `hf`
+//   (gefüllte Fläche, `priorityFlood` ohne Epsilon) oder ist die Summe der
+//   MFD-Gewichte 0, nimmt der Pass den Seespiegel-Zweig (`nbCnt == 0 ||
+//   wsum <= 0` in Pass 1b): keine Kapazität, kein Scour-Deckel, Ablagerung
+//   `min(qin, hf − h)`, also nie über `hf`. Diese Zellen zählt der Lauf eigens
+//   und nimmt sie aus Fracht/Kapazität und aus „unverändert“ heraus
+//   (Review zu #313).
+//
+// NEU GEHOBEN gegen AUFGESTOCKT. Fast die Hälfte der aktiven Kanalzellen liegt
+// schon vor dem Pass über `hf` (der Gürtel-Stempel hebt sie, s. `aboveByPass`).
+// „Neu gehoben“ heißt h0 ≤ hf < h1: erst `braidPass` bringt die Zelle über den
+// Spiegel. „Aufgestockt“ heißt hf < h0 < h1: die Zelle lag schon darüber, der
+// Pass legt nur drauf. Bänke (Bankbreite, Mittelbank, Bank zwischen Fäden)
+// zählen nur aus NEU gehobenen Zellen, weil die Frage ist, welche Bänke
+// `braidPass` selbst baut; eine aufgestockte Gürtel-Kante wäre sonst eine Bank
+// des Passes (Review zu #313). Zum Vergleich druckt der Lauf die Querschnitte
+// mit Bank zwischen Fäden auch mit aufgestockten Zellen.
 enum BraidReach {
     /// Gefälle-Klassen (Sohlgefälle im Physik-Maßstab, wie `RiverPattern.Reach.slope`).
     static let slopeBins: [(label: String, lo: Double, hi: Double)] = [
@@ -47,6 +64,11 @@ enum BraidReach {
         var channel = 0, active = 0, lowArea = 0, pond = 0, sea = 0
         var deposit = 0, depositBarCapped = 0
         var erode = 0, erodeScourCapped = 0, unchanged = 0
+        /// Aktive Zellen ohne Empfänger (Seespiegel-Zweig des Passes, s. Kopf),
+        /// davon mit Ablagerung. Sie stehen in KEINER der drei Klassen
+        /// Ablagerung/Abtrag/unverändert; ihre Ablagerung zählt aber in
+        /// `sumDeposit` mit.
+        var noOutlet = 0, noOutletDeposit = 0
         /// Unveränderte aktive Zellen, an denen ein Deckel schon bei 0 steht:
         /// Bank schon auf `hf + braidBarHeight` (Ablagerung 0) bzw. kein
         /// Empfänger mit tieferem `hf` liegt auch in `h` tiefer (Scour 0).
@@ -58,14 +80,16 @@ enum BraidReach {
         /// Σ Höhenänderung der restlichen Pässe des Schritts auf den Zellen,
         /// auf die `braidPass` abgelagert hat.
         var sumLaterOnDeposit = 0.0
-        /// Zellen über dem Wasserspiegel (`h > hf`) direkt nach dem Pass bzw.
-        /// am Schrittende, und wie viele davon der Pass dorthin gehoben hat.
-        var aboveAfterPass = 0, raisedAbove = 0, raisedAboveAtEnd = 0
-        /// Σ Zuwachs über dem Wasserspiegel durch den Pass (Sim-Höhe).
-        var sumRiseAbove = 0.0
-        var maxAbove = 0.0
-        /// Breite der zusammenhängenden Läufe (Zellen) gehobener Zellen über
-        /// dem Spiegel je Querschnitt (Lauf berührt den Kanal).
+        /// Vom Pass neu über den Spiegel gehoben (h0 ≤ hf < h1) bzw.
+        /// aufgestockt (hf < h0 < h1), und wie viele davon am Schrittende noch
+        /// über `hf` liegen.
+        var newAbove = 0, newAboveAtEnd = 0, toppedUp = 0, toppedUpAtEnd = 0
+        /// Σ Höhe über dem Spiegel, die der Pass neu schafft (h1 − hf) bzw.
+        /// aufstockt (h1 − h0), Sim-Höhe.
+        var sumRiseNew = 0.0, sumRiseTopped = 0.0
+        var maxAboveNew = 0.0, maxAboveTopped = 0.0
+        /// Breite der zusammenhängenden Läufe (Zellen) NEU gehobener Zellen je
+        /// Querschnitt (Lauf berührt den Kanal).
         var barWidths: [Int] = []
         /// Fracht/Kapazität je Kanalzelle ohne Deckel.
         var loadRatio: [Double] = []
@@ -91,21 +115,29 @@ enum BraidReach {
         var midBarsThreaded = 0, midBarsThreadedMeet = 0
         var sections = 0, sectionsWithBar = 0
         var midBarRelief: [Double] = []
+        /// Zum Vergleich: dieselben Bänke aus neu gehobenen UND aufgestockten
+        /// Zellen (die Zählung der ersten Fassung).
+        var barsInclTopped = 0, midBarsThreadedMeetInclTopped = 0, sectionsWithBarInclTopped = 0
 
         mutating func add(_ o: Stats) {
             channel += o.channel; active += o.active; lowArea += o.lowArea; pond += o.pond; sea += o.sea
             deposit += o.deposit; depositBarCapped += o.depositBarCapped
             erode += o.erode; erodeScourCapped += o.erodeScourCapped; unchanged += o.unchanged
+            noOutlet += o.noOutlet; noOutletDeposit += o.noOutletDeposit
             unchangedBankFull += o.unchangedBankFull; unchangedNoScour += o.unchangedNoScour
             sumDeposit += o.sumDeposit; sumErode += o.sumErode; sumLaterOnDeposit += o.sumLaterOnDeposit
-            aboveAfterPass += o.aboveAfterPass; raisedAbove += o.raisedAbove; raisedAboveAtEnd += o.raisedAboveAtEnd
-            sumRiseAbove += o.sumRiseAbove; maxAbove = max(maxAbove, o.maxAbove)
+            newAbove += o.newAbove; newAboveAtEnd += o.newAboveAtEnd
+            toppedUp += o.toppedUp; toppedUpAtEnd += o.toppedUpAtEnd
+            sumRiseNew += o.sumRiseNew; sumRiseTopped += o.sumRiseTopped
+            maxAboveNew = max(maxAboveNew, o.maxAboveNew); maxAboveTopped = max(maxAboveTopped, o.maxAboveTopped)
             barWidths += o.barWidths; loadRatio += o.loadRatio; qin += o.qin
             aboveBefore += o.aboveBefore; inactiveDeposit += o.inactiveDeposit
             sumInactiveDeposit += o.sumInactiveDeposit; activeBand += o.activeBand
             midBars += o.midBars; midBarsMeetCriterion += o.midBarsMeetCriterion; midBarRelief += o.midBarRelief
             midBarsThreaded += o.midBarsThreaded; midBarsThreadedMeet += o.midBarsThreadedMeet
             sections += o.sections; sectionsWithBar += o.sectionsWithBar
+            barsInclTopped += o.barsInclTopped; midBarsThreadedMeetInclTopped += o.midBarsThreadedMeetInclTopped
+            sectionsWithBarInclTopped += o.sectionsWithBarInclTopped
         }
     }
 
@@ -148,7 +180,28 @@ enum BraidReach {
         func active(_ k: Int) -> Bool {
             c.hf[k] > cfg.sea && c.h0[k] > cfg.sea && c.areaMFD[k] >= minA && c.hf[k] - c.h0[k] < 0.015
         }
-        func raised(_ k: Int) -> Bool { c.h1[k] > c.hf[k] && c.h1[k] > c.h0[k] }
+        func raisedNew(_ k: Int) -> Bool { c.h0[k] <= c.hf[k] && c.h1[k] > c.hf[k] }
+        func raisedAny(_ k: Int) -> Bool { c.h1[k] > c.hf[k] && c.h1[k] > c.h0[k] }
+        // Seespiegel-Zweig des Passes (Pass 1b: `nbCnt == 0 || wsum <= 0`):
+        // kein Nachbar mit tieferem `hf`, oder alle MFD-Gewichte 0.
+        func noOutlet(_ k: Int) -> Bool {
+            let i = k % n, j = k / n, hfk = c.hf[k]
+            var slopes: [Double] = [], sMax = 0.0
+            for dj in -1...1 {
+                for di in -1...1 where di != 0 || dj != 0 {
+                    let ni = i + di, nj = j + dj
+                    guard ni >= 0, nj >= 0, ni < n, nj < n else { continue }
+                    let d = hfk - c.hf[nj * n + ni]
+                    guard d > 0 else { continue }
+                    let s = di != 0 && dj != 0 ? d / 2.0.squareRoot() : d
+                    guard s > 0 else { continue }
+                    slopes.append(s); sMax = max(sMax, s)
+                }
+            }
+            if slopes.isEmpty { return true }
+            let p = t.mfdLocalExponent(a: c.areaMFD[k], sMax: sMax, pond: hfk - c.h0[k])
+            return slopes.reduce(0) { $0 + pow($1, p) } <= 0
+        }
         var s = Stats()
         var seen = Set<Int>()
         for sec in r.sections {
@@ -169,29 +222,42 @@ enum BraidReach {
             // (Mitte des Querschnitts).
             let qRef = max(RiverPattern.threadFraction * t.area[sec[sec.count / 2]], minA)
             s.sections += 1
-            var sectionHasBar = false
-            var i = 0
-            while i < cells.count {
-                guard raised(cells[i]) else { i += 1; continue }
-                var j = i
-                while j + 1 < cells.count && raised(cells[j + 1]) { j += 1 }
-                if (i...j).contains(where: { inChannel[$0] }) {
-                    s.barWidths.append(j - i + 1)
-                    if i > 0 && j + 1 < cells.count && active(cells[i - 1]) && active(cells[j + 1]) {
-                        s.midBars += 1
-                        let top = (i...j).map { c.h1[cells[$0]] }.max()!
-                        let flank = max(c.h1[cells[i - 1]], c.h1[cells[j + 1]])
-                        s.midBarRelief.append(top - flank)
-                        if top - flank >= bankCriterion { s.midBarsMeetCriterion += 1 }
-                        if c.areaMFD[cells[i - 1]] >= qRef && c.areaMFD[cells[j + 1]] >= qRef {
-                            s.midBarsThreaded += 1
-                            if top - flank >= bankCriterion { s.midBarsThreadedMeet += 1; sectionHasBar = true }
+            // Läufe gehobener Zellen; `count` = Hauptgröße (neu gehoben).
+            func scanBars(_ raised: (Int) -> Bool, count: Bool) -> (bars: Int, threadedMeet: Int) {
+                var bars = 0, threadedMeet = 0
+                var i = 0
+                while i < cells.count {
+                    guard raised(cells[i]) else { i += 1; continue }
+                    var j = i
+                    while j + 1 < cells.count && raised(cells[j + 1]) { j += 1 }
+                    if (i...j).contains(where: { inChannel[$0] }) {
+                        bars += 1
+                        if count { s.barWidths.append(j - i + 1) }
+                        if i > 0 && j + 1 < cells.count && active(cells[i - 1]) && active(cells[j + 1]) {
+                            let top = (i...j).map { c.h1[cells[$0]] }.max()!
+                            let flank = max(c.h1[cells[i - 1]], c.h1[cells[j + 1]])
+                            let meets = top - flank >= bankCriterion
+                            let threaded = c.areaMFD[cells[i - 1]] >= qRef && c.areaMFD[cells[j + 1]] >= qRef
+                            if count {
+                                s.midBars += 1
+                                s.midBarRelief.append(top - flank)
+                                if meets { s.midBarsMeetCriterion += 1 }
+                                if threaded { s.midBarsThreaded += 1 }
+                            }
+                            if threaded && meets { threadedMeet += 1 }
                         }
                     }
+                    i = j + 1
                 }
-                i = j + 1
+                return (bars, threadedMeet)
             }
-            if sectionHasBar { s.sectionsWithBar += 1 }
+            let main = scanBars(raisedNew, count: true)
+            s.midBarsThreadedMeet += main.threadedMeet
+            if main.threadedMeet > 0 { s.sectionsWithBar += 1 }
+            let broad = scanBars(raisedAny, count: false)
+            s.barsInclTopped += broad.bars
+            s.midBarsThreadedMeetInclTopped += broad.threadedMeet
+            if broad.threadedMeet > 0 { s.sectionsWithBarInclTopped += 1 }
             // Scour-Deckel wie im Pass: halber Weg zum tiefsten Empfänger
             // (Nachbarn mit tieferem `hf`, ihr `h` von vor dem Pass).
             func scourCap(_ k: Int) -> Double {
@@ -221,15 +287,31 @@ enum BraidReach {
                 s.active += 1
                 s.qin.append(c.qin[k])
                 if hk > hfk { s.aboveBefore += 1 }
+                if noOutlet(k) {
+                    // Seespiegel-Zweig: Ablagerung höchstens bis `hf`, kein
+                    // Deckel, keine Kapazität.
+                    s.noOutlet += 1
+                    if dh > 0 {
+                        s.noOutletDeposit += 1
+                        s.sumDeposit += dh
+                        s.sumLaterOnDeposit += hEnd[k] - c.h1[k]
+                    }
+                    continue
+                }
                 if dh > 0 {
                     s.deposit += 1
                     s.sumDeposit += dh
                     s.sumLaterOnDeposit += hEnd[k] - c.h1[k]
-                    s.sumRiseAbove += max(0, c.h1[k] - hfk) - max(0, hk - hfk)
-                    if c.h1[k] > hfk {
-                        s.raisedAbove += 1
-                        s.maxAbove = max(s.maxAbove, c.h1[k] - hfk)
-                        if hEnd[k] > hfk { s.raisedAboveAtEnd += 1 }
+                    if hk <= hfk && c.h1[k] > hfk {
+                        s.newAbove += 1
+                        s.sumRiseNew += c.h1[k] - hfk
+                        s.maxAboveNew = max(s.maxAboveNew, c.h1[k] - hfk)
+                        if hEnd[k] > hfk { s.newAboveAtEnd += 1 }
+                    } else if hk > hfk {
+                        s.toppedUp += 1
+                        s.sumRiseTopped += dh
+                        s.maxAboveTopped = max(s.maxAboveTopped, c.h1[k] - hfk)
+                        if hEnd[k] > hfk { s.toppedUpAtEnd += 1 }
                     }
                     if c.h1[k] >= hfk + bar - 1e-12 {
                         s.depositBarCapped += 1
@@ -310,11 +392,13 @@ final class BraidReachMeasurements: XCTestCase {
                     pooled.append((r, st))
                 }
                 let line = String(
-                    format: "| %d | %.0f | %d | %.0f %% | %.0f %% | %.0f %% | %.1f %% | %.0f %% | %.1f %% | %.0f %% | %+.3f | %+.3f |",
+                    format: "| %d | %.0f | %d | %.0f %% | %.1f %% | %.0f %% | %.0f %% | %.1f %% | %.0f %% | %.1f %% | %.0f %% | %.1f %% | %+.3f | %+.3f |",
                     seed, year, survey.reaches.count,
-                    B.pct(tot.active, tot.channel), B.pct(tot.deposit, tot.active), B.pct(tot.erode, tot.active),
+                    B.pct(tot.active, tot.channel), B.pct(tot.noOutlet, tot.active),
+                    B.pct(tot.deposit, tot.active), B.pct(tot.erode, tot.active),
                     B.pct(tot.depositBarCapped, tot.deposit), B.pct(tot.erodeScourCapped, tot.erode),
-                    B.pct(tot.raisedAbove, tot.active), B.pct(tot.raisedAboveAtEnd, tot.raisedAbove),
+                    B.pct(tot.newAbove, tot.active), B.pct(tot.newAboveAtEnd, tot.newAbove),
+                    B.pct(tot.toppedUp, tot.active),
                     tot.sumDeposit * m * per1000 / Double(max(1, tot.active)),
                     tot.sumErode * m * per1000 / Double(max(1, tot.active)))
                 lines.append(line); print(line)
@@ -332,15 +416,15 @@ final class BraidReachMeasurements: XCTestCase {
             }
         }
         print("\n=== BRAIDPASS #304: je Welt (Kanalzellen aller Abschnitte) ===")
-        print("| Seed | Jahr | Abschnitte | aktiv | Ablagerung | Abtrag | Bank-Deckel | Scour-Deckel | über Spiegel gehoben | davon am Schrittende | Ablagerung m/1000 J. | Abtrag m/1000 J. |")
-        print("| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |")
+        print("| Seed | Jahr | Abschnitte | aktiv | kein Empfänger | Ablagerung | Abtrag | Bank-Deckel | Scour-Deckel | neu über Spiegel | davon am Schrittende | aufgestockt | Ablagerung m/1000 J. | Abtrag m/1000 J. |")
+        print("| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |")
         lines.forEach { print($0) }
 
         print("\n=== BRAIDPASS #304: Gate-Zellen über dem Spiegel vor dem Pass, Änderung je Pass ===")
         aboveLines.forEach { print($0) }
         print("\n=== BRAIDPASS #304: Gate und Bilanz je Gefälle-Klasse (alle Welten, \(pooled.count) Abschnitte) ===")
-        print("| Gefälle | Abschnitte | ω_v Median (W/m²) | Kanalbreite (Zellen) | Kanalzellen | aktiv | areaMFD zu klein | Becken | Meer | Ablagerung | Abtrag | unverändert | davon Bank schon voll | davon Scour-Deckel 0 | Bank-Deckel (von Abl.) | Scour-Deckel (von Abtrag) |")
-        print("| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |")
+        print("| Gefälle | Abschnitte | ω_v Median (W/m²) | Kanalbreite (Zellen) | Kanalzellen | aktiv | areaMFD zu klein | Becken | Meer | kein Empfänger (davon mit Abl.) | Ablagerung | Abtrag | unverändert | davon Bank schon voll | davon Scour-Deckel 0 | Bank-Deckel (von Abl.) | Scour-Deckel (von Abtrag) |")
+        print("| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |")
         var bins: [(String, [RiverPattern.Reach], B.Stats)] = []
         for b in B.slopeBins {
             let sel = pooled.filter { $0.0.slope >= b.lo && $0.0.slope < b.hi }
@@ -360,40 +444,45 @@ final class BraidReachMeasurements: XCTestCase {
             bins.append((label, sel.map(\.0), s))
         }
         for (label, rs, s) in bins {
-            print(String(format: "| %@ | %d | %.0f | %.1f | %d | %.0f %% | %.0f %% | %.0f %% | %.0f %% | %.0f %% | %.0f %% | %.0f %% | %.0f %% | %.0f %% | %.1f %% | %.0f %% |",
+            print(String(format: "| %@ | %d | %.0f | %.1f | %d | %.0f %% | %.0f %% | %.0f %% | %.0f %% | %.1f %% (%.0f %%) | %.0f %% | %.0f %% | %.0f %% | %.0f %% | %.0f %% | %.1f %% | %.0f %% |",
                          label, rs.count, RiverPattern.median(rs.map(\.omega)),
                          RiverPattern.median(rs.map { 2 * $0.halfWidthCells }), s.channel,
                          B.pct(s.active, s.channel), B.pct(s.lowArea, s.channel), B.pct(s.pond, s.channel), B.pct(s.sea, s.channel),
+                         B.pct(s.noOutlet, s.active), B.pct(s.noOutletDeposit, s.noOutlet),
                          B.pct(s.deposit, s.active), B.pct(s.erode, s.active), B.pct(s.unchanged, s.active),
                          B.pct(s.unchangedBankFull, s.unchanged), B.pct(s.unchangedNoScour, s.unchanged),
                          B.pct(s.depositBarCapped, s.deposit), B.pct(s.erodeScourCapped, s.erode)))
         }
         print("\n=== BRAIDPASS #304: Bank-Aufbau je Gefälle-Klasse (aktive Kanalzellen, m je 1000 J.) ===")
-        print("| Gefälle | Ablagerung Ø | Abtrag Ø | netto Ø | Zuwachs über Spiegel Ø | Rest des Schritts auf Ablagerungszellen (Anteil der Ablagerung) | über Spiegel gehoben | davon am Schrittende | höchste Bank über Spiegel (m) | Bankbreite Median / P90 / max (Zellen) | Fracht/Kapazität Median (ohne Deckel, n) | Fracht Median (m) |")
-        print("| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |")
+        print("| Gefälle | Ablagerung Ø | Abtrag Ø | netto Ø | neu über Spiegel Ø / aufgestockt Ø | Rest des Schritts auf Ablagerungszellen (Anteil der Ablagerung) | neu über Spiegel gehoben | davon am Schrittende | aufgestockt | davon am Schrittende | höchste Bank über Spiegel neu / aufgestockt (m) | Bankbreite Median / P90 / max (Zellen) | Fracht/Kapazität Median (ohne Deckel, n) | Fracht Median (m) |")
+        print("| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |")
         for (label, _, s) in bins {
             let a = Double(max(1, s.active))
             let w = s.barWidths.map(Double.init)
-            print(String(format: "| %@ | %+.3f | %+.3f | %+.3f | %+.4f | %@ | %.2f %% (%d) | %.0f %% | %.2f | %@ | %.2f (%d) | %.3f |",
+            print(String(format: "| %@ | %+.3f | %+.3f | %+.3f | %+.4f / %+.4f | %@ | %.2f %% (%d) | %.0f %% | %.2f %% (%d) | %.0f %% | %.2f / %.2f | %@ | %.2f (%d) | %.3f |",
                          label, s.sumDeposit * m * per1000 / a, s.sumErode * m * per1000 / a,
-                         (s.sumDeposit + s.sumErode) * m * per1000 / a, s.sumRiseAbove * m * per1000 / a,
+                         (s.sumDeposit + s.sumErode) * m * per1000 / a,
+                         s.sumRiseNew * m * per1000 / a, s.sumRiseTopped * m * per1000 / a,
                          s.sumDeposit > 0 ? String(format: "%+.2f", s.sumLaterOnDeposit / s.sumDeposit) : "–",
-                         B.pct(s.raisedAbove, s.active), s.raisedAbove, B.pct(s.raisedAboveAtEnd, s.raisedAbove),
-                         s.maxAbove * m,
+                         B.pct(s.newAbove, s.active), s.newAbove, B.pct(s.newAboveAtEnd, s.newAbove),
+                         B.pct(s.toppedUp, s.active), s.toppedUp, B.pct(s.toppedUpAtEnd, s.toppedUp),
+                         s.maxAboveNew * m, s.maxAboveTopped * m,
                          w.isEmpty ? "–" : String(format: "%.0f / %.0f / %.0f", B.quantile(w, 0.5), B.quantile(w, 0.9), w.max()!),
                          B.quantile(s.loadRatio, 0.5), s.loadRatio.count, B.quantile(s.qin, 0.5) * m))
         }
         print("\n=== BRAIDPASS #304: Lage der Bänke je Gefälle-Klasse ===")
-        print("| Gefälle | aktives Band Median / P90 (Zellen) | gehobene Läufe | davon Mittelbank | Mittelbank-Höhe über Flanke Median / P90 (m) | Mittelbänke ≥ Bank-Kriterium #289 | Mittelbänke zwischen Fäden #289 (davon ≥ Kriterium) | Querschnitte mit solcher Bank | aktiv schon vor dem Pass über Spiegel | inaktive Kanalzellen mit Ablagerung (m/1000 J. je Kanalzelle) |")
-        print("| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |")
+        print("| Gefälle | aktives Band Median / P90 (Zellen) | neu gehobene Läufe | davon Mittelbank | Mittelbank-Höhe über Flanke Median / P90 (m) | Mittelbänke ≥ Bank-Kriterium #289 | Mittelbänke zwischen Fäden #289 (davon ≥ Kriterium) | Querschnitte mit solcher Bank | mit aufgestockten: Läufe / Bänke zwischen Fäden ≥ Kriterium / Querschnitte | aktiv schon vor dem Pass über Spiegel | inaktive Kanalzellen mit Ablagerung (m/1000 J. je Kanalzelle) |")
+        print("| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |")
         for (label, _, s) in bins {
             let band = s.activeBand.map(Double.init)
-            print(String(format: "| %@ | %.0f / %.0f | %d | %d (%.0f %%) | %.2f / %.2f | %d | %d (%d) | %d / %d (%.1f %%) | %.1f %% | %d (%+.3f) |",
+            print(String(format: "| %@ | %.0f / %.0f | %d | %d (%.0f %%) | %.2f / %.2f | %d | %d (%d) | %d / %d (%.1f %%) | %d / %d / %d (%.1f %%) | %.1f %% | %d (%+.3f) |",
                          label, B.quantile(band, 0.5), B.quantile(band, 0.9), s.barWidths.count,
                          s.midBars, B.pct(s.midBars, s.barWidths.count),
                          B.quantile(s.midBarRelief, 0.5) * m, B.quantile(s.midBarRelief, 0.9) * m,
                          s.midBarsMeetCriterion, s.midBarsThreaded, s.midBarsThreadedMeet,
                          s.sectionsWithBar, s.sections, B.pct(s.sectionsWithBar, s.sections),
+                         s.barsInclTopped, s.midBarsThreadedMeetInclTopped, s.sectionsWithBarInclTopped,
+                         B.pct(s.sectionsWithBarInclTopped, s.sections),
                          B.pct(s.aboveBefore, s.active), s.inactiveDeposit,
                          s.sumInactiveDeposit * m * per1000 / Double(max(1, s.channel))))
         }
