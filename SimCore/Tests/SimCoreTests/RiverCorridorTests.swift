@@ -294,7 +294,7 @@ final class RiverCorridorTests: XCTestCase {
     /// Kanten. Beide Zahlen stehen seit #261 auf verschiedenen Seiten der
     /// Brücke, deshalb prüft der Vertrag sie hier gemeinsam (Review zu #310).
     func testCorridorDepthKeepStaysBelowHalfTheLidClearance() throws {
-        let inc = try RepoSource.probe("game/shaders/corridor_common.gdshaderinc")
+        let inc = try RepoSource.probe("game/shaders/corridor_lid.gdshaderinc")
         let found = try inc.captures(pattern: #"const float CORRIDOR_DEPTH_KEEP_MAX = ([0-9.]+);"#)
         XCTAssertEqual(found.count, 1, "CORRIDOR_DEPTH_KEEP_MAX genau einmal deklariert")
         let keepMax = try XCTUnwrap(found.first.flatMap(Double.init))

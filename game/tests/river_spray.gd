@@ -4,7 +4,9 @@ extends SceneTree
 ## Prüft das Marshalling über den Frame (derselbe Weg wie `Main.gd`):
 ##  - nach einem Band-Bau trägt der Frame `spray`, je Quelle STRIDE Floats,
 ##    jede Quelle liegt in der Mitte eines Kantenpaars der Bänder, mit
-##    Fallrichtung als Einheitsvektor, Fallhöhe, Breite und Rate > 0,
+##    Fallrichtung als Einheitsvektor, Fallhöhe, Breite und Rate > 0 und dem
+##    Deckel nicht unter dem Wasser; die Instanzdaten geben die Richtung als
+##    Winkel verlustfrei zurück,
 ##  - `RiverSpray.gd` legt daraus genau die Partikel an, die
 ##    `particles_for` verlangt,
 ##  - jede `spray_*`-Uniform des Shaders kommt aus der Gruppe `spray` des
@@ -65,6 +67,11 @@ func _run() -> void:
 		_check(absf(dir.length() - 1.0) < 1e-3, "Quelle %d: Fallrichtung %s ist kein Einheitsvektor" % [e, dir])
 		_check(data[b + 5] > 0.0 and data[b + 6] > 0.0 and data[b + 7] > 0.0,
 			"Quelle %d: Fallhöhe, Breite und Rate müssen > 0 sein" % e)
+		_check(data[b + 8] >= data[b + 1],
+			"Quelle %d: Deckel %.3f liegt unter dem Wasser %.3f" % [e, data[b + 8], data[b + 1]])
+		var back := RiverSpray.instance_custom(data, b)
+		_check(Vector2(cos(back.r), sin(back.r)).is_equal_approx(dir.normalized()),
+			"Quelle %d: Winkel %.4f gibt die Fallrichtung %s nicht zurück" % [e, back.r, dir])
 
 	# Godot-Seite: Partikel je Quelle und Kalibrierung.
 	var spray := RiverSpray.new()
@@ -91,7 +98,7 @@ func _run() -> void:
 		var c := mm.get_instance_custom_data(0)
 		_check(o.is_equal_approx(Vector3(data[0], data[1], data[2])),
 			"Instanz 0 sitzt bei %s, Quelle 0 bei %s" % [o, Vector3(data[0], data[1], data[2])])
-		_check(c.is_equal_approx(Color(data[3], data[4], data[5], data[6])),
+		_check(c.is_equal_approx(RiverSpray.instance_custom(data, 0)),
 			"Instanz 0 trägt Zusatzdaten %s" % c)
 	var declared := 0
 	for u in spray.mat.shader.get_shader_uniform_list():

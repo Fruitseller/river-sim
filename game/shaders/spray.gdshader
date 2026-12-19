@@ -9,14 +9,26 @@
 //
 // Je Instanz:
 //   Ursprung (MODEL_MATRIX)  Wasserfläche an der Kante (Welt)
-//   INSTANCE_CUSTOM          Fallrichtung x, z; Fallhöhe; Bandbreite
+//   INSTANCE_CUSTOM          Fallrichtung (Winkel, atan2(z, x)); Fallhöhe;
+//                            Bandbreite; Abstand des Band-Deckels über dem
+//                            Wasser an der Kante
 //   COLOR                    Phase, Querlage (0…1), Wurf-Streuung,
 //                            Rang für das Ausdünnen nach Kameraabstand
+//
+// Tiefe wie das Band darunter auf dem Deckel (corridor_lid.gdshaderinc):
+// das Band liegt im Gelände und gewinnt nur über den Deckel gegen es. Mit der
+// wahren Tiefe verdeckte dasselbe Gelände die fallende Gischt, und ihre
+// Unterkante lief als Zackenlinie quer über den Fluss. Der Deckel liegt je
+// Partikel so weit über ihm wie der des Bands über dessen Wasser an der
+// Kante: mit dem festen Deckel der Kante gewann der Nebel am Fuß, eine
+// Fallhöhe tiefer, bei flachem Blick auch gegen das Ufer davor.
 //
 // Alle Zahlen kommen aus dem Kalibrier-Register (Gruppe `spray`,
 // SimCore.SprayRender) und sind deshalb ohne Default deklariert.
 shader_type spatial;
 render_mode unshaded, cull_disabled, depth_draw_never, shadows_disabled;
+
+#include "res://shaders/corridor_lid.gdshaderinc"
 
 uniform float spray_gravity;
 uniform float spray_throw_speed;
@@ -41,9 +53,10 @@ varying float v_alpha;
 
 void vertex() {
 	vec3 origin = MODEL_MATRIX[3].xyz;
-	vec2 dir = INSTANCE_CUSTOM.xy;
-	float drop = max(INSTANCE_CUSTOM.z, 0.0);
-	float width = INSTANCE_CUSTOM.w;
+	vec2 dir = vec2(cos(INSTANCE_CUSTOM.x), sin(INSTANCE_CUSTOM.x));
+	float drop = max(INSTANCE_CUSTOM.y, 0.0);
+	float width = INSTANCE_CUSTOM.z;
+	float lid_above = max(INSTANCE_CUSTOM.w, 0.0);
 	float lateral = COLOR.g * 2.0 - 1.0;
 	float jitter = COLOR.b;
 	float fall = sqrt(2.0 * drop / max(spray_gravity, 1e-4));
@@ -81,7 +94,7 @@ void vertex() {
 	vec3 right = INV_VIEW_MATRIX[0].xyz;
 	vec3 up = INV_VIEW_MATRIX[1].xyz;
 	vec3 world = p + (right * VERTEX.x + up * VERTEX.y) * size * visible;
-	POSITION = PROJECTION_MATRIX * VIEW_MATRIX * vec4(world, 1.0);
+	POSITION = corridor_clip(world, p.y + lid_above, cam, VIEW_MATRIX, PROJECTION_MATRIX);
 }
 
 void fragment() {

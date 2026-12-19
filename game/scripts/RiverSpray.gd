@@ -2,8 +2,8 @@
 ##
 ## WO Gischt entsteht, wählt SimRender.RiverSpray aus dem Band-Mesh; die
 ## Quellen reisen im selben Frame wie die Bänder (`spray`, je Quelle STRIDE
-## Floats: x, y, z, Richtung x, Richtung z, Fallhöhe, Breite, Rate). Hier wird
-## daraus EIN MultiMesh mit einem Partikel je Instanz; die Bahn rechnet
+## Floats: x, y, z, Richtung x, Richtung z, Fallhöhe, Breite, Rate, Deckel).
+## Hier wird daraus EIN MultiMesh mit einem Partikel je Instanz; die Bahn rechnet
 ## `shaders/spray.gdshader` aus der Zeit. Kein GPUParticles3D: das bräuchte
 ## je Quelle einen eigenen Knoten samt Prozess-Pass, und Compatibility einen
 ## zweiten Weg (CPUParticles3D). Main.gd ruft nur `setup`, `configure`,
@@ -13,7 +13,7 @@ extends RefCounted
 const SprayShader := preload("res://shaders/spray.gdshader")
 const Atmosphere := preload("res://scripts/Atmosphere.gd")
 
-const STRIDE := 8
+const STRIDE := 9
 const GOLDEN := 0.6180339887
 ## Phasenversatz je Quelle (Zyklen je Welt-Einheit in x bzw. z), stetig im
 ## Ort: Ohne ihn liefe Partikel k an jeder Quelle im Gleichtakt mit derselben
@@ -95,7 +95,7 @@ func upload(frame: Dictionary) -> void:
 		var b := e * STRIDE
 		var n := counts[e]
 		var place := Transform3D(Basis.IDENTITY, Vector3(data[b], data[b + 1], data[b + 2]))
-		var custom := Color(data[b + 3], data[b + 4], data[b + 5], data[b + 6])
+		var custom := instance_custom(data, b)
 		var shift := data[b] * PHASE_PER_X + data[b + 2] * PHASE_PER_Z
 		for k in n:
 			var j := k * 4
@@ -111,6 +111,14 @@ func upload(frame: Dictionary) -> void:
 			i += 1
 	if OS.has_environment("RS_SPRAY_STATS"):
 		_print_stats(data)
+
+## INSTANCE_CUSTOM einer Quelle ab `b`: Fallrichtung als Winkel, Fallhöhe,
+## Breite und Abstand des Band-Deckels über dem Wasser an der Kante
+## (spray.gdshader). Der Winkel macht den vierten Kanal für den Deckel frei.
+## Statisch für den Godot-Wächter.
+static func instance_custom(data: PackedFloat32Array, b: int) -> Color:
+	return Color(atan2(data[b + 4], data[b + 3]), data[b + 5], data[b + 6],
+		maxf(data[b + 8] - data[b + 1], 0.0))
 
 ## Wächst nur; derselbe Seed, also bleibt die Tabelle vorn gleich.
 func _ensure_jitter(n: int) -> void:
