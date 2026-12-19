@@ -119,7 +119,13 @@ func _check_heights(img: Image) -> void:
 	var center := Vector2.ONE * (float(N / 2) / float(N - 1) - 0.5) * WORLD
 	# 8 Einheiten hinter der Blockmitte: der Strahl zur Sonne trifft die
 	# Blockflanke nach `enter` Einheiten.
-	var enter := 8.0 - (BLOCK_HALF + 0.5) / maxf(absf(flat.x), absf(flat.y))
+	var flank := (BLOCK_HALF + 0.5) / maxf(absf(flat.x), absf(flat.y))
+	var enter := 8.0 - flank
+	# Ende des Schattens auf dieser Achse, aus der Sonnenhöhe statt als feste
+	# Zahl: die ist ein Look-Wert und wandert.
+	var beyond := flank + BLOCK / slope + 3.0
+	_check(beyond < 0.5 * WORLD / maxf(absf(flat.x), absf(flat.y)) - 1.0,
+		"Der Schatten endet auf der Testfläche (%.1f Einheiten, sonst WORLD vergrößern)" % beyond)
 	var behind := _sample(img, center - flat * 8.0)
 	_check(absf(behind.r - (BLOCK - enter * slope)) < 1.0,
 		"Schattenhöhe hinter dem Block: %.2f statt %.2f" % [behind.r, BLOCK - enter * slope])
@@ -127,7 +133,7 @@ func _check_heights(img: Image) -> void:
 		"Abstand zum Werfer hinter dem Block: %.2f statt %.2f" % [behind.g, enter])
 	for probe: Array in [["vor dem Block", center + flat * 8.0],
 			["neben dem Block", center + side * 10.0],
-			["jenseits der Schattenlänge", center - flat * 26.0]]:
+			["jenseits der Schattenlänge", center - flat * beyond]]:
 		var h := _sample(img, probe[1]).r
 		_check(h < 0.0, "Schattenhöhe %s liegt unter dem Boden (%.2f)" % [probe[0], h])
 
