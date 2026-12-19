@@ -161,7 +161,9 @@ final class WaterRendererTests: XCTestCase {
     // die des gelöschten GDScript-Laufs (≤ 10 % der Mitten).
     let float = RibbonFloat.measure(ribbonWorld, mesh: ribbonMesh, water: water)
     print(RibbonFloat.report(float, label: "Produktion A (4000 J.)"))
-    XCTAssertGreaterThan(float.centerPoints, 0)
+    // Stichprobe wie im gelöschten `river_ribbons.gd` (≥ 1000 Land-Paare);
+    // gemessen 14.310 Mitten.
+    XCTAssertGreaterThanOrEqual(float.centerPoints, 1000)
     XCTAssertLessThanOrEqual(
       Double(float.sunk), 0.10 * Double(float.centerPoints),
       "Bandmitte verschwindet unter dem Gelände")
