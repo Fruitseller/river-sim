@@ -564,6 +564,10 @@ final class RiverDynamicsTests: XCTestCase {
 
     /// Alle 10.000 Jahre gabelt der Wächter die Welt ohne Pass (10k, 20k, 30k).
     private static let braidForkEveryYears = 10_000
+    /// Zahl der Gabeln; die letzte liegt bei `braidForkCount × braidForkEveryYears`,
+    /// bis dorthin läuft auch der Langlauf-Vergleich.
+    private static let braidForkCount = 3
+    private static var braidLastForkYears: Double { Double(braidForkCount * braidForkEveryYears) }
     /// Länge eines Gabel-Arms in Schritten à 500 J. (8000 J.). Die Wirkung des
     /// Passes baut sich über die Arm-Länge auf: gemessen (16 Seeds, Produktion)
     /// Insel-Summe an/aus 1.41× nach 4 Schritten, 1.63× nach 8, 1.87× nach 16.
@@ -592,8 +596,13 @@ final class RiverDynamicsTests: XCTestCase {
         var cOff = config; cOff.braidingEnabled = false
         let world = Terrain(config: cOff, seed: seed)
         var result = BraidForkResult()
+        // Beide Arme zählen nur dann gleich viele Schritte, wenn ein Arm fertig
+        // ist, bevor die nächste Gabel `controlStepsLeft` neu setzt; sonst
+        // zählte der Arm ohne Pass weniger und die Summen kippten still zum Pass.
+        precondition(Self.braidForkSteps * 500 <= Self.braidForkEveryYears,
+                     "Gabel-Arm länger als der Gabel-Abstand")
         var controlStepsLeft = 0
-        let lastFork = 30_000.0
+        let lastFork = Self.braidLastForkYears
         let end = lastFork + Double(Self.braidForkSteps) * 500
         while world.years < end - 1e-6 {
             world.step(dtYears: 500)
@@ -700,7 +709,7 @@ final class RiverDynamicsTests: XCTestCase {
             // Arm mit Pass blieb bei ~180; docs/dt-invariance-measurements.md §7).
             let tOn = Terrain(config: cOn, seed: seed)
             var barOn = 0, islOn = 0, maxSplitsOn = 0, prevIslOn = 0
-            while tOn.years < 30_000 - 1e-6 {
+            while tOn.years < Self.braidLastForkYears - 1e-6 {
                 tOn.step(dtYears: 500)
                 if Int(tOn.years) % 2000 == 0 {
                     let mOn = braidMetrics(tOn)
