@@ -425,13 +425,17 @@ final class BraidReachMeasurements: XCTestCase {
                     tot.sumDeposit * m * per1000 / Double(max(1, tot.active)),
                     tot.sumErode * m * per1000 / Double(max(1, tot.active)))
                 lines.append(line); print(line)
-                // Wer hebt Gate-Zellen vor dem Pass über den Spiegel? Nur Pässe,
-                // die die Zahl ändern.
-                var prev = 0
+                // Wer hebt Gate-Zellen vor dem Pass über den Spiegel? Der erste
+                // Eintrag (nach dem Abflussfeld) ist der Ausgangsstand, danach
+                // nur Pässe, die die Zahl ändern, als Netto-Differenz.
                 var moves: [String] = []
-                for (pass, cells) in cap.aboveByPass {
-                    if cells != prev { moves.append(String(format: "%@ %+d", pass, cells - prev)) }
-                    prev = cells
+                if let first = cap.aboveByPass.first {
+                    moves.append(String(format: "Start (%@) %d", first.0, first.1))
+                    var prev = first.1
+                    for (pass, cells) in cap.aboveByPass.dropFirst() {
+                        if cells != prev { moves.append(String(format: "%@ %+d", pass, cells - prev)) }
+                        prev = cells
+                    }
                 }
                 let ab = String(format: "ÜBER SPIEGEL %d %.0f (Gate-Zellen, ganze Insel): ", seed, year)
                     + moves.joined(separator: ", ")
