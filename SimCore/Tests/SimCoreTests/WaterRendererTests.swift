@@ -116,6 +116,10 @@ final class WaterRendererTests: XCTestCase {
   /// `RenderContract.defaultSeed`, `SimConfig.productionSettleYears`, Frame
   /// über `RenderState` (also `RenderContract.heightScale`/`riverLift`) und
   /// das volle Render-Gitter (die Godot-Wächter riefen `setRenderGrid` nie).
+  /// Jede Weltänderung meldet ihre Art an `RenderState.invalidate` wie
+  /// `WorldSession.step` (`.advanced`) und `recomputeFlow` (`.edited`):
+  /// `.edited` erzwingt den Band-Neubau im nächsten Frame, beendet laufende
+  /// Übergänge und verwirft die Caches, genau wie auf dem Weg der Brücke.
   /// Die Kantenhöhen und den Glattheits-Vertrag nennen die Kommentare in
   /// `RiverRibbonRenderer` „gekippt auf eingelaufenen Welten" — genau die
   /// deckt dieser Lauf.
@@ -142,8 +146,9 @@ final class WaterRendererTests: XCTestCase {
 
     // A — `river_ribbons.gd`.
     let ribbonWorld = productionWorld()
-    ribbonWorld.step(dtYears: 4000)
     let ribbonRender = RenderState(geometryMode: true)
+    ribbonWorld.step(dtYears: 4000)
+    ribbonRender.invalidate(ribbonWorld, .advanced)
     let water = frameOverlays(ribbonRender, ribbonWorld, now: 1).water
     let ribbonMesh = ribbonRender.riverRibbonMesh
     let geometry = ribbonGeometry(
@@ -169,9 +174,11 @@ final class WaterRendererTests: XCTestCase {
     var handover: BandRasterHandover?
     while years < 80_000 {
       handoverWorld.step(dtYears: 1000)
+      handoverRender.invalidate(handoverWorld, .advanced)
       years += 1000
       guard years >= 20_000 else { continue }
       handoverWorld.recomputeFlowAfterEdit()
+      handoverRender.invalidate(handoverWorld, .edited)
       now += 1
       _ = handoverRender.frame(handoverWorld, .settled, now: now)
       let candidate = bandRasterHandover(handoverWorld, handoverRender.riverRibbonMesh)
