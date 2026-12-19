@@ -251,6 +251,9 @@ var _frame_trigger := FRAME_SETTLED
 # (Sampler-Grenze von macOS-GL, #336), das Gelände springt dort. Höhe, Overlays
 # und Relief springen deshalb überall mit (`_texture_fading`), sonst blendeten
 # Bänder, Meer und Nebel gegen ein Gelände nach, das schon den neuen Stand zeigt.
+# Die Vorgänger-Kopien (`FieldTexture` mit `keeps_previous`, Wald, Fahne) laden
+# dort weiter mit hoch, obwohl keine Blende sie liest: Kosten ungemessen. Sie
+# abzuschalten wäre eine Perf-Änderung und braucht erst eine Messung (AGENTS.md).
 var texture_fading := RenderingServer.get_current_rendering_method() != "gl_compatibility"
 var overlay_fade := Crossfade.new(&"overlay_blend")
 # Dritter Takt: die Bänder (s. RIBBON_FADE_SECONDS).
