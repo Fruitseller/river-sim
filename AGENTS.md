@@ -205,6 +205,8 @@ GODOT="$(scripts/fetch-godot.sh)"
 "$GODOT" --headless --path game --script res://tests/terrain_tiles.gd  # ohne GDExtension
 "$GODOT" --headless --path game --script res://tests/amplify.gd       # headless nur der Teil ohne GPU
 "$GODOT" --path game --script res://tests/amplify.gd                  # mit Fenster: Bindung und Stabilität der Verfeinerung
+"$GODOT" --headless --path game --script res://tests/sun_bake.gd      # headless nur der Teil ohne GPU
+"$GODOT" --path game --script res://tests/sun_bake.gd                 # mit Fenster: Schattenhöhe der Schattenkarte
 "$GODOT" --headless --path game --script res://tests/water_gpu_tail.gd  # GPU-Teil überspringt ohne Rendering-Device
 GODOT_TEST_RENDER=1 scripts/godot-test.sh res://tests/water_gpu_tail.gd WATER_GPU_TAIL_OK  # mit Renderer (lokal Desktop, CI xvfb + llvmpipe)
 "$GODOT" --headless --path game --script res://tests/water_rings.gd   # 106.000 Jahre, langsam
@@ -218,7 +220,7 @@ grüner Lauf nichts über den lokalen Stand.
 In CI laufen die Vertragstests nicht direkt, sondern über
 `scripts/godot-test.sh <res://…gd> <ERFOLGSMARKE>`. Gewertet wird die
 Erfolgsmarke des Skripts (`SMOKE_OK`, `WATER_GEOMETRY_OK`, `RIVER_RIBBONS_OK`, `RIVER_SPRAY_OK`,
-`WATER_UNIFORMS_OK`, `BUILD_STAMP_PARITY_OK`, `GRAPHICS_STUDY_OK`, `LIGHTING_OK`, `RELIEF_OK`, `CANOPY_OK`, `UI_LAYOUT_OK`, `TERRAIN_TILES_OK`, `AMPLIFY_OK`, `WATER_GPU_TAIL_OK`), nicht der
+`WATER_UNIFORMS_OK`, `BUILD_STAMP_PARITY_OK`, `GRAPHICS_STUDY_OK`, `LIGHTING_OK`, `RELIEF_OK`, `CANOPY_OK`, `UI_LAYOUT_OK`, `TERRAIN_TILES_OK`, `AMPLIFY_OK`, `SUN_BAKE_OK`, `WATER_GPU_TAIL_OK`), nicht der
 Exit-Code der Engine: Godot 4.7.1 reißt auf dem Runner sporadisch beim
 HERUNTERFAHREN ab (Exit 139, Issue #61) — beim Import und seit 2026-08-27 auch
 NACH einem bestandenen Vertragstest. Marke fehlt heißt weiterhin rot, ein
@@ -349,7 +351,7 @@ des langsameren Jobs, nicht die Summe:
 | Job | Prüft | Lokal reproduzieren |
 | --- | --- | --- |
 | `test` | Sim-Kern: die SimCore-Pflichtsuite (ohne `RS_MEASURE`) | `swift test -c release --package-path SimCore …` |
-| `godot-contract` | Godot-Vertrag: GDExtension-Build (release), Projekt-Import, Build-Stempel-Parität, `smoke.gd`, `water_geometry.gd`, `river_ribbons.gd`, `river_spray.gd`, `water_uniforms.gd`, `graphics_study.gd`, `lighting.gd`, `relief.gd`, `canopy.gd`, `ui_layout.gd`, `terrain_tiles.gd`, `amplify.gd` (dort ohne GPU-Teil), `water_gpu_tail.gd` (mit Renderer über xvfb + llvmpipe) (alle über `scripts/godot-test.sh`, s. o.) | `scripts/build.sh release` + die `"$GODOT" --headless`-Zeilen oben |
+| `godot-contract` | Godot-Vertrag: GDExtension-Build (release), Projekt-Import, Build-Stempel-Parität, `smoke.gd`, `water_geometry.gd`, `river_ribbons.gd`, `river_spray.gd`, `water_uniforms.gd`, `graphics_study.gd`, `lighting.gd`, `relief.gd`, `canopy.gd`, `ui_layout.gd`, `terrain_tiles.gd`, `amplify.gd` und `sun_bake.gd` (dort ohne GPU-Teil), `water_gpu_tail.gd` (mit Renderer über xvfb + llvmpipe) (alle über `scripts/godot-test.sh`, s. o.) | `scripts/build.sh release` + die `"$GODOT" --headless`-Zeilen oben |
 
 Beide Jobs richten die Toolchain über dieselbe lokale Composite-Action ein
 (`.github/actions/swift-toolchain`). Die Einrichtung ist nicht generisch (feste
@@ -448,7 +450,10 @@ Drei Schichten, bewusst getrennt (Begründung: `PLAN.md` §1):
    Godot nur die ganze Lichtformel ersetzen lässt, steht dort eine Abschrift
    von Godots Standard-`light()` (bei einem Godot-Update neu vergleichen); die
    Kaskaden zeichnen nur noch die Bäume. Messung und Bildvergleich:
-   `docs/perf-measurements.md` § XXI. Tiefenschärfe als
+   `docs/perf-measurements.md` § XXI, Wächter
+   `SimCoreTests/SunBakeContractTests.swift` (jeder beleuchtete Shader bindet
+   ein, Push-Konstanten, `Main.gd`) und `tests/sun_bake.gd` (Schattenhöhe,
+   GPU-Teil nur mit Fenster). Tiefenschärfe als
    Tilt-Shift (Fokus auf Pinselpunkt bzw. Kameraziel) und Talnebel als eigene
    transparente Lagen stellt `scripts/Atmosphere.gd` ein (Shader
    `valley_fog.gdshader`, #237). WO Fels, Schutthalden,
