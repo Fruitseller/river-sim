@@ -10,18 +10,59 @@ blind zwei Stände gegen die Referenz.
 
 ```sh
 scripts/look/shots.sh <ordner> [game-ordner]     # 3 Aufnahmen: diorama, tal, nah (~1 min)
-scripts/look/judge.sh <A-ordner> <B-ordner> [10] # blinder Paarvergleich, 10 Läufe je Aufnahme (~3 min)
+scripts/look/judge.sh <A-ordner> <B-ordner> [10] # blinder Paarvergleich, 10 Läufe je Aufnahme (~5 min)
+scripts/look/runde.sh stand|eichen|vergleich|abschluss|bildzeit …  # eine Runde (#341)
+scripts/look/auswertung.py stimmen|einsammeln|bedingungen …        # Auswertung, von judge.sh gerufen
+python3 -m unittest discover -s scripts/look/tests                 # Tests der Auswertung
 ```
 
-`judge.sh` würfelt je Urteil, welcher Stand X und welcher Y ist, erlaubt
-„GLEICH“ und druckt am Ende `ENTSCHEIDUNG B_BEHALTEN` oder
-`ENTSCHEIDUNG VERWERFEN`. Fehlt auch nur ein Urteil (Bewerter abgestürzt,
-keine exakte letzte Zeile `URTEIL: …`), endet es mit `ENTSCHEIDUNG
-UNVOLLSTAENDIG` und Exit 2: Das ist weder Behalten noch Verwerfen, der
-Vergleich wird neu gefahren (Rohausgaben im genannten Ordner prüfen).
-Fehlende Urteile zählen nie als Freigabe.
+`runde.sh` ist der dokumentierte Aufruf einer Runde und ruft nur die
+vorhandenen Skripte (`shots.sh`, `judge.sh`, `timelapse-timing.sh`,
+`graphics-matrix.sh`); Kopf dort. Alle Pfade ABSOLUT.
 
-### Regel (seit 2026-11-20, vom Eigner gelockert)
+`judge.sh` legt die Reihenfolge ausgeglichen fest (je Ansicht ist A in der
+Hälfte der Läufe X), erlaubt „GLEICH“ und druckt je Ansicht
+`ANSICHT <name> A a B b GLEICH g FEHLT f -> A|B|UNENTSCHIEDEN|UNVOLLSTAENDIG`,
+die bisherige Gesamtregel (`GESAMTREGEL …`) und als letzte Zeile
+`ENTSCHEIDUNG B_BEHALTEN`, `VERWERFEN` oder `UNVOLLSTAENDIG` (Exit 0, 1, 2).
+Fehlt ein Urteil (Bewerter abgestürzt, HTTP-Fehler, keine exakte letzte
+Zeile `URTEIL: X|Y|GLEICH`), ist die Ansicht `UNVOLLSTAENDIG`: derselbe
+Aufruf mit demselben `LOOK_URTEILE`-Ordner holt NUR die fehlenden Urteile
+in derselben Reihenfolge nach; gültige Urteile, auch verlorene, werden nie
+neu gewürfelt. Fehlende Urteile zählen nie als Freigabe.
+
+Gleiche Bedingungen: `shots.sh` schreibt neben die Bilder `bedingungen.txt`
+(Rechner, Godot-Version, Startweg #260, Satz und je Ansicht Treiber,
+Renderer, Bildgröße, Qualitätsstufe, Skalierungsfaktor und -verfahren aus
+der Zeile `RS_SHOT_BEDINGUNGEN`, die `Main.gd` bzw. `Flusstal.gd` beim
+Speichern druckt). `judge.sh` vergleicht beide Dateien vorab und bricht bei
+jeder Abweichung mit Exit 3 ab.
+
+### Regel je Ansicht (seit #341, 2026-12-20)
+
+Je Ansicht 10 Urteile, fünf je Reihenfolge. Eine Ansicht geht an B bei
+mindestens 4 Stimmen Vorsprung und höchstens 2 Stimmen für A (an A
+gespiegelt), sonst `UNENTSCHIEDEN`. Wählbar über `LOOK_HAUPT`:
+
+- `LOOK_HAUPT=<ansicht>` (je Versuch, vorher benannt): B steigt auf, wenn
+  die Hauptansicht an B geht und keine Ansicht an A. Danach die technische
+  Prüfung (unten); erst dann ist B das neue A.
+- `LOOK_HAUPT=irgendeine` (Abschluss): mindestens eine Ansicht an B, keine
+  an A.
+- ohne `LOOK_HAUPT`: die bisherige Gesamtregel (nächster Abschnitt). Sie
+  wird bei jeder Regel als `GESAMTREGEL` mit ausgegeben.
+
+`LOOK_AUSSCHNITT=<ansicht>:x0,y0,x1,y1` bewertet zusätzlich einen vorab
+festgelegten Ausschnitt als `ausschnitt-<ansicht>`; er steht als
+`DIAGNOSE` in der Ausgabe und zählt für keine Regel.
+
+Warum je Ansicht: Unter der Gesamtregel gewinnt eine Änderung, die nur eine
+Ansicht sichtbar verbessert (die anderen GLEICH), nie, weil 20 GLEICH-
+Urteile den Vorsprung von 10 Stimmen unerreichbar machen. Gemessen in #341:
+Versuch 4 (Fels grau) `tal` A 1 B 5, sonst GLEICH, Gesamtregel A 2 B 5
+GLEICH 23 → verworfen, neue Regel → behalten (Logbuch § #341).
+
+### Bisherige Gesamtregel (2026-11-20 bis #341, weiter wählbar)
 
 Gewertet wird über 30 Urteile (10 Läufe je Aufnahme, als ein Durchgang mit
 10 oder zwei mit je 5). Behalten heißt:
@@ -81,7 +122,108 @@ brauchen ABSOLUTE Pfade. `shots.sh` weckt den Bildschirm und hält ihn wach
 (`caffeinate`): bei schlafendem Bildschirm drosselt macOS das Fenster, eine
 Aufnahme dauerte dann 16 min statt 20 s, der Bildraten-A/B wird unbrauchbar.
 
-## Ablauf je Iteration
+## Eichung (2026-12-20, #341)
+
+Neu geeicht, weil Prompt und Regel neu sind (`scripts/look/runde.sh eichen
+<stand>` am Start 1894853f): Bewerter DeepSeek V4.1 Flash
+(`sipgate/deepseek-ai/DeepSeek-V4.1-Flash-1017#high`) über opencode,
+Prompt wie in `judge.sh` (Gesamtbild im Stil der Referenz, Begründung mit
+einer sichtbaren Stelle, letzte Zeile `URTEIL: X|Y|GLEICH`), Regel je
+Ansicht mit `LOOK_HAUPT=irgendeine`, 10 Urteile je Ansicht.
+
+| A gegen B | Erwartet | diorama | tal | nah | Ergebnis |
+| --- | --- | --- | --- | --- | --- |
+| derselbe Stand zweimal aufgenommen | kein Sieger | 0/0/10 | 0/0/10 | 0/0/10 | `EICHUNG RAUSCHEN OK` |
+| weichgezeichnet + entsättigt gegen Original | B in jeder Ansicht | 0/10/0 | 0/10/0 | 0/10/0 | `EICHUNG TRENNSCHAERFE OK` |
+
+Zwei Urteile der Rauschzeile endeten mit `URTEIL: GLEICH` am Ende eines
+Absatzes statt als eigene Zeile; sie zählten als fehlend und wurden
+nachgeholt (nicht neu gewürfelt).
+
+Beobachtet, nicht behoben: DeepSeek arbeitet über opencode als Agent mit
+Shell. In vielen Urteilen listet er den Ordner, schneidet Ausschnitte aus
+und rechnet Pixel-Differenzen in Python, bevor er urteilt. Blind bleibt er
+(neutrale Kopien `ref/x/y.jpg`), aber die Anfragen werden groß: mit 30
+Urteilen gleichzeitig antwortete der Anbieter bei rund einem Drittel mit
+HTTP 500. `LOOK_PARALLEL` (Standard 8) begrenzt das; die übrigen Ausfälle
+holt ein zweiter Aufruf nach.
+
+## Ablauf einer Runde (seit #341)
+
+Höchstens 6 Versuche oder 3 Gewinne je Runde. `L` ist ein Ordner außerhalb
+des Repos (z. B. `.tools/look-<issue>/`, gitignoriert), alle Pfade absolut.
+
+1. Start sichern und Bewerter prüfen:
+   `scripts/build.sh release`, Godot-Import, dann
+   `scripts/look/runde.sh stand $L/start` und
+   `scripts/look/runde.sh eichen $L/start` (beide `EICHUNG … OK`, sonst
+   nicht klettern). Aufnahmen neben die Vorbilder legen
+   (`scripts/look/kontaktbogen.py`), selbst ansehen, die drei größten
+   Lücken mit Ort und vermuteter Ursache notieren, mit dem stärksten Hebel
+   anfangen.
+2. Je Versuch EINE Hypothese, aufgeschrieben VOR der Änderung (`$L/versuchN.txt`:
+   Hypothese, Hauptansicht, was leiden könnte). Vorschauen mit
+   `scripts/look/shots.sh <scratch>` sind erlaubt und werden als Nachtrag
+   vermerkt, sie werden nicht bewertet.
+3. `scripts/look/runde.sh stand $L/vN` und
+   `scripts/look/runde.sh vergleich $L/<A> $L/vN <hauptansicht>`; bei
+   `UNVOLLSTAENDIG` denselben Aufruf wiederholen. Begründungen lesen
+   (`$L/vN/urteile-<A>/*.out`, letzte Absätze).
+4. `B_BEHALTEN` → technische Prüfung, alle grün, sonst verwerfen:
+   - Bildzeit `scripts/look/runde.sh bildzeit $L/<A> $L/vN` (interleaved,
+     maximiert, 3456×2104, `balanced` 0,67): Mittel und p95, p95 ≤ 33,3 ms,
+   - Flimmern/Sprünge/schwebendes Wasser/verlorene Flüsse:
+     `scripts/look/zeitraffer-video.sh` je Stand und
+     `scripts/look/flimmern.py`, Kamerafahrt `scripts/look/tree-flight.sh`,
+   - SimCore-Pflichtsuite und Godot-Vertragstests (AGENTS.md § Befehle),
+     `simperf --hash` unverändert, wenn die Physik nicht Gegenstand ist.
+   Dann ist vN das neue A. Sonst nur den eigenen Versuch zurücknehmen.
+5. Nach 3 Fehlschlägen am selben Problem: Ursache und strukturelle
+   Alternative ins Logbuch, das Problem ruht für diese Runde.
+6. Abschluss: `scripts/look/runde.sh abschluss $L/start $L/<bester>` —
+   drei Vollbilder und die vier Vergleichswelten aus
+   `scripts/graphics-matrix.sh` (Seed 42 @ 20.000, Seed 20 @ 100.000, je
+   Übersicht und Detail; beim Optimieren außen vor). Je Satz mindestens eine
+   Ansicht an B, keine an A. Rückschritte offen berichten.
+7. An den Eigner: Kontaktbögen `LOOK_LABELS="Start,bester Stand"
+   scripts/look/kontaktbogen.py $L/start/shots $L/<bester>/shots <ziel>`,
+   Vergleichswelten, kurzer Vorher/Nachher-Clip, größte verbleibende
+   Schwäche. Erst die Bilder, dann die Modellurteile; nach einer Schulnote
+   und dem Haupthindernis zu 2+ fragen. Stimmen nie in Noten umrechnen.
+
+Logbuch je Versuch (`docs/look-hillclimb-log.md`): Hypothese, Stand
+(Commit oder Patch), Stimmen je Ansicht, Bildbeleg, Bildzeiten,
+Entscheidung, Schluss.
+
+### Nächste Runde
+
+Ausgangsstand ist der Commit mit dem Ergebnis von #341 auf `main`:
+
+```sh
+R="$(git rev-parse --show-toplevel)"          # absoluter Repo-Pfad
+L="$R/.tools/look-$(date +%Y%m%d)"            # Ordner der Runde, gitignoriert
+export GODOT="$R/.tools/godot-macos/Godot.app/Contents/MacOS/Godot"   # Linux: "$("$R"/scripts/fetch-godot.sh)"
+"$R"/scripts/build.sh release
+"$GODOT" --headless --path "$R/game" --import
+"$R"/scripts/look/runde.sh stand "$L/start"
+"$R"/scripts/look/runde.sh eichen "$L/start"
+# je Versuch N: Hypothese nach "$L/versuchN.txt", ändern, dann
+"$R"/scripts/look/runde.sh stand "$L/vN"
+"$R"/scripts/look/runde.sh vergleich "$L/start" "$L/vN" diorama   # A = bisheriger Sieger
+"$R"/scripts/look/runde.sh bildzeit "$L/start" "$L/vN"            # nur bei B_BEHALTEN
+# Ende:
+"$R"/scripts/look/runde.sh abschluss "$L/start" "$L/<bester>"
+```
+
+Offene Hebel nach #341 (Logbuch § #341, Abschluss): Hänge im Diorama als
+glatter Filz ohne Tupfen aus Einzelbäumen und Büschen (Hauptansicht
+`diorama`); Licht nur noch strukturell (tiefe Sonne mit Belichtungsausgleich,
+ohne Talnebel über der Flussschlinge); grüne Bänke nur auf echten Wänden aus
+dem Relief-Bake.
+
+## Ablauf je Iteration (bis #341)
+
+Die frühere Fassung, gültig für die Iterationen 1 bis 18 im Logbuch.
 
 1. Vergleichsstand sichern: `cp -R game "$ALT/game"` (mit `bin/` und `.godot/`),
    Aufnahmen `scripts/look/shots.sh "$ALT/shots"`.
@@ -142,15 +284,14 @@ Der Council lohnt sich an drei Stellen:
 ## Prompt für den Agenten
 
 ```
-Verbessere das Aussehen von river-sim nach docs/look-hillclimb.md.
-Erstes Problem: Wasser liegt nicht im Gelände (Flüsse wirken als flache
-Bänder auf bzw. über dem Gelände, ohne Bett, Ufer und Tiefe; Referenz
-docs/references/zielbild/f-nah-flussschleife-schoen.jpg).
-Arbeite in Iterationen genau nach dem Ablauf dort: eine Hypothese,
-harte Schranken, shots.sh, judge.sh, behalten nur bei B_BEHALTEN.
-Führe ein Logbuch in docs/look-hillclimb-log.md (Hypothese, Urteil,
-behalten/verworfen, Kernsatz der Begründungen).
-Nach drei verworfenen Iterationen am selben Problem: stopp und schlage
-einen strukturellen Umbau vor, statt weiter zu drehen.
-Nach fünf behaltenen Iterationen: stopp, Kontaktbogen und Logbuch an mich.
+Führe eine Runde des visuellen Hill-Climbers nach docs/look-hillclimb.md
+§ Ablauf einer Runde (scripts/look/runde.sh): Start sichern und eichen,
+die drei größten Lücken selbst benennen, je Versuch eine vorher
+aufgeschriebene Hypothese mit benannter Hauptansicht, Vergleich nach der
+Regel je Ansicht, bei Gewinn die technische Prüfung. Höchstens 6 Versuche
+oder 3 Gewinne; nach 3 Fehlschlägen am selben Problem Ursache und
+strukturelle Alternative notieren und das Problem ruhen lassen.
+Logbuch in docs/look-hillclimb-log.md. Am Ende Abschluss gegen den Start
+samt Vergleichswelten, Kontaktbögen, Clip, Schwäche an mich; erst Bilder,
+dann Urteile, nach Schulnote und Haupthindernis fragen.
 ```

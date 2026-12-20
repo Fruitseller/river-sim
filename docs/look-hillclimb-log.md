@@ -238,3 +238,158 @@ Offen:
 - Wald: Kronen in der Nahsicht weiter als runde Noppen lesbar („Ballon-Bäume“).
 - Der Prüfpunkt nach fünf behaltenen Iterationen (Zweitmeinung zum Diff) ist
   mit Nr. 14 erreicht (fünf); die Zweitmeinung zum Diff steht aus.
+
+## #341: Regel je Ansicht, erste Runde (2026-12-20)
+
+Ausgangsstand `main` 1894853f, Aufnahmen und `game/`-Kopien je Stand lokal
+unter `.tools/look-341/` (gitignoriert; je Stand `commit`, `stand.patch`,
+`shots/`, Rohurteile). Rechner Mac16,5 (M4 Max), Godot 4.7.2, Startweg
+direkt, Metal Forward+, 3456×2104, `balanced` 0,67 MetalFX; die Bedingungen
+waren in allen Vergleichen gleich (`bedingungen.txt`). Bewerter, Prompt,
+Regel und Eichung: `docs/look-hillclimb.md` § Eichung (2026-12-20, #341)
+und § Regel je Ansicht. Stimmen je Ansicht als `A/B/GLEICH` von 10.
+
+Zur Reihenfolge: Die Hypothesen 3, 4 und 6 standen vor der ersten
+Änderung in `versuchN.txt`. Bei 1, 2 und 5 gingen ungewertete Vorschauen
+voraus (Licht-Varianten, halber Dunst); die Hypothese wurde danach, aber vor
+dem gewerteten Stand und dem Vergleich notiert. Vorschauen und ihre Befunde
+stehen als Nachtrag in `versuchN.txt`.
+
+Lücken am Start (eigene Sicht; DeepSeek einzeln je Ansicht gefragt, ordnete
+in allen drei Licht und Luft zuerst, dann Fels und Boden, dann Wald und
+Wasser):
+
+1. Licht und Luft: flaches, neutrales Licht, blassgrauer Himmel und Dunst
+   in `tal`, blockige schwarze Baumschatten in `nah`. Vermutet: Werte in
+   `Lighting.gd`, grobe Schattenkaskaden der Bäume.
+2. Material: Felswände braun mit senkrechter Holzmaserung bzw. Vorhang
+   (`tal` Mitte und rechts, Kamm im `diorama`); Wiesen als glatter,
+   gleichförmiger gelbgrüner Filz (Grastöne schwanken nur in der
+   Helligkeit).
+3. Wald in `tal` als gleichförmiger Brokkoli-Teppich.
+
+| Nr. | Hypothese (vor der Änderung notiert) | Haupt­ansicht | diorama | tal | nah | Alte Gesamtregel | Entscheidung | Schluss |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | Licht: Sonne tiefer und wärmer (30 → 26°, Energie 2,7), Himmel blauer, Sättigung 1,22 → kein grauer Schleier, Grate heben sich ab | tal | **A** 10/0/0 | **B** 1/7/2 | 3/7/0 | A 14 B 14 G 2 verworfen | verworfen | `tal` gewinnt („satteres Blau, kräftigeres Grün“), `diorama` verliert: „dunkler graubrauner Schleier über der Flussschlinge“ (Talnebel über dunkleren Schatten), längere Schatten |
+| 2 | Licht aus den Einwänden zu 1: Sonne bleibt, Horizont gleich hell aber blauer, Sättigung 1,22, Umgebungslicht ausgeglichen | tal | 0/0/10 | 2/1/7 | 0/1/9 | A 2 B 2 G 26 verworfen | verworfen | Farbe allein sieht der Bewerter nicht; der Sieg von 1 kam aus der Sonne |
+| 3 | Fels: Schichtbänder ein Drittel, Fels und Schutt dunkler und kühl (Vorschau-Diagnose: halbe Wand ist Schutt, Beige ist die Sonnenfarbe) | tal | **A** 6/0/4 | **B** 2/8/0 | **A** 4/0/6 | A 12 B 8 G 10 verworfen | verworfen | `tal`: „grauere, kontrastreichere Felswände, klarer weißer Schnee“; `diorama`/`nah`: B „dunkler, flacher, verwaschen“, A „mehr Felsstruktur, Schichtung“. Farbton gewinnt, Abdunklung kostet Struktur |
+| **4** | Fels aus 3: Helligkeit und Schichtbänder wie am Start, nur die Albedo von Fels und Schutt gegen die warme Sonne kühl ausgeglichen (gleiche Luminanz) | tal | 1/0/9 | **B** 1/5/4 | 0/0/10 | A 2 B 5 G 23 verworfen | **behalten** | „Felsen kühler grau mit klar getrennten hellen Graten und dunkleren Rillen, X gleichmäßig warm-beige“; eine Gegenstimme im `diorama`: „kälter und lilagrau“ |
+| 5 | Luft (dritter Anlauf am Licht, Schleier statt Farbe): Dunst halb so dicht (0,0011 → 0,0005) → Hänge im `diorama` klarer und satter | diorama | 0/0/10 | 0/0/10 | 0/0/10 | A 0 B 0 G 30 verworfen | verworfen | nicht sichtbar; Licht ruht (s. unten) |
+| 6 | Fels nach 4: grüne Absätze, flacher liegende Fels- und Schuttflächen tragen Bewuchs | tal | **A** 6/0/4 | **A** 6/2/2 | **A** 8/0/2 | A 20 B 2 G 8 verworfen | verworfen | „graue Felsbänder und -ausbisse im Grün, Y glatt und grasig, weichgespült“; in `tal` „Schnee und obere Felsrücken blassgrün überzogen“ |
+
+Bildzeiten je Versuch (Zeitraffer-A/B interleaved, je 6 Läufe, Flusstal-
+Bühne, 3456×2104, `balanced` 0,67, Mittel/p95 als Median über die Läufe;
+`.tools/look-341/vN/bildzeit.log`):
+
+| Nr. | A | B |
+| --- | --- | --- |
+| 1 (gegen Start) | 10,7/12,0 ms | 10,7/12,0 ms |
+| 2 (gegen Start) | 10,7/12,0 ms | 10,7/12,0 ms |
+| 3 (gegen Start) | 10,7/11,8 ms | 10,6/11,8 ms |
+| 4 (gegen Start) | 10,8/12,1 ms | 10,8/12,2 ms |
+| 5 (gegen Nr. 4) | 10,7/12,0 ms | 10,7/11,9 ms |
+| 6 (gegen Nr. 4) | nur Runde 1–2 gültig: 10,8 und 10,5 ms Mittel | 10,7 und 10,7 ms Mittel |
+
+Nr. 6 wurde unbeaufsichtigt gemessen: ab Runde 3 liefen BEIDE Stände mit
+44–50 ms (Bildschirm gesperrt, Akku 3 %), eine Wiederholung mit
+`caffeinate` ebenso (A 48,5, B 49,1 ms). Das ist die Umgebung, nicht der
+Shader; die absolute Schranke war für Nr. 6 nicht prüfbar, der Vergleich
+A/B blieb gleichauf. Nr. 6 ist ohnehin verworfen.
+
+Änderung des behaltenen Stands (Nr. 4, `game/shaders/terrain.gdshader`):
+Fels `mix((0.06,0.064,0.072),(0.16,0.158,0.155))` →
+`mix((0.052,0.064,0.080),(0.135,0.160,0.190))`, Schutt `(0.22,0.215,0.20)` →
+`(0.185,0.218,0.255)` (lineare Albedo; G/R und B/R gleichen die Sonnenfarbe
+(1, 0,85, 0,66) aus, Luminanz unverändert). Wand in `tal` 142/120/99 →
+134/121/106, mittlere Bildhelligkeit gleich (101,8/101,7).
+
+Technische Prüfung Nr. 4: Bildzeit interleaved 6+6 Läufe (Flusstal-Bühne,
+Zeitraffer, 3456×2104, `balanced` 0,67) A 10,8/12,1 ms, B 10,8/12,2 ms
+Mittel/p95, 0 Bilder über 33,3 ms; Zeitraffer `nah` 20 s Feinstruktur-
+Änderung 1,174 → 1,140, Anteil > 8/255 1,52 → 1,45 % (kein neues Flimmern);
+nur Shader-Konstanten, Physik und Geometrie unberührt.
+
+Diagnosen aus den Vorschauen (nicht bewertet, für die nächste Runde):
+
+- Fels: Die Wände in `tal` sind etwa zur Hälfte senkrechte Schuttstreifen
+  (Rinnen-Schutt plus Schutt-Karte der Verfeinerung); der „Vorhang“ ist
+  Schutt gegen Fels. Mit Fels-Albedo 0 bleibt eine sonnenbeschienene Wand
+  bei 66/57/49 (warmer Glanz der Sonne ~20, Rest Umgebung, Makro,
+  Dunst); Grau wie im Vorbild (≈ 95/95/82) erreicht die Albedo allein nicht.
+- Hänge im `diorama`: gegenüber dem Vorbild bläulich-grau (G−B 10–17 gegen
+  25–30), das Material ist es nicht; halber Dunst ändert das kaum. Der
+  größere Unterschied ist die Textur: Im Vorbild sind die Hänge dicht mit
+  Bäumen und Büschen getupft, bei uns glatter Filz (die Waldmaske kommt aus
+  `ForestCanopyMask`, Einzelbäume nur dort).
+- Grüne Absätze greifen erst NACH Felsköpfen und Schutt-Karte
+  (`amplify_material`); davor setzt die Verfeinerung auf Steilhängen wieder
+  Fels und Schutt.
+
+Ruhende Probleme:
+
+- **Licht** (Nr. 1, 2, 5). Ursache: globale Licht- und Luftwerte verschieben
+  das ganze Bild um wenige Prozent gleichmäßig; der Bewerter sieht GLEICH
+  oder wertet nur Nebenwirkungen. Strukturelle Alternative: Licht als
+  Bildinhalt — tiefe Sonne wie in Nr. 1 mit Belichtungsausgleich und ohne
+  Talnebel über der Flussschlinge, Wolkenkörper mit Schlagschatten über den
+  Hängen wie in d.
+- **Fels** ist nicht ruhend (ein Gewinn, zwei Fehlschläge). Nächster Ansatz:
+  Bänke nur auf echten Wänden und nur, wo der Relief-Bake eine Bank kodiert,
+  als eigener Kanal aus dem Bake statt aus der Normalen im Fragmentshader.
+
+Neu in den Werkzeugen: `scripts/look/runde.sh`, `scripts/look/auswertung.py`
+samt Tests (`scripts/look/tests/`, gespeicherte Beispielstimmen für Gewinn,
+Gleichstand, Verlust einer Nebenansicht, unvollständige Daten, schiefe
+Reihenfolge, Diagnose-Ausschnitt, Rohurteile mit ANSI-Resten und
+HTTP-Fehlern, Bedingungsvergleich), Aufnahmebedingungen über die Zeile
+`RS_SHOT_BEDINGUNGEN` (`RenderScale.describe`), Matrix-Satz in `shots.sh`
+(`LOOK_SATZ=matrix`, `graphics-matrix.sh` mit `RS_MATRIX_GAME`),
+`LOOK_LABELS` in `kontaktbogen.py`.
+
+### Abschluss #341 (2026-12-20)
+
+`scripts/look/runde.sh abschluss .tools/look-341/start .tools/look-341/v4`,
+Regel `irgendeine` (mindestens eine Ansicht an B, keine an A), neue
+Urteile (nicht die aus Nr. 4), Bedingungen gleich:
+
+| Satz | Ansicht | A/B/GLEICH | Ergebnis |
+| --- | --- | --- | --- |
+| Vollbilder | diorama | 0/0/10 | unentschieden |
+| | tal | 1/4/5 | unentschieden (Vorsprung 3 statt 4) |
+| | nah | 0/0/10 | unentschieden |
+| Vergleichswelten | Seed 42 @ 20.000 Übersicht | 0/0/10 | unentschieden |
+| | Seed 42 @ 20.000 Detail | 0/0/10 | unentschieden |
+| | Seed 20 @ 100.000 Übersicht | 0/0/10 | unentschieden |
+| | Seed 20 @ 100.000 Detail | 1/0/9 | unentschieden |
+
+**Kein Gesamtsieg, kein Rückschritt.** Der Gewinn aus Nr. 4 (`tal` 1/5/4)
+wiederholt sich im unabhängigen zweiten Durchgang in derselben Richtung,
+aber eine Stimme unter der Schwelle (1/4/5). Die vier B-Stimmen nennen
+wieder den Fels („kühleres Grau mit klarer erhaltenen Klüften“ gegen
+„warm-beige bis tan, wie Knete oder Sandstein“), die A-Stimmen (`tal` eine,
+Seed 20 Detail eine) den wärmeren Fels („wärmer und erdiger“, „trifft den
+sonnenbeschienenen Fels der Referenz“). Alte Gesamtregel: Vollbilder
+A 1 B 4 GLEICH 25, Vergleichswelten A 1 B 0 GLEICH 39, beide verworfen.
+
+Prüfungen am besten Stand (Nr. 4): SimCore-Pflichtsuite 746 Tests, 85
+übersprungen, 0 Fehler; Godot-Vertragstests headless grün
+(build_stamp_parity, smoke, water_geometry, river_ribbons, river_spray,
+water_uniforms, graphics_study, lighting, relief, canopy, ui_layout,
+terrain_tiles, amplify, sun_bake, water_gpu_tail); `simperf --hash`
+`95cf93ca1b40985c` (keine Swift-Datei geändert); Kamerafahrt
+(`tree-flight.sh`, Start und Nr. 4, je 36 s) ohne Sprünge, schwebendes
+Wasser oder verlorene Flüsse;
+Zeitraffer `tal` 10 s Feinstruktur-Änderung 1,486 → 1,493 (Rauschen).
+
+Belege: Kontaktbögen Start | bester Stand | Vorbild in
+`docs/look-hillclimb/341/kontaktbogen-{diorama,tal,nah}.jpg`, Vergleichswelten
+Start | bester Stand in `docs/look-hillclimb/341/vergleichswelten.jpg`; lokal
+(gitignoriert) Einzelbilder `.tools/look-341/{start,v4}/matrix/`,
+Clip `.tools/look-341/vorher-nachher-tal.mp4`, Kamerafahrt
+`.tools/look-341/v4/kamerafahrt.mp4`, Patch `.tools/look-341/v4/stand.patch`.
+
+Größte verbleibende Schwäche: Die Hänge im `diorama` (und die Wiesen in
+`tal`) sind glatter, gleichförmiger Filz; im Vorbild sind sie dicht mit
+Einzelbäumen und Büschen getupft und wechseln kleinräumig zwischen Wald,
+Wiese und Fels. Das ist kein Farbregler, sondern eine Frage, wo Bäume
+stehen dürfen (Waldmaske, Einzelbäume außerhalb des geschlossenen Walds).

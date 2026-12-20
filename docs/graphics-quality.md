@@ -591,7 +591,9 @@ RS_MATRIX_CAMERA=detail RS_MATRIX_YAWS=-0.873,0.698,2.269,-2.443 \
 `graphics-matrix.sh` lief vorher auf macOS nicht (bash 3.2 kennt `declare -A`).
 Es braucht jetzt keine assoziativen Arrays mehr. `RS_MATRIX_YAWS` rendert eine
 Kamera aus mehreren Richtungen, `RS_MATRIX_QUALITY` legt die Qualitätsstufe der
-Messläufe fest.
+Messläufe fest. `RS_MATRIX_GAME=<absoluter game-Ordner>` nimmt im Modus `shot`
+einen gesicherten Stand statt `game/` auf (Abschluss des visuellen
+Hill-Climbers, #341, `LOOK_SATZ=matrix scripts/look/shots.sh`).
 
 ### Qualitätsstufen und Leistung
 

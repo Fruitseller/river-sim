@@ -64,6 +64,11 @@ jobs:
       # `github-actions`-Ecosystem), nicht über manuelles Nachziehen der Pins.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
+      # Auswertung des visuellen Hill-Climbers (Issue #341): Regel je Ansicht
+      # gegen gespeicherte Beispielstimmen, nur Python-Standardbibliothek.
+      - name: Hill-Climber-Auswertung (Issue #341)
+        run: python3 -m unittest discover -s scripts/look/tests
+
       - uses: ./.github/actions/swift-toolchain
         with:
           swift-version: ${{ env.SWIFT_VERSION }}

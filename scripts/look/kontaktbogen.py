@@ -6,6 +6,8 @@
 Die Ordner sind Aufnahme-Sätze aus `scripts/look/shots.sh`. Je Aufnahme
 entsteht `kontaktbogen-<name>.jpg` (drei Bilder nebeneinander, je 1200 px
 breit, das Vorbild auf dieselbe Höhe beschnitten). Braucht Pillow.
+`LOOK_LABELS="Start,bester Stand"` beschriftet die ersten beiden Spalten
+anders (Abschluss einer Runde, #341).
 """
 import os
 import sys
@@ -38,6 +40,10 @@ def main():
     if len(sys.argv) != 4:
         sys.exit(__doc__)
     before, after, out = sys.argv[1:]
+    labels = os.environ.get("LOOK_LABELS", "vorher,nachher").split(",")
+    if len(labels) != 2:
+        sys.exit("LOOK_LABELS braucht genau zwei Namen, durch Komma getrennt")
+    labels.append("Vorbild")
     os.makedirs(out, exist_ok=True)
     for name, ref in SHOTS:
         a = fit(os.path.join(before, name + ".jpg"))
@@ -45,7 +51,7 @@ def main():
         c = fit(os.path.join(REFS, ref), a.height)
         sheet = Image.new("RGB", (WIDTH * 3 + 16, a.height + 28), (16, 18, 22))
         draw = ImageDraw.Draw(sheet)
-        for i, (im, label) in enumerate(((a, "vorher"), (b, "nachher"), (c, "Vorbild"))):
+        for i, (im, label) in enumerate(zip((a, b, c), labels)):
             sheet.paste(im, (i * (WIDTH + 8), 28))
             draw.text((i * (WIDTH + 8) + 8, 8), label, fill=(230, 230, 230))
         path = os.path.join(out, "kontaktbogen-%s.jpg" % name)

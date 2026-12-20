@@ -3,37 +3,104 @@
 #
 #   scripts/look/judge.sh <A-ordner> <B-ordner> [läufe je aufnahme, Standard 10]
 #
-# Je Aufnahme und Lauf bekommt der Bewerter (Standard: DeepSeek V4.1 Flash
-# über opencode, kostenlos; s. judge_one) Referenz, X und Y; welcher Satz X ist, wird je Lauf
-# zufällig gewürfelt. Ausgabe: je Urteil eine Zeile, am Ende
-# `ERGEBNIS A <a> B <b> GLEICH <g> VON <n>` und `ENTSCHEIDUNG B_BEHALTEN`
-# bzw. `ENTSCHEIDUNG VERWERFEN`; fehlt ein Urteil, `ENTSCHEIDUNG
-# UNVOLLSTAENDIG` mit Exit 2 (nie eine Freigabe: neu fahren).
+# A ist der bisherige Stand, B der Versuch; beide Ordner kommen aus
+# scripts/look/shots.sh (absolute Pfade). Vor dem ersten Bewerter vergleicht
+# das Skript ihre `bedingungen.txt` (scripts/look/auswertung.py bedingungen)
+# und bricht bei Abweichung mit Exit 3 ab: anderer Rechner, Startweg (#260),
+# Renderer, Viewport, Stufe oder Faktor machen den Vergleich wertlos.
 #
-# Entscheidungsregel (seit 2026-11-20, s. docs/look-hillclimb.md § Regel):
-# B (der neue Stand) wird behalten, wenn B − A mindestens 1/3 aller Urteile
-# beträgt, A höchstens 1/5 der Urteile gewinnt UND in keiner Aufnahme mehr
-# A- als B-Stimmen stehen. Gewertet wird über 10 Läufe je Aufnahme (zwei
-# Durchgänge mit je 5 oder einer mit 10). „GLEICH“ ist erlaubt und zählt
-# nicht gegen B: mit erzwungener Wahl ging dasselbe Bild zweimal gerendert
-# (nur Subpixel-Unterschiede) gemessen 6:3 aus. Die frühere Regel (B ≥ 2/3,
-# A ≤ 1/9) verwarf gemessen auch kleine echte Verbesserungen.
-# Weitere Bewerter (Panel): LOOK_JUDGES="deepseek codex", s. judge_one.
+# Je Aufnahme und Lauf bekommt der Bewerter (Standard: DeepSeek V4.1 Flash
+# über opencode, kostenlos; s. judge_one) Referenz, X und Y. Die Reihenfolge
+# ist ausgeglichen: je Aufnahme ist A in der Hälfte der Läufe X, in der
+# anderen Y, zufällig verteilt. Ausgabe: je Urteil eine Zeile, dann die
+# Auswertung (scripts/look/auswertung.py stimmen): je Ansicht A/B/GLEICH,
+# die bisherige Gesamtregel und als letzte Zeile `ENTSCHEIDUNG B_BEHALTEN`,
+# `VERWERFEN` oder `UNVOLLSTAENDIG` (Exit 0, 1, 2).
+#
+# Umgebung:
+#   LOOK_HAUPT=<ansicht>   Regel je Ansicht (#341): B steigt auf, wenn die
+#                          vorher benannte Hauptansicht an B geht und keine
+#                          Ansicht an A (je Ansicht: ≥ 4 Stimmen Vorsprung,
+#                          ≤ 2 Gegenstimmen; docs/look-hillclimb.md § Regel)
+#   LOOK_HAUPT=irgendeine  Abschlussregel: irgendeine Ansicht an B, keine an A
+#   ohne LOOK_HAUPT        bisherige Gesamtregel über alle Urteile
+#   LOOK_URTEILE=<ordner>  Rohurteile dort ablegen (absolut). Ein zweiter
+#                          Aufruf mit demselben Ordner holt nur fehlende oder
+#                          ungültige Urteile nach, in derselben Reihenfolge;
+#                          gültige werden nie neu gewürfelt.
+#   LOOK_AUSSCHNITT=<ansicht>:<x0>,<y0>,<x1>,<y1>
+#                          zusätzlich einen vorab festgelegten Ausschnitt
+#                          (Bildanteile 0…1, in A und B identisch) als
+#                          Diagnose bewerten; er zählt für keine Regel.
+#   LOOK_JUDGES            Bewerter (Standard deepseek), s. judge_one.
+#   LOOK_PARALLEL          höchstens so viele Urteile gleichzeitig (Standard
+#                          8; mit 30 gleichzeitig antwortete der Anbieter
+#                          gemessen 2026-12-20 bei einem Drittel mit HTTP 500)
 # GLM 5.3 sieht keine Bilder und taugt deshalb nicht als Bewerter.
 set -euo pipefail
 a=${1:?A-Ordner fehlt}; b=${2:?B-Ordner fehlt}; runs=${3:-10}
-root=$(cd "$(dirname "$0")/../.." && pwd)
+for d in "$a" "$b"; do
+  case $d in /*) ;; *) echo "Ordner bitte absolut: $d" >&2; exit 3 ;; esac
+done
+here=$(cd "$(dirname "$0")" && pwd)
+root=$(cd "$here/../.." && pwd)
+auswertung=$here/auswertung.py
 refs=$root/docs/references/zielbild
+python3 "$auswertung" bedingungen "$a" "$b" || exit 3
+satz=$(sed -n 's/^satz=//p' "$a/bedingungen.txt")
 work=$(mktemp -d "${TMPDIR:-/tmp}/look-judge.XXXXXX")
-meta=$(mktemp -d "${TMPDIR:-/tmp}/look-urteile.XXXXXX")
+meta=${LOOK_URTEILE:-$(mktemp -d "${TMPDIR:-/tmp}/look-urteile.XXXXXX")}
+mkdir -p "$meta"
 judges=${LOOK_JUDGES:-deepseek}
+deepseek_model="sipgate/deepseek-ai/DeepSeek-V4.1-Flash-1017#high"
 
 # name | Referenz | Zusatz für den Bewerter
-shots=(
-  "diorama|d-insel-diorama-schoen.jpg|Die Referenz ist hier auch FORMZIEL: Großform der Insel, Kamm, Täler, Küste dürfen mitzählen."
-  "tal|e-tal-kueste-schoen.jpg|Die Referenz zeigt hier NUR Material und Licht. Ihre Landformen sind erfunden; vergleiche KEINE Formen, Bildaufbau oder Kamera, nur wie Wasser, Ufer, Strand, Wald, Fels, Schnee, Meer und Licht dargestellt sind."
-  "nah|f-nah-flussschleife-schoen.jpg|Die Referenz ist hier Darstellungsziel aus derselben Kamera. Die Flussläufe selbst (Schlingen, Parallel-Arme) zählen NICHT, nur wie sie dargestellt sind."
-)
+if [[ $satz == matrix ]]; then
+  fremd="Die Referenz zeigt eine ANDERE Welt und dient nur als Stilvorlage. Vergleiche KEINE Formen, keinen Bildaufbau und keine Kamera, nur die Bildwirkung: wie Wasser, Ufer, Wald, Fels, Schnee, Meer und Licht dargestellt sind."
+  shots=(
+    "s42-20k-overview|d-insel-diorama-schoen.jpg|$fremd"
+    "s42-20k-detail|e-tal-kueste-schoen.jpg|$fremd"
+    "s20-100k-overview|d-insel-diorama-schoen.jpg|$fremd"
+    "s20-100k-detail|e-tal-kueste-schoen.jpg|$fremd"
+  )
+else
+  shots=(
+    "diorama|d-insel-diorama-schoen.jpg|Die Referenz ist hier auch FORMZIEL: Großform der Insel, Kamm, Täler, Küste dürfen mitzählen."
+    "tal|e-tal-kueste-schoen.jpg|Die Referenz zeigt hier NUR Material und Licht. Ihre Landformen sind erfunden; vergleiche KEINE Formen, Bildaufbau oder Kamera, nur wie Wasser, Ufer, Strand, Wald, Fels, Schnee, Meer und Licht dargestellt sind."
+    "nah|f-nah-flussschleife-schoen.jpg|Die Referenz ist hier Darstellungsziel aus derselben Kamera. Die Flussläufe selbst (Schlingen, Parallel-Arme) zählen NICHT, nur wie sie dargestellt sind."
+  )
+fi
+
+# Diagnose-Ausschnitt: aus beiden Ständen dieselbe Bildstelle, als eigene
+# Ansicht `ausschnitt-<ansicht>` mit derselben Referenz.
+bilder_a=$a; bilder_b=$b
+if [[ -n ${LOOK_AUSSCHNITT:-} ]]; then
+  quelle=${LOOK_AUSSCHNITT%%:*}; box=${LOOK_AUSSCHNITT#*:}
+  [[ -s $a/$quelle.png && -s $b/$quelle.png && $box =~ ^[0-9.]+,[0-9.]+,[0-9.]+,[0-9.]+$ ]] \
+    || { echo "LOOK_AUSSCHNITT=$LOOK_AUSSCHNITT: Ansicht ohne PNG in A/B oder Box nicht x0,y0,x1,y1" >&2; exit 3; }
+  bilder_a=$work/a; bilder_b=$work/b; mkdir -p "$bilder_a" "$bilder_b"
+  for s in "${shots[@]}"; do
+    name=${s%%|*}; cp "$a/$name.jpg" "$bilder_a/"; cp "$b/$name.jpg" "$bilder_b/"
+  done
+  for seite in a b; do
+    src=$a; [[ $seite == b ]] && src=$b
+    python3 - "$src/$quelle.png" "$work/$seite/ausschnitt-$quelle.jpg" "$box" <<'PY'
+import sys
+from PIL import Image
+im = Image.open(sys.argv[1]).convert("RGB")
+x0, y0, x1, y1 = (float(v) for v in sys.argv[3].split(","))
+w, h = im.size
+crop = im.crop((round(x0 * w), round(y0 * h), round(x1 * w), round(y1 * h)))
+crop.thumbnail((2048, 2048), Image.LANCZOS)
+crop.save(sys.argv[2], quality=90)
+PY
+  done
+  for s in "${shots[@]}"; do
+    if [[ ${s%%|*} == "$quelle" ]]; then
+      shots+=("ausschnitt-$quelle|$(cut -d'|' -f2 <<<"$s")|Beide Kandidaten zeigen denselben vergrößerten Ausschnitt; die Referenz zeigt das ganze Zielbild. $(cut -d'|' -f3 <<<"$s")")
+    fi
+  done
+fi
 
 prompt() { cat <<P
 Du bewertest Bilder aus einem Landschafts-Simulationsspiel (Vogelperspektive,
@@ -42,20 +109,21 @@ Bild 2 ist Kandidat X, Bild 3 ist Kandidat Y. Beide sind echte Spielbilder
 aus derselben Kamera und derselben Welt; sie unterscheiden sich nur in der
 Darstellung.
 
-Frage: Welcher Kandidat kommt der REFERENZ in Bildwirkung und Darstellungs-
-qualität näher? Achte vor allem auf:
+Frage: Welcher Kandidat ist als GESAMTBILD besser, gemessen am Stil der
+REFERENZ (Bildwirkung und Darstellungsqualität)? Achte vor allem auf:
 - Wasser: liegt es als Wasserkörper IM Gelände (Bett, Ufer, Tiefe), oder als
   flaches Band darauf bzw. darüber?
 - Wald als glaubwürdige Flächen mit Lichtungen statt gleichförmigem Muster.
 - Fels, Hänge und Schnee mit Struktur statt glatter Knete bzw. Zuckerguss.
-- Küste, Strand, Flachwasser, Licht und Atmosphäre.
+- Küste, Strand, Flachwasser, Licht, Tiefenstaffelung und Atmosphäre.
 $1
 Bewerte nicht Schärfe-Artefakte der Referenz, Wolkenpositionen oder
 Kleinigkeiten unter 1 % der Bildfläche. Siehst du keinen klaren, auf den
 ersten Blick erkennbaren Unterschied in diesen Punkten, urteile GLEICH.
 
-Antworte mit höchstens drei Sätzen Begründung und als LETZTE Zeile genau
-eine dieser Zeilen:
+Begründe in höchstens drei Sätzen mit einer Stelle, die man im Bild SIEHT
+(wo im Bild, was dort anders aussieht). Als LETZTE Zeile genau eine dieser
+Zeilen:
 URTEIL: X
 URTEIL: Y
 URTEIL: GLEICH
@@ -72,8 +140,7 @@ judge_one() { # judge ref x y outfile promptfile
   cp "$2" "$d/ref.jpg"; cp "$3" "$d/x.jpg"; cp "$4" "$d/y.jpg"
   set -- "$1" "$d/ref.jpg" "$d/x.jpg" "$d/y.jpg" "$5" "$6"
   case $1 in
-    deepseek) (cd "$d" && opencode run --archived \
-             -m "sipgate/deepseek-ai/DeepSeek-V4.1-Flash-1017#high" \
+    deepseek) (cd "$d" && opencode run --archived -m "$deepseek_model" \
              -f "$2" -f "$3" -f "$4" "$(cat "$6")" >"$5" 2>&1) ;;
     codex) codex exec --skip-git-repo-check --ephemeral -s read-only \
              -i "$2" -i "$3" -i "$4" -o "$5" - <"$6" >/dev/null 2>&1 ;;
@@ -84,57 +151,78 @@ judge_one() { # judge ref x y outfile promptfile
   esac
 }
 
+# Ausgeglichene Reihenfolge je Ansicht und Bewerter: die Hälfte der Läufe
+# mit A als X, die andere mit A als Y, gemischt (Fisher-Yates).
+# `reihenfolge <anzahl X> <anzahl>`: so viele X, Rest Y.
+reihenfolge() {
+  local -a r=(); local i j t
+  for ((i = 0; i < $2; i++)); do if ((i < $1)); then r+=(X); else r+=(Y); fi; done
+  for ((i = $2 - 1; i > 0; i--)); do
+    j=$((RANDOM % (i + 1))); t=${r[i]}; r[i]=${r[j]}; r[j]=$t
+  done
+  echo "${r[@]}"
+}
+
+# Legt je Ansicht und Bewerter die fehlenden `.a_is` an, bevor ein Urteil
+# startet; vorhandene (auch aus einem abgebrochenen Aufruf) bleiben, und die
+# neuen ergänzen sie wieder zur Hälfte-Hälfte.
+ergaenze_reihenfolge() { # ansicht bewerter
+  local r x=0 f; local -a fehlend=() folge=()
+  for r in $(seq 1 "$runs"); do
+    f=$meta/$1.$2.$r.a_is
+    if [[ -s $f ]]; then [[ $(cat "$f") == X ]] && x=$((x + 1)); else fehlend+=("$r"); fi
+  done
+  ((${#fehlend[@]} > 0)) || return 0
+  x=$((runs / 2 - x)); ((x < 0)) && x=0; ((x > ${#fehlend[@]})) && x=${#fehlend[@]}
+  read -r -a folge <<<"$(reihenfolge "$x" "${#fehlend[@]}")"
+  for r in "${!fehlend[@]}"; do echo "${folge[r]}" >"$meta/$1.$2.${fehlend[r]}.a_is"; done
+}
+
+# Gültige Urteile eines früheren Aufrufs mit demselben LOOK_URTEILE bleiben.
+python3 "$auswertung" einsammeln "$meta" >"$meta/stimmen.tsv"
+gueltig() { awk -F'\t' -v t="$1" 'NR > 1 && $1 "." $2 "." $3 == t && $5 != "-" { f = 1 } END { exit !f }' "$meta/stimmen.tsv"; }
+
+{
+  echo "bewerter=$judges"
+  [[ $judges == *deepseek* ]] && echo "deepseek=$deepseek_model"
+  echo "laeufe=$runs"
+  echo "regel=${LOOK_HAUPT:-gesamt}"
+  echo "a=$a"
+  echo "b=$b"
+} >"$meta/bewerter.txt"
+
 jobs_=()
 for s in "${shots[@]}"; do
   IFS='|' read -r name ref extra <<<"$s"
   prompt "$extra" >"$meta/$name.prompt"
   for j in $judges; do
+    ergaenze_reihenfolge "$name" "$j"
     for r in $(seq 1 "$runs"); do
-      if (( RANDOM % 2 )); then x=$a; y=$b; xa=X; else x=$b; y=$a; xa=Y; fi
       tag=$name.$j.$r
-      echo "$xa" >"$meta/$tag.a_is"
+      if gueltig "$tag"; then continue; fi
+      if [[ $(cat "$meta/$tag.a_is") == X ]]; then x=$bilder_a; y=$bilder_b; else x=$bilder_b; y=$bilder_a; fi
+      rm -f "$meta/$tag.out"
+      while (( $(jobs -rp | wc -l) >= ${LOOK_PARALLEL:-8} )); do sleep 1; done
       judge_one "$j" "$refs/$ref" "$x/$name.jpg" "$y/$name.jpg" \
         "$meta/$tag.out" "$meta/$name.prompt" &
       jobs_+=($!)
     done
   done
 done
-for p in "${jobs_[@]}"; do wait "$p" || true; done
+for p in ${jobs_[@]+"${jobs_[@]}"}; do wait "$p" || true; done
 
-aw=0; bw=0; tie=0; total=0
-for f in "$meta"/*.out; do
-  tag=$(basename "$f" .out)
-  # Nur eine exakt passende LETZTE Urteilszeile zählt.
-  v=$(sed $'s/\x1b\\[[0-9;]*m//g' "$f" | grep -E '^[[:space:]]*URTEIL:' | tail -1 \
-      | sed -nE 's/^[[:space:]]*URTEIL:[[:space:]]*(X|Y|GLEICH)[[:space:]]*$/\1/p' || true)
-  [[ -n $v ]] || { echo "$tag: kein Urteil"; continue; }
-  total=$((total + 1))
-  if [[ $v == GLEICH ]]; then w=GLEICH; tie=$((tie + 1))
-  elif [[ $v == "$(cat "$meta/$tag.a_is")" ]]; then w=A; aw=$((aw + 1))
-  else w=B; bw=$((bw + 1)); fi
-  echo "$tag: $w — $(grep -v 'URTEIL' "$f" | tr '\n' ' ' | cut -c1-240)"
-done >"$meta/zeilen.txt"
-cat "$meta/zeilen.txt"
-# Je Aufnahme: keine darf mehr A- als B-Stimmen tragen.
-cam_ok=1
-for s in "${shots[@]}"; do
-  name=${s%%|*}
-  ca=$(grep -cE "^$name\\.[^:]*: A " "$meta/zeilen.txt" || true)
-  cb=$(grep -cE "^$name\\.[^:]*: B " "$meta/zeilen.txt" || true)
-  echo "AUFNAHME $name A $ca B $cb"
-  (( ca > cb )) && cam_ok=0
-done
-echo "ERGEBNIS A $aw B $bw GLEICH $tie VON $total (Rohurteile: $meta)"
-# Fehlende Urteile sind keine Freigabe: der Nenner wären sonst nur die
-# lesbaren Ausgaben, und ein Vergleich, dem eine ganze Aufnahme fehlt, könnte
-# trotzdem „behalten“ sagen.
-erwartet=$(( ${#shots[@]} * runs * $(wc -w <<<"$judges") ))
-if (( total != erwartet )); then
-  echo "ENTSCHEIDUNG UNVOLLSTAENDIG ($total von $erwartet Urteilen; nicht behalten, neu fahren)"
-  exit 2
-fi
-if (( total > 0 && 3 * (bw - aw) >= total && 5 * aw <= total && cam_ok )); then
-  echo "ENTSCHEIDUNG B_BEHALTEN"
-else
-  echo "ENTSCHEIDUNG VERWERFEN"
-fi
+python3 "$auswertung" einsammeln "$meta" >"$meta/stimmen.tsv"
+tail -n +2 "$meta/stimmen.tsv" | while IFS=$'\t' read -r ansicht j r a_ist urteil; do
+  tag=$ansicht.$j.$r
+  if [[ $urteil == - ]]; then echo "$tag: kein Urteil"; continue; fi
+  if [[ $urteil == GLEICH ]]; then w=GLEICH; elif [[ $urteil == "$a_ist" ]]; then w=A; else w=B; fi
+  echo "$tag: $w — $(grep -v 'URTEIL' "$meta/$tag.out" | tr '\n' ' ' | cut -c1-240)"
+done | tee "$meta/zeilen.txt"
+echo "Rohurteile: $meta"
+case ${LOOK_HAUPT:-} in
+  "") regel=(--gesamt) ;;
+  irgendeine) regel=(--irgendeine) ;;
+  *) regel=(--haupt "$LOOK_HAUPT") ;;
+esac
+python3 "$auswertung" stimmen "$meta/stimmen.tsv" "${regel[@]}" --laeufe "$((runs * $(wc -w <<<"$judges")))" | tee "$meta/auswertung.txt"
+exit "${PIPESTATUS[0]}"
