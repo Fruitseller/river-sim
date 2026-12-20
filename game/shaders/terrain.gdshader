@@ -975,7 +975,11 @@ void fragment() {
 			rock_bump = rock_bump * SCAN_ROCK_NORMAL + vec3(0.0, -bed_joint * 0.8, 0.0);
 			rock_bump -= n_ws * dot(rock_bump, n_ws);
 		}
-		vec3 rock_color = mix(vec3(0.06, 0.064, 0.072), vec3(0.16, 0.158, 0.155), smoothstep(0.30, 0.70, tri_large))
+		// Ton gegen die warme Sonne ausgeglichen (#341, Hill-Climber Nr. 4):
+		// unter SUN_COLOR (1, 0,85, 0,66) las sich neutralgraue Albedo als
+		// Beige bzw. Sandstein. G/R und B/R heben das auf, die Luminanz bleibt
+		// (Schutt unten ebenso). Abdunkeln verlor im Urteil an Struktur (Nr. 3).
+		vec3 rock_color = mix(vec3(0.052, 0.064, 0.080), vec3(0.135, 0.160, 0.190), smoothstep(0.30, 0.70, tri_large))
 		                * mix(1.0, lith_contrast, 0.5 * rock)
 		                * rock_scan;
 		// Schutthalde: heller als die Wand, Scan-Schutt.
@@ -995,7 +999,7 @@ void fragment() {
 				scree = rs * t;
 			}
 		}
-		vec3 scree_color = vec3(0.22, 0.215, 0.20) * mix(0.90, 1.06, tri_large) * scree_scan;
+		vec3 scree_color = vec3(0.185, 0.218, 0.255) * mix(0.90, 1.06, tri_large) * scree_scan;
 
 		// Schnee und Gletscher: im Zehrgebiet blankes, bläuliches Eis mit Spalten
 		// und Moränen, darüber Firn wie Schnee.
