@@ -510,6 +510,20 @@ public final class Terrain {
         }
     }
 
+    /// Führt `a` und `b` gleichzeitig aus und kehrt zurück, wenn beide fertig
+    /// sind. Nur für Pässe, die gegenseitig KEIN Feld lesen, das der andere
+    /// schreibt (und keines gemeinsam schreiben) — dann ist das Ergebnis
+    /// bit-identisch zu `a(); b()`. Derselbe zentrale `nonisolated(unsafe)`-
+    /// Engpass wie `parallel` (Swift 6, Issue #201); die Datenunabhängigkeit
+    /// steht an der Aufrufstelle begründet.
+    @inline(__always) private func concurrently(_ a: () -> Void, _ b: () -> Void) {
+        nonisolated(unsafe) let unsafeA = a
+        nonisolated(unsafe) let unsafeB = b
+        DispatchQueue.concurrentPerform(iterations: 2) { c in
+            if c == 0 { unsafeA() } else { unsafeB() }
+        }
+    }
+
     /// Setzt ein ganzes Feld auf `value`.
     ///
     /// PERF (Issue #43): `for k in 0..<count { feld[k] = wert }` auf einer
@@ -3169,22 +3183,22 @@ public final class Terrain {
                 orderPos.withUnsafeMutableBufferPointer { opb in
                     let pord = ob.baseAddress!, ppos = opb.baseAddress!
                     if !orderPosBuilt {
-                        parallel(cnt) { lo, hi in
-                            for t in lo..<hi { ppos[Int(pord[t])] = Int32(t) }
-                        }
-                        orderPosBuilt = true
-                        orderPosValid = true
+                    parallel(cnt) { lo, hi in
+                        for t in lo..<hi { ppos[Int(pord[t])] = Int32(t) }
                     }
-                    slots.removeAll(keepingCapacity: true)
-                    for kk in cells { slots.append(ppos[Int(kk)]) }
-                    slots.sort()
-                    for t in slots.indices {
-                        let slot = Int(slots[t]), c = cells[t]
-                        pord[slot] = c
-                        ppos[Int(c)] = Int32(slot)
-                    }
-                }}
-            }
+                    orderPosBuilt = true
+                    orderPosValid = true
+                }
+                slots.removeAll(keepingCapacity: true)
+                for kk in cells { slots.append(ppos[Int(kk)]) }
+                slots.sort()
+                for t in slots.indices {
+                    let slot = Int(slots[t]), c = cells[t]
+                    pord[slot] = c
+                    ppos[Int(c)] = Int32(slot)
+                }
+            }}
+        }
         }}}}}}}}}
         return capped
     }
@@ -3280,6 +3294,16 @@ public final class Terrain {
     }
 
     private func computeMFDArea() {
+        buildMFDRoutes()
+        accumulateMFDArea()
+    }
+
+    /// Erster Teil von `computeMFDArea`: Abfluss-Saat in `areaMFD` und die
+    /// Routen aller Zellen (parallel, liest `hf`, `h`, `order`,
+    /// `endorheicBasin`, `flowWeight`). Die serielle Akkumulation danach
+    /// (`accumulateMFDArea`) liest `h` nicht mehr; deshalb darf sie in
+    /// `step()` neben den Pässen laufen, die `h` verändern.
+    private func buildMFDRoutes() {
         let cellArea = cfg.cellSize * cfg.cellSize
         let cnt = cfg.count, nn = n, sea = cfg.sea
         let sqrt2 = 2.0.squareRoot()
@@ -3290,24 +3314,21 @@ public final class Terrain {
         hf.withUnsafeBufferPointer { hfb in
         h.withUnsafeBufferPointer { hb in
         areaMFD.withUnsafeMutableBufferPointer { ab in
-        floodParent.withUnsafeBufferPointer { pb in
         order.withUnsafeBufferPointer { ob in
         endorheicBasin.withUnsafeBufferPointer { eb in
-        let capacity = cnt
         mfdRoutes.withUnsafeMutableBufferPointer { routes in
         mfdRouteCounts.withUnsafeMutableBufferPointer { rcb in
         mfdDispersed.withUnsafeMutableBufferPointer { dsp in
             let phf = hfb.baseAddress!, ph = hb.baseAddress!, pa = ab.baseAddress!
-            let ppar = pb.baseAddress!, pord = ob.baseAddress!, pend = eb.baseAddress!
+            let pord = ob.baseAddress!, pend = eb.baseAddress!
             let pr = routes.baseAddress!, prc = rcb.baseAddress!, pdsp = dsp.baseAddress!
             seedFlowAccumulator(pa, cellArea: cellArea)
             let fastMod = UInt64.max / UInt64(nn) &+ 1
             let lastRow = cnt - nn
-            var end = cnt
-            while end > 0 {
-                let length = min(capacity, end)
-                let blockEnd = end
-                parallel(length) { lo, hi in
+            // Ein einziger Block über alle Zellen (die Routen-Puffer fassen
+            // `cnt`); `t` zählt in `order` von hinten, also von hoch nach tief.
+            let blockEnd = cnt
+                parallel(cnt) { lo, hi in
                 // Skalare Puffer, von Anfang an passend gebunden: die Schreib- und
                 // Lesezugriffe der Nachbarschafts-Suche und der Gewichtsschleifen
                 // laufen direkt auf `Int32`-/`Double`-Speicher. Kein
@@ -3418,38 +3439,56 @@ public final class Terrain {
                 }
                 }}}
                 }
-                for t in 0..<length {
-                    let c8 = prc[t]
-                    if c8 < 0 { continue }
-                    let k = Int(pord[blockEnd - 1 - t])
-                    let a = pa[k]
-                    let canD = c8 >= 10
-                    let c = canD ? Int(c8) - 10 : Int(c8)
-                    if c == 0 {
-                        if pend[k] != .none { continue }
-                        let fp = ppar[k]
-                        if fp >= 0 { pa[Int(fp)] += a }
-                        continue
+        }}}}}}}}
+    }
+
+    /// Zweiter Teil von `computeMFDArea`: die serielle Akkumulation in
+    /// unveränderter `order` von hoch nach tief. Liest nur die Routen aus
+    /// `buildMFDRoutes`, `order`, `endorheicBasin`, `floodParent` und schreibt
+    /// nur `areaMFD`.
+    private func accumulateMFDArea() {
+        let cnt = cfg.count
+        areaMFD.withUnsafeMutableBufferPointer { ab in
+        floodParent.withUnsafeBufferPointer { pb in
+        order.withUnsafeBufferPointer { ob in
+        endorheicBasin.withUnsafeBufferPointer { eb in
+        mfdRoutes.withUnsafeMutableBufferPointer { routes in
+        mfdRouteCounts.withUnsafeBufferPointer { rcb in
+        mfdDispersed.withUnsafeBufferPointer { dsp in
+            let pa = ab.baseAddress!
+            let ppar = pb.baseAddress!, pord = ob.baseAddress!, pend = eb.baseAddress!
+            let pr = routes.baseAddress!, prc = rcb.baseAddress!, pdsp = dsp.baseAddress!
+            let length = cnt, blockEnd = cnt
+            for t in 0..<length {
+                let c8 = prc[t]
+                if c8 < 0 { continue }
+                let k = Int(pord[blockEnd - 1 - t])
+                let a = pa[k]
+                let canD = c8 >= 10
+                let c = canD ? Int(c8) - 10 : Int(c8)
+                if c == 0 {
+                    if pend[k] != .none { continue }
+                    let fp = ppar[k]
+                    if fp >= 0 { pa[Int(fp)] += a }
+                    continue
+                }
+                // Die Flächen-Schwelle entscheidet wie bisher erst hier, an
+                // der bereits angesammelten Fläche.
+                let disperse = a >= mfdMinA && canD
+                withUnsafePointer(to: &pr[t]) { routePtr in
+                    let pNb = UnsafeRawPointer(routePtr).assumingMemoryBound(to: Int32.self)
+                    let pW: UnsafePointer<Double>
+                    if disperse {
+                        pW = UnsafeRawPointer(pdsp + t).assumingMemoryBound(to: Double.self)
+                    } else {
+                        pW = UnsafeRawPointer(routePtr).advanced(by: MemoryLayout<SIMD8<Int32>>.size).assumingMemoryBound(to: Double.self)
                     }
-                    // Die Flächen-Schwelle entscheidet wie bisher erst hier, an
-                    // der bereits angesammelten Fläche.
-                    let disperse = a >= mfdMinA && canD
-                    withUnsafePointer(to: &pr[t]) { routePtr in
-                        let pNb = UnsafeRawPointer(routePtr).assumingMemoryBound(to: Int32.self)
-                        let pW: UnsafePointer<Double>
-                        if disperse {
-                            pW = UnsafeRawPointer(pdsp + t).assumingMemoryBound(to: Double.self)
-                        } else {
-                            pW = UnsafeRawPointer(routePtr).advanced(by: MemoryLayout<SIMD8<Int32>>.size).assumingMemoryBound(to: Double.self)
-                        }
-                        for j in 0..<c {
-                            pa[Int(pNb[j])] += a * pW[j]
-                        }
+                    for j in 0..<c {
+                        pa[Int(pNb[j])] += a * pW[j]
                     }
                 }
-                end -= length
             }
-        }}}}}}}}}
+        }}}}}}}
     }
 
     // MARK: - Braiding (zellulärer Bänke-Bau, Murray & Paola 1994)
@@ -7985,7 +8024,8 @@ public final class Terrain {
         // `computeMFDArea` ist deshalb NICHT über den Takt einsparbar,
         // s. docs/perf-measurements.md §E).
         let updateMFD = cfg.braidingEnabled || Int(flowStepCount % UInt32(mfdInterval)) == 0
-        computeFlow(includeMFD: updateMFD, dtYears: dt)
+        computeFlow(includeMFD: false, dtYears: dt)
+        if updateMFD { mark("buildMFDRoutes"); buildMFDRoutes() }
         mark("relaxWaterLevel")
         relaxWaterLevel(dt: dt) // Seespiegel folgt dem frischen hf (s. Doku dort)
         mark("updateSaltCrust")
@@ -8000,6 +8040,18 @@ public final class Terrain {
         // `iceEnabled = false`) ein reiner Suchlauf, s. dort.
         mark("updateIce")
         updateIce(dt: dt)
+        // PERF: die serielle MFD-Akkumulation (`accumulateMFDArea`, ein Kern,
+        // ~6 ms) läuft GLEICHZEITIG mit dem Mäander-Schritt, dessen Läufe die
+        // Kerne nur zu gut einem auslasten (neben dem parallelen Eis kostete
+        // sie gemessen dessen Zeit). Datenunabhängig: die Akkumulation liest
+        // nur die Routen, `order`, `endorheicBasin`, `floodParent` und
+        // schreibt nur `areaMFD`; der Mäander-Schritt schreibt keins dieser
+        // Felder (`h`, das er ändert, liest nur `buildMFDRoutes` davor) und
+        // liest `areaMFD` nicht, das tut erst `braidPass`. Seespiegel, Kruste
+        // und Eis dazwischen lesen `areaMFD` ebenfalls nicht. Damit
+        // bit-identisch zur Folge Akkumulation, dann Mäander. Die
+        // Pass-Tabelle bucht die Akkumulation in die Mäander-Zeilen.
+        concurrently({ if updateMFD { accumulateMFDArea() } }, {
         if cfg.meanderEnabled && cfg.meanderBelt {
             mark("meanderBelt")
             meanderBeltStep(dt: dt) // Migration + Gürtel-Stempel, gemeinsam sub-getaktet (Issue #174)
@@ -8009,6 +8061,7 @@ public final class Terrain {
             mark("meanderStamp")
             meanderStamp(dt: dt)   // Bett-Carve + laterale Ufer + Altarm-Pfropf, setzt isChannel
         }
+        })
         let passes = max(1, Int((dt / 100).rounded()))
         if cfg.hydraulicEnabled {
             // Prozess-Reihenfolge (FastScape/LEM-Konvention, docs/research-terrain-aging.md §4):

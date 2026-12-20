@@ -3226,3 +3226,58 @@ Schattenkanten. Unter `gl_compatibility` ändert sich nichts (0,014).
   Waldränder und keine Einzelbaum-Schatten. Sichtbar schlechter.
 - **Baum-Kaskaden nur nah** (120 statt 420 Reichweite, zwei Kaskaden): −17 %,
   die Baumschatten im Mittelgrund fehlen sichtbar.
+
+## XXII. MFD-Akkumulation läuft gleichzeitig mit dem Mäander-Schritt (Dezember 2026) — bit-identisch
+
+### Was geändert wurde
+
+`computeMFDArea` besteht aus zwei Teilen: den Routen aller Zellen (parallel,
+liest `hf`, `h`, `order`, `endorheicBasin`, `flowWeight`) und der seriellen
+Akkumulation in `order` von hoch nach tief (ein Kern, ~6 ms). Beide stehen
+jetzt als eigene Funktionen da (`buildMFDRoutes`, `accumulateMFDArea`);
+`computeMFDArea` ruft sie nacheinander und bleibt für Generierung und
+Pinsel-Nachzug unverändert. Die alte Block-Schleife lief mit Kapazität `cnt`
+ohnehin nur einmal und ist entfallen.
+
+In `step()` laufen die Routen weiter direkt nach dem Abflussfeld (sie lesen
+`h`, das Eis und Gürtel danach ändern). Die Akkumulation läuft dagegen
+GLEICHZEITIG mit dem Mäander-Schritt (`Terrain.concurrently`), dessen Läufe
+die Kerne nur zu gut einem auslasten (`belt.parallel`, s. §XIX). Sie liest nur
+die Routen, `order`, `endorheicBasin`, `floodParent` und schreibt nur
+`areaMFD`. Seespiegel, Kruste, Eis und Mäander-Schritt schreiben keins dieser
+Felder und lesen `areaMFD` nicht, das tut erst `braidPass`. Damit ist das
+Ergebnis bit-identisch zur alten Folge.
+
+Erster Versuch: die Akkumulation schon neben Seespiegel, Kruste UND Eis. Das
+kostete das parallele `updateIce` einen Kern (7 → 11 ms), Spanne nur −3,5 ms,
+nicht in jedem Block sichtbar. Neben dem Gürtel allein wird nichts langsamer.
+
+### Gemessen (Linux-VM, 4 Kerne, n = 720, Produktions-Config)
+
+`simperf --repeat 3`, alt und neu als getrennte Binärdateien aus derselben
+Sitzung, 4 Paare interleaved (Reihenfolge je Paar abwechselnd). Blöcke in
+ms/Schritt; „Spanne" ist die Summe der Pass-Zeilen von `computeMFDArea` bzw.
+`buildMFDRoutes` bis zum Ende des Mäander-Schritts (Seespiegel, Kruste, Eis,
+`meanderBelt`, `belt.*`) aus dem letzten Block:
+
+| Paar | alt Blöcke | neu Blöcke | alt Spanne | neu Spanne |
+| --- | --- | --- | ---: | ---: |
+| 1 | 132,5 / 134,0 / 139,8 | 122,4 / 119,4 / 120,6 | 54,66 | 43,90 |
+| 2 | 136,0 / 138,0 / 139,4 | 116,3 / 125,9 / 120,2 | 52,14 | 42,84 |
+| 3 | 141,7 / 137,5 / 136,6 | 117,7 / 123,2 / 115,7 | 51,98 | 42,91 |
+| 4 | 142,5 / 152,6 / 137,6 | 123,7 / 128,9 / 115,8 | 53,75 | 41,86 |
+
+`computeMFDArea` 12,8–14,3 ms → `buildMFDRoutes` 5,8–6,2 ms; die
+Akkumulation verschwindet ganz hinter dem Gürtel, `belt.parallel` (alt
+23,5–25,1, neu 21,7–22,4 ms) und `updateIce` werden nicht langsamer. Jeder
+neue Block ist schneller als jeder alte. Belastbar sind die rund 10 ms je
+Schritt aus der Spanne (~7 % des Schritts); der größere Abstand der Minima
+liegt in der Prozess-Streuung der VM.
+
+### Bit-Identität
+
+`simperf --hash` (Pro-Maschine-Vergleich; keine Hex-Werte im Repo) alt == neu
+auf derselben Maschine für Seed 1337 / dt = 100, Seed 42, Seed 20,
+dt = 15 und dt = 15 mit `--warmup-dt 15`. Gemessen ist der Gürtel-Zweig
+(`meanderBelt`); den Zweig ohne Gürtel (`migrateMeander` + `meanderStamp`)
+fährt die Produktions-Config nicht, er liest `areaMFD` ebenfalls nicht.
