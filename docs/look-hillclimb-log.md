@@ -393,3 +393,6 @@ Größte verbleibende Schwäche: Die Hänge im `diorama` (und die Wiesen in
 Einzelbäumen und Büschen getupft und wechseln kleinräumig zwischen Wald,
 Wiese und Fels. Das ist kein Farbregler, sondern eine Frage, wo Bäume
 stehen dürfen (Waldmaske, Einzelbäume außerhalb des geschlossenen Walds).
+
+Eigner-Urteil (2026-12-20): Note **4**. Die Felsfarbe ist besser, das Bild
+als Ganzes bleibt bei 4. Ziel 2+ offen.
