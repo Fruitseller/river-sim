@@ -1,0 +1,6 @@
+rechner=Mac16,6 Apple M4 Max
+godot=4.7.2.stable.official
+startweg=hintergrund
+diorama=Metal forward_plus 3456x2104 balanced 0.67 metalfx
+tal=Metal forward_plus 3456x2104 balanced 0.67 metalfx
+nah=Metal forward_plus 3456x2104 balanced 0.67 metalfx

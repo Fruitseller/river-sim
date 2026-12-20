@@ -19,6 +19,13 @@ filter_yaws="${RS_MATRIX_YAWS:-}"
 dry_run="${RS_MATRIX_DRY_RUN:-0}"
 # Qualitätsstufe der Messläufe (#151 misst je Stufe); Aufnahmen bleiben balanced.
 quality="${RS_MATRIX_QUALITY:-balanced}"
+# Anderer Spielordner (absoluter Pfad, Kopie samt bin/ und .godot/) für A/B
+# gegen einen alten Stand, z. B. aus scripts/look/shots.sh (LOOK_SATZ=matrix,
+# #341). Startet Godot dann direkt statt über scripts/start.sh, dessen
+# Build-Stempel-Prüfung jeden Vergleichsstand ablehnt. Nur für `shot`; der
+# Timing-Modus misst weiter den Arbeitsstand (A/B-Bildzeiten über
+# scripts/timelapse-timing.sh).
+game_dir="${RS_MATRIX_GAME:-}"
 
 # Matrix-Definition. Ohne assoziative Arrays: macOS liefert bash 3.2 (die
 # Zielmaschine ist ein Mac), `declare -A` brach dort mit Syntaxfehler ab.
@@ -129,7 +136,11 @@ run_shot() {
   # Gewertet wird das Bild, nicht der Exit-Code (Absturz beim Herunterfahren,
   # Issue #61); sonst bräche ein Abschluss-Absturz die restliche Matrix ab.
   rm -f "${out_base}.png"
-  { scripts/start.sh --maximized res://studies/flusstal/Flusstal.tscn || true; }
+  if [[ -n "$game_dir" ]]; then
+    { "${GODOT:?GODOT setzen}" --path "$game_dir" --maximized res://studies/flusstal/Flusstal.tscn || true; }
+  else
+    { scripts/start.sh --maximized res://studies/flusstal/Flusstal.tscn || true; }
+  fi
   if [[ ! -s "${out_base}.png" ]]; then
     echo "Keine Aufnahme ${out_base}.png" >&2
     exit 1

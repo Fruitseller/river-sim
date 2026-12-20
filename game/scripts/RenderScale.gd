@@ -58,3 +58,17 @@ static func apply(vp: Viewport, quality: String) -> void:
 		mode = Viewport.SCALING_3D_MODE_BILINEAR # nativ: kein Hochskalierer
 	vp.scaling_3d_mode = mode
 	vp.scaling_3d_scale = scale
+
+const MODE_NAMES := {
+	Viewport.SCALING_3D_MODE_BILINEAR: "bilinear",
+	Viewport.SCALING_3D_MODE_FSR: "fsr",
+	Viewport.SCALING_3D_MODE_METALFX_SPATIAL: "metalfx",
+}
+
+## Aufnahmebedingungen einer Aufnahme in einer Zeile: Treiber, Renderer,
+## Bildgröße, Stufe, Faktor, Verfahren. `scripts/look/shots.sh` legt sie in
+## `bedingungen.txt` ab, der Vergleich bricht bei Abweichung ab (#341).
+static func describe(vp: Viewport, quality: String, size: Vector2i) -> String:
+	return "%s %s %dx%d %s %.2f %s" % [RenderingServer.get_current_rendering_driver_name(),
+		RenderingServer.get_current_rendering_method(), size.x, size.y, quality,
+		vp.scaling_3d_scale, MODE_NAMES.get(vp.scaling_3d_mode, str(vp.scaling_3d_mode))]

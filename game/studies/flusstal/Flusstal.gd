@@ -275,7 +275,9 @@ func _study_drawn() -> void:
 	# Bei Movie-Läufen schreibt Godot selbst den Film; kein zusätzliches PNG
 	# (Review zu #121, konsistent mit dem Timing-Zweig darunter).
 	if not study_output.is_empty() and Engine.get_write_movie_path().is_empty():
-		var err := get_viewport().get_texture().get_image().save_png(study_output + ".png")
+		var img := get_viewport().get_texture().get_image()
+		var err := img.save_png(study_output + ".png")
+		print("RS_SHOT_BEDINGUNGEN ", RenderScale.describe(get_viewport(), render_quality, img.get_size()))
 		if err != OK:
 			push_error("Studienaufnahme konnte nicht gespeichert werden")
 			get_tree().quit(1)

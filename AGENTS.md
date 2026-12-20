@@ -315,7 +315,10 @@ Pass-Plan — Kanal-Masken, Pass-Zahlen, Priming — ist seit #95 ein Datum aus
 und `tests/water_gpu_tail.gd`; standardmäßig AUS, weil die Ersparnis gemessen
 1,8 ms je Aufruf ist und keine Bildraten-Wirkung hatte: `docs/perf-measurements.md` §J). `RS_SHOT` blendet
 zusätzlich die Bedienleiste aus, `RS_SHOT_UI` behält sie (Aufnahmen der
-Bedienung selbst, Issue #174). `RS_UI_BLUR=0` lässt den Weichzeichner hinter den
+Bedienung selbst, Issue #174). Nach dem Speichern druckt `RS_SHOT` die Zeile
+`RS_SHOT_BEDINGUNGEN <Treiber> <Renderer> <B×H> <Stufe> <Faktor> <Verfahren>`
+(`RenderScale.describe`, kein Schalter); `scripts/look/shots.sh` vergleicht
+damit die Aufnahmebedingungen zweier Stände (#341). `RS_UI_BLUR=0` lässt den Weichzeichner hinter den
 Glas-Panels weg (A/B im selben Build, Kosten: `docs/zielbild-measurements.md`
 § Glas-Weichzeichner). `RS_SHOT` blendet auch den Pinsel aus;
 `RS_BRUSH=<Radius>` zeigt die Pinselkuppel trotzdem, in der Bildmitte statt am
@@ -350,7 +353,7 @@ des langsameren Jobs, nicht die Summe:
 
 | Job | Prüft | Lokal reproduzieren |
 | --- | --- | --- |
-| `test` | Sim-Kern: die SimCore-Pflichtsuite (ohne `RS_MEASURE`) | `swift test -c release --package-path SimCore …` |
+| `test` | Sim-Kern: die SimCore-Pflichtsuite (ohne `RS_MEASURE`); vorab die Auswertung des visuellen Hill-Climbers (#341) | `swift test -c release --package-path SimCore …`, `python3 -m unittest discover -s scripts/look/tests` |
 | `godot-contract` | Godot-Vertrag: GDExtension-Build (release), Projekt-Import, Build-Stempel-Parität, `smoke.gd`, `water_geometry.gd`, `river_ribbons.gd`, `river_spray.gd`, `water_uniforms.gd`, `graphics_study.gd`, `lighting.gd`, `relief.gd`, `canopy.gd`, `ui_layout.gd`, `terrain_tiles.gd`, `amplify.gd` und `sun_bake.gd` (dort ohne GPU-Teil), `water_gpu_tail.gd` (mit Renderer über xvfb + llvmpipe) (alle über `scripts/godot-test.sh`, s. o.) | `scripts/build.sh release` + die `"$GODOT" --headless`-Zeilen oben |
 
 Beide Jobs richten die Toolchain über dieselbe lokale Composite-Action ein

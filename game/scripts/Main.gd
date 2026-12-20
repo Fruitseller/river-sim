@@ -1779,6 +1779,7 @@ func _process(delta: float) -> void:
 		if _shot_frame == 45:
 			var img := get_viewport().get_texture().get_image()
 			img.save_png(OS.get_environment("RS_SHOT"))
+			print("RS_SHOT_BEDINGUNGEN ", RenderScale.describe(get_viewport(), render_quality, img.get_size()))
 			get_tree().quit()
 	# FPS-Messung im Zeitraffer (nur mit RS_FPS-Env).
 	if OS.has_environment("RS_FPS"):
