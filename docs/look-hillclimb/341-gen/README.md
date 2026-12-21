@@ -75,6 +75,17 @@ Pixelabweichung 1,4/255, nur ferne Grate etwas gröber.
 
 `RS_TERRAIN_DENSITY=1|2|4` legt die Dichte überall fest (A/B im selben Build).
 
+## Prüfungen Entwurf 1
+
+- Blinder Bewerter (`scripts/look/judge.sh`, DeepSeek V4.1 Flash, je
+  Ansicht 10 Läufe, Reihenfolge ausgeglichen) S gegen E1: diorama 0:10,
+  tal 0:10, nah 0:10 für E1 (Begründung meist: Mischwald mit Lichtungen
+  statt gleichförmigem Teppich).
+- `simperf --hash` auf Basis `1894853f` und auf E1 gleich
+  (`95cf93ca1b40985c`, M4 Max): die Sim ist unberührt.
+- SimCore-Pflichtsuite grün (746 Tests, 0 Fehler); Godot-Vertragstests
+  headless und mit Fenster (amplify, sun_bake, canopy) grün.
+
 ## Offene Punkte
 
 - Werte der Fluss- und Waldsäule stehen noch als Shader-Konstanten, nicht im
@@ -83,5 +94,4 @@ Pixelabweichung 1,4/255, nur ferne Grate etwas gröber.
 - Kamerasprung (F1–F3): die Dichte zieht eine Kachel je Bild nach, ein
   Neubau bei Dichte 4 kostet ~9 ms (im Prüfpunkt „Im Spiel geprüft" auf
   Ruckler ansehen).
-- `simperf --hash`, Zeitraffer im Spiel und die verdeckten Prüfwelten sind
-  noch nicht geprüft.
+- Zeitraffer im Spiel und die verdeckten Prüfwelten sind noch nicht geprüft.
