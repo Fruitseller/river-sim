@@ -808,6 +808,8 @@ vec3 rock_wall(vec2 wp, float h, float px, float px_xz, float wall, inout vec3 b
 	}
 	return tone;
 }
+// Küste aus dem Abstandsfeld (#341): nasser Saum und Spülsaum am Strand.
+#include "res://shaders/coast.gdshaderinc"
 
 void vertex() {
 	vec2 uv = grid_uv(VERTEX.xz);
@@ -900,6 +902,10 @@ void fragment() {
 	float lift_px = rock_v2 && relief_enabled
 	              ? (relief.r - 0.5) / max(relief_height_code, 1e-6) * smoothstep(0.0, relief_geometry_age, sim_year)
 	              : 0.0;
+	// #341: Abstand zur Küstenlinie (negativ an Land) und seine Pixeländerung,
+	// im gleichförmigen Kontrollfluss.
+	float coast_d = coast_enabled ? coast_distance(v_xz) : 1.0e3;
+	float coast_fw = max(fwidth(coast_d), 1e-5);
 	vec3 material_pos = vec3(wp.x - world_size * 0.5, hval * hscale,
 	                         wp.y - world_size * 0.5);
 	material_pos.y += lift_px;
@@ -1557,9 +1563,36 @@ void fragment() {
 				sa.bump = mix(gr.bump, sa.bump, t);
 			}
 			sand_col *= sa.albedo;
+			if (coast_enabled) {
+				// #341: Strandsand cremefarben statt rosa; der Scan zieht ins Rote.
+				// Gilt für Strand und küstennahe Sandflächen, nicht für Flussbänke.
+				float coastal = max(beach, 1.0 - smoothstep(0.4, 1.6, -coast_d));
+				sand_col *= mix(vec3(1.0), vec3(1.05, 1.03, 0.86), coastal);
+			}
 			terr = mix(terr, sand_col, sand);
 			land_roughness = mix(land_roughness, water_bar_roughness, sand);
 			n_ws = normalize(n_ws + (sa.bump - n_ws * dot(sa.bump, n_ws)) * SCAN_GROUND_NORMAL * sand);
+		}
+		// #341 Küste: an der Linie selbst nasser Sand bzw. nasse Erde, darüber
+		// ein dünner Wasserfilm, der mit jedem Kamm aufläuft (derselbe Takt wie
+		// der Spülsaum im Meer, coast_surge), und seine Schaumkante. Alles am
+		// Abstand zur Küstenlinie statt an der Höhe der Zelle.
+		if (coast_enabled && coast_d > -0.5) {
+			float inland = max(-coast_d, 0.0);
+			float sandy = macro_rgba.a;
+			float n_wet = vnoise(wp * 1.7 + vec2(4.1, 9.3));
+			float wet_w = mix(0.025, 0.14, sandy) * (0.6 + 0.8 * n_wet);
+			float wet = 1.0 - smoothstep(wet_w - coast_fw, wet_w + coast_fw, inland);
+			float reach = mix(0.015, 0.06, sandy) * (0.35 + 0.65 * coast_surge(v_xz, u_time));
+			float film = 1.0 - smoothstep(reach - coast_fw, reach + coast_fw, inland);
+			float lip = exp(-abs(inland - reach) / max(0.006, coast_fw)) * film
+			          * smoothstep(0.35, 0.7, vnoise(wp * 9.0 + vec2(u_time * 0.1, 0.0)));
+			terr *= mix(1.0, 0.58, wet);
+			terr = mix(terr, terr * vec3(0.62, 0.78, 0.80), film * 0.8);
+			terr = mix(terr, vec3(0.88, 0.90, 0.90), lip * 0.85);
+			land_roughness = mix(land_roughness, 0.42, wet);
+			land_roughness = mix(land_roughness, 0.06, film * (1.0 - lip));
+			n_ws = normalize(mix(n_ws, macro_n, film));
 		}
 	}
 	// Ufersaum, Wasser und Meer trägt die Waldmaske schon nicht.

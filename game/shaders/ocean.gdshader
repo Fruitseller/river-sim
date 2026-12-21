@@ -71,6 +71,9 @@ uniform sampler2D plume_tex : filter_linear_mipmap, repeat_disable, hint_default
 // Dichte kommt mit den Overlays und springt sonst je Upload.
 uniform sampler2D plume_prev_tex : filter_linear_mipmap, repeat_disable, hint_default_black;
 uniform float overlay_blend = 1.0;
+// Makrofarbe des Geländes (Main.gd `color_field`), A = Sandgewicht
+// max(Strand, Bank): #341 liest damit, ob vor der Küste Sand oder Fels liegt.
+uniform sampler2D color_tex : filter_linear, repeat_disable, hint_default_black;
 uniform float water_ocean_plume_lod;
 uniform float water_ocean_plume_opacity;
 uniform vec3 water_ocean_plume_color;
@@ -86,6 +89,8 @@ varying vec2 v_world;
 #include "res://shaders/grid.gdshaderinc"
 #include "res://shaders/calib.gdshaderinc"
 #include "res://shaders/value_noise.gdshaderinc"
+// Küste und Meer aus dem Abstandsfeld (#341): ocean_coast.gdshaderinc.
+#include "res://shaders/coast.gdshaderinc"
 
 // Normalen-Gradient aus Rausch-Oktaven. Jede Oktave blendet aus, sobald
 // ihre Rausch-Zellen unter die Pixelgröße fallen: die Ferne bleibt ruhig statt
@@ -151,6 +156,8 @@ float sediment_plume(vec2 p) {
 	return overlay_blend < 1.0 ? mix(textureLod(plume_prev_tex, uv, lod).r, s, overlay_blend) : s;
 }
 
+#include "res://shaders/ocean_coast.gdshaderinc"
+
 void vertex() {
 	v_world = VERTEX.xz;
 }
@@ -176,6 +183,22 @@ void fragment() {
 	// Neigung des Schelfs für die Brandung, VOR dem discard (Ableitungen nach
 	// einem nicht-uniformen discard sind undefiniert, s. ocean_wave_grad).
 	float shelf_slope = length(vec2(dFdx(h_shelf), dFdy(h_shelf))) / max(footprint, 1e-6);
+	// #341: Küste und Meer aus dem Abstandsfeld; Ableitungen vor dem discard.
+	if (coast_enabled) {
+		OceanDerivs od = ocean_coast_derivs(p);
+		if (h > sea_level) {
+			discard;
+		}
+		OceanSurface os = ocean_coast(p, h_shelf, footprint, od, VIEW_MATRIX, VIEW,
+		                              inside_terrain);
+		NORMAL = os.normal_vs;
+		ALBEDO = os.albedo * cloud_light(vec3(p.x, NODE_POSITION_WORLD.y, p.y), u_time);
+		ALPHA = 1.0;
+		ROUGHNESS = os.roughness;
+		METALLIC = 0.0;
+		SPECULAR = os.specular;
+		SUN_BAKE_FRAGMENT(vec3(p.x, NODE_POSITION_WORLD.y, p.y))
+	} else {
 	if (h > sea_level) {
 		discard;
 	}
@@ -245,4 +268,5 @@ void fragment() {
 	METALLIC = 0.0;
 	SPECULAR = water_specular;
 	SUN_BAKE_FRAGMENT(vec3(p.x, NODE_POSITION_WORLD.y, p.y))
+	}
 }
