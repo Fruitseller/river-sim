@@ -25,7 +25,7 @@ use crate::switches::Switch;
 
 pub const SWITCHES: &[Switch] = &[
     Switch { name: "channel_res", default: 4096.0, doc: "Kantenlänge der Gerinnefelder, wirkt beim Start" },
-    Switch { name: "river_min_q", default: 110.0, doc: "kleinster Bach (Zellen Einzugsgebiet), wirkt beim Start" },
+    Switch { name: "river_min_q", default: 160.0, doc: "kleinster Bach (Zellen Einzugsgebiet), wirkt beim Start" },
     Switch { name: "channel_carve", default: 1.0, doc: "Bett und Ufer ins Gelände schneiden" },
 ];
 

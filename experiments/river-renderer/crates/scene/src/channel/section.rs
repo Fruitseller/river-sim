@@ -23,7 +23,8 @@ pub const FREEBOARD: f32 = 0.008;
 
 /// So weit neben der Uferlinie hebt `lo` das Gelände über den Spiegel.
 pub fn levee_reach(st: &Station) -> f32 {
-    0.07 + 0.55 * (st.half[0] + st.half[1])
+    let w = st.half[0] + st.half[1];
+    0.05 + w * lerp(0.6, 1.1, smoothstep(0.1, 0.45, w))
 }
 
 /// Größter Abstand von der Mittellinie, den das Profil noch prägt.
@@ -40,8 +41,12 @@ pub fn bounds(st: &Station, n: f32) -> Bounds {
     let bar = if outer > 0.0 { st.bar[0] } else { st.bar[1] };
     let bar_o = if outer > 0.0 { st.bar[1] } else { st.bar[0] };
     // Im Bogen rückt das Wasser an den Prallhang.
-    let (edge_o, edge_i) = (half_o * (1.0 + 0.10 * b), half_i * (1.0 - 0.30 * b));
-    let thalweg = 0.55 * b * edge_o;
+    // Die Uferlinie schlängelt: Buchten am Prallhang, Zungen an der Bank.
+    let wobble = |seed: u32| noise(st.s / 0.55, 0.5, seed) * 0.6 + noise(st.s / 0.19, 0.5, seed + 1) * 0.4;
+    let (seed_o, seed_i) = if outer > 0.0 { (21, 31) } else { (31, 21) };
+    let edge_o = half_o * (1.0 + 0.10 * b + 0.13 * wobble(seed_o));
+    let edge_i = half_i * (1.0 - 0.30 * b + 0.20 * wobble(seed_i));
+    let thalweg = 0.6 * b * edge_o;
     let width = edge_o + edge_i;
     let side = (x / (0.5 * width).max(1e-4)).clamp(-1.0, 1.0) * b;
 
@@ -56,7 +61,7 @@ pub fn bounds(st: &Station, n: f32) -> Bounds {
         } else {
             let q = (thalweg - x) / (thalweg + edge_i).max(1e-4);
             // Gleithang: seichter Schelf, der flach ausläuft.
-            lerp(1.0 - q * q, (1.0 - q).powf(1.7), b)
+            lerp(1.0 - q * q, (1.0 - q).powf(2.1), b)
         };
         let rough = lerp(0.10, 0.32, st.riffle) * streak * shape.min(1.0 - 0.5 * shape) * 2.0;
         share = shape;
@@ -65,21 +70,26 @@ pub fn bounds(st: &Station, n: f32) -> Bounds {
         // Prallhang: fast senkrecht; auf gerader Strecke ein schmaler Kiessaum.
         let ledge = bar_o * (1.0 - b);
         let y = (shore - ledge).max(0.0);
-        hi = 0.06 * shore.min(ledge) + y * lerp(1.1, 4.0, b) + lerp(3.0, 9.0, b) * y * y + 9.0 * y * y * y;
+        // Abbrüche: die Wand springt längs vor und zurück.
+        let slump = 1.0 + 0.45 * noise(st.s / 0.12, 0.5, 51);
+        hi = 0.06 * shore.min(ledge) + y * lerp(1.1, 3.6, b) * slump + lerp(3.0, 9.0, b) * y * y + 9.0 * y * y * y;
         share = 0.0;
     } else {
         // Kiesbank knapp über dem Spiegel, dahinter die Kante der Aue.
         let y = (shore - bar).max(0.0);
         let on = shore.min(bar);
         let relief = 0.012 * streak * smoothstep(0.0, 0.10, on) * (1.0 - smoothstep(0.7 * bar, bar + 1e-3, shore));
-        hi = 0.004 * smoothstep(0.0, 0.02, shore) + 0.075 * on + relief + 1.1 * y + 3.0 * y * y + 9.0 * y * y * y;
+        // Hochwasserrinne hinter der Bank, im engen Bogen zeitweise nass.
+        let back = (shore - 0.68 * bar) / (0.16 * bar + 1e-3);
+        let chute = 0.055 * smoothstep(0.55, 0.95, b) * (-back * back).exp() * smoothstep(-0.2, 0.5, noise(st.s / 0.9, 0.5, 41));
+        hi = 0.004 * smoothstep(0.0, 0.02, shore) + 0.075 * on + relief - chute + 0.35 * y + 1.5 * y * y + 8.0 * y * y * y;
         share = 0.0;
     }
     let lo = if shore <= 0.0 {
         hi
     } else {
         let r = levee_reach(st);
-        let fill = FREEBOARD * smoothstep(0.0, 0.03, shore) + 0.05 * shore.min(r) - 1.2 * (shore - r).max(0.0);
+        let fill = FREEBOARD * smoothstep(0.0, 0.02, shore) + 0.05 * shore.min(r) - 1.2 * (shore - r).max(0.0);
         fill.min(hi)
     };
     // In See und Meer gibt es keine Ufer, nur die Rinne.

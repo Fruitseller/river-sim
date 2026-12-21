@@ -31,7 +31,7 @@ pub struct Params {
 
 impl Default for Params {
     fn default() -> Params {
-        Params { res: 4096, min_discharge: 110.0 }
+        Params { res: 4096, min_discharge: 160.0 }
     }
 }
 

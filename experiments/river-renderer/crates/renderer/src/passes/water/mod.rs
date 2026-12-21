@@ -8,10 +8,11 @@ use wgpu::util::DeviceExt;
 
 use crate::frame::{self, FrameCtx, PassInit, tex_entry};
 use crate::switches::Switch;
-use crate::targets::HDR_FORMAT;
+use crate::targets::{ALBEDO_FORMAT, HDR_FORMAT};
 
 pub const SWITCHES: &[Switch] = &[
     Switch { name: "water", default: 1.0, doc: "Wasserfläche (Fluss, See, Meer)" },
+    Switch { name: "water_bed", default: 1.0, doc: "Kies, Sand und Nässe als Abziehbild (bis das Gelände sie malt)" },
     Switch { name: "water_refraction", default: 1.0, doc: "Brechung des Betts" },
     Switch { name: "water_absorb", default: 1.0, doc: "Tiefenfarbe und Trübung (Beer-Lambert)" },
     Switch { name: "water_reflect", default: 1.0, doc: "Himmelsspiegelung und Sonnenglanz" },
@@ -37,6 +38,7 @@ pub struct WaterPass {
     /// Je Dispatch: Pipeline, Bindung, Kantenlänge des Ziels.
     waves: Vec<(wgpu::ComputePipeline, wgpu::BindGroup, u32)>,
     surface_out: wgpu::TextureView,
+    bed: (wgpu::RenderPipeline, wgpu::BindGroup),
 }
 
 impl WaterPass {
@@ -62,6 +64,7 @@ impl WaterPass {
             mag_filter: wgpu::FilterMode::Linear,
             min_filter: wgpu::FilterMode::Linear,
             mipmap_filter: wgpu::MipmapFilterMode::Linear,
+            anisotropy_clamp: 16,
             ..Default::default()
         });
         let float = wgpu::TextureSampleType::Float { filterable: true };
@@ -69,12 +72,7 @@ impl WaterPass {
             label: Some("water"),
             entries: &[
                 array_entry(0),
-                wgpu::BindGroupLayoutEntry {
-                    binding: 1,
-                    visibility: frame::ALL,
-                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
-                    count: None,
-                },
+                sampler_entry(1),
                 coast.layout_entry(2),
                 plume.layout_entry(3),
                 tex_entry(4, float),
@@ -94,6 +92,7 @@ impl WaterPass {
                 wgpu::BindGroupEntry { binding: 5, resource: sizes.as_entire_binding() },
             ],
         });
+        let bed = bed_pass(init, &view(&noise), &sampler, &coast)?;
         let module = init.shaders.module(device, "passes/water/water.wgsl")?;
         let target = |format: wgpu::TextureFormat| Some(wgpu::ColorTargetState::from(format));
         let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
@@ -129,13 +128,31 @@ impl WaterPass {
             view_formats: &[],
             texture_binding_view_dimension: None,
         }));
-        Ok(WaterPass { pipeline, group, waves, surface_out })
+        Ok(WaterPass { pipeline, group, waves, surface_out, bed })
     }
 
     /// Für zeitliche Filter: xy Bewegung der Wasseroberfläche (uv, samt Strömung),
     /// z reaktiv 0…1, w Deckung (0 = kein Wasser, dann gilt `gb_motion`).
     pub fn surface_out(&self) -> &wgpu::TextureView {
         &self.surface_out
+    }
+
+    /// Zwischen `geometry` und `light`: malt Kies, Sand und Nässe in `gb_albedo`.
+    pub fn record_bed(&self, encoder: &mut wgpu::CommandEncoder, ctx: &FrameCtx) {
+        if !ctx.switches.on("water_bed") {
+            return;
+        }
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("bed"),
+            color_attachments: &[frame::color_attachment(&ctx.targets.albedo, false)],
+            timestamp_writes: ctx.timestamps("geometry/bed"),
+            ..Default::default()
+        });
+        pass.set_pipeline(&self.bed.0);
+        pass.set_bind_group(0, ctx.frame, &[]);
+        pass.set_bind_group(1, ctx.surface, &[]);
+        pass.set_bind_group(3, &self.bed.1, &[]);
+        pass.draw(0..3, 0..1);
     }
 
     pub fn record(&self, encoder: &mut wgpu::CommandEncoder, ctx: &FrameCtx) {
@@ -177,6 +194,81 @@ impl WaterPass {
             pass.set_bind_group(3, &self.group, &[]);
             pass.draw(0..3, 0..1);
         }
+    }
+}
+
+/// Abziehbild: liest Tiefe, Klasse und Normale, mischt nur die Farbe der Albedo
+/// (die Rauheit im Alphakanal bleibt, wie das Gelände sie schrieb).
+fn bed_pass(
+    init: &PassInit,
+    noise: &wgpu::TextureView,
+    sampler: &wgpu::Sampler,
+    coast: &crate::fields::Field,
+) -> anyhow::Result<(wgpu::RenderPipeline, wgpu::BindGroup)> {
+    let device = init.device;
+    let color = init.fields.get("color")?;
+    let float = wgpu::TextureSampleType::Float { filterable: true };
+    let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: Some("bed"),
+        entries: &[
+            tex_entry(0, wgpu::TextureSampleType::Depth),
+            tex_entry(1, wgpu::TextureSampleType::Uint),
+            tex_entry(2, float),
+            tex_entry(3, float),
+            sampler_entry(4),
+            coast.layout_entry(5),
+            color.layout_entry(6),
+        ],
+    });
+    let texture = |binding, view| wgpu::BindGroupEntry { binding, resource: wgpu::BindingResource::TextureView(view) };
+    let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("bed"),
+        layout: &layout,
+        entries: &[
+            texture(0, &init.targets.depth),
+            texture(1, &init.targets.id),
+            texture(2, &init.targets.normal),
+            texture(3, noise),
+            wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::Sampler(sampler) },
+            coast.entry(5),
+            color.entry(6),
+        ],
+    });
+    let module = init.shaders.module(device, "passes/water/bed.wgsl")?;
+    let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some("bed"),
+        layout: Some(&init.layouts.world(device, Some(&layout))),
+        vertex: wgpu::VertexState {
+            module: &module,
+            entry_point: Some("vs_fullscreen"),
+            compilation_options: Default::default(),
+            buffers: &[],
+        },
+        primitive: Default::default(),
+        depth_stencil: None,
+        multisample: Default::default(),
+        fragment: Some(wgpu::FragmentState {
+            module: &module,
+            entry_point: Some("fs_main"),
+            compilation_options: Default::default(),
+            targets: &[Some(wgpu::ColorTargetState {
+                format: ALBEDO_FORMAT,
+                blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                write_mask: wgpu::ColorWrites::COLOR,
+            })],
+        }),
+        multiview_mask: None,
+        cache: None,
+    });
+    Ok((pipeline, group))
+}
+
+fn sampler_entry(binding: u32) -> wgpu::BindGroupLayoutEntry {
+    wgpu::BindGroupLayoutEntry {
+        binding,
+        visibility: frame::ALL,
+        ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+        count: None,
     }
 }
 
@@ -226,7 +318,7 @@ fn spectrum() -> Vec<[f32; 4]> {
         for _ in 0..WAVES {
             // 3 … 24 Wellen je Kachel, logarithmisch verteilt.
             let m = 3.0 * 8.0f32.powf(random(&mut seed));
-            let spread = (random(&mut seed) + random(&mut seed) - 1.0) * 1.35;
+            let spread = (random(&mut seed) + random(&mut seed) - 1.0) * 1.9;
             // Die Kacheln sind gedreht (`wave_layer`), hier zählt nur die Streuung.
             let k = [(m * spread.cos()).round(), (m * spread.sin()).round()].map(|v| v * std::f32::consts::TAU / size);
             let len = k[0].hypot(k[1]).max(1e-3);

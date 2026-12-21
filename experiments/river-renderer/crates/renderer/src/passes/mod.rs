@@ -77,6 +77,9 @@ impl Passes {
             self.vegetation.draw(&mut pass, ctx);
         }
 
+        // Ufer- und Bettmaterial auf das gezeichnete Gelände.
+        self.water.record_bed(encoder, ctx);
+
         // light: G-Buffer → HDR, samt Himmel und Luft: `scene_color` ist vollständig.
         self.light.record(encoder, ctx);
 

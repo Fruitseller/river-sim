@@ -42,7 +42,7 @@ const WIDTH_CAP_CELLS: f32 = 6.4;
 const WATER_SHARE: f32 = 0.62;
 const DEPTH_MAX: f32 = 0.2;
 /// Der Spiegel liegt so weit unter der Rinnensohle der Sim (klein, groß).
-const INCISION: [f32; 2] = [0.012, 0.05];
+const INCISION: [f32; 2] = [0.015, 0.09];
 
 pub(super) fn build(input: &Input, lines: &[Line]) -> Vec<Vec<Station>> {
     let mut out: Vec<Vec<Station>> = Vec::with_capacity(lines.len());
@@ -122,7 +122,7 @@ fn river(input: &Input, line: &Line, rivers: &[Vec<Station>]) -> Option<Vec<Stat
         // Mündung: ein Stück ins Meer hinaus, damit die Rinne den Strand schneidet.
         let back = line.pts[line.pts.len().saturating_sub(9)];
         let d = dist(back, last).max(1e-3);
-        let reach = 3.0 + 1.5 * width_cells(*line.q.last()?);
+        let reach = 1.0 + 0.8 * width_cells(*line.q.last()?);
         extend([last[0] + (last[0] - back[0]) / d * reach, last[1] + (last[1] - back[1]) / d * reach]);
         mouth = true;
     }
@@ -165,8 +165,9 @@ fn river(input: &Input, line: &Line, rivers: &[Vec<Station>]) -> Option<Vec<Stat
     let ds = STEP * cell;
     let width: Vec<f32> = (0..m)
         .map(|i| {
-            let w = width_cells(q[i]) * cell * lerp(0.42, WATER_SHARE, smoothstep(200.0, 1800.0, q[i]));
-            let grow = if head.is_some() { 1.0 } else { smoothstep(-2.0, 10.0, i as f32) };
+            let w = width_cells(q[i]) * cell * lerp(0.32, WATER_SHARE, smoothstep(200.0, 2000.0, q[i]));
+            // Ohne Quellgewässer beginnt der Bach als Faden.
+            let grow = if head.is_some() { 1.0 } else { ((i as f32 + 1.0) / 40.0).min(1.0).sqrt() };
             w * grow
         })
         .collect();
@@ -271,12 +272,16 @@ fn river(input: &Input, line: &Line, rivers: &[Vec<Station>]) -> Option<Vec<Stat
         st.depth = depth;
         st.slope = slope[i];
         st.speed = speed.clamp(0.08, 0.95) * lerp(0.25, 1.0, open[i]);
-        st.foam = smoothstep(0.62, 1.7, froude) * open[i];
+        // Ein Bach schäumt erst, wo er stürzt.
+        let creek = 1.0 - smoothstep(0.08, 0.3, width[i]);
+        st.foam = smoothstep(0.62, 1.7, froude) * open[i] * (1.0 - creek * (1.0 - smoothstep(0.7, 1.8, slope[i])) * 0.85);
         st.open = open[i];
+        // Im fremden Wasser gräbt der Lauf keinen eigenen Kolk mehr.
+        let inside = |p: &Option<Station>, d: f32| p.map_or(1.0, |p| smoothstep(0.3, 1.2, d / p.half[0].max(p.half[1])));
+        st.depth *= lerp(0.25, 1.0, inside(&joint, total - st.s) * inside(&head, st.s));
         if mouth {
             // Ins Meer hinaus läuft die Rinne aus.
-            let t = smoothstep(0.0, (2.0 + width_cells(st.discharge)) * cell, total - st.s);
-            st.depth *= lerp(0.25, 1.0, t);
+            st.depth *= smoothstep(0.0, (2.5 + 1.4 * width_cells(st.discharge)) * cell, total - st.s).max(0.1);
         }
     }
     Some(out)

@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use super::march::{contour_seeds, march, signed_distance};
 use super::section::{self, bounds};
 use super::station::Station;
-use super::{Input, Params, lerp};
+use super::{Input, Params, lerp, smoothstep};
 use crate::Scene;
 
 /// Kein Wasser: weit unter jedem Gelände.
@@ -54,6 +54,7 @@ const TILE: usize = 128;
 pub(super) fn rasterize(scene: &Scene, input: &Input, rivers: &[Vec<Station>], params: &Params) -> WaterFields {
     let res = params.res;
     let lakes = Lakes::new(input);
+    let closed = closed_ground(input);
     let sprays = spray_points(scene);
     let edge = input.n as f32 * input.cell;
     let texel = edge / res as f32;
@@ -120,7 +121,8 @@ pub(super) fn rasterize(scene: &Scene, input: &Input, rivers: &[Vec<Station>], p
                 let e = [p[0] - st.pos[0], p[1] - st.pos[1]];
                 let n = dd.sqrt() * (-st.tan[1] * e[0] + st.tan[0] * e[1]).signum();
                 if n.abs() < section::reach(&st) {
-                    acc[q].add(&st, n);
+                    let c = [(p[0] - input.origin[0]) / input.cell, (p[1] - input.origin[1]) / input.cell];
+                    acc[q].add(&st, n, input.sample(&closed, c[0], c[1]));
                 }
             }
         }
@@ -188,10 +190,18 @@ pub(super) fn rasterize(scene: &Scene, input: &Input, rivers: &[Vec<Station>], p
 }
 
 impl Acc {
-    fn add(&mut self, st: &Station, n: f32) {
+    /// `closed`: Aue ohne schmale Gräben. Die Rinne der Sim liegt oft ein, zwei
+    /// Zellen neben der Mittellinie und bliebe als trockener Doppelgraben stehen;
+    /// an größeren Flüssen wird sie aufgefüllt.
+    fn add(&mut self, st: &Station, n: f32, closed: f32) {
         let b = bounds(st, n);
         self.hi = self.hi.min(st.level + b.hi);
         self.lo = self.lo.max(st.level + b.lo);
+        if b.shore > 0.0 {
+            let size = smoothstep(0.12, 0.35, st.half[0] + st.half[1]) * st.open;
+            let past = (b.shore - section::levee_reach(st)).max(0.0);
+            self.lo = self.lo.max(closed - 0.01 - 1.5 * past * past - 4.0 * (1.0 - size));
+        }
         self.level = self.level.max(st.level - section::level_drop(st, b.shore));
         self.shore = self.shore.min(b.shore);
         let w = (-b.shore.max(-0.3) / 0.04).max(-60.0).exp() * st.discharge.sqrt();
@@ -312,6 +322,41 @@ impl Input {
         let (u, w) = (x - i as f32, z - j as f32);
         lerp(lerp(v(0, 0), v(1, 0), u), lerp(v(0, 1), v(1, 1), u), w)
     }
+}
+
+/// Morphologisches Schließen mit Radius 2 Zellen, danach geglättet: füllt
+/// Gräben unter vier Zellen Breite, lässt Hänge und Täler stehen.
+fn closed_ground(input: &Input) -> Vec<f32> {
+    let n = input.n as i32;
+    let filter = |a: &[f32], pick: fn(f32, f32) -> f32| -> Vec<f32> {
+        let mut out = a.to_vec();
+        for j in 0..n {
+            for i in 0..n {
+                let mut v = a[(j * n + i) as usize];
+                for dj in -2..=2i32 {
+                    for di in -2..=2i32 {
+                        let (x, y) = (i + di, j + dj);
+                        if di * di + dj * dj <= 5 && x >= 0 && y >= 0 && x < n && y < n {
+                            v = pick(v, a[(y * n + x) as usize]);
+                        }
+                    }
+                }
+                out[(j * n + i) as usize] = v;
+            }
+        }
+        out
+    };
+    let closed = filter(&filter(&input.h, f32::max), f32::min);
+    let mut out = closed.clone();
+    for j in 1..n - 1 {
+        for i in 1..n - 1 {
+            let at = |di: i32, dj: i32| closed[((j + dj) * n + i + di) as usize];
+            let ring = at(-1, 0) + at(1, 0) + at(0, -1) + at(0, 1);
+            let diagonal = at(-1, -1) + at(1, -1) + at(-1, 1) + at(1, 1);
+            out[(j * n + i) as usize] = 0.25 * at(0, 0) + 0.125 * ring + 0.0625 * diagonal;
+        }
+    }
+    out
 }
 
 /// Gischt-Quellen des Exports: x, z, Breite.
