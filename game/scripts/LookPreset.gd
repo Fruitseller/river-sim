@@ -50,7 +50,7 @@ const PRESETS := {
 		# weiterer Schranke an den Wänden und mehr Schutt am Wandfuß.
 		"rock_gain": 1.6,
 		"amplify": {
-			"rock_ridge": 0.6, "rock_band": 0.45, "rock_band_onset": 0.5,
+			"rock_ridge": 1.2, "rock_band": 0.45, "rock_band_onset": 0.5,
 			"bound_up": 0.32, "bound_down": 0.40, "strength_steep": 1.6,
 			"thermal_rate": 0.08, "talus": 0.9,
 		},

@@ -59,7 +59,7 @@ const float SMOOTH_TEXELS = 11.0;   // Abstand der Taps (±22 Zellen)
 // gilt, Oberkante über dem Talgrund, Dicke für volle Deckung, Deckkraft.
 const float SEA_RELIEF_LO = 2.0;
 const float SEA_RELIEF_HI = 5.0;
-const float SEA_FLOOR = 2.5;
+const float SEA_FLOOR = 2.3;
 const float SEA_SOFT = 1.2;         // Weichheit des Soft-Minimums (Welteinheiten)
 const float SEA_TILT_LO = 0.25;     // Neigung der Decke, ab der sie zurücktritt …
 const float SEA_TILT_HI = 0.70;     // … und ab der sie fehlt
@@ -175,7 +175,8 @@ void fragment() {
 		wisps = mix(wisps, smoothstep(0.22, 0.62, n * 0.6 + puff * 0.4), v_cloud);
 		opacity = mix(opacity, SEA_CLOUD_OPACITY, v_cloud);
 		// Wolkenballen: Senken zwischen den Ballen grauer.
-		shade = mix(1.0, mix(0.80, 1.04, puff), v_cloud);
+		// Die untere Lage grauer: die Decke bekommt Körper statt einer Fläche.
+		shade = mix(1.0, mix(0.78, 1.04, puff) * mix(0.86, 1.0, fog_layer), v_cloud);
 	}
 	// Nahe der Kamera aus (sonst stünde der Nebel als Fläche vor dem Bild).
 	float d = length(VERTEX);
