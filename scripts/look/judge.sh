@@ -217,11 +217,17 @@ kopf=$(
   echo "regel=${LOOK_HAUPT:-gesamt}"
   echo "a=$a"
   echo "b=$b"
+  # Aufnahme-Stand (Commit, Zeit aus shots.sh): ein neu aufgenommener Ordner
+  # unter demselben Pfad ist ein anderes Bildpaar.
+  echo "a_stand=$(tr '\n' ' ' 2>/dev/null <"$a/stand.txt" || echo -)"
+  echo "b_stand=$(tr '\n' ' ' 2>/dev/null <"$b/stand.txt" || echo -)"
+  echo "ausschnitt=${LOOK_AUSSCHNITT:-}"
 )
 # Gültige Urteile eines früheren Aufrufs mit demselben LOOK_URTEILE bleiben,
-# aber nur für dasselbe Bildpaar mit denselben Bewertern und Läufen: sonst
-# gäbe ein wiederverwendeter Ordner das Ergebnis des alten Paars aus. Die
-# Regel darf abweichen (nachträglich anders auswerten).
+# aber nur für dasselbe Bildpaar (Pfad, Aufnahme-Stand, Ausschnitt) mit
+# denselben Bewertern und Läufen: sonst gäbe ein wiederverwendeter Ordner das
+# Ergebnis des alten Paars aus. Die Regel darf abweichen (nachträglich anders
+# auswerten).
 if [[ -s $meta/bewerter.txt ]] \
   && [[ $(grep -v '^regel=' "$meta/bewerter.txt") != "$(grep -v '^regel=' <<<"$kopf")" ]]; then
   echo "LOOK_URTEILE=$meta gehört zu einem anderen Aufruf (bewerter.txt weicht ab):" >&2
