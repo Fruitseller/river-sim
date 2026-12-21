@@ -7,6 +7,7 @@
 //! - 1 `surface.wgsl`: abgeleitete Geländehöhe (immer außer in ihrem Erzeuger).
 //! - 2 `gbuffer_read.wgsl`: Bild lesen (alle Stufen nach `geometry`).
 //! - 3 eigene Bindungen des Moduls (`FieldStore::group` oder selbst gebaut).
+//! - 4 `light_fields.wgsl`: Licht-Felder (alle Stufen nach `geometry`).
 //!
 //! Änderungen hier klein und additiv halten: neue Uniform-Felder hinten an
 //! `FrameUniforms` UND `struct Frame` anhängen.
@@ -136,6 +137,8 @@ pub struct Layouts {
     pub surface: wgpu::BindGroupLayout,
     /// Bild lesen, s. `Targets::read_*`.
     pub image: wgpu::BindGroupLayout,
+    /// Licht-Felder, s. `fields::light`.
+    pub light: wgpu::BindGroupLayout,
 }
 
 pub const ALL: wgpu::ShaderStages = wgpu::ShaderStages::VERTEX_FRAGMENT.union(wgpu::ShaderStages::COMPUTE);
@@ -198,6 +201,7 @@ impl Layouts {
                     tex_entry(5, float),
                 ],
             ),
+            light: crate::fields::light::light_layout(device),
         }
     }
 
@@ -211,9 +215,14 @@ impl Layouts {
         pipeline_layout(device, &[Some(&self.frame), Some(&self.surface), None, own])
     }
 
-    /// Stufen `light`, `forward`, `air`, `post`: Gruppen 0–2 und optional eine eigene Gruppe 3.
+    /// Erzeuger der Licht-Felder: wie `world`, dazu Gruppe 4 ohne die eigenen Ziele.
+    pub fn light_producer(&self, device: &wgpu::Device, own: &wgpu::BindGroupLayout) -> wgpu::PipelineLayout {
+        pipeline_layout(device, &[Some(&self.frame), Some(&self.surface), None, Some(own), Some(&self.light)])
+    }
+
+    /// Stufen `light`, `forward`, `air`, `post`: Gruppen 0–2, 4 und optional eine eigene Gruppe 3.
     pub fn image(&self, device: &wgpu::Device, own: Option<&wgpu::BindGroupLayout>) -> wgpu::PipelineLayout {
-        pipeline_layout(device, &[Some(&self.frame), Some(&self.surface), Some(&self.image), own])
+        pipeline_layout(device, &[Some(&self.frame), Some(&self.surface), Some(&self.image), own, Some(&self.light)])
     }
 }
 
@@ -310,12 +319,17 @@ pub struct PassInit<'a> {
 pub struct FrameCtx<'a> {
     pub frame: &'a wgpu::BindGroup,
     pub surface: &'a wgpu::BindGroup,
+    /// Gruppe 4 (Licht-Felder).
+    pub light: &'a wgpu::BindGroup,
     pub targets: &'a Targets,
     pub output: &'a wgpu::TextureView,
     pub switches: &'a Switches,
     pub timer: Option<&'a GpuTimer>,
     /// Felder neu rechnen: erstes Bild, Shader neu geladen, ein Schalter geändert.
     pub fields_dirty: bool,
+    /// Neuer Weltstand (erstes Bild, Shader neu geladen), Schalter zählen nicht:
+    /// die prüft jeder Erzeuger selbst (`fields::Dirty`).
+    pub world_dirty: bool,
     /// Referenzbild: Bilder werden gemittelt, zeitliche Filter (TAA) bleiben aus.
     pub accumulate: bool,
 }
@@ -335,6 +349,10 @@ impl<'a> FrameCtx<'a> {
         pass.set_bind_group(0, self.frame, &[]);
         if name != crate::fields::height::PASS {
             pass.set_bind_group(1, self.surface, &[]);
+        }
+        // Feld-Erzeuger binden Gruppe 4 selbst, ohne ihre eigenen Ziele.
+        if !name.starts_with("fields/") {
+            pass.set_bind_group(4, self.light, &[]);
         }
         pass
     }
@@ -369,11 +387,12 @@ impl<'a> FrameCtx<'a> {
         pass
     }
 
-    /// Gruppen 0–2 für einen eigenen Vollbild-Pass; `read` ist eine der `Targets::read_*`.
+    /// Gruppen 0–2 und 4 für einen eigenen Vollbild-Pass; `read` ist eine der `Targets::read_*`.
     pub fn bind_image(&self, pass: &mut wgpu::RenderPass<'_>, read: &wgpu::BindGroup) {
         pass.set_bind_group(0, self.frame, &[]);
         pass.set_bind_group(1, self.surface, &[]);
         pass.set_bind_group(2, read, &[]);
+        pass.set_bind_group(4, self.light, &[]);
     }
 }
 

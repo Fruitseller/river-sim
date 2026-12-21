@@ -1,18 +1,19 @@
-//! Stufe `light` (Vollbild): G-Buffer → HDR, linear. Sonne mit Lambert plus
-//! Umgebungslicht (`common/light.wgsl`). Himmelspixel bleiben schwarz; die
-//! zeichnet `sky`.
+//! Stufe `light` (Vollbild): G-Buffer → HDR, linear. Sonne, Himmel und
+//! Abpraller aus `common/light.wgsl`, Lambert plus GGX. Himmelspixel bekommen den
+//! Himmel, alles die Luft davor (`common/air.wgsl`).
 
 use crate::frame::{self, FrameCtx, PassInit};
 use crate::switches::Switch;
 use crate::targets::HDR_FORMAT;
 
 pub const SWITCHES: &[Switch] = &[
-    Switch { name: "sun", default: 1.0, doc: "Sonnenlicht (Lambert)" },
-    Switch { name: "sky_light", default: 1.0, doc: "Himmelslicht (Hemisphäre)" },
+    Switch { name: "sun", default: 1.0, doc: "Sonnenlicht" },
+    Switch { name: "sky_light", default: 1.0, doc: "Himmelslicht samt Abpraller" },
+    Switch { name: "sun_disk", default: 1.0, doc: "Sonnenscheibe am Himmel" },
     Switch {
         name: "debug_view",
         default: 0.0,
-        doc: "0 Bild, 1 Albedo, 2 Normale, 3 Tiefe, 4 Klasse, 5 Rauheit, 6 Bewegung",
+        doc: "0 Bild, 1 Albedo, 2 Normale, 3 Tiefe, 4 Klasse, 5 Rauheit, 6 Bewegung, 7 Sonne, 8 Himmel, 9 Abpraller, 10 Offenheit",
     },
 ];
 

@@ -51,6 +51,7 @@ pub fn shader_lib(dir: &Path, switches: &Switches) -> shader::ShaderLib {
     lib.set_virtual("generated/switches.wgsl", switches.wgsl());
     lib.set_virtual("generated/classes.wgsl", targets::classes_wgsl());
     lib.set_virtual("generated/flora.wgsl", passes::vegetation::library::wgsl());
+    lib.set_virtual("generated/atmosphere.wgsl", fields::light::atmosphere::wgsl());
     lib
 }
 
@@ -245,7 +246,7 @@ impl Renderer {
             None if self.switches.on("jitter") => frame::halton_jitter(self.frame_index % 16),
             None => glam::Vec2::ZERO,
         };
-        let uniforms = FrameUniforms::new(
+        let mut uniforms = FrameUniforms::new(
             &self.scene.manifest,
             &FrameInput {
                 camera,
@@ -258,16 +259,19 @@ impl Renderer {
                 accumulated: self.accumulated.unwrap_or(0),
             },
         );
+        fields::light::apply_sun(&mut uniforms, &self.switches);
         self.frame.update(&gpu.queue, &uniforms, &self.switches);
         let mut encoder = gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("frame") });
         let ctx = FrameCtx {
             frame: &self.frame.bind_group,
             surface: self.passes.fields.surface(),
+            light: self.passes.fields.light(),
             targets: &self.targets,
             output,
             switches: &self.switches,
             timer: self.timer.as_ref(),
             fields_dirty: self.fields_state.as_deref() != Some(self.switches.values()),
+            world_dirty: self.fields_state.is_none(),
             accumulate: self.accumulated.is_some(),
         };
         self.passes.record(&mut encoder, &ctx);

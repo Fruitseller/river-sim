@@ -2,6 +2,7 @@
 // Tiefe ohne Wasser). Absorption entlang des Sehstrahls, Himmel per Fresnel.
 #import "common/gbuffer_read.wgsl"
 #import "common/light.wgsl"
+#import "common/air.wgsl"
 
 struct VsOut {
     @builtin(position) pos: vec4<f32>,
@@ -26,6 +27,10 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         transmit = exp(-distance(world_at(pix), in.world) * vec3<f32>(2.4, 0.7, 0.55));
     }
     let body = vec3<f32>(0.008, 0.05, 0.085) * irradiance(in.world, n);
-    let water = mix(body, color_at(pix), transmit);
-    return vec4<f32>(mix(water, sky_radiance(reflect(-v, n)), fresnel_water(dot(n, v))), 1.0);
+    // Der Grund aus `scene_color` trägt seine Luft schon, nur der Rest bekommt sie.
+    let f = fresnel_water(dot(n, v));
+    let own = body * (1.0 - transmit) * (1.0 - f) + scene_radiance(in.world, reflect(-v, n), 0.02) * f;
+    let ground = color_at(pix) * transmit * (1.0 - f);
+    let a = air_between(in.world);
+    return vec4<f32>(ground + own * a.transmit + a.scatter * (1.0 - transmit * (1.0 - f)), 1.0);
 }

@@ -1,25 +1,28 @@
-// Platzhalter-Himmelsmodell (linear, HDR), gelesen vom Himmel-Pass und vom
-// Himmelslicht im Licht-Pass. Ersetzt die Atmosphäre später an EINER Stelle.
-#import "common/frame.wgsl"
+// Der Himmel (linear, HDR): eine Tabelle aus derselben Streuung, die auch
+// Sonnenfarbe, Himmelslicht und Luftperspektive speist (fields/light/luts.wgsl).
+#import "common/light_fields.wgsl"
 
+// Leuchtdichte des wolkenlosen Himmels in Richtung `dir`, ohne Sonnenscheibe.
+// Unter dem Horizont: Dunst über dem Meer.
 fn sky_radiance(dir: vec3<f32>) -> vec3<f32> {
-    let up = clamp(dir.y, -1.0, 1.0);
-    let zenith = vec3<f32>(0.18, 0.36, 0.75);
-    let horizon = vec3<f32>(0.62, 0.74, 0.88);
-    let ground = vec3<f32>(0.30, 0.30, 0.30);
-    let t = pow(max(up, 0.0), 0.45);
-    var c = mix(horizon, zenith, t);
-    if (up < 0.0) {
-        c = mix(horizon, ground, min(-up * 4.0, 1.0));
-    }
-    // Aufhellung zur Sonne hin (grob Mie).
-    let mu = max(dot(dir, frame.sun_dir.xyz), 0.0);
-    c += frame.sun_color.rgb * 0.25 * pow(mu, 8.0);
-    return c;
+    return textureSampleLevel(lut_sky, samp_linear, sky_view_uv(dir, frame.sun_dir.xyz), 0.0).rgb;
 }
 
-// Himmelslicht auf eine Fläche mit Normale n (Hemisphäre): Umgebungslicht aus
-// dem Manifest, von unten nur der Abpraller des Bodens.
+// Bestrahlung / π unter freiem Himmel (ohne Verdeckung durch Gelände) für eine
+// Fläche mit Normale n.
 fn sky_irradiance(n: vec3<f32>) -> vec3<f32> {
-    return frame.ambient.rgb * mix(vec3<f32>(0.45, 0.42, 0.38), vec3<f32>(1.0), n.y * 0.5 + 0.5);
+    return vec3<f32>(sh_irradiance(light_globals.sky_sh[0], n), sh_irradiance(light_globals.sky_sh[1], n),
+        sh_irradiance(light_globals.sky_sh[2], n));
+}
+
+// Sonnenscheibe samt Randverdunklung, additiv zu `sky_radiance`.
+fn sun_disk(dir: vec3<f32>) -> vec3<f32> {
+    let r = light_info.sun_disc.x;
+    let d = acos(clamp(dot(dir, frame.sun_dir.xyz), -1.0, 1.0)) / r;
+    if (d >= 1.0) {
+        return vec3<f32>(0.0);
+    }
+    // Leuchtdichte = Bestrahlung / Raumwinkel, begrenzt für f16 und Bloom.
+    let limb = 0.4 + 0.6 * sqrt(1.0 - d * d);
+    return min(frame.sun_color.rgb / (r * r), vec3<f32>(2000.0)) * limb;
 }

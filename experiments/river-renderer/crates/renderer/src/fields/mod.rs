@@ -9,6 +9,7 @@
 //!   Erzeuger und alle Pässe finden es unter dem Namen.
 
 pub mod height;
+pub mod light;
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -23,16 +24,23 @@ use crate::frame::{FrameCtx, PassInit, tex_entry};
 use crate::switches::Switch;
 
 /// Schalter aller Feld-Erzeuger.
-pub const SWITCHES: &[&[Switch]] = &[height::SWITCHES];
+pub const SWITCHES: &[&[Switch]] = &[height::SWITCHES, light::SWITCHES];
 
 /// Die Stufe `fields`: Erzeuger in fester Reihenfolge.
 pub struct FieldStage {
     height: height::HeightField,
+    height_dirty: Dirty,
+    /// Zuletzt: liest alle anderen Felder.
+    light: light::LightField,
 }
 
 impl FieldStage {
     pub fn new(init: &PassInit) -> anyhow::Result<FieldStage> {
-        Ok(FieldStage { height: height::HeightField::new(init)? })
+        Ok(FieldStage {
+            height: height::HeightField::new(init)?,
+            height_dirty: Dirty::of(height::SWITCHES),
+            light: light::LightField::new(init)?,
+        })
     }
 
     /// Gruppe 1 (`common/surface.wgsl`).
@@ -40,11 +48,45 @@ impl FieldStage {
         &self.height.surface
     }
 
-    /// Läuft jedes Bild; wer nur bei neuem Stand rechnet, prüft `ctx.fields_dirty`.
+    /// Gruppe 4 (`common/light_fields.wgsl`).
+    pub fn light(&self) -> &wgpu::BindGroup {
+        self.light.group()
+    }
+
+    /// Läuft jedes Bild; wer nur bei neuem Stand rechnet, fragt seinen `Dirty`.
     pub fn record(&self, encoder: &mut wgpu::CommandEncoder, ctx: &FrameCtx) {
-        if ctx.fields_dirty {
+        let height = self.height_dirty.check(ctx, false);
+        if height {
             self.height.record(encoder, ctx);
         }
+        self.light.record(encoder, ctx, height);
+    }
+}
+
+/// Merkt sich, mit welchen Werten SEINER Schalter ein Erzeuger zuletzt
+/// gerechnet hat: `exposure` oder `debug_view` lassen die Weltfelder stehen.
+pub struct Dirty {
+    names: Vec<&'static str>,
+    seen: RefCell<Vec<f32>>,
+}
+
+impl Dirty {
+    pub fn on(names: &[&'static str]) -> Dirty {
+        Dirty { names: names.to_vec(), seen: Default::default() }
+    }
+
+    /// Alle Schalter, die das Modul deklariert.
+    pub fn of(switches: &[Switch]) -> Dirty {
+        Dirty { names: switches.iter().map(|s| s.name).collect(), seen: Default::default() }
+    }
+
+    /// Neu rechnen? Ja bei neuem Weltstand, geändertem Schalter oder wenn ein
+    /// gelesenes Feld eben neu gerechnet wurde (`upstream`).
+    pub fn check(&self, ctx: &FrameCtx, upstream: bool) -> bool {
+        let now: Vec<f32> = self.names.iter().map(|n| ctx.switches.get(n)).collect();
+        let changed = *self.seen.borrow() != now;
+        *self.seen.borrow_mut() = now;
+        ctx.world_dirty || upstream || changed
     }
 }
 

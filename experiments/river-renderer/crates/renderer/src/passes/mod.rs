@@ -9,7 +9,6 @@ pub mod accumulate;
 pub mod light;
 pub mod rivers;
 pub mod sea;
-pub mod sky;
 pub mod terrain;
 pub mod tonemap;
 pub mod vegetation;
@@ -28,8 +27,6 @@ pub const SWITCHES: &[&[Switch]] = &[
     light::SWITCHES,
     // forward
     sea::SWITCHES,
-    // air
-    sky::SWITCHES,
     // post
     tonemap::SWITCHES,
 ];
@@ -44,8 +41,6 @@ pub struct Passes {
     light: light::LightPass,
     // forward
     sea: sea::SeaPass,
-    // air
-    sky: sky::SkyPass,
     // post
     accumulate: accumulate::AccumulatePass,
     tonemap: tonemap::TonemapPass,
@@ -62,7 +57,6 @@ impl Passes {
             rivers: rivers::RiversPass::new(init)?,
             light: light::LightPass::new(init)?,
             sea: sea::SeaPass::new(init)?,
-            sky: sky::SkyPass::new(init)?,
             accumulate: accumulate::AccumulatePass::new(init)?,
             tonemap: tonemap::TonemapPass::new(init)?,
         })
@@ -83,7 +77,7 @@ impl Passes {
             self.vegetation.draw(&mut pass, ctx);
         }
 
-        // light: G-Buffer → HDR.
+        // light: G-Buffer → HDR, samt Himmel und Luft: `scene_color` ist vollständig.
         self.light.record(encoder, ctx);
         self.vegetation.shade(encoder, ctx);
 
@@ -97,8 +91,7 @@ impl Passes {
             self.sea.draw(&mut pass, ctx);
         }
 
-        // air: Himmel, Luft; mischen in HDR, lesen die fertige Tiefe.
-        self.sky.record(encoder, ctx);
+        // air: Wolken, Nebelfetzen (Einhängepunkt); mischen in HDR, lesen die fertige Tiefe.
 
         // post: (Mittel für das Referenzbild →) HDR → Ausgabe.
         if ctx.accumulate {

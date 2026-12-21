@@ -1,10 +1,52 @@
 // HDR → Ausgabe. Ausgabeziel ist sRGB, also hier linear schreiben.
 #import "common/fullscreen.wgsl"
 #import "common/gbuffer_read.wgsl"
+#import "common/light_fields.wgsl"
 
-// ACES-Näherung nach Narkowicz (2015).
+// AgX (Troy Sobotka) als Polynomnäherung nach Wrensch: Eingang log2 über
+// 16,5 Blenden, Kurve je Kanal in einem Raum, der gesättigte Lichter weich
+// entsättigt statt den Farbton zu kippen. `contrast`/`saturation` sind der
+// Look zwischen Kurve und Rückweg.
+fn agx(color: vec3<f32>, contrast: f32, saturation: f32) -> vec3<f32> {
+    let inset = mat3x3<f32>(
+        0.842479062253094, 0.0423282422610123, 0.0423756549057051,
+        0.0784335999999992, 0.878468636469772, 0.0784336,
+        0.0792237451477643, 0.0791661274605434, 0.879142973793104);
+    let outset = mat3x3<f32>(
+        1.19687900512017, -0.0528968517574562, -0.0529716355144438,
+        -0.0980208811401368, 1.15190312990417, -0.0980434501171241,
+        -0.0990297440797205, -0.0989611768448433, 1.15107367264116);
+    var x = log2(max(inset * color, vec3<f32>(1e-10)));
+    x = clamp((x + 12.47393) / 16.5, vec3<f32>(0.0), vec3<f32>(1.0));
+    let x2 = x * x;
+    let x4 = x2 * x2;
+    x = 15.5 * x4 * x2 - 40.14 * x4 * x + 31.96 * x4 - 6.868 * x2 * x + 0.4298 * x2 + 0.1191 * x - 0.00232;
+    // Kontrast um mittleres Grau (Kurvenwert von 0,18), Graukarte bleibt stehen.
+    let pivot = 0.46;
+    x = pivot * pow(max(x, vec3<f32>(0.0)) / pivot, vec3<f32>(contrast));
+    let luma = dot(x, vec3<f32>(0.2126, 0.7152, 0.0722));
+    x = luma + (x - luma) * saturation;
+    return pow(max(outset * x, vec3<f32>(0.0)), vec3<f32>(2.2));
+}
+
+// ACES-Näherung nach Narkowicz (2015), zum Vergleich.
 fn aces(x: vec3<f32>) -> vec3<f32> {
     return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), vec3<f32>(0.0), vec3<f32>(1.0));
+}
+
+// Belichtung nach dem Licht, das einfällt (Graukarte, `light_globals.meter`):
+// unabhängig von Kamera und Motiv, flackert nicht. Bei tiefer Sonne wird das
+// Bild trotzdem dunkler (Exponent < 1), wie das Auge es kennt.
+fn exposure() -> f32 {
+    let meter = max(light_globals.meter.x, 1e-4);
+    return sw(SW_EXPOSURE) * 0.18 / meter * pow(meter / 0.62, 1.0 - sw(SW_EXPOSURE_ADAPT));
+}
+
+// Weißabgleich der Kamera: + warm, − kühl (je Einheit ein Drittel Blende
+// zwischen Rot und Blau), Grün bleibt.
+fn white_balance() -> vec3<f32> {
+    let w = sw(SW_WHITE_BALANCE) / 6.0;
+    return vec3<f32>(exp2(w), 1.0, exp2(-w));
 }
 
 @fragment
@@ -13,9 +55,10 @@ fn fs_main(in: FullscreenOut) -> @location(0) vec4<f32> {
     if (sw_on(SW_DEBUG_VIEW)) {
         return vec4<f32>(c, 1.0);
     }
-    c *= sw(SW_EXPOSURE);
-    if (sw_on(SW_TONEMAP)) {
-        return vec4<f32>(aces(c), 1.0);
+    c *= exposure() * white_balance();
+    switch (u32(sw(SW_TONEMAP))) {
+        case 0u: { return vec4<f32>(clamp(c, vec3<f32>(0.0), vec3<f32>(1.0)), 1.0); }
+        case 1u: { return vec4<f32>(agx(c, sw(SW_AGX_CONTRAST), sw(SW_AGX_SATURATION)), 1.0); }
+        default: { return vec4<f32>(aces(c), 1.0); }
     }
-    return vec4<f32>(clamp(c, vec3<f32>(0.0), vec3<f32>(1.0)), 1.0);
 }
