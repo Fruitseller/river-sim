@@ -67,8 +67,9 @@ vec4 sky_bake_at(vec3 world_pos) {
 
 // Schatten der Kumuli (shaders/air/pass.glsl zeichnet die Körper aus
 // derselben Karte): als Sonnenschatten, das Himmelslicht bleibt. Der Punkt
-// liest die Deckung dort, wo sein Strahl zur Sonne die Schicht kreuzt, auf
-// einer groben Mip-Stufe (die Wolke ist dick, ihr Schatten weich).
+// liest die Deckung dort, wo sein Strahl zur Sonne die Schicht kreuzt. Die
+// Wolke ist dicht: im Kern nimmt sie fast alles Sonnenlicht, der Rand des
+// Schattens folgt dem Grundriss (feine Mip-Stufe).
 uniform bool air_clouds = false;
 uniform sampler2D air_cloud_map : filter_linear_mipmap, repeat_enable, hint_default_black;
 uniform vec4 air_cloud_alt = vec4(0.0, 1.0, 1.0, 0.0);   // Basis, Dicke, Kachel, Bedeckung
@@ -80,15 +81,26 @@ uniform vec2 air_cloud_sun_shift = vec2(0.0);
 uniform float air_cloud_sky = 0.0;
 
 float air_cloud_lit(vec3 world_pos) {
-	float mid = air_cloud_alt.x + air_cloud_alt.y * 0.3;
+	float mid = air_cloud_alt.x + air_cloud_alt.y * 0.35;
 	if (!air_clouds || world_pos.y >= mid) {
 		return 1.0;
 	}
 	vec2 at = world_pos.xz + air_cloud_sun_shift * (mid - world_pos.y);
-	float v = textureLod(air_cloud_map, (at + air_cloud_drift) / air_cloud_alt.z, 2.5).r;
+	float v = textureLod(air_cloud_map, air_cloud_uv(at, air_cloud_drift, air_cloud_alt.z), 1.5).r;
 	float cover = air_cloud_cover(v, at, air_cloud_alt.w, air_cloud_shape.xy, air_cloud_shape.z);
+	// Wie der Körper (air/pass.glsl `ground_clear`): wo das Gelände an die
+	// Wolkenbasis reicht, gibt es keine Wolke und keinen Schatten.
+	vec2 uv = at / sun_bake_world + 0.5;
+	if (sun_bake_enabled && all(greaterThan(uv, vec2(0.0))) && all(lessThan(uv, vec2(1.0)))) {
+		vec2 e = vec2(4.0, -4.0) / sun_bake_world;
+		float g = 0.25 * (textureLod(sun_bake_tex, uv + e.xx, 0.0).r + textureLod(sun_bake_tex, uv + e.xy, 0.0).r
+		                + textureLod(sun_bake_tex, uv + e.yx, 0.0).r + textureLod(sun_bake_tex, uv + e.yy, 0.0).r);
+		vec2 edge = min(uv, 1.0 - uv);
+		g = mix(-1e3, g, smoothstep(0.0, 0.03, min(edge.x, edge.y)));
+		cover *= 1.0 - smoothstep(air_cloud_alt.x - 6.0, air_cloud_alt.x - 1.5, g);
+	}
 	float fade = 1.0 - smoothstep(air_cloud_alt.x - 0.8, mid, world_pos.y);
-	return 1.0 - smoothstep(0.0, 0.6, cover) * air_cloud_shape.w * fade;
+	return 1.0 - smoothstep(0.0, 0.3, cover) * air_cloud_shape.w * fade;
 }
 
 float sun_bake_lit(vec3 world_pos) {

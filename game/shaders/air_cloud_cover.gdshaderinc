@@ -11,6 +11,17 @@
 // Land bleibt sichtbar). Körper (air/pass.glsl) und Schatten
 // (sun_bake.gdshaderinc) lesen dieselbe Deckung.
 
+// Windrichtung (Lighting.AIR_CLOUD_WIND, normiert): die Karte ist längs
+// ihrer x-Achse gestreckt (Wolkenstraßen), diese Achse zeigt in den Wind.
+const vec2 AIR_CLOUD_AXIS = vec2(0.93897, 0.34429);
+
+// Welt-xz → Kartenkoordinate (kachelnd). `drift` verschiebt die Karte mit dem
+// Wind, `tile` ist ihre Kantenlänge in Welteinheiten.
+vec2 air_cloud_uv(vec2 xz, vec2 drift, float tile) {
+	vec2 q = xz + drift;
+	return vec2(dot(q, AIR_CLOUD_AXIS), dot(q, vec2(-AIR_CLOUD_AXIS.y, AIR_CLOUD_AXIS.x))) / tile;
+}
+
 // Kartenwert (0 … 1) → Deckung 0 … 1 an `xz` (Weltmitte als Ursprung).
 // `amount` 0 … 1 ist der Bedeckungsgrad, `clear` (x innen, y außen) der
 // Radius der ausgedünnten Zone, `keep` was dort an Bedeckung bleibt.

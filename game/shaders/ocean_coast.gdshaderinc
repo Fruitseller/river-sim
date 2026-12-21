@@ -43,6 +43,8 @@ uniform int coast_debug = 0;
 struct OceanDerivs {
 	float d;      // Abstand zur Küste (Welteinheiten)
 	float fw_d;   // dessen Änderung je Pixel
+	vec2 dpdx;    // Welt-xz je Pixel nach rechts bzw. unten (Schaumkronen)
+	vec2 dpdy;
 };
 
 struct OceanSurface {
@@ -56,6 +58,8 @@ OceanDerivs ocean_coast_derivs(vec2 p) {
 	OceanDerivs o;
 	o.d = coast_distance(p);
 	o.fw_d = max(fwidth(o.d), 1e-5);
+	o.dpdx = dFdx(p);
+	o.dpdy = dFdy(p);
 	return o;
 }
 
@@ -115,7 +119,7 @@ float foam_lace(vec2 p, vec2 flow, float t, float scale, float footprint) {
 // als unregelmäßige, in der Perspektive gestreckte Wellenfelder), dazu Böen.
 // Was eine Oktave unter der Pixelgröße verliert, geht als Neigungsvarianz in
 // `lost` und von dort in die Rauheit: der Glanz bleibt bis zum Horizont.
-vec2 sea_wind_grad(vec2 p, float footprint, float t, out float lost) {
+vec2 sea_wind_grad(vec2 p, float footprint, float t, float open_w, float open_amp, out float lost) {
 	vec2 g = ocean_wave_grad(p, footprint, t);
 	lost = 0.0;
 	float freq = water_ocean_wave_frequency;
@@ -127,12 +131,139 @@ vec2 sea_wind_grad(vec2 p, float footprint, float t, out float lost) {
 		amp *= water_ocean_wave_gain;
 	}
 	float gust = 0.6 + 0.8 * noise2(p * 0.045 + vec2(t * 0.004, 0.0));
+	gust = mix(gust, open_amp, open_w);
 	lost *= gust * gust;
 	return g * gust;
 }
 
 float sea_fbm(vec2 p) {
 	return 0.55 * noise2(p) + 0.30 * noise2(p * 2.13 + 7.1) + 0.15 * noise2(p * 4.37 + 3.3);
+}
+
+// --- Offenes Meer (#341 „Wolken und offenes Meer") ------------------------
+// Bis hierher lag über der ganzen See dasselbe feine Rippelmuster in einer
+// Richtung, das sich aus der Totalen wie eine Kacheltextur las. Echte See
+// aus einigen Kilometern Höhe zeigt großräumige Unterschiede: Windfelder,
+// Böenflecken, die mit dem Wind ziehen, glatte Slicks als lange, gewundene
+// Streifen längs des Winds und, wo der Wind auffrischt, Schaumkronen. Das
+// alles blendet erst jenseits der Brandung ein (`open`), die Küste bleibt.
+
+// Lebensdauer einer Schaumkrone (Einheiten der Shader-Uhr), Größe (Radius,
+// Welteinheiten) und kleinste Größe in Pixeln (darunter bleibt sie so groß,
+// wird aber blasser: ein grauer Mittelwert läse sich als Dunst).
+const float WC_LIFE = 2.6;
+const float WC_MIN_PX = 0.9;
+
+struct OpenSea {
+	float amp;       // Faktor auf die Windsee
+	float slick;     // 0 … 1 glatter Streifen
+	float wind;      // örtliche Windstärke (0 … ~1,4)
+	float caps;      // Schaumkronen 0 … 1
+};
+
+// Windrichtung der See (dieselbe Drift wie die Windsee, WaterRender.oceanWaveDrift*).
+vec2 sea_wind_axis() {
+	vec2 a = vec2(water_ocean_wave_drift_x, water_ocean_wave_drift_z);
+	return length(a) > 1e-6 ? normalize(a) : vec2(1.0, 0.0);
+}
+
+// Schaumkronen in einem Zellraster längs des Winds, je Zelle höchstens eine.
+// Jede bricht rasch auf, dünnt langsam aus und taucht im nächsten Zyklus an
+// anderer Stelle auf. Quer zum Wind gestreckt (Kamm).
+float sea_whitecaps(vec2 p, float density, float t, OceanDerivs od, float footprint,
+		float cell, float radius, float seed) {
+	if (density <= 0.0) {
+		return 0.0;
+	}
+	vec2 axis = sea_wind_axis();
+	vec2 across = vec2(-axis.y, axis.x);
+	vec2 q = p - axis * t * 0.05;
+	vec2 l = vec2(dot(q, axis), dot(q, across)) / cell;
+	vec2 i = floor(l);
+	vec2 f = fract(l);
+	// Welt → Pixel: Kehrwert der Jacobi-Matrix aus dFdx/dFdy (vor dem discard bestimmt).
+	float det = od.dpdx.x * od.dpdy.y - od.dpdy.x * od.dpdx.y;
+	det = abs(det) < 1e-12 ? 1e-12 : det;
+	mat2 to_px = mat2(vec2(od.dpdy.y, -od.dpdx.y), vec2(-od.dpdy.x, od.dpdx.x)) / det;
+	float px_world = max(footprint * 0.7071, 1e-6);
+	// Liegen mehrere Zellen in einem Pixel, stünden die Mindestgrößen
+	// nebeneinander wie Schnee: dort blendet die Krone aus (die See wird dort
+	// ohnehin nur noch als Fläche gelesen).
+	float resolve = smoothstep(2.0, 6.0, cell / px_world);
+	if (resolve <= 0.0) {
+		return 0.0;
+	}
+	float foam = 0.0;
+	for (int y = -1; y <= 1; y++) {
+		for (int x = -1; x <= 1; x++) {
+			vec2 ci = i + vec2(float(x), float(y));
+			float cyc = t / WC_LIFE + hash21(ci + seed) * 7.0;
+			float k = floor(cyc);
+			float ph = cyc - k;
+			vec2 kk = ci + vec2(k * 1.37, k * 0.61) + seed;
+			if (hash21(kk + 3.1) > density) {
+				continue;
+			}
+			vec2 c = vec2(float(x), float(y)) + 0.15 + 0.7 * vec2(hash21(kk), hash21(kk.yx + 5.7)) - f;
+			vec2 dl = c * cell;
+			// Größen schief verteilt: viele kleine, wenige große Kronen.
+			float hr = hash21(kk + 9.3);
+			float r = radius * (0.45 + 1.8 * hr * hr * hr);
+			float e = length(vec2(dl.x / (r * 0.55), dl.y / (r * 1.5)));
+			// Aufgelöst ist eine Krone kein Oval, sondern zerrissener Schaum:
+			// Rauschen frisst den Umriss an, hinter dem Kamm zieht ein Streifen
+			// mit dem Wind (Lee-Seite, dl.x < 0).
+			float res = smoothstep(2.0, 6.0, r / px_world);
+			if (res > 0.0) {
+				vec2 nq = dl / r * 1.7 + kk * 3.1;
+				e += res * (noise2(nq) - 0.5) * 0.9;
+				float tail = length(vec2(min(dl.x, 0.0) / (r * 3.5), dl.y / (r * 0.9)));
+				e = min(e, mix(e, tail + 0.35 + 0.5 * noise2(nq * 2.3), res * smoothstep(0.0, -r, dl.x)));
+			}
+			vec2 dpx = to_px * (axis * dl.x + across * dl.y);
+			float e_px = length(dpx) / WC_MIN_PX;
+			float shape = 1.0 - smoothstep(0.5, 1.0, min(e, e_px));
+			// Kleiner als die Mindestgröße: blasser statt größer.
+			float faint = mix(1.0, clamp(r / (WC_MIN_PX * px_world), 0.0, 1.0), 0.6);
+			float env = smoothstep(0.0, 0.08, ph) * (1.0 - smoothstep(0.2, 1.0, ph)) * 0.85;
+			foam = max(foam, shape * env * faint);
+		}
+	}
+	return foam * resolve;
+}
+
+// Windfeld, Slicks und Schaumkronen an `p`.
+OpenSea open_sea_state(vec2 p, float t, float footprint, OceanDerivs od) {
+	OpenSea o;
+	vec2 axis = sea_wind_axis();
+	// Wind-Koordinaten: längs, quer.
+	vec2 l = vec2(dot(p, axis), dot(p, vec2(-axis.y, axis.x)));
+	vec2 warp = vec2(noise2(l * vec2(0.011, 0.018) + vec2(3.0, 1.0)),
+	                 noise2(l * vec2(0.011, 0.018) + vec2(7.0, 5.0))) - 0.5;
+	// Windfelder von einigen Kilometern, längs gestreckt, treiben langsam.
+	float big = sea_fbm(l * vec2(0.009, 0.015) + warp * 1.4 - vec2(t * 0.0012, 0.0));
+	// Böen: Flecken von einigen hundert Metern, ziehen mit dem Wind über das
+	// Feld; im ruhigen Feld liegen sie als einzelne raue Flecken auf glattem
+	// Wasser, im windigen als glatte Löcher.
+	float gust = 0.65 * noise2(l * vec2(0.05, 0.08) + warp * 2.0 - vec2(t * 0.015, 0.0))
+	           + 0.35 * noise2(l * vec2(0.14, 0.2) + warp * 3.0 - vec2(t * 0.03, 0.0) + 4.0);
+	o.wind = clamp(0.25 + 1.0 * smoothstep(0.32, 0.68, big) + 1.2 * (smoothstep(0.3, 0.7, gust) - 0.5), 0.0, 1.5);
+	// Slicks: Isolinien eines längs gestreckten, verzogenen Rauschens sind
+	// lange, gewundene Streifen. Breite in Rauschwerten, gemittelt über die
+	// Pixelgröße (das Rauschen ändert sich quer um ~0,12 je Einheit).
+	vec2 sq = l * vec2(0.035, 0.09);
+	sq += vec2(noise2(sq * 0.7 + 5.0), noise2(sq * 0.7 + 9.0)) * 2.2 + warp * 4.0;
+	float sn = noise2(sq + vec2(11.0, 3.0));
+	float sw = 0.035 * (0.5 + noise2(l * vec2(0.03, 0.05) + 2.0));
+	float aa = footprint * 0.15 + 1e-4;
+	float band = clamp((sw + aa - abs(sn - 0.5)) / (2.0 * aa), 0.0, 1.0);
+	band *= min(1.0, sw / aa + 0.15);
+	o.slick = band * (1.0 - smoothstep(0.45, 0.95, o.wind));
+	o.amp = mix(0.2, 1.4, smoothstep(0.05, 1.3, o.wind)) * (1.0 - 0.8 * o.slick);
+	float cap_density = smoothstep(0.4, 1.2, o.wind) * (1.0 - o.slick);
+	o.caps = max(sea_whitecaps(p, cap_density * 0.55, t, od, footprint, 0.45, 0.028, 0.0),
+	             sea_whitecaps(p, cap_density * 0.30, t + 1.3, od, footprint, 1.1, 0.05, 17.0));
+	return o;
 }
 
 OceanSurface ocean_coast(vec2 p, float h_shelf, float footprint, OceanDerivs od,
@@ -211,8 +342,18 @@ OceanSurface ocean_coast(vec2 p, float h_shelf, float footprint, OceanDerivs od,
 	vec2 swell_grad = seaward * swell_amp * profile_slope * swell_fade * ridge_clean;
 
 	// --- Windsee ------------------------------------------------------------
+	// Offene See jenseits der Brandung: Windfeld statt gleichmäßiger Böen.
+	float open_w = smoothstep(2.5, 6.0, d);
+	OpenSea sea;
+	sea.amp = 1.0;
+	sea.slick = 0.0;
+	sea.wind = 1.0;
+	sea.caps = 0.0;
+	if (open_w > 0.0) {
+		sea = open_sea_state(p, t, footprint, od);
+	}
 	float lost;
-	vec2 wind_grad = sea_wind_grad(p, footprint, t, lost);
+	vec2 wind_grad = sea_wind_grad(p, footprint, t, open_w, sea.amp, lost);
 	// Im Schutz der Küste kleinere Windsee (Lee, Brandungszone).
 	wind_grad *= mix(0.85, 1.0, smoothstep(0.0, 1.0, d));
 	vec2 grad = wind_grad + swell_grad;
@@ -283,6 +424,7 @@ OceanSurface ocean_coast(vec2 p, float h_shelf, float footprint, OceanDerivs od,
 	wash *= mix(lace * 1.1 + 0.25, 1.0, 1.0 - smoothstep(0.0, swash * 0.6 + od.fw_d, d));
 	wash *= mix(0.35, 1.0, shore_gain);
 	float foam = clamp(max(max(crest_foam * shore_gain, residual), wash), 0.0, 1.0);
+	foam = max(foam, sea.caps * open_w);
 	// Kein Schaum, wo die Sedimentfahne das Wasser trübt (Mündung).
 	float plume = inside ? sediment_plume(p) : 0.0;
 	foam *= clamp(1.0 - plume * water_ocean_surf_plume_cut, 0.0, 1.0);
@@ -352,6 +494,8 @@ OceanSurface ocean_coast(vec2 p, float h_shelf, float footprint, OceanDerivs od,
 		albedo = vec3(depth, shelf, exposure);
 	} else if (coast_debug == 5) {
 		albedo = vec3(ridge_clean, beach, 0.5 + 0.5 * seaward.x);
+	} else if (coast_debug == 7) {
+		albedo = vec3(sea.wind / 1.5, sea.slick, sea.caps) * open_w;
 	} else if (coast_debug == 6) {
 		albedo = vec3(0.5 + 0.5 * n_ws.x * 8.0, 0.5 + 0.5 * n_ws.z * 8.0, ndv);
 	}
@@ -359,7 +503,16 @@ OceanSurface ocean_coast(vec2 p, float h_shelf, float footprint, OceanDerivs od,
 	o.albedo = albedo;
 	o.normal_vs = n_vs;
 	float r0 = 0.045;
-	o.roughness = mix(sqrt(r0 * r0 + lost * 2.2), 0.55, foam);
+	float rough = sqrt(r0 * r0 + lost * 2.2);
+	// Offene See: die Rauheit folgt dem Wind. Die Windsee allein ergab
+	// GGX-Alpha um 0,02 (ein Spiegel, der den Himmel bis zum Horizont in
+	// gleichen Streifen zeigte); echte See hat bei mäßigem Wind eine
+	// Neigungsvarianz von 0,02 bis 0,05 (Cox und Munk 1954), Alpha 0,2 bis
+	// 0,3. Rauere Flecken spiegeln aus der Ferne matter, Slicks und Flauten
+	// glänzen: so werden Windfelder sichtbar.
+	float rough_open = mix(0.26, 0.5, smoothstep(0.1, 1.3, sea.wind)) * (1.0 - 0.5 * sea.slick);
+	rough = mix(rough, max(rough, rough_open), open_w);
+	o.roughness = mix(rough, 0.55, foam);
 	o.specular = mix(0.5, 0.25, foam);
 	return o;
 }
