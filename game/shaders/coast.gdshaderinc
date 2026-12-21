@@ -63,10 +63,10 @@ float coast_sample(vec2 uv) {
 // Abstand zur Küstenlinie (Welteinheiten) am Punkt `xz`.
 float coast_distance(vec2 xz) {
 	vec2 uv = xz / world_size + 0.5;
-	if (any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0)))) {
-		return coast_reach;
-	}
-	return coast_sample(uv);
+	vec2 inside = clamp(uv, vec2(0.0), vec2(1.0));
+	// Außerhalb stetig fortgesetzt (Randwert plus Weg bis zum Rand): ein
+	// Sprung auf `coast_reach` stünde über fwidth als Linie im Meer.
+	return min(coast_sample(inside) + length(uv - inside) * world_size, coast_reach);
 }
 
 // Einheitsvektor von der Küste weg (Richtung steigenden Abstands), als

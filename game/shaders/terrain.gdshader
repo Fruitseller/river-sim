@@ -1586,7 +1586,8 @@ void fragment() {
 			float reach = mix(0.015, 0.06, sandy) * (0.35 + 0.65 * coast_surge(v_xz, u_time));
 			float film = 1.0 - smoothstep(reach - coast_fw, reach + coast_fw, inland);
 			float lip = exp(-abs(inland - reach) / max(0.006, coast_fw)) * film
-			          * smoothstep(0.35, 0.7, vnoise(wp * 9.0 + vec2(u_time * 0.1, 0.0)));
+			          * smoothstep(0.35, 0.7, vnoise(wp * 9.0 + vec2(u_time * 0.1, 0.0)))
+			          * min(1.0, 0.01 / coast_fw);   // unaufgelöst nur ihr Flächenanteil
 			terr *= mix(1.0, 0.58, wet);
 			terr = mix(terr, terr * vec3(0.62, 0.78, 0.80), film * 0.8);
 			terr = mix(terr, vec3(0.88, 0.90, 0.90), lip * 0.85);
