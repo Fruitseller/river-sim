@@ -40,9 +40,20 @@ const PRESETS := {
 		"mist_opacity": 0.75,
 		# Gelände: mehr Fels und Schutt, Schnee tiefer, Wiesen trockener.
 		"look_rock": 0.55,
-		"look_snow": 0.35,
+		"look_snow": 0.5,
 		"look_dry": 0.35,
+		# Wolkenmeer im Talnebel (valley_fog.gdshader): Täler im Gebirge voll.
+		"cloud_sea": 1.0,
+		"fog_color": Color(0.98, 1.0, 1.04),
+		# Felsform der Verfeinerung (TerrainAmplifier.params): kräftiger, mit
+		# scharfen Graten, höheren Felsbändern schon an mittleren Hängen,
+		# weiterer Schranke an den Wänden und mehr Schutt am Wandfuß.
 		"rock_gain": 1.6,
+		"amplify": {
+			"rock_ridge": 0.6, "rock_band": 0.45, "rock_band_onset": 0.5,
+			"bound_up": 0.32, "bound_down": 0.40, "strength_steep": 1.6,
+			"thermal_rate": 0.08, "talus": 0.9,
+		},
 		# Wald: licht, mehr Nadelholz.
 		"open_density": 0.18,
 		"clear_cut": 0.40,

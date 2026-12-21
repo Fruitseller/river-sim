@@ -126,10 +126,12 @@ func make_valley_fog(quality: String, world_size: float, hscale: float, grid_n: 
 		mat.set_shader_parameter("hscale", hscale)
 		mat.set_shader_parameter("sea_y", sea_y)
 		mat.set_shader_parameter("fog_layer", float(i) / float(max(FOG_LAYERS - 1, 1)))
-		mat.set_shader_parameter("fog_color", FOG_COLOR)
 		mat.set_shader_parameter("fog_strength", 0.0)
 		mat.set_shader_parameter("u_time", 0.0)
 		mat.set_shader_parameter("fog_ref_dist", 100.0)
+		# Wolkenmeer und Farbe des Entwurfs (#341, scripts/LookPreset.gd).
+		mat.set_shader_parameter("cloud_sea", LookPreset.value("cloud_sea", 0.0))
+		mat.set_shader_parameter("fog_color", LookPreset.value("fog_color", FOG_COLOR))
 		mi.material_override = mat
 		fog.add_child(mi)
 		_fog_mats.append(mat)

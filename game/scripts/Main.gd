@@ -8,6 +8,7 @@ const Lighting = preload("res://scripts/Lighting.gd")
 const TerrainTiles = preload("res://scripts/TerrainTiles.gd")
 const RenderScale = preload("res://scripts/RenderScale.gd")
 const Atmosphere = preload("res://scripts/Atmosphere.gd")
+const LookPreset = preload("res://scripts/LookPreset.gd")
 const TerrainAmplifier = preload("res://scripts/TerrainAmplifier.gd")
 # Ufer und Bett unter den Bändern (Look E, #239).
 const RiverCorridor = preload("res://scripts/RiverCorridor.gd")
@@ -897,6 +898,9 @@ func _setup_scene() -> void:
 	terrain_mat.set_shader_parameter("material_enabled", render_quality != "performance")
 	# #341: Landschaftsmaterial, RS_LANDSCAPE=0 zeigt den Stand davor (A/B im selben Build).
 	terrain_mat.set_shader_parameter("landscape_v2", OS.get_environment("RS_LANDSCAPE") != "0")
+	# #341: Gelände-Stellwerte des Landschaftsentwurfs (scripts/LookPreset.gd).
+	for key in ["look_rock", "look_snow", "look_dry"]:
+		terrain_mat.set_shader_parameter(key, LookPreset.value(key, 0.0))
 	_setup_relief()
 	_setup_canopy()
 	terrain_tiles = TerrainTiles.new()
@@ -2172,6 +2176,9 @@ func _upload_overlays(frame: Dictionary) -> void:
 		# Nadelbaum-Anteil des Kronendachs (#152, HeightBands.coniferShare).
 		terrain_mat.set_shader_parameter("conifer_lo", bands[6])
 		terrain_mat.set_shader_parameter("conifer_hi", bands[7])
+		# Fels- und Schneegrenze für den Landschaftsentwurf (#341, `look_snow`).
+		terrain_mat.set_shader_parameter("band_rock_start", bands[2])
+		terrain_mat.set_shader_parameter("band_snow_start", bands[4])
 		# Wolkenbasis knapp über dem Kamm (#174 D): rockStart/rockFull.
 		Lighting.place_clouds(cloud_mats, bands[2] * hscale, bands[3] * hscale, cloud_bodies)
 
