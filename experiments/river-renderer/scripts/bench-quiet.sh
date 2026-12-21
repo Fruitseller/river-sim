@@ -5,6 +5,8 @@
 #   scripts/bench-quiet.sh <export> [rr-Argumente…]
 #
 # RR: Binärdatei (Vorgabe target/release/rr). TRIES: Versuche (Vorgabe 30).
+# Geprüft wird alle 0,2 s: ein kürzerer Fremdlauf kann als Ausreißer in p95/p99
+# durchrutschen, der Median hält.
 # Ende 0 = ungestört gemessen, 1 = nur gestörte Läufe (letzter wird gezeigt).
 set -uo pipefail
 [ $# -ge 1 ] || { echo "Aufruf: $0 <export> [rr-Argumente…]" >&2; exit 2; }
@@ -16,10 +18,10 @@ trap 'rm -f "$log"' EXIT
 others() { ps -axo pid=,comm= | awk -v own="${1:-0}" '$1 != own' | grep -ciE '/?(godot|rr|rr-[a-z0-9-]+|rc)$'; }
 for _ in $(seq 1 "${TRIES:-30}"); do
     calm=0
-    for _ in $(seq 1 600); do
+    for _ in $(seq 1 1500); do
         if [ "$(others)" = 0 ]; then calm=$((calm + 1)); else calm=0; fi
-        [ $calm -ge 3 ] && break
-        sleep 0.5
+        [ $calm -ge 2 ] && break
+        sleep 0.2
     done
     "$rr" bench "$@" >"$log" 2>&1 &
     pid=$!

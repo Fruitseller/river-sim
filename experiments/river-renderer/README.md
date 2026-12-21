@@ -64,8 +64,9 @@ scripts/motion.sh $E ausgabe/ [rr-Argumente…]     # Clips mit/ohne TAAU, Flimm
   Fenster mit Präsentation (`--vsync 1` mit VSync), `--path name` über eine
   Kamerafahrt, `--json datei` schreibt alles samt Auflösungen, Schaltern und
   VSync-Zustand. Im Fenster gibt macOS auch ohne VSync höchstens die
-  Schirmrate ab (120 Hz ≙ 8,33 ms): darunter sagt nur `gesamt` etwas über die
-  Kosten. Läuft ein Godot oder ein zweites `rr`, steht „UNTER FREMDLAST" dabei.
+  Schirmrate ab (120 Hz ≙ 8,33 ms), und die GPU taktet darunter herunter: auch
+  `gesamt` und die Pass-Zeiten sind dann gestreckt. Kosten unter 8,33 ms misst
+  nur der Offscreen-Lauf. Läuft ein Godot oder ein zweites `rr`, steht „UNTER FREMDLAST" dabei.
 - **path** fährt eine Kamerafahrt ab (s. Kamerafahrten), als Bildfolge
   `NNNN.png` (`--out`) und/oder H.264 (`--mp4`, braucht ffmpeg). `--from/--to`
   Ausschnitt in Sekunden, `--fps`, `--accumulate N` für die Referenzfahrt.
