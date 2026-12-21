@@ -1,5 +1,5 @@
-// Atmosphärenmodell der experimentellen Variante „Licht und Luft" (#341,
-// `RS_EXPERIMENT=1`): EINE Formel für Himmel (air_sky.gdshader), Luftperspektive
+// Atmosphärenmodell von „Licht und Luft" (#341,
+// Standard, `RS_AIR=0` aus): EINE Formel für Himmel (air_sky.gdshader), Luftperspektive
 // und Wolken (air/pass.glsl). Der Himmel ist dieselbe Streuung wie die Luft vor
 // dem Gelände, nur über den ganzen Strahl: so geht die Ferne ohne Kante in
 // den Himmel über.

@@ -1,5 +1,5 @@
-// Himmel der experimentellen Variante „Licht und Luft" (#341,
-// `RS_EXPERIMENT=1`): dieselbe Streuung wie die Luftperspektive
+// Himmel von „Licht und Luft" (#341,
+// Standard, `RS_AIR=0` aus): dieselbe Streuung wie die Luftperspektive
 // (air_model.gdshaderinc), über den ganzen Strahl gerechnet, statt eines
 // gemalten Verlaufs. Zenit tiefblau, Horizont hell, zur Sonne hin der warme
 // Hof des Dunsts, dazu die Sonnenscheibe.

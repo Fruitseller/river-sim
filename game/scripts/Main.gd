@@ -591,8 +591,8 @@ const ForestTrees = preload("res://scripts/ForestTrees.gd")
 ## die Schattenkaskaden wie vorher (A/B im selben Build).
 const SunBake = preload("res://scripts/SunBake.gd")
 var sun_bake: Node
-## Experimentelle Variante „Licht und Luft" (#341, `RS_EXPERIMENT=1`,
-## scripts/Air.gd): Himmelskarte, Luft-Pass und Kumulus. Ohne Schalter `null`.
+## „Licht und Luft" (#341, scripts/Air.gd): Himmelskarte, Luft-Pass und
+## Kumulus. `null` mit `RS_AIR=0`, in `performance` und ohne RenderingDevice.
 const Air = preload("res://scripts/Air.gd")
 var air: Node
 const CoastField = preload("res://scripts/CoastField.gd")
@@ -1033,7 +1033,7 @@ func _setup_scene() -> void:
 				(sim.heightCeiling() - sea) * hscale):
 			sun_bake.queue_free()
 			sun_bake = null
-	if Lighting.experiment(render_quality) and Air.available():
+	if Lighting.air(render_quality) and Air.available():
 		var air_mats: Array[ShaderMaterial] = []
 		air_mats.assign(water_mats)
 		if corridor != null:

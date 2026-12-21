@@ -1,6 +1,6 @@
 extends CompositorEffect
-## Luft-Pass der experimentellen Variante „Licht und Luft" (#341,
-## `RS_EXPERIMENT=1`): führt shaders/air/pass.glsl je Bild über Farbe und
+## Luft-Pass von „Licht und Luft" (#341,
+## Standard, `RS_AIR=0` aus): führt shaders/air/pass.glsl je Bild über Farbe und
 ## Tiefe der 3D-Szene aus (nach den transparenten Flächen, vor Tiefenschärfe,
 ## Tonemapping und Hochskalierung). Besitzer ist scripts/Air.gd: der legt
 ## Shader, Texturen und Werte an; dieser Effekt bindet sie nur an die Puffer
