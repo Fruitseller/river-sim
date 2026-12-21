@@ -12,13 +12,25 @@ use crate::switches::Switch;
 
 pub const SWITCHES: &[Switch] = &[
     Switch { name: "terrain", default: 1.0, doc: "Gelände zeichnen" },
-    Switch { name: "terrain_px", default: 7.0, doc: "Längste Kante der Gelände-Dreiecke in Pixeln (räumlich); Vertexabstand im Mittel das 0,6-fache" },
+    Switch {
+        name: "terrain_px",
+        default: 7.0,
+        doc: "Längste Kante der Gelände-Dreiecke in Pixeln (räumlich); Vertexabstand im Mittel das 0,6-fache",
+    },
     Switch { name: "terrain_morph", default: 1.0, doc: "LOD-Morph (0 = Kacheln springen)" },
-    Switch { name: "surface_rock", default: 1.0, doc: "Fels: Verschiebung im Raum (Bänke, Klüfte, Bruchflächen), Stärke" },
+    Switch {
+        name: "surface_rock",
+        default: 1.0,
+        doc: "Fels: Verschiebung im Raum (Bänke, Klüfte, Bruchflächen), Stärke",
+    },
     Switch { name: "surface_shell", default: 1.0, doc: "Fels-Feinform: Strahl durch die Schale, Haarrisse" },
     Switch { name: "surface_material", default: 1.0, doc: "Material aus den Feldern (0 = Makrofarbe des Exports)" },
     Switch { name: "surface_micro", default: 1.0, doc: "Mikrostruktur aus Scans und Rauschen" },
-    Switch { name: "surface_debug", default: 0.0, doc: "Albedo: 1 Fels, 2 Schutt/Abfluss, 3 Bankhärte, 4 Schnee/Sand, 5 LOD-Kacheln" },
+    Switch {
+        name: "surface_debug",
+        default: 0.0,
+        doc: "Albedo: 1 Fels, 2 Schutt/Abfluss, 3 Bankhärte, 4 Schnee/Sand, 5 LOD-Kacheln",
+    },
 ];
 
 /// Höchste Abweichung der gezeichneten Fläche von der Sim-Höhe (Welt-Y).
@@ -102,8 +114,11 @@ fn bindings(init: &PassInit) -> anyhow::Result<(wgpu::BindGroupLayout, wgpu::Bin
         wgpu::BindGroupEntry { binding: 23, resource: wgpu::BindingResource::Sampler(&sampler) },
         wgpu::BindGroupEntry { binding: 24, resource: wgpu::BindingResource::TextureView(&clouds) },
     ]);
-    let group = device
-        .create_bind_group(&wgpu::BindGroupDescriptor { label: Some("terrain"), layout: &layout, entries: &entries });
+    let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("terrain"),
+        layout: &layout,
+        entries: &entries,
+    });
     Ok((layout, group))
 }
 
@@ -137,8 +152,7 @@ impl TerrainPass {
         .build(device);
 
         let w = &init.scene.manifest.world;
-        let heights: Vec<f32> =
-            init.scene.buffer("heights")?.f32s()?.into_iter().map(|h| h * w.height_scale).collect();
+        let heights: Vec<f32> = init.scene.buffer("heights")?.f32s()?.into_iter().map(|h| h * w.height_scale).collect();
         let (verts, idx) = lod::patch();
         Ok(TerrainPass {
             pipeline,

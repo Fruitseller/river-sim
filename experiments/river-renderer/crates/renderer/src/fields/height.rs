@@ -87,8 +87,7 @@ impl HeightField {
             ];
             if let Some(second) = src.get(1) {
                 layout.push(frame::tex_entry(3, float));
-                entries
-                    .push(wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(second) });
+                entries.push(wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(second) });
             }
             let layout = device
                 .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some(entry), entries: &layout });

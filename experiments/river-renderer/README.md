@@ -64,7 +64,8 @@ RR_EXPORT_ROOT=…/exports scripts/shots.sh ausgabe/ [rr-Argumente…]   # Abgab
   Merkmalsbilder mit.
 
 Schalter (`--set name=wert`, im Viewer per Taste; Liste druckt jeder Lauf):
-`jitter height_res terrain terrain_grid rivers corridor vegetation veg_meadow
+`jitter height_res surface_godot surface_synth surface_talus terrain terrain_px terrain_morph
+surface_rock surface_shell surface_material surface_micro surface_debug rivers corridor vegetation veg_meadow
 veg_size veg_symbol veg_thin veg_lod veg_fade veg_wind veg_ao veg_debug sun sky_light debug_view
 sea lakes sun_disk exposure tonemap`, Licht und Luft s. u. `debug_view`: 1 Albedo,
 2 Normale, 3 Tiefe, 4 Klasse, 5 Rauheit, 6 Bewegung (|Pixel| / 16), 7 Sonnen-
@@ -159,7 +160,8 @@ shaders/fields, shaders/passes/<name>   WGSL je Feld-Erzeuger bzw. Pass
    `init.fields.register("name", Field::new(textur, rect))`. In WGSL `sim_uv(xz)` für
    Raster der Sim-Abdeckung, sonst `world_to_field_uv(xz, rect)`.
 5. **Geländehöhe** nur über `common/surface.wgsl`: `surface_height(xz)`, `surface_normal(xz)`,
-   `*_lod`, `height_minmax`. Wer verfeinert, ersetzt `cs_base` in `shaders/fields/height.wgsl`.
+   `*_lod`, `height_minmax`. Verfeinert wird in `shaders/fields/synth.wgsl`, letzter
+   Schritt ist `channel_carve` (`common/channel.wgsl`).
 6. **G-Buffer** nur über `gbuffer_pack(geo_surface(welt, normale, albedo, rauheit, CLASS_…))`
    (bewegte Geometrie setzt `world_prev`) und `gbuffer_load(pixel)`, `motion_at`, `depth_at`,
    `color_at`. Neue Klasse: Zeile in `CLASSES` (`targets.rs`). Licht und Luft: § Licht und Luft.
@@ -204,6 +206,31 @@ Welt stehen ortsfest in EINEM Puffer; die Kamera wählt nur aus.
 Prüfen: `--set debug_view=1 --set veg_ao=0 --set veg_debug=1` (Art), `2` (Alter), `3`
 (Rang). `rr sweep … --arc 0 --zoom 1 --ramp veg_lod=1:1.35` zeigt nur LOD-Wechsel.
 
+## Oberfläche (Gelände, Fels, Material)
+
+| Baustein | Ort | Schalter |
+| --- | --- | --- |
+| Geometrie-LOD: Halbierung der längsten Kante mit räumlichem, gesättigtem Maß (rissfrei, Morph) | `passes/terrain/lod.rs` | `terrain_px` (längste Kante in Pixeln), `terrain_morph` |
+| Höhen-Synthese 512² → 4096²: Abfluss ab `sim_area`, Abtrag ab Mindest-Einzugsgebiet, Härte aus der Schichtfolge, Mittel an die Sim gebunden | `fields/synth.{rs,wgsl}` | `surface_synth` (Stärke), `surface_talus` (Schuttkegel); Vergleich `surface_godot` |
+| Fels als räumliche Verschiebung: Bänke (`sim_lithBed`), Pfeiler, Klüfte, Bruchflächen; Strahl durch die Schale | `common/{strata,geology}.wgsl`, `passes/terrain/terrain.wgsl` | `surface_rock`, `surface_shell` |
+| Material Makro → Meso → Mikro, Scans mit Hex-Tiling, durch ihr Mittel geteilt | `passes/terrain/{material,shore,fields}.wgsl`, `scans.rs`, `clouds.rs` | `surface_material`, `surface_micro`, `surface_debug` 1–5 |
+
+- **Abweichung vom Entwurf:** kein CDLOD. Dessen Stufe hängt am waagrechten Abstand,
+  an Wänden (dem Fels) stünden die Vertices bis viermal zu weit; Begründung im Kopf von `lod.rs`.
+- **Farbraum:** `color` kommt als Unorm an. Godots `color_tex` trägt kein `source_color`,
+  der Shader liest die Bytes dort linear.
+- **Feld-Abhängigkeiten:** `height`, `height_minmax`, `terrain_maps` hängen zur Laufzeit nur an
+  `fields::height::DEPENDS`. Alle anderen `surface_*`/`terrain_*` wirken nur beim Zeichnen.
+- **Ufer:** `shore.wgsl` ist die eine Stelle, die Kies und Nässe bestimmt. Sie liest das
+  Übergangsfeld `surface_bank` (`fields/bank.rs`, aus den Band-Stationen); mit `channel` und
+  `water_level` entfällt es samt Datei.
+- **Flags im G-Buffer** (Gelände, Klassen `terrain`/`rock`): 1 nass, 2 Schnee, 4 blankes Eis, 8 locker.
+- **Bindung an die Sim** prüft `RR_GPU_TESTS=1 cargo test --test gpu synthesis`, mit
+  `RR_TEST_EXPORT=<ordner>` auch gegen einen Export (druckt die Abweichungen).
+- Scans: `game/assets/materials/` (CC0, MANIFEST dort), anderer Ordner über `RR_MATERIALS`.
+- Schichtdicke und Provinz-Anteil der Lithologie stehen als Konstanten in `strata.wgsl`
+  (Produktionswerte aus `sim.config`); der Loader reicht sie noch nicht durch.
+
 ## Kameratreue (gemessen 2026-12-21)
 
 Godot: rechtshändig, +Y oben, Blick entlang −Z, vertikales fov. `Camera` nimmt
@@ -236,15 +263,11 @@ pollster 1.0.3, anyhow 1.0.105. Toolchain: Rust 1.100, Edition 2024.
 
 ## Offene Punkte
 
-- Platzhalter: Meer ohne Struktur, glattes Gelände ohne Verfeinerung, Himmel ohne
-  Wolken.
-- `color` wird als sRGB gelesen (EXPORT_FORMAT), Godots Terrain-Shader liest dieselben
-  Bytes ohne `source_color` als linear. Fels ist dadurch hier sehr dunkel.
+- Platzhalter: Meer ohne Struktur, Himmel ohne Wolken.
 - Fluss-Bänder und Korridor liegen teils unter der Geländefläche (Godot schreibt die
   Tiefe auf dem Deckel, `ribbon_profile`), daher ausgefranste Ufer und fehlende Altarme.
   Raster-Zubringer (`water`) fehlen ganz.
 - `gb_motion` kennt das Forward-Wasser nicht: dort steht die Bewegung des Grunds.
-- Das Geländegitter zeichnet immer alle Kacheln (kein LOD, kein Culling).
 - Vegetation: kein Verdeckungs-Culling, `crown` wird auch bei stehender Kamera neu
   gerechnet; `veg_ao` steckt in der Albedo und dämpft damit auch die Sonne.
 - `rr path` ist nur ein Kreis um den Blickpunkt.

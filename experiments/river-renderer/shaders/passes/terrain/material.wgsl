@@ -305,7 +305,7 @@ fn gravel(g: GroundPoint, grain: f32) -> Layer {
     let xz = g.base.xz;
     let lens = cloud(xz * 3.1 + 1.7, 3.1);
     let k = clamp(grain + 1.1 * (lens - 0.5), 0.0, 1.0);
-    let sand_c = vec3<f32>(0.430, 0.352, 0.235);
+    let sand_c = vec3<f32>(0.390, 0.330, 0.236);
     let stone_c = vec3<f32>(0.300, 0.280, 0.245);
     var sand = Layer(sand_c, vec3<f32>(0.0), 0.9, 0.35);
     var stone = Layer(stone_c, vec3<f32>(0.0), 0.8, 0.6);
@@ -321,7 +321,7 @@ fn gravel(g: GroundPoint, grain: f32) -> Layer {
         stone.height = mix(a.height, b.height, t);
         sand.height = 0.32 + 0.1 * s.height;
     }
-    return over(sand, stone, smoothstep(0.18, 0.55, k), 4.0);
+    return over(sand, stone, smoothstep(0.05, 0.60, k), 1.8);
 }
 
 fn snow(g: GroundPoint, ice: f32) -> Layer {

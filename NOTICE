@@ -18,7 +18,8 @@ required; listed for provenance):
   SHA-256 in game/assets/materials/MANIFEST.md)
 
 The compute shaders in game/shaders/amplify/ (terrain amplification, driven
-by game/scripts/TerrainAmplifier.gd) adapt the erosion, thermal and
+by game/scripts/TerrainAmplifier.gd) and
+experiments/river-renderer/shaders/fields/synth.wgsl adapt the erosion, thermal and
 deposition passes of "Terrain Amplification using Multi-scale Erosion"
 (https://github.com/H-Schott/MultiScaleErosion), which is distributed under
 the MIT License:

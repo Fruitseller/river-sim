@@ -23,7 +23,7 @@ const PILLAR_CELL: f32 = 1.75;
 const JOINT_CELL: f32 = 0.66;
 const FACET_CELL: f32 = 0.55;
 // Größter Vorsprung nach außen.
-const ROCK_REACH: f32 = 0.36;
+const ROCK_REACH: f32 = 0.42;
 
 // Örtliche Eingänge, je Vertex bzw. Pixel einmal gelesen.
 struct RockSite {
@@ -230,13 +230,13 @@ fn rock_form(p: vec3<f32>, site: RockSite, soft: f32) -> RockForm {
     // Vorsprung der Bank; Übergang zur Nachbarbank an der Fuge.
     // Entlang der Bank mal scharfe Leiste, mal gerundet und niedrig.
     let strike = 0.6 * vnoise(p.xz * 0.85 + round(b) * 2.3) + 0.4 * vnoise(p.xz * 3.1 + round(b) * 4.1);
-    let contrast = mix(1.0, 0.30, massive) * mix(-0.1, 1.55, smoothstep(0.2, 0.8, strike));
+    let contrast = mix(1.0, 0.30, massive) * mix(0.55, 1.75, smoothstep(0.25, 0.75, strike));
     let near_up = upper - b < b - lower;
     let k2 = select(k - 1.0, k + 1.0, near_up);
     let border = select(lower, upper, near_up);
     let own = bed_ledge(k, site, contrast, block);
     let other = bed_ledge(k2, site, contrast, block);
-    let hw = max(mix(0.45, 0.10, smoothstep(0.40, 0.70, strike)), 0.9 * soft / thick);
+    let hw = max(mix(0.26, 0.09, smoothstep(0.35, 0.60, strike)), 2.2 * soft / thick);
     let t = ramp_d(b, border, hw);   // 0 unter der Fuge, 1 darüber
     let above = select(own, other, near_up);
     let below = select(other, own, near_up);

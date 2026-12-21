@@ -111,7 +111,9 @@ fn cs_static(@builtin(global_invocation_id) id: vec3<u32>) {
     // Bewuchs hält Boden, der kriecht: runde Rücken. Fels kriecht nicht.
     let m = textureSampleLevel(t2, samp_linear, uv, 0.0);
     let soil = clamp(1.0 - 1.4 * m.g - m.b, 0.0, 1.0) * (1.0 - smoothstep(1.2, 2.2, slope));
-    textureStore(o_rgba16, id.xy, vec4<f32>(free, slope, n, soil));
+    // Abschnitte ohne Rinnen: Hänge derselben Neigung sind nicht überall zerfurcht.
+    let cut = mix(0.12, 1.0, smoothstep(0.40, 0.58, fbm(xz * 0.62 + 27.0, 2)));
+    textureStore(o_rgba16, id.xy, vec4<f32>(free * cut, slope, n, soil));
 }
 
 // Anfang der gröbsten Stufe: t0 = base, t1 = sim_area.
@@ -151,6 +153,9 @@ fn cs_refine(@builtin(global_invocation_id) id: vec3<u32>) {
     // Durchfluss, keine Fläche: halber Querschnitt je feinem Texel.
     textureStore(o_rgba16, id.xy, vec4<f32>(s.r * 0.5, 0.0, s.b * 0.5, 0.0));
 }
+
+// Mindest-Einzugsgebiet je Breite, ab dem eine Rinne beginnt (Welteinheiten).
+const CHANNEL_ONSET: f32 = 0.55;
 
 // Ein Schritt. t0 = Höhe, t1 = Fluss, t2 = fest, t3 = sim_lithBed, t4 = sim_lithProvince.
 // par.a: x Abtrag, y Abfluss-Exponent, z Verteil-Exponent, w Deckel des Abflusses
@@ -218,7 +223,11 @@ fn cs_step(@builtin(global_invocation_id) id: vec3<u32>) {
 
     let k = par.a.x * sw(SW_SURFACE_SYNTH) * st.r * exp2(-par.b.w * hard + 5.0 * (st.b - 0.5));
     let drop = max(h - lowest, 1e-7);
-    let want = k * pow(stream, par.a.y) * min(steepest, 1.6);
+    // Gerinne-Beginn: erst ab einem Mindest-Einzugsgebiet je Breite schneidet Wasser
+    // ein (Montgomery & Dietrich 1988). Ohne Schwelle gräbt jedes Rinnsal, und die
+    // Hänge werden zu Kämmen gleicher Zähne; mit ihr bleiben Flächen stehen.
+    let onset = pow(CHANNEL_ONSET * texel * mix(0.5, 1.8, st.b), par.a.y);
+    let want = k * max(pow(stream, par.a.y) - onset, 0.0) * min(steepest, 1.6);
     // Weich gesättigt bei der halben Stufe zum tiefsten Nachbarn.
     let cut = 0.5 * drop * (1.0 - exp(-2.0 * want / drop));
     // Was die Transportkraft übersteigt, bleibt liegen (Hangfuß, Mulde).
@@ -268,7 +277,7 @@ fn cs_blur(@builtin(global_invocation_id) id: vec3<u32>) {
 fn cs_bind(@builtin(global_invocation_id) id: vec3<u32>) {
     let uv = (vec2<f32>(id.xy) + 0.5) / vec2<f32>(textureDimensions(t0));
     let h = textureLoad(t0, id.xy, 0).rg;
-    let d = textureSampleLevel(t1, samp_linear, uv, 0.0).r * smoothstep(0.0, 0.2, textureLoad(t3, id.xy, 0).r);
+    let d = textureSampleLevel(t1, samp_linear, uv, 0.0).r * smoothstep(0.0, 0.03, textureLoad(t3, id.xy, 0).r);
     let base = textureLoad(t2, id.xy, 0).r;
     let up = max(h.x - d - base, 0.0);
     let trim = d + up - par.a.x * tanh(up / par.a.x);

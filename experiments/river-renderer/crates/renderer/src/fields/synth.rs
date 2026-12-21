@@ -12,7 +12,11 @@ use crate::frame::{self, PassInit, storage_entry, tex_entry};
 use crate::switches::Switch;
 
 pub const SWITCHES: &[Switch] = &[
-    Switch { name: "surface_synth", default: 1.0, doc: "Höhen-Synthese (0 = Sim-Fläche bikubisch), Stärke des Abtrags" },
+    Switch {
+        name: "surface_synth",
+        default: 1.0,
+        doc: "Höhen-Synthese (0 = Sim-Fläche bikubisch), Stärke des Abtrags",
+    },
     Switch { name: "surface_talus", default: 1.0, doc: "Schuttkegel am Wandfuß, Höhe" },
 ];
 
@@ -114,15 +118,14 @@ impl Builder<'_> {
         let mut entries: Vec<_> = inputs
             .iter()
             .enumerate()
-            .map(|(k, v)| wgpu::BindGroupEntry {
-                binding: k as u32,
-                resource: wgpu::BindingResource::TextureView(v),
-            })
+            .map(|(k, v)| wgpu::BindGroupEntry { binding: k as u32, resource: wgpu::BindingResource::TextureView(v) })
             .collect();
-        entries.extend(out_views.iter().zip(&slots).map(|(v, s)| wgpu::BindGroupEntry {
-            binding: *s,
-            resource: wgpu::BindingResource::TextureView(v),
-        }));
+        entries.extend(
+            out_views
+                .iter()
+                .zip(&slots)
+                .map(|(v, s)| wgpu::BindGroupEntry { binding: *s, resource: wgpu::BindingResource::TextureView(v) }),
+        );
         entries.push(wgpu::BindGroupEntry { binding: 14, resource: buffer.as_entire_binding() });
         let group =
             device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some(entry), layout, entries: &entries });
@@ -136,7 +139,7 @@ impl Synth {
         let mut b = Builder { init, module, pipelines: Vec::new(), steps: Vec::new() };
         let view = |t: &wgpu::Texture| t.create_view(&Default::default());
         let none = [0.0f32; 8];
-            let w = &init.scene.manifest.world;
+        let w = &init.scene.manifest.world;
         let edge = w.n as f32 * w.cell;
 
         let sim = upload(init, "synth sim", F::R32Float, bytemuck::cast_slice(&filtered_heights(init.scene)?));
@@ -164,9 +167,12 @@ impl Synth {
             // Abfluss-Deckel: Hauptflüsse schneidet nicht die Synthese ein.
             let cap = 3.0f32;
             match &prev {
-                None => {
-                    b.run("cs_ingest", &[&view(&base), &area], &[&h[0], &f[0]], [0.0, 0.0, 0.0, cap, 0.0, 0.0, 0.0, 0.0])
-                }
+                None => b.run(
+                    "cs_ingest",
+                    &[&view(&base), &area],
+                    &[&h[0], &f[0]],
+                    [0.0, 0.0, 0.0, cap, 0.0, 0.0, 0.0, 0.0],
+                ),
                 Some((ph, pf, pb)) => {
                     b.run("cs_refine", &[ph, pf, pb, &view(&base)], &[&h[0], &f[0]], none);
                 }

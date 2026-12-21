@@ -83,7 +83,7 @@ Gruppe 4 (`fields/light/`) und werden nur über `common/light.wgsl`, `sky.wgsl` 
 1. Feld-Stufen (Compute, bei Szenenwechsel bzw. amortisiert): Höhen-Verfeinerung
    mit Geologie, eingeschnittenes Bett, Materialfelder, Strömungsfeld,
    Höhen-Pyramide (min/max) für Strahlen, Himmels- und Gelände-GI.
-2. Sichtbarkeit: G-Buffer (Gelände als Quadtree-Kacheln mit Verschiebung im
+2. Sichtbarkeit: G-Buffer (Gelände als Kacheln aus Kantenhalbierung mit Verschiebung im
    Vertex-Shader, Fels mit Vektor-Verschiebung, Vegetation GPU-instanziert).
 3. Licht: Sonne aus der Schattenhöhen-Klammer (Weltfeld), Kronen als Dichtefeld, nah
    Schattenkarte der Bäume; Himmel und Abpraller aus den GI-Feldern.

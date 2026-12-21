@@ -95,8 +95,7 @@ impl Lod {
                 + (h(i, j + 1) * (1.0 - fx) + h(i + 1, j + 1) * fx) * fz
         };
         let step = (n - 1) as f32 / GRID as f32;
-        let h: Vec<f32> =
-            (0..side * side).map(|k| at((k % side) as f32 * step, (k / side) as f32 * step)).collect();
+        let h: Vec<f32> = (0..side * side).map(|k| at((k % side) as f32 * step, (k / side) as f32 * step)).collect();
         let edge = (n - 1) as f32 * w.cell;
         let dx = edge / GRID as f32;
         let mut data = vec![[1.0f32, 0.0, 0.0]; side * side];
@@ -377,7 +376,8 @@ mod tests {
             leaves
                 .iter()
                 .filter(|l| {
-                    let c = lod.world([(l.v[0][0] + l.v[1][0] + l.v[2][0]) / 3.0, (l.v[0][1] + l.v[1][1] + l.v[2][1]) / 3.0]);
+                    let c = lod
+                        .world([(l.v[0][0] + l.v[1][0] + l.v[2][0]) / 3.0, (l.v[0][1] + l.v[1][1] + l.v[2][1]) / 3.0]);
                     c[0] > lo && c[0] < hi && c[1].abs() < 8.0
                 })
                 .count()
