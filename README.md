@@ -12,8 +12,8 @@ Verlauf, und kleine Eingriffe können sich über Jahrtausende auswirken.
 ![Aktuelle Inselansicht mit Gebirgen, Wäldern und mäandrierenden Flüssen](docs/screenshots/readme-island.jpg)
 
 Dieselbe Insel nach 20.000 simulierten Jahren aus der Nähe: Der Hauptfluss
-schlängelt sich durch seine Aue, abgeschnittene Schlingen bleiben als Altarme
-liegen, dahinter der verschneite Gebirgskamm.
+schlängelt sich mit Kiesbänken durch seine bewaldete Aue, daneben ein See,
+dahinter die Felswände des Gebirges.
 
 ![Mäandrierender Fluss in seiner Aue vor dem Gebirgskamm](docs/screenshots/readme-meander.jpg)
 
