@@ -17,6 +17,13 @@
 //! liegt. Beide Dreiecke an der Kante fragen denselben Punkt und kommen zum
 //! selben Schluss; ein geteilter Nachfahre erzwingt geteilte Vorfahren.
 //!
+//! Kein Springen: ein frisch geteiltes Blatt sieht erst aus wie sein Elter und
+//! verformt sich dann (`Leaf::morph`). Seine neuen Mikro-Vertices (i + j ungerade)
+//! liegen auf den Hypotenusen-Mitten der Mikro-Dreiecke des Elters und wandern
+//! von deren Sehne auf die Fläche. Rissfrei: beide Seiten einer Kante hängen am
+//! selben Teilungspunkt, und ein feinerer Nachbar entsteht erst, wenn dessen Maß
+//! um √2 über der Schwelle liegt; da ist der Morph (Ende bei `MORPH_END`) fertig.
+//!
 //! Ein Blatt zeichnet `SEG`² Dreiecke. Koordinaten sind ganze Zahlen (Vielfache
 //! von `SEG`), gemeinsame Kanten liefern damit bitgleiche Vertices.
 
@@ -38,7 +45,13 @@ pub const MAX_LEAVES: usize = 1 << 16;
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct Leaf {
     pub v: [[f32; 2]; 3],
+    /// Morph 0 (wie der Elter) … 1 (fertig); Schenkel, entlang dem die Nachbarn
+    /// des Elters liegen: 0 = zu Ecke 1, 1 = zu Ecke 2.
+    pub morph: [f32; 2],
 }
+
+/// Verhältnis Maß ÷ Schwelle, bei dem der Morph fertig ist; < √2 (s. o.).
+const MORPH_END: f32 = 1.38;
 
 type P = [i32; 2];
 
@@ -177,8 +190,8 @@ impl Lod {
         };
         let e = GRID as i32 * SUB;
         let root = [f32::INFINITY, -1e9, 1e9];
-        walk.visit([[0, e], [0, 0], [e, e]], 0, root);
-        walk.visit([[e, 0], [e, e], [0, 0]], 0, root);
+        walk.visit([[0, e], [0, 0], [e, e]], 0, root, [1.0, 0.0]);
+        walk.visit([[e, 0], [e, e], [0, 0]], 0, root, [1.0, 0.0]);
         walk.out
     }
 
@@ -190,7 +203,7 @@ impl Lod {
 impl Walk<'_> {
     /// Dreieck (Scheitel, a, b) mit längster Kante ab. `up`: Daten des Elters
     /// für Kanten unterhalb des Gitters.
-    fn visit(&mut self, t: [P; 3], depth: u32, up: [f32; 3]) {
+    fn visit(&mut self, t: [P; 3], depth: u32, up: [f32; 3], morph: [f32; 2]) {
         let [c, a, b] = t;
         let m = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
         let d = if m[0] % SUB == 0 && m[1] % SUB == 0 {
@@ -202,7 +215,9 @@ impl Walk<'_> {
             return;
         }
         let hyp = (((a[0] - b[0]) as f32).powi(2) + ((a[1] - b[1]) as f32).powi(2)).sqrt() * self.lod.unit;
-        if depth < self.max_depth && hyp * d[0] > self.limit * self.distance(m, hyp, d) {
+        let ratio = hyp * d[0] / (self.limit * self.distance(m, hyp, d));
+        if depth < self.max_depth && ratio > 1.0 {
+            let t = ((ratio - 1.0) / (MORPH_END - 1.0)).min(1.0);
             // Das nähere Kind zuerst (grob vorne nach hinten).
             let kids = [[m, c, a], [m, b, c]];
             let near = |p: P| {
@@ -211,10 +226,11 @@ impl Walk<'_> {
             };
             let order = if near(a) <= near(b) { [0, 1] } else { [1, 0] };
             for k in order {
-                self.visit(kids[k], depth + 1, d);
+                // [m, c, a]: Elter-Nachbarn entlang m→a (Ecke 2); [m, b, c]: entlang m→b (Ecke 1).
+                self.visit(kids[k], depth + 1, d, [t, [1.0, 0.0][k]]);
             }
         } else if self.out.len() < MAX_LEAVES {
-            self.out.push(Leaf { v: t.map(|p| [p[0] as f32, p[1] as f32]) });
+            self.out.push(Leaf { v: t.map(|p| [p[0] as f32, p[1] as f32]), morph });
         }
     }
 
@@ -320,6 +336,34 @@ mod tests {
             let [ax, az, bx, bz] = k.map(f32::from_bits);
             let on_border = (ax == bx && border(ax)) || (az == bz && border(az));
             assert!(count == 0 || on_border, "Kante ({ax}, {az})–({bx}, {bz}) ohne Gegenstück");
+        }
+    }
+
+    /// Grenzt eine Hypotenuse an einen Schenkel, ist das Schenkel-Blatt gröber und
+    /// sein Morph muss fertig sein; Schenkel an Schenkel tragen denselben Morph.
+    #[test]
+    fn morph_agrees_across_edges() {
+        let eye = Vec3::new(3.0, 30.0, -5.0);
+        let leaves = lod().select(eye, camera(eye, eye - Vec3::new(0.0, 1.0, 0.001)), 4.0, 2e-3);
+        let mut edges: HashMap<[u32; 4], Vec<(bool, f32)>> = HashMap::new();
+        let mut moving = 0;
+        for l in &leaves {
+            moving += (l.morph[0] < 1.0) as u32;
+            for (a, b, hyp) in [(0, 1, false), (0, 2, false), (1, 2, true)] {
+                let mut k = [l.v[a].map(f32::to_bits), l.v[b].map(f32::to_bits)];
+                k.sort();
+                edges.entry([k[0][0], k[0][1], k[1][0], k[1][1]]).or_default().push((hyp, l.morph[0]));
+            }
+        }
+        assert!(moving > 50, "{moving}");
+        for e in edges.values().filter(|e| e.len() == 2) {
+            let [(h0, m0), (h1, m1)] = [e[0], e[1]];
+            match (h0, h1) {
+                (false, false) => assert_eq!(m0, m1),
+                (true, false) => assert_eq!(m1, 1.0),
+                (false, true) => assert_eq!(m0, 1.0),
+                (true, true) => {}
+            }
         }
     }
 

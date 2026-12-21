@@ -113,7 +113,7 @@ fn every_export_field_binds() {
 
 #[test]
 fn height_field_interpolates_and_minmax_bounds() {
-    let Some(mut t) = rig("hoehe", &[]) else { return };
+    let Some(mut t) = rig("hoehe", &["surface_synth=0"]) else { return };
     let camera = t.camera;
     t.frame(&camera);
     let res = 256usize;
@@ -303,6 +303,73 @@ fn light_terms_switch_independently() {
     for off in ["sun=0", "sky_light=0", "gi_bounce=0"] {
         let part = mean(&[off]).unwrap();
         assert!(part < full - 0.05, "{off}: {part} gegen {full}");
+    }
+}
+
+/// Die Synthese bleibt an die Sim gebunden: Mittel über 16×16 Zellen, dazu
+/// Küste (Vorzeichen gegen den Meeresspiegel an jeder Zelle). Mit
+/// `RR_TEST_EXPORT=<ordner>` zusätzlich gegen einen echten Export, mit Zahlen.
+#[test]
+fn synthesis_stays_bound_to_the_sim() {
+    let Some(small) = rig("synthese", &[]) else { return };
+    let mut rigs = vec![small];
+    if let Some(dir) = std::env::var_os("RR_TEST_EXPORT") {
+        let scene = scene::Scene::load(dir).unwrap();
+        let camera = Camera::from_scene(&scene.manifest.camera);
+        let gpu = Gpu::headless().unwrap();
+        let dir = renderer::default_shader_dir();
+        let r = Renderer::new(&gpu, scene, renderer::default_switches(), &dir, Offscreen::FORMAT, SIZE).unwrap();
+        let off = Offscreen::new(&gpu.device, SIZE);
+        rigs.push(Rig { gpu, r, off, camera });
+    }
+    for t in &mut rigs {
+        let camera = t.camera;
+        t.frame(&camera);
+        let field = t.r.fields().get("height").unwrap().texture;
+        let (res, h) = (field.width() as usize, read_f32(&t.gpu, &field, 0, 1));
+        let w = t.r.scene().manifest.world.clone();
+        let sim = t.r.scene().buffer("heights").unwrap().f32s().unwrap();
+        let sea = w.sea_level * w.height_scale;
+        // Feldhöhe an der Zellmitte, bilinear wie im Shader.
+        let at = |k: usize| {
+            let c = |v: usize| ((v as f32 + 0.5) / w.n as f32 * res as f32 - 0.5).max(0.0);
+            let (x, y) = (c(k % w.n), c(k / w.n));
+            let (i, j) = ((x as usize).min(res - 2), (y as usize).min(res - 2));
+            let (fx, fy) = (x - i as f32, y - j as f32);
+            let r = |j: usize| h[j * res + i] * (1.0 - fx) + h[j * res + i + 1] * fx;
+            r(j) * (1.0 - fy) + r(j + 1) * fy
+        };
+        let d: Vec<f32> = (0..w.n * w.n).map(|k| at(k) - sim[k] * w.height_scale).collect();
+        let flipped = (0..d.len())
+            .filter(|&k| {
+                let s = sim[k] * w.height_scale - sea;
+                s.abs() > 0.02 && (s > 0.0) != (s + d[k] > 0.0)
+            })
+            .count();
+        let mut windows: Vec<f32> = Vec::new();
+        for bj in 0..w.n / 16 {
+            for bi in 0..w.n / 16 {
+                let sum: f32 = (0..256).map(|q| d[(bj * 16 + q / 16) * w.n + bi * 16 + q % 16]).sum();
+                windows.push((sum / 256.0).abs());
+            }
+        }
+        windows.sort_by(f32::total_cmp);
+        let mean = d.iter().sum::<f32>() / d.len() as f32;
+        let mut a: Vec<f32> = d.iter().map(|v| v.abs()).collect();
+        a.sort_by(f32::total_cmp);
+        let q = |v: &[f32], p: f32| v[((v.len() - 1) as f32 * p) as usize];
+        println!(
+            "n={}: Mittel {mean:+.4}, 16er-Fenster p50 {:.3} p99 {:.3} max {:.3}, je Zelle p50 {:.3} p99 {:.3}, Küste gekippt {flipped}",
+            w.n,
+            q(&windows, 0.5),
+            q(&windows, 0.99),
+            q(&windows, 1.0),
+            q(&a, 0.5),
+            q(&a, 0.99)
+        );
+        assert!(mean.abs() < 0.05, "Mittel verschoben: {mean}");
+        assert!(q(&windows, 0.99) < 0.45, "Fenster verschoben: {}", q(&windows, 0.99));
+        assert!(flipped * 500 <= d.len(), "{flipped} Zellen wechseln zwischen Land und Meer");
     }
 }
 

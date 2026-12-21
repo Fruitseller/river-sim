@@ -12,6 +12,7 @@
 
 // Ganzzahl-Einheiten je Weltkante (lod::UNITS).
 override LOD_UNITS: f32 = 1.0;
+override LOD_SEG: f32 = 16.0;
 
 struct VsOut {
     @builtin(position) pos: vec4<f32>,
@@ -25,29 +26,51 @@ fn pixel_angle() -> f32 {
     return 2.0 * tan(frame.camera.y * 0.5) * frame.viewport.w;
 }
 
-@vertex
-fn vs_main(@location(0) ab: vec2<f32>, @location(1) v0: vec2<f32>, @location(2) v1: vec2<f32>,
-           @location(3) v2: vec2<f32>, @builtin(instance_index) leaf: u32) -> VsOut {
-    // Ganzzahlig, also auf gemeinsamen Kanten bitgleich.
-    let q = v0 + ab.x * (v1 - v0) + ab.y * (v2 - v0);
+struct TerrainPoint {
+    world: vec3<f32>,
+    base: vec3<f32>,
+}
+
+// Fläche an einem Gitterpunkt (LOD-Einheiten). Hängt nur am Ort, nicht am Blatt:
+// auf gemeinsamen Kanten liefern alle Blätter bitgleich dasselbe.
+fn terrain_point(q: vec2<f32>) -> TerrainPoint {
     let xz = frame.grid.xy + q * ((frame.world.w - 1.0) * frame.world.z / LOD_UNITS);
     let h0 = surface_height_lod(xz, 2.0);
     let dist = distance(frame.camera_pos.xyz, vec3<f32>(xz.x, h0, xz.y));
-    // Hängt nur am Ort, nicht am Blatt: Nachbarblätter verschieben gleich.
     let spacing = dist * pixel_angle() * sw(SW_TERRAIN_PX) * 0.7;
-    let base = vec3<f32>(xz.x, surface_height_lod(xz, surface_lod(spacing) - 0.5), xz.y);
-    var o: VsOut;
-    o.world = base;
-    o.base = base;
-    o.leaf = leaf;
+    var o: TerrainPoint;
+    o.base = vec3<f32>(xz.x, surface_height_lod(xz, surface_lod(spacing) - 0.5), xz.y);
+    o.world = o.base;
     let lie = lie_at(xz);
     if (lie.rocky > 0.5 && sw_on(SW_SURFACE_ROCK)) {
         let site = rock_site(xz);
-        let amount = rock_amount(xz, base.y, lie.rocky, site) * wall_amount(lie.rocky);
+        let amount = rock_amount(xz, o.base.y, lie.rocky, site) * wall_amount(lie.rocky);
         if (amount > 0.0) {
-            o.world += lie.out_dir * (rock_form(base, site, spacing).d * amount);
+            o.world += lie.out_dir * (rock_form(o.base, site, spacing).d * amount);
         }
     }
+    return o;
+}
+
+// `morph`: x Fortschritt, y Schenkel der Elter-Nachbarn (lod.rs `Leaf::morph`).
+@vertex
+fn vs_main(@location(0) ab: vec2<f32>, @location(1) v0: vec2<f32>, @location(2) v1: vec2<f32>,
+           @location(3) v2: vec2<f32>, @location(4) morph: vec2<f32>, @builtin(instance_index) leaf: u32) -> VsOut {
+    let q = v0 + ab.x * (v1 - v0) + ab.y * (v2 - v0);
+    var p = terrain_point(q);
+    let odd = (u32(round((ab.x + ab.y) * LOD_SEG)) & 1u) == 1u;
+    if (odd && morph.x < 1.0 && sw_on(SW_TERRAIN_MORPH)) {
+        // Neuer Vertex: von der Sehne des Elter-Dreiecks auf die Fläche.
+        let step_ = select(v1 - v0, v2 - v0, morph.y > 0.5) / LOD_SEG;
+        let a = terrain_point(q - step_);
+        let b = terrain_point(q + step_);
+        p.world = mix(0.5 * (a.world + b.world), p.world, morph.x);
+        p.base = mix(0.5 * (a.base + b.base), p.base, morph.x);
+    }
+    var o: VsOut;
+    o.world = p.world;
+    o.base = p.base;
+    o.leaf = leaf;
     o.pos = frame.view_proj * vec4<f32>(o.world, 1.0);
     return o;
 }

@@ -13,6 +13,7 @@ use crate::switches::Switch;
 pub const SWITCHES: &[Switch] = &[
     Switch { name: "terrain", default: 1.0, doc: "Gelände zeichnen" },
     Switch { name: "terrain_px", default: 7.0, doc: "Längste Kante der Gelände-Dreiecke in Pixeln (räumlich); Vertexabstand im Mittel das 0,6-fache" },
+    Switch { name: "terrain_morph", default: 1.0, doc: "LOD-Morph (0 = Kacheln springen)" },
     Switch { name: "surface_rock", default: 1.0, doc: "Fels: Verschiebung im Raum (Bänke, Klüfte, Bruchflächen), Stärke" },
     Switch { name: "surface_shell", default: 1.0, doc: "Fels-Feinform: Strahl durch die Schale, Haarrisse" },
     Switch { name: "surface_material", default: 1.0, doc: "Material aus den Feldern (0 = Makrofarbe des Exports)" },
@@ -112,7 +113,7 @@ impl TerrainPass {
         let module = init.shaders.module(device, "passes/terrain/terrain.wgsl")?;
         let (layout, fields) = bindings(init)?;
         let corner = wgpu::vertex_attr_array![0 => Float32x2];
-        let leaf = wgpu::vertex_attr_array![1 => Float32x2, 2 => Float32x2, 3 => Float32x2];
+        let leaf = wgpu::vertex_attr_array![1 => Float32x2, 2 => Float32x2, 3 => Float32x2, 4 => Float32x2];
         let pipeline = GeometryPipeline {
             label: "terrain",
             module: &module,
@@ -129,7 +130,7 @@ impl TerrainPass {
                     attributes: &leaf,
                 }),
             ],
-            constants: &[("LOD_UNITS", lod::UNITS as f64)],
+            constants: &[("LOD_UNITS", lod::UNITS as f64), ("LOD_SEG", lod::SEG as f64)],
             depth_compare: wgpu::CompareFunction::Greater,
             bias: Default::default(),
         }
