@@ -388,9 +388,10 @@ fn ground_material(g_in: GroundPoint) -> Material {
         if (wood > 0.02) {
             l = over(l, forest_floor(g, l), 0.85 * smoothstep(0.0, 1.0, wood + 0.7 * (cloud(xz * 3.0, 3.0) - 0.5)), 1.0);
         }
-        // Rohboden.
-        if (cov.b > 0.02) {
-            l = over(l, Layer(vec3<f32>(0.165, 0.118, 0.075), l.bump, 0.95, 0.4), cov.b, 2.0);
+        // Rohboden, auch am Anbruch des Prallhangs.
+        let raw_soil = max(cov.b, shore.cut);
+        if (raw_soil > 0.02) {
+            l = over(l, Layer(vec3<f32>(0.165, 0.118, 0.075), l.bump, 0.95, 0.4), raw_soil, 2.0);
         }
     }
     if (loose > 0.01 && over_scree < HIDDEN) {

@@ -105,7 +105,8 @@ impl Args {
     }
 }
 
-const USAGE: &str = "rr shot    <export> --out bild.png [--size BxH] [--set name=wert]... [--accumulate N] [--time S] [--timings]
+const USAGE: &str =
+    "rr shot    <export> --out bild.png [--size BxH] [--set name=wert]... [--accumulate N] [--time S] [--timings]
            [--eye x,y,z --look x,y,z | --orbit x,z,abstand,yaw,pitch] (auch bench, path, sweep)
 rr view    <export> [--set name=wert]...
 rr bench   <export> [--seconds N] [--size BxH] [--set name=wert]...

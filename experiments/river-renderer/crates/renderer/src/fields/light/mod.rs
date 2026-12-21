@@ -434,15 +434,13 @@ impl LightField {
         // Abstrahlung → Einsammeln, je Abpraller einmal; zuletzt noch die
         // Abstrahlung des fertigen Lichts (für Spiegelungen).
         let color = init.fields.get("color")?;
-        let heights = init.fields.get("heights")?;
-        let filled = init.fields.get("filled").unwrap_or_else(|_| heights.clone());
         let surface = init.fields.get("surface")?;
         let gi_slots = [Slot::IrrGiR, Slot::IrrGiG, Slot::IrrGiB];
         let bounces = 4;
         for b in 0..=bounces {
             let entry = if b == 0 { "cs_rad_first" } else { "cs_rad" };
             let mut own = vec![out(&rad)];
-            own.extend([&color, &filled, &heights, &surface].iter().zip(5..).map(|(f, b)| Read(b, &f.view, float)));
+            own.extend([&color, &surface].iter().zip(5..).map(|(f, b)| Read(b, &f.view, float)));
             step("fields/gi", &bounce, entry, own, &[Slot::Rad], square(RAD_RES), b);
             for m in 1..rad.mip_level_count() {
                 let src = level(&rad, m - 1);

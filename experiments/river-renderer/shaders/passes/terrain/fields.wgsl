@@ -2,6 +2,7 @@
 // renderer/src/passes/terrain/mod.rs) samt der Zugriffe darauf.
 #import "common/surface.wgsl"
 #import "common/geology.wgsl"
+#import "common/channel.wgsl"
 
 @group(3) @binding(0) var f_color: texture_2d<f32>;      // RGB Makrofarbe (linear), A Sand
 @group(3) @binding(1) var f_surface: texture_2d<f32>;    // R Bewuchs, G Fels, B Schnee/Eis, A Härte
@@ -10,12 +11,9 @@
 @group(3) @binding(4) var f_province: texture_2d<f32>;   // Härte-Provinz −1…1
 @group(3) @binding(5) var f_bar_age: texture_2d<f32>;    // Jahre seit Ablagerung, −1 keine Bank
 @group(3) @binding(6) var f_maps: texture_2d<f32>;       // Synthese: R Abfluss, G Schutt, B Abtrag, A Korn
-@group(3) @binding(7) var f_water: texture_2d<f32>;      // R Fluss-Intensität, G See-Gate
-@group(3) @binding(8) var f_filled: texture_2d<f32>;     // Seespiegel (Sim-Höhe)
-@group(3) @binding(9) var f_rain: texture_2d<f32>;
-@group(3) @binding(10) var f_veg: texture_2d<f32>;       // Bewuchsdichte 0…1
-@group(3) @binding(11) var f_forest: texture_2d<f32>;    // Waldmaske
-@group(3) @binding(12) var f_bank: texture_2d<f32>;      // Lage zum Fluss (fields/bank.rs), nur für shore.wgsl
+@group(3) @binding(7) var f_rain: texture_2d<f32>;
+@group(3) @binding(8) var f_veg: texture_2d<f32>;       // Bewuchsdichte 0…1
+@group(3) @binding(9) var f_forest: texture_2d<f32>;    // Waldmaske
 
 @group(3) @binding(20) var scan_albedo: texture_2d_array<f32>;  // rgb Albedo, a Höhe
 @group(3) @binding(21) var scan_normal: texture_2d_array<f32>;  // rg Normale (OpenGL), b Rauheit
@@ -98,6 +96,13 @@ fn rock_amount(xz: vec2<f32>, y: f32, slope: f32, site: RockSite) -> f32 {
     // Unter Wasser liegt Sand auf dem Hang.
     let dry = smoothstep(frame.grid.w - 0.5, frame.grid.w - 0.05, y);
     return smoothstep(0.38, 0.62, s.g * 1.1 + outcrop) * smoothstep(0.35, 0.8, slope) * dry;
+}
+
+// Am Wasser tritt der Fels zurück: die Verschiebung schöbe den Wandfuß sonst
+// über die Uferlinie. Höher in der Wand darf er überhängen.
+fn dry_foot(xz: vec2<f32>, y: f32) -> f32 {
+    let c = channel_at(xz);
+    return max(smoothstep(0.0, 0.45, c.shore), smoothstep(0.12, 0.6, y - c.level)) * step(c.level, y);
 }
 
 // Verschiebung: Betrag nur an Gefälle, sonst höbe sie die Ebene an.

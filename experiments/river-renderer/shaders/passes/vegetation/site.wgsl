@@ -3,6 +3,7 @@
 //   veg_ground  r Gebüsch     g Schilf            b Gras/Kraut     a Feuchte
 // Hier steht die Ökologie; `place.wgsl` zieht daraus nur noch Pflanzen.
 #import "passes/vegetation/veg.wgsl"
+#import "common/channel.wgsl"
 
 struct Bands {
     // Höhenbänder des Exports, Welt-Y: vegFull, vegNone, rockStart, rockFull
@@ -23,8 +24,6 @@ struct Bands {
 @group(3) @binding(9) var field_flow: texture_2d<f32>;
 @group(3) @binding(10) var site_out: texture_storage_2d<rgba8unorm, write>;
 @group(3) @binding(11) var ground_out: texture_storage_2d<rgba8unorm, write>;
-
-@group(3) @binding(12) var field_filled: texture_2d<f32>;
 
 // Bestandsflecken: Voronoi-Zellen mit gemeinsamem Alter (Windwurf, Rutschung,
 // Brand räumen Flächen, keine Einzelbäume). x Alter 0…1, y Nähe zur Grenze.
@@ -60,7 +59,7 @@ fn cs_site(@builtin(global_invocation_id) id: vec3<u32>) {
     let h = surface_height_lod(xz, 1.0);
     if (h < frame.grid.w + 0.01 || min(water.r, water.g) <= 0.0) {
         // Schilf steht mit den Füßen im Wasser: Saum in flachem, stehendem Süßwasser.
-        let level = textureSampleLevel(field_filled, samp_linear, uv0, 0.0).r * frame.world.x;
+        let level = water_level_at(xz);
         let still = select(0.0, 1.0, water.g <= 0.0 && water.r > 0.05) * smoothstep(0.15, 0.4, water.a);
         let shallow = smoothstep(0.13, 0.05, level - h) * smoothstep(0.34, 0.46, fbm(xz * 1.7, 91u))
             * smoothstep(0.80, 0.94, surface_normal_lod(xz, surface_lod(0.16)).y)
@@ -153,6 +152,12 @@ fn cs_site(@builtin(global_invocation_id) id: vec3<u32>) {
     let mantle = smoothstep(0.02, 0.35, trees) * (1.0 - smoothstep(0.45, 0.95, trees));
     let near_edge = smoothstep(0.42, 0.50, pot + big * 1.7 + mid * 1.5 + fine * 0.25);
     let pioneer = select(0.0, smoothstep(0.02, 0.10, bar_t + fine * 0.06) * (1.0 - smoothstep(0.22, 0.50, bar_t + fine * 0.2)), on_bar);
+    // Kante der Kiesbank zur Aue: der Streifen, in dem Weiden Fuß fassen.
+    let c = channel_at(xz);
+    let half_width = flow_at(xz).w;
+    let on_bank = bar_position(c, half_width) + fine * 0.5;
+    let willows = select(0.0, smoothstep(0.1, 0.5, -c.side), half_width > 1e-3) * smoothstep(0.75, 0.95, on_bank)
+        * (1.0 - smoothstep(1.15, 1.5, on_bank)) * smoothstep(0.42, 0.58, fbm(xz * 3.3, 79u));
     // Bögen der Gleithang-Rücken (Isolinien des Bankalters).
     let ridges = select(1.0, 0.12 + 0.88 * smoothstep(-0.1, 0.5, sin(bar / 300.0 + fine * 2.0)), on_bar);
     let dwarf = smoothstep(-0.25, 0.25, above) * (1.0 - smoothstep(0.75, 1.35, above));
@@ -165,7 +170,7 @@ fn cs_site(@builtin(global_invocation_id) id: vec3<u32>) {
     shrubs = max(shrubs, 0.008 * smoothstep(0.1, 0.3, veg));
     shrubs *= (1.0 - smoothstep(0.35, 0.75, surf.g)) * (1.0 - smoothstep(0.10, 0.35, surf.b)) * (1.0 - bare)
         * (1.0 - smoothstep(1.2, 1.9, slope));
-    shrubs = max(shrubs, pioneer * ridges * 0.7);
+    shrubs = max(shrubs, max(pioneer * ridges * 0.7, willows * 0.55));
     shrubs *= smoothstep(0.02, 0.06, min(water.r, water.g)) * (1.0 - beach) * smoothstep(0.0, 0.02, water.b);
 
     // --- Schilf: flacher Saum stehenden Wassers, nicht am Meer ---

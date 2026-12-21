@@ -4,6 +4,7 @@
 //
 //   channel_at(xz) -> Channel          alles auf einmal
 //   water_level_at(xz) -> f32          Spiegel W (Welt-Y), NO_WATER wo keiner ist
+//   bar_position(c, halbbreite)        0 Uferlinie … 1 Kante der Kiesbank
 //   flow_at(xz) -> vec4                xy Geschwindigkeit, z Weißwasser, w Halbbreite
 //   channel_carve(h, xz) -> f32        letzter Schritt der Höhen-Synthese
 #import "common/frame.wgsl"
@@ -31,6 +32,13 @@ fn channel_at(xz: vec2<f32>) -> Channel {
     let uv = channel_uv(xz);
     let c = textureSampleLevel(channel_field, samp_linear, uv, 0.0);
     return Channel(textureSampleLevel(water_level_field, samp_linear, uv, 0.0).r, c.r, c.g, c.b, c.a);
+}
+
+// Lage auf der Bank: 0 an der Uferlinie, 1 an der Kante zur Aue. Breite wie
+// `bar` in scene/src/channel/station.rs: am Gleithang breit, sonst ein Saum.
+fn bar_position(c: Channel, half_width: f32) -> f32 {
+    let inner = max(-c.side, 0.0);
+    return c.shore / max(2.0 * half_width * (0.18 + 1.25 * inner * inner), 1e-3);
 }
 
 // Außerhalb der Sim-Fläche ist Meer.

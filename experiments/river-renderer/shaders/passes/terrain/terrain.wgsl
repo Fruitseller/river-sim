@@ -44,7 +44,7 @@ fn terrain_point(q: vec2<f32>) -> TerrainPoint {
     let lie = lie_at(xz);
     if (lie.rocky > 0.5 && sw_on(SW_SURFACE_ROCK)) {
         let site = rock_site(xz);
-        let amount = rock_amount(xz, o.base.y, lie.rocky, site) * wall_amount(lie.rocky);
+        let amount = rock_amount(xz, o.base.y, lie.rocky, site) * wall_amount(lie.rocky) * dry_foot(xz, o.base.y);
         if (amount > 0.0) {
             o.world += lie.out_dir * (rock_form(o.base, site, spacing).d * amount);
         }
@@ -130,7 +130,7 @@ fn fs_main(in: VsOut) -> GBufferOut {
     }
     if (g.rock > 0.0 && sw_on(SW_SURFACE_ROCK)) {
         let soft = 1.5 * px;
-        let amount = g.rock * wall_amount(lie.rocky);
+        let amount = g.rock * wall_amount(lie.rocky) * dry_foot(xz, in.base.y);
         g.form = rock_form(in.base, g.site, soft);
         // Fläche F(p) = p + o·d(p): Normalen gehen mit der inversen
         // Transponierten der Ableitung über.

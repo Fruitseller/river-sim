@@ -7,6 +7,7 @@
 #import "common/surface.wgsl"
 #import "common/channel.wgsl"
 #import "common/light.wgsl"
+#import "common/air.wgsl"
 
 @group(3) @binding(0) var wave_tiles: texture_2d_array<f32>;
 @group(3) @binding(1) var samp_repeat: sampler;
@@ -23,13 +24,8 @@ struct Out {
     @builtin(frag_depth) depth: f32,
 }
 
-const PI: f32 = 3.14159265;
 const SEA_FLOOR: f32 = 3.6;       // Meerestiefe jenseits der Sim-Fläche
 const ETA: f32 = 1.0 / 1.333;
-
-fn fresnel_water(cos_v: f32) -> f32 {
-    return 0.02 + 0.98 * pow(1.0 - clamp(cos_v, 0.0, 1.0), 5.0);
-}
 
 fn project(p: vec3<f32>) -> vec3<f32> {
     let c = frame.view_proj * vec4<f32>(p, 1.0);
@@ -225,42 +221,33 @@ fn swash(coast: vec2<f32>, xz: vec2<f32>, level: f32) -> f32 {
     return 0.020 * up * (0.4 + 0.6 * b.y) * (1.0 - smoothstep(0.1, 0.6, abs(coast.x)));
 }
 
-// --- Spiegelung des Geländes ------------------------------------------------
+// --- Spiegelung ------------------------------------------------------------
 
-// Strahl über das Höhenfeld, Schrittweite wächst; Treffer im Bild nachschlagen,
-// sonst die mittlere Hangfarbe. w = 1 bei Treffer.
-fn terrain_reflection(e: vec3<f32>, r: vec3<f32>) -> vec4<f32> {
-    var t = 0.05;
-    var before = 0.0;
-    for (var i = 0; i < 28; i++) {
-        let q = e + r * t;
-        let gap = q.y - surface_height_lod(q.xz, clamp(log2(t * 6.0), 0.0, 5.0));
-        if (gap < 0.0) {
-            // Treffer eingrenzen, sonst zeichnen die Schritte Höhenlinien.
-            var far = t;
-            for (var j = 0; j < 6; j++) {
-                let mid = 0.5 * (before + far);
-                let c = e + r * mid;
-                if (c.y < surface_height_lod(c.xz, clamp(log2(t * 6.0), 0.0, 5.0))) { far = mid; } else { before = mid; }
-            }
-            let hit = e + r * far;
-            // Flache Küste und der eigene Beckenrand spiegeln sich nicht.
-            if (hit.y < e.y + 0.02) { before = t; t += 0.06 + 0.12 * t; continue; }
-            let s = project(hit);
-            var c = vec3<f32>(0.045, 0.055, 0.035) * irradiance(hit, normalize(vec3<f32>(-r.x, 0.8, -r.z)));
-            if (all(s.xy > vec2<f32>(0.0)) && all(s.xy < vec2<f32>(1.0)) && s.z > 0.0) {
-                let d = depth_at(vec2<i32>(s.xy * frame.viewport.xy));
-                let seen = world_from_depth(s.xy, d);
-                let ok = 1.0 - smoothstep(0.3, 1.2, distance(seen, hit) / (0.2 + 0.25 * t));
-                c = mix(c, textureSampleLevel(image_color, samp_linear, s.xy, 0.0).rgb, ok * step(1e-7, d));
-            }
-            return vec4<f32>(c, 1.0);
-        }
-        before = t;
-        t += max(0.5 * gap, 0.06 + 0.12 * t);
-        if (t > 60.0 || q.y > 20.0) { break; }
+// Was in Richtung `r` zu sehen ist: Himmel oder Gelände (`trace_surface`). Der
+// Treffer kommt aus dem Bild, wenn er dort steht (samt Bäumen), sonst aus der
+// Abstrahlung des Lichtfelds, wie in `scene_radiance`. `land` 0…1 blendet das
+// Gelände zum Himmel aus.
+fn reflection(e: vec3<f32>, r: vec3<f32>, spread: f32, land: f32) -> vec3<f32> {
+    let sky = sky_radiance(r);
+    if (land <= 0.0) {
+        return sky;
     }
-    return vec4<f32>(0.0);
+    let t = trace_surface(e + vec3<f32>(0.0, 0.004, 0.0), r, 60.0);
+    if (t < 0.0) {
+        return sky;
+    }
+    let hit = e + r * t;
+    let texel = frame.field_rect.w / f32(textureDimensions(field_rad).x);
+    var c = textureSampleLevel(field_rad, samp_linear, sim_uv(hit.xz), log2(max(t * spread / texel, 1.0))).rgb;
+    let s = project(hit);
+    if (all(s.xy > vec2<f32>(0.0)) && all(s.xy < vec2<f32>(1.0)) && s.z > 0.0) {
+        let d = depth_at(vec2<i32>(s.xy * frame.viewport.xy));
+        let seen = world_from_depth(s.xy, max(d, 1e-6));
+        let edge = min(min(s.x, 1.0 - s.x), min(s.y, 1.0 - s.y));
+        let ok = (1.0 - smoothstep(0.3, 1.2, distance(seen, hit) / (0.2 + 0.25 * t))) * smoothstep(0.0, 0.05, edge);
+        c = mix(c, textureSampleLevel(image_color, samp_linear, s.xy, 0.0).rgb, ok * step(1e-7, d));
+    }
+    return mix(sky, c, land);
 }
 
 // --- Optik ------------------------------------------------------------------
@@ -270,7 +257,7 @@ struct Body {
     scatter: vec3<f32>,      // Rückstreu-Albedo der unendlichen Säule
 }
 
-fn ggx_sun(n: vec3<f32>, v: vec3<f32>, a2: f32) -> vec3<f32> {
+fn ggx_sun(y: f32, n: vec3<f32>, v: vec3<f32>, a2: f32) -> vec3<f32> {
     let l = frame.sun_dir.xyz;
     let h = normalize(l + v);
     let nl = max(dot(n, l), 0.0);
@@ -278,8 +265,7 @@ fn ggx_sun(n: vec3<f32>, v: vec3<f32>, a2: f32) -> vec3<f32> {
     let nh = max(dot(n, h), 0.0);
     let d = a2 / (PI * pow(nh * nh * (a2 - 1.0) + 1.0, 2.0));
     let g = 0.5 / (nl * sqrt(nv * nv * (1.0 - a2) + a2) + nv * sqrt(nl * nl * (1.0 - a2) + a2) + 1e-5);
-    // Godots Konvention: sun_color enthält das π der Bestrahlung schon.
-    return frame.sun_color.rgb * PI * d * g * fresnel_water(dot(v, h)) * nl;
+    return sun_light(y) * PI * d * g * fresnel_water(dot(v, h)) * nl;
 }
 
 @fragment
@@ -508,7 +494,7 @@ fn fs_main(in: FullscreenOut) -> Out {
             let c1 = textureSampleLevel(noise_tile, samp_repeat, g + frame.time.x * vec2<f32>(0.031, 0.022) + 0.25 * w.slope, l).b;
             let c2 = textureSampleLevel(noise_tile, samp_repeat, g * 1.31 - frame.time.x * vec2<f32>(0.024, 0.035), l).b;
             let net = smoothstep(0.38, 0.72, min(c1, c2) + 0.12);
-            let gain = smoothstep(0.004, 0.05, column) * exp(-column * 5.0) * (1.0 - smoothstep(0.5, 2.2, l)) * sun_visibility(p);
+            let gain = smoothstep(0.004, 0.05, column) * exp(-column * 5.0) * (1.0 - smoothstep(0.5, 2.2, l)) * sun_visibility(ShadePoint(p, vec3<f32>(0.0, 1.0, 0.0), in.uv, 0u, 0u));
             bed_color *= 1.0 + gain * (1.3 * net - 0.3);
         }
         if (is_channel && ch.shore < 0.0) {
@@ -529,15 +515,17 @@ fn fs_main(in: FullscreenOut) -> Out {
     body.scatter = mix(body.scatter, vec3<f32>(0.045, 0.135, 0.145), 0.55 * aeration);
     let up = vec3<f32>(0.0, 1.0, 0.0);
     let light = irradiance(e, up);
-    var under: vec3<f32>;
+    // `own` leuchtet ab der Oberfläche und bekommt gleich die Luft davor; der Grund
+    // aus `scene_color` trägt seine schon (Anteil `ground`).
+    var own = vec3<f32>(0.0);
+    var ground = vec3<f32>(1.0);
     if (sw_on(SW_WATER_ABSORB)) {
         let deep = body.scatter * light;
         // Das Bett im Bild ist beleuchtet, als läge es trocken: der Weg des
         // Sonnenlichts hinab dämpft zusätzlich.
         let through = exp(-body.extinction * (path + 0.8 * column)) * inside;
-        under = mix(deep, bed_color, through * step(1e-6, raw_depth));
-    } else {
-        under = bed_color;
+        ground = through * step(1e-6, raw_depth);
+        own = deep * (1.0 - ground);
     }
 
     // Spiegelung und Glanz.
@@ -545,20 +533,22 @@ fn fs_main(in: FullscreenOut) -> Out {
     let f = fresnel_water(nv);
     var r = reflect(ray, n);
     r = normalize(vec3<f32>(r.x, max(r.y, 0.02), r.z));
-    var color = under;
     if (sw_on(SW_WATER_REFLECT)) {
         let a2 = clamp(0.0012 + 2.0 * w.variance, 0.0012, 0.5);
-        var mirror = sky_radiance(r);
-        if (sw_on(SW_WATER_TERRAIN_REFLECTION) && f > 0.025 && inside > 0.0) {
-            let t = terrain_reflection(e, r);
-            // Schmale Bäche sähen nur ihre eigene Böschung.
-            mirror = mix(mirror, t.rgb, t.a * mix(1.0, smoothstep(0.05, 0.16, fe.w), river));
-        }
-        color = mix(under, mirror, f) + ggx_sun(n, v, a2) * sun_visibility(e);
+        // Schmale Bäche sähen nur ihre eigene Böschung.
+        let land = select(0.0, mix(1.0, smoothstep(0.05, 0.16, fe.w), river),
+            sw_on(SW_WATER_TERRAIN_REFLECTION) && inside > 0.0);
+        let mirror = reflection(e, r, sqrt(2.0 * w.variance), land);
+        let sun = sw(SW_SUN) * sun_visibility(ShadePoint(e, up, in.uv, 0u, 0u));
+        own = own * (1.0 - f) + mirror * f + ggx_sun(e.y, n, v, a2) * sun;
+        ground *= 1.0 - f;
     }
 
     foam = clamp(foam, 0.0, 1.0) * sw(SW_WATER_FOAM);
-    color = mix(color, vec3<f32>(0.78, 0.82, 0.82) * irradiance(e, normalize(mix(up, n, 0.6))), foam * 0.9);
+    own = mix(own, vec3<f32>(0.78, 0.82, 0.82) * irradiance(e, normalize(mix(up, n, 0.6))), foam * 0.9);
+    ground *= 1.0 - foam * 0.9;
+    let air = air_between(e);
+    var color = bed_color * ground + own * air.transmit + air.scatter * (1.0 - ground);
 
     let debug = u32(sw(SW_WATER_DEBUG));
     if (debug == 1u) {

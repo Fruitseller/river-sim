@@ -12,7 +12,11 @@ use crate::targets::{ALBEDO_FORMAT, HDR_FORMAT};
 
 pub const SWITCHES: &[Switch] = &[
     Switch { name: "water", default: 1.0, doc: "Wasserfläche (Fluss, See, Meer)" },
-    Switch { name: "water_bed", default: 1.0, doc: "Kies, Sand und Nässe als Abziehbild (bis das Gelände sie malt)" },
+    Switch {
+        name: "water_bed",
+        default: 0.0,
+        doc: "Vergleich: Kies, Sand und Nässe als Abziehbild über dem Material des Geländes",
+    },
     Switch { name: "water_refraction", default: 1.0, doc: "Brechung des Betts" },
     Switch { name: "water_absorb", default: 1.0, doc: "Tiefenfarbe und Trübung (Beer-Lambert)" },
     Switch { name: "water_reflect", default: 1.0, doc: "Himmelsspiegelung und Sonnenglanz" },

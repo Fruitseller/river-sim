@@ -1,15 +1,12 @@
 // Feld `veg_shore`: Abstand zum Wasser in Welteinheiten, gedeckelt auf REACH.
-//   r fließendes Wasser (Band, Zubringer)   g stehendes Wasser (See, Altarm, Meer)
-//   b Ufer-Korridor                          a Meer allein
-// DIE EINE Stelle, an der die Vegetation erfährt, wo Wasser ist. Sobald die
-// Felder `water_level`/`channel` des Gerinnes da sind, wird `cs_seed` ersetzt.
+//   r fließendes Wasser                     g stehendes Wasser (See, Altarm, Meer)
+//   b umgelagerter Kies samt Gerinne         a Meer allein
+// DIE EINE Stelle, an der die Vegetation erfährt, wo Wasser ist
+// (common/channel.wgsl).
 #import "passes/vegetation/veg.wgsl"
+#import "common/channel.wgsl"
 
-@group(3) @binding(0) var mask: texture_2d<f32>;       // Bänder/Korridor (shore_mask.wgsl)
-@group(3) @binding(1) var field_filled: texture_2d<f32>;
-@group(3) @binding(2) var field_water: texture_2d<f32>;
 @group(3) @binding(3) var src: texture_2d<f32>;
-@group(3) @binding(5) var field_heights: texture_2d<f32>;
 @group(3) @binding(4) var dst: texture_storage_2d<rgba16float, write>;
 
 const REACH_TEXELS: i32 = 16;
@@ -23,21 +20,21 @@ fn texel_size() -> f32 {
 fn cs_seed(@builtin(global_invocation_id) id: vec3<u32>) {
     let uv = (vec2<f32>(id.xy) + 0.5) / vec2<f32>(textureDimensions(dst));
     let xz = frame.field_rect.xy + uv * frame.field_rect.w;
-    let m = textureLoad(mask, id.xy, 0);
-    let h = surface_height_lod(xz, 1.0);
-    let sea = h < frame.grid.w;
-    let level = textureSampleLevel(field_filled, samp_linear, uv, 0.0).r * frame.world.x;
-    // See nur, wo auch die Sim einen hat: die Verfeinerung liegt stellenweise
-    // unter `filled`, das an Land die Sim-Höhe selbst ist.
-    let sim = textureSampleLevel(field_heights, samp_linear, uv, 0.0).r * frame.world.x;
-    let lake = level - max(h, sim) > 0.02 && !sea;
-    let stream = textureSampleLevel(field_water, samp_linear, uv, 0.0).r;
+    let c = channel_at(xz);
+    let half_width = flow_at(xz).w;
+    let wet = c.level > surface_height_lod(xz, 1.0) + 0.005;
+    let sea = wet && c.level < frame.grid.w + 0.01;
+    let river = half_width > 1e-3;
+    let flowing = river && c.shore < 0.0;
+    // Die Bank wird jedes Hochwasser umgelagert, das übrige Ufer bricht nach:
+    // erst dahinter fasst etwas Fuß.
+    let washed = flowing || (river
+        && (c.shore < 0.5 * half_width || (c.side < 0.1 && bar_position(c, half_width) < 0.85)));
     let far = f32(2 * REACH_TEXELS);
-    let flowing = m.r > 0.5 || stream > 0.30;
     textureStore(dst, id.xy, vec4<f32>(
         select(far, 0.0, flowing && !sea),
-        select(far, 0.0, lake || sea || m.b > 0.5),
-        select(far, 0.0, m.g > 0.5),
+        select(far, 0.0, wet && !flowing),
+        select(far, 0.0, washed),
         select(far, 0.0, sea)));
 }
 

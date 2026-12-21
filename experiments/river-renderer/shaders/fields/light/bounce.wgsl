@@ -3,6 +3,7 @@
 // sie je Texel entlang von 16 Azimuten ein. Jeder Punkt, der über den bisher
 // höchsten Winkel steigt, ist sichtbar und belegt genau dieses Intervall.
 #import "common/light.wgsl"
+#import "common/channel.wgsl"
 #import "fields/light/sky_table.wgsl"
 
 @group(3) @binding(0) var rad_out: texture_storage_2d<rgba16float, write>;
@@ -11,9 +12,7 @@
 @group(3) @binding(3) var out_g: texture_storage_2d<rgba16float, write>;
 @group(3) @binding(4) var out_b: texture_storage_2d<rgba16float, write>;
 @group(3) @binding(5) var field_color: texture_2d<f32>;
-@group(3) @binding(6) var field_filled: texture_2d<f32>;
-@group(3) @binding(7) var field_heights: texture_2d<f32>;
-@group(3) @binding(8) var field_surface: texture_2d<f32>;    // G Fels, B Schnee
+@group(3) @binding(6) var field_surface: texture_2d<f32>;    // G Fels, B Schnee
 
 fn xz_of(id: vec2<u32>, size: f32) -> vec2<f32> {
     return frame.field_rect.xy + (vec2<f32>(id) + 0.5) / size * frame.field_rect.w;
@@ -38,15 +37,11 @@ fn land_albedo(xz: vec2<f32>, n: vec3<f32>) -> vec3<f32> {
 fn radiosity(id: vec2<u32>, with_bounce: bool) {
     let xz = xz_of(id, f32(textureDimensions(rad_out).x));
     let h = surface_height_lod(xz, 1.0);
-    // See nur, wo auch die Sim einen hat (an Land ist `filled` die Sim-Höhe,
-    // die Verfeinerung liegt stellenweise darunter).
-    let lake = textureSampleLevel(field_filled, samp_linear, sim_uv(xz), 0.0).r * frame.world.x;
-    let sim = textureSampleLevel(field_heights, samp_linear, sim_uv(xz), 0.0).r * frame.world.x;
-    let level = max(select(-1e3, lake, lake - sim > 0.01), frame.grid.w);
+    let level = water_level_at(xz);
     var n = surface_normal_lod(xz, 1.0);
     var y = h;
     var albedo = surface_albedo(land_albedo(xz, n));
-    let water = smoothstep(0.02, 0.08, level - h);
+    let water = smoothstep(0.0, 0.03, level - h);
     if (water > 0.5) {
         n = vec3<f32>(0.0, 1.0, 0.0);
         y = level;

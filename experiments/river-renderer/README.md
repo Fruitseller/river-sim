@@ -179,7 +179,7 @@ Welt stehen ortsfest in EINEM Puffer; die Kamera wählt nur aus.
 
 | Schritt | Datei | Wann |
 | --- | --- | --- |
-| Wasserabstand `veg_shore` (r fließend, g stehend, b Korridor, a Meer; Welteinheiten bis 0,88) | `shore_mask.wgsl`, `shore.wgsl` | neuer Stand |
+| Wasserabstand `veg_shore` (r fließend, g stehend, b umgelagerter Kies, a Meer; Welteinheiten bis 0,88) | `shore.wgsl` | neuer Stand |
 | Standort `veg_site` (Baumdichte, Nadelholz, Alter, Wuchshöhe), `veg_ground` (Gebüsch, Schilf, Gras, Feuchte) | `site.wgsl` | neuer Stand |
 | Kandidaten je Gitterplatz, Konkurrenz um den Kronenraum, Unterwuchs in den Lücken | `place.wgsl` | neuer Stand |
 | Frustum, Kartensymbol, LOD, Instanzlisten je Mesh × Stufe | `cull.wgsl`, `view.rs` | je Bild |
@@ -188,7 +188,7 @@ Welt stehen ortsfest in EINEM Puffer; die Kamera wählt nur aus.
 
 - **Ökologie** steht nur in `site.wgsl` (wo und wie alt) und `pick_tree` in
   `place.wgsl` (welche Art). Wo Wasser ist, erfährt sie nur aus `cs_seed` in
-  `shore.wgsl`; mit `water_level`/`channel` wird diese Funktion ersetzt.
+  `shore.wgsl` (Quelle `common/channel.wgsl`).
 - **Meshes** kommen nur aus `library.rs` (Crate `flora`, dazu Schilf). Eine andere
   Quelle liefert je Eintrag 4 Stufen mit `flora::Vertex` und eine Kronen-Hülle.
 - **LOD-Übergang** ohne Dither und `discard`: Beim Hochladen bekommt jedes Blatt
@@ -223,9 +223,11 @@ Prüfen: `--set debug_view=1 --set veg_ao=0 --set veg_debug=1` (Art), `2` (Alter
   der Shader liest die Bytes dort linear.
 - **Feld-Abhängigkeiten:** `height`, `height_minmax`, `terrain_maps` hängen zur Laufzeit nur an
   `fields::height::DEPENDS`. Alle anderen `surface_*`/`terrain_*` wirken nur beim Zeichnen.
-- **Ufer:** `shore.wgsl` ist die eine Stelle, die Kies und Nässe bestimmt. Sie liest das
-  Übergangsfeld `surface_bank` (`fields/bank.rs`, aus den Band-Stationen); mit `channel` und
-  `water_level` entfällt es samt Datei.
+- **Ufer:** `shore.wgsl` ist die eine Stelle, die Kies, Korn, Nässe und Anbruch bestimmt; sie
+  liest nur `common/channel.wgsl` (Bank: `bar_position`). `water_bed=1` legt zum Vergleich das
+  Abziehbild des Wassers darüber.
+- **Fels am Wasser:** `dry_foot` nimmt die Verschiebung am Wandfuß zurück, sonst stäche sie über
+  die Uferlinie.
 - **Flags im G-Buffer** (Gelände, Klassen `terrain`/`rock`): 1 nass, 2 Schnee, 4 blankes Eis, 8 locker.
 - **Bindung an die Sim** prüft `RR_GPU_TESTS=1 cargo test --test gpu synthesis`, mit
   `RR_TEST_EXPORT=<ordner>` auch gegen einen Export (druckt die Abweichungen).
@@ -259,20 +261,21 @@ fn channel_carve(h: f32, xz: vec2<f32>) -> f32 // letzter Schritt der Höhen-Syn
 Wasser ist das Ergebnis W − Tiefe, am Ufer mindestens W + 0,008. Es addiert
 nichts, die Verfeinerung darunter ist beliebig. Wächter:
 `scene/src/channel/tests.rs` (mit `RR_EXPORT_ROOT` auch an den echten Exporten)
-und `carved_height_keeps_the_water_contract` (GPU).
+und `carved_height_keeps_the_water_contract` (GPU, mit `RR_TEST_EXPORT` am Export).
 
 `passes/water` zeichnet Fluss, See und Meer in einem Vollbild-Pass: Eintritt des
 Sehstrahls in W, Uferlinie = Schnitt mit dem gezeichneten Bett. Ausnahme sind
 Wände und Bäche unter drei Texeln Breite, dort gilt der Uferabstand. Die Tiefe
 der Oberfläche steht danach in `depth`, `WaterPass::surface_out` hat für zeitliche
 Filter Bewegung samt Strömung (xy), reaktiv (z), Deckung (w; 0 = `gb_motion`).
-`record_bed` malt Kies, Sand und Nässe vorläufig als Abziehbild in `gb_albedo`;
-übernimmt das Gelände das Material, `water_bed=0`.
+Sonne, Himmel, Geländespiegelung (`trace_surface`) und Dunst kommen aus den
+gemeinsamen Helfern des Lichts. Kies und Nässe malt das Gelände (`terrain/shore.wgsl`);
+`record_bed` ist die Vergleichsfassung als Abziehbild (`water_bed=1`).
 
 | Schalter | Wirkung |
 | --- | --- |
 | `channel_carve` · `channel_res` · `river_min_q` | Einschnitt · Rasterkante · kleinster Bach (die letzten beiden beim Start) |
-| `water` · `water_bed` | Wasserfläche · Ufermaterial |
+| `water` · `water_bed` | Wasserfläche · Ufermaterial als Abziehbild (Vergleich, Vorgabe aus) |
 | `water_refraction` `water_absorb` `water_reflect` `water_terrain_reflection` `water_caustics` | Optik |
 | `water_waves` `water_flow` `water_rapids` `water_foam` `water_surf` | Bewegung |
 | `water_min_px` | Mindestbreite eines Laufs in der Totale |

@@ -55,12 +55,9 @@ const FIELDS: &[&str] = &[
     "sim_lithProvince",
     "sim_barAge",
     "terrain_maps",
-    "water",
-    "filled",
     "sim_rain",
     "sim_veg",
     "forest",
-    "surface_bank",
 ];
 
 /// Gruppe 3: `FIELDS`, danach Scan-Arrays, ihr Mittel und der wiederholende Sampler.

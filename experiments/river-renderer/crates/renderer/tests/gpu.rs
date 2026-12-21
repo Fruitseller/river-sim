@@ -313,15 +313,7 @@ fn light_terms_switch_independently() {
 fn synthesis_stays_bound_to_the_sim() {
     let Some(small) = rig("synthese", &[]) else { return };
     let mut rigs = vec![small];
-    if let Some(dir) = std::env::var_os("RR_TEST_EXPORT") {
-        let scene = scene::Scene::load(dir).unwrap();
-        let camera = Camera::from_scene(&scene.manifest.camera);
-        let gpu = Gpu::headless().unwrap();
-        let dir = renderer::default_shader_dir();
-        let r = Renderer::new(&gpu, scene, renderer::default_switches(), &dir, Offscreen::FORMAT, SIZE).unwrap();
-        let off = Offscreen::new(&gpu.device, SIZE);
-        rigs.push(Rig { gpu, r, off, camera });
-    }
+    rigs.extend(export_rig());
     for t in &mut rigs {
         let camera = t.camera;
         t.frame(&camera);
@@ -374,22 +366,62 @@ fn synthesis_stays_bound_to_the_sim() {
 }
 
 /// Der gezeichnete Grund (`height`, samt `channel_carve`) hält die Grenzen der
-/// Gerinnefelder ein, und im Fluss steht Wasser darüber.
+/// Gerinnefelder ein: im Lauf liegt das Bett unter dem Spiegel, jenseits der
+/// Uferlinie das Gelände darüber. Mit `RR_TEST_EXPORT` auch am echten Export.
 #[test]
 fn carved_height_keeps_the_water_contract() {
-    let Some(mut t) = rig("bett", &["channel_res=256"]) else { return };
-    let camera = t.camera;
-    t.frame(&camera);
-    let h = read_f32(&t.gpu, &t.r.fields().get("height").unwrap().texture, 0, 1);
-    let w = read_f32(&t.gpu, &t.r.fields().get("water_level").unwrap().texture, 0, 2);
-    let mut wet = 0;
-    for (k, &h) in h.iter().enumerate() {
-        let (level, floor) = (w[2 * k], w[2 * k + 1]);
-        assert!(h >= floor - 1e-3, "Texel {k}: {h} unter {floor}");
-        // Im Wasser liegt die Untergrenze auf dem Bett, unter dem Spiegel.
-        wet += (floor > -50.0 && floor < level - 0.01 && h < level) as u32;
+    let Some(small) = rig("bett", &["channel_res=256"]) else { return };
+    let mut rigs = vec![small];
+    rigs.extend(export_rig());
+    for t in &mut rigs {
+        let camera = t.camera;
+        t.frame(&camera);
+        let field = |name| t.r.fields().get(name).unwrap().texture;
+        let h = read_f32(&t.gpu, &field("height"), 0, 1);
+        let w = read_f32(&t.gpu, &field("water_level"), 0, 2);
+        let c = read_f32(&t.gpu, &field("channel"), 0, 2);
+        assert_eq!(w.len(), 2 * h.len());
+        let half = |bits: u32| {
+            let e = (bits >> 10 & 31) as i32;
+            let m = (bits & 1023) as f32 / 1024.0;
+            let v = if e == 0 { m * 2f32.powi(-14) } else { (1.0 + m) * 2f32.powi(e - 15) };
+            if bits >> 15 & 1 == 1 { -v } else { v }
+        };
+        let (mut wet, mut dry_bed, mut bank, mut drowned) = (0, 0, 0, 0);
+        for (k, &h) in h.iter().enumerate() {
+            let (level, floor) = (w[2 * k], w[2 * k + 1]);
+            // `channel` ist Rgba16Float: r Solltiefe, g Uferabstand.
+            let bits = c[2 * k].to_bits();
+            let (depth, shore) = (half(bits & 0xffff), half(bits >> 16));
+            // Die Obergrenze W − Tiefe trägt die Rundung des Halbfloats.
+            let round = 1e-3 + depth.abs() / 1024.0;
+            assert!(h >= floor - round, "Texel {k}: {h} unter {floor}, Tiefe {depth}");
+            if level < -50.0 || depth < -50.0 {
+                continue;
+            }
+            if shore < 0.0 && depth > 0.01 {
+                wet += 1;
+                dry_bed += (h >= level) as u32;
+            } else if shore > 0.02 && shore < 0.1 && floor > level + 0.004 {
+                bank += 1;
+                drowned += (h <= level) as u32;
+            }
+        }
+        println!("Lauf {wet} Texel, davon trocken {dry_bed}; Ufer {bank}, davon nass {drowned}");
+        assert!(wet > 100 && bank > 5, "{wet} {bank}");
+        assert_eq!((dry_bed, drowned), (0, 0));
     }
-    assert!(wet > 100, "{wet}");
+}
+
+/// Echter Export aus `RR_TEST_EXPORT` mit den Vorgaben.
+fn export_rig() -> Option<Rig> {
+    let scene = scene::Scene::load(std::env::var_os("RR_TEST_EXPORT")?).unwrap();
+    let camera = Camera::from_scene(&scene.manifest.camera);
+    let gpu = Gpu::headless().unwrap();
+    let dir = renderer::default_shader_dir();
+    let r = Renderer::new(&gpu, scene, renderer::default_switches(), &dir, Offscreen::FORMAT, SIZE).unwrap();
+    let off = Offscreen::new(&gpu.device, SIZE);
+    Some(Rig { gpu, r, off, camera })
 }
 
 fn read_f32(gpu: &Gpu, t: &wgpu::Texture, mip: u32, comps: u32) -> Vec<f32> {
