@@ -306,6 +306,96 @@ Talnebel jetzt aus (`Atmosphere._valley_fog_gain`, `RS_LOOK_SET` mit
 `valley_fog` stellt ihn für Vergleiche wieder ein). Ohne den Schalter
 bleibt er wie in E1.
 
+## Säule Küste und Meer (Branch `t3/realistic-coast-ocean-rendering`)
+
+Basis E1 (`c7b842f5`). Nur Darstellung: `SimCore/Sources` unberührt,
+SimRender unberührt. `RS_COAST=0` zeigt den alten Weg im selben Build
+(Abweichung zu E1 im Rauschen der Wellenanimation, mittlere
+Pixelabweichung 0,02 bis 0,4 von 255 je Ansicht).
+
+**Was neu ist:**
+
+- **Abstandsfeld der Küste** (`scripts/CoastField.gd`,
+  `shaders/coast/field.glsl`): Jump Flooding (Rong und Tan 2006, JFA+1) als
+  Compute auf 2048² über dem Gelände-Quadrat, einmal je Gelände-Update,
+  mit Blende im Zeitraffer wie `SunBake`. Die Saatpunkte liegen
+  subtexelgenau auf der Nullstelle der bilinearen Höhe (Kantenschnitt plus
+  Newton-Schritt), daher folgt die Küstenlinie nicht dem Sim-Raster.
+  Ergebnis: vorzeichenbehafteter Abstand in Welteinheiten (+ Meer, − Land),
+  gekappt auf 16. Außerhalb des Quadrats setzt `coast_distance` stetig fort.
+  Ohne `RenderingDevice` (Compatibility) bleibt der alte Weg.
+- **Brandung auf den Isolinien** (`shaders/ocean_coast.gdshaderinc`): die
+  Dünung läuft als Phase über den gestauchten Abstand auf die Küste zu,
+  längs der Küste verrauscht. Brecher bestehen aus Walze und Schleppe mit
+  Schaumgeflecht (Worley F2−F1, Flow-Map entlang der Laufrichtung). Sie
+  brechen abschnittsweise, abhängig von Exposition, Schelfneigung und
+  Untiefen. Aus der Ferne (Kammabstand unter ~30 px) zeichnet der Shader
+  jede Brecherlinie als kurze, verschieden breite Schaumstriche statt eines
+  grauen Mittelwerts. Spülsaum und Wasserfilm am Strand laufen im selben
+  Takt wie die Kämme (`coast_surge`, auch in `terrain.gdshader`).
+- **Wasserkörper über sichtbarem Grund:** Beer-Lambert mit roter, dann
+  grüner Absorption über Sand, Schlamm, Seegras und Fels, Sandbänke vor
+  Stränden; das Sandgewicht kommt aus der Küste an Land (`color_tex.a`).
+  Übergang ins offene Meer ab der Tiefe außerhalb des Quadrats.
+- **Robustheit auf der Mittelachse des Feldes** (vor Landspitzen, in
+  schmalen Buchten springt die Richtung zur Küste): die Exposition ist das
+  Maximum über sechs feste Richtungen statt eines Abgriffs entlang dieser
+  Richtung; Kämme und der Strand-Abgriff blenden aus, wo die Richtung nicht
+  trägt (`ridge_clean`, `soft_conf`).
+
+Schalter: `RS_COAST=0` (alter Weg), `RS_COAST_DEBUG=1…6` (Abstand;
+Brechen; Schaum; Tiefe und Exposition; Mittelachse und Strand-Abgriff;
+Normale).
+
+**Bildzeit** (Zeitraffer, `scripts/timelapse-timing.sh`, je 3 Läufe
+interleaved, M4 Max, 3456×2104 maximiert, `balanced` 0,67 MetalFX, Median
+über die Läufe, Stand `06afbca9`):
+
+| Stand | Mittel | p95 | p99 |
+| --- | ---: | ---: | ---: |
+| E1 (`c7b842f5`) | 16,3 ms | 18,4 ms | 23,7 ms |
+| Küste und Meer | 18,1 ms | 20,5 ms | 26,9 ms |
+
+Also +1,8 ms Mittel und +2,1 ms p95 (Budget der Säule: +3 ms). Eine
+frühere Messung (`a61ce3dc`, ohne den Abgriff in sechs Richtungen) lag
+bei 15,3/17,0 gegen 16,9/19,5 ms.
+
+**Zeitraffer:** `scripts/look/zeitraffer-video.sh` (Tal, 20 s, 60 J./s),
+`RS_COAST=0` gegen neu, `scripts/look/flimmern.py`: Feinstruktur 1,99
+gegen 2,03, Grobform 0,62 gegen 0,64 (1/255): kein zusätzliches Flimmern,
+kein Sprung beim Neubacken des Feldes.
+
+**Bewerter** (`scripts/look/judge.sh`, DeepSeek V4.1 Flash, je Ansicht 10
+Läufe, `LOOK_HAUPT=irgendeine`, E1 gegen Stand `ceab3582`): tal 2:8 für
+neu, diorama 4:4 (2 gleich), nah 3:2 (5 gleich), Entscheidung
+`B_BEHALTEN`. Für neu sprechen laut Begründungen der breite, abgestufte
+Türkisverlauf, transparentes Flachwasser über Sand und der Schaum am Ufer;
+gegen neu einzelne Brecherlinien, die als Höhenlinien gelesen werden.
+Verlauf: v7 diorama 10:0 für E1 (Brandung aus der Ferne unsichtbar), v11
+0:4 bzw. 5:2 für E1 (durchgehende Linien wie Höhenlinien), v13 Gleichstand.
+
+**Tests** (Stand `ceab3582`): SimCore-Pflichtsuite grün (746 Tests,
+0 Fehler; die Shader-Wächter für `fwidth`, `SUN_BAKE_FRAGMENT`, „kein
+Sinus im Ozean“ und die gemeinsame Rauschquelle hält der Küstenweg ein),
+Godot headless `smoke`, `water_uniforms`, `water_geometry`, `lighting`,
+`terrain_tiles`, `canopy`, `relief` und mit Fenster `amplify`, `sun_bake`
+grün. `SimCore/` und `Extension/` sind gegenüber E1 unverändert.
+
+**Offene Punkte:**
+
+- Die Brecherlinien bleiben in der Tal-Ansicht teils parallel zur Küste und
+  werden dann als Höhenlinien gelesen; das Flachwasser direkt am Ufer
+  wirkt dem Bewerter stellenweise milchig.
+- In der Nahansicht zeichnen die Dünungskämme auf offenem Wasser dünne
+  dunkle Bögen (Spiegelung an der steilen Kammfront).
+- Dunkle Streifen in Buchten mit Flussmündung stammen vom Flussband bzw.
+  Korridor, nicht vom Meer (auch in E1).
+- An flachen Diagonalen folgt die Küste noch der bilinearen Sim-Höhe
+  (leichte Treppen im Spülsaum aus der Nähe).
+- Einmal (v12, Diorama) zeigte eine Aufnahme einen großen kahlen Kegel
+  statt eines Bergs; nicht reproduzierbar (Neuaufnahme sauber), Ursache
+  unbekannt, vermutlich nicht Küste (kein geteilter Pfad).
+
 ## Offene Punkte
 
 - Werte der Fluss- und Waldsäule stehen noch als Shader-Konstanten, nicht im
