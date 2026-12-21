@@ -174,14 +174,9 @@ func setup(p_terrain_mat: ShaderMaterial, p_camera: Camera3D, p_world_size: floa
 		lists.append({"mm": mm, "inst": inst, "cap": spec[1], "mesh": spec[0]})
 		_mm_rids.append(mm)
 	RenderingServer.call_on_render_thread(_create_pipeline)
-	# ENTWURF #341: der Waldboden des Terrain-Shaders (`canopy()`, dunkler
-	# Mittelwert unter der Maske) folgt der Maske, nicht dem aufgelösten
-	# Bestand; in Lichtungen und lichten Stellen lagen sonst dunkle, eckige
-	# Flecken ohne Bäume. Bis terrain.gdshader der Bestandsdichte folgt, ist er
-	# hier aus (Deckungs-Fenster über jeder Maske). `RS_TREE_FLOOR=1` behält ihn.
-	if not OS.has_environment("RS_TREE_FLOOR"):
-		terrain_mat.set_shader_parameter(&"canopy_cover_lo", 2.0)
-		terrain_mat.set_shader_parameter(&"canopy_cover_hi", 3.0)
+	# Der Waldboden des Terrain-Shaders folgt derselben Bestandsdichte (#341).
+	terrain_mat.set_shader_parameter(&"tree_clear_cut", CLEAR_CUT)
+	terrain_mat.set_shader_parameter(&"tree_fray", FRAY)
 
 func _create_pipeline() -> void:
 	_rd = RenderingServer.get_rendering_device()

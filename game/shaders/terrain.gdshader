@@ -245,6 +245,10 @@ uniform sampler2D forest_prev_tex : filter_linear, repeat_disable, hint_default_
 // Einzelbäume (#236, ForestTrees.gd): Dach ohne Anhebung und ohne gemalte
 // Kronen, nur noch Waldboden. Schalter, keine Kalibrier-Zahl.
 uniform bool tree_instances = false;
+// Bestandsstruktur der Einzelbäume (#341, ForestTrees.gd setzt beide aus
+// CLEAR_CUT/FRAY): der Waldboden folgt derselben Dichte wie tree_place.glsl.
+uniform float tree_clear_cut;
+uniform float tree_fray;
 // Kalibrierung über die Brücke (SimCore.CanopyRender), default-frei.
 uniform float canopy_cell;
 uniform float canopy_height;
@@ -609,6 +613,11 @@ void canopy(vec2 wp, float h, float px, vec2 f_grad, out vec3 col, out float amo
 // Maßstäben, ~5 m und ~2 m) mit Schlagschatten zur sonnenabgewandten Seite.
 // `density` 0…1; ab etwa einem Busch je Pixel nur noch der Mittelwert.
 // x = Deckung, y = Schatten.
+// Zwei Oktaven wie `fbm2` in tree_place.glsl (Bestandsstruktur), 0 … 1.
+float stand_fbm2(vec2 q) {
+	return vnoise(q) * 0.62 + vnoise(q * 2.07 + vec2(5.3, 1.7)) * 0.38;
+}
+
 float shrub_field(vec2 wp) {
 	return vnoise(wp * 20.0 + vec2(3.1, 7.7)) * 0.62 + vnoise(wp * 46.0 + vec2(11.3, 1.9)) * 0.38;
 }
@@ -1254,10 +1263,24 @@ void fragment() {
 		terr = canopy_col;
 		n_ws = normalize(macro_n + vec3(canopy_tilt.x, 0.0, canopy_tilt.y));
 		land_roughness = 0.92;
-	} else if (canopy_amount > 0.0 && tree_instances && landscape_v2) {
+	} else if (tree_instances && landscape_v2) {
 		// #341: unter Einzelbäumen kein gemalter Bestandsteppich, sondern der
-		// Boden im Halbschatten mit Laub (die Bäume werfen eigene Schatten).
-		terr = mix(terr, terr * vec3(0.55, 0.62, 0.50), canopy_amount * 0.8);
+		// Boden im Halbschatten mit Laub (die Bäume werfen eigene Schatten),
+		// dunkler und satter als die Wiese. Er folgt der BESTANDSDICHTE, die
+		// tree_place.glsl aus Maske, Lichtungs- und Randrauschen rechnet
+		// (dieselben Formeln und Rauschen), nicht der Maske: sonst lägen in
+		// Lichtungen dunkle, eckige Flecken ohne Bäume.
+		float f_m = v_forest;
+		if (f_m > 0.002) {
+			float clear_n = stand_fbm2(wp * 0.40 + vec2(31.7, 4.1));
+			float gap_n = stand_fbm2(wp * 1.1 + vec2(7.3, 23.9));
+			float fe = f_m + (gap_n - 0.5) * tree_fray;
+			float core = smoothstep(0.50, 0.85, f_m);
+			float dens = smoothstep(0.20, 0.50, fe)
+				* smoothstep(tree_clear_cut, tree_clear_cut + 0.07, clear_n)
+				* mix(mix(0.20, 1.0, smoothstep(0.42, 0.54, gap_n)), 1.0, core);
+			terr = mix(terr, terr * vec3(0.50, 0.60, 0.44), dens * 0.85);
+		}
 	} else if (canopy_amount > 0.0) {
 		terr = mix(terr, canopy_col, canopy_amount);
 		n_ws = normalize(mix(n_ws, normalize(macro_n + vec3(canopy_tilt.x, 0.0, canopy_tilt.y)), canopy_amount));
