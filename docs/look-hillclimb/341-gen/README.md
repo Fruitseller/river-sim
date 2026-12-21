@@ -1073,6 +1073,39 @@ nicht berührt sind.
 - `performance` und `gl_compatibility` (kein RenderingDevice) bleiben ohne
   Variante.
 
+## Bildzeit-Budget: SMAA statt MSAA (2026-12-21)
+
+Vor der Übernahme gemessen: `scripts/timelapse-timing.sh` mit `main`
+(`1894853f`, eigener Build) gegen den Stand mit Wald, Felsform, Wolken und
+Meer, interleaved, 3456×2104, `balanced` 0,67 MetalFX, ohne fremdes Godot,
+Median über die Läufe:
+
+| Kamera | `main` Mittel / p95 | Stand mit MSAA 2× | Stand mit SMAA |
+| --- | ---: | ---: | ---: |
+| nah (`17,10;16;0;0.55`, wie die Aufnahme) | 11,8 / 13,9 ms | 29,1 / 34,3 ms | 20,6 / 23,5 ms |
+| detail (Standard des Skripts) | 11,9 / 13,5 ms | 24,8 / 29,5 ms | – |
+
+Mit MSAA lag `nah` über dem Budget (33,3 ms p95). Zerlegung in der
+Messbühne (`BudgetProbe`, `nah`, Ruhebild, Grundwert 29,6 ms), Ersparnis
+beim Abschalten: Gelände 17,5 ms (davon Material 5,8, Erosionsdetail 1,7),
+MSAA 9,6, SSAO 5,9, Bäume 2,2, Schatten 1,6, Korridor 1,0, Tiefenschärfe
+0,9; Wolken, Meer, Fluss, Gischt, Hangnebel je unter 1 ms. Die einzelnen
+Schalter (`RS_SKYSEA=0`, `RS_CRAGS=0`, `RS_ROCK=0`, `RS_COAST=0`,
+`RS_AIR=0`) sparen je 1 bis 1,5 ms: kein einzelner Teil der neuen Optik
+trägt den Zuwachs.
+
+MSAA ist bei diesem Gelände teuer, weil das dichte Netz viele kleine
+Dreiecke hat, deren Kanten MSAA mehrfach schattiert, und weil der Luft-Pass
+Farbe und Tiefe zusätzlich auflösen muss. Seitdem glättet SMAA
+(`project.godot`, `RenderScale.apply`); `RS_AA=msaa` nimmt MSAA 2× zurück.
+Im 1:1-Ausschnitt sind Ufer, Fels und Bäume gleich sauber.
+
+Ein zweiter Durchgang `main` gegen den Stand mit SMAA lief unter fremder
+Last (ein Rust-Build auf 12 Kernen, Last bis 25, Ausreißer bis 978 ms auch
+in `main`) und taugt nur bedingt: die ungestörten Läufe zeigen `nah`
+22,9 bis 25,9 ms p95 gegen 12,8 in `main`, `detail` 21,6 gegen 12,3. Die
+Wiederholung auf ruhigem Rechner gehört zur Übernahmeprüfung.
+
 ## Offene Punkte
 
 - Werte der Fluss- und Waldsäule stehen noch als Shader-Konstanten, nicht im

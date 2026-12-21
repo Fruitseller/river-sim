@@ -261,7 +261,9 @@ zulässig, deren Ergebnis nicht vom Renderer oder von Interaktion abhängt.
 **Render-Skalierung ist Teil der Messung** (#235): Seit `game/scripts/RenderScale.gd`
 rendert die 3D-Szene in `balanced` mit 0,67 je Achse (MetalFX Spatial auf dem
 Mac, sonst FSR 1.0), `performance` mit 0,5, `quality` nativ. Jede Bildzeit-
-Messung nennt deshalb Stufe UND Faktor. Messreihen von vor #235 liefen nativ;
+Messung nennt deshalb Stufe UND Faktor. Kantenglättung ist seit #341 SMAA
+statt MSAA 2× (MSAA kostete in `nah` gut 10 ms im p95; `RS_AA=msaa` nimmt
+es zurück, A/B im selben Build). Messreihen von vor #235 liefen nativ;
 wer gegen sie vergleicht, misst mit `RS_RENDER_SCALE=1`. `RS_SCALING=bilinear|fsr|metalfx`
 wählt das Verfahren. Die Bildzeit folgt den Pixeln, nicht der Vertexzahl:
 SSAO, MSAA, Material und Erosionsdetail kosten je rund ein Viertel der Zeit
