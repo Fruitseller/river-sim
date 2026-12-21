@@ -305,9 +305,14 @@ fn resolve(
 }
 
 impl Fahrt {
-    /// `--path name|datei.json` (Vorgabe `fluss`), `--fps`, `--from`/`--to` in Sekunden.
+    /// `--path name|datei.json|kamera` (Vorgabe `fluss`), `--fps`, `--from`/`--to` in Sekunden.
     pub fn load(args: &Args, scene: &scene::Scene) -> anyhow::Result<Fahrt> {
         let name = args.opt("path").unwrap_or("fluss");
+        if name == "kamera" {
+            // Die Export-Kamera als Tabelle mit einer Zeile, für Standmessungen in Godot.
+            let own = Orbit::from_manifest(&scene.manifest);
+            return Ok(Fahrt { name: name.into(), fps: 60, frames: vec![own] });
+        }
         let file = if name.ends_with(".json") {
             PathBuf::from(name)
         } else {
@@ -350,6 +355,15 @@ impl Fahrt {
         self.frames.len() as f32 / self.fps as f32
     }
 
+    /// Schreibt `--resolved datei.json`, falls verlangt.
+    fn save_table(&self, args: &Args, lens: &Camera) -> anyhow::Result<()> {
+        if let Some(file) = args.opt("resolved") {
+            std::fs::write(file, serde_json::to_string_pretty(&self.table(lens))?)?;
+            println!("{file}: {} Orbits", self.frames.len());
+        }
+        Ok(())
+    }
+
     /// Absolute Orbit-Tabelle je Bild, zum Nachfahren in Godot
     /// (`cam_target`, `cam_dist`, `cam_yaw`, `cam_pitch`).
     fn table(&self, lens: &Camera) -> serde_json::Value {
@@ -366,6 +380,15 @@ impl Fahrt {
     }
 }
 
+/// Nur die Tabelle, ohne GPU.
+fn resolved_only(args: &Args) -> anyhow::Result<()> {
+    if args.opt("resolved").is_none() {
+        bail!("nichts zu tun: --out ordner, --mp4 datei oder --resolved datei.json angeben");
+    }
+    let scene = args.scene()?;
+    Fahrt::load(args, &scene)?.save_table(args, &Camera::from_scene(&scene.manifest.camera))
+}
+
 /// Bildfolge als H.264 über ffmpeg; Bilder gehen roh in die Pipe.
 struct Mp4 {
     child: std::process::Child,
@@ -373,7 +396,7 @@ struct Mp4 {
 }
 
 impl Mp4 {
-    fn start(file: &Path, size: [u32; 2], fps: u32, width: u32) -> anyhow::Result<Mp4> {
+    fn start(file: &Path, size: [u32; 2], fps: u32, width: u32, crf: u32) -> anyhow::Result<Mp4> {
         if let Some(dir) = file.parent().filter(|d| !d.as_os_str().is_empty()) {
             std::fs::create_dir_all(dir)?;
         }
@@ -381,7 +404,8 @@ impl Mp4 {
             .args(["-y", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "rgba"])
             .args(["-s", &format!("{}x{}", size[0], size[1]), "-r", &fps.to_string(), "-i", "-"])
             .args(["-vf", &format!("scale={width}:-2:flags=area:out_color_matrix=bt709:out_range=tv")])
-            .args(["-c:v", "libx264", "-preset", "medium", "-crf", "15", "-pix_fmt", "yuv420p"])
+            .args(["-c:v", "libx264", "-preset", "medium", "-crf", &crf.to_string()])
+            .args(["-pix_fmt", "yuv420p"])
             .args(["-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709"])
             .args(["-movflags", "+faststart"])
             .arg(file)
@@ -404,23 +428,20 @@ impl Mp4 {
     }
 }
 
-/// `rr path`: Fahrt als Bildfolge (`--out ordner`) und/oder MP4 (`--mp4 datei`).
+/// `rr path`: Fahrt als Bildfolge (`--out ordner`) und/oder MP4 (`--mp4 datei`,
+/// Vorgabe halbe Breite und crf 23: volle Größe braucht 0,5 GB je Fahrt).
 pub fn run(args: &Args) -> anyhow::Result<()> {
+    if args.opt("out").is_none() && args.opt("mp4").is_none() {
+        return resolved_only(args);
+    }
+    let _lock = crate::lock::heavy()?;
     let (gpu, mut renderer, offscreen, lens) = crate::offscreen_renderer(args)?;
     let fahrt = Fahrt::load(args, renderer.scene())?;
     let (out, mp4) = (args.opt("out").map(PathBuf::from), args.opt("mp4").map(PathBuf::from));
-    if let Some(file) = args.opt("resolved") {
-        std::fs::write(file, serde_json::to_string_pretty(&fahrt.table(&lens))?)?;
-        println!("{file}: {} Orbits", fahrt.frames.len());
-    } else if out.is_none() && mp4.is_none() {
-        bail!("nichts zu tun: --out ordner, --mp4 datei oder --resolved datei.json angeben");
-    }
-    if out.is_none() && mp4.is_none() {
-        return Ok(());
-    }
+    fahrt.save_table(args, &lens)?;
     let size = renderer.size();
     let mut video = match &mp4 {
-        Some(f) => Some(Mp4::start(f, size, fahrt.fps, args.num("mp4-width", size[0] & !1)?)?),
+        Some(f) => Some(Mp4::start(f, size, fahrt.fps, args.num("mp4-width", (size[0] / 2) & !1)?, args.num("crf", 23)?)?),
         None => None,
     };
     let dt = 1.0 / fahrt.fps as f32;

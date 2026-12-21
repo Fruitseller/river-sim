@@ -41,7 +41,7 @@ struct Frame {
     camera: Camera,
 }
 
-fn luma(rgba: &[u8]) -> Vec<f32> {
+pub fn luma(rgba: &[u8]) -> Vec<f32> {
     rgba.as_chunks::<4>().0.iter().map(|p| 0.2126 * p[0] as f32 + 0.7152 * p[1] as f32 + 0.0722 * p[2] as f32).collect()
 }
 
@@ -69,7 +69,7 @@ impl Sums {
 }
 
 /// Catmull-Rom an `(x, y)` in Pixelkoordinaten (Mitte = +0,5).
-fn cubic(img: &[f32], size: [usize; 2], x: f32, y: f32) -> f32 {
+pub fn cubic(img: &[f32], size: [usize; 2], x: f32, y: f32) -> f32 {
     let weights = |f: f32| {
         [
             f * (-0.5 + f * (1.0 - 0.5 * f)),
@@ -180,6 +180,7 @@ fn group_name(k: usize) -> &'static str {
 }
 
 pub fn run(args: &Args) -> anyhow::Result<()> {
+    let _lock = crate::lock::heavy()?;
     let (gpu, mut renderer, offscreen, lens) = crate::offscreen_renderer(args)?;
     let mut fahrt = Fahrt::load(args, renderer.scene())?;
     // `--max` Bilder in Folge genügen je Abschnitt; Vorgabe: alles.

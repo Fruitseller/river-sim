@@ -9,6 +9,8 @@
 //! rr flicker <export> [--path name] [--reference N] [--frames ordner] [--json datei] [--map bild.png]
 //! rr sweep   <export> --out ordner [--frames N] [--arc grad] [--zoom faktor] [--ramp schalter=a:b] [--orbit …]
 //! rr cover   <export> [--out deckung.png] [--aggregate 0..1]  Kronendeckung von oben
+//! rr steady  <export> --path name godot=<ordner|mp4> rust=<ordner|mp4> [--sections 0,5,9]
+//! rr locked  <befehl…>
 //! rr compare <godot.png> <rust.png> --out ordner [--name nah] [--markers <export>]
 //! rr side    <links.png> <rechts.png> --out bild.jpg [--width 1600]
 //! rr synth   <ordner> [--n 256]
@@ -20,8 +22,10 @@ mod bench;
 mod compare;
 mod cover;
 mod flicker;
+mod lock;
 mod orbit;
 mod path;
+mod steady;
 mod sweep;
 mod view;
 
@@ -136,8 +140,11 @@ const USAGE: &str =
            (auch bench, path, sweep; --mood überall)
 rr view    <export> [--set name=wert]...
 rr bench   <export> [--seconds N] [--warmup N] [--path name] [--window 1 [--vsync 1]] [--sun von:bis] [--json datei]
-rr path    <export> [--path name|datei.json] [--out ordner] [--mp4 datei [--mp4-width B]] [--resolved datei.json] [--accumulate N]
+rr path    <export> [--path name|datei.json] [--out ordner] [--mp4 datei [--mp4-width B] [--crf N]] [--resolved datei.json] [--accumulate N]
 rr flicker <export> [--path name] [--reference N] [--max N] [--frames ordner] [--json datei] [--map bild.png]
+rr steady  <export> --path name godot=<ordner|mp4> rust=<ordner|mp4> [--sections 0,5,9] [--every N] [--json datei]
+rr locked  <befehl…>                    (fremden Befehl unter der gemeinsamen Sperre /tmp/rr-schwer.lock ausführen)
+rr foreign [pid]                        (Zahl laufender fremder Renderer, ohne Verwandte von pid)
     Fahrten (paths/*.json): [--fps N] [--from s] [--to s]; path auch [--sun von:bis]
 rr sweep   <export> --out ordner [--frames N] [--arc grad] [--zoom faktor] [--ramp schalter=a:b] [--orbit ...]
 rr cover   <export> [--out deckung.png]
@@ -149,11 +156,19 @@ rr synth   <ordner> [--n 256]
 fn main() -> anyhow::Result<()> {
     let mut raw = std::env::args().skip(1);
     let cmd = raw.next().unwrap_or_default();
+    if cmd == "locked" {
+        return lock::run(&raw.collect::<Vec<_>>());
+    }
+    if cmd == "foreign" {
+        println!("{}", lock::foreign(raw.next().map_or(Ok(std::process::id()), |p| p.parse())?));
+        return Ok(());
+    }
     let args = Args::parse(raw)?;
     let done = match cmd.as_str() {
         "shot" => shot(&args),
         "path" => path::run(&args),
         "flicker" => flicker::run(&args),
+        "steady" => steady::run(&args),
         "view" => view::run(&args),
         "bench" => bench::run(&args),
         "sweep" => sweep::run(&args),
@@ -225,6 +240,7 @@ fn save_png(path: &Path, size: [u32; 2], rgba: Vec<u8>) -> anyhow::Result<()> {
 
 fn shot(args: &Args) -> anyhow::Result<()> {
     let out = PathBuf::from(args.opt("out").context("--out fehlt")?);
+    let _lock = lock::heavy()?;
     let (gpu, mut renderer, offscreen, camera) = offscreen_renderer(args)?;
     // Referenzbild: N gejitterte Bilder, im linearen HDR gemittelt.
     let samples: u32 = args.num("accumulate", 0)?;

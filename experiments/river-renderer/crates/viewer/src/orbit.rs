@@ -113,6 +113,38 @@ impl Ground {
         })
     }
 
+    /// Steht hier der Meeresspiegel an?
+    pub fn is_sea(&self, p: Vec3) -> bool {
+        self.at(Vec2::new(p.x, p.z)) <= self.sea + 1e-3
+    }
+
+    /// Erster Treffer eines Strahls mit der Fläche (Schritt halbe Zelle, dann
+    /// halbiert), `None` = Himmel.
+    pub fn trace(&self, eye: Vec3, dir: Vec3, max: f32) -> Option<f32> {
+        let gap = |t: f32| {
+            let p = eye + dir * t;
+            p.y - self.at(Vec2::new(p.x, p.z))
+        };
+        let step = 0.5 * self.cell.min(1.0);
+        let (mut a, mut t) = (0.0, 0.0);
+        while t < max {
+            // Über dem Meer außerhalb des Rasters reicht die Ebene.
+            let g = gap(t);
+            if g <= 0.0 {
+                let mut b = t;
+                for _ in 0..12 {
+                    let m = 0.5 * (a + b);
+                    if gap(m) > 0.0 { a = m } else { b = m }
+                }
+                return Some(b);
+            }
+            a = t;
+            // Steiler als 6:1 steigt das Gelände je Schritt nicht.
+            t += step.max(g / (6.0 + dir.y.abs()));
+        }
+        None
+    }
+
     /// Abstand entlang eines Strahls bis zum Boden, höchstens `max`.
     pub fn hit(&self, eye: Vec3, dir: Vec3, max: f32) -> f32 {
         let steps = 256;

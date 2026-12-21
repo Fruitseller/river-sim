@@ -14,6 +14,7 @@ use renderer::Camera;
 use crate::Args;
 
 pub fn run(args: &Args) -> anyhow::Result<()> {
+    let _lock = crate::lock::heavy()?;
     let out = PathBuf::from(args.opt("out").context("--out fehlt")?);
     let frames: u32 = args.num("frames", 48)?;
     let (arc, zoom): (f32, f32) = (args.num("arc", 1.0)?, args.num("zoom", 0.97)?);

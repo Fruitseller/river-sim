@@ -1,0 +1,217 @@
+//! Höchstens EIN schwerer Job (GPU, Kodierung, Build) zur Zeit auf diesem Mac,
+//! über alle Agenten hinweg, und nur bei genug Akku: unter Volllast entlädt
+//! sich der Akku trotz Netzteil, und bei leerem Akku laufen Messungen bis zu
+//! viermal langsamer, taugen also ohnehin nichts.
+//!
+//! Dieselbe Sperre wie der gemeinsame Wrapper `schwer.sh`: Ordner
+//! `/tmp/rr-schwer.lock` mit der Datei `pid`; der Eintrag eines toten
+//! Prozesses gilt als frei. Jeder `rr`-Befehl, der rendert, nimmt sie selbst.
+//! Hält sie schon ein Vorfahr (Wrapper, `rr locked`, bench-ab.sh), läuft er
+//! darunter mit. `RR_MIN_BATT` (25) ist die Akkugrenze in Prozent.
+//!
+//! Wer nur wartet, trägt eine Marke `/tmp/rr-schwer.wait.<pid>`; `foreign`
+//! zählt ihn dann nicht als laufenden Renderer.
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use anyhow::Context;
+
+const LOCK: &str = "/tmp/rr-schwer.lock";
+
+/// Gibt die Sperre beim Fallenlassen frei.
+pub struct Guard {
+    held: bool,
+}
+
+impl Drop for Guard {
+    fn drop(&mut self) {
+        if self.held {
+            let _ = std::fs::remove_dir_all(LOCK);
+        }
+    }
+}
+
+/// Marke „wartet nur“, solange der Wert lebt.
+struct Waiting(PathBuf);
+
+impl Waiting {
+    fn new() -> Waiting {
+        let path = PathBuf::from(format!("/tmp/rr-schwer.wait.{}", std::process::id()));
+        let _ = std::fs::write(&path, "");
+        Waiting(path)
+    }
+}
+
+impl Drop for Waiting {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+/// Stromversorgung für Protokoll und Sperre; leer, wo es kein `pmset` gibt.
+#[derive(Clone, Debug, Default)]
+pub struct Power {
+    pub battery_percent: Option<u32>,
+    pub on_mains: Option<bool>,
+    pub low_power_mode: Option<bool>,
+}
+
+fn output(command: &str, args: &[&str]) -> Option<String> {
+    let out = std::process::Command::new(command).args(args).output().ok()?;
+    Some(String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+impl Power {
+    pub fn now() -> Power {
+        let settings = output("pmset", &["-g"]);
+        output("pmset", &["-g", "batt"]).map_or(Power::default(), |t| Power::parse(&t, settings.as_deref()))
+    }
+
+    fn parse(batt: &str, settings: Option<&str>) -> Power {
+        let percent = batt.split('%').next().and_then(|t| t.rsplit(|c: char| !c.is_ascii_digit()).next());
+        Power {
+            battery_percent: percent.filter(|_| batt.contains('%')).and_then(|p| p.parse().ok()),
+            on_mains: Some(batt.contains("AC Power")),
+            low_power_mode: settings.and_then(|t| {
+                let line = t.lines().find(|l| l.trim_start().starts_with("lowpowermode"))?;
+                Some(line.trim_end().ends_with('1'))
+            }),
+        }
+    }
+
+    pub fn describe(&self) -> String {
+        let Some(percent) = self.battery_percent else { return "Strom unbekannt".into() };
+        let source = if self.on_mains == Some(true) { "Netzteil" } else { "NUR AKKU" };
+        let saving = if self.low_power_mode == Some(true) { ", STROMSPARMODUS" } else { "" };
+        format!("Akku {percent} %, {source}{saving}")
+    }
+
+    pub fn json(&self) -> serde_json::Value {
+        serde_json::json!({
+            "battery_percent": self.battery_percent, "on_mains": self.on_mains, "low_power_mode": self.low_power_mode,
+        })
+    }
+
+    fn enough(&self) -> bool {
+        let least = std::env::var("RR_MIN_BATT").ok().and_then(|v| v.parse().ok()).unwrap_or(25);
+        self.battery_percent.is_none_or(|p| p >= least)
+    }
+}
+
+/// Prozessliste: pid → (Eltern-pid, Befehl samt Argumenten).
+fn processes() -> HashMap<u32, (u32, String)> {
+    let text = output("ps", &["-axo", "pid=,ppid=,args="]).unwrap_or_default();
+    text.lines()
+        .filter_map(|line| {
+            let mut parts = line.split_whitespace();
+            let (pid, parent) = (parts.next()?.parse().ok()?, parts.next()?.parse().ok()?);
+            Some((pid, (parent, parts.collect::<Vec<_>>().join(" "))))
+        })
+        .collect()
+}
+
+fn descends(all: &HashMap<u32, (u32, String)>, mut pid: u32, from: u32) -> bool {
+    while pid > 1 {
+        if pid == from {
+            return true;
+        }
+        pid = all.get(&pid).map_or(0, |p| p.0);
+    }
+    false
+}
+
+/// Laufende fremde Renderer (Godot, rr, rr-…, rc) ohne Verwandte von `root` und
+/// ohne solche, die nur auf die Sperre warten oder nicht auf der GPU rechnen.
+pub fn foreign(root: u32) -> usize {
+    let all = processes();
+    let renders = |args: &str| {
+        let mut words = args.split_whitespace();
+        let name = words.next().unwrap_or("").rsplit('/').next().unwrap_or("").to_lowercase();
+        let idle = matches!(words.next(), Some("foreign" | "locked" | "steady" | "compare" | "side" | "synth"));
+        name == "godot" || (!idle && (name == "rr" || name == "rc" || name.starts_with("rr-")))
+    };
+    all.iter()
+        .filter(|(pid, (_, args))| {
+            renders(args)
+                && !descends(&all, **pid, root)
+                && !descends(&all, root, **pid)
+                && !Path::new(&format!("/tmp/rr-schwer.wait.{pid}")).exists()
+        })
+        .count()
+}
+
+/// Nimmt die Sperre für einen schweren Job; wartet auf Akku und andere Jobs.
+pub fn heavy() -> anyhow::Result<Guard> {
+    let own = std::process::id();
+    let mut mark: Option<Waiting> = None;
+    let mut told = String::new();
+    loop {
+        let holder = std::fs::read_to_string(Path::new(LOCK).join("pid")).ok();
+        let holder: Option<u32> = holder.and_then(|t| t.trim().parse().ok());
+        let all = holder.map(|_| processes()).unwrap_or_default();
+        if holder.is_some_and(|h| descends(&all, own, h)) {
+            return Ok(Guard { held: false });
+        }
+        let power = Power::now();
+        let (reason, pause) = if !power.enough() {
+            (format!("{}, unter der Grenze", power.describe()), 30)
+        } else {
+            match std::fs::create_dir(LOCK) {
+                Ok(()) => {
+                    std::fs::write(Path::new(LOCK).join("pid"), format!("{own}\n")).context(LOCK)?;
+                    return Ok(Guard { held: true });
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+                Err(e) => return Err(e).context(LOCK),
+            }
+            match holder {
+                Some(h) if !all.contains_key(&h) => {
+                    let _ = std::fs::remove_dir_all(LOCK);
+                    continue;
+                }
+                Some(h) => (format!("{LOCK} hält {h}: {}", all[&h].1.chars().take(100).collect::<String>()), 1),
+                None => (format!("{LOCK} ist belegt"), 1),
+            }
+        };
+        if told != reason {
+            eprintln!("rr wartet: {reason}");
+            told = reason;
+        }
+        mark.get_or_insert_with(Waiting::new);
+        std::thread::sleep(Duration::from_secs(pause));
+    }
+}
+
+/// `rr locked <befehl…>`: führt einen fremden Befehl (Godot, ffmpeg) unter der Sperre aus.
+pub fn run(command: &[String]) -> anyhow::Result<()> {
+    let (exe, args) = command.split_first().context("Aufruf: rr locked <befehl…>")?;
+    let guard = heavy()?;
+    let status = std::process::Command::new(exe).args(args).status().with_context(|| format!("{exe} nicht startbar"))?;
+    drop(guard);
+    std::process::exit(status.code().unwrap_or(1))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn power_state_is_read_from_pmset() {
+        let text = "Now drawing from 'AC Power'\n -InternalBattery-0 (id=237)\t11%; charging; present: true\n";
+        let p = Power::parse(text, Some(" standby 1\n lowpowermode         1\n"));
+        assert_eq!((p.battery_percent, p.on_mains, p.low_power_mode), (Some(11), Some(true), Some(true)));
+        assert!(!p.enough());
+        let p = Power::parse("Now drawing from 'Battery Power'\n -x\t100%; discharging\n", None);
+        assert_eq!((p.battery_percent, p.on_mains), (Some(100), Some(false)));
+        assert!(p.enough() && Power::default().enough());
+    }
+
+    #[test]
+    fn descent_follows_parents() {
+        let all: HashMap<u32, (u32, String)> =
+            [(5, 1), (9, 5), (12, 9)].map(|(p, parent)| (p, (parent, String::new()))).into();
+        assert!(descends(&all, 12, 5) && descends(&all, 9, 9) && !descends(&all, 5, 12));
+    }
+}

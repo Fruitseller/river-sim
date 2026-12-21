@@ -30,6 +30,7 @@ use crate::path::Fahrt;
 const IN_FLIGHT: usize = 2;
 
 pub fn run(args: &Args) -> anyhow::Result<()> {
+    let _lock = crate::lock::heavy()?;
     if args.num("window", 0)? != 0 {
         return window::run(args);
     }
@@ -49,14 +50,7 @@ pub fn after_shot(gpu: &Gpu, renderer: &mut Renderer, target: &Offscreen, lens: 
 
 /// Fremde GPU-Last: ein laufendes Godot oder ein anderes `rr`.
 fn foreign_load() -> bool {
-    let own = std::process::id().to_string();
-    let found = |args: &[&str]| {
-        std::process::Command::new("pgrep")
-            .args(args)
-            .output()
-            .is_ok_and(|o| String::from_utf8_lossy(&o.stdout).lines().any(|l| l.trim() != own))
-    };
-    found(&["-i", "godot"]) || found(&["-x", "rr"]) || found(&["-x", "rc"])
+    crate::lock::foreign(std::process::id()) > 0
 }
 
 /// Millisekunden je Name, in Aufzeichnungsreihenfolge.
@@ -92,6 +86,8 @@ struct Meter {
     fields: Series,
     stages: Series,
     busy: bool,
+    /// Strom zu Beginn; bei leerem Akku taugt keine Zahl.
+    power: crate::lock::Power,
 }
 
 impl Meter {
@@ -111,6 +107,7 @@ impl Meter {
             fields: Series::new(),
             stages: Series::new(),
             busy: foreign_load(),
+            power: crate::lock::Power::now(),
         }
     }
 
@@ -227,6 +224,7 @@ impl Meter {
         for (name, v) in &self.fields {
             println!("  {name:<18} {}  (einmalig, nur bei neuem Stand)", Stats::of(v).line());
         }
+        println!("  Strom: {}", self.power.describe());
         if self.stages.is_empty() {
             println!("  GPU-Zeitstempel nicht verfügbar");
         }
@@ -246,7 +244,7 @@ impl Meter {
             let doc = serde_json::json!({
                 "renderer": "rr", "adapter": gpu.describe(), "mode": mode,
                 "output": [w, h], "internal": [iw, ih], "render_scale": iw as f64 / w as f64, "upscaler": upscaler,
-                "path": self.fahrt.as_ref().map(|f| &f.name), "foreign_load": self.busy, "warmup_frames": self.warmup,
+                "path": self.fahrt.as_ref().map(|f| &f.name), "foreign_load": self.busy, "power": self.power.json(), "warmup_frames": self.warmup,
                 "frame_ms": pace.json(), "gpu_ms": series(&self.stages), "fields_once_ms": series(&self.fields),
                 "switches": crate::switch_json(&renderer.switches),
             });

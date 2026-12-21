@@ -25,8 +25,8 @@ if [ "$1" = --block ]; then
     # Beendet die Schleuse den Block, darf `rr` nicht weiterlaufen.
     trap '[ -z "$pid" ] || kill "$pid" 2>/dev/null' EXIT
     trap 'exit 143' TERM INT
-    # Fremde Renderer: alles namens Godot, rr, rr-…, rc außer dem eigenen Lauf ($1).
-    others() { ps -axo pid=,comm= | awk -v own="${1:-0}" '$1 != own' | grep -ciE '/?(godot|rr|rr-[a-z0-9-]+|rc)$'; }
+    # Fremde Renderer, ohne eigene Verwandte und ohne solche, die nur warten.
+    others() { "$rr" foreign "${1:-$$}"; }
     calm=0
     for _ in $(seq 1 300); do
         if [ "$(others)" = 0 ]; then calm=$((calm + 1)); else calm=0; fi

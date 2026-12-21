@@ -40,6 +40,9 @@ target/release/rr side  links.png rechts.png --out neben.jpg [--width 1600]
 target/release/rr synth ordner/ [--n 256]
 RR_EXPORT_ROOT=…/exports scripts/shots.sh ausgabe/ [rr-Argumente…]   # Abgabe-Bilder nah, tal, diorama
 RR_REFERENCE=32 scripts/shots.sh ausgabe/          # dazu die native Referenz je Kamera
+target/release/rr steady $E --path fluss godot=godot.mp4 rust=rust.mp4 --sections 0,5,9,14.5   # Ruhe beider Renderer
+scripts/godot-path.sh video|timing $E orbits.json ziel   # dieselbe Fahrt in Godot (GODOT=<binär>)
+scripts/bench-ab.sh …/exports ausgabe/            # Bildzeit Godot | rr abwechselnd, mit Tabelle
 scripts/bench-quiet.sh $E [rr-Argumente…]         # rr bench, wartet auf ein Fenster ohne fremde GPU-Last
 scripts/motion.sh $E ausgabe/ [rr-Argumente…]     # Clips mit/ohne TAAU, Flimmer-Zahlen, Standbilder
 ```
@@ -422,6 +425,23 @@ nicht) und `fehler` (RMSE zur Referenz; Unschärfe und Schmieren zählen).
 `--frames ordner` prüft eine fremde Bildfolge derselben Fahrt, etwa aus Godot.
 `--set stress=1` schaltet den Härtetest dazu (dünne Kronen, Rauschen im Boden),
 `stress=2` mit Wind.
+
+**Godot und Rust vergleichen.** `rr path $E --path fluss --resolved orbits.json` →
+`scripts/godot-path.sh video …` fährt dieselbe Tabelle im Spiel ab. `rr steady`
+misst dann beide Clips mit demselben Maß, ohne Tiefe oder Bewegungsvektoren
+eines der Renderer: Startschätzung aus Kamera und nackter Sim-Höhe, danach sucht
+jeder 8×8-Block seine Verschiebung im Bild selbst. Was als Bewegung erklärbar
+ist, zählt nicht; `je Detail` teilt durch die Feinstruktur, damit Unschärfe
+nicht gewinnt; `sprung%` sind Blöcke, deren Helligkeit springt. `rr flicker`
+bleibt das genauere Maß für `rr` allein.
+
+**Eine Sperre für schwere Jobs.** Auf dem Mac läuft über alle Agenten hinweg höchstens
+EIN schwerer Job (Rendern, Godot, ffmpeg, Build), und nur ab 25 % Akku (`RR_MIN_BATT`):
+unter Dauerlast entlädt er sich trotz Netzteil, bei leerem Akku sind Messungen
+wertlos. Die Sperre ist der Ordner `/tmp/rr-schwer.lock` mit der PID des Halters,
+dieselbe wie im Wrapper `schwer.sh`. Jeder rendernde `rr`-Befehl außer `view` nimmt sie
+selbst, Fremdes startet man mit `rr locked <befehl…>`; unter einem Halter gestartete
+Befehle laufen mit. `rr foreign` zählt Renderer, die laufen statt zu warten.
 
 ## Kameratreue (gemessen 2026-12-21)
 

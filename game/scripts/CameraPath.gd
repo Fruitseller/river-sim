@@ -13,7 +13,8 @@ extends RefCounted
 ## Pässe (Verfeinerung, Schattenkarte, Küste, Himmelskarte) fertig sind.
 ## Aufnahme und Messung laufen bei stehender Simulation, ohne Bedienung und Pinsel.
 ##
-## - `RS_PATH_VIDEO` schickt jedes Bild roh an ffmpeg (H.264, fast verlustfrei).
+## - `RS_PATH_VIDEO` schickt jedes Bild roh an ffmpeg (H.264, halbe Breite;
+##   `RS_PATH_WIDTH` und `RS_PATH_CRF` ändern das, volle Größe braucht über 1 GB).
 ## - `RS_PATH_OUT=<ordner>` speichert `NNNN.png`, mit `RS_PATH_KEEP="2-2.5,12-13"`
 ##   nur diese Sekunden-Abschnitte (ein Bild der Fahrt hat rund 14 MB).
 ## - `RS_PATH_TIMING` misst statt aufzunehmen: Abstände zwischen zwei Bildern
@@ -120,10 +121,13 @@ func _kept(t: float) -> bool:
 func _encoder(file: String, size: Vector2i) -> Dictionary:
 	# Godot erbt unter macOS nicht immer den PATH der Shell.
 	var exe := OS.get_environment("RS_FFMPEG")
+	var width := OS.get_environment("RS_PATH_WIDTH")
+	var crf := OS.get_environment("RS_PATH_CRF")
+	var target := int(width) if width.is_valid_int() else size.x / 4 * 2
 	var pipe := OS.execute_with_pipe(exe if not exe.is_empty() else "ffmpeg", ["-y", "-loglevel", "error",
 		"-f", "rawvideo", "-pix_fmt", "rgba", "-s", "%dx%d" % [size.x, size.y], "-r", str(fps), "-i", "-",
-		"-vf", "scale=out_color_matrix=bt709:out_range=tv", "-c:v", "libx264", "-preset", "veryfast",
-		"-crf", "12", "-pix_fmt", "yuv420p", "-colorspace", "bt709", "-color_primaries", "bt709",
+		"-vf", "scale=%d:-2:flags=area:out_color_matrix=bt709:out_range=tv" % target, "-c:v", "libx264", "-preset", "medium",
+		"-crf", crf if crf.is_valid_int() else "23", "-pix_fmt", "yuv420p", "-colorspace", "bt709", "-color_primaries", "bt709",
 		"-color_trc", "bt709", "-movflags", "+faststart", file])
 	if pipe.is_empty():
 		push_error("RS_PATH_VIDEO: ffmpeg nicht startbar (RS_FFMPEG=<pfad>)")

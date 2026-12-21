@@ -1,0 +1,428 @@
+//! `rr steady`: vergleicht die Ruhe FERTIGER Bildfolgen verschiedener Renderer
+//! auf derselben Kamerafahrt (Godot gegen Rust). Rechnet nur auf der CPU.
+//!
+//! Beide Folgen gehen durch dasselbe Maß, das keinen Renderer bevorzugt:
+//! - Tiefe und Bewegungsvektoren EINES Renderers als Maßstab hieße, dem anderen
+//!   jede Abweichung seiner Geometrie (Verfeinerung, Bäume) als Flimmern
+//!   anzukreiden. Die Startschätzung der Bewegung kommt deshalb aus Kamera und
+//!   nackter SIM-Höhe des Exports (Strahl gegen das Höhenraster), die keiner von
+//!   beiden so zeichnet.
+//! - Den Rest bis zur wirklichen Bewegung sucht jeder Block (8×8) im Bild selbst
+//!   (±`SEARCH` Pixel, Umfeld 16×16, dann Subpixel). Was sich als Verschiebung
+//!   erklären lässt, zählt nie als Unruhe, egal welche Geometrie dahintersteht.
+//! - Übrig bleibt der Rest nach bester Ausrichtung: Flimmern, springende
+//!   Details, Schlieren, dazu Umtast-Verlust. Der wächst mit der Bildschärfe,
+//!   deshalb steht neben `unruhe` auch `je Detail` (Rest geteilt durch die
+//!   Feinstruktur des Bilds): ein weiches Bild gewinnt so nicht von selbst.
+//!
+//! Aufruf: `rr steady <export> --path fluss godot=<ordner|mp4> rust=<ordner|mp4>`.
+//! `--sections 0,5,9` Abschnittsgrenzen in Sekunden, `--every N` jedes N-te Bildpaar.
+
+use std::io::Read;
+use std::path::{Path, PathBuf};
+
+use anyhow::Context;
+use glam::{Vec2, Vec3};
+use renderer::Camera;
+
+use crate::Args;
+use crate::flicker::{cubic, luma};
+use crate::orbit::Ground;
+use crate::path::Fahrt;
+
+const BLOCK: usize = 8;
+const MARGIN: usize = 4;
+const SEARCH: i32 = 4;
+/// Rest (von 255), ab dem ein Block sichtbar unruhig ist.
+const VISIBLE: f32 = 8.0;
+/// Sprung der Block-HELLIGKEIT, ab dem etwas aufspringt statt nur zu rauschen.
+const POP: f32 = 4.0;
+const REGIONS: [&str; 5] = ["himmel", "meer", "land nah", "land fern", "gesamt"];
+
+/// Bildquelle: Ordner `NNNN.png` oder Video (über ffmpeg).
+enum Source {
+    Folder(PathBuf),
+    Video(std::process::Child),
+}
+
+impl Source {
+    fn open(path: &Path, size: [u32; 2]) -> anyhow::Result<Source> {
+        if path.is_dir() {
+            return Ok(Source::Folder(path.into()));
+        }
+        let probe = std::process::Command::new("ffprobe")
+            .args(["-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height"])
+            .args(["-of", "csv=p=0"])
+            .arg(path)
+            .output()
+            .context("ffprobe nicht startbar")?;
+        let found = String::from_utf8_lossy(&probe.stdout).trim().to_string();
+        anyhow::ensure!(found == format!("{},{}", size[0], size[1]), "{}: {found} statt {size:?}", path.display());
+        let child = std::process::Command::new("ffmpeg")
+            .args(["-loglevel", "error", "-i"])
+            .arg(path)
+            .args(["-vf", "scale=in_range=tv:out_range=pc", "-f", "rawvideo", "-pix_fmt", "gray", "-"])
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .context("ffmpeg nicht startbar")?;
+        Ok(Source::Video(child))
+    }
+
+    /// Luminanz von Bild `f`; Videos liefern der Reihe nach, `None` am Ende
+    /// bzw. wenn der Ordner dieses Bild nicht enthält.
+    fn frame(&mut self, f: usize, size: [u32; 2]) -> anyhow::Result<Option<Vec<f32>>> {
+        match self {
+            Source::Folder(dir) => {
+                let file = dir.join(format!("{f:04}.png"));
+                if !file.exists() {
+                    return Ok(None);
+                }
+                let img = image::open(&file).with_context(|| file.display().to_string())?.to_rgba8();
+                anyhow::ensure!(img.dimensions() == (size[0], size[1]), "{}: {:?}", file.display(), img.dimensions());
+                Ok(Some(luma(&img)))
+            }
+            Source::Video(child) => {
+                let mut raw = vec![0u8; (size[0] * size[1]) as usize];
+                match child.stdout.as_mut().context("Pipe")?.read_exact(&mut raw) {
+                    Ok(()) => Ok(Some(raw.into_iter().map(f32::from).collect())),
+                    Err(_) => Ok(None),
+                }
+            }
+        }
+    }
+}
+
+impl Drop for Source {
+    fn drop(&mut self) {
+        if let Source::Video(child) = self {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+}
+
+/// Startwert eines Blocks: Verschiebung zum Vorbild, Region, im Vorbild verdeckt?
+#[derive(Clone, Copy)]
+struct Start {
+    shift: Vec2,
+    region: usize,
+    hidden: bool,
+}
+
+fn starts(ground: &Ground, now: &Camera, before: &Camera, far: f32, size: [usize; 2]) -> Vec<Start> {
+    let (cols, rows) = (size[0] / BLOCK, size[1] / BLOCK);
+    let output = size.map(|v| v as u32);
+    let mut out = vec![Start { shift: Vec2::ZERO, region: 0, hidden: false }; cols * rows];
+    let ray = |cam: &Camera, p: Vec2| {
+        let half = (cam.fov_y * 0.5).tan();
+        let (w, h) = (size[0] as f32, size[1] as f32);
+        let dir = Vec3::new((2.0 * p.x / w - 1.0) * half * w / h, (1.0 - 2.0 * p.y / h) * half, -1.0);
+        cam.world_from_camera.transform_vector3(dir).normalize()
+    };
+    rows_parallel(&mut out, cols, |j, row| {
+        for (i, s) in row.iter_mut().enumerate() {
+            let p = Vec2::new((i * BLOCK + BLOCK / 2) as f32, (j * BLOCK + BLOCK / 2) as f32);
+            let (eye, dir) = (now.position(), ray(now, p));
+            let t = ground.trace(eye, dir, far);
+            let point = eye + dir * t.unwrap_or(1e6);
+            let old = before.project(point, output);
+            let Some((x, y, _)) =
+                old.filter(|&(x, y, _)| x > 0.0 && y > 0.0 && x < output[0] as f32 && y < output[1] as f32)
+            else {
+                s.hidden = true;
+                continue;
+            };
+            s.shift = p - Vec2::new(x, y);
+            if let Some(t) = t {
+                s.region = if ground.is_sea(point) { 1 } else { 2 + (t > 25.0) as usize };
+                let seen = ground.trace(before.position(), ray(before, Vec2::new(x, y)), far);
+                let expected = before.position().distance(point);
+                s.hidden = seen.is_some_and(|d| d < expected * 0.95);
+            }
+        }
+    });
+    out
+}
+
+/// Verteilt Zeilen auf alle Kerne.
+fn rows_parallel<T: Send>(data: &mut [T], width: usize, work: impl Fn(usize, &mut [T]) + Sync) {
+    let next = std::sync::Mutex::new(data.chunks_mut(width).enumerate());
+    let threads = std::thread::available_parallelism().map_or(4, |n| n.get());
+    std::thread::scope(|s| {
+        for _ in 0..threads {
+            s.spawn(|| {
+                loop {
+                    let job = next.lock().expect("Zeilen").next();
+                    let Some((j, row)) = job else { break };
+                    work(j, row);
+                }
+            });
+        }
+    });
+}
+
+#[derive(Clone, Copy, Default)]
+struct Block {
+    /// −1 = ausgenommen.
+    rest: f32,
+    detail: f32,
+    jump: f32,
+}
+
+/// Bester Rest je Block nach Ausrichtung am Vorbild.
+fn blocks(now: &[f32], before: &[f32], size: [usize; 2], starts: &[Start]) -> Vec<Block> {
+    let [w, h] = size;
+    let cols = w / BLOCK;
+    let mut out = vec![Block { rest: -1.0, ..Default::default() }; starts.len()];
+    rows_parallel(&mut out, cols, |j, row| {
+        for (i, block) in row.iter_mut().enumerate() {
+            let start = starts[j * cols + i];
+            let (x0, y0) = ((i * BLOCK) as i32 - MARGIN as i32, (j * BLOCK) as i32 - MARGIN as i32);
+            let side = (BLOCK + 2 * MARGIN) as i32;
+            let base = [-start.shift.x.round() as i32, -start.shift.y.round() as i32];
+            let reach = SEARCH + 2;
+            let fits = |x: i32, y: i32| x >= 0 && y >= 0 && x + side <= w as i32 && y + side <= h as i32;
+            if start.hidden
+                || !fits(x0, y0)
+                || !fits(x0 + base[0] - reach, y0 + base[1] - reach)
+                || !fits(x0 + base[0] + reach, y0 + base[1] + reach)
+            {
+                continue;
+            }
+            let cost = |dx: i32, dy: i32| -> f32 {
+                let mut sum = 0.0;
+                for y in 0..side {
+                    let a = ((y0 + y) * w as i32 + x0) as usize;
+                    let b = ((y0 + y + base[1] + dy) * w as i32 + x0 + base[0] + dx) as usize;
+                    let (a, b) = (&now[a..a + side as usize], &before[b..b + side as usize]);
+                    sum += a.iter().zip(b).map(|(p, q)| (p - q).abs()).sum::<f32>();
+                }
+                sum
+            };
+            let mut best = (f32::MAX, 0, 0);
+            for dy in -SEARCH..=SEARCH {
+                for dx in -SEARCH..=SEARCH {
+                    // Bei Gleichstand gewinnt der kleinere Weg (glatte Flächen).
+                    let c = cost(dx, dy) + 0.01 * (dx * dx + dy * dy) as f32;
+                    if c < best.0 {
+                        best = (c, dx, dy);
+                    }
+                }
+            }
+            let (c, dx, dy) = best;
+            // Scheitel der Geraden-Schenkel (SAD ist nahe dem Minimum V-förmig).
+            let vertex = |a: f32, b: f32| {
+                let d = (a.max(b) - c).max(1e-3);
+                (0.5 * (a - b) / d).clamp(-0.5, 0.5)
+            };
+            let sub = [vertex(cost(dx - 1, dy), cost(dx + 1, dy)), vertex(cost(dx, dy - 1), cost(dx, dy + 1))];
+            let measure = |sx: f32, sy: f32| {
+                let (mut rest, mut sum) = (0.0, 0.0);
+                for y in 0..BLOCK {
+                    for x in 0..BLOCK {
+                        let (px, py) = (i * BLOCK + x, j * BLOCK + y);
+                        let qx = px as f32 + 0.5 + (base[0] + dx) as f32 + sx;
+                        let qy = py as f32 + 0.5 + (base[1] + dy) as f32 + sy;
+                        let d = now[py * w + px] - cubic(before, size, qx, qy);
+                        rest += d.abs();
+                        sum += d;
+                    }
+                }
+                let n = (BLOCK * BLOCK) as f32;
+                (rest / n, (sum / n).abs())
+            };
+            // Subpixel aus dem Scheitel, aus der Startschätzung, ganzzahlig: das Beste zählt.
+            let init = [-start.shift.x - base[0] as f32, -start.shift.y - base[1] as f32];
+            let (rest, jump) = [sub, init, [0.0, 0.0]]
+                .map(|s| measure(s[0], s[1]))
+                .into_iter()
+                .min_by(|a, b| a.0.total_cmp(&b.0))
+                .expect("drei Kandidaten");
+            let mut detail = 0.0;
+            for y in 0..BLOCK {
+                for x in 0..BLOCK {
+                    let k = (j * BLOCK + y) * w + i * BLOCK + x;
+                    let around = (now[k - 1] + now[k + 1] + now[k - w] + now[k + w]) * 0.25;
+                    detail += (now[k] - around).abs();
+                }
+            }
+            *block = Block { rest, jump, detail: detail / (BLOCK * BLOCK) as f32 };
+        }
+    });
+    out
+}
+
+#[derive(Clone, Copy, Default)]
+struct Sums {
+    count: f64,
+    skipped: f64,
+    rest: f64,
+    detail: f64,
+    visible: f64,
+    pops: f64,
+}
+
+pub fn run(args: &Args) -> anyhow::Result<()> {
+    let _lock = crate::lock::heavy()?; // alle CPU-Kerne
+    let scene = args.scene()?;
+    let fahrt = Fahrt::load(args, &scene)?;
+    let ground = Ground::new(&scene)?;
+    let lens = Camera::from_scene(&scene.manifest.camera);
+    let size = args.size(scene.manifest.camera.viewport)?;
+    let dims = size.map(|v| v as usize);
+    let every: usize = args.num("every", 4)?;
+    let end = fahrt.seconds();
+    let mut cuts: Vec<f32> = match args.opt("sections") {
+        Some(s) => s.split(',').map(str::parse).collect::<Result<_, _>>().context("--sections")?,
+        None => vec![0.0],
+    };
+    cuts.push(end + 1.0);
+    let sources: Vec<(String, PathBuf)> = args.positional[1..]
+        .iter()
+        .map(|s| {
+            s.split_once('=')
+                .map(|(n, p)| (n.to_string(), PathBuf::from(p)))
+                .with_context(|| format!("`{s}`: erwartet name=pfad"))
+        })
+        .collect::<Result<_, _>>()?;
+    anyhow::ensure!(!sources.is_empty(), "keine Bildfolge angegeben (name=ordner oder name=clip.mp4)");
+    let camera = |f: usize| fahrt.frames[f].camera(&lens);
+
+    println!(
+        "Ruhe auf `{}`, {}×{}, jedes {every}. Bildpaar; Luminanz 0…255, Blöcke {BLOCK}×{BLOCK}",
+        fahrt.name, size[0], size[1]
+    );
+    println!(
+        "  {:<10}{:<12}{:<11}{:>8}{:>9}{:>9}{:>11}{:>11}{:>9}",
+        "Folge", "Abschnitt", "Region", "Bild %", "unruhe", "detail", "je Detail", "sichtbar%", "sprung%"
+    );
+    let mut report = Vec::new();
+    for (name, path) in &sources {
+        let mut source = Source::open(path, size)?;
+        let mut sums = vec![[Sums::default(); REGIONS.len()]; cuts.len() - 1];
+        let mut before: Option<(usize, Vec<f32>)> = None;
+        for f in 0..fahrt.frames.len() {
+            // Nur Paare (k·every, k·every + 1) werden gebraucht.
+            let Some(now) = source.frame(f, size)? else {
+                if matches!(source, Source::Video(_)) {
+                    break;
+                }
+                before = None;
+                continue;
+            };
+            if f % every == 1 % every
+                && let Some((k, old)) = &before
+                && *k + 1 == f
+            {
+                let starts = starts(&ground, &camera(f), &camera(f - 1), lens.far, dims);
+                let section = cuts.partition_point(|&c| c <= f as f32 / fahrt.fps as f32).max(1) - 1;
+                for (b, s) in blocks(&now, old, dims, &starts).iter().zip(&starts) {
+                    for r in [s.region, REGIONS.len() - 1] {
+                        let t = &mut sums[section.min(cuts.len() - 2)][r];
+                        if b.rest < 0.0 {
+                            t.skipped += 1.0;
+                            continue;
+                        }
+                        t.count += 1.0;
+                        t.rest += b.rest as f64;
+                        t.detail += b.detail as f64;
+                        t.visible += (b.rest > VISIBLE) as u32 as f64;
+                        t.pops += (b.jump > POP) as u32 as f64;
+                    }
+                }
+            }
+            before = Some((f, now));
+        }
+        for (section, regions) in sums.iter().enumerate() {
+            let range = format!(
+                "{}–{} s",
+                cuts[section],
+                cuts[section + 1].min(end.floor() + (end.fract() > 0.4) as u32 as f32 * 0.5)
+            );
+            let all = regions[REGIONS.len() - 1];
+            for (region, s) in REGIONS.iter().zip(regions) {
+                if s.count < 1.0 {
+                    continue;
+                }
+                let row = [
+                    100.0 * (s.count + s.skipped) / (all.count + all.skipped),
+                    s.rest / s.count,
+                    s.detail / s.count,
+                    s.rest / s.detail.max(1e-9),
+                    100.0 * s.visible / s.count,
+                    100.0 * s.pops / s.count,
+                ];
+                println!(
+                    "  {name:<10}{range:<12}{region:<11}{:>8.1}{:>9.3}{:>9.3}{:>11.3}{:>11.3}{:>9.3}",
+                    row[0], row[1], row[2], row[3], row[4], row[5]
+                );
+                report.push(serde_json::json!({
+                    "sequence": name, "from": cuts[section], "to": cuts[section + 1].min(end), "region": region,
+                    "image_percent": row[0], "residual": row[1], "detail": row[2], "residual_per_detail": row[3],
+                    "visible_percent": row[4], "pop_percent": row[5],
+                }));
+            }
+        }
+    }
+    if let Some(file) = args.opt("json") {
+        let doc = serde_json::json!({ "path": fahrt.name, "output": size, "every": every, "rows": report });
+        std::fs::write(file, serde_json::to_string_pretty(&doc)?)?;
+        println!("{file}");
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use glam::Mat4;
+
+    const SIZE: [usize; 2] = [128, 96];
+
+    fn image(shift: Vec2, noise: f32) -> Vec<f32> {
+        (0..SIZE[0] * SIZE[1])
+            .map(|k| {
+                let p = Vec2::new((k % SIZE[0]) as f32, (k / SIZE[0]) as f32) - shift;
+                let flip = if (k / SIZE[0] + k).is_multiple_of(2) { noise } else { -noise };
+                128.0 + 50.0 * (p.x * 0.35).sin() * (p.y * 0.27).cos() + 20.0 * (p.x * 0.11 + p.y * 0.4).sin() + flip
+            })
+            .collect()
+    }
+
+    fn mean(now: &[f32], before: &[f32]) -> (f32, f32) {
+        let starts = vec![Start { shift: Vec2::ZERO, region: 2, hidden: false }; SIZE[0] / BLOCK * (SIZE[1] / BLOCK)];
+        let b: Vec<_> = blocks(now, before, SIZE, &starts).into_iter().filter(|b| b.rest >= 0.0).collect();
+        assert!(b.len() > 50);
+        (b.iter().map(|b| b.rest).sum::<f32>() / b.len() as f32, b.iter().map(|b| b.jump).sum::<f32>() / b.len() as f32)
+    }
+
+    /// Unbekannte Verschiebung innerhalb der Suche ist keine Unruhe, Rauschen
+    /// und Helligkeitssprung sind es.
+    #[test]
+    fn unexplained_change_counts_and_motion_does_not() {
+        let still = image(Vec2::ZERO, 0.0);
+        assert!(mean(&image(Vec2::new(2.0, -3.0), 0.0), &still).0 < 0.05);
+        let sub = mean(&image(Vec2::new(1.4, 0.3), 0.0), &still).0;
+        assert!(sub < 1.5, "{sub}");
+        let noisy = mean(&image(Vec2::ZERO, 4.0), &image(Vec2::ZERO, -4.0));
+        assert!(noisy.0 > 2.0 * sub, "{noisy:?}");
+        let brighter: Vec<f32> = still.iter().map(|v| v + 12.0).collect();
+        assert!(mean(&brighter, &still).1 > POP);
+    }
+
+    #[test]
+    fn camera_shift_is_predicted_from_bare_ground() {
+        let ground = Ground::flat(0.0);
+        let cam = |x: f32| Camera {
+            world_from_camera: Mat4::from_translation(Vec3::new(x, 10.0, 0.0))
+                * Mat4::from_rotation_x(-std::f32::consts::FRAC_PI_2),
+            fov_y: std::f32::consts::FRAC_PI_2,
+            near: 0.1,
+            far: 100.0,
+        };
+        // Senkrecht von oben aus Höhe 10, 1 Einheit = 4,8 Pixel, Kamera nach rechts: Bild nach links.
+        let s = starts(&ground, &cam(1.0), &cam(0.0), 100.0, SIZE);
+        let mid = s[SIZE[1] / BLOCK / 2 * (SIZE[0] / BLOCK) + SIZE[0] / BLOCK / 2];
+        assert!((mid.shift - Vec2::new(-4.8, 0.0)).length() < 0.05 && !mid.hidden, "{}", mid.shift);
+    }
+}
