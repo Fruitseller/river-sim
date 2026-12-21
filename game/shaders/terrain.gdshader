@@ -1435,8 +1435,15 @@ void fragment() {
 			// Experiment „Wiese und Boden": Bestände, Büsche, Blöcke und
 			// Mikrorelief aus ground_cover.gdshaderinc; die Scans geben nur
 			// noch das Korn (Helligkeit), nicht mehr die Farbe.
+			// Zwei gedrehte Lagen des Wiesen-Scans wie im Standardweg: mit einer
+			// allein kehrte das Korn im flachen Talboden sichtbar als Kachel
+			// wieder (Befund des Eigners).
 			ScanSample m1 = scan_top_rot(SCAN_MEADOW, wp, dpdx, dpdy, 0.5, 0.0, vec2(0.0));
-			float meadow_hgt = m1.height;
+			ScanSample m2 = scan_top_rot(SCAN_MEADOW, wp, dpdx, dpdy, 1.9, 1.13, vec2(0.37, 0.71));
+			float mt = scan_height_blend(m1.height, m2.height,
+			                             smoothstep(0.3, 0.7, top_large + (breakup - 0.5) * 0.6), 2.5);
+			vec3 meadow_alb = mix(m1.albedo, m2.albedo, mt);
+			float meadow_hgt = mix(m1.height, m2.height, mt);
 			ScanSample hs = scan_triplanar(SCAN_HILLSIDE, material_pos, sw, dpdx, dpdy, 1.7);
 			float hill = clamp(smoothstep(0.15, 0.6, world_slope) * 0.9 + clamp(cavity, 0.0, 1.0) * 0.5
 			                   + (top_large - 0.55) * 0.9 - valley * 0.6, 0.0, 1.0);
@@ -1447,13 +1454,13 @@ void fragment() {
 			float alt_g = smoothstep(veg_alt_lo, veg_alt_hi + 0.05, hval);
 			// Korn als Helligkeit des Scans (Mittel 1); seine Farbe nicht:
 			// geteilt durch die gelbe Mittelfarbe würde Kies blau.
-			float grain = dot(m1.albedo, LUMA);
+			float grain = dot(meadow_alb, LUMA);
 			GroundCover gcov = ground_cover(wp, px_wp, dpdx, dpdy, world_slope, cavity, valley, wet_in,
 			                                sunlit, alt_g, cloud_sun_shift, grain);
 			// Etwas Farbwechsel des Scans (Moos grüner, Kies grauer), begrenzt;
 			// ohne Rotanhebung, die las sich als bräunliche Sprenkel.
-			vec3 grain_m = max(1.0 + (grain - 1.0) * 1.15, 0.3)
-			             * mix(vec3(1.0), clamp(m1.albedo / (vec3(1.352, 0.973, 0.228) * max(grain, 0.05)),
+			vec3 grain_m = max(1.0 + (grain - 1.0) * 0.9, 0.3)
+			             * mix(vec3(1.0), clamp(meadow_alb / (vec3(1.352, 0.973, 0.228) * max(grain, 0.05)),
 			                                    vec3(0.85), vec3(1.0, 1.15, 1.15)), 0.35);
 			vec3 hs_col = hs.albedo * SCAN_ALBEDO_MEAN;
 			hs_col = mix(hs_col, vec3(dot(hs_col, LUMA)), 0.35);
@@ -1461,7 +1468,7 @@ void fragment() {
 			vec3 hs_tinted = gcov.col * dot(hs.albedo, LUMA);
 			vec3 hs_rocky = mix(hs_tinted, hs_col * 0.84, smoothstep(0.55, 0.8, hs.height) * 0.4);
 			green_s = mix(gcov.col * grain_m, hs_rocky, th);
-			land_bump = mix(m1.bump * 0.6, hs.bump, th) + gcov.bump;
+			land_bump = mix(mix(m1.bump, m2.bump, mt) * 0.6, hs.bump, th) + gcov.bump;
 			ground_lit = gcov.lit;
 #else
 			ScanSample m1 = scan_top_rot(SCAN_MEADOW, wp, dpdx, dpdy, 0.5, 0.0, vec2(0.0));
