@@ -172,29 +172,50 @@ const AIR_EXPOSURE := 1.0
 const AIR_AGX_CONTRAST := 1.5
 const AIR_CONTRAST := 1.09
 const AIR_SATURATION := 1.22
-## Kumulus (shaders/air/pass.glsl): Basis über dem Meer, Dicke der Schicht,
+## Kumulus (shaders/air/pass.glsl): Basis über dem Meer, größte Dicke der
+## Schicht (die Türme sind je nach Deckung 1 bis 6 Einheiten hoch),
 ## Kachelgröße der Wolkenkarte, Bedeckungsgrad; über der Insel (Radien als
 ## Anteil der Weltgröße, innen/außen) bleibt nur `KEEP` davon.
-## Mit 0,9 verdeckte ein dichtes Feld im Test die halbe Insel; so bleiben
-## über Land einzelne kleine Wolken.
+## Mit 0,9 verdeckte ein dichtes Feld im Test die halbe Insel. Seit die
+## Wolken dicht sind, standen auch einzelne Reste über Land als weiße Flecken
+## vor den Bergen (und die Tiefenschärfe las die Tiefe des Geländes dahinter):
+## das Inselinnere bleibt frei, Wolken und Schatten stehen am Rand und über
+## dem Meer.
 const AIR_CLOUD_BASE := 9.0
-const AIR_CLOUD_THICKNESS := 4.5
-const AIR_CLOUD_TILE := 300.0
+const AIR_CLOUD_THICKNESS := 6.0
+const AIR_CLOUD_TILE := 480.0
 const AIR_CLOUD_AMOUNT := 0.44
 const AIR_CLOUD_CLEAR := Vector2(0.40, 0.68)
-const AIR_CLOUD_KEEP := 0.4
-const AIR_CLOUD_DENSITY := 0.6
-## Detailrauschen: Raumfrequenz (je Welteinheit) und Stärke.
-const AIR_CLOUD_DETAIL := Vector2(0.11, 0.95)
+const AIR_CLOUD_KEEP := 0.0
+## Extinktion je Welteinheit im Inneren. Echter Kumulus ist nach wenigen
+## Dutzend Metern undurchsichtig; die erste Fassung (0,6) ließ das Meer durch
+## die Wolken scheinen, sie lasen sich als Watte.
+const AIR_CLOUD_DENSITY := 3.0
+## Detailrauschen: Raumfrequenz (je Welteinheit; das Rauschen kachelt alle
+## 1/x Einheiten).
+const AIR_CLOUD_DETAIL := 0.11
+## Form (Welteinheiten): Tiefe des Rands, bis zu der die Deckung voll
+## ansteigt; Tiefe der Quellkuppen; Tiefe der Fransen am Rand. `w`: Anteil
+## des Sonnenlichts, den der Wolkenschatten nimmt (Gelände, Meer, Luft).
+const AIR_CLOUD_FORM := Vector4(2.5, 1.6, 0.5, 0.8)
 const AIR_CLOUD_SUN := Vector3(1.12, 0.96, 0.74)
 const AIR_CLOUD_AMBIENT := Vector3(0.17, 0.22, 0.31)
 ## Reichweite des Strahls (Welteinheiten), Schritte je Pixel, Drift je
-## Einheit der Shader-Uhr, Abdunklung im Wolkenschatten.
+## Einheit der Shader-Uhr (Richtung: AIR_CLOUD_AXIS in
+## air_cloud_cover.gdshaderinc), Anteil des Wolkenschattens, der auch das
+## Himmelslicht nimmt.
 const AIR_CLOUD_REACH := 520.0
 const AIR_CLOUD_STEPS := 160.0
 const AIR_CLOUD_WIND := Vector2(0.30, 0.11)
-const AIR_CLOUD_SHADOW := 0.72
 const AIR_CLOUD_SHADOW_SKY := 0.6
+
+## Form der Wolken mit den Entwurfsschlüsseln `air_cloud_edge`,
+## `air_cloud_billow`, `air_cloud_wisp`, `air_cloud_shadow` (RS_LOOK_SET).
+static func cloud_form() -> Vector4:
+	return Vector4(float(_look("air_cloud_edge", AIR_CLOUD_FORM.x)),
+		float(_look("air_cloud_billow", AIR_CLOUD_FORM.y)),
+		float(_look("air_cloud_wisp", AIR_CLOUD_FORM.z)),
+		float(_look("air_cloud_shadow", AIR_CLOUD_FORM.w)))
 
 ## Sonnenfarbe × Energie × Stärke: was die Himmelskarte als Streulicht der
 ## Hänge weitergibt (sun_bake.gdshaderinc `sky_bake_gain`).

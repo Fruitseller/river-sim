@@ -20,11 +20,14 @@ const SHADER_DIR := "res://shaders/air/"
 const MODEL := "res://shaders/air_model.gdshaderinc"
 const COVER := "res://shaders/air_cloud_cover.gdshaderinc"
 ## Wolkenkarte: Kantenlänge in Texeln und Mip-Stufen; Detailrauschen (3D).
-const MAP_SIZE := 1024
-const MAP_MIPS := 7
-const NOISE_SIZE := 32
-## Floats in `Params` von pass.glsl: mat4 + 13 vec4.
-const PARAM_FLOATS := 68
+## Zwei Kanäle je Texel (cloud_map.glsl). Die Karte hat 0,23 Welteinheiten je
+## Texel, das Rauschen 0,07: Quellkuppen und Fransen bleiben auch in der
+## Nähe scharf.
+const MAP_SIZE := 2048
+const MAP_MIPS := 8
+const NOISE_SIZE := 128
+## Floats in `Params` von pass.glsl: mat4 + 14 vec4.
+const PARAM_FLOATS := 72
 
 var effect: AirEffect
 var sky_bake: SkyBake
@@ -103,7 +106,7 @@ func setup(env: WorldEnvironment, p_cam: Camera3D, terrain_mat: ShaderMaterial,
 		mat.set_shader_parameter("air_cloud_alt", Vector4(sea_y + Lighting.AIR_CLOUD_BASE,
 			Lighting.AIR_CLOUD_THICKNESS, Lighting.AIR_CLOUD_TILE, Lighting.AIR_CLOUD_AMOUNT))
 		mat.set_shader_parameter("air_cloud_shape", Vector4(Lighting.AIR_CLOUD_CLEAR.x * world_size,
-			Lighting.AIR_CLOUD_CLEAR.y * world_size, Lighting.AIR_CLOUD_KEEP, Lighting.AIR_CLOUD_SHADOW))
+			Lighting.AIR_CLOUD_CLEAR.y * world_size, Lighting.AIR_CLOUD_KEEP, Lighting.cloud_form().w))
 		mat.set_shader_parameter("air_cloud_sun_shift", Vector2(to_sun.x, to_sun.z) / to_sun.y)
 		mat.set_shader_parameter("air_cloud_drift", Vector2.ZERO)
 		mat.set_shader_parameter("air_cloud_sky", Lighting.AIR_CLOUD_SHADOW_SKY)
@@ -136,6 +139,7 @@ func advance(u_time: float) -> void:
 	var f: Vector3 = Lighting.AIR_FILL
 	var cs: Vector3 = Lighting.AIR_CLOUD_SUN
 	var ca: Vector3 = Lighting.AIR_CLOUD_AMBIENT
+	var cf: Vector4 = Lighting.cloud_form()
 	effect.set_frame(PackedFloat32Array([
 		to_sun.x, to_sun.y, to_sun.z, 1.0 if shadow.is_valid() else 0.0,
 		r.x, r.y, r.z, Lighting.AIR_RAYLEIGH_HEIGHT,
@@ -147,10 +151,11 @@ func advance(u_time: float) -> void:
 		sea_y + Lighting.AIR_CLOUD_BASE, Lighting.AIR_CLOUD_THICKNESS, Lighting.AIR_CLOUD_TILE,
 			Lighting.AIR_CLOUD_AMOUNT,
 		Lighting.AIR_CLOUD_CLEAR.x * world_size, Lighting.AIR_CLOUD_CLEAR.y * world_size,
-			Lighting.AIR_CLOUD_KEEP, Lighting.AIR_CLOUD_DENSITY,
-		drift.x, drift.y, Lighting.AIR_CLOUD_DETAIL.x, Lighting.AIR_CLOUD_DETAIL.y,
+			Lighting.AIR_CLOUD_KEEP, float(Lighting._look("air_cloud_density", Lighting.AIR_CLOUD_DENSITY)),
+		drift.x, drift.y, Lighting.AIR_CLOUD_DETAIL, 0.0,
 		cs.x, cs.y, cs.z, Lighting.AIR_CLOUD_REACH,
 		ca.x, ca.y, ca.z, Lighting.AIR_CLOUD_STEPS if clouds else 0.0,
+		cf.x, cf.y, cf.z, cf.w,
 	]), cam.near, cam.far, shadow)
 
 ## Render-Thread, einmal: Wolkenkarte samt Mips und Detailrauschen.
@@ -193,7 +198,7 @@ func _compile(file: String, prefix: String) -> RID:
 func _texture(type: int, size: int, depth: int, mips: int) -> RID:
 	var fmt := RDTextureFormat.new()
 	fmt.texture_type = type
-	fmt.format = RenderingDevice.DATA_FORMAT_R8_UNORM
+	fmt.format = RenderingDevice.DATA_FORMAT_R8G8_UNORM
 	fmt.width = size
 	fmt.height = size
 	fmt.depth = depth
