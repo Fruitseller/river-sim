@@ -282,6 +282,18 @@ Diorama 1,40 / 1,59 %, neu 1,36 / 1,54 %. Keine zusätzliche Unruhe.
 
 Assets: `game/assets/materials/MANIFEST.md` Zeilen 8 und 9 (CC0).
 
+Blindurteil gegen E1 (`scripts/look/judge.sh`, 10 je Ansicht, A = E1,
+B = neu; der Bewerter-Dienst lieferte nach sechs Anläufen 21 von 30):
+
+| Stand | Diorama A/B/gleich | Tal A/B/gleich | Nah A/B/gleich |
+| --- | --- | --- | --- |
+| i5 (`19ea9699`, kaum Schnee) | 7 / 1 / 2 | 3 / 7 / 0 | 1 / 4 / 0 |
+| i9 (`bc77391b`, Schnee zurück) | 1 / 0 / 9 | 1 / 2 / 2 | 0 / 3 / 3 |
+
+Lehre aus i5: weniger Schnee verliert jede Ansicht mit Gipfeln, auch wenn
+der Fels gewinnt; der Schnee muss bleiben und nur seine Form ändern.
+
+
 ## Offene Punkte
 
 - Werte der Fluss- und Waldsäule stehen noch als Shader-Konstanten, nicht im
