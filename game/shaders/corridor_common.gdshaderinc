@@ -64,14 +64,13 @@ float corridor_shore_share(float gamma) {
 		+ (gamma > 0.0 ? water_corridor_shore_bend : water_corridor_shore_inner) * gamma;
 }
 
-// Lage des Thalwegs und Bett-Schelf (Spiegel von CorridorProfile.thalwegShift
-// und .bedShelf, #341): die Wasserfläche färbt nach demselben Querprofil,
-// das der Korridor als Geometrie baut. Entwurfsphase, noch nicht im Register.
-// Abweichung: steht am Prallhang eine Wand innerhalb der Band-Halbbreite,
-// rückt der Thalweg nur im Mesh zur Mitte (CorridorProfile.thalwegWallSteps).
-const float CORRIDOR_THALWEG_SHIFT = 0.5;
-const float CORRIDOR_BED_SHELF_BASE = 0.6;
-const float CORRIDOR_BED_SHELF_BEND = 0.35;
+// Lage des Thalwegs und Bett-Schelf (CorridorProfile.thalwegShift und
+// .bedShelf, #341, über das Kalibrier-Register: water_corridor_thalweg_shift,
+// water_corridor_bed_shelf_base/_bend, deklariert vom einbindenden Shader):
+// die Wasserfläche färbt nach demselben Querprofil, das der Korridor als
+// Geometrie baut. Abweichung: steht am Prallhang eine Wand innerhalb der
+// Band-Halbbreite, rückt der Thalweg nur im Mesh zur Mitte
+// (CorridorProfile.thalwegWallSteps).
 
 // Relative Tiefe 0 (Uferlinie) … 1 (Thalweg) am signierten Querversatz `s`
 // (Welt, + rechts = UV.x 1) eines Wassers der Halbbreite `ww` mit
@@ -81,15 +80,15 @@ const float CORRIDOR_BED_SHELF_BEND = 0.35;
 float corridor_relative_depth(float s, float ww, float beta) {
 	float sl = ww * corridor_shore_share(beta);
 	float sr = ww * corridor_shore_share(-beta);
-	float st = -CORRIDOR_THALWEG_SHIFT * beta * ww;
+	float st = -water_corridor_thalweg_shift * beta * ww;
 	float t;
 	float shelf;
 	if (s < st) {
 		t = clamp((s + sl) / max(st + sl, 1e-5), 0.0, 1.0);
-		shelf = CORRIDOR_BED_SHELF_BASE + CORRIDOR_BED_SHELF_BEND * beta;
+		shelf = water_corridor_bed_shelf_base + water_corridor_bed_shelf_bend * beta;
 	} else {
 		t = clamp((sr - s) / max(sr - st, 1e-5), 0.0, 1.0);
-		shelf = CORRIDOR_BED_SHELF_BASE - CORRIDOR_BED_SHELF_BEND * beta;
+		shelf = water_corridor_bed_shelf_base - water_corridor_bed_shelf_bend * beta;
 	}
 	float d = t < 0.5 ? shelf * 2.0 * t : mix(shelf, 1.0, 2.0 * t - 1.0);
 	return d * d * (3.0 - 2.0 * d);

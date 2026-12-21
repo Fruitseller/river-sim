@@ -128,6 +128,21 @@ func setup(env: WorldEnvironment, p_cam: Camera3D, terrain_mat: ShaderMaterial,
 		mat.set_shader_parameter("air_cloud_sky", cloud["shadow_sky"])
 	return true
 
+## Meeresspiegel in Welt-Y nach dem Laden einer Welt (Main._load_world): die
+## Wolkenbasis der Materialien, die Push-Konstanten des Luft-Passes (lesen
+## `sea_y` je Bild) und die Himmelskarte (rechnet relativ dazu, beim nächsten
+## Gelände-Update neu).
+func set_sea_y(y: float) -> void:
+	if is_equal_approx(y, sea_y):
+		return
+	sea_y = y
+	for mat in mats:
+		mat.set_shader_parameter("air_cloud_alt", Vector4(sea_y + Lighting.AIR_CLOUD_BASE,
+			cloud["thickness"], cloud["tile"], cloud["amount"]))
+	if sky_bake != null:
+		sky_bake.sea_y = sea_y
+		sky_bake.mark_dirty(0.0)
+
 ## Das Gelände hat sich geändert (wie SunBake.mark_dirty).
 func terrain_changed(seconds: float) -> void:
 	if sky_bake != null:

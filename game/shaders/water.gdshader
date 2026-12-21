@@ -142,6 +142,10 @@ uniform vec3 water_ocean_shallow_color;
 uniform float water_corridor_shore;
 uniform float water_corridor_shore_bend;
 uniform float water_corridor_shore_inner;
+// Thalweg und Bett-Schelf des Querprofils (CorridorProfile, #341).
+uniform float water_corridor_thalweg_shift;
+uniform float water_corridor_bed_shelf_base;
+uniform float water_corridor_bed_shelf_bend;
 // Deckel über dem Gelände an verbreiterten Kanten, wie der Korridor
 // (CorridorProfile.lidClearance).
 uniform float water_corridor_lid_clearance;
