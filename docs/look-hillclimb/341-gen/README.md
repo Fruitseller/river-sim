@@ -694,12 +694,33 @@ dort als Teppich, auch wenn sie aus der Nähe echter wirken.
 
 ### Bildzeit
 
-TODO
+Zeitraffer, `scripts/timelapse-timing.sh` je Lauf über
+`look-tools/shots-locked.sh`, abwechselnd ohne und mit Schalter (A B, B A,
+A B), 3456×2104 maximiert, `balanced` 0,67 MetalFX, M4 Max, kein fremdes
+Godot im Lauf, Median über 3 Läufe (Mittel / p95 / p99 / Bilder über
+33,3 ms von rund 500):
+
+| Kamera | ohne Schalter | mit Schalter |
+| --- | --- | --- |
+| `detail` (Standard des Skripts, Abstand 42) | 18,8 / 22,0 / 25,8 ms / 0 | 18,8 / 22,1 / 25,6 ms / 0 |
+| `nah` (`17,10;16;0;0,55`, wie die Aufnahme) | 26,6 / 32,0 / 34,7 ms / 7 | 28,1 / 33,5 / 37,4 ms / 20 |
+
+In der Nahansicht kostet der Wald +1,5 ms im Mittel und im p95; dort liegt
+schon E3 knapp unter dem Budget, mit Schalter 0,2 ms darüber. Im Standard-
+Messpunkt (die meisten Bäume jenseits von `LOD_DIST`) kostet er nichts.
+Verlauf: Mit der Zellstruktur (Worley, 27 Zellen) auch auf Nadelbäumen und
+ferner Mischform und einem Material mit Alpha-Schnitt für alle Listen (w9)
+waren es in `nah` 27,7 / 32,7 gegen 32,9 / 38,1 ms (+5,2 / +5,4), im
+`detail` +1,8 / +1,9. Erst die Beschränkung auf die nahen Laubbäume und
+2D- statt 3D-Rauschen brachten den Endstand.
 
 ### Offen
 
 - Ziel 30:0 nicht erreicht. Die Nahansicht gewinnt bei Fable ohne
-  Gegenstimme, bei sipgate nicht.
+  Gegenstimme (0:4, 6 GLEICH), sipgate sieht keinen Unterschied.
+- Bildzeit in `nah` p95 33,5 ms, 0,2 ms über dem Budget (E3 dort 32,0).
+  Nächste Hebel: weniger Büschel je Krone (64), Büschel unter ~2 px
+  Durchmesser ohne Alpha-Schnitt.
 - Die Büschel sind aus der Nähe (Kamera unter ~10 Welteinheiten) flache
   Scheiben ohne Tiefe in sich; der Schnitt mit dem Gelände an Hängen ist
   gerade (Scheibe statt Krone).
