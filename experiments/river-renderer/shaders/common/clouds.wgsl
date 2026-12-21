@@ -90,6 +90,29 @@ fn cloud_sun_transmit(p: vec3<f32>) -> f32 {
     return mix(1.0, mix(0.1, 1.0, exp(-cloud_sun_depth(p))), sw(SW_CLOUD_SHADOW));
 }
 
+// Sonnenlicht im Wolkeninneren: vier Oktaven Mehrfachstreuung (Wrenninge 2013),
+// jede sieht weniger Tiefe und streut gleichmäßiger. Die erste mit scharfer
+// Vorwärtskeule gibt im Gegenlicht den silbernen Rand.
+fn scatter_sun(depth: f32, mu: f32) -> f32 {
+    var sum = 0.0;
+    var a = 1.0;
+    var b = 1.0;
+    var g = 1.0;
+    for (var k = 0; k < 4; k++) {
+        let phase = mix(phase_mie(mu, 0.82 * g), phase_mie(mu, -0.18 * g), 0.35);
+        sum += b * phase * exp(-depth * a);
+        a *= 0.42;
+        b *= 0.52;
+        g *= 0.45;
+    }
+    return sum;
+}
+
+fn sky_average() -> vec3<f32> {
+    return vec3<f32>(light_globals.sky_sh[0].x, light_globals.sky_sh[1].x, light_globals.sky_sh[2].x)
+        / 0.282095 / (4.0 * PI);
+}
+
 // Hangwolken: Extinktion je Welteinheit. Eine Schicht auf dem Niveau, auf dem
 // die am Hang gehobene Luft kondensiert, dicht am Boden, vom Wind gezaust.
 fn bank_density(p: vec3<f32>, fine: bool) -> f32 {

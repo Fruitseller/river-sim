@@ -7,7 +7,8 @@
 //   sun_light(welt.y)           Sonne auf eine Fläche senkrecht zu ihr, E/π, ohne Schatten
 //   sky_light(welt, n)          Himmelslicht nach Verdeckung, E/π
 //   bounce_light(welt, n)       Licht von besonnten und hellen Hängen, E/π
-//   scene_radiance(p, richtung) Himmel oder Gelände in einer Richtung (Spiegelung)
+//   scene_radiance(p, richtung, öffnung) Gelände, Wolken oder Himmel (Spiegelung)
+//   sun_glint(welt, n, v, slope2)        Sonnenglanz auf bewegtem Wasser, samt Schatten
 #import "common/sky.wgsl"
 #import "common/clouds.wgsl"
 
@@ -297,6 +298,59 @@ fn fresnel_water(cos_v: f32) -> f32 {
     return 0.02 + 0.98 * pow(1.0 - clamp(cos_v, 0.0, 1.0), 5.0);
 }
 
+// Kumuli im Spiegel: die grobe Form verfolgt, am Treffer einmal beleuchtet. Reicht
+// für bewegtes Wasser und kostet wenige Abgriffe.
+fn cloud_mirror(origin: vec3<f32>, dir: vec3<f32>, sky: vec3<f32>) -> vec3<f32> {
+    let base = cloud_base();
+    if (!sw_on(SW_CLOUDS) || dir.y < 0.015 || origin.y > base) {
+        return sky;
+    }
+    var t = (base - origin.y) / dir.y;
+    let leave = min(t + CLOUD_THICK / dir.y, 700.0);
+    var closest = 1e3;
+    var at = t;
+    for (var k = 0; k < 14 && t < leave; k++) {
+        let d = cloud_distance(origin + dir * t);
+        if (d < closest) {
+            closest = d;
+            at = t;
+        }
+        if (d < -0.3) {
+            break;
+        }
+        t += max(d, 1.5);
+    }
+    let cover = smoothstep(0.9, -0.3, closest) * (1.0 - smoothstep(350.0, 700.0, at));
+    if (cover <= 0.0) {
+        return sky;
+    }
+    let p = origin + dir * at;
+    let depth = cloud_sun_depth(p + frame.sun_dir.xyz * 0.8) + 0.5;
+    let mu = dot(dir, frame.sun_dir.xyz);
+    let light = sun_light(p.y) * PI * scatter_sun(depth, mu) * sw(SW_CLOUD_LIGHT) * 0.8 + sky_average() * 0.8;
+    return mix(sky, light, cover);
+}
+
+// Glanz der Sonne auf bewegtem Wasser, als Leuchtdichte: Mikrofacetten mit der
+// Neigungsvarianz `slope2` der Wellen, die kleiner sind als ein Pixel (Cox und
+// Munk 1954: 0,003 + 0,005 · Wind in m/s). Breite Varianz ergibt den
+// Glitzerpfad der Totalen, schmale Einzelblitze je Welle. Schatten von Bergen,
+// Bäumen und Wolken stecken drin; `n` ist die Normale der sichtbaren Wellen.
+fn sun_glint(world: vec3<f32>, n: vec3<f32>, v: vec3<f32>, slope2: f32) -> vec3<f32> {
+    let s = frame.sun_dir.xyz;
+    let ndv = dot(n, v);
+    if (dot(n, s) <= 0.0 || ndv <= 0.0 || !sw_on(SW_SUN)) {
+        return vec3<f32>(0.0);
+    }
+    let h = normalize(s + v);
+    let c = max(dot(n, h), 1e-3);
+    // Die Sonnenscheibe selbst verbreitert den Glanz.
+    let var2 = slope2 + light_info.sun_disc.x * light_info.sun_disc.x;
+    let d = exp(-(1.0 - c * c) / (c * c * var2)) / (PI * var2 * c * c * c * c);
+    let f = 0.02 + 0.98 * pow(1.0 - max(dot(h, v), 0.0), 5.0);
+    return PI * sun_light(world.y) * sun_visibility(shade_point(world, n)) * f * d / (4.0 * max(ndv, 0.05));
+}
+
 // Leuchtdichte, die aus Richtung `dir` an `origin` ankommt: ein Strahl durch
 // das Höhenfeld (hierarchisch über die Maxima), am Treffer die Abstrahlung
 // aus dem Lichtfeld, sonst der Himmel. `spread` = Öffnung des Strahls (rad,
@@ -305,7 +359,7 @@ fn scene_radiance(origin: vec3<f32>, dir: vec3<f32>, spread: f32) -> vec3<f32> {
     let sky = sky_radiance(vec3<f32>(dir.x, max(dir.y, 0.004), dir.z));
     let t = trace_surface(origin, dir, 160.0);
     if (t < 0.0) {
-        return sky;
+        return cloud_mirror(origin, dir, sky);
     }
     let hit = origin.xz + dir.xz * t;
     let texel = frame.field_rect.w / f32(textureDimensions(field_rad).x);
@@ -318,7 +372,15 @@ fn trace_surface(origin: vec3<f32>, dir: vec3<f32>, t_max: f32) -> f32 {
     let flat_len = max(length(dir.xz), 1e-4);
     let top = f32(textureNumLevels(height_minmax)) - 1.0;
     let cell0 = 2.0 * surface_texel();       // Kante eines Texels von height_minmax, Stufe 0
-    var t = cell0 / flat_len;
+    // Außerhalb des Felds beginnt der Strahl an seinem Rand.
+    let inv = 1.0 / select(dir.xz, vec2<f32>(1e-6), abs(dir.xz) < vec2<f32>(1e-6));
+    let ea = (frame.field_rect.xy - origin.xz) * inv;
+    let eb = (frame.field_rect.xy + frame.field_rect.w - origin.xz) * inv;
+    let enter = max(min(ea.x, eb.x), min(ea.y, eb.y));
+    if (enter > min(max(ea.x, eb.x), max(ea.y, eb.y))) {
+        return -1.0;
+    }
+    var t = max(enter, 0.0) + cell0 / flat_len;
     var level = 3.0;
     for (var k = 0; k < 96 && t < t_max; k++) {
         let p = origin + dir * t;

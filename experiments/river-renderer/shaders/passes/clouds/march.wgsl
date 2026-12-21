@@ -4,38 +4,17 @@
 #import "common/gbuffer_read.wgsl"
 #import "common/light.wgsl"
 #import "common/air.wgsl"
+#import "passes/clouds/subpixel.wgsl"
 
 @group(3) @binding(0) var cloud_out: texture_storage_2d<rgba16float, write>;
-@group(3) @binding(1) var dist_out: texture_storage_2d<r32float, write>;
+@group(3) @binding(1) var dist_out: texture_storage_2d<rg32float, write>;   // Szene, Wolke
 
 const CLOUD_FAR: f32 = 1400.0;
 
 struct Layer {
     light: vec3<f32>,
     transmit: f32,
-}
-
-// Sonnenlicht im Wolkeninneren: vier Oktaven Mehrfachstreuung (Wrenninge 2013),
-// jede sieht weniger Tiefe und streut gleichmäßiger. Die erste mit scharfer
-// Vorwärtskeule gibt im Gegenlicht den silbernen Rand.
-fn scatter_sun(depth: f32, mu: f32) -> f32 {
-    var sum = 0.0;
-    var a = 1.0;
-    var b = 1.0;
-    var g = 1.0;
-    for (var k = 0; k < 4; k++) {
-        let phase = mix(phase_mie(mu, 0.82 * g), phase_mie(mu, -0.18 * g), 0.35);
-        sum += b * phase * exp(-depth * a);
-        a *= 0.42;
-        b *= 0.52;
-        g *= 0.45;
-    }
-    return sum;
-}
-
-fn sky_average() -> vec3<f32> {
-    return vec3<f32>(light_globals.sky_sh[0].x, light_globals.sky_sh[1].x, light_globals.sky_sh[2].x)
-        / 0.282095 / (4.0 * PI);
+    dist: f32,          // mittlere Entfernung des Gesehenen, 0 = nichts
 }
 
 // Was von unten in die Wolke scheint: Abstrahlung der Insel, sonst das Meer.
@@ -45,7 +24,7 @@ fn ground_glow(xz: vec2<f32>) -> vec3<f32> {
 }
 
 fn cumulus(origin: vec3<f32>, dir: vec3<f32>, limit: f32, offset: f32) -> Layer {
-    var out = Layer(vec3<f32>(0.0), 1.0);
+    var out = Layer(vec3<f32>(0.0), 1.0, 0.0);
     let base = cloud_base();
     let top = base + CLOUD_THICK;
     var enter = 0.0;
@@ -129,7 +108,10 @@ fn cumulus(origin: vec3<f32>, dir: vec3<f32>, limit: f32, offset: f32) -> Layer 
         // Puder: dünne Ränder streuen das Licht nur einmal und wirken dunkler,
         // außer man blickt zur Sonne.
         let powder = mix(1.0 - 0.6 * exp(-2.2 * (near * sigma + density)), 1.0, smoothstep(-0.2, 0.9, mu));
-        let source = sun * scatter_sun(depth, mu) * powder * sw(SW_CLOUD_LIGHT) + above + below;
+        // Zwischen den Kuppen liegt die Oberfläche tief in der groben Form: dort
+        // kommt weniger Licht an, auch wenn die Sonne im Rücken steht.
+        let crevice = mix(0.52, 1.0, smoothstep(-1.5, 0.25, dq));
+        let source = sun * scatter_sun(depth, mu) * powder * crevice * sw(SW_CLOUD_LIGHT) + above * crevice + below;
         let through = exp(-density * sigma * dt);
         let w = out.transmit * (1.0 - through);
         out.light += source * w;
@@ -144,6 +126,7 @@ fn cumulus(origin: vec3<f32>, dir: vec3<f32>, limit: f32, offset: f32) -> Layer 
     }
     if (weight > 0.0) {
         let mid = seen / weight;
+        out.dist = mid;
         let a = air_between(origin + dir * mid);
         // Zum Horizont verschwinden die Wolken im Dunst.
         let fade = 1.0 - smoothstep(0.6 * CLOUD_FAR, CLOUD_FAR, mid);
@@ -155,7 +138,7 @@ fn cumulus(origin: vec3<f32>, dir: vec3<f32>, limit: f32, offset: f32) -> Layer 
 }
 
 fn banks(origin: vec3<f32>, dir: vec3<f32>, limit: f32, offset: f32) -> Layer {
-    var out = Layer(vec3<f32>(0.0), 1.0);
+    var out = Layer(vec3<f32>(0.0), 1.0, 0.0);
     // Quader über der Insel, in dem Hangwolken liegen können.
     let lo = vec3<f32>(frame.field_rect.x, frame.grid.w + 2.0, frame.field_rect.y);
     let hi = vec3<f32>(lo.x + frame.field_rect.w, frame.grid.w + 13.0, lo.z + frame.field_rect.w);
@@ -201,7 +184,8 @@ fn banks(origin: vec3<f32>, dir: vec3<f32>, limit: f32, offset: f32) -> Layer {
         t += dt;
     }
     if (weight > 0.0) {
-        let a2 = air_between(origin + dir * (seen / weight));
+        out.dist = seen / weight;
+        let a2 = air_between(origin + dir * out.dist);
         out.light = out.light * a2.transmit + a2.scatter * (1.0 - out.transmit);
     }
     return out;
@@ -213,8 +197,8 @@ fn cs_main(@builtin(global_invocation_id) id: vec3<u32>) {
     if (any(id.xy >= size)) {
         return;
     }
-    let uv = (vec2<f32>(id.xy) + 0.5) / vec2<f32>(size);
-    let pix = min(vec2<i32>(uv * frame.viewport.xy), vec2<i32>(frame.viewport.xy) - 1);
+    let scale = i32(round(frame.viewport.x / f32(size.x)));
+    let pix = min(vec2<i32>(id.xy) * scale + cloud_subpixel(scale), vec2<i32>(frame.viewport.xy) - 1);
     let depth = depth_at(pix);
     let ray = view_ray(pixel_uv(pix));
     let origin = frame.camera_pos.xyz;
@@ -224,11 +208,11 @@ fn cs_main(@builtin(global_invocation_id) id: vec3<u32>) {
     }
     // 2×2-Muster: das bilineare Hochskalieren mittelt es wieder heraus.
     let offset = fract(f32((id.x & 1u) * 2u + ((id.x ^ id.y) & 1u)) * 0.25 + 0.125 + 0.618034 * frame.time.w);
-    var c = Layer(vec3<f32>(0.0), 1.0);
+    var c = Layer(vec3<f32>(0.0), 1.0, 0.0);
     if (sw_on(SW_CLOUDS)) {
         c = cumulus(origin, ray, limit, offset);
     }
-    var b = Layer(vec3<f32>(0.0), 1.0);
+    var b = Layer(vec3<f32>(0.0), 1.0, 0.0);
     if (sw_on(SW_CLOUD_BANKS)) {
         b = banks(origin, ray, limit, offset);
     }
@@ -238,5 +222,7 @@ fn cs_main(@builtin(global_invocation_id) id: vec3<u32>) {
         light = c.light + c.transmit * b.light;
     }
     textureStore(cloud_out, id.xy, vec4<f32>(light, b.transmit * c.transmit));
-    textureStore(dist_out, id.xy, vec4<f32>(min(limit, CLOUD_FAR), 0.0, 0.0, 0.0));
+    let far = select(CLOUD_FAR, limit, depth > 0.0);
+    let dist = select(select(far, b.dist, b.dist > 0.0), c.dist, c.dist > 0.0 && 1.0 - c.transmit > 0.3);
+    textureStore(dist_out, id.xy, vec4<f32>(min(far, CLOUD_FAR), min(dist, CLOUD_FAR), 0.0, 0.0));
 }
