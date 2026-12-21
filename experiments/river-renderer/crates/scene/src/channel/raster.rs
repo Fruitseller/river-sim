@@ -11,8 +11,10 @@ use crate::Scene;
 
 /// Kein Wasser: weit unter jedem Gelände.
 pub const NO_WATER: f32 = -100.0;
-/// Höhe über dem Spiegel, ab der die Obergrenze nichts mehr abträgt.
-const NO_CUT: f32 = -1000.0;
+/// Ohne Gerinne: Spiegel − Tiefe liegt über jedem Gelände. Kein größerer Sprung als
+/// nötig: der Shader zieht zwei getrennt gefilterte Texturen voneinander ab, und bei
+/// 8 Bit Filtergewicht wird aus einem Sprung von 1000 ein Fehler von mehreren Einheiten.
+const NO_CUT: f32 = NO_WATER - 60.0;
 
 /// Felder über dem Weltquadrat der Sim-Raster (`fields::world_rect`).
 pub struct WaterFields {

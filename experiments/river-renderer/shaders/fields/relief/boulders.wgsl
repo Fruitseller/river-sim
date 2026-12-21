@@ -4,6 +4,9 @@
 //   Wandfuß  Steilwand ein Stück hangauf: Einzelblöcke, auch in der Wiese
 //   Bach     Riffel und Weißwasser im Bett, Blockwerk in steilen Läufen, gerundet
 //   Küste    Brandungssaum unter Felsküste
+//   Haufen   fertige Gruppen, nach Wasser und Hang ausgerichtet: Blockstufe in der
+//            Schnelle, Anbruch am Prallhang, Kies am Bankkopf, Blöcke und Geröll am
+//            Strand, Geröllzunge auf dem Schwemmkegel
 // Das Gestein (Form und Ton) ist das der Wand darüber (`sim_lithProvince`).
 #import "fields/relief/material.wgsl"
 #import "common/octa.wgsl"
@@ -14,8 +17,8 @@ struct Boulder {
     scale: f32,
     normal: u32,    // Achse nach oben, oktaedrisch 2×snorm16
     mesh: u32,      // Mesh 0–15, Drehung 16–31
-    tone: u32,      // √Albedo rgb8, a Nässe
-    pad: u32,
+    tone: u32,      // √Albedo rgb8
+    level: f32,     // Wasserspiegel, der den Stein nässt (Welt-Y)
 }
 
 @group(3) @binding(33) var i_disp: texture_2d<f32>;
@@ -32,6 +35,20 @@ const SIZE_HI: array<f32, 3> = array<f32, 3>(0.26, 0.120, 0.056);
 fn cs_clear() {
     for (var k = 0; k < 8; k++) {
         atomicStore(&boulder_count[k], 0u);
+    }
+}
+
+// Kein Wasser in der Nähe.
+const DRY: f32 = -100.0;
+
+fn pack_tone(c: vec3<f32>) -> u32 {
+    return pack4x8unorm(vec4<f32>(sqrt(c), 0.0));
+}
+
+fn put(b: Boulder) {
+    let k = atomicAdd(&boulder_count[0], 1u);
+    if (k < arrayLength(&boulders)) {
+        boulders[k] = b;
     }
 }
 
@@ -73,8 +90,10 @@ fn place(cell: vec2<u32>, class_: i32) {
     let up = xz + grad / max(slope, 0.05) * 0.45;
     let above = textureSampleLevel(i_disp, samp_linear, sim_uv(up), 2.0).w * smoothstep(0.9, 2.0, length(smooth_grad(up)));
     chance = max(chance, above * (1.0 - disp.w) * (0.10 + 0.30 * cloud(xz * 1.3 + 7.0, 1.3)));
-    // Hochlage: verstreuter Frostschutt.
-    chance = max(chance, 0.10 * smoothstep(0.02, 0.2, field(f_surface, uv).b) * smoothstep(0.55, 0.75, cloud(xz * 0.9 + 3.0, 0.9)));
+    // Hochlage: verstreuter Frostschutt am Rand des Schnees, nicht auf ihm.
+    let white = field(f_surface, uv).b;
+    chance *= 1.0 - 0.85 * smoothstep(0.25, 0.55, white);
+    chance = max(chance, 0.10 * smoothstep(0.02, 0.12, white) * smoothstep(0.45, 0.20, white) * smoothstep(0.55, 0.75, cloud(xz * 0.9 + 3.0, 0.9)));
     var round_ = 0.0;
     if (in_bed) {
         // Im Bett nur, was die Strömung nicht wegträgt: Riffel, Schnellen, steile Bäche.
@@ -84,7 +103,7 @@ fn place(cell: vec2<u32>, class_: i32) {
     } else if (flow.w > 1e-3 && c.shore < 0.05 + 0.9 * flow.w * smoothstep(0.1, -0.5, c.side)) {
         // Ufer: Steine in Nestern, am Prallhang als Saum aus dem Anriss, auf der
         // Kiesbank am dichtesten am Bankkopf (Riffel) und zum Wasser hin.
-        let nest = smoothstep(0.50, 0.68, cloud(xz * 1.6 + 29.0, 1.6));
+        let nest = smoothstep(0.42, 0.60, cloud(xz * 1.6 + 29.0, 1.6));
         let outer = smoothstep(0.1, 0.5, c.side);
         let head = 0.35 + 0.65 * c.riffle;
         chance = nest * mix(0.30 * head * exp(-c.shore / max(0.5 * flow.w, 0.02)), 0.50, outer);
@@ -117,12 +136,8 @@ fn place(cell: vec2<u32>, class_: i32) {
     let sink = 0.10 + 0.12 * u.z;
     let pos = vec3<f32>(xz.x, y, xz.y) + disp.xyz - n * (sink * size);
     var tone = rock_tone(pos, site, 0.35 + 0.5 * h.y) * mix(0.66, 0.92, u.z);
-    let wet = select(0.0, 1.0 - smoothstep(0.0, 0.05, pos.y + 0.35 * size - max(c.level, frame.grid.w)), c.shore < 0.08 || over_sea < 0.14);
-    let k = atomicAdd(&boulder_count[0], 1u);
-    if (k < arrayLength(&boulders)) {
-        boulders[k] = Boulder(pos, size, pack2x16snorm(octa_encode(n)), mesh | (u32(h.x * 7919.0 * 65535.0) << 16u),
-                              pack4x8unorm(vec4<f32>(sqrt(tone), wet)), 0u);
-    }
+    let level = select(DRY, max(c.level, frame.grid.w), c.shore < 0.08 || over_sea < 0.14);
+    put(Boulder(pos, size, pack2x16snorm(octa_encode(n)), mesh | (u32(h.x * 7919.0 * 65535.0) << 16u), pack_tone(tone), level));
 }
 
 @compute @workgroup_size(8, 8)
@@ -138,6 +153,108 @@ fn cs_place_medium(@builtin(global_invocation_id) id: vec3<u32>) {
 @compute @workgroup_size(8, 8)
 fn cs_place_small(@builtin(global_invocation_id) id: vec3<u32>) {
     place(id.xy, 2);
+}
+
+const PILE_CELL: f32 = 0.42;
+
+// Drehung (obere 16 Bit von `mesh`), die +X des Meshes nach `d` legt.
+fn heading(d: vec2<f32>) -> u32 {
+    return u32(fract(atan2(-d.y, d.x) / 6.2831853 + 1.0) * 65535.0) << 16u;
+}
+
+// Richtung vom Wasser weg.
+fn landward(xz: vec2<f32>) -> vec2<f32> {
+    let e = 0.06;
+    let g = vec2<f32>(channel_at(xz + vec2<f32>(e, 0.0)).shore - channel_at(xz - vec2<f32>(e, 0.0)).shore,
+                      channel_at(xz + vec2<f32>(0.0, e)).shore - channel_at(xz - vec2<f32>(0.0, e)).shore);
+    return g / max(length(g), 1e-4);
+}
+
+@compute @workgroup_size(8, 8)
+fn cs_place_piles(@builtin(global_invocation_id) id: vec3<u32>) {
+    if (any(id.xy >= vec2<u32>(u32(ceil(frame.field_rect.w / PILE_CELL))))) {
+        return;
+    }
+    let h = hash23(vec2<i32>(id.xy), 4801);
+    let u = hash23(vec2<i32>(id.xy), 9907);
+    var xz = frame.field_rect.xy + (vec2<f32>(id.xy) + 0.1 + 0.8 * h.xy) * PILE_CELL;
+    let uv = sim_uv(xz);
+    if (any(uv < vec2<f32>(0.005)) || any(uv > vec2<f32>(0.995))) {
+        return;
+    }
+    let over_sea = surface_height(xz) - frame.grid.w;
+    let grad = smooth_grad(xz);
+    let slope = length(grad);
+    if (over_sea < -0.12 || slope > 0.9) {
+        return;
+    }
+    let down = -grad / max(slope, 1e-3);
+    let up = xz - down * 0.45;
+    let wall = textureSampleLevel(i_disp, samp_linear, sim_uv(up), 2.0).w * smoothstep(0.9, 2.0, length(smooth_grad(up)));
+    let nest = smoothstep(0.42, 0.58, cloud(xz * 1.1 + 47.0, 1.1));
+    let c = channel_at(xz);
+    let flow = flow_at(xz);
+    let along = flow.xy / max(length(flow.xy), 1e-4);
+    let supply = beach_supply(xz);
+
+    var mesh = LITHOS_FAN;
+    var size = mix(0.35, 0.80, u.x);
+    var dir = down;
+    var level = DRY;
+    var round_ = 0.0;
+    var chance = 0.0;
+    if (flow.w > 0.06 && c.shore < 0.9 * flow.w) {
+        level = c.level;
+        let land = landward(xz);
+        if (c.shore < 0.0) {
+            // Blockstufe quer in der Schnelle, auf der Mittellinie.
+            xz -= land * (c.shore + flow.w);
+            mesh = LITHOS_STEP;
+            size = 2.2 * flow.w;
+            dir = along;
+            chance = 0.6 * smoothstep(0.15, 0.6, flow.z) * smoothstep(0.32, 0.22, flow.w);
+        } else if (c.side > 0.3) {
+            // Anbruch am Prallhang, Fuß im Wasser.
+            mesh = LITHOS_SLUMP;
+            size = mix(0.7, 1.4, u.x) * flow.w;
+            xz -= land * (c.shore - 0.18 * size);
+            dir = -land;
+            chance = 0.6 * nest * smoothstep(0.3, 0.6, c.side);
+        } else {
+            // Kies auf der Bank, am dichtesten am Bankkopf.
+            mesh = LITHOS_BAR;
+            size = mix(0.5, 1.2, u.x) * flow.w;
+            dir = along;
+            round_ = 1.0;
+            chance = mix(0.15, 0.55, c.riffle) * (1.0 - smoothstep(0.5, 0.9, bar_position(c, flow.w))) * smoothstep(0.0, -0.3, c.side);
+        }
+    } else if (over_sea < 0.14) {
+        level = frame.grid.w;
+        round_ = 1.0;
+        let rocky = max(wall, field(f_surface, uv).g) * (1.0 - smoothstep(0.03, 0.15, supply));
+        if (u.y < rocky) {
+            mesh = LITHOS_SURF;
+            round_ = 0.0;
+            chance = 0.6 * rocky;
+        } else {
+            // Geröllstrand: wo die Sim wenig Sand bringt.
+            mesh = LITHOS_SHINGLE;
+            size *= 0.6;
+            chance = 0.6 * nest * smoothstep(0.02, 0.08, supply) * smoothstep(0.35, 0.15, supply) * step(0.0, over_sea);
+        }
+    } else {
+        // Geröllzunge, wo eine Rinne aus der Wand auf flacheren Hang kommt.
+        let maps = textureSampleLevel(f_maps, samp_linear, uv, 0.0);
+        chance = 0.7 * smoothstep(0.32, 0.55, maps.r) * smoothstep(0.12, 0.25, slope) * smoothstep(0.2, 0.7, wall);
+    }
+    if (h.z >= chance || size < 0.09) {
+        return;
+    }
+    let site = rock_site(xz);
+    let n = normalize(vec3<f32>(-grad.x, 1.6, -grad.y));
+    let pos = vec3<f32>(xz.x, surface_height(xz), xz.y) + textureSampleLevel(i_disp, samp_linear, sim_uv(xz), 0.0).xyz - n * (0.02 * size);
+    let tone = mix(rock_tone(pos, site, 0.35 + 0.4 * h.y) * 0.85, vec3<f32>(0.255, 0.240, 0.212), 0.7 * round_);
+    put(Boulder(pos, size, pack2x16snorm(octa_encode(n)), (mesh + u32(u.z * 2.999)) | heading(dir), pack_tone(tone), level));
 }
 
 @compute @workgroup_size(1)

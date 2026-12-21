@@ -180,6 +180,7 @@ struct Bed {
     tone: f32,     // Ton 0…1
     gap: f32,      // Abstand zur nächsten offenen Fuge (Bankmaß)
     seam: i32,     // diese Fuge
+    live: f32,     // wie weit sie hier ausgebildet ist 0…1
 }
 
 // Bankung an der Koordinate b: jede offene Fuge trägt EIN stetiges Profil bei,
@@ -189,11 +190,14 @@ struct Bed {
 // `sealed`: Anteil verheilter Fugen, `soft`: halbe Breite des Übergangs (Bankmaß).
 fn bed_at(b: f32, xz: vec2<f32>, sealed: f32, soft: f32) -> Bed {
     const REACH: f32 = 3.4;
-    var r = Bed(0, 0.0, 0.5, 9.0, 0);
+    var r = Bed(0, 0.0, 0.5, 9.0, 0, 0.0);
     var below = -1e5;
     let k0 = i32(floor(b));
     // Jede Fuge wandert seitlich für sich, zwei Rauschwerte genügen allen.
     let wander = 1.5 * (vec2<f32>(vnoise(xz * 0.42), vnoise(xz * 0.42 + 23.7)) - 0.5);
+    // Ebenso ihre Ausbildung: keine Fuge läuft durch die ganze Wand, jede setzt
+    // aus und lebt woanders wieder auf. Der Vorsprung klingt mit ihr aus.
+    let fade = vec2<f32>(vnoise(xz * 0.95 + 51.0), vnoise(xz * 0.95 + 87.3)) - 0.5;
     for (var k = k0 - 6; k <= k0 + 3; k++) {
         if (hash11(k, 131) < sealed) {
             continue;
@@ -201,12 +205,14 @@ fn bed_at(b: f32, xz: vec2<f32>, sealed: f32, soft: f32) -> Bed {
         let y = f32(k) + 0.7 * (hash11(k, 71) - 0.5) + dot(wander, vec2<f32>(cos(f32(k) * 2.4), sin(f32(k) * 2.4)));
         let t = b - y;
         let fall = max(1.0 - max(t, 0.0) / REACH, 0.0);
-        let w = smoothstep(-soft, soft, t) * fall * fall;
+        let live = smoothstep(-0.06, 0.20, dot(fade, vec2<f32>(cos(f32(k) * 4.1), sin(f32(k) * 4.1))));
+        let w = smoothstep(-soft, soft, t) * fall * fall * live;
         r.ledge += w * (1.25 * hash11(k, 5) - 0.45);
         r.tone += w * (hash11(k, 23) - 0.5);
         if (abs(t) < r.gap) {
             r.gap = abs(t);
             r.seam = k;
+            r.live = live;
         }
         if (t >= 0.0 && y > below) {
             below = y;
@@ -266,7 +272,7 @@ fn bed_form(s: f32, xz: vec2<f32>, massive: f32, soft_y: f32) -> BedForm {
     r.inside = smoothstep(0.0, max(0.12, 1.6 * soft_y / r.thick), bed.gap);
     // Fuge: schmale Kehle, nur stückweise offen.
     let open = smoothstep(0.52, 0.80, vnoise(xz * 1.5 + f32(bed.seam) * 5.7)) * resolves(0.075, soft_y);
-    r.throat = open * exp(-pow(bed.gap * r.thick / max(0.022, 0.6 * soft_y), 2.0));
+    r.throat = open * bed.live * exp(-pow(bed.gap * r.thick / max(0.022, 0.6 * soft_y), 2.0));
     r.d = 2.0 * clamp(0.42 * r.thick, 0.02, 0.13) * mix(1.0, 0.45, massive) * bed.ledge - 0.030 * r.throat;
     return r;
 }
@@ -310,7 +316,7 @@ fn rock_form(p: vec3<f32>, site: RockSite, soft: f32, soft_y: f32) -> RockForm {
     let f1 = plates3(p * e1 + vec3<f32>(sway.x, 0.0, sway.y) * 0.3, 17, 0.75, 0.05 + 0.5 * soft3 / 1.15);
     let e2 = vec3<f32>(1.0, 0.55, 1.0) / 0.5;
     let f2 = plates3(p * e2 + 7.3, 31, 0.8, 0.05 + 0.5 * soft3 / 0.5);
-    let facets = mix(0.70, 1.25, massive);
+    let facets = mix(0.95, 1.40, massive);
 
     var d = 0.085 * sim_hard * mix(1.0, 0.5, massive) + 0.03;
     d += 0.16 * (f.pillar.y - 0.5) * pillar_open - 0.15 * cleft;
@@ -333,7 +339,7 @@ fn rock_form(p: vec3<f32>, site: RockSite, soft: f32, soft_y: f32) -> RockForm {
 // liegt in der Aufsicht und hat an Wänden zu wenig Höhenauflösung dafür.
 const FRACTURE_SIZE: f32 = 0.24;
 const FRACTURE_STEP: f32 = 0.40;
-const FRACTURE_DEPTH: f32 = 0.24;
+const FRACTURE_DEPTH: f32 = 0.28;
 
 struct Fracture {
     slope: vec3<f32>,   // Ableitung des Versatzes im Raum

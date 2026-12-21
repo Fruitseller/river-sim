@@ -185,17 +185,17 @@ fn meadow(g: GroundPoint, maps: vec4<f32>, surf: vec4<f32>, cov: vec4<f32>) -> L
     let wet = clamp(0.16 + 0.30 * smoothstep(0.2, 1.1, rain) + 0.55 * maps.r + hollow + 0.30 * cov.a - 0.42 * sunny
                     + 0.7 * (broad - 0.5) + 0.45 * (patchy - 0.5), 0.0, 1.0);
     let alpine = smoothstep(0.32, 0.55, high);
-    let dry = vec3<f32>(0.176, 0.152, 0.074);
-    let mid = vec3<f32>(0.098, 0.118, 0.040);
+    let dry = vec3<f32>(0.148, 0.148, 0.060);
+    let mid = vec3<f32>(0.100, 0.128, 0.040);
     let lush = vec3<f32>(0.044, 0.082, 0.024);
     var c = mix(mix(dry, mid, smoothstep(0.08, 0.42, wet)), lush, smoothstep(0.42, 0.90, wet));
-    c = mix(c, vec3<f32>(0.128, 0.116, 0.060), 0.6 * alpine);
+    c = mix(c, vec3<f32>(0.118, 0.120, 0.056), 0.6 * alpine);
     // Lawinenstriche: helle Grasbahnen in steilen Runsen unter Fels.
     let chute = smoothstep(0.38, 0.60, maps.r) * smoothstep(0.55, 1.0, g.slope) * smoothstep(0.16, 0.30, high);
     c = mix(c, vec3<f32>(0.120, 0.150, 0.052), 0.55 * chute);
     // Kahle Stellen, wo der Bewuchs der Sim dünn ist und das Gelände steil.
     let bare = smoothstep(0.62, 0.80, patchy + 0.30 * smoothstep(0.4, 1.3, g.slope) + 0.12 * (1.0 - veg));
-    c = mix(c, vec3<f32>(0.176, 0.140, 0.092), 0.7 * bare);
+    c = mix(c, vec3<f32>(0.160, 0.134, 0.086), 0.55 * bare);
     // Fließerde: zungenförmige Stufen quer zum Hang, nur in der Höhe.
     let creeping = alpine * smoothstep(0.12, 0.3, g.slope) * smoothstep(1.1, 0.7, g.slope) * (1.0 - smoothstep(0.03, 0.10, g.px));
     var lobe = 0.0;
@@ -385,19 +385,25 @@ fn ground_material(g_in: GroundPoint) -> Material {
     let surf = field(f_surface, uv);
     let cov = field(f_cover, uv);
     let maps = textureSampleLevel(f_maps, samp_linear, uv, 0.0);
-    let shore = shore_at(g.world, xz, col.a);
+    var shore = shore_at(g.world, xz, col.a);
+    // Auf einem Steilhang bleibt kein Kies liegen: Bäche laufen dort über Fels.
+    shore.gravel *= 1.0 - smoothstep(0.55, 1.1, g.slope);
 
     // Erst alle Gewichte, dann nur die Schichten, die am Ende zu sehen sind.
     let loose_at = max(maps.g, smoothstep(0.35, 0.9, cov.r) * smoothstep(2.4, 1.2, g.slope));
     // Der Fuß der Halde wächst zu.
     let grown = cloud(xz * 2.1 + 21.0, 2.1) + 0.45 * maps.a + 0.25 * surf.r;
     let talus = loose_at * (1.0 - smoothstep(0.62, 0.95, grown));
+    // Rasen hält bis etwa 40°, gemessen an der FEINEN Form: Absätze tragen ihn,
+    // Kanten und Flanken sind blank. Die Grenze liegt damit auf Kanten, und auf
+    // steilen Texeln, die die Aufsicht gestreckt abbildet, liegt kein Rasen.
     var bare_rock = g.rock;
-    if (g.rock > 0.01) {
-        // Absätze tragen Rasen: flache Stellen der verschobenen Fläche.
+    if (g.slope > 0.5) {
         let warm = 1.0 - smoothstep(0.42, 0.62, g.base.y / frame.world.x);
-        let ledge = smoothstep(0.66, 0.86, g.n.y) * warm * smoothstep(0.35, 0.6, cloud(xz * 5.0 + g.base.y, 5.0) + 0.25);
-        bare_rock *= 1.0 - 0.85 * ledge;
+        let hold = g.n.y + 0.14 * (cloud(xz * 9.0 + g.base.y * 2.0, 9.0) - 0.5) + 0.06 * (g.facet - 0.5);
+        let ledge = smoothstep(0.72, 0.80, hold) * warm * smoothstep(0.30, 0.50, cloud(xz * 5.0 + g.base.y, 5.0) + 0.18);
+        let face = (1.0 - smoothstep(0.58, 0.68, hold)) * smoothstep(0.7, 1.2, g.slope) * (1.0 - shore.cut) * step(frame.grid.w, g.world.y);
+        bare_rock = max(bare_rock * (1.0 - 0.95 * ledge), face);
     }
     // Schnee. Die Sim sagt, WO Schnee fällt und bleibt (Zellmaß); wie er liegt,
     // folgt aus Form und Exposition: Wind räumt Grate und Kuppen, er sammelt sich in
@@ -417,12 +423,12 @@ fn ground_material(g_in: GroundPoint) -> Material {
     }
     let cover_ = max(0.55 * surf.b + 0.45 * around, 0.0);
     let gully = smoothstep(0.30, 0.58, maps.r) * smoothstep(0.02, -0.10, maps.b - 0.5);
-    let supply = max(cover_, 0.85 * above * gully * smoothstep(0.7, 1.3, lean));
+    let supply = max(cover_, 0.85 * above * gully * smoothstep(0.7, 1.3, lean) * smoothstep(2.6, 1.7, lean));
     if (supply > 0.01) {
         let shady = -(-dot(fall, normalize(frame.sun_dir.xz)) / (0.45 + lean));
         let crest = max(maps.b - 0.5, 0.0) * 2.2 + smoothstep(0.35, 1.0, lie_at(xz).rocky - lean) * 0.55;
-        let steep = 1.0 - smoothstep(0.30, 0.80, g.n.y);
-        let hold = 1.35 * supply + 1.6 * max(0.5 - maps.b, 0.0) + 0.55 * gully + 0.30 * shady - crest - 1.25 * steep
+        let steep = 1.0 - smoothstep(0.42, 0.80, g.n.y);
+        let hold = 1.35 * supply + 1.6 * max(0.5 - maps.b, 0.0) + 0.55 * gully + 0.30 * shady - crest - 1.6 * steep
             + 0.7 * (cloud(xz * 2.6, 2.6) - 0.5) + 0.35 * (cloud(xz * 9.0 + 4.0, 9.0) - 0.5) - 0.30 * g.rock * (g.facet - 0.2);
         white = smoothstep(0.30, 0.44, hold) * smoothstep(0.02, 0.16, supply);
     }

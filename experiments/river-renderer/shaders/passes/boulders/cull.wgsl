@@ -19,6 +19,8 @@ struct DrawArgs {
 
 // Größe in Pixeln, ab der eine Stufe gilt; darunter die nächste. Unter LAST weg.
 const LOD_PX: vec3<f32> = vec3<f32>(70.0, 24.0, 9.0);
+// Haufen: 20 bis 40 Körper in einem Mesh.
+const PILE_PX: vec3<f32> = vec3<f32>(220.0, 110.0, 40.0);
 const LAST_PX: f32 = 1.6;
 
 fn bucket(k: u32) -> u32 {
@@ -35,8 +37,10 @@ fn bucket(k: u32) -> u32 {
     if (px < LAST_PX) {
         return LITHOS_BUCKETS;
     }
-    let lod = select(select(select(3u, 2u, px >= LOD_PX.z), 1u, px >= LOD_PX.y), 0u, px >= LOD_PX.x);
-    return (b.mesh & 0xffffu) * LITHOS_LODS + lod;
+    let mesh = b.mesh & 0xffffu;
+    let at = select(LOD_PX, PILE_PX, mesh >= LITHOS_PILES);
+    let lod = select(select(select(3u, 2u, px >= at.z), 1u, px >= at.y), 0u, px >= at.x);
+    return mesh * LITHOS_LODS + lod;
 }
 
 @compute @workgroup_size(64)

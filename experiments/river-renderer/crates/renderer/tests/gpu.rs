@@ -697,6 +697,20 @@ fn synthesis_stays_bound_to_the_sim() {
                 s.abs() > 0.02 && (s > 0.0) != (s + d[k] > 0.0)
             })
             .count();
+        // Seeufer: trockene Zellen neben tiefem Wasser, gegen dessen Spiegel.
+        let filled = t.r.scene().buffer("filled").unwrap().f32s().unwrap();
+        let depth = |k: usize| (filled[k] - sim[k]) * w.height_scale;
+        let (mut banks, mut drowned) = (0, 0);
+        for k in w.n..w.n * (w.n - 1) {
+            let lake = [k - 1, k + 1, k - w.n, k + w.n].into_iter().find(|&m| depth(m) > 0.1);
+            let Some(lake) = lake.filter(|_| depth(k) < 1e-3) else { continue };
+            let level = filled[lake] * w.height_scale;
+            if sim[k] * w.height_scale > level + 0.02 {
+                banks += 1;
+                drowned += (at(k) < level) as u32;
+            }
+        }
+        println!("n={}: {drowned} von {banks} Uferzellen unter dem Seespiegel", w.n);
         let mut windows: Vec<f32> = Vec::new();
         for bj in 0..w.n / 16 {
             for bi in 0..w.n / 16 {

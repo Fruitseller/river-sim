@@ -140,10 +140,10 @@ pub struct Relief {
 }
 
 /// Platz für Blöcke (32 Byte je Stück) und Raster der Kandidaten je Größenklasse
-/// (Gegenstück `CELLS` in boulders.wgsl).
+/// (Gegenstück `CELLS` und `PILE_CELL` in boulders.wgsl).
 const MAX_BOULDERS: u64 = 1 << 20;
-const BOULDER_CELLS: [(&str, f32); 3] =
-    [("cs_place_large", 0.30), ("cs_place_medium", 0.13), ("cs_place_small", 0.062)];
+const BOULDER_CELLS: [(&str, f32); 4] =
+    [("cs_place_large", 0.30), ("cs_place_medium", 0.13), ("cs_place_small", 0.062), ("cs_place_piles", 0.42)];
 
 /// Setzt die Blöcke der ganzen Welt, einmal je neuem Stand.
 struct Boulders {

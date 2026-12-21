@@ -152,7 +152,7 @@ fn fs_main(in: VsOut) -> GBufferOut {
             let tilt = clamp((hi.d - lo.d) / (2.0 * step_), -1.2, 1.2);
             n = normalize(n - vec3<f32>(0.0, tilt * k, 0.0));
             // Unter einem Vorsprung liegt Schatten, die Fuge ist dunkel.
-            albedo *= 1.0 - k * (0.45 * max(hi.throat, lo.throat) + 0.35 * clamp(tilt, 0.0, 1.0));
+            albedo *= 1.0 - k * (0.35 * max(hi.throat, lo.throat) + 0.20 * clamp(tilt, 0.0, 1.0));
             albedo *= 1.0 + 0.30 * k * (0.5 * (hi.tone + lo.tone) - 0.5);
         }
         let g = rock_scan(in.world, dx * sharper, dy * sharper, n);

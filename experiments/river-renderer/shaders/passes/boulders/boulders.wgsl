@@ -51,7 +51,8 @@ fn vs_main(in: VsIn, @builtin(instance_index) k: u32) -> VsOut {
     o.normal = r * lithos_octa(in.normal);
     let c = in.color_face.rgb;
     o.tone = tone.rgb * tone.rgb * (2.0 * c * c);
-    o.shade = vec4<f32>(in.position_ao.w, in.up_edge, tone.w);
+    let wet = 1.0 - smoothstep(0.0, 0.03, o.world.y - b.level);
+    o.shade = vec4<f32>(in.position_ao.w, in.up_edge, wet);
     o.face_scale = vec2<f32>(round(in.color_face.a * 5.0), b.scale);
     o.pos = frame.view_proj * vec4<f32>(o.world, 1.0);
     return o;
@@ -76,6 +77,9 @@ fn fs_main(in: VsOut) -> GBufferOut {
         c = mix(c, vec3<f32>(0.055, 0.075, 0.025), 0.55 * grow * in.shade.y * (1.0 - in.shade.w));
     } else if (face == 3.0) {
         c *= 0.62;
+    } else if (face == 5.0) {
+        // Feinmaterial zwischen den Steinen: Erde und Sand vom Ufer.
+        c = mix(c, vec3<f32>(0.190, 0.155, 0.112), 0.75);
     }
     let wet = in.shade.w;
     c *= mix(1.0, 0.50, wet);

@@ -1,27 +1,38 @@
 //! Mesh-Satz der Blöcke aus dem Crate `lithos`, eine Auswahl der Bibliothek:
 //! was die Platzierung (`fields/relief/boulders.wgsl`) unterscheidet, nicht mehr.
-//! Der volle Satz kostet beim Start mehrere Sekunden.
+//! Die Bibliothek kostet beim allerersten Start einige Sekunden, danach liegt sie
+//! gepackt im Temp-Ordner.
 
 use std::fmt::Write;
 use std::sync::OnceLock;
 
-use lithos::{LODS, PackedVertex, RockKind};
+use lithos::{AggregateKind, LODS, PackedVertex, RockKind, aggregate_index, library_index};
 use wgpu::util::DeviceExt;
 
 /// Fester Seed: die Meshes hängen nicht an der Welt.
 const SEED: u64 = 344;
 /// Varianten je Zeile (Gegenstück `variant` in boulders.wgsl).
 const VARIANTS: usize = 3;
-/// Name in WGSL (`LITHOS_<NAME>`), Art, Rundung.
-const ROWS: [(&str, RockKind, f32); 6] = [
-    ("TALUS", RockKind::Talus, 0.05),
-    ("GRANITE", RockKind::Granite, 0.15),
-    ("BEDDED", RockKind::Bedded, 0.10),
-    ("SLATE", RockKind::Slate, 0.10),
-    ("WORN", RockKind::Granite, 0.65),
-    ("RIVER", RockKind::River, 0.85),
+/// Einzelne Steine: Name in WGSL (`LITHOS_<NAME>`), Art, Rundung (Stufe in
+/// `lithos::LIBRARY_ROUNDING`: 0, 0,3, 0,65, 1).
+const ROWS: [(&str, RockKind, usize); 6] = [
+    ("TALUS", RockKind::Talus, 0),
+    ("GRANITE", RockKind::Granite, 0),
+    ("BEDDED", RockKind::Bedded, 0),
+    ("SLATE", RockKind::Slate, 0),
+    ("WORN", RockKind::Granite, 2),
+    ("RIVER", RockKind::River, 3),
 ];
-pub const BUCKETS: usize = ROWS.len() * VARIANTS * LODS;
+/// Haufen aus vielen Steinen als EIN Mesh, ausgerichtet gesetzt (`cs_place_piles`).
+const PILES: [(&str, AggregateKind); 6] = [
+    ("STEP", AggregateKind::BoulderStep),
+    ("SLUMP", AggregateKind::BankSlump),
+    ("BAR", AggregateKind::GravelPatch),
+    ("SURF", AggregateKind::SurfBlocks),
+    ("SHINGLE", AggregateKind::ShingleBeach),
+    ("FAN", AggregateKind::FanTongue),
+];
+pub const BUCKETS: usize = (ROWS.len() + PILES.len()) * VARIANTS * LODS;
 
 pub const VERTEX_LAYOUT: wgpu::VertexBufferLayout<'static> = wgpu::VertexBufferLayout {
     array_stride: size_of::<PackedVertex>() as u64,
@@ -44,9 +55,11 @@ struct Template {
 /// Inhalt von `generated/lithos.wgsl`.
 pub fn wgsl() -> String {
     let mut s = String::from("// generiert aus passes/boulders/library.rs, nicht editieren\n");
-    for (k, (name, ..)) in ROWS.iter().enumerate() {
+    let names = ROWS.iter().map(|r| r.0).chain(PILES.iter().map(|p| p.0));
+    for (k, name) in names.enumerate() {
         let _ = writeln!(s, "const LITHOS_{name}: u32 = {}u;", k * VARIANTS);
     }
+    let _ = writeln!(s, "const LITHOS_PILES: u32 = {}u;", ROWS.len() * VARIANTS);
     let _ = writeln!(s, "const LITHOS_LODS: u32 = {LODS}u;");
     let _ = writeln!(s, "const LITHOS_BUCKETS: u32 = {BUCKETS}u;");
     s
@@ -59,25 +72,14 @@ struct Data {
 }
 
 fn build() -> Data {
-    // Ein Stein kostet um 100 ms: je Zeile ein Thread.
-    let rocks: Vec<lithos::Rock> = std::thread::scope(|scope| {
-        let rows: Vec<_> = ROWS
-            .iter()
-            .enumerate()
-            .map(|(r, &(_, kind, rounding))| {
-                scope.spawn(move || {
-                    let seed = |v: usize| SEED + (r * VARIANTS + v) as u64 * 7919;
-                    (0..VARIANTS).map(|v| lithos::generate(kind, rounding, seed(v))).collect::<Vec<_>>()
-                })
-            })
-            .collect();
-        rows.into_iter().flat_map(|t| t.join().expect("lithos")).collect()
-    });
+    let library = lithos::library_cached(SEED, std::env::temp_dir().join("river-renderer"));
+    let rocks = ROWS.iter().flat_map(|&(_, kind, stage)| (0..VARIANTS).map(move |v| library_index(kind, stage, v)));
+    let piles = PILES.iter().flat_map(|&(_, kind)| (0..VARIANTS).map(move |v| aggregate_index(kind, v)));
+    let chains = rocks.map(|k| &library.rocks[k].lods).chain(piles.map(|k| &library.aggregates[k].lods));
     let mut d = Data { vertices: Vec::new(), indices: Vec::new(), templates: Vec::new() };
-    for rock in rocks {
-        assert_eq!(rock.lods.len(), LODS);
-        for mesh in &rock.lods {
-            let m = lithos::pack(mesh);
+    for lods in chains {
+        assert_eq!(lods.len(), LODS);
+        for m in lods {
             let ext = |v: [f32; 3]| [v[0], v[1], v[2], 0.0];
             d.templates.push(Template {
                 center: ext(m.center),
@@ -143,5 +145,6 @@ mod tests {
             assert!(d.indices[range].iter().all(|&i| t.base_vertex as usize + (i as usize) < end), "Mesh {k}");
         }
         assert!(wgsl().contains("const LITHOS_RIVER: u32 = 15u;"));
+        assert!(wgsl().contains("const LITHOS_PILES: u32 = 18u;") && wgsl().contains("const LITHOS_STEP: u32 = 18u;"));
     }
 }

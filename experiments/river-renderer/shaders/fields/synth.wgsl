@@ -21,6 +21,7 @@
 //   b Rauschen der Erodierbarkeit, a Bodenkriechen 0…1. Dazu `base`: Sim-Fläche (R32F).
 #import "common/surface_coords.wgsl"
 #import "common/geology.wgsl"
+#import "common/channel.wgsl"
 
 struct Params {
     a: vec4<f32>,
@@ -417,6 +418,13 @@ fn cs_final(@builtin(global_invocation_id) id: vec3<u32>) {
         let big = plates3(p / 1.05 + 2.7, 201, 0.9, 0.16);
         let small = plates3(p / 0.38 + 5.1, 202, 0.9, 0.16);
         h += crest * sw(SW_SURFACE_SYNTH) * (0.62 * big.v.w + 0.24 * small.v.w);
+    }
+
+    // Wo die Sim Land über einem See oder dem Meer zeigt, bleibt Land: eine Rinne
+    // unter dem Spiegel stünde als nasser Graben im Ufer.
+    let level = water_level_at(xz);
+    if (base > level) {
+        h = max(h, level + min(base - level, 0.015));
     }
 
     textureStore(o_r32, id.xy, vec4<f32>(h, 0.0, 0.0, 0.0));

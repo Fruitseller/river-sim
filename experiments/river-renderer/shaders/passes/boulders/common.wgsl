@@ -9,7 +9,7 @@ struct Boulder {
     normal: u32,
     mesh: u32,
     tone: u32,
-    pad: u32,
+    level: f32,     // Wasserspiegel, der den Stein nässt (Welt-Y), sonst weit darunter
 }
 
 // Je Mesh × Stufe: Entpacken und fester Teil des Zeichenaufrufs.
