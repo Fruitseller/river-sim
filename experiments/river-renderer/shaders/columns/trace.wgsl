@@ -1,23 +1,25 @@
 // Der eine Tracer: hierarchisch durch die Max-Pyramide der Säulen.
 #import "common.wgsl"
+#import "shell.wgsl"
 
-@bind var bed: texture_2d<f32>;      // 5760², Mittelwert-Mips
 @bind var water: texture_2d<f32>;    // 2880²
-@bind var pyr: texture_2d<f32>;      // r: Bett, g: Bett ∪ Wasser; 2880² + Mips
+@bind var pyr: texture_2d<f32>;      // r Bett, g Bett ∪ Wasser, b dazu Felsschale; 2880² + Mips
 
 const MISS: u32 = 0u;
 const BED: u32 = 1u;
 const WATER: u32 = 2u;
+const ROCK: u32 = 3u;
 
 // Schichten, die ein Strahl sieht.
 const SOLID_WATER: u32 = 1u;   // Bett und Wasseroberfläche (Primär, Spiegelung)
 const SOLID: u32 = 0u;         // nur Bett (Schatten, unter Wasser)
+// Ab dieser Pyramidenstufe verlöre das Halbieren Randspalten (2880 = 45 · 2⁶).
+const TOP_LEVEL: u32 = 6u;
 
 const MAX_ITER: u32 = 384u;
 
 struct Hit { t: f32, kind: u32, iters: u32 };
 
-fn bed_h(uv: vec2f, lod: f32) -> f32 { return textureSampleLevel(bed, lin, uv, lod).x; }
 fn water_h(uv: vec2f) -> f32 { return textureSampleLevel(water, lin, uv, 0.0).x; }
 
 fn layer_h(uv: vec2f, lod: f32, layers: u32) -> f32 {
@@ -28,6 +30,11 @@ fn layer_h(uv: vec2f, lod: f32, layers: u32) -> f32 {
 
 // `cone`: Fußabdruck je Weglänge; bestimmt die Stufe, ab der ein Knoten Blatt ist.
 fn trace(ro: vec3f, rd: vec3f, tmin: f32, tmax: f32, cone: f32, layers: u32) -> Hit {
+    return march(ro, rd, tmin, tmax, cone, layers, false);
+}
+
+// `rocks`: Felsschale mitschneiden (nur Primärstrahl, der Rest sieht das Bett).
+fn march(ro: vec3f, rd: vec3f, tmin: f32, tmax: f32, cone: f32, layers: u32, rocks: bool) -> Hit {
     let res = f32(textureDimensions(pyr).x);
     let k = res / W.span;
     let q0 = (ro.xz - W.org) * k;
@@ -57,12 +64,44 @@ fn trace(ro: vec3f, rd: vec3f, tmin: f32, tmax: f32, cone: f32, layers: u32) -> 
         let c = clamp(vec2i(floor(q0 + dq * t + nudge)), vec2i(0), vec2i(last)) >> vec2u(lvl);
         let e = (vec2f((c + ahead) << vec2u(lvl)) - q0) * inv;
         let t1 = max(min(e.x, e.y), t + 1e-6 * t);
-        let node = textureLoad(pyr, c, i32(lvl))[layers];
+        let node = textureLoad(pyr, c, i32(lvl))[select(layers, 2u, rocks)];
         if (ro.y + min(rd.y * t, rd.y * t1) <= node) {
             let lod = max(lod0 + log2(t + 1e-6), 0.0);
             if (f32(lvl) > lod) { lvl -= 1u; continue; }
             // Blatt: Fläche in drei Abschnitten, dann zweimal Regula Falsi.
             let tb = min(t1, te);
+            if (rocks) {
+                let a = shell_a(to_uv(ro.xz + rd.xz * 0.5 * (t + tb)));
+                if (a > 0.004) {
+                    let fw = cone * t;
+                    let n = clamp(i32(ceil((tb - t) / max(0.013, 0.8 * fw))), 1, 8);
+                    var lo = t;
+                    for (var s = 0; s <= n; s++) {
+                        let x = mix(t, tb, f32(s) / f32(n));
+                        let q = ro + rd * x;
+                        if (rock_sdf(q, a, fw) <= 0.0) {
+                            var hi = x;
+                            for (var b = 0; b < 4; b++) {
+                                let m = 0.5 * (lo + hi);
+                                if (rock_sdf(ro + rd * m, a, fw) <= 0.0) { hi = m; } else { lo = m; }
+                            }
+                            if (layers == SOLID_WATER && ro.y + rd.y * hi < water_h(to_uv(ro.xz + rd.xz * hi))) { break; }
+                            return Hit(hi, ROCK, i);
+                        }
+                        lo = x;
+                    }
+                    if (layers == SOLID_WATER) {
+                        // Wasser am Wandfuß.
+                        let wl = water_h(to_uv(ro.xz + rd.xz * tb));
+                        if (ro.y + rd.y * tb <= wl) { return Hit((wl - ro.y) / rd.y, WATER, i); }
+                    }
+                    if (t1 >= te) { break; }
+                    let ax = e.x <= e.y;
+                    if (((select(c.y, c.x, ax) & 1) == 1) == select(pos.y, pos.x, ax) && lvl < TOP_LEVEL) { lvl += 1u; }
+                    t = t1;
+                    continue;
+                }
+            }
             var s0 = t;
             var f0 = ro.y + rd.y * s0 - layer_h(to_uv(ro.xz + rd.xz * s0), lod, layers);
             if (f0 <= 0.0) { return finish(ro, rd, s0, lod, layers, i); }
@@ -84,7 +123,7 @@ fn trace(ro: vec3f, rd: vec3f, tmin: f32, tmax: f32, cone: f32, layers: u32) -> 
         let axis_x = e.x <= e.y;
         let ci = select(c.y, c.x, axis_x);
         let fwd = select(pos.y, pos.x, axis_x);
-        if (((ci & 1) == 1) == fwd && lvl < 10u) { lvl += 1u; }
+        if (((ci & 1) == 1) == fwd && lvl < TOP_LEVEL) { lvl += 1u; }
         t = t1;
     }
     return Hit(-1.0, MISS, i);

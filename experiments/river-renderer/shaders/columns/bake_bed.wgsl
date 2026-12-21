@@ -12,7 +12,9 @@
 @bind var src: texture_2d<f32>;
 @bind var out_bed: texture_storage_2d<r32float, write>;
 @bind var out_water: texture_storage_2d<r32float, write>;
-@bind var out_pyr: texture_storage_2d<rg32float, write>;
+@bind var out_pyr: texture_storage_2d<rgba32float, write>;
+@bind var shell: texture_2d<f32>;
+@bind var out_shell: texture_storage_2d<r32float, write>;
 @bind var out_r32: texture_storage_2d<r32float, write>;
 
 @compute @workgroup_size(8, 8)
@@ -21,6 +23,16 @@ fn bed_base(@builtin(global_invocation_id) g: vec3u) {
     let uv = (vec2f(g.xy) + 0.5) / dim;
     let xz = from_uv(uv);
     var h = textureLoad(state, g.xy, 0).x;
+    // Meeresgrund weit geglättet: die Sim-Zellen zeichneten sonst Kanten durchs Wasser.
+    let sink = smoothstep(0.10, 0.60, W.sea - h);
+    if (sink > 0.0) {
+        var s = 0.0; var w = 0.0;
+        for (var y = -3; y <= 3; y++) { for (var x = -3; x <= 3; x++) {
+            let q = exp(-f32(x * x + y * y) / 6.0);
+            s += q * textureSampleLevel(base, lin, uv + vec2f(f32(x), f32(y)) * 2.5 / 720.0, 0.0).x; w += q;
+        } }
+        h = mix(h, min(s / w, W.sea - 0.08), sink) + sink * 0.10 * fbm2(xz * 0.8, 5u, 41u);
+    }
     let rh = textureSampleLevel(river_h, lin, uv, 0.0);
     let ra = textureSampleLevel(river_a, lin, uv, 0.0);
     // Gelände neben dem Fluss: Schluchtwand als Obergrenze, Damm als Untergrenze.
@@ -69,6 +81,20 @@ fn mean_mip(@builtin(global_invocation_id) g: vec3u) {
     textureStore(out_r32, g.xy, vec4f(v * 0.25, 0.0, 0.0, 0.0));
 }
 
+// Wo steiler Fels ansteht, und wie weit seine Lagen vor- und zurückspringen.
+@compute @workgroup_size(8, 8)
+fn shell_bake(@builtin(global_invocation_id) g: vec3u) {
+    let uv = (vec2f(g.xy) + 0.5) / vec2f(textureDimensions(out_shell));
+    let e = 6.0 / W.fine;
+    let gx = textureSampleLevel(bed, lin, uv + vec2f(e, 0.0), 3.0).x - textureSampleLevel(bed, lin, uv - vec2f(e, 0.0), 3.0).x;
+    let gz = textureSampleLevel(bed, lin, uv + vec2f(0.0, e), 3.0).x - textureSampleLevel(bed, lin, uv - vec2f(0.0, e), 3.0).x;
+    let slope = length(vec2f(gx, gz)) / (2.0 * e * W.span);
+    let s = textureSampleLevel(surface, lin, uv, 0.0);
+    let steep = smoothstep(1.0, 1.7, slope + 0.5 * (s.y - 0.5));
+    let a = steep * (0.045 + 0.085 * smoothstep(1.4, 4.0, slope)) * $shell;
+    textureStore(out_shell, g.xy, vec4f(select(0.0, a, a > 0.004), 0.0, 0.0, 0.0));
+}
+
 // Knoten der Stufe 0 decken 2×2 Feintexel. Bilinear gelesen greift die Fläche
 // darin auf 4×4 Texel zu, also ist das Maximum darüber die sichere Schranke.
 @compute @workgroup_size(8, 8)
@@ -84,7 +110,20 @@ fn pyr_base(@builtin(global_invocation_id) g: vec3u) {
     for (var y = -1; y < 2; y++) {
         for (var x = -1; x < 2; x++) { w = max(w, textureLoad(water, clamp(vec2i(g.xy) + vec2i(x, y), vec2i(0), wt), 0).x); }
     }
-    textureStore(out_pyr, g.xy, vec4f(m, max(m, w), 0.0, 0.0));
+    // Schale: alles, was im Umkreis der Weite A liegt, kann hier hineinragen.
+    var r = max(m, w);
+    var a = 0.0;
+    for (var k = 0; k < 9; k++) {
+        a = max(a, textureLoad(shell, clamp(vec2i(g.xy) + 4 * (vec2i(k % 3, k / 3) - 1), vec2i(0), wt), 0).x);
+    }
+    if (a > 0.0) {
+        let n = i32(ceil(a / W.d)) + 1;
+        let o = vec2i(g.xy) * 2;
+        for (var y = -n; y <= n + 1; y++) {
+            for (var x = -n; x <= n + 1; x++) { r = max(r, textureLoad(bed, clamp(o + vec2i(x, y), vec2i(0), top), 0).x + a); }
+        }
+    }
+    textureStore(out_pyr, g.xy, vec4f(m, max(m, w), r, 0.0));
 }
 
 @compute @workgroup_size(8, 8)

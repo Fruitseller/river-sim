@@ -32,10 +32,10 @@ fn through_air(c: vec3f, ro: vec3f, rd: vec3f, t: f32, jit: f32) -> vec3f {
         tr *= step;
     }
     // Dahinter liegt nur noch Meer und Himmel: homogen bis zum Treffer.
-    if (t > tmax && t < 9000.0) {
+    if (t > tmax && t < 9.9e5) {
         let q = air_density(max(ro.y + rd.y * (tmax + t) * 0.5, W.sea));
         let far = exp(-(br + bm * 1.1) * q * (t - tmax));
-        s += tr * (1.0 - far) * sky(normalize(vec3f(rd.x, 0.02, rd.z)), 2.0);
+        s += tr * (1.0 - far) * sky(normalize(vec3f(rd.x, 0.004, rd.z)), 1.0);
         tr *= far;
     }
     return c * tr + s;

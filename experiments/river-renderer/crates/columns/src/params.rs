@@ -12,7 +12,7 @@ pub const PARAMS: &[(&str, f32, &str)] = &[
     ("sky", 1.0, "Himmelshelligkeit gegen die Sonne"),
     ("sky_mie", 1.0, "Dunstanteil des Himmels"),
     ("sun_soft", 2.0, "Halbschattenbreite, 1 = physikalisch"),
-    ("air", 1.6, "Luftperspektive"),
+    ("air", 1.1, "Luftperspektive"),
     ("river_wave", 0.6, "Wellengang im Fluss"),
     ("water_sigma", 1.0, "Trübung des Wassers"),
     ("caustic", 0.5, "Kaustik auf dem Flussbett"),
@@ -23,6 +23,7 @@ pub const PARAMS: &[(&str, f32, &str)] = &[
     ("saturation", 1.25, "Sättigung der Ausgabe"),
     ("gi_batches", 12.0, "Strahlbündel je Atlas-Durchgang (× 12 Richtungen)"),
     ("gi_bounces", 2.0, "Durchgänge des Strahlungsatlas"),
+    ("shell", 1.0, "Weite der Felsschale (Überhänge), 0 = aus"),
     ("iter_scale", 160.0, "Iterationen bei Rot in der Heatmap"),
 ];
 

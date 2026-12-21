@@ -190,7 +190,8 @@ impl Renderer {
         tex("river_s", half, Fmt::R32Float, 1, Some(raw(&w.river_s)));
         tex("bed", fine, Fmt::R32Float, mips(fine[0]), None);
         tex("water", half, Fmt::R32Float, 1, None);
-        tex("pyr", half, Fmt::Rg32Float, mips(half[0]), None);
+        tex("shell", half, Fmt::R32Float, 1, None);
+        tex("pyr", half, Fmt::Rgba32Float, mips(half[0]), None);
 
         tex("sunmap", half, Fmt::Rg32Float, 1, None);
         for c in ["irr_r", "irr_g", "irr_b"] {
@@ -296,7 +297,7 @@ impl Renderer {
 
     /// Weltaufbau: alle Schichten, Pyramide, Licht.
     pub fn bake(&mut self, w: &World) {
-        self.world_u.top = w.base.iter().copied().fold(w.sea, f32::max) + 0.5;
+        self.world_u.top = w.base.iter().copied().fold(w.sea, f32::max) + 0.7;
         self.upload_static();
         self.bake_noise_and_sky();
         self.amplify(w);
@@ -306,6 +307,7 @@ impl Renderer {
         self.run(&mut enc, "bed_base", &[], groups(fine));
         self.mip_chain(&mut enc, "mean_mip", "out_r32", "bed");
         self.run(&mut enc, "water_bake", &[], groups(half));
+        self.run(&mut enc, "shell_bake", &[], groups(half));
         self.run(&mut enc, "pyr_base", &[], groups(half));
         self.mip_chain(&mut enc, "pyr_mip", "out_pyr", "pyr");
         self.gpu.queue.submit([enc.finish()]);

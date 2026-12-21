@@ -38,9 +38,9 @@ fn shade(@builtin(global_invocation_id) g: vec3u) {
         far = textureLoad(leaves_t, g.xy, 0).x;
     } else if (h.y < 0.5) {
         c = sky(rd, 0.0) + sun_disc(rd);
-        far = 1e4;
-    } else if (h.y < 1.5) {
-        c = shade_bed(F.pos + rd * h.x, rd, F.pixel * h.x, 0.0, vec3f(0.0));
+        far = 1e6;
+    } else if (h.y != 2.0) {
+        c = shade_bed(F.pos + rd * h.x, rd, F.pixel * h.x, 0.0, vec3f(0.0), h.y == 3.0);
     } else {
         c = shade_water(F.pos + rd * h.x, rd, h.x);
     }

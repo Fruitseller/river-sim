@@ -53,7 +53,7 @@ fn sun_bake(@builtin(global_invocation_id) g: vec3u) {
             }
         }
         let ax = e.x <= e.y;
-        if (((select(c.y, c.x, ax) & 1) == 1) == select(pos.y, pos.x, ax) && lvl < 10u) { lvl += 1u; }
+        if (((select(c.y, c.x, ax) & 1) == 1) == select(pos.y, pos.x, ax) && lvl < TOP_LEVEL) { lvl += 1u; }
         t = t1;
     }
     textureStore(out_sunmap, g.xy, vec4f(best, dist, 0.0, 0.0));

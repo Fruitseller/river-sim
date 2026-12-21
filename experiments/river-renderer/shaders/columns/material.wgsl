@@ -5,12 +5,10 @@
 @bind var surface: texture_2d<f32>;   // Bewuchs, freier Fels, Schnee, Härte
 @bind var cover: texture_2d<f32>;     // Schutt, Eis, Rohboden, Talwiese
 @bind var bio: texture_2d<f32>;       // Wald, Vegetation, Flussnähe, Sand
-@bind var geo: texture_2d<f32>;       // Schichtebene, Provinz, Sediment, Temperatur
 @bind var hydro: texture_2d<f32>;     // Regen, Bankalter, log2 Abfluss, Fahne
 @bind var river_a: texture_2d<f32>;   // Fließrichtung, Gewicht, Kiesbank
 @bind var river_s: texture_2d<f32>;   // Abstand zur Uferlinie
 @bind var noise2: texture_2d<f32>;
-@bind var noise3: texture_3d<f32>;
 
 struct Mat {
     albedo: vec3f,
@@ -26,14 +24,6 @@ fn n2(xz: vec2f, freq: f32, fw: f32) -> vec4f {
     let k = freq / 6.0;
     return textureSampleLevel(noise2, rep, xz * k, log2(max(fw * k * 1024.0, 1e-3)));
 }
-fn n3(p: vec3f, freq: f32, fw: f32) -> vec4f {
-    let k = freq / 4.0;
-    return textureSampleLevel(noise3, rep, p * k, log2(max(fw * k * 128.0, 1e-3)));
-}
-
-// Koordinate senkrecht zur Schichtung, 1 = eine Schichtmächtigkeit.
-fn strata_coord(p: vec3f, bed0: f32) -> f32 { return (p.y - bed0) / (0.06 * W.hscale); }
-
 fn rock_color(p: vec3f, uv: vec2f, fw: f32, g: vec4f, hard: f32) -> vec3f {
     let w = n3(p, 0.9, fw);
     let q = strata_coord(p, g.x) + 0.10 * (w.x - 0.5);
@@ -41,9 +31,9 @@ fn rock_color(p: vec3f, uv: vec2f, fw: f32, g: vec4f, hard: f32) -> vec3f {
     let k = fw / 1.44;
     let band = textureSampleLevel(noise2, rep, vec2f(q * 0.55, 0.13), log2(max(k * 0.55 * 1024.0, 1e-3))).x;
     let fine = textureSampleLevel(noise2, rep, vec2f(q * 2.9, 0.61), log2(max(k * 2.9 * 1024.0, 1e-3))).x;
-    let lime = vec3f(0.34, 0.305, 0.255);
-    let sandst = vec3f(0.37, 0.245, 0.155);
-    let slate = vec3f(0.155, 0.155, 0.16);
+    let lime = vec3f(0.33, 0.305, 0.265);
+    let sandst = vec3f(0.335, 0.245, 0.170);
+    let slate = vec3f(0.165, 0.162, 0.160);
     var c = mix(sandst, lime, smoothstep(0.35, 0.65, band + 0.3 * g.y));
     c = mix(c, slate, smoothstep(0.56, 0.74, fine + 0.25 * (0.5 - hard)) * 0.75);
     // Verwitterung: Laufspuren senkrecht, Flecken, Flechten.
@@ -77,9 +67,9 @@ fn material(p: vec3f, uv: vec2f, lod: f32, n: vec3f) -> Mat {
     // Wiese, Matte, Heide.
     let alpine = smoothstep(7.5, 1.0, g.w);
     let moist = sat(0.15 + 0.55 * b.z + 0.45 * hol + 0.35 * cv.w + 0.8 * (a.x - 0.5) + 0.25 * hy.x);
-    let lush = vec3f(0.052, 0.085, 0.020);
-    let dry = vec3f(0.155, 0.128, 0.046);
-    let heath = vec3f(0.105, 0.088, 0.044);
+    let lush = vec3f(0.060, 0.088, 0.026);
+    let dry = vec3f(0.165, 0.140, 0.062);
+    let heath = vec3f(0.110, 0.088, 0.050);
     var grass = mix(dry, lush, smoothstep(0.18, 0.72, moist + 0.35 * (m.x - 0.5)));
     grass = mix(grass, heath, alpine * smoothstep(0.35, 0.65, m.x + 0.25 * a.w) * 0.85);
     grass *= mix(0.72, 1.28, f.x) * mix(0.85, 1.15, m.z);
@@ -108,7 +98,10 @@ fn material(p: vec3f, uv: vec2f, lod: f32, n: vec3f) -> Mat {
     c = mix(c, gravel, gravel_w);
     let above = p.y - max(wl, -50.0);
     let sea_near = smoothstep(0.30, 0.05, p.y - W.sea) * step(slope, 0.9);
-    let sand_w = max(smoothstep(0.25, 0.6, b.w + 0.3 * (m.x - 0.5)), sea_near * (1.0 - rock));
+    let warp = (vec2f(a.x, a.w) - 0.5) * 0.010 + (vec2f(m.x, m.w) - 0.5) * 0.003;
+    let sb = textureSampleLevel(bio, lin, uv + warp, 0.0).w;
+    let low = smoothstep(0.42, 0.16, p.y - W.sea + 0.25 * (a.x - 0.5));
+    let sand_w = max(smoothstep(0.30, 0.65, sb * low + 0.25 * (m.x - 0.5)), sea_near * (1.0 - rock));
     let sand = mix(vec3f(0.50, 0.41, 0.27), vec3f(0.62, 0.53, 0.38), m.x) * mix(0.9, 1.1, f.z);
     c = mix(c, sand, sand_w * (1.0 - rock) * (1.0 - gravel_w));
 

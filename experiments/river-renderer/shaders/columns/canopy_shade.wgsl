@@ -8,13 +8,13 @@ struct Leaves { c: vec3f, tr: f32, t: f32 };
 
 fn leaf_albedo(t: Tree, tint: f32, uv: vec2f) -> vec3f {
     if (tint < 0.12) { return vec3f(0.20, 0.155, 0.115); }
-    let v = mix(0.70, 1.25, tint);
+    let v = mix(0.62, 1.25, tint);
     if (t.kind > 7.5) {
-        return mix(vec3f(0.115, 0.215, 0.085), vec3f(0.20, 0.29, 0.10), t.tone) * v;
+        return mix(vec3f(0.085, 0.150, 0.080), vec3f(0.155, 0.205, 0.085), t.tone) * v;
     }
-    var c = mix(vec3f(0.19, 0.37, 0.065), vec3f(0.37, 0.47, 0.095), t.tone * t.tone);
+    var c = mix(vec3f(0.150, 0.245, 0.070), vec3f(0.300, 0.335, 0.100), t.tone * t.tone);
     // Wenige Bäume stehen schon in Herbstfarbe.
-    c = mix(c, vec3f(0.72, 0.42, 0.06), smoothstep(0.965, 0.99, t.tone));
+    c = mix(c, vec3f(0.56, 0.33, 0.07), smoothstep(0.975, 0.995, t.tone));
     return c * v;
 }
 

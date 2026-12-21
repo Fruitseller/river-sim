@@ -50,7 +50,10 @@ pub struct World {
 }
 
 /// Steigung der Schluchtwand über dem eingeschnittenen Fluss.
-const GORGE_SLOPE: f32 = 2.6;
+const GORGE_SLOPE: f32 = 4.0;
+/// Steigung der Uferböschung, wo der Fluss nur flach eingesenkt ist.
+const BANK_SLOPE: f32 = 0.45;
+const BANK_WIDTH: f32 = 0.28;
 /// Abfall des Damms, der den Spiegel seitlich hält.
 const LEVEE_SLOPE: f32 = 0.3;
 
@@ -136,6 +139,12 @@ impl World {
     /// Weltpunkt → Texelkoordinate des halben Rasters.
     fn to_half(&self, x: f32, z: f32) -> [f32; 2] {
         [((x - self.x0) / self.d - 0.5) * 0.5, ((z - self.z0) / self.d - 0.5) * 0.5]
+    }
+
+    /// Sim-Höhe am Texel `k` des halben Rasters.
+    fn base_half(&self, k: usize) -> f32 {
+        let f = UP / 2;
+        self.base[(k / self.half) / f * self.n + (k % self.half) / f]
     }
 
     fn rasterize_rivers(&mut self, scene: &Scene) -> anyhow::Result<()> {
@@ -280,18 +289,7 @@ impl RiverRaster {
     fn finish(self, out: &mut World) {
         let h = self.h;
         let step = 2.0 * out.d;
-        let mut upper = vec![f32::INFINITY; h * h];
-        let mut lower = vec![f32::NEG_INFINITY; h * h];
-        for k in 0..h * h {
-            if self.weight[k] > 0.0 {
-                let level = self.level[k] / self.weight[k];
-                upper[k] = self.bed[k].max(level);
-                lower[k] = level;
-            }
-        }
-        cone(h, &mut upper, GORGE_SLOPE * step);
-        lower.iter_mut().for_each(|v| *v = -*v);
-        cone(h, &mut lower, LEVEE_SLOPE * step);
+        let near = nearest(h, |k| self.weight[k] > 0.0);
         // Ein Ring über den Korridor hinaus, damit bilineares Lesen am Rand nie
         // einen leeren Texel einmischt.
         let level: Vec<f32> =
@@ -318,10 +316,21 @@ impl RiverRaster {
             let (bed, lev, shore) =
                 if valid { (self.bed[k], level[k], self.shore[k]) } else { ring(k).unwrap_or((0.0, DRY, 1.0)) };
             out.river_s[k] = shore;
+            let (src, dist) = near[k];
+            let (mut upper, mut lower) = (1e3, DRY);
+            if src != NONE {
+                let (q, r) = (src as usize, dist * step);
+                // Flach eingesenkte Läufe bekommen erst ein sanftes Ufer, tiefe
+                // gleich eine Schluchtwand.
+                let cut = out.base_half(q) - level[q];
+                let bank = (1.6 * cut).clamp(BANK_SLOPE, GORGE_SLOPE);
+                upper = self.bed[q].max(level[q]) + bank * r.min(BANK_WIDTH) + GORGE_SLOPE * (r - BANK_WIDTH).max(0.0);
+                lower = level[q] - LEVEE_SLOPE * r;
+            }
             let f = self.flow[k];
             let len = f[0].hypot(f[1]);
             let dir = if len > 1e-6 { [f[0] / len, f[1] / len] } else { [0.0; 2] };
-            out.river_h[4 * k..4 * k + 4].copy_from_slice(&[bed, lev, upper[k].min(1e3), (-lower[k]).max(DRY)]);
+            out.river_h[4 * k..4 * k + 4].copy_from_slice(&[bed, lev, upper, lower]);
             out.river_a[4 * k..4 * k + 4].copy_from_slice(&[
                 dir[0],
                 dir[1],
@@ -337,45 +346,31 @@ impl RiverRaster {
     }
 }
 
-/// Min-Plus-Kegel: `v[p] = min_q (v[q] + s·|p−q|)`, zwei Chamfer-Durchgänge.
-fn cone(h: usize, v: &mut [f32], s: f32) {
-    let diag = s * std::f32::consts::SQRT_2;
-    for j in 0..h {
-        for i in 0..h {
-            let mut m = v[j * h + i];
-            if i > 0 {
-                m = m.min(v[j * h + i - 1] + s);
-            }
-            if j > 0 {
-                m = m.min(v[(j - 1) * h + i] + s);
-                if i > 0 {
-                    m = m.min(v[(j - 1) * h + i - 1] + diag);
+const NONE: u32 = u32::MAX;
+
+/// Nächste Quelle und Abstand in Texeln, zwei Chamfer-Durchgänge.
+fn nearest(h: usize, source: impl Fn(usize) -> bool) -> Vec<(u32, f32)> {
+    const DIAG: f32 = std::f32::consts::SQRT_2;
+    let mut v: Vec<(u32, f32)> =
+        (0..h * h).map(|k| if source(k) { (k as u32, 0.0) } else { (NONE, f32::INFINITY) }).collect();
+    let hi = h as i32;
+    let mut pass = |cells: &mut dyn Iterator<Item = usize>, near: [(i32, i32, f32); 4]| {
+        for k in cells {
+            let (i, j) = ((k % h) as i32, (k / h) as i32);
+            for (di, dj, w) in near {
+                let (a, b) = (i + di, j + dj);
+                if a >= 0 && b >= 0 && a < hi && b < hi {
+                    let (src, d) = v[(b * hi + a) as usize];
+                    if d + w < v[k].1 {
+                        v[k] = (src, d + w);
+                    }
                 }
-                if i + 1 < h {
-                    m = m.min(v[(j - 1) * h + i + 1] + diag);
-                }
             }
-            v[j * h + i] = m;
         }
-    }
-    for j in (0..h).rev() {
-        for i in (0..h).rev() {
-            let mut m = v[j * h + i];
-            if i + 1 < h {
-                m = m.min(v[j * h + i + 1] + s);
-            }
-            if j + 1 < h {
-                m = m.min(v[(j + 1) * h + i] + s);
-                if i > 0 {
-                    m = m.min(v[(j + 1) * h + i - 1] + diag);
-                }
-                if i + 1 < h {
-                    m = m.min(v[(j + 1) * h + i + 1] + diag);
-                }
-            }
-            v[j * h + i] = m;
-        }
-    }
+    };
+    pass(&mut (0..h * h), [(-1, 0, 1.0), (0, -1, 1.0), (-1, -1, DIAG), (1, -1, DIAG)]);
+    pass(&mut (0..h * h).rev(), [(1, 0, 1.0), (0, 1, 1.0), (1, 1, DIAG), (-1, 1, DIAG)]);
+    v
 }
 
 /// Zelle des Raster-Wasserfelds (Altarme, Zubringer): Stärke 0…255, fließend?
@@ -517,13 +512,14 @@ mod tests {
     }
 
     #[test]
-    fn cone_limits_slope_from_every_side() {
+    fn nearest_source_and_distance_from_every_side() {
         let h = 9;
-        let mut v = vec![f32::INFINITY; h * h];
-        v[4 * h + 4] = 1.0;
-        cone(h, &mut v, 0.5);
-        assert!((v[4 * h] - 3.0).abs() < 1e-5 && (v[8 * h + 4] - 3.0).abs() < 1e-5);
-        assert!((v[0] - (1.0 + 4.0 * 0.5 * std::f32::consts::SQRT_2)).abs() < 1e-4);
+        let v = nearest(h, |k| k == 4 * h + 4 || k == 0);
+        assert_eq!(v[4 * h + 1], (4 * h as u32 + 4, 3.0));
+        assert_eq!(v[8 * h + 4], (4 * h as u32 + 4, 4.0));
+        assert_eq!(v[1].0, 0);
+        assert!((v[8 * h + 8].1 - 4.0 * std::f32::consts::SQRT_2).abs() < 1e-5);
+        assert!(nearest(3, |_| false).iter().all(|c| c.0 == NONE));
     }
 
     #[test]

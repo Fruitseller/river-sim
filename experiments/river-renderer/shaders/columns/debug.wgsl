@@ -25,12 +25,12 @@ fn debug_view(@builtin(global_invocation_id) g: vec3u) {
     else if (h.y > 0.0) {
         let lod = max(log2(F.pixel * h.x / W.d), 0.0);
         var n = bed_normal(uv, lod);
-        if (h.y > 1.5) { n = vec3f(0.0, 1.0, 0.0); }
+        if (h.y == 2.0) { n = vec3f(0.0, 1.0, 0.0); }
         if (mode == 2u) { c = n * 0.5 + 0.5; }
-        else if (mode == 3u) { c = select(vec3f(0.7, 0.55, 0.3), vec3f(0.1, 0.4, 0.7), h.y > 1.5) * (0.3 + 0.7 * sat(dot(n, W.sun))); }
+        else if (mode == 3u) { c = select(vec3f(0.7, 0.55, 0.3), vec3f(0.1, 0.4, 0.7), h.y == 2.0) * (0.3 + 0.7 * sat(dot(n, W.sun))); }
         else {
             c = textureSampleLevel(color, lin, uv, 0.0).rgb;
-            if (h.y > 1.5) { c = vec3f(0.05, 0.25, 0.35); }
+            if (h.y == 2.0) { c = vec3f(0.05, 0.25, 0.35); }
             c = pow(c * (0.25 + 1.6 * sat(dot(n, W.sun))), vec3f(1.0 / 2.2));
         }
     }

@@ -43,7 +43,7 @@ fn slot_bake(@builtin(global_invocation_id) g: vec3u) {
     if (r.z >= p) { textureStore(out_slots, c, vec4f(0.0)); return; }
 
     // Nadelwald oben und an steilen Hängen, Laub in Aue und Tal.
-    let cold = smoothstep(7.2, 3.8, ge.w + 1.8 * (patch_.w - 0.5)) + 0.25 * smoothstep(0.5, 1.1, slope) - 0.5 * b.z;
+    let cold = smoothstep(9.3, 5.6, ge.w + 3.0 * (patch_.w - 0.45)) + 0.35 * smoothstep(0.4, 1.0, slope) - 0.4 * b.z;
     let conifer = q.x < cold;
     var h = select(mix(0.17, 0.30, q.y), mix(0.21, 0.42, q.y * q.y), conifer);
     // Baumgrenze: kleiner und krüppeliger.

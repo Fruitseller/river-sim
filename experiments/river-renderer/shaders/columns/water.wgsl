@@ -82,7 +82,7 @@ fn water_body(p: vec3f, uv: vec2f, fw: f32) -> Body {
     let breaker = smoothstep(0.86, 0.99, s2 + 0.3 * (nz.x - 0.5)) * smoothstep(0.30, 0.10, depth) * smoothstep(0.42, 0.62, nz.w);
     b.foam = max(b.foam, k * max(line * 0.85, breaker * 0.7));
     // Schaumkronen auf offener See.
-    b.foam = max(b.foam, k * smoothstep(0.30, 0.42, length(sw.slope)) * smoothstep(0.5, 0.7, nz.x) * smoothstep(1.0, 2.5, depth) * 0.6);
+    b.foam = max(b.foam, k * smoothstep(0.34, 0.46, length(sw.slope)) * smoothstep(0.55, 0.75, nz.x) * smoothstep(1.0, 2.5, depth) * 0.35);
     return b;
 }
 
@@ -126,7 +126,8 @@ fn shade_water(p: vec3f, rd: vec3f, t: f32) -> vec3f {
     var col = fr * reflected(p, r, 0.6 * sqrt(b.waves.var_));
     // Sonnenglitzer: Beckmann mit der Steigungsvarianz unterhalb des Pixels.
     let hv = normalize(v + W.sun);
-    let s2 = b.waves.var_ + 0.0016;
+    // Untergrenze: Kapillarwellen, die kein Feld trägt; sie halten den Glanz breit.
+    let s2 = b.waves.var_ + mix(0.004, 0.012, smoothstep(0.01, 0.1, fw));
     let hs = -hv.xz / max(hv.y, 0.05) - b.waves.slope;
     let d = exp(-dot(hs, hs) / s2) / (PI * s2 * pow(max(hv.y, 0.05), 4.0));
     col += sun_e() * vis * fresnel(sat(dot(hv, v))) * min(d, 400.0) / (4.0 * max(c, 0.12));
@@ -141,7 +142,7 @@ fn shade_water(p: vec3f, rd: vec3f, t: f32) -> vec3f {
             let q = p + rf * h.t;
             len = h.t;
             let depth = max(p.y - q.y, 1e-3);
-            under = shade_bed(q, rf, fw + F.pixel * len, depth, b.sigma) * caustic(q, depth, fw);
+            under = shade_bed(q, rf, fw + F.pixel * len, depth, b.sigma, false) * caustic(q, depth, fw);
         }
     }
     let tr = exp(-b.sigma * len);

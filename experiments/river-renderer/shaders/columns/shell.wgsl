@@ -1,0 +1,88 @@
+// Felsschale: ein dünner Bereich um steilen Fels, in dem die Oberfläche keine
+// Höhe mehr ist, sondern die Nullstelle eines Felds f(x, y, z).
+//
+// Harte Lagen springen vor, weiche treten zurück. Weil die Verschiebung von
+// der HÖHE abhängt, entstehen echte Überhänge: eine Säule trifft den Fels
+// mehrfach. Das kann keine Höhenkarte und kein verschobenes Netz.
+#import "common.wgsl"
+
+@bind var bed: texture_2d<f32>;      // 5760², Mittelwert-Mips
+@bind var shell: texture_2d<f32>;    // half², Verschiebungsweite A (Welt), 0 = kein Fels
+@bind var geo: texture_2d<f32>;      // Schichtebene, Provinz, Sediment, Temperatur
+@bind var noise3: texture_3d<f32>;
+
+fn bed_h(uv: vec2f, lod: f32) -> f32 { return textureSampleLevel(bed, lin, uv, lod).x; }
+fn shell_a(uv: vec2f) -> f32 { return textureSampleLevel(shell, lin, uv, 0.0).x; }
+
+fn n3(p: vec3f, freq: f32, fw: f32) -> vec4f {
+    let k = freq / 4.0;
+    return textureSampleLevel(noise3, rep, p * k, log2(max(fw * k * 128.0, 1e-3)));
+}
+// Koordinate senkrecht zur Schichtung, 1 = eine Schichtmächtigkeit der Sim.
+fn strata_coord(p: vec3f, bed0: f32) -> f32 { return (p.y - bed0) / (0.06 * W.hscale); }
+
+fn hash1(i: i32, s: u32) -> f32 { return f32(pcg(bitcast<u32>(i) * 2u + s * 7919u + 1u) >> 8u) / 16777216.0; }
+
+// Lagenfolge: je Lage ein Vorsprung, unten scharf unterschnitten, oben abgeschrägt.
+fn bench(u: f32, s: u32) -> f32 {
+    let i = i32(floor(u));
+    let f = u - floor(u);
+    let a = hash1(i, s); let b = hash1(i + 1, s);
+    return mix(a - 0.30 * f * a, b, smoothstep(0.90, 1.0, f)) * 2.0 - 1.0;
+}
+
+// Verschiebung in −1…1.
+fn rock_disp(p: vec3f, bed0: f32, fw: f32) -> f32 {
+    let w = n3(p, 0.62, fw);
+    let q = strata_coord(p, bed0) + 0.30 * (w.x - 0.5);
+    let k1 = 1.0 - smoothstep(0.12, 0.35, fw);
+    let k2 = 1.0 - smoothstep(0.03, 0.10, fw);
+    // Klüfte stehen senkrecht: Zellrauschen, in y gestreckt und verbogen.
+    let j = n3((p + 0.12 * (w.xwx - 0.5)) * vec3f(1.0, 0.16, 1.0), 2.1, fw);
+    let block = (j.y - 0.42) * 0.8;
+    let crack = 1.0 - smoothstep(0.0, 0.13, j.z);
+    // Nicht jede Wand ist gebankt: massige Partien dazwischen.
+    let massive = smoothstep(0.42, 0.62, w.w);
+    var d = mix(0.62, 0.22, massive) * bench(q * 2.7, 3u) * k1 + mix(0.24, 0.10, massive) * bench(q * 10.3 + 0.5 * (j.x - 0.5), 5u) * k2;
+    d += 1.1 * (w.x - 0.5) - block - 0.35 * crack * k2 + 0.40 * (j.w - 0.5) * k2;
+    return clamp(d, -1.0, 1.0);
+}
+
+// Näherung des Abstands zur verschobenen Oberfläche; < 0 = im Fels.
+fn rock_sdf(p: vec3f, a: f32, fw: f32) -> f32 {
+    let uv = to_uv(p.xz);
+    let h = bed_h(uv, 1.0);
+    let e = 3.0 / W.fine;
+    let g = vec2f(bed_h(uv + vec2f(e, 0.0), 1.6) - bed_h(uv - vec2f(e, 0.0), 1.6),
+                  bed_h(uv + vec2f(0.0, e), 1.6) - bed_h(uv - vec2f(0.0, e), 1.6)) / (2.0 * e * W.span);
+    let d = (p.y - h) / sqrt(1.0 + dot(g, g));
+    return d - a * rock_disp(p, textureSampleLevel(geo, lin, uv, 0.0).x, fw);
+}
+fn rock_normal(p: vec3f, a: f32, fw: f32) -> vec3f {
+    let e = max(0.7 * fw, 0.0045);
+    let k = vec2f(1.0, -1.0);
+    return normalize(k.xyy * rock_sdf(p + k.xyy * e, a, fw) + k.yyx * rock_sdf(p + k.yyx * e, a, fw)
+                   + k.yxy * rock_sdf(p + k.yxy * e, a, fw) + k.xxx * rock_sdf(p + k.xxx * e, a, fw));
+}
+// Kurzer Strahl zur Sonne innerhalb der Schale: Schatten der Vorsprünge.
+fn rock_sun(p: vec3f, n: vec3f, a: f32, fw: f32) -> f32 {
+    let o = p + n * (0.006 + 0.6 * fw);
+    var vis = 1.0;
+    var t = 0.012 + 0.5 * fw;
+    for (var i = 0; i < 9; i++) {
+        let q = o + W.sun * t;
+        let aa = shell_a(to_uv(q.xz));
+        if (aa <= 0.002) { break; }
+        vis = min(vis, 0.5 + 9.0 * rock_sdf(q, aa, fw) / t);
+        if (vis <= 0.0) { return 0.0; }
+        t = t * 1.42 + 0.006;
+    }
+    return smoothstep(0.0, 1.0, vis);
+}
+fn rock_ao(p: vec3f, n: vec3f, a: f32, fw: f32) -> f32 {
+    let s = 0.035 + fw; let l = 0.11 + 1.5 * fw;
+    let x = sat(rock_sdf(p + n * s, a, fw) / s);
+    let up = normalize(n + vec3f(0.0, 0.8, 0.0));
+    let y = sat(rock_sdf(p + up * l, a, fw) / l + 0.15);
+    return (0.50 + 0.50 * x) * (0.45 + 0.55 * y);
+}
