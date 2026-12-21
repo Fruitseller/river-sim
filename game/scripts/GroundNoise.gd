@@ -1,5 +1,5 @@
 extends Node
-## Experiment „Wiese und Boden" (#341, `RS_EXPERIMENT=1`): statische
+## „Wiese und Boden" (#341, Standard, `RS_GROUND=0` aus): statische
 ## Rauschkarte der Bodenbedeckung (shaders/ground/noise.glsl), einmal beim
 ## Start samt Mip-Kette. Der Terrain-Shader liest sie im Build mit
 ## `GROUND_V2` (shaders/ground_cover.gdshaderinc) als `ground_noise_tex`.

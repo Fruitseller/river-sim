@@ -906,6 +906,13 @@ bewertet: Kumuli mit Schatten über dem Meer, Inseln frei, keine Fehler.
 
 ## Experiment „Wiese und Boden" (`RS_EXPERIMENT=1`, Branch `t3/experiment-wiese-boden`, 2026-12-21)
 
+**Seit dem Urteil des Eigners Standard** (2026-12-21). Erste Fassung: „sieht
+überall besser aus als im Tal, das Muster wiederholt sich zu oft". Ursache:
+die Variante las den Wiesen-Scan in einer Lage mit verstärktem Kontrast;
+seit `b93cd84b` mischt sie zwei gedrehte Lagen wie der Standardweg, Kontrast
+0,9 statt 1,15 (`img`: `.tools/look/boden-vergleich/4-talboden-kachel-fix.jpg`).
+Danach: „sieht jetzt viel besser aus". `RS_GROUND=0` nimmt die Wiese davor.
+
 Befund auf dem Standard (`e6`, Wald, Fels, Küste, Wolken und Meer aus
 #341): Wiesen und Talböden außerhalb des Waldes sind eine gleichmäßige,
 satt gelbgrüne Fläche. Sie entsteht aus dem Wiesen-Scan (15 m echt, auf 50

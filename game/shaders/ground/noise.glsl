@@ -1,4 +1,4 @@
-// Rauschkarte der Bodenbedeckung (Experiment „Wiese und Boden", #341,
+// Rauschkarte der Bodenbedeckung („Wiese und Boden", #341,
 // scripts/GroundNoise.gd): einmal beim Start, weltfest über die ganze Karte.
 // Das Rauschen hängt nur an der Weltposition; je Pixel gerechnet kostete es
 // in der Nahsicht gemessen ~3 ms je Bild, aus der Karte zwei Abgriffe.

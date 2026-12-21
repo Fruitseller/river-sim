@@ -1,10 +1,11 @@
-// Experiment „Wiese und Boden" (#341, `RS_EXPERIMENT=1`): Boden außerhalb
+// „Wiese und Boden" (#341, Standard, `RS_GROUND=0` aus): Boden außerhalb
 // des Waldes als Flickenteppich statt einer gleichmäßigen Grünfläche.
 //
-// Nur im Build mit `#define GROUND_V2` (Main.gd stellt es bei
-// `RS_EXPERIMENT=1` vor die Quelle von terrain.gdshader); ohne den Schalter
-// kompiliert davon nichts, der Standard-Shader bleibt Zeichen für Zeichen
-// derselbe (kein zusätzlicher Registerdruck).
+// Nur im Build mit `#define GROUND_V2` (Main.gd stellt es mit
+// RenderingDevice vor die Quelle von terrain.gdshader, außer bei
+// `RS_GROUND=0`); ohne die Definition kompiliert davon nichts, der Shader
+// bleibt Zeichen für Zeichen die Wiese davor (kein zusätzlicher
+// Registerdruck in Compatibility und headless).
 //
 // Was es rechnet, in Weltkoordinaten (1 Einheit ≈ 100 m), je Pixel:
 //  - Bestände: eine Feuchtezahl aus Abfluss, Mulde/Rücken, Sonnenlage,
