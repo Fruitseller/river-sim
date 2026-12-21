@@ -591,6 +591,10 @@ const ForestTrees = preload("res://scripts/ForestTrees.gd")
 ## die Schattenkaskaden wie vorher (A/B im selben Build).
 const SunBake = preload("res://scripts/SunBake.gd")
 var sun_bake: Node
+## Experimentelle Variante „Licht und Luft" (#341, `RS_EXPERIMENT=1`,
+## scripts/Air.gd): Himmelskarte, Luft-Pass und Kumulus. Ohne Schalter `null`.
+const Air = preload("res://scripts/Air.gd")
+var air: Node
 var forest_trees: Node3D
 const UI_MARGIN := 16.0
 ## Weichzeichner hinter den Glas-Panels (#174 E): ein Shader (Material eines
@@ -1022,6 +1026,19 @@ func _setup_scene() -> void:
 				(sim.heightCeiling() - sea) * hscale):
 			sun_bake.queue_free()
 			sun_bake = null
+	if Lighting.experiment() and Air.available() and render_quality != "performance":
+		var air_mats: Array[ShaderMaterial] = []
+		air_mats.assign(water_mats)
+		if corridor != null:
+			air_mats.append_array(corridor.materials())
+		if forest_trees != null:
+			air_mats.append(forest_trees.material)
+		air = Air.new()
+		add_child(air)
+		if not air.setup(env, cam, terrain_mat, air_mats, sun_bake, world_size, N, hscale,
+				sea * hscale, render_quality):
+			air.queue_free()
+			air = null
 	add_child(atmosphere.make_valley_fog(render_quality, world_size, hscale, N, sea * hscale))
 	if OS.get_environment("RS_MIST") != "0":
 		add_child(atmosphere.make_mist(render_quality, world_size, hscale, N, sea * hscale))
@@ -1828,6 +1845,7 @@ func _process(delta: float) -> void:
 		and not sim.stepInFlight() \
 		and not (amplifier != null and (amplifier.busy() or relief_mix < 1.0)) \
 		and not (sun_bake != null and sun_bake.busy()) \
+		and not (air != null and air.busy()) \
 		and Time.get_ticks_msec() - last_activity_msec > IDLE_FPS_DELAY_MSEC
 	if idle:
 		Engine.max_fps = IDLE_FPS_CAP
@@ -1871,6 +1889,8 @@ func _process(delta: float) -> void:
 		spray.advance(u_time)
 	for mat in Lighting.cloud_body_materials(cloud_bodies):
 		mat.set_shader_parameter("u_time", u_time)
+	if air != null:
+		air.advance(u_time)
 	if debug_dirty:
 		debug_refresh_timer += delta
 		# Die Kennzahlen lesen die Sim: nie auf einen laufenden
@@ -2133,6 +2153,8 @@ func _upload_heights(bytes: PackedByteArray, year: float) -> void:
 	height_field.upload(terrain_mat, N, bytes)
 	if sun_bake != null:
 		sun_bake.mark_dirty(height_fade.seconds if _texture_fading() else 0.0)
+	if air != null:
+		air.terrain_changed(height_fade.seconds if _texture_fading() else 0.0)
 	shown_heights = bytes
 	shown_year = year
 	_invalidate_h_cache()

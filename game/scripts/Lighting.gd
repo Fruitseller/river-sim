@@ -108,6 +108,118 @@ const CLOUD_BODY_LIFT := 0.10
 const CLOUD_BODY_SELF_SHADOW_DIST := 0.9
 const CLOUD_BODY_SELF_SHADOW_GAIN := 2.5
 
+## ---------------------------------------------------------------------------
+## Experimentelle Variante „Licht und Luft" (#341, `RS_EXPERIMENT=1`, Standard
+## aus). Sie ersetzt Himmel, Umgebungslicht, Nebel und Wolken (scripts/Air.gd);
+## ohne den Schalter gilt alles darüber unverändert. Einheiten: 1 Welteinheit
+## ≈ 100 m.
+static func experiment() -> bool:
+	return OS.get_environment("RS_EXPERIMENT") == "1"
+
+## Streuung der Luft je Welteinheit auf Meereshöhe (shaders/air_model.gdshaderinc).
+## Rayleigh: die Literaturwerte 5,8 / 13,5 / 33,1 · 10⁻⁶ m⁻¹ mal 100 m,
+## Skalenhöhe 8 km. Mie: klarer Tag, bodennaher Dunst (Skalenhöhe 1,2 km).
+const AIR_RAYLEIGH := Vector3(0.00058, 0.00135, 0.00331)
+const AIR_RAYLEIGH_HEIGHT := 80.0
+const AIR_MIE := Vector3(0.0007, 0.0007, 0.0007)
+const AIR_MIE_HEIGHT := 12.0
+const AIR_MIE_G := 0.76
+## Bestrahlung der Luft durch die Sonne. Weißer und stärker als SUN_COLOR:
+## die Luft streut das Licht vor seiner Rötung, und die Einfachstreuung des
+## Modells steht für die ganze (Mehrfach-)Streuung. Geeicht am Verhältnis
+## Zenit zu besonnter Graukarte (rund 1 : 2 bei 26° Sonnenhöhe).
+const AIR_SUN := Vector3(14.0, 13.6, 12.9)
+## Isotroper Zuschlag (Mehrfachstreuung): hält die Luft im Geländeschatten
+## blau statt schwarz.
+const AIR_FILL := Vector3(0.25, 0.32, 0.42)
+## Dichte der Luft VOR dem Gelände relativ zum Himmel. Das Diorama ist ein
+## Modell: mit der vollen Dichte läge die Totale (15 km Abstand) hinter einem
+## blauen Schleier, wie ein unbearbeitetes Luftbild.
+const AIR_SCENE_DENSITY := 0.45
+## Das Meer blendet zwischen diesen Anteilen der fernen Schnittebene in die
+## Luft des Horizonts (dahinter zeigt der Himmel dieselbe Farbe).
+const AIR_FAR_FADE := Vector2(0.35, 0.95)
+## Abgriffe gegen die Schattenkarte je Pixel: die Sonne streut nur in
+## besonnter Luft. 0 = aus.
+const AIR_SHAFT_TAPS := 6.0
+## Sonnenscheibe: Strahldichte und Winkelradius (Rand, weicher Saum) in Grad.
+const AIR_DISC := Vector3(60.0, 52.0, 40.0)
+const AIR_DISC_DEG := Vector2(0.45, 0.75)
+## Untere Halbkugel des Radiance-Würfels (air_sky.gdshader).
+const AIR_GROUND := Vector3(0.10, 0.11, 0.10)
+## Umgebungslicht: der Himmel selbst, ohne neutralen Anteil. Die Himmelskarte
+## (SkyBake.gd) nimmt es in Tälern zurück und gibt das Streulicht der Hänge
+## dazu: Faktor auf Sonnenfarbe × Energie und Grundlicht der Werfer.
+const AIR_AMBIENT_ENERGY := 0.75
+const AIR_BOUNCE_GAIN := 1.0
+const AIR_BOUNCE_BASE := 0.25
+## Belichtung und Gradation der Variante: neutraler als E1, die Farbe kommt
+## aus Sonne gegen Himmel statt aus Kontrast und Sättigung.
+const AIR_SUN_COLOR := Color(1.0, 0.81, 0.60)
+const AIR_SUN_ENERGY := 3.0
+const AIR_EXPOSURE := 1.0
+const AIR_AGX_CONTRAST := 1.42
+const AIR_CONTRAST := 1.04
+const AIR_SATURATION := 1.10
+## Kumulus (shaders/air/pass.glsl): Basis über dem Meer, Dicke der Schicht,
+## Kachelgröße der Wolkenkarte, Bedeckungsgrad; über der Insel (Radien als
+## Anteil der Weltgröße, innen/außen) bleibt nur `KEEP` davon.
+const AIR_CLOUD_BASE := 9.0
+const AIR_CLOUD_THICKNESS := 5.5
+const AIR_CLOUD_TILE := 300.0
+const AIR_CLOUD_AMOUNT := 0.50
+const AIR_CLOUD_CLEAR := Vector2(0.30, 0.62)
+const AIR_CLOUD_KEEP := 0.45
+const AIR_CLOUD_DENSITY := 1.4
+## Detailrauschen: Raumfrequenz (je Welteinheit) und Stärke.
+const AIR_CLOUD_DETAIL := Vector2(0.11, 0.8)
+const AIR_CLOUD_SUN := Vector3(1.05, 0.98, 0.88)
+const AIR_CLOUD_AMBIENT := Vector3(0.17, 0.22, 0.31)
+## Reichweite des Strahls (Welteinheiten), Schritte je Pixel, Drift je
+## Einheit der Shader-Uhr, Abdunklung im Wolkenschatten.
+const AIR_CLOUD_REACH := 520.0
+const AIR_CLOUD_STEPS := 160.0
+const AIR_CLOUD_WIND := Vector2(0.30, 0.11)
+const AIR_CLOUD_SHADOW := 0.85
+const AIR_CLOUD_SHADOW_SKY := 0.6
+
+## Sonnenfarbe × Energie × Stärke: was die Himmelskarte als Streulicht der
+## Hänge weitergibt (sun_bake.gdshaderinc `sky_bake_gain`).
+static func sky_bake_gain() -> Vector3:
+	var c := AIR_SUN_COLOR
+	return Vector3(c.r, c.g, c.b) * AIR_SUN_ENERGY * AIR_BOUNCE_GAIN
+
+## Himmel aus der Streuformel statt des gemalten Verlaufs.
+static func make_air_sky() -> ShaderMaterial:
+	var mat := ShaderMaterial.new()
+	mat.shader = load("res://shaders/air_sky.gdshader")
+	var r := AIR_RAYLEIGH
+	var m := AIR_MIE
+	var s := AIR_SUN
+	mat.set_shader_parameter("air_beta_r", Vector4(r.x, r.y, r.z, AIR_RAYLEIGH_HEIGHT))
+	mat.set_shader_parameter("air_beta_m", Vector4(m.x, m.y, m.z, AIR_MIE_HEIGHT))
+	mat.set_shader_parameter("air_sun", Vector4(s.x, s.y, s.z, AIR_MIE_G))
+	mat.set_shader_parameter("air_fill", AIR_FILL)
+	mat.set_shader_parameter("air_sun_dir", sun_direction())
+	mat.set_shader_parameter("air_disc", AIR_DISC)
+	mat.set_shader_parameter("air_disc_cos", Vector2(cos(deg_to_rad(AIR_DISC_DEG.x)),
+		cos(deg_to_rad(AIR_DISC_DEG.y))))
+	mat.set_shader_parameter("air_ground", AIR_GROUND)
+	return mat
+
+## Umgebung der Variante: Himmel und Umgebungslicht aus der Streuformel, kein
+## Godot-Nebel (den Luft-Pass hängt scripts/Air.gd an), neu geeichte
+## Belichtung.
+static func _apply_experiment(e: Environment) -> void:
+	e.sky.sky_material = make_air_sky()
+	e.ambient_light_energy = AIR_AMBIENT_ENERGY
+	e.ambient_light_sky_contribution = 1.0
+	e.fog_enabled = false
+	e.tonemap_exposure = AIR_EXPOSURE
+	e.tonemap_agx_contrast = AIR_AGX_CONTRAST
+	e.adjustment_contrast = AIR_CONTRAST
+	e.adjustment_saturation = AIR_SATURATION
+
 ## Was die Qualitätsstufen am Licht unterscheiden, gemessen im maximierten
 ## Fenster (docs/graphics-quality.md §Licht). `performance` spart Schatten-
 ## Auflösung, Kaskaden und die Wolkenschatten; `balanced` und `quality` tragen
@@ -176,6 +288,8 @@ static func make_environment(quality: String, sea_y: float) -> Environment:
 	e.fog_sky_affect = FOG_SKY_AFFECT
 	e.fog_height = sea_y + VALLEY_FOG_ABOVE_SEA
 	e.fog_height_density = VALLEY_FOG_DENSITY
+	if experiment():
+		_apply_experiment(e)
 	return e
 
 ## Richtet die Sonne aus und setzt die Schatten der Qualitätsstufe. Der
@@ -188,6 +302,9 @@ static func configure_sun(sun: DirectionalLight3D, quality: String) -> void:
 	sun.basis = Basis.looking_at(-sun_direction(), Vector3.UP)
 	sun.light_color = _look("sun_color", SUN_COLOR)
 	sun.light_energy = _look("sun_energy", SUN_ENERGY)
+	if experiment():
+		sun.light_color = AIR_SUN_COLOR
+		sun.light_energy = AIR_SUN_ENERGY
 	sun.shadow_enabled = true
 	sun.directional_shadow_mode = (DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
 		if p["shadow_splits"] == 4 else DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS)
@@ -200,7 +317,9 @@ static func configure_sun(sun: DirectionalLight3D, quality: String) -> void:
 ## Wolkenkörper). Alle bekommen dieselben Werte, sonst hätte der Schatten am
 ## Ufer eine Kante oder läge neben seiner Wolke.
 static func apply_clouds(mats: Array[ShaderMaterial], quality: String) -> void:
-	var enabled: bool = profile(quality)["clouds"]
+	# In der experimentellen Variante fallen die Wolkenschatten als
+	# Sonnenschatten (sun_bake.gdshaderinc), nicht als Albedo-Faktor.
+	var enabled: bool = profile(quality)["clouds"] and not experiment()
 	var to_sun := sun_direction()
 	for mat in mats:
 		mat.set_shader_parameter("clouds_enabled", enabled)
@@ -235,7 +354,7 @@ static func make_cloud_bodies(quality: String, world_size: float, hscale: float,
 		grid_n: int) -> Node3D:
 	var root := Node3D.new()
 	root.name = "CloudBodies"
-	root.visible = profile(quality)["clouds"]
+	root.visible = profile(quality)["clouds"] and not experiment()
 	var shader: Shader = load("res://shaders/cloud_body.gdshader")
 	var to_sun := sun_direction()
 	for i in CLOUD_LAYERS:

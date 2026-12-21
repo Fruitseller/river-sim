@@ -17,13 +17,15 @@
 #ifndef SUN_BAKE_GDSHADERINC
 #define SUN_BAKE_GDSHADERINC
 
+#include "res://shaders/air_model.gdshaderinc"
+
 // gl_compatibility: kein RenderingDevice, also keine Karte (und das
 // Sampler-Budget des Terrain-Shaders ist dort voll, #336). Dort bleibt
 // Godots eigene Lichtformel.
 #if CURRENT_RENDERER == RENDERER_COMPATIBILITY
 #define SUN_BAKE_FRAGMENT(world_pos)
 #else
-#define SUN_BAKE_FRAGMENT(world_pos) v_sun_lit = sun_bake_lit(world_pos); v_sun_spec = SPECULAR;
+#define SUN_BAKE_FRAGMENT(world_pos) { float air_cl = air_cloud_lit(world_pos); v_sun_lit = sun_bake_lit(world_pos) * air_cl; v_sun_spec = SPECULAR; SPECULAR *= mix(1.0, air_cl, air_cloud_sky); if (sky_bake_enabled) { vec4 sky_fill = sky_bake_at(world_pos); AO = sky_fill.a * mix(1.0, air_cl, air_cloud_sky); EMISSION += ALBEDO * sky_fill.rgb * sky_bake_gain; } }
 
 varying float v_sun_lit;
 varying float v_sun_spec;
@@ -36,6 +38,55 @@ uniform float sun_bake_world = 100.0;
 // x Bias (Welt-Y), y halbe Breite der Kante, z Halbschatten je Welteinheit
 // Abstand zum Werfer.
 uniform vec3 sun_bake_soft = vec3(0.03, 0.03, 0.012);
+
+// Experimentelle Variante „Licht und Luft" (#341, scripts/Air.gd,
+// SkyBake.gd): Himmelskarte des Geländes. A ist der Anteil des Himmels, den
+// die Stelle sieht (nimmt Godots Umgebungslicht über `AO` zurück), RGB das
+// Streulicht der Nachbarhänge je Einheit Sonnenlicht (kommt als `EMISSION`
+// mal Albedo dazu). Ohne Karte bleibt beides unberührt.
+uniform bool sky_bake_enabled = false;
+uniform sampler2D sky_bake_tex : filter_linear, repeat_disable, hint_default_white;
+uniform sampler2D sky_bake_prev_tex : filter_linear, repeat_disable, hint_default_white;
+uniform float sky_bake_blend = 1.0;
+uniform vec3 sky_bake_gain = vec3(0.0);
+
+vec4 sky_bake_at(vec3 world_pos) {
+	vec2 uv = world_pos.xz / sun_bake_world + 0.5;
+	if (any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0)))) {
+		return vec4(0.0, 0.0, 0.0, 1.0);
+	}
+	vec4 s = textureLod(sky_bake_tex, uv, 0.0);
+	if (sky_bake_blend < 1.0) {
+		s = mix(textureLod(sky_bake_prev_tex, uv, 0.0), s, sky_bake_blend);
+	}
+	return s;
+}
+
+// Schatten der Kumuli (shaders/air/pass.glsl zeichnet die Körper aus
+// derselben Karte): als Sonnenschatten, das Himmelslicht bleibt. Der Punkt
+// liest die Deckung dort, wo sein Strahl zur Sonne die Schicht kreuzt, auf
+// einer groben Mip-Stufe (die Wolke ist dick, ihr Schatten weich).
+uniform bool air_clouds = false;
+uniform sampler2D air_cloud_map : filter_linear_mipmap, repeat_enable, hint_default_black;
+uniform vec4 air_cloud_alt = vec4(0.0, 1.0, 1.0, 0.0);   // Basis, Dicke, Kachel, Bedeckung
+uniform vec4 air_cloud_shape = vec4(0.0, 1.0, 1.0, 0.0); // Radien der ausgedünnten Zone, Rest, Stärke
+uniform vec2 air_cloud_drift = vec2(0.0);
+uniform vec2 air_cloud_sun_shift = vec2(0.0);
+// Anteil des Wolkenschattens, der auch das Himmelslicht nimmt (die Wolke
+// verdeckt ein Stück Himmel).
+uniform float air_cloud_sky = 0.0;
+
+float air_cloud_lit(vec3 world_pos) {
+	float mid = air_cloud_alt.x + air_cloud_alt.y * 0.3;
+	if (!air_clouds || world_pos.y >= mid) {
+		return 1.0;
+	}
+	vec2 at = world_pos.xz + air_cloud_sun_shift * (mid - world_pos.y);
+	float v = textureLod(air_cloud_map, (at + air_cloud_drift) / air_cloud_alt.z, 1.5).r;
+	float cover = air_cloud_cover(v, at, air_cloud_alt.w, air_cloud_shape.xy, air_cloud_shape.z);
+	float fade = 1.0 - smoothstep(air_cloud_alt.x - 0.8, mid, world_pos.y);
+	return 1.0 - smoothstep(0.0, 0.45, cover) * air_cloud_shape.w * fade;
+}
 
 float sun_bake_lit(vec3 world_pos) {
 	vec2 uv = world_pos.xz / sun_bake_world + 0.5;

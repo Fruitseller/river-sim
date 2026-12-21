@@ -54,6 +54,11 @@ func _check(value: bool, message: String) -> void:
 		failures += 1
 		print("FAIL: ", message)
 
+## Wolkenschatten als Albedo-Faktor und Wolken-Ebenen über dem Kamm: im
+## Experiment ersetzt sie die Wolkenschicht des Luft-Passes.
+func _old_clouds(quality: String) -> bool:
+	return Lighting.profile(quality)["clouds"] and not Lighting.experiment()
+
 func _check_sun() -> void:
 	var to_sun := Lighting.sun_direction()
 	_check(is_equal_approx(to_sun.length(), 1.0), "Sonnenrichtung muss normiert sein")
@@ -69,6 +74,16 @@ func _check_sun() -> void:
 func _check_environment() -> void:
 	var e := Lighting.make_environment("balanced", 10.0)
 	_check(e.tonemap_mode == Environment.TONE_MAPPER_AGX, "Filmisches Tonemapping (AgX)")
+	if Lighting.experiment():
+		# „Licht und Luft" (RS_EXPERIMENT=1): die Luft rechnet der Luft-Pass
+		# (Air.gd), der Himmel dasselbe Modell; Godots Nebel wäre doppelt, und
+		# das Umgebungslicht kommt ganz vom Himmel (die Himmelskarte nimmt es
+		# in Tälern zurück).
+		_check(not e.fog_enabled, "Experiment: Luftperspektive kommt aus dem Luft-Pass, nicht aus dem Nebel")
+		_check(e.sky.sky_material is ShaderMaterial, "Experiment: Himmel aus dem Luftmodell (air_sky.gdshader)")
+		_check(is_equal_approx(e.ambient_light_sky_contribution, 1.0),
+			"Experiment: Umgebungslicht ganz vom Himmel")
+		return
 	_check(e.fog_enabled and e.fog_mode == Environment.FOG_MODE_EXPONENTIAL,
 		"Luftperspektive braucht exponentiellen Nebel")
 	_check(e.fog_aerial_perspective > 0.0, "Ferne muss die Himmelsfarbe annehmen")
@@ -120,7 +135,7 @@ func _check_clouds() -> void:
 					% [SHADERS[i], name])
 				_check(mats[i].get_shader_parameter(name) != null,
 					"%s: %s nicht gesetzt (%s)" % [SHADERS[i], name, quality])
-			_check(mats[i].get_shader_parameter("clouds_enabled") == Lighting.profile(quality)["clouds"],
+			_check(mats[i].get_shader_parameter("clouds_enabled") == _old_clouds(quality),
 				"%s: Wolkenschatten folgen der Qualitätsstufe %s" % [SHADERS[i], quality])
 
 ## Wolkenkörper (#174 D): drei Ebenen über dem Kamm, Basis = Schattenbasis,
@@ -148,7 +163,7 @@ func _check_cloud_bodies() -> void:
 		var bodies := Lighting.make_cloud_bodies(quality, 100.0, 24.0, 256)
 		var mats := Lighting.cloud_body_materials(bodies)
 		_check(mats.size() == Lighting.CLOUD_LAYERS, "%d Wolkenebenen" % Lighting.CLOUD_LAYERS)
-		_check(bodies.visible == Lighting.profile(quality)["clouds"],
+		_check(bodies.visible == _old_clouds(quality),
 			"Wolkenkörper folgen der Qualitätsstufe %s" % quality)
 		var ground := ShaderMaterial.new()
 		ground.shader = load("res://shaders/terrain.gdshader")
