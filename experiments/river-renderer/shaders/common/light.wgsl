@@ -294,21 +294,7 @@ fn trace_surface(origin: vec3<f32>, dir: vec3<f32>, t_max: f32) -> f32 {
 }
 
 // Albedo, mit der gerechnet wird (Licht-Pass und Lichtfeld gleich).
-// `white_world`: überall Grau, um nur das Licht zu beurteilen. `albedo_raw`:
-// Platzhalter, solange das Gelände die Makrofarbe als sRGB liest: Wiese ergibt
-// so einen echten Reflexionsgrad (≈ 0,07), grauer Fels aber 0,02 statt 0,15.
-// Graue Farben nehmen deshalb den linearen Rohwert.
+// `white_world`: überall Grau, um nur das Licht zu beurteilen.
 fn surface_albedo(a: vec3<f32>) -> vec3<f32> {
-    if (sw_on(SW_WHITE_WORLD)) {
-        return vec3<f32>(sw(SW_WHITE_WORLD));
-    }
-    if (sw_on(SW_ALBEDO_RAW)) {
-        let c = max(a, vec3<f32>(0.0));
-        let raw = select(1.055 * pow(c, vec3<f32>(1.0 / 2.4)) - 0.055, 12.92 * c, c <= vec3<f32>(0.0031308));
-        let hi = max(raw.r, max(raw.g, raw.b));
-        let lo = min(raw.r, min(raw.g, raw.b));
-        let gray = 1.0 - smoothstep(0.0, 0.5, (hi - lo) / max(hi, 1e-3));
-        return mix(c, raw, gray * sw(SW_ALBEDO_RAW));
-    }
-    return a;
+    return select(a, vec3<f32>(sw(SW_WHITE_WORLD)), sw_on(SW_WHITE_WORLD));
 }

@@ -20,7 +20,6 @@ const BLADES: u32 = 6u;
 @group(3) @binding(0) var site_tex: texture_2d<f32>;
 @group(3) @binding(1) var ground_tex: texture_2d<f32>;
 @group(3) @binding(2) var crown_tex: texture_2d<f32>;
-@group(3) @binding(3) var field_color: texture_2d<f32>;
 @group(3) @binding(4) var<storage, read_write> tufts: array<Tuft>;
 @group(3) @binding(5) var<storage, read_write> draw: array<atomic<u32>, 4>;
 @group(3) @binding(6) var<storage, read> tufts_in: array<Tuft>;
@@ -85,11 +84,9 @@ fn cs_scatter(@builtin(global_invocation_id) id: vec3<u32>, @builtin(num_workgro
     let tall = smoothstep(0.42, 0.68, lush) * mix(0.5, 1.0, g.a);
     let size = cell * mix(0.95, 2.1, tall) * (0.7 + 0.6 * q.x) * fade * mix(1.0, 0.55, shade) * mix(1.0, 0.6, 1.0 - s.a);
 
-    let base = textureSampleLevel(field_color, samp_linear, uv, 0.0).rgb;
     let dry = clamp(1.15 - g.a * 1.3 + (fbm(xz * 0.9, 151u) - 0.5) * 0.9, 0.0, 1.0);
     var c1 = mix(vec3<f32>(0.075, 0.150, 0.028), vec3<f32>(0.215, 0.190, 0.070), dry * 0.75);
     c1 *= 0.75 + 0.5 * q.y;
-    c1 = mix(c1, base * 1.3, 0.45);
     // Blüten in Flecken auf hellen Wiesen.
     var kind = 0u;
     let bloom = smoothstep(0.62, 0.72, fbm(xz * 1.7, 157u)) * (1.0 - shade);

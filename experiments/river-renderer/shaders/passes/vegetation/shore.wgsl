@@ -9,6 +9,7 @@
 @group(3) @binding(1) var field_filled: texture_2d<f32>;
 @group(3) @binding(2) var field_water: texture_2d<f32>;
 @group(3) @binding(3) var src: texture_2d<f32>;
+@group(3) @binding(5) var field_heights: texture_2d<f32>;
 @group(3) @binding(4) var dst: texture_storage_2d<rgba16float, write>;
 
 const REACH_TEXELS: i32 = 16;
@@ -26,7 +27,10 @@ fn cs_seed(@builtin(global_invocation_id) id: vec3<u32>) {
     let h = surface_height_lod(xz, 1.0);
     let sea = h < frame.grid.w;
     let level = textureSampleLevel(field_filled, samp_linear, uv, 0.0).r * frame.world.x;
-    let lake = level - h > 0.02 && !sea;
+    // See nur, wo auch die Sim einen hat: die Verfeinerung liegt stellenweise
+    // unter `filled`, das an Land die Sim-Höhe selbst ist.
+    let sim = textureSampleLevel(field_heights, samp_linear, uv, 0.0).r * frame.world.x;
+    let lake = level - max(h, sim) > 0.02 && !sea;
     let stream = textureSampleLevel(field_water, samp_linear, uv, 0.0).r;
     let far = f32(2 * REACH_TEXELS);
     let flowing = m.r > 0.5 || stream > 0.30;

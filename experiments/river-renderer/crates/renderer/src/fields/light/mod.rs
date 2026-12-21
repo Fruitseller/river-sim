@@ -43,7 +43,6 @@ pub const SWITCHES: &[Switch] = &[
     Switch { name: "gi_glint", default: 1.0, doc: "Wasser wirft gespiegelte Sonne an die Hänge" },
     Switch { name: "crown_shadow", default: 1.0, doc: "Schatten der Kronen, Faktor auf ihre Extinktion, 0 = aus" },
     Switch { name: "white_world", default: 0.0, doc: "Albedo überall = Wert (z. B. 0.4): nur das Licht beurteilen" },
-    Switch { name: "albedo_raw", default: 0.35, doc: "PLATZHALTER: graue Makrofarbe als linearer Rohwert (Fels)" },
 ];
 
 /// Stufen der einmaligen Felder: Name in der Zeitmessung, Schalter, die sie
@@ -56,7 +55,7 @@ const STAGES: &[(&str, &[&str], &[&str])] = &[
     ("fields/irr_sky", &[], &["fields/sky-luts", "fields/horizon"]),
     (
         "fields/gi",
-        &["gi_bounce", "gi_glint", "white_world", "albedo_raw", "sun", "sky_sh", "sky_contrast"],
+        &["gi_bounce", "gi_glint", "white_world", "sun", "sky_sh", "sky_contrast", "vegetation", "veg_size"],
         &["fields/irr_sky", "fields/sun_h"],
     ),
 ];
@@ -435,12 +434,15 @@ impl LightField {
         // Abstrahlung → Einsammeln, je Abpraller einmal; zuletzt noch die
         // Abstrahlung des fertigen Lichts (für Spiegelungen).
         let color = init.fields.get("color")?;
-        let filled = init.fields.get("filled").or_else(|_| init.fields.get("heights"))?;
+        let heights = init.fields.get("heights")?;
+        let filled = init.fields.get("filled").unwrap_or_else(|_| heights.clone());
+        let surface = init.fields.get("surface")?;
         let gi_slots = [Slot::IrrGiR, Slot::IrrGiG, Slot::IrrGiB];
         let bounces = 4;
         for b in 0..=bounces {
             let entry = if b == 0 { "cs_rad_first" } else { "cs_rad" };
-            let own = vec![out(&rad), Read(5, &color.view, float), Read(6, &filled.view, float)];
+            let mut own = vec![out(&rad)];
+            own.extend([&color, &filled, &heights, &surface].iter().zip(5..).map(|(f, b)| Read(b, &f.view, float)));
             step("fields/gi", &bounce, entry, own, &[Slot::Rad], square(RAD_RES), b);
             for m in 1..rad.mip_level_count() {
                 let src = level(&rad, m - 1);

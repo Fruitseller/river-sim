@@ -3,8 +3,8 @@
 Eigener Landschaftsrenderer in Rust/wgpu/WGSL neben dem Godot-Spiel. Liest einen
 eingefrorenen Szenen-Export (`docs/EXPORT_FORMAT.md`), Aufteilung und Regeln in
 `docs/ARCHITECTURE.md`. Stand: Fundament (G-Buffer, Bildkette, Weltfelder,
-Referenz-AA, Zeitmessung) plus Licht und Luft (§ Licht und Luft); Gelände, Flüsse,
-Meer und Seen sind schlichte Platzhalter, ihr Look kommt aus den Subsystemen.
+Referenz-AA, Zeitmessung), Licht und Luft, Vegetation und Oberfläche (je ein
+Abschnitt unten); Flüsse, Meer und Seen sind schlichte Platzhalter.
 
 Alle Befehle aus diesem Ordner (`experiments/river-renderer/`).
 
@@ -113,8 +113,9 @@ Gruppe 1). Bauplan: `research/design-light.md`.
   (`crown_sky_transmit`), `crown_shadow` skaliert beides. Laub (`FLAG_FOLIAGE`)
   scheint im Licht-Pass durch. Der Abpraller rechnet im Wald mit dem Kronendach,
   nicht mit dem Boden darunter.
-- Platzhalter: `albedo_raw` (grauer Fels aus dem Rohwert der Makrofarbe, hellt auch
-  graue Wiesen auf; mit dem Material des Geländes auf 0).
+- **Albedo des Abprallers** steht als Schichtmittel in `land_albedo`
+  (`fields/light/bounce.wgsl`), gemessen am Material des Geländes; wer dort die Farben
+  ändert, zieht sie nach.
 
 ## Aufbau
 
@@ -267,6 +268,9 @@ pollster 1.0.3, anyhow 1.0.105. Toolchain: Rust 1.100, Edition 2024.
 - Fluss-Bänder und Korridor liegen teils unter der Geländefläche (Godot schreibt die
   Tiefe auf dem Deckel, `ribbon_profile`), daher ausgefranste Ufer und fehlende Altarme.
   Raster-Zubringer (`water`) fehlen ganz.
+- Die Fels-Verschiebung (bis 0,42 Welteinheiten) entsteht erst im Vertex-Shader:
+  Schattenhöhen, Abpraller und Pflanzenfüße kennen nur das Feld `height`. Bänke werfen
+  nur Kontaktschatten, Pflanzen am Wandfuß verschwinden stellenweise im Fels.
 - `gb_motion` kennt das Forward-Wasser nicht: dort steht die Bewegung des Grunds.
 - Vegetation: kein Verdeckungs-Culling, `crown` wird auch bei stehender Kamera neu
   gerechnet; `veg_ao` steckt in der Albedo und dämpft damit auch die Sonne.

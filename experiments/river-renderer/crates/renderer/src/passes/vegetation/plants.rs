@@ -110,6 +110,7 @@ impl Plants {
                 (1, Slot::Field(&get("filled")?)),
                 (2, Slot::Field(&get("water")?)),
                 (4, Slot::Out(&shore.view)),
+                (5, Slot::Field(&get("heights")?)),
             ],
         )?;
         step(SHORE, "cs_rows", texels, 1, &[(3, Slot::Field(&shore)), (4, Slot::Out(&shore_tmp.view))])?;

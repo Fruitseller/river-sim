@@ -66,6 +66,8 @@ pub struct Renderer {
     passes: passes::Passes,
     output_format: wgpu::TextureFormat,
     prev_view_proj: Option<glam::Mat4>,
+    /// Uniforms des letzten Bilds.
+    uniforms: FrameUniforms,
     frame_index: u32,
     /// Schalterstand, mit dem die Weltfelder gerechnet sind (None = neu rechnen).
     fields_state: Option<Vec<f32>>,
@@ -104,6 +106,7 @@ impl Renderer {
             passes,
             output_format,
             prev_view_proj: None,
+            uniforms: bytemuck::Zeroable::zeroed(),
             frame_index: 0,
             fields_state: None,
             accumulated: None,
@@ -150,6 +153,8 @@ impl Renderer {
             fields_dirty: false,
             world_dirty: false,
             accumulate: false,
+            queue: &gpu.queue,
+            uniforms: &self.uniforms,
         };
         let mut encoder = gpu.device.create_command_encoder(&Default::default());
         self.passes.vegetation.cull_depth(&mut encoder, &ctx, view_proj, pixels_per_unit);
@@ -282,6 +287,7 @@ impl Renderer {
         gpu.queue.submit([encoder.finish()]);
         self.fields_state = Some(self.switches.values().to_vec());
         self.prev_view_proj = Some(uniforms.view_proj_stable);
+        self.uniforms = uniforms;
         self.frame_index = self.frame_index.wrapping_add(1);
         self.accumulated = self.accumulated.map(|k| k + 1);
     }

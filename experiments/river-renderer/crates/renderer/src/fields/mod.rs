@@ -40,11 +40,7 @@ impl FieldStage {
     pub fn new(init: &PassInit) -> anyhow::Result<FieldStage> {
         let height = height::HeightField::new(init)?;
         bank::register(init)?;
-        Ok(FieldStage {
-            height,
-            height_dirty: Dirty::on(height::DEPENDS),
-            light: light::LightField::new(init)?,
-        })
+        Ok(FieldStage { height, height_dirty: Dirty::on(height::DEPENDS), light: light::LightField::new(init)? })
     }
 
     /// Gruppe 1 (`common/surface.wgsl`).

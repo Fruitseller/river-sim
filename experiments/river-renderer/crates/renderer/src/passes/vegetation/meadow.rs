@@ -36,7 +36,7 @@ impl Meadow {
         };
         let tufts = storage("meadow tufts", MAX_TUFTS * TUFT_BYTES, U::empty());
         let args = storage("meadow args", 16, U::INDIRECT);
-        let fields = ["veg_site", "veg_ground", "crown", "color"].map(|n| init.fields.get(n));
+        let fields = ["veg_site", "veg_ground", "crown"].map(|n| init.fields.get(n));
         let fields = fields.into_iter().collect::<anyhow::Result<Vec<_>>>()?;
         let module = init.shaders.module(device, "passes/vegetation/meadow.wgsl")?;
         let mut slots: Vec<_> = fields.iter().enumerate().map(|(k, f)| (k as u32, Slot::Field(f))).collect();
