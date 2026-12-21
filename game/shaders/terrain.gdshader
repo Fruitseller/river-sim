@@ -135,6 +135,17 @@ uniform bool material_enabled = true;
 // bewachsenen Fels, Trockenheit nach Form und Sonne, gemalte Gebüsche.
 // Schalter für A/B im selben Build (RS_LANDSCAPE=0 in Main.gd).
 uniform bool landscape_v2 = true;
+// Landschaftsentwurf (#341, scripts/LookPreset.gd, Main.gd setzt sie):
+// Umverteilung von Fels und Schutt (`look_rock` > 0 kahlere Hänge, < 0 Fels
+// tritt hinter Bewuchs zurück), Schnee tiefer und in die Rinnen
+// (`look_snow`), trockenere Wiesen (`look_dry`, < 0 satter). 0 = Entwurf 1.
+uniform float look_rock = 0.0;
+uniform float look_snow = 0.0;
+uniform float look_dry = 0.0;
+// Beginn der Hochlagen-Graurampe und der Schneezone (Sim-Höhe, Höhenbänder
+// `rockStart`/`snowStart`, Main.gd), nur für `look_snow` gelesen.
+uniform float band_rock_start = 0.5;
+uniform float band_snow_start = 0.6;
 uniform bool debug_difference = false;
 
 // Wasser-Kalibrierung über die Brücke (Issues #91/#92): Main.gd setzt die
@@ -879,10 +890,6 @@ void fragment() {
 		float rock_cell = rock;
 		float scree_cell = scree;
 		float n_mix = (breakup - 0.5) * 1.8;
-		// Beide Umverteilungen blenden ab ihrer Schwelle
-		// (`material_*_redistribute_onset`) über `material_redistribute_fade`
-		// ein (SimCore.MaterialRender, Review Neon Nr. 4: vorher harter Sprung
-		// an der Schwelle).
 		if (cold > material_snow_redistribute_onset) {
 			float lie = cold * 1.45 + n_mix * material_snow_breakup - cavity * material_snow_cavity
 			          - calib_window(material_snow_slope_lo, material_snow_slope_hi, world_slope);
@@ -901,6 +908,28 @@ void fragment() {
 			cold = ice_part + snow_lie;
 			ice_share = cold > 1e-4 ? ice_part / cold : ice_share;
 		}
+		// Landschaftsentwurf (#341, `look_snow`): Schnee schon unter der
+		// Schneegrenze der Sim, ab der oberen Hälfte des Vegetationsbands:
+		// auf flachen Absätzen und Schultern flächig, an Wänden nur in den
+		// Rinnen (Couloirs). Nach der Umverteilung, die ihn sonst von den
+		// Hängen nähme; nimmt anteilig von allem übrigen. Der Eisanteil
+		// bleibt in absoluter Menge.
+		if (look_snow > 0.0) {
+			float snow_lo = min(band_rock_start, band_snow_start);
+			float alt_s = smoothstep(snow_lo - 0.04, mix(snow_lo, band_snow_start, 0.7), hval);
+			float wall_s = smoothstep(0.7, 1.6, world_slope);
+			float lie_s = mix(clamp(0.45 - cavity * 1.2 + n_mix * 0.5, 0.0, 1.0),
+			                  smoothstep(0.08, 0.35, -cavity + n_mix * 0.12), wall_s);
+			float add_s = clamp(look_snow * alt_s * lie_s * 2.0, 0.0, 1.0) * step(sea_level + 0.012, hval);
+			float ice_abs = cold * ice_share;
+			float free_s = max(0.0, 1.0 - (vegetation + rock + cold + scree + raw));
+			cold += (vegetation + rock + scree + raw + free_s) * add_s;
+			vegetation *= 1.0 - add_s;
+			rock *= 1.0 - add_s;
+			scree *= 1.0 - add_s;
+			raw *= 1.0 - add_s;
+			ice_share = cold > 1e-4 ? ice_abs / cold : ice_share;
+		}
 		float pair = rock + vegetation;
 		if (rock > material_rock_redistribute_onset) {
 			float t = rock / pair + (n_mix + cavity * 0.5) * material_rock_fray;
@@ -918,6 +947,28 @@ void fragment() {
 			vegetation *= 1.0 - crag;
 			scree += vegetation * streak;
 			vegetation *= 1.0 - streak;
+		}
+		// Landschaftsentwurf (#341, `look_rock`). Positiv: Bewuchs und freier
+		// Grund weichen an Hängen und im oberen Vegetationsband dem Fels
+		// (auf Rippen) und Schutt (in Rinnen), der Talboden bleibt grün.
+		// Negativ: Fels und Schutt außerhalb der Wände wachsen zu.
+		if (look_rock > 0.0) {
+			float alt_r = smoothstep(veg_alt_lo, veg_alt_hi, hval);
+			float bare_r = clamp(look_rock * (smoothstep(0.25, 1.0, world_slope) + alt_r * 0.7)
+			                     * (1.0 - valley), 0.0, 1.0);
+			float free_r = max(0.0, 1.0 - (vegetation + rock + cold + scree + raw));
+			float take_r = (vegetation + free_r) * bare_r;
+			float on_rib = smoothstep(-0.25, 0.35, cavity + n_mix * 0.45);
+			rock += take_r * on_rib;
+			scree += take_r * (1.0 - on_rib);
+			vegetation *= 1.0 - bare_r;
+			rock_cell = max(rock_cell, rock);
+			scree_cell = max(scree_cell, scree);
+		} else if (look_rock < 0.0) {
+			float back_r = -look_rock * (1.0 - smoothstep(1.0, 2.2, world_slope));
+			vegetation += (rock + scree * 0.6) * back_r;
+			rock *= 1.0 - back_r;
+			scree *= 1.0 - back_r * 0.6;
 		}
 		// Karten der Gelände-Verfeinerung (#238): Schutt, frischer Fels.
 		if (amplify_enabled) {
@@ -1094,7 +1145,7 @@ void fragment() {
 			float wetness = clamp(textureLod(flow_tex, v_uv, 0.0).r * 1.2 + valley * 0.8
 			                      + clamp(-cavity, 0.0, 1.0) * 0.5, 0.0, 1.0);
 			float dry = clamp(0.30 + clamp(cavity, 0.0, 1.0) * 0.5 + (sunlit - 0.55) * 0.8
-			                  + (top_large - 0.5) * 1.0 - wetness * 0.8, 0.0, 1.0);
+			                  + (top_large - 0.5) * 1.0 - wetness * 0.8 + look_dry, 0.0, 1.0);
 			ScanSample m1 = scan_top_rot(SCAN_MEADOW, wp, dpdx, dpdy, 0.5, 0.0, vec2(0.0));
 			ScanSample m2 = scan_top_rot(SCAN_MEADOW, wp, dpdx, dpdy, 1.9, 1.13, vec2(0.37, 0.71));
 			float mt = scan_height_blend(m1.height, m2.height,
@@ -1116,7 +1167,8 @@ void fragment() {
 			float alpine = smoothstep(veg_alt_lo, veg_alt_hi + 0.05, hval);
 			float crag2 = smoothstep(0.35, 0.9, world_slope) * smoothstep(0.55, 0.8, hs.height + cavity * 0.35)
 			            * (1.0 - valley);
-			float crag_take = (vegetation + max(0.0, 1.0 - (vegetation + rock + cold + scree + raw))) * crag2 * 0.8;
+			float crag_free = vegetation + max(0.0, 1.0 - (vegetation + rock + cold + scree + raw));
+			float crag_take = min(crag_free * crag2 * 0.8 * (1.0 + max(look_rock, 0.0)), crag_free);
 			vegetation = max(0.0, vegetation - crag_take);
 			rock += crag_take;
 			rock_cell = max(rock_cell, rock);
@@ -1127,7 +1179,7 @@ void fragment() {
 			float sim_slope_w = world_slope * length(vec2(hR - hL, hU - hD) * 0.5 * grid_n)
 			                  / max(length(coarse_slope), 1e-6);
 			float ledge = smoothstep(0.9, 1.6, sim_slope_w) * (1.0 - smoothstep(0.55, 0.95, world_slope))
-			            * (1.0 - alpine) * (1.0 - cold);
+			            * (1.0 - alpine) * (1.0 - cold) * (1.0 - max(look_rock, 0.0));
 			float ledge_take = (rock + scree) * ledge * 0.85;
 			float rs_sum = max(rock + scree, 1e-4);
 			rock -= ledge_take * rock / rs_sum;
@@ -1145,7 +1197,7 @@ void fragment() {
 				vec3 mossy = mr.albedo * SCAN_ALBEDO_MEAN;
 				mossy = mix(mossy, vec3(dot(mossy, vec3(0.2126, 0.7152, 0.0722))), 0.3) * vec3(0.85, 1.0, 0.88);
 				// Senkrechte Wände bleiben nackter Fels (die Platten zogen dort Streifen).
-				float bare = max(alpine, smoothstep(1.0, 2.0, world_slope));
+				float bare = max(max(alpine, smoothstep(1.0, 2.0, world_slope)), max(look_rock, 0.0));
 				rock_color = mix(mossy, rock_color, bare);
 				rock_bump = mix(mr.bump * 1.8, rock_bump, bare);
 				rock_bump -= n_ws * dot(rock_bump, n_ws);

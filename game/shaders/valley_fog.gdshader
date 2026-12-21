@@ -39,6 +39,12 @@ uniform float fog_ref_dist;
 // Halbe Kantenlänge der Nebel-Ebene in Welteinheiten (Atmosphere.gd setzt sie
 // aus der Ebenengröße); die Kantenblende bezieht sich darauf.
 uniform float fog_half_size;
+// Wolkenmeer des Landschaftsentwurfs (#341, Atmosphere.gd aus
+// scripts/LookPreset.gd `cloud_sea`): 0 = aus (Entwurf 1). Im Gebirge (hohes
+// Relief der Umgebung) liegt die Lage dann höher über dem Talgrund, dichter
+// und geschlossener: die Täler füllen sich mit Wolken, Grate und Gipfel
+// stehen darüber. Das Tiefland behält den Talnebel.
+uniform float cloud_sea = 0.0;
 
 // Geschmackswerte (Welteinheiten ≈ 100 m).
 const float ABOVE_FLOOR = 1.2;      // Schichtdicke über dem tiefsten Gelände
@@ -49,6 +55,17 @@ const float SEA_OPACITY = 0.35;     // über dem Meer nur ein Hauch
 const float LAND_OPACITY = 0.4;
 const float SMOOTH_TEXELS = 11.0;   // Abstand der Taps (±22 Zellen)
 
+// Wolkenmeer (nur mit cloud_sea > 0): Relief der Umgebung, ab dem Gebirge
+// gilt, Oberkante über dem Talgrund, Dicke für volle Deckung, Deckkraft.
+const float SEA_RELIEF_LO = 2.0;
+const float SEA_RELIEF_HI = 5.0;
+const float SEA_FLOOR = 2.5;
+const float SEA_SOFT = 1.2;         // Weichheit des Soft-Minimums (Welteinheiten)
+const float SEA_TILT_LO = 0.25;     // Neigung der Decke, ab der sie zurücktritt …
+const float SEA_TILT_HI = 0.70;     // … und ab der sie fehlt
+const float SEA_THICK = 1.4;
+const float SEA_CLOUD_OPACITY = 0.95;
+
 // Anteil der halben Kantenlänge (fog_half_size), über den der Meeresdunst
 // ausläuft, statt als Rechteck zu enden.
 const float EDGE_FADE_LO = 0.6875;
@@ -56,6 +73,7 @@ const float EDGE_FADE_HI = 0.975;
 
 varying vec3 v_world;
 varying float v_sea; // 1 über dem Meer
+varying float v_cloud; // Anteil Wolkenmeer (Gebirge × cloud_sea × flache Decke)
 
 vec2 world_uv(vec2 xz) {
 	float n = max(grid_n, 2.0);
@@ -81,18 +99,43 @@ void vertex() {
 	vec2 uv = world_uv(w.xz);
 	// 5×5-Minimum der Höhe: grob, aber das Netz ist grob und weich.
 	float lo = 1e9;
+	float hi = -1e9;
+	// Soft-Minimum fürs Wolkenmeer: Σ exp(−(h − h_Mitte)/SEA_SOFT). Anders
+	// als das harte Minimum stetig in der Lage, die Decke bleibt glatt.
+	float h_mid = max(textureLod(height_tex, clamp(uv, vec2(0.0), vec2(1.0)), 0.0).r * hscale, sea_y);
+	float soft_sum = 0.0;
+	vec4 soft_half = vec4(0.0); // links, rechts, unten, oben (je 10 Taps)
 	float texel = SMOOTH_TEXELS / max(grid_n, 2.0);
 	for (int j = -2; j <= 2; j++) {
 		for (int i = -2; i <= 2; i++) {
 			vec2 t = uv + vec2(float(i), float(j)) * texel;
 			vec2 q = clamp(t, vec2(0.0), vec2(1.0));
 			float in_map = step(0.0, t.x) * step(t.x, 1.0) * step(0.0, t.y) * step(t.y, 1.0);
-			lo = min(lo, max(textureLod(height_tex, q, 0.0).r * hscale * in_map, sea_y));
+			float hq = max(textureLod(height_tex, q, 0.0).r * hscale * in_map, sea_y);
+			lo = min(lo, hq);
+			hi = max(hi, hq);
+			float e_q = exp(-(hq - h_mid) / SEA_SOFT);
+			soft_sum += e_q;
+			soft_half += e_q * vec4(step(float(i), -1.0), step(1.0, float(i)),
+			                        step(float(j), -1.0), step(1.0, float(j)));
 		}
 	}
 	float land = smoothstep(sea_y + 0.05, sea_y + 0.6, lo);
 	v_sea = 1.0 - land;
 	float base = mix(sea_y + ABOVE_SEA, lo + ABOVE_FLOOR, land);
+	v_cloud = 0.0;
+	if (cloud_sea > 0.0) {
+		v_cloud = cloud_sea * smoothstep(SEA_RELIEF_LO, SEA_RELIEF_HI, hi - lo) * land;
+		float soft_lo = h_mid - SEA_SOFT * log(soft_sum / 25.0);
+		// Neigung der Decke aus den Hälften der Taps (stetig je Netzpunkt):
+		// wo die Decke steil stünde, zeigte sie sich von der Seite als
+		// Vorhang, dort tritt sie zurück.
+		vec4 soft_h = -SEA_SOFT * log(max(soft_half, vec4(1e-6)) / 10.0);
+		float tap_span = 3.0 * SMOOTH_TEXELS / max(grid_n, 2.0) * world_size;
+		vec2 grad = vec2(soft_h.y - soft_h.x, soft_h.w - soft_h.z) / tap_span;
+		v_cloud *= 1.0 - smoothstep(SEA_TILT_LO, SEA_TILT_HI, length(grad));
+		base = mix(base, soft_lo + SEA_FLOOR, v_cloud);
+	}
 	w.y = base + fog_layer * LAYER_STEP;
 	VERTEX = (inverse(MODEL_MATRIX) * vec4(w, 1.0)).xyz;
 	v_world = w;
@@ -108,7 +151,14 @@ void fragment() {
 	float inside = step(0.0, uv.x) * step(uv.x, 1.0) * step(0.0, uv.y) * step(uv.y, 1.0);
 	float ground = max(textureLod(height_tex, clamp(uv, vec2(0.0), vec2(1.0)), 0.0).r * hscale * inside, sea_y);
 	float thick = v_world.y - ground;
-	float cover = smoothstep(0.0, THICK_FULL * (1.0 + fog_layer), thick);
+	float thick_full = THICK_FULL;
+	if (cloud_sea > 0.0) {
+		thick_full = mix(THICK_FULL, SEA_THICK, v_cloud);
+		// Ballige Kante am Hang statt einer Höhenlinie.
+		vec2 e = v_world.xz * 0.45 + vec2(u_time * 0.006, 0.0);
+		thick += (noise(e) * 0.6 + noise(e * 2.3 + 3.0) * 0.4 - 0.5) * 1.6 * v_cloud;
+	}
+	float cover = smoothstep(0.0, thick_full * (1.0 + fog_layer), thick);
 	cover *= cover;
 	if (cover <= 0.0) {
 		discard;
@@ -118,6 +168,15 @@ void fragment() {
 	float n = noise(p) * 0.65 + noise(p * 2.7 + 5.0) * 0.35;
 	float wisps = smoothstep(0.32 + fog_layer * 0.2, 0.78 + fog_layer * 0.1, n);
 	float opacity = mix(LAND_OPACITY, SEA_OPACITY, v_sea);
+	float shade = 1.0;
+	if (cloud_sea > 0.0) {
+		// Geschlossene Decke mit Wolkenballen statt dünner Schwaden.
+		float puff = noise(p * 3.1 + 7.0) * 0.5 + noise(p * 7.3 + 2.0) * 0.5;
+		wisps = mix(wisps, smoothstep(0.22, 0.62, n * 0.6 + puff * 0.4), v_cloud);
+		opacity = mix(opacity, SEA_CLOUD_OPACITY, v_cloud);
+		// Wolkenballen: Senken zwischen den Ballen grauer.
+		shade = mix(1.0, mix(0.80, 1.04, puff), v_cloud);
+	}
 	// Nahe der Kamera aus (sonst stünde der Nebel als Fläche vor dem Bild).
 	float d = length(VERTEX);
 	float near = smoothstep(6.0, 22.0, d);
@@ -127,4 +186,7 @@ void fragment() {
 	near *= 1.0 - smoothstep(EDGE_FADE_LO, EDGE_FADE_HI, edge);
 	ALPHA = cover * wisps * opacity * fog_strength * near;
 	ALBEDO = fog_color;
+	if (cloud_sea > 0.0) {
+		ALBEDO = fog_color * shade;
+	}
 }
