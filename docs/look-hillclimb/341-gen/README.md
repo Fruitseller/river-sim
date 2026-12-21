@@ -740,6 +740,163 @@ waren es in `nah` 27,7 / 32,7 gegen 32,9 / 38,1 ms (+5,2 / +5,4), im
   ungeprüft.
 - Werte stehen als Konstanten in `TreeMesh.gd`, `tree_wood.gdshader` und
   den `wood`-Zweigen von `tree_place.glsl`, nicht im Kalibrier-Register.
+## Wolken und offenes Meer (Branch `t3/clouds-open-sea`, 2026-12-21)
+
+Befund auf E3 (`d2fa2888`): In der Totalen lagen die Kumuli als glatte,
+runde Watte-Tupfen über dem Meer, alle ähnlich groß, ohne Fransen und ohne
+Binnenstruktur; ihre Schatten sah man kaum, die Wolken wirkten aufgeklebt.
+Das offene Meer trug bis zum Horizont dasselbe feine Rippelmuster in einer
+Richtung. Nur Darstellung: `SimCore/` und `Extension/` unberührt, Küste
+(Brandung, Flachwasser, Schaum) unverändert.
+
+**Schalter `RS_SKYSEA=1`** (`Lighting.skysea()`): Die Totale gewinnt nach
+der Regel nicht klar (s. Bewerter), deshalb bleibt E3 Standard und rendert
+ohne den Schalter unverändert (Aufnahmen gegen `q-e3c`: im Rauschen der
+Wellenanimation, dasselbe Ortsmuster wie zwei E3-Läufe untereinander). Mit
+dem Schalter laufen `shaders/air/pass_skysea.glsl` und
+`cloud_map_skysea.glsl` statt `pass.glsl` und `cloud_map.glsl`, die Werte
+`SKYSEA_*` in `Lighting.gd`, der zweite Zweig von `air_cloud_lit`
+(`air_cloud_v2`) und das offene Meer (`sea_open_enabled` in
+`ocean_coast.gdshaderinc`). Ohne RenderingDevice bleibt alles wie bisher.
+
+![links E3, rechts RS_SKYSEA=1: Totale oben, Meer der Nahansicht unten](img/wolken-meer.jpg)
+
+**Wolken** (`shaders/air/cloud_map_skysea.glsl`,
+`shaders/air/pass_skysea.glsl`, `shaders/air_cloud_cover.gdshaderinc`,
+`SKYSEA_CLOUD_*` in `Lighting.gd`):
+
+| Ursache in E3 | Jetzt |
+| --- | --- |
+| Die Wolkenkarte war Zellrauschen EINER Zellgröße (ein Zweiunddreißigstel der Kachel): jede Wolke ein Tupfen gleicher Größe. | Ein grobes, verzogenes Wertrauschen (fünf Oktaven) entscheidet Lage und Größe: geschwellt ergibt es Felder von wenigen Zellen bis zu Haufen über einige Kilometer, dazwischen Fetzen. Zellrauschen in vier Oktaven frisst nur den Rand an (Perlin-Worley). Karte 2048² über 480 Einheiten, zwei Kanäle (Deckung, Zellen der Türme), längs gestreckt und in den Wind gedreht (`AIR_CLOUD_AXIS`, Wolkenstraßen). |
+| Dichte 0,6 je Einheit, die Deckung blendete über ein Viertel ihres Bereichs ein: halb durchsichtige Watte mit weichem Rand. | Dichte 3 (Kumulus ist nach wenigen Dutzend Metern undurchsichtig). Die Form ist ein Abstand: wie tief ein Punkt unter Kuppe, über Basis und im Grundriss steckt. Ein 3D-Rauschen (128³, R Quellkuppen, G Fransen) frisst ihn nur nach innen an; flache Basis, eingezogen, darüber wölben sich die Flanken vor. Die Kuppe steigt mit der Deckung steil an, die Zellen heben einzelne Türme. |
+| Licht nur aus der groben Form: keine Kuppe beschattete die nächste. | Fünf Abgriffe zur Sonne, die ersten zwei mit Detail (Blumenkohl), Beer plus zwei flachere Oktaven für die Mehrfachstreuung; Himmelslicht von oben, die Basis sieht das dunkle Meer; Wolken im Bergschatten bekommen keine Sonne. |
+| Schatten aus einer groben Mip-Stufe, nur das Sonnenlicht; auf dem Meer trägt die Himmelsspiegelung das Bild. | Schatten folgt dem Körper (feinere Mip-Stufe, beginnt erst bei etwas Deckung), nimmt auf Wasser auch einen Teil der Spiegelung (`SKYSEA_CLOUD_SHADOW_SKY` 0,45), und die Luft unter der Wolke streut weniger Sonne (`cloud_shadow` im Luft-Pass, ein Drittel der Stärke). |
+
+Dazu drei Regeln, die mit dichten Wolken nötig wurden: Wo das Gelände bis
+an die Wolkenbasis reicht (Schattenhöhe von SunBake, über 8 Einheiten
+gemittelt), löst sich die Wolke samt Schatten auf; sonst klebten weiße
+Keile an den Hängen. Das Inselinnere bleibt frei (`SKYSEA_CLOUD_KEEP` 0).
+Wolken näher als 18 bis 45 Einheiten an der Kamera blenden aus, ihr
+Schatten mit (`AIR_CLOUD_NEAR`); die Tal-Kamera steht in der Wolkenschicht,
+dort stand eine Wand aus Watte vor der Küste, und ein Schatten ohne
+sichtbare Wolke las sich als Schmutz.
+
+**Offenes Meer** (`shaders/ocean_coast.gdshaderinc`, alles mit `open_w`
+erst ab 2,5 bis 6 Einheiten vor der Küste):
+
+- Windfeld: Felder von einigen Kilometern plus Böenflecken, die mit dem
+  Wind ziehen. Die Stärke der Riffel folgt ihm (0,65 bis 1,3), dazu schmale,
+  gewundene Slicks (Isolinien eines verzogenen Rauschens) und eine leicht
+  windabhängige Rauheit. Streifend bleibt die glatte Rauheit, dort trägt die
+  helle Spiegelung den Dunst am Horizont.
+- Schaumkronen: je Zelle eines Rasters längs des Winds höchstens eine,
+  quer zum Wind gestreckt, viele kleine und wenige große, mit Lebenszyklus
+  (bricht auf, dünnt aus, taucht woanders auf). Unter einem Pixel bleibt
+  sie 0,9 Pixel groß und wird blasser; liegen mehrere Zellen in einem
+  Pixel, blendet sie aus (sonst Schneegestöber am Horizont). Aus der Nähe
+  frisst Rauschen den Umriss an, hinter dem Kamm zieht ein Streifen.
+- Spiegelung der offenen See etwas schwächer (F0 0,026 statt 0,04), zum
+  Horizont voller Glanz: dunkleres Blau ohne Kante am Horizont.
+
+Verworfen: physikalische Rauheit nach Cox und Munk (GGX-Alpha 0,2 bis 0,3
+gegen 0,02 der Windsee). Das Meer wurde dunkler, aber die Riffel
+verschwanden, Flauten standen als „ölige Schlieren" im Bild, und im Tal
+entstand eine harte dunkle Horizontkante (Runde 1). Ebenso verworfen:
+weniger Glanz bei Wind (Abschattung der Facetten, f90 0,45 bis 0,8, Runden 3
+und 4). Die Windfelder lasen sich als große, verwaschene Hell-Dunkel-Zonen.
+
+**Bewerter** (`scripts/look/judge.sh`, `LOOK_HAUPT=irgendeine`, A = E3
+`q-e3c`, B = neu; je Zeile A : B : GLEICH):
+
+| Runde | Stand | Bewerter | Totale | Tal | Nah | Regel |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | `ff43368c` | Fable | 5 : 5 : 0 | 8 : 2 : 0 | 5 : 5 : 0 | verwerfen |
+| 2 | `4c0de600` | Fable | 0 : 5 : 5 | 0 : 0 : 10 | 0 : 0 : 10 | B behalten |
+| 3 | `fc48356a` | Fable | 3 : 5 : 2 | 0 : 0 : 10 | 0 : 3 : 7 | verwerfen |
+| 3 | `fc48356a` | sipgate | 0 : 0 : 10 | 0 : 0 : 10 | 0 : 0 : 10 | verwerfen |
+| 4 | `517eed67` | Fable | 3 : 4 : 3 | 0 : 0 : 10 | 0 : 0 : 10 | verwerfen |
+| 4 | `517eed67` | sipgate | 0 : 0 : 10 | 1 : 0 : 9 | 0 : 0 : 10 | verwerfen |
+| 5 | `1da25f02` | Fable (4 je Ansicht) | 0 : 0 : 4 | 0 : 0 : 4 | 0 : 0 : 4 | verwerfen |
+| 5 | `1da25f02` | sipgate | 0 : 0 : 10 | 0 : 1 : 9 | 0 : 0 : 10 | verwerfen |
+
+Runde 5 ist der Endstand (mit dem Schalter, Aufnahmen bit-nah gleich); sie
+ist als Kurzprüfung über das Budget von drei Runden hinaus gelaufen, weil
+Runde 4 den Grund der Gegenstimmen eingegrenzt hatte. In Runde 5 rechnet
+Fable alle vier Totalen als „Wolkenpositionen" heraus.
+
+Die Bewerter-Vorgabe sagt „Bewerte nicht … Wolkenpositionen". Beide
+Bewerter rechnen damit fast jeden Wolkenunterschied heraus („Das sind
+Wolkenpositionen, die nicht bewertet werden sollen"), sipgate ausnahmslos.
+Was zählt, ist das Meer. Für neu sprechen bei Fable das dunklere,
+tiefere Blau, die Schaumkronen, „voluminöse, plastische Wolken mit
+Schlagschatten" und die Tiefenstaffelung; gegen neu sprachen
+nacheinander: großflächige ölige Schlieren statt Riffeln und eine harte
+dunkle Horizontkante (Runde 1), ein schwerer Schatten auf der Landzunge im
+Tal von einer ausgeblendeten Nahwolke (Runde 1), große verwaschene dunkle
+Flecken (Runden 3 und 4), im Tal „helle Sprenkel" (sipgate, Runde 4).
+Das Ziel 30 : 0 ist nicht erreicht.
+
+**Bildzeit** (`scripts/timelapse-timing.sh`, interleaved, je 3 Läufe,
+M4 Max, 3456×2104 maximiert, `balanced` 0,67 MetalFX, Median über die
+Läufe):
+
+| Kamera | Stand | Mittel | p95 | p99 | Max | > 33,3 ms |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Detail (Standard) | E3 | 18,8 ms | 21,8 ms | 25,7 ms | 30,0 ms | 0 |
+| Detail (Standard) | neu | 20,1 ms | 23,9 ms | 27,5 ms | 31,4 ms | 0 |
+| Totale `0,0;150;0,7;0,6` | E3 | 16,3 ms | 19,1 ms | 23,1 ms | 26,5 ms | 0 |
+| Totale `0,0;150;0,7;0,6` | neu | 18,1 ms | 20,7 ms | 25,5 ms | 28,4 ms | 0 |
+
+Gemessen mit den neuen Wolken als Standard (Stand `517eed67`/`1da25f02`,
+dazwischen nur die Spiegelung der See); eine erste Messung (`98b5ac4c`)
+ergab dieselben Zahlen auf 0,2 ms. Mehrkosten +1,3 bis +1,9 ms im Mittel,
++1,6 bis +2,1 ms p95; das Budget (p95 ≤ 33,3 ms) bleibt weit.
+
+Die Wolken kosten vor allem dort, wo Strahlen lange in der Schicht laufen
+(dichtere Abgriffe, Bodenprüfung je Abgriff); `AIR_CLOUD_STEPS` 192 statt
+160, damit die Wolkenbank am Horizont des Tals erreicht wird.
+
+**Ruhe im Zeitraffer** (`scripts/look/zeitraffer-video.sh`, 20 s, 60 J./s,
+`flimmern.py`; Feinstruktur Mittel / Anteil > 8/255):
+
+| Ansicht | E3 | neu |
+| --- | --- | --- |
+| Totale | 1,384 / 1,60 % | 1,385 / 1,62 % |
+| Tal | 1,993 / 3,45 % | 2,060 / 3,66 % |
+
+Eine erste Aufnahme (`98b5ac4c`/`fc48356a`) ergab Tal 2,015 gegen 2,028:
+der Unterschied im Tal liegt im Bereich zweier Läufe.
+
+Über dem Messfenster (obere 16 % des Bilds, dort liegen die Wolken der
+Totalen) ändert sich das Bild von Bild zu Bild im Mittel um 0,67 statt
+0,30 (von 255), im ungünstigsten Bild um 1,11 statt 0,67: die größeren,
+kontrastreicheren Wolken driften, die Spitze liegt nicht höher über dem
+Mittel als bei E3 (kein Springen). Tal 0,27 gegen 0,25.
+
+**Prüfungen:** SimCore-Pflichtsuite grün (746 Tests, 0 Fehler, Stand
+`e472a87d`). Godot headless `smoke`, `water_uniforms`, `water_geometry`,
+`lighting` grün, mit Fenster `sun_bake` und `amplify` mit und ohne
+Schalter grün. Die vier verdeckten
+Prüfwelten (`LOOK_SATZ=matrix`) sind aufgenommen und angesehen, nicht
+bewertet: Kumuli mit Schatten über dem Meer, Inseln frei, keine Fehler.
+
+**Offen:**
+
+- Die Bewerter-Vorgabe lässt Wolken kaum zählen; ob die Wolken Standard
+  werden, muss der Eigner entscheiden (Bild oben, Schalter `RS_SKYSEA=1`).
+- Die Tiefenschärfe liest weiter die Tiefe hinter der Wolke: Wolken vor
+  fernem Meer oder vor Bergen werden mit dem Hintergrund unscharf.
+- Eine Kamera in der Wolkenschicht durchfliegt keine Wolke, nahe Wolken
+  blenden aus.
+- Schaumkronen sind aus mittlerer Entfernung gleich große helle Punkte;
+  sipgate las sie im Tal einmal als „Sprenkel".
+- Über dem Inselinneren keine Wolken und damit keine Wolkenschatten auf
+  dem Bergland.
+- Alle Werte sind Konstanten (`AIR_CLOUD_*` in `Lighting.gd`, Shader-
+  Konstanten in `pass.glsl` und `ocean_coast.gdshaderinc`), nicht im
+  Kalibrier-Register; `RS_LOOK_SET` kennt `air_cloud_edge`,
+  `air_cloud_billow`, `air_cloud_wisp`, `air_cloud_shadow`,
+  `air_cloud_density`.
 
 ## Offene Punkte
 
