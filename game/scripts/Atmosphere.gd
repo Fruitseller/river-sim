@@ -133,8 +133,62 @@ func make_valley_fog(quality: String, world_size: float, hscale: float, grid_n: 
 		_fog_mats.append(mat)
 	return fog
 
+## Hangnebel (game/shaders/mist_wisps.gdshader, #341): ein festes Raster von
+## Karten, WO Schwaden hängen, entscheidet der Shader aus der Höhe. Abstand
+## der Kartenmitten in Welteinheiten (≈ 100 m); die Zahl folgt der Weltgröße.
+const MIST_SPACING := 1.6
+## Warmweiß wie der Talnebel, etwas heller: die Schwaden stehen in der Sonne.
+const MIST_COLOR := Color(1.0, 0.97, 0.92)
+## Stärke in der Nahsicht bzw. Totale (Kameraabstand wie beim Talnebel). Anders
+## als der Talnebel auch nah sichtbar: Schwaden an der Flanke nehmen keinen
+## Kontrast vom Talboden, sie verdecken nur Teile der Wand.
+const MIST_NEAR := 0.85
+const MIST_FAR := 1.0
+
+var mist: MultiMeshInstance3D
+var _mist_mat: ShaderMaterial
+
+func make_mist(quality: String, world_size: float, hscale: float, grid_n: int,
+		sea_y: float) -> MultiMeshInstance3D:
+	mist = MultiMeshInstance3D.new()
+	mist.name = "MistWisps"
+	mist.visible = enabled(quality)
+	mist.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var quad := QuadMesh.new()
+	quad.size = Vector2.ONE
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.mesh = quad
+	var cells := int(ceil(world_size / MIST_SPACING))
+	mm.instance_count = cells * cells
+	var half := world_size * 0.5
+	for j in cells:
+		for i in cells:
+			var x := -half + (float(i) + 0.5) * MIST_SPACING
+			var z := -half + (float(j) + 0.5) * MIST_SPACING
+			mm.set_instance_transform(j * cells + i, Transform3D(Basis(), Vector3(x, 0.0, z)))
+	mist.multimesh = mm
+	# Die Karten liegen per Vertex-Shader in der Höhe.
+	mist.custom_aabb = AABB(Vector3(-half, -5.0, -half), Vector3(world_size, hscale + 10.0, world_size))
+	_mist_mat = ShaderMaterial.new()
+	_mist_mat.shader = load("res://shaders/mist_wisps.gdshader")
+	_mist_mat.render_priority = FOG_PRIORITY
+	_mist_mat.set_shader_parameter("world_size", world_size)
+	_mist_mat.set_shader_parameter("grid_n", float(grid_n))
+	_mist_mat.set_shader_parameter("hscale", hscale)
+	_mist_mat.set_shader_parameter("sea_y", sea_y)
+	_mist_mat.set_shader_parameter("u_time", 0.0)
+	_mist_mat.set_shader_parameter("mist_color", MIST_COLOR)
+	_mist_mat.set_shader_parameter("mist_strength", MIST_NEAR)
+	_mist_mat.set_shader_parameter("mist_spacing", MIST_SPACING)
+	mist.material_override = _mist_mat
+	return mist
+
 func fog_materials() -> Array[ShaderMaterial]:
-	return _fog_mats
+	var mats := _fog_mats.duplicate()
+	if _mist_mat != null:
+		mats.append(_mist_mat)
+	return mats
 
 ## Je Bild aus Main._update_camera: `focus_point` auf der sichtbaren Fläche,
 ## `u_time` die Shader-Uhr von Main (steht im Leerlauf, läuft im Zeitraffer
@@ -152,6 +206,10 @@ func update(cam: Camera3D, focus_point: Vector3, cam_dist: float, pitch: float,
 			mat.set_shader_parameter("fog_strength", strength)
 			mat.set_shader_parameter("u_time", u_time)
 			mat.set_shader_parameter("fog_ref_dist", _focus)
+	if mist != null and mist.visible:
+		_mist_mat.set_shader_parameter("mist_strength",
+			lerpf(MIST_NEAR, MIST_FAR, smoothstep(FOG_DIST_LO, FOG_DIST_HI, cam_dist)))
+		_mist_mat.set_shader_parameter("u_time", u_time)
 	if not attrs.dof_blur_far_enabled:
 		return
 	var d := dof_for(_focus, cam_dist, pitch)

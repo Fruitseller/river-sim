@@ -1014,6 +1014,8 @@ func _setup_scene() -> void:
 			sun_bake.queue_free()
 			sun_bake = null
 	add_child(atmosphere.make_valley_fog(render_quality, world_size, hscale, N, sea * hscale))
+	if OS.get_environment("RS_MIST") != "0":
+		add_child(atmosphere.make_mist(render_quality, world_size, hscale, N, sea * hscale))
 	for mat in atmosphere.fog_materials():
 		height_field.mirror_to(mat)
 	for mat in Lighting.cloud_body_materials(cloud_bodies):
