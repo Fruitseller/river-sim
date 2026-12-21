@@ -119,7 +119,9 @@ fn fs_main(in: VsOut) -> GBufferOut {
     let ay = dpdy(in.xz);
     // Bildpunkt im Relief: Fläche des Parallelogramms, höchstens 3:1 gestreckt.
     let major = max(length(ax), length(ay));
-    let foot = max(sqrt(abs(ax.x * ay.y - ax.y * ay.x)), major / 3.0);
+    // Schärfer, wie das TAAU auflöst (`lod_bias`).
+    let sharper = exp2(lod_bias());
+    let foot = max(sqrt(abs(ax.x * ay.y - ax.y * ay.x)), major / 3.0) * sharper;
     let c = relief_coord(in.xz, 0.9 * foot);
 
     let light = relief_read(world_light, clip_light, in.xz, c);
@@ -128,7 +130,7 @@ fn fs_main(in: VsOut) -> GBufferOut {
     var n = normalize(light.xyz);
     var albedo = alb.rgb * alb.rgb;
 
-    let px = distance(frame.camera_pos.xyz, in.world) * pixel_angle();
+    let px = distance(frame.camera_pos.xyz, in.world) * pixel_angle() * sharper;
     // Fels: Bruch und Scan-Struktur je Bildpunkt im Raum, an Wänden unverzerrt.
     if (w.r > 0.05 && sw_on(SW_SURFACE_DETAIL)) {
         let uv = sim_uv(in.xz);
@@ -153,7 +155,7 @@ fn fs_main(in: VsOut) -> GBufferOut {
             albedo *= 1.0 - k * (0.45 * max(hi.throat, lo.throat) + 0.35 * clamp(tilt, 0.0, 1.0));
             albedo *= 1.0 + 0.30 * k * (0.5 * (hi.tone + lo.tone) - 0.5);
         }
-        let g = rock_scan(in.world, dx, dy, n);
+        let g = rock_scan(in.world, dx * sharper, dy * sharper, n);
         albedo *= mix(vec3<f32>(1.0), g.albedo, 0.85 * w.r);
         albedo *= (1.0 + w.r * 0.50 * f.tone) * (1.0 - 0.35 * w.r * f.edge) * (1.0 + 0.30 * w.r * f.depth);
         // Versatz nach außen: die Normale kippt gegen die Ableitung.

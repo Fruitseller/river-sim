@@ -86,7 +86,8 @@ scripts/motion.sh $E ausgabe/ [rr-Argumente…]     # Clips mit/ohne TAAU, Flimm
 
 Schalter (`--set name=wert`, im Viewer per Taste; Liste druckt jeder Lauf):
 `jitter render_scale channel_res river_min_q channel_carve aue_relief height_res surface_godot surface_synth surface_talus terrain terrain_px terrain_morph
-surface_rock surface_shell surface_material surface_micro surface_debug water water_* vegetation veg_meadow
+synth_budget surface_rock surface_material surface_micro surface_top relief_res relief_levels relief_budget
+surface_detail surface_shade surface_debug boulders water water_* vegetation veg_meadow
 veg_size veg_symbol veg_thin veg_full veg_budget veg_prune veg_occlude veg_aggregate veg_fade
 veg_leaf_split veg_belt veg_wind veg_sheen veg_ao veg_ao_baked veg_debug sun sky_light debug_view
 sun_disk stress taa taa_frames taa_clip dof dof_tilt bloom sharpen exposure tonemap`, Licht und Luft s. u. `debug_view`: 1 Albedo,
@@ -355,15 +356,30 @@ magenta. `rr sweep … --arc 0 --zoom 1 --ramp veg_budget=0.45:0.3` zeigt nur LO
 | --- | --- | --- |
 | Geometrie-LOD: Halbierung der längsten Kante mit räumlichem, gesättigtem Maß (rissfrei, Morph) | `passes/terrain/lod.rs` | `terrain_px` (längste Kante in Pixeln), `terrain_morph` |
 | Höhen-Synthese 512² → 4096²: Abfluss ab `sim_area`, Abtrag ab Mindest-Einzugsgebiet, Härte aus der Schichtfolge, Mittel an die Sim gebunden | `fields/synth.{rs,wgsl}` | `surface_synth` (Stärke), `surface_talus` (Schuttkegel); Vergleich `surface_godot` |
-| Fels als räumliche Verschiebung: Bänke (`sim_lithBed`), Pfeiler, Klüfte, Bruchflächen; Strahl durch die Schale | `common/{strata,geology}.wgsl`, `passes/terrain/terrain.wgsl` | `surface_rock`, `surface_shell` |
-| Material Makro → Meso → Mikro, Scans mit Hex-Tiling, durch ihr Mittel geteilt | `passes/terrain/{material,shore,fields}.wgsl`, `scans.rs`, `clouds.rs` | `surface_material`, `surface_micro`, `surface_debug` 1–5 |
+| Fels als räumliche Verschiebung: Wandstufen (Härtewelle der Sim), Bänke, Pfeiler, Klüfte, Bruchflächen | `common/{strata,geology}.wgsl` | `surface_rock` |
+| Material Makro → Meso → Mikro, Scans mit Hex-Tiling, durch ihr Mittel geteilt | `shaders/fields/relief/{material,shore,fields}.wgsl` | `surface_material`, `surface_micro`, `surface_debug` 1–7 |
+| **Relief-Clipmap:** Form, Normale, Verdeckung und Material gebacken; Weltstufe 2048² mit Mips, bis 5 Fenster um die Kamera (5,5 → 0,17 m·100 je Texel) | `fields/relief/`, `shaders/fields/relief/bake.wgsl` | `relief_res`, `relief_levels`, `relief_budget` |
+| Je Bildpunkt nur, was das Relief in der Aufsicht nicht auflöst: feiner Bruch, Bänke an Wänden, Felswand-Scan | `passes/terrain/terrain.wgsl` | `surface_detail` |
+| Blöcke (`lithos`) an Halde, Wandfuß, Riffel, Felsküste: gesetzt je Stand, Auswahl und LOD je Bild | `shaders/fields/relief/boulders.wgsl`, `passes/boulders/` | `boulders` |
 
+- **Schnittstelle zum Licht:** EIN Feld, `surface_top` (R32F, Raster und Mips wie `height`): die
+  höchste Fläche über jedem Ort NACH der Fels-Verschiebung, gelesen nur in `hull_height`
+  (`shaders/fields/light/hull.wgsl`; Schalter `surface_top=0` nimmt `height`): Sonnenschatten,
+  Horizonte und Abpraller. Was das Relief an sich selbst verdeckt,
+  steht je Bildpunkt in den Instanz-Bits des G-Buffers: `relief_shade(class_id, instance)`
+  (`common/relief_shade.wgsl`) → x Himmel, y Sonne. Fels rückt nur nach AUSSEN (≤ `ROCK_REACH`), `height`
+  bleibt der feste Kern; `wall_clearance` in `light.wgsl` fragt den Fernschatten vor der Wand ab.
+- **Mittlere Albedo** des Geländes: Feld `relief_albedo` (√-kodiert, Mips), daraus der Abpraller.
+- **Muster im Gestein:** ein Zellmaß (Kluftabstand) muss je Körper fest sein. Hängt es stetig an Ort
+  oder Höhe, zieht es fern vom Ursprung das ganze Muster durch und zackt im Raster.
+- **Zeitraffer:** `height` entsteht in Scheiben (`synth_budget`, Mio. Texel je Bild), bis zum letzten
+  Schritt gilt der alte Stand. Erstes Bild eines Stands und Referenzbild rechnen am Stück.
 - **Abweichung vom Entwurf:** kein CDLOD. Dessen Stufe hängt am waagrechten Abstand,
   an Wänden (dem Fels) stünden die Vertices bis viermal zu weit; Begründung im Kopf von `lod.rs`.
 - **Farbraum:** `color` kommt als Unorm an. Godots `color_tex` trägt kein `source_color`,
   der Shader liest die Bytes dort linear.
 - **Feld-Abhängigkeiten:** `height`, `height_minmax`, `terrain_maps` hängen zur Laufzeit nur an
-  `fields::height::DEPENDS`. Alle anderen `surface_*`/`terrain_*` wirken nur beim Zeichnen.
+  `fields::height::DEPENDS`, Relief, `surface_top` und Blöcke an `fields::relief::DEPENDS`.
 - **Ufer:** `shore.wgsl` ist die eine Stelle, die Kies, Korn, Nässe und Anbruch bestimmt; sie
   liest nur `common/channel.wgsl` (Bank: `bar_position`). `water_bed=1` legt zum Vergleich das
   Abziehbild des Wassers darüber.
@@ -410,7 +426,7 @@ Wände und Bäche unter drei Texeln Breite, dort gilt der Uferabstand. Die Tiefe
 der Oberfläche steht danach in `depth`, `WaterPass::surface_out` hat für zeitliche
 Filter Bewegung samt Strömung (xy), reaktiv (z), Deckung (w; 0 = `gb_motion`).
 Schatten, Spiegelung (`scene_radiance`), Sonnenglanz (`sun_glint`) und Dunst kommen aus den
-gemeinsamen Helfern des Lichts. Kies und Nässe malt das Gelände (`terrain/shore.wgsl`);
+gemeinsamen Helfern des Lichts. Kies und Nässe malt das Gelände (`fields/relief/shore.wgsl`);
 `record_bed` ist die Vergleichsfassung als Abziehbild (`water_bed=1`).
 
 | Schalter | Wirkung |
