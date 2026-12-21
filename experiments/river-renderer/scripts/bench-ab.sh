@@ -25,7 +25,7 @@
 # endet das Skript; derselbe Aufruf setzt später fort, fertige Läufe bleiben.
 # FRESH=1 beginnt von vorn. MAX_BLOCKS begrenzt einen Aufruf.
 #
-# Vor und nach jedem Block stehen Akku, Netzteil, Stromsparmodus und freier Platz
+# Vor und nach jedem Block stehen Akku, Netzteil, Energiemodus und freier Platz
 # in `strom.tsv`. Fällt der Akku während eines Blocks oder fehlt das Netzteil,
 # bricht die Messung ab und der Block zählt nicht. Ein Lauf, neben dem ein
 # fremdes Godot/rr/rc lief, wird einmal wiederholt und sonst verworfen.
@@ -40,12 +40,13 @@ world=${WORLD:-1337} secs=${SECONDS_EACH:-6}
 cases=(${CASES:-nah tal diorama fluss})
 : "${GODOT:?GODOT=<Godot-Binärdatei> setzen}"
 
-# Akku % · Netzteil ja/nein · Stromsparmodus 0/1 · frei GiB, mit Tabs getrennt.
+# Akku % · Netzteil ja/nein · Energiemodus (0 automatisch, 1 sparsam, 2 hohe
+# Leistung) · frei GiB, mit Tabs getrennt.
 power() {
     local batt; batt=$(pmset -g batt)
     printf '%s\t%s\t%s\t%s' "$(grep -Eo '[0-9]+%' <<<"$batt" | head -1 | tr -d %)" \
         "$(grep -q 'AC Power' <<<"$batt" && echo ja || echo nein)" \
-        "$(pmset -g | awk '$1 == "lowpowermode" { print $2 }')" \
+        "$(pmset -g | awk '$1 == "powermode" || $1 == "lowpowermode" { print $2 }')" \
         "$(df -g /System/Volumes/Data | awk 'NR == 2 { print $4 }')"
 }
 
@@ -104,7 +105,7 @@ args=("$@")
 . "$root/scripts/gate.sh"
 if [ "${FRESH:-0}" = 1 ]; then rm -f "$out"/lauf-*.json "$out/strom.tsv"; fi
 [ -f "$out/strom.tsv" ] ||
-    printf 'block\takku_vor\tnetz_vor\tsparen_vor\tfrei_vor\takku_nach\tnetz_nach\tsparen_nach\tfrei_nach\n' >"$out/strom.tsv"
+    printf 'block\takku_vor\tnetz_vor\tmodus_vor\tfrei_vor\takku_nach\tnetz_nach\tmodus_nach\tfrei_nach\n' >"$out/strom.tsv"
 for case in "${cases[@]}"; do # nur Rechnen auf der CPU, Bruchteile einer Sekunde
     if [ "$case" = fluss ]; then set -- "$exports/$world-nah" --path fluss; else set -- "$exports/$world-$case" --path kamera; fi
     "$rr" path "$@" --resolved "$out/orbits-$case.json" || exit 1

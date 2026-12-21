@@ -59,7 +59,9 @@ impl Drop for Waiting {
 pub struct Power {
     pub battery_percent: Option<u32>,
     pub on_mains: Option<bool>,
-    pub low_power_mode: Option<bool>,
+    /// Energiemodus: 0 automatisch, 1 sparsam, 2 hohe Leistung (`powermode`; ältere
+    /// macOS-Versionen kennen nur `lowpowermode` 0/1). Am Akku gilt oft ein anderer.
+    pub mode: Option<u32>,
 }
 
 fn output(command: &str, args: &[&str]) -> Option<String> {
@@ -78,9 +80,9 @@ impl Power {
         Power {
             battery_percent: percent.filter(|_| batt.contains('%')).and_then(|p| p.parse().ok()),
             on_mains: Some(batt.contains("AC Power")),
-            low_power_mode: settings.and_then(|t| {
-                let line = t.lines().find(|l| l.trim_start().starts_with("lowpowermode"))?;
-                Some(line.trim_end().ends_with('1'))
+            mode: settings.and_then(|t| {
+                let mut lines = t.lines().map(|l| l.split_whitespace().collect::<Vec<_>>());
+                lines.find(|w| w.len() == 2 && matches!(w[0], "powermode" | "lowpowermode"))?[1].parse().ok()
             }),
         }
     }
@@ -88,13 +90,18 @@ impl Power {
     pub fn describe(&self) -> String {
         let Some(percent) = self.battery_percent else { return "Strom unbekannt".into() };
         let source = if self.on_mains == Some(true) { "Netzteil" } else { "NUR AKKU" };
-        let saving = if self.low_power_mode == Some(true) { ", STROMSPARMODUS" } else { "" };
-        format!("Akku {percent} %, {source}{saving}")
+        let mode = match self.mode {
+            Some(0) => "automatisch",
+            Some(1) => "STROMSPAREND",
+            Some(2) => "hohe Leistung",
+            _ => "unbekannt",
+        };
+        format!("Akku {percent} %, {source}, Energiemodus {mode}")
     }
 
     pub fn json(&self) -> serde_json::Value {
         serde_json::json!({
-            "battery_percent": self.battery_percent, "on_mains": self.on_mains, "low_power_mode": self.low_power_mode,
+            "battery_percent": self.battery_percent, "on_mains": self.on_mains, "power_mode": self.mode,
         })
     }
 
@@ -228,8 +235,8 @@ mod tests {
     #[test]
     fn power_state_is_read_from_pmset() {
         let text = "Now drawing from 'AC Power'\n -InternalBattery-0 (id=237)\t11%; charging; present: true\n";
-        let p = Power::parse(text, Some(" standby 1\n lowpowermode         1\n"));
-        assert_eq!((p.battery_percent, p.on_mains, p.low_power_mode), (Some(11), Some(true), Some(true)));
+        let p = Power::parse(text, Some(" standby 1\n powermode            2\n"));
+        assert_eq!((p.battery_percent, p.on_mains, p.mode), (Some(11), Some(true), Some(2)));
         assert!(!p.enough());
         let p = Power::parse("Now drawing from 'Battery Power'\n -x\t100%; discharging\n", None);
         assert_eq!((p.battery_percent, p.on_mains), (Some(100), Some(false)));

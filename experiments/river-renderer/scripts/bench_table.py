@@ -25,10 +25,11 @@ def power(folder):
         return
     charge = [int(r[k]) for r in rows for k in (1, 5) if r[k]]
     mains = all(r[2] == "ja" and r[6] == "ja" for r in rows)
-    saving = any("1" in (r[3], r[7]) for r in rows)
+    names = {"0": "automatisch", "1": "STROMSPAREND", "2": "hohe Leistung"}
+    modes = sorted({names.get(r[k], "unbekannt") for r in rows for k in (3, 7)})
     print(f"\nStrom über {len(rows)} Blöcke: Akku {min(charge)}–{max(charge)} %, "
           f"Netzteil {'durchgehend' if mains else 'NICHT durchgehend'}, "
-          f"Stromsparmodus {'AN' if saving else 'aus'}.")
+          f"Energiemodus {', '.join(modes)}.")
 
 
 def main(folder):
