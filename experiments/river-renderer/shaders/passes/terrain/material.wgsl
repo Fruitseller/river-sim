@@ -86,15 +86,24 @@ fn scan_hex(layer: i32, uv: vec2<f32>, dx: vec2<f32>, dy: vec2<f32>, spin: f32) 
     let v = vec2<i32>(base);
     let fl = i32(flip);
     var w = vec3<f32>(abs(z), select(f.y, 1.0 - f.y, z < 0.0), select(f.x, 1.0 - f.x, z < 0.0));
-    let t1 = hex_tap(layer, uv, dx, dy, v + vec2<i32>(fl, fl), spin);
-    let t2 = hex_tap(layer, uv, dx, dy, v + vec2<i32>(fl, 1 - fl), spin);
-    let t3 = hex_tap(layer, uv, dx, dy, v + vec2<i32>(1 - fl, fl), spin);
-    // Gewichte schärfen, Höhe entscheidet mit: Steine bleiben ganz.
-    w = pow(max(w, vec3<f32>(0.0)), vec3<f32>(5.0)) * (0.15 + vec3<f32>(t1.albedo.a, t2.albedo.a, t3.albedo.a));
-    w /= max(w.x + w.y + w.z, 1e-6);
-    var o: Tap;
-    o.albedo = t1.albedo * w.x + t2.albedo * w.y + t3.albedo * w.z;
-    o.normal = t1.normal * w.x + t2.normal * w.y + t3.normal * w.z;
+    w = pow(max(w, vec3<f32>(0.0)), vec3<f32>(5.0));
+    w /= w.x + w.y + w.z;
+    // Höhe entscheidet mit: Steine bleiben ganz. Unter 4 % lohnt kein Abgriff.
+    var o = Tap(vec4<f32>(0.0), vec4<f32>(0.0));
+    var sum = 0.0;
+    for (var k = 0; k < 3; k++) {
+        if (w[k] < 0.04) {
+            continue;
+        }
+        let corner = select(vec2<i32>(fl, fl), select(vec2<i32>(fl, 1 - fl), vec2<i32>(1 - fl, fl), k == 2), k > 0);
+        let t = hex_tap(layer, uv, dx, dy, v + corner, spin);
+        let wk = w[k] * (0.15 + t.albedo.a);
+        o.albedo += wk * t.albedo;
+        o.normal += wk * t.normal;
+        sum += wk;
+    }
+    o.albedo /= sum;
+    o.normal /= sum;
     o.albedo = vec4<f32>(o.albedo.rgb / scan_mean[layer].rgb, o.albedo.a);
     return o;
 }
@@ -349,36 +358,51 @@ fn ground_material(g_in: GroundPoint) -> Material {
     let maps = textureSampleLevel(f_maps, samp_linear, uv, 0.0);
     let shore = shore_at(g.world, xz, col.a);
 
-    var l = meadow(g, maps, surf, cov);
-    let wood = field(f_forest, uv).r;
-    if (wood > 0.02) {
-        l = over(l, forest_floor(g, l), 0.85 * smoothstep(0.0, 1.0, wood + 0.7 * (fbm(xz * 3.0, 3) - 0.5)), 1.0);
-    }
-    // Rohboden.
-    if (cov.b > 0.02) {
-        l = over(l, Layer(vec3<f32>(0.165, 0.118, 0.075), l.bump, 0.95, 0.4), cov.b, 2.0);
-    }
-    let loose = max(maps.g, smoothstep(0.35, 0.9, cov.r) * smoothstep(2.4, 1.2, g.slope));
-    if (loose > 0.01) {
-        // Fuß der Halde wächst zu.
-        let green = smoothstep(0.55, 1.0, maps.a) * surf.r * 0.6;
-        l = over(l, scree(g, maps.a), loose * (1.0 - green), 3.0);
-    }
+    // Erst alle Gewichte, dann nur die Schichten, die am Ende zu sehen sind.
+    let loose_at = max(maps.g, smoothstep(0.35, 0.9, cov.r) * smoothstep(2.4, 1.2, g.slope));
+    // Der Fuß der Halde wächst zu.
+    let loose = loose_at * (1.0 - smoothstep(0.55, 1.0, maps.a) * surf.r * 0.6);
+    var bare_rock = g.rock;
     if (g.rock > 0.01) {
         // Absätze tragen Rasen: flache Stellen der verschobenen Fläche.
         let warm = 1.0 - smoothstep(0.42, 0.62, g.base.y / frame.world.x);
         let ledge = smoothstep(0.66, 0.86, g.n.y) * warm * smoothstep(0.35, 0.6, fbm(xz * 5.0 + g.base.y, 2) + 0.25);
-        l = over(l, rock(g, maps), g.rock * (1.0 - 0.85 * ledge), 3.5);
-    }
-    if (shore.gravel > 0.01) {
-        l = over(l, gravel(g, shore.grain), shore.gravel, 2.5);
-        m.flags |= select(0u, GROUND_LOOSE, shore.gravel > 0.5);
+        bare_rock *= 1.0 - 0.85 * ledge;
     }
     // Schnee: liegt, wo die Sim ihn hat, rutscht von steilen Flächen, hält in Rinnen.
     var white = 0.0;
     if (surf.b > 0.005) {
         let hold = surf.b * 1.5 + (0.5 - maps.b) * 1.1 + 0.6 * (fbm(xz * 3.0, 5) - 0.5) - 1.15 * (1.0 - smoothstep(0.35, 0.80, g.n.y));
         white = smoothstep(0.28, 0.55, hold) * smoothstep(0.005, 0.10, surf.b);
+    }
+
+    const HIDDEN: f32 = 0.97;
+    let over_rock = max(shore.gravel, white);
+    let over_scree = max(over_rock, bare_rock);
+    let over_soil = max(over_scree, loose);
+    var l = Layer(vec3<f32>(0.1), vec3<f32>(0.0), 0.9, 0.5);
+    if (over_soil < HIDDEN) {
+        l = meadow(g, maps, surf, cov);
+        let wood = field(f_forest, uv).r;
+        if (wood > 0.02) {
+            l = over(l, forest_floor(g, l), 0.85 * smoothstep(0.0, 1.0, wood + 0.7 * (fbm(xz * 3.0, 3) - 0.5)), 1.0);
+        }
+        // Rohboden.
+        if (cov.b > 0.02) {
+            l = over(l, Layer(vec3<f32>(0.165, 0.118, 0.075), l.bump, 0.95, 0.4), cov.b, 2.0);
+        }
+    }
+    if (loose > 0.01 && over_scree < HIDDEN) {
+        l = over(l, scree(g, maps.a), loose, 3.0);
+    }
+    if (bare_rock > 0.01 && over_rock < HIDDEN) {
+        l = over(l, rock(g, maps), bare_rock, 3.5);
+    }
+    if (shore.gravel > 0.01 && white < HIDDEN) {
+        l = over(l, gravel(g, shore.grain), shore.gravel, 2.5);
+        m.flags |= select(0u, GROUND_LOOSE, shore.gravel > 0.5);
+    }
+    if (white > 0.0) {
         l = over(l, snow(g, cov.g), white, 3.0);
         m.flags |= select(0u, GROUND_SNOW, white > 0.5) | select(0u, GROUND_ICE, white > 0.5 && cov.g > 0.5);
     }

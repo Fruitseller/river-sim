@@ -57,12 +57,12 @@ fn vs_main(@location(0) ab: vec2<f32>, @location(1) v0: vec2<f32>, @location(2) 
 fn shell_march(p: vec3<f32>, n: vec3<f32>, soft: f32) -> vec3<f32> {
     let v = normalize(p - frame.camera_pos.xyz);
     let down = max(-dot(v, n), 0.25);
-    let steps = 10;
+    let steps = 6;
     var before = 0.0;
-    var gap_before = rock_fine(p, soft).w;
+    var gap_before = rock_fine_depth(p, soft);
     for (var i = 1; i <= steps; i++) {
         let depth = ROCK_SHELL * f32(i) / f32(steps);
-        let gap = rock_fine(p + v * (depth / down), soft).w - depth;
+        let gap = rock_fine_depth(p + v * (depth / down), soft) - depth;
         if (gap <= 0.0) {
             let t = mix(before, depth, gap_before / max(gap_before - gap, 1e-5));
             return v * (t / down);
@@ -112,8 +112,13 @@ fn fs_main(in: VsOut) -> GBufferOut {
         // Transponierten der Ableitung über.
         let dg = g.form.g * amount;
         g.n = normalize(n0 * max(1.0 + dot(dg, lie.out_dir), 0.2) - dg * dot(lie.out_dir, n0));
-        if (sw_on(SW_SURFACE_SHELL) && px < 0.02) {
-            let p = in.world + shell_march(in.world, g.n, soft) * g.rock;
+        if (sw_on(SW_SURFACE_SHELL) && px < 0.03) {
+            // Der Strahl lohnt, solange die Schale einige Pixel dick ist.
+            var p = in.world;
+            let deep = g.rock * smoothstep(0.014, 0.008, px);
+            if (deep > 0.0) {
+                p += shell_march(p, g.n, soft) * deep;
+            }
             let f = rock_fine(p, soft);
             g.fine = f.w / ROCK_SHELL;
             // Nach innen: Normale kippt mit der Ableitung der Tiefe.

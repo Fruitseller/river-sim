@@ -290,6 +290,13 @@ fn rock_form(p: vec3<f32>, site: RockSite, soft: f32) -> RockForm {
 // Bruchflächen und Haarrisse. xyz Ableitung, w Tiefe.
 const ROCK_SHELL: f32 = 0.045;
 
+// Große Hälfte der Feinform, für den Strahl durch die Schale: nur die Tiefe.
+fn rock_fine_depth(p: vec3<f32>, soft: f32) -> f32 {
+    let s1 = soft / 0.075;
+    let w1 = 1.0 - smoothstep(0.2, 0.6, s1);
+    return clamp(0.018 + w1 * 0.030 * plates3(p * vec3<f32>(1.0, 1.2, 1.0) / 0.075, 53, 0.8, 0.09 + 0.5 * s1).v.w, 0.0, ROCK_SHELL);
+}
+
 fn rock_fine(p: vec3<f32>, soft: f32) -> vec4<f32> {
     var d = 0.018;
     var g = vec3<f32>(0.0);
