@@ -207,7 +207,7 @@ const AIR_CLOUD_AMBIENT := Vector3(0.17, 0.22, 0.31)
 const AIR_CLOUD_REACH := 520.0
 const AIR_CLOUD_STEPS := 192.0
 const AIR_CLOUD_WIND := Vector2(0.30, 0.11)
-const AIR_CLOUD_SHADOW_SKY := 0.6
+const AIR_CLOUD_SHADOW_SKY := 0.45
 
 ## Form der Wolken mit den Entwurfsschlüsseln `air_cloud_edge`,
 ## `air_cloud_billow`, `air_cloud_wisp`, `air_cloud_shadow` (RS_LOOK_SET).

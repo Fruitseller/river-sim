@@ -183,10 +183,11 @@ float cloud_shadow(vec3 pos) {
 	vec2 at = pos.xz + p.sun_dir.xz / max(p.sun_dir.y, 0.05) * (mid - pos.y);
 	float cov = cover_at(at, 2.0, 0.0).x;
 	float near = smoothstep(AIR_CLOUD_NEAR.x, AIR_CLOUD_NEAR.y, length(vec3(at.x, mid, at.y) - p.cam[3].xyz));
-	// Halb so stark wie auf dem Boden: die Luft unter der Wolke bekommt
-	// Streulicht aus der besonnten Luft daneben, und der Dunst über dem
-	// fernen Meer soll nicht in Flecken zerfallen.
-	return 1.0 - smoothstep(0.12, 0.45, cov) * p.cloud_form.w * 0.5 * near;
+	// Schwächer als auf dem Boden: die Luft unter der Wolke bekommt
+	// Streulicht aus der besonnten Luft daneben. Voll gerechnet zog die
+	// schräg durchblickte Schattensäule jeden Wolkenschatten auf dem Meer
+	// zu einem großen, weichen Fleck aus (Bewerter: „wie Schmutz“).
+	return 1.0 - smoothstep(0.2, 0.5, cov) * p.cloud_form.w * 0.35 * near;
 }
 
 void main() {
