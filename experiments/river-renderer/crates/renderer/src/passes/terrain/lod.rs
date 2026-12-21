@@ -48,7 +48,13 @@ pub struct Lod {
     unit: f32,
     /// je Gitterpunkt: Streckung, Höhe min, Höhe max (gesättigt).
     data: Vec<[f32; 3]>,
+    /// Zuschlag auf die Höhenschranken beim Ausblenden (nicht beim Abstand:
+    /// sonst stünde eine tiefe Kamera „in" jeder Hülle).
+    margin: f32,
 }
+
+/// Kleinster Abstand, mit dem die Kantenlänge verglichen wird (Welt).
+const MIN_DISTANCE: f32 = 0.4;
 
 struct Walk<'a> {
     lod: &'a Lod,
@@ -95,7 +101,7 @@ impl Lod {
                     s2 = s2.max(((v - c) / dx).powi(2));
                 }
                 // Deckel: darüber kostet eine Wand mehr Dreiecke als Pixel.
-                data[j * side + i] = [(1.0 + s2).sqrt().min(4.0), lo - margin, hi + margin];
+                data[j * side + i] = [(1.0 + s2).sqrt().min(4.0), lo, hi];
             }
         }
         // Sättigen, fein nach grob. Kantenmitten (hyp = Seite 2h) haben die
@@ -138,12 +144,24 @@ impl Lod {
             }
             h *= 2;
         }
-        Lod { origin: w.grid_origin, unit: edge / UNITS, data }
+        Lod { origin: w.grid_origin, unit: edge / UNITS, data, margin }
     }
 
     /// Blätter für diese Kamera. `edge_px`: Zielabstand der Vertices in Pixeln
     /// (räumlich gemessen), `px_angle`: Winkel eines Pixels.
+    /// Passt die Auswahl nicht in den Puffer, wird sie gröber wiederholt.
     pub fn select(&self, eye: Vec3, view_proj: Mat4, edge_px: f32, px_angle: f32) -> Vec<Leaf> {
+        let mut edge = edge_px;
+        loop {
+            let leaves = self.walk(eye, view_proj, edge, px_angle);
+            if leaves.len() < MAX_LEAVES || edge > 64.0 {
+                return leaves;
+            }
+            edge *= 1.4;
+        }
+    }
+
+    fn walk(&self, eye: Vec3, view_proj: Mat4, edge_px: f32, px_angle: f32) -> Vec<Leaf> {
         let r = [view_proj.row(0), view_proj.row(1), view_proj.row(3)];
         // Links, rechts, unten, oben, hinter der Kamera; fern schneidet nichts.
         let planes = [r[2] + r[0], r[2] - r[0], r[2] + r[1], r[2] - r[1], r[2]].map(|p| p / p.truncate().length());
@@ -208,13 +226,13 @@ impl Walk<'_> {
         let dx = ((q[0] - self.eye.x).abs() - r).max(0.0);
         let dz = ((q[1] - self.eye.z).abs() - r).max(0.0);
         let dy = (d[1] - self.eye.y).max(self.eye.y - d[2]).max(0.0);
-        (dx * dx + dy * dy + dz * dz).sqrt()
+        (dx * dx + dy * dy + dz * dz).sqrt().max(MIN_DISTANCE)
     }
 
     fn outside(&self, t: [P; 3], d: [f32; 3]) -> bool {
         let q = t.map(|p| self.lod.world([p[0] as f32, p[1] as f32]));
         self.planes.iter().any(|p| {
-            let y = if p.y > 0.0 { d[2] } else { d[1] };
+            let y = if p.y > 0.0 { d[2] + self.lod.margin } else { d[1] - self.lod.margin };
             // 0,3: waagrechte Fels-Verschiebung.
             q.iter().all(|v| p.x * v[0] + p.y * y + p.z * v[1] + p.w < -0.3)
         })

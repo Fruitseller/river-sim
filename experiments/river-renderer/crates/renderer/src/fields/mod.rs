@@ -8,6 +8,7 @@
 //!   `init.fields.register(name, …)` eintragen, in `record` rechnen. Spätere
 //!   Erzeuger und alle Pässe finden es unter dem Namen.
 
+pub mod bank;
 pub mod height;
 pub mod light;
 pub mod synth;
@@ -37,9 +38,11 @@ pub struct FieldStage {
 
 impl FieldStage {
     pub fn new(init: &PassInit) -> anyhow::Result<FieldStage> {
+        let height = height::HeightField::new(init)?;
+        bank::register(init)?;
         Ok(FieldStage {
-            height: height::HeightField::new(init)?,
-            height_dirty: Dirty::of(height::SWITCHES),
+            height,
+            height_dirty: Dirty::on(height::DEPENDS),
             light: light::LightField::new(init)?,
         })
     }

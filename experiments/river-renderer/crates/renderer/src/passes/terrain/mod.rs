@@ -6,8 +6,6 @@
 mod lod;
 mod scans;
 
-use std::cell::Cell;
-
 use crate::frame::{self, FrameCtx, GeometryPipeline, PassInit};
 use crate::switches::Switch;
 
@@ -32,8 +30,6 @@ pub struct TerrainPass {
     indices: wgpu::Buffer,
     index_count: u32,
     leaves: wgpu::Buffer,
-    /// Zuletzt gemeldete Blattzahl (Diagnose bei Überlauf).
-    overflow: Cell<bool>,
 }
 
 /// Felder, die das Material liest, in Bindungs-Reihenfolge (terrain/fields.wgsl).
@@ -50,6 +46,7 @@ const FIELDS: &[&str] = &[
     "sim_rain",
     "sim_veg",
     "forest",
+    "surface_bank",
 ];
 
 /// Gruppe 3: `FIELDS`, danach Scan-Arrays, ihr Mittel und der wiederholende Sampler.
@@ -151,7 +148,6 @@ impl TerrainPass {
                 usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
                 mapped_at_creation: false,
             }),
-            overflow: Cell::new(false),
         })
     }
 
@@ -163,9 +159,6 @@ impl TerrainPass {
         let px_angle = 2.0 * (u.camera.y * 0.5).tan() * u.viewport.w;
         let px = ctx.switches.get("terrain_px").max(0.5);
         let leaves = self.lod.select(u.camera_pos.truncate(), u.view_proj_stable, px, px_angle);
-        if leaves.len() == lod::MAX_LEAVES && !self.overflow.replace(true) {
-            eprintln!("Gelände: Blattgrenze {} erreicht, Löcher möglich (terrain_px erhöhen)", lod::MAX_LEAVES);
-        }
         ctx.queue.write_buffer(&self.leaves, 0, bytemuck::cast_slice(&leaves));
         pass.set_pipeline(&self.pipeline);
         pass.set_bind_group(3, &self.fields, &[]);

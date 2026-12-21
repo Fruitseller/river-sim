@@ -100,3 +100,22 @@ fn vnoise3_d(p: vec3<f32>) -> vec4<f32> {
                        k2 + k5 * u.z + k4 * u.x + k7 * u.z * u.x,
                        k3 + k6 * u.x + k5 * u.y + k7 * u.x * u.y));
 }
+
+// Büschel: runde Zellen. xy Ableitung, z Wölbung 0…1, w Zufall je Büschel.
+fn tussocks(p: vec2<f32>, seed: i32) -> vec4<f32> {
+    let i = vec2<i32>(floor(p));
+    let f = fract(p);
+    var best = vec4<f32>(0.0);
+    for (var y = -1; y <= 1; y++) {
+        for (var x = -1; x <= 1; x++) {
+            let h = hash23(i + vec2<i32>(x, y), seed);
+            let c = f - vec2<f32>(f32(x), f32(y)) - h.xy;
+            let r = mix(0.45, 0.95, h.z);
+            let v = 1.0 - dot(c, c) / (r * r);
+            if (v > best.z) {
+                best = vec4<f32>(-2.0 * c / (r * r), v, fract(h.z * 7.13 + h.x));
+            }
+        }
+    }
+    return best;
+}

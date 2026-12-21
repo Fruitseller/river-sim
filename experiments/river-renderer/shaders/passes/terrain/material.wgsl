@@ -188,11 +188,29 @@ fn meadow(g: GroundPoint, maps: vec4<f32>, surf: vec4<f32>, cov: vec4<f32>) -> L
         l.albedo *= tame(a.albedo, 0.25, 0.70) * tame(b.albedo, 0.25, 0.50 * smoothstep(0.15, 0.8, g.slope) + 0.12);
         l.bump = a.bump * 0.45 + b.bump * 0.5 * smoothstep(0.1, 0.7, g.slope);
         l.height = clamp(0.55 * a.height + 0.45 * b.height, 0.0, 1.0);
-        // Bülten und Büschel, 4 bis 10 m.
-        let tuft = vnoise_d(xz * 13.0);
-        let tw = 1.0 - smoothstep(0.02, 0.06, g.px);
-        l.albedo *= 1.0 + tw * 0.45 * (tuft.x - 0.5);
-        l.bump -= tw * 0.30 * vec3<f32>(tuft.y, 0.0, tuft.z) * 0.5;
+        // Büschel und Stauden in zwei Größen (≈ 7 und 2,5 m): jedes mit
+        // eigenem Ton, dazwischen dunkler Grund.
+        for (var k = 0; k < 2; k++) {
+            let size = select(0.072, 0.026, k == 1);
+            let fade = 1.0 - smoothstep(0.12, 0.45, g.px / size);
+            if (fade <= 0.0) {
+                break;
+            }
+            let q = xz + (vec2<f32>(vnoise(xz / size * 1.7), vnoise(xz / size * 1.7 + 9.1)) - 0.5) * size * 0.9;
+            let t = tussocks(ROT2 * q / size + f32(k) * 5.3, 400 + k);
+            let cover_ = fade * smoothstep(0.25, 0.65, patchy + 0.25 * (veg - 0.5));
+            let tone = mix(vec3<f32>(0.78, 0.86, 0.70), vec3<f32>(1.32, 1.20, 1.02), t.w);
+            l.albedo *= mix(vec3<f32>(1.0), tone * mix(0.60, 1.15, sqrt(t.z)), cover_ * 0.7);
+            l.bump += vec3<f32>(t.x, 0.0, t.y) * -0.10 * cover_;
+            l.height = clamp(l.height + 0.2 * (t.z - 0.5) * cover_, 0.0, 1.0);
+        }
+        // Viehgangeln: schmale Tritte quer zum Hang, wo er steil und grün ist.
+        let steps_ = smoothstep(0.35, 0.7, g.slope) * smoothstep(1.5, 1.0, g.slope) * (1.0 - smoothstep(0.006, 0.02, g.px));
+        if (steps_ > 0.0) {
+            let w = (g.world.y + 0.22 * vnoise(xz * 2.3) + 0.05 * vnoise(xz * 9.0)) / 0.045;
+            let broken = smoothstep(0.45, 0.75, fbm(xz * 2.7 + 40.0, 3));
+            l.bump += vec3<f32>(0.0, 0.22 * cos(w * 6.2831853), 0.0) * steps_ * broken;
+        }
     }
     return l;
 }

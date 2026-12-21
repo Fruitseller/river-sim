@@ -15,6 +15,7 @@
 @group(3) @binding(9) var f_rain: texture_2d<f32>;
 @group(3) @binding(10) var f_veg: texture_2d<f32>;       // Bewuchsdichte 0…1
 @group(3) @binding(11) var f_forest: texture_2d<f32>;    // Waldmaske
+@group(3) @binding(12) var f_bank: texture_2d<f32>;      // Lage zum Fluss (fields/bank.rs), nur für shore.wgsl
 
 @group(3) @binding(20) var scan_albedo: texture_2d_array<f32>;  // rgb Albedo, a Höhe
 @group(3) @binding(21) var scan_normal: texture_2d_array<f32>;  // rg Normale (OpenGL), b Rauheit
