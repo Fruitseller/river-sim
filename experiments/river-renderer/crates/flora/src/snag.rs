@@ -1,6 +1,6 @@
 //! Totholz: gebrochener, ausgebleichter Stamm mit Aststummeln.
 
-use crate::plan::{Blade, Plan, Shell, Tube, along, growth, mix, wind};
+use crate::plan::{Bark, Blade, KITE, Plan, Shell, Tube, along, growth, mix, wind};
 use crate::rng::Rng;
 use crate::species::srgb;
 use glam::Vec3;
@@ -21,9 +21,16 @@ pub(crate) fn plan(mature_height: f32, age: f32, seed: u64) -> Plan {
         let h = (y / height).max(0.0);
         lean * h + Vec3::new((bend + h * 6.0).sin(), 0.0, (bend + h * 5.0).cos()) * (0.012 * height * h) + Vec3::Y * y
     };
-    let thick = |h: f32| radius * mix(1.0, 0.42, h) * (1.0 + 0.5 * (-h.max(0.0) * 30.0).exp());
-    let mut trunk =
-        Tube { points: vec![], radii: vec![], wind: vec![], order: 0, phase: 0.0, color: bark, spots: 0.10 };
+    let thick = |h: f32| radius * mix(1.0, 0.42, h);
+    let mut trunk = Tube {
+        points: vec![],
+        radii: vec![],
+        wind: vec![],
+        order: 0,
+        phase: 0.0,
+        color: bark,
+        bark: Bark { spots: 0.0, streaks: 0.55, roots: 0.7 },
+    };
     for i in 0..14 {
         let y = mix(foot, height * 0.93, i as f32 / 13.0);
         trunk.points.push(axis(y));
@@ -44,7 +51,7 @@ pub(crate) fn plan(mature_height: f32, age: f32, seed: u64) -> Plan {
             order: 1,
             phase: 0.0,
             color: [bark[1], srgb(196, 178, 146)],
-            spots: 0.0,
+            bark: Bark::default(),
         });
     }
     let stubs = mix(22.0, 8.0, age).round() as usize;
@@ -73,10 +80,11 @@ pub(crate) fn plan(mature_height: f32, age: f32, seed: u64) -> Plan {
                 order: 2,
                 phase,
                 color: [bark[1] * 0.85; 2],
-                spots: 0.0,
+                bark: Bark::default(),
             });
         }
         far.push(Blade {
+            outline: KITE,
             base: from,
             dir: (points[2] - from).normalize_or(out),
             up: Vec3::Y,
@@ -98,7 +106,7 @@ pub(crate) fn plan(mature_height: f32, age: f32, seed: u64) -> Plan {
             order: 1,
             phase,
             color: [bark[0], bark[1] * 0.9],
-            spots: 0.0,
+            bark: Bark::default(),
         });
     }
     Plan { height, tubes, blades: [vec![], vec![], far], shell: Shell::Bare, opacity: 0.0 }

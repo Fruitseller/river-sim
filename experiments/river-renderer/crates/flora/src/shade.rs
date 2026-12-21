@@ -43,9 +43,9 @@ impl ShadeGrid {
             (x < dims[0] && y < dims[1] && z < dims[2]).then(|| (y * dims[2] + z) * dims[0] + x)
         };
         for b in blades {
-            // Drachenviereck: Fläche = Länge · Breite / 2; ein zufällig
-            // stehendes Blatt verdeckt im Mittel die Hälfte davon.
-            let part = opacity * 0.25 * b.len * b.width / cell.powi(3) / 3.0;
+            // Ein zufällig stehendes Blatt verdeckt im Mittel die Hälfte
+            // seiner Fläche.
+            let part = opacity * 0.5 * b.area() / cell.powi(3) / 3.0;
             for t in [0.2, 0.5, 0.8] {
                 if let Some(i) = index(b.base + b.dir * (b.len * t)) {
                     sigma[i] += part;

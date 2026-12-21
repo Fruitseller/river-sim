@@ -1,6 +1,6 @@
 //! Etagen-Nadelbäume: Stamm, Astquirle, jeder Ast ein Fächer benadelter Zweige.
 
-use crate::plan::{Blade, Plan, Shell, Tube, along, growth, mix, smooth, wind};
+use crate::plan::{Bark, Blade, KITE, Plan, Shell, Tube, along, growth, mix, smooth, wind};
 use crate::rng::Rng;
 use crate::species::Whorled;
 use glam::Vec3;
@@ -25,16 +25,22 @@ pub(crate) fn plan(s: &Whorled, mature_height: f32, age: f32, seed: u64) -> Plan
     let sway = (rng.unit() * TAU, 0.006 * height);
     let trunk_radius = height * s.trunk * mix(0.8, 1.25, age);
     let foot = -0.12 * height;
-    let mut trunk =
-        Tube { points: vec![], radii: vec![], wind: vec![], order: 0, phase: 0.0, color: s.bark, spots: 0.0 };
+    let mut trunk = Tube {
+        points: vec![],
+        radii: vec![],
+        wind: vec![],
+        order: 0,
+        phase: 0.0,
+        color: [s.bark[0], s.bark[1].lerp(s.leaf[0], 0.7)],
+        bark: Bark { spots: 0.0, streaks: s.streaks, roots: 0.8 },
+    };
     for i in 0..12 {
         let t = i as f32 / 11.0;
         let y = mix(foot, height * 0.985, t);
         let h = (y / height).max(0.0);
         let off = lean * h * h + Vec3::new((sway.0 + h * 5.0).cos(), 0.0, (sway.0 + h * 4.0).sin()) * (sway.1 * h);
         trunk.points.push(off + Vec3::Y * y);
-        let flare = 1.0 + 0.45 * (-h * 40.0).exp();
-        trunk.radii.push((trunk_radius * (1.0 - h).powf(1.15) * flare).max(0.0012 * scale));
+        trunk.radii.push((trunk_radius * (1.0 - h).powf(1.15)).max(0.0012 * scale));
         trunk.wind.push(wind(y, height, 0.0));
     }
     let at_height = |y: f32| along(&trunk.points, (y - foot) / (height * 0.985 - foot));
@@ -49,7 +55,7 @@ pub(crate) fn plan(s: &Whorled, mature_height: f32, age: f32, seed: u64) -> Plan
             break;
         }
         let grow_in = smooth(0.0, 0.8 / whorls, 1.0 - t);
-        let full = mix(3.0, s.branches, smooth(0.0, 0.4, t));
+        let full = mix(4.0, s.branches, smooth(0.0, 0.4, t));
         // Quirl plus zwei schwächere Zwischenäste.
         let main = full.round() as usize;
         for j in 0..main + 2 {
@@ -66,13 +72,15 @@ pub(crate) fn plan(s: &Whorled, mature_height: f32, age: f32, seed: u64) -> Plan
             let tb = tb.clamp(0.0, 1.0);
             let y = mix(height * 0.97, crown_base, tb.powf(1.12));
             // Unterste Etagen sind beschattet und etwas kürzer.
-            let shape = tb.max(0.02).powf(s.taper) * (1.0 - 0.22 * smooth(0.80, 1.0, tb));
+            // Storchennest: die oberste Etage wächst flach in die Breite.
+            let nest = s.nest * old * (1.0 - smooth(0.10, 0.22, tb));
+            let shape = tb.max(0.02).powf(s.taper).max(0.55 * nest) * (1.0 - 0.22 * smooth(0.80, 1.0, tb));
             let len = radius * shape * amount * mix(0.6, 1.0, grow_in) * (1.0 - old * r.range(0.0, 0.35));
-            let len = len.max(0.03 * scale);
+            let len = len.max(mix(0.026, 0.042, smooth(0.0, 0.2, tb)) * scale);
             let az =
                 turn + k as f32 * 2.399_963 + j as f32 * TAU / if between { 2.0 } else { main as f32 } + r.sym(0.26);
             let out = Vec3::new(az.cos(), 0.0, az.sin());
-            let slope = mix(s.slope[0], s.slope[1], tb.powf(0.7)) + r.sym(0.09);
+            let slope = mix(s.slope[0], s.slope[1], tb.powf(0.7)) * (1.0 - 0.6 * nest) + r.sym(0.09);
             let point = |u: f32| {
                 let rise = slope * u - s.sag * tb * u * u + s.tip_up * u * u * u;
                 at_height(y) + (out * u + Vec3::Y * rise) * len
@@ -82,26 +90,40 @@ pub(crate) fn plan(s: &Whorled, mature_height: f32, age: f32, seed: u64) -> Plan
             b.foliage(s, between, &mut r, &mut blades);
         }
     }
-    // Leittrieb.
-    let top = at_height(height * 0.93);
+    // Leittrieb: Nadelkerze mit kurzen, steil aufrechten Seitentrieben, damit
+    // der Wipfel auch aus der Ferne als Spitze steht.
+    let leader = 1.0 - 0.85 * s.nest * old;
+    let shoot = |y: f32, dir: Vec3, up: Vec3, len: f32, width: f32| Blade {
+        outline: KITE,
+        base: at_height(y),
+        dir,
+        up,
+        len,
+        width,
+        droop: 0.0,
+        bend: (dir + Vec3::Y).normalize(),
+        color: s.leaf[0].lerp(s.leaf[1], 0.4),
+        wind: wind(height, height, 0.0),
+        phase: 0.0,
+        shade: 1.0,
+        root_shade: 0.7,
+        leaf: 1.0,
+    };
+    let tall = (height * 0.075 + 0.015 * scale) * leader;
     for (level, list) in blades.iter_mut().enumerate() {
-        for i in 0..[3, 2, 1][level] {
-            let a = i as f32 * TAU / 6.0;
-            list.push(Blade {
-                base: top,
-                dir: Vec3::Y,
-                up: Vec3::new(a.cos(), 0.0, a.sin()),
-                len: height * 0.080 + 0.01 * scale,
-                width: 0.014 * scale,
-                droop: 0.0,
-                bend: Vec3::Y,
-                color: s.leaf[0].lerp(s.leaf[1], 0.4),
-                wind: wind(height, height, 0.0),
-                phase: 0.0,
-                shade: 1.0,
-                root_shade: 0.8,
-                leaf: 1.0,
-            });
+        for i in 0..[2, 2, 1][level] {
+            let a = turn + i as f32 * TAU / 4.0;
+            list.push(shoot(height * 0.93, Vec3::Y, Vec3::new(a.cos(), 0.0, a.sin()), tall, 0.020 * scale));
+        }
+        let sprigs = [14, 5, 0][level];
+        for i in 0..sprigs {
+            let t = (i as f32 + 0.5) / sprigs as f32;
+            let a = turn + i as f32 * 2.399_963;
+            let out = Vec3::new(a.cos(), 0.0, a.sin());
+            let dir = (out * mix(0.95, 0.45, t) + Vec3::Y).normalize();
+            let len = 0.052 * scale * mix(1.0, 0.45, t);
+            let up = (Vec3::Y - out).normalize();
+            list.push(shoot(height * mix(0.86, 0.93 + 0.05 * leader, t), dir, up, len, len * 0.42));
         }
     }
     Plan { height, tubes, blades, shell: Shell::Tiers, opacity: s.opacity }
@@ -133,8 +155,8 @@ impl Branch<'_> {
             wind: us.map(|u| self.wind(u)).to_vec(),
             order: 1,
             phase: self.phase,
-            color: [s.bark[0] * 0.55, s.leaf[0] * 0.8],
-            spots: 0.0,
+            color: [(s.bark[0] * 0.6).lerp(s.leaf[0], 0.35), s.leaf[0] * 0.8],
+            bark: Bark::default(),
         });
     }
 
@@ -144,6 +166,7 @@ impl Branch<'_> {
         let cone = |u: f32| (self.out * (0.35 + 0.65 * u) + Vec3::Y * mix(0.85, 0.45, u)).normalize();
         let tint = r.range(0.0, 0.55);
         let blade = |u: f32, dir: Vec3, up: Vec3, len: f32, width: f32, droop: f32, light: f32| Blade {
+            outline: KITE,
             base: (self.point)(u),
             dir,
             up,
@@ -160,8 +183,12 @@ impl Branch<'_> {
             leaf: 1.0,
         };
         let ahead = |u: f32| ((self.point)((u + 0.05).min(1.0)) - (self.point)(u - 0.05)).normalize();
-        // Zweiglänge: am Stamm kurz, bei 30 % am längsten, zur Spitze auslaufend.
-        let twig = |u: f32| self.len * s.frond * (u / 0.30).min(1.0) * (1.12 - u).max(0.1).powf(0.8);
+        // Zweiglänge: am Stamm kurz, bei 30 % am längsten, zur Spitze
+        // auslaufend; die kurzen Äste des Wipfels sind trotzdem buschig.
+        let twig = |u: f32| {
+            let long = self.len * s.frond * (u / 0.30).min(1.0) * (1.12 - u).max(0.1).powf(0.8);
+            long.max(0.034 * self.scale * (1.15 - u) * mix(0.45, 1.0, smooth(0.0, 0.25, self.tb)))
+        };
 
         // Im Wipfel wachsen die Zweige auf, erst weiter unten hängen sie.
         let hang = s.hang * smooth(0.10, 0.45, self.tb);

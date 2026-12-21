@@ -214,7 +214,7 @@ fn crown(lods: &[Mesh], plan: &plan::Plan) -> CrownHull {
         *r = r.max(p.with_y(0.0).length());
     }
     let volume: f32 = profile.iter().map(|r| std::f32::consts::PI * r * r * (top - base) / 8.0).sum();
-    let cover: f32 = if bare { 0.0 } else { plan.blades[0].iter().map(|b| 0.25 * b.len * b.width).sum() };
+    let cover: f32 = if bare { 0.0 } else { plan.blades[0].iter().map(|b| 0.5 * b.area()).sum() };
     CrownHull {
         base,
         top,

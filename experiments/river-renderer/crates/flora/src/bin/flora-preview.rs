@@ -309,6 +309,24 @@ fn lod_sheet(trees: &[Tree], list: &[Species], path: &Path) {
     c.save(path);
 }
 
+/// Nahsicht: reife Bäume mit fester Pixelhöhe `px`, `columns` je Zeile.
+fn close_sheet(trees: &[Tree], list: &[(Species, usize)], px: f32, columns: usize, path: &Path) {
+    let view = View::new(0.5, 0.32);
+    let (cell_w, row_h) = ((px * 1.02) as usize, (px * 1.22) as usize);
+    let mut c = Canvas::new(cell_w * columns, row_h * list.len().div_ceil(columns), SOIL);
+    for (n, &(s, stage)) in list.iter().enumerate() {
+        let t = &trees[library_index(s, stage, 0)];
+        // Breite Arten nach der Breite einpassen.
+        let zoom = (px / t.crown.top).min(px * 0.48 / t.crown.radius);
+        let (x, y) = (n % columns * cell_w, n / columns * row_h);
+        let foot = Vec2::new(x as f32 + cell_w as f32 * 0.5, y as f32 + px * 1.12);
+        c.shadow(&view, foot, t.crown.radius * zoom);
+        c.mesh(&t.lods[0], &view, foot, zoom, 0.0, 0.0);
+        c.text(x + 8, y + 8, name(s));
+    }
+    c.save(path);
+}
+
 fn hash(i: u32) -> f32 {
     let mut x = i.wrapping_mul(0x9e37_79b9) ^ 0x5bd1_e995;
     x = (x ^ (x >> 15)).wrapping_mul(0x2c1b_3c6d);
@@ -430,5 +448,9 @@ fn main() {
         Species::ALL.iter().partition(|s| matches!(s, Spruce | Fir | Larch | Pine | MountainPine | Snag));
     lod_sheet(&trees, &needle, &out.join("lod-nadel.png"));
     lod_sheet(&trees, &leafy, &out.join("lod-laub.png"));
+    let mature = |list: &[Species]| list.iter().map(|&s| (s, 2)).collect::<Vec<_>>();
+    close_sheet(&trees, &mature(&Species::ALL[..12]), 300.0, 4, &out.join("nah-300.png"));
+    close_sheet(&trees, &mature(&[Beech, Maple, Birch, Willow]), 600.0, 2, &out.join("nah-600-laub.png"));
+    close_sheet(&trees, &mature(&[Spruce, Fir, Pine, MountainPine]), 600.0, 2, &out.join("nah-600-nadel.png"));
     forest(&trees, &out.join("wald.png"));
 }

@@ -3,11 +3,51 @@
 
 use glam::Vec3;
 
-/// Einziges Laub-Element: ein längs gefaltetes Drachenviereck (2 Dreiecke).
-/// Je nach Maß ist es ein Blattbüschel, ein benadelter Zweig oder ein
-/// Nadelbüschel-Strahl.
+/// Umriss eines Laub-Elements vom Ansatz (0, 0) zur Spitze (1, 0). Punkte sind
+/// (längs, quer in halben Breiten).
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum Outline {
+    /// Ein Dreieck mit der vollen Breite am Ansatz: Nadelbündel, Halm.
+    Needle,
+    /// Randpunkte rechts und links, vom Ansatz zur Spitze. Als Fächer vom
+    /// Ansatz gezeichnet: ein Dreieck je Punkt.
+    Leaf(&'static [(f32, f32)], &'static [(f32, f32)]),
+}
+
+/// Drachenviereck: Zweigfächer, Büschel ferner Stufen.
+pub(crate) const KITE: Outline = Outline::Leaf(&[(0.45, 1.0)], &[(0.45, 1.0)]);
+
+/// Gezackter Büschelumriss: dunkle Füllung hinter den Blättern.
+pub(crate) const RAGGED: Outline =
+    Outline::Leaf(&[(0.22, 0.95), (0.42, 0.50), (0.74, 0.90)], &[(0.30, 1.0), (0.52, 0.45), (0.80, 0.75)]);
+
+/// Dasselbe für Nadelquirle: tiefer geschlitzt.
+pub(crate) const SPIKY: Outline =
+    Outline::Leaf(&[(0.22, 0.95), (0.40, 0.22), (0.78, 0.70)], &[(0.30, 1.0), (0.46, 0.25), (0.84, 0.55)]);
+
+impl Outline {
+    /// Fläche je Länge × Breite.
+    pub fn fill(self) -> f32 {
+        let side = |points: &[(f32, f32)]| {
+            let (mut last, mut sum) = ((0.0, 0.0), 0.0);
+            for &p in points.iter().chain(&[(1.0, 0.0)]) {
+                sum += (p.0 - last.0) * (p.1 + last.1) * 0.25;
+                last = p;
+            }
+            sum
+        };
+        match self {
+            Outline::Needle => 0.5,
+            Outline::Leaf(right, left) => side(right) + side(left),
+        }
+    }
+}
+
+/// Einziges Laub-Element: ein gewölbter, längs gefalteter Umriss. Je nach Maß
+/// ist es ein Blatt, ein benadelter Zweig, ein Halm oder ein Nadelbündel.
 #[derive(Clone, Copy)]
 pub(crate) struct Blade {
+    pub outline: Outline,
     pub base: Vec3,
     pub dir: Vec3,
     /// Flächennormale vor der Biegung zur Kronenkugel.
@@ -29,6 +69,23 @@ pub(crate) struct Blade {
     pub leaf: f32,
 }
 
+impl Blade {
+    pub fn area(&self) -> f32 {
+        self.len * self.width * self.outline.fill()
+    }
+}
+
+/// Oberfläche eines Stamms, als Vertexfarbe und Fußform.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Bark {
+    /// Anteil dunkler Querbänder (Birke).
+    pub spots: f32,
+    /// Hell-dunkel-Kontrast der Längsrisse.
+    pub streaks: f32,
+    /// Verdickung am Fuß, in Wurzelanläufe aufgelöst.
+    pub roots: f32,
+}
+
 /// Verjüngte Röhre: Stamm (`order` 0), Ast (1) oder Zweig (2).
 #[derive(Clone)]
 pub(crate) struct Tube {
@@ -38,8 +95,7 @@ pub(crate) struct Tube {
     pub order: u8,
     pub phase: f32,
     pub color: [Vec3; 2],
-    /// Anteil dunkler Borkenflecken (Birke).
-    pub spots: f32,
+    pub bark: Bark,
 }
 
 /// Form der fernsten Stufe.

@@ -1,11 +1,17 @@
 //! Plan → Dreiecke: Röhren, Laub-Elemente und die Fernhülle.
 
-use crate::plan::{Blade, Plan, Shell, Tube, along, mix, wind};
+use crate::plan::{Blade, Outline, Plan, Shell, Tube, along, mix, smooth, wind};
 use crate::rng::Rng;
 use crate::shade::ShadeGrid;
 use crate::{Mesh, Vertex};
-use glam::Vec3;
+use glam::{Quat, Vec3};
 use std::f32::consts::TAU;
+
+/// Querbänder am Birkenstamm.
+const BANDS: usize = 13;
+
+/// Körper der fernsten Stufe von Laubkronen (je 8 Dreiecke).
+const BODIES: usize = 3;
 
 pub(crate) struct Emit<'a> {
     pub plan: &'a Plan,
@@ -24,8 +30,9 @@ impl Emit<'_> {
         let mut drawn = 0;
         for t in &self.plan.tubes {
             let (sides, rings) = match (lod, t.order) {
-                (0, 0) if t.spots > 0.0 => (8, 36),
-                (0, 0) => (if trunks > 1 { 6 } else { 8 }, t.points.len()),
+                (0, 0) if trunks > 1 => (5, 12),
+                (0, 0) if t.bark.spots > 0.0 => (10, 4 * BANDS),
+                (0, 0) => (12, 20),
                 (0, 1) => (if limbs > 40 { 3 } else { 5 }, t.points.len()),
                 (0, _) => (if bare { 3 } else { 2 }, t.points.len()),
                 (1, 0) => (if trunks > 1 { 3 } else { 5 }, if trunks > 1 { 4 } else { 7 }),
@@ -43,7 +50,7 @@ impl Emit<'_> {
             0..=2 => self.plan.blades[lod].iter().for_each(|b| self.blade(&mut mesh, b, scale)),
             _ => match self.plan.shell {
                 Shell::Tiers => self.tiers(&mut mesh, scale),
-                Shell::Hull => self.hull(&mut mesh, scale),
+                Shell::Hull => self.bodies(&mut mesh, scale),
                 Shell::Bare => {
                     let mut stubs: Vec<&Blade> = self.plan.blades[2].iter().collect();
                     stubs.sort_by(|a, b| b.len.total_cmp(&a.len));
@@ -60,8 +67,30 @@ impl Emit<'_> {
         let axis = (t.points[t.points.len() - 1] - t.points[0]).normalize_or(Vec3::Y);
         let u = axis.any_orthonormal_vector();
         let v = axis.cross(u);
+        let (foot, top) = (t.points[0].y, t.points[t.points.len() - 1].y);
+        // Risse und Rippen wechseln sich ab, unterschiedlich tief.
+        let grooves: Vec<f32> = (0..sides).map(|s| rng.range(0.4, 1.0) * if s % 2 == 0 { 1.0 } else { -1.0 }).collect();
+        let near = lod == 0 && t.order == 0;
+        let banded = near && t.bark.spots > 0.0;
+        let mut window = (0.0, 0.0);
+        let buttress = rng.unit() * TAU;
         for r in 0..rings {
-            let k = r as f32 / (rings - 1) as f32;
+            let mut k = r as f32 / (rings - 1) as f32;
+            if near && r > 0 {
+                // Ein Ring unter der Erde, die übrigen am Fuß dichter: dort
+                // sitzen die Wurzelanläufe.
+                let mut h = (r - 1) as f32 / (rings - 2) as f32;
+                if banded {
+                    // Birke: je vier Ringe fassen ein Querband scharf ein.
+                    let (group, part) = ((r / 4) as f32, r % 4);
+                    if part == 0 {
+                        window = (rng.range(0.0, 0.45), rng.unit());
+                    }
+                    let edge = [0.0, 0.08, 0.30, 0.38][part] * if group as u32 % 3 == 0 { 0.5 } else { 1.0 };
+                    h = if r + 1 == rings { 1.0 } else { (group + window.0 + edge) / BANDS as f32 };
+                }
+                k = (h.powf(1.35) * top * 1.004 - 0.004 * top - foot) / (top - foot);
+            }
             let f = k * (t.points.len() - 1) as f32;
             let i = (f as usize).min(t.points.len() - 2);
             let w = f - i as f32;
@@ -70,21 +99,35 @@ impl Emit<'_> {
             // Borke: dunkle Bänder über den halben Umfang; einzelne Flecken
             // wären auf dem schmalen Stamm nicht zu sehen. Ferne Stufen und
             // Äste tragen das Mittel.
-            let banded = lod == 0 && t.order == 0;
-            let (band, turn) = (rng.unit() < 2.0 * t.spots, rng.unit() * sides as f32);
+            let dark_ring = banded && matches!(r % 4, 1 | 2);
+            let up = (centre.y / self.plan.height).max(0.0);
+            let flare = t.bark.roots * (-up * 26.0).exp();
             for s in 0..sides {
-                let a = TAU * (s as f32 + 0.5 * (r % 2) as f32) / sides as f32;
+                // Versetzte Ringe runden den Stamm; nah tragen die Seiten aber
+                // Risse und Wurzeln und müssen senkrecht durchlaufen.
+                let stagger = if near { 0.0 } else { 0.5 * (r % 2) as f32 };
+                let a = TAU * (s as f32 + stagger) / sides as f32;
                 let n = u * a.cos() + v * a.sin();
-                let mut color = t.color[0].lerp(t.color[1], k);
-                if t.spots > 0.0 {
-                    let dark = match banded {
-                        true if band && (s + turn as usize) % sides < sides / 2 => 1.0,
-                        true => 0.0,
-                        false => t.spots,
+                let mut color = t.color[0].lerp(t.color[1], if t.order == 0 { smooth(0.2, 0.7, k) } else { k });
+                if t.bark.spots > 0.0 {
+                    let dark = match near {
+                        true => {
+                            let q = (s as f32 / sides as f32 + window.1).fract();
+                            if dark_ring && q < t.bark.spots * 2.2 { 1.0 } else { 0.0 }
+                        }
+                        false => t.bark.spots,
                     };
                     color *= 1.0 - 0.85 * dark;
                 }
-                let p = centre + n * radius;
+                if near {
+                    color *= 1.0 + t.bark.streaks * (0.75 * grooves[s] + 0.75 * rng.sym(1.0));
+                }
+                // Der Fuß ist feucht und dunkel.
+                if t.bark.roots > 0.0 {
+                    color *= mix(0.62, 1.0, smooth(0.0, 0.09, up));
+                }
+                let root = 1.0 + flare * (1.0 + if near { 0.75 * (4.0 * a + buttress).cos() } else { 0.0 });
+                let p = centre + n * (radius * root);
                 mesh.vertices.push(Vertex {
                     position: p.into(),
                     normal: n.into(),
@@ -118,7 +161,7 @@ impl Emit<'_> {
         // Um die Mitte wachsen, damit die Eichung das Laub nicht verschiebt.
         let base = b.base - b.dir * (b.len * (scale - 1.0) * 0.5);
         let (len, width) = (b.len * scale, b.width * scale);
-        for (u, v) in [(0.0f32, 0.0f32), (0.45, -1.0), (0.45, 1.0), (1.0, 0.0)] {
+        let mut corner = |u: f32, v: f32| {
             let p = base + b.dir * (len * u) + side * (width * 0.5 * v)
                 - b.up * (width * 0.14 * v.abs())
                 - Vec3::Y * (len * b.droop * u * u);
@@ -133,8 +176,23 @@ impl Emit<'_> {
                 wind: (b.wind + 0.08 * u).min(1.0),
                 phase: b.phase,
             });
+        };
+        match b.outline {
+            Outline::Needle => {
+                corner(0.0, -1.0);
+                corner(0.0, 1.0);
+                corner(1.0, 0.0);
+            }
+            Outline::Leaf(right, left) => {
+                corner(0.0, 0.0);
+                right.iter().for_each(|&(u, v)| corner(u, v));
+                corner(1.0, 0.0);
+                left.iter().rev().for_each(|&(u, v)| corner(u, -v));
+            }
         }
-        mesh.indices.extend([first, first + 2, first + 3, first, first + 3, first + 1]);
+        for k in first + 1..mesh.vertices.len() as u32 - 1 {
+            mesh.indices.extend([first, k, k + 1]);
+        }
     }
 
     /// Spitzen aller LOD0-Blätter: daran misst die Fernhülle ihre Form.
@@ -193,54 +251,52 @@ impl Emit<'_> {
         }
     }
 
-    /// Geschlossene Hülle: zwei Sechseck-Ringe, Dach und Boden, jede Ecke an
-    /// der äußersten Laubspitze ihrer Richtung.
-    fn hull(&self, mesh: &mut Mesh, scale: f32) {
-        const SIDES: usize = 6;
+    /// Drei versetzte, verkippte Oktaeder, jedes an die Laubspitzen SEINES
+    /// Kronenteils angepasst: die Kontur bleibt gelappt statt rund.
+    fn bodies(&self, mesh: &mut Mesh, scale: f32) {
         let tips = self.tips();
-        let mut lo = Vec3::splat(f32::MAX);
-        let mut hi = Vec3::splat(f32::MIN);
-        for (p, _) in &tips {
-            lo = lo.min(*p);
-            hi = hi.max(*p);
-        }
-        let centre = (lo + hi) * 0.5;
-        let half = ((hi - lo) * 0.5).max(Vec3::splat(1e-4));
-        let color = tips.iter().map(|t| t.1).sum::<Vec3>() / tips.len() as f32;
-        // Im auf die Einheitskugel gestauchten Raum, damit flache Schirme wie
-        // runde Kuppeln behandelt werden.
-        let unit: Vec<Vec3> = tips.iter().map(|t| (t.0 - centre) / half).collect();
-        let vertex = |d: Vec3| {
-            let r = unit.iter().filter(|q| q.dot(d) > 0.82 * q.length()).map(|q| q.dot(d)).fold(0.35, f32::max);
-            let p = centre + d * half * (r * scale);
-            self.shell_vertex(
-                p,
-                d / half * half.min_element() + Vec3::Y * 0.15,
-                color,
-                (p - centre).with_y(0.0).length() / half.x,
-            )
-        };
-        let first = mesh.vertices.len() as u32;
-        let n = SIDES as u32;
-        mesh.vertices.push(vertex(Vec3::Y));
-        for (ring, y) in [0.42f32, -0.40].into_iter().enumerate() {
-            for s in 0..SIDES {
-                let a = TAU * (s as f32 + 0.5 * ring as f32) / SIDES as f32;
-                let r = (1.0 - y * y).sqrt();
-                let mut v = vertex(Vec3::new(a.cos() * r, y, a.sin() * r));
-                // Fleckig wie die Teilkronen, statt glatt wie ein Ball.
-                v.ao *= if s % 2 == ring { 1.2 } else { 0.7 };
+        let widest = tips.iter().map(|t| t.0.with_y(0.0).length()).fold(1e-4, f32::max);
+        for (i, part) in split::<BODIES>(&tips).iter().enumerate().filter(|(_, p)| !p.is_empty()) {
+            let lo = part.iter().fold(Vec3::splat(f32::MAX), |a, t| a.min(t.0));
+            let hi = part.iter().fold(Vec3::splat(f32::MIN), |a, t| a.max(t.0));
+            let (centre, half) = ((lo + hi) * 0.5, ((hi - lo) * 0.5).max(Vec3::splat(1e-4)));
+            let color = part.iter().map(|t| t.1).sum::<Vec3>() / part.len() as f32;
+            let unit: Vec<Vec3> = part.iter().map(|t| (t.0 - centre) / half).collect();
+            let turn = Quat::from_rotation_y(0.5 + 2.4 * i as f32) * Quat::from_rotation_x(0.45 - 0.3 * i as f32);
+            let first = mesh.vertices.len() as u32;
+            for axis in [Vec3::Y, Vec3::X, Vec3::Z, -Vec3::X, -Vec3::Z, -Vec3::Y] {
+                let d = turn * axis;
+                let r = unit.iter().filter(|q| q.dot(d) > 0.82 * q.length()).map(|q| q.dot(d)).fold(0.45, f32::max);
+                let p = centre + d * half * (r * scale);
+                let mut v = self.shell_vertex(p, d + Vec3::Y * 0.15, color, p.with_y(0.0).length() / widest);
+                v.ao *= mix(0.45, 1.15, smooth(-0.8, 0.8, d.y));
                 mesh.vertices.push(v);
             }
-        }
-        mesh.vertices.push(vertex(-Vec3::Y));
-        let (up, down, nadir) = (first + 1, first + 1 + n, first + 1 + 2 * n);
-        for s in 0..n {
-            let t = (s + 1) % n;
-            mesh.indices.extend([first, up + t, up + s]);
-            mesh.indices.extend([up + s, up + t, down + s]);
-            mesh.indices.extend([up + t, down + t, down + s]);
-            mesh.indices.extend([down + s, down + t, nadir]);
+            for s in 0..4 {
+                let (a, b) = (first + 1 + s, first + 1 + (s + 1) % 4);
+                mesh.indices.extend([first, b, a, a, b, first + 5]);
+            }
         }
     }
+}
+
+/// Teilt die Laubspitzen in `N` räumliche Gruppen (k-Means mit
+/// weit auseinanderliegenden Startpunkten).
+fn split<const N: usize>(tips: &[(Vec3, Vec3)]) -> [Vec<(Vec3, Vec3)>; N] {
+    let mean = |t: &[(Vec3, Vec3)]| t.iter().map(|t| t.0).sum::<Vec3>() / t.len().max(1) as f32;
+    let mut seeds = [mean(tips); N];
+    for i in 0..N {
+        let far = |p: Vec3| seeds[..i.max(1)].iter().map(|s| s.distance(p)).fold(f32::MAX, f32::min);
+        seeds[i] = tips.iter().map(|t| t.0).max_by(|a, b| far(*a).total_cmp(&far(*b))).unwrap_or_default();
+    }
+    let mut parts = std::array::from_fn(|_| vec![]);
+    for _ in 0..6 {
+        parts = std::array::from_fn(|_| vec![]);
+        for t in tips {
+            let near = (0..N).min_by(|&a, &b| seeds[a].distance(t.0).total_cmp(&seeds[b].distance(t.0)));
+            parts[near.unwrap_or(0)].push(*t);
+        }
+        seeds = std::array::from_fn(|i| if parts[i].is_empty() { seeds[i] } else { mean(&parts[i]) });
+    }
+    parts
 }

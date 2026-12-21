@@ -1,10 +1,10 @@
 //! Bäume und Sträucher mit einer Krone aus Teilkronen.
 //!
-//! Drei Ebenen: Hauptast → Teilkrone → Büschel → Blätter. Die Lücken zwischen
-//! den Teilkronen sind die Durchblicke, die Büschel geben der Oberfläche
-//! Relief, und jede LOD-Stufe streicht einfach die unterste Ebene.
+//! Fünf Ebenen: Hauptast → Teilkrone → Büschel → Zweig → Blatt. Die Lücken
+//! zwischen den Teilkronen sind die Durchblicke, die Büschel geben der
+//! Oberfläche Relief, und jede LOD-Stufe streicht einfach die unterste Ebene.
 
-use crate::plan::{Blade, Plan, Shell, Tube, along, growth, mix, smooth, wind};
+use crate::plan::{Bark, Blade, KITE, Outline, Plan, RAGGED, SPIKY, Shell, Tube, along, growth, mix, smooth, wind};
 use crate::rng::Rng;
 use crate::species::Lobed;
 use glam::Vec3;
@@ -56,7 +56,7 @@ pub(crate) fn plan(s: &Lobed, mature_height: f32, age: f32, seed: u64) -> Plan {
             order: 0,
             phase: if s.stems == 1 { 0.0 } else { r.unit() },
             color: s.bark,
-            spots: s.spots,
+            bark: Bark { spots: s.spots, streaks: s.streaks, roots: if s.stems == 1 { 1.0 } else { 0.4 } },
         };
         for k in 0..11 {
             let t = k as f32 / 10.0;
@@ -67,8 +67,7 @@ pub(crate) fn plan(s: &Lobed, mature_height: f32, age: f32, seed: u64) -> Plan {
                 + lean * h * h
                 + Vec3::new((wave.0 + h * 7.0).sin(), 0.0, (wave.1 + h * 6.0).sin()) * (wave.2 * (h * 4.0).min(1.0));
             tube.points.push(p + Vec3::Y * y);
-            let flare = 1.0 + 0.45 * (-h * 34.0).exp();
-            tube.radii.push((trunk_r * (1.0 - 0.86 * (y.max(0.0) / top)).powf(1.1) * flare).max(0.002 * height));
+            tube.radii.push((trunk_r * (1.0 - 0.86 * (y.max(0.0) / top)).powf(1.1)).max(0.002 * height));
             tube.wind.push(wind(y, height, 0.0));
         }
         stems.push((az, top, foot));
@@ -119,12 +118,12 @@ pub(crate) fn plan(s: &Lobed, mature_height: f32, age: f32, seed: u64) -> Plan {
             .collect();
         limbs.push(Tube {
             wind: points.iter().map(|&p| wind(p.y, height, reach01(p))).collect(),
-            radii: vec![limb_r, limb_r * 0.78, limb_r * 0.55, limb_r * 0.32],
+            radii: vec![limb_r * 1.35, limb_r * 0.78, limb_r * 0.55, limb_r * 0.32],
             points,
             order: 1,
             phase,
             color: [s.bark[1], if dead { Vec3::splat(0.30) } else { s.bark[1] * 0.85 }],
-            spots: s.spots * 0.4,
+            bark: Bark { spots: s.spots * 0.4, ..Bark::default() },
         });
 
         let clumps = (s.clumps * r.range(0.85, 1.15) * mix(0.75, 1.0, ripe)).round() as usize;
@@ -152,7 +151,7 @@ pub(crate) fn plan(s: &Lobed, mature_height: f32, age: f32, seed: u64) -> Plan {
                 order: 2,
                 phase,
                 color: [s.bark[1] * 0.8, s.bark[1] * 0.7],
-                spots: 0.0,
+                bark: Bark::default(),
             });
             if dead {
                 continue;
@@ -176,64 +175,124 @@ pub(crate) fn plan(s: &Lobed, mature_height: f32, age: f32, seed: u64) -> Plan {
                 bend: bend_at(p + d * clump_r * 0.5),
                 shade: cap(d),
             });
-            // Je Büschel nur so viele Blätter, dass die nächsten Stufen eine
-            // echte Teilmenge davon sind.
-            let near = ((s.leaves + 3) / 6).max(2);
-            for l in 0..s.leaves {
-                let fresh = (tint + 0.30 + 0.25 * d.y + r.range(0.0, 0.45)).clamp(0.0, 1.0);
-                let (base_p, dir, up);
-                if s.needles {
-                    // Büschel: Strahlen aus der Mitte, unten ausgespart.
-                    let v = r.dir();
-                    dir = (v + d * 0.55 + Vec3::Y * 0.45).normalize_or(Vec3::Y);
-                    base_p = p + (r.dir() * Vec3::new(1.0, 0.45, 1.0)) * clump_r * 0.75 - dir * (clump_r * 0.15);
-                    up = dir.cross(r.dir()).normalize_or(Vec3::Y);
-                } else {
-                    // Schale: quer zur Auswärtsrichtung weit, längs dünn.
-                    let v = r.dir() * r.unit().sqrt();
-                    let flat_v = v - d * v.dot(d) * 0.55;
-                    base_p = p + flat_v * clump_r;
-                    let tang = (r.dir() + flat_v * 0.9).normalize_or(Vec3::X);
-                    let hang = -Vec3::Y * (s.weep + 0.12);
-                    dir = (tang + d * 0.45 + hang).normalize_or(Vec3::Y);
-                    let n = (d * 0.6 + Vec3::Y * 0.35 + r.dir() * 0.55).normalize_or(Vec3::Y);
-                    up = (n - dir * n.dot(dir)).normalize_or(Vec3::Y);
-                }
-                let size_l = r.range(0.75, 1.25) * leaf_scale;
-                let b = Blade {
-                    base: base_p,
-                    dir,
-                    up,
-                    len: s.leaf_len * size_l,
-                    width: s.leaf_width * size_l,
-                    droop: 0.12,
-                    bend: bend_at(base_p + dir * (s.leaf_len * size_l * 0.5)),
-                    color: s.leaf[0].lerp(s.leaf[1], fresh),
-                    wind: tip_wind,
-                    phase,
-                    shade: cap((d + (base_p - p) / clump_r * 0.6).normalize_or(d)),
-                    root_shade: if s.needles { 0.55 } else { 0.72 },
-                    leaf: 1.0,
-                };
+            let blade = |outline: Outline, base: Vec3, dir: Vec3, up: Vec3, len: f32, width: f32| Blade {
+                outline,
+                base,
+                dir,
+                up,
+                len,
+                width,
+                droop: 0.12,
+                bend: bend_at(base + dir * (len * 0.5)),
+                color: Vec3::ZERO,
+                wind: tip_wind,
+                phase,
+                shade: cap((d + (base - p) / clump_r * 0.6).normalize_or(d)),
+                root_shade: 0.72,
+                leaf: 1.0,
+            };
+            let color = |fresh: f32| s.leaf[0].lerp(s.leaf[1], fresh.clamp(0.0, 1.0));
+            // Dunkle Füllung im Inneren: schließt das Büschel und setzt die
+            // äußeren Zweige als helle Schicht davor ab.
+            for _ in 0..s.fill {
+                let up = (d + r.dir() * 0.7).normalize_or(d);
+                let dir = up.cross(r.dir()).normalize_or(Vec3::X);
+                let len = clump_r * r.range(0.85, 1.25);
+                let base = p - d * (clump_r * r.range(0.35, 0.75)) - dir * (len * 0.5);
+                let mut b = blade(if s.needles { SPIKY } else { RAGGED }, base, dir, up, len, len * 0.85);
+                b.color = color(tint);
+                b.shade *= 0.68;
                 blades[0].push(b);
-                if l < near {
-                    // Weniger, dafür größer, um die eigene Mitte gestreckt.
-                    let grow = (s.leaves as f32 / near as f32).sqrt();
-                    let wide = if s.needles { grow * 1.5 } else { grow };
-                    let len = b.len * grow.min(1.7);
-                    blades[1].push(Blade {
-                        len,
-                        width: b.width * wide,
-                        base: b.base - dir * ((len - b.len) * 0.5),
-                        ..b
-                    });
+            }
+            for _ in 0..s.twigs {
+                // Zweige liegen als Schale um das Büschel: quer zur
+                // Auswärtsrichtung weit, längs dünn.
+                let v = r.dir() * r.unit().sqrt();
+                let flat_v = v - d * v.dot(d) * 0.5;
+                let fresh = tint + 0.25 + 0.25 * d.y + r.range(0.0, 0.35);
+                let grow = r.range(0.8, 1.2) * leaf_scale;
+                let len = s.leaf_len * grow;
+                if s.needles {
+                    tuft(s, &mut r, p + flat_v * (clump_r * 0.95), d, len, &blade, &|x| color(fresh + x), &mut blades);
+                    continue;
                 }
+                let tang = (r.dir() + flat_v * 0.9).normalize_or(Vec3::X);
+                let axis = (tang + d * 0.45 - Vec3::Y * (s.weep + 0.12)).normalize_or(Vec3::Y);
+                let n = (d * 0.7 + Vec3::Y * 0.35 + r.dir() * 0.4).normalize_or(Vec3::Y);
+                let up = (n - axis * n.dot(axis)).normalize_or(Vec3::Y);
+                let side = axis.cross(up);
+                // Blätter wechselständig, das letzte steht an der Spitze.
+                let gap = len * 0.42;
+                let reach = gap * (s.leaves - 1) as f32;
+                let root = p + flat_v * (clump_r * 0.8) - axis * (reach * 0.5);
+                for l in 0..s.leaves {
+                    let t = l as f32 / (s.leaves - 1).max(1) as f32;
+                    let hand = if l % 2 == 0 { 1.0 } else { -1.0 } * if l + 1 == s.leaves { 0.15 } else { 1.0 };
+                    let dir = (axis * 0.75 + side * (0.8 * hand) - Vec3::Y * (0.15 + 0.3 * s.weep) + r.dir() * 0.25)
+                        .normalize_or(axis);
+                    let twist = (up + side * (0.35 * hand) + r.dir() * 0.45).normalize_or(up);
+                    let up = (twist - dir * twist.dot(dir)).normalize_or(up);
+                    let size = r.range(0.78, 1.2) * mix(1.05, 0.9, t);
+                    let base = root + axis * (gap * l as f32) - Vec3::Y * (s.weep * 0.15 * reach * t * t);
+                    let mut b = blade(s.outline, base, dir, up, len * size, s.leaf_width * grow * size);
+                    b.color = color(fresh + 0.25 * t + r.sym(0.14));
+                    blades[0].push(b);
+                }
+                // LOD1: der ganze Zweig als ein Blatt.
+                let long = reach + len * 0.9;
+                let mut b = blade(KITE, root, axis, up, long, (len * 1.1 + s.leaf_width * grow).min(long));
+                b.color = color(fresh + 0.12);
+                blades[1].push(b);
             }
         }
     }
     far_clumps(s, seed, &clump_list, &mut blades[2]);
     tubes.extend(limbs);
     Plan { height, tubes, blades, shell: Shell::Hull, opacity: s.opacity }
+}
+
+/// Nadelquirl am Zweigende: eine Bürste, deren Nadeln am Ansatz abstehen und
+/// zur Spitze hin anliegen. In LOD1 bleibt davon ein Blatt.
+#[allow(clippy::too_many_arguments)]
+fn tuft(
+    s: &Lobed,
+    r: &mut Rng,
+    at: Vec3,
+    out: Vec3,
+    len: f32,
+    blade: &dyn Fn(Outline, Vec3, Vec3, Vec3, f32, f32) -> Blade,
+    color: &dyn Fn(f32) -> Vec3,
+    blades: &mut [Vec<Blade>; 3],
+) {
+    let axis = (out * 0.55 + Vec3::Y * 0.65 + r.dir() * 0.55).normalize_or(Vec3::Y);
+    let u = axis.any_orthonormal_vector();
+    let v = axis.cross(u);
+    let spin = r.unit() * TAU;
+    for l in 0..s.leaves {
+        let t = (l as f32 + 0.5) / s.leaves as f32;
+        let a = spin + l as f32 * 2.399_963;
+        let ring = u * a.cos() + v * a.sin();
+        let (sin, cos) = mix(1.45, 0.15, t.powf(0.8)).sin_cos();
+        let dir = axis * cos + ring * sin;
+        let size = r.range(0.85, 1.15);
+        let base = at + axis * (len * 0.75 * t);
+        let mut b = blade(
+            Outline::Needle,
+            base,
+            dir,
+            axis.cross(dir).cross(dir).normalize_or(axis),
+            len * size,
+            s.leaf_width / s.leaf_len * len,
+        );
+        b.color = color(0.35 * t + r.sym(0.12));
+        b.root_shade = 0.45;
+        blades[0].push(b);
+    }
+    let mut b = blade(KITE, at - axis * (len * 0.1), axis, out, len * 1.7, len * 1.5);
+    b.up = (out - axis * out.dot(axis)).normalize_or(u);
+    b.color = color(0.18);
+    b.root_shade = 0.6;
+    blades[1].push(b);
 }
 
 /// Ansatz des Zweigs auf dem äußeren Drittel seines Hauptasts. `limbs` enthält
@@ -268,6 +327,7 @@ fn far_clumps(s: &Lobed, seed: u64, clumps: &[Clump], out: &mut Vec<Blade>) {
         let dir = (tang - d * tang.dot(d)).normalize_or(Vec3::X);
         let len = radius * 2.1 * grow;
         out.push(Blade {
+            outline: KITE,
             base: p - dir * (len * 0.5) + d * (radius * 0.2),
             dir,
             up: d,

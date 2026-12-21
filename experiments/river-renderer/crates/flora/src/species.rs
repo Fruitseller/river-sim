@@ -1,7 +1,19 @@
 //! Artentabelle. Alle Längen sind Anteile der jeweiligen Baumhöhe, wenn nicht
 //! anders vermerkt; Farben sind lineare Albedo.
 
+use crate::plan::Outline;
 use glam::Vec3;
+
+// Blattumrisse, rechte und linke Randpunkte (längs, quer).
+/// Oval (Buche, Erle): links ein Punkt weniger, das fällt am gekippten Blatt
+/// nicht auf.
+const OVAL: Outline = Outline::Leaf(&[(0.26, 0.85), (0.68, 0.80)], &[(0.46, 1.0)]);
+/// Rautenförmig, unten am breitesten (Birke, Pappel).
+const RHOMB: Outline = Outline::Leaf(&[(0.34, 1.0)], &[(0.34, 1.0)]);
+/// Lanzettlich (Weide).
+const LANCE: Outline = Outline::Leaf(&[(0.38, 1.0)], &[(0.38, 1.0)]);
+/// Drei angedeutete Lappen (Bergahorn).
+const LOBES: Outline = Outline::Leaf(&[(0.46, 1.0), (0.62, 0.55)], &[(0.46, 1.0), (0.62, 0.55)]);
 
 /// Baum- und Straucharten.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -98,12 +110,15 @@ pub(crate) struct Whorled {
     pub needle: f32,
     /// Länge der hängenden Zweige je Zweiglänge.
     pub hang: f32,
+    /// Storchennest: im Alter wachsen die obersten Äste statt des Leittriebs.
+    pub nest: f32,
     /// Abstand der Zweige am Ast.
     pub spacing: f32,
     pub opacity: f32,
     pub trunk: f32,
     pub leaf: [Vec3; 2],
     pub bark: [Vec3; 2],
+    pub streaks: f32,
 }
 
 /// Krone aus Teilkronen: jeder Hauptast zielt auf ein Laub-Ellipsoid.
@@ -123,7 +138,12 @@ pub(crate) struct Lobed {
     pub stems: usize,
     pub spread: f32,
     pub clumps: f32,
+    /// Dunkle Füllblätter, Zweige und Blätter je Zweig in einem Büschel; bei
+    /// Kiefern sind es Quirle und Nadeln.
+    pub fill: usize,
+    pub twigs: usize,
     pub leaves: usize,
+    pub outline: Outline,
     /// Büschelradius je Teilkronenradius.
     pub clump: f32,
     pub leaf_len: f32,
@@ -137,6 +157,8 @@ pub(crate) struct Lobed {
     pub leaf: [Vec3; 2],
     pub bark: [Vec3; 2],
     pub spots: f32,
+    /// Kontrast der Borkenrisse.
+    pub streaks: f32,
 }
 
 pub(crate) enum Form {
@@ -148,21 +170,23 @@ pub(crate) enum Form {
 pub(crate) fn form(species: Species) -> Form {
     let spruce = Whorled {
         radius: 0.25,
-        taper: 0.72,
-        whorls: 16.0,
+        taper: 0.88,
+        whorls: 17.0,
         branches: 6.0,
         base: [0.02, 0.09],
-        slope: [0.75, -0.12],
-        sag: 0.30,
-        tip_up: 0.16,
+        slope: [0.80, -0.22],
+        sag: 0.34,
+        tip_up: 0.26,
         frond: 0.42,
         needle: 0.42,
-        hang: 0.95,
+        hang: 1.35,
+        nest: 0.0,
         spacing: 0.018,
         opacity: 2.2,
         trunk: 0.0125,
         leaf: [srgb(30, 48, 28), srgb(72, 94, 46)],
         bark: [srgb(88, 72, 60), srgb(104, 84, 68)],
+        streaks: 0.60,
     };
     let beech = Lobed {
         radius: [0.30, 0.43],
@@ -174,11 +198,14 @@ pub(crate) fn form(species: Species) -> Form {
         flat: [0.95, 0.80],
         stems: 1,
         spread: 0.0,
-        clumps: 10.0,
-        leaves: 18,
-        clump: 0.46,
+        clumps: 9.0,
+        fill: 1,
+        twigs: 3,
+        leaves: 4,
+        outline: OVAL,
+        clump: 0.48,
         leaf_len: 0.041,
-        leaf_width: 0.031,
+        leaf_width: 0.027,
         weep: 0.1,
         needles: false,
         opacity: 3.4,
@@ -186,21 +213,23 @@ pub(crate) fn form(species: Species) -> Form {
         leaf: [srgb(48, 72, 28), srgb(104, 126, 50)],
         bark: [srgb(122, 116, 106), srgb(134, 128, 116)],
         spots: 0.0,
+        streaks: 0.08,
     };
     match species {
         Species::Spruce => Form::Whorled(spruce),
         Species::Fir => Form::Whorled(Whorled {
             radius: 0.19,
             taper: 0.48,
-            whorls: 18.0,
+            whorls: 15.0,
             branches: 6.0,
             base: [0.02, 0.14],
-            slope: [0.55, 0.02],
-            sag: 0.10,
+            slope: [0.45, 0.04],
+            sag: 0.06,
             tip_up: 0.04,
-            frond: 0.52,
+            frond: 0.60,
             needle: 0.44,
-            hang: 0.55,
+            hang: 0.22,
+            nest: 1.0,
             leaf: [srgb(28, 49, 34), srgb(66, 92, 60)],
             bark: [srgb(116, 110, 102), srgb(126, 118, 108)],
             ..spruce
@@ -232,15 +261,19 @@ pub(crate) fn form(species: Species) -> Form {
             lobe: 0.125,
             flat: [0.75, 0.42],
             clumps: 11.0,
-            leaves: 26,
+            fill: 1,
+            twigs: 3,
+            leaves: 15,
+            outline: Outline::Needle,
             clump: 0.42,
-            leaf_len: 0.038,
-            leaf_width: 0.0095,
+            leaf_len: 0.034,
+            leaf_width: 0.0052,
             needles: true,
             opacity: 3.4,
             trunk: 0.018,
             leaf: [srgb(40, 58, 38), srgb(88, 104, 64)],
-            bark: [srgb(104, 82, 66), srgb(184, 112, 62)],
+            bark: [srgb(104, 82, 66), srgb(164, 104, 68)],
+            streaks: 0.60,
             ..beech
         }),
         Species::MountainPine => Form::Lobed(Lobed {
@@ -254,15 +287,19 @@ pub(crate) fn form(species: Species) -> Form {
             stems: 6,
             spread: 0.85,
             clumps: 8.0,
-            leaves: 22,
+            fill: 1,
+            twigs: 3,
+            leaves: 13,
+            outline: Outline::Needle,
             clump: 0.56,
-            leaf_len: 0.1,
-            leaf_width: 0.030,
+            leaf_len: 0.088,
+            leaf_width: 0.016,
             needles: true,
             opacity: 3.4,
             trunk: 0.020,
             leaf: [srgb(32, 50, 28), srgb(78, 96, 48)],
             bark: [srgb(92, 74, 60), srgb(110, 88, 70)],
+            streaks: 0.50,
             ..beech
         }),
         Species::Birch => Form::Lobed(Lobed {
@@ -274,10 +311,13 @@ pub(crate) fn form(species: Species) -> Form {
             lobe: 0.105,
             flat: [1.15, 1.25],
             clumps: 8.0,
-            leaves: 20,
+            fill: 1,
+            twigs: 3,
+            leaves: 6,
+            outline: RHOMB,
             clump: 0.44,
-            leaf_len: 0.027,
-            leaf_width: 0.019,
+            leaf_len: 0.024,
+            leaf_width: 0.017,
             weep: 0.75,
             opacity: 2.2,
             trunk: 0.013,
@@ -297,15 +337,19 @@ pub(crate) fn form(species: Species) -> Form {
             stems: 5,
             spread: 0.62,
             clumps: 9.0,
-            leaves: 22,
+            fill: 0,
+            twigs: 4,
+            leaves: 5,
+            outline: LANCE,
             clump: 0.46,
-            leaf_len: 0.075,
-            leaf_width: 0.022,
+            leaf_len: 0.066,
+            leaf_width: 0.015,
             weep: 0.45,
             opacity: 2.6,
             trunk: 0.018,
             leaf: [srgb(88, 106, 70), srgb(140, 152, 112)],
             bark: [srgb(110, 98, 76), srgb(134, 122, 84)],
+            streaks: 0.60,
             ..beech
         }),
         Species::Alder => Form::Lobed(Lobed {
@@ -317,13 +361,17 @@ pub(crate) fn form(species: Species) -> Form {
             lobe: 0.115,
             flat: [0.80, 0.75],
             clumps: 9.0,
-            leaves: 19,
-            leaf_len: 0.031,
-            leaf_width: 0.025,
+            fill: 1,
+            twigs: 3,
+            leaves: 4,
+            outline: OVAL,
+            leaf_len: 0.029,
+            leaf_width: 0.023,
             opacity: 3.4,
             trunk: 0.016,
             leaf: [srgb(34, 60, 30), srgb(70, 98, 46)],
             bark: [srgb(76, 66, 58), srgb(90, 80, 68)],
+            streaks: 0.50,
             ..beech
         }),
         Species::Poplar => Form::Lobed(Lobed {
@@ -335,14 +383,18 @@ pub(crate) fn form(species: Species) -> Form {
             lobe: 0.085,
             flat: [1.7, 1.75],
             clumps: 8.0,
-            leaves: 19,
-            leaf_len: 0.027,
+            fill: 1,
+            twigs: 3,
+            leaves: 5,
+            outline: RHOMB,
+            leaf_len: 0.025,
             leaf_width: 0.021,
             weep: -0.5,
             opacity: 3.0,
             trunk: 0.018,
             leaf: [srgb(70, 94, 44), srgb(122, 140, 76)],
             bark: [srgb(118, 110, 96), srgb(138, 132, 114)],
+            streaks: 0.60,
             ..beech
         }),
         Species::Beech => Form::Lobed(beech),
@@ -355,14 +407,18 @@ pub(crate) fn form(species: Species) -> Form {
             lobe: 0.175,
             flat: [0.75, 0.62],
             clumps: 14.0,
-            leaves: 20,
+            fill: 1,
+            twigs: 3,
+            leaves: 3,
+            outline: LOBES,
             clump: 0.42,
-            leaf_len: 0.04,
-            leaf_width: 0.034,
+            leaf_len: 0.042,
+            leaf_width: 0.042,
             opacity: 3.2,
             trunk: 0.025,
             leaf: [srgb(78, 96, 30), srgb(138, 142, 54)],
             bark: [srgb(112, 98, 82), srgb(126, 112, 94)],
+            streaks: 0.40,
             ..beech
         }),
         Species::Shrub => Form::Lobed(Lobed {
@@ -376,13 +432,17 @@ pub(crate) fn form(species: Species) -> Form {
             stems: 6,
             spread: 0.6,
             clumps: 9.0,
-            leaves: 18,
-            leaf_len: 0.085,
-            leaf_width: 0.058,
+            fill: 1,
+            twigs: 3,
+            leaves: 4,
+            outline: OVAL,
+            leaf_len: 0.075,
+            leaf_width: 0.048,
             opacity: 3.0,
             trunk: 0.015,
             leaf: [srgb(62, 82, 36), srgb(112, 124, 58)],
             bark: [srgb(104, 88, 70), srgb(118, 102, 80)],
+            streaks: 0.30,
             ..beech
         }),
         Species::Snag => Form::Snag,
