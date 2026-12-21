@@ -28,7 +28,7 @@ const vec2 EXPOSURE_DIRS[6] = vec2[](vec2(1.0, 0.0), vec2(0.5, 0.8660254), vec2(
 const float SURF_WIDTH = 1.2;
 const float SWASH_WIDTH = 0.05;
 // Wasser: Extinktion je Welteinheit Lichtweg (R, G, B) und Eigenfarbe.
-const vec3 SEA_EXTINCTION = vec3(3.0, 0.60, 0.42);
+const vec3 SEA_EXTINCTION = vec3(4.6, 0.72, 0.42);
 const vec3 SEA_BODY = vec3(0.005, 0.034, 0.058);
 const vec3 SEA_SHALLOW_TINT = vec3(0.020, 0.200, 0.235);
 const vec3 BED_SAND = vec3(0.64, 0.60, 0.44);
@@ -214,7 +214,7 @@ OceanSurface ocean_coast(vec2 p, float h_shelf, float footprint, OceanDerivs od,
 	float lost;
 	vec2 wind_grad = sea_wind_grad(p, footprint, t, lost);
 	// Im Schutz der Küste kleinere Windsee (Lee, Brandungszone).
-	wind_grad *= mix(0.55, 1.0, smoothstep(0.0, 2.5, d));
+	wind_grad *= mix(0.85, 1.0, smoothstep(0.0, 1.0, d));
 	vec2 grad = wind_grad + swell_grad;
 
 	// --- Brandung -----------------------------------------------------------
@@ -255,7 +255,7 @@ OceanSurface ocean_coast(vec2 p, float h_shelf, float footprint, OceanDerivs od,
 	// die Küste liest sich als Höhenlinie. Je Kamm und Ort eigenes Rauschen;
 	// in der Mitte eines Abschnitts ist die Walze am breitesten.
 	float dash_n = noise2(p * 1.9 + vec2(floor(phase) * 3.17, 1.0));
-	float dash = smoothstep(0.42, 0.62, dash_n);
+	float dash = smoothstep(0.38, 0.58, dash_n);
 	float line_w = max(0.06, fw_ph * (1.0 + 4.0 * smoothstep(0.5, 0.95, dash_n)));
 	// Weiß an der Front, nach hinten auslaufend (Schaum hinter der Walze).
 	float crest_line = clamp(1.4 * exp(-behind / line_w) - 0.15, 0.0, 1.0) * edge * dash
