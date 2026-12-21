@@ -140,6 +140,11 @@ uniform bool landscape_v2 = true;
 // Schnee nach Neigung, Wind und Felsrelief. `RS_ROCK=0` (Main.gd) zeigt den
 // Stand davor (A/B im selben Build).
 uniform bool rock_v2 = true;
+// #341 Fels als Geometrie: die Verfeinerung formt Pfeiler, Stufen und Absätze
+// (shaders/amplify/crag_form.glsl); das Wandbild zeigt Bänke dann nur, wo
+// die Form sie zeigt, unregelmäßig und nicht im Verband (`rock_wall`).
+// Main.gd setzt es mit der Felsform; `RS_CRAGS=0` zeigt das Raster von E3.
+uniform bool rock_crags = false;
 // Landschaftsentwurf (#341, scripts/LookPreset.gd, Main.gd setzt sie):
 // Umverteilung von Fels und Schutt (`look_rock` > 0 kahlere Hänge, < 0 Fels
 // tritt hinter Bewuchs zurück), Schnee tiefer und in die Rinnen
@@ -389,8 +394,10 @@ vec4 relief_sample(vec2 uv, float lod) {
 // liest die feine Fläche feiner. Negativ = die globale Stufe des Netzes.
 instance uniform float tile_lod = -1.0;
 // Tiefe der Schürze (Welteinheiten): über dem größten Höhenunterschied
-// zweier Mip-Stufen der Verschiebung an einer Kachelgrenze.
-const float TILE_SKIRT_DEPTH = 0.6;
+// zweier Mip-Stufen der Verschiebung an einer Kachelgrenze. Mit Felsform
+// (#341) gemessen auf Seed 1337, Jahr 20.000, entlang jeder 64. Zeile:
+// Stufe 0|1 höchstens 0,36, 1|2 0,46, 0|2 0,62 (vorher 0,6).
+const float TILE_SKIRT_DEPTH = 0.8;
 
 float relief_lift(vec2 uv) {
 	if (!relief_enabled) {
@@ -740,8 +747,29 @@ const vec2 SNOW_WIND = vec2(0.8, 0.6);
 // Höhe (Welteinheiten), `px` Pixelgröße, `wall` Anteil der Wandprojektionen.
 // Gibt den Tonfaktor (um 1) zurück, `bump` bekommt Fuge und Blockkippung,
 // `hgt` (Höhe des Scans) die Fugen als Senken.
-vec3 rock_wall(vec2 wp, float h, float px, float px_xz, float wall, inout vec3 bump, inout float hgt) {
+//
+// Mit Felsform (`rock_crags`, #341): im Nahbild las das gleichmäßige Raster
+// aus Bänken und je Bank versetzten Blöcken als Mauerwerk (Bewerter E3 gegen
+// E1). Dann laufen die Bänke ungleich mächtig (0,6- bis 3-fach) mit
+// wandernden, unterbrochenen Fugen, die Klüfte gehen durch ein ganzes Paket
+// (nicht im Verband), und Bänke zeichnen sich nur in der Steilstufe eines
+// Pakets voll ab, an derselben Stelle wie die Stufe der Verfeinerung (`hs`
+// Sim-Höhe in Welteinheiten, wie dort). Auf Absätzen, Rücken und Platten
+// bleibt nur ein Hauch.
+vec3 rock_wall(vec2 wp, float h, float hs, float px, float px_xz, float wall, inout vec3 bump, inout float hgt) {
 	float s = geo_strata(wp, h);
+	float shown = 1.0;
+	float broken = 1.0;
+	float layer_mix = 0.0;
+	float member_raw = floor(s * GEO_BED / GEO_MEMBER);
+	if (rock_crags) {
+		s += (geo_noise(vec2(s * 0.45, 2.3)) - 0.5) * 1.0
+		   + (geo_noise(wp * 4.0 + vec2(0.0, s * 0.3)) - 0.5) * 0.35;
+		float mf = fract(geo_strata(wp, hs) * GEO_BED / GEO_MEMBER);
+		float riser = smoothstep(0.62, 0.74, mf) * (1.0 - smoothstep(0.97, 1.0, mf));
+		shown = mix(0.12, 1.0, riser) * mix(0.3, 1.0, wall);
+		layer_mix = 1.0;
+	}
 	float bed = floor(s);
 	float f = s - bed;
 	float fw = px / GEO_BED;
@@ -751,8 +779,14 @@ vec3 rock_wall(vec2 wp, float h, float px, float px_xz, float wall, inout vec3 b
 	vec3 tone = mix(vec3(0.72, 0.70, 0.67), vec3(1.18, 1.18, 1.19), hard)
 	          * (0.88 + 0.24 * geo_hash(vec2(bed, 5.0)));
 	tone = mix(vec3(0.97), tone, mix(0.55, 1.0, bed_detail));
-	// Klüfte: Blöcke je Bank, jeder mit eigenem Ton und eigener Kippung.
-	vec4 blk = geo_blocks(wp, GEO_JOINT, bed);
+	tone = mix(vec3(1.0), tone, mix(1.0, mix(0.35, 1.0, shown), layer_mix));
+	// Klüfte: Blöcke je Bank (mit Felsform je Paket), jeder mit eigenem Ton
+	// und eigener Kippung.
+	float layer = mix(bed, member_raw + 211.0, layer_mix);
+	if (rock_crags) {
+		broken = smoothstep(0.3, 0.6, geo_noise(wp * 2.6 + vec2(bed * 1.3, 0.7)));
+	}
+	vec4 blk = geo_blocks(wp, GEO_JOINT, layer);
 	float jw = px / GEO_JOINT;
 	// Blöcke auf allem Fels: an Wänden je Bank versetzt, auf Rücken und
 	// Platten als Kluftkörper, die die Fläche in Felsplatten zerlegen.
@@ -767,7 +801,8 @@ vec3 rock_wall(vec2 wp, float h, float px, float px_xz, float wall, inout vec3 b
 	// nur Klüfte (sonst läge über jeder Wand dasselbe feine Linienraster).
 	float member = floor(bed * GEO_BED / GEO_MEMBER + geo_hash(vec2(3.3, 1.7)));
 	float bedded = smoothstep(0.3, 0.5, geo_hash(vec2(member, 17.0)));
-	float seam = smoothstep(1.0 - 0.05 - fw, 1.0, f) * bed_detail * wall * mix(0.25, 1.0, bedded);
+	float seam = smoothstep(1.0 - 0.05 - fw, 1.0, f) * bed_detail * wall * mix(0.25, 1.0, bedded)
+	           * shown * broken;
 	// Wasserstreifen: hängen unter den Bänken, Muster nur aus der Aufsicht
 	// (an der Wand also senkrecht), Länge je Block.
 	float sn = geo_noise(wp * 26.0 + vec2(bed * 1.7, 0.0)) * 0.65 + geo_noise(wp * 71.0) * 0.35;
@@ -785,7 +820,7 @@ vec3 rock_wall(vec2 wp, float h, float px, float px_xz, float wall, inout vec3 b
 	tone *= mix(vec3(1.0), vec3(1.10, 0.97, 0.80), smoothstep(0.62, 0.82, w1 * 0.7 + w2 * 0.3) * 0.8);
 	tone *= mix(vec3(1.0), vec3(0.80, 0.86, 0.80), smoothstep(0.55, 0.8, w2) * (1.0 - hard) * 0.7);
 	// Form: Fuge als Stufe (Unterkante im Schatten), Blöcke leicht gekippt.
-	vec2 kip = vec2(geo_hash(vec2(blk.y * 91.0, bed)), geo_hash(vec2(bed, blk.y * 53.0))) - 0.5;
+	vec2 kip = vec2(geo_hash(vec2(blk.y * 91.0, layer)), geo_hash(vec2(layer, blk.y * 53.0))) - 0.5;
 	bump += vec3(kip.x, 0.0, kip.y) * mix(0.55, 1.1, 1.0 - wall) * blk_detail - vec3(0.0, seam * 0.9, 0.0);
 	hgt = mix(hgt, 0.0, max(seam, joint) * 0.8);
 	// Feine Klüftung auf allem Fels, auch auf Platten und Rücken: facettierte
@@ -1231,7 +1266,8 @@ void fragment() {
 			float wall = 1.0 - sw.y;
 			if (rock_v2) {
 				rock_bump *= SCAN_ROCK_NORMAL;
-				rock_struct = rock_wall(wp, material_pos.y, px_mat, px_wp, smoothstep(0.1, 0.6, wall), struct_bump, rock_h);
+				rock_struct = rock_wall(wp, material_pos.y, hval * hscale, px_mat, px_wp, smoothstep(0.1, 0.6, wall),
+				                        struct_bump, rock_h);
 				rock_scan *= rock_struct;
 				rock_bump += struct_bump;
 			} else {
