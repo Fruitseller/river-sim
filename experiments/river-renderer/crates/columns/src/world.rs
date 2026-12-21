@@ -287,14 +287,22 @@ impl RiverRaster {
         }
     }
 
-    fn finish(self, out: &mut World) {
+    fn finish(mut self, out: &mut World) {
         let h = self.h;
         let step = 2.0 * out.d;
+        // Die Querprofile stehen 4 Texel auseinander und wechseln die Uferlage
+        // sprunghaft: längs geglättet, sonst wird die Uferlinie ein Sägeblatt.
+        let mask: Vec<bool> = self.weight.iter().map(|w| *w > 0.0).collect();
+        for (l, w) in self.level.iter_mut().zip(&self.weight) {
+            *l /= w.max(1e-9);
+        }
+        for f in [&mut self.shore, &mut self.level, &mut self.bed, &mut self.gravel] {
+            smooth(h, f, &mask, 4);
+        }
         let near = nearest(h, |k| self.weight[k] > 0.0);
         // Ein Ring über den Korridor hinaus, damit bilineares Lesen am Rand nie
         // einen leeren Texel einmischt.
-        let level: Vec<f32> =
-            (0..h * h).map(|k| if self.weight[k] > 0.0 { self.level[k] / self.weight[k] } else { DRY }).collect();
+        let level: Vec<f32> = (0..h * h).map(|k| if mask[k] { self.level[k] } else { DRY }).collect();
         let ring = |k: usize| -> Option<(f32, f32, f32)> {
             let (i, j) = (k % h, k / h);
             let (mut b, mut l, mut s, mut n) = (0.0, 0.0, 0.0, 0.0);
@@ -343,6 +351,31 @@ impl RiverRaster {
                     out.river_b[4 * k + c] = self.run[k][c] / self.run_w[k];
                 }
             }
+        }
+    }
+}
+
+/// Kasten-Glättung (3×3, `rounds`-mal) nur über maskierte Texel.
+fn smooth(h: usize, v: &mut [f32], mask: &[bool], rounds: usize) {
+    let cells: Vec<usize> = (0..h * h).filter(|&k| mask[k]).collect();
+    let mut next = vec![0.0; cells.len()];
+    for _ in 0..rounds {
+        for (n, &k) in next.iter_mut().zip(&cells) {
+            let (i, j) = (k % h, k / h);
+            let (mut s, mut w) = (0.0, 0.0);
+            for y in j.saturating_sub(1)..=(j + 1).min(h - 1) {
+                for x in i.saturating_sub(1)..=(i + 1).min(h - 1) {
+                    let q = y * h + x;
+                    if mask[q] {
+                        s += v[q];
+                        w += 1.0;
+                    }
+                }
+            }
+            *n = s / w;
+        }
+        for (n, &k) in next.iter().zip(&cells) {
+            v[k] = *n;
         }
     }
 }
@@ -430,8 +463,10 @@ fn carve_raster_water(n: usize, base: &mut [f32], filled: &mut [f32], raster: &[
     }
 }
 
-/// Seen und Meer: Spiegel je Zelle, eine Zelle über die Uferlinie hinaus,
-/// damit die Uferlinie aus Bett ∩ Spiegel entsteht und nicht am Zellrand.
+/// So viele Zellen reicht das Spiegelfeld über die Uferlinie hinaus.
+const SHORE_RINGS: usize = 2;
+
+/// Seen und Meer: Spiegel je Zelle, etwas über die Uferlinie hinaus, damit die Uferlinie aus Bett ∩ Spiegel entsteht und nicht am Zellrand.
 fn still_water(n: usize, base: &[f32], filled: &[f32], sea: f32) -> Vec<f32> {
     let mut own = vec![DRY; n * n];
     for k in 0..n * n {
@@ -441,30 +476,27 @@ fn still_water(n: usize, base: &[f32], filled: &[f32], sea: f32) -> Vec<f32> {
             own[k] = filled[k];
         }
     }
-    let mut out = own.clone();
-    for j in 0..n {
-        for i in 0..n {
-            let k = j * n + i;
-            if own[k] > DRY {
+    for _ in 0..SHORE_RINGS {
+        let prev = own.clone();
+        for k in 0..n * n {
+            if prev[k] > DRY {
                 continue;
             }
+            let (i, j) = (k % n, k / n);
             let mut best = DRY;
-            for dj in -1i32..=1 {
-                for di in -1i32..=1 {
-                    let (a, b) = (i as i32 + di, j as i32 + dj);
-                    if a >= 0 && b >= 0 && a < n as i32 && b < n as i32 {
-                        best = best.max(own[b as usize * n + a as usize]);
-                    }
+            for b in j.saturating_sub(1)..=(j + 1).min(n - 1) {
+                for a in i.saturating_sub(1)..=(i + 1).min(n - 1) {
+                    best = best.max(prev[b * n + a]);
                 }
             }
             if best > DRY {
                 // Am Auslass liegt der Nachbar tiefer: Spiegel folgt dem Bett,
                 // sonst stünde eine Wasserwand am Zellrand.
-                out[k] = best.min(base[k] + 0.01);
+                own[k] = best.min(base[k] + 0.01);
             }
         }
     }
-    out
+    own
 }
 
 /// Dreieck auf ein h×h-Raster; `v[..2]` sind Texelkoordinaten, der Rest wird
@@ -538,7 +570,7 @@ mod tests {
     }
 
     #[test]
-    fn still_water_reaches_one_cell_past_shore_without_walls() {
+    fn still_water_reaches_past_shore_without_walls() {
         // Zeile: Meer, Land knapp über dem Meer, Land hoch; See mit tiefem Auslass.
         let n = 4;
         let base = [
@@ -552,7 +584,8 @@ mod tests {
         let s = still_water(n, &base, &filled, 1.0);
         assert_eq!(s[0], 1.0);
         assert_eq!(s[1], 1.0);
-        assert_eq!(s[2], DRY);
+        assert_eq!(s[2], 1.0);
+        assert_eq!(s[3], DRY);
         assert_eq!(s[13], 5.5);
         assert!((s[14] - 4.01).abs() < 1e-5, "Auslass folgt dem Bett: {}", s[14]);
     }

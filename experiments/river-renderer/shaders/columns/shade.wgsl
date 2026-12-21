@@ -49,5 +49,5 @@ fn shade(@builtin(global_invocation_id) g: vec3u) {
         far = mix(textureLoad(leaves_t, g.xy, 0).x, far, lv.a);
     }
     c = through_air(c, F.pos, rd, far, ign(vec2f(g.xy), F.index));
-    textureStore(out_hdr, g.xy, vec4f(c, 1.0));
+    textureStore(out_hdr, g.xy, vec4f(c, min(far, 6e4)));
 }

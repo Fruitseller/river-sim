@@ -27,6 +27,8 @@ pub const PARAMS: &[(&str, f32, &str)] = &[
     ("shell", 1.0, "Weite der Felsschale (Überhänge), 0 = aus"),
     ("karis", 1.0, "Helligkeitsgewicht beim Mitteln (0 für Messungen)"),
     ("ref_bounces", 5.0, "Reflexionen der Referenz"),
+    ("taa_alpha", 0.08, "Anteil des neuen Bilds im Zeitfilter"),
+    ("taa_clip", 1.25, "Grenze der Vorgeschichte in Streuungen"),
     ("iter_scale", 160.0, "Iterationen bei Rot in der Heatmap"),
 ];
 

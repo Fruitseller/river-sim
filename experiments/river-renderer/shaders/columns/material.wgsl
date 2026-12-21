@@ -121,6 +121,8 @@ fn material(p: vec3f, uv: vec2f, lod: f32, n: vec3f) -> Mat {
     // Nasser Saum über dem Spiegel und alles darunter.
     var wet = 0.0;
     if (wl > -50.0) { wet = 1.0 - smoothstep(0.004, 0.035, above + 0.02 * (m.x - 0.5)); }
+    // Am Fluss nach dem Uferabstand: der ist stetig, das Spiegelfeld endet am Raster.
+    if (ra.z > 0.02) { wet = smoothstep(0.075, 0.015, shore + 0.05 * (m.x - 0.5)); }
     c *= mix(1.0, 0.50, wet);
     // Unter Wasser Algenbelag, je tiefer desto dichter.
     if (wl > -50.0) { c = mix(c, vec3f(0.060, 0.064, 0.036), smoothstep(-0.01, -0.12, above) * (1.0 - sea_near) * 0.6); }

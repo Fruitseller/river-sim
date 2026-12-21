@@ -89,7 +89,7 @@ impl Camera {
     }
 
     /// Nur für Bewegungsvektoren, daher Tiefe egal.
-    fn view_proj(&self, aspect: f32) -> Mat4 {
+    pub fn view_proj(&self, aspect: f32) -> Mat4 {
         let f = 1.0 / (self.fov_y * 0.5).tan();
         Mat4::from_cols(
             Vec4::new(f / aspect, 0.0, 0.0, 0.0),
@@ -110,6 +110,7 @@ pub struct Renderer {
     world_u: WorldU,
     frame: u32,
     prev: Option<(Mat4, Vec3)>,
+    temporal: bool,
 }
 
 fn groups(size: [u32; 2]) -> [u32; 3] {
@@ -156,6 +157,7 @@ impl Renderer {
             world_u,
             frame: 0,
             prev: None,
+            temporal: false,
         };
         r.static_resources(&world, &scene.buffer("color")?.bytes);
         r.frame_targets();
@@ -480,6 +482,13 @@ impl Renderer {
         self.draw(cam, time, false);
     }
 
+    /// Ein Bild einer Kamerafahrt: Zeitfilter mit Reprojektion.
+    pub fn moving(&mut self, cam: &Camera, time: f32) {
+        self.temporal = true;
+        self.draw(cam, time, false);
+        self.temporal = false;
+    }
+
     /// Eine Probe je Pixel der Referenz, gemittelt mit den vorigen.
     pub fn reference(&mut self, cam: &Camera) {
         self.draw(cam, 0.0, true);
@@ -520,7 +529,7 @@ impl Renderer {
                 self.run(&mut enc, "canopy_view", &[], g);
                 self.run(&mut enc, "shade", &[], g);
             }
-            self.run(&mut enc, "accumulate", &[], g);
+            self.run(&mut enc, if self.temporal { "taa" } else { "accumulate" }, &[], g);
             let next = self.res.tex.remove("next").expect("next");
             let old = self.res.tex.insert("acc".into(), next).expect("acc");
             self.res.tex.insert("next".into(), old);
@@ -545,6 +554,12 @@ impl Renderer {
         raw.as_chunks::<4>().0.iter().map(|p| [0, 1, 2].map(|k| p[k] / p[3].max(1e-6))).collect()
     }
 
+    /// Entfernung je Pixel des letzten Bilds (Laub, Wasser und Boden gemischt).
+    pub fn distance(&self) -> Vec<f32> {
+        let raw: Vec<u16> = bytemuck::pod_collect_to_vec(&self.gpu.read(&self.res.tex["hdr"]));
+        raw.as_chunks::<4>().0.iter().map(|p| half_to_f32(p[3])).collect()
+    }
+
     /// Schicht je Pixel des letzten Bilds (`BED`, `WATER`, `ROCK`, `LEAF`).
     pub fn layers(&self) -> Vec<u8> {
         let raw: Vec<f32> = bytemuck::pod_collect_to_vec(&self.gpu.read(&self.res.tex["ghit"]));
@@ -555,6 +570,15 @@ impl Renderer {
     pub fn iterations(&self) -> Vec<f32> {
         let raw: Vec<f32> = bytemuck::pod_collect_to_vec(&self.gpu.read(&self.res.tex["ghit"]));
         raw.as_chunks::<4>().0.iter().map(|p| p[2]).collect()
+    }
+}
+
+fn half_to_f32(h: u16) -> f32 {
+    let (e, m) = ((h >> 10) & 31, (h & 1023) as f32);
+    match e {
+        0 => m * 2f32.powi(-24),
+        31 => f32::INFINITY,
+        _ => (1.0 + m / 1024.0) * 2f32.powi(e as i32 - 15),
     }
 }
 

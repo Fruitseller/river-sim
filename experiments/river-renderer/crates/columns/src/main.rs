@@ -1,5 +1,6 @@
 //! `rc`: die Säulenwelt. Befehle s. `USAGE`.
 
+mod flight;
 mod gpu;
 mod params;
 mod render;
@@ -20,6 +21,7 @@ use crate::render::{Camera, Renderer};
 const USAGE: &str = "\
 rc shot  <export> --out bild.png [--size BxH] [--frames N]
 rc bench <export> [--size BxH] [--frames N]
+rc flight <export> --out ordner/ [--frames N] [--size BxH]   Kamerafahrt mit Zeitfilter, Flimmermaß
 rc reference <export> --out ordner/ [--spp N] [--size BxH]   Pfadverfolger, Atlasbild, Differenz, Fehlermaß
 Allgemein: --cam x,y,z,zx,zy,zz (Auge, Ziel statt Export-Kamera), --set name=wert (mehrfach), --shaders <ordner>, --checked 1 (wgpu-Prüfungen im Shader)";
 
@@ -72,6 +74,7 @@ fn main() -> anyhow::Result<()> {
         "shot" => shot(&args),
         "bench" => bench(&args),
         "reference" => reference(&args),
+        "flight" => flight::run(&args),
         _ => bail!("unbekannter Befehl `{cmd}`\n{USAGE}"),
     }
 }

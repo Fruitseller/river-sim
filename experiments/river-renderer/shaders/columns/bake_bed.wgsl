@@ -43,8 +43,10 @@ fn bed_base(@builtin(global_invocation_id) g: vec3u) {
         let n = fbm2(xz * 5.0, 4u, 3u);
         // Uferlinie mit Buchten und Zungen statt der glatten Bandkante.
         let s = textureSampleLevel(river_s, lin, uv, 0.0).x + 0.05 * n;
-        let bank = rh.y + mix(0.28, 0.075, ra.w) * s + 0.012 * n * sat(s * 20.0);
-        let wet = min(rh.x, rh.y + 0.30 * s) + 0.010 * n;
+        // Überall über dem Spiegel, sonst endete das Wasser erst am Rasterrand.
+        let ripple = 0.5 + 0.5 * gnoise(xz * 9.0, 8u);
+        let bank = rh.y + s * (mix(0.28, 0.085, ra.w) + 0.05 * n) + 0.010 * ripple * smoothstep(0.0, 0.12, s);
+        let wet = min(rh.x, rh.y + 0.22 * s) + 0.010 * n * smoothstep(0.0, -0.06, s);
         let r = select(max(rh.x, bank), wet, s < 0.0);
         h = mix(h, r, smoothstep(0.0, 0.15, ra.z));
     }
@@ -68,7 +70,7 @@ fn water_bake(@builtin(global_invocation_id) g: vec3u) {
     var level = -100.0;
     if (w > 1e-4) { level = s / w; }
     // Der Spiegel reicht nur knapp über die Uferlinie; dahinter ist Böschung.
-    if (textureLoad(river_s, g.xy, 0).x < 0.10) { level = max(level, textureLoad(river_h, g.xy, 0).y); }
+    if (textureLoad(river_s, g.xy, 0).x < 0.16) { level = max(level, textureLoad(river_h, g.xy, 0).y); }
     textureStore(out_water, g.xy, vec4f(level, 0.0, 0.0, 0.0));
 }
 
