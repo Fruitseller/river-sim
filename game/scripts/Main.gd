@@ -875,6 +875,21 @@ func _tile_height_range() -> Vector2:
 	var lift := 0.5 / maxf(relief_height_code, 1e-3) + float(canopy_calib["canopy_height"]) + 0.5
 	return Vector2(sim.heightFloor() * hscale - lift, sim.heightCeiling() * hscale + lift)
 
+## Experiment „Wiese und Boden" (#341, `RS_EXPERIMENT=1`): derselbe
+## Terrain-Shader mit `#define GROUND_V2` vor der Quelle
+## (shaders/ground_cover.gdshaderinc), dazu die Rauschkarte aus
+## GroundNoise.gd; nur mit RenderingDevice. Ohne den Schalter lädt er die
+## Datei selbst, Zeichen für Zeichen wie vorher.
+static func ground_experiment() -> bool:
+	return OS.get_environment("RS_EXPERIMENT") == "1" and RenderingServer.get_rendering_device() != null
+
+static func terrain_shader() -> Shader:
+	if not ground_experiment():
+		return load("res://shaders/terrain.gdshader")
+	var shader := Shader.new()
+	shader.code = "#define GROUND_V2\n" + FileAccess.get_file_as_string("res://shaders/terrain.gdshader")
+	return shader
+
 func _setup_scene() -> void:
 	# Licht und Atmosphäre (#151): feste Welt-Sonne, Werte und Qualitätsstufen
 	# stehen in Lighting.gd.
@@ -896,7 +911,7 @@ func _setup_scene() -> void:
 	_update_camera()
 
 	terrain_mat = ShaderMaterial.new()
-	terrain_mat.shader = load("res://shaders/terrain.gdshader")
+	terrain_mat.shader = terrain_shader()
 	# Scan-Materialien (#237, game/assets/materials/MANIFEST.md).
 	terrain_mat.set_shader_parameter("scan_albedo", load("res://assets/materials/scan_albedo.png"))
 	terrain_mat.set_shader_parameter("scan_normal", load("res://assets/materials/scan_normal.png"))
@@ -914,6 +929,10 @@ func _setup_scene() -> void:
 	# #341: Gelände-Stellwerte des Landschaftsentwurfs (scripts/LookPreset.gd).
 	for key in ["look_rock", "look_snow", "look_dry"]:
 		terrain_mat.set_shader_parameter(key, LookPreset.value(key, 0.0))
+	if ground_experiment():
+		var ground_noise: Node = load("res://scripts/GroundNoise.gd").new()
+		add_child(ground_noise)
+		ground_noise.setup(terrain_mat, world_size)
 	_setup_relief()
 	_setup_canopy()
 	terrain_tiles = TerrainTiles.new()
