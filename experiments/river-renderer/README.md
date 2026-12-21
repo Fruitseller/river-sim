@@ -359,7 +359,7 @@ magenta. `rr sweep … --arc 0 --zoom 1 --ramp veg_budget=0.45:0.3` zeigt nur LO
 | Fels als räumliche Verschiebung: Wandstufen (Härtewelle der Sim), Bänke, Pfeiler, Klüfte, Bruchflächen | `common/{strata,geology}.wgsl` | `surface_rock` |
 | Material Makro → Meso → Mikro, Scans mit Hex-Tiling, durch ihr Mittel geteilt | `shaders/fields/relief/{material,shore,fields}.wgsl` | `surface_material`, `surface_micro`, `surface_debug` 1–7 |
 | **Relief-Clipmap:** Form, Normale, Verdeckung und Material gebacken; Weltstufe 2048² mit Mips, bis 5 Fenster um die Kamera (5,5 → 0,17 m·100 je Texel) | `fields/relief/`, `shaders/fields/relief/bake.wgsl` | `relief_res`, `relief_levels`, `relief_budget` |
-| Je Bildpunkt nur, was das Relief in der Aufsicht nicht auflöst: feiner Bruch, Bänke an Wänden, Felswand-Scan | `passes/terrain/terrain.wgsl` | `surface_detail` |
+| Je Bildpunkt nur, was das Relief in der Aufsicht nicht auflöst: feiner Bruch, Bänke an Wänden, Felswand-Scan | `passes/terrain/terrain.wgsl`, Bruch-Würfel `fields/relief/fracture.rs` | `surface_detail`: 0 aus, 1 Bruch aus dem Würfel, 2 im Raum gerechnet (Qualitätsstufe) |
 | Blöcke und Haufen (`lithos`) an Halde, Wandfuß, Ufer, Riffel, Küste, Schwemmkegel: gesetzt je Stand, Auswahl und LOD je Bild | `shaders/fields/relief/boulders.wgsl`, `passes/boulders/` | `boulders` |
 
 - **Schnittstelle zum Licht:** EIN Feld, `surface_top` (R32F, Raster und Mips wie `height`): die
@@ -369,6 +369,12 @@ magenta. `rr sweep … --arc 0 --zoom 1 --ramp veg_budget=0.45:0.3` zeigt nur LO
   steht je Bildpunkt in den Instanz-Bits des G-Buffers: `relief_shade(class_id, instance)`
   (`common/relief_shade.wgsl`) → x Himmel, y Sonne. Fels rückt nur nach AUSSEN (≤ `ROCK_REACH`), `height`
   bleibt der feste Kern; `wall_clearance` in `light.wgsl` fragt den Fernschatten vor der Wand ab.
+- **Kosten je Bildpunkt:** Wiese, Schnee, Schutt, Ufer lesen drei Relief-Texturen, sonst nichts;
+  keine Materialschicht wird im Bild gemischt. Fels kostet dazu höchstens drei Projektionen
+  (je Scan-Farbe und -Normale), zwei Abgriffe in den Bruch-Würfel und an Wänden die Bankung, bis 0,12 Welt je Bildpunkt.
+  Zerlegen: `surface_detail=0|1|2`, `boulders=0`, `terrain=0`, `vegetation=0`, `relief_res`, `relief_levels`.
+- **Wiesenton:** `common/meadow_tone.wgsl` für Boden und Büschel, abgeglichen auf Rot ≈ Grün im
+  besonnten Bild (Zielbilder d/e/f).
 - **Mittlere Albedo** des Geländes: Feld `relief_albedo` (√-kodiert, Mips), daraus der Abpraller.
 - **Muster im Gestein:** ein Zellmaß (Kluftabstand) muss je Körper fest sein. Hängt es stetig an Ort
   oder Höhe, zieht es fern vom Ursprung das ganze Muster durch und zackt im Raster.

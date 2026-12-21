@@ -23,6 +23,7 @@ const GROUND_LOOSE: u32 = 8u;   // Schutt, Kies, Sand
 @group(3) @binding(12) var<uniform> scan_mean: array<vec4<f32>, 10>;
 @group(3) @binding(13) var f_province: texture_2d<f32>;
 @group(3) @binding(14) var f_bed: texture_2d<f32>;
+@group(3) @binding(15) var fracture_tile: texture_3d<f32>;   // fields/relief/fracture.rs
 
 struct VsOut {
     @builtin(position) pos: vec4<f32>,
@@ -75,6 +76,36 @@ fn vs_main(@location(0) ab: vec2<f32>, @location(1) v0: vec2<f32>, @location(2) 
     return o;
 }
 
+// Kante des Bruch-Würfels in Welt (Gegenstück `TILE` in fields/relief/fracture.rs).
+const FRACTURE_TILE: f32 = 1.44;
+
+// Bruchflächen bei der Bildpunktgröße `px`: xyz Ableitung des Versatzes, w
+// Albedo-Faktor. Zwei Abgriffe tragen vier Oktaven; der Würfel liegt schräg zu den
+// Weltachsen, damit er sich entlang einer Wand nicht wiederholt.
+fn fracture_at(p: vec3<f32>, px: f32) -> vec4<f32> {
+    const TURN: mat2x2<f32> = mat2x2<f32>(0.80, 0.60, -0.60, 0.80);
+    let xz = TURN * p.xz;
+    let texel = FRACTURE_TILE / f32(textureDimensions(fracture_tile).x);
+    var slope = vec3<f32>(0.0);
+    var tone = 1.0;
+    var scale = 1.0;
+    var amount = 1.0;
+    for (var k = 0; k < 2; k++) {
+        let lod = log2(max(px * scale / texel, 1.0));
+        if (lod > 4.5) {
+            break;
+        }
+        let q = vec3<f32>(xz.x, p.y, xz.y) * scale / FRACTURE_TILE + f32(k) * 0.37;
+        let t = textureSampleLevel(fracture_tile, samp_repeat, q, lod);
+        slope += amount * (t.xyz - 0.5) * 4.0;
+        tone *= mix(1.0, 2.0 * t.w, amount);
+        scale *= 6.25;
+        amount *= 0.72;
+    }
+    let back = slope.xz * TURN;
+    return vec4<f32>(back.x, slope.y, back.y, tone);
+}
+
 struct RockScan {
     albedo: vec3<f32>,   // Struktur um 1
     bump: vec3<f32>,
@@ -108,7 +139,8 @@ fn rock_scan(p: vec3<f32>, dx: vec3<f32>, dy: vec3<f32>, n: vec3<f32>) -> RockSc
         alb += w.z * textureSampleGrad(scan_albedo, samp_repeat, p.xy * f, LAYER, dx.xy * f, dy.xy * f).rgb;
         bump += w.z * vec3<f32>(t.x, t.y, 0.0);
     }
-    return RockScan(alb / (w.x * step(0.03, w.x) + w.y * step(0.03, w.y) + w.z * step(0.03, w.z)) / scan_mean[LAYER].rgb, bump * 0.9);
+    let sum = w.x * step(0.03, w.x) + w.y * step(0.03, w.y) + w.z * step(0.03, w.z);
+    return RockScan(alb / sum / scan_mean[LAYER].rgb, bump * 0.9);
 }
 
 @fragment
@@ -136,7 +168,6 @@ fn fs_main(in: VsOut) -> GBufferOut {
         let uv = sim_uv(in.xz);
         let site = RockSite(textureSampleLevel(f_bed, samp_linear, uv, 0.0).r, textureSampleLevel(f_province, samp_linear, uv, 0.0).r);
         let massive = smoothstep(-0.2, 0.8, site.province);
-        let f = rock_fracture(in.world, 1.3 * px, massive);
         // Bänke, soweit das Relief sie in der Höhe nicht auflöst: Neigung aus der
         // Differenz über einen Bildpunkt, nur an Wänden (auf Absätzen gibt es keine).
         let steep = 1.0 / max(abs(n.y), 0.1);
@@ -146,8 +177,9 @@ fn fs_main(in: VsOut) -> GBufferOut {
             let at = rock_frame(in.world, site);
             let step_ = max(soft_y, 0.012);
             let ds = step_ / strata_period();
-            let hi = bed_form(at.s + ds, in.world.xz, massive, soft_y);
-            let lo = bed_form(at.s - ds, in.world.xz, massive, soft_y);
+            let beds = bed_forms(vec2<f32>(at.s + ds, at.s - ds), in.world.xz, massive, soft_y);
+            let hi = beds[0];
+            let lo = beds[1];
             let k = w.r * wall * (1.0 - beds_baked(hi.thick, 3.0 * relief_texel(c) * steep)) * resolves(hi.thick, soft_y);
             let tilt = clamp((hi.d - lo.d) / (2.0 * step_), -1.2, 1.2);
             n = normalize(n - vec3<f32>(0.0, tilt * k, 0.0));
@@ -156,10 +188,18 @@ fn fs_main(in: VsOut) -> GBufferOut {
             albedo *= 1.0 + 0.30 * k * (0.5 * (hi.tone + lo.tone) - 0.5);
         }
         let g = rock_scan(in.world, dx * sharper, dy * sharper, n);
+        // Bruchflächen: aus dem Würfel, in der Qualitätsstufe (2) im Raum gerechnet.
+        var broken: vec4<f32>;
+        if (sw(SW_SURFACE_DETAIL) < 1.5) {
+            broken = fracture_at(in.world, 1.3 * px);
+        } else {
+            let f = rock_fracture(in.world, 1.3 * px, massive);
+            broken = vec4<f32>(f.slope, 1.15 * (1.0 + 0.50 * f.tone) * (1.0 - 0.35 * f.edge) * (1.0 + 0.30 * f.depth));
+        }
         albedo *= mix(vec3<f32>(1.0), g.albedo, 0.85 * w.r);
-        albedo *= (1.0 + w.r * 0.50 * f.tone) * (1.0 - 0.35 * w.r * f.edge) * (1.0 + 0.30 * w.r * f.depth);
+        albedo *= mix(1.0, broken.w, w.r);
         // Versatz nach außen: die Normale kippt gegen die Ableitung.
-        let tilt = g.bump - f.slope;
+        let tilt = g.bump - broken.xyz;
         n = normalize(n + (tilt - n * dot(tilt, n)) * w.r);
     }
 

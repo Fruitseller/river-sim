@@ -16,7 +16,11 @@ pub const SWITCHES: &[Switch] = &[
         doc: "Längste Kante der Gelände-Dreiecke in Pixeln (räumlich); Vertexabstand im Mittel das 0,6-fache",
     },
     Switch { name: "terrain_morph", default: 1.0, doc: "LOD-Morph (0 = Kacheln springen)" },
-    Switch { name: "surface_detail", default: 1.0, doc: "Feinstruktur je Bildpunkt an Wänden (Scan-Band)" },
+    Switch {
+        name: "surface_detail",
+        default: 1.0,
+        doc: "Feinstruktur je Bildpunkt an Wänden: 0 aus, 1 Bruch aus dem Würfel, 2 Bruch im Raum gerechnet (teuer)",
+    },
     Switch { name: "surface_shade", default: 1.0, doc: "Verdeckung durch das eigene Relief an das Licht geben" },
     Switch {
         name: "surface_debug",

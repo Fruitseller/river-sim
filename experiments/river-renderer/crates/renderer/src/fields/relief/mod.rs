@@ -14,6 +14,7 @@
 
 mod clip;
 mod clouds;
+mod fracture;
 mod scans;
 
 use std::cell::RefCell;
@@ -132,6 +133,7 @@ pub struct Relief {
     means: wgpu::Buffer,
     province: Field,
     bed: Field,
+    fracture: wgpu::TextureView,
     /// Sim-Höhen (Welt-Y) für den Abstand der Kamera zum Boden.
     ground: Vec<f32>,
     cells: usize,
@@ -253,6 +255,7 @@ impl Relief {
             label: Some("relief repeat"),
             address_mode_u: wgpu::AddressMode::Repeat,
             address_mode_v: wgpu::AddressMode::Repeat,
+            address_mode_w: wgpu::AddressMode::Repeat,
             mag_filter: wgpu::FilterMode::Linear,
             min_filter: wgpu::FilterMode::Linear,
             mipmap_filter: wgpu::MipmapFilterMode::Linear,
@@ -419,7 +422,8 @@ impl Relief {
         read_layout.extend([sampler_entry(9), array_entry(10), array_entry(11), uniform_entry(12, false)]);
         let province = init.fields.get("sim_lithProvince")?;
         let bed = init.fields.get("sim_lithBed")?;
-        read_layout.extend([province.layout_entry(13), bed.layout_entry(14)]);
+        read_layout.extend([province.layout_entry(13), bed.layout_entry(14), fracture::layout_entry(15)]);
+        let fracture = fracture::texture(device, init.queue);
 
         let heights = init.scene.buffer("heights")?.f32s()?;
         Ok(Relief {
@@ -447,6 +451,7 @@ impl Relief {
             means,
             province,
             bed,
+            fracture,
             ground: heights.into_iter().map(|h| h * world.height_scale).collect(),
             cells: world.n,
             windows: Default::default(),
@@ -454,14 +459,14 @@ impl Relief {
         })
     }
 
-    /// Einträge zum Lesen, passend zu `read_layout` (Bindungen 0–14).
+    /// Einträge zum Lesen, passend zu `read_layout` (Bindungen 0–15).
     pub fn read_entries(&self) -> Vec<wgpu::BindGroupEntry<'_>> {
         let mut e = vec![wgpu::BindGroupEntry { binding: 0, resource: self.info.as_entire_binding() }];
         e.extend(self.views.iter().zip(1..).map(|(v, b)| view_entry(b, v)));
         e.push(wgpu::BindGroupEntry { binding: 9, resource: wgpu::BindingResource::Sampler(&self.sampler) });
         e.extend(self.scans.iter().zip(10..).map(|(v, b)| view_entry(b, v)));
         e.push(wgpu::BindGroupEntry { binding: 12, resource: self.means.as_entire_binding() });
-        e.extend([self.province.entry(13), self.bed.entry(14)]);
+        e.extend([self.province.entry(13), self.bed.entry(14), view_entry(15, &self.fracture)]);
         e
     }
 

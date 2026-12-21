@@ -10,7 +10,7 @@ const SIZE: usize = 512;
 const PERIOD: usize = 16;
 const OCTAVES: usize = 5;
 
-fn hash(x: usize, y: usize, seed: u32) -> f32 {
+pub(super) fn hash(x: usize, y: usize, seed: u32) -> f32 {
     let mut v = (x as u32).wrapping_mul(0x9E37_79B1) ^ (y as u32).wrapping_mul(0x85EB_CA77) ^ seed;
     for _ in 0..2 {
         v ^= v >> 16;

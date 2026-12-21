@@ -1,7 +1,7 @@
 // Gesteinsform im Raum: Wandstufen, Bänke, Klüfte, Bruchflächen. Reine Funktionen
 // eines Raumpunkts. `rock_form` backt die Formen, die ein Relief-Texel auflöst
-// (fields/relief/bake.wgsl); `rock_fracture` ergänzt im Bild die feineren
-// Bruch-Oktaven mit denselben Zahlen (passes/terrain/terrain.wgsl).
+// (fields/relief/bake.wgsl); die feineren Bruch-Oktaven ergänzt das Bild
+// (passes/terrain/terrain.wgsl): als Kachel oder im Raum mit `rock_fracture`.
 //
 // Geologie statt Mauerwerk:
 //  - Wandstufen folgen der Härtewelle der SIM (`common/strata.wgsl`): harte
@@ -183,44 +183,51 @@ struct Bed {
     live: f32,     // wie weit sie hier ausgebildet ist 0…1
 }
 
-// Bankung an der Koordinate b: jede offene Fuge trägt EIN stetiges Profil bei,
-// die Bank springt über ihr vor (oder zurück) und weicht nach oben hin zurück. Eine
-// Summe hängt nicht an der Reihenfolge der Fugen und springt nirgends, auch
-// nicht, wo zwei sich kreuzen: Kanten zacken sonst im Raster des Reliefs.
-// `sealed`: Anteil verheilter Fugen, `soft`: halbe Breite des Übergangs (Bankmaß).
-fn bed_at(b: f32, xz: vec2<f32>, sealed: f32, soft: f32) -> Bed {
+// Bankung an zwei Koordinaten b derselben Stelle: jede offene Fuge trägt EIN
+// stetiges Profil bei, die Bank springt über ihr vor (oder zurück) und weicht nach oben
+// hin zurück. Eine Summe hängt nicht an der Reihenfolge der Fugen und springt
+// nirgends, auch nicht, wo zwei sich kreuzen: Kanten zacken sonst im Raster des
+// Reliefs. `sealed`: Anteil verheilter Fugen, `soft`: halbe Breite des Übergangs
+// (Bankmaß). Zwei auf einmal, weil fast alles nur an der Fuge hängt.
+fn bed_pair(b: vec2<f32>, xz: vec2<f32>, sealed: f32, soft: vec2<f32>) -> array<Bed, 2> {
     const REACH: f32 = 3.4;
-    var r = Bed(0, 0.0, 0.5, 9.0, 0, 0.0);
-    var below = -1e5;
-    let k0 = i32(floor(b));
+    var r = array<Bed, 2>(Bed(0, 0.0, 0.5, 9.0, 0, 0.0), Bed(0, 0.0, 0.5, 9.0, 0, 0.0));
+    var below = vec2<f32>(-1e5);
     // Jede Fuge wandert seitlich für sich, zwei Rauschwerte genügen allen.
     let wander = 1.5 * (vec2<f32>(vnoise(xz * 0.42), vnoise(xz * 0.42 + 23.7)) - 0.5);
     // Ebenso ihre Ausbildung: keine Fuge läuft durch die ganze Wand, jede setzt
     // aus und lebt woanders wieder auf. Der Vorsprung klingt mit ihr aus.
     let fade = vec2<f32>(vnoise(xz * 0.95 + 51.0), vnoise(xz * 0.95 + 87.3)) - 0.5;
-    for (var k = k0 - 6; k <= k0 + 3; k++) {
+    let last = i32(floor(max(b.x, b.y))) + 3;
+    for (var k = i32(floor(min(b.x, b.y))) - 6; k <= last; k++) {
         if (hash11(k, 131) < sealed) {
             continue;
         }
         let y = f32(k) + 0.7 * (hash11(k, 71) - 0.5) + dot(wander, vec2<f32>(cos(f32(k) * 2.4), sin(f32(k) * 2.4)));
-        let t = b - y;
-        let fall = max(1.0 - max(t, 0.0) / REACH, 0.0);
         let live = smoothstep(-0.06, 0.20, dot(fade, vec2<f32>(cos(f32(k) * 4.1), sin(f32(k) * 4.1))));
-        let w = smoothstep(-soft, soft, t) * fall * fall * live;
-        r.ledge += w * (1.25 * hash11(k, 5) - 0.45);
-        r.tone += w * (hash11(k, 23) - 0.5);
-        if (abs(t) < r.gap) {
-            r.gap = abs(t);
-            r.seam = k;
-            r.live = live;
-        }
-        if (t >= 0.0 && y > below) {
-            below = y;
-            r.id = k;
+        let step_ = 1.25 * hash11(k, 5) - 0.45;
+        let tone = hash11(k, 23) - 0.5;
+        for (var i = 0; i < 2; i++) {
+            let t = b[i] - y;
+            let fall = max(1.0 - max(t, 0.0) / REACH, 0.0);
+            let w = smoothstep(-soft[i], soft[i], t) * fall * fall * live;
+            r[i].ledge += w * step_;
+            r[i].tone += w * tone;
+            if (abs(t) < r[i].gap) {
+                r[i].gap = abs(t);
+                r[i].seam = k;
+                r[i].live = live;
+            }
+            if (t >= 0.0 && y > below[i]) {
+                below[i] = y;
+                r[i].id = k;
+            }
         }
     }
-    r.ledge = clamp(r.ledge, -0.6, 0.8);
-    r.tone = clamp(r.tone, 0.0, 1.0);
+    for (var i = 0; i < 2; i++) {
+        r[i].ledge = clamp(r[i].ledge, -0.6, 0.8);
+        r[i].tone = clamp(r[i].tone, 0.0, 1.0);
+    }
     return r;
 }
 
@@ -262,19 +269,31 @@ struct BedForm {
     thick: f32,   // Mächtigkeit (Welt-Y)
 }
 
-// Bankung an der Schichtkoordinate s, in der Höhe über `soft_y` gemittelt.
+// Bankung an zwei Schichtkoordinaten s, in der Höhe über `soft_y` gemittelt.
+fn bed_forms(s: vec2<f32>, xz: vec2<f32>, massive: f32, soft_y: f32) -> array<BedForm, 2> {
+    let thick = vec2<f32>(bed_thickness(s.x), bed_thickness(s.y));
+    let beds = bed_pair(vec2<f32>(bed_coord(s.x), bed_coord(s.y)), xz, mix(0.52, 0.90, massive),
+                        max(vec2<f32>(0.10), 1.1 * soft_y / thick));
+    var out: array<BedForm, 2>;
+    for (var i = 0; i < 2; i++) {
+        let bed = beds[i];
+        var r: BedForm;
+        r.thick = thick[i];
+        r.id = bed.id;
+        r.tone = bed.tone;
+        r.inside = smoothstep(0.0, max(0.12, 1.6 * soft_y / r.thick), bed.gap);
+        // Fuge: schmale Kehle, nur stückweise offen.
+        let open = smoothstep(0.52, 0.80, vnoise(xz * 1.5 + f32(bed.seam) * 5.7)) * resolves(0.075, soft_y);
+        r.throat = open * bed.live * exp(-pow(bed.gap * r.thick / max(0.022, 0.6 * soft_y), 2.0));
+        r.d = 2.0 * clamp(0.42 * r.thick, 0.02, 0.13) * mix(1.0, 0.45, massive) * bed.ledge - 0.030 * r.throat;
+        out[i] = r;
+    }
+    return out;
+}
+
 fn bed_form(s: f32, xz: vec2<f32>, massive: f32, soft_y: f32) -> BedForm {
-    var r: BedForm;
-    r.thick = bed_thickness(s);
-    let bed = bed_at(bed_coord(s), xz, mix(0.52, 0.90, massive), max(0.10, 1.1 * soft_y / r.thick));
-    r.id = bed.id;
-    r.tone = bed.tone;
-    r.inside = smoothstep(0.0, max(0.12, 1.6 * soft_y / r.thick), bed.gap);
-    // Fuge: schmale Kehle, nur stückweise offen.
-    let open = smoothstep(0.52, 0.80, vnoise(xz * 1.5 + f32(bed.seam) * 5.7)) * resolves(0.075, soft_y);
-    r.throat = open * bed.live * exp(-pow(bed.gap * r.thick / max(0.022, 0.6 * soft_y), 2.0));
-    r.d = 2.0 * clamp(0.42 * r.thick, 0.02, 0.13) * mix(1.0, 0.45, massive) * bed.ledge - 0.030 * r.throat;
-    return r;
+    let r = bed_forms(vec2<f32>(s), xz, massive, soft_y);
+    return r[0];
 }
 
 // Anteil der Bankung, den das Backen mit der Höhen-Abtastung `soft_y` trägt; den
