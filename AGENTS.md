@@ -337,7 +337,9 @@ Gelände-Verfeinerung (#238):
 `RS_AMPLIFY=0` nimmt den alten Back-Pass (A/B im selben Build),
 `RS_AMPLIFY_DETAIL=1` lässt den Erosionsfilter je Pixel an,
 `RS_AMPLIFY_DEBUG=<1…6>` malt Abweichung bzw. Karten aufs Gelände,
-`RS_AMPLIFY_PARAMS=<JSON>` überschreibt Werte aus `TerrainAmplifier.params`. Getrennt davon
+`RS_AMPLIFY_PARAMS=<JSON>` überschreibt Werte aus `TerrainAmplifier.params`,
+`RS_ROCK=0` nimmt Felsgeologie und Pixel-Schnee aus #341 zurück (Verfeinerung
+und Terrain-Shader, A/B im selben Build). Getrennt davon
 steht `RS_REPRO_YEARS`: es gehört nicht zu `Main.gd`, sondern kürzt den langen
 Lauf von `game/tests/water_rings.gd` ab. Die Schalter der Flusstal-Bildstudie
 #116 (`RS_STUDY_VARIANT` `baseline`, `prototype` ist mit #174 D entfernt; `RS_STUDY_MODE`

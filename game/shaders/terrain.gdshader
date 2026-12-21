@@ -1294,14 +1294,14 @@ void fragment() {
 			// Grate und Rippen bläst der Wind frei (konvex), Rinnen sammeln.
 			// Rinnen sammeln nur, solange sie nicht selbst Wand sind: in den
 			// Runsen einer Steilwand hing der Schnee sonst wie Glasur herab.
-			float steep_s = smoothstep(0.18, 0.45, steep_px);
-			float hold = snow_abs * 1.0 - (rock_h - 0.5) * 0.9 - steep_s * 1.5
-			           - luv * 0.9 + (grain - 0.5) * 0.45 + (mid - 0.5) * 0.8
+			float steep_s = smoothstep(0.25, 0.6, steep_px);
+			float hold = snow_abs * 1.45 - (rock_h - 0.5) * 0.7 - steep_s * 0.8
+			           - luv * 0.6 + (grain - 0.5) * 0.45 + (mid - 0.5) * 0.8
 			           - max(cavity, 0.0) * 1.1 - min(cavity, 0.0) * 0.6 * (1.0 - steep_s) + (breakup - 0.5) * 0.2
 			           + (clamp(sf_l, 0.0, 2.0) - 1.0) * 0.7;
 			float aa = 0.03 + px_wp * 0.6;
-			float cover_s = smoothstep(0.42 - aa, 0.48 + aa, hold) * smoothstep(0.02, 0.12, snow_abs);
-			snow_edge = cover_s * (1.0 - smoothstep(0.48, 0.75, hold));
+			float cover_s = smoothstep(0.27 - aa, 0.33 + aa, hold) * smoothstep(0.02, 0.12, snow_abs);
+			snow_edge = cover_s * (1.0 - smoothstep(0.33, 0.60, hold));
 			float new_cold = ice_abs + cover_s * (1.0 - ice_abs);
 			if (new_cold > cold) {
 				float k = (1.0 - new_cold) / max(1.0 - cold, 1e-4);
