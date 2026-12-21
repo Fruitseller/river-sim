@@ -332,9 +332,12 @@ RenderingDevice) rechnet Himmel, Luftperspektive und Kumulus aus EINER
 Streuformel (`shaders/air_model.gdshaderinc`, `scripts/Air.gd`,
 `AirEffect.gd`, `shaders/air/`), dazu die Himmelskarte des Geländes
 (`scripts/SkyBake.gd`); `RS_AIR=0` nimmt das Licht von E1 zurück (A/B im
-selben Build). `RS_EXPERIMENT=1` bleibt der jeweils nächsten
-experimentellen Variante vorbehalten. Stand, Messung und offene Punkte:
-`docs/look-hillclimb/341-gen/README.md` § Experiment „Licht und Luft".
+selben Build). Stand, Messung und offene Punkte:
+`docs/look-hillclimb/341-gen/README.md` § „Licht und Luft".
+`RS_EXPERIMENT=1` gehört der jeweils aktuellen experimentellen Variante
+(#341), derzeit „Wald": Laubkronen aus Blattbüscheln, Haine mit Lichtungen
+(`ForestTrees.gd`, `TreeMesh.gd`, `shaders/tree_wood.gdshader`,
+`tree_place.glsl`; README § Experiment „Wald").
 Gelände-Verfeinerung (#238):
 `RS_AMPLIFY=0` nimmt den alten Back-Pass (A/B im selben Build),
 `RS_AMPLIFY_DETAIL=1` lässt den Erosionsfilter je Pixel an,
