@@ -1,6 +1,6 @@
 //! Etagen-Nadelbäume: Stamm, Astquirle, jeder Ast ein Fächer benadelter Zweige.
 
-use crate::plan::{Bark, Blade, KITE, Plan, Shell, Tube, along, growth, mix, smooth, wind};
+use crate::plan::{Bark, Blade, FLEX, KITE, Plan, Shell, Tube, along, growth, mix, smooth, wind};
 use crate::rng::Rng;
 use crate::species::Whorled;
 use glam::Vec3;
@@ -32,7 +32,7 @@ pub(crate) fn plan(s: &Whorled, mature_height: f32, age: f32, seed: u64) -> Plan
         order: 0,
         phase: 0.0,
         color: [s.bark[0], s.bark[1].lerp(s.leaf[0], 0.7)],
-        bark: Bark { spots: 0.0, streaks: s.streaks, roots: 0.8 },
+        bark: Bark { spots: 0.0, streaks: s.streaks, roots: 0.8, ..Bark::default() },
     };
     for i in 0..12 {
         let t = i as f32 / 11.0;
@@ -104,6 +104,7 @@ pub(crate) fn plan(s: &Whorled, mature_height: f32, age: f32, seed: u64) -> Plan
         bend: (dir + Vec3::Y).normalize(),
         color: s.leaf[0].lerp(s.leaf[1], 0.4),
         wind: wind(height, height, 0.0),
+        flex: FLEX,
         phase: 0.0,
         shade: 1.0,
         root_shade: 0.7,
@@ -176,6 +177,7 @@ impl Branch<'_> {
             bend: cone(u),
             color: s.leaf[0].lerp(s.leaf[1], light.clamp(0.0, 1.0)),
             wind: self.wind(u),
+            flex: FLEX,
             phase: self.phase,
             // Unterseite des Fächers: hängende Zweige liegen im Schatten.
             shade: if dir.y < -0.6 { 0.62 } else { 1.0 },

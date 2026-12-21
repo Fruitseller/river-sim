@@ -6,8 +6,10 @@
 
 mod conifer;
 mod emit;
+mod ground;
 mod lobed;
 pub mod measure;
+mod pack;
 mod plan;
 pub mod raster;
 mod rng;
@@ -15,6 +17,10 @@ mod shade;
 mod snag;
 mod species;
 
+pub use ground::{
+    GROUND_LODS, GROUND_VARIANTS, GroundKind, GroundPlant, generate_ground, ground_index, ground_library,
+};
+pub use pack::{PackedMesh, PackedVertex, pack};
 pub use species::Species;
 
 use bytemuck::{Pod, Zeroable};
@@ -181,7 +187,7 @@ fn match_look(emit: &Emit, lod: usize, target: &measure::Look, frame: &Sphere) -
         let tint = target.leaf_albedo / look.leaf_albedo.max(Vec3::splat(1e-6));
         for v in mesh.vertices.iter_mut().filter(|v| v.leaf > 0.5) {
             v.ao = (v.ao * light).min(1.0);
-            v.color = (Vec3::from(v.color) * tint).into();
+            v.color = (Vec3::from(v.color) * tint).min(Vec3::ONE).into();
         }
     }
     mesh
@@ -233,24 +239,27 @@ pub fn library(seed: u64) -> Vec<Tree> {
         .flat_map(|s| LIBRARY_AGES.into_iter().map(move |a| (s, a)))
         .flat_map(|(s, a)| (0..LIBRARY_VARIANTS as u64).map(move |v| (s, a, seed.wrapping_mul(1000).wrapping_add(v))))
         .collect();
+    on_all_cores(&jobs, |&(species, age, seed)| generate(species, age, seed))
+}
+
+/// Verteilt `jobs` auf alle Kerne; das Ergebnis steht in der Reihenfolge der
+/// Aufträge und hängt nicht von der Kernzahl ab.
+fn on_all_cores<J: Sync, T: Send>(jobs: &[J], make: impl Fn(&J) -> T + Sync) -> Vec<T> {
     let next = std::sync::atomic::AtomicUsize::new(0);
+    let worker = || {
+        let mut out = vec![];
+        loop {
+            let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let Some(job) = jobs.get(i) else {
+                break out;
+            };
+            out.push((i, make(job)));
+        }
+    };
     let workers = std::thread::available_parallelism().map_or(1, |n| n.get());
-    let mut done: Vec<(usize, Tree)> = std::thread::scope(|scope| {
-        let handles: Vec<_> = (0..workers)
-            .map(|_| {
-                scope.spawn(|| {
-                    let mut out = vec![];
-                    loop {
-                        let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                        let Some(&(species, age, seed)) = jobs.get(i) else {
-                            break out;
-                        };
-                        out.push((i, generate(species, age, seed)));
-                    }
-                })
-            })
-            .collect();
-        handles.into_iter().flat_map(|h| h.join().expect("Baum-Erzeugung")).collect()
+    let mut done: Vec<(usize, T)> = std::thread::scope(|scope| {
+        let handles: Vec<_> = (0..workers).map(|_| scope.spawn(worker)).collect();
+        handles.into_iter().flat_map(|h| h.join().expect("Mesh-Erzeugung")).collect()
     });
     done.sort_by_key(|(i, _)| *i);
     done.into_iter().map(|(_, t)| t).collect()

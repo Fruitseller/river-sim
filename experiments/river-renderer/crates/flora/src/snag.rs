@@ -1,6 +1,6 @@
 //! Totholz: gebrochener, ausgebleichter Stamm mit Aststummeln.
 
-use crate::plan::{Bark, Blade, KITE, Plan, Shell, Tube, along, growth, mix, wind};
+use crate::plan::{Bark, Blade, FLEX, KITE, Plan, Shell, Tube, along, growth, mix, wind};
 use crate::rng::Rng;
 use crate::species::srgb;
 use glam::Vec3;
@@ -29,7 +29,7 @@ pub(crate) fn plan(mature_height: f32, age: f32, seed: u64) -> Plan {
         order: 0,
         phase: 0.0,
         color: bark,
-        bark: Bark { spots: 0.0, streaks: 0.55, roots: 0.7 },
+        bark: Bark { spots: 0.0, streaks: 0.55, roots: 0.7, ..Bark::default() },
     };
     for i in 0..14 {
         let y = mix(foot, height * 0.93, i as f32 / 13.0);
@@ -94,6 +94,7 @@ pub(crate) fn plan(mature_height: f32, age: f32, seed: u64) -> Plan {
             bend: Vec3::Y,
             color: bark[1] * 0.8,
             wind: sway,
+            flex: FLEX,
             phase,
             shade: 1.0,
             root_shade: 1.0,

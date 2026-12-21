@@ -7,6 +7,10 @@ use crate::{Mesh, Vertex};
 use glam::{Quat, Vec3};
 use std::f32::consts::TAU;
 
+/// Moos und helles Kernholz (lineare Albedo).
+const MOSS: Vec3 = Vec3::new(0.085, 0.120, 0.024);
+const HEARTWOOD: Vec3 = Vec3::new(0.42, 0.30, 0.17);
+
 /// Querbänder am Birkenstamm.
 const BANDS: usize = 13;
 
@@ -34,7 +38,9 @@ impl Emit<'_> {
                 (0, 0) if t.bark.spots > 0.0 => (10, 4 * BANDS),
                 (0, 0) => (12, 20),
                 (0, 1) => (if limbs > 40 { 3 } else { 5 }, t.points.len()),
+                (0, 3) => (9, t.points.len()),
                 (0, _) => (if bare { 3 } else { 2 }, t.points.len()),
+                (1, 3) => (5, 3),
                 (1, 0) => (if trunks > 1 { 3 } else { 5 }, if trunks > 1 { 4 } else { 7 }),
                 (1, 1) if limbs <= 40 => (3, 3.min(t.points.len())),
                 (2, 0) => (3, if trunks > 1 { 2 } else { 3 }),
@@ -70,13 +76,13 @@ impl Emit<'_> {
         let (foot, top) = (t.points[0].y, t.points[t.points.len() - 1].y);
         // Risse und Rippen wechseln sich ab, unterschiedlich tief.
         let grooves: Vec<f32> = (0..sides).map(|s| rng.range(0.4, 1.0) * if s % 2 == 0 { 1.0 } else { -1.0 }).collect();
-        let near = lod == 0 && t.order == 0;
+        let near = lod == 0 && matches!(t.order, 0 | 3);
         let banded = near && t.bark.spots > 0.0;
         let mut window = (0.0, 0.0);
         let buttress = rng.unit() * TAU;
         for r in 0..rings {
             let mut k = r as f32 / (rings - 1) as f32;
-            if near && r > 0 {
+            if near && t.order == 0 && r > 0 {
                 // Ein Ring unter der Erde, die übrigen am Fuß dichter: dort
                 // sitzen die Wurzelanläufe.
                 let mut h = (r - 1) as f32 / (rings - 2) as f32;
@@ -102,7 +108,7 @@ impl Emit<'_> {
             let dark_ring = banded && matches!(r % 4, 1 | 2);
             let up = (centre.y / self.plan.height).max(0.0);
             let flare = t.bark.roots * (-up * 26.0).exp();
-            for s in 0..sides {
+            for (s, groove) in grooves.iter().enumerate() {
                 // Versetzte Ringe runden den Stamm; nah tragen die Seiten aber
                 // Risse und Wurzeln und müssen senkrecht durchlaufen.
                 let stagger = if near { 0.0 } else { 0.5 * (r % 2) as f32 };
@@ -120,19 +126,26 @@ impl Emit<'_> {
                     color *= 1.0 - 0.85 * dark;
                 }
                 if near {
-                    color *= 1.0 + t.bark.streaks * (0.75 * grooves[s] + 0.75 * rng.sym(1.0));
+                    color *= 1.0 + t.bark.streaks * (0.75 * groove + 0.75 * rng.sym(1.0));
                 }
                 // Der Fuß ist feucht und dunkel.
                 if t.bark.roots > 0.0 {
                     color *= mix(0.62, 1.0, smooth(0.0, 0.09, up));
                 }
-                let root = 1.0 + flare * (1.0 + if near { 0.75 * (4.0 * a + buttress).cos() } else { 0.0 });
+                if t.bark.moss > 0.0 {
+                    let cover = t.bark.moss * smooth(-0.1, 0.9, n.y + if near { rng.sym(0.5) } else { 0.0 });
+                    color = color.lerp(MOSS, cover);
+                }
+                // Liegendes Holz: die Unterseite sieht nur den Boden.
+                let ground = if t.order == 3 { mix(0.35, 1.0, smooth(-0.9, 0.4, n.y)) } else { 1.0 };
+                let rib = t.bark.buttress * (5.0 * a + buttress).cos() * (1.2 - up).max(0.0);
+                let root = 1.0 + rib + flare * (1.0 + if near { 0.75 * (4.0 * a + buttress).cos() } else { 0.0 });
                 let p = centre + n * (radius * root);
                 mesh.vertices.push(Vertex {
                     position: p.into(),
                     normal: n.into(),
                     color: color.into(),
-                    ao: self.grid.sample(p),
+                    ao: self.grid.sample(p) * ground,
                     leaf: 0.0,
                     wind: mix(t.wind[i], t.wind[i + 1], w),
                     phase: t.phase,
@@ -151,6 +164,34 @@ impl Emit<'_> {
                     mesh.indices.extend([a, b + n, b, a, a + n, b + n]);
                 }
             }
+        }
+        if t.order == 3 {
+            self.cut(mesh, first + (rings as u32 - 1) * n, n, axis);
+            if axis.y < 0.5 {
+                self.cut(mesh, first, n, -axis);
+            }
+        }
+    }
+
+    /// Schnittfläche eines Totholz-Stücks: helles Kernholz, Rand wie die Rinde.
+    fn cut(&self, mesh: &mut Mesh, ring: u32, sides: u32, normal: Vec3) {
+        let first = mesh.vertices.len() as u32;
+        let edge: Vec<Vertex> = mesh.vertices[ring as usize..(ring + sides) as usize].to_vec();
+        let centre = edge.iter().map(|v| Vec3::from(v.position)).sum::<Vec3>() / sides as f32;
+        let heart = edge.iter().map(|v| Vec3::from(v.color)).sum::<Vec3>() / sides as f32;
+        let vertex = |v: Vertex, p: Vec3, color: Vec3| Vertex {
+            position: p.into(),
+            normal: normal.into(),
+            color: color.into(),
+            ao: 0.9,
+            ..v
+        };
+        mesh.vertices.push(vertex(edge[0], centre, heart.lerp(HEARTWOOD, 0.45)));
+        mesh.vertices
+            .extend(edge.iter().map(|&v| vertex(v, v.position.into(), Vec3::from(v.color).lerp(HEARTWOOD, 0.8))));
+        for s in 0..sides {
+            let (a, b) = (first + 1 + s, first + 1 + (s + 1) % sides);
+            mesh.indices.extend([first, b, a]);
         }
     }
 
@@ -173,7 +214,7 @@ impl Emit<'_> {
                 color: b.color.into(),
                 ao: self.grid.sample(p) * b.shade * mix(b.root_shade, 1.0, u),
                 leaf: b.leaf,
-                wind: (b.wind + 0.08 * u).min(1.0),
+                wind: (b.wind + b.flex * u).min(1.0),
                 phase: b.phase,
             });
         };
@@ -256,18 +297,24 @@ impl Emit<'_> {
     fn bodies(&self, mesh: &mut Mesh, scale: f32) {
         let tips = self.tips();
         let widest = tips.iter().map(|t| t.0.with_y(0.0).length()).fold(1e-4, f32::max);
+        let crown = tips.iter().map(|t| t.0).sum::<Vec3>() / tips.len().max(1) as f32;
+        // Um diese Achse gekippt liegt eine Fläche oben: der Körper wirkt
+        // rund statt wie ein stehender Rhombus.
+        let tilt = Vec3::new(1.0, 0.0, -1.0).normalize();
         for (i, part) in split::<BODIES>(&tips).iter().enumerate().filter(|(_, p)| !p.is_empty()) {
             let lo = part.iter().fold(Vec3::splat(f32::MAX), |a, t| a.min(t.0));
             let hi = part.iter().fold(Vec3::splat(f32::MIN), |a, t| a.max(t.0));
             let (centre, half) = ((lo + hi) * 0.5, ((hi - lo) * 0.5).max(Vec3::splat(1e-4)));
+            // Beim Eichen rücken die Körper mit zusammen, sonst reißen sie auseinander.
+            let seat = crown + (centre - crown) * scale.min(1.0);
             let color = part.iter().map(|t| t.1).sum::<Vec3>() / part.len() as f32;
             let unit: Vec<Vec3> = part.iter().map(|t| (t.0 - centre) / half).collect();
-            let turn = Quat::from_rotation_y(0.5 + 2.4 * i as f32) * Quat::from_rotation_x(0.45 - 0.3 * i as f32);
+            let turn = Quat::from_rotation_y(0.5 + 2.4 * i as f32) * Quat::from_axis_angle(tilt, 0.955);
             let first = mesh.vertices.len() as u32;
             for axis in [Vec3::Y, Vec3::X, Vec3::Z, -Vec3::X, -Vec3::Z, -Vec3::Y] {
                 let d = turn * axis;
                 let r = unit.iter().filter(|q| q.dot(d) > 0.82 * q.length()).map(|q| q.dot(d)).fold(0.45, f32::max);
-                let p = centre + d * half * (r * scale);
+                let p = seat + d * half * (r * scale);
                 let mut v = self.shell_vertex(p, d + Vec3::Y * 0.15, color, p.with_y(0.0).length() / widest);
                 v.ao *= mix(0.45, 1.15, smooth(-0.8, 0.8, d.y));
                 mesh.vertices.push(v);

@@ -4,7 +4,9 @@
 //! zwischen den Teilkronen sind die Durchblicke, die Büschel geben der
 //! Oberfläche Relief, und jede LOD-Stufe streicht einfach die unterste Ebene.
 
-use crate::plan::{Bark, Blade, KITE, Outline, Plan, RAGGED, SPIKY, Shell, Tube, along, growth, mix, smooth, wind};
+use crate::plan::{
+    Bark, Blade, FLEX, KITE, Outline, Plan, RAGGED, SPIKY, Shell, Tube, along, growth, mix, smooth, wind,
+};
 use crate::rng::Rng;
 use crate::species::Lobed;
 use glam::Vec3;
@@ -56,7 +58,12 @@ pub(crate) fn plan(s: &Lobed, mature_height: f32, age: f32, seed: u64) -> Plan {
             order: 0,
             phase: if s.stems == 1 { 0.0 } else { r.unit() },
             color: s.bark,
-            bark: Bark { spots: s.spots, streaks: s.streaks, roots: if s.stems == 1 { 1.0 } else { 0.4 } },
+            bark: Bark {
+                spots: s.spots,
+                streaks: s.streaks,
+                roots: if s.stems == 1 { 1.0 } else { 0.4 },
+                ..Bark::default()
+            },
         };
         for k in 0..11 {
             let t = k as f32 / 10.0;
@@ -186,6 +193,7 @@ pub(crate) fn plan(s: &Lobed, mature_height: f32, age: f32, seed: u64) -> Plan {
                 bend: bend_at(base + dir * (len * 0.5)),
                 color: Vec3::ZERO,
                 wind: tip_wind,
+                flex: FLEX,
                 phase,
                 shade: cap((d + (base - p) / clump_r * 0.6).normalize_or(d)),
                 root_shade: 0.72,
@@ -197,11 +205,11 @@ pub(crate) fn plan(s: &Lobed, mature_height: f32, age: f32, seed: u64) -> Plan {
             for _ in 0..s.fill {
                 let up = (d + r.dir() * 0.7).normalize_or(d);
                 let dir = up.cross(r.dir()).normalize_or(Vec3::X);
-                let len = clump_r * r.range(0.85, 1.25);
+                let len = clump_r * r.range(0.85, 1.25) * if s.needles { 0.8 } else { 1.0 };
                 let base = p - d * (clump_r * r.range(0.35, 0.75)) - dir * (len * 0.5);
                 let mut b = blade(if s.needles { SPIKY } else { RAGGED }, base, dir, up, len, len * 0.85);
                 b.color = color(tint);
-                b.shade *= 0.68;
+                b.shade *= if s.needles { 0.45 } else { 0.68 };
                 blades[0].push(b);
             }
             for _ in 0..s.twigs {
@@ -337,6 +345,7 @@ fn far_clumps(s: &Lobed, seed: u64, clumps: &[Clump], out: &mut Vec<Blade>) {
             bend,
             color: s.leaf[0].lerp(s.leaf[1], (tint + 0.5 + 0.25 * d.y).clamp(0.0, 1.0)),
             wind,
+            flex: FLEX,
             phase,
             shade,
             root_shade: 0.85,

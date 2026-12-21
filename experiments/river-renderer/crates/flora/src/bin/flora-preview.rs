@@ -10,7 +10,10 @@
 //! `ao` und Normalen, der Renderer legt seine Schatten noch darüber.
 
 use flora::raster::Raster;
-use flora::{LIBRARY_AGES, LIBRARY_VARIANTS, LODS, Mesh, Species, Tree, Vertex, library, library_index};
+use flora::{
+    GROUND_LODS, GROUND_VARIANTS, GroundKind, GroundPlant, LIBRARY_AGES, LIBRARY_VARIANTS, LODS, Mesh, PackedVertex,
+    Species, Tree, Vertex, ground_index, ground_library, library, library_index, pack,
+};
 use glam::{Vec2, Vec3};
 use std::path::Path;
 
@@ -184,6 +187,7 @@ fn glyph(c: char) -> [u8; 5] {
         'G' => [3, 4, 5, 5, 3],
         'H' => [5, 5, 7, 5, 5],
         'I' => [7, 2, 2, 2, 7],
+        'J' => [1, 1, 1, 5, 2],
         'K' => [5, 5, 6, 5, 5],
         'L' => [4, 4, 4, 4, 7],
         'M' => [5, 7, 7, 5, 5],
@@ -273,8 +277,8 @@ fn species_sheet(trees: &[Tree], list: &[Species], path: &Path) {
 /// rechts die 12-Pixel-Gruppe unter der Lupe.
 fn lod_sheet(trees: &[Tree], list: &[Species], path: &Path) {
     let view = View::new(0.5, 0.55);
-    let steps: [(f32, &[usize]); 4] = [(300.0, &[0]), (120.0, &[0, 1]), (40.0, &[0, 1, 2]), (12.0, &[0, 2, 3])];
-    let block = 780;
+    let steps: [(f32, &[usize]); 4] = [(300.0, &[0]), (120.0, &[0, 1]), (40.0, &[0, 1, 2, 3]), (12.0, &[0, 2, 3])];
+    let block = 830;
     let row_h = 330;
     let mut c = Canvas::new(block * 2, row_h * list.len().div_ceil(2), SOIL);
     for (n, &s) in list.iter().enumerate() {
@@ -285,7 +289,7 @@ fn lod_sheet(trees: &[Tree], list: &[Species], path: &Path) {
             let start = x;
             let tiny = px < 20.0;
             // Breite Arten verkleinern, damit die Reihe in den Block passt.
-            let px = px * (0.46 / (t.crown.radius / s.mature_height())).clamp(0.45, 1.0);
+            let px = px * (0.42 / (t.crown.radius / s.mature_height())).clamp(0.45, 1.0);
             let zoom = px / s.mature_height();
             for &lod in lods {
                 let w = (t.crown.radius * zoom * 2.15).max(px * 0.4).max(14.0) + 4.0;
@@ -323,6 +327,108 @@ fn close_sheet(trees: &[Tree], list: &[(Species, usize)], px: f32, columns: usiz
         c.shadow(&view, foot, t.crown.radius * zoom);
         c.mesh(&t.lods[0], &view, foot, zoom, 0.0, 0.0);
         c.text(x + 8, y + 8, name(s));
+    }
+    c.save(path);
+}
+
+fn ground_name(k: GroundKind) -> &'static str {
+    match k {
+        GroundKind::GrassShort => "GRAS KURZ",
+        GroundKind::GrassLong => "GRAS LANG",
+        GroundKind::GrassDry => "GRAS TROCKEN",
+        GroundKind::Sedge => "SEGGE",
+        GroundKind::Reed => "SCHILF",
+        GroundKind::Fern => "FARN",
+        GroundKind::Flowers => "WIESENBLUMEN",
+        GroundKind::TallHerb => "HOCHSTAUDEN",
+        GroundKind::Heath => "HEIDE",
+        GroundKind::Alpenrose => "ALPENROSE",
+        GroundKind::Saplings => "JUNGWUCHS",
+        GroundKind::Log => "LIEGENDER STAMM",
+        GroundKind::Driftwood => "TREIBHOLZ",
+        GroundKind::Stump => "STUMPF",
+    }
+}
+
+/// Bodenpflanzen: je Art vier Varianten LOD0 formatfüllend, dahinter Variante
+/// 0 in LOD1 und beide Stufen in kleiner Verwendungsgröße.
+fn ground_sheet(plants: &[GroundPlant], path: &Path) {
+    let view = View::new(0.5, 0.5);
+    let (cell_w, row_h) = (118usize, 142usize);
+    let block = cell_w * 5 + 70;
+    let rows = GroundKind::ALL.len().div_ceil(2);
+    let mut c = Canvas::new(block * 2, row_h * rows, SOIL);
+    for (n, kind) in GroundKind::ALL.into_iter().enumerate() {
+        let (x0, y0) = (n % 2 * block, n / 2 * row_h);
+        let zoom = |p: &GroundPlant| 50.0 / p.bounds.radius;
+        let put = |c: &mut Canvas, p: &GroundPlant, lod: usize, x: usize, zoom: f32| {
+            let foot = Vec2::new((x0 + x) as f32, y0 as f32 + 104.0);
+            c.shadow(&view, foot, p.bounds.radius * zoom * 0.9);
+            c.mesh(&p.lods[lod], &view, foot, zoom, 0.0, 0.0);
+        };
+        for v in 0..GROUND_VARIANTS {
+            let p = &plants[ground_index(kind, v)];
+            put(&mut c, p, 0, cell_w / 2 + v * cell_w, zoom(p));
+        }
+        let p = &plants[ground_index(kind, 0)];
+        put(&mut c, p, 1, cell_w / 2 + 4 * cell_w, zoom(p));
+        for lod in 0..2 {
+            put(&mut c, p, lod, 5 * cell_w + 14 + 32 * lod, zoom(p) * 0.22);
+        }
+        c.text(x0 + 6, y0 + 6, ground_name(kind));
+        c.text(x0 + cell_w * 4 + cell_w / 2 - 2, y0 + 6, "1");
+    }
+    c.save(path);
+}
+
+/// Waldrand im gemeinsamen Maßstab: Bäume und Bodenschicht zusammen.
+fn meadow(trees: &[Tree], plants: &[GroundPlant], path: &Path) {
+    let (w, h) = (1200usize, 520usize);
+    let view = View::new(0.5, 0.42);
+    let zoom = 420.0;
+    let mut c = Canvas::new(w, h, SOIL);
+    let mut put = |mesh: &Mesh, radius: f32, x: f32, y: f32, turn: f32| {
+        c.shadow(&view, Vec2::new(x, y), radius * zoom);
+        c.mesh(mesh, &view, Vec2::new(x, y), zoom, -y / view.eye.y, turn * std::f32::consts::TAU);
+    };
+    use GroundKind::*;
+    use Species::*;
+    for i in 0..620u32 {
+        let (x, y) = (hash(i * 5) * w as f32, 150.0 + hash(i * 5 + 1) * 380.0);
+        // Links trockene Kuppe, Mitte Wiese, rechts nasser Uferstreifen.
+        let u = x / w as f32 + 0.05 * (y * 0.03).sin();
+        let list: &[GroundKind] = if u < 0.28 {
+            &[GrassDry, GrassShort, Heath, Heath, GrassDry, Alpenrose, Saplings]
+        } else if u < 0.72 {
+            &[GrassLong, GrassShort, GrassShort, Flowers, GrassLong, Flowers, TallHerb, Fern]
+        } else {
+            &[Sedge, Reed, Sedge, Reed, GrassLong, Fern, TallHerb]
+        };
+        let kind = list[(hash(i * 5 + 2) * list.len() as f32) as usize % list.len()];
+        let p = &plants[ground_index(kind, i as usize % GROUND_VARIANTS)];
+        put(&p.lods[0], p.bounds.radius * 0.8, x, y, hash(i * 5 + 3));
+    }
+    for (kind, x, y, turn) in [
+        (Log, 330.0, 440.0, 0.1),
+        (Stump, 480.0, 390.0, 0.0),
+        (Driftwood, 860.0, 460.0, 0.45),
+        (Driftwood, 1060.0, 300.0, 0.1),
+    ] {
+        let p = &plants[ground_index(kind, 1)];
+        put(&p.lods[0], p.bounds.radius * 0.7, x, y, turn);
+    }
+    for (s, stage, x, y) in [
+        (Spruce, 1, 60.0, 210.0),
+        (MountainPine, 2, 200.0, 250.0),
+        (Birch, 1, 420.0, 230.0),
+        (Shrub, 2, 610.0, 260.0),
+        (Beech, 1, 740.0, 215.0),
+        (Willow, 1, 1000.0, 240.0),
+        (Spruce, 0, 270.0, 330.0),
+        (Maple, 0, 560.0, 350.0),
+    ] {
+        let t = &trees[library_index(s, stage, 0)];
+        put(&t.lods[0], t.crown.radius, x, y, 0.0);
     }
     c.save(path);
 }
@@ -437,6 +543,13 @@ fn main() {
         (0..LODS).map(bytes).sum::<usize>() as f64 / 1e6,
         (0..LODS).map(|l| format!("LOD{l} {:.2}", bytes(l) as f64 / 1e6)).collect::<Vec<_>>().join(", ")
     );
+    let packed: usize = trees
+        .iter()
+        .flat_map(|t| &t.lods)
+        .map(pack)
+        .map(|m| m.vertices.len() * size_of::<PackedVertex>() + m.indices.len() * 2)
+        .sum();
+    println!("gepackt: {:.1} MB", packed as f64 / 1e6);
     assert_eq!(trees.len(), Species::ALL.len() * LIBRARY_AGES.len() * LIBRARY_VARIANTS);
 
     use Species::*;
@@ -448,6 +561,21 @@ fn main() {
         Species::ALL.iter().partition(|s| matches!(s, Spruce | Fir | Larch | Pine | MountainPine | Snag));
     lod_sheet(&trees, &needle, &out.join("lod-nadel.png"));
     lod_sheet(&trees, &leafy, &out.join("lod-laub.png"));
+    let start = std::time::Instant::now();
+    let plants = ground_library(1);
+    println!(
+        "Bodenpflanzen: {} Meshes in {:.0} ms; Dreiecke im Mittel, Höhe, Radius",
+        plants.len(),
+        start.elapsed().as_secs_f64() * 1e3
+    );
+    for k in GroundKind::ALL {
+        let set = &plants[ground_index(k, 0)..][..GROUND_VARIANTS];
+        let mean = |lod: usize| set.iter().map(|p| p.lods[lod].triangles()).sum::<usize>() / GROUND_VARIANTS;
+        let n = (0..GROUND_LODS).map(|l| format!("{:>5}", mean(l))).collect::<String>();
+        println!("{:<16}{n} | {:.3} {:.3}", ground_name(k), k.height(), set[0].bounds.radius);
+    }
+    ground_sheet(&plants, &out.join("boden.png"));
+    meadow(&trees, &plants, &out.join("waldrand.png"));
     let mature = |list: &[Species]| list.iter().map(|&s| (s, 2)).collect::<Vec<_>>();
     close_sheet(&trees, &mature(&Species::ALL[..12]), 300.0, 4, &out.join("nah-300.png"));
     close_sheet(&trees, &mature(&[Beech, Maple, Birch, Willow]), 600.0, 2, &out.join("nah-600-laub.png"));

@@ -60,6 +60,8 @@ pub(crate) struct Blade {
     pub bend: Vec3,
     pub color: Vec3,
     pub wind: f32,
+    /// Zusätzliches Auslenk-Gewicht an der Spitze.
+    pub flex: f32,
     pub phase: f32,
     /// Örtliche Verschattung, feiner als das Dichtegitter: ganzes Element …
     pub shade: f32,
@@ -84,9 +86,14 @@ pub(crate) struct Bark {
     pub streaks: f32,
     /// Verdickung am Fuß, in Wurzelanläufe aufgelöst.
     pub roots: f32,
+    /// Rippen des ganzen Querschnitts, zum Fuß hin stärker (Stumpf).
+    pub buttress: f32,
+    /// Moos auf der Oberseite (liegendes Holz).
+    pub moss: f32,
 }
 
-/// Verjüngte Röhre: Stamm (`order` 0), Ast (1) oder Zweig (2).
+/// Verjüngte Röhre: Stamm (`order` 0), Ast (1), Zweig (2) oder Totholz am
+/// Boden mit Schnittflächen (3).
 #[derive(Clone)]
 pub(crate) struct Tube {
     pub points: Vec<Vec3>,
@@ -118,6 +125,9 @@ pub(crate) struct Plan {
     /// Lichtundurchlässigkeit des Laubs im Dichtegitter.
     pub opacity: f32,
 }
+
+/// Üblicher `flex` von Baumlaub.
+pub(crate) const FLEX: f32 = 0.08;
 
 /// Auslenk-Gewicht: der Stamm schwankt mit der Höhe, Äste zusätzlich mit dem
 /// Weg vom Stamm. `reach` ist dieser Weg in Kronenradien.
