@@ -1,0 +1,103 @@
+// Gemeinsames der Vegetation: Pflanzen-Datensatz, Hüllen, Hash, Rauschen,
+// Kartensymbol. Ohne Bindungen. Bauplan: README § Vegetation.
+#import "common/surface.wgsl"
+#import "generated/flora.wgsl"
+
+// Eine Pflanze, ortsfest für die ganze Welt (32 Byte).
+struct Plant {
+    pos: vec3<f32>,   // Fuß auf dem Gelände
+    scale: f32,       // Welteinheiten je Mesh-Einheit
+    bits: u32,        // 0–7 Mesh, 8–15 Drehung, 16–23 Breite ×(0,5…1,5), 24–31 Phase
+    rank: f32,        // 0…1: wer mit wachsendem Kartensymbol zuerst weicht (hoch = zuerst)
+    tint: u32,        // rgb Faktor auf die Albedo (unorm, ×2), a Standalter
+    pad: f32,
+}
+
+// Kronen-Hülle eines Meshes (Drehkörper), Einheiten des Meshes.
+struct Hull {
+    base: f32,
+    top: f32,
+    radius: f32,
+    extinction: f32,
+    profile: array<vec4<f32>, 2>,   // Radius je Höhenachtel, base → top
+}
+
+struct Template {
+    index_count: u32,
+    first_index: u32,
+    base_vertex: i32,
+    pad: u32,
+}
+
+struct DrawArgs {
+    index_count: u32,
+    instance_count: u32,
+    first_index: u32,
+    base_vertex: i32,
+    first_instance: u32,
+}
+
+const TAU: f32 = 6.2831853;
+
+fn plant_mesh(p: Plant) -> u32 { return p.bits & 255u; }
+fn plant_yaw(p: Plant) -> f32 { return f32((p.bits >> 8u) & 255u) / 256.0 * TAU; }
+fn plant_width(p: Plant) -> f32 { return 0.5 + f32((p.bits >> 16u) & 255u) / 255.0; }
+fn plant_phase(p: Plant) -> f32 { return f32(p.bits >> 24u) / 256.0; }
+
+// --- Hash und Rauschen: ganzzahlig, damit derselbe Ort immer dasselbe ergibt ---
+
+// pcg3d (Jarzynski & Olano 2020), vier Werte 0…1.
+fn hash4(c: vec2<i32>, salt: u32) -> vec4<f32> {
+    var v = vec3<u32>(vec2<u32>(c + vec2<i32>(65536)), salt);
+    v = v * 1664525u + 1013904223u;
+    v.x += v.y * v.z; v.y += v.z * v.x; v.z += v.x * v.y;
+    v ^= v >> vec3<u32>(16u);
+    v.x += v.y * v.z; v.y += v.z * v.x; v.z += v.x * v.y;
+    let w = v.x ^ v.y ^ v.z;
+    return vec4<f32>(vec3<f32>(v), f32(w)) / 4294967296.0;
+}
+
+fn vnoise(q: vec2<f32>, salt: u32) -> f32 {
+    let i = vec2<i32>(floor(q));
+    let f = fract(q);
+    let u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+    let a = hash4(i, salt).x;
+    let b = hash4(i + vec2<i32>(1, 0), salt).x;
+    let c = hash4(i + vec2<i32>(0, 1), salt).x;
+    let d = hash4(i + vec2<i32>(1, 1), salt).x;
+    return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+}
+
+// Drei gedrehte Oktaven, 0…1, Mittel 0,5.
+fn fbm(q: vec2<f32>, salt: u32) -> f32 {
+    let r = mat2x2<f32>(0.8, 0.6, -0.6, 0.8);
+    var p = q;
+    var s = vnoise(p, salt) * 0.55;
+    p = r * p * 2.03 + 17.3;
+    s += vnoise(p, salt + 1u) * 0.29;
+    p = r * p * 2.01 + 9.1;
+    s += vnoise(p, salt + 2u) * 0.16;
+    return s;
+}
+
+// --- Kartensymbol: ferne Bäume wachsen maßvoll, dafür stehen weniger ---
+
+fn symbol_scale(dist: f32) -> f32 {
+    return clamp(pow(dist / 18.0, 0.5), 1.0, max(sw(SW_VEG_SYMBOL), 1.0));
+}
+
+// Größe 1…k, sinkt für überzählige Bäume stetig auf 0 (kein Aufspringen).
+// Der Durchmesser schrumpft vor dem Verschwinden, statt zu blinken.
+fn symbol_size(rank: f32, dist: f32) -> f32 {
+    let k = symbol_scale(dist);
+    let r = rank * pow(k, sw(SW_VEG_THIN));
+    return k * (1.0 - smoothstep(0.82, 1.0, r));
+}
+
+// Hüllradius in Höhe t (0 Basis … 1 Dach), linear zwischen den Achteln.
+fn hull_radius(h: Hull, t: f32) -> f32 {
+    let x = clamp(t * 8.0 - 0.5, 0.0, 7.0);
+    let i = u32(x);
+    let j = min(i + 1u, 7u);
+    return mix(h.profile[i / 4u][i % 4u], h.profile[j / 4u][j % 4u], x - f32(i));
+}

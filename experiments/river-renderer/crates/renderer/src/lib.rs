@@ -50,6 +50,7 @@ pub fn shader_lib(dir: &Path, switches: &Switches) -> shader::ShaderLib {
     let mut lib = shader::ShaderLib::new(dir);
     lib.set_virtual("generated/switches.wgsl", switches.wgsl());
     lib.set_virtual("generated/classes.wgsl", targets::classes_wgsl());
+    lib.set_virtual("generated/flora.wgsl", passes::vegetation::library::wgsl());
     lib
 }
 
@@ -119,6 +120,11 @@ impl Renderer {
 
     pub fn size(&self) -> [u32; 2] {
         self.targets.size
+    }
+
+    /// Vegetation des letzten Bilds (liest zurück, nur für Messungen).
+    pub fn vegetation_stats(&self, gpu: &Gpu) -> passes::vegetation::Stats {
+        self.passes.vegetation.stats(gpu)
     }
 
     /// Neue Zielgröße; legt alle Module neu an (bildgroße Texturen, Historien).

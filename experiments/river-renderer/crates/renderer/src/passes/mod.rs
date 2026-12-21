@@ -12,6 +12,7 @@ pub mod sea;
 pub mod sky;
 pub mod terrain;
 pub mod tonemap;
+pub mod vegetation;
 
 use crate::fields::FieldStage;
 use crate::frame::{FrameCtx, PassInit};
@@ -22,6 +23,7 @@ pub const SWITCHES: &[&[Switch]] = &[
     // geometry
     terrain::SWITCHES,
     rivers::SWITCHES,
+    vegetation::SWITCHES,
     // light
     light::SWITCHES,
     // forward
@@ -37,6 +39,7 @@ pub struct Passes {
     // geometry
     terrain: terrain::TerrainPass,
     rivers: rivers::RiversPass,
+    pub vegetation: vegetation::VegetationPass,
     // light
     light: light::LightPass,
     // forward
@@ -53,6 +56,8 @@ impl Passes {
         Ok(Passes {
             // Zuerst: trägt die abgeleiteten Felder ein, die die Pässe binden.
             fields: FieldStage::new(init)?,
+            // Vor allen Lesern: trägt `crown`, `veg_site`, `veg_ground`, `veg_shore` ein.
+            vegetation: vegetation::VegetationPass::new(init)?,
             terrain: terrain::TerrainPass::new(init)?,
             rivers: rivers::RiversPass::new(init)?,
             light: light::LightPass::new(init)?,
@@ -68,16 +73,19 @@ impl Passes {
 
         // fields: Weltfelder (Compute), nur bei neuem Stand.
         self.fields.record(encoder, ctx);
+        self.vegetation.prepare(encoder, ctx);
 
         // geometry: EIN Pass in G-Buffer und Tiefe, alle opaken Flächen.
         {
             let mut pass = ctx.geometry(encoder);
             self.terrain.draw(&mut pass, ctx);
             self.rivers.draw(&mut pass, ctx);
+            self.vegetation.draw(&mut pass, ctx);
         }
 
         // light: G-Buffer → HDR.
         self.light.record(encoder, ctx);
+        self.vegetation.shade(encoder, ctx);
 
         // Kopien für Brechung: scene_color, scene_depth.
         ctx.targets.copy_color(encoder);

@@ -87,6 +87,15 @@ pub fn measure(
         if busy { " | UNTER FREMDLAST (Godot läuft), nicht zur Bewertung" } else { "" }
     );
     println!("Schalter: {}", renderer.switches.describe());
+    let veg = renderer.vegetation_stats(gpu);
+    println!(
+        "Vegetation: {} Pflanzen in der Welt, Bild {} Instanzen / {:.2} Mio. Dreiecke (LOD 0–3: {:?} / {:?})",
+        veg.plants,
+        veg.instances.iter().sum::<u64>(),
+        veg.triangles.iter().sum::<u64>() as f64 * 1e-6,
+        veg.instances,
+        veg.triangles
+    );
     if passes.is_empty() {
         println!("GPU-Zeitstempel nicht verfügbar: nur CPU-Bildzeit (Einreichen bis GPU fertig)");
     }
