@@ -32,7 +32,13 @@
 #                          zusätzlich einen vorab festgelegten Ausschnitt
 #                          (Bildanteile 0…1, in A und B identisch) als
 #                          Diagnose bewerten; er zählt für keine Regel.
-#   LOOK_JUDGES            Bewerter (Standard deepseek), s. judge_one.
+#   LOOK_JUDGES            Bewerter (Standard deepseek), s. judge_one:
+#                          deepseek (V4.1 Flash 1017 über sipgate),
+#                          deepseek1214 (V4.1 Flash 1214, opencode Zen,
+#                          kostenlos), sol (GPT-6.2 Sol über codex),
+#                          codex/codex-high (Standardmodell von codex).
+#                          Verschiedene Bewerter nie in einem LOOK_URTEILE
+#                          mischen, um fehlende Urteile aufzufüllen.
 #   LOOK_PARALLEL          höchstens so viele Urteile gleichzeitig (Standard
 #                          8; mit 30 gleichzeitig antwortete der Anbieter
 #                          gemessen 2026-12-20 bei einem Drittel mit HTTP 500)
@@ -53,6 +59,8 @@ meta=${LOOK_URTEILE:-$(mktemp -d "${TMPDIR:-/tmp}/look-urteile.XXXXXX")}
 mkdir -p "$meta"
 judges=${LOOK_JUDGES:-deepseek}
 deepseek_model="sipgate/deepseek-ai/DeepSeek-V4.1-Flash-1017#high"
+deepseek1214_model="opencode/deepseek-v4.1-flash-free"
+sol_model="gpt-6.2-sol"
 
 # name | Referenz | Zusatz für den Bewerter
 if [[ $satz == matrix ]]; then
@@ -142,6 +150,10 @@ judge_one() { # judge ref x y outfile promptfile
   case $1 in
     deepseek) (cd "$d" && opencode run --archived -m "$deepseek_model" \
              -f "$2" -f "$3" -f "$4" "$(cat "$6")" >"$5" 2>&1) ;;
+    deepseek1214) (cd "$d" && opencode run --archived -m "$deepseek1214_model" \
+             -f "$2" -f "$3" -f "$4" "$(cat "$6")" >"$5" 2>&1) ;;
+    sol) codex exec --skip-git-repo-check --ephemeral -s read-only -m "$sol_model" \
+             -i "$2" -i "$3" -i "$4" -o "$5" - <"$6" >/dev/null 2>&1 ;;
     codex) codex exec --skip-git-repo-check --ephemeral -s read-only \
              -i "$2" -i "$3" -i "$4" -o "$5" - <"$6" >/dev/null 2>&1 ;;
     codex-high) codex exec --skip-git-repo-check --ephemeral -s read-only \
@@ -184,7 +196,9 @@ gueltig() { awk -F'\t' -v t="$1" 'NR > 1 && $1 "." $2 "." $3 == t && $5 != "-" {
 
 {
   echo "bewerter=$judges"
-  [[ $judges == *deepseek* ]] && echo "deepseek=$deepseek_model"
+  [[ " $judges " == *" deepseek "* ]] && echo "deepseek=$deepseek_model"
+  [[ $judges == *deepseek1214* ]] && echo "deepseek1214=$deepseek1214_model"
+  [[ $judges == *sol* ]] && echo "sol=$sol_model"
   echo "laeufe=$runs"
   echo "regel=${LOOK_HAUPT:-gesamt}"
   echo "a=$a"
