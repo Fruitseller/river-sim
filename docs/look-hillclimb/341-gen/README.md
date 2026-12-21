@@ -125,7 +125,7 @@ dichterer Wald aus kueste (`canopy_close` 0,6, `forest_cloak` 0,4) 7:3 bei
 tragen golden nicht, golden bleibt Kern. Kleine Stellwerte wertet der
 Bewerter als GLEICH: der nächste Sprung muss strukturell sein.
 
-## Experiment „Licht und Luft" (`RS_EXPERIMENT=1`, Stand 2026-12-21)
+## „Licht und Luft" (seit E3 Standard, bis dahin `RS_EXPERIMENT=1`)
 
 **Seit E3 Standard** (`Lighting.air()`, `RS_AIR=0` nimmt das Licht von E1;
 `RS_EXPERIMENT=1` ist damit frei für die nächste Variante). E3 gegen E1
@@ -623,6 +623,95 @@ Offen:
   Integral, Kante an der Stufe), damit sie aussehen wie Kamine zwischen
   Bänken statt wie Kratzer über die ganze Wand. Nicht mehr gemessen, weil
   die GPU zum Schluss für den Eigner gesperrt war.
+
+## Experiment „Wald" (`RS_EXPERIMENT=1`, Branch `t3/forest-canopy-render`, 2026-12-21)
+
+Befund auf E3 aus der Nahansicht: der Wald wirkt wie Spielzeug. Laubkronen
+sind glatte Kugeln mit Kugel-Schattierung und harter Silhouette, ähnlich
+groß, stehen vereinzelt auf hellem Rasen; Gold-Laubbäume sind gelbe Kleckse.
+Ein Wald aus rund 2 km Höhe ist ein Kronendach aus Blattbüscheln mit dunklen
+Lücken, ausgefranstem Umriss und viel Tonvariation.
+
+Ohne den Schalter rendert alles wie E3 (Aufnahmen vor und nach dem Umbau:
+diorama 0,13, tal 0,23, nah 0,11 von 255 mittlere Abweichung; zwei Läufe
+desselben Stands liegen bei 0,3 bis 0,4). `SimCore/` und `Extension/` sind
+unverändert, `simperf --hash` damit auch.
+
+Was ersetzt ist (nur mit RenderingDevice, wie die Einzelbäume selbst):
+
+| E3 | Experiment | Warum |
+| --- | --- | --- |
+| Nahe Laubkrone: 9 Ikosaeder-Ballen, glatte Normalen zur Kronenmitte (`TreeMesh.build_broadleaf`) | 64 Laubbüschel als Scheiben zur Kamera (`TreeMesh.build_broadleaf_clumps`, `shaders/tree_wood.gdshader`), je Baum verwackelt, gestreut, einzelne fehlen | Die Krone war eine Kugel mit einem Verlauf. Büschel haben je eine Licht- und Schattenseite, dazwischen sieht man in die Krone. Die Scheiben liegen alle parallel zur Bildebene, schneiden sich also nie. |
+| Harte Silhouette | Büschel aus Kern und sechs Blattballen, Rand mit Rauschen in Blattgröße ausgefranst (Alpha-Schnitt) | Kein glatter Umriss mehr, auch nicht am Kronenrand. |
+| Gold-Laubbäume als gelbe Bälle | Gold als Stich ins Laub (`mix` 0,75 zum Grün), Anteil × 0,8; Ton je Baum zwischen Gelb- und Blaugrün, je Krone ± 13 %, je Büschel gestreut | Die Bewerter wollten Herbsttupfer behalten, aber keine Kleckse. |
+| Bestand: Maske plus lichte Stellen auf ein Fünftel | Horste: wo die Waldmaske nur mittel trägt, öffnen sich Wiesen (~40 m) ganz, dazwischen schließt der Bestand (Kronen ×1,06); der volle Wald bleibt geschlossen | Mit gleichmäßig verbreiterten Kronen las der Bewerter „gleichförmigen Klumpenteppich". |
+| Nadelbäume einzeln nach Zufall | in Gruppen (~40 m): Rauschen verschiebt den Zufall symmetrisch, der Anteil bleibt | Vorbild f: Nadelholz in dunklen Gruppen. |
+| Höhe und Breite gekoppelt | Höhe (0,50 … 1,18) und Kronenbreite (0,78 … 1,32) streuen unabhängig | Ähnliche Größen verrieten das Raster. |
+| Waldboden ×(0,50; 0,60; 0,44) nach Bestandsdichte | derselbe Faktor dunkler (0,42; 0,50; 0,34), folgt den Horsten (`tree_wood` in `terrain.gdshader`) | Lücken zwischen den Kronen liegen im Schatten des Dachs, die Wiesen dazwischen bleiben hell. |
+
+Nadelbäume, ferne Mischform (ab `LOD_DIST`) und die Schattenkarte zeichnen
+weiter mit `tree.gdshader`; der Alpha-Schnitt kostet nur dort, wo er wirkt.
+Das Kartensymbol bleibt: der frühere Versuch mit maßstäblichen Bäumen
+(`t3/rethink-forest-ground`) verlor die Totale 0:10, weil der Bewerter dort
+erkennbare Baumgruppen belohnt. Die Totale ändert sich hier fast nicht (alle
+Bäume dort sind fern), das Tal nur im nahen Band.
+
+![E3 gegen Wald, Nahansicht: links Kronen in voller Auflösung, rechts Bestand in Bewerter-Auflösung](img/wald-e3-ab.jpg)
+
+### Verlauf und Bewerter
+
+Basis E3 (`q-e3c`), je Ansicht zehn Urteile, Reihenfolge ausgeglichen,
+`LOOK_HAUPT=irgendeine`. A = E3, B = Wald.
+
+| Stand | Bewerter | diorama A/B/gleich | tal A/B/gleich | nah A/B/gleich |
+| --- | --- | --- | --- | --- |
+| w4: Büschel als Scheiben, Kronen ×1,32, Boden dunkel | Fable | 0/0/10 | 3/3/4 | 5/5/0 |
+| w7: Horste, Nadelgruppen, Gold zurück, Kronen ×1,10 | Fable | 0/0/10 | 2/5/3 | 4/6/0 |
+| w9: Kronen so groß wie E3, Anteil Nadelholz gehalten, Boden heller | Fable | 0/0/10 | 0/0/10 | 0/5/5 |
+| w9 | sipgate | 0/0/10 | 1/0/9 | 1/0/9 |
+| w10 (Endstand: Nadelbäume wieder mit `tree.gdshader`, Büschel günstiger) | Fable | 0/0/10 | 0/0/10 | 0/4/6 |
+| w10 | sipgate | 0/0/10 | 0/0/10 | 0/0/10 |
+
+Fable wählt bei knappen Paaren fast immer das zweite Bild. In w4 und w7
+stimmte es 10-mal bzw. 9-mal für die Position Y, die Begründungen kehrten
+sich mit der Reihenfolge um. Gegen den neuen Wald hieß es „dichter,
+gleichförmiger dunkelgrüner Klumpenteppich, der die Wiesen zudeckt", für
+ihn „geschlossene Waldflächen mit klar abgesetzten Lichtungen". In w9
+stimmte Fable nie mehr für E3: stand der neue Wald an zweiter Stelle,
+gewann er (5-mal, „Gruppen mit offenen Wiesen statt gleichmäßig dichtem
+Baumteppich"), stand er an erster, hieß es GLEICH. Im Endstand w10 gleich:
+vier Stimmen für den Wald, keine für E3; jetzt heißt E3 dort „dichter,
+gleichförmiger Teppich aus runden Kronen". sipgate sieht kaum einen
+Unterschied (w10: 30-mal GLEICH); seine zwei Stimmen für E3 in w9 nennen
+„herbstliche Gelbtöne und Lichtungen" (nah) und eine „gleichförmig dunkle
+Nadelteppich-Fläche" im Tal (die Nadelgruppen).
+
+Lehre: Die Bewerter sehen 2048 px breite Bilder; die Büschelstruktur der
+Kronen ist dort zwei bis vier Bildpunkte groß und geht in die Urteile nicht
+ein. Sie entscheiden nach dem Bestandsbild (Gruppen, Lichtungen,
+Nadelholz, Herbsttupfer). Breitere Kronen und ein dunkler Boden lesen sich
+dort als Teppich, auch wenn sie aus der Nähe echter wirken.
+
+### Bildzeit
+
+TODO
+
+### Offen
+
+- Ziel 30:0 nicht erreicht. Die Nahansicht gewinnt bei Fable ohne
+  Gegenstimme, bei sipgate nicht.
+- Die Büschel sind aus der Nähe (Kamera unter ~10 Welteinheiten) flache
+  Scheiben ohne Tiefe in sich; der Schnitt mit dem Gelände an Hängen ist
+  gerade (Scheibe statt Krone).
+- Nadelbäume sind unverändert (Drehkörper mit Sternetagen); sie lesen sich
+  gut, haben aber keine eigene Büschelstruktur.
+- Die Kronen werfen weiter den Schatten der groben Mischform, nicht ihrer
+  Büschel.
+- Die Ränder der Büschel sind alpha-geschnitten ohne Kantenglättung
+  (`alpha_to_coverage` nicht versucht); im Zeitraffer und bei Kamerafahrt
+  ungeprüft.
+- Werte stehen als Konstanten in `TreeMesh.gd`, `tree_wood.gdshader` und
+  den `wood`-Zweigen von `tree_place.glsl`, nicht im Kalibrier-Register.
 
 ## Offene Punkte
 

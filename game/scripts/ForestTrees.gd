@@ -41,6 +41,12 @@ extends Node3D
 const TreeMesh = preload("res://scripts/TreeMesh.gd")
 const LookPreset = preload("res://scripts/LookPreset.gd")
 const SHADER := "res://shaders/tree.gdshader"
+## Experiment „Wald" (#341, `RS_EXPERIMENT=1`): die nahen Laubbäume als
+## Krone aus Laubbüscheln (TreeMesh.build_broadleaf_clumps, tree_wood.gdshader),
+## Bestandswerte in tree_place.glsl (`wood`) und Waldboden (terrain.gdshader,
+## `tree_wood`). Nadelbäume, ferne Mischform und Schatten bleiben bei SHADER.
+## Ohne den Schalter zeichnet alles wie zuvor.
+const WOOD_SHADER := "res://shaders/tree_wood.gdshader"
 const PLACE_SHADER := "res://shaders/tree_place.glsl"
 
 const LEVELS := 7
@@ -122,6 +128,10 @@ var world_size: float
 var n: int
 var hscale: float
 var material: ShaderMaterial
+## Experiment „Wald": Material der nahen Laubbäume (WOOD_SHADER), sonst null.
+var wood_material: ShaderMaterial
+## Experiment „Wald" an (s. WOOD_SHADER).
+var wood := false
 ## LOOK_DEFAULTS mit den Werten des gewählten Entwurfs, einmal in `setup` gelesen.
 var look := {}
 ## [Nadelbaum nah, Laubbaum nah, grob fern, Schatten]: {mm, inst, cap, mesh}
@@ -141,6 +151,10 @@ var _mm_rids: Array[RID] = []
 ## relief_tex des letzten Bilds: tauscht Main die Backtextur, ist die neue in
 ## diesem Bild noch nicht gerendert (s. `_process`).
 var _last_relief: RID
+
+## Experiment „Wald" (#341): `RS_EXPERIMENT=1`.
+static func experiment() -> bool:
+	return OS.get_environment("RS_EXPERIMENT") == "1"
 
 static func available() -> bool:
 	return RenderingServer.get_rendering_device() != null
@@ -177,18 +191,24 @@ func setup(p_terrain_mat: ShaderMaterial, p_camera: Camera3D, p_world_size: floa
 	hscale = p_hscale
 	for key: String in LOOK_DEFAULTS:
 		look[key] = float(LookPreset.value(key, LOOK_DEFAULTS[key]))
+	wood = experiment()
 	material = ShaderMaterial.new()
 	material.shader = load(SHADER)
+	if wood:
+		wood_material = ShaderMaterial.new()
+		wood_material.shader = load(WOOD_SHADER)
 	var coarse := TreeMesh.build_shadow()
 	# Nie von Godot gecullt: das Frustum prüft der Pass je Baum.
 	var top := TREE_HEIGHT * 1.4 * K_MAX
 	var aabb := AABB(Vector3(-world_size, -top, -world_size),
 		Vector3(world_size * 2.0, hscale * 2.0 + top * 2.0, world_size * 2.0))
 	var scenario := get_world_3d().scenario
-	for spec in [[TreeMesh.build_conifer(), CONIFER_CAP, RenderingServer.SHADOW_CASTING_SETTING_OFF],
-			[TreeMesh.build_broadleaf(), BROAD_CAP, RenderingServer.SHADOW_CASTING_SETTING_OFF],
-			[coarse, FAR_CAP, RenderingServer.SHADOW_CASTING_SETTING_OFF],
-			[coarse, SHADOW_CAP, RenderingServer.SHADOW_CASTING_SETTING_SHADOWS_ONLY]]:
+	var broad := TreeMesh.build_broadleaf_clumps() if wood else TreeMesh.build_broadleaf()
+	var broad_mat := wood_material if wood else material
+	for spec in [[TreeMesh.build_conifer(), CONIFER_CAP, RenderingServer.SHADOW_CASTING_SETTING_OFF, material],
+			[broad, BROAD_CAP, RenderingServer.SHADOW_CASTING_SETTING_OFF, broad_mat],
+			[coarse, FAR_CAP, RenderingServer.SHADOW_CASTING_SETTING_OFF, material],
+			[coarse, SHADOW_CAP, RenderingServer.SHADOW_CASTING_SETTING_SHADOWS_ONLY, material]]:
 		var mm := RenderingServer.multimesh_create()
 		# Erst allozieren, dann das Mesh: erst dann füllt Godot den
 		# Kommando-Puffer ([Indexzahl, Instanzen, 0, 0, 0], gemessen 4.7.2).
@@ -197,7 +217,7 @@ func setup(p_terrain_mat: ShaderMaterial, p_camera: Camera3D, p_world_size: floa
 		RenderingServer.multimesh_set_mesh(mm, (spec[0] as Mesh).get_rid())
 		RenderingServer.multimesh_set_custom_aabb(mm, aabb)
 		var inst := RenderingServer.instance_create2(mm, scenario)
-		RenderingServer.instance_geometry_set_material_override(inst, material.get_rid())
+		RenderingServer.instance_geometry_set_material_override(inst, (spec[3] as ShaderMaterial).get_rid())
 		RenderingServer.instance_geometry_set_cast_shadows_setting(inst, spec[2])
 		lists.append({"mm": mm, "inst": inst, "cap": spec[1], "mesh": spec[0]})
 		_mm_rids.append(mm)
@@ -209,6 +229,8 @@ func setup(p_terrain_mat: ShaderMaterial, p_camera: Camera3D, p_world_size: floa
 	terrain_mat.set_shader_parameter(&"tree_cloak", look["forest_cloak"])
 	terrain_mat.set_shader_parameter(&"tree_cloak_slope", look["forest_cloak_slope"])
 	terrain_mat.set_shader_parameter(&"tree_cloak_flat", look["forest_cloak_flat"])
+	if wood:
+		terrain_mat.set_shader_parameter(&"tree_wood", true)
 
 func _create_pipeline() -> void:
 	_rd = RenderingServer.get_rendering_device()
@@ -294,7 +316,7 @@ const PARAMS := ["eye_x", "eye_y", "eye_z", "hscale",
 	"open_density", "clear_cut", "shrub_share", "fray",
 	"cloak", "cloak_slope", "canopy_close", "tree_scale",
 	"gold_share", "leaf_tone", "leaf_cool", "stunt",
-	"cloak_flat", "pad0", "pad1", "pad2"]
+	"cloak_flat", "wood", "pad1", "pad2"]
 ## Frustum-Ebenen hinter den Skalaren (`vec4 planes[6]` in tree_place.glsl).
 const PLANE_COUNT := 6
 
@@ -333,6 +355,7 @@ func _params_bytes(relief_swapped := false) -> PackedByteArray:
 		"gold_share": look["gold_share"], "leaf_tone": look["leaf_tone"],
 		"leaf_cool": look["leaf_cool"], "stunt": look["treeline_stunt"],
 		"cloak_flat": look["forest_cloak_flat"],
+		"wood": 1.0 if wood else 0.0,
 	}
 	var f := PackedFloat32Array()
 	for field: String in PARAMS:

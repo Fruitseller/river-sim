@@ -316,3 +316,91 @@ static func build_shadow() -> ArrayMesh:
 ## Nadelbaum der Nahsicht: alle Ringe, 10 Segmente.
 static func build_conifer() -> ArrayMesh:
 	return build(10)
+
+## Experiment „Wald" (#341, `RS_EXPERIMENT=1`): Laubkrone aus CLUMPS
+## Laubbüscheln, die tree_wood.gdshader zur Kamera stellt (kein Drehkörper,
+## keine Kugelfläche). Je Büschel ein Viereck, alle vier Ecken an der
+## Büschelmitte (VERTEX); die Ecke steht in UV (−1 … 1), Radius und Nummer in
+## UV2. NORMAL ist die Richtung von der Kronenmitte (Licht der ganzen Krone),
+## COLOR.r die Verschattung (innen und unten dunkler), COLOR.g = 1 Krone,
+## COLOR.a = 1 Büschel. Der Stamm (COLOR.a = 0) ist ein gewöhnliches Prisma.
+## CUSTOM0/1 tragen dieselbe Form (keine Mischform).
+const CLUMPS := 64
+const CLUMP_CENTRE := Vector3(0.0, 0.62, 0.0)
+## Büschelmitten auf dieser Ellipse; mit dem Büschelradius reicht die Krone
+## so weit wie BROADLEAF (0,44): sonst stünde der Wald dichter als zuvor.
+const CLUMP_RADII := Vector3(0.33, 0.27, 0.33)
+
+static func build_broadleaf_clumps() -> ArrayMesh:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 341
+	var p := PackedVector3Array()
+	var nrm := PackedVector3Array()
+	var uv := PackedVector2Array()
+	var uv2 := PackedVector2Array()
+	var color := PackedColorArray()
+	var idx := PackedInt32Array()
+	var outward: Array[Vector3] = []
+	for s in TRUNK_SIDES:
+		var a := TAU * s / TRUNK_SIDES
+		var d := Vector3(cos(a), 0.0, sin(a))
+		p.append(d * TRUNK_RADIUS * 1.1 + Vector3(0, TRUNK_BOTTOM, 0))
+		p.append(d * TRUNK_RADIUS * 0.6 + Vector3(0, 0.55, 0))
+		for k in 2:
+			color.append(Color(0.55 if k == 0 else 0.8, 0.0, 0.0, 0.0))
+			uv.append(Vector2.ZERO)
+			uv2.append(Vector2.ZERO)
+	for s in TRUNK_SIDES:
+		var t := (s + 1) % TRUNK_SIDES
+		var a := TAU * (s + 0.5) / TRUNK_SIDES
+		_quad(idx, outward, 2 * s, 2 * t, 2 * t + 1, 2 * s + 1, Vector3(cos(a), 0.0, sin(a)))
+	_orient(idx, p, outward)
+	for i in p.size():
+		var g := Vector3(p[i].x, 0.0, p[i].z).normalized()
+		nrm.append(g)
+	# Büschel: Fibonacci-Kugel über die Kronen-Ellipse, die meisten in der
+	# Hülle, jedes dritte weiter innen (füllt Löcher, liegt im Schatten).
+	var corners := [Vector2(-1, -1), Vector2(-1, 1), Vector2(1, 1), Vector2(1, -1)]
+	for i in CLUMPS:
+		var t := (i + 0.5) / CLUMPS
+		# Unten weniger Büschel: die Krone sitzt auf dem Stamm.
+		var y := 1.0 - 1.75 * t
+		var r := sqrt(maxf(1.0 - y * y, 0.0))
+		var phi := i * 2.39996 + rng.randf_range(-0.3, 0.3)
+		var d := Vector3(cos(phi) * r, y, sin(phi) * r)
+		var depth := rng.randf_range(0.82, 1.0) if i % 3 != 0 else rng.randf_range(0.30, 0.65)
+		var c := CLUMP_CENTRE + d * CLUMP_RADII * depth
+		c += Vector3(rng.randf_range(-0.03, 0.03), rng.randf_range(-0.03, 0.03), rng.randf_range(-0.03, 0.03))
+		var cr := rng.randf_range(0.075, 0.12)
+		var h := clampf((c.y - 0.30) / 0.62, 0.0, 1.0)
+		var shade := lerpf(0.35, 1.0, h) * lerpf(0.45, 1.0, depth)
+		var first := p.size()
+		for corner: Vector2 in corners:
+			p.append(c)
+			nrm.append(d.normalized())
+			uv.append(corner)
+			uv2.append(Vector2(cr, (i + 1) / 64.0))
+			color.append(Color(shade, 1.0, 0.0, 1.0))
+		# Im Sichtraum (x rechts, y oben) im Uhrzeigersinn: Vorderseite.
+		idx.append_array([first, first + 1, first + 2, first, first + 2, first + 3])
+	var custom0 := PackedFloat32Array()
+	var custom1 := PackedFloat32Array()
+	for i in p.size():
+		custom0.append_array([p[i].x, p[i].y, p[i].z, 0.0])
+		custom1.append_array([nrm[i].x, nrm[i].y, nrm[i].z, 0.0])
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = p
+	arrays[Mesh.ARRAY_NORMAL] = nrm
+	arrays[Mesh.ARRAY_COLOR] = color
+	arrays[Mesh.ARRAY_CUSTOM0] = custom0
+	arrays[Mesh.ARRAY_CUSTOM1] = custom1
+	arrays[Mesh.ARRAY_TEX_UV] = uv
+	arrays[Mesh.ARRAY_TEX_UV2] = uv2
+	arrays[Mesh.ARRAY_INDEX] = idx
+	var fmt := (Mesh.ARRAY_CUSTOM_RGBA_FLOAT << Mesh.ARRAY_FORMAT_CUSTOM0_SHIFT) \
+		| (Mesh.ARRAY_CUSTOM_RGBA_FLOAT << Mesh.ARRAY_FORMAT_CUSTOM1_SHIFT)
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays, [], {}, fmt)
+	mesh.custom_aabb = AABB(Vector3(-0.7, TRUNK_BOTTOM, -0.7), Vector3(1.4, 1.2 - TRUNK_BOTTOM, 1.4))
+	return mesh
