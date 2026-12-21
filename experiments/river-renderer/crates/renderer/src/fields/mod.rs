@@ -150,7 +150,7 @@ impl FieldStore {
         let b = self.scene.buffer(name)?;
         ensure!(b.shape.len() >= 2 && b.shape.len() <= 3, "Form {:?} ist kein Raster", b.shape);
         let comps = b.shape.get(2).copied().unwrap_or(1);
-        let format = format_of(name, b.dtype, comps, &b.source)?;
+        let format = format_of(b.dtype, comps, &b.source)?;
         let texture = self.device.create_texture_with_data(
             &self.queue,
             &wgpu::TextureDescriptor {
@@ -202,9 +202,10 @@ impl Field {
     }
 }
 
-/// Texturformat eines Puffers. u8 aus dem Frame/Godot sind Anteile (Unorm,
-/// `color` sRGB), u8 aus dem Sim-Export Klassen und Masken (Uint).
-fn format_of(name: &str, dtype: DType, comps: usize, source: &str) -> anyhow::Result<F> {
+/// Texturformat eines Puffers. u8 aus dem Frame/Godot sind Anteile (Unorm), u8
+/// aus dem Sim-Export Klassen und Masken (Uint). Auch `color` ist Unorm: Godots
+/// `color_tex` trägt kein `source_color`, die Bytes gelten dort linear.
+fn format_of(dtype: DType, comps: usize, source: &str) -> anyhow::Result<F> {
     Ok(match (dtype, comps) {
         (DType::F32, 1) => F::R32Float,
         (DType::F32, 2) => F::Rg32Float,
@@ -212,7 +213,6 @@ fn format_of(name: &str, dtype: DType, comps: usize, source: &str) -> anyhow::Re
         (DType::F16, 1) => F::R16Float,
         (DType::F16, 2) => F::Rg16Float,
         (DType::F16, 4) => F::Rgba16Float,
-        (DType::U8, 4) if name == "color" => F::Rgba8UnormSrgb,
         (DType::U8, 1) if source == "sim" => F::R8Uint,
         (DType::U8, 1) => F::R8Unorm,
         (DType::U8, 2) => F::Rg8Unorm,
@@ -230,10 +230,9 @@ mod tests {
 
     #[test]
     fn formats_follow_meaning() {
-        assert_eq!(format_of("color", DType::U8, 4, "frame").unwrap(), F::Rgba8UnormSrgb);
-        assert_eq!(format_of("cover", DType::U8, 4, "frame").unwrap(), F::Rgba8Unorm);
-        assert_eq!(format_of("sim_vegClass", DType::U8, 1, "sim").unwrap(), F::R8Uint);
-        assert!(format_of("x", DType::F32, 3, "sim").is_err());
+        assert_eq!(format_of(DType::U8, 4, "frame").unwrap(), F::Rgba8Unorm);
+        assert_eq!(format_of(DType::U8, 1, "sim").unwrap(), F::R8Uint);
+        assert!(format_of(DType::F32, 3, "sim").is_err());
     }
 
     #[test]

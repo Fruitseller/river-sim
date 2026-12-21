@@ -275,6 +275,8 @@ impl Renderer {
             fields_dirty: self.fields_state.as_deref() != Some(self.switches.values()),
             world_dirty: self.fields_state.is_none(),
             accumulate: self.accumulated.is_some(),
+            queue: &gpu.queue,
+            uniforms: &uniforms,
         };
         self.passes.record(&mut encoder, &ctx);
         gpu.queue.submit([encoder.finish()]);

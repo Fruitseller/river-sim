@@ -1,9 +1,8 @@
 //! `rr`: Kommandozeile des River Renderers (Issue #344).
 //!
 //! ```text
-//! rr shot    <export> --out bild.png [--size BxH] [--set name=wert]… [--accumulate N] [--timings] [--orbit x,z,abstand,yaw,pitch]
 //! rr shot    <export> --out bild.png [--size BxH] [--set name=wert]… [--accumulate N] [--timings]
-//!            [--eye x,y,z --look x,y,z]      (eigene Kamera, auch bench und path)
+//!            [--eye x,y,z --look x,y,z | --orbit x,z,abstand,yaw,pitch]   (eigene Kamera, auch bench, path, sweep)
 //! rr view    <export> [--set name=wert]…
 //! rr bench   <export> [--seconds N] [--size BxH] [--set name=wert]…
 //! rr path    <export> --out ordner [--frames N] [--size BxH]
@@ -107,8 +106,7 @@ impl Args {
 }
 
 const USAGE: &str = "rr shot    <export> --out bild.png [--size BxH] [--set name=wert]... [--accumulate N] [--timings]
-           [--eye x,y,z --look x,y,z]
-                              [--orbit x,z,abstand,yaw,pitch] (auch path, bench)
+           [--eye x,y,z --look x,y,z | --orbit x,z,abstand,yaw,pitch] (auch bench, path, sweep)
 rr view    <export> [--set name=wert]...
 rr bench   <export> [--seconds N] [--size BxH] [--set name=wert]...
 rr path    <export> --out ordner [--frames N] [--size BxH]

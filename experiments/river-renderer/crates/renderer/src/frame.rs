@@ -332,6 +332,10 @@ pub struct FrameCtx<'a> {
     pub world_dirty: bool,
     /// Referenzbild: Bilder werden gemittelt, zeitliche Filter (TAA) bleiben aus.
     pub accumulate: bool,
+    /// Für Puffer, die ein Modul je Bild auf der CPU füllt (LOD-Auswahl).
+    pub queue: &'a wgpu::Queue,
+    /// Uniforms dieses Bilds (Kamera auf der CPU).
+    pub uniforms: &'a FrameUniforms,
 }
 
 impl<'a> FrameCtx<'a> {
@@ -347,7 +351,7 @@ impl<'a> FrameCtx<'a> {
             timestamp_writes: self.timer.and_then(|t| t.compute_pass(name)),
         });
         pass.set_bind_group(0, self.frame, &[]);
-        if name != crate::fields::height::PASS {
+        if !name.starts_with(crate::fields::height::PASS) {
             pass.set_bind_group(1, self.surface, &[]);
         }
         // Feld-Erzeuger binden Gruppe 4 selbst, ohne ihre eigenen Ziele.
