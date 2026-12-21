@@ -17,10 +17,14 @@ struct ShadePoint {
     normal: vec3<f32>,
     uv: vec2<f32>,      // Bildkoordinate, x < 0 = keine (Rechen-Pässe, Luft)
     class_id: u32,      // CLASS_* aus dem G-Buffer, 0 = unbekannt
+    flags: u32,         // FLAG_* aus dem G-Buffer
 }
 
+// Flag der Klasse `vegetation`: Laub, durchscheinend.
+const FLAG_FOLIAGE: u32 = 1u;
+
 fn shade_point(world: vec3<f32>, normal: vec3<f32>) -> ShadePoint {
-    return ShadePoint(world, normal, vec2<f32>(-1.0), 0u);
+    return ShadePoint(world, normal, vec2<f32>(-1.0), 0u, 0u);
 }
 
 // ---------------------------------------------------------------- Sonne
@@ -93,43 +97,55 @@ fn terrain_sun_visibility(world: vec3<f32>) -> f32 {
     return sum / weight;
 }
 
-// Höchstes Kronendach über Grund, das der Marsch erfasst (Welteinheiten).
-const CROWN_TOP: f32 = 0.8;
+// Kronenschicht, die der Marsch zur Sonne höchstens erfasst (Welteinheiten über Grund).
+const CROWN_TOP: f32 = 1.1;
+const CROWN_STEPS: i32 = 28;
+// Extinktion bei field_crown.b = 1 (1/Welteinheit), Gegenstück CROWN_SIGMA_MAX
+// in passes/vegetation/crown.wgsl.
+const CROWN_SIGMA: f32 = 40.0;
 
 // Durchlass der Baumkronen zur Sonne: Beer-Lambert durch die Kronenschicht.
-fn crown_sun_transmit(world: vec3<f32>) -> f32 {
+// Laub steht in Büscheln und streut weiter, beides mildert die Extinktion; bei
+// Laub selbst stärker, denn das Feld enthält auch die eigene Krone.
+fn crown_sun_transmit(s: ShadePoint) -> f32 {
     if (!sw_on(SW_CROWN_SHADOW)) {
         return 1.0;
     }
-    let over = surface_height(world.xz) + CROWN_TOP - world.y;
+    let foliage = (s.flags & FLAG_FOLIAGE) != 0u;
+    let sun = frame.sun_dir.xyz;
+    let start = s.world + s.normal * select(0.004, 0.03, foliage) + sun * 0.01;
+    let over = surface_height_lod(start.xz, 1.0) + CROWN_TOP - start.y;
     if (over <= 0.0) {
         return 1.0;
     }
-    let len = min(over / max(light_info.sun_disc.w, 0.05), 3.0);
-    let steps = 14;
-    let dt = len / f32(steps);
+    // Mip-Stufe nach der Pixelgröße: fern zählt der Bestand, nicht der Baum.
+    let pixel = distance(frame.camera_pos.xyz, s.world) * 2.0 / (frame.proj[1][1] * frame.viewport.y);
+    let texel = frame.field_rect.w / f32(textureDimensions(field_crown).x);
+    let lod = clamp(log2(max(pixel / texel, 1e-3)), 0.0, 3.0);
+    let pix = floor(s.uv * frame.viewport.xy);
+    let noise = fract(52.9829189 * fract(dot(pix, vec2<f32>(0.06711056, 0.00583715))) + 0.618034 * frame.time.w);
+    let dt = over / max(sun.y, 0.25) / f32(CROWN_STEPS);
     var tau = 0.0;
-    for (var k = 0; k < steps; k++) {
-        let p = world + frame.sun_dir.xyz * (dt * (f32(k) + 0.5));
-        let uv = sim_uv(p.xz);
-        let c = textureSampleLevel(field_crown, samp_linear, uv, 0.0);
+    for (var k = 0; k < CROWN_STEPS && tau < 0.35; k++) {
+        let p = start + sun * (dt * (f32(k) + select(0.5, 0.05 + 0.9 * noise, s.uv.x >= 0.0)));
+        let c = textureSampleLevel(field_crown, samp_linear, sim_uv(p.xz), lod);
         if (c.a > 0.01) {
-            let y = p.y - surface_height(p.xz);
-            let soft = 0.03;
-            tau += c.b * c.a * smoothstep(c.r - soft, c.r + soft, y) * (1.0 - smoothstep(c.g - soft, c.g + soft, y));
+            let y = p.y - surface_height_lod(p.xz, 1.0);
+            let soft = 0.02;
+            tau += dt * c.b * c.a * smoothstep(c.r - soft, c.r + soft, y)
+                * (1.0 - smoothstep(c.g - soft, c.g + soft, y));
         }
     }
-    return exp(-tau * dt * sw(SW_CROWN_SHADOW));
+    return exp(-tau * CROWN_SIGMA * select(0.55, 0.38, foliage) * sw(SW_CROWN_SHADOW));
 }
 
 fn sun_visibility(s: ShadePoint) -> f32 {
     // Entlang der Normalen angehoben: die Fläche beschattet sich nicht selbst.
-    let world = s.world + s.normal * 0.02;
-    let v = terrain_sun_visibility(world);
+    let v = terrain_sun_visibility(s.world + s.normal * 0.02);
     if (v <= 0.0) {
         return 0.0;
     }
-    return v * crown_sun_transmit(world);
+    return v * crown_sun_transmit(s);
 }
 
 // Sonnenfarbe aus dem Durchlass der Luft: Gipfel stehen in hellerem, weißerem
@@ -146,18 +162,21 @@ fn light_field_weight(xz: vec2<f32>) -> f32 {
     return 1.0 - smoothstep(0.47, 0.5, max(d.x, d.y));
 }
 
-// Himmel über einem Bestand: was durch das Kronendach senkrecht noch ankommt.
-fn crown_sky_transmit(world: vec3<f32>) -> f32 {
+// Was von Himmel und Hängen durch das Kronendach kommt, weich über einen
+// Kronendurchmesser. Nie 0: Laub streut Licht nach unten.
+fn crown_sky_transmit(s: ShadePoint) -> f32 {
     if (!sw_on(SW_CROWN_SHADOW)) {
         return 1.0;
     }
-    let c = textureSampleLevel(field_crown, samp_linear, sim_uv(world.xz), 2.0);
-    let y = world.y - surface_height(world.xz);
-    let depth = max(c.g - max(y, c.r), 0.0);
-    return exp(-c.b * c.a * depth * 0.6 * sw(SW_CROWN_SHADOW));
+    let c = textureSampleLevel(field_crown, samp_linear, sim_uv(s.world.xz), 2.5);
+    let y = s.world.y - surface_height_lod(s.world.xz, 1.0);
+    let above = clamp((c.g - y) / max(c.g, 0.05), 0.0, 1.0);
+    let least = select(0.20, 0.34, (s.flags & FLAG_FOLIAGE) != 0u);
+    return mix(1.0, least, c.a * above * min(sw(SW_CROWN_SHADOW), 1.0));
 }
 
-fn sky_light(world: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
+// Himmelslicht nach Verdeckung durch das Gelände, ohne Kronen.
+fn terrain_sky_light(world: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
     let free = sky_irradiance(n);
     let w = light_field_weight(world.xz);
     if (w <= 0.0 || !sw_on(SW_SKY_SH)) {
@@ -171,10 +190,11 @@ fn sky_light(world: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
     // Kosinusgewichtet nimmt selbst eine Schlucht ihrem Boden nur ein Fünftel
     // des Himmels; der Exponent hebt den Unterschied Tal gegen Grat an.
     let open = clamp(e.g / max(free.g, 1e-5), 0.0, 1.0);
-    return mix(free, e * pow(open, sw(SW_SKY_CONTRAST) - 1.0), w) * crown_sky_transmit(world);
+    return mix(free, e * pow(open, sw(SW_SKY_CONTRAST) - 1.0), w);
 }
 
-fn bounce_light(world: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
+// Abpraller der Hänge, ohne Kronen.
+fn terrain_bounce_light(world: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
     let w = light_field_weight(world.xz);
     if (w <= 0.0 || !sw_on(SW_GI_BOUNCE)) {
         return vec3<f32>(0.0);
@@ -184,6 +204,14 @@ fn bounce_light(world: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
         sh_irradiance(textureSampleLevel(field_irr_gi_r, samp_linear, uv, 0.0), n),
         sh_irradiance(textureSampleLevel(field_irr_gi_g, samp_linear, uv, 0.0), n),
         sh_irradiance(textureSampleLevel(field_irr_gi_b, samp_linear, uv, 0.0), n));
+}
+
+fn sky_light(world: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
+    return terrain_sky_light(world, n) * crown_sky_transmit(shade_point(world, n));
+}
+
+fn bounce_light(world: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
+    return terrain_bounce_light(world, n) * crown_sky_transmit(shade_point(world, n));
 }
 
 // Bestrahlung / π: mit der Albedo multipliziert ergibt das die Leuchtdichte.
@@ -196,7 +224,7 @@ fn irradiance(world: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
         }
     }
     if (sw_on(SW_SKY_LIGHT)) {
-        e += sky_light(world, n) + bounce_light(world, n);
+        e += (terrain_sky_light(world, n) + terrain_bounce_light(world, n)) * crown_sky_transmit(shade_point(world, n));
     }
     return e;
 }

@@ -142,11 +142,13 @@ impl Renderer {
         let ctx = FrameCtx {
             frame: &self.frame.bind_group,
             surface: self.passes.fields.surface(),
+            light: self.passes.fields.light(),
             targets: &self.targets,
             output: &view,
             switches: &self.switches,
             timer: None,
             fields_dirty: false,
+            world_dirty: false,
             accumulate: false,
         };
         let mut encoder = gpu.device.create_command_encoder(&Default::default());

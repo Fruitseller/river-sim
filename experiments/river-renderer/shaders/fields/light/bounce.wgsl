@@ -32,13 +32,15 @@ fn radiosity(id: vec2<u32>, with_bounce: bool) {
         albedo = vec3<f32>(0.02, 0.05, 0.06);
     }
     let p = vec3<f32>(xz.x, y, xz.y);
-    var e = sky_light(p, n);
+    // Von außen gesehen strahlt im Wald das Kronendach ab, nicht der dunkle
+    // Boden (die Makrofarbe meint den Bewuchs): ohne Verdeckung durch Kronen.
+    var e = terrain_sky_light(p, n);
     if (sw_on(SW_SUN)) {
         let v = sun_visibility_lod(p + n * 0.04, 1.0);
         e += sun_light(y) * max(dot(n, frame.sun_dir.xyz), 0.0) * v;
     }
     if (with_bounce) {
-        e += bounce_light(p, n);
+        e += terrain_bounce_light(p, n);
     }
     textureStore(rad_out, id, vec4<f32>(albedo * e, water));
 }

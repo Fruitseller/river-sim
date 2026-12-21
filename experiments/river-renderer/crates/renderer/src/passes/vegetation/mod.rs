@@ -7,7 +7,6 @@
 //!    Instanzlisten je Mesh × Stufe; Kronenfeld `crown` (`crown.rs`).
 //!    Gras und Kraut um die Kamera (`meadow.rs`).
 //! 3. `draw`: ein indirekter Aufruf je Mesh × Stufe, einer für die Wiese.
-//! 4. `shade`: Vorschau der Baumschatten, bis `passes/light` `crown` liest.
 //!
 //! Meshes kommen nur aus `library.rs`.
 
@@ -27,11 +26,6 @@ use library::Library;
 pub const SWITCHES: &[Switch] = &[
     Switch { name: "vegetation", default: 1.0, doc: "Bäume, Büsche, Schilf zeichnen (samt Kronenfeld)" },
     Switch { name: "veg_meadow", default: 1.0, doc: "Bodenbewuchs in der Nähe: Gras, Kraut, Blüten" },
-    Switch {
-        name: "veg_shade",
-        default: 1.0,
-        doc: "Vorschau: Baumschatten aus dem Kronenfeld (bis passes/light sie liefert)",
-    },
     Switch { name: "veg_size", default: 1.0, doc: "Baumgröße, Faktor auf die Weltgröße" },
     Switch { name: "veg_symbol", default: 1.7, doc: "Kartensymbol: größter Faktor ferner Bäume (1 = aus)" },
     Switch { name: "veg_thin", default: 0.6, doc: "Ausdünnung mit dem Kartensymbol, Exponent (2 = Fläche bleibt)" },
@@ -53,8 +47,6 @@ pub struct VegetationPass {
     /// Zweite Ansicht (Schattenkarte), nur Tiefe.
     depth_view: view::View,
     depth_pipeline: wgpu::RenderPipeline,
-    shade: wgpu::RenderPipeline,
-    shade_group: wgpu::BindGroup,
 }
 
 impl VegetationPass {
@@ -94,7 +86,6 @@ impl VegetationPass {
             multiview_mask: None,
             cache: None,
         });
-        let (shade, shade_group) = shade_pipeline(init)?;
         Ok(VegetationPass {
             queue: init.queue.clone(),
             library,
@@ -105,8 +96,6 @@ impl VegetationPass {
             pipeline,
             depth_view,
             depth_pipeline,
-            shade,
-            shade_group,
         })
     }
 
@@ -156,23 +145,6 @@ impl VegetationPass {
         if ctx.switches.on("veg_meadow") {
             self.meadow.draw(pass);
         }
-    }
-
-    /// Nach `light`: s. shade.wgsl.
-    pub fn shade(&self, encoder: &mut wgpu::CommandEncoder, ctx: &FrameCtx) {
-        if !ctx.switches.on("vegetation") || !ctx.switches.on("veg_shade") {
-            return;
-        }
-        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-            label: Some("veg shade"),
-            color_attachments: &[frame::color_attachment(&ctx.targets.hdr, false)],
-            timestamp_writes: ctx.timestamps("vegetation/shade"),
-            ..Default::default()
-        });
-        pass.set_pipeline(&self.shade);
-        ctx.bind_image(&mut pass, &ctx.targets.read_opaque);
-        pass.set_bind_group(3, &self.shade_group, &[]);
-        pass.draw(0..3, 0..1);
     }
 
     /// Zählt das letzte Bild aus den indirekten Argumenten.
@@ -225,41 +197,4 @@ fn read_u32(gpu: &crate::Gpu, buffer: &wgpu::Buffer) -> Vec<u32> {
     gpu.device.poll(wgpu::PollType::wait_indefinitely()).expect("GPU antwortet");
     let data = copy.get_mapped_range(..).expect("gemappt");
     bytemuck::pod_collect_to_vec(&data)
-}
-
-fn shade_pipeline(init: &PassInit) -> anyhow::Result<(wgpu::RenderPipeline, wgpu::BindGroup)> {
-    let device = init.device;
-    let module = init.shaders.module(device, "passes/vegetation/shade.wgsl")?;
-    let (layout, group) = init.fields.group(&["crown"])?;
-    let multiply = wgpu::BlendComponent {
-        src_factor: wgpu::BlendFactor::Dst,
-        dst_factor: wgpu::BlendFactor::Zero,
-        operation: wgpu::BlendOperation::Add,
-    };
-    let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-        label: Some("veg shade"),
-        layout: Some(&init.layouts.image(device, Some(&layout))),
-        vertex: wgpu::VertexState {
-            module: &module,
-            entry_point: Some("vs_fullscreen"),
-            compilation_options: Default::default(),
-            buffers: &[],
-        },
-        primitive: Default::default(),
-        depth_stencil: None,
-        multisample: Default::default(),
-        fragment: Some(wgpu::FragmentState {
-            module: &module,
-            entry_point: Some("fs_main"),
-            compilation_options: Default::default(),
-            targets: &[Some(wgpu::ColorTargetState {
-                format: crate::targets::HDR_FORMAT,
-                blend: Some(wgpu::BlendState { color: multiply, alpha: wgpu::BlendComponent::REPLACE }),
-                write_mask: wgpu::ColorWrites::COLOR,
-            })],
-        }),
-        multiview_mask: None,
-        cache: None,
-    });
-    Ok((pipeline, group))
 }

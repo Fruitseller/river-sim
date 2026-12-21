@@ -80,7 +80,7 @@ fn fs_main(in: FullscreenOut) -> @location(0) vec4<f32> {
     if (s.class_id == CLASS_NONE) {
         return vec4<f32>(select(sky_pixel(in.uv), vec3<f32>(0.0), sw_on(SW_DEBUG_VIEW)), 1.0);
     }
-    let point = ShadePoint(s.world, s.normal, in.uv, s.class_id);
+    let point = ShadePoint(s.world, s.normal, in.uv, s.class_id, s.flags);
     let sun_dir = frame.sun_dir.xyz;
     switch (u32(sw(SW_DEBUG_VIEW))) {
         case 0u: {}
@@ -91,9 +91,9 @@ fn fs_main(in: FullscreenOut) -> @location(0) vec4<f32> {
         case 5u: { return vec4<f32>(vec3<f32>(s.roughness), 1.0); }
         case 6u: { return vec4<f32>(abs(motion_at(pix)) * frame.viewport.xy / 16.0, 0.0, 1.0); }
         case 7u: { return vec4<f32>(vec3<f32>(sun_visibility(point)), 1.0); }
-        case 8u: { return vec4<f32>(sky_light(s.world, s.normal), 1.0); }
-        case 9u: { return vec4<f32>(bounce_light(s.world, s.normal), 1.0); }
-        default: { return vec4<f32>(sky_light(s.world, s.normal) / sky_irradiance(s.normal), 1.0); }
+        case 8u: { return vec4<f32>(terrain_sky_light(s.world, s.normal) * crown_sky_transmit(point), 1.0); }
+        case 9u: { return vec4<f32>(terrain_bounce_light(s.world, s.normal) * crown_sky_transmit(point), 1.0); }
+        default: { return vec4<f32>(terrain_sky_light(s.world, s.normal) * crown_sky_transmit(point) / sky_irradiance(s.normal), 1.0); }
     }
     let v = normalize(frame.camera_pos.xyz - s.world);
     if (s.class_id == CLASS_WATER) {
@@ -107,19 +107,29 @@ fn fs_main(in: FullscreenOut) -> @location(0) vec4<f32> {
     let f0 = 0.04;
     if (sw_on(SW_SUN)) {
         let ndl = dot(s.normal, sun_dir);
-        if (ndl > 0.0) {
+        let foliage = s.class_id == CLASS_VEGETATION && (s.flags & FLAG_FOLIAGE) != 0u;
+        if (ndl > 0.0 || foliage) {
             var lit = sun_visibility(point);
             if (lit > 0.0 && sw_on(SW_SUN_CONTACT) && s.class_id != CLASS_VEGETATION) {
                 // Gleiche Werfer wie im Feld: das Minimum, nicht das Produkt.
                 lit = min(lit, contact_visibility(s, pix));
             }
-            let e = sun_light(s.world.y) * ndl * lit;
-            c += e * (albedo + PI * ggx(s.normal, v, sun_dir, s.roughness, f0));
+            let e = sun_light(s.world.y) * lit;
+            if (ndl > 0.0) {
+                c += e * ndl * (albedo + PI * ggx(s.normal, v, sun_dir, s.roughness, f0));
+            }
+            if (foliage) {
+                // Durchscheinendes Laub, am stärksten gegen die Sonne gesehen.
+                let back = 0.5 - 0.5 * ndl;
+                let phase = 0.35 + 1.1 * pow(max(dot(-v, sun_dir), 0.0), 3.0);
+                c += e * albedo * vec3<f32>(0.75, 0.85, 0.25) * (0.55 * back * phase);
+            }
         }
     }
     if (sw_on(SW_SKY_LIGHT)) {
-        let sky = sky_light(s.world, s.normal);
-        c += albedo * (sky + bounce_light(s.world, s.normal));
+        let crowns = crown_sky_transmit(point);
+        let sky = terrain_sky_light(s.world, s.normal) * crowns;
+        c += albedo * (sky + terrain_bounce_light(s.world, s.normal) * crowns);
         // Himmelsglanz rauer Flächen: Himmel in Spiegelrichtung, so weit
         // verdeckt wie das diffuse Himmelslicht.
         let r = normalize(mix(reflect(-v, s.normal), s.normal, s.roughness * s.roughness));

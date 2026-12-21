@@ -30,7 +30,7 @@ pub const SWITCHES: &[&[Switch]] = &[height::SWITCHES, light::SWITCHES];
 pub struct FieldStage {
     height: height::HeightField,
     height_dirty: Dirty,
-    /// Zuletzt: liest alle anderen Felder.
+    /// Zuletzt (`record_light`): liest alle anderen Felder, auch `crown` der Vegetation.
     light: light::LightField,
 }
 
@@ -54,11 +54,16 @@ impl FieldStage {
     }
 
     /// Läuft jedes Bild; wer nur bei neuem Stand rechnet, fragt seinen `Dirty`.
-    pub fn record(&self, encoder: &mut wgpu::CommandEncoder, ctx: &FrameCtx) {
+    /// Liefert, ob das Gelände neu ist (für `record_light`).
+    pub fn record(&self, encoder: &mut wgpu::CommandEncoder, ctx: &FrameCtx) -> bool {
         let height = self.height_dirty.check(ctx, false);
         if height {
             self.height.record(encoder, ctx);
         }
+        height
+    }
+
+    pub fn record_light(&self, encoder: &mut wgpu::CommandEncoder, ctx: &FrameCtx, height: bool) {
         self.light.record(encoder, ctx, height);
     }
 }

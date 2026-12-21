@@ -227,6 +227,22 @@ fn plants_are_fixed_and_the_crown_field_matches_them() {
     assert!(both as f32 > 0.9 * drawn as f32, "Kronenfeld deckt {both} von {drawn} gezeichneten Texeln");
 }
 
+/// Kronen werfen Schatten: weniger Sonne im Bild, und ohne Bäume keiner.
+#[test]
+fn crowns_shade_the_sun() {
+    let mean = |sets: &[&str]| {
+        let mut t = green_rig("kronen", &[&["debug_view=7", "veg_meadow=0"], sets].concat())?;
+        let camera = t.camera;
+        let px = t.frame(&camera);
+        Some(px.iter().map(|&b| b as f64).sum::<f64>() / px.len() as f64)
+    };
+    let Some(shaded) = mean(&[]) else { return };
+    let free = mean(&["crown_shadow=0"]).unwrap();
+    assert!(shaded < free - 1.0, "mit Kronen {shaded}, ohne {free}");
+    let bare = |s| mean(&["vegetation=0", s]).unwrap();
+    assert_eq!(bare("crown_shadow=1"), bare("crown_shadow=0"));
+}
+
 /// Deckung (A) einer Mip-Stufe von `crown` (Rgba16Float).
 fn read_crown_mip(gpu: &Gpu, t: &wgpu::Texture, mip: u32) -> Vec<f32> {
     let raw = read_f32(gpu, t, mip, 2);

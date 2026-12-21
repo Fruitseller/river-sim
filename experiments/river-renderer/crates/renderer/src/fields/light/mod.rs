@@ -9,8 +9,7 @@
 //! | `irr_sky_*` | 2048² | 3 × Rgba16Float | SH L1 des sichtbaren Himmels je Farbkanal |
 //! | `irr_gi_*` | 1024² | 3 × Rgba16Float | SH L1 der Abstrahlung sichtbarer Hänge |
 //! | `rad` | 2048², Mips | Rgba16Float | Abstrahlung (Leuchtdichte), A = Wasser |
-//! | `crown` | s. Vegetation | Rgba16Float | Kronenbasis, -dach, Dichte, Deckung (hier nur Platzhalter) |
-//!
+//! | `crown` | 4096², Mips | Rgba16Float | Kronenbasis, -dach, Dichte, Deckung (Erzeuger: `passes/vegetation`, je Bild) |
 //! | `air_scatter`, `air_transmit` | Bild/9 × 128 Scheiben | 2 × Rgba16Float 3D | Luft vor der Kamera, je Bild |
 //!
 //! Gerechnet wird einmal je Weltstand; bei einem Schalter nur, was daran hängt
@@ -42,12 +41,7 @@ pub const SWITCHES: &[Switch] = &[
     Switch { name: "gi_bounce", default: 3.0, doc: "Abpraller im Höhenfeld (Durchgänge), 0 = aus" },
     Switch { name: "gi_gain", default: 2.0, doc: "Stärke des Abprallers (1 = physikalisch)" },
     Switch { name: "gi_glint", default: 1.0, doc: "Wasser wirft gespiegelte Sonne an die Hänge" },
-    Switch { name: "crown_shadow", default: 8.0, doc: "Extinktion der Kronen je Welteinheit, 0 = keine Baumschatten" },
-    Switch {
-        name: "crown_placeholder",
-        default: 0.0,
-        doc: "Ersatz-Kronen aus der Waldmaske (nur ohne Vegetation), nach R",
-    },
+    Switch { name: "crown_shadow", default: 1.0, doc: "Schatten der Kronen, Faktor auf ihre Extinktion, 0 = aus" },
     Switch { name: "white_world", default: 0.0, doc: "Albedo überall = Wert (z. B. 0.4): nur das Licht beurteilen" },
     Switch { name: "albedo_raw", default: 0.35, doc: "PLATZHALTER: graue Makrofarbe als linearer Rohwert (Fels)" },
 ];
@@ -56,22 +50,20 @@ pub const SWITCHES: &[Switch] = &[
 /// neu rechnen lassen, und Stufen, aus denen sie lesen (`height` = Gelände).
 const STAGES: &[(&str, &[&str], &[&str])] = &[
     ("fields/sky-luts", &["sun_elevation", "sun_azimuth", "air_haze"], &[]),
-    ("fields/crown", &[], &[]),
     ("fields/noise", &[], &[]),
     ("fields/sun_h", &["sun_elevation", "sun_azimuth", "sun_radius"], &["height"]),
     ("fields/horizon", &[], &["height"]),
     ("fields/irr_sky", &[], &["fields/sky-luts", "fields/horizon"]),
     (
         "fields/gi",
-        &["gi_bounce", "gi_glint", "white_world", "albedo_raw", "sun", "sky_sh", "sky_contrast", "crown_shadow"],
-        &["fields/irr_sky", "fields/sun_h", "fields/crown"],
+        &["gi_bounce", "gi_glint", "white_world", "albedo_raw", "sun", "sky_sh", "sky_contrast"],
+        &["fields/irr_sky", "fields/sun_h"],
     ),
 ];
 
 const SKY_RES: u32 = 2048;
 const GI_RES: u32 = 1024;
 const RAD_RES: u32 = 2048;
-const CROWN_RES: u32 = 4096;
 const SUN_MIPS: u32 = 5;
 /// Lage der Klammer auf der Scheibe (× Winkelradius), wie `sun_horizon`.
 const DISC_STEPS: [f32; 4] = [-1.0, -1.0 / 3.0, 1.0 / 3.0, 1.0];
@@ -131,6 +123,8 @@ enum Slot {
     IrrGiG,
     IrrGiB,
     Rad,
+    /// Schreibt die Vegetation, kein Schritt hier.
+    #[allow(dead_code)]
     Crown,
     AirScatter,
     AirTransmit,
@@ -281,14 +275,8 @@ impl LightField {
             min_filter: wgpu::FilterMode::Linear,
             ..Default::default()
         });
-        // Das Feld der Vegetation, sonst der Platzhalter.
-        let (crown, own_crown) = match init.fields.get("crown") {
-            Ok(f) => (f, false),
-            Err(_) if init.switches.on("crown_placeholder") => {
-                (Field::new(tex("crown", [CROWN_RES; 2], 1, half), rect), true)
-            }
-            Err(_) => (Field::new(tex("crown (leer)", [1, 1], 1, half), rect), false),
-        };
+        // Trägt die Vegetation vorher ein.
+        let crown = init.fields.get("crown")?;
 
         let buffer = |label, size, usage| {
             device.create_buffer(&wgpu::BufferDescriptor { label: Some(label), size, usage, mapped_at_creation: false })
@@ -430,13 +418,6 @@ impl LightField {
             0,
         );
 
-        if own_crown {
-            let crown_mod = init.shaders.module(device, "fields/light/crown.wgsl")?;
-            let forest = init.fields.get("forest")?;
-            let own = vec![out(&crown.texture), Read(1, &forest.view, float)];
-            step("fields/crown", &crown_mod, "cs_main", own, &[Slot::Crown], square(CROWN_RES), 0);
-        }
-
         step("fields/sun_h", &sun, "cs_scan", vec![out(&sun_h)], &[Slot::SunH], [1, sun_res, 1], 0);
         for m in 1..SUN_MIPS {
             let src = level(&sun_h, m - 1);
@@ -489,9 +470,6 @@ impl LightField {
         // `sun_h` liegt im Sonnenraum (`LightUniforms::sun_map`), nicht in `rect`.
         init.fields.register("sun_h", Field::new(sun_h, rect));
         init.fields.register("rad", Field::new(rad, rect));
-        if own_crown {
-            init.fields.register("crown", crown);
-        }
         let m = &init.scene.manifest.light;
         Ok(LightField {
             queue: init.queue.clone(),

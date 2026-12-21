@@ -48,11 +48,12 @@ pub struct Passes {
 
 impl Passes {
     pub fn new(init: &PassInit) -> anyhow::Result<Passes> {
+        // Vor allen Lesern: trägt `crown` (liest das Licht), `veg_site`, `veg_ground`, `veg_shore` ein.
+        let vegetation = vegetation::VegetationPass::new(init)?;
         Ok(Passes {
-            // Zuerst: trägt die abgeleiteten Felder ein, die die Pässe binden.
+            // Vor den übrigen: trägt die abgeleiteten Felder ein, die die Pässe binden.
             fields: FieldStage::new(init)?,
-            // Vor allen Lesern: trägt `crown`, `veg_site`, `veg_ground`, `veg_shore` ein.
-            vegetation: vegetation::VegetationPass::new(init)?,
+            vegetation,
             terrain: terrain::TerrainPass::new(init)?,
             rivers: rivers::RiversPass::new(init)?,
             light: light::LightPass::new(init)?,
@@ -66,8 +67,10 @@ impl Passes {
         let debug = ctx.switches.on("debug_view");
 
         // fields: Weltfelder (Compute), nur bei neuem Stand.
-        self.fields.record(encoder, ctx);
+        // Das Licht zuletzt: es liest das Kronenfeld der Vegetation.
+        let height = self.fields.record(encoder, ctx);
         self.vegetation.prepare(encoder, ctx);
+        self.fields.record_light(encoder, ctx, height);
 
         // geometry: EIN Pass in G-Buffer und Tiefe, alle opaken Flächen.
         {
@@ -79,7 +82,6 @@ impl Passes {
 
         // light: G-Buffer → HDR, samt Himmel und Luft: `scene_color` ist vollständig.
         self.light.record(encoder, ctx);
-        self.vegetation.shade(encoder, ctx);
 
         // Kopien für Brechung: scene_color, scene_depth.
         ctx.targets.copy_color(encoder);

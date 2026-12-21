@@ -64,7 +64,7 @@ RR_EXPORT_ROOT=…/exports scripts/shots.sh ausgabe/ [rr-Argumente…]   # Abgab
   Merkmalsbilder mit.
 
 Schalter (`--set name=wert`, im Viewer per Taste; Liste druckt jeder Lauf):
-`jitter height_res terrain terrain_grid rivers corridor vegetation veg_meadow veg_shade
+`jitter height_res terrain terrain_grid rivers corridor vegetation veg_meadow
 veg_size veg_symbol veg_thin veg_lod veg_fade veg_wind veg_ao veg_debug sun sky_light debug_view
 sea lakes sun_disk exposure tonemap`, Licht und Luft s. u. `debug_view`: 1 Albedo,
 2 Normale, 3 Tiefe, 4 Klasse, 5 Rauheit, 6 Bewegung (|Pixel| / 16), 7 Sonnen-
@@ -107,9 +107,13 @@ Gruppe 1). Bauplan: `research/design-light.md`.
   Himmel 2,5–2,7 / 3,0–3,9 (davon Kontaktschatten ≈ 0,5, Halbschatten ≈ 0,4; Kronen
   + 0,2), Tonemap 0,2 / 0,4. Einmal je Weltstand zusammen ≈ 45 (Abpraller 27,
   Horizonte 9, Schattenhöhen 3–5, Himmelslicht 2–4), noch nicht über Bilder verteilt.
-- Platzhalter: `crown_placeholder` (Ersatz-Kronen aus der Waldmaske, aus, sobald die
-  Vegetation `crown` einträgt) und `albedo_raw` (grauer Fels aus dem Rohwert der
-  Makrofarbe; mit dem Material des Geländes auf 0).
+- **Kronen** wirken über das Feld `crown` der Vegetation: Durchlass zur Sonne
+  (`crown_sun_transmit`, Marsch durch die Kronenschicht) und zum Himmel
+  (`crown_sky_transmit`), `crown_shadow` skaliert beides. Laub (`FLAG_FOLIAGE`)
+  scheint im Licht-Pass durch. Der Abpraller rechnet im Wald mit dem Kronendach,
+  nicht mit dem Boden darunter.
+- Platzhalter: `albedo_raw` (grauer Fels aus dem Rohwert der Makrofarbe, hellt auch
+  graue Wiesen auf; mit dem Material des Geländes auf 0).
 
 ## Aufbau
 
@@ -193,8 +197,9 @@ Welt stehen ortsfest in EINEM Puffer; die Kamera wählt nur aus.
   Bodenbewuchs, keins = Holz. Instanz = Nummer im Pflanzen-Puffer.
 - **Zweite Ansicht** (Schattenkarte): `cull_depth(encoder, ctx, view_proj, px)` vor,
   `draw_depth_only(pass, ctx)` im Tiefenpass; Muster `Renderer::vegetation_depth`.
-- **`veg_shade`** ist eine Vorschau der Baumschatten aus `crown`. Sobald
-  `passes/light` das Feld liest: Schalter auf 0, dann `shade.wgsl` löschen.
+- **Baumschatten** rechnet das Licht aus `crown` (§ Licht und Luft, Kronen); deshalb
+  legt `Passes::new` die Vegetation vor den Feldern an, und `record` rechnet Gelände →
+  Vegetation → Lichtfelder.
 
 Prüfen: `--set debug_view=1 --set veg_ao=0 --set veg_debug=1` (Art), `2` (Alter), `3`
 (Rang). `rr sweep … --arc 0 --zoom 1 --ramp veg_lod=1:1.35` zeigt nur LOD-Wechsel.
@@ -241,5 +246,5 @@ pollster 1.0.3, anyhow 1.0.105. Toolchain: Rust 1.100, Edition 2024.
 - `gb_motion` kennt das Forward-Wasser nicht: dort steht die Bewegung des Grunds.
 - Das Geländegitter zeichnet immer alle Kacheln (kein LOD, kein Culling).
 - Vegetation: kein Verdeckungs-Culling, `crown` wird auch bei stehender Kamera neu
-  gerechnet, Schatten sind eine Vorschau (`veg_shade`).
+  gerechnet; `veg_ao` steckt in der Albedo und dämpft damit auch die Sonne.
 - `rr path` ist nur ein Kreis um den Blickpunkt.
