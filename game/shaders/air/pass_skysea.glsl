@@ -1,6 +1,6 @@
 // Luft-Pass von „Licht und Luft" mit den Wolken aus „Wolken und offenes
-// Meer" (#341, `RS_SKYSEA=1`, docs/look-hillclimb/341-gen/README.md; ohne
-// den Schalter läuft pass.glsl; ausgeführt von scripts/AirEffect.gd):
+// Meer" (#341, Standard, docs/look-hillclimb/341-gen/README.md; mit
+// `RS_SKYSEA=0` läuft pass.glsl; ausgeführt von scripts/AirEffect.gd):
 // EIN Compute-Pass über Farbe und Tiefe des fertigen
 // 3D-Bilds (nach den transparenten Flächen, vor Tiefenschärfe und
 // Tonemapping, in interner Auflösung). Er ersetzt Godots exponentiellen Nebel

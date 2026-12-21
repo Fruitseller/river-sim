@@ -11,7 +11,7 @@
 // Land bleibt sichtbar). Körper (air/pass.glsl) und Schatten
 // (sun_bake.gdshaderinc) lesen dieselbe Deckung.
 
-// Ab hier nur „Wolken und offenes Meer" (`RS_SKYSEA=1`: air/pass_skysea.glsl,
+// Ab hier nur „Wolken und offenes Meer" (Standard; `RS_SKYSEA=0` nimmt E3: air/pass_skysea.glsl,
 // air/cloud_map_skysea.glsl und der zweite Zweig von air_cloud_lit).
 
 // Windrichtung (Lighting.AIR_CLOUD_WIND, normiert): die Karte ist längs

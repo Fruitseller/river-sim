@@ -1061,7 +1061,7 @@ func _setup_scene() -> void:
 			coast_field.queue_free()
 			coast_field = null
 		else:
-			# Offenes Meer aus „Wolken und offenes Meer" (#341, `RS_SKYSEA=1`).
+			# Offenes Meer aus „Wolken und offenes Meer" (#341, Standard; `RS_SKYSEA=0` rechnet die See wie E3).
 			ocean_mat.set_shader_parameter("sea_open_enabled", Lighting.skysea())
 			if OS.get_environment("RS_COAST_DEBUG").is_valid_int():
 				ocean_mat.set_shader_parameter("coast_debug", int(OS.get_environment("RS_COAST_DEBUG")))

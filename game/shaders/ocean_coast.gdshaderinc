@@ -39,8 +39,8 @@ const vec3 FOAM_COLOR = vec3(0.92, 0.94, 0.94);
 
 // Debug-Ansicht (RS_COAST_DEBUG): 1 Abstand, 2 Brechen, 3 Schaum, 4 Tiefe,
 // 7 offenes Meer (R Wind, G Slick, B Schaumkronen).
-// Offenes Meer aus „Wolken und offenes Meer" (#341, `RS_SKYSEA=1`, Main.gd);
-// aus rechnet die See wie E3.
+// Offenes Meer aus „Wolken und offenes Meer" (#341, Standard, Main.gd);
+// mit `RS_SKYSEA=0` rechnet die See wie E3.
 uniform int coast_debug = 0;
 uniform bool sea_open_enabled = false;
 

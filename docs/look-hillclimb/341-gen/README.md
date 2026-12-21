@@ -743,6 +743,11 @@ waren es in `nah` 27,7 / 32,7 gegen 32,9 / 38,1 ms (+5,2 / +5,4), im
 
 ## Wolken und offenes Meer (Branch `t3/clouds-open-sea`, 2026-12-21)
 
+**Seit dem Urteil des Eigners Standard** (2026-12-21, Vorher/Nachher in voller
+Auflösung: „die neuen Wolken sind besser"). `RS_SKYSEA=0` nimmt Wolken und
+Meer von E3 (A/B im selben Build). Die Bewerter rechneten Wolken laut ihrer
+Vorgabe heraus; unten der Stand als Schalter.
+
 Befund auf E3 (`d2fa2888`): In der Totalen lagen die Kumuli als glatte,
 runde Watte-Tupfen über dem Meer, alle ähnlich groß, ohne Fransen und ohne
 Binnenstruktur; ihre Schatten sah man kaum, die Wolken wirkten aufgeklebt.
