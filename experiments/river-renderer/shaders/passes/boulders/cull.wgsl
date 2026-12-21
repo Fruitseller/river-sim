@@ -1,0 +1,83 @@
+// Je Bild: Frustum und LOD aller Blöcke, dicht gepackte Listen je Mesh × Stufe
+// (zählen → Präfixsumme → schreiben), wie passes/vegetation/cull.wgsl.
+#import "passes/boulders/common.wgsl"
+
+struct DrawArgs {
+    index_count: u32,
+    instance_count: u32,
+    first_index: u32,
+    base_vertex: i32,
+    first_instance: u32,
+}
+
+@group(3) @binding(0) var<storage, read> boulders: array<Boulder>;
+@group(3) @binding(1) var<storage, read> boulder_count: array<u32>;
+@group(3) @binding(2) var<storage, read> meshes: array<Mesh>;
+@group(3) @binding(3) var<storage, read_write> counts: array<atomic<u32>>;
+@group(3) @binding(4) var<storage, read_write> visible: array<u32>;
+@group(3) @binding(5) var<storage, read_write> args: array<DrawArgs>;
+
+// Größe in Pixeln, ab der eine Stufe gilt; darunter die nächste. Unter LAST weg.
+const LOD_PX: vec3<f32> = vec3<f32>(70.0, 24.0, 9.0);
+const LAST_PX: f32 = 1.6;
+
+fn bucket(k: u32) -> u32 {
+    let b = boulders[k];
+    let center = b.pos + vec3<f32>(0.0, 0.3 * b.scale, 0.0);
+    let m = transpose(frame.view_proj);
+    let planes = array<vec4<f32>, 5>(m[3] + m[0], m[3] - m[0], m[3] + m[1], m[3] - m[1], m[3]);
+    for (var i = 0; i < 5; i++) {
+        if (dot(planes[i], vec4<f32>(center, 1.0)) < -b.scale * length(planes[i].xyz)) {
+            return LITHOS_BUCKETS;
+        }
+    }
+    let px = b.scale * frame.viewport.y / (2.0 * tan(frame.camera.y * 0.5) * distance(frame.camera_pos.xyz, center));
+    if (px < LAST_PX) {
+        return LITHOS_BUCKETS;
+    }
+    let lod = select(select(select(3u, 2u, px >= LOD_PX.z), 1u, px >= LOD_PX.y), 0u, px >= LOD_PX.x);
+    return (b.mesh & 0xffffu) * LITHOS_LODS + lod;
+}
+
+@compute @workgroup_size(64)
+fn cs_clear(@builtin(global_invocation_id) id: vec3<u32>) {
+    if (id.x < arrayLength(&counts)) {
+        atomicStore(&counts[id.x], 0u);
+    }
+}
+
+@compute @workgroup_size(256)
+fn cs_count(@builtin(global_invocation_id) id: vec3<u32>) {
+    if (id.x < boulder_count[0]) {
+        let b = bucket(id.x);
+        if (b < LITHOS_BUCKETS) {
+            atomicAdd(&counts[b], 1u);
+        }
+    }
+}
+
+@compute @workgroup_size(1)
+fn cs_offsets() {
+    var first = 0u;
+    for (var b = 0u; b < LITHOS_BUCKETS; b++) {
+        let n = atomicLoad(&counts[b]);
+        let m = meshes[b];
+        args[b] = DrawArgs(m.index_count, n, m.first_index, m.base_vertex, first);
+        atomicStore(&counts[b], first);
+        first += n;
+    }
+}
+
+@compute @workgroup_size(256)
+fn cs_write(@builtin(global_invocation_id) id: vec3<u32>) {
+    if (id.x < boulder_count[0]) {
+        let b = bucket(id.x);
+        if (b < LITHOS_BUCKETS) {
+            let i = atomicAdd(&counts[b], 1u);
+            if (i < arrayLength(&visible)) {
+                // Stufe mitgeben: das Entpacken hängt am Mesh der Stufe.
+                visible[i] = id.x | ((b % LITHOS_LODS) << 28u);
+            }
+        }
+    }
+}

@@ -7,6 +7,7 @@
 
 pub mod accumulate;
 pub mod bloom;
+pub mod boulders;
 pub mod clouds;
 pub mod compose;
 pub mod dof;
@@ -28,6 +29,7 @@ use crate::targets::Targets;
 pub const SWITCHES: &[&[Switch]] = &[
     // geometry
     terrain::SWITCHES,
+    boulders::SWITCHES,
     vegetation::SWITCHES,
     stress::SWITCHES,
     // light
@@ -48,6 +50,7 @@ pub struct Passes {
     pub fields: FieldStage,
     // geometry
     terrain: terrain::TerrainPass,
+    boulders: boulders::BoulderPass,
     pub vegetation: vegetation::VegetationPass,
     stress: stress::StressPass,
     // light
@@ -78,6 +81,7 @@ impl Passes {
         let fields = FieldStage::new(init)?;
         Ok(Passes {
             terrain: terrain::TerrainPass::new(init, fields.relief())?,
+            boulders: boulders::BoulderPass::new(init, fields.relief())?,
             fields,
             vegetation,
             stress: stress::StressPass::new(init)?,
@@ -125,12 +129,14 @@ impl Passes {
         // Das Licht zuletzt: es liest das Kronenfeld der Vegetation.
         let height = self.fields.record(encoder, ctx);
         self.vegetation.prepare(encoder, ctx, height);
+        self.boulders.prepare(encoder, ctx);
         self.fields.record_light(encoder, ctx, height, &self.vegetation);
 
         // geometry: EIN Pass in G-Buffer und Tiefe, alle opaken Flächen.
         {
             let mut pass = ctx.geometry(encoder);
             self.terrain.draw(&mut pass, ctx);
+            self.boulders.draw(&mut pass, ctx);
             self.vegetation.draw(&mut pass, ctx);
             self.stress.draw(&mut pass, ctx);
         }

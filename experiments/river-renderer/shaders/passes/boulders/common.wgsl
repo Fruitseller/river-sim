@@ -1,0 +1,23 @@
+// Gemeinsame Typen der Blöcke. Gesetzt in fields/relief/boulders.wgsl, Meshes aus
+// dem Crate `lithos` (renderer/src/passes/boulders/library.rs).
+#import "common/frame.wgsl"
+#import "generated/lithos.wgsl"
+
+struct Boulder {
+    pos: vec3<f32>,
+    scale: f32,
+    normal: u32,
+    mesh: u32,
+    tone: u32,
+    pad: u32,
+}
+
+// Je Mesh × Stufe: Entpacken und fester Teil des Zeichenaufrufs.
+struct Mesh {
+    center: vec4<f32>,
+    extent: vec4<f32>,
+    index_count: u32,
+    first_index: u32,
+    base_vertex: i32,
+    pad: u32,
+}

@@ -124,6 +124,7 @@ pub struct Relief {
     info: wgpu::Buffer,
     mips: Vec<MipStep>,
     top: Top,
+    boulders: Boulders,
     pub read_layout: Vec<wgpu::BindGroupLayoutEntry>,
     views: Vec<wgpu::TextureView>,
     sampler: wgpu::Sampler,
@@ -135,6 +136,21 @@ pub struct Relief {
     cells: usize,
     windows: RefCell<[Window; LEVELS + 1]>,
     dirty: Dirty,
+}
+
+/// Platz für Blöcke (32 Byte je Stück) und Raster der Kandidaten je Größenklasse
+/// (Gegenstück `CELLS` in boulders.wgsl).
+const MAX_BOULDERS: u64 = 1 << 20;
+const BOULDER_CELLS: [(&str, f32); 3] =
+    [("cs_place_large", 0.30), ("cs_place_medium", 0.13), ("cs_place_small", 0.062)];
+
+/// Setzt die Blöcke der ganzen Welt, einmal je neuem Stand.
+struct Boulders {
+    instances: wgpu::Buffer,
+    counter: wgpu::Buffer,
+    group: wgpu::BindGroup,
+    /// Pipeline und Arbeitsgruppen je Kante.
+    steps: Vec<(wgpu::ComputePipeline, u32)>,
 }
 
 /// `surface_top`: Zeichnen von oben, dann Mips.
@@ -340,6 +356,50 @@ impl Relief {
             })
             .collect();
 
+        let boulders = {
+            let buffer = |label, size, usage| {
+                device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some(label),
+                    size,
+                    usage,
+                    mapped_at_creation: false,
+                })
+            };
+            use wgpu::BufferUsages as U;
+            let instances = buffer("boulders", MAX_BOULDERS * 32, U::STORAGE);
+            let counter = buffer("boulder counter", 32, U::STORAGE | U::INDIRECT | U::COPY_SRC);
+            let storage = |binding| wgpu::BindGroupLayoutEntry {
+                binding,
+                visibility: wgpu::ShaderStages::COMPUTE,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Storage { read_only: false },
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+                count: None,
+            };
+            let layout = layout("boulders", &[tex_entry(33, FLOAT), storage(40), storage(41)]);
+            let disp = whole[0].create_view(&Default::default());
+            let mut entries = shared.clone();
+            entries.extend([
+                view_entry(33, &disp),
+                wgpu::BindGroupEntry { binding: 40, resource: instances.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 41, resource: counter.as_entire_binding() },
+            ]);
+            let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("boulders"),
+                layout: &layout,
+                entries: &entries,
+            });
+            let module = init.shaders.module(device, "fields/relief/boulders.wgsl")?;
+            let pipeline_layout = init.layouts.world(device, Some(&layout));
+            let step = |entry, groups| (frame::compute_pipeline(device, &module, &pipeline_layout, entry), groups);
+            let mut steps = vec![step("cs_clear", 1)];
+            steps.extend(BOULDER_CELLS.map(|(entry, cell)| step(entry, ((rect[3] / cell).ceil() as u32).div_ceil(8))));
+            steps.push(step("cs_finish", 1));
+            Boulders { instances, counter, group, steps }
+        };
+
         // Mittlere Albedo der Fläche (√-kodiert, Mips): die Quelle für den Abpraller.
         init.fields.register("relief_albedo", Field::new(whole[2].clone(), rect));
         let mut views = Vec::new();
@@ -377,6 +437,7 @@ impl Relief {
             }),
             mips: mip_steps(init, &whole)?,
             top: Top::new(init, &slice(&whole[0], 0, 0), n)?,
+            boulders,
             read_layout,
             views,
             sampler,
@@ -399,6 +460,11 @@ impl Relief {
         e.push(wgpu::BindGroupEntry { binding: 12, resource: self.means.as_entire_binding() });
         e.push(self.province.entry(13));
         e
+    }
+
+    /// Gesetzte Blöcke und ihr Zähler (s. fields/relief/boulders.wgsl).
+    pub fn boulders(&self) -> (&wgpu::Buffer, &wgpu::Buffer) {
+        (&self.boulders.instances, &self.boulders.counter)
     }
 
     /// Kleinster Abstand der Kamera zum Gelände, aus den Sim-Zellen der Umgebung.
@@ -505,6 +571,12 @@ impl Relief {
         }
         if fresh {
             self.top.record(encoder, ctx);
+            let mut pass = ctx.compute(encoder, "fields/boulders");
+            pass.set_bind_group(3, &self.boulders.group, &[0]);
+            for (pipeline, groups) in &self.boulders.steps {
+                pass.set_pipeline(pipeline);
+                pass.dispatch_workgroups(*groups, *groups, 1);
+            }
         }
 
         let mut info = Info { grid: [n as f32, self.texel, levels as f32, 0.0], rect: [[0.0; 4]; 8] };

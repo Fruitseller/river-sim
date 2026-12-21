@@ -1,0 +1,141 @@
+// Blöcke setzen: einmal je neuem Stand, ortsfest, für die ganze Welt. Wo sie
+// liegen, folgt aus Vorgängen, die die Sim kennt:
+//   Halde    Schuttfeld der Synthese; unten grob, weil große Blöcke am weitesten rollen
+//   Wandfuß  Steilwand ein Stück hangauf: Einzelblöcke, auch in der Wiese
+//   Bach     Riffel und Weißwasser im Bett, Blockwerk in steilen Läufen, gerundet
+//   Küste    Brandungssaum unter Felsküste
+// Das Gestein (Form und Ton) ist das der Wand darüber (`sim_lithProvince`).
+#import "fields/relief/material.wgsl"
+#import "common/octa.wgsl"
+#import "generated/lithos.wgsl"
+
+struct Boulder {
+    pos: vec3<f32>,
+    scale: f32,
+    normal: u32,    // Achse nach oben, oktaedrisch 2×snorm16
+    mesh: u32,      // Mesh 0–15, Drehung 16–31
+    tone: u32,      // √Albedo rgb8, a Nässe
+    pad: u32,
+}
+
+@group(3) @binding(33) var i_disp: texture_2d<f32>;
+@group(3) @binding(40) var<storage, read_write> boulders: array<Boulder>;
+// 0 Zahl, 4–6 Arbeitsgruppen der Auswahl.
+@group(3) @binding(41) var<storage, read_write> boulder_count: array<atomic<u32>, 8>;
+
+// Raster der Kandidaten je Größenklasse (Welteinheiten) und Größe der Blöcke.
+const CELLS: array<f32, 3> = array<f32, 3>(0.30, 0.13, 0.062);
+const SIZE_LO: array<f32, 3> = array<f32, 3>(0.13, 0.060, 0.026);
+const SIZE_HI: array<f32, 3> = array<f32, 3>(0.26, 0.120, 0.056);
+
+@compute @workgroup_size(1)
+fn cs_clear() {
+    for (var k = 0; k < 8; k++) {
+        atomicStore(&boulder_count[k], 0u);
+    }
+}
+
+fn place(cell: vec2<u32>, class_: i32) {
+    let cells = u32(ceil(frame.field_rect.w / CELLS[class_]));
+    if (any(cell >= vec2<u32>(cells))) {
+        return;
+    }
+    let h = hash23(vec2<i32>(cell), 4711 + class_);
+    let u = hash23(vec2<i32>(cell), 9973 + class_);
+    let xz = frame.field_rect.xy + (vec2<f32>(cell) + 0.1 + 0.8 * h.xy) * CELLS[class_];
+    let uv = sim_uv(xz);
+    if (any(uv < vec2<f32>(0.002)) || any(uv > vec2<f32>(0.998))) {
+        return;
+    }
+    let y = surface_height(xz);
+    let over_sea = y - frame.grid.w;
+    if (over_sea < -0.25) {
+        return;
+    }
+    let maps = textureSampleLevel(f_maps, samp_linear, uv, 0.0);
+    let grad = smooth_grad(xz);
+    let slope = length(grad);
+    let disp = textureSampleLevel(i_disp, samp_linear, uv, 0.0);
+    // In der Wand liegt nichts.
+    if (slope > 1.25 || disp.w > 0.6) {
+        return;
+    }
+    let site = rock_site(xz);
+    let massive = smoothstep(0.1, 0.4, site.province);
+    let c = channel_at(xz);
+    let flow = flow_at(xz);
+    let in_bed = flow.w > 1e-3 && c.shore < 0.05;
+
+    // Halde.
+    let coarse = select(smoothstep(0.35, 0.9, maps.a), smoothstep(0.9, 0.2, maps.a), class_ == 2);
+    var chance = maps.g * mix(0.05, 0.60, coarse) * select(1.0, 0.55, class_ == 0);
+    // Wandfuß: steile Felsfläche hangauf, hier flacher.
+    let up = xz + grad / max(slope, 0.05) * 0.45;
+    let above = textureSampleLevel(i_disp, samp_linear, sim_uv(up), 2.0).w * smoothstep(0.9, 2.0, length(smooth_grad(up)));
+    chance = max(chance, above * (1.0 - disp.w) * (0.10 + 0.30 * cloud(xz * 1.3 + 7.0, 1.3)));
+    // Hochlage: verstreuter Frostschutt.
+    chance = max(chance, 0.10 * smoothstep(0.02, 0.2, field(f_surface, uv).b) * smoothstep(0.55, 0.75, cloud(xz * 0.9 + 3.0, 0.9)));
+    var round_ = 0.0;
+    if (in_bed) {
+        // Im Bett nur, was die Strömung nicht wegträgt: Riffel, Schnellen, steile Bäche.
+        let rapid = max(smoothstep(0.15, 0.6, flow.z), 0.5 * smoothstep(0.6, 0.95, c.riffle));
+        chance = rapid * select(0.45, 0.20, class_ == 0) * step(SIZE_LO[class_], 1.4 * flow.w + 0.02);
+        round_ = 1.0;
+    } else if (over_sea < 0.14) {
+        // Felsküste: Fels in Reichweite, kein Sandstrand.
+        let rocky = max(above, field(f_surface, uv).g) * (1.0 - smoothstep(0.02, 0.15, beach_supply(xz)));
+        chance = rocky * 0.75;
+        round_ = 0.6;
+    }
+    if (h.z >= chance) {
+        return;
+    }
+
+    let rank = u.x * u.x;
+    let size = mix(SIZE_LO[class_], SIZE_HI[class_], rank);
+    // Gesteinsart → Form; Rundung aus dem Weg, den der Block genommen hat.
+    let variant = u32(u.y * 2.999);
+    var mesh = LITHOS_TALUS + variant;
+    if (round_ > 0.8) {
+        mesh = LITHOS_RIVER + variant;
+    } else if (round_ > 0.3) {
+        mesh = LITHOS_WORN + variant;
+    } else if (u.z < 0.65) {
+        mesh = select(select(LITHOS_SLATE, LITHOS_BEDDED, site.province > -0.45), LITHOS_GRANITE, massive > 0.5) + variant;
+    }
+    var n = normalize(vec3<f32>(-grad.x, 1.0, -grad.y));
+    n = normalize(mix(n, vec3<f32>(0.0, 1.0, 0.0), 0.35) + (hash23(vec2<i32>(cell), 77).xyz - 0.5) * 0.35);
+    let sink = 0.10 + 0.12 * u.z;
+    let pos = vec3<f32>(xz.x, y, xz.y) + disp.xyz - n * (sink * size);
+    var tone = rock_tone(pos, site, 0.35 + 0.5 * h.y) * mix(0.85, 1.12, u.z);
+    let wet = select(0.0, 1.0 - smoothstep(0.0, 0.05, pos.y + 0.35 * size - max(c.level, frame.grid.w)), in_bed || over_sea < 0.14);
+    let k = atomicAdd(&boulder_count[0], 1u);
+    if (k < arrayLength(&boulders)) {
+        boulders[k] = Boulder(pos, size, pack2x16snorm(octa_encode(n)), mesh | (u32(h.x * 7919.0 * 65535.0) << 16u),
+                              pack4x8unorm(vec4<f32>(sqrt(tone), wet)), 0u);
+    }
+}
+
+@compute @workgroup_size(8, 8)
+fn cs_place_large(@builtin(global_invocation_id) id: vec3<u32>) {
+    place(id.xy, 0);
+}
+
+@compute @workgroup_size(8, 8)
+fn cs_place_medium(@builtin(global_invocation_id) id: vec3<u32>) {
+    place(id.xy, 1);
+}
+
+@compute @workgroup_size(8, 8)
+fn cs_place_small(@builtin(global_invocation_id) id: vec3<u32>) {
+    place(id.xy, 2);
+}
+
+@compute @workgroup_size(1)
+fn cs_finish() {
+    let n = min(atomicLoad(&boulder_count[0]), arrayLength(&boulders));
+    atomicStore(&boulder_count[0], n);
+    atomicStore(&boulder_count[4], (n + 255u) / 256u);
+    atomicStore(&boulder_count[5], 1u);
+    atomicStore(&boulder_count[6], 1u);
+}

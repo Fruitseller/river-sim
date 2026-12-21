@@ -7,6 +7,7 @@ license.workspace = true
 [dependencies]
 scene = { path = "../scene" }
 flora = { path = "../flora" }
+lithos = { path = "../lithos" }
 wgpu.workspace = true
 glam.workspace = true
 bytemuck.workspace = true

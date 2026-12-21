@@ -1542,6 +1542,7 @@ dependencies = [
  "flora",
  "glam",
  "image",
+ "lithos",
  "naga",
  "pollster",
  "scene",
