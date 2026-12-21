@@ -1,6 +1,6 @@
 // Bäume, Büsche, Schilf in den G-Buffer (CLASS_VEGETATION). Opak, ohne `discard`.
 // Flags: Bit 0 Laub (durchscheinend), Bit 1 Bodenbewuchs. Instanz = Pflanzennummer.
-#import "passes/vegetation/veg.wgsl"
+#import "passes/vegetation/veg_view.wgsl"
 #import "common/gbuffer_write.wgsl"
 
 @group(3) @binding(0) var<storage, read> plants: array<Plant>;
@@ -72,7 +72,7 @@ fn vs_main(in: VsIn, @builtin(instance_index) instance: u32) -> VsOut {
         let center = vec3<f32>(0.0, mix(h.base, h.top, 0.42), 0.0);
         let radii = vec3<f32>(h.radius, 0.55 * (h.top - h.base), h.radius) + 0.02;
         let volume = normalize((in.anchor_phase.xyz - center) / (radii * radii) + vec3<f32>(0.0, 0.35, 0.0));
-        let px = size * h.top * frame.proj[1][1] * frame.viewport.y * 0.5 / dist;
+        let px = size * h.top * veg_pixels(dist);
         m = normalize(mix(volume, m, mix(0.28, 0.65, smoothstep(30.0, 200.0, px))));
         // Ebenso die Farbe: fern zählt der Baum, nicht das Blatt. Hell oben, dunkel unten.
         let far = 1.0 - smoothstep(18.0, 90.0, px);
@@ -82,7 +82,7 @@ fn vs_main(in: VsIn, @builtin(instance_index) instance: u32) -> VsOut {
     }
     o.normal = vec3<f32>(m.x * cs.x + m.z * cs.y, m.y, m.z * cs.x - m.x * cs.y);
     o.world = world;
-    o.pos = frame.view_proj * vec4<f32>(world, 1.0);
+    o.pos = veg_view_proj() * vec4<f32>(world, 1.0);
     let tint = unpack4x8unorm(p.tint).rgb * 2.0;
     // Himmelslicht der eigenen Krone steckt in der Albedo, bis das Licht einen
     // eigenen Kanal dafür hat.

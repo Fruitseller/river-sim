@@ -103,7 +103,7 @@ fn stage_of(age: f32) -> u32 {
 // Farbton je Bestand und je Baum; Faktor auf die Albedo, 0,5 = unverändert.
 fn tint_of(xz: vec2<f32>, r: vec4<f32>, moist: f32, species: u32) -> u32 {
     let stand = fbm(xz * 0.8, 103u) - 0.5;
-    let value = 1.0 + (r.x - 0.5) * 0.36 + stand * 0.30;
+    let value = 0.92 + (r.x - 0.5) * 0.36 + stand * 0.30;
     let warm = (r.y - 0.5) * 0.22 + stand * 0.24 + (0.5 - moist) * 0.22;
     var c = vec3<f32>(1.0 + warm, 1.0 + warm * 0.25, 1.0 - warm * 0.7) * value;
     // Vereinzelt früher Herbst bei Laubholz, gehäuft auf trockenem Grund.
@@ -320,7 +320,7 @@ fn cs_under(@builtin(global_invocation_id) id: vec3<u32>) {
     let mesh = flora_mesh(species, stage, min(u32(t.y * f32(FLORA_VARIANTS)), FLORA_VARIANTS - 1u));
     let size = scale * sw(SW_VEG_SIZE) * mix(0.6, 1.0, s.a) * (0.65 + 0.7 * t.z);
     append(Plant(vec3<f32>(xz.x, surface_height(xz), xz.y), size, pack_bits(mesh, r.w, 1.05, t.x),
-        0.35 + 0.65 * q.w, tint_of(xz, hash4(c, 350u), g.a, species), 0.0));
+        0.55 + 0.45 * q.w, tint_of(xz, hash4(c, 350u), g.a, species), 0.0));
 }
 
 @compute @workgroup_size(1)

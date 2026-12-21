@@ -92,7 +92,7 @@ fn symbol_scale(dist: f32) -> f32 {
 fn symbol_size(rank: f32, dist: f32) -> f32 {
     let k = symbol_scale(dist);
     let r = rank * pow(k, sw(SW_VEG_THIN));
-    return k * (1.0 - smoothstep(0.82, 1.0, r));
+    return k * (1.0 - smoothstep(1.0, 1.18, r));
 }
 
 // Hüllradius in Höhe t (0 Basis … 1 Dach), linear zwischen den Achteln.

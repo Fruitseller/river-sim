@@ -8,8 +8,8 @@ use crate::frame::{self, FrameCtx, GeometryPipeline, PassInit};
 
 const MAX_TUFTS: u64 = 1 << 20;
 const TUFT_BYTES: u64 = 24;
-/// Gegenstück `MEADOW_LEVELS` und Fenster 2 · RANGE0 / CELL0 in meadow.wgsl.
-const LEVELS: u32 = 3;
+/// Stufen und Fenster 2 · RANGE0 / CELL0 in meadow.wgsl.
+const LEVELS: u32 = 4;
 const WINDOW: u32 = 960;
 
 pub struct Meadow {

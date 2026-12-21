@@ -1,7 +1,7 @@
 // Je Bild: Frustum, Kartensymbol und LOD-Wahl für alle Pflanzen, dann dicht
 // gepackte Instanzlisten je Mesh × Stufe (zählen → Präfixsumme → schreiben).
 // In Übergangszonen steht eine Pflanze in zwei Listen mit Gewicht w und 1 − w.
-#import "passes/vegetation/veg.wgsl"
+#import "passes/vegetation/veg_view.wgsl"
 
 @group(3) @binding(0) var<storage, read> plants: array<Plant>;
 @group(3) @binding(1) var<storage, read> hulls: array<Hull>;
@@ -22,7 +22,7 @@ struct Pick {
 }
 
 fn outside(center: vec3<f32>, radius: f32) -> bool {
-    let m = transpose(frame.view_proj_stable);
+    let m = transpose(veg_view_proj());
     for (var i = 0u; i < 5u; i++) {
         var p = m[3];
         switch (i) {
@@ -49,7 +49,7 @@ fn pick(p: Plant) -> Pick {
         return none;
     }
     // Höhe in Pixeln; niedrige Meshes (Sträucher) zählen nach ihrer Breite mit.
-    let unit = size * frame.proj[1][1] * frame.viewport.y * 0.5 / dist;
+    let unit = size * veg_pixels(dist);
     let px = unit * max(hull.top, hull.radius * 1.6);
     if (px < 0.7) {
         return none;

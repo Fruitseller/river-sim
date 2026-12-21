@@ -1,5 +1,5 @@
 // Bodenbewuchs: Gras-, Kraut- und Blütenbüschel um die Kamera, jedes Bild neu
-// ausgewählt, aber ortsfest (Hash je Gitterplatz). Drei Stufen mit doppeltem
+// ausgewählt, aber ortsfest (Hash je Gitterplatz). Vier Stufen mit doppeltem
 // Abstand und doppelter Größe; an ihren Grenzen schrumpfen die Büschel auf 0,
 // es springt und rastert nichts. Büschel = BLADES Dreiecke ohne Vertex-Puffer.
 #import "passes/vegetation/veg.wgsl"
@@ -13,9 +13,8 @@ struct Tuft {
     bits: u32,      // 0–7 Drehung, 8–15 Neigung, 16–23 Art, 24–31 Zufall
 }
 
-const MEADOW_LEVELS: u32 = 3u;
-const CELL0: f32 = 0.0125;
-const RANGE0: f32 = 6.0;
+const CELL0: f32 = 0.0058;
+const RANGE0: f32 = 2.8;
 const BLADES: u32 = 6u;
 
 @group(3) @binding(0) var site_tex: texture_2d<f32>;

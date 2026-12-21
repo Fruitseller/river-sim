@@ -121,9 +121,9 @@ fn cs_site(@builtin(global_invocation_id) id: vec3<u32>) {
     pot += select(0.0, 0.40 * smoothstep(0.15, 0.40, bar_t) * (1.0 - smoothstep(0.75, 1.0, bar_t)), on_bar); // Weichholzaue
     pot -= alpine * 0.75 + talus * 0.35 + raw * 0.8;
     pot -= smoothstep(0.45, 0.85, flow) * smoothstep(0.7, 1.1, slope) * 0.5;  // Lawinen- und Rutschbahn
-    var trees = smoothstep(0.46, 0.58, pot + big * 0.55 + mid * 0.75 + fine * 0.28);
+    var trees = smoothstep(0.48, 0.56, pot + big * 0.70 + mid * 0.95 + fine * 0.30);
     // Offenland: verstreute Einzelbäume und kleine Horste.
-    let grove = smoothstep(0.64, 0.74, fbm(xz * 1.9, 53u)) * 0.5 + 0.035;
+    let grove = smoothstep(0.64, 0.74, fbm(xz * 1.9, 53u)) * 0.45 + 0.018;
     trees = max(trees, grove * smoothstep(0.12, 0.40, veg) * (1.0 - alpine) * (1.0 - cover.a * 0.4));
     trees *= soil * (1.0 - bare) * (1.0 - beach) * smoothstep(0.03, 0.09, min(water.r, water.g))
         * smoothstep(0.0, 0.03, water.b);
@@ -139,7 +139,7 @@ fn cs_site(@builtin(global_invocation_id) id: vec3<u32>) {
     // --- Nadelholz: Höhe, Hang, Trockenheit, Region ---
     let alt = clamp((h - bands.snow_conifer.z) / max(bands.snow_conifer.w - bands.snow_conifer.z, 1e-3), 0.0, 1.0);
     let region = fbm(xz * 0.21, 61u) - 0.5;
-    let conifer = clamp(alt * 1.25 + 0.22 + smoothstep(0.30, 0.8, slope) * 0.40 + region * 1.5
+    let conifer = clamp(alt * 1.25 + 0.30 + smoothstep(0.30, 0.8, slope) * 0.40 + region * 1.5
         + (fbm(xz * 1.6, 67u) - 0.5) * 0.7 - gallery * 0.55, 0.0, 1.0);
 
     // --- Gebüsch: Mantel am Waldrand, Pioniere, Schutt, über der Waldgrenze ---

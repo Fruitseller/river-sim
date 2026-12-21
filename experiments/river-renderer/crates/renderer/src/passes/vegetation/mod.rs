@@ -16,8 +16,8 @@ mod crown;
 pub mod library;
 mod meadow;
 mod plants;
+mod view;
 
-use bind::{Slot, group};
 use wgpu::BufferUsages as U;
 
 use crate::frame::{self, FrameCtx, GeometryPipeline, PassInit};
@@ -37,22 +37,17 @@ pub const SWITCHES: &[Switch] = &[
     Switch { name: "veg_debug", default: 0.0, doc: "Falschfarben mit debug_view=1: 1 Art, 2 Alter, 3 Rang" },
 ];
 
-/// Einträge der Instanzlisten je Bild (Übergänge zählen doppelt).
-const MAX_VISIBLE: u64 = 3 << 20;
-
 pub struct VegetationPass {
+    queue: wgpu::Queue,
     library: Library,
     plants: plants::Plants,
     crown: crown::Crown,
     meadow: meadow::Meadow,
-    counts_clear: wgpu::ComputePipeline,
-    counts: wgpu::ComputePipeline,
-    offsets: wgpu::ComputePipeline,
-    write: wgpu::ComputePipeline,
-    cull_group: wgpu::BindGroup,
-    args: wgpu::Buffer,
+    camera: view::View,
     pipeline: wgpu::RenderPipeline,
-    draw_group: wgpu::BindGroup,
+    /// Zweite Ansicht (Schattenkarte), nur Tiefe.
+    depth_view: view::View,
+    depth_pipeline: wgpu::RenderPipeline,
     shade: wgpu::RenderPipeline,
     shade_group: wgpu::BindGroup,
 }
@@ -64,61 +59,47 @@ impl VegetationPass {
         let plants = plants::Plants::new(init, &library)?;
         let crown = crown::Crown::new(init, &plants, &library)?;
         let meadow = meadow::Meadow::new(init)?;
-        let storage = |label, size, extra| {
-            device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some(label),
-                size,
-                usage: U::STORAGE | U::COPY_SRC | extra,
-                mapped_at_creation: false,
-            })
-        };
-        let buckets = library::buckets() as u64;
-        let counts = storage("veg counts", buckets * 4, U::empty());
-        let visible = storage("veg visible", MAX_VISIBLE * 4, U::empty());
-        let args = storage("veg draw args", buckets * 20, U::INDIRECT);
-
-        let module = init.shaders.module(device, "passes/vegetation/cull.wgsl")?;
-        let slots = [
-            (0, Slot::Read(&plants.buffer)),
-            (1, Slot::Read(&library.hulls)),
-            (2, Slot::Read(&library.templates)),
-            (3, Slot::Read(&plants.counter)),
-            (4, Slot::Write(&counts)),
-            (5, Slot::Write(&visible)),
-            (6, Slot::Write(&args)),
-        ];
-        let (layout, cull_group) = group(device, "veg cull", &slots);
-        let layout = init.layouts.world(device, Some(&layout));
-        let cull = |entry| frame::compute_pipeline(device, &module, &layout, entry);
-
+        let camera = view::View::new(init, &plants, &library)?;
+        let depth_view = view::View::new(init, &plants, &library)?;
         let module = init.shaders.module(device, "passes/vegetation/tree.wgsl")?;
-        let slots = [(0, Slot::Read(&plants.buffer)), (1, Slot::Read(&visible)), (2, Slot::Read(&library.hulls))];
-        let (layout, draw_group) = group(device, "veg draw", &slots);
+        let layout = init.layouts.world(device, Some(&camera.draw_layout));
         let pipeline = GeometryPipeline {
             label: "vegetation",
             module: &module,
-            layout: &init.layouts.world(device, Some(&layout)),
+            layout: &layout,
             buffers: &[Some(library::VERTEX_LAYOUT)],
             constants: &[],
             depth_compare: wgpu::CompareFunction::Greater,
             bias: Default::default(),
         }
         .build(device);
-
+        let depth_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("vegetation depth"),
+            layout: Some(&layout),
+            vertex: wgpu::VertexState {
+                module: &module,
+                entry_point: Some("vs_main"),
+                compilation_options: Default::default(),
+                buffers: &[Some(library::VERTEX_LAYOUT)],
+            },
+            primitive: Default::default(),
+            depth_stencil: Some(frame::depth_state(true, wgpu::CompareFunction::Greater, Default::default())),
+            multisample: Default::default(),
+            fragment: None,
+            multiview_mask: None,
+            cache: None,
+        });
         let (shade, shade_group) = shade_pipeline(init)?;
         Ok(VegetationPass {
-            counts_clear: cull("cs_clear"),
-            counts: cull("cs_count"),
-            offsets: cull("cs_offsets"),
-            write: cull("cs_write"),
+            queue: init.queue.clone(),
             library,
             plants,
             crown,
             meadow,
-            cull_group,
-            args,
+            camera,
             pipeline,
-            draw_group,
+            depth_view,
+            depth_pipeline,
             shade,
             shade_group,
         })
@@ -136,16 +117,29 @@ impl VegetationPass {
         if ctx.switches.on("veg_meadow") {
             self.meadow.prepare(encoder, ctx);
         }
-        let mut pass = ctx.compute(encoder, "vegetation/cull");
-        pass.set_bind_group(3, &self.cull_group, &[]);
-        pass.set_pipeline(&self.counts_clear);
-        pass.dispatch_workgroups((library::buckets() as u32).div_ceil(64), 1, 1);
-        pass.set_pipeline(&self.counts);
-        pass.dispatch_workgroups_indirect(&self.plants.counter, 16);
-        pass.set_pipeline(&self.offsets);
-        pass.dispatch_workgroups(1, 1, 1);
-        pass.set_pipeline(&self.write);
-        pass.dispatch_workgroups_indirect(&self.plants.counter, 16);
+        self.camera.cull(encoder, ctx, &self.plants, "vegetation/cull");
+    }
+
+    /// Für eine Schattenkarte, vor ihrem Pass: Auswahl für `view_proj`
+    /// (Reverse-Z), LOD nach `pixels_per_unit` der Karte. Eine Ansicht je Bild.
+    pub fn cull_depth(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        ctx: &FrameCtx,
+        view_proj: glam::Mat4,
+        pixels_per_unit: f32,
+    ) {
+        self.depth_view.set(&self.queue, view_proj, pixels_per_unit);
+        self.depth_view.cull(encoder, ctx, &self.plants, "vegetation/cull_depth");
+    }
+
+    /// Bäume aus der Ansicht von `cull_depth` in einen reinen Tiefenpass
+    /// (`DEPTH_FORMAT`, größer = näher); Gruppen 0 und 1 bindet der Aufrufer.
+    pub fn draw_depth_only(&self, pass: &mut wgpu::RenderPass<'_>, ctx: &FrameCtx) {
+        if ctx.switches.on("vegetation") {
+            pass.set_pipeline(&self.depth_pipeline);
+            self.depth_view.draw(pass, &self.library);
+        }
     }
 
     pub fn draw(&self, pass: &mut wgpu::RenderPass<'_>, ctx: &FrameCtx) {
@@ -153,10 +147,7 @@ impl VegetationPass {
             return;
         }
         pass.set_pipeline(&self.pipeline);
-        pass.set_bind_group(3, &self.draw_group, &[]);
-        pass.set_vertex_buffer(0, self.library.vertices.slice(..));
-        pass.set_index_buffer(self.library.indices.slice(..), wgpu::IndexFormat::Uint32);
-        pass.multi_draw_indexed_indirect(&self.args, 0, library::buckets() as u32);
+        self.camera.draw(pass, &self.library);
         if ctx.switches.on("veg_meadow") {
             self.meadow.draw(pass);
         }
@@ -181,7 +172,7 @@ impl VegetationPass {
 
     /// Zählt das letzte Bild aus den indirekten Argumenten.
     pub fn stats(&self, gpu: &crate::Gpu) -> Stats {
-        let args = read_u32(gpu, &self.args);
+        let args = read_u32(gpu, &self.camera.args);
         let mut s = Stats { plants: read_u32(gpu, &self.plants.counter)[0], tufts: read_u32(gpu, &self.meadow.args)[1], ..Default::default() };
         for (b, a) in args.chunks_exact(5).enumerate() {
             let lod = b % flora::LODS;
