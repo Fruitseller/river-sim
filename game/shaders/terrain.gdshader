@@ -735,6 +735,8 @@ vec2 shrub_cover(vec2 wp, float density, float px, vec2 sun_shift) {
 // Scan-Materialien für Fels, Schutt, Kies und Sand (#237).
 #include "res://shaders/scan_material.gdshaderinc"
 #include "res://shaders/rock_geology.gdshaderinc"
+// Experiment „Wiese und Boden" (#341): nur mit `#define GROUND_V2`.
+#include "res://shaders/ground_cover.gdshaderinc"
 
 // Windrichtung über dem Gebirge (Welt-xz, woher der Wind kommt, zeigt in
 // Strömungsrichtung): Luv wird abgeblasen, im Lee bleibt Schnee liegen.
@@ -1036,6 +1038,11 @@ void fragment() {
 	// der Rest (< 1e-4) liegt weit unter einer 8-Bit-Stufe.
 	bool canopy_full = canopy_amount >= 0.9999 && !(tree_instances && landscape_v2);
 	float breakup = vnoise(wp * 0.9) * 0.6 + vnoise(wp * 3.7) * 0.4;
+#ifdef GROUND_V2
+	// Schlagschatten von Gestrüpp und Block (ground_cover.gdshaderinc), am
+	// Ende als Abdunklung des Bodens.
+	float ground_lit = 1.0;
+#endif
 	if (!canopy_full) {
 		float vegetation = clamp(surface.r, 0.0, 1.0);
 		float rock = clamp(surface.g, 0.0, 1.0);
@@ -1424,6 +1431,39 @@ void fragment() {
 			                      + clamp(-cavity, 0.0, 1.0) * 0.5, 0.0, 1.0);
 			float dry = clamp(0.30 + clamp(cavity, 0.0, 1.0) * 0.5 + (sunlit - 0.55) * 0.8
 			                  + (top_large - 0.5) * 1.0 - wetness * 0.8 + look_dry, 0.0, 1.0);
+#ifdef GROUND_V2
+			// Experiment „Wiese und Boden": Bestände, Büsche, Blöcke und
+			// Mikrorelief aus ground_cover.gdshaderinc; die Scans geben nur
+			// noch das Korn (Helligkeit), nicht mehr die Farbe.
+			ScanSample m1 = scan_top_rot(SCAN_MEADOW, wp, dpdx, dpdy, 0.5, 0.0, vec2(0.0));
+			float meadow_hgt = m1.height;
+			ScanSample hs = scan_triplanar(SCAN_HILLSIDE, material_pos, sw, dpdx, dpdy, 1.7);
+			float hill = clamp(smoothstep(0.15, 0.6, world_slope) * 0.9 + clamp(cavity, 0.0, 1.0) * 0.5
+			                   + (top_large - 0.55) * 0.9 - valley * 0.6, 0.0, 1.0);
+			float th = scan_height_blend(meadow_hgt, hs.height, hill, 3.0);
+			const vec3 LUMA = vec3(0.2126, 0.7152, 0.0722);
+			float wet_in = clamp(textureLod(flow_tex, v_uv, 0.0).r * 0.9 + clamp(-cavity, 0.0, 1.0) * 0.6,
+			                     0.0, 1.0);
+			float alt_g = smoothstep(veg_alt_lo, veg_alt_hi + 0.05, hval);
+			// Korn als Helligkeit des Scans (Mittel 1); seine Farbe nicht:
+			// geteilt durch die gelbe Mittelfarbe würde Kies blau.
+			float grain = dot(m1.albedo, LUMA);
+			GroundCover gcov = ground_cover(wp, px_wp, dpdx, dpdy, world_slope, cavity, valley, wet_in,
+			                                sunlit, alt_g, cloud_sun_shift, grain);
+			// Etwas Farbwechsel des Scans (Moos grüner, Kies grauer), begrenzt;
+			// ohne Rotanhebung, die las sich als bräunliche Sprenkel.
+			vec3 grain_m = max(1.0 + (grain - 1.0) * 1.15, 0.3)
+			             * mix(vec3(1.0), clamp(m1.albedo / (vec3(1.352, 0.973, 0.228) * max(grain, 0.05)),
+			                                    vec3(0.85), vec3(1.0, 1.15, 1.15)), 0.35);
+			vec3 hs_col = hs.albedo * SCAN_ALBEDO_MEAN;
+			hs_col = mix(hs_col, vec3(dot(hs_col, LUMA)), 0.35);
+			// Am Hang trägt der Hang-Scan Felsköpfe und Korn, getönt nach Bestand.
+			vec3 hs_tinted = gcov.col * dot(hs.albedo, LUMA);
+			vec3 hs_rocky = mix(hs_tinted, hs_col * 0.84, smoothstep(0.55, 0.8, hs.height) * 0.4);
+			green_s = mix(gcov.col * grain_m, hs_rocky, th);
+			land_bump = mix(m1.bump * 0.6, hs.bump, th) + gcov.bump;
+			ground_lit = gcov.lit;
+#else
 			ScanSample m1 = scan_top_rot(SCAN_MEADOW, wp, dpdx, dpdy, 0.5, 0.0, vec2(0.0));
 			ScanSample m2 = scan_top_rot(SCAN_MEADOW, wp, dpdx, dpdy, 1.9, 1.13, vec2(0.37, 0.71));
 			float mt = scan_height_blend(m1.height, m2.height,
@@ -1441,6 +1481,7 @@ void fragment() {
 			land_bump = mix(meadow_b, hs.bump, th);
 			vec3 tint = mix(vec3(0.50, 1.0, 0.24), vec3(1.0, 0.92, 0.42), dry);
 			green_s *= tint * 0.84;
+#endif
 			// Felsköpfe auf steilen Grashängen: wo der Hang-Scan hoch steht.
 			float alpine = smoothstep(veg_alt_lo, veg_alt_hi + 0.05, hval);
 			float crag2 = smoothstep(0.35, 0.9, world_slope) * smoothstep(0.55, 0.8, hs.height + cavity * 0.35)
@@ -1463,12 +1504,14 @@ void fragment() {
 			rock -= ledge_take * rock / rs_sum;
 			scree -= ledge_take * scree / rs_sum;
 			vegetation += ledge_take;
+#ifndef GROUND_V2
 			// Gebüsch auf Wiese und Hang.
 			float shrub_d = clamp(vegetation * 0.5 + (vnoise(wp * 0.25 + vec2(2.0, 9.0)) - 0.45) * 1.4, 0.0, 0.8)
 			              * (1.0 - valley * 0.6) * (1.0 - cold);
 			vec2 shr = shrub_cover(wp, shrub_d, px_wp, cloud_sun_shift);
 			green_s *= 1.0 - 0.55 * shr.y;
 			green_s = mix(green_s, vec3(0.020, 0.046, 0.016) * (0.75 + 0.5 * breakup), shr.x);
+#endif
 			// Fels unter der Vegetationsgrenze als bewachsene Platten.
 			if (rock > 0.01 && alpine < 0.99) {
 				// #341 Fels: im echten Maßstab des Scans (50 m); auf 130 m gestreckt las
@@ -1483,11 +1526,21 @@ void fragment() {
 				rock_bump = mix(mr.bump * 1.8 + struct_bump, rock_bump, bare);
 				rock_bump -= n_ws * dot(rock_bump, n_ws);
 			}
+#ifdef GROUND_V2
+			// Die Bestände tragen Trockenheit und Höhe schon selbst.
+			vegetation_color = green_s;
+			ground_color = mix(green_s, stony, smoothstep(veg_alt_lo, veg_alt_hi, hval) * 0.6);
+#else
 			vegetation_color = green_s * mix(vec3(0.82, 0.94, 0.82), vec3(1.0), dry);
 			ground_color = mix(green_s * vec3(1.08, 1.0, 0.82), stony, smoothstep(veg_alt_lo, veg_alt_hi, hval));
+#endif
 		}
 		float cover_w = vegetation + rock + cold + scree + raw;
 		float soil_w = max(0.0, 1.0 - cover_w);
+#ifdef GROUND_V2
+		// Schatten nur mit dem Anteil, den Bewuchs und Grund am Pixel haben.
+		ground_lit = mix(1.0, ground_lit, clamp(vegetation + soil_w, 0.0, 1.0));
+#endif
 		// Wiese (#168): bewachsener Grund ohne Wald. Linear gemischt trug ein
 		// Vegetationsgewicht von 0,3 nur 30 % Grün und las sich als Sand; ein
 		// Teil des Grundanteils wird deshalb Gras. Fels und Schnee bleiben, wie
@@ -1610,6 +1663,9 @@ void fragment() {
 			}
 			terr = mix(terr, sand_col, sand);
 			land_roughness = mix(land_roughness, water_bar_roughness, sand);
+#ifdef GROUND_V2
+			ground_lit = mix(ground_lit, 1.0, clamp(sand, 0.0, 1.0));
+#endif
 			n_ws = normalize(n_ws + (sa.bump - n_ws * dot(sa.bump, n_ws)) * SCAN_GROUND_NORMAL * sand);
 		}
 		// #341 Küste: an der Linie selbst nasser Sand bzw. nasse Erde, darüber
@@ -1691,6 +1747,14 @@ void fragment() {
 		n_ws = normalize(mix(n_ws, normalize(macro_n + vec3(canopy_tilt.x, 0.0, canopy_tilt.y)), canopy_amount));
 		land_roughness = mix(land_roughness, 0.92, canopy_amount);
 	}
+#ifdef GROUND_V2
+	// Schlagschatten von Gestrüpp und Block (ground_cover.gdshaderinc) als
+	// Abdunklung des Bodens. Nur über v_sun_lit hätte er nur die Sonne
+	// genommen, doch SUN_BAKE_FRAGMENT setzt den Wert als letzte Anweisung
+	// selbst (SunBakeContractTests); als Albedo-Faktor nimmt er auch einen
+	// Teil des Himmelslichts, wie unter echtem Gebüsch.
+	terr *= mix(1.0, ground_lit, 0.65);
+#endif
 #ifdef FLUSSTAL_STUDY
 	study_debug_view(v_uv, v_forest, terr);
 #endif
