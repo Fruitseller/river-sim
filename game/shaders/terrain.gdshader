@@ -1405,7 +1405,8 @@ void fragment() {
 			// Farn und Moos statt Fels und Wiese, sonst stünde der Wald auf
 			// grauem Stein; die Wand darüber nass und dunkel.
 			vec2 sim_grad = vec2(hR - hL, hU - hD);
-			float sim_slope = length(sim_grad) * 0.5 * grid_n * hscale / world_size;
+			// Sim-Steigung ohne Render-Verschiebung, aus `world_slope` zurückgerechnet.
+			float sim_slope = world_slope * length(sim_grad * 0.5 * grid_n) / max(length(coarse_slope), 1e-6);
 			vec2 fall = sim_grad / max(length(sim_grad), 1e-9);
 			float no_snow = 1.0 - smoothstep(0.04, 0.18, surface.b);
 			float gap_c = stand_fbm2(wp * 1.1 + vec2(7.3, 23.9));
