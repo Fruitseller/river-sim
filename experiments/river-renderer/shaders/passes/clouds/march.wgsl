@@ -69,7 +69,8 @@ fn cumulus(origin: vec3<f32>, dir: vec3<f32>, limit: f32, offset: f32) -> Layer 
         let d = cloud_distance(p);
         if (d > CLOUD_DETAIL + 0.3) {
             // Schrumpfen und Wachsen stören den Abstand: nicht die volle Strecke.
-            t += max(0.8 * (d - CLOUD_DETAIL), fine_step);
+            let wide = select(0.85, 0.55, light_field_weight(p.xz) > 0.0);
+            t += max(wide * (d - CLOUD_DETAIL), fine_step);
             solid = false;
             continue;
         }

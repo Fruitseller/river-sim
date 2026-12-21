@@ -102,12 +102,14 @@ fn cs_main(@builtin(global_invocation_id) id: vec3<u32>) {
     var d = clouds(p, 9, 0.40, 6.5, 12.5, 44, 1);
     d = smin(d, clouds(p, 17, 0.36, 3.2, 6.5, 26, 2), 0.6);
     d = min(d, clouds(p, 37, 0.24, 1.0, 2.4, 9, 3));
-    if (d < 3.0) {
+    if (d < 6.0) {
         // Quellkuppen: 5,3 und 2,7 Einheiten, an der Basis schwächer.
         let up = smoothstep(0.0, 2.5, p.y);
         let n0 = worley(p / 5.3333, vec3<i32>(72, 1000, 72));
         let n1 = worley(p / 2.6667, vec3<i32>(144, 1000, 144));
-        d -= ((n0 - 0.5) * 1.8 + (n1 - 0.5) * 0.9) * mix(0.25, 1.0, up);
+        // Nach außen stetig ausgeblendet: Thermik verschiebt die Oberfläche
+        // um bis zu zwei Einheiten, ein Sprung im Feld stünde dort als Riss.
+        d -= ((n0 - 0.5) * 1.8 + (n1 - 0.5) * 0.9) * mix(0.25, 1.0, up) * (1.0 - smoothstep(2.5, 6.0, d));
     }
     // Flache Basis, leicht gewellt.
     d = max(d, 0.35 - p.y);

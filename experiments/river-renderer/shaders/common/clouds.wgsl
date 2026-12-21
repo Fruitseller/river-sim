@@ -21,7 +21,7 @@
 const CLOUD_TILE: f32 = 384.0;
 const CLOUD_THICK: f32 = 12.0;
 // Amplitude des Laufzeit-Rauschens: so weit außerhalb ist sicher nichts.
-const CLOUD_DETAIL: f32 = 0.7;
+const CLOUD_DETAIL: f32 = 1.0;
 
 fn cloud_base() -> f32 {
     return sw(SW_CLOUD_BASE);

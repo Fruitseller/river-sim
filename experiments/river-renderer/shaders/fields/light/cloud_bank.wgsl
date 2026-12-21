@@ -83,9 +83,18 @@ fn cs_main(@builtin(global_invocation_id) id: vec3<u32>) {
     let heat = smoothstep(0.55, 1.15, thermal(xz));
     let near_land = land_at(xz, 8.0);
     var shrink = mix(0.25, mix(0.7, -0.9, heat), near_land);
-    // Freie Gipfel: der Grund in Reichweite der Basis, etwas breiter als der Berg.
-    let summit = max(surface_height_lod(xz, 5.0), max(surface_height_lod(xz - vec2<f32>(1.6, 0.0), 6.0),
-        surface_height_lod(xz + vec2<f32>(1.6, 0.0), 6.0)));
-    shrink += 3.5 * smoothstep(cloud_base() - 3.0, cloud_base() - 0.4, summit);
+    // Freie Gipfel, über einen Umkreis von sechs Einheiten gemittelt: ein steiles Feld
+    // schnitte die Wolken wie mit dem Messer ab. Ihre Ränder umspielen den Berg.
+    var summit = 0.0;
+    var weight = 0.0;
+    for (var k = 0; k < 40; k++) {
+        let r = 6.0 * sqrt((f32(k) + 0.5) / 40.0);
+        let a = f32(k) * 2.39996;
+        let w = 1.0 - 0.7 * r / 6.0;
+        let h = surface_height_lod(xz + r * vec2<f32>(cos(a), sin(a)), 5.0);
+        summit += w * smoothstep(cloud_base() - 4.5, cloud_base() - 0.5, h);
+        weight += w;
+    }
+    shrink += 2.6 * smoothstep(0.02, 0.45, summit / weight);
     textureStore(bank_out, id.xy, vec4<f32>(smoothstep(0.15, 1.6, water), level, m, shrink));
 }

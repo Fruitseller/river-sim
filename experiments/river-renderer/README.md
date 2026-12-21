@@ -134,6 +134,7 @@ Gruppe 1). Bauplan: `research/design-light.md`.
 | `sun_light(y)` | Sonne senkrecht zu ihr, E/π, ohne Schatten; Farbe aus dem Durchlass der Luft |
 | `sky_light(welt, n)`, `bounce_light(welt, n)` | Himmelslicht nach Verdeckung, Licht der Hänge, E/π |
 | `scene_radiance(p, richtung, öffnung)` | Spiegelstrahl: Abstrahlung des getroffenen Geländes, sonst Kumuli, sonst Himmel; `öffnung` (rad) verwischt |
+| `water_mirror(n, v, slope2)`, `sea_slope2(xz)` | Spiegelrichtung, Fresnel und Öffnung bewegten Wassers; Neigungsvarianz des Meers |
 | `sun_glint(welt, n, v, slope2)` | Sonnenglanz auf bewegtem Wasser samt Schatten, `slope2` = Neigungsvarianz der Wellen unter einem Pixel |
 | `sky_radiance(richtung)`, `sun_disk(richtung)` | Himmel ohne bzw. nur Sonnenscheibe |
 | `apply_air(farbe, welt)`, `air_between(welt)` | Dunst und Nebel davor (Durchlass, Streulicht) |
@@ -150,13 +151,27 @@ Gruppe 1). Bauplan: `research/design-light.md`.
 - **Verdeckung durch das Gelände** lesen Sonne, Horizonte und Abpraller nur über
   `fields/light/hull.wgsl` (heute das Höhenfeld; dort kommt die Hüllhöhe des verschobenen
   Felses hinein).
-- **Wolken** (`common/clouds.wgsl`): Kumuli sind eine einmal gerechnete Kachel als
-  Abstandsfeld (`cloud_shape`, 38 km Periode) mit flacher Basis über den Gipfeln; über
-  der Insel schrumpfen sie (`cloud_clear`). Hangwolken (`cloud_bank`) entstehen, wo der
-  Westwind der Simulation feuchte Luft (`sim_rain`) am Hang hebt, und verdunsten im Lee.
-  Schatten auf Land, Meer und Dunst kommen aus `cloud_od`, der Tiefe zur Sonne aus
-  derselben Dichte. Gezeichnet in halber Auflösung, über vier Bilder geschärft
+- **Kumuli** (`common/clouds.wgsl`): eine einmal gerechnete Kachel als Abstandsfeld
+  (`cloud_shape`, 38 km Periode), alle mit flacher Basis auf EINEM Kondensationsniveau
+  (`cloud_base`). Wo sie stehen, sagt `cloud_bank` (a): sie wachsen über besonnten Hängen
+  und im Lee, schrumpfen über kühlem Tiefland, hohe Gipfel stehen frei (`cloud_clear`
+  skaliert, 0 = gleichmäßig verteilt). Das Feld muss sanft bleiben: ein steiler Verlauf
+  schneidet Wolken wie mit dem Messer und zeichnet Kringel.
+- **Hangwolken** (`cloud_bank` r, g): wo der Westwind der Simulation feuchte Luft
+  (`sim_rain`) am Hang hebt; im Lee verdunsten sie.
+- Schatten auf Land, Meer, Dunst und im Abpraller kommen aus `cloud_od`, der Tiefe zur
+  Sonne aus derselben Dichte. Gezeichnet in halber Auflösung, über vier Bilder geschärft
   (`cloud_temporal`), voll mit `cloud_quality=1`.
+- **Nebel und Dunst:** Talnebel liegt in Kaltluftseen (`fog_pool`: Einschluss, Feuchte,
+  `sim_temperature`) und reißt über großen Flüssen (`sim_area`) auf; `air_mist_lie` hält
+  ihn morgens auch in der Sonne. `air_layer` ist die Dunstschicht unter der Inversion, in
+  der Lichtfinger stehen; sie dämpft und rötet auch die Sonne darunter. Der klare Tag
+  (Vorgabe) hat keine.
+- **Bewegtes Wasser:** `water_mirror(n, v, slope2)` liefert mittlere Spiegelrichtung,
+  Fresnel und Öffnung für `scene_radiance`; `sea_slope2(xz)` die Neigungsvarianz aus dem
+  Wind. Ein glatter Spiegel zeigt bei streifendem Blick nur den fahlen Horizont und
+  liest sich als Nebelbank (`sea_rough=0`).
+- **Farbe der Kamera:** Weißabgleich in Kelvin (`camera_kelvin`), kein freier Farbton.
 - **Bäume:** eine Schattenkarte der echten Bäume, an den Bildausschnitt angepasst
   (`tree_shadow.rs`), dahinter und in der Ferne das Kronenfeld `crown`. Im Laub zählt die
   Dicke hinter der ersten Fläche. `crown_shadow` steuert Schatten auf anderen Flächen,
@@ -172,8 +187,8 @@ Gruppe 1). Bauplan: `research/design-light.md`.
   rendert sie mit.
 - Schalter: `sun sun_elevation sun_azimuth sun_radius sun_penumbra sun_contact sun_res`,
   `sky_light sky_sh sky_contrast gi_bounce gi_gain gi_glint light_budget`, `air_haze
-  air_ap air_shafts air_mist air_mist_lie`, `clouds cloud_*`, `crown_shadow crown_self
-  tree_shadow tree_shadow_res`, `exposure exposure_adapt white_balance tonemap
+  air_ap air_shafts air_mist air_mist_lie air_layer air_layer_top`, `clouds cloud_* sea_rough`, `crown_shadow crown_self
+  tree_shadow tree_shadow_res`, `exposure exposure_adapt camera_kelvin tonemap
   agx_contrast agx_toe agx_hue agx_saturation`. `white_world=0.12` zeigt nur das Licht.
 - Kosten (M4 Max, 3456×2104, 2026-12-21, zeitweise **unter Fremdlast** durch andere
   `rr`; Mittel in ms je Bild für nah / tal / diorama): Baum-Schattenkarte 1,5 / 1,9 / 0,4,

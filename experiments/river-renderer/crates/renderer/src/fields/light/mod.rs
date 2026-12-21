@@ -40,13 +40,13 @@ pub const SWITCHES: &[Switch] = &[
     Switch { name: "sun_radius", default: 0.35, doc: "Winkelradius der Sonne in Grad (physikalisch 0.267)" },
     Switch { name: "sun_penumbra", default: 1.0, doc: "Halbschatten über die Sonnenscheibe, 0 = harte Kante" },
     Switch { name: "sun_res", default: 4096.0, doc: "Kantenlänge der Schattenhöhen (1024…8192), wirkt nach R" },
-    Switch { name: "air_haze", default: 0.15, doc: "Optische Dicke des Dunsts bei 550 nm (klar 0.05, dunstig 0.3)" },
+    Switch { name: "air_haze", default: 0.08, doc: "Optische Dicke des Dunsts bei 550 nm (klar 0.05, dunstig 0.3)" },
     Switch {
         name: "camera_kelvin",
-        default: 6500.0,
-        doc: "Weißabgleich der Kamera (Tageslicht 6500), höher = wärmeres Bild",
+        default: 7000.0,
+        doc: "Weißabgleich der Kamera (Tageslicht 6500, bewölkt 7000), höher = wärmeres Bild",
     },
-    Switch { name: "air_ap", default: 0.19, doc: "Luft vor dem Gelände: Dichte relativ zum Himmel, 0 = aus" },
+    Switch { name: "air_ap", default: 0.12, doc: "Luft vor dem Gelände: Dichte relativ zum Himmel, 0 = aus" },
     Switch { name: "air_shafts", default: 1.0, doc: "Bergschatten in der Luft (Lichtschächte)" },
     Switch { name: "air_mist", default: 1.0, doc: "Talnebel in Kaltluftseen (Dichte), 0 = aus" },
     Switch { name: "air_mist_lie", default: 0.0, doc: "Talnebel auch in der Sonne und mächtiger (Morgen), 0…1" },
@@ -61,7 +61,12 @@ pub const SWITCHES: &[Switch] = &[
     Switch { name: "cloud_shadow", default: 1.0, doc: "Wolkenschatten auf Land, Meer und Dunst (Stärke)" },
     Switch { name: "cloud_base", default: 16.5, doc: "Kondensationsniveau der Kumuli (Welt-Y), eine Basis für alle" },
     Switch { name: "cloud_density", default: 5.0, doc: "Extinktion der Kumuli je Welteinheit" },
-    Switch { name: "cloud_light", default: 1.0, doc: "Sonnenlicht in Wolken (Faktor)" },
+    Switch {
+        name: "sea_rough",
+        default: 1.0,
+        doc: "Bewegte See spiegelt über ihre Wellenflanken, 0 = glatter Spiegel",
+    },
+    Switch { name: "cloud_light", default: 0.8, doc: "Sonnenlicht in Wolken (Faktor)" },
     Switch { name: "cloud_grow", default: 0.0, doc: "Kumuli wachsen um so viele Einheiten (Bedeckung)" },
     Switch {
         name: "cloud_clear",
@@ -137,13 +142,23 @@ const DISC_STEPS: [f32; 4] = [-1.0, -1.0 / 3.0, 1.0 / 3.0, 1.0];
 /// Vorgaben, einzelne `--set` gelten danach. Ohne Stimmung scheint die Sonne
 /// des Exports.
 pub const MOODS: &[(&str, &[(&str, f32)])] = &[
-    ("abend", &[("sun_elevation", 9.0), ("air_haze", 0.18), ("air_layer", 0.004), ("camera_kelvin", 7500.0)]),
+    (
+        "abend",
+        &[
+            ("sun_elevation", 9.0),
+            ("air_haze", 0.18),
+            ("air_ap", 0.19),
+            ("air_layer", 0.004),
+            ("camera_kelvin", 7500.0),
+        ],
+    ),
     (
         "gegenlicht",
         &[
             ("sun_elevation", 9.0),
             ("sun_azimuth", 160.0),
             ("air_haze", 0.18),
+            ("air_ap", 0.19),
             ("air_layer", 0.018),
             ("camera_kelvin", 7500.0),
         ],
@@ -154,6 +169,7 @@ pub const MOODS: &[(&str, &[(&str, f32)])] = &[
             ("sun_elevation", 11.0),
             ("sun_azimuth", 110.0),
             ("air_haze", 0.2),
+            ("air_ap", 0.19),
             ("air_layer", 0.008),
             ("air_mist", 1.6),
             ("air_mist_lie", 0.85),

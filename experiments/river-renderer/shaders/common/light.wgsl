@@ -358,6 +358,10 @@ struct WaterMirror {
 }
 
 fn water_mirror(n: vec3<f32>, v: vec3<f32>, slope2: f32) -> WaterMirror {
+    if (!sw_on(SW_SEA_ROUGH)) {
+        let r = reflect(-v, n);
+        return WaterMirror(normalize(vec3<f32>(r.x, max(r.y, 0.004), r.z)), 0.02 + 0.98 * pow(1.0 - max(dot(n, v), 0.0), 5.0), 0.12);
+    }
     let c = clamp(dot(n, v), 1e-3, 1.0);
     let s = sqrt(max(1.0 - c * c, 1e-6));
     let sigma = sqrt(max(0.5 * slope2, 1e-7));
