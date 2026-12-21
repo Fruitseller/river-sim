@@ -20,7 +20,7 @@ use crate::render::{Camera, Renderer};
 
 const USAGE: &str = "\
 rc shot  <export> --out bild.png [--size BxH] [--frames N | --reference N]
-rc bench <export> [--size BxH] [--frames N]
+rc bench <export> [--size BxH] [--frames N] [--moving 1]      GPU-Zeit je Pass (moving: mit Zeitfilter)
 rc check <export>                                          Tracer gegen sture Gegenprobe (Löcher, Fehltreffer)
 rc flight <export> --out ordner/ [--frames N] [--size BxH]   Kamerafahrt mit Zeitfilter, Flimmermaß
 rc reference <export> --out ordner/ [--spp N] [--size BxH]   Pfadverfolger, Atlasbild, Differenz, Fehlermaß
@@ -100,11 +100,12 @@ fn open(args: &Args, default_size: Option<[u32; 2]>) -> anyhow::Result<(Renderer
     let r = Renderer::new(gpu, &scene, params, &shader_dir(args), size)?;
     r.gpu.wait();
     eprintln!(
-        "{} | {}×{} | Aufbau {:.2} s | GPU-Speicher {:.0} MB",
+        "{} | {}×{} | Aufbau {:.2} s, davon Welt backen {:.2} s | GPU-Speicher {:.0} MB",
         r.gpu.describe(),
         size[0],
         size[1],
         t.elapsed().as_secs_f32(),
+        r.bake_seconds,
         r.res.bytes() as f64 / 1e6
     );
     let mut cam = Camera::from_scene(&scene.manifest.camera);
@@ -266,8 +267,13 @@ fn bench(args: &Args) -> anyhow::Result<()> {
     let mut order: Vec<String> = Vec::new();
     let mut times: Vec<Vec<f64>> = Vec::new();
     let mut total = Vec::new();
+    let moving = args.num("moving", 0u32)? != 0;
     for k in 0..frames + 20 {
-        r.frame(&cam, 0.0);
+        if moving {
+            r.moving(&cam, 0.0);
+        } else {
+            r.frame(&cam, 0.0);
+        }
         let t = r.timer.as_ref().unwrap().take(&r.gpu);
         if k < 20 {
             continue;

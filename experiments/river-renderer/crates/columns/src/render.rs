@@ -114,6 +114,8 @@ pub struct Renderer {
     frame: u32,
     prev: Option<(Mat4, Vec3)>,
     temporal: bool,
+    /// Dauer des letzten Weltaufbaus (Einreichen bis GPU fertig), Sekunden.
+    pub bake_seconds: f32,
 }
 
 fn groups(size: [u32; 2]) -> [u32; 3] {
@@ -161,10 +163,15 @@ impl Renderer {
             frame: 0,
             prev: None,
             temporal: false,
+            bake_seconds: 0.0,
         };
         r.static_resources(&world, &scene.buffer("color")?.bytes);
         r.frame_targets();
+        r.gpu.wait();
+        let t = std::time::Instant::now();
         r.bake(&world);
+        r.gpu.wait();
+        r.bake_seconds = t.elapsed().as_secs_f32();
         Ok(r)
     }
 
