@@ -119,6 +119,12 @@ Rangfolge golden > alpin > kueste. Gegen alpin nennt der Bewerter
 geschlossenen Waldflächen mit Lichtungen (golden dort: „verstreute
 Einzelbäume auf gelbgrünem Grund“).
 
+Kombinationsversuche auf golden über `RS_LOOK_SET` (Bewerter gegen golden):
+dichterer Wald aus kueste (`canopy_close` 0,6, `forest_cloak` 0,4) 7:3 bei
+8× GLEICH; dazu Küstennebel 17:0 für golden (tal 10:0). Die kueste-Merkmale
+tragen golden nicht, golden bleibt Kern. Kleine Stellwerte wertet der
+Bewerter als GLEICH: der nächste Sprung muss strukturell sein.
+
 ## Offene Punkte
 
 - Werte der Fluss- und Waldsäule stehen noch als Shader-Konstanten, nicht im
