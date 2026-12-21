@@ -1,6 +1,7 @@
 // Erzeuger von `height` und `height_minmax` (s. renderer/src/fields/height.rs).
 #import "common/surface_coords.wgsl"
 #import "common/channel.wgsl"
+#import "common/aue.wgsl"
 
 @group(3) @binding(0) var src: texture_2d<f32>;
 @group(3) @binding(1) var dst: texture_storage_2d<r32float, write>;
@@ -42,10 +43,16 @@ fn sim_surface(uv: vec2<f32>) -> f32 {
     return clamp(h, lo, hi) * frame.world.x;
 }
 
-// Letzter Schritt jeder Fassung: das Gerinne schneidet sich ein.
+// Letzte Schritte jeder Fassung: Rippen, Senken und Altarme der Aue, dann schneidet
+// sich das Gerinne ein. In dieser Reihenfolge hält `channel_carve` jede Rippe am Ufer
+// zwischen Bett und Uferwall.
 fn store(id: vec2<u32>, uv: vec2<f32>, h: f32) {
     let xz = frame.field_rect.xy + uv * frame.field_rect.w;
-    textureStore(dst, id, vec4<f32>(channel_carve(h, xz), 0.0, 0.0, 0.0));
+    var y = h;
+    if (sw_on(SW_AUE_RELIEF)) {
+        y += aue_relief(xz) * sw(SW_AUE_RELIEF);
+    }
+    textureStore(dst, id, vec4<f32>(channel_carve(y, xz), 0.0, 0.0, 0.0));
 }
 
 fn dst_uv(id: vec2<u32>) -> vec2<f32> {

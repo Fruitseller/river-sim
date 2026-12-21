@@ -3,6 +3,7 @@
 // nach Höhe übereinander, nicht linear gemischt.
 #import "fields/relief/fields.wgsl"
 #import "fields/relief/shore.wgsl"
+#import "fields/relief/floodplain.wgsl"
 #import "common/meadow_tone.wgsl"
 
 const SCAN_ROCK_BEDDED: i32 = 0;
@@ -171,7 +172,8 @@ fn over(a: Layer, b: Layer, w: f32, sharp: f32) -> Layer {
 // Besonnung der Sim-Fläche: Feuchtwiese in Rinnen und Aue, Trockenrasen auf
 // Sonnenhängen und Rücken, darüber alpine Matte. Dazu Formen des Hangs:
 // Lawinenstriche in den Runsen, Fließerde-Loben in der Höhe.
-fn meadow(g: GroundPoint, maps: vec4<f32>, surf: vec4<f32>, cov: vec4<f32>) -> Layer {
+// In der Aue legen Senken und Kämme (`aue`) die Feuchte fest.
+fn meadow(g: GroundPoint, maps: vec4<f32>, surf: vec4<f32>, cov: vec4<f32>, aue: AueGround) -> Layer {
     let xz = g.base.xz;
     let uv = sim_uv(xz);
     let rain = field(f_rain, uv).r;
@@ -184,7 +186,8 @@ fn meadow(g: GroundPoint, maps: vec4<f32>, surf: vec4<f32>, cov: vec4<f32>) -> L
     let sunny = -dot(grad, normalize(frame.sun_dir.xz)) / (0.45 + length(grad));
     let hollow = clamp((0.5 - maps.b) * 1.2, -0.5, 0.5);
     let wet = clamp(0.16 + 0.30 * smoothstep(0.2, 1.1, rain) + 0.55 * maps.r + hollow - 0.42 * sunny
-                    + 0.7 * (broad - 0.5) + 0.45 * (patchy - 0.5), 0.0, 1.0);
+                    + 0.7 * (broad - 0.5) + 0.45 * (patchy - 0.5)
+                    + 0.60 * aue.wet - 0.35 * aue.ridge, 0.0, 1.0);
     let alpine = smoothstep(0.32, 0.55, high);
     var c = meadow_tone(wet);
     c = mix(c, vec3<f32>(0.118, 0.120, 0.056), 0.6 * alpine);
@@ -383,7 +386,11 @@ fn ground_material(g_in: GroundPoint) -> Material {
     let surf = field(f_surface, uv);
     let cov = field(f_cover, uv);
     let maps = textureSampleLevel(f_maps, samp_linear, uv, 0.0);
-    var shore = shore_at(g.world, xz, col.a);
+    // Wo das Auenfeld gilt, ersetzt es den Sand aus der Makrofarbe (Zellmaß).
+    let aue = aue_ground(xz, g.px, g.world.y);
+    var shore = shore_at(g.world, xz, col.a * (1.0 - aue.on));
+    shore.gravel = max(shore.gravel * (1.0 - aue.grown), aue.gravel) * (1.0 - aue.mud);
+    shore.grain = mix(shore.grain, aue.grain, aue.gravel);
     // Auf einem Steilhang bleibt kein Kies liegen: Bäche laufen dort über Fels.
     shore.gravel *= 1.0 - smoothstep(0.55, 1.1, g.slope);
 
@@ -440,13 +447,20 @@ fn ground_material(g_in: GroundPoint) -> Material {
     let over_soil = max(over_scree, loose);
     var l = Layer(vec3<f32>(0.1), vec3<f32>(0.0), 0.9, 0.5);
     if (over_soil < HIDDEN) {
-        l = meadow(g, maps, surf, cov);
+        l = meadow(g, maps, surf, cov, aue);
         let wood = field(f_forest, uv).r;
         if (wood > 0.02) {
             l = over(l, forest_floor(g, l), 0.85 * smoothstep(0.0, 1.0, wood + 0.7 * (cloud(xz * 3.0, 3.0) - 0.5)), 1.0);
         }
+        if (aue.on > 0.01) {
+            // Schluff, noch offen, dann Rohboden auf den Kämmen, Schlick am Stillwasser.
+            let silt = Layer(vec3<f32>(0.215, 0.178, 0.124), l.bump * 0.4, 0.88, 0.42);
+            l = over(l, silt, aue.silt, 2.0);
+            l = over(l, Layer(vec3<f32>(0.080, 0.070, 0.050), l.bump * 0.3, 0.35, 0.35), aue.mud, 2.0);
+            l.albedo *= 1.0 - 0.35 * aue.dark;
+        }
         // Rohboden, auch am Anbruch des Prallhangs.
-        let raw_soil = max(cov.b, shore.cut);
+        let raw_soil = max(max(cov.b * (1.0 - aue.on), aue.raw), shore.cut);
         if (raw_soil > 0.02) {
             l = over(l, Layer(vec3<f32>(0.165, 0.118, 0.075), l.bump, 0.95, 0.4), raw_soil, 2.0);
         }
@@ -468,9 +482,10 @@ fn ground_material(g_in: GroundPoint) -> Material {
 
     // Nässe (Lagarde): poröses dunkelt stark, wird glatt.
     let porous = clamp((l.rough - 0.4) * 1.6, 0.0, 1.0);
-    l.albedo *= mix(1.0, mix(0.75, 0.42, porous), shore.wet);
-    l.rough = mix(l.rough, mix(0.35, 0.20, l.height), shore.wet * 0.85);
-    m.wet = shore.wet;
+    let wet = max(shore.wet, 0.55 * aue.wet * (1.0 - over_rock));
+    l.albedo *= mix(1.0, mix(0.75, 0.42, porous), wet);
+    l.rough = mix(l.rough, mix(0.35, 0.20, l.height), wet * 0.85);
+    m.wet = wet;
 
     m.albedo = clamp(l.albedo, vec3<f32>(0.004), vec3<f32>(0.92));
     m.roughness = clamp(l.rough, 0.05, 1.0);

@@ -40,6 +40,11 @@ pub const SWITCHES: &[Switch] = &[
         default: 1.0,
         doc: "Schattenwerfer und Horizont nach der Fels-Verschiebung (0 = `height`)",
     },
+    Switch {
+        name: "aue_ground",
+        default: 1.0,
+        doc: "Boden der Aue nach Bankalter: Kies, Schluff, Rohboden, nasse Senken",
+    },
     Switch { name: "relief_res", default: 2048.0, doc: "Fensterkante der Relief-Stufen in Texeln, wirkt nach R" },
     Switch { name: "relief_levels", default: 5.0, doc: "Relief-Stufen um die Kamera über der Weltstufe (0…5)" },
     Switch { name: "relief_budget", default: 1.5, doc: "Neu gebackene Relief-Texel je Bild (Mio.) bei Kamerafahrt" },
@@ -52,6 +57,7 @@ const DEPENDS: &[&str] = &[
     "surface_micro",
     "surface_debug",
     "surface_top",
+    "aue_ground",
     "sun_elevation",
     "sun_azimuth",
 ];

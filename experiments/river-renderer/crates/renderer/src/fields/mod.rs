@@ -28,14 +28,8 @@ use crate::frame::{FrameCtx, PassInit, tex_entry};
 use crate::switches::Switch;
 
 /// Schalter aller Feld-Erzeuger.
-pub const SWITCHES: &[&[Switch]] = &[
-    water::SWITCHES,
-    aue::SWITCHES,
-    height::SWITCHES,
-    synth::SWITCHES,
-    relief::SWITCHES,
-    light::SWITCHES,
-];
+pub const SWITCHES: &[&[Switch]] =
+    &[water::SWITCHES, aue::SWITCHES, height::SWITCHES, synth::SWITCHES, relief::SWITCHES, light::SWITCHES];
 
 /// Die Stufe `fields`: Erzeuger in fester Reihenfolge.
 pub struct FieldStage {
