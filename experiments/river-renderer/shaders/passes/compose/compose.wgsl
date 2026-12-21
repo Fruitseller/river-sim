@@ -8,8 +8,6 @@
 @group(3) @binding(3) var bloom: texture_2d<f32>;
 @group(3) @binding(4) var target_hdr: texture_storage_2d<rgba16float, write>;
 
-const MOVING_SHARPEN: f32 = 0.0;
-
 fn squashed(pix: vec2<i32>) -> vec3<f32> {
     let last = vec2<i32>(textureDimensions(source)) - 1;
     let c = max(textureLoad(source, clamp(pix, vec2<i32>(0), last), 0).rgb, vec3<f32>(0.0));
@@ -54,13 +52,6 @@ fn finish(pix: vec2<i32>, uv: vec2<f32>, sharp: vec3<f32>, height: f32) {
     textureStore(target_hdr, pix, vec4<f32>(c, 1.0));
 }
 
-// In Bewegung verliert der Verlauf durch das Umtasten Schärfe: stärker nachziehen.
-fn sharpness(uv: vec2<f32>) -> f32 {
-    let motion = textureLoad(gb_motion, vec2<i32>(uv * frame.viewport.xy), 0).rg;
-    let speed = length(motion * vec2<f32>(textureDimensions(target_hdr)));
-    return min(sw(SW_SHARPEN) * (1.0 + MOVING_SHARPEN * smoothstep(0.5, 8.0, speed)), 1.0);
-}
-
 @compute @workgroup_size(8, 8)
 fn cs_resolved(@builtin(global_invocation_id) id: vec3<u32>) {
     let size = textureDimensions(target_hdr);
@@ -68,7 +59,7 @@ fn cs_resolved(@builtin(global_invocation_id) id: vec3<u32>) {
         return;
     }
     let uv = (vec2<f32>(id.xy) + 0.5) / vec2<f32>(size);
-    finish(vec2<i32>(id.xy), uv, sharpened(vec2<i32>(id.xy), sharpness(uv)), f32(size.y));
+    finish(vec2<i32>(id.xy), uv, sharpened(vec2<i32>(id.xy), sw(SW_SHARPEN)), f32(size.y));
 }
 
 @compute @workgroup_size(8, 8)

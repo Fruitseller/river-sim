@@ -24,7 +24,7 @@ const CLIP_TIGHT: f32 = 1.0;   // Zweifel am Verlauf, Wasser, reaktive Pixel
 // Schon die Hälfte fremder Tiefen am alten Ort genügt für die enge Klemmung.
 const DOUBT: f32 = 2.0;
 // Gedächtnis reaktiver Pixel als Anteil von `taa_frames`.
-const REACTIVE_MEMORY: f32 = 0.35;
+const REACTIVE_MEMORY: f32 = 0.1;
 // Mittleres Gewicht des schmalen Kerns bei nativer Auflösung (π / KERNEL).
 const EVEN: f32 = 1.05;
 // Gedächtnis in Bildern bei schneller Bewegung (ab 8 Ausgabepixeln je Bild).
@@ -34,6 +34,8 @@ const MOVING_MEMORY: f32 = 10.0;
 const PARALLAX_MIN: f32 = 0.75;
 // Schärfe des Proben-Kerns in Ausgabepixeln: exp(−KERNEL·r²).
 const KERNEL: f32 = 3.0;
+// Dasselbe für den Ersatz ohne Verlauf, in INTERNEN Pixeln.
+const WIDE: f32 = 3.5;
 // Stauchung der Glanzlichter, 0 = linear mitteln. 1 (Karis) macht helle dünne
 // Kanten gegen die Referenz sichtbar zu dunkel.
 const SQUASH: f32 = 0.25;
@@ -145,7 +147,7 @@ fn cs_main(@builtin(global_invocation_id) id: vec3<u32>) {
             let d = vec2<f32>(base + vec2<i32>(x, y)) + 0.5 - pos;
             let r2 = dot(d, d);
             narrow += vec4<f32>(c, 1.0) * exp(-KERNEL * r2 * ratio * ratio);
-            wide += vec4<f32>(c, 1.0) * exp(-2.29 * r2);
+            wide += vec4<f32>(c, 1.0) * exp(-WIDE * r2);
             m1 += c;
             m2 += c * c;
             trust = min(trust, raw.a);
@@ -185,12 +187,12 @@ fn cs_main(@builtin(global_invocation_id) id: vec3<u32>) {
     // In Bewegung kostet jedes Umtasten des Verlaufs Schärfe: kürzeres Gedächtnis.
     let speed = length(motion * out_size);
     let frames = min(sw(SW_TAA_FRAMES), mix(sw(SW_TAA_FRAMES), MOVING_MEMORY, smoothstep(0.0, 8.0, speed)));
-    let memory = frames * mix(REACTIVE_MEMORY, 1.0, trust) / (ratio * ratio);
+    let memory = frames * mix(REACTIVE_MEMORY, 1.0, trust * trust) / (ratio * ratio);
     let kept = min(old.a, memory);
     let young = 1.0 - smoothstep(0.5, 3.0, kept);
     // Reaktive Pixel vergessen schnell: mit ortsabhängigem Gewicht bliebe das
     // Raster der Proben stehen. Dort zählt der breite Kern, überall gleich viel.
-    let steady = smoothstep(0.0, 0.7, trust);
+    let steady = smoothstep(0.4, 0.95, trust);
     let current = mix(narrow.rgb / max(narrow.a, 1e-5), fallback, max(young, 1.0 - steady));
     fresh = mix(EVEN / (ratio * ratio), fresh, steady);
     let alpha = fresh / (kept + fresh);
