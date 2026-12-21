@@ -86,6 +86,13 @@ impl Args {
         Ok(Some(v.into()))
     }
 
+    /// `--sun von:bis`: Sonnenhöhe in Grad über den ganzen Lauf.
+    pub fn sun_path(&self) -> anyhow::Result<Option<[f32; 2]>> {
+        let Some(s) = self.opt("sun") else { return Ok(None) };
+        let (a, b) = s.split_once(':').with_context(|| format!("--sun {s}: erwartet von:bis (Grad)"))?;
+        Ok(Some([a.trim().parse()?, b.trim().parse()?]))
+    }
+
     pub fn shader_dir(&self) -> PathBuf {
         self.opt("shaders").map(PathBuf::from).unwrap_or_else(renderer::default_shader_dir)
     }
@@ -126,10 +133,10 @@ const USAGE: &str =
            [--eye x,y,z --look x,y,z | --orbit x,z,abstand,yaw,pitch] [--mood abend|gegenlicht|morgendunst]
            (auch bench, path, sweep; --mood überall)
 rr view    <export> [--set name=wert]...
-rr bench   <export> [--seconds N] [--warmup N] [--path name] [--window 1 [--vsync 1]] [--json datei]
+rr bench   <export> [--seconds N] [--warmup N] [--path name] [--window 1 [--vsync 1]] [--sun von:bis] [--json datei]
 rr path    <export> [--path name|datei.json] [--out ordner] [--mp4 datei [--mp4-width B]] [--resolved datei.json] [--accumulate N]
 rr flicker <export> [--path name] [--reference N] [--max N] [--frames ordner] [--json datei] [--map bild.png]
-    Fahrten (paths/*.json): [--fps N] [--from s] [--to s]
+    Fahrten (paths/*.json): [--fps N] [--from s] [--to s]; path auch [--sun von:bis]
 rr sweep   <export> --out ordner [--frames N] [--arc grad] [--zoom faktor] [--ramp schalter=a:b] [--orbit ...]
 rr compare <godot.png> <rust.png> --out ordner [--name nah] [--markers <export>]
 rr side    <links.png> <rechts.png> --out bild.jpg [--width 1600]

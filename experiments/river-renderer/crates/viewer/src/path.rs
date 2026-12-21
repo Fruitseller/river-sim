@@ -425,9 +425,18 @@ pub fn run(args: &Args) -> anyhow::Result<()> {
     };
     let dt = 1.0 / fahrt.fps as f32;
     let samples: u32 = args.num("accumulate", 0)?;
+    // `--sun von:bis`: die Sonne wandert über die Fahrt.
+    let sun = args.sun_path()?;
+    let elevation = |f: usize| sun.map(|[a, b]| a + (b - a) * f as f32 / (fahrt.frames.len() - 1).max(1) as f32);
+    if let Some(e) = elevation(0) {
+        renderer.switches.set("sun_elevation", e).map_err(anyhow::Error::msg)?;
+    }
     crate::settle(&gpu, &mut renderer, &fahrt.frames[0].camera(&lens), 0.0, &offscreen);
     for (f, o) in fahrt.frames.iter().enumerate() {
         renderer.focus = o.dist;
+        if let Some(e) = elevation(f) {
+            renderer.switches.set("sun_elevation", e).map_err(anyhow::Error::msg)?;
+        }
         if samples > 0 {
             renderer.start_accumulation();
         }

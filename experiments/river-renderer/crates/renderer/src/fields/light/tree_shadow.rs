@@ -104,7 +104,9 @@ impl TreeShadow {
     pub fn draw(&self, encoder: &mut wgpu::CommandEncoder, ctx: &FrameCtx, trees: &VegetationPass, fit: &Fit) {
         let on = ctx.switches.on("tree_shadow");
         if on {
-            trees.cull_depth(encoder, ctx, fit.view_proj, self.res as f32 / (2.0 * fit.half));
+            // Umriss und Lücken zählen, nicht das Blatt: gröbere Stufen als im Bild.
+            let pixels = 0.35 * self.res as f32 / (2.0 * fit.half);
+            trees.cull_depth(encoder, ctx, fit.view_proj, pixels);
         }
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("tree shadow"),

@@ -79,6 +79,8 @@ enum Section {
 struct Meter {
     lens: Camera,
     fahrt: Option<Fahrt>,
+    /// `--sun von:bis`: die Sonne wandert je Abschnitt einmal, die Lichtfelder rechnen mit.
+    sun: Option<[f32; 2]>,
     warmup: u32,
     seconds: f64,
     section: Section,
@@ -97,6 +99,7 @@ impl Meter {
         Meter {
             lens,
             fahrt: None,
+            sun: None,
             warmup: 120,
             seconds: 10.0,
             section: Section::Warmup,
@@ -115,7 +118,7 @@ impl Meter {
         let fahrt = args.opt("path").map(|_| Fahrt::load(args, renderer.scene())).transpose()?;
         // Eine Fahrt wird je Abschnitt einmal ganz abgefahren (Bildzahl fest).
         let seconds = args.num("seconds", 10.0)?;
-        Ok(Meter { fahrt, warmup: args.num("warmup", 120)?, seconds, ..Meter::idle(lens) })
+        Ok(Meter { fahrt, sun: args.sun_path()?, warmup: args.num("warmup", 120)?, seconds, ..Meter::idle(lens) })
     }
 
     fn done(&self) -> bool {
@@ -146,6 +149,14 @@ impl Meter {
         let camera = orbit.map_or(self.lens, |o| o.camera(&self.lens));
         if let Some(o) = orbit {
             renderer.focus = o.dist;
+        }
+        if let Some([from, to]) = self.sun {
+            let t = match (&self.section, &self.fahrt) {
+                (Section::Warmup, _) => 0.0,
+                (_, Some(f)) => self.frame as f32 / f.frames.len() as f32,
+                _ => (self.started.elapsed().as_secs_f64() / self.seconds) as f32,
+            };
+            let _ = renderer.switches.set("sun_elevation", from + (to - from) * t.min(1.0));
         }
         let submission = renderer.render(gpu, &camera, self.frame as f32 / 60.0, 1.0 / 60.0, view);
         self.in_flight.extend(submission);
