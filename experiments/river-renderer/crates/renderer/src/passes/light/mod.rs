@@ -1,0 +1,42 @@
+//! Stufe `light` (Vollbild): G-Buffer → HDR, linear. Sonne mit Lambert plus
+//! Umgebungslicht (`common/light.wgsl`). Himmelspixel bleiben schwarz; die
+//! zeichnet `sky`.
+
+use crate::frame::{self, FrameCtx, PassInit};
+use crate::switches::Switch;
+use crate::targets::HDR_FORMAT;
+
+pub const SWITCHES: &[Switch] = &[
+    Switch { name: "sun", default: 1.0, doc: "Sonnenlicht (Lambert)" },
+    Switch { name: "sky_light", default: 1.0, doc: "Himmelslicht (Hemisphäre)" },
+    Switch {
+        name: "debug_view",
+        default: 0.0,
+        doc: "0 Bild, 1 Albedo, 2 Normale, 3 Tiefe, 4 Klasse, 5 Rauheit, 6 Bewegung",
+    },
+];
+
+pub struct LightPass {
+    pipeline: wgpu::RenderPipeline,
+}
+
+impl LightPass {
+    pub fn new(init: &PassInit) -> anyhow::Result<LightPass> {
+        let device = init.device;
+        let module = init.shaders.module(device, "passes/light/light.wgsl")?;
+        let layout = init.layouts.image(device, None);
+        Ok(LightPass { pipeline: frame::fullscreen_pipeline(device, "light", &module, &layout, HDR_FORMAT, None) })
+    }
+
+    pub fn record(&self, encoder: &mut wgpu::CommandEncoder, ctx: &FrameCtx) {
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("light"),
+            color_attachments: &[frame::color_attachment(&ctx.targets.hdr, true)],
+            timestamp_writes: ctx.timestamps("light"),
+            ..Default::default()
+        });
+        pass.set_pipeline(&self.pipeline);
+        ctx.bind_image(&mut pass, &ctx.targets.read_opaque);
+        pass.draw(0..3, 0..1);
+    }
+}

@@ -1,0 +1,213 @@
+//! Weltfelder: das Register benannter Texturen (`FieldStore`) und die Stufe
+//! `fields`, die abgeleitete Felder rechnet (`FieldStage`).
+//!
+//! - Feld des Exports lesen: `init.fields.get("sim_area")?` lädt den Puffer beim
+//!   ersten Zugriff als Textur hoch; `init.fields.group(&["color", "cover"])?`
+//!   liefert gleich Layout und Bind-Group (Bindung k = k-ter Name).
+//! - Abgeleitetes Feld: Modul hier, in `new` die Textur anlegen und mit
+//!   `init.fields.register(name, …)` eintragen, in `record` rechnen. Spätere
+//!   Erzeuger und alle Pässe finden es unter dem Namen.
+
+pub mod height;
+
+use std::cell::RefCell;
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+use anyhow::{Context, bail, ensure};
+use scene::DType;
+use wgpu::TextureFormat as F;
+use wgpu::util::DeviceExt;
+
+use crate::frame::{FrameCtx, PassInit, tex_entry};
+use crate::switches::Switch;
+
+/// Schalter aller Feld-Erzeuger.
+pub const SWITCHES: &[&[Switch]] = &[height::SWITCHES];
+
+/// Die Stufe `fields`: Erzeuger in fester Reihenfolge.
+pub struct FieldStage {
+    height: height::HeightField,
+}
+
+impl FieldStage {
+    pub fn new(init: &PassInit) -> anyhow::Result<FieldStage> {
+        Ok(FieldStage { height: height::HeightField::new(init)? })
+    }
+
+    /// Gruppe 1 (`common/surface.wgsl`).
+    pub fn surface(&self) -> &wgpu::BindGroup {
+        &self.height.surface
+    }
+
+    /// Läuft jedes Bild; wer nur bei neuem Stand rechnet, prüft `ctx.fields_dirty`.
+    pub fn record(&self, encoder: &mut wgpu::CommandEncoder, ctx: &FrameCtx) {
+        if ctx.fields_dirty {
+            self.height.record(encoder, ctx);
+        }
+    }
+}
+
+/// Eine Feld-Textur mit ihrer Weltabdeckung.
+#[derive(Clone)]
+pub struct Field {
+    pub texture: wgpu::Texture,
+    /// Ganze Textur (alle Mip-Stufen).
+    pub view: wgpu::TextureView,
+    /// Für `world_to_field_uv`: Ecke x, Ecke z, 1/Kante, Kante (Welt).
+    pub rect: [f32; 4],
+}
+
+impl Field {
+    pub fn new(texture: wgpu::Texture, rect: [f32; 4]) -> Field {
+        Field { view: texture.create_view(&Default::default()), texture, rect }
+    }
+}
+
+/// Abdeckung der Sim-Raster: Zelle k ist Texel k mit Mitte (k + ½)/n, die
+/// Texturkante liegt also eine halbe Zelle VOR `grid_origin`. Jedes Feld mit
+/// dieser Abdeckung (auch `height`, `amplify_*`) liest man über `sim_uv`.
+pub fn world_rect(w: &scene::World) -> [f32; 4] {
+    let edge = w.n as f32 * w.cell;
+    [w.grid_origin[0] - 0.5 * w.cell, w.grid_origin[1] - 0.5 * w.cell, 1.0 / edge, edge]
+}
+
+pub struct FieldStore {
+    device: wgpu::Device,
+    queue: wgpu::Queue,
+    scene: Arc<scene::Scene>,
+    fields: RefCell<BTreeMap<String, Field>>,
+}
+
+impl FieldStore {
+    pub fn new(device: &wgpu::Device, queue: &wgpu::Queue, scene: Arc<scene::Scene>) -> FieldStore {
+        FieldStore { device: device.clone(), queue: queue.clone(), scene, fields: Default::default() }
+    }
+
+    /// Abgeleitetes Feld eintragen (ersetzt ein gleichnamiges).
+    pub fn register(&self, name: &str, field: Field) {
+        self.fields.borrow_mut().insert(name.into(), field);
+    }
+
+    /// Eingetragenes Feld oder der gleichnamige 2D-Puffer des Exports.
+    pub fn get(&self, name: &str) -> anyhow::Result<Field> {
+        if let Some(f) = self.fields.borrow().get(name) {
+            return Ok(f.clone());
+        }
+        let field = self.upload(name).with_context(|| format!("Feld `{name}`"))?;
+        self.register(name, field.clone());
+        Ok(field)
+    }
+
+    fn upload(&self, name: &str) -> anyhow::Result<Field> {
+        let b = self.scene.buffer(name)?;
+        ensure!(b.shape.len() >= 2 && b.shape.len() <= 3, "Form {:?} ist kein Raster", b.shape);
+        let comps = b.shape.get(2).copied().unwrap_or(1);
+        let format = format_of(name, b.dtype, comps, &b.source)?;
+        let texture = self.device.create_texture_with_data(
+            &self.queue,
+            &wgpu::TextureDescriptor {
+                label: Some(name),
+                size: wgpu::Extent3d { width: b.shape[1] as u32, height: b.shape[0] as u32, depth_or_array_layers: 1 },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                view_formats: &[],
+                texture_binding_view_dimension: None,
+            },
+            wgpu::util::TextureDataOrder::LayerMajor,
+            &b.bytes,
+        );
+        Ok(Field::new(texture, world_rect(&self.scene.manifest.world)))
+    }
+
+    /// Bind-Group nur aus Feldern, Bindung k = `names[k]`, für Gruppe 3. Der
+    /// WGSL-Typ folgt dem Format: Float/Unorm `texture_2d<f32>`, `*Uint` `<u32>`, `*Sint` `<i32>`.
+    pub fn group(&self, names: &[&str]) -> anyhow::Result<(wgpu::BindGroupLayout, wgpu::BindGroup)> {
+        let fields = names.iter().map(|n| self.get(n)).collect::<anyhow::Result<Vec<_>>>()?;
+        let label = names.join(" ");
+        let entries: Vec<_> = fields.iter().enumerate().map(|(k, f)| f.layout_entry(k as u32)).collect();
+        let layout = self
+            .device
+            .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some(&label), entries: &entries });
+        let entries: Vec<_> = fields.iter().enumerate().map(|(k, f)| f.entry(k as u32)).collect();
+        let group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some(&label),
+            layout: &layout,
+            entries: &entries,
+        });
+        Ok((layout, group))
+    }
+}
+
+impl Field {
+    /// Layout-Eintrag zum Lesen; für Gruppen, die Felder mit anderem mischen.
+    pub fn layout_entry(&self, binding: u32) -> wgpu::BindGroupLayoutEntry {
+        let features = Some(wgpu::Features::FLOAT32_FILTERABLE);
+        let ty = self.texture.format().sample_type(None, features).expect("Farbformat");
+        tex_entry(binding, ty)
+    }
+
+    pub fn entry(&self, binding: u32) -> wgpu::BindGroupEntry<'_> {
+        wgpu::BindGroupEntry { binding, resource: wgpu::BindingResource::TextureView(&self.view) }
+    }
+}
+
+/// Texturformat eines Puffers. u8 aus dem Frame/Godot sind Anteile (Unorm,
+/// `color` sRGB), u8 aus dem Sim-Export Klassen und Masken (Uint).
+fn format_of(name: &str, dtype: DType, comps: usize, source: &str) -> anyhow::Result<F> {
+    Ok(match (dtype, comps) {
+        (DType::F32, 1) => F::R32Float,
+        (DType::F32, 2) => F::Rg32Float,
+        (DType::F32, 4) => F::Rgba32Float,
+        (DType::F16, 1) => F::R16Float,
+        (DType::F16, 2) => F::Rg16Float,
+        (DType::F16, 4) => F::Rgba16Float,
+        (DType::U8, 4) if name == "color" => F::Rgba8UnormSrgb,
+        (DType::U8, 1) if source == "sim" => F::R8Uint,
+        (DType::U8, 1) => F::R8Unorm,
+        (DType::U8, 2) => F::Rg8Unorm,
+        (DType::U8, 4) => F::Rgba8Unorm,
+        (DType::U16, 1) => F::R16Uint,
+        (DType::I32, 1) => F::R32Sint,
+        (DType::U32, 1) => F::R32Uint,
+        _ => bail!("kein Texturformat für {dtype:?} × {comps}"),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn formats_follow_meaning() {
+        assert_eq!(format_of("color", DType::U8, 4, "frame").unwrap(), F::Rgba8UnormSrgb);
+        assert_eq!(format_of("cover", DType::U8, 4, "frame").unwrap(), F::Rgba8Unorm);
+        assert_eq!(format_of("sim_vegClass", DType::U8, 1, "sim").unwrap(), F::R8Uint);
+        assert!(format_of("x", DType::F32, 3, "sim").is_err());
+    }
+
+    #[test]
+    fn cell_centers_are_texel_centers() {
+        let w = scene::World {
+            seed: 0,
+            year: 0.0,
+            n: 720,
+            world_size: 112.4789,
+            sea_level: 0.15,
+            height_scale: 24.0,
+            height_floor: 0.0,
+            height_ceiling: 1.0,
+            grid_origin: [-56.23945, -56.23945],
+            cell: 0.156_437_97,
+            axes: String::new(),
+        };
+        let r = world_rect(&w);
+        for k in [0.0f32, 359.0, 719.0] {
+            let uv = (w.grid_origin[0] + k * w.cell - r[0]) * r[2];
+            assert!((uv * 720.0 - (k + 0.5)).abs() < 1e-3, "{k}: {uv}");
+        }
+    }
+}

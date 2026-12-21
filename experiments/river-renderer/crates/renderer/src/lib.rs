@@ -1,25 +1,32 @@
 //! River Renderer: wgpu-Bibliothek (Issue #344). Aufbau s. `docs/ARCHITECTURE.md`.
 //!
-//! - `frame`: gemeinsame Uniforms, Layouts, G-Buffer, Feld-Texturen.
+//! - `frame`: gemeinsame Uniforms, Layouts, Pipeline-Helfer.
+//! - `targets`: G-Buffer, HDR, Kopien; Formate und Flächen-Klassen.
+//! - `fields`: Register der Weltfelder und ihre Erzeuger.
 //! - `passes`: je Pass ein Modul, feste Reihenfolge in `Passes::record`.
 //! - `shader`: WGSL von der Platte mit `#import`, Fehler mit Datei/Zeile.
 //! - `switches`: Feature-Schalter (`--set name=wert`).
 
 pub mod camera;
+pub mod fields;
 pub mod frame;
 pub mod gpu;
 pub mod passes;
 pub mod shader;
 pub mod switches;
+pub mod targets;
 pub mod timer;
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 pub use camera::Camera;
 pub use gpu::Gpu;
 pub use switches::Switches;
 
-use frame::{FrameBindings, FrameCtx, FrameInput, FrameUniforms, GBuffer, Layouts, PassInit, SceneFields};
+use fields::FieldStore;
+use frame::{FrameBindings, FrameCtx, FrameInput, FrameUniforms, Layouts, PassInit};
+use targets::Targets;
 
 /// Shader-Wurzel des Checkouts (zur Laufzeit gelesen, nicht eingebettet).
 pub fn default_shader_dir() -> PathBuf {
@@ -30,21 +37,38 @@ pub fn default_shader_dir() -> PathBuf {
 
 /// Alle Schalter mit Vorgaben.
 pub fn default_switches() -> Switches {
-    Switches::new(passes::SWITCHES)
+    const FRAME: &[&[switches::Switch]] = &[&[switches::Switch {
+        name: "jitter",
+        default: 0.0,
+        doc: "Sub-Pixel-Jitter der Projektion (Halton), für TAA",
+    }]];
+    Switches::new(&[FRAME, fields::SWITCHES, passes::SWITCHES].concat())
+}
+
+/// Shader-Bibliothek samt der generierten Dateien (`generated/…`).
+pub fn shader_lib(dir: &Path, switches: &Switches) -> shader::ShaderLib {
+    let mut lib = shader::ShaderLib::new(dir);
+    lib.set_virtual("generated/switches.wgsl", switches.wgsl());
+    lib.set_virtual("generated/classes.wgsl", targets::classes_wgsl());
+    lib
 }
 
 pub struct Renderer {
-    scene: scene::Scene,
+    scene: Arc<scene::Scene>,
     pub switches: Switches,
     shaders: shader::ShaderLib,
     layouts: Layouts,
     frame: FrameBindings,
-    fields: SceneFields,
-    gbuffer: GBuffer,
+    fields: FieldStore,
+    targets: Targets,
     passes: passes::Passes,
     output_format: wgpu::TextureFormat,
     prev_view_proj: Option<glam::Mat4>,
     frame_index: u32,
+    /// Schalterstand, mit dem die Weltfelder gerechnet sind (None = neu rechnen).
+    fields_state: Option<Vec<f32>>,
+    /// Gemittelte Bilder seit `start_accumulation`.
+    accumulated: Option<u32>,
     pub timer: Option<timer::GpuTimer>,
 }
 
@@ -60,13 +84,13 @@ impl Renderer {
     ) -> anyhow::Result<Renderer> {
         anyhow::ensure!(output_format.has_srgb_suffix(), "Ausgabeformat {output_format:?} ist kein sRGB-Format");
         let device = &gpu.device;
-        let mut shaders = shader::ShaderLib::new(shader_dir);
-        shaders.set_virtual("generated/switches.wgsl", switches.wgsl());
+        let scene = Arc::new(scene);
+        let shaders = shader_lib(shader_dir, &switches);
         let layouts = Layouts::new(device);
         let frame = FrameBindings::new(device, &layouts);
-        let fields = SceneFields::new(device, &gpu.queue, &layouts, &scene)?;
-        let gbuffer = GBuffer::new(device, &layouts, size);
-        let passes = build_passes(gpu, &shaders, &layouts, &scene, output_format)?;
+        let fields = FieldStore::new(device, &gpu.queue, scene.clone());
+        let targets = Targets::new(device, &layouts, size);
+        let passes = build_passes(gpu, &shaders, &layouts, &scene, &fields, &targets, &switches, output_format)?;
         Ok(Renderer {
             scene,
             switches,
@@ -74,11 +98,13 @@ impl Renderer {
             layouts,
             frame,
             fields,
-            gbuffer,
+            targets,
             passes,
             output_format,
             prev_view_proj: None,
             frame_index: 0,
+            fields_state: None,
+            accumulated: None,
             timer: None,
         })
     }
@@ -87,60 +113,104 @@ impl Renderer {
         &self.scene
     }
 
-    pub fn size(&self) -> [u32; 2] {
-        self.gbuffer.size
+    pub fn fields(&self) -> &FieldStore {
+        &self.fields
     }
 
-    pub fn resize(&mut self, gpu: &Gpu, size: [u32; 2]) {
-        if size != self.gbuffer.size && size[0] > 0 && size[1] > 0 {
-            self.gbuffer = GBuffer::new(&gpu.device, &self.layouts, size);
+    pub fn size(&self) -> [u32; 2] {
+        self.targets.size
+    }
+
+    /// Neue Zielgröße; legt alle Module neu an (bildgroße Texturen, Historien).
+    pub fn resize(&mut self, gpu: &Gpu, size: [u32; 2]) -> anyhow::Result<()> {
+        if size == self.targets.size || size[0] == 0 || size[1] == 0 {
+            return Ok(());
         }
+        self.targets = Targets::new(&gpu.device, &self.layouts, size);
+        self.rebuild(gpu)
     }
 
     /// Liest alle Shader neu und baut die Pässe; bei Fehler bleibt der alte Stand.
     pub fn reload_shaders(&mut self, gpu: &Gpu) -> anyhow::Result<()> {
-        self.passes = build_passes(gpu, &self.shaders, &self.layouts, &self.scene, self.output_format)?;
+        self.rebuild(gpu)
+    }
+
+    fn rebuild(&mut self, gpu: &Gpu) -> anyhow::Result<()> {
+        self.passes = build_passes(
+            gpu,
+            &self.shaders,
+            &self.layouts,
+            &self.scene,
+            &self.fields,
+            &self.targets,
+            &self.switches,
+            self.output_format,
+        )?;
+        self.mark_fields_dirty();
+        self.prev_view_proj = None;
         Ok(())
+    }
+
+    /// Weltfelder im nächsten Bild neu rechnen.
+    pub fn mark_fields_dirty(&mut self) {
+        self.fields_state = None;
+    }
+
+    /// Ab jetzt gejitterte Bilder mitteln (Referenzbild), ab dem nächsten von vorn.
+    pub fn start_accumulation(&mut self) {
+        self.accumulated = Some(0);
     }
 
     /// Ein Bild nach `output` (Größe = `size()`), eingereicht, nicht abgewartet.
     pub fn render(&mut self, gpu: &Gpu, camera: &Camera, time: f32, dt: f32, output: &wgpu::TextureView) {
+        let jitter = match self.accumulated {
+            Some(k) => frame::halton_jitter(k),
+            None if self.switches.on("jitter") => frame::halton_jitter(self.frame_index % 16),
+            None => glam::Vec2::ZERO,
+        };
         let uniforms = FrameUniforms::new(
             &self.scene.manifest,
             &FrameInput {
                 camera,
-                size: self.gbuffer.size,
+                size: self.targets.size,
                 time,
                 dt,
                 frame_index: self.frame_index,
                 prev_view_proj: self.prev_view_proj,
+                jitter,
+                accumulated: self.accumulated.unwrap_or(0),
             },
         );
         self.frame.update(&gpu.queue, &uniforms, &self.switches);
         let mut encoder = gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("frame") });
         let ctx = FrameCtx {
             frame: &self.frame.bind_group,
-            fields: &self.fields.bind_group,
-            gbuffer: &self.gbuffer,
+            surface: self.passes.fields.surface(),
+            targets: &self.targets,
             output,
             switches: &self.switches,
             timer: self.timer.as_ref(),
+            fields_dirty: self.fields_state.as_deref() != Some(self.switches.values()),
+            accumulate: self.accumulated.is_some(),
         };
         self.passes.record(&mut encoder, &ctx);
-        if let Some(t) = &self.timer {
-            t.resolve(&mut encoder);
-        }
         gpu.queue.submit([encoder.finish()]);
-        self.prev_view_proj = Some(uniforms.view_proj);
+        self.fields_state = Some(self.switches.values().to_vec());
+        self.prev_view_proj = Some(uniforms.view_proj_stable);
         self.frame_index = self.frame_index.wrapping_add(1);
+        self.accumulated = self.accumulated.map(|k| k + 1);
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn build_passes(
     gpu: &Gpu,
     shaders: &shader::ShaderLib,
     layouts: &Layouts,
     scene: &scene::Scene,
+    fields: &FieldStore,
+    targets: &Targets,
+    switches: &Switches,
     output_format: wgpu::TextureFormat,
 ) -> anyhow::Result<passes::Passes> {
     gpu.validated(|| {
@@ -150,6 +220,9 @@ fn build_passes(
             shaders,
             layouts,
             scene,
+            fields,
+            targets,
+            switches,
             output_format,
         })
     })

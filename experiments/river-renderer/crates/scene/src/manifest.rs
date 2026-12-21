@@ -86,6 +86,13 @@ impl Light {
         let c = &self.sun_color;
         [0, 1, 2].map(|k| c.get(k).copied().unwrap_or(1.0))
     }
+
+    /// Umgebungslicht: `ambient.color` × `ambient.energy` (linear).
+    pub fn ambient_rgb(&self) -> [f32; 3] {
+        let num = |v: &serde_json::Value, or: f64| v.as_f64().unwrap_or(or) as f32;
+        let energy = num(&self.ambient["energy"], 0.7);
+        [0, 1, 2].map(|k| num(&self.ambient["color"][k], 0.57) * energy)
+    }
 }
 
 impl Default for Light {

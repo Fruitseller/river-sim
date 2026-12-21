@@ -1,41 +1,38 @@
 //! Gemeinsame Typen aller Pässe: Frame-Uniforms (Kamera, Sonne, Zeit,
-//! Viewport, Welt), Bind-Group-Layouts, G-Buffer und Feld-Texturen.
+//! Viewport, Welt), Bind-Group-Layouts und Pipeline-Helfer. Render-Ziele und
+//! Klassen-IDs stehen in `targets.rs`, Weltfelder in `fields/`.
 //!
-//! Bindungen (WGSL-Gegenstück in `shaders/common/`):
-//! - Gruppe 0 `frame.wgsl`: Uniforms, Schalter, Sampler.
-//! - Gruppe 1 `fields.wgsl`: Feld-Texturen der Szene (Höhe, Farbe).
-//! - Gruppe 2 `gbuffer_read.wgsl`: G-Buffer lesen (nur Vollbild-Pässe).
-//!   Ein Vollbild-Pass, der den HDR-Puffer liest, nimmt `Layouts::texture`.
+//! Feste Gruppen (WGSL-Gegenstück in `shaders/common/`):
+//! - 0 `frame.wgsl`: Uniforms, Schalter, Sampler (immer).
+//! - 1 `surface.wgsl`: abgeleitete Geländehöhe (immer außer in ihrem Erzeuger).
+//! - 2 `gbuffer_read.wgsl`: Bild lesen (alle Stufen nach `geometry`).
+//! - 3 eigene Bindungen des Moduls (`FieldStore::group` oder selbst gebaut).
 //!
 //! Änderungen hier klein und additiv halten: neue Uniform-Felder hinten an
-//! `FrameUniforms` UND `struct Frame` anhängen, neue Felder als neue Bindung.
+//! `FrameUniforms` UND `struct Frame` anhängen.
 
-use glam::{Mat4, Vec4};
+use glam::{Mat4, Vec2, Vec4};
 use wgpu::util::DeviceExt;
 
 use crate::camera::Camera;
+use crate::fields::FieldStore;
 use crate::shader::ShaderLib;
 use crate::switches::{MAX_SWITCHES, Switches};
+use crate::targets::{DEPTH_FORMAT, HDR_FORMAT, Targets, gbuffer_targets};
 use crate::timer::GpuTimer;
-
-pub const HDR_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
-pub const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
-/// Albedo linear geschrieben, sRGB-kodiert gespeichert (Präzision im Dunkeln).
-pub const ALBEDO_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
-/// xyz Weltnormale, w Material-ID (`MAT_*` in `gbuffer.wgsl`).
-pub const NORMAL_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 
 /// Spiegel von `struct Frame` in `shaders/common/frame.wgsl`.
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct FrameUniforms {
     pub view: Mat4,
+    /// Mit Sub-Pixel-Jitter; damit wird gerastert und zurückgerechnet.
     pub proj: Mat4,
     pub view_proj: Mat4,
     pub inv_view: Mat4,
     pub inv_proj: Mat4,
     pub inv_view_proj: Mat4,
-    /// view_proj des Vorbilds (für TAA/Bewegungsvektoren); im ersten Bild = view_proj.
+    /// view_proj des Vorbilds OHNE Jitter; im ersten Bild = `view_proj_stable`.
     pub prev_view_proj: Mat4,
     /// xyz Kameraposition, w near.
     pub camera_pos: Vec4,
@@ -47,12 +44,20 @@ pub struct FrameUniforms {
     pub sun_color: Vec4,
     /// Breite, Höhe, 1/Breite, 1/Höhe (Pixel des internen Ziels).
     pub viewport: Vec4,
-    /// x Sekunden, y dt, z Bildnummer, w frei.
+    /// x Sekunden, y dt, z Bildnummer, w schon gemittelte Bilder (`accumulate`).
     pub time: Vec4,
     /// x height_scale, y sea_level (Sim), z cell, w n.
     pub world: Vec4,
     /// x origin.x, y origin.z, z world_size, w Meeresspiegel in Welt-Y.
     pub grid: Vec4,
+    /// view_proj ohne Jitter (Bewegungsvektoren).
+    pub view_proj_stable: Mat4,
+    /// xy Jitter dieses Bilds in Pixeln (x rechts, y unten), zw frei.
+    pub jitter: Vec4,
+    /// rgb Umgebungslicht (Farbe × Energie aus `light.ambient`), w frei.
+    pub ambient: Vec4,
+    /// Weltabdeckung aller Sim-Raster-Felder und von `height`: xy Ecke (xz), z 1/Kante, w Kante.
+    pub field_rect: Vec4,
 }
 
 /// Was zur Laufzeit je Bild in die Uniforms geht.
@@ -63,6 +68,30 @@ pub struct FrameInput<'a> {
     pub dt: f32,
     pub frame_index: u32,
     pub prev_view_proj: Option<Mat4>,
+    /// Sub-Pixel-Versatz in Pixeln, je Achse −0,5…0,5.
+    pub jitter: Vec2,
+    /// Schon gemittelte Bilder (`rr shot --accumulate`), sonst 0.
+    pub accumulated: u32,
+}
+
+/// Sub-Pixel-Versatz des Bilds `k`: Halton (2, 3), zentriert auf 0.
+pub fn halton_jitter(k: u32) -> Vec2 {
+    let halton = |base: u32| {
+        let (mut i, mut f, mut r) = (k + 1, 1.0, 0.0);
+        while i > 0 {
+            f /= base as f32;
+            r += f * (i % base) as f32;
+            i /= base;
+        }
+        r - 0.5
+    };
+    Vec2::new(halton(2), halton(3))
+}
+
+/// Verschiebt das gerasterte Bild um `jitter` Pixel (x rechts, y unten).
+pub fn jittered(proj: Mat4, jitter: Vec2, size: [u32; 2]) -> Mat4 {
+    let ndc = glam::Vec3::new(2.0 * jitter.x / size[0] as f32, -2.0 * jitter.y / size[1] as f32, 0.0);
+    Mat4::from_translation(ndc) * proj
 }
 
 impl FrameUniforms {
@@ -71,7 +100,8 @@ impl FrameUniforms {
         let aspect = w as f32 / h as f32;
         let cam = input.camera;
         let view = cam.view();
-        let proj = cam.proj(aspect);
+        let view_proj_stable = cam.proj(aspect) * view;
+        let proj = jittered(cam.proj(aspect), input.jitter, input.size);
         let view_proj = proj * view;
         let wld = &scene.world;
         let l = &scene.light;
@@ -83,31 +113,34 @@ impl FrameUniforms {
             inv_view: view.inverse(),
             inv_proj: proj.inverse(),
             inv_view_proj: view_proj.inverse(),
-            prev_view_proj: input.prev_view_proj.unwrap_or(view_proj),
+            prev_view_proj: input.prev_view_proj.unwrap_or(view_proj_stable),
             camera_pos: cam.position().extend(cam.near),
             camera: Vec4::new(cam.far, cam.fov_y, aspect, 0.0),
             sun_dir: sun.extend(0.0),
             sun_color: (glam::Vec3::from(l.sun_rgb()) * l.sun_energy).extend(0.0),
             viewport: Vec4::new(w as f32, h as f32, 1.0 / w as f32, 1.0 / h as f32),
-            time: Vec4::new(input.time, input.dt, input.frame_index as f32, 0.0),
+            time: Vec4::new(input.time, input.dt, input.frame_index as f32, input.accumulated as f32),
             world: Vec4::new(wld.height_scale, wld.sea_level, wld.cell, wld.n as f32),
             grid: Vec4::new(wld.grid_origin[0], wld.grid_origin[1], wld.world_size, wld.sea_level * wld.height_scale),
+            view_proj_stable,
+            jitter: input.jitter.extend(0.0).extend(0.0),
+            ambient: glam::Vec3::from(l.ambient_rgb()).extend(0.0),
+            field_rect: Vec4::from(crate::fields::world_rect(wld)),
         }
     }
 }
 
-/// Die gemeinsamen Bind-Group-Layouts (Gruppen 0–2 und eine Einzeltextur).
+/// Die gemeinsamen Bind-Group-Layouts (Gruppen 0–2).
 pub struct Layouts {
     pub frame: wgpu::BindGroupLayout,
-    pub fields: wgpu::BindGroupLayout,
-    pub gbuffer: wgpu::BindGroupLayout,
-    /// Eine filterbare `texture_2d<f32>` an Bindung 0 (z. B. HDR lesen).
-    pub texture: wgpu::BindGroupLayout,
+    pub surface: wgpu::BindGroupLayout,
+    /// Bild lesen, s. `Targets::read_*`.
+    pub image: wgpu::BindGroupLayout,
 }
 
-const ALL: wgpu::ShaderStages = wgpu::ShaderStages::VERTEX_FRAGMENT.union(wgpu::ShaderStages::COMPUTE);
+pub const ALL: wgpu::ShaderStages = wgpu::ShaderStages::VERTEX_FRAGMENT.union(wgpu::ShaderStages::COMPUTE);
 
-fn tex_entry(binding: u32, sample_type: wgpu::TextureSampleType) -> wgpu::BindGroupLayoutEntry {
+pub fn tex_entry(binding: u32, sample_type: wgpu::TextureSampleType) -> wgpu::BindGroupLayoutEntry {
     wgpu::BindGroupLayoutEntry {
         binding,
         visibility: ALL,
@@ -140,7 +173,6 @@ fn sampler_entry(binding: u32, ty: wgpu::SamplerBindingType) -> wgpu::BindGroupL
 impl Layouts {
     pub fn new(device: &wgpu::Device) -> Layouts {
         let float = wgpu::TextureSampleType::Float { filterable: true };
-        let unfilterable = wgpu::TextureSampleType::Float { filterable: false };
         let bgl = |label, entries: &[wgpu::BindGroupLayoutEntry]| {
             device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some(label), entries })
         };
@@ -154,30 +186,43 @@ impl Layouts {
                     sampler_entry(3, wgpu::SamplerBindingType::NonFiltering),
                 ],
             ),
-            fields: bgl("fields", &[tex_entry(0, unfilterable), tex_entry(1, float)]),
-            gbuffer: bgl(
-                "gbuffer",
-                &[tex_entry(0, float), tex_entry(1, float), tex_entry(2, wgpu::TextureSampleType::Depth)],
+            surface: bgl("surface", &[tex_entry(0, float), tex_entry(1, float)]),
+            image: bgl(
+                "image",
+                &[
+                    tex_entry(0, float),
+                    tex_entry(1, float),
+                    tex_entry(2, wgpu::TextureSampleType::Uint),
+                    tex_entry(3, float),
+                    tex_entry(4, wgpu::TextureSampleType::Depth),
+                    tex_entry(5, float),
+                ],
             ),
-            texture: bgl("texture", &[tex_entry(0, float)]),
         }
     }
 
-    /// Pipeline-Layout aus Gruppe 0 (frame) + 1 (fields) + optional eigenen Gruppen.
-    pub fn pipeline(
-        &self,
-        device: &wgpu::Device,
-        label: &str,
-        extra: &[&wgpu::BindGroupLayout],
-    ) -> wgpu::PipelineLayout {
-        let mut groups: Vec<Option<&wgpu::BindGroupLayout>> = vec![Some(&self.frame), Some(&self.fields)];
-        groups.extend(extra.iter().map(|l| Some(*l)));
-        device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some(label),
-            bind_group_layouts: &groups,
-            immediate_size: 0,
-        })
+    /// Erzeuger der Geländehöhe selbst: Gruppen 0 und 3 (Gruppe 1 läse, was er schreibt).
+    pub fn height_producer(&self, device: &wgpu::Device, own: &wgpu::BindGroupLayout) -> wgpu::PipelineLayout {
+        pipeline_layout(device, &[Some(&self.frame), None, None, Some(own)])
     }
+
+    /// Stufen `fields` und `geometry`: Gruppen 0, 1 und optional eine eigene Gruppe 3.
+    pub fn world(&self, device: &wgpu::Device, own: Option<&wgpu::BindGroupLayout>) -> wgpu::PipelineLayout {
+        pipeline_layout(device, &[Some(&self.frame), Some(&self.surface), None, own])
+    }
+
+    /// Stufen `light`, `forward`, `air`, `post`: Gruppen 0–2 und optional eine eigene Gruppe 3.
+    pub fn image(&self, device: &wgpu::Device, own: Option<&wgpu::BindGroupLayout>) -> wgpu::PipelineLayout {
+        pipeline_layout(device, &[Some(&self.frame), Some(&self.surface), Some(&self.image), own])
+    }
+}
+
+fn pipeline_layout(device: &wgpu::Device, groups: &[Option<&wgpu::BindGroupLayout>]) -> wgpu::PipelineLayout {
+    device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        label: None,
+        bind_group_layouts: groups,
+        immediate_size: 0,
+    })
 }
 
 /// Uniform-Puffer und Bind-Group der Gruppe 0.
@@ -204,6 +249,10 @@ impl FrameBindings {
                 label: Some(label),
                 mag_filter: filter,
                 min_filter: filter,
+                mipmap_filter: match filter {
+                    wgpu::FilterMode::Linear => wgpu::MipmapFilterMode::Linear,
+                    wgpu::FilterMode::Nearest => wgpu::MipmapFilterMode::Nearest,
+                },
                 ..Default::default()
             })
         };
@@ -228,166 +277,6 @@ impl FrameBindings {
     }
 }
 
-/// Feld-Texturen der Szene (Gruppe 1), texelgenau n×n wie das Sim-Gitter.
-/// Ein neues Feld: Textur hier anlegen, Bindung in `Layouts::fields` und
-/// `shaders/common/fields.wgsl` hinten anhängen.
-pub struct SceneFields {
-    pub heights: wgpu::Texture,
-    pub color: wgpu::Texture,
-    pub bind_group: wgpu::BindGroup,
-}
-
-impl SceneFields {
-    pub fn new(
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
-        layouts: &Layouts,
-        scene: &scene::Scene,
-    ) -> anyhow::Result<SceneFields> {
-        let n = scene.manifest.world.n as u32;
-        let grid = |label, format: wgpu::TextureFormat, data: &[u8]| {
-            device.create_texture_with_data(
-                queue,
-                &wgpu::TextureDescriptor {
-                    label: Some(label),
-                    size: wgpu::Extent3d { width: n, height: n, depth_or_array_layers: 1 },
-                    mip_level_count: 1,
-                    sample_count: 1,
-                    dimension: wgpu::TextureDimension::D2,
-                    format,
-                    usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-                    view_formats: &[],
-                    texture_binding_view_dimension: None,
-                },
-                wgpu::util::TextureDataOrder::LayerMajor,
-                data,
-            )
-        };
-        let heights = grid("field heights", wgpu::TextureFormat::R32Float, &scene.buffer("heights")?.bytes);
-        // Godot liest `color_tex` ohne `source_color`: die Bytes SIND lineare Albedo.
-        let gray;
-        let color_bytes = match scene.buffers.get("color") {
-            Some(b) => b.u8s()?,
-            None => {
-                gray = vec![128u8; (n * n * 4) as usize];
-                &gray
-            }
-        };
-        let color = grid("field color", wgpu::TextureFormat::Rgba8Unorm, color_bytes);
-        let view = |t: &wgpu::Texture| t.create_view(&wgpu::TextureViewDescriptor::default());
-        let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("fields"),
-            layout: &layouts.fields,
-            entries: &[
-                wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&view(&heights)) },
-                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&view(&color)) },
-            ],
-        });
-        Ok(SceneFields { heights, color, bind_group })
-    }
-}
-
-/// Render-Ziele eines Bilds in interner Auflösung.
-pub struct GBuffer {
-    pub size: [u32; 2],
-    pub albedo: wgpu::TextureView,
-    pub normal: wgpu::TextureView,
-    pub depth: wgpu::TextureView,
-    pub hdr: wgpu::TextureView,
-    /// Gruppe 2: albedo, normal, depth zum Lesen.
-    pub read: wgpu::BindGroup,
-    /// `Layouts::texture` mit dem HDR-Puffer.
-    pub hdr_read: wgpu::BindGroup,
-}
-
-impl GBuffer {
-    pub fn new(device: &wgpu::Device, layouts: &Layouts, size: [u32; 2]) -> GBuffer {
-        let target = |label, format| {
-            device
-                .create_texture(&wgpu::TextureDescriptor {
-                    label: Some(label),
-                    size: wgpu::Extent3d { width: size[0], height: size[1], depth_or_array_layers: 1 },
-                    mip_level_count: 1,
-                    sample_count: 1,
-                    dimension: wgpu::TextureDimension::D2,
-                    format,
-                    usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
-                    view_formats: &[],
-                    texture_binding_view_dimension: None,
-                })
-                .create_view(&wgpu::TextureViewDescriptor::default())
-        };
-        let albedo = target("gbuffer albedo", ALBEDO_FORMAT);
-        let normal = target("gbuffer normal", NORMAL_FORMAT);
-        let depth = target("gbuffer depth", DEPTH_FORMAT);
-        let hdr = target("hdr", HDR_FORMAT);
-        let tv = |b, v| wgpu::BindGroupEntry { binding: b, resource: wgpu::BindingResource::TextureView(v) };
-        let read = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("gbuffer read"),
-            layout: &layouts.gbuffer,
-            entries: &[tv(0, &albedo), tv(1, &normal), tv(2, &depth)],
-        });
-        let hdr_read = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("hdr read"),
-            layout: &layouts.texture,
-            entries: &[tv(0, &hdr)],
-        });
-        GBuffer { size, albedo, normal, depth, hdr, read, hdr_read }
-    }
-
-    /// Löscht G-Buffer und Tiefe (Reverse-Z: fern = 0). Die Geometrie-Pässe laden danach.
-    pub fn clear(&self, encoder: &mut wgpu::CommandEncoder) {
-        let clear = |view| {
-            Some(wgpu::RenderPassColorAttachment {
-                view,
-                depth_slice: None,
-                resolve_target: None,
-                ops: wgpu::Operations {
-                    load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
-                    store: wgpu::StoreOp::Store,
-                },
-            })
-        };
-        encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-            label: Some("gbuffer clear"),
-            color_attachments: &[clear(&self.albedo), clear(&self.normal)],
-            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                view: &self.depth,
-                depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(0.0), store: wgpu::StoreOp::Store }),
-                stencil_ops: None,
-            }),
-            ..wgpu::RenderPassDescriptor::default()
-        });
-    }
-
-    /// Farb- und Tiefen-Anhänge für einen Geometrie-Pass, der in den G-Buffer zeichnet.
-    pub fn geometry_attachments(&self) -> [Option<wgpu::RenderPassColorAttachment<'_>>; 2] {
-        let load = |view| {
-            Some(wgpu::RenderPassColorAttachment {
-                view,
-                depth_slice: None,
-                resolve_target: None,
-                ops: wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store },
-            })
-        };
-        [load(&self.albedo), load(&self.normal)]
-    }
-
-    pub fn depth_attachment(&self) -> wgpu::RenderPassDepthStencilAttachment<'_> {
-        wgpu::RenderPassDepthStencilAttachment {
-            view: &self.depth,
-            depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store }),
-            stencil_ops: None,
-        }
-    }
-}
-
-/// Zielformate der Geometrie-Pässe (G-Buffer), Reihenfolge = `@location`.
-pub fn gbuffer_targets() -> [Option<wgpu::ColorTargetState>; 2] {
-    [ALBEDO_FORMAT, NORMAL_FORMAT]
-        .map(|format| Some(wgpu::ColorTargetState { format, blend: None, write_mask: wgpu::ColorWrites::ALL }))
-}
-
 /// Tiefentest für Reverse-Z: näher = größer.
 pub fn depth_state(write: bool, compare: wgpu::CompareFunction, bias: wgpu::DepthBiasState) -> wgpu::DepthStencilState {
     wgpu::DepthStencilState {
@@ -399,37 +288,100 @@ pub fn depth_state(write: bool, compare: wgpu::CompareFunction, bias: wgpu::Dept
     }
 }
 
-/// Was ein Pass beim Anlegen sieht.
+/// Was ein Modul beim Anlegen sieht. Angelegt wird neu bei Start, `R`
+/// (Shader neu laden) und Größenänderung.
 pub struct PassInit<'a> {
     pub device: &'a wgpu::Device,
     pub queue: &'a wgpu::Queue,
     pub shaders: &'a ShaderLib,
     pub layouts: &'a Layouts,
     pub scene: &'a scene::Scene,
+    /// Register der Weltfelder (Name → Textur).
+    pub fields: &'a FieldStore,
+    /// Render-Ziele samt Größe (für eigene bildgroße Texturen).
+    pub targets: &'a Targets,
+    /// Startwerte; für Schalter, die beim Anlegen gelesen werden (Auflösungen).
+    pub switches: &'a Switches,
     /// Format des Ausgabeziels (nur der letzte Pass schreibt dorthin).
     pub output_format: wgpu::TextureFormat,
 }
 
-/// Was ein Pass beim Aufzeichnen eines Bilds sieht.
+/// Was ein Modul beim Aufzeichnen eines Bilds sieht.
 pub struct FrameCtx<'a> {
     pub frame: &'a wgpu::BindGroup,
-    pub fields: &'a wgpu::BindGroup,
-    pub gbuffer: &'a GBuffer,
+    pub surface: &'a wgpu::BindGroup,
+    pub targets: &'a Targets,
     pub output: &'a wgpu::TextureView,
     pub switches: &'a Switches,
     pub timer: Option<&'a GpuTimer>,
+    /// Felder neu rechnen: erstes Bild, Shader neu geladen, ein Schalter geändert.
+    pub fields_dirty: bool,
+    /// Referenzbild: Bilder werden gemittelt, zeitliche Filter (TAA) bleiben aus.
+    pub accumulate: bool,
 }
 
-impl FrameCtx<'_> {
-    /// Zeitstempel für einen Render-Pass (None, wenn nicht gemessen wird).
+impl<'a> FrameCtx<'a> {
+    /// Zeitstempel für einen Render-Pass, Name `stufe/modul` (None ohne Messung).
     pub fn timestamps(&self, name: &'static str) -> Option<wgpu::RenderPassTimestampWrites<'_>> {
         self.timer.and_then(|t| t.pass(name))
     }
 
-    /// Gruppen 0 und 1 binden.
-    pub fn bind_common(&self, pass: &mut wgpu::RenderPass<'_>) {
+    /// Rechen-Pass mit Zeitstempel; Gruppen 0 und (außer für den Erzeuger der Höhe) 1 gebunden.
+    pub fn compute<'e>(&self, encoder: &'e mut wgpu::CommandEncoder, name: &'static str) -> wgpu::ComputePass<'e> {
+        let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+            label: Some(name),
+            timestamp_writes: self.timer.and_then(|t| t.compute_pass(name)),
+        });
         pass.set_bind_group(0, self.frame, &[]);
-        pass.set_bind_group(1, self.fields, &[]);
+        if name != crate::fields::height::PASS {
+            pass.set_bind_group(1, self.surface, &[]);
+        }
+        pass
+    }
+
+    /// DER Geometrie-Pass: löscht und füllt G-Buffer und Tiefe. Gruppen 0 und 1 gebunden.
+    pub fn geometry<'e>(&self, encoder: &'e mut wgpu::CommandEncoder) -> wgpu::RenderPass<'e> {
+        let t = self.targets;
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("geometry"),
+            color_attachments: &[&t.albedo, &t.normal, &t.id, &t.motion].map(|v| color_attachment(v, true)),
+            depth_stencil_attachment: Some(depth_attachment(&t.depth, wgpu::LoadOp::Clear(0.0))),
+            timestamp_writes: self.timestamps("geometry"),
+            ..Default::default()
+        });
+        pass.set_bind_group(0, self.frame, &[]);
+        pass.set_bind_group(1, self.surface, &[]);
+        pass
+    }
+
+    /// Der gemeinsame Forward-Pass: schreibt HDR und Tiefe, liest die Kopien
+    /// `scene_color`/`scene_depth` (Gruppe 2). Gruppen 0–2 gebunden.
+    pub fn forward<'e>(&self, encoder: &'e mut wgpu::CommandEncoder) -> wgpu::RenderPass<'e> {
+        let t = self.targets;
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("forward"),
+            color_attachments: &[color_attachment(&t.hdr, false)],
+            depth_stencil_attachment: Some(depth_attachment(&t.depth, wgpu::LoadOp::Load)),
+            timestamp_writes: self.timestamps("forward"),
+            ..Default::default()
+        });
+        self.bind_image(&mut pass, &t.read_scene);
+        pass
+    }
+
+    /// Gruppen 0–2 für einen eigenen Vollbild-Pass; `read` ist eine der `Targets::read_*`.
+    pub fn bind_image(&self, pass: &mut wgpu::RenderPass<'_>, read: &wgpu::BindGroup) {
+        pass.set_bind_group(0, self.frame, &[]);
+        pass.set_bind_group(1, self.surface, &[]);
+        pass.set_bind_group(2, read, &[]);
+    }
+}
+
+fn depth_attachment(view: &wgpu::TextureView, load: wgpu::LoadOp<f32>) -> wgpu::RenderPassDepthStencilAttachment<'_> {
+    wgpu::RenderPassDepthStencilAttachment {
+        view,
+        depth_ops: Some(wgpu::Operations { load, store: wgpu::StoreOp::Store }),
+        stencil_ops: None,
     }
 }
 
@@ -450,8 +402,9 @@ pub fn index_buffer(device: &wgpu::Device, label: &str, data: &[u32]) -> wgpu::B
     })
 }
 
-/// Render-Pipeline für einen Geometrie-Pass in den G-Buffer (Einstieg
-/// `vs_main`/`fs_main`, Override-Konstanten über `constants`).
+/// Pipeline für Flächen (Einstieg `vs_main`/`fs_main`, Override-Konstanten über
+/// `constants`): `build` für die Stufe `geometry` (G-Buffer), `build_forward`
+/// für `forward` (HDR). Beide testen und schreiben Tiefe.
 pub struct GeometryPipeline<'a> {
     pub label: &'a str,
     pub module: &'a wgpu::ShaderModule,
@@ -464,6 +417,14 @@ pub struct GeometryPipeline<'a> {
 
 impl GeometryPipeline<'_> {
     pub fn build(&self, device: &wgpu::Device) -> wgpu::RenderPipeline {
+        self.build_for(device, &gbuffer_targets())
+    }
+
+    pub fn build_forward(&self, device: &wgpu::Device) -> wgpu::RenderPipeline {
+        self.build_for(device, &[Some(HDR_FORMAT.into())])
+    }
+
+    fn build_for(&self, device: &wgpu::Device, targets: &[Option<wgpu::ColorTargetState>]) -> wgpu::RenderPipeline {
         let options = wgpu::PipelineCompilationOptions { constants: self.constants, ..Default::default() };
         device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some(self.label),
@@ -481,7 +442,7 @@ impl GeometryPipeline<'_> {
                 module: self.module,
                 entry_point: Some("fs_main"),
                 compilation_options: options,
-                targets: &gbuffer_targets(),
+                targets,
             }),
             multiview_mask: None,
             cache: None,
@@ -531,4 +492,55 @@ pub fn color_attachment(view: &wgpu::TextureView, clear: bool) -> Option<wgpu::R
         resolve_target: None,
         ops: wgpu::Operations { load, store: wgpu::StoreOp::Store },
     })
+}
+
+/// Compute-Pipeline mit Einstieg `entry`.
+pub fn compute_pipeline(
+    device: &wgpu::Device,
+    module: &wgpu::ShaderModule,
+    layout: &wgpu::PipelineLayout,
+    entry: &str,
+) -> wgpu::ComputePipeline {
+    device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+        label: Some(entry),
+        layout: Some(layout),
+        module,
+        entry_point: Some(entry),
+        compilation_options: Default::default(),
+        cache: None,
+    })
+}
+
+/// Schreibbare Speicher-Textur (Compute) an `binding`.
+pub fn storage_entry(binding: u32, format: wgpu::TextureFormat) -> wgpu::BindGroupLayoutEntry {
+    wgpu::BindGroupLayoutEntry {
+        binding,
+        visibility: wgpu::ShaderStages::COMPUTE,
+        ty: wgpu::BindingType::StorageTexture {
+            access: wgpu::StorageTextureAccess::WriteOnly,
+            format,
+            view_dimension: wgpu::TextureViewDimension::D2,
+        },
+        count: None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn jitter_is_centered_and_moves_pixels_right_and_down() {
+        let mean = (0..64).map(halton_jitter).sum::<Vec2>() / 64.0;
+        assert!(mean.length() < 0.03, "{mean}");
+        let size = [200, 100];
+        let cam = Camera { world_from_camera: Mat4::IDENTITY, fov_y: 1.0, near: 0.1, far: 100.0 };
+        let p = cam.proj(2.0);
+        let px = |m: Mat4| {
+            let c = m.project_point3(glam::Vec3::new(0.3, 0.2, -4.0));
+            Vec2::new((c.x * 0.5 + 0.5) * 200.0, (0.5 - c.y * 0.5) * 100.0)
+        };
+        let d = px(jittered(p, Vec2::new(0.25, -0.5), size)) - px(p);
+        assert!((d - Vec2::new(0.25, -0.5)).length() < 1e-3, "{d}");
+    }
 }

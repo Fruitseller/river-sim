@@ -26,7 +26,12 @@ impl Gpu {
         }))
         .context("kein passender GPU-Adapter")?;
         // Zeitstempel nur, wenn vorhanden; sonst misst `rr bench` CPU-Zeit.
-        let required_features = adapter.features() & wgpu::Features::TIMESTAMP_QUERY;
+        let optional = wgpu::Features::TIMESTAMP_QUERY
+            | wgpu::Features::SHADER_F16
+            | wgpu::Features::SUBGROUP
+            | wgpu::Features::INDIRECT_FIRST_INSTANCE;
+        // R32Float-Höhe wird linear gelesen (`surface_height`).
+        let required_features = (adapter.features() & optional) | wgpu::Features::FLOAT32_FILTERABLE;
         let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
             label: Some("river-renderer"),
             required_features,

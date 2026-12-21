@@ -16,8 +16,8 @@ pub struct Switch {
     pub doc: &'static str,
 }
 
-/// Größe des Uniform-Arrays (`array<vec4<f32>, 16>` in `common/frame.wgsl`).
-pub const MAX_SWITCHES: usize = 64;
+/// Größe des Uniform-Arrays (`array<vec4<f32>, 64>` in `common/frame.wgsl`).
+pub const MAX_SWITCHES: usize = 256;
 
 #[derive(Clone, Debug)]
 pub struct Switches {

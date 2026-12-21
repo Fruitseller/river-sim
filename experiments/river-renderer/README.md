@@ -2,9 +2,9 @@
 
 Eigener Landschaftsrenderer in Rust/wgpu/WGSL neben dem Godot-Spiel. Liest einen
 eingefrorenen Szenen-Export (`docs/EXPORT_FORMAT.md`), Aufteilung und Regeln in
-`docs/ARCHITECTURE.md`. Stand: Skelett mit erstem vertikalem Schnitt (Gelände,
-Fluss-Bänder, Korridor, Meer, Himmel, Sonne), Ziel ist Projektion und Datenfluss,
-nicht der Look.
+`docs/ARCHITECTURE.md`. Stand: Fundament (G-Buffer, Bildkette, Weltfelder,
+Referenz-AA, Zeitmessung) mit schlichten Platzhaltern für Gelände, Flüsse, Meer,
+Seen, Himmel und Licht; der Look kommt aus den Subsystemen.
 
 Alle Befehle aus diesem Ordner (`experiments/river-renderer/`).
 
@@ -33,21 +33,26 @@ target/release/rr view  $E                        # Fenster, Start an der Export
 target/release/rr bench $E --seconds 10           # nur ohne fremde GPU-Last (pgrep -fl -i godot leer)
 target/release/rr path  $E --out fahrt/ --frames 60
 target/release/rr compare $E/godot.png bild.png --out vergleich/ --name nah --markers $E
+target/release/rr side  links.png rechts.png --out neben.jpg [--width 1600]
 target/release/rr synth ordner/ [--n 256]
+RR_EXPORT_ROOT=…/exports scripts/shots.sh ausgabe/ [rr-Argumente…]   # Abgabe-Bilder nah, tal, diorama
 ```
 
 - **shot** rendert offscreen die Export-Kamera in Manifest-Viewportgröße (oder
-  `--size`, vertikales fov bleibt) und schreibt ein sRGB-PNG.
+  `--size`, vertikales fov bleibt) und schreibt ein sRGB-PNG. `--accumulate N`
+  mittelt N gejitterte Bilder im linearen HDR vor dem Tonemapping (Referenzbild
+  ohne Aliasing, zugleich Gegenprobe für TAA). `--timings` misst danach die
+  GPU-Zeit je Pass.
 - **view**: WASD fahren, Q/E runter/hoch, Shift schneller, Maustaste ziehen =
   umsehen, `R` Shader neu laden (bei Fehler bleibt der alte Stand, Meldung mit
   Datei:Zeile), `Tab` Schalter wählen, Leertaste schalten, `C` zurück zur
   Export-Kamera, `P` Kamera drucken, Esc beendet. Titelzeile: Bildzeit (CPU).
 - **bench** rendert offscreen fortlaufend (kein Fenster, kein VSync), meldet
-  Mittel und p95 der GPU-Zeit je Pass und gesamt (Timestamp-Queries) sowie die
-  CPU-Bildzeit, dazu die interne Auflösung. Ohne Timestamp-Fähigkeit nur
-  CPU-Zeit, so ausgewiesen. Vorgabe ist die volle Viewportgröße
-  (Godot rendert `balanced` mit Faktor 0,67, s. `camera.render_scale`); für den
-  Godot-Vergleich `--size` passend setzen.
+  Mittel und p95 der GPU-Zeit je Pass und gesamt sowie die CPU-Bildzeit, dazu die
+  interne Auflösung; Feld-Stufen stehen einmalig dabei. Läuft ein Godot, steht
+  „UNTER FREMDLAST" in der Kopfzeile, die Zahlen taugen dann nicht zur Bewertung.
+  Vorgabe ist die volle Viewportgröße (Godot rendert `balanced` mit Faktor 0,67,
+  s. `camera.render_scale`); für den Godot-Vergleich `--size` passend setzen.
 - **path**: Kreis um den Blickpunkt der Export-Kamera, Bildfolge `NNNN.png`
   (vorbereitet, keine Kamerafahrten-Datei).
 - **compare**: `nebeneinander-<name>.jpg`, `ueberblendung-<name>.jpg` (50 %)
@@ -55,50 +60,63 @@ target/release/rr synth ordner/ [--n 256]
   Merkmalsbilder mit.
 
 Schalter (`--set name=wert`, im Viewer per Taste; Liste druckt jeder Lauf):
-`terrain rivers corridor sea sun sky_light debug_view sun_disk exposure tonemap`.
-`debug_view`: 1 Albedo, 2 Normale, 3 Tiefe, 4 Material.
+`jitter height_res terrain terrain_grid rivers corridor sun sky_light debug_view
+sea lakes sun_disk exposure tonemap`. `debug_view`: 1 Albedo, 2 Normale, 3 Tiefe,
+4 Klasse, 5 Rauheit, 6 Bewegung (|Pixel| / 16). `height_res` gilt ab Start bzw. `R`.
 
 ## Aufbau
 
 ```
 crates/scene      Manifest + Puffer laden/prüfen (ohne GPU), synth-Generator, Tests der Ablehnungsgründe
 crates/renderer   wgpu-Bibliothek
-  src/frame.rs      gemeinsame Uniforms (Kamera inkl. Inverser und Vorbild-view_proj, Sonne, Zeit,
-                    Viewport, Welt), Bind-Group-Layouts, G-Buffer, Feld-Texturen, Pipeline-Helfer
+  src/frame.rs      Uniforms, Bind-Group-Layouts, PassInit/FrameCtx, Pipeline-Helfer, Jitter
+  src/targets.rs    Render-Ziele, Formate, Flächen-Klassen (CLASSES)
+  src/fields/       Register der Weltfelder (FieldStore), Stufe `fields` (FieldStage), Feld `height`
+  src/passes/       mod.rs: die Bildkette (Passes::record); je Pass ein Modul
   src/camera.rs     Godot-Kamera → View/Reverse-Z-Projektion, Weltpunkt → Pixel
   src/shader.rs     WGSL von der Platte, #import "pfad", naga-Prüfung mit Datei:Zeile
   src/switches.rs   Feature-Schalter (Name → f32), WGSL-Konstanten SW_<NAME>
   src/timer.rs      GPU-Zeit je Pass (Timestamp-Queries)
-  src/passes/<name> je Pass ein Modul; feste Reihenfolge in passes/mod.rs
-crates/viewer     Binärdatei rr: shot | view | bench | path | compare | synth
-shaders/common    frame.wgsl (Gruppe 0), fields.wgsl (Gruppe 1), gbuffer*.wgsl (Gruppe 2), sky, fullscreen
-shaders/passes/<name>  WGSL je Pass
+crates/viewer     Binärdatei rr
+shaders/common    frame (Gruppe 0), surface (Gruppe 1), gbuffer_read (Gruppe 2), gbuffer_write, light, sky
+shaders/fields, shaders/passes/<name>   WGSL je Feld-Erzeuger bzw. Pass
 ```
 
-Bildfolge (`Passes::record`): G-Buffer löschen → `terrain` → `rivers` → `sea`
-(Sichtbarkeit) → `lighting` (Sonne + Himmelslicht → HDR) → `sky` (nur wo die
-Tiefe 0 blieb) → `tonemap` (HDR → sRGB-Ziel).
+## Ein Subsystem einhängen
 
-- **Formate**: HDR `Rgba16Float`, Tiefe `Depth32Float` mit umgekehrtem Z
-  (gelöscht 0 = fern, Test `Greater`), G-Buffer: Albedo `Rgba8UnormSrgb`
-  (linear geschrieben), Normale `Rgba16Float` mit Material-ID in w (`MAT_*` in
-  `shaders/common/gbuffer.wgsl`).
-- **Bindungen**: Gruppe 0 `frame` (Uniforms, Schalter, Sampler), Gruppe 1
-  `fields` (Höhe R32F, Farbe RGBA8, texelgenau n×n), Gruppe 2 G-Buffer lesen
-  bzw. eigene Ressourcen des Passes. `Layouts::pipeline(device, label, &[eigene])`
-  legt das Pipeline-Layout an.
-- **Neuer Pass**: Modul `crates/renderer/src/passes/<name>/mod.rs` mit
-  `pub const SWITCHES`, `new(&PassInit) -> Result<Self>` und
-  `record(&mut CommandEncoder, &FrameCtx)`; WGSL unter `shaders/passes/<name>/`
-  mit `#import "common/…"`. In `passes/mod.rs` ein Feld, eine Zeile in `new`,
-  eine in `record`, die Schalter in `SWITCHES`. Ein Geometrie-Pass zeichnet in
-  den G-Buffer (`ctx.gbuffer.geometry_attachments()`, `GeometryPipeline`), ein
-  Vollbild-Pass nimmt `fullscreen_pipeline` und liest Gruppe 2. Zeitstempel:
-  `timestamp_writes: ctx.timestamps("<name>")`.
-- **Neues Feld** (z. B. `water`, `flow`, `sim_*`): Textur in `SceneFields`,
-  Bindung hinten an `Layouts::fields` und `shaders/common/fields.wgsl`.
-- **Schalter lesen**: WGSL `sw(SW_NAME)` bzw. `sw_on(SW_NAME)`, Rust
-  `ctx.switches.get("name")` / `.on("name")`.
+1. **Stufe wählen** (Reihenfolge steht nur in `Passes::record`):
+
+   | Stufe | Einhängepunkt | liest | schreibt |
+   | --- | --- | --- | --- |
+   | `fields` | `FieldStage::record`, Compute | Export, frühere Felder | Weltfelder |
+   | `geometry` | `draw(&mut RenderPass, &FrameCtx)`, gemeinsamer Pass | Felder | G-Buffer, Tiefe |
+   | `light` | `record(&mut CommandEncoder, &FrameCtx)` | G-Buffer (`read_opaque`) | HDR |
+   | `forward` | `draw(…)`, gemeinsamer Pass | Kopien `scene_color`/`scene_depth` | HDR, Tiefe |
+   | `air` | `record(…)` | fertige Tiefe (`read_opaque`) | HDR (mischen) |
+   | `post` | `record(…)` | HDR, Tiefe (`read_post`) | eigene Ziele, Ausgabe |
+
+2. **Modul anlegen**: `src/passes/<name>/mod.rs` (Felder: `src/fields/<name>.rs`) mit
+   `SWITCHES` und `new(&PassInit)`, dann je eine Zeile bei `mod`, `SWITCHES`, Struct,
+   `new`, `record` in der `mod.rs`. `new` läuft bei Start, `R` und Größenänderung;
+   bildgroße Texturen nehmen `init.targets.size`.
+3. **Gruppen**: 0 Frame, 1 Geländefläche, 2 Bild, 3 gehört dem Modul. Layout über
+   `layouts.world(device, own)` (fields, geometry) bzw. `layouts.image(…)` (Rest),
+   Pipelines über `GeometryPipeline::build`/`build_forward`, `fullscreen_pipeline`, `compute_pipeline`.
+4. **Felder**: `init.fields.group(&["color", "sim_area"])?` lädt Export-Puffer bei Bedarf
+   und liefert Layout + Bind-Group (Bindung k = k-ter Name; u8 aus `sim_*` ist `texture_2d<u32>`,
+   i32 `<i32>`, sonst `<f32>`; `color` kommt linear an). Eigenes Feld: Textur anlegen,
+   `init.fields.register("name", Field::new(textur, rect))`. In WGSL `sim_uv(xz)` für
+   Raster der Sim-Abdeckung, sonst `world_to_field_uv(xz, rect)`.
+5. **Geländehöhe** nur über `common/surface.wgsl`: `surface_height(xz)`, `surface_normal(xz)`,
+   `*_lod`, `height_minmax`. Wer verfeinert, ersetzt `cs_base` in `shaders/fields/height.wgsl`.
+6. **G-Buffer** nur über `gbuffer_pack(geo_surface(welt, normale, albedo, rauheit, CLASS_…))`
+   (bewegte Geometrie setzt `world_prev`) und `gbuffer_load(pixel)`, `motion_at`, `depth_at`,
+   `color_at`. Neue Klasse: Zeile in `CLASSES` (`targets.rs`). Licht auf Forward-Flächen:
+   `irradiance(welt, n)` aus `common/light.wgsl`, Schatten gehören in `sun_visibility`.
+7. **Schalter**: WGSL `sw(SW_NAME)`/`sw_on(…)`, Rust `ctx.switches.get("name")`. Jede
+   Schalteränderung setzt `ctx.fields_dirty`. Zeitliche Filter bei `ctx.accumulate` aus.
+8. **Zeit**: `ctx.timestamps("stufe/modul")` bzw. `ctx.compute(encoder, "stufe/modul")`; Module
+   in `geometry`/`forward` misst man per Schalter an/aus. Abgabe: `scripts/shots.sh`.
 
 ## Kameratreue (gemessen 2026-12-21)
 
@@ -132,13 +150,13 @@ pollster 1.0.3, anyhow 1.0.105. Toolchain: Rust 1.100, Edition 2024.
 
 ## Offene Punkte
 
-- Gelände ist das rohe Sim-Gitter ohne `filled`-Anhebung (Seen) und ohne
-  Verfeinerung; Godots Relief-Verschiebung fehlt bewusst.
-- Farben: `color` wird wie in Godot als lineare Albedo gelesen; Licht und
-  Belichtung sind Platzhalter (kein Schatten, Himmel/Ambient nicht aus
-  `light.ambient`), das Bild wirkt deshalb ausgewaschen.
-- Fluss-Bänder ohne Godots Deckel-Tiefe (`ribbon_profile`), Korridor ohne
-  eigene Normalen/Farben; beide nur Material-Platzhalter.
-- G-Buffer wird in einem eigenen Lösch-Pass geleert; Geometrie-Pässe laden und
-  speichern einzeln (auf Tile-GPUs Bandbreite, später zusammenlegen).
+- Alles Sichtbare ist Platzhalter: kein Schatten, kein Lichtfeld, Himmel und Meer
+  ohne Struktur, keine Vegetation, glattes Gelände ohne Verfeinerung.
+- `color` wird als sRGB gelesen (EXPORT_FORMAT), Godots Terrain-Shader liest dieselben
+  Bytes ohne `source_color` als linear. Fels ist dadurch hier sehr dunkel.
+- Fluss-Bänder und Korridor liegen teils unter der Geländefläche (Godot schreibt die
+  Tiefe auf dem Deckel, `ribbon_profile`), daher ausgefranste Ufer und fehlende Altarme.
+  Raster-Zubringer (`water`) fehlen ganz.
+- `gb_motion` kennt das Forward-Wasser nicht: dort steht die Bewegung des Grunds.
+- Das Geländegitter zeichnet immer alle Kacheln (kein LOD, kein Culling).
 - `rr path` ist nur ein Kreis um den Blickpunkt.

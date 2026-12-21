@@ -1,21 +1,31 @@
-// Meeresfläche: Quadrat um die Kamera auf Meeresspiegel, größer als far:
-// wie in Godot schneidet die ferne Clip-Ebene sie ab, der Horizont wird
-// damit eine gerade Linie (ohne Rolle der Kamera waagerecht).
-#import "common/frame.wgsl"
-#import "common/gbuffer.wgsl"
+// Meer und Seen: glatte Fläche über dem beleuchteten Grund (`image_color`,
+// Tiefe ohne Wasser). Absorption entlang des Sehstrahls, Himmel per Fresnel.
+#import "common/gbuffer_read.wgsl"
+#import "common/light.wgsl"
+
+struct VsOut {
+    @builtin(position) pos: vec4<f32>,
+    @location(0) world: vec3<f32>,
+}
 
 @vertex
-fn vs_main(@builtin(vertex_index) i: u32) -> @builtin(position) vec4<f32> {
-    var corners = array<vec2<f32>, 6>(
-        vec2(-1.0, -1.0), vec2(1.0, -1.0), vec2(1.0, 1.0),
-        vec2(-1.0, -1.0), vec2(1.0, 1.0), vec2(-1.0, 1.0),
-    );
-    let r = frame.camera.x * 2.0;
-    let xz = frame.camera_pos.xz + corners[i] * r;
-    return frame.view_proj * vec4<f32>(xz.x, frame.grid.w, xz.y, 1.0);
+fn vs_main(@location(0) position: vec3<f32>) -> VsOut {
+    var o: VsOut;
+    o.pos = frame.view_proj * vec4<f32>(position, 1.0);
+    o.world = position;
+    return o;
 }
 
 @fragment
-fn fs_main() -> GBufferOut {
-    return gbuffer_write(vec3<f32>(0.02, 0.07, 0.10), vec3<f32>(0.0, 1.0, 0.0), MAT_SEA);
+fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
+    let pix = vec2<i32>(in.pos.xy);
+    let n = vec3<f32>(0.0, 1.0, 0.0);
+    let v = normalize(frame.camera_pos.xyz - in.world);
+    var transmit = vec3<f32>(0.0);
+    if (depth_at(pix) > 0.0) {
+        transmit = exp(-distance(world_at(pix), in.world) * vec3<f32>(2.4, 0.7, 0.55));
+    }
+    let body = vec3<f32>(0.008, 0.05, 0.085) * irradiance(in.world, n);
+    let water = mix(body, color_at(pix), transmit);
+    return vec4<f32>(mix(water, sky_radiance(reflect(-v, n)), fresnel_water(dot(n, v))), 1.0);
 }

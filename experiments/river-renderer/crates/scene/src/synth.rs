@@ -9,7 +9,7 @@ use std::path::Path;
 use serde_json::json;
 
 use crate::manifest::{BufferDesc, Camera, Light, Manifest, MeshDesc, World};
-use crate::{FORMAT, SceneError, VERSION};
+use crate::{DType, FORMAT, SceneError, VERSION};
 
 /// Schreibt eine Synth-Szene mit `n`×`n` Zellen nach `dir` (wird angelegt).
 pub fn write(dir: &Path, n: usize) -> Result<(), SceneError> {
@@ -35,13 +35,18 @@ pub fn write(dir: &Path, n: usize) -> Result<(), SceneError> {
         slope + ridge + peak + hills - valley
     };
 
+    // Ein See in einer flachen Senke der Ebene, sonst filled = heights.
+    let lake = height(-25.0, 25.0) + 0.02;
     let mut heights = Vec::with_capacity(n * n);
+    let mut filled = Vec::with_capacity(n * n);
     let mut color = Vec::with_capacity(n * n * 4);
     for j in 0..n {
         for i in 0..n {
             let (x, z) = (origin[0] + i as f32 * cell, origin[1] + j as f32 * cell);
             let h = height(x, z);
             heights.push(h);
+            let near = (x + 25.0).powi(2) + (z - 25.0).powi(2) < 40.0;
+            filled.push(if near { h.max(lake) } else { h });
             let rgb: [f32; 3] = if h < sea_level + 0.03 {
                 [0.76, 0.70, 0.52] // Sand
             } else if h > 1.6 {
@@ -86,16 +91,26 @@ pub fn write(dir: &Path, n: usize) -> Result<(), SceneError> {
 
     let mut buffers = BTreeMap::new();
     let mut put = |name: &str, dtype: &str, shape: Vec<usize>, bytes: &[u8]| -> Result<(), SceneError> {
+        let source = if name.starts_with("sim_") { "sim" } else { "synth" };
         let file = format!("buffers/{name}.bin");
         std::fs::write(dir.join(&file), bytes).map_err(io)?;
         buffers.insert(
             name.to_string(),
-            BufferDesc { file, dtype: dtype.into(), shape, source: "synth".into(), desc: String::new() },
+            BufferDesc { file, dtype: dtype.into(), shape, source: source.into(), desc: String::new() },
         );
         Ok(())
     };
     put("heights", "f32", vec![n, n, 1], bytemuck::cast_slice(&heights))?;
     put("color", "u8", vec![n, n, 4], &color)?;
+    // Übrige Raster eines echten Exports, leer: jedes Modul findet seine Felder.
+    put("filled", "f32", vec![n, n], bytemuck::cast_slice(&filled))?;
+    for (names, dtype, shape) in EMPTY_FIELDS {
+        let shape: Vec<usize> = [&[n, n], *shape].concat();
+        let zero = vec![0u8; shape.iter().product::<usize>() * DType::parse(dtype).expect("bekannt").size()];
+        for name in names.split_whitespace() {
+            put(name, dtype, shape.clone(), &zero)?;
+        }
+    }
     put("ribbon_verts", "f32", vec![ribbon_verts.len() / 3, 3], bytemuck::cast_slice(&ribbon_verts))?;
     put("ribbon_colors", "f32", vec![ribbon_colors.len() / 4, 4], bytemuck::cast_slice(&ribbon_colors))?;
     put("ribbon_indices", "i32", vec![ribbon_indices.len()], bytemuck::cast_slice(&ribbon_indices))?;
@@ -148,6 +163,23 @@ pub fn write(dir: &Path, n: usize) -> Result<(), SceneError> {
     let text = serde_json::to_string_pretty(&manifest).expect("Manifest serialisierbar");
     std::fs::write(dir.join("manifest.json"), text).map_err(io)
 }
+
+/// Namen, dtype, Komponenten-Achse (EXPORT_FORMAT.md § Sim-Felder und Frame-Puffer).
+const EMPTY_FIELDS: &[(&str, &str, &[usize])] = &[
+    ("surface cover water", "u8", &[4]),
+    ("flow protect forest", "u8", &[]),
+    ("plume", "f32", &[]),
+    (
+        "sim_h sim_rock sim_sed sim_upliftBase sim_rain sim_rainWeight sim_lithHardness sim_lithErodeK sim_lithBed \
+         sim_lithProvince sim_temperature sim_snow sim_ice sim_veg sim_riparian sim_barAge sim_hf sim_waterLevel \
+         sim_lakeBalance sim_saltCrust sim_endorheicInflow sim_area sim_areaMFD sim_streamMap sim_streamRate \
+         sim_disturb sim_regenPending sim_flowWeight",
+        "f32",
+        &[],
+    ),
+    ("sim_vegClass sim_endorheicBasin sim_playaBed sim_isChannel sim_underIce", "u8", &[]),
+    ("sim_receiver sim_floodParent sim_strahler", "i32", &[]),
+];
 
 /// Kamera → Welt (spaltenweise 4×4) für eine Kamera in `eye`, die auf
 /// `target` blickt; Godot-Konvention: Blick entlang −Z, +Y oben.

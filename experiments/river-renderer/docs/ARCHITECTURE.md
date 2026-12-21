@@ -19,8 +19,9 @@ experiments/river-renderer/
   Cargo.toml                 # Workspace, eigenes Cargo.lock
   crates/scene/              # Manifest + Puffer laden und prüfen, ohne GPU (CI-tauglich)
   crates/renderer/           # wgpu-Bibliothek: Kontext, Feld-Stufen, Pässe
+    src/fields/              # Register der Weltfelder und ihre Erzeuger (Compute)
     src/passes/<name>/       # je Pass ein Modul, besitzt seine Pipelines und Texturen
-  crates/viewer/             # Binärdatei `rr`: view | shot | path | bench
+  crates/viewer/             # Binärdatei `rr`: view | shot | path | bench | compare | side
   shaders/                   # WGSL, zur Laufzeit von der Platte geladen, `#import "datei"`
   exports/                   # gitignoriert
   docs/  research/
@@ -29,8 +30,9 @@ experiments/river-renderer/
 Regeln, damit mehrere Agenten parallel bauen können:
 
 - **Ein Pass = ein Modul = eigene WGSL-Dateien.** Gemeinsame Typen stehen in
-  `renderer/src/frame.rs` (Kamera-, Sonnen-, Zeit-Uniforms, G-Buffer, Feld-
-  Texturen) und `shaders/common/*.wgsl`. Wer dort etwas ändert, hält die
+  `renderer/src/frame.rs` (Kamera-, Sonnen-, Zeit-Uniforms, Layouts),
+  `targets.rs` (G-Buffer, Klassen), `fields/mod.rs` (Feld-Register) und
+  `shaders/common/*.wgsl`. Wer dort etwas ändert, hält die
   Änderung klein und additiv.
 - **Jedes Verfahren ist im selben Build abschaltbar** (`--set name=0|1|wert`,
   im Viewer per Taste). Der A/B-Beweis „mit/ohne" gehört zu jeder Abgabe.
@@ -42,6 +44,35 @@ Regeln, damit mehrere Agenten parallel bauen können:
   `diorama`, keine Optimierung auf eine einzelne Kamera.
 - **Keine Kulissen.** Nichts wird für einzelne Koordinaten modelliert; alles
   folgt aus den Feldern und gilt für jede Welt.
+
+## Bildkette
+
+Fest, ohne Render-Graph, vollständig in `Passes::record`
+(`renderer/src/passes/mod.rs`); Einhängepunkte je Stufe: README § Ein Subsystem
+einhängen.
+
+```
+fields → geometry → light → Kopie scene_color/scene_depth → forward → air → post
+```
+
+| Ziel | Format | Inhalt |
+| --- | --- | --- |
+| Tiefe | Depth32Float, Reverse-Z | gelöscht 0 = fern |
+| `gb_albedo` | Rgba8UnormSrgb | Albedo (linear geschrieben), A Rauheit |
+| `gb_normal` | Rg16Float | Weltnormale, oktaedrisch (Hauptachse y) |
+| `gb_id` | R32Uint | Klasse 4 Bit · Flags 4 · Instanz 24 |
+| `gb_motion` | Rg16Float | uv jetzt − uv Vorbild, ohne Jitter |
+| HDR, `scene_color` | Rgba16Float | linear |
+
+`geometry` ist EIN Render-Pass (Löschen beim Laden), damit die Tile-GPU den
+G-Buffer nur einmal schreibt; ebenso `forward`. Packen und Lesen nur über
+`gbuffer_write.wgsl` und `gbuffer_read.wgsl`.
+
+**Geländefläche:** das Feld `height` (Welt-Y, R32Float, Vorgabe 4096², Mips =
+Mittel) und `height_minmax` (Rg32Float, konservativ auch für bilineares Lesen)
+decken dasselbe Weltquadrat wie die Sim-Raster ab, eine halbe Zelle über die
+äußeren Knoten hinaus (`Field::rect`, `sim_uv`). Gelesen wird nur über
+`common/surface.wgsl`.
 
 ## Bildaufbau (Hauptlinie)
 
@@ -64,5 +95,5 @@ Radikale Gegenentwürfe leben in eigenen Worktrees und teilen `crates/scene`.
 
 `rr bench` rendert kontinuierlich bei eingefrorener Szene und meldet Mittel und
 p95 der Bildzeit samt interner Auflösung. Zeitmessungen auf dem Mac nur ohne
-fremde GPU-Last (`pgrep -fl -i godot` leer, kein zweites `rr`), abgestimmt mit
-#341; Screenshot-Läufe sind davon ausgenommen.
+fremde GPU-Last (`pgrep -fl -i godot` leer, kein zweites `rr`; `rr` kennzeichnet
+laufendes Godot selbst als Fremdlast), abgestimmt mit #341; Screenshot-Läufe sind davon ausgenommen.

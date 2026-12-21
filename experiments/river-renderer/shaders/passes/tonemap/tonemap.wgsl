@@ -1,8 +1,6 @@
 // HDR → Ausgabe. Ausgabeziel ist sRGB, also hier linear schreiben.
 #import "common/fullscreen.wgsl"
-#import "common/frame.wgsl"
-
-@group(2) @binding(0) var hdr: texture_2d<f32>;
+#import "common/gbuffer_read.wgsl"
 
 // ACES-Näherung nach Narkowicz (2015).
 fn aces(x: vec3<f32>) -> vec3<f32> {
@@ -11,7 +9,11 @@ fn aces(x: vec3<f32>) -> vec3<f32> {
 
 @fragment
 fn fs_main(in: FullscreenOut) -> @location(0) vec4<f32> {
-    let c = textureLoad(hdr, vec2<i32>(in.pos.xy), 0).rgb * sw(SW_EXPOSURE);
+    var c = color_at(vec2<i32>(in.pos.xy));
+    if (sw_on(SW_DEBUG_VIEW)) {
+        return vec4<f32>(c, 1.0);
+    }
+    c *= sw(SW_EXPOSURE);
     if (sw_on(SW_TONEMAP)) {
         return vec4<f32>(aces(c), 1.0);
     }

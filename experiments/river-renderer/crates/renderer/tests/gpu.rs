@@ -1,38 +1,170 @@
 //! Mit GPU (nur mit `RR_GPU_TESTS=1`, sonst übersprungen): Synth-Szene
-//! offscreen rendern, Bild ist nicht leer, Himmel oben, Gelände unten;
-//! Shader neu laden klappt.
+//! offscreen. Bild nicht leer, Shader neu laden, Größe ändern; Referenz-AA;
+//! Bewegungsvektoren; Höhenfeld samt Mips und Min/Max-Schranken.
 
+use glam::{Mat4, Vec3};
 use renderer::{Camera, Gpu, Offscreen, Renderer};
+
+const SIZE: [u32; 2] = [320, 180];
+
+struct Rig {
+    gpu: Gpu,
+    r: Renderer,
+    off: Offscreen,
+    camera: Camera,
+}
+
+fn rig(name: &str, sets: &[&str]) -> Option<Rig> {
+    if std::env::var_os("RR_GPU_TESTS").is_none() {
+        eprintln!("übersprungen: RR_GPU_TESTS=1 setzen, um GPU-Tests zu fahren");
+        return None;
+    }
+    let dir = std::env::temp_dir().join(format!("rr-gpu-test-{name}-{}", std::process::id()));
+    scene::synth::write(&dir, 64).unwrap();
+    let scene = scene::Scene::load(&dir).unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    let camera = Camera::from_scene(&scene.manifest.camera);
+    let gpu = Gpu::headless().unwrap();
+    let mut switches = renderer::default_switches();
+    for s in ["height_res=256"].iter().chain(sets) {
+        switches.set_from_arg(s).unwrap();
+    }
+    let r = Renderer::new(&gpu, scene, switches, &renderer::default_shader_dir(), Offscreen::FORMAT, SIZE).unwrap();
+    let off = Offscreen::new(&gpu.device, SIZE);
+    Some(Rig { gpu, r, off, camera })
+}
+
+impl Rig {
+    fn frame(&mut self, camera: &Camera) -> Vec<u8> {
+        self.r.render(&self.gpu, camera, 0.0, 0.0, &self.off.view);
+        self.off.read(&self.gpu)
+    }
+}
+
+fn at(px: &[u8], x: usize, y: usize) -> [u8; 3] {
+    let k = (y * SIZE[0] as usize + x) * 4;
+    [px[k], px[k + 1], px[k + 2]]
+}
 
 #[test]
 fn synth_scene_renders() {
-    if std::env::var_os("RR_GPU_TESTS").is_none() {
-        eprintln!("übersprungen: RR_GPU_TESTS=1 setzen, um GPU-Tests zu fahren");
-        return;
-    }
-    let dir = std::env::temp_dir().join(format!("rr-gpu-test-{}", std::process::id()));
-    scene::synth::write(&dir, 64).unwrap();
-    let scene = scene::Scene::load(&dir).unwrap();
-    let camera = Camera::from_scene(&scene.manifest.camera);
-    let size = [320, 180];
-    let gpu = Gpu::headless().unwrap();
-    let mut r = Renderer::new(
-        &gpu,
-        scene,
-        renderer::default_switches(),
-        &renderer::default_shader_dir(),
-        Offscreen::FORMAT,
-        size,
-    )
-    .unwrap();
-    let off = Offscreen::new(&gpu.device, size);
-    r.render(&gpu, &camera, 0.0, 0.0, &off.view);
-    let px = off.read(&gpu);
-    let at = |x: usize, y: usize| &px[(y * size[0] as usize + x) * 4..][..3];
-    let sky = at(160, 2);
-    let ground = at(160, 120);
+    let Some(mut t) = rig("bild", &[]) else { return };
+    let camera = t.camera;
+    let px = t.frame(&camera);
+    let (sky, ground) = (at(&px, 160, 2), at(&px, 160, 120));
     assert!(sky[2] > sky[0], "Himmel oben bläulich: {sky:?}");
     assert_ne!(sky, ground, "Gelände unterscheidet sich vom Himmel");
-    r.reload_shaders(&gpu).unwrap();
-    let _ = std::fs::remove_dir_all(&dir);
+    t.r.reload_shaders(&t.gpu).unwrap();
+    assert_eq!(px, t.frame(&camera), "gleicher Stand nach Neuladen");
+
+    // Referenz-AA glättet Kanten, lässt die Helligkeit aber stehen.
+    t.r.start_accumulation();
+    let mut aa = Vec::new();
+    for _ in 0..16 {
+        aa = t.frame(&camera);
+    }
+    let mean = |p: &[u8]| p.iter().map(|&b| b as f64).sum::<f64>() / p.len() as f64;
+    assert_ne!(px, aa);
+    assert!((mean(&px) - mean(&aa)).abs() < 1.0, "{} gegen {}", mean(&px), mean(&aa));
+
+    t.r.resize(&t.gpu, [160, 90]).unwrap();
+    let small = Offscreen::new(&t.gpu.device, [160, 90]);
+    t.r.render(&t.gpu, &camera, 0.0, 0.0, &small.view);
+    small.read(&t.gpu);
+}
+
+/// Reine Drehung: der Bewegungsvektor hängt nicht von der Tiefe ab und ist
+/// analytisch bekannt. Jitter darf ihn nicht ändern.
+#[test]
+fn motion_matches_camera_rotation() {
+    for jitter in ["jitter=0", "jitter=1"] {
+        let Some(mut t) = rig("bewegung", &["debug_view=6", jitter]) else { return };
+        let before = t.camera;
+        let now = Camera { world_from_camera: before.world_from_camera * Mat4::from_rotation_y(0.02), ..before };
+        t.frame(&before);
+        let px = t.frame(&now);
+        let (x, y) = (160.5, 120.5);
+        // Weltpunkt auf dem Sehstrahl des Pixels.
+        let half = (now.fov_y * 0.5).tan();
+        let ray = Vec3::new((x / 160.0 - 1.0) * half * 320.0 / 180.0, (1.0 - y / 90.0) * half, -1.0);
+        let world = now.world_from_camera.transform_point3(ray * 10.0);
+        let (ox, oy, _) = before.project(world, SIZE).unwrap();
+        // debug_view 6: |Bewegung| in Pixeln / 16, sRGB-kodiert.
+        let decode = |b: u8| ((b as f32 / 255.0 + 0.055) / 1.055).powf(2.4) * 16.0;
+        let got = at(&px, 160, 120);
+        assert!((decode(got[0]) - (x - ox).abs()).abs() < 0.1, "{jitter}: {got:?} gegen {}", x - ox);
+        assert!((decode(got[1]) - (y - oy).abs()).abs() < 0.1, "{jitter}: {got:?} gegen {}", y - oy);
+    }
+}
+
+/// Jedes Raster des Exports findet sein Texturformat und lässt sich binden.
+#[test]
+fn every_export_field_binds() {
+    let Some(t) = rig("felder", &[]) else { return };
+    let n = t.r.scene().manifest.world.n;
+    let grids: Vec<_> = t.r.scene().buffers.values().filter(|b| b.shape.len() >= 2 && b.shape[1] >= n).collect();
+    assert!(grids.len() > 30, "{}", grids.len());
+    for names in grids.chunks(8) {
+        let names: Vec<&str> = names.iter().map(|b| b.name.as_str()).collect();
+        t.gpu.validated(|| t.r.fields().group(&names)).unwrap();
+    }
+}
+
+#[test]
+fn height_field_interpolates_and_minmax_bounds() {
+    let Some(mut t) = rig("hoehe", &[]) else { return };
+    let camera = t.camera;
+    t.frame(&camera);
+    let res = 256usize;
+    let height = t.r.fields().get("height").unwrap().texture;
+    let minmax = t.r.fields().get("height_minmax").unwrap().texture;
+    let h = read_f32(&t.gpu, &height, 0, 1);
+    let w = &t.r.scene().manifest.world;
+    let sim = t.r.scene().buffer("heights").unwrap().f32s().unwrap();
+
+    // Sim-Knoten (i, j) liegt zwischen den Texeln 4i+1 und 4i+2: Mittel der vier Nachbarn.
+    for (i, j) in [(0, 0), (20, 31), (40, 12), (63, 63)] {
+        let c = |a: usize, b: usize| h[(4 * j + b) * res + 4 * i + a];
+        let mean = (c(1, 1) + c(2, 1) + c(1, 2) + c(2, 2)) / 4.0;
+        let want = sim[j * w.n + i] * w.height_scale;
+        assert!((mean - want).abs() < 0.12, "({i}, {j}): {mean} gegen {want}");
+    }
+
+    let (lo, hi) = h.iter().fold((f32::MAX, f32::MIN), |(a, b), &v| (a.min(v), b.max(v)));
+    let base = read_f32(&t.gpu, &minmax, 0, 2);
+    for (k, &v) in h.iter().enumerate() {
+        let c = (k / res / 2) * (res / 2) + (k % res) / 2;
+        assert!(base[2 * c] <= v && v <= base[2 * c + 1], "Texel {k}");
+    }
+    assert_eq!(read_f32(&t.gpu, &minmax, 7, 2), [lo, hi]);
+    let mean = h.iter().map(|&v| v as f64).sum::<f64>() / h.len() as f64;
+    let top = read_f32(&t.gpu, &height, 8, 1)[0] as f64;
+    assert!((top - mean).abs() < 1e-2, "{top} gegen {mean}");
+}
+
+fn read_f32(gpu: &Gpu, t: &wgpu::Texture, mip: u32, comps: u32) -> Vec<f32> {
+    let size = (t.width() >> mip).max(1);
+    let row = (size * comps * 4).next_multiple_of(256);
+    let buffer = gpu.device.create_buffer(&wgpu::BufferDescriptor {
+        label: None,
+        size: (row * size) as u64,
+        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+        mapped_at_creation: false,
+    });
+    let mut encoder = gpu.device.create_command_encoder(&Default::default());
+    encoder.copy_texture_to_buffer(
+        wgpu::TexelCopyTextureInfo { mip_level: mip, ..t.as_image_copy() },
+        wgpu::TexelCopyBufferInfo {
+            buffer: &buffer,
+            layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(row), rows_per_image: None },
+        },
+        wgpu::Extent3d { width: size, height: size, depth_or_array_layers: 1 },
+    );
+    gpu.queue.submit([encoder.finish()]);
+    buffer.map_async(wgpu::MapMode::Read, .., |r| r.unwrap());
+    gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+    let data = buffer.get_mapped_range(..).unwrap();
+    data.chunks_exact(row as usize)
+        .flat_map(|r| bytemuck::pod_collect_to_vec::<u8, f32>(&r[..(size * comps * 4) as usize]))
+        .collect()
 }

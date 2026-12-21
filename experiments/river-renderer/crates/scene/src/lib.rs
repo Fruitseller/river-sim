@@ -196,7 +196,8 @@ impl Scene {
     /// Zellen mit der erwarteten Komponentenzahl haben (`heights` Pflicht).
     fn check_grid(&self) -> Result<(), SceneError> {
         let n = self.manifest.world.n;
-        let expect = [("heights", DType::F32, 1, true), ("color", DType::U8, 4, false)];
+        let expect =
+            [("heights", DType::F32, 1, true), ("color", DType::U8, 4, false), ("filled", DType::F32, 1, false)];
         for (name, dtype, comps, required) in expect {
             let Some(b) = self.buffers.get(name) else {
                 if required {

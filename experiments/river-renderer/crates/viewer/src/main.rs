@@ -1,11 +1,12 @@
 //! `rr`: Kommandozeile des River Renderers (Issue #344).
 //!
 //! ```text
-//! rr shot    <export> --out bild.png [--size BxH] [--set name=wert]…
+//! rr shot    <export> --out bild.png [--size BxH] [--set name=wert]… [--accumulate N] [--timings]
 //! rr view    <export> [--set name=wert]…
 //! rr bench   <export> [--seconds N] [--size BxH] [--set name=wert]…
 //! rr path    <export> --out ordner [--frames N] [--size BxH]
 //! rr compare <godot.png> <rust.png> --out ordner [--name nah] [--markers <export>]
+//! rr side    <links.png> <rechts.png> --out bild.jpg [--width 1600]
 //! rr synth   <ordner> [--n 256]
 //! ```
 //! `<export>` ist ein Export-Ordner oder `synth` (kleine Testszene im Temp-Ordner).
@@ -24,15 +25,19 @@ use renderer::{Camera, Gpu, Offscreen, Renderer, Switches};
 pub struct Args {
     pub positional: Vec<String>,
     pub sets: Vec<String>,
+    /// `--timings` (einziger Schalter ohne Wert).
+    pub timings: bool,
     opts: Vec<(String, String)>,
 }
 
 impl Args {
     fn parse(raw: impl Iterator<Item = String>) -> anyhow::Result<Args> {
-        let mut args = Args { positional: Vec::new(), sets: Vec::new(), opts: Vec::new() };
+        let mut args = Args { positional: Vec::new(), sets: Vec::new(), timings: false, opts: Vec::new() };
         let mut raw = raw.peekable();
         while let Some(a) = raw.next() {
-            if let Some(key) = a.strip_prefix("--") {
+            if a == "--timings" {
+                args.timings = true;
+            } else if let Some(key) = a.strip_prefix("--") {
                 let value = raw.next().with_context(|| format!("--{key} braucht einen Wert"))?;
                 if key == "set" {
                     args.sets.push(value);
@@ -89,11 +94,12 @@ impl Args {
     }
 }
 
-const USAGE: &str = "rr shot    <export> --out bild.png [--size BxH] [--set name=wert]...
+const USAGE: &str = "rr shot    <export> --out bild.png [--size BxH] [--set name=wert]... [--accumulate N] [--timings]
 rr view    <export> [--set name=wert]...
 rr bench   <export> [--seconds N] [--size BxH] [--set name=wert]...
 rr path    <export> --out ordner [--frames N] [--size BxH]
 rr compare <godot.png> <rust.png> --out ordner [--name nah] [--markers <export>]
+rr side    <links.png> <rechts.png> --out bild.jpg [--width 1600]
 rr synth   <ordner> [--n 256]
 <export> = Export-Ordner oder `synth`; --shaders <ordner> überschreibt shaders/";
 
@@ -107,6 +113,7 @@ fn main() -> anyhow::Result<()> {
         "view" => view::run(&args),
         "bench" => bench::run(&args),
         "compare" => compare::run(&args),
+        "side" => compare::side(&args),
         "synth" => {
             let dir = args.positional.first().context("Zielordner fehlt")?;
             scene::synth::write(Path::new(dir), args.num("n", 256)?)?;
@@ -144,10 +151,20 @@ fn save_png(path: &Path, size: [u32; 2], rgba: Vec<u8>) -> anyhow::Result<()> {
 fn shot(args: &Args) -> anyhow::Result<()> {
     let out = PathBuf::from(args.opt("out").context("--out fehlt")?);
     let (gpu, mut renderer, offscreen, camera) = offscreen_renderer(args)?;
-    renderer.render(&gpu, &camera, 0.0, 0.0, &offscreen.view);
+    // Referenzbild: N gejitterte Bilder, im linearen HDR gemittelt.
+    let samples: u32 = args.num("accumulate", 0)?;
+    if samples > 0 {
+        renderer.start_accumulation();
+    }
+    for _ in 0..samples.max(1) {
+        renderer.render(&gpu, &camera, 0.0, 0.0, &offscreen.view);
+    }
     let size = renderer.size();
     save_png(&out, size, offscreen.read(&gpu))?;
     println!("{} ({}×{}, {}) [{}]", out.display(), size[0], size[1], gpu.describe(), renderer.switches.describe());
+    if args.timings {
+        bench::measure(&gpu, &mut renderer, &offscreen, &camera, 30, 1.0)?;
+    }
     Ok(())
 }
 

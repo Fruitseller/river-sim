@@ -201,7 +201,9 @@ impl State {
         self.config.width = size[0];
         self.config.height = size[1];
         self.surface.configure(&self.gpu.device, &self.config);
-        self.renderer.resize(&self.gpu, size);
+        if let Err(e) = self.renderer.resize(&self.gpu, size) {
+            eprintln!("Shader-Fehler beim Anlegen in neuer Größe (alter Stand bleibt):\n{e:#}");
+        }
     }
 
     fn key(&mut self, code: KeyCode, el: &ActiveEventLoop) {

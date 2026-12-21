@@ -18,11 +18,8 @@ fn sky_radiance(dir: vec3<f32>) -> vec3<f32> {
     return c;
 }
 
-// Mittleres Himmelslicht auf eine Fläche mit Normale n (Hemisphäre, grob).
+// Himmelslicht auf eine Fläche mit Normale n (Hemisphäre): Umgebungslicht aus
+// dem Manifest, von unten nur der Abpraller des Bodens.
 fn sky_irradiance(n: vec3<f32>) -> vec3<f32> {
-    let up = sky_radiance(vec3<f32>(0.0, 1.0, 0.0));
-    let side = sky_radiance(normalize(vec3<f32>(1.0, 0.1, 0.0)));
-    let down = vec3<f32>(0.12, 0.11, 0.10);
-    let t = n.y * 0.5 + 0.5;
-    return mix(down, mix(side, up, t), t);
+    return frame.ambient.rgb * mix(vec3<f32>(0.45, 0.42, 0.38), vec3<f32>(1.0), n.y * 0.5 + 0.5);
 }
