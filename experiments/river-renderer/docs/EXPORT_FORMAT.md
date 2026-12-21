@@ -11,6 +11,7 @@ zieht dieses Dokument, den Exporter und den Loader im selben Commit mit und hebt
 <export>/                       # lokal, gitignoriert (experiments/river-renderer/exports/)
   manifest.json
   godot.png                     # Godot-Bild desselben Frames, ohne UI, native Fenstergröße
+  godot.log                     # Engine-Ausgabe des Export-Laufs (export.sh)
   world.<ext>                   # Spielstand (SimNode.saveWorld), Quelle für simexport
   buffers/<name>.bin            # Rohdaten, little-endian, ohne Kopf
 ```
@@ -21,40 +22,65 @@ zieht dieses Dokument, den Exporter und den Loader im selben Commit mit und hebt
 {
   "format": "river-sim-scene",
   "version": 1,
-  "source": { "git_sha": "…", "build_stamp": "…", "godot": "4.7.2", "created_utc": "…",
-              "env": { "RS_SEED": "1337", "RS_STEP": "20000", "…": "…" } },
+  "source": { "git_sha": "…", "git_dirty": false, "build_stamp": "…", "godot": "4.7.2-stable (official)",
+              "rendering_driver": "metal", "rendering_method": "forward_plus", "created_utc": "…",
+              "env": { "RS_SEED": "1337", "RS_STEP": "20000", "…": "…" } },   // alle gesetzten RS_*
   "world": {
     "seed": 1337, "year": 20000.0,
     "n": 720,                    // Gitter n×n, row-major, idx = j*n + i
     "world_size": 112.4789,      // Kantenlänge in Welteinheiten
-    "sea_level": 0.0,            // Sim-Einheiten (vor height_scale)
-    "height_scale": 0.0,         // Welt-Y = Sim-Höhe * height_scale
+    "sea_level": 0.15,           // Sim-Einheiten (vor height_scale)
+    "height_scale": 24.0,        // Welt-Y = Sim-Höhe * height_scale
     "height_floor": 0.0, "height_ceiling": 0.0,
     // Welt-Koordinate der Zelle (i, j): x = origin[0] + i*cell, z = origin[1] + j*cell
+    // cell = world_size / (n − 1), grid_origin = −world_size/2 (TerrainTiles, Main.step).
+    // Als Textur: Zelle k = Texel k, Mitte (k + ½)/n (shaders/grid.gdshaderinc grid_uv).
     "grid_origin": [-56.24, -56.24], "cell": 0.1564,
-    "axes": "godot"              // rechtshändig, +Y oben, Kamera blickt entlang −Z
+    "axes": "godot",             // rechtshändig, +Y oben, Kamera blickt entlang −Z
+    "terrain_grid": 720,         // Render-Gitter (Main.terrain_grid)
+    "file": "world.rsworld", "desc": "…"
   },
   "camera": {
     "world_from_camera": [/* 16 Floats, spaltenweise (Godot Transform3D als 4×4) */],
-    "fov_y_deg": 0.0, "near": 0.0, "far": 0.0,
+    "projection": [/* 16 Floats, spaltenweise: Camera3D.get_camera_projection() */],
+    "fov_y_deg": 55.0, "keep_aspect": "height", "near": 0.05, "far": 1000.0,
     "viewport": [3456, 2104],    // Pixel des gespeicherten godot.png
-    "render_scale": 1.0, "quality": "balanced",
+    "visible_rect": [3456, 2104], "window": [3456, 2104], "screen_scale": 2.0,
+    // render_scale = Viewport.scaling_3d_scale: die 3D-Szene rendert intern mit
+    // viewport * render_scale und wird mit scaling_mode hochskaliert.
+    "render_scale": 0.67, "scaling_mode": "metalfx", "quality": "balanced",
+    "msaa_3d": 2, "screen_space_aa": 0, "use_taa": false,
+    "rs_shot_conditions": "metal forward_plus 3456x2104 balanced 0.67 metalfx",
     // Bediengrößen, nur zur Kontrolle: target, dist, yaw, pitch
     "orbit": { "target": [0, 0, 0], "dist": 0.0, "yaw": 0.0, "pitch": 0.0 }
   },
-  "light": { "sun_direction": [0, 0, 0],   // zeigt ZUR Sonne, Welt
-             "sun_color": [1, 1, 1], "sun_energy": 0.0, "ambient": { } },
+  "light": { "sun_direction": [0, 0, 0],   // zeigt ZUR Sonne, Welt (+Z der DirectionalLight3D-Basis)
+             "sun_direction_lighting_gd": [0, 0, 0],   // Gegenprobe: Lighting.sun_direction()
+             "sun_color": [1, 1, 1, 1], "sun_energy": 0.0,   // Farbe RGBA
+             "ambient": { "source": 3, "color": [], "energy": 0.0, "sky_contribution": 0.0,
+                          "tonemap_mode": 4, "tonemap_exposure": 1.0, "tonemap_white": 1.0 },
+             "suns": [ /* je DirectionalLight3D: Pfad, Richtung, alle gespeicherten Eigenschaften */ ],
+             "environment": { /* alle gespeicherten Eigenschaften des Environment, samt Himmel-Shader und Uniforms */ } },
   "calibration": { "<gruppe>": { "<name>": 0.0 } },   // SimNode.calibration je Gruppe, vollständig
+  "frame": { "scalars": { "trigger": 0, "year": 20000.0, "water_blend": 1.0, "ribbons": true },
+             "frames": [ { "trigger": 0, "year": 20000.0, "keys": ["…"] } ],   // alle angekommenen Frames
+             "key_from_frame": { "<schlüssel>": 0 } },   // aus welchem Frame der Wert stammt
   "buffers": {
-    "<name>": { "file": "buffers/<name>.bin", "dtype": "f32|u8|u16|i32|u32",
-                "shape": [720, 720, 4],   // letzte Achse = Komponenten; Zeilen zuerst (j), dann i
+    "<name>": { "file": "buffers/<name>.bin", "dtype": "f32|f16|u8|u16|i32|u32",
+                // Raster: [n, n] oder [n, n, k], Zeilen zuerst (j), dann i.
+                // Mesh-Attribute: [Vertexzahl, k]; Indizes: [Dreiecke, 3]; Listen: [Anzahl].
+                "shape": [720, 720, 4],
                 "source": "frame|godot|sim",
                 "desc": "Bedeutung, Einheit, Kanalbelegung" }
   },
   "meshes": {
     "<name>": { "attributes": { "position": "<buffer>", "…": "<buffer>" },
-                "indices": "<buffer>", "desc": "…" }
-  }
+                "indices": "<buffer>", "transform": [/* 16, optional */], "desc": "…" }
+  },
+  // Uniforms jedes ShaderMaterial der Szene (material_override), je Material einmal;
+  // Texturen nur beschrieben ({texture, size, resource_path}).
+  "materials": { "<id>": { "shader": "res://shaders/terrain.gdshader", "params": { },
+                           "nodes": 144, "first_node": "…" } }
 }
 ```
 
@@ -66,11 +92,26 @@ Regeln:
   einer Meldung ab, die Puffer und erwartete/gefundene Größe nennt.
 - Namen der Frame-Puffer sind die Schlüssel des Frame-Dictionary
   (`SimNode.packFrame`): `heights`, `filled`, `bands`, `water`, `color`, `surface`,
-  `cover`, `flow`, `protect`, `forest`, `plume`, `ribbon_*`, `corridor_*`, `spray`.
-  Exportiert wird der vollständige `FRAME_SETTLED` des gezeigten Stands, ohne
-  zusätzlichen `renderFrame`-Aufruf (der würde den Render-Zustand verändern).
-- `source: "godot"`: Texturen, die erst Godot auf der GPU ableitet (z. B.
-  verfeinerte Höhe 2880², Relief), optional, nur als Vergleichsmaterial.
+  `cover`, `flow`, `protect`, `forest`, `plume`, `ribbon_*` (samt
+  `ribbon_strip_starts`), `corridor_*`, `spray`. Kanalbelegung und Einheit steht
+  je Puffer in `desc` (Quelle: `BUFFER_SPECS` in `game/scripts/SceneExport.gd`).
+  Exportiert wird je Schlüssel der zuletzt in `Main._apply_frame` angekommene
+  Wert, also der gezeigte Stand, ohne zusätzlichen `renderFrame`-Aufruf (der
+  würde den Render-Zustand verändern). Beim Standbild ist das der eine
+  `FRAME_SETTLED` des Starts (`frame.frames` belegt das je Export).
+- `source: "godot"`: was erst Godot ableitet, optional, nur Vergleichsmaterial:
+  `amplify_relief` (f16, 2880²×4, Kodierung wie relief_bake, s. `desc`; dazu
+  `state.relief_mix`, 1 = vollständig eingeblendet), `amplify_maps` (u8,
+  2880²×4), `air_params` (f32, die Werte des Luft-Passes).
+- `f16` ist IEEE-754-Halbgenauigkeit (binary16), little-endian.
+- Welt-Y: Sim-Fläche = `heights * height_scale`; der Terrain-Shader zeichnet
+  `mix(heights, filled, lift) * height_scale + relief_lift` (Seen auf den
+  Spiegel gehoben, `relief_lift` in Welteinheiten aus der Verfeinerung).
+- `godot.png` ist byte-gleich mit dem RS_SHOT-Bild (Viewport-Textur nach
+  Hochskalierung und Tonemapping, ohne UI). Zeitanimierte Flächen (Wasser,
+  Meer, Gischt, Wolken) hängen an `u_time` und damit an der Frame-Zeit des
+  Laufs; zwei Läufe derselben Kamera unterscheiden sich dort (gemessen
+  PSNR 40–58 dB zwischen Wiederholungen).
 - `source: "sim"`: Zustandsfelder des Sim-Kerns aus `world.<ext>` (Lithologie,
   Abfluss D8/MFD, Empfänger, Sediment, Bankalter, Vegetation, Eis, Schnee,
   Temperatur, Regen, …). Schreibt `simexport` nach `buffers/sim_<feld>.bin` und

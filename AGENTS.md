@@ -320,7 +320,11 @@ zusätzlich die Bedienleiste aus, `RS_SHOT_UI` behält sie (Aufnahmen der
 Bedienung selbst, Issue #174). Nach dem Speichern druckt `RS_SHOT` die Zeile
 `RS_SHOT_BEDINGUNGEN <Treiber> <Renderer> <B×H> <Stufe> <Faktor> <Verfahren>`
 (`RenderScale.describe`, kein Schalter); `scripts/look/shots.sh` vergleicht
-damit die Aufnahmebedingungen zweier Stände (#341). `RS_UI_BLUR=0` lässt den Weichzeichner hinter den
+damit die Aufnahmebedingungen zweier Stände (#341). `RS_EXPORT=<ordner>`
+(nur zusammen mit `RS_SHOT`, `scripts/SceneExport.gd`, #344) schreibt beim
+Screenshot den gezeigten Stand als Szenen-Export für den Rust-Renderer
+(`experiments/river-renderer/docs/EXPORT_FORMAT.md`,
+`experiments/river-renderer/scripts/export.sh`). `RS_UI_BLUR=0` lässt den Weichzeichner hinter den
 Glas-Panels weg (A/B im selben Build, Kosten: `docs/zielbild-measurements.md`
 § Glas-Weichzeichner). `RS_SHOT` blendet auch den Pinsel aus;
 `RS_BRUSH=<Radius>` zeigt die Pinselkuppel trotzdem, in der Bildmitte statt am

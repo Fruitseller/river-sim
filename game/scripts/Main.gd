@@ -16,6 +16,10 @@ var corridor: RiverCorridor
 ## Gischt an Stufen der Bänder (#293); `RS_NO_SPRAY` lässt sie weg (A/B).
 const RiverSpray = preload("res://scripts/RiverSpray.gd")
 var spray: RiverSpray
+## Szenen-Export (#344, `RS_EXPORT=<ordner>` nur mit `RS_SHOT`): sammelt die
+## Frames und schreibt beim Screenshot den gezeigten Stand. Ohne den Schalter null.
+const SceneExport = preload("res://scripts/SceneExport.gd")
+var scene_export: SceneExport
 # Render-Gitter der billigsten Stufe; `balanced` und `quality` zeigen seit #153
 # das volle Sim-Gitter (`terrain_grid_for`).
 const PERFORMANCE_TERRAIN_GRID := 256
@@ -616,6 +620,11 @@ func _ready() -> void:
 		return
 	sim = ClassDB.instantiate("SimNode")
 	add_child(sim)
+	if OS.has_environment("RS_EXPORT"):
+		if OS.has_environment("RS_SHOT"):
+			scene_export = SceneExport.new(self, OS.get_environment("RS_EXPORT"))
+		else:
+			push_error("RS_EXPORT wirkt nur zusammen mit RS_SHOT")
 	hscale = calibration(sim, "contract")["heightScale"]
 	sim_seed = int(calibration(sim, "contract")["defaultSeed"])
 	if OS.has_environment("RS_SEED"): # für Screenshot-Vergleiche verschiedener Terrains
@@ -1873,6 +1882,8 @@ func _process(delta: float) -> void:
 			var img := get_viewport().get_texture().get_image()
 			img.save_png(OS.get_environment("RS_SHOT"))
 			print("RS_SHOT_BEDINGUNGEN ", RenderScale.describe(get_viewport(), render_quality, img.get_size()))
+			if scene_export != null:
+				scene_export.write(img)
 			get_tree().quit()
 	# FPS-Messung im Zeitraffer (nur mit RS_FPS-Env).
 	if OS.has_environment("RS_FPS"):
@@ -2188,6 +2199,8 @@ func _now() -> float:
 ## Lädt hoch, was ein Frame mitbringt (Schlüssel: SimNode.packFrame); fehlende
 ## Schlüssel = unverändert. Mit der Höhe backt die Verschiebung neu.
 func _apply_frame(frame: Dictionary) -> void:
+	if scene_export != null:
+		scene_export.collect(frame)
 	if frame.has("heights"):
 		_upload_heights(frame["heights"], frame["year"])
 	if frame.has("ribbons"):
