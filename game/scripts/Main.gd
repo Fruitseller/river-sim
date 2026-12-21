@@ -595,6 +595,9 @@ var sun_bake: Node
 ## scripts/Air.gd): Himmelskarte, Luft-Pass und Kumulus. Ohne Schalter `null`.
 const Air = preload("res://scripts/Air.gd")
 var air: Node
+const CoastField = preload("res://scripts/CoastField.gd")
+## Abstandsfeld der Küste (#341, scripts/CoastField.gd); null = alter Weg.
+var coast_field: Node
 var forest_trees: Node3D
 const UI_MARGIN := 16.0
 ## Weichzeichner hinter den Glas-Panels (#174 E): ein Shader (Material eines
@@ -948,6 +951,7 @@ func _setup_scene() -> void:
 	ocean_mat.set_shader_parameter("grid_n", float(N))
 	ocean_mat.set_shader_parameter("sea_level", sea)
 	height_field.mirror_to(ocean_mat)
+	color_field.mirror_to(ocean_mat)  # Sandgewicht der Küste (#341)
 	height_fade.bind(terrain_mat)
 	height_fade.bind(ocean_mat)
 	overlay_fade.bind(terrain_mat)
@@ -1042,6 +1046,17 @@ func _setup_scene() -> void:
 				sea * hscale, render_quality):
 			air.queue_free()
 			air = null
+	# Küste und Meer aus dem Abstandsfeld (#341, scripts/CoastField.gd); ohne
+	# RenderingDevice oder mit `RS_COAST=0` der alte Weg (A/B im selben Build).
+	if CoastField.available() and OS.get_environment("RS_COAST") != "0":
+		coast_field = CoastField.new()
+		add_child(coast_field)
+		var coast_mats: Array[ShaderMaterial] = [terrain_mat, ocean_mat]
+		if not coast_field.setup(terrain_mat, coast_mats, world_size, N, sea, hscale):
+			coast_field.queue_free()
+			coast_field = null
+		elif OS.get_environment("RS_COAST_DEBUG").is_valid_int():
+			ocean_mat.set_shader_parameter("coast_debug", int(OS.get_environment("RS_COAST_DEBUG")))
 	add_child(atmosphere.make_valley_fog(render_quality, world_size, hscale, N, sea * hscale))
 	if OS.get_environment("RS_MIST") != "0":
 		add_child(atmosphere.make_mist(render_quality, world_size, hscale, N, sea * hscale))
@@ -1711,6 +1726,8 @@ func _load_world(path: String = SAVE_PATH) -> void:
 	water_mi.position.y = sea * hscale
 	if amplifier != null:
 		amplifier.sea = sea  # Küstensaum der Verfeinerung
+	if coast_field != null:
+		coast_field.sea = sea
 	var y_range := _tile_height_range()
 	terrain_tiles.set_height_range(y_range.x, y_range.y)
 	_after_sim(FRAME_SETTLED) # Wasser-Blend 1.0 → kein Überblenden aus der alten Welt
@@ -1849,6 +1866,7 @@ func _process(delta: float) -> void:
 		and not (amplifier != null and (amplifier.busy() or relief_mix < 1.0)) \
 		and not (sun_bake != null and sun_bake.busy()) \
 		and not (air != null and air.busy()) \
+		and not (coast_field != null and coast_field.busy()) \
 		and Time.get_ticks_msec() - last_activity_msec > IDLE_FPS_DELAY_MSEC
 	if idle:
 		Engine.max_fps = IDLE_FPS_CAP
@@ -2158,6 +2176,8 @@ func _upload_heights(bytes: PackedByteArray, year: float) -> void:
 		sun_bake.mark_dirty(height_fade.seconds if _texture_fading() else 0.0)
 	if air != null:
 		air.terrain_changed(height_fade.seconds if _texture_fading() else 0.0)
+	if coast_field != null:
+		coast_field.mark_dirty(height_fade.seconds if _texture_fading() else 0.0)
 	shown_heights = bytes
 	shown_year = year
 	_invalidate_h_cache()
