@@ -82,3 +82,65 @@ float shaped(float raw, float sim_slope, vec4 bound, vec4 steep) {
 	float gain = mix(bound.z, steep.x, smoothstep(steep.y, max(steep.z, steep.y + 1e-6), sim_slope));
 	return soft_bound(raw * gain, bound.x, bound.y);
 }
+
+// Felsplatten (#341): Voronoi-Blöcke von ~2,2 Sim-Zellen (≈ 35 m), jeder mit
+// eigener Höhe und Neigung, dazwischen Fugen. Gibt die Abweichung in
+// Welteinheiten zurück (Mittel ≈ 0). Auf Steilhängen kräftig, auf Grashängen
+// als flache Felsköpfe. Rauschen nur aus der Position: gleicher Eingang,
+// gleicher Ausgang.
+float crag(vec2 cell, float slope) {
+	// Gebietsweise: manche Hänge glatter Rasen, andere felsdurchsetzt.
+	float region = smoothstep(0.3, 0.7, vnoise(cell / 14.0 + 7.7));
+	float amp = 0.012 * region + 0.11 * smoothstep(0.35, 1.4, slope) * mix(0.55, 1.0, region);
+	vec2 q = cell / 2.2;
+	ivec2 qi = ivec2(floor(q));
+	vec2 qf = fract(q);
+	float d1 = 9.0;
+	float d2 = 9.0;
+	float top = 0.0;
+	for (int y = -1; y <= 1; y++) {
+		for (int x = -1; x <= 1; x++) {
+			ivec2 c = qi + ivec2(x, y);
+			vec2 o = vec2(hash21(c + ivec2(1031, 77)), hash21(c + ivec2(57, 1113)));
+			vec2 r = vec2(float(x), float(y)) + o - qf;
+			float d = dot(r, r);
+			if (d < d1) {
+				d2 = d1;
+				d1 = d;
+				// Block: Grundhöhe plus Kippung über die Fläche.
+				vec2 tilt = vec2(hash21(c + ivec2(9, 31)), hash21(c + ivec2(71, 5))) - 0.5;
+				top = hash21(c + ivec2(313, 919)) + dot(r, tilt) * 1.2;
+			} else if (d < d2) {
+				d2 = d;
+			}
+		}
+	}
+	float edge = sqrt(d2) - sqrt(d1);
+	float groove = 1.0 - smoothstep(0.0, 0.22, edge);
+	// Zweite, feinere Klüftung (½ Maßstab) für gebrochene Kanten.
+	float fine = vnoise(cell * 1.7 + 13.1) - 0.5;
+	return amp * ((top - 0.5) * 1.0 - groove * 0.7 + fine * 0.35 + 0.2);
+}
+
+// Felsbänder an Wänden (#341): die Höhe wird je Band (~30 m, gewellt) zur
+// Bandmitte gezogen. Es entstehen flache Absätze und steile Stufen, statt
+// dass die Wand als glatter Vorhang mit Runsen hängt.
+float strata(vec2 cell, float slope, float h) {
+	float wall = smoothstep(0.9, 2.4, slope);
+	if (wall <= 0.0) {
+		return 0.0;
+	}
+	const float band = 0.30;
+	float warp = (vnoise(cell * 0.35 + 3.3) - 0.5) * 0.35 + (vnoise(cell * 1.3 + 8.1) - 0.5) * 0.08;
+	float saw = fract((h + warp) / band) - 0.5;
+	return -saw * band * 0.95 * wall;
+}
+
+// Felsform der Verfeinerung (#341) an Sim-Zelle `cell` (Zellmaß), Gefälle der
+// Sim-Fläche `slope` und feiner Höhe `h` (Welteinheiten). mean.glsl und
+// bind.glsl addieren sie VOR Mittel und Schranke, beide mit denselben
+// Eingängen: so geht sie ins Zellmittel ein und wird mit abgezogen.
+float rock_detail(vec2 cell, float slope, float h) {
+	float c = crag(cell, slope);
+	return c + strata(cell, slope, h + c);
+}

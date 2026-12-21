@@ -94,7 +94,9 @@ func _check_main_contract() -> void:
 		and mat.get_shader_parameter("amplify_enabled") == true,
 		"Der erste Stand ist nach dem Aufbau veröffentlicht")
 	var lod: float = mat.get_shader_parameter("amplify_vertex_lod")
-	var expect: float = log(float(main.N * TerrainAmplifier.FACTOR) / float(main.terrain_grid)) / log(2.0)
+	# Seit #341 trägt das Netz `terrain_density()` Vertices je Gitterabstand.
+	var expect: float = maxf(0.0, log(float(main.N * TerrainAmplifier.FACTOR)
+		/ float(main.terrain_grid * main.terrain_density())) / log(2.0))
 	_check(absf(lod - expect) < 1e-6, "Das Netz liest die Mip-Stufe seines Vertexabstands (%s)" % lod)
 	main.relief_bake_frame = Engine.get_frames_drawn() - 1
 	main._relief_cpu()

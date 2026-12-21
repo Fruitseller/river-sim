@@ -23,45 +23,6 @@ layout(push_constant, std430) uniform Params {
 	vec4 region;  // x Stärke in den ruhigen Gebieten (Anteil), y Sim-Gitter n
 } pc;
 
-// Felsplatten (#341): Voronoi-Blöcke von ~2,2 Sim-Zellen (≈ 35 m), jeder mit
-// eigener Höhe und Neigung, dazwischen Fugen. Gibt die Abweichung in
-// Welteinheiten zurück (Mittel ≈ 0). Auf Steilhängen kräftig, auf Grashängen
-// als flache Felsköpfe. Rauschen nur aus der Position: gleicher Eingang,
-// gleicher Ausgang.
-float crag(vec2 cell, float slope) {
-	// Gebietsweise: manche Hänge glatter Rasen, andere felsdurchsetzt.
-	float region = smoothstep(0.3, 0.7, vnoise(cell / 14.0 + 7.7));
-	float amp = 0.012 * region + 0.11 * smoothstep(0.35, 1.4, slope) * mix(0.55, 1.0, region);
-	vec2 q = cell / 2.2;
-	ivec2 qi = ivec2(floor(q));
-	vec2 qf = fract(q);
-	float d1 = 9.0;
-	float d2 = 9.0;
-	float top = 0.0;
-	for (int y = -1; y <= 1; y++) {
-		for (int x = -1; x <= 1; x++) {
-			ivec2 c = qi + ivec2(x, y);
-			vec2 o = vec2(hash21(c + ivec2(1031, 77)), hash21(c + ivec2(57, 1113)));
-			vec2 r = vec2(float(x), float(y)) + o - qf;
-			float d = dot(r, r);
-			if (d < d1) {
-				d2 = d1;
-				d1 = d;
-				// Block: Grundhöhe plus Kippung über die Fläche.
-				vec2 tilt = vec2(hash21(c + ivec2(9, 31)), hash21(c + ivec2(71, 5))) - 0.5;
-				top = hash21(c + ivec2(313, 919)) + dot(r, tilt) * 1.2;
-			} else if (d < d2) {
-				d2 = d;
-			}
-		}
-	}
-	float edge = sqrt(d2) - sqrt(d1);
-	float groove = 1.0 - smoothstep(0.0, 0.22, edge);
-	// Zweite, feinere Klüftung (½ Maßstab) für gebrochene Kanten.
-	float fine = vnoise(cell * 1.7 + 13.1) - 0.5;
-	return amp * ((top - 0.5) * 1.0 - groove * 0.7 + fine * 0.35 + 0.2);
-}
-
 void main() {
 	ivec2 p = ivec2(gl_GlobalInvocationID.xy);
 	ivec2 size = ivec2(pc.size.xy);
@@ -70,7 +31,12 @@ void main() {
 	}
 	vec2 uv = (vec2(p) + 0.5) / vec2(size);
 	float hs = textureLod(sim_height, uv, 0.0).r;
-	float off = texelFetch(src_height, p, 0).r - hs * pc.size.z;
+	vec2 cell = (vec2(p) + 0.5) / (pc.size.x / pc.region.y) - 0.5;
+	float fine = texelFetch(src_height, p, 0).r;
+	// Felsplatten und -bänder (#341, common.glsl) gehören zur Form: sie
+	// laufen wie die Erosion durch Mittel und Schranke (mean.glsl zählt sie
+	// mit), die Bindung an die Sim bleibt damit unverändert.
+	float off = fine + rock_detail(cell, texelFetch(src_flux, p, 0).a, fine) - hs * pc.size.z;
 	// Erst das Mittel abziehen, dann die Schranke. Umgekehrt (zuerst gebaut)
 	// lag die rohe Abweichung am Steilhang schon weit in der Sättigung: der
 	// Abtrag senkt dort alles gleichmäßig um 30 bis 60 m, und die weiche
@@ -81,23 +47,8 @@ void main() {
 	// (Wellenlänge `steep.w` Zellen) lässt die Form gebietsweise bis auf
 	// `region.x` zurücktreten. Überall gleich stark las das Gelände in der
 	// Totalen als gekämmt.
-	vec2 cell = (vec2(p) + 0.5) / (pc.size.x / pc.region.y) - 0.5;
 	float patch_noise = vnoise(cell / pc.steep.w + 31.7) * 0.65 + vnoise(cell / pc.steep.w * 2.3 + 5.2) * 0.35;
 	off *= mix(pc.region.x, 1.0, smoothstep(0.35, 0.65, patch_noise));
-	// Felsplatten obendrauf (#341), nach der Schranke: sie sind gewollte Form.
-	float sim_slope = texelFetch(src_flux, p, 0).a;
-	off += crag(cell, sim_slope);
-	// Felsbänder an Wänden (#341): die Höhe wird je Band (~22 m, gewellt)
-	// zur Bandmitte gezogen. Es entstehen flache Absätze und steile Stufen,
-	// statt dass die Wand als glatter Vorhang mit Runsen hängt.
-	float wall = smoothstep(0.9, 2.4, sim_slope);
-	if (wall > 0.0) {
-		float h = hs * pc.size.z + off;
-		const float band = 0.30;
-		float warp = (vnoise(cell * 0.35 + 3.3) - 0.5) * 0.35 + (vnoise(cell * 1.3 + 8.1) - 0.5) * 0.08;
-		float saw = fract((h + warp) / band) - 0.5;
-		off -= saw * band * 0.95 * wall;
-	}
 	// Schutzmaske und Küstensaum halten die Sim-Höhe (mask.glsl).
 	// Der Küstensaum zusätzlich je Texel: unter ihm ist die Abweichung exakt
 	// null, die Küstenlinie bleibt, wo die Sim sie hat.
