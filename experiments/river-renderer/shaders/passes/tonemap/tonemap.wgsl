@@ -5,7 +5,8 @@
 
 fn s_curve(x: vec3<f32>, contrast: f32) -> vec3<f32> {
     let pivot = 0.46;
-    let low = pivot * pow(x / pivot, vec3<f32>(contrast));
+    // Der Fuß flacher als die Schulter: Schattenhänge behalten Zeichnung.
+    let low = pivot * pow(x / pivot, vec3<f32>(1.0 + (contrast - 1.0) * sw(SW_AGX_TOE)));
     let high = 1.0 - (1.0 - pivot) * pow((1.0 - x) / (1.0 - pivot), vec3<f32>(contrast));
     return select(high, low, x < vec3<f32>(pivot));
 }

@@ -60,9 +60,9 @@ pub const SWITCHES: &[Switch] = &[
     Switch { name: "cloud_wind", default: 0.35, doc: "Zug der Wolken, Einheiten je Sekunde" },
     Switch { name: "cloud_shift", default: 210.0, doc: "Wolkenzug vorspulen (Welteinheiten)" },
     Switch { name: "sky_sh", default: 1.0, doc: "Himmelslicht nach Verdeckung, 0 = freier Himmel überall" },
-    Switch { name: "sky_contrast", default: 1.6, doc: "Exponent auf die Himmelssicht (1 = physikalisch)" },
+    Switch { name: "sky_contrast", default: 1.0, doc: "Exponent auf die Himmelssicht (1 = physikalisch)" },
     Switch { name: "gi_bounce", default: 3.0, doc: "Abpraller im Höhenfeld (Durchgänge), 0 = aus" },
-    Switch { name: "gi_gain", default: 2.0, doc: "Stärke des Abprallers (1 = physikalisch)" },
+    Switch { name: "gi_gain", default: 1.0, doc: "Stärke des Abprallers (1 = physikalisch)" },
     Switch { name: "gi_glint", default: 1.0, doc: "Wasser wirft gespiegelte Sonne an die Hänge" },
     Switch { name: "crown_shadow", default: 1.0, doc: "Schatten der Kronen, Faktor auf ihre Extinktion, 0 = aus" },
     Switch { name: "light_budget", default: 4.0, doc: "Indirektes Licht je Bild (rund ms), 0 = alles in einem Bild" },
@@ -114,8 +114,8 @@ const DISC_STEPS: [f32; 4] = [-1.0, -1.0 / 3.0, 1.0 / 3.0, 1.0];
 /// Vorgaben, einzelne `--set` gelten danach. Ohne Stimmung scheint die Sonne
 /// des Exports.
 pub const MOODS: &[(&str, &[(&str, f32)])] = &[
-    ("abend", &[("sun_elevation", 9.0), ("air_haze", 0.18)]),
-    ("gegenlicht", &[("sun_elevation", 13.0), ("sun_azimuth", 160.0), ("air_ap", 0.3)]),
+    ("abend", &[("sun_elevation", 9.0), ("air_haze", 0.18), ("white_balance", 1.6)]),
+    ("gegenlicht", &[("sun_elevation", 13.0), ("sun_azimuth", 160.0), ("air_ap", 0.3), ("white_balance", 1.2)]),
     (
         "morgendunst",
         &[
@@ -126,6 +126,7 @@ pub const MOODS: &[(&str, &[(&str, f32)])] = &[
             ("air_mist", 1.8),
             ("air_mist_lie", 0.8),
             ("cloud_banks", 1.6),
+            ("white_balance", 1.2),
         ],
     ),
 ];

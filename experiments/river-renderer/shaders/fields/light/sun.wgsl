@@ -3,6 +3,7 @@
 // Höhen auf der Sonnenscheibe zugleich. x ↦ max(a, x − c) ist unter
 // Verkettung abgeschlossen, die ganze Zeile also ein paralleler Präfix-Scan.
 #import "common/light_fields.wgsl"
+#import "fields/light/hull.wgsl"
 
 @group(3) @binding(0) var sun_out: texture_storage_2d<rgba32float, write>;
 @group(3) @binding(1) var sun_src: texture_2d<f32>;
@@ -29,7 +30,7 @@ fn caster(texel: vec2<u32>, size: f32) -> f32 {
     if (any(uv < vec2<f32>(0.0)) || any(uv > vec2<f32>(1.0))) {
         return FLOOR;
     }
-    return surface_height_lod(xz, 0.5);
+    return hull_height(xz, 0.5);
 }
 
 @compute @workgroup_size(256)

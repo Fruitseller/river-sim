@@ -2,22 +2,24 @@
 //! Himmelslicht und Luftperspektive. Rust rechnet damit die Sonnenfarbe der
 //! Frame-Uniforms, WGSL bekommt dieselben Zahlen als `generated/atmosphere.wgsl`.
 //!
-//! Längen in km, Koeffizienten je km, Farbkanäle ≈ 630/545/455 nm.
-//! Rayleigh und Ozon nach Hillaire 2020. Der Dunst (Mie) ist spektral: ein
+//! Längen in km, Koeffizienten je km, Kanäle lineares sRGB. Rayleigh und Ozon
+//! sind WIRKSAME Werte für die breiten sRGB-Bänder, spektral angepasst mit
+//! `scripts/sky_coefficients.py`; die üblichen Einzelwellenlängen (Hillaire
+//! 2020) machen Horizont und Abendsonne lila. Der Dunst (Mie) ist spektral: ein
 //! klarer, warmer Tag hat eine optische Dicke von 0,1–0,2 bei 550 nm und
 //! nimmt mit λ^−1,3 ab (Ångström). Daraus, nicht aus einer Farbkonstanten,
-//! kommt die warme Sonne: bei 26° Höhe bleibt vom weißen Sonnenlicht ≈ (1 : 0,8 : 0,55).
+//! kommt die warme Sonne: bei 26° Höhe bleibt vom weißen Sonnenlicht ≈ (1 : 0,9 : 0,65).
 
 use glam::Vec3;
 
 pub const GROUND_KM: f32 = 6360.0;
 pub const TOP_KM: f32 = 6460.0;
-pub const RAYLEIGH: Vec3 = Vec3::new(5.802e-3, 13.558e-3, 33.1e-3);
+pub const RAYLEIGH: Vec3 = Vec3::new(6.21e-3, 12.66e-3, 29.83e-3);
 pub const RAYLEIGH_KM: f32 = 8.0;
-pub const OZONE: Vec3 = Vec3::new(0.650e-3, 1.881e-3, 0.085e-3);
+pub const OZONE: Vec3 = Vec3::new(2.86e-3, 1.48e-3, 0.015e-3);
 pub const HAZE_KM: f32 = 1.5;
 /// Extinktion des Dunsts relativ zu 550 nm.
-pub const HAZE_TINT: Vec3 = Vec3::new(0.84, 1.01, 1.28);
+pub const HAZE_TINT: Vec3 = Vec3::new(0.87, 1.0, 1.24);
 /// Einfachstreu-Albedo des Dunsts.
 pub const HAZE_ALBEDO: f32 = 0.94;
 pub const HAZE_G: f32 = 0.78;
@@ -84,7 +86,10 @@ mod tests {
         let dusk = sun_transmittance(4f32.to_radians().sin(), 0.15);
         assert!(ratio(noon) > 0.75, "{noon}");
         assert!(day.x > day.y && day.y > day.z, "{day}");
-        assert!((0.45..0.7).contains(&ratio(day)), "{day}");
-        assert!(ratio(dusk) < 0.15 && dusk.x < 0.5 * day.x, "{dusk}");
+        assert!((0.5..0.75).contains(&ratio(day)), "{day}");
+        assert!(ratio(dusk) < 0.25 && dusk.x < 0.6 * day.x, "{dusk}");
+        // Kein Magenta bei tiefer Sonne: Grün liegt über dem Mittel von Rot und Blau.
+        let evening = sun_transmittance(12f32.to_radians().sin(), 0.15);
+        assert!(evening.y > 0.5 * (evening.x + evening.z), "{evening}");
     }
 }

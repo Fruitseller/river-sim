@@ -358,7 +358,19 @@ fn sun_glint(world: vec3<f32>, n: vec3<f32>, v: vec3<f32>, slope2: f32) -> vec3<
 // das Höhenfeld (hierarchisch über die Maxima), am Treffer die Abstrahlung
 // aus dem Lichtfeld, sonst der Himmel. `spread` = Öffnung des Strahls (rad,
 // 0 = Spiegel) wählt die Mip-Stufe des Treffers.
+// Bewegtes Wasser (`spread` > 0,05) mittelt senkrecht über den Kegel, sonst stünde eine
+// Felswand als Fläche mit harter Kante im Fluss.
 fn scene_radiance(origin: vec3<f32>, dir: vec3<f32>, spread: f32) -> vec3<f32> {
+    let mid = scene_ray(origin, dir, spread);
+    if (spread <= 0.05) {
+        return mid;
+    }
+    let up = normalize(dir + vec3<f32>(0.0, 0.9 * spread, 0.0));
+    let low = normalize(vec3<f32>(dir.x, max(dir.y - 0.9 * spread, 0.02), dir.z));
+    return 0.4 * mid + 0.3 * scene_ray(origin, up, spread) + 0.3 * scene_ray(origin, low, spread);
+}
+
+fn scene_ray(origin: vec3<f32>, dir: vec3<f32>, spread: f32) -> vec3<f32> {
     let sky = sky_radiance(vec3<f32>(dir.x, max(dir.y, 0.004), dir.z));
     let t = trace_surface(origin, dir, 160.0);
     if (t < 0.0) {

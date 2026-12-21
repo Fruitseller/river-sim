@@ -4,6 +4,7 @@
 // höchsten Winkel steigt, ist sichtbar und belegt genau dieses Intervall.
 #import "common/light.wgsl"
 #import "common/channel.wgsl"
+#import "fields/light/hull.wgsl"
 #import "fields/light/sky_table.wgsl"
 
 @group(3) @binding(0) var rad_out: texture_storage_2d<rgba16float, write>;
@@ -104,7 +105,7 @@ fn cs_gather(@builtin(global_invocation_id) invocation: vec3<u32>) {
     let id = invocation + vec3<u32>(0u, strip.x, 0u);
     let xz = xz_of(id.xy, f32(textureDimensions(out_r).x));
     let sea = frame.grid.w;
-    let y0 = max(surface_height_lod(xz, 1.5), sea) + 0.02;
+    let y0 = max(hull_height(xz, 1.5), sea) + 0.02;
     let n = surface_normal_lod(xz, 1.5);
     let texel = surface_texel();
     let rad_scale = surface_texel() / (frame.field_rect.w / f32(textureDimensions(field_rad).x));
@@ -119,7 +120,7 @@ fn cs_gather(@builtin(global_invocation_id) invocation: vec3<u32>) {
         for (var k = 0; k < 24 && d < 80.0; k++) {
             let q = xz + e * d;
             let lod = max(log2(0.35 * d / texel), 0.0);
-            let h = max(surface_height_lod(q, lod), sea);
+            let h = max(hull_height(q, lod), sea);
             let el = atan2(h - y0, d);
             if (el > top + 1e-4) {
                 let uv = sim_uv(q);

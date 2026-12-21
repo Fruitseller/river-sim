@@ -2,6 +2,7 @@
 // Höhenfeld (hängen nicht an der Sonne), daraus mit den Himmels-Integralen
 // die SH L1 des sichtbaren Himmels (hängt nur an Sonne und Dunst).
 #import "common/light_fields.wgsl"
+#import "fields/light/hull.wgsl"
 #import "fields/light/sky_table.wgsl"
 
 @group(3) @binding(0) var horizon_out: texture_storage_2d<rgba32uint, write>;
@@ -22,7 +23,7 @@ fn cs_horizon(@builtin(global_invocation_id) invocation: vec3<u32>) {
     let id = invocation + vec3<u32>(0u, strip.x, 0u);
     let xz = texel_xz(id.xy, f32(textureDimensions(horizon_out).x));
     let sea = frame.grid.w;
-    let y0 = max(surface_height_lod(xz, 1.0), sea) + 0.01;
+    let y0 = max(hull_height(xz, 1.0), sea) + 0.01;
     let texel = surface_texel();
     var packed = vec4<u32>(0u);
     for (var a = 0; a < SKY_AZIMUTHS; a++) {
@@ -35,7 +36,7 @@ fn cs_horizon(@builtin(global_invocation_id) invocation: vec3<u32>) {
         for (var k = 0; k < 26 && d < 80.0; k++) {
             let q = xz + e * d;
             let lod = max(log2(0.35 * d / texel), 0.0);
-            let h = max(surface_height_lod(q, lod), sea);
+            let h = max(hull_height(q, lod), sea);
             top = max(top, (h - y0) / d);
             d *= 1.36;
         }
