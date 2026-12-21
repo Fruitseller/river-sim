@@ -3,6 +3,7 @@
 // nach Höhe übereinander, nicht linear gemischt.
 #import "fields/relief/fields.wgsl"
 #import "fields/relief/shore.wgsl"
+#import "common/meadow_tone.wgsl"
 
 const SCAN_ROCK_BEDDED: i32 = 0;
 const SCAN_ROCK_JOINTED: i32 = 1;
@@ -182,13 +183,10 @@ fn meadow(g: GroundPoint, maps: vec4<f32>, surf: vec4<f32>, cov: vec4<f32>) -> L
     let grad = smooth_grad(xz);
     let sunny = -dot(grad, normalize(frame.sun_dir.xz)) / (0.45 + length(grad));
     let hollow = clamp((0.5 - maps.b) * 1.2, -0.5, 0.5);
-    let wet = clamp(0.16 + 0.30 * smoothstep(0.2, 1.1, rain) + 0.55 * maps.r + hollow + 0.30 * cov.a - 0.42 * sunny
+    let wet = clamp(0.16 + 0.30 * smoothstep(0.2, 1.1, rain) + 0.55 * maps.r + hollow - 0.42 * sunny
                     + 0.7 * (broad - 0.5) + 0.45 * (patchy - 0.5), 0.0, 1.0);
     let alpine = smoothstep(0.32, 0.55, high);
-    let dry = vec3<f32>(0.148, 0.148, 0.060);
-    let mid = vec3<f32>(0.100, 0.128, 0.040);
-    let lush = vec3<f32>(0.044, 0.082, 0.024);
-    var c = mix(mix(dry, mid, smoothstep(0.08, 0.42, wet)), lush, smoothstep(0.42, 0.90, wet));
+    var c = meadow_tone(wet);
     c = mix(c, vec3<f32>(0.118, 0.120, 0.056), 0.6 * alpine);
     // Lawinenstriche: helle Grasbahnen in steilen Runsen unter Fels.
     let chute = smoothstep(0.38, 0.60, maps.r) * smoothstep(0.55, 1.0, g.slope) * smoothstep(0.16, 0.30, high);
@@ -246,9 +244,9 @@ fn forest_floor(g: GroundPoint, meadow_: Layer) -> Layer {
 fn rock_tone(p: vec3<f32>, site: RockSite, bed_id: f32) -> vec3<f32> {
     let bend = cloud(p.xz * 0.45 + p.y * 0.35, 0.45) - 0.5;
     let prov = site.province + 0.9 * bend;
-    let marl = mix(vec3<f32>(0.098, 0.088, 0.080), vec3<f32>(0.172, 0.148, 0.124), bed_id);
-    let lime = mix(vec3<f32>(0.205, 0.180, 0.146), vec3<f32>(0.330, 0.300, 0.250), bed_id);
-    let granite = mix(vec3<f32>(0.165, 0.162, 0.162), vec3<f32>(0.250, 0.240, 0.232), bed_id);
+    let marl = mix(vec3<f32>(0.088, 0.079, 0.072), vec3<f32>(0.150, 0.130, 0.110), bed_id);
+    let lime = mix(vec3<f32>(0.148, 0.130, 0.106), vec3<f32>(0.245, 0.222, 0.186), bed_id);
+    let granite = mix(vec3<f32>(0.138, 0.135, 0.135), vec3<f32>(0.210, 0.202, 0.195), bed_id);
     var c = mix(marl, lime, smoothstep(-0.52, -0.34, prov));
     c = mix(c, granite, smoothstep(0.16, 0.34, prov));
     // Eisen an wenigen Stellen, Verwitterungsrinde bläulich-grau.
@@ -401,7 +399,7 @@ fn ground_material(g_in: GroundPoint) -> Material {
     if (g.slope > 0.5) {
         let warm = 1.0 - smoothstep(0.42, 0.62, g.base.y / frame.world.x);
         let hold = g.n.y + 0.14 * (cloud(xz * 9.0 + g.base.y * 2.0, 9.0) - 0.5) + 0.06 * (g.facet - 0.5);
-        let ledge = smoothstep(0.72, 0.80, hold) * warm * smoothstep(0.30, 0.50, cloud(xz * 5.0 + g.base.y, 5.0) + 0.18);
+        let ledge = smoothstep(0.72, 0.80, hold) * warm * smoothstep(0.42, 0.58, cloud(xz * 5.0 + g.base.y, 5.0) + 0.12);
         let face = (1.0 - smoothstep(0.58, 0.68, hold)) * smoothstep(0.7, 1.2, g.slope) * (1.0 - shore.cut) * step(frame.grid.w, g.world.y);
         bare_rock = max(bare_rock * (1.0 - 0.95 * ledge), face);
     }

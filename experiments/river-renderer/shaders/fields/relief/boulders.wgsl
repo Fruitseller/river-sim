@@ -223,10 +223,11 @@ fn cs_place_piles(@builtin(global_invocation_id) id: vec3<u32>) {
         } else {
             // Kies auf der Bank, am dichtesten am Bankkopf.
             mesh = LITHOS_BAR;
-            size = mix(0.5, 1.2, u.x) * flow.w;
+            // Steine in der Größe des Kieses ringsum, nicht als Fremdkörper darauf.
+            size = mix(0.28, 0.60, u.x) * flow.w;
             dir = along;
             round_ = 1.0;
-            chance = mix(0.15, 0.55, c.riffle) * (1.0 - smoothstep(0.5, 0.9, bar_position(c, flow.w))) * smoothstep(0.0, -0.3, c.side);
+            chance = mix(0.35, 0.85, c.riffle) * (1.0 - smoothstep(0.5, 0.9, bar_position(c, flow.w))) * smoothstep(0.0, -0.3, c.side);
         }
     } else if (over_sea < 0.14) {
         level = frame.grid.w;
@@ -247,12 +248,12 @@ fn cs_place_piles(@builtin(global_invocation_id) id: vec3<u32>) {
         let maps = textureSampleLevel(f_maps, samp_linear, uv, 0.0);
         chance = 0.7 * smoothstep(0.32, 0.55, maps.r) * smoothstep(0.12, 0.25, slope) * smoothstep(0.2, 0.7, wall);
     }
-    if (h.z >= chance || size < 0.09) {
+    if (h.z >= chance || size < 0.06) {
         return;
     }
     let site = rock_site(xz);
-    let n = normalize(vec3<f32>(-grad.x, 1.6, -grad.y));
-    let pos = vec3<f32>(xz.x, surface_height(xz), xz.y) + textureSampleLevel(i_disp, samp_linear, sim_uv(xz), 0.0).xyz - n * (0.02 * size);
+    let n = normalize(vec3<f32>(-grad.x, 1.1, -grad.y));
+    let pos = vec3<f32>(xz.x, surface_height(xz), xz.y) + textureSampleLevel(i_disp, samp_linear, sim_uv(xz), 0.0).xyz;
     let tone = mix(rock_tone(pos, site, 0.35 + 0.4 * h.y) * 0.85, vec3<f32>(0.255, 0.240, 0.212), 0.7 * round_);
     put(Boulder(pos, size, pack2x16snorm(octa_encode(n)), (mesh + u32(u.z * 2.999)) | heading(dir), pack_tone(tone), level));
 }

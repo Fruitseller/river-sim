@@ -5,6 +5,7 @@
 // Ringe mit doppeltem Abstand und größeren, lockereren Flecken. An den Grenzen
 // schrumpfen sie auf 0; der äußerste geht in die Bodenfarbe über (tree.wgsl).
 #import "passes/vegetation/species.wgsl"
+#import "common/meadow_tone.wgsl"
 
 @group(3) @binding(0) var site_tex: texture_2d<f32>;
 @group(3) @binding(1) var ground_tex: texture_2d<f32>;
@@ -72,9 +73,8 @@ fn community(xz: vec2<f32>, s: vec4<f32>, moist: f32, shade: f32, water: f32, v:
 // passes/terrain/material.wgsl. Büschel gehen am Fuß und in der Ferne darin auf.
 fn soil_color(xz: vec2<f32>, moist: f32, stature: f32, shade: f32) -> vec3<f32> {
     let wet = clamp(moist * 0.85 + (veg_fbm(xz * 0.9, 167u) - 0.5) * 0.5, 0.0, 1.0);
-    var c = mix(vec3<f32>(0.152, 0.142, 0.062), vec3<f32>(0.090, 0.118, 0.037), smoothstep(0.05, 0.45, wet));
-    c = mix(c, vec3<f32>(0.046, 0.084, 0.024), smoothstep(0.45, 0.95, wet));
-    c = mix(c, vec3<f32>(0.135, 0.122, 0.055), 0.55 * smoothstep(0.85, 0.55, stature));
+    var c = meadow_tone(wet);
+    c = mix(c, vec3<f32>(0.118, 0.120, 0.056), 0.55 * smoothstep(0.85, 0.55, stature));
     return mix(c, vec3<f32>(0.056, 0.057, 0.024), shade);
 }
 
