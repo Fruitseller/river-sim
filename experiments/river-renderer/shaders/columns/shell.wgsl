@@ -10,6 +10,7 @@
 @bind var shell: texture_2d<f32>;    // half², Verschiebungsweite A (Welt), 0 = kein Fels
 @bind var geo: texture_2d<f32>;      // Schichtebene, Provinz, Sediment, Temperatur
 @bind var noise3: texture_3d<f32>;
+@bind var joints: texture_2d<f32>;   // Kluftnetz im Grundriss
 
 fn bed_h(uv: vec2f, lod: f32) -> f32 { return textureSampleLevel(bed, lin, uv, lod).x; }
 fn shell_a(uv: vec2f) -> f32 { return textureSampleLevel(shell, lin, uv, 0.0).x; }
@@ -23,28 +24,36 @@ fn strata_coord(p: vec3f, bed0: f32) -> f32 { return (p.y - bed0) / (0.06 * W.hs
 
 fn hash1(i: i32, s: u32) -> f32 { return f32(pcg(bitcast<u32>(i) * 2u + s * 7919u + 1u) >> 8u) / 16777216.0; }
 
-// Lagenfolge: je Lage ein Vorsprung, unten scharf unterschnitten, oben abgeschrägt.
-fn bench(u: f32, s: u32) -> f32 {
+// Eine Lagenfolge: jede Lage hat ihren Vorsprung und ihr EIGENES Kluftnetz,
+// deshalb stehen die Blöcke versetzt wie Mauerwerk. Unterkante scharf
+// unterschnitten, Oberkante abgeschrägt.
+fn course(u: f32, xz: vec2f, s: u32, freq: f32, fw: f32, fine: bool) -> f32 {
     let i = i32(floor(u));
     let f = u - floor(u);
-    let a = hash1(i, s); let b = hash1(i + 1, s);
-    return mix(a - 0.30 * f * a, b, smoothstep(0.90, 1.0, f)) * 2.0 - 1.0;
+    let hard = hash1(i, s);
+    let o = vec2f(hash1(i, s + 20u), hash1(i, s + 40u));
+    let k = freq / 16.0;
+    let j4 = textureSampleLevel(joints, rep, xz * k + o, log2(max(fw * k * 1024.0, 1e-3)));
+    let j = select(j4.xy, j4.zw, fine);
+    let crack = 1.0 - smoothstep(0.0, 0.14, j.x);
+    let own = 1.5 * (hard - 0.5) + 0.75 * (j.y - 0.5) - 0.55 * crack - 0.35 * sq(f);
+    // Bankfuge: zurückgewitterte Naht zur nächsten Lage.
+    let seam = smoothstep(0.0, 0.06, f) * smoothstep(1.0, 0.93, f);
+    return own - 0.5 * (1.0 - seam);
 }
 
 // Verschiebung in −1…1.
 fn rock_disp(p: vec3f, bed0: f32, fw: f32) -> f32 {
     let w = n3(p, 0.62, fw);
-    let q = strata_coord(p, bed0) + 0.30 * (w.x - 0.5);
+    let q = strata_coord(p, bed0) + 0.22 * (w.x - 0.5);
     let k1 = 1.0 - smoothstep(0.12, 0.35, fw);
     let k2 = 1.0 - smoothstep(0.03, 0.10, fw);
-    // Klüfte stehen senkrecht: Zellrauschen, in y gestreckt und verbogen.
-    let j = n3((p + 0.12 * (w.xwx - 0.5)) * vec3f(1.0, 0.16, 1.0), 2.1, fw);
-    let block = (j.y - 0.42) * 0.8;
-    let crack = 1.0 - smoothstep(0.0, 0.13, j.z);
-    // Nicht jede Wand ist gebankt: massige Partien dazwischen.
-    let massive = smoothstep(0.42, 0.62, w.w);
-    var d = mix(0.62, 0.22, massive) * bench(q * 2.7, 3u) * k1 + mix(0.24, 0.10, massive) * bench(q * 10.3 + 0.5 * (j.x - 0.5), 5u) * k2;
-    d += 1.1 * (w.x - 0.5) - block - 0.35 * crack * k2 + 0.40 * (j.w - 0.5) * k2;
+    let j = n3(p, 3.7, fw);
+    // Massige Partien neben gebankten.
+    let massive = smoothstep(0.45, 0.62, w.w);
+    var d = mix(0.75, 0.40, massive) * k1 * course(q * 2.6, p.xz + 0.10 * (w.xw - 0.5), 3u, 2.6, fw, false);
+    if (k2 > 0.0) { d += mix(0.34, 0.16, massive) * k2 * course(q * 9.7, p.xz, 5u, 2.9, fw, true); }
+    d += 1.2 * (w.x - 0.5) + 0.40 * (j.x - 0.5) * k1 + 0.22 * (j.w - 0.5) * k2;
     return clamp(d, -1.0, 1.0);
 }
 

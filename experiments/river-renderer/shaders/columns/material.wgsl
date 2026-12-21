@@ -31,9 +31,9 @@ fn rock_color(p: vec3f, uv: vec2f, fw: f32, g: vec4f, hard: f32) -> vec3f {
     let k = fw / 1.44;
     let band = textureSampleLevel(noise2, rep, vec2f(q * 0.55, 0.13), log2(max(k * 0.55 * 1024.0, 1e-3))).x;
     let fine = textureSampleLevel(noise2, rep, vec2f(q * 2.9, 0.61), log2(max(k * 2.9 * 1024.0, 1e-3))).x;
-    let lime = vec3f(0.33, 0.305, 0.265);
-    let sandst = vec3f(0.335, 0.245, 0.170);
-    let slate = vec3f(0.165, 0.162, 0.160);
+    let lime = vec3f(0.275, 0.258, 0.228);
+    let sandst = vec3f(0.300, 0.222, 0.158);
+    let slate = vec3f(0.140, 0.140, 0.142);
     var c = mix(sandst, lime, smoothstep(0.35, 0.65, band + 0.3 * g.y));
     c = mix(c, slate, smoothstep(0.56, 0.74, fine + 0.25 * (0.5 - hard)) * 0.75);
     // Verwitterung: Laufspuren senkrecht, Flecken, Flechten.
@@ -59,6 +59,7 @@ fn material(p: vec3f, uv: vec2f, lod: f32, n: vec3f) -> Mat {
     let a = n2(p.xz, 0.55, fw);
     let m = n2(p.xz + 7.3, 2.6, fw);
     let f = n2(p.xz + 3.1, 11.0, fw);
+    let t = n2(p.xz * 1.07 + 1.7, 23.0, fw);
     let slope = sqrt(max(1.0 - n.y * n.y, 0.0)) / max(n.y, 0.05);
     // Mulde (+) oder Rücken (−) auf der Skala der Rinnen.
     let hollow = (bed_h(uv, max(lod, 0.0) + 3.0) - p.y) / (W.d * 8.0);
@@ -72,7 +73,10 @@ fn material(p: vec3f, uv: vec2f, lod: f32, n: vec3f) -> Mat {
     let heath = vec3f(0.110, 0.088, 0.050);
     var grass = mix(dry, lush, smoothstep(0.18, 0.72, moist + 0.35 * (m.x - 0.5)));
     grass = mix(grass, heath, alpine * smoothstep(0.35, 0.65, m.x + 0.25 * a.w) * 0.85);
-    grass *= mix(0.72, 1.28, f.x) * mix(0.85, 1.15, m.z);
+    // Horste und Büschel: dunkle Kerne mit hellem Rand, darunter feines Korn.
+    let tuft = smoothstep(0.10, 0.62, t.y);
+    grass *= mix(0.80, 1.20, f.x) * mix(0.58, 1.22, tuft) * mix(0.80, 1.20, f.z);
+    grass = mix(grass, lush * 0.55, smoothstep(0.60, 0.78, f.w + 0.4 * (moist - 0.4)) * 0.55);
     let soil = vec3f(0.135, 0.098, 0.062) * mix(0.8, 1.2, f.z);
     let floor_ = vec3f(0.040, 0.034, 0.017) * mix(0.7, 1.4, f.x);
     var c = mix(grass, soil, smoothstep(0.52, 0.25, s.x * 1.3 + 0.35 * m.x + b.y * 0.4) * 0.8);
@@ -92,9 +96,9 @@ fn material(p: vec3f, uv: vec2f, lod: f32, n: vec3f) -> Mat {
     // Kiesbank und Flussbett, Strand.
     let river = smoothstep(0.02, 0.18, ra.z);
     let gravel_w = river * smoothstep(0.24, 0.02, shore + 0.12 * (m.x - 0.5) - 0.18 * ra.w) * (1.0 - 0.7 * rock);
-    var gravel = mix(vec3f(0.30, 0.275, 0.235), vec3f(0.42, 0.40, 0.36), f.y);
+    var gravel = mix(vec3f(0.225, 0.208, 0.180), vec3f(0.345, 0.330, 0.300), f.y);
     gravel *= mix(0.62, 1.30, f.z) * mix(0.8, 1.2, m.x);
-    gravel = mix(gravel, vec3f(0.36, 0.31, 0.22), smoothstep(0.5, 0.7, m.w) * 0.6);
+    gravel = mix(gravel, vec3f(0.30, 0.255, 0.185), smoothstep(0.5, 0.7, m.w) * 0.6);
     c = mix(c, gravel, gravel_w);
     let above = p.y - max(wl, -50.0);
     let sea_near = smoothstep(0.30, 0.05, p.y - W.sea) * step(slope, 0.9);
@@ -117,7 +121,9 @@ fn material(p: vec3f, uv: vec2f, lod: f32, n: vec3f) -> Mat {
     // Nasser Saum über dem Spiegel und alles darunter.
     var wet = 0.0;
     if (wl > -50.0) { wet = 1.0 - smoothstep(0.004, 0.035, above + 0.02 * (m.x - 0.5)); }
-    c *= mix(1.0, 0.52, wet);
+    c *= mix(1.0, 0.50, wet);
+    // Unter Wasser Algenbelag, je tiefer desto dichter.
+    if (wl > -50.0) { c = mix(c, vec3f(0.060, 0.064, 0.036), smoothstep(-0.01, -0.12, above) * (1.0 - sea_near) * 0.6); }
     rough = mix(rough, 0.35, wet * 0.8);
 
     // Rinnen dunkler und feuchter, Rücken ausgeblichen.
@@ -130,10 +136,11 @@ fn material(p: vec3f, uv: vec2f, lod: f32, n: vec3f) -> Mat {
     o.snow = snow;
     o.wet = wet;
     // Kleinrelief: Steigung des feinen Rauschens.
-    let e = max(fw, 0.012);
-    let amp = mix(0.010, 0.022, max(rock, scree)) * (1.0 - 0.7 * snow) * (1.0 - 0.6 * sand_w);
-    let fx = n2(p.xz + 3.1 + vec2f(e, 0.0), 11.0, fw);
-    let fz = n2(p.xz + 3.1 + vec2f(0.0, e), 11.0, fw);
-    o.bump = vec3f(f.x - fx.x + 0.5 * (f.z - fx.z), 0.0, f.x - fz.x + 0.5 * (f.z - fz.z)) * amp / e * 4.0;
+    let e = max(0.5 * fw, 0.005);
+    let amp = mix(0.0075, 0.012, max(rock, scree)) * (1.0 - 0.7 * snow) * (1.0 - 0.6 * sand_w);
+    let tx = n2((p.xz + vec2f(e, 0.0)) * 1.07 + 1.7, 23.0, fw);
+    let tz = n2((p.xz + vec2f(0.0, e)) * 1.07 + 1.7, 23.0, fw);
+    // Höhe des Büschels = Umkehrung des Zellabstands.
+    o.bump = vec3f(tx.y - t.y + t.x - tx.x, 0.0, tz.y - t.y + t.x - tz.x) * amp / e * smoothstep(0.08, 0.02, fw);
     return o;
 }

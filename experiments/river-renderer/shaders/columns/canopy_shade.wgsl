@@ -33,7 +33,7 @@ fn canopy(ro: vec3f, rd: vec3f, tmin: f32, tmax: f32, cone: f32, jit: f32) -> Le
         var g = grove(c.c, ro, inv, c.ta, c.tb, w.res);
         if (g.n == 0) { continue; }
         let fw = cone * c.ta;
-        let lod = clamp(log2(max(fw / 0.0038, 1.0)), 0.0, 4.0);
+        let lod = clamp(log2(max(fw / 0.0060, 1.0)), 0.0, 4.0);
         let ds = max(0.0085, 0.55 * fw);
         let n = clamp(i32(ceil((g.hi - g.lo) / ds)), 1, 24);
         let h = (g.hi - g.lo) / f32(n);

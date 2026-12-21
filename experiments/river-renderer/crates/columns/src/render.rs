@@ -22,6 +22,7 @@ pub const SHADERS: &[&str] = &[
     "bake_light.wgsl",
     "primary.wgsl",
     "shade.wgsl",
+    "reference.wgsl",
     "post.wgsl",
     "debug.wgsl",
 ];
@@ -200,6 +201,7 @@ impl Renderer {
         tex("albedo", [ATLAS; 2], Fmt::Rgba16Float, 8, None);
         tex("skymap", [1024, 512], Fmt::Rgba16Float, 8, None);
         tex("noise2", [1024; 2], Fmt::Rgba8Unorm, 11, None);
+        tex("joints", [1024; 2], Fmt::Rgba8Unorm, 11, None);
         tex("slots", [SLOTS; 2], Fmt::Rgba32Float, 1, None);
         tex("canpyr", [SLOTS; 2], Fmt::R32Float, mips(SLOTS), None);
         tex("cangnd", fine, Fmt::R8Unorm, 1, None);
@@ -341,6 +343,8 @@ impl Renderer {
         let mut enc = self.gpu.device.create_command_encoder(&Default::default());
         self.run(&mut enc, "noise2_bake", &[], groups([1024; 2]));
         self.mip_chain(&mut enc, "noise2_mip", "out_noise2", "noise2");
+        self.run(&mut enc, "joints_bake", &[], groups([1024; 2]));
+        self.mip_chain(&mut enc, "joints_mip", "out_joints", "joints");
         self.run(&mut enc, "noise3_bake", &[], [32; 3]);
         let t = &self.res.tex["noise3"];
         for m in 1..t.mips.len() {
@@ -465,8 +469,23 @@ impl Renderer {
         self.res.tex.insert("state".into(), cur.expect("drei Stufen"));
     }
 
+    /// Vergisst die Mittelung (Kamera- oder Moduswechsel).
+    pub fn restart(&mut self) {
+        self.prev = None;
+        self.frame = 0;
+    }
+
     /// Ein Bild, eingereicht, nicht abgewartet.
     pub fn frame(&mut self, cam: &Camera, time: f32) {
+        self.draw(cam, time, false);
+    }
+
+    /// Eine Probe je Pixel der Referenz, gemittelt mit den vorigen.
+    pub fn reference(&mut self, cam: &Camera) {
+        self.draw(cam, 0.0, true);
+    }
+
+    fn draw(&mut self, cam: &Camera, time: f32, reference: bool) {
         let aspect = self.size[0] as f32 / self.size[1] as f32;
         let th = (cam.fov_y * 0.5).tan();
         let vp = cam.view_proj(aspect);
@@ -489,12 +508,18 @@ impl Renderer {
         self.gpu.queue.write_buffer(&self.res.buf["F"], 0, bytemuck::bytes_of(&u));
         let mut enc = self.gpu.device.create_command_encoder(&Default::default());
         let g = groups(self.size);
-        self.run(&mut enc, "primary", &[], g);
+        if !reference {
+            self.run(&mut enc, "primary", &[], g);
+        }
         if self.params.get("debug") > 0.0 {
             self.run(&mut enc, "debug_view", &[], g);
         } else {
-            self.run(&mut enc, "canopy_view", &[], g);
-            self.run(&mut enc, "shade", &[], g);
+            if reference {
+                self.run(&mut enc, "reference", &[], g);
+            } else {
+                self.run(&mut enc, "canopy_view", &[], g);
+                self.run(&mut enc, "shade", &[], g);
+            }
             self.run(&mut enc, "accumulate", &[], g);
             let next = self.res.tex.remove("next").expect("next");
             let old = self.res.tex.insert("acc".into(), next).expect("acc");
@@ -512,6 +537,18 @@ impl Renderer {
     /// sRGB-Bild (RGBA8) des letzten Bilds.
     pub fn image(&self) -> Vec<u8> {
         self.gpu.read(&self.res.tex["ldr"])
+    }
+
+    /// Gemittelte lineare Strahldichte (RGB) des laufenden Bilds.
+    pub fn radiance(&self) -> Vec<[f32; 3]> {
+        let raw: Vec<f32> = bytemuck::pod_collect_to_vec(&self.gpu.read(&self.res.tex["acc"]));
+        raw.as_chunks::<4>().0.iter().map(|p| [0, 1, 2].map(|k| p[k] / p[3].max(1e-6))).collect()
+    }
+
+    /// Schicht je Pixel des letzten Bilds (`BED`, `WATER`, `ROCK`, `LEAF`).
+    pub fn layers(&self) -> Vec<u8> {
+        let raw: Vec<f32> = bytemuck::pod_collect_to_vec(&self.gpu.read(&self.res.tex["ghit"]));
+        raw.as_chunks::<4>().0.iter().map(|p| p[1] as u8).collect()
     }
 
     /// Iterationen je Primärstrahl des letzten Bilds.

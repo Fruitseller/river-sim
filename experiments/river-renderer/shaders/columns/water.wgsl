@@ -61,14 +61,20 @@ fn water_body(p: vec3f, uv: vec2f, fw: f32) -> Body {
     if (!still) { flow = normalize(ra.xy); }
     let rough = select(0.25 + 0.55 * rb.x + 0.9 * rb.y, 0.10, still);
     let rw = river_waves(p.xz, flow, 1.0 + 2.0 * rb.z, fw);
-    b.waves.slope = mix(rw.slope * rough * $river_wave, sw.slope * calm, k);
+    // Kehrwasser und Quellungen: lange, in Fließrichtung gezogene Beulen.
+    let ax = vec2f(dot(p.xz, flow) * 0.45 - F.time * 0.03, dot(p.xz, vec2f(-flow.y, flow.x)));
+    let be = 0.012;
+    let b0 = n2(ax, 3.4, fw).x;
+    let bulge = vec2f(n2(ax + vec2f(be, 0.0), 3.4, fw).x - b0, n2(ax + vec2f(0.0, be), 3.4, fw).x - b0) / be * 0.018 * (0.4 + rough);
+    let bw = bulge.x * 0.45 * flow + bulge.y * vec2f(-flow.y, flow.x);
+    b.waves.slope = mix(rw.slope * rough * $river_wave + bw, sw.slope * calm, k);
     b.waves.var_ = mix(rw.var_ * sq(rough * $river_wave), sw.var_ * calm * calm, k);
 
     let turbid = select(sat(hy.w) , 0.0, outside);
-    let river_sigma = vec3f(7.5, 2.3, 2.7);
+    let river_sigma = vec3f(6.5, 2.7, 2.6);
     let sea_sigma = vec3f(4.6, 0.95, 0.72);
     b.sigma = mix(river_sigma, sea_sigma, k) * $water_sigma + turbid * vec3f(4.0, 3.5, 5.5);
-    b.color = mix(vec3f(0.010, 0.060, 0.058), vec3f(0.004, 0.030, 0.052), k);
+    b.color = mix(vec3f(0.020, 0.054, 0.056), vec3f(0.004, 0.028, 0.050), k);
     b.color = mix(b.color, vec3f(0.11, 0.15, 0.10), turbid * 0.7);
 
     // Schaum: Schnellen im Fluss, Brandungssaum an der Küste.
@@ -88,12 +94,20 @@ fn water_body(p: vec3f, uv: vec2f, fw: f32) -> Body {
 
 fn fresnel(c: f32) -> f32 { return 0.02 + 0.98 * pow(1.0 - c, 5.0); }
 
+// Mittlerer Fresnel-Anteil einer rauen Fläche (Bruneton, Neyret, Holzschuch 2010).
+fn fresnel_rough(c: f32, variance: f32) -> f32 {
+    let s = sqrt(max(variance, 0.0));
+    return 0.02 + 0.98 * pow(1.0 - c, 5.0 * exp(-2.69 * s)) / (1.0 + 22.7 * pow(s, 1.5));
+}
+
+// Kaustik nur im Flachen: weite, weiche Maschen, die mit der Tiefe zerlaufen.
 fn caustic(p: vec3f, depth: f32, fw: f32) -> f32 {
     let q = p.xz + W.sun.xz * depth;
-    let a = n2(q + F.time * 0.01, 5.0, fw).y;
-    let b = n2(q * 1.31 - F.time * 0.013, 5.0, fw).y;
-    let c = pow(sat(1.35 - 1.6 * abs(a - b) - 0.35), 4.0);
-    return mix(1.0, 1.0 + $caustic * (2.2 * c - 0.45), smoothstep(0.01, 0.08, depth) * smoothstep(0.9, 0.25, depth));
+    let blur = fw + 0.10 * depth;
+    let a = n2(q + F.time * 0.01, 8.0, blur).y;
+    let b = n2(q * 1.31 - F.time * 0.013 + 4.7, 8.0, blur).y;
+    let c = pow(sat(1.0 - 1.5 * abs(a - b)), 6.0);
+    return 1.0 + $caustic * (2.6 * c - 0.75) * smoothstep(0.005, 0.04, depth) * smoothstep(0.30, 0.08, depth);
 }
 
 fn reflected(p: vec3f, r: vec3f, spread: f32) -> vec3f {
@@ -114,7 +128,7 @@ fn shade_water(p: vec3f, rd: vec3f, t: f32) -> vec3f {
     let b = water_body(p, uv, fw);
     let n = normalize(vec3f(-b.waves.slope.x, 1.0, -b.waves.slope.y));
     let c = max(dot(n, v), 0.03);
-    let fr = fresnel(c) / (1.0 + 8.0 * b.waves.var_);
+    let fr = fresnel_rough(c, b.waves.var_);
     let outside = any(abs(uv - 0.5) > vec2f(0.4999));
     let vis = select(sun_terrain(p) * textureSampleLevel(cangnd, lin, uv, 0.0).x, 1.0, outside);
     let e_sky = select(irradiance(uv, vec3f(0.0, 1.0, 0.0)), sky(vec3f(0.0, 1.0, 0.0), 6.0) * PI, outside);

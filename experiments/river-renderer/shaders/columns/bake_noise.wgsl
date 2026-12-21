@@ -3,6 +3,7 @@
 
 @bind var out_noise2: texture_storage_2d<rgba8unorm, write>;
 @bind var out_noise3: texture_storage_3d<rgba8unorm, write>;
+@bind var out_joints: texture_storage_2d<rgba8unorm, write>;
 @bind var src: texture_2d<f32>;
 @bind var src3: texture_3d<f32>;
 
@@ -58,6 +59,32 @@ fn noise3_bake(@builtin(global_invocation_id) g: vec3u) {
     let p = (vec3f(g) + 0.5) / vec3f(textureDimensions(out_noise3));
     let w = worley(p * 6.0, 6, 21u);
     textureStore(out_noise3, g, vec4f(fbm3(p * 4.0, 4, 5, 20u) * 0.9 + 0.5, w.x, w.y - w.x, fbm3(p * 16.0, 16, 3, 30u) * 0.9 + 0.5));
+}
+
+// Kluftnetz im Grundriss: r Abstand zur Kluft, g Zufallswert je Block; ba feiner.
+fn block_cells(p: vec2f, per: i32, s: u32) -> vec2f {
+    let i = vec2i(floor(p)); let f = fract(p);
+    var d = vec2f(9.0); var id = 0.0;
+    for (var y = -1; y <= 1; y++) { for (var x = -1; x <= 1; x++) {
+        let o = vec2i(x, y);
+        let h = h3(vec3i(i + o, 0), per, s);
+        // Kantennorm zwischen Raute und Quadrat: eckige Blöcke statt Waben.
+        let r = abs(vec2f(o) + 0.15 + 0.7 * h.xy - f);
+        let q = max(r.x, r.y) + 0.35 * min(r.x, r.y);
+        if (q < d.x) { d = vec2f(q, d.x); id = h.z; } else if (q < d.y) { d.y = q; }
+    } }
+    return vec2f(sat((d.y - d.x) * 1.6), id);
+}
+@compute @workgroup_size(8, 8)
+fn joints_bake(@builtin(global_invocation_id) g: vec3u) {
+    let uv = (vec2f(g.xy) + 0.5) / vec2f(textureDimensions(out_joints));
+    textureStore(out_joints, g.xy, vec4f(block_cells(uv * 16.0, 16, 51u), block_cells(uv * 48.0, 48, 52u)));
+}
+@compute @workgroup_size(8, 8)
+fn joints_mip(@builtin(global_invocation_id) g: vec3u) {
+    let c = vec2i(g.xy) * 2;
+    let v = textureLoad(src, c, 0) + textureLoad(src, c + vec2i(1, 0), 0) + textureLoad(src, c + vec2i(0, 1), 0) + textureLoad(src, c + vec2i(1, 1), 0);
+    textureStore(out_joints, g.xy, v * 0.25);
 }
 
 @compute @workgroup_size(8, 8)

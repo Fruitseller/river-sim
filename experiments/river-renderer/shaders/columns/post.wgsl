@@ -12,7 +12,7 @@ fn accumulate(@builtin(global_invocation_id) g: vec3u) {
     var c = textureLoad(hdr, g.xy, 0);
     if (any(c.rgb != c.rgb)) { c = vec4f(1.0, 0.0, 1.0, 1.0); }
     // Gewichtung nach Karis: helle Einzelwerte sollen Kanten nicht ausfransen.
-    let w = 1.0 / (1.0 + lum(c.rgb));
+    let w = select(1.0, 1.0 / (1.0 + lum(c.rgb)), $karis > 0.0);
     var a = vec4f(c.rgb * w, w);
     if (F.history > 0.0) { a += textureLoad(acc, g.xy, 0); }
     textureStore(out_next, g.xy, a);
@@ -36,12 +36,24 @@ fn agx(v: vec3f) -> vec3f {
     return i * x;   // Ergebnis steht schon in sRGB-Gamma
 }
 
+fn shown(c: vec2i) -> vec3f {
+    let q = clamp(c, vec2i(0), vec2i(F.size) - 1);
+    let a = textureLoad(acc, q, 0);
+    return agx(a.rgb / max(a.w, 1e-6) * exp2($exposure));
+}
+
 @compute @workgroup_size(8, 8)
 fn present(@builtin(global_invocation_id) g: vec3u) {
     if (any(vec2f(g.xy) >= F.size)) { return; }
-    let a = textureLoad(acc, g.xy, 0);
-    var c = a.rgb / max(a.w, 1e-6) * exp2($exposure);
-    c = agx(c);
+    let p = vec2i(g.xy);
+    var c = shown(p);
+    if ($sharpen > 0.0) {
+        // Schärfen, auf die Spanne der Nachbarn begrenzt: keine Säume.
+        let n = shown(p + vec2i(0, -1)); let s = shown(p + vec2i(0, 1));
+        let e = shown(p + vec2i(1, 0)); let w = shown(p + vec2i(-1, 0));
+        let lo = min(c, min(min(n, s), min(e, w))); let hi = max(c, max(max(n, s), max(e, w)));
+        c = clamp(c + (c - 0.25 * (n + s + e + w)) * $sharpen, lo - 0.02, hi + 0.02);
+    }
     let d = (ign(vec2f(g.xy), 0u) - 0.5) / 255.0;
     textureStore(out_ldr, g.xy, vec4f(sat3(c + d), 1.0));
 }

@@ -20,7 +20,8 @@ use crate::render::{Camera, Renderer};
 const USAGE: &str = "\
 rc shot  <export> --out bild.png [--size BxH] [--frames N]
 rc bench <export> [--size BxH] [--frames N]
-Allgemein: --set name=wert (mehrfach), --shaders <ordner>, --checked 1 (wgpu-Prüfungen im Shader)";
+rc reference <export> --out ordner/ [--spp N] [--size BxH]   Pfadverfolger, Atlasbild, Differenz, Fehlermaß
+Allgemein: --cam x,y,z,zx,zy,zz (Auge, Ziel statt Export-Kamera), --set name=wert (mehrfach), --shaders <ordner>, --checked 1 (wgpu-Prüfungen im Shader)";
 
 struct Args {
     positional: Vec<String>,
@@ -70,6 +71,7 @@ fn main() -> anyhow::Result<()> {
     match cmd.as_str() {
         "shot" => shot(&args),
         "bench" => bench(&args),
+        "reference" => reference(&args),
         _ => bail!("unbekannter Befehl `{cmd}`\n{USAGE}"),
     }
 }
@@ -100,7 +102,13 @@ fn open(args: &Args, default_size: Option<[u32; 2]>) -> anyhow::Result<(Renderer
         t.elapsed().as_secs_f32(),
         r.res.bytes() as f64 / 1e6
     );
-    Ok((r, Camera::from_scene(&scene.manifest.camera)))
+    let mut cam = Camera::from_scene(&scene.manifest.camera);
+    if let Some(v) = args.opt("cam") {
+        let v: Vec<f32> = v.split(',').map(str::parse).collect::<Result<_, _>>().context("--cam x,y,z,zx,zy,zz")?;
+        anyhow::ensure!(v.len() == 6, "--cam braucht sechs Zahlen: Auge und Ziel");
+        cam = Camera::look_at([v[0], v[1], v[2]].into(), [v[3], v[4], v[5]].into(), cam.fov_y);
+    }
+    Ok((r, cam))
 }
 
 fn save(path: &Path, size: [u32; 2], rgba: Vec<u8>) -> anyhow::Result<()> {
@@ -122,6 +130,86 @@ fn shot(args: &Args) -> anyhow::Result<()> {
     }
     save(&out, r.size, r.image())?;
     println!("{}", out.display());
+    Ok(())
+}
+
+/// Atlasbild gegen Pfadverfolger bei gleicher Kamera: Bilder, Differenz und
+/// Luminanzfehler je Schicht.
+fn reference(args: &Args) -> anyhow::Result<()> {
+    let dir = PathBuf::from(args.opt("out").context("--out fehlt")?);
+    let (mut r, cam) = open(args, None)?;
+    r.params.set("karis=0")?;
+    for _ in 0..32 {
+        r.frame(&cam, 0.0);
+    }
+    let atlas = r.radiance();
+    save(&dir.join("atlas.png"), r.size, r.image())?;
+    r.restart();
+    let spp = args.num("spp", 256u32)?;
+    let t = Instant::now();
+    for k in 0..spp {
+        r.reference(&cam);
+        if k % 8 == 7 {
+            r.gpu.wait();
+        }
+    }
+    r.gpu.wait();
+    println!("Referenz: {spp} Proben in {:.1} s", t.elapsed().as_secs_f32());
+    let truth = r.radiance();
+    save(&dir.join("referenz.png"), r.size, r.image())?;
+    let layers = r.layers();
+    let lum = |c: &[f32; 3]| 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+    // Restrauschen der Referenz mitteln: Vergleich auf 4×4-Blöcken.
+    let [w, h] = r.size.map(|v| v as usize);
+    const B: usize = 4;
+    let mut diff = vec![0u8; w * h * 4];
+    let mut sums = [[0.0f64; 4]; 6];
+    for by in 0..h / B {
+        for bx in 0..w / B {
+            let (mut a, mut t, mut votes) = (0.0, 0.0, [0u32; 5]);
+            for y in 0..B {
+                for x in 0..B {
+                    let k = (by * B + y) * w + bx * B + x;
+                    a += lum(&atlas[k]) / (B * B) as f32;
+                    t += lum(&truth[k]) / (B * B) as f32;
+                    votes[(layers[k] as usize).min(4)] += 1;
+                }
+            }
+            let class = (0..5).max_by_key(|&c| votes[c]).unwrap();
+            for c in [class, 5] {
+                let s = &mut sums[c];
+                s[0] += 1.0;
+                s[1] += (a - t).abs() as f64;
+                s[2] += (a - t) as f64;
+                s[3] += t as f64;
+            }
+            let e = ((a - t) / t.max(1e-3)).clamp(-1.0, 1.0);
+            let c = [
+                128.0 + 127.0 * e.max(0.0) - 100.0 * (-e).max(0.0),
+                128.0 - 110.0 * e.abs(),
+                128.0 + 127.0 * (-e).max(0.0) - 100.0 * e.max(0.0),
+            ];
+            for y in 0..B {
+                for x in 0..B {
+                    let k = ((by * B + y) * w + bx * B + x) * 4;
+                    diff[k..k + 4].copy_from_slice(&[c[0] as u8, c[1] as u8, c[2] as u8, 255]);
+                }
+            }
+        }
+    }
+    save(&dir.join("differenz.png"), r.size, diff)?;
+    println!("{:<8} {:>8} {:>10} {:>10}", "Schicht", "Anteil", "|Fehler|", "Versatz");
+    for (c, name) in ["Himmel", "Boden", "Wasser", "Fels", "Laub", "Bild"].iter().enumerate() {
+        let s = sums[c];
+        if s[0] > 0.0 {
+            println!(
+                "{name:<8} {:>7.1}% {:>9.1}% {:>+9.1}%",
+                100.0 * s[0] / sums[5][0],
+                100.0 * s[1] / s[3],
+                100.0 * s[2] / s[3]
+            );
+        }
+    }
     Ok(())
 }
 

@@ -21,7 +21,10 @@ fn shade_bed(p: vec3f, rd: vec3f, footprint: f32, depth: f32, sigma: vec3f, rock
     } else { ng = bed_normal(uv, lod); }
     let m = material(p, uv, lod, ng);
     let n = normalize(ng + m.bump * select(1.0, 0.4, rocky));
-    var e_sun = shade * sun_e() * max(dot(n, W.sun), 0.0) * sun_terrain(p) * textureSampleLevel(cangnd, lin, uv, 0.0).x;
+    // Eine zurückspringende Lage liegt UNTER der Betthöhe ihrer Säule; die
+    // Lichtsäule gilt erst dort, wo der Sonnenstrahl die Schale verlassen hat.
+    let q = select(p, p + W.sun * 0.35, rocky);
+    var e_sun = shade * sun_e() * max(dot(n, W.sun), 0.0) * sun_terrain(q) * textureSampleLevel(cangnd, lin, uv, 0.0).x;
     // An Wänden liegt der (x, z)-Atlas zu dicht; dort liest das Luftgitter.
     let steep = smoothstep(0.62, 0.38, ng.y);
     var e_sky = ao * mix(irradiance(uv, n), irradiance_air(p + ng * 0.25, n), steep) * textureSampleLevel(cansky, lin, uv, 0.0).x;

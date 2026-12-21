@@ -216,10 +216,11 @@ impl World {
     }
 }
 
-/// Anteil der Bandbreite, der unter Wasser liegt: am Gleithang (Anteil 1)
-/// taucht die Kiesbank weit in das Band hinein auf.
+/// Wo im Querprofil des Korridors die Tiefe null wird, als Anteil der
+/// Bandbreite: außen 0,875, am Gleithang weit innen (dort liegt die Kiesbank).
+/// Aus den Profilen der Exporte abgelesen.
 fn shore_share(inner: f32) -> f32 {
-    0.92 - 0.50 * inner.clamp(0.0, 1.0)
+    0.875 - 0.87 * inner.clamp(0.0, 1.0)
 }
 
 /// Sammelt überlappende Läufe: tiefstes Bett, mittlerer Spiegel.
