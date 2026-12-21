@@ -422,7 +422,7 @@ fn amortized_light_converges_without_jumps() {
 #[test]
 fn local_exposure_opens_shadows_only() {
     let run = |set: &str| {
-        let sets = ["clouds=0", "cloud_banks=0", "sun_elevation=12", "white_world=0.2", "local_lights=0", set];
+        let sets = ["clouds=0", "cloud_banks=0", "sun_elevation=12", "white_world=0.2", set];
         let mut t = rig("lokal", &sets)?;
         let camera = t.camera;
         let mut l: Vec<u32> = t
@@ -437,7 +437,7 @@ fn local_exposure_opens_shadows_only() {
         let tenth = l.len() / 10;
         Some((mean(&l[..tenth]), mean(&l[l.len() - tenth..])))
     };
-    let Some((dark, bright)) = run("local_shadows=0.28") else { return };
+    let Some((dark, bright)) = run("local_shadows=0.4") else { return };
     let (dark_off, bright_off) = run("local_shadows=0").unwrap();
     assert!(dark > dark_off + 1.0, "Schatten {dark} gegen {dark_off}");
     assert!((bright - bright_off).abs() < 4.0, "Licht {bright} gegen {bright_off}");

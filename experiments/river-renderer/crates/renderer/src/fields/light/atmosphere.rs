@@ -17,16 +17,16 @@ pub const TOP_KM: f32 = 6460.0;
 pub const RAYLEIGH: Vec3 = Vec3::new(6.21e-3, 12.66e-3, 29.83e-3);
 pub const RAYLEIGH_KM: f32 = 8.0;
 pub const OZONE: Vec3 = Vec3::new(2.86e-3, 1.48e-3, 0.015e-3);
-pub const HAZE_KM: f32 = 1.5;
+pub const HAZE_KM: f32 = 1.0;
 /// Extinktion des Dunsts relativ zu 550 nm.
 pub const HAZE_TINT: Vec3 = Vec3::new(0.87, 1.0, 1.24);
 /// Dasselbe für feinen Dunst (Ångström-Exponent 1,9) der bodennahen Schicht.
 pub const FINE_TINT: Vec3 = Vec3::new(0.82, 1.0, 1.37);
-/// Einfachstreu-Albedo des Dunsts.
-pub const HAZE_ALBEDO: f32 = 0.94;
+/// Einfachstreu-Albedo des Dunsts: Seesalz verschluckt fast nichts (Festland-Dunst 0,9).
+pub const HAZE_ALBEDO: f32 = 0.985;
 pub const HAZE_G: f32 = 0.78;
 /// Anteil des Dunsts, der gleichmäßig in alle Richtungen streut.
-pub const HAZE_SIDE: f32 = 0.2;
+pub const HAZE_SIDE: f32 = 0.4;
 /// Bestrahlungsstärke der Sonne über der Atmosphäre, geteilt durch π
 /// (mit der Albedo multipliziert ergibt sie eine Leuchtdichte).
 pub const SUN_E: f32 = 5.0;

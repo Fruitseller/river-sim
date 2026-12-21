@@ -110,7 +110,7 @@ fn vs_main(in: VsIn, @builtin(instance_index) index: u32) -> VsOut {
     o.world = world;
     o.pos = veg_view_proj() * vec4<f32>(world, 1.0);
     ao = mix(1.0, ao, sw(SW_VEG_AO));
-    // Übergang, bis der Licht-Pass `surface_ao` liest (README § Vegetation).
+    // Himmelslicht dämpft der Licht-Pass (`surface_ao`); in die Albedo nur zum Vergleich.
     o.color_ao = vec4<f32>(albedo * select(1.0, ao, sw_on(SW_VEG_AO_BAKED)), ao);
     o.sway = wind.now - wind.before;
     o.id = (inst.extra >> 24u) | (mesh << 8u) | select(0u, 1u << 24u, leaf) | select(0u, 2u << 24u, ground);

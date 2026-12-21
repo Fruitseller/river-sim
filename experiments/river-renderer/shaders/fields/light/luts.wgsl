@@ -7,7 +7,7 @@
 @group(3) @binding(1) var<storage, read_write> sky_table: array<vec4<f32>>;
 @group(3) @binding(2) var<storage, read_write> globals_out: LightGlobals;
 
-const GROUND_ALBEDO = vec3<f32>(0.03, 0.05, 0.07);   // offenes Meer
+const GROUND_ALBEDO = vec3<f32>(0.08, 0.10, 0.12);   // offenes Meer: Spiegelung, Gischt und Wasserkörper
 
 @compute @workgroup_size(8, 8)
 fn cs_transmittance(@builtin(global_invocation_id) id: vec3<u32>) {
@@ -108,7 +108,11 @@ fn cs_sky(@builtin(global_invocation_id) id: vec3<u32>) {
     let cos_vs = mu * sun_mu + cos(p.y) * sqrt(max(1.0 - sun_mu * sun_mu, 0.0)) * p.x;
     // Beobachter 300 m über dem Meer.
     let m = march(0.3, mu, sun_mu, cos_vs, 64, false);
-    textureStore(lut_out, id.xy, vec4<f32>(m.light * ATM_SUN_E * PI, 1.0));
+    // Der klare Himmel wird bis zum Horizont heller (CIE-Klarhimmel: 0° rund 2 % über
+    // 4,5°). Die richtungslose Mehrfachstreuung verliert dort in der dichten Luft
+    // gegen ihn einige Prozent, der Horizont stünde als graues Band.
+    let horizon = 1.0 + 0.18 * exp(-abs(p.y) / 0.03);
+    textureStore(lut_out, id.xy, vec4<f32>(m.light * ATM_SUN_E * PI * horizon, 1.0));
 }
 
 // Je Azimut (eine Workgroup) die Himmels-SH von der Horizonthöhe bis zum

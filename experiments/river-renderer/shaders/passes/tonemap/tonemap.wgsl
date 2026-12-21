@@ -5,15 +5,13 @@
 
 @group(3) @binding(0) var local_base: texture_2d<f32>;    // a, b (s. local.wgsl)
 
-// Lokale Belichtung: eine Fläche, die unter bzw. über mittlerem Grau liegt, wird als
-// Ganzes um einen Teil ihres Abstands dorthin gerückt. Was auf ihr heller oder dunkler
+// Lokale Belichtung: wo der Berg die Sonne nimmt, wird die Fläche als Ganzes um einen
+// Teil des fehlenden Lichts (Blenden) aufgehellt. Was auf ihr heller oder dunkler
 // ist, behält sein Verhältnis: offene Schatten ohne flaues Bild.
-fn local_exposure(c: vec3<f32>, uv: vec2<f32>, exposed: f32) -> f32 {
+fn local_exposure(c: vec3<f32>, uv: vec2<f32>) -> f32 {
     let k = textureSampleLevel(local_base, samp_linear, uv, 0.0).rg;
     let l = clamp(log2(max(dot(c, vec3<f32>(0.2126, 0.7152, 0.0722)), 1e-5)), -12.0, 6.0);
-    let above = k.x * l + k.y + log2(exposed) + 2.474;     // Blenden über Grau (0,18)
-    let shift = select(-sw(SW_LOCAL_LIGHTS) * above, -sw(SW_LOCAL_SHADOWS) * above, above < 0.0);
-    return exp2(clamp(shift, -2.0, 2.5));
+    return exp2(clamp(-sw(SW_LOCAL_SHADOWS) * (k.x * l + k.y), 0.0, 2.5));
 }
 
 fn s_curve(x: vec3<f32>, contrast: f32) -> vec3<f32> {
@@ -52,7 +50,9 @@ fn agx(color: vec3<f32>, contrast: f32, saturation: f32) -> vec3<f32> {
     let kept = x * (s_curve(vec3<f32>(light), contrast).x / max(light, 1e-4));
     x = mix(s_curve(x, contrast), min(kept, vec3<f32>(1.0)), sw(SW_AGX_HUE));
     let luma = dot(x, vec3<f32>(0.2126, 0.7152, 0.0722));
-    x = luma + (x - luma) * saturation;
+    // Zu den Lichtern hin entsättigt AgX stark: Himmel, fernes Meer und besonnter Fels
+    // würden blass. Dort kommt Farbe zurück, reines Weiß bleibt weiß.
+    x = luma + (x - luma) * (saturation + sw(SW_AGX_LIGHTS) * smoothstep(0.4, 0.85, luma));
     return pow(max(outset * x, vec3<f32>(0.0)), vec3<f32>(2.2));
 }
 
@@ -87,11 +87,10 @@ fn fs_main(in: FullscreenOut) -> @location(0) vec4<f32> {
     if (sw_on(SW_DEBUG_VIEW)) {
         return vec4<f32>(c, 1.0);
     }
-    let e = exposure();
     if (sw_on(SW_TONEMAP)) {
-        c *= local_exposure(c, in.uv, e);
+        c *= local_exposure(c, in.uv);
     }
-    c *= e * light_globals.balance.rgb;
+    c *= exposure() * light_globals.balance.rgb;
     switch (u32(sw(SW_TONEMAP))) {
         case 0u: {}
         case 1u: { c = agx(c, sw(SW_AGX_CONTRAST), sw(SW_AGX_SATURATION)); }

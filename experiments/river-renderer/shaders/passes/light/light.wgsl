@@ -130,7 +130,7 @@ fn fs_main(in: FullscreenOut) -> @location(0) vec4<f32> {
         }
     }
     if (sw_on(SW_SKY_LIGHT)) {
-        let crowns = crown_sky_transmit(point);
+        let crowns = crown_sky_transmit(point) * surface_ao(s);
         let sky = terrain_sky_light(s.world, s.normal) * crowns;
         c += albedo * (sky + terrain_bounce_light(s.world, s.normal) * crowns);
         // Himmelsglanz rauer Flächen: Himmel in Spiegelrichtung, so weit

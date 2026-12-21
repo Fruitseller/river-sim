@@ -147,14 +147,15 @@ Gruppe 1). Bauplan: `research/design-light.md`.
 - **Farbe der Sonne** ist kein Regler: weißes Licht durch die Luft (`air_haze` =
   optische Dicke des Dunsts); `frame.sun_color` ist derselbe Wert auf Meereshöhe. Die
   Koeffizienten der Luft sind spektral für sRGB angepasst (`scripts/sky_coefficients.py`):
-  einzelne Wellenlängen machten Horizont und Abendsonne lila.
+  einzelne Wellenlängen machten Horizont und Abendsonne lila. Der Dunst ist Seesalz: er
+  verschluckt fast nichts, der Horizont ist hell und weißlich, darüber wird es blau.
 - **Verdeckung durch das Gelände** lesen Sonne, Horizonte und Abpraller nur über
   `fields/light/hull.wgsl` (heute das Höhenfeld; dort kommt die Hüllhöhe des verschobenen
   Felses hinein).
 - **Kumuli** (`common/clouds.wgsl`): eine einmal gerechnete Kachel als Abstandsfeld
   (`cloud_shape`, 38 km Periode), alle mit flacher Basis auf EINEM Kondensationsniveau
-  (`cloud_base`). Wo sie stehen, sagt `cloud_bank` (a): sie wachsen über besonnten Hängen
-  und im Lee, schrumpfen über kühlem Tiefland, hohe Gipfel stehen frei (`cloud_clear`
+  (`cloud_base`). Wo sie stehen, sagt `cloud_bank` (a): über der Insel halten sich nur große,
+  am ehesten über besonnten Hängen und im Lee, Gipfel und Tal stehen frei (`cloud_clear`
   skaliert, 0 = gleichmäßig verteilt). Das Feld muss sanft bleiben: ein steiler Verlauf
   schneidet Wolken wie mit dem Messer und zeichnet Kringel.
 - **Hangwolken** (`cloud_bank` r, g): wo der Westwind der Simulation feuchte Luft
@@ -171,12 +172,15 @@ Gruppe 1). Bauplan: `research/design-light.md`.
   Fresnel und Öffnung für `scene_radiance`; `sea_slope2(xz)` die Neigungsvarianz aus dem
   Wind. Ein glatter Spiegel zeigt bei streifendem Blick nur den fahlen Horizont und
   liest sich als Nebelbank (`sea_rough=0`).
-- **Farbe der Kamera:** Weißabgleich in Kelvin (`camera_kelvin`), kein freier Farbton.
+- **Farbe der Kamera:** Weißabgleich in Kelvin (`camera_kelvin`), kein freier Farbton. Ein
+  warmer Abgleich (7000) nimmt Himmel und Meer das Blau; die Wärme soll aus der Sonne kommen.
 - **Belichtung** in zwei Schritten (`passes/tonemap`): global nach dem einfallenden Licht,
-  dann lokal je Fläche (`local_shadows`, `local_lights`; Führungsfilter in 1/8 der
-  Auflösung). Prüfgröße: besonntes Land liegt in der Szene wie in den Zielbildern rund
-  2,6 Blenden über dem Schatten (p80/p15). Werden Schatten schwarz, ist zuerst die
-  Tonkurve verdächtig, nicht das Licht: `--set tonemap=0` zeigt die Szene linear.
+  dann lokal, wo der Berg die Sonne nimmt (`local_shadows`: Anteil der fehlenden Blenden;
+  Führungsfilter in 1/8 der Auflösung). Gemessen wird das LICHT, nicht die Helligkeit im
+  Bild: wer dunkle Flächen aufhellt, macht das tiefe Meer milchig, wer helle abdunkelt,
+  den Himmel grau. Prüfgröße: besonntes Land im Bild wie in den Zielbildern rund 2,5
+  Blenden über dem Schatten (p80/p15). Werden Schatten schwarz, ist zuerst die Tonkurve
+  verdächtig, nicht das Licht: `--set tonemap=0` zeigt die Szene linear.
 - **Bäume:** eine Schattenkarte der echten Bäume, an den Bildausschnitt angepasst
   (`tree_shadow.rs`), dahinter und in der Ferne das Kronenfeld `crown`. Im Laub zählt die
   Dicke hinter der ersten Fläche. `crown_shadow` steuert Schatten auf anderen Flächen,
@@ -194,7 +198,7 @@ Gruppe 1). Bauplan: `research/design-light.md`.
   `sky_light sky_sh sky_contrast gi_bounce gi_gain gi_glint light_budget`, `air_haze
   air_ap air_shafts air_mist air_mist_lie air_layer air_layer_top`, `clouds cloud_* sea_rough`, `crown_shadow crown_self
   tree_shadow tree_shadow_res`, `exposure exposure_adapt camera_kelvin local_shadows
-  local_lights tonemap agx_contrast agx_toe agx_hue agx_saturation`. `white_world=0.12` zeigt nur das Licht.
+  tonemap agx_contrast agx_toe agx_hue agx_saturation agx_lights`. `white_world=0.12` zeigt nur das Licht.
 - Kosten von Stufe 2, seither nicht neu gemessen (M4 Max, 3456×2104, 2026-12-21, zeitweise **unter Fremdlast** durch andere
   `rr`; Mittel in ms je Bild für nah / tal / diorama): Baum-Schattenkarte 1,5 / 1,9 / 0,4,
   Licht-Pass samt Himmel 3,8 / 3,4 / 3,3, Wolken-Marsch 1,9 / 5,1 / 3,2, Schärfen über die
@@ -309,8 +313,8 @@ Welt stehen ortsfest in EINEM Puffer; die Kamera wählt nur aus.
 - **Flags** der Klasse `vegetation`: Bit 0 Laub (durchscheinend), Bit 1 Bodenbewuchs,
   keins = Holz. **Instanz:** Bits 16–23 Himmelslicht durch die eigene Krone, gelesen mit
   `surface_ao(s)`; 0–7 Nummer.
-- **Übergang ao:** `veg_ao_baked=1` legt es zusätzlich in die Albedo, bis `light.wgsl`
-  Himmel und Abpraller mit `surface_ao(s)` malnimmt. Danach Schalter und Zeile löschen.
+- **Eigenverschattung (ao):** `light.wgsl` nimmt Himmel und Abpraller mit `surface_ao(s)`
+  mal, die Sonne nicht. `veg_ao_baked=1` legt sie zum Vergleich zusätzlich in die Albedo.
 - **Wind:** ein Böenfeld, Ausschlag je Art, im Bestand gedämpft; `world_prev` trägt
   dieselbe Verschiebung zur Zeit des Vorbilds. Nicht enthalten: Größenänderung durch
   Kartensymbol und Stufenwechsel bei bewegter Kamera.

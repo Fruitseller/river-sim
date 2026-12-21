@@ -1,31 +1,34 @@
 //! Belichtung und Tonemapping (Stufe `post`, letzter Pass): HDR → Ausgabeziel. Das
 //! Ziel ist immer ein sRGB-Format, die Kodierung macht die Hardware.
 //!
-//! Belichtet wird zweimal: global nach dem einfallenden Licht (Graukarte) und
-//! lokal nach der Grundhelligkeit der Fläche (`local.wgsl`), wie das Auge es
-//! tut. In der Szene liegen Sonne und Schatten rund 2,6 Blenden auseinander, wie
-//! in den Zielbildern; eine globale Kontrastkurve allein machte daraus 4,5.
+//! Belichtet wird zweimal: global nach dem einfallenden Licht (Graukarte) und lokal,
+//! wo der Berg die Sonne nimmt (`local.wgsl`). Maß ist das Licht, nicht die
+//! Helligkeit im Bild: tiefes Meer und dunkler Wald in der Sonne sind keine Schatten
+//! und bleiben dunkel, Himmel und Lichter rührt nichts an. So darf die Kurve
+//! kräftig sein, ohne dass Schattenhänge absaufen.
 
 use crate::frame::{self, FrameCtx, ImageCompute, PassInit, storage_entry, tex_entry};
 use crate::switches::Switch;
 use crate::targets::Targets;
 
 pub const SWITCHES: &[Switch] = &[
-    Switch { name: "exposure", default: 1.75, doc: "Belichtung (Faktor auf den Belichtungsmesser)" },
+    Switch { name: "exposure", default: 1.8, doc: "Belichtung (Faktor auf den Belichtungsmesser)" },
     Switch { name: "exposure_adapt", default: 0.75, doc: "Anpassung an das einfallende Licht: 0 fest, 1 voll" },
     Switch {
-        name: "local_shadows", default: 0.28, doc: "Lokale Belichtung: Anteil, um den Schattenflächen aufhellen"
+        name: "local_shadows",
+        default: 0.4,
+        doc: "Lokale Belichtung: Anteil des fehlenden Lichts, um den Bergschatten aufhellen",
     },
-    Switch { name: "local_lights", default: 0.25, doc: "Lokale Belichtung: Anteil, um den helle Flächen abdunkeln" },
     Switch { name: "tonemap", default: 1.0, doc: "1 AgX, 2 ACES (Narkowicz), 0 nur Begrenzung" },
-    Switch { name: "agx_contrast", default: 1.5, doc: "AgX-Look: Exponent" },
-    Switch { name: "agx_toe", default: 0.4, doc: "Kontrast in den Schatten relativ zu den Lichtern" },
+    Switch { name: "agx_contrast", default: 2.1, doc: "AgX-Look: Exponent" },
+    Switch { name: "agx_toe", default: 0.1, doc: "Kontrast in den Schatten relativ zu den Lichtern" },
     Switch { name: "agx_hue", default: 0.7, doc: "Anteil des Kontrasts, der die Buntheit stehen lässt" },
-    Switch { name: "agx_saturation", default: 1.45, doc: "AgX-Look: Sättigung" },
+    Switch { name: "agx_saturation", default: 1.55, doc: "AgX-Look: Sättigung" },
+    Switch { name: "agx_lights", default: 0.5, doc: "Zusätzliche Sättigung in den Lichtern" },
 ];
 
-const BASE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rg32Float;
-/// Verkleinerung der Grundhelligkeit gegen die Ausgabe.
+const BASE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba32Float;
+/// Verkleinerung der lokalen Belichtung gegen die Ausgabe.
 const BASE_SCALE: u32 = 8;
 
 pub struct TonemapPass {
@@ -94,8 +97,7 @@ impl TonemapPass {
     }
 
     pub fn record(&self, encoder: &mut wgpu::CommandEncoder, ctx: &FrameCtx) {
-        let on = ctx.switches.on("local_shadows") || ctx.switches.on("local_lights");
-        if on && ctx.switches.on("tonemap") && !ctx.switches.on("debug_view") {
+        if ctx.switches.on("local_shadows") && ctx.switches.on("tonemap") && !ctx.switches.on("debug_view") {
             let [down, blur_x, coefficients, blur_y] = &self.steps;
             let [a, b] = &self.base.views;
             // `post` ist gebunden als Quelle, also Gruppe 2 ohne `post`.

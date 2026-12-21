@@ -332,13 +332,18 @@ fn cloud_mirror(origin: vec3<f32>, dir: vec3<f32>, spread: f32, sky: vec3<f32>) 
     }
     // Raues Wasser verwischt sie: der Rand wird so breit wie der Strahl dort.
     let blur = min(spread * at, 60.0);
-    let cover = smoothstep(0.9 + 0.5 * blur, -0.3 - 0.5 * blur, closest) * (1.0 - smoothstep(350.0, 700.0, at))
+    // Das Abstandsfeld endet bei 8: ein breiterer Saum läge als Grauschleier überall.
+    let soft = 0.5 * min(blur, 12.0);
+    let cover = smoothstep(0.9 + soft, -0.3 - soft, closest) * (1.0 - smoothstep(350.0, 700.0, at))
         / (1.0 + 0.05 * blur);
     if (cover <= 0.0) {
         return sky;
     }
     let p = origin + dir * at;
-    let depth = cloud_sun_depth(p + frame.sun_dir.xyz * 0.8) + 0.5;
+    // Das Wasser sieht die Wolken von unten: je steiler, desto mehr graue Unterseite,
+    // hinter der die ganze Wolke zur Sonne liegt.
+    let under = dir.y / (dir.y + 0.4 * length(dir.xz));
+    let depth = cloud_sun_depth(p + frame.sun_dir.xyz * 0.8) + 0.5 + 12.0 * under;
     let mu = dot(dir, frame.sun_dir.xyz);
     let light = sun_light(p.y) * PI * scatter_sun(depth, mu, 0.9) * sw(SW_CLOUD_LIGHT) * 0.8 + sky_average() * 0.8;
     return mix(sky, light, cover);

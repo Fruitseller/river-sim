@@ -53,8 +53,8 @@ pub const SWITCHES: &[Switch] = &[
     Switch { name: "veg_ao", default: 0.9, doc: "Stärke der Kronen-Eigenverschattung (ao, reist in gb_id)" },
     Switch {
         name: "veg_ao_baked",
-        default: 1.0,
-        doc: "Übergang: ao zusätzlich in die Albedo, bis passes/light `surface_ao` liest",
+        default: 0.0,
+        doc: "ao zusätzlich in die Albedo (Vergleich mit dem Stand vor `surface_ao`)",
     },
     Switch { name: "veg_debug", default: 0.0, doc: "Falschfarben mit debug_view=1: 1 Art, 2 Alter" },
 ];

@@ -82,7 +82,8 @@ fn cs_main(@builtin(global_invocation_id) id: vec3<u32>) {
     // Kumuli: +1 löst mittlere Wolken auf, −1 lässt sie wachsen.
     let heat = smoothstep(0.55, 1.15, thermal(xz));
     let near_land = land_at(xz, 8.0);
-    var shrink = mix(0.25, mix(0.7, -0.9, heat), near_land);
+    // Über der Insel hält sich nur, was groß ist: Fetzen lägen als Watte vor dem Tal.
+    var shrink = mix(0.25, mix(1.8, 1.0, heat), near_land);
     // Freie Gipfel, über einen Umkreis von sechs Einheiten gemittelt: ein steiles Feld
     // schnitte die Wolken wie mit dem Messer ab. Ihre Ränder umspielen den Berg.
     var summit = 0.0;
