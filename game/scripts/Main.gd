@@ -902,6 +902,9 @@ func _setup_scene() -> void:
 	terrain_mat.set_shader_parameter("material_enabled", render_quality != "performance")
 	# #341: Landschaftsmaterial, RS_LANDSCAPE=0 zeigt den Stand davor (A/B im selben Build).
 	terrain_mat.set_shader_parameter("landscape_v2", OS.get_environment("RS_LANDSCAPE") != "0")
+	# #341 Fels und Wände: RS_ROCK=0 zeigt Wandbild und Schnee von Entwurf 1
+	# (die Verfeinerung schaltet ihre Gesteinsform selbst, TerrainAmplifier.gd).
+	terrain_mat.set_shader_parameter("rock_v2", OS.get_environment("RS_ROCK") != "0")
 	# #341: Gelände-Stellwerte des Landschaftsentwurfs (scripts/LookPreset.gd).
 	for key in ["look_rock", "look_snow", "look_dry"]:
 		terrain_mat.set_shader_parameter(key, LookPreset.value(key, 0.0))

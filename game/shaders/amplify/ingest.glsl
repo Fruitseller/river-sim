@@ -8,8 +8,8 @@ layout(set = 0, binding = 3, rgba16f) uniform writeonly image2D dst_accum;
 layout(push_constant, std430) uniform Params {
 	vec4 size;    // xy Zielgröße, z Sim-Gitter n, w Überhöhung
 	vec4 flow;    // x Eigenfläche je Texel, y Sim-Zellweite in Welteinheiten
-	vec4 hard_freq;    // Härte-Rauschen: Frequenz je Oktave (1/Zellen)
-	vec4 hard_weight;  // und Gewicht je Oktave (Summe 1)
+	vec4 hard_freq;    // Härte-Rauschen: Frequenz je Oktave (1/Zellen), w Sim-Zellweite
+	vec4 hard_weight;  // und Gewicht je Oktave (Summe 1), w Schwächung an Klüften
 } pc;
 
 void main() {
@@ -45,5 +45,6 @@ void main() {
 	float sim_slope = length(grad) * pc.size.w / pc.flow.y;
 	imageStore(dst_height, p, vec4(h, h, 0.0, 0.0));
 	imageStore(dst_flux, p, vec4(pc.flow.x, 0.0, 0.0, sim_slope));
-	imageStore(dst_accum, p, vec4(0.0, 0.0, 0.0, hardness_at(g, pc.hard_freq.xyz, pc.hard_weight.xyz)));
+	imageStore(dst_accum, p, vec4(0.0, 0.0, 0.0, hardness_at(g, pc.hard_freq.xyz, pc.hard_weight.xyz,
+		vec2(pc.hard_freq.w, pc.hard_weight.w))));
 }

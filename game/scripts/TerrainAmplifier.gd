@@ -90,6 +90,15 @@ var params := {
 	# Entwurf 1; die Entwürfe (scripts/LookPreset.gd) überschreiben
 	# `rock_gain` direkt und alles andere über ihren Schlüssel `amplify`.
 	"rock_gain": 1.0, "rock_ridge": 0.0, "rock_band": 0.0, "rock_band_onset": 0.9,
+	# Gesteinsform (#341, Fels und Wände; common.glsl `rock_geo_form`, Geometrie
+	# in shaders/rock_geology.gdshaderinc): Stärke (0 = Form von Entwurf 1 mit
+	# Bändern nach der Höhe), Stufen der Schichtpakete, Rückversatz der Pfeiler
+	# (Welteinheiten), Gefälle der Sim-Fläche, ab dem die Wand beginnt, und
+	# Schwächung des Gesteins entlang der großen Klüfte (Rinnen folgen ihnen),
+	# Anteil des Abtrags an Wänden (dort trägt die Gesteinsform).
+	# `RS_ROCK=0` stellt alle auf den alten Weg.
+	"geo_gain": 1.0, "geo_step": 0.45, "geo_recess": 0.06, "geo_onset": 0.6,
+	"geo_joint": 0.75, "geo_wall_erosion": 0.55,
 }
 
 ## Höchstens dieser Anteil eines Auftrags in EINEM Bild, auch nach einem
@@ -161,6 +170,9 @@ func setup(grid_n: int, world: float, height_scale: float, sea_level: float,
 	var look: Dictionary = LookPreset.value("amplify", {})
 	for key in look:
 		params[key] = look[key]
+	if OS.get_environment("RS_ROCK") == "0":
+		params["geo_gain"] = 0.0
+		params["geo_joint"] = 0.0
 	n = grid_n
 	world_size = world
 	hscale = height_scale
@@ -168,7 +180,9 @@ func setup(grid_n: int, world: float, height_scale: float, sea_level: float,
 	pond_depth = pond
 	height_code = relief_height_code
 	slope_code = relief_slope_code
-	var common := FileAccess.get_file_as_string(SHADER_DIR + "common.glsl")
+	# Gesteinsgeometrie (#341): dieselbe Datei bindet der Terrain-Shader ein.
+	var common := FileAccess.get_file_as_string("res://shaders/rock_geology.gdshaderinc") + "\n" \
+		+ FileAccess.get_file_as_string(SHADER_DIR + "common.glsl")
 	for name in ["mask", "ingest", "refine", "step", "mean", "mean_solve", "bind", "encode"]:
 		if not _compile(name, name, common, ""):
 			return false
@@ -385,7 +399,7 @@ func _plan() -> Array:
 	plan.append(_pass("mean", "mean_" + tag, n,
 		[_tex(0, fin, _nearest), _tex(1, _sim_height, _linear), _img(2, _mean),
 			_tex(3, _flux[1][last], _nearest)],
-		[n, FACTOR, hscale, 0] + _rock()))
+		[n, FACTOR, hscale, 0] + _rock() + _geo()))
 	plan.append(_pass("mean_solve", "mean_solve", n,
 		[_tex(0, _mean, _nearest), _img(1, _correction)], [n, p["mean_window"], 0, 0]))
 	plan.append(_pass("bind", "bind_" + tag, s2,
@@ -394,7 +408,7 @@ func _plan() -> Array:
 			_tex(6, _flux[1][last], _nearest)],
 		[s2, s2, hscale, sea, p["bound_down"], p["bound_up"], p["strength"], pond_depth]
 			+ [p["strength_steep"], p["steep_lo"], p["steep_hi"], p["region_cells"],
-				p["region_floor"], n, 0, 0] + _rock()))
+				p["region_floor"], n, 0, 0] + _rock() + _geo()))
 	# Ab hier wird das hintere Ausgabe-Ziel beschrieben.
 	var back := 1 - _front if _valid else _front
 	var enc := _pass("encode", "encode_%s_%d" % [tag, back], s2,
@@ -420,10 +434,16 @@ func _rock() -> Array:
 	var p := params
 	return [p["rock_gain"], p["rock_ridge"], p["rock_band"], p["rock_band_onset"]]
 
+## Gesteinsform als zwei vec4 (mean.glsl und bind.glsl, `pc.geo`, `pc.world`).
+func _geo() -> Array:
+	var p := params
+	return [p["geo_gain"], p["geo_step"], p["geo_recess"], p["geo_onset"],
+		world_size / float(n - 1), p["geo_wall_erosion"], 0, 0]
+
 func _hardness() -> Array:
 	var p := params
-	return [1.0 / p["hard_wave_a"], 1.0 / p["hard_wave_b"], 1.0 / p["hard_wave_c"], 0,
-		p["hard_weight_a"], p["hard_weight_b"], p["hard_weight_c"], 0]
+	return [1.0 / p["hard_wave_a"], 1.0 / p["hard_wave_b"], 1.0 / p["hard_wave_c"], world_size / float(n - 1),
+		p["hard_weight_a"], p["hard_weight_b"], p["hard_weight_c"], p["geo_joint"]]
 
 func _step(level: int, i: int, size: int, dx: float, area: float, erode: float,
 		blur: float) -> Dictionary:

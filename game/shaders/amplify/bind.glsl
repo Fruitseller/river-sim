@@ -22,6 +22,8 @@ layout(push_constant, std430) uniform Params {
 	              // Gebiete in Sim-Zellen
 	vec4 region;  // x Stärke in den ruhigen Gebieten (Anteil), y Sim-Gitter n
 	vec4 rock;    // Stellwerte der Felsform (common.glsl, rock_detail)
+	vec4 geo;     // Gesteinsform (common.glsl, rock_geo_form)
+	vec4 world;   // x Sim-Zellweite in Welteinheiten, y Abtrag an Wänden
 } pc;
 
 void main() {
@@ -38,7 +40,10 @@ void main() {
 	// laufen wie die Erosion durch Mittel und Schranke (mean.glsl zählt sie
 	// mit), die Bindung an die Sim bleibt damit unverändert.
 	float crest = pc.rock.y > 0.0 ? sim_crest(sim_height, uv, 1.5 / pc.region.y, pc.size.z) : 0.0;
-	float off = fine + rock_detail(cell, texelFetch(src_flux, p, 0).a, fine, pc.rock, crest) - hs * pc.size.z;
+	float slope = texelFetch(src_flux, p, 0).a;
+	fine = wall_erosion(fine, hs * pc.size.z, slope, pc.geo, pc.world.y);
+	float off = fine + rock_detail(cell, slope, fine, pc.rock, crest,
+		pc.geo, cell * pc.world.x, hs * pc.size.z) - hs * pc.size.z;
 	// Erst das Mittel abziehen, dann die Schranke. Umgekehrt (zuerst gebaut)
 	// lag die rohe Abweichung am Steilhang schon weit in der Sättigung: der
 	// Abtrag senkt dort alles gleichmäßig um 30 bis 60 m, und die weiche
