@@ -80,8 +80,8 @@ fn lie_at(xz: vec2<f32>) -> Lie {
 fn rock_amount(xz: vec2<f32>, y: f32, slope: f32, site: RockSite) -> f32 {
     let s = field(f_surface, sim_uv(xz));
     let hard = strata_hardness(strata_layer(y, site.bed), site.province);
-    let patchy = fbm(xz * 1.7 + 5.1, 3) - 0.5;
-    let outcrop = 0.62 * smoothstep(0.75, 1.9, slope) + 0.30 * hard * smoothstep(0.5, 1.1, slope) + 0.8 * patchy;
+    let patchy = fbm(xz * 1.7 + 5.1, 5) - 0.5;
+    let outcrop = 0.68 * smoothstep(0.65, 1.8, slope) + 0.30 * hard * smoothstep(0.5, 1.1, slope) + 0.9 * patchy;
     // Unter Wasser liegt Sand auf dem Hang.
     let dry = smoothstep(frame.grid.w - 0.5, frame.grid.w - 0.05, y);
     return smoothstep(0.38, 0.62, s.g * 1.1 + outcrop) * smoothstep(0.35, 0.8, slope) * dry;

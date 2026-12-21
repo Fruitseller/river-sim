@@ -228,20 +228,22 @@ fn rock_form(p: vec3<f32>, site: RockSite, soft: f32) -> RockForm {
     r.block_id = jn.y;
 
     // Vorsprung der Bank; Übergang zur Nachbarbank an der Fuge.
-    let contrast = mix(1.0, 0.30, massive);
+    // Entlang der Bank mal scharfe Leiste, mal gerundet und niedrig.
+    let strike = vnoise(p.xz * 0.85 + round(b) * 2.3);
+    let contrast = mix(1.0, 0.30, massive) * mix(0.45, 1.25, strike);
     let near_up = upper - b < b - lower;
     let k2 = select(k - 1.0, k + 1.0, near_up);
     let border = select(lower, upper, near_up);
     let own = bed_ledge(k, site, contrast, block);
     let other = bed_ledge(k2, site, contrast, block);
-    let hw = max(0.11, 0.9 * soft / thick);
+    let hw = max(mix(0.42, 0.10, smoothstep(0.35, 0.75, strike)), 0.9 * soft / thick);
     let t = ramp_d(b, border, hw);   // 0 unter der Fuge, 1 darüber
     let above = select(own, other, near_up);
     let below = select(other, own, near_up);
     d += mix(below, above, t.x);
     g += (above - below) * t.y * b_g;
     // Fuge: Kehle, stückweise offen, zwischen verwachsenen Lagen keine.
-    let bed_fade = 1.0 - smoothstep(0.25, 0.9, soft / thick);
+    let bed_fade = 1.0 - smoothstep(0.08, 0.40, soft / thick);
     let upper_k = max(k, k2);
     let sealed = bed_group(upper_k) != upper_k;
     let gap = smoothstep(0.35, 0.65, vnoise(p.xz * 1.3 + upper_k * 5.7)) * select(1.0, 0.0, sealed);

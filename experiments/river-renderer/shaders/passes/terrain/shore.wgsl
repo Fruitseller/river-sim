@@ -30,7 +30,7 @@ fn shore_at(world: vec3<f32>, xz: vec2<f32>, sand: f32) -> Shore {
     // Saum um Seen.
     s.gravel = max(s.gravel, lake_near * (1.0 - smoothstep(0.03, 0.09, over_lake + 0.05 * ragged)));
     // Unter Wasser: Sand und Kies statt Wiese.
-    s.gravel = max(s.gravel, 1.0 - smoothstep(0.02, 0.12, above + 0.12 * ragged));
+    s.gravel = max(s.gravel, 1.0 - smoothstep(0.0, 0.05, above + 0.07 * ragged));
     // Fluss: am Gleithang eine Bank, Breite nach der Flussbreite; am Prallhang nur
     // ein schmaler Saum. Vom Wasser weg wird das Korn feiner und die Bank grün.
     let bank = field(f_bank, uv);

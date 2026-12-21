@@ -175,8 +175,8 @@ impl Synth {
             let (mut a, mut c) = (0, 0);
             let texel = edge / size as f32;
             // Abtrag je Schritt ∝ Texelweite: jede Stufe schneidet Formen ihrer Größe.
-            let rate = 0.016 * texel / 0.11;
-            let creep = (0.014 * 0.11 / texel).min(0.4);
+            let rate = 0.020 * texel / 0.11;
+            let creep = (0.006 * 0.11 / texel).min(0.3);
             for _ in 0..BLOCKS[(level as usize).min(BLOCKS.len() - 1)] {
                 for _ in 0..BLOCK {
                     b.run(
