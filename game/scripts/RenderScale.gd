@@ -15,7 +15,7 @@ extends RefCounted
 ## Gelände seine Vertices aus Texturen, die im Zeitraffer gleiten, und dafür
 ## kennt Godot keine Bewegungsvektoren: Schlieren wären zu erwarten. Deshalb
 ## räumlich; im Bild geprüft ist Temporal nicht.
-## MSAA bleibt an und wirkt auf der kleineren Auflösung.
+## Die Kantenglättung (SMAA, s. `apply`) wirkt auf der kleineren Auflösung.
 ##
 ## A/B ohne Umbau: `RS_RENDER_SCALE=<0,25…1>` setzt den Faktor,
 ## `RS_SCALING=bilinear|fsr|metalfx` das Verfahren.
@@ -58,6 +58,16 @@ static func apply(vp: Viewport, quality: String) -> void:
 		mode = Viewport.SCALING_3D_MODE_BILINEAR # nativ: kein Hochskalierer
 	vp.scaling_3d_mode = mode
 	vp.scaling_3d_scale = scale
+	# Kantenglättung (#341): SMAA aus project.godot statt MSAA 2×. MSAA
+	# kostete in `nah` 8,5 ms im Mittel und 10,7 ms im p95 (29,1/34,2 gegen
+	# 20,6/23,5 ms, Zeitraffer, 3456×2104, balanced): das dichte Gelände-Netz
+	# hat viele kleine Dreiecke, deren Kanten MSAA mehrfach schattiert, und der
+	# Luft-Pass löst Farbe und Tiefe zusätzlich auf. Im 1:1-Ausschnitt sind
+	# Ufer, Fels und Bäume gleich sauber (docs/look-hillclimb/341-gen/README.md
+	# § Bildzeit-Budget). `RS_AA=msaa` nimmt MSAA 2× zurück (A/B im selben Build).
+	if OS.get_environment("RS_AA") == "msaa":
+		vp.msaa_3d = Viewport.MSAA_2X
+		vp.screen_space_aa = Viewport.SCREEN_SPACE_AA_DISABLED
 
 const MODE_NAMES := {
 	Viewport.SCALING_3D_MODE_BILINEAR: "bilinear",
