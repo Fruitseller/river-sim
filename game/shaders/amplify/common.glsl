@@ -202,6 +202,17 @@ float rock_geo_form(vec2 xz, float slope, float hs, vec4 geo) {
 	return (step_ - recess * min(slope, 2.6)) * wall * geo.x;
 }
 
+// Härte des Schichtpakets an (xz, Höhe der Sim-Fläche `hs`), 0…1, über die
+// Paketgrenze stetig (dieselbe Rampe wie die Stufe in rock_geo_form): als
+// Sprung zöge sie entlang jeder Paketgrenze eine Kante durch die Felsform,
+// die mit der Sim-Höhe wanderte (crag_form.glsl).
+float geo_member_hardness(vec2 xz, float hs) {
+	float m = geo_strata(xz, hs) * GEO_BED / GEO_MEMBER;
+	float mi = floor(m);
+	float t = smoothstep(0.72, 1.0, m - mi);
+	return mix(geo_hash(vec2(mi, 41.0)), geo_hash(vec2(mi + 1.0, 41.0)), t);
+}
+
 // Abtrag der Verfeinerung an Wänden gedämpft (#341): sie legte dort einen
 // gleichmäßigen Kamm aus Runsen über die Wand. `ero` Anteil an Wänden.
 float wall_erosion(float fine, float hs, float slope, vec4 geo, float ero) {

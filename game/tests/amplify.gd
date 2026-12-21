@@ -160,10 +160,10 @@ func _check_amplifier() -> void:
 	amp.submit(h.to_byte_array(), filled, protect, true)
 	var nudged := amp.read_cell_lift()
 	# Auch am feinen Feld: die Zeilen ganz außerhalb der Reichweite sind
-	# Byte für Byte dieselben (RG16F, vier Bytes je Texel).
+	# Byte für Byte dieselben (RGBA16F, acht Bytes je Texel).
 	var nudged_fine := amp.read_raw("offset")
 	var fine_n := n * TerrainAmplifier.FACTOR
-	var row_bytes := fine_n * 4
+	var row_bytes := fine_n * 8
 	var top := (cz - radius - REACH_CELLS) * TerrainAmplifier.FACTOR * row_bytes
 	var bottom := (cz + radius + REACH_CELLS + 1) * TerrainAmplifier.FACTOR * row_bytes
 	_check(top > 0 and bottom < nudged_fine.size()
@@ -226,17 +226,20 @@ func _check_amplifier() -> void:
 	amp.free_resources()
 
 ## Bindungsregeln am fertigen Stand, an den FEINEN Texeln. `fine` ist die
-## Abweichung (RG16F: r Welteinheiten, g Maske), `lift` das kodierte
-## Zellmittel (n²).
+## Abweichung (RGBA16F: r Welteinheiten, g Maske, b davon Felsform), `lift`
+## das kodierte Zellmittel (n²).
 func _check_binding(n: int, h: PackedFloat32Array, filled: PackedFloat32Array,
 		protect: PackedByteArray, pond: float, lift: PackedFloat32Array,
 		fine: PackedByteArray, params: Dictionary, code: float) -> void:
-	var down: float = params["bound_down"]
-	var up: float = params["bound_up"]
+	# Schranke: die weiche des Geländes plus der Deckel der Felsform (#341,
+	# bind.glsl: an Wänden ein waagrechter Versatz, als Höhe größer).
+	var crag: float = params["crag_bound"] if params["crag_gain"] > 0.0 else 0.0
+	var down: float = params["bound_down"] + crag
+	var up: float = params["bound_up"] + crag
 	var k_fine: int = TerrainAmplifier.FACTOR
 	var fine_n := n * k_fine
-	var img := Image.create_from_data(fine_n, fine_n, false, Image.FORMAT_RGH, fine)
-	img.convert(Image.FORMAT_RGF)
+	var img := Image.create_from_data(fine_n, fine_n, false, Image.FORMAT_RGBAH, fine)
+	img.convert(Image.FORMAT_RGBAF)
 	var off := img.get_data().to_float32_array()
 	# Schranke: jedes dritte Texel des ganzen Felds, und keine NaN.
 	var lo := 0.0
@@ -249,7 +252,7 @@ func _check_binding(n: int, h: PackedFloat32Array, filled: PackedFloat32Array,
 			broken += 1
 		lo = minf(lo, v)
 		hi = maxf(hi, v)
-		k += 2 * 3
+		k += 4 * 3
 	print("AMPLIFY: Abweichung %.4f … %.4f Welteinheiten (Schranke −%.2f … +%.2f)" % [lo, hi, down, up])
 	_check(broken == 0, "Keine NaN in der Fläche (%d)" % broken)
 	_check(lo >= -down - 1e-3 and hi <= up + 1e-3, "Die Abweichung bleibt in der Schranke")
@@ -281,7 +284,7 @@ func _check_binding(n: int, h: PackedFloat32Array, filled: PackedFloat32Array,
 				var cell_abs := 0.0
 				for b in k_fine:
 					for a in k_fine:
-						var v: float = off[((j * k_fine + b) * fine_n + i * k_fine + a) * 2]
+						var v: float = off[((j * k_fine + b) * fine_n + i * k_fine + a) * 4]
 						cell_hi = maxf(cell_hi, v)
 						cell_abs = maxf(cell_abs, absf(v))
 				if is_protect:
@@ -305,7 +308,7 @@ func _check_binding(n: int, h: PackedFloat32Array, filled: PackedFloat32Array,
 	# Kein großräumiges Abweichen: über alles freie Land gemittelt null.
 	var mean := sum / maxf(float(free), 1.0)
 	print("AMPLIFY: Mittel über %d freie Zellen %.5f Welteinheiten" % [free, mean])
-	_check(free > n and absf(mean) <= 0.01 * down, "Über das freie Land gemittelt bleibt die Sim-Höhe (%.5f)" % mean)
+	_check(free > n and absf(mean) <= 0.01 * float(params["bound_down"]), "Über das freie Land gemittelt bleibt die Sim-Höhe (%.5f)" % mean)
 
 ## 1 für Landzellen, in deren Umkreis `margin` weder Schutzmaske noch Küste
 ## noch stehendes Wasser liegt (dort wirkt die Verfeinerung voll), sonst 0.

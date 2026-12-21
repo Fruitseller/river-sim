@@ -25,6 +25,9 @@ const float GEO_MEMBER = 0.85;
 // Kluftabstand in der Aufsicht (≈ 38 m) und Pfeilerabstand der Pakete (≈ 90 m).
 const float GEO_JOINT = 0.38;
 const float GEO_PILLAR = 0.9;
+// Hauptklüfte (≈ 240 m): an ihnen wittern die großen Rinnen einer Wand aus
+// (Felsform der Verfeinerung, shaders/amplify/crag_noise.glsl).
+const float GEO_MAJOR = 2.4;
 // Feine Klüftung (≈ 9 m Blöcke): nur im Bild, auf allem Fels.
 const float GEO_FINE_JOINT = 0.09;
 
