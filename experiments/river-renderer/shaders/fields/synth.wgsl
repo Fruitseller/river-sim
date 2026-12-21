@@ -302,7 +302,7 @@ fn cs_talus_seed(@builtin(global_invocation_id) id: vec3<u32>) {
     let flow = textureSampleLevel(t2, samp_linear, uv, 0.0).r;
     let scree = textureSampleLevel(t3, samp_linear, uv, 0.0).r;
     let couloir = smoothstep(0.02, 0.6, flow);
-    let supply = (0.25 + 0.75 * couloir) * (0.35 + 0.65 * smoothstep(0.1, 0.6, scree)) * mix(0.5, 1.2, vnoise(xz * 1.3));
+    let supply = (0.25 + 0.75 * couloir) * (0.35 + 0.65 * smoothstep(0.1, 0.6, scree)) * mix(0.1, 1.3, vnoise(xz * 0.7));
     let ground = textureSampleLevel(t5, samp_linear, foot_uv, 0.0).r;
     let ok = slope > par.a.x && foot_slope < par.a.y && foot > sea + 0.05 && ground > 0.4;
     if (ok) {

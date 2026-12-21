@@ -17,11 +17,13 @@
 #import "common/strata.wgsl"
 
 const BEDS_PER_LAYER: f32 = 6.0;
-// Kluftabstand in der Aufsicht und Größe der Bruchflächen (Welteinheiten).
-const JOINT_CELL: f32 = 0.62;
-const FACET_CELL: f32 = 0.42;
+// Kluftabstand in der Aufsicht: Pfeiler (durch alle Bänke) und Blöcke je Bank;
+// Größe der Bruchflächen (Welteinheiten).
+const PILLAR_CELL: f32 = 1.75;
+const JOINT_CELL: f32 = 0.66;
+const FACET_CELL: f32 = 0.55;
 // Größter Vorsprung nach außen.
-const ROCK_REACH: f32 = 0.24;
+const ROCK_REACH: f32 = 0.36;
 
 // Örtliche Eingänge, je Vertex bzw. Pixel einmal gelesen.
 struct RockSite {
@@ -37,6 +39,7 @@ struct RockForm {
     bed_id: f32,     // Zufall je Bank 0…1
     block_id: f32,   // Zufall je Kluftblock 0…1
     crack: f32,      // 0 … 1 in Fugen und Klüften
+    facet_id: f32,   // Zufall je Bruchfläche 0…1
 }
 
 // Rampe 0…1 mit Ableitung, nie schärfer als `soft`.
@@ -138,9 +141,21 @@ fn bed_border(k: f32) -> f32 {
     return k + 0.62 * (hash11(i32(k), 71) - 0.5);
 }
 
+// Bank, zu der k gehört: knapp die Hälfte der Fugen ist geschlossen, zwei Lagen
+// bilden dann EINE mächtige Bank. Gleichmäßige Lagen läsen sich als Mauer.
+fn bed_group(k: f32) -> f32 {
+    return select(k, k - 1.0, hash11(i32(k), 131) < 0.45);
+}
+
 fn bed_hardness(k: f32, site: RockSite) -> f32 {
-    let sim = strata_hardness((k + 0.5) / BEDS_PER_LAYER, site.province) * 0.5 + 0.5;
-    return clamp(sim * 0.72 + hash11(i32(k), 5) * 0.56 - 0.14, 0.0, 1.0);
+    let group = bed_group(k);
+    let sim = strata_hardness((group + 0.5) / BEDS_PER_LAYER, site.province) * 0.5 + 0.5;
+    return clamp(sim * 0.72 + hash11(i32(group), 5) * 0.56 - 0.14, 0.0, 1.0);
+}
+
+// Vorsprung einer Bank samt ihrem Kluftblock.
+fn bed_ledge(k: f32, site: RockSite, contrast: f32, block: f32) -> f32 {
+    return 0.150 * contrast * (bed_hardness(k, site) - 0.5) + block;
 }
 
 // Grobform am Punkt p. `soft`: kleinste auflösbare Länge (Vertexabstand bzw.
@@ -150,11 +165,12 @@ fn rock_form(p: vec3<f32>, site: RockSite, soft: f32) -> RockForm {
     let massive = smoothstep(-0.1, 0.9, site.province);
 
     // Unruhe der Bankflächen, sonst läuft jede Fuge wie mit dem Lineal.
-    let wob = vnoise3_d(p * vec3<f32>(1.3, 0.5, 1.3) + 4.0);
-    let wob_amp = 0.10 / strata_period();
+    let wf = vec3<f32>(0.9, 0.35, 0.9);
+    let wob = vnoise3_d(p * wf + 4.0);
+    let wob_amp = 0.22 / strata_period();
     let layer = strata_layer(p.y, site.bed) + (wob.x - 0.5) * wob_amp;
     let layer_g = vec3<f32>(-site.bed_grad.x / STRATA_THICKNESS, 1.0 / strata_period(), -site.bed_grad.y / STRATA_THICKNESS)
-                + wob.yzw * vec3<f32>(1.3, 0.5, 1.3) * wob_amp;
+                + wob.yzw * wf * wob_amp;
     let b = layer * BEDS_PER_LAYER;
     let b_g = layer_g * BEDS_PER_LAYER;
     var k = floor(b);
@@ -167,60 +183,78 @@ fn rock_form(p: vec3<f32>, site: RockSite, soft: f32) -> RockForm {
     let upper = bed_border(k + 1.0);
     let thick = strata_period() / BEDS_PER_LAYER;
 
-    // Kluftblöcke, je zwei Bänke versetzt (Mauerwerk). In massigen Provinzen
-    // laufen sie durch viele Bänke: Pfeiler.
+    // Pfeiler: große Klüfte durch die ganze Wand, an ihnen wittern Kamine aus.
+    let pillar_soft = soft / PILLAR_CELL;
+    let pillar_fade = 1.0 - smoothstep(0.12, 0.45, pillar_soft);
+    let pj = joints(p.xz + (wob.x - 0.5) * 0.5, PILLAR_CELL, 7);
+    let pn = ramp_d(pj.x, 0.11 + pillar_soft, 0.11 + pillar_soft);
+    let pillar_depth = 0.13 * pillar_fade * mix(0.75, 1.25, massive);
+    var d = 0.13 * (pj.y - 0.5) * pn.x * pillar_fade - pillar_depth * (1.0 - pn.x);
+    let pg = (0.13 * (pj.y - 0.5) * pillar_fade + pillar_depth) * pn.y * pj.zw;
+    var g = vec3<f32>(pg.x, 0.0, pg.y);
+
+    // Kluftblöcke je Bank, versetzt (Mauerwerk); in massigen Provinzen je Paket.
     let joint_soft = soft / JOINT_CELL;
     let joint_fade = 1.0 - smoothstep(0.12, 0.45, joint_soft);
-    let member = i32(floor(k / select(2.0, 9.0, massive > 0.5)));
+    let member = i32(floor(bed_group(k) / select(2.0, 7.0, massive > 0.5)));
     let jn = joints(p.xz, JOINT_CELL, member);
     let notch = ramp_d(jn.x, 0.10 + joint_soft, 0.10 + joint_soft);
+    let block = 0.075 * (jn.y - 0.5) * joint_fade * notch.x;
 
-    let hard = bed_hardness(k, site);
-    r.hard = hard;
-    r.bed_id = hash11(i32(k), 23);
+    r.hard = bed_hardness(k, site);
+    r.bed_id = hash11(i32(bed_group(k)), 23);
     r.block_id = jn.y;
 
-    // Vorsprung der Bank und des Blocks; Übergang zur Nachbarbank an der Fuge.
-    let contrast = mix(1.0, 0.35, massive);
-    let own = 0.115 * contrast * (hard - 0.5) + 0.05 * (jn.y - 0.5) * joint_fade;
+    // Vorsprung der Bank; Übergang zur Nachbarbank an der Fuge.
+    let contrast = mix(1.0, 0.30, massive);
     let near_up = upper - b < b - lower;
     let k2 = select(k - 1.0, k + 1.0, near_up);
     let border = select(lower, upper, near_up);
-    let other = 0.115 * contrast * (bed_hardness(k2, site) - 0.5) + 0.05 * (jn.y - 0.5) * joint_fade;
-    let hw = max(0.10, 0.9 * soft / thick);
+    let own = bed_ledge(k, site, contrast, block);
+    let other = bed_ledge(k2, site, contrast, block);
+    let hw = max(0.11, 0.9 * soft / thick);
     let t = ramp_d(b, border, hw);   // 0 unter der Fuge, 1 darüber
     let above = select(own, other, near_up);
     let below = select(other, own, near_up);
-    var d = mix(below, above, t.x);
-    var g = (above - below) * t.y * b_g;
-    // Fuge: flache Kehle.
+    d += mix(below, above, t.x);
+    g += (above - below) * t.y * b_g;
+    // Fuge: Kehle, stückweise offen, zwischen verwachsenen Lagen keine.
     let bed_fade = 1.0 - smoothstep(0.25, 0.9, soft / thick);
-    let seam = max(1.0 - abs(b - border) / (hw * 1.2), 0.0);
-    d -= 0.030 * seam * bed_fade;
-    g += 0.030 * bed_fade * select(0.0, 1.0, seam > 0.0) * sign(b - border) / (hw * 1.2) * b_g;
+    let upper_k = max(k, k2);
+    let sealed = bed_group(upper_k) != upper_k;
+    let gap = smoothstep(0.35, 0.65, vnoise(p.xz * 1.3 + upper_k * 5.7)) * select(1.0, 0.0, sealed);
+    let seam = max(1.0 - abs(b - border) / (hw * 1.3), 0.0);
+    let seam_depth = 0.034 * gap * bed_fade * mix(1.0, 0.5, massive);
+    d -= seam_depth * seam;
+    g += seam_depth * select(0.0, 1.0, seam > 0.0) * sign(b - border) / (hw * 1.3) * b_g;
 
     // Kluft: Kerbe bis unter die Blockfläche.
-    let joint_depth = 0.075 * joint_fade * mix(0.7, 1.3, massive);
+    let joint_gap = smoothstep(0.25, 0.6, vnoise(p.xz * 0.8 + f32(member) * 3.1 + 11.0));
+    let joint_depth = 0.065 * joint_gap * joint_fade * mix(0.8, 1.2, massive);
     d -= joint_depth * (1.0 - notch.x);
     let ng = joint_depth * notch.y * jn.zw;
     g += vec3<f32>(ng.x, 0.0, ng.y);
 
-    // Bruchflächen zweier Größen.
-    let f1 = boxes3(p / FACET_CELL, 17);
-    let a1 = 0.105 * (1.0 - smoothstep(0.12, 0.4, soft / FACET_CELL));
+    // Bruchflächen zweier Größen, die große hochkant (Scherben und Rippen).
+    let e1 = vec3<f32>(1.0, 0.62, 1.0) / FACET_CELL;
+    let f1 = boxes3(p * e1, 17);
+    let a1 = 0.19 * (1.0 - smoothstep(0.12, 0.4, soft / FACET_CELL));
     d += a1 * (0.55 - f1.f1);
-    g -= a1 * f1.g1 / FACET_CELL;
-    let c2 = FACET_CELL * 0.37;
-    let a2 = 0.042 * (1.0 - smoothstep(0.12, 0.4, soft / c2));
+    g -= a1 * f1.g1 * e1;
+    r.facet_id = f1.id;
+    let c2 = FACET_CELL * 0.36;
+    let a2 = 0.062 * (1.0 - smoothstep(0.12, 0.4, soft / c2));
     if (a2 > 0.0) {
-        let f2 = boxes3(p / c2 + 7.3, 31);
+        let e2 = vec3<f32>(1.0, 0.85, 1.0) / c2;
+        let f2 = boxes3(p * e2 + 7.3, 31);
         d += a2 * (0.55 - f2.f1);
-        g -= a2 * f2.g1 / c2;
+        g -= a2 * f2.g1 * e2;
+        r.facet_id = mix(f1.id, f2.id, 0.5);
     }
 
-    r.crack = clamp((1.0 - notch.x) * joint_fade + seam * bed_fade * 0.6, 0.0, 1.0);
-    // Mittel 0,10 nach außen; der Boden bei 0 ist das Höhenfeld.
-    let shifted = d + 0.115;
+    r.crack = clamp((1.0 - notch.x) * joint_fade * joint_gap * 0.8 + seam * bed_fade * gap * 0.7 + (1.0 - pn.x) * pillar_fade * 0.6, 0.0, 1.0);
+    // Der Boden bei 0 ist das Höhenfeld.
+    let shifted = d + 0.16;
     r.d = clamp(shifted, 0.0, ROCK_REACH);
     r.g = select(g, vec3<f32>(0.0), shifted < 0.0 || shifted > ROCK_REACH);
     return r;

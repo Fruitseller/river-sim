@@ -23,12 +23,12 @@ const GROUND_LOOSE: u32 = 8u;   // Schutt, Kies, Sand
 
 struct GroundPoint {
     world: vec3<f32>,
-    base: vec3<f32>,        // Ort der Gesteinsfunktionen (unverschoben)
+    base: vec3<f32>,        // unverschobener Punkt: Ort der Felder und der Grobform
+    at: vec3<f32>,          // Treffpunkt in der Schale: Ort der Texturen
     px: f32,                // Bildpunkt in Welt
     dx: vec3<f32>,
     dy: vec3<f32>,
     slope: f32,             // geglättetes Gefälle
-    surface_n: vec3<f32>,   // Normale ohne Fels
     n: vec3<f32>,           // Normale samt Fels
     rock: f32,
     form: RockForm,
@@ -102,7 +102,7 @@ fn scan_hex(layer: i32, uv: vec2<f32>, dx: vec2<f32>, dy: vec2<f32>, spin: f32) 
 // Draufsicht, Kachel `tile` Welteinheiten.
 fn scan_top(layer: i32, g: GroundPoint, tile: f32, spin: f32) -> Layer {
     let s = 1.0 / tile;
-    let t = scan_hex(layer, g.base.xz * s, g.dx.xz * s, g.dy.xz * s, spin);
+    let t = scan_hex(layer, g.at.xz * s, g.dx.xz * s, g.dy.xz * s, spin);
     // OpenGL-Normale: Grün zeigt bildaufwärts, also nach −z.
     return Layer(t.albedo.rgb, vec3<f32>(t.normal.x, 0.0, -t.normal.y), t.normal.z, t.albedo.a);
 }
@@ -110,7 +110,7 @@ fn scan_top(layer: i32, g: GroundPoint, tile: f32, spin: f32) -> Layer {
 // An Wänden zwei Projektionen (Quilez, „Biplanar Mapping"), aufrecht.
 fn scan_wall(layer: i32, g: GroundPoint, tile: f32, spin: f32) -> Layer {
     let s = 1.0 / tile;
-    let w3 = pow(abs(g.surface_n), vec3<f32>(5.0));
+    let w3 = pow(abs(g.n), vec3<f32>(5.0));
     var w = w3 / (w3.x + w3.y + w3.z);
     // Die schwächste Projektion entfällt.
     let least = min(w.x, min(w.y, w.z));
@@ -119,21 +119,21 @@ fn scan_wall(layer: i32, g: GroundPoint, tile: f32, spin: f32) -> Layer {
     var o = Layer(vec3<f32>(0.0), vec3<f32>(0.0), 0.0, 0.0);
     let f = vec2<f32>(s, -s);
     if (w.x > 0.02) {
-        let t = scan_hex(layer, g.base.zy * f, g.dx.zy * f, g.dy.zy * f, spin);
+        let t = scan_hex(layer, g.at.zy * f, g.dx.zy * f, g.dy.zy * f, spin);
         o.albedo += w.x * t.albedo.rgb;
         o.bump += w.x * vec3<f32>(0.0, t.normal.y, t.normal.x);
         o.rough += w.x * t.normal.z;
         o.height += w.x * t.albedo.a;
     }
     if (w.y > 0.02) {
-        let t = scan_hex(layer, g.base.xz * s, g.dx.xz * s, g.dy.xz * s, spin);
+        let t = scan_hex(layer, g.at.xz * s, g.dx.xz * s, g.dy.xz * s, spin);
         o.albedo += w.y * t.albedo.rgb;
         o.bump += w.y * vec3<f32>(t.normal.x, 0.0, -t.normal.y);
         o.rough += w.y * t.normal.z;
         o.height += w.y * t.albedo.a;
     }
     if (w.z > 0.02) {
-        let t = scan_hex(layer, g.base.xy * f, g.dx.xy * f, g.dy.xy * f, spin);
+        let t = scan_hex(layer, g.at.xy * f, g.dx.xy * f, g.dy.xy * f, spin);
         o.albedo += w.z * t.albedo.rgb;
         o.bump += w.z * vec3<f32>(t.normal.x, t.normal.y, 0.0);
         o.rough += w.z * t.normal.z;
@@ -171,11 +171,11 @@ fn meadow(g: GroundPoint, maps: vec4<f32>, surf: vec4<f32>, cov: vec4<f32>) -> L
     let patchy = fbm(xz * 1.9 + 9.0, 4);
     // Mulden und Rinnen feucht, Rücken trocken.
     let hollow = clamp((0.5 - maps.b) * 1.2, -0.5, 0.5);
-    let wet = clamp(0.30 * smoothstep(0.2, 1.1, rain) + 0.45 * maps.r + hollow + 0.25 * cov.a + 0.9 * (broad - 0.5) + 0.7 * (patchy - 0.5), 0.0, 1.0);
+    let wet = clamp(0.30 * smoothstep(0.2, 1.1, rain) + 0.45 * maps.r + hollow + 0.25 * cov.a + 0.8 * (broad - 0.5) + 0.45 * (patchy - 0.5), 0.0, 1.0);
     let alpine = smoothstep(0.32, 0.55, g.base.y / frame.world.x);
-    let dry = vec3<f32>(0.205, 0.165, 0.058);
-    let mid = vec3<f32>(0.118, 0.132, 0.034);
-    let lush = vec3<f32>(0.050, 0.088, 0.020);
+    let dry = vec3<f32>(0.172, 0.150, 0.066);
+    let mid = vec3<f32>(0.112, 0.124, 0.042);
+    let lush = vec3<f32>(0.058, 0.090, 0.028);
     var c = mix(mix(dry, mid, smoothstep(0.05, 0.45, wet)), lush, smoothstep(0.45, 0.95, wet));
     c = mix(c, vec3<f32>(0.135, 0.122, 0.055), 0.55 * alpine);
     // Kahle Stellen, wo der Bewuchs der Sim dünn ist und das Gelände steil.
@@ -183,9 +183,9 @@ fn meadow(g: GroundPoint, maps: vec4<f32>, surf: vec4<f32>, cov: vec4<f32>) -> L
     c = mix(c, vec3<f32>(0.190, 0.150, 0.095), 0.7 * bare);
     var l = Layer(c, vec3<f32>(0.0), 0.92, 0.45 + 0.2 * (patchy - 0.5));
     if (sw_on(SW_SURFACE_MICRO)) {
-        let a = scan_top(SCAN_MEADOW, g, 0.62, 6.28);
-        let b = scan_top(SCAN_HILLSIDE, g, 1.9, 6.28);
-        l.albedo *= tame(a.albedo, 0.35, 0.75) * tame(b.albedo, 0.25, 0.55 * smoothstep(0.15, 0.8, g.slope) + 0.25);
+        let a = scan_top(SCAN_MEADOW, g, 0.40, 6.28);
+        let b = scan_top(SCAN_HILLSIDE, g, 1.3, 6.28);
+        l.albedo *= tame(a.albedo, 0.25, 0.70) * tame(b.albedo, 0.25, 0.50 * smoothstep(0.15, 0.8, g.slope) + 0.12);
         l.bump = a.bump * 0.45 + b.bump * 0.5 * smoothstep(0.1, 0.7, g.slope);
         l.height = clamp(0.55 * a.height + 0.45 * b.height, 0.0, 1.0);
         // Bülten und Büschel, 4 bis 10 m.
@@ -200,31 +200,32 @@ fn meadow(g: GroundPoint, maps: vec4<f32>, surf: vec4<f32>, cov: vec4<f32>) -> L
 fn forest_floor(g: GroundPoint, meadow_: Layer) -> Layer {
     let n = fbm(g.base.xz * 7.0, 3);
     var l = meadow_;
-    l.albedo = mix(vec3<f32>(0.036, 0.040, 0.016), vec3<f32>(0.060, 0.044, 0.024), n) * mix(vec3<f32>(1.0), meadow_.albedo / 0.09, 0.25);
+    l.albedo = mix(vec3<f32>(0.040, 0.054, 0.018), vec3<f32>(0.072, 0.060, 0.030), n) * mix(1.0, luma(meadow_.albedo) / 0.11, 0.6);
     l.height *= 0.6;
     return l;
 }
 
-// Anstehender Fels: Ton je Bank, Provinz und Block; Fugen dunkel, Wasserstreifen
-// unter Absätzen, Flechten auf der Wetterseite.
+// Anstehender Fels: Ton je Bank, Provinz, Block und Bruchfläche; Fugen dunkel,
+// Wasserstreifen unter Absätzen, Flechten auf Schultern.
 fn rock(g: GroundPoint, maps: vec4<f32>) -> Layer {
-    let p = g.base;
+    let p = g.at;
     let massive = smoothstep(-0.1, 0.9, g.site.province);
-    let sediment = mix(vec3<f32>(0.245, 0.196, 0.142), vec3<f32>(0.330, 0.280, 0.215), g.form.bed_id);
-    let granite = mix(vec3<f32>(0.205, 0.192, 0.180), vec3<f32>(0.285, 0.262, 0.240), g.form.block_id);
+    let sediment = mix(vec3<f32>(0.190, 0.160, 0.128), vec3<f32>(0.300, 0.262, 0.212), g.form.bed_id);
+    let granite = mix(vec3<f32>(0.178, 0.172, 0.168), vec3<f32>(0.262, 0.248, 0.232), g.form.bed_id);
     var c = mix(sediment, granite, massive);
-    c *= mix(0.86, 1.10, g.form.hard) * mix(0.90, 1.12, g.form.block_id);
-    let stain = fbm(p.xz * 0.9 + p.y * 0.6, 3);
-    c = mix(c, c * vec3<f32>(1.18, 0.98, 0.74), smoothstep(0.52, 0.75, stain) * 0.7);
+    c *= mix(0.82, 1.14, g.form.hard) * mix(0.92, 1.08, g.form.block_id) * mix(0.80, 1.18, g.form.facet_id);
+    // Eisen und Verwitterung in großen Flecken, warm gegen kühl.
+    let stain = fbm(vec2<f32>(p.x + p.z * 0.4, p.y * 1.3 + p.z * 0.7) * 0.75, 4);
+    c *= mix(vec3<f32>(0.90, 0.98, 1.06), vec3<f32>(1.16, 0.99, 0.78), smoothstep(0.38, 0.66, stain));
     // Wasserstreifen: schmal quer, lang in der Falllinie.
-    let across = dot(p.xz, normalize(vec2<f32>(-g.surface_n.z, g.surface_n.x) + 1e-4));
-    let streak = fbm(vec2<f32>(across * 5.5, p.y * 0.7) + 31.0, 3);
-    let steep = smoothstep(1.1, 2.4, g.slope);
-    c *= mix(1.0, 0.62, steep * smoothstep(0.50, 0.72, streak));
+    let across = dot(p.xz, normalize(vec2<f32>(-g.n.z, g.n.x) + 1e-4));
+    let streak = fbm(vec2<f32>(across * 4.0, p.y * 0.55) + 31.0, 4);
+    let steep = smoothstep(1.0, 2.2, g.slope);
+    c *= mix(1.0, 0.58, steep * smoothstep(0.50, 0.70, streak));
     // Flechten auf Schultern.
-    let lichen = smoothstep(0.35, 0.8, g.n.y) * smoothstep(0.45, 0.7, fbm(p.xz * 6.0 + p.y * 3.0, 3));
-    c = mix(c, vec3<f32>(0.165, 0.160, 0.115), 0.55 * lichen);
-    c *= mix(1.0, 0.42, g.form.crack * 0.8) * mix(1.08, 0.55, g.fine);
+    let lichen = smoothstep(0.35, 0.8, g.n.y) * smoothstep(0.42, 0.66, fbm(p.xz * 6.0 + p.y * 3.0, 3));
+    c = mix(c, vec3<f32>(0.150, 0.148, 0.098), 0.6 * lichen);
+    c *= mix(1.0, 0.50, g.form.crack * 0.8) * mix(1.06, 0.58, g.fine);
     var l = Layer(c, vec3<f32>(0.0), 0.82, 0.6);
     if (sw_on(SW_SURFACE_MICRO)) {
         let a = scan_wall(SCAN_CLIFF, g, 1.15, 0.6);
@@ -315,7 +316,7 @@ fn ground_material(g_in: GroundPoint) -> Material {
     var l = meadow(g, maps, surf, cov);
     let wood = field(f_forest, uv).r;
     if (wood > 0.02) {
-        l = over(l, forest_floor(g, l), smoothstep(0.05, 0.75, wood + 0.5 * (fbm(xz * 4.0, 2) - 0.5)), 1.6);
+        l = over(l, forest_floor(g, l), 0.85 * smoothstep(0.0, 1.0, wood + 0.7 * (fbm(xz * 3.0, 3) - 0.5)), 1.0);
     }
     // Rohboden.
     if (cov.b > 0.02) {

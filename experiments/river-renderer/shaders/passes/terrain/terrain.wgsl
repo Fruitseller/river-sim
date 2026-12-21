@@ -81,12 +81,12 @@ fn fs_main(in: VsOut) -> GBufferOut {
     let dist = distance(frame.camera_pos.xyz, in.world);
     let px = dist * pixel_angle();
     let xz = in.base.xz;
-    let dx = dpdx(in.base);
-    let dy = dpdy(in.base);
+    let base_dx = dpdx(in.base.xz);
+    let base_dy = dpdy(in.base.xz);
 
     // Normale der Geländefläche. In der Aufsicht ist ein Pixel an der Wand
     // schmal: feiner lesen als seine lange Kante.
-    let footprint = max(length(dx.xz), length(dy.xz));
+    let footprint = max(length(base_dx), length(base_dy));
     let n0 = surface_normal_lod(xz, surface_lod(footprint) - 0.8);
     let grad = smooth_grad(xz);
     let slope = length(grad);
@@ -94,14 +94,14 @@ fn fs_main(in: VsOut) -> GBufferOut {
     var g: GroundPoint;
     g.world = in.world;
     g.base = in.base;
+    g.at = in.world;
     g.px = px;
-    g.dx = dx;
-    g.dy = dy;
+    g.dx = dpdx(in.world);
+    g.dy = dpdy(in.world);
     g.slope = slope;
-    g.surface_n = n0;
     g.n = n0;
     g.rock = 0.0;
-    g.form = RockForm(0.0, vec3<f32>(0.0), 0.5, 0.5, 0.5, 0.0);
+    g.form = RockForm(0.0, vec3<f32>(0.0), 0.5, 0.5, 0.5, 0.0, 0.5);
     g.fine = 0.0;
     g.site = rock_site(xz);
 
@@ -115,16 +115,15 @@ fn fs_main(in: VsOut) -> GBufferOut {
         let out_dir = vec3<f32>(-grad.x, 0.0, -grad.y) / max(slope, 1e-3);
         // Fläche F(p) = p + o·d(p): Normalen gehen mit der inversen
         // Transponierten der Ableitung über.
-        let dg = form_grad(g.form) * amount;
+        let dg = g.form.g * amount;
         g.n = normalize(n0 * max(1.0 + dot(dg, out_dir), 0.2) - dg * dot(out_dir, n0));
         if (sw_on(SW_SURFACE_SHELL) && px < 0.02) {
-            var p = in.base;
-            p += shell_march(p, g.n, soft) * amount;
+            let p = in.world + shell_march(in.world, g.n, soft) * g.rock;
             let f = rock_fine(p, soft);
             g.fine = f.w / ROCK_SHELL;
             // Nach innen: Normale kippt mit der Ableitung der Tiefe.
             g.n = normalize(g.n + (f.xyz - g.n * dot(f.xyz, g.n)) * g.rock);
-            g.base = p;
+            g.at = p;
         }
     }
     let m = ground_material(g);
@@ -134,8 +133,4 @@ fn fs_main(in: VsOut) -> GBufferOut {
         s.albedo = 0.1 + 0.8 * hash33(vec3<i32>(i32(in.leaf), 1, 2));
     }
     return gbuffer_pack(s);
-}
-
-fn form_grad(f: RockForm) -> vec3<f32> {
-    return f.g;
 }
