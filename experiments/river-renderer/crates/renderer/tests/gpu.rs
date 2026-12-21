@@ -636,14 +636,43 @@ fn light_terms_switch_independently() {
     }
 }
 
+/// Synthese in Scheiben: solange sie läuft, steht der alte Stand; danach ist die
+/// Fläche bitgleich mit der am Stück gerechneten.
+#[test]
+fn sliced_synthesis_equals_the_whole() {
+    let read = |t: &Rig| read_f32(&t.gpu, &t.r.fields().get("height").unwrap().texture, 0, 1);
+    let Some(mut whole) = rig("scheiben-ganz", &["surface_synth=0.5"]) else { return };
+    let camera = whole.camera;
+    whole.frame(&camera);
+    let want = read(&whole);
+
+    let mut t = rig("scheiben", &["synth_budget=0.3"]).unwrap();
+    t.frame(&camera);
+    let old = read(&t);
+    t.r.switches.set("surface_synth", 0.5).unwrap();
+    let mut frames = 0;
+    loop {
+        t.frame(&camera);
+        frames += 1;
+        let now = read(&t);
+        if now != old {
+            assert!(now == want, "nach {frames} Bildern nicht der volle Stand");
+            break;
+        }
+        assert!(frames < 2000, "Synthese wird nicht fertig");
+    }
+    assert!(frames > 5, "nur {frames} Bilder: nicht in Scheiben gerechnet");
+}
+
 /// Die Synthese bleibt an die Sim gebunden: Mittel über 16×16 Zellen, dazu
 /// Küste (Vorzeichen gegen den Meeresspiegel an jeder Zelle). Mit
 /// `RR_TEST_EXPORT=<ordner>` zusätzlich gegen einen echten Export, mit Zahlen.
 #[test]
 fn synthesis_stays_bound_to_the_sim() {
-    let Some(small) = rig("synthese", &[]) else { return };
+    // Ohne Bett: `channel_carve` senkt Mündungen gewollt unter den Meeresspiegel.
+    let Some(small) = rig("synthese", &["channel_carve=0"]) else { return };
     let mut rigs = vec![small];
-    rigs.extend(export_rig());
+    rigs.extend(export_rig(&["channel_carve=0"]));
     for t in &mut rigs {
         let camera = t.camera;
         t.frame(&camera);
@@ -702,7 +731,7 @@ fn synthesis_stays_bound_to_the_sim() {
 fn carved_height_keeps_the_water_contract() {
     let Some(small) = rig("bett", &["channel_res=256"]) else { return };
     let mut rigs = vec![small];
-    rigs.extend(export_rig());
+    rigs.extend(export_rig(&[]));
     for t in &mut rigs {
         let camera = t.camera;
         t.frame(&camera);
@@ -753,7 +782,7 @@ fn aue_reads_the_same_on_gpu_and_cpu() {
     use scene::floodplain::{self, read};
     let demo = floodplain::demo::scene(0.75).unwrap();
     let mut rigs = vec![small_rig(demo, &["channel_res=512"])];
-    rigs.extend(export_rig());
+    rigs.extend(export_rig(&[]));
     for t in rigs {
         let f = floodplain::fields(t.r.scene()).unwrap();
         // Zufällige Punkte in der Aue (Goldener Schnitt über die Texel).
@@ -853,13 +882,17 @@ fn cs_main(@builtin(global_invocation_id) id: vec3<u32>) {
     bytemuck::pod_collect_to_vec(&back.get_mapped_range(..).unwrap())
 }
 
-/// Echter Export aus `RR_TEST_EXPORT` mit den Vorgaben.
-fn export_rig() -> Option<Rig> {
+/// Echter Export aus `RR_TEST_EXPORT` mit den Vorgaben und `sets`.
+fn export_rig(sets: &[&str]) -> Option<Rig> {
     let scene = scene::Scene::load(std::env::var_os("RR_TEST_EXPORT")?).unwrap();
     let camera = Camera::from_scene(&scene.manifest.camera);
     let gpu = Gpu::headless().unwrap();
     let dir = renderer::default_shader_dir();
-    let r = Renderer::new(&gpu, scene, renderer::default_switches(), &dir, Offscreen::FORMAT, SIZE).unwrap();
+    let mut switches = renderer::default_switches();
+    for s in sets {
+        switches.set_from_arg(s).unwrap();
+    }
+    let r = Renderer::new(&gpu, scene, switches, &dir, Offscreen::FORMAT, SIZE).unwrap();
     let off = Offscreen::new(&gpu.device, SIZE);
     Some(Rig { gpu, r, off, camera })
 }

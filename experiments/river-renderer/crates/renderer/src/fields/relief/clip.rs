@@ -178,11 +178,11 @@ mod tests {
                     .flat_map(move |j| (r.min[0]..r.max[0]).filter(move |i| i % step == 0).map(move |i| (i, j)))
             };
             for r in &jobs.form {
-                points(r).for_each(|(i, j)| drop(form.insert(slot(i, j), (i, j))));
+                form.extend(points(r).map(|(i, j)| (slot(i, j), (i, j))));
             }
             for r in &jobs.shade {
                 assert!(r.intersect(&w.form) == *r);
-                points(r).for_each(|(i, j)| drop(shade.insert(slot(i, j), (i, j))));
+                shade.extend(points(r).map(|(i, j)| (slot(i, j), (i, j))));
             }
             assert!(w.form.size()[0] <= N && w.form.size()[1] <= N);
             for (i, j) in points(&w.form) {

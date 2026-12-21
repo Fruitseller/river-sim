@@ -8,6 +8,8 @@
 //! den Texelblock t·2^(m+1) … (t+1)·2^(m+1), je Seite um einen Texel
 //! erweitert. Damit gilt die Schranke auch für bilinear gelesene Höhen.
 
+use std::cell::Cell;
+
 use crate::fields::synth::Synth;
 use crate::fields::{Field, world_rect};
 use crate::frame::{self, FrameCtx, PassInit, storage_entry};
@@ -43,6 +45,8 @@ pub struct HeightField {
     base: [Option<Dispatch>; 3],
     /// Mips und Min/Max.
     steps: Vec<Dispatch>,
+    /// Nächster Schritt einer laufenden Synthese.
+    pending: Cell<Option<usize>>,
 }
 
 /// Pipeline, Bindung, Kantenlänge des Ziels.
@@ -136,10 +140,17 @@ impl HeightField {
         }
         init.fields.register("height", height);
         init.fields.register("height_minmax", minmax);
-        Ok(HeightField { surface, channel, synth, base, steps })
+        Ok(HeightField { surface, channel, synth, base, steps, pending: Cell::new(None) })
     }
 
-    pub fn record(&self, encoder: &mut wgpu::CommandEncoder, ctx: &FrameCtx) {
+    /// Läuft jedes Bild. `dirty`: Eingang neu, die Synthese beginnt von vorn. Beim
+    /// ersten Bild eines Stands und im Referenzbild rechnet sie am Stück, sonst in
+    /// Scheiben (`synth_budget`). Liefert, ob `height` in diesem Bild neu wurde.
+    pub fn record(&self, encoder: &mut wgpu::CommandEncoder, ctx: &FrameCtx, dirty: bool) -> bool {
+        if dirty {
+            self.pending.set(Some(0));
+        }
+        let Some(from) = self.pending.take() else { return false };
         let source = match (ctx.switches.on("surface_godot"), ctx.switches.on("surface_synth")) {
             (true, _) if self.base[2].is_some() => 2,
             (_, true) => 0,
@@ -148,7 +159,13 @@ impl HeightField {
         if source == 0 {
             let mut pass = ctx.compute(encoder, PASS_SYNTH);
             pass.set_bind_group(1, &self.channel, &[]);
-            self.synth.record(&mut pass);
+            let budget = ctx.switches.get("synth_budget").max(0.0) as f64 * 1e6;
+            let whole = ctx.world_dirty || ctx.accumulate || budget == 0.0;
+            let next = self.synth.record(&mut pass, from, if whole { u64::MAX } else { budget as u64 });
+            if next.is_some() {
+                self.pending.set(next);
+                return false;
+            }
         }
         let mut pass = ctx.compute(encoder, PASS);
         pass.set_bind_group(1, &self.channel, &[]);
@@ -157,6 +174,7 @@ impl HeightField {
             pass.set_bind_group(3, group, &[]);
             pass.dispatch_workgroups(size.div_ceil(8), size.div_ceil(8), 1);
         }
+        true
     }
 }
 

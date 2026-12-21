@@ -18,6 +18,11 @@ pub const SWITCHES: &[Switch] = &[
         doc: "Höhen-Synthese (0 = Sim-Fläche bikubisch), Stärke des Abtrags",
     },
     Switch { name: "surface_talus", default: 1.0, doc: "Schuttkegel am Wandfuß, Höhe" },
+    Switch {
+        name: "synth_budget",
+        default: 24.0,
+        doc: "Synthese in Scheiben: Mio. Texel je Bild bei geändertem Stand (0 = alles in einem Bild)",
+    },
 ];
 
 /// Gröbste Stufe und Schritte je Stufe (Blöcke zu `BLOCK` Schritten).
@@ -38,6 +43,12 @@ struct Dispatch {
     pipeline: wgpu::ComputePipeline,
     group: wgpu::BindGroup,
     size: u32,
+}
+
+impl Dispatch {
+    fn texels(&self) -> u64 {
+        u64::from(self.size).pow(2)
+    }
 }
 
 pub struct Synth {
@@ -245,12 +256,21 @@ impl Synth {
         Ok(Synth { out, steps: b.steps })
     }
 
-    pub fn record(&self, pass: &mut wgpu::ComputePass<'_>) {
-        for s in &self.steps {
+    /// Rechnet ab Schritt `from`, bis `texels` verbraucht sind (mindestens einen
+    /// Schritt), und liefert den nächsten; `None` = fertig. `out` und `terrain_maps`
+    /// schreibt erst der letzte Schritt: bis dahin gilt überall der alte Stand.
+    pub fn record(&self, pass: &mut wgpu::ComputePass<'_>, from: usize, texels: u64) -> Option<usize> {
+        let mut spent = 0;
+        for (k, s) in self.steps.iter().enumerate().skip(from) {
+            if spent > 0 && spent + s.texels() > texels {
+                return Some(k);
+            }
+            spent += s.texels();
             pass.set_pipeline(&s.pipeline);
             pass.set_bind_group(3, &s.group, &[]);
             pass.dispatch_workgroups(s.size.div_ceil(8), s.size.div_ceil(8), 1);
         }
+        None
     }
 }
 
@@ -294,7 +314,7 @@ fn binomial(src: &[f32], n: usize) -> Vec<f32> {
 ///   der Grund weich, die Küstenlinie bleibt.
 /// - Doppelrinne: neben dem Lauf, den das Gerinne einschneidet, liegt die alte
 ///   D8-Rinne der Sim, oft eine Zelle daneben, als dunkler Graben. Im flachen Land
-///   wird sie zugeschüttet (Schließung über fünf Zellen); das Bett schneidet
+///   wird sie zugeschüttet (Schließung über 0,6 Einheiten); das Bett schneidet
 ///   `channel_carve` danach selbst.
 fn prepared_heights(scene: &Scene, min_discharge: f32) -> anyhow::Result<Vec<f32>> {
     let w = &scene.manifest.world;
@@ -305,7 +325,10 @@ fn prepared_heights(scene: &Scene, min_discharge: f32) -> anyhow::Result<Vec<f32
     // Nur Meereszellen mitteln: Land zöge den Grund an der Küste hoch.
     let wet: Vec<f32> = raw.iter().map(|&h| f32::from(h < sea)).collect();
     let (mut floor, mut weight) = (raw.iter().zip(&wet).map(|(h, m)| h * m).collect::<Vec<_>>(), wet.clone());
-    for _ in 0..24 {
+    // Weiten in Welteinheiten: σ ≈ 0,54 für den Grund, Radius 0,31 für die Schließung.
+    let passes = (24.0 * (0.156 / w.cell).powi(2)).round() as usize;
+    let radius = (0.31 / w.cell).round() as usize;
+    for _ in 0..passes {
         (floor, weight) = (binomial(&floor, n), binomial(&weight, n));
         for k in 0..n * n {
             floor[k] *= wet[k];
@@ -313,14 +336,14 @@ fn prepared_heights(scene: &Scene, min_discharge: f32) -> anyhow::Result<Vec<f32
         }
     }
 
-    // Schließung: erst Maximum, dann Minimum über 5×5.
+    // Schließung: erst Maximum, dann Minimum.
     let filter = |src: &[f32], pick: fn(f32, f32) -> f32| -> Vec<f32> {
         let axis = |src: &[f32], step: usize| -> Vec<f32> {
             (0..n * n)
                 .map(|k| {
                     let at = if step == 1 { k % n } else { k / n };
                     let mut v = src[k];
-                    for d in 1..=2usize {
+                    for d in 1..=radius {
                         if at >= d {
                             v = pick(v, src[k - d * step]);
                         }

@@ -82,10 +82,7 @@ impl FieldStage {
     /// Läuft jedes Bild; wer nur bei neuem Stand rechnet, fragt seinen `Dirty`.
     /// Liefert, ob das Gelände oder sein Fels neu ist (für `record_light`).
     pub fn record(&self, encoder: &mut wgpu::CommandEncoder, ctx: &FrameCtx) -> bool {
-        let height = self.height_dirty.check(ctx, false);
-        if height {
-            self.height.record(encoder, ctx);
-        }
+        let height = self.height.record(encoder, ctx, self.height_dirty.check(ctx, false));
         self.relief.record(encoder, ctx, height)
     }
 
