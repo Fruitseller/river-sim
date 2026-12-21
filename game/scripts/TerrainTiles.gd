@@ -113,6 +113,64 @@ func set_density(tile: int, density: int) -> void:
 		return
 	tile_density[tile] = density
 	_rebuild(tile)
+	if lod_fine_texels > 0:
+		instances[tile].set_instance_shader_parameter(&"tile_lod", lod_for(density))
+
+## Dichte nach Kameraabstand (#341). Ein dichtes Netz überall kostete im
+## Zeitraffer gemessen 34,5 statt 14,3 ms je Bild (Dichte 4 gegen 1): ferne
+## Dreiecke unter einem Pixel vervielfachen die Fragment-Arbeit. Nah dagegen
+## trägt das dichte Netz die Silhouette der Verfeinerung (#238).
+## Kleinste Dreieckskante in Pixeln, bis zu der eine Kachel dichter wird.
+const LOD_PX := 3.0
+## Hysterese: herunter erst, wenn die Kante LOD_HYST-mal unter der Schwelle liegt.
+const LOD_HYST := 1.25
+## Texel der feinen Fläche je Seite (0 = keine Dichte nach Abstand); setzt
+## `enable_lod`. Daraus die Mip-Stufe je Dichte (`tile_lod` im Shader).
+var lod_fine_texels := 0
+
+func enable_lod(fine_texels: int) -> void:
+	lod_fine_texels = fine_texels
+	for tile in instances.size():
+		instances[tile].set_instance_shader_parameter(&"tile_lod", lod_for(tile_density[tile]))
+
+## Mip-Stufe der feinen Fläche, die eine Kachel der Dichte `d` liest.
+func lod_for(d: int) -> float:
+	return maxf(0.0, log(float(lod_fine_texels) / float((grid - 1) * d + 1)) / log(2.0))
+
+## Wählt je Kachel die Dichte aus ihrem Abstand zur Kamera und baut höchstens
+## `max_rebuilds` Kacheln neu (die nächsten zuerst; ein Neubau kostet bei
+## Dichte 4 gemessen ~9 ms). `focal_px` = Bildhöhe der 3D-Szene in Pixeln
+## / (2·tan(fov/2)). `ground(x, z)` liefert die Geländehöhe (Welt-Y): gemessen
+## wird zum Geländepunkt der Kachel, der der Kamera in x/z am nächsten liegt.
+## Die AABB taugt dafür nicht, sie reicht über die Höhe der ganzen Welt; mit
+## ihr galten Kacheln weit unter der Kamera als nah und kosteten in der
+## Zeitraffer-Kamera gemessen 9,6 ms je Bild.
+func update_lod(eye: Vector3, focal_px: float, ground: Callable, max_rebuilds := 1) -> void:
+	if lod_fine_texels <= 0:
+		return
+	var cell := world_size / float(grid - 1)
+	var pending: Array = []
+	for tile in instances.size():
+		var box := tile_aabb(tile)
+		var qx := clampf(eye.x, box.position.x, box.end.x)
+		var qz := clampf(eye.z, box.position.z, box.end.z)
+		var q := Vector3(qx, ground.call(qx, qz), qz)
+		var px := cell * focal_px / maxf(eye.distance_to(q), 1e-3)
+		var cur := tile_density[tile]
+		var want := 1
+		if px / 4.0 >= LOD_PX:
+			want = 4
+		elif px / 2.0 >= LOD_PX:
+			want = 2
+		# Hysterese nur nach unten: die Kante der jetzigen Dichte darf etwas
+		# unter die Schwelle fallen, bevor die Kachel gröber wird.
+		if want < cur and px / float(cur) >= LOD_PX / LOD_HYST:
+			want = cur
+		if want != cur:
+			pending.append([eye.distance_to(q), tile, want])
+	pending.sort_custom(func(a, b): return a[0] < b[0])
+	for k in mini(max_rebuilds, pending.size()):
+		set_density(pending[k][1], pending[k][2])
 
 func density(tile: int) -> int:
 	return tile_density[tile]
@@ -167,6 +225,9 @@ func _grid_mesh(tile: int, d: int) -> ArrayMesh:
 			idx[k + 5] = thisrow + i - 1
 			k += 6
 	var normals := PackedVector3Array()
+	var uv2 := PackedVector2Array()
+	if d > 1:
+		_add_skirts(verts, idx, uv2, w, h)
 	normals.resize(verts.size())
 	normals.fill(Vector3.UP)
 	var arrays := []
@@ -174,10 +235,44 @@ func _grid_mesh(tile: int, d: int) -> ArrayMesh:
 	arrays[Mesh.ARRAY_VERTEX] = verts
 	arrays[Mesh.ARRAY_NORMAL] = normals
 	arrays[Mesh.ARRAY_INDEX] = idx
+	if d > 1:
+		arrays[Mesh.ARRAY_TEX_UV2] = uv2
 	var mesh := ArrayMesh.new()
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
 	mesh.custom_aabb = tile_aabb(tile)
 	return mesh
+
+## Schürze (#341): jede Randreihe einer dichten Kachel noch einmal, mit
+## UV2.x = 1 (der Terrain-Shader senkt diese Punkte um TILE_SKIRT_DEPTH ab),
+## verbunden zu einem senkrechten Streifen unter der Kante. An der Grenze zu
+## einer gröberen Kachel liegen die Ränder nicht deckungsgleich (T-Fugen,
+## andere Mip-Stufe); der Streifen verdeckt die Fuge. Die Flächenpunkte
+## bleiben die ersten (w+1)·(h+1) Vertices, in derselben Reihenfolge.
+static func _add_skirts(verts: PackedVector3Array, idx: PackedInt32Array, uv2: PackedVector2Array,
+		w: int, h: int) -> void:
+	var surface := verts.size()
+	uv2.resize(surface)
+	uv2.fill(Vector2.ZERO)
+	var edges: Array[PackedInt32Array] = [PackedInt32Array(), PackedInt32Array(),
+		PackedInt32Array(), PackedInt32Array()]
+	for i in w + 1:
+		edges[0].append(i)                    # z min
+		edges[1].append(h * (w + 1) + i)      # z max
+	for j in h + 1:
+		edges[2].append(j * (w + 1))          # x min
+		edges[3].append(j * (w + 1) + w)      # x max
+	for edge in edges:
+		var base := verts.size()
+		for v in edge:
+			verts.append(verts[v])
+			uv2.append(Vector2(1.0, 0.0))
+		for k in edge.size() - 1:
+			var a := edge[k]
+			var b := edge[k + 1]
+			var a2 := base + k
+			var b2 := base + k + 1
+			# Beide Wicklungen: die Schürze ist von beiden Seiten zu sehen.
+			idx.append_array([a, b, b2, a, b2, a2, a, b2, b, a, a2, b2])
 
 ## Gitterkoordinaten (in Render-Gitter-Abständen, auch gebrochen) entlang
 ## einer Kachelachse ab `start` über `quads` Abstände. Der letzte Punkt ist
