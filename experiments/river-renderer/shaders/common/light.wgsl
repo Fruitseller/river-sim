@@ -168,7 +168,10 @@ fn sky_light(world: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
         sh_irradiance(textureSampleLevel(field_irr_sky_r, samp_linear, uv, 0.0), n),
         sh_irradiance(textureSampleLevel(field_irr_sky_g, samp_linear, uv, 0.0), n),
         sh_irradiance(textureSampleLevel(field_irr_sky_b, samp_linear, uv, 0.0), n));
-    return mix(free, e, w) * crown_sky_transmit(world);
+    // Kosinusgewichtet nimmt selbst eine Schlucht ihrem Boden nur ein Fünftel
+    // des Himmels; der Exponent hebt den Unterschied Tal gegen Grat an.
+    let open = clamp(e.g / max(free.g, 1e-5), 0.0, 1.0);
+    return mix(free, e * pow(open, sw(SW_SKY_CONTRAST) - 1.0), w) * crown_sky_transmit(world);
 }
 
 fn bounce_light(world: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
@@ -177,7 +180,7 @@ fn bounce_light(world: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
         return vec3<f32>(0.0);
     }
     let uv = sim_uv(world.xz);
-    return w * vec3<f32>(
+    return w * sw(SW_GI_GAIN) * vec3<f32>(
         sh_irradiance(textureSampleLevel(field_irr_gi_r, samp_linear, uv, 0.0), n),
         sh_irradiance(textureSampleLevel(field_irr_gi_g, samp_linear, uv, 0.0), n),
         sh_irradiance(textureSampleLevel(field_irr_gi_b, samp_linear, uv, 0.0), n));
@@ -276,7 +279,7 @@ fn surface_albedo(a: vec3<f32>) -> vec3<f32> {
         let raw = select(1.055 * pow(c, vec3<f32>(1.0 / 2.4)) - 0.055, 12.92 * c, c <= vec3<f32>(0.0031308));
         let hi = max(raw.r, max(raw.g, raw.b));
         let lo = min(raw.r, min(raw.g, raw.b));
-        let gray = 1.0 - smoothstep(0.05, 0.22, (hi - lo) / max(hi, 1e-3));
+        let gray = 1.0 - smoothstep(0.0, 0.5, (hi - lo) / max(hi, 1e-3));
         return mix(c, raw, gray * sw(SW_ALBEDO_RAW));
     }
     return a;

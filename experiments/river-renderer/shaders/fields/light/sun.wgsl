@@ -29,7 +29,7 @@ fn caster(texel: vec2<u32>, size: f32) -> f32 {
     if (any(uv < vec2<f32>(0.0)) || any(uv > vec2<f32>(1.0))) {
         return FLOOR;
     }
-    return max(surface_height_lod(xz, 0.5), frame.grid.w - 0.05);
+    return surface_height_lod(xz, 0.5);
 }
 
 @compute @workgroup_size(256)

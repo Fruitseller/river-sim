@@ -21,9 +21,13 @@ fn agx(color: vec3<f32>, contrast: f32, saturation: f32) -> vec3<f32> {
     let x2 = x * x;
     let x4 = x2 * x2;
     x = 15.5 * x4 * x2 - 40.14 * x4 * x + 31.96 * x4 - 6.868 * x2 * x + 0.4298 * x2 + 0.1191 * x - 0.00232;
-    // Kontrast um mittleres Grau (Kurvenwert von 0,18), Graukarte bleibt stehen.
+    // Kontrast als S-Kurve um mittleres Grau (Kurvenwert von 0,18): Schwarz,
+    // Graukarte und Weiß bleiben stehen, Schnee und Sonnenhof behalten Zeichnung.
     let pivot = 0.46;
-    x = pivot * pow(max(x, vec3<f32>(0.0)) / pivot, vec3<f32>(contrast));
+    x = clamp(x, vec3<f32>(0.0), vec3<f32>(1.0));
+    let low = pivot * pow(x / pivot, vec3<f32>(contrast));
+    let high = 1.0 - (1.0 - pivot) * pow((1.0 - x) / (1.0 - pivot), vec3<f32>(contrast));
+    x = select(high, low, x < vec3<f32>(pivot));
     let luma = dot(x, vec3<f32>(0.2126, 0.7152, 0.0722));
     x = luma + (x - luma) * saturation;
     return pow(max(outset * x, vec3<f32>(0.0)), vec3<f32>(2.2));

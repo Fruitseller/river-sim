@@ -2,6 +2,8 @@
 //!
 //! ```text
 //! rr shot    <export> --out bild.png [--size BxH] [--set name=wert]… [--accumulate N] [--timings] [--orbit x,z,abstand,yaw,pitch]
+//! rr shot    <export> --out bild.png [--size BxH] [--set name=wert]… [--accumulate N] [--timings]
+//!            [--eye x,y,z --look x,y,z]      (eigene Kamera, auch bench und path)
 //! rr view    <export> [--set name=wert]…
 //! rr bench   <export> [--seconds N] [--size BxH] [--set name=wert]…
 //! rr path    <export> --out ordner [--frames N] [--size BxH]
@@ -70,6 +72,14 @@ impl Args {
         Ok([w.parse()?, h.parse()?])
     }
 
+    /// `--key x,y,z` (Welt).
+    pub fn vec3(&self, key: &str) -> anyhow::Result<Option<glam::Vec3>> {
+        let Some(s) = self.opt(key) else { return Ok(None) };
+        let v = s.split(',').map(|p| p.trim().parse::<f32>()).collect::<Result<Vec<_>, _>>()?;
+        let v: [f32; 3] = v.try_into().map_err(|_| anyhow::anyhow!("--{key} {s}: erwartet x,y,z"))?;
+        Ok(Some(v.into()))
+    }
+
     pub fn shader_dir(&self) -> PathBuf {
         self.opt("shaders").map(PathBuf::from).unwrap_or_else(renderer::default_shader_dir)
     }
@@ -97,6 +107,7 @@ impl Args {
 }
 
 const USAGE: &str = "rr shot    <export> --out bild.png [--size BxH] [--set name=wert]... [--accumulate N] [--timings]
+           [--eye x,y,z --look x,y,z]
                               [--orbit x,z,abstand,yaw,pitch] (auch path, bench)
 rr view    <export> [--set name=wert]...
 rr bench   <export> [--seconds N] [--size BxH] [--set name=wert]...
@@ -132,11 +143,21 @@ fn main() -> anyhow::Result<()> {
     }
 }
 
+/// Kamera → Welt mit Blick von `eye` auf `target`.
+fn look_at(eye: glam::Vec3, target: glam::Vec3) -> glam::Mat4 {
+    let back = (eye - target).normalize();
+    let right = glam::Vec3::Y.cross(back).normalize();
+    glam::Mat4::from_cols(right.extend(0.0), back.cross(right).extend(0.0), back.extend(0.0), eye.extend(1.0))
+}
+
 /// Renderer + Offscreen-Ziel in Exportgröße (oder `--size`).
 fn offscreen_renderer(args: &Args) -> anyhow::Result<(Gpu, Renderer, Offscreen, Camera)> {
     let scene = args.scene()?;
     let size = args.size(scene.manifest.camera.viewport)?;
-    let camera = orbit(args, &scene, Camera::from_scene(&scene.manifest.camera))?;
+    let mut camera = orbit(args, &scene, Camera::from_scene(&scene.manifest.camera))?;
+    if let Some(eye) = args.vec3("eye")? {
+        camera.world_from_camera = look_at(eye, args.vec3("look")?.context("--eye braucht --look x,y,z")?);
+    }
     let gpu = Gpu::headless()?;
     let renderer = Renderer::new(&gpu, scene, args.switches()?, &args.shader_dir(), Offscreen::FORMAT, size)?;
     let offscreen = Offscreen::new(&gpu.device, size);

@@ -5,12 +5,12 @@ use crate::frame::{self, FrameCtx, PassInit};
 use crate::switches::Switch;
 
 pub const SWITCHES: &[Switch] = &[
-    Switch { name: "exposure", default: 2.1, doc: "Belichtung (Faktor auf den Belichtungsmesser)" },
+    Switch { name: "exposure", default: 2.2, doc: "Belichtung (Faktor auf den Belichtungsmesser)" },
     Switch { name: "exposure_adapt", default: 0.75, doc: "Anpassung an das einfallende Licht: 0 fest, 1 voll" },
     Switch { name: "tonemap", default: 1.0, doc: "1 AgX, 2 ACES (Narkowicz), 0 nur Begrenzung" },
-    Switch { name: "white_balance", default: 1.0, doc: "Weißabgleich: + warm, - kühl (Drittelblenden)" },
-    Switch { name: "agx_contrast", default: 1.6, doc: "AgX-Look: Exponent" },
-    Switch { name: "agx_saturation", default: 1.4, doc: "AgX-Look: Sättigung" },
+    Switch { name: "white_balance", default: 1.5, doc: "Weißabgleich: + warm, - kühl (Drittelblenden)" },
+    Switch { name: "agx_contrast", default: 1.55, doc: "AgX-Look: Exponent" },
+    Switch { name: "agx_saturation", default: 1.5, doc: "AgX-Look: Sättigung" },
 ];
 
 pub struct TonemapPass {

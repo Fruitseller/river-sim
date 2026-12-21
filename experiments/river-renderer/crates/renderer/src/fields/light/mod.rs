@@ -33,11 +33,14 @@ pub const SWITCHES: &[Switch] = &[
     Switch { name: "sun_radius", default: 0.35, doc: "Winkelradius der Sonne in Grad (physikalisch 0.267)" },
     Switch { name: "sun_penumbra", default: 1.0, doc: "Halbschatten über die Sonnenscheibe, 0 = harte Kante" },
     Switch { name: "sun_res", default: 4096.0, doc: "Kantenlänge der Schattenhöhen (1024…8192), wirkt nach R" },
-    Switch { name: "air_haze", default: 0.25, doc: "Optische Dicke des Dunsts bei 550 nm (klar 0.05, dunstig 0.3)" },
+    Switch { name: "air_haze", default: 0.15, doc: "Optische Dicke des Dunsts bei 550 nm (klar 0.05, dunstig 0.3)" },
     Switch { name: "air_ap", default: 0.12, doc: "Luft vor dem Gelände: Dichte relativ zum Himmel, 0 = aus" },
     Switch { name: "air_shafts", default: 1.0, doc: "Bergschatten in der Luft (Lichtschächte)" },
+    Switch { name: "air_mist", default: 1.0, doc: "Bodennebel in schattigen Tälern (Dichte), 0 = aus" },
     Switch { name: "sky_sh", default: 1.0, doc: "Himmelslicht nach Verdeckung, 0 = freier Himmel überall" },
+    Switch { name: "sky_contrast", default: 1.6, doc: "Exponent auf die Himmelssicht (1 = physikalisch)" },
     Switch { name: "gi_bounce", default: 3.0, doc: "Abpraller im Höhenfeld (Durchgänge), 0 = aus" },
+    Switch { name: "gi_gain", default: 1.5, doc: "Stärke des Abprallers (1 = physikalisch)" },
     Switch { name: "gi_glint", default: 1.0, doc: "Wasser wirft gespiegelte Sonne an die Hänge" },
     Switch { name: "crown_shadow", default: 8.0, doc: "Extinktion der Kronen je Welteinheit, 0 = keine Baumschatten" },
     Switch {
@@ -54,12 +57,13 @@ pub const SWITCHES: &[Switch] = &[
 const STAGES: &[(&str, &[&str], &[&str])] = &[
     ("fields/sky-luts", &["sun_elevation", "sun_azimuth", "air_haze"], &[]),
     ("fields/crown", &[], &[]),
+    ("fields/noise", &[], &[]),
     ("fields/sun_h", &["sun_elevation", "sun_azimuth", "sun_radius"], &["height"]),
     ("fields/horizon", &[], &["height"]),
     ("fields/irr_sky", &[], &["fields/sky-luts", "fields/horizon"]),
     (
         "fields/gi",
-        &["gi_bounce", "gi_glint", "white_world", "albedo_raw", "sun", "sky_sh", "crown_shadow"],
+        &["gi_bounce", "gi_glint", "white_world", "albedo_raw", "sun", "sky_sh", "sky_contrast", "crown_shadow"],
         &["fields/irr_sky", "fields/sun_h", "fields/crown"],
     ),
 ];
@@ -136,6 +140,7 @@ const SLOTS_2D: usize = 12;
 /// Eine Froxel-Säule je so viele Pixel, Scheiben in die Tiefe.
 const AIR_TILE: u32 = 9;
 const AIR_SLICES: u32 = 128;
+const NOISE_RES: u32 = 64;
 
 pub fn light_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
     let buffer = |binding, ty| wgpu::BindGroupLayoutEntry {
@@ -206,7 +211,7 @@ struct Step {
     pipeline: wgpu::ComputePipeline,
     own: wgpu::BindGroup,
     light: wgpu::BindGroup,
-    groups: [u32; 2],
+    groups: [u32; 3],
     /// Nur ab so vielen Abprallern (`gi_bounce`).
     min_bounce: u32,
 }
@@ -251,21 +256,31 @@ impl LightField {
         let irr_gi = [0, 1, 2].map(|_| tex("irr_gi", [GI_RES; 2], 1, half));
         let rad = tex("rad", [RAD_RES; 2], RAD_RES.ilog2() + 1, half);
         let horizon = tex("horizon", [SKY_RES; 2], 1, wgpu::TextureFormat::Rgba32Uint);
-        let volume = |label, size: [u32; 3]| {
+        let volume = |label, size: [u32; 3], format| {
             device.create_texture(&wgpu::TextureDescriptor {
                 label: Some(label),
                 size: wgpu::Extent3d { width: size[0], height: size[1], depth_or_array_layers: size[2] },
                 mip_level_count: 1,
                 sample_count: 1,
                 dimension: wgpu::TextureDimension::D3,
-                format: half,
+                format,
                 usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::STORAGE_BINDING,
                 view_formats: &[],
                 texture_binding_view_dimension: None,
             })
         };
         let air_size = init.targets.size.map(|s| s.div_ceil(AIR_TILE));
-        let air = ["air_scatter", "air_transmit"].map(|l| volume(l, [air_size[0], air_size[1], AIR_SLICES]));
+        let air = ["air_scatter", "air_transmit"].map(|l| volume(l, [air_size[0], air_size[1], AIR_SLICES], half));
+        let noise = volume("noise", [NOISE_RES; 3], wgpu::TextureFormat::Rgba8Unorm);
+        let wrap = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("wrap"),
+            address_mode_u: wgpu::AddressMode::Repeat,
+            address_mode_v: wgpu::AddressMode::Repeat,
+            address_mode_w: wgpu::AddressMode::Repeat,
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            ..Default::default()
+        });
         // Das Feld der Vegetation, sonst der Platzhalter.
         let (crown, own_crown) = match init.fields.get("crown") {
             Ok(f) => (f, false),
@@ -303,7 +318,7 @@ impl LightField {
                 whole(&air[0]),
                 whole(&air[1]),
             ],
-            dummy: [whole(&tex("leer", [1, 1], 1, half)), whole(&volume("leer 3D", [1, 1, 1]))],
+            dummy: [whole(&tex("leer", [1, 1], 1, half)), whole(&volume("leer 3D", [1, 1, 1], half))],
         };
         let table = buffer("sky table", 16 * 65 * 3 * 16, U::STORAGE);
 
@@ -312,7 +327,8 @@ impl LightField {
             Write(u32, wgpu::TextureView, wgpu::TextureFormat),
             Read(u32, &'a wgpu::TextureView, wgpu::TextureSampleType),
             Buf(u32, &'a wgpu::Buffer, bool),
-            Volume(u32, wgpu::TextureView),
+            Volume(u32, wgpu::TextureView, wgpu::TextureFormat),
+            Noise(u32, wgpu::TextureView, wgpu::Sampler),
         }
         use Own::*;
         let float = wgpu::TextureSampleType::Float { filterable: true };
@@ -326,22 +342,30 @@ impl LightField {
                         entry: &str,
                         own: Vec<Own>,
                         written: &[Slot],
-                        groups: [u32; 2],
+                        groups: [u32; 3],
                         min_bounce: u32| {
             let globals = !own.iter().any(|o| matches!(o, Buf(_, b, false) if **b == bank.globals));
-            let layout: Vec<_> = own
+            let mut layout: Vec<_> = own
                 .iter()
                 .map(|o| match o {
                     Write(b, _, f) => storage_entry(*b, *f),
-                    Volume(b, _) => wgpu::BindGroupLayoutEntry {
+                    Volume(b, _, format) => wgpu::BindGroupLayoutEntry {
                         ty: wgpu::BindingType::StorageTexture {
                             access: wgpu::StorageTextureAccess::WriteOnly,
-                            format: half,
+                            format: *format,
                             view_dimension: wgpu::TextureViewDimension::D3,
                         },
                         ..storage_entry(*b, half)
                     },
                     Read(b, _, t) => frame::tex_entry(*b, *t),
+                    Noise(b, ..) => wgpu::BindGroupLayoutEntry {
+                        ty: wgpu::BindingType::Texture {
+                            sample_type: float,
+                            view_dimension: wgpu::TextureViewDimension::D3,
+                            multisampled: false,
+                        },
+                        ..frame::tex_entry(*b, float)
+                    },
                     Buf(b, _, read_only) => wgpu::BindGroupLayoutEntry {
                         binding: *b,
                         visibility: wgpu::ShaderStages::COMPUTE,
@@ -354,12 +378,17 @@ impl LightField {
                     },
                 })
                 .collect();
+            let sampler = own.iter().find_map(|o| if let Noise(b, _, s) = o { Some((b + 1, s)) } else { None });
+            layout.extend(sampler.map(|(b, _)| wgpu::BindGroupLayoutEntry {
+                ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                ..frame::tex_entry(b, float)
+            }));
             let layout = device
                 .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some(entry), entries: &layout });
-            let entries: Vec<_> = own
+            let mut entries: Vec<_> = own
                 .iter()
                 .map(|o| match o {
-                    Write(b, v, _) | Volume(b, v) => {
+                    Write(b, v, _) | Volume(b, v, _) | Noise(b, v, _) => {
                         wgpu::BindGroupEntry { binding: *b, resource: wgpu::BindingResource::TextureView(v) }
                     }
                     Read(b, v, _) => {
@@ -368,6 +397,9 @@ impl LightField {
                     Buf(b, buf, _) => wgpu::BindGroupEntry { binding: *b, resource: buf.as_entire_binding() },
                 })
                 .collect();
+            entries.extend(
+                sampler.map(|(b, s)| wgpu::BindGroupEntry { binding: b, resource: wgpu::BindingResource::Sampler(s) }),
+            );
             steps.push(Step {
                 pass,
                 pipeline: frame::compute_pipeline(device, module, &init.layouts.light_producer(device, &layout), entry),
@@ -384,32 +416,40 @@ impl LightField {
 
         let sky_pass = "fields/sky-luts";
         let out = |t: &wgpu::Texture| Write(0, level(t, 0), t.format());
-        step(sky_pass, &luts, "cs_transmittance", vec![out(&transmittance)], &[Slot::Transmittance], [32, 8], 0);
-        step(sky_pass, &luts, "cs_multi", vec![out(&multi)], &[Slot::Multi], [4, 4], 0);
-        step(sky_pass, &luts, "cs_sky", vec![out(&sky)], &[Slot::Sky], [32, 32], 0);
-        step(sky_pass, &luts, "cs_table", vec![Buf(1, &table, false)], &[], [16, 1], 0);
-        step(sky_pass, &luts, "cs_globals", vec![Buf(1, &table, false), Buf(2, &bank.globals, false)], &[], [1, 1], 0);
+        step(sky_pass, &luts, "cs_transmittance", vec![out(&transmittance)], &[Slot::Transmittance], [32, 8, 1], 0);
+        step(sky_pass, &luts, "cs_multi", vec![out(&multi)], &[Slot::Multi], [4, 4, 1], 0);
+        step(sky_pass, &luts, "cs_sky", vec![out(&sky)], &[Slot::Sky], [32, 32, 1], 0);
+        step(sky_pass, &luts, "cs_table", vec![Buf(1, &table, false)], &[], [16, 1, 1], 0);
+        step(
+            sky_pass,
+            &luts,
+            "cs_globals",
+            vec![Buf(1, &table, false), Buf(2, &bank.globals, false)],
+            &[],
+            [1, 1, 1],
+            0,
+        );
 
         if own_crown {
             let crown_mod = init.shaders.module(device, "fields/light/crown.wgsl")?;
             let forest = init.fields.get("forest")?;
             let own = vec![out(&crown.texture), Read(1, &forest.view, float)];
-            step("fields/crown", &crown_mod, "cs_main", own, &[Slot::Crown], [CROWN_RES / 8; 2], 0);
+            step("fields/crown", &crown_mod, "cs_main", own, &[Slot::Crown], square(CROWN_RES), 0);
         }
 
-        step("fields/sun_h", &sun, "cs_scan", vec![out(&sun_h)], &[Slot::SunH], [1, sun_res], 0);
+        step("fields/sun_h", &sun, "cs_scan", vec![out(&sun_h)], &[Slot::SunH], [1, sun_res, 1], 0);
         for m in 1..SUN_MIPS {
             let src = level(&sun_h, m - 1);
             let own = vec![Write(0, level(&sun_h, m), sun_h.format()), Read(1, &src, float)];
-            step("fields/sun_h", &sun, "cs_mip", own, &[Slot::SunH], [(sun_res >> m).div_ceil(8); 2], 0);
+            step("fields/sun_h", &sun, "cs_mip", own, &[Slot::SunH], square(sun_res >> m), 0);
         }
 
-        step("fields/horizon", &horizon_mod, "cs_horizon", vec![out(&horizon)], &[], [SKY_RES / 8; 2], 0);
+        step("fields/horizon", &horizon_mod, "cs_horizon", vec![out(&horizon)], &[], square(SKY_RES), 0);
         let sky_slots = [Slot::IrrSkyR, Slot::IrrSkyG, Slot::IrrSkyB];
         let horizon_view = whole(&horizon);
         let mut own = vec![Read(1, &horizon_view, wgpu::TextureSampleType::Uint), Buf(2, &table, true)];
         own.extend((0..3).map(|c| Write(3 + c as u32, level(&irr_sky[c], 0), half)));
-        step("fields/irr_sky", &horizon_mod, "cs_sky_light", own, &sky_slots, [SKY_RES / 8; 2], 0);
+        step("fields/irr_sky", &horizon_mod, "cs_sky_light", own, &sky_slots, square(SKY_RES), 0);
 
         // Abstrahlung → Einsammeln, je Abpraller einmal; zuletzt noch die
         // Abstrahlung des fertigen Lichts (für Spiegelungen).
@@ -420,22 +460,30 @@ impl LightField {
         for b in 0..=bounces {
             let entry = if b == 0 { "cs_rad_first" } else { "cs_rad" };
             let own = vec![out(&rad), Read(5, &color.view, float), Read(6, &filled.view, float)];
-            step("fields/gi", &bounce, entry, own, &[Slot::Rad], [RAD_RES / 8; 2], b);
+            step("fields/gi", &bounce, entry, own, &[Slot::Rad], square(RAD_RES), b);
             for m in 1..rad.mip_level_count() {
                 let src = level(&rad, m - 1);
                 let own = vec![Write(0, level(&rad, m), half), Read(1, &src, float)];
-                step("fields/gi", &bounce, "cs_rad_mip", own, &[Slot::Rad], [(RAD_RES >> m).div_ceil(8); 2], b);
+                step("fields/gi", &bounce, "cs_rad_mip", own, &[Slot::Rad], square(RAD_RES >> m), b);
             }
             if b < bounces {
                 let own = (0..3).map(|c| Write(2 + c as u32, level(&irr_gi[c], 0), half)).collect();
-                step("fields/gi", &bounce, "cs_gather", own, &gi_slots, [GI_RES / 8; 2], b + 1);
+                step("fields/gi", &bounce, "cs_gather", own, &gi_slots, square(GI_RES), b + 1);
             }
         }
 
+        let noise_mod = init.shaders.module(device, "fields/light/noise.wgsl")?;
+        let own = vec![Volume(0, whole(&noise), noise.format())];
+        step("fields/noise", &noise_mod, "cs_main", own, &[], [NOISE_RES / 4; 3], 0);
+
         let air_mod = init.shaders.module(device, "fields/light/air.wgsl")?;
-        let own = vec![Volume(0, whole(&air[0])), Volume(1, whole(&air[1]))];
+        let own = vec![
+            Volume(0, whole(&air[0]), half),
+            Volume(1, whole(&air[1]), half),
+            Noise(2, whole(&noise), wrap.clone()),
+        ];
         let slots = [Slot::AirScatter, Slot::AirTransmit];
-        step("air/volume", &air_mod, "cs_main", own, &slots, air_size.map(|s| s.div_ceil(8)), 0);
+        step("air/volume", &air_mod, "cs_main", own, &slots, [air_size[0].div_ceil(8), air_size[1].div_ceil(8), 1], 0);
         let air = steps.pop().expect("gerade angelegt");
 
         init.fields.register("rad", Field::new(rad, rect));
@@ -495,8 +543,13 @@ fn run(encoder: &mut wgpu::CommandEncoder, ctx: &FrameCtx, name: &'static str, s
         pass.set_pipeline(&s.pipeline);
         pass.set_bind_group(3, &s.own, &[]);
         pass.set_bind_group(4, &s.light, &[]);
-        pass.dispatch_workgroups(s.groups[0], s.groups[1], 1);
+        pass.dispatch_workgroups(s.groups[0], s.groups[1], s.groups[2]);
     }
+}
+
+/// Arbeitsgruppen für ein Quadrat bei 8×8 Texeln je Gruppe.
+fn square(res: u32) -> [u32; 3] {
+    [res.div_ceil(8), res.div_ceil(8), 1]
 }
 
 fn level(t: &wgpu::Texture, mip: u32) -> wgpu::TextureView {
