@@ -296,10 +296,11 @@ pub fn run(args: &Args) -> anyhow::Result<()> {
         "  {:<10}{:<12}{:<11}{:>8}{:>9}{:>9}{:>11}{:>11}{:>9}",
         "Folge", "Abschnitt", "Region", "Bild %", "unruhe", "detail", "je Detail", "sichtbar%", "sprung%"
     );
-    let mut report = Vec::new();
+    let (mut report, mut series) = (Vec::new(), Vec::new());
     for (name, path) in &sources {
         let mut source = Source::open(path, size)?;
         let mut sums = vec![[Sums::default(); REGIONS.len()]; cuts.len() - 1];
+        let mut pairs: Vec<(usize, Sums)> = Vec::new();
         let mut before: Option<(usize, Vec<f32>)> = None;
         for f in 0..fahrt.frames.len() {
             // Nur Paare (k·every, k·every + 1) werden gebraucht.
@@ -315,10 +316,12 @@ pub fn run(args: &Args) -> anyhow::Result<()> {
                 && *k + 1 == f
             {
                 let starts = starts(&ground, &camera(f), &camera(f - 1), lens.far, dims);
+                let mut whole = Sums::default();
                 let section = cuts.partition_point(|&c| c <= f as f32 / fahrt.fps as f32).max(1) - 1;
                 for (b, s) in blocks(&now, old, dims, &starts).iter().zip(&starts) {
-                    for r in [s.region, REGIONS.len() - 1] {
-                        let t = &mut sums[section.min(cuts.len() - 2)][r];
+                    let regions = &mut sums[section.min(cuts.len() - 2)];
+                    let (own, all) = regions.split_at_mut(REGIONS.len() - 1);
+                    for t in [&mut own[s.region], &mut all[0], &mut whole] {
                         if b.rest < 0.0 {
                             t.skipped += 1.0;
                             continue;
@@ -330,9 +333,25 @@ pub fn run(args: &Args) -> anyhow::Result<()> {
                         t.pops += (b.jump > POP) as u32 as f64;
                     }
                 }
+                pairs.push((f, whole));
             }
             before = Some((f, now));
         }
+        // Einzelne Ausreißer: springende Details (LOD-Wechsel) treffen ein Bild, Flimmern alle.
+        let share = |s: &Sums| 100.0 * s.pops / s.count.max(1.0);
+        let mut worst: Vec<_> = pairs.iter().collect();
+        worst.sort_by(|a, b| share(&b.1).total_cmp(&share(&a.1)));
+        let list: Vec<_> = worst
+            .iter()
+            .take(5)
+            .map(|(f, s)| format!("{:.2} s ({:.1} %)", *f as f32 / fahrt.fps as f32, share(s)))
+            .collect();
+        println!("  {name}: meiste Sprünge bei {}", list.join(", "));
+        series.push(serde_json::json!({
+            "sequence": name, "t": pairs.iter().map(|(f, _)| *f as f32 / fahrt.fps as f32).collect::<Vec<_>>(),
+            "residual": pairs.iter().map(|(_, s)| s.rest / s.count.max(1.0)).collect::<Vec<_>>(),
+            "pop_percent": pairs.iter().map(|(_, s)| share(s)).collect::<Vec<_>>(),
+        }));
         for (section, regions) in sums.iter().enumerate() {
             let range = format!(
                 "{}–{} s",
@@ -365,7 +384,8 @@ pub fn run(args: &Args) -> anyhow::Result<()> {
         }
     }
     if let Some(file) = args.opt("json") {
-        let doc = serde_json::json!({ "path": fahrt.name, "output": size, "every": every, "rows": report });
+        let doc =
+            serde_json::json!({ "path": fahrt.name, "output": size, "every": every, "rows": report, "pairs": series });
         std::fs::write(file, serde_json::to_string_pretty(&doc)?)?;
         println!("{file}");
     }
