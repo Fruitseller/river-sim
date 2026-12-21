@@ -115,7 +115,8 @@ impl VegetationPass {
             queue: init.queue.clone(),
             library,
             plants,
-            dirty: Dirty::on(&["veg_size"]),
+            // `vegetation`: ohne Pflanzen ist auch das Kronenfeld leer.
+            dirty: Dirty::on(&["vegetation", "veg_size"]),
             crown,
             meadow,
             camera,

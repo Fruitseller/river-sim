@@ -365,6 +365,35 @@ fn plants_are_fixed_and_the_crown_field_matches_them() {
     // Die Hülle umschließt das Laub, deckt also mehr als die Blätter mit ihren Lücken.
     assert!(both as f32 > 0.85 * drawn as f32, "Kronenfeld deckt {both} von {drawn} gezeichneten Texeln");
     assert!(both as f32 > 0.55 * covered as f32, "nur {both} von {covered} gedeckten Texeln sind gezeichnet");
+
+    // Ohne Pflanzen auch keine Kronen: das Feld wird nur bei neuem Stand gerechnet.
+    t.r.switches.set_from_arg("vegetation=0").unwrap();
+    t.frame(&camera);
+    assert!(read_crown_mip(&t.gpu, &field.texture, 0).iter().all(|&a| a == 0.0), "Kronen ohne Pflanzen");
+}
+
+/// Steht der Stand, rechnet kein Bild mehr Weltfelder: weder Höhe noch Kronenfeld
+/// noch Licht, auch nicht bei bewegter Kamera.
+#[test]
+fn world_fields_rest_once_the_world_stands() {
+    let Some(mut t) = green_rig("ruhe", &["sun_res=1024"]) else { return };
+    let Some(timer) = renderer::timer::GpuTimer::new(&t.gpu.device, &t.gpu.queue) else { return };
+    t.r.timer = Some(timer);
+    let mut last = std::collections::BTreeMap::new();
+    for k in 0..60 {
+        let camera = Camera {
+            world_from_camera: Mat4::from_translation(Vec3::X * 0.01 * k as f32) * t.camera.world_from_camera,
+            ..t.camera
+        };
+        t.frame(&camera);
+        for (name, _) in t.r.timer.as_ref().unwrap().collect(&t.gpu.device, &t.gpu.queue).into_iter().flatten() {
+            last.insert(name, k);
+        }
+    }
+    let fields: Vec<_> = last.iter().filter(|(n, _)| n.starts_with("fields/")).collect();
+    println!("letztes Bild je Stufe: {last:?}");
+    assert!(fields.len() > 5 && fields.iter().all(|(_, k)| **k < 50), "{fields:?}");
+    assert!(last["geometry"] > 55);
 }
 
 /// Das verteilte indirekte Licht kommt beim selben Bild an wie das in einem
