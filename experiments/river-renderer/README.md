@@ -172,6 +172,11 @@ Gruppe 1). Bauplan: `research/design-light.md`.
   Wind. Ein glatter Spiegel zeigt bei streifendem Blick nur den fahlen Horizont und
   liest sich als Nebelbank (`sea_rough=0`).
 - **Farbe der Kamera:** Weißabgleich in Kelvin (`camera_kelvin`), kein freier Farbton.
+- **Belichtung** in zwei Schritten (`passes/tonemap`): global nach dem einfallenden Licht,
+  dann lokal je Fläche (`local_shadows`, `local_lights`; Führungsfilter in 1/8 der
+  Auflösung). Prüfgröße: besonntes Land liegt in der Szene wie in den Zielbildern rund
+  2,6 Blenden über dem Schatten (p80/p15). Werden Schatten schwarz, ist zuerst die
+  Tonkurve verdächtig, nicht das Licht: `--set tonemap=0` zeigt die Szene linear.
 - **Bäume:** eine Schattenkarte der echten Bäume, an den Bildausschnitt angepasst
   (`tree_shadow.rs`), dahinter und in der Ferne das Kronenfeld `crown`. Im Laub zählt die
   Dicke hinter der ersten Fläche. `crown_shadow` steuert Schatten auf anderen Flächen,
@@ -188,9 +193,9 @@ Gruppe 1). Bauplan: `research/design-light.md`.
 - Schalter: `sun sun_elevation sun_azimuth sun_radius sun_penumbra sun_contact sun_res`,
   `sky_light sky_sh sky_contrast gi_bounce gi_gain gi_glint light_budget`, `air_haze
   air_ap air_shafts air_mist air_mist_lie air_layer air_layer_top`, `clouds cloud_* sea_rough`, `crown_shadow crown_self
-  tree_shadow tree_shadow_res`, `exposure exposure_adapt camera_kelvin tonemap
-  agx_contrast agx_toe agx_hue agx_saturation`. `white_world=0.12` zeigt nur das Licht.
-- Kosten (M4 Max, 3456×2104, 2026-12-21, zeitweise **unter Fremdlast** durch andere
+  tree_shadow tree_shadow_res`, `exposure exposure_adapt camera_kelvin local_shadows
+  local_lights tonemap agx_contrast agx_toe agx_hue agx_saturation`. `white_world=0.12` zeigt nur das Licht.
+- Kosten von Stufe 2, seither nicht neu gemessen (M4 Max, 3456×2104, 2026-12-21, zeitweise **unter Fremdlast** durch andere
   `rr`; Mittel in ms je Bild für nah / tal / diorama): Baum-Schattenkarte 1,5 / 1,9 / 0,4,
   Licht-Pass samt Himmel 3,8 / 3,4 / 3,3, Wolken-Marsch 1,9 / 5,1 / 3,2, Schärfen über die
   Zeit 1,9–2,2, Auflegen 0,3–0,5, Tonemap 0,2–0,4. Das Luft-Volumen läuft neben anderen

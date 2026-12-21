@@ -104,6 +104,7 @@ impl Passes {
         self.taa.resize(device, targets);
         self.dof.resize(device, targets);
         self.bloom.resize(device, targets);
+        self.tonemap.resize(device, targets);
     }
 
     /// Prüfwerte des zuletzt gerenderten Bilds, s. `probe`.

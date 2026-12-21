@@ -10,7 +10,7 @@
 //! | `irr_gi_*` | 1024² | 3 × Rgba16Float | SH L1 der Abstrahlung sichtbarer Hänge |
 //! | `rad` | 2048², Mips | Rgba16Float | Abstrahlung (Leuchtdichte), A = Wasser |
 //! | `crown` | 4096², Mips | Rgba16Float | Kronenbasis, -dach, Dichte, Deckung (Erzeuger: `passes/vegetation`, je Bild) |
-//! | `cloud_shape` | 768² × 48 | R32Float 3D | Kachel Kumuli als Abstandsfeld (384² × 12 Einheiten) |
+//! | `cloud_shape` | 768² × 40 | R32Float 3D | Kachel Kumuli als Abstandsfeld (384² × 7 Einheiten) |
 //! | `cloud_od` | 640² × 40 | R32Float 3D | optische Tiefe der Kumuli zur Sonne, geschert |
 //! | `cloud_bank` | 512² | Rgba16Float | Hangwolken: Kondensat, Niveau, Feuchte, Gelände |
 //! | `air_scatter`, `air_transmit` | Bild/9 × 128 Scheiben | 2 × Rgba16Float 3D | Luft vor der Kamera, je Bild |
@@ -40,13 +40,13 @@ pub const SWITCHES: &[Switch] = &[
     Switch { name: "sun_radius", default: 0.35, doc: "Winkelradius der Sonne in Grad (physikalisch 0.267)" },
     Switch { name: "sun_penumbra", default: 1.0, doc: "Halbschatten über die Sonnenscheibe, 0 = harte Kante" },
     Switch { name: "sun_res", default: 4096.0, doc: "Kantenlänge der Schattenhöhen (1024…8192), wirkt nach R" },
-    Switch { name: "air_haze", default: 0.08, doc: "Optische Dicke des Dunsts bei 550 nm (klar 0.05, dunstig 0.3)" },
+    Switch { name: "air_haze", default: 0.15, doc: "Optische Dicke des Dunsts bei 550 nm (klar 0.05, dunstig 0.3)" },
     Switch {
         name: "camera_kelvin",
         default: 7000.0,
         doc: "Weißabgleich der Kamera (Tageslicht 6500, bewölkt 7000), höher = wärmeres Bild",
     },
-    Switch { name: "air_ap", default: 0.12, doc: "Luft vor dem Gelände: Dichte relativ zum Himmel, 0 = aus" },
+    Switch { name: "air_ap", default: 0.06, doc: "Luft vor dem Gelände: Dichte relativ zum Himmel, 0 = aus" },
     Switch { name: "air_shafts", default: 1.0, doc: "Bergschatten in der Luft (Lichtschächte)" },
     Switch { name: "air_mist", default: 1.0, doc: "Talnebel in Kaltluftseen (Dichte), 0 = aus" },
     Switch { name: "air_mist_lie", default: 0.0, doc: "Talnebel auch in der Sonne und mächtiger (Morgen), 0…1" },
@@ -60,7 +60,7 @@ pub const SWITCHES: &[Switch] = &[
     Switch { name: "cloud_banks", default: 1.0, doc: "Hangwolken im Luv (Dichte), 0 = aus" },
     Switch { name: "cloud_shadow", default: 1.0, doc: "Wolkenschatten auf Land, Meer und Dunst (Stärke)" },
     Switch { name: "cloud_base", default: 16.5, doc: "Kondensationsniveau der Kumuli (Welt-Y), eine Basis für alle" },
-    Switch { name: "cloud_density", default: 5.0, doc: "Extinktion der Kumuli je Welteinheit" },
+    Switch { name: "cloud_density", default: 3.2, doc: "Extinktion der Kumuli je Welteinheit" },
     Switch {
         name: "sea_rough",
         default: 1.0,
@@ -70,7 +70,7 @@ pub const SWITCHES: &[Switch] = &[
     Switch { name: "cloud_grow", default: 0.0, doc: "Kumuli wachsen um so viele Einheiten (Bedeckung)" },
     Switch {
         name: "cloud_clear",
-        default: 2.0,
+        default: 1.3,
         doc: "Wirkung von Thermik, Lee und Gipfeln auf die Kumuli (Einheiten)",
     },
     Switch { name: "cloud_wind", default: 0.35, doc: "Zug der Wolken, Einheiten je Sekunde" },
@@ -147,8 +147,8 @@ pub const MOODS: &[(&str, &[(&str, f32)])] = &[
         &[
             ("sun_elevation", 9.0),
             ("air_haze", 0.18),
-            ("air_ap", 0.19),
-            ("air_layer", 0.004),
+            ("air_ap", 0.12),
+            ("air_layer", 0.002),
             ("camera_kelvin", 7500.0),
         ],
     ),
@@ -269,8 +269,8 @@ const PREV_BINDING: u32 = 4 + (SLOTS_2D + SLOTS_3D) as u32;
 const AIR_TILE: u32 = 9;
 const AIR_SLICES: u32 = 128;
 const NOISE_RES: u32 = 128;
-/// Kachel der Kumuli (384 × 384 × 12 Einheiten): Abstandsfeld, Tiefe zur Sonne.
-const CLOUD_SHAPE: [u32; 3] = [768, 768, 48];
+/// Kachel der Kumuli (384 × 384 × 7 Einheiten): Abstandsfeld, Tiefe zur Sonne.
+const CLOUD_SHAPE: [u32; 3] = [768, 768, 40];
 const CLOUD_OD: [u32; 3] = [640, 640, 40];
 const BANK_RES: u32 = 512;
 

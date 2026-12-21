@@ -102,8 +102,8 @@ fn accumulation_and_resize_keep_the_image() {
     assert!((mean(&reference) - mean(&first)).abs() < 4.0, "{} gegen {}", mean(&reference), mean(&first));
     t.r.stop_accumulation();
 
-    t.r.resize(&t.gpu, [200, 120]);
-    let small = Offscreen::new(&t.gpu.device, [200, 120]);
+    t.r.resize(&t.gpu, [240, 135]);
+    let small = Offscreen::new(&t.gpu.device, [240, 135]);
     t.r.render(&t.gpu, &camera, 0.0, 0.0, &small.view);
     let px = small.read(&t.gpu);
     renderer::gpu::check_errors().unwrap();
@@ -416,6 +416,31 @@ fn amortized_light_converges_without_jumps() {
     let whole = diff(&spread[0], last);
     let step = spread.windows(2).map(|w| diff(&w[0], &w[1])).fold(0.0, f64::max);
     assert!(whole > 0.05 && step < 0.5 * whole, "größter Schritt {step} von {whole}");
+}
+
+/// Lokale Belichtung öffnet Schattenflächen und lässt die hellen stehen.
+#[test]
+fn local_exposure_opens_shadows_only() {
+    let run = |set: &str| {
+        let sets = ["clouds=0", "cloud_banks=0", "sun_elevation=12", "white_world=0.2", "local_lights=0", set];
+        let mut t = rig("lokal", &sets)?;
+        let camera = t.camera;
+        let mut l: Vec<u32> = t
+            .frame(&camera)
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|p| 2 * p[0] as u32 + 7 * p[1] as u32 + p[2] as u32)
+            .collect();
+        l.sort_unstable();
+        let mean = |s: &[u32]| s.iter().map(|&v| v as f64).sum::<f64>() / s.len() as f64 / 10.0;
+        let tenth = l.len() / 10;
+        Some((mean(&l[..tenth]), mean(&l[l.len() - tenth..])))
+    };
+    let Some((dark, bright)) = run("local_shadows=0.28") else { return };
+    let (dark_off, bright_off) = run("local_shadows=0").unwrap();
+    assert!(dark > dark_off + 1.0, "Schatten {dark} gegen {dark_off}");
+    assert!((bright - bright_off).abs() < 4.0, "Licht {bright} gegen {bright_off}");
 }
 
 /// Wolken nehmen dem Boden Sonne; ohne Schalter `cloud_shadow` nicht.

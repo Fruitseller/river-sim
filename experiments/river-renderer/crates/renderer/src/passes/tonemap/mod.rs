@@ -1,34 +1,111 @@
-//! Belichtung und Tonemapping (Stufe `post`, Vollbild, letzter Pass): HDR → Ausgabeziel. Das Ziel ist
-//! immer ein sRGB-Format, die Kodierung macht die Hardware.
+//! Belichtung und Tonemapping (Stufe `post`, letzter Pass): HDR → Ausgabeziel. Das
+//! Ziel ist immer ein sRGB-Format, die Kodierung macht die Hardware.
+//!
+//! Belichtet wird zweimal: global nach dem einfallenden Licht (Graukarte) und
+//! lokal nach der Grundhelligkeit der Fläche (`local.wgsl`), wie das Auge es
+//! tut. In der Szene liegen Sonne und Schatten rund 2,6 Blenden auseinander, wie
+//! in den Zielbildern; eine globale Kontrastkurve allein machte daraus 4,5.
 
-use crate::frame::{self, FrameCtx, PassInit};
+use crate::frame::{self, FrameCtx, ImageCompute, PassInit, storage_entry, tex_entry};
 use crate::switches::Switch;
+use crate::targets::Targets;
 
 pub const SWITCHES: &[Switch] = &[
-    Switch { name: "exposure", default: 2.0, doc: "Belichtung (Faktor auf den Belichtungsmesser)" },
+    Switch { name: "exposure", default: 1.75, doc: "Belichtung (Faktor auf den Belichtungsmesser)" },
     Switch { name: "exposure_adapt", default: 0.75, doc: "Anpassung an das einfallende Licht: 0 fest, 1 voll" },
+    Switch {
+        name: "local_shadows", default: 0.28, doc: "Lokale Belichtung: Anteil, um den Schattenflächen aufhellen"
+    },
+    Switch { name: "local_lights", default: 0.25, doc: "Lokale Belichtung: Anteil, um den helle Flächen abdunkeln" },
     Switch { name: "tonemap", default: 1.0, doc: "1 AgX, 2 ACES (Narkowicz), 0 nur Begrenzung" },
-    Switch { name: "agx_contrast", default: 1.75, doc: "AgX-Look: Exponent" },
-    Switch { name: "agx_toe", default: 0.6, doc: "Kontrast in den Schatten relativ zu den Lichtern" },
+    Switch { name: "agx_contrast", default: 1.5, doc: "AgX-Look: Exponent" },
+    Switch { name: "agx_toe", default: 0.4, doc: "Kontrast in den Schatten relativ zu den Lichtern" },
     Switch { name: "agx_hue", default: 0.7, doc: "Anteil des Kontrasts, der die Buntheit stehen lässt" },
     Switch { name: "agx_saturation", default: 1.45, doc: "AgX-Look: Sättigung" },
 ];
 
+const BASE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rg32Float;
+/// Verkleinerung der Grundhelligkeit gegen die Ausgabe.
+const BASE_SCALE: u32 = 8;
+
 pub struct TonemapPass {
     pipeline: wgpu::RenderPipeline,
+    layout: wgpu::BindGroupLayout,
+    /// Verkleinern, waagerecht mitteln, Koeffizienten, waagerecht, senkrecht.
+    steps: [ImageCompute; 4],
+    base: Base,
+}
+
+struct Base {
+    size: [u32; 2],
+    views: [wgpu::TextureView; 2],
+    group: wgpu::BindGroup,
+}
+
+impl Base {
+    fn new(device: &wgpu::Device, layout: &wgpu::BindGroupLayout, targets: &Targets) -> Base {
+        let size = targets.output.map(|v| v.div_ceil(BASE_SCALE));
+        let views = [0, 1].map(|_| {
+            device
+                .create_texture(&wgpu::TextureDescriptor {
+                    label: Some("local exposure"),
+                    size: wgpu::Extent3d { width: size[0], height: size[1], depth_or_array_layers: 1 },
+                    mip_level_count: 1,
+                    sample_count: 1,
+                    dimension: wgpu::TextureDimension::D2,
+                    format: BASE_FORMAT,
+                    usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::STORAGE_BINDING,
+                    view_formats: &[],
+                    texture_binding_view_dimension: None,
+                })
+                .create_view(&Default::default())
+        });
+        let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("tonemap"),
+            layout,
+            entries: &[wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&views[0]) }],
+        });
+        Base { size, views, group }
+    }
 }
 
 impl TonemapPass {
     pub fn new(init: &PassInit) -> anyhow::Result<TonemapPass> {
         let device = init.device;
+        let float = wgpu::TextureSampleType::Float { filterable: true };
+        let types = [tex_entry(0, float), storage_entry(1, BASE_FORMAT)];
+        let step = |entry| ImageCompute::new(init, "post/local-exposure", "passes/tonemap/local.wgsl", entry, &types);
+        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("tonemap"),
+            entries: &[tex_entry(0, float)],
+        });
         let module = init.shaders.module(device, "passes/tonemap/tonemap.wgsl")?;
-        let layout = init.layouts.image(device, None);
+        let full = init.layouts.image(device, Some(&layout));
         Ok(TonemapPass {
-            pipeline: frame::fullscreen_pipeline(device, "tonemap", &module, &layout, init.output_format, None),
+            pipeline: frame::fullscreen_pipeline(device, "tonemap", &module, &full, init.output_format, None),
+            steps: [step("cs_down")?, step("cs_blur_x")?, step("cs_coefficients")?, step("cs_blur_y")?],
+            base: Base::new(device, &layout, init.targets),
+            layout,
         })
     }
 
+    pub fn resize(&mut self, device: &wgpu::Device, targets: &Targets) {
+        self.base = Base::new(device, &self.layout, targets);
+    }
+
     pub fn record(&self, encoder: &mut wgpu::CommandEncoder, ctx: &FrameCtx) {
+        let on = ctx.switches.on("local_shadows") || ctx.switches.on("local_lights");
+        if on && ctx.switches.on("tonemap") && !ctx.switches.on("debug_view") {
+            let [down, blur_x, coefficients, blur_y] = &self.steps;
+            let [a, b] = &self.base.views;
+            // `post` ist gebunden als Quelle, also Gruppe 2 ohne `post`.
+            let read = &ctx.targets.read_hdr;
+            for (step, from, to) in
+                [(down, &ctx.targets.post, a), (blur_x, a, b), (coefficients, b, a), (blur_x, a, b), (blur_y, b, a)]
+            {
+                step.run(encoder, ctx, read, &[from, to], self.base.size);
+            }
+        }
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("tonemap"),
             color_attachments: &[frame::color_attachment(ctx.output, true)],
@@ -37,6 +114,7 @@ impl TonemapPass {
         });
         pass.set_pipeline(&self.pipeline);
         ctx.bind_image(&mut pass, &ctx.targets.read_post);
+        pass.set_bind_group(3, &self.base.group, &[]);
         pass.draw(0..3, 0..1);
     }
 }

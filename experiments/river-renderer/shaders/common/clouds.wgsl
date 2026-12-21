@@ -19,9 +19,9 @@
 @group(4) @binding(20) var samp_wrap: sampler;
 
 const CLOUD_TILE: f32 = 384.0;
-const CLOUD_THICK: f32 = 12.0;
+const CLOUD_THICK: f32 = 7.0;
 // Amplitude des Laufzeit-Rauschens: so weit außerhalb ist sicher nichts.
-const CLOUD_DETAIL: f32 = 1.0;
+const CLOUD_DETAIL: f32 = 1.4;
 
 fn cloud_base() -> f32 {
     return sw(SW_CLOUD_BASE);
@@ -56,33 +56,34 @@ fn cloud_distance(p: vec3<f32>) -> f32 {
 // Tiefe unter der Wolkenoberfläche (> 0 innen). `detail` 0…1 blendet das feinste
 // Rauschen aus, wo ein Schritt es überspringt.
 fn cloud_inside(p: vec3<f32>, d: f32, detail: f32) -> f32 {
-    let h = (p.y - cloud_base()) / CLOUD_THICK;
-    if (d > CLOUD_DETAIL || h < 0.0 || h > 1.0) {
+    let y = p.y - cloud_base();
+    if (d > CLOUD_DETAIL || y < 0.0 || y > CLOUD_THICK) {
         return -1.0;
     }
     let drift = cloud_drift();
-    let q = (p - vec3<f32>(drift.x, 0.0, drift.y)) / 7.0;
-    // Quellkuppen: runde Zellen in drei Größen (1,8 / 0,5 / 0,2 Einheiten), die
-    // Zellwände schneiden scharfe Kerben ein. Zur Basis hin glatt.
-    let up = smoothstep(0.015, 0.16, h);
+    // Der Wind nimmt mit der Höhe zu: die Oberseiten eilen voraus, die Fransen
+    // liegen schräg und längs des Winds.
+    let q = vec3<f32>(p.x - drift.x - 0.7 * y, p.y, p.z - drift.y) * vec3<f32>(0.65, 1.3, 1.0) / 7.0;
+    let up = smoothstep(0.1, 1.4, y);
+    // Zerrissen vom weichen Rauschen (a), etwas aufgequollen von den Zellen (g).
     let a = textureSampleLevel(noise_volume, samp_wrap, q, 0.0);
-    var inside = -d + (a.g - 0.56) * mix(0.5, 2.0, up);
-    if (inside < -0.75 || inside > 1.6) {
+    var inside = -d + (a.a - 0.5) * 3.2 + (a.g - 0.56) * mix(0.2, 0.9, up);
+    if (inside < -1.0 || inside > 2.4) {
         return inside;
     }
-    let b = textureSampleLevel(noise_volume, samp_wrap, q * 3.1 + 0.37, 0.0);
-    inside += (b.g - 0.56) * mix(0.55, 0.85, up);
+    let b = textureSampleLevel(noise_volume, samp_wrap, q * 2.7 + 0.37, 0.0);
+    inside += (b.a - 0.5) * 1.7 + (b.g - 0.56) * mix(0.15, 0.55, up);
     if (detail > 0.0) {
-        let c = textureSampleLevel(noise_volume, samp_wrap, q * 7.3 + vec3<f32>(0.11, 0.53, 0.29), 0.0);
-        // Fransen nur außen, wo trockene Luft einmischt.
-        inside -= (1.0 - c.b) * 0.34 * detail * (1.0 - smoothstep(0.0, 0.7, inside));
+        let c = textureSampleLevel(noise_volume, samp_wrap, q * 6.9 + vec3<f32>(0.11, 0.53, 0.29), 0.0);
+        // Fransen, wo trockene Luft einmischt: außen stark, im Kern nicht.
+        inside -= (1.0 - c.b) * 0.55 * detail * (1.0 - smoothstep(0.0, 1.3, inside));
     }
     return inside;
 }
 
-// Dichte 0…1.
+// Dichte 0…1: der Rand läuft über fast eine Einheit aus, das Meer scheint durch.
 fn cloud_density(p: vec3<f32>, d: f32, detail: f32) -> f32 {
-    return smoothstep(0.0, 0.16, cloud_inside(p, d, detail));
+    return smoothstep(0.0, 0.95, cloud_inside(p, d, detail));
 }
 
 // Optische Tiefe der Kumuli von p zur Sonne.
@@ -144,24 +145,23 @@ fn bank_density(p: vec3<f32>, fine: bool) -> f32 {
         return 0.0;
     }
     let wind = vec3<f32>(frame.time.x * sw(SW_CLOUD_WIND) * 0.6 + sw(SW_CLOUD_SHIFT) * 0.2, 0.0, 0.0);
-    // Entlang des Winds gestreckt. Grobe Wellen entscheiden, wo Schwaden stehen;
-    // was davon Wolke wird, entscheidet die Schwelle auf dem ganzen Rauschen:
-    // so sind auch die Körper zerrissen, nicht nur ihre Ränder.
-    let q = (p - wind) * vec3<f32>(0.75, 1.25, 1.0);
-    let patches = textureSampleLevel(noise_volume, samp_wrap, q / 41.0 + 0.21, 0.0).a;
-    let cover = body * smoothstep(0.36, 0.60, patches);
+    // Schleier liegen waagerecht auf dem Kondensationsniveau und ziehen sich am Hang
+    // entlang: Schichten in der Höhe ÜBER diesem Niveau, weit gestreckt im Grundriss.
+    let q = vec3<f32>(p.x - wind.x, 2.6 * level, p.z) * vec3<f32>(0.6, 1.0, 0.8);
+    let patches = textureSampleLevel(noise_volume, samp_wrap, vec3<f32>(q.x, 0.0, q.z) / 43.0 + 0.21, 0.0).a;
+    let cover = body * smoothstep(0.38, 0.62, patches);
     if (cover < 0.05) {
         return 0.0;
     }
-    let a = textureSampleLevel(noise_volume, samp_wrap, q / 17.0, 0.0);
-    var n = 0.52 * a.a + 0.26;
+    let a = textureSampleLevel(noise_volume, samp_wrap, q / 19.0, 0.0);
+    var n = 0.6 * a.a + 0.2;
     if (fine) {
-        let warp = (a.rgb - 0.5) * 2.2;
-        let b = textureSampleLevel(noise_volume, samp_wrap, (q + warp - 0.5 * wind) / 6.1, 0.0);
-        let c = textureSampleLevel(noise_volume, samp_wrap, (q + 1.6 * warp - 0.8 * wind) / 2.3, 0.0);
-        n = 0.52 * a.a + 0.32 * b.g + 0.16 * c.g;
+        let b = textureSampleLevel(noise_volume, samp_wrap, (q + 1.5 * (a.rgb - 0.5)) / 7.3, 0.0);
+        let c = textureSampleLevel(noise_volume, samp_wrap, q / 2.6, 0.0);
+        n = 0.6 * a.a + 0.28 * b.a + 0.12 * c.g;
     }
-    let least = 0.78 - 0.42 * cover;
-    let d = smoothstep(least, least + 0.24, n) * (0.25 + 0.75 * cover) * 1.3;
+    // Weiche Schwelle: dünne Ränder statt abgegrenzter Würste.
+    let least = 0.62 - 0.36 * cover;
+    let d = smoothstep(least, least + 0.38, n) * cover * 0.95;
     return max(d, 0.0) * sw(SW_CLOUD_BANKS);
 }

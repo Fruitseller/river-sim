@@ -1,13 +1,13 @@
 // Eine Kachel Kumuli als Abstandsfeld, einmal gerechnet: jede Wolke ist ein Haufen
 // verschmolzener Kugeln (große im Kern, kleine am Rand, nach oben gestaffelt)
 // auf flacher Basis, darüber zwei Oktaven Quellkuppen. Drei Größenklassen:
-// Türme, Haufen, Fetzen.
+// Bänke, Haufen, Fetzen.
 #import "common/frame.wgsl"
 
 @group(3) @binding(0) var shape_out: texture_storage_3d<r32float, write>;
 
 const TILE: f32 = 384.0;
-const THICK: f32 = 12.0;
+const THICK: f32 = 7.0;
 
 fn rnd(p: vec3<i32>) -> vec3<f32> {
     var v = vec3<u32>(p + 65536) * 1664525u + 1013904223u;
@@ -48,9 +48,11 @@ fn clouds(p: vec3<f32>, cells: i32, chance: f32, r0: f32, r1: f32, puffs: i32, s
         let b = rnd(id + vec3<i32>(0, 0, 100));
         let radius = mix(r0, r1, b.x * b.x);
         let center = (vec2<f32>(c) + 0.5 + 0.55 * (a.yz - 0.5)) * size;
-        let angle = b.y * 3.14159;
+        let e = rnd(id + vec3<i32>(0, 0, 150));
+        // Längs des Westwinds gezogen, um höchstens 25° gedreht.
+        let angle = 0.2 + 0.85 * (b.y - 0.5);
         let axis = vec2<f32>(cos(angle), sin(angle));
-        let stretch = 1.0 + 0.9 * b.z;
+        let stretch = 1.3 + 1.3 * b.z;
         let rel = p.xz - center;
         // In die lange Achse der Wolke gedreht und gestaucht.
         let q = vec3<f32>(dot(rel, axis) / stretch, p.y, dot(rel, vec2<f32>(-axis.y, axis.x)));
@@ -59,7 +61,8 @@ fn clouds(p: vec3<f32>, cells: i32, chance: f32, r0: f32, r1: f32, puffs: i32, s
             best = min(best, far);
             continue;
         }
-        let height = min(radius * mix(0.8, 1.35, b.y), THICK - 1.6);
+        // Schönwetterwolken sind flach: ein Viertel bis halb so hoch wie breit.
+        let height = min(radius * mix(0.28, 0.55, e.x * e.x), THICK - 1.6);
         // Kern: hält die Wolke zusammen, auch wenn sie über der Insel schrumpft.
         let core = vec3<f32>(0.62 * radius, 0.5 * height, 0.62 * radius);
         let k0 = length((q - vec3<f32>(0.0, 0.3 * height, 0.0)) / core);
@@ -73,7 +76,8 @@ fn clouds(p: vec3<f32>, cells: i32, chance: f32, r0: f32, r1: f32, puffs: i32, s
             // Türme stehen nicht in der Mitte: eine zweite Welle über dem Grundriss.
             let tower = 0.55 + 0.45 * sin(phi * 2.0 + b.x * 20.0 + f * 5.0);
             let top = height * (1.0 - pow(f, 2.2)) * mix(0.5, 1.0, tower);
-            let size_i = radius * mix(0.16, 0.36, v.x) * (1.0 - 0.45 * f);
+            // Nach der Höhe bemessen: am Rand zerfällt die Wolke in einzelne Fetzen.
+            let size_i = height * mix(0.28, 0.62, v.x) * (1.0 - 0.45 * f);
             let y = max(top - size_i, 0.12 * size_i) * mix(0.35, 1.0, sqrt(v.y));
             let at = vec3<f32>(r * cos(phi), y, r * sin(phi));
             d = smin(d, distance(q, at) - size_i, 0.45 * size_i);
@@ -98,10 +102,10 @@ fn worley(x: vec3<f32>, period: vec3<i32>) -> f32 {
 fn cs_main(@builtin(global_invocation_id) id: vec3<u32>) {
     let size = vec3<f32>(textureDimensions(shape_out));
     let p = vec3<f32>((f32(id.x) + 0.5) / size.x * TILE, f32(id.z) / (size.z - 1.0) * THICK, (f32(id.y) + 0.5) / size.y * TILE);
-    // Schönwetter-Kumuli: 1–2,5 km breit und fast so hoch wie breit.
-    var d = clouds(p, 9, 0.40, 6.5, 12.5, 44, 1);
-    d = smin(d, clouds(p, 17, 0.36, 3.2, 6.5, 26, 2), 0.6);
-    d = min(d, clouds(p, 37, 0.24, 1.0, 2.4, 9, 3));
+    // Bänke von 1 bis 4 km Länge, dazu Fetzen.
+    var d = clouds(p, 9, 0.36, 5.0, 10.0, 48, 1);
+    d = smin(d, clouds(p, 17, 0.36, 2.4, 5.0, 26, 2), 0.6);
+    d = min(d, clouds(p, 37, 0.24, 0.9, 2.0, 9, 3));
     if (d < 6.0) {
         // Quellkuppen: 5,3 und 2,7 Einheiten, an der Basis schwächer.
         let up = smoothstep(0.0, 2.5, p.y);
@@ -109,7 +113,7 @@ fn cs_main(@builtin(global_invocation_id) id: vec3<u32>) {
         let n1 = worley(p / 2.6667, vec3<i32>(144, 1000, 144));
         // Nach außen stetig ausgeblendet: Thermik verschiebt die Oberfläche
         // um bis zu zwei Einheiten, ein Sprung im Feld stünde dort als Riss.
-        d -= ((n0 - 0.5) * 1.8 + (n1 - 0.5) * 0.9) * mix(0.25, 1.0, up) * (1.0 - smoothstep(2.5, 6.0, d));
+        d -= ((n0 - 0.5) * 0.9 + (n1 - 0.5) * 0.6) * mix(0.25, 1.0, up) * (1.0 - smoothstep(2.5, 6.0, d));
     }
     // Flache Basis, leicht gewellt.
     d = max(d, 0.35 - p.y);
