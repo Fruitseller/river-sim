@@ -1026,7 +1026,7 @@ func _setup_scene() -> void:
 				(sim.heightCeiling() - sea) * hscale):
 			sun_bake.queue_free()
 			sun_bake = null
-	if Lighting.experiment() and Air.available() and render_quality != "performance":
+	if Lighting.experiment(render_quality) and Air.available():
 		var air_mats: Array[ShaderMaterial] = []
 		air_mats.assign(water_mats)
 		if corridor != null:

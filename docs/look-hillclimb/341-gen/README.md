@@ -125,6 +125,115 @@ dichterer Wald aus kueste (`canopy_close` 0,6, `forest_cloak` 0,4) 7:3 bei
 tragen golden nicht, golden bleibt Kern. Kleine Stellwerte wertet der
 Bewerter als GLEICH: der nächste Sprung muss strukturell sein.
 
+## Experiment „Licht und Luft" (`RS_EXPERIMENT=1`, Stand 2026-12-21)
+
+Experimentelle Variante über E1, Standard aus. Ohne den Schalter rendert
+alles wie E1 (Aufnahmen vor und nach dem Umbau: nah 0,10, tal 0,12, diorama
+0,11 von 255 mittlere Abweichung, das Rauschen zweier Läufe).
+
+Was sie ersetzt:
+
+| E1 | Experiment | Warum |
+| --- | --- | --- |
+| Gemalter Himmelsverlauf (`ProceduralSkyMaterial`) | `air_sky.gdshader`: Rayleigh und Mie aus `air_model.gdshaderinc`, Sonnenscheibe | Himmel, Horizont und Umgebungslicht kommen aus derselben Formel wie die Luft vor dem Gelände; die Ferne geht ohne Kante in den Himmel über. |
+| Exponentieller Nebel | Luft-Pass (`Air.gd`, `AirEffect.gd`, `shaders/air/pass.glsl`): ein Compute-Pass über Farbe und Tiefe nach den transparenten Flächen | Durchlass und Streulicht je Farbkanal: Ferne wird blauer und heller statt grau. Die Sonne streut nur in besonnter Luft (Abgriffe gegen die Schattenkarte von `SunBake`). |
+| Drei Wolken-Ebenen über dem Kamm, Wolkenschatten als Albedo-Faktor | Kumulus als Volumen im selben Pass; Schatten als Sonnenschatten (`v_sun_lit`) auf Land und Meer, unter Wolken tritt auch die Himmelsspiegelung zurück | Wolken stehen als Körper über dem Meer, ihre Schatten nehmen nur das Sonnenlicht weg, nicht die Farbe. |
+| Umgebungslicht überall gleich (plus SSAO) | Himmelskarte (`SkyBake.gd`, `shaders/sun_bake/sky.glsl`): Horizontwinkel in 16 Richtungen je Texel, einmal je Gelände-Update; `AO` und farbiges Streulicht der besonnten Nachbarhänge (`EMISSION`) | Täler und Wandfüße sehen weniger Himmel als Grate, ein Tal gegenüber einer Sonnenwand wird warm aufgehellt. |
+| Belichtung und Gradation E1 | wärmere Sonne, mehr Kontrast und Sättigung (`AIR_*` in `Lighting.gd`) | Erste, neutralere Fassung las der Bewerter als ausgewaschen. |
+
+Alle Werte stehen als `AIR_*`-Konstanten in `Lighting.gd`, nicht im
+Kalibrier-Register. Die Materialien bekommen nur den Lichthaken
+(`SUN_BAKE_FRAGMENT` in `sun_bake.gdshaderinc`), ihre Farblogik bleibt.
+
+Wolken: Die Wolkenkarte (`shaders/air/cloud_map.glsl`, kachelnd, 1024²,
+einmal beim Start gerechnet) ist die Oberseite der Wolken, ein 3D-Rauschen
+verschiebt die Oberfläche. Der Strahl kreist den Eintritt in die Wolke ein
+(Bisektion) statt je Pixel zu versetzen: der Versatz stand als Korn im Bild,
+ohne ihn standen Höhenlinien. Über der Insel dünnt eine feste Maske die
+Wolken aus (`AIR_CLOUD_CLEAR`, `AIR_CLOUD_KEEP`), sonst verdeckt ein dichtes
+Feld das Gelände.
+
+### Bildzeit
+
+`scripts/timelapse-timing.sh game`, 3456×2104, `balanced` (0,67, MetalFX),
+M4 Max, abwechselnd mit und ohne Schalter, je Zeile Median über 3 Läufe:
+
+| Lauf | Mittel | p95 | p99 | Max |
+| --- | ---: | ---: | ---: | ---: |
+| mit 1 | 15,8 ms | 17,4 ms | 22,3 ms | 23,9 ms |
+| ohne 1 | 15,6 ms | 17,3 ms | 22,7 ms | 24,2 ms |
+| mit 2 | 15,8 ms | 17,2 ms | 22,2 ms | 24,4 ms |
+| ohne 2 | 15,5 ms | 17,2 ms | 22,7 ms | 24,9 ms |
+
+Der Pass läuft dabei (geprüft: 2315×1409, alle Parameter gesetzt). Er kostet
+kaum mehr, als er einspart: Nebel, drei transparente Wolken-Ebenen und das
+Wolkenrauschen in jedem Material fallen weg. In einer Totalen mit viel Meer
+und Wolken im Bild (`RS_TIMING_CAMERA="0,0;150.0;0.7;0.6"`, je 2 Läufe):
+13,5 / 14,8 ms mit gegen 12,8 / 14,3 ms ohne (Mittel / p95). Nativ
+(`quality`, je 1 Lauf): 29,0 gegen 28,8 ms.
+
+### Ruhe im Zeitraffer
+
+`scripts/look/zeitraffer-video.sh` und `flimmern.py`, 12 s, je Ansicht mit
+und ohne Schalter: Änderung der Feinstruktur im Mittel tal 1,90 gegen 2,00,
+diorama 1,45 gegen 1,39 (von 255). Der Himmelsstreifen (obere 16 % des
+Bilds, außerhalb der Messbox) ändert sich von Bild zu Bild im Mittel um
+0,27 (tal) bzw. 0,44 (diorama), höchstens 0,97: die Wolken driften, sie
+springen nicht. Himmelskarte und Sonnenschatten blenden wie bisher über die
+Dauer des Höhen-Uploads.
+
+### Bewerter
+
+Blindvergleich E1 (A) gegen „Licht und Luft" (B), `scripts/look/judge.sh`,
+DeepSeek, zehn Urteile je Ansicht:
+
+| Ansicht | E1 | Licht und Luft | GLEICH | Regel |
+| --- | ---: | ---: | ---: | --- |
+| diorama | 0 | 4 | 6 | B |
+| tal | 1 | 7 | 2 | B |
+| nah | 0 | 3 | 7 | unentschieden |
+| gesamt | 1 | 14 | 15 | B behalten |
+
+Das Ziel 30:0 ist nicht erreicht. Der Bewerter stimmt GLEICH, wo Flüsse,
+Fels, Wald und Küste dieselbe Struktur haben, und rechnet Wolken als Lage
+statt als Qualität heraus; die Stimmen für B nennen Himmel, Dunst über dem
+Horizont, das Blau des Meeres und das Licht auf den Hängen. Die eine Stimme
+für E1 (tal) nennt das milchige ferne Meer. In `nah` ist kaum Himmel und
+kaum Ferne im Bild, dort bleibt nur die Farbe des Meeres oben rechts.
+
+Verlauf: Der erste Stand (neutrale Abstimmung, doppelte Dunstdichte) endete
+6 : 5 bei 9 GLEICH, der Bewerter las den Dunst als milchig. Halbe
+Dunstdichte, wärmere Sonne, mehr Kontrast und Sättigung brachten 0 : 12
+bei 9 GLEICH. Die Tabelle oben ist der Endstand.
+
+Eine von fünf Aufnahmen desselben Stands (`tal`) wich einmalig um 3,8 von
+255 von den anderen ab (Wasserglanz, Licht auf den Felswänden); die übrigen
+vier decken sich auf 0,08 bis 0,15. Ursache offen, nicht reproduziert.
+
+### Offen
+
+- Die Himmelskarte ist kosinusgewichtet gerechnet zu schwach, um im Bild zu
+  tragen; der Empfänger hebt sie mit einem Exponenten (`AIR_SKY_CONTRAST`).
+  Das Waldinnere ist nicht dunkler als die Wiese daneben: die Karte kennt
+  nur die Geländehöhe, nicht die Bäume.
+- Wolken sind weiche Kuppen ohne feine Fransen; aus der Nähe (unter 30
+  Welteinheiten) fehlt Detail. Die Tiefenschärfe liest die Tiefe des
+  Geländes hinter der Wolke, nahe Wolken können deshalb unscharf werden.
+- Wolkenschatten auf dem Meer sind aus flachem Blickwinkel schwach: dort
+  trägt die Himmelsspiegelung das Bild, und die tritt nur über `SPECULAR`
+  zurück.
+- Kein Sonnenglitzern auf dem Meer und keine Sonnenscheibe in den drei
+  Ansichten (die Sonne steht hinter der Kamera); beides gehört zur
+  Meeresfläche bzw. zur Kamerawahl.
+- Über der Insel bleiben nur einzelne kleine Wolken; Wolkenschatten auf dem
+  Land sind damit selten.
+- `performance` und `gl_compatibility` (kein RenderingDevice) bleiben beim
+  E1-Licht.
+- Die vier verdeckten Prüfwelten sind mit und ohne Schalter aufgenommen
+  (`LOOK_SATZ=matrix`) und angesehen, aber nicht bewertet: keine Fehler,
+  Wolken mit Schatten über dem Meer, die Insel bleibt frei. Aus der steilen
+  Totalen lesen sich die Kumulus als kleine gleichförmige Tupfen.
+
 ## Offene Punkte
 
 - Werte der Fluss- und Waldsäule stehen noch als Shader-Konstanten, nicht im
