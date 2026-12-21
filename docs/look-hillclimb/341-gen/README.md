@@ -740,6 +740,7 @@ waren es in `nah` 27,7 / 32,7 gegen 32,9 / 38,1 ms (+5,2 / +5,4), im
   ungeprüft.
 - Werte stehen als Konstanten in `TreeMesh.gd`, `tree_wood.gdshader` und
   den `wood`-Zweigen von `tree_place.glsl`, nicht im Kalibrier-Register.
+
 ## Wolken und offenes Meer (Branch `t3/clouds-open-sea`, 2026-12-21)
 
 Befund auf E3 (`d2fa2888`): In der Totalen lagen die Kumuli als glatte,
