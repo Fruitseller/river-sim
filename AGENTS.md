@@ -337,7 +337,14 @@ Streuformel (`shaders/air_model.gdshaderinc`, `scripts/Air.gd`,
 selben Build). Stand, Messung und offene Punkte:
 `docs/look-hillclimb/341-gen/README.md` § „Licht und Luft".
 `RS_EXPERIMENT=1` gehört der jeweils aktuellen experimentellen Variante
-(#341); derzeit ist keine offen. „Wiese und Boden" (Bestände, Gestrüpp und
+(#341); derzeit ist keine offen, kein Skript liest ihn. Weitere Schalter aus
+#341 (Erklärung je Abschnitt in der README): `RS_LOOK` (Entwurf,
+`golden|alpin|kueste`) und `RS_LOOK_SET` (einzelne Werte als JSON) in
+`LookPreset.gd`; in `Main.gd` `RS_LANDSCAPE=0` (Landschaftsmaterial davor),
+`RS_COAST=0` (alte Küste statt `CoastField.gd`), `RS_COAST_DEBUG=<1…6>`
+(Karten des Küstenfelds aufs Meer), `RS_MIST=0` (ohne Hangnebel) und
+`RS_TERRAIN_DENSITY=1|2|4` (Vertexdichte des Geländes), alle für A/B im
+selben Build. „Wiese und Boden" (Bestände, Gestrüpp und
 Blöcke im Offenland: `shaders/ground_cover.gdshaderinc` mit
 `#define GROUND_V2`, Rauschkarte `scripts/GroundNoise.gd`; README
 § Experiment „Wiese und Boden") ist seit dem Urteil des Eigners Standard,

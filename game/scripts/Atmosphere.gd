@@ -254,6 +254,12 @@ func _add_coast_fog(strength: float, world_size: float, hscale: float, grid_n: i
 		mist.add_child(mi)
 		_coast_mats.append(mat)
 
+## Meeresspiegel (Welt-Y) aller Nebel-Materialien nachziehen, wenn eine
+## geladene Welt einen anderen mitbringt (Main._load_world).
+func set_sea_y(y: float) -> void:
+	for mat in fog_materials():
+		mat.set_shader_parameter("sea_y", y)
+
 func fog_materials() -> Array[ShaderMaterial]:
 	var mats := _fog_mats.duplicate()
 	if _mist_mat != null:

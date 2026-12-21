@@ -1758,6 +1758,8 @@ func _load_world(path: String = SAVE_PATH) -> void:
 		coast_field.sea = sea
 	if air != null:
 		air.set_sea_y(sea * hscale)  # Wolkenbasis, Luft-Pass, Himmelskarte
+	if atmosphere != null:
+		atmosphere.set_sea_y(sea * hscale)  # Tal-, Hang- und Küstennebel
 	var y_range := _tile_height_range()
 	terrain_tiles.set_height_range(y_range.x, y_range.y)
 	_after_sim(FRAME_SETTLED) # Wasser-Blend 1.0 → kein Überblenden aus der alten Welt
