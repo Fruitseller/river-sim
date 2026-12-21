@@ -226,10 +226,14 @@ float sea_whitecaps(vec2 p, float density, float t, OceanDerivs od, float footpr
 			}
 			vec2 dpx = to_px * (axis * dl.x + across * dl.y);
 			float e_px = length(dpx) / WC_MIN_PX;
-			float shape = 1.0 - smoothstep(0.5, 1.0, min(e, e_px));
-			// Kleiner als die Mindestgröße: blasser statt größer.
-			float faint = mix(1.0, clamp(r / (WC_MIN_PX * px_world), 0.0, 1.0), 0.6);
-			float env = smoothstep(0.0, 0.08, ph) * (1.0 - smoothstep(0.2, 1.0, ph)) * 0.85;
+			float shape = 1.0 - smoothstep(0.3, 1.0, min(e, e_px));
+			// Kleiner als die Mindestgröße: blasser statt größer, und zwar bis
+			// ganz weg. Mit einem Rest von 40 % lagen in der Ferne gleich große
+			// weiße Punkte über der ganzen See (verdeckte Prüfwelt P2); eine
+			// Krone unter einem Pixel sieht man aus dieser Höhe nicht.
+			float faint = clamp(r / (WC_MIN_PX * px_world), 0.0, 1.0);
+			faint *= faint;
+			float env = smoothstep(0.0, 0.08, ph) * (1.0 - smoothstep(0.2, 1.0, ph)) * 0.65;
 			foam = max(foam, shape * env * faint);
 		}
 	}
@@ -265,8 +269,11 @@ OpenSea open_sea_state(vec2 p, float t, float footprint, OceanDerivs od) {
 	o.slick = band * (1.0 - smoothstep(0.45, 0.95, o.wind));
 	o.amp = mix(0.65, 1.3, smoothstep(0.05, 1.3, o.wind)) * (1.0 - 0.5 * o.slick);
 	float cap_density = smoothstep(0.4, 1.2, o.wind) * (1.0 - o.slick);
-	o.caps = max(sea_whitecaps(p, cap_density * 0.55, t, od, footprint, 0.45, 0.028, 0.0),
-	             sea_whitecaps(p, cap_density * 0.30, t + 1.3, od, footprint, 1.1, 0.05, 17.0));
+	// Dichte: mit 0,55 / 0,30 lag die See der verdeckten Prüfwelt P2 im
+	// Vordergrund voller gleichförmiger heller Ovale (Konfetti); echte
+	// Schaumkronen sind auch bei frischem Wind vereinzelt.
+	o.caps = max(sea_whitecaps(p, cap_density * 0.2, t, od, footprint, 0.45, 0.028, 0.0),
+	             sea_whitecaps(p, cap_density * 0.12, t + 1.3, od, footprint, 1.1, 0.05, 17.0));
 	return o;
 }
 

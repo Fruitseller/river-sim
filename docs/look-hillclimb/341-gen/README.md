@@ -4,6 +4,28 @@ Auftrag: Issue #341 (zweite Runde, „drei radikale Landschaftsentwürfe").
 Arbeitsbranch `t3/issue-341-visual-generation`, Ausgangsstand S = `373da610`
 (erste Runde inklusive Felsfarbe).
 
+## Stand zur Übernahme nach `main` (2026-12-21)
+
+Noch nicht die 2+ (Urteil des Eigners), aber ein Zwischenstand, der vor
+dem nächsten Sprung nach `main` soll. Standard sind jetzt, jeweils mit
+A/B-Schalter im selben Build:
+
+| Teil | Abschnitt unten | Zurück mit |
+| --- | --- | --- |
+| Goldenes Flusstal (Licht, Wald-Bestände, Fluss-Entwurf, Dichte nach Abstand) | Entwurf 1 | – |
+| „Licht und Luft" (Himmel, Luftperspektive, Kumulus aus einer Streuformel) | „Licht und Luft" | `RS_AIR=0` |
+| Fels, Wände und Schnee | Fels, Wände und Schnee | `RS_ROCK=0` |
+| Fels als Geometrie | Fels als Geometrie | `RS_CRAGS=0` |
+| Küste und Meer | Säule Küste und Meer | `RS_COAST=0` |
+| Wald aus Laubbüscheln (Eigner) | Experiment „Wald" | alter Laubbaum entfernt |
+| Wolken mit Quellkuppen, offenes Meer mit Windfeld (Eigner) | Wolken und offenes Meer | `RS_SKYSEA=0` |
+| Wiese und Boden (Eigner) | Experiment „Wiese und Boden" | `RS_GROUND=0` |
+| SMAA statt MSAA 2× | Bildzeit-Budget | `RS_AA=msaa` |
+
+Geparkt bzw. verworfen: Gegenlicht (Sonnenrichtung), ruhigeres Flachwasser.
+Sim unverändert (`SimCore/Sources/SimCore` unberührt). Bildzeit in `nah`
+mit SMAA 23,5 ms p95 (Budget 33,3), `main` ~13 ms.
+
 ## Verdeckte Prüfwelten (vor dem ersten Edit gewählt, 2026-12-21)
 
 Erst im Prüfpunkt „Im Spiel geprüft" öffnen, vorher nie rendern:
@@ -12,6 +34,14 @@ Erst im Prüfpunkt „Im Spiel geprüft" öffnen, vorher nie rendern:
 | --- | --- | --- |
 | P1 | 2718 | 45.000 |
 | P2 | 31415 | 9.000 |
+
+Geöffnet zur Übernahme (2026-12-21), je Diorama, Tal und Nah gegen `main`
+(`.tools/look/pruefwelten/P1-vergleich.jpg`, `P2-vergleich.jpg`): P1 (alte,
+steile Felsinsel) ohne Befund. P2 zeigte auf dem offenen Meer im
+Vordergrund viele gleich große helle Ovale (Schaumkronen wie Konfetti):
+Kronen unter einem Pixel blenden seitdem ganz aus, die Dichte ist auf gut
+ein Drittel gesenkt, die Kronen sind blasser und weicher
+(`ocean_coast.gdshaderinc`, `P2-schaumkronen.jpg`).
 
 ## Entwurf 1 „Goldenes Flusstal" (Stand 2026-12-21)
 
@@ -1121,4 +1151,11 @@ Wiederholung auf ruhigem Rechner gehört zur Übernahmeprüfung.
 - Kamerasprung (F1–F3): die Dichte zieht eine Kachel je Bild nach, ein
   Neubau bei Dichte 4 kostet ~9 ms (im Prüfpunkt „Im Spiel geprüft" auf
   Ruckler ansehen).
-- Zeitraffer im Spiel und die verdeckten Prüfwelten sind noch nicht geprüft.
+- Zeitraffer im Spiel ist noch nicht im Spiel selbst geprüft (nur die
+  Flimmer-Messungen je Säule).
+- Bildzeit gegen `main` auf ruhigem Rechner wiederholen (der letzte
+  Durchgang lief unter fremder Last, s. Bildzeit-Budget).
+- Gelände kostet in `nah` 17,5 ms (Material 5,8, Erosionsdetail 1,7): der
+  nächste Hebel, falls das Budget enger wird.
+- Gegenlicht braucht warmes Streulicht in den Schattenseiten und einen
+  Wasserschatten, der Spiegelung und Streuung trennt.
