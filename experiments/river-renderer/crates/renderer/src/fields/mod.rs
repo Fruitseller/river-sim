@@ -11,6 +11,7 @@
 pub mod aue;
 pub mod height;
 pub mod light;
+pub mod relief;
 pub mod synth;
 pub mod water;
 
@@ -27,13 +28,21 @@ use crate::frame::{FrameCtx, PassInit, tex_entry};
 use crate::switches::Switch;
 
 /// Schalter aller Feld-Erzeuger.
-pub const SWITCHES: &[&[Switch]] =
-    &[water::SWITCHES, aue::SWITCHES, height::SWITCHES, synth::SWITCHES, light::SWITCHES];
+pub const SWITCHES: &[&[Switch]] = &[
+    water::SWITCHES,
+    aue::SWITCHES,
+    height::SWITCHES,
+    synth::SWITCHES,
+    relief::SWITCHES,
+    light::SWITCHES,
+];
 
 /// Die Stufe `fields`: Erzeuger in fester Reihenfolge.
 pub struct FieldStage {
     height: height::HeightField,
     height_dirty: Dirty,
+    /// Fels, Normale, Verdeckung und Material des Geländes; trägt `surface_top` ein.
+    relief: relief::Relief,
     /// Zuletzt (`record_light`): liest alle anderen Felder, auch `crown` der Vegetation.
     light: light::LightField,
 }
@@ -41,12 +50,23 @@ pub struct FieldStage {
 impl FieldStage {
     pub fn new(init: &PassInit) -> anyhow::Result<FieldStage> {
         let height = height::HeightField::new(init)?;
-        Ok(FieldStage { height, height_dirty: Dirty::on(height::DEPENDS), light: light::LightField::new(init)? })
+        // Vor dem Licht: dessen Werfer lesen `surface_top`.
+        let relief = relief::Relief::new(init)?;
+        Ok(FieldStage {
+            height,
+            height_dirty: Dirty::on(height::DEPENDS),
+            relief,
+            light: light::LightField::new(init)?,
+        })
     }
 
     /// Gruppe 1 (`common/surface.wgsl`).
     pub fn surface(&self) -> &wgpu::BindGroup {
         &self.height.surface
+    }
+
+    pub fn relief(&self) -> &relief::Relief {
+        &self.relief
     }
 
     /// Gruppe 4 (`common/light_fields.wgsl`).
@@ -60,13 +80,13 @@ impl FieldStage {
     }
 
     /// Läuft jedes Bild; wer nur bei neuem Stand rechnet, fragt seinen `Dirty`.
-    /// Liefert, ob das Gelände neu ist (für `record_light`).
+    /// Liefert, ob das Gelände oder sein Fels neu ist (für `record_light`).
     pub fn record(&self, encoder: &mut wgpu::CommandEncoder, ctx: &FrameCtx) -> bool {
         let height = self.height_dirty.check(ctx, false);
         if height {
             self.height.record(encoder, ctx);
         }
-        height
+        self.relief.record(encoder, ctx, height)
     }
 
     pub fn record_light(

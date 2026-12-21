@@ -1,23 +1,30 @@
 // Gelände: Instanz = Blatt der Zerlegung (renderer/src/passes/terrain/lod.rs).
-//
-// Fels steht im RAUM: der Vertex rückt entlang der Falllinie waagrecht nach
-// außen (`rock_form`), auf Graten nach oben. Entlang der Falllinie steigt die geglättete Fläche
-// monoton, das Profil kann also überhängen, aber sich nicht selbst schneiden.
-// Das Fragment rechnet die Normale der verschobenen Fläche aus der Ableitung
-// derselben Funktion und geht für die Feinform ein Stück in die Schale hinein.
+// Form, Normale, Verdeckung und Material sind gebacken (Relief-Clipmap, s.
+// relief.wgsl); hier wird nur gelesen. Der Vertex steht im RAUM: Fels rückt
+// waagrecht aus der Wand, das Profil kann überhängen.
 #import "common/surface.wgsl"
 #import "common/gbuffer_write.wgsl"
-#import "passes/terrain/fields.wgsl"
-#import "passes/terrain/material.wgsl"
+#import "common/relief_shade.wgsl"
+#import "common/noise.wgsl"
+#import "passes/terrain/relief.wgsl"
 
 // Ganzzahl-Einheiten je Weltkante (lod::UNITS).
 override LOD_UNITS: f32 = 1.0;
 override LOD_SEG: f32 = 16.0;
 
+@group(3) @binding(10) var scan_albedo: texture_2d_array<f32>;
+@group(3) @binding(11) var scan_normal: texture_2d_array<f32>;
+
+// Unterarten in den 4 Flag-Bits des G-Buffers (für Licht und Bewuchs).
+const GROUND_WET: u32 = 1u;
+const GROUND_SNOW: u32 = 2u;
+const GROUND_ICE: u32 = 4u;
+const GROUND_LOOSE: u32 = 8u;   // Schutt, Kies, Sand
+
 struct VsOut {
     @builtin(position) pos: vec4<f32>,
     @location(0) world: vec3<f32>,
-    @location(1) base: vec3<f32>,   // unverschobener Punkt: Ort der Gesteinsfunktionen
+    @location(1) xz: vec2<f32>,     // unverschobener Ort: Koordinate des Reliefs
     @location(2) @interpolate(flat) leaf: u32,
 }
 
@@ -28,7 +35,7 @@ fn pixel_angle() -> f32 {
 
 struct TerrainPoint {
     world: vec3<f32>,
-    base: vec3<f32>,
+    xz: vec2<f32>,
 }
 
 // Fläche an einem Gitterpunkt (LOD-Einheiten). Hängt nur am Ort, nicht am Blatt:
@@ -38,18 +45,8 @@ fn terrain_point(q: vec2<f32>) -> TerrainPoint {
     let h0 = surface_height_lod(xz, 2.0);
     let dist = distance(frame.camera_pos.xyz, vec3<f32>(xz.x, h0, xz.y));
     let spacing = dist * pixel_angle() * sw(SW_TERRAIN_PX) * 0.7;
-    var o: TerrainPoint;
-    o.base = vec3<f32>(xz.x, surface_height_lod(xz, surface_level(spacing) - 0.5), xz.y);
-    o.world = o.base;
-    let lie = lie_at(xz);
-    if (lie.rocky > 0.5 && sw_on(SW_SURFACE_ROCK)) {
-        let site = rock_site(xz);
-        let amount = rock_amount(xz, o.base.y, lie.rocky, site) * wall_amount(lie.rocky) * dry_foot(xz, o.base.y);
-        if (amount > 0.0) {
-            o.world += lie.out_dir * (rock_form(o.base, site, spacing).d * amount);
-        }
-    }
-    return o;
+    let d = relief_read(world_disp, clip_disp, xz, relief_coord(xz, 0.7 * spacing)).xyz;
+    return TerrainPoint(vec3<f32>(xz.x, surface_height_lod(xz, surface_level(spacing) - 0.5), xz.y) + d, xz);
 }
 
 // `morph`: x Fortschritt, y Schenkel der Elter-Nachbarn (lod.rs `Leaf::morph`).
@@ -65,98 +62,76 @@ fn vs_main(@location(0) ab: vec2<f32>, @location(1) v0: vec2<f32>, @location(2) 
         let a = terrain_point(q - step_);
         let b = terrain_point(q + step_);
         p.world = mix(0.5 * (a.world + b.world), p.world, morph.x);
-        p.base = mix(0.5 * (a.base + b.base), p.base, morph.x);
+        p.xz = mix(0.5 * (a.xz + b.xz), p.xz, morph.x);
     }
     var o: VsOut;
     o.world = p.world;
-    o.base = p.base;
+    o.xz = p.xz;
     o.leaf = leaf;
     o.pos = frame.view_proj * vec4<f32>(o.world, 1.0);
     return o;
 }
 
-// Strahl durch die Schale: äußere Fläche = gezeichnetes Dreieck mit Normale n,
-// die Feinform liegt `rock_fine` darunter. Liefert den Versatz des Treffpunkts.
-fn shell_march(p: vec3<f32>, n: vec3<f32>, soft: f32) -> vec3<f32> {
-    let v = normalize(p - frame.camera_pos.xyz);
-    let down = max(-dot(v, n), 0.25);
-    let steps = 6;
-    var before = 0.0;
-    var gap_before = rock_fine_depth(p, soft);
-    for (var i = 1; i <= steps; i++) {
-        let depth = ROCK_SHELL * f32(i) / f32(steps);
-        let gap = rock_fine_depth(p + v * (depth / down), soft) - depth;
-        if (gap <= 0.0) {
-            let t = mix(before, depth, gap_before / max(gap_before - gap, 1e-5));
-            return v * (t / down);
-        }
-        before = depth;
-        gap_before = gap;
-    }
-    return v * (ROCK_SHELL / down);
+// Feinstruktur an Wänden: dort deckt ein Relief-Texel in der Falllinie mehr als
+// einen Bildpunkt. Ergänzt nur das fehlende Band: Scan in Bildpunkt-Auflösung
+// gegen denselben Scan in Texel-Auflösung.
+struct Band {
+    tone: f32,
+    bump: vec3<f32>,
+}
+
+fn scan_band(layer: i32, tile: f32, p: vec3<f32>, dx: vec3<f32>, dy: vec3<f32>, n: vec3<f32>, coarse: f32) -> Band {
+    let side = abs(n.x) > abs(n.z);
+    let f = vec2<f32>(1.0, -1.0) / tile;
+    let uv = select(p.xy, p.zy, side) * f;
+    let gx = select(dx.xy, dx.zy, side) * f;
+    let gy = select(dy.xy, dy.zy, side) * f;
+    let a = textureSampleGrad(scan_albedo, samp_repeat, uv, layer, gx, gy).g;
+    let b = textureSampleGrad(scan_albedo, samp_repeat, uv, layer, gx * coarse, gy * coarse).g;
+    let t = (textureSampleGrad(scan_normal, samp_repeat, uv, layer, gx, gy).rg * 2.0 - 1.0)
+        - (textureSampleGrad(scan_normal, samp_repeat, uv, layer, gx * coarse, gy * coarse).rg * 2.0 - 1.0);
+    return Band(a / max(b, 0.02), select(vec3<f32>(t.x, t.y, 0.0), vec3<f32>(0.0, t.y, t.x), side));
 }
 
 @fragment
 fn fs_main(in: VsOut) -> GBufferOut {
-    let dist = distance(frame.camera_pos.xyz, in.world);
-    // Pixel, wie das TAAU sie auflöst: danach richten sich Mip-Stufen und Feinheiten.
-    let sharper = exp2(lod_bias());
-    let px = dist * pixel_angle() * sharper;
-    cloud_px = px;
-    let xz = in.base.xz;
-    let base_dx = dpdx(in.base.xz);
-    let base_dy = dpdy(in.base.xz);
+    let dx = dpdx(in.world);
+    let dy = dpdy(in.world);
+    let ax = dpdx(in.xz);
+    let ay = dpdy(in.xz);
+    // Bildpunkt im Relief: Fläche des Parallelogramms, höchstens 3:1 gestreckt.
+    let major = max(length(ax), length(ay));
+    let foot = max(sqrt(abs(ax.x * ay.y - ax.y * ay.x)), major / 3.0);
+    let c = relief_coord(in.xz, 0.9 * foot);
 
-    // Normale der Geländefläche. In der Aufsicht ist ein Pixel an der Wand
-    // schmal: feiner lesen als seine lange Kante.
-    let footprint = max(length(base_dx), length(base_dy));
-    let n0 = surface_normal_lod(xz, surface_lod(footprint) - 0.8);
-    let lie = lie_at(xz);
+    let light = relief_read(world_light, clip_light, in.xz, c);
+    let alb = relief_read(world_albedo, clip_albedo, in.xz, c);
+    let w = relief_read(world_weights, clip_weights, in.xz, c);
+    var n = normalize(light.xyz);
+    var albedo = alb.rgb * alb.rgb;
 
-    var g: GroundPoint;
-    g.world = in.world;
-    g.base = in.base;
-    g.at = in.world;
-    g.px = px;
-    g.dx = dpdx(in.world) * sharper;
-    g.dy = dpdy(in.world) * sharper;
-    g.slope = lie.slope;
-    g.n = n0;
-    g.rock = 0.0;
-    g.form = RockForm(0.0, vec3<f32>(0.0), 0.5, 0.5, 0.5, 0.0, 0.5);
-    g.fine = 0.0;
-    g.site = rock_site(xz);
-
-    if (lie.rocky > 0.3) {
-        g.rock = rock_amount(xz, in.base.y, lie.rocky, g.site);
+    let px = distance(frame.camera_pos.xyz, in.world) * pixel_angle();
+    let coarse = relief_texel(c) / max(abs(n.y), 0.25) / px;
+    let need = smoothstep(1.3, 2.6, coarse) * w.r;
+    if (need > 0.02 && sw_on(SW_SURFACE_DETAIL)) {
+        let b = scan_band(8, 0.42, in.world, dx, dy, n, coarse);
+        albedo *= mix(1.0, clamp(b.tone, 0.4, 2.0), 0.8 * need);
+        n = normalize(n + (b.bump - n * dot(b.bump, n)) * need);
     }
-    if (g.rock > 0.0 && sw_on(SW_SURFACE_ROCK)) {
-        let soft = 1.5 * px;
-        let amount = g.rock * wall_amount(lie.rocky) * dry_foot(xz, in.base.y);
-        g.form = rock_form(in.base, g.site, soft);
-        // Fläche F(p) = p + o·d(p): Normalen gehen mit der inversen
-        // Transponierten der Ableitung über.
-        let dg = g.form.g * amount;
-        g.n = normalize(n0 * max(1.0 + dot(dg, lie.out_dir), 0.2) - dg * dot(lie.out_dir, n0));
-        if (sw_on(SW_SURFACE_SHELL) && px < 0.03) {
-            // Der Strahl lohnt, solange die Schale einige Pixel dick ist.
-            var p = in.world;
-            let deep = g.rock * smoothstep(0.014, 0.008, px);
-            if (deep > 0.0) {
-                p += shell_march(p, g.n, soft) * deep;
-            }
-            let f = rock_fine(p, soft);
-            g.fine = f.w / ROCK_SHELL;
-            // Nach innen: Normale kippt mit der Ableitung der Tiefe.
-            g.n = normalize(g.n + (f.xyz - g.n * dot(f.xyz, g.n)) * g.rock);
-            g.at = p;
-        }
+
+    var s = geo_surface(in.world, n, albedo, alb.a, select(CLASS_TERRAIN, CLASS_ROCK, w.r > 0.5));
+    let snow = min(albedo.r, albedo.g) > 0.42;
+    s.flags = select(0u, GROUND_WET, w.b > 0.5) | select(0u, GROUND_LOOSE, w.g > 0.5)
+        | select(0u, select(GROUND_SNOW, GROUND_ICE, alb.a < 0.4), snow);
+    if (sw_on(SW_SURFACE_SHADE)) {
+        s.instance = relief_shade_pack(light.w, w.w);
     }
-    let m = ground_material(g);
-    var s = geo_surface(in.world, m.normal, m.albedo, m.roughness, select(CLASS_TERRAIN, CLASS_ROCK, m.rock > 0.5));
-    s.flags = m.flags;
     if (u32(sw(SW_SURFACE_DEBUG)) == 5u) {
         s.albedo = 0.1 + 0.8 * hash33(vec3<i32>(i32(in.leaf), 1, 2));
+    } else if (u32(sw(SW_SURFACE_DEBUG)) == 6u) {
+        s.albedo = 0.5 + 0.45 * cos(vec3<f32>(0.0, 2.1, 4.2) + 1.3 * (f32(c.level) + c.blend - c.mip));
+    } else if (u32(sw(SW_SURFACE_DEBUG)) == 7u) {
+        s.albedo = vec3<f32>(light.w, w.w, 0.0);
     }
     return gbuffer_pack(s);
 }

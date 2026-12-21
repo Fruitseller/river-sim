@@ -739,7 +739,10 @@ impl LightField {
             0,
         );
 
-        step(&mut steps, "fields/sun_h", &sun, "cs_scan", vec![out(&sun_h)], &[Slot::SunH], [1, sun_res, 1], 0);
+        // Hüllhöhe des Geländes (shaders/fields/light/hull.wgsl, Bindung 10).
+        let hull = init.fields.get("surface_top")?;
+        let own = vec![out(&sun_h), Read(10, &hull.view, float)];
+        step(&mut steps, "fields/sun_h", &sun, "cs_scan", own, &[Slot::SunH], [1, sun_res, 1], 0);
         for m in 1..SUN_MIPS {
             let src = level(&sun_h, m - 1);
             let own = vec![Write(0, level(&sun_h, m), sun_h.format()), Read(1, &src, float)];
@@ -833,7 +836,7 @@ impl LightField {
                 jobs.push(Job { cost, min_bounce, horizon, steps: steps.split_off(from) });
             };
             for k in 0..STRIPS {
-                let own = vec![out(&horizon), row(0, k)];
+                let own = vec![out(&horizon), row(0, k), Read(10, &hull.view, float)];
                 let from = steps.len();
                 step(&mut steps, "light/horizon", &horizon_mod, "cs_horizon", own, &[], strip_groups(SKY_RES), set);
                 job(1.2, 0, true, &mut steps, from);
@@ -866,7 +869,7 @@ impl LightField {
                 job(0.4, b, false, &mut steps, from);
                 for k in 0..if b < MAX_BOUNCES { STRIPS } else { 0 } {
                     let mut own: Vec<_> = (0..3).map(|c| Write(2 + c as u32, level(&t[3 + c], 0), half)).collect();
-                    own.push(row(1, k));
+                    own.extend([row(1, k), Read(10, &hull.view, float)]);
                     let from = steps.len();
                     step(&mut steps, "light/gi", &bounce, "cs_gather", own, &gi_slots, strip_groups(GI_RES), set);
                     job(1.0, b + 1, false, &mut steps, from);

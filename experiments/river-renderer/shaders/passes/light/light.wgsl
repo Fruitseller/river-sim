@@ -6,6 +6,7 @@
 #import "common/gbuffer_read.wgsl"
 #import "common/light.wgsl"
 #import "common/air.wgsl"
+#import "common/relief_shade.wgsl"
 #import "passes/light/aue_debug.wgsl"
 #import "passes/light/wet.wgsl"
 
@@ -119,6 +120,7 @@ fn fs_main(in: FullscreenOut) -> @location(0) vec4<f32> {
     wet_surface(&s);
     let v = normalize(frame.camera_pos.xyz - s.world);
     let albedo = surface_albedo(s.albedo);
+    let relief = relief_shade(s.class_id, s.instance);
     var c = vec3<f32>(0.0);
     let f0 = 0.04;
     let foliage = s.class_id == CLASS_VEGETATION && (s.flags & FLAG_FOLIAGE) != 0u;
@@ -130,7 +132,7 @@ fn fs_main(in: FullscreenOut) -> @location(0) vec4<f32> {
                 // Gleiche Werfer wie im Feld: das Minimum, nicht das Produkt.
                 lit = min(lit, contact_visibility(s, pix));
             }
-            let e = sun_light(s.world.y) * lit;
+            let e = sun_light(s.world.y) * lit * relief.y;
             if (ndl > 0.0) {
                 // Laub glänzt nur Blatt für Blatt: als glatte Hülle stünden Kronen gegen
                 // die Sonne weiß da.
@@ -151,7 +153,7 @@ fn fs_main(in: FullscreenOut) -> @location(0) vec4<f32> {
         // (Flag 2) steht nicht im Feld.
         let stand = crown_sky_transmit(point);
         let tree = s.class_id == CLASS_VEGETATION && (s.flags & 2u) == 0u;
-        let crowns = select(stand * surface_ao(s), min(stand, surface_ao(s)), tree);
+        let crowns = relief.x * select(stand * surface_ao(s), min(stand, surface_ao(s)), tree);
         let sky = terrain_sky_light(s.world, s.normal) * crowns;
         c += albedo * (sky + terrain_bounce_light(s.world, s.normal) * crowns);
         if (foliage) {

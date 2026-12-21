@@ -74,11 +74,12 @@ impl Passes {
         crate::fields::aue::register(init)?;
         // Vor allen Lesern: trägt `crown` (liest das Licht), `veg_site`, `veg_ground`, `veg_shore` ein.
         let vegetation = vegetation::VegetationPass::new(init)?;
+        // Vor den übrigen: trägt die abgeleiteten Felder ein, die die Pässe binden.
+        let fields = FieldStage::new(init)?;
         Ok(Passes {
-            // Vor den übrigen: trägt die abgeleiteten Felder ein, die die Pässe binden.
-            fields: FieldStage::new(init)?,
+            terrain: terrain::TerrainPass::new(init, fields.relief())?,
+            fields,
             vegetation,
-            terrain: terrain::TerrainPass::new(init)?,
             stress: stress::StressPass::new(init)?,
             light: light::LightPass::new(init)?,
             water: water::WaterPass::new(init)?,

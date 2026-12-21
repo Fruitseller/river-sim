@@ -22,7 +22,7 @@ fn xz_of(id: vec2<u32>, size: f32) -> vec2<f32> {
 }
 
 // Mittlere Albedo der Landfläche, wie der G-Buffer sie zeigt. Mittelwerte der
-// Schichten in passes/terrain/material.wgsl (gemessen mit debug_view=1), für
+// Schichten in fields/relief/material.wgsl (gemessen mit debug_view=1), für
 // Wald der Kronenhüllen. Die Makrofarbe taugt nicht: linear gelesen ist ihre
 // Wiese mehr als doppelt so hell wie das gezeichnete Material.
 fn land_albedo(xz: vec2<f32>, n: vec3<f32>) -> vec3<f32> {

@@ -1,7 +1,7 @@
 // Ufer: Höhe über dem örtlichen Wasserspiegel, Kies, Nässe, Anbruch. DIE Stelle,
 // an der das Material des Geländes vom Wasser erfährt; Quelle sind die
 // Gerinnefelder (common/channel.wgsl).
-#import "passes/terrain/fields.wgsl"
+#import "fields/relief/fields.wgsl"
 #import "common/channel.wgsl"
 
 struct Shore {

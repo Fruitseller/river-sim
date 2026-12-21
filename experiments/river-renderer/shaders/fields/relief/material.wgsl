@@ -1,8 +1,8 @@
 // Material des Geländes: Makro (Sim-Felder) → Meso (Form, Gesteinsschicht,
 // Abfluss) → Mikro (Scans, je Ebene durch ihr Mittel geteilt). Schichten liegen
 // nach Höhe übereinander, nicht linear gemischt.
-#import "passes/terrain/fields.wgsl"
-#import "passes/terrain/shore.wgsl"
+#import "fields/relief/fields.wgsl"
+#import "fields/relief/shore.wgsl"
 
 const SCAN_ROCK_BEDDED: i32 = 0;
 const SCAN_ROCK_JOINTED: i32 = 1;
@@ -15,24 +15,20 @@ const SCAN_MEADOW: i32 = 7;
 const SCAN_CLIFF: i32 = 8;
 const SCAN_SNOW_FIELD: i32 = 9;
 
-// Unterarten in den 4 Flag-Bits des G-Buffers (für Licht und Bewuchs).
-const GROUND_WET: u32 = 1u;
-const GROUND_SNOW: u32 = 2u;
-const GROUND_ICE: u32 = 4u;
-const GROUND_LOOSE: u32 = 8u;   // Schutt, Kies, Sand
-
 struct GroundPoint {
     world: vec3<f32>,
     base: vec3<f32>,        // unverschobener Punkt: Ort der Felder und der Grobform
-    at: vec3<f32>,          // Treffpunkt in der Schale: Ort der Texturen
-    px: f32,                // Bildpunkt in Welt
+    at: vec3<f32>,          // Punkt der verschobenen Fläche: Ort der Texturen
+    px: f32,                // Texel in Welt
     dx: vec3<f32>,
     dy: vec3<f32>,
     slope: f32,             // geglättetes Gefälle
     n: vec3<f32>,           // Normale samt Fels
     rock: f32,
-    form: RockForm,
-    fine: f32,              // Tiefe in der Schale 0…1
+    tone: f32,              // Zufall je Bank 0…1
+    hard: f32,              // Härte der Bank 0…1
+    facet: f32,             // Zufall je Bruchfläche 0…1
+    crack: f32,             // 0 … 1 in Fugen und Klüften
     site: RockSite,
 }
 
@@ -41,7 +37,8 @@ struct Material {
     normal: vec3<f32>,
     roughness: f32,
     rock: f32,
-    flags: u32,
+    stones: f32,
+    wet: f32,
 }
 
 // Eine Bodenschicht: Farbe, Neigung der Normalen (Welt), Rauheit, Höhe 0…1.
@@ -247,8 +244,8 @@ fn rock_tone(p: vec3<f32>, site: RockSite, bed_id: f32) -> vec3<f32> {
 // Wasserstreifen unter Absätzen, Flechten auf Schultern.
 fn rock(g: GroundPoint, maps: vec4<f32>) -> Layer {
     let p = g.at;
-    var c = rock_tone(p, g.site, g.form.bed_id);
-    c *= mix(0.82, 1.14, g.form.hard) * mix(0.92, 1.08, g.form.block_id) * mix(0.80, 1.18, g.form.facet_id);
+    var c = rock_tone(p, g.site, g.tone);
+    c *= mix(0.82, 1.14, g.hard) * mix(0.78, 1.20, g.facet);
     // Wasserstreifen: schmal quer, lang in der Falllinie.
     let across = dot(p.xz, normalize(vec2<f32>(-g.n.z, g.n.x) + 1e-4));
     let streak = cloud(vec2<f32>(across * 4.0, p.y * 0.55) + 31.0, 4.0);
@@ -257,7 +254,7 @@ fn rock(g: GroundPoint, maps: vec4<f32>) -> Layer {
     // Flechten auf Schultern.
     let lichen = smoothstep(0.35, 0.8, g.n.y) * smoothstep(0.42, 0.66, cloud(p.xz * 6.0 + p.y * 3.0, 6.0));
     c = mix(c, vec3<f32>(0.150, 0.148, 0.098), 0.6 * lichen);
-    c *= mix(1.0, 0.50, g.form.crack * 0.8) * mix(1.10, 0.62, g.fine);
+    c *= mix(1.0, 0.62, g.crack);
     var l = Layer(c, vec3<f32>(0.0), 0.82, 0.6);
     if (sw_on(SW_SURFACE_MICRO)) {
         let a = scan_wall(SCAN_CLIFF, g, 1.15, 0.6);
@@ -347,7 +344,8 @@ fn ground_material(g_in: GroundPoint) -> Material {
     var m: Material;
     m.rock = g.rock;
     m.normal = g.n;
-    m.flags = 0u;
+    m.stones = 0.0;
+    m.wet = 0.0;
     if (!sw_on(SW_SURFACE_MATERIAL)) {
         m.albedo = col.rgb;
         m.roughness = 0.9;
@@ -402,19 +400,18 @@ fn ground_material(g_in: GroundPoint) -> Material {
     }
     if (shore.gravel > 0.01 && white < HIDDEN) {
         l = over(l, gravel(g, shore.grain), shore.gravel, 2.5);
-        m.flags |= select(0u, GROUND_LOOSE, shore.gravel > 0.5);
     }
     if (white > 0.0) {
         l = over(l, snow(g, cov.g), white, 3.0);
-        m.flags |= select(0u, GROUND_SNOW, white > 0.5) | select(0u, GROUND_ICE, white > 0.5 && cov.g > 0.5);
     }
-    m.rock *= 1.0 - white;
+    m.rock = bare_rock * (1.0 - over_rock);
+    m.stones = max(loose * (1.0 - over_scree), shore.gravel * (1.0 - white));
 
     // Nässe (Lagarde): poröses dunkelt stark, wird glatt.
     let porous = clamp((l.rough - 0.4) * 1.6, 0.0, 1.0);
     l.albedo *= mix(1.0, mix(0.75, 0.42, porous), shore.wet);
     l.rough = mix(l.rough, mix(0.35, 0.20, l.height), shore.wet * 0.85);
-    m.flags |= select(0u, GROUND_WET, shore.wet > 0.5);
+    m.wet = shore.wet;
 
     m.albedo = clamp(l.albedo, vec3<f32>(0.004), vec3<f32>(0.92));
     m.roughness = clamp(l.rough, 0.05, 1.0);
@@ -422,9 +419,9 @@ fn ground_material(g_in: GroundPoint) -> Material {
     m.normal = normalize(g.n + bump * sw(SW_SURFACE_MICRO));
 
     switch (u32(sw(SW_SURFACE_DEBUG))) {
-        case 1u: { m.albedo = vec3<f32>(g.rock, g.form.crack, g.fine); }
+        case 1u: { m.albedo = vec3<f32>(g.rock, g.crack, 0.0); }
         case 2u: { m.albedo = vec3<f32>(loose, maps.r, maps.b); }
-        case 3u: { m.albedo = vec3<f32>(g.form.hard, g.form.bed_id, g.form.block_id); }
+        case 3u: { m.albedo = vec3<f32>(g.hard, g.tone, g.facet); }
         case 4u: { m.albedo = vec3<f32>(white, shore.gravel, shore.wet); }
         default: {}
     }
