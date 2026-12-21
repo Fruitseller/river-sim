@@ -29,6 +29,16 @@ fn cs_main(@builtin(global_invocation_id) id: vec3<u32>) {
     let at = (vec2<f32>(pix) - vec2<f32>(sub)) / f32(scale);
     let base = floor(at);
     let f = at - base;
+    // Meist ist ringsum gar keine Wolke, jetzt wie im Vorbild: nichts zu tun.
+    let mid = clamp(at + 0.5, vec2<f32>(0.5), vec2<f32>(size) - 0.5) / vec2<f32>(size);
+    let e = 1.5 / vec2<f32>(size);
+    let clear = min(min(textureSampleLevel(clouds, samp_linear, mid - e, 0.0).a, textureSampleLevel(clouds, samp_linear, mid + e, 0.0).a),
+        min(textureSampleLevel(clouds, samp_linear, mid + vec2<f32>(e.x, -e.y), 0.0).a, textureSampleLevel(clouds, samp_linear, mid + vec2<f32>(-e.x, e.y), 0.0).a));
+    if (clear >= 1.0 && textureSampleLevel(clouds, samp_linear, mid, 0.0).a >= 1.0) {
+        textureStore(color_out, pix, vec4<f32>(0.0, 0.0, 0.0, 1.0));
+        textureStore(dist_out, pix, vec4<f32>(dist, 0.0, 0.0, 0.0));
+        return;
+    }
     var sum = vec4<f32>(0.0);
     var weight = 0.0;
     var lo = vec4<f32>(1e9);

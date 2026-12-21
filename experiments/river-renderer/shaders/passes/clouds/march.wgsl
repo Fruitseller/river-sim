@@ -62,9 +62,10 @@ fn cumulus(origin: vec3<f32>, dir: vec3<f32>, limit: f32, offset: f32) -> Layer 
     var weight = 0.0;
     var solid = false;
     var n = vec3<f32>(0.0, 1.0, 0.0);
+    var source = vec3<f32>(0.0);
     for (var k = 0; k < 200 && t < leave; k++) {
         let p = origin + dir * t;
-        let fine_step = max(0.1, 1.3 * pixel * t);
+        let fine_step = max(0.12, 1.7 * pixel * t);
         let d = cloud_distance(p);
         if (d > CLOUD_DETAIL + 0.3) {
             // Schrumpfen und Wachsen stören den Abstand: nicht die volle Strecke.
@@ -85,7 +86,7 @@ fn cumulus(origin: vec3<f32>, dir: vec3<f32>, limit: f32, offset: f32) -> Layer 
             // Eintritt einkreisen: alle Pixel beginnen an der Oberfläche statt auf
             // ihrem Schrittraster, das nimmt Höhenlinien und Korn.
             var lo = t - fine_step;
-            for (var j = 0; j < 4; j++) {
+            for (var j = 0; j < 3; j++) {
                 let mid = 0.5 * (lo + at);
                 let q = origin + dir * mid;
                 if (cloud_density(q, cloud_distance(q), max(fine, 0.02)) > 0.0) {
@@ -102,36 +103,40 @@ fn cumulus(origin: vec3<f32>, dir: vec3<f32>, limit: f32, offset: f32) -> Layer 
         let dq = cloud_distance(q);
         density = max(cloud_density(q, dq, max(fine, 0.02)), 0.02);
         let dt = min(fine_step * (1.0 + 2.0 * clamp(-dq, 0.0, 2.0)), leave - at);
-        // Zur Sonne: vier nahe Abgriffe mit Rauschen (die Kuppen beschatten
-        // einander), dahinter die vorgerechnete Tiefe.
-        let s = frame.sun_dir.xyz;
-        var near = 0.0;
-        var step = 0.16;
-        var reach = 0.0;
-        for (var j = 0; j < 4; j++) {
-            reach += step;
-            let l = q + s * (reach - 0.5 * step);
-            near += cloud_density(l, cloud_distance(l), 1.0) * step;
-            step *= 1.9;
+        // Das Licht der äußersten Schicht macht fast das ganze Bild: tiefer drin
+        // gilt das letzte weiter.
+        if (out.transmit > 0.45) {
+            // Zur Sonne: drei nahe Abgriffe mit Rauschen (die Kuppen beschatten
+            // einander), dahinter die vorgerechnete Tiefe.
+            let s = frame.sun_dir.xyz;
+            var near = 0.0;
+            var step = 0.2;
+            var reach = 0.0;
+            for (var j = 0; j < 3; j++) {
+                reach += step;
+                let l = q + s * (reach - 0.5 * step);
+                near += cloud_density(l, cloud_distance(l), 0.0) * step;
+                step *= 2.2;
+            }
+            let depth = near * sigma + cloud_sun_depth(q + s * (reach + 0.5));
+            let h = clamp((q.y - base) / CLOUD_THICK, 0.0, 1.0);
+            // Himmel und Boden nach der Normale der Kuppe, in Kerben weniger. Über der
+            // Insel ersetzt ihr Schein von unten das Meer.
+            let open = mix(0.4, 1.0, exp(-0.7 * max(-dq, 0.0)));
+            let down = clamp(0.5 - 0.5 * n.y, 0.0, 1.0);
+            let glow = ground_glow(q.xz) * down * light_field_weight(q.xz);
+            let around = (sky_irradiance(n) + glow) * open * 0.8;
+            // Puder: dünne Ränder streuen das Licht nur einmal und wirken dunkler,
+            // außer man blickt zur Sonne.
+            let powder = mix(1.0 - 0.55 * exp(-2.2 * (near * sigma + density)), 1.0, smoothstep(-0.2, 0.9, mu));
+            // Mehrfach gestreutes Licht folgt dem Fluss durch die Oberfläche: der
+            // Sonne zugewandte Kuppen hell, streifend getroffene grau. In den
+            // Kerben zwischen ihnen kommt weniger an.
+            let flux = mix(0.3, 1.3, smoothstep(-0.3, 0.95, dot(n, s)));
+            let crevice = mix(0.45, 1.0, smoothstep(-1.4, 0.1, dq));
+            let light = scatter_sun(depth, mu, flux * crevice) * powder * sw(SW_CLOUD_LIGHT);
+            source = sun * light + around;
         }
-        let depth = near * sigma + cloud_sun_depth(q + s * (reach + 0.5));
-        let h = clamp((q.y - base) / CLOUD_THICK, 0.0, 1.0);
-        // Himmel und Boden nach der Normale der Kuppe, in Kerben weniger. Über der
-        // Insel ersetzt ihr Schein von unten das Meer.
-        let open = mix(0.4, 1.0, exp(-0.7 * max(-dq, 0.0)));
-        let down = clamp(0.5 - 0.5 * n.y, 0.0, 1.0);
-        let glow = ground_glow(q.xz) * down * light_field_weight(q.xz);
-        let around = (sky_irradiance(n) + glow) * open * 0.8;
-        // Puder: dünne Ränder streuen das Licht nur einmal und wirken dunkler,
-        // außer man blickt zur Sonne.
-        let powder = mix(1.0 - 0.55 * exp(-2.2 * (near * sigma + density)), 1.0, smoothstep(-0.2, 0.9, mu));
-        // Mehrfach gestreutes Licht folgt dem Fluss durch die Oberfläche: der
-        // Sonne zugewandte Kuppen hell, streifend getroffene grau. In den
-        // Kerben zwischen ihnen kommt weniger an.
-        let flux = mix(0.3, 1.3, smoothstep(-0.3, 0.95, dot(n, s)));
-        let crevice = mix(0.45, 1.0, smoothstep(-1.4, 0.1, dq));
-        let light = scatter_sun(depth, mu, flux * crevice) * powder * sw(SW_CLOUD_LIGHT);
-        let source = sun * light + around;
         let through = exp(-density * sigma * dt);
         let w = out.transmit * (1.0 - through);
         out.light += source * w;
@@ -139,7 +144,9 @@ fn cumulus(origin: vec3<f32>, dir: vec3<f32>, limit: f32, offset: f32) -> Layer 
         weight += w;
         out.transmit *= through;
         t = at + dt;
-        if (out.transmit < 0.01) {
+        if (out.transmit < 0.03) {
+            // Den Rest der undurchsichtigen Wolke auffüllen.
+            out.light /= 1.0 - out.transmit;
             out.transmit = 0.0;
             break;
         }
@@ -178,11 +185,18 @@ fn banks(origin: vec3<f32>, dir: vec3<f32>, limit: f32, offset: f32) -> Layer {
     var t = enter;
     var seen = 0.0;
     var weight = 0.0;
-    for (var k = 0; k < 200 && t < leave; k++) {
+    for (var k = 0; k < 140 && t < leave; k++) {
         let p = origin + dir * t;
         // Weit über dem Boden liegt nichts: große Schritte.
         let above = p.y - surface_height_lod(p.xz, 6.0);
-        let dt = clamp(0.35 * (above - 3.5), max(0.1, 0.0022 * t), 6.0);
+        let bank = textureSampleLevel(cloud_bank, samp_linear, sim_uv(p.xz), 2.0);
+        var dt = clamp(0.35 * (above - 3.5), max(0.15, 0.0036 * t), 6.0);
+        // Kein Kondensat in der Nähe oder unter bzw. über dem Wolkenniveau.
+        let off = max(bank.g - 1.2 - p.y, p.y - bank.g - 5.2);
+        if (bank.r < 0.02 || off > 0.0) {
+            t += max(dt, max(0.7, 0.8 * off));
+            continue;
+        }
         let q = p + dir * dt * offset;
         let density = bank_density(q, true);
         if (density > 0.001) {

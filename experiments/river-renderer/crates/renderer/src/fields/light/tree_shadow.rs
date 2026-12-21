@@ -105,7 +105,7 @@ impl TreeShadow {
         let on = ctx.switches.on("tree_shadow");
         if on {
             // Umriss und Lücken zählen, nicht das Blatt: gröbere Stufen als im Bild.
-            let pixels = 0.35 * self.res as f32 / (2.0 * fit.half);
+            let pixels = 0.2 * self.res as f32 / (2.0 * fit.half);
             trees.cull_depth(encoder, ctx, fit.view_proj, pixels, 0.0);
         }
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {

@@ -79,7 +79,7 @@ pub const SWITCHES: &[Switch] = &[
     Switch { name: "light_budget", default: 4.0, doc: "Indirektes Licht je Bild (rund ms), 0 = alles in einem Bild" },
     Switch { name: "crown_self", default: 1.0, doc: "Selbstverschattung im Laub (Faktor)" },
     Switch { name: "tree_shadow", default: 1.0, doc: "Schattenkarte der Bäume im Bildausschnitt, 0 = nur Kronenfeld" },
-    Switch { name: "tree_shadow_res", default: 4096.0, doc: "Kantenlänge der Baum-Schattenkarte, wirkt nach R" },
+    Switch { name: "tree_shadow_res", default: 3072.0, doc: "Kantenlänge der Baum-Schattenkarte, wirkt nach R" },
     Switch { name: "white_world", default: 0.0, doc: "Albedo überall = Wert (z. B. 0.4): nur das Licht beurteilen" },
 ];
 
