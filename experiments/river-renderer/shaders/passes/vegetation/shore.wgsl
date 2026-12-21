@@ -32,7 +32,7 @@ fn cs_seed(@builtin(global_invocation_id) id: vec3<u32>) {
     let flowing = m.r > 0.5 || stream > 0.30;
     textureStore(dst, id.xy, vec4<f32>(
         select(far, 0.0, flowing && !sea),
-        select(far, 0.0, lake || sea),
+        select(far, 0.0, lake || sea || m.b > 0.5),
         select(far, 0.0, m.g > 0.5),
         select(far, 0.0, sea)));
 }

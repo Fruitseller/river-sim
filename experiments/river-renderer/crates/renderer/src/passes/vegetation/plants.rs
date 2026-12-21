@@ -56,7 +56,7 @@ impl Plants {
         let field = |label: &str, format, usage| {
             Field::new(world_texture(device, label, SITE_RES, 1, format, usage), rect)
         };
-        let mask = field("veg shore mask", F::Rg8Unorm, T::RENDER_ATTACHMENT);
+        let mask = field("veg shore mask", F::Rgba8Unorm, T::RENDER_ATTACHMENT);
         let shore = field("veg_shore", F::Rgba16Float, T::STORAGE_BINDING);
         let shore_tmp = field("veg shore tmp", F::Rgba16Float, T::STORAGE_BINDING);
         let site = field("veg_site", F::Rgba8Unorm, T::STORAGE_BINDING);
@@ -115,7 +115,8 @@ impl Plants {
         let inputs = inputs.map(get).into_iter().collect::<anyhow::Result<Vec<_>>>()?;
         let mut slots = vec![(0, Slot::Uniform(&bands)), (1, Slot::Field(&shore))];
         slots.extend(inputs.iter().enumerate().map(|(k, f)| (k as u32 + 2, Slot::Field(f))));
-        slots.extend([(10, Slot::Out(&site.view)), (11, Slot::Out(&ground.view))]);
+        let filled = get("filled")?;
+        slots.extend([(10, Slot::Out(&site.view)), (11, Slot::Out(&ground.view)), (12, Slot::Field(&filled))]);
         step("passes/vegetation/site.wgsl", "cs_site", texels, 1, &slots)?;
 
         const PLACE: &str = "passes/vegetation/place.wgsl";
@@ -178,7 +179,12 @@ fn mask_mesh(init: &PassInit, name: &str, channel: f64) -> anyhow::Result<Option
         .or_else(|| meshes.iter().find(|(_, d)| d.attributes.get("position") == Some(&pos)))
         .map(|(k, _)| k.clone());
     let Some(key) = key else { return Ok(None) };
-    let (positions, indices) = init.scene.mesh(&key)?;
+    let (mut positions, indices) = init.scene.mesh(&key)?;
+    // Der Band-Typ (UV2.x) reist in der hier unnützen Höhe.
+    let kinds = init.scene.buffer(&format!("{name}_uv2s")).ok().map(|b| b.f32s()).transpose()?;
+    for (k, p) in positions.iter_mut().enumerate() {
+        p[1] = kinds.as_ref().and_then(|v| v.get(2 * k)).copied().unwrap_or(0.0);
+    }
     if indices.is_empty() {
         return Ok(None);
     }
@@ -205,7 +211,7 @@ fn mask_mesh(init: &PassInit, name: &str, channel: f64) -> anyhow::Result<Option
             module: &module,
             entry_point: Some("fs_main"),
             compilation_options: options,
-            targets: &[Some(F::Rg8Unorm.into())],
+            targets: &[Some(F::Rgba8Unorm.into())],
         }),
         multiview_mask: None,
         cache: None,

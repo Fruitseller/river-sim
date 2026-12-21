@@ -73,8 +73,8 @@ fn pick_tree(conifer: f32, moist: f32, wet: f32, age: f32, stature: f32, u: f32,
             if (w < 0.70) { return SP_SPRUCE; }
             return SP_MOUNTAINPINE;
         }
-        if (moist < 0.38) {
-            if (w < 0.62) { return SP_PINE; }
+        if (moist < 0.32) {
+            if (w < 0.52) { return SP_PINE; }
             return select(SP_SPRUCE, SP_LARCH, w > 0.84);
         }
         if (w < 0.56) { return SP_SPRUCE; }
@@ -281,7 +281,7 @@ fn cs_under(@builtin(global_invocation_id) id: vec3<u32>) {
     if (q.x < g.g) {
         let mesh = MESH_REED + min(u32(q.y * f32(REED_VARIANTS)), REED_VARIANTS - 1u);
         let v = 0.8 + 0.4 * q.w;
-        append(Plant(vec3<f32>(xz.x, surface_height(xz), xz.y), 0.052 * (0.7 + 0.6 * q.z), pack_bits(mesh, r.w, 1.0, q.z),
+        append(Plant(vec3<f32>(xz.x, surface_height(xz), xz.y), 0.078 * (0.7 + 0.6 * q.z), pack_bits(mesh, r.w, 1.0, q.z),
             0.25 + 0.75 * r.z, pack4x8unorm(vec4<f32>(v * 0.52, v * 0.5, v * 0.45, 1.0)), 0.0));
         return;
     }

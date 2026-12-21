@@ -32,6 +32,7 @@ pub const SWITCHES: &[Switch] = &[
     Switch { name: "veg_symbol", default: 1.45, doc: "Kartensymbol: größter Faktor ferner Bäume (1 = aus)" },
     Switch { name: "veg_thin", default: 1.0, doc: "Ausdünnung mit dem Kartensymbol, Exponent (2 = Fläche bleibt)" },
     Switch { name: "veg_lod", default: 1.0, doc: "LOD-Qualität: Faktor auf die Pixelhöhe der Stufen" },
+    Switch { name: "veg_fade", default: 1.0, doc: "LOD-Übergang: 1 Laub schrumpft/wächst stetig, 0 harter Wechsel" },
     Switch { name: "veg_wind", default: 1.0, doc: "Wind" },
     Switch { name: "veg_ao", default: 0.75, doc: "Kronen-Eigenverschattung in der Albedo" },
     Switch { name: "veg_debug", default: 0.0, doc: "Falschfarben mit debug_view=1: 1 Art, 2 Alter, 3 Rang" },

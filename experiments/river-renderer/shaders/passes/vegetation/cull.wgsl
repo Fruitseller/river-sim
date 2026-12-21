@@ -61,6 +61,9 @@ fn pick(p: Plant) -> Pick {
             return Pick(vec2<u32>(l, LODS), vec2<f32>(1.0, 0.0));
         }
         if (px > edge) {
+            if (!sw_on(SW_VEG_FADE)) {
+                return Pick(vec2<u32>(select(l + 1u, l, px > edge * sqrt(FADE)), LODS), vec2<f32>(1.0, 0.0));
+            }
             let w = (px - edge) / (edge * (FADE - 1.0));
             return Pick(vec2<u32>(l, l + 1u), vec2<f32>(w, 1.0 - w));
         }

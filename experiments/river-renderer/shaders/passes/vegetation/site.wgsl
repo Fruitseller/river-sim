@@ -24,6 +24,8 @@ struct Bands {
 @group(3) @binding(10) var site_out: texture_storage_2d<rgba8unorm, write>;
 @group(3) @binding(11) var ground_out: texture_storage_2d<rgba8unorm, write>;
 
+@group(3) @binding(12) var field_filled: texture_2d<f32>;
+
 // Bestandsflecken: Voronoi-Zellen mit gemeinsamem Alter (Windwurf, Rutschung,
 // Brand räumen Flächen, keine Einzelbäume). x Alter 0…1, y Nähe zur Grenze.
 fn stand_patch(xz: vec2<f32>) -> vec2<f32> {
@@ -57,9 +59,14 @@ fn cs_site(@builtin(global_invocation_id) id: vec3<u32>) {
     let water = textureLoad(shore, id.xy, 0);
     let h = surface_height_lod(xz, 1.0);
     if (h < frame.grid.w + 0.01 || min(water.r, water.g) <= 0.0) {
-        // Schilf steht mit den Füßen im Wasser: schmaler Saum in stehendem Wasser.
-        textureStore(site_out, id.xy, vec4<f32>(0.0));
-        textureStore(ground_out, id.xy, vec4<f32>(0.0, 0.0, 0.0, 1.0));
+        // Schilf steht mit den Füßen im Wasser: Saum in flachem, stehendem Süßwasser.
+        let level = textureSampleLevel(field_filled, samp_linear, uv0, 0.0).r * frame.world.x;
+        let still = select(0.0, 1.0, water.g <= 0.0 && water.r > 0.05) * smoothstep(0.15, 0.4, water.a);
+        let shallow = smoothstep(0.13, 0.05, level - h) * smoothstep(0.34, 0.46, fbm(xz * 1.7, 91u))
+            * smoothstep(0.80, 0.94, surface_normal_lod(xz, surface_lod(0.16)).y)
+            * smoothstep(bands.veg_rock.x, bands.veg_rock.x - 3.0, h);
+        textureStore(site_out, id.xy, vec4<f32>(0.0, 0.0, 0.0, 1.0));
+        textureStore(ground_out, id.xy, vec4<f32>(0.0, still * shallow, 0.0, 1.0));
         return;
     }
 
@@ -113,7 +120,7 @@ fn cs_site(@builtin(global_invocation_id) id: vec3<u32>) {
     // Potenzial aus Bewuchs und Feuchte; Rauschen schneidet daraus Bestände
     // mit klarem Rand statt eines grauen Mittels.
     let climate = smoothstep(0.20, 0.95, veg * 0.75 + moist * 0.35);
-    var pot = mix(0.33, 1.10, climate);
+    var pot = mix(0.26, 1.10, climate);
     pot += gallery * 0.42 * smoothstep(0.05, 0.12, min(water.r, water.g));
     pot += clamp(-ridge, 0.0, 1.0) * 0.45 - max(ridge, 0.0) * 0.45;
     pot += smoothstep(0.15, 0.55, slope) * 0.22;                     // Hang: nie gemäht, nie überschwemmt
@@ -160,10 +167,10 @@ fn cs_site(@builtin(global_invocation_id) id: vec3<u32>) {
     shrubs *= smoothstep(0.02, 0.06, min(water.r, water.g)) * (1.0 - beach) * smoothstep(0.0, 0.02, water.b);
 
     // --- Schilf: flacher Saum stehenden Wassers, nicht am Meer ---
-    let flat = 1.0 - smoothstep(0.10, 0.35, slope);
+    let flat = 1.0 - smoothstep(0.35, 0.9, slope);
     let calm = smoothstep(0.17, 0.02, water.g) * smoothstep(0.15, 0.4, water.a);
     let slack = smoothstep(0.10, 0.03, water.r) * (1.0 - bare) * smoothstep(0.62, 0.70, fbm(xz * 1.3, 97u)) * 0.6;
-    let reed = max(calm * smoothstep(0.30, 0.48, fbm(xz * 1.7, 91u)), slack) * flat
+    let reed = max(calm * smoothstep(0.34, 0.46, fbm(xz * 1.7, 91u)), slack) * flat
         * (1.0 - smoothstep(0.25, 0.6, sand)) * (1.0 - alpine);
 
     let grass = clamp(0.35 + veg * 0.8, 0.0, 1.0) * (1.0 - smoothstep(0.25, 0.6, surf.g + fine * 0.3))

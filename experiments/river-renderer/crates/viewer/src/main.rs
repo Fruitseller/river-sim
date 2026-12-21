@@ -5,6 +5,7 @@
 //! rr view    <export> [--set name=wert]…
 //! rr bench   <export> [--seconds N] [--size BxH] [--set name=wert]…
 //! rr path    <export> --out ordner [--frames N] [--size BxH]
+//! rr sweep   <export> --out ordner [--frames N] [--arc grad] [--zoom faktor] [--ramp schalter=a:b] [--orbit …]
 //! rr compare <godot.png> <rust.png> --out ordner [--name nah] [--markers <export>]
 //! rr side    <links.png> <rechts.png> --out bild.jpg [--width 1600]
 //! rr synth   <ordner> [--n 256]
@@ -14,6 +15,7 @@
 
 mod bench;
 mod compare;
+mod sweep;
 mod view;
 
 use std::path::{Path, PathBuf};
@@ -99,6 +101,7 @@ const USAGE: &str = "rr shot    <export> --out bild.png [--size BxH] [--set name
 rr view    <export> [--set name=wert]...
 rr bench   <export> [--seconds N] [--size BxH] [--set name=wert]...
 rr path    <export> --out ordner [--frames N] [--size BxH]
+rr sweep   <export> --out ordner [--frames N] [--arc grad] [--zoom faktor] [--ramp schalter=a:b] [--orbit ...]
 rr compare <godot.png> <rust.png> --out ordner [--name nah] [--markers <export>]
 rr side    <links.png> <rechts.png> --out bild.jpg [--width 1600]
 rr synth   <ordner> [--n 256]
@@ -113,6 +116,7 @@ fn main() -> anyhow::Result<()> {
         "path" => path(&args),
         "view" => view::run(&args),
         "bench" => bench::run(&args),
+        "sweep" => sweep::run(&args),
         "compare" => compare::run(&args),
         "side" => compare::side(&args),
         "synth" => {
