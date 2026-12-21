@@ -1266,8 +1266,8 @@ void fragment() {
 			float wall = 1.0 - sw.y;
 			if (rock_v2) {
 				rock_bump *= SCAN_ROCK_NORMAL;
-				rock_struct = rock_wall(wp, material_pos.y, hval * hscale, px_mat, px_wp, smoothstep(0.1, 0.6, wall),
-				                        struct_bump, rock_h);
+				rock_struct = rock_wall(wp, material_pos.y, material_pos.y - lift_px, px_mat, px_wp,
+				                        smoothstep(0.1, 0.6, wall), struct_bump, rock_h);
 				rock_scan *= rock_struct;
 				rock_bump += struct_bump;
 			} else {
