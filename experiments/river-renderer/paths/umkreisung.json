@@ -1,0 +1,9 @@
+{
+  "name": "umkreisung",
+  "doc": "Ein voller Kreis um das Ziel der Übersicht.",
+  "fps": 60,
+  "keys": [
+    { "t": 0.0,  "target": { "view": "diorama" }, "dist": { "view": "diorama", "times": 0.75 }, "yaw": { "view": "diorama", "plus": 0.0 }, "pitch": 0.45 },
+    { "t": 20.0, "target": { "view": "diorama" }, "dist": { "view": "diorama", "times": 0.75 }, "yaw": { "view": "diorama", "plus": 6.2831853 }, "pitch": 0.45 }
+  ]
+}

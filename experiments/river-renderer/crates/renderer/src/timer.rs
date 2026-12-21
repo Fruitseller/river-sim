@@ -1,16 +1,44 @@
 //! GPU-Zeit je Pass über Timestamp-Queries (`Features::TIMESTAMP_QUERY`).
-//! Für `rr bench` und `rr shot --timings`; ohne die Fähigkeit gibt es keinen Timer, und die
-//! Messung weist CPU-Zeit aus.
+//! Für `rr bench` und `rr shot --timings`; ohne die Fähigkeit gibt es keinen
+//! Timer, und die Messung weist nur die Bildzeit aus.
+//!
+//! Ein Ring aus Messplätzen, damit das Auslesen nie auf die GPU wartet: Bilder
+//! überlappen wie im Betrieb. Ein Platz wird erst aufgelöst, wenn SEIN Bild
+//! fertig ist; im selben Befehlspuffer fehlte unter Metal der Endstempel des
+//! letzten Passes (0).
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 const MAX_PASSES: u32 = 128;
+const SLOTS: usize = 5;
 
-pub struct GpuTimer {
+/// Millisekunden je Pass eines Bilds in Aufzeichnungsreihenfolge, zuletzt `gesamt`.
+pub type FrameTimes = Vec<(&'static str, f64)>;
+
+#[derive(Clone, Copy, PartialEq)]
+enum Phase {
+    Free,
+    /// Bild eingereicht, `done` meldet sein Ende.
+    Submitted,
+    /// Stempel aufgelöst, `done` meldet den gemappten Puffer.
+    Mapping,
+}
+
+struct Slot {
     query_set: wgpu::QuerySet,
     resolve: wgpu::Buffer,
     readback: wgpu::Buffer,
     names: RefCell<Vec<&'static str>>,
+    phase: Cell<Phase>,
+    done: RefCell<Arc<AtomicBool>>,
+}
+
+pub struct GpuTimer {
+    slots: Vec<Slot>,
+    /// Platz des Bilds, das gerade aufgezeichnet wird.
+    current: Cell<Option<usize>>,
     period_ns: f32,
 }
 
@@ -20,91 +48,134 @@ impl GpuTimer {
             return None;
         }
         let count = MAX_PASSES * 2;
-        let size = count as u64 * 8;
-        Some(GpuTimer {
+        let buffer = |label, usage| {
+            device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some(label),
+                size: count as u64 * 8,
+                usage,
+                mapped_at_creation: false,
+            })
+        };
+        use wgpu::BufferUsages as U;
+        let slot = || Slot {
             query_set: device.create_query_set(&wgpu::QuerySetDescriptor {
                 label: Some("pass timestamps"),
                 ty: wgpu::QueryType::Timestamp,
                 count,
             }),
-            resolve: device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("timestamp resolve"),
-                size,
-                usage: wgpu::BufferUsages::QUERY_RESOLVE | wgpu::BufferUsages::COPY_SRC,
-                mapped_at_creation: false,
-            }),
-            readback: device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("timestamp readback"),
-                size,
-                usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
-                mapped_at_creation: false,
-            }),
-            names: RefCell::new(Vec::new()),
+            resolve: buffer("timestamp resolve", U::QUERY_RESOLVE | U::COPY_SRC),
+            readback: buffer("timestamp readback", U::MAP_READ | U::COPY_DST),
+            names: Default::default(),
+            phase: Cell::new(Phase::Free),
+            done: Default::default(),
+        };
+        Some(GpuTimer {
+            slots: (0..SLOTS).map(|_| slot()).collect(),
+            current: Cell::new(None),
             period_ns: queue.get_timestamp_period(),
         })
     }
 
-    /// Query-Index für den Anfang eines Passes; `None`, wenn alle Plätze vergeben sind.
-    fn slot(&self, name: &'static str) -> Option<u32> {
-        let mut names = self.names.borrow_mut();
+    /// Vor dem Aufzeichnen eines Bilds. Ohne freien Platz bleibt es ungemessen.
+    pub(crate) fn begin(&self) {
+        let free = self.slots.iter().position(|s| s.phase.get() == Phase::Free);
+        if let Some(k) = free {
+            self.slots[k].names.borrow_mut().clear();
+        }
+        self.current.set(free);
+    }
+
+    /// Nach dem Einreichen dieses Bilds.
+    pub(crate) fn submitted(&self, queue: &wgpu::Queue) {
+        let Some(slot) = self.current.take().map(|k| &self.slots[k]) else { return };
+        let done = Arc::new(AtomicBool::new(false));
+        *slot.done.borrow_mut() = done.clone();
+        slot.phase.set(Phase::Submitted);
+        queue.on_submitted_work_done(move || done.store(true, Ordering::Release));
+    }
+
+    /// Platz und Query-Index für den Anfang eines Passes.
+    fn reserve(&self, name: &'static str) -> Option<(&wgpu::QuerySet, u32)> {
+        let slot = &self.slots[self.current.get()?];
+        let mut names = slot.names.borrow_mut();
         let k = names.len() as u32;
         if k >= MAX_PASSES {
             return None;
         }
         names.push(name);
-        Some(2 * k)
+        Some((&slot.query_set, 2 * k))
     }
 
     pub fn pass(&self, name: &'static str) -> Option<wgpu::RenderPassTimestampWrites<'_>> {
-        let k = self.slot(name)?;
+        let (query_set, k) = self.reserve(name)?;
         Some(wgpu::RenderPassTimestampWrites {
-            query_set: &self.query_set,
+            query_set,
             beginning_of_pass_write_index: Some(k),
             end_of_pass_write_index: Some(k + 1),
         })
     }
 
     pub fn compute_pass(&self, name: &'static str) -> Option<wgpu::ComputePassTimestampWrites<'_>> {
-        let k = self.slot(name)?;
+        let (query_set, k) = self.reserve(name)?;
         Some(wgpu::ComputePassTimestampWrites {
-            query_set: &self.query_set,
+            query_set,
             beginning_of_pass_write_index: Some(k),
             end_of_pass_write_index: Some(k + 1),
         })
     }
 
-    /// Nach `submit`: wartet auf die GPU und liefert Millisekunden je Pass.
-    ///
+    /// Bringt fertige Bilder voran und liefert die inzwischen lesbaren Zeiten.
+    /// Blockiert nie.
+    pub fn collect(&self, device: &wgpu::Device, queue: &wgpu::Queue) -> Vec<FrameTimes> {
+        let _ = device.poll(wgpu::PollType::Poll);
+        let mut out = Vec::new();
+        for slot in &self.slots {
+            if slot.phase.get() == Phase::Free || !slot.done.borrow().load(Ordering::Acquire) {
+                continue;
+            }
+            let count = slot.names.borrow().len();
+            let bytes = count as u64 * 16;
+            if slot.phase.get() == Phase::Submitted && count > 0 {
+                let mut encoder =
+                    device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("timestamps") });
+                encoder.resolve_query_set(&slot.query_set, 0..count as u32 * 2, &slot.resolve, 0);
+                encoder.copy_buffer_to_buffer(&slot.resolve, 0, &slot.readback, 0, bytes);
+                queue.submit([encoder.finish()]);
+                let done = Arc::new(AtomicBool::new(false));
+                *slot.done.borrow_mut() = done.clone();
+                slot.readback.map_async(wgpu::MapMode::Read, 0..bytes, move |r| {
+                    r.expect("Zeitstempel lesbar");
+                    done.store(true, Ordering::Release);
+                });
+                slot.phase.set(Phase::Mapping);
+                continue;
+            }
+            if count > 0 {
+                let ticks: Vec<u64> =
+                    bytemuck::pod_collect_to_vec(&slot.readback.get_mapped_range(0..bytes).expect("gemappt"));
+                slot.readback.unmap();
+                out.push(self.frame_times(&slot.names.borrow(), &ticks));
+            }
+            slot.phase.set(Phase::Free);
+        }
+        out
+    }
+
     /// Metal lässt die Vertex-Arbeit eines Passes neben den Fragmenten des
     /// vorigen laufen; Anfang bis Ende zählte diese Zeit doppelt. Ein Pass
     /// bekommt deshalb nur die Zeit seit dem Ende aller früheren. Letzter
-    /// Eintrag `gesamt`: erster Anfang bis letztes Ende, samt Kopien.
-    pub fn read(&self, device: &wgpu::Device, queue: &wgpu::Queue) -> Vec<(&'static str, f64)> {
-        let names = std::mem::take(&mut *self.names.borrow_mut());
-        if names.is_empty() {
-            return Vec::new();
-        }
-        let wait = || device.poll(wgpu::PollType::wait_indefinitely()).expect("GPU antwortet");
-        // Erst auflösen, wenn das Bild fertig ist: im selben Befehlspuffer fehlte
-        // unter Metal der Endstempel des letzten Passes (0).
-        wait();
-        let bytes = names.len() as u64 * 16;
-        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("timestamps") });
-        encoder.resolve_query_set(&self.query_set, 0..names.len() as u32 * 2, &self.resolve, 0);
-        encoder.copy_buffer_to_buffer(&self.resolve, 0, &self.readback, 0, bytes);
-        queue.submit([encoder.finish()]);
-        self.readback.map_async(wgpu::MapMode::Read, 0..bytes, |r| r.expect("Zeitstempel lesbar"));
-        wait();
-        let ticks: Vec<u64> = {
-            let view = self.readback.get_mapped_range(0..bytes).expect("gemappt");
-            bytemuck::pod_collect_to_vec(&view)
-        };
-        self.readback.unmap();
+    /// Eintrag `gesamt`: erster Anfang bis letztes Ende, samt Kopien (die haben
+    /// keine eigenen Stempel, `gesamt` − Summe ist ihr Rest).
+    fn frame_times(&self, names: &[&'static str], ticks: &[u64]) -> FrameTimes {
         let ms = |a: u64, b: u64| b.saturating_sub(a) as f64 * self.period_ns as f64 * 1e-6;
-        let mut out = Vec::with_capacity(names.len() + 1);
+        let mut out = FrameTimes::with_capacity(names.len() + 1);
         let (mut first, mut last) = (u64::MAX, 0);
-        for (name, t) in names.into_iter().zip(ticks.as_chunks::<2>().0) {
-            out.push((name, ms(t[0].max(last), t[1])));
+        for (name, t) in names.iter().zip(ticks.as_chunks::<2>().0) {
+            let time = ms(t[0].max(last), t[1]);
+            match out.iter_mut().find(|(n, _)| n == name) {
+                Some((_, sum)) => *sum += time,
+                None => out.push((name, time)),
+            }
             first = first.min(t[0]);
             last = last.max(t[1]);
         }

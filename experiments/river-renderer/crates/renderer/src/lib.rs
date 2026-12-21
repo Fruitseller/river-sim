@@ -37,11 +37,14 @@ pub fn default_shader_dir() -> PathBuf {
 
 /// Alle Schalter mit Vorgaben.
 pub fn default_switches() -> Switches {
-    const FRAME: &[&[switches::Switch]] = &[&[switches::Switch {
-        name: "jitter",
-        default: 0.0,
-        doc: "Sub-Pixel-Jitter der Projektion (Halton), für TAA",
-    }]];
+    const FRAME: &[&[switches::Switch]] = &[&[
+        switches::Switch { name: "jitter", default: 0.0, doc: "Sub-Pixel-Jitter auch ohne TAA (mit TAA immer an)" },
+        switches::Switch {
+            name: "render_scale",
+            default: 0.67,
+            doc: "interne Auflösung je Achse, 1 = nativ (Referenzbild immer nativ)",
+        },
+    ]];
     Switches::new(&[FRAME, fields::SWITCHES, passes::SWITCHES].concat())
 }
 
@@ -53,6 +56,17 @@ pub fn shader_lib(dir: &Path, switches: &Switches) -> shader::ShaderLib {
     lib.set_virtual("generated/flora.wgsl", passes::vegetation::library::wgsl());
     lib.set_virtual("generated/atmosphere.wgsl", fields::light::atmosphere::wgsl());
     lib
+}
+
+/// Interne Auflösung zu einer Ausgabegröße; `scale` 0 (Schalter aus) = nativ.
+pub fn internal_size(output: [u32; 2], scale: f32) -> [u32; 2] {
+    let s = if scale > 0.0 { scale.clamp(0.25, 1.0) } else { 1.0 };
+    output.map(|v| ((v as f32 * s).round() as u32).max(1))
+}
+
+/// Halton-Phasen, bis jede Ausgabezelle Proben hat: 8 je Ausgabepixel (FSR 2), nativ 16.
+fn jitter_phases(scale: f32) -> u32 {
+    ((8.0 / (scale * scale)).ceil() as u32).max(16)
 }
 
 pub struct Renderer {
@@ -73,6 +87,9 @@ pub struct Renderer {
     fields_state: Option<Vec<f32>>,
     /// Gemittelte Bilder seit `start_accumulation`.
     accumulated: Option<u32>,
+    /// Abstand Kamera → Fokuspunkt (Orbit-Ziel) entlang der Blickrichtung,
+    /// für die Tiefenschärfe. Wer die Kamera führt, führt ihn mit.
+    pub focus: f32,
     pub timer: Option<timer::GpuTimer>,
 }
 
@@ -93,7 +110,9 @@ impl Renderer {
         let layouts = Layouts::new(device);
         let frame = FrameBindings::new(device, &layouts);
         let fields = FieldStore::new(device, &gpu.queue, scene.clone());
-        let targets = Targets::new(device, &layouts, size);
+        let targets = Targets::new(device, &layouts, internal_size(size, switches.get("render_scale")), size);
+        let focus =
+            scene.manifest.camera.orbit["dist"].as_f64().map_or(scene.manifest.world.world_size / 3.0, |d| d as f32);
         let passes = build_passes(gpu, &shaders, &layouts, &scene, &fields, &targets, &switches, output_format)?;
         Ok(Renderer {
             scene,
@@ -110,6 +129,7 @@ impl Renderer {
             frame_index: 0,
             fields_state: None,
             accumulated: None,
+            focus,
             timer: None,
         })
     }
@@ -122,7 +142,14 @@ impl Renderer {
         &self.fields
     }
 
+    /// Ausgabegröße (intern: `internal_size`).
+    #[allow(clippy::misnamed_getters)]
     pub fn size(&self) -> [u32; 2] {
+        self.targets.output
+    }
+
+    /// Größe von G-Buffer und HDR (`render_scale`).
+    pub fn internal_size(&self) -> [u32; 2] {
         self.targets.size
     }
 
@@ -206,13 +233,23 @@ impl Renderer {
         self.passes.vegetation.stats(gpu)
     }
 
-    /// Neue Zielgröße; legt alle Module neu an (bildgroße Texturen, Historien).
-    pub fn resize(&mut self, gpu: &Gpu, size: [u32; 2]) -> anyhow::Result<()> {
-        if size == self.targets.size || size[0] == 0 || size[1] == 0 {
-            return Ok(());
+    /// Neue Ausgabegröße: legt nur die bildgroßen Texturen neu an.
+    pub fn resize(&mut self, gpu: &Gpu, size: [u32; 2]) {
+        if size[0] > 0 && size[1] > 0 {
+            self.fit_targets(gpu, size);
         }
-        self.targets = Targets::new(&gpu.device, &self.layouts, size);
-        self.rebuild(gpu)
+    }
+
+    /// Legt die Ziele neu an, wenn Ausgabegröße oder `render_scale` nicht mehr passen.
+    fn fit_targets(&mut self, gpu: &Gpu, output: [u32; 2]) {
+        let scale = if self.accumulated.is_some() { 1.0 } else { self.switches.get("render_scale") };
+        let size = internal_size(output, scale);
+        if size == self.targets.size && output == self.targets.output {
+            return;
+        }
+        self.targets = Targets::new(&gpu.device, &self.layouts, size, output);
+        self.passes.resize(&gpu.device, &self.targets);
+        self.prev_view_proj = None;
     }
 
     /// Liest alle Shader neu und baut die Pässe; bei Fehler bleibt der alte Stand.
@@ -246,13 +283,34 @@ impl Renderer {
         self.accumulated = Some(0);
     }
 
+    /// Zurück zum normalen Bild (TAAU, `render_scale`).
+    pub fn stop_accumulation(&mut self) {
+        self.accumulated = None;
+    }
+
+    /// Prüfwerte des zuletzt gerenderten Bilds, s. `passes::probe`.
+    pub fn probe(&self, gpu: &Gpu) -> Vec<[f32; 4]> {
+        self.passes.probe.read(gpu, &self.frame.bind_group, self.passes.fields.surface(), &self.targets)
+    }
+
     /// Ein Bild nach `output` (Größe = `size()`), eingereicht, nicht abgewartet.
-    pub fn render(&mut self, gpu: &Gpu, camera: &Camera, time: f32, dt: f32, output: &wgpu::TextureView) {
+    pub fn render(
+        &mut self,
+        gpu: &Gpu,
+        camera: &Camera,
+        time: f32,
+        dt: f32,
+        output: &wgpu::TextureView,
+    ) -> Option<wgpu::SubmissionIndex> {
+        self.fit_targets(gpu, self.targets.output);
+        let taa = passes::taa::active(&self.switches, self.accumulated.is_some());
+        let scale = self.targets.size[1] as f32 / self.targets.output[1] as f32;
         let jitter = match self.accumulated {
             Some(k) => frame::halton_jitter(k),
-            None if self.switches.on("jitter") => frame::halton_jitter(self.frame_index % 16),
+            None if taa || self.switches.on("jitter") => frame::halton_jitter(self.frame_index % jitter_phases(scale)),
             None => glam::Vec2::ZERO,
         };
+        let fields_dirty = self.fields_state.as_deref() != Some(self.switches.values());
         let mut uniforms = FrameUniforms::new(
             &self.scene.manifest,
             &FrameInput {
@@ -267,7 +325,14 @@ impl Renderer {
             },
         );
         fields::light::apply_sun(&mut uniforms, &self.switches);
+        uniforms.camera.w = self.focus;
+        uniforms.jitter.z = if taa { scale.log2() } else { 0.0 };
+        // Neuer Stand (Schalter, Shader): das gesammelte Vorbild zeigt etwas anderes.
+        uniforms.jitter.w = (self.prev_view_proj.is_some() && !fields_dirty) as u32 as f32;
         self.frame.update(&gpu.queue, &uniforms, &self.switches);
+        if let Some(t) = &self.timer {
+            t.begin();
+        }
         let mut encoder = gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("frame") });
         let ctx = FrameCtx {
             frame: &self.frame.bind_group,
@@ -277,19 +342,23 @@ impl Renderer {
             output,
             switches: &self.switches,
             timer: self.timer.as_ref(),
-            fields_dirty: self.fields_state.as_deref() != Some(self.switches.values()),
+            fields_dirty,
             world_dirty: self.fields_state.is_none(),
             accumulate: self.accumulated.is_some(),
             queue: &gpu.queue,
             uniforms: &uniforms,
         };
         self.passes.record(&mut encoder, &ctx);
-        gpu.queue.submit([encoder.finish()]);
+        let submission = gpu.queue.submit([encoder.finish()]);
+        if let Some(t) = &self.timer {
+            t.submitted(&gpu.queue);
+        }
         self.fields_state = Some(self.switches.values().to_vec());
         self.prev_view_proj = Some(uniforms.view_proj_stable);
         self.uniforms = uniforms;
         self.frame_index = self.frame_index.wrapping_add(1);
         self.accumulated = self.accumulated.map(|k| k + 1);
+        submission
     }
 }
 

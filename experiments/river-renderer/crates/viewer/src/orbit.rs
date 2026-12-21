@@ -1,0 +1,142 @@
+//! Orbit-Kamera wie in Godot (`Main._update_camera`): Ziel, Abstand, Gier, Nick.
+
+use anyhow::Context;
+use glam::{Mat4, Vec2, Vec3};
+use renderer::Camera;
+
+#[derive(Clone, Copy, Debug)]
+pub struct Orbit {
+    pub target: Vec3,
+    pub dist: f32,
+    pub yaw: f32,
+    /// 0 waagerecht, π/2 senkrecht von oben.
+    pub pitch: f32,
+}
+
+impl Orbit {
+    /// `camera.orbit` des Manifests; ohne diese Angabe (Synth-Szene) aus der
+    /// Kamera-Matrix: Blickpunkt auf Meereshöhe, höchstens eine Weltbreite weit.
+    pub fn from_manifest(m: &scene::Manifest) -> Orbit {
+        let o = &m.camera.orbit;
+        let num = |v: &serde_json::Value| v.as_f64().map(|v| v as f32);
+        if let (Some(x), Some(y), Some(z), Some(dist), Some(yaw), Some(pitch)) = (
+            num(&o["target"][0]),
+            num(&o["target"][1]),
+            num(&o["target"][2]),
+            num(&o["dist"]),
+            num(&o["yaw"]),
+            num(&o["pitch"]),
+        ) {
+            return Orbit { target: Vec3::new(x, y, z), dist, yaw, pitch };
+        }
+        let cam = Camera::from_scene(&m.camera);
+        let (eye, f) = (cam.position(), cam.forward());
+        let sea = m.world.sea_level * m.world.height_scale;
+        let dist = if f.y < -1e-3 { (sea - eye.y) / f.y } else { f32::MAX }.clamp(1.0, m.world.world_size);
+        Orbit { target: eye + f * dist, dist, yaw: (-f.x).atan2(-f.z), pitch: (-f.y).clamp(-1.0, 1.0).asin() }
+    }
+
+    /// Richtung vom Ziel zur Kamera.
+    fn back(&self) -> Vec3 {
+        let c = self.pitch.cos();
+        Vec3::new(self.yaw.sin() * c, self.pitch.sin(), self.yaw.cos() * c)
+    }
+
+    pub fn eye(&self) -> Vec3 {
+        self.target + self.back() * self.dist
+    }
+
+    /// Kamera mit Optik (fov, near, far) von `lens`.
+    pub fn camera(&self, lens: &Camera) -> Camera {
+        let back = self.back();
+        let right = Vec3::Y.cross(back).normalize();
+        let world_from_camera =
+            Mat4::from_cols(right.extend(0.0), back.cross(right).extend(0.0), back.extend(0.0), self.eye().extend(1.0));
+        Camera { world_from_camera, ..*lens }
+    }
+}
+
+/// Sichtbare Höhe (Gelände bzw. Meeresspiegel) in Welt-Y, bilinear.
+pub struct Ground {
+    y: Vec<f32>,
+    n: usize,
+    origin: Vec2,
+    cell: f32,
+    sea: f32,
+}
+
+impl Ground {
+    pub fn new(scene: &scene::Scene) -> anyhow::Result<Ground> {
+        let w = &scene.manifest.world;
+        let sea = w.sea_level * w.height_scale;
+        let y = scene.buffer("heights").context("Puffer heights")?.f32s()?;
+        let y = y.into_iter().map(|h| (h * w.height_scale).max(sea)).collect();
+        Ok(Ground { y, n: w.n, origin: Vec2::from(w.grid_origin), cell: w.cell, sea })
+    }
+
+    #[cfg(test)]
+    pub fn flat(y: f32) -> Ground {
+        Ground { y: vec![y; 4], n: 2, origin: Vec2::splat(-500.0), cell: 1000.0, sea: y }
+    }
+
+    pub fn at(&self, xz: Vec2) -> f32 {
+        let p = (xz - self.origin) / self.cell;
+        let top = (self.n - 1) as f32;
+        if p.min_element() < 0.0 || p.max_element() > top {
+            return self.sea;
+        }
+        let base = p.floor().min(Vec2::splat(top - 1.0));
+        let f = p - base;
+        let k = base.y as usize * self.n + base.x as usize;
+        let row = |k: usize| self.y[k] + (self.y[k + 1] - self.y[k]) * f.x;
+        row(k) + (row(k + self.n) - row(k)) * f.y
+    }
+
+    /// Mittel über eine Kreisscheibe.
+    pub fn mean(&self, xz: Vec2, radius: f32) -> f32 {
+        let sum: f32 = (0..32)
+            .map(|k| {
+                let a = k as f32 * 2.399_963;
+                self.at(xz + Vec2::from_angle(a) * radius * ((k as f32 + 0.5) / 32.0).sqrt())
+            })
+            .sum();
+        sum / 32.0
+    }
+
+    /// Hat die Kamera Luft unter sich und freie Sicht aufs Ziel?
+    pub fn clear(&self, o: &Orbit, gap: f32) -> bool {
+        let eye = o.eye();
+        (0..=32).all(|k| {
+            let t = k as f32 / 32.0 * 0.85;
+            let p = eye.lerp(o.target, t);
+            p.y > self.at(Vec2::new(p.x, p.z)) + gap * (1.0 - t)
+        })
+    }
+
+    /// Abstand entlang eines Strahls bis zum Boden, höchstens `max`.
+    pub fn hit(&self, eye: Vec3, dir: Vec3, max: f32) -> f32 {
+        let steps = 256;
+        (1..=steps)
+            .map(|k| max * (k as f32 / steps as f32).powi(2))
+            .find(|&t| {
+                let p = eye + dir * t;
+                p.y <= self.at(Vec2::new(p.x, p.z))
+            })
+            .unwrap_or(max)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Werte aus dem Export 1337-nah: Godots Matrix aus Godots Orbit.
+    #[test]
+    fn orbit_matches_godot_transform() {
+        let lens = Camera { world_from_camera: Mat4::IDENTITY, fov_y: 1.0, near: 0.05, far: 1000.0 };
+        let o = Orbit { target: Vec3::new(17.0, 5.732_63, 10.0), dist: 16.0, yaw: 0.0, pitch: 0.55 };
+        let m = o.camera(&lens).world_from_camera;
+        assert!((m.w_axis.truncate() - Vec3::new(17.0, 14.095_626, 23.640_392)).length() < 1e-4, "{m}");
+        assert!((m.y_axis.truncate() - Vec3::new(0.0, 0.852_524_5, -0.522_687_26)).length() < 1e-5, "{m}");
+    }
+}

@@ -11,7 +11,7 @@ struct Frame {
     inv_view_proj: mat4x4<f32>,
     prev_view_proj: mat4x4<f32>,   // Vorbild, ohne Jitter
     camera_pos: vec4<f32>,   // xyz Position, w near
-    camera: vec4<f32>,       // x far, y fov_y, z Seitenverhältnis
+    camera: vec4<f32>,       // x far, y fov_y, z Seitenverhältnis, w Fokusabstand
     sun_dir: vec4<f32>,      // xyz zur Sonne
     sun_color: vec4<f32>,    // rgb Farbe × Energie
     viewport: vec4<f32>,     // B, H, 1/B, 1/H
@@ -19,7 +19,7 @@ struct Frame {
     world: vec4<f32>,        // height_scale, sea_level (Sim), cell, n
     grid: vec4<f32>,         // origin.x, origin.z, world_size, Meeresspiegel Welt-Y
     view_proj_stable: mat4x4<f32>, // ohne Jitter
-    jitter: vec4<f32>,       // xy Pixel (rechts, unten)
+    jitter: vec4<f32>,       // xy Pixel (rechts, unten), z Mip-Versatz, w Vorbild gültig
     ambient: vec4<f32>,      // rgb Umgebungslicht
     field_rect: vec4<f32>,   // Sim-Raster-Felder: Ecke xz, 1/Kante, Kante (s. surface.wgsl)
 }
@@ -38,6 +38,12 @@ fn sw_on(i: u32) -> bool {
     return sw(i) != 0.0;
 }
 
+// Auf jede selbst gewählte Mip-Stufe addieren: das TAAU sammelt mehr Detail,
+// als ein internes Pixel zeigt (≤ 0).
+fn lod_bias() -> f32 {
+    return frame.jitter.z;
+}
+
 // Bildkoordinate (0..1, y nach unten) + Reverse-Z-Tiefe → Weltpunkt.
 fn world_from_depth(uv: vec2<f32>, depth: f32) -> vec3<f32> {
     let ndc = vec4<f32>(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, depth, 1.0);
@@ -48,6 +54,13 @@ fn world_from_depth(uv: vec2<f32>, depth: f32) -> vec3<f32> {
 // Blickrichtung (Welt, normiert) durch die Bildkoordinate uv.
 fn view_ray(uv: vec2<f32>) -> vec3<f32> {
     return normalize(world_from_depth(uv, 0.5) - frame.camera_pos.xyz);
+}
+
+// Bewegungsvektor eines unendlich fernen Punkts (Himmel): nur die Drehung zählt.
+fn motion_of_direction(dir: vec3<f32>) -> vec2<f32> {
+    let a = frame.view_proj_stable * vec4<f32>(dir, 0.0);
+    let b = frame.prev_view_proj * vec4<f32>(dir, 0.0);
+    return (a.xy / a.w - b.xy / b.w) * vec2<f32>(0.5, -0.5);
 }
 
 // Bewegungsvektor eines Punkts in uv (jetzt − Vorbild), ohne Jitter.

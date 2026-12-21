@@ -38,7 +38,7 @@ pub struct FrameUniforms {
     pub prev_view_proj: Mat4,
     /// xyz Kameraposition, w near.
     pub camera_pos: Vec4,
-    /// x far, y fov_y (rad), z Seitenverhältnis, w frei.
+    /// x far, y fov_y (rad), z Seitenverhältnis, w Fokusabstand (`Renderer::focus`).
     pub camera: Vec4,
     /// xyz Richtung ZUR Sonne (normiert), w frei.
     pub sun_dir: Vec4,
@@ -54,7 +54,8 @@ pub struct FrameUniforms {
     pub grid: Vec4,
     /// view_proj ohne Jitter (Bewegungsvektoren).
     pub view_proj_stable: Mat4,
-    /// xy Jitter dieses Bilds in Pixeln (x rechts, y unten), zw frei.
+    /// xy Jitter dieses Bilds in Pixeln (x rechts, y unten), z Mip-Versatz bei
+    /// Hochskalierung (log2 `render_scale`, sonst 0), w 1 = Vorbild gültig.
     pub jitter: Vec4,
     /// rgb Umgebungslicht (Farbe × Energie aus `light.ambient`), w frei.
     pub ambient: Vec4,
@@ -539,6 +540,20 @@ pub fn compute_pipeline(
     })
 }
 
+/// Schreibbarer Speicher-Puffer (Compute) an `binding`.
+pub fn storage_buffer_entry(binding: u32) -> wgpu::BindGroupLayoutEntry {
+    wgpu::BindGroupLayoutEntry {
+        binding,
+        visibility: wgpu::ShaderStages::COMPUTE,
+        ty: wgpu::BindingType::Buffer {
+            ty: wgpu::BufferBindingType::Storage { read_only: false },
+            has_dynamic_offset: false,
+            min_binding_size: None,
+        },
+        count: None,
+    }
+}
+
 /// Schreibbare Speicher-Textur (Compute) an `binding`.
 pub fn storage_entry(binding: u32, format: wgpu::TextureFormat) -> wgpu::BindGroupLayoutEntry {
     wgpu::BindGroupLayoutEntry {
@@ -551,6 +566,75 @@ pub fn storage_entry(binding: u32, format: wgpu::TextureFormat) -> wgpu::BindGro
         },
         count: None,
     }
+}
+
+/// Rechen-Schritt der Stufe `post`: liest das Bild (Gruppe 2) und eigene
+/// Texturen (Gruppe 3), schreibt eine Speicher-Textur. Die Bind-Group entsteht
+/// je Bild, weil Quelle und Verlauf wechseln.
+pub struct ImageCompute {
+    device: wgpu::Device,
+    layout: wgpu::BindGroupLayout,
+    pipeline: wgpu::ComputePipeline,
+    label: &'static str,
+}
+
+impl ImageCompute {
+    /// `label` = Zeitstempel-Name `post/modul`; Bindung = Stelle in `types`.
+    pub fn new(
+        init: &PassInit,
+        label: &'static str,
+        path: &str,
+        entry: &str,
+        types: &[wgpu::BindGroupLayoutEntry],
+    ) -> anyhow::Result<ImageCompute> {
+        let device = init.device;
+        let layout =
+            device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some(label), entries: types });
+        let module = init.shaders.module(device, path)?;
+        let pipeline = compute_pipeline(device, &module, &init.layouts.image(device, Some(&layout)), entry);
+        Ok(ImageCompute { device: device.clone(), layout, pipeline, label })
+    }
+
+    /// Bindet `views` der Reihe nach und rechnet `size` Pixel in 8×8-Gruppen.
+    pub fn run(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        ctx: &FrameCtx,
+        read: &wgpu::BindGroup,
+        views: &[&wgpu::TextureView],
+        size: [u32; 2],
+    ) {
+        let entries: Vec<_> = views
+            .iter()
+            .enumerate()
+            .map(|(k, v)| wgpu::BindGroupEntry { binding: k as u32, resource: wgpu::BindingResource::TextureView(v) })
+            .collect();
+        let group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some(self.label),
+            layout: &self.layout,
+            entries: &entries,
+        });
+        let mut pass = ctx.compute(encoder, self.label);
+        pass.set_pipeline(&self.pipeline);
+        pass.set_bind_group(2, read, &[]);
+        pass.set_bind_group(3, &group, &[]);
+        pass.dispatch_workgroups(size[0].div_ceil(8), size[1].div_ceil(8), 1);
+    }
+}
+
+/// HDR-Textur eines `post`-Moduls: lesbar und per Compute beschreibbar.
+pub fn post_texture(device: &wgpu::Device, label: &str, size: [u32; 2], mips: u32) -> wgpu::Texture {
+    device.create_texture(&wgpu::TextureDescriptor {
+        label: Some(label),
+        size: wgpu::Extent3d { width: size[0].max(1), height: size[1].max(1), depth_or_array_layers: 1 },
+        mip_level_count: mips,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: HDR_FORMAT,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::STORAGE_BINDING,
+        view_formats: &[],
+        texture_binding_view_dimension: None,
+    })
 }
 
 #[cfg(test)]

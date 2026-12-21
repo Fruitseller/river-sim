@@ -1,6 +1,19 @@
 //! wgpu-Kontext: Instanz, Adapter, Gerät, Warteschlange.
 
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
 use anyhow::Context;
+
+/// Unerwartete GPU-Fehler seit Programmstart (außerhalb von `validated`).
+static ERRORS: AtomicUsize = AtomicUsize::new(0);
+
+/// `Err`, wenn seit Programmstart ein GPU-Fehler gemeldet wurde.
+pub fn check_errors() -> anyhow::Result<()> {
+    let n = ERRORS.load(Ordering::Relaxed);
+    anyhow::ensure!(n == 0, "{n} GPU-Fehler, das Ergebnis ist nicht verlässlich");
+    Ok(())
+}
 
 pub struct Gpu {
     pub instance: wgpu::Instance,
@@ -39,6 +52,18 @@ impl Gpu {
             ..Default::default()
         }))
         .context("GPU-Gerät nicht anlegbar")?;
+        // Statt des Abbruchs mitten im Bild: melden, zählen, `rr` endet mit Fehler.
+        device.on_uncaptured_error(Arc::new(|e| {
+            if ERRORS.fetch_add(1, Ordering::Relaxed) < 5 {
+                eprintln!("GPU-Fehler: {e}");
+            }
+        }));
+        device.set_device_lost_callback(|reason, message| {
+            if reason != wgpu::DeviceLostReason::Destroyed {
+                ERRORS.fetch_add(1, Ordering::Relaxed);
+                eprintln!("GPU-Gerät verloren ({reason:?}): {message}");
+            }
+        });
         Ok(Gpu { instance, adapter, device, queue })
     }
 

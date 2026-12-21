@@ -1,0 +1,99 @@
+//! Zeitliche Kantenglättung mit Hochskalierung (Stufe `post`, zuerst): sammelt
+//! gejitterte Bilder interner Auflösung in einem Verlauf in AUSGABEGRÖSSE.
+//! Verfahren und Regeln stehen in `shaders/passes/taa/taa.wgsl`.
+//!
+//! Vertrag mit den anderen Pässen:
+//! - Bewegte Geometrie setzt `world_prev` (`gb_motion`).
+//! - Forward-Flächen erkennt das TAA daran, dass sie vor der opaken Tiefe
+//!   liegen, und rechnet ihre Bewegung aus Tiefe und Kamera.
+//! - `HDR.a` ist die zeitliche Verlässlichkeit: 1 ruhig, 0 reaktiv (Glitzern,
+//!   Gischt, ziehende Wolken); reaktive Pixel vergessen schneller.
+
+use std::cell::Cell;
+
+use crate::frame::{FrameCtx, ImageCompute, PassInit, post_texture, storage_entry, tex_entry};
+use crate::switches::{Switch, Switches};
+use crate::targets::{DEPTH_FORMAT, HDR_FORMAT, Targets};
+
+pub const SWITCHES: &[Switch] = &[
+    Switch { name: "taa", default: 1.0, doc: "zeitliche Glättung und Hochskalierung (TAAU)" },
+    Switch { name: "taa_frames", default: 24.0, doc: "TAAU: Gedächtnis in Bildern (Standbild)" },
+    Switch { name: "taa_clip", default: 1.0, doc: "TAAU: Faktor auf die Weite der Farbklemmung, 0 = keine" },
+];
+
+/// Läuft das TAA in diesem Bild? Referenzbild und Prüfansichten bleiben ungefiltert.
+pub fn active(switches: &Switches, accumulate: bool) -> bool {
+    switches.on("taa") && !accumulate && !switches.on("debug_view")
+}
+
+pub struct TaaPass {
+    resolve: ImageCompute,
+    sized: Sized,
+    latest: Cell<usize>,
+}
+
+struct Sized {
+    /// Verlauf im Wechsel: RGB linear, A gesammeltes Probengewicht.
+    history: [wgpu::TextureView; 2],
+    prev_depth: wgpu::TextureView,
+}
+
+impl Sized {
+    fn new(device: &wgpu::Device, targets: &Targets) -> Sized {
+        let [w, h] = targets.size;
+        let prev_depth = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("taa prev depth"),
+            size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: DEPTH_FORMAT,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+            texture_binding_view_dimension: None,
+        });
+        Sized {
+            history: ["taa history 0", "taa history 1"]
+                .map(|l| post_texture(device, l, targets.output, 1).create_view(&Default::default())),
+            prev_depth: prev_depth.create_view(&Default::default()),
+        }
+    }
+}
+
+impl TaaPass {
+    pub fn new(init: &PassInit) -> anyhow::Result<TaaPass> {
+        let resolve = ImageCompute::new(
+            init,
+            "post/taa",
+            "passes/taa/taa.wgsl",
+            "cs_main",
+            &[
+                tex_entry(0, wgpu::TextureSampleType::Float { filterable: true }),
+                tex_entry(1, wgpu::TextureSampleType::Depth),
+                tex_entry(2, wgpu::TextureSampleType::Depth),
+                storage_entry(3, HDR_FORMAT),
+            ],
+        )?;
+        Ok(TaaPass { resolve, sized: Sized::new(init.device, init.targets), latest: Cell::new(0) })
+    }
+
+    pub fn resize(&mut self, device: &wgpu::Device, targets: &Targets) {
+        self.sized = Sized::new(device, targets);
+    }
+
+    /// Das aufgelöste Bild in Ausgabegröße, `None` ohne TAA.
+    pub fn record(&self, encoder: &mut wgpu::CommandEncoder, ctx: &FrameCtx) -> Option<&wgpu::TextureView> {
+        if !active(ctx.switches, ctx.accumulate) {
+            return None;
+        }
+        let t = ctx.targets;
+        let (from, to) = (self.latest.get(), 1 - self.latest.get());
+        let Sized { history, prev_depth } = &self.sized;
+        let views = [&history[from], prev_depth, &t.scene_depth, &history[to]];
+        self.resolve.run(encoder, ctx, &t.read_hdr, &views, t.output);
+        let (depth, prev) = (t.depth.texture(), prev_depth.texture());
+        encoder.copy_texture_to_texture(depth.as_image_copy(), prev.as_image_copy(), depth.size());
+        self.latest.set(to);
+        Some(&history[to])
+    }
+}

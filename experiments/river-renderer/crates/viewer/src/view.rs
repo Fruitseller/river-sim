@@ -17,6 +17,7 @@ use winit::keyboard::{KeyCode, PhysicalKey};
 use winit::window::{Window, WindowId};
 
 use crate::Args;
+use crate::orbit::Ground;
 
 pub fn run(args: &Args) -> anyhow::Result<()> {
     let scene = args.scene()?;
@@ -34,10 +35,74 @@ struct App {
     error: Option<anyhow::Error>,
 }
 
-struct State {
-    window: Arc<Window>,
+/// Fensterfläche samt Konfiguration (auch für `rr bench --window 1`).
+pub struct Screen {
     surface: wgpu::Surface<'static>,
     config: wgpu::SurfaceConfiguration,
+}
+
+impl Screen {
+    pub fn new(window: Arc<Window>, vsync: bool) -> anyhow::Result<(Gpu, Screen)> {
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
+        let size = window.inner_size();
+        let surface = instance.create_surface(window)?;
+        let gpu = Gpu::with_instance(instance, Some(&surface))?;
+        let mut config = surface
+            .get_default_config(&gpu.adapter, size.width.max(1), size.height.max(1))
+            .ok_or_else(|| anyhow::anyhow!("Fläche wird vom Adapter nicht unterstützt"))?;
+        let caps = surface.get_capabilities(&gpu.adapter);
+        config.format =
+            caps.formats.iter().copied().find(|f| f.has_srgb_suffix()).unwrap_or(config.format.add_srgb_suffix());
+        // Kein stilles Ausweichen: die Messung muss nennen können, was wirklich gilt.
+        config.present_mode = match vsync || !caps.present_modes.contains(&wgpu::PresentMode::Immediate) {
+            true => wgpu::PresentMode::Fifo,
+            false => wgpu::PresentMode::Immediate,
+        };
+        surface.configure(&gpu.device, &config);
+        Ok((gpu, Screen { surface, config }))
+    }
+
+    pub fn format(&self) -> wgpu::TextureFormat {
+        self.config.format
+    }
+
+    pub fn size(&self) -> [u32; 2] {
+        [self.config.width, self.config.height]
+    }
+
+    pub fn describe(&self) -> String {
+        let vsync = if self.config.present_mode == wgpu::PresentMode::Fifo { "VSync an" } else { "VSync aus" };
+        format!("{vsync} ({:?})", self.config.present_mode)
+    }
+
+    pub fn resize(&mut self, gpu: &Gpu, size: [u32; 2]) {
+        if size[0] > 0 && size[1] > 0 {
+            (self.config.width, self.config.height) = (size[0], size[1]);
+            self.surface.configure(&gpu.device, &self.config);
+        }
+    }
+
+    /// Nächstes Bild der Fläche, `None` (verdeckt, veraltet) = später noch einmal.
+    pub fn acquire(&self, gpu: &Gpu) -> Option<(wgpu::SurfaceTexture, wgpu::TextureView)> {
+        let frame = match self.surface.get_current_texture() {
+            wgpu::CurrentSurfaceTexture::Success(t) | wgpu::CurrentSurfaceTexture::Suboptimal(t) => t,
+            wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost => {
+                self.surface.configure(&gpu.device, &self.config);
+                return None;
+            }
+            _ => return None,
+        };
+        let view = frame
+            .texture
+            .create_view(&wgpu::TextureViewDescriptor { format: Some(self.config.format), ..Default::default() });
+        Some((frame, view))
+    }
+}
+
+struct State {
+    window: Arc<Window>,
+    screen: Screen,
+    ground: Ground,
     gpu: Gpu,
     renderer: Renderer,
     fly: Fly,
@@ -154,33 +219,23 @@ impl State {
             .with_title("rr view")
             .with_inner_size(winit::dpi::LogicalSize::new(vw as f64 / 2.0, vh as f64 / 2.0));
         let window = Arc::new(el.create_window(attrs)?);
-        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
-        let surface = instance.create_surface(window.clone())?;
-        let gpu = Gpu::with_instance(instance, Some(&surface))?;
-        let size = window.inner_size();
-        let mut config = surface
-            .get_default_config(&gpu.adapter, size.width.max(1), size.height.max(1))
-            .ok_or_else(|| anyhow::anyhow!("Fläche wird vom Adapter nicht unterstützt"))?;
-        let caps = surface.get_capabilities(&gpu.adapter);
-        config.format =
-            caps.formats.iter().copied().find(|f| f.has_srgb_suffix()).unwrap_or(config.format.add_srgb_suffix());
-        config.present_mode = wgpu::PresentMode::AutoVsync;
-        surface.configure(&gpu.device, &config);
+        let (gpu, screen) = Screen::new(window.clone(), true)?;
+        let ground = Ground::new(&scene)?;
         let camera = Camera::from_scene(&scene.manifest.camera);
         let world_size = scene.manifest.world.world_size;
-        let renderer = Renderer::new(&gpu, scene, switches, shaders, config.format, [config.width, config.height])?;
+        let renderer = Renderer::new(&gpu, scene, switches, shaders, screen.format(), screen.size())?;
         println!(
             "rr view: {} | {}×{} | Schalter: {}",
             gpu.describe(),
-            config.width,
-            config.height,
+            screen.size()[0],
+            screen.size()[1],
             renderer.switches.describe()
         );
         let now = Instant::now();
         Ok(State {
             window,
-            surface,
-            config,
+            screen,
+            ground,
             gpu,
             renderer,
             fly: Fly::new(camera, world_size),
@@ -195,15 +250,8 @@ impl State {
     }
 
     fn resize(&mut self, size: [u32; 2]) {
-        if size[0] == 0 || size[1] == 0 {
-            return;
-        }
-        self.config.width = size[0];
-        self.config.height = size[1];
-        self.surface.configure(&self.gpu.device, &self.config);
-        if let Err(e) = self.renderer.resize(&self.gpu, size) {
-            eprintln!("Shader-Fehler beim Anlegen in neuer Größe (alter Stand bleibt):\n{e:#}");
-        }
+        self.screen.resize(&self.gpu, size);
+        self.renderer.resize(&self.gpu, size);
     }
 
     fn key(&mut self, code: KeyCode, el: &ActiveEventLoop) {
@@ -238,19 +286,15 @@ impl State {
         self.last = now;
         self.fly_step(dt);
 
-        let frame = match self.surface.get_current_texture() {
-            wgpu::CurrentSurfaceTexture::Success(t) | wgpu::CurrentSurfaceTexture::Suboptimal(t) => t,
-            wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost => {
-                self.surface.configure(&self.gpu.device, &self.config);
-                return;
-            }
-            _ => return,
-        };
-        let view = frame
-            .texture
-            .create_view(&wgpu::TextureViewDescriptor { format: Some(self.config.format), ..Default::default() });
+        let Some((frame, view)) = self.screen.acquire(&self.gpu) else { return };
         let t = (now - self.start).as_secs_f32();
-        self.renderer.render(&self.gpu, &self.fly.camera(), t, dt, &view);
+        let camera = self.fly.camera();
+        if self.fly.moved {
+            // Schärfe auf die Bildmitte ziehen, geglättet wie in Atmosphere.gd (0,15 s).
+            let hit = self.ground.hit(camera.position(), camera.forward(), 400.0);
+            self.renderer.focus += (hit - self.renderer.focus) * (1.0 - (-dt / 0.15).exp());
+        }
+        self.renderer.render(&self.gpu, &camera, t, dt, &view);
         self.gpu.queue.present(frame);
 
         self.frames += 1;

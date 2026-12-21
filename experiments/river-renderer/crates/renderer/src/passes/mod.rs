@@ -6,7 +6,13 @@
 //! im Struct, in `new` und in `record`. Anleitung: README § Ein Subsystem einhängen.
 
 pub mod accumulate;
+pub mod bloom;
+pub mod compose;
+pub mod dof;
 pub mod light;
+pub mod probe;
+pub mod stress;
+pub mod taa;
 pub mod terrain;
 pub mod tonemap;
 pub mod vegetation;
@@ -15,17 +21,23 @@ pub mod water;
 use crate::fields::FieldStage;
 use crate::frame::{FrameCtx, PassInit};
 use crate::switches::Switch;
+use crate::targets::Targets;
 
 /// Schalter aller Pässe (Reihenfolge = Index in WGSL).
 pub const SWITCHES: &[&[Switch]] = &[
     // geometry
     terrain::SWITCHES,
     vegetation::SWITCHES,
+    stress::SWITCHES,
     // light
     light::SWITCHES,
     // forward
     water::SWITCHES,
     // post
+    taa::SWITCHES,
+    dof::SWITCHES,
+    bloom::SWITCHES,
+    compose::SWITCHES,
     tonemap::SWITCHES,
 ];
 
@@ -34,13 +46,20 @@ pub struct Passes {
     // geometry
     terrain: terrain::TerrainPass,
     pub vegetation: vegetation::VegetationPass,
+    stress: stress::StressPass,
     // light
     light: light::LightPass,
     // forward
     water: water::WaterPass,
     // post
     accumulate: accumulate::AccumulatePass,
+    taa: taa::TaaPass,
+    dof: dof::DofPass,
+    bloom: bloom::BloomPass,
+    compose: compose::ComposePass,
     tonemap: tonemap::TonemapPass,
+    /// Nicht in der Kette, s. `Renderer::probe`.
+    pub probe: probe::ProbePass,
 }
 
 impl Passes {
@@ -54,11 +73,27 @@ impl Passes {
             fields: FieldStage::new(init)?,
             vegetation,
             terrain: terrain::TerrainPass::new(init)?,
+            stress: stress::StressPass::new(init)?,
             light: light::LightPass::new(init)?,
             water: water::WaterPass::new(init)?,
             accumulate: accumulate::AccumulatePass::new(init)?,
+            taa: taa::TaaPass::new(init)?,
+            dof: dof::DofPass::new(init)?,
+            bloom: bloom::BloomPass::new(init)?,
+            compose: compose::ComposePass::new(init)?,
             tonemap: tonemap::TonemapPass::new(init)?,
+            probe: probe::ProbePass::new(init)?,
         })
+    }
+
+    /// Neue Auflösung: nur Module mit eigenen bildgroßen Texturen legen diese
+    /// neu an, Pipelines und Weltfelder bleiben. Wer solche Texturen hält,
+    /// bekommt hier eine Zeile.
+    pub fn resize(&mut self, device: &wgpu::Device, targets: &Targets) {
+        self.accumulate.resize();
+        self.taa.resize(device, targets);
+        self.dof.resize(device, targets);
+        self.bloom.resize(device, targets);
     }
 
     pub fn record(&self, encoder: &mut wgpu::CommandEncoder, ctx: &FrameCtx) {
@@ -75,6 +110,7 @@ impl Passes {
             let mut pass = ctx.geometry(encoder);
             self.terrain.draw(&mut pass, ctx);
             self.vegetation.draw(&mut pass, ctx);
+            self.stress.draw(&mut pass, ctx);
         }
 
         // Ufer- und Bettmaterial auf das gezeichnete Gelände.
@@ -82,6 +118,7 @@ impl Passes {
 
         // light: G-Buffer → HDR, samt Himmel und Luft: `scene_color` ist vollständig.
         self.light.record(encoder, ctx);
+        self.stress.record_noise(encoder, ctx);
 
         // Kopien für Brechung: scene_color, scene_depth.
         ctx.targets.copy_color(encoder);
@@ -96,11 +133,17 @@ impl Passes {
 
         // air: Wolken, Nebelfetzen (Einhängepunkt); mischen in HDR, lesen die fertige Tiefe.
 
-        // post: (Mittel für das Referenzbild →) HDR → Ausgabe.
-        if ctx.accumulate {
-            ctx.targets.copy_color(encoder);
-            self.accumulate.record(encoder, ctx);
-        }
+        // post: HDR intern → (Referenzbild: Mittel | sonst TAAU) → Unschärfe- und
+        // Bloom-Ebenen → `compose` nach `post` in Ausgabegröße → Tonemapping.
+        let resolved = self.taa.record(encoder, ctx);
+        let source = match resolved {
+            Some(history) => history,
+            None if ctx.accumulate => self.accumulate.record(encoder, ctx),
+            None => &ctx.targets.hdr,
+        };
+        let blur = self.dof.record(encoder, ctx, source);
+        let bloom = self.bloom.record(encoder, ctx, source);
+        self.compose.record(encoder, ctx, compose::Inputs { source, resolved: resolved.is_some(), blur, bloom });
         self.tonemap.record(encoder, ctx);
     }
 }

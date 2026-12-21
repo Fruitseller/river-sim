@@ -4,8 +4,9 @@
 //! rr shot    <export> --out bild.png [--size BxH] [--set name=wert]… [--accumulate N] [--timings]
 //!            [--time sekunden] [--eye x,y,z --look x,y,z | --orbit x,z,abstand,yaw,pitch]   (eigene Kamera, auch bench, path, sweep)
 //! rr view    <export> [--set name=wert]…
-//! rr bench   <export> [--seconds N] [--size BxH] [--set name=wert]…
-//! rr path    <export> --out ordner [--frames N] [--size BxH]
+//! rr bench   <export> [--seconds N] [--size BxH] [--path name] [--window 1 [--vsync 1]] [--json datei]
+//! rr path    <export> [--path name|datei.json] [--out ordner] [--mp4 datei] [--resolved datei.json]
+//! rr flicker <export> [--path name] [--reference N] [--frames ordner] [--json datei] [--map bild.png]
 //! rr sweep   <export> --out ordner [--frames N] [--arc grad] [--zoom faktor] [--ramp schalter=a:b] [--orbit …]
 //! rr compare <godot.png> <rust.png> --out ordner [--name nah] [--markers <export>]
 //! rr side    <links.png> <rechts.png> --out bild.jpg [--width 1600]
@@ -16,6 +17,9 @@
 
 mod bench;
 mod compare;
+mod flicker;
+mod orbit;
+mod path;
 mod sweep;
 mod view;
 
@@ -23,6 +27,9 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, bail};
 use renderer::{Camera, Gpu, Offscreen, Renderer, Switches};
+
+/// Bilder, bis der Verlauf des TAAU auf einer ruhenden Kamera steht.
+const SETTLE_FRAMES: u32 = 64;
 
 /// Geparste Kommandozeile: Positionsargumente und `--schlüssel wert`.
 pub struct Args {
@@ -109,8 +116,10 @@ const USAGE: &str =
     "rr shot    <export> --out bild.png [--size BxH] [--set name=wert]... [--accumulate N] [--time S] [--timings]
            [--eye x,y,z --look x,y,z | --orbit x,z,abstand,yaw,pitch] (auch bench, path, sweep)
 rr view    <export> [--set name=wert]...
-rr bench   <export> [--seconds N] [--size BxH] [--set name=wert]...
-rr path    <export> --out ordner [--frames N] [--size BxH]
+rr bench   <export> [--seconds N] [--warmup N] [--path name] [--window 1 [--vsync 1]] [--json datei]
+rr path    <export> [--path name|datei.json] [--out ordner] [--mp4 datei [--mp4-width B]] [--resolved datei.json] [--accumulate N]
+rr flicker <export> [--path name] [--reference N] [--max N] [--frames ordner] [--json datei] [--map bild.png]
+    Fahrten (paths/*.json): [--fps N] [--from s] [--to s]
 rr sweep   <export> --out ordner [--frames N] [--arc grad] [--zoom faktor] [--ramp schalter=a:b] [--orbit ...]
 rr compare <godot.png> <rust.png> --out ordner [--name nah] [--markers <export>]
 rr side    <links.png> <rechts.png> --out bild.jpg [--width 1600]
@@ -121,9 +130,10 @@ fn main() -> anyhow::Result<()> {
     let mut raw = std::env::args().skip(1);
     let cmd = raw.next().unwrap_or_default();
     let args = Args::parse(raw)?;
-    match cmd.as_str() {
+    let done = match cmd.as_str() {
         "shot" => shot(&args),
-        "path" => path(&args),
+        "path" => path::run(&args),
+        "flicker" => flicker::run(&args),
         "view" => view::run(&args),
         "bench" => bench::run(&args),
         "sweep" => sweep::run(&args),
@@ -139,7 +149,8 @@ fn main() -> anyhow::Result<()> {
             eprintln!("{USAGE}");
             bail!("unbekannter Befehl `{cmd}`")
         }
-    }
+    };
+    done.and_then(|()| renderer::gpu::check_errors())
 }
 
 /// Kamera → Welt mit Blick von `eye` auf `target`.
@@ -199,40 +210,40 @@ fn shot(args: &Args) -> anyhow::Result<()> {
     if samples > 0 {
         renderer.start_accumulation();
     }
-    for _ in 0..samples.max(1) {
-        renderer.render(&gpu, &camera, args.num("time", 0.0)?, 0.0, &offscreen.view);
+    let time = args.num("time", 0.0)?;
+    if samples == 0 {
+        settle(&gpu, &mut renderer, &camera, time, &offscreen);
+    }
+    for _ in 0..samples {
+        renderer.render(&gpu, &camera, time, 0.0, &offscreen.view);
     }
     let size = renderer.size();
     save_png(&out, size, offscreen.read(&gpu))?;
-    println!("{} ({}×{}, {}) [{}]", out.display(), size[0], size[1], gpu.describe(), renderer.switches.describe());
+    let [iw, ih] = renderer.internal_size();
+    println!(
+        "{} ({}×{}, intern {iw}×{ih}, {}) [{}]",
+        out.display(),
+        size[0],
+        size[1],
+        gpu.describe(),
+        renderer.switches.describe()
+    );
     if args.timings {
-        bench::measure(&gpu, &mut renderer, &offscreen, &camera, 30, 1.0)?;
+        bench::after_shot(&gpu, &mut renderer, &offscreen, camera)?;
     }
     Ok(())
 }
 
-/// Kamerafahrt: Kreis um den Blickpunkt der Export-Kamera (Abstand und Höhe
-/// bleiben), `--frames` Bilder nach `--out/NNNN.png`.
-fn path(args: &Args) -> anyhow::Result<()> {
-    let out = PathBuf::from(args.opt("out").context("--out fehlt")?);
-    let frames: u32 = args.num("frames", 60)?;
-    let (gpu, mut renderer, offscreen, camera) = offscreen_renderer(args)?;
-    // Blickpunkt: Schnitt des Mittelstrahls mit der Ebene des Meeresspiegels
-    // bzw. 50 Einheiten voraus, falls die Kamera nicht nach unten blickt.
-    let w = &renderer.scene().manifest.world;
-    let sea_y = w.sea_level * w.height_scale;
-    let (eye, fwd) = (camera.position(), camera.forward());
-    let t = if fwd.y < -1e-3 { (sea_y - eye.y) / fwd.y } else { 50.0 };
-    let target = eye + fwd * t;
-    for f in 0..frames {
-        let a = f as f32 / frames as f32 * std::f32::consts::TAU;
-        let rot = glam::Mat4::from_translation(target)
-            * glam::Mat4::from_rotation_y(a)
-            * glam::Mat4::from_translation(-target);
-        let cam = Camera { world_from_camera: rot * camera.world_from_camera, ..camera };
-        renderer.render(&gpu, &cam, f as f32 / 30.0, 1.0 / 30.0, &offscreen.view);
-        save_png(&out.join(format!("{f:04}.png")), renderer.size(), offscreen.read(&gpu))?;
+/// Lässt das TAAU auf einer Kamera einschwingen; ohne TAAU genügt ein Bild
+/// (Vorbild für die Bewegungsvektoren).
+fn settle(gpu: &Gpu, renderer: &mut Renderer, camera: &Camera, time: f32, target: &Offscreen) {
+    let frames = if renderer::passes::taa::active(&renderer.switches, false) { SETTLE_FRAMES } else { 1 };
+    for _ in 0..frames {
+        renderer.render(gpu, camera, time, 0.0, &target.view);
     }
-    println!("{frames} Bilder nach {}", out.display());
-    Ok(())
+}
+
+/// Schalter als JSON-Objekt für die Messprotokolle.
+fn switch_json(s: &Switches) -> serde_json::Value {
+    s.decls().iter().zip(s.values()).map(|(d, v)| (d.name.to_string(), serde_json::json!(v))).collect()
 }

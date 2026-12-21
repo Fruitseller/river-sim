@@ -27,7 +27,7 @@ fn rig(name: &str, sets: &[&str]) -> Option<Rig> {
     let camera = Camera::from_scene(&scene.manifest.camera);
     let gpu = Gpu::headless().unwrap();
     let mut switches = renderer::default_switches();
-    for s in ["height_res=256"].iter().chain(sets) {
+    for s in ["height_res=256", "render_scale=1", "taa=0", "bloom=0"].iter().chain(sets) {
         switches.set_from_arg(s).unwrap();
     }
     let r = Renderer::new(&gpu, scene, switches, &renderer::default_shader_dir(), Offscreen::FORMAT, SIZE).unwrap();
@@ -68,7 +68,7 @@ fn synth_scene_renders() {
     assert_ne!(px, aa);
     assert!((mean(&px) - mean(&aa)).abs() < 1.0, "{} gegen {}", mean(&px), mean(&aa));
 
-    t.r.resize(&t.gpu, [160, 90]).unwrap();
+    t.r.resize(&t.gpu, [160, 90]);
     let small = Offscreen::new(&t.gpu.device, [160, 90]);
     t.r.render(&t.gpu, &camera, 0.0, 0.0, &small.view);
     small.read(&t.gpu);

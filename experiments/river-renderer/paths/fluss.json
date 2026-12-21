@@ -1,0 +1,13 @@
+{
+  "name": "fluss",
+  "doc": "Abnahmefahrt (#344): tief über dem Hauptlauf der Nahsicht flussab, dann aufsteigend bis zur Übersicht.",
+  "fps": 60,
+  "keys": [
+    { "t": 0.0,  "target": { "river": -1.5 }, "dist": { "view": "nah", "times": 0.28 }, "yaw": { "river": 0.0 }, "pitch": 0.30 },
+    { "t": 4.0,  "target": { "river": -0.6 }, "dist": { "view": "nah", "times": 0.30 }, "yaw": { "river": 0.0 }, "pitch": 0.32 },
+    { "t": 8.0,  "target": { "river": 0.4 },  "dist": { "view": "nah", "times": 0.45 }, "yaw": { "river": 0.0 }, "pitch": 0.38 },
+    { "t": 11.0, "target": { "view": "nah" }, "dist": { "view": "nah", "times": 1.1 }, "yaw": { "view": "nah" }, "pitch": { "view": "nah" } },
+    { "t": 16.0, "target": { "view": "diorama" }, "dist": { "view": "diorama" }, "yaw": { "view": "diorama" }, "pitch": { "view": "diorama" } },
+    { "t": 17.0, "target": { "view": "diorama" }, "dist": { "view": "diorama" }, "yaw": { "view": "diorama" }, "pitch": { "view": "diorama" } }
+  ]
+}

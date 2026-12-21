@@ -1,25 +1,62 @@
-//! `rr bench` und `rr shot --timings`: rendert die Export-Kamera offscreen
-//! fortlaufend (kein VSync, kein Fenster) und meldet GPU-Zeit je Stufe und
-//! Pass (Timestamp-Queries an den Pass-Grenzen) samt interner Auflösung. Ohne
-//! Timestamp-Fähigkeit nur die CPU-Bildzeit, so benannt. Zählweise je Pass: s.
-//! `renderer::timer::GpuTimer::read`.
+//! `rr bench` und `rr shot --timings`: Bildzeit bei eingefrorener Szene.
 //!
-//! Läuft nebenher ein Godot, trägt jede Zahl den Zusatz „unter Fremdlast".
+//! Zwei Abschnitte, beide mit überlappenden Bildern (höchstens zwei unterwegs)
+//! wie im Betrieb, nie wartet ein Bild auf sein eigenes Ende:
+//! 1. `takt`: Wanduhr zwischen zwei fertigen Einreichungen, ohne Zeitstempel.
+//!    DAS ist die Bildzeit der Abnahme.
+//! 2. `stufen`: GPU-Zeit je Pass aus Zeitstempeln (Zählweise: `renderer::timer`).
+//!
+//! `--window 1` misst im maximierten Fenster mit Präsentation (`--vsync 1` für
+//! den VSync-Fall), sonst offscreen. `--path name` fährt eine Kamerafahrt ab.
+//! `--json datei` schreibt alles maschinenlesbar.
+//!
+//! Läuft nebenher ein Godot oder ein zweites `rr`, trägt die Ausgabe den Zusatz
+//! „UNTER FREMDLAST" (JSON: `foreign_load`).
 
-use std::time::{Duration, Instant};
+use std::collections::VecDeque;
+use std::sync::Arc;
+use std::time::Instant;
 
 use renderer::{Camera, Gpu, Offscreen, Renderer};
+use winit::application::ApplicationHandler;
+use winit::event::WindowEvent;
+use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
+use winit::window::{Window, WindowId};
 
 use crate::Args;
+use crate::orbit::Orbit;
+use crate::path::Fahrt;
+
+const IN_FLIGHT: usize = 2;
 
 pub fn run(args: &Args) -> anyhow::Result<()> {
-    let (gpu, mut renderer, offscreen, camera) = crate::offscreen_renderer(args)?;
-    measure(&gpu, &mut renderer, &offscreen, &camera, args.num("warmup", 30)?, args.num("seconds", 10.0)?)
+    if args.num("window", 0)? != 0 {
+        return window::run(args);
+    }
+    let (gpu, mut renderer, offscreen, lens) = crate::offscreen_renderer(args)?;
+    let mut meter = Meter::new(args, &renderer, lens)?;
+    while !meter.frame(&gpu, &mut renderer, &offscreen.view) {}
+    meter.report(&gpu, &renderer, "offscreen, kein VSync", args.opt("json"))
 }
 
-/// Fremde GPU-Last durch ein laufendes Godot (`pgrep -fl -i godot`).
+/// Kurzfassung nach `rr shot --timings`.
+pub fn after_shot(gpu: &Gpu, renderer: &mut Renderer, target: &Offscreen, lens: Camera) -> anyhow::Result<()> {
+    renderer.stop_accumulation();
+    let mut meter = Meter { warmup: 60, seconds: 1.0, ..Meter::idle(lens) };
+    while !meter.frame(gpu, renderer, &target.view) {}
+    meter.report(gpu, renderer, "offscreen, kein VSync", None)
+}
+
+/// Fremde GPU-Last: ein laufendes Godot oder ein anderes `rr`.
 fn foreign_load() -> bool {
-    std::process::Command::new("pgrep").args(["-fl", "-i", "godot"]).output().is_ok_and(|o| !o.stdout.is_empty())
+    let own = std::process::id().to_string();
+    let found = |args: &[&str]| {
+        std::process::Command::new("pgrep")
+            .args(args)
+            .output()
+            .is_ok_and(|o| String::from_utf8_lossy(&o.stdout).lines().any(|l| l.trim() != own))
+    };
+    found(&["-i", "godot"]) || found(&["-x", "rr"])
 }
 
 /// Millisekunden je Name, in Aufzeichnungsreihenfolge.
@@ -32,93 +69,320 @@ fn push(series: &mut Series, name: &'static str, ms: f64) {
     }
 }
 
-pub fn measure(
-    gpu: &Gpu,
-    renderer: &mut Renderer,
-    offscreen: &Offscreen,
-    camera: &Camera,
-    warmup: u32,
-    seconds: f64,
-) -> anyhow::Result<()> {
-    let mut busy = foreign_load();
-    renderer.timer = renderer::timer::GpuTimer::new(&gpu.device, &gpu.queue);
-    renderer.mark_fields_dirty();
-    let size = renderer.size();
-
-    let mut cpu = Vec::new();
-    let mut fields = Series::new();
-    let mut passes = Series::new();
-    let start = Instant::now();
-    let mut frame = 0u32;
-    while start.elapsed() < Duration::from_secs_f64(seconds) || frame < warmup + 10 {
-        let t0 = Instant::now();
-        renderer.render(gpu, camera, frame as f32 / 60.0, 1.0 / 60.0, &offscreen.view);
-        let times = match &renderer.timer {
-            Some(t) => t.read(&gpu.device, &gpu.queue),
-            None => {
-                gpu.device.poll(wgpu::PollType::wait_indefinitely())?;
-                Vec::new()
-            }
-        };
-        let dt = t0.elapsed().as_secs_f64() * 1e3;
-        if frame == 0 {
-            for (name, ms) in times.iter().filter(|(n, _)| n.starts_with("fields/")) {
-                push(&mut fields, name, *ms);
-            }
-        }
-        frame += 1;
-        if frame <= warmup {
-            continue;
-        }
-        cpu.push(dt);
-        for (name, ms) in times {
-            push(&mut passes, name, ms);
-        }
-    }
-    busy |= foreign_load();
-    renderer.timer = None;
-
-    println!(
-        "GPU-Zeiten: {} | intern {}×{} | {} Bilder nach {warmup} Aufwärmbildern{}",
-        gpu.describe(),
-        size[0],
-        size[1],
-        cpu.len(),
-        if busy { " | UNTER FREMDLAST (Godot läuft), nicht zur Bewertung" } else { "" }
-    );
-    println!("Schalter: {}", renderer.switches.describe());
-    let veg = renderer.vegetation_stats(gpu);
-    println!(
-        "Vegetation: {} Pflanzen in der Welt, Bild {} Instanzen / {:.2} Mio. Dreiecke (LOD 0–3: {:?} / {:?}), Büschel {}",
-        veg.plants,
-        veg.instances.iter().sum::<u64>(),
-        veg.triangles.iter().sum::<u64>() as f64 * 1e-6,
-        veg.instances,
-        veg.triangles,
-        veg.tufts
-    );
-    if passes.is_empty() {
-        println!("GPU-Zeitstempel nicht verfügbar: nur CPU-Bildzeit (Einreichen bis GPU fertig)");
-    }
-    let line = |name: &str, v: &mut Vec<f64>, note: &str| {
-        let (lo, m, p) = stats(v);
-        // Das Minimum nähert unter fremder Last die ungestörte Zeit an.
-        println!("  {name:<18} Mittel {m:7.3} ms  p95 {p:7.3} ms  min {lo:7.3} ms{note}");
-    };
-    for (name, v) in &mut fields {
-        line(name, v, "  (einmalig, nur bei neuem Stand)");
-    }
-    for (name, v) in &mut passes {
-        line(name, v, if *name == "gesamt" { "  (erster Passanfang bis letztes Passende)" } else { "" });
-    }
-    line("CPU-Bildzeit", &mut cpu, "  (Einreichen bis GPU fertig, samt Zeitstempel-Lesen)");
-    Ok(())
+#[derive(PartialEq)]
+enum Section {
+    Warmup,
+    Pace,
+    Stages,
 }
 
-/// Minimum, Mittel, p95.
-fn stats(v: &mut [f64]) -> (f64, f64, f64) {
-    v.sort_by(|a, b| a.total_cmp(b));
-    let mean = v.iter().sum::<f64>() / v.len() as f64;
-    let p95 = v[((v.len() as f64 * 0.95) as usize).min(v.len() - 1)];
-    (v[0], mean, p95)
+struct Meter {
+    lens: Camera,
+    fahrt: Option<Fahrt>,
+    warmup: u32,
+    seconds: f64,
+    section: Section,
+    frame: u32,
+    started: Instant,
+    last: Option<Instant>,
+    in_flight: VecDeque<wgpu::SubmissionIndex>,
+    pace: Vec<f64>,
+    fields: Series,
+    stages: Series,
+    busy: bool,
+}
+
+impl Meter {
+    fn idle(lens: Camera) -> Meter {
+        Meter {
+            lens,
+            fahrt: None,
+            warmup: 120,
+            seconds: 10.0,
+            section: Section::Warmup,
+            frame: 0,
+            started: Instant::now(),
+            last: None,
+            in_flight: VecDeque::new(),
+            pace: Vec::new(),
+            fields: Series::new(),
+            stages: Series::new(),
+            busy: foreign_load(),
+        }
+    }
+
+    fn new(args: &Args, renderer: &Renderer, lens: Camera) -> anyhow::Result<Meter> {
+        let fahrt = args.opt("path").map(|_| Fahrt::load(args, renderer.scene())).transpose()?;
+        // Eine Fahrt wird je Abschnitt einmal ganz abgefahren (Bildzahl fest).
+        let seconds = args.num("seconds", 10.0)?;
+        Ok(Meter { fahrt, warmup: args.num("warmup", 120)?, seconds, ..Meter::idle(lens) })
+    }
+
+    fn done(&self) -> bool {
+        match &self.fahrt {
+            Some(f) => self.frame as usize >= f.frames.len(),
+            None => self.started.elapsed().as_secs_f64() >= self.seconds && self.frame >= 20,
+        }
+    }
+
+    fn enter(&mut self, section: Section) {
+        self.section = section;
+        self.frame = 0;
+        self.started = Instant::now();
+        self.last = None;
+    }
+
+    /// Rendert ein Bild; `true`, wenn die Messung fertig ist.
+    fn frame(&mut self, gpu: &Gpu, renderer: &mut Renderer, view: &wgpu::TextureView) -> bool {
+        if self.section == Section::Warmup && self.frame == 0 {
+            // Die Feld-Stufen laufen nur im ersten Bild: gleich mitmessen.
+            renderer.timer = renderer::timer::GpuTimer::new(&gpu.device, &gpu.queue);
+            renderer.mark_fields_dirty();
+        }
+        let orbit: Option<Orbit> = self.fahrt.as_ref().map(|f| match self.section {
+            Section::Warmup => f.frames[0],
+            _ => f.frames[(self.frame as usize).min(f.frames.len() - 1)],
+        });
+        let camera = orbit.map_or(self.lens, |o| o.camera(&self.lens));
+        if let Some(o) = orbit {
+            renderer.focus = o.dist;
+        }
+        let submission = renderer.render(gpu, &camera, self.frame as f32 / 60.0, 1.0 / 60.0, view);
+        self.in_flight.extend(submission);
+        if self.in_flight.len() >= IN_FLIGHT {
+            let oldest = self.in_flight.pop_front();
+            let _ = gpu.device.poll(wgpu::PollType::Wait { submission_index: oldest, timeout: None });
+        }
+        let now = Instant::now();
+        let interval = self.last.replace(now).map(|t| (now - t).as_secs_f64() * 1e3);
+        if self.section == Section::Pace {
+            self.pace.extend(interval);
+        }
+        if let Some(t) = &renderer.timer {
+            for (name, ms) in t.collect(&gpu.device, &gpu.queue).into_iter().flatten() {
+                match (name.starts_with("fields/"), &self.section) {
+                    (true, _) => push(&mut self.fields, name, ms),
+                    (false, Section::Stages) => push(&mut self.stages, name, ms),
+                    _ => {}
+                }
+            }
+        }
+        self.frame += 1;
+        match self.section {
+            Section::Warmup if self.frame >= self.warmup.max(10) => {
+                renderer.timer = None;
+                self.enter(Section::Pace);
+            }
+            Section::Pace if self.done() => {
+                renderer.timer = renderer::timer::GpuTimer::new(&gpu.device, &gpu.queue);
+                self.busy |= foreign_load();
+                self.enter(Section::Stages);
+            }
+            Section::Stages if self.done() || renderer.timer.is_none() => {
+                renderer.timer = None;
+                self.busy |= foreign_load();
+                return true;
+            }
+            _ => {}
+        }
+        false
+    }
+
+    fn report(&self, gpu: &Gpu, renderer: &Renderer, mode: &str, json: Option<&str>) -> anyhow::Result<()> {
+        let ([w, h], [iw, ih]) = (renderer.size(), renderer.internal_size());
+        let taa = renderer::passes::taa::active(&renderer.switches, false);
+        let upscaler = match (taa, w == iw) {
+            (true, false) => "TAAU (eigenes, Schärfung im Komposit)",
+            (true, true) => "TAA nativ",
+            (false, true) => "keine, nativ",
+            (false, false) => "bilinear",
+        };
+        println!(
+            "{} | Ausgabe {w}×{h}, intern {iw}×{ih}, {upscaler} | {mode}{}{}",
+            gpu.describe(),
+            self.fahrt.as_ref().map_or(String::new(), |f| format!(" | Fahrt `{}`", f.name)),
+            if self.busy { " | UNTER FREMDLAST (Godot oder zweites rr), nicht zur Bewertung" } else { "" }
+        );
+        println!("Schalter: {}", renderer.switches.describe());
+        let pace = Stats::of(&self.pace);
+        println!(
+            "  {:<18} {}  ({} Bilder nach {} Aufwärmbildern)",
+            "Bildzeit (Takt)",
+            pace.line(),
+            self.pace.len(),
+            self.warmup
+        );
+        for (name, v) in &self.fields {
+            println!("  {name:<18} {}  (einmalig, nur bei neuem Stand)", Stats::of(v).line());
+        }
+        if self.stages.is_empty() {
+            println!("  GPU-Zeitstempel nicht verfügbar");
+        }
+        let mut sum = 0.0;
+        for (name, v) in &self.stages {
+            let s = Stats::of(v);
+            if *name == "gesamt" {
+                println!("  {:<18} Mittel {:7.3} ms  (gesamt − Summe: Kopien und Lücken)", "Rest", s.mean - sum);
+            }
+            sum += s.mean;
+            println!("  {name:<18} {}", s.line());
+        }
+        if let Some(file) = json {
+            let series = |s: &Series| {
+                s.iter().map(|(n, v)| (n.to_string(), Stats::of(v).json())).collect::<serde_json::Map<_, _>>()
+            };
+            let doc = serde_json::json!({
+                "renderer": "rr", "adapter": gpu.describe(), "mode": mode,
+                "output": [w, h], "internal": [iw, ih], "render_scale": iw as f64 / w as f64, "upscaler": upscaler,
+                "path": self.fahrt.as_ref().map(|f| &f.name), "foreign_load": self.busy, "warmup_frames": self.warmup,
+                "frame_ms": pace.json(), "gpu_ms": series(&self.stages), "fields_once_ms": series(&self.fields),
+                "switches": crate::switch_json(&renderer.switches),
+            });
+            std::fs::write(file, serde_json::to_string_pretty(&doc)?)?;
+            println!("{file}");
+        }
+        Ok(())
+    }
+}
+
+struct Stats {
+    count: usize,
+    mean: f64,
+    median: f64,
+    p95: f64,
+    p99: f64,
+    max: f64,
+}
+
+impl Stats {
+    fn of(v: &[f64]) -> Stats {
+        let mut v = v.to_vec();
+        v.sort_by(f64::total_cmp);
+        let at = |q: f64| v.get(((v.len() as f64 * q) as usize).min(v.len().saturating_sub(1))).copied().unwrap_or(0.0);
+        let mean = v.iter().sum::<f64>() / v.len().max(1) as f64;
+        Stats { count: v.len(), mean, median: at(0.5), p95: at(0.95), p99: at(0.99), max: at(1.0) }
+    }
+
+    fn line(&self) -> String {
+        format!("Mittel {:7.3} ms  Median {:7.3}  p95 {:7.3}  p99 {:7.3}", self.mean, self.median, self.p95, self.p99)
+    }
+
+    fn json(&self) -> serde_json::Value {
+        serde_json::json!({
+            "count": self.count, "mean": self.mean, "median": self.median,
+            "p95": self.p95, "p99": self.p99, "max": self.max,
+        })
+    }
+}
+
+/// Messung im maximierten Fenster, mit Präsentation.
+mod window {
+    use super::*;
+
+    /// So lange muss die Fenstergröße stehen, bevor gemessen wird.
+    const STEADY: u32 = 30;
+
+    pub fn run(args: &Args) -> anyhow::Result<()> {
+        let event_loop = EventLoop::new()?;
+        event_loop.set_control_flow(ControlFlow::Poll);
+        let mut app = App { args, state: None, result: Ok(()) };
+        event_loop.run_app(&mut app)?;
+        app.result
+    }
+
+    struct App<'a> {
+        args: &'a Args,
+        state: Option<State>,
+        result: anyhow::Result<()>,
+    }
+
+    struct State {
+        window: Arc<Window>,
+        screen: crate::view::Screen,
+        gpu: Gpu,
+        renderer: Renderer,
+        meter: Meter,
+        steady: u32,
+        missed: u32,
+    }
+
+    impl State {
+        fn new(el: &ActiveEventLoop, args: &Args) -> anyhow::Result<State> {
+            let window =
+                Arc::new(el.create_window(Window::default_attributes().with_title("rr bench").with_maximized(true))?);
+            let vsync = args.num("vsync", 0)? != 0;
+            let (gpu, screen) = crate::view::Screen::new(window.clone(), vsync)?;
+            let scene = args.scene()?;
+            let lens = Camera::from_scene(&scene.manifest.camera);
+            let renderer =
+                Renderer::new(&gpu, scene, args.switches()?, &args.shader_dir(), screen.format(), screen.size())?;
+            let meter = Meter::new(args, &renderer, lens)?;
+            Ok(State { window, screen, gpu, renderer, meter, steady: 0, missed: 0 })
+        }
+
+        /// `true`, wenn fertig.
+        fn redraw(&mut self) -> bool {
+            let Some((frame, view)) = self.screen.acquire(&self.gpu) else {
+                self.missed += 1;
+                return false;
+            };
+            let mut done = false;
+            if self.steady < STEADY {
+                self.steady += 1;
+                self.renderer.render(&self.gpu, &self.meter.lens, 0.0, 0.0, &view);
+            } else {
+                done = self.meter.frame(&self.gpu, &mut self.renderer, &view);
+            }
+            self.gpu.queue.present(frame);
+            done
+        }
+    }
+
+    impl ApplicationHandler for App<'_> {
+        fn resumed(&mut self, el: &ActiveEventLoop) {
+            if self.state.is_none() {
+                match State::new(el, self.args) {
+                    Ok(s) => self.state = Some(s),
+                    Err(e) => {
+                        self.result = Err(e);
+                        el.exit();
+                    }
+                }
+            }
+        }
+
+        fn window_event(&mut self, el: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
+            let Some(s) = self.state.as_mut() else { return };
+            match event {
+                WindowEvent::CloseRequested => {
+                    self.result = Err(anyhow::anyhow!("Fenster vor dem Ende der Messung geschlossen"));
+                    el.exit();
+                }
+                WindowEvent::Resized(size) => {
+                    if s.steady >= STEADY {
+                        self.result = Err(anyhow::anyhow!("Fenstergröße während der Messung geändert"));
+                        el.exit();
+                    }
+                    s.screen.resize(&s.gpu, [size.width, size.height]);
+                    s.renderer.resize(&s.gpu, [size.width, size.height]);
+                    s.steady = 0;
+                }
+                WindowEvent::RedrawRequested if s.redraw() => {
+                    let maximized = if s.window.is_maximized() { "maximiert" } else { "NICHT maximiert" };
+                    let missed =
+                        if s.missed > 0 { format!(", {} Bilder ohne Fläche", s.missed) } else { String::new() };
+                    let mode = format!("Fenster {maximized}, {}{missed}", s.screen.describe());
+                    self.result = s.meter.report(&s.gpu, &s.renderer, &mode, self.args.opt("json"));
+                    el.exit();
+                }
+                _ => {}
+            }
+        }
+
+        fn about_to_wait(&mut self, _: &ActiveEventLoop) {
+            if let Some(s) = &self.state {
+                s.window.request_redraw();
+            }
+        }
+    }
 }

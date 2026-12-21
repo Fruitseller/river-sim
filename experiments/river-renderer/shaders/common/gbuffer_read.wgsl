@@ -2,7 +2,8 @@
 // Farbe liegt, hängt an der Stufe (`Targets::read_*`):
 //   light, air  Tiefe des Bilds,          scene_color
 //   forward     Kopie ohne Forward-Wasser, scene_color (beleuchtet, ohne Wasser)
-//   post        Tiefe des Bilds,          fertiges HDR
+//   post        Tiefe des Bilds,          HDR intern (`read_hdr`) bzw. fertiges HDR in
+//                                         AUSGABEGRÖSSE (`read_post`, Tonemapping)
 #import "common/frame.wgsl"
 #import "common/octa.wgsl"
 #import "generated/classes.wgsl"
@@ -60,7 +61,10 @@ fn gbuffer_load(pix: vec2<i32>) -> Surface {
 // über leerem Grund), nur aus der Kamerabewegung.
 fn motion_at(pix: vec2<i32>) -> vec2<f32> {
     if (textureLoad(gb_id, pix, 0).r >> 28u == CLASS_NONE) {
-        let p = world_from_depth(pixel_uv(pix), max(depth_at(pix), 1e-6));
+        if (depth_at(pix) == 0.0) {
+            return motion_of_direction(view_ray(pixel_uv(pix)));
+        }
+        let p = world_at(pix);
         return motion_between(p, p);
     }
     return textureLoad(gb_motion, pix, 0).rg;

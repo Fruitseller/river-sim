@@ -1,4 +1,4 @@
-// Laufendes Mittel im linearen HDR; `frame.time.w` = schon summierte Bilder.
+// Laufendes Mittel im linearen HDR (Kastenfilter über das Ausgabepixel); `frame.time.w` = schon summierte Bilder.
 #import "common/gbuffer_read.wgsl"
 
 @group(3) @binding(0) var<storage, read_write> sum: array<vec4<f32>>;

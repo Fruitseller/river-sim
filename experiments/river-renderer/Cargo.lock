@@ -1972,6 +1972,8 @@ dependencies = [
  "pollster",
  "renderer",
  "scene",
+ "serde",
+ "serde_json",
  "wgpu",
  "winit",
 ]
