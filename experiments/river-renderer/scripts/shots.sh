@@ -13,23 +13,29 @@
 # Schärfung, um Detail in voller Schärfe zu beurteilen (32 genügt).
 #
 # RR_EXPORT_ROOT: Ordner der Exporte (Vorgabe: exports/ dieses Checkouts).
+# Jeder Aufruf geht einzeln durch die Schleuse (`gate.sh`: RR_GATE, RR_RESUME).
 set -euo pipefail
 [ $# -ge 1 ] || { echo "Aufruf: $0 <ausgabe-ordner> [rr-Argumente…]" >&2; exit 2; }
 out=$1
 shift
 root=$(cd "$(dirname "$0")/.." && pwd)
 exports=${RR_EXPORT_ROOT:-$root/exports}
-cargo build --release --quiet --manifest-path "$root/Cargo.toml"
+. "$root/scripts/gate.sh"
+heavy 1 cargo build --release --quiet --manifest-path "$root/Cargo.toml"
 rr=${CARGO_TARGET_DIR:-$root/target}/release/rr
 mkdir -p "$out"
 for name in nah tal diorama; do
     export_dir=$exports/1337-$name
-    "$rr" shot "$export_dir" --out "$out/rust-$name.png" "$@"
-    "$rr" side "$export_dir/godot.png" "$out/rust-$name.png" --out "$out/nebeneinander-$name.jpg"
+    shot() { # <bild> [rr-Argumente…]
+        have "$out/$1" || heavy 0.1 "$rr" shot "$export_dir" --out "$out/$1" "${@:2}"
+    }
+    shot "rust-$name.png" "$@"
+    have "$out/nebeneinander-$name.jpg" ||
+        heavy 0.1 "$rr" side "$export_dir/godot.png" "$out/rust-$name.png" --out "$out/nebeneinander-$name.jpg"
     if [ "${RR_REFERENCE:-0}" -gt 0 ]; then
-        "$rr" shot "$export_dir" --out "$out/referenz-$name.png" "$@" --accumulate "$RR_REFERENCE"
+        shot "referenz-$name.png" "$@" --accumulate "$RR_REFERENCE"
     fi
     for mood in ${RR_MOODS-abend gegenlicht morgendunst}; do
-        "$rr" shot "$export_dir" --out "$out/$mood-$name.png" --mood "$mood" "$@"
+        shot "$mood-$name.png" --mood "$mood" "$@"
     done
 done

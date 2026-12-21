@@ -44,6 +44,11 @@ scripts/bench-quiet.sh $E [rr-Argumente…]         # rr bench, wartet auf ein F
 scripts/motion.sh $E ausgabe/ [rr-Argumente…]     # Clips mit/ohne TAAU, Flimmer-Zahlen, Standbilder
 ```
 
+Die drei Skripte starten jeden schweren Aufruf einzeln über `scripts/gate.sh`: gibt es die
+Schleuse `RR_GATE` (mehrere Agenten auf einem Rechner), entscheidet sie über den Start,
+sonst laufen die Befehle direkt. Ende 75 heißt „jetzt nicht"; mit `RR_RESUME=1` später
+erneut gestartet, rechnen sie nur, was noch fehlt.
+
 - **shot** rendert offscreen die Export-Kamera in Manifest-Viewportgröße (oder
   `--size`, vertikales fov bleibt) und schreibt ein sRGB-PNG. Vorgabe ist das
   Bild der Abnahme: intern 0,67 je Achse, TAAU, 64 Bilder eingeschwungen.
