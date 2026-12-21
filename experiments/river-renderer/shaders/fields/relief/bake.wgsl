@@ -37,6 +37,29 @@ fn lattice_xz(i: vec2<i32>) -> vec2<f32> {
     return frame.field_rect.xy + (vec2<f32>(i) + 0.5) * par.texel;
 }
 
+// Geländehöhe als B-Spline (vier bilineare Abgriffe). Feiner als `height` gelesen,
+// knickt die bilineare Fläche an jedem Texel: Höhenlinien und damit Bankkanten
+// liefen in Zähnen, die Normale zeigte Facetten.
+fn smooth_height(xz: vec2<f32>) -> f32 {
+    let size = vec2<f32>(textureDimensions(height_field));
+    let p = sim_uv(xz) * size - 0.5;
+    let i = floor(p);
+    let f = p - i;
+    let g = 1.0 - f;
+    let w0 = g * g * g / 6.0;
+    let w1 = (4.0 - 6.0 * f * f + 3.0 * f * f * f) / 6.0;
+    let w3 = f * f * f / 6.0;
+    let w2 = 1.0 - w0 - w1 - w3;
+    let s0 = w0 + w1;
+    let s1 = w2 + w3;
+    let a = (i - 0.5 + w1 / s0) / size;
+    let b = (i + 1.5 + w3 / s1) / size;
+    return s0.y * (s0.x * textureSampleLevel(height_field, samp_linear, vec2<f32>(a.x, a.y), 0.0).r
+                 + s1.x * textureSampleLevel(height_field, samp_linear, vec2<f32>(b.x, a.y), 0.0).r)
+         + s1.y * (s0.x * textureSampleLevel(height_field, samp_linear, vec2<f32>(a.x, b.y), 0.0).r
+                 + s1.x * textureSampleLevel(height_field, samp_linear, vec2<f32>(b.x, b.y), 0.0).r);
+}
+
 @compute @workgroup_size(8, 8)
 fn cs_form(@builtin(global_invocation_id) id: vec3<u32>) {
     if (any(id.xy >= par.size)) {
@@ -44,7 +67,7 @@ fn cs_form(@builtin(global_invocation_id) id: vec3<u32>) {
     }
     let i = par.base + vec2<i32>(id.xy);
     let xz = lattice_xz(i);
-    let base = vec3<f32>(xz.x, surface_height(xz), xz.y);
+    let base = vec3<f32>(xz.x, smooth_height(xz), xz.y);
     cloud_px = par.texel;
     var offset = vec3<f32>(0.0);
     var rock = 0.0;
@@ -61,7 +84,7 @@ fn cs_form(@builtin(global_invocation_id) id: vec3<u32>) {
             let gx = surface_height(xz + vec2<f32>(e, 0.0)) - surface_height(xz - vec2<f32>(e, 0.0));
             let gz = surface_height(xz + vec2<f32>(0.0, e)) - surface_height(xz - vec2<f32>(0.0, e));
             let steep = max(max(length(vec2<f32>(gx, gz)) / (2.0 * e), lie.slope), 1.0);
-            let form = rock_form(base, site, 1.2 * par.texel, 1.4 * par.texel * steep);
+            let form = rock_form(base, site, 1.2 * par.texel, 3.0 * par.texel * steep);
             let k = contour_curvature(xz) * smoothstep(0.35, 1.1, lie.slope);
             let d = min(form.d * amount, 0.5 / max(-k, 1e-3));
             offset = lie.out_dir * d;
@@ -85,7 +108,7 @@ fn cs_form(@builtin(global_invocation_id) id: vec3<u32>) {
 fn point_at(i_in: vec2<i32>) -> vec3<f32> {
     let i = clamp(i_in, vec2<i32>(0), vec2<i32>(par.side - 1));
     let xz = lattice_xz(i);
-    return vec3<f32>(xz.x, surface_height(xz), xz.y) + textureLoad(i_disp, slot(i), 0).xyz;
+    return vec3<f32>(xz.x, smooth_height(xz), xz.y) + textureLoad(i_disp, slot(i), 0).xyz;
 }
 
 // Verdeckung durch das eigene Relief, bis `REACH` Texel weit: x Himmel, y Sonne.

@@ -347,7 +347,10 @@ fn prepared_heights(scene: &Scene, min_discharge: f32) -> anyhow::Result<Vec<f32
                 let t = smoothstep(0.05, 0.6, sea - h);
                 return h + (floor[k] / weight[k].max(1e-6) - h).min(sea - 0.01 - h) * t;
             }
-            h + (closed[k] - h).min(0.6) * near[k] * (1.0 - smoothstep(0.3, 0.8, slope[k]))
+            // Auch ohne Lauf: ein schmales Loch in der Wiese ist nur Raster-Rest.
+            let hole = closed[k] - h;
+            let fill = near[k].max(smoothstep(0.12, 0.35, hole));
+            h + hole.min(1.2) * fill * (1.0 - smoothstep(0.3, 0.8, slope[k]))
         })
         .collect())
 }

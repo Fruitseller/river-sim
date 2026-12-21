@@ -131,6 +131,7 @@ pub struct Relief {
     scans: [wgpu::TextureView; 2],
     means: wgpu::Buffer,
     province: Field,
+    bed: Field,
     /// Sim-Höhen (Welt-Y) für den Abstand der Kamera zum Boden.
     ground: Vec<f32>,
     cells: usize,
@@ -417,7 +418,8 @@ impl Relief {
         read_layout.extend((5..9).map(array_entry));
         read_layout.extend([sampler_entry(9), array_entry(10), array_entry(11), uniform_entry(12, false)]);
         let province = init.fields.get("sim_lithProvince")?;
-        read_layout.push(province.layout_entry(13));
+        let bed = init.fields.get("sim_lithBed")?;
+        read_layout.extend([province.layout_entry(13), bed.layout_entry(14)]);
 
         let heights = init.scene.buffer("heights")?.f32s()?;
         Ok(Relief {
@@ -444,6 +446,7 @@ impl Relief {
             scans: [scans.albedo, scans.normal],
             means,
             province,
+            bed,
             ground: heights.into_iter().map(|h| h * world.height_scale).collect(),
             cells: world.n,
             windows: Default::default(),
@@ -451,14 +454,14 @@ impl Relief {
         })
     }
 
-    /// Einträge zum Lesen, passend zu `read_layout` (Bindungen 0–13).
+    /// Einträge zum Lesen, passend zu `read_layout` (Bindungen 0–14).
     pub fn read_entries(&self) -> Vec<wgpu::BindGroupEntry<'_>> {
         let mut e = vec![wgpu::BindGroupEntry { binding: 0, resource: self.info.as_entire_binding() }];
         e.extend(self.views.iter().zip(1..).map(|(v, b)| view_entry(b, v)));
         e.push(wgpu::BindGroupEntry { binding: 9, resource: wgpu::BindingResource::Sampler(&self.sampler) });
         e.extend(self.scans.iter().zip(10..).map(|(v, b)| view_entry(b, v)));
         e.push(wgpu::BindGroupEntry { binding: 12, resource: self.means.as_entire_binding() });
-        e.push(self.province.entry(13));
+        e.extend([self.province.entry(13), self.bed.entry(14)]);
         e
     }
 

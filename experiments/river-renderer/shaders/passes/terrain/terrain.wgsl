@@ -22,6 +22,7 @@ const GROUND_LOOSE: u32 = 8u;   // Schutt, Kies, Sand
 @group(3) @binding(11) var scan_normal: texture_2d_array<f32>;
 @group(3) @binding(12) var<uniform> scan_mean: array<vec4<f32>, 10>;
 @group(3) @binding(13) var f_province: texture_2d<f32>;
+@group(3) @binding(14) var f_bed: texture_2d<f32>;
 
 struct VsOut {
     @builtin(position) pos: vec4<f32>,
@@ -130,8 +131,28 @@ fn fs_main(in: VsOut) -> GBufferOut {
     let px = distance(frame.camera_pos.xyz, in.world) * pixel_angle();
     // Fels: Bruch und Scan-Struktur je Bildpunkt im Raum, an Wänden unverzerrt.
     if (w.r > 0.05 && sw_on(SW_SURFACE_DETAIL)) {
-        let massive = smoothstep(-0.2, 0.8, textureSampleLevel(f_province, samp_linear, sim_uv(in.xz), 0.0).r);
+        let uv = sim_uv(in.xz);
+        let site = RockSite(textureSampleLevel(f_bed, samp_linear, uv, 0.0).r, textureSampleLevel(f_province, samp_linear, uv, 0.0).r);
+        let massive = smoothstep(-0.2, 0.8, site.province);
         let f = rock_fracture(in.world, 1.3 * px, massive);
+        // Bänke, soweit das Relief sie in der Höhe nicht auflöst: Neigung aus der
+        // Differenz über einen Bildpunkt, nur an Wänden (auf Absätzen gibt es keine).
+        let steep = 1.0 / max(abs(n.y), 0.1);
+        let wall = smoothstep(0.80, 0.45, abs(n.y));
+        let soft_y = 1.3 * px;
+        if (wall > 0.0 && soft_y < 0.12) {
+            let at = rock_frame(in.world, site);
+            let step_ = max(soft_y, 0.012);
+            let ds = step_ / strata_period();
+            let hi = bed_form(at.s + ds, in.world.xz, massive, soft_y);
+            let lo = bed_form(at.s - ds, in.world.xz, massive, soft_y);
+            let k = w.r * wall * (1.0 - beds_baked(hi.thick, 3.0 * relief_texel(c) * steep)) * resolves(hi.thick, soft_y);
+            let tilt = clamp((hi.d - lo.d) / (2.0 * step_), -1.2, 1.2);
+            n = normalize(n - vec3<f32>(0.0, tilt * k, 0.0));
+            // Unter einem Vorsprung liegt Schatten, die Fuge ist dunkel.
+            albedo *= 1.0 - k * (0.45 * max(hi.throat, lo.throat) + 0.35 * clamp(tilt, 0.0, 1.0));
+            albedo *= 1.0 + 0.30 * k * (0.5 * (hi.tone + lo.tone) - 0.5);
+        }
         let g = rock_scan(in.world, dx, dy, n);
         albedo *= mix(vec3<f32>(1.0), g.albedo, 0.85 * w.r);
         albedo *= (1.0 + w.r * 0.50 * f.tone) * (1.0 - 0.35 * w.r * f.edge) * (1.0 + 0.30 * w.r * f.depth);

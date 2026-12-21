@@ -107,7 +107,7 @@ fn place(cell: vec2<u32>, class_: i32) {
     n = normalize(mix(n, vec3<f32>(0.0, 1.0, 0.0), 0.35) + (hash23(vec2<i32>(cell), 77).xyz - 0.5) * 0.35);
     let sink = 0.10 + 0.12 * u.z;
     let pos = vec3<f32>(xz.x, y, xz.y) + disp.xyz - n * (sink * size);
-    var tone = rock_tone(pos, site, 0.35 + 0.5 * h.y) * mix(0.85, 1.12, u.z);
+    var tone = rock_tone(pos, site, 0.35 + 0.5 * h.y) * mix(0.66, 0.92, u.z);
     let wet = select(0.0, 1.0 - smoothstep(0.0, 0.05, pos.y + 0.35 * size - max(c.level, frame.grid.w)), in_bed || over_sea < 0.14);
     let k = atomicAdd(&boulder_count[0], 1u);
     if (k < arrayLength(&boulders)) {
