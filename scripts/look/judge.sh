@@ -207,11 +207,7 @@ ergaenze_reihenfolge() { # ansicht bewerter ziel_x
   for r in "${!fehlend[@]}"; do echo "${folge[r]}" >"$meta/$1.$2.${fehlend[r]}.a_is"; done
 }
 
-# Gültige Urteile eines früheren Aufrufs mit demselben LOOK_URTEILE bleiben.
-python3 "$auswertung" einsammeln "$meta" >"$meta/stimmen.tsv"
-gueltig() { awk -F'\t' -v t="$1" 'NR > 1 && $1 "." $2 "." $3 == t && $5 != "-" { f = 1 } END { exit !f }' "$meta/stimmen.tsv"; }
-
-{
+kopf=$(
   echo "bewerter=$judges"
   [[ " $judges " == *" deepseek "* ]] && echo "deepseek=$deepseek_model"
   [[ $judges == *fable* ]] && echo "fable=$fable_model"
@@ -221,7 +217,21 @@ gueltig() { awk -F'\t' -v t="$1" 'NR > 1 && $1 "." $2 "." $3 == t && $5 != "-" {
   echo "regel=${LOOK_HAUPT:-gesamt}"
   echo "a=$a"
   echo "b=$b"
-} >"$meta/bewerter.txt"
+)
+# Gültige Urteile eines früheren Aufrufs mit demselben LOOK_URTEILE bleiben,
+# aber nur für dasselbe Bildpaar mit denselben Bewertern und Läufen: sonst
+# gäbe ein wiederverwendeter Ordner das Ergebnis des alten Paars aus. Die
+# Regel darf abweichen (nachträglich anders auswerten).
+if [[ -s $meta/bewerter.txt ]] \
+  && [[ $(grep -v '^regel=' "$meta/bewerter.txt") != "$(grep -v '^regel=' <<<"$kopf")" ]]; then
+  echo "LOOK_URTEILE=$meta gehört zu einem anderen Aufruf (bewerter.txt weicht ab):" >&2
+  diff <(grep -v '^regel=' "$meta/bewerter.txt") <(grep -v '^regel=' <<<"$kopf") >&2
+  exit 3
+fi
+python3 "$auswertung" einsammeln "$meta" >"$meta/stimmen.tsv"
+gueltig() { awk -F'\t' -v t="$1" 'NR > 1 && $1 "." $2 "." $3 == t && $5 != "-" { f = 1 } END { exit !f }' "$meta/stimmen.tsv"; }
+
+echo "$kopf" >"$meta/bewerter.txt"
 
 jobs_=()
 for s in "${shots[@]}"; do
