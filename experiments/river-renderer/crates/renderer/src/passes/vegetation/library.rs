@@ -114,7 +114,8 @@ pub fn wgsl() -> String {
 }
 
 impl Library {
-    /// Meshes entstehen einmal je Prozess (~2 s), hochgeladen wird je Aufruf.
+    /// Meshes entstehen einmal je Prozess (aus dem Platten-Cache, sonst ~2 s Rechnung),
+    /// hochgeladen wird je Aufruf.
     pub fn new(device: &wgpu::Device) -> Library {
         static DATA: OnceLock<Data> = OnceLock::new();
         let d = DATA.get_or_init(build);
@@ -131,8 +132,14 @@ impl Library {
     }
 }
 
+/// Platten-Cache der Generatoren; prüft selbst, ob er zu ihren Quellen passt.
+fn cache_dir() -> std::path::PathBuf {
+    std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/cache")
+}
+
 fn entries() -> Vec<Entry> {
-    let trees = flora::library(SEED).into_iter().map(|t| {
+    let library = flora::library_cached(SEED, cache_dir());
+    let trees = library.trees.iter().map(|t| t.map(flora::PackedMesh::unpack)).map(|t| {
         let c = t.crown;
         // Totholz hat keine Krone; eine dünne Hülle hält es im Kronenfeld.
         let extinction = c.extinction.max(0.3);

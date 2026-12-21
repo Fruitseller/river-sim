@@ -231,7 +231,8 @@ Welt stehen ortsfest in EINEM Puffer; die Kamera wählt nur aus.
 - **Ökologie** steht nur in `site.wgsl` (wo und wie alt) und `pick_tree` in
   `place.wgsl` (welche Art). Wo Wasser ist, erfährt sie nur aus `cs_seed` in
   `shore.wgsl` (Quelle `common/channel.wgsl`).
-- **Meshes** kommen nur aus `library.rs` (Crate `flora`, dazu Schilf). Eine andere
+- **Meshes** kommen nur aus `library.rs` (Crate `flora`, dazu Schilf). Gerechnete Bäume
+  liegen als Platten-Cache in `target/cache/` (prüft selbst, ob er zu den Quellen passt). Eine andere
   Quelle liefert je Eintrag 4 Stufen mit `flora::Vertex` und eine Kronen-Hülle.
 - **LOD-Übergang** ohne Dither und `discard`: Beim Hochladen bekommt jedes Blatt
   seinen Schwerpunkt; in der Übergangszone schrumpfen die Blätter der einen Stufe
