@@ -22,6 +22,9 @@ const float SWELL_SPACING = 0.27;
 const float SWELL_SPAN = 2.2;
 const float SWELL_SLOPE = 0.04;      // Neigung der Dünung an der Küste
 // Brandungszone: Breite (Welteinheiten) bei offener Küste.
+// Sechs Richtungen im Abstand von 60° für den Abgriff der Exposition.
+const vec2 EXPOSURE_DIRS[6] = vec2[](vec2(1.0, 0.0), vec2(0.5, 0.8660254), vec2(-0.5, 0.8660254),
+                                     vec2(-1.0, 0.0), vec2(-0.5, -0.8660254), vec2(0.5, -0.8660254));
 const float SURF_WIDTH = 1.2;
 const float SWASH_WIDTH = 0.05;
 // Wasser: Extinktion je Welteinheit Lichtweg (R, G, B) und Eigenfarbe.
@@ -136,16 +139,33 @@ OceanSurface ocean_coast(vec2 p, float h_shelf, float footprint, OceanDerivs od,
 		mat4 view_matrix, vec3 view, bool inside) {
 	float t = u_time;
 	float d = max(od.d, 0.0);
-	vec2 seaward = coast_seaward(p, 0.2);
+	vec2 g_coast = coast_gradient(p, 0.2);
+	vec2 seaward = length(g_coast) > 1e-5 ? normalize(g_coast) : vec2(0.0, 1.0);
+	// Auf der Mittelachse des Feldes springt die Richtung zur Küste: dort
+	// knicken die Kämme. Ihre Neigung und ihr Schaum blenden dort aus, sonst
+	// steht ein dunkler Keil vor jeder Landspitze.
+	float ridge_clean = smoothstep(0.55, 0.9, length(g_coast));
 	// Geglättete Richtung für alles, was entlang der Küste weich bleiben muss:
 	// die feine springt an den Mittelachsen von Buchten (Voronoi-Kanten des
 	// Felds), und was an ihr nachschlägt, zöge dort gerade Keile ins Wasser.
-	vec2 seaward_soft = coast_seaward(p, 1.2);
-	// Wie offen die Küste liegt: ein Schritt seewärts, und das Feld wächst
-	// voll mit (offene Küste) oder kaum (Bucht, Gegenufer, Riff davor).
-	float ahead = coast_distance(p + seaward_soft * 2.5);
-	float exposure = clamp((ahead - d) / 2.5, 0.0, 1.0);
-	exposure = smoothstep(0.15, 0.85, exposure);
+	vec2 g_soft = coast_gradient(p, 1.2);
+	vec2 seaward_soft = length(g_soft) > 1e-5 ? normalize(g_soft) : vec2(0.0, 1.0);
+	// Verlässlichkeit dieser Richtung: auf der Mittelachse zeigt sie ins Leere.
+	float soft_conf = smoothstep(0.3, 0.75, length(g_soft));
+	// Wie offen die Küste liegt: wächst der Abstand in irgendeiner Richtung
+	// über 2,5 Einheiten voll mit, liegt offene See davor; in Buchten und vor
+	// Gegenufern nicht. Das Maximum über feste Richtungen ist stetig; ein
+	// Abgriff entlang der Seewärts-Richtung sprang an deren Mittelachsen und
+	// zog dunkle Keile ins Flachwasser. Jenseits der Brandung (d > 5) unnötig.
+	float exposure = 1.0;
+	if (d < 5.0) {
+		exposure = 0.0;
+		for (int k = 0; k < 6; k++) {
+			float ahead = coast_distance(p + EXPOSURE_DIRS[k] * 2.5);
+			exposure = max(exposure, (ahead - d) / 2.5);
+		}
+		exposure = smoothstep(0.15, 0.85, clamp(exposure, 0.0, 1.0));
+	}
 	float near = 1.0 - smoothstep(1.2, 5.0, d);
 
 	// Wassertiefe (Welteinheiten) über dem geglätteten Schelf.
@@ -188,7 +208,7 @@ OceanSurface ocean_coast(vec2 p, float h_shelf, float footprint, OceanDerivs od,
 	// Steile Front, flacher Rücken: Neigung als Ableitung eines schiefen Profils.
 	float s_front = smoothstep(0.78, 1.0, u);
 	float profile_slope = mix(-0.5, 1.8, s_front) * (1.0 - smoothstep(0.985, 1.0, u));
-	vec2 swell_grad = seaward * swell_amp * profile_slope * swell_fade;
+	vec2 swell_grad = seaward * swell_amp * profile_slope * swell_fade * ridge_clean;
 
 	// --- Windsee ------------------------------------------------------------
 	float lost;
@@ -231,11 +251,16 @@ OceanSurface ocean_coast(vec2 p, float h_shelf, float footprint, OceanDerivs od,
 	// scharfe, unterbrochene weiße Linie: also nur die Vorderkante, gut ein
 	// Pixel breit, ohne Schleppe und Geflecht.
 	float far = smoothstep(0.03, 0.09, fw_ph);
-	float line_w = max(0.05, 1.3 * fw_ph);
-	float crest_line = (1.0 - smoothstep(line_w, line_w + fw_ph, behind)) * edge
-	                 * smoothstep(0.0, 0.35, breaking) * mix(0.25, 1.0, breaking)
-	                 * smoothstep(0.3, 0.55, noise2(p * 0.9 + vec2(floor(phase) * 3.17, 1.0)));
-	crest_foam = mix(crest_foam, crest_line, far);
+	// Kurze Abschnitte statt durchgehender Ringe: ein geschlossener Kamm um
+	// die Küste liest sich als Höhenlinie. Je Kamm und Ort eigenes Rauschen;
+	// in der Mitte eines Abschnitts ist die Walze am breitesten.
+	float dash_n = noise2(p * 1.9 + vec2(floor(phase) * 3.17, 1.0));
+	float dash = smoothstep(0.42, 0.62, dash_n);
+	float line_w = max(0.06, fw_ph * (1.0 + 4.0 * smoothstep(0.5, 0.95, dash_n)));
+	// Weiß an der Front, nach hinten auslaufend (Schaum hinter der Walze).
+	float crest_line = clamp(1.4 * exp(-behind / line_w) - 0.15, 0.0, 1.0) * edge * dash
+	                 * smoothstep(0.0, 0.35, breaking) * mix(0.3, 1.0, breaking);
+	crest_foam = mix(crest_foam, crest_line, far) * mix(0.25, 1.0, ridge_clean);
 	// Erst wo selbst die Linien ineinanderlaufen, ihr Flächenanteil.
 	float crest_mean = breaking * breaking * 0.3 * (0.45 + 0.55 * patches);
 	crest_foam = mix(crest_foam, crest_mean, smoothstep(0.45, 0.8, fw_ph));
@@ -288,6 +313,9 @@ OceanSurface ocean_coast(vec2 p, float h_shelf, float footprint, OceanDerivs od,
 		             + texture(color_tex, grid_uv(c - along_dir)).a);
 	}
 	beach = smoothstep(0.05, 0.5, beach);
+	// Wo die Richtung zur Küste nicht trägt, griffe der Abgriff ins Wasser
+	// oder ins Hinterland: dort ein neutraler Grund statt eines Schlammkeils.
+	beach = mix(0.55, beach, soft_conf);
 	float sandy = mix(0.55, beach, 1.0 - smoothstep(0.15, 0.9, d));
 	vec3 bed = mix(BED_MUD, BED_SAND, sandy);
 	bed = mix(bed, BED_GRASS, grass);
@@ -308,7 +336,7 @@ OceanSurface ocean_coast(vec2 p, float h_shelf, float footprint, OceanDerivs od,
 		            clamp(plume * (0.55 + 0.45 * streaks) * water_ocean_plume_opacity, 0.0, 1.0));
 	}
 	// Wellenfront vor dem Brechen: durchscheinend, heller Saum.
-	water *= 1.0 + 0.18 * s_front * breaking * (1.0 - smoothstep(0.3, 0.5, fw_ph));
+	water *= 1.0 + 0.18 * s_front * breaking * ridge_clean * (1.0 - smoothstep(0.3, 0.5, fw_ph));
 	float fresnel = pow(1.0 - ndv, 5.0);
 	water *= 1.0 - fresnel;
 	// Schaum: gealterter Schaum ist dünner und lässt das Wasser durch.
@@ -322,6 +350,10 @@ OceanSurface ocean_coast(vec2 p, float h_shelf, float footprint, OceanDerivs od,
 		albedo = vec3(crest_foam, residual, wash);
 	} else if (coast_debug == 4) {
 		albedo = vec3(depth, shelf, exposure);
+	} else if (coast_debug == 5) {
+		albedo = vec3(ridge_clean, beach, 0.5 + 0.5 * seaward.x);
+	} else if (coast_debug == 6) {
+		albedo = vec3(0.5 + 0.5 * n_ws.x * 8.0, 0.5 + 0.5 * n_ws.z * 8.0, ndv);
 	}
 	OceanSurface o;
 	o.albedo = albedo;
