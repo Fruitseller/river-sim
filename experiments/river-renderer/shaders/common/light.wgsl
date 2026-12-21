@@ -300,7 +300,7 @@ fn fresnel_water(cos_v: f32) -> f32 {
 
 // Kumuli im Spiegel: die grobe Form verfolgt, am Treffer einmal beleuchtet. Reicht
 // für bewegtes Wasser und kostet wenige Abgriffe.
-fn cloud_mirror(origin: vec3<f32>, dir: vec3<f32>, sky: vec3<f32>) -> vec3<f32> {
+fn cloud_mirror(origin: vec3<f32>, dir: vec3<f32>, spread: f32, sky: vec3<f32>) -> vec3<f32> {
     let base = cloud_base();
     if (!sw_on(SW_CLOUDS) || dir.y < 0.015 || origin.y > base) {
         return sky;
@@ -320,7 +320,10 @@ fn cloud_mirror(origin: vec3<f32>, dir: vec3<f32>, sky: vec3<f32>) -> vec3<f32> 
         }
         t += max(d, 1.5);
     }
-    let cover = smoothstep(0.9, -0.3, closest) * (1.0 - smoothstep(350.0, 700.0, at));
+    // Raues Wasser verwischt sie: der Rand wird so breit wie der Strahl dort.
+    let blur = min(spread * at, 60.0);
+    let cover = smoothstep(0.9 + 0.5 * blur, -0.3 - 0.5 * blur, closest) * (1.0 - smoothstep(350.0, 700.0, at))
+        / (1.0 + 0.05 * blur);
     if (cover <= 0.0) {
         return sky;
     }
@@ -359,7 +362,7 @@ fn scene_radiance(origin: vec3<f32>, dir: vec3<f32>, spread: f32) -> vec3<f32> {
     let sky = sky_radiance(vec3<f32>(dir.x, max(dir.y, 0.004), dir.z));
     let t = trace_surface(origin, dir, 160.0);
     if (t < 0.0) {
-        return cloud_mirror(origin, dir, sky);
+        return cloud_mirror(origin, dir, spread, sky);
     }
     let hit = origin.xz + dir.xz * t;
     let texel = frame.field_rect.w / f32(textureDimensions(field_rad).x);
@@ -382,7 +385,7 @@ fn trace_surface(origin: vec3<f32>, dir: vec3<f32>, t_max: f32) -> f32 {
     }
     var t = max(enter, 0.0) + cell0 / flat_len;
     var level = 3.0;
-    for (var k = 0; k < 96 && t < t_max; k++) {
+    for (var k = 0; k < 140 && t < t_max; k++) {
         let p = origin + dir * t;
         let uv = sim_uv(p.xz);
         if (any(uv < vec2<f32>(0.0)) || any(uv > vec2<f32>(1.0))) {
@@ -414,7 +417,9 @@ fn trace_surface(origin: vec3<f32>, dir: vec3<f32>, t_max: f32) -> f32 {
             t += dt;
         }
     }
-    return -1.0;
+    // Schritte erschöpft: streifender Strahl dicht am Hang.
+    let p = origin + dir * t;
+    return select(-1.0, t, t < t_max && p.y - surface_height(p.xz) < 0.5);
 }
 
 // Albedo, mit der gerechnet wird (Licht-Pass und Lichtfeld gleich).
