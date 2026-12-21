@@ -958,7 +958,7 @@ void fragment() {
 			                     * (1.0 - valley), 0.0, 1.0);
 			float free_r = max(0.0, 1.0 - (vegetation + rock + cold + scree + raw));
 			float take_r = (vegetation + free_r) * bare_r;
-			float on_rib = smoothstep(-0.25, 0.35, cavity + n_mix * 0.45);
+			float on_rib = smoothstep(-0.45, 0.1, cavity + n_mix * 0.45);
 			rock += take_r * on_rib;
 			scree += take_r * (1.0 - on_rib);
 			vegetation *= 1.0 - bare_r;
