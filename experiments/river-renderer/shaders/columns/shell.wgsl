@@ -8,7 +8,7 @@
 #import "noise3.wgsl"
 
 @bind var bed: texture_2d<f32>;      // 5760², Mittelwert-Mips
-@bind var shell: texture_2d<f32>;    // half², Verschiebungsweite A (Welt), 0 = kein Fels
+@bind var shell: texture_2d<f32>;    // half²: Verschiebungsweite A (Welt, 0 = kein Fels), Hang dh/dx, dh/dz, Schichtebene
 @bind var geo: texture_2d<f32>;      // Schichtebene, Provinz, Sediment, Temperatur
 @bind var joints: texture_2d<f32>;   // Kluftnetz im Grundriss
 
@@ -61,41 +61,51 @@ fn rock_disp(p: vec3f, bed0: f32, fw: f32, wall: f32) -> f32 {
     return clamp(d, -1.0, 1.0);
 }
 
-// Näherung des Abstands zur verschobenen Oberfläche; < 0 = im Fels.
-fn rock_sdf(p: vec3f, a: f32, fw: f32) -> f32 {
+struct Rock { d: f32, a: f32, bed0: f32 };
+
+// Abstand zur UNverschobenen Fläche; ein Lesezugriff liefert Weite, Hang und Schichtebene.
+fn rock_base(p: vec3f) -> Rock {
     let uv = to_uv(p.xz);
-    let h = bed_h(uv, 1.0);
-    let e = 3.0 / W.fine;
-    let g = vec2f(bed_h(uv + vec2f(e, 0.0), 1.6) - bed_h(uv - vec2f(e, 0.0), 1.6),
-                  bed_h(uv + vec2f(0.0, e), 1.6) - bed_h(uv - vec2f(0.0, e), 1.6)) / (2.0 * e * W.span);
-    let d = (p.y - h) / sqrt(1.0 + dot(g, g));
-    return d - a * rock_disp(p, textureSampleLevel(geo, lin, uv, 0.0).x, fw, smoothstep(0.055, 0.12, a));
+    let s = textureSampleLevel(shell, lin, uv, 0.0);
+    return Rock((p.y - bed_h(uv, 1.0)) / sqrt(1.0 + dot(s.yz, s.yz)), s.x, s.w);
 }
-fn rock_normal(p: vec3f, a: f32, fw: f32) -> vec3f {
+// Näherung des Abstands zur verschobenen Oberfläche; < 0 = im Fels.
+fn rock_sdf(p: vec3f, fw: f32) -> f32 {
+    let r = rock_base(p);
+    // Weiter weg als die Weite: das Lagenfeld muss niemand auswerten.
+    if (r.d > r.a) { return r.d - r.a + 0.15 * r.a; }
+    return r.d - r.a * rock_disp(p, r.bed0, fw, smoothstep(0.055, 0.12, r.a));
+}
+fn rock_normal(p: vec3f, fw: f32) -> vec3f {
     let e = max(0.7 * fw, 0.0045);
     let k = vec2f(1.0, -1.0);
-    return normalize(k.xyy * rock_sdf(p + k.xyy * e, a, fw) + k.yyx * rock_sdf(p + k.yyx * e, a, fw)
-                   + k.yxy * rock_sdf(p + k.yxy * e, a, fw) + k.xxx * rock_sdf(p + k.xxx * e, a, fw));
+    // Ohne die Abkürzung: der Gradient braucht das Feld auf beiden Seiten.
+    let r = rock_base(p);
+    let wall = smoothstep(0.055, 0.12, r.a);
+    let a = rock_base(p + k.xyy * e).d - r.a * rock_disp(p + k.xyy * e, r.bed0, fw, wall);
+    let b = rock_base(p + k.yyx * e).d - r.a * rock_disp(p + k.yyx * e, r.bed0, fw, wall);
+    let c = rock_base(p + k.yxy * e).d - r.a * rock_disp(p + k.yxy * e, r.bed0, fw, wall);
+    let d = rock_base(p + k.xxx * e).d - r.a * rock_disp(p + k.xxx * e, r.bed0, fw, wall);
+    return normalize(k.xyy * a + k.yyx * b + k.yxy * c + k.xxx * d);
 }
 // Kurzer Strahl zur Sonne innerhalb der Schale: Schatten der Vorsprünge.
-fn rock_sun(p: vec3f, n: vec3f, a: f32, fw: f32) -> f32 {
+fn rock_sun(p: vec3f, n: vec3f, fw: f32) -> f32 {
     let o = p + n * (0.006 + 0.6 * fw);
     var vis = 1.0;
     var t = 0.012 + 0.5 * fw;
     for (var i = 0; i < 9; i++) {
-        let q = o + W.sun * t;
-        let aa = shell_a(to_uv(q.xz));
-        if (aa <= 0.002) { break; }
-        vis = min(vis, 0.5 + 9.0 * rock_sdf(q, aa, fw) / t);
+        let d = rock_sdf(o + W.sun * t, fw);
+        vis = min(vis, 0.5 + 9.0 * d / t);
         if (vis <= 0.0) { return 0.0; }
-        t = t * 1.42 + 0.006;
+        if (d > 0.25) { break; }
+        t = max(t * 1.42 + 0.006, t + 0.7 * d);
     }
     return smoothstep(0.0, 1.0, vis);
 }
-fn rock_ao(p: vec3f, n: vec3f, a: f32, fw: f32) -> f32 {
+fn rock_ao(p: vec3f, n: vec3f, fw: f32) -> f32 {
     let s = 0.035 + fw; let l = 0.11 + 1.5 * fw;
-    let x = sat(rock_sdf(p + n * s, a, fw) / s);
+    let x = sat(rock_sdf(p + n * s, fw) / s);
     let up = normalize(n + vec3f(0.0, 0.8, 0.0));
-    let y = sat(rock_sdf(p + up * l, a, fw) / l + 0.15);
+    let y = sat(rock_sdf(p + up * l, fw) / l + 0.15);
     return (0.50 + 0.50 * x) * (0.45 + 0.55 * y);
 }

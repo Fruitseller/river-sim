@@ -74,21 +74,23 @@ fn march(ro: vec3f, rd: vec3f, tmin: f32, tmax: f32, cone: f32, layers: u32, roc
                 let a = shell_a(to_uv(ro.xz + rd.xz * 0.5 * (t + tb)));
                 if (a > 0.004) {
                     let fw = cone * t;
-                    let n = clamp(i32(ceil((tb - t) / max(0.013, 0.8 * fw))), 1, 8);
+                    let least = max(0.011, 0.8 * fw);
                     var lo = t;
-                    for (var s = 0; s <= n; s++) {
-                        let x = mix(t, tb, f32(s) / f32(n));
-                        let q = ro + rd * x;
-                        if (rock_sdf(q, a, fw) <= 0.0) {
+                    var x = t;
+                    for (var s = 0; s < 14; s++) {
+                        let d = rock_sdf(ro + rd * x, fw);
+                        if (d <= 0.0) {
                             var hi = x;
                             for (var b = 0; b < 4; b++) {
                                 let m = 0.5 * (lo + hi);
-                                if (rock_sdf(ro + rd * m, a, fw) <= 0.0) { hi = m; } else { lo = m; }
+                                if (rock_sdf(ro + rd * m, fw) <= 0.0) { hi = m; } else { lo = m; }
                             }
                             if (layers == SOLID_WATER && ro.y + rd.y * hi < water_h(to_uv(ro.xz + rd.xz * hi))) { break; }
                             return Hit(hi, ROCK, i);
                         }
+                        if (x >= tb) { break; }
                         lo = x;
+                        x = min(x + max(0.75 * d, least), tb);
                     }
                     if (layers == SOLID_WATER) {
                         // Wasser am Wandfuß.

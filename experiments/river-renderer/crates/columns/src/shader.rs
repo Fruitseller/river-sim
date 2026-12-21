@@ -9,7 +9,7 @@
 //! Vor dem Übersetzen prüft naga den Text; Fehler nennen Datei und Zeile.
 
 use std::collections::HashSet;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use anyhow::{Context, anyhow, bail};
 
@@ -38,10 +38,6 @@ pub struct Binding {
 impl ShaderLib {
     pub fn new(root: impl Into<PathBuf>, params: impl IntoIterator<Item = &'static str>) -> ShaderLib {
         ShaderLib { root: root.into(), params: params.into_iter().collect() }
-    }
-
-    pub fn root(&self) -> &Path {
-        &self.root
     }
 
     pub fn load(&self, file: &str) -> anyhow::Result<Source> {

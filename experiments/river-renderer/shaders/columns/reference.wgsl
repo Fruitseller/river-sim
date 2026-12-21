@@ -169,12 +169,12 @@ fn reference(@builtin(global_invocation_id) g: vec3u) {
         let a = shell_a(uv);
         var ng: vec3f;
         let rocky = h.kind == ROCK && a > 0.004;
-        if (rocky) { ng = rock_normal(p, a, fw); } else { ng = bed_normal(uv, lod); }
+        if (rocky) { ng = rock_normal(p, fw); } else { ng = bed_normal(uv, lod); }
         let m = material(p, uv, lod, ng);
         let n = normalize(ng + m.bump * select(1.0, 0.4, rocky));
         let o = p + ng * (0.004 + 0.3 * fw);
         let nl = dot(n, W.sun);
-        if (nl > 0.0) { sum += thr * m.albedo / PI * sun_e() * nl * sun_visible(o); }
+        if (nl > 0.0) { sum += thr * (m.albedo / PI + sun_gloss(m, n, -rd)) * sun_e() * nl * sun_visible(o); }
         thr *= m.albedo;
         ro = o; rd = cosine_dir(n);
         if (dot(rd, ng) <= 0.0) { break; }

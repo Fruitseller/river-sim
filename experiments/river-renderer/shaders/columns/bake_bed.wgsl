@@ -14,7 +14,8 @@
 @bind var out_water: texture_storage_2d<r32float, write>;
 @bind var out_pyr: texture_storage_2d<rgba32float, write>;
 @bind var shell: texture_2d<f32>;
-@bind var out_shell: texture_storage_2d<r32float, write>;
+@bind var geo: texture_2d<f32>;
+@bind var out_shell: texture_storage_2d<rgba16float, write>;
 @bind var out_r32: texture_storage_2d<r32float, write>;
 
 @compute @workgroup_size(8, 8)
@@ -94,7 +95,11 @@ fn shell_bake(@builtin(global_invocation_id) g: vec3u) {
     let s = textureSampleLevel(surface, lin, uv, 0.0);
     let steep = smoothstep(0.75, 1.45, slope + 0.5 * (s.y - 0.5));
     let a = steep * (0.045 + 0.165 * smoothstep(1.4, 4.0, slope)) * $shell;
-    textureStore(out_shell, g.xy, vec4f(select(0.0, a, a > 0.004), 0.0, 0.0, 0.0));
+    let k = 3.0 / W.fine;
+    let hx = textureSampleLevel(bed, lin, uv + vec2f(k, 0.0), 1.6).x - textureSampleLevel(bed, lin, uv - vec2f(k, 0.0), 1.6).x;
+    let hz = textureSampleLevel(bed, lin, uv + vec2f(0.0, k), 1.6).x - textureSampleLevel(bed, lin, uv - vec2f(0.0, k), 1.6).x;
+    let bed0 = textureSampleLevel(geo, lin, uv, 0.0).x;
+    textureStore(out_shell, g.xy, vec4f(select(0.0, a, a > 0.004), vec2f(hx, hz) / (2.0 * k * W.span), bed0));
 }
 
 // Knoten der Stufe 0 decken 2×2 Feintexel. Bilinear gelesen greift die Fläche

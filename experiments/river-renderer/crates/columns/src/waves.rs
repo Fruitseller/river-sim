@@ -35,10 +35,16 @@ pub fn cascade(k: usize, time: f32, wind: f32) -> Vec<Vec<f32>> {
         let l = wind * wind / G;
         let (dx, dz) = (0.93, 0.37);
         let c = (kx * dx + kz * dz) / kk;
-        let spread = c * c * if c < 0.0 { 0.08 } else { 1.0 } + 0.03;
-        let p = 0.0081 * (-1.0 / (kk * l).powi(2)).exp() / kk.powi(4) * spread * (std::f32::consts::TAU / size).powi(2);
+        // Richtungsverteilung, über den Vollkreis auf 1 normiert.
+        let spread = (c * c * if c < 0.0 { 0.08 } else { 1.0 } + 0.03)
+            / (0.54 * std::f32::consts::PI + 0.06 * std::f32::consts::PI);
+        // Phillips: S(k) = α/2 · k⁻³, als Dichte in der Ebene also k⁻⁴.
+        let p = 0.5 * 0.0081 * (-1.0 / (kk * l).powi(2)).exp() / kk.powi(4)
+            * spread
+            * (std::f32::consts::TAU / size).powi(2);
         let (u, v) = gauss((i + j * N + k * 7_919_777) as u32);
-        let a = (p * 0.5).sqrt();
+        // k und −k tragen je die Hälfte, Real- und Imaginärteil wieder je die Hälfte.
+        let a = (p * 0.25).sqrt();
         (kx, kz, C(u * a, v * a))
     };
     for j in 0..N {
@@ -100,7 +106,7 @@ fn gauss(seed: u32) -> (f32, f32) {
 
 fn fft2(a: &mut [C]) {
     let mut col = vec![C::default(); N];
-    for row in a.chunks_exact_mut(N) {
+    for row in a.as_chunks_mut::<N>().0 {
         fft(row);
     }
     for i in 0..N {
@@ -160,13 +166,15 @@ mod tests {
         let total: f32 = (0..3)
             .map(|k| {
                 let m = cascade(k, 0.0, 9.0);
-                let var = m[0].chunks_exact(4).map(|c| c[2]).sum::<f32>() / (N * N) as f32;
+                let var = m[0].as_chunks::<4>().0.iter().map(|c| c[2]).sum::<f32>() / (N * N) as f32;
                 let last = m.last().unwrap();
                 // Oberste Stufe: Mittel ≈ 0, das zweite Moment trägt alles.
                 assert!(last[0].abs() < 1e-3 && (last[2] - var).abs() < 1e-4);
                 var
             })
             .sum();
-        assert!((0.005..0.12).contains(&total), "{total}");
+        // Cox & Munk 1954: 0,003 + 0,00512·U = 0,049 bei 9 m/s, davon rund die
+        // Hälfte in Kapillarwellen, die diese Kacheln nicht auflösen.
+        assert!((0.018..0.049).contains(&total), "{total}");
     }
 }

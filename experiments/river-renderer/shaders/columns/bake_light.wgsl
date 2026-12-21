@@ -3,6 +3,9 @@
 #import "light.wgsl"
 #import "sky.wgsl"
 
+@bind var cangnd: texture_2d<f32>;
+@bind var cansky: texture_2d<f32>;
+
 @bind var out_sunmap: texture_storage_2d<rg32float, write>;
 @bind var sum_r: texture_2d<f32>;
 @bind var sum_g: texture_2d<f32>;
@@ -82,8 +85,8 @@ fn gathered(o: vec3f, d: vec3f) -> vec3f {
         return sky(vec3f(d.x, -d.y, d.z), 3.0) * (0.03 + 0.6 * pow(1.0 - abs(d.y), 5.0)) + vec3f(0.006, 0.02, 0.024) * lum(sun_e());
     }
     let n = bed_normal(uv, 2.0);
-    var e = sun_e() * max(dot(n, W.sun), 0.0) * sun_terrain(p);
-    if (G.bounce > 0u) { e += irradiance(uv, n); }
+    var e = sun_e() * max(dot(n, W.sun), 0.0) * sun_terrain(p) * textureSampleLevel(cangnd, lin, uv, 0.0).x;
+    if (G.bounce > 0u) { e += irradiance(uv, n) * textureSampleLevel(cansky, lin, uv, 0.0).x; }
     return textureSampleLevel(albedo, lin, uv, 0.0).rgb * e / PI;
 }
 
@@ -104,9 +107,14 @@ fn collect(p: vec3f, n: vec3f, use_n: bool) -> Sh {
 @compute @workgroup_size(8, 8)
 fn gi_atlas(@builtin(global_invocation_id) g: vec3u) {
     let uv = (vec2f(g.xy) + 0.5) / vec2f(textureDimensions(out_a_r));
-    let n = bed_normal(uv, 2.0);
-    let p = vec3f(from_uv(uv), 0.0).xzy;
-    var o = vec3f(p.x, bed_h(uv, 2.0), p.z) + n * 0.05;
+    let xz = from_uv(uv);
+    var n = bed_normal(uv, 2.0);
+    var y = bed_h(uv, 2.0);
+    // Unter Wasser zählt, was auf den SPIEGEL fällt; die Auslöschung bis zum
+    // Bett rechnet das Bild. Vom Bett aus träfe jeder Strahl sofort Wasser.
+    let wl = water_h(uv);
+    if (wl > y) { n = vec3f(0.0, 1.0, 0.0); y = wl; }
+    let o = vec3f(xz.x, y, xz.y) + n * 0.05;
     var s = collect(o, n, true);
     if (G.batch > 0u) {
         s.r += textureLoad(sum_r, g.xy, 0); s.g += textureLoad(sum_g, g.xy, 0); s.b += textureLoad(sum_b, g.xy, 0);

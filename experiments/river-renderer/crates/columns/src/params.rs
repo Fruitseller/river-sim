@@ -4,7 +4,7 @@
 use anyhow::{Context, bail};
 
 pub const PARAMS: &[(&str, f32, &str)] = &[
-    ("debug", 0.0, "Ansicht: 0 Bild, 1 Iterationen, 2 Normale, 3 Schicht, 4 Makrofarbe"),
+    ("debug", 0.0, "Ansicht: 0 Bild, 1 Iterationen, 2 Normale, 3 Schicht, 4 Makrofarbe, 5 Überhänge"),
     ("erode_k", 0.011, "Einschnitt je Schritt der Relief-Verstärkung"),
     ("erode_diff", 0.03, "Hangglättung je Schritt der Verstärkung"),
     ("erode_noise", 0.6, "Startrauschen der Verstärkung (Welt)"),
@@ -24,6 +24,7 @@ pub const PARAMS: &[(&str, f32, &str)] = &[
     ("saturation", 1.35, "Sättigung der Ausgabe"),
     ("gi_batches", 12.0, "Strahlbündel je Atlas-Durchgang (× 12 Richtungen)"),
     ("gi_bounces", 2.0, "Durchgänge des Strahlungsatlas"),
+    ("trees", 1.0, "Baumdichte, 0 = ohne Wald"),
     ("clouds", 0.33, "Bewölkung, 0 = aus"),
     ("cloud_x", 0.0, "Versatz des Wolkenfelds"),
     ("cloud_z", 80.0, "Versatz des Wolkenfelds"),

@@ -26,6 +26,7 @@ pub const SHADERS: &[&str] = &[
     "reference.wgsl",
     "post.wgsl",
     "debug.wgsl",
+    "check.wgsl",
 ];
 
 /// Strahlungsatlas und Sondengitter.
@@ -195,7 +196,7 @@ impl Renderer {
         tex("river_s", half, Fmt::R32Float, 1, Some(raw(&w.river_s)));
         tex("bed", fine, Fmt::R32Float, mips(fine[0]), None);
         tex("water", half, Fmt::R32Float, 1, None);
-        tex("shell", half, Fmt::R32Float, 1, None);
+        tex("shell", half, Fmt::Rgba16Float, 1, None);
         tex("pyr", half, Fmt::Rgba32Float, mips(half[0]), None);
 
         tex("sunmap", half, Fmt::Rg32Float, 1, None);
@@ -552,6 +553,19 @@ impl Renderer {
         self.frame += 1;
     }
 
+    /// Trefferentfernung je Pixel: hierarchischer Tracer oder sture Gegenprobe.
+    pub fn hits(&mut self, cam: &Camera, brute: bool) -> Vec<f32> {
+        self.restart();
+        self.frame(cam, 0.0);
+        if brute {
+            let mut enc = self.gpu.device.create_command_encoder(&Default::default());
+            self.run(&mut enc, "brute", &[], groups(self.size));
+            self.gpu.queue.submit([enc.finish()]);
+        }
+        let raw: Vec<f32> = bytemuck::pod_collect_to_vec(&self.gpu.read(&self.res.tex["ghit"]));
+        raw.as_chunks::<4>().0.iter().map(|p| p[0]).collect()
+    }
+
     /// sRGB-Bild (RGBA8) des letzten Bilds.
     pub fn image(&self) -> Vec<u8> {
         self.gpu.read(&self.res.tex["ldr"])
@@ -606,4 +620,38 @@ fn halton(k: u32) -> [f32; 2] {
         r - 0.5
     };
     [radical(2), radical(3)]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Alle Shader ohne GPU durch naga: Syntax, Typen, Stellwerte.
+    #[test]
+    fn shaders_validate() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../shaders/columns");
+        let lib = ShaderLib::new(dir, PARAMS.iter().map(|p| p.0));
+        for file in SHADERS {
+            let c = lib.load(file).and_then(|s| s.check()).unwrap_or_else(|e| panic!("{file}: {e:#}"));
+            assert!(!c.entries.is_empty(), "{file} ohne Einstiegspunkt");
+        }
+    }
+
+    #[test]
+    fn look_at_and_view_proj_agree() {
+        let cam = Camera::look_at(Vec3::new(3.0, 8.0, 9.0), Vec3::new(1.0, 2.0, -4.0), 0.96);
+        let c = cam.view_proj(1.6) * Vec4::new(1.0, 2.0, -4.0, 1.0);
+        assert!((c.x / c.w).abs() < 1e-5 && (c.y / c.w).abs() < 1e-5 && c.w > 0.0);
+        // Rechts bleibt rechts, oben bleibt oben.
+        let right = cam.world_from_camera.x_axis.truncate();
+        let q = cam.view_proj(1.6) * (Vec3::new(1.0, 2.0, -4.0) + right).extend(1.0);
+        assert!(q.x / q.w > 0.0);
+    }
+
+    #[test]
+    fn half_floats() {
+        assert_eq!(half_to_f32(0x3c00), 1.0);
+        assert_eq!(half_to_f32(0x4900), 10.0);
+        assert_eq!(half_to_f32(0), 0.0);
+    }
 }

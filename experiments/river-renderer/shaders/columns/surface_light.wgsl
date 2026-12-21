@@ -6,6 +6,14 @@
 
 fn d_ggx(nh: f32, a2: f32) -> f32 { return a2 / (PI * sq(nh * nh * (a2 - 1.0) + 1.0)); }
 
+// Sonnenglanz der trockenen Oberfläche, bezogen auf die Bestrahlungsstärke.
+fn sun_gloss(m: Mat, n: vec3f, v: vec3f) -> f32 {
+    let hv = normalize(v + W.sun);
+    let r2 = sq(m.rough);
+    let f = 0.04 + 0.96 * pow(1.0 - sat(dot(hv, v)), 5.0);
+    return f * d_ggx(sat(dot(n, hv)), r2 * r2) * 0.25 / max(0.25, sat(dot(n, v)) + 0.1);
+}
+
 // `depth` = Wassersäule über dem Punkt, `sigma` = Auslöschung des Wassers.
 fn shade_bed(p: vec3f, rd: vec3f, footprint: f32, depth: f32, sigma: vec3f, rock: bool) -> vec3f {
     let uv = to_uv(p.xz);
@@ -15,9 +23,9 @@ fn shade_bed(p: vec3f, rd: vec3f, footprint: f32, depth: f32, sigma: vec3f, rock
     var shade = 1.0; var ao = 1.0;
     let rocky = rock && a > 0.004;
     if (rocky) {
-        ng = rock_normal(p, a, footprint);
-        if (dot(ng, W.sun) > 0.0) { shade = rock_sun(p, ng, a, footprint); }
-        ao = rock_ao(p, ng, a, footprint);
+        ng = rock_normal(p, footprint);
+        if (dot(ng, W.sun) > 0.0) { shade = rock_sun(p, ng, footprint); }
+        ao = rock_ao(p, ng, footprint);
     } else { ng = bed_normal(uv, lod); }
     let m = material(p, uv, lod, ng);
     let n = normalize(ng + m.bump * select(1.0, 0.4, rocky));
@@ -33,13 +41,7 @@ fn shade_bed(p: vec3f, rd: vec3f, footprint: f32, depth: f32, sigma: vec3f, rock
         e_sky *= exp(-sigma * depth * 1.3);
     }
     var c = m.albedo / PI * (e_sun + e_sky);
-    if (depth <= 0.0) {
-        let v = -rd;
-        let hv = normalize(v + W.sun);
-        let r2 = sq(m.rough);
-        let f = 0.04 + 0.96 * pow(1.0 - sat(dot(hv, v)), 5.0);
-        c += e_sun * f * d_ggx(sat(dot(n, hv)), r2 * r2) * 0.25 / max(0.25, sat(dot(n, v)) + 0.1);
-    }
+    if (depth <= 0.0) { c += e_sun * sun_gloss(m, n, -rd); }
     return c;
 }
 

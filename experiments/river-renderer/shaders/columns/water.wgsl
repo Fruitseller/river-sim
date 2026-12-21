@@ -80,8 +80,17 @@ fn water_body(p: vec3f, uv: vec2f, fw: f32) -> Body {
     // Schaum: Schnellen im Fluss, Brandungssaum an der Küste.
     let nz = n2(p.xz, 7.0, fw);
     let nf = n2(vec2f(dot(p.xz, flow) * 0.35 - F.time * 0.05, dot(p.xz, vec2f(-flow.y, flow.x))), 14.0, fw);
-    let rapid = sat(rb.y * 1.2 + rb.z * 0.5) * (1.0 - k);
-    b.foam = rapid * smoothstep(0.62 - 0.35 * rapid, 0.80 - 0.2 * rapid, nf.w * 0.6 + nf.x * 0.5);
+    // Gefälle des Spiegels selbst: Stufen und Fälle sind weiß.
+    let we = 1.5 / 2880.0;
+    let wx = vec2f(water_h(uv + vec2f(we, 0.0)), water_h(uv - vec2f(we, 0.0)));
+    let wz = vec2f(water_h(uv + vec2f(0.0, we)), water_h(uv - vec2f(0.0, we)));
+    var fall = 0.0;
+    if (!outside && min(min(wx.x, wx.y), min(wz.x, wz.y)) > -50.0) {
+        fall = smoothstep(0.05, 0.3, ra.z) * smoothstep(0.10, 0.45, length(vec2f(wx.x - wx.y, wz.x - wz.y)) / (2.0 * we * W.span));
+    }
+    let rapid = fall + (1.0 - fall) * select(sat(rb.y * 1.2 + rb.z * 0.5) * (1.0 - k) * smoothstep(0.05, 0.3, ra.z), 0.0, still);
+    let fibre = n2(vec2f(dot(p.xz, flow) * 0.30 - F.time * 0.08, dot(p.xz, vec2f(-flow.y, flow.x))) + 0.4, 31.0, fw);
+    b.foam = 0.9 * rapid * smoothstep(0.72 - 0.30 * rapid, 0.92 - 0.20 * rapid, nf.w * 0.45 + nf.x * 0.35 + fibre.x * 0.40);
     let swash = depth + 0.05 * (nz.x - 0.5);
     let line = smoothstep(0.050, 0.012, swash) * smoothstep(0.35, 0.65, nz.w + 0.25);
     let s2 = sin(depth * 42.0 - 5.0 * nz.x + F.time * 0.8);
@@ -131,11 +140,12 @@ fn shade_water(p: vec3f, rd: vec3f, t: f32) -> vec3f {
     let fr = fresnel_rough(c, b.waves.var_);
     let outside = any(abs(uv - 0.5) > vec2f(0.4999));
     let vis = select(sun_terrain(p) * textureSampleLevel(cangnd, lin, uv, 0.0).x, 1.0, outside);
-    let e_sky = select(irradiance(uv, vec3f(0.0, 1.0, 0.0)), sky(vec3f(0.0, 1.0, 0.0), 6.0) * PI, outside);
+    // Draußen gilt der Rand des Atlas weiter.
+    let e_sky = irradiance(clamp(uv, vec2f(0.002), vec2f(0.998)), vec3f(0.0, 1.0, 0.0));
 
     // Spiegelung.
     var r = reflect(rd, n);
-    r.y = max(r.y, 0.015 + 0.3 * sqrt(b.waves.var_) * (1.0 - c));
+    r.y = max(r.y, 0.015);
     r = normalize(r);
     var col = fr * reflected(p, r, 0.6 * sqrt(b.waves.var_));
     // Sonnenglitzer: Beckmann mit der Steigungsvarianz unterhalb des Pixels.
@@ -159,7 +169,9 @@ fn shade_water(p: vec3f, rd: vec3f, t: f32) -> vec3f {
             under = shade_bed(q, rf, fw + F.pixel * len, depth, b.sigma, false) * caustic(q, depth, fw);
         }
     }
-    let tr = exp(-b.sigma * len);
+    // Am Rand des Inselquadrats läuft das Bett aus: kein sichtbares Ende der Welt.
+    let rim = smoothstep(0.0, 0.07, 0.5 - max(abs(uv.x - 0.5), abs(uv.y - 0.5)));
+    let tr = exp(-b.sigma * len) * rim;
     let body = b.color / PI * (sun_e() * W.sun.y * vis + e_sky);
     col += (1.0 - fr) * (under * tr + body * (1.0 - tr));
 

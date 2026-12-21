@@ -40,7 +40,7 @@ fn slot_bake(@builtin(global_invocation_id) g: vec3u) {
     p *= 1.0 - smoothstep(0.35, 0.7, b.w);
     let wl = water_h(uv);
     if (wl > -50.0 && y < wl + 0.012) { p = 0.0; }
-    if (r.z >= p) { textureStore(out_slots, c, vec4f(0.0)); return; }
+    if (r.z >= p * $trees) { textureStore(out_slots, c, vec4f(0.0)); return; }
 
     // Nadelwald oben und an steilen Hängen, Laub in Aue und Tal.
     let cold = smoothstep(9.3, 5.6, ge.w + 3.0 * (patch_.w - 0.45)) + 0.35 * smoothstep(0.4, 1.0, slope) - 0.4 * b.z;

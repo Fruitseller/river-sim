@@ -19,8 +19,9 @@ use crate::params::{PARAMS, Params};
 use crate::render::{Camera, Renderer};
 
 const USAGE: &str = "\
-rc shot  <export> --out bild.png [--size BxH] [--frames N]
+rc shot  <export> --out bild.png [--size BxH] [--frames N | --reference N]
 rc bench <export> [--size BxH] [--frames N]
+rc check <export>                                          Tracer gegen sture Gegenprobe (Löcher, Fehltreffer)
 rc flight <export> --out ordner/ [--frames N] [--size BxH]   Kamerafahrt mit Zeitfilter, Flimmermaß
 rc reference <export> --out ordner/ [--spp N] [--size BxH]   Pfadverfolger, Atlasbild, Differenz, Fehlermaß
 Allgemein: --cam x,y,z,zx,zy,zz (Auge, Ziel statt Export-Kamera), --set name=wert (mehrfach), --shaders <ordner>, --checked 1 (wgpu-Prüfungen im Shader)";
@@ -74,6 +75,7 @@ fn main() -> anyhow::Result<()> {
         "shot" => shot(&args),
         "bench" => bench(&args),
         "reference" => reference(&args),
+        "check" => check(&args),
         "flight" => flight::run(&args),
         _ => bail!("unbekannter Befehl `{cmd}`\n{USAGE}"),
     }
@@ -125,14 +127,57 @@ fn save(path: &Path, size: [u32; 2], rgba: Vec<u8>) -> anyhow::Result<()> {
 fn shot(args: &Args) -> anyhow::Result<()> {
     let out = PathBuf::from(args.opt("out").context("--out fehlt")?);
     let (mut r, cam) = open(args, None)?;
-    for _ in 0..args.num("frames", 1u32)? {
-        r.frame(&cam, 0.0);
+    let spp = args.num("reference", 0u32)?;
+    if spp > 0 {
+        path_trace(&mut r, &cam, spp);
+    } else {
+        for _ in 0..args.num("frames", 16u32)? {
+            r.frame(&cam, 0.0);
+        }
     }
     if let Some(name) = args.opt("dump") {
         std::fs::write(out.with_extension(format!("{name}.bin")), r.gpu.read(&r.res.tex[name]))?;
     }
     save(&out, r.size, r.image())?;
     println!("{}", out.display());
+    Ok(())
+}
+
+fn path_trace(r: &mut Renderer, cam: &Camera, spp: u32) {
+    for k in 0..spp {
+        r.reference(cam);
+        // Warteschlange kurz halten: andere Programme teilen sich die GPU.
+        if k % 8 == 7 {
+            r.gpu.wait();
+        }
+    }
+    r.gpu.wait();
+}
+
+/// Löcher und Fehltreffer des hierarchischen Tracers, ohne Felsschale.
+fn check(args: &Args) -> anyhow::Result<()> {
+    let (mut r, cam) = open(args, Some([600, 366]))?;
+    r.params.set("shell=0")?;
+    let fast = r.hits(&cam, false);
+    let slow = r.hits(&cam, true);
+    let (mut n, mut hole, mut early, mut late) = (0, 0, 0, 0);
+    for (f, s) in fast.iter().zip(&slow).filter(|(_, s)| **s > 0.0) {
+        n += 1;
+        let tol = 0.02 + 0.004 * s;
+        match f - s {
+            _ if *f <= 0.0 => hole += 1,
+            d if d > tol => late += 1,
+            d if d < -tol => early += 1,
+            _ => {}
+        }
+    }
+    let pct = |k: i32| 100.0 * k as f64 / n as f64;
+    println!(
+        "{n} Strahlen auf der Insel: Löcher {:.3} %, zu spät {:.3} %, zu früh {:.3} %",
+        pct(hole),
+        pct(late),
+        pct(early)
+    );
     Ok(())
 }
 
@@ -150,13 +195,7 @@ fn reference(args: &Args) -> anyhow::Result<()> {
     r.restart();
     let spp = args.num("spp", 256u32)?;
     let t = Instant::now();
-    for k in 0..spp {
-        r.reference(&cam);
-        if k % 8 == 7 {
-            r.gpu.wait();
-        }
-    }
-    r.gpu.wait();
+    path_trace(&mut r, &cam, spp);
     println!("Referenz: {spp} Proben in {:.1} s", t.elapsed().as_secs_f32());
     let truth = r.radiance();
     save(&dir.join("referenz.png"), r.size, r.image())?;
