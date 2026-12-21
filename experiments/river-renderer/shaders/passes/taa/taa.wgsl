@@ -20,8 +20,8 @@
 // Weite der Klemmung in Standardabweichungen.
 const CLIP_LOOSE: f32 = 8.0;   // opake Fläche mit belegter Reprojektion
 const CLIP_TIGHT: f32 = 1.0;   // Zweifel am Verlauf, Wasser, reaktive Pixel
+// Schon die Hälfte fremder Tiefen am alten Ort genügt für die enge Klemmung.
 const DOUBT: f32 = 2.0;
-const DILATE: bool = true;
 // Forward-Flächen (Wasser) sind ohne eigene Angabe halb verlässlich.
 const FORWARD_TRUST: f32 = 0.5;
 // Gedächtnis reaktiver Pixel als Anteil von `taa_frames`.
@@ -33,7 +33,11 @@ const MOVING_MEMORY: f32 = 10.0;
 const PARALLAX_MIN: f32 = 0.75;
 // Schärfe des Proben-Kerns in Ausgabepixeln: exp(−KERNEL·r²).
 const KERNEL: f32 = 3.0;
+// Stauchung der Glanzlichter, 0 = linear mitteln. 1 (Karis) macht helle dünne
+// Kanten gegen die Referenz sichtbar zu dunkel.
 const SQUASH: f32 = 0.25;
+// Ein einziges Inf im HDR bliebe sonst für immer im Verlauf.
+const LIMIT: f32 = 2000.0;
 
 fn view_distance(depth: f32) -> f32 {
     let n = frame.camera_pos.w;
@@ -41,8 +45,8 @@ fn view_distance(depth: f32) -> f32 {
     return n * f / (depth * (f - n) + n);
 }
 
-// Umkehrbare Stauchung: Glanzlichter bekommen im Mittel nicht mehr Gewicht als
-// nach dem Tonemapping (Karis 2014).
+// Umkehrbare Stauchung: Glanzlichter bekommen im Mittel weniger Gewicht, wie
+// später im Tonemapping (Karis 2014).
 fn squash(c: vec3<f32>) -> vec3<f32> {
     return c / (1.0 + SQUASH * max(c.r, max(c.g, c.b)));
 }
@@ -140,7 +144,7 @@ fn cs_main(@builtin(global_invocation_id) id: vec3<u32>) {
         for (var x = -1; x <= 1; x++) {
             let q = clamp(base + vec2<i32>(x, y), vec2<i32>(0), last);
             let raw = textureLoad(image_color, q, 0);
-            let c = to_ycocg(squash(max(raw.rgb, vec3<f32>(0.0))));
+            let c = to_ycocg(squash(clamp(raw.rgb, vec3<f32>(0.0), vec3<f32>(LIMIT))));
             let d = vec2<f32>(base + vec2<i32>(x, y)) + 0.5 - pos;
             let r2 = dot(d, d);
             narrow += vec4<f32>(c, 1.0) * exp(-KERNEL * r2 * ratio * ratio);
@@ -149,14 +153,11 @@ fn cs_main(@builtin(global_invocation_id) id: vec3<u32>) {
             m2 += c * c;
             trust = min(trust, raw.a);
             let z = depth_at(q);
-            if (DILATE && z > near_depth) {
+            if (z > near_depth) {
                 near_depth = z;
                 near_pix = q;
             }
         }
-    }
-    if (!DILATE) {
-        near_depth = depth_at(near_pix);
     }
     let mean = m1 / 9.0;
     let sigma = sqrt(max(m2 / 9.0 - mean * mean, vec3<f32>(0.0)));
