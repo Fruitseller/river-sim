@@ -17,7 +17,7 @@
 #ifndef SUN_BAKE_GDSHADERINC
 #define SUN_BAKE_GDSHADERINC
 
-#include "res://shaders/air_model.gdshaderinc"
+#include "res://shaders/air_cloud_cover.gdshaderinc"
 
 // gl_compatibility: kein RenderingDevice, also keine Karte (und das
 // Sampler-Budget des Terrain-Shaders ist dort voll, #336). Dort bleibt
@@ -25,7 +25,7 @@
 #if CURRENT_RENDERER == RENDERER_COMPATIBILITY
 #define SUN_BAKE_FRAGMENT(world_pos)
 #else
-#define SUN_BAKE_FRAGMENT(world_pos) { float air_cl = air_cloud_lit(world_pos); v_sun_lit = sun_bake_lit(world_pos) * air_cl; v_sun_spec = SPECULAR; SPECULAR *= mix(1.0, air_cl, air_cloud_sky); if (sky_bake_enabled) { vec4 sky_fill = sky_bake_at(world_pos); AO = sky_fill.a * mix(1.0, air_cl, air_cloud_sky); EMISSION += ALBEDO * sky_fill.rgb * sky_bake_gain; } }
+#define SUN_BAKE_FRAGMENT(world_pos) { float air_cl = air_cloud_lit(world_pos); v_sun_lit = sun_bake_lit(world_pos) * air_cl; v_sun_spec = SPECULAR; SPECULAR *= mix(1.0, air_cl, air_cloud_sky); if (sky_bake_enabled) { vec4 sky_fill = sky_bake_at(world_pos); AO = pow(sky_fill.a, sky_bake_power) * mix(1.0, air_cl, air_cloud_sky); EMISSION += ALBEDO * sky_fill.rgb * sky_bake_gain; } }
 
 varying float v_sun_lit;
 varying float v_sun_spec;
@@ -49,6 +49,9 @@ uniform sampler2D sky_bake_tex : filter_linear, repeat_disable, hint_default_whi
 uniform sampler2D sky_bake_prev_tex : filter_linear, repeat_disable, hint_default_white;
 uniform float sky_bake_blend = 1.0;
 uniform vec3 sky_bake_gain = vec3(0.0);
+// Betonung der Himmelssicht (Exponent): im Diorama-Maßstab liest sich der
+// gerechnete Wert zu schwach.
+uniform float sky_bake_power = 1.0;
 
 vec4 sky_bake_at(vec3 world_pos) {
 	vec2 uv = world_pos.xz / sun_bake_world + 0.5;

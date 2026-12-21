@@ -83,6 +83,7 @@ func setup(p_terrain_mat: ShaderMaterial, p_mats: Array[ShaderMaterial], p_world
 	for mat in mats:
 		mat.set_shader_parameter("sun_bake_world", world_size)
 		mat.set_shader_parameter("sky_bake_gain", Lighting.sky_bake_gain())
+		mat.set_shader_parameter("sky_bake_power", Lighting.AIR_SKY_CONTRAST)
 	return true
 
 ## Das Gelände hat sich geändert; der neue Stand blendet über `seconds` ein

@@ -18,6 +18,7 @@ const AirEffect = preload("res://scripts/AirEffect.gd")
 const SkyBake = preload("res://scripts/SkyBake.gd")
 const SHADER_DIR := "res://shaders/air/"
 const MODEL := "res://shaders/air_model.gdshaderinc"
+const COVER := "res://shaders/air_cloud_cover.gdshaderinc"
 ## Wolkenkarte: Kantenlänge in Texeln und Mip-Stufen; Detailrauschen (3D).
 const MAP_SIZE := 1024
 const MAP_MIPS := 7
@@ -59,7 +60,7 @@ func setup(env: WorldEnvironment, p_cam: Camera3D, terrain_mat: ShaderMaterial,
 	world_size = p_world_size
 	sea_y = p_sea_y
 	clouds = Lighting.profile(quality)["clouds"]
-	var model := FileAccess.get_file_as_string(MODEL)
+	var model := FileAccess.get_file_as_string(MODEL) + "\n" + FileAccess.get_file_as_string(COVER)
 	var pass_shader := _compile("pass", model)
 	var map_shader := _compile("cloud_map", "")
 	var noise_shader := _compile("cloud_map", "#define VOLUME\n")
