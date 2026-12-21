@@ -335,9 +335,11 @@ Streuformel (`shaders/air_model.gdshaderinc`, `scripts/Air.gd`,
 selben Build). Stand, Messung und offene Punkte:
 `docs/look-hillclimb/341-gen/README.md` § „Licht und Luft".
 `RS_EXPERIMENT=1` gehört der jeweils aktuellen experimentellen Variante
-(#341), derzeit „Wald": Laubkronen aus Blattbüscheln, Haine mit Lichtungen
-(`ForestTrees.gd`, `TreeMesh.gd`, `shaders/tree_wood.gdshader`,
-`tree_place.glsl`; README § Experiment „Wald").
+(#341); derzeit ist keine offen. Der Wald aus #341 (Laubkronen aus
+Blattbüscheln, Horste mit Lichtungen: `ForestTrees.gd`, `TreeMesh.gd`,
+`shaders/tree_wood.gdshader`, `tree_place.glsl`) ist seit dem Urteil des
+Eigners Standard, der alte Laubbaum ist entfernt (README § Experiment
+„Wald").
 Gelände-Verfeinerung (#238):
 `RS_AMPLIFY=0` nimmt den alten Back-Pass (A/B im selben Build),
 `RS_AMPLIFY_DETAIL=1` lässt den Erosionsfilter je Pixel an,

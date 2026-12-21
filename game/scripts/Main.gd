@@ -1030,8 +1030,7 @@ func _setup_scene() -> void:
 		if corridor != null:
 			lit_mats.append_array(corridor.materials())
 		lit_mats.append(forest_trees.material)
-		if forest_trees.wood_material != null:
-			lit_mats.append(forest_trees.wood_material)
+		lit_mats.append(forest_trees.wood_material)
 		sun_bake = SunBake.new()
 		add_child(sun_bake)
 		if not sun_bake.setup(terrain_mat, lit_mats, terrain_tiles, world_size, N, hscale,
@@ -1045,8 +1044,7 @@ func _setup_scene() -> void:
 			air_mats.append_array(corridor.materials())
 		if forest_trees != null:
 			air_mats.append(forest_trees.material)
-			if forest_trees.wood_material != null:
-				air_mats.append(forest_trees.wood_material)
+			air_mats.append(forest_trees.wood_material)
 		air = Air.new()
 		add_child(air)
 		if not air.setup(env, cam, terrain_mat, air_mats, sun_bake, world_size, N, hscale,

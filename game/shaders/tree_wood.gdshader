@@ -1,4 +1,4 @@
-// Experiment „Wald" (#341, `RS_EXPERIMENT=1`, ForestTrees.gd): Laubkronen
+// Wald (#341, ForestTrees.gd): Laubkronen
 // der Nahsicht aus Laubbüscheln statt aus Kugelflächen. Nur für die Liste
 // der nahen Laubbäume (Mesh TreeMesh.build_broadleaf_clumps); Nadelbäume,
 // ferne Mischform und Schattenkarte zeichnen weiter mit tree.gdshader.

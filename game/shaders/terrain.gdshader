@@ -276,9 +276,6 @@ uniform float tree_canopy_close;
 uniform float tree_cloak;
 uniform float tree_cloak_slope;
 uniform float tree_cloak_flat;
-// Experiment „Wald" (#341, `RS_EXPERIMENT=1`, ForestTrees.gd): im dichten
-// Bestand liegt der Boden zwischen den Kronen im Schatten des Dachs.
-uniform bool tree_wood = false;
 // Kalibrierung über die Brücke (SimCore.CanopyRender), default-frei.
 uniform float canopy_cell;
 uniform float canopy_height;
@@ -1655,21 +1652,13 @@ void fragment() {
 			float clear_n = stand_fbm2(wp * 0.40 + vec2(31.7, 4.1));
 			float gap_n = stand_fbm2(wp * 1.1 + vec2(7.3, 23.9));
 			float fe = f_m + (gap_n - 0.5) * tree_fray;
-			float core = max(smoothstep(0.50, 0.85, f_m), tree_canopy_close);
+			// Horste wie tree_place.glsl: unter ihnen liegt der Boden im
+			// Schatten des Dachs, die Wiesen dazwischen bleiben.
+			float core = max(smoothstep(0.65, 0.95, f_m), tree_canopy_close);
 			float dens = smoothstep(0.20, 0.50, fe)
 				* smoothstep(tree_clear_cut, tree_clear_cut + 0.07, clear_n)
-				* mix(mix(0.20, 1.0, smoothstep(0.42, 0.54, gap_n)), 1.0, core);
-			if (tree_wood) {
-				// Horste wie tree_place.glsl (`wood`); unter ihnen liegt der
-				// Boden im Schatten des Dachs, die Wiesen dazwischen bleiben.
-				float core_w = max(smoothstep(0.65, 0.95, f_m), tree_canopy_close);
-				float dens_w = smoothstep(0.20, 0.50, fe)
-					* smoothstep(tree_clear_cut, tree_clear_cut + 0.07, clear_n)
-					* mix(smoothstep(0.45, 0.52, gap_n), 1.0, core_w);
-				terr = mix(terr, terr * vec3(0.42, 0.50, 0.34), dens_w * 0.88);
-			} else {
-				terr = mix(terr, terr * vec3(0.50, 0.60, 0.44), dens * 0.85);
-			}
+				* mix(smoothstep(0.45, 0.52, gap_n), 1.0, core);
+			terr = mix(terr, terr * vec3(0.42, 0.50, 0.34), dens * 0.88);
 		}
 		if (tree_cloak > 0.0) {
 			// Hangwald (Entwurf `kueste`): Unterwuchs unter den Bäumen, die
