@@ -44,6 +44,11 @@ pub const SWITCHES: &[Switch] = &[
     Switch { name: "air_ap", default: 0.19, doc: "Luft vor dem Gelände: Dichte relativ zum Himmel, 0 = aus" },
     Switch { name: "air_shafts", default: 1.0, doc: "Bergschatten in der Luft (Lichtschächte)" },
     Switch { name: "air_mist", default: 1.0, doc: "Bodennebel in schattigen Tälern (Dichte), 0 = aus" },
+    Switch {
+        name: "air_mist_lie",
+        default: 0.0,
+        doc: "Bodennebel auch in der Sonne und in offenen Auen (Morgen), 0…1",
+    },
     Switch { name: "clouds", default: 1.0, doc: "Kumuli (Körper, Schatten, Schächte)" },
     Switch { name: "cloud_banks", default: 1.0, doc: "Hangwolken im Luv (Dichte), 0 = aus" },
     Switch { name: "cloud_shadow", default: 1.0, doc: "Wolkenschatten auf Land, Meer und Dunst (Stärke)" },
@@ -115,10 +120,11 @@ pub const MOODS: &[(&str, &[(&str, f32)])] = &[
         "morgendunst",
         &[
             ("sun_elevation", 11.0),
-            ("sun_azimuth", 95.0),
-            ("air_haze", 0.24),
-            ("air_ap", 0.4),
-            ("air_mist", 3.0),
+            ("sun_azimuth", 110.0),
+            ("air_haze", 0.22),
+            ("air_ap", 0.32),
+            ("air_mist", 1.8),
+            ("air_mist_lie", 0.8),
             ("cloud_banks", 1.6),
         ],
     ),
@@ -623,7 +629,7 @@ impl LightField {
             .collect();
         // Uniform-Versätze liegen auf 256 Byte.
         let mut padded = vec![0u32; rows.len() / 4 * 64];
-        for (k, r) in rows.chunks_exact(4).enumerate() {
+        for (k, r) in rows.as_chunks::<4>().0.iter().enumerate() {
             padded[k * 64..k * 64 + 4].copy_from_slice(r);
         }
         let row_buffer = buffer("light strips", padded.len() as u64 * 4, U::UNIFORM | U::COPY_DST);

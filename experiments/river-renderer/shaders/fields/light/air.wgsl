@@ -57,7 +57,9 @@ fn mist_at(p: vec3<f32>) -> f32 {
     }
     floor_y = max(floor_y, frame.grid.w);
     let above = p.y - floor_y;
-    let thick = 0.9;
+    // Früh am Tag liegt der Nebel auch in der Sonne und in offenen Auen.
+    let lie = sw(SW_AIR_MIST_LIE);
+    let thick = mix(0.9, 0.7, lie);
     if (above > 5.0 * thick) {
         return 0.0;
     }
@@ -66,7 +68,8 @@ fn mist_at(p: vec3<f32>) -> f32 {
     let wind = vec3<f32>(0.03, 0.0, 0.02) * frame.time.x;
     let n = textureSampleLevel(noise_volume, samp_wrap, (p * vec3<f32>(1.0, 1.6, 1.0) + wind) / 11.0, 0.0);
     let fine = textureSampleLevel(noise_volume, samp_wrap, (p * vec3<f32>(1.0, 1.6, 1.0) + wind * 2.0) / 3.7, 0.0);
-    let body = exp(-max(above, 0.0) / thick) * enclosed * (0.15 + 0.85 * shade);
+    let body = exp(-max(above, 0.0) / thick) * mix(enclosed, 0.5 * smoothstep(0.3, 2.5, rim - floor_y), lie * (1.0 - enclosed))
+        * mix(shade, 1.0, max(lie, 0.15)) * light_field_weight(p.xz);
     return max(body * 1.9 * n.a - 0.28 * (1.0 - fine.g) - 0.1, 0.0);
 }
 

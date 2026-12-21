@@ -310,6 +310,42 @@ fn plants_are_fixed_and_the_crown_field_matches_them() {
     assert!(both as f32 > 0.9 * drawn as f32, "Kronenfeld deckt {both} von {drawn} gezeichneten Texeln");
 }
 
+/// Das verteilte indirekte Licht kommt beim selben Bild an wie das in einem
+/// Bild gerechnete, und unterwegs springt nichts.
+#[test]
+fn amortized_light_converges_without_jumps() {
+    let run = |budget: &str, frames: usize| {
+        let mut t = rig("verteilt", &["sun_res=1024", "white_world=0.3", "clouds=0", "cloud_banks=0", budget])?;
+        let camera = t.camera;
+        t.frame(&camera);
+        t.r.switches.set("sun_elevation", 12.0).unwrap();
+        Some((0..frames).map(|_| t.frame(&camera)).collect::<Vec<_>>())
+    };
+    let diff = |a: &[u8], b: &[u8]| a.iter().zip(b).map(|(x, y)| x.abs_diff(*y) as f64).sum::<f64>() / a.len() as f64;
+    let Some(spread) = run("light_budget=4", 80) else { return };
+    let once = run("light_budget=0", 1).unwrap();
+    let last = spread.last().unwrap();
+    assert!(diff(last, &once[0]) < 0.02, "{}", diff(last, &once[0]));
+    // Die Sonne selbst springt mit dem Schalter, das indirekte Licht danach nicht.
+    let whole = diff(&spread[0], last);
+    let step = spread.windows(2).map(|w| diff(&w[0], &w[1])).fold(0.0, f64::max);
+    assert!(whole > 0.05 && step < 0.5 * whole, "größter Schritt {step} von {whole}");
+}
+
+/// Wolken nehmen dem Boden Sonne; ohne Schalter `cloud_shadow` nicht.
+#[test]
+fn clouds_shade_the_ground() {
+    let mean = |set: &str| {
+        let mut t = rig("wolken", &["debug_view=7", "cloud_grow=6", "cloud_clear=0", set])?;
+        let camera = t.camera;
+        let px = t.frame(&camera);
+        Some(px.iter().map(|&b| b as f64).sum::<f64>() / px.len() as f64)
+    };
+    let Some(shaded) = mean("cloud_shadow=1") else { return };
+    let free = mean("cloud_shadow=0").unwrap();
+    assert!(shaded < free - 1.0, "mit Wolken {shaded}, ohne {free}");
+}
+
 /// Kronen werfen Schatten: weniger Sonne im Bild, und ohne Bäume keiner.
 #[test]
 fn crowns_shade_the_sun() {

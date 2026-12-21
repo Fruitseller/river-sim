@@ -3,6 +3,9 @@
 # Kamera `rust-<name>.png` und `nebeneinander-<name>.jpg` (Godot links, Rust
 # rechts, je 1600 px breit) ab.
 #
+# Dazu je Lichtstimmung (`--mood`, fields/light/mod.rs) `<stimmung>-<name>.png`;
+# RR_MOODS="" lässt sie weg.
+#
 #   scripts/shots.sh <ausgabe-ordner> [rr-Argumente…]     # z. B. --set sun=0 --accumulate 16
 #
 # Gerendert wird das Abnahmebild (TAAU aus 0,67, Bloom). RR_REFERENCE=N legt je
@@ -26,4 +29,7 @@ for name in nah tal diorama; do
     if [ "${RR_REFERENCE:-0}" -gt 0 ]; then
         "$rr" shot "$export_dir" --out "$out/referenz-$name.png" "$@" --accumulate "$RR_REFERENCE"
     fi
+    for mood in ${RR_MOODS-abend gegenlicht morgendunst}; do
+        "$rr" shot "$export_dir" --out "$out/$mood-$name.png" --mood "$mood" "$@"
+    done
 done

@@ -86,7 +86,8 @@ sun_disk stress taa taa_frames taa_clip dof dof_tilt bloom sharpen exposure tone
 2 Normale, 3 Tiefe, 4 Klasse, 5 Rauheit, 6 Bewegung (|Pixel| / 16), 7 Sonnen-
 Sichtbarkeit, 8 Himmelslicht, 9 Abpraller, 10 Offenheit. `height_res` und `sun_res`
 gelten ab Start bzw. `R`. Eigene Kamera für shot, bench und path: `--eye x,y,z
---look x,y,z` (Welt).
+--look x,y,z` (Welt). `rr path` und `rr bench` lassen mit `--sun von:bis` die Sonne
+wandern (Grad Höhe), `rr path --turn grad` begrenzt die Drehung.
 
 ## Licht und Luft
 
@@ -98,10 +99,11 @@ Gruppe 1). Bauplan: `research/design-light.md`.
 | Funktion | liefert |
 | --- | --- |
 | `irradiance(welt, n)` | Sonne + Himmel + Abpraller als E/π; mal Albedo = Leuchtdichte |
-| `sun_visibility(shade_point(welt, n))` | sichtbarer Anteil der Sonnenscheibe (Gelände, Kronen); neue Schattenquellen erweitern `ShadePoint` |
+| `sun_visibility(shade_point(welt, n))` | sichtbarer Anteil der Sonnenscheibe (Gelände, Bäume, Wolken); neue Schattenquellen erweitern `ShadePoint` |
 | `sun_light(y)` | Sonne senkrecht zu ihr, E/π, ohne Schatten; Farbe aus dem Durchlass der Luft |
 | `sky_light(welt, n)`, `bounce_light(welt, n)` | Himmelslicht nach Verdeckung, Licht der Hänge, E/π |
-| `scene_radiance(p, richtung, öffnung)` | Spiegelstrahl durchs Höhenfeld: Abstrahlung des Treffers, sonst Himmel |
+| `scene_radiance(p, richtung, öffnung)` | Spiegelstrahl: Abstrahlung des getroffenen Geländes, sonst Kumuli, sonst Himmel; `öffnung` (rad) verwischt |
+| `sun_glint(welt, n, v, slope2)` | Sonnenglanz auf bewegtem Wasser samt Schatten, `slope2` = Neigungsvarianz der Wellen unter einem Pixel |
 | `sky_radiance(richtung)`, `sun_disk(richtung)` | Himmel ohne bzw. nur Sonnenscheibe |
 | `apply_air(farbe, welt)`, `air_between(welt)` | Dunst und Nebel davor (Durchlass, Streulicht) |
 
@@ -112,22 +114,32 @@ Gruppe 1). Bauplan: `research/design-light.md`.
   (max,+)-Scan je Zeile im Sonnenraum rechnet es exakt.
 - **Farbe der Sonne** ist kein Regler: weißes Licht durch die Luft (`air_haze` =
   optische Dicke des Dunsts); `frame.sun_color` ist derselbe Wert auf Meereshöhe.
-- **Neu gerechnet** wird je Schalter nur, was daran hängt (`STAGES` in
-  `fields/light/mod.rs`, `fields::Dirty` für andere Erzeuger).
+- **Wolken** (`common/clouds.wgsl`): Kumuli sind eine einmal gerechnete Kachel als
+  Abstandsfeld (`cloud_shape`, 38 km Periode) mit flacher Basis über den Gipfeln; über
+  der Insel schrumpfen sie (`cloud_clear`). Hangwolken (`cloud_bank`) entstehen, wo der
+  Westwind der Simulation feuchte Luft (`sim_rain`) am Hang hebt, und verdunsten im Lee.
+  Schatten auf Land, Meer und Dunst kommen aus `cloud_od`, der Tiefe zur Sonne aus
+  derselben Dichte. Gezeichnet in halber Auflösung, über vier Bilder geschärft
+  (`cloud_temporal`), voll mit `cloud_quality=1`.
+- **Bäume:** eine Schattenkarte der echten Bäume, an den Bildausschnitt angepasst
+  (`tree_shadow.rs`), dahinter und in der Ferne das Kronenfeld `crown`. Im Laub zählt die
+  Dicke hinter der ersten Fläche. `crown_shadow` steuert Schatten auf anderen Flächen,
+  `crown_self` die Selbstverschattung. Unter dem Dach dämpft `crown_sky_transmit` den
+  Himmel, Laub (`FLAG_FOLIAGE`) scheint durch.
+- **Verteilt gerechnet:** Horizonte, Himmelslicht und Abpraller laufen in Stücken über
+  mehrere Bilder (`light_budget`, rund ms je Bild; 0 = alles sofort). Gezeigt wird nur ein
+  fertiger Stand, überblendet aus dem vorigen (`indirect.rs`). Sonnenschatten, Himmel und
+  Wolkentiefe rechnet jedes Bild, in dem sich die Sonne ändert. Was welcher Schalter neu
+  auslöst: `STAGES` in `fields/light/mod.rs`, `fields::Dirty` für andere Erzeuger.
+- **Stimmungen:** `--mood abend|gegenlicht|morgendunst` (shot, bench, path, view) sind
+  Schaltersätze über den Vorgaben; ohne gilt die Export-Sonne. `scripts/shots.sh`
+  rendert sie mit.
 - Schalter: `sun sun_elevation sun_azimuth sun_radius sun_penumbra sun_contact sun_res`,
-  `sky_light sky_sh sky_contrast gi_bounce gi_gain gi_glint`, `air_haze air_ap
-  air_shafts air_mist`, `crown_shadow`, `exposure exposure_adapt white_balance tonemap
-  agx_contrast agx_saturation`. `white_world=0.12` zeigt nur das Licht.
-- Kosten (M4 Max, 3456×2104, 2026-12-21, **unter Fremdlast** durch andere `rr`;
-  Minimum / Mittel in ms): je Bild Luft-Volumen 1,8–2,1 / 3,0–3,4, Licht-Pass samt
-  Himmel 2,5–2,7 / 3,0–3,9 (davon Kontaktschatten ≈ 0,5, Halbschatten ≈ 0,4; Kronen
-  + 0,2), Tonemap 0,2 / 0,4. Einmal je Weltstand zusammen ≈ 45 (Abpraller 27,
-  Horizonte 9, Schattenhöhen 3–5, Himmelslicht 2–4), noch nicht über Bilder verteilt.
-- **Kronen** wirken über das Feld `crown` der Vegetation: Durchlass zur Sonne
-  (`crown_sun_transmit`, Marsch durch die Kronenschicht) und zum Himmel
-  (`crown_sky_transmit`), `crown_shadow` skaliert beides. Laub (`FLAG_FOLIAGE`)
-  scheint im Licht-Pass durch. Der Abpraller rechnet im Wald mit dem Kronendach,
-  nicht mit dem Boden darunter.
+  `sky_light sky_sh sky_contrast gi_bounce gi_gain gi_glint light_budget`, `air_haze
+  air_ap air_shafts air_mist air_mist_lie`, `clouds cloud_*`, `crown_shadow crown_self
+  tree_shadow tree_shadow_res`, `exposure exposure_adapt white_balance tonemap
+  agx_contrast agx_hue agx_saturation`. `white_world=0.12` zeigt nur das Licht.
+@@KOSTEN@@
 - **Albedo des Abprallers** steht als Schichtmittel in `land_albedo`
   (`fields/light/bounce.wgsl`), gemessen am Material des Geländes; wer dort die Farben
   ändert, zieht sie nach.
@@ -147,7 +159,7 @@ crates/renderer   wgpu-Bibliothek
   src/timer.rs      GPU-Zeit je Pass (Timestamp-Queries)
 crates/viewer     Binärdatei rr
 paths/            Kamerafahrten (JSON)
-shaders/common    frame (Gruppe 0), surface (Gruppe 1), gbuffer_read (Gruppe 2), gbuffer_write, light_fields (Gruppe 4), light, sky, air
+shaders/common    frame (Gruppe 0), surface (Gruppe 1), gbuffer_read (Gruppe 2), gbuffer_write, light_fields (Gruppe 4), light, sky, air, clouds
 shaders/fields, shaders/passes/<name>   WGSL je Feld-Erzeuger bzw. Pass
 ```
 
