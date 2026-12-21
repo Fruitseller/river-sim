@@ -15,6 +15,7 @@ const WINDOWS: u32 = 8;
 const TEXELS: u32 = 1024;
 
 pub fn run(args: &Args) -> anyhow::Result<()> {
+    let _lock = crate::lock::heavy()?;
     let (gpu, mut renderer, offscreen, camera) = crate::offscreen_renderer(args)?;
     // Weltgröße ohne Kartensymbol, ohne Wind.
     for s in ["veg_symbol=1", "veg_wind=0"] {
