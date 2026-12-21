@@ -30,7 +30,7 @@ fn shore_at(world: vec3<f32>, xz: vec2<f32>, sand: f32) -> Shore {
     // Saum um Seen.
     s.gravel = max(s.gravel, lake_near * (1.0 - smoothstep(0.03, 0.09, over_lake + 0.05 * ragged)));
     // Unter Wasser: Sand und Kies statt Wiese.
-    s.gravel = max(s.gravel, 1.0 - smoothstep(-0.02, 0.05, above + 0.05 * ragged));
+    s.gravel = max(s.gravel, 1.0 - smoothstep(0.02, 0.12, above + 0.12 * ragged));
     let beach = 1.0 - smoothstep(0.25, 0.7, over_sea);
     s.grain = mix(0.72, 0.06, beach) - 0.25 * smoothstep(50.0, 400.0, age);
     // Kapillar- und Spritzsaum.

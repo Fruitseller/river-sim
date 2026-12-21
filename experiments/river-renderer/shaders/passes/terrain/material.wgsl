@@ -205,18 +205,23 @@ fn forest_floor(g: GroundPoint, meadow_: Layer) -> Layer {
     return l;
 }
 
+// Gesteinston am Ort: Provinz (warmes Sediment ↔ graues Massiv), Bank, dazu
+// Eisen und Verwitterung in großen Flecken. Auch der Schutt stammt daraus.
+fn rock_tone(p: vec3<f32>, site: RockSite, bed_id: f32) -> vec3<f32> {
+    let massive = smoothstep(-0.1, 0.9, site.province);
+    let sediment = mix(vec3<f32>(0.190, 0.160, 0.128), vec3<f32>(0.300, 0.262, 0.212), bed_id);
+    let granite = mix(vec3<f32>(0.178, 0.172, 0.168), vec3<f32>(0.262, 0.248, 0.232), bed_id);
+    let stain = fbm(vec2<f32>(p.x + p.z * 0.4, p.y * 1.3 + p.z * 0.7) * 0.75, 4);
+    return mix(sediment, granite, massive)
+         * mix(vec3<f32>(0.90, 0.98, 1.06), vec3<f32>(1.12, 0.99, 0.82), smoothstep(0.38, 0.66, stain));
+}
+
 // Anstehender Fels: Ton je Bank, Provinz, Block und Bruchfläche; Fugen dunkel,
 // Wasserstreifen unter Absätzen, Flechten auf Schultern.
 fn rock(g: GroundPoint, maps: vec4<f32>) -> Layer {
     let p = g.at;
-    let massive = smoothstep(-0.1, 0.9, g.site.province);
-    let sediment = mix(vec3<f32>(0.190, 0.160, 0.128), vec3<f32>(0.300, 0.262, 0.212), g.form.bed_id);
-    let granite = mix(vec3<f32>(0.178, 0.172, 0.168), vec3<f32>(0.262, 0.248, 0.232), g.form.bed_id);
-    var c = mix(sediment, granite, massive);
+    var c = rock_tone(p, g.site, g.form.bed_id);
     c *= mix(0.82, 1.14, g.form.hard) * mix(0.92, 1.08, g.form.block_id) * mix(0.80, 1.18, g.form.facet_id);
-    // Eisen und Verwitterung in großen Flecken, warm gegen kühl.
-    let stain = fbm(vec2<f32>(p.x + p.z * 0.4, p.y * 1.3 + p.z * 0.7) * 0.75, 4);
-    c *= mix(vec3<f32>(0.90, 0.98, 1.06), vec3<f32>(1.16, 0.99, 0.78), smoothstep(0.38, 0.66, stain));
     // Wasserstreifen: schmal quer, lang in der Falllinie.
     let across = dot(p.xz, normalize(vec2<f32>(-g.n.z, g.n.x) + 1e-4));
     let streak = fbm(vec2<f32>(across * 4.0, p.y * 0.55) + 31.0, 4);
@@ -225,7 +230,7 @@ fn rock(g: GroundPoint, maps: vec4<f32>) -> Layer {
     // Flechten auf Schultern.
     let lichen = smoothstep(0.35, 0.8, g.n.y) * smoothstep(0.42, 0.66, fbm(p.xz * 6.0 + p.y * 3.0, 3));
     c = mix(c, vec3<f32>(0.150, 0.148, 0.098), 0.6 * lichen);
-    c *= mix(1.0, 0.50, g.form.crack * 0.8) * mix(1.06, 0.58, g.fine);
+    c *= mix(1.0, 0.50, g.form.crack * 0.8) * mix(1.10, 0.62, g.fine);
     var l = Layer(c, vec3<f32>(0.0), 0.82, 0.6);
     if (sw_on(SW_SURFACE_MICRO)) {
         let a = scan_wall(SCAN_CLIFF, g, 1.15, 0.6);
@@ -240,15 +245,15 @@ fn rock(g: GroundPoint, maps: vec4<f32>) -> Layer {
 
 // Schutt: oben am Wandfuß fein, unten grob (große Blöcke rollen am weitesten).
 fn scree(g: GroundPoint, coarse: f32) -> Layer {
-    let massive = smoothstep(-0.1, 0.9, g.site.province);
-    var c = mix(vec3<f32>(0.285, 0.238, 0.178), vec3<f32>(0.235, 0.220, 0.205), massive);
+    // Frischer Bruch, etwas heller als die verwitterte Wand.
+    var c = rock_tone(g.at, g.site, 0.6) * 1.08;
     c *= mix(0.85, 1.12, fbm(g.base.xz * 2.6, 3));
     var l = Layer(c, vec3<f32>(0.0), 0.9, 0.5);
     if (sw_on(SW_SURFACE_MICRO)) {
         let fine = scan_top(SCAN_SCREE, g, 0.42, 6.28);
         let big = scan_top(SCAN_SCREE, g, 1.25, 6.28);
         let t = smoothstep(0.2, 0.8, coarse);
-        l.albedo *= tame(mix(fine.albedo, big.albedo, t), 0.4, 1.0);
+        l.albedo *= tame(mix(fine.albedo, big.albedo, t), 0.25, 1.0);
         l.bump = mix(fine.bump, big.bump * 1.3, t);
         l.height = mix(fine.height, big.height, t);
     }

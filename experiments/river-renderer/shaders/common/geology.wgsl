@@ -48,56 +48,78 @@ fn ramp_d(x: f32, center: f32, half_width: f32) -> vec2<f32> {
     return vec2<f32>(t * t * (3.0 - 2.0 * t), 6.0 * t * (1.0 - t) / (2.0 * half_width));
 }
 
-// Zellen mit Kasten-Metrik: je Zelle ein gedrehter Quader, Abstand = größte
-// Achse. Ebene Flächen mit scharfen Kanten, das Bild gebrochenen Gesteins.
-struct Boxes {
-    f1: f32,
-    f2: f32,
-    g1: vec3<f32>,
+// Bruchflächen: Zellen mit Kasten-Metrik (je Zelle ein gedrehter Quader), jede
+// Zelle trägt EINE ebene Fläche mit eigener Lage und Neigung. An der Grenze zweier
+// Zellen springt die Fläche über eine schmale Kante. Das ist das Bild gebrochenen
+// Gesteins; Rauschen gäbe Buckel. Ergebnis: xyz Ableitung, w Wert (Mittel 0, ±0,5).
+struct Plates {
+    v: vec4<f32>,
     id: f32,
+    edge: f32,   // 0 an der Kante … wächst nach innen (Zellmaß)
 }
 
-fn boxes3(p: vec3<f32>, seed: i32) -> Boxes {
+fn plates3(p: vec3<f32>, seed: i32, tilt: f32, soft: f32) -> Plates {
     let base = floor(p - 0.5);
     let f = p - base;
-    var r: Boxes;
-    r.f1 = 9.0;
-    r.f2 = 9.0;
+    var d1 = 9.0;
+    var d2 = 9.0;
+    var g1 = vec3<f32>(0.0);
+    var g2 = vec3<f32>(0.0);
+    var v1 = vec4<f32>(0.0);
+    var v2 = vec4<f32>(0.0);
+    var id = 0.0;
     for (var k = 0; k < 8; k++) {
         let o = vec3<f32>(f32(k & 1), f32((k >> 1u) & 1), f32(k >> 2u));
         let cell = vec3<i32>(base + o);
         let h = hash33(cell + vec3<i32>(seed, 0, 0));
+        let u = hash33(cell + vec3<i32>(0, seed, 5));
         let c = o + 0.5 + (h - 0.5) * 0.7 - f;
         // Drehung um y, dazu Kippung: Klüfte stehen steil, Bänke liegen flach.
-        let a = h.z * 6.2831853;
-        let ca = cos(a);
-        let sa = sin(a);
-        let tilt = (h.x - 0.5) * 1.1;
-        let x = vec3<f32>(ca, 0.0, sa);
-        let z0 = vec3<f32>(-sa, 0.0, ca);
-        let y = normalize(vec3<f32>(0.0, 1.0, 0.0) + z0 * tilt);
+        let a = u.x * 6.2831853;
+        let x = vec3<f32>(cos(a), 0.0, sin(a));
+        let z0 = vec3<f32>(-x.z, 0.0, x.x);
+        let y = normalize(vec3<f32>(0.0, 1.0, 0.0) + z0 * (u.y - 0.5) * 1.1);
         let z = cross(x, y);
-        let q = vec3<f32>(dot(c, x), dot(c, y) * mix(0.9, 1.5, h.y), dot(c, z));
+        let stretch = mix(0.85, 1.5, h.y);
+        let q = vec3<f32>(dot(c, x), dot(c, y) * stretch, dot(c, z));
         let m = abs(q);
         var d = m.x;
         var g = -sign(q.x) * x;
         if (m.y > d) {
             d = m.y;
-            g = -sign(q.y) * y * mix(0.9, 1.5, h.y);
+            g = -sign(q.y) * y * stretch;
         }
         if (m.z > d) {
             d = m.z;
             g = -sign(q.z) * z;
         }
-        if (d < r.f1) {
-            r.f2 = r.f1;
-            r.f1 = d;
-            r.g1 = g;
-            r.id = h.y;
-        } else if (d < r.f2) {
-            r.f2 = d;
+        if (d < d2) {
+            // Neigung der Fläche: beliebige Richtung, c zeigt von p zur Mitte.
+            let t = (vec3<f32>(h.z, u.z, h.x) - 0.5) * 2.0 * tilt;
+            let v = vec4<f32>(t, (u.z + h.y) * 0.5 - 0.5 - dot(t, c));
+            if (d < d1) {
+                d2 = d1;
+                g2 = g1;
+                v2 = v1;
+                d1 = d;
+                g1 = g;
+                v1 = v;
+                id = u.y;
+            } else {
+                d2 = d;
+                g2 = g;
+                v2 = v;
+            }
         }
     }
+    let e = d2 - d1;
+    let w = ramp_d(e, soft, soft);
+    let mid = 0.5 * (v1 + v2);
+    var r: Plates;
+    r.v = mix(mid, v1, w.x);
+    r.v += vec4<f32>((g2 - g1) * w.y * (v1.w - mid.w), 0.0);
+    r.id = id;
+    r.edge = e;
     return r;
 }
 
@@ -224,7 +246,7 @@ fn rock_form(p: vec3<f32>, site: RockSite, soft: f32) -> RockForm {
     let sealed = bed_group(upper_k) != upper_k;
     let gap = smoothstep(0.35, 0.65, vnoise(p.xz * 1.3 + upper_k * 5.7)) * select(1.0, 0.0, sealed);
     let seam = max(1.0 - abs(b - border) / (hw * 1.3), 0.0);
-    let seam_depth = 0.034 * gap * bed_fade * mix(1.0, 0.5, massive);
+    let seam_depth = 0.022 * gap * bed_fade * mix(1.0, 0.5, massive);
     d -= seam_depth * seam;
     g += seam_depth * select(0.0, 1.0, seam > 0.0) * sign(b - border) / (hw * 1.3) * b_g;
 
@@ -236,20 +258,22 @@ fn rock_form(p: vec3<f32>, site: RockSite, soft: f32) -> RockForm {
     g += vec3<f32>(ng.x, 0.0, ng.y);
 
     // Bruchflächen zweier Größen, die große hochkant (Scherben und Rippen).
-    let e1 = vec3<f32>(1.0, 0.62, 1.0) / FACET_CELL;
-    let f1 = boxes3(p * e1, 17);
-    let a1 = 0.19 * (1.0 - smoothstep(0.12, 0.4, soft / FACET_CELL));
-    d += a1 * (0.55 - f1.f1);
-    g -= a1 * f1.g1 * e1;
+    let e1 = vec3<f32>(1.0, 0.60, 1.0) / FACET_CELL;
+    let s1 = soft / FACET_CELL;
+    let f1 = plates3(p * e1, 17, 0.55, 0.10 + 0.5 * s1);
+    let a1 = 0.20 * (1.0 - smoothstep(0.15, 0.5, s1));
+    d += a1 * f1.v.w;
+    g += a1 * f1.v.xyz * e1;
     r.facet_id = f1.id;
-    let c2 = FACET_CELL * 0.36;
-    let a2 = 0.062 * (1.0 - smoothstep(0.12, 0.4, soft / c2));
+    let c2 = FACET_CELL * 0.34;
+    let s2 = soft / c2;
+    let a2 = 0.075 * (1.0 - smoothstep(0.15, 0.5, s2));
     if (a2 > 0.0) {
-        let e2 = vec3<f32>(1.0, 0.85, 1.0) / c2;
-        let f2 = boxes3(p * e2 + 7.3, 31);
-        d += a2 * (0.55 - f2.f1);
-        g -= a2 * f2.g1 * e2;
-        r.facet_id = mix(f1.id, f2.id, 0.5);
+        let e2 = vec3<f32>(1.0, 0.8, 1.0) / c2;
+        let f2 = plates3(p * e2 + 7.3, 31, 0.6, 0.10 + 0.5 * s2);
+        d += a2 * f2.v.w;
+        g += a2 * f2.v.xyz * e2;
+        r.facet_id = mix(f1.id, f2.id, 0.45);
     }
 
     r.crack = clamp((1.0 - notch.x) * joint_fade * joint_gap * 0.8 + seam * bed_fade * gap * 0.7 + (1.0 - pn.x) * pillar_fade * 0.6, 0.0, 1.0);
@@ -265,25 +289,24 @@ fn rock_form(p: vec3<f32>, site: RockSite, soft: f32) -> RockForm {
 const ROCK_SHELL: f32 = 0.045;
 
 fn rock_fine(p: vec3<f32>, soft: f32) -> vec4<f32> {
-    var d = 0.0;
+    var d = 0.018;
     var g = vec3<f32>(0.0);
-    let c1 = 0.085;
-    let w1 = 1.0 - smoothstep(0.15, 0.5, soft / c1);
+    let c1 = 0.075;
+    let s1 = soft / c1;
+    let w1 = 1.0 - smoothstep(0.2, 0.6, s1);
     if (w1 > 0.0) {
-        let q = p * vec3<f32>(1.0, 1.25, 1.0) / c1;
-        let b = boxes3(q, 53);
-        // Block höher oder tiefer, dazwischen eine Rinne.
-        d += w1 * 0.024 * b.f1;
-        g += w1 * 0.024 * b.g1 * vec3<f32>(1.0, 1.25, 1.0) / c1;
-        let e = b.f2 - b.f1;
-        d += w1 * 0.010 * (1.0 - smoothstep(0.0, 0.16, e));
+        let e = vec3<f32>(1.0, 1.2, 1.0) / c1;
+        let b = plates3(p * e, 53, 0.8, 0.09 + 0.5 * s1);
+        d += w1 * 0.030 * b.v.w;
+        g += w1 * 0.030 * b.v.xyz * e;
     }
-    let c2 = 0.03;
-    let w2 = 1.0 - smoothstep(0.15, 0.5, soft / c2);
+    let c2 = 0.026;
+    let s2 = soft / c2;
+    let w2 = 1.0 - smoothstep(0.2, 0.6, s2);
     if (w2 > 0.0) {
-        let b = boxes3(p / c2 + 3.1, 77);
-        d += w2 * 0.008 * b.f1;
-        g += w2 * 0.008 * b.g1 / c2;
+        let b = plates3(p / c2 + 3.1, 77, 0.8, 0.10 + 0.5 * s2);
+        d += w2 * 0.010 * b.v.w;
+        g += w2 * 0.010 * b.v.xyz / c2;
     }
     return vec4<f32>(g, clamp(d, 0.0, ROCK_SHELL));
 }
