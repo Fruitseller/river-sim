@@ -121,11 +121,12 @@ fn cs_site(@builtin(global_invocation_id) id: vec3<u32>) {
     // darin stehen nur einzelne Galeriewald-Gruppen. An Bächen und Hängen keiner.
     let c = channel_at(xz);
     let half_width = flow_at(xz).w;
-    let belt_width = clamp(half_width * mix(3.0, 0.9, smoothstep(-0.15, 0.55, c.side))
+    // Die Flussgröße steckt in der BREITE: halb eingemischt risse der Wald nie auf.
+    let belt_width = clamp(half_width * smoothstep(0.06, 0.20, half_width) * mix(4.0, 1.9, smoothstep(-0.15, 0.55, c.side))
         * (0.55 + 0.95 * veg_fbm(xz * 0.7, 167u)), 0.02, 0.9);
-    let belt = sw(SW_VEG_BELT) * smoothstep(0.10, 0.26, half_width) * (1.0 - smoothstep(0.72, 1.0, c.shore / belt_width))
+    let belt = sw(SW_VEG_BELT) * smoothstep(0.06, 0.08, half_width) * (1.0 - smoothstep(0.72, 1.0, c.shore / belt_width))
         * (1.0 - smoothstep(0.35, 0.70, slope));
-    let belt_groves = smoothstep(0.60, 0.63, veg_fbm(xz * 0.95, 173u));
+    let belt_groves = smoothstep(0.65, 0.67, veg_fbm(xz * 2.3, 173u));   // schmaler als der Gürtel, sonst stopfen sie ihn
     pot = mix(pot, belt_groves * 0.75, clamp(belt, 0.0, 1.0));
     // Lichtungen (~200 m) und offene Fluren (~500 m), bevorzugt auf trockenem Rücken
     // und auf der Talboden-Wiese der Sim.

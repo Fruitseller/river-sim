@@ -93,18 +93,21 @@ fn vs_main(in: VsIn, @builtin(instance_index) index: u32) -> VsOut {
         ao = mix(ao, 0.10 + 0.90 * smoothstep(0.15, 1.05, 0.55 * volume.y + 0.60 * up), far * 0.85);
     }
     if (ground) {
+        // Fern zählt der Rasen, nicht das Blatt: Licht und Farbe des Bodens, sonst
+        // liegen die Büschel als dunkles Konfetti auf der Wiese.
+        let far = 1.0 - smoothstep(5.0, 24.0, px);
         if ((inst.extra & PLANT_OWN_COLOR) != 0u) {
             albedo *= tint.rgb * 2.0;
         } else {
             // Am Fuß und mit der Entfernung geht der Bewuchs in die Bodenfarbe über.
-            let far = 1.0 - smoothstep(3.0, 14.0, px);
             // Laub der Bibliothek ist gelber und heller als der Boden der Insel; Blüten bleiben.
             let green = smoothstep(0.0, 0.03, in.color_leaf.g - max(in.color_leaf.r, in.color_leaf.b));
             let blend = mix(0.60, 0.20, in.normal_wind.z) * mix(0.5, 1.0, green);
             albedo = mix(albedo, tint.rgb * tint.rgb, clamp(blend + far * 0.65, 0.0, 0.92));
             albedo *= mix(vec3<f32>(0.62, 0.68, 0.74), vec3<f32>(0.62, 0.80, 0.80), green);
         }
-        m = normalize(m + vec3<f32>(0.0, 0.6, 0.0));
+        m = normalize(m * (1.0 - 0.8 * far) + vec3<f32>(0.0, 0.6 + far, 0.0));
+        ao = mix(ao, 1.0, 0.85 * far);
     } else if (!leaf) {
         // Rinde fern: grau und dunkel, sonst blitzen Kiefernstämme orange durchs Dach.
         let far = 1.0 - smoothstep(60.0, 260.0, px);

@@ -105,7 +105,7 @@ fn cs_candidates(@builtin(global_invocation_id) id: vec3<u32>) {
     let grown = TREE_SIZE * sw(SW_VEG_SIZE) * s.a * tier * low_bank * mix(0.88, 1.10, g.a) * (0.80 + 0.42 * t.z);
     let scale = min(grown, river_cap(xz) / max(hull.top, 0.3));
     // Breite Kronen: aus der Ferne zählt das Dach, nicht der Stamm.
-    let broad = species >= SP_BEECH && species <= SP_MAPLE;
+    let broad = species == SP_BEECH || species == SP_MAPLE || species == SP_OAK;
     let width = select(1.06, 1.12, broad) * (0.90 + 0.2 * t.w);
     candidates[k] = Candidate(xz, hull.radius * scale * width, hull.radius * scale * (0.75 + 0.5 * r.w) + r.w * 1e-3,
         scale, pack_bits(mesh, q.x * 7.0 % 1.0, width, r.w), tint_of(xz, hash4(c, 239u), g.a, species, s.r),

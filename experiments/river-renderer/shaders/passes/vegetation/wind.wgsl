@@ -1,5 +1,6 @@
 // Wind: EIN Böenfeld über der Landschaft, Ausschlag und Frequenz je Mesh (`Hull::wind`).
 #import "common/frame.wgsl"
+#import "passes/vegetation/veg.wgsl"
 
 struct Sway {
     now: vec3<f32>,
