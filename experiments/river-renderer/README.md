@@ -310,7 +310,7 @@ Sehstrahls in W, Uferlinie = Schnitt mit dem gezeichneten Bett. Ausnahme sind
 Wände und Bäche unter drei Texeln Breite, dort gilt der Uferabstand. Die Tiefe
 der Oberfläche steht danach in `depth`, `WaterPass::surface_out` hat für zeitliche
 Filter Bewegung samt Strömung (xy), reaktiv (z), Deckung (w; 0 = `gb_motion`).
-Sonne, Himmel, Geländespiegelung (`trace_surface`) und Dunst kommen aus den
+Schatten, Spiegelung (`scene_radiance`), Sonnenglanz (`sun_glint`) und Dunst kommen aus den
 gemeinsamen Helfern des Lichts. Kies und Nässe malt das Gelände (`terrain/shore.wgsl`);
 `record_bed` ist die Vergleichsfassung als Abziehbild (`water_bed=1`).
 
