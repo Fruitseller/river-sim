@@ -1,7 +1,6 @@
 // Atmosphärenmodell der experimentellen Variante „Licht und Luft" (#341,
 // `RS_EXPERIMENT=1`): EINE Formel für Himmel (air_sky.gdshader), Luftperspektive
-// und Wolken (air/pass.glsl) und die Wolkenschatten der Materialien
-// (sun_bake.gdshaderinc). Der Himmel ist dieselbe Streuung wie die Luft vor
+// und Wolken (air/pass.glsl). Der Himmel ist dieselbe Streuung wie die Luft vor
 // dem Gelände, nur über den ganzen Strahl: so geht die Ferne ohne Kante in
 // den Himmel über.
 //
@@ -92,23 +91,6 @@ vec3 air_sky(Air a, vec3 dir, vec3 sun_dir) {
 	vec3 scatter;
 	air_from_columns(a, a.h_r * m, a.h_m * m, dir, sun_dir, 1.0, trans, scatter);
 	return scatter;
-}
-
-// ---------------------------------------------------------------- Wolken
-// Kumulus als Feld über der ganzen Welt: die Wolkenkarte (air/cloud_map.glsl)
-// trägt die Deckung als kachelbares Rauschen, sie driftet mit dem Wind; über
-// der Insel dünnt eine feste Maske sie aus (Kumulus-Inseln über dem Meer, das
-// Land bleibt sichtbar). Körper (air/pass.glsl) und Schatten
-// (sun_bake.gdshaderinc) lesen dieselbe Deckung.
-
-// Kartenwert (0 … 1) → Deckung 0 … 1 an `xz` (Weltmitte als Ursprung).
-// `amount` 0 … 1 ist der Bedeckungsgrad, `clear` (x innen, y außen) der
-// Radius der ausgedünnten Zone, `keep` was dort an Bedeckung bleibt.
-float air_cloud_cover(float map_value, vec2 xz, float amount, vec2 clear, float keep) {
-	float outside = smoothstep(clear.x, clear.y, length(xz));
-	float a = amount * mix(keep, 1.0, outside);
-	// Je weniger Bedeckung, desto höher die Schwelle: nur die Kerne bleiben.
-	return clamp((map_value - (1.0 - a)) / max(a, 1e-3), 0.0, 1.0);
 }
 
 #endif

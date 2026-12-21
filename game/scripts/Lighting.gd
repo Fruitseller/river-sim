@@ -151,10 +151,16 @@ const AIR_GROUND := Vector3(0.10, 0.11, 0.10)
 ## (SkyBake.gd) nimmt es in Tälern zurück und gibt das Streulicht der Hänge
 ## dazu: Faktor auf Sonnenfarbe × Energie und Grundlicht der Werfer.
 const AIR_AMBIENT_ENERGY := 0.72
-const AIR_BOUNCE_GAIN := 1.0
+const AIR_BOUNCE_GAIN := 1.8
+## Exponent auf der Himmelssicht der Karte: kosinusgewichtet nimmt selbst
+## eine Schlucht dem Boden nur ein Fünftel des Himmels (gemessen in der
+## Nah-Ansicht), das trägt im Bild nicht. Der Exponent hebt den Unterschied
+## Tal gegen Grat, Grate bleiben bei 1.
+const AIR_SKY_CONTRAST := 3.0
 const AIR_BOUNCE_BASE := 0.25
-## Belichtung und Gradation der Variante: neutraler als E1, die Farbe kommt
-## aus Sonne gegen Himmel statt aus Kontrast und Sättigung.
+## Belichtung und Gradation der Variante: wärmere Sonne, mehr Kontrast und
+## Sättigung als E1 (der Bewerter las die neutralere erste Fassung als
+## ausgewaschen, 6:5 gegen 0:12 danach).
 const AIR_SUN_COLOR := Color(1.0, 0.75, 0.48)
 const AIR_SUN_ENERGY := 3.6
 const AIR_EXPOSURE := 1.0
@@ -169,7 +175,7 @@ const AIR_CLOUD_THICKNESS := 4.5
 const AIR_CLOUD_TILE := 300.0
 const AIR_CLOUD_AMOUNT := 0.44
 const AIR_CLOUD_CLEAR := Vector2(0.30, 0.62)
-const AIR_CLOUD_KEEP := 0.65
+const AIR_CLOUD_KEEP := 0.9
 const AIR_CLOUD_DENSITY := 0.6
 ## Detailrauschen: Raumfrequenz (je Welteinheit) und Stärke.
 const AIR_CLOUD_DETAIL := Vector2(0.11, 0.95)
@@ -180,7 +186,7 @@ const AIR_CLOUD_AMBIENT := Vector3(0.17, 0.22, 0.31)
 const AIR_CLOUD_REACH := 520.0
 const AIR_CLOUD_STEPS := 160.0
 const AIR_CLOUD_WIND := Vector2(0.30, 0.11)
-const AIR_CLOUD_SHADOW := 0.6
+const AIR_CLOUD_SHADOW := 0.72
 const AIR_CLOUD_SHADOW_SKY := 0.6
 
 ## Sonnenfarbe × Energie × Stärke: was die Himmelskarte als Streulicht der
