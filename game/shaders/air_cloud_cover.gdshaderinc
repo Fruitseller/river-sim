@@ -11,13 +11,16 @@
 // Land bleibt sichtbar). Körper (air/pass.glsl) und Schatten
 // (sun_bake.gdshaderinc) lesen dieselbe Deckung.
 
+// Ab hier nur „Wolken und offenes Meer" (`RS_SKYSEA=1`: air/pass_skysea.glsl,
+// air/cloud_map_skysea.glsl und der zweite Zweig von air_cloud_lit).
+
 // Windrichtung (Lighting.AIR_CLOUD_WIND, normiert): die Karte ist längs
 // ihrer x-Achse gestreckt (Wolkenstraßen), diese Achse zeigt in den Wind.
 const vec2 AIR_CLOUD_AXIS = vec2(0.93897, 0.34429);
 
 // Abstand zur Kamera (Welteinheiten), ab dem Wolken einblenden: eine
 // Kamera in der Wolkenschicht (Tal-Ansicht) sähe sonst eine Wand aus Watte.
-// Ihr Schatten blendet mit (air/pass.glsl, sun_bake.gdshaderinc): ein
+// Ihr Schatten blendet mit (air/pass_skysea.glsl, sun_bake.gdshaderinc): ein
 // Schatten ohne sichtbare Wolke las sich als schmutziger Fleck.
 const vec2 AIR_CLOUD_NEAR = vec2(18.0, 45.0);
 

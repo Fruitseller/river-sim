@@ -11,7 +11,9 @@ extends Node
 ##    Welt, im selben Pass; ihre Schatten fallen als Sonnenschatten (nicht als
 ##    Albedo-Faktor) auf Land, Wasser und Bäume (sun_bake.gdshaderinc).
 ## Alle Werte stehen in Lighting.gd (`AIR_*`). Nur Darstellung, nichts geht in
-## die Sim zurück. Braucht ein RenderingDevice (Forward+); ohne bleibt es bei
+## die Sim zurück. `RS_SKYSEA=1` (Lighting.skysea) nimmt die Wolken aus
+## „Wolken und offenes Meer" (pass_skysea.glsl, cloud_map_skysea.glsl,
+## Werte `SKYSEA_*`). Braucht ein RenderingDevice (Forward+); ohne bleibt es bei
 ## der Umgebung aus Lighting.make_environment.
 const Lighting = preload("res://scripts/Lighting.gd")
 const AirEffect = preload("res://scripts/AirEffect.gd")
@@ -20,13 +22,17 @@ const SHADER_DIR := "res://shaders/air/"
 const MODEL := "res://shaders/air_model.gdshaderinc"
 const COVER := "res://shaders/air_cloud_cover.gdshaderinc"
 ## Wolkenkarte: Kantenlänge in Texeln und Mip-Stufen; Detailrauschen (3D).
-## Zwei Kanäle je Texel (cloud_map.glsl). Die Karte hat 0,23 Welteinheiten je
-## Texel, das Rauschen 0,07: Quellkuppen und Fransen bleiben auch in der
-## Nähe scharf.
-const MAP_SIZE := 2048
-const MAP_MIPS := 8
-const NOISE_SIZE := 128
-## Floats in `Params` von pass.glsl: mat4 + 14 vec4.
+const MAP_SIZE := 1024
+const MAP_MIPS := 7
+const NOISE_SIZE := 32
+## `RS_SKYSEA=1`: zwei Kanäle je Texel (cloud_map_skysea.glsl), die Karte
+## hat 0,23 Welteinheiten je Texel, das Rauschen 0,07: Quellkuppen und
+## Fransen bleiben auch in der Nähe scharf.
+const SKYSEA_MAP_SIZE := 2048
+const SKYSEA_MAP_MIPS := 8
+const SKYSEA_NOISE_SIZE := 128
+## Floats in `Params` von pass.glsl: mat4 + 13 vec4; pass_skysea.glsl liest
+## ein vec4 mehr (`cloud_form`). Der Puffer hat immer die längere Fassung.
 const PARAM_FLOATS := 72
 
 var effect: AirEffect
@@ -37,6 +43,8 @@ var cam: Camera3D
 var world_size := 0.0
 var sea_y := 0.0
 var clouds := true
+## Werte der Wolken (Lighting.air_clouds: E3 oder `RS_SKYSEA=1`).
+var cloud := {}
 
 var _rd: RenderingDevice
 var _rids: Array[RID] = []
@@ -63,18 +71,25 @@ func setup(env: WorldEnvironment, p_cam: Camera3D, terrain_mat: ShaderMaterial,
 	world_size = p_world_size
 	sea_y = p_sea_y
 	clouds = Lighting.profile(quality)["clouds"]
+	cloud = Lighting.air_clouds()
+	var v2: bool = cloud["v2"]
+	var suffix := "_skysea" if v2 else ""
+	var map_size := SKYSEA_MAP_SIZE if v2 else MAP_SIZE
+	var map_mips := SKYSEA_MAP_MIPS if v2 else MAP_MIPS
+	var noise_size := SKYSEA_NOISE_SIZE if v2 else NOISE_SIZE
+	var format := RenderingDevice.DATA_FORMAT_R8G8_UNORM if v2 else RenderingDevice.DATA_FORMAT_R8_UNORM
 	var model := FileAccess.get_file_as_string(MODEL) + "\n" + FileAccess.get_file_as_string(COVER)
-	var pass_shader := _compile("pass", model)
-	var map_shader := _compile("cloud_map", "")
-	var noise_shader := _compile("cloud_map", "#define VOLUME\n")
-	var mip_shader := _compile("mip", "")
+	var pass_shader := _compile("pass" + suffix, model)
+	var map_shader := _compile("cloud_map" + suffix, "")
+	var noise_shader := _compile("cloud_map" + suffix, "#define VOLUME\n")
+	var mip_shader := _compile("mip", "#define MAP_FORMAT %s\n" % ("rg8" if v2 else "r8"))
 	if not (pass_shader.is_valid() and map_shader.is_valid() and noise_shader.is_valid()
 			and mip_shader.is_valid()):
 		return false
-	_map = _texture(RenderingDevice.TEXTURE_TYPE_2D, MAP_SIZE, 1, MAP_MIPS)
-	for mip in MAP_MIPS:
+	_map = _texture(RenderingDevice.TEXTURE_TYPE_2D, map_size, 1, map_mips, format)
+	for mip in map_mips:
 		_map_views.append(_keep(_rd.texture_create_shared_from_slice(RDTextureView.new(), _map, 0, mip, 1)))
-	_noise = _texture(RenderingDevice.TEXTURE_TYPE_3D, NOISE_SIZE, NOISE_SIZE, 1)
+	_noise = _texture(RenderingDevice.TEXTURE_TYPE_3D, noise_size, noise_size, 1, format)
 	var linear := _sampler(false, false)
 	var repeat := _sampler(true, true)
 	var nearest_state := RDSamplerState.new()
@@ -82,7 +97,8 @@ func setup(env: WorldEnvironment, p_cam: Camera3D, terrain_mat: ShaderMaterial,
 	RenderingServer.call_on_render_thread(_generate.bind(
 		_keep(_rd.compute_pipeline_create(map_shader)), map_shader,
 		_keep(_rd.compute_pipeline_create(noise_shader)), noise_shader,
-		_keep(_rd.compute_pipeline_create(mip_shader)), mip_shader, linear))
+		_keep(_rd.compute_pipeline_create(mip_shader)), mip_shader, linear, map_size, map_mips,
+		noise_size))
 	_map_tex = Texture2DRD.new()
 	_map_tex.texture_rd_rid = _map
 
@@ -102,14 +118,15 @@ func setup(env: WorldEnvironment, p_cam: Camera3D, terrain_mat: ShaderMaterial,
 	var to_sun := Lighting.sun_direction()
 	for mat in mats:
 		mat.set_shader_parameter("air_clouds", clouds)
+		mat.set_shader_parameter("air_cloud_v2", v2)
 		mat.set_shader_parameter("air_cloud_map", _map_tex)
 		mat.set_shader_parameter("air_cloud_alt", Vector4(sea_y + Lighting.AIR_CLOUD_BASE,
-			Lighting.AIR_CLOUD_THICKNESS, Lighting.AIR_CLOUD_TILE, Lighting.AIR_CLOUD_AMOUNT))
+			cloud["thickness"], cloud["tile"], cloud["amount"]))
 		mat.set_shader_parameter("air_cloud_shape", Vector4(Lighting.AIR_CLOUD_CLEAR.x * world_size,
-			Lighting.AIR_CLOUD_CLEAR.y * world_size, Lighting.AIR_CLOUD_KEEP, Lighting.cloud_form().w))
+			Lighting.AIR_CLOUD_CLEAR.y * world_size, cloud["keep"], cloud["shadow"]))
 		mat.set_shader_parameter("air_cloud_sun_shift", Vector2(to_sun.x, to_sun.z) / to_sun.y)
 		mat.set_shader_parameter("air_cloud_drift", Vector2.ZERO)
-		mat.set_shader_parameter("air_cloud_sky", Lighting.AIR_CLOUD_SHADOW_SKY)
+		mat.set_shader_parameter("air_cloud_sky", cloud["shadow_sky"])
 	return true
 
 ## Das Gelände hat sich geändert (wie SunBake.mark_dirty).
@@ -139,7 +156,8 @@ func advance(u_time: float) -> void:
 	var f: Vector3 = Lighting.AIR_FILL
 	var cs: Vector3 = Lighting.AIR_CLOUD_SUN
 	var ca: Vector3 = Lighting.AIR_CLOUD_AMBIENT
-	var cf: Vector4 = Lighting.cloud_form()
+	var detail: Vector2 = cloud["detail"]
+	var cf: Vector4 = cloud["form"]
 	effect.set_frame(PackedFloat32Array([
 		to_sun.x, to_sun.y, to_sun.z, 1.0 if shadow.is_valid() else 0.0,
 		r.x, r.y, r.z, Lighting.AIR_RAYLEIGH_HEIGHT,
@@ -148,23 +166,23 @@ func advance(u_time: float) -> void:
 		f.x, f.y, f.z, sea_y,
 		cam.far * Lighting.AIR_FAR_FADE.x, cam.far * Lighting.AIR_FAR_FADE.y, world_size,
 			float(Lighting._look("air_shaft_taps", Lighting.AIR_SHAFT_TAPS)),
-		sea_y + Lighting.AIR_CLOUD_BASE, Lighting.AIR_CLOUD_THICKNESS, Lighting.AIR_CLOUD_TILE,
-			Lighting.AIR_CLOUD_AMOUNT,
+		sea_y + Lighting.AIR_CLOUD_BASE, cloud["thickness"], cloud["tile"], cloud["amount"],
 		Lighting.AIR_CLOUD_CLEAR.x * world_size, Lighting.AIR_CLOUD_CLEAR.y * world_size,
-			Lighting.AIR_CLOUD_KEEP, float(Lighting._look("air_cloud_density", Lighting.AIR_CLOUD_DENSITY)),
-		drift.x, drift.y, Lighting.AIR_CLOUD_DETAIL, 0.0,
+			cloud["keep"], cloud["density"],
+		drift.x, drift.y, detail.x, detail.y,
 		cs.x, cs.y, cs.z, Lighting.AIR_CLOUD_REACH,
-		ca.x, ca.y, ca.z, Lighting.AIR_CLOUD_STEPS if clouds else 0.0,
+		ca.x, ca.y, ca.z, cloud["steps"] if clouds else 0.0,
 		cf.x, cf.y, cf.z, cf.w,
 	]), cam.near, cam.far, shadow)
 
 ## Render-Thread, einmal: Wolkenkarte samt Mips und Detailrauschen.
 func _generate(map_pipeline: RID, map_shader: RID, noise_pipeline: RID, noise_shader: RID,
-		mip_pipeline: RID, mip_shader: RID, linear: RID) -> void:
+		mip_pipeline: RID, mip_shader: RID, linear: RID, map_size: int, map_mips: int,
+		noise_size: int) -> void:
 	_dispatch(map_pipeline, _rd.uniform_set_create([_image(0, _map_views[0])], map_shader, 0),
-		Vector3i(MAP_SIZE, MAP_SIZE, 1))
-	for mip in range(1, MAP_MIPS):
-		var size := MAP_SIZE >> mip
+		Vector3i(map_size, map_size, 1))
+	for mip in range(1, map_mips):
+		var size := map_size >> mip
 		var src := RDUniform.new()
 		src.uniform_type = RenderingDevice.UNIFORM_TYPE_SAMPLER_WITH_TEXTURE
 		src.binding = 0
@@ -173,7 +191,7 @@ func _generate(map_pipeline: RID, map_shader: RID, noise_pipeline: RID, noise_sh
 		_dispatch(mip_pipeline, _rd.uniform_set_create([src, _image(1, _map_views[mip])], mip_shader, 0),
 			Vector3i(size, size, 1))
 	_dispatch(noise_pipeline, _rd.uniform_set_create([_image(0, _noise)], noise_shader, 0),
-		Vector3i(NOISE_SIZE, NOISE_SIZE, NOISE_SIZE))
+		Vector3i(noise_size, noise_size, noise_size))
 
 func _dispatch(pipeline: RID, uniform_set: RID, size: Vector3i) -> void:
 	var pc := PackedFloat32Array([size.x, size.y, size.z, 0.0]).to_byte_array()
@@ -195,10 +213,10 @@ func _compile(file: String, prefix: String) -> RID:
 		return RID()
 	return _keep(_rd.shader_create_from_spirv(spirv))
 
-func _texture(type: int, size: int, depth: int, mips: int) -> RID:
+func _texture(type: int, size: int, depth: int, mips: int, format: int) -> RID:
 	var fmt := RDTextureFormat.new()
 	fmt.texture_type = type
-	fmt.format = RenderingDevice.DATA_FORMAT_R8G8_UNORM
+	fmt.format = format
 	fmt.width = size
 	fmt.height = size
 	fmt.depth = depth

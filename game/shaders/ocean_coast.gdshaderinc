@@ -37,8 +37,12 @@ const vec3 BED_ROCK = vec3(0.20, 0.19, 0.17);
 const vec3 BED_MUD = vec3(0.075, 0.085, 0.060);
 const vec3 FOAM_COLOR = vec3(0.92, 0.94, 0.94);
 
-// Debug-Ansicht (RS_COAST_DEBUG): 1 Abstand, 2 Brechen, 3 Schaum, 4 Tiefe.
+// Debug-Ansicht (RS_COAST_DEBUG): 1 Abstand, 2 Brechen, 3 Schaum, 4 Tiefe,
+// 7 offenes Meer (R Wind, G Slick, B Schaumkronen).
+// Offenes Meer aus „Wolken und offenes Meer" (#341, `RS_SKYSEA=1`, Main.gd);
+// aus rechnet die See wie E3.
 uniform int coast_debug = 0;
+uniform bool sea_open_enabled = false;
 
 struct OceanDerivs {
 	float d;      // Abstand zur Küste (Welteinheiten)
@@ -343,7 +347,7 @@ OceanSurface ocean_coast(vec2 p, float h_shelf, float footprint, OceanDerivs od,
 
 	// --- Windsee ------------------------------------------------------------
 	// Offene See jenseits der Brandung: Windfeld statt gleichmäßiger Böen.
-	float open_w = smoothstep(2.5, 6.0, d);
+	float open_w = sea_open_enabled ? smoothstep(2.5, 6.0, d) : 0.0;
 	OpenSea sea;
 	sea.amp = 1.0;
 	sea.slick = 0.0;
