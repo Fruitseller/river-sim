@@ -113,8 +113,13 @@ const CLOUD_BODY_SELF_SHADOW_GAIN := 2.5
 ## aus). Sie ersetzt Himmel, Umgebungslicht, Nebel und Wolken (scripts/Air.gd);
 ## ohne den Schalter gilt alles darüber unverändert. Einheiten: 1 Welteinheit
 ## ≈ 100 m.
-static func experiment() -> bool:
-	return OS.get_environment("RS_EXPERIMENT") == "1"
+## Nur wo der Luft-Pass laufen kann: nicht in `performance`, nicht ohne
+## RenderingDevice (gl_compatibility). Sonst bliebe ein Himmel ohne Luft und
+## ohne Wolken. Headless (Vertragstests) hat keinen Renderer und zählt mit.
+static func experiment(quality: String = "balanced") -> bool:
+	if OS.get_environment("RS_EXPERIMENT") != "1" or quality == "performance":
+		return false
+	return RenderingServer.get_rendering_device() != null or DisplayServer.get_name() == "headless"
 
 ## Streuung der Luft je Welteinheit auf Meereshöhe (shaders/air_model.gdshaderinc).
 ## Rayleigh: die Literaturwerte 5,8 / 13,5 / 33,1 · 10⁻⁶ m⁻¹ mal 100 m,
@@ -170,12 +175,14 @@ const AIR_SATURATION := 1.22
 ## Kumulus (shaders/air/pass.glsl): Basis über dem Meer, Dicke der Schicht,
 ## Kachelgröße der Wolkenkarte, Bedeckungsgrad; über der Insel (Radien als
 ## Anteil der Weltgröße, innen/außen) bleibt nur `KEEP` davon.
+## Mit 0,9 verdeckte ein dichtes Feld im Test die halbe Insel; so bleiben
+## über Land einzelne kleine Wolken.
 const AIR_CLOUD_BASE := 9.0
 const AIR_CLOUD_THICKNESS := 4.5
 const AIR_CLOUD_TILE := 300.0
 const AIR_CLOUD_AMOUNT := 0.44
-const AIR_CLOUD_CLEAR := Vector2(0.30, 0.62)
-const AIR_CLOUD_KEEP := 0.9
+const AIR_CLOUD_CLEAR := Vector2(0.40, 0.68)
+const AIR_CLOUD_KEEP := 0.4
 const AIR_CLOUD_DENSITY := 0.6
 ## Detailrauschen: Raumfrequenz (je Welteinheit) und Stärke.
 const AIR_CLOUD_DETAIL := Vector2(0.11, 0.95)
@@ -294,7 +301,7 @@ static func make_environment(quality: String, sea_y: float) -> Environment:
 	e.fog_sky_affect = FOG_SKY_AFFECT
 	e.fog_height = sea_y + VALLEY_FOG_ABOVE_SEA
 	e.fog_height_density = VALLEY_FOG_DENSITY
-	if experiment():
+	if experiment(quality):
 		_apply_experiment(e)
 	return e
 
@@ -308,7 +315,7 @@ static func configure_sun(sun: DirectionalLight3D, quality: String) -> void:
 	sun.basis = Basis.looking_at(-sun_direction(), Vector3.UP)
 	sun.light_color = _look("sun_color", SUN_COLOR)
 	sun.light_energy = _look("sun_energy", SUN_ENERGY)
-	if experiment():
+	if experiment(quality):
 		sun.light_color = AIR_SUN_COLOR
 		sun.light_energy = AIR_SUN_ENERGY
 	sun.shadow_enabled = true
@@ -325,7 +332,7 @@ static func configure_sun(sun: DirectionalLight3D, quality: String) -> void:
 static func apply_clouds(mats: Array[ShaderMaterial], quality: String) -> void:
 	# In der experimentellen Variante fallen die Wolkenschatten als
 	# Sonnenschatten (sun_bake.gdshaderinc), nicht als Albedo-Faktor.
-	var enabled: bool = profile(quality)["clouds"] and not experiment()
+	var enabled: bool = profile(quality)["clouds"] and not experiment(quality)
 	var to_sun := sun_direction()
 	for mat in mats:
 		mat.set_shader_parameter("clouds_enabled", enabled)
@@ -360,7 +367,7 @@ static func make_cloud_bodies(quality: String, world_size: float, hscale: float,
 		grid_n: int) -> Node3D:
 	var root := Node3D.new()
 	root.name = "CloudBodies"
-	root.visible = profile(quality)["clouds"] and not experiment()
+	root.visible = profile(quality)["clouds"] and not experiment(quality)
 	var shader: Shader = load("res://shaders/cloud_body.gdshader")
 	var to_sun := sun_direction()
 	for i in CLOUD_LAYERS:

@@ -57,7 +57,7 @@ func _check(value: bool, message: String) -> void:
 ## Wolkenschatten als Albedo-Faktor und Wolken-Ebenen über dem Kamm: im
 ## Experiment ersetzt sie die Wolkenschicht des Luft-Passes.
 func _old_clouds(quality: String) -> bool:
-	return Lighting.profile(quality)["clouds"] and not Lighting.experiment()
+	return Lighting.profile(quality)["clouds"] and not Lighting.experiment(quality)
 
 func _check_sun() -> void:
 	var to_sun := Lighting.sun_direction()
@@ -74,7 +74,7 @@ func _check_sun() -> void:
 func _check_environment() -> void:
 	var e := Lighting.make_environment("balanced", 10.0)
 	_check(e.tonemap_mode == Environment.TONE_MAPPER_AGX, "Filmisches Tonemapping (AgX)")
-	if Lighting.experiment():
+	if Lighting.experiment("balanced"):
 		# „Licht und Luft" (RS_EXPERIMENT=1): die Luft rechnet der Luft-Pass
 		# (Air.gd), der Himmel dasselbe Modell; Godots Nebel wäre doppelt, und
 		# das Umgebungslicht kommt ganz vom Himmel (die Himmelskarte nimmt es
