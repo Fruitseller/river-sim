@@ -451,6 +451,179 @@ damit der Grund das Türkis trägt. Gegen E3: sipgate 30 GLEICH, Fable 4:11
 Flachwasser-Saum der Referenz). Die Bewerter widersprechen sich; die Küste
 bleibt, wie sie ist.
 
+## Fels als Geometrie (Branch `t3/rock-crag-geometry`, 2026-12-21)
+
+Befund des Art Directors auf E3: Wände sind „riesige glatte Laken, bemalt
+mit Bänken und Blöcken", Gipfel glatte Kegel (Hexenhüte), Grate glatte
+Messerschneiden; keine Pfeiler, Couloirs mit Schatten, Felsköpfe,
+bewachsene Absätze oder Schuttkegel. Nachgereicht (Bewerter E3 gegen E1,
+nah): das Raster aus Bänken und je Bank versetzten Kluftblöcken liest sich
+aus der Nähe als Mauerwerk.
+
+Gemessen, woran es lag:
+
+- **Die Form fehlte in der Verfeinerung, nicht in der Darstellung.** Das
+  Netz liest die feine Fläche bei Dichte 4 auf Mip 0, Steigung und
+  Rinne/Rippe kommen je Pixel aus der Backtextur, der Sonnenschatten
+  (`SunBake`) aus derselben Verschiebung. Aber die Verfeinerung band ihre
+  Abweichung mit der weichen Schranke (tanh, 0,30 WE nach unten, 0,20 nach
+  oben): ein Pfeiler, der 30 m vor der Wand steht, ist bei Gefälle 1,5 schon
+  45 m Höhe, die Schranke drückte ihn platt.
+- **Die Sim-Wände sind flacher, als sie aussehen.** Gefälle der geglätteten
+  Sim-Fläche über Land: p50 0,47, p75 0,90, p90 1,46, p99 2,84. Eine
+  Wandschwelle ab 0,8 ließ die meisten Wände ohne Stufen (jetzt Rampe
+  0,45 bis 1,1, `crag_wall_lo`/`crag_wall_hi`), und die sichtbare
+  Neigung (`world_slope`) lag an Wänden nirgends unter 0,85: keine Fläche,
+  auf der Bewuchs oder Schnee liegen bleibt (Debug-Bild der Neigung).
+
+Umbau: ein eigener Kanal der Verfeinerung, die **Felsform**, vier
+Compute-Pässe in `game/shaders/amplify/` (`RS_CRAGS=0` setzt ihre Stärke auf
+null und zeigt E3, A/B im selben Build):
+
+1. `crag_dir.glsl` (n²): Gefälle und Wölbung der Sim-Fläche.
+2. `crag_noise.glsl` (2n², einmal je Welt): Schwäche des Gesteins aus
+   Hauptklüften (240 m, `GEO_MAJOR`), Pfeilerklüften (90 m) und Bändern.
+3. `crag_lic.glsl` (2n²): Linienintegral der Schwäche entlang der Falllinie
+   (32 Schritte je Richtung): Rinnen laufen die ganze Wand hinab statt als
+   Flecken; dazu „oberhalb liegt Wand" für den Wandfuß.
+4. `crag_form.glsl` (4n² = 2880²): Rinnen und Pfeiler als waagrechter
+   Rückversatz mal Gefälle (harte Pakete tiefer); Stufen je Schichtpaket der
+   gemeinsamen Gesteinsgeometrie, weiche Pakete als Absatz (Neigung dort
+   5 % der Wand, die vorhandene Absatz-Regel des Terrain-Shaders begrünt
+   sie unter der Waldgrenze, darüber bleibt Schnee); Pfeilerblöcke je Paket;
+   Schuttkegel unter Rinnen, Mulden unter Pfeilern; Felsköpfe und Zacken
+   (Voronoi-Kegel mit Scharten) auf konvexen Graten mit steilen Flanken.
+   Jeder Baustein ist für sich nullmittelnd, das Ganze weich gedeckelt
+   (±1,6 WE).
+
+Bindung: `mean.glsl` zählt die Felsform in einen zweiten Kanal des
+Zellmittels, `mean_solve.glsl` glättet beide im selben Fenster,
+`bind.glsl` zieht das Mittel ab und addiert die Form NACH der weichen
+Schranke (linear, Deckel nur als Sicherung), danach Schutzmaske,
+Küstensaum und Wasserspiegel wie bisher. `encode.glsl` nimmt Rinne/Rippe
+aus der Krümmung der Felsform, der Schutt geht in die Karte. Mit Felsform
+entfallen Stufen und Pfeiler-Rückversatz von `rock_geo_form`.
+
+Zwei Fehlversuche auf dem Weg, beide an `tests/amplify.gd` (Mittel über
+freiem Land höchstens 0,003 WE):
+
+- Ein eigenes, doppelt so breites Fenster für das Mittel der Felsform
+  (damit es die Pfeiler nicht abträgt) und rein aufgeschüttete
+  Schuttkegel: 0,0050 WE. Die Kegel lagen am Wandfuß neben der Schutzmaske
+  der Täler, das breite Fenster trug ihr Mittel ins freie Land. Nullmittelnde
+  Bausteine plus das gewöhnliche Fenster: 0,0024 WE, im Bild kein
+  Unterschied (Vergleich Fensterbreite 2,0 gegen 1,0); das eigene Fenster
+  ist entfernt.
+- Der harte Deckel erst in `bind.glsl` schnitt tiefe Rinnen ab; er sitzt
+  jetzt weich vor dem Mittel.
+
+Wandbild (`terrain.gdshader` `rock_wall`, nur mit Felsform, Uniform
+`rock_crags`, das `Main.gd` aus `crag_gain` setzt): gegen das Mauerwerk
+Bänke ungleich mächtig (0,6- bis 3-fach) mit wandernden, unterbrochenen
+Fugen, Klüfte durch ein ganzes Paket (nicht im Verband), Bänke voll nur in
+der Steilstufe eines Pakets, an derselben Stelle wie die Stufe der
+Felsform, sonst halb, auf Rücken und Platten schwach. Die Sim-Höhe dafür
+kommt aus `material_pos` (ohne Dachanhebung), nicht aus einem zweiten
+`hscale`-Produkt (Wächter `testHeightScaleIsTheSameInEveryLayer`).
+
+Zwei Zwischenstände nach dem ersten Urteil von deepseek (s. u.), der die
+neuen Wände „vertikal verschmiert wie Knete" nannte und an E3 die
+„klaren horizontalen Gesteinsschichten" lobte: Rinnen je Paket
+unterschiedlich tief (c5) änderte im Bild nichts und ist verworfen; die
+Bänke außerhalb der Stufen von 0,12 auf 0,55 Sichtbarkeit (c6) bringen
+einen Teil der waagrechten Gliederung zurück, ohne Verband (deepseek über
+opencode, je unvollständig: c4 A 4 / B 1 / gleich 2, c6 A 1 / B 5 /
+gleich 5). c6 ist der Endstand.
+
+Kacheln: die Schürze (`TILE_SKIRT_DEPTH`) von 0,6 auf 0,8 WE; gemessen
+weichen benachbarte Mip-Stufen der Verschiebung an Kachelgrenzen höchstens
+0,36 (0|1) bzw. 0,46 WE (1|2) ab, über zwei Stufen 0,62 WE.
+
+Messung (M4 Max, 3456×2104, `balanced` 0,67, `RS_EXPERIMENT=1`; E3 =
+`RS_CRAGS=0` aus demselben Build bzw. für die Bildzeit die Kopie von
+`defe2d1f`):
+
+Bildzeit, interleaved, `scripts/timelapse-timing.sh`, je 3 Läufe,
+Flusstal-Bühne im Zeitraffer (Stand `1862f159`; c6 ändert nur eine
+Konstante im Shader):
+
+| Stand | Mittel | p95 | p99 | Max | > 33,3 ms |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| E3 | 18,8 ms | 22,1 ms | 25,5 ms | 29,1 ms | 0 |
+| Felsform | 19,5 ms | 23,2 ms | 27,9 ms | 31,1 ms | 0 |
+
+(Median der drei Läufe, Max das größte.)
+
+Die vier Compute-Pässe laufen nur je Gelände-Update mit der übrigen
+Verfeinerung; zusammen mit dem Wandbild im Terrain-Shader steigt die
+Bildzeit um 0,7 ms im Mittel und 1,1 ms p95, im Budget (+5 ms).
+
+Flimmern (`scripts/look/zeitraffer-video.sh`, 20 s, `flimmern.py`,
+Änderung fein Mittel / Anteil > 8/255, dazu das Niveau der Feinstruktur):
+
+| Ansicht | E3 Niveau | E3 fein / > 8/255 | neu Niveau | neu fein / > 8/255 |
+| --- | ---: | ---: | ---: | ---: |
+| Tal | 15,63 | 2,02 / 3,53 % | 16,12 | 2,04 / 3,63 % |
+| Nah | 14,69 | 1,88 / 3,18 % | 14,74 | 1,88 / 3,17 % |
+
+Im Tal steigt die Änderung um 1 %, die Feinstruktur selbst um 3 %: je
+Struktur nicht unruhiger. Die grobe Änderung sinkt leicht (0,67 → 0,65).
+
+Bewerter (`scripts/look/judge.sh`, 10 je Ansicht, A = E3, B = Felsform,
+Aufnahmen `scripts/look/shots.sh`, Bedingungen gleich):
+
+| Stand, Bewerter | Diorama A/B/gleich | Tal A/B/gleich | Nah A/B/gleich |
+| --- | --- | --- | --- |
+| c4, Fable | 0 / 10 / 0 | 0 / 10 / 0 | 0 / 10 / 0 |
+| c4, deepseek über opencode (7 von 30) | 1 / 1 / 1 | 2 / 0 / 1 | 1 / 0 / 0 |
+| c6, Fable | 0 / 10 / 0 | 0 / 10 / 0 | 2 / 8 / 0 |
+| c6, deepseek über opencode (11 von 30) | 0 / 2 / 4 | 1 / 0 / 0 | 0 / 3 / 1 |
+| c6, `sipgate` (direkt, 1536 px) | 0 / 0 / 10 | 0 / 0 / 10 | 0 / 2 / 8 |
+| c6, `sipgate`, Ausschnitt Tal-Wände (Diagnose) | | 4 / 2 / 4 | |
+
+Fable sieht den Sprung in jeder Ansicht („vertikal zerklüfteter Fels mit
+Rinnen und Graten" gegen „gleichmäßig gebänderte Wände"). DeepSeek V4.1
+Flash über `sipgate` (`judge.sh` des Orchestrator-Stands) sieht im ganzen
+Bild keinen Unterschied: der Fels füllt im Tal und
+im Diorama nur das obere Drittel, die Begründungen sprechen fast nur über
+Wasser, Küste und Wald. Im Ausschnitt der Wände (`LOOK_AUSSCHNITT=tal:0.33,0.05,1.0,0.5`)
+zieht er E3 vor, mit derselben Begründung wie deepseek an c4: die neue
+Wand „senkrecht verschmiert wie Knetmasse", E3 „gegliederte Felsbänder".
+Ein klarer Sprung nach DeepSeek ist das nicht. Die Läufe
+über opencode fielen zu zwei Dritteln aus (2048-px-Bilder, „500 ext_proc
+failed"); der direkte Bewerter `sipgate` lieferte alle 30.
+
+Tests: `tests/amplify.gd` und `tests/sun_bake.gd` mit Fenster grün (Mittel
+über freiem Land 0,00244 WE, Schranke 0,003; strenges Zellmittel p99
+0,00244, größte 0,0269 < 0,03), `relief.gd`, `terrain_tiles.gd`,
+`smoke.gd`, `canopy.gd` headless grün, SimCore-Pflichtsuite 746 Tests,
+0 Fehler (85 Mess-Läufe übersprungen). Unter `SimCore/Sources` nichts
+geändert, die Sim bleibt bit-gleich.
+
+Offen:
+
+- Die Himmelskarte (`SkyBake.gd`, 720², nur Sim-Höhe) kennt die Felsform
+  nicht: Couloirs bekommen kein zusätzliches Himmelslicht-Defizit, nur den
+  Sonnenschatten aus `SunBake` und die Krümmung aus der Backtextur.
+- Schuttkegel unter den Rinnen sind im Bild kaum zu sehen (nullmittelnd,
+  auf dem 4-m-Texel flach). Nächster Versuch: die Schutt-Karte im
+  Terrain-Shader heller färben, statt die Kegel höher zu machen.
+- Einige große Monolithwände bleiben aus dem Diorama glatt; Ursache nicht
+  untersucht (Verdacht: weicher Deckel ±1,6 WE bzw. `crag_slope_cap`).
+- Die Form ist auf dem 3,9-m-Texel gerundet; scharfe Kanten unter ~10 m
+  zeichnet nur der Shader.
+- Bewaldete Hänge mit Gefälle 0,45–1,1 bekommen Stufen und Absätze; unter
+  dem Wald fällt das nicht auf, auf Grashängen könnte es zu viel sein.
+- Die Bewerter sind sich uneinig (s. Tabelle): Fable lobt Pfeiler und
+  Rinnen, DeepSeek liest dieselben Rinnen als senkrecht verschmiert und
+  bevorzugt die waagrechte Schichtung von E3. Wahrscheinliche Quelle ist
+  das Linienintegral entlang der Falllinie (`crag_lic.glsl`, 32 Schritte):
+  es zieht jede Schwäche zu einem langen, gleichmäßigen Streifen. Nächster
+  Versuch: Rinnen je Schichtpaket abbrechen und versetzen (kürzeres
+  Integral, Kante an der Stufe), damit sie aussehen wie Kamine zwischen
+  Bänken statt wie Kratzer über die ganze Wand. Nicht mehr gemessen, weil
+  die GPU zum Schluss für den Eigner gesperrt war.
+
 ## Offene Punkte
 
 - Werte der Fluss- und Waldsäule stehen noch als Shader-Konstanten, nicht im
