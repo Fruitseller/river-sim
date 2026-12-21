@@ -104,9 +104,18 @@ const PRESETS := {
 	},
 }
 
+static var _unknown_reported := false
+
 static func current() -> String:
 	var name := OS.get_environment("RS_LOOK")
-	return name if PRESETS.has(name) else DEFAULT
+	if PRESETS.has(name):
+		return name
+	# Ein vertippter Entwurf misst sonst unbemerkt den Standard (A/B-Aufnahmen).
+	if name != "" and not _unknown_reported:
+		_unknown_reported = true
+		push_error("RS_LOOK=%s ist kein Entwurf (%s), es gilt %s" % [
+			name, ", ".join(PackedStringArray(PRESETS.keys())), DEFAULT])
+	return DEFAULT
 
 ## Einzelne Stellwerte über den Entwurf hinaus setzen, für Versuche ohne
 ## Umbau: `RS_LOOK_SET='{"canopy_close": 0.5, "sun_color": [1, 0.8, 0.6]}'`

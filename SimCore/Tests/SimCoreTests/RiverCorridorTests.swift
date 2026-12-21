@@ -87,6 +87,67 @@ final class RiverCorridorTests: XCTestCase {
         XCTAssertEqual(deepest, k / 2, "Spalte k/2 bleibt die tiefste")
     }
 
+    /// #341, Kiesbank: das Gewicht folgt der Krümmung (Halbbreite / Radius,
+    /// `CorridorSections.barWeights`), nicht der auf den Mäandern gesättigten
+    /// Bogenstärke der Sim. Gerade → keine Bank, scharfer Bogen → volle Bank,
+    /// im Scheitel breiter als an den Enden des Bogens.
+    func testBarWeightFollowsCurvature() {
+        typealias Input = CorridorSections.Input
+        let step = 0.5, hw = 2.0
+        func input(_ x: Double, _ z: Double, _ tx: Double, _ tz: Double) -> Input {
+            Input(hw: hw, visible: 1, waterLeft: 1, waterRight: 1, bend: 1, riffle: 0,
+                  x: x, z: z, tx: tx, tz: tz)
+        }
+        let straight = (0..<60).map { input(Double($0) * step, 0, 1, 0) }
+        XCTAssertEqual(CorridorSections.barWeights(straight).max()!, 0, accuracy: 1e-12, "Gerade: keine Bank")
+        // Gerade, Halbkreis mit Radius 6 Zellen (hw/R = 0,33 > barCurvatureHi), Gerade zurück.
+        let r = 6.0, lead = 30
+        var path: [Input] = (0..<lead).map { input(Double($0 - lead) * step, 0, 1, 0) }
+        let arc = Int((Double.pi * r / step).rounded())
+        for k in 0...arc {
+            let phi = Double.pi * Double(k) / Double(arc)
+            path.append(input(r * sin(phi), r - r * cos(phi), cos(phi), sin(phi)))
+        }
+        path += (1...lead).map { input(-Double($0) * step, 2 * r, -1, 0) }
+        let w = CorridorSections.barWeights(path)
+        let apex = lead + arc / 2
+        XCTAssertGreaterThan(w[apex], 0.95, "Scheitel eines scharfen Bogens: volle Bank")
+        XCTAssertLessThan(w[2], 0.05, "Gerade davor: keine Bank")
+        XCTAssertLessThan(w[path.count - 3], 0.05, "Gerade danach: keine Bank")
+        XCTAssertLessThan(w[lead], w[apex] - 0.05, "Bogenanfang schmaler als der Scheitel")
+        XCTAssertLessThan(w[lead + arc], w[apex] - 0.05, "Bogenende schmaler als der Scheitel")
+    }
+
+    /// #341, Kiesbank im Querschnitt: nur am Gleithang; dort liegt die
+    /// Uferlinie weiter innen als am Prallhang (`WaterRender.corridorShoreShare`,
+    /// Gleithang 0,42 gegen Prallhang 0,24), und die Bank verbreitert die
+    /// Böschung um bis zu `barExtraCells` × Gewicht.
+    func testGravelBarOnlyOnTheInnerBank() {
+        let cs = 0.156, hw = 2.0
+        let k = CorridorProfile.columns, top = CorridorProfile.topColumn, sh = CorridorProfile.shoreColumn
+        // bend > 0: Prallhang links (c < 0), Gleithang rechts.
+        func section(barWeight: Double) -> CorridorProfile.Section {
+            CorridorProfile.section(halfWidthCells: hw, visible: 1, waterLeft: 1, waterRight: 1,
+                                    bend: 1, riffle: 0, cellSize: cs, barWeight: barWeight,
+                                    surface: flat(1.5))
+        }
+        let bar = section(barWeight: 1), none = section(barWeight: 0)
+        for c in 0...(k / 2) { XCTAssertEqual(bar.bar[c], 0, "Prallhang und Thalweg ohne Bank (Spalte \(c))") }
+        XCTAssertGreaterThan(bar.bar[k - 1 - sh], 0.99, "Gleithang mit Bank")
+        XCTAssertEqual(none.bar.max()!, 0, "Gewicht 0: keine Bank")
+        XCTAssertEqual(WaterRender.corridorShoreShare(gamma: 1),
+                       WaterRender.corridorShoreFraction + WaterRender.corridorShoreBendShift, accuracy: 1e-12)
+        XCTAssertEqual(WaterRender.corridorShoreShare(gamma: -1),
+                       WaterRender.corridorShoreFraction - WaterRender.corridorShoreInnerShift, accuracy: 1e-12)
+        XCTAssertLessThan(bar.offsets[k - 1 - sh], -bar.offsets[sh] - 0.5 * hw * WaterRender.corridorShoreInnerShift,
+                          "Uferlinie am Gleithang weiter innen als am Prallhang")
+        XCTAssertEqual(bar.offsets[top], none.offsets[top], accuracy: 1e-12, "Prallhang: Kante ohne Bank")
+        // Höchstens `barExtraCells`, gedeckelt an der Reichweite (`maxReachCells`).
+        let widen = bar.offsets[k - 1 - top] - none.offsets[k - 1 - top]
+        XCTAssertGreaterThan(widen, 0.25 * CorridorProfile.barExtraCells, "Gleithang: Bank verbreitert die Böschung")
+        XCTAssertLessThanOrEqual(widen, CorridorProfile.barExtraCells + 1e-9)
+    }
+
     /// Liegt das Gelände am Ufer UNTER dem Wasser (Damm, Querneigung), hebt
     /// sich die Uferkante über den Wasserspiegel: Wasser steht nie über dem Ufer.
     func testWaterNeverAboveTheBankInSection() {
