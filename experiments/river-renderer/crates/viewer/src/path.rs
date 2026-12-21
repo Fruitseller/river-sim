@@ -453,7 +453,13 @@ pub fn run(args: &Args) -> anyhow::Result<()> {
         fahrt.frames.len()
     );
     let mut video = match &mp4 {
-        Some(f) => Some(Mp4::start(f, size, fahrt.fps, args.num("mp4-width", CLIP_WIDTH.min(size[0]) & !1)?, args.num("crf", 23)?)?),
+        Some(f) => Some(Mp4::start(
+            f,
+            size,
+            fahrt.fps,
+            args.num("mp4-width", CLIP_WIDTH.min(size[0]) & !1)?,
+            args.num("crf", 23)?,
+        )?),
         None => None,
     };
     let dt = 1.0 / fahrt.fps as f32;

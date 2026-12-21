@@ -215,7 +215,8 @@ pub fn heavy() -> anyhow::Result<Guard> {
 pub fn run(command: &[String]) -> anyhow::Result<()> {
     let (exe, args) = command.split_first().context("Aufruf: rr locked <befehl…>")?;
     let guard = heavy()?;
-    let status = std::process::Command::new(exe).args(args).status().with_context(|| format!("{exe} nicht startbar"))?;
+    let status =
+        std::process::Command::new(exe).args(args).status().with_context(|| format!("{exe} nicht startbar"))?;
     drop(guard);
     std::process::exit(status.code().unwrap_or(1))
 }

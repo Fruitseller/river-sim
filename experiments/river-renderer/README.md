@@ -107,6 +107,12 @@ einen Rechner:
   (`RR_GATE=`), dann laufen die Befehle direkt. Ende 75 heißt „jetzt nicht"; mit `RR_RESUME=1` später erneut gestartet, rechnen
   `shots.sh` und `motion.sh` nur, was noch fehlt. Eigene `cargo`-, `rr`-, `rc`- und
   `ffmpeg`-Aufrufe gehen denselben Weg: `. scripts/gate.sh; heavy <GiB> <befehl …>`.
+- **`rr` direkt:** Jeder rendernde Befehl außer `view` startet sich selbst durch die
+  Schleuse neu (`RR_GATE`, sonst die neben dem Export) und gibt deren Exit-Code zurück.
+  Ohne Schleuse, etwa im frischen Klon, gilt nur die Sperre `/tmp/rr-schwer.lock` und die
+  Akkugrenze (`RR_MIN_BATT`, 25 %). Fremdes, etwa Godot, startet `rr locked <befehl…>`;
+  `rr foreign` zählt Renderer, die laufen statt zu warten. `bench-ab.sh` geht je Block von
+  rund zwei Minuten durch die Schleuse und setzt beim nächsten Aufruf fort.
 - **Sparsam schreiben:** Volle PNG gibt es nur von den drei Abnahmekameras, alles andere
   ist JPG (`RR_PNG=1` für volle PNG). Zwischenprodukte liegen in einem Temp-Ordner, der mit
   dem Skript verschwindet. `export.sh` ersetzt einen Export erst, wenn der neue geprüft ist.
@@ -440,17 +446,6 @@ jeder 8×8-Block seine Verschiebung im Bild selbst. Was als Bewegung erklärbar
 ist, zählt nicht; `je Detail` teilt durch die Feinstruktur, damit Unschärfe
 nicht gewinnt; `sprung%` sind Blöcke, deren Helligkeit springt. `rr flicker`
 bleibt das genauere Maß für `rr` allein.
-
-**Schwere Jobs** (Rendern, Godot, ffmpeg, Build) laufen auf dem Mac nur durch die
-Schleuse `exports/_abgabe/schwer.sh <befehl…>`: EIN Job zur Zeit über alle Agenten, nur
-mit Freigabe, Netzteil, ab 25 % Akku und mit genug Platz. Unter Dauerlast entlädt sich
-der Akku trotz Netzteil, bei leerem Akku sind Messungen wertlos. Wer `rr` direkt
-startet, landet auch dort: `rr` startet sich durch die Schleuse neben dem Export neu
-(`RR_WER=<name>` reicht durch, Exit 75 = „jetzt nicht“). Ohne Schleuse, etwa im
-frischen Klon, gilt nur die Sperre `/tmp/rr-schwer.lock` und die Akkugrenze. Fremdes
-startet `rr locked <befehl…>`. `rr foreign` zählt
-Renderer, die laufen statt zu warten. `bench-ab.sh` geht je Block von rund zwei Minuten
-durch die Schleuse und setzt nach „jetzt nicht“ beim nächsten Aufruf fort.
 
 ## Kameratreue (gemessen 2026-12-21)
 
