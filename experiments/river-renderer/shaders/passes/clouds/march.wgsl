@@ -20,7 +20,20 @@ struct Layer {
 // Was von unten in die Wolke scheint: Abstrahlung der Insel, sonst das Meer.
 fn ground_glow(xz: vec2<f32>) -> vec3<f32> {
     let sea = vec3<f32>(0.03, 0.05, 0.07) * sky_irradiance(vec3<f32>(0.0, 1.0, 0.0)) + 0.06 * sky_average();
-    return mix(sea, rad_at(sim_uv(xz), 6.0).rgb, light_field_weight(xz));
+    // Die Unterseite sieht einen Kreis so weit wie ihre Höhe: gröbste Stufen.
+    return mix(sea, rad_at(sim_uv(xz), 7.5).rgb, light_field_weight(xz));
+}
+
+// Außennormale der Wolkenoberfläche samt Quellkuppen.
+fn cloud_normal(p: vec3<f32>, e: f32) -> vec3<f32> {
+    let k = vec2<f32>(1.0, -1.0);
+    let a = p + k.xyy * e;
+    let b = p + k.yyx * e;
+    let c = p + k.yxy * e;
+    let d = p + k.xxx * e;
+    let g = k.xyy * cloud_inside(a, cloud_distance(a), 0.0) + k.yyx * cloud_inside(b, cloud_distance(b), 0.0)
+        + k.yxy * cloud_inside(c, cloud_distance(c), 0.0) + k.xxx * cloud_inside(d, cloud_distance(d), 0.0);
+    return -normalize(g + vec3<f32>(1e-5));
 }
 
 fn cumulus(origin: vec3<f32>, dir: vec3<f32>, limit: f32, offset: f32) -> Layer {
@@ -44,17 +57,18 @@ fn cumulus(origin: vec3<f32>, dir: vec3<f32>, limit: f32, offset: f32) -> Layer 
     let mu = dot(dir, frame.sun_dir.xyz);
     let sigma = sw(SW_CLOUD_DENSITY);
     let sun = sun_light(base + 3.0) * PI;
-    let sky = sky_average();
     var t = enter;
     var seen = 0.0;
     var weight = 0.0;
     var solid = false;
+    var n = vec3<f32>(0.0, 1.0, 0.0);
     for (var k = 0; k < 200 && t < leave; k++) {
         let p = origin + dir * t;
         let fine_step = max(0.1, 1.3 * pixel * t);
         let d = cloud_distance(p);
         if (d > CLOUD_DETAIL + 0.3) {
-            t += max(d - CLOUD_DETAIL, fine_step);
+            // Schrumpfen und Wachsen stören den Abstand: nicht die volle Strecke.
+            t += max(0.8 * (d - CLOUD_DETAIL), fine_step);
             solid = false;
             continue;
         }
@@ -82,6 +96,7 @@ fn cumulus(origin: vec3<f32>, dir: vec3<f32>, limit: f32, offset: f32) -> Layer 
             }
             solid = true;
             at += 0.25 * fine_step;
+            n = cloud_normal(origin + dir * at, max(0.22, 1.5 * fine_step));
         }
         let q = origin + dir * at;
         let dq = cloud_distance(q);
@@ -101,17 +116,22 @@ fn cumulus(origin: vec3<f32>, dir: vec3<f32>, limit: f32, offset: f32) -> Layer 
         }
         let depth = near * sigma + cloud_sun_depth(q + s * (reach + 0.5));
         let h = clamp((q.y - base) / CLOUD_THICK, 0.0, 1.0);
-        // Himmel von oben (tief im Inneren weniger), Boden von unten.
-        let open = exp(-0.55 * max(-dq, 0.0));
-        let above = sky * (0.3 + 0.7 * smoothstep(0.0, 0.5, h)) * mix(0.3, 1.0, open);
-        let below = ground_glow(q.xz) * exp(-2.5 * h * CLOUD_THICK / 4.0) * 1.0;
+        // Himmel und Boden nach der Normale der Kuppe, in Kerben weniger. Über der
+        // Insel ersetzt ihr Schein von unten das Meer.
+        let open = mix(0.4, 1.0, exp(-0.7 * max(-dq, 0.0)));
+        let down = clamp(0.5 - 0.5 * n.y, 0.0, 1.0);
+        let glow = ground_glow(q.xz) * down * light_field_weight(q.xz);
+        let around = (sky_irradiance(n) + glow) * open * 0.8;
         // Puder: dünne Ränder streuen das Licht nur einmal und wirken dunkler,
         // außer man blickt zur Sonne.
-        let powder = mix(1.0 - 0.6 * exp(-2.2 * (near * sigma + density)), 1.0, smoothstep(-0.2, 0.9, mu));
-        // Zwischen den Kuppen liegt die Oberfläche tief in der groben Form: dort
-        // kommt weniger Licht an, auch wenn die Sonne im Rücken steht.
-        let crevice = mix(0.52, 1.0, smoothstep(-1.5, 0.25, dq));
-        let source = sun * scatter_sun(depth, mu) * powder * crevice * sw(SW_CLOUD_LIGHT) + above * crevice + below;
+        let powder = mix(1.0 - 0.55 * exp(-2.2 * (near * sigma + density)), 1.0, smoothstep(-0.2, 0.9, mu));
+        // Mehrfach gestreutes Licht folgt dem Fluss durch die Oberfläche: der
+        // Sonne zugewandte Kuppen hell, streifend getroffene grau. In den
+        // Kerben zwischen ihnen kommt weniger an.
+        let flux = mix(0.3, 1.3, smoothstep(-0.3, 0.95, dot(n, s)));
+        let crevice = mix(0.45, 1.0, smoothstep(-1.4, 0.1, dq));
+        let light = scatter_sun(depth, mu, flux * crevice) * powder * sw(SW_CLOUD_LIGHT);
+        let source = sun * light + around;
         let through = exp(-density * sigma * dt);
         let w = out.transmit * (1.0 - through);
         out.light += source * w;
@@ -169,7 +189,7 @@ fn banks(origin: vec3<f32>, dir: vec3<f32>, limit: f32, offset: f32) -> Layer {
             // Selbstschatten grob, dazu Berge und Kumuli.
             let shade = (bank_density(q + s * 0.4, false) * 0.8 + bank_density(q + s * 1.2, false) * 1.2);
             let v = sun_visibility_lod(q, 2.0) * cloud_sun_transmit(q);
-            let source = sun_light(q.y) * PI * v * scatter_sun(shade, mu) * sw(SW_CLOUD_LIGHT) * 0.75 + sky * 0.7
+            let source = sun_light(q.y) * PI * v * scatter_sun(shade, mu, 1.0) * sw(SW_CLOUD_LIGHT) * 0.75 + sky * 0.7
                 + ground_glow(q.xz) * 0.4;
             let through = exp(-density * dt);
             let w = out.transmit * (1.0 - through);

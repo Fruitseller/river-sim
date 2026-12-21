@@ -59,7 +59,7 @@ fn clouds(p: vec3<f32>, cells: i32, chance: f32, r0: f32, r1: f32, puffs: i32, s
             best = min(best, far);
             continue;
         }
-        let height = min(radius * mix(0.55, 1.0, b.z), THICK - 1.6);
+        let height = min(radius * mix(0.8, 1.35, b.y), THICK - 1.6);
         // Kern: hält die Wolke zusammen, auch wenn sie über der Insel schrumpft.
         let core = vec3<f32>(0.62 * radius, 0.5 * height, 0.62 * radius);
         let k0 = length((q - vec3<f32>(0.0, 0.3 * height, 0.0)) / core);
@@ -98,15 +98,16 @@ fn worley(x: vec3<f32>, period: vec3<i32>) -> f32 {
 fn cs_main(@builtin(global_invocation_id) id: vec3<u32>) {
     let size = vec3<f32>(textureDimensions(shape_out));
     let p = vec3<f32>((f32(id.x) + 0.5) / size.x * TILE, f32(id.z) / (size.z - 1.0) * THICK, (f32(id.y) + 0.5) / size.y * TILE);
-    var d = clouds(p, 6, 0.42, 13.0, 25.0, 40, 1);
-    d = smin(d, clouds(p, 13, 0.30, 5.0, 10.0, 22, 2), 0.8);
-    d = min(d, clouds(p, 30, 0.22, 1.6, 3.6, 9, 3));
+    // Schönwetter-Kumuli: 1–2,5 km breit und fast so hoch wie breit.
+    var d = clouds(p, 9, 0.40, 6.5, 12.5, 44, 1);
+    d = smin(d, clouds(p, 17, 0.36, 3.2, 6.5, 26, 2), 0.6);
+    d = min(d, clouds(p, 37, 0.24, 1.0, 2.4, 9, 3));
     if (d < 3.0) {
         // Quellkuppen: 5,3 und 2,7 Einheiten, an der Basis schwächer.
         let up = smoothstep(0.0, 2.5, p.y);
         let n0 = worley(p / 5.3333, vec3<i32>(72, 1000, 72));
         let n1 = worley(p / 2.6667, vec3<i32>(144, 1000, 144));
-        d -= ((n0 - 0.5) * 2.0 + (n1 - 0.5) * 1.0) * mix(0.35, 1.0, up);
+        d -= ((n0 - 0.5) * 1.8 + (n1 - 0.5) * 0.9) * mix(0.25, 1.0, up);
     }
     // Flache Basis, leicht gewellt.
     d = max(d, 0.35 - p.y);

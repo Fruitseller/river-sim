@@ -1,8 +1,13 @@
-// Wo Hangwolken entstehen: der Westwind der Simulation (+x) hebt feuchte Luft an den
-// Hängen, sie kondensiert auf der Luvseite, treibt über den Kamm und
-// verdunstet im Absinken (Föhn). Je Texel wird stromauf summiert, was der
-// Anstieg dort hergab. Einmal je Weltstand.
-#import "common/surface.wgsl"
+// Wo Wolken entstehen, einmal je Weltstand und Sonnenstand:
+// r, g, b  Hangwolken: der Westwind der Simulation (+x) hebt feuchte Luft an den
+//          Hängen, sie kondensiert im Luv, treibt über den Kamm und verdunstet im
+//          Absinken (Föhn). Kondensat, Wolkenniveau, Feuchte.
+// a        Kumuli: um wie viel sie schrumpfen (> 0) oder wachsen (< 0). Sie
+//          leben von Warmluft, die über besonnten Hängen aufsteigt und mit dem
+//          Wind ins Lee treibt; über kühlem Tiefland und in dem Ring absinkender
+//          Luft um die Insel lösen sie sich auf. Gipfel, die bis ans
+//          Kondensationsniveau reichen, stehen frei.
+#import "common/clouds.wgsl"
 
 @group(3) @binding(0) var bank_out: texture_storage_2d<rgba16float, write>;
 @group(3) @binding(1) var rain: texture_2d<f32>;    // Feuchte 0,18…1 (sim_rain)
@@ -16,6 +21,42 @@ fn moisture(uv: vec2<f32>) -> f32 {
         }
     }
     return sum / 21.0;
+}
+
+// Anteil Land um xz (0…1), grob.
+fn land_at(xz: vec2<f32>, lod: f32) -> f32 {
+    return smoothstep(-0.2, 0.6, surface_height_lod(xz, lod) - frame.grid.w);
+}
+
+// Warmluft an xz: Einstrahlung auf die Hänge stromauf, dazu der Vorsprung hoher
+// Heizflächen gegenüber der Luft ihrer Höhe.
+fn thermal(xz: vec2<f32>) -> f32 {
+    var sum = 0.0;
+    var weight = 0.0;
+    for (var j = -2; j <= 2; j++) {
+        for (var i = 0; i < 7; i++) {
+            // 1 bis 13 Einheiten stromauf, seitlich ein Fächer.
+            let s = 1.0 + 2.0 * f32(i);
+            let q = xz - vec2<f32>(s, f32(j) * (1.2 + 0.25 * s) + 0.22 * s);
+            let w = exp(-s / 7.0) * exp(-0.25 * f32(j * j));
+            let n = surface_normal_lod(q, 5.0);
+            let sun = max(dot(n, frame.sun_dir.xyz), 0.0) * sun_heated(q);
+            let ridge = surface_height_lod(q, 6.0) - surface_height_lod(q, 8.0);
+            sum += w * land_at(q, 5.0) * (sun + 0.09 * ridge);
+            weight += w;
+        }
+    }
+    // Relativ zur ebenen Fläche: der Sonnenstand allein macht keine Wolken.
+    return sum / weight / max(frame.sun_dir.y, 0.15);
+}
+
+// Bergschatten heizt nicht.
+fn sun_heated(xz: vec2<f32>) -> f32 {
+    let y = surface_height_lod(xz, 5.0) + 0.3;
+    let rel = xz - light_info.sun_map.xy;
+    let p = vec2<f32>(dot(rel, light_info.sun_axes.xy), dot(rel, light_info.sun_axes.zw));
+    let h = textureSampleLevel(field_sun_h, samp_linear, p * light_info.sun_map.z + 0.5, 4.0);
+    return smoothstep(-0.8, 0.8, y - h.y);
 }
 
 @compute @workgroup_size(8, 8)
@@ -35,8 +76,16 @@ fn cs_main(@builtin(global_invocation_id) id: vec3<u32>) {
         water += (max(rise, 0.0) * m * 0.55 - max(-rise, 0.0) * 0.5) * exp(-s / 6.0);
     }
     let m = moisture(uv);
-    let ground = surface_height_lod(xz, 5.0);
     // Kondensationsniveau: feuchte Luft kondensiert tiefer.
     let level = frame.grid.w + mix(8.5, 4.2, m);
-    textureStore(bank_out, id.xy, vec4<f32>(smoothstep(0.15, 1.6, water), level, m, ground));
+
+    // Kumuli: +1 löst mittlere Wolken auf, −1 lässt sie wachsen.
+    let heat = smoothstep(0.55, 1.15, thermal(xz));
+    let near_land = land_at(xz, 8.0);
+    var shrink = mix(0.25, mix(0.7, -0.9, heat), near_land);
+    // Freie Gipfel: der Grund in Reichweite der Basis, etwas breiter als der Berg.
+    let summit = max(surface_height_lod(xz, 5.0), max(surface_height_lod(xz - vec2<f32>(1.6, 0.0), 6.0),
+        surface_height_lod(xz + vec2<f32>(1.6, 0.0), 6.0)));
+    shrink += 3.5 * smoothstep(cloud_base() - 3.0, cloud_base() - 0.4, summit);
+    textureStore(bank_out, id.xy, vec4<f32>(smoothstep(0.15, 1.6, water), level, m, shrink));
 }

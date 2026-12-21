@@ -56,13 +56,6 @@ fn exposure() -> f32 {
     return sw(SW_EXPOSURE) * 0.18 / meter * pow(meter / 0.62, 1.0 - sw(SW_EXPOSURE_ADAPT));
 }
 
-// Weißabgleich der Kamera: + warm, − kühl (je Einheit ein Drittel Blende
-// zwischen Rot und Blau), Grün bleibt.
-fn white_balance() -> vec3<f32> {
-    let w = sw(SW_WHITE_BALANCE) / 6.0;
-    return vec3<f32>(exp2(w), 1.0, exp2(-w));
-}
-
 // Rauschen von ±½ Stufe der 8-Bit-Ausgabe (im sRGB-Raum, je Kanal versetzt):
 // ohne es zeigen Himmel und Dunst Stufen.
 fn dither(c: vec3<f32>, pix: vec2<f32>) -> vec3<f32> {
@@ -81,7 +74,7 @@ fn fs_main(in: FullscreenOut) -> @location(0) vec4<f32> {
     if (sw_on(SW_DEBUG_VIEW)) {
         return vec4<f32>(c, 1.0);
     }
-    c *= exposure() * white_balance();
+    c *= exposure() * light_globals.balance.rgb;
     switch (u32(sw(SW_TONEMAP))) {
         case 0u: {}
         case 1u: { c = agx(c, sw(SW_AGX_CONTRAST), sw(SW_AGX_SATURATION)); }

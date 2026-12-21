@@ -18,6 +18,7 @@ struct LightInfo {
 struct LightGlobals {
     sky_sh: array<vec4<f32>, 3>,  // freier Himmel (samt Meer unten), SH L1 je Farbkanal
     meter: vec4<f32>,             // x Belichtungsmesser: Leuchtdichte einer Graukarte
+    balance: vec4<f32>,           // rgb Weißabgleich der Kamera
 }
 
 @group(4) @binding(0) var<uniform> light_info: LightInfo;

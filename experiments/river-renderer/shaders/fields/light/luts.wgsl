@@ -139,6 +139,20 @@ fn cs_table(@builtin(workgroup_id) id: vec3<u32>) {
     }
 }
 
+// Lineares sRGB eines Schwarzen Körpers von `k` Kelvin, Grün = 1
+// (Kim u. a. 2002, 4000–25000 K, darunter ihr zweiter Ast).
+fn planck_rgb(k: f32) -> vec3<f32> {
+    let i = 1000.0 / clamp(k, 1700.0, 25000.0);
+    let x = select(-3.0258469 * i * i * i + 2.1070379 * i * i + 0.2226347 * i + 0.24039,
+        -0.2661239 * i * i * i - 0.2343589 * i * i + 0.8776956 * i + 0.17991, k < 4000.0);
+    let y = select(3.081758 * x * x * x - 5.8733867 * x * x + 3.75112997 * x - 0.37001483,
+        -0.9549476 * x * x * x - 1.37418593 * x * x + 2.09137015 * x - 0.16748867, k < 4000.0);
+    let xyz = vec3<f32>(x / y, 1.0, (1.0 - x - y) / y);
+    let c = vec3<f32>(dot(xyz, vec3<f32>(3.2406, -1.5372, -0.4986)), dot(xyz, vec3<f32>(-0.9689, 1.8758, 0.0415)),
+        dot(xyz, vec3<f32>(0.0557, -0.2040, 1.0570)));
+    return max(c, vec3<f32>(0.01)) / c.g;
+}
+
 @compute @workgroup_size(1)
 fn cs_globals() {
     var sh = array<vec4<f32>, 3>(vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0));
@@ -155,4 +169,7 @@ fn cs_globals() {
     let sun = ATM_SUN_E * atm_transmittance(0.0, frame.sun_dir.y) * dot(half_up, frame.sun_dir.xyz);
     let sky = vec3<f32>(sh_irradiance(sh[0], up), sh_irradiance(sh[1], up), sh_irradiance(sh[2], up));
     globals_out.meter = vec4<f32>(0.18 * dot(sun + sky, vec3<f32>(0.2126, 0.7152, 0.0722)), 0.0, 0.0, 0.0);
+    // Gerechnet wird mit weißer Sonne im All; sie hat 5778 K, sRGB-Weiß ist D65.
+    // Die Kamera ist auf `camera_kelvin` abgeglichen.
+    globals_out.balance = vec4<f32>(planck_rgb(5778.0) / planck_rgb(sw(SW_CAMERA_KELVIN)), 0.0);
 }

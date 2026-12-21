@@ -8,7 +8,6 @@ pub const SWITCHES: &[Switch] = &[
     Switch { name: "exposure", default: 2.0, doc: "Belichtung (Faktor auf den Belichtungsmesser)" },
     Switch { name: "exposure_adapt", default: 0.75, doc: "Anpassung an das einfallende Licht: 0 fest, 1 voll" },
     Switch { name: "tonemap", default: 1.0, doc: "1 AgX, 2 ACES (Narkowicz), 0 nur Begrenzung" },
-    Switch { name: "white_balance", default: 0.6, doc: "Weißabgleich: + warm, - kühl (Drittelblenden)" },
     Switch { name: "agx_contrast", default: 1.75, doc: "AgX-Look: Exponent" },
     Switch { name: "agx_toe", default: 0.6, doc: "Kontrast in den Schatten relativ zu den Lichtern" },
     Switch { name: "agx_hue", default: 0.7, doc: "Anteil des Kontrasts, der die Buntheit stehen lässt" },

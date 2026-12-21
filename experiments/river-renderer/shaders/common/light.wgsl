@@ -8,7 +8,9 @@
 //   sky_light(welt, n)          Himmelslicht nach Verdeckung, E/π
 //   bounce_light(welt, n)       Licht von besonnten und hellen Hängen, E/π
 //   scene_radiance(p, richtung, öffnung) Gelände, Wolken oder Himmel (Spiegelung)
+//   water_mirror(n, v, slope2)           Spiegelrichtung, Fresnel, Öffnung bewegten Wassers
 //   sun_glint(welt, n, v, slope2)        Sonnenglanz auf bewegtem Wasser, samt Schatten
+//   sea_slope2(xz)                       Neigungsvarianz des offenen Meers aus dem Wind
 #import "common/sky.wgsl"
 #import "common/clouds.wgsl"
 
@@ -330,8 +332,55 @@ fn cloud_mirror(origin: vec3<f32>, dir: vec3<f32>, spread: f32, sky: vec3<f32>) 
     let p = origin + dir * at;
     let depth = cloud_sun_depth(p + frame.sun_dir.xyz * 0.8) + 0.5;
     let mu = dot(dir, frame.sun_dir.xyz);
-    let light = sun_light(p.y) * PI * scatter_sun(depth, mu) * sw(SW_CLOUD_LIGHT) * 0.8 + sky_average() * 0.8;
+    let light = sun_light(p.y) * PI * scatter_sun(depth, mu, 0.9) * sw(SW_CLOUD_LIGHT) * 0.8 + sky_average() * 0.8;
     return mix(sky, light, cover);
+}
+
+// Was bewegtes Wasser im Mittel spiegelt, wenn die Wellen kleiner sind als ein
+// Pixel. Ein glatter Spiegel zeigte bei streifendem Blick den fahlen Horizont
+// und läse sich als Nebelbank. Sichtbar sind aber vor allem die dem Betrachter
+// zugewandten Wellenflanken: sie spiegeln höheren, blaueren Himmel und lassen
+// mehr vom Wasserkörper durch.
+//   n       Normale der Wellen, die das Bild auflöst
+//   slope2  Neigungsvarianz der übrigen (gesamt über beide Achsen)
+struct WaterMirror {
+    dir: vec3<f32>,     // mittlere Spiegelrichtung, für scene_radiance
+    fresnel: f32,       // mittlerer Spiegelanteil
+    spread: f32,        // Öffnung, für scene_radiance
+}
+
+fn water_mirror(n: vec3<f32>, v: vec3<f32>, slope2: f32) -> WaterMirror {
+    let c = clamp(dot(n, v), 1e-3, 1.0);
+    let s = sqrt(max(1.0 - c * c, 1e-6));
+    let sigma = sqrt(max(0.5 * slope2, 1e-7));
+    // Mittlere Neigung zum Betrachter hin, gewichtet mit der sichtbaren Fläche:
+    // Gaußsche Neigungen s, Gewicht max(cos θ + s·sin θ, 0).
+    let a = min(c / (s * sigma), 20.0);
+    let below = 1.0 / (1.0 + exp(-1.702 * a));
+    let tilt = sigma * below / (a * below + 0.39894 * exp(-0.5 * a * a));
+    let toward = (v - n * c) / s;
+    let m = normalize(n + toward * tilt);
+    // Mittlerer Fresnel rauer See (Bruneton, Neyret, Holzschuch 2010).
+    let f = 0.02 + 0.98 * pow(1.0 - c, 5.0 * exp(-2.69 * sigma)) / (1.0 + 22.7 * pow(sigma, 1.5));
+    var dir = reflect(-v, m);
+    dir.y = max(dir.y, 0.02);
+    return WaterMirror(normalize(dir), clamp(f, 0.0, 1.0), 1.5 * sigma);
+}
+
+// Neigungsvarianz des offenen Meers nach Cox und Munk 1954 aus dem Wind: Böen
+// ziehen als Streifen mit dem Westwind, im Lee der Insel liegt das Wasser glatter.
+fn sea_slope2(xz: vec2<f32>) -> f32 {
+    let q = vec3<f32>(xz - vec2<f32>(0.5, 0.1) * frame.time.x, 0.0).xzy;
+    let gust = textureSampleLevel(noise_volume, samp_wrap, q * vec3<f32>(1.0, 1.0, 2.6) / 190.0, 0.0).a
+        + 0.6 * textureSampleLevel(noise_volume, samp_wrap, q * vec3<f32>(1.0, 1.0, 2.2) / 47.0 + 0.4, 0.0).a;
+    var wind = 6.5 * mix(0.35, 1.45, smoothstep(0.62, 0.98, gust));
+    var lee = 0.0;
+    for (var k = 1; k <= 4; k++) {
+        let p = xz - vec2<f32>(f32(k) * 7.0, 0.0);
+        lee = max(lee, light_field_weight(p) * smoothstep(1.0, 9.0, surface_height_lod(p, 7.0) - frame.grid.w) * (1.0 - 0.18 * f32(k)));
+    }
+    wind *= 1.0 - 0.65 * lee;
+    return 0.003 + 0.00512 * wind;
 }
 
 // Glanz der Sonne auf bewegtem Wasser, als Leuchtdichte: Mikrofacetten mit der

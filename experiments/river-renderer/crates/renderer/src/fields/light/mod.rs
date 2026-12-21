@@ -41,6 +41,11 @@ pub const SWITCHES: &[Switch] = &[
     Switch { name: "sun_penumbra", default: 1.0, doc: "Halbschatten über die Sonnenscheibe, 0 = harte Kante" },
     Switch { name: "sun_res", default: 4096.0, doc: "Kantenlänge der Schattenhöhen (1024…8192), wirkt nach R" },
     Switch { name: "air_haze", default: 0.15, doc: "Optische Dicke des Dunsts bei 550 nm (klar 0.05, dunstig 0.3)" },
+    Switch {
+        name: "camera_kelvin",
+        default: 6500.0,
+        doc: "Weißabgleich der Kamera (Tageslicht 6500), höher = wärmeres Bild",
+    },
     Switch { name: "air_ap", default: 0.19, doc: "Luft vor dem Gelände: Dichte relativ zum Himmel, 0 = aus" },
     Switch { name: "air_shafts", default: 1.0, doc: "Bergschatten in der Luft (Lichtschächte)" },
     Switch { name: "air_mist", default: 1.0, doc: "Bodennebel in schattigen Tälern (Dichte), 0 = aus" },
@@ -52,13 +57,17 @@ pub const SWITCHES: &[Switch] = &[
     Switch { name: "clouds", default: 1.0, doc: "Kumuli (Körper, Schatten, Schächte)" },
     Switch { name: "cloud_banks", default: 1.0, doc: "Hangwolken im Luv (Dichte), 0 = aus" },
     Switch { name: "cloud_shadow", default: 1.0, doc: "Wolkenschatten auf Land, Meer und Dunst (Stärke)" },
-    Switch { name: "cloud_base", default: 15.0, doc: "Wolkenbasis (Welt-Y)" },
+    Switch { name: "cloud_base", default: 16.5, doc: "Kondensationsniveau der Kumuli (Welt-Y), eine Basis für alle" },
     Switch { name: "cloud_density", default: 5.0, doc: "Extinktion der Kumuli je Welteinheit" },
-    Switch { name: "cloud_light", default: 1.2, doc: "Sonnenlicht in Wolken (Faktor)" },
+    Switch { name: "cloud_light", default: 1.0, doc: "Sonnenlicht in Wolken (Faktor)" },
     Switch { name: "cloud_grow", default: 0.0, doc: "Kumuli wachsen um so viele Einheiten (Bedeckung)" },
-    Switch { name: "cloud_clear", default: 0.8, doc: "Über der Insel schrumpfen Kumuli um so viele Einheiten" },
+    Switch {
+        name: "cloud_clear",
+        default: 2.0,
+        doc: "Wirkung von Thermik, Lee und Gipfeln auf die Kumuli (Einheiten)",
+    },
     Switch { name: "cloud_wind", default: 0.35, doc: "Zug der Wolken, Einheiten je Sekunde" },
-    Switch { name: "cloud_shift", default: 210.0, doc: "Wolkenzug vorspulen (Welteinheiten)" },
+    Switch { name: "cloud_shift", default: 0.0, doc: "Wolkenzug vorspulen (Welteinheiten)" },
     Switch { name: "sky_sh", default: 1.0, doc: "Himmelslicht nach Verdeckung, 0 = freier Himmel überall" },
     Switch { name: "sky_contrast", default: 1.0, doc: "Exponent auf die Himmelssicht (1 = physikalisch)" },
     Switch { name: "gi_bounce", default: 3.0, doc: "Abpraller im Höhenfeld (Durchgänge), 0 = aus" },
@@ -86,12 +95,12 @@ const CLOUD_OD_SWITCHES: &[&str] = &[
 /// Stufen, die in EINEM Bild neu gerechnet werden: Name in der Zeitmessung, Schalter, die sie
 /// neu rechnen lassen, und Stufen, aus denen sie lesen (`height` = Gelände).
 const STAGES: &[(&str, &[&str], &[&str])] = &[
-    ("fields/sky-luts", &["sun_elevation", "sun_azimuth", "air_haze"], &[]),
+    ("fields/sky-luts", &["sun_elevation", "sun_azimuth", "air_haze", "camera_kelvin"], &[]),
     ("fields/noise", &[], &[]),
     ("fields/cloud-shape", &[], &[]),
-    ("fields/cloud-bank", &[], &["height"]),
-    ("fields/cloud-od", CLOUD_OD_SWITCHES, &["fields/cloud-shape"]),
     ("fields/sun_h", &["sun_elevation", "sun_azimuth", "sun_radius"], &["height"]),
+    ("fields/cloud-bank", &["cloud_base"], &["height", "fields/sun_h"]),
+    ("fields/cloud-od", CLOUD_OD_SWITCHES, &["fields/cloud-shape", "fields/cloud-bank"]),
 ];
 
 /// Das indirekte Licht (Horizonte, Himmel, Abpraller) als ein Vorgang über
@@ -114,8 +123,8 @@ const DISC_STEPS: [f32; 4] = [-1.0, -1.0 / 3.0, 1.0 / 3.0, 1.0];
 /// Vorgaben, einzelne `--set` gelten danach. Ohne Stimmung scheint die Sonne
 /// des Exports.
 pub const MOODS: &[(&str, &[(&str, f32)])] = &[
-    ("abend", &[("sun_elevation", 9.0), ("air_haze", 0.18), ("white_balance", 1.6)]),
-    ("gegenlicht", &[("sun_elevation", 13.0), ("sun_azimuth", 160.0), ("air_ap", 0.3), ("white_balance", 1.2)]),
+    ("abend", &[("sun_elevation", 9.0), ("air_haze", 0.18)]),
+    ("gegenlicht", &[("sun_elevation", 13.0), ("sun_azimuth", 160.0), ("air_ap", 0.3)]),
     (
         "morgendunst",
         &[
@@ -126,7 +135,6 @@ pub const MOODS: &[(&str, &[(&str, f32)])] = &[
             ("air_mist", 1.8),
             ("air_mist_lie", 0.8),
             ("cloud_banks", 1.6),
-            ("white_balance", 1.2),
         ],
     ),
 ];
@@ -424,7 +432,7 @@ impl LightField {
             device.create_buffer(&wgpu::BufferDescriptor { label: Some(label), size, usage, mapped_at_creation: false })
         };
         use wgpu::BufferUsages as U;
-        let globals_size = 4 * 16;
+        let globals_size = 5 * 16;
         let whole = |t: &wgpu::Texture| t.create_view(&Default::default());
         let bank = Bank {
             device: device.clone(),

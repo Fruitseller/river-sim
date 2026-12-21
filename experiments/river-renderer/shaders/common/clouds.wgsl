@@ -12,7 +12,7 @@
 // und Anstieg des Geländes.
 #import "common/light_fields.wgsl"
 
-@group(4) @binding(14) var cloud_bank: texture_2d<f32>;       // Kondensat, Wolkenniveau, Feuchte, geglättetes Gelände
+@group(4) @binding(14) var cloud_bank: texture_2d<f32>;       // s. cloud_bank.wgsl
 @group(4) @binding(17) var cloud_shape: texture_3d<f32>;      // Abstand zur Wolke (Welteinheiten), z = Höhe
 @group(4) @binding(18) var cloud_od: texture_3d<f32>;         // optische Tiefe zur Sonne, geschert
 @group(4) @binding(19) var noise_volume: texture_3d<f32>;     // s. fields/light/noise.wgsl
@@ -32,40 +32,57 @@ fn cloud_drift() -> vec2<f32> {
     return vec2<f32>(1.0, 0.22) * (frame.time.x * sw(SW_CLOUD_WIND) + sw(SW_CLOUD_SHIFT));
 }
 
-// Über der Insel schrumpfen die Wolken um so viele Einheiten: kleine lösen sich
-// auf, große ziehen als kleine Haufen hinüber.
+// Um so viele Einheiten schrumpfen (> 0) oder wachsen (< 0) die Kumuli an xz:
+// Thermik, Lee und freie Gipfel aus `cloud_bank`; weit draußen unverändert.
 fn cloud_clearing(xz: vec2<f32>) -> f32 {
     let c = frame.field_rect.xy + 0.5 * frame.field_rect.w;
     let d = distance(xz, c) / (0.5 * frame.field_rect.w);
-    return sw(SW_CLOUD_CLEAR) * (1.0 - smoothstep(0.55, 1.25, d));
+    if (d > 1.9) {
+        return 0.0;
+    }
+    return sw(SW_CLOUD_CLEAR) * textureSampleLevel(cloud_bank, samp_linear, sim_uv(xz), 0.0).a * (1.0 - smoothstep(1.1, 1.9, d));
 }
 
 // Abstand zur groben Form: < 0 innen.
 fn cloud_distance(p: vec3<f32>) -> f32 {
-    let h = (p.y - cloud_base()) / CLOUD_THICK;
+    let y = p.y - cloud_base();
     let n = f32(textureDimensions(cloud_shape).z);
-    let uvw = vec3<f32>((p.xz - cloud_drift()) / CLOUD_TILE, (clamp(h, 0.0, 1.0) * (n - 1.0) + 0.5) / n);
-    return textureSampleLevel(cloud_shape, samp_wrap, uvw, 0.0).r + cloud_clearing(p.xz) - sw(SW_CLOUD_GROW);
+    let uvw = vec3<f32>((p.xz - cloud_drift()) / CLOUD_TILE, (clamp(y / CLOUD_THICK, 0.0, 1.0) * (n - 1.0) + 0.5) / n);
+    let d = textureSampleLevel(cloud_shape, samp_wrap, uvw, 0.0).r + cloud_clearing(p.xz) - sw(SW_CLOUD_GROW);
+    // Die Basis bleibt auf dem Kondensationsniveau, wie sehr die Wolke auch wächst.
+    return max(d, 0.7 - y);
 }
 
-// Dichte 0…1; `fine` = 0 nur die grobe Form (ferne Abgriffe zur Sonne).
-fn cloud_density(p: vec3<f32>, d: f32, fine: f32) -> f32 {
+// Tiefe unter der Wolkenoberfläche (> 0 innen). `detail` 0…1 blendet das feinste
+// Rauschen aus, wo ein Schritt es überspringt.
+fn cloud_inside(p: vec3<f32>, d: f32, detail: f32) -> f32 {
     let h = (p.y - cloud_base()) / CLOUD_THICK;
     if (d > CLOUD_DETAIL || h < 0.0 || h > 1.0) {
-        return 0.0;
+        return -1.0;
     }
-    var inside = -d;
-    if (fine > 0.0) {
-        let q = (p - vec3<f32>(cloud_drift().x, 0.0, cloud_drift().y)) / 7.0;
-        let a = textureSampleLevel(noise_volume, samp_wrap, q, 0.0);
-        // Quellkuppen wölben sich nach außen, zur Basis hin fransen sie aus.
-        let billow = a.g - 0.55;
-        let b = textureSampleLevel(noise_volume, samp_wrap, q * 3.3 + 0.37, 0.0);
-        let up = smoothstep(0.02, 0.25, h);
-        inside += billow * mix(0.9, 1.7, up);
-        inside -= (1.0 - b.b) * 0.42 * fine * (1.0 - smoothstep(0.0, 1.2, inside));
+    let drift = cloud_drift();
+    let q = (p - vec3<f32>(drift.x, 0.0, drift.y)) / 7.0;
+    // Quellkuppen: runde Zellen in drei Größen (1,8 / 0,5 / 0,2 Einheiten), die
+    // Zellwände schneiden scharfe Kerben ein. Zur Basis hin glatt.
+    let up = smoothstep(0.015, 0.16, h);
+    let a = textureSampleLevel(noise_volume, samp_wrap, q, 0.0);
+    var inside = -d + (a.g - 0.56) * mix(0.5, 2.0, up);
+    if (inside < -0.75 || inside > 1.6) {
+        return inside;
     }
-    return smoothstep(0.0, 0.28, inside);
+    let b = textureSampleLevel(noise_volume, samp_wrap, q * 3.1 + 0.37, 0.0);
+    inside += (b.g - 0.56) * mix(0.55, 0.85, up);
+    if (detail > 0.0) {
+        let c = textureSampleLevel(noise_volume, samp_wrap, q * 7.3 + vec3<f32>(0.11, 0.53, 0.29), 0.0);
+        // Fransen nur außen, wo trockene Luft einmischt.
+        inside -= (1.0 - c.b) * 0.34 * detail * (1.0 - smoothstep(0.0, 0.7, inside));
+    }
+    return inside;
+}
+
+// Dichte 0…1.
+fn cloud_density(p: vec3<f32>, d: f32, detail: f32) -> f32 {
+    return smoothstep(0.0, 0.16, cloud_inside(p, d, detail));
 }
 
 // Optische Tiefe der Kumuli von p zur Sonne.
@@ -90,22 +107,15 @@ fn cloud_sun_transmit(p: vec3<f32>) -> f32 {
     return mix(1.0, mix(0.1, 1.0, exp(-cloud_sun_depth(p))), sw(SW_CLOUD_SHADOW));
 }
 
-// Sonnenlicht im Wolkeninneren: vier Oktaven Mehrfachstreuung (Wrenninge 2013),
-// jede sieht weniger Tiefe und streut gleichmäßiger. Die erste mit scharfer
-// Vorwärtskeule gibt im Gegenlicht den silbernen Rand.
-fn scatter_sun(depth: f32, mu: f32) -> f32 {
-    var sum = 0.0;
-    var a = 1.0;
-    var b = 1.0;
-    var g = 1.0;
-    for (var k = 0; k < 4; k++) {
-        let phase = mix(phase_mie(mu, 0.82 * g), phase_mie(mu, -0.18 * g), 0.35);
-        sum += b * phase * exp(-depth * a);
-        a *= 0.42;
-        b *= 0.52;
-        g *= 0.45;
-    }
-    return sum;
+// Sonnenlicht im Wolkeninneren bei optischer Tiefe `depth` zur Sonne. Einfach
+// gestreutes Licht mit scharfer Vorwärtskeule gibt im Gegenlicht den silbernen
+// Rand. Das übrige läuft durch viele Streuungen: es folgt dem Lichtfluss durch
+// die Oberfläche (`flux`) und nimmt nach der Diffusionstheorie nur mit 1/(1 + τ')
+// ab, deshalb sind Unterseiten grau und nicht schwarz.
+fn scatter_sun(depth: f32, mu: f32, flux: f32) -> f32 {
+    let once = mix(phase_mie(mu, 0.82), phase_mie(mu, -0.15), 0.3) * exp(-depth)
+        + 0.45 * phase_mie(mu, 0.45) * exp(-0.35 * depth);
+    return 0.85 * once + 0.13 * flux / (1.0 + 0.11 * depth);
 }
 
 fn sky_average() -> vec3<f32> {
