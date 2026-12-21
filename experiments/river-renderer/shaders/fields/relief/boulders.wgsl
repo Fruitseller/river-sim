@@ -81,6 +81,15 @@ fn place(cell: vec2<u32>, class_: i32) {
         let rapid = max(smoothstep(0.15, 0.6, flow.z), 0.5 * smoothstep(0.6, 0.95, c.riffle));
         chance = rapid * select(0.45, 0.20, class_ == 0) * step(SIZE_LO[class_], 1.4 * flow.w + 0.02);
         round_ = 1.0;
+    } else if (flow.w > 1e-3 && c.shore < 0.05 + 0.9 * flow.w * smoothstep(0.1, -0.5, c.side)) {
+        // Ufer: Steine in Nestern, am Prallhang als Saum aus dem Anriss, auf der
+        // Kiesbank am dichtesten am Bankkopf (Riffel) und zum Wasser hin.
+        let nest = smoothstep(0.50, 0.68, cloud(xz * 1.6 + 29.0, 1.6));
+        let outer = smoothstep(0.1, 0.5, c.side);
+        let head = 0.35 + 0.65 * c.riffle;
+        chance = nest * mix(0.30 * head * exp(-c.shore / max(0.5 * flow.w, 0.02)), 0.50, outer);
+        chance *= select(1.0, 0.25, class_ == 0) * step(SIZE_LO[class_], 0.9 * flow.w + 0.02);
+        round_ = mix(1.0, 0.6, outer);
     } else if (over_sea < 0.14) {
         // Felsküste: Fels in Reichweite, kein Sandstrand.
         let rocky = max(above, field(f_surface, uv).g) * (1.0 - smoothstep(0.02, 0.15, beach_supply(xz)));
@@ -108,7 +117,7 @@ fn place(cell: vec2<u32>, class_: i32) {
     let sink = 0.10 + 0.12 * u.z;
     let pos = vec3<f32>(xz.x, y, xz.y) + disp.xyz - n * (sink * size);
     var tone = rock_tone(pos, site, 0.35 + 0.5 * h.y) * mix(0.66, 0.92, u.z);
-    let wet = select(0.0, 1.0 - smoothstep(0.0, 0.05, pos.y + 0.35 * size - max(c.level, frame.grid.w)), in_bed || over_sea < 0.14);
+    let wet = select(0.0, 1.0 - smoothstep(0.0, 0.05, pos.y + 0.35 * size - max(c.level, frame.grid.w)), c.shore < 0.08 || over_sea < 0.14);
     let k = atomicAdd(&boulder_count[0], 1u);
     if (k < arrayLength(&boulders)) {
         boulders[k] = Boulder(pos, size, pack2x16snorm(octa_encode(n)), mesh | (u32(h.x * 7919.0 * 65535.0) << 16u),

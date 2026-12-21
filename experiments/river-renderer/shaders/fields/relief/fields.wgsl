@@ -92,6 +92,16 @@ fn rock_amount(xz: vec2<f32>, y: f32, slope: f32, site: RockSite) -> f32 {
     return smoothstep(0.38, 0.62, s.g * 1.1 + outcrop) * smoothstep(0.35, 0.8, slope) * dry;
 }
 
+// Grenze Fels ↔ Rasen, scharf: Rasen endet an Kanten, er blendet nicht aus.
+// `soft` aus `rock_amount` (weich, trägt die Form), `facet` Zufall je
+// Bruchfläche: ganze Platten sind kahl oder bewachsen, feines Rauschen franst.
+fn rock_edge(xz: vec2<f32>, soft: f32, facet: f32) -> f32 {
+    let fray = 0.55 * (facet - 0.5) + 0.55 * (cloud(xz * 6.0 + 17.0, 6.0) - 0.5) + 0.45 * (cloud(xz * 23.0 + 3.0, 23.0) - 0.5);
+    // An den Enden bleibt es, wie es war.
+    let t = soft + 1.6 * fray * soft * (1.0 - soft) * 2.0;
+    return smoothstep(0.42, 0.56, t);
+}
+
 // Am Wasser tritt der Fels zurück: die Verschiebung schöbe den Wandfuß sonst
 // über die Uferlinie. Höher in der Wand darf er überhängen.
 fn dry_foot(xz: vec2<f32>, y: f32) -> f32 {

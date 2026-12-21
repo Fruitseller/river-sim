@@ -399,16 +399,35 @@ fn ground_material(g_in: GroundPoint) -> Material {
         let ledge = smoothstep(0.66, 0.86, g.n.y) * warm * smoothstep(0.35, 0.6, cloud(xz * 5.0 + g.base.y, 5.0) + 0.25);
         bare_rock *= 1.0 - 0.85 * ledge;
     }
-    // Schnee: liegt, wo die Sim ihn hat, rutscht von steilen Flächen, hält in Rinnen.
+    // Schnee. Die Sim sagt, WO Schnee fällt und bleibt (Zellmaß); wie er liegt,
+    // folgt aus Form und Exposition: Wind räumt Grate und Kuppen, er sammelt sich in
+    // Rinnen und Karen, hält auf Schattenhängen und rutscht von Wänden. In
+    // steilen Runsen unter der Schneegrenze zieht er als Couloir hinab.
     var white = 0.0;
-    if (surf.b > 0.005) {
-        let hold = surf.b * 1.6 + (0.5 - maps.b) * 1.3 + 0.8 * (cloud(xz * 3.0, 3.0) - 0.5) - 1.5 * (1.0 - smoothstep(0.35, 0.86, g.n.y))
-            - 0.35 * g.rock * (g.facet - 0.2);
-        white = smoothstep(0.26, 0.48, hold) * smoothstep(0.005, 0.10, surf.b);
+    let fall = smooth_grad(xz);
+    let lean = length(fall);
+    var above = 0.0;
+    var around = 0.0;
+    for (var k = 1; k <= 3; k++) {
+        // Hangauf bis 1,2 Einheiten; quer dazu gemittelt, einzelne Zellen zählen nicht.
+        let up = xz + fall / max(lean, 0.05) * 0.4 * f32(k);
+        let side = vec2<f32>(-fall.y, fall.x) / max(lean, 0.05) * 0.35;
+        above = max(above, field(f_surface, sim_uv(up)).b);
+        around += (field(f_surface, sim_uv(xz + side * f32(k))).b + field(f_surface, sim_uv(xz - side * f32(k))).b) / 6.0;
     }
-
+    let cover_ = max(0.55 * surf.b + 0.45 * around, 0.0);
+    let gully = smoothstep(0.30, 0.58, maps.r) * smoothstep(0.02, -0.10, maps.b - 0.5);
+    let supply = max(cover_, 0.85 * above * gully * smoothstep(0.7, 1.3, lean));
+    if (supply > 0.01) {
+        let shady = -(-dot(fall, normalize(frame.sun_dir.xz)) / (0.45 + lean));
+        let crest = max(maps.b - 0.5, 0.0) * 2.2 + smoothstep(0.35, 1.0, lie_at(xz).rocky - lean) * 0.55;
+        let steep = 1.0 - smoothstep(0.30, 0.80, g.n.y);
+        let hold = 1.35 * supply + 1.6 * max(0.5 - maps.b, 0.0) + 0.55 * gully + 0.30 * shady - crest - 1.25 * steep
+            + 0.7 * (cloud(xz * 2.6, 2.6) - 0.5) + 0.35 * (cloud(xz * 9.0 + 4.0, 9.0) - 0.5) - 0.30 * g.rock * (g.facet - 0.2);
+        white = smoothstep(0.30, 0.44, hold) * smoothstep(0.02, 0.16, supply);
+    }
     // Frostschutt: um den Schnee herum hält sich kein Rasen.
-    let frost = smoothstep(0.02, 0.16, surf.b) * smoothstep(0.25, 0.55, cloud(xz * 2.6 + 90.0, 2.6) + 0.6 * surf.b);
+    let frost = smoothstep(0.02, 0.16, cover_) * smoothstep(0.25, 0.55, cloud(xz * 2.6 + 90.0, 2.6) + 0.6 * cover_);
     let loose = max(talus, frost);
 
     const HIDDEN: f32 = 0.97;

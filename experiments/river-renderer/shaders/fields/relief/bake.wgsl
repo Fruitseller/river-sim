@@ -90,6 +90,7 @@ fn cs_form(@builtin(global_invocation_id) id: vec3<u32>) {
             offset = lie.out_dir * d;
             attr = vec4<f32>(form.tone, form.hard, form.facet, form.crack);
         }
+        rock = rock_edge(xz, rock, attr.z);
     }
     let snow = field(f_surface, sim_uv(xz)).b;
     if (snow > 0.05) {
