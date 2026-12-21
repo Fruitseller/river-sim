@@ -605,13 +605,15 @@ void canopy(vec2 wp, float h, float px, vec2 f_grad, out vec3 col, out float amo
 	tilt_n = clamp(tilt, vec2(-2.0), vec2(2.0)) * 0.85 * detail;
 }
 
-// Gemalte Gebüsche (#341): dunkle Büsche von 1–3 m auf Wiese und Hang, je
-// Zelle (~3,5 m) höchstens einer, mit Schlagschatten zur sonnenabgewandten
-// Seite. `density` 0…1 Anteil besetzter Zellen; ab etwa einer Zelle je Pixel
-// nur noch der Mittelwert. x = Deckung, y = Schatten.
+// Gemalte Gebüsche (#341): unregelmäßige Gebüschflecken (Rauschen in zwei
+// Maßstäben, ~5 m und ~2 m) mit Schlagschatten zur sonnenabgewandten Seite.
+// `density` 0…1; ab etwa einem Busch je Pixel nur noch der Mittelwert.
+// x = Deckung, y = Schatten.
+float shrub_field(vec2 wp) {
+	return vnoise(wp * 20.0 + vec2(3.1, 7.7)) * 0.62 + vnoise(wp * 46.0 + vec2(11.3, 1.9)) * 0.38;
+}
 vec2 shrub_cover(vec2 wp, float density, float px, vec2 sun_shift) {
-	const float cell = 0.06;
-	float detail = 1.0 - smoothstep(0.35, 1.0, px / cell);
+	float detail = 1.0 - smoothstep(0.4, 1.0, px / 0.022);
 	if (density <= 0.0) {
 		return vec2(0.0);
 	}
@@ -619,27 +621,10 @@ vec2 shrub_cover(vec2 wp, float density, float px, vec2 sun_shift) {
 	if (detail <= 0.0) {
 		return avg;
 	}
-	vec2 p = wp / cell;
-	vec2 g = floor(p - 0.5);
-	// Schatten fällt entgegen der Sonne, Länge ~ Buschhöhe / tan(Sonnenhöhe).
-	vec2 so = -sun_shift * 0.35;
-	float cov = 0.0;
-	float sh = 0.0;
-	for (int j = 0; j <= 1; j++) {
-		for (int i = 0; i <= 1; i++) {
-			vec2 c = g + vec2(float(i), float(j));
-			vec4 r = crown_hash(c + vec2(911.0, 433.0));
-			if (r.w * 0.5 + 0.5 > density) {
-				continue;
-			}
-			vec2 centre = c + 0.5 + r.xy * 0.3;
-			float rad = 0.25 + 0.17 * (r.z * 0.5 + 0.5);
-			float d = length(p - centre);
-			cov = max(cov, 1.0 - smoothstep(rad * 0.75, rad, d));
-			float ds = length(p - centre - so);
-			sh = max(sh, 1.0 - smoothstep(rad * 0.7, rad * 1.15, ds));
-		}
-	}
+	float thr = mix(0.86, 0.5, density);
+	float cov = smoothstep(thr, thr + 0.05, shrub_field(wp));
+	// Busch ~3 m hoch: Schatten um Höhe / tan(Sonnenhöhe) versetzt.
+	float sh = smoothstep(thr, thr + 0.08, shrub_field(wp + sun_shift * 0.03));
 	return mix(avg, vec2(cov, sh * (1.0 - cov)), detail);
 }
 
@@ -1115,6 +1100,17 @@ void fragment() {
 			vegetation = max(0.0, vegetation - crag_take);
 			rock += crag_take;
 			rock_cell = max(rock_cell, rock);
+			// Grüne Absätze in Felswänden: wo die Sim eine Wand hat, die
+			// verfeinerte Fläche aber flach liegt (Felsbänder der Verfeinerung),
+			// wächst unter der Vegetationsgrenze Gras statt Fels und Schutt.
+			float sim_slope_w = length(vec2(hR - hL, hU - hD)) * 0.5 * grid_n * hscale / world_size;
+			float ledge = smoothstep(0.9, 1.6, sim_slope_w) * (1.0 - smoothstep(0.55, 0.95, world_slope))
+			            * (1.0 - alpine) * (1.0 - cold);
+			float ledge_take = (rock + scree) * ledge * 0.85;
+			float rs_sum = max(rock + scree, 1e-4);
+			rock -= ledge_take * rock / rs_sum;
+			scree -= ledge_take * scree / rs_sum;
+			vegetation += ledge_take;
 			// Gebüsch auf Wiese und Hang.
 			float shrub_d = clamp(vegetation * 0.5 + (vnoise(wp * 0.25 + vec2(2.0, 9.0)) - 0.45) * 1.4, 0.0, 0.8)
 			              * (1.0 - valley * 0.6) * (1.0 - cold);

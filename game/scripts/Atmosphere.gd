@@ -23,8 +23,8 @@ const NEAR_TRANSITION := 0.45
 const FAR_TRANSITION := 0.9
 ## Unschärfe (Godot `dof_blur_amount`) in der Nahsicht bzw. Totale, dazwischen
 ## nach Kameraabstand (Welteinheiten ≈ 100 m).
-const AMOUNT_NEAR := 0.025
-const AMOUNT_FAR := 0.08
+const AMOUNT_NEAR := 0.006
+const AMOUNT_FAR := 0.035
 const DIST_NEAR := 20.0
 const DIST_FAR := 160.0
 ## Glättung des Fokusabstands (s): der Pinsel springt sonst an jeder Kante
