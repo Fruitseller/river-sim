@@ -840,6 +840,9 @@ func _setup_amplifier(slope_code: float) -> bool:
 		if over is Dictionary:
 			for key in over:
 				amp.params[key] = over[key]
+	# Fels als Geometrie (#341): mit Felsform zeigt das Wandbild Bänke nur, wo
+	# die Form sie zeigt (terrain.gdshader `rock_wall`); `RS_CRAGS=0` wie E3.
+	terrain_mat.set_shader_parameter("rock_crags", amp.params["crag_gain"] > 0.0)
 	# Der Erosionsfilter je Pixel (`erosion_detail`) entfällt: seine Rinnen
 	# liefert jetzt die Verfeinerung als Form. `RS_AMPLIFY_DETAIL=1` lässt ihn
 	# für den Vergleich an.
