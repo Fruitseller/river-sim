@@ -7,6 +7,7 @@
 
 pub mod accumulate;
 pub mod bloom;
+pub mod clouds;
 pub mod compose;
 pub mod dof;
 pub mod light;
@@ -33,6 +34,8 @@ pub const SWITCHES: &[&[Switch]] = &[
     light::SWITCHES,
     // forward
     water::SWITCHES,
+    // air
+    clouds::SWITCHES,
     // post
     taa::SWITCHES,
     dof::SWITCHES,
@@ -51,6 +54,8 @@ pub struct Passes {
     light: light::LightPass,
     // forward
     water: water::WaterPass,
+    // air
+    clouds: clouds::CloudPass,
     // post
     accumulate: accumulate::AccumulatePass,
     taa: taa::TaaPass,
@@ -76,6 +81,7 @@ impl Passes {
             stress: stress::StressPass::new(init)?,
             light: light::LightPass::new(init)?,
             water: water::WaterPass::new(init)?,
+            clouds: clouds::CloudPass::new(init)?,
             accumulate: accumulate::AccumulatePass::new(init)?,
             taa: taa::TaaPass::new(init)?,
             dof: dof::DofPass::new(init)?,
@@ -138,7 +144,10 @@ impl Passes {
             self.water.record(encoder, ctx);
         }
 
-        // air: Wolken, Nebelfetzen (Einhängepunkt); mischen in HDR, lesen die fertige Tiefe.
+        // air: Wolken; mischen in HDR, lesen die fertige Tiefe.
+        if !debug {
+            self.clouds.record(encoder, ctx);
+        }
 
         // post: HDR intern → (Referenzbild: Mittel | sonst TAAU) → Unschärfe- und
         // Bloom-Ebenen → `compose` nach `post` in Ausgabegröße → Tonemapping.

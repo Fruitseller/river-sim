@@ -9,8 +9,8 @@
 //                                          `scene_color`) seine Luft schon trägt
 #import "common/light_fields.wgsl"
 
-@group(4) @binding(14) var air_scatter: texture_3d<f32>;
-@group(4) @binding(15) var air_transmit: texture_3d<f32>;
+@group(4) @binding(15) var air_scatter: texture_3d<f32>;
+@group(4) @binding(16) var air_transmit: texture_3d<f32>;
 
 const AIR_FAR: f32 = 1000.0;
 const AIR_SPLIT: f32 = 0.78;     // Anteil der Scheiben, der über der Insel liegt

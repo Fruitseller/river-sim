@@ -2,13 +2,14 @@
 // Wasser, Gischt) und Luft. Weltposition und Normale hinein, Licht heraus.
 //
 //   irradiance(welt, n)         Sonne + Himmel + Abpraller, E/π (mal Albedo = Leuchtdichte)
-//   sun_visibility(punkt)       sichtbarer Anteil der Sonnenscheibe 0…1 (Gelände, Kronen);
+//   sun_visibility(punkt)       sichtbarer Anteil der Sonnenscheibe 0…1 (Gelände, Kronen, Wolken);
 //                               `ShadePoint` aus shade_point(welt, n), Bildfelder nach Bedarf
 //   sun_light(welt.y)           Sonne auf eine Fläche senkrecht zu ihr, E/π, ohne Schatten
 //   sky_light(welt, n)          Himmelslicht nach Verdeckung, E/π
 //   bounce_light(welt, n)       Licht von besonnten und hellen Hängen, E/π
 //   scene_radiance(p, richtung) Himmel oder Gelände in einer Richtung (Spiegelung)
 #import "common/sky.wgsl"
+#import "common/clouds.wgsl"
 
 // Was ein beleuchteter Punkt über sich weiß. Neue Schattenquellen bekommen
 // neue Felder hier, nicht neue Parameter an den Funktionen.
@@ -148,7 +149,7 @@ fn sun_visibility(s: ShadePoint) -> f32 {
     if (v <= 0.0) {
         return 0.0;
     }
-    return v * crown_sun_transmit(s);
+    return v * crown_sun_transmit(s) * cloud_sun_transmit(s.world);
 }
 
 // Sonnenfarbe aus dem Durchlass der Luft: Gipfel stehen in hellerem, weißerem

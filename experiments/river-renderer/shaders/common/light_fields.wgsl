@@ -10,6 +10,7 @@ struct LightInfo {
     sun_map: vec4<f32>,     // Mitte xz, 1/Kante, Kante des Sonnenraums
     sun_tan: vec4<f32>,     // tan der vier Sonnenhöhen der Klammer
     sun_disc: vec4<f32>,    // Winkelradius (rad), tan θ, cos² θ, sin θ
+    cloud: vec4<f32>,       // xy Wolkenzug, mit dem `cloud_od` gerechnet ist
 }
 
 struct LightGlobals {

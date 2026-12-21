@@ -6,8 +6,6 @@
 
 @group(3) @binding(0) var scatter_out: texture_storage_3d<rgba16float, write>;
 @group(3) @binding(1) var transmit_out: texture_storage_3d<rgba16float, write>;
-@group(3) @binding(2) var noise: texture_3d<f32>;
-@group(3) @binding(3) var samp_wrap: sampler;
 
 struct Sample {
     source: vec3<f32>,      // Einstreuung je Welteinheit
@@ -22,7 +20,7 @@ fn air_at(p: vec3<f32>, mu: f32, footprint: f32) -> Sample {
     let texel = light_info.sun_map.w / f32(textureDimensions(field_sun_h).x);
     var v = 1.0;
     if (sw_on(SW_AIR_SHAFTS)) {
-        v = sun_visibility_lod(p, clamp(log2(footprint / texel), 0.0, 4.0));
+        v = sun_visibility_lod(p, clamp(log2(footprint / texel), 0.0, 4.0)) * cloud_sun_transmit(p);
     }
     let single = m.scatter_r * phase_rayleigh(mu) + m.scatter_m * phase_mie(mu, ATM_HAZE_G);
     let multi = (m.scatter_r + m.scatter_m) * atm_multi(h, light_info.sun_disc.w) * ATM_SUN_E * PI;
@@ -66,8 +64,8 @@ fn mist_at(p: vec3<f32>) -> f32 {
     let enclosed = smoothstep(1.5, 6.0, rim - floor_y);
     let shade = 1.0 - sun_visibility_lod(vec3<f32>(p.x, p.y - 0.3, p.z), 4.0);
     let wind = vec3<f32>(0.03, 0.0, 0.02) * frame.time.x;
-    let n = textureSampleLevel(noise, samp_wrap, (p * vec3<f32>(1.0, 1.6, 1.0) + wind) / 11.0, 0.0);
-    let fine = textureSampleLevel(noise, samp_wrap, (p * vec3<f32>(1.0, 1.6, 1.0) + wind * 2.0) / 3.7, 0.0);
+    let n = textureSampleLevel(noise_volume, samp_wrap, (p * vec3<f32>(1.0, 1.6, 1.0) + wind) / 11.0, 0.0);
+    let fine = textureSampleLevel(noise_volume, samp_wrap, (p * vec3<f32>(1.0, 1.6, 1.0) + wind * 2.0) / 3.7, 0.0);
     let body = exp(-max(above, 0.0) / thick) * enclosed * (0.15 + 0.85 * shade);
     return max(body * 1.9 * n.a - 0.28 * (1.0 - fine.g) - 0.1, 0.0);
 }
