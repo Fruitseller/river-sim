@@ -16,7 +16,7 @@
 #
 # Ausgabe: $RR_EXPORT_ROOT/<name>/ (Standard: experiments/river-renderer/exports
 # dieses Checkouts, gitignoriert). Godot läuft maximiert mit RS_SHOT und RS_EXPORT
-# (game/scripts/SceneExport.gd) und schreibt in einen Nachbarordner `.neu-<name>.*`
+# (game/scripts/SceneExport.gd) und schreibt in einen Nachbarordner `.neu-<name>.<pid>`
 # (der steht deshalb auch in source.env). Erst wenn check_export.py ihn annimmt,
 # ersetzt er einen vorhandenen Export gleichen Namens; bei jedem Fehler bleibt der
 # alte stehen, das Protokoll liegt dann in .fehler-<name>.log.
@@ -75,7 +75,7 @@ while (( $# )); do
     *) echo "Ansicht unbekannt: $view (nah|tal|diorama)" >&2; exit 2 ;;
   esac
   dir=$out_root/$name
-  neu=$(mktemp -d "$out_root/.neu-$name.XXXXXX"); chmod 755 "$neu"
+  neu=$out_root/.neu-$name.$$; mkdir "$neu"
   rc=0
   # shellcheck disable=SC2086
   heavy 0.4 bash -c "$block" godot-block "$neu/godot.log" \

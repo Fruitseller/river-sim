@@ -12,9 +12,9 @@ Alle Befehle aus diesem Ordner (`experiments/river-renderer/`).
 
 ```sh
 cargo build --release                  # Binärdatei target/release/rr
-cargo test                             # ohne GPU: Loader, Präprozessor, Kamera, alle Shader (naga)
-RR_GPU_TESTS=1 cargo test              # zusätzlich GPU-Rauchtest (Synth-Szene offscreen)
-cargo clippy --all-targets             # muss ohne Warnung bleiben
+cargo test --release                   # ohne GPU: Loader, Präprozessor, Kamera, alle Shader (naga)
+RR_GPU_TESTS=1 cargo test --release    # zusätzlich GPU-Rauchtest (Synth-Szene offscreen)
+cargo clippy --release --all-targets   # muss ohne Warnung bleiben
 ```
 
 Shader liegen in `shaders/` und werden zur LAUFZEIT gelesen: eine Shader-Änderung
@@ -43,12 +43,6 @@ RR_REFERENCE=32 scripts/shots.sh ausgabe/          # dazu die native Referenz je
 scripts/bench-quiet.sh $E [rr-Argumente…]         # rr bench, wartet auf ein Fenster ohne fremde GPU-Last
 scripts/motion.sh $E ausgabe/ [rr-Argumente…]     # Clips mit/ohne TAAU, Flimmer-Zahlen, Standbilder
 ```
-
-Diese drei Skripte und `scripts/export.sh` (Godot) starten jeden schweren Aufruf einzeln über `scripts/gate.sh`: gibt es die
-Schleuse `RR_GATE` (mehrere Agenten auf einem Rechner), entscheidet sie über den Start,
-sonst laufen die Befehle direkt. Ende 75 heißt „jetzt nicht"; mit `RR_RESUME=1` später
-erneut gestartet, rechnen `shots.sh` und `motion.sh` nur, was noch fehlt. `export.sh`
-ersetzt einen vorhandenen Export erst, wenn der neue vollständig und geprüft ist.
 
 - **shot** rendert offscreen die Export-Kamera in Manifest-Viewportgröße (oder
   `--size`, vertikales fov bleibt) und schreibt ein sRGB-PNG. Vorgabe ist das
@@ -94,6 +88,24 @@ Sichtbarkeit, 8 Himmelslicht, 9 Abpraller, 10 Offenheit. `height_res` und `sun_r
 gelten ab Start bzw. `R`. Eigene Kamera für shot, bench und path: `--eye x,y,z
 --look x,y,z` (Welt). `rr path` und `rr bench` lassen mit `--sun von:bis` die Sonne
 wandern (Grad Höhe), `rr path --turn grad` begrenzt die Drehung.
+
+## Ressourcen
+
+Builds, Bilder und Clips sind schwer (Akku, GPU, Platte), mehrere Agenten teilen sich
+einen Rechner:
+
+- **Schleuse:** `shots.sh`, `motion.sh`, `bench-quiet.sh` und `export.sh` starten jeden
+  schweren Aufruf einzeln über `scripts/gate.sh`. `RR_GATE` muss gesetzt sein: auf ein
+  Schleusen-Skript, das über den Start entscheidet (`RR_WER` nennt den Aufrufer), oder leer
+  (`RR_GATE=`), dann laufen die Befehle direkt. Ende 75 heißt „jetzt nicht"; mit `RR_RESUME=1` später erneut gestartet, rechnen
+  `shots.sh` und `motion.sh` nur, was noch fehlt. Eigene `cargo`-, `rr`-, `rc`- und
+  `ffmpeg`-Aufrufe gehen denselben Weg: `. scripts/gate.sh; heavy <GiB> <befehl …>`.
+- **Sparsam schreiben:** Volle PNG gibt es nur von den drei Abnahmekameras, alles andere
+  ist JPG (`RR_PNG=1` für volle PNG). Zwischenprodukte liegen in einem Temp-Ordner, der mit
+  dem Skript verschwindet. `export.sh` ersetzt einen Export erst, wenn der neue geprüft ist.
+- **Aufräumen:** `scripts/aufraeumen.sh [<eigener Abgabe-Ordner>]` zeigt den Fußabdruck,
+  `--ja` löscht nur Regenerierbares. Tests und clippy immer mit `--release`, sonst entsteht
+  ein zweiter Build von mehreren GiB in `target/debug`.
 
 ## Licht und Luft
 
@@ -278,7 +290,7 @@ Prüfen: `--set debug_view=1 --set veg_ao=0 --set veg_debug=1` (Art), `2` (Alter
 - **Fels am Wasser:** `dry_foot` nimmt die Verschiebung am Wandfuß zurück, sonst stäche sie über
   die Uferlinie.
 - **Flags im G-Buffer** (Gelände, Klassen `terrain`/`rock`): 1 nass, 2 Schnee, 4 blankes Eis, 8 locker.
-- **Bindung an die Sim** prüft `RR_GPU_TESTS=1 cargo test --test gpu synthesis`, mit
+- **Bindung an die Sim** prüft `RR_GPU_TESTS=1 cargo test --release --test gpu synthesis`, mit
   `RR_TEST_EXPORT=<ordner>` auch gegen einen Export (druckt die Abweichungen).
 - Scans: `game/assets/materials/` (CC0, MANIFEST dort), anderer Ordner über `RR_MATERIALS`.
 - Schichtdicke und Provinz-Anteil der Lithologie stehen als Konstanten in `strata.wgsl`

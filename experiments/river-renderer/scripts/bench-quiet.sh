@@ -49,8 +49,9 @@ if [ "$1" = --block ]; then
 fi
 
 . "$root/scripts/gate.sh"
-log=$(mktemp)
-trap 'rm -f "$log"' EXIT
+make_work
+log=$work/bench.log
+: >"$log"
 for _ in $(seq 1 "${TRIES:-5}"); do
     heavy 0.1 bash "$0" --block "$log" "$@"
     rc=$?
