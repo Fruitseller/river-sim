@@ -24,7 +24,7 @@ float coast_noise(vec2 p) {
 // längs der Küste, damit die Kämme nicht überall gleichzeitig ankommen.
 float coast_shore_phase(vec2 xz, float t) {
 	return t * COAST_SWELL_FREQ + 1.3 * coast_noise(xz * 0.22 + vec2(3.1, 1.7))
-	     + 0.55 * (coast_noise(xz * 0.9 + vec2(7.7, 3.3)) - 0.5);
+	     + 0.9 * (coast_noise(xz * 0.9 + vec2(7.7, 3.3)) - 0.5);
 }
 
 // Aufbranden 0…1: voll, wenn ein Kamm die Küste erreicht, fällt bis zum nächsten.
@@ -38,6 +38,7 @@ const bool coast_enabled = false;
 const float coast_hscale = 24.0;
 const float coast_reach = 16.0;
 float coast_distance(vec2 xz) { return 1.0e3; }
+vec2 coast_gradient(vec2 xz, float e) { return vec2(0.0, 1.0); }
 vec2 coast_seaward(vec2 xz, float e) { return vec2(0.0, 1.0); }
 #else
 uniform bool coast_enabled = false;
@@ -65,9 +66,16 @@ float coast_distance(vec2 xz) {
 // Einheitsvektor von der Küste weg (Richtung steigenden Abstands), als
 // Mittendifferenz über ±`e` Welteinheiten: ein größeres `e` glättet die
 // Knicke des Felds an Mittelachsen von Buchten und Landzungen.
+// Gradient des Abstands (Mittendifferenz über ±e). Ein Abstandsfeld hat
+// Betrag 1; auf seiner Mittelachse (zwischen zwei Küsten, vor Landspitzen)
+// mittelt die Differenz über den Knick und der Betrag fällt darunter.
+vec2 coast_gradient(vec2 xz, float e) {
+	return vec2(coast_distance(xz + vec2(e, 0.0)) - coast_distance(xz - vec2(e, 0.0)),
+	            coast_distance(xz + vec2(0.0, e)) - coast_distance(xz - vec2(0.0, e))) / (2.0 * e);
+}
+
 vec2 coast_seaward(vec2 xz, float e) {
-	vec2 g = vec2(coast_distance(xz + vec2(e, 0.0)) - coast_distance(xz - vec2(e, 0.0)),
-	              coast_distance(xz + vec2(0.0, e)) - coast_distance(xz - vec2(0.0, e)));
+	vec2 g = coast_gradient(xz, e);
 	float l = length(g);
 	return l > 1e-5 ? g / l : vec2(0.0, 1.0);
 }
