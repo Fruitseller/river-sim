@@ -95,10 +95,12 @@ var params := {
 	# Bändern nach der Höhe), Stufen der Schichtpakete, Rückversatz der Pfeiler
 	# (Welteinheiten), Gefälle der Sim-Fläche, ab dem die Wand beginnt, und
 	# Schwächung des Gesteins entlang der großen Klüfte (Rinnen folgen ihnen),
-	# Anteil des Abtrags an Wänden (dort trägt die Gesteinsform).
+	# Anteil des Abtrags an Wänden (dort trägt die Gesteinsform; unter 0,5
+	# hält tests/amplify.gd das strenge Zellmittel nicht mehr: bei 0,2 lag
+	# die größte Abweichung bei 0,037 statt höchstens 0,03 Welteinheiten).
 	# `RS_ROCK=0` stellt alle auf den alten Weg.
 	"geo_gain": 1.0, "geo_step": 0.45, "geo_recess": 0.06, "geo_onset": 0.6,
-	"geo_joint": 0.75, "geo_wall_erosion": 0.2,
+	"geo_joint": 0.75, "geo_wall_erosion": 0.5,
 }
 
 ## Höchstens dieser Anteil eines Auftrags in EINEM Bild, auch nach einem
