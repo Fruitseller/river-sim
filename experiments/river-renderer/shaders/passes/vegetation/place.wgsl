@@ -11,6 +11,7 @@
 // 6. cs_finish: Zähler → indirekte Argumente.
 #import "passes/vegetation/veg.wgsl"
 #import "passes/vegetation/species.wgsl"
+#import "common/channel.wgsl"
 
 struct Candidate {
     xz: vec2<f32>,
@@ -45,6 +46,14 @@ const NONE: u32 = 0u;
 const OPEN: u32 = 1u;
 const ALIVE: u32 = 2u;
 const DEAD: u32 = 3u;
+
+// Höchste Pflanze an großen Flüssen: steigt vom Ufer mit ~23° an. Unter diesem Winkel
+// schaut man von einem Hang auf die Aue; höhere Bäume deckten das Wasser zu. Zugleich
+// das Bild der Natur: Weiden am Ufer, dahinter Weichholz, dann Hochwald.
+fn river_cap(xz: vec2<f32>) -> f32 {
+    let big = smoothstep(0.10, 0.26, flow_at(xz).w);
+    return mix(9.0, 0.13 + 0.42 * max(channel_at(xz).shore, 0.0), big);
+}
 
 fn grid_n(cell: f32) -> i32 {
     return i32(ceil(frame.field_rect.w / cell));
@@ -82,17 +91,19 @@ fn cs_candidates(@builtin(global_invocation_id) id: vec3<u32>) {
     var age = clamp(s.b + (q.y - 0.5) * 0.24, 0.02, 1.0);
     if (q.z > 0.93) { age = min(age * 1.5 + 0.1, 1.0); }
     var species = pick_tree(s.g, g.a, wet, age, s.a, u, q.w);
-    if (age > 0.62 && t.x < 0.012 + 0.03 * smoothstep(0.85, 0.6, s.a)) {
+    if (age > 0.62 && t.x < 0.006 + 0.025 * smoothstep(0.85, 0.6, s.a)) {
         species = SP_SNAG;
     }
-    let stage = stage_of(age);
+    // Überständige mit blanken Ästen sind im Altholz die Ausnahme.
+    let stage = min(stage_of(age), select(2u, 3u, t.x > 0.93));
     let mesh = flora_mesh(species, stage, min(u32(t.y * f32(FLORA_VARIANTS)), FLORA_VARIANTS - 1u));
     let hull = hulls[mesh];
     // Am Wasser niedriger: der Auwald säumt den Fluss, er verstellt ihn nicht.
     let low_bank = mix(0.42, 1.0, smoothstep(0.12, 0.62, min(min(w.r, w.g), w.b)));
     // Höhenstufen der Bestände: Dickung, Stangenholz, Altholz (s.b), nicht je Baum.
     let tier = mix(0.76, 1.10, smoothstep(0.36, 0.90, s.b));
-    let scale = TREE_SIZE * sw(SW_VEG_SIZE) * s.a * tier * low_bank * mix(0.88, 1.10, g.a) * (0.80 + 0.42 * t.z);
+    let grown = TREE_SIZE * sw(SW_VEG_SIZE) * s.a * tier * low_bank * mix(0.88, 1.10, g.a) * (0.80 + 0.42 * t.z);
+    let scale = min(grown, river_cap(xz) / max(hull.top, 0.3));
     // Breite Kronen: aus der Ferne zählt das Dach, nicht der Stamm.
     let broad = species >= SP_BEECH && species <= SP_MAPLE;
     let width = select(1.06, 1.12, broad) * (0.90 + 0.2 * t.w);
@@ -285,7 +296,7 @@ fn cs_under(@builtin(global_invocation_id) id: vec3<u32>) {
         scale = 0.30;
     }
     let mesh = flora_mesh(species, stage, min(u32(t.y * f32(FLORA_VARIANTS)), FLORA_VARIANTS - 1u));
-    let size = scale * sw(SW_VEG_SIZE) * mix(0.6, 1.0, s.a) * (0.65 + 0.7 * t.z);
+    let size = min(scale * sw(SW_VEG_SIZE) * mix(0.6, 1.0, s.a) * (0.65 + 0.7 * t.z), river_cap(xz) / max(hulls[mesh].top, 0.2));
     append(Plant(on_ground(xz), size, pack_bits(mesh, r.w, 1.05, t.x),
         0.55 + 0.45 * q.w, tint_of(xz, hash4(c, 350u), g.a, species, s.r),
         select(0u, PLANT_COVERED, g.r > THICKET_MIN || (fill && interior(xz)))));
@@ -293,7 +304,8 @@ fn cs_under(@builtin(global_invocation_id) id: vec3<u32>) {
 
 // Farbe eines Körpers: Laub der Art × Ton des Bestands, Wurzel-kodiert.
 fn clump_tint(species: u32, xz: vec2<f32>, r: vec4<f32>, moist: f32) -> u32 {
-    let t = unpack4x8unorm(tint_of(xz, r, moist, species, 1.0));
+    // Ohne Herbst (r.z = 1): sonst stünden zehn Bäume auf einmal braun da.
+    let t = unpack4x8unorm(tint_of(xz, vec4<f32>(r.xy, 1.0, r.w), moist, species, 1.0));
     let leaf = hulls[flora_mesh(species, 2u, 0u)].albedo.rgb;
     return pack4x8unorm(vec4<f32>(sqrt(clamp(leaf * t.rgb * 2.0, vec3<f32>(0.0), vec3<f32>(1.0))), t.a));
 }
@@ -326,7 +338,7 @@ fn cs_clumps(@builtin(global_invocation_id) id: vec3<u32>) {
         default: {}
     }
     let mesh = MESH_CLUMP + family * CLUMP_VARIANTS + min(u32(q.z * f32(CLUMP_VARIANTS)), CLUMP_VARIANTS - 1u);
-    let scale = TREE_SIZE * sw(SW_VEG_SIZE) * s.a * mix(0.62, 1.05, smoothstep(0.1, 0.8, s.b)) * (0.9 + 0.2 * q.w);
+    let scale = min(TREE_SIZE * sw(SW_VEG_SIZE) * s.a * mix(0.62, 1.05, smoothstep(0.1, 0.8, s.b)) * (0.9 + 0.2 * q.w), river_cap(xz));
     append(Plant(on_ground(xz), scale, pack_bits(mesh, r.w, 1.0 / max(s.a, 0.7) * 0.95, q.w), r.z,
         clump_tint(species, xz, hash4(c, 403u), g.a), PLANT_CLUMP | pack_lean(surface_normal_lod(xz, surface_level(0.3)))));
 }

@@ -307,6 +307,8 @@ Welt stehen ortsfest in EINEM Puffer; die Kamera wählt nur aus.
   die Qualitätsstufe (fünffaches Budget, keine Bestands-Körper).
 - **Nähe:** Ab 120 Pixel Baumhöhe zeichnet `veg_leaf_split` das Laub von LOD0 in bis zu
   sieben gedrehten Kopien mit entsprechend kleineren Blättern; das Holz nur einmal.
+- **Uferprofil:** An großen Flüssen steigt die erlaubte Höhe vom Ufer mit ~23° an
+  (`river_cap`), damit das Wasser vom Hang aus sichtbar bleibt.
 - **Ferne:** Unter `veg_aggregate` Pixel Baumhöhe (auf 1410 Zeilen bezogen) vertritt ein
   Bestands-Körper rund zehn Bäume im Innern geschlossener Bestände; Rand, Lichtungen
   und die ranghöchsten Überhälter bleiben Einzelbäume.

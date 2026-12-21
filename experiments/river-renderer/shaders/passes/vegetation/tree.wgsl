@@ -77,10 +77,14 @@ fn vs_main(in: VsIn, @builtin(instance_index) index: u32) -> VsOut {
         // Nah wölbt sich jedes Blatt: die Normale kippt zum Rand hin nach außen, sonst
         // steht es als eine gleichmäßig helle Fläche da.
         let to_edge = own - anchor;
-        m = normalize(m + to_edge * (0.55 * smoothstep(90.0, 260.0, px) / max(length(to_edge), 1e-4)));
+        let bow = 0.28 * smoothstep(24.0, 60.0, px) + 0.27 * smoothstep(90.0, 260.0, px);
+        m = normalize(m + to_edge * (bow / max(length(to_edge), 1e-4)));
         // Ebenso die Farbe: fern zählt der Baum, nicht das Blatt. Hell oben, dunkel unten.
         let far = 1.0 - smoothstep(60.0, 320.0, px);
         albedo = mix(albedo, h.albedo.rgb, far * 0.80);
+        // Jede Karte behält einen eigenen Ton, sonst verschmilzt ein Kronenteil zu EINEM
+        // Blatt. Unter ~20 Pixeln zählt wieder die ganze Krone.
+        albedo *= 1.0 + (fract(in.anchor_rank.w * 7.31) - 0.5) * 0.55 * smoothstep(16.0, 40.0, px);
         let up = clamp((anchor.y - h.base) / max(h.top - h.base, 1e-3), 0.0, 1.0);
         // Krone als Körper: die Kuppel frei, Flanken und Bauch dunkel. So trennt sich
         // im geschlossenen Dach jede Krone von der nächsten.
@@ -102,7 +106,7 @@ fn vs_main(in: VsIn, @builtin(instance_index) index: u32) -> VsOut {
     } else if (!leaf) {
         // Rinde fern: grau und dunkel, sonst blitzen Kiefernstämme orange durchs Dach.
         let far = 1.0 - smoothstep(60.0, 260.0, px);
-        albedo = mix(albedo, vec3<f32>(dot(albedo, vec3<f32>(0.33))) * vec3<f32>(0.62, 0.56, 0.48), 0.45 + far * 0.45);
+        albedo = mix(albedo, vec3<f32>(dot(albedo, vec3<f32>(0.33))) * vec3<f32>(0.50, 0.45, 0.39), 0.55 + far * 0.38);
     } else if (clump) {
         albedo *= tint.rgb * tint.rgb;   // Farbe der Art, Wurzel-kodiert (clump_tint)
     } else if (leaf) {

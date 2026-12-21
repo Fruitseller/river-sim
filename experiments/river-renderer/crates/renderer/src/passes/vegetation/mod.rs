@@ -40,7 +40,7 @@ pub const SWITCHES: &[Switch] = &[
     Switch { name: "veg_occlude", default: 1.0, doc: "Pflanzen hinter dem Gelände auslassen" },
     Switch {
         name: "veg_aggregate",
-        default: 8.0,
+        default: 5.0,
         doc: "Bestands-Körper unter dieser Baumhöhe (Pixel bei 1410 Zeilen), 0 aus",
     },
     Switch { name: "veg_fade", default: 1.0, doc: "LOD-Übergang: 1 Laub schrumpft/wächst stetig, 0 harter Wechsel" },

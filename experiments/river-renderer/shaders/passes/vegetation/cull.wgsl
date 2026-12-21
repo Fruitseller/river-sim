@@ -17,7 +17,9 @@
 @group(3) @binding(6) var<storage, read_write> args: array<DrawArgs>;
 @group(3) @binding(8) var<storage, read_write> picks: array<Pick>;
 
-const FMIN: f32 = 0.36;
+// Weniger Laub-Anteil hieße Karten über 1,3-fach vergrößert: das las sich als Baum aus
+// ein paar Ahornblättern.
+const FMIN: f32 = 0.6;
 const FADE: f32 = 1.3;
 const NO_STEP: u32 = 15u;
 
@@ -114,8 +116,10 @@ fn pick(p: Plant) -> Pick {
     let small = select(hull.top - 0.5 * hull.base, hull.radius, ground) * size * veg_pixels(dist);
     if (!clump) {
         // Einzelne Büsche werden fern zu Punkten: sie weichen früher, Dickichte bleiben.
+        // Ebenso Stämme und Stümpfe: auf der Wiese blieben davon dunkle Quadrate.
         let lone = (p.extra & (PLANT_COVERED | PLANT_GROUND)) == 0u && !own_view();
-        let bush = select(0.0, 1.0 - smoothstep(0.10, 0.20, hull.top * p.scale), lone);
+        let rigid = ground && hull.albedo.w <= 0.0;
+        let bush = select(select(0.0, 1.0, rigid), 1.0 - smoothstep(0.10, 0.20, hull.top * p.scale), lone);
         size *= smoothstep(mix(1.2, 4.5, bush), mix(4.0, 10.0, bush), small);
     }
     let unit = size * veg_pixels(dist);
@@ -132,8 +136,14 @@ fn pick(p: Plant) -> Pick {
     }
     let area = across * up * 0.75 + across * across * 0.15;
     var budget = max(sw(SW_VEG_BUDGET) * select(1.0, 5.0, sw_on(SW_VEG_FULL)), 0.01) * area
-        // Ab ~60 Pixeln liest das Auge Blätter statt Masse: sie dürfen nicht groß werden.
-        * mix(1.0, 3.0, smoothstep(55.0, 120.0, up));
+        // Je größer die Krone im Bild, desto mehr liest das Auge Laub statt Masse. Der
+        // Schattenkarte genügt der Umriss.
+        * select(mix(1.0, 2.2, smoothstep(14.0, 32.0, up)) + 0.8 * smoothstep(55.0, 120.0, up), 1.0, own_view());
+    if (!own_view() && !clump && !ground) {
+        // Die gröbste Stufe sind glatte Hüllen: ab ~10 Pixeln Breite sähe man Kugeln.
+        budget = max(budget, 1.35 * FMIN * hull.triangles[LODS - 2u] * min(sw(SW_VEG_BUDGET) / 0.45, 1.0)
+            * smoothstep(7.0, 9.0, across));
+    }
     if ((p.extra & (PLANT_COVERED | PLANT_CLUMP | PLANT_GROUND)) == 0u) {
         // Frei stehend zählt der Umriss: ein Busch von 10 Pixeln darf kein Sechseck
         // sein, einer von 30 kein Haufen Karten.
@@ -248,7 +258,9 @@ fn cs_write(@builtin(global_invocation_id) id: vec3<u32>) {
             for (var j = 0u; j < n; j++) {
                 let i = atomicAdd(&counts[mesh * STEPS + step], 1u);
                 if (i >= arrayLength(&visible)) { break; }
-                let turn = yaw + f32(j) * 2.399963;
+                // Kleine Drehung abwechselnd nach beiden Seiten: das Laub bleibt an seinen
+                // Ästen. Im goldenen Winkel gedreht stünden sie kahl.
+                let turn = yaw + f32((j + 1u) / 2u) * select(-0.15, 0.15, j % 2u == 1u);
                 let r = pack2x16snorm(vec2<f32>(cos(turn), sin(turn)) * plant_width(p) * 0.5);
                 let share = u32(round(clamp(split - f32(j), 0.0, 1.0) / split * 255.0));
                 visible[i] = Instance(p.pos, c.size, r, mesh | (255u << 8u) | (share << 16u) | (p.bits & 0xff000000u),

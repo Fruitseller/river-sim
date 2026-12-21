@@ -28,7 +28,7 @@ const SEED: u64 = 344;
 /// Zeichen-Schritte je Mesh: jede Stufe ganz und als Anfangsstück (`PREFIX`), die gröbste nur ganz.
 pub const STEPS: usize = 2 * LODS - 1;
 /// Laub-Anteil des Anfangsstücks.
-const PREFIX: f32 = 0.6;
+const PREFIX: f32 = 0.8;
 
 /// 20 Byte je Vertex, Gegenstück `VsIn` in `tree.wgsl`. Wie `flora::pack`, aber mit
 /// Anker und Rang; Positionen relativ zur Hülle ALLER Stufen eines Meshes.
