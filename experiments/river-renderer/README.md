@@ -14,7 +14,7 @@ Alle Befehle aus diesem Ordner (`experiments/river-renderer/`).
 cargo build --release                  # Binärdatei target/release/rr
 cargo test --release                   # ohne GPU: Loader, Präprozessor, Kamera, alle Shader (naga)
 RR_GPU_TESTS=1 cargo test --release    # zusätzlich GPU-Rauchtest (Synth-Szene offscreen)
-cargo clippy --release --all-targets   # muss ohne Warnung bleiben
+cargo clippy --release --all-targets   # muss ohne Warnung bleiben; kein zweites target/debug (2–4 GB)
 ```
 
 Shader liegen in `shaders/` und werden zur LAUFZEIT gelesen: eine Shader-Änderung
@@ -72,9 +72,12 @@ scripts/motion.sh $E ausgabe/ [rr-Argumente…]     # Clips mit/ohne TAAU, Flimm
   `gesamt` und die Pass-Zeiten sind dann gestreckt. Kosten unter 8,33 ms misst
   nur der Offscreen-Lauf. Läuft ein Godot oder ein zweites `rr`, steht „UNTER FREMDLAST" dabei.
 - **path** fährt eine Kamerafahrt ab (s. Kamerafahrten), als Bildfolge
-  `NNNN.png` (`--out`) und/oder H.264 (`--mp4`, braucht ffmpeg). `--from/--to`
+  `NNNN.png` (`--out`, über 1 GB nur mit `--big 1`, der Aufrufer löscht sie) und/oder
+  H.264 (`--mp4`, braucht ffmpeg und keine Einzelbilder; 1728 breit, crf 23, größer nur
+  mit `--mp4-width`). `--from/--to`
   Ausschnitt in Sekunden, `--fps`, `--accumulate N` für die Referenzfahrt.
-- **flicker** beziffert zeitliche Instabilität (s. Flimmern messen).
+- **flicker**, **steady** beziffern Unruhe (s. Flimmern messen), Ergebnis als JSON
+  (`--json`), das Fehlerbild nur mit `--map`.
 - **sweep**: langsame Fahrt um den Blickpunkt (`--ramp schalter=a:b` fährt einen
   Schalter), meldet je Bild den Unterschied zum vorigen.
 - **compare**: `nebeneinander-<name>.jpg`, `ueberblendung-<name>.jpg` (50 %)
@@ -442,8 +445,10 @@ bleibt das genauere Maß für `rr` allein.
 Schleuse `exports/_abgabe/schwer.sh <befehl…>`: EIN Job zur Zeit über alle Agenten, nur
 mit Freigabe, Netzteil, ab 25 % Akku und mit genug Platz. Unter Dauerlast entlädt sich
 der Akku trotz Netzteil, bei leerem Akku sind Messungen wertlos. Wer `rr` direkt
-startet, bekommt wenigstens dieselbe Sperre (`/tmp/rr-schwer.lock`, PID des Halters
-darin) und die Akkugrenze; Fremdes startet dann `rr locked <befehl…>`. `rr foreign` zählt
+startet, landet auch dort: `rr` startet sich durch die Schleuse neben dem Export neu
+(`RR_WER=<name>` reicht durch, Exit 75 = „jetzt nicht“). Ohne Schleuse, etwa im
+frischen Klon, gilt nur die Sperre `/tmp/rr-schwer.lock` und die Akkugrenze. Fremdes
+startet `rr locked <befehl…>`. `rr foreign` zählt
 Renderer, die laufen statt zu warten. `bench-ab.sh` geht je Block von rund zwei Minuten
 durch die Schleuse und setzt nach „jetzt nicht“ beim nächsten Aufruf fort.
 

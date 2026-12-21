@@ -389,6 +389,11 @@ fn resolved_only(args: &Args) -> anyhow::Result<()> {
     Fahrt::load(args, &scene)?.save_table(args, &Camera::from_scene(&scene.manifest.camera))
 }
 
+/// Clips erscheinen in dieser Breite; volle Größe nur mit `--mp4-width`.
+const CLIP_WIDTH: u32 = 1728;
+/// Einzelbilder ohne `--big 1` höchstens so viele GB (rund 2 Byte je Pixel als PNG).
+const FRAMES_MAX_GB: f64 = 1.0;
+
 /// Bildfolge als H.264 über ffmpeg; Bilder gehen roh in die Pipe.
 struct Mp4 {
     child: std::process::Child,
@@ -429,7 +434,8 @@ impl Mp4 {
 }
 
 /// `rr path`: Fahrt als Bildfolge (`--out ordner`) und/oder MP4 (`--mp4 datei`,
-/// Vorgabe halbe Breite und crf 23: volle Größe braucht 0,5 GB je Fahrt).
+/// 1728 breit, crf 23; braucht keine Einzelbilder). `--out` schreibt PNGs, die
+/// der Aufrufer wieder löscht; ganze Fahrten nur mit `--big 1`.
 pub fn run(args: &Args) -> anyhow::Result<()> {
     if args.opt("out").is_none() && args.opt("mp4").is_none() {
         return resolved_only(args);
@@ -440,8 +446,14 @@ pub fn run(args: &Args) -> anyhow::Result<()> {
     let (out, mp4) = (args.opt("out").map(PathBuf::from), args.opt("mp4").map(PathBuf::from));
     fahrt.save_table(args, &lens)?;
     let size = renderer.size();
+    let gb = fahrt.frames.len() as f64 * size[0] as f64 * size[1] as f64 * 2.0 / 1e9;
+    anyhow::ensure!(
+        out.is_none() || gb <= FRAMES_MAX_GB || args.num("big", 0)? != 0,
+        "{} Einzelbilder brauchen rund {gb:.0} GB: --from/--to eingrenzen, --mp4 nehmen oder --big 1",
+        fahrt.frames.len()
+    );
     let mut video = match &mp4 {
-        Some(f) => Some(Mp4::start(f, size, fahrt.fps, args.num("mp4-width", (size[0] / 2) & !1)?, args.num("crf", 23)?)?),
+        Some(f) => Some(Mp4::start(f, size, fahrt.fps, args.num("mp4-width", CLIP_WIDTH.min(size[0]) & !1)?, args.num("crf", 23)?)?),
         None => None,
     };
     let dt = 1.0 / fahrt.fps as f32;

@@ -4,8 +4,11 @@
 //! viermal langsamer, taugen also ohnehin nichts.
 //!
 //! Der reguläre Weg ist die Schleuse `schwer.sh` (Freigabe, Akku, Netzteil,
-//! Platz, Zeitgrenze). Dies hier ist das Netz darunter, falls jemand `rr`
-//! direkt startet: dieselbe Sperre (Ordner `/tmp/rr-schwer.lock` mit der Datei
+//! Platz, Zeitgrenze). Wer `rr` direkt startet, landet trotzdem dort: liegt die
+//! Schleuse neben dem genannten Export (`exports/_abgabe/schwer.sh`; `RR_GATE=<pfad>`
+//! gilt stattdessen, leer = keine, wie in `scripts/gate.sh`), startet `rr` sich durch sie neu, mit unveränderter
+//! Umgebung, also auch `RR_WER`. „Jetzt nicht“ (75) kommt als Exit-Code zurück.
+//! Ohne Schleuse (frischer Klon) gilt hier dieselbe Sperre (Ordner `/tmp/rr-schwer.lock` mit der Datei
 //! `pid`; der Eintrag eines toten Prozesses gilt als frei), Netzteil und Akku ab
 //! `RR_MIN_BATT` (25) %. Hält sie schon ein Vorfahr (Schleuse, `rr locked`),
 //! läuft der Befehl darunter mit.
@@ -143,9 +146,32 @@ pub fn foreign(root: u32) -> usize {
         .count()
 }
 
+/// Die Schleuse zu den Exporten, die in den Argumenten vorkommen.
+fn gate(args: &[String], over: Option<std::ffi::OsString>) -> Option<PathBuf> {
+    if let Some(path) = over {
+        return Some(PathBuf::from(path)).filter(|p| p.is_file());
+    }
+    let root = |arg: &String| {
+        let path = std::path::absolute(arg).ok()?;
+        path.ancestors().find(|p| p.file_name().is_some_and(|n| n == "exports")).map(Path::to_path_buf)
+    };
+    args.iter().filter_map(root).map(|r| r.join("_abgabe/schwer.sh")).find(|p| p.is_file())
+}
+
 /// Nimmt die Sperre für einen schweren Job; wartet auf Akku und andere Jobs.
 pub fn heavy() -> anyhow::Result<Guard> {
     let own = std::process::id();
+    let holder = std::fs::read_to_string(Path::new(LOCK).join("pid")).ok().and_then(|t| t.trim().parse().ok());
+    if !holder.is_some_and(|h| descends(&processes(), own, h)) {
+        let args: Vec<String> = std::env::args().collect();
+        if let Some(gate) = gate(&args[1..], std::env::var_os("RR_GATE")) {
+            use std::os::unix::process::CommandExt;
+            let own = std::env::current_exe()?;
+            // Ersetzt diesen Prozess; kehrt nur bei einem Fehler zurück.
+            return Err(std::process::Command::new(&gate).arg(own).args(&args[1..]).exec())
+                .with_context(|| format!("Schleuse {} nicht startbar", gate.display()));
+        }
+    }
     let mut mark: Option<Waiting> = None;
     let mut told = String::new();
     loop {
@@ -208,6 +234,20 @@ mod tests {
         assert_eq!((p.battery_percent, p.on_mains), (Some(100), Some(false)));
         assert!(!p.enough(), "ohne Netzteil nie");
         assert!(Power::default().enough(), "ohne pmset (Linux) keine Grenze");
+    }
+
+    #[test]
+    fn gate_is_found_next_to_the_export() {
+        let root = std::env::temp_dir().join(format!("rr-gate-{}", std::process::id()));
+        let gate_dir = root.join("exports/_abgabe");
+        std::fs::create_dir_all(&gate_dir).unwrap();
+        let args = ["shot".to_string(), root.join("exports/1337-nah").display().to_string()];
+        assert_eq!(gate(&args, None), None);
+        std::fs::write(gate_dir.join("schwer.sh"), "").unwrap();
+        assert_eq!(gate(&args, None), Some(gate_dir.join("schwer.sh")));
+        assert_eq!(gate(&["shot".into(), "synth".into()], None), None);
+        assert_eq!(gate(&args, Some(root.join("fehlt").into())), None);
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

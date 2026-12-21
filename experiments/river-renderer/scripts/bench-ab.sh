@@ -20,7 +20,7 @@
 # `offscreen`, das für rr allein steht (Godot kann es nicht).
 #
 # BLÖCKE: Eine Runde eines Falls ist ein Block (rund 2 min) und ein eigener Gang
-# durch die Schleuse (GATE, Vorgabe exports/_abgabe/schwer.sh, sonst `rr locked`):
+# durch die Schleuse (`gate.sh`: RR_GATE, RR_WER):
 # Freigabe, Akku, Netzteil, Platz, EIN schwerer Job. Sagt sie „jetzt nicht“ (75),
 # endet das Skript; derselbe Aufruf setzt später fort, fertige Läufe bleiben.
 # FRESH=1 beginnt von vorn. MAX_BLOCKS begrenzt einen Aufruf.
@@ -30,7 +30,7 @@
 # bricht die Messung ab und der Block zählt nicht. Ein Lauf, neben dem ein
 # fremdes Godot/rr/rc lief, wird einmal wiederholt und sonst verworfen.
 #
-# Umgebung: GODOT (Pflicht), RR, GATE, ROUNDS (3), SECONDS_EACH (6), MAX_BLOCKS (99),
+# Umgebung: RR_WER (Name für die Schleuse), GODOT (Pflicht), RR, ROUNDS (3), SECONDS_EACH (6), MAX_BLOCKS (99),
 # CASES ("nah tal diorama fluss"), SIDES ("godot fenster offscreen"), WORLD (1337).
 set -uo pipefail
 [ $# -ge 2 ] || { sed -n '2,41p' "$0" >&2; exit 2; }
@@ -101,8 +101,7 @@ mkdir -p "$2"
 out=$(cd "$2" && pwd)
 shift 2
 args=("$@")
-gate=("${GATE-$exports/_abgabe/schwer.sh}")
-[ -x "${gate[0]}" ] || gate=("$rr" locked)
+. "$root/scripts/gate.sh"
 if [ "${FRESH:-0}" = 1 ]; then rm -f "$out"/lauf-*.json "$out/strom.tsv"; fi
 [ -f "$out/strom.tsv" ] ||
     printf 'block\takku_vor\tnetz_vor\tsparen_vor\tfrei_vor\takku_nach\tnetz_nach\tsparen_nach\tfrei_nach\n' >"$out/strom.tsv"
@@ -111,6 +110,8 @@ for case in "${cases[@]}"; do # nur Rechnen auf der CPU, Bruchteile einer Sekund
     "$rr" path "$@" --resolved "$out/orbits-$case.json" || exit 1
 done
 
+# Es bleiben nur Lauf-JSON, strom.tsv und tabelle.md.
+trap 'rm -f "$out"/orbits-*.json "$out"/lauf-*.neu "$out"/lauf-*.log "$out/letzter-lauf.log"' EXIT
 open=0 blocks=0
 for round in $(seq 1 "${ROUNDS:-3}"); do
     for case in "${cases[@]}"; do
@@ -119,7 +120,7 @@ for round in $(seq 1 "${ROUNDS:-3}"); do
         [ $missing = 1 ] || continue
         if [ $open = 1 ] || [ $blocks -ge "${MAX_BLOCKS:-99}" ]; then open=1; continue; fi
         before=$(power)
-        RR_MAX_SECONDS=${RR_MAX_SECONDS:-420} RR_WRITE_GB=0.1 "${gate[@]}" "$root/scripts/bench-ab.sh" --block "$round" "$case" "$exports" "$out" ${args[@]+"${args[@]}"}
+        RR_MAX_SECONDS=${RR_MAX_SECONDS:-420} heavy 0.1 bash "$root/scripts/bench-ab.sh" --block "$round" "$case" "$exports" "$out" ${args[@]+"${args[@]}"}
         code=$?
         after=$(power)
         if [ $code = 75 ]; then
@@ -137,6 +138,5 @@ for round in $(seq 1 "${ROUNDS:-3}"); do
         fi
     done
 done
-rm -f "$out/letzter-lauf.log"
 [ $open = 1 ] && echo "UNVOLLSTÄNDIG, Zwischenstand:"
 python3 "$root/scripts/bench_table.py" "$out" | tee "$out/tabelle.md"
