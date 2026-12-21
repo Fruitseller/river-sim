@@ -184,7 +184,7 @@ const AIR_SATURATION := 1.22
 const AIR_CLOUD_BASE := 9.0
 const AIR_CLOUD_THICKNESS := 6.0
 const AIR_CLOUD_TILE := 480.0
-const AIR_CLOUD_AMOUNT := 0.44
+const AIR_CLOUD_AMOUNT := 0.5
 const AIR_CLOUD_CLEAR := Vector2(0.40, 0.68)
 const AIR_CLOUD_KEEP := 0.0
 ## Extinktion je Welteinheit im Inneren. Echter Kumulus ist nach wenigen
@@ -197,7 +197,7 @@ const AIR_CLOUD_DETAIL := 0.11
 ## Form (Welteinheiten): Tiefe des Rands, bis zu der die Deckung voll
 ## ansteigt; Tiefe der Quellkuppen; Tiefe der Fransen am Rand. `w`: Anteil
 ## des Sonnenlichts, den der Wolkenschatten nimmt (Gelände, Meer, Luft).
-const AIR_CLOUD_FORM := Vector4(2.5, 1.6, 0.5, 0.8)
+const AIR_CLOUD_FORM := Vector4(2.5, 1.6, 0.5, 0.65)
 const AIR_CLOUD_SUN := Vector3(1.12, 0.96, 0.74)
 const AIR_CLOUD_AMBIENT := Vector3(0.17, 0.22, 0.31)
 ## Reichweite des Strahls (Welteinheiten), Schritte je Pixel, Drift je
@@ -205,7 +205,7 @@ const AIR_CLOUD_AMBIENT := Vector3(0.17, 0.22, 0.31)
 ## air_cloud_cover.gdshaderinc), Anteil des Wolkenschattens, der auch das
 ## Himmelslicht nimmt.
 const AIR_CLOUD_REACH := 520.0
-const AIR_CLOUD_STEPS := 160.0
+const AIR_CLOUD_STEPS := 192.0
 const AIR_CLOUD_WIND := Vector2(0.30, 0.11)
 const AIR_CLOUD_SHADOW_SKY := 0.6
 

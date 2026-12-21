@@ -48,13 +48,12 @@ layout(set = 0, binding = 5, std140) uniform Params {
 // Abstand zur Kamera. Ohne Versatz je Pixel: der Eintritt in die Wolke wird
 // eingekreist (s. main), ein Versatz stünde als Korn im Bild.
 const float CLOUD_STEP_MIN = 0.12;
-const float CLOUD_STEP_GROW = 0.006;
+const float CLOUD_STEP_GROW = 0.008;
 // Außerhalb einer Wolke: Vielfaches des Schritts.
 const float CLOUD_SKIP = 5.0;
 // Strecke (Welteinheiten) vor dem Gelände, auf der eine Wolke ausdünnt.
 const float CLOUD_CONTACT = 2.0;
-// Abstand zur Kamera (Welteinheiten), ab dem Wolken einblenden.
-const vec2 CLOUD_NEAR = vec2(18.0, 45.0);
+
 
 Air air() {
 	return Air(p.beta_r.xyz, p.beta_r.w, p.beta_m.xyz, p.beta_m.w, p.air_sun.xyz, p.air_sun.w,
@@ -179,7 +178,11 @@ float cloud_shadow(vec3 pos) {
 	}
 	vec2 at = pos.xz + p.sun_dir.xz / max(p.sun_dir.y, 0.05) * (mid - pos.y);
 	float cov = cover_at(at, 2.0, 0.0).x;
-	return 1.0 - smoothstep(0.0, 0.3, cov) * p.cloud_form.w;
+	float near = smoothstep(AIR_CLOUD_NEAR.x, AIR_CLOUD_NEAR.y, length(vec3(at.x, mid, at.y) - p.cam[3].xyz));
+	// Halb so stark wie auf dem Boden: die Luft unter der Wolke bekommt
+	// Streulicht aus der besonnten Luft daneben, und der Dunst über dem
+	// fernen Meer soll nicht in Flecken zerfallen.
+	return 1.0 - smoothstep(0.0, 0.3, cov) * p.cloud_form.w * 0.5 * near;
 }
 
 void main() {
@@ -341,7 +344,7 @@ void main() {
 				// Nahe Wolken blenden aus: eine Kamera in der Wolkenschicht
 				// (Tal-Ansicht) sähe sonst eine Wand aus Watte vor der Küste.
 				float opacity = (1.0 - trans) * (1.0 - smoothstep(p.cloud_sun.w * 0.5, p.cloud_sun.w * 0.95, t_cloud))
-					* smoothstep(CLOUD_NEAR.x, CLOUD_NEAR.y, t_cloud);
+					* smoothstep(AIR_CLOUD_NEAR.x, AIR_CLOUD_NEAR.y, t_cloud);
 				vec3 cloud = lum / max(1.0 - trans, 1e-4) * air_t + air_s;
 				col = mix(col, cloud, opacity);
 			}

@@ -25,7 +25,7 @@
 #if CURRENT_RENDERER == RENDERER_COMPATIBILITY
 #define SUN_BAKE_FRAGMENT(world_pos)
 #else
-#define SUN_BAKE_FRAGMENT(world_pos) { float air_cl = air_cloud_lit(world_pos); v_sun_lit = sun_bake_lit(world_pos) * air_cl; v_sun_spec = SPECULAR; SPECULAR *= mix(1.0, air_cl, air_cloud_sky); if (sky_bake_enabled) { vec4 sky_fill = sky_bake_at(world_pos); AO = pow(sky_fill.a, sky_bake_power) * mix(1.0, air_cl, air_cloud_sky); EMISSION += ALBEDO * sky_fill.rgb * sky_bake_gain; } }
+#define SUN_BAKE_FRAGMENT(world_pos) { float air_cl = air_cloud_lit(world_pos, CAMERA_POSITION_WORLD); v_sun_lit = sun_bake_lit(world_pos) * air_cl; v_sun_spec = SPECULAR; SPECULAR *= mix(1.0, air_cl, air_cloud_sky); if (sky_bake_enabled) { vec4 sky_fill = sky_bake_at(world_pos); AO = pow(sky_fill.a, sky_bake_power) * mix(1.0, air_cl, air_cloud_sky); EMISSION += ALBEDO * sky_fill.rgb * sky_bake_gain; } }
 
 varying float v_sun_lit;
 varying float v_sun_spec;
@@ -80,7 +80,7 @@ uniform vec2 air_cloud_sun_shift = vec2(0.0);
 // verdeckt ein Stück Himmel).
 uniform float air_cloud_sky = 0.0;
 
-float air_cloud_lit(vec3 world_pos) {
+float air_cloud_lit(vec3 world_pos, vec3 cam) {
 	float mid = air_cloud_alt.x + air_cloud_alt.y * 0.35;
 	if (!air_clouds || world_pos.y >= mid) {
 		return 1.0;
@@ -100,6 +100,7 @@ float air_cloud_lit(vec3 world_pos) {
 		cover *= 1.0 - smoothstep(air_cloud_alt.x - 6.0, air_cloud_alt.x - 1.5, g);
 	}
 	float fade = 1.0 - smoothstep(air_cloud_alt.x - 0.8, mid, world_pos.y);
+	fade *= smoothstep(AIR_CLOUD_NEAR.x, AIR_CLOUD_NEAR.y, length(vec3(at.x, mid, at.y) - cam));
 	return 1.0 - smoothstep(0.0, 0.3, cover) * air_cloud_shape.w * fade;
 }
 
