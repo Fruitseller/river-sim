@@ -77,3 +77,128 @@ Regeln:
   trägt sie im selben Manifest nach.
 - Der Renderer rechnet in Godot-Weltkoordinaten; Mesh-Positionen (`ribbon_verts`,
   `corridor_verts`) stehen bereits darin.
+
+## Sim-Felder (`simexport`)
+
+Werkzeug: `experiments/river-renderer/simexport/` (eigenes Swift-Paket, hängt
+per Pfad an `SimCore`, ändert `SimCore/Sources` nicht, der Build-Stempel der
+Godot-Extension bleibt damit gültig).
+
+```sh
+swift build -c release --package-path experiments/river-renderer/simexport
+experiments/river-renderer/simexport/.build/release/simexport <export>/world.rsworld <export>
+swift test  -c release --package-path experiments/river-renderer/simexport   # Wächter
+```
+
+Ablauf: `WorldSnapshot.decode` prüft den Spielstand vollständig (Version,
+Prüfsumme, Config, Inventar, Mäander-Invarianten). Die Felder selbst liest ein
+eigener Leser des selbstbeschreibenden Formats, weil rund ein Drittel des
+Inventars an `Terrain` nicht öffentlich ist. Er exportiert JEDES Feld, das in
+der Datei steht; ein neues Inventarfeld kommt ohne Änderung mit (dann mit dem
+Hinweis „noch nicht beschrieben" in `desc`, nachzutragen in
+`simexport/Sources/SimExportKit/FieldDocs.swift`).
+
+Regeln:
+
+- Puffername `sim_<feld>`, Datei `buffers/sim_<feld>.bin`, `source: "sim"`.
+  Zellfelder haben `shape: [n, n]` (Zeile j, dann Spalte i, idx = j*n + i).
+- `Double` → `f32` (für den Render genügt das, der Spielstand bleibt die
+  bit-genaue Quelle), `Bool` → `u8` 0/1, `Int32`/`UInt8` unverändert.
+- Ein im Spielstand leeres Feld (zugehörige Physik in der Config aus) wird
+  nicht geschrieben und steht unter `sim.fields.absent` mit Grund.
+- Ein erneuter Lauf ersetzt alle früheren `sim`-Einträge (verwaiste
+  `buffers/sim_*.bin` werden gelöscht), alle anderen Einträge und Blöcke
+  bleiben inhaltlich unverändert. Das Manifest wird mit sortierten Schlüsseln
+  neu geschrieben; ganzzahlige Gleitkommawerte erscheinen dabei als Ganzzahl
+  (`0.0` → `0`).
+- Fehlt `manifest.json`, legt `simexport` ein minimales an (`format`,
+  `version`, `source.tool`, `world` mit seed, year, n, world_size, sea_level,
+  height_scale, grid_origin, cell, axes). `height_floor`/`height_ceiling`
+  fehlen darin, die kennt nur Godot.
+- Abbruch mit Exit-Code 1 bei unlesbarem, kaputtem oder fremdem Spielstand,
+  bei kaputtem Manifest, fremdem `format`/`version` und bei `world.n` ≠ n des
+  Spielstands (dann wird nichts geschrieben). Anderes `world.seed`/`world.year`
+  ergibt nur einen Hinweis auf stderr. Exit-Code 2: falscher Aufruf.
+
+Manifest-Block `sim`: `tool_version`, `world_file`, `snapshot_version`, `seed`,
+`year`, `n`, `world_size`, `cell`, `grid_origin`, `sea_level`, `height_scale`,
+`counters` (dropsEmitted, dropCarry, beltCouplingCarry, flowStepCount,
+disturbActive), `height_bands` (Perzentil-Grenzen für Bewuchs, Fels,
+Schnee und Nadelwald als Sim-Höhen; `vegRamp` ist eine Breite), `config` (die vollständige `SimConfig` des Spielstands,
+nicht-endliche Werte als `"inf"`/`"-inf"`/`"nan"`) und `fields` (Listen
+`loaded`, `derived`, `meander`, Objekt `absent`).
+
+Höhen in Sim-Einheiten (normiert, Meer bei `sea_level`); Welt-Y = Höhe ·
+`height_scale`. „Abfluss-Einheiten" = Weltfläche (cell²) × Abfluss-Gewicht,
+`area / cell²` = Zellen.
+
+### Zellfelder aus dem Spielstand (geladen)
+
+| Name | dtype | Bedeutung | Einheit |
+| --- | --- | --- | --- |
+| `sim_h` | f32 | Geländehöhe = rock + sed (ohne Eis) | Sim-Höhe |
+| `sim_rock` | f32 | Felsoberfläche | Sim-Höhe |
+| `sim_sed` | f32 | Sedimentmächtigkeit über dem Fels | Sim-Höhe |
+| `sim_upliftBase` | f32 | tektonisches Hebungsfeld, fix je Seed (± Pinsel) | dimensionslos, ±2 |
+| `sim_rain` | f32 | Luftfeuchte/Niederschlag (orographisch, Westwind) | relativ |
+| `sim_rainWeight` | f32 | Abfluss-Gewicht aus `rain`, Landmittel 1, See 1 | dimensionslos |
+| `sim_lithHardness` | f32 | Gesteinshärte −1 weich … +1 hart | dimensionslos |
+| `sim_lithErodeK` | f32 | relative Erodierbarkeit, Mittel ≈ 1 | dimensionslos |
+| `sim_lithBed` | f32 | Referenzhöhe der Schichtebene, fix je Seed | Sim-Höhe |
+| `sim_lithProvince` | f32 | Härte-Provinz −1…1, fix je Seed | dimensionslos |
+| `sim_temperature` | f32 | Lufttemperatur T₀ − Γ·max(0, h − sea) | °C |
+| `sim_snow` | f32 | Schneedecke (SWE), 1 = Dauerschneedecke | abstrakt |
+| `sim_ice` | f32 | Eisdicke über dem Bett | Sim-Höhe |
+| `sim_veg` | f32 | Vegetationsdichte | 0…1 |
+| `sim_vegClass` | u8 | 0 kahl · 1 Gras · 2 Wald · 3 Auwald | Klasse |
+| `sim_riparian` | f32 | Flussnähe (Eingang der Auwald-Klasse) | 0…1 |
+| `sim_barAge` | f32 | Alter der Gleithang-Bank, −1 = keine | Sim-Jahre |
+| `sim_hf` | f32 | gefüllte Oberfläche (Priority-Flood), See wo hf > h | Sim-Höhe |
+| `sim_waterLevel` | f32 | Darstellungs-Seespiegel (≤ hf, ratenbegrenzt) | Sim-Höhe |
+| `sim_lakeBalance` | f32 | Bilanz-Seespiegel abflussloser Becken | Sim-Höhe |
+| `sim_saltCrust` | f32 | Salzkruste auf Playa | 0…1 |
+| `sim_endorheicInflow` | f32 | Zufluss abflussloser Becken, sonst 0 | Abfluss-Einheiten |
+| `sim_endorheicBasin` | u8 | 0 kein Becken · 1 Playa · 2 Wasserfläche | Klasse |
+| `sim_playaBed` | u8 | Zielmaske der Salzkruste | 0/1 |
+| `sim_area` | f32 | D8-Einzugsgebiet = Abfluss (speist die Erosion) | Abfluss-Einheiten |
+| `sim_areaMFD` | f32 | MFD-Einzugsgebiet (nur Render/Braiding) | Abfluss-Einheiten |
+| `sim_receiver` | i32 | D8-Abfluss-Nachbar, −1 = Senke/Meer | Zellindex |
+| `sim_floodParent` | i32 | Vorgänger im Priority-Flood, −1 = Randsaat | Zellindex |
+| `sim_order` | i32 | Pop-Reihenfolge des Priority-Flood, `shape [n*n]`, KEIN Zellfeld | Zellindizes |
+| `sim_isChannel` | u8 | unter einer Mäander-Zentrumslinie | 0/1 |
+| `sim_streamMap` | f32 | Stream-Map: wo Tropfen wirklich fließen | 0…1 |
+| `sim_streamRate` | f32 | EWMA der Tropfenbesuche (Grundlage der Stream-Map) | Besuche/Jahr |
+| `sim_disturb` | f32 | Störungsgrad nach Pinsel-Eingriff | 0…1 |
+| `sim_regenPending` | f32 | offenes Regenerations-Budget nach Pinsel-Eingriff | Sim-Höhe, ± |
+
+### Nachgerechnet (ohne `step`, die geladene Welt bleibt unverändert)
+
+| Name | dtype | Bedeutung | Herkunft |
+| --- | --- | --- | --- |
+| `sim_underIce` | u8 | Vergletscherung: ice > `iceMinThickness` | aus `ice` |
+| `sim_flowWeight` | f32 | Abfluss-Gewicht Regen + Schmelze, Landmittel 1 | `computeRain` auf einer Kopie; der Schmelzanteil steht nicht im Spielstand. Das Gewicht, mit dem `area` akkumuliert wurde, lag einen Schritt davor |
+| `sim_strahler` | i32 | Strahler-Ordnung des D8-Netzes, 0 = kein Netz | `Terrain.strahlerOrders(minCells: renderMinCells)` |
+
+### Mäander-Zentrumslinien und Altarme
+
+Flache Knotenliste über alle Läufe; Lauf r umfasst die Knoten
+`[strip_starts[r], strip_starts[r+1])`, von der Quelle zur Mündung. Altarme
+genauso mit `oxbow_strip_starts`.
+
+| Name | dtype | shape | Bedeutung | Herkunft |
+| --- | --- | --- | --- | --- |
+| `sim_meander_cell` | f32 | [N, 2] | Knoten (x = Spalte i, z = Zeile j), kontinuierliche Zellkoordinaten | geladen |
+| `sim_meander_world` | f32 | [N, 2] | dieselben Knoten in Godot-Welt (x, z) = grid_origin + (i, j)·cell | geladen |
+| `sim_meander_discharge` | f32 | [N] | Abfluss je Knoten in Zellflächen (vergleichbar mit area / cell²) | geladen |
+| `sim_meander_width` | f32 | [N] | Kanalbreite in Zellen (`MeanderState.beltWidthCells`, Kurve der Bänder) | nachgerechnet |
+| `sim_meander_bend` | f32 | [N] | signierte Bogenstärke −1…+1 (+ Linksbogen), × Mobilität | nachgerechnet (`MeanderState.bendStrength`, Höhe bilinear aus h) |
+| `sim_meander_born` | f32 | [N] | Geburtsjahr je Knoten, −inf = schon immer da | steht nicht im Spielstand, nach dem Laden deshalb überall −inf |
+| `sim_meander_run` | u32 | [N] | Lauf-Index je Knoten | geladen |
+| `sim_meander_strip_starts` | u32 | [R+1] | erster Knoten je Lauf, letzter Eintrag = N | geladen |
+| `sim_oxbow_cell` | f32 | [M, 2] | Altarm-Knoten in Zellkoordinaten | geladen |
+| `sim_oxbow_world` | f32 | [M, 2] | Altarm-Knoten in Godot-Welt | geladen |
+| `sim_oxbow_strip_starts` | u32 | [A+1] | erster Knoten je Altarm, letzter Eintrag = M | geladen |
+| `sim_oxbow_age` | f32 | [A] | Alter je Altarm seit dem Abschnüren | geladen, Sim-Jahre |
+
+Bei einer Welt ohne Läufe oder Altarme haben die Knotenpuffer Länge 0 (leere
+Datei), die Strip-Starts genau einen Eintrag 0.
