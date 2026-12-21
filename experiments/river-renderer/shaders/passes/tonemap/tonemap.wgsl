@@ -3,6 +3,13 @@
 #import "common/gbuffer_read.wgsl"
 #import "common/light_fields.wgsl"
 
+fn s_curve(x: vec3<f32>, contrast: f32) -> vec3<f32> {
+    let pivot = 0.46;
+    let low = pivot * pow(x / pivot, vec3<f32>(contrast));
+    let high = 1.0 - (1.0 - pivot) * pow((1.0 - x) / (1.0 - pivot), vec3<f32>(contrast));
+    return select(high, low, x < vec3<f32>(pivot));
+}
+
 // AgX (Troy Sobotka) als Polynomnäherung nach Wrensch: Eingang log2 über
 // 16,5 Blenden, Kurve je Kanal in einem Raum, der gesättigte Lichter weich
 // entsättigt statt den Farbton zu kippen. `contrast`/`saturation` sind der
@@ -23,11 +30,13 @@ fn agx(color: vec3<f32>, contrast: f32, saturation: f32) -> vec3<f32> {
     x = 15.5 * x4 * x2 - 40.14 * x4 * x + 31.96 * x4 - 6.868 * x2 * x + 0.4298 * x2 + 0.1191 * x - 0.00232;
     // Kontrast als S-Kurve um mittleres Grau (Kurvenwert von 0,18): Schwarz,
     // Graukarte und Weiß bleiben stehen, Schnee und Sonnenhof behalten Zeichnung.
-    let pivot = 0.46;
+    // Je Kanal gerechnet zieht die Kurve die Kanäle auseinander: Kontrast 1,75
+    // verstärkt die Buntheit ebenso, Wiesen werden giftgrün. Der größere Teil
+    // läuft deshalb über die Helligkeit und lässt die Farbe stehen.
     x = clamp(x, vec3<f32>(0.0), vec3<f32>(1.0));
-    let low = pivot * pow(x / pivot, vec3<f32>(contrast));
-    let high = 1.0 - (1.0 - pivot) * pow((1.0 - x) / (1.0 - pivot), vec3<f32>(contrast));
-    x = select(high, low, x < vec3<f32>(pivot));
+    let light = dot(x, vec3<f32>(0.2126, 0.7152, 0.0722));
+    let kept = x * (s_curve(vec3<f32>(light), contrast).x / max(light, 1e-4));
+    x = mix(s_curve(x, contrast), min(kept, vec3<f32>(1.0)), sw(SW_AGX_HUE));
     let luma = dot(x, vec3<f32>(0.2126, 0.7152, 0.0722));
     x = luma + (x - luma) * saturation;
     return pow(max(outset * x, vec3<f32>(0.0)), vec3<f32>(2.2));

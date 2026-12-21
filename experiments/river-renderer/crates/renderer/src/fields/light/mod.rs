@@ -11,7 +11,7 @@
 //! | `rad` | 2048², Mips | Rgba16Float | Abstrahlung (Leuchtdichte), A = Wasser |
 //! | `crown` | 4096², Mips | Rgba16Float | Kronenbasis, -dach, Dichte, Deckung (Erzeuger: `passes/vegetation`, je Bild) |
 //! | `cloud_shape` | 768² × 48 | R32Float 3D | Kachel Kumuli als Abstandsfeld (384² × 12 Einheiten) |
-//! | `cloud_od` | 512² × 32 | R32Float 3D | optische Tiefe der Kumuli zur Sonne, geschert |
+//! | `cloud_od` | 640² × 40 | R32Float 3D | optische Tiefe der Kumuli zur Sonne, geschert |
 //! | `cloud_bank` | 512² | Rgba16Float | Hangwolken: Kondensat, Niveau, Feuchte, Gelände |
 //! | `air_scatter`, `air_transmit` | Bild/9 × 128 Scheiben | 2 × Rgba16Float 3D | Luft vor der Kamera, je Bild |
 //!
@@ -38,7 +38,7 @@ pub const SWITCHES: &[Switch] = &[
     Switch { name: "sun_penumbra", default: 1.0, doc: "Halbschatten über die Sonnenscheibe, 0 = harte Kante" },
     Switch { name: "sun_res", default: 4096.0, doc: "Kantenlänge der Schattenhöhen (1024…8192), wirkt nach R" },
     Switch { name: "air_haze", default: 0.15, doc: "Optische Dicke des Dunsts bei 550 nm (klar 0.05, dunstig 0.3)" },
-    Switch { name: "air_ap", default: 0.12, doc: "Luft vor dem Gelände: Dichte relativ zum Himmel, 0 = aus" },
+    Switch { name: "air_ap", default: 0.19, doc: "Luft vor dem Gelände: Dichte relativ zum Himmel, 0 = aus" },
     Switch { name: "air_shafts", default: 1.0, doc: "Bergschatten in der Luft (Lichtschächte)" },
     Switch { name: "air_mist", default: 1.0, doc: "Bodennebel in schattigen Tälern (Dichte), 0 = aus" },
     Switch { name: "clouds", default: 1.0, doc: "Kumuli (Körper, Schatten, Schächte)" },
@@ -46,11 +46,11 @@ pub const SWITCHES: &[Switch] = &[
     Switch { name: "cloud_shadow", default: 1.0, doc: "Wolkenschatten auf Land, Meer und Dunst (Stärke)" },
     Switch { name: "cloud_base", default: 15.0, doc: "Wolkenbasis (Welt-Y)" },
     Switch { name: "cloud_density", default: 5.0, doc: "Extinktion der Kumuli je Welteinheit" },
-    Switch { name: "cloud_light", default: 1.5, doc: "Sonnenlicht in Wolken (Faktor)" },
+    Switch { name: "cloud_light", default: 1.2, doc: "Sonnenlicht in Wolken (Faktor)" },
     Switch { name: "cloud_grow", default: 0.0, doc: "Kumuli wachsen um so viele Einheiten (Bedeckung)" },
-    Switch { name: "cloud_clear", default: 3.0, doc: "Über der Insel schrumpfen Kumuli um so viele Einheiten" },
+    Switch { name: "cloud_clear", default: 0.8, doc: "Über der Insel schrumpfen Kumuli um so viele Einheiten" },
     Switch { name: "cloud_wind", default: 0.35, doc: "Zug der Wolken, Einheiten je Sekunde" },
-    Switch { name: "cloud_shift", default: 0.0, doc: "Wolkenzug vorspulen (Welteinheiten)" },
+    Switch { name: "cloud_shift", default: 210.0, doc: "Wolkenzug vorspulen (Welteinheiten)" },
     Switch { name: "sky_sh", default: 1.0, doc: "Himmelslicht nach Verdeckung, 0 = freier Himmel überall" },
     Switch { name: "sky_contrast", default: 1.6, doc: "Exponent auf die Himmelssicht (1 = physikalisch)" },
     Switch { name: "gi_bounce", default: 3.0, doc: "Abpraller im Höhenfeld (Durchgänge), 0 = aus" },
@@ -95,6 +95,25 @@ const RAD_RES: u32 = 2048;
 const SUN_MIPS: u32 = 5;
 /// Lage der Klammer auf der Scheibe (× Winkelradius), wie `sun_horizon`.
 const DISC_STEPS: [f32; 4] = [-1.0, -1.0 / 3.0, 1.0 / 3.0, 1.0];
+
+/// Benannte Lichtstimmungen (`rr … --mood name`): Schaltersätze über den
+/// Vorgaben, einzelne `--set` gelten danach. Ohne Stimmung scheint die Sonne
+/// des Exports.
+pub const MOODS: &[(&str, &[(&str, f32)])] = &[
+    ("abend", &[("sun_elevation", 9.0), ("air_haze", 0.18)]),
+    ("gegenlicht", &[("sun_elevation", 13.0), ("sun_azimuth", 160.0), ("air_ap", 0.3)]),
+    (
+        "morgendunst",
+        &[
+            ("sun_elevation", 11.0),
+            ("sun_azimuth", 95.0),
+            ("air_haze", 0.24),
+            ("air_ap", 0.4),
+            ("air_mist", 3.0),
+            ("cloud_banks", 1.6),
+        ],
+    ),
+];
 
 /// Schreibt die Sonne (Export bzw. Schalter, Farbe aus der Atmosphäre) in die
 /// Frame-Uniforms: `sun_color` = Bestrahlung / π auf Meereshöhe.
@@ -173,7 +192,7 @@ const AIR_SLICES: u32 = 128;
 const NOISE_RES: u32 = 128;
 /// Kachel der Kumuli (384 × 384 × 12 Einheiten): Abstandsfeld, Tiefe zur Sonne.
 const CLOUD_SHAPE: [u32; 3] = [768, 768, 48];
-const CLOUD_OD: [u32; 3] = [512, 512, 32];
+const CLOUD_OD: [u32; 3] = [640, 640, 40];
 const BANK_RES: u32 = 512;
 
 pub fn light_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {

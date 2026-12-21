@@ -108,19 +108,19 @@ fn cumulus(origin: vec3<f32>, dir: vec3<f32>, limit: f32, offset: f32) -> Layer 
         let dq = cloud_distance(q);
         density = max(cloud_density(q, dq, max(fine, 0.02)), 0.02);
         let dt = min(fine_step * (1.0 + 2.0 * clamp(-dq, 0.0, 2.0)), leave - at);
-        // Zur Sonne: drei nahe Abgriffe mit Rauschen (die Kuppen beschatten
+        // Zur Sonne: vier nahe Abgriffe mit Rauschen (die Kuppen beschatten
         // einander), dahinter die vorgerechnete Tiefe.
         let s = frame.sun_dir.xyz;
         var near = 0.0;
         var step = 0.16;
         var reach = 0.0;
-        for (var j = 0; j < 3; j++) {
+        for (var j = 0; j < 4; j++) {
             reach += step;
             let l = q + s * (reach - 0.5 * step);
             near += cloud_density(l, cloud_distance(l), 1.0) * step;
-            step *= 2.0;
+            step *= 1.9;
         }
-        let depth = near * sigma + cloud_sun_depth(q + s * (reach + 0.4));
+        let depth = near * sigma + cloud_sun_depth(q + s * (reach + 0.5));
         let h = clamp((q.y - base) / CLOUD_THICK, 0.0, 1.0);
         // Himmel von oben (tief im Inneren weniger), Boden von unten.
         let open = exp(-0.55 * max(-dq, 0.0));

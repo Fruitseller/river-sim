@@ -24,7 +24,10 @@ fn cs_main(@builtin(global_invocation_id) id: vec3<u32>) {
             for (var j = 0; j < steps; j++) {
                 let y = y0 + (f32(j) + 0.5) / f32(steps) * dy;
                 let p = vec3<f32>(at.x + shear.x * y, cloud_base() + y, at.y + shear.y * y);
-                od += cloud_density(p, cloud_distance(p) + 0.1, 0.0) * sw(SW_CLOUD_DENSITY) * ds;
+                // Weicher Rand, etwa so breit wie ein Texel: bei tiefer Sonne wandert
+                // die Kante je Scheibe um Bruchteile davon, ein harter Rand
+                // zeichnete das als Streifen auf die Wolken.
+                od += smoothstep(0.55, -0.75, cloud_distance(p)) * sw(SW_CLOUD_DENSITY) * ds;
             }
         }
         textureStore(od_out, vec3<u32>(id.xy, u32(k)), vec4<f32>(min(od, 60.0), 0.0, 0.0, 0.0));

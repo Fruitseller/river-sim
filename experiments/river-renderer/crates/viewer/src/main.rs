@@ -92,6 +92,15 @@ impl Args {
 
     pub fn switches(&self) -> anyhow::Result<Switches> {
         let mut s = renderer::default_switches();
+        if let Some(name) = self.opt("mood") {
+            let moods = renderer::fields::light::MOODS;
+            let sets = moods.iter().find(|m| m.0 == name).with_context(|| {
+                format!("--mood {name}: bekannt sind {}", moods.iter().map(|m| m.0).collect::<Vec<_>>().join(", "))
+            })?;
+            for (switch, value) in sets.1 {
+                s.set(switch, *value).map_err(anyhow::Error::msg)?;
+            }
+        }
         for a in &self.sets {
             s.set_from_arg(a).map_err(anyhow::Error::msg)?;
         }
@@ -114,7 +123,8 @@ impl Args {
 
 const USAGE: &str =
     "rr shot    <export> --out bild.png [--size BxH] [--set name=wert]... [--accumulate N] [--time S] [--timings]
-           [--eye x,y,z --look x,y,z | --orbit x,z,abstand,yaw,pitch] (auch bench, path, sweep)
+           [--eye x,y,z --look x,y,z | --orbit x,z,abstand,yaw,pitch] [--mood abend|gegenlicht|morgendunst]
+           (auch bench, path, sweep; --mood überall)
 rr view    <export> [--set name=wert]...
 rr bench   <export> [--seconds N] [--warmup N] [--path name] [--window 1 [--vsync 1]] [--json datei]
 rr path    <export> [--path name|datei.json] [--out ordner] [--mp4 datei [--mp4-width B]] [--resolved datei.json] [--accumulate N]
