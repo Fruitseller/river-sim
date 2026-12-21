@@ -238,6 +238,11 @@ func _bake(inputs: Array[RID], target: int, relief_scale: float, relief_lod: flo
 		src = dst
 	_baked.call_deferred(true, target, fade_wanted)
 
+## Schattenkarte des gezeigten Stands (für den Luft-Pass, scripts/Air.gd);
+## `null`, solange nichts gebacken ist.
+func shadow_texture() -> Texture2DRD:
+	return _tex2d[_front] if _shown else null
+
 ## Schattenhöhe (R, Welt-Y) und Abstand zum Werfer (G) des gezeigten Stands,
 ## für tests/sun_bake.gd. Leer, solange nichts gebacken ist.
 func shadow_image() -> Image:
