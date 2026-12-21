@@ -33,7 +33,13 @@
 #                          (Bildanteile 0…1, in A und B identisch) als
 #                          Diagnose bewerten; er zählt für keine Regel.
 #   LOOK_JUDGES            Bewerter (Standard deepseek), s. judge_one:
-#                          deepseek (V4.1 Flash über sipgate, kostenlos),
+#                          sipgate (direkt über die sipgate-API,
+#                          scripts/look/sipgate_judge.py, Bilder auf 1536 px;
+#                          Modell LOOK_SIPGATE_MODEL, Standard
+#                          sipgate-coding-plus = DeepSeek V4.1 Flash),
+#                          deepseek (dasselbe Modell über opencode, alt:
+#                          2048-px-Bilder überschreiten die Anfragegröße des
+#                          Gateways, „500 ext_proc failed“),
 #                          fable (Claude Fable 5.2 über `claude -p`),
 #                          sol (GPT-6.2 Sol über codex),
 #                          codex/codex-high (Standardmodell von codex).
@@ -62,6 +68,7 @@ mkdir -p "$meta"
 judges=${LOOK_JUDGES:-deepseek}
 deepseek_model="sipgate/deepseek-ai/DeepSeek-V4.1-Flash-1017#high"
 fable_model="claude-fable-5-2"
+sipgate_model=${LOOK_SIPGATE_MODEL:-sipgate-coding-plus}
 sol_model="gpt-6.2-sol"
 
 # name | Referenz | Zusatz für den Bewerter
@@ -152,6 +159,7 @@ judge_one() { # judge ref x y outfile promptfile
   case $1 in
     deepseek) (cd "$d" && opencode run --archived -m "$deepseek_model" \
              -f "$2" -f "$3" -f "$4" "$(cat "$6")" >"$5" 2>&1) ;;
+    sipgate) python3 "$here/sipgate_judge.py" "$sipgate_model" "$6" "$5" "$2" "$3" "$4" ;;
     # Claude liest die Bilder selbst (nur das Lese-Werkzeug), Bild 1–3 wie
     # bei den anderen Bewertern.
     fable) (cd "$d" && claude -p --model "$fable_model" --allowedTools Read --output-format text \
@@ -204,6 +212,7 @@ gueltig() { awk -F'\t' -v t="$1" 'NR > 1 && $1 "." $2 "." $3 == t && $5 != "-" {
   echo "bewerter=$judges"
   [[ " $judges " == *" deepseek "* ]] && echo "deepseek=$deepseek_model"
   [[ $judges == *fable* ]] && echo "fable=$fable_model"
+  [[ $judges == *sipgate* ]] && echo "sipgate=$sipgate_model"
   [[ $judges == *sol* ]] && echo "sol=$sol_model"
   echo "laeufe=$runs"
   echo "regel=${LOOK_HAUPT:-gesamt}"
