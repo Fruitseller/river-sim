@@ -22,6 +22,14 @@
 // Saum), Fels, Schnee, Sand oder Rohboden. Was hier nicht steht, rechnet nichts: die CPU
 // schreibt keinen Transform, sie startet nur diesen Pass.
 //
+// Hangwald (#341, Entwurf `kueste`, `cloak` > 0): ein Entwurf kann den Wald
+// über die Waldmaske hinaus an die Hänge legen, bis an Grate und Schneegrenze
+// (Regenwald-Gebirge: der Wald hängt an jeder Flanke, die ihn trägt). Er folgt
+// der Steigung statt den Materialgewichten: flacher Talboden bleibt Wiese,
+// Wände über `cloak_slope` bleiben Fels, dazwischen reißen Rutschbahnen
+// (grobes Rauschen, an steilen Flanken breiter) den Bestand auf. Schutzmaske,
+// Schnee, Sand und Rohboden gelten weiter.
+//
 // Ein Durchlauf je Stufe (push constant `level` ≥ 0) über das Fenster der
 // Stufe um die Kamera; danach EIN Faden mit `level` < 0, der die Zähler in
 // die Kommando-Puffer der MultiMeshes schreibt (gedeckelt auf die Kapazität).
@@ -91,6 +99,20 @@ layout(set = 0, binding = 15, std140) uniform Params {
 	float clear_cut;          // Lichtungs-Rauschen darunter: kein Wald
 	float shrub_share;        // Grundanteil Gebüsch im Bestand
 	float fray;               // Randverwackelung der Waldmaske
+	// Stellwerte der Landschaftsentwürfe (#341, scripts/LookPreset.gd); die
+	// Standardwerte in ForestTrees.gd lassen jede Formel unten unverändert.
+	float cloak;              // Hangwald außerhalb der Waldmaske (0 = keiner)
+	float cloak_slope;        // Steigung, ab der auch der Hangwald endet (Wand)
+	float canopy_close;       // 0 … 1: schließt lichte Stellen, weniger Gebüsch
+	float tree_scale;         // Baumhöhe ×
+	float gold_share;         // Gold-Akzente ×
+	float leaf_tone;          // Helligkeit des Laubs ×
+	float leaf_cool;          // 0 … 1: Laub zum kühlen, dunklen Immergrün
+	float stunt;              // Krummholz: Bäume schrumpfen zur Baumgrenze hin
+	float cloak_flat;         // Auwald: Anteil des Hangwalds auf flachem Land
+	float pad0;
+	float pad1;
+	float pad2;
 	vec4 planes[6]; // Frustum, Normale nach außen: xyz·p − w > 0 heißt außen
 } p;
 
@@ -163,6 +185,50 @@ float vnoise(vec2 q) {
 // Zwei Oktaven (Bestandsstruktur), 0 … 1, Mittel ≈ 0,5.
 float fbm2(vec2 q) {
 	return vnoise(q) * 0.62 + vnoise(q * 2.07 + vec2(5.3, 1.7)) * 0.38;
+}
+
+// Hangwald (#341): Streifenrauschen quer (`across`) und entlang (`along`) der
+// Falllinie `dir`. Auf 16 feste Richtungen gerastet und zwischen den zwei
+// nächsten überblendet: mit der stetig drehenden Richtung selbst zerfiele
+// das Muster. Gleich in tree_place.glsl (Bäume) und terrain.gdshader
+// (Unterwuchs darunter); wer eine Seite ändert, zieht die andere mit.
+float cloak_stripes(vec2 q, vec2 dir, float across, float along) {
+	float t = atan(dir.y, dir.x) / 0.3926991 + 16.0;
+	float i0 = floor(t);
+	float a0 = i0 * 0.3926991;
+	float a1 = a0 + 0.3926991;
+	vec2 d0 = vec2(cos(a0), sin(a0));
+	vec2 d1 = vec2(cos(a1), sin(a1));
+	float n0 = vnoise(vec2(dot(q, vec2(-d0.y, d0.x)) * across, dot(q, d0) * along) + vec2(9.1, 3.3));
+	float n1 = vnoise(vec2(dot(q, vec2(-d1.y, d1.x)) * across, dot(q, d1) * along) + vec2(9.1, 3.3));
+	return mix(n0, n1, smoothstep(0.25, 0.75, t - i0));
+}
+
+// Bestand am Hang, 0 … 1: ab leichter Neigung (der Talboden bleibt Wiese) bis
+// zur Wand `wall`. Rutschungen (~200 m und ~600 m) reißen ihn auf, an steilen
+// Flanken Lawinenbahnen entlang der Falllinie.
+float cloak_stand(vec2 q, vec2 dir, float slope, float gap, float wall) {
+	float steep = smoothstep(0.6, wall, slope);
+	float slip = fbm2(q * 0.50 + vec2(47.0, 13.0)) * 0.5 + vnoise(q * 0.17 + vec2(3.0, 29.0)) * 0.3 + gap * 0.2;
+	float tex = mix(slip, cloak_stripes(q, dir, 1.1, 0.16) * 0.65 + slip * 0.35, smoothstep(0.5, 1.1, slope));
+	return smoothstep(0.16, 0.38, slope) * (1.0 - smoothstep(wall * 0.8, wall, slope))
+		* smoothstep(mix(0.24, 0.44, steep), mix(0.36, 0.56, steep), tex);
+}
+
+// Wandbewuchs, 0 … 1: Gebüsch auf Bändern quer zur Falllinie, in der Wand
+// oberhalb von `wall`.
+float cloak_ledge(vec2 q, vec2 dir, float slope, float wall) {
+	return smoothstep(wall * 0.8, wall, slope) * (1.0 - smoothstep(wall * 1.35, wall * 1.8, slope))
+		* smoothstep(0.50, 0.64, cloak_stripes(q, dir, 0.35, 2.4));
+}
+
+// Auwald, 0 … 1: auf flachem Land schließt der Wald bis auf große Lichtungen
+// (~400 m, auf der Talboden-Wiese `valley`, Bodenbedeckung A, etwas mehr) und
+// lichte Stellen (`gap`).
+float cloak_flat(vec2 q, float slope, float gap, float valley) {
+	float open = fbm2(q * 0.22 + vec2(61.0, 7.0)) - 0.06 * clamp(valley, 0.0, 1.0);
+	return (1.0 - smoothstep(0.16, 0.38, slope)) * smoothstep(0.33, 0.43, open)
+		* mix(0.55, 1.0, smoothstep(0.36, 0.50, gap));
 }
 
 vec4 surface_at(vec2 uv) {
@@ -262,7 +328,7 @@ void main() {
 	// Unter der Symbolgröße (Übersicht) liest sich die feine Struktur nur
 	// als Ausdünnung: dort trägt der Bestand nur noch die großen Lichtungen.
 	float far = smoothstep(2.2, 4.5, k);
-	float core = max(smoothstep(0.50, 0.85, f), far);
+	float core = max(max(smoothstep(0.50, 0.85, f), far), p.canopy_close);
 	float dens = smoothstep(0.20, 0.50, fe)
 		* smoothstep(p.clear_cut, p.clear_cut + 0.07, clear)
 		* mix(mix(0.20, 1.0, smoothstep(0.42, 0.54, gap)), 1.0, core);
@@ -272,20 +338,31 @@ void main() {
 	bool open_land = grow <= 0.01;
 	// Nah am Bestand (Maske im Umkreis ~40 m): Vorwald und Gebüschgürtel.
 	float near_forest = 0.0;
+	// Dichte des Hangwalds an diesem Platz (0 ohne `cloak`), Anteil Wandbewuchs.
+	float cloak_d = 0.0;
+	float on_wall = 0.0;
+	// Höhe über der Nadelwald-Obergrenze, in Bandbreiten (Krummholz, Hangwald).
+	float above = (hraw - p.conifer_hi) / max(p.conifer_hi - p.conifer_lo, 1e-6);
 	if (open_land) {
 		// Offenland: bewachsen, kein Fels, Schnee, Sand oder Rohboden.
 		vec4 su = surface_at(uv);
+		float no_snow = 1.0 - smoothstep(0.04, 0.18, su.b);
 		// Wiesen tragen gemessen 0,15 … 0,25 Vegetationsgewicht, Bergflanken
 		// 0,08 … 0,15, Fels darunter (Seed 1337, Jahr 20.000).
-		float veg = smoothstep(0.09, 0.22, su.r) * (1.0 - smoothstep(0.12, 0.30, su.g))
-			* (1.0 - smoothstep(0.04, 0.18, su.b));
-		if (veg <= 0.0) {
+		float soil = smoothstep(0.09, 0.22, su.r) * (1.0 - smoothstep(0.12, 0.30, su.g));
+		float veg = soil * no_snow;
+		// Der Hangwald fragt nicht nach Vegetations- oder Felsgewicht.
+		float cloak_veg = p.cloak * no_snow;
+		if (veg <= 0.0 && cloak_veg <= 0.0) {
 			return;
 		}
 		float sand = textureLod(color_tex, uv, 0.0).a;
 		vec4 cov = textureLod(cover_tex, uv, 0.0);
-		veg *= (1.0 - smoothstep(0.05, 0.2, sand)) * (1.0 - smoothstep(0.1, 0.35, cov.r))
-			* (1.0 - smoothstep(0.1, 0.35, cov.b));
+		float no_sand = 1.0 - smoothstep(0.05, 0.2, sand);
+		float no_raw = 1.0 - smoothstep(0.1, 0.35, cov.b);
+		veg *= no_sand * (1.0 - smoothstep(0.1, 0.35, cov.r)) * no_raw;
+		// Auf Schutthalden steht der Hangwald nur schütter.
+		cloak_veg *= no_sand * no_raw * mix(1.0, 0.25, smoothstep(0.1, 0.5, cov.r));
 		// Steigung über ±1 Zelle, Welt-Einheiten: an Steilhängen kein Bewuchs.
 		float t = 1.0 / max(p.grid_n, 2.0);
 		float cs = world / max(p.grid_n - 1.0, 1.0);
@@ -293,7 +370,17 @@ void main() {
 			height_at(uv + vec2(0.0, t)) - height_at(uv - vec2(0.0, t)));
 		float slope = length(dh) * p.hscale / (2.0 * cs);
 		veg *= 1.0 - smoothstep(0.55, 1.0, slope);
-		if (veg <= 0.0) {
+		if (cloak_veg > 0.0) {
+			vec2 dir = dh / max(length(dh), 1e-9);
+			// Der Auwald steht nur auf bewachsenem Boden, der Hangwald überall.
+			float st = max(cloak_stand(swp, dir, slope, gap, p.cloak_slope),
+				p.cloak_flat * smoothstep(0.05, 0.12, su.r) * (1.0 - smoothstep(0.12, 0.30, su.g))
+					* cloak_flat(swp, slope, gap, cov.a));
+			float le = cloak_ledge(swp, dir, slope, p.cloak_slope) * 0.8;
+			cloak_d = cloak_veg * max(st, le);
+			on_wall = le > st ? 1.0 : 0.0;
+		}
+		if (veg <= 0.0 && cloak_d <= 0.0) {
 			return;
 		}
 		float o = 0.40 / world;
@@ -306,7 +393,7 @@ void main() {
 		float singles = 0.14 * mix(1.0, 0.3, smoothstep(1.6, 4.0, k));
 		float openp = p.open_density * (singles + 0.86 * smoothstep(0.52, 0.64, grp)) * mix(1.0, 0.5, far)
 			+ near_forest * 0.35 * smoothstep(0.35, 0.6, gap);
-		openp *= veg;
+		openp = max(openp * veg, cloak_d);
 		grow = smoothstep(r3.w, r3.w + 0.04, openp);
 		if (grow <= 0.01) {
 			return;
@@ -317,16 +404,20 @@ void main() {
 	// mit viel Gebüsch und Jungwuchs, alte mit Überhältern. Im Offenland und
 	// am lichten Rand überwiegt Gebüsch.
 	float age = fbm2(swp * 0.85 + vec2(2.2, 17.7));
-	float edge = open_land ? 1.0 : 1.0 - smoothstep(0.35, 0.9, dens);
+	float edge = 1.0 - smoothstep(0.35, 0.9, open_land ? cloak_d : dens);
 	// In der Übersicht (großes Kartensymbol) trägt Gebüsch nur Punkte bei und
 	// lichtet den Bestand: dort werden aus Büschen Bäume.
 	float p_shrub = clamp(p.shrub_share + (0.5 - age) * 0.5 + edge * 0.30, 0.05, 0.75)
-		* mix(1.0, 0.35, smoothstep(1.8, 4.5, k));
-	float p_over = open_land ? 0.05 : mix(0.03, 0.26, smoothstep(0.35, 0.7, age)) * (1.0 - edge * 0.6);
+		* mix(1.0, 0.35, smoothstep(1.8, 4.5, k)) * (1.0 - 0.6 * p.canopy_close);
+	float p_stand_over = mix(0.03, 0.26, smoothstep(0.35, 0.7, age)) * (1.0 - edge * 0.6)
+		+ 0.10 * p.canopy_close;
+	float p_over = open_land ? mix(0.05, p_stand_over, cloak_d) : p_stand_over;
 	float u = r3.x;
 	float shrub = 0.0;
 	float hm;   // Höhe relativ zum Baum
 	float wm;   // Breite relativ zur Höhe
+	// In der Wand nur Gebüsch und Kümmerwuchs.
+	p_shrub = mix(p_shrub, 0.7, on_wall);
 	if (u < p_shrub) {
 		shrub = 1.0;
 		hm = mix(0.20, 0.45, r3.y);
@@ -339,27 +430,34 @@ void main() {
 		wm = mix(0.85, 1.15, r3.z);
 	}
 
+	hm *= mix(1.0, 0.55, on_wall);
 	// Gebüsch ist Laub.
 	con *= 1.0 - shrub;
 
 	// Farbe: Laub mittleres Grün mit Streuung je Baum, Nadel dunkel blaugrün,
 	// Gebüsch olivgrün. Gold-Akzente (~7 % des Laubs) gruppiert.
 	float gold_n = vnoise(swp * 1.3 + vec2(41.0, 9.0));
-	float gold = step(r2.z, 0.02 + 0.18 * smoothstep(0.64, 0.80, gold_n)) * (1.0 - con)
+	float gold = step(r2.z, (0.02 + 0.18 * smoothstep(0.64, 0.80, gold_n)) * p.gold_share) * (1.0 - con)
 		* (1.0 - shrub * 0.6);
 	float lime = smoothstep(0.55, 0.85, stand) * (1.0 - share);
 	vec3 decid = mix(vec3(0.052, 0.112, 0.026), vec3(0.085, 0.135, 0.028), lime);
 	decid = mix(decid, vec3(0.030, 0.062, 0.026), r2.w * 0.6);
+	// Immergrüner Regenwald: kühles, dunkles Grün statt Sommerlaub.
+	// Bestände wechseln zwischen dunklem Altholz und hellerem Farngrün.
+	vec3 ever = mix(vec3(0.020, 0.052, 0.027), vec3(0.042, 0.084, 0.030), smoothstep(0.35, 0.75, stand));
+	decid = mix(decid, ever * mix(0.85, 1.15, r2.x), p.leaf_cool);
 	vec3 golden = mix(vec3(0.200, 0.175, 0.030), vec3(0.150, 0.160, 0.036), r2.x);
 	decid = mix(decid, golden, gold);
 	vec3 bush = mix(vec3(0.036, 0.060, 0.018), vec3(0.050, 0.070, 0.020), r2.w);
 	decid = mix(decid, bush, shrub * (1.0 - gold));
 	vec3 conif = mix(vec3(0.012, 0.034, 0.030), vec3(0.020, 0.046, 0.032), r2.x);
-	vec3 tint = mix(decid, conif, con) * mix(0.8, 1.2, fract(r2.w * 7.31));
+	vec3 tint = mix(decid, conif, con) * mix(0.8, 1.2, fract(r2.w * 7.31)) * p.leaf_tone;
 
 	float size = vis * grow;
 	// Volle Größe; `size` skaliert erst nach der Prüfung unter der Krone.
-	float h = p.tree_height * k * hm * mix(1.0, 1.32, con);
+	// Krummholz: über der Nadelwald-Obergrenze schrumpfen die Bäume.
+	float h = p.tree_height * k * hm * mix(1.0, 1.32, con) * p.tree_scale
+		* (1.0 - p.stunt * smoothstep(0.0, 1.0, above));
 	// Nadelbäume schlank (Breite ~0,28 der Höhe mit dem Mesh). In der
 	// Übersicht alle Kronen breiter: dort zählt die Deckung, nicht der Umriss.
 	float w = h * mix(wm, mix(0.50, 0.66, r3.z), con) * mix(1.0, 1.3, far);

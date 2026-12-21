@@ -63,31 +63,44 @@ const PRESETS := {
 		# Licht: hohe Bewölkung, weiches Licht, offene Schatten.
 		"sun_elevation": 40.0,
 		"sun_color": Color(0.96, 0.95, 0.92),
-		"sun_energy": 1.7,
+		"sun_energy": 2.2,
 		"sky_top": Color(0.36, 0.45, 0.56),
 		"sky_horizon": Color(0.74, 0.78, 0.80),
-		"ambient_energy": 0.85,
+		"ambient_energy": 0.72,
 		"ambient_color": Color(0.58, 0.60, 0.60),
 		"exposure": 1.05,
 		"agx_contrast": 1.3,
 		"saturation": 1.02,
 		"fog_density": 0.0026,
 		"fog_sun_scatter": 0.1,
-		"cloud_strength": 0.12,
+		"cloud_strength": 0.30,
 		# Nebelbänke an Flanken und Küste, breiter und häufiger.
 		"mist_band": Vector2(0.05, 0.55),
 		"mist_bank": Vector2(0.28, 0.60),
-		"mist_size": 1.4,
-		"mist_opacity": 0.7,
-		"mist_coast": 1.0,
+		"mist_size": 2.2,
+		"mist_opacity": 0.75,
+		"mist_coast": 0.0,
+		# Nebelbank auf dem Meer und dem Küstenstreifen (coast_fog.gdshader).
+		"coast_fog": 1.0,
 		# Gelände: Fels tritt zurück, nasse satte Wiesen.
 		"look_rock": -0.45,
 		"look_dry": -0.4,
 		"rock_gain": 0.7,
-		# Wald: geschlossen, bis an die Grate, mehr Laub in den Tälern.
-		"open_density": 0.55,
+		# Wald: geschlossen, bis an die Grate, mehr Laub in den Tälern. Der
+		# Hangwald legt ihn über die Waldmaske hinaus an jede Flanke unter der
+		# Wand; immergrün, ohne Herbstgold, mit Krummholz zur Baumgrenze.
+		"open_density": 0.45,
 		"clear_cut": 0.22,
 		"conifer_shift": 0.05,
+		"forest_cloak": 1.0,
+		"forest_cloak_slope": 2.4,
+		"forest_cloak_flat": 0.9,
+		"canopy_close": 0.8,
+		"tree_scale": 1.12,
+		"gold_share": 0.0,
+		"leaf_tone": 0.95,
+		"leaf_cool": 0.7,
+		"treeline_stunt": 0.5,
 	},
 }
 

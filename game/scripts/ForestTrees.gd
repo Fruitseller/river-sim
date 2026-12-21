@@ -39,6 +39,7 @@ extends Node3D
 ## Einzelbäume: `available()` ist falsch, Main zeigt das Kronendach von #152.
 
 const TreeMesh = preload("res://scripts/TreeMesh.gd")
+const LookPreset = preload("res://scripts/LookPreset.gd")
 const SHADER := "res://shaders/tree.gdshader"
 const PLACE_SHADER := "res://shaders/tree_place.glsl"
 
@@ -72,6 +73,29 @@ const CLEAR_CUT := 0.32
 const SHRUB_SHARE := 0.22
 ## Randverwackelung: so weit verschiebt feines Rauschen die Waldmaske (±½).
 const FRAY := 0.45
+## Stellwerte der Landschaftsentwürfe (#341, `RS_LOOK`, scripts/LookPreset.gd)
+## samt Standard; der Standard ist der Stand von Entwurf 1 und lässt jede
+## Formel in tree_place.glsl unverändert. `open_density` und `clear_cut`
+## überschreiben OPEN_DENSITY und CLEAR_CUT oben.
+## - `conifer_shift`: verschiebt die Höhenbänder des Nadelbaum-Anteils
+##   (negativ: Nadelholz reicht tiefer).
+## - `forest_cloak`: Hangwald außerhalb der Waldmaske (0 = keiner, 1 = jeder
+##   Hang, der ihn trägt), bis zur Steigung `forest_cloak_slope` (Welt-Y je
+##   Welteinheit, 1 = 45°). `forest_cloak_flat`: Anteil davon als Auwald auf
+##   flachem, bewachsenem Land (große Lichtungen und Talboden-Wiesen bleiben).
+## - `canopy_close`: 0 … 1, schließt lichte Stellen im Bestand, weniger
+##   Gebüsch, mehr Überhälter.
+## - `tree_scale`: Baumhöhe ×. `gold_share`: Gold-Akzente ×.
+## - `leaf_tone`: Helligkeit des Laubs ×. `leaf_cool`: 0 … 1, Laub zum kühlen
+##   Immergrün.
+## - `treeline_stunt`: 0 … 1, Krummholz (Bäume schrumpfen über der
+##   Nadelwald-Obergrenze um diesen Anteil).
+const LOOK_DEFAULTS := {
+	"open_density": OPEN_DENSITY, "clear_cut": CLEAR_CUT, "conifer_shift": 0.0,
+	"forest_cloak": 0.0, "forest_cloak_slope": 1.0, "forest_cloak_flat": 0.0, "canopy_close": 0.0,
+	"tree_scale": 1.0, "gold_share": 1.0, "leaf_tone": 1.0, "leaf_cool": 0.0,
+	"treeline_stunt": 0.0,
+}
 ## Ab hier grobe Form (je Baum ±15 % gestreut).
 const LOD_DIST := 45.0
 ## Bäume werfen Schatten bis hier (Abstand zur Kamera); Schattenwerfer
@@ -98,6 +122,8 @@ var world_size: float
 var n: int
 var hscale: float
 var material: ShaderMaterial
+## LOOK_DEFAULTS mit den Werten des gewählten Entwurfs, einmal in `setup` gelesen.
+var look := {}
 ## [Nadelbaum nah, Laubbaum nah, grob fern, Schatten]: {mm, inst, cap, mesh}
 var lists: Array[Dictionary] = []
 # Nur auf dem Render-Thread benutzt.
@@ -149,6 +175,8 @@ func setup(p_terrain_mat: ShaderMaterial, p_camera: Camera3D, p_world_size: floa
 	world_size = p_world_size
 	n = p_n
 	hscale = p_hscale
+	for key: String in LOOK_DEFAULTS:
+		look[key] = float(LookPreset.value(key, LOOK_DEFAULTS[key]))
 	material = ShaderMaterial.new()
 	material.shader = load(SHADER)
 	var coarse := TreeMesh.build_shadow()
@@ -175,8 +203,12 @@ func setup(p_terrain_mat: ShaderMaterial, p_camera: Camera3D, p_world_size: floa
 		_mm_rids.append(mm)
 	RenderingServer.call_on_render_thread(_create_pipeline)
 	# Der Waldboden des Terrain-Shaders folgt derselben Bestandsdichte (#341).
-	terrain_mat.set_shader_parameter(&"tree_clear_cut", CLEAR_CUT)
+	terrain_mat.set_shader_parameter(&"tree_clear_cut", look["clear_cut"])
 	terrain_mat.set_shader_parameter(&"tree_fray", FRAY)
+	terrain_mat.set_shader_parameter(&"tree_canopy_close", look["canopy_close"])
+	terrain_mat.set_shader_parameter(&"tree_cloak", look["forest_cloak"])
+	terrain_mat.set_shader_parameter(&"tree_cloak_slope", look["forest_cloak_slope"])
+	terrain_mat.set_shader_parameter(&"tree_cloak_flat", look["forest_cloak_flat"])
 
 func _create_pipeline() -> void:
 	_rd = RenderingServer.get_rendering_device()
@@ -259,7 +291,10 @@ const PARAMS := ["eye_x", "eye_y", "eye_z", "hscale",
 	"thin_exp", "tree_height", "crown_reach", "mask_lo",
 	"mask_spread", "lod_dist", "shadow_range", "shadow_margin",
 	"cap_conifer", "cap_broad", "cap_far", "cap_shadow",
-	"open_density", "clear_cut", "shrub_share", "fray"]
+	"open_density", "clear_cut", "shrub_share", "fray",
+	"cloak", "cloak_slope", "canopy_close", "tree_scale",
+	"gold_share", "leaf_tone", "leaf_cool", "stunt",
+	"cloak_flat", "pad0", "pad1", "pad2"]
 ## Frustum-Ebenen hinter den Skalaren (`vec4 planes[6]` in tree_place.glsl).
 const PLANE_COUNT := 6
 
@@ -283,16 +318,21 @@ func _params_bytes(relief_swapped := false) -> PackedByteArray:
 		"relief_height_code": _num(m, &"relief_height_code", 1.0),
 		"relief_geometry_age": _num(m, &"relief_geometry_age", 1.0),
 		"sim_year": _num(m, &"sim_year", 0.0), "world_size": world_size,
-		"grid_n": float(n), "conifer_lo": _num(m, &"conifer_lo", 0.3),
-		"conifer_hi": _num(m, &"conifer_hi", 0.6), "sea_level": _num(m, &"sea_level", 0.15),
+		"grid_n": float(n), "conifer_lo": _num(m, &"conifer_lo", 0.3) + look["conifer_shift"],
+		"conifer_hi": _num(m, &"conifer_hi", 0.6) + look["conifer_shift"], "sea_level": _num(m, &"sea_level", 0.15),
 		"k_near": K_NEAR, "d_near": D_NEAR, "k_exp": K_EXP, "k_max": K_MAX,
 		"thin_exp": THIN_EXP, "tree_height": TREE_HEIGHT, "crown_reach": CROWN_REACH, "mask_lo": MASK_LO,
 		"mask_spread": MASK_SPREAD, "lod_dist": LOD_DIST, "shadow_range": SHADOW_RANGE,
 		"shadow_margin": SHADOW_MARGIN,
 		"cap_conifer": float(CONIFER_CAP), "cap_broad": float(BROAD_CAP),
 		"cap_far": float(FAR_CAP), "cap_shadow": float(SHADOW_CAP),
-		"open_density": OPEN_DENSITY, "clear_cut": CLEAR_CUT, "shrub_share": SHRUB_SHARE,
+		"open_density": look["open_density"], "clear_cut": look["clear_cut"], "shrub_share": SHRUB_SHARE,
 		"fray": FRAY,
+		"cloak": look["forest_cloak"], "cloak_slope": look["forest_cloak_slope"],
+		"canopy_close": look["canopy_close"], "tree_scale": look["tree_scale"],
+		"gold_share": look["gold_share"], "leaf_tone": look["leaf_tone"],
+		"leaf_cool": look["leaf_cool"], "stunt": look["treeline_stunt"],
+		"cloak_flat": look["forest_cloak_flat"],
 	}
 	var f := PackedFloat32Array()
 	for field: String in PARAMS:

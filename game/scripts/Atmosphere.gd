@@ -15,6 +15,7 @@ extends RefCounted
 ## Geschmackswerte, Abnahme am Bild (docs/look/c-materials/).
 
 const LookPreset = preload("res://scripts/LookPreset.gd")
+const Lighting = preload("res://scripts/Lighting.gd")
 
 ## Halbe Breite der scharfen Schicht als Anteil des Fokusabstands: flacher
 ## Blick (Neigung 0) bzw. steil (Neigung 90°).
@@ -155,8 +156,21 @@ const MIST_BAND := Vector2(0.18, 0.62)
 const MIST_BANK := Vector2(0.36, 0.70)
 const MIST_OPACITY := 0.62
 
+## Küstennebel (game/shaders/coast_fog.gdshader, #341): waagerechte Lagen knapp
+## über dem Meer, nur wenn der Entwurf `coast_fog` > 0 setzt (Standard 0: kein
+## Knoten, kein Shader). Sie hängen als Kinder am Hangnebel und teilen dessen
+## Sichtbarkeit und `RS_MIST`.
+const COAST_LAYERS := 3
+const COAST_GRID := 72
+## Kühles Weiß: die Bank liegt unter Bewölkung, nicht in der Abendsonne.
+const COAST_COLOR := Color(0.93, 0.95, 0.96)
+## Oberkante der Bank über dem Meer (Welteinheiten) und Schwellen der Bänke.
+const COAST_TOP := 1.3
+const COAST_BANK := Vector2(0.52, 0.74)
+
 var mist: MultiMeshInstance3D
 var _mist_mat: ShaderMaterial
+var _coast_mats: Array[ShaderMaterial] = []
 
 func make_mist(quality: String, world_size: float, hscale: float, grid_n: int,
 		sea_y: float) -> MultiMeshInstance3D:
@@ -197,12 +211,48 @@ func make_mist(quality: String, world_size: float, hscale: float, grid_n: int,
 	_mist_mat.set_shader_parameter("mist_opacity", LookPreset.value("mist_opacity", MIST_OPACITY))
 	_mist_mat.set_shader_parameter("mist_coast", LookPreset.value("mist_coast", 0.0))
 	mist.material_override = _mist_mat
+	var coast: float = LookPreset.value("coast_fog", 0.0)
+	if coast > 0.0:
+		_add_coast_fog(coast, world_size, hscale, grid_n, sea_y)
 	return mist
+
+func _add_coast_fog(strength: float, world_size: float, hscale: float, grid_n: int,
+		sea_y: float) -> void:
+	var shader: Shader = load("res://shaders/coast_fog.gdshader")
+	var to_sun := Lighting.sun_direction()
+	for i in COAST_LAYERS:
+		var mi := MeshInstance3D.new()
+		var plane := PlaneMesh.new()
+		plane.size = Vector2(world_size, world_size) * FOG_EXTENT
+		plane.subdivide_width = COAST_GRID
+		plane.subdivide_depth = COAST_GRID
+		mi.mesh = plane
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		mi.extra_cull_margin = 200.0 # die Lagen liegen per Vertex-Shader in der Höhe
+		var mat := ShaderMaterial.new()
+		mat.shader = shader
+		mat.render_priority = FOG_PRIORITY
+		mat.set_shader_parameter("world_size", world_size)
+		mat.set_shader_parameter("fog_half_size", plane.size.x * 0.5)
+		mat.set_shader_parameter("grid_n", float(grid_n))
+		mat.set_shader_parameter("hscale", hscale)
+		mat.set_shader_parameter("sea_y", sea_y)
+		mat.set_shader_parameter("u_time", 0.0)
+		mat.set_shader_parameter("fog_color", COAST_COLOR)
+		mat.set_shader_parameter("fog_layer", float(i) / float(max(COAST_LAYERS - 1, 1)))
+		mat.set_shader_parameter("coast_fog", strength)
+		mat.set_shader_parameter("coast_fog_top", LookPreset.value("coast_fog_top", COAST_TOP))
+		mat.set_shader_parameter("coast_fog_bank", LookPreset.value("coast_fog_bank", COAST_BANK))
+		mat.set_shader_parameter("sun_xz", Vector2(to_sun.x, to_sun.z).normalized())
+		mi.material_override = mat
+		mist.add_child(mi)
+		_coast_mats.append(mat)
 
 func fog_materials() -> Array[ShaderMaterial]:
 	var mats := _fog_mats.duplicate()
 	if _mist_mat != null:
 		mats.append(_mist_mat)
+	mats.append_array(_coast_mats)
 	return mats
 
 ## Je Bild aus Main._update_camera: `focus_point` auf der sichtbaren Fläche,
@@ -225,6 +275,8 @@ func update(cam: Camera3D, focus_point: Vector3, cam_dist: float, pitch: float,
 		_mist_mat.set_shader_parameter("mist_strength",
 			lerpf(MIST_NEAR, MIST_FAR, smoothstep(FOG_DIST_LO, FOG_DIST_HI, cam_dist)))
 		_mist_mat.set_shader_parameter("u_time", u_time)
+		for mat in _coast_mats:
+			mat.set_shader_parameter("u_time", u_time)
 	if not attrs.dof_blur_far_enabled:
 		return
 	var d := dof_for(_focus, cam_dist, pitch)
