@@ -53,6 +53,18 @@ fn white_balance() -> vec3<f32> {
     return vec3<f32>(exp2(w), 1.0, exp2(-w));
 }
 
+// Rauschen von ±½ Stufe der 8-Bit-Ausgabe (im sRGB-Raum, je Kanal versetzt):
+// ohne es zeigen Himmel und Dunst Stufen.
+fn dither(c: vec3<f32>, pix: vec2<f32>) -> vec3<f32> {
+    let s = select(1.055 * pow(c, vec3<f32>(1.0 / 2.4)) - 0.055, 12.92 * c, c <= vec3<f32>(0.0031308));
+    let n = vec3<f32>(
+        fract(52.9829189 * fract(dot(pix, vec2<f32>(0.06711056, 0.00583715)))),
+        fract(52.9829189 * fract(dot(pix + 47.0, vec2<f32>(0.06711056, 0.00583715)))),
+        fract(52.9829189 * fract(dot(pix + 113.0, vec2<f32>(0.06711056, 0.00583715)))));
+    let d = clamp(s + (n - 0.5) / 255.0, vec3<f32>(0.0), vec3<f32>(1.0));
+    return select(pow((d + 0.055) / 1.055, vec3<f32>(2.4)), d / 12.92, d <= vec3<f32>(0.04045));
+}
+
 @fragment
 fn fs_main(in: FullscreenOut) -> @location(0) vec4<f32> {
     var c = color_at(vec2<i32>(in.pos.xy));
@@ -61,8 +73,9 @@ fn fs_main(in: FullscreenOut) -> @location(0) vec4<f32> {
     }
     c *= exposure() * white_balance();
     switch (u32(sw(SW_TONEMAP))) {
-        case 0u: { return vec4<f32>(clamp(c, vec3<f32>(0.0), vec3<f32>(1.0)), 1.0); }
-        case 1u: { return vec4<f32>(agx(c, sw(SW_AGX_CONTRAST), sw(SW_AGX_SATURATION)), 1.0); }
-        default: { return vec4<f32>(aces(c), 1.0); }
+        case 0u: {}
+        case 1u: { c = agx(c, sw(SW_AGX_CONTRAST), sw(SW_AGX_SATURATION)); }
+        default: { c = aces(c); }
     }
+    return vec4<f32>(dither(clamp(c, vec3<f32>(0.0), vec3<f32>(1.0)), in.pos.xy), 1.0);
 }
