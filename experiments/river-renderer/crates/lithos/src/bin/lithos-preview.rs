@@ -1,8 +1,9 @@
 //! Kontaktbögen der Gesteine als PNG, ohne GPU.
 //!
 //! `lithos-preview [Zielordner]` schreibt `arten-*.png` (Arten × Rundung in
-//! LOD0), `klein-40.png` (alle Arten 40 Pixel groß), `lod-kette.png`,
-//! `haufen.png` und `szene.png` und druckt Dreieckszahlen, Größe und Zeit.
+//! LOD0), `felsen.png` (anstehender Fels), `klein-40.png` (alle Arten 40 Pixel
+//! groß), `lod-kette.png`, `haufen*.png` und `szene*.png` und druckt
+//! Dreieckszahlen, Größe und Zeit.
 //!
 //! Licht: tiefe Sonne von der Seite mit Schattenkarte, Himmelslicht, das
 //! gebackene `ao`. KEINE Textur und kein Rauschen je Pixel: zu sehen ist nur,
@@ -29,7 +30,11 @@ struct Item<'a> {
     turn: Quat,
     scale: f32,
     tint: Vec3,
+    /// Unter dieser Welthöhe ist der Stein nass.
+    wet: f32,
 }
+
+const DRY: f32 = f32::MIN;
 
 /// Orthografische Kamera und Sonne.
 struct View {
@@ -135,8 +140,12 @@ fn render(w: usize, h: usize, view: &View, items: &[Item]) -> Canvas {
             let v = item.mesh.sample(t as usize, bary);
             let p = place(item, v.position.into());
             let n = (item.turn * Vec3::from(v.normal)).normalize_or(Vec3::Y);
-            let tint = if v.face == Surface::Wood.code() { Vec3::new(0.30, 0.25, 0.19) } else { item.tint };
-            let albedo = Vec3::from(v.color) * tint;
+            let tint = match v.face.round() {
+                f if f == Surface::Wood.code() => Vec3::new(0.30, 0.25, 0.19),
+                f if f == Surface::Soil.code() => Vec3::new(0.125, 0.100, 0.070),
+                _ => item.tint,
+            };
+            let albedo = Vec3::from(v.color) * tint * if p.y < item.wet { 0.45 } else { 1.0 };
             let sky = Vec3::new(0.50, 0.66, 0.95) * (0.5 + 0.5 * n.y) + SOIL * (0.9 * (0.5 - 0.5 * n.y));
             let direct = n.dot(view.sun).max(0.0) * lit(p, n);
             albedo * (sky * (0.85 * v.ao) + Vec3::new(1.0, 0.86, 0.66) * (2.1 * direct))
@@ -265,6 +274,8 @@ fn name(k: RockKind) -> &'static str {
         RockKind::Moraine => "MORAENE",
         RockKind::Knob => "FELSKOPF",
         RockKind::Ledge => "SCHICHTRIPPE",
+        RockKind::Coast => "KUESTENBLOCK",
+        RockKind::Shingle => "STRANDGEROELL",
     }
 }
 
@@ -277,6 +288,7 @@ fn put<'a>(view: &View, rock: &'a Rock, lod: usize, x: f32, y: f32, px: f32, tur
         turn: Quat::from_rotation_y(turn),
         scale,
         tint: LIMESTONE,
+        wet: DRY,
     }
 }
 
@@ -286,7 +298,8 @@ fn kinds_sheet(rocks: &[Rock], kinds: &[RockKind], path: &Path) {
     let (w, h) = (cell_w * 6, cell_h * kinds.len());
     let view = View::new(0.45, 0.55, px);
     let ground = floor(&view, w, h, SOIL);
-    let mut items = vec![Item { mesh: &ground, at: Vec3::ZERO, turn: Quat::IDENTITY, scale: 1.0, tint: Vec3::ONE }];
+    let mut items =
+        vec![Item { mesh: &ground, at: Vec3::ZERO, turn: Quat::IDENTITY, scale: 1.0, tint: Vec3::ONE, wet: DRY }];
     for (j, &k) in kinds.iter().enumerate() {
         for (i, (stage, variant)) in [(0, 0), (1, 1), (2, 2), (3, 3), (0, 4), (1, 5)].into_iter().enumerate() {
             let rock = &rocks[library_index(k, stage, variant)];
@@ -307,7 +320,8 @@ fn small_sheet(rocks: &[Rock], path: &Path) {
     let (w, h) = (110 + cell * 14, cell * RockKind::ALL.len());
     let view = View::new(0.45, 0.6, px);
     let ground = floor(&view, w, h, SOIL);
-    let mut items = vec![Item { mesh: &ground, at: Vec3::ZERO, turn: Quat::IDENTITY, scale: 1.0, tint: Vec3::ONE }];
+    let mut items =
+        vec![Item { mesh: &ground, at: Vec3::ZERO, turn: Quat::IDENTITY, scale: 1.0, tint: Vec3::ONE, wet: DRY }];
     for (j, k) in RockKind::ALL.into_iter().enumerate() {
         for i in 0..14 {
             let rock = &rocks[library_index(k, i % 4, (i / 4 + i) % LIBRARY_VARIANTS)];
@@ -329,7 +343,8 @@ fn lod_sheet(rocks: &[Rock], path: &Path) {
     let h = row * RockKind::ALL.len();
     let view = View::new(0.45, 0.55, 100.0);
     let ground = floor(&view, w, h, SOIL);
-    let mut items = vec![Item { mesh: &ground, at: Vec3::ZERO, turn: Quat::IDENTITY, scale: 1.0, tint: Vec3::ONE }];
+    let mut items =
+        vec![Item { mesh: &ground, at: Vec3::ZERO, turn: Quat::IDENTITY, scale: 1.0, tint: Vec3::ONE, wet: DRY }];
     let mut lenses = vec![];
     for (j, k) in RockKind::ALL.into_iter().enumerate() {
         let rock = &rocks[library_index(k, 1, 0)];
@@ -371,21 +386,27 @@ fn heap_name(k: AggregateKind) -> &'static str {
         AggregateKind::BoulderBar => "BLOCKRIEGEL  FLUSS NACH RECHTS",
         AggregateKind::GravelPatch => "KIES  FLUSS NACH RECHTS",
         AggregateKind::DriftLine => "SPUELSAUM",
+        AggregateKind::SurfBlocks => "KUESTENBLOECKE  SEE RECHTS",
+        AggregateKind::ShingleBeach => "STRANDGEROELL  SEE RECHTS",
+        AggregateKind::BoulderStep => "BLOCKSTUFE  FLUSS NACH RECHTS",
+        AggregateKind::BankSlump => "UFERANBRUCH  FLUSS RECHTS",
+        AggregateKind::FanTongue => "GEROELLZUNGE  TALAB RECHTS",
     }
 }
 
 /// Haufen: zwei Varianten groß in LOD0, dann alle Stufen kleiner.
-fn heap_sheet(heaps: &[Aggregate], path: &Path) {
+fn heap_sheet(heaps: &[Aggregate], kinds: &[AggregateKind], path: &Path) {
     let (w, row) = (1300usize, 260usize);
-    let h = row * AggregateKind::ALL.len();
+    let h = row * kinds.len();
     let view = View::new(0.25, 0.65, 100.0);
     let ground = floor(&view, w, h, SOIL);
-    let mut items = vec![Item { mesh: &ground, at: Vec3::ZERO, turn: Quat::IDENTITY, scale: 1.0, tint: Vec3::ONE }];
+    let mut items =
+        vec![Item { mesh: &ground, at: Vec3::ZERO, turn: Quat::IDENTITY, scale: 1.0, tint: Vec3::ONE, wet: DRY }];
     let slots = [(0usize, 0usize, 160.0, 290.0), (2, 0, 465.0, 290.0)];
     let chain = [(1usize, 0usize), (1, 1), (1, 2), (1, 3)];
     let chain = chain.into_iter().enumerate().map(|(i, (v, l))| (v, l, 710.0 + 160.0 * i as f32, 140.0));
     let list: Vec<_> = slots.into_iter().chain(chain).collect();
-    for (j, k) in AggregateKind::ALL.into_iter().enumerate() {
+    for (j, k) in kinds.iter().copied().enumerate() {
         for &(v, lod, x, px) in &list {
             let y = (j * row) as f32 + 0.58 * row as f32;
             items.push(Item {
@@ -394,11 +415,12 @@ fn heap_sheet(heaps: &[Aggregate], path: &Path) {
                 turn: Quat::IDENTITY,
                 scale: px / view.zoom,
                 tint: LIMESTONE,
+                wet: DRY,
             });
         }
     }
     let mut c = render(w, h, &view, &items);
-    for (j, k) in AggregateKind::ALL.into_iter().enumerate() {
+    for (j, k) in kinds.iter().copied().enumerate() {
         c.text(8, j * row + 8, heap_name(k));
         for i in 0..4 {
             c.text(695 + 160 * i, j * row + row - 40, &format!("LOD{i}"));
@@ -506,7 +528,8 @@ fn scene(rocks: &[Rock], heaps: &[Aggregate], path: &Path) {
             ground.indices.extend([a, a + r, a + 1, a + 1, a + r, a + r + 1]);
         }
     }
-    let mut items = vec![Item { mesh: &ground, at: origin, turn: Quat::IDENTITY, scale: 1.0, tint: Vec3::ONE }];
+    let mut items =
+        vec![Item { mesh: &ground, at: origin, turn: Quat::IDENTITY, scale: 1.0, tint: Vec3::ONE, wet: DRY }];
     // +X der Meshes zeigt hangab bzw. stromab, +Y entlang der Geländenormale.
     let align = |p: Vec3, x: Vec3, stand: f32| {
         let up = Vec3::Y.lerp(land.normal(p), stand).normalize();
@@ -523,6 +546,7 @@ fn scene(rocks: &[Rock], heaps: &[Aggregate], path: &Path) {
             turn: align(p, x, 1.0),
             scale,
             tint,
+            wet: DRY,
         }
     };
     let stone = |k: RockKind, stage: usize, i: u32, d: f32, s: f32, x: Vec3, px: f32, tint: Vec3| {
@@ -538,7 +562,14 @@ fn scene(rocks: &[Rock], heaps: &[Aggregate], path: &Path) {
             3
         };
         let turn = align(p, x, 0.7);
-        Item { mesh: &rock.lods[lod], at: p + origin - turn * Vec3::Y * (1.4 * rock.sink * scale), turn, scale, tint }
+        Item {
+            mesh: &rock.lods[lod],
+            at: p + origin - turn * Vec3::Y * (1.4 * rock.sink * scale),
+            turn,
+            scale,
+            tint,
+            wet: DRY,
+        }
     };
     let grey = Vec3::new(0.225, 0.213, 0.190);
     let pale = Vec3::new(0.27, 0.243, 0.195);
@@ -616,6 +647,300 @@ fn scene(rocks: &[Rock], heaps: &[Aggregate], path: &Path) {
     c.save(path, &[]);
 }
 
+/// Gelände- und Wassernetz der Wasser-Szenen: `land` liefert Höhe und Farbe,
+/// `water` Spiegel und Schaum (0 … 1) an einer Stelle der Ebene.
+struct Shore<'a> {
+    land: &'a dyn Fn(Vec3) -> (f32, Vec3),
+    water: &'a dyn Fn(Vec3) -> (f32, f32),
+}
+
+impl Shore<'_> {
+    /// Zwei Netze über dem Rechteck `corner + a·u + b·v`, a und b in 0 … 1.
+    fn meshes(&self, corner: Vec3, u: Vec3, v: Vec3) -> [Mesh; 2] {
+        const N: u32 = 420;
+        let mut out = [Mesh::default(), Mesh::default()];
+        let mut depth = vec![];
+        let e = 0.012;
+        let slope = |h: &dyn Fn(Vec3) -> f32, q: Vec3| {
+            Vec3::new(h(q - Vec3::X * e) - h(q + Vec3::X * e), 2.0 * e, h(q - Vec3::Z * e) - h(q + Vec3::Z * e))
+                .normalize()
+        };
+        for j in 0..=N {
+            for i in 0..=N {
+                let q = corner + u * (i as f32 / N as f32) + v * (j as f32 / N as f32);
+                let ((h, color), (level, foam)) = ((self.land)(q), (self.water)(q));
+                let n = slope(&|q| (self.land)(q).0, q);
+                let vertex = |y: f32, n: Vec3, c: Vec3| Vertex {
+                    position: q.with_y(y).into(),
+                    normal: n.into(),
+                    color: c.into(),
+                    ao: 0.95,
+                    ..Default::default()
+                };
+                let deep = (level - h).max(0.0);
+                out[0].vertices.push(vertex(h, n, color * if h < level + 0.012 { 0.6 } else { 1.0 }));
+                // Seicht scheint der Grund durch, tief wird es blaugrün.
+                let clear = (-deep * 14.0).exp();
+                let body = Vec3::new(0.022, 0.066, 0.072).lerp(color * 0.75, clear);
+                let ripple = Vec3::new(wave(q.x * 22.0, q.z * 22.0), 0.0, wave(q.z * 22.0, q.x * 22.0 + 7.0)) * 0.10;
+                let n = (slope(&|q| (self.water)(q).0, q) + ripple).normalize();
+                out[1].vertices.push(vertex(level, n, body.lerp(Vec3::splat(0.62), foam)));
+                depth.push(level - h);
+            }
+        }
+        for j in 0..N {
+            for i in 0..N {
+                let (a, r) = (j * (N + 1) + i, N + 1);
+                let quad = [a, a + r, a + 1, a + 1, a + r, a + r + 1];
+                out[0].indices.extend(quad);
+                if [a, a + 1, a + r, a + r + 1].iter().any(|&k| depth[k as usize] > 0.0) {
+                    out[1].indices.extend(quad);
+                }
+            }
+        }
+        // Umlaufsinn hängt von u × v ab; der Rasterizer zeichnet beide Seiten.
+        out
+    }
+}
+
+fn ramp(a: f32, b: f32, x: f32) -> f32 {
+    let t = ((x - a) / (b - a)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// +X des Meshs nach `x`, aufrecht.
+fn facing(x: Vec3) -> Quat {
+    let x = x.with_y(0.0).normalize();
+    Quat::from_mat3(&glam::Mat3::from_cols(x, Vec3::Y, x.cross(Vec3::Y)))
+}
+
+const GRASS: Vec3 = Vec3::new(0.068, 0.092, 0.026);
+const GRAVEL: Vec3 = Vec3::new(0.200, 0.176, 0.135);
+const GREY: Vec3 = Vec3::new(0.225, 0.213, 0.190);
+const PALE: Vec3 = Vec3::new(0.27, 0.243, 0.195);
+
+/// Küste: Klippenfuß, Strandwall aus Geröll, Blöcke in der Brandung.
+fn coast_scene(rocks: &[Rock], heaps: &[Aggregate], path: &Path) {
+    let (w, h) = (1120usize, 620usize);
+    let view = View::new(0.40, 0.55, 260.0);
+    let ahead = -view.eye.with_y(0.0).normalize();
+    // d läuft vom Land zur See, s die Küste entlang.
+    let sea = (-ahead * 0.90 + view.right * 0.44).normalize();
+    let along = Vec3::Y.cross(sea);
+    let origin = view.floor(520.0, 40.0).with_y(0.0) - sea * 0.4;
+    let split =
+        |q: Vec3| ((q - origin).dot(sea) + 0.10 * wave((q - origin).dot(along) * 0.9, 3.0), (q - origin).dot(along));
+    let blocks =
+        [(2.55f32, -1.25f32, 1.05f32, 0), (2.75, 0.55, 1.15, 1), (2.42, 1.75, 0.80, 2), (3.35, -0.35, 0.75, 3)];
+    let land = |q: Vec3| {
+        let (d, s) = split(q);
+        let bump = 0.012 * wave(q.x * 5.0, q.z * 5.0);
+        let y = 0.95 * (0.75 - d).max(0.0) + 0.17 * ramp(2.35, 1.35, d) - 0.13 * (d - 2.2).clamp(-0.4, 3.0) + bump;
+        let grain = 1.0 + 0.16 * wave(q.x * 34.0, q.z * 34.0) + 0.10 * wave(q.x * 11.0, q.z * 11.0);
+        let c = GREY
+            .lerp(GRASS, ramp(0.60, 0.75, d + 0.1 * wave(s * 4.0, d * 4.0)))
+            .lerp(GRAVEL, ramp(1.18, 1.34, d + 0.06 * wave(s * 6.0, 1.0)));
+        (y, c * grain)
+    };
+    let water = |q: Vec3| {
+        let (d, s) = split(q);
+        let swell = 0.012 * (d * 11.0 + 1.6 * wave(s * 1.2, 5.0)).sin() * ramp(2.1, 2.8, d);
+        // Schaum: Brandungssaum am Strand und Kränze um die Blöcke.
+        let torn = wave(q.x * 16.0, q.z * 16.0) * 0.5 + wave(q.x * 37.0, q.z * 37.0) * 0.4;
+        let edge = 1.0 - ramp(0.0, 0.045, swell - land(q).0);
+        let rings = blocks.iter().map(|&(bd, bs, size, _)| {
+            let r = ((d - bd) / 0.36).hypot((s - bs) / 0.60) / size;
+            ramp(1.35, 0.9, r)
+        });
+        let crest = 0.8 * ramp(0.75, 1.0, (d * 11.0 + 1.6 * wave(s * 1.2, 5.0)).sin()) * ramp(3.6, 2.6, d);
+        let foam = edge.max(rings.fold(0.0, f32::max)).max(crest);
+        (swell, (foam * (0.75 + torn)).clamp(0.0, 1.0))
+    };
+    let place = |d: f32, s: f32| origin + sea * d + along * s;
+    let [ground, surface] = Shore { land: &land, water: &water }.meshes(place(-0.9, -3.4), sea * 6.0, along * 6.8);
+    let plain = |mesh| Item { mesh, at: Vec3::ZERO, turn: Quat::IDENTITY, scale: 1.0, tint: Vec3::ONE, wet: DRY };
+    let mut items = vec![plain(&ground), plain(&surface)];
+    let on = |d: f32, s: f32| {
+        let q = place(d, s);
+        q.with_y(land(q).0)
+    };
+    let spin = |a: f32| sea * a.cos() + along * a.sin();
+    // Klippe aus Felsköpfen und Schichtrippen.
+    for i in 0..15u32 {
+        let (kind, s) = (if i % 3 == 0 { RockKind::Knob } else { RockKind::Ledge }, -3.1 + 0.43 * i as f32);
+        let rock = &rocks[library_index(kind, i as usize % 2, i as usize % 6)];
+        let scale = 0.55 + 0.25 * hash(i * 7);
+        let at = on(0.42 + 0.22 * hash(i * 7 + 1), s) - Vec3::Y * 0.10;
+        items.push(Item {
+            mesh: &rock.lods[0],
+            at,
+            turn: facing(spin(0.5 * hash(i) - 0.25)),
+            scale,
+            tint: GREY,
+            wet: DRY,
+        });
+    }
+    // Strandwall: Säume in Reihen, seewärts feiner.
+    for row in 0..4u32 {
+        for i in 0..17u32 {
+            let k = 100 + row * 40 + i;
+            let scale = 0.62 - 0.09 * row as f32 + 0.08 * hash(k);
+            let (d, s) =
+                (1.42 + 0.235 * row as f32, -3.2 + 0.40 * (i as f32 + 0.5 * (row % 2) as f32 + 0.3 * hash(k + 5)));
+            let heap = &heaps[aggregate_index(AggregateKind::ShingleBeach, k as usize % 4)];
+            let lod = usize::from(scale < 0.45);
+            items.push(Item {
+                mesh: &heap.lods[lod],
+                at: on(d, s) - Vec3::Y * 0.012,
+                turn: facing(sea),
+                scale,
+                tint: PALE,
+                wet: 0.03,
+            });
+        }
+    }
+    for (d, s, scale, v) in blocks {
+        let heap = &heaps[aggregate_index(AggregateKind::SurfBlocks, v)];
+        let line = heap.waterline.expect("Wasserlinie");
+        let at = place(d, s) - Vec3::Y * (line.level * scale);
+        let wet = (line.splash - line.level) * scale;
+        items.push(Item { mesh: &heap.lods[0], at, turn: facing(sea), scale, tint: GREY, wet });
+    }
+    for (i, (d, s, scale)) in [(2.05f32, -2.3f32, 0.62f32), (3.45, 1.25, 0.70), (3.05, 2.35, 0.50), (3.0, -2.35, 0.45)]
+        .into_iter()
+        .enumerate()
+    {
+        let rock = &rocks[library_index(RockKind::Coast, i % 3, i + 1)];
+        let line = rock.waterline.expect("Wasserlinie");
+        let at = place(d, s) - Vec3::Y * (line.level * scale);
+        let wet = (line.splash - line.level) * scale;
+        items.push(Item { mesh: &rock.lods[0], at, turn: facing(spin(0.4 * i as f32 - 0.6)), scale, tint: GREY, wet });
+    }
+    render(w, h, &view, &items).save(path, &[]);
+}
+
+/// Stromschnelle: zwei Blockstufen mit Kolk, Uferanbruch am Prallhang,
+/// Geröllzunge aus dem Seitental.
+fn rapids_scene(rocks: &[Rock], heaps: &[Aggregate], path: &Path) {
+    let (w, h) = (1120usize, 620usize);
+    let view = View::new(0.35, 0.68, 270.0);
+    let ahead = -view.eye.with_y(0.0).normalize();
+    let flow = (view.right * 0.86 - ahead * 0.51).normalize();
+    // t zeigt zum Betrachter: Prallhang hinten (t < 0), Gleithang vorn.
+    let side = flow.cross(Vec3::Y);
+    let side = if side.dot(ahead) > 0.0 { -side } else { side };
+    let origin = view.floor(560.0, 300.0).with_y(0.0);
+    let split = |q: Vec3| {
+        let s = (q - origin).dot(flow);
+        (s, (q - origin).dot(side) - 0.10 * (s * 1.1).sin())
+    };
+    // Lage im Lauf, Größe, Variante: je Stufe zwei Riegel nebeneinander.
+    let steps = [(-0.80f32, 0.95f32, 0usize), (0.62, 0.95, 1)];
+    let heap = |k: AggregateKind, v: usize| &heaps[aggregate_index(k, v % AGGREGATE_VARIANTS)];
+    let level = |s: f32| -> f32 { steps.iter().map(|&(at, ..)| 0.10 * ramp(at + 0.12, at - 0.04, s)).sum() };
+    let land = |q: Vec3| {
+        let (s, t) = split(q);
+        let bump = 0.014 * wave(q.x * 4.0, q.z * 4.0);
+        // Die Ufer fallen gleichmäßig, nur das Bett in Stufen.
+        let bank = 0.10 - 0.071 * (s + 0.09);
+        let y0 = level(s) + (bank - level(s)) * ramp(0.50, 0.75, t.abs());
+        let mut bed = y0 - 0.10;
+        for &(at, size, v) in &steps {
+            let scour = heap(AggregateKind::BoulderStep, v).scour.expect("Kolk");
+            let r = ((s - at) / size - scour.center[0]) / scour.half[0];
+            let r = r.hypot((t / size - scour.center[1]) / scour.half[1]);
+            bed -= scour.depth * size * ramp(1.2, 0.2, r);
+        }
+        let back = ramp(-0.50, -0.78, t);
+        let front = ramp(0.44, 0.95, t);
+        let y = bed + (0.48 + 0.10 * wave(s * 1.4, 9.0)) * back + 0.20 * front + bump;
+        // An der steilen Wand zöge das Raster die Körnung zu Streifen.
+        let calm = 1.0 - 0.85 * ramp(-0.44, -0.56, t) * ramp(-0.86, -0.74, t);
+        let grain = 1.0 + calm * (0.16 * wave(q.x * 34.0, q.z * 34.0) + 0.10 * wave(q.x * 11.0, q.z * 11.0));
+        let soil = Vec3::new(0.125, 0.100, 0.070);
+        let c = GRAVEL
+            .lerp(soil, ramp(-0.48, -0.56, t))
+            .lerp(GRASS, ramp(-0.70, -0.80, t).max(ramp(0.78, 0.92, t + 0.06 * wave(s * 5.0, 2.0))));
+        (y, c * grain)
+    };
+    let water = |q: Vec3| {
+        let (s, t) = split(q);
+        let mut foam: f32 = 0.0;
+        for &(at, ..) in &steps {
+            let x = s - at;
+            foam = foam.max(ramp(-0.10, 0.04, x) * ramp(0.62, 0.12, x + 0.5 * t * t));
+        }
+        let torn = 0.6 * wave(q.dot(side) * 26.0, q.dot(flow) * 7.0) + 0.5 * wave(q.x * 40.0, q.z * 40.0);
+        let edge = 0.5 * (1.0 - ramp(0.0, 0.02, level(s) - land(q).0));
+        (level(s), (foam * (0.72 + torn) + edge * (0.4 + torn)).clamp(0.0, 1.0))
+    };
+    let place = |s: f32, t: f32| origin + flow * s + side * (t + 0.10 * (s * 1.1).sin());
+    let corner = origin - flow * 3.2 - side * 2.6;
+    let [ground, surface] = Shore { land: &land, water: &water }.meshes(corner, flow * 6.4, side * 5.2);
+    let plain = |mesh| Item { mesh, at: Vec3::ZERO, turn: Quat::IDENTITY, scale: 1.0, tint: Vec3::ONE, wet: DRY };
+    let mut items = vec![plain(&ground), plain(&surface)];
+    let on = |s: f32, t: f32| {
+        let q = place(s, t);
+        q.with_y(land(q).0)
+    };
+    for (at, scale, v, t) in
+        steps.iter().flat_map(|&(at, scale, v)| [(at, scale, v, -0.36), (at + 0.03, scale, v + 2, 0.36)])
+    {
+        let mesh = heap(AggregateKind::BoulderStep, v);
+        let line = mesh.waterline.expect("Wasserlinie");
+        let y = level(at + 0.3) - line.level * scale;
+        let wet = level(at + 0.3) + (line.splash - line.level) * scale;
+        items.push(Item {
+            mesh: &mesh.lods[0],
+            at: place(at, t).with_y(y),
+            turn: facing(flow),
+            scale,
+            tint: GREY,
+            wet,
+        });
+    }
+    // Uferanbruch: Fluss bei +X des Meshs, Höhe nach der Wasserlinie.
+    for (s, scale, v) in [(-0.10f32, 1.05f32, 0usize), (1.45, 0.95, 1), (-1.75, 0.90, 2)] {
+        let mesh = heap(AggregateKind::BankSlump, v);
+        let line = mesh.waterline.expect("Wasserlinie");
+        let at = place(s, -0.52).with_y(level(s) - line.level * scale + 0.005);
+        let wet = level(s) + (line.splash - line.level) * scale * 0.5;
+        items.push(Item { mesh: &mesh.lods[0], at, turn: facing(side), scale, tint: GREY, wet });
+    }
+    // Geröllzunge vom vorderen Ufer in den Fluss.
+    let at = on(0.05, 0.78) + Vec3::Y * 0.004;
+    let tongue = &heap(AggregateKind::FanTongue, 0).lods[0];
+    items.push(Item { mesh: tongue, at, turn: facing(-side), scale: 0.95, tint: PALE, wet: level(0.1) + 0.02 });
+    for i in 0..44u32 {
+        let (s, t) = (-2.6 + 0.12 * i as f32, 0.46 + 0.22 * hash(i * 3));
+        if (s - 0.05).abs() < 0.35 || steps.iter().any(|x| (s - x.0).abs() < 0.12) {
+            continue;
+        }
+        let mesh = &heap(AggregateKind::GravelPatch, i as usize).lods[0];
+        let scale = 0.40 + 0.16 * hash(i * 3 + 1);
+        items.push(Item { mesh, at: on(s, t), turn: facing(flow), scale, tint: PALE, wet: level(s) + 0.02 });
+    }
+    // Einzelblöcke im Lauf und auf der Wiese.
+    for i in 0..60u32 {
+        let k = 900 + i * 7;
+        let (s, t) =
+            (-2.6 + 5.2 * hash(k), if i % 3 == 0 { 0.8 + 0.7 * hash(k + 1) } else { -0.36 + 0.72 * hash(k + 1) });
+        let kind = [RockKind::River, RockKind::Granite, RockKind::River, RockKind::Moraine][i as usize % 4];
+        let rock = &rocks[library_index(kind, 2, i as usize % LIBRARY_VARIANTS)];
+        let scale = 0.06 + 0.17 * hash(k + 2).powi(3);
+        let at = on(s, t) - Vec3::Y * (rock.sink * scale);
+        items.push(Item {
+            mesh: &rock.lods[1],
+            at,
+            turn: facing(flow * (TAU * hash(k + 3)).cos() + side * (TAU * hash(k + 3)).sin()),
+            scale,
+            tint: GREY,
+            wet: level(s) + 0.03,
+        });
+    }
+    render(w, h, &view, &items).save(path, &[]);
+}
+
 const TAU: f32 = std::f32::consts::TAU;
 
 fn bytes(meshes: &mut dyn Iterator<Item = &Mesh>) -> [f64; 2] {
@@ -663,13 +988,18 @@ fn main() {
     println!("Haufen: {} in {heap_took:.0} ms, {raw:.1} MB, gepackt {packed:.1} MB", heaps.len());
 
     use RockKind::*;
-    for (file, kinds) in [
-        ("arten-hartgestein.png", [Granite, Talus, Moraine, Knob]),
-        ("arten-geschichtet.png", [Bedded, Slate, Ledge, River]),
-    ] {
+    for (file, kinds) in
+        [("arten-hartgestein.png", [Granite, Talus, Moraine]), ("arten-geschichtet.png", [Bedded, Slate, Ledge])]
+    {
         if wants(file) {
             kinds_sheet(&rocks, &kinds, &out.join(file));
         }
+    }
+    if wants("arten-wasser.png") {
+        kinds_sheet(&rocks, &[River, Shingle, Coast], &out.join("arten-wasser.png"));
+    }
+    if wants("felsen.png") {
+        kinds_sheet(&rocks, &[Knob, Ledge], &out.join("felsen.png"));
     }
     if wants("klein-40.png") {
         small_sheet(&rocks, &out.join("klein-40.png"));
@@ -678,9 +1008,18 @@ fn main() {
         lod_sheet(&rocks, &out.join("lod-kette.png"));
     }
     if wants("haufen.png") {
-        heap_sheet(&heaps, &out.join("haufen.png"));
+        heap_sheet(&heaps, &AggregateKind::ALL[..4], &out.join("haufen.png"));
+    }
+    if wants("haufen-wasser.png") {
+        heap_sheet(&heaps, &AggregateKind::ALL[4..], &out.join("haufen-wasser.png"));
     }
     if wants("szene.png") {
         scene(&rocks, &heaps, &out.join("szene.png"));
+    }
+    if wants("szene-kueste.png") {
+        coast_scene(&rocks, &heaps, &out.join("szene-kueste.png"));
+    }
+    if wants("szene-stromschnelle.png") {
+        rapids_scene(&rocks, &heaps, &out.join("szene-stromschnelle.png"));
     }
 }

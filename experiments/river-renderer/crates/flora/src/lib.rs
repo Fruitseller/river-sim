@@ -4,6 +4,7 @@
 //! Baum, [`library`] den festen Satz, den der Renderer beim Start erzeugt.
 //! Verfahren und Grenzen: `README.md`.
 
+mod cache;
 mod conifer;
 mod emit;
 mod ground;
@@ -16,7 +17,9 @@ mod rng;
 mod shade;
 mod snag;
 mod species;
+mod store;
 
+pub use cache::{Library, library_cached};
 pub use ground::{
     GROUND_LODS, GROUND_VARIANTS, GroundKind, GroundPlant, generate_ground, ground_index, ground_library,
 };
@@ -106,13 +109,14 @@ pub struct Sphere {
     pub radius: f32,
 }
 
+/// `M` ist das Mesh-Format: [`Mesh`] oder [`PackedMesh`] ([`library_cached`]).
 #[derive(Clone, Debug, PartialEq)]
-pub struct Tree {
+pub struct Tree<M = Mesh> {
     pub species: Species,
     pub age: f32,
     pub seed: u64,
     /// [`LODS`] Stufen, fein nach grob.
-    pub lods: Vec<Mesh>,
+    pub lods: Vec<M>,
     pub crown: CrownHull,
     /// Umschließt alle LOD-Stufen in Ruhelage (ohne Windauslenkung).
     pub bounds: Sphere,

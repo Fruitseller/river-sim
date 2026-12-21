@@ -87,7 +87,7 @@ fn meshes_are_valid() {
             assert!((Vec3::from(v.normal).length() - 1.0).abs() < 1e-3, "{tag}: Normale {v:?}");
             assert!([v.ao, v.up, v.edge].iter().all(|x| (0.0..=1.0).contains(x)), "{tag}: {v:?}");
             assert!(v.color.iter().all(|x| (0.0..=2.0).contains(x)), "{tag}: {v:?}");
-            assert!(v.face.fract() == 0.0 && (0.0..=4.0).contains(&v.face), "{tag}: {v:?}");
+            assert!(v.face.fract() == 0.0 && (0.0..=5.0).contains(&v.face), "{tag}: {v:?}");
             let d = Vec3::from(v.position).distance(bounds.center.into());
             assert!(d <= bounds.radius, "{tag}: Kugel");
         }
@@ -204,28 +204,60 @@ fn axes_are_an_ordered_frame() {
 /// beim Eichen NICHT benutzt.
 #[test]
 fn lods_keep_silhouette_and_light() {
+    /// LOD1 lässt nur der zerklüfteten Schichtrippe mehr Spiel (150 Dreiecke),
     /// LOD3 (12 Dreiecke, Haufen 84) steht nur noch wenige Pixel hoch.
     const LIMITS: [[f32; 2]; LODS] = [[0.0; 2], [0.07; 2], [0.07; 2], [0.18, 0.22]];
+    const LEDGE: [f32; 2] = [0.11, 0.14];
     let mut worst = [[0.0f32; 2]; LODS];
-    let mut check = |tag: String, lods: &[Mesh], bounds: &Sphere| {
+    let mut check = |tag: String, near_limit: [f32; 2], lods: &[Mesh], bounds: &Sphere| {
         let look = |m: &Mesh| measure::look_turned(m, bounds.center.into(), bounds.radius * 1.1, 0.8);
         let near = look(&lods[0]);
         for (l, m) in lods.iter().enumerate().skip(1) {
             let far = look(m);
             let error = [(far.area / near.area - 1.0).abs(), (far.light / near.light - 1.0).abs()];
+            let limit = if l == 1 { near_limit } else { LIMITS[l] };
             for k in 0..2 {
                 worst[l][k] = worst[l][k].max(error[k]);
-                assert!(error[k] < LIMITS[l][k], "{tag} LOD{l}: Fläche, Licht ± {error:?}");
+                assert!(error[k] < limit[k], "{tag} LOD{l}: Fläche, Licht ± {error:?}");
             }
         }
     };
     for r in rocks() {
-        check(tag(r), &r.lods, &r.bounds);
+        check(tag(r), if r.kind == RockKind::Ledge { LEDGE } else { LIMITS[1] }, &r.lods, &r.bounds);
     }
     for a in heaps() {
-        check(format!("{:?}/{}", a.kind, a.variant), &a.lods, &a.bounds);
+        check(format!("{:?}/{}", a.kind, a.variant), LIMITS[1], &a.lods, &a.bounds);
     }
     println!("größte Abweichung je LOD (Fläche, Licht): {worst:?}");
+}
+
+/// Wasserlinie und Kolk stehen nur dort, wo der Körper dafür gemacht ist, und
+/// liegen am Körper.
+#[test]
+fn water_metadata_fits_the_body() {
+    let check = |tag: String, line: &Waterline, near: &Mesh| {
+        let top = near.vertices.iter().map(|v| v.position[1]).fold(0.0, f32::max);
+        assert!(0.0 <= line.level && line.level < line.splash && line.splash < 1.05 * top, "{tag}: {line:?}, {top}");
+        assert!((Vec2::from(line.toward).length() - 1.0).abs() < 1e-4, "{tag}: {line:?}");
+    };
+    for r in rocks() {
+        assert_eq!(r.waterline.is_some(), r.kind == RockKind::Coast, "{}", tag(r));
+        if let Some(line) = &r.waterline {
+            check(tag(r), line, &r.lods[0]);
+        }
+    }
+    for a in heaps() {
+        let tag = format!("{:?}/{}", a.kind, a.variant);
+        assert_eq!(a.scour.is_some(), a.kind == AggregateKind::BoulderStep, "{tag}");
+        assert!(a.kind != AggregateKind::Talus || a.waterline.is_none(), "{tag}");
+        if let Some(line) = &a.waterline {
+            check(tag.clone(), line, &a.lods[0]);
+        }
+        if let Some(s) = a.scour {
+            // Unterstrom, also bei +X, und tiefer als nichts.
+            assert!(s.center[0] > 0.0 && s.half.iter().all(|h| *h > 0.0) && s.depth > 0.0, "{tag}: {s:?}");
+        }
+    }
 }
 
 /// Der Farbfaktor verschiebt die Gesteinsfarbe des Geländes nicht.
@@ -239,20 +271,31 @@ fn tone_is_neutral() {
     }
 }
 
-/// Verrundung nimmt harte Kanten weg: weniger doppelte Vertices je Position.
+/// Verrundung nimmt Kanten über 37° weg (gemessen als Kantenlänge, ohne den
+/// Rand der Auflage).
 #[test]
 fn rounding_softens_edges() {
-    let hard = |r: f32| {
-        (0..4)
-            .map(|s| {
-                let g = generate(RockKind::Talus, r, s);
-                let m = &g.lods[0];
-                m.vertices.len() as f32 / (m.triangles() as f32 / 2.0 + 2.0)
-            })
-            .sum::<f32>()
+    let hard = |r: f32| -> f32 {
+        let mut length = 0.0;
+        for m in (0..6).map(|s| generate(RockKind::Talus, r, s).lods.swap_remove(0)) {
+            let mut open: HashMap<[[u32; 3]; 2], Vec3> = HashMap::new();
+            for t in m.indices.as_chunks::<3>().0 {
+                let p = [t[0], t[1], t[2]].map(|i| corner(&m, i) + Vec3::ZERO);
+                let n = (p[1] - p[0]).cross(p[2] - p[0]).normalize_or_zero();
+                for k in 0..3 {
+                    let (a, b) = (p[k], p[(k + 1) % 3]);
+                    let bits = |v: Vec3| v.to_array().map(f32::to_bits);
+                    if open.get(&[bits(b), bits(a)]).is_some_and(|o| n.dot(*o) < 0.8) && a.y + b.y > 0.0 {
+                        length += a.distance(b);
+                    }
+                    open.insert([bits(a), bits(b)], n);
+                }
+            }
+        }
+        length
     };
     let (fresh, worn) = (hard(0.0), hard(1.0));
-    assert!(worn < 0.85 * fresh, "frisch {fresh}, rund {worn}");
+    assert!(worn < 0.7 * fresh, "frisch {fresh}, rund {worn}");
 }
 
 #[test]

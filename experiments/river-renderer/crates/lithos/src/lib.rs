@@ -5,21 +5,25 @@
 //! fertige Haufen. Verfahren und Grenzen: `README.md`.
 
 mod aggregate;
+mod cache;
 mod field;
 mod hull;
 mod kinds;
 pub mod measure;
 mod pack;
 pub mod raster;
+mod refine;
 mod rng;
 mod simplify;
 mod skin;
 mod solid;
+mod store;
 mod surface;
 
 pub use aggregate::{
-    AGGREGATE_VARIANTS, Aggregate, AggregateKind, aggregate_index, aggregate_library, generate_aggregate,
+    AGGREGATE_VARIANTS, Aggregate, AggregateKind, Scour, aggregate_index, aggregate_library, generate_aggregate,
 };
+pub use cache::{Library, library_cached};
 pub use pack::{PackedMesh, PackedVertex, pack};
 
 use bytemuck::{Pod, Zeroable};
@@ -71,6 +75,8 @@ pub enum Surface {
     Underside = 3,
     /// Treibholz im Spülsaum: kein Gestein.
     Wood = 4,
+    /// Feinmaterial (Erde, Grus) in Haufen: Farbe vom Boden nehmen.
+    Soil = 5,
 }
 
 impl Surface {
@@ -96,12 +102,16 @@ pub enum RockKind {
     Moraine,
     /// Massiger Felskopf, der aus dem Hang ragt.
     Knob,
-    /// Einfallende Schichtrippe, die aus dem Hang ragt.
+    /// Einfallende Schichtrippe, die aus dem Hang ragt, auskeilend nach +Z.
     Ledge,
+    /// Küstenblock mit Brandungs-Hohlkehle; +X zeigt zur See.
+    Coast,
+    /// Strandgeröll: flache Scheiben.
+    Shingle,
 }
 
 impl RockKind {
-    pub const ALL: [RockKind; 8] = [
+    pub const ALL: [RockKind; 10] = [
         RockKind::Granite,
         RockKind::Bedded,
         RockKind::Slate,
@@ -110,6 +120,8 @@ impl RockKind {
         RockKind::Moraine,
         RockKind::Knob,
         RockKind::Ledge,
+        RockKind::Coast,
+        RockKind::Shingle,
     ];
 }
 
@@ -183,14 +195,31 @@ pub struct Support {
     pub area: f32,
 }
 
+/// Empfohlene Wasserlinie im Mesh-Raum, für Körper und Haufen am Wasser.
+/// Nass ist, was unter `level` liegt; zwischen `level` und `splash` wird der
+/// Stein überspült (dunkel, blank, ohne Moos und Schnee).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Waterline {
+    /// Höhe des Wasserspiegels über y = 0.
+    pub level: f32,
+    /// Bis zu dieser Höhe spült oder spritzt das Wasser.
+    pub splash: f32,
+    /// Einheitsvektor (x, z) vom Land zum Wasser.
+    pub toward: [f32; 2],
+    /// Uferlinie: Wasser steht, wo `dot(p.xz, toward) >= shore`. −1 heißt:
+    /// der ganze Körper steht im Wasser.
+    pub shore: f32,
+}
+
+/// `M` ist das Mesh-Format: [`Mesh`] oder [`PackedMesh`] ([`library_cached`]).
 #[derive(Clone, Debug, PartialEq)]
-pub struct Rock {
+pub struct Rock<M = Mesh> {
     pub kind: RockKind,
     pub rounding: f32,
     pub size: SizeClass,
     pub seed: u64,
     /// [`LODS`] Stufen, fein nach grob.
-    pub lods: Vec<Mesh>,
+    pub lods: Vec<M>,
     /// Umschließt alle LOD-Stufen.
     pub bounds: Sphere,
     pub axes: Axes,
@@ -198,15 +227,17 @@ pub struct Rock {
     /// Empfohlene Einsinktiefe (Anteil der größten Ausdehnung), damit der
     /// Stein im Boden sitzt statt darauf zu stehen.
     pub sink: f32,
+    /// Nur Küstenblöcke.
+    pub waterline: Option<Waterline>,
 }
 
 /// Dreiecksbudget je Stufe.
 fn budgets(kind: RockKind, size: SizeClass) -> [usize; LODS] {
     let near = match (kind, size) {
-        (RockKind::River, SizeClass::Gravel) => 320,
-        (RockKind::River, _) => 420,
-        (RockKind::Talus | RockKind::Moraine, _) => 560,
-        (RockKind::Granite, _) => 640,
+        (RockKind::River | RockKind::Shingle, SizeClass::Gravel) => 320,
+        (RockKind::River | RockKind::Shingle, _) => 420,
+        (RockKind::Moraine, _) => 640,
+        (RockKind::Granite | RockKind::Talus | RockKind::Coast, _) => 800,
         (RockKind::Bedded | RockKind::Slate, SizeClass::Boulder) => 800,
         (RockKind::Bedded | RockKind::Slate, _) => 600,
         (RockKind::Knob | RockKind::Ledge, _) => 800,
@@ -218,10 +249,11 @@ fn budgets(kind: RockKind, size: SizeClass) -> [usize; LODS] {
 /// Lagen brauchen es fein, ein Geröll nicht.
 fn grid_step(kind: RockKind) -> f32 {
     match kind {
-        RockKind::River => 0.042,
+        RockKind::River | RockKind::Shingle => 0.042,
         RockKind::Bedded | RockKind::Slate => 0.030,
         // Im Material größer als 1: der Boden schneidet ihn an.
         RockKind::Ledge => 0.037,
+        RockKind::Knob => 0.031,
         _ => 0.034,
     }
 }
@@ -234,16 +266,12 @@ pub fn generate(kind: RockKind, rounding: f32, seed: u64) -> Rock {
 }
 
 pub fn generate_sized(kind: RockKind, rounding: f32, size: SizeClass, seed: u64) -> Rock {
-    build(kind, rounding, size, seed).0
-}
-
-/// Stein samt Feld; das Feld braucht der Haufen für die Verschattung.
-fn build(kind: RockKind, rounding: f32, size: SizeClass, seed: u64) -> (Rock, Solid) {
     let rounding = if rounding.is_nan() { 0.0 } else { rounding.clamp(0.0, 1.0) };
     let (body, pose) = kinds::build(kind, rounding, size, seed);
+    let notch = body.notch;
     let (solid, lods, axes, support) = solidify(body, pose, budgets(kind, size), grid_step(kind));
     let sink = match kind {
-        RockKind::Knob | RockKind::Ledge => 0.05,
+        RockKind::Knob | RockKind::Ledge | RockKind::Coast => 0.05,
         // Blöcke sacken ein, Kies liegt fast frei auf.
         _ => {
             let height = lods[0].vertices.iter().map(|v| v.position[1]).fold(0.0, f32::max);
@@ -251,7 +279,13 @@ fn build(kind: RockKind, rounding: f32, size: SizeClass, seed: u64) -> (Rock, So
         }
     };
     let bounds = bounds(&lods);
-    (Rock { kind, rounding, size, seed, lods, bounds, axes, support, sink }, solid)
+    // Die Hohlkehle sitzt knapp über dem mittleren Wasserspiegel.
+    let waterline = notch.map(|n| {
+        let height = |y: f32| solid.to_mesh(Vec3::new(0.0, y, 0.0)).y;
+        let (level, splash) = (height(n.y - 0.5 * n.half), height(n.y + 1.6 * n.half));
+        Waterline { level, splash, toward: [1.0, 0.0], shore: -1.0 }
+    });
+    Rock { kind, rounding, size, seed, lods, bounds, axes, support, sink, waterline }
 }
 
 /// Feld → Standlage → Rohnetz → LOD-Kette, geeicht auf LOD0.
@@ -271,8 +305,10 @@ fn solidify(
     let mut lods = vec![];
     for (lod, n) in budgets.into_iter().enumerate() {
         let (points, tris) = if lod < 2 {
-            simplifier.reduce(n);
-            simplifier.mesh()
+            simplifier.reduce(n, &solid);
+            let (mut points, mut tris) = simplifier.mesh();
+            refine::refine(&mut points, &mut tris, &solid);
+            (points, tris)
         } else {
             let (mut points, tris) = hull::hull(&extremes, n / 2 + 2);
             // Die wenigen Ecken treffen die Auflage nicht immer.

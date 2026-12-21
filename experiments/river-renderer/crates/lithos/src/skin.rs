@@ -52,7 +52,8 @@ pub(crate) fn dress(points: &[Vec3], tris: &[[u32; 3]], shape: &impl Shape) -> M
         let base = p.iter().all(|p| p.y == 0.0);
         let eps = (0.22 * area.sqrt()).clamp(0.003, 0.06);
         let face = if base { Surface::Underside } else { shape.surface(project(shape, center, 0.12)).0 };
-        let face = if flat.y < -0.45 && face != Surface::Wood { Surface::Underside } else { face };
+        let face =
+            if flat.y < -0.45 && !matches!(face, Surface::Wood | Surface::Soil) { Surface::Underside } else { face };
         for k in 0..3 {
             let normal = if base {
                 Vec3::NEG_Y
@@ -134,7 +135,7 @@ fn vertex(shape: &impl Shape, position: Vec3, normal: Vec3, face: Surface) -> Ve
         Surface::Weathered => Vec3::new(0.97, 0.95, 0.92),
         Surface::Bedding => Vec3::new(1.03, 1.01, 0.97),
         Surface::Underside => Vec3::new(0.82, 0.79, 0.75),
-        Surface::Wood => Vec3::ONE,
+        Surface::Wood | Surface::Soil => Vec3::ONE,
     };
     let rub = 1.0 + 0.36 * (edge - 0.5).max(0.0) - 0.80 * (0.5 - edge).max(0.0);
     let tint = Vec3::new(1.0 + 0.035 * warm, 1.0, 1.0 - 0.045 * warm);
@@ -154,7 +155,15 @@ pub(crate) fn cover(normal: Vec3, ao: f32) -> f32 {
 /// ohne Doppelzählung obendrauf.
 pub(crate) fn ambient(shape: &impl Shape, p: Vec3, normal: Vec3, grain: f32) -> f32 {
     const STEPS: [f32; 5] = [0.03, 0.08, 0.16, 0.30, 0.50];
-    let start = p + normal * (0.012 * grain);
+    // Der Startpunkt muss frei liegen, sonst wird die Ecke fälschlich schwarz.
+    let mut start = p + normal * (0.012 * grain);
+    for _ in 0..3 {
+        let deep = 0.008 * grain - shape.distance(start);
+        if deep <= 0.0 {
+            break;
+        }
+        start += (shape.gradient(start, 0.006 * grain) + normal * 0.5).normalize_or(normal) * (deep + 0.002 * grain);
+    }
     let (mut light, mut total) = (0.0f32, 0.0f32);
     for d in sphere(30) {
         let w = d.dot(normal);

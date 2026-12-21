@@ -11,7 +11,7 @@ use crate::kinds::{self, body_tone};
 use crate::rng::{Rng, mix2, noise, smooth};
 use crate::skin::{self, Shape};
 use crate::solid::{Pose, Solid};
-use crate::{LODS, Mesh, RockKind, SizeClass, Sphere, Surface, bounds, match_look, on_all_cores, solidify};
+use crate::{LODS, Mesh, RockKind, SizeClass, Sphere, Surface, Waterline, bounds, match_look, on_all_cores, solidify};
 use glam::{Quat, Vec3};
 use std::f32::consts::TAU;
 
@@ -31,13 +31,34 @@ pub enum AggregateKind {
     /// Kies-Patch, dachziegelartig gegen die Strömung (+X) geneigt; grob am
     /// Bankkopf (−X), fein am Ende.
     GravelPatch,
-    /// Spülsaum aus Geröll und Treibholz entlang X.
+    /// Spülsaum aus Geröll und Treibholz entlang X, Wasser bei +Z.
     DriftLine,
+    /// Küstenblöcke mit Hohlkehle und rundem Geröll am Fuß; +X zur See.
+    SurfBlocks,
+    /// Strandgeröll-Saum längs Z: flache Scheiben, seewärts (+X) einfallend,
+    /// grob am Strandwall (−X), fein am Wasser.
+    ShingleBeach,
+    /// Blockstufe einer Stromschnelle quer zum Fluss (+X), dahinter der Kolk.
+    BoulderStep,
+    /// Sturzmasse eines Uferanbruchs: frische Blöcke auf einem Fächer aus
+    /// Feinmaterial; Prallhang bei −X, Fluss bei +X.
+    BankSlump,
+    /// Geröllzunge auf dem Schwemmkegel, talab nach +X: Stirn und Ränder grob.
+    FanTongue,
 }
 
 impl AggregateKind {
-    pub const ALL: [AggregateKind; 4] =
-        [AggregateKind::Talus, AggregateKind::BoulderBar, AggregateKind::GravelPatch, AggregateKind::DriftLine];
+    pub const ALL: [AggregateKind; 9] = [
+        AggregateKind::Talus,
+        AggregateKind::BoulderBar,
+        AggregateKind::GravelPatch,
+        AggregateKind::DriftLine,
+        AggregateKind::SurfBlocks,
+        AggregateKind::ShingleBeach,
+        AggregateKind::BoulderStep,
+        AggregateKind::BankSlump,
+        AggregateKind::FanTongue,
+    ];
 
     /// Vorschlag für den Instanz-Maßstab in Welteinheiten.
     pub fn world_size(self) -> [f32; 2] {
@@ -46,12 +67,49 @@ impl AggregateKind {
             AggregateKind::BoulderBar => [0.4, 1.0],
             AggregateKind::GravelPatch => [0.2, 0.5],
             AggregateKind::DriftLine => [0.3, 0.7],
+            AggregateKind::SurfBlocks => [0.5, 1.2],
+            AggregateKind::ShingleBeach => [0.25, 0.6],
+            AggregateKind::BoulderStep => [0.4, 1.0],
+            AggregateKind::BankSlump => [0.4, 0.9],
+            AggregateKind::FanTongue => [0.4, 1.0],
+        }
+    }
+
+    /// Wasserlinie bei einem Haufen dieser Höhe; `None` abseits vom Wasser.
+    fn waterline(self, height: f32) -> Option<Waterline> {
+        let line = |level: f32, splash: f32, toward: [f32; 2], shore: f32| {
+            Some(Waterline { level: level * height, splash: splash * height, toward, shore })
+        };
+        match self {
+            AggregateKind::Talus | AggregateKind::FanTongue => None,
+            // Mitten im Fluss: die Köpfe schauen heraus.
+            AggregateKind::BoulderBar => line(0.45, 0.80, [1.0, 0.0], -1.0),
+            // Nur bei Hochwasser überströmt.
+            AggregateKind::GravelPatch => line(0.0, 0.50, [0.0, 1.0], 0.20),
+            AggregateKind::DriftLine => line(0.0, 0.25, [0.0, 1.0], 0.10),
+            AggregateKind::SurfBlocks => line(0.18, 0.55, [1.0, 0.0], -0.35),
+            AggregateKind::ShingleBeach => line(0.0, 0.60, [1.0, 0.0], 0.10),
+            // `level` ist das Unterwasser, über die Krone schießt es bis `splash`.
+            AggregateKind::BoulderStep => line(0.12, 0.70, [1.0, 0.0], -1.0),
+            AggregateKind::BankSlump => line(0.05, 0.30, [1.0, 0.0], 0.18),
         }
     }
 }
 
+/// Kolk hinter einer Blockstufe: Vorschlag für eine Mulde im Flussbett
+/// (Ellipse in der Ebene y = 0, Mesh-Maßstab).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Scour {
+    /// Mitte (x, z).
+    pub center: [f32; 2],
+    /// Halbachsen (längs, quer zum Fluss).
+    pub half: [f32; 2],
+    /// Tiefe unter y = 0.
+    pub depth: f32,
+}
+
 #[derive(Clone, Debug, PartialEq)]
-pub struct Aggregate {
+pub struct Aggregate<M = Mesh> {
     pub kind: AggregateKind,
     pub variant: usize,
     pub seed: u64,
@@ -59,8 +117,10 @@ pub struct Aggregate {
     pub bodies: usize,
     /// [`LODS`] Stufen; die letzte fasst die Körper zu wenigen
     /// Buckeln zusammen.
-    pub lods: Vec<Mesh>,
+    pub lods: Vec<M>,
     pub bounds: Sphere,
+    pub waterline: Option<Waterline>,
+    pub scour: Option<Scour>,
 }
 
 /// Körper der Haufen sind im Bild klein und bekommen eine knappere Kette.
@@ -76,12 +136,13 @@ struct Stone {
 }
 
 /// Formen, aus denen ein Haufen wählt; alle Varianten teilen sich einen Satz.
-struct Pool {
-    stones: Vec<Stone>,
-}
+type Pool = Vec<Stone>;
 
-impl Pool {
-    fn recipe(kind: AggregateKind, variant: usize, seed: u64) -> Vec<(Body, Pose)> {
+/// Bauplan eines Vorrats.
+struct Recipe;
+
+impl Recipe {
+    fn list(kind: AggregateKind, variant: usize, seed: u64) -> Vec<(Body, Pose)> {
         use RockKind::*;
         use SizeClass::*;
         let list: Vec<(RockKind, f32, SizeClass)> = match kind {
@@ -108,6 +169,47 @@ impl Pool {
             AggregateKind::DriftLine => {
                 (0..7).map(|k| (River, 0.6 + 0.05 * k as f32, if k % 2 == 0 { Cobble } else { Gravel })).collect()
             }
+            AggregateKind::SurfBlocks => vec![
+                (Coast, 0.05, Boulder),
+                (Coast, 0.30, Boulder),
+                (Coast, 0.60, Boulder),
+                (Granite, 0.55, Cobble),
+                (River, 0.55, Boulder),
+                (River, 0.75, Cobble),
+                (River, 0.90, Cobble),
+                (Shingle, 0.80, Cobble),
+            ],
+            AggregateKind::ShingleBeach => {
+                (0..9).map(|k| (Shingle, 0.60 + 0.05 * k as f32, if k % 3 == 0 { Cobble } else { Gravel })).collect()
+            }
+            AggregateKind::BoulderStep => vec![
+                (Granite, 0.35, Boulder),
+                (Granite, 0.55, Boulder),
+                (Granite, 0.75, Boulder),
+                (Moraine, 0.60, Cobble),
+                (River, 0.40, Boulder),
+                (River, 0.60, Cobble),
+                (River, 0.80, Cobble),
+                (Talus, 0.60, Gravel),
+            ],
+            AggregateKind::BankSlump => vec![
+                (Talus, 0.0, Boulder),
+                (Bedded, 0.05, Cobble),
+                (Granite, 0.05, Cobble),
+                (Talus, 0.1, Cobble),
+                (Talus, 0.0, Gravel),
+                (Bedded, 0.1, Gravel),
+                (Talus, 0.2, Gravel),
+            ],
+            AggregateKind::FanTongue => vec![
+                (River, 0.25, Boulder),
+                (Moraine, 0.45, Cobble),
+                (Talus, 0.55, Cobble),
+                (River, 0.35, Cobble),
+                (River, 0.50, Gravel),
+                (Talus, 0.50, Gravel),
+                (River, 0.60, Gravel),
+            ],
         };
         let salt = |k: usize| seed.wrapping_mul(977).wrapping_add(k as u64 + 100 * kind as u64);
         let mut out: Vec<_> = list
@@ -115,20 +217,20 @@ impl Pool {
             .enumerate()
             .map(|(k, (rock, rounding, size))| kinds::build(rock, rounding, size, salt(k)))
             .collect();
-        if kind == AggregateKind::DriftLine {
-            out.extend((0..4).map(|k| kinds::stick(salt(k))));
+        match kind {
+            AggregateKind::DriftLine => out.extend((0..4).map(|k| kinds::stick(salt(k)))),
+            // Feinmaterial steht als letztes im Vorrat.
+            AggregateKind::BankSlump => out.push(kinds::fan(salt(50), 0.13, 0.46)),
+            AggregateKind::FanTongue => out.push(kinds::fan(salt(50), 0.085, 0.30)),
+            _ => {}
         }
         out
     }
 
-    fn new(kind: AggregateKind, variant: usize, seed: u64) -> Self {
-        let recipe = Self::recipe(kind, variant, seed);
-        let stones = on_all_cores(&recipe, |(body, pose)| {
-            let (solid, lods, ..) = solidify(body.clone(), *pose, BUDGETS, 0.036);
-            let bounds = bounds(&lods);
-            Stone { solid, lods, bounds }
-        });
-        Pool { stones }
+    fn cook((body, pose): &(Body, Pose)) -> Stone {
+        let (solid, lods, ..) = solidify(body.clone(), *pose, BUDGETS, 0.036);
+        let bounds = bounds(&lods);
+        Stone { solid, lods, bounds }
     }
 
     /// Nur die Halde wechselt mit der Variante das Gestein.
@@ -279,6 +381,9 @@ struct Wish {
     turn: Quat,
     /// Anteil, mit dem er sich an die Neigung darunter anlegt.
     lean: f32,
+    /// So weit rutscht er (in Körperlängen), um tiefer zu liegen. 0: er steht
+    /// fest am Platz auf dem Boden, Nachbarn verkeilen sich mit ihm.
+    slide: f32,
     sink: f32,
 }
 
@@ -298,7 +403,7 @@ fn wishes(kind: AggregateKind, stones: usize, rng: &mut Rng) -> Vec<Wish> {
                 // Platten legen sich hangparallel, die lange Achse hangab.
                 let turn = Quat::from_rotation_y(rng.sym(0.9) + if rng.chance(0.5) { TAU / 2.0 } else { 0.0 });
                 let turn = Quat::from_axis_angle(rng.dir(), rng.unit() * 0.30) * turn;
-                out.push(Wish { stone: rng.count(0, stones - 1), size, x, z, turn, lean: 0.8, sink: 0.14 });
+                out.push(Wish { stone: rng.count(0, stones - 1), size, x, z, turn, lean: 0.8, slide: 0.6, sink: 0.14 });
             }
         }
         AggregateKind::BoulderBar => {
@@ -308,7 +413,16 @@ fn wishes(kind: AggregateKind, stones: usize, rng: &mut Rng) -> Vec<Wish> {
                 let z = (k as f32 + 0.5) / keys as f32 * 0.92 - 0.46 + rng.sym(0.03);
                 let turn = Quat::from_axis_angle(rng.dir(), 0.22 * rng.unit()) * yaw(rng);
                 let size = rng.range(0.19, 0.31);
-                out.push(Wish { stone: rng.count(0, 4), size, x: rng.sym(0.055), z, turn, lean: 0.2, sink: 0.26 });
+                out.push(Wish {
+                    stone: rng.count(0, 4),
+                    size,
+                    x: rng.sym(0.055),
+                    z,
+                    turn,
+                    lean: 0.2,
+                    slide: 0.6,
+                    sink: 0.26,
+                });
             }
             for _ in 0..rng.count(13, 17) {
                 let turn = Quat::from_axis_angle(rng.dir(), 0.5 * rng.unit()) * yaw(rng);
@@ -322,6 +436,7 @@ fn wishes(kind: AggregateKind, stones: usize, rng: &mut Rng) -> Vec<Wish> {
                     z: rng.sym(0.48),
                     turn,
                     lean: 0.7,
+                    slide: 0.6,
                     sink: 0.20,
                 });
             }
@@ -339,7 +454,7 @@ fn wishes(kind: AggregateKind, stones: usize, rng: &mut Rng) -> Vec<Wish> {
                 let across = Quat::from_rotation_y(TAU * 0.25 + rng.sym(0.55));
                 let dip = Quat::from_rotation_z(rng.range(0.28, 0.62)) * Quat::from_rotation_x(rng.sym(0.15));
                 let stone = rng.count(0, stones - 1);
-                out.push(Wish { stone, size, x, z, turn: dip * across, lean: 0.0, sink: 0.22 });
+                out.push(Wish { stone, size, x, z, turn: dip * across, lean: 0.0, slide: 0.6, sink: 0.22 });
             }
         }
         AggregateKind::DriftLine => {
@@ -350,36 +465,157 @@ fn wishes(kind: AggregateKind, stones: usize, rng: &mut Rng) -> Vec<Wish> {
                 let size = rng.range(0.045, 0.125);
                 let turn = Quat::from_axis_angle(rng.dir(), 0.35 * rng.unit()) * yaw(rng);
                 let z = line(x, bow) + rng.sym(0.055);
-                out.push(Wish { stone: rng.count(0, stones - 5), size, x, z, turn, lean: 0.8, sink: 0.18 });
+                out.push(Wish { stone: rng.count(0, stones - 5), size, x, z, turn, lean: 0.8, slide: 0.6, sink: 0.18 });
             }
             for _ in 0..rng.count(4, 6) {
                 let x = rng.sym(0.30);
                 let turn = Quat::from_rotation_y(rng.sym(0.45)) * Quat::from_rotation_z(rng.sym(0.08));
                 let size = rng.range(0.22, 0.42);
                 let z = line(x, bow) + rng.sym(0.045);
-                out.push(Wish { stone: stones - rng.count(1, 4), size, x, z, turn, lean: 0.9, sink: 0.02 });
+                out.push(Wish { stone: stones - rng.count(1, 4), size, x, z, turn, lean: 0.9, slide: 0.6, sink: 0.02 });
+            }
+        }
+        AggregateKind::SurfBlocks => {
+            // Wenige große Blöcke, die Hohlkehle zur See gedreht.
+            let keys = rng.count(3, 4);
+            for k in 0..keys {
+                let z = (k as f32 + 0.5) / keys as f32 * 0.84 - 0.42 + rng.sym(0.05);
+                let size = rng.range(0.70, 1.25) * 1.05 / keys as f32;
+                let turn = Quat::from_rotation_y(rng.sym(0.55));
+                let x = -0.06 + rng.sym(0.13);
+                out.push(Wish { stone: rng.count(0, 2), size, x, z, turn, lean: 0.0, slide: 0.0, sink: 0.04 });
+            }
+            // Am Fuß rundes Geröll, seewärts mehr; mitgerissene Kleinblöcke.
+            for _ in 0..rng.count(20, 26) {
+                let turn = Quat::from_axis_angle(rng.dir(), 0.35 * rng.unit()) * yaw(rng);
+                let size = rng.range(0.045, 0.15);
+                let x = rng.range(-0.24, 0.34);
+                let stone = rng.count(3, stones - 1);
+                // Weit rutschen: auf den Blöcken selbst bleibt nichts liegen.
+                out.push(Wish { stone, size, x, z: rng.sym(0.46), turn, lean: 0.8, slide: 2.5, sink: 0.24 });
+            }
+        }
+        AggregateKind::ShingleBeach => {
+            // Vom Wasser zum Wall gelegt, jede Scheibe lehnt an der vorigen.
+            let count = 40;
+            for k in 0..count {
+                let x = 0.22 - 0.44 * k as f32 / (count - 1) as f32 + rng.sym(0.025);
+                let size = mix2(0.225, 0.110, smooth(-0.24, 0.20, x)) * rng.range(0.80, 1.15);
+                let z = 0.47 * (2.0 * (k as f32 * 0.618_034 + rng.sym(0.06)).rem_euclid(1.0) - 1.0);
+                // Brandung kommt von +X: die Scheiben fallen seewärts ein.
+                let dip = Quat::from_rotation_z(-rng.range(0.16, 0.42)) * Quat::from_rotation_x(rng.sym(0.12));
+                let turn = dip * Quat::from_rotation_y(TAU * 0.25 + rng.sym(0.6));
+                out.push(Wish { stone: rng.count(0, stones - 1), size, x, z, turn, lean: 0.0, slide: 0.6, sink: 0.16 });
+            }
+        }
+        AggregateKind::BoulderStep => {
+            // Riegel als flacher Bogen gegen die Strömung, dicht an dicht.
+            let keys = rng.count(4, 5);
+            let arch = |z: f32| 0.35 * z * z - 0.05;
+            for k in 0..keys {
+                let z = (k as f32 + 0.5) / keys as f32 * 0.92 - 0.46 + rng.sym(0.02);
+                let turn = Quat::from_axis_angle(rng.dir(), 0.16 * rng.unit()) * yaw(rng);
+                let size = rng.range(1.15, 1.55) / keys as f32;
+                let x = arch(z) + rng.sym(0.03);
+                out.push(Wish { stone: rng.count(0, 4), size, x, z, turn, lean: 0.0, slide: 0.0, sink: 0.22 });
+            }
+            // Zweite Lage: verkeilt auf den Lücken.
+            for k in 0..keys - 1 {
+                let z = (k as f32 + 1.0) / keys as f32 * 0.90 - 0.45 + rng.sym(0.03);
+                let turn = Quat::from_axis_angle(rng.dir(), 0.30 * rng.unit()) * yaw(rng);
+                let size = rng.range(0.13, 0.24);
+                let x = arch(z) - rng.range(0.0, 0.08);
+                out.push(Wish { stone: rng.count(0, 5), size, x, z, turn, lean: 0.7, slide: 0.25, sink: 0.30 });
+            }
+            // Oberwasser: Kleines staut sich an. Unterwasser: Kranz um den Kolk.
+            for k in 0..rng.count(16, 20) {
+                let turn = Quat::from_axis_angle(rng.dir(), 0.4 * rng.unit()) * yaw(rng);
+                let (x, z, size) = if k % 3 < 2 {
+                    let z = rng.sym(0.46);
+                    (arch(z) - rng.range(0.10, 0.22), z, rng.range(0.05, 0.12))
+                } else {
+                    let a = rng.sym(1.35);
+                    (0.14 + 0.30 * a.cos(), 0.44 * a.sin(), rng.range(0.05, 0.10))
+                };
+                out.push(Wish { stone: rng.count(3, stones - 1), size, x, z, turn, lean: 0.8, slide: 0.6, sink: 0.24 });
+            }
+        }
+        AggregateKind::BankSlump => {
+            let fan = Wish {
+                stone: stones - 1,
+                size: 0.90,
+                x: 0.0,
+                z: 0.0,
+                turn: Quat::IDENTITY,
+                lean: 0.0,
+                slide: 0.0,
+                sink: 0.0,
+            };
+            out.push(fan);
+            for k in 0..rng.count(26, 32) {
+                // Große Blöcke rollen am weitesten, Kleines bleibt oben liegen.
+                let big = k < 7;
+                let size = if big { rng.range(0.14, 0.27) } else { rng.range(0.035, 0.11) };
+                let x = if big { rng.range(-0.08, 0.34) } else { rng.range(-0.36, 0.40) };
+                let z = rng.sym(mix2(0.10, 0.40, smooth(-0.45, 0.35, x)));
+                let turn = Quat::from_axis_angle(rng.dir(), 0.7 * rng.unit()) * yaw(rng);
+                let stone = if big { rng.count(0, 3) } else { rng.count(3, stones - 2) };
+                out.push(Wish { stone, size, x, z, turn, lean: 0.6, slide: 0.6, sink: 0.26 });
+            }
+        }
+        AggregateKind::FanTongue => {
+            let fan = Wish {
+                stone: stones - 1,
+                size: 0.95,
+                x: 0.0,
+                z: 0.0,
+                turn: Quat::IDENTITY,
+                lean: 0.0,
+                slide: 0.0,
+                sink: 0.0,
+            };
+            out.push(fan);
+            for k in 0..39 {
+                let turn = Quat::from_axis_angle(rng.dir(), 0.35 * rng.unit()) * yaw(rng);
+                let (x, z, size) = if k < 13 {
+                    // Stirn: ein Bogen aus dem Gröbsten.
+                    let a = rng.sym(1.15);
+                    (0.16 + 0.27 * a.cos() + rng.sym(0.03), 0.27 * a.sin(), rng.range(0.10, 0.19))
+                } else if k < 27 {
+                    // Seitliche Wälle.
+                    let x = rng.range(-0.46, 0.22);
+                    let side = if k % 2 == 0 { 1.0 } else { -1.0 };
+                    (x, side * (mix2(0.11, 0.25, smooth(-0.5, 0.2, x)) + rng.sym(0.03)), rng.range(0.07, 0.13))
+                } else {
+                    let x = rng.range(-0.44, 0.30);
+                    (x, rng.sym(0.13), rng.range(0.04, 0.08))
+                };
+                let stone = if size > 0.10 { rng.count(0, 3) } else { rng.count(2, stones - 2) };
+                out.push(Wish { stone, size, x, z, turn, lean: 0.8, slide: 0.6, sink: 0.24 });
             }
         }
     }
     out
 }
 
-fn settle<'a>(pool: &'a Pool, list: Vec<Wish>, rng: &mut Rng) -> Vec<Placed<'a>> {
+fn settle<'a>(pool: &'a [Stone], list: Vec<Wish>, rng: &mut Rng) -> Vec<Placed<'a>> {
     let mut bed = Bed { top: vec![0.0; CELLS * CELLS] };
     let mut placed = vec![];
     let ground = rng.next() as u32;
     for (k, w) in list.into_iter().enumerate() {
-        let stone = &pool.stones[w.stone];
+        let stone = &pool[w.stone];
         let mut best: Option<(f32, Placed, Vec<Vec3>)> = None;
         // Ein paar Rutschversuche: der Stein nimmt die tiefste Lücke.
-        for t in 0..12 {
-            let nudge = if t == 0 { Vec3::ZERO } else { rng.dir().with_y(0.0) * (0.6 * w.size) };
+        for t in 0..if w.slide > 0.0 { 12 } else { 1 } {
+            let nudge = if t == 0 { Vec3::ZERO } else { rng.dir().with_y(0.0) * (w.slide * w.size) };
             let at = Vec3::new(w.x, 0.0, w.z) + nudge;
             let n = bed.normal(at, 0.4 * w.size);
             let turn = Quat::from_rotation_arc(Vec3::Y, Vec3::Y.lerp(n, w.lean).normalize()) * w.turn;
             let mut b = Placed { stone, turn, scale: w.size, at, tone: body_tone(ground, k as u32) };
             let mut probes = Bed::probes(&b);
-            let lift = bed.lift(&probes) - w.sink * w.size * stone.bounds.radius;
+            let rest =
+                if w.slide > 0.0 { bed.lift(&probes) } else { -probes.iter().map(|p| p.y).fold(f32::MAX, f32::min) };
+            let lift = rest - w.sink * w.size * stone.bounds.radius;
             b.at.y = lift;
             probes.iter_mut().for_each(|p| p.y += lift);
             let height = b.center().y;
@@ -463,9 +699,9 @@ fn lumps(pile: &Pile) -> Mesh {
     skin::dress(&points, &tris, pile)
 }
 
-fn assemble(pool: &Pool, kind: AggregateKind, variant: usize, seed: u64) -> Aggregate {
+fn assemble(pool: &[Stone], kind: AggregateKind, variant: usize, seed: u64) -> Aggregate {
     let rng = &mut Rng::new(seed, &[kind as u64, variant as u64, 0xa66]);
-    let list = wishes(kind, pool.stones.len(), rng);
+    let list = wishes(kind, pool.len(), rng);
     let mut pile = Pile::new(settle(pool, list, rng));
     // Größte waagerechte Ausdehnung auf 1.
     let spread = |axis: fn(Vec3) -> f32| {
@@ -483,29 +719,36 @@ fn assemble(pool: &Pool, kind: AggregateKind, variant: usize, seed: u64) -> Aggr
     let mut lods: Vec<Mesh> = (0..LODS - 1).map(|l| merge(&pile, l)).collect();
     lods.push(lumps(&pile));
     match_look(&mut lods);
-    Aggregate { kind, variant, seed, bodies: pile.placed.len(), bounds: bounds(&lods), lods }
+    let height = lods[0].vertices.iter().map(|v| v.position[1]).fold(0.0, f32::max);
+    // Der Wasserstrahl trifft gleich hinter dem Riegel auf.
+    let scour = (kind == AggregateKind::BoulderStep).then(|| {
+        let at = (Vec3::new(0.18, 0.0, 0.0) + shift) * scale;
+        Scour { center: [at.x, at.z], half: [0.20 * scale, 0.34 * scale], depth: 0.45 * height }
+    });
+    let waterline = kind.waterline(height);
+    Aggregate { kind, variant, seed, bodies: pile.placed.len(), bounds: bounds(&lods), lods, waterline, scour }
 }
 
 /// Baut einen Haufen; `variant` wählt bei der Halde auch das Gestein.
 pub fn generate_aggregate(kind: AggregateKind, variant: usize, seed: u64) -> Aggregate {
-    assemble(&Pool::new(kind, Pool::key(kind, variant), seed), kind, variant, seed)
+    let pool = on_all_cores(&Recipe::list(kind, variant, seed), Recipe::cook);
+    assemble(&pool, kind, variant, seed)
 }
 
 /// Fester Satz: Arten × [`AGGREGATE_VARIANTS`] ([`aggregate_index`]).
 pub fn aggregate_library(seed: u64) -> Vec<Aggregate> {
-    let mut out = vec![];
-    for kind in AggregateKind::ALL {
-        let mut pools: Vec<Option<Pool>> = (0..4).map(|_| None).collect();
-        for v in 0..AGGREGATE_VARIANTS {
-            let key = Pool::key(kind, v);
-            pools[key].get_or_insert_with(|| Pool::new(kind, key, seed));
-        }
-        let variants: Vec<usize> = (0..AGGREGATE_VARIANTS).collect();
-        out.extend(on_all_cores(&variants, |&v| {
-            assemble(pools[Pool::key(kind, v)].as_ref().expect("Vorrat"), kind, v, seed)
-        }));
-    }
-    out
+    let heaps: Vec<(AggregateKind, usize)> =
+        AggregateKind::ALL.into_iter().flat_map(|k| (0..AGGREGATE_VARIANTS).map(move |v| (k, v))).collect();
+    // Alle Vorräte in EINER Auftragsliste, damit kein Kern wartet.
+    let mut keys: Vec<(AggregateKind, usize)> = heaps.iter().map(|&(k, v)| (k, Recipe::key(k, v))).collect();
+    keys.dedup();
+    let lists: Vec<_> = keys.iter().map(|&(k, v)| Recipe::list(k, v, seed)).collect();
+    let mut stones = on_all_cores(&lists.iter().flatten().collect::<Vec<_>>(), |r| Recipe::cook(r)).into_iter();
+    let pools: Vec<Pool> = lists.iter().map(|l| stones.by_ref().take(l.len()).collect()).collect();
+    on_all_cores(&heaps, |&(kind, v)| {
+        let at = keys.iter().position(|k| *k == (kind, Recipe::key(kind, v))).expect("Vorrat");
+        assemble(&pools[at], kind, v, seed)
+    })
 }
 
 pub fn aggregate_index(kind: AggregateKind, variant: usize) -> usize {
@@ -540,5 +783,23 @@ mod tests {
         let head = mean(w.iter().filter(|w| w.x < -0.2).map(|w| w.size));
         let tail = mean(w.iter().filter(|w| w.x > 0.2).map(|w| w.size));
         assert!(head > 1.3 * tail, "Kopf {head}, Ende {tail}");
+    }
+
+    #[test]
+    fn shingle_dips_seaward_and_is_sorted() {
+        let w = list(AggregateKind::ShingleBeach);
+        assert!(w.iter().all(|w| (w.turn * Vec3::Y).x > 0.1), "Scheiben müssen seewärts einfallen");
+        let berm = mean(w.iter().filter(|w| w.x < -0.12).map(|w| w.size));
+        let sea = mean(w.iter().filter(|w| w.x > 0.12).map(|w| w.size));
+        assert!(berm > 1.5 * sea, "Wall {berm}, Wasser {sea}");
+    }
+
+    #[test]
+    fn tongue_front_is_coarse() {
+        let w = list(AggregateKind::FanTongue);
+        let stones = || w.iter().filter(|w| w.size < 0.9);
+        let front = mean(stones().filter(|w| w.x > 0.30).map(|w| w.size));
+        let core = mean(stones().filter(|w| w.x < 0.1 && w.z.abs() < 0.10).map(|w| w.size));
+        assert!(front > 1.6 * core, "Stirn {front}, Kern {core}");
     }
 }

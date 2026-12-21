@@ -7,7 +7,7 @@
 //! Eine gemeinsame Hülle rundet den Körper als Ganzes (Transport).
 
 use crate::Surface;
-use crate::rng::{noise, scallop, smooth};
+use crate::rng::{chance, noise, scallop, smooth};
 use glam::Vec3;
 
 #[derive(Clone, Copy, Debug)]
@@ -15,15 +15,58 @@ pub(crate) struct Plane {
     pub n: Vec3,
     pub h: f32,
     pub face: Surface,
+    pub tread: Option<Tread>,
+}
+
+/// Gestufter Bruch: die Fläche springt entlang zweier Klüfte in Feldern
+/// zurück. Nimmt nur Material weg.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Tread {
+    /// Richtungen der Stufen in der Fläche, Länge = Felder je Einheit.
+    pub u: Vec3,
+    pub v: Vec3,
+    pub depth: f32,
+    pub seed: u32,
+}
+
+impl Tread {
+    fn at(&self, p: Vec3) -> f32 {
+        // Stufenflanken nehmen das letzte Viertel eines Felds ein.
+        let split = |x: f32| (x.floor(), smooth(0.76, 1.0, x - x.floor()));
+        let ((i, fu), (j, fv)) = (split(p.dot(self.u) + 0.37), split(p.dot(self.v) + 0.61));
+        let drop = |i: f32, j: f32| {
+            let h = chance(i as i32, j as i32, self.seed);
+            // Meist bleibt die Fläche stehen, selten bricht sie tief aus.
+            if h < 0.40 { 0.0 } else { (h - 0.25) / 0.75 }
+        };
+        let row = |j: f32| drop(i, j) + (drop(i + 1.0, j) - drop(i, j)) * fu;
+        self.depth * (row(j) + (row(j + 1.0) - row(j)) * fv)
+    }
 }
 
 impl Plane {
     pub fn new(n: Vec3, h: f32, face: Surface) -> Self {
-        Plane { n: n.normalize(), h, face }
+        Plane { n: n.normalize(), h, face, tread: None }
     }
 
+    /// Stufen auf der Fläche; sie laufen längs der anderen Kluft `along`.
+    pub fn stepped(mut self, along: Vec3, fields: [f32; 2], depth: f32, seed: u32) -> Self {
+        let u = (along - self.n * along.dot(self.n)).normalize_or(self.n.any_orthonormal_vector());
+        self.tread = Some(Tread { u: u * fields[0], v: self.n.cross(u) * fields[1], depth, seed });
+        self
+    }
+
+    /// Abstand zur Ebene ohne Stufen.
     pub fn at(&self, p: Vec3) -> f32 {
         self.n.dot(p) - self.h
+    }
+
+    fn worn(&self, p: Vec3) -> f32 {
+        let d = self.at(p);
+        match &self.tread {
+            Some(t) if d.abs() < 0.2 => d + t.at(p),
+            _ => d,
+        }
     }
 }
 
@@ -34,31 +77,42 @@ pub(crate) struct Cell {
     /// Treppen: der Keil, der über BEIDEN Ebenen liegt, ist herausgebrochen.
     pub steps: Vec<[Plane; 2]>,
     /// Halbachsen eines Ellipsoids, das die Zelle zusätzlich begrenzt (Geröll).
-    pub egg: Option<Vec3>,
+    pub egg: Option<(Vec3, Surface)>,
     /// Rundung der Kanten (Längeneinheiten).
     pub rho: f32,
-    /// Lage entlang der Schichtnormalen Y; außerhalb wird die Zelle übersprungen.
+    /// Schichtfugen unter und über der Zelle; sie bekommen Gitterreihen.
     pub lo: f32,
     pub hi: f32,
+    /// Umschließender Quader des Polyeders, setzt [`Body::new`].
+    room: (Vec3, Vec3),
     pub tone: Vec3,
 }
 
 impl Cell {
     pub fn new(planes: Vec<Plane>, rho: f32) -> Self {
-        Cell { planes, steps: vec![], egg: None, rho, lo: f32::NEG_INFINITY, hi: f32::INFINITY, tone: Vec3::ONE }
+        Cell {
+            planes,
+            steps: vec![],
+            egg: None,
+            rho,
+            lo: f32::NEG_INFINITY,
+            hi: f32::INFINITY,
+            room: (Vec3::MIN, Vec3::MAX),
+            tone: Vec3::ONE,
+        }
     }
 
     fn values(&self, p: Vec3) -> impl Iterator<Item = (f32, Surface)> + '_ {
         let steps = self.steps.iter().map(move |[a, b]| {
-            let (u, v) = (a.at(p), b.at(p));
+            let (u, v) = (a.worn(p), b.worn(p));
             if u < v { (u, a.face) } else { (v, b.face) }
         });
         // Ellipsoid, näherungsweise in Längeneinheiten.
-        let egg = self.egg.map(|r| {
+        let egg = self.egg.map(|(r, face)| {
             let (k, g) = ((p / r).length(), (p / (r * r)).length());
-            (if g > 1e-6 { k * (k - 1.0) / g } else { -r.min_element() }, Surface::Weathered)
+            (if g > 1e-6 { k * (k - 1.0) / g } else { -r.min_element() }, face)
         });
-        self.planes.iter().map(move |q| (q.at(p), q.face)).chain(steps).chain(egg)
+        self.planes.iter().map(move |q| (q.worn(p), q.face)).chain(steps).chain(egg)
     }
 
     /// Kreisrunde Kanten: Abstand zum um ρ geschrumpften Körper minus ρ. Für
@@ -120,6 +174,25 @@ pub(crate) struct Rills {
     pub wobble: f32,
 }
 
+/// Brandungs-Hohlkehle: waagerechte Kerbe ringsum, darunter runder Fuß.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Notch {
+    pub y: f32,
+    pub half: f32,
+    pub depth: f32,
+    /// Zuschlag auf die Kantenrundung unter der Kerbe (Vielfaches).
+    pub foot: f32,
+}
+
+/// Seitlicher Verlauf der Bänke über Z (Streichen): Auskeilen und Versatz.
+#[derive(Clone, Debug)]
+pub(crate) struct Strike {
+    /// Dicke am Ende bei +Z, bezogen auf 1 bei −Z.
+    pub thin: f32,
+    /// Klüfte quer zum Streichen: Lage und Sprunghöhe dahinter.
+    pub faults: Vec<[f32; 2]>,
+}
+
 #[derive(Clone, Debug)]
 pub(crate) struct Body {
     pub cells: Vec<Cell>,
@@ -134,7 +207,11 @@ pub(crate) struct Body {
     pub facets: (f32, f32),
     /// Abgeplatzte Schale (Desquamation): Dicke, 0 = keine.
     pub shell: f32,
+    /// Lösungsnäpfe auf den oberen Flächen: Tiefe, Frequenz, ab dieser Höhe.
+    pub pits: [f32; 3],
     pub rills: Option<Rills>,
+    pub notch: Option<Notch>,
+    pub strike: Option<Strike>,
     /// Welligkeit der Schichtflächen: Verschiebung von Y über (x, z).
     pub wave: (f32, f32),
     /// Krümmung der Längsachse (Treibholz).
@@ -152,7 +229,12 @@ pub(crate) struct Sample {
 const NEAR: f32 = 0.09;
 
 impl Body {
-    pub fn new(cells: Vec<Cell>, rounding: f32, seed: u32) -> Self {
+    pub fn new(mut cells: Vec<Cell>, rounding: f32, seed: u32) -> Self {
+        for c in &mut cells {
+            c.room = c.corners().into_iter().fold((Vec3::MAX, Vec3::MIN), |a, p| (a.0.min(p), a.1.max(p)));
+        }
+        cells.retain(|c| c.room.0.x <= c.room.1.x);
+        assert!(!cells.is_empty(), "leerer Körper");
         Body {
             cells,
             envelope: None,
@@ -161,7 +243,10 @@ impl Body {
             relief: [(0.0, 1.0); 2],
             facets: (0.0, 1.0),
             shell: 0.0,
+            pits: [0.0, 1.0, 0.0],
             rills: None,
+            notch: None,
+            strike: None,
             wave: (0.0, 1.0),
             bend: 0.0,
             rounding,
@@ -172,29 +257,38 @@ impl Body {
     fn lift(&self, x: f32, z: f32) -> f32 {
         let (a, f) = self.wave;
         let wave = if a > 0.0 { a * noise(Vec3::new(x * f, 7.7, z * f * 0.6), self.seed ^ 0x51) } else { 0.0 };
-        wave + self.bend * (4.0 * x * x - 0.5)
+        let throw: f32 =
+            self.strike.iter().flat_map(|s| &s.faults).map(|f| f[1] * smooth(-0.012, 0.012, z - f[0])).sum();
+        wave + throw + self.bend * (4.0 * x * x - 0.5)
+    }
+
+    /// Dicke der Bänke an dieser Stelle des Streichens.
+    fn swell(&self, z: f32) -> f32 {
+        self.strike.as_ref().map_or(1.0, |s| 1.0 + (s.thin - 1.0) * smooth(-0.5, 0.6, z))
     }
 
     /// Ort → ungewellte Schichtkoordinaten.
     fn unwarp(&self, p: Vec3) -> Vec3 {
-        Vec3::new(p.x, p.y - self.lift(p.x, p.z), p.z)
+        Vec3::new(p.x, (p.y - self.lift(p.x, p.z)) / self.swell(p.z), p.z)
     }
 
     /// Umkehrung von [`Self::unwarp`]: damit liegen die Gitterreihen des
     /// Mesh-Schritts genau auf den gewellten Schichtfugen.
     pub fn warp(&self, q: Vec3) -> Vec3 {
-        Vec3::new(q.x, q.y + self.lift(q.x, q.z), q.z)
+        Vec3::new(q.x, q.y * self.swell(q.z) + self.lift(q.x, q.z), q.z)
     }
 
     /// Kanten verwittern ungleichmäßig.
     fn wear(&self, q: Vec3) -> f32 {
-        1.0 + 0.55 * noise(q * 2.7, self.seed)
+        let foot = self.notch.map_or(0.0, |n| n.foot * (1.0 - smooth(-n.half, 0.6 * n.half, q.y - n.y)));
+        1.0 + 0.55 * noise(q * 2.7, self.seed) + foot
     }
 
     fn cells_at(&self, q: Vec3, wear: f32) -> (f32, usize) {
         let mut best = (f32::INFINITY, 0);
         for (i, c) in self.cells.iter().enumerate() {
-            if (c.lo - q.y).max(q.y - c.hi) < best.0 {
+            // Außerhalb des Quaders ist die Zelle mindestens so weit weg.
+            if (c.room.0 - q).max(q - c.room.1).max_element() < best.0 {
                 let d = c.distance(q, wear);
                 if d < best.0 {
                     best = (d, i);
@@ -214,6 +308,14 @@ impl Body {
         for (c, r) in &self.scoops {
             d = d.max(r - q.distance(*c));
         }
+        if let Some(n) = self.notch {
+            // Seewärts (+X) tiefer als im Schutz des Blocks.
+            let sea = 0.12 + 0.88 * smooth(-0.30, 0.42, q.x + 0.15 * noise(q * 2.0, self.seed ^ 0x44));
+            let u = (q.y - n.y) / n.half;
+            d += n.depth * sea * (1.0 - u * u).max(0.0).powf(0.75);
+        }
+        // Gestauchte Bänke: Abstände wieder in Raumeinheiten.
+        d *= self.swell(q.z);
         if d.abs() < NEAR {
             d += self.relief_at(q) * (1.0 - smooth(0.6 * NEAR, NEAR, d.abs()));
         }
@@ -235,7 +337,15 @@ impl Body {
             d += depth * (0.5 - f).max(-0.4);
         }
         if self.shell > 0.0 {
-            d += self.shell * smooth(0.0, 0.14, noise(q * 2.1, self.seed ^ 0x99));
+            // Zwei Schalen mit deutlichem Rand, die innere kleiner.
+            let peel = noise(q * 1.6, self.seed ^ 0x99);
+            d += self.shell * (smooth(-0.05, 0.03, peel) + smooth(0.30, 0.38, peel));
+        }
+        let [deep, freq, from] = self.pits;
+        if deep > 0.0 && q.y > from {
+            // Senkrechte Säulen statt Kugeln: oben Näpfe, am Rand Rinnen.
+            let f = scallop(Vec3::new(q.x * freq, 0.5, q.z * freq), self.seed ^ 0xaa);
+            d += deep * (1.0 - smooth(0.02, 0.13, f)) * smooth(0.0, 0.08, q.y - from);
         }
         if let Some(r) = &self.rills {
             let reach = 1.0 - smooth(0.6 * r.reach, r.reach, r.plane.at(q).abs());
@@ -274,7 +384,7 @@ impl Body {
         let cell = &self.cells[i];
         let (mut face, share) = cell.face(q, wear);
         // Runde Kante: dort ist nichts mehr Bruchfläche.
-        if share < 0.75 && self.rounding > 0.12 && face != Surface::Wood {
+        if share < 0.75 && self.rounding > 0.12 && !matches!(face, Surface::Wood | Surface::Soil) {
             face = Surface::Weathered;
         }
         if let Some(e) = &self.envelope {
@@ -289,7 +399,7 @@ impl Body {
                 (d, face) = (o, if self.rounding < 0.45 { Surface::Fresh } else { Surface::Weathered });
             }
         }
-        if self.ground.is_some_and(|g| g.at(p) > d - 1e-3) {
+        if face != Surface::Soil && self.ground.is_some_and(|g| g.at(p) > d - 1e-3) {
             face = Surface::Underside;
         }
         Sample { face, tone: cell.tone }
@@ -305,10 +415,6 @@ impl Body {
 
     /// Umschließender Quader in ungewellten Koordinaten.
     pub fn bounds(&self) -> (Vec3, Vec3) {
-        let corners: Vec<Vec3> = self.cells.iter().flat_map(Cell::corners).collect();
-        assert!(!corners.is_empty(), "leerer Körper");
-        let lo = corners.iter().copied().fold(Vec3::splat(f32::MAX), Vec3::min);
-        let hi = corners.iter().copied().fold(Vec3::splat(f32::MIN), Vec3::max);
-        (lo, hi)
+        self.cells.iter().fold((Vec3::MAX, Vec3::MIN), |a, c| (a.0.min(c.room.0), a.1.max(c.room.1)))
     }
 }

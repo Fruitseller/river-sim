@@ -94,12 +94,12 @@ impl GroundKind {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub struct GroundPlant {
+pub struct GroundPlant<M = Mesh> {
     pub kind: GroundKind,
     pub variant: usize,
     pub seed: u64,
     /// [`GROUND_LODS`] Stufen, fein nach grob.
-    pub lods: Vec<Mesh>,
+    pub lods: Vec<M>,
     /// Umschließt beide Stufen in Ruhelage.
     pub bounds: Sphere,
     /// Mittlere sichtbare Albedo.

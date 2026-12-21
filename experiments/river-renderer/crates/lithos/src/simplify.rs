@@ -6,6 +6,7 @@
 //! ist EIN Lauf, der an den Budgets anhält: jede Stufe ist die Vergröberung
 //! der vorigen.
 
+use crate::solid::Solid;
 use glam::{DMat3, DVec3, Vec3};
 use std::cmp::Ordering;
 use std::collections::BinaryHeap;
@@ -182,7 +183,7 @@ impl Simplifier {
     }
 
     /// Bleibt das Netz eine geschlossene Fläche ohne umgeklappte Dreiecke?
-    fn allowed(&mut self, [a, b]: [u32; 2], to: DVec3, strict: bool) -> bool {
+    fn allowed(&mut self, [a, b]: [u32; 2], to: DVec3, strict: bool, gap: f32, solid: &Solid) -> bool {
         let [mut na, mut nb] = std::mem::take(&mut self.rings);
         self.neighbours(a, &mut na);
         self.neighbours(b, &mut nb);
@@ -227,7 +228,18 @@ impl Simplifier {
                 }
             }
         }
-        true
+        // Zuletzt die teure Frage ans Feld: große neue Dreiecke dürfen es
+        // nicht überspannen, sonst verschwinden ganze Bänke.
+        [a, b].into_iter().all(|v| {
+            self.around[v as usize].iter().filter_map(|&t| self.tris[t as usize]).all(|t| {
+                if t.contains(&a) && t.contains(&b) {
+                    return true;
+                }
+                let p = t.map(|i| if i == v { to } else { self.points[i as usize] }.as_vec3());
+                let long = p[0].distance(p[1]).max(p[1].distance(p[2])).max(p[2].distance(p[0]));
+                long < 0.12 || solid.distance((p[0] + p[1] + p[2]) / 3.0).abs() < gap
+            })
+        })
     }
 
     fn collapse(&mut self, [a, b]: [u32; 2], to: DVec3) {
@@ -260,8 +272,9 @@ impl Simplifier {
     }
 
     /// Vergröbert bis höchstens `target` Dreiecke, soweit es geht.
-    pub fn reduce(&mut self, target: usize) {
-        for strict in [true, true, false, false] {
+    pub fn reduce(&mut self, target: usize, solid: &Solid) {
+        // Erst streng, dann mit immer größerer Abweichung vom Feld.
+        for (strict, gap) in [(true, 0.02), (true, 0.04), (false, 0.04), (false, 0.07), (false, 0.11)] {
             let mut stuck = vec![];
             while self.count > target {
                 let Some(m) = self.heap.pop() else { break };
@@ -269,7 +282,7 @@ impl Simplifier {
                     continue;
                 }
                 let to = self.target(m.edge).0;
-                if self.allowed(m.edge, to, strict) {
+                if self.allowed(m.edge, to, strict, gap, solid) {
                     self.collapse(m.edge, to);
                 } else {
                     stuck.push(m);

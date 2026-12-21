@@ -83,6 +83,14 @@ pub(crate) fn noise(p: Vec3, seed: u32) -> f32 {
     lerp(lerp(row(0, 0), row(1, 0), f.y), lerp(row(0, 1), row(1, 1), f.y), f.z)
 }
 
+/// Fester Zufallswert je Feld, 0 … 1.
+pub(crate) fn chance(i: i32, j: i32, seed: u32) -> f32 {
+    let h = (i as u32).wrapping_mul(0x9e37_79b1) ^ (j as u32).wrapping_mul(0x85eb_ca77) ^ seed;
+    let h = (h ^ (h >> 15)).wrapping_mul(0x2c1b_3c6d);
+    let h = (h ^ (h >> 12)).wrapping_mul(0x297a_2d39);
+    ((h ^ (h >> 15)) >> 8) as f32 / (1u32 << 24) as f32
+}
+
 /// Quadrierter Abstand zum nächsten Streupunkt (Worley), Zellgröße 1. Als
 /// Vertiefung gelesen: muschelige Dellen, die sich in scharfen Graten treffen.
 pub(crate) fn scallop(p: Vec3, seed: u32) -> f32 {

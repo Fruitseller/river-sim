@@ -24,6 +24,9 @@ pub fn generate_ground(kind: GroundKind, variant: usize, seed: u64) -> GroundPla
 pub fn ground_library(seed: u64) -> Vec<GroundPlant>;     // 14 Arten × 4 Varianten, je 2 LODs
 pub fn ground_index(kind: GroundKind, variant: usize) -> usize;
 pub fn pack(mesh: &Mesh) -> PackedMesh;                   // 20 Byte je Vertex, 16-Bit-Indizes
+
+pub fn library_cached(seed: u64, cache_dir: impl AsRef<Path>) -> Library;
+pub struct Library { trees: Vec<Tree<PackedMesh>>, ground: Vec<GroundPlant<PackedMesh>> }
 ```
 
 `age` läuft von 0 (Sämling) bis 1 (überständig). Gleiche Eingabe ergibt
@@ -33,6 +36,15 @@ Sinus und Potenz kommen aus der System-libm.
 `library` nimmt die Alter 0,05 / 0,35 / 0,72 / 1,0. Auf dem 4-Kern-Linux-Host
 braucht sie rund 2 s (release) und liefert 156 Bäume mit 83 MB, gepackt 33 MB.
 `ground_library` braucht dort rund 0,5 s.
+
+**Schneller Start.** `library_cached` liest beide Bibliotheken fertig gepackt aus
+`cache_dir/flora-<seed>.bin` (33,6 MB). Fehlt die Datei, ist sie beschädigt oder stammt
+sie aus anderen Quellen, wird still neu gerechnet und atomar ersetzt. Gemessen auf dem
+4-Kern-Linux-Host (release): kalt 2,3 s, warm 40 bis 63 ms (Datei im Cache des
+Betriebssystems). Der Schlüssel ist ein Hash über alle Quelltexte des Crates
+(`build.rs`), Plattform und `seed`. `Tree` und `GroundPlant` sind dafür generisch über
+das Mesh-Format; `Tree` allein bleibt `Tree<Mesh>`. `store.rs` und `build.rs` stehen
+wortgleich auch in `lithos`.
 
 ## Vertex (52 Byte, 13 × `f32`)
 
