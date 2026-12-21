@@ -86,6 +86,39 @@ Pixelabweichung 1,4/255, nur ferne Grate etwas gröber.
 - SimCore-Pflichtsuite grün (746 Tests, 0 Fehler); Godot-Vertragstests
   headless und mit Fenster (amplify, sun_bake, canopy) grün.
 
+## Phase 2: drei Entwürfe im selben Build (Stand 2026-12-21)
+
+`RS_LOOK=golden|alpin|kueste` (`game/scripts/LookPreset.gd`), einzelne
+Stellwerte für Versuche über `RS_LOOK_SET='{"schlüssel": wert}'`.
+
+- `golden` „Goldenes Flusstal“: Entwurf 1.
+- `alpin` „Hochalpines Relief“ (Branch `t3/alpine-relief-look`): Felsbänder
+  ab mittlerer Neigung, schärfere Grate, Schuttkegel aus stärkerer
+  thermischer Erosion in der Verfeinerung, Schnee unter der Sim-Schneegrenze
+  in Rinnen, Wolkenmeer in den Gebirgstälern, kühles hohes Licht.
+- `kueste` „Bewaldetes Küstengebirge“ (Branch `t3/kueste-landschaftsentwurf`):
+  Hangwald bis an die Grate außerhalb der Waldmaske, Lawinenbahnen,
+  geschlossenes immergrünes Dach, Küstennebelbank mit Körper
+  (`coast_fog.gdshader`), weiches Licht.
+
+Kontaktbogen 4×3 (S | golden | alpin | kueste × diorama, tal, nah):
+`LOOK_LABELS=… python3 scripts/look/raster.py <aus.jpg> .tools/look/S
+.tools/look/p2-golden .tools/look/p2-alpin .tools/look/p2-kueste`, Aufnahmen
+je Entwurf `RS_LOOK=<name> scripts/look/shots.sh <ordner>` auf `29f91ff2`.
+
+Blinder Bewerter paarweise (je Ansicht 10 Läufe, A zuerst genannt):
+
+| A – B | diorama | tal | nah | gesamt |
+| --- | --- | --- | --- | --- |
+| golden – alpin | 9:1 | 8:2 | 8:1 | 25:4 |
+| golden – kueste | 6:4 | 9:1 | 10:0 | 25:5 |
+| alpin – kueste | 4:6 | 7:3 | 9:1 | 20:10 |
+
+Rangfolge golden > alpin > kueste. Gegen alpin nennt der Bewerter
+„kreidig weiß-grau überzogene“ Flanken, für kueste in der Totale die
+geschlossenen Waldflächen mit Lichtungen (golden dort: „verstreute
+Einzelbäume auf gelbgrünem Grund“).
+
 ## Offene Punkte
 
 - Werte der Fluss- und Waldsäule stehen noch als Shader-Konstanten, nicht im
