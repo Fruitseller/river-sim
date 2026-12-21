@@ -256,8 +256,12 @@ static func sun_elevation_deg() -> float:
 	return _look("sun_elevation", SUN_ELEVATION_DEG)
 
 ## Einheitsvektor ZUR Sonne.
+## Sonnenrichtung in Grad (Entwurf oder SUN_AZIMUTH_DEG).
+static func sun_azimuth_deg() -> float:
+	return _look("sun_azimuth", SUN_AZIMUTH_DEG)
+
 static func sun_direction() -> Vector3:
-	var az := deg_to_rad(SUN_AZIMUTH_DEG)
+	var az := deg_to_rad(sun_azimuth_deg())
 	var el := deg_to_rad(sun_elevation_deg())
 	return Vector3(cos(el) * sin(az), sin(el), cos(el) * cos(az))
 
