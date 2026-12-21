@@ -37,6 +37,9 @@ const float SCAN_SAND = 4.0;         // Sand
 const float SCAN_MOSSY_ROCK = 5.0;   // bewachsene Felsplatten (aerial_rocks_02, 50 m)
 const float SCAN_HILLSIDE = 6.0;     // rauer Grashang mit Felsköpfen (aerial_rocks_04, 80 m)
 const float SCAN_MEADOW = 7.0;       // Wiese mit Steinen (aerial_grass_rock, 15 m)
+// Fels und Wände (#341): Felswand im echten Maßstab und Altschnee aus der Luft.
+const float SCAN_CLIFF = 8.0;        // Kalkwand mit Klüften und Rissen (marble_cliff_05, 20 m)
+const float SCAN_SNOW_FIELD = 9.0;   // Altschnee, Schutt sticht durch (snow_field_aerial, 80 m)
 // Mittlere lineare Helligkeit, auf die der Packer jede Albedo normiert hat:
 // Albedo / SCAN_ALBEDO_MEAN ist damit Detail um 1, die Grundfarbe bleibt beim
 // Shader (Fels dunkelgrau wie seit #174 D). Kein freier Geschmackswert: die
@@ -53,6 +56,12 @@ const float SCAN_ROCK_DETAIL_TILE = 0.28;
 const float SCAN_SCREE_TILE = 0.55;
 const float SCAN_GRAVEL_TILE = 0.30;
 const float SCAN_SAND_TILE = 0.45;
+// Fels und Wände (#341): die Wand-Ebene nahe ihrem echten Maßstab (20 m) und
+// ein zweiter, größerer Maßstab derselben Ebene gegen Kacheln; der Altschnee
+// in seinem (80 m).
+const float SCAN_CLIFF_TILE = 0.95;
+const float SCAN_CLIFF_DETAIL_TILE = 0.23;
+const float SCAN_SNOW_FIELD_TILE = 0.8;
 // Stärke der Scan-Normalen (Tangentenneigung je Einheit).
 const float SCAN_ROCK_NORMAL = 2.2;
 const float SCAN_GROUND_NORMAL = 0.7;

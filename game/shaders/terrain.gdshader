@@ -770,7 +770,7 @@ vec3 rock_wall(vec2 wp, float h, float px, float wall, inout vec3 bump, inout fl
 	// (an der Wand also senkrecht), Länge je Block.
 	float sn = geo_noise(wp * 26.0 + vec2(bed * 1.7, 0.0)) * 0.65 + geo_noise(wp * 71.0) * 0.35;
 	float streak_len = 0.25 + 0.7 * fract(blk.y * 7.3);
-	float streak = smoothstep(0.52, 0.78, sn) * smoothstep(1.0 - streak_len, 1.0, f)
+	float streak = smoothstep(0.6, 0.85, sn) * smoothstep(1.0 - streak_len, 1.0, f)
 	             * (1.0 - smoothstep(0.03, 0.09, px)) * wall * (0.4 + 0.6 * hard);
 	tone *= 1.0 - 0.42 * streak;
 	tone *= 1.0 - 0.55 * max(seam, joint);
@@ -784,6 +784,21 @@ vec3 rock_wall(vec2 wp, float h, float px, float wall, inout vec3 bump, inout fl
 	vec2 kip = vec2(geo_hash(vec2(blk.y * 91.0, bed)), geo_hash(vec2(bed, blk.y * 53.0))) - 0.5;
 	bump += vec3(kip.x, 0.0, kip.y) * 0.55 * blk_detail - vec3(0.0, seam * 0.9, 0.0);
 	hgt = mix(hgt, 0.0, max(seam, joint) * 0.8);
+	// Feine Klüftung auf allem Fels, auch auf Platten und Rücken: facettierte
+	// Blöcke mit eigener Kippung und Risse dazwischen. Ohne sie blieb Fels
+	// unter der Texelweite der Verfeinerung (≈ 4 m) eine glatte Masse.
+	float fj = px / GEO_FINE_JOINT;
+	float fine_detail = 1.0 - smoothstep(0.06, 0.25, fj);
+	if (fine_detail > 0.0) {
+		vec4 fb = geo_blocks(wp, GEO_FINE_JOINT, bed + 101.0);
+		float crack = (1.0 - smoothstep(0.01, 0.04 + fj, fb.x))
+		            * smoothstep(0.35, 0.6, geo_noise(wp * 31.0 + vec2(bed, 7.0)));
+		vec2 fk = vec2(geo_hash(vec2(fb.y * 37.0, 3.0)), geo_hash(vec2(5.0, fb.y * 59.0))) - 0.5;
+		// Kippung als Rundung zur Blockmitte (Kissen) plus Zufall.
+		bump += (vec3(fk.x, 0.0, fk.y) * 0.45 + vec3(fb.z, 0.0, fb.w) * 0.35) * fine_detail;
+		tone *= mix(1.0, (0.9 + 0.2 * fb.y) * (1.0 - 0.5 * crack), fine_detail);
+		hgt = mix(hgt, 0.0, crack * 0.7 * fine_detail);
+	}
 	return tone;
 }
 
@@ -1170,16 +1185,28 @@ void fragment() {
 		float rock_rough = 0.68;
 		float rock_h = 0.5;
 		vec3 sw = scan_weights(n_ws);
+		// Gesteinsbild (#341) getrennt gehalten: der bewachsene Fels unter der
+		// Vegetationsgrenze (Landschaftsmaterial) trägt dieselben Klüfte.
+		vec3 rock_struct = vec3(1.0);
+		vec3 struct_bump = vec3(0.0);
 		// Mit Schnee auch darunter: seine Kante folgt dem Felsrelief.
 		if (material_enabled && (rock_cell > 0.01 || (rock_v2 && cold > 0.01))) {
-			ScanSample big = scan_triplanar(SCAN_ROCK_BEDDED, material_pos, sw, dpdx, dpdy, SCAN_ROCK_TILE);
+			// #341: Wand-Scan im echten Maßstab statt Nahaufnahmen, die auf
+			// 30 bis 160 m gestreckt als Knete lasen.
+			ScanSample big = rock_v2
+			               ? scan_triplanar(SCAN_CLIFF, material_pos, sw, dpdx, dpdy, SCAN_CLIFF_TILE)
+			               : scan_triplanar(SCAN_ROCK_BEDDED, material_pos, sw, dpdx, dpdy, SCAN_ROCK_TILE);
 			rock_scan = big.albedo;
 			rock_bump = big.bump;
 			rock_rough = big.rough;
 			rock_h = big.height;
-			float detail_w = (1.0 - smoothstep(0.004, 0.012, px_mat)) * (0.55 - 0.25 * lith);
+			float detail_w = rock_v2 ? (1.0 - smoothstep(0.010, 0.03, px_mat)) * 0.8
+			                         : (1.0 - smoothstep(0.004, 0.012, px_mat)) * (0.55 - 0.25 * lith);
 			if (detail_w > 0.02) {
-				ScanSample fine = scan_triplanar(SCAN_ROCK_JOINTED, material_pos, sw, dpdx, dpdy, SCAN_ROCK_DETAIL_TILE);
+				ScanSample fine = rock_v2
+				                ? scan_triplanar(SCAN_CLIFF, material_pos + vec3(37.1, 11.3, 23.7), sw, dpdx, dpdy,
+				                                 SCAN_CLIFF_DETAIL_TILE)
+				                : scan_triplanar(SCAN_ROCK_JOINTED, material_pos, sw, dpdx, dpdy, SCAN_ROCK_DETAIL_TILE);
 				rock_scan *= mix(vec3(1.0), fine.albedo, detail_w);
 				rock_bump += fine.bump * detail_w;
 				rock_h = mix(rock_h, fine.height, detail_w * 0.5);
@@ -1188,7 +1215,9 @@ void fragment() {
 			float wall = 1.0 - sw.y;
 			if (rock_v2) {
 				rock_bump *= SCAN_ROCK_NORMAL;
-				rock_scan *= rock_wall(wp, material_pos.y, px_mat, smoothstep(0.1, 0.6, wall), rock_bump, rock_h);
+				rock_struct = rock_wall(wp, material_pos.y, px_mat, smoothstep(0.1, 0.6, wall), struct_bump, rock_h);
+				rock_scan *= rock_struct;
+				rock_bump += struct_bump;
 			} else {
 				float bed_joint;
 				float strata = scan_strata(material_pos, lith, px_mat, bed_joint) * wall;
@@ -1236,6 +1265,7 @@ void fragment() {
 		// deckt er anteilig alles andere. Eis bleibt in seiner Menge.
 		vec3 snow_bump = vec3(0.0);
 		float snow_edge = 0.0;
+		vec3 snow_tex = vec3(1.0);
 		if (rock_v2 && material_enabled && cold > 0.01) {
 			float ice_abs = cold * ice_share;
 			float snow_abs = cold - ice_abs;
@@ -1248,10 +1278,20 @@ void fragment() {
 			// Mittlere Skala, die auch in der Totalen bleibt: dort ist das Korn
 			// schon ausgeblendet, die Kante wäre sonst wieder ein weicher Saum.
 			float mid = geo_noise(wp * 2.7 + vec2(11.0, 3.0)) * 0.6 + geo_noise(wp * 6.1) * 0.4;
+			// Altschnee aus der Luft (Scan, 80 m): wo er hell ist, liegt Schnee,
+			// wo Schutt durchsticht, nicht. Die Kante bekommt so die Muster
+			// echter Schneeflecken statt eines Rauschsaums.
+			ScanSample sf = scan_top_rot(SCAN_SNOW_FIELD, wp, dpdx, dpdy, SCAN_SNOW_FIELD_TILE, 0.7, vec2(0.21, 0.63));
+			float sf_l = dot(sf.albedo, vec3(0.2126, 0.7152, 0.0722));
+			snow_tex = sf.albedo;
 			// Grate und Rippen bläst der Wind frei (konvex), Rinnen sammeln.
-			float hold = snow_abs * 1.15 - (rock_h - 0.5) * 0.9 - smoothstep(0.2, 0.5, steep_px) * 1.2
+			// Rinnen sammeln nur, solange sie nicht selbst Wand sind: in den
+			// Runsen einer Steilwand hing der Schnee sonst wie Glasur herab.
+			float steep_s = smoothstep(0.18, 0.45, steep_px);
+			float hold = snow_abs * 1.0 - (rock_h - 0.5) * 0.9 - steep_s * 1.5
 			           - luv * 0.9 + (grain - 0.5) * 0.45 + (mid - 0.5) * 0.8
-			           - max(cavity, 0.0) * 1.1 - min(cavity, 0.0) * 0.6 + (breakup - 0.5) * 0.2;
+			           - max(cavity, 0.0) * 1.1 - min(cavity, 0.0) * 0.6 * (1.0 - steep_s) + (breakup - 0.5) * 0.2
+			           + (clamp(sf_l, 0.0, 2.0) - 1.0) * 0.7;
 			float aa = 0.03 + px_wp * 0.6;
 			float cover_s = smoothstep(0.42 - aa, 0.48 + aa, hold) * smoothstep(0.02, 0.12, snow_abs);
 			snow_edge = cover_s * (1.0 - smoothstep(0.48, 0.75, hold));
@@ -1270,7 +1310,7 @@ void fragment() {
 			// Windgangeln quer zum Wind und das Felsrelief gedämpft darunter.
 			vec2 wd = SNOW_WIND;
 			float rip = geo_noise(vec2(dot(wp, wd) * 24.0, dot(wp, vec2(-wd.y, wd.x)) * 5.0));
-			snow_bump = rock_bump * 0.3 + vec3(wd.x, 0.0, wd.y) * (rip - 0.5) * 0.25 * gfade;
+			snow_bump = rock_bump * 0.3 + vec3(wd.x, 0.0, wd.y) * (rip - 0.5) * 0.25 * gfade + sf.bump * 0.6;
 			snow_bump -= n_ws * dot(snow_bump, n_ws);
 		}
 
@@ -1281,9 +1321,13 @@ void fragment() {
 		vec3 ice_color = vec3(0.56, 0.70, 0.80) * mix(0.94, 1.04, tri_large);
 		// An der Kante dünner Schnee mit Felsschutt darin, grauer.
 		snow_color = mix(snow_color, snow_color * vec3(0.78, 0.79, 0.81), snow_edge * 0.8);
-		// Alter Schnee und Firn fleckig (Staub, Windpressung), nicht gleichweiß.
+		// Alter Schnee und Firn fleckig (Staub, Windpressung), nicht gleichweiß;
+		// an der Kante der Schutt aus dem Altschnee-Scan.
 		if (rock_v2) {
 			snow_color *= mix(0.86, 1.0, geo_noise(wp * 1.3 + vec2(2.0, 6.0)));
+			float sl = dot(snow_tex, vec3(0.2126, 0.7152, 0.0722));
+			snow_color *= mix(vec3(1.0), clamp(snow_tex / max(sl, 1e-3) * clamp(sl * 0.62, 0.2, 1.0), 0.0, 1.0),
+			                  0.25 + 0.75 * snow_edge);
 		}
 		vec3 cold_color = mix(snow_color, ice_color, ice_share);
 		float ice_w = cold * ice_share;
@@ -1379,8 +1423,9 @@ void fragment() {
 				mossy = mix(mossy, vec3(dot(mossy, vec3(0.2126, 0.7152, 0.0722))), 0.3) * vec3(0.85, 1.0, 0.88);
 				// Senkrechte Wände bleiben nackter Fels (die Platten zogen dort Streifen).
 				float bare = max(max(alpine, smoothstep(1.0, 2.0, world_slope)), max(look_rock, 0.0));
+				mossy *= mix(vec3(1.0), rock_struct, 0.8);
 				rock_color = mix(mossy, rock_color, bare);
-				rock_bump = mix(mr.bump * 1.8, rock_bump, bare);
+				rock_bump = mix(mr.bump * 1.8 + struct_bump, rock_bump, bare);
 				rock_bump -= n_ws * dot(rock_bump, n_ws);
 			}
 			vegetation_color = green_s * mix(vec3(0.82, 0.94, 0.82), vec3(1.0), dry);
