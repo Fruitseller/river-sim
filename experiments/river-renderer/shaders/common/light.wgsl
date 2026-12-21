@@ -381,6 +381,9 @@ fn water_mirror(n: vec3<f32>, v: vec3<f32>, slope2: f32) -> WaterMirror {
 
 // Neigungsvarianz des offenen Meers nach Cox und Munk 1954 aus dem Wind: Böen
 // ziehen als Streifen mit dem Westwind, im Lee der Insel liegt das Wasser glatter.
+// `SEA_SLOPE2_MEAN` ist ihr Mittel über freiem Wasser.
+const SEA_SLOPE2_MEAN: f32 = 0.030;
+
 fn sea_slope2(xz: vec2<f32>) -> f32 {
     let q = vec3<f32>(xz - vec2<f32>(0.5, 0.1) * frame.time.x, 0.0).xzy;
     let gust = textureSampleLevel(noise_volume, samp_wrap, q * vec3<f32>(1.0, 1.0, 2.6) / 190.0, 0.0).a

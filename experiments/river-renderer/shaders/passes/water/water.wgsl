@@ -495,13 +495,14 @@ fn fs_main(in: FullscreenOut) -> Out {
     }
 
     // Spiegelung und Glanz.
-    let nv = max(dot(n, v), 0.0);
-    let f = fresnel_water(nv);
-    var r = reflect(ray, n);
-    r = normalize(vec3<f32>(r.x, max(r.y, 0.02), r.z));
+    // Neigungsvarianz der Wellen unter einem Pixel, dazu feinste Kräuselung; auf dem
+    // Meer ziehen Böen und Lee als rauere und glattere Streifen darüber.
+    var slope2 = 0.0015 + min(w.variance, 0.2);
+    slope2 *= mix(1.0, sea_slope2(e.xz) / SEA_SLOPE2_MEAN, at_sea);
+    let wavy = water_mirror(n, v, slope2);
+    let f = wavy.fresnel;
+    let r = wavy.dir;
     if (sw_on(SW_WATER_REFLECT)) {
-        // Neigungsvarianz der Wellen unter einem Pixel, dazu feinste Kräuselung.
-        let slope2 = 0.0015 + min(w.variance, 0.2);
         var mirror = sky_radiance(r);
         if (sw_on(SW_WATER_TERRAIN_REFLECTION)) {
             // Schmale Bäche träfen nur ihre eigene Böschung: sie spiegeln das Mittel des
@@ -509,8 +510,7 @@ fn fs_main(in: FullscreenOut) -> Out {
             let wide = mix(1.0, smoothstep(0.05, 0.16, fe.w), river);
             mirror = vec3<f32>(0.0);
             if (wide > 0.0) {
-                // Die Neigung kippt den Strahl doppelt: mittlere Öffnung 2 · √(σ²/2).
-                mirror = scene_radiance(e, r, sqrt(2.0 * slope2)) * wide;
+                mirror = scene_radiance(e, r, wavy.spread) * wide;
             }
             if (wide < 1.0) {
                 mirror += terrain_sky_light(e, up) * (1.0 - wide);
