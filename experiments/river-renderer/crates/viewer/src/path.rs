@@ -126,9 +126,10 @@ impl River {
         sum / weight
     }
 
-    /// Gier, mit der die Kamera flussab blickt.
-    fn yaw(&self, s: f32, window: f32) -> f32 {
-        let d = self.at(s + 0.5 * window, window) - self.at(s - 0.5 * window, window);
+    /// Gier, mit der die Kamera flussab blickt: Richtung über eine Strecke von
+    /// `reach`, also der Zug des Tals, nicht die Tangente im Bogen.
+    fn yaw(&self, s: f32, window: f32, reach: f32) -> f32 {
+        let d = self.at(s + 0.6 * reach, window) - self.at(s - 0.4 * reach, window);
         (-d.x).atan2(-d.y)
     }
 }
@@ -235,7 +236,7 @@ fn resolve(
         dist.push(scalar(&k.dist, |o| o.dist)?.max(0.1).ln());
         pitch.push(scalar(&k.pitch, |o| o.pitch)?);
         let mut y = match &k.yaw {
-            Value::River { river: w } => need_river()?.yaw(arc_values[j], window) + w,
+            Value::River { river: w } => need_river()?.yaw(arc_values[j], window, near.dist) + w,
             v => scalar(v, |o| o.yaw)?,
         };
         let literal = matches!(k.yaw, Value::View { plus: Some(_), .. } | Value::Number(_));
@@ -246,20 +247,35 @@ fn resolve(
     }
 
     let count = (ts[ts.len() - 1] * fps as f32).round() as usize + 1;
+    // Zwischen zwei Fluss-Stützpunkten dreht sich der Blick mit dem Fluss mit.
+    let river_turn: Vec<Option<f32>> =
+        file.keys.iter().map(|k| if let Value::River { river } = k.yaw { Some(river) } else { None }).collect();
+    let mut river_yaw: Vec<f32> = Vec::with_capacity(count);
+    for f in 0..count {
+        let s = interpolate(&ts, &arc_values, f as f32 / fps as f32);
+        let mut y = river.map_or(0.0, |r| r.yaw(s, window, near.dist));
+        let last = river_yaw.last().copied().or(yaw.first().copied()).unwrap_or(0.0);
+        y -= ((y - last) / std::f32::consts::TAU).round() * std::f32::consts::TAU;
+        river_yaw.push(y);
+    }
+    let river_yaw = smooth(&river_yaw, 0.5 * fps as f32);
+
     let mut frames: Vec<Orbit> = (0..count)
         .map(|f| {
             let t = f as f32 / fps as f32;
             let on_river = river.map_or(Vec2::ZERO, |r| r.at(interpolate(&ts, &arc_values, t), window));
-            let mut target = Vec2::ZERO;
+            let (mut target, mut turn) = (Vec2::ZERO, 0.0);
             for k in 0..ts.len() {
                 let one_hot: Vec<f32> = (0..ts.len()).map(|j| (j == k) as u32 as f32).collect();
-                target += interpolate(&ts, &one_hot, t) * if arcs[k].is_some() { on_river } else { anchors[k] };
+                let w = interpolate(&ts, &one_hot, t);
+                target += w * if arcs[k].is_some() { on_river } else { anchors[k] };
+                turn += w * river_turn[k].map_or(yaw[k], |offset| river_yaw[f] + offset);
             }
             let dist = interpolate(&ts, &dist, t).exp();
             Orbit {
                 target: Vec3::new(target.x, ground.mean(target, 0.1 * dist), target.y),
                 dist,
-                yaw: interpolate(&ts, &yaw, t),
+                yaw: turn,
                 pitch: interpolate(&ts, &pitch, t),
             }
         })
@@ -454,7 +470,7 @@ mod tests {
         let points = (0..200).map(|k| Vec2::new(k as f32 * 0.5 - 50.0, (k as f32 * 0.3).sin() * 2.0)).collect();
         let river = River::new(points, Vec2::new(0.0, 3.0));
         let fahrt = resolve(&file("fluss.json"), 60, &views, Some(&river), &Ground::flat(1.0)).unwrap();
-        assert_eq!(fahrt.frames.len(), 17 * 60 + 1);
+        assert_eq!(fahrt.frames.len(), 20 * 60 + 31);
         let (first, last) = (fahrt.frames[0], fahrt.frames[fahrt.frames.len() - 1]);
         assert!(first.target.z.abs() < 2.0 && first.target.x < 0.0, "{first:?}");
         // Blick flussab (+x): die Kamera steht flussauf vom Ziel.

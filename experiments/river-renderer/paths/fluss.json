@@ -3,11 +3,11 @@
   "doc": "Abnahmefahrt (#344): tief über dem Hauptlauf der Nahsicht flussab, dann aufsteigend bis zur Übersicht.",
   "fps": 60,
   "keys": [
-    { "t": 0.0,  "target": { "river": -1.5 }, "dist": { "view": "nah", "times": 0.28 }, "yaw": { "river": 0.0 }, "pitch": 0.30 },
-    { "t": 4.0,  "target": { "river": -0.6 }, "dist": { "view": "nah", "times": 0.30 }, "yaw": { "river": 0.0 }, "pitch": 0.32 },
-    { "t": 8.0,  "target": { "river": 0.4 },  "dist": { "view": "nah", "times": 0.45 }, "yaw": { "river": 0.0 }, "pitch": 0.38 },
-    { "t": 11.0, "target": { "view": "nah" }, "dist": { "view": "nah", "times": 1.1 }, "yaw": { "view": "nah" }, "pitch": { "view": "nah" } },
-    { "t": 16.0, "target": { "view": "diorama" }, "dist": { "view": "diorama" }, "yaw": { "view": "diorama" }, "pitch": { "view": "diorama" } },
-    { "t": 17.0, "target": { "view": "diorama" }, "dist": { "view": "diorama" }, "yaw": { "view": "diorama" }, "pitch": { "view": "diorama" } }
+    { "t": 0.0,  "target": { "river": -1.5 }, "dist": { "view": "nah", "times": 0.32 }, "yaw": { "river": 0.0 }, "pitch": 0.34 },
+    { "t": 5.0,  "target": { "river": -0.9 }, "dist": { "view": "nah", "times": 0.36 }, "yaw": { "river": 0.0 }, "pitch": 0.36 },
+    { "t": 9.0,  "target": { "river": -0.3 }, "dist": { "view": "nah", "times": 0.55 }, "yaw": { "river": 0.0 }, "pitch": 0.45 },
+    { "t": 14.5, "target": { "view": "nah" }, "dist": { "view": "nah", "times": 1.2 }, "yaw": { "view": "nah" }, "pitch": { "view": "nah" } },
+    { "t": 19.5, "target": { "view": "diorama" }, "dist": { "view": "diorama" }, "yaw": { "view": "diorama" }, "pitch": { "view": "diorama" } },
+    { "t": 20.5, "target": { "view": "diorama" }, "dist": { "view": "diorama" }, "yaw": { "view": "diorama" }, "pitch": { "view": "diorama" } }
   ]
 }

@@ -18,15 +18,21 @@
 @group(3) @binding(3) var resolved: texture_storage_2d<rgba16float, write>;
 
 // Weite der Klemmung in Standardabweichungen.
-const CLIP_STATIC: f32 = 3.0;     // opake Fläche mit belegter Reprojektion
-const CLIP_REACTIVE: f32 = 1.0;   // Wasser, Himmel, reaktive Pixel
+const CLIP_LOOSE: f32 = 8.0;   // opake Fläche mit belegter Reprojektion
+const CLIP_TIGHT: f32 = 1.0;   // Zweifel am Verlauf, Wasser, reaktive Pixel
+const DOUBT: f32 = 2.0;
+const DILATE: bool = true;
 // Forward-Flächen (Wasser) sind ohne eigene Angabe halb verlässlich.
 const FORWARD_TRUST: f32 = 0.5;
 // Gedächtnis reaktiver Pixel als Anteil von `taa_frames`.
 const REACTIVE_MEMORY: f32 = 0.35;
+// Gedächtnis in Bildern bei schneller Bewegung (ab 8 Ausgabepixeln je Bild).
+const MOVING_MEMORY: f32 = 10.0;
 // Verdeckung zählt erst ab dieser Parallaxe (interne Pixel): darunter ist es
 // nur der Jitter auf dünner Geometrie.
 const PARALLAX_MIN: f32 = 0.75;
+// Schärfe des Proben-Kerns in Ausgabepixeln: exp(−KERNEL·r²).
+const KERNEL: f32 = 3.0;
 const SQUASH: f32 = 0.25;
 
 fn view_distance(depth: f32) -> f32 {
@@ -82,20 +88,33 @@ fn is_forward(pix: vec2<i32>) -> bool {
     return depth_at(pix) > textureLoad(opaque_depth, pix, 0);
 }
 
-// War `world` im Vorbild hinter etwas anderem? Alle vier Tiefen um die alte
-// Stelle müssen deutlich näher liegen, und der Verdecker muss sich gegen den
-// Punkt wirklich verschoben haben.
-fn was_hidden(world: vec3<f32>, prev_uv: vec2<f32>, motion: vec2<f32>) -> bool {
+struct Past {
+    hidden: bool,   // im Vorbild sicher verdeckt: Verlauf verwerfen
+    doubt: f32,     // Anteil der alten Tiefen, die zu etwas anderem gehören
+}
+
+// Vergleicht die vier alten Tiefen um die frühere Stelle mit dem Abstand, den
+// `world` dort hatte. Eine andere Tiefe zählt nur, wenn sich die beiden Flächen
+// gegeneinander verschoben haben (Parallaxe); sonst ist es der Jitter auf
+// dünner Geometrie, und deren Mittel ist ja gerade gesucht.
+fn look_back(world: vec3<f32>, prev_uv: vec2<f32>, motion: vec2<f32>) -> Past {
     let expected = (frame.prev_view_proj * vec4<f32>(world, 1.0)).w;
     let d = textureGather(prev_depth, samp_nearest, prev_uv);
-    let farthest = view_distance(min(min(d.x, d.y), min(d.z, d.w)));
-    if (farthest > expected * 0.98 - 0.02) {
-        return false;
-    }
     let eye = frame.camera_pos.xyz;
-    let occluder = eye + (world - eye) * (farthest / expected);
-    let parallax = (motion_between(occluder, occluder) - motion) * frame.viewport.xy;
-    return length(parallax) > PARALLAX_MIN;
+    var nearer = 0.0;
+    var doubt = 0.0;
+    for (var k = 0; k < 4; k++) {
+        let z = view_distance(d[k]);
+        if (abs(z - expected) < 0.02 * expected + 0.02) {
+            continue;
+        }
+        let other = eye + (world - eye) * (min(z, frame.camera.x) / expected);
+        let shift = length((motion_between(other, other) - motion) * frame.viewport.xy);
+        let w = smoothstep(PARALLAX_MIN, 2.0 * PARALLAX_MIN, shift);
+        doubt += 0.25 * w;
+        nearer += select(0.0, w, z < expected);
+    }
+    return Past(nearer > 3.9, doubt);
 }
 
 @compute @workgroup_size(8, 8)
@@ -124,17 +143,20 @@ fn cs_main(@builtin(global_invocation_id) id: vec3<u32>) {
             let c = to_ycocg(squash(max(raw.rgb, vec3<f32>(0.0))));
             let d = vec2<f32>(base + vec2<i32>(x, y)) + 0.5 - pos;
             let r2 = dot(d, d);
-            narrow += vec4<f32>(c, 1.0) * exp(-2.29 * r2 * ratio * ratio);
+            narrow += vec4<f32>(c, 1.0) * exp(-KERNEL * r2 * ratio * ratio);
             wide += vec4<f32>(c, 1.0) * exp(-2.29 * r2);
             m1 += c;
             m2 += c * c;
             trust = min(trust, raw.a);
             let z = depth_at(q);
-            if (z > near_depth) {
+            if (DILATE && z > near_depth) {
                 near_depth = z;
                 near_pix = q;
             }
         }
+    }
+    if (!DILATE) {
+        near_depth = depth_at(near_pix);
     }
     let mean = m1 / 9.0;
     let sigma = sqrt(max(m2 / 9.0 - mean * mean, vec3<f32>(0.0)));
@@ -149,7 +171,8 @@ fn cs_main(@builtin(global_invocation_id) id: vec3<u32>) {
     }
     let prev_uv = uv - motion;
     let inside = all(prev_uv > vec2<f32>(0.0)) && all(prev_uv < vec2<f32>(1.0));
-    if (frame.jitter.w == 0.0 || !inside || was_hidden(world, prev_uv, motion)) {
+    let past = look_back(world, prev_uv, motion);
+    if (frame.jitter.w == 0.0 || !inside || past.hidden) {
         textureStore(resolved, id.xy, vec4<f32>(unsquash(max(from_ycocg(fallback), vec3<f32>(0.0))), max(fresh, 0.25)));
         return;
     }
@@ -157,13 +180,16 @@ fn cs_main(@builtin(global_invocation_id) id: vec3<u32>) {
     let old = history_at(prev_uv);
     var h = to_ycocg(squash(old.rgb));
     if (sw(SW_TAA_CLIP) > 0.0) {
-        let extent = sigma * mix(CLIP_REACTIVE, CLIP_STATIC, trust) * sw(SW_TAA_CLIP) + 1e-4;
+        let extent = sigma * mix(CLIP_TIGHT, CLIP_LOOSE, trust * (1.0 - min(DOUBT * past.doubt, 1.0))) * sw(SW_TAA_CLIP) + 1e-4;
         let off = h - mean;
         let over = abs(off) / extent;
         h = mean + off / max(max(over.x, max(over.y, over.z)), 1.0);
     }
     // Ohne nahe Probe trägt der breite Kern, solange der Verlauf kurz ist.
-    let memory = sw(SW_TAA_FRAMES) * mix(REACTIVE_MEMORY, 1.0, trust) / (ratio * ratio);
+    // In Bewegung kostet jedes Umtasten des Verlaufs Schärfe: kürzeres Gedächtnis.
+    let speed = length(motion * out_size);
+    let frames = min(sw(SW_TAA_FRAMES), mix(sw(SW_TAA_FRAMES), MOVING_MEMORY, smoothstep(0.0, 8.0, speed)));
+    let memory = frames * mix(REACTIVE_MEMORY, 1.0, trust) / (ratio * ratio);
     let kept = min(old.a, memory);
     let young = 1.0 - smoothstep(0.5, 3.0, kept);
     let current = mix(narrow.rgb / max(narrow.a, 1e-5), fallback, young);

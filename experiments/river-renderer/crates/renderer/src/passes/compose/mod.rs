@@ -6,7 +6,7 @@ use crate::frame::{FrameCtx, ImageCompute, PassInit, post_texture, storage_entry
 use crate::switches::Switch;
 use crate::targets::HDR_FORMAT;
 
-pub const SWITCHES: &[Switch] = &[Switch { name: "sharpen", default: 0.5, doc: "Schärfung nach dem TAAU (0…1)" }];
+pub const SWITCHES: &[Switch] = &[Switch { name: "sharpen", default: 0.4, doc: "Schärfung nach dem TAAU (0…1)" }];
 
 pub struct ComposePass {
     /// Ohne TAA: nur auf Ausgabegröße ziehen.

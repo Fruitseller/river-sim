@@ -8,9 +8,9 @@
 //!
 //! - `rest`: |Bild − gezogenes Vorbild|. Enthält auch den Verlust durch das
 //!   Umtasten; die Vergleichszeile der Referenz sagt, wie viel davon unvermeidbar ist.
-//! - `flimmern` (mit `--reference N`): dasselbe auf der ABWEICHUNG vom
-//!   Referenzbild (N gemittelte Bilder je Kamera). Alles, was sich zu Recht
-//!   ändert, hebt sich auf; übrig bleibt, was der geprüfte Stand dazutut.
+//! - `flimmern` (mit `--reference N`): um wie viel sich das Bild je Pixel STÄRKER
+//!   ändert als die Referenz (N gemittelte Bilder je Kamera) an derselben Stelle.
+//!   Was sich zu Recht ändert, zählt nicht, bloße Unschärfe auch nicht.
 //! - `fehler` (mit `--reference N`): Abstand zum Referenzbild selbst (RMSE),
 //!   Schmieren und Verlust an Schärfe eingeschlossen.
 //!
@@ -135,8 +135,8 @@ fn compare(now: &Frame, before: &Frame, size: [usize; 2], map: &mut [f32]) -> [S
                         s.abs += rest as f64;
                         s.visible += (rest > VISIBLE) as u32 as f64;
                         if has_reference {
-                            let was = old - cubic(&before.reference, size, qx, qy);
-                            let flicker = (now.luma[k] - now.reference[k] - was).abs();
+                            let rightful = now.reference[k] - cubic(&before.reference, size, qx, qy);
+                            let flicker = (rest - rightful.abs()).max(0.0);
                             *m = flicker;
                             s.flicker_abs += flicker as f64;
                             s.flicker_visible += (flicker > VISIBLE) as u32 as f64;

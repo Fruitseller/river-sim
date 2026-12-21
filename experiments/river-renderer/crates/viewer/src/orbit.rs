@@ -107,7 +107,7 @@ impl Ground {
     pub fn clear(&self, o: &Orbit, gap: f32) -> bool {
         let eye = o.eye();
         (0..=32).all(|k| {
-            let t = k as f32 / 32.0 * 0.85;
+            let t = k as f32 / 32.0 * 0.95;
             let p = eye.lerp(o.target, t);
             p.y > self.at(Vec2::new(p.x, p.z)) + gap * (1.0 - t)
         })
