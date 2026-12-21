@@ -234,6 +234,54 @@ vier decken sich auf 0,08 bis 0,15. Ursache offen, nicht reproduziert.
   Wolken mit Schatten über dem Meer, die Insel bleibt frei. Aus der steilen
   Totalen lesen sich die Kumulus als kleine gleichförmige Tupfen.
 
+## Fels, Wände und Schnee (Branch `t3/alpine-rock-snow`, 2026-12-21)
+
+Befund auf E1: Wände wie geschmolzenes Wachs mit Höhenlinien (`strata()` in
+`amplify/common.glsl` hing an der Höhe), senkrechte Rinnen-Vorhänge,
+gestreckte Textur; Schnee wie Zuckerguss; Felsrücken im Grasland verschmiert.
+
+Umbau, ein Schalter `RS_ROCK=0` stellt Verfeinerung und Terrain-Shader auf
+den alten Weg (A/B im selben Build):
+
+- **Eine Gesteinsgeometrie für GPU-Verfeinerung und Shader**
+  (`game/shaders/rock_geology.gdshaderinc`): Schichtung als Potential
+  `h + G(x,z)` statt Iso-Höhen (einfallende, verfaltete Bänke von 24 m,
+  Pakete von 85 m, gebankt oder massig), Klüfte als Voronoi je Bank versetzt
+  (38 m, fein 9 m). `TerrainAmplifier.gd` stellt die Datei jedem
+  Compute-Pass voran, `terrain.gdshader` bindet sie ein.
+- **Verfeinerung**: Kluftschwächung in der Härte (Rinnen folgen den Klüften),
+  `rock_geo_form` mit stetigen Paketstufen und Pfeiler-Rückversatz statt der
+  Höhenbänder, durch `mean.glsl` UND `bind.glsl` (Bindung an die Sim
+  unverändert). Der Abtrag der Verfeinerung ist an Wänden auf die Hälfte
+  gedämpft (`geo_wall_erosion` 0,5): voll zog er den senkrechten
+  Rinnenkamm, bei 0,2 hielt `tests/amplify.gd` das strenge Zellmittel nicht
+  (größte Abweichung 0,037 > 0,03 Welteinheiten).
+- **Shader**: Bänke mit Ton je Härte, Bankfugen nur in gebankten Paketen,
+  Blöcke mit eigener Kippung, nur teils offene Klüfte, Wasserstreifen unter
+  den Bänken, Verwitterungsflecken; feine Klüftung auf allem Fels (auch auf
+  Rücken und Platten, in der Aufsicht-Pixelgröße). Großer Fels-Scan auf
+  echter Größe (Poly Haven `marble_cliff_05`, 20 m), fein derselbe versetzt.
+- **Schnee je Pixel**: die Sim liefert die Menge, die Form entscheidet, wo er
+  liegt: Gleitwinkel samt Felsrelief, Senken und Rinnen sammeln (nicht in
+  Wandrunsen), Luv abgeblasen, körnige Kante aus einem Luftbild-Scan von
+  Altschnee (Poly Haven `snow_field_aerial`, 80 m). Eis bleibt in seiner
+  Menge.
+
+Bildzeit (interleaved, `scripts/timelapse-timing.sh`, je 3 Läufe, M4 Max,
+3456×2104, `balanced` 0,67, Stand `8ac18e56`; danach nur Schnee-Schwellen
+und `geo_wall_erosion` geändert, kostenneutral):
+
+| Stand | Mittel | p95 | p99 | Max | > 33,3 ms |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| E1 (`c7b842f5`) | 15,4 ms | 17,8 ms | 22,5 ms | 24,4 ms | 0 |
+| Fels/Schnee | 16,9 ms | 19,1 ms | 24,2 ms | 26,3 ms | 0 |
+
+Flimmern (`scripts/look/zeitraffer-video.sh`, 20 s, `flimmern.py`, Änderung
+fein Mittel / > 8/255): Tal `RS_ROCK=0` 2,00 / 3,60 %, neu 1,95 / 3,43 %;
+Diorama 1,40 / 1,59 %, neu 1,36 / 1,54 %. Keine zusätzliche Unruhe.
+
+Assets: `game/assets/materials/MANIFEST.md` Zeilen 8 und 9 (CC0).
+
 ## Offene Punkte
 
 - Werte der Fluss- und Waldsäule stehen noch als Shader-Konstanten, nicht im

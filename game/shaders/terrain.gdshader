@@ -900,8 +900,9 @@ void fragment() {
 	float lift_px = rock_v2 && relief_enabled
 	              ? (relief.r - 0.5) / max(relief_height_code, 1e-6) * smoothstep(0.0, relief_geometry_age, sim_year)
 	              : 0.0;
-	vec3 material_pos = vec3(wp.x - world_size * 0.5, hval * hscale + lift_px,
+	vec3 material_pos = vec3(wp.x - world_size * 0.5, hval * hscale,
 	                         wp.y - world_size * 0.5);
+	material_pos.y += lift_px;
 	float px_wp = length(fwidth(wp));
 	float px_mat = length(fwidth(material_pos));
 	// Ableitungen der Weltposition für die Scan-Abfragen (textureGrad hinter
@@ -1478,7 +1479,8 @@ void fragment() {
 			terr = macro_color;
 		}
 		// Scan-Normale als Form, mit dem Fels- bzw. Schuttanteil.
-		n_ws = normalize(n_ws + rock_bump * rock + scree_bump * scree + snow_bump * cold);
+		n_ws = normalize(n_ws + rock_bump * rock + scree_bump * scree);
+		n_ws = normalize(n_ws + snow_bump * cold);
 		// #341: Wiese und Hang tragen ihre Scan-Normale ebenso (ohne
 		// Landschaftsmaterial ist `land_bump` null).
 		n_ws = normalize(n_ws + land_bump * (vegetation + soil_w) * 0.9);
