@@ -58,6 +58,35 @@ final class RiverCorridorTests: XCTestCase {
         XCTAssertEqual(gone.offsets[0], gone.offsets[k - 1], accuracy: 1e-12, "unsichtbar: Breite null")
     }
 
+    /// #341, Befund Linux-CI: steigt die Prallhang-Wand schon innerhalb der
+    /// Band-Halbbreite an, rückt der Thalweg zu ihrem Fuß zurück statt in
+    /// den Fels (`CorridorProfile.thalwegWallSteps`); ohne Wand bleibt er am
+    /// vollen Versatz zum Prallhang.
+    func testThalwegStaysOutOfTheCutBankWall() {
+        let cs = 0.156, hw = 2.0
+        let k = CorridorProfile.columns
+        // bend < 0: Prallhang rechts, Thalweg nominal bei +thalwegShift × hw.
+        let nominal = CorridorProfile.thalwegShift * hw
+        let open = CorridorProfile.section(halfWidthCells: hw, visible: 1, waterLeft: 1, waterRight: 1,
+                                           bend: -1, riffle: 0, cellSize: cs, surface: flat(0.8))
+        XCTAssertEqual(open.offsets[k / 2], nominal, accuracy: 1e-12, "ohne Wand: voller Versatz")
+        // Wand ab +0,7 Zellen, am nominellen Thalweg schon über dem Wasser.
+        let wallFrom = 0.7
+        let wall: (Double) -> Double = { c in c < wallFrom ? 0.8 : 0.8 + (c - wallFrom) }
+        XCTAssertGreaterThan(wall(nominal), 1.0, "Testaufbau: nomineller Thalweg in der Wand")
+        let s = CorridorProfile.section(halfWidthCells: hw, visible: 1, waterLeft: 1, waterRight: 1,
+                                        bend: -1, riffle: 0, cellSize: cs, surface: wall)
+        let t = s.offsets[k / 2]
+        XCTAssertGreaterThan(t, 0, "Thalweg bleibt auf der Prallhang-Seite")
+        XCTAssertLessThan(t, nominal, "Thalweg in der Wand")
+        XCTAssertLessThanOrEqual(wall(t), 1.0, "Gelände am Thalweg über dem Wasser")
+        // Die äußerste freie Stufe: einen Schritt weiter außen läge die Wand.
+        let stepOut = t + nominal / Double(CorridorProfile.thalwegWallSteps)
+        XCTAssertGreaterThan(wall(stepOut), 1.0, "Thalweg weiter zur Mitte als nötig")
+        let deepest = (0..<k).max { s.depths[$0] < s.depths[$1] }!
+        XCTAssertEqual(deepest, k / 2, "Spalte k/2 bleibt die tiefste")
+    }
+
     /// Liegt das Gelände am Ufer UNTER dem Wasser (Damm, Querneigung), hebt
     /// sich die Uferkante über den Wasserspiegel: Wasser steht nie über dem Ufer.
     func testWaterNeverAboveTheBankInSection() {
@@ -258,7 +287,14 @@ final class RiverCorridorTests: XCTestCase {
         // kippte. Die Höhe des Durchstoßes bindet der Wächter nicht: an der
         // Wand ist sie die Wandhöhe. Streng bleibt die Flussmitte (Thalweg):
         // macOS 0, Linux 1 von 1416 Querschnitten (Zentrumslinie neben der
-        // Rinne, dort liegt auch das Band auf `main` im Gelände).
+        // Rinne, dort liegt auch das Band auf `main` im Gelände). Seit #341
+        // (Thalweg 0,5 statt 0,4 zum Prallhang) Linux 2 von 1548, beides
+        // Auslauf-Querschnitte (Halbbreite unter 0,01 Zellen, Deckkraft unter
+        // 0,1); ohne `CorridorProfile.thalwegWallSteps` waren es 4, die zwei
+        // weiteren lagen im scharfen Bogen in der Prallhang-Wand. Spalte k/2
+        // bleibt der Thalweg: wo eine andere Bettspalte tiefer unter dem
+        // Wasser liegt, ist das ganze Bett auf die tiefere Uferkante gekappt
+        // (Querneigung der Wasserfläche), Linux 156 Querschnitte, alle gekappt.
         XCTAssertLessThanOrEqual(wetRock, wetVertices / 100, "Gelände sticht oft durch das Wasser")
         XCTAssertLessThanOrEqual(thalwegRock, sections / 500, "Fels in der Flussmitte über dem Deckel")
         XCTAssertEqual(lidHigh, 0, "Deckel weit über dem Wasser (zöge den Fluss vor Grate davor)")

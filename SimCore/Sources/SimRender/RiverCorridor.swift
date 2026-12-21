@@ -98,6 +98,19 @@ enum CorridorProfile {
     /// Thalweg-Versatz zum Prallhang (Anteil der Wasser-Halbbreite × Bogen).
     /// #341: 0,5 statt 0,4, die tiefe Rinne liegt am Außenufer.
     static let thalwegShift = 0.5
+    /// Der Thalweg rückt nicht in eine Wand (#341, Befund Linux-CI): steht
+    /// das Gelände am versetzten Thalweg über dem Wasserspiegel (Prallhang
+    /// als Schluchtwand, die schon innerhalb der Band-Halbbreite ansteigt),
+    /// rückt er in `thalwegWallSteps` gleichen Schritten zur Zentrumslinie
+    /// zurück, bis zur äußersten Lage mit Gelände unter dem Wasser. Die tiefe
+    /// Rinne liegt dann am Fuß der Wand statt in ihr. Gemessen (Testwelt
+    /// n = 384, glibc 2.35): mit 0,5 statt 0,4 lag der Thalweg in einem
+    /// scharfen Bogen (Bogenstärke −0,89, Halbbreite 2,25 Zellen) bei +1,0
+    /// Zellen, die Wand beginnt bei +0,75; das Gelände dort stand bis 0,05
+    /// über dem Deckel. Gilt nur für das Mesh; `water.gdshader` färbt weiter
+    /// nach dem festen Versatz (`CORRIDOR_THALWEG_SHIFT`), an solchen Wänden
+    /// sticht ohnehin das Gelände durch das Wasser (`wetRock`-Wächter).
+    static let thalwegWallSteps = 4
     /// Kiesbank am Gleithang (#341, Vorlage f): die Uferkante rückt um so
     /// viele Zellen × Gleithang-Anteil weiter ins Innere des Bogens (bis zur
     /// Schutzmaske, `maxReachCells`, und zum Krümmungsradius). Dazwischen
@@ -206,7 +219,15 @@ enum CorridorProfile {
         let depth = vis * min(depthMax, depthBase + depthPerWidth * 2 * ww * cs)
             * (1 - riffleShallowing * max(0, min(1, riffle)))
         let bankBase = vis * (bankBaseCells + bankWidthShare * hw)
-        let thalweg = -thalwegShift * beta * ww
+        var thalweg = -thalwegShift * beta * ww
+        if abs(thalweg) > 1e-9, surface(thalweg) > water(thalweg) {
+            // Thalweg in der Wand: äußerste Lage mit Gelände unter dem Wasser,
+            // sonst bleibt er, wo er ist (`thalwegWallSteps`).
+            for step in stride(from: thalwegWallSteps - 1, through: 0, by: -1) {
+                let c = thalweg * Double(step) / Double(thalwegWallSteps)
+                if surface(c) <= water(c) { thalweg = c; break }
+            }
+        }
         var col = 0
         func put(_ c: Double, _ y: Double, _ bar: Double) {
             s.offsets[col] = c
