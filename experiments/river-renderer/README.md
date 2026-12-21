@@ -82,7 +82,7 @@ Schalter (`--set name=wert`, im Viewer per Taste; Liste druckt jeder Lauf):
 `jitter render_scale channel_res river_min_q channel_carve height_res surface_godot surface_synth surface_talus terrain terrain_px terrain_morph
 surface_rock surface_shell surface_material surface_micro surface_debug water water_* vegetation veg_meadow
 veg_size veg_symbol veg_thin veg_full veg_budget veg_prune veg_occlude veg_aggregate veg_fade
-veg_wind veg_ao veg_ao_baked veg_debug sun sky_light debug_view
+veg_leaf_split veg_wind veg_ao veg_ao_baked veg_debug sun sky_light debug_view
 sun_disk stress taa taa_frames taa_clip dof dof_tilt bloom sharpen exposure tonemap`, Licht und Luft s. u. `debug_view`: 1 Albedo,
 2 Normale, 3 Tiefe, 4 Klasse, 5 Rauheit, 6 Bewegung (|Pixel| / 16), 7 Sonnen-
 Sichtbarkeit, 8 Himmelslicht, 9 Abpraller, 10 Offenheit. `height_res` und `sun_res`
@@ -254,7 +254,9 @@ Welt stehen ortsfest in EINEM Puffer; die Kamera wählt nur aus.
 - **Bestand:** Wald steht, wo die Sim ihn führt (`forest`), ganz oder gar nicht;
   Rauschen verschiebt die Grenze und schneidet Lichtungen. Kronen überlappen sich
   (`PACK`), eine zweite Schicht füllt Lücken, davor ein Saum aus Büschen, außerhalb
-  Haine und seltene Einzelbäume. `rr cover <export>` misst die Deckung von oben aus den
+  Haine und seltene Einzelbäume. Bestandsflecken (`stand_patch`) tragen je eine
+  Hauptbaumart und eine von drei Alters- und Höhenstufen; am Wasser bleibt eine Schneise
+  mit niedrigem Saum. `rr cover <export>` misst die Deckung von oben aus den
   Meshes (`--aggregate 1`: mit den Bestands-Körpern der Ferne).
 - **Meshes** kommen nur aus `library.rs` (`flora::library`, `flora::ground_library`,
   `clumps.rs`). 20 Byte je Vertex wie `flora::pack`, aber mit Ankerpunkt und Rang je
@@ -264,6 +266,8 @@ Welt stehen ortsfest in EINEM Puffer; die Kamera wählt nur aus.
   einer Stufe entfallen Laub-Elemente nach Rang, der Rest wächst zum Ausgleich; die
   Stufe wechselt mit derselben Bewegung, ohne Dither und `discard`. `veg_full=1` ist
   die Qualitätsstufe (fünffaches Budget, keine Bestands-Körper).
+- **Nähe:** Ab 120 Pixel Baumhöhe zeichnet `veg_leaf_split` das Laub von LOD0 in bis zu
+  fünf gedrehten Kopien mit entsprechend kleineren Blättern; das Holz nur einmal.
 - **Ferne:** Unter `veg_aggregate` Pixel Baumhöhe (auf 1410 Zeilen bezogen) vertritt ein
   Bestands-Körper rund zehn Bäume im Innern geschlossener Bestände; Rand, Lichtungen
   und die ranghöchsten Überhälter bleiben Einzelbäume.

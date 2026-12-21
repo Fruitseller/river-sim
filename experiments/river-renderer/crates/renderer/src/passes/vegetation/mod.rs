@@ -44,6 +44,11 @@ pub const SWITCHES: &[Switch] = &[
         doc: "Bestands-Körper unter dieser Baumhöhe (Pixel bei 1410 Zeilen), 0 aus",
     },
     Switch { name: "veg_fade", default: 1.0, doc: "LOD-Übergang: 1 Laub schrumpft/wächst stetig, 0 harter Wechsel" },
+    Switch {
+        name: "veg_leaf_split",
+        default: 5.0,
+        doc: "Nahe Bäume: Laub in bis zu so viele feinere Kopien teilen, 1 aus",
+    },
     Switch { name: "veg_wind", default: 1.0, doc: "Wind" },
     Switch { name: "veg_ao", default: 0.9, doc: "Stärke der Kronen-Eigenverschattung (ao, reist in gb_id)" },
     Switch {

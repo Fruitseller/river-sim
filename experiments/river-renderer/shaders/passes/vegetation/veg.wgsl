@@ -21,6 +21,9 @@ const PLANT_CLUMP: u32 = 1u << 17u;
 const PLANT_GROUND: u32 = 1u << 18u;
 // Bodenpflanze, die ihre eigene Farbe behält (Totholz, Schilf); `tint` ist ein Faktor.
 const PLANT_OWN_COLOR: u32 = 1u << 19u;
+// Nur in `Instance.extra`: Baum mit geteiltem Laub bzw. dessen Kopie ohne Holz.
+const PLANT_SPLIT: u32 = 1u << 20u;
+const PLANT_LEAF_COPY: u32 = 1u << 21u;
 
 // Kronen-Hülle eines Meshes (Drehkörper), Einheiten des Meshes.
 struct Hull {

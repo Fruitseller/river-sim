@@ -80,7 +80,7 @@ fn cs_candidates(@builtin(global_invocation_id) id: vec3<u32>) {
         * smoothstep(0.15, 0.35, w.a) * smoothstep(0.55, 0.8, s.a);
 
     // Alter streut im Bestand: Überhälter und Nachwuchs.
-    var age = clamp(s.b + (q.y - 0.5) * 0.45, 0.02, 1.0);
+    var age = clamp(s.b + (q.y - 0.5) * 0.24, 0.02, 1.0);
     if (q.z > 0.93) { age = min(age * 1.5 + 0.1, 1.0); }
     var species = pick_tree(s.g, g.a, wet, age, s.a, u, q.w);
     if (age > 0.62 && t.x < 0.012 + 0.03 * smoothstep(0.85, 0.6, s.a)) {
@@ -90,8 +90,10 @@ fn cs_candidates(@builtin(global_invocation_id) id: vec3<u32>) {
     let mesh = flora_mesh(species, stage, min(u32(t.y * f32(FLORA_VARIANTS)), FLORA_VARIANTS - 1u));
     let hull = hulls[mesh];
     // Am Wasser niedriger: der Auwald säumt den Fluss, er verstellt ihn nicht.
-    let low_bank = mix(0.55, 1.0, smoothstep(0.05, 0.50, min(min(w.r, w.g), w.b)));
-    let scale = TREE_SIZE * sw(SW_VEG_SIZE) * s.a * low_bank * mix(0.88, 1.10, g.a) * (0.80 + 0.42 * t.z);
+    let low_bank = mix(0.42, 1.0, smoothstep(0.12, 0.62, min(min(w.r, w.g), w.b)));
+    // Höhenstufen der Bestände: Dickung, Stangenholz, Altholz (s.b), nicht je Baum.
+    let tier = mix(0.76, 1.10, smoothstep(0.36, 0.90, s.b));
+    let scale = TREE_SIZE * sw(SW_VEG_SIZE) * s.a * tier * low_bank * mix(0.88, 1.10, g.a) * (0.80 + 0.42 * t.z);
     // Breite Kronen: aus der Ferne zählt das Dach, nicht der Stamm.
     let broad = species >= SP_BEECH && species <= SP_MAPLE;
     let width = select(1.06, 1.12, broad) * (0.90 + 0.2 * t.w);

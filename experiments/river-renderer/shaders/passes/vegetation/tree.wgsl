@@ -44,6 +44,9 @@ fn vs_main(in: VsIn, @builtin(instance_index) index: u32) -> VsOut {
         if (!clump) { s /= sqrt(f); }
     } else {
         s = select(0.0, 1.0, weight >= 0.5);
+        if ((inst.extra & PLANT_SPLIT) != 0u) {
+            s = select(1.0, 0.0, (inst.extra & PLANT_LEAF_COPY) != 0u);
+        }
     }
     let local = select(own * s, anchor + (own - anchor) * s, leaf);
 

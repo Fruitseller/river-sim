@@ -23,7 +23,7 @@ const NO_STEP: u32 = 15u;
 
 struct Pick {
     size: f32,
-    bits: u32,      // 0–3, 4–7 Schritte, 8–15 f, 16–23 Gewicht des ersten
+    bits: u32,      // 0–3, 4–7 Schritte, 8–15 f, 16–23 Gewicht des ersten, 24–31 Laub-Teilung × 32
 }
 
 fn outside(center: vec3<f32>, radius: f32) -> bool {
@@ -128,7 +128,13 @@ fn pick(p: Plant) -> Pick {
         }
     }
     let area = across * up * 0.75 + across * across * 0.15;
-    let budget = max(sw(SW_VEG_BUDGET) * select(1.0, 5.0, sw_on(SW_VEG_FULL)), 0.01) * area;
+    var budget = max(sw(SW_VEG_BUDGET) * select(1.0, 5.0, sw_on(SW_VEG_FULL)), 0.01) * area
+        // Ab ~60 Pixeln liest das Auge Blätter statt Masse: sie dürfen nicht groß werden.
+        * mix(1.0, 3.0, smoothstep(55.0, 120.0, up));
+    if ((p.extra & (PLANT_COVERED | PLANT_CLUMP | PLANT_GROUND)) == 0u) {
+        // Frei stehend zählt der Umriss: ein Busch von 10 Pixeln darf kein Sechseck sein.
+        budget = max(budget, 120.0 * smoothstep(6.0, 14.0, across));
+    }
     let prune = sw_on(SW_VEG_PRUNE) && !clump;
 
     // Feinste Stufe, die das Budget noch mit f ≥ FMIN trägt.
@@ -162,7 +168,19 @@ fn pick(p: Plant) -> Pick {
     // Das Anfangsstück genügt, sobald alle Elemente dahinter auf 0 geschrumpft sind.
     let part = l < LODS - 1u && f * 1.08 < PREFIX;
     let first = l * 2u + select(0u, 1u, part);
-    return Pick(size, first | (second << 4u) | (u32(round(f * 255.0)) << 8u) | (u32(round(w * 255.0)) << 16u));
+    // Nahe Bäume: LOD0 hat zu wenige, zu große Blätter. N gedrehte Kopien des Laubs mit
+    // 1/√N großen Blättern halten die Blattfläche und verfeinern sie stetig.
+    var split = 1.0;
+    if (!clump && !own_view() && (p.extra & PLANT_GROUND) == 0u && l == 0u && second == NO_STEP && f >= 1.0) {
+        // Setzt erst ein, wenn das Budget LOD0 übersteigt, und wächst ab da stetig.
+        let ready = smoothstep(1.0, 1.4, budget / hull.triangles[0]);
+        split = clamp(1.0 + ready * (up - 120.0) / 80.0, 1.0, max(sw(SW_VEG_LEAF_SPLIT), 1.0));
+    }
+    return Pick(size, (u32(round(split * 32.0)) << 24u) | first | (second << 4u) | (u32(round(f * 255.0)) << 8u) | (u32(round(w * 255.0)) << 16u));
+}
+
+fn copies(c: Pick) -> u32 {
+    return max(((c.bits >> 24u) + 31u) / 32u, 1u);
 }
 
 @compute @workgroup_size(64)
@@ -184,7 +202,7 @@ fn cs_count(@builtin(global_invocation_id) id: vec3<u32>) {
     for (var k = 0u; k < 2u; k++) {
         let step = (c.bits >> (4u * k)) & 15u;
         if (step != NO_STEP) {
-            atomicAdd(&counts[plant_mesh(p) * STEPS + step], 1u);
+            atomicAdd(&counts[plant_mesh(p) * STEPS + step], copies(c));
         }
     }
 }
@@ -218,6 +236,20 @@ fn cs_write(@builtin(global_invocation_id) id: vec3<u32>) {
     for (var k = 0u; k < 2u; k++) {
         let step = (c.bits >> (4u * k)) & 15u;
         if (step == NO_STEP) {
+            continue;
+        }
+        let n = copies(c);
+        if (n > 1u) {
+            let split = f32(c.bits >> 24u) / 32.0;
+            for (var j = 0u; j < n; j++) {
+                let i = atomicAdd(&counts[mesh * STEPS + step], 1u);
+                if (i >= arrayLength(&visible)) { break; }
+                let turn = yaw + f32(j) * 2.399963;
+                let r = pack2x16snorm(vec2<f32>(cos(turn), sin(turn)) * plant_width(p) * 0.5);
+                let share = u32(round(clamp(split - f32(j), 0.0, 1.0) / split * 255.0));
+                visible[i] = Instance(p.pos, c.size, r, mesh | (255u << 8u) | (share << 16u) | (p.bits & 0xff000000u),
+                    p.tint, (p.extra & 0xffffffu) | PLANT_SPLIT | select(PLANT_LEAF_COPY, 0u, j == 0u) | (id.x << 24u));
+            }
             continue;
         }
         let i = atomicAdd(&counts[mesh * STEPS + step], 1u);

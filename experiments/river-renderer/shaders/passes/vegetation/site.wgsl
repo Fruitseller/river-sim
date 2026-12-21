@@ -32,28 +32,25 @@ fn forest_at(xz: vec2<f32>) -> f32 {
 }
 
 // Bestandsflecken: Voronoi-Zellen mit gemeinsamem Alter (Windwurf, Rutschung,
-// Brand räumen Flächen, keine Einzelbäume). x Alter 0…1, y Nähe zur Grenze.
+// Brand räumen Flächen, keine Einzelbäume) und gemeinsamer Baumart-Neigung.
+// x Alter 0…1, y Nadelholz-Neigung −0,5…0,5.
 fn stand_patch(xz: vec2<f32>) -> vec2<f32> {
     let q = xz * 0.42 + (fbm(xz * 0.9, 71u) - 0.5) * 1.3;
     let i = vec2<i32>(floor(q));
     var d1 = 1e9;
-    var d2 = 1e9;
-    var age = 0.0;
+    var stand = vec2<f32>(0.0);
     for (var y = -1; y <= 1; y++) {
         for (var x = -1; x <= 1; x++) {
             let c = i + vec2<i32>(x, y);
             let r = hash4(c, 83u);
             let d = distance(q, vec2<f32>(c) + 0.15 + 0.7 * r.xy);
             if (d < d1) {
-                d2 = d1;
                 d1 = d;
-                age = r.z;
-            } else {
-                d2 = min(d2, d);
+                stand = vec2<f32>(r.z, r.w - 0.5);
             }
         }
     }
-    return vec2<f32>(age, d2 - d1);
+    return stand;
 }
 
 @compute @workgroup_size(8, 8)
@@ -140,7 +137,10 @@ fn cs_site(@builtin(global_invocation_id) id: vec3<u32>) {
     let bank_groups = smoothstep(0.44, 0.56, fbm(xz * 1.05, 109u));
     pot = max(pot, gallery * smoothstep(0.30, 0.55, veg) * bank_groups * 0.95);
     pot = max(pot, select(0.0, smoothstep(0.18, 0.40, bar_t) * smoothstep(0.35, 0.6, veg) * bank_groups * 0.9, on_bar));
-    let glade = smoothstep(0.365, 0.325, fbm(xz * 0.50, 107u));     // Lichtungen (~200 m)
+    // Lichtungen (~200 m) und offene Fluren (~500 m), bevorzugt auf trockenem Rücken
+    // und auf der Talboden-Wiese der Sim.
+    let open = 0.03 * max(ridge, 0.0) + 0.05 * cover.a * (1.0 - gallery) + 0.10 * (0.6 - moist);
+    let glade = max(smoothstep(0.350, 0.315, fbm(xz * 0.50, 107u) - open), smoothstep(0.370, 0.345, fbm(xz * 0.23, 111u) - open));
     pot -= glade * 0.9 + alpine * 0.55 + raw * 0.8 + talus * 0.3;
     pot -= smoothstep(0.45, 0.85, flow) * smoothstep(0.7, 1.1, slope) * 0.5;  // Lawinen- und Rutschbahn
     pot += clamp(-ridge, 0.0, 1.0) * 0.15 - max(ridge, 0.0) * 0.20 + big * 0.35 + mid * 0.45 + fine * 0.25;
@@ -148,7 +148,7 @@ fn cs_site(@builtin(global_invocation_id) id: vec3<u32>) {
     // Offenland: kleine, in sich geschlossene Haine und seltene Einzelbäume.
     let grove = smoothstep(0.685, 0.70, fbm(xz * 1.9, 53u)) * smoothstep(0.30, 0.50, veg);
     var trees = max(edge_line, max(grove, 0.008 * smoothstep(0.12, 0.40, veg)) * (1.0 - alpine));
-    let site_ok = soil * clear_of_rock * (1.0 - bare * (1.0 - forest_at(xz))) * (1.0 - beach) * smoothstep(0.03, 0.09, shore_gap)
+    let site_ok = soil * clear_of_rock * (1.0 - bare * (1.0 - forest_at(xz))) * (1.0 - beach) * smoothstep(0.07, 0.13, shore_gap)
         * smoothstep(0.0, 0.03, water.b);
     trees *= smoothstep(0.30, 0.55, site_ok);
 
@@ -165,23 +165,27 @@ fn cs_site(@builtin(global_invocation_id) id: vec3<u32>) {
 
     // --- Alter: alte, hohe Kerne, Flecken mit Jungwald, niedriger Rand ---
     let patch_ = stand_patch(xz);
-    var age = mix(0.40, 1.0, pow(patch_.x, 0.55));
-    age = mix(age * 0.62, max(age, 0.55), core);
-    age = min(age, mix(0.06, 1.0, smoothstep(0.05, 0.55, bar_t)));  // so alt wie die Bank
-    // Wo die Sim auf der Bank schon Wald führt, ist er kein Sämlingsfeld mehr.
-    age = max(age, 0.50 * edge_line);
+    // Drei Stufen: Dickung, Stangenholz, Altholz. Die Flecken stoßen als Kante aneinander.
+    var age = 0.46 + 0.18 * smoothstep(0.18, 0.21, patch_.x) + 0.30 * smoothstep(0.48, 0.51, patch_.x);
+    age = mix(age * 0.85, age, core);
+    // Höchstens so alt wie die Bank; wo die Sim dort schon Wald führt, kein Sämlingsfeld mehr.
+    age = min(age, max(mix(0.06, 1.0, smoothstep(0.05, 0.55, bar_t)), 0.50 * edge_line));
     age *= 1.0 - 0.7 * raw;
     let stature = mix(1.0, 0.42, smoothstep(-0.55, 0.7, above)) * mix(1.0, 0.8, talus);
 
     // --- Nadelholz: Höhe, Hang, Trockenheit, Region ---
     let alt = clamp((h - bands.snow_conifer.z) / max(bands.snow_conifer.w - bands.snow_conifer.z, 1e-3), 0.0, 1.0);
     let region = fbm(xz * 0.21, 61u) - 0.5;
-    let conifer = clamp(alt * 1.25 + 0.30 + smoothstep(0.30, 0.8, slope) * 0.40 + region * 1.5
-        + (fbm(xz * 1.6, 67u) - 0.5) * 0.7 - gallery * 0.55, 0.0, 1.0);
+    // Je Fleck eine Hauptbaumart: der Anteil kippt, statt überall halb und halb zu sein.
+    let lean = alt * 1.25 + 0.24 + smoothstep(0.30, 0.8, slope) * 0.35 + region * 1.2 + patch_.y * 0.95
+        + (fbm(xz * 1.6, 67u) - 0.5) * 0.25 - gallery * 0.70;
+    let conifer = 0.06 + 0.88 * smoothstep(0.40, 0.60, lean);
 
     // --- Gebüsch: Mantel am Waldrand, Pioniere, Schutt, über der Waldgrenze ---
     // Saum: schmaler Gürtel aus Büschen und Jungwuchs vor der Baumlinie.
-    let saum = fringe * (1.0 - edge_line) * (1.0 - glade) * smoothstep(0.30, 0.50, fbm(xz * 3.0, 89u));
+    // Außen folgt er der Waldmaske, an Lichtungen dem Streifen knapp unter der Schwelle.
+    let rim = max(fringe * (1.0 - glade), smoothstep(0.37, 0.46, pot));
+    let saum = rim * (1.0 - edge_line) * smoothstep(0.30, 0.50, fbm(xz * 3.0, 89u));
     let pioneer = select(0.0, smoothstep(0.02, 0.10, bar_t + fine * 0.06) * (1.0 - smoothstep(0.22, 0.50, bar_t + fine * 0.2)), on_bar);
     // Kante der Kiesbank zur Aue: der Streifen, in dem Weiden Fuß fassen.
     let c = channel_at(xz);
@@ -198,7 +202,7 @@ fn cs_site(@builtin(global_invocation_id) id: vec3<u32>) {
     shrubs = max(shrubs, smoothstep(0.68, 0.74, fbm(xz * 2.6, 59u)) * 0.22 * smoothstep(0.15, 0.4, veg));
     // Horste statt gleichmäßig gestreuter Punkte.
     shrubs *= smoothstep(0.42, 0.60, fbm(xz * 4.3, 73u)) * 1.7;
-    shrubs = max(shrubs, 0.004 * smoothstep(0.1, 0.3, veg));
+    shrubs = max(shrubs, 0.0015 * smoothstep(0.1, 0.3, veg));
     shrubs *= (1.0 - smoothstep(0.35, 0.75, surf.g)) * (1.0 - smoothstep(0.10, 0.35, surf.b)) * (1.0 - bare)
         * (1.0 - smoothstep(1.2, 1.9, slope));
     shrubs = max(shrubs, max(pioneer * ridges * 0.7, willows * 0.55));

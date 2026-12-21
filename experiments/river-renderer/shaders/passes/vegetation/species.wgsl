@@ -64,8 +64,8 @@ fn stage_of(age: f32) -> u32 {
 // Farbton je Bestand und je Baum (Faktor auf die Albedo, 0,5 = unverändert); a Windschutz.
 fn tint_of(xz: vec2<f32>, r: vec4<f32>, moist: f32, species: u32, density: f32) -> u32 {
     let stand = fbm(xz * 0.8, 103u) - 0.5;
-    let value = 0.60 + (r.x - 0.5) * 0.56 + stand * 0.30;
-    let warm = (r.y - 0.5) * 0.22 + stand * 0.24 + (0.5 - moist) * 0.22;
+    let value = 0.60 + (r.x - 0.5) * 0.56 + stand * 0.45;
+    let warm = (r.y - 0.5) * 0.22 + stand * 0.34 + (0.5 - moist) * 0.22;
     var c = vec3<f32>(0.84 + warm, 0.76 + warm * 0.25, 1.50 - warm * 0.7) * value;
     // Vereinzelt früher Herbst bei Laubholz, gehäuft auf trockenem Grund.
     let broad = species == SP_BIRCH || species == SP_MAPLE || species == SP_BEECH;
@@ -76,13 +76,14 @@ fn tint_of(xz: vec2<f32>, r: vec4<f32>, moist: f32, species: u32, density: f32) 
     switch (species) {
         case SP_SPRUCE, SP_FIR: { c *= vec3<f32>(0.40, 0.80, 0.95); }
         case SP_PINE, SP_MOUNTAINPINE: { c *= vec3<f32>(0.70, 1.08, 1.00); }
-        case SP_ALDER: { c *= vec3<f32>(1.05, 1.15, 1.00); }
-        case SP_WILLOW: { c *= vec3<f32>(0.62, 0.74, 0.62); }
-        case SP_LARCH: { c *= vec3<f32>(0.70, 0.90, 0.80); }
-        case SP_MAPLE: { c *= vec3<f32>(0.56, 0.84, 0.95); }
+        case SP_ALDER: { c *= vec3<f32>(0.78, 0.95, 1.05); }
+        case SP_POPLAR: { c *= vec3<f32>(1.05, 1.08, 0.95); }
+        case SP_WILLOW: { c *= vec3<f32>(0.62, 0.78, 0.60); }
+        case SP_LARCH: { c *= vec3<f32>(0.95, 1.05, 0.75); }
+        case SP_MAPLE: { c *= vec3<f32>(0.72, 0.84, 0.85); }
         case SP_SHRUB: { c *= vec3<f32>(0.66, 0.84, 0.90); }
-        case SP_BIRCH: { c *= vec3<f32>(0.66, 0.86, 0.90); }
-        case SP_BEECH: { c *= vec3<f32>(0.80, 1.00, 0.95); }
+        case SP_BIRCH: { c *= vec3<f32>(0.90, 1.02, 0.85); }
+        case SP_BEECH: { c *= vec3<f32>(0.92, 1.00, 0.95); }
         default: {}
     }
     return pack4x8unorm(vec4<f32>(c * 0.5, smoothstep(0.4, 0.95, density)));
