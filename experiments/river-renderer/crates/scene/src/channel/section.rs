@@ -82,7 +82,10 @@ pub fn bounds(st: &Station, n: f32) -> Bounds {
         // Hochwasserrinne hinter der Bank, im engen Bogen zeitweise nass.
         let back = (shore - 0.68 * bar) / (0.16 * bar + 1e-3);
         let chute = 0.055 * smoothstep(0.55, 0.95, b) * (-back * back).exp() * smoothstep(-0.2, 0.5, noise(st.s / 0.9, 0.5, 41));
-        hi = 0.004 * smoothstep(0.0, 0.02, shore) + 0.075 * on + relief - chute + 0.35 * y + 1.5 * y * y + 8.0 * y * y * y;
+        hi = 0.004 * smoothstep(0.0, 0.02, shore) + 0.075 * on + relief - chute
+            + lerp(0.12, 0.45, 0.5 + 0.5 * noise(st.s / 0.8, 0.5, 61)) * y
+            + 1.0 * y * y
+            + 8.0 * y * y * y;
         share = 0.0;
     }
     let lo = if shore <= 0.0 {

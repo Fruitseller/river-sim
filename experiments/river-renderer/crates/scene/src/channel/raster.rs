@@ -40,14 +40,16 @@ pub struct Coast {
 struct Acc {
     hi: f32,
     lo: f32,
+    /// Spiegel stehenden Wassers; der der Gerinne steht in `sum`.
     level: f32,
     shore: f32,
-    /// Seite, Riffel, vx, vz, Schaum, Halbbreite, gewichtet mit der Nähe zum Wasser.
-    sum: [f32; 6],
+    /// Seite, Riffel, vx, vz, Schaum, Halbbreite, Spiegel, gewichtet mit der Nähe
+    /// zum Wasser: an Zusammenflüssen geht alles stetig ineinander über.
+    sum: [f32; 7],
     weight: f32,
 }
 
-const EMPTY: Acc = Acc { hi: 1e3, lo: -1e3, level: NO_WATER, shore: 4.0, sum: [0.0; 6], weight: 0.0 };
+const EMPTY: Acc = Acc { hi: 1e3, lo: -1e3, level: NO_WATER, shore: 4.0, sum: [0.0; 7], weight: 0.0 };
 
 const TILE: usize = 128;
 
@@ -174,10 +176,11 @@ pub(super) fn rasterize(scene: &Scene, input: &Input, rivers: &[Vec<Station>], p
                 let (x, y) = (ti * TILE + i, tj * TILE + j);
                 let k = y * res + x;
                 let w = a.weight.max(1e-20);
-                // Bezug der Solltiefe ist der eigene Spiegel des Texels; `lo` und
-                // `hi` stehen absolut fest, bevor W jenseits des Ufers abfällt.
-                let depth = if a.weight > 0.0 { a.level - a.hi } else { NO_CUT };
-                out.level[k] = [a.level, a.lo.min(a.hi)];
+                // Bezug der Solltiefe ist der Spiegel desselben Texels, auch wo W
+                // jenseits des Ufers abfällt: W − Tiefe ergibt wieder `hi`.
+                let level = if a.weight > 0.0 { a.level.max(a.sum[6] / w) } else { a.level };
+                let depth = if a.weight > 0.0 { level - a.hi } else { NO_CUT };
+                out.level[k] = [level, a.lo.min(a.hi)];
                 out.channel[k] = [depth, a.shore, a.sum[0] / w, a.sum[1] / w].map(half_bits);
                 if x % 2 == 0 && y % 2 == 0 && x / 2 < half && y / 2 < half {
                     let v = [a.sum[2] / w, a.sum[3] / w, (a.sum[4] / w).min(1.0), a.sum[5] / w];
@@ -202,7 +205,6 @@ impl Acc {
             let past = (b.shore - section::levee_reach(st)).max(0.0);
             self.lo = self.lo.max(closed - 0.01 - 1.5 * past * past - 4.0 * (1.0 - size));
         }
-        self.level = self.level.max(st.level - section::level_drop(st, b.shore));
         self.shore = self.shore.min(b.shore);
         let w = (-b.shore.max(-0.3) / 0.04).max(-60.0).exp() * st.discharge.sqrt();
         // Stromstrich über dem Thalweg (Manning: u ∝ h^(2/3)), im Bogen an der
@@ -211,7 +213,8 @@ impl Acc {
         let out = 0.14 * st.bend * u;
         let v = [st.tan[0] * u - st.tan[1] * out, st.tan[1] * u + st.tan[0] * out];
         let foam = st.foam * lerp(0.55, 1.0, b.share);
-        for (s, v) in self.sum.iter_mut().zip([b.side, st.riffle, v[0], v[1], foam, 0.5 * (st.half[0] + st.half[1])]) {
+        let level = st.level - section::level_drop(st, b.shore);
+        for (s, v) in self.sum.iter_mut().zip([b.side, st.riffle, v[0], v[1], foam, 0.5 * (st.half[0] + st.half[1]), level]) {
             *s += w * v;
         }
         self.weight += w;

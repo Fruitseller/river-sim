@@ -175,10 +175,65 @@ fn flow_streaks(xz: vec2<f32>, v: vec2<f32>, footprint: f32) -> vec3<f32> {
 // Weißwasser: ortsfeste Flecken (Stufen, Schwellen), durch die ein zerrissenes
 // Muster aus Fäden und Zellen zieht. `amount` 0…1 ist die gewünschte Deckung.
 fn foam_pattern(amount: f32, streak: vec3<f32>) -> f32 {
-    let body = 0.45 * streak.x + 0.55 * streak.y;
-    let lace = smoothstep(0.15, 0.55, streak.z);
-    let edge = 1.02 - amount;
-    return smoothstep(edge, edge + 0.22, body) * mix(lace, 1.0, smoothstep(0.55, 1.0, amount));
+    let body = 0.40 * streak.x + 0.45 * streak.y + 0.15 * streak.z;
+    let lace = smoothstep(0.1, 0.5, streak.z);
+    let edge = 0.98 - 0.95 * amount;
+    return smoothstep(edge, edge + 0.30, body) * mix(lace, 1.0, smoothstep(0.55, 1.0, amount)) * smoothstep(0.06, 0.30, amount);
+}
+
+// --- Brandung ---------------------------------------------------------------
+
+// Wellenzüge laufen auf den Isolinien der Laufzeit zur Küste (coast.y): im
+// Flachen langsamer, deshalb drehen die Kämme zum Strand. x seit dem Kamm
+// vergangene Phase 0…1 am festen Ort, y Stärke des Zugs.
+fn breaker(coast: vec2<f32>, xz: vec2<f32>) -> vec2<f32> {
+    let period = 3.4;
+    let n = textureSampleLevel(noise_tile, samp_repeat, xz / 7.3, 0.0);
+    let m = textureSampleLevel(noise_tile, samp_repeat, xz / 2.1 + 0.3, 1.0);
+    // Kämme sind nie exakt parallel: Versatz und Lücken längs der Küste.
+    let phase = (frame.time.x + coast.y) / period + 0.9 * n.r + 0.22 * m.r;
+    let group = textureSampleLevel(noise_tile, samp_repeat, xz / 9.7 + vec2<f32>(0.17, 0.53) * floor(phase), 0.0).g;
+    return vec2<f32>(fract(phase), smoothstep(0.38, 0.62, group + 0.25 * (m.g - 0.5)));
+}
+
+// Auf- und Ablauf am Strand: der Meeresspiegel hebt sich mit jedem Kamm, die
+// Uferlinie wandert über den echten Hang.
+fn swash(coast: vec2<f32>, xz: vec2<f32>, level: f32) -> f32 {
+    if (!sw_on(SW_WATER_SURF) || abs(coast.x) > 0.6 || abs(level - frame.grid.w) > 0.02) {
+        return 0.0;
+    }
+    let b = breaker(vec2<f32>(coast.x, 0.0), xz);
+    let up = pow(1.0 - b.x, 2.0) * smoothstep(0.0, 0.12, b.x);
+    return 0.020 * up * (0.4 + 0.6 * b.y) * (1.0 - smoothstep(0.1, 0.6, abs(coast.x)));
+}
+
+// --- Spiegelung des Geländes ------------------------------------------------
+
+// Strahl über das Höhenfeld, Schrittweite wächst; Treffer im Bild nachschlagen,
+// sonst die mittlere Hangfarbe. w = 1 bei Treffer.
+fn terrain_reflection(e: vec3<f32>, r: vec3<f32>) -> vec4<f32> {
+    var t = 0.05;
+    var before = 0.0;
+    for (var i = 0; i < 28; i++) {
+        let q = e + r * t;
+        let gap = q.y - surface_height_lod(q.xz, clamp(log2(t * 6.0), 0.0, 5.0));
+        if (gap < 0.0) {
+            let hit = e + r * mix(before, t, 0.5);
+            let s = project(hit);
+            var c = vec3<f32>(0.045, 0.055, 0.035) * irradiance(hit, normalize(vec3<f32>(-r.x, 0.8, -r.z)));
+            if (all(s.xy > vec2<f32>(0.0)) && all(s.xy < vec2<f32>(1.0)) && s.z > 0.0) {
+                let d = depth_at(vec2<i32>(s.xy * frame.viewport.xy));
+                let seen = world_from_depth(s.xy, d);
+                let ok = 1.0 - smoothstep(0.3, 1.2, distance(seen, hit) / (0.2 + 0.25 * t));
+                c = mix(c, textureSampleLevel(image_color, samp_linear, s.xy, 0.0).rgb, ok * step(1e-7, d));
+            }
+            return vec4<f32>(c, 1.0);
+        }
+        before = t;
+        t += max(0.5 * gap, 0.06 + 0.12 * t);
+        if (t > 60.0 || q.y > 20.0) { break; }
+    }
+    return vec4<f32>(0.0);
 }
 
 // --- Optik ------------------------------------------------------------------
@@ -243,16 +298,28 @@ fn fs_main(in: FullscreenOut) -> Out {
         p += ray * t;
     }
 
-    let level = water_level_at(p.xz);
+    var level = water_level_at(p.xz);
     if (level < NO_WATER) { discard; }
-    let depth_p = level - p.y;
+    let coast_p = coast_at(p.xz);
+    level += swash(coast_p, p.xz, level);
 
     // Deckung: nah der Schnitt mit dem Bett, fern (Lauf unter wenigen Pixeln)
     // analytisch aus Halbbreite und Uferabstand, mit Mindestbreite.
     let ch = channel_at(p.xz);
     let fl = flow_at(p.xz);
     let half_width = fl.w;
+    var depth_p = level - p.y;
+    // Steiles Ufer: die Wand ist schmaler als ein Texel und stünde als Treppe im
+    // Wasser. Dort zählt der (glatte) Uferabstand an der Stelle, wo der Strahl
+    // die Spiegelebene trifft; davor liegendes Gelände verdeckt weiter.
+    let plane = cam + ray * ((level - cam.y) / min(ray.y, -1e-3));
+    let edge = channel_at(plane.xz);
+    let wall = smoothstep(0.0, 0.3, edge.side) * select(0.0, 1.0, half_width > 0.04)
+        * (1.0 - smoothstep(1.5, 3.0, abs(edge.shore) / surface_texel()))
+        * select(0.0, 1.0, distance(cam, plane) < dist + 2.5 * surface_texel());
     var cover = smoothstep(0.0, 0.002 + 0.2 * footprint, depth_p);
+    cover = mix(cover, clamp(0.5 - edge.shore / footprint, 0.0, 1.0), wall);
+    depth_p = max(depth_p, 0.0);
     let is_channel = half_width > 1e-3 && ch.shore < 1.0;
     if (is_channel) {
         let near = smoothstep(2.5, 6.0, 2.0 * half_width / footprint);
@@ -275,7 +342,7 @@ fn fs_main(in: FullscreenOut) -> Out {
     // Was für ein Wasser ist das?
     let coast = coast_at(e.xz);
     let inside = inside_world(e.xz);
-    let at_sea = mix(1.0, smoothstep(-0.25, 0.7, coast.x), inside) * smoothstep(0.12, 0.02, abs(level - sea_y));
+    let at_sea = mix(1.0, smoothstep(-0.22, 0.12, coast.x), inside) * smoothstep(0.12, 0.03, abs(level - sea_y));
     let fe = flow_at(e.xz);
     let river = (1.0 - at_sea) * select(0.0, 1.0 - smoothstep(-0.02, 0.3, channel_at(e.xz).shore), fe.w > 1e-3);
     let lake = max(1.0 - at_sea - river, 0.0);
@@ -302,6 +369,7 @@ fn fs_main(in: FullscreenOut) -> Out {
         let h = 0.03;
         let tilt = vec2<f32>(water_level_at(e.xz + vec2<f32>(h, 0.0)) - water_level_at(e.xz - vec2<f32>(h, 0.0)),
             water_level_at(e.xz + vec2<f32>(0.0, h)) - water_level_at(e.xz - vec2<f32>(0.0, h))) / (2.0 * h);
+        let fall = length(tilt) * step(che.shore, -h);
         w.slope += river * clamp(tilt, vec2<f32>(-3.0), vec2<f32>(3.0)) * step(che.shore, -h);
 
         var streak = vec3<f32>(0.5);
@@ -312,7 +380,7 @@ fn fs_main(in: FullscreenOut) -> Out {
             flow_waves(e.xz, fe.xy, 2u, river * ruffle, fp, &w);
             flow_waves(e.xz * 0.45, fe.xy * 0.45, 2u, river * ruffle * 0.7, fp, &w);
         }
-        let rapid = river * clamp(max(fe.z, che.riffle * smoothstep(0.12, 0.5, speed) * 0.55), 0.0, 1.0);
+        let rapid = river * clamp(max(max(fe.z, che.riffle * smoothstep(0.10, 0.36, speed) * 0.85), smoothstep(0.7, 2.2, fall)), 0.0, 1.0);
         // Ortsfeste Flecken: Schwellen im Bett, nicht die ganze Strecke gleich.
         let spot = textureSampleLevel(noise_tile, samp_repeat, e.xz / 2.3, log2(max(footprint / 2.3 * 512.0, 1.0))).g;
         var amount = rapid * mix(smoothstep(0.36, 0.66, spot), 1.0, smoothstep(0.6, 1.0, rapid));
@@ -331,7 +399,34 @@ fn fs_main(in: FullscreenOut) -> Out {
             amount = max(amount, river * 0.42 * exp(-edge * edge) * smoothstep(0.3, 0.9, che.side) * smoothstep(0.15, 0.4, speed));
         }
         foam = foam_pattern(amount, streak);
+        // Blasenfilm in dünnen Bahnen: macht den Stromstrich lesbar.
+        if (sw_on(SW_WATER_FLOW)) {
+            let film = smoothstep(0.58, 0.95, streak.y) * smoothstep(0.4, 0.7, streak.x);
+            foam = max(foam, river * 0.22 * film * smoothstep(0.12, 0.4, speed));
+        }
     }
+    var surf = 0.0;
+    if (at_sea > 0.0 && inside > 0.0 && coast.x < 2.5 && sw_on(SW_WATER_SURF)) {
+        let b = breaker(coast, e.xz);
+        let bed = sea_y - surface_height_lod(e.xz, 2.0);
+        // Der Kamm bricht, wo das Wasser flacher als etwa seine Höhe wird, und
+        // zieht dahinter einen Schaumteppich nach, der in Zellen zerfällt.
+        let gate = smoothstep(0.30, 0.10, bed) * b.y * (1.0 - fe.w * 2.0);
+        let q = e.xz + 0.05 * vec2<f32>(sin(frame.time.x * 0.9), cos(frame.time.x * 0.7));
+        let net = textureSampleLevel(noise_tile, samp_repeat, q / 1.3, log2(max(footprint / 1.3 * 512.0, 1.0)) + 0.5);
+        let torn = 0.5 * net.g + 0.5 * net.b;
+        let crest = smoothstep(0.0, 0.03, b.x) * exp(-b.x * 11.0);
+        let carpet = exp(-b.x * 2.6) * 0.75;
+        let wash = smoothstep(0.045, 0.0, depth_p) * 0.9;
+        surf = at_sea * max(gate * max(smoothstep(0.75 - crest, 1.0 - 0.7 * crest, torn + 0.35 * crest),
+            smoothstep(1.0 - carpet, 1.25 - carpet, torn + 0.12)), wash * smoothstep(0.35, 0.65, torn + 0.25 * b.y));
+        // Steile Front, flacher Rücken: Neigung entlang der Laufzeit.
+        let d = 0.12;
+        let g = vec2<f32>(coast_at(e.xz + vec2<f32>(d, 0.0)).y - coast.y, coast_at(e.xz + vec2<f32>(0.0, d)).y - coast.y) / d;
+        let shape = (crest * 1.6 - 0.25) * smoothstep(1.2, 0.1, bed) * (0.3 + 0.7 * b.y);
+        w.slope += at_sea * 0.05 * shape * g;
+    }
+    foam = max(foam, surf);
 
     let n = normalize(vec3<f32>(-w.slope.x, 1.0, -w.slope.y));
     let v = -ray;
@@ -363,6 +458,17 @@ fn fs_main(in: FullscreenOut) -> Out {
                 path = distance(e, hit);
                 column = max(e.y - hit.y, 0.0);
             }
+        }
+        if (sw_on(SW_WATER_CAUSTICS) && column > 0.0) {
+            // Lichtnetz auf dem Grund: zwei gegenläufige Zellmuster, nur im
+            // klaren Flachen und in der Nähe.
+            let g = p.xz / 1.2;
+            let l = log2(max(footprint / 1.2 * 512.0, 1.0));
+            let c1 = textureSampleLevel(noise_tile, samp_repeat, g + frame.time.x * vec2<f32>(0.031, 0.022) + 0.25 * w.slope, l).b;
+            let c2 = textureSampleLevel(noise_tile, samp_repeat, g * 1.31 - frame.time.x * vec2<f32>(0.024, 0.035), l).b;
+            let net = smoothstep(0.38, 0.72, min(c1, c2) + 0.12);
+            let gain = smoothstep(0.004, 0.05, column) * exp(-column * 5.0) * (1.0 - smoothstep(1.0, 2.6, l)) * sun_visibility(p);
+            bed_color *= 1.0 + gain * (2.2 * net - 0.45);
         }
         if (is_channel && ch.shore < 0.0) {
             // Fern trägt die Solltiefe, das Gitter kennt den Bach nicht mehr.
@@ -400,7 +506,13 @@ fn fs_main(in: FullscreenOut) -> Out {
     var color = under;
     if (sw_on(SW_WATER_REFLECT)) {
         let a2 = clamp(0.0012 + 2.0 * w.variance, 0.0012, 0.5);
-        color = mix(under, sky_radiance(r), f) + ggx_sun(n, v, a2) * sun_visibility(e);
+        var mirror = sky_radiance(r);
+        if (sw_on(SW_WATER_TERRAIN_REFLECTION) && f > 0.025 && inside > 0.0) {
+            let t = terrain_reflection(e, r);
+            // Schmale Bäche sähen nur ihre eigene Böschung.
+            mirror = mix(mirror, t.rgb, t.a * mix(1.0, smoothstep(0.05, 0.16, fe.w), river));
+        }
+        color = mix(under, mirror, f) + ggx_sun(n, v, a2) * sun_visibility(e);
     }
 
     foam = clamp(foam, 0.0, 1.0) * sw(SW_WATER_FOAM);

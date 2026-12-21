@@ -50,7 +50,8 @@ fn fs_main(in: FullscreenOut) -> @location(0) vec4<f32> {
         let inner = max(-ch.side, 0.0);
         let bar = 2.0 * hw * (0.16 + 1.15 * inner * inner);
         let ragged = (mid.r - 0.5) * 0.7 + (fine.g - 0.5) * 0.5 + stones * 0.35;
-        let gravel = 1.0 - smoothstep(0.70, 1.0, ch.shore / bar + ragged * smoothstep(0.0, 0.3 * bar, ch.shore));
+        let gravel = (1.0 - smoothstep(0.70, 1.0, ch.shore / bar + ragged * smoothstep(0.0, 0.3 * bar, ch.shore)))
+            * (1.0 - smoothstep(0.05, 0.35, ch.side) * smoothstep(0.0, 0.03, ch.shore));
         // Sortierung: am Wasser grob und grau, zur Aue hin sandig hell.
         let up_bar = clamp(ch.shore / bar, 0.0, 1.0);
         var kies = mix(vec3<f32>(0.27, 0.255, 0.23), vec3<f32>(0.47, 0.42, 0.33), smoothstep(0.25, 0.9, up_bar + (mid.g - 0.5) * 0.9));
@@ -73,13 +74,13 @@ fn fs_main(in: FullscreenOut) -> @location(0) vec4<f32> {
     let depth_sea = frame.grid.w - p.y;
     let sea = smoothstep(-0.06, 0.04, coast) * step(-0.02, depth_sea);
     let shelf = max(sea, sand_weight * smoothstep(0.35, 0.05, -depth_sea) * smoothstep(-1.0, -0.2, coast));
-    if (shelf > weight) {
+    if (shelf > 0.0 && (coast > 0.0 || shelf > weight)) {
         let ripple = 0.85 + 0.22 * mid.g + 0.12 * coarse.g;
         var sand = vec3<f32>(0.60, 0.51, 0.36) * ripple * mix(1.0, 0.72, smoothstep(0.0, 0.5, depth_sea));
         // Seegras und Fels in Flecken, mit der Tiefe häufiger.
         let reef = noise(xz + 9.3, 6.7, footprint);
-        let patches = smoothstep(0.50, 0.68, 0.5 * reef.g + 0.3 * coarse.g + 0.2 * mid.g + 0.10 * smoothstep(0.2, 1.5, depth_sea)) * smoothstep(0.08, 0.4, depth_sea);
-        sand = mix(sand, vec3<f32>(0.14, 0.16, 0.09), 0.65 * patches);
+        let patches = smoothstep(0.46, 0.74, 0.5 * reef.g + 0.3 * coarse.g + 0.2 * mid.g + 0.10 * smoothstep(0.2, 1.5, depth_sea)) * smoothstep(0.08, 0.4, depth_sea);
+        sand = mix(sand, vec3<f32>(0.14, 0.16, 0.09), 0.5 * patches);
         albedo = mix(albedo, sand, shelf);
         weight = max(weight, shelf);
     }
@@ -91,8 +92,8 @@ fn fs_main(in: FullscreenOut) -> @location(0) vec4<f32> {
         weight = max(weight, 1.0 - smoothstep(0.0, 0.03, above));
     }
 
-    // Nässe: Kapillarsaum über dem Spiegel, dunkler und satter.
+    // Nässe: Kapillarsaum über dem Spiegel und alles darunter, dunkler und satter.
     let wet = 1.0 - smoothstep(0.004, 0.016 + 0.02 * mid.r, above);
-    albedo *= mix(1.0, 0.5, wet * step(0.0, above));
+    albedo *= mix(1.0, 0.5, wet);
     return vec4<f32>(max(albedo, vec3<f32>(0.005)), clamp(weight, 0.0, 1.0));
 }

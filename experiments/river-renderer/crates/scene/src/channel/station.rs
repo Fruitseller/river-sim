@@ -261,7 +261,7 @@ fn river(input: &Input, line: &Line, rivers: &[Vec<Station>]) -> Option<Vec<Stat
         let w = half[0][i] + half[1][i];
         // Eingeengt fließt derselbe Abfluss tiefer.
         let squeeze = (width[i] / w.max(1e-4)).sqrt();
-        let depth = (0.018 + 0.28 * width[i]).min(DEPTH_MAX) * squeeze * (1.0 - 0.6 * riffle) * (1.0 + 0.35 * b * (1.0 - riffle));
+        let depth = (0.030 + 0.27 * width[i]).min(DEPTH_MAX) * squeeze * (1.0 - 0.6 * riffle) * (1.0 + 0.35 * b * (1.0 - riffle));
         let speed = 0.36 * (depth / 0.19).powf(2.0 / 3.0) * (slope[i].max(0.004) / 0.06).sqrt() * squeeze;
         let froude = speed / (2.2 * depth.max(0.01)).sqrt();
         st.level = level[i];
@@ -281,7 +281,8 @@ fn river(input: &Input, line: &Line, rivers: &[Vec<Station>]) -> Option<Vec<Stat
         st.depth *= lerp(0.25, 1.0, inside(&joint, total - st.s) * inside(&head, st.s));
         if mouth {
             // Ins Meer hinaus läuft die Rinne aus.
-            st.depth *= smoothstep(0.0, (2.5 + 1.4 * width_cells(st.discharge)) * cell, total - st.s).max(0.1);
+            let t = smoothstep(0.3, 1.0, (total - st.s) / ((2.5 + 2.0 * width_cells(st.discharge)) * cell));
+            st.depth = lerp(0.012, st.depth, t);
         }
     }
     Some(out)
