@@ -1,6 +1,6 @@
 # Scan-Materialien (#237): Herkunft, Lizenz, Prüfsummen
 
-Acht gescannte PBR-Sätze, gepackt zu zwei Textur-Arrays
+Zehn gescannte PBR-Sätze, gepackt zu zwei Textur-Arrays
 (`scripts/look/pack_scan_materials.py`, Ebenen-Reihenfolge = `SCAN_*` in
 `game/shaders/scan_material.gdshaderinc`). Die Quelldateien liegen nicht im
 Repo; wer neu packt, lädt sie von den Download-URLs und prüft die SHA-256
@@ -21,10 +21,14 @@ required“ (https://polyhaven.com/license). ambientCG: „Creative Commons CC0
 | 5 | Fels mit Moos unter der Waldgrenze (#341) | Poly Haven | aerial_rocks_02 | https://polyhaven.com/a/aerial_rocks_02 |
 | 6 | Grashang mit Felsköpfen (#341) | Poly Haven | aerial_rocks_04 | https://polyhaven.com/a/aerial_rocks_04 |
 | 7 | Wiese (#341) | Poly Haven | aerial_grass_rock | https://polyhaven.com/a/aerial_grass_rock |
+| 8 | Felswand mit Klüften, Wände und Felsköpfe (#341, Fels und Wände) | Poly Haven | marble_cliff_05 (Amal Kumar, 20 m) | https://polyhaven.com/a/marble_cliff_05 |
+| 9 | Altschnee mit durchstoßendem Schutt, Schneekante (#341, Fels und Wände) | Poly Haven | snow_field_aerial (Rob Tuytel, 80 m) | https://polyhaven.com/a/snow_field_aerial |
 
 Download: Poly Haven 1K-PNG je Karte unter
 `https://dl.polyhaven.org/file/ph-assets/Textures/png/1k/<asset>/<asset>_<karte>_1k.png`
-(Ebenen 5–7 als 2K: `…/png/2k/<asset>/<asset>_<karte>_2k.png`, nicht entsättigt)
+(Ebenen 5–9 als 2K: `…/png/2k/<asset>/<asset>_<karte>_2k.png`, 5–7 und 9 nicht
+entsättigt; `snow_field_aerial` heißt dort `col` statt `diff` und `height`
+statt `disp`)
 (`diff`, `nor_gl`, `rough`, `disp`); ambientCG als ZIP
 `https://ambientcg.com/get?file=<Asset>_1K-PNG.zip` (`Color`, `NormalGL`,
 `Roughness`, `Displacement`).
@@ -38,8 +42,8 @@ in `scan_material.gdshaderinc` ändert, packt neu und trägt ihn hier nach;
 
 | Datei | Inhalt | SHA-256 |
 | --- | --- | --- |
-| `scan_albedo.png` | RGB Albedo (sRGB, Helligkeit normiert), A Höhe | `0bd3357036bb8af9769bdce7e36dccd4b9714bf83b8f2d7c145d9c08a0866b09` |
-| `scan_normal.png` | RG Normale (OpenGL), B Rauheit | `d728dfae0f1bfd0a3728ce92ffb587911767049791b9384ee988f4894baf6211` |
+| `scan_albedo.png` | RGB Albedo (sRGB, Helligkeit normiert), A Höhe | `754002aa6e8954703b2315e67bbf910d445ff213a0c9b97175ac3d8b15db29ea` |
+| `scan_normal.png` | RG Normale (OpenGL), B Rauheit | `3452aa25c11502e6de450e28743510489993778395507abe8ff86de7f4a8cdf9` |
 
 ## Quelldateien
 
@@ -77,3 +81,11 @@ in `scan_material.gdshaderinc` ändert, packt neu und trägt ihn hier nach;
 | `aerial_grass_rock_nor_gl_2k.png` | `e78b6f7012c60d50da2ea295c2351427df415cfa1d5ec865b36859c31da211cc` |
 | `aerial_grass_rock_rough_2k.png` | `3621b27444955dc877f0bf5eea58a70d911d6a17f9dc104137b00b2079a6eabe` |
 | `aerial_grass_rock_disp_2k.png` | `4588acc4bdc3091758d6f08b0aaaaf82908f307d1609cbbc8c3a5e549c35583b` |
+| `marble_cliff_05_diff_2k.png` | `48047fc9ef879d297fc68179ae579d67ba174db685e181735f5fb12167984e3f` |
+| `marble_cliff_05_nor_gl_2k.png` | `d3632a82a8d096529ca7a68f36b99068402b44fc7f38c3c740c1bcbeb010e42c` |
+| `marble_cliff_05_rough_2k.png` | `838dcd3e85b17866590d7f2ddf6a82626758506f6740ab678e1aa36700340c36` |
+| `marble_cliff_05_disp_2k.png` | `56ba432965085f36625bb43a29a2d53863c173e2e60d93eee17fc7331121f295` |
+| `snow_field_aerial_col_2k.png` | `c3e2c1a613643a6a59e270c88bdcc9bdb62be9f717801885f84c535bb9ff0894` |
+| `snow_field_aerial_nor_gl_2k.png` | `25b5330aab9c470a4ea1bc855b64c056ab3430cae17217fa5853961e2bcd59d1` |
+| `snow_field_aerial_rough_2k.png` | `5400c09aa91c20ae8543eaa852821cda10af4b26ac5a7d7a5c2b8e5b0bf9bcef` |
+| `snow_field_aerial_height_2k.png` | `fa538f6a684a7f371e393e6b47be3af546d9daa019625ef051a31817bea7e6ab` |

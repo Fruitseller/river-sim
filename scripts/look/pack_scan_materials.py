@@ -60,6 +60,13 @@ LAYERS = [
     ("mossy_rock", "polyhaven_aerial_rocks_02", _ph("aerial_rocks_02", "2k"), 0.0),
     ("hillside", "polyhaven_aerial_rocks_04", _ph("aerial_rocks_04", "2k"), 0.0),
     ("meadow", "polyhaven_aerial_grass_rock", _ph("aerial_grass_rock", "2k"), 0.0),
+    # #341 Fels und Wände: Felswand im echten Maßstab (20 m, Klüfte und
+    # Risse) für Wände und Felsköpfe, und Altschnee aus der Luft (80 m, Schutt
+    # sticht durch) für die Schneekante. Aus 2K-Quellen.
+    ("cliff", "polyhaven_marble_cliff_05", _ph("marble_cliff_05", "2k")),
+    ("snow_field", "polyhaven_snow_field_aerial",
+     {"albedo": ["snow_field_aerial_col_2k.png"], "normal": ["snow_field_aerial_nor_gl_2k.png"],
+      "rough": ["snow_field_aerial_rough_2k.png"], "height": ["snow_field_aerial_height_2k.png"]}, 0.0),
 ]
 
 

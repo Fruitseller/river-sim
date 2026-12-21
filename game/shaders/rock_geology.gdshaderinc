@@ -25,6 +25,8 @@ const float GEO_MEMBER = 0.85;
 // Kluftabstand in der Aufsicht (≈ 38 m) und Pfeilerabstand der Pakete (≈ 90 m).
 const float GEO_JOINT = 0.38;
 const float GEO_PILLAR = 0.9;
+// Feine Klüftung (≈ 9 m Blöcke): nur im Bild, auf allem Fels.
+const float GEO_FINE_JOINT = 0.09;
 
 float geo_hash(vec2 c) {
 	vec2 k = vec2(0.3183099, 0.3678794);
