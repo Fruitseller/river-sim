@@ -1,6 +1,6 @@
 # Scan-Materialien (#237): Herkunft, Lizenz, Prüfsummen
 
-Fünf gescannte PBR-Sätze, gepackt zu zwei Textur-Arrays
+Acht gescannte PBR-Sätze, gepackt zu zwei Textur-Arrays
 (`scripts/look/pack_scan_materials.py`, Ebenen-Reihenfolge = `SCAN_*` in
 `game/shaders/scan_material.gdshaderinc`). Die Quelldateien liegen nicht im
 Repo; wer neu packt, lädt sie von den Download-URLs und prüft die SHA-256
@@ -18,9 +18,13 @@ required“ (https://polyhaven.com/license). ambientCG: „Creative Commons CC0
 | 2 | Schutt | ambientCG | Rocks006 | https://ambientcg.com/a/Rocks006 |
 | 3 | Kies (Flussbank) | Poly Haven | ganges_river_pebbles | https://polyhaven.com/a/ganges_river_pebbles |
 | 4 | Sand (Strand) | Poly Haven | aerial_beach_02 | https://polyhaven.com/a/aerial_beach_02 |
+| 5 | Fels mit Moos unter der Waldgrenze (#341) | Poly Haven | aerial_rocks_02 | https://polyhaven.com/a/aerial_rocks_02 |
+| 6 | Grashang mit Felsköpfen (#341) | Poly Haven | aerial_rocks_04 | https://polyhaven.com/a/aerial_rocks_04 |
+| 7 | Wiese (#341) | Poly Haven | aerial_grass_rock | https://polyhaven.com/a/aerial_grass_rock |
 
 Download: Poly Haven 1K-PNG je Karte unter
 `https://dl.polyhaven.org/file/ph-assets/Textures/png/1k/<asset>/<asset>_<karte>_1k.png`
+(Ebenen 5–7 als 2K: `…/png/2k/<asset>/<asset>_<karte>_2k.png`, nicht entsättigt)
 (`diff`, `nor_gl`, `rough`, `disp`); ambientCG als ZIP
 `https://ambientcg.com/get?file=<Asset>_1K-PNG.zip` (`Color`, `NormalGL`,
 `Roughness`, `Displacement`).
@@ -34,8 +38,8 @@ in `scan_material.gdshaderinc` ändert, packt neu und trägt ihn hier nach;
 
 | Datei | Inhalt | SHA-256 |
 | --- | --- | --- |
-| `scan_albedo.png` | RGB Albedo (sRGB, Helligkeit normiert), A Höhe | `7480a8f98be30e8b74d05743842f912aadbabbfae16e754f375c484c4bfc3251` |
-| `scan_normal.png` | RG Normale (OpenGL), B Rauheit | `7ba45a4da700a1a42906c4159e8714ea9a40e872c03241855bb74c2e5080ceff` |
+| `scan_albedo.png` | RGB Albedo (sRGB, Helligkeit normiert), A Höhe | `0bd3357036bb8af9769bdce7e36dccd4b9714bf83b8f2d7c145d9c08a0866b09` |
+| `scan_normal.png` | RG Normale (OpenGL), B Rauheit | `d728dfae0f1bfd0a3728ce92ffb587911767049791b9384ee988f4894baf6211` |
 
 ## Quelldateien
 
@@ -61,3 +65,15 @@ in `scan_material.gdshaderinc` ändert, packt neu und trägt ihn hier nach;
 | `aerial_beach_02_nor_gl_1k.png` | `0f0c3ab8cd848feffe0fa973f1205c11598ac855e8c8e38c1a33cf35485331dd` |
 | `aerial_beach_02_rough_1k.png` | `38f0d0507934678cac6d71509bcf149a590e7429a3be74e80468ea10e306e295` |
 | `aerial_beach_02_disp_1k.png` | `47c41fc52ad5c81405faa41eb678f1b4c93ae3dd331d0aef72d98985385e6710` |
+| `aerial_rocks_02_diff_2k.png` | `6d0319b0ebc97dae5e7ebeb02fe9252bdc78654b46b276907222a12935c07b18` |
+| `aerial_rocks_02_nor_gl_2k.png` | `53d4c2cac90801132a99054bd7d6132b230ddf9b12cc20c515caa7da0da6f01a` |
+| `aerial_rocks_02_rough_2k.png` | `2f5f3f21d17a82378f29ea3501b5f5d5bc827493bc309e5f7ab1c0795880fdb2` |
+| `aerial_rocks_02_disp_2k.png` | `3f080f5bec4b092ad4a7a6324c727010905c0f10b900a36bdeab4b2ef741147c` |
+| `aerial_rocks_04_diff_2k.png` | `db076a7e2b00e7ea120ba05fbbe47baa6e13c634d7ede8aa1f9d6c64da56551f` |
+| `aerial_rocks_04_nor_gl_2k.png` | `a9c6d1dd9ff2e8e355c4dff1c8260c5a5b2642e7123e1dd14a6f80a0722dd22b` |
+| `aerial_rocks_04_rough_2k.png` | `2b0d657325df2d0937f87345f2450e002fe2d090c7f90bfdfeeb4b2efcf047a5` |
+| `aerial_rocks_04_disp_2k.png` | `fd640131434b7919ee0e66b86d705a46e809ff1c019ec903b73f6cb343492eef` |
+| `aerial_grass_rock_diff_2k.png` | `b88e29903589b8a1a0448e4555f49fb1e0e653c1eae01358ab0666c8180e6e10` |
+| `aerial_grass_rock_nor_gl_2k.png` | `e78b6f7012c60d50da2ea295c2351427df415cfa1d5ec865b36859c31da211cc` |
+| `aerial_grass_rock_rough_2k.png` | `3621b27444955dc877f0bf5eea58a70d911d6a17f9dc104137b00b2079a6eabe` |
+| `aerial_grass_rock_disp_2k.png` | `4588acc4bdc3091758d6f08b0aaaaf82908f307d1609cbbc8c3a5e549c35583b` |
