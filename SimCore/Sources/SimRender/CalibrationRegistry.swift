@@ -161,6 +161,7 @@ public enum CalibrationRegistry {
         ("water_ribbon_waterline_scale", WaterRender.ribbonWaterlineScale),
         ("water_corridor_shore", WaterRender.corridorShoreFraction),
         ("water_corridor_shore_bend", WaterRender.corridorShoreBendShift),
+        ("water_corridor_shore_inner", WaterRender.corridorShoreInnerShift),
         // Abstand des Deckels über dem Gelände (#261).
         ("water_corridor_lid_clearance", CorridorProfile.lidClearance),
         ("water_ribbon_bank_opacity", WaterRender.ribbonBankOpacity),

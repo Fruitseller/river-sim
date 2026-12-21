@@ -141,6 +141,7 @@ uniform vec3 water_ocean_shallow_color;
 // das Band endet GENAU dort, wo die Böschung aus dem Wasser steigt.
 uniform float water_corridor_shore;
 uniform float water_corridor_shore_bend;
+uniform float water_corridor_shore_inner;
 // Deckel über dem Gelände an verbreiterten Kanten, wie der Korridor
 // (CorridorProfile.lidClearance).
 uniform float water_corridor_lid_clearance;
@@ -190,6 +191,24 @@ uniform float water_ribbon_glint_gain;       // Emission des Sonnenglitzerns
 
 // Wertrauschen derselben Quelle wie der Ozean-Shader (Issue #264).
 #include "res://shaders/value_noise.gdshaderinc"
+#include "res://shaders/river_gravel.gdshaderinc"
+
+// Wasserkörper über dem Bett (#341, Vorlage f): Beer-Lambert statt einer
+// Mischung zweier Farben. Das Bett (Kies am Gleithang, dunkler Grund in der
+// Rinne) scheint im Flachwasser klar türkis durch, in der Tiefe bleibt
+// dunkles Blau-Petrol. Optische Dicke = relative Tiefe × RIVER_TAU (× Rang,
+// Riffel flacher); Rot verschluckt das Wasser zuerst.
+// Entwurfsphase: Shader-Konstanten, noch nicht im Kalibrier-Register.
+const vec3 RIVER_DEEP = vec3(0.014, 0.068, 0.098);      // tiefe Rinne, Blau-Petrol (linear)
+const vec3 RIVER_ABSORB = vec3(2.3, 0.95, 0.7);         // Absorption je optischer Dicke
+const float RIVER_TAU = 2.8;                            // optische Dicke im Thalweg
+const vec3 RIVER_POOL_BED = vec3(0.10, 0.10, 0.08);     // Grund der Rinne (Schlick, Schatten)
+// Ufer-Rauschen der Wasserlinie (Anteil der Uferlinie): am Gleithang greift
+// das Wasser in Zungen in die Kiesbank, am Prallhang nur wenig.
+const float RIVER_SHORE_JITTER = 0.10;
+const float RIVER_SHORE_JITTER_BAR = 0.24;
+const float RIVER_CUT_SHADE = 0.55;                      // Abdunklung des Wassers vor der Prallhang-Wand
+const vec3 RIVER_CUT_BANK_WET = vec3(0.07, 0.055, 0.04); // nasse Erde am Prallhang (wie BANK_SOIL_DARK)
 
 // Kräusel-Gradient in Strömungs-Koordinaten (x längs, y quer): Rausch-Oktaven,
 // längs gestreckt und stromab verschoben. Jede Oktave blendet aus, sobald ihre
@@ -294,14 +313,36 @@ void fragment() {
 	float corridor = clamp(v_profile.x, 0.0, 1.0);
 	// Ableitung VOR dem Zweig: `corridor` ist interpoliert und nicht
 	// quad-uniform (Auslauf zum See/Meer), fwidth darin wäre undefiniert.
-	float off_w = abs(UV.x * 2.0 - 1.0) * 0.5 * band_width;
+	float s_w = (UV.x * 2.0 - 1.0) * 0.5 * band_width;   // signiert, + rechts
+	float off_w = abs(s_w);
 	float aa_w = max(fwidth(off_w), 1e-5);
+	// Ohne Korridor deckt das Band bis zu seiner Wasserlinie (`wet`); mit
+	// Korridor bis zur Uferlinie des Korridors (`cover`), das Wasser selbst
+	// endet davor an einer verrauschten Linie, dazwischen liegt nasser Kies.
+	float cover = wet;
+	float depth_c = 0.0;
+	float gamma_c = 0.0;
+	float cut_shade = 0.0;
 	if (corridor > 0.0) {
 		float side = UV.x < 0.5 ? -1.0 : 1.0;
-		float shore_w = max(v_profile.z, 1e-5)
-			* (water_corridor_shore - water_corridor_shore_bend * side * clamp(v_bend, -1.0, 1.0));
-		float wet_c = 1.0 - smoothstep(shore_w - aa_w, shore_w + aa_w, off_w);
-		float profile_c = clamp(1.0 - off_w / max(shore_w, 1e-5), 0.0, 1.0);
+		float beta = clamp(v_bend, -1.0, 1.0);
+		float ww = max(v_profile.z, 1e-5);
+		gamma_c = -side * beta;
+		float shore_w = ww * corridor_shore_share(gamma_c);
+		// Wasserlinie: Zungen und Buchten längs des Laufs (Bogenlänge), am
+		// Gleithang tief in die Bank, am Prallhang nur ein Zittern.
+		float jn = noise2(vec2(UV.y * 2.2, side * 5.3 + 1.0)) * 0.6
+			+ noise2(vec2(UV.y * 7.0 + off_w * 3.0, side * 3.1)) * 0.4;
+		float jitter = mix(RIVER_SHORE_JITTER, RIVER_SHORE_JITTER_BAR, max(-gamma_c, 0.0));
+		float shore_eff = shore_w * (1.0 - jitter * smoothstep(0.2, 0.85, jn));
+		float cover_c = 1.0 - smoothstep(shore_w - aa_w, shore_w + aa_w, off_w);
+		float wet_c = 1.0 - smoothstep(shore_eff - aa_w, shore_eff + aa_w, off_w);
+		float profile_c = clamp(1.0 - off_w / max(shore_eff, 1e-5), 0.0, 1.0);
+		depth_c = corridor_relative_depth(s_w, ww, beta);
+		// Am Prallhang spiegelt und beschattet die dunkle Wand das Wasser
+		// direkt davor: ein dunkler Saum, der das Außenufer lesbar macht.
+		cut_shade = smoothstep(0.6, 1.0, off_w / max(shore_w, 1e-5)) * smoothstep(0.1, 0.6, gamma_c);
+		cover = mix(wet, cover_c, corridor);
 		wet = mix(wet, wet_c, corridor);
 		profile = mix(profile, profile_c, corridor);
 	}
@@ -332,6 +373,8 @@ void fragment() {
 	// +1 am Prallhang (Kolk, tief), −1 am Gleithang (Bank, seicht).
 	float outward = -(UV.x * 2.0 - 1.0) * clamp(v_bend, -1.0, 1.0);
 	depth = clamp(depth + water_ribbon_bend_depth * outward, 0.0, 1.0);
+	// Mit Korridor gilt dessen Querprofil (#341).
+	depth = mix(depth, depth_c * mix(1.0, water_riffle_depth, riffle), corridor);
 
 	vec3 water = mix(water_shallow_color, water_deep_color, depth);
 	// Delta: sedimentbeladene Fahne über der Seefläche — heller und wärmer als
@@ -340,6 +383,18 @@ void fragment() {
 	water = mix(water, water_delta_plume_color, delta * 0.5);
 	// Altarm: stehendes, trübes Auwasser — grünlicher als der klare Lauf.
 	water = mix(water, water_oxbow_water_color, still * 0.5);
+	// Mit Korridor: Beer-Lambert über dem Bett (#341). Kies scheint am
+	// Gleithang klar durch, in der Rinne bleibt dunkles Blau-Petrol.
+	if (corridor > 0.0) {
+		float tau = depth_c * RIVER_TAU * mix(0.65, 1.0, clamp(0.35 + v_rank * 1.5, 0.0, 1.0))
+			* mix(1.0, 0.8, riffle);
+		vec3 trans = exp(-tau * RIVER_ABSORB);
+		vec3 bed_c = mix(river_gravel(v_world.xz, 0.85, length(fwidth(v_world.xz))),
+		                 RIVER_POOL_BED, smoothstep(0.35, 0.85, depth_c));
+		vec3 body_c = bed_c * trans + RIVER_DEEP * (1.0 - trans);
+		body_c *= 1.0 - RIVER_CUT_SHADE * cut_shade;
+		water = mix(water, body_c, corridor * running);
+	}
 
 	// Strömungs-Koordinaten des BANDS: x = Bogenlänge (UV.y, Welt, stromab
 	// stetig), y = Quer-Position in Weltmaß (UV.x × Bandbreite; bis zum
@@ -404,12 +459,14 @@ void fragment() {
 	float near_w = 1.0 - smoothstep(0.3, 1.0, footprint * water_foam_scale * 8.0);
 	float streak = mix(streak_far, streak_near, near_w);
 	// Riffel: belüftete, hellere Oberfläche, entlang der Striche gebrochen.
-	water_final = mix(water_final, water_riffle_color, riffle * mix(0.4, 1.0, smoothstep(0.3, 0.7, streak)) * plateau);
+	water_final = mix(water_final, water_riffle_color,
+		riffle * mix(0.4, 1.0, smoothstep(0.3, 0.7, streak)) * plateau * mix(1.0, 0.35, corridor));
 	// Gleithang: Kiesbank nur als schmale, unterbrochene Kante an der
 	// Wasserlinie (über den ganzen Lauf gezogen las sie sich als heller Saum).
 	float shoal_gate = smoothstep(0.55, 0.75, noise2(vec2(q.x * 4.0, q.y * 2.0) + 31.0));
 	water_final = mix(water_final, water_ribbon_shoal_color,
-		water_ribbon_shoal_mix * max(-outward, 0.0) * shoal_gate * (1.0 - smoothstep(0.0, water_ribbon_shoal_reach, profile)));
+		water_ribbon_shoal_mix * max(-outward, 0.0) * shoal_gate * (1.0 - smoothstep(0.0, water_ribbon_shoal_reach, profile))
+		* (1.0 - corridor));
 	// Weißwasser: Schaumfahnen in Fließrichtung nur, wo die Lauf-Größen es
 	// sagen (CUSTOM0: Stufen, Engstellen, Zusammenflüsse, Riffel). Weich über
 	// ein breites Fenster auf Streifen UND einem runden Rauschen: die frühere
@@ -418,16 +475,39 @@ void fragment() {
 	// aus, „Fahrbahnmarkierungen" (Gremium, Befund 3). Gremium 3, Befund 5:
 	// das Fenster (0,25 breit, ab Antrieb 0,15) deckte bei vollem Antrieb die
 	// halbe Fläche; jetzt schmaler, später und erst bei kräftigem Antrieb.
-	float foam_drive = clamp(whitewater + 0.5 * riffle * (1.0 - 0.5 * depth), 0.0, 1.0);
+	// #341: Weißwasser stärker und körnig (Vorlage f). Antrieb auch aus
+	// Riffel und Gefälle, Korn aus feinem, stromab wanderndem Rauschen
+	// (nur nah, in der Ferne trägt der Fleck).
+	float foam_drive = clamp(1.3 * whitewater + 0.8 * riffle * (1.0 - 0.5 * depth) + 0.6 * steep, 0.0, 1.0);
 	float blob = noise2(vec2(q.x * 2.5, q.y) * water_foam_scale * 0.5 + 17.0);
-	float foam_n = streak * 0.55 + blob * 0.45;
-	float foam = smoothstep(0.84 - 0.2 * foam_drive, 1.0 - 0.2 * foam_drive, foam_n)
-		* smoothstep(0.3, 0.85, foam_drive) * plateau * water_foam_amount * mix(0.6, 1.0, near_w);
+	float grain = noise2(vec2(UV.y - u_time * local_speed * 0.6, UV.x * band_width) * 55.0 + 23.0);
+	float foam_n = mix(streak * 0.6 + blob * 0.4, streak * 0.5 + blob * 0.12 + grain * 0.38, near_w);
+	float foam = smoothstep(0.80 - 0.32 * foam_drive, 0.93 - 0.32 * foam_drive, foam_n)
+		* smoothstep(0.1, 0.6, foam_drive) * plateau * water_foam_amount * mix(0.6, 1.0, near_w);
+	// Körnig statt Polster: ein zweites, feines Korn reißt die Schaumfläche
+	// in Flocken auf (nah), Lücken zeigen das Wasser darunter.
+	// In der Ferne gröber, aber ebenso aufgerissen: dort lag der Schaum einer
+	// Gefällestrecke sonst als geschlossene weiße Decke.
+	float grain2 = noise2(vec2(UV.y * 1.6 - u_time * local_speed * 0.9, UV.x * band_width) * 140.0 + 61.0);
+	float grain_far = noise2(vec2(q.x * 1.4, q.y * 2.0) * water_foam_scale * 1.2 + 37.0);
+	foam *= smoothstep(0.32, 0.66, mix(grain_far * 0.6 + streak * 0.4, grain2 * 0.7 + grain * 0.3, near_w));
+	// Strömungslinien: feine helle Fäden auf jedem fließenden Lauf, kräftiger
+	// über Riffel und Gefälle (die weißen Fäden in Vorlage f).
+	float lines = smoothstep(0.7, 0.9, streak) * (0.14 + 0.3 * max(riffle, steep)) * running * plateau
+		* mix(0.5, 1.0, near_w);
+	foam = clamp(foam + lines, 0.0, 1.0);
 	water_final = mix(water_final, water_ocean_shallow_color, in_sea * (1.0 - presence * 0.5));
 	water_final *= 1.0 - fresnel;
 	water_final = mix(water_final, water_foam_color, clamp(foam, 0.0, 1.0));
 
-	vec3 col = mix(water_ribbon_bank_color, water_final, wet);
+	// Zwischen verrauschter Wasserlinie und Uferlinie des Korridors: nasser
+	// Kies (dieselbe Quelle wie die Bank des Korridors daneben).
+	// Am Prallhang statt Kies nasse, dunkle Erde (wie die Wand des Korridors).
+	vec3 shore_col = mix(water_ribbon_bank_color,
+		mix(river_gravel(v_world.xz, 1.0, footprint),
+		    RIVER_CUT_BANK_WET, smoothstep(0.1, 0.5, gamma_c)),
+		corridor);
+	vec3 col = mix(shore_col, water_final, wet);
 	col *= cloud_light(v_world, u_time);
 	ALBEDO = col;
 	// Sonnenglitzern: Facetten in der Größe des Bildpunkts, die die Sonne ins
@@ -464,12 +544,15 @@ void fragment() {
 	// Raster-Rampe (0,55 seicht, seicht = Rand der Querlage) schien das helle
 	// Bett als Fahrrinne mit harter Kante durch. Seicht ist hier der Riffel,
 	// nicht die Querlage.
+	// #341: das Band malt das Bett selbst (Beer-Lambert oben) und deckt
+	// voll (water_ribbon_body_* = 1); der Korridor darunter zeigt sich nur
+	// noch jenseits der Uferlinie.
 	float body_c = mix(water_ribbon_body_shallow, water_ribbon_body_deep, mix(1.0, 1.0 - riffle, 0.6));
 	float body = mix(1.0, clamp(max(body_c, fresnel) + foam, 0.0, 1.0), corridor);
 	// Die See-Maske gilt nur ohne Korridor: mit ihm liegt Ufer und Bett über
 	// dem Gelände (Deckel-Tiefe), der Raster-See des Terrain-Shaders ist
 	// verdeckt, und das Band fehlte über jedem Tümpel im Gerinne (Querbalken).
-	ALPHA = ribbon_fade_alpha(sea_alpha * max(wet * body, bank * water_ribbon_bank_opacity)
+	ALPHA = ribbon_fade_alpha(sea_alpha * max(max(wet * body, cover * corridor), bank * water_ribbon_bank_opacity)
 		* (1.0 - lake * (1.0 - delta) * (1.0 - corridor)));
 	vec3 cam_w = CAMERA_POSITION_WORLD;
 	vec3 lid_w = corridor_lid_point(v_world, v_profile.y, cam_w);
@@ -487,6 +570,10 @@ void fragment() {
 	// Gremium 4, Befund 6: an Gefällestrecken kippte die starke Kräuselung
 	// die Normalen zur Sonne, der Lauf brannte als Chromfläche aus.
 	spec *= 1.0 - water_ribbon_steep_specular * steep;
+	// #341: Stromschnellen spiegeln den Himmel kaum (aufgerissene
+	// Oberfläche); mit dem dunkleren Wasserkörper lagen steile Strecken
+	// sonst als hellgraue Spiegelfläche im Tal.
+	spec *= 1.0 - 0.75 * smoothstep(0.1, 0.6, max(steep, riffle)) * corridor;
 	SPECULAR = mix(0.4, spec, wet);
 	// Stillwasser spiegelt die Wolken: Strahl am Wasserspiegel auf die
 	// Wolkenbasis, deren Deckung als heller Fleck (Licht, nicht Farbe; der

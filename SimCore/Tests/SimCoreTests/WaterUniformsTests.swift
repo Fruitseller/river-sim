@@ -136,7 +136,8 @@ final class WaterUniformsTests: XCTestCase {
     private static let ribbonFoamScalars = ["water_foam_scale"]
     /// Uferlinie des Korridors: das Band endet dort, der Korridor setzt dort
     /// seinen nassen Saum an (Gremium, Befund 1).
-    private static let corridorShoreScalars = ["water_corridor_shore", "water_corridor_shore_bend"]
+    private static let corridorShoreScalars = ["water_corridor_shore", "water_corridor_shore_bend",
+                                                 "water_corridor_shore_inner"]
     /// Deckel-Abstand über dem Gelände an verbreiterten Kanten: Band und
     /// Korridor heben ihren Deckel gleich weit (`CorridorProfile.lidClearance`, #261).
     private static let corridorLidScalars = ["water_corridor_lid_clearance"]
