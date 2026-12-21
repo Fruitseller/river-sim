@@ -10,7 +10,7 @@ const MAX_TUFTS: u64 = 1 << 20;
 const TUFT_BYTES: u64 = 24;
 /// Gegenstück `MEADOW_LEVELS` und Fenster 2 · RANGE0 / CELL0 in meadow.wgsl.
 const LEVELS: u32 = 3;
-const WINDOW: u32 = 672;
+const WINDOW: u32 = 960;
 
 pub struct Meadow {
     begin: wgpu::ComputePipeline,

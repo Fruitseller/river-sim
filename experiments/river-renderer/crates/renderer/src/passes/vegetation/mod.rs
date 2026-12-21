@@ -196,7 +196,7 @@ impl VegetationPass {
 #[derive(Debug, Default)]
 pub struct Stats {
     pub plants: u32,
-    /// Büschel des Bodenbewuchses (je 7 Dreiecke).
+    /// Büschel des Bodenbewuchses (je 6 Dreiecke).
     pub tufts: u32,
     pub instances: [u64; flora::LODS],
     pub triangles: [u64; flora::LODS],

@@ -115,6 +115,8 @@ fn tint_of(xz: vec2<f32>, r: vec4<f32>, moist: f32, species: u32) -> u32 {
     switch (species) {
         case SP_SPRUCE, SP_FIR: { c *= vec3<f32>(1.55, 1.40, 1.15); }
         case SP_PINE, SP_MOUNTAINPINE, SP_ALDER: { c *= vec3<f32>(1.20, 1.25, 1.05); }
+        case SP_WILLOW: { c *= vec3<f32>(0.62, 0.74, 0.62); }
+        case SP_LARCH: { c *= vec3<f32>(0.70, 0.90, 0.80); }
         case SP_MAPLE: { c *= vec3<f32>(0.56, 0.84, 0.95); }
         case SP_SHRUB: { c *= vec3<f32>(0.66, 0.84, 0.90); }
         case SP_BIRCH: { c *= vec3<f32>(0.66, 0.86, 0.90); }

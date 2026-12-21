@@ -136,13 +136,22 @@ fn entries() -> Vec<Entry> {
         let c = t.crown;
         // Totholz hat keine Krone; eine dünne Hülle hält es im Kronenfeld.
         let extinction = c.extinction.max(0.3);
-        let [r, g, b] = t.albedo;
+        let [r, g, b] = leaf_albedo(&t);
         Entry {
             lods: t.lods,
             hull: Hull { base: c.base, top: c.top, radius: c.radius, extinction, profile: c.profile, albedo: [r, g, b, 0.0] },
         }
     });
     trees.chain((0..REEDS).map(|v| reed(v as u32))).collect()
+}
+
+/// Mittlere Farbe des Laubs ohne Holz (`Tree::albedo` mittelt den Stamm mit).
+fn leaf_albedo(t: &flora::Tree) -> [f32; 3] {
+    let leaves: Vec<_> = t.lods[1].vertices.iter().filter(|v| v.leaf > 0.5).collect();
+    if leaves.is_empty() {
+        return t.albedo;
+    }
+    (leaves.iter().map(|v| Vec3::from(v.color)).sum::<Vec3>() / leaves.len() as f32).to_array()
 }
 
 fn build() -> Data {

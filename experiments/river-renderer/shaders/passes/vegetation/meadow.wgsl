@@ -14,9 +14,9 @@ struct Tuft {
 }
 
 const MEADOW_LEVELS: u32 = 3u;
-const CELL0: f32 = 0.018;
+const CELL0: f32 = 0.0125;
 const RANGE0: f32 = 6.0;
-const BLADES: u32 = 7u;
+const BLADES: u32 = 6u;
 
 @group(3) @binding(0) var site_tex: texture_2d<f32>;
 @group(3) @binding(1) var ground_tex: texture_2d<f32>;
@@ -84,13 +84,13 @@ fn cs_scatter(@builtin(global_invocation_id) id: vec3<u32>, @builtin(num_workgro
     // Wiesen sind fleckig: hohe Horste, kurzer Rasen, Hochstauden im Feuchten.
     let lush = fbm(xz * 2.2, 149u);
     let tall = smoothstep(0.42, 0.68, lush) * mix(0.5, 1.0, g.a);
-    let size = cell * mix(0.75, 1.9, tall) * (0.7 + 0.6 * q.x) * fade * mix(1.0, 0.55, shade) * mix(1.0, 0.6, 1.0 - s.a);
+    let size = cell * mix(0.95, 2.1, tall) * (0.7 + 0.6 * q.x) * fade * mix(1.0, 0.55, shade) * mix(1.0, 0.6, 1.0 - s.a);
 
     let base = textureSampleLevel(field_color, samp_linear, uv, 0.0).rgb;
     let dry = clamp(1.15 - g.a * 1.3 + (fbm(xz * 0.9, 151u) - 0.5) * 0.9, 0.0, 1.0);
     var c1 = mix(vec3<f32>(0.075, 0.150, 0.028), vec3<f32>(0.215, 0.190, 0.070), dry * 0.75);
     c1 *= 0.75 + 0.5 * q.y;
-    c1 = mix(c1, base * 1.4, 0.30);
+    c1 = mix(c1, base * 1.3, 0.45);
     // Blüten in Flecken auf hellen Wiesen.
     var kind = 0u;
     let bloom = smoothstep(0.62, 0.72, fbm(xz * 1.7, 157u)) * (1.0 - shade);
@@ -136,7 +136,7 @@ fn vs_main(@builtin(vertex_index) k: u32, @builtin(instance_index) instance: u32
             local += vec3<f32>(w, 0.0, w * 0.4);
         }
     } else {
-        let side = vec2<f32>(-dir.y, dir.x) * t.size * 0.17 * (f32(corner) * 2.0 - 1.0);
+        let side = vec2<f32>(-dir.y, dir.x) * t.size * 0.15 * (f32(corner) * 2.0 - 1.0);
         local += vec3<f32>(side.x, 0.0, side.y);
     }
     // Füße folgen dem Hang.
