@@ -25,6 +25,8 @@ const CLIP_TIGHT: f32 = 1.0;   // Zweifel am Verlauf, Wasser, reaktive Pixel
 const DOUBT: f32 = 2.0;
 // Gedächtnis reaktiver Pixel als Anteil von `taa_frames`.
 const REACTIVE_MEMORY: f32 = 0.35;
+// Mittleres Gewicht des schmalen Kerns bei nativer Auflösung (π / KERNEL).
+const EVEN: f32 = 1.05;
 // Gedächtnis in Bildern bei schneller Bewegung (ab 8 Ausgabepixeln je Bild).
 const MOVING_MEMORY: f32 = 10.0;
 // Verdeckung zählt erst ab dieser Parallaxe (interne Pixel): darunter ist es
@@ -157,7 +159,7 @@ fn cs_main(@builtin(global_invocation_id) id: vec3<u32>) {
     let mean = m1 / 9.0;
     let sigma = sqrt(max(m2 / 9.0 - mean * mean, vec3<f32>(0.0)));
     let fallback = wide.rgb / wide.a;
-    let fresh = min(narrow.a, 1.0);
+    var fresh = min(narrow.a, 1.0);
 
     let world = world_from_depth(pixel_uv(near_pix), max(near_depth, 1e-7));
     let moving = visible_motion(near_pix, textureLoad(opaque_depth, near_pix, 0), textureLoad(water_surface, near_pix, 0));
@@ -186,7 +188,11 @@ fn cs_main(@builtin(global_invocation_id) id: vec3<u32>) {
     let memory = frames * mix(REACTIVE_MEMORY, 1.0, trust) / (ratio * ratio);
     let kept = min(old.a, memory);
     let young = 1.0 - smoothstep(0.5, 3.0, kept);
-    let current = mix(narrow.rgb / max(narrow.a, 1e-5), fallback, young);
+    // Reaktive Pixel vergessen schnell: mit ortsabhängigem Gewicht bliebe das
+    // Raster der Proben stehen. Dort zählt der breite Kern, überall gleich viel.
+    let steady = smoothstep(0.0, 0.7, trust);
+    let current = mix(narrow.rgb / max(narrow.a, 1e-5), fallback, max(young, 1.0 - steady));
+    fresh = mix(EVEN / (ratio * ratio), fresh, steady);
     let alpha = fresh / (kept + fresh);
     let c = max(from_ycocg(mix(h, current, alpha)), vec3<f32>(0.0));
     textureStore(resolved, id.xy, vec4<f32>(unsquash(c), kept + fresh));

@@ -38,5 +38,5 @@ fn surface_level(size: f32) -> f32 {
 
 // Dasselbe für die Pixelgröße am Ort beim Zeichnen, samt `lod_bias`.
 fn surface_lod(footprint: f32) -> f32 {
-    return max(log2(footprint / surface_texel()) + lod_bias(), 0.0);
+    return max(log2(footprint / surface_texel()), 0.0);
 }
