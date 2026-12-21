@@ -77,7 +77,12 @@ pub fn contour_seeds(n: usize, f: &[f32]) -> Vec<(usize, f32)> {
         }
         let (i, j) = (k % n, k / n);
         let axis = |a: Option<usize>, b: Option<usize>| {
-            [a, b].into_iter().flatten().filter(|&m| f[m] <= 0.0).map(|m| f[k] / (f[k] - f[m])).fold(f32::INFINITY, f32::min)
+            [a, b]
+                .into_iter()
+                .flatten()
+                .filter(|&m| f[m] <= 0.0)
+                .map(|m| f[k] / (f[k] - f[m]))
+                .fold(f32::INFINITY, f32::min)
         };
         let x = axis((i > 0).then(|| k - 1), (i + 1 < n).then(|| k + 1));
         let y = axis((j > 0).then(|| k - n), (j + 1 < n).then(|| k + n));

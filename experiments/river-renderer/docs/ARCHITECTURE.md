@@ -78,6 +78,10 @@ decken dasselbe Weltquadrat wie die Sim-Raster ab, eine halbe Zelle über die
 Gruppe 4 (`fields/light/`) und werden nur über `common/light.wgsl`, `sky.wgsl` und
 `air.wgsl` gelesen. Kein Pass rechnet eigene Schatten oder eigenen Dunst.
 
+**Wasser und Bett:** eine Quelle, `crates/scene/src/channel` (CPU). Sie liefert
+Spiegel, Bettgrenzen und Strömung als Felder; die Höhen-Synthese endet mit
+`channel_carve`, der Wasser-Pass liest denselben Spiegel (README § Wasser und Gerinne).
+
 ## Bildaufbau (Hauptlinie)
 
 1. Feld-Stufen (Compute, bei Szenenwechsel bzw. amortisiert): Höhen-Verfeinerung

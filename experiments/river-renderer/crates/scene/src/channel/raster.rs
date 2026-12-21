@@ -23,7 +23,8 @@ pub struct WaterFields {
     /// Uferlinie (negativ im Wasser), z Seite (−1 Gleithang … +1 Prallhang),
     /// w Riffel (0 Kolk … 1); Halbfloat-Bits.
     pub channel: Vec<[u16; 4]>,
-    /// Halbe Auflösung: xy Geschwindigkeit (Welt/s), z Weißwasser, w Halbbreite.
+    /// Halbe Auflösung, alle Mip-Stufen hintereinander: xy Geschwindigkeit
+    /// (Welt/s), z Weißwasser, w Halbbreite.
     pub flow: Vec<[u16; 4]>,
     pub coast: Coast,
 }
@@ -52,6 +53,8 @@ struct Acc {
 const EMPTY: Acc = Acc { hi: 1e3, lo: -1e3, level: NO_WATER, shore: 4.0, sum: [0.0; 7], weight: 0.0 };
 
 const TILE: usize = 128;
+/// Tiefste fließende Wassersäule (Kolk im engen Bogen).
+const COLUMN_MAX: f32 = 0.34;
 
 pub(super) fn rasterize(scene: &Scene, input: &Input, rivers: &[Vec<Station>], params: &Params) -> WaterFields {
     let res = params.res;
@@ -106,7 +109,13 @@ pub(super) fn rasterize(scene: &Scene, input: &Input, rivers: &[Vec<Station>], p
                     for i in range(0, ti) {
                         let p = at(ti * TILE + i, tj * TILE + j);
                         let v = [p[0] - a.pos[0], p[1] - a.pos[1]];
-                        let u = ((v[0] * d[0] + v[1] * d[1]) / len2).clamp(0.0, 1.0);
+                        let u = (v[0] * d[0] + v[1] * d[1]) / len2;
+                        // Vor der Quelle und hinter dem Ende hört das Gerinne auf,
+                        // eine runde Kappe schnitte Dellen in den Hang.
+                        if (k == 0 && u < 0.0) || (k as usize + 2 == river.len() && u > 1.0) {
+                            continue;
+                        }
+                        let u = u.clamp(0.0, 1.0);
                         let e = [v[0] - u * d[0], v[1] - u * d[1]];
                         let dd = e[0] * e[0] + e[1] * e[1];
                         let slot = &mut best[j * TILE + i];
@@ -166,9 +175,10 @@ pub(super) fn rasterize(scene: &Scene, input: &Input, rivers: &[Vec<Station>], p
         res,
         level: vec![[NO_WATER, -1e3]; res * res],
         channel: vec![[0; 4]; res * res],
-        flow: vec![[0; 4]; half * half],
+        flow: Vec::new(),
         coast: coast(input),
     };
+    let mut flow = vec![[0.0f32; 4]; half * half];
     for (t, acc) in &parts {
         let (ti, tj) = (t % tiles, t / tiles);
         for j in 0..TILE.min(res - tj * TILE) {
@@ -180,6 +190,11 @@ pub(super) fn rasterize(scene: &Scene, input: &Input, rivers: &[Vec<Station>], p
                 // Bezug der Solltiefe ist der Spiegel desselben Texels, auch wo W
                 // jenseits des Ufers abfällt: W − Tiefe ergibt wieder `hi`.
                 let mut level = if a.weight > 0.0 { a.level.max(a.sum[6] / w) } else { a.level };
+                // Liegt das Bett eines tieferen Nachbarn darunter, fällt das Wasser
+                // zu ihm hinab: fließend steht nirgends mehr als `COLUMN_MAX`.
+                if a.weight > 0.0 {
+                    level = level.min(a.hi + COLUMN_MAX).max(a.level);
+                }
                 // Schneidet ein tieferer Nachbar das Ufer an, endet das Wasser dort.
                 if a.weight > 0.0 && a.shore > 0.0 && level > a.level {
                     level = level.min(a.hi - 0.003).max(a.level);
@@ -189,12 +204,27 @@ pub(super) fn rasterize(scene: &Scene, input: &Input, rivers: &[Vec<Station>], p
                 out.channel[k] = [depth, a.shore, a.sum[0] / w, a.sum[1] / w].map(half_bits);
                 if x % 2 == 0 && y % 2 == 0 && x / 2 < half && y / 2 < half {
                     let v = [a.sum[2] / w, a.sum[3] / w, (a.sum[4] / w).min(1.0), a.sum[5] / w];
-                    out.flow[y / 2 * half + x / 2] = v.map(half_bits);
+                    flow[y / 2 * half + x / 2] = v;
                 }
             }
         }
     }
-    out
+    let mut size = half;
+    loop {
+        out.flow.extend(flow.iter().map(|v| v.map(half_bits)));
+        if size == 1 {
+            return out;
+        }
+        size /= 2;
+        flow = (0..size * size)
+            .map(|k| {
+                let q = (k / size * 2) * (2 * size) + k % size * 2;
+                std::array::from_fn(|c| {
+                    0.25 * (flow[q][c] + flow[q + 1][c] + flow[q + 2 * size][c] + flow[q + 2 * size + 1][c])
+                })
+            })
+            .collect();
+    }
 }
 
 impl Acc {
@@ -221,11 +251,14 @@ impl Acc {
         let v = [st.tan[0] * u - st.tan[1] * out, st.tan[1] * u + st.tan[0] * out];
         // Weißwasser: Schießen (Froude), Schwellen unter schnellem Wasser und der
         // Anprall am Prallhang.
-        let riffle = 0.85 * st.riffle * smoothstep(0.10, 0.36, st.speed) * smoothstep(0.10, 0.4, st.half[0] + st.half[1]);
+        let riffle =
+            0.85 * st.riffle * smoothstep(0.10, 0.36, st.speed) * smoothstep(0.10, 0.4, st.half[0] + st.half[1]);
         let against = 0.5 * smoothstep(0.55, 0.95, b.side) * smoothstep(0.15, 0.4, st.speed);
         let foam = (st.foam.max(riffle) * lerp(0.55, 1.0, b.share)).max(against);
         let level = st.level - section::level_drop(st, b.shore);
-        for (s, v) in self.sum.iter_mut().zip([b.side, st.riffle, v[0], v[1], foam, 0.5 * (st.half[0] + st.half[1]), level]) {
+        for (s, v) in
+            self.sum.iter_mut().zip([b.side, st.riffle, v[0], v[1], foam, 0.5 * (st.half[0] + st.half[1]), level])
+        {
             *s += w * v;
         }
         self.weight += w;
@@ -280,7 +313,8 @@ impl Lakes {
                 cells.push(k);
                 deepest = deepest.max(input.filled[k] - input.h[k]);
                 let (i, j) = (k % n, k / n);
-                let near = [(i > 0, k.wrapping_sub(1)), (i + 1 < n, k + 1), (j > 0, k.wrapping_sub(n)), (j + 1 < n, k + n)];
+                let near =
+                    [(i > 0, k.wrapping_sub(1)), (i + 1 < n, k + 1), (j > 0, k.wrapping_sub(n)), (j + 1 < n, k + n)];
                 for (_, m) in near.into_iter().filter(|x| x.0) {
                     if !seen[m] && wet(m) {
                         seen[m] = true;
@@ -321,7 +355,11 @@ impl Lakes {
         let sea = input.sea - drop(input.sample_far(&self.sea, c));
         let near = (c[1].round().clamp(0.0, input.n as f32 - 1.0) as usize) * input.n
             + c[0].round().clamp(0.0, input.n as f32 - 1.0) as usize;
-        let lake = if self.level[near] > NO_WATER { self.level[near] - drop(input.sample_far(&self.dist, c)) } else { NO_WATER };
+        let lake = if self.level[near] > NO_WATER {
+            self.level[near] - drop(input.sample_far(&self.dist, c))
+        } else {
+            NO_WATER
+        };
         sea.max(lake).max(NO_WATER)
     }
 }

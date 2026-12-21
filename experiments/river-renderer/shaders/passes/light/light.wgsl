@@ -96,12 +96,6 @@ fn fs_main(in: FullscreenOut) -> @location(0) vec4<f32> {
         default: { return vec4<f32>(terrain_sky_light(s.world, s.normal) * crown_sky_transmit(point) / sky_irradiance(s.normal), 1.0); }
     }
     let v = normalize(frame.camera_pos.xyz - s.world);
-    if (s.class_id == CLASS_WATER) {
-        let c = s.albedo * irradiance(s.world, s.normal);
-        let r = reflect(-v, s.normal);
-        let f = 0.02 + 0.98 * pow(1.0 - max(dot(s.normal, v), 0.0), 5.0);
-        return vec4<f32>(apply_air(mix(c, scene_radiance(s.world, r, 0.02), f), s.world), 1.0);
-    }
     let albedo = surface_albedo(s.albedo);
     var c = vec3<f32>(0.0);
     let f0 = 0.04;

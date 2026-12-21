@@ -26,8 +26,8 @@ const BRANCH_MIN_Q: f32 = 900.0;
 /// Ein Seitenarm, der einen Lauf verlässt, führt diesen Anteil des Abflusses.
 const BRANCH_SHARE: f32 = 0.3;
 /// So weit (Zellen) neben einem Lauf gilt der D8-Abfluss als dessen Wasser: die
-/// Rinne der Sim liegt oft ein bis zwei Zellen neben der Mittellinie.
-const COVER: f32 = 3.0;
+/// Rinne der Sim liegt oft ein bis zwei Zellen neben der Mittellinie, in Schluchten auch weiter.
+const COVER: f32 = 4.5;
 
 pub fn lines(scene: &Scene, input: &Input, params: &Params) -> Result<Vec<Line>, SceneError> {
     let mut out = meanders(scene, input, params)?;
@@ -48,6 +48,17 @@ fn meanders(scene: &Scene, input: &Input, params: &Params) -> Result<Vec<Line>, 
         return Ok(Vec::new());
     };
     let (cells, starts, q) = (cells.f32s()?, starts.indices()?, q.f32s()?);
+    let nodes = q.len();
+    if cells.len() != 2 * nodes || starts.last().is_some_and(|&e| e as usize > nodes) || !starts.is_sorted() {
+        return Err(SceneError::Invalid {
+            what: "sim_meander_*".into(),
+            why: format!(
+                "{} Koordinaten und {:?} als letzter Anfang passen nicht zu {nodes} Knoten",
+                cells.len(),
+                starts.last()
+            ),
+        });
+    }
     let mut out = Vec::new();
     for w in starts.windows(2) {
         let (a, b) = (w[0] as usize, w[1] as usize);

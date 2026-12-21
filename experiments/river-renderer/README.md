@@ -3,8 +3,8 @@
 Eigener Landschaftsrenderer in Rust/wgpu/WGSL neben dem Godot-Spiel. Liest einen
 eingefrorenen Szenen-Export (`docs/EXPORT_FORMAT.md`), Aufteilung und Regeln in
 `docs/ARCHITECTURE.md`. Stand: Fundament (G-Buffer, Bildkette, Weltfelder,
-Referenz-AA, Zeitmessung), Licht und Luft, Vegetation und Oberfläche (je ein
-Abschnitt unten); Flüsse, Meer und Seen sind schlichte Platzhalter.
+Referenz-AA, Zeitmessung), Licht und Luft, Vegetation, Oberfläche, Wasser und Gerinne
+(je ein Abschnitt unten).
 
 Alle Befehle aus diesem Ordner (`experiments/river-renderer/`).
 
@@ -29,6 +29,7 @@ oder `RR_SHADERS`.
 ```sh
 E=…/exports/1337-nah
 target/release/rr shot  $E --out bild.png [--size 1728x1052] [--set sun=0 --set debug_view=2]
+target/release/rr shot  $E --out nah.png --orbit 15,13,5,0.5,0.32 --time 12   # eigene Kamera, Zeitpunkt
 target/release/rr view  $E                        # Fenster, Start an der Export-Kamera
 target/release/rr bench $E --seconds 10           # nur ohne fremde GPU-Last (pgrep -fl -i godot leer)
 target/release/rr path  $E --out fahrt/ --frames 60
@@ -64,10 +65,10 @@ RR_EXPORT_ROOT=…/exports scripts/shots.sh ausgabe/ [rr-Argumente…]   # Abgab
   Merkmalsbilder mit.
 
 Schalter (`--set name=wert`, im Viewer per Taste; Liste druckt jeder Lauf):
-`jitter height_res surface_godot surface_synth surface_talus terrain terrain_px terrain_morph
-surface_rock surface_shell surface_material surface_micro surface_debug rivers corridor vegetation veg_meadow
+`jitter channel_res river_min_q channel_carve height_res surface_godot surface_synth surface_talus terrain terrain_px terrain_morph
+surface_rock surface_shell surface_material surface_micro surface_debug water water_* vegetation veg_meadow
 veg_size veg_symbol veg_thin veg_lod veg_fade veg_wind veg_ao veg_debug sun sky_light debug_view
-sea lakes sun_disk exposure tonemap`, Licht und Luft s. u. `debug_view`: 1 Albedo,
+sun_disk exposure tonemap`, Licht und Luft s. u. `debug_view`: 1 Albedo,
 2 Normale, 3 Tiefe, 4 Klasse, 5 Rauheit, 6 Bewegung (|Pixel| / 16), 7 Sonnen-
 Sichtbarkeit, 8 Himmelslicht, 9 Abpraller, 10 Offenheit. `height_res` und `sun_res`
 gelten ab Start bzw. `R`. Eigene Kamera für shot, bench und path: `--eye x,y,z
@@ -91,7 +92,7 @@ Gruppe 1). Bauplan: `research/design-light.md`.
 | `apply_air(farbe, welt)`, `air_between(welt)` | Dunst und Nebel davor (Durchlass, Streulicht) |
 
 - **Forward-Flächen:** `scene_color` enthält Himmel und Luft schon. Wer es bricht,
-  wendet `air_between` nur auf seinen eigenen Anteil an (Beispiel `passes/sea/sea.wgsl`).
+  wendet `air_between` nur auf seinen eigenen Anteil an (Beispiel `passes/water/water.wgsl`).
 - **Sonne:** `sun_h` hält je Texel vier Schattenhöhen über die Sonnenscheibe; der
   Halbschatten wächst mit dem Werferabstand, Kaskaden gibt es nicht. Ein
   (max,+)-Scan je Zeile im Sonnenraum rechnet es exakt.
@@ -232,6 +233,51 @@ Prüfen: `--set debug_view=1 --set veg_ao=0 --set veg_debug=1` (Art), `2` (Alter
 - Schichtdicke und Provinz-Anteil der Lithologie stehen als Konstanten in `strata.wgsl`
   (Produktionswerte aus `sim.config`); der Loader reicht sie noch nicht durch.
 
+## Wasser und Gerinne
+
+Der Wasserspiegel ist ein Feld, keine Geometrie. `scene::channel` (CPU, ohne GPU
+testbar) rechnet aus Mäander-Läufen, D8-Netz, `filled` und Meeresspiegel einmal je
+Szene vier Raster; `common/channel.wgsl` (Gruppe 1, in jedem Shader mit
+`surface`) ist der einzige Lesezugang:
+
+| Feld | Kanäle |
+| --- | --- |
+| `water_level` (Rg32Float, 4096²) | R Spiegel W (Welt-Y; jenseits des Ufers unter das Gelände fallend, ohne Wasser −100) · G Untergrenze des Geländes |
+| `channel` (Rgba16Float, 4096²) | R Bett-Solltiefe unter W (negativ = Obergrenze über W) · G Abstand zur Uferlinie (Welt, negativ im Wasser, gekappt bei 4) · B −1 Gleithang … +1 Prallhang · A 0 Kolk … 1 Riffel |
+| `flow_velocity` (Rgba16Float, 2048², Mips) | RG Geschwindigkeit xz (Welt/s) · B Weißwasser · A Halbbreite (Welt, 0 = kein Gerinne) |
+| `coast` (Rg32Float, n²) | R Abstand zur Küste (+ im Meer) · G Wellen-Laufzeit zur Küste (s) |
+
+```wgsl
+struct Channel { level: f32, depth: f32, shore: f32, side: f32, riffle: f32 }
+fn channel_at(xz: vec2<f32>) -> Channel
+fn water_level_at(xz: vec2<f32>) -> f32        // < NO_WATER: weit und breit kein Wasser
+fn flow_at(xz: vec2<f32>) -> vec4<f32>         // dazu flow_at_lod(xz, lod)
+fn channel_carve(h: f32, xz: vec2<f32>) -> f32 // letzter Schritt der Höhen-Synthese
+```
+
+`channel_carve` klemmt jede Geländehöhe zwischen Unter- und Obergrenze: im
+Wasser ist das Ergebnis W − Tiefe, am Ufer mindestens W + 0,008. Es addiert
+nichts, die Verfeinerung darunter ist beliebig. Wächter:
+`scene/src/channel/tests.rs` (mit `RR_EXPORT_ROOT` auch an den echten Exporten)
+und `carved_height_keeps_the_water_contract` (GPU).
+
+`passes/water` zeichnet Fluss, See und Meer in einem Vollbild-Pass: Eintritt des
+Sehstrahls in W, Uferlinie = Schnitt mit dem gezeichneten Bett. Ausnahme sind
+Wände und Bäche unter drei Texeln Breite, dort gilt der Uferabstand. Die Tiefe
+der Oberfläche steht danach in `depth`, `WaterPass::surface_out` hat für zeitliche
+Filter Bewegung samt Strömung (xy), reaktiv (z), Deckung (w; 0 = `gb_motion`).
+`record_bed` malt Kies, Sand und Nässe vorläufig als Abziehbild in `gb_albedo`;
+übernimmt das Gelände das Material, `water_bed=0`.
+
+| Schalter | Wirkung |
+| --- | --- |
+| `channel_carve` · `channel_res` · `river_min_q` | Einschnitt · Rasterkante · kleinster Bach (die letzten beiden beim Start) |
+| `water` · `water_bed` | Wasserfläche · Ufermaterial |
+| `water_refraction` `water_absorb` `water_reflect` `water_terrain_reflection` `water_caustics` | Optik |
+| `water_waves` `water_flow` `water_rapids` `water_foam` `water_surf` | Bewegung |
+| `water_min_px` | Mindestbreite eines Laufs in der Totale |
+| `water_debug` | 1 W − Bett, 2 Strömung, 3 Normale |
+
 ## Kameratreue (gemessen 2026-12-21)
 
 Godot: rechtshändig, +Y oben, Blick entlang −Z, vertikales fov. `Camera` nimmt
@@ -264,14 +310,13 @@ pollster 1.0.3, anyhow 1.0.105. Toolchain: Rust 1.100, Edition 2024.
 
 ## Offene Punkte
 
-- Platzhalter: Meer ohne Struktur, Himmel ohne Wolken.
-- Fluss-Bänder und Korridor liegen teils unter der Geländefläche (Godot schreibt die
-  Tiefe auf dem Deckel, `ribbon_profile`), daher ausgefranste Ufer und fehlende Altarme.
-  Raster-Zubringer (`water`) fehlen ganz.
+- Himmel ohne Wolken.
+- Wasser: Altarme fehlen, Bäche zeigen am Bett noch das Raster, der Sehstrahl muss
+  fallen (Kamera nie unter der Wasserfläche). `surface_out` liest noch niemand;
+  `gb_motion` zeigt im Wasser die Bewegung des Grunds.
 - Die Fels-Verschiebung (bis 0,42 Welteinheiten) entsteht erst im Vertex-Shader:
   Schattenhöhen, Abpraller und Pflanzenfüße kennen nur das Feld `height`. Bänke werfen
   nur Kontaktschatten, Pflanzen am Wandfuß verschwinden stellenweise im Fels.
-- `gb_motion` kennt das Forward-Wasser nicht: dort steht die Bewegung des Grunds.
 - Vegetation: kein Verdeckungs-Culling, `crown` wird auch bei stehender Kamera neu
   gerechnet; `veg_ao` steckt in der Albedo und dämpft damit auch die Sonne.
 - `rr path` ist nur ein Kreis um den Blickpunkt.

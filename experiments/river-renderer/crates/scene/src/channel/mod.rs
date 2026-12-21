@@ -115,7 +115,9 @@ pub(crate) fn lerp(a: f32, b: f32, t: f32) -> f32 {
 /// Wertrauschen in −1…1 mit stetiger Ableitung, deterministisch.
 pub(crate) fn noise(x: f32, y: f32, seed: u32) -> f32 {
     let hash = |i: i32, j: i32| -> f32 {
-        let mut h = (i as u32).wrapping_mul(0x9E37_79B1) ^ (j as u32).wrapping_mul(0x85EB_CA77) ^ seed.wrapping_mul(0xC2B2_AE3D);
+        let mut h = (i as u32).wrapping_mul(0x9E37_79B1)
+            ^ (j as u32).wrapping_mul(0x85EB_CA77)
+            ^ seed.wrapping_mul(0xC2B2_AE3D);
         h = (h ^ (h >> 15)).wrapping_mul(0x2C1B_3C6D);
         h = (h ^ (h >> 12)).wrapping_mul(0x297A_2D39);
         h ^= h >> 15;

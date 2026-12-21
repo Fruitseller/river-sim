@@ -16,7 +16,9 @@ pub const SWITCHES: &[Switch] = &[
     Switch { name: "water_refraction", default: 1.0, doc: "Brechung des Betts" },
     Switch { name: "water_absorb", default: 1.0, doc: "Tiefenfarbe und Trübung (Beer-Lambert)" },
     Switch { name: "water_reflect", default: 1.0, doc: "Himmelsspiegelung und Sonnenglanz" },
-    Switch { name: "water_terrain_reflection", default: 1.0, doc: "Gelände spiegelt sich (Strahl über das Höhenfeld)" },
+    Switch {
+        name: "water_terrain_reflection", default: 1.0, doc: "Gelände spiegelt sich (Strahl über das Höhenfeld)"
+    },
     Switch { name: "water_caustics", default: 1.0, doc: "Lichtnetz auf dem Grund" },
     Switch { name: "water_surf", default: 1.0, doc: "Brandung und Wellenauflauf an der Küste" },
     Switch { name: "water_waves", default: 1.0, doc: "Wellen auf See und Meer" },
@@ -333,7 +335,11 @@ fn spectrum() -> Vec<[f32; 4]> {
 
 type Steps = Vec<(wgpu::ComputePipeline, wgpu::BindGroup, u32)>;
 
-fn wave_tiles(init: &PassInit, spectrum: &wgpu::Buffer, sizes: &wgpu::Buffer) -> anyhow::Result<(Steps, wgpu::Texture)> {
+fn wave_tiles(
+    init: &PassInit,
+    spectrum: &wgpu::Buffer,
+    sizes: &wgpu::Buffer,
+) -> anyhow::Result<(Steps, wgpu::Texture)> {
     let device = init.device;
     let mips = TILE.ilog2() + 1;
     let texture = device.create_texture(&wgpu::TextureDescriptor {

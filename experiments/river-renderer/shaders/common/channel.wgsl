@@ -42,8 +42,12 @@ fn water_level_at(xz: vec2<f32>) -> f32 {
     return textureSampleLevel(water_level_field, samp_linear, uv, 0.0).r;
 }
 
+fn flow_at_lod(xz: vec2<f32>, lod: f32) -> vec4<f32> {
+    return textureSampleLevel(flow_velocity_field, samp_linear, channel_uv(xz), lod);
+}
+
 fn flow_at(xz: vec2<f32>) -> vec4<f32> {
-    return textureSampleLevel(flow_velocity_field, samp_linear, channel_uv(xz), 0.0);
+    return flow_at_lod(xz, 0.0);
 }
 
 // Schneidet Bett und Ufer in die Geländehöhe `h` (Welt-Y) am Punkt xz: im Wasser

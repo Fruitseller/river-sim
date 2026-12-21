@@ -5,9 +5,9 @@
 //! prüft Größe, `dtype` und die Mesh-Indizes. Was hier durchkommt, darf der
 //! Renderer ohne weitere Prüfung hochladen.
 
+pub mod channel;
 mod error;
 mod manifest;
-pub mod channel;
 pub mod synth;
 
 use std::collections::BTreeMap;

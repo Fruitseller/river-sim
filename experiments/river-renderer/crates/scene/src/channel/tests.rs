@@ -37,7 +37,8 @@ fn water_never_climbs() {
 
 #[test]
 fn half_floats_match_reference_values() {
-    let pairs = [(0.0, 0), (1.0, 0x3c00), (-2.0, 0xc000), (0.5, 0x3800), (65504.0, 0x7bff), (1e9, 0x7bff), (5.960_464_5e-8, 1)];
+    let pairs =
+        [(0.0, 0), (1.0, 0x3c00), (-2.0, 0xc000), (0.5, 0x3800), (65504.0, 0x7bff), (1e9, 0x7bff), (5.960_464_5e-8, 1)];
     for (x, bits) in pairs {
         assert_eq!(half_bits(x), bits, "{x}");
     }
@@ -59,7 +60,10 @@ fn every_river_runs_downhill_to_the_sea() {
                 assert!(w[1].level <= w[0].level + 1e-4, "{name}, Lauf {k} bei s = {}", w[1].s);
             }
             for s in r {
-                assert!(s.level >= sea - 1e-4 && s.depth > 0.0 && s.half[0] > 0.0 && s.half[1] > 0.0 && s.speed > 0.0, "{name} {k}: {s:?}");
+                assert!(
+                    s.level >= sea - 1e-4 && s.depth > 0.0 && s.half[0] > 0.0 && s.half[1] > 0.0 && s.speed > 0.0,
+                    "{name} {k}: {s:?}"
+                );
             }
         }
     }
@@ -99,13 +103,17 @@ fn bed_lies_below_the_water_and_banks_above() {
                     dry += 1;
                     flooded += (ground < level) as u32;
                     if level - ground > deepest {
-                        (deepest, worst) = (level - ground, [x * texel, z * texel, level - input.sea, shore, h - level]);
+                        (deepest, worst) =
+                            (level - ground, [x * texel, z * texel, level - input.sea, shore, h - level]);
                     }
                 }
             }
             let share = |a: u32, b: u32| a as f32 / b.max(1) as f32;
-            println!("{name} (rau {rough}): {wet} nass, {:.3} % ragen heraus; {dry} trocken, {:.3} % geflutet, höchstens {deepest:.3} tief {worst:.2?}",
-                100.0 * share(poking, wet), 100.0 * share(flooded, dry));
+            println!(
+                "{name} (rau {rough}): {wet} nass, {:.3} % ragen heraus; {dry} trocken, {:.3} % geflutet, höchstens {deepest:.3} tief {worst:.2?}",
+                100.0 * share(poking, wet),
+                100.0 * share(flooded, dry)
+            );
             assert!(wet > 200, "{name}");
             // Rest: Kiesinseln an Riffeln, und Stellen, an denen ein tieferer Lauf
             // die Rampe eines Sees anschneidet (gemessen 0,002 % und 0,007 %).

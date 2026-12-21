@@ -74,7 +74,8 @@ pub fn bounds(st: &Station, n: f32) -> Bounds {
         let y = (shore - ledge).max(0.0);
         // Abbrüche: die Wand springt längs vor und zurück.
         let slump = 1.0 + 0.45 * detail * noise(st.s / 0.12, 0.5, 51);
-        hi = 0.06 * shore.min(ledge) + y * lerp(1.1, 3.6, b) * slump + lerp(3.0, 9.0, b) * y * y + 9.0 * y * y * y;
+        // Nie steiler als etwa zwei Texel je Wand, sonst sägt das Raster.
+        hi = 0.06 * shore.min(ledge) + y * lerp(0.9, 2.1, b) * slump + lerp(3.0, 6.0, b) * y * y + 9.0 * y * y * y;
         share = 0.0;
     } else {
         // Kiesbank knapp über dem Spiegel, dahinter die Kante der Aue.
@@ -83,7 +84,10 @@ pub fn bounds(st: &Station, n: f32) -> Bounds {
         let relief = 0.012 * streak * smoothstep(0.0, 0.10, on) * (1.0 - smoothstep(0.7 * bar, bar + 1e-3, shore));
         // Hochwasserrinne hinter der Bank, im engen Bogen zeitweise nass.
         let back = (shore - 0.68 * bar) / (0.16 * bar + 1e-3);
-        let chute = 0.055 * smoothstep(0.55, 0.95, b) * (-back * back).exp() * smoothstep(-0.2, 0.5, noise(st.s / 0.9, 0.5, 41));
+        let chute = 0.055
+            * smoothstep(0.55, 0.95, b)
+            * (-back * back).exp()
+            * smoothstep(-0.2, 0.5, noise(st.s / 0.9, 0.5, 41));
         hi = 0.004 * smoothstep(0.0, 0.02, shore) + 0.075 * on + relief - chute
             + lerp(0.12, 0.45, 0.5 + 0.5 * noise(st.s / 0.8, 0.5, 61)) * y
             + 0.4 * y * y
