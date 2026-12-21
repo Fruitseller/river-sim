@@ -69,7 +69,7 @@ vec4 sky_bake_at(vec3 world_pos) {
 // derselben Karte): als Sonnenschatten, das Himmelslicht bleibt. Der Punkt
 // liest die Deckung dort, wo sein Strahl zur Sonne die Schicht kreuzt, auf
 // einer groben Mip-Stufe (die Wolke ist dick, ihr Schatten weich).
-// `air_cloud_v2` (`RS_SKYSEA=1`, air/pass_skysea.glsl): dichte Kumuli, der
+// `air_cloud_v2` (Standard, `RS_SKYSEA=0` nimmt E3, air/pass_skysea.glsl): dichte Kumuli, der
 // Schatten folgt dem Körper, Gelände an der Wolkenbasis und Nahwolken
 // löschen ihn (README § Wolken und offenes Meer).
 uniform bool air_clouds = false;

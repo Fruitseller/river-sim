@@ -11,8 +11,7 @@ extends Node
 ##    Welt, im selben Pass; ihre Schatten fallen als Sonnenschatten (nicht als
 ##    Albedo-Faktor) auf Land, Wasser und Bäume (sun_bake.gdshaderinc).
 ## Alle Werte stehen in Lighting.gd (`AIR_*`). Nur Darstellung, nichts geht in
-## die Sim zurück. `RS_SKYSEA=1` (Lighting.skysea) nimmt die Wolken aus
-## „Wolken und offenes Meer" (pass_skysea.glsl, cloud_map_skysea.glsl,
+## die Sim zurück. Standard sind die Wolken aus „Wolken und offenes Meer" (pass_skysea.glsl, cloud_map_skysea.glsl,
 ## Werte `SKYSEA_*`). Braucht ein RenderingDevice (Forward+); ohne bleibt es bei
 ## der Umgebung aus Lighting.make_environment.
 const Lighting = preload("res://scripts/Lighting.gd")
@@ -25,7 +24,7 @@ const COVER := "res://shaders/air_cloud_cover.gdshaderinc"
 const MAP_SIZE := 1024
 const MAP_MIPS := 7
 const NOISE_SIZE := 32
-## `RS_SKYSEA=1`: zwei Kanäle je Texel (cloud_map_skysea.glsl), die Karte
+## Standard (`RS_SKYSEA=0` nimmt die Werte darüber): zwei Kanäle je Texel (cloud_map_skysea.glsl), die Karte
 ## hat 0,23 Welteinheiten je Texel, das Rauschen 0,07: Quellkuppen und
 ## Fransen bleiben auch in der Nähe scharf.
 const SKYSEA_MAP_SIZE := 2048
@@ -43,7 +42,7 @@ var cam: Camera3D
 var world_size := 0.0
 var sea_y := 0.0
 var clouds := true
-## Werte der Wolken (Lighting.air_clouds: E3 oder `RS_SKYSEA=1`).
+## Werte der Wolken (Lighting.air_clouds: Standard, mit `RS_SKYSEA=0` die von E3).
 var cloud := {}
 
 var _rd: RenderingDevice

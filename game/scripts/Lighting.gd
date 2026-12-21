@@ -196,14 +196,15 @@ const AIR_CLOUD_WIND := Vector2(0.30, 0.11)
 const AIR_CLOUD_SHADOW := 0.72
 const AIR_CLOUD_SHADOW_SKY := 0.6
 
-## „Wolken und offenes Meer" (#341, `RS_SKYSEA=1`, sonst gelten die Werte
-## darüber; docs/look-hillclimb/341-gen/README.md § Wolken und offenes Meer):
+## „Wolken und offenes Meer" (#341, seit dem Urteil des Eigners Standard;
+## `RS_SKYSEA=0` nimmt die Werte darüber, A/B im selben Build;
+## docs/look-hillclimb/341-gen/README.md § Wolken und offenes Meer):
 ## dichte Kumuli mit Quellkuppen (shaders/air/pass_skysea.glsl,
 ## cloud_map_skysea.glsl) und das Windfeld des offenen Meers
 ## (ocean_coast.gdshaderinc `sea_open_enabled`). Nur Darstellung, braucht
 ## wie die Luft ein RenderingDevice.
 static func skysea() -> bool:
-	return OS.get_environment("RS_SKYSEA") == "1"
+	return OS.get_environment("RS_SKYSEA") != "0"
 
 ## Größte Dicke der Schicht (die Türme sind je nach Deckung 1,5 bis 6
 ## Einheiten hoch), Kachelgröße der Karte, Bedeckungsgrad. Über der Insel
@@ -227,7 +228,7 @@ const SKYSEA_CLOUD_FORM := Vector4(2.5, 2.0, 0.5, 0.65)
 const SKYSEA_CLOUD_STEPS := 192.0
 const SKYSEA_CLOUD_SHADOW_SKY := 0.45
 
-## Werte der Wolken für die gewählte Fassung (E3 oder `RS_SKYSEA=1`).
+## Werte der Wolken für die gewählte Fassung (Standard oder E3 mit `RS_SKYSEA=0`).
 ## `form` mit den Entwurfsschlüsseln `air_cloud_edge`, `air_cloud_billow`,
 ## `air_cloud_wisp`, `air_cloud_shadow`, dazu `air_cloud_density`
 ## (RS_LOOK_SET, nur mit dem Schalter).

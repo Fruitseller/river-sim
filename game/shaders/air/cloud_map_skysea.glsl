@@ -1,5 +1,5 @@
-// Wolkenkarte von „Wolken und offenes Meer" (#341, `RS_SKYSEA=1`, ohne den
-// Schalter cloud_map.glsl; scripts/Air.gd): einmal beim
+// Wolkenkarte von „Wolken und offenes Meer" (#341, Standard; mit
+// `RS_SKYSEA=0` cloud_map.glsl; scripts/Air.gd): einmal beim
 // Start gerechnet, kachelbar. Körper (pass_skysea.glsl) und Schatten
 // (sun_bake.gdshaderinc) lesen dieselbe Karte; sie driftet nur als Ganzes.
 //
