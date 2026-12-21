@@ -9,12 +9,13 @@
 //! Tiefe), am Ufer liegt die Untergrenze über dem Spiegel. Welche Verfeinerung
 //! das Gelände darunter hat, spielt damit keine Rolle.
 
-mod march;
-mod network;
+pub(crate) mod march;
+pub(crate) mod network;
 mod raster;
 mod section;
-mod station;
+pub(crate) mod station;
 
+pub(crate) use raster::half_bits;
 pub use raster::{Coast, WaterFields};
 pub use station::Station;
 
@@ -49,7 +50,7 @@ pub(crate) struct Input {
 }
 
 impl Input {
-    fn new(scene: &Scene) -> Result<Input, SceneError> {
+    pub fn new(scene: &Scene) -> Result<Input, SceneError> {
         let w = &scene.manifest.world;
         let world = |v: Vec<f32>| v.into_iter().map(|h| h * w.height_scale).collect::<Vec<f32>>();
         let h = world(scene.buffer("heights")?.f32s()?);

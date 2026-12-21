@@ -111,6 +111,8 @@ pub fn write(dir: &Path, n: usize) -> Result<(), SceneError> {
             put(name, dtype, shape.clone(), &zero)?;
         }
     }
+    // −1 = keine Bank; 0 hieße „ganze Welt gerade abgelagert".
+    put("sim_barAge", "f32", vec![n, n], bytemuck::cast_slice(&vec![-1.0f32; n * n]))?;
     // Derselbe Lauf als Mittellinie der Sim (Zellkoordinaten, Quelle → Mündung).
     let nodes: Vec<f32> = (0..=90)
         .flat_map(|k| {
@@ -182,7 +184,7 @@ const EMPTY_FIELDS: &[(&str, &str, &[usize])] = &[
     ("plume", "f32", &[]),
     (
         "sim_h sim_rock sim_sed sim_upliftBase sim_rain sim_rainWeight sim_lithHardness sim_lithErodeK sim_lithBed \
-         sim_lithProvince sim_temperature sim_snow sim_ice sim_veg sim_riparian sim_barAge sim_hf sim_waterLevel \
+         sim_lithProvince sim_temperature sim_snow sim_ice sim_veg sim_riparian sim_hf sim_waterLevel \
          sim_lakeBalance sim_saltCrust sim_endorheicInflow sim_area sim_areaMFD sim_streamMap sim_streamRate \
          sim_disturb sim_regenPending sim_flowWeight",
         "f32",

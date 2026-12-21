@@ -8,3 +8,8 @@ license.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 bytemuck.workspace = true
+
+[dev-dependencies]
+# Nur Tests (Prüfung von `common/aue.wgsl`) und das Beispiel `aue-debug` (PNG).
+naga = { version = "31.0.1", features = ["wgsl-in"] }
+image.workspace = true

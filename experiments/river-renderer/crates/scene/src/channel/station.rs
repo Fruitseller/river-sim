@@ -354,6 +354,6 @@ fn river(input: &Input, line: &Line, rivers: &[Vec<Station>]) -> Option<Vec<Stat
 
 /// Kanalbreite der Sim (`MeanderState.beltWidthCells`, an `sim_meander_width`
 /// geprüft): ∝ √Q nach Leopold/Maddock, gedeckelt.
-fn width_cells(q: f32) -> f32 {
+pub fn width_cells(q: f32) -> f32 {
     (0.0894 * q.max(0.0).sqrt()).min(WIDTH_CAP_CELLS)
 }

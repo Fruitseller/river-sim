@@ -93,7 +93,7 @@ pub fn dist(a: [f32; 2], b: [f32; 2]) -> f32 {
 
 /// Gleichmäßiger Abstand `STEP`, dann `rounds` Glättungen (Enden fest): nimmt
 /// den Zubringern die Treppen des D8-Rasters, aus denen sie entstanden sind.
-fn resample(p: &[[f32; 2]], q: &[f32], rounds: usize) -> Line {
+pub fn resample(p: &[[f32; 2]], q: &[f32], rounds: usize) -> Line {
     let total = length(p);
     let m = (total / STEP).round().max(2.0) as usize;
     let (mut pts, mut qs) = (Vec::with_capacity(m + 1), Vec::with_capacity(m + 1));

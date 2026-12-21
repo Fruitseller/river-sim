@@ -1600,6 +1600,8 @@ name = "scene"
 version = "0.1.0"
 dependencies = [
  "bytemuck",
+ "image",
+ "naga",
  "serde",
  "serde_json",
 ]

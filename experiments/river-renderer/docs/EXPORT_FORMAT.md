@@ -243,3 +243,10 @@ genauso mit `oxbow_strip_starts`.
 
 Bei einer Welt ohne Läufe oder Altarme haben die Knotenpuffer Länge 0 (leere
 Datei), die Strip-Starts genau einen Eintrag 0.
+
+## Abgeleitete Felder
+
+Nicht Teil des Exports, aber aus ihm gerechnet: Gerinne (`scene::channel`,
+`README.md` § Wasser und Gerinne) und Geschichte der Aue (`scene::floodplain`,
+`aue_time`, `aue_form`, `aue_chron`; Kanäle, Einheiten, Lesefunktion und
+`aue-debug` in `crates/scene/README.md` § Aue-Felder).

@@ -7,6 +7,7 @@
 
 pub mod channel;
 mod error;
+pub mod floodplain;
 mod manifest;
 pub mod synth;
 
