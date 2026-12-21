@@ -77,6 +77,7 @@ fn shell_march(p: vec3<f32>, n: vec3<f32>, soft: f32) -> vec3<f32> {
 fn fs_main(in: VsOut) -> GBufferOut {
     let dist = distance(frame.camera_pos.xyz, in.world);
     let px = dist * pixel_angle();
+    cloud_px = px;
     let xz = in.base.xz;
     let base_dx = dpdx(in.base.xz);
     let base_dy = dpdy(in.base.xz);

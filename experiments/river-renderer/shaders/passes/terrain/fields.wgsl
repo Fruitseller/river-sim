@@ -21,6 +21,19 @@
 @group(3) @binding(21) var scan_normal: texture_2d_array<f32>;  // rg Normale (OpenGL), b Rauheit
 @group(3) @binding(22) var<uniform> scan_mean: array<vec4<f32>, 10>;
 @group(3) @binding(23) var samp_repeat: sampler;
+@group(3) @binding(24) var cloud_tex: texture_2d<f32>;       // kachelbares fbm, Periode 16 Zellen (clouds.rs)
+
+// Bildpunkt in Welt; 0 im Vertex-Shader (dann Mip 0).
+var<private> cloud_px: f32 = 0.0;
+
+// Fraktales Rauschen aus der Textur, Mittel 0,5. `q` = Ort · freq + Versatz; `freq`
+// nur für die Mip-Stufe. Zwei gedrehte Abgriffe: die Kachel fällt nicht auf.
+fn cloud(q: vec2<f32>, freq: f32) -> f32 {
+    let lod = log2(max(cloud_px * freq * 32.0, 1.0));
+    let a = textureSampleLevel(cloud_tex, samp_repeat, q / 16.0, lod).r;
+    let b = textureSampleLevel(cloud_tex, samp_repeat, ROT2 * q * (0.73 / 16.0) + 0.37, lod).g;
+    return 0.5 + 0.72 * (a + b - 1.0);
+}
 
 fn field(t: texture_2d<f32>, uv: vec2<f32>) -> vec4<f32> {
     return textureSampleLevel(t, samp_linear, uv, 0.0);
@@ -80,7 +93,7 @@ fn lie_at(xz: vec2<f32>) -> Lie {
 fn rock_amount(xz: vec2<f32>, y: f32, slope: f32, site: RockSite) -> f32 {
     let s = field(f_surface, sim_uv(xz));
     let hard = strata_hardness(strata_layer(y, site.bed), site.province);
-    let patchy = fbm(xz * 1.7 + 5.1, 5) - 0.5;
+    let patchy = cloud(xz * 1.7 + 5.1, 1.7) - 0.5;
     let outcrop = 0.68 * smoothstep(0.65, 1.8, slope) + 0.30 * hard * smoothstep(0.5, 1.1, slope) + 0.9 * patchy;
     // Unter Wasser liegt Sand auf dem Hang.
     let dry = smoothstep(frame.grid.w - 0.5, frame.grid.w - 0.05, y);

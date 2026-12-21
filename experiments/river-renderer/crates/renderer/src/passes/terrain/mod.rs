@@ -3,6 +3,7 @@
 //! räumliche Verschiebung nach `common/geology.wgsl`, Material je Pixel aus den
 //! Sim-Feldern und den Scans (`scans.rs`, shaders/passes/terrain/material.wgsl).
 
+mod clouds;
 mod lod;
 mod scans;
 
@@ -11,7 +12,7 @@ use crate::switches::Switch;
 
 pub const SWITCHES: &[Switch] = &[
     Switch { name: "terrain", default: 1.0, doc: "Gelände zeichnen" },
-    Switch { name: "terrain_px", default: 5.0, doc: "Zielabstand der Gelände-Vertices in Pixeln (räumlich)" },
+    Switch { name: "terrain_px", default: 7.0, doc: "Längste Kante der Gelände-Dreiecke in Pixeln (räumlich); Vertexabstand im Mittel das 0,6-fache" },
     Switch { name: "surface_rock", default: 1.0, doc: "Fels: Verschiebung im Raum (Bänke, Klüfte, Bruchflächen), Stärke" },
     Switch { name: "surface_shell", default: 1.0, doc: "Fels-Feinform: Strahl durch die Schale, Haarrisse" },
     Switch { name: "surface_material", default: 1.0, doc: "Material aus den Feldern (0 = Makrofarbe des Exports)" },
@@ -60,6 +61,7 @@ fn bindings(init: &PassInit) -> anyhow::Result<(wgpu::BindGroupLayout, wgpu::Bin
         contents: bytemuck::cast_slice(&scans.means),
         usage: wgpu::BufferUsages::UNIFORM,
     });
+    let clouds = clouds::texture(device, init.queue);
     let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
         label: Some("terrain repeat"),
         address_mode_u: wgpu::AddressMode::Repeat,
@@ -87,6 +89,7 @@ fn bindings(init: &PassInit) -> anyhow::Result<(wgpu::BindGroupLayout, wgpu::Bin
         entry(21, array),
         entry(22, uniform),
         entry(23, wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering)),
+        frame::tex_entry(24, wgpu::TextureSampleType::Float { filterable: true }),
     ]);
     let layout =
         device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("terrain"), entries: &layout });
@@ -96,6 +99,7 @@ fn bindings(init: &PassInit) -> anyhow::Result<(wgpu::BindGroupLayout, wgpu::Bin
         wgpu::BindGroupEntry { binding: 21, resource: wgpu::BindingResource::TextureView(&scans.normal) },
         wgpu::BindGroupEntry { binding: 22, resource: means.as_entire_binding() },
         wgpu::BindGroupEntry { binding: 23, resource: wgpu::BindingResource::Sampler(&sampler) },
+        wgpu::BindGroupEntry { binding: 24, resource: wgpu::BindingResource::TextureView(&clouds) },
     ]);
     let group = device
         .create_bind_group(&wgpu::BindGroupDescriptor { label: Some("terrain"), layout: &layout, entries: &entries });

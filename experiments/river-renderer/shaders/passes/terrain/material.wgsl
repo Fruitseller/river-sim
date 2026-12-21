@@ -176,8 +176,8 @@ fn meadow(g: GroundPoint, maps: vec4<f32>, surf: vec4<f32>, cov: vec4<f32>) -> L
     let uv = sim_uv(xz);
     let rain = field(f_rain, uv).r;
     let veg = field(f_veg, uv).r;
-    let broad = fbm(xz * 0.35 + 2.0, 3);
-    let patchy = fbm(xz * 1.9 + 9.0, 4);
+    let broad = cloud(xz * 0.35 + 2.0, 0.35);
+    let patchy = cloud(xz * 1.9 + 9.0, 1.9);
     // Mulden und Rinnen feucht, Rücken trocken.
     let hollow = clamp((0.5 - maps.b) * 1.2, -0.5, 0.5);
     let wet = clamp(0.30 * smoothstep(0.2, 1.1, rain) + 0.45 * maps.r + hollow + 0.25 * cov.a + 0.8 * (broad - 0.5) + 0.45 * (patchy - 0.5), 0.0, 1.0);
@@ -205,7 +205,7 @@ fn meadow(g: GroundPoint, maps: vec4<f32>, surf: vec4<f32>, cov: vec4<f32>) -> L
             if (fade <= 0.0) {
                 break;
             }
-            let q = xz + (vec2<f32>(vnoise(xz / size * 1.7), vnoise(xz / size * 1.7 + 9.1)) - 0.5) * size * 0.9;
+            let q = xz + (vec2<f32>(cloud(xz / size * 0.9, 0.0), cloud(xz / size * 0.9 + 9.1, 0.0)) - 0.5) * size * 0.9;
             let t = tussocks(ROT2 * q / size + f32(k) * 5.3, 400 + k);
             let cover_ = fade * smoothstep(1.3, 0.8, g.slope) * smoothstep(0.25, 0.65, patchy + 0.25 * (veg - 0.5));
             let tone = mix(vec3<f32>(0.78, 0.86, 0.70), vec3<f32>(1.32, 1.20, 1.02), t.w);
@@ -216,8 +216,8 @@ fn meadow(g: GroundPoint, maps: vec4<f32>, surf: vec4<f32>, cov: vec4<f32>) -> L
         // Viehgangeln: schmale Tritte quer zum Hang, wo er steil und grün ist.
         let steps_ = smoothstep(0.35, 0.7, g.slope) * smoothstep(1.5, 1.0, g.slope) * (1.0 - smoothstep(0.006, 0.02, g.px));
         if (steps_ > 0.0) {
-            let w = (g.world.y + 0.22 * vnoise(xz * 2.3) + 0.05 * vnoise(xz * 9.0)) / 0.045;
-            let broken = smoothstep(0.45, 0.75, fbm(xz * 2.7 + 40.0, 3));
+            let w = (g.world.y + 0.22 * cloud(xz * 2.3, 2.3) + 0.05 * cloud(xz * 9.0, 9.0)) / 0.045;
+            let broken = smoothstep(0.45, 0.75, cloud(xz * 2.7 + 40.0, 2.7));
             l.bump += vec3<f32>(0.0, 0.22 * cos(w * 6.2831853), 0.0) * steps_ * broken;
         }
     }
@@ -225,7 +225,7 @@ fn meadow(g: GroundPoint, maps: vec4<f32>, surf: vec4<f32>, cov: vec4<f32>) -> L
 }
 
 fn forest_floor(g: GroundPoint, meadow_: Layer) -> Layer {
-    let n = fbm(g.base.xz * 7.0, 3);
+    let n = cloud(g.base.xz * 7.0, 7.0);
     var l = meadow_;
     l.albedo = mix(vec3<f32>(0.040, 0.054, 0.018), vec3<f32>(0.072, 0.060, 0.030), n) * mix(1.0, luma(meadow_.albedo) / 0.11, 0.6);
     l.height *= 0.6;
@@ -238,7 +238,7 @@ fn rock_tone(p: vec3<f32>, site: RockSite, bed_id: f32) -> vec3<f32> {
     let massive = smoothstep(-0.1, 0.9, site.province);
     let sediment = mix(vec3<f32>(0.190, 0.160, 0.128), vec3<f32>(0.300, 0.262, 0.212), bed_id);
     let granite = mix(vec3<f32>(0.178, 0.172, 0.168), vec3<f32>(0.262, 0.248, 0.232), bed_id);
-    let stain = fbm(vec2<f32>(p.x + p.z * 0.4, p.y * 1.3 + p.z * 0.7) * 0.75, 4);
+    let stain = cloud(vec2<f32>(p.x + p.z * 0.4, p.y * 1.3 + p.z * 0.7) * 0.75, 0.75);
     return mix(sediment, granite, massive)
          * mix(vec3<f32>(0.90, 0.98, 1.06), vec3<f32>(1.12, 0.99, 0.82), smoothstep(0.38, 0.66, stain));
 }
@@ -251,11 +251,11 @@ fn rock(g: GroundPoint, maps: vec4<f32>) -> Layer {
     c *= mix(0.82, 1.14, g.form.hard) * mix(0.92, 1.08, g.form.block_id) * mix(0.80, 1.18, g.form.facet_id);
     // Wasserstreifen: schmal quer, lang in der Falllinie.
     let across = dot(p.xz, normalize(vec2<f32>(-g.n.z, g.n.x) + 1e-4));
-    let streak = fbm(vec2<f32>(across * 4.0, p.y * 0.55) + 31.0, 4);
+    let streak = cloud(vec2<f32>(across * 4.0, p.y * 0.55) + 31.0, 4.0);
     let steep = smoothstep(1.0, 2.2, g.slope);
     c *= mix(1.0, 0.58, steep * smoothstep(0.50, 0.70, streak));
     // Flechten auf Schultern.
-    let lichen = smoothstep(0.35, 0.8, g.n.y) * smoothstep(0.42, 0.66, fbm(p.xz * 6.0 + p.y * 3.0, 3));
+    let lichen = smoothstep(0.35, 0.8, g.n.y) * smoothstep(0.42, 0.66, cloud(p.xz * 6.0 + p.y * 3.0, 6.0));
     c = mix(c, vec3<f32>(0.150, 0.148, 0.098), 0.6 * lichen);
     c *= mix(1.0, 0.50, g.form.crack * 0.8) * mix(1.10, 0.62, g.fine);
     var l = Layer(c, vec3<f32>(0.0), 0.82, 0.6);
@@ -274,7 +274,7 @@ fn rock(g: GroundPoint, maps: vec4<f32>) -> Layer {
 fn scree(g: GroundPoint, coarse: f32) -> Layer {
     // Frischer Bruch, etwas heller als die verwitterte Wand.
     var c = rock_tone(g.at, g.site, 0.6) * 1.08;
-    c *= mix(0.85, 1.12, fbm(g.base.xz * 2.6, 3));
+    c *= mix(0.85, 1.12, cloud(g.base.xz * 2.6, 2.6));
     var l = Layer(c, vec3<f32>(0.0), 0.9, 0.5);
     if (sw_on(SW_SURFACE_MICRO)) {
         let fine = scan_wall(SCAN_SCREE, g, 0.42, 6.28);
@@ -286,7 +286,7 @@ fn scree(g: GroundPoint, coarse: f32) -> Layer {
         // Blöcke: eckig, je Block eigener Ton; die Größe wächst zum Fuß.
         for (var k = 0; k < 2; k++) {
             let size = select(0.034, 0.085, k == 1);
-            let share = select(1.0, smoothstep(0.35, 0.9, coarse) * smoothstep(0.35, 0.6, fbm(g.at.xz * 3.7, 2)), k == 1);
+            let share = select(1.0, smoothstep(0.35, 0.9, coarse) * smoothstep(0.35, 0.6, cloud(g.at.xz * 3.7, 3.7)), k == 1);
             let fade = share * (1.0 - smoothstep(0.15, 0.5, g.px / size));
             if (fade <= 0.0) {
                 continue;
@@ -303,7 +303,7 @@ fn scree(g: GroundPoint, coarse: f32) -> Layer {
 // Kies und Sand am Fluss und am Strand. `grain` 0 Sand … 1 Geröll.
 fn gravel(g: GroundPoint, grain: f32) -> Layer {
     let xz = g.base.xz;
-    let lens = fbm(xz * 3.1 + 1.7, 3);
+    let lens = cloud(xz * 3.1 + 1.7, 3.1);
     let k = clamp(grain + 1.1 * (lens - 0.5), 0.0, 1.0);
     let sand_c = vec3<f32>(0.430, 0.352, 0.235);
     let stone_c = vec3<f32>(0.300, 0.280, 0.245);
@@ -366,13 +366,13 @@ fn ground_material(g_in: GroundPoint) -> Material {
     if (g.rock > 0.01) {
         // Absätze tragen Rasen: flache Stellen der verschobenen Fläche.
         let warm = 1.0 - smoothstep(0.42, 0.62, g.base.y / frame.world.x);
-        let ledge = smoothstep(0.66, 0.86, g.n.y) * warm * smoothstep(0.35, 0.6, fbm(xz * 5.0 + g.base.y, 2) + 0.25);
+        let ledge = smoothstep(0.66, 0.86, g.n.y) * warm * smoothstep(0.35, 0.6, cloud(xz * 5.0 + g.base.y, 5.0) + 0.25);
         bare_rock *= 1.0 - 0.85 * ledge;
     }
     // Schnee: liegt, wo die Sim ihn hat, rutscht von steilen Flächen, hält in Rinnen.
     var white = 0.0;
     if (surf.b > 0.005) {
-        let hold = surf.b * 1.5 + (0.5 - maps.b) * 1.1 + 0.6 * (fbm(xz * 3.0, 5) - 0.5) - 1.15 * (1.0 - smoothstep(0.35, 0.80, g.n.y));
+        let hold = surf.b * 1.5 + (0.5 - maps.b) * 1.1 + 0.6 * (cloud(xz * 3.0, 3.0) - 0.5) - 1.15 * (1.0 - smoothstep(0.35, 0.80, g.n.y));
         white = smoothstep(0.28, 0.55, hold) * smoothstep(0.005, 0.10, surf.b);
     }
 
@@ -385,7 +385,7 @@ fn ground_material(g_in: GroundPoint) -> Material {
         l = meadow(g, maps, surf, cov);
         let wood = field(f_forest, uv).r;
         if (wood > 0.02) {
-            l = over(l, forest_floor(g, l), 0.85 * smoothstep(0.0, 1.0, wood + 0.7 * (fbm(xz * 3.0, 3) - 0.5)), 1.0);
+            l = over(l, forest_floor(g, l), 0.85 * smoothstep(0.0, 1.0, wood + 0.7 * (cloud(xz * 3.0, 3.0) - 0.5)), 1.0);
         }
         // Rohboden.
         if (cov.b > 0.02) {
