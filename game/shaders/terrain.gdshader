@@ -740,7 +740,7 @@ const vec2 SNOW_WIND = vec2(0.8, 0.6);
 // Höhe (Welteinheiten), `px` Pixelgröße, `wall` Anteil der Wandprojektionen.
 // Gibt den Tonfaktor (um 1) zurück, `bump` bekommt Fuge und Blockkippung,
 // `hgt` (Höhe des Scans) die Fugen als Senken.
-vec3 rock_wall(vec2 wp, float h, float px, float wall, inout vec3 bump, inout float hgt) {
+vec3 rock_wall(vec2 wp, float h, float px, float px_xz, float wall, inout vec3 bump, inout float hgt) {
 	float s = geo_strata(wp, h);
 	float bed = floor(s);
 	float f = s - bed;
@@ -754,7 +754,9 @@ vec3 rock_wall(vec2 wp, float h, float px, float wall, inout vec3 bump, inout fl
 	// Klüfte: Blöcke je Bank, jeder mit eigenem Ton und eigener Kippung.
 	vec4 blk = geo_blocks(wp, GEO_JOINT, bed);
 	float jw = px / GEO_JOINT;
-	float blk_detail = (1.0 - smoothstep(0.08, 0.35, jw)) * wall;
+	// Blöcke auf allem Fels: an Wänden je Bank versetzt, auf Rücken und
+	// Platten als Kluftkörper, die die Fläche in Felsplatten zerlegen.
+	float blk_detail = (1.0 - smoothstep(0.08, 0.35, jw)) * mix(0.75, 1.0, wall);
 	// Nur ein Teil der Klüfte klafft (Rauschen entlang der Fuge), der Rest
 	// zeigt sich allein im Versatz von Ton und Kippung der Blöcke.
 	float open_j = smoothstep(0.45, 0.7, geo_noise(wp * 9.0 + vec2(bed * 3.1, 1.0)));
@@ -774,6 +776,8 @@ vec3 rock_wall(vec2 wp, float h, float px, float wall, inout vec3 bump, inout fl
 	             * (1.0 - smoothstep(0.03, 0.09, px)) * wall * (0.4 + 0.6 * hard);
 	tone *= 1.0 - 0.42 * streak;
 	tone *= 1.0 - 0.55 * max(seam, joint);
+	// Block-Ton kräftiger, wo kein Bankton trägt (Rücken, Platten).
+	tone *= mix(1.0, 0.68 + 0.6 * fract(blk.y * 13.7), blk_detail * (1.0 - wall));
 	// Verwitterung in großen Flecken: ockerfarbene Ausbrüche, grau-grüne
 	// Flechten.
 	float w1 = geo_noise(wp * 1.9 + vec2(4.0, 8.0));
@@ -782,13 +786,16 @@ vec3 rock_wall(vec2 wp, float h, float px, float wall, inout vec3 bump, inout fl
 	tone *= mix(vec3(1.0), vec3(0.80, 0.86, 0.80), smoothstep(0.55, 0.8, w2) * (1.0 - hard) * 0.7);
 	// Form: Fuge als Stufe (Unterkante im Schatten), Blöcke leicht gekippt.
 	vec2 kip = vec2(geo_hash(vec2(blk.y * 91.0, bed)), geo_hash(vec2(bed, blk.y * 53.0))) - 0.5;
-	bump += vec3(kip.x, 0.0, kip.y) * 0.55 * blk_detail - vec3(0.0, seam * 0.9, 0.0);
+	bump += vec3(kip.x, 0.0, kip.y) * mix(0.55, 1.1, 1.0 - wall) * blk_detail - vec3(0.0, seam * 0.9, 0.0);
 	hgt = mix(hgt, 0.0, max(seam, joint) * 0.8);
 	// Feine Klüftung auf allem Fels, auch auf Platten und Rücken: facettierte
 	// Blöcke mit eigener Kippung und Risse dazwischen. Ohne sie blieb Fels
 	// unter der Texelweite der Verfeinerung (≈ 4 m) eine glatte Masse.
-	float fj = px / GEO_FINE_JOINT;
-	float fine_detail = 1.0 - smoothstep(0.06, 0.25, fj);
+	// Aufsicht-Pixelgröße: die Klüfte liegen in der Aufsicht; an Wänden
+	// treten sie zurück, dort stünden 9 m schmale, 24 m hohe Säulen als
+	// senkrechte Streifen (die Wand-Scans tragen dort das Feine).
+	float fj = px_xz / GEO_FINE_JOINT;
+	float fine_detail = (1.0 - smoothstep(0.06, 0.25, fj)) * (1.0 - 0.8 * wall);
 	if (fine_detail > 0.0) {
 		vec4 fb = geo_blocks(wp, GEO_FINE_JOINT, bed + 101.0);
 		float crack = (1.0 - smoothstep(0.01, 0.04 + fj, fb.x))
@@ -1215,7 +1222,7 @@ void fragment() {
 			float wall = 1.0 - sw.y;
 			if (rock_v2) {
 				rock_bump *= SCAN_ROCK_NORMAL;
-				rock_struct = rock_wall(wp, material_pos.y, px_mat, smoothstep(0.1, 0.6, wall), struct_bump, rock_h);
+				rock_struct = rock_wall(wp, material_pos.y, px_mat, px_wp, smoothstep(0.1, 0.6, wall), struct_bump, rock_h);
 				rock_scan *= rock_struct;
 				rock_bump += struct_bump;
 			} else {
@@ -1418,7 +1425,9 @@ void fragment() {
 			green_s = mix(green_s, vec3(0.020, 0.046, 0.016) * (0.75 + 0.5 * breakup), shr.x);
 			// Fels unter der Vegetationsgrenze als bewachsene Platten.
 			if (rock > 0.01 && alpine < 0.99) {
-				ScanSample mr = scan_triplanar(SCAN_MOSSY_ROCK, material_pos, sw, dpdx, dpdy, 1.3);
+				// #341 Fels: im echten Maßstab des Scans (50 m); auf 130 m gestreckt las
+				// der Fels unter der Waldgrenze verschmiert.
+				ScanSample mr = scan_triplanar(SCAN_MOSSY_ROCK, material_pos, sw, dpdx, dpdy, rock_v2 ? 0.5 : 1.3);
 				vec3 mossy = mr.albedo * SCAN_ALBEDO_MEAN;
 				mossy = mix(mossy, vec3(dot(mossy, vec3(0.2126, 0.7152, 0.0722))), 0.3) * vec3(0.85, 1.0, 0.88);
 				// Senkrechte Wände bleiben nackter Fels (die Platten zogen dort Streifen).
