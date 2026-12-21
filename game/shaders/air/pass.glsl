@@ -7,14 +7,9 @@
 //      Kamera und Fläche (air_model.gdshaderinc, dieselbe Formel wie der
 //      Himmel). Die Sonne streut nur, wo die Luft in der Sonne steht: der
 //      Strahl wird gegen die Schattenkarte des Geländes (SunBake) geprüft.
-//   2. Kumulus als Volumen: ein Strahl durch die Wolkenschicht. Die
-//      Wolkenkarte (cloud_map.glsl) gibt Grundriss und Höhe jedes Turms,
-//      flache Basis; ein 3D-Rauschen wölbt Seiten und Kuppe zu Quellkuppen
-//      und franst den Rand aus. Dicht wie echter Kumulus (der Rand ist eine
-//      Fläche, kein Nebel); Licht nach Beer mit Abgriffen zur Sonne, die die
-//      Kuppen einander beschatten lassen.
-//   3. Wolkenschatten in der Luft: wo eine Wolke die Sonne nimmt, streut die
-//      Luft darunter kein Sonnenlicht (Schattensäulen über dem Meer).
+//   2. Kumulus als Volumen: ein Strahl durch die Wolkenschicht, Dichte aus
+//      der Wolkenkarte (cloud_map.glsl) mal Höhenprofil, angefressen vom
+//      Detailrauschen; Licht nach Beer mit einigen Abgriffen zur Sonne.
 // Air.gd setzt `#version` und air_model.gdshaderinc davor.
 layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
 
@@ -38,22 +33,18 @@ layout(set = 0, binding = 5, std140) uniform Params {
 	vec4 far_fade;     // x Beginn, y Ende der Blende zum Horizont, z Weltgröße, w Schatten-Abgriffe
 	vec4 cloud_alt;    // x Basis (Welt-Y), y Dicke, z Kachelgröße der Karte, w Bedeckung
 	vec4 cloud_shape;  // xy Radius der ausgedünnten Zone, z Rest dort, w Dichte
-	vec4 cloud_drift;  // xy Drift der Karte, z Detailskala, w frei
+	vec4 cloud_drift;  // xy Drift der Karte, z Detailskala, w Stärke des Details
 	vec4 cloud_sun;    // rgb Sonnenlicht auf den Wolken, w Reichweite (Welteinheiten)
 	vec4 cloud_amb;    // rgb Himmelslicht auf den Wolken, w Schritte
-	vec4 cloud_form;   // x Randtiefe, y Quellkuppen, z Fransen (Welteinheiten), w Wolkenschatten
 } p;
 
 // Kleinster Schritt durch eine Wolke (Welteinheiten) und Zuwachs je Einheit
 // Abstand zur Kamera. Ohne Versatz je Pixel: der Eintritt in die Wolke wird
 // eingekreist (s. main), ein Versatz stünde als Korn im Bild.
 const float CLOUD_STEP_MIN = 0.12;
-const float CLOUD_STEP_GROW = 0.008;
+const float CLOUD_STEP_GROW = 0.006;
 // Außerhalb einer Wolke: Vielfaches des Schritts.
 const float CLOUD_SKIP = 5.0;
-// Strecke (Welteinheiten) vor dem Gelände, auf der eine Wolke ausdünnt.
-const float CLOUD_CONTACT = 2.0;
-
 
 Air air() {
 	return Air(p.beta_r.xyz, p.beta_r.w, p.beta_m.xyz, p.beta_m.w, p.air_sun.xyz, p.air_sun.w,
@@ -84,110 +75,47 @@ float sun_lit(vec3 pos) {
 // (Mehrfachstreuung); die Einfachstreuung allein machte ihn zu dunkel.
 const float AIR_SHADOW_FLOOR = 0.35;
 
-// Karte an `xz`: x Deckung (0 … 1), y Zellen der Quelltürme. `margin` hebt
-// den Kartenwert an (vorsichtige Vorprüfung auf groben Stufen).
-vec2 cover_at(vec2 xz, float lod, float margin) {
-	vec2 m = textureLod(cloud_map, air_cloud_uv(xz, p.cloud_drift.xy, p.cloud_alt.z), lod).rg;
-	return vec2(air_cloud_cover(m.x + margin, xz, p.cloud_alt.w, p.cloud_shape.xy, p.cloud_shape.z), m.y);
+// `margin` hebt den Kartenwert an (vorsichtige Vorprüfung auf groben Stufen).
+float cover_at(vec2 xz, float lod, float margin) {
+	float v = textureLod(cloud_map, (xz + p.cloud_drift.xy) / p.cloud_alt.z, lod).r + margin;
+	return air_cloud_cover(v, xz, p.cloud_alt.w, p.cloud_shape.xy, p.cloud_shape.z);
 }
 
-// Wo das Gelände bis an die Wolkenbasis reicht, löst sich die Wolke auf:
-// sonst klebten dichte Kumuli als weiße Keile an den Berghängen. Gelesen
-// wird die Schattenhöhe von SunBake (mindestens die Geländehöhe), über
-// einige Einheiten gemittelt, damit der Schnitt nicht der Höhenlinie folgt.
-float ground_clear(vec2 xz) {
-	if (p.sun_dir.w < 0.5) {
-		return 1.0;
-	}
-	vec2 uv = xz / p.far_fade.z + 0.5;
-	vec2 e = vec2(4.0, -4.0) / p.far_fade.z;
-	float g = 0.25 * (textureLod(shadow_tex, uv + e.xx, 0.0).r + textureLod(shadow_tex, uv + e.xy, 0.0).r
-	                + textureLod(shadow_tex, uv + e.yx, 0.0).r + textureLod(shadow_tex, uv + e.yy, 0.0).r);
-	vec2 edge = min(uv, 1.0 - uv);
-	g = mix(-1e3, g, smoothstep(0.0, 0.03, min(edge.x, edge.y)));
-	return 1.0 - smoothstep(p.cloud_alt.x - 6.0, p.cloud_alt.x - 1.5, g);
-}
-
-// Höhe der Kuppe über der Basis (Anteil der Schichtdicke): wächst mit der
-// Deckung schnell an (steile Flanken statt Watte-Kuppeln), die Zellen der
-// Karte heben einzelne Türme über ihre Nachbarn.
-float cloud_top(vec2 m) {
-	return (0.26 + 0.74 * pow(m.x, 0.5)) * (0.5 + 0.5 * smoothstep(0.35, 0.85, m.y));
-}
-
-// Dichte an `pos`; `detail` nimmt das 3D-Rauschen dazu (für die fernen
-// Abgriffe zur Sonne reicht die grobe Form). `rel` ist die Höhe relativ zur
-// Kuppe über dieser Stelle (0 Basis, 1 Kuppe).
-//
-// Die Form als Abstand: `inside` ist, wie tief (Welteinheiten) der Punkt in
-// der Wolke steckt, gemessen zur Kuppe, zur Basis und zum Rand des
-// Grundrisses. Das Rauschen verschiebt diese Fläche: Quellkuppen an Seiten
-// und Kuppe (nicht an der Basis, die bleibt flach), Fransen nur am Rand.
+// Dichte an `pos`; `detail` nimmt das 3D-Rauschen dazu (für die Abgriffe
+// zur Sonne reicht die grobe Form). `rel` ist die Höhe relativ zur Kuppe über
+// dieser Stelle (0 Basis, 1 Kuppe).
 float cloud_density(vec3 pos, float lod, float step_len, bool detail, out float rel) {
 	rel = 0.0;
 	float h = (pos.y - p.cloud_alt.x) / p.cloud_alt.y;
 	if (h <= 0.0 || h >= 1.0) {
 		return 0.0;
 	}
-	vec2 m = cover_at(pos.xz, lod, 0.0);
-	if (m.x <= 0.0) {
+	float cov = cover_at(pos.xz, lod, 0.0);
+	if (cov <= 0.0) {
 		return 0.0;
 	}
-	if (detail) {
-		m.x *= ground_clear(pos.xz);
-		if (m.x <= 0.0) {
-			return 0.0;
-		}
-	}
-	float top = cloud_top(m);
-	rel = h / top;
-	if (rel >= 1.35) {
-		return 0.0;
-	}
-	float thick = p.cloud_alt.y;
-	// Die Basis ist schmaler als der Bauch: an der Unterkante zieht der Rand
-	// ein, darüber wölben sich die Flanken vor (sonst lag jede Wolke als
-	// flache Scheibe mit glatter Unterkante auf dem Meer).
-	float tuck = (1.0 - smoothstep(0.0, 0.3, rel)) * 0.45 * p.cloud_form.x;
-	float inside = min(min(m.x * p.cloud_form.x - tuck, (top - h) * thick), h * thick * 4.0);
-	float up = smoothstep(0.03, 0.3, rel);
+	// Das Detailrauschen verschiebt die Oberfläche (Quellkuppen): es nimmt
+	// der Deckung am Rand etwas und drückt die Kuppe ein, wo es dünn ist. Die
+	// Abgriffe zur Sonne lesen sein Mittel.
+	float n = 0.55;
 	if (detail) {
 		vec3 q = (pos + vec3(p.cloud_drift.x, 0.0, p.cloud_drift.y)) * p.cloud_drift.z;
-		vec2 n = textureLod(cloud_noise, q, 0.0).rg;
+		n = textureLod(cloud_noise, q, 0.0).r * 0.65 + textureLod(cloud_noise, q * 2.7 + 0.37, 0.0).r * 0.35;
 		// Schritte, die gröber sind als das Rauschen, lesen sein Mittel.
-		float coarse = clamp(step_len * p.cloud_drift.z * 4.0 - 0.5, 0.0, 1.0);
-		float billow = mix(n.x, 0.5, coarse);
-		// Nur nach innen: nach außen gewölbt stieße die Kuppe an den Rand des
-		// Grundrisses (Deckung 0) und stünde dort als Wand.
-		inside -= (1.0 - billow) * p.cloud_form.y * up;
-		if (inside < p.cloud_form.z * 1.5) {
-			float w = textureLod(cloud_noise, q * 3.1 + 0.37, 0.0).g;
-			w = mix(w, 0.5, clamp(step_len * p.cloud_drift.z * 12.0 - 0.5, 0.0, 1.0));
-			inside -= (1.0 - w) * p.cloud_form.z * (1.0 - smoothstep(0.0, p.cloud_form.z * 1.5, inside));
-		}
-	} else {
-		inside -= 0.45 * p.cloud_form.y * up;
+		n = mix(n, 0.55, clamp(step_len * p.cloud_drift.z * 2.0 - 0.5, 0.0, 1.0));
 	}
-	// Dünner Saum statt weicher Watte: die Dichte steigt auf einem Bruchteil
-	// einer Welteinheit voll an.
-	return smoothstep(0.0, 0.25, inside) * p.cloud_shape.w;
-}
-
-// Sonnenlicht nach der Wolkenschicht an `pos` (unter der Basis): 1 frei,
-// klein im Wolkenschatten. Grob gelesen wie der Schatten auf dem Gelände.
-float cloud_shadow(vec3 pos) {
-	float mid = p.cloud_alt.x + p.cloud_alt.y * 0.35;
-	if (pos.y >= mid || p.cloud_amb.w <= 0.0) {
-		return 1.0;
+	float bump = (1.0 - n) * p.cloud_drift.w;
+	cov -= bump * 0.24;
+	if (cov <= 0.0) {
+		return 0.0;
 	}
-	vec2 at = pos.xz + p.sun_dir.xz / max(p.sun_dir.y, 0.05) * (mid - pos.y);
-	float cov = cover_at(at, 2.0, 0.0).x;
-	float near = smoothstep(AIR_CLOUD_NEAR.x, AIR_CLOUD_NEAR.y, length(vec3(at.x, mid, at.y) - p.cam[3].xyz));
-	// Schwächer als auf dem Boden: die Luft unter der Wolke bekommt
-	// Streulicht aus der besonnten Luft daneben. Voll gerechnet zog die
-	// schräg durchblickte Schattensäule jeden Wolkenschatten auf dem Meer
-	// zu einem großen, weichen Fleck aus (Bewerter: „wie Schmutz“).
-	return 1.0 - smoothstep(0.2, 0.5, cov) * p.cloud_form.w * 0.35 * near;
+	// Flache Basis; die Kuppe ist so hoch, wie die Deckung trägt. Die Karte
+	// ist damit die Oberseite der Wolke: jede Zelle des Rauschens ein Turm.
+	float top = mix(0.12, 1.0, cov);
+	rel = h / top;
+	float shell = rel + bump * 0.38 * smoothstep(0.1, 0.5, rel);
+	float d = smoothstep(0.0, 0.06, h) * (1.0 - smoothstep(0.82, 1.0, shell)) * smoothstep(0.0, 0.25, cov);
+	return d * p.cloud_shape.w;
 }
 
 void main() {
@@ -220,8 +148,7 @@ void main() {
 			lit = 0.0;
 			for (int i = 0; i < taps; i++) {
 				float t = 1.0 - (float(i) + jitter) / float(taps);
-				vec3 tap = origin + dir * dist * (1.0 - t * t);
-				lit += sun_lit(tap) * cloud_shadow(tap);
+				lit += sun_lit(origin + dir * dist * (1.0 - t * t));
 			}
 			lit = mix(AIR_SHADOW_FLOOR, 1.0, lit / float(taps));
 		}
@@ -267,7 +194,7 @@ void main() {
 				float lod = clamp(log2(dt / texel), 0.0, 2.5);
 				// Keine Wolke über dieser Stelle (grob gelesen, mit Rand):
 				// weit springen.
-				if (cover_at(pos.xz, min(lod + 2.0, 4.0), 0.08).x <= 0.0) {
+				if (cover_at(pos.xz, min(lod + 2.0, 4.0), 0.08) <= 0.0) {
 					t_free = t;
 					inside = false;
 					t += dt * CLOUD_SKIP;
@@ -297,9 +224,7 @@ void main() {
 							lo = mid;
 						}
 					}
-					// Erster Abgriff knapp hinter der Oberfläche: die Wolke ist so
-					// dicht, dass ihr Licht aus der äußersten Schicht kommt.
-					ts += min(dt * 0.5, 0.12);
+					ts += dt * 0.5;
 					pos = origin + dir * ts;
 					d = cloud_density(pos, lod, dt, true, rel);
 					inside = true;
@@ -308,31 +233,26 @@ void main() {
 				if (d <= 0.0) {
 					continue;
 				}
-				// Optische Tiefe zur Sonne: fünf Abgriffe mit wachsendem Abstand,
-				// die ersten beiden mit dem Detailrauschen: so werfen die
-				// Quellkuppen Schatten aufeinander (Blumenkohl statt Watte).
+				// Optische Tiefe zur Sonne: vier Abgriffe mit wachsendem Abstand.
 				float od = 0.0;
-				float s = 0.18;
+				float s = 0.45;
 				vec3 lp = pos;
-				for (int k = 0; k < 5; k++) {
+				for (int k = 0; k < 4; k++) {
 					lp += sun * s;
 					float unused;
-					od += cloud_density(lp, lod + float(k) * 0.4, s, k < 2, unused) * s;
-					s *= 1.9;
+					od += cloud_density(lp, lod + float(k) * 0.5, dt, false, unused) * s;
+					s *= 2.0;
 				}
-				// Beer plus flachere Anteile für die Mehrfachstreuung im Inneren
-				// (Wrenninge 2013, drei Oktaven): die Schattenseite bleibt grau,
-				// nicht schwarz.
-				float beer = exp(-od) * 0.55 + exp(-od * 0.15) * 0.30 + exp(-od * 0.04) * 0.15;
-				// Himmelslicht: von oben; an der Basis sieht die Wolke das
-				// dunkle Meer, auf der Kuppe den Himmel.
-				float sky = mix(0.3, 1.15, clamp(rel, 0.0, 1.0));
-				// Wolken im Bergschatten (Täler, Leeseiten) bekommen keine Sonne.
-				float terrain_lit = p.sun_dir.w > 0.5 ? sun_lit(pos) : 1.0;
-				vec3 light = p.cloud_sun.rgb * beer * phase * terrain_lit + p.cloud_amb.rgb * sky;
-				// Weicher Kontakt: kurz vor dem Gelände (Gipfel in der Wolke)
-				// dünnt sie aus, statt als harter Keil am Hang zu kleben.
-				d *= smoothstep(0.0, CLOUD_CONTACT, dist - ts);
+				// Beer plus ein flacherer Anteil für die Mehrfachstreuung im
+				// Inneren (Wrenninge 2013, zwei Oktaven).
+				float beer = exp(-od) * 0.82 + exp(-od * 0.25) * 0.18;
+				// Himmelslicht: am Bauch weniger als auf der Kuppe. Furchen
+				// zwischen den Türmen: wo die Karte fein gelesen unter ihrem
+				// groben Mittel liegt, sieht die Stelle weniger Himmel und
+				// weniger Sonne.
+				float pit = clamp((cover_at(pos.xz, lod + 2.5, 0.0) - cover_at(pos.xz, lod, 0.0)) * 3.5, 0.0, 1.0);
+				vec3 light = (p.cloud_sun.rgb * beer * phase + p.cloud_amb.rgb * mix(0.3, 1.0, rel * rel))
+					* (1.0 - 0.55 * pit);
 				float absorb = 1.0 - exp(-d * dt);
 				lum += trans * absorb * light;
 				t_mean += trans * absorb * ts;
@@ -346,10 +266,7 @@ void main() {
 				vec3 air_s;
 				air_segment(a, origin, dir, t_cloud, sun, 1.0, air_t, air_s);
 				// Ferne Wolken gehen in den Horizont über wie das Meer.
-				// Nahe Wolken blenden aus: eine Kamera in der Wolkenschicht
-				// (Tal-Ansicht) sähe sonst eine Wand aus Watte vor der Küste.
-				float opacity = (1.0 - trans) * (1.0 - smoothstep(p.cloud_sun.w * 0.5, p.cloud_sun.w * 0.95, t_cloud))
-					* smoothstep(AIR_CLOUD_NEAR.x, AIR_CLOUD_NEAR.y, t_cloud);
+				float opacity = (1.0 - trans) * (1.0 - smoothstep(p.cloud_sun.w * 0.5, p.cloud_sun.w * 0.95, t_cloud));
 				vec3 cloud = lum / max(1.0 - trans, 1e-4) * air_t + air_s;
 				col = mix(col, cloud, opacity);
 			}

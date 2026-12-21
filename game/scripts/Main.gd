@@ -1060,8 +1060,11 @@ func _setup_scene() -> void:
 		if not coast_field.setup(terrain_mat, coast_mats, world_size, N, sea, hscale):
 			coast_field.queue_free()
 			coast_field = null
-		elif OS.get_environment("RS_COAST_DEBUG").is_valid_int():
-			ocean_mat.set_shader_parameter("coast_debug", int(OS.get_environment("RS_COAST_DEBUG")))
+		else:
+			# Offenes Meer aus „Wolken und offenes Meer" (#341, `RS_SKYSEA=1`).
+			ocean_mat.set_shader_parameter("sea_open_enabled", Lighting.skysea())
+			if OS.get_environment("RS_COAST_DEBUG").is_valid_int():
+				ocean_mat.set_shader_parameter("coast_debug", int(OS.get_environment("RS_COAST_DEBUG")))
 	add_child(atmosphere.make_valley_fog(render_quality, world_size, hscale, N, sea * hscale))
 	if OS.get_environment("RS_MIST") != "0":
 		add_child(atmosphere.make_mist(render_quality, world_size, hscale, N, sea * hscale))

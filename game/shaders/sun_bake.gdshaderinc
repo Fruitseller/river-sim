@@ -67,10 +67,13 @@ vec4 sky_bake_at(vec3 world_pos) {
 
 // Schatten der Kumuli (shaders/air/pass.glsl zeichnet die Körper aus
 // derselben Karte): als Sonnenschatten, das Himmelslicht bleibt. Der Punkt
-// liest die Deckung dort, wo sein Strahl zur Sonne die Schicht kreuzt. Die
-// Wolke ist dicht: im Kern nimmt sie fast alles Sonnenlicht, der Rand des
-// Schattens folgt dem Grundriss (feine Mip-Stufe).
+// liest die Deckung dort, wo sein Strahl zur Sonne die Schicht kreuzt, auf
+// einer groben Mip-Stufe (die Wolke ist dick, ihr Schatten weich).
+// `air_cloud_v2` (`RS_SKYSEA=1`, air/pass_skysea.glsl): dichte Kumuli, der
+// Schatten folgt dem Körper, Gelände an der Wolkenbasis und Nahwolken
+// löschen ihn (README § Wolken und offenes Meer).
 uniform bool air_clouds = false;
+uniform bool air_cloud_v2 = false;
 uniform sampler2D air_cloud_map : filter_linear_mipmap, repeat_enable, hint_default_black;
 uniform vec4 air_cloud_alt = vec4(0.0, 1.0, 1.0, 0.0);   // Basis, Dicke, Kachel, Bedeckung
 uniform vec4 air_cloud_shape = vec4(0.0, 1.0, 1.0, 0.0); // Radien der ausgedünnten Zone, Rest, Stärke
@@ -80,16 +83,16 @@ uniform vec2 air_cloud_sun_shift = vec2(0.0);
 // verdeckt ein Stück Himmel).
 uniform float air_cloud_sky = 0.0;
 
-float air_cloud_lit(vec3 world_pos, vec3 cam) {
+float air_cloud_lit_v2(vec3 world_pos, vec3 cam) {
 	float mid = air_cloud_alt.x + air_cloud_alt.y * 0.35;
-	if (!air_clouds || world_pos.y >= mid) {
+	if (world_pos.y >= mid) {
 		return 1.0;
 	}
 	vec2 at = world_pos.xz + air_cloud_sun_shift * (mid - world_pos.y);
 	float v = textureLod(air_cloud_map, air_cloud_uv(at, air_cloud_drift, air_cloud_alt.z), 1.0).r;
 	float cover = air_cloud_cover(v, at, air_cloud_alt.w, air_cloud_shape.xy, air_cloud_shape.z);
-	// Wie der Körper (air/pass.glsl `ground_clear`): wo das Gelände an die
-	// Wolkenbasis reicht, gibt es keine Wolke und keinen Schatten.
+	// Wie der Körper (air/pass_skysea.glsl `ground_clear`): wo das Gelände an
+	// die Wolkenbasis reicht, gibt es keine Wolke und keinen Schatten.
 	vec2 uv = at / sun_bake_world + 0.5;
 	if (sun_bake_enabled && all(greaterThan(uv, vec2(0.0))) && all(lessThan(uv, vec2(1.0)))) {
 		vec2 e = vec2(4.0, -4.0) / sun_bake_world;
@@ -102,8 +105,26 @@ float air_cloud_lit(vec3 world_pos, vec3 cam) {
 	float fade = 1.0 - smoothstep(air_cloud_alt.x - 0.8, mid, world_pos.y);
 	fade *= smoothstep(AIR_CLOUD_NEAR.x, AIR_CLOUD_NEAR.y, length(vec3(at.x, mid, at.y) - cam));
 	// Der Körper liegt innerhalb des Grundrisses (Rand eingezogen und
-	// angefressen, air/pass.glsl): der Schatten beginnt erst bei etwas Deckung.
+	// angefressen): der Schatten beginnt erst bei etwas Deckung.
 	return 1.0 - smoothstep(0.2, 0.5, cover) * air_cloud_shape.w * fade;
+}
+
+float air_cloud_lit(vec3 world_pos, vec3 cam) {
+	if (!air_clouds) {
+		return 1.0;
+	}
+	if (air_cloud_v2) {
+		return air_cloud_lit_v2(world_pos, cam);
+	}
+	float mid = air_cloud_alt.x + air_cloud_alt.y * 0.3;
+	if (world_pos.y >= mid) {
+		return 1.0;
+	}
+	vec2 at = world_pos.xz + air_cloud_sun_shift * (mid - world_pos.y);
+	float v = textureLod(air_cloud_map, (at + air_cloud_drift) / air_cloud_alt.z, 2.5).r;
+	float cover = air_cloud_cover(v, at, air_cloud_alt.w, air_cloud_shape.xy, air_cloud_shape.z);
+	float fade = 1.0 - smoothstep(air_cloud_alt.x - 0.8, mid, world_pos.y);
+	return 1.0 - smoothstep(0.0, 0.6, cover) * air_cloud_shape.w * fade;
 }
 
 float sun_bake_lit(vec3 world_pos) {
