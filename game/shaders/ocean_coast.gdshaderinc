@@ -514,13 +514,12 @@ OceanSurface ocean_coast(vec2 p, float h_shelf, float footprint, OceanDerivs od,
 	// helle Spiegelung den Dunst, den die Bewerter am Horizont lesen.
 	rough = mix(rough, max(rough, rough_open), open_w * smoothstep(0.12, 0.35, ndv));
 	o.roughness = mix(rough, 0.55, foam);
-	// Offene See: Spiegelung wie Wasser (F0 0,02 statt Godots 0,04) und bei
-	// Wind weniger Glanz zum Horizont hin: die Facetten, die zur Kamera
-	// geneigt sind, verdecken die anderen und spiegeln flacher (Abschattung,
-	// Cox und Munk). Godot setzt f90 = 50·F0; daraus SPECULAR = √(f90/8).
-	// Knapp vor dem Horizont bleibt der volle Glanz, dort trägt er den Dunst.
-	float f90 = mix(0.8, 0.45, smoothstep(0.2, 1.3, sea.wind)) * (1.0 + 0.15 * sea.slick);
-	f90 = mix(1.0, min(f90, 1.0), smoothstep(0.03, 0.15, ndv));
-	o.specular = mix(mix(0.5, sqrt(f90 / 8.0), open_w), 0.25, foam);
+	// Offene See etwas dunkler: weniger Spiegelung bei mittlerem Blickwinkel
+	// (F0 0,026 statt 0,04), zum Horizont hin bleibt der volle Glanz (Godot
+	// hält f90 = 50·F0 bei 1), die Ferne läuft weiter in den Dunst.
+	// Verworfen (Runden 3 und 4): weniger Glanz bei Wind (Abschattung der
+	// Facetten, f90 0,45 bis 0,8). Das Meer wurde dunkler, aber die Windfelder
+	// standen als große, verwaschene Hell-Dunkel-Zonen im Bild („wie Flecken“).
+	o.specular = mix(mix(0.5, 0.4, open_w), 0.25, foam);
 	return o;
 }
