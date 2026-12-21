@@ -875,16 +875,17 @@ func _tile_height_range() -> Vector2:
 	var lift := 0.5 / maxf(relief_height_code, 1e-3) + float(canopy_calib["canopy_height"]) + 0.5
 	return Vector2(sim.heightFloor() * hscale - lift, sim.heightCeiling() * hscale + lift)
 
-## Experiment „Wiese und Boden" (#341, `RS_EXPERIMENT=1`): derselbe
+## „Wiese und Boden" (#341, seit dem Urteil des Eigners Standard): derselbe
 ## Terrain-Shader mit `#define GROUND_V2` vor der Quelle
 ## (shaders/ground_cover.gdshaderinc), dazu die Rauschkarte aus
-## GroundNoise.gd; nur mit RenderingDevice. Ohne den Schalter lädt er die
-## Datei selbst, Zeichen für Zeichen wie vorher.
-static func ground_experiment() -> bool:
-	return OS.get_environment("RS_EXPERIMENT") == "1" and RenderingServer.get_rendering_device() != null
+## GroundNoise.gd; nur mit RenderingDevice. `RS_GROUND=0` (und ohne
+## RenderingDevice) lädt er die Datei selbst, Zeichen für Zeichen die Wiese
+## davor (A/B im selben Build).
+static func ground_cover() -> bool:
+	return OS.get_environment("RS_GROUND") != "0" and RenderingServer.get_rendering_device() != null
 
 static func terrain_shader() -> Shader:
-	if not ground_experiment():
+	if not ground_cover():
 		return load("res://shaders/terrain.gdshader")
 	var shader := Shader.new()
 	shader.code = "#define GROUND_V2\n" + FileAccess.get_file_as_string("res://shaders/terrain.gdshader")
@@ -929,7 +930,7 @@ func _setup_scene() -> void:
 	# #341: Gelände-Stellwerte des Landschaftsentwurfs (scripts/LookPreset.gd).
 	for key in ["look_rock", "look_snow", "look_dry"]:
 		terrain_mat.set_shader_parameter(key, LookPreset.value(key, 0.0))
-	if ground_experiment():
+	if ground_cover():
 		var ground_noise: Node = load("res://scripts/GroundNoise.gd").new()
 		add_child(ground_noise)
 		ground_noise.setup(terrain_mat, world_size)

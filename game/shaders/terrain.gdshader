@@ -735,7 +735,7 @@ vec2 shrub_cover(vec2 wp, float density, float px, vec2 sun_shift) {
 // Scan-Materialien für Fels, Schutt, Kies und Sand (#237).
 #include "res://shaders/scan_material.gdshaderinc"
 #include "res://shaders/rock_geology.gdshaderinc"
-// Experiment „Wiese und Boden" (#341): nur mit `#define GROUND_V2`.
+// „Wiese und Boden" (#341): nur mit `#define GROUND_V2`.
 #include "res://shaders/ground_cover.gdshaderinc"
 
 // Windrichtung über dem Gebirge (Welt-xz, woher der Wind kommt, zeigt in
@@ -1432,7 +1432,7 @@ void fragment() {
 			float dry = clamp(0.30 + clamp(cavity, 0.0, 1.0) * 0.5 + (sunlit - 0.55) * 0.8
 			                  + (top_large - 0.5) * 1.0 - wetness * 0.8 + look_dry, 0.0, 1.0);
 #ifdef GROUND_V2
-			// Experiment „Wiese und Boden": Bestände, Büsche, Blöcke und
+			// „Wiese und Boden": Bestände, Büsche, Blöcke und
 			// Mikrorelief aus ground_cover.gdshaderinc; die Scans geben nur
 			// noch das Korn (Helligkeit), nicht mehr die Farbe.
 			// Zwei gedrehte Lagen des Wiesen-Scans wie im Standardweg: mit einer

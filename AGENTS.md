@@ -337,10 +337,11 @@ Streuformel (`shaders/air_model.gdshaderinc`, `scripts/Air.gd`,
 selben Build). Stand, Messung und offene Punkte:
 `docs/look-hillclimb/341-gen/README.md` § „Licht und Luft".
 `RS_EXPERIMENT=1` gehört der jeweils aktuellen experimentellen Variante
-(#341); derzeit „Wiese und Boden" (Bestände, Gestrüpp und Blöcke im
-Offenland: `shaders/ground_cover.gdshaderinc` mit `#define GROUND_V2`,
-Rauschkarte `scripts/GroundNoise.gd`; README § Experiment „Wiese und
-Boden"). Der Wald aus #341 (Laubkronen aus
+(#341); derzeit ist keine offen. „Wiese und Boden" (Bestände, Gestrüpp und
+Blöcke im Offenland: `shaders/ground_cover.gdshaderinc` mit
+`#define GROUND_V2`, Rauschkarte `scripts/GroundNoise.gd`; README
+§ Experiment „Wiese und Boden") ist seit dem Urteil des Eigners Standard,
+`RS_GROUND=0` nimmt die Wiese davor (A/B im selben Build). Der Wald aus #341 (Laubkronen aus
 Blattbüscheln, Horste mit Lichtungen: `ForestTrees.gd`, `TreeMesh.gd`,
 `shaders/tree_wood.gdshader`, `tree_place.glsl`) ist seit dem Urteil des
 Eigners Standard, der alte Laubbaum ist entfernt (README § Experiment
