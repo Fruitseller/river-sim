@@ -8,8 +8,8 @@
 // Erwartet `noise2` (value_noise.gdshaderinc) vor dem Einbinden.
 //
 // Geschmackswerte der Entwurfsphase (#341), noch nicht im Kalibrier-Register.
-const vec3 RIVER_GRAVEL_DRY = vec3(0.50, 0.47, 0.35);   // trockener Kies, hell beige-grau
-const vec3 RIVER_GRAVEL_SAND = vec3(0.62, 0.56, 0.40);  // Sandlinsen auf der Bank
+const vec3 RIVER_GRAVEL_DRY = vec3(0.47, 0.46, 0.40);   // trockener Kies, hell grau mit wenig Beige
+const vec3 RIVER_GRAVEL_SAND = vec3(0.60, 0.56, 0.44);  // Sandlinsen auf der Bank
 const vec3 RIVER_GRAVEL_COARSE = vec3(0.30, 0.29, 0.26); // grobe, dunkle Gerölle
 const vec3 RIVER_GRAVEL_WET_TINT = vec3(0.46, 0.47, 0.48); // nass: dunkler, kaum farbverschoben
 

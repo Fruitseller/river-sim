@@ -47,7 +47,7 @@ const vec3 BANK_ROCK = vec3(0.21, 0.20, 0.18);      // Prallhang: Fels- und Ger�
 // diesen Anteil des Wegs zum Fuß — schmal ohne Krümmung, bis zum Fuß im
 // Bogenscheitel (v_bar, CorridorSections.barWeights), längs verrauscht.
 const float BAR_REACH_LO = 0.22;
-const float BAR_REACH_HI = 1.0;
+const float BAR_REACH_HI = 0.85;
 const float BAR_GREEN = 0.9;                        // Bewuchsflecken im hinteren Teil der Bank
 const float BAR_WET_SHARE = 0.22;                   // nasser Kies ab der Uferlinie (Anteil des Wegs)
 const float WET_RIM_SHARE = 0.25;                   // nasser Saum jenseits der Uferlinie (Anteil der Wasser-Halbbreite) …
@@ -132,7 +132,7 @@ void fragment() {
 	float foot = abs(v_off) / max(across, 1e-3);
 	float b = clamp((abs(v_off) - shore) / max(foot - shore, 1e-5), 0.0, 1.0);
 	float edge_n = noise2(vec2(UV.y * 1.4, side * 4.0 + 2.0)) * 0.55 + noise2(v_world.xz * 5.0 + 7.0) * 0.45;
-	float bar_reach = mix(BAR_REACH_LO, BAR_REACH_HI, clamp(v_bar, 0.0, 1.0)) * mix(0.7, 1.12, edge_n)
+	float bar_reach = mix(BAR_REACH_LO, BAR_REACH_HI, clamp(v_bar, 0.0, 1.0)) * mix(0.4, 1.15, edge_n)
 		+ (noise2(v_world.xz * 18.0 + 5.0) - 0.5) * 0.14;
 	float bar = smoothstep(0.08, 0.4, max(-gamma, 0.0)) * (1.0 - smoothstep(bar_reach - 0.08, bar_reach, b))
 		* (1.0 - smoothstep(0.45, 0.75, steep));
@@ -145,8 +145,8 @@ void fragment() {
 	// flecken im hinteren Teil: die Bank franst ins Grün aus.
 	float ridge = noise2(vec2(UV.y * 1.5 + side * 9.0, b * 9.0));
 	gravel *= mix(0.86, 1.06, smoothstep(0.2, 0.8, ridge));
-	float green = smoothstep(0.42, 0.6, noise2(v_world.xz * 4.5 + 13.0) * 0.65 + noise2(v_world.xz * 16.0) * 0.35)
-		* smoothstep(0.25, 0.7, b / max(bar_reach, 1e-3)) * BAR_GREEN;
+	float green = smoothstep(0.36, 0.56, noise2(v_world.xz * 4.5 + 13.0) * 0.65 + noise2(v_world.xz * 16.0) * 0.35)
+		* smoothstep(0.15, 0.6, b / max(bar_reach, 1e-3)) * BAR_GREEN;
 	gravel = mix(gravel, terrain_col * 0.85, green);
 	// Erde nur auf Flächen, die zum Fluss schauen: die Außenflanke eines
 	// Uferwalls (Kante über flacher Aue) ist keine Prallhang-Wand.
