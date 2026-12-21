@@ -25,7 +25,7 @@ fn sun_visible(p: vec3f) -> f32 {
     let d = sun_sample();
     let h = march(p, d, 0.0, 60.0, 1e-5, SOLID, $shell > 0.0);
     if (h.kind != MISS) { return 0.0; }
-    return canopy_transmit(p, d, 0.0, 1.5, 0.010, 0.0);
+    return canopy_transmit(p, d, 0.0, 1.5, 0.010, 0.0) * cloud_shadow(p);
 }
 
 struct Collide { t: f32, albedo: vec3f, hit: bool };
@@ -181,7 +181,11 @@ fn reference(@builtin(global_invocation_id) g: vec3u) {
     }
     // Einzelne Ausreißer kappen, sonst brauchte die Mittelung ein Vielfaches.
     sum = min(sum, vec3f(60.0));
-    let c = through_air(sum, F.pos, first, depth0, rnd());
+    var c = through_air(sum, F.pos, first, depth0, rnd());
+    // Wolken wie im Echtzeitbild; verglichen wird das Licht auf den Flächen.
+    let up = sky(vec3f(0.0, 1.0, 0.0), 6.0);
+    let cl = clouds(F.pos, first, depth0, rnd(), up * 1.6, up * 0.5 + vec3f(0.02, 0.03, 0.035), sun_e());
+    if (cl.tr < 1.0) { c = mix(through_air(cl.c / (1.0 - cl.tr), F.pos, first, cl.t, rnd()), c, cl.tr); }
     textureStore(out_hdr, g.xy, vec4f(c, 1.0));
     textureStore(out_ghit, g.xy, vec4f(depth0, kind0, 0.0, 0.0));
 }

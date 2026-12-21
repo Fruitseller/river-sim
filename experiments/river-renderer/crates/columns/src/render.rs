@@ -19,6 +19,7 @@ pub const SHADERS: &[&str] = &[
     "bake_bed.wgsl",
     "bake_albedo.wgsl",
     "bake_canopy.wgsl",
+    "bake_clouds.wgsl",
     "bake_light.wgsl",
     "primary.wgsl",
     "shade.wgsl",
@@ -32,6 +33,7 @@ const ATLAS: u32 = 1440;
 const PROBES: [u32; 3] = [192, 48, 192];
 /// Baumslots je Achse: 0,11 Einheiten, rund 6,6 m.
 const SLOTS: u32 = 1024;
+const CLOUDS: [u32; 3] = [416, 40, 416];
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -218,6 +220,10 @@ impl Renderer {
         for c in ["prb_r", "prb_g", "prb_b"] {
             self.res.tex.insert(c.into(), Tex::d3(gpu, c, PROBES, Fmt::Rgba16Float, 1));
         }
+        for c in ["clouddens", "cloudvol"] {
+            self.res.tex.insert(c.into(), Tex::d3(gpu, c, CLOUDS, Fmt::Rgba8Unorm, 1));
+        }
+        self.res.tex.insert("cloudsh".into(), Tex::d2(gpu, "cloudsh", [1024; 2], Fmt::R8Unorm, 1));
         self.res.tex.insert("noise3".into(), Tex::d3(gpu, "noise3", [128; 3], Fmt::Rgba8Unorm, 8));
         for k in 0..3 {
             let name = format!("wave{k}");
@@ -366,6 +372,9 @@ impl Renderer {
     fn bake_light(&mut self) {
         let half = self.res.tex["water"].tex.width();
         let mut enc = self.gpu.device.create_command_encoder(&Default::default());
+        self.run(&mut enc, "cloud_dens", &[], CLOUDS.map(|s| s.div_ceil(4)));
+        self.run(&mut enc, "cloud_light", &[], CLOUDS.map(|s| s.div_ceil(4)));
+        self.run(&mut enc, "cloud_shade", &[], groups([1024; 2]));
         self.run(&mut enc, "sun_bake", &[], groups([half; 2]));
         self.run(&mut enc, "albedo_bake", &[], groups([ATLAS; 2]));
         self.mip_chain(&mut enc, "sky_mip", "out_skymap", "albedo");

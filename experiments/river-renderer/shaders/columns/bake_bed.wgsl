@@ -93,7 +93,7 @@ fn shell_bake(@builtin(global_invocation_id) g: vec3u) {
     let slope = length(vec2f(gx, gz)) / (2.0 * e * W.span);
     let s = textureSampleLevel(surface, lin, uv, 0.0);
     let steep = smoothstep(0.75, 1.45, slope + 0.5 * (s.y - 0.5));
-    let a = steep * (0.045 + 0.125 * smoothstep(1.4, 4.0, slope)) * $shell;
+    let a = steep * (0.045 + 0.165 * smoothstep(1.4, 4.0, slope)) * $shell;
     textureStore(out_shell, g.xy, vec4f(select(0.0, a, a > 0.004), 0.0, 0.0, 0.0));
 }
 

@@ -5,11 +5,11 @@
 // der HÖHE abhängt, entstehen echte Überhänge: eine Säule trifft den Fels
 // mehrfach. Das kann keine Höhenkarte und kein verschobenes Netz.
 #import "common.wgsl"
+#import "noise3.wgsl"
 
 @bind var bed: texture_2d<f32>;      // 5760², Mittelwert-Mips
 @bind var shell: texture_2d<f32>;    // half², Verschiebungsweite A (Welt), 0 = kein Fels
 @bind var geo: texture_2d<f32>;      // Schichtebene, Provinz, Sediment, Temperatur
-@bind var noise3: texture_3d<f32>;
 @bind var joints: texture_2d<f32>;   // Kluftnetz im Grundriss
 
 fn bed_h(uv: vec2f, lod: f32) -> f32 { return textureSampleLevel(bed, lin, uv, lod).x; }
@@ -43,17 +43,21 @@ fn course(u: f32, xz: vec2f, s: u32, freq: f32, fw: f32, fine: bool) -> f32 {
 }
 
 // Verschiebung in −1…1.
-fn rock_disp(p: vec3f, bed0: f32, fw: f32) -> f32 {
+fn rock_disp(p: vec3f, bed0: f32, fw: f32, wall: f32) -> f32 {
     let w = n3(p, 0.62, fw);
-    let q = strata_coord(p, bed0) + 0.22 * (w.x - 0.5);
+    var q = strata_coord(p, bed0) + 0.30 * (w.x - 0.5);
+    // Ungleiche Mächtigkeit: die Koordinate selbst wird gestaucht und gedehnt.
+    q += 0.17 * sin(q * 5.1 + 1.3) + 0.06 * sin(q * 13.7);
     let k1 = 1.0 - smoothstep(0.12, 0.35, fw);
     let k2 = 1.0 - smoothstep(0.03, 0.10, fw);
     let j = n3(p, 3.7, fw);
     // Massige Partien neben gebankten.
-    let massive = smoothstep(0.45, 0.62, w.w);
-    var d = mix(0.75, 0.40, massive) * k1 * course(q * 2.6, p.xz + 0.10 * (w.xw - 0.5), 3u, 2.6, fw, false);
-    if (k2 > 0.0) { d += mix(0.34, 0.16, massive) * k2 * course(q * 9.7, p.xz, 5u, 2.9, fw, true); }
-    d += 1.2 * (w.x - 0.5) + 0.40 * (j.x - 0.5) * k1 + 0.22 * (j.w - 0.5) * k2;
+    let massive = max(smoothstep(0.45, 0.62, w.w), 1.0 - wall);
+    var d = mix(0.62, 0.22, massive) * k1 * course(q * 2.6, p.xz + 0.10 * (w.xw - 0.5), 3u, 2.6, fw, false);
+    if (k2 > 0.0) { d += mix(0.26, 0.10, massive) * k2 * course(q * 9.7, p.xz, 5u, 2.9, fw, true); }
+    d += 1.9 * (w.x - 0.5) - 0.7 * (w.y - 0.5) + 0.34 * (j.x - 0.5) * k1 + 0.20 * (j.w - 0.5) * k2;
+    // Flacherer Fels ist kein Mauerwerk, sondern Blockwerk und Buckel.
+    if (wall < 1.0 && k2 > 0.0) { d += (1.0 - wall) * k2 * (1.1 * (0.42 - n3(p, 7.0, fw).y) + 0.5 * (n3(p, 17.0, fw).x - 0.5)); }
     return clamp(d, -1.0, 1.0);
 }
 
@@ -65,7 +69,7 @@ fn rock_sdf(p: vec3f, a: f32, fw: f32) -> f32 {
     let g = vec2f(bed_h(uv + vec2f(e, 0.0), 1.6) - bed_h(uv - vec2f(e, 0.0), 1.6),
                   bed_h(uv + vec2f(0.0, e), 1.6) - bed_h(uv - vec2f(0.0, e), 1.6)) / (2.0 * e * W.span);
     let d = (p.y - h) / sqrt(1.0 + dot(g, g));
-    return d - a * rock_disp(p, textureSampleLevel(geo, lin, uv, 0.0).x, fw);
+    return d - a * rock_disp(p, textureSampleLevel(geo, lin, uv, 0.0).x, fw, smoothstep(0.055, 0.12, a));
 }
 fn rock_normal(p: vec3f, a: f32, fw: f32) -> vec3f {
     let e = max(0.7 * fw, 0.0045);

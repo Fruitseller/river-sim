@@ -48,6 +48,15 @@ fn shade(@builtin(global_invocation_id) g: vec3u) {
         c = c * lv.a + lv.rgb;
         far = mix(textureLoad(leaves_t, g.xy, 0).x, far, lv.a);
     }
-    c = through_air(c, F.pos, rd, far, ign(vec2f(g.xy), F.index));
+    let jit = ign(vec2f(g.xy), F.index);
+    let up = sky(vec3f(0.0, 1.0, 0.0), 6.0);
+    let cl = clouds(F.pos, rd, far, jit, up * 1.6, up * 0.5 + vec3f(0.02, 0.03, 0.035), sun_e());
+    c = through_air(c, F.pos, rd, far, jit);
+    if (cl.tr < 1.0) {
+        // Die Wolke steht vor dem Rest: ihre eigene Luftstrecke, dann überblenden.
+        let front = through_air(cl.c / (1.0 - cl.tr), F.pos, rd, cl.t, jit);
+        c = mix(front, c, cl.tr);
+        far = mix(cl.t, far, cl.tr);
+    }
     textureStore(out_hdr, g.xy, vec4f(c, min(far, 6e4)));
 }

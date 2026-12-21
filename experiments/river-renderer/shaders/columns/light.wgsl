@@ -1,5 +1,6 @@
 // Licht aus dem Weltatlas lesen: Lichtsäulen (Sonne) und Strahlungsatlas.
 #import "common.wgsl"
+#import "clouds.wgsl"
 
 @bind var sunmap: texture_2d<f32>;    // r Schattenhöhe (Welt-Y), g Abstand zum Verdecker
 @bind var irr_r: texture_2d<f32>;     // SH-L1 der einfallenden Strahlung am Bett
@@ -10,12 +11,12 @@
 @bind var prb_b: texture_3d<f32>;
 @bind var albedo: texture_2d<f32>;    // mittlere Albedo des Betts
 
-// Sichtbarer Anteil der Sonnenscheibe am Punkt p, nur Gelände.
+// Sichtbarer Anteil der Sonnenscheibe am Punkt p: Gelände und Wolken.
 fn sun_terrain(p: vec3f) -> f32 {
     let s = textureSampleLevel(sunmap, lin, to_uv(p.xz), 0.0).xy;
     // Halbschatten: Scheibenradius × Verdeckerabstand, in der Höhe gemessen.
     let w = 0.008 + s.y * W.sun_w * $sun_soft / (W.sun.y * W.sun.y + 0.2);
-    return smoothstep(-w, w, p.y - s.x + 0.006);
+    return smoothstep(-w, w, p.y - s.x + 0.006) * cloud_shadow(p);
 }
 
 fn sh_eval(r: vec4f, g: vec4f, b: vec4f, n: vec3f) -> vec3f {

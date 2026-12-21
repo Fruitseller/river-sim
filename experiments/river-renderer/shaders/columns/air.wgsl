@@ -27,6 +27,7 @@ fn through_air(c: vec3f, ro: vec3f, rd: vec3f, t: f32, jit: f32) -> vec3f {
         var vis = 1.0;
         let uv = to_uv(p.xz);
         if (all(abs(uv - 0.5) < vec2f(0.499))) { vis = smoothstep(-0.2, 0.2, p.y - textureSampleLevel(sunmap, lin, uv, 0.0).x); }
+        vis *= cloud_shadow(p);
         let src = (br * pr + bm * pm) * q * sun_e() * vis + (br + bm) * q * amb;
         s += tr * src * (1.0 - step) / max(ex, vec3f(1e-6));
         tr *= step;

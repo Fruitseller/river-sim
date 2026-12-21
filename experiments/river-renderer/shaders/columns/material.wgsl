@@ -42,6 +42,9 @@ fn rock_color(p: vec3f, uv: vec2f, fw: f32, g: vec4f, hard: f32) -> vec3f {
     let spot = n3(p, 7.0, fw);
     c *= mix(0.80, 1.18, spot.x);
     c = mix(c, vec3f(0.17, 0.165, 0.09), 0.35 * smoothstep(0.55, 0.75, spot.w) * smoothstep(0.4, 0.7, w.w));
+    // Bruchflächen und Splitt.
+    let chip = n3(p, 19.0, fw);
+    c *= mix(0.70, 1.26, smoothstep(0.25, 0.75, chip.x)) * mix(0.72, 1.10, smoothstep(0.02, 0.22, chip.z));
     return c;
 }
 
@@ -95,9 +98,14 @@ fn material(p: vec3f, uv: vec2f, lod: f32, n: vec3f) -> Mat {
 
     // Kiesbank und Flussbett, Strand.
     let river = smoothstep(0.02, 0.18, ra.z);
-    let gravel_w = river * smoothstep(0.24, 0.02, shore + 0.12 * (m.x - 0.5) - 0.18 * ra.w) * (1.0 - 0.7 * rock);
+    // Kies nur am Gleithang breit; am Außenufer reicht der Bewuchs bis ans Wasser.
+    let reach = 0.030 + 0.42 * ra.w + 0.10 * (m.x - 0.5) + 0.05 * (f.x - 0.5);
+    let gravel_w = river * smoothstep(reach + 0.05, reach - 0.02, shore) * (1.0 - 0.7 * rock);
     var gravel = mix(vec3f(0.225, 0.208, 0.180), vec3f(0.345, 0.330, 0.300), f.y);
-    gravel *= mix(0.62, 1.30, f.z) * mix(0.8, 1.2, m.x);
+    let cob = smoothstep(0.08, 0.55, t.y);
+    gravel *= mix(0.62, 1.30, f.z) * mix(0.75, 1.2, m.x) * mix(0.55, 1.18, cob);
+    // Scroll-Bänder: Lagen gröberen und feineren Kieses längs des Ufers.
+    gravel *= mix(0.80, 1.12, smoothstep(0.35, 0.65, n2(vec2f(shore * 2.0, 0.3) + 0.05 * p.xz, 9.0, fw).x));
     gravel = mix(gravel, vec3f(0.30, 0.255, 0.185), smoothstep(0.5, 0.7, m.w) * 0.6);
     c = mix(c, gravel, gravel_w);
     let above = p.y - max(wl, -50.0);
@@ -139,7 +147,7 @@ fn material(p: vec3f, uv: vec2f, lod: f32, n: vec3f) -> Mat {
     o.wet = wet;
     // Kleinrelief: Steigung des feinen Rauschens.
     let e = max(0.5 * fw, 0.005);
-    let amp = mix(0.0075, 0.012, max(rock, scree)) * (1.0 - 0.7 * snow) * (1.0 - 0.6 * sand_w);
+    let amp = mix(0.0075, 0.016, max(rock, max(scree, gravel_w))) * (1.0 - 0.7 * snow) * (1.0 - 0.6 * sand_w);
     let tx = n2((p.xz + vec2f(e, 0.0)) * 1.07 + 1.7, 23.0, fw);
     let tz = n2((p.xz + vec2f(0.0, e)) * 1.07 + 1.7, 23.0, fw);
     // Höhe des Büschels = Umkehrung des Zellabstands.
