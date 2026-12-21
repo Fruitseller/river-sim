@@ -17,6 +17,7 @@ Fehler, steht er in <ausgabe> und `auswertung.py` wertet den Lauf als
 """
 
 import base64
+import http.client
 import io
 import json
 import os
@@ -71,9 +72,13 @@ def main():
             fehler = "HTTP %d: %s" % (e.code, e.read()[:300].decode(errors="replace"))
             if e.code < 500 and e.code != 429:
                 break
-        except (urllib.error.URLError, TimeoutError, ConnectionError) as e:
+        except (urllib.error.URLError, TimeoutError, ConnectionError,
+                http.client.HTTPException) as e:
             fehler = "Verbindung: %s" % e
-        time.sleep(min(10 * 2 ** versuch, 120))
+        except ValueError as e:  # HTTP 200 ohne gültiges JSON
+            fehler = "Antwort kein JSON: %s" % e
+        if versuch + 1 < VERSUCHE:
+            time.sleep(min(10 * 2 ** versuch, 120))
     with open(ausgabe, "w", encoding="utf-8") as fh:
         fh.write("FEHLER " + fehler + "\n")
     return 1

@@ -270,7 +270,8 @@ func _exit_tree() -> void:
 		mat.set_shader_parameter("air_clouds", false)
 		mat.set_shader_parameter("air_cloud_map", null)
 	_map_tex = null
-	effect.enabled = false
+	if effect != null:
+		effect.enabled = false
 	var rids := _rids.duplicate()
 	rids.reverse()
 	var rd := _rd

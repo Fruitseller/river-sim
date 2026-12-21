@@ -191,15 +191,18 @@ reihenfolge() {
 
 # Legt je Ansicht und Bewerter die fehlenden `.a_is` an, bevor ein Urteil
 # startet; vorhandene (auch aus einem abgebrochenen Aufruf) bleiben, und die
-# neuen ergänzen sie wieder zur Hälfte-Hälfte.
-ergaenze_reihenfolge() { # ansicht bewerter
+# neuen ergänzen sie wieder zur Hälfte-Hälfte. Bei ungerader Laufzahl rundet
+# jeder zweite Bewerter auf (`ziel_x`): `auswertung.py` prüft die Balance je
+# Ansicht über alle Bewerter zusammen, mit Abrunden bei allen stünde es bei
+# zwei Bewertern und 5 Läufen 4 X gegen 6 Y (UNVOLLSTAENDIG).
+ergaenze_reihenfolge() { # ansicht bewerter ziel_x
   local r x=0 f; local -a fehlend=() folge=()
   for r in $(seq 1 "$runs"); do
     f=$meta/$1.$2.$r.a_is
     if [[ -s $f ]]; then [[ $(cat "$f") == X ]] && x=$((x + 1)); else fehlend+=("$r"); fi
   done
   ((${#fehlend[@]} > 0)) || return 0
-  x=$((runs / 2 - x)); ((x < 0)) && x=0; ((x > ${#fehlend[@]})) && x=${#fehlend[@]}
+  x=$(($3 - x)); ((x < 0)) && x=0; ((x > ${#fehlend[@]})) && x=${#fehlend[@]}
   read -r -a folge <<<"$(reihenfolge "$x" "${#fehlend[@]}")"
   for r in "${!fehlend[@]}"; do echo "${folge[r]}" >"$meta/$1.$2.${fehlend[r]}.a_is"; done
 }
@@ -224,8 +227,9 @@ jobs_=()
 for s in "${shots[@]}"; do
   IFS='|' read -r name ref extra <<<"$s"
   prompt "$extra" >"$meta/$name.prompt"
+  k=0
   for j in $judges; do
-    ergaenze_reihenfolge "$name" "$j"
+    ergaenze_reihenfolge "$name" "$j" $(((runs + k % 2) / 2)); k=$((k + 1))
     for r in $(seq 1 "$runs"); do
       tag=$name.$j.$r
       if gueltig "$tag"; then continue; fi
