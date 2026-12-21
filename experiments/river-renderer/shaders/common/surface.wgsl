@@ -1,27 +1,10 @@
 // Gruppe 1: die EINE sichtbare Geländefläche. Alle Pässe (Gelände, Bett,
 // Wasser, Bewuchs, Strahl-Schatten) lesen die Höhe nur über diese Funktionen.
 // Erzeuger: renderer/src/fields/height.rs.
-#import "common/frame.wgsl"
+#import "common/surface_coords.wgsl"
 
 @group(1) @binding(0) var height_field: texture_2d<f32>;    // Welt-Y, Mips = Mittel
 @group(1) @binding(1) var height_minmax: texture_2d<f32>;   // x min, y max, halbe Auflösung (s. height.rs)
-
-// Welt-xz → uv eines Felds mit Abdeckung `rect` (`Field::rect`: Ecke xz, 1/Kante, Kante).
-fn world_to_field_uv(xz: vec2<f32>, rect: vec4<f32>) -> vec2<f32> {
-    return (xz - rect.xy) * rect.z;
-}
-
-// uv aller Felder auf dem Sim-Raster (Export-Puffer n×n, `amplify_*`, `height`):
-// Zelle k ist Texel k mit Mitte (k + ½)/n.
-fn sim_uv(xz: vec2<f32>) -> vec2<f32> {
-    return world_to_field_uv(xz, frame.field_rect);
-}
-
-// Sim-Zelle, in der xz liegt, für textureLoad in Klassen-Feldern (u32/i32).
-fn sim_cell(xz: vec2<f32>) -> vec2<i32> {
-    let n = frame.world.w;
-    return clamp(vec2<i32>(floor(sim_uv(xz) * n)), vec2<i32>(0), vec2<i32>(i32(n) - 1));
-}
 
 // Kantenlänge eines Texels der Stufe 0 in Welteinheiten.
 fn surface_texel() -> f32 {

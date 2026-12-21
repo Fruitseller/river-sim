@@ -1,0 +1,390 @@
+// Höhen-Synthese: aus der groben Sim-Fläche eine Meso-Fläche mit Rinnen,
+// Graten und Schuttkegeln (Rust-Seite: renderer/src/fields/synth.rs).
+//
+// Kern ist eine Nach-Erosion über mehrere Auflösungen (1024² → 4096²):
+// Abfluss sammeln, Stream-Power-Abtrag, Hangrutschen über dem Grenzgefälle.
+// Vorbild: Schott, Paris, Fournier, Guérin, Galin, „Terrain Amplification
+// using Multi-scale Erosion" (2024, MIT, s. NOTICE), Schema mit mitgeführter
+// Abfluss-Normierung wie game/shaders/amplify/step.glsl. Anders als dort:
+//  - Der Abfluss beginnt mit dem Einzugsgebiet der SIM (`sim_area`), nicht bei
+//    null: Rinnen setzen dort an, wo die Sim Wasser führt.
+//  - Alle paar Schritte wird das geglättete Mittel wieder auf die Sim gesetzt
+//    (entspricht einer Hebung, die dem mittleren Abtrag die Waage hält). Die
+//    Großform bleibt, Grate und Rinnen dürfen sich voll ausbilden.
+//  - Die Erodierbarkeit folgt der SCHICHT, die auf dieser Höhe ansteht (dieselbe
+//    Formel wie Terrain.updateLithology): harte Bänke bleiben als Stufen stehen.
+//
+// Höhe (RG32F): r Welt-Y, g Höhe einen Schritt davor.
+// Fluss (RGBA16F): r Abfluss durch das Texel (Welteinheit², gedeckelt),
+//   g Kehrwert der Verteil-Norm zu den Höhen in g, b Sediment, a frei.
+// Fest je Stufe (RGBA16F): r Abtrag erlaubt 0…1, g Gefälle der Sim-Fläche,
+//   b Rauschen der Erodierbarkeit, a Bodenkriechen 0…1. Dazu `base`: Sim-Fläche (R32F).
+#import "common/surface_coords.wgsl"
+#import "common/noise.wgsl"
+#import "common/strata.wgsl"
+
+struct Params {
+    a: vec4<f32>,
+    b: vec4<f32>,
+}
+
+@group(3) @binding(0) var t0: texture_2d<f32>;
+@group(3) @binding(1) var t1: texture_2d<f32>;
+@group(3) @binding(2) var t2: texture_2d<f32>;
+@group(3) @binding(3) var t3: texture_2d<f32>;
+@group(3) @binding(4) var t4: texture_2d<f32>;
+@group(3) @binding(5) var t5: texture_2d<f32>;
+@group(3) @binding(8) var o_r32: texture_storage_2d<r32float, write>;
+@group(3) @binding(9) var o_rg32: texture_storage_2d<rg32float, write>;
+@group(3) @binding(10) var o_rgba16: texture_storage_2d<rgba16float, write>;
+@group(3) @binding(12) var o_rgba32: texture_storage_2d<rgba32float, write>;
+@group(3) @binding(13) var o_rgba8: texture_storage_2d<rgba8unorm, write>;
+@group(3) @binding(14) var<uniform> par: Params;
+
+const NB: array<vec2<i32>, 8> = array<vec2<i32>, 8>(
+    vec2<i32>(0, 1), vec2<i32>(1, 1), vec2<i32>(1, 0), vec2<i32>(1, -1),
+    vec2<i32>(0, -1), vec2<i32>(-1, -1), vec2<i32>(-1, 0), vec2<i32>(-1, 1));
+
+fn bspline(t: f32) -> vec4<f32> {
+    let t2 = t * t;
+    let t3 = t2 * t;
+    return vec4<f32>(1.0 - 3.0 * t + 3.0 * t2 - t3, 4.0 - 6.0 * t2 + 3.0 * t3, 1.0 + 3.0 * t + 3.0 * t2 - 3.0 * t3, t3) / 6.0;
+}
+
+fn catmull(t: f32) -> vec4<f32> {
+    let t2 = t * t;
+    let t3 = t2 * t;
+    return 0.5 * vec4<f32>(-t3 + 2.0 * t2 - t, 3.0 * t3 - 5.0 * t2 + 2.0, -3.0 * t3 + 4.0 * t2 + t, t3 - t2);
+}
+
+// Sim-Fläche auf die Zielstufe. t0 = vorgefiltert (Welt-Y), t1 = `heights`
+// (Sim-Höhe), t2 = Masken (G: der Sim exakt folgen).
+// B-Spline: C2-glatt und überschwingfrei (alle Gewichte ≥ 0), die Zellstruktur
+// verschwindet, statt als Welle in der Normalen zu stehen. Um Küste und
+// Seeufer dagegen Catmull-Rom auf den Rohwerten, begrenzt auf die vier
+// umgebenden Zellen: läuft durch jeden Sim-Wert und schwingt an Stufen nicht über.
+@compute @workgroup_size(8, 8)
+fn cs_base(@builtin(global_invocation_id) id: vec3<u32>) {
+    let uv = (vec2<f32>(id.xy) + 0.5) / vec2<f32>(textureDimensions(o_r32));
+    let size = vec2<i32>(textureDimensions(t0));
+    let p = uv * vec2<f32>(size) - 0.5;
+    let i = vec2<i32>(floor(p));
+    let f = p - floor(p);
+    let bx = bspline(f.x);
+    let by = bspline(f.y);
+    let cx = catmull(f.x);
+    let cy = catmull(f.y);
+    var smooth_ = 0.0;
+    var exact = 0.0;
+    var lo = 1e9;
+    var hi = -1e9;
+    for (var b = 0; b < 4; b++) {
+        for (var a = 0; a < 4; a++) {
+            let c = clamp(i + vec2<i32>(a - 1, b - 1), vec2<i32>(0), size - 1);
+            smooth_ += bx[a] * by[b] * textureLoad(t0, c, 0).r;
+            let v = textureLoad(t1, c, 0).r * frame.world.x;
+            exact += cx[a] * cy[b] * v;
+            if (a == 1 || a == 2) && (b == 1 || b == 2) {
+                lo = min(lo, v);
+                hi = max(hi, v);
+            }
+        }
+    }
+    let keep = textureSampleLevel(t2, samp_linear, uv, 0.0).g;
+    textureStore(o_r32, id.xy, vec4<f32>(mix(smooth_, clamp(exact, lo, hi), keep), 0.0, 0.0, 0.0));
+}
+
+// Feste Größen der Stufe. t0 = base, t1 = Maske (R: Abtrag erlaubt), t2 = `surface`.
+@compute @workgroup_size(8, 8)
+fn cs_static(@builtin(global_invocation_id) id: vec3<u32>) {
+    let size = vec2<i32>(textureDimensions(t0));
+    let c = vec2<i32>(id.xy);
+    let uv = (vec2<f32>(id.xy) + 0.5) / vec2<f32>(size);
+    let texel = frame.field_rect.w / f32(size.x);
+    let e = max(i32(0.08 / texel), 1);
+    let hx = textureLoad(t0, clamp(c + vec2<i32>(e, 0), vec2<i32>(0), size - 1), 0).r - textureLoad(t0, clamp(c - vec2<i32>(e, 0), vec2<i32>(0), size - 1), 0).r;
+    let hy = textureLoad(t0, clamp(c + vec2<i32>(0, e), vec2<i32>(0), size - 1), 0).r - textureLoad(t0, clamp(c - vec2<i32>(0, e), vec2<i32>(0), size - 1), 0).r;
+    let slope = length(vec2<f32>(hx, hy)) / (2.0 * f32(e) * texel);
+    let xz = frame.field_rect.xy + uv * frame.field_rect.w;
+    let free = textureSampleLevel(t1, samp_linear, uv, 0.0).r * smoothstep(0.3, 0.9, slope);
+    // Ungleichmäßige Festigkeit: setzt Rinnen in unregelmäßigen Abstand.
+    let n = fbm(xz * 0.42 + 3.7, 2) * 0.55 + fbm(xz * 1.7 + 11.3, 4) * 0.45;
+    // Bewuchs hält Boden, der kriecht: runde Rücken. Fels kriecht nicht.
+    let m = textureSampleLevel(t2, samp_linear, uv, 0.0);
+    let soil = clamp(1.0 - 1.4 * m.g - m.b, 0.0, 1.0) * (1.0 - smoothstep(1.2, 2.2, slope));
+    textureStore(o_rgba16, id.xy, vec4<f32>(free, slope, n, soil));
+}
+
+// Anfang der gröbsten Stufe: t0 = base, t1 = sim_area.
+@compute @workgroup_size(8, 8)
+fn cs_ingest(@builtin(global_invocation_id) id: vec3<u32>) {
+    let size = vec2<f32>(textureDimensions(t0));
+    let uv = (vec2<f32>(id.xy) + 0.5) / size;
+    let h = textureLoad(t0, id.xy, 0).r;
+    let texel = frame.field_rect.w / size.x;
+    // Einzugsgebiet je Zelle → Durchfluss je Texel (Breite des Texels statt der Zelle).
+    let a = textureSampleLevel(t1, samp_linear, uv, 0.0).r * texel / frame.world.z;
+    textureStore(o_rg32, id.xy, vec4<f32>(h, h, 0.0, 0.0));
+    textureStore(o_rgba16, id.xy, vec4<f32>(clamp(a, texel * texel, par.a.w), 0.0, 0.0, 0.0));
+}
+
+// Nächste Stufe: t0 = Höhe, t1 = Fluss der gröberen, t2/t3 = base grob/fein.
+// Verfeinert wird die ABWEICHUNG von der Sim-Fläche, die Sim-Fläche kommt frisch.
+@compute @workgroup_size(8, 8)
+fn cs_refine(@builtin(global_invocation_id) id: vec3<u32>) {
+    let uv = (vec2<f32>(id.xy) + 0.5) / vec2<f32>(textureDimensions(t3));
+    let size = vec2<i32>(textureDimensions(t0));
+    let p = uv * vec2<f32>(size) - 0.5;
+    let i = vec2<i32>(floor(p));
+    let f = p - floor(p);
+    let wx = catmull(f.x);
+    let wy = catmull(f.y);
+    var d = 0.0;
+    for (var b = 0; b < 4; b++) {
+        for (var a = 0; a < 4; a++) {
+            let c = clamp(i + vec2<i32>(a - 1, b - 1), vec2<i32>(0), size - 1);
+            d += wx[a] * wy[b] * (textureLoad(t0, c, 0).r - textureLoad(t2, c, 0).r);
+        }
+    }
+    let h = textureLoad(t3, id.xy, 0).r + d;
+    let s = textureSampleLevel(t1, samp_linear, uv, 0.0);
+    textureStore(o_rg32, id.xy, vec4<f32>(h, h, 0.0, 0.0));
+    // Durchfluss, keine Fläche: halber Querschnitt je feinem Texel.
+    textureStore(o_rgba16, id.xy, vec4<f32>(s.r * 0.5, 0.0, s.b * 0.5, 0.0));
+}
+
+// Ein Schritt. t0 = Höhe, t1 = Fluss, t2 = fest, t3 = sim_lithBed, t4 = sim_lithProvince.
+// par.a: x Abtrag, y Abfluss-Exponent, z Verteil-Exponent, w Deckel des Abflusses
+// par.b: x Hangkriechen (Bewuchs), y Grenzgefälle (weich), z Zuschlag hart, w Härte-Hub
+@compute @workgroup_size(8, 8)
+fn cs_step(@builtin(global_invocation_id) id: vec3<u32>) {
+    let size = vec2<i32>(textureDimensions(t0));
+    let c = vec2<i32>(id.xy);
+    let texel = frame.field_rect.w / f32(size.x);
+    let hc = textureLoad(t0, c, 0).rg;
+    let fc = textureLoad(t1, c, 0);
+    let st = textureLoad(t2, c, 0);
+    let h = hc.x;
+    let uv = (vec2<f32>(id.xy) + 0.5) / vec2<f32>(size);
+    let bed = textureSampleLevel(t3, samp_linear, uv, 0.0).r;
+    let prov = textureSampleLevel(t4, samp_linear, uv, 0.0).r;
+    let hard = strata_hardness(strata_layer(h, bed), prov);
+
+    var stream = texel * texel;
+    var sed = 0.0;
+    var out_sum = 0.0;
+    var steepest = 0.0;
+    var lowest = h;
+    var slide = 0.0;
+    var around = 0.0;
+    var count = 0.0;
+    // Grenzgefälle: Gestein hält steiler als weiche Lagen, und nie flacher
+    // als die Sim-Fläche selbst (sonst zerflössen ihre Wände).
+    let limit = max(par.b.y + par.b.z * max(hard, 0.0), st.g * 1.25);
+    for (var k = 0; k < 8; k++) {
+        let q = c + NB[k];
+        if (any(q < vec2<i32>(0)) || any(q >= size)) {
+            continue;
+        }
+        let d = texel * select(1.0, 1.41421356, (k & 1) == 1);
+        let hq = textureLoad(t0, q, 0).rg;
+        let fq = textureLoad(t1, q, 0);
+        around += hq.x;
+        count += 1.0;
+        // Zufluss nach den Höhen des Vorschritts, zu denen die Norm des
+        // Nachbarn gehört: die Anteile summieren zu eins.
+        let before = (hq.y - hc.y) / d;
+        if (before > 0.0) {
+            let w = pow(before, par.a.z) * fq.g;
+            stream += w * fq.r;
+            sed += w * fq.b;
+        }
+        let s = (hq.x - h) / d;
+        // Rutschen, je Paar dasselbe Grenzgefälle (erhaltend).
+        let pair_limit = max(limit, max(par.b.y, textureLoad(t2, q, 0).g * 1.25));
+        if (s > 0.0) {
+            slide += max(s - pair_limit, 0.0) * d;
+        } else if (s < 0.0) {
+            out_sum += pow(-s, par.a.z);
+            steepest = max(steepest, -s);
+            lowest = min(lowest, hq.x);
+            slide -= max(-s - pair_limit, 0.0) * d;
+        }
+    }
+    if (fc.g == 0.0) {
+        stream = max(stream, fc.r);  // erster Schritt der Stufe, Mulde
+    }
+    stream = min(stream, par.a.w);
+    let inv = select(1.0 / max(out_sum, 1e-4), 0.0, out_sum <= 1e-4);
+
+    let k = par.a.x * sw(SW_SURFACE_SYNTH) * st.r * exp2(-par.b.w * hard + 5.0 * (st.b - 0.5));
+    let drop = max(h - lowest, 1e-7);
+    let want = k * pow(stream, par.a.y) * min(steepest, 1.6);
+    // Weich gesättigt bei der halben Stufe zum tiefsten Nachbarn.
+    let cut = 0.5 * drop * (1.0 - exp(-2.0 * want / drop));
+    // Was die Transportkraft übersteigt, bleibt liegen (Hangfuß, Mulde).
+    sed += cut;
+    let capacity = 0.35 * pow(stream, 0.6) * min(steepest, 1.5);
+    let drop_sed = min(max(sed - capacity, 0.0) * 0.2, 0.01 * texel) * st.r;
+    let creep = par.b.x * st.w * smoothstep(0.0, 0.3, st.r) * (around / max(count, 1.0) - h);
+    let hn = h - cut + drop_sed + creep + 0.08 * slide * smoothstep(0.0, 0.05, st.r);
+    textureStore(o_rg32, c, vec4<f32>(hn, h, 0.0, 0.0));
+    textureStore(o_rgba16, c, vec4<f32>(stream, inv, min(sed - drop_sed, 100.0), 0.0));
+}
+
+// Mittel der Abweichung von der Sim-Fläche je grobem Texel. t0 = Höhe, t1 = base.
+@compute @workgroup_size(8, 8)
+fn cs_offset(@builtin(global_invocation_id) id: vec3<u32>) {
+    let k = i32(textureDimensions(t0).x / textureDimensions(o_rgba16).x);
+    let c = vec2<i32>(id.xy) * k;
+    var s = 0.0;
+    for (var j = 0; j < k; j++) {
+        for (var i = 0; i < k; i++) {
+            let q = c + vec2<i32>(i, j);
+            s += textureLoad(t0, q, 0).r - textureLoad(t1, q, 0).r;
+        }
+    }
+    textureStore(o_rgba16, id.xy, vec4<f32>(s / f32(k * k), 0.0, 0.0, 0.0));
+}
+
+// Gauß, eine Achse (par.a.xy = Richtung, z = σ in Texeln).
+@compute @workgroup_size(8, 8)
+fn cs_blur(@builtin(global_invocation_id) id: vec3<u32>) {
+    let size = vec2<i32>(textureDimensions(t0));
+    let r = i32(ceil(par.a.z * 2.6));
+    var s = vec4<f32>(0.0);
+    var n = 0.0;
+    for (var k = -r; k <= r; k++) {
+        let w = exp(-0.5 * f32(k * k) / (par.a.z * par.a.z));
+        s += w * textureLoad(t0, clamp(vec2<i32>(id.xy) + vec2<i32>(par.a.xy) * k, vec2<i32>(0), size - 1), 0);
+        n += w;
+    }
+    textureStore(o_rgba16, id.xy, s / n);
+}
+
+// Mittel zurücksetzen. t0 = Höhe, t1 = geglättete Abweichung, t2 = base. Nach oben
+// hält eine weiche Schranke: ohne sie wüchsen Gratpunkte zu Nadeln.
+@compute @workgroup_size(8, 8)
+fn cs_bind(@builtin(global_invocation_id) id: vec3<u32>) {
+    let uv = (vec2<f32>(id.xy) + 0.5) / vec2<f32>(textureDimensions(t0));
+    let h = textureLoad(t0, id.xy, 0).rg;
+    let d = textureSampleLevel(t1, samp_linear, uv, 0.0).r;
+    let base = textureLoad(t2, id.xy, 0).r;
+    let up = max(h.x - d - base, 0.0);
+    let trim = d + up - par.a.x * tanh(up / par.a.x);
+    textureStore(o_rg32, id.xy, vec4<f32>(h.x - trim, h.y - trim, 0.0, 0.0));
+}
+
+// --- Schuttkegel -----------------------------------------------------------
+// Ein Kegel mit Schüttwinkel k über jeder Quelle y: E(x) = max S(y) − k·|x − y|.
+// Quellen sind Wandfüße: steil hier, flach ein Stück bergab. Aus Couloirs (viel
+// Abfluss) kommt mehr Schutt, dort steht die Spitze des Kegels höher. Die
+// Hülle rechnet Jump-Flooding; aus der Vereinigung der Kegel entsteht die Halde.
+
+// t0 = Höhe (fein), t1 = base, t2 = Fluss, t3 = cover (R Schutt der Sim),
+// t4 = fest, t5 = Masken. Ziel: rgba32 = (S, Quelle xy in Texeln, Höhe über dem Fuß; 0 = keine).
+@compute @workgroup_size(8, 8)
+fn cs_talus_seed(@builtin(global_invocation_id) id: vec3<u32>) {
+    let size = vec2<f32>(textureDimensions(o_rgba32));
+    let uv = (vec2<f32>(id.xy) + 0.5) / size;
+    let e = 0.14 * frame.field_rect.z;
+    let gx = textureSampleLevel(t1, samp_linear, uv + vec2<f32>(e, 0.0), 0.0).r - textureSampleLevel(t1, samp_linear, uv - vec2<f32>(e, 0.0), 0.0).r;
+    let gy = textureSampleLevel(t1, samp_linear, uv + vec2<f32>(0.0, e), 0.0).r - textureSampleLevel(t1, samp_linear, uv - vec2<f32>(0.0, e), 0.0).r;
+    let grad = vec2<f32>(gx, gy) / 0.28;
+    let slope = length(grad);
+    let down = -grad / max(slope, 1e-4);
+    let foot_uv = uv + down * 0.42 * frame.field_rect.z;
+    let foot_slope = textureSampleLevel(t4, samp_linear, foot_uv, 0.0).g;
+    let h = textureSampleLevel(t0, samp_linear, uv, 0.0).r;
+    let foot = textureSampleLevel(t0, samp_linear, foot_uv, 0.0).r;
+    let xz = frame.field_rect.xy + uv * frame.field_rect.w;
+    let sea = frame.grid.w;
+    let flow = textureSampleLevel(t2, samp_linear, uv, 0.0).r;
+    let scree = textureSampleLevel(t3, samp_linear, uv, 0.0).r;
+    let couloir = smoothstep(0.02, 0.6, flow);
+    let supply = (0.25 + 0.75 * couloir) * (0.35 + 0.65 * smoothstep(0.1, 0.6, scree)) * mix(0.5, 1.2, vnoise(xz * 1.3));
+    let ground = textureSampleLevel(t5, samp_linear, foot_uv, 0.0).r;
+    let ok = slope > par.a.x && foot_slope < par.a.y && foot > sea + 0.05 && ground > 0.4;
+    if (ok) {
+        let s = min(h, foot + par.a.z * sw(SW_SURFACE_TALUS) * supply);
+        textureStore(o_rgba32, id.xy, vec4<f32>(s, vec2<f32>(id.xy), max(s - foot, 0.02)));
+    } else {
+        textureStore(o_rgba32, id.xy, vec4<f32>(-1e6, 0.0, 0.0, 0.0));
+    }
+}
+
+// Ein Flutschritt (par.a.x = Weite in Texeln, y = Schüttwinkel). t0 = Zustand,
+// t1 = Höhe. Ein Kegel gilt nur, wo er höchstens seine eigene Höhe hoch läge:
+// sonst hinge er von einem Absatz über die Klippe darunter hinaus.
+@compute @workgroup_size(8, 8)
+fn cs_talus_flood(@builtin(global_invocation_id) id: vec3<u32>) {
+    let size = vec2<i32>(textureDimensions(t0));
+    let c = vec2<i32>(id.xy);
+    let texel = frame.field_rect.w / f32(size.x);
+    var best = vec4<f32>(-1e6, 0.0, 0.0, 0.0);
+    var top = -1e6;
+    let jump = i32(par.a.x);
+    let ground = textureSampleLevel(t1, samp_linear, (vec2<f32>(c) + 0.5) / vec2<f32>(size), 0.0).r;
+    for (var j = -1; j <= 1; j++) {
+        for (var i = -1; i <= 1; i++) {
+            let s = textureLoad(t0, clamp(c + vec2<i32>(i, j) * jump, vec2<i32>(0), size - 1), 0);
+            if (s.w == 0.0) {
+                continue;
+            }
+            let e = s.x - par.a.y * texel * distance(vec2<f32>(c), s.yz);
+            if (e > top && e - ground < s.w) {
+                top = e;
+                best = s;
+            }
+        }
+    }
+    textureStore(o_rgba32, c, best);
+}
+
+// Ergebnis. t0 = Höhe, t1 = Fluss, t2 = Schuttquellen, t3 = base, t4 = Masken.
+// Ziele: Höhe (r32) und Karten (rgba8, register `terrain_maps`):
+//   R Abfluss (log), G Schutt, B Abtrag/Rinne 0,5 ± , A Korn des Schutts (0 oben … 1 unten)
+@compute @workgroup_size(8, 8)
+fn cs_final(@builtin(global_invocation_id) id: vec3<u32>) {
+    let size = vec2<f32>(textureDimensions(t0));
+    let uv = (vec2<f32>(id.xy) + 0.5) / size;
+    let xz = frame.field_rect.xy + uv * frame.field_rect.w;
+    var h = textureLoad(t0, id.xy, 0).r;
+    let base = textureLoad(t3, id.xy, 0).r;
+    let flow = textureLoad(t1, id.xy, 0).r;
+
+    // Hülle der Kegel: die vier Nachbar-Quellen, sonst stehen Facetten im Kegel.
+    let ts = vec2<f32>(textureDimensions(t2));
+    let p = uv * ts - 0.5;
+    var cone = -1e6;
+    var run = 0.0;
+    for (var k = 0; k < 4; k++) {
+        let q = clamp(vec2<i32>(floor(p)) + vec2<i32>(k & 1, k >> 1u), vec2<i32>(0), vec2<i32>(ts) - 1);
+        let s = textureLoad(t2, q, 0);
+        if (s.w == 0.0) {
+            continue;
+        }
+        let d = distance(p, s.yz) * frame.field_rect.w / ts.x;
+        let e = s.x - par.a.y * d;
+        if (e > cone && e - h < s.w) {
+            cone = e;
+            run = d;
+        }
+    }
+    cone += (fbm(xz * 5.0, 3) - 0.5) * 0.04;
+    // Weiches Maximum: der Kegel läuft tangential in Wand und Aue aus.
+    let w = 0.05;
+    let t = clamp(0.5 + 0.5 * (cone - h) / w, 0.0, 1.0);
+    let filled = mix(h, cone, t) + w * t * (1.0 - t);
+    // Nicht in Wasser und Aue schütten.
+    let keep = select(0.0, smoothstep(0.1, 0.7, textureSampleLevel(t4, samp_linear, uv, 0.0).r), sw_on(SW_SURFACE_TALUS));
+    let scree = clamp((filled - h) / 0.05, 0.0, 1.0) * keep;
+    h = mix(h, max(filled, h), keep);
+
+    textureStore(o_r32, id.xy, vec4<f32>(h, 0.0, 0.0, 0.0));
+    textureStore(o_rgba8, id.xy, vec4<f32>(
+        clamp((log2(max(flow, 1e-4)) + 11.0) / 13.0, 0.0, 1.0),
+        scree,
+        clamp(0.5 + (h - base) * 1.6, 0.0, 1.0),
+        clamp(run / 0.9, 0.0, 1.0)));
+}

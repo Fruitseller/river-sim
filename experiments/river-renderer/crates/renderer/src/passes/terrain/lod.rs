@@ -78,7 +78,8 @@ impl Lod {
         let step = (n - 1) as f32 / GRID as f32;
         let h: Vec<f32> =
             (0..side * side).map(|k| at((k % side) as f32 * step, (k / side) as f32 * step)).collect();
-        let dx = w.world_size / GRID as f32;
+        let edge = (n - 1) as f32 * w.cell;
+        let dx = edge / GRID as f32;
         let mut data = vec![[1.0f32, 0.0, 0.0]; side * side];
         for j in 0..side {
             for i in 0..side {
@@ -137,7 +138,7 @@ impl Lod {
             }
             h *= 2;
         }
-        Lod { origin: w.grid_origin, unit: w.world_size / UNITS, data }
+        Lod { origin: w.grid_origin, unit: edge / UNITS, data }
     }
 
     /// Blätter für diese Kamera. `edge_px`: Zielabstand der Vertices in Pixeln
@@ -320,6 +321,21 @@ mod tests {
                 .count()
         };
         assert!(count(-1.5, 2.0) > 3 * count(6.0, 9.5), "{} gegen {}", count(-1.5, 2.0), count(6.0, 9.5));
+    }
+
+    /// Geometrie und Felder benutzen dieselbe Abbildung: Gitterpunkt k·(n−1)/m
+    /// liegt in der Mitte seines Sim-Texels, auch wenn `world_size` nicht exakt
+    /// (n − 1)·cell ist.
+    #[test]
+    fn corners_hit_cell_centers() {
+        let mut w = world();
+        w.world_size = 113.0;
+        let lod = Lod::new(&w, &vec![0.0; w.n * w.n], 0.0);
+        let rect = crate::fields::world_rect(&w);
+        for (units, texel) in [(0.0, 0.5), (UNITS, 127.5)] {
+            let uv = (lod.world([units, 0.0])[0] - rect[0]) * rect[2];
+            assert!((uv * w.n as f32 - texel).abs() < 1e-3, "{units}: {uv}");
+        }
     }
 
     #[test]

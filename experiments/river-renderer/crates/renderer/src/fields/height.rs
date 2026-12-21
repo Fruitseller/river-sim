@@ -1,31 +1,50 @@
 //! Das zentrale Feld `height` (sichtbare Geländehöhe, Welt-Y, R32Float, volle
 //! Mip-Kette als Mittel) und `height_minmax` (Rg32Float). Stufe 0 ist die
-//! Catmull-Rom-Hochskalierung von `heights`. Alle lesen es über
-//! `common/surface.wgsl`; wer die Höhe verfeinert, ersetzt nur `cs_base` in
-//! `shaders/fields/height.wgsl`, Mips und Min/Max folgen daraus.
+//! Synthese (`synth.rs`, Schalter `surface_synth`; aus: Catmull-Rom von `heights`),
+//! zuletzt durch `channel_carve` (`common/channel.wgsl`) gelaufen. Alle lesen
+//! es über `common/surface.wgsl`; Mips und Min/Max folgen daraus.
 //!
 //! `height_minmax`, Stufe m, Texel t: Schranken von `height` Stufe 0 über
 //! den Texelblock t·2^(m+1) … (t+1)·2^(m+1), je Seite um einen Texel
 //! erweitert. Damit gilt die Schranke auch für bilinear gelesene Höhen.
 
+use crate::fields::synth::Synth;
 use crate::fields::{Field, world_rect};
 use crate::frame::{self, FrameCtx, PassInit, storage_entry};
 use crate::switches::Switch;
 
 pub const PASS: &str = "fields/height";
+const PASS_SYNTH: &str = "fields/height_synth";
 
-pub const SWITCHES: &[Switch] = &[Switch {
-    name: "height_res",
-    default: 4096.0,
-    doc: "Kantenlänge des Höhenfelds (Zweierpotenz), wirkt beim Start und nach R",
-}];
+pub const SWITCHES: &[Switch] = &[
+    Switch {
+        name: "height_res",
+        default: 4096.0,
+        doc: "Kantenlänge des Höhenfelds (Zweierpotenz), wirkt beim Start und nach R",
+    },
+    Switch {
+        name: "surface_godot",
+        default: 0.0,
+        doc: "Vergleich: Sim-Fläche plus Godots Verfeinerung (`amplify_relief`) statt der Synthese",
+    },
+];
+
+/// Schalter, von denen Höhe, Min/Max und `terrain_maps` zur Laufzeit abhängen;
+/// alle anderen lassen diese Felder unverändert (`height_res` wirkt nur in `new`).
+pub const DEPENDS: &[&str] = &["surface_synth", "surface_talus", "surface_godot"];
 
 pub struct HeightField {
     /// Gruppe 1: `height`, `height_minmax`.
     pub surface: wgpu::BindGroup,
-    /// Je Dispatch: Pipeline, Bindung, Kantenlänge des Ziels.
-    steps: Vec<(wgpu::ComputePipeline, wgpu::BindGroup, u32)>,
+    synth: Synth,
+    /// Stufe 0 aus: Synthese, Sim-Raster, Sim-Raster + Godots Verfeinerung.
+    base: [Option<Dispatch>; 3],
+    /// Mips und Min/Max.
+    steps: Vec<Dispatch>,
 }
+
+/// Pipeline, Bindung, Kantenlänge des Ziels.
+type Dispatch = (wgpu::ComputePipeline, wgpu::BindGroup, u32);
 
 impl HeightField {
     pub fn new(init: &PassInit) -> anyhow::Result<HeightField> {
@@ -56,43 +75,64 @@ impl HeightField {
         });
 
         let module = init.shaders.module(device, "fields/height.wgsl")?;
-        let mut steps = Vec::new();
-        let mut step = |entry: &str, src: &wgpu::TextureView, dst: &wgpu::Texture, mip: u32| {
-            // Bindung 1 = R32-Ziel, 2 = Rg32-Ziel (s. height.wgsl).
+        let step = |entry: &str, src: &[&wgpu::TextureView], dst: &wgpu::Texture, mip: u32| -> Dispatch {
+            // Bindung 1 = R32-Ziel, 2 = Rg32-Ziel, 3 = zweite Quelle (s. height.wgsl).
             let binding = if dst.format() == wgpu::TextureFormat::R32Float { 1 } else { 2 };
             let float = wgpu::TextureSampleType::Float { filterable: true };
-            let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-                label: Some(entry),
-                entries: &[frame::tex_entry(0, float), storage_entry(binding, dst.format())],
-            });
+            let mut layout = vec![frame::tex_entry(0, float), storage_entry(binding, dst.format())];
+            let target = level(dst, mip);
+            let mut entries = vec![
+                wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(src[0]) },
+                wgpu::BindGroupEntry { binding, resource: wgpu::BindingResource::TextureView(&target) },
+            ];
+            if let Some(second) = src.get(1) {
+                layout.push(frame::tex_entry(3, float));
+                entries
+                    .push(wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(second) });
+            }
+            let layout = device
+                .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some(entry), entries: &layout });
             let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some(entry),
                 layout: &layout,
-                entries: &[
-                    wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(src) },
-                    wgpu::BindGroupEntry { binding, resource: wgpu::BindingResource::TextureView(&level(dst, mip)) },
-                ],
+                entries: &entries,
             });
             let pipeline =
                 frame::compute_pipeline(device, &module, &init.layouts.height_producer(device, &layout), entry);
-            steps.push((pipeline, group, dst.width() >> mip));
+            (pipeline, group, dst.width() >> mip)
         };
-        step("cs_base", &init.fields.get("heights")?.view, &height.texture, 0);
+        let synth = Synth::new(init, res)?;
+        let sim = init.fields.get("heights")?.view;
+        let godot = init.scene.buffers.contains_key("amplify_relief").then(|| init.fields.get("amplify_relief"));
+        let base = [
+            Some(step("cs_copy", &[&synth.out.create_view(&Default::default())], &height.texture, 0)),
+            Some(step("cs_base", &[&sim], &height.texture, 0)),
+            godot.transpose()?.map(|g| step("cs_godot", &[&sim, &g.view], &height.texture, 0)),
+        ];
+        let mut steps = Vec::new();
         for mip in 1..height.texture.mip_level_count() {
-            step("cs_mip", &level(&height.texture, mip - 1), &height.texture, mip);
+            steps.push(step("cs_mip", &[&level(&height.texture, mip - 1)], &height.texture, mip));
         }
-        step("cs_minmax_base", &level(&height.texture, 0), &minmax.texture, 0);
+        steps.push(step("cs_minmax_base", &[&level(&height.texture, 0)], &minmax.texture, 0));
         for mip in 1..minmax.texture.mip_level_count() {
-            step("cs_minmax_mip", &level(&minmax.texture, mip - 1), &minmax.texture, mip);
+            steps.push(step("cs_minmax_mip", &[&level(&minmax.texture, mip - 1)], &minmax.texture, mip));
         }
         init.fields.register("height", height);
         init.fields.register("height_minmax", minmax);
-        Ok(HeightField { surface, steps })
+        Ok(HeightField { surface, synth, base, steps })
     }
 
     pub fn record(&self, encoder: &mut wgpu::CommandEncoder, ctx: &FrameCtx) {
+        let source = match (ctx.switches.on("surface_godot"), ctx.switches.on("surface_synth")) {
+            (true, _) if self.base[2].is_some() => 2,
+            (_, true) => 0,
+            _ => 1,
+        };
+        if source == 0 {
+            self.synth.record(&mut ctx.compute(encoder, PASS_SYNTH));
+        }
         let mut pass = ctx.compute(encoder, PASS);
-        for (pipeline, group, size) in &self.steps {
+        for (pipeline, group, size) in self.base[source].iter().chain(&self.steps) {
             pass.set_pipeline(pipeline);
             pass.set_bind_group(3, group, &[]);
             pass.dispatch_workgroups(size.div_ceil(8), size.div_ceil(8), 1);
@@ -101,6 +141,6 @@ impl HeightField {
 }
 
 /// Eine einzelne Mip-Stufe.
-fn level(t: &wgpu::Texture, mip: u32) -> wgpu::TextureView {
+pub(super) fn level(t: &wgpu::Texture, mip: u32) -> wgpu::TextureView {
     t.create_view(&wgpu::TextureViewDescriptor { base_mip_level: mip, mip_level_count: Some(1), ..Default::default() })
 }

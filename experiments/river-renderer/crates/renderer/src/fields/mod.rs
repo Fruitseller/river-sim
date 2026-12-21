@@ -10,6 +10,7 @@
 
 pub mod height;
 pub mod light;
+pub mod synth;
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -24,7 +25,7 @@ use crate::frame::{FrameCtx, PassInit, tex_entry};
 use crate::switches::Switch;
 
 /// Schalter aller Feld-Erzeuger.
-pub const SWITCHES: &[&[Switch]] = &[height::SWITCHES, light::SWITCHES];
+pub const SWITCHES: &[&[Switch]] = &[height::SWITCHES, synth::SWITCHES, light::SWITCHES];
 
 /// Die Stufe `fields`: Erzeuger in fester Reihenfolge.
 pub struct FieldStage {

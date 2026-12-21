@@ -22,7 +22,7 @@ fn vs_main(@location(0) ab: vec2<f32>, @location(1) v0: vec2<f32>, @location(2) 
            @location(3) v2: vec2<f32>) -> VsOut {
     // Ganzzahlig, also auf gemeinsamen Kanten bitgleich.
     let q = v0 + ab.x * (v1 - v0) + ab.y * (v2 - v0);
-    let xz = frame.grid.xy + q / LOD_UNITS * frame.grid.z;
+    let xz = frame.grid.xy + q * ((frame.world.w - 1.0) * frame.world.z / LOD_UNITS);
     let h0 = surface_height_lod(xz, 2.0);
     let dist = distance(frame.camera_pos.xyz, vec3<f32>(xz.x, h0, xz.y));
     let spacing = dist * pixel_angle() * sw(SW_TERRAIN_PX);
