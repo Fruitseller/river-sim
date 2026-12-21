@@ -1,4 +1,4 @@
-// Wind: EIN Böenfeld über der Landschaft, Ausschlag je Mesh (`Hull::albedo.w`).
+// Wind: EIN Böenfeld über der Landschaft, Ausschlag und Frequenz je Mesh (`Hull::wind`).
 #import "common/frame.wgsl"
 
 struct Sway {
@@ -17,19 +17,20 @@ fn gust(xz: vec2<f32>, time: f32) -> f32 {
     return smoothstep(-0.5, 1.4, a + 0.35 * b) * patchy;
 }
 
-fn sway_at(root: vec3<f32>, weight: f32, phase: f32, reach: f32, shelter: f32, time: f32) -> vec3<f32> {
+// `weight` ist die Biegelinie, `reach` = Hull::wind in Welteinheiten.
+fn sway_at(root: vec3<f32>, weight: f32, phase: f32, reach: vec4<f32>, shelter: f32, time: f32) -> vec3<f32> {
     let g = gust(root.xz, time) * (1.0 - 0.65 * shelter);
-    // Der ganze Baum neigt sich mit der Böe und schwingt nach, Äste zittern darin.
-    let nod = g * (0.75 + 0.25 * sin(time * 1.6 + dot(root.xz, vec2<f32>(3.1, 2.3))));
-    let flutter = sin(time * (2.9 + 1.6 * fract(phase)) + phase * 6.2831853) * (0.10 + 0.30 * g);
-    let bend = weight * weight * reach * (0.12 + nod);
-    let lift = weight * reach * flutter * 0.35;
-    return vec3<f32>(bend * 0.94 - lift * 0.34, -bend * bend / max(reach * 6.0, 1e-5) + lift * 0.4, bend * 0.34 + lift * 0.94);
+    // Der ganze Baum neigt sich mit der Böe und schwingt nach, das Laub zittert darin.
+    let nod = g * (0.75 + 0.25 * sin(TAU * reach.y * time + dot(root.xz, vec2<f32>(3.1, 2.3))));
+    let flutter = sin(TAU * (reach.w * time + phase)) * (0.25 + 0.75 * g);
+    let bend = weight * reach.x * (0.12 + nod);
+    let lift = weight * reach.z * flutter;
+    return vec3<f32>(bend * 0.94 - lift * 0.34, -bend * bend / max(reach.x * 6.0, 1e-5) + lift * 0.4, bend * 0.34 + lift * 0.94);
 }
 
 // Verschiebung jetzt und im Vorbild; Zeit nur aus dem Frame, Standbilder bleiben gleich.
-fn wind_sway(root: vec3<f32>, weight: f32, phase: f32, reach: f32, shelter: f32) -> Sway {
-    if (!sw_on(SW_VEG_WIND) || reach <= 0.0) {
+fn wind_sway(root: vec3<f32>, weight: f32, phase: f32, reach: vec4<f32>, shelter: f32) -> Sway {
+    if (!sw_on(SW_VEG_WIND) || reach.x <= 0.0) {
         return Sway(vec3<f32>(0.0), vec3<f32>(0.0));
     }
     let w = max(weight, 0.0);

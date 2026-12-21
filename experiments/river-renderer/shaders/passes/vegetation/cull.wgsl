@@ -118,7 +118,7 @@ fn pick(p: Plant) -> Pick {
         // Einzelne Büsche werden fern zu Punkten: sie weichen früher, Dickichte bleiben.
         // Ebenso Stämme und Stümpfe: auf der Wiese blieben davon dunkle Quadrate.
         let lone = (p.extra & (PLANT_COVERED | PLANT_GROUND)) == 0u && !own_view();
-        let rigid = ground && hull.albedo.w <= 0.0;
+        let rigid = ground && hull.wind.x <= 0.0;
         let bush = select(select(0.0, 1.0, rigid), 1.0 - smoothstep(0.10, 0.20, hull.top * p.scale), lone);
         size *= smoothstep(mix(1.2, 4.5, bush), mix(4.0, 10.0, bush), small);
     }

@@ -60,8 +60,10 @@ pub struct Hull {
     pub radius: f32,
     pub extinction: f32,
     pub profile: [f32; 8],
-    /// Mittlere Laubfarbe (linear), w Wind-Ausschlag (Mesh-Einheiten).
+    /// Mittlere Laubfarbe (linear), w frei.
     pub albedo: [f32; 4],
+    /// Stamm: Ausschlag (Mesh-Einheiten), Frequenz (Hz); Laub ebenso. 0 = starr.
+    pub wind: [f32; 4],
     /// Mitte und halbe Kanten der Hülle aller Stufen.
     pub center: [f32; 4],
     pub extent: [f32; 4],
@@ -174,17 +176,13 @@ fn cache_dir() -> std::path::PathBuf {
     std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/cache")
 }
 
-/// Wind-Ausschlag der Kronenspitze: Nadelholz steif, Pappel, Birke und Weide weich.
-fn sway(s: Species) -> f32 {
-    match s {
-        Species::Spruce | Species::Fir | Species::Pine => 0.060,
-        Species::Larch => 0.075,
-        Species::MountainPine => 0.035,
-        Species::Birch | Species::Poplar | Species::Willow => 0.130,
-        Species::Alder | Species::Beech | Species::Maple => 0.090,
-        Species::Shrub => 0.070,
-        Species::Snag => 0.006,
-    }
+/// Ausschlag bei Gewicht und Nachgiebigkeit 1 in voller Böe, in Mesh-Einheiten.
+/// Das Gewicht der Meshes ist schon die Biegelinie (flora/README § Wind).
+const WIND_REACH: f32 = 0.13;
+
+fn wind(t: &flora::Tree) -> [f32; 4] {
+    let w = t.wind();
+    [WIND_REACH * w.trunk.give, w.trunk.frequency, WIND_REACH * 0.3 * w.twig.give, w.twig.frequency]
 }
 
 fn entries() -> Vec<Entry> {
@@ -199,7 +197,8 @@ fn entries() -> Vec<Entry> {
             // Totholz hat keine Krone; eine dünne Hülle hält es im Kronenfeld.
             extinction: c.extinction.max(0.3),
             profile: c.profile,
-            albedo: [r, g, b, sway(t.species)],
+            albedo: [r, g, b, 0.0],
+            wind: wind(&t),
             ..Default::default()
         };
         Entry { lods: t.lods, hull, rooted: false }
@@ -214,7 +213,8 @@ fn entries() -> Vec<Entry> {
             radius,
             extinction: 1.0,
             profile: [radius; 8],
-            albedo: [r, g, b, if rigid { 0.0 } else { 0.35 * h }],
+            albedo: [r, g, b, 0.0],
+            wind: if rigid { [0.0; 4] } else { [0.35 * h, 0.5, 0.09 * h, 1.1] },
             ..Default::default()
         };
         // Ihre zwei Stufen haben so viele Dreiecke wie die groben der Bäume.

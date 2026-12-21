@@ -58,15 +58,17 @@ fn vs_main(in: VsIn, @builtin(instance_index) index: u32) -> VsOut {
     }
     var world = inst.pos + inst.size * offset;
     let tint = unpack4x8unorm(inst.tint);
-    let wind = wind_sway(inst.pos, in.normal_wind.z, in.normal_wind.w + f32(inst.mesh >> 24u) / 256.0,
-        h.albedo.w * inst.size, tint.a);
+    let ground = (inst.extra & PLANT_GROUND) != 0u;
+    // Bäume bringen die Biegelinie mit, Halme nur ihre Höhe. Holz zittert nicht.
+    let bend = select(in.normal_wind.z, in.normal_wind.z * in.normal_wind.z, ground);
+    let reach = h.wind * vec4<f32>(inst.size, 1.0, select(0.0, inst.size, leaf), 1.0);
+    let wind = wind_sway(inst.pos, bend, in.normal_wind.w + f32(inst.mesh >> 24u) / 256.0, reach, tint.a);
     world += wind.now;
 
     var m = octa_decode(in.normal_wind.xy);
     var albedo = in.color_leaf.rgb * in.color_leaf.rgb;
     var ao = in.position_ao.w;
     let px = inst.size * h.top * veg_pixels(distance(frame.camera_pos.xyz, inst.pos));
-    let ground = (inst.extra & PLANT_GROUND) != 0u;
     if (leaf && !clump && !ground) {
         // Volumen statt Blattflitter: die Blattnormale neigt sich zur Hüllnormale
         // der Krone, je kleiner der Baum im Bild, desto stärker.
@@ -115,8 +117,8 @@ fn vs_main(in: VsIn, @builtin(instance_index) index: u32) -> VsOut {
 
     // Weiches Laub (Pappel, Weide, Birke) schimmert stärker als Nadelholz.
     var sheen = 0.0;
-    if (leaf && h.albedo.w > 0.0) {
-        sheen = wind_sheen(inst.pos, in.normal_wind.z, tint.a) * select(clamp(h.albedo.w * 2.2, 0.0, 0.30), 0.30, ground);
+    if (leaf && h.wind.x > 0.0) {
+        sheen = wind_sheen(inst.pos, in.normal_wind.z, tint.a) * select(clamp(h.wind.z * 8.0, 0.0, 0.30), 0.30, ground);
         let light = dot(albedo, vec3<f32>(0.2126, 0.7152, 0.0722));
         albedo = mix(albedo, vec3<f32>(light) * vec3<f32>(1.02, 1.06, 0.96), sheen * 0.8) * (1.0 + 1.3 * sheen);
     }
@@ -169,6 +171,8 @@ fn debug_color(mesh: u32) -> vec3<f32> {
         case SP_BEECH: { return vec3<f32>(0.05, 0.60, 0.05); }
         case SP_MAPLE: { return vec3<f32>(0.45, 0.95, 0.15); }
         case SP_SHRUB: { return vec3<f32>(0.95, 0.35, 0.60); }
+        case SP_OAK: { return vec3<f32>(0.40, 0.45, 0.00); }
+        case SP_ASH: { return vec3<f32>(0.45, 0.85, 0.60); }
         case SP_SNAG: { return vec3<f32>(0.9, 0.0, 0.0); }
         default: { return vec3<f32>(0.6, 0.5, 0.3); }
     }

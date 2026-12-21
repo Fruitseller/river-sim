@@ -320,7 +320,7 @@ Welt stehen ortsfest in EINEM Puffer; die Kamera wählt nur aus.
   `surface_ao(s)`; 0–7 Nummer.
 - **Eigenverschattung (ao):** `light.wgsl` nimmt Himmel und Abpraller mit `surface_ao(s)`
   mal, die Sonne nicht. `veg_ao_baked=1` legt sie zum Vergleich zusätzlich in die Albedo.
-- **Wind:** ein Böenfeld, Ausschlag je Art, im Bestand gedämpft; `veg_sheen` lässt die Böe
+- **Wind:** ein Böenfeld, Ausschlag und Frequenz je Art (`Tree::wind`), im Bestand gedämpft; `veg_sheen` lässt die Böe
   als Lichtwelle über Laub und Gras laufen (auch dort sichtbar, wo der Ausschlag unter
   einem Pixel liegt); `world_prev` trägt
   dieselbe Verschiebung zur Zeit des Vorbilds. Nicht enthalten: Größenänderung durch

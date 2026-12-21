@@ -48,12 +48,12 @@ fn pack_bits(mesh: u32, yaw: f32, width: f32, phase: f32) -> u32 {
 // Artwahl: `u` ist räumlich zusammenhängend (Horste), `v` je Baum.
 fn pick_tree(conifer: f32, moist: f32, wet: f32, age: f32, stature: f32, u: f32, v: f32) -> u32 {
     if (wet > 0.0 && v < wet) {
-        // Auwald: Weide jung, Erle nass, Pappel im alten Bestand, Birke am Rand.
+        // Auwald: Weide jung, Erle nass, Pappel und Esche im Bestand, Eiche im alten.
         if (age < 0.22) { return select(SP_WILLOW, SP_ALDER, u > 0.70); }
-        if (u < 0.40) { return SP_ALDER; }
-        if (u < 0.56) { return SP_WILLOW; }
-        if (u < 0.88) { return SP_POPLAR; }
-        return SP_BIRCH;
+        if (u < 0.34) { return SP_ALDER; }
+        if (u < 0.48) { return SP_WILLOW; }
+        if (u < 0.72) { return SP_POPLAR; }
+        return select(SP_ASH, SP_OAK, age > 0.6 && u > 0.86);
     }
     // Nadelholz- und Laubholz-Horste mit schmaler Mischzone.
     let is_conifer = u * 0.72 + v * 0.28 < conifer;
@@ -76,12 +76,14 @@ fn pick_tree(conifer: f32, moist: f32, wet: f32, age: f32, stature: f32, u: f32,
     }
     if (age < 0.2) { return select(SP_BIRCH, SP_MAPLE, w > 0.7); }
     if (moist < 0.38) {
-        if (w < 0.44) { return SP_BIRCH; }
-        if (w < 0.70) { return SP_MAPLE; }
-        return select(SP_PINE, SP_BEECH, w > 0.74);
+        if (w < 0.36) { return SP_BIRCH; }
+        if (w < 0.72) { return SP_OAK; }
+        return select(SP_MAPLE, SP_BEECH, w > 0.80);
     }
-    if (w < 0.52) { return SP_BEECH; }
-    if (w < 0.78) { return SP_MAPLE; }
+    if (w < 0.46) { return SP_BEECH; }
+    if (w < 0.62) { return SP_OAK; }
+    if (w < 0.76) { return SP_ASH; }
+    if (w < 0.88) { return SP_MAPLE; }
     return SP_BIRCH;
 }
 
@@ -115,6 +117,8 @@ fn tint_of(xz: vec2<f32>, r: vec4<f32>, moist: f32, species: u32, density: f32) 
         case SP_MAPLE: { c *= vec3<f32>(0.72, 0.84, 0.85); }
         case SP_SHRUB: { c *= vec3<f32>(0.66, 0.84, 0.90); }
         case SP_BIRCH: { c *= vec3<f32>(0.90, 1.02, 0.85); }
+        case SP_OAK: { c *= vec3<f32>(0.78, 0.94, 0.90); }
+        case SP_ASH: { c *= vec3<f32>(0.86, 0.90, 0.72); }
         case SP_BEECH: { c *= vec3<f32>(0.92, 1.00, 0.95); }
         default: {}
     }

@@ -80,7 +80,8 @@ fn entry(family: usize, variant: usize) -> Entry {
         radius,
         extinction: 3.0,
         profile: [radius; 8],
-        albedo: [1.0, 1.0, 1.0, 0.05 * top],
+        albedo: [1.0, 1.0, 1.0, 0.0],
+        wind: [0.05 * top, 0.25, 0.012 * top, 1.0],
         ..Default::default()
     };
     let empty = [flora::Mesh::default(), flora::Mesh::default()];
