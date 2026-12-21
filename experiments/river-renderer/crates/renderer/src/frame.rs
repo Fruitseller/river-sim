@@ -330,6 +330,8 @@ pub struct FrameCtx<'a> {
     pub targets: &'a Targets,
     pub output: &'a wgpu::TextureView,
     pub switches: &'a Switches,
+    /// Kamera des Bilds (ohne Jitter).
+    pub camera: Camera,
     /// Sekunden, wie `frame.time.x`.
     pub time: f32,
     pub timer: Option<&'a GpuTimer>,

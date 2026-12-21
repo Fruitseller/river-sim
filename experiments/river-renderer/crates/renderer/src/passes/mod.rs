@@ -116,7 +116,7 @@ impl Passes {
         // Das Licht zuletzt: es liest das Kronenfeld der Vegetation.
         let height = self.fields.record(encoder, ctx);
         self.vegetation.prepare(encoder, ctx);
-        self.fields.record_light(encoder, ctx, height);
+        self.fields.record_light(encoder, ctx, height, &self.vegetation);
 
         // geometry: EIN Pass in G-Buffer und Tiefe, alle opaken Flächen.
         {

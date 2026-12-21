@@ -67,8 +67,14 @@ impl FieldStage {
         height
     }
 
-    pub fn record_light(&self, encoder: &mut wgpu::CommandEncoder, ctx: &FrameCtx, height: bool) {
-        self.light.record(encoder, ctx, height);
+    pub fn record_light(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        ctx: &FrameCtx,
+        height: bool,
+        trees: &crate::passes::vegetation::VegetationPass,
+    ) {
+        self.light.record(encoder, ctx, height, trees);
     }
 }
 

@@ -11,6 +11,8 @@
 #import "common/sky.wgsl"
 #import "common/clouds.wgsl"
 
+@group(4) @binding(21) var tree_shadow_map: texture_depth_2d;
+
 // Was ein beleuchteter Punkt über sich weiß. Neue Schattenquellen bekommen
 // neue Felder hier, nicht neue Parameter an den Funktionen.
 struct ShadePoint {
@@ -100,44 +102,104 @@ fn terrain_sun_visibility(world: vec3<f32>) -> f32 {
 
 // Kronenschicht, die der Marsch zur Sonne höchstens erfasst (Welteinheiten über Grund).
 const CROWN_TOP: f32 = 1.1;
-const CROWN_STEPS: i32 = 28;
+const CROWN_STEPS: i32 = 24;
 // Extinktion bei field_crown.b = 1 (1/Welteinheit), Gegenstück CROWN_SIGMA_MAX
 // in passes/vegetation/crown.wgsl.
 const CROWN_SIGMA: f32 = 40.0;
 
-// Durchlass der Baumkronen zur Sonne: Beer-Lambert durch die Kronenschicht.
-// Laub steht in Büscheln und streut weiter, beides mildert die Extinktion; bei
-// Laub selbst stärker, denn das Feld enthält auch die eigene Krone.
-fn crown_sun_transmit(s: ShadePoint) -> f32 {
-    if (!sw_on(SW_CROWN_SHADOW)) {
-        return 1.0;
-    }
+// Durchlass der Baumkronen zur Sonne: Beer-Lambert durch das Kronenfeld. Trägt die
+// Ferne, wo Bäume kleiner als ein paar Pixel sind, und alles außerhalb der
+// Schattenkarte. Laub steht in Büscheln und streut weiter, das mildert die
+// Extinktion; im Laub selbst stärker, denn das Feld enthält auch die eigene Krone.
+fn crown_field_transmit(s: ShadePoint) -> f32 {
     let foliage = (s.flags & FLAG_FOLIAGE) != 0u;
     let sun = frame.sun_dir.xyz;
     let start = s.world + s.normal * select(0.004, 0.03, foliage) + sun * 0.01;
-    let over = surface_height_lod(start.xz, 1.0) + CROWN_TOP - start.y;
-    if (over <= 0.0) {
+    // Nicht höher suchen als die höchsten Kronen der Umgebung.
+    let around = textureSampleLevel(field_crown, samp_linear, sim_uv(start.xz + sun.xz * 0.5), 5.0);
+    let top = select(CROWN_TOP, min(1.8 * around.g + 0.12, CROWN_TOP), around.a > 0.002);
+    let over = surface_height_lod(start.xz, 1.0) + top - start.y;
+    if (over <= 0.0 || around.a <= 0.0) {
         return 1.0;
     }
     // Mip-Stufe nach der Pixelgröße: fern zählt der Bestand, nicht der Baum.
     let pixel = distance(frame.camera_pos.xyz, s.world) * 2.0 / (frame.proj[1][1] * frame.viewport.y);
     let texel = frame.field_rect.w / f32(textureDimensions(field_crown).x);
     let lod = clamp(log2(max(pixel / texel, 1e-3)) + lod_bias(), 0.0, 3.0);
-    let pix = floor(s.uv * frame.viewport.xy);
-    let noise = fract(52.9829189 * fract(dot(pix, vec2<f32>(0.06711056, 0.00583715))) + noise_phase());
-    let dt = over / max(sun.y, 0.25) / f32(CROWN_STEPS);
+    let dt = over / max(sun.y, 0.12) / f32(CROWN_STEPS);
+    let soft = max(0.02, 0.6 * dt * sun.y);
     var tau = 0.0;
     for (var k = 0; k < CROWN_STEPS && tau < 0.35; k++) {
-        let p = start + sun * (dt * (f32(k) + select(0.5, 0.05 + 0.9 * noise, s.uv.x >= 0.0)));
+        let p = start + sun * (dt * (f32(k) + 0.5));
         let c = textureSampleLevel(field_crown, samp_linear, sim_uv(p.xz), lod);
         if (c.a > 0.01) {
             let y = p.y - surface_height_lod(p.xz, 1.0);
-            let soft = 0.02;
             tau += dt * c.b * c.a * smoothstep(c.r - soft, c.r + soft, y)
                 * (1.0 - smoothstep(c.g - soft, c.g + soft, y));
         }
     }
-    return exp(-tau * CROWN_SIGMA * select(0.55, 0.38, foliage) * sw(SW_CROWN_SHADOW));
+    let strength = select(0.55 * sw(SW_CROWN_SHADOW), 0.38 * sw(SW_CROWN_SELF), foliage);
+    return exp(-tau * CROWN_SIGMA * strength);
+}
+
+// Extinktion im Laub je Welteinheit, entlang der Tiefe hinter der ersten
+// Fläche der Schattenkarte: die Krone wird nach innen dunkel statt schwarz.
+const LEAF_SIGMA: f32 = 16.0;
+
+// Die echten Bäume aus der Schattenkarte. x Durchlass, y Gewicht (0 = außerhalb).
+fn tree_map_transmit(s: ShadePoint) -> vec2<f32> {
+    if (light_info.tree_info.z < 0.5) {
+        return vec2<f32>(1.0, 0.0);
+    }
+    let foliage = (s.flags & FLAG_FOLIAGE) != 0u;
+    let texel = light_info.tree_info.x;
+    let m = (light_info.tree_map * vec4<f32>(s.world + s.normal * (0.8 * texel), 1.0)).xyz;
+    let edge = max(abs(m.x), abs(m.y));
+    let weight = 1.0 - smoothstep(0.8, 0.97, edge);
+    if (weight <= 0.0) {
+        return vec2<f32>(1.0, 0.0);
+    }
+    let size = f32(textureDimensions(tree_shadow_map).x);
+    let at = vec2<f32>(m.x, -m.y) * 0.5 + 0.5;
+    let range = light_info.tree_info.y;
+    let z = m.z + (0.012 + 1.2 * texel) / range;
+    // Filter so breit wie das Pixel, mindestens zwei Texel.
+    let pixel = distance(frame.camera_pos.xyz, s.world) * 2.0 / (frame.proj[1][1] * frame.viewport.y);
+    let spread = max(pixel / texel, 1.0);
+    let pos = at * size - 0.5;
+    var sum = 0.0;
+    var total = 0.0;
+    for (var j = -1; j <= 1; j++) {
+        for (var i = -1; i <= 1; i++) {
+            let o = pos + vec2<f32>(f32(i), f32(j)) * spread;
+            let base = floor(o);
+            let f = o - base;
+            let g = textureGather(tree_shadow_map, samp_nearest, (base + 1.0) / size);
+            let behind = max(g - z, vec4<f32>(0.0)) * range;
+            // Gather-Reihenfolge: (0,1) (1,1) (1,0) (0,0).
+            let w = vec4<f32>((1.0 - f.x) * f.y, f.x * f.y, f.x * (1.0 - f.y), (1.0 - f.x) * (1.0 - f.y));
+            var lit = select(vec4<f32>(1.0), vec4<f32>(0.06), behind > vec4<f32>(0.0));
+            if (foliage) {
+                lit = exp(-behind * LEAF_SIGMA * sw(SW_CROWN_SELF));
+            }
+            let k = f32((2 - abs(i)) * (2 - abs(j)));
+            sum += k * dot(lit, w);
+            total += k;
+        }
+    }
+    let t = sum / total;
+    return vec2<f32>(select(mix(1.0, t, min(sw(SW_CROWN_SHADOW), 1.0)), t, foliage), weight);
+}
+
+fn crown_sun_transmit(s: ShadePoint) -> f32 {
+    if (!sw_on(SW_CROWN_SHADOW)) {
+        return 1.0;
+    }
+    let near = tree_map_transmit(s);
+    if (near.y >= 1.0) {
+        return near.x;
+    }
+    return mix(crown_field_transmit(s), near.x, near.y);
 }
 
 fn sun_visibility(s: ShadePoint) -> f32 {

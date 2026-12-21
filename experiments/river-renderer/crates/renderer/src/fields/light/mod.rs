@@ -22,6 +22,7 @@
 //! 1×1-Textur ersetzt sind (`Bank::group`).
 
 pub mod atmosphere;
+mod tree_shadow;
 
 use std::cell::Cell;
 
@@ -57,6 +58,9 @@ pub const SWITCHES: &[Switch] = &[
     Switch { name: "gi_gain", default: 2.0, doc: "Stärke des Abprallers (1 = physikalisch)" },
     Switch { name: "gi_glint", default: 1.0, doc: "Wasser wirft gespiegelte Sonne an die Hänge" },
     Switch { name: "crown_shadow", default: 1.0, doc: "Schatten der Kronen, Faktor auf ihre Extinktion, 0 = aus" },
+    Switch { name: "crown_self", default: 1.0, doc: "Selbstverschattung im Laub (Faktor)" },
+    Switch { name: "tree_shadow", default: 1.0, doc: "Schattenkarte der Bäume im Bildausschnitt, 0 = nur Kronenfeld" },
+    Switch { name: "tree_shadow_res", default: 4096.0, doc: "Kantenlänge der Baum-Schattenkarte, wirkt nach R" },
     Switch { name: "white_world", default: 0.0, doc: "Albedo überall = Wert (z. B. 0.4): nur das Licht beurteilen" },
 ];
 
@@ -140,6 +144,10 @@ struct LightUniforms {
     sun_disc: Vec4,
     /// xy Wolkenzug, mit dem `cloud_od` gerechnet ist.
     cloud: Vec4,
+    /// Welt → Baum-Schattenkarte (`tree_shadow.rs`).
+    tree_map: glam::Mat4,
+    /// x Texelkante in Welteinheiten, y Tiefenbereich, z 1 = Karte gültig.
+    tree_info: Vec4,
 }
 
 impl LightUniforms {
@@ -155,6 +163,8 @@ impl LightUniforms {
             sun_tan: Vec4::from(tan),
             sun_disc: Vec4::new(radius, el.tan(), el.cos() * el.cos(), el.sin()),
             cloud: Vec4::ZERO,
+            tree_map: glam::Mat4::IDENTITY,
+            tree_info: Vec4::ZERO,
         }
     }
 }
@@ -222,6 +232,7 @@ pub fn light_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
         ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
         count: None,
     });
+    entries.push(frame::tex_entry(3 + (SLOTS_2D + SLOTS_3D) as u32, wgpu::TextureSampleType::Depth));
     device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("light"), entries: &entries })
 }
 
@@ -237,6 +248,7 @@ struct Bank {
     /// Ersatz für beschriebene Felder: 2D, 3D.
     dummy: [wgpu::TextureView; 2],
     wrap: wgpu::Sampler,
+    tree_map: wgpu::TextureView,
 }
 
 impl Bank {
@@ -260,6 +272,10 @@ impl Bank {
         entries.push(wgpu::BindGroupEntry {
             binding: 2 + self.views.len() as u32,
             resource: wgpu::BindingResource::Sampler(&self.wrap),
+        });
+        entries.push(wgpu::BindGroupEntry {
+            binding: 3 + self.views.len() as u32,
+            resource: wgpu::BindingResource::TextureView(&self.tree_map),
         });
         self.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("light"),
@@ -291,6 +307,7 @@ pub struct LightField {
     air: Step,
     /// Wolkenzug (Welteinheiten) des Stands in `cloud_od`.
     od_drift: Cell<f32>,
+    trees: tree_shadow::TreeShadow,
 }
 
 /// Farbformat der meisten Licht-Felder.
@@ -364,6 +381,8 @@ impl LightField {
         // Trägt die Vegetation vorher ein.
         let crown = init.fields.get("crown")?;
 
+        let trees = tree_shadow::TreeShadow::new(init, rect)?;
+
         let buffer = |label, size, usage| {
             device.create_buffer(&wgpu::BufferDescriptor { label: Some(label), size, usage, mapped_at_creation: false })
         };
@@ -397,6 +416,7 @@ impl LightField {
                 whole(&noise),
             ],
             wrap,
+            tree_map: trees.view.clone(),
             dummy: [whole(&tex("leer", [1, 1], 1, half)), whole(&volume(device, "leer 3D", [1, 1, 1], half))],
         };
         let table = buffer("sky table", 16 * 65 * 3 * 16, U::STORAGE);
@@ -565,6 +585,7 @@ impl LightField {
             dirty: STAGES.iter().map(|s| Dirty::on(s.1)).collect(),
             air,
             od_drift: Cell::new(f32::NAN),
+            trees,
         })
     }
 
@@ -591,8 +612,15 @@ impl LightField {
         &self.group
     }
 
-    /// Je Bild; `height` = das Gelände ist eben neu gerechnet.
-    pub fn record(&self, encoder: &mut wgpu::CommandEncoder, ctx: &FrameCtx, height: bool) {
+    /// Je Bild; `height` = das Gelände ist eben neu gerechnet, `trees` wirft
+    /// die Baumschatten.
+    pub fn record(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        ctx: &FrameCtx,
+        height: bool,
+        trees: &crate::passes::vegetation::VegetationPass,
+    ) {
         let mut u: FrameUniforms = bytemuck::Zeroable::zeroed();
         u.sun_dir = self.sun.extend(0.0);
         apply_sun(&mut u, ctx.switches);
@@ -617,7 +645,19 @@ impl LightField {
             run(encoder, ctx, name, &steps);
         }
         info.cloud = (cloud_drift(self.od_drift.get())).extend(0.0).extend(0.0);
+        let [w, h] = ctx.targets.size;
+        let cam = ctx.camera;
+        let fit = self.trees.fit(cam.world_from_camera, cam.fov_y, w as f32 / h as f32, u.sun_dir.truncate());
+        info.tree_map = fit.view_proj;
+        let texel = 2.0 * fit.half / self.trees.view.texture().width() as f32;
+        info.tree_info = Vec4::new(
+            texel,
+            tree_shadow::depth_range(),
+            (ctx.switches.on("tree_shadow") && ctx.switches.on("vegetation")) as u32 as f32,
+            0.0,
+        );
         self.queue.write_buffer(&self.bank.info, 0, bytemuck::bytes_of(&info));
+        self.trees.draw(encoder, ctx, trees, &fit);
         if ctx.switches.on("air_ap") {
             run(encoder, ctx, self.air.pass, &[&self.air]);
         }
