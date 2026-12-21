@@ -52,6 +52,11 @@ impl FieldStage {
         self.light.group()
     }
 
+    /// Neue interne Auflösung: nur das Luft-Volumen hängt am Bild.
+    pub fn resize(&mut self, device: &wgpu::Device, targets: &crate::targets::Targets) {
+        self.light.resize(device, targets);
+    }
+
     /// Läuft jedes Bild; wer nur bei neuem Stand rechnet, fragt seinen `Dirty`.
     /// Liefert, ob das Gelände neu ist (für `record_light`).
     pub fn record(&self, encoder: &mut wgpu::CommandEncoder, ctx: &FrameCtx) -> bool {

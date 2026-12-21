@@ -16,10 +16,11 @@ fn veg_view_proj() -> mat4x4<f32> {
     return frame.view_proj;
 }
 
-// Pixel je Welteinheit am Ort der Pflanze, für die LOD-Wahl.
+// Pixel je Welteinheit am Ort der Pflanze, für die LOD-Wahl. Gezählt in
+// Pixeln, wie das TAAU sie auflöst: sonst zeigte es gröbere Stufen als nativ.
 fn veg_pixels(dist: f32) -> f32 {
     if (view.params.x > 0.5) {
         return view.params.y;
     }
-    return frame.proj[1][1] * frame.viewport.y * 0.5 / dist;
+    return frame.proj[1][1] * frame.viewport.y * 0.5 / dist * exp2(-lod_bias());
 }

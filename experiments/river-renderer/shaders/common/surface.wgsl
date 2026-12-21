@@ -30,7 +30,13 @@ fn surface_normal(xz: vec2<f32>) -> vec3<f32> {
     return surface_normal_lod(xz, 0.0);
 }
 
-// Mip-Stufe, deren Texel `footprint` Welteinheiten groß ist (Pixelgröße am Ort).
+// Mip-Stufe, deren Texel `size` Welteinheiten groß ist. Für alles, was nicht am
+// Bild hängt (Standort, Geometrie).
+fn surface_level(size: f32) -> f32 {
+    return max(log2(size / surface_texel()), 0.0);
+}
+
+// Dasselbe für die Pixelgröße am Ort beim Zeichnen, samt `lod_bias`.
 fn surface_lod(footprint: f32) -> f32 {
     return max(log2(footprint / surface_texel()) + lod_bias(), 0.0);
 }

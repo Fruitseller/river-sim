@@ -39,7 +39,7 @@ fn terrain_point(q: vec2<f32>) -> TerrainPoint {
     let dist = distance(frame.camera_pos.xyz, vec3<f32>(xz.x, h0, xz.y));
     let spacing = dist * pixel_angle() * sw(SW_TERRAIN_PX) * 0.7;
     var o: TerrainPoint;
-    o.base = vec3<f32>(xz.x, surface_height_lod(xz, surface_lod(spacing) - 0.5), xz.y);
+    o.base = vec3<f32>(xz.x, surface_height_lod(xz, surface_level(spacing) - 0.5), xz.y);
     o.world = o.base;
     let lie = lie_at(xz);
     if (lie.rocky > 0.5 && sw_on(SW_SURFACE_ROCK)) {
@@ -99,7 +99,9 @@ fn shell_march(p: vec3<f32>, n: vec3<f32>, soft: f32) -> vec3<f32> {
 @fragment
 fn fs_main(in: VsOut) -> GBufferOut {
     let dist = distance(frame.camera_pos.xyz, in.world);
-    let px = dist * pixel_angle();
+    // Pixel, wie das TAAU sie auflöst: danach richten sich Mip-Stufen und Feinheiten.
+    let sharper = exp2(lod_bias());
+    let px = dist * pixel_angle() * sharper;
     cloud_px = px;
     let xz = in.base.xz;
     let base_dx = dpdx(in.base.xz);
@@ -116,8 +118,8 @@ fn fs_main(in: VsOut) -> GBufferOut {
     g.base = in.base;
     g.at = in.world;
     g.px = px;
-    g.dx = dpdx(in.world);
-    g.dy = dpdy(in.world);
+    g.dx = dpdx(in.world) * sharper;
+    g.dy = dpdy(in.world) * sharper;
     g.slope = lie.slope;
     g.n = n0;
     g.rock = 0.0;

@@ -3,6 +3,8 @@
 //! Bild der Unterschied zum vorigen: ein Sprung ist eine Spitze in der Reihe.
 //! `--ramp name=a:b` fährt stattdessen einen Schalter bei stehender Kamera, z. B.
 //! `veg_lod=1:1.3` mit `--arc 0 --zoom 1`: dann bleibt nur der LOD-Wechsel übrig.
+//! Eine Schalterfahrt verwirft den Verlauf des TAAU jedes Bild: dazu
+//! `--set taa=0 --set render_scale=1`.
 
 use std::path::PathBuf;
 
@@ -28,6 +30,7 @@ pub fn run(args: &Args) -> anyhow::Result<()> {
             anyhow::Ok((name.to_string(), a.parse::<f32>()?, b.parse::<f32>()?))
         })
         .transpose()?;
+    crate::settle(&gpu, &mut renderer, &camera, 0.0, &offscreen);
     let mut last: Option<Vec<u8>> = None;
     println!("Bild  Mittel |Δ|  Pixel mit |Δ| > 32 (%)");
     for f in 0..frames {

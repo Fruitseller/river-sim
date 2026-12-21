@@ -59,7 +59,7 @@ pub struct Passes {
     compose: compose::ComposePass,
     tonemap: tonemap::TonemapPass,
     /// Nicht in der Kette, s. `Renderer::probe`.
-    pub probe: probe::ProbePass,
+    probe: probe::ProbePass,
 }
 
 impl Passes {
@@ -90,10 +90,17 @@ impl Passes {
     /// neu an, Pipelines und Weltfelder bleiben. Wer solche Texturen hält,
     /// bekommt hier eine Zeile.
     pub fn resize(&mut self, device: &wgpu::Device, targets: &Targets) {
+        self.fields.resize(device, targets);
+        self.water.resize(device, targets);
         self.accumulate.resize();
         self.taa.resize(device, targets);
         self.dof.resize(device, targets);
         self.bloom.resize(device, targets);
+    }
+
+    /// Prüfwerte des letzten Bilds, s. `probe`.
+    pub fn read_probe(&self, gpu: &crate::Gpu, frame: &wgpu::BindGroup, targets: &Targets) -> Vec<[f32; 4]> {
+        self.probe.read(gpu, frame, self.fields.surface(), self.fields.light(), targets, self.water.surface_out())
     }
 
     pub fn record(&self, encoder: &mut wgpu::CommandEncoder, ctx: &FrameCtx) {
@@ -135,7 +142,7 @@ impl Passes {
 
         // post: HDR intern → (Referenzbild: Mittel | sonst TAAU) → Unschärfe- und
         // Bloom-Ebenen → `compose` nach `post` in Ausgabegröße → Tonemapping.
-        let resolved = self.taa.record(encoder, ctx);
+        let resolved = self.taa.record(encoder, ctx, self.water.surface_out());
         let source = match resolved {
             Some(history) => history,
             None if ctx.accumulate => self.accumulate.record(encoder, ctx),

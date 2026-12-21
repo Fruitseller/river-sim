@@ -38,7 +38,9 @@ fn rig(name: &str, sets: &[&str]) -> Option<Rig> {
 impl Rig {
     fn frame(&mut self, camera: &Camera) -> Vec<u8> {
         self.r.render(&self.gpu, camera, 0.0, 0.0, &self.off.view);
-        self.off.read(&self.gpu)
+        let px = self.off.read(&self.gpu);
+        renderer::gpu::check_errors().unwrap();
+        px
     }
 }
 
@@ -137,7 +139,9 @@ fn rmse(a: &[u8], b: &[u8]) -> f64 {
 /// Einzelbild und steht auf ruhender Kamera still.
 #[test]
 fn taau_converges_to_reference_and_holds_still() {
-    let Some(mut t) = rig("taau", &["stress=1"]) else { return };
+    // Ohne Schärfung (gewollte Abweichung) und Talnebel (sein Volumen hängt an
+    // der internen Größe): gemessen wird nur das Sammeln.
+    let Some(mut t) = rig("taau", &["stress=1", "sharpen=0", "air_mist=0"]) else { return };
     let camera = t.camera;
     t.r.start_accumulation();
     let mut reference = Vec::new();

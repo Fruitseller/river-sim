@@ -121,9 +121,9 @@ fn crown_sun_transmit(s: ShadePoint) -> f32 {
     // Mip-Stufe nach der Pixelgröße: fern zählt der Bestand, nicht der Baum.
     let pixel = distance(frame.camera_pos.xyz, s.world) * 2.0 / (frame.proj[1][1] * frame.viewport.y);
     let texel = frame.field_rect.w / f32(textureDimensions(field_crown).x);
-    let lod = clamp(log2(max(pixel / texel, 1e-3)), 0.0, 3.0);
+    let lod = clamp(log2(max(pixel / texel, 1e-3)) + lod_bias(), 0.0, 3.0);
     let pix = floor(s.uv * frame.viewport.xy);
-    let noise = fract(52.9829189 * fract(dot(pix, vec2<f32>(0.06711056, 0.00583715))) + 0.618034 * frame.time.w);
+    let noise = fract(52.9829189 * fract(dot(pix, vec2<f32>(0.06711056, 0.00583715))) + noise_phase());
     let dt = over / max(sun.y, 0.25) / f32(CROWN_STEPS);
     var tau = 0.0;
     for (var k = 0; k < CROWN_STEPS && tau < 0.35; k++) {
@@ -141,7 +141,10 @@ fn crown_sun_transmit(s: ShadePoint) -> f32 {
 
 fn sun_visibility(s: ShadePoint) -> f32 {
     // Entlang der Normalen angehoben: die Fläche beschattet sich nicht selbst.
-    let v = terrain_sun_visibility(s.world + s.normal * 0.02);
+    // Grobe Dreiecke schneiden zudem unter dem Höhenfeld durch, aus dem der
+    // Schatten stammt; darunter liegt nie eine sichtbare Fläche.
+    let p = vec3<f32>(s.world.x, max(s.world.y, surface_height(s.world.xz)), s.world.z) + s.normal * 0.02;
+    let v = terrain_sun_visibility(p);
     if (v <= 0.0) {
         return 0.0;
     }

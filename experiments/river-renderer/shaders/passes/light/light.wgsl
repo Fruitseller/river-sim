@@ -42,7 +42,7 @@ fn contact_visibility(s: Surface, pix: vec2<i32>) -> f32 {
     let steps = 12;
     let origin = s.world + s.normal * (0.6 * pixel + 0.004);
     let offset = fract(52.9829189 * fract(dot(vec2<f32>(pix), vec2<f32>(0.06711056, 0.00583715)))
-        + 0.618034 * frame.time.w);
+        + noise_phase());
     let near = frame.camera_pos.w;
     let far = frame.camera.x;
     var hit = 0.0;

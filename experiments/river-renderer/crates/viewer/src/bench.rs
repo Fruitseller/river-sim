@@ -56,7 +56,7 @@ fn foreign_load() -> bool {
             .output()
             .is_ok_and(|o| String::from_utf8_lossy(&o.stdout).lines().any(|l| l.trim() != own))
     };
-    found(&["-i", "godot"]) || found(&["-x", "rr"])
+    found(&["-i", "godot"]) || found(&["-x", "rr"]) || found(&["-x", "rc"])
 }
 
 /// Millisekunden je Name, in Aufzeichnungsreihenfolge.
@@ -204,6 +204,15 @@ impl Meter {
             if self.busy { " | UNTER FREMDLAST (Godot oder zweites rr), nicht zur Bewertung" } else { "" }
         );
         println!("Schalter: {}", renderer.switches.describe());
+        let v = renderer.vegetation_stats(gpu);
+        println!(
+            "Vegetation: {} Pflanzen, im Bild {} Instanzen, {:.2} Mio. Dreiecke (LOD 0–3: {:?}), {} Büschel",
+            v.plants,
+            v.instances.iter().sum::<u64>(),
+            v.triangles.iter().sum::<u64>() as f64 * 1e-6,
+            v.instances,
+            v.tufts
+        );
         let pace = Stats::of(&self.pace);
         println!(
             "  {:<18} {}  ({} Bilder nach {} Aufwärmbildern)",

@@ -211,13 +211,38 @@ struct Step {
 
 pub struct LightField {
     queue: wgpu::Queue,
-    info: wgpu::Buffer,
+    bank: Bank,
     rect: [f32; 4],
     sun: Vec3,
     group: wgpu::BindGroup,
     steps: Vec<Step>,
     dirty: Vec<Dirty>,
     air: Step,
+    noise: (wgpu::TextureView, wgpu::Sampler),
+}
+
+/// Farbformat der meisten Licht-Felder.
+const HALF: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
+
+fn volume(device: &wgpu::Device, label: &str, size: [u32; 3], format: wgpu::TextureFormat) -> wgpu::Texture {
+    device.create_texture(&wgpu::TextureDescriptor {
+        label: Some(label),
+        size: wgpu::Extent3d { width: size[0], height: size[1], depth_or_array_layers: size[2] },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D3,
+        format,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::STORAGE_BINDING,
+        view_formats: &[],
+        texture_binding_view_dimension: None,
+    })
+}
+
+/// Luft vor der Kamera zu einer INTERNEN Bildgröße: Streulicht, Durchlass.
+fn air_volumes(device: &wgpu::Device, image: [u32; 2]) -> [wgpu::TextureView; 2] {
+    let [w, h] = image.map(|s| s.div_ceil(AIR_TILE));
+    ["air_scatter", "air_transmit"]
+        .map(|l| volume(device, l, [w, h, AIR_SLICES], HALF).create_view(&Default::default()))
 }
 
 impl LightField {
@@ -239,7 +264,7 @@ impl LightField {
                 texture_binding_view_dimension: None,
             })
         };
-        let half = wgpu::TextureFormat::Rgba16Float;
+        let half = HALF;
         let sun_res = (init.switches.get("sun_res").clamp(1024.0, 8192.0) as u32).next_power_of_two();
         let transmittance = tex("lut transmittance", [256, 64], 1, half);
         let multi = tex("lut multi", [32, 32], 1, half);
@@ -249,22 +274,8 @@ impl LightField {
         let irr_gi = [0, 1, 2].map(|_| tex("irr_gi", [GI_RES; 2], 1, half));
         let rad = tex("rad", [RAD_RES; 2], RAD_RES.ilog2() + 1, half);
         let horizon = tex("horizon", [SKY_RES; 2], 1, wgpu::TextureFormat::Rgba32Uint);
-        let volume = |label, size: [u32; 3], format| {
-            device.create_texture(&wgpu::TextureDescriptor {
-                label: Some(label),
-                size: wgpu::Extent3d { width: size[0], height: size[1], depth_or_array_layers: size[2] },
-                mip_level_count: 1,
-                sample_count: 1,
-                dimension: wgpu::TextureDimension::D3,
-                format,
-                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::STORAGE_BINDING,
-                view_formats: &[],
-                texture_binding_view_dimension: None,
-            })
-        };
-        let air_size = init.targets.size.map(|s| s.div_ceil(AIR_TILE));
-        let air = ["air_scatter", "air_transmit"].map(|l| volume(l, [air_size[0], air_size[1], AIR_SLICES], half));
-        let noise = volume("noise", [NOISE_RES; 3], wgpu::TextureFormat::Rgba8Unorm);
+        let air = air_volumes(device, init.targets.size);
+        let noise = volume(device, "noise", [NOISE_RES; 3], wgpu::TextureFormat::Rgba8Unorm);
         let wrap = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("wrap"),
             address_mode_u: wgpu::AddressMode::Repeat,
@@ -302,10 +313,10 @@ impl LightField {
                 whole(&irr_gi[2]),
                 whole(&rad),
                 crown.view.clone(),
-                whole(&air[0]),
-                whole(&air[1]),
+                air[0].clone(),
+                air[1].clone(),
             ],
-            dummy: [whole(&tex("leer", [1, 1], 1, half)), whole(&volume("leer 3D", [1, 1, 1], half))],
+            dummy: [whole(&tex("leer", [1, 1], 1, half)), whole(&volume(device, "leer 3D", [1, 1, 1], half))],
         };
         let table = buffer("sky table", 16 * 65 * 3 * 16, U::STORAGE);
 
@@ -395,7 +406,8 @@ impl LightField {
                     layout: &layout,
                     entries: &entries,
                 }),
-                light: bank.group(written, globals),
+                // Die Luft liest kein Feld-Schritt: so hält auch keiner ein altes Volumen fest.
+                light: bank.group(&[written, &[Slot::AirScatter, Slot::AirTransmit]].concat(), globals),
                 groups,
                 min_bounce,
             });
@@ -459,12 +471,11 @@ impl LightField {
 
         let air_mod = init.shaders.module(device, "fields/light/air.wgsl")?;
         let own = vec![
-            Volume(0, whole(&air[0]), half),
-            Volume(1, whole(&air[1]), half),
+            Volume(0, air[0].clone(), half),
+            Volume(1, air[1].clone(), half),
             Noise(2, whole(&noise), wrap.clone()),
         ];
-        let slots = [Slot::AirScatter, Slot::AirTransmit];
-        step("air/volume", &air_mod, "cs_main", own, &slots, [air_size[0].div_ceil(8), air_size[1].div_ceil(8), 1], 0);
+        step("air/volume", &air_mod, "cs_main", own, &[], air_groups(init.targets.size), 0);
         let air = steps.pop().expect("gerade angelegt");
 
         // `sun_h` liegt im Sonnenraum (`LightUniforms::sun_map`), nicht in `rect`.
@@ -474,13 +485,33 @@ impl LightField {
         Ok(LightField {
             queue: init.queue.clone(),
             group: bank.group(&[], true),
-            info: bank.info,
+            bank,
             rect,
             sun: Vec3::from(m.sun_direction).normalize_or(Vec3::Y),
             steps,
             dirty: STAGES.iter().map(|s| Dirty::on(s.1)).collect(),
             air,
+            noise: (whole(&noise), wrap),
         })
+    }
+
+    pub fn resize(&mut self, device: &wgpu::Device, targets: &crate::targets::Targets) {
+        let air = air_volumes(device, targets.size);
+        let bind = |binding, resource| wgpu::BindGroupEntry { binding, resource };
+        self.air.own = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("air/volume"),
+            layout: &self.air.pipeline.get_bind_group_layout(3),
+            entries: &[
+                bind(0, wgpu::BindingResource::TextureView(&air[0])),
+                bind(1, wgpu::BindingResource::TextureView(&air[1])),
+                bind(2, wgpu::BindingResource::TextureView(&self.noise.0)),
+                bind(3, wgpu::BindingResource::Sampler(&self.noise.1)),
+            ],
+        });
+        self.air.groups = air_groups(targets.size);
+        self.bank.views.truncate(SLOTS_2D);
+        self.bank.views.extend(air);
+        self.group = self.bank.group(&[], true);
     }
 
     /// Gruppe 4 für alle beleuchtenden Stufen.
@@ -495,7 +526,7 @@ impl LightField {
         apply_sun(&mut u, ctx.switches);
         let radius = ctx.switches.get("sun_radius").clamp(0.05, 3.0).to_radians();
         let info = LightUniforms::new(u.sun_dir.truncate(), radius, self.rect);
-        self.queue.write_buffer(&self.info, 0, bytemuck::bytes_of(&info));
+        self.queue.write_buffer(&self.bank.info, 0, bytemuck::bytes_of(&info));
 
         let bounces = ctx.switches.get("gi_bounce") as u32;
         let mut fresh = Vec::new();
@@ -525,6 +556,12 @@ fn run(encoder: &mut wgpu::CommandEncoder, ctx: &FrameCtx, name: &'static str, s
         pass.set_bind_group(4, &s.light, &[]);
         pass.dispatch_workgroups(s.groups[0], s.groups[1], s.groups[2]);
     }
+}
+
+/// Arbeitsgruppen des Luft-Volumens zu einer Bildgröße.
+fn air_groups(image: [u32; 2]) -> [u32; 3] {
+    let [w, h] = image.map(|s| s.div_ceil(AIR_TILE).div_ceil(8));
+    [w, h, 1]
 }
 
 /// Arbeitsgruppen für ein Quadrat bei 8×8 Texeln je Gruppe.

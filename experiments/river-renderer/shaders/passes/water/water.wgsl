@@ -19,7 +19,7 @@
 struct Out {
     @location(0) color: vec4<f32>,
     // Für zeitliche Filter: xy Bewegung der Oberfläche (uv), z wie stark sich das
-    // Muster selbst ändert (reaktiv, 0…1), w Deckung des Wassers.
+    // Muster selbst ändert (reaktiv, 0…1; steht auch in `HDR.a`), w Deckung des Wassers.
     @location(1) surface: vec4<f32>,
     @builtin(frag_depth) depth: f32,
 }
@@ -75,12 +75,18 @@ struct Footprint {
     mean: f32,
 }
 
+// Mip-Stufe einer Rauschkachel (512²) der Kantenlänge `size`.
+fn tile_lod(footprint: f32, size: f32) -> f32 {
+    return max(log2(footprint / size * 512.0) + lod_bias(), 0.0);
+}
+
 fn wave_layer(xz: vec2<f32>, layer: u32, gain: f32, fp: Footprint, acc: ptr<function, Waves>) {
     // Je Stufe gedreht, damit sich die Kacheln nicht aufeinander abbilden.
     let a = f32(layer) * 0.9 + 0.3;
     let r = mat2x2<f32>(cos(a), sin(a), -sin(a), cos(a));
     let size = tile_size[layer].x;
-    let s = textureSampleGrad(wave_tiles, samp_repeat, (r * xz) / size, layer, (r * fp.across) / size, (r * fp.along) / size);
+    let grad = exp2(lod_bias()) / size;
+    let s = textureSampleGrad(wave_tiles, samp_repeat, (r * xz) / size, layer, (r * fp.across) * grad, (r * fp.along) * grad);
     (*acc).slope += gain * (transpose(r) * s.xy);
     (*acc).height += gain * s.z;
     (*acc).variance += gain * gain * max(s.w - dot(s.xy, s.xy), 0.0);
@@ -376,7 +382,7 @@ fn fs_main(in: FullscreenOut) -> Out {
         let calm = mix(0.35, 1.0, smoothstep(0.0, 3.0, mix(4.0, coast.x, inside)));
         // Böen: Felder rauen und glatten Wassers, viel größer als die Wellen.
         let drift = frame.time.x * vec2<f32>(0.004, 0.0025);
-        let gust = textureSampleLevel(noise_tile, samp_repeat, e.xz / 137.0 + drift, log2(max(footprint / 137.0 * 512.0, 1.0))).r;
+        let gust = textureSampleLevel(noise_tile, samp_repeat, e.xz / 137.0 + drift, tile_lod(footprint, 137.0)).r;
         let wind = mix(0.45, 1.35, smoothstep(0.35, 0.65, gust));
         wave_layer(e.xz, 0u, at_sea * calm, fp, &w);
         wave_layer(e.xz, 1u, at_sea * calm * wind, fp, &w);
@@ -396,7 +402,7 @@ fn fs_main(in: FullscreenOut) -> Out {
         // Kleine Spiegelunterschiede (Zusammenflüsse) bleiben unsichtbar.
         w.slope += river * clamp(tilt, vec2<f32>(-3.0), vec2<f32>(3.0)) * smoothstep(0.15, 0.6, fall);
 
-        let lod = log2(max(footprint / 2.7 * 512.0, 1.0));
+        let lod = tile_lod(footprint, 2.7);
         if (sw_on(SW_WATER_FLOW)) {
             let lane = flow_lanes(e.xz, lod);
             // Transport mit geglätteter Strömung: an Zusammenflüssen und Ufern
@@ -434,7 +440,7 @@ fn fs_main(in: FullscreenOut) -> Out {
         // zieht dahinter einen Schaumteppich nach, der in Zellen zerfällt.
         let gate = smoothstep(0.30, 0.10, bed) * b.y * (1.0 - fe.w * 2.0);
         let q = e.xz + 0.05 * vec2<f32>(sin(frame.time.x * 0.9), cos(frame.time.x * 0.7));
-        let net = textureSampleLevel(noise_tile, samp_repeat, q / 1.3, log2(max(footprint / 1.3 * 512.0, 1.0)) + 0.5);
+        let net = textureSampleLevel(noise_tile, samp_repeat, q / 1.3, tile_lod(footprint, 1.3) + 0.5);
         let torn = 0.5 * net.g + 0.5 * net.b;
         let crest = smoothstep(0.0, 0.03, b.x) * exp(-b.x * 11.0);
         let carpet = exp(-b.x * 2.6) * 0.75;
@@ -490,7 +496,7 @@ fn fs_main(in: FullscreenOut) -> Out {
             // Lichtnetz auf dem Grund: zwei gegenläufige Zellmuster, nur im
             // klaren Flachen und in der Nähe.
             let g = p.xz / 0.8;
-            let l = log2(max(footprint / 0.8 * 512.0, 1.0));
+            let l = tile_lod(footprint, 0.8);
             let c1 = textureSampleLevel(noise_tile, samp_repeat, g + frame.time.x * vec2<f32>(0.031, 0.022) + 0.25 * w.slope, l).b;
             let c2 = textureSampleLevel(noise_tile, samp_repeat, g * 1.31 - frame.time.x * vec2<f32>(0.024, 0.035), l).b;
             let net = smoothstep(0.38, 0.72, min(c1, c2) + 0.12);
@@ -561,9 +567,10 @@ fn fs_main(in: FullscreenOut) -> Out {
     }
 
     var o: Out;
-    o.color = vec4<f32>(mix(color_at(pix), color, cover), 1.0);
     o.depth = max(project(e).z, raw_depth);
     let moved = vec3<f32>(fe.x, 0.0, fe.y) * river * frame.time.y;
-    o.surface = vec4<f32>(motion_between(e, e - moved), clamp(foam + 0.4 * river * speed + 0.3, 0.0, 1.0), cover);
+    let reactive = clamp(foam + 0.4 * river * speed + 0.3, 0.0, 1.0);
+    o.surface = vec4<f32>(motion_between(e, e - moved), reactive, cover);
+    o.color = vec4<f32>(mix(color_at(pix), color, cover), 1.0 - reactive * cover);
     return o;
 }

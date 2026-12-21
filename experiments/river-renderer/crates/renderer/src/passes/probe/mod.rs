@@ -18,7 +18,11 @@ impl ProbePass {
         let device = init.device;
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("probe"),
-            entries: &[frame::storage_buffer_entry(0), tex_entry(1, wgpu::TextureSampleType::Depth)],
+            entries: &[
+                frame::storage_buffer_entry(0),
+                tex_entry(1, wgpu::TextureSampleType::Depth),
+                tex_entry(2, wgpu::TextureSampleType::Float { filterable: true }),
+            ],
         });
         let module = init.shaders.module(device, "passes/probe/probe.wgsl")?;
         let pipeline = frame::compute_pipeline(device, &module, &init.layouts.image(device, Some(&layout)), "cs_main");
@@ -31,7 +35,9 @@ impl ProbePass {
         gpu: &crate::Gpu,
         frame: &wgpu::BindGroup,
         surface: &wgpu::BindGroup,
+        light: &wgpu::BindGroup,
         t: &Targets,
+        water: &wgpu::TextureView,
     ) -> Vec<[f32; 4]> {
         let bytes = t.size[0] as u64 * t.size[1] as u64 * 16;
         let buffer = |usage| {
@@ -50,6 +56,7 @@ impl ProbePass {
             entries: &[
                 wgpu::BindGroupEntry { binding: 0, resource: data.as_entire_binding() },
                 wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&t.scene_depth) },
+                wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(water) },
             ],
         });
         let mut encoder = gpu.device.create_command_encoder(&Default::default());
@@ -59,6 +66,7 @@ impl ProbePass {
             for (k, g) in [frame, surface, &t.read_hdr, &group].into_iter().enumerate() {
                 pass.set_bind_group(k as u32, g, &[]);
             }
+            pass.set_bind_group(4, light, &[]);
             pass.dispatch_workgroups(t.size[0].div_ceil(8), t.size[1].div_ceil(8), 1);
         }
         encoder.copy_buffer_to_buffer(&data, 0, &readback, 0, bytes);

@@ -5,6 +5,10 @@
 #
 #   scripts/shots.sh <ausgabe-ordner> [rr-Argumente…]     # z. B. --set sun=0 --accumulate 16
 #
+# Gerendert wird das Abnahmebild (TAAU aus 0,67, Bloom). RR_REFERENCE=N legt je
+# Kamera zusätzlich `referenz-<name>.png` ab: nativ, N gemittelte Bilder, ohne
+# Schärfung, um Detail in voller Schärfe zu beurteilen (32 genügt).
+#
 # RR_EXPORT_ROOT: Ordner der Exporte (Vorgabe: exports/ dieses Checkouts).
 set -euo pipefail
 [ $# -ge 1 ] || { echo "Aufruf: $0 <ausgabe-ordner> [rr-Argumente…]" >&2; exit 2; }
@@ -19,4 +23,7 @@ for name in nah tal diorama; do
     export_dir=$exports/1337-$name
     "$rr" shot "$export_dir" --out "$out/rust-$name.png" "$@"
     "$rr" side "$export_dir/godot.png" "$out/rust-$name.png" --out "$out/nebeneinander-$name.jpg"
+    if [ "${RR_REFERENCE:-0}" -gt 0 ]; then
+        "$rr" shot "$export_dir" --out "$out/referenz-$name.png" "$@" --accumulate "$RR_REFERENCE"
+    fi
 done

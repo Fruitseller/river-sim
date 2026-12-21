@@ -62,7 +62,7 @@ fn cs_site(@builtin(global_invocation_id) id: vec3<u32>) {
         let level = water_level_at(xz);
         let still = select(0.0, 1.0, water.g <= 0.0 && water.r > 0.05) * smoothstep(0.15, 0.4, water.a);
         let shallow = smoothstep(0.13, 0.05, level - h) * smoothstep(0.34, 0.46, fbm(xz * 1.7, 91u))
-            * smoothstep(0.80, 0.94, surface_normal_lod(xz, surface_lod(0.16)).y)
+            * smoothstep(0.80, 0.94, surface_normal_lod(xz, surface_level(0.16)).y)
             * smoothstep(bands.veg_rock.x, bands.veg_rock.x - 3.0, h);
         textureStore(site_out, id.xy, vec4<f32>(0.0, 0.0, 0.0, 1.0));
         textureStore(ground_out, id.xy, vec4<f32>(0.0, still * shallow, 0.0, 1.0));
@@ -83,9 +83,9 @@ fn cs_site(@builtin(global_invocation_id) id: vec3<u32>) {
     let bar = textureLoad(field_bar_age, sim_cell(xz + wob * 0.34), 0).r;
 
     // Geländeform: Steigung im Baummaßstab und Lage (Rinne < 0 < Rippe).
-    let n = surface_normal_lod(xz, surface_lod(0.11));
+    let n = surface_normal_lod(xz, surface_level(0.11));
     let slope = length(n.xz) / max(n.y, 0.05);
-    let form = surface_height_lod(xz, surface_lod(0.16)) - surface_height_lod(xz, surface_lod(1.6));
+    let form = surface_height_lod(xz, surface_level(0.16)) - surface_height_lod(xz, surface_level(1.6));
     let ridge = clamp(form * 1.6, -1.0, 1.0);
 
     let big = fbm(xz * 0.33, 31u) - 0.5;     // Landschaft (~3 E)

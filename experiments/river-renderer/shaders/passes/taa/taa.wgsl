@@ -15,14 +15,16 @@
 @group(3) @binding(0) var history: texture_2d<f32>;
 @group(3) @binding(1) var prev_depth: texture_depth_2d;
 @group(3) @binding(2) var opaque_depth: texture_depth_2d;   // vor `forward`
-@group(3) @binding(3) var resolved: texture_storage_2d<rgba16float, write>;
+@group(3) @binding(3) var water_surface: texture_2d<f32>;    // `WaterPass::surface_out`
+@group(3) @binding(4) var resolved: texture_storage_2d<rgba16float, write>;
 
 // Weite der Klemmung in Standardabweichungen.
 const CLIP_LOOSE: f32 = 8.0;   // opake Fläche mit belegter Reprojektion
 const CLIP_TIGHT: f32 = 1.0;   // Zweifel am Verlauf, Wasser, reaktive Pixel
 // Schon die Hälfte fremder Tiefen am alten Ort genügt für die enge Klemmung.
 const DOUBT: f32 = 2.0;
-// Forward-Flächen (Wasser) sind ohne eigene Angabe halb verlässlich.
+// Forward-Flächen ohne eigene Angabe sind halb verlässlich; das Wasser meldet
+// seine Verlässlichkeit in HDR.a.
 const FORWARD_TRUST: f32 = 0.5;
 // Gedächtnis reaktiver Pixel als Anteil von `taa_frames`.
 const REACTIVE_MEMORY: f32 = 0.35;
@@ -166,8 +168,9 @@ fn cs_main(@builtin(global_invocation_id) id: vec3<u32>) {
 
     let world = world_from_depth(pixel_uv(near_pix), max(near_depth, 1e-7));
     let forward = is_forward(near_pix);
-    let motion = visible_motion(near_pix, forward);
-    if (forward) {
+    let water = textureLoad(water_surface, near_pix, 0);
+    let motion = visible_motion(near_pix, forward, water);
+    if (forward && water.w == 0.0) {
         trust *= FORWARD_TRUST;
     }
     let prev_uv = uv - motion;

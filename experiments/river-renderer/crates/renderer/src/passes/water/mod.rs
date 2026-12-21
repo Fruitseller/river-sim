@@ -6,9 +6,10 @@
 
 use wgpu::util::DeviceExt;
 
+use crate::fields::Field;
 use crate::frame::{self, FrameCtx, PassInit, tex_entry};
 use crate::switches::Switch;
-use crate::targets::{ALBEDO_FORMAT, HDR_FORMAT};
+use crate::targets::{ALBEDO_FORMAT, HDR_FORMAT, Targets};
 
 pub const SWITCHES: &[Switch] = &[
     Switch { name: "water", default: 1.0, doc: "Wasserfläche (Fluss, See, Meer)" },
@@ -47,7 +48,7 @@ pub struct WaterPass {
     /// Je Dispatch: Pipeline, Bindung, Kantenlänge des Ziels.
     waves: Vec<(wgpu::ComputePipeline, wgpu::BindGroup, u32)>,
     surface_out: wgpu::TextureView,
-    bed: (wgpu::RenderPipeline, wgpu::BindGroup),
+    bed: BedPass,
 }
 
 impl WaterPass {
@@ -125,19 +126,13 @@ impl WaterPass {
             multiview_mask: None,
             cache: None,
         });
-        let [width, height] = init.targets.size;
-        let surface_out = view(&device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("water surface"),
-            size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: HDR_FORMAT,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
-            view_formats: &[],
-            texture_binding_view_dimension: None,
-        }));
+        let surface_out = surface_target(device, init.targets.size);
         Ok(WaterPass { pipeline, group, waves, surface_out, bed })
+    }
+
+    pub fn resize(&mut self, device: &wgpu::Device, targets: &Targets) {
+        self.surface_out = surface_target(device, targets.size);
+        self.bed.group = self.bed.bind(device, targets);
     }
 
     /// Für zeitliche Filter: xy Bewegung der Wasseroberfläche (uv, samt Strömung),
@@ -157,10 +152,10 @@ impl WaterPass {
             timestamp_writes: ctx.timestamps("geometry/bed"),
             ..Default::default()
         });
-        pass.set_pipeline(&self.bed.0);
+        pass.set_pipeline(&self.bed.pipeline);
         pass.set_bind_group(0, ctx.frame, &[]);
         pass.set_bind_group(1, ctx.surface, &[]);
-        pass.set_bind_group(3, &self.bed.1, &[]);
+        pass.set_bind_group(3, &self.bed.group, &[]);
         pass.draw(0..3, 0..1);
     }
 
@@ -206,14 +201,72 @@ impl WaterPass {
     }
 }
 
+/// `surface_out` in interner Auflösung.
+fn surface_target(device: &wgpu::Device, [width, height]: [u32; 2]) -> wgpu::TextureView {
+    let texture = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("water surface"),
+        size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: HDR_FORMAT,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+        view_formats: &[],
+        texture_binding_view_dimension: None,
+    });
+    texture.create_view(&Default::default())
+}
+
+struct BedPass {
+    pipeline: wgpu::RenderPipeline,
+    layout: wgpu::BindGroupLayout,
+    group: wgpu::BindGroup,
+    noise: wgpu::TextureView,
+    sampler: wgpu::Sampler,
+    coast: Field,
+    color: Field,
+}
+
+impl BedPass {
+    /// Hängt an Tiefe, Klasse und Normale, also an der Bildgröße.
+    fn bind(&self, device: &wgpu::Device, targets: &Targets) -> wgpu::BindGroup {
+        bed_group(device, &self.layout, targets, &self.noise, &self.sampler, &self.coast, &self.color)
+    }
+}
+
+fn bed_group(
+    device: &wgpu::Device,
+    layout: &wgpu::BindGroupLayout,
+    targets: &Targets,
+    noise: &wgpu::TextureView,
+    sampler: &wgpu::Sampler,
+    coast: &Field,
+    color: &Field,
+) -> wgpu::BindGroup {
+    let texture = |binding, view| wgpu::BindGroupEntry { binding, resource: wgpu::BindingResource::TextureView(view) };
+    device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("bed"),
+        layout,
+        entries: &[
+            texture(0, &targets.depth),
+            texture(1, &targets.id),
+            texture(2, &targets.normal),
+            texture(3, noise),
+            wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::Sampler(sampler) },
+            coast.entry(5),
+            color.entry(6),
+        ],
+    })
+}
+
 /// Abziehbild: liest Tiefe, Klasse und Normale, mischt nur die Farbe der Albedo
 /// (die Rauheit im Alphakanal bleibt, wie das Gelände sie schrieb).
 fn bed_pass(
     init: &PassInit,
     noise: &wgpu::TextureView,
     sampler: &wgpu::Sampler,
-    coast: &crate::fields::Field,
-) -> anyhow::Result<(wgpu::RenderPipeline, wgpu::BindGroup)> {
+    coast: &Field,
+) -> anyhow::Result<BedPass> {
     let device = init.device;
     let color = init.fields.get("color")?;
     let float = wgpu::TextureSampleType::Float { filterable: true };
@@ -227,20 +280,6 @@ fn bed_pass(
             sampler_entry(4),
             coast.layout_entry(5),
             color.layout_entry(6),
-        ],
-    });
-    let texture = |binding, view| wgpu::BindGroupEntry { binding, resource: wgpu::BindingResource::TextureView(view) };
-    let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-        label: Some("bed"),
-        layout: &layout,
-        entries: &[
-            texture(0, &init.targets.depth),
-            texture(1, &init.targets.id),
-            texture(2, &init.targets.normal),
-            texture(3, noise),
-            wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::Sampler(sampler) },
-            coast.entry(5),
-            color.entry(6),
         ],
     });
     let module = init.shaders.module(device, "passes/water/bed.wgsl")?;
@@ -269,7 +308,9 @@ fn bed_pass(
         multiview_mask: None,
         cache: None,
     });
-    Ok((pipeline, group))
+    let group = bed_group(device, &layout, init.targets, noise, sampler, coast, &color);
+    let (noise, sampler, coast) = (noise.clone(), sampler.clone(), coast.clone());
+    Ok(BedPass { pipeline, layout, group, noise, sampler, coast, color })
 }
 
 fn sampler_entry(binding: u32) -> wgpu::BindGroupLayoutEntry {

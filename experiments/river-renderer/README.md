@@ -39,6 +39,7 @@ target/release/rr compare $E/godot.png bild.png --out vergleich/ --name nah --ma
 target/release/rr side  links.png rechts.png --out neben.jpg [--width 1600]
 target/release/rr synth ordner/ [--n 256]
 RR_EXPORT_ROOT=…/exports scripts/shots.sh ausgabe/ [rr-Argumente…]   # Abgabe-Bilder nah, tal, diorama
+RR_REFERENCE=32 scripts/shots.sh ausgabe/          # dazu die native Referenz je Kamera
 scripts/bench-quiet.sh $E [rr-Argumente…]         # rr bench, wartet auf ein Fenster ohne fremde GPU-Last
 scripts/motion.sh $E ausgabe/ [rr-Argumente…]     # Clips mit/ohne TAAU, Flimmer-Zahlen, Standbilder
 ```
@@ -318,7 +319,12 @@ vor dem Tonemapping.
   alle), 0 reaktiv, dazwischen stufenlos. Reaktiv heißt: Farbe eng klemmen, nur ein
   Drittel des Gedächtnisses. Für Glitzern, Schaum, Gischt, ziehende Wolken, Nebel.
 - Forward-Flächen (vor der opaken Tiefe) bekommen ihre Bewegung aus Tiefe und
-  Kamera und gelten höchstens als halb verlässlich.
+  Kamera und gelten höchstens als halb verlässlich. Das Wasser meldet beides selbst:
+  Bewegung samt Strömung in `WaterPass::surface_out`, Verlässlichkeit in `HDR.a`.
+- Bildrauschen (Kronen- und Kontaktschatten) addiert `noise_phase()`: das TAAU
+  mittelt es weg, ohne TAAU steht ein festes Muster.
+- Was am Bild hängt, nimmt `surface_lod` bzw. `lod_bias()`; Standort und Geometrie
+  nehmen `surface_level` (ohne Versatz).
 
 **Kamerafahrten** (`paths/*.json`, Format im Kopf von `crates/viewer/src/path.rs`):
 Stützpunkte in Godots Orbit-Größen, relativ zu den Kameras der Geschwister-Exporte

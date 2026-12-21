@@ -44,6 +44,15 @@ fn lod_bias() -> f32 {
     return frame.jitter.z;
 }
 
+// Versatz für Bildrauschen (auf fract addieren): das TAAU und das Referenzbild
+// mitteln es weg, ein ungefiltertes Einzelbild behält ein festes Muster.
+fn noise_phase() -> f32 {
+    if (sw_on(SW_TAA) && frame.time.w == 0.0) {
+        return 0.618034 * (frame.time.z % 64.0);
+    }
+    return 0.618034 * frame.time.w;
+}
+
 // Bildkoordinate (0..1, y nach unten) + Reverse-Z-Tiefe → Weltpunkt.
 fn world_from_depth(uv: vec2<f32>, depth: f32) -> vec3<f32> {
     let ndc = vec4<f32>(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, depth, 1.0);
