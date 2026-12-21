@@ -108,6 +108,39 @@ static func current() -> String:
 	var name := OS.get_environment("RS_LOOK")
 	return name if PRESETS.has(name) else DEFAULT
 
+## Einzelne Stellwerte über den Entwurf hinaus setzen, für Versuche ohne
+## Umbau: `RS_LOOK_SET='{"canopy_close": 0.5, "sun_color": [1, 0.8, 0.6]}'`
+## (JSON; Farben und Vektoren als Liste). Gewinnt gegen den Entwurf.
+static var _overrides: Variant = null
+
+static func _override_map() -> Dictionary:
+	if _overrides == null:
+		_overrides = {}
+		var raw := OS.get_environment("RS_LOOK_SET")
+		if raw != "":
+			var parsed: Variant = JSON.parse_string(raw)
+			if parsed is Dictionary:
+				_overrides = parsed
+			else:
+				push_error("RS_LOOK_SET ist kein JSON-Objekt: %s" % raw)
+	return _overrides
+
+## Wert aus JSON in den Typ des Standards bringen (Zahl, Farbe, Vektor).
+static func _as_type_of(v: Variant, fallback: Variant) -> Variant:
+	if v is Array:
+		if fallback is Color:
+			return Color(v[0], v[1], v[2], v[3] if v.size() > 3 else 1.0)
+		if fallback is Vector2:
+			return Vector2(v[0], v[1])
+		if fallback is Vector3:
+			return Vector3(v[0], v[1], v[2])
+	if fallback is int and (v is float or v is int):
+		return int(v)
+	return v
+
 ## Stellwert `key` des gewählten Entwurfs, sonst `fallback` (Stand Entwurf 1).
 static func value(key: String, fallback: Variant) -> Variant:
+	var o := _override_map()
+	if o.has(key):
+		return _as_type_of(o[key], fallback)
 	return PRESETS[current()].get(key, fallback)
