@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/flora", "crates/lithos", "crates/scene", "crates/renderer", "crates/viewer"]
+members = ["crates/columns", "crates/flora", "crates/lithos", "crates/scene", "crates/renderer", "crates/viewer"]
 
 [workspace.package]
 edition = "2024"

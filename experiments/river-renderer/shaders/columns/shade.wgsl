@@ -1,0 +1,53 @@
+// Bild: Material × Atlas-Licht, Wasser mit verfolgter Brechung und Spiegelung,
+// Luft mit Schatten der Lichtsäulen.
+#import "material.wgsl"
+#import "light.wgsl"
+#import "sky.wgsl"
+#import "surface_light.wgsl"
+#import "water.wgsl"
+#import "air.wgsl"
+#import "canopy_shade.wgsl"
+
+@bind var ghit: texture_2d<f32>;
+@bind var leaves: texture_2d<f32>;
+@bind var leaves_t: texture_2d<f32>;
+@bind var out_leaves: texture_storage_2d<rgba16float, write>;
+@bind var out_leaves_t: texture_storage_2d<r32float, write>;
+@bind var out_hdr: texture_storage_2d<rgba16float, write>;
+
+@compute @workgroup_size(8, 8)
+fn canopy_view(@builtin(global_invocation_id) g: vec3u) {
+    if (any(vec2f(g.xy) >= F.size)) { return; }
+    let h = textureLoad(ghit, g.xy, 0);
+    let rd = camera_ray(vec2f(g.xy) + 0.5 + F.jitter);
+    let far = select(1e4, h.x, h.y > 0.5);
+    let l = canopy(F.pos, rd, 0.0, far, F.pixel, ign(vec2f(g.xy), F.index + 17u));
+    textureStore(out_leaves, g.xy, vec4f(l.c, l.tr));
+    textureStore(out_leaves_t, g.xy, vec4f(l.t));
+}
+
+@compute @workgroup_size(8, 8)
+fn shade(@builtin(global_invocation_id) g: vec3u) {
+    if (any(vec2f(g.xy) >= F.size)) { return; }
+    let h = textureLoad(ghit, g.xy, 0);
+    let rd = camera_ray(vec2f(g.xy) + 0.5 + F.jitter);
+    var c = vec3f(0.0);
+    var far = h.x;
+    let lv = textureLoad(leaves, g.xy, 0);
+    if (lv.a <= 0.0) {
+        far = textureLoad(leaves_t, g.xy, 0).x;
+    } else if (h.y < 0.5) {
+        c = sky(rd, 0.0) + sun_disc(rd);
+        far = 1e4;
+    } else if (h.y < 1.5) {
+        c = shade_bed(F.pos + rd * h.x, rd, F.pixel * h.x, 0.0, vec3f(0.0));
+    } else {
+        c = shade_water(F.pos + rd * h.x, rd, h.x);
+    }
+    if (lv.a < 1.0) {
+        c = c * lv.a + lv.rgb;
+        far = mix(textureLoad(leaves_t, g.xy, 0).x, far, lv.a);
+    }
+    c = through_air(c, F.pos, rd, far, ign(vec2f(g.xy), F.index));
+    textureStore(out_hdr, g.xy, vec4f(c, 1.0));
+}

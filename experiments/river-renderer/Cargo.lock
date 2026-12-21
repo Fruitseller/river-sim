@@ -256,6 +256,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "columns"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bytemuck",
+ "glam",
+ "image",
+ "naga",
+ "pollster",
+ "scene",
+ "wgpu",
+]
+
+[[package]]
 name = "concurrent-queue"
 version = "2.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"

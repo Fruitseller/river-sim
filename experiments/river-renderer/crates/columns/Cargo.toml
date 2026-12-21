@@ -1,0 +1,20 @@
+[package]
+name = "columns"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+description = "Säulenwelt: Compute-Tracer durch Höhenintervalle, Licht in Weltkoordinaten (Gegenentwurf zu #344)"
+
+[[bin]]
+name = "rc"
+path = "src/main.rs"
+
+[dependencies]
+scene = { path = "../scene" }
+wgpu.workspace = true
+glam.workspace = true
+bytemuck.workspace = true
+image.workspace = true
+anyhow.workspace = true
+pollster.workspace = true
+naga = { version = "31.0.1", features = ["wgsl-in"] }
