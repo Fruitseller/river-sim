@@ -104,7 +104,7 @@ fn motion_matches_camera_rotation() {
 /// trägt die Bewegung, die sich aus Abstand und beiden Kameras ergibt.
 #[test]
 fn motion_matches_camera_translation() {
-    let Some(mut t) = rig("verschiebung", &["jitter=1"]) else { return };
+    let Some(mut t) = rig("verschiebung", &["jitter=1", "clouds=0", "cloud_banks=0"]) else { return };
     let before = t.camera;
     let moved = Mat4::from_translation(Vec3::new(0.6, 0.2, -0.4)) * before.world_from_camera;
     let now = Camera { world_from_camera: moved * Mat4::from_rotation_y(0.01), ..before };

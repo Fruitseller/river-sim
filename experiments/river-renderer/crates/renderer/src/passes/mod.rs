@@ -98,6 +98,7 @@ impl Passes {
     pub fn resize(&mut self, device: &wgpu::Device, targets: &Targets) {
         self.fields.resize(device, targets);
         self.water.resize(device, targets);
+        self.clouds.resize(device, targets);
         self.accumulate.resize();
         self.taa.resize(device, targets);
         self.dof.resize(device, targets);
@@ -106,7 +107,14 @@ impl Passes {
 
     /// Prüfwerte des letzten Bilds, s. `probe`.
     pub fn read_probe(&self, gpu: &crate::Gpu, frame: &wgpu::BindGroup, targets: &Targets) -> Vec<[f32; 4]> {
-        self.probe.read(gpu, frame, self.fields.surface(), self.fields.light().group(), targets, self.water.surface_out())
+        self.probe.read(
+            gpu,
+            frame,
+            self.fields.surface(),
+            self.fields.light().group(),
+            targets,
+            self.water.surface_out(),
+        )
     }
 
     pub fn record(&self, encoder: &mut wgpu::CommandEncoder, ctx: &FrameCtx) {
@@ -115,7 +123,7 @@ impl Passes {
         // fields: Weltfelder (Compute), nur bei neuem Stand.
         // Das Licht zuletzt: es liest das Kronenfeld der Vegetation.
         let height = self.fields.record(encoder, ctx);
-        self.vegetation.prepare(encoder, ctx);
+        self.vegetation.prepare(encoder, ctx, height);
         self.fields.record_light(encoder, ctx, height, &self.vegetation);
 
         // geometry: EIN Pass in G-Buffer und Tiefe, alle opaken Flächen.
@@ -146,7 +154,7 @@ impl Passes {
 
         // air: Wolken; mischen in HDR, lesen die fertige Tiefe.
         if !debug {
-            self.clouds.record(encoder, ctx);
+            self.clouds.record(encoder, ctx, self.water.surface_out());
         }
 
         // post: HDR intern → (Referenzbild: Mittel | sonst TAAU) → Unschärfe- und

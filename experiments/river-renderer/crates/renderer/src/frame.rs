@@ -335,8 +335,6 @@ pub struct FrameCtx<'a> {
     /// Sekunden, wie `frame.time.x`.
     pub time: f32,
     pub timer: Option<&'a GpuTimer>,
-    /// Felder neu rechnen: erstes Bild, Shader neu geladen, ein Schalter geändert.
-    pub fields_dirty: bool,
     /// Neuer Weltstand (erstes Bild, Shader neu geladen), Schalter zählen nicht:
     /// die prüft jeder Erzeuger selbst (`fields::Dirty`).
     pub world_dirty: bool,
@@ -493,31 +491,6 @@ pub fn fullscreen_pipeline(
     format: wgpu::TextureFormat,
     depth: Option<wgpu::DepthStencilState>,
 ) -> wgpu::RenderPipeline {
-    fullscreen_with(device, label, module, layout, format, depth, None)
-}
-
-/// Wie `fullscreen_pipeline`, mit Mischung `blend` auf Farbe und Alpha.
-pub fn blended_fullscreen_pipeline(
-    device: &wgpu::Device,
-    label: &str,
-    module: &wgpu::ShaderModule,
-    layout: &wgpu::PipelineLayout,
-    format: wgpu::TextureFormat,
-    blend: wgpu::BlendComponent,
-) -> wgpu::RenderPipeline {
-    let blend = wgpu::BlendState { color: blend, alpha: wgpu::BlendComponent::OVER };
-    fullscreen_with(device, label, module, layout, format, None, Some(blend))
-}
-
-fn fullscreen_with(
-    device: &wgpu::Device,
-    label: &str,
-    module: &wgpu::ShaderModule,
-    layout: &wgpu::PipelineLayout,
-    format: wgpu::TextureFormat,
-    depth: Option<wgpu::DepthStencilState>,
-    blend: Option<wgpu::BlendState>,
-) -> wgpu::RenderPipeline {
     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some(label),
         layout: Some(layout),
@@ -534,7 +507,7 @@ fn fullscreen_with(
             module,
             entry_point: Some("fs_main"),
             compilation_options: Default::default(),
-            targets: &[Some(wgpu::ColorTargetState { format, blend, write_mask: wgpu::ColorWrites::ALL })],
+            targets: &[Some(wgpu::ColorTargetState { format, blend: None, write_mask: wgpu::ColorWrites::ALL })],
         }),
         multiview_mask: None,
         cache: None,

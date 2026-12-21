@@ -63,6 +63,13 @@ fn contact_visibility(s: Surface, pix: vec2<i32>) -> f32 {
     return 1.0 - hit * fade;
 }
 
+// HDR.a (zeitliche Verlässlichkeit): im Halbschatten einer ziehenden Wolke
+// ändert sich die Farbe, ohne dass sich etwas bewegt.
+fn cloud_shade_trust(world: vec3<f32>) -> f32 {
+    let t = cloud_sun_transmit(world);
+    return 1.0 - 1.6 * t * (1.0 - t) * step(1e-6, frame.time.y * sw(SW_CLOUD_WIND));
+}
+
 fn sky_pixel(uv: vec2<f32>) -> vec3<f32> {
     let ray = view_ray(uv);
     // Zwischen ferner Schnittebene und wahrem Horizont steht Dunst.
@@ -131,5 +138,5 @@ fn fs_main(in: FullscreenOut) -> @location(0) vec4<f32> {
         c += env_brdf(f0, s.roughness, max(dot(s.normal, v), 0.0)) * open
             * mix(sky_radiance(vec3<f32>(r.x, max(r.y, 0.02), r.z)), sky_irradiance(r), s.roughness);
     }
-    return vec4<f32>(apply_air(c, s.world), 1.0);
+    return vec4<f32>(apply_air(c, s.world), cloud_shade_trust(s.world));
 }

@@ -69,6 +69,10 @@ fn jitter_phases(scale: f32) -> u32 {
     ((8.0 / (scale * scale)).ceil() as u32).max(16)
 }
 
+/// Schalter, die stetig wandern dürfen (`--sun`), ohne dass der Verlauf des TAAU
+/// verfällt.
+const SUN_PATH: &[&str] = &["sun_elevation", "sun_azimuth"];
+
 pub struct Renderer {
     scene: Arc<scene::Scene>,
     pub switches: Switches,
@@ -179,7 +183,6 @@ impl Renderer {
             camera: Camera { world_from_camera: glam::Mat4::IDENTITY, fov_y: 1.0, near: 0.1, far: 1000.0 },
             time: 0.0,
             timer: None,
-            fields_dirty: false,
             world_dirty: false,
             accumulate: false,
             queue: &gpu.queue,
@@ -314,7 +317,6 @@ impl Renderer {
             None if taa || self.switches.on("jitter") => frame::halton_jitter(self.frame_index % jitter_phases(scale)),
             None => glam::Vec2::ZERO,
         };
-        let fields_dirty = self.fields_state.as_deref() != Some(self.switches.values());
         let mut uniforms = FrameUniforms::new(
             &self.scene.manifest,
             &FrameInput {
@@ -332,7 +334,8 @@ impl Renderer {
         uniforms.camera.w = self.focus;
         uniforms.jitter.z = if taa { scale.log2() } else { 0.0 };
         // Neuer Stand (Schalter, Shader): das gesammelte Vorbild zeigt etwas anderes.
-        uniforms.jitter.w = (self.prev_view_proj.is_some() && !fields_dirty) as u32 as f32;
+        let same = self.fields_state.as_deref().is_some_and(|old| self.switches.same_except(old, SUN_PATH));
+        uniforms.jitter.w = (self.prev_view_proj.is_some() && same) as u32 as f32;
         self.frame.update(&gpu.queue, &uniforms, &self.switches);
         if let Some(t) = &self.timer {
             t.begin();
@@ -348,7 +351,6 @@ impl Renderer {
             camera: *camera,
             time,
             timer: self.timer.as_ref(),
-            fields_dirty,
             world_dirty: self.fields_state.is_none(),
             accumulate: self.accumulated.is_some(),
             queue: &gpu.queue,

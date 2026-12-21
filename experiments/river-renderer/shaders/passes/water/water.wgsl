@@ -227,51 +227,11 @@ fn swash(coast: vec2<f32>, xz: vec2<f32>, level: f32) -> f32 {
     return 0.020 * up * (0.4 + 0.6 * b.y) * (1.0 - smoothstep(0.1, 0.6, abs(coast.x)));
 }
 
-// --- Spiegelung ------------------------------------------------------------
-
-// Was in Richtung `r` zu sehen ist: Himmel oder Gelände (`trace_surface`). Der
-// Treffer kommt aus dem Bild, wenn er dort steht (samt Bäumen), sonst aus der
-// Abstrahlung des Lichtfelds, wie in `scene_radiance`. `land` 0…1 blendet das
-// Gelände zum Himmel aus.
-fn reflection(e: vec3<f32>, r: vec3<f32>, spread: f32, land: f32) -> vec3<f32> {
-    let sky = sky_radiance(r);
-    if (land <= 0.0) {
-        return sky;
-    }
-    let t = trace_surface(e + vec3<f32>(0.0, 0.004, 0.0), r, 60.0);
-    if (t < 0.0) {
-        return sky;
-    }
-    let hit = e + r * t;
-    let texel = frame.field_rect.w / f32(textureDimensions(field_rad).x);
-    var c = textureSampleLevel(field_rad, samp_linear, sim_uv(hit.xz), log2(max(t * spread / texel, 1.0))).rgb;
-    let s = project(hit);
-    if (all(s.xy > vec2<f32>(0.0)) && all(s.xy < vec2<f32>(1.0)) && s.z > 0.0) {
-        let d = depth_at(vec2<i32>(s.xy * frame.viewport.xy));
-        let seen = world_from_depth(s.xy, max(d, 1e-6));
-        let edge = min(min(s.x, 1.0 - s.x), min(s.y, 1.0 - s.y));
-        let ok = (1.0 - smoothstep(0.3, 1.2, distance(seen, hit) / (0.2 + 0.25 * t))) * smoothstep(0.0, 0.05, edge);
-        c = mix(c, textureSampleLevel(image_color, samp_linear, s.xy, 0.0).rgb, ok * step(1e-7, d));
-    }
-    return mix(sky, c, land);
-}
-
 // --- Optik ------------------------------------------------------------------
 
 struct Body {
     extinction: vec3<f32>,   // je Welteinheit
     scatter: vec3<f32>,      // Rückstreu-Albedo der unendlichen Säule
-}
-
-fn ggx_sun(y: f32, n: vec3<f32>, v: vec3<f32>, a2: f32) -> vec3<f32> {
-    let l = frame.sun_dir.xyz;
-    let h = normalize(l + v);
-    let nl = max(dot(n, l), 0.0);
-    let nv = max(dot(n, v), 0.02);
-    let nh = max(dot(n, h), 0.0);
-    let d = a2 / (PI * pow(nh * nh * (a2 - 1.0) + 1.0, 2.0));
-    let g = 0.5 / (nl * sqrt(nv * nv * (1.0 - a2) + a2) + nv * sqrt(nl * nl * (1.0 - a2) + a2) + 1e-5);
-    return sun_light(y) * PI * d * g * fresnel_water(dot(v, h)) * nl;
 }
 
 @fragment
@@ -540,13 +500,17 @@ fn fs_main(in: FullscreenOut) -> Out {
     var r = reflect(ray, n);
     r = normalize(vec3<f32>(r.x, max(r.y, 0.02), r.z));
     if (sw_on(SW_WATER_REFLECT)) {
-        let a2 = clamp(0.0012 + 2.0 * w.variance, 0.0012, 0.5);
+        // Neigungsvarianz der Wellen unter einem Pixel, dazu feinste Kräuselung.
+        let slope2 = 0.0015 + min(w.variance, 0.2);
         // Schmale Bäche sähen nur ihre eigene Böschung.
         let land = select(0.0, mix(1.0, smoothstep(0.05, 0.16, fe.w), river),
             sw_on(SW_WATER_TERRAIN_REFLECTION) && inside > 0.0);
-        let mirror = reflection(e, r, sqrt(2.0 * w.variance), land);
-        let sun = sw(SW_SUN) * sun_visibility(ShadePoint(e, up, in.uv, 0u, 0u));
-        own = own * (1.0 - f) + mirror * f + ggx_sun(e.y, n, v, a2) * sun;
+        // Die Neigung kippt den Strahl doppelt: mittlere Öffnung 2 · √(σ²/2).
+        var mirror = sky_radiance(r);
+        if (land > 0.0) {
+            mirror = mix(mirror, scene_radiance(e, r, sqrt(2.0 * slope2)), land);
+        }
+        own = own * (1.0 - f) + mirror * f + sun_glint(e, n, v, slope2);
         ground *= 1.0 - f;
     }
 

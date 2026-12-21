@@ -8,9 +8,9 @@
 @group(3) @binding(0) var clouds: texture_2d<f32>;
 @group(3) @binding(1) var cloud_dist: texture_2d<f32>;       // Szene, Wolke
 @group(3) @binding(2) var history: texture_2d<f32>;
-@group(3) @binding(3) var history_dist: texture_2d<f32>;     // Szene, 0 = leer
+@group(3) @binding(3) var history_dist: texture_2d<f32>;     // Szene (0 = leer), Wolke
 @group(3) @binding(4) var color_out: texture_storage_2d<rgba16float, write>;
-@group(3) @binding(5) var dist_out: texture_storage_2d<r32float, write>;
+@group(3) @binding(5) var dist_out: texture_storage_2d<rg32float, write>;
 
 @compute @workgroup_size(8, 8)
 fn cs_main(@builtin(global_invocation_id) id: vec3<u32>) {
@@ -69,5 +69,5 @@ fn cs_main(@builtin(global_invocation_id) id: vec3<u32>) {
         }
     }
     textureStore(color_out, pix, color);
-    textureStore(dist_out, pix, vec4<f32>(dist, 0.0, 0.0, 0.0));
+    textureStore(dist_out, pix, vec4<f32>(dist, cloud, 0.0, 0.0));
 }

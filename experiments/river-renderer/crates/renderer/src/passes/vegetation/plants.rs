@@ -1,4 +1,4 @@
-//! Standort und Bestand, gerechnet bei neuem Stand (`fields_dirty`):
+//! Standort und Bestand, gerechnet bei neuem Stand:
 //! Wasserabstand (`veg_shore`) → Standort-Felder (`veg_site`, `veg_ground`) →
 //! Pflanzen-Puffer für die ganze Welt.
 

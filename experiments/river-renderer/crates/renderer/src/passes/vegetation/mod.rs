@@ -19,6 +19,7 @@ mod view;
 
 use wgpu::BufferUsages as U;
 
+use crate::fields::Dirty;
 use crate::frame::{self, FrameCtx, GeometryPipeline, PassInit};
 use crate::switches::Switch;
 use library::Library;
@@ -40,6 +41,8 @@ pub struct VegetationPass {
     queue: wgpu::Queue,
     library: Library,
     plants: plants::Plants,
+    /// Schalter, von denen der Bestand abhängt.
+    dirty: Dirty,
     crown: crown::Crown,
     meadow: meadow::Meadow,
     camera: view::View,
@@ -90,6 +93,7 @@ impl VegetationPass {
             queue: init.queue.clone(),
             library,
             plants,
+            dirty: Dirty::on(&["veg_size"]),
             crown,
             meadow,
             camera,
@@ -100,8 +104,9 @@ impl VegetationPass {
     }
 
     /// Nach den Feldern, vor `geometry`.
-    pub fn prepare(&self, encoder: &mut wgpu::CommandEncoder, ctx: &FrameCtx) {
-        if ctx.fields_dirty {
+    /// `height` = das Gelände ist eben neu gerechnet.
+    pub fn prepare(&self, encoder: &mut wgpu::CommandEncoder, ctx: &FrameCtx, height: bool) {
+        if self.dirty.check(ctx, height) {
             self.plants.record(encoder, ctx);
         }
         self.crown.record(encoder, ctx, &self.plants);

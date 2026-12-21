@@ -48,6 +48,12 @@ impl Switches {
         self.decls.iter().position(|d| d.name == name)
     }
 
+    /// Gleicher Stand wie `old`, bis auf die Schalter `ignored`?
+    pub fn same_except(&self, old: &[f32], ignored: &[&str]) -> bool {
+        let pairs = self.decls().iter().zip(self.values().iter().zip(old));
+        pairs.into_iter().all(|(d, (a, b))| a == b || ignored.contains(&d.name))
+    }
+
     /// Unbekannte Namen sind ein Fehler (Tippfehler sollen auffallen).
     pub fn set(&mut self, name: &str, value: f32) -> Result<(), String> {
         let k = self.index(name).ok_or_else(|| {
