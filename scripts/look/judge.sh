@@ -33,10 +33,12 @@
 #                          (Bildanteile 0…1, in A und B identisch) als
 #                          Diagnose bewerten; er zählt für keine Regel.
 #   LOOK_JUDGES            Bewerter (Standard deepseek), s. judge_one:
-#                          deepseek (V4.1 Flash 1017 über sipgate),
-#                          deepseek1214 (V4.1 Flash 1214, opencode Zen,
-#                          kostenlos), sol (GPT-6.2 Sol über codex),
+#                          deepseek (V4.1 Flash über sipgate, kostenlos),
+#                          fable (Claude Fable 5.2 über `claude -p`),
+#                          sol (GPT-6.2 Sol über codex),
 #                          codex/codex-high (Standardmodell von codex).
+#                          Kostenlose Modelle nur über sipgate, nie über
+#                          opencode Zen (verwertet den Traffic).
 #                          Verschiedene Bewerter nie in einem LOOK_URTEILE
 #                          mischen, um fehlende Urteile aufzufüllen.
 #   LOOK_PARALLEL          höchstens so viele Urteile gleichzeitig (Standard
@@ -59,7 +61,7 @@ meta=${LOOK_URTEILE:-$(mktemp -d "${TMPDIR:-/tmp}/look-urteile.XXXXXX")}
 mkdir -p "$meta"
 judges=${LOOK_JUDGES:-deepseek}
 deepseek_model="sipgate/deepseek-ai/DeepSeek-V4.1-Flash-1017#high"
-deepseek1214_model="opencode/deepseek-v4.1-flash-free"
+fable_model="claude-fable-5-2"
 sol_model="gpt-6.2-sol"
 
 # name | Referenz | Zusatz für den Bewerter
@@ -150,8 +152,12 @@ judge_one() { # judge ref x y outfile promptfile
   case $1 in
     deepseek) (cd "$d" && opencode run --archived -m "$deepseek_model" \
              -f "$2" -f "$3" -f "$4" "$(cat "$6")" >"$5" 2>&1) ;;
-    deepseek1214) (cd "$d" && opencode run --archived -m "$deepseek1214_model" \
-             -f "$2" -f "$3" -f "$4" "$(cat "$6")" >"$5" 2>&1) ;;
+    # Claude liest die Bilder selbst (nur das Lese-Werkzeug), Bild 1–3 wie
+    # bei den anderen Bewertern.
+    fable) (cd "$d" && claude -p --model "$fable_model" --allowedTools Read --output-format text \
+             "Die drei Bilder liegen im Arbeitsordner: ref.jpg ist Bild 1, x.jpg ist Bild 2, y.jpg ist Bild 3. Lies alle drei mit dem Read-Werkzeug.
+
+$(cat "$6")" >"$5" 2>&1) ;;
     sol) codex exec --skip-git-repo-check --ephemeral -s read-only -m "$sol_model" \
              -i "$2" -i "$3" -i "$4" -o "$5" - <"$6" >/dev/null 2>&1 ;;
     codex) codex exec --skip-git-repo-check --ephemeral -s read-only \
@@ -197,7 +203,7 @@ gueltig() { awk -F'\t' -v t="$1" 'NR > 1 && $1 "." $2 "." $3 == t && $5 != "-" {
 {
   echo "bewerter=$judges"
   [[ " $judges " == *" deepseek "* ]] && echo "deepseek=$deepseek_model"
-  [[ $judges == *deepseek1214* ]] && echo "deepseek1214=$deepseek1214_model"
+  [[ $judges == *fable* ]] && echo "fable=$fable_model"
   [[ $judges == *sol* ]] && echo "sol=$sol_model"
   echo "laeufe=$runs"
   echo "regel=${LOOK_HAUPT:-gesamt}"
