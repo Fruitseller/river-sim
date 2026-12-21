@@ -1,5 +1,5 @@
 extends Node
-## Experimentelle Variante „Licht und Luft" (#341, `RS_EXPERIMENT=1`): der
+## „Licht und Luft" (#341, Standard, `RS_AIR=0` aus): der
 ## EINE Knoten, über den Main sie einschaltet. Sie ersetzt drei Entscheidungen
 ## des bisherigen Renderers:
 ##  - Umgebungslicht: statt überall gleich aus dem Himmel eine Himmelskarte

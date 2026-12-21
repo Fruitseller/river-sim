@@ -1,6 +1,6 @@
 extends Node
-## Himmelskarte des Geländes (shaders/sun_bake/sky.glsl), Teil der
-## experimentellen Variante „Licht und Luft" (#341, `RS_EXPERIMENT=1`).
+## Himmelskarte des Geländes (shaders/sun_bake/sky.glsl), Teil
+## von „Licht und Luft" (#341, Standard, `RS_AIR=0` aus).
 ## Godots Umgebungslicht ist überall gleich: ein Schluchtboden bekommt so viel
 ## Himmel wie ein Grat, und kein Hang streut Licht auf seinen Nachbarn. Ein
 ## Compute-Pass rechnet deshalb je Gelände-Update, wie viel Himmel jede

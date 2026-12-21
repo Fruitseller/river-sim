@@ -127,7 +127,13 @@ Bewerter als GLEICH: der nächste Sprung muss strukturell sein.
 
 ## Experiment „Licht und Luft" (`RS_EXPERIMENT=1`, Stand 2026-12-21)
 
-Experimentelle Variante über E1, Standard aus. Ohne den Schalter rendert
+**Seit E3 Standard** (`Lighting.air()`, `RS_AIR=0` nimmt das Licht von E1;
+`RS_EXPERIMENT=1` ist damit frei für die nächste Variante). E3 gegen E1
+(mit Fels und Küste): Fable 23:7 (tal 10:0, diorama 8:2, nah 5:5), sipgate
+15:6 bei 9 GLEICH, DeepSeek 14:1 bei 15 GLEICH. Die Niederlagen in `nah`
+nennen das ziegelartige Schichtraster der Felswände.
+
+Bis dahin experimentelle Variante über E1. Ohne den Schalter rendert
 alles wie E1 (Aufnahmen vor und nach dem Umbau: nah 0,10, tal 0,12, diorama
 0,11 von 255 mittlere Abweichung, das Rauschen zweier Läufe).
 
@@ -434,6 +440,16 @@ Neue Entwurfsschlüssel für weitere Versuche: `sun_azimuth`,
 `air_shaft_taps`. Bevor Gegenlicht wieder antritt, braucht es warmes
 Streulicht in den Schattenseiten statt nur des blauen Himmels und einen
 Wasserschatten, der Spiegelung und Streuung im Wasser getrennt behandelt.
+
+## Flachwasser ruhiger: verworfen (2026-12-21)
+
+sipgate las das breite Türkis im Tal als „gleichmäßig milchig". Zwei
+Fassungen: mehr Seegras und weniger Sand weiter draußen, dann das von der
+Tiefe allein abhängige Streulicht (`SEA_SHALLOW_TINT`) auf ein Drittel,
+damit der Grund das Türkis trägt. Gegen E3: sipgate 30 GLEICH, Fable 4:11
+(tal 0:5, die Stimmen für E3 nennen den breiten, weich auslaufenden
+Flachwasser-Saum der Referenz). Die Bewerter widersprechen sich; die Küste
+bleibt, wie sie ist.
 
 ## Offene Punkte
 

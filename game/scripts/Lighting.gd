@@ -109,15 +109,15 @@ const CLOUD_BODY_SELF_SHADOW_DIST := 0.9
 const CLOUD_BODY_SELF_SHADOW_GAIN := 2.5
 
 ## ---------------------------------------------------------------------------
-## Experimentelle Variante „Licht und Luft" (#341, `RS_EXPERIMENT=1`, Standard
-## aus). Sie ersetzt Himmel, Umgebungslicht, Nebel und Wolken (scripts/Air.gd);
-## ohne den Schalter gilt alles darüber unverändert. Einheiten: 1 Welteinheit
+## „Licht und Luft" (#341, seit E3 Standard; `RS_AIR=0` nimmt das Licht von
+## E1). Ersetzt Himmel, Umgebungslicht, Nebel und Wolken (scripts/Air.gd);
+## ohne sie gilt alles darüber unverändert. Einheiten: 1 Welteinheit
 ## ≈ 100 m.
 ## Nur wo der Luft-Pass laufen kann: nicht in `performance`, nicht ohne
 ## RenderingDevice (gl_compatibility). Sonst bliebe ein Himmel ohne Luft und
 ## ohne Wolken. Headless (Vertragstests) hat keinen Renderer und zählt mit.
-static func experiment(quality: String = "balanced") -> bool:
-	if OS.get_environment("RS_EXPERIMENT") != "1" or quality == "performance":
+static func air(quality: String = "balanced") -> bool:
+	if OS.get_environment("RS_AIR") == "0" or quality == "performance":
 		return false
 	return RenderingServer.get_rendering_device() != null or DisplayServer.get_name() == "headless"
 
@@ -223,7 +223,7 @@ static func make_air_sky() -> ShaderMaterial:
 ## Umgebung der Variante: Himmel und Umgebungslicht aus der Streuformel, kein
 ## Godot-Nebel (den Luft-Pass hängt scripts/Air.gd an), neu geeichte
 ## Belichtung.
-static func _apply_experiment(e: Environment) -> void:
+static func _apply_air(e: Environment) -> void:
 	e.sky.sky_material = make_air_sky()
 	e.ambient_light_energy = _look("air_ambient", AIR_AMBIENT_ENERGY)
 	e.ambient_light_sky_contribution = 1.0
@@ -305,8 +305,8 @@ static func make_environment(quality: String, sea_y: float) -> Environment:
 	e.fog_sky_affect = FOG_SKY_AFFECT
 	e.fog_height = sea_y + VALLEY_FOG_ABOVE_SEA
 	e.fog_height_density = VALLEY_FOG_DENSITY
-	if experiment(quality):
-		_apply_experiment(e)
+	if air(quality):
+		_apply_air(e)
 	return e
 
 ## Richtet die Sonne aus und setzt die Schatten der Qualitätsstufe. Der
@@ -319,7 +319,7 @@ static func configure_sun(sun: DirectionalLight3D, quality: String) -> void:
 	sun.basis = Basis.looking_at(-sun_direction(), Vector3.UP)
 	sun.light_color = _look("sun_color", SUN_COLOR)
 	sun.light_energy = _look("sun_energy", SUN_ENERGY)
-	if experiment(quality):
+	if air(quality):
 		sun.light_color = AIR_SUN_COLOR
 		sun.light_energy = AIR_SUN_ENERGY
 	sun.shadow_enabled = true
@@ -336,7 +336,7 @@ static func configure_sun(sun: DirectionalLight3D, quality: String) -> void:
 static func apply_clouds(mats: Array[ShaderMaterial], quality: String) -> void:
 	# In der experimentellen Variante fallen die Wolkenschatten als
 	# Sonnenschatten (sun_bake.gdshaderinc), nicht als Albedo-Faktor.
-	var enabled: bool = profile(quality)["clouds"] and not experiment(quality)
+	var enabled: bool = profile(quality)["clouds"] and not air(quality)
 	var to_sun := sun_direction()
 	for mat in mats:
 		mat.set_shader_parameter("clouds_enabled", enabled)
@@ -371,7 +371,7 @@ static func make_cloud_bodies(quality: String, world_size: float, hscale: float,
 		grid_n: int) -> Node3D:
 	var root := Node3D.new()
 	root.name = "CloudBodies"
-	root.visible = profile(quality)["clouds"] and not experiment(quality)
+	root.visible = profile(quality)["clouds"] and not air(quality)
 	var shader: Shader = load("res://shaders/cloud_body.gdshader")
 	var to_sun := sun_direction()
 	for i in CLOUD_LAYERS:

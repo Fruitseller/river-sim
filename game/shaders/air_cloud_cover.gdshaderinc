@@ -1,5 +1,5 @@
-// Deckung der Kumulus-Schicht der experimentellen Variante „Licht und Luft"
-// (#341, `RS_EXPERIMENT=1`), EINMAL für Körper (air/pass.glsl, scripts/Air.gd
+// Deckung der Kumulus-Schicht von „Licht und Luft"
+// (#341, Standard, `RS_AIR=0` aus), EINMAL für Körper (air/pass.glsl, scripts/Air.gd
 // setzt die Datei davor) und Schatten (sun_bake.gdshaderinc). Eigene Datei,
 // damit die Materialien nicht das ganze Atmosphärenmodell einbinden.
 #ifndef AIR_CLOUD_COVER_GDSHADERINC

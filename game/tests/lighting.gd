@@ -55,9 +55,9 @@ func _check(value: bool, message: String) -> void:
 		print("FAIL: ", message)
 
 ## Wolkenschatten als Albedo-Faktor und Wolken-Ebenen über dem Kamm: im
-## Experiment ersetzt sie die Wolkenschicht des Luft-Passes.
+## „Licht und Luft" ersetzt sie die Wolkenschicht des Luft-Passes.
 func _old_clouds(quality: String) -> bool:
-	return Lighting.profile(quality)["clouds"] and not Lighting.experiment(quality)
+	return Lighting.profile(quality)["clouds"] and not Lighting.air(quality)
 
 func _check_sun() -> void:
 	var to_sun := Lighting.sun_direction()
@@ -74,15 +74,15 @@ func _check_sun() -> void:
 func _check_environment() -> void:
 	var e := Lighting.make_environment("balanced", 10.0)
 	_check(e.tonemap_mode == Environment.TONE_MAPPER_AGX, "Filmisches Tonemapping (AgX)")
-	if Lighting.experiment("balanced"):
-		# „Licht und Luft" (RS_EXPERIMENT=1): die Luft rechnet der Luft-Pass
+	if Lighting.air("balanced"):
+		# „Licht und Luft" (Standard, `RS_AIR=0` aus): die Luft rechnet der Luft-Pass
 		# (Air.gd), der Himmel dasselbe Modell; Godots Nebel wäre doppelt, und
 		# das Umgebungslicht kommt ganz vom Himmel (die Himmelskarte nimmt es
 		# in Tälern zurück).
-		_check(not e.fog_enabled, "Experiment: Luftperspektive kommt aus dem Luft-Pass, nicht aus dem Nebel")
-		_check(e.sky.sky_material is ShaderMaterial, "Experiment: Himmel aus dem Luftmodell (air_sky.gdshader)")
+		_check(not e.fog_enabled, "Licht und Luft: Luftperspektive kommt aus dem Luft-Pass, nicht aus dem Nebel")
+		_check(e.sky.sky_material is ShaderMaterial, "Licht und Luft: Himmel aus dem Luftmodell (air_sky.gdshader)")
 		_check(is_equal_approx(e.ambient_light_sky_contribution, 1.0),
-			"Experiment: Umgebungslicht ganz vom Himmel")
+			"Licht und Luft: Umgebungslicht ganz vom Himmel")
 		return
 	_check(e.fog_enabled and e.fog_mode == Environment.FOG_MODE_EXPONENTIAL,
 		"Luftperspektive braucht exponentiellen Nebel")

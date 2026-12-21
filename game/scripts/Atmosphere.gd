@@ -110,7 +110,7 @@ func make_valley_fog(quality: String, world_size: float, hscale: float, grid_n: 
 		sea_y: float) -> Node3D:
 	fog = Node3D.new()
 	fog.name = "ValleyFog"
-	_valley_fog_gain = float(LookPreset.value("valley_fog", 0.0 if Lighting.experiment(quality) else 1.0))
+	_valley_fog_gain = float(LookPreset.value("valley_fog", 0.0 if Lighting.air(quality) else 1.0))
 	fog.visible = enabled(quality) and _valley_fog_gain > 0.0
 	var shader: Shader = load("res://shaders/valley_fog.gdshader")
 	for i in FOG_LAYERS:
