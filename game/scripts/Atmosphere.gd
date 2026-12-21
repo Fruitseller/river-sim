@@ -94,6 +94,11 @@ var attrs: CameraAttributesPractical
 var fog: Node3D
 var _fog_mats: Array[ShaderMaterial] = []
 var _focus := -1.0
+## Stärke des Talnebels (Faktor auf die Abstands-Rampe). Mit „Licht und Luft"
+## 0: von oben lagen seine Lagen als graue Flecken über dem Talboden (#341,
+## Bildvergleich in docs/look-hillclimb/341-gen/README.md), die Tiefe trägt
+## dort die Luftperspektive. `RS_LOOK_SET` mit `valley_fog` überschreibt.
+var _valley_fog_gain := 1.0
 
 func _init(cam: Camera3D, quality: String) -> void:
 	attrs = make_camera_attributes(quality)
@@ -105,7 +110,8 @@ func make_valley_fog(quality: String, world_size: float, hscale: float, grid_n: 
 		sea_y: float) -> Node3D:
 	fog = Node3D.new()
 	fog.name = "ValleyFog"
-	fog.visible = enabled(quality)
+	_valley_fog_gain = float(LookPreset.value("valley_fog", 0.0 if Lighting.experiment(quality) else 1.0))
+	fog.visible = enabled(quality) and _valley_fog_gain > 0.0
 	var shader: Shader = load("res://shaders/valley_fog.gdshader")
 	for i in FOG_LAYERS:
 		var mi := MeshInstance3D.new()
@@ -266,7 +272,7 @@ func update(cam: Camera3D, focus_point: Vector3, cam_dist: float, pitch: float,
 	else:
 		_focus = lerpf(_focus, f, 1.0 - exp(-delta / FOCUS_SMOOTH_SECONDS))
 	if fog != null and fog.visible:
-		var strength := smoothstep(FOG_DIST_LO, FOG_DIST_HI, cam_dist)
+		var strength := smoothstep(FOG_DIST_LO, FOG_DIST_HI, cam_dist) * _valley_fog_gain
 		for mat in _fog_mats:
 			mat.set_shader_parameter("fog_strength", strength)
 			mat.set_shader_parameter("u_time", u_time)
