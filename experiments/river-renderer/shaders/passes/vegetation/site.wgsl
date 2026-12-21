@@ -3,6 +3,7 @@
 //   veg_ground  r Gebüsch     g Schilf            b Gras/Kraut     a Feuchte
 // Hier steht die Ökologie; `place.wgsl` zieht daraus nur noch Pflanzen.
 #import "passes/vegetation/veg.wgsl"
+#import "passes/vegetation/species.wgsl"
 #import "common/channel.wgsl"
 
 struct Bands {
@@ -31,28 +32,6 @@ fn forest_at(xz: vec2<f32>) -> f32 {
     return textureSampleLevel(field_forest, samp_linear, sim_uv(xz), 0.0).r;
 }
 
-// Bestandsflecken: Voronoi-Zellen mit gemeinsamem Alter (Windwurf, Rutschung,
-// Brand räumen Flächen, keine Einzelbäume) und gemeinsamer Baumart-Neigung.
-// x Alter 0…1, y Nadelholz-Neigung −0,5…0,5.
-fn stand_patch(xz: vec2<f32>) -> vec2<f32> {
-    let q = xz * 0.42 + (fbm(xz * 0.9, 71u) - 0.5) * 1.3;
-    let i = vec2<i32>(floor(q));
-    var d1 = 1e9;
-    var stand = vec2<f32>(0.0);
-    for (var y = -1; y <= 1; y++) {
-        for (var x = -1; x <= 1; x++) {
-            let c = i + vec2<i32>(x, y);
-            let r = hash4(c, 83u);
-            let d = distance(q, vec2<f32>(c) + 0.15 + 0.7 * r.xy);
-            if (d < d1) {
-                d1 = d;
-                stand = vec2<f32>(r.z, r.w - 0.5);
-            }
-        }
-    }
-    return stand;
-}
-
 @compute @workgroup_size(8, 8)
 fn cs_site(@builtin(global_invocation_id) id: vec3<u32>) {
     let size = vec2<f32>(textureDimensions(site_out));
@@ -64,7 +43,7 @@ fn cs_site(@builtin(global_invocation_id) id: vec3<u32>) {
         // Schilf steht mit den Füßen im Wasser: Saum in flachem, stehendem Süßwasser.
         let level = water_level_at(xz);
         let still = select(0.0, 1.0, water.g <= 0.0 && water.r > 0.05) * smoothstep(0.15, 0.4, water.a);
-        let shallow = smoothstep(0.055, 0.02, level - h) * smoothstep(0.34, 0.46, fbm(xz * 1.7, 91u))
+        let shallow = smoothstep(0.055, 0.02, level - h) * smoothstep(0.34, 0.46, veg_fbm(xz * 1.7, 91u))
             * smoothstep(0.80, 0.94, surface_normal_lod(xz, surface_level(0.16)).y)
             * smoothstep(bands.veg_rock.x, bands.veg_rock.x - 3.0, h);
         textureStore(site_out, id.xy, vec4<f32>(0.0, 0.0, 0.0, 1.0));
@@ -74,7 +53,7 @@ fn cs_site(@builtin(global_invocation_id) id: vec3<u32>) {
 
     // Die Sim-Zelle (156 m) ist gröber als ein Waldrand: verwackelt gelesen
     // folgen die Grenzen dem Gelände statt dem Raster.
-    let wob = vec2<f32>(fbm(xz * 3.1, 11u), fbm(xz * 3.1, 23u)) - 0.5;
+    let wob = vec2<f32>(veg_fbm(xz * 3.1, 11u), veg_fbm(xz * 3.1, 23u)) - 0.5;
     let uv = sim_uv(xz + wob * 0.34);
     let veg = textureSampleLevel(field_veg, samp_linear, uv, 0.0).r;
     let rain = textureSampleLevel(field_rain, samp_linear, uv, 0.0).r;
@@ -91,9 +70,9 @@ fn cs_site(@builtin(global_invocation_id) id: vec3<u32>) {
     let form = surface_height_lod(xz, surface_level(0.16)) - surface_height_lod(xz, surface_level(1.6));
     let ridge = clamp(form * 1.6, -1.0, 1.0);
 
-    let big = fbm(xz * 0.33, 31u) - 0.5;     // Landschaft (~3 E)
-    let mid = fbm(xz * 1.15, 37u) - 0.5;     // Lichtungen (~90 m)
-    let fine = fbm(xz * 3.7, 41u) - 0.5;     // Rand
+    let big = veg_fbm(xz * 0.33, 31u) - 0.5;     // Landschaft (~3 E)
+    let mid = veg_fbm(xz * 1.15, 37u) - 0.5;     // Lichtungen (~90 m)
+    let fine = veg_fbm(xz * 3.7, 41u) - 0.5;     // Rand
 
     // --- Klima ---
     // Ferne vom Wasser zählt weniger als Regen; `veg` trägt Regen, Hang und Höhe der Sim.
@@ -134,19 +113,30 @@ fn cs_site(@builtin(global_invocation_id) id: vec3<u32>) {
     var pot = forest_at(xz + wob * 0.34);
     // Die Maske hält Abstand vom Wasser; Auwald fasst in Gruppen bis ans Ufer Fuß.
     let shore_gap = min(water.r, water.g);
-    let bank_groups = smoothstep(0.44, 0.56, fbm(xz * 1.05, 109u));
+    let bank_groups = smoothstep(0.44, 0.56, veg_fbm(xz * 1.05, 109u));
     pot = max(pot, gallery * smoothstep(0.30, 0.55, veg) * bank_groups * 0.95);
     pot = max(pot, select(0.0, smoothstep(0.18, 0.40, bar_t) * smoothstep(0.35, 0.6, veg) * bank_groups * 0.9, on_bar));
+    // Auengürtel: an großen Flüssen bleibt ein Streifen Wiese offen, breit am
+    // Gleithang, schmal am Prallhang. Erst er macht den Lauf in der Totalen lesbar;
+    // darin stehen nur einzelne Galeriewald-Gruppen. An Bächen und Hängen keiner.
+    let c = channel_at(xz);
+    let half_width = flow_at(xz).w;
+    let belt_width = clamp(half_width * mix(3.0, 0.9, smoothstep(-0.15, 0.55, c.side))
+        * (0.55 + 0.95 * veg_fbm(xz * 0.7, 167u)), 0.02, 0.9);
+    let belt = sw(SW_VEG_BELT) * smoothstep(0.10, 0.26, half_width) * (1.0 - smoothstep(0.72, 1.0, c.shore / belt_width))
+        * (1.0 - smoothstep(0.35, 0.70, slope));
+    let belt_groves = smoothstep(0.60, 0.63, veg_fbm(xz * 0.95, 173u));
+    pot = mix(pot, belt_groves * 0.75, clamp(belt, 0.0, 1.0));
     // Lichtungen (~200 m) und offene Fluren (~500 m), bevorzugt auf trockenem Rücken
     // und auf der Talboden-Wiese der Sim.
     let open = 0.03 * max(ridge, 0.0) + 0.05 * cover.a * (1.0 - gallery) + 0.10 * (0.6 - moist);
-    let glade = max(smoothstep(0.350, 0.315, fbm(xz * 0.50, 107u) - open), smoothstep(0.370, 0.345, fbm(xz * 0.23, 111u) - open));
+    let glade = max(smoothstep(0.350, 0.315, veg_fbm(xz * 0.50, 107u) - open), smoothstep(0.370, 0.345, veg_fbm(xz * 0.23, 111u) - open));
     pot -= glade * 0.9 + alpine * 0.55 + raw * 0.8 + talus * 0.3;
     pot -= smoothstep(0.45, 0.85, flow) * smoothstep(0.7, 1.1, slope) * 0.5;  // Lawinen- und Rutschbahn
     pot += clamp(-ridge, 0.0, 1.0) * 0.15 - max(ridge, 0.0) * 0.20 + big * 0.35 + mid * 0.45 + fine * 0.25;
     let edge_line = smoothstep(0.47, 0.53, pot);
     // Offenland: kleine, in sich geschlossene Haine und seltene Einzelbäume.
-    let grove = smoothstep(0.685, 0.70, fbm(xz * 1.9, 53u)) * smoothstep(0.30, 0.50, veg);
+    let grove = smoothstep(0.685, 0.70, veg_fbm(xz * 1.9, 53u)) * smoothstep(0.30, 0.50, veg);
     var trees = max(edge_line, max(grove, 0.008 * smoothstep(0.12, 0.40, veg)) * (1.0 - alpine));
     let site_ok = soil * clear_of_rock * (1.0 - bare * (1.0 - forest_at(xz))) * (1.0 - beach) * smoothstep(0.07, 0.13, shore_gap)
         * smoothstep(0.0, 0.03, water.b);
@@ -175,33 +165,31 @@ fn cs_site(@builtin(global_invocation_id) id: vec3<u32>) {
 
     // --- Nadelholz: Höhe, Hang, Trockenheit, Region ---
     let alt = clamp((h - bands.snow_conifer.z) / max(bands.snow_conifer.w - bands.snow_conifer.z, 1e-3), 0.0, 1.0);
-    let region = fbm(xz * 0.21, 61u) - 0.5;
+    let region = veg_fbm(xz * 0.21, 61u) - 0.5;
     // Je Fleck eine Hauptbaumart: der Anteil kippt, statt überall halb und halb zu sein.
     let lean = alt * 1.25 + 0.24 + smoothstep(0.30, 0.8, slope) * 0.35 + region * 1.2 + patch_.y * 0.95
-        + (fbm(xz * 1.6, 67u) - 0.5) * 0.25 - gallery * 0.70;
+        + (veg_fbm(xz * 1.6, 67u) - 0.5) * 0.25 - gallery * 0.70;
     let conifer = 0.06 + 0.88 * smoothstep(0.40, 0.60, lean);
 
     // --- Gebüsch: Mantel am Waldrand, Pioniere, Schutt, über der Waldgrenze ---
     // Saum: schmaler Gürtel aus Büschen und Jungwuchs vor der Baumlinie.
     // Außen folgt er der Waldmaske, an Lichtungen dem Streifen knapp unter der Schwelle.
-    let rim = max(fringe * (1.0 - glade), smoothstep(0.37, 0.46, pot));
-    let saum = rim * (1.0 - edge_line) * smoothstep(0.30, 0.50, fbm(xz * 3.0, 89u));
+    let rim = max(fringe * (1.0 - glade) * (1.0 - belt), smoothstep(0.37, 0.46, pot));
+    let saum = rim * (1.0 - edge_line) * smoothstep(0.30, 0.50, veg_fbm(xz * 3.0, 89u));
     let pioneer = select(0.0, smoothstep(0.02, 0.10, bar_t + fine * 0.06) * (1.0 - smoothstep(0.22, 0.50, bar_t + fine * 0.2)), on_bar);
     // Kante der Kiesbank zur Aue: der Streifen, in dem Weiden Fuß fassen.
-    let c = channel_at(xz);
-    let half_width = flow_at(xz).w;
     let on_bank = bar_position(c, half_width) + fine * 0.5;
     let willows = select(0.0, smoothstep(0.1, 0.5, -c.side), half_width > 1e-3) * smoothstep(0.75, 0.95, on_bank)
-        * (1.0 - smoothstep(1.15, 1.5, on_bank)) * smoothstep(0.42, 0.58, fbm(xz * 3.3, 79u));
+        * (1.0 - smoothstep(1.15, 1.5, on_bank)) * smoothstep(0.42, 0.58, veg_fbm(xz * 3.3, 79u));
     // Bögen der Gleithang-Rücken (Isolinien des Bankalters).
     let ridges = select(1.0, 0.12 + 0.88 * smoothstep(-0.1, 0.5, sin(bar / 300.0 + fine * 2.0)), on_bar);
     let dwarf = smoothstep(-0.25, 0.25, above) * (1.0 - smoothstep(0.75, 1.35, above));
     var shrubs = saum * 0.75;
     shrubs = max(shrubs, talus * 0.35);
     shrubs = max(shrubs, dwarf * (0.35 + 0.65 * smoothstep(-0.05, 0.15, mid)) * 0.8);
-    shrubs = max(shrubs, smoothstep(0.68, 0.74, fbm(xz * 2.6, 59u)) * 0.22 * smoothstep(0.15, 0.4, veg));
+    shrubs = max(shrubs, smoothstep(0.68, 0.74, veg_fbm(xz * 2.6, 59u)) * 0.22 * smoothstep(0.15, 0.4, veg));
     // Horste statt gleichmäßig gestreuter Punkte.
-    shrubs *= smoothstep(0.42, 0.60, fbm(xz * 4.3, 73u)) * 1.7;
+    shrubs *= smoothstep(0.42, 0.60, veg_fbm(xz * 4.3, 73u)) * 1.7;
     shrubs = max(shrubs, 0.0015 * smoothstep(0.1, 0.3, veg));
     shrubs *= (1.0 - smoothstep(0.35, 0.75, surf.g)) * (1.0 - smoothstep(0.10, 0.35, surf.b)) * (1.0 - bare)
         * (1.0 - smoothstep(1.2, 1.9, slope));
@@ -211,8 +199,8 @@ fn cs_site(@builtin(global_invocation_id) id: vec3<u32>) {
     // --- Schilf: flacher Saum stehenden Wassers, nicht am Meer ---
     let flat = 1.0 - smoothstep(0.35, 0.9, slope);
     let calm = smoothstep(0.17, 0.02, water.g) * smoothstep(0.15, 0.4, water.a);
-    let slack = smoothstep(0.10, 0.03, water.r) * (1.0 - bare) * smoothstep(0.62, 0.70, fbm(xz * 1.3, 97u)) * 0.6;
-    let reed = max(calm * smoothstep(0.34, 0.46, fbm(xz * 1.7, 91u)), slack) * flat
+    let slack = smoothstep(0.10, 0.03, water.r) * (1.0 - bare) * smoothstep(0.62, 0.70, veg_fbm(xz * 1.3, 97u)) * 0.6;
+    let reed = max(calm * smoothstep(0.34, 0.46, veg_fbm(xz * 1.7, 91u)), slack) * flat
         * (1.0 - smoothstep(0.25, 0.6, sand)) * (1.0 - alpine);
 
     let grass = clamp(0.35 + veg * 0.8, 0.0, 1.0) * (1.0 - smoothstep(0.25, 0.6, surf.g + fine * 0.3))

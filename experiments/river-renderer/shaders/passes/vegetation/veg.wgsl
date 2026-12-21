@@ -80,7 +80,7 @@ fn hash4(c: vec2<i32>, salt: u32) -> vec4<f32> {
     return vec4<f32>(vec3<f32>(v), f32(w)) / 4294967296.0;
 }
 
-fn vnoise(q: vec2<f32>, salt: u32) -> f32 {
+fn veg_noise(q: vec2<f32>, salt: u32) -> f32 {
     let i = vec2<i32>(floor(q));
     let f = fract(q);
     let u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
@@ -91,15 +91,16 @@ fn vnoise(q: vec2<f32>, salt: u32) -> f32 {
     return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
 }
 
+// Eigene Namen: common/noise.wgsl hat `vnoise` und `fbm` mit anderer Signatur.
 // Drei gedrehte Oktaven, 0…1, Mittel 0,5.
-fn fbm(q: vec2<f32>, salt: u32) -> f32 {
+fn veg_fbm(q: vec2<f32>, salt: u32) -> f32 {
     let r = mat2x2<f32>(0.8, 0.6, -0.6, 0.8);
     var p = q;
-    var s = vnoise(p, salt) * 0.55;
+    var s = veg_noise(p, salt) * 0.55;
     p = r * p * 2.03 + 17.3;
-    s += vnoise(p, salt + 1u) * 0.29;
+    s += veg_noise(p, salt + 1u) * 0.29;
     p = r * p * 2.01 + 9.1;
-    s += vnoise(p, salt + 2u) * 0.16;
+    s += veg_noise(p, salt + 2u) * 0.16;
     return s;
 }
 

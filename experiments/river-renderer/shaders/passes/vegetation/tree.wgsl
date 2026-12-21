@@ -74,6 +74,10 @@ fn vs_main(in: VsIn, @builtin(instance_index) index: u32) -> VsOut {
         let radii = vec3<f32>(h.radius, 0.55 * (h.top - h.base), h.radius) + 0.02;
         let volume = normalize((anchor - center) / (radii * radii) + vec3<f32>(0.0, 0.35, 0.0));
         m = normalize(mix(volume, m, mix(0.12, 0.60, smoothstep(70.0, 420.0, px))));
+        // Nah wölbt sich jedes Blatt: die Normale kippt zum Rand hin nach außen, sonst
+        // steht es als eine gleichmäßig helle Fläche da.
+        let to_edge = own - anchor;
+        m = normalize(m + to_edge * (0.55 * smoothstep(90.0, 260.0, px) / max(length(to_edge), 1e-4)));
         // Ebenso die Farbe: fern zählt der Baum, nicht das Blatt. Hell oben, dunkel unten.
         let far = 1.0 - smoothstep(60.0, 320.0, px);
         albedo = mix(albedo, h.albedo.rgb, far * 0.80);
@@ -105,8 +109,17 @@ fn vs_main(in: VsIn, @builtin(instance_index) index: u32) -> VsOut {
         albedo *= tint.rgb * 2.0;
     }
 
+    // Weiches Laub (Pappel, Weide, Birke) schimmert stärker als Nadelholz.
+    var sheen = 0.0;
+    if (leaf && h.albedo.w > 0.0) {
+        sheen = wind_sheen(inst.pos, in.normal_wind.z, tint.a) * select(clamp(h.albedo.w * 2.2, 0.0, 0.30), 0.30, ground);
+        let light = dot(albedo, vec3<f32>(0.2126, 0.7152, 0.0722));
+        albedo = mix(albedo, vec3<f32>(light) * vec3<f32>(1.02, 1.06, 0.96), sheen * 0.8) * (1.0 + 1.3 * sheen);
+    }
+
     var o: VsOut;
-    o.normal = normalize(vec3<f32>(m.x * cs.x + m.z * cs.y, m.y * length(cs), m.z * cs.x - m.x * cs.y));
+    o.normal = normalize(normalize(vec3<f32>(m.x * cs.x + m.z * cs.y, m.y * length(cs), m.z * cs.x - m.x * cs.y))
+        + vec3<f32>(0.94, 0.0, 0.34) * sheen * 0.8);
     o.world = world;
     o.pos = veg_view_proj() * vec4<f32>(world, 1.0);
     ao = mix(1.0, ao, sw(SW_VEG_AO));

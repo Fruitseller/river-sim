@@ -113,7 +113,10 @@ fn pick(p: Plant) -> Pick {
     let ground = (p.extra & PLANT_GROUND) != 0u;
     let small = select(hull.top - 0.5 * hull.base, hull.radius, ground) * size * veg_pixels(dist);
     if (!clump) {
-        size *= smoothstep(1.2, 4.0, small);
+        // Einzelne Büsche werden fern zu Punkten: sie weichen früher, Dickichte bleiben.
+        let lone = (p.extra & (PLANT_COVERED | PLANT_GROUND)) == 0u && !own_view();
+        let bush = select(0.0, 1.0 - smoothstep(0.10, 0.20, hull.top * p.scale), lone);
+        size *= smoothstep(mix(1.2, 4.5, bush), mix(4.0, 10.0, bush), small);
     }
     let unit = size * veg_pixels(dist);
     let across = 2.0 * hull.radius * width * unit;
@@ -132,8 +135,9 @@ fn pick(p: Plant) -> Pick {
         // Ab ~60 Pixeln liest das Auge Blätter statt Masse: sie dürfen nicht groß werden.
         * mix(1.0, 3.0, smoothstep(55.0, 120.0, up));
     if ((p.extra & (PLANT_COVERED | PLANT_CLUMP | PLANT_GROUND)) == 0u) {
-        // Frei stehend zählt der Umriss: ein Busch von 10 Pixeln darf kein Sechseck sein.
-        budget = max(budget, 120.0 * smoothstep(6.0, 14.0, across));
+        // Frei stehend zählt der Umriss: ein Busch von 10 Pixeln darf kein Sechseck
+        // sein, einer von 30 kein Haufen Karten.
+        budget = max(budget, 120.0 * smoothstep(6.0, 14.0, across) + 580.0 * smoothstep(14.0, 30.0, across));
     }
     let prune = sw_on(SW_VEG_PRUNE) && !clump;
 

@@ -12,7 +12,9 @@ fn gust(xz: vec2<f32>, time: f32) -> f32 {
     let across = dot(xz, vec2<f32>(-0.34, 0.94));
     let a = sin(along * 0.85 - time * 1.0 + sin(across * 0.55 + time * 0.21) * 1.6);
     let b = sin(along * 2.3 + across * 0.9 - time * 1.9 + 1.7);
-    return smoothstep(-0.5, 1.4, a + 0.35 * b);
+    // Quer dazu zerfällt die Front in Böen, sonst liefe sie als Streifen durch.
+    let patchy = 0.62 + 0.38 * sin(across * 0.9 + along * 0.31 + time * 0.27 + 0.8 * sin(along * 0.4));
+    return smoothstep(-0.5, 1.4, a + 0.35 * b) * patchy;
 }
 
 fn sway_at(root: vec3<f32>, weight: f32, phase: f32, reach: f32, shelter: f32, time: f32) -> vec3<f32> {
@@ -33,4 +35,13 @@ fn wind_sway(root: vec3<f32>, weight: f32, phase: f32, reach: f32, shelter: f32)
     let w = max(weight, 0.0);
     return Sway(sway_at(root, w, phase, reach, shelter, frame.time.x),
         sway_at(root, w, phase, reach, shelter, frame.time.x - frame.time.y));
+}
+
+// Lichtwelle der Böe: Laub zeigt die helle Unterseite, Gras legt sich in den Glanz.
+// 0…1 an der Spitze; bewegt sich so langsam wie die Böe, flimmert also nicht.
+fn wind_sheen(root: vec3<f32>, weight: f32, shelter: f32) -> f32 {
+    if (!sw_on(SW_VEG_WIND)) {
+        return 0.0;
+    }
+    return sw(SW_VEG_SHEEN) * gust(root.xz, frame.time.x) * (1.0 - 0.4 * shelter) * (0.35 + 0.65 * clamp(weight, 0.0, 1.0));
 }

@@ -39,8 +39,8 @@ fn in_view(p: vec3<f32>, r: f32) -> bool {
 
 // Pflanzengesellschaft: xy = Art, Größenfaktor. `u` ist fleckenweise gleich, `v` je Pflanze.
 fn community(xz: vec2<f32>, s: vec4<f32>, moist: f32, shade: f32, water: f32, v: vec4<f32>) -> vec2<f32> {
-    let u = fbm(xz * 2.4, 149u);
-    let tall = smoothstep(0.42, 0.62, fbm(xz * 1.3, 151u));
+    let u = veg_fbm(xz * 2.4, 149u);
+    let tall = smoothstep(0.42, 0.62, veg_fbm(xz * 1.3, 151u));
     if (s.a < 0.74 && shade < 0.4) {
         // Matte und Zwergstrauchheide an der Waldgrenze.
         if (u > 0.52 && v.x < 0.40) { return vec2<f32>(f32(select(GK_HEATH, GK_ALPENROSE, u > 0.62 && v.y < 0.4)), 0.95); }
@@ -60,7 +60,7 @@ fn community(xz: vec2<f32>, s: vec4<f32>, moist: f32, shade: f32, water: f32, v:
         return vec2<f32>(f32(GK_GRASSLONG), 1.1);
     }
     // Wiese: Rasen und hohe Horste in Flecken, Blüten in Schwärmen.
-    let swarm = smoothstep(0.48, 0.60, fbm(xz * 1.7, 157u));
+    let swarm = smoothstep(0.48, 0.60, veg_fbm(xz * 1.7, 157u));
     if (v.x < 0.012 + 0.15 * swarm) { return vec2<f32>(f32(GK_FLOWERS), 0.80); }
     if (v.x > 0.993) { return vec2<f32>(f32(GK_TALLHERB), 0.75); }
     let dry = clamp(1.25 - moist * 1.5 + (u - 0.5) * 1.6, 0.0, 1.0);
@@ -71,7 +71,7 @@ fn community(xz: vec2<f32>, s: vec4<f32>, moist: f32, shade: f32, water: f32, v:
 // Bodenfarbe unter der Pflanze: die Töne von `meadow` und `forest_floor` in
 // passes/terrain/material.wgsl. Büschel gehen am Fuß und in der Ferne darin auf.
 fn soil_color(xz: vec2<f32>, moist: f32, stature: f32, shade: f32) -> vec3<f32> {
-    let wet = clamp(moist * 0.85 + (fbm(xz * 0.9, 167u) - 0.5) * 0.5, 0.0, 1.0);
+    let wet = clamp(moist * 0.85 + (veg_fbm(xz * 0.9, 167u) - 0.5) * 0.5, 0.0, 1.0);
     var c = mix(vec3<f32>(0.152, 0.142, 0.062), vec3<f32>(0.090, 0.118, 0.037), smoothstep(0.05, 0.45, wet));
     c = mix(c, vec3<f32>(0.046, 0.084, 0.024), smoothstep(0.45, 0.95, wet));
     c = mix(c, vec3<f32>(0.135, 0.122, 0.055), 0.55 * smoothstep(0.85, 0.55, stature));
@@ -120,7 +120,7 @@ fn cs_scatter(@builtin(global_invocation_id) id: vec3<u32>, @builtin(num_workgro
         return;
     }
     // Blütenfarbe je Schwarm, nicht je Pflanze.
-    let variant = select(q.w, fract(fbm(xz * 0.9, 163u) * 5.0 + q.w * 0.3), u32(kind.x) == GK_FLOWERS || u32(kind.x) == GK_TALLHERB);
+    let variant = select(q.w, fract(veg_fbm(xz * 0.9, 163u) * 5.0 + q.w * 0.3), u32(kind.x) == GK_FLOWERS || u32(kind.x) == GK_TALLHERB);
     let i = atomicAdd(&counter[1], 1u);
     if (i < arrayLength(&plants)) {
         let soil = soil_color(xz, g.a, s.a, shade);

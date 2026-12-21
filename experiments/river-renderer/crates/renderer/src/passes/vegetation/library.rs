@@ -177,12 +177,12 @@ fn cache_dir() -> std::path::PathBuf {
 /// Wind-Ausschlag der Kronenspitze: Nadelholz steif, Pappel, Birke und Weide weich.
 fn sway(s: Species) -> f32 {
     match s {
-        Species::Spruce | Species::Fir | Species::Pine => 0.030,
-        Species::Larch => 0.038,
-        Species::MountainPine => 0.020,
-        Species::Birch | Species::Poplar | Species::Willow => 0.065,
-        Species::Alder | Species::Beech | Species::Maple => 0.045,
-        Species::Shrub => 0.040,
+        Species::Spruce | Species::Fir | Species::Pine => 0.060,
+        Species::Larch => 0.075,
+        Species::MountainPine => 0.035,
+        Species::Birch | Species::Poplar | Species::Willow => 0.130,
+        Species::Alder | Species::Beech | Species::Maple => 0.090,
+        Species::Shrub => 0.070,
         Species::Snag => 0.006,
     }
 }

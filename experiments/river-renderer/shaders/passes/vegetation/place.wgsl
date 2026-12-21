@@ -73,10 +73,9 @@ fn cs_candidates(@builtin(global_invocation_id) id: vec3<u32>) {
     let w = textureSampleLevel(shore, samp_linear, uv, 0.0);
     let q = hash4(c, 237u);
     let t = hash4(c, 238u);
-    // Artenhorste ~60–100 m; das Rauschen auf Gleichverteilung gestreckt.
-    let u = smoothstep(0.22, 0.78, fbm(xz * 1.35, 113u)) * 0.8 + q.x * 0.2;
+    let u = horst(xz, q.x);
     // Auwald: Saum am fließenden und stehenden Wasser, franst aus.
-    let wet = (1.0 - smoothstep(0.18, 0.55, min(w.r, w.g) + (fbm(xz * 1.8, 127u) - 0.5) * 0.35)) * 0.85
+    let wet = (1.0 - smoothstep(0.18, 0.55, min(w.r, w.g) + (veg_fbm(xz * 1.8, 127u) - 0.5) * 0.35)) * 0.85
         * smoothstep(0.15, 0.35, w.a) * smoothstep(0.55, 0.8, s.a);
 
     // Alter streut im Bestand: Überhälter und Nachwuchs.
@@ -258,13 +257,13 @@ fn cs_under(@builtin(global_invocation_id) id: vec3<u32>) {
         return;
     }
     let t = hash4(c, 349u);
-    let u = smoothstep(0.22, 0.78, fbm(xz * 2.3, 131u));
+    let u = smoothstep(0.22, 0.78, veg_fbm(xz * 2.3, 131u));
     var species = SP_SHRUB;
     var stage = min(1u + u32(q.y * 3.0), 3u);
     var scale = 0.34;
     let near_water = min(w.r, w.g) < 0.32 && w.a > 0.3;
     if (fill) {
-        species = pick_tree(s.g, g.a, select(0.0, 0.85, near_water), 0.4, s.a, u, q.w);
+        species = pick_tree(s.g, g.a, select(0.0, 0.85, near_water), 0.4, s.a, horst(xz, q.w), q.w);
         stage = select(1u, 2u, q.y > 0.6);
         scale = TREE_SIZE * 0.72;
     } else if ((near_water || g.r > 0.45) && s.a > 0.75) {
@@ -316,7 +315,7 @@ fn cs_clumps(@builtin(global_invocation_id) id: vec3<u32>) {
     let w = textureSampleLevel(shore, samp_linear, uv, 0.0);
     let q = hash4(c, 402u);
     // Dieselben Horste wie die Einzelbäume darunter (cs_candidates).
-    let u = smoothstep(0.22, 0.78, fbm(xz * 1.35, 113u)) * 0.8 + q.x * 0.2;
+    let u = horst(xz, q.x);
     let wet = (1.0 - smoothstep(0.18, 0.55, min(w.r, w.g))) * 0.85 * smoothstep(0.55, 0.8, s.a);
     let species = pick_tree(s.g, g.a, wet, s.b, s.a, u, q.y);
     var family = CLUMP_CLOUD;
