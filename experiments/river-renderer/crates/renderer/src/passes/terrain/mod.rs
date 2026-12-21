@@ -1,7 +1,10 @@
 //! Gelände (Stufe `geometry`): Kacheln aus `lod.rs` (Halbierung der längsten
-//! Kante, je Bild auf der CPU gewählt), Höhe aus `common/surface.wgsl`.
+//! Kante, je Bild auf der CPU gewählt), Höhe aus `common/surface.wgsl`, Fels als
+//! räumliche Verschiebung nach `common/geology.wgsl`, Material je Pixel aus den
+//! Sim-Feldern und den Scans (`scans.rs`, shaders/passes/terrain/material.wgsl).
 
 mod lod;
+mod scans;
 
 use std::cell::Cell;
 
@@ -11,6 +14,11 @@ use crate::switches::Switch;
 pub const SWITCHES: &[Switch] = &[
     Switch { name: "terrain", default: 1.0, doc: "Gelände zeichnen" },
     Switch { name: "terrain_px", default: 5.0, doc: "Zielabstand der Gelände-Vertices in Pixeln (räumlich)" },
+    Switch { name: "surface_rock", default: 1.0, doc: "Fels: Verschiebung im Raum (Bänke, Klüfte, Bruchflächen), Stärke" },
+    Switch { name: "surface_shell", default: 1.0, doc: "Fels-Feinform: Strahl durch die Schale, Haarrisse" },
+    Switch { name: "surface_material", default: 1.0, doc: "Material aus den Feldern (0 = Makrofarbe des Exports)" },
+    Switch { name: "surface_micro", default: 1.0, doc: "Mikrostruktur aus Scans und Rauschen" },
+    Switch { name: "surface_debug", default: 0.0, doc: "Albedo: 1 Fels, 2 Schutt/Abfluss, 3 Bankhärte, 4 Schnee/Sand, 5 LOD-Kacheln" },
 ];
 
 /// Höchste Abweichung der gezeichneten Fläche von der Sim-Höhe (Welt-Y).
@@ -28,11 +36,80 @@ pub struct TerrainPass {
     overflow: Cell<bool>,
 }
 
+/// Felder, die das Material liest, in Bindungs-Reihenfolge (terrain/fields.wgsl).
+const FIELDS: &[&str] = &[
+    "color",
+    "surface",
+    "cover",
+    "sim_lithBed",
+    "sim_lithProvince",
+    "sim_barAge",
+    "terrain_maps",
+    "water",
+    "filled",
+    "sim_rain",
+    "sim_veg",
+    "forest",
+];
+
+/// Gruppe 3: `FIELDS`, danach Scan-Arrays, ihr Mittel und der wiederholende Sampler.
+fn bindings(init: &PassInit) -> anyhow::Result<(wgpu::BindGroupLayout, wgpu::BindGroup)> {
+    use wgpu::util::DeviceExt;
+    let device = init.device;
+    let fields = FIELDS.iter().map(|n| init.fields.get(n)).collect::<anyhow::Result<Vec<_>>>()?;
+    let scans = scans::Scans::new(init)?;
+    let means = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        label: Some("scan means"),
+        contents: bytemuck::cast_slice(&scans.means),
+        usage: wgpu::BufferUsages::UNIFORM,
+    });
+    let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+        label: Some("terrain repeat"),
+        address_mode_u: wgpu::AddressMode::Repeat,
+        address_mode_v: wgpu::AddressMode::Repeat,
+        mag_filter: wgpu::FilterMode::Linear,
+        min_filter: wgpu::FilterMode::Linear,
+        mipmap_filter: wgpu::MipmapFilterMode::Linear,
+        anisotropy_clamp: 8,
+        ..Default::default()
+    });
+    let entry = |binding, ty| wgpu::BindGroupLayoutEntry { binding, visibility: frame::ALL, ty, count: None };
+    let array = wgpu::BindingType::Texture {
+        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+        view_dimension: wgpu::TextureViewDimension::D2Array,
+        multisampled: false,
+    };
+    let uniform = wgpu::BindingType::Buffer {
+        ty: wgpu::BufferBindingType::Uniform,
+        has_dynamic_offset: false,
+        min_binding_size: None,
+    };
+    let mut layout: Vec<_> = fields.iter().enumerate().map(|(k, f)| f.layout_entry(k as u32)).collect();
+    layout.extend([
+        entry(20, array),
+        entry(21, array),
+        entry(22, uniform),
+        entry(23, wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering)),
+    ]);
+    let layout =
+        device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("terrain"), entries: &layout });
+    let mut entries: Vec<_> = fields.iter().enumerate().map(|(k, f)| f.entry(k as u32)).collect();
+    entries.extend([
+        wgpu::BindGroupEntry { binding: 20, resource: wgpu::BindingResource::TextureView(&scans.albedo) },
+        wgpu::BindGroupEntry { binding: 21, resource: wgpu::BindingResource::TextureView(&scans.normal) },
+        wgpu::BindGroupEntry { binding: 22, resource: means.as_entire_binding() },
+        wgpu::BindGroupEntry { binding: 23, resource: wgpu::BindingResource::Sampler(&sampler) },
+    ]);
+    let group = device
+        .create_bind_group(&wgpu::BindGroupDescriptor { label: Some("terrain"), layout: &layout, entries: &entries });
+    Ok((layout, group))
+}
+
 impl TerrainPass {
     pub fn new(init: &PassInit) -> anyhow::Result<TerrainPass> {
         let device = init.device;
         let module = init.shaders.module(device, "passes/terrain/terrain.wgsl")?;
-        let (layout, fields) = init.fields.group(&["color"])?;
+        let (layout, fields) = bindings(init)?;
         let corner = wgpu::vertex_attr_array![0 => Float32x2];
         let leaf = wgpu::vertex_attr_array![1 => Float32x2, 2 => Float32x2, 3 => Float32x2];
         let pipeline = GeometryPipeline {

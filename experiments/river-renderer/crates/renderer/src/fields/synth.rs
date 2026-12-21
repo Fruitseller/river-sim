@@ -308,7 +308,10 @@ fn masks(scene: &Scene) -> anyhow::Result<Vec<[u8; 2]>> {
     let heights = scene.buffer("heights")?.f32s()?;
     let filled = scene.buffer("filled")?.f32s()?;
     let protect = scene.buffer("protect")?.u8s()?;
+    let water = scene.buffer("water")?.u8s()?;
     let wet = |k: usize| filled[k] > heights[k] + 1e-4 && filled[k] > w.sea_level + 1e-4;
+    // Nur echte Seen (See-Gate im G-Kanal), nicht die Tümpel hinter wandernden Ufern.
+    let lake = |k: usize| wet(k) && water[4 * k + 1] > 90;
     let above = |k: usize| (heights[k] - w.sea_level) * w.height_scale;
     let free: Vec<f32> = (0..n * n)
         .map(|k| {
@@ -324,7 +327,7 @@ fn masks(scene: &Scene) -> anyhow::Result<Vec<[u8; 2]>> {
                     .any(|b| (i.saturating_sub(r)..(i + r + 1).min(n)).any(|a| f(b * n + a)))
             };
             let land = above(k) > 0.0;
-            f32::from(near(2, &wet) || near(2, &|q| (above(q) > 0.0) != land))
+            f32::from(near(2, &lake) || near(2, &|q| (above(q) > 0.0) != land))
         })
         .collect();
     let (free, exact) = (binomial(&free, n), binomial(&exact, n));

@@ -1518,6 +1518,7 @@ dependencies = [
  "bytemuck",
  "flora",
  "glam",
+ "image",
  "naga",
  "pollster",
  "scene",
