@@ -142,43 +142,59 @@ fn standing_waves(xz: vec2<f32>, dir: vec2<f32>, lambda: f32) -> vec3<f32> {
 
 // --- Schaum -----------------------------------------------------------------
 
-// Mit der Strömung gezogenes Rauschen: entlang der Stromlinie gemittelt
-// (Fäden), in drei Phasen transportiert. x breite Bahnen, y feine Fäden, z Zellen.
-fn flow_streaks(xz: vec2<f32>, v: vec2<f32>, footprint: f32) -> vec3<f32> {
-    let period = 2.4;
-    let dir = v / max(length(v), 1e-3);
-    let lod = log2(max(footprint / 1.9 * 512.0, 1.0));
-    var acc = vec3<f32>(0.0);
+// Schaumfahnen: Quellen sitzen fest am Bett (Steine, Schwellen), der Schaum
+// zieht stromab und zerfällt. Statt einer Simulation wird die Stromlinie
+// rückwärts abgelaufen und eingesammelt, was sie an Quellen passiert hat, das
+// ist die stationäre Lösung der Transportgleichung. Kein Zustand, kein Pulsieren.
+fn foam_tails(xz: vec2<f32>, lod: f32) -> f32 {
+    var q = xz;
+    var sum = 0.0;
+    var left = 1.0;
+    let turn = frame.time.x * 0.45;
+    for (var k = 0; k < 14; k++) {
+        let f = flow_at(q);
+        let speed = max(length(f.xy), 1e-3);
+        let n = textureSampleLevel(noise_tile, samp_repeat, q / 2.7, lod);
+        let m = textureSampleLevel(noise_tile, samp_repeat, q / 3.9 + 0.37, lod - 0.5);
+        // Stein: Zellmitte; ob er schäumt, entscheidet das Weißwasser am Ort.
+        // Die Schwelle wabert langsam, die Fahnen werden mal länger, mal kürzer.
+        let stones = 0.75 * smoothstep(0.40, 0.05, n.b) + 0.55 * smoothstep(0.36, 0.05, m.a);
+        let gate = smoothstep(0.90, 0.45, n.g - 0.75 * f.z + 0.55 + 0.05 * sin(turn + n.r * 40.0));
+        sum += stones * gate * left * smoothstep(0.02, 0.15, f.z);
+        let step_len = 0.022;
+        left *= exp(-step_len / (0.05 + 0.32 * speed));
+        q -= f.xy / speed * step_len;
+    }
+    return sum * 0.55;
+}
+
+// Feines Netz aus Blasenrändern, mit der Strömung in drei Phasen transportiert.
+fn foam_net(xz: vec2<f32>, v: vec2<f32>, lod: f32) -> f32 {
+    let period = 1.8;
+    var acc = 0.0;
     var w2 = 0.0;
     for (var i = 0u; i < 3u; i++) {
         let cycle = frame.time.x / period + f32(i) / 3.0;
         let ph = fract(cycle);
         let w = sin(PI * ph) * sin(PI * ph) / 1.5;
-        // Rückverfolgung in zwei Schritten durch das Strömungsfeld.
-        let dt = (ph - 0.5) * period;
-        let mid = xz - v * dt * 0.5;
-        let q = xz - flow_at(mid).xy * dt + vec2<f32>(0.31, 0.77) * (floor(cycle) + f32(i) * 3.0);
-        var broad = 0.0;
-        var thin = 0.0;
-        for (var k = -3; k <= 3; k++) {
-            broad += textureSampleLevel(noise_tile, samp_repeat, (q + dir * f32(k) * 0.045) / 1.9, lod).g;
-            thin += textureSampleLevel(noise_tile, samp_repeat, (q + dir * f32(k) * 0.013) / 0.62 + 0.4, lod + 1.6).g;
-        }
-        let cells = textureSampleLevel(noise_tile, samp_repeat, q / 0.9, lod + 1.0).b;
-        acc += w * (vec3<f32>(broad / 7.0, thin / 7.0, cells) - 0.5);
+        let q = xz - v * (ph - 0.5) * period + vec2<f32>(0.31, 0.77) * (floor(cycle) + f32(i) * 3.0);
+        let n = textureSampleLevel(noise_tile, samp_repeat, q / 1.15, lod + 1.2);
+        acc += w * (0.6 * n.a + 0.4 * n.g - 0.48);
         w2 += w * w;
     }
-    // Mitteln längs drückt den Kontrast, hier zurück auf etwa 0…1.
-    return acc * inverseSqrt(w2) * vec3<f32>(2.4, 2.8, 1.2) + 0.5;
+    return clamp(acc * inverseSqrt(w2) * 1.6 + 0.5, 0.0, 1.0);
 }
 
-// Weißwasser: ortsfeste Flecken (Stufen, Schwellen), durch die ein zerrissenes
-// Muster aus Fäden und Zellen zieht. `amount` 0…1 ist die gewünschte Deckung.
-fn foam_pattern(amount: f32, streak: vec3<f32>) -> f32 {
-    let body = 0.40 * streak.x + 0.45 * streak.y + 0.15 * streak.z;
-    let lace = smoothstep(0.1, 0.5, streak.z);
-    let edge = 0.98 - 0.95 * amount;
-    return smoothstep(edge, edge + 0.30, body) * mix(lace, 1.0, smoothstep(0.55, 1.0, amount)) * smoothstep(0.06, 0.30, amount);
+// Glatte und gekräuselte Bahnen: entlang der Stromlinie gemitteltes Rauschen.
+fn flow_lanes(xz: vec2<f32>, lod: f32) -> f32 {
+    var q = xz;
+    var s = 0.0;
+    for (var k = 0; k < 8; k++) {
+        let f = flow_at(q).xy;
+        s += textureSampleLevel(noise_tile, samp_repeat, q / 2.1, lod).g;
+        q -= f / max(length(f), 1e-3) * 0.075;
+    }
+    return clamp((s / 8.0 - 0.5) * 2.6 + 0.5, 0.0, 1.0);
 }
 
 // --- Brandung ---------------------------------------------------------------
@@ -219,6 +235,8 @@ fn terrain_reflection(e: vec3<f32>, r: vec3<f32>) -> vec4<f32> {
         let gap = q.y - surface_height_lod(q.xz, clamp(log2(t * 6.0), 0.0, 5.0));
         if (gap < 0.0) {
             let hit = e + r * mix(before, t, 0.5);
+            // Flache Küste und der eigene Beckenrand spiegeln sich nicht.
+            if (hit.y < e.y + 0.02) { before = t; t += 0.06 + 0.12 * t; continue; }
             let s = project(hit);
             var c = vec3<f32>(0.045, 0.055, 0.035) * irradiance(hit, normalize(vec3<f32>(-r.x, 0.8, -r.z)));
             if (all(s.xy > vec2<f32>(0.0)) && all(s.xy < vec2<f32>(1.0)) && s.z > 0.0) {
@@ -342,10 +360,12 @@ fn fs_main(in: FullscreenOut) -> Out {
     // Was für ein Wasser ist das?
     let coast = coast_at(e.xz);
     let inside = inside_world(e.xz);
-    let at_sea = mix(1.0, smoothstep(-0.22, 0.12, coast.x), inside) * smoothstep(0.12, 0.03, abs(level - sea_y));
     let fe = flow_at(e.xz);
-    let river = (1.0 - at_sea) * select(0.0, 1.0 - smoothstep(-0.02, 0.3, channel_at(e.xz).shore), fe.w > 1e-3);
-    let lake = max(1.0 - at_sea - river, 0.0);
+    let near_sea = smoothstep(0.12, 0.03, abs(level - sea_y));
+    let river = select(0.0, 1.0 - smoothstep(-0.02, 0.3, channel_at(e.xz).shore), fe.w > 1e-3) * inside
+        * (1.0 - near_sea * smoothstep(-0.25, 0.12, coast.x));
+    let at_sea = near_sea * (1.0 - river);
+    let lake = 1.0 - at_sea - river;
     let speed = length(fe.xy);
     let dir = fe.xy / max(speed, 1e-4);
 
@@ -372,37 +392,25 @@ fn fs_main(in: FullscreenOut) -> Out {
         let fall = length(tilt) * step(che.shore, -h);
         w.slope += river * clamp(tilt, vec2<f32>(-3.0), vec2<f32>(3.0)) * step(che.shore, -h);
 
-        var streak = vec3<f32>(0.5);
+        let lod = log2(max(footprint / 2.7 * 512.0, 1.0));
         if (sw_on(SW_WATER_FLOW)) {
-            streak = flow_streaks(e.xz, fe.xy, footprint);
-            // Glatte Bahnen neben gekräuselten, längs der Strömung.
-            let ruffle = mix(0.35, 1.5, smoothstep(0.3, 0.75, streak.x)) * mix(0.4, 1.0, smoothstep(0.08, 0.5, speed));
+            let ruffle = mix(0.35, 1.5, flow_lanes(e.xz, lod)) * mix(0.4, 1.0, smoothstep(0.08, 0.5, speed));
             flow_waves(e.xz, fe.xy, 2u, river * ruffle, fp, &w);
             flow_waves(e.xz * 0.45, fe.xy * 0.45, 2u, river * ruffle * 0.7, fp, &w);
         }
-        let rapid = river * clamp(max(max(fe.z, che.riffle * smoothstep(0.10, 0.36, speed) * 0.85), smoothstep(0.7, 2.2, fall)), 0.0, 1.0);
-        // Ortsfeste Flecken: Schwellen im Bett, nicht die ganze Strecke gleich.
-        let spot = textureSampleLevel(noise_tile, samp_repeat, e.xz / 2.3, log2(max(footprint / 2.3 * 512.0, 1.0))).g;
-        var amount = rapid * mix(smoothstep(0.36, 0.66, spot), 1.0, smoothstep(0.6, 1.0, rapid));
-        if (rapid > 0.01 && sw_on(SW_WATER_RAPIDS)) {
-            let lambda = clamp(0.30 * fe.w + 0.02, 0.035, 0.11);
-            let visible = 1.0 - smoothstep(0.25, 0.6, footprint / lambda);
-            let s = standing_waves(e.xz, dir, lambda);
-            w.slope += s.xy * rapid * 0.10 * visible;
-            amount = clamp(amount * (1.0 + 0.5 * s.z * visible), 0.0, 1.0);
-        } else {
-            amount = 0.0;
-        }
-        if (sw_on(SW_WATER_FLOW)) {
-            // Dünne Schaumlinie am Prallhang, wo die Oberfläche zusammenläuft.
-            let edge = (che.shore + 0.20 * fe.w) / (0.12 * fe.w + 0.01);
-            amount = max(amount, river * 0.42 * exp(-edge * edge) * smoothstep(0.3, 0.9, che.side) * smoothstep(0.15, 0.4, speed));
-        }
-        foam = foam_pattern(amount, streak);
-        // Blasenfilm in dünnen Bahnen: macht den Stromstrich lesbar.
-        if (sw_on(SW_WATER_FLOW)) {
-            let film = smoothstep(0.58, 0.95, streak.y) * smoothstep(0.4, 0.7, streak.x);
-            foam = max(foam, river * 0.22 * film * smoothstep(0.12, 0.4, speed));
+        if (sw_on(SW_WATER_RAPIDS)) {
+            let white = clamp(fe.z, 0.0, 1.0);
+            if (white > 0.02) {
+                let lambda = clamp(0.30 * fe.w + 0.02, 0.035, 0.11);
+                let visible = 1.0 - smoothstep(0.25, 0.6, footprint / lambda);
+                w.slope += river * standing_waves(e.xz, dir, lambda).xy * white * 0.10 * visible;
+            }
+            let tails = foam_tails(e.xz, lod);
+            let net = foam_net(e.xz, fe.xy, lod);
+            foam = river * smoothstep(0.08, 0.95, tails * mix(0.25, 1.6, net * net));
+            // Im freien Fall ist alles weiß, nur in Strähnen dichter.
+            let drop = smoothstep(mix(0.5, 1.0, smoothstep(0.03, 0.12, fe.w)), 2.4, fall);
+            foam = max(foam, river * drop * (0.45 + 0.55 * net));
         }
     }
     var surf = 0.0;
@@ -462,13 +470,13 @@ fn fs_main(in: FullscreenOut) -> Out {
         if (sw_on(SW_WATER_CAUSTICS) && column > 0.0) {
             // Lichtnetz auf dem Grund: zwei gegenläufige Zellmuster, nur im
             // klaren Flachen und in der Nähe.
-            let g = p.xz / 1.2;
-            let l = log2(max(footprint / 1.2 * 512.0, 1.0));
+            let g = p.xz / 0.8;
+            let l = log2(max(footprint / 0.8 * 512.0, 1.0));
             let c1 = textureSampleLevel(noise_tile, samp_repeat, g + frame.time.x * vec2<f32>(0.031, 0.022) + 0.25 * w.slope, l).b;
             let c2 = textureSampleLevel(noise_tile, samp_repeat, g * 1.31 - frame.time.x * vec2<f32>(0.024, 0.035), l).b;
             let net = smoothstep(0.38, 0.72, min(c1, c2) + 0.12);
-            let gain = smoothstep(0.004, 0.05, column) * exp(-column * 5.0) * (1.0 - smoothstep(1.0, 2.6, l)) * sun_visibility(p);
-            bed_color *= 1.0 + gain * (2.2 * net - 0.45);
+            let gain = smoothstep(0.004, 0.05, column) * exp(-column * 5.0) * (1.0 - smoothstep(0.5, 2.2, l)) * sun_visibility(p);
+            bed_color *= 1.0 + gain * (1.3 * net - 0.3);
         }
         if (is_channel && ch.shore < 0.0) {
             // Fern trägt die Solltiefe, das Gitter kennt den Bach nicht mehr.

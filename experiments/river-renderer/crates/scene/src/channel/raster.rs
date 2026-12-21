@@ -84,8 +84,10 @@ pub(super) fn rasterize(scene: &Scene, input: &Input, rivers: &[Vec<Station>], p
     let threads = std::thread::available_parallelism().map_or(4, |v| v.get());
     let tile = |t: usize| {
         let (ti, tj) = (t % tiles, t / tiles);
-        let mut acc = vec![EMPTY; TILE * TILE];
         let at = |i: usize, j: usize| [corner[0] + (i as f32 + 0.5) * texel, corner[1] + (j as f32 + 0.5) * texel];
+        let mut acc: Vec<Acc> = (0..TILE * TILE)
+            .map(|q| Acc { level: lakes.level(input, at(ti * TILE + q % TILE, tj * TILE + q / TILE)), ..EMPTY })
+            .collect();
         let mut best = vec![(f32::MAX, 0u32, 0.0f32); TILE * TILE];
         for run in bins[t].chunk_by(|a, b| a.0 == b.0) {
             let river = &rivers[run[0].0 as usize];
@@ -130,7 +132,6 @@ pub(super) fn rasterize(scene: &Scene, input: &Input, rivers: &[Vec<Station>], p
         }
         for (q, a) in acc.iter_mut().enumerate() {
             let p = at(ti * TILE + q % TILE, tj * TILE + q / TILE);
-            a.level = a.level.max(lakes.level(input, p));
             for s in &sprays {
                 let d = (p[0] - s[0]).hypot(p[1] - s[1]) / (0.5 * s[2]).max(0.05);
                 if d < 2.5 && a.weight > 0.0 {
@@ -178,7 +179,11 @@ pub(super) fn rasterize(scene: &Scene, input: &Input, rivers: &[Vec<Station>], p
                 let w = a.weight.max(1e-20);
                 // Bezug der Solltiefe ist der Spiegel desselben Texels, auch wo W
                 // jenseits des Ufers abfällt: W − Tiefe ergibt wieder `hi`.
-                let level = if a.weight > 0.0 { a.level.max(a.sum[6] / w) } else { a.level };
+                let mut level = if a.weight > 0.0 { a.level.max(a.sum[6] / w) } else { a.level };
+                // Schneidet ein tieferer Nachbar das Ufer an, endet das Wasser dort.
+                if a.weight > 0.0 && a.shore > 0.0 && level > a.level {
+                    level = level.min(a.hi - 0.003).max(a.level);
+                }
                 let depth = if a.weight > 0.0 { level - a.hi } else { NO_CUT };
                 out.level[k] = [level, a.lo.min(a.hi)];
                 out.channel[k] = [depth, a.shore, a.sum[0] / w, a.sum[1] / w].map(half_bits);
@@ -199,11 +204,13 @@ impl Acc {
     fn add(&mut self, st: &Station, n: f32, closed: f32) {
         let b = bounds(st, n);
         self.hi = self.hi.min(st.level + b.hi);
-        self.lo = self.lo.max(st.level + b.lo);
+        // Wo schon ein See oder das Meer auf gleicher Höhe steht, gibt es kein Ufer.
+        let bank = smoothstep(0.02, 0.05, st.level - self.level);
+        self.lo = self.lo.max(st.level + b.lo - 6.0 * (1.0 - bank));
         if b.shore > 0.0 {
-            let size = smoothstep(0.12, 0.35, st.half[0] + st.half[1]) * st.open;
+            let size = smoothstep(0.12, 0.35, st.half[0] + st.half[1]);
             let past = (b.shore - section::levee_reach(st)).max(0.0);
-            self.lo = self.lo.max(closed - 0.01 - 1.5 * past * past - 4.0 * (1.0 - size));
+            self.lo = self.lo.max(closed - 0.01 - 1.5 * past * past - 4.0 * (1.0 - size * bank));
         }
         self.shore = self.shore.min(b.shore);
         let w = (-b.shore.max(-0.3) / 0.04).max(-60.0).exp() * st.discharge.sqrt();
@@ -212,7 +219,11 @@ impl Acc {
         let u = st.speed * lerp(0.22, 1.0, b.share.max(0.0).powf(2.0 / 3.0));
         let out = 0.14 * st.bend * u;
         let v = [st.tan[0] * u - st.tan[1] * out, st.tan[1] * u + st.tan[0] * out];
-        let foam = st.foam * lerp(0.55, 1.0, b.share);
+        // Weißwasser: Schießen (Froude), Schwellen unter schnellem Wasser und der
+        // Anprall am Prallhang.
+        let riffle = 0.85 * st.riffle * smoothstep(0.10, 0.36, st.speed) * smoothstep(0.10, 0.4, st.half[0] + st.half[1]);
+        let against = 0.5 * smoothstep(0.55, 0.95, b.side) * smoothstep(0.15, 0.4, st.speed);
+        let foam = (st.foam.max(riffle) * lerp(0.55, 1.0, b.share)).max(against);
         let level = st.level - section::level_drop(st, b.shore);
         for (s, v) in self.sum.iter_mut().zip([b.side, st.riffle, v[0], v[1], foam, 0.5 * (st.half[0] + st.half[1]), level]) {
             *s += w * v;

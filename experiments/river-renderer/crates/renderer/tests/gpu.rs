@@ -373,6 +373,25 @@ fn synthesis_stays_bound_to_the_sim() {
     }
 }
 
+/// Der gezeichnete Grund (`height`, samt `channel_carve`) hält die Grenzen der
+/// Gerinnefelder ein, und im Fluss steht Wasser darüber.
+#[test]
+fn carved_height_keeps_the_water_contract() {
+    let Some(mut t) = rig("bett", &["channel_res=256"]) else { return };
+    let camera = t.camera;
+    t.frame(&camera);
+    let h = read_f32(&t.gpu, &t.r.fields().get("height").unwrap().texture, 0, 1);
+    let w = read_f32(&t.gpu, &t.r.fields().get("water_level").unwrap().texture, 0, 2);
+    let mut wet = 0;
+    for (k, &h) in h.iter().enumerate() {
+        let (level, floor) = (w[2 * k], w[2 * k + 1]);
+        assert!(h >= floor - 1e-3, "Texel {k}: {h} unter {floor}");
+        // Im Wasser liegt die Untergrenze auf dem Bett, unter dem Spiegel.
+        wet += (floor > -50.0 && floor < level - 0.01 && h < level) as u32;
+    }
+    assert!(wet > 100, "{wet}");
+}
+
 fn read_f32(gpu: &Gpu, t: &wgpu::Texture, mip: u32, comps: u32) -> Vec<f32> {
     let size = (t.width() >> mip).max(1);
     let row = (size * comps * 4).next_multiple_of(256);

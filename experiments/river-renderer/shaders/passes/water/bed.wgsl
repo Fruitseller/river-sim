@@ -57,13 +57,13 @@ fn fs_main(in: FullscreenOut) -> @location(0) vec4<f32> {
         var kies = mix(vec3<f32>(0.27, 0.255, 0.23), vec3<f32>(0.47, 0.42, 0.33), smoothstep(0.25, 0.9, up_bar + (mid.g - 0.5) * 0.9));
         kies *= 1.0 + stones * mix(1.1, 0.5, up_bar);
         // Bäche: bemooste, dunkle Steine statt heller Bänke.
-        kies = mix(vec3<f32>(0.135, 0.13, 0.105) * (1.0 + stones), kies, smoothstep(0.05, 0.16, hw));
+        kies = mix(vec3<f32>(0.10, 0.105, 0.085) * (1.0 + stones), kies, smoothstep(0.05, 0.16, hw));
         // Unter Wasser: in Kolken Schlick und Algen, auf Riffeln sauberer Kies.
         let pool = smoothstep(0.03, 0.14, -above) * (1.0 - 0.7 * ch.riffle);
         kies = mix(kies, vec3<f32>(0.115, 0.115, 0.075) * (1.0 + 0.6 * stones), 0.75 * pool);
         // Frisch angerissene Erde am Prallhang.
         let cut = smoothstep(0.15, 0.6, ch.side) * smoothstep(0.93, 0.75, n.y) * step(0.0, ch.shore)
-            * (1.0 - smoothstep(0.10, 0.30, ch.shore));
+            * (1.0 - smoothstep(0.10, 0.30, ch.shore)) * (1.0 - smoothstep(0.15, 0.40, above));
         let soil = vec3<f32>(0.155, 0.118, 0.080) * (0.75 + 0.6 * mid.g + 0.3 * stones);
         albedo = mix(kies, soil, cut);
         weight = max(gravel, cut);

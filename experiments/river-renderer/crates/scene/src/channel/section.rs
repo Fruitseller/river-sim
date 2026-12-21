@@ -36,6 +36,8 @@ pub fn reach(st: &Station) -> f32 {
 pub fn bounds(st: &Station, n: f32) -> Bounds {
     let outer = if st.bend >= 0.0 { 1.0 } else { -1.0 };
     let b = st.bend.abs();
+    // Details brauchen Platz: an Bächen von wenigen Texeln entfallen sie.
+    let detail = smoothstep(0.08, 0.35, st.half[0] + st.half[1]);
     let x = n * outer;
     let (half_o, half_i) = if outer > 0.0 { (st.half[1], st.half[0]) } else { (st.half[0], st.half[1]) };
     let bar = if outer > 0.0 { st.bar[0] } else { st.bar[1] };
@@ -44,8 +46,8 @@ pub fn bounds(st: &Station, n: f32) -> Bounds {
     // Die Uferlinie schlängelt: Buchten am Prallhang, Zungen an der Bank.
     let wobble = |seed: u32| noise(st.s / 0.55, 0.5, seed) * 0.6 + noise(st.s / 0.19, 0.5, seed + 1) * 0.4;
     let (seed_o, seed_i) = if outer > 0.0 { (21, 31) } else { (31, 21) };
-    let edge_o = half_o * (1.0 + 0.10 * b + 0.13 * wobble(seed_o));
-    let edge_i = half_i * (1.0 - 0.30 * b + 0.20 * wobble(seed_i));
+    let edge_o = half_o * (1.0 + 0.10 * b + 0.13 * detail * wobble(seed_o));
+    let edge_i = half_i * (1.0 - 0.30 * b + 0.20 * detail * wobble(seed_i));
     let thalweg = 0.6 * b * edge_o;
     let width = edge_o + edge_i;
     let side = (x / (0.5 * width).max(1e-4)).clamp(-1.0, 1.0) * b;
@@ -63,7 +65,7 @@ pub fn bounds(st: &Station, n: f32) -> Bounds {
             // Gleithang: seichter Schelf, der flach ausläuft.
             lerp(1.0 - q * q, (1.0 - q).powf(2.1), b)
         };
-        let rough = lerp(0.10, 0.32, st.riffle) * streak * shape.min(1.0 - 0.5 * shape) * 2.0;
+        let rough = detail * lerp(0.10, 0.32, st.riffle) * streak * shape.min(1.0 - 0.5 * shape) * 2.0;
         share = shape;
         hi = -st.depth * (shape + rough).max(0.06 * smoothstep(0.0, 0.03, -shore));
     } else if x > 0.0 {
@@ -71,7 +73,7 @@ pub fn bounds(st: &Station, n: f32) -> Bounds {
         let ledge = bar_o * (1.0 - b);
         let y = (shore - ledge).max(0.0);
         // Abbrüche: die Wand springt längs vor und zurück.
-        let slump = 1.0 + 0.45 * noise(st.s / 0.12, 0.5, 51);
+        let slump = 1.0 + 0.45 * detail * noise(st.s / 0.12, 0.5, 51);
         hi = 0.06 * shore.min(ledge) + y * lerp(1.1, 3.6, b) * slump + lerp(3.0, 9.0, b) * y * y + 9.0 * y * y * y;
         share = 0.0;
     } else {
@@ -84,8 +86,8 @@ pub fn bounds(st: &Station, n: f32) -> Bounds {
         let chute = 0.055 * smoothstep(0.55, 0.95, b) * (-back * back).exp() * smoothstep(-0.2, 0.5, noise(st.s / 0.9, 0.5, 41));
         hi = 0.004 * smoothstep(0.0, 0.02, shore) + 0.075 * on + relief - chute
             + lerp(0.12, 0.45, 0.5 + 0.5 * noise(st.s / 0.8, 0.5, 61)) * y
-            + 1.0 * y * y
-            + 8.0 * y * y * y;
+            + 0.4 * y * y
+            + 5.0 * y * y * y;
         share = 0.0;
     }
     let lo = if shore <= 0.0 {
@@ -95,8 +97,7 @@ pub fn bounds(st: &Station, n: f32) -> Bounds {
         let fill = FREEBOARD * smoothstep(0.0, 0.02, shore) + 0.05 * shore.min(r) - 1.2 * (shore - r).max(0.0);
         fill.min(hi)
     };
-    // In See und Meer gibt es keine Ufer, nur die Rinne.
-    Bounds { hi, lo: lo - 6.0 * (1.0 - st.open), shore, side, share }
+    Bounds { hi, lo, shore, side, share }
 }
 
 /// Absenkung des Spiegel-Felds jenseits des Ufers: schneller als `lo` fällt.

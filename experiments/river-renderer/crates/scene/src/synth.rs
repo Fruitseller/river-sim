@@ -111,6 +111,17 @@ pub fn write(dir: &Path, n: usize) -> Result<(), SceneError> {
             put(name, dtype, shape.clone(), &zero)?;
         }
     }
+    // Derselbe Lauf als Mittellinie der Sim (Zellkoordinaten, Quelle → Mündung).
+    let nodes: Vec<f32> = (0..=90)
+        .flat_map(|k| {
+            let z = -20.0 + k as f32 * 0.75;
+            [(river_x(z) - origin[0]) / cell, (z - origin[1]) / cell]
+        })
+        .collect();
+    let discharge: Vec<f32> = (0..nodes.len() / 2).map(|k| 400.0 + 40.0 * k as f32).collect();
+    put("sim_meander_cell", "f32", vec![nodes.len() / 2, 2], bytemuck::cast_slice(&nodes))?;
+    put("sim_meander_discharge", "f32", vec![discharge.len()], bytemuck::cast_slice(&discharge))?;
+    put("sim_meander_strip_starts", "u32", vec![2], bytemuck::cast_slice(&[0u32, discharge.len() as u32]))?;
     put("ribbon_verts", "f32", vec![ribbon_verts.len() / 3, 3], bytemuck::cast_slice(&ribbon_verts))?;
     put("ribbon_colors", "f32", vec![ribbon_colors.len() / 4, 4], bytemuck::cast_slice(&ribbon_colors))?;
     put("ribbon_indices", "i32", vec![ribbon_indices.len()], bytemuck::cast_slice(&ribbon_indices))?;

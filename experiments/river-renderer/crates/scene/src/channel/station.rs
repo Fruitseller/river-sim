@@ -261,7 +261,7 @@ fn river(input: &Input, line: &Line, rivers: &[Vec<Station>]) -> Option<Vec<Stat
         let w = half[0][i] + half[1][i];
         // Eingeengt fließt derselbe Abfluss tiefer.
         let squeeze = (width[i] / w.max(1e-4)).sqrt();
-        let depth = (0.030 + 0.27 * width[i]).min(DEPTH_MAX) * squeeze * (1.0 - 0.6 * riffle) * (1.0 + 0.35 * b * (1.0 - riffle));
+        let depth = (0.020 + 0.29 * width[i]).min(DEPTH_MAX) * squeeze * (1.0 - 0.6 * riffle) * (1.0 + 0.35 * b * (1.0 - riffle));
         let speed = 0.36 * (depth / 0.19).powf(2.0 / 3.0) * (slope[i].max(0.004) / 0.06).sqrt() * squeeze;
         let froude = speed / (2.2 * depth.max(0.01)).sqrt();
         st.level = level[i];
@@ -274,7 +274,7 @@ fn river(input: &Input, line: &Line, rivers: &[Vec<Station>]) -> Option<Vec<Stat
         st.speed = speed.clamp(0.08, 0.95) * lerp(0.25, 1.0, open[i]);
         // Ein Bach schäumt erst, wo er stürzt.
         let creek = 1.0 - smoothstep(0.08, 0.3, width[i]);
-        st.foam = smoothstep(0.62, 1.7, froude) * open[i] * (1.0 - creek * (1.0 - smoothstep(0.7, 1.8, slope[i])) * 0.85);
+        st.foam = smoothstep(0.62, 1.7, froude) * open[i] * (1.0 - creek * (1.0 - smoothstep(0.5, 1.6, slope[i])) * 0.6);
         st.open = open[i];
         // Im fremden Wasser gräbt der Lauf keinen eigenen Kolk mehr.
         let inside = |p: &Option<Station>, d: f32| p.map_or(1.0, |p| smoothstep(0.3, 1.2, d / p.half[0].max(p.half[1])));
