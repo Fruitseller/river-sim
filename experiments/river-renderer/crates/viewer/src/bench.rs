@@ -89,12 +89,13 @@ pub fn measure(
     println!("Schalter: {}", renderer.switches.describe());
     let veg = renderer.vegetation_stats(gpu);
     println!(
-        "Vegetation: {} Pflanzen in der Welt, Bild {} Instanzen / {:.2} Mio. Dreiecke (LOD 0–3: {:?} / {:?})",
+        "Vegetation: {} Pflanzen in der Welt, Bild {} Instanzen / {:.2} Mio. Dreiecke (LOD 0–3: {:?} / {:?}), Büschel {}",
         veg.plants,
         veg.instances.iter().sum::<u64>(),
         veg.triangles.iter().sum::<u64>() as f64 * 1e-6,
         veg.instances,
-        veg.triangles
+        veg.triangles,
+        veg.tufts
     );
     if passes.is_empty() {
         println!("GPU-Zeitstempel nicht verfügbar: nur CPU-Bildzeit (Einreichen bis GPU fertig)");

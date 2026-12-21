@@ -5,7 +5,8 @@
 //!    Pflanzen der Welt in EINEN Puffer (`plants.rs`, ortsfest, ohne Kamera).
 //! 2. `prepare`, jedes Bild: Auswahl und LOD (`cull.wgsl`) in dicht gepackte
 //!    Instanzlisten je Mesh × Stufe; Kronenfeld `crown` (`crown.rs`).
-//! 3. `draw`: ein indirekter Aufruf je Mesh × Stufe.
+//!    Gras und Kraut um die Kamera (`meadow.rs`).
+//! 3. `draw`: ein indirekter Aufruf je Mesh × Stufe, einer für die Wiese.
 //! 4. `shade`: Vorschau der Baumschatten, bis `passes/light` `crown` liest.
 //!
 //! Meshes kommen nur aus `library.rs`.
@@ -13,6 +14,7 @@
 mod bind;
 mod crown;
 pub mod library;
+mod meadow;
 mod plants;
 
 use bind::{Slot, group};
@@ -24,10 +26,11 @@ use library::Library;
 
 pub const SWITCHES: &[Switch] = &[
     Switch { name: "vegetation", default: 1.0, doc: "Bäume, Büsche, Schilf zeichnen (samt Kronenfeld)" },
+    Switch { name: "veg_meadow", default: 1.0, doc: "Bodenbewuchs in der Nähe: Gras, Kraut, Blüten" },
     Switch { name: "veg_shade", default: 1.0, doc: "Vorschau: Baumschatten aus dem Kronenfeld (bis passes/light sie liefert)" },
     Switch { name: "veg_size", default: 1.0, doc: "Baumgröße, Faktor auf die Weltgröße" },
-    Switch { name: "veg_symbol", default: 2.0, doc: "Kartensymbol: größter Faktor ferner Bäume (1 = aus)" },
-    Switch { name: "veg_thin", default: 1.6, doc: "Ausdünnung mit dem Kartensymbol, Exponent (2 = Fläche bleibt)" },
+    Switch { name: "veg_symbol", default: 1.45, doc: "Kartensymbol: größter Faktor ferner Bäume (1 = aus)" },
+    Switch { name: "veg_thin", default: 1.0, doc: "Ausdünnung mit dem Kartensymbol, Exponent (2 = Fläche bleibt)" },
     Switch { name: "veg_lod", default: 1.0, doc: "LOD-Qualität: Faktor auf die Pixelhöhe der Stufen" },
     Switch { name: "veg_wind", default: 1.0, doc: "Wind" },
     Switch { name: "veg_ao", default: 0.75, doc: "Kronen-Eigenverschattung in der Albedo" },
@@ -41,6 +44,7 @@ pub struct VegetationPass {
     library: Library,
     plants: plants::Plants,
     crown: crown::Crown,
+    meadow: meadow::Meadow,
     counts_clear: wgpu::ComputePipeline,
     counts: wgpu::ComputePipeline,
     offsets: wgpu::ComputePipeline,
@@ -59,6 +63,7 @@ impl VegetationPass {
         let library = Library::new(device);
         let plants = plants::Plants::new(init, &library)?;
         let crown = crown::Crown::new(init, &plants, &library)?;
+        let meadow = meadow::Meadow::new(init)?;
         let storage = |label, size, extra| {
             device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some(label),
@@ -109,6 +114,7 @@ impl VegetationPass {
             library,
             plants,
             crown,
+            meadow,
             cull_group,
             args,
             pipeline,
@@ -126,6 +132,9 @@ impl VegetationPass {
         self.crown.record(encoder, ctx, &self.plants);
         if !ctx.switches.on("vegetation") {
             return;
+        }
+        if ctx.switches.on("veg_meadow") {
+            self.meadow.prepare(encoder, ctx);
         }
         let mut pass = ctx.compute(encoder, "vegetation/cull");
         pass.set_bind_group(3, &self.cull_group, &[]);
@@ -148,6 +157,9 @@ impl VegetationPass {
         pass.set_vertex_buffer(0, self.library.vertices.slice(..));
         pass.set_index_buffer(self.library.indices.slice(..), wgpu::IndexFormat::Uint32);
         pass.multi_draw_indexed_indirect(&self.args, 0, library::buckets() as u32);
+        if ctx.switches.on("veg_meadow") {
+            self.meadow.draw(pass);
+        }
     }
 
     /// Nach `light`: s. shade.wgsl.
@@ -170,7 +182,7 @@ impl VegetationPass {
     /// Zählt das letzte Bild aus den indirekten Argumenten.
     pub fn stats(&self, gpu: &crate::Gpu) -> Stats {
         let args = read_u32(gpu, &self.args);
-        let mut s = Stats { plants: read_u32(gpu, &self.plants.counter)[0], ..Default::default() };
+        let mut s = Stats { plants: read_u32(gpu, &self.plants.counter)[0], tufts: read_u32(gpu, &self.meadow.args)[1], ..Default::default() };
         for (b, a) in args.chunks_exact(5).enumerate() {
             let lod = b % flora::LODS;
             s.instances[lod] += a[1] as u64;
@@ -184,6 +196,8 @@ impl VegetationPass {
 #[derive(Debug, Default)]
 pub struct Stats {
     pub plants: u32,
+    /// Büschel des Bodenbewuchses (je 7 Dreiecke).
+    pub tufts: u32,
     pub instances: [u64; flora::LODS],
     pub triangles: [u64; flora::LODS],
 }

@@ -20,6 +20,7 @@ struct Hull {
     radius: f32,
     extinction: f32,
     profile: array<vec4<f32>, 2>,   // Radius je Höhenachtel, base → top
+    albedo: vec4<f32>,              // mittlere Laubfarbe
 }
 
 struct Template {

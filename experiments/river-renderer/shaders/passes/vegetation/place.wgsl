@@ -30,10 +30,10 @@ struct Candidate {
 // [0] Zahl der Pflanzen; [4..7] Dispatch der Auswahl; [8..12] Zeichnen des Kronenfelds.
 @group(3) @binding(7) var<storage, read_write> counter: array<atomic<u32>>;
 
-const TREE_CELL: f32 = 0.085;
+const TREE_CELL: f32 = 0.065;
 const UNDER_CELL: f32 = 0.055;
-// Reifer Baum (Mesh-Höhe 1) in Welteinheiten, also ~40 m.
-const TREE_SIZE: f32 = 0.42;
+// Reifer Baum (Mesh-Höhe 1) in Welteinheiten, also ~36 m.
+const TREE_SIZE: f32 = 0.36;
 
 const NONE: u32 = 0u;
 const OPEN: u32 = 1u;
@@ -73,7 +73,7 @@ fn pick_tree(conifer: f32, moist: f32, wet: f32, age: f32, stature: f32, u: f32,
             if (w < 0.70) { return SP_SPRUCE; }
             return SP_MOUNTAINPINE;
         }
-        if (moist < 0.42) {
+        if (moist < 0.38) {
             if (w < 0.62) { return SP_PINE; }
             return select(SP_SPRUCE, SP_LARCH, w > 0.84);
         }
@@ -83,7 +83,7 @@ fn pick_tree(conifer: f32, moist: f32, wet: f32, age: f32, stature: f32, u: f32,
         return SP_PINE;
     }
     if (age < 0.2) { return select(SP_BIRCH, SP_MAPLE, w > 0.7); }
-    if (moist < 0.42) {
+    if (moist < 0.38) {
         if (w < 0.44) { return SP_BIRCH; }
         if (w < 0.70) { return SP_MAPLE; }
         return select(SP_PINE, SP_BEECH, w > 0.80);
@@ -108,14 +108,16 @@ fn tint_of(xz: vec2<f32>, r: vec4<f32>, moist: f32, species: u32) -> u32 {
     var c = vec3<f32>(1.0 + warm, 1.0 + warm * 0.25, 1.0 - warm * 0.7) * value;
     // Vereinzelt früher Herbst bei Laubholz, gehäuft auf trockenem Grund.
     let broad = species == SP_BIRCH || species == SP_MAPLE || species == SP_BEECH;
-    if (broad && r.z < 0.035 + 0.05 * (1.0 - moist)) {
+    if (broad && r.z < 0.012 + 0.10 * smoothstep(0.6, 0.75, fbm(xz * 1.1, 139u))) {
         c *= vec3<f32>(1.75, 1.0, 0.55);
     }
     // Laub der Bibliothek ist sehr gelb: tiefer und grüner, je Art verschieden stark.
     switch (species) {
-        case SP_MAPLE: { c *= vec3<f32>(0.60, 0.92, 0.95); }
-        case SP_SHRUB: { c *= vec3<f32>(0.68, 0.92, 0.90); }
-        case SP_BIRCH: { c *= vec3<f32>(0.72, 0.96, 0.90); }
+        case SP_SPRUCE, SP_FIR: { c *= vec3<f32>(1.55, 1.40, 1.15); }
+        case SP_PINE, SP_MOUNTAINPINE, SP_ALDER: { c *= vec3<f32>(1.20, 1.25, 1.05); }
+        case SP_MAPLE: { c *= vec3<f32>(0.56, 0.84, 0.95); }
+        case SP_SHRUB: { c *= vec3<f32>(0.66, 0.84, 0.90); }
+        case SP_BIRCH: { c *= vec3<f32>(0.66, 0.86, 0.90); }
         case SP_BEECH: { c *= vec3<f32>(0.80, 1.00, 0.95); }
         default: {}
     }
@@ -171,7 +173,7 @@ fn cs_candidates(@builtin(global_invocation_id) id: vec3<u32>) {
 }
 
 // Abstand, ab dem sich zwei Kronen vertragen: leichte Überlappung schließt das Dach.
-const PACK: f32 = 0.74;
+const PACK: f32 = 0.55;
 
 @compute @workgroup_size(8, 8)
 fn cs_compete(@builtin(global_invocation_id) id: vec3<u32>) {
@@ -295,11 +297,15 @@ fn cs_under(@builtin(global_invocation_id) id: vec3<u32>) {
     var stage = min(1u + u32(q.y * 3.0), 3u);
     var scale = 0.34;
     let near_water = min(w.r, w.g) < 0.32 && w.a > 0.3;
-    if (near_water && u < 0.72 && s.a > 0.6) {
-        // Weidensaum: am Kies niedrig, mehrstämmig.
+    if ((near_water || g.r > 0.45) && s.a > 0.75) {
+        // Pioniere auf Kies und am Ufer: Weide, dazwischen Erle, Birke, Pappel.
+        let v = u * 0.6 + q.w * 0.4;
         species = SP_WILLOW;
-        stage = select(1u, 0u, q.y < 0.35);
-        scale = 0.36;
+        if (v > 0.52) { species = SP_ALDER; }
+        if (v > 0.68) { species = SP_BIRCH; }
+        if (v > 0.80) { species = SP_POPLAR; }
+        stage = select(1u, 0u, q.y < 0.55);
+        scale = 0.33;
     } else if (s.a < 0.68 && u < 0.62) {
         species = SP_MOUNTAINPINE;
         scale = 0.36;

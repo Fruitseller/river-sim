@@ -19,7 +19,7 @@ const MAX_PLANTS: u64 = 1 << 21;
 const PLANT_BYTES: u64 = 32;
 const CANDIDATE_BYTES: u64 = 32;
 /// Gegenstück `TREE_CELL`/`UNDER_CELL` in place.wgsl.
-const TREE_CELL: f32 = 0.085;
+const TREE_CELL: f32 = 0.065;
 const UNDER_CELL: f32 = 0.055;
 /// Runden der Kronen-Konkurrenz; nach ~8 ist nichts mehr offen.
 const COMPETE_ROUNDS: u32 = 14;

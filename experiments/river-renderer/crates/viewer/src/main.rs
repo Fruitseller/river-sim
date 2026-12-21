@@ -1,7 +1,7 @@
 //! `rr`: Kommandozeile des River Renderers (Issue #344).
 //!
 //! ```text
-//! rr shot    <export> --out bild.png [--size BxH] [--set name=wert]… [--accumulate N] [--timings]
+//! rr shot    <export> --out bild.png [--size BxH] [--set name=wert]… [--accumulate N] [--timings] [--orbit x,z,abstand,yaw,pitch]
 //! rr view    <export> [--set name=wert]…
 //! rr bench   <export> [--seconds N] [--size BxH] [--set name=wert]…
 //! rr path    <export> --out ordner [--frames N] [--size BxH]
@@ -95,6 +95,7 @@ impl Args {
 }
 
 const USAGE: &str = "rr shot    <export> --out bild.png [--size BxH] [--set name=wert]... [--accumulate N] [--timings]
+                              [--orbit x,z,abstand,yaw,pitch] (auch path, bench)
 rr view    <export> [--set name=wert]...
 rr bench   <export> [--seconds N] [--size BxH] [--set name=wert]...
 rr path    <export> --out ordner [--frames N] [--size BxH]
@@ -131,11 +132,27 @@ fn main() -> anyhow::Result<()> {
 fn offscreen_renderer(args: &Args) -> anyhow::Result<(Gpu, Renderer, Offscreen, Camera)> {
     let scene = args.scene()?;
     let size = args.size(scene.manifest.camera.viewport)?;
-    let camera = Camera::from_scene(&scene.manifest.camera);
+    let camera = orbit(args, &scene, Camera::from_scene(&scene.manifest.camera))?;
     let gpu = Gpu::headless()?;
     let renderer = Renderer::new(&gpu, scene, args.switches()?, &args.shader_dir(), Offscreen::FORMAT, size)?;
     let offscreen = Offscreen::new(&gpu.device, size);
     Ok((gpu, renderer, offscreen, camera))
+}
+
+/// `--orbit x,z,abstand,yaw,pitch`: eigene Kamera um einen Geländepunkt, Winkel
+/// (rad) wie `camera.orbit` im Manifest; sonst die Export-Kamera.
+fn orbit(args: &Args, scene: &scene::Scene, camera: Camera) -> anyhow::Result<Camera> {
+    let Some(text) = args.opt("orbit") else { return Ok(camera) };
+    let v: Vec<f32> = text.split(',').map(str::parse).collect::<Result<_, _>>().context("--orbit x,z,abstand,yaw,pitch")?;
+    let [x, z, dist, yaw, pitch] = v[..] else { bail!("--orbit {text}: erwartet x,z,abstand,yaw,pitch") };
+    let w = &scene.manifest.world;
+    let cell = |p: f32, o: f32| (((p - o) / w.cell).round().max(0.0) as usize).min(w.n - 1);
+    let k = cell(z, w.grid_origin[1]) * w.n + cell(x, w.grid_origin[0]);
+    let y = scene.buffer("heights")?.f32s()?[k].max(w.sea_level) * w.height_scale;
+    let rot = glam::Mat4::from_rotation_y(yaw) * glam::Mat4::from_rotation_x(-pitch);
+    let world_from_camera =
+        glam::Mat4::from_translation(glam::Vec3::new(x, y, z)) * rot * glam::Mat4::from_translation(glam::Vec3::Z * dist);
+    Ok(Camera { world_from_camera, ..camera })
 }
 
 fn save_png(path: &Path, size: [u32; 2], rgba: Vec<u8>) -> anyhow::Result<()> {

@@ -54,6 +54,8 @@ struct Hull {
     radius: f32,
     extinction: f32,
     profile: [f32; 8],
+    /// Mittlere Laubfarbe (linear), für ferne Bäume.
+    albedo: [f32; 4],
 }
 
 /// Fester Teil eines indirekten Zeichenaufrufs, Gegenstück `Template`.
@@ -134,9 +136,10 @@ fn entries() -> Vec<Entry> {
         let c = t.crown;
         // Totholz hat keine Krone; eine dünne Hülle hält es im Kronenfeld.
         let extinction = c.extinction.max(0.3);
+        let [r, g, b] = t.albedo;
         Entry {
             lods: t.lods,
-            hull: Hull { base: c.base, top: c.top, radius: c.radius, extinction, profile: c.profile },
+            hull: Hull { base: c.base, top: c.top, radius: c.radius, extinction, profile: c.profile, albedo: [r, g, b, 0.0] },
         }
     });
     trees.chain((0..REEDS).map(|v| reed(v as u32))).collect()
@@ -269,7 +272,7 @@ fn reed(variant: u32) -> Entry {
     });
     Entry {
         lods: lods.into(),
-        hull: Hull { base: 0.0, top: 0.95, radius: 0.55, extinction: 1.5, profile: [0.45, 0.45, 0.5, 0.5, 0.5, 0.5, 0.55, 0.5] },
+        hull: Hull { base: 0.0, top: 0.95, radius: 0.55, extinction: 1.5, profile: [0.45, 0.45, 0.5, 0.5, 0.5, 0.5, 0.55, 0.5], albedo: [0.15, 0.16, 0.05, 0.0] },
     }
 }
 

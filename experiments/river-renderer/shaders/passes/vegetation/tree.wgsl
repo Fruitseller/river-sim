@@ -62,15 +62,31 @@ fn vs_main(in: VsIn, @builtin(instance_index) instance: u32) -> VsOut {
         world += now * size;
         sway = (now - wind_offset(p.pos, in.pos_wind.w, phase, frame.time.x - frame.time.y)) * size;
     }
-    let m = octa_decode(in.normal_ao_leaf.xy);
+    var m = octa_decode(in.normal_ao_leaf.xy);
+    var albedo = in.color.rgb * in.color.rgb;
+    var ao = in.normal_ao_leaf.z;
+    if (leaf) {
+        // Volumen statt Blattflitter: die Blattnormale neigt sich zur Hüllnormale
+        // der Krone, je kleiner der Baum im Bild, desto stärker.
+        let h = hulls[plant_mesh(p)];
+        let center = vec3<f32>(0.0, mix(h.base, h.top, 0.42), 0.0);
+        let radii = vec3<f32>(h.radius, 0.55 * (h.top - h.base), h.radius) + 0.02;
+        let volume = normalize((in.anchor_phase.xyz - center) / (radii * radii) + vec3<f32>(0.0, 0.35, 0.0));
+        let px = size * h.top * frame.proj[1][1] * frame.viewport.y * 0.5 / dist;
+        m = normalize(mix(volume, m, mix(0.28, 0.65, smoothstep(30.0, 200.0, px))));
+        // Ebenso die Farbe: fern zählt der Baum, nicht das Blatt. Hell oben, dunkel unten.
+        let far = 1.0 - smoothstep(18.0, 90.0, px);
+        albedo = mix(albedo, h.albedo.rgb, far * 0.75);
+        let up = clamp((in.anchor_phase.y - h.base) / max(h.top - h.base, 1e-3), 0.0, 1.0);
+        ao = mix(ao, 0.30 + 0.70 * up, far * 0.75);
+    }
     o.normal = vec3<f32>(m.x * cs.x + m.z * cs.y, m.y, m.z * cs.x - m.x * cs.y);
     o.world = world;
     o.pos = frame.view_proj * vec4<f32>(world, 1.0);
     let tint = unpack4x8unorm(p.tint).rgb * 2.0;
     // Himmelslicht der eigenen Krone steckt in der Albedo, bis das Licht einen
     // eigenen Kanal dafür hat.
-    let ao = mix(1.0, in.normal_ao_leaf.z, sw(SW_VEG_AO));
-    o.color = in.color.rgb * in.color.rgb * select(vec3<f32>(1.0), tint, leaf) * ao;
+    o.color = albedo * select(vec3<f32>(1.0), tint, leaf) * mix(1.0, ao, sw(SW_VEG_AO));
     o.sway = sway;
     o.id = index | select(0u, 1u << 24u, leaf);
     return o;

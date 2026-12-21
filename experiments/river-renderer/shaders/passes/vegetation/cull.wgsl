@@ -12,7 +12,7 @@
 @group(3) @binding(6) var<storage, read_write> args: array<DrawArgs>;
 
 // Untere Pixelhöhe der Stufen 0…2 (bezogen auf Mesh-Höhe 1 mal Skala).
-const LOD_PX: vec3<f32> = vec3<f32>(110.0, 42.0, 9.0);
+const LOD_PX: vec3<f32> = vec3<f32>(100.0, 34.0, 8.0);
 // Breite der Übergangszone als Verhältnis.
 const FADE: f32 = 1.35;
 
