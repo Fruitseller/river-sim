@@ -9,8 +9,9 @@ game/assets/materials/MANIFEST.md. Ergebnis (Ebenen senkrecht gestapelt, je
 SIZE×SIZE, von Godot als Texture2DArray importiert):
 
   scan_albedo.png  RGB Albedo (sRGB), mittlere lineare Helligkeit je Ebene auf
-                   SCAN_ALBEDO_MEAN normiert und um DESATURATE entsättigt (den Ton
-                   setzt der Shader); A Höhe, je Ebene auf 0 … 1 gestreckt.
+                   SCAN_ALBEDO_MEAN normiert und um DESATURATE (oder den Wert
+                   der Ebene) entsättigt (den Ton setzt der Shader); A Höhe, je
+                   Ebene auf 0 … 1 gestreckt.
   scan_normal.png  RG Normale (OpenGL), B Rauheit, A 255.
 
 Normiert wird, damit der Shader Albedo / SCAN_ALBEDO_MEAN als Detail um 1 lesen und
@@ -34,11 +35,12 @@ SHADER = Path(__file__).resolve().parents[2] / "game/shaders/scan_material.gdsha
 SIZE = 1024
 DESATURATE = 0.5
 
-# Ebene → (Quellordner, Dateimuster für Albedo, Normal-GL, Rauheit, Höhe).
+# Ebene → (Quellordner, Dateimuster für Albedo, Normal-GL, Rauheit, Höhe[,
+# Entsättigung, Standard DESATURATE]).
 # Index der Ebene == Listenplatz, geprüft gegen SCAN_<NAME> im Shader.
-def _ph(n):
-    return {"albedo": [f"{n}_diff_1k.png"], "normal": [f"{n}_nor_gl_1k.png"],
-            "rough": [f"{n}_rough_1k.png"], "height": [f"{n}_disp_1k.png"]}
+def _ph(n, res="1k"):
+    return {"albedo": [f"{n}_diff_{res}.png"], "normal": [f"{n}_nor_gl_{res}.png"],
+            "rough": [f"{n}_rough_{res}.png"], "height": [f"{n}_disp_{res}.png"]}
 
 
 def _acg(n):
@@ -52,6 +54,12 @@ LAYERS = [
     ("scree", "ambientcg_Rocks006", _acg("Rocks006")),
     ("gravel", "polyhaven_ganges_river_pebbles", _ph("ganges_river_pebbles")),
     ("sand", "polyhaven_aerial_beach_02", _ph("aerial_beach_02")),
+    # #341: Luftbild-Sätze für Fels unterhalb der Waldgrenze, Grashang und
+    # Wiese, aus 2K-Quellen (mehr Korn je Ebene) und NICHT entsättigt: ihre
+    # Farbe trägt die Wiese mit, der Shader tönt nur nach.
+    ("mossy_rock", "polyhaven_aerial_rocks_02", _ph("aerial_rocks_02", "2k"), 0.0),
+    ("hillside", "polyhaven_aerial_rocks_04", _ph("aerial_rocks_04", "2k"), 0.0),
+    ("meadow", "polyhaven_aerial_grass_rock", _ph("aerial_grass_rock", "2k"), 0.0),
 ]
 
 
@@ -67,7 +75,7 @@ def shader_contract(path: Path = SHADER) -> float:
         consts.setdefault(key, value)
     if "SCAN_ALBEDO_MEAN" not in consts:
         raise SystemExit(f"{path}: SCAN_ALBEDO_MEAN fehlt")
-    for index, (name, _, _) in enumerate(LAYERS):
+    for index, (name, *_) in enumerate(LAYERS):
         key = f"SCAN_{name.upper()}"
         if key not in consts:
             raise SystemExit(f"{path}: {key} fehlt (Ebene {index} in LAYERS)")
@@ -107,7 +115,8 @@ def load(path: Path, mode: str) -> np.ndarray:
 def pack(src: Path, dst: Path):
     albedo_mean = shader_contract()
     albedo_rows, normal_rows, used = [], [], []
-    for name, folder, pats in LAYERS:
+    for name, folder, pats, *rest in LAYERS:
+        desaturate = rest[0] if rest else DESATURATE
         d = src / folder
         f_alb = find(d, pats["albedo"])
         f_nor = find(d, pats["normal"])
@@ -116,7 +125,7 @@ def pack(src: Path, dst: Path):
         used += [f_alb, f_nor, f_rgh, f_hgt]
         lin = srgb_to_lin(load(f_alb, "RGB"))
         lum = lin @ np.array([0.2126, 0.7152, 0.0722])
-        lin = lin + (lum[..., None] - lin) * DESATURATE
+        lin = lin + (lum[..., None] - lin) * desaturate
         lin *= albedo_mean / max(lum.mean(), 1e-4)
         hgt = load(f_hgt, "L")
         lo, hi = np.percentile(hgt, [1, 99])
