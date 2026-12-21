@@ -113,16 +113,15 @@ var params := {
 	# Wölbung (Welteinheiten), ab der ein Grat zählt und bei der er voll
 	# zählt. Deckel der ganzen Felsform (Welteinheiten, `tests/amplify.gd`
 	# prüft die Schranke samt ihm). Rinne/Rippe der Ausgabe: Krümmung für
-	# den vollen Wert, Ring in feinen Texeln. Fenster des Mittels der Felsform
-	# als Vielfaches von `mean_window` (ihre Pfeiler sind breiter als die
-	# Rinnen der Erosion; streng bleibt streng).
+	# den vollen Wert, Ring in feinen Texeln. Ihr Zellmittel nimmt dasselbe
+	# Fenster wie die Erosion (`mean_window`, mean_solve.glsl).
 	"crag_gain": 1.0, "crag_reach": 0.6, "crag_slope_cap": 2.6,
 	"crag_wall_lo": 0.45, "crag_wall_hi": 1.1,
 	"crag_wave": 2.2, "crag_joint_mix": 0.5, "crag_joint_width": 0.22, "crag_minor_mix": 0.2,
 	"crag_lic_steps": 32, "crag_lic_step": 0.75,
-	"crag_mid": 0.32, "crag_contrast": 16.0, "crag_cone": 0.25, "crag_tower_h": 0.7,
+	"crag_mid": 0.32, "crag_contrast": 16.0, "crag_cone": 0.6, "crag_tower_h": 0.7,
 	"crag_tower_cell": 0.6, "crag_crest_lo": 0.015, "crag_crest_hi": 0.07,
-	"crag_bound": 1.6, "crag_cavity": 0.15, "crag_ring": 3, "crag_window": 2.0,
+	"crag_bound": 1.6, "crag_cavity": 0.15, "crag_ring": 3,
 	# Bänder und Blöcke der Felsform: Stufe (Anteil der Pakethöhe, gegen das
 	# Gefälle) und waagrechter Rückversatz der Pfeilerblöcke (Welteinheiten).
 	"crag_bench": 0.95, "crag_block": 0.25,
@@ -444,7 +443,7 @@ func _plan() -> Array:
 		[s2, s2, n, hscale,
 			p["crag_reach"], p["crag_slope_cap"], p["crag_wall_lo"], p["crag_wall_hi"],
 			p["crag_mid"], p["crag_contrast"], p["crag_cone"], p["crag_tower_h"],
-			p["crag_tower_cell"], p["crag_crest_lo"], p["crag_crest_hi"], 1.0,
+			p["crag_tower_cell"], p["crag_crest_lo"], p["crag_crest_hi"], p["crag_bound"],
 			cw, p["crag_gain"], p["crag_bench"], p["crag_block"]]))
 	plan.append(_pass("ingest", "ingest", s1,
 		[_tex(0, _sim_height, _nearest), _img(1, _height[0][0]), _img(2, _flux[0][0]),
@@ -470,8 +469,7 @@ func _plan() -> Array:
 			_tex(3, _flux[1][last], _nearest), _tex(4, _crag_form, _nearest)],
 		[n, FACTOR, hscale, 0] + _rock() + _geo()))
 	plan.append(_pass("mean_solve", "mean_solve", n,
-		[_tex(0, _mean, _linear), _img(1, _correction)],
-		[n, p["mean_window"], p["mean_window"] * p["crag_window"], 0]))
+		[_tex(0, _mean, _nearest), _img(1, _correction)], [n, p["mean_window"], 0, 0]))
 	plan.append(_pass("bind", "bind_" + tag, s2,
 		[_tex(0, fin, _nearest), _tex(1, _sim_height, _linear), _tex(2, _sim_filled, _linear),
 			_tex(3, _mask, _linear), _tex(4, _correction, _linear), _img(5, _offset),

@@ -39,7 +39,7 @@ layout(push_constant, std430) uniform Params {
 	              // z Wand ab Gefälle, w Wand voll ab Gefälle
 	vec4 shape;   // x Mitte der Schwäche, y Kontrast, z Kegelhöhe, w Höhe der Felsköpfe
 	vec4 tower;   // x Abstand der Felsköpfe (Welteinheiten), y Wölbung, ab der ein Grat zählt,
-	              // z bei der er voll zählt, w Stärke (0 = aus)
+	              // z bei der er voll zählt, w Deckel der Form (Welteinheiten)
 	vec4 world;   // x Sim-Zellweite (Welteinheiten), y Stärke (0 = aus, dann überall null),
 	              // z Stufe der Bänder (Anteil der Pakethöhe), w Rückversatz der Blöcke (Welteinheiten)
 } pc;
@@ -105,15 +105,22 @@ void main() {
 	float core = smoothstep(0.5, 1.8, c);              // Kern der Rinne (V)
 	float wall = smoothstep(pc.form.z, pc.form.w, s);
 	float crest = smoothstep(pc.tower.y, pc.tower.z, dir.z);
-	float recess = pc.form.x * mix(0.65, 1.3, hard) * (gully * 0.6 + core * 0.55);
+	// Nullmittelnd um den gemessenen Wandmittelwert des Profils (0,33,
+	// tests/_crag_probe-Messung auf Seed 1337 bei Mitte 0,32 / Kontrast 16):
+	// Pfeiler stehen vor, Rinnen greifen ein. Rein zurückweichend hatte die
+	// Form ein Mittel, das das Fenster in mean_solve.glsl über die Ränder der
+	// Schutzmaske verschmierte (Mittel über freiem Land, tests/amplify.gd).
+	const float PROFILE_MEAN = 0.33;
+	float recess = pc.form.x * mix(0.65, 1.3, hard) * (gully * 0.6 + core * 0.55 - PROFILE_MEAN);
 	float couloir = -recess * min(s, pc.form.y) * wall * (1.0 - 0.8 * crest);
 
 	// Bänder: im Paket gegen das Gefälle gezogen, über das oberste Viertel
 	// stetig zur nächsten Stufe. Weiche Pakete (etwa jedes dritte) werden
 	// zum Absatz, auf dem Schnee und Bewuchs liegen bleiben (Gefälle dort
 	// das Gefälle der Wand mal 1 − Stufe), harte bleiben fast glatte Wand.
-	float saw = mf < 1.0 - RISE ? mf - 0.5
-	          : mix(0.5 - RISE, -0.5, smoothstep(0.0, 1.0, (mf - 1.0 + RISE) / RISE));
+	// + RISE/2: über ein Paket genau nullmittelnd.
+	float saw = (mf < 1.0 - RISE ? mf - 0.5
+	          : mix(0.5 - RISE, -0.5, smoothstep(0.0, 1.0, (mf - 1.0 + RISE) / RISE))) + RISE * 0.5;
 	float soft = mix(1.0 - geo_hash(vec2(mi, 41.0)), 1.0 - geo_hash(vec2(mi + 1.0, 41.0)), t);
 	float band = -saw * GEO_MEMBER * pc.world.z * mix(0.12, 1.0, smoothstep(0.35, 0.6, soft)) * wall;
 	// Blöcke: je Paket eigenes Kluftnetz, waagrecht versetzt.
@@ -123,21 +130,34 @@ void main() {
 	// Schuttkegel: unter einer Wand (Stromlinie hinauf steil), wo das
 	// Gelände selbst keine Wand mehr ist.
 	float foot = lic.g * lic.g * (1.0 - wall) * smoothstep(0.08, 0.35, s);
+	// Nullmittelnd je Wandfuß: Kegel unter den Rinnen, flache Mulden unter
+	// den Pfeilern (0,29 = Mittel von `fan` über die gemessene Verteilung von
+	// `c`, Mitte −0,06, Streuung 0,98). Rein aufgeschüttet lag der Fuß im
+	// Mittel höher, und das Fenster in mean_solve.glsl trug das über die
+	// Ränder der Schutzmaske ins freie Land (tests/amplify.gd).
 	float fan = smoothstep(-0.2, 1.2, c);
-	float cone = pc.shape.z * foot * (0.35 + 0.65 * fan);
+	float cone = pc.shape.z * foot * (fan - 0.29);
 
 	// Felsköpfe auf Graten und Rücken, je steiler die Flanken, desto höher.
 	float tower = 0.0;
-	if (pc.tower.w > 0.0 && crest > 0.0) {
+	if (pc.shape.w > 0.0 && crest > 0.0) {
 		float r = 2.0 / n;
 		float steep = max(max(length(textureLod(dir_tex, uv + vec2(r, 0.0), 0.0).xy),
 		                      length(textureLod(dir_tex, uv - vec2(r, 0.0), 0.0).xy)),
 		                  max(length(textureLod(dir_tex, uv + vec2(0.0, r), 0.0).xy),
 		                      length(textureLod(dir_tex, uv - vec2(0.0, r), 0.0).xy)));
 		float alpine = smoothstep(0.35, 1.8, steep);
-		tower = pc.shape.w * pc.tower.w * crest * alpine * mix(0.7, 1.2, hard)
-		      * towers(xz, pc.tower.x);
+		// Um das Flächenmittel der Kegel (0,22, Monte-Carlo über die
+		// Verteilung oben) gesenkt: Zacken stehen auf, dazwischen Scharten,
+		// der Grat bleibt im Mittel, wo die Sim ihn hat.
+		tower = pc.shape.w * crest * alpine * mix(0.7, 1.2, hard)
+		      * (towers(xz, pc.tower.x) - 0.22);
 	}
 	float scree = clamp(foot * (0.3 + 0.7 * fan), 0.0, 1.0);
-	imageStore(dst_form, p, vec4(couloir + band + blocks + cone + tower, scree, 0.0, 0.0) * pc.world.y);
+	// Weich gedeckelt VOR dem Zellmittel: so zieht bind.glsl genau das Mittel
+	// dessen ab, was es einsetzt. Ein harter Deckel erst dort schnitt tiefe
+	// Rinnen ab und hob das Mittel über freiem Land (tests/amplify.gd).
+	float f = couloir + band + blocks + cone + tower;
+	f = pc.tower.w * tanh(f / pc.tower.w);
+	imageStore(dst_form, p, vec4(f, scree, 0.0, 0.0) * pc.world.y);
 }

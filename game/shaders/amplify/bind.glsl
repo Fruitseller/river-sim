@@ -9,7 +9,8 @@
 //
 // Die Felsform (crag_form.glsl, #341: Rinnen, Pfeiler, Schuttkegel,
 // Felsköpfe) kommt NACH der weichen Schranke dazu, ohne ihr Zellmittel
-// (eigener Kanal des Korrekturfelds) und hart gedeckelt bei `crag.y`: sie
+// (eigener Kanal des Korrekturfelds). crag_form.glsl deckelt sie schon vor
+// dem Mittel weich bei `crag.y`, hier steht der Deckel nur als Sicherung: sie
 // ist an Wänden ein waagrechter Versatz, als Höhe also um das Gefälle größer
 // als die Schranke des sanften Geländes. Linear addiert bleibt ihr Mittel
 // exakt erhalten; durch die weiche Schranke gezogen, drückte tanh die Pfeiler
@@ -33,7 +34,7 @@ layout(push_constant, std430) uniform Params {
 	vec4 rock;    // Stellwerte der Felsform (common.glsl, rock_detail)
 	vec4 geo;     // Gesteinsform (common.glsl, rock_geo_form)
 	vec4 world;   // x Sim-Zellweite in Welteinheiten, y Abtrag an Wänden
-	vec4 crag;    // x Stärke der Felsform (0 = aus), y Deckel (Welteinheiten)
+	vec4 crag;    // x frei (die Stärke trägt crag_form.glsl), y Deckel (Welteinheiten)
 } pc;
 
 void main() {
@@ -60,7 +61,7 @@ void main() {
 	// Schranke drückte die Rinnen darauf platt, die Felswände blieben glatt.
 	vec2 corr = textureLod(cell_mean, uv, 0.0).rg;
 	off = shaped(off - corr.r, texelFetch(src_flux, p, 0).a, pc.bound, pc.steep);
-	float crag = clamp((texelFetch(src_crag, p, 0).r - corr.g) * pc.crag.x, -pc.crag.y, pc.crag.y);
+	float crag = clamp(texelFetch(src_crag, p, 0).r - corr.g, -pc.crag.y, pc.crag.y);
 	off += crag;
 	// Nicht jeder Hang gleich zerfurcht: ein grobes Rauschen aus der Position
 	// (Wellenlänge `steep.w` Zellen) lässt die Form gebietsweise bis auf
