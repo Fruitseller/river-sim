@@ -1,7 +1,7 @@
 // Gelände: Instanz = Blatt der Zerlegung (renderer/src/passes/terrain/lod.rs).
 //
 // Fels steht im RAUM: der Vertex rückt entlang der Falllinie waagrecht nach
-// außen (`rock_form`). Entlang der Falllinie steigt die geglättete Fläche
+// außen (`rock_form`), auf Graten nach oben. Entlang der Falllinie steigt die geglättete Fläche
 // monoton, das Profil kann also überhängen, aber sich nicht selbst schneiden.
 // Das Fragment rechnet die Normale der verschobenen Fläche aus der Ableitung
 // derselben Funktion und geht für die Feinform ein Stück in die Schale hinein.
@@ -40,15 +40,12 @@ fn vs_main(@location(0) ab: vec2<f32>, @location(1) v0: vec2<f32>, @location(2) 
     o.world = base;
     o.base = base;
     o.leaf = leaf;
-    let grad = smooth_grad(xz);
-    let slope = length(grad);
-    if (slope > 0.5 && sw_on(SW_SURFACE_ROCK)) {
+    let lie = lie_at(xz);
+    if (lie.rocky > 0.5 && sw_on(SW_SURFACE_ROCK)) {
         let site = rock_site(xz);
-        let amount = rock_amount(xz, base.y, slope, site) * wall_amount(slope);
+        let amount = rock_amount(xz, base.y, lie.rocky, site) * wall_amount(lie.rocky);
         if (amount > 0.0) {
-            let form = rock_form(base, site, spacing);
-            let out_dir = -grad / slope;
-            o.world += vec3<f32>(out_dir.x, 0.0, out_dir.y) * (form.d * amount);
+            o.world += lie.out_dir * (rock_form(base, site, spacing).d * amount);
         }
     }
     o.pos = frame.view_proj * vec4<f32>(o.world, 1.0);
@@ -88,8 +85,7 @@ fn fs_main(in: VsOut) -> GBufferOut {
     // schmal: feiner lesen als seine lange Kante.
     let footprint = max(length(base_dx), length(base_dy));
     let n0 = surface_normal_lod(xz, surface_lod(footprint) - 0.8);
-    let grad = smooth_grad(xz);
-    let slope = length(grad);
+    let lie = lie_at(xz);
 
     var g: GroundPoint;
     g.world = in.world;
@@ -98,25 +94,24 @@ fn fs_main(in: VsOut) -> GBufferOut {
     g.px = px;
     g.dx = dpdx(in.world);
     g.dy = dpdy(in.world);
-    g.slope = slope;
+    g.slope = lie.slope;
     g.n = n0;
     g.rock = 0.0;
     g.form = RockForm(0.0, vec3<f32>(0.0), 0.5, 0.5, 0.5, 0.0, 0.5);
     g.fine = 0.0;
     g.site = rock_site(xz);
 
-    if (slope > 0.3) {
-        g.rock = rock_amount(xz, in.base.y, slope, g.site);
+    if (lie.rocky > 0.3) {
+        g.rock = rock_amount(xz, in.base.y, lie.rocky, g.site);
     }
     if (g.rock > 0.0 && sw_on(SW_SURFACE_ROCK)) {
         let soft = 1.5 * px;
-        let amount = g.rock * wall_amount(slope);
+        let amount = g.rock * wall_amount(lie.rocky);
         g.form = rock_form(in.base, g.site, soft);
-        let out_dir = vec3<f32>(-grad.x, 0.0, -grad.y) / max(slope, 1e-3);
         // Fläche F(p) = p + o·d(p): Normalen gehen mit der inversen
         // Transponierten der Ableitung über.
         let dg = g.form.g * amount;
-        g.n = normalize(n0 * max(1.0 + dot(dg, out_dir), 0.2) - dg * dot(out_dir, n0));
+        g.n = normalize(n0 * max(1.0 + dot(dg, lie.out_dir), 0.2) - dg * dot(lie.out_dir, n0));
         if (sw_on(SW_SURFACE_SHELL) && px < 0.02) {
             let p = in.world + shell_march(in.world, g.n, soft) * g.rock;
             let f = rock_fine(p, soft);

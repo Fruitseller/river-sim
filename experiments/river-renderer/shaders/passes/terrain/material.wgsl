@@ -99,7 +99,7 @@ fn scan_hex(layer: i32, uv: vec2<f32>, dx: vec2<f32>, dy: vec2<f32>, spin: f32) 
     return o;
 }
 
-// Draufsicht, Kachel `tile` Welteinheiten.
+// Nur Draufsicht (ebene Böden: Kies, Sand). Kachel `tile` Welteinheiten.
 fn scan_top(layer: i32, g: GroundPoint, tile: f32, spin: f32) -> Layer {
     let s = 1.0 / tile;
     let t = scan_hex(layer, g.at.xz * s, g.dx.xz * s, g.dy.xz * s, spin);
@@ -107,7 +107,7 @@ fn scan_top(layer: i32, g: GroundPoint, tile: f32, spin: f32) -> Layer {
     return Layer(t.albedo.rgb, vec3<f32>(t.normal.x, 0.0, -t.normal.y), t.normal.z, t.albedo.a);
 }
 
-// An Wänden zwei Projektionen (Quilez, „Biplanar Mapping"), aufrecht.
+// Hänge und Wände: zwei Projektionen (Quilez, „Biplanar Mapping"), aufrecht.
 fn scan_wall(layer: i32, g: GroundPoint, tile: f32, spin: f32) -> Layer {
     let s = 1.0 / tile;
     let w3 = pow(abs(g.n), vec3<f32>(5.0));
@@ -173,9 +173,9 @@ fn meadow(g: GroundPoint, maps: vec4<f32>, surf: vec4<f32>, cov: vec4<f32>) -> L
     let hollow = clamp((0.5 - maps.b) * 1.2, -0.5, 0.5);
     let wet = clamp(0.30 * smoothstep(0.2, 1.1, rain) + 0.45 * maps.r + hollow + 0.25 * cov.a + 0.8 * (broad - 0.5) + 0.45 * (patchy - 0.5), 0.0, 1.0);
     let alpine = smoothstep(0.32, 0.55, g.base.y / frame.world.x);
-    let dry = vec3<f32>(0.172, 0.150, 0.066);
-    let mid = vec3<f32>(0.112, 0.124, 0.042);
-    let lush = vec3<f32>(0.058, 0.090, 0.028);
+    let dry = vec3<f32>(0.152, 0.142, 0.062);
+    let mid = vec3<f32>(0.090, 0.118, 0.037);
+    let lush = vec3<f32>(0.046, 0.084, 0.024);
     var c = mix(mix(dry, mid, smoothstep(0.05, 0.45, wet)), lush, smoothstep(0.45, 0.95, wet));
     c = mix(c, vec3<f32>(0.135, 0.122, 0.055), 0.55 * alpine);
     // Kahle Stellen, wo der Bewuchs der Sim dünn ist und das Gelände steil.
@@ -183,8 +183,8 @@ fn meadow(g: GroundPoint, maps: vec4<f32>, surf: vec4<f32>, cov: vec4<f32>) -> L
     c = mix(c, vec3<f32>(0.190, 0.150, 0.095), 0.7 * bare);
     var l = Layer(c, vec3<f32>(0.0), 0.92, 0.45 + 0.2 * (patchy - 0.5));
     if (sw_on(SW_SURFACE_MICRO)) {
-        let a = scan_top(SCAN_MEADOW, g, 0.40, 6.28);
-        let b = scan_top(SCAN_HILLSIDE, g, 1.3, 6.28);
+        let a = scan_wall(SCAN_MEADOW, g, 0.40, 6.28);
+        let b = scan_wall(SCAN_HILLSIDE, g, 1.3, 6.28);
         l.albedo *= tame(a.albedo, 0.25, 0.70) * tame(b.albedo, 0.25, 0.50 * smoothstep(0.15, 0.8, g.slope) + 0.12);
         l.bump = a.bump * 0.45 + b.bump * 0.5 * smoothstep(0.1, 0.7, g.slope);
         l.height = clamp(0.55 * a.height + 0.45 * b.height, 0.0, 1.0);
@@ -198,7 +198,7 @@ fn meadow(g: GroundPoint, maps: vec4<f32>, surf: vec4<f32>, cov: vec4<f32>) -> L
             }
             let q = xz + (vec2<f32>(vnoise(xz / size * 1.7), vnoise(xz / size * 1.7 + 9.1)) - 0.5) * size * 0.9;
             let t = tussocks(ROT2 * q / size + f32(k) * 5.3, 400 + k);
-            let cover_ = fade * smoothstep(0.25, 0.65, patchy + 0.25 * (veg - 0.5));
+            let cover_ = fade * smoothstep(1.3, 0.8, g.slope) * smoothstep(0.25, 0.65, patchy + 0.25 * (veg - 0.5));
             let tone = mix(vec3<f32>(0.78, 0.86, 0.70), vec3<f32>(1.32, 1.20, 1.02), t.w);
             l.albedo *= mix(vec3<f32>(1.0), tone * mix(0.60, 1.15, sqrt(t.z)), cover_ * 0.7);
             l.bump += vec3<f32>(t.x, 0.0, t.y) * -0.10 * cover_;
@@ -268,12 +268,25 @@ fn scree(g: GroundPoint, coarse: f32) -> Layer {
     c *= mix(0.85, 1.12, fbm(g.base.xz * 2.6, 3));
     var l = Layer(c, vec3<f32>(0.0), 0.9, 0.5);
     if (sw_on(SW_SURFACE_MICRO)) {
-        let fine = scan_top(SCAN_SCREE, g, 0.42, 6.28);
-        let big = scan_top(SCAN_SCREE, g, 1.25, 6.28);
+        let fine = scan_wall(SCAN_SCREE, g, 0.42, 6.28);
+        let big = scan_wall(SCAN_SCREE, g, 1.25, 6.28);
         let t = smoothstep(0.2, 0.8, coarse);
         l.albedo *= tame(mix(fine.albedo, big.albedo, t), 0.25, 1.0);
         l.bump = mix(fine.bump, big.bump * 1.3, t);
         l.height = mix(fine.height, big.height, t);
+        // Blöcke: eckig, je Block eigener Ton; die Größe wächst zum Fuß.
+        for (var k = 0; k < 2; k++) {
+            let size = select(0.034, 0.085, k == 1);
+            let share = select(1.0, smoothstep(0.35, 0.9, coarse) * smoothstep(0.35, 0.6, fbm(g.at.xz * 3.7, 2)), k == 1);
+            let fade = share * (1.0 - smoothstep(0.15, 0.5, g.px / size));
+            if (fade <= 0.0) {
+                continue;
+            }
+            let b = plates3(g.at / size, 61 + k, 0.9, 0.08 + 0.5 * g.px / size);
+            l.albedo *= mix(1.0, mix(0.62, 1.30, b.id) * mix(0.45, 1.05, smoothstep(0.0, 0.25, b.edge)), fade);
+            l.bump += b.v.xyz * 0.45 * fade;
+            l.height = clamp(l.height + 0.3 * b.v.w * fade, 0.0, 1.0);
+        }
     }
     return l;
 }
@@ -307,7 +320,7 @@ fn snow(g: GroundPoint, ice: f32) -> Layer {
     let drift = vnoise_d(g.base.xz * vec2<f32>(5.0, 2.2));
     l.bump = -vec3<f32>(drift.y * 5.0, 0.0, drift.z * 2.2) * 0.012;
     if (sw_on(SW_SURFACE_MICRO)) {
-        let s = scan_top(SCAN_SNOW_FIELD, g, 2.3, 6.28);
+        let s = scan_wall(SCAN_SNOW_FIELD, g, 2.3, 6.28);
         l.albedo *= mix(vec3<f32>(1.0), min(s.albedo, vec3<f32>(1.25)), 0.10);
         l.bump += s.bump * 0.18;
     }
@@ -364,7 +377,7 @@ fn ground_material(g_in: GroundPoint) -> Material {
     // Schnee: liegt, wo die Sim ihn hat, rutscht von steilen Flächen, hält in Rinnen.
     var white = 0.0;
     if (surf.b > 0.005) {
-        let hold = surf.b * 1.5 + (0.5 - maps.b) * 1.1 + 0.35 * (fbm(xz * 3.0, 3) - 0.5) - 1.15 * (1.0 - smoothstep(0.35, 0.80, g.n.y));
+        let hold = surf.b * 1.5 + (0.5 - maps.b) * 1.1 + 0.6 * (fbm(xz * 3.0, 5) - 0.5) - 1.15 * (1.0 - smoothstep(0.35, 0.80, g.n.y));
         white = smoothstep(0.28, 0.55, hold) * smoothstep(0.005, 0.10, surf.b);
         l = over(l, snow(g, cov.g), white, 3.0);
         m.flags |= select(0u, GROUND_SNOW, white > 0.5) | select(0u, GROUND_ICE, white > 0.5 && cov.g > 0.5);

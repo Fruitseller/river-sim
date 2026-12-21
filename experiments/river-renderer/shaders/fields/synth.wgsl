@@ -20,8 +20,7 @@
 // Fest je Stufe (RGBA16F): r Abtrag erlaubt 0…1, g Gefälle der Sim-Fläche,
 //   b Rauschen der Erodierbarkeit, a Bodenkriechen 0…1. Dazu `base`: Sim-Fläche (R32F).
 #import "common/surface_coords.wgsl"
-#import "common/noise.wgsl"
-#import "common/strata.wgsl"
+#import "common/geology.wgsl"
 
 struct Params {
     a: vec4<f32>,
@@ -380,6 +379,22 @@ fn cs_final(@builtin(global_invocation_id) id: vec3<u32>) {
     let keep = select(0.0, smoothstep(0.1, 0.7, textureSampleLevel(t4, samp_linear, uv, 0.0).r), sw_on(SW_SURFACE_TALUS));
     let scree = clamp((filled - h) / 0.05, 0.0, 1.0) * keep;
     h = mix(h, max(filled, h), keep);
+
+    // Zackengrat: die Sim kennt nur eine Zelle breite, runde Kuppen. Wo die Fläche
+    // zu beiden Seiten steil abfällt, bricht der Fels in Türme und Scharten.
+    let r = 0.45 * frame.field_rect.z;
+    let e1 = textureSampleLevel(t3, samp_linear, uv + vec2<f32>(r, 0.0), 0.0).r;
+    let w1 = textureSampleLevel(t3, samp_linear, uv - vec2<f32>(r, 0.0), 0.0).r;
+    let s1 = textureSampleLevel(t3, samp_linear, uv + vec2<f32>(0.0, r), 0.0).r;
+    let n1 = textureSampleLevel(t3, samp_linear, uv - vec2<f32>(0.0, r), 0.0).r;
+    let drop = max(2.0 * base - e1 - w1, 2.0 * base - s1 - n1) / 0.9;
+    let crest = smoothstep(0.45, 1.4, drop) * textureSampleLevel(t4, samp_linear, uv, 0.0).r;
+    if (crest > 0.0) {
+        let p = vec3<f32>(xz.x, 0.0, xz.y);
+        let big = plates3(p / 1.05 + 2.7, 201, 0.9, 0.16);
+        let small = plates3(p / 0.38 + 5.1, 202, 0.9, 0.16);
+        h += crest * sw(SW_SURFACE_SYNTH) * (0.62 * big.v.w + 0.24 * small.v.w);
+    }
 
     textureStore(o_r32, id.xy, vec4<f32>(h, 0.0, 0.0, 0.0));
     textureStore(o_rgba8, id.xy, vec4<f32>(

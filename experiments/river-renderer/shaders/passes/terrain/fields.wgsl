@@ -47,8 +47,36 @@ fn smooth_grad(xz: vec2<f32>) -> vec2<f32> {
         surface_height_lod(xz + vec2<f32>(0.0, e), lod) - surface_height_lod(xz - vec2<f32>(0.0, e), lod)) / (2.0 * e);
 }
 
+// Umgebung eines Punkts: Gefälle, Richtung der Verschiebung und das Gefälle,
+// das für den Fels zählt. Auf einem Grat ist das örtliche Gefälle null, der Fels
+// steht dort trotzdem an: auf Kuppen gilt das Gefälle der Flanken.
+struct Lie {
+    slope: f32,         // örtlich, geglättet
+    rocky: f32,         // für den Fels: Flankengefälle auf Graten
+    out_dir: vec3<f32>, // Verschiebung: an Wänden waagrecht in der Falllinie, auf Graten nach oben
+}
+
+fn lie_at(xz: vec2<f32>) -> Lie {
+    var l: Lie;
+    let grad = smooth_grad(xz);
+    l.slope = length(grad);
+    let r = 0.32;
+    let lod = 2.5;
+    let c = surface_height_lod(xz, lod);
+    let e = surface_height_lod(xz + vec2<f32>(r, 0.0), lod);
+    let w = surface_height_lod(xz - vec2<f32>(r, 0.0), lod);
+    let s = surface_height_lod(xz + vec2<f32>(0.0, r), lod);
+    let n = surface_height_lod(xz - vec2<f32>(0.0, r), lod);
+    // Abfall zu den Seiten: auf einem Grat groß in einer Achse, in Tälern negativ.
+    let drop = max(2.0 * c - e - w, 2.0 * c - s - n) / (2.0 * r);
+    l.rocky = max(l.slope, 1.25 * drop);
+    let flat_dir = vec3<f32>(-grad.x, 0.0, -grad.y) / max(l.slope, 1e-3);
+    l.out_dir = normalize(mix(vec3<f32>(0.0, 1.0, 0.0), flat_dir, smoothstep(0.35, 1.1, l.slope)));
+    return l;
+}
+
 // Wo Fels ansteht, 0…1: die Felsmaske der Sim, dazu Köpfe harter Bänke, die
-// aus steilem Grashang herausstechen. `slope` geglättetes Gefälle, `y` Höhe.
+// aus steilem Grashang herausstechen. `slope` = `Lie.rocky`, `y` Höhe.
 fn rock_amount(xz: vec2<f32>, y: f32, slope: f32, site: RockSite) -> f32 {
     let s = field(f_surface, sim_uv(xz));
     let hard = strata_hardness(strata_layer(y, site.bed), site.province);

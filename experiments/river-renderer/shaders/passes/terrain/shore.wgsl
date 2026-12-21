@@ -25,7 +25,7 @@ fn shore_at(world: vec3<f32>, xz: vec2<f32>, sand: f32) -> Shore {
     // Bankalter: jung blank, dann zieht Pionierflur ein (Alter in Sim-Jahren,
     // die Bank wandert je Jahrhundert um Zellbreiten).
     let age = field(f_bar_age, uv).r;
-    let ragged = fbm(xz * 4.3 + 8.0, 3) - 0.5;
+    let ragged = fbm(xz * 3.3 + 8.0, 6) - 0.5;
     s.gravel = smoothstep(0.25, 0.70, sand + 0.45 * ragged * smoothstep(0.02, 0.3, sand));
     // Saum um Seen.
     s.gravel = max(s.gravel, lake_near * (1.0 - smoothstep(0.03, 0.09, over_lake + 0.05 * ragged)));
