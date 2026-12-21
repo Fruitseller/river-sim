@@ -19,7 +19,7 @@
 struct Out {
     @location(0) color: vec4<f32>,
     // Für zeitliche Filter: xy Bewegung der Oberfläche (uv), z wie stark sich das
-    // Muster selbst ändert (reaktiv, 0…1; steht auch in `HDR.a`), w Deckung des Wassers.
+    // Muster selbst ändert (reaktiv, 0…1), w Deckung des Wassers.
     @location(1) surface: vec4<f32>,
     @builtin(frag_depth) depth: f32,
 }
@@ -535,6 +535,6 @@ fn fs_main(in: FullscreenOut) -> Out {
     let moved = vec3<f32>(fe.x, 0.0, fe.y) * river * frame.time.y;
     let reactive = clamp(foam + 0.4 * river * speed + 0.3, 0.0, 1.0);
     o.surface = vec4<f32>(motion_between(e, e - moved), reactive, cover);
-    o.color = vec4<f32>(mix(color_at(pix), color, cover), 1.0 - reactive * cover);
+    o.color = vec4<f32>(mix(color_at(pix), color, cover), 1.0);
     return o;
 }

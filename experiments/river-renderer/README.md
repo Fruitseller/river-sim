@@ -342,8 +342,10 @@ vor dem Tonemapping.
   alle), 0 reaktiv, dazwischen stufenlos. Reaktiv heißt: Farbe eng klemmen, nur ein
   Drittel des Gedächtnisses. Für Glitzern, Schaum, Gischt, ziehende Wolken, Nebel.
 - Forward-Flächen (vor der opaken Tiefe) bekommen ihre Bewegung aus Tiefe und
-  Kamera und gelten höchstens als halb verlässlich. Das Wasser meldet beides selbst:
-  Bewegung samt Strömung in `WaterPass::surface_out`, Verlässlichkeit in `HDR.a`.
+  Kamera und gelten höchstens als halb verlässlich. Das Wasser meldet Bewegung samt
+  Strömung und Reaktivität selbst (`WaterPass::surface_out`); deckende Wolken tragen dort
+  ihre Bewegung ein, ihre Verlässlichkeit steht in `HDR.a`. Wandernde Wolkenschatten senkt
+  der Licht-Pass in `HDR.a`.
 - Bildrauschen (Kronen- und Kontaktschatten) addiert `noise_phase()`: das TAAU
   mittelt es weg, ohne TAAU steht ein festes Muster.
 - Was am Bild hängt, nimmt `surface_lod` bzw. `lod_bias()`; Standort und Geometrie

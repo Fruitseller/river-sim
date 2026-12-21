@@ -15,17 +15,14 @@
 @group(3) @binding(0) var history: texture_2d<f32>;
 @group(3) @binding(1) var prev_depth: texture_depth_2d;
 @group(3) @binding(2) var opaque_depth: texture_depth_2d;   // vor `forward`
-@group(3) @binding(3) var water_surface: texture_2d<f32>;    // `WaterPass::surface_out`
-@group(3) @binding(4) var resolved: texture_storage_2d<rgba16float, write>;
+@group(3) @binding(3) var resolved: texture_storage_2d<rgba16float, write>;
+@group(3) @binding(4) var water_surface: texture_2d<f32>;
 
 // Weite der Klemmung in Standardabweichungen.
 const CLIP_LOOSE: f32 = 8.0;   // opake Fläche mit belegter Reprojektion
 const CLIP_TIGHT: f32 = 1.0;   // Zweifel am Verlauf, Wasser, reaktive Pixel
 // Schon die Hälfte fremder Tiefen am alten Ort genügt für die enge Klemmung.
 const DOUBT: f32 = 2.0;
-// Forward-Flächen ohne eigene Angabe sind halb verlässlich; das Wasser meldet
-// seine Verlässlichkeit in HDR.a.
-const FORWARD_TRUST: f32 = 0.5;
 // Gedächtnis reaktiver Pixel als Anteil von `taa_frames`.
 const REACTIVE_MEMORY: f32 = 0.35;
 // Gedächtnis in Bildern bei schneller Bewegung (ab 8 Ausgabepixeln je Bild).
@@ -88,10 +85,6 @@ fn history_at(uv: vec2<f32>) -> vec4<f32> {
     let w = w12.x * w0.y + w0.x * w12.y + w12.x * w12.y + w3.x * w12.y + w12.x * w3.y;
     // Gewicht A bilinear: Überschwinger dort wären sinnlos.
     return vec4<f32>(max((a + b + m * w12.x * w12.y + d + e).rgb / w, vec3<f32>(0.0)), m.a);
-}
-
-fn is_forward(pix: vec2<i32>) -> bool {
-    return depth_at(pix) > textureLoad(opaque_depth, pix, 0);
 }
 
 struct Past {
@@ -167,12 +160,9 @@ fn cs_main(@builtin(global_invocation_id) id: vec3<u32>) {
     let fresh = min(narrow.a, 1.0);
 
     let world = world_from_depth(pixel_uv(near_pix), max(near_depth, 1e-7));
-    let forward = is_forward(near_pix);
-    let water = textureLoad(water_surface, near_pix, 0);
-    let motion = visible_motion(near_pix, forward, water);
-    if (forward && water.w == 0.0) {
-        trust *= FORWARD_TRUST;
-    }
+    let moving = visible_motion(near_pix, textureLoad(opaque_depth, near_pix, 0), textureLoad(water_surface, near_pix, 0));
+    let motion = moving.motion;
+    trust *= 1.0 - moving.reactive;
     let prev_uv = uv - motion;
     let inside = all(prev_uv > vec2<f32>(0.0)) && all(prev_uv < vec2<f32>(1.0));
     let past = look_back(world, prev_uv, motion);

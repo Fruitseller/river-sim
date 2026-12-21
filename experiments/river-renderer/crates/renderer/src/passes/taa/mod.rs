@@ -4,9 +4,9 @@
 //!
 //! Vertrag mit den anderen Pässen:
 //! - Bewegte Geometrie setzt `world_prev` (`gb_motion`).
-//! - Forward-Flächen erkennt das TAA daran, dass sie vor der opaken Tiefe
-//!   liegen, und rechnet ihre Bewegung aus Tiefe und Kamera. Das Wasser liefert
-//!   sie selbst (`WaterPass::surface_out`).
+//! - Das Wasser liefert Bewegung samt Strömung und Reaktivität selbst
+//!   (`WaterPass::surface_out`). Andere Forward-Flächen erkennt das TAA daran,
+//!   dass sie vor der opaken Tiefe liegen; ihre Bewegung folgt aus Tiefe und Kamera.
 //! - `HDR.a` ist die zeitliche Verlässlichkeit: 1 ruhig, 0 reaktiv (Glitzern,
 //!   Gischt, ziehende Wolken); reaktive Pixel vergessen schneller.
 
@@ -25,6 +25,11 @@ pub const SWITCHES: &[Switch] = &[
 /// Läuft das TAA in diesem Bild? Referenzbild und Prüfansichten bleiben ungefiltert.
 pub fn active(switches: &Switches, accumulate: bool) -> bool {
     switches.on("taa") && !accumulate && !switches.on("debug_view")
+}
+
+/// Bindung von `WaterPass::surface_out` für `motion.wgsl`.
+pub fn water_entry(binding: u32) -> wgpu::BindGroupLayoutEntry {
+    tex_entry(binding, wgpu::TextureSampleType::Float { filterable: true })
 }
 
 pub struct TaaPass {
@@ -72,8 +77,8 @@ impl TaaPass {
                 tex_entry(0, wgpu::TextureSampleType::Float { filterable: true }),
                 tex_entry(1, wgpu::TextureSampleType::Depth),
                 tex_entry(2, wgpu::TextureSampleType::Depth),
-                tex_entry(3, wgpu::TextureSampleType::Float { filterable: true }),
-                storage_entry(4, HDR_FORMAT),
+                storage_entry(3, HDR_FORMAT),
+                water_entry(4),
             ],
         )?;
         Ok(TaaPass { resolve, sized: Sized::new(init.device, init.targets), latest: Cell::new(0) })
@@ -83,8 +88,7 @@ impl TaaPass {
         self.sized = Sized::new(device, targets);
     }
 
-    /// Das aufgelöste Bild in Ausgabegröße, `None` ohne TAA. `water` ist
-    /// `WaterPass::surface_out`.
+    /// Das aufgelöste Bild in Ausgabegröße, `None` ohne TAA.
     pub fn record(
         &self,
         encoder: &mut wgpu::CommandEncoder,
@@ -97,7 +101,7 @@ impl TaaPass {
         let t = ctx.targets;
         let (from, to) = (self.latest.get(), 1 - self.latest.get());
         let Sized { history, prev_depth } = &self.sized;
-        let views = [&history[from], prev_depth, &t.scene_depth, water, &history[to]];
+        let views = [&history[from], prev_depth, &t.scene_depth, &history[to], water];
         self.resolve.run(encoder, ctx, &t.read_hdr, &views, t.output);
         let (depth, prev) = (t.depth.texture(), prev_depth.texture());
         encoder.copy_texture_to_texture(depth.as_image_copy(), prev.as_image_copy(), depth.size());

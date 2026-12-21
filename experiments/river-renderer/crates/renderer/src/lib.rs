@@ -297,7 +297,7 @@ impl Renderer {
 
     /// Prüfwerte des zuletzt gerenderten Bilds, s. `passes::probe`.
     pub fn probe(&self, gpu: &Gpu) -> Vec<[f32; 4]> {
-        self.passes.read_probe(gpu, &self.frame.bind_group, &self.targets)
+        self.passes.probe(gpu, &self.frame.bind_group, &self.targets)
     }
 
     /// Ein Bild nach `output` (Größe = `size()`), eingereicht, nicht abgewartet.

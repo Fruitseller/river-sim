@@ -1,6 +1,7 @@
 // Wolken über das Bild. `fs_main`: Ziel · Durchlass + Streulicht, HDR.a zur
 // Verlässlichkeit der Wolken hin (Mischung der Pipeline). `fs_motion`: Bewegung
-// deckender Wolken fürs TAAU, im Format von `WaterPass::surface_out`.
+// deckender Wolken fürs TAAU, im Format von `WaterPass::surface_out` (z = 0: ihre
+// Reaktivität steht schon in HDR.a).
 #import "common/fullscreen.wgsl"
 #import "common/gbuffer_read.wgsl"
 #import "common/clouds.wgsl"
@@ -29,5 +30,5 @@ fn fs_motion(in: FullscreenOut) -> Out {
     let now = frame.camera_pos.xyz + view_ray(in.uv) * textureLoad(cloud_dist, pix, 0).g;
     let step_ = vec2<f32>(1.0, 0.22) * sw(SW_CLOUD_WIND) * frame.time.y;
     let before = now - vec3<f32>(step_.x, 0.0, step_.y);
-    return Out(vec4<f32>(0.0), vec4<f32>(motion_between(now, before), 0.5, cover));
+    return Out(vec4<f32>(0.0), vec4<f32>(motion_between(now, before), 0.0, cover));
 }

@@ -76,6 +76,40 @@ fn synth_scene_renders() {
     small.read(&t.gpu);
 }
 
+/// Neue interne Auflösung (Referenzbild, Fenstergröße) legt ALLE bildgroßen Ziele
+/// neu an: das Bild bleibt da und kommt nach dem Rückweg unverändert zurück.
+#[test]
+fn accumulation_and_resize_keep_the_image() {
+    // Mit allem, was eigene Ziele hat: Wasser samt Abziehbild, Wolken, Luft.
+    let Some(mut t) = rig("groesse", &["render_scale=0.67", "water_bed=1", "cloud_grow=4", "cloud_temporal=0"]) else {
+        return;
+    };
+    let camera = t.camera;
+    let mean = |p: &[u8]| p.iter().map(|&b| b as f64).sum::<f64>() / p.len() as f64;
+    let first = t.frame(&camera);
+    assert!(mean(&first) > 60.0, "Bild leer: {}", mean(&first));
+
+    t.r.start_accumulation();
+    let mut reference = Vec::new();
+    for _ in 0..4 {
+        reference = t.frame(&camera);
+    }
+    assert_eq!(t.r.internal_size(), SIZE);
+    assert!((mean(&reference) - mean(&first)).abs() < 4.0, "{} gegen {}", mean(&reference), mean(&first));
+    t.r.stop_accumulation();
+
+    t.r.resize(&t.gpu, [200, 120]);
+    let small = Offscreen::new(&t.gpu.device, [200, 120]);
+    t.r.render(&t.gpu, &camera, 0.0, 0.0, &small.view);
+    let px = small.read(&t.gpu);
+    renderer::gpu::check_errors().unwrap();
+    assert!((mean(&px) - mean(&first)).abs() < 4.0, "{} gegen {}", mean(&px), mean(&first));
+    t.r.resize(&t.gpu, SIZE);
+    // Welches Pixel je 2×2-Block die Wolken rechnen, wechselt über vier Bilder.
+    let back = (0..4).map(|_| rmse(&t.frame(&camera), &first)).fold(f64::MAX, f64::min);
+    assert!(back < 1.0, "{back}");
+}
+
 /// Reine Drehung: der Bewegungsvektor hängt nicht von der Tiefe ab und ist
 /// analytisch bekannt. Jitter darf ihn nicht ändern.
 #[test]

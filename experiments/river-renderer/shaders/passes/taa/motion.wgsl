@@ -1,17 +1,24 @@
 // Bewegung eines Bildpixels für alles, was über Bilder hinweg vergleicht
-// (TAAU, Flimmer-Messung). Forward-Flächen stehen nicht im G-Buffer, sie
-// liegen vor der opaken Tiefe. Das Wasser meldet seine Bewegung samt Strömung
-// (`water` = Texel von `WaterPass::surface_out`, w Deckung), sonst folgt sie aus
-// Tiefe und Kamera.
+// (TAAU, Flimmer-Messung). Das Wasser liefert seine Bewegung samt Strömung
+// selbst (`WaterPass::surface_out`: xy uv, z reaktiv, w Deckung). Andere
+// Forward-Flächen liegen vor der opaken Tiefe und bewegen sich nur mit der Kamera.
 #import "common/gbuffer_read.wgsl"
 
-fn visible_motion(pix: vec2<i32>, forward: bool, water: vec4<f32>) -> vec2<f32> {
+struct Moving {
+    motion: vec2<f32>,
+    reactive: f32,
+    forward: bool,
+}
+
+fn visible_motion(pix: vec2<i32>, opaque_depth: f32, water: vec4<f32>) -> Moving {
+    let forward = depth_at(pix) > opaque_depth;
     if (water.w > 0.5) {
-        return water.xy;
+        // Auch deckende Wolken melden sich hier (`passes/clouds`), ohne Forward-Fläche zu sein.
+        return Moving(water.xy, water.z, forward);
     }
     if (forward) {
         let p = world_at(pix);
-        return motion_between(p, p);
+        return Moving(motion_between(p, p), 0.5, true);
     }
-    return motion_at(pix);
+    return Moving(motion_at(pix), 0.0, false);
 }

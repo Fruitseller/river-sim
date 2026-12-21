@@ -3,6 +3,7 @@
 //! Flimmer-Messung und Tests.
 
 use crate::frame::{self, PassInit, tex_entry};
+use crate::passes::taa::water_entry;
 use crate::targets::Targets;
 
 /// Klasse der Forward-Flächen (Meer, Wasser), hinter den 16 G-Buffer-Klassen.
@@ -18,11 +19,7 @@ impl ProbePass {
         let device = init.device;
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("probe"),
-            entries: &[
-                frame::storage_buffer_entry(0),
-                tex_entry(1, wgpu::TextureSampleType::Depth),
-                tex_entry(2, wgpu::TextureSampleType::Float { filterable: true }),
-            ],
+            entries: &[frame::storage_buffer_entry(0), tex_entry(1, wgpu::TextureSampleType::Depth), water_entry(2)],
         });
         let module = init.shaders.module(device, "passes/probe/probe.wgsl")?;
         let pipeline = frame::compute_pipeline(device, &module, &init.layouts.image(device, Some(&layout)), "cs_main");
@@ -33,11 +30,9 @@ impl ProbePass {
     pub fn read(
         &self,
         gpu: &crate::Gpu,
-        frame: &wgpu::BindGroup,
-        surface: &wgpu::BindGroup,
-        light: &wgpu::BindGroup,
-        t: &Targets,
+        [frame, surface, light]: [&wgpu::BindGroup; 3],
         water: &wgpu::TextureView,
+        t: &Targets,
     ) -> Vec<[f32; 4]> {
         let bytes = t.size[0] as u64 * t.size[1] as u64 * 16;
         let buffer = |usage| {
@@ -63,10 +58,9 @@ impl ProbePass {
         {
             let mut pass = encoder.begin_compute_pass(&Default::default());
             pass.set_pipeline(&self.pipeline);
-            for (k, g) in [frame, surface, &t.read_hdr, &group].into_iter().enumerate() {
+            for (k, g) in [frame, surface, &t.read_hdr, &group, light].into_iter().enumerate() {
                 pass.set_bind_group(k as u32, g, &[]);
             }
-            pass.set_bind_group(4, light, &[]);
             pass.dispatch_workgroups(t.size[0].div_ceil(8), t.size[1].div_ceil(8), 1);
         }
         encoder.copy_buffer_to_buffer(&data, 0, &readback, 0, bytes);
