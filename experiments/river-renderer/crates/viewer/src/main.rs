@@ -1,0 +1,178 @@
+//! `rr`: Kommandozeile des River Renderers (Issue #344).
+//!
+//! ```text
+//! rr shot    <export> --out bild.png [--size BxH] [--set name=wert]…
+//! rr view    <export> [--set name=wert]…
+//! rr bench   <export> [--seconds N] [--size BxH] [--set name=wert]…
+//! rr path    <export> --out ordner [--frames N] [--size BxH]
+//! rr compare <godot.png> <rust.png> --out ordner [--name nah] [--markers <export>]
+//! rr synth   <ordner> [--n 256]
+//! ```
+//! `<export>` ist ein Export-Ordner oder `synth` (kleine Testszene im Temp-Ordner).
+//! Allgemein: `--shaders <ordner>` (Vorgabe: shaders/ des Checkouts bzw. `RR_SHADERS`).
+
+mod bench;
+mod compare;
+mod view;
+
+use std::path::{Path, PathBuf};
+
+use anyhow::{Context, bail};
+use renderer::{Camera, Gpu, Offscreen, Renderer, Switches};
+
+/// Geparste Kommandozeile: Positionsargumente und `--schlüssel wert`.
+pub struct Args {
+    pub positional: Vec<String>,
+    pub sets: Vec<String>,
+    opts: Vec<(String, String)>,
+}
+
+impl Args {
+    fn parse(raw: impl Iterator<Item = String>) -> anyhow::Result<Args> {
+        let mut args = Args { positional: Vec::new(), sets: Vec::new(), opts: Vec::new() };
+        let mut raw = raw.peekable();
+        while let Some(a) = raw.next() {
+            if let Some(key) = a.strip_prefix("--") {
+                let value = raw.next().with_context(|| format!("--{key} braucht einen Wert"))?;
+                if key == "set" {
+                    args.sets.push(value);
+                } else {
+                    args.opts.push((key.to_string(), value));
+                }
+            } else {
+                args.positional.push(a);
+            }
+        }
+        Ok(args)
+    }
+
+    pub fn opt(&self, key: &str) -> Option<&str> {
+        self.opts.iter().rev().find(|(k, _)| k == key).map(|(_, v)| v.as_str())
+    }
+
+    pub fn num<T: std::str::FromStr>(&self, key: &str, default: T) -> anyhow::Result<T> {
+        match self.opt(key) {
+            None => Ok(default),
+            Some(v) => v.parse().map_err(|_| anyhow::anyhow!("--{key} {v}: keine Zahl")),
+        }
+    }
+
+    pub fn size(&self, default: [u32; 2]) -> anyhow::Result<[u32; 2]> {
+        let Some(s) = self.opt("size") else { return Ok(default) };
+        let (w, h) = s.split_once('x').with_context(|| format!("--size {s}: erwartet BxH"))?;
+        Ok([w.parse()?, h.parse()?])
+    }
+
+    pub fn shader_dir(&self) -> PathBuf {
+        self.opt("shaders").map(PathBuf::from).unwrap_or_else(renderer::default_shader_dir)
+    }
+
+    pub fn switches(&self) -> anyhow::Result<Switches> {
+        let mut s = renderer::default_switches();
+        for a in &self.sets {
+            s.set_from_arg(a).map_err(anyhow::Error::msg)?;
+        }
+        Ok(s)
+    }
+
+    /// Erstes Positionsargument als Szene; `synth` erzeugt eine Testszene.
+    pub fn scene(&self) -> anyhow::Result<scene::Scene> {
+        let p = self.positional.first().context("Export-Ordner fehlt")?;
+        let dir = if p == "synth" {
+            let dir = std::env::temp_dir().join("rr-synth");
+            scene::synth::write(&dir, 256)?;
+            dir
+        } else {
+            PathBuf::from(p)
+        };
+        scene::Scene::load(&dir).with_context(|| format!("Export {} nicht ladbar", dir.display()))
+    }
+}
+
+const USAGE: &str = "rr shot    <export> --out bild.png [--size BxH] [--set name=wert]...
+rr view    <export> [--set name=wert]...
+rr bench   <export> [--seconds N] [--size BxH] [--set name=wert]...
+rr path    <export> --out ordner [--frames N] [--size BxH]
+rr compare <godot.png> <rust.png> --out ordner [--name nah] [--markers <export>]
+rr synth   <ordner> [--n 256]
+<export> = Export-Ordner oder `synth`; --shaders <ordner> überschreibt shaders/";
+
+fn main() -> anyhow::Result<()> {
+    let mut raw = std::env::args().skip(1);
+    let cmd = raw.next().unwrap_or_default();
+    let args = Args::parse(raw)?;
+    match cmd.as_str() {
+        "shot" => shot(&args),
+        "path" => path(&args),
+        "view" => view::run(&args),
+        "bench" => bench::run(&args),
+        "compare" => compare::run(&args),
+        "synth" => {
+            let dir = args.positional.first().context("Zielordner fehlt")?;
+            scene::synth::write(Path::new(dir), args.num("n", 256)?)?;
+            println!("Synth-Szene: {dir}");
+            Ok(())
+        }
+        _ => {
+            eprintln!("{USAGE}");
+            bail!("unbekannter Befehl `{cmd}`")
+        }
+    }
+}
+
+/// Renderer + Offscreen-Ziel in Exportgröße (oder `--size`).
+fn offscreen_renderer(args: &Args) -> anyhow::Result<(Gpu, Renderer, Offscreen, Camera)> {
+    let scene = args.scene()?;
+    let size = args.size(scene.manifest.camera.viewport)?;
+    let camera = Camera::from_scene(&scene.manifest.camera);
+    let gpu = Gpu::headless()?;
+    let renderer = Renderer::new(&gpu, scene, args.switches()?, &args.shader_dir(), Offscreen::FORMAT, size)?;
+    let offscreen = Offscreen::new(&gpu.device, size);
+    Ok((gpu, renderer, offscreen, camera))
+}
+
+fn save_png(path: &Path, size: [u32; 2], rgba: Vec<u8>) -> anyhow::Result<()> {
+    if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
+        std::fs::create_dir_all(dir)?;
+    }
+    image::RgbaImage::from_raw(size[0], size[1], rgba)
+        .context("Bildgröße passt nicht")?
+        .save(path)
+        .with_context(|| format!("{} nicht schreibbar", path.display()))
+}
+
+fn shot(args: &Args) -> anyhow::Result<()> {
+    let out = PathBuf::from(args.opt("out").context("--out fehlt")?);
+    let (gpu, mut renderer, offscreen, camera) = offscreen_renderer(args)?;
+    renderer.render(&gpu, &camera, 0.0, 0.0, &offscreen.view);
+    let size = renderer.size();
+    save_png(&out, size, offscreen.read(&gpu))?;
+    println!("{} ({}×{}, {}) [{}]", out.display(), size[0], size[1], gpu.describe(), renderer.switches.describe());
+    Ok(())
+}
+
+/// Kamerafahrt: Kreis um den Blickpunkt der Export-Kamera (Abstand und Höhe
+/// bleiben), `--frames` Bilder nach `--out/NNNN.png`.
+fn path(args: &Args) -> anyhow::Result<()> {
+    let out = PathBuf::from(args.opt("out").context("--out fehlt")?);
+    let frames: u32 = args.num("frames", 60)?;
+    let (gpu, mut renderer, offscreen, camera) = offscreen_renderer(args)?;
+    // Blickpunkt: Schnitt des Mittelstrahls mit der Ebene des Meeresspiegels
+    // bzw. 50 Einheiten voraus, falls die Kamera nicht nach unten blickt.
+    let w = &renderer.scene().manifest.world;
+    let sea_y = w.sea_level * w.height_scale;
+    let (eye, fwd) = (camera.position(), camera.forward());
+    let t = if fwd.y < -1e-3 { (sea_y - eye.y) / fwd.y } else { 50.0 };
+    let target = eye + fwd * t;
+    for f in 0..frames {
+        let a = f as f32 / frames as f32 * std::f32::consts::TAU;
+        let rot = glam::Mat4::from_translation(target)
+            * glam::Mat4::from_rotation_y(a)
+            * glam::Mat4::from_translation(-target);
+        let cam = Camera { world_from_camera: rot * camera.world_from_camera, ..camera };
+        renderer.render(&gpu, &cam, f as f32 / 30.0, 1.0 / 30.0, &offscreen.view);
+        save_png(&out.join(format!("{f:04}.png")), renderer.size(), offscreen.read(&gpu))?;
+    }
+    println!("{frames} Bilder nach {}", out.display());
+    Ok(())
+}

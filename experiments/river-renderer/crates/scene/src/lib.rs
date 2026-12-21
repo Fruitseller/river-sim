@@ -1,0 +1,287 @@
+//! Szenen-Export laden und prüfen (Format `river-sim-scene`, s.
+//! `docs/EXPORT_FORMAT.md`). Ohne GPU, damit `cargo test` überall läuft.
+//!
+//! `Scene::load` liest `manifest.json`, lädt JEDEN dort genannten Puffer und
+//! prüft Größe, `dtype` und die Mesh-Indizes. Was hier durchkommt, darf der
+//! Renderer ohne weitere Prüfung hochladen.
+
+mod error;
+mod manifest;
+pub mod synth;
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+pub use error::SceneError;
+pub use manifest::{Camera, Light, Manifest, MeshDesc, World};
+
+/// Die einzige Formatversion, die dieser Loader kennt.
+pub const FORMAT: &str = "river-sim-scene";
+pub const VERSION: u32 = 1;
+
+/// Element-Typ eines Puffers, little-endian.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DType {
+    F32,
+    /// IEEE half, z. B. die Godot-Verfeinerung (`amplify_relief`).
+    F16,
+    U8,
+    U16,
+    I32,
+    U32,
+}
+
+impl DType {
+    pub fn parse(s: &str) -> Option<DType> {
+        Some(match s {
+            "f32" => DType::F32,
+            "f16" => DType::F16,
+            "u8" => DType::U8,
+            "u16" => DType::U16,
+            "i32" => DType::I32,
+            "u32" => DType::U32,
+            _ => return None,
+        })
+    }
+
+    pub fn size(self) -> usize {
+        match self {
+            DType::U8 => 1,
+            DType::U16 | DType::F16 => 2,
+            DType::F32 | DType::I32 | DType::U32 => 4,
+        }
+    }
+}
+
+/// Ein geladener Puffer: Rohbytes plus Form. Zugriff typisiert über
+/// `f32s`/`u32s`/…, die kopieren (Ausrichtung der Rohbytes ist nicht
+/// garantiert, und geladen wird einmal je Szene).
+#[derive(Clone, Debug)]
+pub struct Buffer {
+    pub name: String,
+    pub dtype: DType,
+    /// Letzte Achse = Komponenten; bei 1-D-Puffern genau ein Eintrag.
+    pub shape: Vec<usize>,
+    pub bytes: Vec<u8>,
+    pub source: String,
+    pub desc: String,
+}
+
+impl Buffer {
+    pub fn len(&self) -> usize {
+        self.shape.iter().product()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    /// Anzahl Elemente der ersten Achse (Vertices, Zeilen).
+    pub fn rows(&self) -> usize {
+        self.shape.first().copied().unwrap_or(0)
+    }
+
+    /// Komponenten je Element (letzte Achse bei ≥ 2 Achsen, sonst 1).
+    pub fn components(&self) -> usize {
+        if self.shape.len() >= 2 { *self.shape.last().unwrap() } else { 1 }
+    }
+
+    pub fn f32s(&self) -> Result<Vec<f32>, SceneError> {
+        self.expect(DType::F32)?;
+        Ok(bytemuck::pod_collect_to_vec(&self.bytes))
+    }
+
+    pub fn u8s(&self) -> Result<&[u8], SceneError> {
+        self.expect(DType::U8)?;
+        Ok(&self.bytes)
+    }
+
+    /// Ganzzahlige Puffer (u8/u16/i32/u32) als u32, z. B. für Indizes.
+    pub fn indices(&self) -> Result<Vec<u32>, SceneError> {
+        Ok(match self.dtype {
+            DType::U8 => self.bytes.iter().map(|&b| b as u32).collect(),
+            DType::U16 => bytemuck::pod_collect_to_vec::<u8, u16>(&self.bytes).into_iter().map(u32::from).collect(),
+            DType::U32 => bytemuck::pod_collect_to_vec(&self.bytes),
+            DType::I32 => {
+                let v: Vec<i32> = bytemuck::pod_collect_to_vec(&self.bytes);
+                let mut out = Vec::with_capacity(v.len());
+                for x in v {
+                    out.push(u32::try_from(x).map_err(|_| SceneError::Invalid {
+                        what: self.name.clone(),
+                        why: format!("negativer Index {x}"),
+                    })?);
+                }
+                out
+            }
+            DType::F32 | DType::F16 => {
+                return Err(SceneError::Invalid {
+                    what: self.name.clone(),
+                    why: format!("Indizes müssen ganzzahlig sein, gefunden {:?}", self.dtype),
+                });
+            }
+        })
+    }
+
+    fn expect(&self, dtype: DType) -> Result<(), SceneError> {
+        if self.dtype == dtype {
+            Ok(())
+        } else {
+            Err(SceneError::Invalid {
+                what: self.name.clone(),
+                why: format!("erwartet dtype {dtype:?}, gefunden {:?}", self.dtype),
+            })
+        }
+    }
+}
+
+/// Ein geprüfter Export: Manifest plus alle Puffer im Speicher.
+#[derive(Debug)]
+pub struct Scene {
+    pub dir: PathBuf,
+    pub manifest: Manifest,
+    pub buffers: BTreeMap<String, Buffer>,
+}
+
+impl Scene {
+    pub fn load(dir: impl AsRef<Path>) -> Result<Scene, SceneError> {
+        let dir = dir.as_ref().to_path_buf();
+        let manifest = Manifest::read(&dir.join("manifest.json"))?;
+
+        let mut buffers = BTreeMap::new();
+        for (name, desc) in &manifest.buffers {
+            let dtype = DType::parse(&desc.dtype)
+                .ok_or_else(|| SceneError::UnknownDtype { buffer: name.clone(), dtype: desc.dtype.clone() })?;
+            let path = dir.join(&desc.file);
+            let bytes = std::fs::read(&path).map_err(|e| SceneError::MissingFile {
+                buffer: name.clone(),
+                path: path.clone(),
+                reason: e.to_string(),
+            })?;
+            let expected = desc.shape.iter().product::<usize>() * dtype.size();
+            if bytes.len() != expected {
+                return Err(SceneError::SizeMismatch {
+                    buffer: name.clone(),
+                    shape: desc.shape.clone(),
+                    dtype: desc.dtype.clone(),
+                    expected,
+                    found: bytes.len(),
+                });
+            }
+            buffers.insert(
+                name.clone(),
+                Buffer {
+                    name: name.clone(),
+                    dtype,
+                    shape: desc.shape.clone(),
+                    bytes,
+                    source: desc.source.clone(),
+                    desc: desc.desc.clone(),
+                },
+            );
+        }
+
+        let scene = Scene { dir, manifest, buffers };
+        scene.check_grid()?;
+        for (name, mesh) in &scene.manifest.meshes {
+            scene.check_mesh(name, mesh)?;
+        }
+        Ok(scene)
+    }
+
+    pub fn buffer(&self, name: &str) -> Result<&Buffer, SceneError> {
+        self.buffers.get(name).ok_or_else(|| SceneError::MissingBuffer { context: "Szene".into(), buffer: name.into() })
+    }
+
+    /// Die Gitter-Puffer, die der Renderer als Felder hochlädt, müssen n×n
+    /// Zellen mit der erwarteten Komponentenzahl haben (`heights` Pflicht).
+    fn check_grid(&self) -> Result<(), SceneError> {
+        let n = self.manifest.world.n;
+        let expect = [("heights", DType::F32, 1, true), ("color", DType::U8, 4, false)];
+        for (name, dtype, comps, required) in expect {
+            let Some(b) = self.buffers.get(name) else {
+                if required {
+                    self.buffer(name)?;
+                }
+                continue;
+            };
+            let ok = b.dtype == dtype
+                && b.shape.len() >= 2
+                && b.shape[0] == n
+                && b.shape[1] == n
+                && b.len() == n * n * comps;
+            if !ok {
+                return Err(SceneError::Invalid {
+                    what: name.into(),
+                    why: format!(
+                        "erwartet {dtype:?} der Form [{n}, {n}, {comps}], gefunden {:?} {:?}",
+                        b.dtype, b.shape
+                    ),
+                });
+            }
+        }
+        Ok(())
+    }
+
+    fn check_mesh(&self, name: &str, mesh: &MeshDesc) -> Result<(), SceneError> {
+        let ctx = format!("Mesh {name}");
+        let pos_name = mesh
+            .attributes
+            .get("position")
+            .ok_or_else(|| SceneError::Invalid { what: ctx.clone(), why: "Attribut `position` fehlt".into() })?;
+        let mut vertices = None;
+        for (attr, buf) in &mesh.attributes {
+            let b = self.buffers.get(buf).ok_or_else(|| SceneError::MissingBuffer {
+                context: format!("{ctx}, Attribut {attr}"),
+                buffer: buf.clone(),
+            })?;
+            match vertices {
+                None => vertices = Some(b.rows()),
+                Some(v) if v != b.rows() => {
+                    return Err(SceneError::Invalid {
+                        what: ctx,
+                        why: format!("Attribut {attr} hat {} Einträge, erwartet {v}", b.rows()),
+                    });
+                }
+                _ => {}
+            }
+        }
+        let pos = &self.buffers[pos_name];
+        if pos.dtype != DType::F32 || pos.components() != 3 {
+            return Err(SceneError::Invalid {
+                what: ctx,
+                why: format!("position muss f32×3 sein, gefunden {:?} {:?}", pos.dtype, pos.shape),
+            });
+        }
+        let vertex_count = pos.rows();
+        let idx_buf = self.buffers.get(&mesh.indices).ok_or_else(|| SceneError::MissingBuffer {
+            context: format!("{ctx}, Indizes"),
+            buffer: mesh.indices.clone(),
+        })?;
+        let indices = idx_buf.indices()?;
+        if indices.len() % 3 != 0 {
+            return Err(SceneError::Invalid {
+                what: ctx,
+                why: format!("{} Indizes sind kein Vielfaches von 3", indices.len()),
+            });
+        }
+        if let Some((at, &bad)) = indices.iter().enumerate().find(|(_, i)| **i as usize >= vertex_count) {
+            return Err(SceneError::IndexOutOfRange { mesh: name.into(), at, index: bad, vertices: vertex_count });
+        }
+        Ok(())
+    }
+
+    /// Positionen eines Meshes als `[x, y, z]` je Vertex, plus Indizes.
+    pub fn mesh(&self, name: &str) -> Result<(Vec<[f32; 3]>, Vec<u32>), SceneError> {
+        let desc = self
+            .manifest
+            .meshes
+            .get(name)
+            .ok_or_else(|| SceneError::MissingBuffer { context: "Meshes".into(), buffer: name.into() })?;
+        let pos = self.buffer(&desc.attributes["position"])?.f32s()?;
+        let pos = pos.as_chunks::<3>().0.iter().map(|c| [c[0], c[1], c[2]]).collect();
+        Ok((pos, self.buffer(&desc.indices)?.indices()?))
+    }
+}
+
+#[cfg(test)]
+mod tests;

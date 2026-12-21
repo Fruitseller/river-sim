@@ -1,0 +1,19 @@
+[package]
+name = "viewer"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "rr"
+path = "src/main.rs"
+
+[dependencies]
+scene = { path = "../scene" }
+renderer = { path = "../renderer" }
+wgpu.workspace = true
+winit.workspace = true
+glam.workspace = true
+image.workspace = true
+anyhow.workspace = true
+pollster.workspace = true
