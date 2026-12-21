@@ -12,7 +12,7 @@ struct LightInfo {
     sun_disc: vec4<f32>,    // Winkelradius (rad), tan θ, cos² θ, sin θ
     cloud: vec4<f32>,       // xy Wolkenzug, mit dem `cloud_od` gerechnet ist
     tree_map: mat4x4<f32>,  // Welt → Baum-Schattenkarte (Reverse-Z zur Sonne)
-    tree_info: vec4<f32>,   // Texelkante, Tiefenbereich, 1 = gültig
+    tree_info: vec4<f32>,   // Texelkante, Tiefenbereich, 1 = gültig, Blende des indirekten Lichts
 }
 
 struct LightGlobals {
@@ -34,6 +34,55 @@ struct LightGlobals {
 @group(4) @binding(11) var field_irr_gi_b: texture_2d<f32>;
 @group(4) @binding(12) var field_rad: texture_2d<f32>;        // Abstrahlung, a = Wasser; Mips
 @group(4) @binding(13) var field_crown: texture_2d<f32>;      // Kronen: Basis, Dach, Dichte, Deckung
+
+// Voriger Stand des indirekten Lichts, solange überblendet wird (indirect.rs).
+@group(4) @binding(22) var prev_irr_sky_r: texture_2d<f32>;
+@group(4) @binding(23) var prev_irr_sky_g: texture_2d<f32>;
+@group(4) @binding(24) var prev_irr_sky_b: texture_2d<f32>;
+@group(4) @binding(25) var prev_irr_gi_r: texture_2d<f32>;
+@group(4) @binding(26) var prev_irr_gi_g: texture_2d<f32>;
+@group(4) @binding(27) var prev_irr_gi_b: texture_2d<f32>;
+@group(4) @binding(28) var prev_rad: texture_2d<f32>;
+
+struct Sh3 {
+    r: vec4<f32>,
+    g: vec4<f32>,
+    b: vec4<f32>,
+}
+
+fn irr_sky_at(uv: vec2<f32>) -> Sh3 {
+    var s = Sh3(textureSampleLevel(field_irr_sky_r, samp_linear, uv, 0.0),
+        textureSampleLevel(field_irr_sky_g, samp_linear, uv, 0.0), textureSampleLevel(field_irr_sky_b, samp_linear, uv, 0.0));
+    let t = light_info.tree_info.w;
+    if (t < 1.0) {
+        s.r = mix(textureSampleLevel(prev_irr_sky_r, samp_linear, uv, 0.0), s.r, t);
+        s.g = mix(textureSampleLevel(prev_irr_sky_g, samp_linear, uv, 0.0), s.g, t);
+        s.b = mix(textureSampleLevel(prev_irr_sky_b, samp_linear, uv, 0.0), s.b, t);
+    }
+    return s;
+}
+
+fn irr_gi_at(uv: vec2<f32>) -> Sh3 {
+    var s = Sh3(textureSampleLevel(field_irr_gi_r, samp_linear, uv, 0.0),
+        textureSampleLevel(field_irr_gi_g, samp_linear, uv, 0.0), textureSampleLevel(field_irr_gi_b, samp_linear, uv, 0.0));
+    let t = light_info.tree_info.w;
+    if (t < 1.0) {
+        s.r = mix(textureSampleLevel(prev_irr_gi_r, samp_linear, uv, 0.0), s.r, t);
+        s.g = mix(textureSampleLevel(prev_irr_gi_g, samp_linear, uv, 0.0), s.g, t);
+        s.b = mix(textureSampleLevel(prev_irr_gi_b, samp_linear, uv, 0.0), s.b, t);
+    }
+    return s;
+}
+
+// Abstrahlung des Geländes, a = Wasser.
+fn rad_at(uv: vec2<f32>, lod: f32) -> vec4<f32> {
+    let now = textureSampleLevel(field_rad, samp_linear, uv, lod);
+    let t = light_info.tree_info.w;
+    if (t >= 1.0) {
+        return now;
+    }
+    return mix(textureSampleLevel(prev_rad, samp_linear, uv, lod), now, t);
+}
 
 // Höhe über dem Meer in km.
 fn altitude_km(y: f32) -> f32 {

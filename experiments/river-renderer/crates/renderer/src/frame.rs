@@ -326,7 +326,7 @@ pub struct FrameCtx<'a> {
     pub frame: &'a wgpu::BindGroup,
     pub surface: &'a wgpu::BindGroup,
     /// Gruppe 4 (Licht-Felder).
-    pub light: &'a wgpu::BindGroup,
+    pub light: &'a crate::fields::light::LightField,
     pub targets: &'a Targets,
     pub output: &'a wgpu::TextureView,
     pub switches: &'a Switches,
@@ -366,7 +366,7 @@ impl<'a> FrameCtx<'a> {
         }
         // Feld-Erzeuger binden Gruppe 4 selbst, ohne ihre eigenen Ziele.
         if !name.starts_with("fields/") {
-            pass.set_bind_group(4, self.light, &[]);
+            pass.set_bind_group(4, self.light.group(), &[]);
         }
         pass
     }
@@ -406,7 +406,7 @@ impl<'a> FrameCtx<'a> {
         pass.set_bind_group(0, self.frame, &[]);
         pass.set_bind_group(1, self.surface, &[]);
         pass.set_bind_group(2, read, &[]);
-        pass.set_bind_group(4, self.light, &[]);
+        pass.set_bind_group(4, self.light.group(), &[]);
     }
 }
 

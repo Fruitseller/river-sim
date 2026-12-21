@@ -1,0 +1,117 @@
+//! Das indirekte Licht über mehrere Bilder verteilt. Drei Stände: der vorige und
+//! der gezeigte werden im Shader überblendet, der dritte ist in Arbeit. Ein
+//! Stand wird erst gezeigt, wenn er vollständig ist; die Blende dauert so
+//! lange wie die Arbeit am nächsten. Wandert die Sonne oder wächst das Gelände
+//! im Zeitraffer, läuft das Licht damit stetig mit, ohne Bildzeitspitzen.
+//! Sonnenschatten und Himmel rechnet jedes Bild selbst (`STAGES`).
+
+use std::cell::Cell;
+
+use super::{SETS, Step, run};
+use crate::frame::FrameCtx;
+
+/// Ein unteilbares Stück Arbeit.
+pub(super) struct Job {
+    /// Grob in ms auf dem M4 Max, für `light_budget`.
+    pub cost: f32,
+    /// Nur ab so vielen Abprallern (`gi_bounce`).
+    pub min_bounce: u32,
+    /// Horizonte: nur bei neuem Gelände.
+    pub horizon: bool,
+    pub steps: Vec<Step>,
+}
+
+/// Kürzeste Blende in Bildern.
+const MIN_BLEND: u32 = 6;
+
+pub(super) struct Indirect {
+    jobs: [Vec<Job>; SETS],
+    shown: Cell<usize>,
+    /// Nächstes Stück im Stand `shown + 1`; None = nichts in Arbeit.
+    next: Cell<Option<usize>>,
+    /// Fertig, wartet auf das Ende der Blende.
+    ready: Cell<bool>,
+    /// Ein neuer Durchgang ist nötig (samt Horizonten?).
+    wanted: Cell<bool>,
+    horizon: Cell<bool>,
+    working_horizon: Cell<bool>,
+    blend: Cell<f32>,
+    blend_step: Cell<f32>,
+    /// Bilder, die der laufende Durchgang schon braucht.
+    frames: Cell<u32>,
+}
+
+impl Indirect {
+    pub fn new(jobs: [Vec<Job>; SETS]) -> Indirect {
+        Indirect {
+            jobs,
+            shown: Cell::new(0),
+            next: Cell::new(None),
+            ready: Cell::new(false),
+            wanted: Cell::new(false),
+            horizon: Cell::new(false),
+            working_horizon: Cell::new(false),
+            blend: Cell::new(1.0),
+            blend_step: Cell::new(1.0),
+            frames: Cell::new(0),
+        }
+    }
+
+    /// Stand, der ab diesem Bild gezeigt wird (nach `advance`).
+    pub fn shown(&self) -> usize {
+        self.shown.get()
+    }
+
+    /// Anteil des gezeigten Stands, der Rest ist der vorige.
+    pub fn blend(&self) -> f32 {
+        // Weich an beiden Enden wäre bei Dauerlauf ein Pulsieren: linear.
+        self.blend.get().min(1.0)
+    }
+
+    pub fn request(&self, horizon: bool) {
+        self.wanted.set(true);
+        self.horizon.set(self.horizon.get() || horizon);
+    }
+
+    pub fn advance(&self, encoder: &mut wgpu::CommandEncoder, ctx: &FrameCtx) {
+        self.blend.set(self.blend.get() + self.blend_step.get());
+        let budget = ctx.switches.get("light_budget");
+        // Erstes Bild, Referenzbild und Budget 0: vollständig, ohne Blende.
+        let at_once = ctx.world_dirty || ctx.accumulate || budget <= 0.0;
+        if self.next.get().is_none() && !self.ready.get() && self.wanted.get() {
+            self.wanted.set(false);
+            self.working_horizon.set(self.horizon.replace(false));
+            self.next.set(Some(0));
+            self.frames.set(0);
+        }
+        if let Some(first) = self.next.get() {
+            self.frames.set(self.frames.get() + 1);
+            let jobs = &self.jobs[(self.shown.get() + 1) % SETS];
+            let bounces = ctx.switches.get("gi_bounce") as u32;
+            let mut left = if at_once { f32::MAX } else { budget };
+            let mut k = first;
+            let mut steps: Vec<&Step> = Vec::new();
+            while k < jobs.len() && left > 0.0 {
+                let job = &jobs[k];
+                k += 1;
+                if job.min_bounce > bounces || (job.horizon && !self.working_horizon.get()) {
+                    continue;
+                }
+                left -= job.cost;
+                steps.extend(&job.steps);
+            }
+            for part in steps.chunk_by(|a, b| a.pass == b.pass) {
+                run(encoder, ctx, part[0].pass, part);
+            }
+            let done = k == jobs.len();
+            self.next.set((!done).then_some(k));
+            self.ready.set(done);
+        }
+        if self.ready.get() && (at_once || self.blend.get() >= 1.0) {
+            self.ready.set(false);
+            self.shown.set((self.shown.get() + 1) % SETS);
+            self.blend.set(if at_once { 1.0 } else { 0.0 });
+            self.blend_step.set(1.0 / self.frames.get().max(MIN_BLEND) as f32);
+        }
+    }
+}

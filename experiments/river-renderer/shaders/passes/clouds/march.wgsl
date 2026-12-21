@@ -41,7 +41,7 @@ fn sky_average() -> vec3<f32> {
 // Was von unten in die Wolke scheint: Abstrahlung der Insel, sonst das Meer.
 fn ground_glow(xz: vec2<f32>) -> vec3<f32> {
     let sea = vec3<f32>(0.03, 0.05, 0.07) * sky_irradiance(vec3<f32>(0.0, 1.0, 0.0)) + 0.06 * sky_average();
-    return mix(sea, textureSampleLevel(field_rad, samp_linear, sim_uv(xz), 6.0).rgb, light_field_weight(xz));
+    return mix(sea, rad_at(sim_uv(xz), 6.0).rgb, light_field_weight(xz));
 }
 
 fn cumulus(origin: vec3<f32>, dir: vec3<f32>, limit: f32, offset: f32) -> Layer {

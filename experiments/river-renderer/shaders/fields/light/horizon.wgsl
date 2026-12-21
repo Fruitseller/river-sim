@@ -11,12 +11,15 @@
 @group(3) @binding(4) var out_g: texture_storage_2d<rgba16float, write>;
 @group(3) @binding(5) var out_b: texture_storage_2d<rgba16float, write>;
 
+@group(3) @binding(9) var<uniform> strip: vec4<u32>;     // x = erste Zeile dieses Streifens
+
 fn texel_xz(id: vec2<u32>, size: f32) -> vec2<f32> {
     return frame.field_rect.xy + (vec2<f32>(id) + 0.5) / size * frame.field_rect.w;
 }
 
 @compute @workgroup_size(8, 8)
-fn cs_horizon(@builtin(global_invocation_id) id: vec3<u32>) {
+fn cs_horizon(@builtin(global_invocation_id) invocation: vec3<u32>) {
+    let id = invocation + vec3<u32>(0u, strip.x, 0u);
     let xz = texel_xz(id.xy, f32(textureDimensions(horizon_out).x));
     let sea = frame.grid.w;
     let y0 = max(surface_height_lod(xz, 1.0), sea) + 0.01;
@@ -43,7 +46,8 @@ fn cs_horizon(@builtin(global_invocation_id) id: vec3<u32>) {
 }
 
 @compute @workgroup_size(8, 8)
-fn cs_sky_light(@builtin(global_invocation_id) id: vec3<u32>) {
+fn cs_sky_light(@builtin(global_invocation_id) invocation: vec3<u32>) {
+    let id = invocation + vec3<u32>(0u, strip.x, 0u);
     let packed = textureLoad(horizon_in, id.xy, 0);
     var sh = array<vec4<f32>, 3>(vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0));
     for (var a = 0; a < SKY_AZIMUTHS; a++) {

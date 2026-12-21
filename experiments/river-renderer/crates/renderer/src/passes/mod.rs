@@ -106,7 +106,7 @@ impl Passes {
 
     /// Prüfwerte des letzten Bilds, s. `probe`.
     pub fn read_probe(&self, gpu: &crate::Gpu, frame: &wgpu::BindGroup, targets: &Targets) -> Vec<[f32; 4]> {
-        self.probe.read(gpu, frame, self.fields.surface(), self.fields.light(), targets, self.water.surface_out())
+        self.probe.read(gpu, frame, self.fields.surface(), self.fields.light().group(), targets, self.water.surface_out())
     }
 
     pub fn record(&self, encoder: &mut wgpu::CommandEncoder, ctx: &FrameCtx) {

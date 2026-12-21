@@ -249,10 +249,8 @@ fn terrain_sky_light(world: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
         return free;
     }
     let uv = sim_uv(world.xz);
-    let e = vec3<f32>(
-        sh_irradiance(textureSampleLevel(field_irr_sky_r, samp_linear, uv, 0.0), n),
-        sh_irradiance(textureSampleLevel(field_irr_sky_g, samp_linear, uv, 0.0), n),
-        sh_irradiance(textureSampleLevel(field_irr_sky_b, samp_linear, uv, 0.0), n));
+    let sh = irr_sky_at(uv);
+    let e = vec3<f32>(sh_irradiance(sh.r, n), sh_irradiance(sh.g, n), sh_irradiance(sh.b, n));
     // Kosinusgewichtet nimmt selbst eine Schlucht ihrem Boden nur ein Fünftel
     // des Himmels; der Exponent hebt den Unterschied Tal gegen Grat an.
     let open = clamp(e.g / max(free.g, 1e-5), 0.0, 1.0);
@@ -266,10 +264,8 @@ fn terrain_bounce_light(world: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
         return vec3<f32>(0.0);
     }
     let uv = sim_uv(world.xz);
-    return w * sw(SW_GI_GAIN) * vec3<f32>(
-        sh_irradiance(textureSampleLevel(field_irr_gi_r, samp_linear, uv, 0.0), n),
-        sh_irradiance(textureSampleLevel(field_irr_gi_g, samp_linear, uv, 0.0), n),
-        sh_irradiance(textureSampleLevel(field_irr_gi_b, samp_linear, uv, 0.0), n));
+    let sh = irr_gi_at(uv);
+    return w * sw(SW_GI_GAIN) * vec3<f32>(sh_irradiance(sh.r, n), sh_irradiance(sh.g, n), sh_irradiance(sh.b, n));
 }
 
 fn sky_light(world: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
@@ -314,7 +310,7 @@ fn scene_radiance(origin: vec3<f32>, dir: vec3<f32>, spread: f32) -> vec3<f32> {
     let hit = origin.xz + dir.xz * t;
     let texel = frame.field_rect.w / f32(textureDimensions(field_rad).x);
     let lod = log2(max(t * spread / texel, 1.0));
-    return textureSampleLevel(field_rad, samp_linear, sim_uv(hit), lod).rgb;
+    return rad_at(sim_uv(hit), lod).rgb;
 }
 
 // Strecke bis zum Gelände, −1 = verfehlt.

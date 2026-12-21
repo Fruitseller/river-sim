@@ -14,6 +14,8 @@
 @group(3) @binding(5) var field_color: texture_2d<f32>;
 @group(3) @binding(6) var field_surface: texture_2d<f32>;    // G Fels, B Schnee
 
+@group(3) @binding(9) var<uniform> strip: vec4<u32>;     // x = erste Zeile dieses Streifens
+
 fn xz_of(id: vec2<u32>, size: f32) -> vec2<f32> {
     return frame.field_rect.xy + (vec2<f32>(id) + 0.5) / size * frame.field_rect.w;
 }
@@ -63,12 +65,12 @@ fn radiosity(id: vec2<u32>, with_bounce: bool) {
 
 @compute @workgroup_size(8, 8)
 fn cs_rad_first(@builtin(global_invocation_id) id: vec3<u32>) {
-    radiosity(id.xy, false);
+    radiosity(id.xy + vec2<u32>(0u, strip.x), false);
 }
 
 @compute @workgroup_size(8, 8)
 fn cs_rad(@builtin(global_invocation_id) id: vec3<u32>) {
-    radiosity(id.xy, true);
+    radiosity(id.xy + vec2<u32>(0u, strip.x), true);
 }
 
 @compute @workgroup_size(8, 8)
@@ -98,7 +100,8 @@ fn water_glint(q: vec3<f32>, to: vec3<f32>) -> vec3<f32> {
 }
 
 @compute @workgroup_size(8, 8)
-fn cs_gather(@builtin(global_invocation_id) id: vec3<u32>) {
+fn cs_gather(@builtin(global_invocation_id) invocation: vec3<u32>) {
+    let id = invocation + vec3<u32>(0u, strip.x, 0u);
     let xz = xz_of(id.xy, f32(textureDimensions(out_r).x));
     let sea = frame.grid.w;
     let y0 = max(surface_height_lod(xz, 1.5), sea) + 0.02;

@@ -48,8 +48,8 @@ impl FieldStage {
     }
 
     /// Gruppe 4 (`common/light_fields.wgsl`).
-    pub fn light(&self) -> &wgpu::BindGroup {
-        self.light.group()
+    pub fn light(&self) -> &light::LightField {
+        &self.light
     }
 
     /// Neue interne Auflösung: nur das Luft-Volumen hängt am Bild.
