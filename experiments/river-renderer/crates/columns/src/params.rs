@@ -18,7 +18,7 @@ pub const PARAMS: &[(&str, f32, &str)] = &[
     ("caustic", 0.12, "Kaustik auf dem Flussbett"),
     ("leaf_sun", 1.0, "Sonnenlicht im Laub"),
     ("leaf_sky", 0.8, "Himmelslicht im Laub"),
-    ("exposure", 1.65, "Belichtung in Blenden"),
+    ("exposure", 1.9, "Belichtung in Blenden"),
     ("sharpen", 0.5, "Schärfe der Ausgabe"),
     ("contrast", 1.4, "Kontrast der Ausgabe"),
     ("saturation", 1.35, "Sättigung der Ausgabe"),

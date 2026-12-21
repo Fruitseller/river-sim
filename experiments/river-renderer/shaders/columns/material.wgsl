@@ -3,7 +3,7 @@
 #import "trace.wgsl"
 
 @bind var surface: texture_2d<f32>;   // Bewuchs, freier Fels, Schnee, Härte
-@bind var cover: texture_2d<f32>;     // Schutt, Eis, Rohboden, Talwiese
+@bind var cover: texture_2d<f32>;     // Schutt, Eis, Nähe zu stehendem Wasser, Talwiese
 @bind var bio: texture_2d<f32>;       // Wald, Vegetation, Flussnähe, Sand
 @bind var hydro: texture_2d<f32>;     // Regen, Bankalter, log2 Abfluss, Fahne
 @bind var river_a: texture_2d<f32>;   // Fließrichtung, Gewicht, Kiesbank
@@ -71,8 +71,8 @@ fn material(p: vec3f, uv: vec2f, lod: f32, n: vec3f) -> Mat {
     // Wiese, Matte, Heide.
     let alpine = smoothstep(7.5, 1.0, g.w);
     let moist = sat(0.15 + 0.55 * b.z + 0.45 * hol + 0.35 * cv.w + 0.8 * (a.x - 0.5) + 0.25 * hy.x);
-    let lush = vec3f(0.060, 0.088, 0.026);
-    let dry = vec3f(0.165, 0.140, 0.062);
+    let lush = vec3f(0.070, 0.100, 0.024);
+    let dry = vec3f(0.205, 0.165, 0.058);
     let heath = vec3f(0.110, 0.088, 0.050);
     var grass = mix(dry, lush, smoothstep(0.18, 0.72, moist + 0.35 * (m.x - 0.5)));
     grass = mix(grass, heath, alpine * smoothstep(0.35, 0.65, m.x + 0.25 * a.w) * 0.85);
@@ -116,6 +116,12 @@ fn material(p: vec3f, uv: vec2f, lod: f32, n: vec3f) -> Mat {
     let sand_w = max(smoothstep(0.30, 0.65, sb * low + 0.25 * (m.x - 0.5)), sea_near * (1.0 - rock));
     let sand = mix(vec3f(0.50, 0.41, 0.27), vec3f(0.62, 0.53, 0.38), m.x) * mix(0.9, 1.1, f.z);
     c = mix(c, sand, sand_w * (1.0 - rock) * (1.0 - gravel_w));
+
+    // Ufersaum stehender Gewässer: Schlick und Sand, dahinter Ried. Nach der
+    // geglätteten Nähe; das Spiegelfeld selbst endet an Zellkanten.
+    let near = (cv.z + 0.16 * (m.x - 0.5) + 0.10 * (f.x - 0.5)) * smoothstep(0.02, 0.0, ra.z) * smoothstep(0.05, 0.12, p.y - W.sea);
+    c = mix(c, vec3f(0.115, 0.125, 0.040) * mix(0.7, 1.3, f.x), smoothstep(0.08, 0.24, near) * 0.75 * (1.0 - rock));
+    c = mix(c, vec3f(0.26, 0.225, 0.155) * mix(0.8, 1.15, f.z), smoothstep(0.33, 0.42, near) * (1.0 - 0.7 * rock));
 
     // Schnee: gleitet von Steilem ab, hält sich in Mulden.
     let snow = smoothstep(0.42, 0.58, s.z * 1.25 + 0.30 * hol + 0.22 * (m.x - 0.5) - 0.34 * max(slope - 0.55, 0.0));

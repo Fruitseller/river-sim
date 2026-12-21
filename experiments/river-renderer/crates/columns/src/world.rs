@@ -30,7 +30,8 @@ pub struct World {
     pub still: Vec<f32>,
     /// n²×4 (u8): Bewuchs, freier Fels, Schnee, Härte.
     pub surface: Vec<u8>,
-    /// n²×4 (u8): Schutthalde, Gletschereis, Rohboden, Talboden-Wiese.
+    /// n²×4 (u8): Schutthalde, Gletschereis, Nähe zu stehendem Wasser (ersetzt
+    /// den hier leeren Rohboden), Talboden-Wiese.
     pub cover: Vec<u8>,
     /// n²×4 (u8): Waldmaske, Vegetation, Flussnähe, Sand.
     pub bio: Vec<u8>,
@@ -133,6 +134,13 @@ impl World {
             .collect();
         carve_raster_water(n, &mut world.base, &mut filled, &raster, sea);
         world.still = still_water(n, &world.base, &filled, sea);
+        let wet: Vec<f32> =
+            (0..n * n).map(|k| if world.still[k] - world.base[k] > 0.015 { 1.0 } else { 0.0 }).collect();
+        let mut near = wet.clone();
+        smooth(n, &mut near, &vec![true; n * n], 3);
+        for k in 0..n * n {
+            world.cover[4 * k + 2] = unit8(near[k]);
+        }
         Ok(world)
     }
 
