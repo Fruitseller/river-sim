@@ -725,6 +725,11 @@ func _ready() -> void:
 ## der Studie doppelt so viel ohne sichtbaren Gewinn (die Dreiecke liegen in der
 ## Übersicht unter einem Pixel), Normalen und Rinnen kommen ohnehin aus der
 ## feineren Backtextur. Messreihe: docs/graphics-quality.md, Abschnitt #153.
+## Vertices je Gitterabstand (#341, `RS_TERRAIN_DENSITY`, 1/2/4).
+static func terrain_density() -> int:
+	var env := OS.get_environment("RS_TERRAIN_DENSITY")
+	return clampi(int(env), 1, 4) if env.is_valid_int() else 4
+
 static func terrain_grid_for(quality: String, n: int) -> int:
 	return PERFORMANCE_TERRAIN_GRID if quality == "performance" else n
 
@@ -834,7 +839,7 @@ func _setup_amplifier(slope_code: float) -> bool:
 		terrain_mat.set_shader_parameter("detail_enabled", false)
 	# Das Netz liest die feine Fläche auf der Mip-Stufe seines Vertexabstands.
 	terrain_mat.set_shader_parameter("amplify_vertex_lod",
-		log(float(N * TerrainAmplifier.FACTOR) / float(terrain_grid)) / log(2.0))
+		maxf(0.0, log(float(N * TerrainAmplifier.FACTOR) / float(terrain_grid * terrain_density())) / log(2.0)))
 	if OS.has_environment("RS_AMPLIFY_DEBUG"):
 		terrain_mat.set_shader_parameter("amplify_debug", int(OS.get_environment("RS_AMPLIFY_DEBUG")))
 	return true
@@ -890,6 +895,8 @@ func _setup_scene() -> void:
 	terrain_mat.set_shader_parameter("sea_level", sea)
 	terrain_mat.set_shader_parameter("detail_enabled", render_quality != "performance")
 	terrain_mat.set_shader_parameter("material_enabled", render_quality != "performance")
+	# #341: Landschaftsmaterial, RS_LANDSCAPE=0 zeigt den Stand davor (A/B im selben Build).
+	terrain_mat.set_shader_parameter("landscape_v2", OS.get_environment("RS_LANDSCAPE") != "0")
 	_setup_relief()
 	_setup_canopy()
 	terrain_tiles = TerrainTiles.new()
@@ -897,6 +904,12 @@ func _setup_scene() -> void:
 	add_child(terrain_tiles)
 	var y_range := _tile_height_range()
 	terrain_tiles.build(world_size, terrain_grid, terrain_mat, y_range.x, y_range.y)
+	# #341: dichteres Netz, damit die Verfeinerung (#238) als echte Form mit
+	# Silhouette ankommt statt nur als Normale. Ohne Verfeinerung bleibt es
+	# bei einem Vertex je Gitterpunkt (der Back-Pass hat keine feinere Fläche).
+	if amplifier != null and terrain_density() > 1:
+		for t in terrain_tiles.instances.size():
+			terrain_tiles.set_density(t, terrain_density())
 	# Material-Kalibrierung (#174 D); die Gewichte kommen mit jedem
 	# Overlay-Frame (`cover`, `surface`).
 	apply_calibration(sim, "material", [terrain_mat])
