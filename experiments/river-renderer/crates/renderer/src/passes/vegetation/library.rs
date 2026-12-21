@@ -114,7 +114,7 @@ pub fn wgsl() -> String {
 }
 
 impl Library {
-    /// Meshes entstehen einmal je Prozess (aus dem Platten-Cache, sonst ~2 s Rechnung),
+    /// Meshes entstehen einmal je Prozess (aus dem Platten-Cache, ~20 ms),
     /// hochgeladen wird je Aufruf.
     pub fn new(device: &wgpu::Device) -> Library {
         static DATA: OnceLock<Data> = OnceLock::new();
