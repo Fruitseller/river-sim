@@ -67,6 +67,8 @@ float corridor_shore_share(float gamma) {
 // Lage des Thalwegs und Bett-Schelf (Spiegel von CorridorProfile.thalwegShift
 // und .bedShelf, #341): die Wasserfläche färbt nach demselben Querprofil,
 // das der Korridor als Geometrie baut. Entwurfsphase, noch nicht im Register.
+// Abweichung: steht am Prallhang eine Wand innerhalb der Band-Halbbreite,
+// rückt der Thalweg nur im Mesh zur Mitte (CorridorProfile.thalwegWallSteps).
 const float CORRIDOR_THALWEG_SHIFT = 0.5;
 const float CORRIDOR_BED_SHELF_BASE = 0.6;
 const float CORRIDOR_BED_SHELF_BEND = 0.35;
