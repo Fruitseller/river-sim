@@ -15,6 +15,12 @@
 // ihrer x-Achse gestreckt (Wolkenstraßen), diese Achse zeigt in den Wind.
 const vec2 AIR_CLOUD_AXIS = vec2(0.93897, 0.34429);
 
+// Abstand zur Kamera (Welteinheiten), ab dem Wolken einblenden: eine
+// Kamera in der Wolkenschicht (Tal-Ansicht) sähe sonst eine Wand aus Watte.
+// Ihr Schatten blendet mit (air/pass.glsl, sun_bake.gdshaderinc): ein
+// Schatten ohne sichtbare Wolke las sich als schmutziger Fleck.
+const vec2 AIR_CLOUD_NEAR = vec2(18.0, 45.0);
+
 // Welt-xz → Kartenkoordinate (kachelnd). `drift` verschiebt die Karte mit dem
 // Wind, `tile` ist ihre Kantenlänge in Welteinheiten.
 vec2 air_cloud_uv(vec2 xz, vec2 drift, float tile) {

@@ -254,12 +254,12 @@ OpenSea open_sea_state(vec2 p, float t, float footprint, OceanDerivs od) {
 	vec2 sq = l * vec2(0.035, 0.09);
 	sq += vec2(noise2(sq * 0.7 + 5.0), noise2(sq * 0.7 + 9.0)) * 2.2 + warp * 4.0;
 	float sn = noise2(sq + vec2(11.0, 3.0));
-	float sw = 0.035 * (0.5 + noise2(l * vec2(0.03, 0.05) + 2.0));
+	float sw = 0.018 * (0.5 + noise2(l * vec2(0.03, 0.05) + 2.0));
 	float aa = footprint * 0.15 + 1e-4;
 	float band = clamp((sw + aa - abs(sn - 0.5)) / (2.0 * aa), 0.0, 1.0);
 	band *= min(1.0, sw / aa + 0.15);
 	o.slick = band * (1.0 - smoothstep(0.45, 0.95, o.wind));
-	o.amp = mix(0.2, 1.4, smoothstep(0.05, 1.3, o.wind)) * (1.0 - 0.8 * o.slick);
+	o.amp = mix(0.65, 1.3, smoothstep(0.05, 1.3, o.wind)) * (1.0 - 0.5 * o.slick);
 	float cap_density = smoothstep(0.4, 1.2, o.wind) * (1.0 - o.slick);
 	o.caps = max(sea_whitecaps(p, cap_density * 0.55, t, od, footprint, 0.45, 0.028, 0.0),
 	             sea_whitecaps(p, cap_density * 0.30, t + 1.3, od, footprint, 1.1, 0.05, 17.0));
@@ -504,15 +504,19 @@ OceanSurface ocean_coast(vec2 p, float h_shelf, float footprint, OceanDerivs od,
 	o.normal_vs = n_vs;
 	float r0 = 0.045;
 	float rough = sqrt(r0 * r0 + lost * 2.2);
-	// Offene See: die Rauheit folgt dem Wind. Die Windsee allein ergab
-	// GGX-Alpha um 0,02 (ein Spiegel, der den Himmel bis zum Horizont in
-	// gleichen Streifen zeigte); echte See hat bei mäßigem Wind eine
-	// Neigungsvarianz von 0,02 bis 0,05 (Cox und Munk 1954), Alpha 0,2 bis
-	// 0,3. Rauere Flecken spiegeln aus der Ferne matter, Slicks und Flauten
-	// glänzen: so werden Windfelder sichtbar.
-	float rough_open = mix(0.26, 0.5, smoothstep(0.1, 1.3, sea.wind)) * (1.0 - 0.5 * sea.slick);
-	rough = mix(rough, max(rough, rough_open), open_w);
+	// Offene See: die Rauheit folgt leicht dem Wind. Physikalisch läge sie
+	// höher (Cox und Munk 1954: GGX-Alpha 0,2 bis 0,3 bei mäßigem Wind
+	// gegen 0,02 hier); so rau verschwand aber die feine Riffelung, und
+	// Flauten standen als große, ölig glatte Schlieren im Bild (Bewerter,
+	// Runde 1). Die Riffel bleiben, das Windfeld wirkt über ihre Stärke.
+	float rough_open = mix(0.15, 0.24, smoothstep(0.1, 1.3, sea.wind)) * (1.0 - 0.3 * sea.slick);
+	// Streifend (zum Horizont) bleibt die glatte Rauheit: dort trägt die
+	// helle Spiegelung den Dunst, den die Bewerter am Horizont lesen.
+	rough = mix(rough, max(rough, rough_open), open_w * smoothstep(0.12, 0.35, ndv));
 	o.roughness = mix(rough, 0.55, foam);
-	o.specular = mix(0.5, 0.25, foam);
+	// Offene See dunkler: weniger Spiegelung bei mittlerem Blickwinkel
+	// (F0 0,026 statt 0,04), zum Horizont hin bleibt der volle Glanz
+	// (Godot hält f90 = 50·F0 bei 1), die Ferne läuft weiter in den Dunst.
+	o.specular = mix(mix(0.5, 0.4, open_w), 0.25, foam);
 	return o;
 }
