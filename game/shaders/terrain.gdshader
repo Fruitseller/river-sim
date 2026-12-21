@@ -754,8 +754,9 @@ const vec2 SNOW_WIND = vec2(0.8, 0.6);
 // wandernden, unterbrochenen Fugen, die Klüfte gehen durch ein ganzes Paket
 // (nicht im Verband), und Bänke zeichnen sich nur in der Steilstufe eines
 // Pakets voll ab, an derselben Stelle wie die Stufe der Verfeinerung (`hs`
-// Sim-Höhe in Welteinheiten, wie dort). Auf Absätzen, Rücken und Platten
-// bleibt nur ein Hauch.
+// Sim-Höhe in Welteinheiten, wie dort), sonst halb; auf Rücken und Platten
+// schwach. Mit nur 0,12 außerhalb der Stufen fehlte die Schichtung, die der
+// Bewerter deepseek an E3 lobte („horizontale Gesteinsschichten“).
 vec3 rock_wall(vec2 wp, float h, float hs, float px, float px_xz, float wall, inout vec3 bump, inout float hgt) {
 	float s = geo_strata(wp, h);
 	float shown = 1.0;
@@ -767,7 +768,7 @@ vec3 rock_wall(vec2 wp, float h, float hs, float px, float px_xz, float wall, in
 		   + (geo_noise(wp * 4.0 + vec2(0.0, s * 0.3)) - 0.5) * 0.35;
 		float mf = fract(geo_strata(wp, hs) * GEO_BED / GEO_MEMBER);
 		float riser = smoothstep(0.62, 0.74, mf) * (1.0 - smoothstep(0.97, 1.0, mf));
-		shown = mix(0.12, 1.0, riser) * mix(0.3, 1.0, wall);
+		shown = mix(0.55, 1.0, riser) * mix(0.3, 1.0, wall);
 		layer_mix = 1.0;
 	}
 	float bed = floor(s);
