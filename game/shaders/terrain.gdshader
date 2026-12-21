@@ -1090,8 +1090,8 @@ void fragment() {
 			hs_col = mix(hs_col, vec3(dot(hs_col, vec3(0.2126, 0.7152, 0.0722))), 0.35);
 			green_s = mix(meadow_s, hs_col, th);
 			land_bump = mix(meadow_b, hs.bump, th);
-			vec3 tint = mix(vec3(0.40, 1.0, 0.25), vec3(0.95, 0.95, 0.40), dry);
-			green_s *= tint * 0.78;
+			vec3 tint = mix(vec3(0.50, 1.0, 0.24), vec3(1.0, 0.92, 0.42), dry);
+			green_s *= tint * 0.84;
 			// Felsköpfe auf steilen Grashängen: wo der Hang-Scan hoch steht.
 			float alpine = smoothstep(veg_alt_lo, veg_alt_hi + 0.05, hval);
 			float crag2 = smoothstep(0.35, 0.9, world_slope) * smoothstep(0.55, 0.8, hs.height + cavity * 0.35)

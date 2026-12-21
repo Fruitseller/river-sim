@@ -44,14 +44,14 @@ const SKY_GROUND_BOTTOM := Color(0.22, 0.27, 0.32)
 ## langen Schatten fast schwarz zulaufen, ein Zwischenstand mit 0,55–0,62
 ## machte das Bild flau und milchig (verworfen, A 4 B 5). Der neutrale Anteil
 ## bleibt, sonst liest sich Fels im Schatten wieder als Schnee.
-const AMBIENT_ENERGY := 0.48
+const AMBIENT_ENERGY := 0.52
 const AMBIENT_SKY_CONTRIBUTION := 0.80
 const AMBIENT_COLOR := Color(0.56, 0.57, 0.58)
 
 ## Tonemapping (Look-Iterationen 9/10): AgX entsättigt und verflacht; mehr
 ## AgX-Kontrast und Sättigung nehmen den Grauschleier, ohne Schnee auszubrennen.
 ## Das Wiesengrün im Terrain-Shader ist dafür etwas blauärmer (satter) gestellt.
-const TONEMAP_EXPOSURE := 0.95
+const TONEMAP_EXPOSURE := 1.06
 const TONEMAP_AGX_CONTRAST := 1.45
 const ADJUST_CONTRAST := 1.08
 const ADJUST_SATURATION := 1.06
