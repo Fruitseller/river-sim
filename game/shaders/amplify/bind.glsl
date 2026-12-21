@@ -85,7 +85,19 @@ void main() {
 	float patch_noise = vnoise(cell / pc.steep.w + 31.7) * 0.65 + vnoise(cell / pc.steep.w * 2.3 + 5.2) * 0.35;
 	off *= mix(pc.region.x, 1.0, smoothstep(0.35, 0.65, patch_noise));
 	// Felsplatten obendrauf (#341), nach der Schranke: sie sind gewollte Form.
-	off += crag(cell, texelFetch(src_flux, p, 0).a);
+	float sim_slope = texelFetch(src_flux, p, 0).a;
+	off += crag(cell, sim_slope);
+	// Felsbänder an Wänden (#341): die Höhe wird je Band (~22 m, gewellt)
+	// zur Bandmitte gezogen. Es entstehen flache Absätze und steile Stufen,
+	// statt dass die Wand als glatter Vorhang mit Runsen hängt.
+	float wall = smoothstep(0.9, 2.4, sim_slope);
+	if (wall > 0.0) {
+		float h = hs * pc.size.z + off;
+		const float band = 0.30;
+		float warp = (vnoise(cell * 0.35 + 3.3) - 0.5) * 0.35 + (vnoise(cell * 1.3 + 8.1) - 0.5) * 0.08;
+		float saw = fract((h + warp) / band) - 0.5;
+		off -= saw * band * 0.95 * wall;
+	}
 	// Schutzmaske und Küstensaum halten die Sim-Höhe (mask.glsl).
 	// Der Küstensaum zusätzlich je Texel: unter ihm ist die Abweichung exakt
 	// null, die Küstenlinie bleibt, wo die Sim sie hat.
