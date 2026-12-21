@@ -339,7 +339,12 @@ selben Build). Stand, Messung und offene Punkte:
 Blattbüscheln, Horste mit Lichtungen: `ForestTrees.gd`, `TreeMesh.gd`,
 `shaders/tree_wood.gdshader`, `tree_place.glsl`) ist seit dem Urteil des
 Eigners Standard, der alte Laubbaum ist entfernt (README § Experiment
-„Wald").
+„Wald"). `RS_SKYSEA=1` (`Lighting.skysea()`) nimmt die dichten
+Kumuli mit Quellkuppen (`shaders/air/pass_skysea.glsl`,
+`cloud_map_skysea.glsl`, Werte `SKYSEA_*`) und das Windfeld mit
+Schaumkronen auf dem offenen Meer (`sea_open_enabled` in
+`ocean_coast.gdshaderinc`); Stand und Urteile: README § Wolken und
+offenes Meer.
 Gelände-Verfeinerung (#238):
 `RS_AMPLIFY=0` nimmt den alten Back-Pass (A/B im selben Build),
 `RS_AMPLIFY_DETAIL=1` lässt den Erosionsfilter je Pixel an,
