@@ -493,7 +493,7 @@ void fragment() {
 	foam *= smoothstep(0.32, 0.66, mix(grain_far * 0.6 + streak * 0.4, grain2 * 0.7 + grain * 0.3, near_w));
 	// Strömungslinien: feine helle Fäden auf jedem fließenden Lauf, kräftiger
 	// über Riffel und Gefälle (die weißen Fäden in Vorlage f).
-	float lines = smoothstep(0.7, 0.9, streak) * (0.14 + 0.3 * max(riffle, steep)) * running * plateau
+	float lines = smoothstep(0.66, 0.88, streak) * (0.22 + 0.3 * max(riffle, steep)) * running * plateau
 		* mix(0.5, 1.0, near_w);
 	foam = clamp(foam + lines, 0.0, 1.0);
 	water_final = mix(water_final, water_ocean_shallow_color, in_sea * (1.0 - presence * 0.5));
