@@ -81,7 +81,8 @@ scripts/motion.sh $E ausgabe/ [rr-Argumente…]     # Clips mit/ohne TAAU, Flimm
 Schalter (`--set name=wert`, im Viewer per Taste; Liste druckt jeder Lauf):
 `jitter render_scale channel_res river_min_q channel_carve height_res surface_godot surface_synth surface_talus terrain terrain_px terrain_morph
 surface_rock surface_shell surface_material surface_micro surface_debug water water_* vegetation veg_meadow
-veg_size veg_symbol veg_thin veg_lod veg_fade veg_wind veg_ao veg_debug sun sky_light debug_view
+veg_size veg_symbol veg_thin veg_full veg_budget veg_prune veg_occlude veg_aggregate veg_fade
+veg_wind veg_ao veg_ao_baked veg_debug sun sky_light debug_view
 sun_disk stress taa taa_frames taa_clip dof dof_tilt bloom sharpen exposure tonemap`, Licht und Luft s. u. `debug_view`: 1 Albedo,
 2 Normale, 3 Tiefe, 4 Klasse, 5 Rauheit, 6 Bewegung (|Pixel| / 16), 7 Sonnen-
 Sichtbarkeit, 8 Himmelslicht, 9 Abpraller, 10 Offenheit. `height_res` und `sun_res`
@@ -241,33 +242,47 @@ Welt stehen ortsfest in EINEM Puffer; die Kamera wählt nur aus.
 | --- | --- | --- |
 | Wasserabstand `veg_shore` (r fließend, g stehend, b umgelagerter Kies, a Meer; Welteinheiten bis 0,88) | `shore.wgsl` | neuer Stand |
 | Standort `veg_site` (Baumdichte, Nadelholz, Alter, Wuchshöhe), `veg_ground` (Gebüsch, Schilf, Gras, Feuchte) | `site.wgsl` | neuer Stand |
-| Kandidaten je Gitterplatz, Konkurrenz um den Kronenraum, Unterwuchs in den Lücken | `place.wgsl` | neuer Stand |
-| Frustum, Kartensymbol, LOD, Instanzlisten je Mesh × Stufe | `cull.wgsl`, `view.rs` | je Bild |
-| Kronenfeld `crown` samt Mips | `crown.wgsl`, `crown.rs` | je Bild |
-| Gras, Kraut, Blüten um die Kamera (4 Ringe, je doppelter Abstand) | `meadow.wgsl` | je Bild |
+| Bäume mit Konkurrenz um den Kronenraum, Unterwuchs, Totholz, Bestands-Körper | `place.wgsl` | neuer Stand |
+| Kronenfeld `crown` samt Mips | `crown.wgsl`, `crown.rs` | neuer Stand |
+| Gras, Kraut, Blüten, Farn um die Kamera (4 Ringe), angehängt an den Pflanzen-Puffer | `meadow.wgsl` | je Bild |
+| Frustum, Gelände-Verdeckung, Kartensymbol, Detail, Instanzlisten | `cull.wgsl`, `view.rs` | je Bild |
+| Zeichnen, Wind | `tree.wgsl`, `wind.wgsl` | je Bild |
 
-- **Ökologie** steht nur in `site.wgsl` (wo und wie alt) und `pick_tree` in
-  `place.wgsl` (welche Art). Wo Wasser ist, erfährt sie nur aus `cs_seed` in
-  `shore.wgsl` (Quelle `common/channel.wgsl`).
-- **Meshes** kommen nur aus `library.rs` (Crate `flora`, dazu Schilf). Gerechnete Bäume
-  liegen als Platten-Cache in `target/cache/` (prüft selbst, ob er zu den Quellen passt). Eine andere
-  Quelle liefert je Eintrag 4 Stufen mit `flora::Vertex` und eine Kronen-Hülle.
-- **LOD-Übergang** ohne Dither und `discard`: Beim Hochladen bekommt jedes Blatt
-  seinen Schwerpunkt; in der Übergangszone schrumpfen die Blätter der einen Stufe
-  darauf zusammen, die der anderen wachsen (`veg_fade=0` zeigt den harten Wechsel).
-- **`crown`** (Rgba16Float, 4096²): r Kronenbasis, g Kronendach über dem Gelände
-  des Texels (Welteinheiten), b Extinktion/40 (1/Welteinheit), a Deckung.
-  Gerastert aus denselben Pflanzen mit derselben Symbolgröße, daher je Bild.
-- **Flags** der Klasse `vegetation`: Bit 0 Laub (durchscheinend), Bit 1
-  Bodenbewuchs, keins = Holz. Instanz = Nummer im Pflanzen-Puffer.
+- **Ökologie** steht nur in `site.wgsl` (wo und wie alt), `species.wgsl` (welche Art,
+  welcher Ton) und `community` in `meadow.wgsl` (Bodengesellschaften). Wo Wasser ist,
+  erfährt sie nur aus `cs_seed` in `shore.wgsl` (Quelle `common/channel.wgsl`).
+- **Bestand:** Wald steht, wo die Sim ihn führt (`forest`), ganz oder gar nicht;
+  Rauschen verschiebt die Grenze und schneidet Lichtungen. Kronen überlappen sich
+  (`PACK`), eine zweite Schicht füllt Lücken, davor ein Saum aus Büschen, außerhalb
+  Haine und seltene Einzelbäume. `rr cover <export>` misst die Deckung von oben aus den
+  Meshes (`--aggregate 1`: mit den Bestands-Körpern der Ferne).
+- **Meshes** kommen nur aus `library.rs` (`flora::library`, `flora::ground_library`,
+  `clumps.rs`). 20 Byte je Vertex wie `flora::pack`, aber mit Ankerpunkt und Rang je
+  Laub-Element, die der Übergang braucht; Indizes 16 Bit. Gerechnete
+  Bäume liegen als Platten-Cache in `target/cache/` (prüft selbst, ob er passt).
+- **Detail nach Bildfläche:** `veg_budget` Dreiecke je Pixel Pflanzenfläche. Innerhalb
+  einer Stufe entfallen Laub-Elemente nach Rang, der Rest wächst zum Ausgleich; die
+  Stufe wechselt mit derselben Bewegung, ohne Dither und `discard`. `veg_full=1` ist
+  die Qualitätsstufe (fünffaches Budget, keine Bestands-Körper).
+- **Ferne:** Unter `veg_aggregate` Pixel Baumhöhe (auf 1410 Zeilen bezogen) vertritt ein
+  Bestands-Körper rund zehn Bäume im Innern geschlossener Bestände; Rand, Lichtungen
+  und die ranghöchsten Überhälter bleiben Einzelbäume.
+- **`crown`** (Rgba16Float, 4096², weltfest): r Kronenbasis, g Kronendach über dem
+  Gelände des Texels (Welteinheiten), b Extinktion/40 (1/Welteinheit), a Deckung. Echte
+  Größe, ohne das Kartensymbol der Kamera; Stämme fehlen darin.
+- **Flags** der Klasse `vegetation`: Bit 0 Laub (durchscheinend), Bit 1 Bodenbewuchs,
+  keins = Holz. **Instanz:** Bits 16–23 Himmelslicht durch die eigene Krone, gelesen mit
+  `surface_ao(s)`; 0–7 Nummer.
+- **Übergang ao:** `veg_ao_baked=1` legt es zusätzlich in die Albedo, bis `light.wgsl`
+  Himmel und Abpraller mit `surface_ao(s)` malnimmt. Danach Schalter und Zeile löschen.
+- **Wind:** ein Böenfeld, Ausschlag je Art, im Bestand gedämpft; `world_prev` trägt
+  dieselbe Verschiebung zur Zeit des Vorbilds. Nicht enthalten: Größenänderung durch
+  Kartensymbol und Stufenwechsel bei bewegter Kamera.
 - **Zweite Ansicht** (Schattenkarte): `cull_depth(encoder, ctx, view_proj, px)` vor,
   `draw_depth_only(pass, ctx)` im Tiefenpass; Muster `Renderer::vegetation_depth`.
-- **Baumschatten** rechnet das Licht aus `crown` (§ Licht und Luft, Kronen); deshalb
-  legt `Passes::new` die Vegetation vor den Feldern an, und `record` rechnet Gelände →
-  Vegetation → Lichtfelder.
 
-Prüfen: `--set debug_view=1 --set veg_ao=0 --set veg_debug=1` (Art), `2` (Alter), `3`
-(Rang). `rr sweep … --arc 0 --zoom 1 --ramp veg_lod=1:1.35` zeigt nur LOD-Wechsel.
+Prüfen: `--set debug_view=1 --set veg_debug=1` (Art), `2` (Alter); Bestands-Körper sind
+magenta. `rr sweep … --arc 0 --zoom 1 --ramp veg_budget=0.45:0.3` zeigt nur LOD-Wechsel.
 
 ## Oberfläche (Gelände, Fels, Material)
 
@@ -423,5 +438,5 @@ pollster 1.0.3, anyhow 1.0.105. MP4 schreibt ein installiertes ffmpeg. Toolchain
 - Die Fels-Verschiebung (bis 0,42 Welteinheiten) entsteht erst im Vertex-Shader:
   Schattenhöhen, Abpraller und Pflanzenfüße kennen nur das Feld `height`. Bänke werfen
   nur Kontaktschatten, Pflanzen am Wandfuß verschwinden stellenweise im Fels.
-- Vegetation: kein Verdeckungs-Culling, `crown` wird auch bei stehender Kamera neu
-  gerechnet; `veg_ao` steckt in der Albedo und dämpft damit auch die Sonne.
+- Vegetation: Verdeckung nur durch das Gelände (kein Hi-Z), Stämme werfen keinen
+  Schatten, `crown` rechnet bei jedem geänderten Schalter neu (`fields_dirty`).

@@ -2,15 +2,17 @@
 //! samt ihrer Felder. Ablauf je Bild:
 //!
 //! 1. `prepare`, bei neuem Stand: Standort aus den Sim-Feldern, dann alle
-//!    Pflanzen der Welt in EINEN Puffer (`plants.rs`, ortsfest, ohne Kamera).
+//!    Pflanzen der Welt in EINEN Puffer (`plants.rs`, ortsfest, ohne Kamera)
+//!    und daraus das Kronenfeld `crown` (`crown.rs`), ebenso weltfest.
 //! 2. `prepare`, jedes Bild: Auswahl und LOD (`cull.wgsl`) in dicht gepackte
-//!    Instanzlisten je Mesh × Stufe; Kronenfeld `crown` (`crown.rs`).
+//!    Instanzlisten je Mesh × Stufe.
 //!    Gras und Kraut um die Kamera (`meadow.rs`).
-//! 3. `draw`: ein indirekter Aufruf je Mesh × Stufe, einer für die Wiese.
+//! 3. `draw`: ein indirekter Aufruf je Mesh × Zeichen-Schritt.
 //!
 //! Meshes kommen nur aus `library.rs`.
 
 mod bind;
+mod clumps;
 mod crown;
 pub mod library;
 mod meadow;
@@ -30,11 +32,26 @@ pub const SWITCHES: &[Switch] = &[
     Switch { name: "veg_size", default: 1.0, doc: "Baumgröße, Faktor auf die Weltgröße" },
     Switch { name: "veg_symbol", default: 1.7, doc: "Kartensymbol: größter Faktor ferner Bäume (1 = aus)" },
     Switch { name: "veg_thin", default: 0.6, doc: "Ausdünnung mit dem Kartensymbol, Exponent (2 = Fläche bleibt)" },
-    Switch { name: "veg_lod", default: 1.0, doc: "LOD-Qualität: Faktor auf die Pixelhöhe der Stufen" },
+    Switch {
+        name: "veg_full", default: 0.0, doc: "Qualitätsstufe: fünffaches Dreiecks-Budget, keine Bestands-Körper"
+    },
+    Switch { name: "veg_budget", default: 0.45, doc: "Dreiecke je Pixel Pflanzenfläche (LOD-Wahl)" },
+    Switch { name: "veg_prune", default: 1.0, doc: "Laub innerhalb einer LOD-Stufe stetig ausdünnen" },
+    Switch { name: "veg_occlude", default: 1.0, doc: "Pflanzen hinter dem Gelände auslassen" },
+    Switch {
+        name: "veg_aggregate",
+        default: 8.0,
+        doc: "Bestands-Körper unter dieser Baumhöhe (Pixel bei 1410 Zeilen), 0 aus",
+    },
     Switch { name: "veg_fade", default: 1.0, doc: "LOD-Übergang: 1 Laub schrumpft/wächst stetig, 0 harter Wechsel" },
     Switch { name: "veg_wind", default: 1.0, doc: "Wind" },
-    Switch { name: "veg_ao", default: 0.75, doc: "Kronen-Eigenverschattung in der Albedo" },
-    Switch { name: "veg_debug", default: 0.0, doc: "Falschfarben mit debug_view=1: 1 Art, 2 Alter, 3 Rang" },
+    Switch { name: "veg_ao", default: 0.9, doc: "Stärke der Kronen-Eigenverschattung (ao, reist in gb_id)" },
+    Switch {
+        name: "veg_ao_baked",
+        default: 1.0,
+        doc: "Übergang: ao zusätzlich in die Albedo, bis passes/light `surface_ao` liest",
+    },
+    Switch { name: "veg_debug", default: 0.0, doc: "Falschfarben mit debug_view=1: 1 Art, 2 Alter" },
 ];
 
 pub struct VegetationPass {
@@ -58,7 +75,7 @@ impl VegetationPass {
         let library = Library::new(device);
         let plants = plants::Plants::new(init, &library)?;
         let crown = crown::Crown::new(init, &plants, &library)?;
-        let meadow = meadow::Meadow::new(init)?;
+        let meadow = meadow::Meadow::new(init, &plants)?;
         let camera = view::View::new(init, &plants, &library)?;
         let depth_view = view::View::new(init, &plants, &library)?;
         let module = init.shaders.module(device, "passes/vegetation/tree.wgsl")?;
@@ -108,8 +125,8 @@ impl VegetationPass {
     pub fn prepare(&self, encoder: &mut wgpu::CommandEncoder, ctx: &FrameCtx, height: bool) {
         if self.dirty.check(ctx, height) {
             self.plants.record(encoder, ctx);
+            self.crown.record(encoder, ctx, &self.plants);
         }
-        self.crown.record(encoder, ctx, &self.plants);
         if !ctx.switches.on("vegetation") {
             return;
         }
@@ -120,15 +137,17 @@ impl VegetationPass {
     }
 
     /// Für eine Schattenkarte, vor ihrem Pass: Auswahl für `view_proj`
-    /// (Reverse-Z), LOD nach `pixels_per_unit` der Karte. Eine Ansicht je Bild.
+    /// (Reverse-Z), LOD nach `pixels_per_unit` der Karte, `aggregate` 0 Einzelbäume …
+    /// 1 Bestands-Körper. Eine Ansicht je Bild.
     pub fn cull_depth(
         &self,
         encoder: &mut wgpu::CommandEncoder,
         ctx: &FrameCtx,
         view_proj: glam::Mat4,
         pixels_per_unit: f32,
+        aggregate: f32,
     ) {
-        self.depth_view.set(&self.queue, view_proj, pixels_per_unit);
+        self.depth_view.set(&self.queue, view_proj, pixels_per_unit, aggregate);
         self.depth_view.cull(encoder, ctx, &self.plants, "vegetation/cull_depth");
     }
 
@@ -147,23 +166,17 @@ impl VegetationPass {
         }
         pass.set_pipeline(&self.pipeline);
         self.camera.draw(pass, &self.library);
-        if ctx.switches.on("veg_meadow") {
-            self.meadow.draw(pass);
-        }
     }
 
     /// Zählt das letzte Bild aus den indirekten Argumenten.
     pub fn stats(&self, gpu: &crate::Gpu) -> Stats {
         let args = read_u32(gpu, &self.camera.args);
-        let mut s = Stats {
-            plants: read_u32(gpu, &self.plants.counter)[0],
-            tufts: read_u32(gpu, &self.meadow.args)[1],
-            ..Default::default()
-        };
+        let mut s = Stats { plants: read_u32(gpu, &self.plants.counter)[0], ..Default::default() };
         for (b, a) in args.as_chunks::<5>().0.iter().enumerate() {
-            let lod = b % flora::LODS;
-            s.instances[lod] += a[1] as u64;
-            s.triangles[lod] += a[1] as u64 * a[0] as u64 / 3;
+            let (mesh, lod) = (b / library::STEPS, b % library::STEPS / 2);
+            let k = library::group(mesh);
+            s.instances[k][lod] += a[1] as u64;
+            s.triangles[k][lod] += a[1] as u64 * a[0] as u64 / 3;
         }
         s
     }
@@ -182,10 +195,25 @@ impl VegetationPass {
 #[derive(Debug, Default)]
 pub struct Stats {
     pub plants: u32,
-    /// Büschel des Bodenbewuchses (je 6 Dreiecke).
-    pub tufts: u32,
-    pub instances: [u64; flora::LODS],
-    pub triangles: [u64; flora::LODS],
+    /// Je Gruppe (Bäume und Büsche, Bodenpflanzen, Bestands-Körper) und Stufe.
+    pub instances: [[u64; flora::LODS]; 3],
+    pub triangles: [[u64; flora::LODS]; 3],
+}
+
+impl Stats {
+    pub fn describe(&self) -> String {
+        let sum = |v: &[[u64; flora::LODS]; 3]| v.iter().flatten().sum::<u64>();
+        let mut s = format!(
+            "{} Pflanzen in der Welt, Bild {} Instanzen / {:.2} Mio. Dreiecke;",
+            self.plants,
+            sum(&self.instances),
+            sum(&self.triangles) as f64 * 1e-6
+        );
+        for (k, name) in ["Bäume", "Boden", "Körper"].iter().enumerate() {
+            s += &format!(" {name} {:?} / {:?} k", self.instances[k], self.triangles[k].map(|t| t / 1000));
+        }
+        s
+    }
 }
 
 fn read_u32(gpu: &crate::Gpu, buffer: &wgpu::Buffer) -> Vec<u32> {

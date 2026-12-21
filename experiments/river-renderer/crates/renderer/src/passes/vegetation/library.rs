@@ -1,66 +1,77 @@
-//! Die Baum-Bibliothek: EINE Stelle zwischen Mesh-Quelle und Renderer.
+//! Die Pflanzen-Bibliothek: EINE Stelle zwischen Mesh-Quelle und Renderer.
 //!
-//! Quelle ist das Crate `flora` (Arten × Alter × Variante, je `LODS` Stufen),
-//! dahinter das Schilf aus diesem Modul. Alles liegt in einem gemeinsamen
-//! Vertex- und Index-Puffer; ein Eintrag („Pflanzen-Mesh") ist nur seine Nummer.
-//! Wer die Meshes tauscht, ändert `entries` und sonst nichts. Eine Quelle muss
-//! liefern: `LODS` Meshes mit den Attributen von `flora::Vertex`, dazu die
-//! Kronen-Hülle.
+//! Quellen: `flora::library` (Bäume), `flora::ground_library` (Bodenpflanzen),
+//! `clumps.rs` (Bestands-Körper für die Ferne). Alles liegt in einem Vertex- und
+//! einem Index-Puffer; ein Eintrag („Pflanzen-Mesh") ist nur seine Nummer. Wer die
+//! Meshes tauscht, ändert `entries`.
 //!
-//! **Ankerpunkte:** Jedes Laub-Element (zusammenhängende Vertices) bekommt
-//! beim Hochladen seinen Schwerpunkt. Der Vertex-Shader schrumpft Elemente
-//! beim LOD-Wechsel darauf zusammen und lässt die der Zielstufe wachsen
-//! (stochastische Vereinfachung statt Dither, kein `discard`).
+//! **Elemente:** Jedes zusammenhängende Laub-Stück hat einen Ankerpunkt (Schwerpunkt)
+//! und einen Rang 0…1. Der Index-Puffer beginnt mit dem Holz, dann folgen die
+//! Elemente nach Rang. Ein Teil f des Laubs ist damit ein Anfangsstück des
+//! Index-Puffers; der Vertex-Shader schrumpft Elemente an der Grenze auf ihren
+//! Anker und vergrößert die übrigen um 1/√f (stochastische Vereinfachung nach Cook
+//! u. a. 2007). Dieselbe Bewegung trägt den Wechsel der LOD-Stufe.
 
 use std::fmt::Write;
 use std::sync::OnceLock;
 
 use bytemuck::{Pod, Zeroable};
-use flora::{LODS, Species};
+use flora::GROUND_VARIANTS;
+use flora::{GroundKind, LODS, Species};
 use glam::Vec3;
 use wgpu::util::DeviceExt;
 
+use super::clumps;
+
 /// Fester Seed: die Meshes hängen nicht an der Welt.
 const SEED: u64 = 344;
-/// Varianten des Schilfs.
-const REEDS: usize = 3;
+/// Zeichen-Schritte je Mesh: jede Stufe ganz und als Anfangsstück (`PREFIX`), die gröbste nur ganz.
+pub const STEPS: usize = 2 * LODS - 1;
+/// Laub-Anteil des Anfangsstücks.
+const PREFIX: f32 = 0.6;
 
-/// 24 Byte je Vertex, Gegenstück `VsIn` in `tree.wgsl`.
+/// 20 Byte je Vertex, Gegenstück `VsIn` in `tree.wgsl`. Wie `flora::pack`, aber mit
+/// Anker und Rang; Positionen relativ zur Hülle ALLER Stufen eines Meshes.
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 struct Packed {
-    /// xyz Position, w Wind-Gewicht (f16).
-    pos_wind: [u16; 4],
-    /// xyz Ankerpunkt des Elements, w Windphase (f16).
-    anchor_phase: [u16; 4],
-    /// xy Normale oktaedrisch, z ao, w Laub (alle −1…1 bzw. 0…1 als snorm).
-    normal_ao_leaf: [i8; 4],
-    /// Albedo, Wurzel-kodiert.
-    color: [u8; 4],
+    /// xyz Position in der Hülle, w ao.
+    position_ao: [i16; 4],
+    /// xyz Anker in der Hülle, w Rang (Holz −1).
+    anchor_rank: [i8; 4],
+    /// Albedo, Wurzel-kodiert; a Laub.
+    color_leaf: [u8; 4],
+    /// xy Normale oktaedrisch, z Wind-Gewicht, w Windphase.
+    normal_wind: [i8; 4],
 }
 
 pub const VERTEX_LAYOUT: wgpu::VertexBufferLayout<'static> = wgpu::VertexBufferLayout {
     array_stride: size_of::<Packed>() as u64,
     step_mode: wgpu::VertexStepMode::Vertex,
-    attributes: &wgpu::vertex_attr_array![0 => Float16x4, 1 => Float16x4, 2 => Snorm8x4, 3 => Unorm8x4],
+    attributes: &wgpu::vertex_attr_array![0 => Snorm16x4, 1 => Snorm8x4, 2 => Unorm8x4, 3 => Snorm8x4],
 };
 
-/// Kronen-Hülle, Gegenstück `Hull` in `veg.wgsl` (Einheiten des Meshes).
+/// Kronen-Hülle und Mesh-Kennzahlen, Gegenstück `Hull` in `veg.wgsl` (Einheiten des Meshes).
 #[repr(C)]
-#[derive(Clone, Copy, Pod, Zeroable)]
-struct Hull {
-    base: f32,
-    top: f32,
-    radius: f32,
-    extinction: f32,
-    profile: [f32; 8],
-    /// Mittlere Laubfarbe (linear), für ferne Bäume.
-    albedo: [f32; 4],
+#[derive(Clone, Copy, Default, Pod, Zeroable)]
+pub struct Hull {
+    pub base: f32,
+    pub top: f32,
+    pub radius: f32,
+    pub extinction: f32,
+    pub profile: [f32; 8],
+    /// Mittlere Laubfarbe (linear), w Wind-Ausschlag (Mesh-Einheiten).
+    pub albedo: [f32; 4],
+    /// Mitte und halbe Kanten der Hülle aller Stufen.
+    pub center: [f32; 4],
+    pub extent: [f32; 4],
+    /// Dreiecke je Stufe, 0 = fehlt.
+    pub triangles: [f32; LODS],
 }
 
 /// Fester Teil eines indirekten Zeichenaufrufs, Gegenstück `Template`.
 #[repr(C)]
-#[derive(Clone, Copy, Pod, Zeroable)]
+#[derive(Clone, Copy, Default, Pod, Zeroable)]
 struct Template {
     index_count: u32,
     first_index: u32,
@@ -68,33 +79,45 @@ struct Template {
     pad: u32,
 }
 
-struct Entry {
-    lods: Vec<flora::Mesh>,
-    hull: Hull,
+pub struct Entry {
+    /// `LODS` Stufen, fein nach grob; fehlende sind leer.
+    pub lods: Vec<flora::Mesh>,
+    pub hull: Hull,
+    /// Elemente wachsen aus dem Boden statt aus ihrer Mitte.
+    pub rooted: bool,
 }
 
 struct Data {
     vertices: Vec<Packed>,
-    indices: Vec<u32>,
+    indices: Vec<u16>,
     hulls: Vec<Hull>,
     templates: Vec<Template>,
 }
 
 pub struct Library {
     pub vertices: wgpu::Buffer,
+    /// `Uint16`.
     pub indices: wgpu::Buffer,
     pub hulls: wgpu::Buffer,
     pub templates: wgpu::Buffer,
 }
 
+const TREES: usize = Species::ALL.len() * flora::LIBRARY_AGES.len() * flora::LIBRARY_VARIANTS;
+const GROUND: usize = GroundKind::ALL.len() * GROUND_VARIANTS;
+
 /// Zahl der Pflanzen-Meshes.
 pub const fn count() -> usize {
-    Species::ALL.len() * flora::LIBRARY_AGES.len() * flora::LIBRARY_VARIANTS + REEDS
+    TREES + GROUND + clumps::COUNT
 }
 
-/// Zahl der indirekten Zeichenaufrufe (Mesh × Stufe).
+/// Gruppe eines Meshes: 0 Bäume und Büsche, 1 Bodenpflanzen, 2 Bestands-Körper.
+pub fn group(mesh: usize) -> usize {
+    (mesh >= TREES) as usize + (mesh >= TREES + GROUND) as usize
+}
+
+/// Zahl der indirekten Zeichenaufrufe (Mesh × Schritt).
 pub const fn buckets() -> usize {
-    count() * LODS
+    count() * STEPS
 }
 
 /// Inhalt von `generated/flora.wgsl`: Nummern der Arten und Größen.
@@ -103,13 +126,27 @@ pub fn wgsl() -> String {
     for sp in Species::ALL {
         let _ = writeln!(s, "const SP_{}: u32 = {}u;", format!("{sp:?}").to_uppercase(), sp as u32);
     }
-    let _ = writeln!(s, "const FLORA_STAGES: u32 = {}u;", flora::LIBRARY_AGES.len());
-    let _ = writeln!(s, "const FLORA_VARIANTS: u32 = {}u;", flora::LIBRARY_VARIANTS);
-    let _ = writeln!(s, "const MESH_REED: u32 = {}u;", count() - REEDS);
-    let _ = writeln!(s, "const MESH_COUNT: u32 = {}u;", count());
-    let _ = writeln!(s, "const REED_VARIANTS: u32 = {REEDS}u;");
-    let _ = writeln!(s, "const LODS: u32 = {LODS}u;");
-    let _ = writeln!(s, "const BUCKETS: u32 = {}u;", buckets());
+    for g in GroundKind::ALL {
+        let _ = writeln!(s, "const GK_{}: u32 = {}u;", format!("{g:?}").to_uppercase(), g as u32);
+    }
+    for (k, name) in clumps::FAMILIES.iter().enumerate() {
+        let _ = writeln!(s, "const CLUMP_{name}: u32 = {k}u;");
+    }
+    for (name, value) in [
+        ("FLORA_STAGES", flora::LIBRARY_AGES.len()),
+        ("FLORA_VARIANTS", flora::LIBRARY_VARIANTS),
+        ("MESH_GROUND", TREES),
+        ("GROUND_VARIANTS", GROUND_VARIANTS),
+        ("MESH_CLUMP", TREES + GROUND),
+        ("CLUMP_VARIANTS", clumps::VARIANTS),
+        ("MESH_COUNT", count()),
+        ("LODS", LODS),
+        ("STEPS", STEPS),
+        ("BUCKETS", buckets()),
+    ] {
+        let _ = writeln!(s, "const {name}: u32 = {value}u;");
+    }
+    let _ = writeln!(s, "const PREFIX: f32 = {PREFIX:?};");
     s
 }
 
@@ -137,26 +174,54 @@ fn cache_dir() -> std::path::PathBuf {
     std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/cache")
 }
 
+/// Wind-Ausschlag der Kronenspitze: Nadelholz steif, Pappel, Birke und Weide weich.
+fn sway(s: Species) -> f32 {
+    match s {
+        Species::Spruce | Species::Fir | Species::Pine => 0.030,
+        Species::Larch => 0.038,
+        Species::MountainPine => 0.020,
+        Species::Birch | Species::Poplar | Species::Willow => 0.065,
+        Species::Alder | Species::Beech | Species::Maple => 0.045,
+        Species::Shrub => 0.040,
+        Species::Snag => 0.006,
+    }
+}
+
 fn entries() -> Vec<Entry> {
     let library = flora::library_cached(SEED, cache_dir());
     let trees = library.trees.iter().map(|t| t.map(flora::PackedMesh::unpack)).map(|t| {
         let c = t.crown;
-        // Totholz hat keine Krone; eine dünne Hülle hält es im Kronenfeld.
-        let extinction = c.extinction.max(0.3);
         let [r, g, b] = leaf_albedo(&t);
-        Entry {
-            lods: t.lods,
-            hull: Hull {
-                base: c.base,
-                top: c.top,
-                radius: c.radius,
-                extinction,
-                profile: c.profile,
-                albedo: [r, g, b, 0.0],
-            },
-        }
+        let hull = Hull {
+            base: c.base,
+            top: c.top,
+            radius: c.radius,
+            // Totholz hat keine Krone; eine dünne Hülle hält es im Kronenfeld.
+            extinction: c.extinction.max(0.3),
+            profile: c.profile,
+            albedo: [r, g, b, sway(t.species)],
+            ..Default::default()
+        };
+        Entry { lods: t.lods, hull, rooted: false }
     });
-    trees.chain((0..REEDS).map(|v| reed(v as u32))).collect()
+    let ground = library.ground.iter().map(|g| g.map(flora::PackedMesh::unpack)).map(|p| {
+        let h = p.kind.height();
+        let rigid = matches!(p.kind, GroundKind::Log | GroundKind::Driftwood | GroundKind::Stump);
+        let [r, g, b] = p.albedo;
+        let radius = p.bounds.radius;
+        let hull = Hull {
+            top: h,
+            radius,
+            extinction: 1.0,
+            profile: [radius; 8],
+            albedo: [r, g, b, if rigid { 0.0 } else { 0.35 * h }],
+            ..Default::default()
+        };
+        // Ihre zwei Stufen haben so viele Dreiecke wie die groben der Bäume.
+        let empty = [flora::Mesh::default(), flora::Mesh::default()];
+        Entry { lods: empty.into_iter().chain(p.lods).collect(), hull, rooted: true }
+    });
+    trees.chain(ground).chain(clumps::entries()).collect()
 }
 
 /// Mittlere Farbe des Laubs ohne Holz (`Tree::albedo` mittelt den Stamm mit).
@@ -172,24 +237,59 @@ fn build() -> Data {
     let mut d = Data { vertices: Vec::new(), indices: Vec::new(), hulls: Vec::new(), templates: Vec::new() };
     for e in entries() {
         assert_eq!(e.lods.len(), LODS);
-        d.hulls.push(e.hull);
-        for m in &e.lods {
-            d.templates.push(Template {
-                index_count: m.indices.len() as u32,
-                first_index: d.indices.len() as u32,
-                base_vertex: d.vertices.len() as i32,
-                pad: 0,
-            });
-            let anchors = anchors(m);
-            d.vertices.extend(m.vertices.iter().zip(anchors).map(|(v, a)| pack(v, a)));
-            d.indices.extend_from_slice(&m.indices);
+        let mut hull = e.hull;
+        let points = || e.lods.iter().flat_map(|m| &m.vertices).map(|v| Vec3::from(v.position));
+        let lo = points().fold(Vec3::splat(f32::MAX), Vec3::min).min(Vec3::ZERO);
+        let hi = points().fold(Vec3::splat(f32::MIN), Vec3::max);
+        let (center, extent) = ((lo + hi) * 0.5, ((hi - lo) * 0.5).max(Vec3::splat(1e-6)));
+        hull.center = center.extend(0.0).to_array();
+        hull.extent = extent.extend(0.0).to_array();
+        for (lod, m) in e.lods.iter().enumerate() {
+            hull.triangles[lod] = m.triangles() as f32;
+            let base_vertex = d.vertices.len() as i32;
+            let first_index = d.indices.len() as u32;
+            let part = order(m, e.rooted, center, extent, &mut d);
+            let count = m.indices.len() as u32;
+            let whole = Template { index_count: count, first_index, base_vertex, pad: 0 };
+            d.templates.push(whole);
+            if lod + 1 < LODS {
+                d.templates.push(Template { index_count: part, ..whole });
+            }
         }
+        d.hulls.push(hull);
     }
     d
 }
 
-/// Schwerpunkt des zusammenhängenden Elements je Vertex.
-fn anchors(m: &flora::Mesh) -> Vec<Vec3> {
+/// Hängt ein Mesh an: Holz zuerst, dann Laub-Elemente nach Rang, Vertices in
+/// Reihenfolge der ersten Benutzung. Liefert die Indexzahl des Anfangsstücks `PREFIX`.
+fn order(m: &flora::Mesh, rooted: bool, center: Vec3, extent: Vec3, d: &mut Data) -> u32 {
+    let elements = elements(m);
+    let rank = |k: u32| if m.vertices[k as usize].leaf > 0.5 { elements[k as usize].1 } else { -1.0 };
+    let mut triangles: Vec<&[u32; 3]> = m.indices.as_chunks::<3>().0.iter().collect();
+    triangles.sort_by(|a, b| rank(a[0]).total_cmp(&rank(b[0])).then(a[0].cmp(&b[0])));
+    let part = triangles.iter().filter(|t| rank(t[0]) < PREFIX).count() as u32 * 3;
+    let start = d.vertices.len();
+    let mut seen = vec![u16::MAX; m.vertices.len()];
+    for &k in triangles.into_iter().flatten() {
+        let slot = &mut seen[k as usize];
+        if *slot == u16::MAX {
+            let n = d.vertices.len() - start;
+            assert!(n < u16::MAX as usize, "zu viele Vertices für 16-Bit-Indizes");
+            *slot = n as u16;
+            let mut anchor = elements[k as usize].0;
+            if rooted {
+                anchor.y = 0.0;
+            }
+            d.vertices.push(pack(&m.vertices[k as usize], (anchor - center) / extent, rank(k), center, extent));
+        }
+        d.indices.push(*slot);
+    }
+    part
+}
+
+/// Je Vertex: Schwerpunkt seines zusammenhängenden Elements und dessen Rang.
+fn elements(m: &flora::Mesh) -> Vec<(Vec3, f32)> {
     let mut parent: Vec<u32> = (0..m.vertices.len() as u32).collect();
     fn root(parent: &mut [u32], mut k: u32) -> u32 {
         while parent[k as usize] != k {
@@ -207,14 +307,23 @@ fn anchors(m: &flora::Mesh) -> Vec<Vec3> {
     }
     let roots: Vec<u32> = (0..parent.len() as u32).map(|k| root(&mut parent, k)).collect();
     let mut sum = vec![(Vec3::ZERO, 0.0f32); parent.len()];
+    let mut number = vec![u32::MAX; parent.len()];
+    let mut next = 0;
     for (v, &r) in m.vertices.iter().zip(&roots) {
         let s = &mut sum[r as usize];
         *s = (s.0 + Vec3::from(v.position), s.1 + 1.0);
+        if number[r as usize] == u32::MAX {
+            number[r as usize] = next;
+            next += 1;
+        }
     }
-    roots.iter().map(|&r| sum[r as usize].0 / sum[r as usize].1).collect()
+    // Goldener Schnitt über die Entstehungsfolge: Nachbarn im Baum bekommen weit
+    // entfernte Ränge, das Ausdünnen reißt keine Löcher.
+    let rank = |r: u32| (number[r as usize] as f32 * 0.618_034 + 0.13).fract();
+    roots.iter().map(|&r| (sum[r as usize].0 / sum[r as usize].1, rank(r))).collect()
 }
 
-fn pack(v: &flora::Vertex, anchor: Vec3) -> Packed {
+fn pack(v: &flora::Vertex, anchor: Vec3, rank: f32, center: Vec3, extent: Vec3) -> Packed {
     let n = Vec3::from(v.normal);
     let l1 = n.abs().element_sum().max(1e-6);
     // Wie `octa_encode` in common/octa.wgsl (Hauptachse y).
@@ -223,90 +332,15 @@ fn pack(v: &flora::Vertex, anchor: Vec3) -> Packed {
         let wrap = |a: f32, b: f32| (1.0 - b.abs()) * if a >= 0.0 { 1.0 } else { -1.0 };
         e = [wrap(e[0], e[1]), wrap(e[1], e[0])];
     }
-    let snorm = |x: f32| (x.clamp(-1.0, 1.0) * 127.0).round() as i8;
+    let s8 = |x: f32| (x.clamp(-1.0, 1.0) * 127.0).round() as i8;
+    let s16 = |x: f32| (x.clamp(-1.0, 1.0) * 32767.0).round() as i16;
     let root8 = |x: f32| (x.clamp(0.0, 1.0).sqrt() * 255.0).round() as u8;
-    let [x, y, z] = v.position.map(half);
-    let [ax, ay, az] = anchor.to_array().map(half);
+    let p = (Vec3::from(v.position) - center) / extent;
     Packed {
-        pos_wind: [x, y, z, half(v.wind)],
-        anchor_phase: [ax, ay, az, half(v.phase)],
-        normal_ao_leaf: [snorm(e[0]), snorm(e[1]), snorm(v.ao), snorm(v.leaf)],
-        color: [root8(v.color[0]), root8(v.color[1]), root8(v.color[2]), 255],
-    }
-}
-
-/// f32 → IEEE half (Beträge hier < 4; Winziges wird 0).
-fn half(x: f32) -> u16 {
-    let b = x.to_bits();
-    let sign = ((b >> 16) & 0x8000) as u16;
-    let exp = ((b >> 23) & 0xff) as i32 - 112;
-    if exp <= 0 {
-        return sign;
-    }
-    // Aufrunden der Mantisse darf in den Exponenten übertragen.
-    sign | ((((exp as u32) << 10) | ((b >> 13) & 0x3ff)) + ((b >> 12) & 1)) as u16
-}
-
-/// Schilf-Horst: Halme als schmale, geknickte Dreiecke, einzelne mit Rispe.
-/// 1 = Halmhöhe. Gröbere Stufen haben weniger und breitere Halme.
-fn reed(variant: u32) -> Entry {
-    let hash = |k: u32, s: u32| {
-        let mut x = (k * 7919 + s * 104_729 + variant * 1_299_709 + 17).wrapping_mul(0x9e37_79b9);
-        x = (x ^ (x >> 15)).wrapping_mul(0x85eb_ca6b);
-        ((x ^ (x >> 13)) & 0xffff) as f32 / 65535.0
-    };
-    let lods = [(64u32, 0.022f32), (26, 0.040), (10, 0.075), (5, 0.13)].map(|(stalks, width)| {
-        let mut m = flora::Mesh::default();
-        for k in 0..stalks {
-            let a = hash(k, 1) * std::f32::consts::TAU;
-            let r = 0.42 * hash(k, 2).sqrt();
-            let foot = Vec3::new(a.cos() * r, 0.0, a.sin() * r);
-            let height = 0.65 + 0.35 * hash(k, 3);
-            let lean = Vec3::new(a.cos(), 0.0, a.sin()) * (0.10 + 0.22 * hash(k, 4)) * height;
-            let turn = hash(k, 5) * std::f32::consts::TAU;
-            let side = Vec3::new(turn.cos(), 0.0, turn.sin()) * width;
-            let mid = foot + lean * 0.35 + Vec3::Y * height * 0.6;
-            let tip = foot + lean + Vec3::Y * height;
-            let plume = hash(k, 6) < 0.35;
-            let tone = 0.8 + 0.4 * hash(k, 7);
-            let stem = [0.065 * tone, 0.115 * tone, 0.030 * tone];
-            let head = if plume {
-                [0.17 * tone, 0.120 * tone, 0.065 * tone]
-            } else {
-                [0.130 * tone, 0.165 * tone, 0.050 * tone]
-            };
-            let n = (Vec3::Y * 0.8 + Vec3::new(a.cos(), 0.0, a.sin()) * 0.6).normalize();
-            let base = m.vertices.len() as u32;
-            let mut put = |p: Vec3, color: [f32; 3], ao: f32, wind: f32| {
-                m.vertices.push(flora::Vertex {
-                    position: p.to_array(),
-                    normal: n.to_array(),
-                    color,
-                    ao,
-                    leaf: 1.0,
-                    wind,
-                    phase: hash(k, 8),
-                })
-            };
-            put(foot - side * 0.5, stem, 0.35, 0.0);
-            put(foot + side * 0.5, stem, 0.35, 0.0);
-            put(mid - side, stem, 0.8, 0.4);
-            put(mid + side, stem, 0.8, 0.4);
-            put(tip, head, 1.0, 1.0);
-            m.indices.extend([0, 1, 2, 2, 1, 3, 2, 3, 4].map(|i| base + i));
-        }
-        m
-    });
-    Entry {
-        lods: lods.into(),
-        hull: Hull {
-            base: 0.0,
-            top: 0.95,
-            radius: 0.55,
-            extinction: 1.5,
-            profile: [0.45, 0.45, 0.5, 0.5, 0.5, 0.5, 0.55, 0.5],
-            albedo: [0.095, 0.130, 0.040, 0.0],
-        },
+        position_ao: [s16(p.x), s16(p.y), s16(p.z), s16(v.ao)],
+        anchor_rank: [s8(anchor.x), s8(anchor.y), s8(anchor.z), s8(rank)],
+        color_leaf: [root8(v.color[0]), root8(v.color[1]), root8(v.color[2]), (v.leaf * 255.0).round() as u8],
+        normal_wind: [s8(e[0]), s8(e[1]), s8(v.wind), s8(v.phase)],
     }
 }
 
@@ -315,29 +349,28 @@ mod tests {
     use super::*;
 
     #[test]
-    fn half_floats_round_trip() {
-        for x in [0.0f32, 1.0, -0.5, 0.333, 1.9995, -1.234, 0.01] {
-            let h = half(x) as u32;
-            let (e, m) = ((h >> 10) & 31, h & 1023);
-            let v = if e == 0 { 0.0 } else { (1.0 + m as f32 / 1024.0) * 2f32.powi(e as i32 - 15) };
-            let v = if h & 0x8000 != 0 { -v } else { v };
-            assert!((v - x).abs() <= x.abs() / 1024.0, "{x} → {v}");
+    fn foliage_prefixes_keep_all_wood() {
+        let tree = flora::generate(Species::Birch, 0.72, 1);
+        let mut d = Data { vertices: Vec::new(), indices: Vec::new(), hulls: Vec::new(), templates: Vec::new() };
+        let m = &tree.lods[1];
+        let part = order(m, false, Vec3::ZERO, Vec3::splat(2.0), &mut d) as usize;
+        assert_eq!(d.indices.len(), m.indices.len());
+        let rank = |k: usize| d.vertices[d.indices[k] as usize].anchor_rank[3];
+        assert!(rank(0) < 0, "Holz zuerst");
+        assert!((0..part).all(|k| rank(k) as f32 / 127.0 < PREFIX + 0.01));
+        assert!((part..d.indices.len()).all(|k| rank(k) as f32 / 127.0 > PREFIX - 0.01));
+        // Ein Dreieck gehört ganz zu EINEM Element: gleicher Anker, gleicher Rang.
+        for t in d.indices.as_chunks::<3>().0 {
+            let [a, b, c] = t.map(|k| d.vertices[k as usize].anchor_rank);
+            assert!(a == b && b == c);
         }
-    }
-
-    #[test]
-    fn anchors_are_per_element() {
-        let e = reed(0);
-        let m = &e.lods[0];
-        let a = anchors(m);
-        assert_eq!(a[0], a[4], "ein Halm, ein Anker");
-        assert_ne!(a[0], a[5], "nächster Halm, anderer Anker");
     }
 
     #[test]
     fn library_order_matches_the_shader_constants() {
         assert_eq!(flora::library_index(Species::Larch, 2, 1), (Species::Larch as usize * 4 + 2) * 3 + 1);
-        assert!(count() < 256, "Mesh-Nummer hat 8 Bit");
+        assert_eq!(flora::ground_index(GroundKind::Fern, 3), GroundKind::Fern as usize * GROUND_VARIANTS + 3);
+        assert!(count() <= 256, "Mesh-Nummer hat 8 Bit");
         assert!(wgsl().contains("const SP_MOUNTAINPINE: u32 = 4u;"));
     }
 }

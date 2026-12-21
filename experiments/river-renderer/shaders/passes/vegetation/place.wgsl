@@ -6,9 +6,11 @@
 //    ihm zu nahe steht (gieriges Blue-Noise mit veränderlichem Radius). Der
 //    Fixpunkt ist eindeutig, hängt also nicht an der Reihenfolge der GPU.
 // 3. cs_emit: Überlebende in den Pflanzen-Puffer.
-// 4. cs_under: Gebüsch, Jungwuchs und Schilf auf einem feineren Gitter in die Lücken.
-// 5. cs_finish: Zähler → indirekte Argumente.
+// 4. cs_under: Gebüsch, Jungwuchs, Schilf und Totholz auf einem feineren Gitter in die Lücken.
+// 5. cs_clumps, cs_thickets: Bestands-Körper für die Ferne, wo der Bestand geschlossen ist.
+// 6. cs_finish: Zähler → indirekte Argumente.
 #import "passes/vegetation/veg.wgsl"
+#import "passes/vegetation/species.wgsl"
 
 struct Candidate {
     xz: vec2<f32>,
@@ -17,7 +19,7 @@ struct Candidate {
     scale: f32,
     bits: u32,
     tint: u32,
-    pad: u32,
+    extra: u32,
 }
 
 @group(3) @binding(0) var site_tex: texture_2d<f32>;
@@ -27,13 +29,17 @@ struct Candidate {
 @group(3) @binding(4) var<storage, read_write> candidates: array<Candidate>;
 @group(3) @binding(5) var<storage, read_write> state: array<atomic<u32>>;
 @group(3) @binding(6) var<storage, read_write> plants: array<Plant>;
-// [0] Zahl der Pflanzen; [4..7] Dispatch der Auswahl; [8..12] Zeichnen des Kronenfelds.
+// [0] Pflanzen der Welt, [1] samt Bodenbewuchs dieses Bilds; [4..7] Dispatch der Auswahl; [8..12] Zeichnen des Kronenfelds.
 @group(3) @binding(7) var<storage, read_write> counter: array<atomic<u32>>;
 
-const TREE_CELL: f32 = 0.065;
+const TREE_CELL: f32 = 0.075;
 const UNDER_CELL: f32 = 0.055;
-// Reifer Baum (Mesh-Höhe 1) in Welteinheiten, also ~36 m.
-const TREE_SIZE: f32 = 0.36;
+const CLUMP_CELL: f32 = 0.40;
+const THICKET_CELL: f32 = 0.24;
+// Gebüsch-Dichte, ab der Dickichte die Einzelbüsche vertreten.
+const THICKET_MIN: f32 = 0.12;
+// Reifer Baum (Mesh-Höhe 1) in Welteinheiten: Kartensymbol, ~52 m.
+const TREE_SIZE: f32 = 0.52;
 
 const NONE: u32 = 0u;
 const OPEN: u32 = 1u;
@@ -42,88 +48,6 @@ const DEAD: u32 = 3u;
 
 fn grid_n(cell: f32) -> i32 {
     return i32(ceil(frame.field_rect.w / cell));
-}
-
-fn flora_mesh(species: u32, stage: u32, variant: u32) -> u32 {
-    return (species * FLORA_STAGES + stage) * FLORA_VARIANTS + variant;
-}
-
-fn pack_bits(mesh: u32, yaw: f32, width: f32, phase: f32) -> u32 {
-    return mesh | (u32(yaw * 255.99) << 8u) | (u32(clamp(width - 0.5, 0.0, 1.0) * 255.0) << 16u)
-        | (u32(phase * 255.99) << 24u);
-}
-
-// Artwahl: `u` ist räumlich zusammenhängend (Horste), `v` je Baum.
-fn pick_tree(conifer: f32, moist: f32, wet: f32, age: f32, stature: f32, u: f32, v: f32) -> u32 {
-    if (wet > 0.0 && v < wet) {
-        // Auwald: Weide jung, Erle nass, Pappel im alten Bestand, Birke am Rand.
-        if (age < 0.22) { return select(SP_WILLOW, SP_ALDER, u > 0.70); }
-        if (u < 0.40) { return SP_ALDER; }
-        if (u < 0.56) { return SP_WILLOW; }
-        if (u < 0.88) { return SP_POPLAR; }
-        return SP_BIRCH;
-    }
-    // Nadelholz- und Laubholz-Horste mit schmaler Mischzone.
-    let is_conifer = u * 0.72 + v * 0.28 < conifer;
-    let w = fract(u * 7.31 + v * 0.35);
-    if (is_conifer) {
-        if (stature < 0.62) {
-            // Kampfzone.
-            if (w < 0.38) { return SP_LARCH; }
-            if (w < 0.70) { return SP_SPRUCE; }
-            return SP_MOUNTAINPINE;
-        }
-        if (moist < 0.32) {
-            if (w < 0.34) { return SP_PINE; }
-            return select(SP_SPRUCE, SP_LARCH, w > 0.84);
-        }
-        if (w < 0.56) { return SP_SPRUCE; }
-        if (w < 0.80) { return SP_FIR; }
-        if (w < 0.92) { return SP_LARCH; }
-        return SP_PINE;
-    }
-    if (age < 0.2) { return select(SP_BIRCH, SP_MAPLE, w > 0.7); }
-    if (moist < 0.38) {
-        if (w < 0.44) { return SP_BIRCH; }
-        if (w < 0.70) { return SP_MAPLE; }
-        return select(SP_PINE, SP_BEECH, w > 0.80);
-    }
-    if (w < 0.52) { return SP_BEECH; }
-    if (w < 0.78) { return SP_MAPLE; }
-    return SP_BIRCH;
-}
-
-fn stage_of(age: f32) -> u32 {
-    if (age < 0.16) { return 0u; }
-    if (age < 0.46) { return 1u; }
-    if (age < 0.88) { return 2u; }
-    return 3u;
-}
-
-// Farbton je Bestand und je Baum; Faktor auf die Albedo, 0,5 = unverändert.
-fn tint_of(xz: vec2<f32>, r: vec4<f32>, moist: f32, species: u32) -> u32 {
-    let stand = fbm(xz * 0.8, 103u) - 0.5;
-    let value = 0.74 + (r.x - 0.5) * 0.36 + stand * 0.30;
-    let warm = (r.y - 0.5) * 0.22 + stand * 0.24 + (0.5 - moist) * 0.22;
-    var c = vec3<f32>(0.86 + warm, 1.0 + warm * 0.25, 1.12 - warm * 0.7) * value;
-    // Vereinzelt früher Herbst bei Laubholz, gehäuft auf trockenem Grund.
-    let broad = species == SP_BIRCH || species == SP_MAPLE || species == SP_BEECH;
-    if (broad && r.z < 0.012 + 0.10 * smoothstep(0.6, 0.75, fbm(xz * 1.1, 139u))) {
-        c *= vec3<f32>(1.75, 1.0, 0.55);
-    }
-    // Laub der Bibliothek ist sehr gelb: tiefer und grüner, je Art verschieden stark.
-    switch (species) {
-        case SP_SPRUCE, SP_FIR: { c *= vec3<f32>(1.05, 1.10, 1.10); }
-        case SP_PINE, SP_MOUNTAINPINE, SP_ALDER: { c *= vec3<f32>(1.20, 1.25, 1.05); }
-        case SP_WILLOW: { c *= vec3<f32>(0.62, 0.74, 0.62); }
-        case SP_LARCH: { c *= vec3<f32>(0.70, 0.90, 0.80); }
-        case SP_MAPLE: { c *= vec3<f32>(0.56, 0.84, 0.95); }
-        case SP_SHRUB: { c *= vec3<f32>(0.66, 0.84, 0.90); }
-        case SP_BIRCH: { c *= vec3<f32>(0.66, 0.86, 0.90); }
-        case SP_BEECH: { c *= vec3<f32>(0.80, 1.00, 0.95); }
-        default: {}
-    }
-    return pack4x8unorm(vec4<f32>(c * 0.5, r.w));
 }
 
 @compute @workgroup_size(8, 8)
@@ -165,17 +89,20 @@ fn cs_candidates(@builtin(global_invocation_id) id: vec3<u32>) {
     let stage = stage_of(age);
     let mesh = flora_mesh(species, stage, min(u32(t.y * f32(FLORA_VARIANTS)), FLORA_VARIANTS - 1u));
     let hull = hulls[mesh];
-    let scale = TREE_SIZE * sw(SW_VEG_SIZE) * s.a * mix(0.88, 1.10, g.a) * (0.80 + 0.42 * t.z);
-    // Im geschlossenen Bestand schmaler als frei stehend.
+    // Am Wasser niedriger: der Auwald säumt den Fluss, er verstellt ihn nicht.
+    let low_bank = mix(0.55, 1.0, smoothstep(0.05, 0.50, min(min(w.r, w.g), w.b)));
+    let scale = TREE_SIZE * sw(SW_VEG_SIZE) * s.a * low_bank * mix(0.88, 1.10, g.a) * (0.80 + 0.42 * t.z);
+    // Breite Kronen: aus der Ferne zählt das Dach, nicht der Stamm.
     let broad = species >= SP_BEECH && species <= SP_MAPLE;
-    let width = mix(1.0, select(0.95, 0.74, broad), smoothstep(0.5, 0.95, s.r)) * (0.90 + 0.2 * t.w);
+    let width = select(1.06, 1.12, broad) * (0.90 + 0.2 * t.w);
     candidates[k] = Candidate(xz, hull.radius * scale * width, hull.radius * scale * (0.75 + 0.5 * r.w) + r.w * 1e-3,
-        scale, pack_bits(mesh, q.x * 7.0 % 1.0, width, r.w), tint_of(xz, hash4(c, 239u), g.a, species), 0u);
+        scale, pack_bits(mesh, q.x * 7.0 % 1.0, width, r.w), tint_of(xz, hash4(c, 239u), g.a, species, s.r),
+        select(0u, PLANT_COVERED, interior(xz)));
     atomicStore(&state[k], OPEN);
 }
 
 // Abstand, ab dem sich zwei Kronen vertragen: leichte Überlappung schließt das Dach.
-const PACK: f32 = 0.55;
+const PACK: f32 = 0.42;
 
 @compute @workgroup_size(8, 8)
 fn cs_compete(@builtin(global_invocation_id) id: vec3<u32>) {
@@ -218,6 +145,20 @@ fn cs_compete(@builtin(global_invocation_id) id: vec3<u32>) {
     }
 }
 
+// Geschlossener Bestand: hier vertreten Körper die Einzelbäume; der Rand bleibt einzeln.
+fn interior(xz: vec2<f32>) -> bool {
+    let e = 0.13;
+    let a = textureSampleLevel(site_tex, samp_linear, sim_uv(xz + vec2<f32>(e, 0.0)), 0.0).r;
+    let b = textureSampleLevel(site_tex, samp_linear, sim_uv(xz - vec2<f32>(e, 0.0)), 0.0).r;
+    let c = textureSampleLevel(site_tex, samp_linear, sim_uv(xz + vec2<f32>(0.0, e)), 0.0).r;
+    let d = textureSampleLevel(site_tex, samp_linear, sim_uv(xz - vec2<f32>(0.0, e)), 0.0).r;
+    return min(min(a, b), min(c, d)) > 0.5;
+}
+
+fn on_ground(xz: vec2<f32>) -> vec3<f32> {
+    return vec3<f32>(xz.x, surface_height(xz), xz.y);
+}
+
 fn append(p: Plant) {
     // Die Standort-Felder sind bilinear; an steiler Küste entscheidet der Fuß.
     if (p.pos.y < frame.grid.w) {
@@ -243,7 +184,7 @@ fn cs_emit(@builtin(global_invocation_id) id: vec3<u32>) {
     // Kleine und junge Bäume weichen dem wachsenden Kartensymbol zuerst.
     let small = 1.0 - smoothstep(0.05, 0.20, c.radius);
     let rank = clamp(hash4(vec2<i32>(id.xy), 241u).x * 0.75 + small * 0.25, 0.0, 1.0);
-    append(Plant(vec3<f32>(c.xz.x, surface_height(c.xz), c.xz.y), c.scale, c.bits, rank, c.tint, 0.0));
+    append(Plant(on_ground(c.xz), c.scale, c.bits, rank, c.tint, c.extra));
 }
 
 // Steht ein Baum so nah, dass hier sein Stamm oder dichter Schatten ist? 0 frei … 1.
@@ -251,8 +192,8 @@ fn canopy_at(xz: vec2<f32>) -> f32 {
     let n = grid_n(TREE_CELL);
     let c = vec2<i32>(floor((xz - frame.field_rect.xy) / TREE_CELL));
     var shade = 0.0;
-    for (var y = -2; y <= 2; y++) {
-        for (var x = -2; x <= 2; x++) {
+    for (var y = -4; y <= 4; y++) {
+        for (var x = -4; x <= 4; x++) {
             let o = c + vec2<i32>(x, y);
             if (any(o < vec2<i32>(0)) || any(o >= vec2<i32>(n))) {
                 continue;
@@ -283,27 +224,48 @@ fn cs_under(@builtin(global_invocation_id) id: vec3<u32>) {
     let g = textureSampleLevel(ground_tex, samp_linear, uv, 0.0);
     let q = hash4(c, 348u);
     if (q.x < g.g) {
-        let mesh = MESH_REED + min(u32(q.y * f32(REED_VARIANTS)), REED_VARIANTS - 1u);
-        let v = 0.8 + 0.4 * q.w;
-        append(Plant(vec3<f32>(xz.x, surface_height(xz), xz.y), 0.078 * (0.7 + 0.6 * q.z), pack_bits(mesh, r.w, 1.0, q.z),
-            0.25 + 0.75 * r.z, pack4x8unorm(vec4<f32>(v * 0.52, v * 0.5, v * 0.45, 1.0)), 0.0));
-        return;
-    }
-    if (r.z >= g.r) {
-        return;
-    }
-    if (canopy_at(xz) > q.x * 0.8) {
+        // Schilfgürtel; Maßstab über dem der Bäume, sonst verschwände er am Ufer.
+        let v = 0.42 + 0.16 * q.w;
+        append(Plant(on_ground(xz), 0.58 * (0.75 + 0.5 * q.z), pack_bits(ground_mesh(GK_REED, q.y), r.w, 1.1, q.z), 0.0,
+            pack4x8unorm(vec4<f32>(v * 0.92, v, v * 0.9, 0.0)), PLANT_GROUND | PLANT_OWN_COLOR));
         return;
     }
     let s = textureSampleLevel(site_tex, samp_linear, uv, 0.0);
     let w = textureSampleLevel(shore, samp_linear, uv, 0.0);
+    let d = hash4(c, 351u);
+    let old = s.r * smoothstep(0.45, 0.8, s.b);
+    let wash = smoothstep(0.02, 0.05, w.r) * smoothstep(0.24, 0.12, w.r) * smoothstep(0.35, 0.05, g.b) * smoothstep(0.1, 0.3, w.a);
+    if (d.x < old * 0.035 + wash * 0.03) {
+        // Totholz im alten Bestand, Treibholz auf den Bänken.
+        var kind = select(GK_LOG, GK_STUMP, d.y > 0.72);
+        if (wash * 0.03 > old * 0.035) { kind = GK_DRIFTWOOD; }
+        let n = surface_normal_lod(xz, surface_level(0.05));
+        if (n.y > 0.75) {
+            append(Plant(on_ground(xz), 0.42 * (0.7 + 0.6 * d.z), pack_bits(ground_mesh(kind, d.w), q.w, 1.0, 0.0), 0.0,
+                0x00808080u, PLANT_GROUND | PLANT_OWN_COLOR | pack_lean(n)));
+            return;
+        }
+    }
+    // Lücken im Bestand füllt die zweite Schicht: Jungbäume, bis das Dach schließt.
+    let fill = s.r > 0.6 && r.z < 0.75;
+    if (!fill && r.z >= g.r) {
+        return;
+    }
+    let shade = canopy_at(xz);
+    if (shade > select(q.x * 0.8, 0.60, fill)) {
+        return;
+    }
     let t = hash4(c, 349u);
     let u = smoothstep(0.22, 0.78, fbm(xz * 2.3, 131u));
     var species = SP_SHRUB;
     var stage = min(1u + u32(q.y * 3.0), 3u);
     var scale = 0.34;
     let near_water = min(w.r, w.g) < 0.32 && w.a > 0.3;
-    if ((near_water || g.r > 0.45) && s.a > 0.75) {
+    if (fill) {
+        species = pick_tree(s.g, g.a, select(0.0, 0.85, near_water), 0.4, s.a, u, q.w);
+        stage = select(1u, 2u, q.y > 0.6);
+        scale = TREE_SIZE * 0.72;
+    } else if ((near_water || g.r > 0.45) && s.a > 0.75) {
         // Pioniere auf Kies und am Ufer: Weide, dazwischen Erle, Birke, Pappel.
         let v = u * 0.6 + q.w * 0.4;
         species = SP_WILLOW;
@@ -323,14 +285,87 @@ fn cs_under(@builtin(global_invocation_id) id: vec3<u32>) {
     }
     let mesh = flora_mesh(species, stage, min(u32(t.y * f32(FLORA_VARIANTS)), FLORA_VARIANTS - 1u));
     let size = scale * sw(SW_VEG_SIZE) * mix(0.6, 1.0, s.a) * (0.65 + 0.7 * t.z);
-    append(Plant(vec3<f32>(xz.x, surface_height(xz), xz.y), size, pack_bits(mesh, r.w, 1.05, t.x),
-        0.55 + 0.45 * q.w, tint_of(xz, hash4(c, 350u), g.a, species), 0.0));
+    append(Plant(on_ground(xz), size, pack_bits(mesh, r.w, 1.05, t.x),
+        0.55 + 0.45 * q.w, tint_of(xz, hash4(c, 350u), g.a, species, s.r),
+        select(0u, PLANT_COVERED, g.r > THICKET_MIN || (fill && interior(xz)))));
+}
+
+// Farbe eines Körpers: Laub der Art × Ton des Bestands, Wurzel-kodiert.
+fn clump_tint(species: u32, xz: vec2<f32>, r: vec4<f32>, moist: f32) -> u32 {
+    let t = unpack4x8unorm(tint_of(xz, r, moist, species, 1.0));
+    let leaf = hulls[flora_mesh(species, 2u, 0u)].albedo.rgb;
+    return pack4x8unorm(vec4<f32>(sqrt(clamp(leaf * t.rgb * 2.0, vec3<f32>(0.0), vec3<f32>(1.0))), t.a));
+}
+
+@compute @workgroup_size(8, 8)
+fn cs_clumps(@builtin(global_invocation_id) id: vec3<u32>) {
+    let c = vec2<i32>(id.xy);
+    if (any(c >= vec2<i32>(grid_n(CLUMP_CELL)))) {
+        return;
+    }
+    let r = hash4(c, 401u);
+    let xz = frame.field_rect.xy + (vec2<f32>(c) + 0.1 + 0.8 * r.xy) * CLUMP_CELL;
+    let uv = sim_uv(xz);
+    if (any(uv >= vec2<f32>(1.0)) || !interior(xz)) {
+        return;
+    }
+    let s = textureSampleLevel(site_tex, samp_linear, uv, 0.0);
+    let g = textureSampleLevel(ground_tex, samp_linear, uv, 0.0);
+    let w = textureSampleLevel(shore, samp_linear, uv, 0.0);
+    let q = hash4(c, 402u);
+    // Dieselben Horste wie die Einzelbäume darunter (cs_candidates).
+    let u = smoothstep(0.22, 0.78, fbm(xz * 1.35, 113u)) * 0.8 + q.x * 0.2;
+    let wet = (1.0 - smoothstep(0.18, 0.55, min(w.r, w.g))) * 0.85 * smoothstep(0.55, 0.8, s.a);
+    let species = pick_tree(s.g, g.a, wet, s.b, s.a, u, q.y);
+    var family = CLUMP_CLOUD;
+    switch (species) {
+        case SP_SPRUCE, SP_FIR, SP_LARCH: { family = CLUMP_SPIRE; }
+        case SP_PINE: { family = CLUMP_UMBRELLA; }
+        case SP_MOUNTAINPINE: { family = CLUMP_THICKET; }
+        default: {}
+    }
+    let mesh = MESH_CLUMP + family * CLUMP_VARIANTS + min(u32(q.z * f32(CLUMP_VARIANTS)), CLUMP_VARIANTS - 1u);
+    let scale = TREE_SIZE * sw(SW_VEG_SIZE) * s.a * mix(0.62, 1.05, smoothstep(0.1, 0.8, s.b)) * (0.9 + 0.2 * q.w);
+    append(Plant(on_ground(xz), scale, pack_bits(mesh, r.w, 1.0 / max(s.a, 0.7) * 0.95, q.w), r.z,
+        clump_tint(species, xz, hash4(c, 403u), g.a), PLANT_CLUMP | pack_lean(surface_normal_lod(xz, surface_level(0.3)))));
+}
+
+@compute @workgroup_size(8, 8)
+fn cs_thickets(@builtin(global_invocation_id) id: vec3<u32>) {
+    let c = vec2<i32>(id.xy);
+    if (any(c >= vec2<i32>(grid_n(THICKET_CELL)))) {
+        return;
+    }
+    let r = hash4(c, 411u);
+    let xz = frame.field_rect.xy + (vec2<f32>(c) + r.xy) * THICKET_CELL;
+    let uv = sim_uv(xz);
+    if (any(uv >= vec2<f32>(1.0))) {
+        return;
+    }
+    let g = textureSampleLevel(ground_tex, samp_linear, uv, 0.0);
+    if (r.z >= smoothstep(THICKET_MIN, 0.55, g.r) || canopy_at(xz) > 0.5) {
+        return;
+    }
+    let s = textureSampleLevel(site_tex, samp_linear, uv, 0.0);
+    let w = textureSampleLevel(shore, samp_linear, uv, 0.0);
+    let q = hash4(c, 412u);
+    var species = SP_SHRUB;
+    if ((min(w.r, w.g) < 0.32 && w.a > 0.3 || g.r > 0.45) && s.a > 0.75) {
+        species = select(SP_ALDER, SP_WILLOW, q.x < 0.6);
+    } else if (s.a < 0.68) {
+        species = SP_MOUNTAINPINE;
+    }
+    let mesh = MESH_CLUMP + CLUMP_THICKET * CLUMP_VARIANTS + min(u32(q.z * f32(CLUMP_VARIANTS)), CLUMP_VARIANTS - 1u);
+    let scale = 0.34 * sw(SW_VEG_SIZE) * mix(0.7, 1.0, s.a) * (0.8 + 0.4 * q.w);
+    append(Plant(on_ground(xz), scale, pack_bits(mesh, r.w, 0.9 + 0.3 * q.y, q.w), q.w,
+        clump_tint(species, xz, hash4(c, 413u), g.a), PLANT_CLUMP | pack_lean(surface_normal_lod(xz, surface_level(0.15)))));
 }
 
 @compute @workgroup_size(1)
 fn cs_finish() {
     let n = min(atomicLoad(&counter[0]), arrayLength(&plants));
     atomicStore(&counter[0], n);
+    atomicStore(&counter[1], n);
     atomicStore(&counter[4], (n + 255u) / 256u);
     atomicStore(&counter[5], 1u);
     atomicStore(&counter[6], 1u);

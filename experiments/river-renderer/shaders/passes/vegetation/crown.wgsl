@@ -19,9 +19,15 @@ struct VsOut {
 @vertex
 fn vs_main(@builtin(vertex_index) k: u32, @builtin(instance_index) instance: u32) -> VsOut {
     let p = plants[instance];
-    let size = p.scale * symbol_size(p.rank, distance(frame.camera_pos.xyz, p.pos));
+    // Weltfest: echte Größe, ohne Kartensymbol der Kamera.
+    let size = p.scale;
     let corner = vec2<f32>(f32((0x32u >> k) & 1u), f32((0x2cu >> k) & 1u)) * 2.0 - 1.0;
     var o: VsOut;
+    if ((p.extra & (PLANT_CLUMP | PLANT_GROUND)) != 0u) {
+        // Bestands-Körper vertreten Bäume, die schon im Feld stehen; Kraut ist keine Krone.
+        o.pos = vec4<f32>(0.0, 0.0, -1.0, 1.0);
+        return o;
+    }
     o.offset = corner * hulls[plant_mesh(p)].radius * plant_width(p) * size * 1.05;
     o.instance = instance;
     o.size = size;

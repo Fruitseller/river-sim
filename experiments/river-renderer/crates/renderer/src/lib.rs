@@ -159,7 +159,14 @@ impl Renderer {
 
     /// Tiefe der Vegetation aus einer eigenen Ansicht (Reverse-Z, quadratisch),
     /// nach mindestens einem Bild. Muster für eine Schattenkarte und ihr Test.
-    pub fn vegetation_depth(&self, gpu: &Gpu, view_proj: glam::Mat4, size: u32, pixels_per_unit: f32) -> Vec<f32> {
+    pub fn vegetation_depth(
+        &self,
+        gpu: &Gpu,
+        view_proj: glam::Mat4,
+        size: u32,
+        pixels_per_unit: f32,
+        aggregate: f32,
+    ) -> Vec<f32> {
         let extent = wgpu::Extent3d { width: size, height: size, depth_or_array_layers: 1 };
         let map = gpu.device.create_texture(&wgpu::TextureDescriptor {
             label: Some("vegetation depth"),
@@ -189,7 +196,7 @@ impl Renderer {
             uniforms: &self.uniforms,
         };
         let mut encoder = gpu.device.create_command_encoder(&Default::default());
-        self.passes.vegetation.cull_depth(&mut encoder, &ctx, view_proj, pixels_per_unit);
+        self.passes.vegetation.cull_depth(&mut encoder, &ctx, view_proj, pixels_per_unit, aggregate);
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("vegetation depth"),
@@ -226,6 +233,55 @@ impl Renderer {
         data.chunks_exact(row as usize)
             .flat_map(|r| bytemuck::pod_collect_to_vec::<u8, f32>(&r[..size as usize * 4]))
             .collect()
+    }
+
+    /// Tiefe der Vegetation senkrecht von oben über dem Quadrat ab `corner` (xz).
+    pub fn vegetation_from_above(
+        &self,
+        gpu: &Gpu,
+        corner: [f32; 2],
+        size: f32,
+        texels: u32,
+        aggregate: f32,
+    ) -> Vec<f32> {
+        let half = size * 0.5;
+        let c = glam::Vec3::new(corner[0] + half, 0.0, corner[1] + half);
+        let look = glam::camera::rh::view::look_at_mat4(c + glam::Vec3::Y * 100.0, c, glam::Vec3::NEG_Z);
+        // Reverse-Z: near und far vertauscht, 200 Einheiten tief.
+        let ortho = glam::Mat4::from_cols(
+            glam::Vec4::X / half,
+            glam::Vec4::Y / half,
+            glam::Vec4::Z / 200.0,
+            glam::Vec4::new(0.0, 0.0, 1.0, 1.0),
+        );
+        self.vegetation_depth(gpu, ortho * look, texels, texels as f32 / size, aggregate)
+    }
+
+    /// Stufe 0 eines Rgba8-Felds, zeilenweise.
+    pub fn read_field(&self, gpu: &Gpu, name: &str) -> anyhow::Result<Vec<u8>> {
+        let t = self.fields.get(name)?.texture;
+        anyhow::ensure!(t.format() == wgpu::TextureFormat::Rgba8Unorm, "`{name}` ist {:?}", t.format());
+        let row = (t.width() * 4).next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
+        let buffer = gpu.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("read field"),
+            size: row as u64 * t.height() as u64,
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        let mut encoder = gpu.device.create_command_encoder(&Default::default());
+        encoder.copy_texture_to_buffer(
+            t.as_image_copy(),
+            wgpu::TexelCopyBufferInfo {
+                buffer: &buffer,
+                layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(row), rows_per_image: None },
+            },
+            wgpu::Extent3d { width: t.width(), height: t.height(), depth_or_array_layers: 1 },
+        );
+        gpu.queue.submit([encoder.finish()]);
+        buffer.map_async(wgpu::MapMode::Read, .., |r| r.expect("Rücklesen"));
+        gpu.device.poll(wgpu::PollType::wait_indefinitely()).expect("GPU antwortet");
+        let data = buffer.get_mapped_range(..).expect("gemappt");
+        Ok(data.chunks_exact(row as usize).flat_map(|r| r[..t.width() as usize * 4].to_vec()).collect())
     }
 
     /// Alle Pflanzen (Fuß, Skala), nach mindestens einem Bild; für Tests.

@@ -1,0 +1,89 @@
+// Artwahl und Färbung der Pflanzen, ohne Bindungen.
+#import "passes/vegetation/veg.wgsl"
+
+fn flora_mesh(species: u32, stage: u32, variant: u32) -> u32 {
+    return (species * FLORA_STAGES + stage) * FLORA_VARIANTS + variant;
+}
+
+fn ground_mesh(kind: u32, u: f32) -> u32 {
+    return MESH_GROUND + kind * GROUND_VARIANTS + min(u32(u * f32(GROUND_VARIANTS)), GROUND_VARIANTS - 1u);
+}
+
+fn pack_bits(mesh: u32, yaw: f32, width: f32, phase: f32) -> u32 {
+    return mesh | (u32(yaw * 255.99) << 8u) | (u32(clamp(width - 0.5, 0.0, 1.0) * 255.0) << 16u)
+        | (u32(phase * 255.99) << 24u);
+}
+
+// Artwahl: `u` ist räumlich zusammenhängend (Horste), `v` je Baum.
+fn pick_tree(conifer: f32, moist: f32, wet: f32, age: f32, stature: f32, u: f32, v: f32) -> u32 {
+    if (wet > 0.0 && v < wet) {
+        // Auwald: Weide jung, Erle nass, Pappel im alten Bestand, Birke am Rand.
+        if (age < 0.22) { return select(SP_WILLOW, SP_ALDER, u > 0.70); }
+        if (u < 0.40) { return SP_ALDER; }
+        if (u < 0.56) { return SP_WILLOW; }
+        if (u < 0.88) { return SP_POPLAR; }
+        return SP_BIRCH;
+    }
+    // Nadelholz- und Laubholz-Horste mit schmaler Mischzone.
+    let is_conifer = u * 0.72 + v * 0.28 < conifer;
+    let w = fract(u * 7.31 + v * 0.35);
+    if (is_conifer) {
+        if (stature < 0.62) {
+            // Kampfzone.
+            if (w < 0.38) { return SP_LARCH; }
+            if (w < 0.70) { return SP_SPRUCE; }
+            return SP_MOUNTAINPINE;
+        }
+        if (moist < 0.32) {
+            if (w < 0.12) { return SP_PINE; }
+            return select(SP_SPRUCE, SP_LARCH, w > 0.84);
+        }
+        if (w < 0.56) { return SP_SPRUCE; }
+        if (w < 0.80) { return SP_FIR; }
+        if (w < 0.96) { return SP_LARCH; }
+        return SP_PINE;
+    }
+    if (age < 0.2) { return select(SP_BIRCH, SP_MAPLE, w > 0.7); }
+    if (moist < 0.38) {
+        if (w < 0.44) { return SP_BIRCH; }
+        if (w < 0.70) { return SP_MAPLE; }
+        return select(SP_PINE, SP_BEECH, w > 0.74);
+    }
+    if (w < 0.52) { return SP_BEECH; }
+    if (w < 0.78) { return SP_MAPLE; }
+    return SP_BIRCH;
+}
+
+fn stage_of(age: f32) -> u32 {
+    if (age < 0.16) { return 0u; }
+    if (age < 0.46) { return 1u; }
+    if (age < 0.88) { return 2u; }
+    return 3u;
+}
+
+// Farbton je Bestand und je Baum (Faktor auf die Albedo, 0,5 = unverändert); a Windschutz.
+fn tint_of(xz: vec2<f32>, r: vec4<f32>, moist: f32, species: u32, density: f32) -> u32 {
+    let stand = fbm(xz * 0.8, 103u) - 0.5;
+    let value = 0.60 + (r.x - 0.5) * 0.56 + stand * 0.30;
+    let warm = (r.y - 0.5) * 0.22 + stand * 0.24 + (0.5 - moist) * 0.22;
+    var c = vec3<f32>(0.84 + warm, 0.76 + warm * 0.25, 1.50 - warm * 0.7) * value;
+    // Vereinzelt früher Herbst bei Laubholz, gehäuft auf trockenem Grund.
+    let broad = species == SP_BIRCH || species == SP_MAPLE || species == SP_BEECH;
+    if (broad && r.z < 0.012 + 0.10 * smoothstep(0.6, 0.75, fbm(xz * 1.1, 139u))) {
+        c *= vec3<f32>(1.75, 1.0, 0.55);
+    }
+    // Laub der Bibliothek ist sehr gelb: tiefer und grüner, je Art verschieden stark.
+    switch (species) {
+        case SP_SPRUCE, SP_FIR: { c *= vec3<f32>(0.40, 0.80, 0.95); }
+        case SP_PINE, SP_MOUNTAINPINE: { c *= vec3<f32>(0.70, 1.08, 1.00); }
+        case SP_ALDER: { c *= vec3<f32>(1.05, 1.15, 1.00); }
+        case SP_WILLOW: { c *= vec3<f32>(0.62, 0.74, 0.62); }
+        case SP_LARCH: { c *= vec3<f32>(0.70, 0.90, 0.80); }
+        case SP_MAPLE: { c *= vec3<f32>(0.56, 0.84, 0.95); }
+        case SP_SHRUB: { c *= vec3<f32>(0.66, 0.84, 0.90); }
+        case SP_BIRCH: { c *= vec3<f32>(0.66, 0.86, 0.90); }
+        case SP_BEECH: { c *= vec3<f32>(0.80, 1.00, 0.95); }
+        default: {}
+    }
+    return pack4x8unorm(vec4<f32>(c * 0.5, smoothstep(0.4, 0.95, density)));
+}

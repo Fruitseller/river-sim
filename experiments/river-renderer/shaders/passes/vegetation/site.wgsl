@@ -25,6 +25,12 @@ struct Bands {
 @group(3) @binding(10) var site_out: texture_storage_2d<rgba8unorm, write>;
 @group(3) @binding(11) var ground_out: texture_storage_2d<rgba8unorm, write>;
 
+@group(3) @binding(13) var field_forest: texture_2d<f32>;
+
+fn forest_at(xz: vec2<f32>) -> f32 {
+    return textureSampleLevel(field_forest, samp_linear, sim_uv(xz), 0.0).r;
+}
+
 // Bestandsflecken: Voronoi-Zellen mit gemeinsamem Alter (Windwurf, Rutschung,
 // Brand räumen Flächen, keine Einzelbäume). x Alter 0…1, y Nähe zur Grenze.
 fn stand_patch(xz: vec2<f32>) -> vec2<f32> {
@@ -61,7 +67,7 @@ fn cs_site(@builtin(global_invocation_id) id: vec3<u32>) {
         // Schilf steht mit den Füßen im Wasser: Saum in flachem, stehendem Süßwasser.
         let level = water_level_at(xz);
         let still = select(0.0, 1.0, water.g <= 0.0 && water.r > 0.05) * smoothstep(0.15, 0.4, water.a);
-        let shallow = smoothstep(0.13, 0.05, level - h) * smoothstep(0.34, 0.46, fbm(xz * 1.7, 91u))
+        let shallow = smoothstep(0.055, 0.02, level - h) * smoothstep(0.34, 0.46, fbm(xz * 1.7, 91u))
             * smoothstep(0.80, 0.94, surface_normal_lod(xz, surface_level(0.16)).y)
             * smoothstep(bands.veg_rock.x, bands.veg_rock.x - 3.0, h);
         textureStore(site_out, id.xy, vec4<f32>(0.0, 0.0, 0.0, 1.0));
@@ -104,7 +110,16 @@ fn cs_site(@builtin(global_invocation_id) id: vec3<u32>) {
     // --- Boden ---
     let soil = (1.0 - smoothstep(0.22, 0.62, surf.g + fine * 0.35))
         * (1.0 - smoothstep(0.06, 0.25, surf.b))
-        * (1.0 - smoothstep(0.95, 1.55, slope + max(ridge, 0.0) * 0.35 + mid * 0.5));
+        * (1.0 - smoothstep(1.10, 1.70, slope + max(ridge, 0.0) * 0.35 + mid * 0.5));
+    // Der Fels tritt bis 0,42 E vor die Fläche `height` (passes/terrain): an Wänden
+    // und an ihrem Fuß steht nichts, bis es ein Feld der verschobenen Hüllhöhe gibt.
+    var wall = 0.0;
+    for (var k = 0u; k < 8u; k++) {
+        let a = f32(k) * 0.785398;
+        let m = surface_normal_lod(xz + vec2<f32>(cos(a), sin(a)) * 0.24, surface_level(0.16));
+        wall = max(wall, length(m.xz) / max(m.y, 0.05));
+    }
+    let clear_of_rock = 1.0 - smoothstep(1.50, 2.00, wall);
     let raw = smoothstep(0.1, 0.5, cover.b);
     let talus = smoothstep(0.10, 0.45, cover.r);
 
@@ -115,30 +130,46 @@ fn cs_site(@builtin(global_invocation_id) id: vec3<u32>) {
     let bare = select(smoothstep(0.25, 0.6, sand), 1.0 - smoothstep(0.03, 0.16, bar_t + fine * 0.10), on_bar);
     let beach = smoothstep(0.55, 0.15, water.a) * smoothstep(0.10, 0.35, sand);
 
-    // --- Baumdichte ---
-    // Potenzial aus Bewuchs und Feuchte; Rauschen schneidet daraus Bestände
-    // mit klarem Rand statt eines grauen Mittels.
-    let climate = smoothstep(0.20, 0.95, veg * 0.75 + moist * 0.35);
-    var pot = mix(0.23, 0.55, climate);
-    pot += gallery * 0.20 * smoothstep(0.05, 0.12, min(water.r, water.g));
-    pot += clamp(-ridge, 0.0, 1.0) * 0.45 - max(ridge, 0.0) * 0.35;
-    pot += smoothstep(0.25, 0.65, slope) * 0.13;                     // Hang: nie gemäht, nie überschwemmt
-    pot -= cover.a * 0.24 * (1.0 - gallery);                        // Talboden-Wiese
-    pot += select(0.0, 0.40 * smoothstep(0.15, 0.40, bar_t) * (1.0 - smoothstep(0.75, 1.0, bar_t)), on_bar); // Weichholzaue
-    pot -= alpine * 0.75 + talus * 0.35 + raw * 0.8;
+    // --- Bestand ---
+    // Wald steht, wo die Sim ihn führt (`forest`), und dort schließt das Dach: die
+    // Dichte ist 1 oder 0. Rauschen verschiebt die Grenze und schneidet Lichtungen
+    // hinein, es entscheidet nicht, WO Wald ist.
+    var pot = forest_at(xz + wob * 0.34);
+    // Die Maske hält Abstand vom Wasser; Auwald fasst in Gruppen bis ans Ufer Fuß.
+    let shore_gap = min(water.r, water.g);
+    let bank_groups = smoothstep(0.44, 0.56, fbm(xz * 1.05, 109u));
+    pot = max(pot, gallery * smoothstep(0.30, 0.55, veg) * bank_groups * 0.95);
+    pot = max(pot, select(0.0, smoothstep(0.18, 0.40, bar_t) * smoothstep(0.35, 0.6, veg) * bank_groups * 0.9, on_bar));
+    let glade = smoothstep(0.365, 0.325, fbm(xz * 0.50, 107u));     // Lichtungen (~200 m)
+    pot -= glade * 0.9 + alpine * 0.55 + raw * 0.8 + talus * 0.3;
     pot -= smoothstep(0.45, 0.85, flow) * smoothstep(0.7, 1.1, slope) * 0.5;  // Lawinen- und Rutschbahn
-    var trees = smoothstep(0.49, 0.545, pot + big * 1.7 + mid * 1.5 + fine * 0.25);
-    // Offenland: verstreute Einzelbäume und kleine Horste.
-    let grove = smoothstep(0.64, 0.74, fbm(xz * 1.9, 53u)) * 0.45 + 0.018;
-    trees = max(trees, grove * smoothstep(0.12, 0.40, veg) * (1.0 - alpine) * (1.0 - cover.a * 0.4));
-    trees *= soil * (1.0 - bare) * (1.0 - beach) * smoothstep(0.03, 0.09, min(water.r, water.g))
+    pot += clamp(-ridge, 0.0, 1.0) * 0.15 - max(ridge, 0.0) * 0.20 + big * 0.35 + mid * 0.45 + fine * 0.25;
+    let edge_line = smoothstep(0.47, 0.53, pot);
+    // Offenland: kleine, in sich geschlossene Haine und seltene Einzelbäume.
+    let grove = smoothstep(0.685, 0.70, fbm(xz * 1.9, 53u)) * smoothstep(0.30, 0.50, veg);
+    var trees = max(edge_line, max(grove, 0.008 * smoothstep(0.12, 0.40, veg)) * (1.0 - alpine));
+    let site_ok = soil * clear_of_rock * (1.0 - bare * (1.0 - forest_at(xz))) * (1.0 - beach) * smoothstep(0.03, 0.09, shore_gap)
         * smoothstep(0.0, 0.03, water.b);
+    trees *= smoothstep(0.30, 0.55, site_ok);
 
-    // --- Alter ---
+    // Tiefe im Bestand: Anteil Wald im Umkreis. Kern (0,6 E) und Saum (0,16 E).
+    var core = 0.0;
+    var fringe = 0.0;
+    for (var k = 0u; k < 8u; k++) {
+        let a = f32(k) * 0.785398 + 0.3;
+        let d = vec2<f32>(cos(a), sin(a));
+        core += smoothstep(0.35, 0.65, forest_at(xz + d * 0.55)) * 0.125;
+        fringe = max(fringe, smoothstep(0.35, 0.65, forest_at(xz + wob * 0.34 + d * 0.16)));
+    }
+    core = smoothstep(0.35, 0.95, core) * edge_line;
+
+    // --- Alter: alte, hohe Kerne, Flecken mit Jungwald, niedriger Rand ---
     let patch_ = stand_patch(xz);
-    var age = mix(0.28, 1.0, pow(patch_.x, 0.7));
-    age *= mix(0.45, 1.0, smoothstep(0.25, 0.95, trees));           // junge Ränder, alter Kern
-    age = min(age, mix(0.06, 1.0, smoothstep(0.05, 0.75, bar_t)));  // so alt wie die Bank
+    var age = mix(0.40, 1.0, pow(patch_.x, 0.55));
+    age = mix(age * 0.62, max(age, 0.55), core);
+    age = min(age, mix(0.06, 1.0, smoothstep(0.05, 0.55, bar_t)));  // so alt wie die Bank
+    // Wo die Sim auf der Bank schon Wald führt, ist er kein Sämlingsfeld mehr.
+    age = max(age, 0.50 * edge_line);
     age *= 1.0 - 0.7 * raw;
     let stature = mix(1.0, 0.42, smoothstep(-0.55, 0.7, above)) * mix(1.0, 0.8, talus);
 
@@ -149,8 +180,8 @@ fn cs_site(@builtin(global_invocation_id) id: vec3<u32>) {
         + (fbm(xz * 1.6, 67u) - 0.5) * 0.7 - gallery * 0.55, 0.0, 1.0);
 
     // --- Gebüsch: Mantel am Waldrand, Pioniere, Schutt, über der Waldgrenze ---
-    let mantle = smoothstep(0.02, 0.35, trees) * (1.0 - smoothstep(0.45, 0.95, trees));
-    let near_edge = smoothstep(0.42, 0.50, pot + big * 1.7 + mid * 1.5 + fine * 0.25);
+    // Saum: schmaler Gürtel aus Büschen und Jungwuchs vor der Baumlinie.
+    let saum = fringe * (1.0 - edge_line) * (1.0 - glade) * smoothstep(0.30, 0.50, fbm(xz * 3.0, 89u));
     let pioneer = select(0.0, smoothstep(0.02, 0.10, bar_t + fine * 0.06) * (1.0 - smoothstep(0.22, 0.50, bar_t + fine * 0.2)), on_bar);
     // Kante der Kiesbank zur Aue: der Streifen, in dem Weiden Fuß fassen.
     let c = channel_at(xz);
@@ -161,17 +192,17 @@ fn cs_site(@builtin(global_invocation_id) id: vec3<u32>) {
     // Bögen der Gleithang-Rücken (Isolinien des Bankalters).
     let ridges = select(1.0, 0.12 + 0.88 * smoothstep(-0.1, 0.5, sin(bar / 300.0 + fine * 2.0)), on_bar);
     let dwarf = smoothstep(-0.25, 0.25, above) * (1.0 - smoothstep(0.75, 1.35, above));
-    var shrubs = max(mantle * 0.55, near_edge * 0.22 * (1.0 - trees));
+    var shrubs = saum * 0.75;
     shrubs = max(shrubs, talus * 0.35);
     shrubs = max(shrubs, dwarf * (0.35 + 0.65 * smoothstep(-0.05, 0.15, mid)) * 0.8);
-    shrubs = max(shrubs, smoothstep(0.60, 0.72, fbm(xz * 2.6, 59u)) * 0.30 * smoothstep(0.15, 0.4, veg));
+    shrubs = max(shrubs, smoothstep(0.68, 0.74, fbm(xz * 2.6, 59u)) * 0.22 * smoothstep(0.15, 0.4, veg));
     // Horste statt gleichmäßig gestreuter Punkte.
     shrubs *= smoothstep(0.42, 0.60, fbm(xz * 4.3, 73u)) * 1.7;
-    shrubs = max(shrubs, 0.008 * smoothstep(0.1, 0.3, veg));
+    shrubs = max(shrubs, 0.004 * smoothstep(0.1, 0.3, veg));
     shrubs *= (1.0 - smoothstep(0.35, 0.75, surf.g)) * (1.0 - smoothstep(0.10, 0.35, surf.b)) * (1.0 - bare)
         * (1.0 - smoothstep(1.2, 1.9, slope));
     shrubs = max(shrubs, max(pioneer * ridges * 0.7, willows * 0.55));
-    shrubs *= smoothstep(0.02, 0.06, min(water.r, water.g)) * (1.0 - beach) * smoothstep(0.0, 0.02, water.b);
+    shrubs *= clear_of_rock * smoothstep(0.02, 0.06, min(water.r, water.g)) * (1.0 - beach) * smoothstep(0.0, 0.02, water.b);
 
     // --- Schilf: flacher Saum stehenden Wassers, nicht am Meer ---
     let flat = 1.0 - smoothstep(0.35, 0.9, slope);
@@ -182,7 +213,7 @@ fn cs_site(@builtin(global_invocation_id) id: vec3<u32>) {
 
     let grass = clamp(0.35 + veg * 0.8, 0.0, 1.0) * (1.0 - smoothstep(0.25, 0.6, surf.g + fine * 0.3))
         * (1.0 - smoothstep(0.08, 0.3, surf.b)) * (1.0 - bare) * (1.0 - beach) * (1.0 - raw)
-        * (1.0 - smoothstep(1.1, 1.7, slope)) * smoothstep(0.0, 0.03, min(min(water.r, water.g), water.b));
+        * (1.0 - smoothstep(1.1, 1.7, slope)) * clear_of_rock * smoothstep(0.0, 0.03, min(min(water.r, water.g), water.b));
 
     textureStore(site_out, id.xy, vec4<f32>(trees, conifer, age, stature));
     textureStore(ground_out, id.xy, vec4<f32>(clamp(shrubs, 0.0, 1.0), reed, grass, moist));

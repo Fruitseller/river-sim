@@ -57,6 +57,13 @@ fn gbuffer_load(pix: vec2<i32>) -> Surface {
     return s;
 }
 
+// Himmelslicht, das durch die eigene Krone ankommt, 0…1: `vegetation` legt es in
+// die Bits 16–23 der Instanz, alle anderen Klassen haben 1. Gehört auf Himmel und
+// Abpraller, nicht auf die Sonne.
+fn surface_ao(s: Surface) -> f32 {
+    return select(1.0, f32((s.instance >> 16u) & 255u) / 255.0, s.class_id == CLASS_VEGETATION);
+}
+
 // Bewegung uv(jetzt) − uv(Vorbild). Wo der G-Buffer nichts hat (Himmel, Meer
 // über leerem Grund), nur aus der Kamerabewegung.
 fn motion_at(pix: vec2<i32>) -> vec2<f32> {

@@ -9,9 +9,18 @@ struct Plant {
     scale: f32,       // Welteinheiten je Mesh-Einheit
     bits: u32,        // 0–7 Mesh, 8–15 Drehung, 16–23 Breite ×(0,5…1,5), 24–31 Phase
     rank: f32,        // 0…1: wer mit wachsendem Kartensymbol zuerst weicht (hoch = zuerst)
-    tint: u32,        // rgb Faktor auf die Albedo (unorm, ×2), a Standalter
-    pad: f32,
+    tint: u32,        // rgb Faktor auf die Albedo (unorm, ×2), a Windschutz des Bestands
+    extra: u32,       // 0–7, 8–15 Hangneigung x, z (snorm, ×2); 16–23 PLANT_*
 }
+
+// Wird in der Ferne von einem Bestands-Körper vertreten.
+const PLANT_COVERED: u32 = 1u << 16u;
+// Ist ein Bestands-Körper (nur Ferne).
+const PLANT_CLUMP: u32 = 1u << 17u;
+// Bodenpflanze: verschmilzt am Fuß mit der Geländefarbe (`tint`).
+const PLANT_GROUND: u32 = 1u << 18u;
+// Bodenpflanze, die ihre eigene Farbe behält (Totholz, Schilf); `tint` ist ein Faktor.
+const PLANT_OWN_COLOR: u32 = 1u << 19u;
 
 // Kronen-Hülle eines Meshes (Drehkörper), Einheiten des Meshes.
 struct Hull {
@@ -20,7 +29,10 @@ struct Hull {
     radius: f32,
     extinction: f32,
     profile: array<vec4<f32>, 2>,   // Radius je Höhenachtel, base → top
-    albedo: vec4<f32>,              // mittlere Laubfarbe
+    albedo: vec4<f32>,              // mittlere Laubfarbe, w Wind-Ausschlag
+    center: vec4<f32>,              // Hülle aller Stufen: Mitte, halbe Kanten
+    extent: vec4<f32>,
+    triangles: vec4<f32>,           // je Stufe, 0 = fehlt
 }
 
 struct Template {
@@ -44,6 +56,13 @@ fn plant_mesh(p: Plant) -> u32 { return p.bits & 255u; }
 fn plant_yaw(p: Plant) -> f32 { return f32((p.bits >> 8u) & 255u) / 256.0 * TAU; }
 fn plant_width(p: Plant) -> f32 { return 0.5 + f32((p.bits >> 16u) & 255u) / 255.0; }
 fn plant_phase(p: Plant) -> f32 { return f32(p.bits >> 24u) / 256.0; }
+
+fn pack_lean(n: vec3<f32>) -> u32 {
+    let g = clamp(-n.xz / max(n.y, 0.2) * 0.5, vec2<f32>(-1.0), vec2<f32>(1.0));
+    return pack4x8snorm(vec4<f32>(g, 0.0, 0.0)) & 0xffffu;
+}
+// Geländehöhe je Weltschritt in x und z.
+fn unpack_lean(extra: u32) -> vec2<f32> { return unpack4x8snorm(extra).xy * 2.0; }
 
 // --- Hash und Rauschen: ganzzahlig, damit derselbe Ort immer dasselbe ergibt ---
 
@@ -89,9 +108,9 @@ fn symbol_scale(dist: f32) -> f32 {
 
 // Größe 1…k, sinkt für überzählige Bäume stetig auf 0 (kein Aufspringen).
 // Der Durchmesser schrumpft vor dem Verschwinden, statt zu blinken.
-fn symbol_size(rank: f32, dist: f32) -> f32 {
+fn symbol_size(rank: f32, dist: f32, thin: f32) -> f32 {
     let k = symbol_scale(dist);
-    let r = rank * pow(k, sw(SW_VEG_THIN));
+    let r = rank * pow(k, thin);
     return k * (1.0 - smoothstep(1.0, 1.18, r));
 }
 

@@ -1,24 +1,29 @@
-// Je Bild: Frustum, Kartensymbol und LOD-Wahl für alle Pflanzen, dann dicht
-// gepackte Instanzlisten je Mesh × Stufe (zählen → Präfixsumme → schreiben).
-// In Übergangszonen steht eine Pflanze in zwei Listen mit Gewicht w und 1 − w.
+// Je Bild: Frustum, Verdeckung durch das Gelände, Kartensymbol und Detail für alle
+// Pflanzen, dann dicht gepackte Instanzlisten je Mesh × Zeichen-Schritt
+// (wählen + zählen → Präfixsumme → schreiben).
+//
+// Detail: Jede Pflanze bekommt ein Dreiecks-Budget nach ihrer FLÄCHE im Bild
+// (`veg_budget` Dreiecke je Pixel). Innerhalb einer Stufe dünnt der Laub-Anteil f
+// das Mesh stetig aus (library.rs), unter FMIN wechselt die Stufe; in der schmalen
+// Übergangszone steht die Pflanze in zwei Listen mit Gewicht w und 1 − w.
 #import "passes/vegetation/veg_view.wgsl"
 
 @group(3) @binding(0) var<storage, read> plants: array<Plant>;
 @group(3) @binding(1) var<storage, read> hulls: array<Hull>;
 @group(3) @binding(2) var<storage, read> templates: array<Template>;
-@group(3) @binding(3) var<storage, read> plant_count: array<u32>;
+@group(3) @binding(3) var<storage, read> plant_count: array<u32>;   // [1] Welt + Bodenbewuchs
 @group(3) @binding(4) var<storage, read_write> counts: array<atomic<u32>>;
-@group(3) @binding(5) var<storage, read_write> visible: array<u32>;
+@group(3) @binding(5) var<storage, read_write> visible: array<Instance>;
 @group(3) @binding(6) var<storage, read_write> args: array<DrawArgs>;
+@group(3) @binding(8) var<storage, read_write> picks: array<Pick>;
 
-// Untere Pixelhöhe der Stufen 0…2 (bezogen auf Mesh-Höhe 1 mal Skala).
-const LOD_PX: vec3<f32> = vec3<f32>(100.0, 34.0, 8.0);
-// Breite der Übergangszone als Verhältnis.
-const FADE: f32 = 1.35;
+const FMIN: f32 = 0.36;
+const FADE: f32 = 1.3;
+const NO_STEP: u32 = 15u;
 
 struct Pick {
-    lod: vec2<u32>,       // zweite Stufe = LODS, wenn keine
-    weight: vec2<f32>,
+    size: f32,
+    bits: u32,      // 0–3, 4–7 Schritte, 8–15 f, 16–23 Gewicht des ersten
 }
 
 fn outside(center: vec3<f32>, radius: f32) -> bool {
@@ -39,36 +44,125 @@ fn outside(center: vec3<f32>, radius: f32) -> bool {
     return false;
 }
 
+// Liegt das Gelände vor `top`? Punktproben auf dem Sehstrahl, von der Pflanze weg
+// mit wachsendem Schritt: jede Probe über dem Strahl beweist die Verdeckung, eine
+// verpasste kostet nur Zeit.
+fn behind_terrain(top: vec3<f32>, start: f32) -> bool {
+    let to_eye = frame.camera_pos.xyz - top;
+    let dist = length(to_eye);
+    let dir = to_eye / dist;
+    var t = start;
+    for (var i = 0; i < 28 && t < dist; i++) {
+        let q = top + dir * t;
+        if (q.y > sky_floor) {
+            return false;
+        }
+        if (surface_height_lod(q.xz, surface_level(t * 0.03)) > q.y) {
+            return true;
+        }
+        t *= 1.22;
+    }
+    return false;
+}
+
+var<private> sky_floor: f32;
+
+// Anteil, zu dem Bestands-Körper die Einzelbäume vertreten. Maß ist die Höhe eines
+// Waldbaums im Bild, bezogen auf 1410 Zeilen: dieselbe Kamera sieht in jeder
+// Auflösung dieselbe Mischung.
+fn aggregate(dist: f32) -> f32 {
+    let limit = sw(SW_VEG_AGGREGATE);
+    if (own_view()) {
+        return view.params.z;
+    }
+    if (limit <= 0.0 || sw_on(SW_VEG_FULL)) {
+        return 0.0;
+    }
+    let px = 0.36 * frame.proj[1][1] * 705.0 / dist;
+    return 1.0 - smoothstep(limit * 0.75, limit * 1.45, px);
+}
+
 fn pick(p: Plant) -> Pick {
-    var none = Pick(vec2<u32>(LODS), vec2<f32>(0.0));
+    let none = Pick(0.0, NO_STEP | (NO_STEP << 4u));
     let dist = distance(frame.camera_pos.xyz, p.pos);
-    let size = p.scale * symbol_size(p.rank, dist);
-    let hull = hulls[plant_mesh(p)];
-    let reach = max(hull.top * 0.5, hull.radius) * 1.3 * size;
-    if (size <= 0.0 || outside(p.pos + vec3<f32>(0.0, 0.5 * hull.top * size, 0.0), reach)) {
+    let mesh = plant_mesh(p);
+    let hull = hulls[mesh];
+    let clump = (p.extra & PLANT_CLUMP) != 0u;
+    let agg = aggregate(dist);
+    var size = p.scale;
+    var grown = 1.0;     // Anteil der Kronen, die ein Körper schon zeigt
+    if ((p.extra & PLANT_GROUND) == 0u) {
+        size *= symbol_size(p.rank, dist, select(sw(SW_VEG_THIN), 1.7, clump));
+    }
+    if (clump) {
+        grown = agg;
+    } else if ((p.extra & PLANT_COVERED) != 0u) {
+        // Gestaffelt nach Rang; die ersten bleiben als Überhälter über dem Dach.
+        size *= 1.0 - smoothstep(0.0, 0.3, agg - 0.12 - p.rank * 0.58) * smoothstep(0.05, 0.12, p.rank);
+    }
+    if (size <= 0.0 || grown <= 0.02) {
         return none;
     }
-    // Höhe in Pixeln; niedrige Meshes (Sträucher) zählen nach ihrer Breite mit.
+    let width = plant_width(p);
+    let mid = p.pos + vec3<f32>(0.0, 0.5 * hull.top * size, 0.0);
+    let reach = max(hull.top * 0.5, hull.radius * width) * 1.3 * size;
+    if (outside(mid, reach)) {
+        return none;
+    }
+    // Was kleiner als ein paar Pixel ist, verschwindet stetig, statt zu rauschen.
+    let ground = (p.extra & PLANT_GROUND) != 0u;
+    let small = select(hull.top - 0.5 * hull.base, hull.radius, ground) * size * veg_pixels(dist);
+    if (!clump) {
+        size *= smoothstep(1.2, 4.0, small);
+    }
     let unit = size * veg_pixels(dist);
-    let px = unit * max(hull.top, hull.radius * 1.6);
-    if (px < 0.7) {
+    let across = 2.0 * hull.radius * width * unit;
+    let up = (hull.top - 0.5 * hull.base) * unit;
+    if (max(across, up) < 1.5) {
         return none;
     }
-    let bias = max(sw(SW_VEG_LOD), 0.01);
-    for (var l = 0u; l < 3u; l++) {
-        let edge = LOD_PX[l] / bias;
-        if (px >= edge * FADE) {
-            return Pick(vec2<u32>(l, LODS), vec2<f32>(1.0, 0.0));
-        }
-        if (px > edge) {
-            if (!sw_on(SW_VEG_FADE)) {
-                return Pick(vec2<u32>(select(l + 1u, l, px > edge * sqrt(FADE)), LODS), vec2<f32>(1.0, 0.0));
-            }
-            let w = (px - edge) / (edge * (FADE - 1.0));
-            return Pick(vec2<u32>(l, l + 1u), vec2<f32>(w, 1.0 - w));
+    if (sw_on(SW_VEG_OCCLUDE) && !own_view()) {
+        let top = p.pos + vec3<f32>(0.0, hull.top * size * 1.15 + 0.3 * hull.radius * size, 0.0);
+        if (behind_terrain(top, max(0.12, hull.radius * size))) {
+            return none;
         }
     }
-    return Pick(vec2<u32>(3u, LODS), vec2<f32>(1.0, 0.0));
+    let area = across * up * 0.75 + across * across * 0.15;
+    let budget = max(sw(SW_VEG_BUDGET) * select(1.0, 5.0, sw_on(SW_VEG_FULL)), 0.01) * area;
+    let prune = sw_on(SW_VEG_PRUNE) && !clump;
+
+    // Feinste Stufe, die das Budget noch mit f ≥ FMIN trägt.
+    var l = 0u;
+    var next = LODS;
+    loop {
+        while (l < LODS - 1u && hull.triangles[l] == 0.0) { l++; }
+        next = LODS;
+        for (var j = l + 1u; j < LODS; j++) {
+            if (hull.triangles[j] > 0.0) { next = j; break; }
+        }
+        if (next == LODS || budget >= hull.triangles[l] * FMIN) { break; }
+        l = next;
+    }
+    var f = 1.0;
+    if (prune && l < LODS - 1u) {
+        f = clamp(budget / hull.triangles[l], FMIN, 1.0);
+    }
+    if (clump) {
+        f = grown;
+    }
+    let edge = hull.triangles[l] * FMIN;
+    var w = 1.0;
+    var second = NO_STEP;
+    if (next < LODS && budget < edge * FADE) {
+        if (sw_on(SW_VEG_FADE)) {
+            w = clamp((budget - edge) / (edge * (FADE - 1.0)), 0.0, 1.0);
+            second = next * 2u;
+        }
+    }
+    // Das Anfangsstück genügt, sobald alle Elemente dahinter auf 0 geschrumpft sind.
+    let part = l < LODS - 1u && f * 1.08 < PREFIX;
+    let first = l * 2u + select(0u, 1u, part);
+    return Pick(size, first | (second << 4u) | (u32(round(f * 255.0)) << 8u) | (u32(round(w * 255.0)) << 16u));
 }
 
 @compute @workgroup_size(64)
@@ -80,14 +174,17 @@ fn cs_clear(@builtin(global_invocation_id) id: vec3<u32>) {
 
 @compute @workgroup_size(256)
 fn cs_count(@builtin(global_invocation_id) id: vec3<u32>) {
-    if (id.x >= plant_count[0]) {
+    if (id.x >= plant_count[1]) {
         return;
     }
+    sky_floor = textureLoad(height_minmax, vec2<i32>(0), i32(textureNumLevels(height_minmax)) - 1).y;
     let p = plants[id.x];
     let c = pick(p);
+    picks[id.x] = c;
     for (var k = 0u; k < 2u; k++) {
-        if (c.lod[k] < LODS) {
-            atomicAdd(&counts[plant_mesh(p) * LODS + c.lod[k]], 1u);
+        let step = (c.bits >> (4u * k)) & 15u;
+        if (step != NO_STEP) {
+            atomicAdd(&counts[plant_mesh(p) * STEPS + step], 1u);
         }
     }
 }
@@ -106,17 +203,30 @@ fn cs_offsets() {
 
 @compute @workgroup_size(256)
 fn cs_write(@builtin(global_invocation_id) id: vec3<u32>) {
-    if (id.x >= plant_count[0]) {
+    if (id.x >= plant_count[1]) {
+        return;
+    }
+    let c = picks[id.x];
+    if ((c.bits & 15u) == NO_STEP) {
         return;
     }
     let p = plants[id.x];
-    let c = pick(p);
+    let mesh = plant_mesh(p);
+    let yaw = plant_yaw(p);
+    let rot = pack2x16snorm(vec2<f32>(cos(yaw), sin(yaw)) * plant_width(p) * 0.5);
+    let w = (c.bits >> 16u) & 255u;
     for (var k = 0u; k < 2u; k++) {
-        if (c.lod[k] < LODS) {
-            let i = atomicAdd(&counts[plant_mesh(p) * LODS + c.lod[k]], 1u);
-            if (i < arrayLength(&visible)) {
-                visible[i] = id.x | (u32(round(c.weight[k] * 255.0)) << 24u);
-            }
+        let step = (c.bits >> (4u * k)) & 15u;
+        if (step == NO_STEP) {
+            continue;
+        }
+        let i = atomicAdd(&counts[mesh * STEPS + step], 1u);
+        if (i < arrayLength(&visible)) {
+            // Die Zielstufe ist beim Wechsel immer vollständig.
+            let f = select((c.bits >> 8u) & 255u, 255u, k == 1u);
+            let weight = select(w, 255u - w, k == 1u);
+            visible[i] = Instance(p.pos, c.size, rot, mesh | (f << 8u) | (weight << 16u) | (p.bits & 0xff000000u),
+                p.tint, (p.extra & 0xffffffu) | (id.x << 24u));
         }
     }
 }

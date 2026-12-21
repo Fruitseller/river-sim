@@ -1,6 +1,6 @@
 //! Kronenfeld `crown` (Rgba16Float, Weltquadrat, Mips): r Kronenbasis und g
 //! Kronendach über Grund (Welteinheiten), b Extinktion / 40 (1/Welteinheit),
-//! a Deckung. Gerastert aus DENSELBEN Pflanzen wie das Bild, samt Kartensymbol.
+//! a Deckung. Gerastert bei neuem Stand aus DENSELBEN Pflanzen wie das Bild, in echter Größe.
 
 use wgpu::TextureFormat as F;
 use wgpu::TextureUsages as T;
@@ -108,13 +108,22 @@ impl Crown {
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("crown"),
-                color_attachments: &[frame::color_attachment(&self.target, true)],
+                // Deckung 0 löschen: `color_attachment` löscht mit Alpha 1.
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &self.target,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
                 depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
                     view: &self.depth,
                     depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(0.0), store: wgpu::StoreOp::Discard }),
                     stencil_ops: None,
                 }),
-                timestamp_writes: ctx.timestamps("vegetation/crown"),
+                timestamp_writes: ctx.timestamps("fields/crown"),
                 ..Default::default()
             });
             if ctx.switches.on("vegetation") {
@@ -127,7 +136,7 @@ impl Crown {
         }
         let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
             label: Some("crown mips"),
-            timestamp_writes: ctx.timer.and_then(|t| t.compute_pass("vegetation/crown_mips")),
+            timestamp_writes: ctx.timer.and_then(|t| t.compute_pass("fields/crown_mips")),
         });
         pass.set_pipeline(&self.mip_pipeline);
         for (k, g) in self.mips.iter().enumerate() {

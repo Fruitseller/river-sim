@@ -8,6 +8,7 @@
 //! rr path    <export> [--path name|datei.json] [--out ordner] [--mp4 datei] [--resolved datei.json]
 //! rr flicker <export> [--path name] [--reference N] [--frames ordner] [--json datei] [--map bild.png]
 //! rr sweep   <export> --out ordner [--frames N] [--arc grad] [--zoom faktor] [--ramp schalter=a:b] [--orbit …]
+//! rr cover   <export> [--out deckung.png] [--aggregate 0..1]  Kronendeckung von oben
 //! rr compare <godot.png> <rust.png> --out ordner [--name nah] [--markers <export>]
 //! rr side    <links.png> <rechts.png> --out bild.jpg [--width 1600]
 //! rr synth   <ordner> [--n 256]
@@ -17,6 +18,7 @@
 
 mod bench;
 mod compare;
+mod cover;
 mod flicker;
 mod orbit;
 mod path;
@@ -138,6 +140,7 @@ rr path    <export> [--path name|datei.json] [--out ordner] [--mp4 datei [--mp4-
 rr flicker <export> [--path name] [--reference N] [--max N] [--frames ordner] [--json datei] [--map bild.png]
     Fahrten (paths/*.json): [--fps N] [--from s] [--to s]; path auch [--sun von:bis]
 rr sweep   <export> --out ordner [--frames N] [--arc grad] [--zoom faktor] [--ramp schalter=a:b] [--orbit ...]
+rr cover   <export> [--out deckung.png]
 rr compare <godot.png> <rust.png> --out ordner [--name nah] [--markers <export>]
 rr side    <links.png> <rechts.png> --out bild.jpg [--width 1600]
 rr synth   <ordner> [--n 256]
@@ -154,6 +157,7 @@ fn main() -> anyhow::Result<()> {
         "view" => view::run(&args),
         "bench" => bench::run(&args),
         "sweep" => sweep::run(&args),
+        "cover" => cover::run(&args),
         "compare" => compare::run(&args),
         "side" => compare::side(&args),
         "synth" => {

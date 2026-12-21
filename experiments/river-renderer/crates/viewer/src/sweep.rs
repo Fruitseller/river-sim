@@ -2,7 +2,7 @@
 //! (`--arc` Grad) und Zoom (`--zoom` Faktor am Ende) um den Blickpunkt, dazu je
 //! Bild der Unterschied zum vorigen: ein Sprung ist eine Spitze in der Reihe.
 //! `--ramp name=a:b` fährt stattdessen einen Schalter bei stehender Kamera, z. B.
-//! `veg_lod=1:1.3` mit `--arc 0 --zoom 1`: dann bleibt nur der LOD-Wechsel übrig.
+//! `veg_budget=0.45:0.3` mit `--arc 0 --zoom 1`: dann bleibt nur der LOD-Wechsel übrig.
 //! Eine Schalterfahrt verwirft den Verlauf des TAAU jedes Bild: dazu
 //! `--set taa=0 --set render_scale=1`.
 

@@ -14,13 +14,15 @@ use crate::frame::{self, FrameCtx, PassInit};
 
 /// Kantenlänge der Standort-Felder (~5,5 m je Texel).
 const SITE_RES: u32 = 2048;
-/// Platz im Pflanzen-Puffer; Nummern haben 24 Bit.
-const MAX_PLANTS: u64 = 1 << 21;
+/// Platz im Pflanzen-Puffer (Welt + Bodenbewuchs eines Bilds).
+pub const MAX_PLANTS: u64 = 1 << 21;
 const PLANT_BYTES: u64 = 32;
 const CANDIDATE_BYTES: u64 = 32;
-/// Gegenstück `TREE_CELL`/`UNDER_CELL` in place.wgsl.
-const TREE_CELL: f32 = 0.065;
+/// Gegenstücke in place.wgsl.
+const TREE_CELL: f32 = 0.075;
 const UNDER_CELL: f32 = 0.055;
+const CLUMP_CELL: f32 = 0.40;
+const THICKET_CELL: f32 = 0.24;
 /// Runden der Kronen-Konkurrenz; nach ~8 ist nichts mehr offen.
 const COMPETE_ROUNDS: u32 = 14;
 
@@ -48,7 +50,7 @@ impl Plants {
             |label: &str, format, usage| Field::new(world_texture(device, label, SITE_RES, 1, format, usage), rect);
         let shore = field("veg_shore", F::Rgba16Float, T::STORAGE_BINDING);
         let shore_tmp = field("veg shore tmp", F::Rgba16Float, T::STORAGE_BINDING);
-        let site = field("veg_site", F::Rgba8Unorm, T::STORAGE_BINDING);
+        let site = field("veg_site", F::Rgba8Unorm, T::STORAGE_BINDING | T::COPY_SRC);
         let ground = field("veg_ground", F::Rgba8Unorm, T::STORAGE_BINDING);
 
         let storage = |label, size, extra| {
@@ -96,6 +98,8 @@ impl Plants {
         let inputs = ["sim_veg", "sim_riparian", "sim_barAge", "sim_rain", "surface", "cover", "color", "flow"];
         let inputs = inputs.map(get).into_iter().collect::<anyhow::Result<Vec<_>>>()?;
         let mut slots = vec![(0, Slot::Uniform(&bands)), (1, Slot::Field(&shore))];
+        let forest = get("forest")?;
+        slots.push((13, Slot::Field(&forest)));
         slots.extend(inputs.iter().enumerate().map(|(k, f)| (k as u32 + 2, Slot::Field(f))));
         slots.extend([(10, Slot::Out(&site.view)), (11, Slot::Out(&ground.view))]);
         step("passes/vegetation/site.wgsl", "cs_site", texels, 1, &slots)?;
@@ -110,6 +114,8 @@ impl Plants {
         step(PLACE, "cs_compete", grid(TREE_CELL), COMPETE_ROUNDS, &slots)?;
         step(PLACE, "cs_emit", grid(TREE_CELL), 1, &slots)?;
         step(PLACE, "cs_under", grid(UNDER_CELL), 1, &slots)?;
+        step(PLACE, "cs_clumps", grid(CLUMP_CELL), 1, &slots)?;
+        step(PLACE, "cs_thickets", grid(THICKET_CELL), 1, &slots)?;
         step(PLACE, "cs_finish", 1, 1, &slots)?;
 
         for (name, f) in [("veg_shore", shore), ("veg_site", site), ("veg_ground", ground)] {

@@ -4,13 +4,27 @@
 
 struct View {
     view_proj: mat4x4<f32>,
-    params: vec4<f32>,       // x 1 = eigene Matrix, y Pixel je Welteinheit
+    params: vec4<f32>,       // x 1 = eigene Matrix, y Pixel je Welteinheit, z Anteil der Bestands-Körper
 }
 
 @group(3) @binding(7) var<uniform> view: View;
 
+// Eine sichtbare Pflanze in einer Zeichenliste (32 Byte), fertig für den Vertex-Shader.
+struct Instance {
+    pos: vec3<f32>,
+    size: f32,
+    rot: u32,        // snorm2x16: cos, sin der Drehung × Breite / 2
+    mesh: u32,       // 0–7 Mesh, 8–15 Laub-Anteil f, 16–23 Gewicht der Stufe, 24–31 Phase
+    tint: u32,       // wie Plant
+    extra: u32,      // 0–23 wie Plant, 24–31 Nummer
+}
+
+fn own_view() -> bool {
+    return view.params.x > 0.5;
+}
+
 fn veg_view_proj() -> mat4x4<f32> {
-    if (view.params.x > 0.5) {
+    if (own_view()) {
         return view.view_proj;
     }
     return frame.view_proj;
@@ -19,7 +33,7 @@ fn veg_view_proj() -> mat4x4<f32> {
 // Pixel je Welteinheit am Ort der Pflanze, für die LOD-Wahl. Gezählt in
 // Pixeln, wie das TAAU sie auflöst: sonst zeigte es gröbere Stufen als nativ.
 fn veg_pixels(dist: f32) -> f32 {
-    if (view.params.x > 0.5) {
+    if (own_view()) {
         return view.params.y;
     }
     return frame.proj[1][1] * frame.viewport.y * 0.5 / dist * exp2(-lod_bias());

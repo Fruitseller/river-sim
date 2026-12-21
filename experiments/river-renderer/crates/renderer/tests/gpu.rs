@@ -270,6 +270,8 @@ fn green_rig(name: &str, sets: &[&str]) -> Option<Rig> {
         let bytes: Vec<u8> = std::iter::repeat_n(value.to_le_bytes(), 64 * 64).flatten().collect();
         std::fs::write(dir.join(format!("buffers/{field}.bin")), bytes).unwrap();
     }
+    // Wald steht nur, wo die Sim ihn führt.
+    std::fs::write(dir.join("buffers/forest.bin"), vec![255u8; 64 * 64]).unwrap();
     let scene = scene::Scene::load(&dir).unwrap();
     let _ = std::fs::remove_dir_all(&dir);
     let camera = Camera::from_scene(&scene.manifest.camera);
@@ -303,18 +305,27 @@ fn plants_are_fixed_and_the_crown_field_matches_them() {
     t.r.mark_fields_dirty();
     t.frame(&moved);
     assert_eq!(first, sorted(t.r.vegetation_plants(&t.gpu)));
-    assert!(t.r.vegetation_stats(&t.gpu).instances.iter().sum::<u64>() > 0);
+    assert!(t.r.vegetation_stats(&t.gpu).instances.iter().flatten().sum::<u64>() > 0);
 
     let w = t.r.scene().manifest.world.clone();
     let sea = w.sea_level * w.height_scale;
     assert!(first.iter().all(|p| p[1] >= sea), "keine Pflanze im Meer");
 
-    // Kronen von oben über die ganze Welt; dieselbe Fläche wie das Kronenfeld.
-    let rect = t.r.fields().get("crown").unwrap().rect;
-    let c = Vec3::new(rect[0] + rect[3] * 0.5, 0.0, rect[1] + rect[3] * 0.5);
+    // Kronen von oben, im dichtesten Fenster aus WIN² Texeln des Kronenfelds.
+    const WIN: usize = 512;
+    let field = t.r.fields().get("crown").unwrap();
+    let (rect, res) = (field.rect, field.texture.width() as usize);
+    let texel = rect[3] / res as f32;
+    let mut count = std::collections::BTreeMap::new();
+    for p in &first {
+        let k = [p[0] - rect[0], p[2] - rect[1]].map(|d| (d / texel) as usize / WIN);
+        *count.entry(k).or_insert(0) += 1;
+    }
+    let ([wx, wz], _) = count.into_iter().max_by_key(|&(_, n)| n).unwrap();
+    let half = WIN as f32 * texel * 0.5;
+    let c = Vec3::new(rect[0] + (2 * wx + 1) as f32 * half, 0.0, rect[1] + (2 * wz + 1) as f32 * half);
     let far = 200.0;
     let look = glam::camera::rh::view::look_at_mat4(c + Vec3::Y * 100.0, c, Vec3::NEG_Z);
-    let half = rect[3] * 0.5;
     // Reverse-Z: near und far vertauscht.
     let ortho = Mat4::from_cols_array(&[
         1.0 / half,
@@ -334,14 +345,22 @@ fn plants_are_fixed_and_the_crown_field_matches_them() {
         1.0,
         1.0,
     ]);
-    let res = 1024u32;
-    let depth = t.r.vegetation_depth(&t.gpu, ortho * look, res, res as f32 / rect[3]);
-    let crown = read_crown_mip(&t.gpu, &t.r.fields().get("crown").unwrap().texture, 2);
-    assert_eq!(crown.len(), depth.len());
+    t.r.switches.set_from_arg("veg_full=1").unwrap();
+    t.frame(&camera);
+    // Das Feld steht für das volle Mesh, nicht für die ausgedünnte Fassung von 10 Pixeln.
+    let depth = t.r.vegetation_depth(&t.gpu, ortho * look, WIN as u32, 8.0 / texel, 0.0);
+    let alpha = read_crown_mip(&t.gpu, &field.texture, 0);
+    let crown: Vec<bool> =
+        (0..WIN * WIN).map(|k| alpha[(wz * WIN + k / WIN) * res + wx * WIN + k % WIN] > 0.0).collect();
     let drawn = depth.iter().filter(|&&d| d > 0.0).count();
-    let both = depth.iter().zip(&crown).filter(|&(&d, &a)| d > 0.0 && a > 0.0).count();
-    assert!(drawn > 500, "{drawn} Texel gezeichnet");
-    assert!(both as f32 > 0.9 * drawn as f32, "Kronenfeld deckt {both} von {drawn} gezeichneten Texeln");
+    let covered = crown.iter().filter(|&&a| a).count();
+    let both = depth.iter().zip(&crown).filter(|&(&d, &a)| d > 0.0 && a).count();
+    eprintln!("gezeichnet {drawn}, gedeckt {covered}, beides {both} von {}", WIN * WIN);
+    assert!(drawn > 5000 && covered < WIN * WIN);
+    // Beide Richtungen; nur eine bestünde auch ein Feld, das überall Krone meldet.
+    // Die Hülle umschließt das Laub, deckt also mehr als die Blätter mit ihren Lücken.
+    assert!(both as f32 > 0.85 * drawn as f32, "Kronenfeld deckt {both} von {drawn} gezeichneten Texeln");
+    assert!(both as f32 > 0.55 * covered as f32, "nur {both} von {covered} gedeckten Texeln sind gezeichnet");
 }
 
 /// Das verteilte indirekte Licht kommt beim selben Bild an wie das in einem
@@ -394,6 +413,48 @@ fn crowns_shade_the_sun() {
     assert!(shaded < free - 1.0, "mit Kronen {shaded}, ohne {free}");
     let bare = |s| mean(&["vegetation=0", s]).unwrap();
     assert_eq!(bare("crown_shadow=1"), bare("crown_shadow=0"));
+}
+
+/// Wind: stehende Kamera, laufende Zeit. Der Bewegungsvektor ist nur mit Wind
+/// ungleich null; bei gleicher Zeit ist das Bild auf das Byte gleich.
+#[test]
+fn wind_moves_plants_and_reports_the_motion() {
+    let shot = |t: &mut Rig, camera: &Camera, time: f32, dt: f32| {
+        t.r.render(&t.gpu, camera, time, dt, &t.off.view);
+        t.off.read(&t.gpu)
+    };
+    let moving = |px: &[u8]| px.as_chunks::<4>().0.iter().filter(|p| p[0] > 0 || p[1] > 0).count();
+    for (wind, dt, expect) in [("veg_wind=1", 0.5, true), ("veg_wind=0", 0.5, false), ("veg_wind=1", 0.0, false)] {
+        let Some(mut t) = green_rig("wind", &["debug_view=6", "water=0", wind]) else { return };
+        let camera = close_camera(&mut t);
+        shot(&mut t, &camera, 2.0, dt);
+        let n = moving(&shot(&mut t, &camera, 2.0 + dt, dt));
+        assert_eq!(n > 200, expect, "{wind}, dt {dt}: {n} bewegte Pixel");
+        assert!(expect || n == 0, "{wind}, dt {dt}: {n} bewegte Pixel");
+    }
+    // Ohne Gelände: dessen LOD-Blätter wechseln je Bild die Reihenfolge, einzelne
+    // Geländepixel runden dann anders (gemessen bis 5/255), der Bewuchs nie.
+    let Some(mut t) = green_rig("wind", &["terrain=0"]) else { return };
+    let camera = close_camera(&mut t);
+    shot(&mut t, &camera, 3.0, 0.02);
+    let a = shot(&mut t, &camera, 3.0, 0.02);
+    assert_eq!(a, shot(&mut t, &camera, 3.0, 0.02), "gleiche Zeit, gleiches Bild");
+    assert_ne!(a, shot(&mut t, &camera, 4.0, 0.02), "andere Zeit, anderes Bild");
+}
+
+/// Schräg auf die Mitte des dichtesten Weltquadrats, 3 Einheiten entfernt.
+fn close_camera(t: &mut Rig) -> Camera {
+    let camera = t.camera;
+    t.frame(&camera);
+    let mut count = std::collections::BTreeMap::new();
+    for p in t.r.vegetation_plants(&t.gpu) {
+        let e = count.entry([p[0], p[2]].map(|v| v.floor() as i32)).or_insert((0, Vec3::ZERO));
+        *e = (e.0 + 1, Vec3::new(p[0], p[1], p[2]));
+    }
+    let (_, (_, at)) = count.into_iter().max_by_key(|(_, (n, _))| *n).unwrap();
+    let eye = at + Vec3::new(0.0, 1.8, 2.4);
+    let view = glam::camera::rh::view::look_at_mat4(eye, at, Vec3::Y);
+    Camera { world_from_camera: view.inverse(), ..camera }
 }
 
 /// Deckung (A) einer Mip-Stufe von `crown` (Rgba16Float).
