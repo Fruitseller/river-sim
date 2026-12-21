@@ -121,7 +121,7 @@ static func experiment() -> bool:
 ## Skalenhöhe 8 km. Mie: klarer Tag, bodennaher Dunst (Skalenhöhe 1,2 km).
 const AIR_RAYLEIGH := Vector3(0.00058, 0.00135, 0.00331)
 const AIR_RAYLEIGH_HEIGHT := 80.0
-const AIR_MIE := Vector3(0.0007, 0.0007, 0.0007)
+const AIR_MIE := Vector3(0.00048, 0.00048, 0.00048)
 const AIR_MIE_HEIGHT := 12.0
 const AIR_MIE_G := 0.76
 ## Bestrahlung der Luft durch die Sonne. Weißer und stärker als SUN_COLOR:
@@ -131,14 +131,14 @@ const AIR_MIE_G := 0.76
 const AIR_SUN := Vector3(14.0, 13.6, 12.9)
 ## Isotroper Zuschlag (Mehrfachstreuung): hält die Luft im Geländeschatten
 ## blau statt schwarz.
-const AIR_FILL := Vector3(0.25, 0.32, 0.42)
+const AIR_FILL := Vector3(0.14, 0.20, 0.30)
 ## Dichte der Luft VOR dem Gelände relativ zum Himmel. Das Diorama ist ein
 ## Modell: mit der vollen Dichte läge die Totale (15 km Abstand) hinter einem
 ## blauen Schleier, wie ein unbearbeitetes Luftbild.
-const AIR_SCENE_DENSITY := 0.45
+const AIR_SCENE_DENSITY := 0.24
 ## Das Meer blendet zwischen diesen Anteilen der fernen Schnittebene in die
 ## Luft des Horizonts (dahinter zeigt der Himmel dieselbe Farbe).
-const AIR_FAR_FADE := Vector2(0.35, 0.95)
+const AIR_FAR_FADE := Vector2(0.55, 0.98)
 ## Abgriffe gegen die Schattenkarte je Pixel: die Sonne streut nur in
 ## besonnter Luft. 0 = aus.
 const AIR_SHAFT_TAPS := 6.0
@@ -150,37 +150,37 @@ const AIR_GROUND := Vector3(0.10, 0.11, 0.10)
 ## Umgebungslicht: der Himmel selbst, ohne neutralen Anteil. Die Himmelskarte
 ## (SkyBake.gd) nimmt es in Tälern zurück und gibt das Streulicht der Hänge
 ## dazu: Faktor auf Sonnenfarbe × Energie und Grundlicht der Werfer.
-const AIR_AMBIENT_ENERGY := 0.75
+const AIR_AMBIENT_ENERGY := 0.72
 const AIR_BOUNCE_GAIN := 1.0
 const AIR_BOUNCE_BASE := 0.25
 ## Belichtung und Gradation der Variante: neutraler als E1, die Farbe kommt
 ## aus Sonne gegen Himmel statt aus Kontrast und Sättigung.
-const AIR_SUN_COLOR := Color(1.0, 0.81, 0.60)
-const AIR_SUN_ENERGY := 3.0
+const AIR_SUN_COLOR := Color(1.0, 0.75, 0.48)
+const AIR_SUN_ENERGY := 3.6
 const AIR_EXPOSURE := 1.0
-const AIR_AGX_CONTRAST := 1.42
-const AIR_CONTRAST := 1.04
-const AIR_SATURATION := 1.10
+const AIR_AGX_CONTRAST := 1.5
+const AIR_CONTRAST := 1.09
+const AIR_SATURATION := 1.22
 ## Kumulus (shaders/air/pass.glsl): Basis über dem Meer, Dicke der Schicht,
 ## Kachelgröße der Wolkenkarte, Bedeckungsgrad; über der Insel (Radien als
 ## Anteil der Weltgröße, innen/außen) bleibt nur `KEEP` davon.
 const AIR_CLOUD_BASE := 9.0
-const AIR_CLOUD_THICKNESS := 5.5
+const AIR_CLOUD_THICKNESS := 4.5
 const AIR_CLOUD_TILE := 300.0
-const AIR_CLOUD_AMOUNT := 0.50
+const AIR_CLOUD_AMOUNT := 0.44
 const AIR_CLOUD_CLEAR := Vector2(0.30, 0.62)
-const AIR_CLOUD_KEEP := 0.45
-const AIR_CLOUD_DENSITY := 1.4
+const AIR_CLOUD_KEEP := 0.65
+const AIR_CLOUD_DENSITY := 0.6
 ## Detailrauschen: Raumfrequenz (je Welteinheit) und Stärke.
-const AIR_CLOUD_DETAIL := Vector2(0.11, 0.8)
-const AIR_CLOUD_SUN := Vector3(1.05, 0.98, 0.88)
+const AIR_CLOUD_DETAIL := Vector2(0.11, 0.95)
+const AIR_CLOUD_SUN := Vector3(1.12, 0.96, 0.74)
 const AIR_CLOUD_AMBIENT := Vector3(0.17, 0.22, 0.31)
 ## Reichweite des Strahls (Welteinheiten), Schritte je Pixel, Drift je
 ## Einheit der Shader-Uhr, Abdunklung im Wolkenschatten.
 const AIR_CLOUD_REACH := 520.0
 const AIR_CLOUD_STEPS := 160.0
 const AIR_CLOUD_WIND := Vector2(0.30, 0.11)
-const AIR_CLOUD_SHADOW := 0.85
+const AIR_CLOUD_SHADOW := 0.6
 const AIR_CLOUD_SHADOW_SKY := 0.6
 
 ## Sonnenfarbe × Energie × Stärke: was die Himmelskarte als Streulicht der
