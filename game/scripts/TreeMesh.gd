@@ -23,18 +23,21 @@ const SEGMENTS := 8
 const TRUNK_SIDES := 5
 
 # Kronenprofile (Höhe, Radius) von unten nach oben, gleiche Ringzahl.
-# Nadelbaum: Etagen-Unterkante (ungerade Indizes) weit und sternförmig.
+# Nadelbaum (#341): schlanke Fichte in sechs Etagen, unten tief beastet,
+# zur Spitze schmal; Etagen-Unterkante (ungerade Indizes) weit und sternförmig.
 const CONIFER := [
-	Vector2(0.10, 0.05), Vector2(0.13, 0.27), Vector2(0.33, 0.10), Vector2(0.36, 0.22),
-	Vector2(0.55, 0.08), Vector2(0.58, 0.16), Vector2(0.75, 0.05), Vector2(0.78, 0.10),
-	Vector2(0.92, 0.03),
+	Vector2(0.07, 0.04), Vector2(0.10, 0.25), Vector2(0.22, 0.09), Vector2(0.25, 0.215),
+	Vector2(0.36, 0.08), Vector2(0.39, 0.18), Vector2(0.50, 0.07), Vector2(0.53, 0.145),
+	Vector2(0.63, 0.055), Vector2(0.66, 0.11), Vector2(0.76, 0.04), Vector2(0.79, 0.075),
+	Vector2(0.90, 0.02),
 ]
 const CONIFER_TOP := 1.0
-# Laubbaum: Kuppel, unten eingezogen; der Stamm ist bis 0,3 sichtbar.
+# Laubbaum: Kuppel, unten eingezogen; der Stamm ist bis 0,26 sichtbar.
 const BROADLEAF := [
-	Vector2(0.28, 0.06), Vector2(0.31, 0.25), Vector2(0.40, 0.37), Vector2(0.50, 0.42),
-	Vector2(0.60, 0.42), Vector2(0.70, 0.38), Vector2(0.79, 0.31), Vector2(0.87, 0.21),
-	Vector2(0.93, 0.10),
+	Vector2(0.26, 0.05), Vector2(0.29, 0.22), Vector2(0.34, 0.32), Vector2(0.40, 0.38),
+	Vector2(0.46, 0.42), Vector2(0.53, 0.44), Vector2(0.60, 0.43), Vector2(0.67, 0.40),
+	Vector2(0.74, 0.35), Vector2(0.80, 0.29), Vector2(0.86, 0.21), Vector2(0.91, 0.13),
+	Vector2(0.94, 0.06),
 ]
 const BROADLEAF_TOP := 0.96
 const TRUNK_BOTTOM := -0.25
@@ -131,7 +134,7 @@ static func build(segments := SEGMENTS, ring_ids: Array = [], trunk_sides := TRU
 ## CUSTOM0/CUSTOM1).
 static func _make_mesh(con_p: PackedVector3Array, con_n: PackedVector3Array,
 		dec_p: PackedVector3Array, dec_n: PackedVector3Array, color: PackedColorArray,
-		idx: PackedInt32Array) -> ArrayMesh:
+		idx: PackedInt32Array, uv := PackedVector2Array(), uv2 := PackedVector2Array()) -> ArrayMesh:
 	var custom0 := PackedFloat32Array()
 	var custom1 := PackedFloat32Array()
 	for i in dec_p.size():
@@ -144,26 +147,37 @@ static func _make_mesh(con_p: PackedVector3Array, con_n: PackedVector3Array,
 	arrays[Mesh.ARRAY_COLOR] = color
 	arrays[Mesh.ARRAY_CUSTOM0] = custom0
 	arrays[Mesh.ARRAY_CUSTOM1] = custom1
+	if not uv.is_empty():
+		arrays[Mesh.ARRAY_TEX_UV] = uv
+		arrays[Mesh.ARRAY_TEX_UV2] = uv2
 	arrays[Mesh.ARRAY_INDEX] = idx
 	var fmt := (Mesh.ARRAY_CUSTOM_RGBA_FLOAT << Mesh.ARRAY_FORMAT_CUSTOM0_SHIFT) \
 		| (Mesh.ARRAY_CUSTOM_RGBA_FLOAT << Mesh.ARRAY_FORMAT_CUSTOM1_SHIFT)
 	var mesh := ArrayMesh.new()
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays, [], {}, fmt)
-	mesh.custom_aabb = AABB(Vector3(-0.6, TRUNK_BOTTOM, -0.6), Vector3(1.2, 1.1 - TRUNK_BOTTOM, 1.2))
+	mesh.custom_aabb = AABB(Vector3(-0.7, TRUNK_BOTTOM, -0.7), Vector3(1.4, 1.2 - TRUNK_BOTTOM, 1.4))
 	return mesh
 
 ## Laubbaum der Nahsicht: Stamm und eine Krone aus BLOBS Laubbüscheln
 ## (Ikosaeder, einmal unterteilt, leicht verbeult). Eigene Topologie, also
 ## keine Mischform: CUSTOM0/1 tragen dieselbe Form wie VERTEX/NORMAL.
+## Je Büschel tragen UV (x, z) und UV2.x (y) seine Mitte und `COLOR.b` seine
+## Nummer: tree.gdshader verschiebt und skaliert die Büschel je Baum, damit
+## keine zwei Kronen gleich aussehen (#341).
 const BLOBS := [
-	# Mitte (x, y, z), Radius — Höhe 1 wie die Lathe-Formen.
-	[Vector3(0.00, 0.64, 0.00), 0.26], [Vector3(0.17, 0.53, 0.06), 0.20],
-	[Vector3(-0.15, 0.56, -0.08), 0.21], [Vector3(0.03, 0.80, -0.04), 0.18],
-	[Vector3(-0.05, 0.50, 0.18), 0.18], [Vector3(0.10, 0.70, -0.16), 0.17],
+	# Mitte (x, y, z), Radius — Höhe 1 wie die Lathe-Formen. Unregelmäßig:
+	# eine tragende Mitte, seitlich ausladende Äste, eine Spitze außer Achse.
+	[Vector3(0.00, 0.60, 0.00), 0.25], [Vector3(0.21, 0.50, 0.07), 0.19],
+	[Vector3(-0.19, 0.53, -0.09), 0.20], [Vector3(0.06, 0.80, -0.05), 0.17],
+	[Vector3(-0.07, 0.46, 0.21), 0.17], [Vector3(0.12, 0.68, -0.19), 0.17],
+	[Vector3(-0.15, 0.72, 0.10), 0.15], [Vector3(0.18, 0.40, -0.14), 0.14],
+	[Vector3(-0.02, 0.92, 0.04), 0.10],
 ]
 
 static func build_broadleaf() -> ArrayMesh:
 	var p := PackedVector3Array()
+	var uv := PackedVector2Array()
+	var uv2 := PackedVector2Array()
 	var color := PackedColorArray()
 	var idx := PackedInt32Array()
 	var outward: Array[Vector3] = []
@@ -175,6 +189,10 @@ static func build_broadleaf() -> ArrayMesh:
 		p.append(d * TRUNK_RADIUS * 0.6 + Vector3(0, 0.55, 0))
 		color.append(Color(0.55, 0.0, 0.0))
 		color.append(Color(0.8, 0.0, 0.0))
+		uv.append(Vector2.ZERO)
+		uv.append(Vector2.ZERO)
+		uv2.append(Vector2.ZERO)
+		uv2.append(Vector2.ZERO)
 	for s in TRUNK_SIDES:
 		var t := (s + 1) % TRUNK_SIDES
 		var a := TAU * (s + 0.5) / TRUNK_SIDES
@@ -182,7 +200,7 @@ static func build_broadleaf() -> ArrayMesh:
 	var ico := _icosphere()
 	var verts: PackedVector3Array = ico[0]
 	var faces: PackedInt32Array = ico[1]
-	var crown_lo := 0.30
+	var crown_lo := 0.28
 	var crown_hi := 0.98
 	for b in BLOBS.size():
 		var c: Vector3 = BLOBS[b][0]
@@ -194,10 +212,16 @@ static func build_broadleaf() -> ArrayMesh:
 				+ 0.08 * sin(7.0 * v.y - 4.0 * v.x + b)
 			var q := c + v * r * bump
 			p.append(q)
-			# Unten und zur Stammachse dunkler (Selbstschatten der Krone).
+			uv.append(Vector2(c.x, c.z))
+			uv2.append(Vector2(c.y, 0.0))
+			# Unten und zur Stammachse dunkler (Selbstschatten der Krone),
+			# die Unterseite jedes Büschels zusätzlich: die Krone liest sich
+			# als Ballen einzelner Laubpartien statt als glatte Kugel.
 			var h := clampf((q.y - crown_lo) / (crown_hi - crown_lo), 0.0, 1.0)
 			var outer := clampf(0.5 + 0.5 * Vector2(q.x, q.z).normalized().dot(Vector2(v.x, v.z)), 0.0, 1.0)
-			color.append(Color(lerpf(0.4, 1.0, h) * lerpf(0.75, 1.0, outer), 1.0, 0.0))
+			var under := clampf(0.5 + 0.5 * v.y, 0.0, 1.0)
+			color.append(Color(lerpf(0.30, 1.0, h) * lerpf(0.6, 1.0, outer) * lerpf(0.55, 1.0, under),
+				1.0, float(b + 1) / 16.0))
 		for f in faces.size() / 3:
 			var a := first + faces[3 * f]
 			var bb := first + faces[3 * f + 1]
@@ -205,7 +229,8 @@ static func build_broadleaf() -> ArrayMesh:
 			_tri(idx, outward, a, bb, cc, (p[a] + p[bb] + p[cc]) / 3.0 - c)
 	_orient(idx, p, outward)
 	var n := _foliage_normals(p, idx, color, 0.5)
-	return _make_mesh(p, n, p, n, color, idx)
+	var mesh := _make_mesh(p, n, p, n, color, idx, uv, uv2)
+	return mesh
 
 ## Ikosaeder, einmal unterteilt (42 Ecken, 80 Dreiecke), Einheitskugel.
 static func _icosphere() -> Array:
@@ -286,7 +311,7 @@ static func _foliage_normals(p: PackedVector3Array, idx: PackedInt32Array,
 	return n
 
 static func build_shadow() -> ArrayMesh:
-	return build(6, [1, 3, 5, 7], 3)
+	return build(6, [1, 4, 7, 10], 3)
 
 ## Nadelbaum der Nahsicht: alle Ringe, 10 Segmente.
 static func build_conifer() -> ArrayMesh:

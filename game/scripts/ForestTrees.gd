@@ -28,6 +28,13 @@ extends Node3D
 ## `BASE_SPACING · 2^((L+1)/2)`; ab `level_range(L)` zeigt sie keinen Baum mehr,
 ## dort endet ihr Fenster.
 ##
+## Bestandsstruktur und Offenland (#341): Lichtungen, lichte Stellen,
+## ausfransende Ränder, Größenklassen (Gebüsch bis Überhälter) und Bewuchs
+## außerhalb der Waldmaske rechnet derselbe Pass (s. Kopf von tree_place.glsl).
+## Fürs Offenland liest er zusätzlich Materialgewichte, Makrofarbe und
+## Bodenbedeckung vom Terrain-Material und die Schutzmaske von Main
+## (`protect_tex`, sie hängt nicht am Terrain-Material).
+##
 ## Ohne RenderingDevice (Compatibility-Renderer, headless) gibt es keine
 ## Einzelbäume: `available()` ist falsch, Main zeigt das Kronendach von #152.
 
@@ -48,11 +55,23 @@ const K_MAX := 12.0
 ## etwas weniger lässt die Kronen in der Ferne überlappen: geschlossener Wald).
 const THIN_EXP := 1.7
 const TREE_HEIGHT := 0.22
-## Krone, unter der die Waldmaske tragen muss (× k × Größe), Welteinheiten.
+## Krone, unter der die Waldmaske tragen muss (× k × Größe), Welteinheiten;
+## seit #341 relativ zur Baumhöhe auf die Kronenbreite je Klasse umgelegt.
 const CROWN_REACH := 0.07
 ## Schwelle der Waldmaske je Baum: MASK_LO + MASK_SPREAD · Zufall.
+## ENTWURF #341: der Pass liest beide nicht mehr (Dichte aus Maske, Lichtungs-
+## und Randrauschen, s. tree_place.glsl); sie bleiben bis zum Aufräumen im Block.
 const MASK_LO := 0.22
 const MASK_SPREAD := 0.33
+## Offenland: Anteil der Gitterplätze mit Baum oder Busch in Gruppen
+## (außerhalb ein Siebtel davon, am Waldrand mehr).
+const OPEN_DENSITY := 0.36
+## Lichtungs-Rauschen (fBm 0 … 1, Mittel 0,5) unterhalb: kein Wald.
+const CLEAR_CUT := 0.32
+## Grundanteil Gebüsch im Bestand (das Bestandsalter verschiebt ihn ±0,25).
+const SHRUB_SHARE := 0.22
+## Randverwackelung: so weit verschiebt feines Rauschen die Waldmaske (±½).
+const FRAY := 0.45
 ## Ab hier grobe Form (je Baum ±15 % gestreut).
 const LOD_DIST := 45.0
 ## Bäume werfen Schatten bis hier (Abstand zur Kamera); Schattenwerfer
@@ -68,6 +87,10 @@ const SHADOW_CAP := 131072
 ## Diese Texturen liest der Pass vom Terrain-Material (Bindungen 0 … 5).
 const TEXTURES := [&"height_tex", &"height_prev_tex", &"forest_tex", &"forest_prev_tex",
 	&"relief_tex", &"relief_prev_tex"]
+## Offenland (#341): Bindungen 16 … 20; `protect_tex` kommt von Main.
+const OPEN_TEXTURES := [&"surface_tex", &"surface_prev_tex", &"protect_tex", &"color_tex",
+	&"cover_tex"]
+const OPEN_BINDING := 16
 
 var terrain_mat: ShaderMaterial
 var camera: Camera3D
@@ -151,6 +174,14 @@ func setup(p_terrain_mat: ShaderMaterial, p_camera: Camera3D, p_world_size: floa
 		lists.append({"mm": mm, "inst": inst, "cap": spec[1], "mesh": spec[0]})
 		_mm_rids.append(mm)
 	RenderingServer.call_on_render_thread(_create_pipeline)
+	# ENTWURF #341: der Waldboden des Terrain-Shaders (`canopy()`, dunkler
+	# Mittelwert unter der Maske) folgt der Maske, nicht dem aufgelösten
+	# Bestand; in Lichtungen und lichten Stellen lagen sonst dunkle, eckige
+	# Flecken ohne Bäume. Bis terrain.gdshader der Bestandsdichte folgt, ist er
+	# hier aus (Deckungs-Fenster über jeder Maske). `RS_TREE_FLOOR=1` behält ihn.
+	if not OS.has_environment("RS_TREE_FLOOR"):
+		terrain_mat.set_shader_parameter(&"canopy_cover_lo", 2.0)
+		terrain_mat.set_shader_parameter(&"canopy_cover_hi", 3.0)
 
 func _create_pipeline() -> void:
 	_rd = RenderingServer.get_rendering_device()
@@ -201,6 +232,17 @@ func _process(_delta: float) -> void:
 		if t == null:
 			return  # vor dem ersten Frame: noch nichts zu platzieren
 		tex_rids.append(t.get_rid())
+	for name in OPEN_TEXTURES:
+		var t: Texture2D
+		if name == &"protect_tex":
+			t = get_parent().get(&"protect_tex") if get_parent() != null else null
+		else:
+			t = terrain_mat.get_shader_parameter(name)
+			if t == null and name == &"surface_prev_tex":
+				t = terrain_mat.get_shader_parameter(&"surface_tex")
+		if t == null:
+			return
+		tex_rids.append(t.get_rid())
 	# Main tauscht die Backtextur der Verschiebung, und die neue rendert erst
 	# NACH diesem Pass (SubViewport im selben Bild). Dann gilt hier noch der
 	# zuletzt gerenderte Stand, also relief_prev_tex (Blende 0).
@@ -217,11 +259,12 @@ func _process(_delta: float) -> void:
 const PARAMS := ["eye_x", "eye_y", "eye_z", "hscale",
 	"height_blend", "overlay_blend", "bake_blend", "relief_on",
 	"relief_height_code", "relief_geometry_age", "sim_year", "world_size",
-	"grid_n", "conifer_lo", "conifer_hi", "pad0",
+	"grid_n", "conifer_lo", "conifer_hi", "sea_level",
 	"k_near", "d_near", "k_exp", "k_max",
 	"thin_exp", "tree_height", "crown_reach", "mask_lo",
 	"mask_spread", "lod_dist", "shadow_range", "shadow_margin",
-	"cap_conifer", "cap_broad", "cap_far", "cap_shadow"]
+	"cap_conifer", "cap_broad", "cap_far", "cap_shadow",
+	"open_density", "clear_cut", "shrub_share", "fray"]
 ## Frustum-Ebenen hinter den Skalaren (`vec4 planes[6]` in tree_place.glsl).
 const PLANE_COUNT := 6
 
@@ -246,13 +289,15 @@ func _params_bytes(relief_swapped := false) -> PackedByteArray:
 		"relief_geometry_age": _num(m, &"relief_geometry_age", 1.0),
 		"sim_year": _num(m, &"sim_year", 0.0), "world_size": world_size,
 		"grid_n": float(n), "conifer_lo": _num(m, &"conifer_lo", 0.3),
-		"conifer_hi": _num(m, &"conifer_hi", 0.6),
+		"conifer_hi": _num(m, &"conifer_hi", 0.6), "sea_level": _num(m, &"sea_level", 0.15),
 		"k_near": K_NEAR, "d_near": D_NEAR, "k_exp": K_EXP, "k_max": K_MAX,
 		"thin_exp": THIN_EXP, "tree_height": TREE_HEIGHT, "crown_reach": CROWN_REACH, "mask_lo": MASK_LO,
 		"mask_spread": MASK_SPREAD, "lod_dist": LOD_DIST, "shadow_range": SHADOW_RANGE,
 		"shadow_margin": SHADOW_MARGIN,
 		"cap_conifer": float(CONIFER_CAP), "cap_broad": float(BROAD_CAP),
 		"cap_far": float(FAR_CAP), "cap_shadow": float(SHADOW_CAP),
+		"open_density": OPEN_DENSITY, "clear_cut": CLEAR_CUT, "shrub_share": SHRUB_SHARE,
+		"fray": FRAY,
 	}
 	var f := PackedFloat32Array()
 	for field: String in PARAMS:
@@ -352,7 +397,7 @@ func _make_uniform_set(rd_tex: Array[RID]) -> RID:
 	for i in rd_tex.size():
 		var u := RDUniform.new()
 		u.uniform_type = RenderingDevice.UNIFORM_TYPE_SAMPLER_WITH_TEXTURE
-		u.binding = i
+		u.binding = i if i < TEXTURES.size() else OPEN_BINDING + i - TEXTURES.size()
 		u.add_id(_sampler)
 		u.add_id(rd_tex[i])
 		uniforms.append(u)
