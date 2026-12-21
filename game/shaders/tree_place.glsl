@@ -444,7 +444,7 @@ void main() {
 	decid = mix(decid, vec3(0.030, 0.062, 0.026), r2.w * 0.6);
 	// Immergrüner Regenwald: kühles, dunkles Grün statt Sommerlaub.
 	// Bestände wechseln zwischen dunklem Altholz und hellerem Farngrün.
-	vec3 ever = mix(vec3(0.020, 0.052, 0.027), vec3(0.042, 0.084, 0.030), smoothstep(0.35, 0.75, stand));
+	vec3 ever = mix(vec3(0.020, 0.052, 0.027), vec3(0.050, 0.096, 0.032), smoothstep(0.35, 0.75, stand));
 	decid = mix(decid, ever * mix(0.85, 1.15, r2.x), p.leaf_cool);
 	vec3 golden = mix(vec3(0.200, 0.175, 0.030), vec3(0.150, 0.160, 0.036), r2.x);
 	decid = mix(decid, golden, gold);
