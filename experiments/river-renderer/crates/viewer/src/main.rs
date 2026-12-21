@@ -107,7 +107,8 @@ impl Args {
         let mut s = renderer::default_switches();
         let presets = [("mood", renderer::fields::light::MOODS), ("look", renderer::passes::compose::LOOKS)];
         for (option, known) in presets {
-            let Some(name) = self.opt(option) else { continue };
+            // `--look x,y,z` ist das Kameraziel zu `--eye`, `--look <name>` die Optik.
+            let Some(name) = self.opt(option).filter(|v| !v.contains(',')) else { continue };
             let sets = known.iter().find(|m| m.0 == name).with_context(|| {
                 format!("--{option} {name}: bekannt sind {}", known.iter().map(|m| m.0).collect::<Vec<_>>().join(", "))
             })?;

@@ -187,7 +187,7 @@ fn meadow(g: GroundPoint, maps: vec4<f32>, surf: vec4<f32>, cov: vec4<f32>, aue:
     let hollow = clamp((0.5 - maps.b) * 1.2, -0.5, 0.5);
     let wet = clamp(0.16 + 0.30 * smoothstep(0.2, 1.1, rain) + 0.55 * maps.r + hollow - 0.42 * sunny
                     + 0.7 * (broad - 0.5) + 0.45 * (patchy - 0.5)
-                    + 0.60 * aue.wet - 0.35 * aue.ridge, 0.0, 1.0);
+                    + 0.45 * aue.wet - 0.50 * aue.ridge, 0.0, 1.0);
     let alpine = smoothstep(0.32, 0.55, high);
     var c = meadow_tone(wet);
     c = mix(c, vec3<f32>(0.118, 0.120, 0.056), 0.6 * alpine);
