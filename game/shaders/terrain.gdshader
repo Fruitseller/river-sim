@@ -1363,13 +1363,23 @@ void fragment() {
 		// Seen: ruhig und zur Mitte tiefblau statt petrolgrün wie die Läufe —
 		// sonst lasen sich See und Fluss als dasselbe Band.
 		water = mix(water, water_lake_color, (1.0 - flowing) * smoothstep(0.2, 0.9, depth));
+		bool water_v2 = landscape_v2 && material_enabled;
+		if (water_v2) {
+			// Entwurf #341: dieselbe Tiefenfarbe wie die Bänder (water.gdshader,
+			// RIVER_*): Kies scheint im Flachen durch, die Tiefe läuft nach
+			// Beer-Lambert in dunkles Blau-Petrol. Seen etwas dicker als Läufe.
+			float tau_r = depth * 2.8 * mix(1.0, 1.35, lakeMask * (1.0 - flowing));
+			vec3 trans_r = exp(-tau_r * vec3(2.3, 0.95, 0.7));
+			vec3 bed_r = mix(vec3(0.22, 0.19, 0.14), vec3(0.10, 0.10, 0.08), smoothstep(0.35, 0.85, depth));
+			water = bed_r * trans_r + vec3(0.014, 0.068, 0.098) * (1.0 - trans_r);
+		}
 		// Bett: überwiegend die gemeinsame Bett-Farbe (WaterRender.waterBedColor),
 		// nur ein Rest Gelände. Das volle Gelände trug sein Erosions-Detail ins
 		// Wasser — Höhenlinien-Moiré und Ringe auf Seen und breiten Läufen.
 		// Gremium 3, Befund 2b: mit 25 % hellem Gelände lag ein heller
 		// Bett-Ring an jeder Raster-Wasserlinie, den das Band nicht hat.
 		vec3 bed = mix(terr * 0.4, water_bed_color, 0.92 * wet);
-		float opacity = mix(water_opacity_shallow, water_opacity_deep, depth);
+		float opacity = water_v2 ? 1.0 : mix(water_opacity_shallow, water_opacity_deep, depth);
 		float ndv = clamp(dot(water_n_vs, VIEW), 0.0, 1.0);
 		float fresnel = pow(1.0 - ndv, max(water_fresnel_exponent, 1e-6));
 
