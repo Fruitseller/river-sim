@@ -98,7 +98,7 @@ var params := {
 	# Anteil des Abtrags an Wänden (dort trägt die Gesteinsform).
 	# `RS_ROCK=0` stellt alle auf den alten Weg.
 	"geo_gain": 1.0, "geo_step": 0.45, "geo_recess": 0.06, "geo_onset": 0.6,
-	"geo_joint": 0.75, "geo_wall_erosion": 0.55,
+	"geo_joint": 0.75, "geo_wall_erosion": 0.2,
 }
 
 ## Höchstens dieser Anteil eines Auftrags in EINEM Bild, auch nach einem

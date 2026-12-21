@@ -761,7 +761,11 @@ vec3 rock_wall(vec2 wp, float h, float px, float wall, inout vec3 bump, inout fl
 	float joint = (1.0 - smoothstep(0.008, 0.03 + jw, blk.x)) * blk_detail * open_j;
 	tone *= mix(1.0, 0.86 + 0.28 * blk.y, blk_detail);
 	// Bankfuge an der Oberkante jeder Bank, unter harten Bänken tiefer.
-	float seam = smoothstep(1.0 - 0.05 - fw, 1.0, f) * bed_detail * wall;
+	// Pakete sind gebankt oder massig: im massigen Paket keine Bankfugen,
+	// nur Klüfte (sonst läge über jeder Wand dasselbe feine Linienraster).
+	float member = floor(bed * GEO_BED / GEO_MEMBER + geo_hash(vec2(3.3, 1.7)));
+	float bedded = smoothstep(0.3, 0.5, geo_hash(vec2(member, 17.0)));
+	float seam = smoothstep(1.0 - 0.05 - fw, 1.0, f) * bed_detail * wall * mix(0.25, 1.0, bedded);
 	// Wasserstreifen: hängen unter den Bänken, Muster nur aus der Aufsicht
 	// (an der Wand also senkrecht), Länge je Block.
 	float sn = geo_noise(wp * 26.0 + vec2(bed * 1.7, 0.0)) * 0.65 + geo_noise(wp * 71.0) * 0.35;
@@ -1241,8 +1245,13 @@ void fragment() {
 			float luv = dot(nh, -SNOW_WIND);
 			float gfade = 1.0 - smoothstep(0.02, 0.08, px_wp);
 			float grain = mix(0.5, geo_noise(wp * 11.0) * 0.6 + geo_noise(wp * 37.0) * 0.4, gfade);
-			float hold = snow_abs * 1.5 - (rock_h - 0.5) * 0.9 - smoothstep(0.22, 0.52, steep_px) * 1.1
-			           - luv * 0.9 + (grain - 0.5) * 0.45 - cavity * 0.35 + (breakup - 0.5) * 0.3;
+			// Mittlere Skala, die auch in der Totalen bleibt: dort ist das Korn
+			// schon ausgeblendet, die Kante wäre sonst wieder ein weicher Saum.
+			float mid = geo_noise(wp * 2.7 + vec2(11.0, 3.0)) * 0.6 + geo_noise(wp * 6.1) * 0.4;
+			// Grate und Rippen bläst der Wind frei (konvex), Rinnen sammeln.
+			float hold = snow_abs * 1.15 - (rock_h - 0.5) * 0.9 - smoothstep(0.2, 0.5, steep_px) * 1.2
+			           - luv * 0.9 + (grain - 0.5) * 0.45 + (mid - 0.5) * 0.8
+			           - max(cavity, 0.0) * 1.1 - min(cavity, 0.0) * 0.6 + (breakup - 0.5) * 0.2;
 			float aa = 0.03 + px_wp * 0.6;
 			float cover_s = smoothstep(0.42 - aa, 0.48 + aa, hold) * smoothstep(0.02, 0.12, snow_abs);
 			snow_edge = cover_s * (1.0 - smoothstep(0.48, 0.75, hold));
@@ -1272,6 +1281,10 @@ void fragment() {
 		vec3 ice_color = vec3(0.56, 0.70, 0.80) * mix(0.94, 1.04, tri_large);
 		// An der Kante dünner Schnee mit Felsschutt darin, grauer.
 		snow_color = mix(snow_color, snow_color * vec3(0.78, 0.79, 0.81), snow_edge * 0.8);
+		// Alter Schnee und Firn fleckig (Staub, Windpressung), nicht gleichweiß.
+		if (rock_v2) {
+			snow_color *= mix(0.86, 1.0, geo_noise(wp * 1.3 + vec2(2.0, 6.0)));
+		}
 		vec3 cold_color = mix(snow_color, ice_color, ice_share);
 		float ice_w = cold * ice_share;
 		if (material_enabled && ice_w > 0.01) {
