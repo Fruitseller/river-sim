@@ -5,6 +5,7 @@ layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
 layout(set = 0, binding = 0) uniform sampler2D src_height;
 layout(set = 0, binding = 1) uniform sampler2D sim_height;  // linear
 layout(set = 0, binding = 2, r32f) uniform writeonly image2D dst_mean;
+layout(set = 0, binding = 3) uniform sampler2D src_flux;    // a Gefälle der Sim-Fläche
 layout(push_constant, std430) uniform Params {
 	vec4 size;   // x Sim-Gitter n, y Texel je Zelle, z Überhöhung
 } pc;
@@ -22,7 +23,11 @@ void main() {
 		for (int a = 0; a < k; a++) {
 			ivec2 q = p * k + ivec2(a, b);
 			vec2 uv = (vec2(q) + 0.5) / fine_n;
-			sum += texelFetch(src_height, q, 0).r - textureLod(sim_height, uv, 0.0).r * pc.size.z;
+			// Mit der Felsform (#341), genau wie bind.glsl sie addiert.
+			vec2 cell = (vec2(q) + 0.5) / float(k) - 0.5;
+			float fine = texelFetch(src_height, q, 0).r;
+			fine += rock_detail(cell, texelFetch(src_flux, q, 0).a, fine);
+			sum += fine - textureLod(sim_height, uv, 0.0).r * pc.size.z;
 		}
 	}
 	imageStore(dst_mean, p, vec4(sum / float(k * k)));

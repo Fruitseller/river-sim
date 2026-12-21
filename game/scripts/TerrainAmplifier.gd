@@ -369,7 +369,8 @@ func _plan() -> Array:
 	var fin: RID = _height[1][last]
 	var tag := "%d" % last
 	plan.append(_pass("mean", "mean_" + tag, n,
-		[_tex(0, fin, _nearest), _tex(1, _sim_height, _linear), _img(2, _mean)],
+		[_tex(0, fin, _nearest), _tex(1, _sim_height, _linear), _img(2, _mean),
+			_tex(3, _flux[1][last], _nearest)],
 		[n, FACTOR, hscale, 0]))
 	plan.append(_pass("mean_solve", "mean_solve", n,
 		[_tex(0, _mean, _nearest), _img(1, _correction)], [n, p["mean_window"], 0, 0]))
