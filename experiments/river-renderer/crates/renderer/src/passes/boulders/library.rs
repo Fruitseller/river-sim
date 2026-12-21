@@ -1,13 +1,15 @@
 //! Mesh-Satz der Blöcke aus dem Crate `lithos`, eine Auswahl der Bibliothek:
 //! was die Platzierung (`fields/relief/boulders.wgsl`) unterscheidet, nicht mehr.
 //! Die Bibliothek kostet beim allerersten Start einige Sekunden, danach liegt sie
-//! gepackt im Temp-Ordner.
+//! gepackt in `target/cache/`.
 
 use std::fmt::Write;
 use std::sync::OnceLock;
 
 use lithos::{AggregateKind, LODS, PackedVertex, RockKind, aggregate_index, library_index};
 use wgpu::util::DeviceExt;
+
+use crate::passes::vegetation::library::cache_dir;
 
 /// Fester Seed: die Meshes hängen nicht an der Welt.
 const SEED: u64 = 344;
@@ -72,7 +74,7 @@ struct Data {
 }
 
 fn build() -> Data {
-    let library = lithos::library_cached(SEED, std::env::temp_dir().join("river-renderer"));
+    let library = lithos::library_cached(SEED, cache_dir());
     let rocks = ROWS.iter().flat_map(|&(_, kind, stage)| (0..VARIANTS).map(move |v| library_index(kind, stage, v)));
     let piles = PILES.iter().flat_map(|&(_, kind)| (0..VARIANTS).map(move |v| aggregate_index(kind, v)));
     let chains = rocks.map(|k| &library.rocks[k].lods).chain(piles.map(|k| &library.aggregates[k].lods));

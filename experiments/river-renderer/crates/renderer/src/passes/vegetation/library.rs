@@ -172,7 +172,7 @@ impl Library {
 }
 
 /// Platten-Cache der Generatoren; prüft selbst, ob er zu ihren Quellen passt.
-fn cache_dir() -> std::path::PathBuf {
+pub(crate) fn cache_dir() -> std::path::PathBuf {
     std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/cache")
 }
 
