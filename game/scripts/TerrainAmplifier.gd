@@ -101,6 +101,31 @@ var params := {
 	# `RS_ROCK=0` stellt alle auf den alten Weg.
 	"geo_gain": 1.0, "geo_step": 0.45, "geo_recess": 0.06, "geo_onset": 0.6,
 	"geo_joint": 0.75, "geo_wall_erosion": 0.5,
+	# Fels als Geometrie (#341, Pfeiler, Rinnen, Felsköpfe; shaders/amplify/
+	# crag_*.glsl). `RS_CRAGS=0` setzt die Stärke auf 0: dann rechnet alles
+	# wie vorher (Stand E3). Rinnen: waagrechter Rückversatz (Welteinheiten)
+	# und der Deckel des Gefälles, mit dem er zur Höhe wird; Wand ab/voll ab
+	# Gefälle der geglätteten Sim-Fläche. Schwächefeld: Wellenlänge der
+	# Rinnen zwischen den Klüften (Welteinheiten), Anteil und Breite der
+	# Klüfte. Falllinie: Schritte je Richtung und Schrittweite (Sim-Zellen).
+	# Form: Mitte und Kontrast der gemittelten Schwäche, Höhe der
+	# Schuttkegel und Felsköpfe (Welteinheiten), Abstand der Felsköpfe,
+	# Wölbung (Welteinheiten), ab der ein Grat zählt und bei der er voll
+	# zählt. Deckel der ganzen Felsform (Welteinheiten, `tests/amplify.gd`
+	# prüft die Schranke samt ihm). Rinne/Rippe der Ausgabe: Krümmung für
+	# den vollen Wert, Ring in feinen Texeln. Fenster des Mittels der Felsform
+	# als Vielfaches von `mean_window` (ihre Pfeiler sind breiter als die
+	# Rinnen der Erosion; streng bleibt streng).
+	"crag_gain": 1.0, "crag_reach": 0.6, "crag_slope_cap": 2.6,
+	"crag_wall_lo": 0.45, "crag_wall_hi": 1.1,
+	"crag_wave": 2.2, "crag_joint_mix": 0.5, "crag_joint_width": 0.22, "crag_minor_mix": 0.2,
+	"crag_lic_steps": 32, "crag_lic_step": 0.75,
+	"crag_mid": 0.32, "crag_contrast": 16.0, "crag_cone": 0.25, "crag_tower_h": 0.7,
+	"crag_tower_cell": 0.6, "crag_crest_lo": 0.015, "crag_crest_hi": 0.07,
+	"crag_bound": 1.6, "crag_cavity": 0.15, "crag_ring": 3, "crag_window": 2.0,
+	# Bänder und Blöcke der Felsform: Stufe (Anteil der Pakethöhe, gegen das
+	# Gefälle) und waagrechter Rückversatz der Pfeilerblöcke (Welteinheiten).
+	"crag_bench": 0.95, "crag_block": 0.25,
 }
 
 ## Höchstens dieser Anteil eines Auftrags in EINEM Bild, auch nach einem
@@ -133,6 +158,11 @@ var _mean: RID                   # Zellmittel der Abweichung
 var _correction: RID             # daraus das Korrekturfeld (mean_solve.glsl)
 var _mask: RID                   # wo die Verfeinerung wirken darf (mask.glsl)
 var _offset: RID
+var _crag_dir: RID               # Gefälle und Wölbung der geglätteten Sim-Fläche (n²)
+var _crag_weak: RID              # Schwächefeld des Gesteins (2n², nur aus der Position)
+var _crag_lic: RID               # dasselbe entlang der Falllinie gemittelt (2n²)
+var _crag_form: RID              # Felsform und Schutt (4n²)
+var _weak_ready := false         # das Schwächefeld ist gerechnet (oder eingeplant)
 var _relief: Array[RID] = []     # zwei Ausgabe-Ziele
 var _maps: Array[RID] = []
 var _relief_mips := [[], []]     # je Ziel: Ansicht je Mip-Stufe
@@ -175,6 +205,9 @@ func setup(grid_n: int, world: float, height_scale: float, sea_level: float,
 	if OS.get_environment("RS_ROCK") == "0":
 		params["geo_gain"] = 0.0
 		params["geo_joint"] = 0.0
+	# Fels als Geometrie (#341): `RS_CRAGS=0` zeigt den Stand davor (E3).
+	if OS.get_environment("RS_CRAGS") == "0":
+		params["crag_gain"] = 0.0
 	n = grid_n
 	world_size = world
 	hscale = height_scale
@@ -185,7 +218,8 @@ func setup(grid_n: int, world: float, height_scale: float, sea_level: float,
 	# Gesteinsgeometrie (#341): dieselbe Datei bindet der Terrain-Shader ein.
 	var common := FileAccess.get_file_as_string("res://shaders/rock_geology.gdshaderinc") + "\n" \
 		+ FileAccess.get_file_as_string(SHADER_DIR + "common.glsl")
-	for name in ["mask", "ingest", "refine", "step", "mean", "mean_solve", "bind", "encode"]:
+	for name in ["mask", "ingest", "refine", "step", "mean", "mean_solve", "bind", "encode",
+			"crag_dir", "crag_noise", "crag_lic", "crag_form"]:
 		if not _compile(name, name, common, ""):
 			return false
 	if not _compile("mip_relief", "mip", common, "#define FORMAT rgba16f\n") \
@@ -203,11 +237,15 @@ func setup(grid_n: int, world: float, height_scale: float, sea_level: float,
 			_height[level].append(_texture(size, F.DATA_FORMAT_R32G32_SFLOAT, 1, true))
 			_flux[level].append(_texture(size, F.DATA_FORMAT_R16G16B16A16_SFLOAT, 1, true))
 		_accum.append(_texture(size, F.DATA_FORMAT_R16G16B16A16_SFLOAT, 1, true))
-	_mean = _texture(n, F.DATA_FORMAT_R32_SFLOAT, 1, true)
-	_correction = _texture(n, F.DATA_FORMAT_R32_SFLOAT, 1, true)
+	_mean = _texture(n, F.DATA_FORMAT_R32G32_SFLOAT, 1, true)
+	_correction = _texture(n, F.DATA_FORMAT_R32G32_SFLOAT, 1, true)
 	_mask = _texture(n, F.DATA_FORMAT_R16_SFLOAT, 1, true)
 	var fine := n * FACTOR
-	_offset = _texture(fine, F.DATA_FORMAT_R16G16_SFLOAT, 1, true)
+	_offset = _texture(fine, F.DATA_FORMAT_R16G16B16A16_SFLOAT, 1, true)
+	_crag_dir = _texture(n, F.DATA_FORMAT_R16G16B16A16_SFLOAT, 1, true)
+	_crag_weak = _texture(n * 2, F.DATA_FORMAT_R16_SFLOAT, 1, true)
+	_crag_lic = _texture(n * 2, F.DATA_FORMAT_R16G16B16A16_SFLOAT, 1, true)
+	_crag_form = _texture(fine, F.DATA_FORMAT_R16G16_SFLOAT, 1, true)
 	for i in 2:
 		_relief.append(_texture(fine, F.DATA_FORMAT_R16G16B16A16_SFLOAT, OUTPUT_MIPS, true))
 		_maps.append(_texture(fine, F.DATA_FORMAT_R8G8B8A8_UNORM, OUTPUT_MIPS, true))
@@ -315,8 +353,9 @@ func read_cell_lift() -> PackedFloat32Array:
 	img.convert(Image.FORMAT_RF)
 	return img.get_data().to_float32_array()
 
-## Rohdaten für Debug-Ansicht und Wächter: "offset" (RG16F, fein: r Abweichung
-## in Welteinheiten, g Maske), "maps" (RGBA8, fein), "relief" (RGBA16F, fein),
+## Rohdaten für Debug-Ansicht und Wächter: "offset" (RGBA16F, fein: r Abweichung
+## in Welteinheiten, g Maske, b davon Felsform), "crag" (RG16F, fein: Felsform
+## vor der Bindung, Schutt), "crag_lic" (RGBA16F, 2n²), "crag_dir" (RGBA16F, n²), "maps" (RGBA8, fein), "relief" (RGBA16F, fein),
 ## "mean" (R32F, n²: Zellmittel der rohen Abweichung aus mean.glsl),
 ## "correction" (R32F, n²: das Korrekturfeld daraus, mean_solve.glsl),
 ## "height" (RG32F, fein), "flux" (RGBA16F, fein).
@@ -329,6 +368,9 @@ func read_raw(what: String) -> PackedByteArray:
 		"correction": return rd.texture_get_data(_correction, 0)
 		"height": return rd.texture_get_data(_height[1][int(params["steps_2"]) % 2], 0)
 		"flux": return rd.texture_get_data(_flux[1][int(params["steps_2"]) % 2], 0)
+		"crag": return rd.texture_get_data(_crag_form, 0)
+		"crag_lic": return rd.texture_get_data(_crag_lic, 0)
+		"crag_dir": return rd.texture_get_data(_crag_dir, 0)
 	return PackedByteArray()
 
 func free_resources() -> void:
@@ -379,6 +421,31 @@ func _plan() -> Array:
 	plan.append(_pass("mask", "mask", n,
 		[_tex(0, _sim_protect, _nearest), _tex(1, _sim_height, _nearest), _img(2, _mask)],
 		[n, sea, 0, 0]))
+	# Fels als Geometrie (#341): hängt nur an der Sim-Höhe, nicht an der
+	# Erosion der Verfeinerung. Das Schwächefeld hängt nur an der Position:
+	# einmal, im ersten Auftrag (nach Überschreibungen der Stellwerte).
+	var cw := world_size / float(n - 1)
+	if not _weak_ready:
+		_weak_ready = true
+		plan.append(_pass("crag_noise", "crag_noise", s1, [_img(0, _crag_weak)],
+			[s1, s1, cw, p["crag_wave"],
+				p["crag_joint_mix"], p["crag_joint_width"], p["crag_minor_mix"], 0]))
+	plan.append(_pass("crag_dir", "crag_dir", n,
+		[_tex(0, _sim_height, _linear), _img(1, _crag_dir)], [n, hscale, cw, 0]))
+	var lic := _pass("crag_lic", "crag_lic", s1,
+		[_tex(0, _crag_dir, _linear), _tex(1, _crag_weak, _linear), _img(2, _crag_lic)],
+		[s1, s1, n, p["crag_lic_step"], p["crag_lic_steps"], p["crag_wall_lo"], p["crag_wall_hi"], 0])
+	# Teurer als ein Erosionsschritt: zwei Abgriffe je Schritt der Stromlinie.
+	lic["cost"] *= float(p["crag_lic_steps"]) * 0.5
+	plan.append(lic)
+	plan.append(_pass("crag_form", "crag_form", s2,
+		[_tex(0, _crag_lic, _linear), _tex(1, _crag_dir, _linear), _tex(2, _sim_height, _linear),
+			_img(3, _crag_form)],
+		[s2, s2, n, hscale,
+			p["crag_reach"], p["crag_slope_cap"], p["crag_wall_lo"], p["crag_wall_hi"],
+			p["crag_mid"], p["crag_contrast"], p["crag_cone"], p["crag_tower_h"],
+			p["crag_tower_cell"], p["crag_crest_lo"], p["crag_crest_hi"], 1.0,
+			cw, p["crag_gain"], p["crag_bench"], p["crag_block"]]))
 	plan.append(_pass("ingest", "ingest", s1,
 		[_tex(0, _sim_height, _nearest), _img(1, _height[0][0]), _img(2, _flux[0][0]),
 			_img(3, _accum[0])],
@@ -400,24 +467,27 @@ func _plan() -> Array:
 	var tag := "%d" % last
 	plan.append(_pass("mean", "mean_" + tag, n,
 		[_tex(0, fin, _nearest), _tex(1, _sim_height, _linear), _img(2, _mean),
-			_tex(3, _flux[1][last], _nearest)],
+			_tex(3, _flux[1][last], _nearest), _tex(4, _crag_form, _nearest)],
 		[n, FACTOR, hscale, 0] + _rock() + _geo()))
 	plan.append(_pass("mean_solve", "mean_solve", n,
-		[_tex(0, _mean, _nearest), _img(1, _correction)], [n, p["mean_window"], 0, 0]))
+		[_tex(0, _mean, _linear), _img(1, _correction)],
+		[n, p["mean_window"], p["mean_window"] * p["crag_window"], 0]))
 	plan.append(_pass("bind", "bind_" + tag, s2,
 		[_tex(0, fin, _nearest), _tex(1, _sim_height, _linear), _tex(2, _sim_filled, _linear),
 			_tex(3, _mask, _linear), _tex(4, _correction, _linear), _img(5, _offset),
-			_tex(6, _flux[1][last], _nearest)],
+			_tex(6, _flux[1][last], _nearest), _tex(7, _crag_form, _nearest)],
 		[s2, s2, hscale, sea, p["bound_down"], p["bound_up"], p["strength"], pond_depth]
 			+ [p["strength_steep"], p["steep_lo"], p["steep_hi"], p["region_cells"],
-				p["region_floor"], n, 0, 0] + _rock() + _geo()))
+				p["region_floor"], n, 0, 0] + _rock() + _geo()
+			+ [p["crag_gain"], p["crag_bound"], 0, 0]))
 	# Ab hier wird das hintere Ausgabe-Ziel beschrieben.
 	var back := 1 - _front if _valid else _front
 	var enc := _pass("encode", "encode_%s_%d" % [tag, back], s2,
 		[_tex(0, _offset, _nearest), _tex(1, _flux[1][last], _nearest), _tex(2, _accum[1], _nearest),
-			_img(3, _relief_mips[back][0]), _img(4, _maps_mips[back][0])],
+			_img(3, _relief_mips[back][0]), _img(4, _maps_mips[back][0]), _tex(5, _crag_form, _nearest)],
 		[s2, s2, hscale, p["cavity_depth"], height_code, slope_code, 0, 0,
-			p["map_erosion"], p["map_deposit"], p["map_scree"], p["map_flow"]])
+			p["map_erosion"], p["map_deposit"], p["map_scree"], p["map_flow"],
+			p["crag_cavity"] if p["crag_gain"] > 0.0 else 0.0, p["crag_ring"], 0, 0])
 	enc["output"] = true
 	plan.append(enc)
 	var size := s2
@@ -437,10 +507,13 @@ func _rock() -> Array:
 	return [p["rock_gain"], p["rock_ridge"], p["rock_band"], p["rock_band_onset"]]
 
 ## Gesteinsform als zwei vec4 (mean.glsl und bind.glsl, `pc.geo`, `pc.world`).
+## Mit Felsform (#341) tragen deren Bänder und Blöcke Stufe und Rückversatz
+## (crag_form.glsl), in `rock_geo_form` sind beide dann null.
 func _geo() -> Array:
 	var p := params
-	return [p["geo_gain"], p["geo_step"], p["geo_recess"], p["geo_onset"],
-		world_size / float(n - 1), p["geo_wall_erosion"], 0, 0]
+	var crags: bool = p["crag_gain"] > 0.0
+	return [p["geo_gain"], 0.0 if crags else p["geo_step"], 0.0 if crags else p["geo_recess"],
+		p["geo_onset"], world_size / float(n - 1), p["geo_wall_erosion"], 0, 0]
 
 func _hardness() -> Array:
 	var p := params

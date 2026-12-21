@@ -1,11 +1,14 @@
 // Zellmittel der rohen Abweichung (fein − bilineare Sim-Höhe) je Sim-Zelle.
 // mean_solve.glsl macht daraus das Korrekturfeld, bind.glsl zieht es ab: die
-// Verfeinerung erhält das Mittel.
+// Verfeinerung erhält das Mittel. Zweiter Kanal: das Zellmittel der
+// Felsform (crag_form.glsl, #341), getrennt, weil bind.glsl sie NACH der
+// weichen Schranke addiert.
 layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
 layout(set = 0, binding = 0) uniform sampler2D src_height;
 layout(set = 0, binding = 1) uniform sampler2D sim_height;  // linear
-layout(set = 0, binding = 2, r32f) uniform writeonly image2D dst_mean;
+layout(set = 0, binding = 2, rg32f) uniform writeonly image2D dst_mean;
 layout(set = 0, binding = 3) uniform sampler2D src_flux;    // a Gefälle der Sim-Fläche
+layout(set = 0, binding = 4) uniform sampler2D src_crag;    // r Felsform (crag_form.glsl)
 layout(push_constant, std430) uniform Params {
 	vec4 size;   // x Sim-Gitter n, y Texel je Zelle, z Überhöhung
 	vec4 rock;   // Stellwerte der Felsform (common.glsl, rock_detail)
@@ -22,6 +25,7 @@ void main() {
 	int k = int(pc.size.y);
 	float fine_n = float(n * k);
 	float sum = 0.0;
+	float crag = 0.0;
 	for (int b = 0; b < k; b++) {
 		for (int a = 0; a < k; a++) {
 			ivec2 q = p * k + ivec2(a, b);
@@ -35,7 +39,8 @@ void main() {
 			fine = wall_erosion(fine, hs, slope, pc.geo, pc.world.y);
 			fine += rock_detail(cell, slope, fine, pc.rock, crest, pc.geo, cell * pc.world.x, hs);
 			sum += fine - hs;
+			crag += texelFetch(src_crag, q, 0).r;
 		}
 	}
-	imageStore(dst_mean, p, vec4(sum / float(k * k)));
+	imageStore(dst_mean, p, vec4(sum, crag, 0.0, 0.0) / float(k * k));
 }
