@@ -59,13 +59,12 @@ float noise(vec2 p) {
 	           mix(hash12(i + vec2(0.0, 1.0)), hash12(i + vec2(1.0, 1.0)), u.x), u.y);
 }
 
-vec2 world_uv(vec2 xz) {
-	float n = max(grid_n, 2.0);
-	return ((xz / max(world_size, 1e-4) + 0.5) * (n - 1.0) + 0.5) / n;
-}
+#include "res://shaders/grid.gdshaderinc"
 
-float height_at(vec2 xz) {
-	vec2 uv = world_uv(xz);
+// Sim-Höhe (Welt-Y) am Weltpunkt, außerhalb der Karte Meer; leicht geglättet
+// (Mip 1,5), die Schwaden brauchen nur die Großform.
+float mist_ground(vec2 xz) {
+	vec2 uv = grid_uv(xz);
 	float inside = step(0.0, uv.x) * step(uv.x, 1.0) * step(0.0, uv.y) * step(uv.y, 1.0);
 	return max(textureLod(height_tex, clamp(uv, vec2(0.0), vec2(1.0)), 1.5).r * hscale * inside, sea_y);
 }
@@ -82,12 +81,12 @@ void vertex() {
 	vec2 drift = vec2(0.6, 0.25) * u_time * 0.004;
 	c.xz += drift * mist_spacing;
 
-	float h = height_at(c.xz);
+	float h = mist_ground(c.xz);
 	float lo = h;
 	float hi = h;
 	for (int k = 0; k < 8; k++) {
 		float a = float(k) * 0.785398;
-		float s = height_at(c.xz + vec2(cos(a), sin(a)) * RING);
+		float s = mist_ground(c.xz + vec2(cos(a), sin(a)) * RING);
 		lo = min(lo, s);
 		hi = max(hi, s);
 	}
