@@ -44,9 +44,20 @@ float vnoise(vec2 p) {
 // festen Orten, statt sie dem Takt-Rauschen der Sim zu überlassen: weiche
 // Stellen tragen schneller ab, dort sammelt sich der Abfluss, und darunter
 // wächst die Rinne.
-float hardness_at(vec2 cell, vec3 freq, vec3 weight) {
-	return vnoise(cell * freq.x + 17.3) * weight.x + vnoise(cell * freq.y + 4.1) * weight.y
-	     + vnoise(cell * freq.z + 91.7) * weight.z;
+//
+// Große Klüfte (#341, Fels und Wände): `joint` x Sim-Zellweite in
+// Welteinheiten, y Schwächung entlang der Klüfte (0 = aus). Entlang der
+// Klüfte der gemeinsamen Gesteinsgeometrie ist das Gestein weich: der
+// Abfluss sammelt sich dort, die Rinnen einer Wand folgen den Klüften in
+// unregelmäßigem Abstand, statt als gleichmäßiger Kamm zu wachsen.
+float hardness_at(vec2 cell, vec3 freq, vec3 weight, vec2 joint) {
+	float h = vnoise(cell * freq.x + 17.3) * weight.x + vnoise(cell * freq.y + 4.1) * weight.y
+	        + vnoise(cell * freq.z + 91.7) * weight.z;
+	if (joint.y > 0.0) {
+		vec4 b = geo_blocks(cell * joint.x, GEO_PILLAR, 0.0);
+		h *= 1.0 - joint.y * (1.0 - smoothstep(0.0, 0.22, b.x));
+	}
+	return h;
 }
 
 // Catmull-Rom-Gewichte (interpolierend, C1).
@@ -155,8 +166,63 @@ float sim_crest(sampler2D sim, vec2 uv, float reach, float hscale) {
 // (Welteinheiten), w Gefälle, ab dem die Bänder einsetzen. `crest` ist die
 // Krümmung der Sim-Fläche (sim_crest), nur für die Gratschärfe gelesen.
 // Standard (1, 0, 0, –) ist Entwurf 1 (Bandhöhe 0 = 0,30 ab Gefälle 0,9).
-float rock_detail(vec2 cell, float slope, float h, vec4 rock, float crest) {
-	float c = crag(cell, slope) * rock.x;
+// Gesteinsform an Wänden (#341, Fels und Wände): Schichtpakete der
+// gemeinsamen Gesteinsgeometrie (rock_geology.gdshaderinc) als Wandstufen,
+// geneigt und gefaltet statt nach der Höhe, dazu Pfeiler und Nischen
+// zwischen den großen Klüften. `xz` Weltposition, `hs` Höhe der Sim-Fläche
+// (Welteinheiten, bilinear: der Terrain-Shader rechnet dieselbe Koordinate
+// aus derselben Fläche, Ton und Stufe liegen beieinander). `geo`: x Stärke
+// (0 = Entwurf-1-Form), y Stärke der Stufen, z Rückversatz der Pfeiler
+// (Welteinheiten), w Gefälle, ab dem die Wand beginnt.
+float rock_geo_form(vec2 xz, float slope, float hs, vec4 geo) {
+	float wall = smoothstep(geo.w, geo.w + 1.3, slope);
+	if (wall <= 0.0) {
+		return 0.0;
+	}
+	float s = geo_strata(xz, hs);
+	float m = s * GEO_BED / GEO_MEMBER;
+	float mi = floor(m);
+	float mf = m - mi;
+	float hard = geo_bed_hardness(floor(s));
+	float hard_m = geo_hash(vec2(mi, 41.0));
+	// Stufe: im Paket zur Mitte gezogen, harte Pakete schärfer. Oben ein
+	// Absatz, darunter die Wand. Der Sprung zum nächsten Paket steigt über
+	// das oberste Viertel stetig an: als harter Sägezahn lag er zwischen zwei
+	// Texeln, und die Kanten der Türme zackten im Bild wie Treppen.
+	const float RISE = 0.28;
+	float saw = mf < 1.0 - RISE ? mf - 0.5
+	          : mix(0.5 - RISE, -0.5, smoothstep(0.0, 1.0, (mf - 1.0 + RISE) / RISE));
+	float step_ = -saw * GEO_MEMBER * geo.y * mix(0.35, 1.0, hard_m);
+	// Pfeiler und Nischen: das Paket zerfällt entlang der Wand in Blöcke, die
+	// verschieden weit zurückwittern; an den Klüften Kerben. Rückversatz
+	// waagrecht, als Höhe an der Wand mal Gefälle (gedeckelt).
+	vec4 pil = geo_blocks(xz, GEO_PILLAR, mi);
+	float recess = geo.z * (0.45 * (1.0 - hard) + 0.9 * pil.y
+	             + 0.3 * (1.0 - smoothstep(0.0, 0.2, pil.x)));
+	return (step_ - recess * min(slope, 2.6)) * wall * geo.x;
+}
+
+// Abtrag der Verfeinerung an Wänden gedämpft (#341): sie legte dort einen
+// gleichmäßigen Kamm aus Runsen über die Wand. `ero` Anteil an Wänden.
+float wall_erosion(float fine, float hs, float slope, vec4 geo, float ero) {
+	if (geo.x <= 0.0) {
+		return fine;
+	}
+	return hs + (fine - hs) * mix(1.0, ero, smoothstep(geo.w, geo.w + 1.3, slope) * geo.x);
+}
+
+float rock_detail(vec2 cell, float slope, float h, vec4 rock, float crest, vec4 geo, vec2 xz, float hs) {
+	// Mit Gesteinsform treten die Platten auf Wänden zurück: in der Aufsicht
+	// gesetzt, zogen sie dort senkrechte Streifen.
+	float c = crag(cell, slope) * rock.x * (1.0 - geo.x * smoothstep(geo.w, geo.w + 1.0, slope));
+	if (geo.x > 0.0) {
+		// Bänder nach der Höhe entfallen: die Gesteinsform trägt die Stufen.
+		float d = c + rock_geo_form(xz, slope, hs, geo);
+		if (rock.y > 0.0) {
+			d += rock.y * smoothstep(0.5, 1.6, slope) * max(crest, 0.0);
+		}
+		return d;
+	}
 	// Bandhöhe 0 = Entwurf 1. Dessen Werte stehen dann als Literale im
 	// Aufruf: der Compiler faltet sie wie vor den Stellwerten, und die Sägezahn-
 	// Kanten der Bänder bleiben Texel für Texel, wo sie waren.

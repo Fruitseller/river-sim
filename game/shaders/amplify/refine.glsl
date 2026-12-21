@@ -18,8 +18,8 @@ layout(set = 0, binding = 4, rgba16f) uniform writeonly image2D dst_flux;
 layout(set = 0, binding = 5, rgba16f) uniform writeonly image2D dst_accum;
 layout(push_constant, std430) uniform Params {
 	vec4 size;    // xy Zielgröße, z Texel je Sim-Zelle (Ziel)
-	vec4 hard_freq;    // Härte-Rauschen: Frequenz je Oktave (1/Zellen)
-	vec4 hard_weight;  // und Gewicht je Oktave (Summe 1)
+	vec4 hard_freq;    // Härte-Rauschen: Frequenz je Oktave (1/Zellen), w Sim-Zellweite
+	vec4 hard_weight;  // und Gewicht je Oktave (Summe 1), w Schwächung an Klüften
 } pc;
 
 void main() {
@@ -51,5 +51,6 @@ void main() {
 	// Normierung null: der erste Schritt der Stufe verteilt noch nichts und
 	// rechnet sie neu.
 	imageStore(dst_flux, p, vec4(s.r * 0.5, 0.0, s.b * 0.5, s.a));
-	imageStore(dst_accum, p, vec4(a.rgb, hardness_at(cell, pc.hard_freq.xyz, pc.hard_weight.xyz)));
+	imageStore(dst_accum, p, vec4(a.rgb, hardness_at(cell, pc.hard_freq.xyz, pc.hard_weight.xyz,
+		vec2(pc.hard_freq.w, pc.hard_weight.w))));
 }

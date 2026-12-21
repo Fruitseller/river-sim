@@ -135,6 +135,11 @@ uniform bool material_enabled = true;
 // bewachsenen Fels, Trockenheit nach Form und Sonne, gemalte Gebüsche.
 // Schalter für A/B im selben Build (RS_LANDSCAPE=0 in Main.gd).
 uniform bool landscape_v2 = true;
+// #341 Fels und Wände: Gesteinsgeometrie im Wandbild (Bänke geneigt statt
+// nach der Höhe, Klüfte, Wasserstreifen), Scans auf der sichtbaren Fläche,
+// Schnee nach Neigung, Wind und Felsrelief. `RS_ROCK=0` (Main.gd) zeigt den
+// Stand davor (A/B im selben Build).
+uniform bool rock_v2 = true;
 // Landschaftsentwurf (#341, scripts/LookPreset.gd, Main.gd setzt sie):
 // Umverteilung von Fels und Schutt (`look_rock` > 0 kahlere Hänge, < 0 Fels
 // tritt hinter Bewuchs zurück), Schnee tiefer und in die Rinnen
@@ -722,6 +727,61 @@ vec2 shrub_cover(vec2 wp, float density, float px, vec2 sun_shift) {
 #include "res://shaders/sun_bake.gdshaderinc"
 // Scan-Materialien für Fels, Schutt, Kies und Sand (#237).
 #include "res://shaders/scan_material.gdshaderinc"
+#include "res://shaders/rock_geology.gdshaderinc"
+
+// Windrichtung über dem Gebirge (Welt-xz, woher der Wind kommt, zeigt in
+// Strömungsrichtung): Luv wird abgeblasen, im Lee bleibt Schnee liegen.
+const vec2 SNOW_WIND = vec2(0.8, 0.6);
+
+// Wandbild des Felses (#341, Fels und Wände): Bänke der gemeinsamen
+// Gesteinsgeometrie (geneigt, gefaltet, dieselben wie die Wandstufen der
+// Verfeinerung), Bankfugen, Klüfte je Bank versetzt (Blöcke wie Mauerwerk),
+// Wasserstreifen unter den Bänken, Verwitterung in Flecken. `h` sichtbare
+// Höhe (Welteinheiten), `px` Pixelgröße, `wall` Anteil der Wandprojektionen.
+// Gibt den Tonfaktor (um 1) zurück, `bump` bekommt Fuge und Blockkippung,
+// `hgt` (Höhe des Scans) die Fugen als Senken.
+vec3 rock_wall(vec2 wp, float h, float px, float wall, inout vec3 bump, inout float hgt) {
+	float s = geo_strata(wp, h);
+	float bed = floor(s);
+	float f = s - bed;
+	float fw = px / GEO_BED;
+	float bed_detail = 1.0 - smoothstep(0.25, 0.7, fw);
+	float hard = geo_bed_hardness(bed);
+	// Ton je Bank: harte Bänke hell und kühl, weiche dunkler und wärmer.
+	vec3 tone = mix(vec3(0.72, 0.70, 0.67), vec3(1.18, 1.18, 1.19), hard)
+	          * (0.88 + 0.24 * geo_hash(vec2(bed, 5.0)));
+	tone = mix(vec3(0.97), tone, mix(0.55, 1.0, bed_detail));
+	// Klüfte: Blöcke je Bank, jeder mit eigenem Ton und eigener Kippung.
+	vec4 blk = geo_blocks(wp, GEO_JOINT, bed);
+	float jw = px / GEO_JOINT;
+	float blk_detail = (1.0 - smoothstep(0.08, 0.35, jw)) * wall;
+	// Nur ein Teil der Klüfte klafft (Rauschen entlang der Fuge), der Rest
+	// zeigt sich allein im Versatz von Ton und Kippung der Blöcke.
+	float open_j = smoothstep(0.45, 0.7, geo_noise(wp * 9.0 + vec2(bed * 3.1, 1.0)));
+	float joint = (1.0 - smoothstep(0.008, 0.03 + jw, blk.x)) * blk_detail * open_j;
+	tone *= mix(1.0, 0.86 + 0.28 * blk.y, blk_detail);
+	// Bankfuge an der Oberkante jeder Bank, unter harten Bänken tiefer.
+	float seam = smoothstep(1.0 - 0.05 - fw, 1.0, f) * bed_detail * wall;
+	// Wasserstreifen: hängen unter den Bänken, Muster nur aus der Aufsicht
+	// (an der Wand also senkrecht), Länge je Block.
+	float sn = geo_noise(wp * 26.0 + vec2(bed * 1.7, 0.0)) * 0.65 + geo_noise(wp * 71.0) * 0.35;
+	float streak_len = 0.25 + 0.7 * fract(blk.y * 7.3);
+	float streak = smoothstep(0.52, 0.78, sn) * smoothstep(1.0 - streak_len, 1.0, f)
+	             * (1.0 - smoothstep(0.03, 0.09, px)) * wall * (0.4 + 0.6 * hard);
+	tone *= 1.0 - 0.42 * streak;
+	tone *= 1.0 - 0.55 * max(seam, joint);
+	// Verwitterung in großen Flecken: ockerfarbene Ausbrüche, grau-grüne
+	// Flechten.
+	float w1 = geo_noise(wp * 1.9 + vec2(4.0, 8.0));
+	float w2 = geo_noise(wp * 5.3 + vec2(1.0, 3.0));
+	tone *= mix(vec3(1.0), vec3(1.10, 0.97, 0.80), smoothstep(0.62, 0.82, w1 * 0.7 + w2 * 0.3) * 0.8);
+	tone *= mix(vec3(1.0), vec3(0.80, 0.86, 0.80), smoothstep(0.55, 0.8, w2) * (1.0 - hard) * 0.7);
+	// Form: Fuge als Stufe (Unterkante im Schatten), Blöcke leicht gekippt.
+	vec2 kip = vec2(geo_hash(vec2(blk.y * 91.0, bed)), geo_hash(vec2(bed, blk.y * 53.0))) - 0.5;
+	bump += vec3(kip.x, 0.0, kip.y) * 0.55 * blk_detail - vec3(0.0, seam * 0.9, 0.0);
+	hgt = mix(hgt, 0.0, max(seam, joint) * 0.8);
+	return tone;
+}
 
 void vertex() {
 	vec2 uv = grid_uv(VERTEX.xz);
@@ -807,7 +867,14 @@ void fragment() {
 	// Klüftung, Körnung, Spalten und Kronen blenden darüber aus, laufen aber
 	// hinter Verzweigungen je Pixel, wo `fwidth` undefiniert ist.
 	vec2 wp = v_xz + world_size * 0.5;
-	vec3 material_pos = vec3(wp.x - world_size * 0.5, hval * hscale,
+	vec4 relief = relief_pixel(v_uv);
+	// Scans und Wandbild auf der SICHTBAREN Fläche (#341, Fels und Wände):
+	// mit der Sim-Höhe allein lag die Seitenprojektion um die Verschiebung
+	// daneben, an verfeinerten Wänden zog sie die Textur in die Länge.
+	float lift_px = rock_v2 && relief_enabled
+	              ? (relief.r - 0.5) / max(relief_height_code, 1e-6) * smoothstep(0.0, relief_geometry_age, sim_year)
+	              : 0.0;
+	vec3 material_pos = vec3(wp.x - world_size * 0.5, hval * hscale + lift_px,
 	                         wp.y - world_size * 0.5);
 	float px_wp = length(fwidth(wp));
 	float px_mat = length(fwidth(material_pos));
@@ -832,7 +899,6 @@ void fragment() {
 	float canopy_amount;
 	vec2 canopy_tilt;
 	canopy(wp, hval, px_wp, f_grad, canopy_col, canopy_amount, canopy_tilt);
-	vec4 relief = relief_pixel(v_uv);
 	vec4 amp_maps = amplify_maps(v_uv, bake_blend);
 
 	// Grobe Steigung aus dem Sim-Gitter. Sie bestimmt die Form, während die
@@ -1100,7 +1166,8 @@ void fragment() {
 		float rock_rough = 0.68;
 		float rock_h = 0.5;
 		vec3 sw = scan_weights(n_ws);
-		if (material_enabled && rock_cell > 0.01) {
+		// Mit Schnee auch darunter: seine Kante folgt dem Felsrelief.
+		if (material_enabled && (rock_cell > 0.01 || (rock_v2 && cold > 0.01))) {
 			ScanSample big = scan_triplanar(SCAN_ROCK_BEDDED, material_pos, sw, dpdx, dpdy, SCAN_ROCK_TILE);
 			rock_scan = big.albedo;
 			rock_bump = big.bump;
@@ -1115,12 +1182,17 @@ void fragment() {
 			}
 			// Schichtung nur auf Wänden (Draufsicht-Gewicht klein).
 			float wall = 1.0 - sw.y;
-			float bed_joint;
-			float strata = scan_strata(material_pos, lith, px_mat, bed_joint) * wall;
-			bed_joint *= wall;
-			rock_scan *= (1.0 + strata * SCAN_STRATA_TONE) * (1.0 - bed_joint * 0.35);
-			// Bankfuge als Stufe: die Unterkante liegt im Schatten.
-			rock_bump = rock_bump * SCAN_ROCK_NORMAL + vec3(0.0, -bed_joint * 0.8, 0.0);
+			if (rock_v2) {
+				rock_bump *= SCAN_ROCK_NORMAL;
+				rock_scan *= rock_wall(wp, material_pos.y, px_mat, smoothstep(0.1, 0.6, wall), rock_bump, rock_h);
+			} else {
+				float bed_joint;
+				float strata = scan_strata(material_pos, lith, px_mat, bed_joint) * wall;
+				bed_joint *= wall;
+				rock_scan *= (1.0 + strata * SCAN_STRATA_TONE) * (1.0 - bed_joint * 0.35);
+				// Bankfuge als Stufe: die Unterkante liegt im Schatten.
+				rock_bump = rock_bump * SCAN_ROCK_NORMAL + vec3(0.0, -bed_joint * 0.8, 0.0);
+			}
 			rock_bump -= n_ws * dot(rock_bump, n_ws);
 		}
 		// Ton gegen die warme Sonne ausgeglichen (#341, Hill-Climber Nr. 4):
@@ -1149,11 +1221,57 @@ void fragment() {
 		}
 		vec3 scree_color = vec3(0.185, 0.218, 0.255) * mix(0.90, 1.06, tri_large) * scree_scan;
 
+		// Schnee je Pixel (#341, Fels und Wände). Befund E1: Schnee lag wie
+		// Zuckerguss, glatt und weich verlaufend über den Graten. Die Sim
+		// liefert nur, WIE VIEL Schnee eine Zelle trägt; ob er an einem Punkt
+		// liegt, entscheidet hier die Form: er hält nur unter dem Gleitwinkel
+		// (Neigung samt Felsrelief des Scans und der Blöcke), sammelt sich in
+		// den Senken des Felses und in Rinnen, wird im Luv abgeblasen und
+		// endet in einer körnigen, scharfen Kante, durch die der Fels sticht.
+		// Was er freigibt, ist Fels; wo er dichter liegt als das Zellmittel,
+		// deckt er anteilig alles andere. Eis bleibt in seiner Menge.
+		vec3 snow_bump = vec3(0.0);
+		float snow_edge = 0.0;
+		if (rock_v2 && material_enabled && cold > 0.01) {
+			float ice_abs = cold * ice_share;
+			float snow_abs = cold - ice_abs;
+			vec3 n_px = normalize(n_ws + rock_bump * 0.7);
+			float steep_px = 1.0 - n_px.y;
+			vec2 nh = n_px.xz;
+			float luv = dot(nh, -SNOW_WIND);
+			float gfade = 1.0 - smoothstep(0.02, 0.08, px_wp);
+			float grain = mix(0.5, geo_noise(wp * 11.0) * 0.6 + geo_noise(wp * 37.0) * 0.4, gfade);
+			float hold = snow_abs * 1.5 - (rock_h - 0.5) * 0.9 - smoothstep(0.22, 0.52, steep_px) * 1.1
+			           - luv * 0.9 + (grain - 0.5) * 0.45 - cavity * 0.35 + (breakup - 0.5) * 0.3;
+			float aa = 0.03 + px_wp * 0.6;
+			float cover_s = smoothstep(0.42 - aa, 0.48 + aa, hold) * smoothstep(0.02, 0.12, snow_abs);
+			snow_edge = cover_s * (1.0 - smoothstep(0.48, 0.75, hold));
+			float new_cold = ice_abs + cover_s * (1.0 - ice_abs);
+			if (new_cold > cold) {
+				float k = (1.0 - new_cold) / max(1.0 - cold, 1e-4);
+				vegetation *= k;
+				rock *= k;
+				scree *= k;
+				raw *= k;
+			} else {
+				rock += cold - new_cold;
+			}
+			cold = new_cold;
+			ice_share = cold > 1e-4 ? ice_abs / cold : ice_share;
+			// Windgangeln quer zum Wind und das Felsrelief gedämpft darunter.
+			vec2 wd = SNOW_WIND;
+			float rip = geo_noise(vec2(dot(wp, wd) * 24.0, dot(wp, vec2(-wd.y, wd.x)) * 5.0));
+			snow_bump = rock_bump * 0.3 + vec3(wd.x, 0.0, wd.y) * (rip - 0.5) * 0.25 * gfade;
+			snow_bump -= n_ws * dot(snow_bump, n_ws);
+		}
+
 		// Schnee und Gletscher: im Zehrgebiet blankes, bläuliches Eis mit Spalten
 		// und Moränen, darüber Firn wie Schnee.
 		vec3 snow_color = vec3(0.79, 0.84, 0.89)
 		                * mix(0.91, 1.05, wind_snow * material_fade);
 		vec3 ice_color = vec3(0.56, 0.70, 0.80) * mix(0.94, 1.04, tri_large);
+		// An der Kante dünner Schnee mit Felsschutt darin, grauer.
+		snow_color = mix(snow_color, snow_color * vec3(0.78, 0.79, 0.81), snow_edge * 0.8);
 		vec3 cold_color = mix(snow_color, ice_color, ice_share);
 		float ice_w = cold * ice_share;
 		if (material_enabled && ice_w > 0.01) {
@@ -1293,7 +1411,7 @@ void fragment() {
 			terr = macro_color;
 		}
 		// Scan-Normale als Form, mit dem Fels- bzw. Schuttanteil.
-		n_ws = normalize(n_ws + rock_bump * rock + scree_bump * scree);
+		n_ws = normalize(n_ws + rock_bump * rock + scree_bump * scree + snow_bump * cold);
 		// #341: Wiese und Hang tragen ihre Scan-Normale ebenso (ohne
 		// Landschaftsmaterial ist `land_bump` null).
 		n_ws = normalize(n_ws + land_bump * (vegetation + soil_w) * 0.9);

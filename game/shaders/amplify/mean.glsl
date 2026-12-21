@@ -9,6 +9,8 @@ layout(set = 0, binding = 3) uniform sampler2D src_flux;    // a Gefälle der Si
 layout(push_constant, std430) uniform Params {
 	vec4 size;   // x Sim-Gitter n, y Texel je Zelle, z Überhöhung
 	vec4 rock;   // Stellwerte der Felsform (common.glsl, rock_detail)
+	vec4 geo;    // Gesteinsform (common.glsl, rock_geo_form)
+	vec4 world;  // x Sim-Zellweite in Welteinheiten, y Abtrag an Wänden
 } pc;
 
 void main() {
@@ -28,8 +30,11 @@ void main() {
 			vec2 cell = (vec2(q) + 0.5) / float(k) - 0.5;
 			float fine = texelFetch(src_height, q, 0).r;
 			float crest = pc.rock.y > 0.0 ? sim_crest(sim_height, uv, 1.5 / float(n), pc.size.z) : 0.0;
-			fine += rock_detail(cell, texelFetch(src_flux, q, 0).a, fine, pc.rock, crest);
-			sum += fine - textureLod(sim_height, uv, 0.0).r * pc.size.z;
+			float hs = textureLod(sim_height, uv, 0.0).r * pc.size.z;
+			float slope = texelFetch(src_flux, q, 0).a;
+			fine = wall_erosion(fine, hs, slope, pc.geo, pc.world.y);
+			fine += rock_detail(cell, slope, fine, pc.rock, crest, pc.geo, cell * pc.world.x, hs);
+			sum += fine - hs;
 		}
 	}
 	imageStore(dst_mean, p, vec4(sum / float(k * k)));
