@@ -131,6 +131,10 @@ uniform bool detail_enabled = true;
 // Main.gd hängt beide an `render_quality`; abgeschaltet entfällt der KOMPLETTE
 // Noise-Aufwand dieser Schicht, nicht nur der ausgeblendete Teil.
 uniform bool material_enabled = true;
+// Landschaftsmaterial (#341): Luftbild-Scans für Wiese, rauen Hang und
+// bewachsenen Fels, Trockenheit nach Form und Sonne, gemalte Gebüsche.
+// Schalter für A/B im selben Build (RS_LANDSCAPE=0 in Main.gd).
+uniform bool landscape_v2 = true;
 uniform bool debug_difference = false;
 
 // Wasser-Kalibrierung über die Brücke (Issues #91/#92): Main.gd setzt die
@@ -601,6 +605,44 @@ void canopy(vec2 wp, float h, float px, vec2 f_grad, out vec3 col, out float amo
 	tilt_n = clamp(tilt, vec2(-2.0), vec2(2.0)) * 0.85 * detail;
 }
 
+// Gemalte Gebüsche (#341): dunkle Büsche von 1–3 m auf Wiese und Hang, je
+// Zelle (~3,5 m) höchstens einer, mit Schlagschatten zur sonnenabgewandten
+// Seite. `density` 0…1 Anteil besetzter Zellen; ab etwa einer Zelle je Pixel
+// nur noch der Mittelwert. x = Deckung, y = Schatten.
+vec2 shrub_cover(vec2 wp, float density, float px, vec2 sun_shift) {
+	const float cell = 0.06;
+	float detail = 1.0 - smoothstep(0.35, 1.0, px / cell);
+	if (density <= 0.0) {
+		return vec2(0.0);
+	}
+	vec2 avg = vec2(density * 0.2, density * 0.12);
+	if (detail <= 0.0) {
+		return avg;
+	}
+	vec2 p = wp / cell;
+	vec2 g = floor(p - 0.5);
+	// Schatten fällt entgegen der Sonne, Länge ~ Buschhöhe / tan(Sonnenhöhe).
+	vec2 so = -sun_shift * 0.35;
+	float cov = 0.0;
+	float sh = 0.0;
+	for (int j = 0; j <= 1; j++) {
+		for (int i = 0; i <= 1; i++) {
+			vec2 c = g + vec2(float(i), float(j));
+			vec4 r = crown_hash(c + vec2(911.0, 433.0));
+			if (r.w * 0.5 + 0.5 > density) {
+				continue;
+			}
+			vec2 centre = c + 0.5 + r.xy * 0.3;
+			float rad = 0.25 + 0.17 * (r.z * 0.5 + 0.5);
+			float d = length(p - centre);
+			cov = max(cov, 1.0 - smoothstep(rad * 0.75, rad, d));
+			float ds = length(p - centre - so);
+			sh = max(sh, 1.0 - smoothstep(rad * 0.7, rad * 1.15, ds));
+		}
+	}
+	return mix(avg, vec2(cov, sh * (1.0 - cov)), detail);
+}
+
 // Debug-Ansichten der Flusstal-Studie: nur im FLUSSTAL_STUDY-Build
 // eingebunden (Präprozessor). Der normale Spiel-Shader überspringt Include UND
 // Aufruf komplett — keine Studien-Uniforms in Produktion, und `studies/` darf
@@ -789,7 +831,7 @@ void fragment() {
 	// Volle Deckung: das Dach ersetzt den Boden, das Material darunter entfällt.
 	// Die Schwelle statt `== 1.0`, weil `mix` die 1 nicht immer exakt trifft;
 	// der Rest (< 1e-4) liegt weit unter einer 8-Bit-Stufe.
-	bool canopy_full = canopy_amount >= 0.9999;
+	bool canopy_full = canopy_amount >= 0.9999 && !(tree_instances && landscape_v2);
 	float breakup = vnoise(wp * 0.9) * 0.6 + vnoise(wp * 3.7) * 0.4;
 	if (!canopy_full) {
 		float vegetation = clamp(surface.r, 0.0, 1.0);
@@ -1032,6 +1074,67 @@ void fragment() {
 		// Blend-Reihenfolge. Als Gewichtssumme ist es reihenfolge-unabhängig und
 		// jedes Material genau mit seinem Anteil sichtbar. Normiert wird, weil die
 		// Byte-Quantisierung der Gewichte die Summe knapp über 1 heben kann.
+		// ---- Landschaftsmaterial (#341, Entwurf 1) ----
+		// Wiese und Hang aus Luftbild-Scans statt einer Fläche je Grünton:
+		// Wiese (zwei Maßstäbe, Höhe mischt), auf Hängen und Rücken der raue
+		// Grashang mit Felsköpfen, darunter Fels als bewachsene Platten. Der
+		// Ton folgt einer Trockenheit aus Form (Rücken trocken, Rinnen satt),
+		// Sonnenlage, Abfluss und Talboden. Gebüsche malt `shrub_cover`.
+		vec3 green_s = vec3(0.0);
+		vec3 land_bump = vec3(0.0);
+		bool land_v2 = landscape_v2 && material_enabled;
+		if (land_v2) {
+			vec3 to_sun = normalize(vec3(cloud_sun_shift.x, 1.0, cloud_sun_shift.y));
+			float sunlit = clamp(dot(n_ws, to_sun), 0.0, 1.0);
+			float wetness = clamp(textureLod(flow_tex, v_uv, 0.0).r * 1.2 + valley * 0.8
+			                      + clamp(-cavity, 0.0, 1.0) * 0.5, 0.0, 1.0);
+			float dry = clamp(0.30 + clamp(cavity, 0.0, 1.0) * 0.5 + (sunlit - 0.55) * 0.8
+			                  + (top_large - 0.5) * 1.0 - wetness * 0.8, 0.0, 1.0);
+			ScanSample m1 = scan_top_rot(SCAN_MEADOW, wp, dpdx, dpdy, 0.5, 0.0, vec2(0.0));
+			ScanSample m2 = scan_top_rot(SCAN_MEADOW, wp, dpdx, dpdy, 1.9, 1.13, vec2(0.37, 0.71));
+			float mt = scan_height_blend(m1.height, m2.height,
+			                             smoothstep(0.3, 0.7, top_large + (breakup - 0.5) * 0.6), 2.5);
+			vec3 meadow_s = mix(m1.albedo, m2.albedo, mt) * SCAN_ALBEDO_MEAN;
+			vec3 meadow_b = mix(m1.bump, m2.bump, mt);
+			float meadow_hgt = mix(m1.height, m2.height, mt);
+			ScanSample hs = scan_triplanar(SCAN_HILLSIDE, material_pos, sw, dpdx, dpdy, 1.7);
+			float hill = clamp(smoothstep(0.15, 0.6, world_slope) * 0.9 + clamp(cavity, 0.0, 1.0) * 0.5
+			                   + (top_large - 0.55) * 0.9 - valley * 0.6, 0.0, 1.0);
+			float th = scan_height_blend(meadow_hgt, hs.height, hill, 3.0);
+			vec3 hs_col = hs.albedo * SCAN_ALBEDO_MEAN;
+			hs_col = mix(hs_col, vec3(dot(hs_col, vec3(0.2126, 0.7152, 0.0722))), 0.35);
+			green_s = mix(meadow_s, hs_col, th);
+			land_bump = mix(meadow_b, hs.bump, th);
+			vec3 tint = mix(vec3(0.40, 1.0, 0.25), vec3(0.95, 0.95, 0.40), dry);
+			green_s *= tint * 0.78;
+			// Felsköpfe auf steilen Grashängen: wo der Hang-Scan hoch steht.
+			float alpine = smoothstep(veg_alt_lo, veg_alt_hi + 0.05, hval);
+			float crag2 = smoothstep(0.35, 0.9, world_slope) * smoothstep(0.55, 0.8, hs.height + cavity * 0.35)
+			            * (1.0 - valley);
+			float crag_take = (vegetation + max(0.0, 1.0 - (vegetation + rock + cold + scree + raw))) * crag2 * 0.8;
+			vegetation = max(0.0, vegetation - crag_take);
+			rock += crag_take;
+			rock_cell = max(rock_cell, rock);
+			// Gebüsch auf Wiese und Hang.
+			float shrub_d = clamp(vegetation * 0.5 + (vnoise(wp * 0.25 + vec2(2.0, 9.0)) - 0.45) * 1.4, 0.0, 0.8)
+			              * (1.0 - valley * 0.6) * (1.0 - cold);
+			vec2 shr = shrub_cover(wp, shrub_d, px_wp, cloud_sun_shift);
+			green_s *= 1.0 - 0.55 * shr.y;
+			green_s = mix(green_s, vec3(0.020, 0.046, 0.016) * (0.75 + 0.5 * breakup), shr.x);
+			// Fels unter der Vegetationsgrenze als bewachsene Platten.
+			if (rock > 0.01 && alpine < 0.99) {
+				ScanSample mr = scan_triplanar(SCAN_MOSSY_ROCK, material_pos, sw, dpdx, dpdy, 1.3);
+				vec3 mossy = mr.albedo * SCAN_ALBEDO_MEAN;
+				mossy = mix(mossy, vec3(dot(mossy, vec3(0.2126, 0.7152, 0.0722))), 0.3) * vec3(0.85, 1.0, 0.88);
+				// Senkrechte Wände bleiben nackter Fels (die Platten zogen dort Streifen).
+				float bare = max(alpine, smoothstep(1.0, 2.0, world_slope));
+				rock_color = mix(mossy, rock_color, bare);
+				rock_bump = mix(mr.bump * 1.8, rock_bump, bare);
+				rock_bump -= n_ws * dot(rock_bump, n_ws);
+			}
+			vegetation_color = green_s * mix(vec3(0.82, 0.94, 0.82), vec3(1.0), dry);
+			ground_color = mix(green_s * vec3(1.08, 1.0, 0.82), stony, smoothstep(veg_alt_lo, veg_alt_hi, hval));
+		}
 		float cover_w = vegetation + rock + cold + scree + raw;
 		float soil_w = max(0.0, 1.0 - cover_w);
 		// Wiese (#168): bewachsener Grund ohne Wald. Linear gemischt trug ein
@@ -1044,6 +1147,9 @@ void fragment() {
 		                  * mix(0.82, 1.12, top_large)
 		                  * mix(0.92, 1.08, top_grain * material_fade);
 		meadow_color = mix(meadow_color, lush_color, valley);
+		if (land_v2) {
+			meadow_color = green_s;
+		}
 		terr = (ground_color * (soil_w - meadow_w) + meadow_color * meadow_w
 		          + soil_color * raw + rock_color * rock + scree_color * scree
 		          + vegetation_color * vegetation + cold_color * cold)
@@ -1053,7 +1159,7 @@ void fragment() {
 		// Auf Fels nur halb so viel (Look-Iteration 7): die Makrokarte trägt
 		// dort den weichgefilterten Zellton und verputzte Rippen und Bänke;
 		// Felsköpfe auf Grashängen nahmen sonst deren Grün an.
-		terr = mix(terr, macro_color, 0.28 * (1.0 - 0.6 * rock));
+		terr = mix(terr, macro_color, (land_v2 ? 0.10 : 0.28) * (1.0 - 0.6 * rock));
 		float salt_hint = smoothstep(0.48, 0.72, macro_color.r)
 		                * smoothstep(0.04, 0.12, macro_color.r - macro_color.b)
 		                * (1.0 - cold) * (1.0 - vegetation);
@@ -1067,7 +1173,8 @@ void fragment() {
 			terr = macro_color;
 		}
 		// Scan-Normale als Form, mit dem Fels- bzw. Schuttanteil.
-		n_ws = normalize(n_ws + rock_bump * rock + scree_bump * scree);
+		n_ws = normalize(n_ws + rock_bump * rock + scree_bump * scree
+		                 + land_bump * (vegetation + soil_w) * 0.9);
 		// Mikro-Normale aus drei Weltachsen. Ein einfacher Noise-Sample pro Achse
 		// genügt hier; drei weitere vollständige triplanare FBMs kosteten pro Pixel
 		// 27 unnötige Noise-Auswertungen.
@@ -1151,6 +1258,10 @@ void fragment() {
 		terr = canopy_col;
 		n_ws = normalize(macro_n + vec3(canopy_tilt.x, 0.0, canopy_tilt.y));
 		land_roughness = 0.92;
+	} else if (canopy_amount > 0.0 && tree_instances && landscape_v2) {
+		// #341: unter Einzelbäumen kein gemalter Bestandsteppich, sondern der
+		// Boden im Halbschatten mit Laub (die Bäume werfen eigene Schatten).
+		terr = mix(terr, terr * vec3(0.55, 0.62, 0.50), canopy_amount * 0.8);
 	} else if (canopy_amount > 0.0) {
 		terr = mix(terr, canopy_col, canopy_amount);
 		n_ws = normalize(mix(n_ws, normalize(macro_n + vec3(canopy_tilt.x, 0.0, canopy_tilt.y)), canopy_amount));

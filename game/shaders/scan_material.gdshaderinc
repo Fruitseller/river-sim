@@ -32,6 +32,11 @@ const float SCAN_ROCK_JOINTED = 1.0; // Fels zerklüftet, blockig
 const float SCAN_SCREE = 2.0;        // Schutt, eckig
 const float SCAN_GRAVEL = 3.0;       // Flusskies, gerundet
 const float SCAN_SAND = 4.0;         // Sand
+// Luftbild-Scans (#341, Poly Haven, CC0): Farbe bleibt erhalten (nicht
+// entsättigt), Helligkeit wie die übrigen Ebenen auf SCAN_ALBEDO_MEAN normiert.
+const float SCAN_MOSSY_ROCK = 5.0;   // bewachsene Felsplatten (aerial_rocks_02, 50 m)
+const float SCAN_HILLSIDE = 6.0;     // rauer Grashang mit Felsköpfen (aerial_rocks_04, 80 m)
+const float SCAN_MEADOW = 7.0;       // Wiese mit Steinen (aerial_grass_rock, 15 m)
 // Mittlere lineare Helligkeit, auf die der Packer jede Albedo normiert hat:
 // Albedo / SCAN_ALBEDO_MEAN ist damit Detail um 1, die Grundfarbe bleibt beim
 // Shader (Fels dunkelgrau wie seit #174 D). Kein freier Geschmackswert: die
@@ -136,6 +141,28 @@ ScanSample scan_top(float layer, vec2 xz, vec3 dpdx, vec3 dpdy, float tile) {
 // Enden exakt (t = 0 → 0, t = 1 → 1), dazwischen stetig: die Höhe
 // verschiebt nur die Mitte (Faktor 4t(1 − t)), sonst sprang ein Gewicht von
 // 1 % an einem Höhenunterschied auf die Hälfte (Review Gemini, PR #237).
+vec2 scan_rot2(vec2 p, float a) {
+	float c = cos(a);
+	float s = sin(a);
+	return vec2(c * p.x - s * p.y, s * p.x + c * p.y);
+}
+
+// Draufsicht mit Drehung und Versatz: zweiter Maßstab derselben Ebene gegen
+// sichtbares Kacheln. Die Tangential-Normale wird in Weltachsen zurückgedreht.
+ScanSample scan_top_rot(float layer, vec2 xz, vec3 dpdx, vec3 dpdy, float tile, float ang, vec2 ofs) {
+	float s = 1.0 / tile;
+	vec4 al = vec4(0.0), nr = vec4(0.0);
+	scan_fetch(layer, scan_rot2(xz, ang) * s + ofs, scan_rot2(dpdx.xz, ang) * s,
+	           scan_rot2(dpdy.xz, ang) * s, 1.0, al, nr);
+	vec2 t = scan_rot2(nr.rg * 2.0 - 1.0, -ang);
+	ScanSample r;
+	r.albedo = al.rgb / SCAN_ALBEDO_MEAN;
+	r.height = al.a;
+	r.bump = vec3(t.x, 0.0, -t.y);
+	r.rough = nr.b;
+	return r;
+}
+
 float scan_height_blend(float ha, float hb, float t, float contrast) {
 	float shift = (hb - ha) * 2.0 * t * (1.0 - t);
 	return clamp((t - 0.5 + shift) * contrast + 0.5, 0.0, 1.0);
