@@ -28,8 +28,14 @@ pub struct Crown {
 impl Crown {
     pub fn new(init: &PassInit, plants: &Plants, library: &Library) -> anyhow::Result<Crown> {
         let device = init.device;
-        let texture =
-            world_texture(device, "crown", RES, MIPS, F::Rgba16Float, T::RENDER_ATTACHMENT | T::STORAGE_BINDING);
+        let texture = world_texture(
+            device,
+            "crown",
+            RES,
+            MIPS,
+            F::Rgba16Float,
+            T::RENDER_ATTACHMENT | T::STORAGE_BINDING | T::COPY_SRC,
+        );
         let level = |mip| {
             texture.create_view(&wgpu::TextureViewDescriptor {
                 base_mip_level: mip,
@@ -78,7 +84,10 @@ impl Crown {
                     label: Some("crown mip"),
                     layout: &mip_layout,
                     entries: &[
-                        wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&level(m - 1)) },
+                        wgpu::BindGroupEntry {
+                            binding: 0,
+                            resource: wgpu::BindingResource::TextureView(&level(m - 1)),
+                        },
                         wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&level(m)) },
                     ],
                 })
@@ -102,10 +111,7 @@ impl Crown {
                 color_attachments: &[frame::color_attachment(&self.target, true)],
                 depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
                     view: &self.depth,
-                    depth_ops: Some(wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(0.0),
-                        store: wgpu::StoreOp::Discard,
-                    }),
+                    depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(0.0), store: wgpu::StoreOp::Discard }),
                     stencil_ops: None,
                 }),
                 timestamp_writes: ctx.timestamps("vegetation/crown"),

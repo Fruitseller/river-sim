@@ -27,7 +27,11 @@ use library::Library;
 pub const SWITCHES: &[Switch] = &[
     Switch { name: "vegetation", default: 1.0, doc: "Bäume, Büsche, Schilf zeichnen (samt Kronenfeld)" },
     Switch { name: "veg_meadow", default: 1.0, doc: "Bodenbewuchs in der Nähe: Gras, Kraut, Blüten" },
-    Switch { name: "veg_shade", default: 1.0, doc: "Vorschau: Baumschatten aus dem Kronenfeld (bis passes/light sie liefert)" },
+    Switch {
+        name: "veg_shade",
+        default: 1.0,
+        doc: "Vorschau: Baumschatten aus dem Kronenfeld (bis passes/light sie liefert)",
+    },
     Switch { name: "veg_size", default: 1.0, doc: "Baumgröße, Faktor auf die Weltgröße" },
     Switch { name: "veg_symbol", default: 1.45, doc: "Kartensymbol: größter Faktor ferner Bäume (1 = aus)" },
     Switch { name: "veg_thin", default: 1.0, doc: "Ausdünnung mit dem Kartensymbol, Exponent (2 = Fläche bleibt)" },
@@ -174,13 +178,26 @@ impl VegetationPass {
     /// Zählt das letzte Bild aus den indirekten Argumenten.
     pub fn stats(&self, gpu: &crate::Gpu) -> Stats {
         let args = read_u32(gpu, &self.camera.args);
-        let mut s = Stats { plants: read_u32(gpu, &self.plants.counter)[0], tufts: read_u32(gpu, &self.meadow.args)[1], ..Default::default() };
-        for (b, a) in args.chunks_exact(5).enumerate() {
+        let mut s = Stats {
+            plants: read_u32(gpu, &self.plants.counter)[0],
+            tufts: read_u32(gpu, &self.meadow.args)[1],
+            ..Default::default()
+        };
+        for (b, a) in args.as_chunks::<5>().0.iter().enumerate() {
             let lod = b % flora::LODS;
             s.instances[lod] += a[1] as u64;
             s.triangles[lod] += a[1] as u64 * a[0] as u64 / 3;
         }
         s
+    }
+}
+
+impl VegetationPass {
+    /// Fuß (xyz) und Skala aller Pflanzen, für Tests.
+    pub fn read_plants(&self, gpu: &crate::Gpu) -> Vec<[f32; 4]> {
+        let n = read_u32(gpu, &self.plants.counter)[0] as usize;
+        let raw = read_u32(gpu, &self.plants.buffer);
+        raw.as_chunks::<8>().0.iter().take(n).map(|p| [p[0], p[1], p[2], p[3]].map(f32::from_bits)).collect()
     }
 }
 

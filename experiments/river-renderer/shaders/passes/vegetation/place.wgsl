@@ -219,6 +219,10 @@ fn cs_compete(@builtin(global_invocation_id) id: vec3<u32>) {
 }
 
 fn append(p: Plant) {
+    // Die Standort-Felder sind bilinear; an steiler Küste entscheidet der Fuß.
+    if (p.pos.y < frame.grid.w) {
+        return;
+    }
     let i = atomicAdd(&counter[0], 1u);
     if (i < arrayLength(&plants)) {
         plants[i] = p;

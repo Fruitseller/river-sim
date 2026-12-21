@@ -142,6 +142,96 @@ fn height_field_interpolates_and_minmax_bounds() {
     assert!((top - mean).abs() < 1e-2, "{top} gegen {mean}");
 }
 
+/// Synth-Szene, deren Bewuchs-Felder auf „feucht und bewachsen" stehen.
+fn green_rig(name: &str, sets: &[&str]) -> Option<Rig> {
+    std::env::var_os("RR_GPU_TESTS")?;
+    let dir = std::env::temp_dir().join(format!("rr-gpu-test-{name}-{}", std::process::id()));
+    scene::synth::write(&dir, 64).unwrap();
+    for field in ["sim_veg", "sim_rain", "sim_barAge"] {
+        let value = if field == "sim_barAge" { -1.0f32 } else { 0.9 };
+        let bytes: Vec<u8> = std::iter::repeat_n(value.to_le_bytes(), 64 * 64).flatten().collect();
+        std::fs::write(dir.join(format!("buffers/{field}.bin")), bytes).unwrap();
+    }
+    let scene = scene::Scene::load(&dir).unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    let camera = Camera::from_scene(&scene.manifest.camera);
+    let gpu = Gpu::headless().unwrap();
+    let mut switches = renderer::default_switches();
+    for s in ["height_res=256"].iter().chain(sets) {
+        switches.set_from_arg(s).unwrap();
+    }
+    let r = Renderer::new(&gpu, scene, switches, &renderer::default_shader_dir(), Offscreen::FORMAT, SIZE).unwrap();
+    let off = Offscreen::new(&gpu.device, SIZE);
+    Some(Rig { gpu, r, off, camera })
+}
+
+/// Pflanzen stehen ortsfest (zweimal gerechnet, andere Kamera: dieselben), auf
+/// dem Land, und das Kronenfeld kennt sie; die Tiefenansicht zeichnet sie auch.
+#[test]
+fn plants_are_fixed_and_the_crown_field_matches_them() {
+    let Some(mut t) = green_rig("wald", &["veg_wind=0", "veg_symbol=1"]) else { return };
+    let camera = t.camera;
+    t.frame(&camera);
+    let sorted = |mut p: Vec<[f32; 4]>| {
+        p.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        p
+    };
+    let first = sorted(t.r.vegetation_plants(&t.gpu));
+    assert!(first.len() > 200, "{} Pflanzen", first.len());
+    let moved = Camera {
+        world_from_camera: Mat4::from_translation(Vec3::new(0.7, 0.2, -0.4)) * camera.world_from_camera,
+        ..camera
+    };
+    t.r.mark_fields_dirty();
+    t.frame(&moved);
+    assert_eq!(first, sorted(t.r.vegetation_plants(&t.gpu)));
+    assert!(t.r.vegetation_stats(&t.gpu).instances.iter().sum::<u64>() > 0);
+
+    let w = t.r.scene().manifest.world.clone();
+    let sea = w.sea_level * w.height_scale;
+    assert!(first.iter().all(|p| p[1] >= sea), "keine Pflanze im Meer");
+
+    // Kronen von oben über die ganze Welt; dieselbe Fläche wie das Kronenfeld.
+    let rect = t.r.fields().get("crown").unwrap().rect;
+    let c = Vec3::new(rect[0] + rect[3] * 0.5, 0.0, rect[1] + rect[3] * 0.5);
+    let far = 200.0;
+    let look = glam::camera::rh::view::look_at_mat4(c + Vec3::Y * 100.0, c, Vec3::NEG_Z);
+    let half = rect[3] * 0.5;
+    // Reverse-Z: near und far vertauscht.
+    let ortho = Mat4::from_cols_array(&[
+        1.0 / half,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        1.0 / half,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        1.0 / far,
+        0.0,
+        0.0,
+        0.0,
+        1.0,
+        1.0,
+    ]);
+    let res = 1024u32;
+    let depth = t.r.vegetation_depth(&t.gpu, ortho * look, res, res as f32 / rect[3]);
+    let crown = read_crown_mip(&t.gpu, &t.r.fields().get("crown").unwrap().texture, 2);
+    assert_eq!(crown.len(), depth.len());
+    let drawn = depth.iter().filter(|&&d| d > 0.0).count();
+    let both = depth.iter().zip(&crown).filter(|&(&d, &a)| d > 0.0 && a > 0.0).count();
+    assert!(drawn > 500, "{drawn} Texel gezeichnet");
+    assert!(both as f32 > 0.9 * drawn as f32, "Kronenfeld deckt {both} von {drawn} gezeichneten Texeln");
+}
+
+/// Deckung (A) einer Mip-Stufe von `crown` (Rgba16Float).
+fn read_crown_mip(gpu: &Gpu, t: &wgpu::Texture, mip: u32) -> Vec<f32> {
+    let raw = read_f32(gpu, t, mip, 2);
+    raw.as_chunks::<2>().0.iter().map(|p| if p[1].to_bits() >> 16 != 0 { 1.0 } else { 0.0 }).collect()
+}
+
 fn read_f32(gpu: &Gpu, t: &wgpu::Texture, mip: u32, comps: u32) -> Vec<f32> {
     let size = (t.width() >> mip).max(1);
     let row = (size * comps * 4).next_multiple_of(256);

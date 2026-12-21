@@ -47,7 +47,7 @@ pub fn run(args: &Args) -> anyhow::Result<()> {
         if let Some(last) = &last {
             let d = px.iter().zip(last).map(|(a, b)| a.abs_diff(*b));
             let mean = d.clone().map(f64::from).sum::<f64>() / px.len() as f64 * 4.0 / 3.0;
-            let big = d.collect::<Vec<_>>().chunks_exact(4).filter(|p| p.iter().any(|&v| v > 32)).count();
+            let big = d.collect::<Vec<_>>().as_chunks::<4>().0.iter().filter(|p| p.iter().any(|&v| v > 32)).count();
             println!("{f:4}  {mean:9.4}  {:7.4}", big as f64 / (px.len() / 4) as f64 * 100.0);
         }
         crate::save_png(&out.join(format!("{f:04}.png")), renderer.size(), px.clone())?;

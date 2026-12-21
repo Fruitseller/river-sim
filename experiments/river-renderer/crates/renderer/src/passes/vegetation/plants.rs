@@ -53,9 +53,8 @@ impl Plants {
         let device = init.device;
         let world = &init.scene.manifest.world;
         let rect = world_rect(world);
-        let field = |label: &str, format, usage| {
-            Field::new(world_texture(device, label, SITE_RES, 1, format, usage), rect)
-        };
+        let field =
+            |label: &str, format, usage| Field::new(world_texture(device, label, SITE_RES, 1, format, usage), rect);
         let mask = field("veg shore mask", F::Rgba8Unorm, T::RENDER_ATTACHMENT);
         let shore = field("veg_shore", F::Rgba16Float, T::STORAGE_BINDING);
         let shore_tmp = field("veg shore tmp", F::Rgba16Float, T::STORAGE_BINDING);
@@ -101,17 +100,21 @@ impl Plants {
         let get = |name| init.fields.get(name);
         let texels = SITE_RES / 8;
         const SHORE: &str = "passes/vegetation/shore.wgsl";
-        step(SHORE, "cs_seed", texels, 1, &[
-            (0, Slot::Field(&mask)),
-            (1, Slot::Field(&get("filled")?)),
-            (2, Slot::Field(&get("water")?)),
-            (4, Slot::Out(&shore.view)),
-        ])?;
+        step(
+            SHORE,
+            "cs_seed",
+            texels,
+            1,
+            &[
+                (0, Slot::Field(&mask)),
+                (1, Slot::Field(&get("filled")?)),
+                (2, Slot::Field(&get("water")?)),
+                (4, Slot::Out(&shore.view)),
+            ],
+        )?;
         step(SHORE, "cs_rows", texels, 1, &[(3, Slot::Field(&shore)), (4, Slot::Out(&shore_tmp.view))])?;
         step(SHORE, "cs_cols", texels, 1, &[(3, Slot::Field(&shore_tmp)), (4, Slot::Out(&shore.view))])?;
-        let inputs = [
-            "sim_veg", "sim_riparian", "sim_barAge", "sim_rain", "surface", "cover", "color", "flow",
-        ];
+        let inputs = ["sim_veg", "sim_riparian", "sim_barAge", "sim_rain", "surface", "cover", "color", "flow"];
         let inputs = inputs.map(get).into_iter().collect::<anyhow::Result<Vec<_>>>()?;
         let mut slots = vec![(0, Slot::Uniform(&bands)), (1, Slot::Field(&shore))];
         slots.extend(inputs.iter().enumerate().map(|(k, f)| (k as u32 + 2, Slot::Field(f))));

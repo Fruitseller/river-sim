@@ -122,6 +122,77 @@ impl Renderer {
         self.targets.size
     }
 
+    /// Tiefe der Vegetation aus einer eigenen Ansicht (Reverse-Z, quadratisch),
+    /// nach mindestens einem Bild. Muster für eine Schattenkarte und ihr Test.
+    pub fn vegetation_depth(&self, gpu: &Gpu, view_proj: glam::Mat4, size: u32, pixels_per_unit: f32) -> Vec<f32> {
+        let extent = wgpu::Extent3d { width: size, height: size, depth_or_array_layers: 1 };
+        let map = gpu.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("vegetation depth"),
+            size: extent,
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: targets::DEPTH_FORMAT,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+            texture_binding_view_dimension: None,
+        });
+        let view = map.create_view(&Default::default());
+        let ctx = FrameCtx {
+            frame: &self.frame.bind_group,
+            surface: self.passes.fields.surface(),
+            targets: &self.targets,
+            output: &view,
+            switches: &self.switches,
+            timer: None,
+            fields_dirty: false,
+            accumulate: false,
+        };
+        let mut encoder = gpu.device.create_command_encoder(&Default::default());
+        self.passes.vegetation.cull_depth(&mut encoder, &ctx, view_proj, pixels_per_unit);
+        {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("vegetation depth"),
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: &view,
+                    depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(0.0), store: wgpu::StoreOp::Store }),
+                    stencil_ops: None,
+                }),
+                ..Default::default()
+            });
+            pass.set_bind_group(0, ctx.frame, &[]);
+            pass.set_bind_group(1, ctx.surface, &[]);
+            self.passes.vegetation.draw_depth_only(&mut pass, &ctx);
+        }
+        let row = (size * 4).next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
+        let buffer = gpu.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("vegetation depth"),
+            size: row as u64 * size as u64,
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        encoder.copy_texture_to_buffer(
+            wgpu::TexelCopyTextureInfo { aspect: wgpu::TextureAspect::DepthOnly, ..map.as_image_copy() },
+            wgpu::TexelCopyBufferInfo {
+                buffer: &buffer,
+                layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(row), rows_per_image: None },
+            },
+            extent,
+        );
+        gpu.queue.submit([encoder.finish()]);
+        buffer.map_async(wgpu::MapMode::Read, .., |r| r.expect("Rücklesen"));
+        gpu.device.poll(wgpu::PollType::wait_indefinitely()).expect("GPU antwortet");
+        let data = buffer.get_mapped_range(..).expect("gemappt");
+        data.chunks_exact(row as usize)
+            .flat_map(|r| bytemuck::pod_collect_to_vec::<u8, f32>(&r[..size as usize * 4]))
+            .collect()
+    }
+
+    /// Alle Pflanzen (Fuß, Skala), nach mindestens einem Bild; für Tests.
+    pub fn vegetation_plants(&self, gpu: &Gpu) -> Vec<[f32; 4]> {
+        self.passes.vegetation.read_plants(gpu)
+    }
+
     /// Vegetation des letzten Bilds (liest zurück, nur für Messungen).
     pub fn vegetation_stats(&self, gpu: &Gpu) -> passes::vegetation::Stats {
         self.passes.vegetation.stats(gpu)

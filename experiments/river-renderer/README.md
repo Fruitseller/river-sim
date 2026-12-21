@@ -32,6 +32,7 @@ target/release/rr shot  $E --out bild.png [--size 1728x1052] [--set sun=0 --set 
 target/release/rr view  $E                        # Fenster, Start an der Export-Kamera
 target/release/rr bench $E --seconds 10           # nur ohne fremde GPU-Last (pgrep -fl -i godot leer)
 target/release/rr path  $E --out fahrt/ --frames 60
+target/release/rr sweep $E --out folge/ --frames 40 --arc 0.4 --zoom 0.97   # Flimmern, LOD-Sprünge
 target/release/rr compare $E/godot.png bild.png --out vergleich/ --name nah --markers $E
 target/release/rr side  links.png rechts.png --out neben.jpg [--width 1600]
 target/release/rr synth ordner/ [--n 256]
@@ -42,7 +43,8 @@ RR_EXPORT_ROOT=…/exports scripts/shots.sh ausgabe/ [rr-Argumente…]   # Abgab
   `--size`, vertikales fov bleibt) und schreibt ein sRGB-PNG. `--accumulate N`
   mittelt N gejitterte Bilder im linearen HDR vor dem Tonemapping (Referenzbild
   ohne Aliasing, zugleich Gegenprobe für TAA). `--timings` misst danach die
-  GPU-Zeit je Pass.
+  GPU-Zeit je Pass. `--orbit x,z,abstand,yaw,pitch` setzt eine eigene Kamera (auch
+  `path`, `bench`, `sweep`).
 - **view**: WASD fahren, Q/E runter/hoch, Shift schneller, Maustaste ziehen =
   umsehen, `R` Shader neu laden (bei Fehler bleibt der alte Stand, Meldung mit
   Datei:Zeile), `Tab` Schalter wählen, Leertaste schalten, `C` zurück zur
@@ -55,12 +57,15 @@ RR_EXPORT_ROOT=…/exports scripts/shots.sh ausgabe/ [rr-Argumente…]   # Abgab
   s. `camera.render_scale`); für den Godot-Vergleich `--size` passend setzen.
 - **path**: Kreis um den Blickpunkt der Export-Kamera, Bildfolge `NNNN.png`
   (vorbereitet, keine Kamerafahrten-Datei).
+- **sweep**: langsame Fahrt um den Blickpunkt (`--ramp schalter=a:b` fährt einen
+  Schalter), meldet je Bild den Unterschied zum vorigen.
 - **compare**: `nebeneinander-<name>.jpg`, `ueberblendung-<name>.jpg` (50 %)
   und `versatz-<name>.txt` (s. Kameratreue). `--features 1` schreibt die
   Merkmalsbilder mit.
 
 Schalter (`--set name=wert`, im Viewer per Taste; Liste druckt jeder Lauf):
-`jitter height_res terrain terrain_grid rivers corridor sun sky_light debug_view
+`jitter height_res terrain terrain_grid rivers corridor vegetation veg_meadow veg_shade
+veg_size veg_symbol veg_thin veg_lod veg_fade veg_wind veg_ao veg_debug sun sky_light debug_view
 sea lakes sun_disk exposure tonemap`. `debug_view`: 1 Albedo, 2 Normale, 3 Tiefe,
 4 Klasse, 5 Rauheit, 6 Bewegung (|Pixel| / 16). `height_res` gilt ab Start bzw. `R`.
 
@@ -118,6 +123,41 @@ shaders/fields, shaders/passes/<name>   WGSL je Feld-Erzeuger bzw. Pass
 8. **Zeit**: `ctx.timestamps("stufe/modul")` bzw. `ctx.compute(encoder, "stufe/modul")`; Module
    in `geometry`/`forward` misst man per Schalter an/aus. Abgabe: `scripts/shots.sh`.
 
+## Vegetation
+
+`src/passes/vegetation/` (Shader `shaders/passes/vegetation/`). Alle Pflanzen der
+Welt stehen ortsfest in EINEM Puffer; die Kamera wählt nur aus.
+
+| Schritt | Datei | Wann |
+| --- | --- | --- |
+| Wasserabstand `veg_shore` (r fließend, g stehend, b Korridor, a Meer; Welteinheiten bis 0,88) | `shore_mask.wgsl`, `shore.wgsl` | neuer Stand |
+| Standort `veg_site` (Baumdichte, Nadelholz, Alter, Wuchshöhe), `veg_ground` (Gebüsch, Schilf, Gras, Feuchte) | `site.wgsl` | neuer Stand |
+| Kandidaten je Gitterplatz, Konkurrenz um den Kronenraum, Unterwuchs in den Lücken | `place.wgsl` | neuer Stand |
+| Frustum, Kartensymbol, LOD, Instanzlisten je Mesh × Stufe | `cull.wgsl`, `view.rs` | je Bild |
+| Kronenfeld `crown` samt Mips | `crown.wgsl`, `crown.rs` | je Bild |
+| Gras, Kraut, Blüten um die Kamera (4 Ringe, je doppelter Abstand) | `meadow.wgsl` | je Bild |
+
+- **Ökologie** steht nur in `site.wgsl` (wo und wie alt) und `pick_tree` in
+  `place.wgsl` (welche Art). Wo Wasser ist, erfährt sie nur aus `cs_seed` in
+  `shore.wgsl`; mit `water_level`/`channel` wird diese Funktion ersetzt.
+- **Meshes** kommen nur aus `library.rs` (Crate `flora`, dazu Schilf). Eine andere
+  Quelle liefert je Eintrag 4 Stufen mit `flora::Vertex` und eine Kronen-Hülle.
+- **LOD-Übergang** ohne Dither und `discard`: Beim Hochladen bekommt jedes Blatt
+  seinen Schwerpunkt; in der Übergangszone schrumpfen die Blätter der einen Stufe
+  darauf zusammen, die der anderen wachsen (`veg_fade=0` zeigt den harten Wechsel).
+- **`crown`** (Rgba16Float, 4096²): r Kronenbasis, g Kronendach über dem Gelände
+  des Texels (Welteinheiten), b Extinktion/40 (1/Welteinheit), a Deckung.
+  Gerastert aus denselben Pflanzen mit derselben Symbolgröße, daher je Bild.
+- **Flags** der Klasse `vegetation`: Bit 0 Laub (durchscheinend), Bit 1
+  Bodenbewuchs, keins = Holz. Instanz = Nummer im Pflanzen-Puffer.
+- **Zweite Ansicht** (Schattenkarte): `cull_depth(encoder, ctx, view_proj, px)` vor,
+  `draw_depth_only(pass, ctx)` im Tiefenpass; Muster `Renderer::vegetation_depth`.
+- **`veg_shade`** ist eine Vorschau der Baumschatten aus `crown`. Sobald
+  `passes/light` das Feld liest: Schalter auf 0, dann `shade.wgsl` löschen.
+
+Prüfen: `--set debug_view=1 --set veg_ao=0 --set veg_debug=1` (Art), `2` (Alter), `3`
+(Rang). `rr sweep … --arc 0 --zoom 1 --ramp veg_lod=1:1.35` zeigt nur LOD-Wechsel.
+
 ## Kameratreue (gemessen 2026-12-21)
 
 Godot: rechtshändig, +Y oben, Blick entlang −Z, vertikales fov. `Camera` nimmt
@@ -151,7 +191,7 @@ pollster 1.0.3, anyhow 1.0.105. Toolchain: Rust 1.100, Edition 2024.
 ## Offene Punkte
 
 - Alles Sichtbare ist Platzhalter: kein Schatten, kein Lichtfeld, Himmel und Meer
-  ohne Struktur, keine Vegetation, glattes Gelände ohne Verfeinerung.
+  ohne Struktur, glattes Gelände ohne Verfeinerung.
 - `color` wird als sRGB gelesen (EXPORT_FORMAT), Godots Terrain-Shader liest dieselben
   Bytes ohne `source_color` als linear. Fels ist dadurch hier sehr dunkel.
 - Fluss-Bänder und Korridor liegen teils unter der Geländefläche (Godot schreibt die
@@ -159,4 +199,6 @@ pollster 1.0.3, anyhow 1.0.105. Toolchain: Rust 1.100, Edition 2024.
   Raster-Zubringer (`water`) fehlen ganz.
 - `gb_motion` kennt das Forward-Wasser nicht: dort steht die Bewegung des Grunds.
 - Das Geländegitter zeichnet immer alle Kacheln (kein LOD, kein Culling).
+- Vegetation: kein Verdeckungs-Culling, `crown` wird auch bei stehender Kamera neu
+  gerechnet, Schatten sind eine Vorschau (`veg_shade`).
 - `rr path` ist nur ein Kreis um den Blickpunkt.

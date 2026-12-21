@@ -160,7 +160,9 @@ fn cs_site(@builtin(global_invocation_id) id: vec3<u32>) {
     shrubs = max(shrubs, talus * 0.35);
     shrubs = max(shrubs, dwarf * (0.35 + 0.65 * smoothstep(-0.05, 0.15, mid)) * 0.8);
     shrubs = max(shrubs, smoothstep(0.60, 0.72, fbm(xz * 2.6, 59u)) * 0.30 * smoothstep(0.15, 0.4, veg));
-    shrubs = max(shrubs, 0.02 * smoothstep(0.1, 0.3, veg));
+    // Horste statt gleichmäßig gestreuter Punkte.
+    shrubs *= smoothstep(0.42, 0.60, fbm(xz * 4.3, 73u)) * 1.7;
+    shrubs = max(shrubs, 0.008 * smoothstep(0.1, 0.3, veg));
     shrubs *= (1.0 - smoothstep(0.35, 0.75, surf.g)) * (1.0 - smoothstep(0.10, 0.35, surf.b)) * (1.0 - bare)
         * (1.0 - smoothstep(1.2, 1.9, slope));
     shrubs = max(shrubs, pioneer * ridges * 0.7);

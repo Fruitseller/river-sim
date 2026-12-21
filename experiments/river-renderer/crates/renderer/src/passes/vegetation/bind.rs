@@ -13,11 +13,7 @@ pub enum Slot<'a> {
 }
 
 /// Layout und Gruppe, Bindungen laut `slots`.
-pub fn group(
-    device: &wgpu::Device,
-    label: &str,
-    slots: &[(u32, Slot)],
-) -> (wgpu::BindGroupLayout, wgpu::BindGroup) {
+pub fn group(device: &wgpu::Device, label: &str, slots: &[(u32, Slot)]) -> (wgpu::BindGroupLayout, wgpu::BindGroup) {
     let buffer = |binding, visibility, ty| wgpu::BindGroupLayoutEntry {
         binding,
         visibility,

@@ -61,7 +61,7 @@ fn cs_scatter(@builtin(global_invocation_id) id: vec3<u32>, @builtin(num_workgro
         return;
     }
     let g = textureSampleLevel(ground_tex, samp_linear, uv, 0.0);
-    if (r.z > g.b * 1.1) {
+    if (r.z > smoothstep(0.22, 0.75, g.b)) {
         return;
     }
     let p = vec3<f32>(xz.x, surface_height(xz), xz.y);

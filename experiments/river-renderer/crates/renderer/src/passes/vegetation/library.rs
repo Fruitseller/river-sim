@@ -139,7 +139,14 @@ fn entries() -> Vec<Entry> {
         let [r, g, b] = leaf_albedo(&t);
         Entry {
             lods: t.lods,
-            hull: Hull { base: c.base, top: c.top, radius: c.radius, extinction, profile: c.profile, albedo: [r, g, b, 0.0] },
+            hull: Hull {
+                base: c.base,
+                top: c.top,
+                radius: c.radius,
+                extinction,
+                profile: c.profile,
+                albedo: [r, g, b, 0.0],
+            },
         }
     });
     trees.chain((0..REEDS).map(|v| reed(v as u32))).collect()
@@ -256,7 +263,11 @@ fn reed(variant: u32) -> Entry {
             let plume = hash(k, 6) < 0.35;
             let tone = 0.8 + 0.4 * hash(k, 7);
             let stem = [0.065 * tone, 0.115 * tone, 0.030 * tone];
-            let head = if plume { [0.17 * tone, 0.120 * tone, 0.065 * tone] } else { [0.130 * tone, 0.165 * tone, 0.050 * tone] };
+            let head = if plume {
+                [0.17 * tone, 0.120 * tone, 0.065 * tone]
+            } else {
+                [0.130 * tone, 0.165 * tone, 0.050 * tone]
+            };
             let n = (Vec3::Y * 0.8 + Vec3::new(a.cos(), 0.0, a.sin()) * 0.6).normalize();
             let base = m.vertices.len() as u32;
             let mut put = |p: Vec3, color: [f32; 3], ao: f32, wind: f32| {
@@ -281,7 +292,14 @@ fn reed(variant: u32) -> Entry {
     });
     Entry {
         lods: lods.into(),
-        hull: Hull { base: 0.0, top: 0.95, radius: 0.55, extinction: 1.5, profile: [0.45, 0.45, 0.5, 0.5, 0.5, 0.5, 0.55, 0.5], albedo: [0.095, 0.130, 0.040, 0.0] },
+        hull: Hull {
+            base: 0.0,
+            top: 0.95,
+            radius: 0.55,
+            extinction: 1.5,
+            profile: [0.45, 0.45, 0.5, 0.5, 0.5, 0.5, 0.55, 0.5],
+            albedo: [0.095, 0.130, 0.040, 0.0],
+        },
     }
 }
 

@@ -53,7 +53,7 @@ fn fs_main(in: FullscreenOut) -> @location(0) vec4<f32> {
     let c = textureSampleLevel(crown, samp_linear, sim_uv(s.world.xz), 2.5 + lod * 0.5);
     let up = s.world.y - surface_height_lod(s.world.xz, 1.0);
     let above = clamp((c.g - up) / max(c.g, 0.05), 0.0, 1.0);
-    let sky = mix(1.0, 0.32, c.a * above);
+    let sky = mix(1.0, select(0.20, 0.34, foliage), c.a * above);
 
     let e_sun = frame.sun_color.rgb * sw(SW_SUN);
     let e_sky = sky_irradiance(s.normal) * sw(SW_SKY_LIGHT);

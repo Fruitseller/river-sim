@@ -147,15 +147,17 @@ fn offscreen_renderer(args: &Args) -> anyhow::Result<(Gpu, Renderer, Offscreen, 
 /// (rad) wie `camera.orbit` im Manifest; sonst die Export-Kamera.
 fn orbit(args: &Args, scene: &scene::Scene, camera: Camera) -> anyhow::Result<Camera> {
     let Some(text) = args.opt("orbit") else { return Ok(camera) };
-    let v: Vec<f32> = text.split(',').map(str::parse).collect::<Result<_, _>>().context("--orbit x,z,abstand,yaw,pitch")?;
+    let v: Vec<f32> =
+        text.split(',').map(str::parse).collect::<Result<_, _>>().context("--orbit x,z,abstand,yaw,pitch")?;
     let [x, z, dist, yaw, pitch] = v[..] else { bail!("--orbit {text}: erwartet x,z,abstand,yaw,pitch") };
     let w = &scene.manifest.world;
     let cell = |p: f32, o: f32| (((p - o) / w.cell).round().max(0.0) as usize).min(w.n - 1);
     let k = cell(z, w.grid_origin[1]) * w.n + cell(x, w.grid_origin[0]);
     let y = scene.buffer("heights")?.f32s()?[k].max(w.sea_level) * w.height_scale;
     let rot = glam::Mat4::from_rotation_y(yaw) * glam::Mat4::from_rotation_x(-pitch);
-    let world_from_camera =
-        glam::Mat4::from_translation(glam::Vec3::new(x, y, z)) * rot * glam::Mat4::from_translation(glam::Vec3::Z * dist);
+    let world_from_camera = glam::Mat4::from_translation(glam::Vec3::new(x, y, z))
+        * rot
+        * glam::Mat4::from_translation(glam::Vec3::Z * dist);
     Ok(Camera { world_from_camera, ..camera })
 }
 
