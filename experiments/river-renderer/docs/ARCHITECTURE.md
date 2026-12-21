@@ -55,6 +55,9 @@ einhängen.
 fields → geometry → light → Kopie scene_color/scene_depth → forward → air → post
 ```
 
+Alles bis `air` läuft in interner Auflösung (`render_scale`, Vorgabe 0,67 je
+Achse), `post` rechnet in Ausgabegröße (README § Bild über die Zeit).
+
 | Ziel | Format | Inhalt |
 | --- | --- | --- |
 | Tiefe | Depth32Float, Reverse-Z | gelöscht 0 = fern |
@@ -62,7 +65,8 @@ fields → geometry → light → Kopie scene_color/scene_depth → forward → 
 | `gb_normal` | Rg16Float | Weltnormale, oktaedrisch (Hauptachse y) |
 | `gb_id` | R32Uint | Klasse 4 Bit · Flags 4 · Instanz 24 |
 | `gb_motion` | Rg16Float | uv jetzt − uv Vorbild, ohne Jitter |
-| HDR, `scene_color` | Rgba16Float | linear; nach `light` samt Himmel und Luft |
+| HDR, `scene_color` | Rgba16Float | linear; nach `light` samt Himmel und Luft; HDR.a = zeitliche Verlässlichkeit (1 ruhig, 0 reaktiv) |
+| `post` | Rgba16Float, AUSGABEGRÖSSE | HDR nach TAAU, Tiefenschärfe, Bloom |
 
 `geometry` ist EIN Render-Pass (Löschen beim Laden), damit die Tile-GPU den
 G-Buffer nur einmal schreibt; ebenso `forward`. Packen und Lesen nur über
@@ -101,7 +105,8 @@ Radikale Gegenentwürfe leben in eigenen Worktrees und teilen `crates/scene`.
 
 ## Messen
 
-`rr bench` rendert kontinuierlich bei eingefrorener Szene und meldet Mittel und
-p95 der Bildzeit samt interner Auflösung. Zeitmessungen auf dem Mac nur ohne
+`rr bench` rendert kontinuierlich bei eingefrorener Szene, offscreen oder im
+maximierten Fenster, und meldet Mittel, Median, p95 und p99 der Bildzeit samt
+interner Auflösung, `rr flicker` die zeitliche Instabilität einer Kamerafahrt. Zeitmessungen auf dem Mac nur ohne
 fremde GPU-Last (`pgrep -fl -i godot` leer, kein zweites `rr`; `rr` kennzeichnet
 laufendes Godot selbst als Fremdlast), abgestimmt mit #341; Screenshot-Läufe sind davon ausgenommen.

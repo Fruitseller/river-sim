@@ -3,8 +3,8 @@
 Eigener Landschaftsrenderer in Rust/wgpu/WGSL neben dem Godot-Spiel. Liest einen
 eingefrorenen Szenen-Export (`docs/EXPORT_FORMAT.md`), Aufteilung und Regeln in
 `docs/ARCHITECTURE.md`. Stand: Fundament (G-Buffer, Bildkette, Weltfelder,
-Referenz-AA, Zeitmessung), Licht und Luft, Vegetation, Oberfläche, Wasser und Gerinne
-(je ein Abschnitt unten).
+Referenz-AA, Zeitmessung), Licht und Luft, Vegetation, Oberfläche, Wasser und Gerinne,
+Nachbearbeitung und Bewegung (je ein Abschnitt unten).
 
 Alle Befehle aus diesem Ordner (`experiments/river-renderer/`).
 
@@ -32,32 +32,44 @@ target/release/rr shot  $E --out bild.png [--size 1728x1052] [--set sun=0 --set 
 target/release/rr shot  $E --out nah.png --orbit 15,13,5,0.5,0.32 --time 12   # eigene Kamera, Zeitpunkt
 target/release/rr view  $E                        # Fenster, Start an der Export-Kamera
 target/release/rr bench $E --seconds 10           # nur ohne fremde GPU-Last (pgrep -fl -i godot leer)
-target/release/rr path  $E --out fahrt/ --frames 60
-target/release/rr sweep $E --out folge/ --frames 40 --arc 0.4 --zoom 0.97   # Flimmern, LOD-Sprünge
+target/release/rr path  $E --path fluss --mp4 fluss.mp4 [--out bildfolge/] [--resolved orbits.json]
+target/release/rr flicker $E --path fluss --from 2 --to 2.3 --reference 32   # Flimmern je Klasse
+target/release/rr sweep $E --out folge/ --frames 40 --arc 0.4 --zoom 0.97   # LOD-Sprünge
 target/release/rr compare $E/godot.png bild.png --out vergleich/ --name nah --markers $E
 target/release/rr side  links.png rechts.png --out neben.jpg [--width 1600]
 target/release/rr synth ordner/ [--n 256]
 RR_EXPORT_ROOT=…/exports scripts/shots.sh ausgabe/ [rr-Argumente…]   # Abgabe-Bilder nah, tal, diorama
+scripts/bench-quiet.sh $E [rr-Argumente…]         # rr bench, wartet auf ein Fenster ohne fremde GPU-Last
+scripts/motion.sh $E ausgabe/ [rr-Argumente…]     # Clips mit/ohne TAAU, Flimmer-Zahlen, Standbilder
 ```
 
 - **shot** rendert offscreen die Export-Kamera in Manifest-Viewportgröße (oder
-  `--size`, vertikales fov bleibt) und schreibt ein sRGB-PNG. `--accumulate N`
-  mittelt N gejitterte Bilder im linearen HDR vor dem Tonemapping (Referenzbild
-  ohne Aliasing, zugleich Gegenprobe für TAA). `--timings` misst danach die
-  GPU-Zeit je Pass. `--orbit x,z,abstand,yaw,pitch` setzt eine eigene Kamera (auch
-  `path`, `bench`, `sweep`).
+  `--size`, vertikales fov bleibt) und schreibt ein sRGB-PNG. Vorgabe ist das
+  Bild der Abnahme: intern 0,67 je Achse, TAAU, 64 Bilder eingeschwungen.
+  Nativ und ungefiltert: `--set taa=0 --set render_scale=1`. `--accumulate N`
+  mittelt N gejitterte Bilder nativ im linearen HDR vor dem Tonemapping
+  (Referenzbild ohne Aliasing, Gegenprobe fürs TAAU; ohne `render_scale` und
+  TAAU). `--timings` misst danach die Bildzeit des NORMALEN Bilds.
+  `--orbit x,z,abstand,yaw,pitch` oder `--eye … --look …` setzt eine eigene Kamera
+  (auch `bench`, `sweep`), `--time s` den Zeitpunkt der Wellen.
 - **view**: WASD fahren, Q/E runter/hoch, Shift schneller, Maustaste ziehen =
   umsehen, `R` Shader neu laden (bei Fehler bleibt der alte Stand, Meldung mit
   Datei:Zeile), `Tab` Schalter wählen, Leertaste schalten, `C` zurück zur
   Export-Kamera, `P` Kamera drucken, Esc beendet. Titelzeile: Bildzeit (CPU).
-- **bench** rendert offscreen fortlaufend (kein Fenster, kein VSync), meldet
-  Mittel, p95 und Minimum der GPU-Zeit je Pass und gesamt sowie die CPU-Bildzeit, dazu die
-  interne Auflösung; Feld-Stufen stehen einmalig dabei. Läuft ein Godot, steht
-  „UNTER FREMDLAST" in der Kopfzeile, die Zahlen taugen dann nicht zur Bewertung.
-  Vorgabe ist die volle Viewportgröße (Godot rendert `balanced` mit Faktor 0,67,
-  s. `camera.render_scale`); für den Godot-Vergleich `--size` passend setzen.
-- **path**: Kreis um den Blickpunkt der Export-Kamera, Bildfolge `NNNN.png`
-  (vorbereitet, keine Kamerafahrten-Datei).
+- **bench** rendert fortlaufend bei eingefrorener Szene, Bilder überlappen wie im
+  Betrieb (höchstens zwei unterwegs). `Bildzeit (Takt)` ist die Wanduhr von Bild
+  zu Bild ohne Zeitstempel und damit die Zahl der Abnahme (Mittel, Median, p95,
+  p99); darunter in einem zweiten Abschnitt die GPU-Zeit je Pass, `Rest` =
+  Kopien und Lücken, Feld-Stufen einmalig. `--window 1` misst im maximierten
+  Fenster mit Präsentation (`--vsync 1` mit VSync), `--path name` über eine
+  Kamerafahrt, `--json datei` schreibt alles samt Auflösungen, Schaltern und
+  VSync-Zustand. Im Fenster gibt macOS auch ohne VSync höchstens die
+  Schirmrate ab (120 Hz ≙ 8,33 ms): darunter sagt nur `gesamt` etwas über die
+  Kosten. Läuft ein Godot oder ein zweites `rr`, steht „UNTER FREMDLAST" dabei.
+- **path** fährt eine Kamerafahrt ab (s. Kamerafahrten), als Bildfolge
+  `NNNN.png` (`--out`) und/oder H.264 (`--mp4`, braucht ffmpeg). `--from/--to`
+  Ausschnitt in Sekunden, `--fps`, `--accumulate N` für die Referenzfahrt.
+- **flicker** beziffert zeitliche Instabilität (s. Flimmern messen).
 - **sweep**: langsame Fahrt um den Blickpunkt (`--ramp schalter=a:b` fährt einen
   Schalter), meldet je Bild den Unterschied zum vorigen.
 - **compare**: `nebeneinander-<name>.jpg`, `ueberblendung-<name>.jpg` (50 %)
@@ -65,10 +77,10 @@ RR_EXPORT_ROOT=…/exports scripts/shots.sh ausgabe/ [rr-Argumente…]   # Abgab
   Merkmalsbilder mit.
 
 Schalter (`--set name=wert`, im Viewer per Taste; Liste druckt jeder Lauf):
-`jitter channel_res river_min_q channel_carve height_res surface_godot surface_synth surface_talus terrain terrain_px terrain_morph
+`jitter render_scale channel_res river_min_q channel_carve height_res surface_godot surface_synth surface_talus terrain terrain_px terrain_morph
 surface_rock surface_shell surface_material surface_micro surface_debug water water_* vegetation veg_meadow
 veg_size veg_symbol veg_thin veg_lod veg_fade veg_wind veg_ao veg_debug sun sky_light debug_view
-sun_disk exposure tonemap`, Licht und Luft s. u. `debug_view`: 1 Albedo,
+sun_disk stress taa taa_frames taa_clip dof dof_tilt bloom sharpen exposure tonemap`, Licht und Luft s. u. `debug_view`: 1 Albedo,
 2 Normale, 3 Tiefe, 4 Klasse, 5 Rauheit, 6 Bewegung (|Pixel| / 16), 7 Sonnen-
 Sichtbarkeit, 8 Himmelslicht, 9 Abpraller, 10 Offenheit. `height_res` und `sun_res`
 gelten ab Start bzw. `R`. Eigene Kamera für shot, bench und path: `--eye x,y,z
@@ -132,6 +144,7 @@ crates/renderer   wgpu-Bibliothek
   src/switches.rs   Feature-Schalter (Name → f32), WGSL-Konstanten SW_<NAME>
   src/timer.rs      GPU-Zeit je Pass (Timestamp-Queries)
 crates/viewer     Binärdatei rr
+paths/            Kamerafahrten (JSON)
 shaders/common    frame (Gruppe 0), surface (Gruppe 1), gbuffer_read (Gruppe 2), gbuffer_write, light_fields (Gruppe 4), light, sky, air
 shaders/fields, shaders/passes/<name>   WGSL je Feld-Erzeuger bzw. Pass
 ```
@@ -147,12 +160,14 @@ shaders/fields, shaders/passes/<name>   WGSL je Feld-Erzeuger bzw. Pass
    | `light` | `record(&mut CommandEncoder, &FrameCtx)` | G-Buffer (`read_opaque`) | HDR |
    | `forward` | `draw(…)`, gemeinsamer Pass | Kopien `scene_color`/`scene_depth` | HDR, Tiefe |
    | `air` | `record(…)` | fertige Tiefe (`read_opaque`) | HDR (mischen) |
-   | `post` | `record(…)` | HDR, Tiefe (`read_post`) | eigene Ziele, Ausgabe |
+   | `post` vor `compose` | `record(…)` | HDR, Tiefe, intern (`read_hdr`) | eigene Ziele |
+   | `post` Tonemapping | `record(…)` | fertiges HDR in Ausgabegröße (`read_post`) | Ausgabe |
 
 2. **Modul anlegen**: `src/passes/<name>/mod.rs` (Felder: `src/fields/<name>.rs`) mit
    `SWITCHES` und `new(&PassInit)`, dann je eine Zeile bei `mod`, `SWITCHES`, Struct,
-   `new`, `record` in der `mod.rs`. `new` läuft bei Start, `R` und Größenänderung;
-   bildgroße Texturen nehmen `init.targets.size`.
+   `new`, `record` in der `mod.rs`. `new` läuft bei Start und `R`. Wer bildgroße
+   Texturen hält (`init.targets.size`, intern), bekommt zusätzlich eine Zeile in
+   `Passes::resize`: bei neuer Fenstergröße oder `render_scale` läuft nur das.
 3. **Gruppen**: 0 Frame, 1 Geländefläche, 2 Bild, 3 gehört dem Modul, 4 Licht (nach `geometry`). Layout über
    `layouts.world(device, own)` (fields, geometry) bzw. `layouts.image(…)` (Rest),
    Pipelines über `GeometryPipeline::build`/`build_forward`, `fullscreen_pipeline`, `compute_pipeline`.
@@ -169,6 +184,8 @@ shaders/fields, shaders/passes/<name>   WGSL je Feld-Erzeuger bzw. Pass
    `color_at`. Neue Klasse: Zeile in `CLASSES` (`targets.rs`). Licht und Luft: § Licht und Luft.
 7. **Schalter**: WGSL `sw(SW_NAME)`/`sw_on(…)`, Rust `ctx.switches.get("name")`. Jede
    Schalteränderung setzt `ctx.fields_dirty`; Erzeuger fragen besser `fields::Dirty` (nur eigene Schalter). Zeitliche Filter bei `ctx.accumulate` aus.
+   Selbst gewählte Mip-Stufen: `+ lod_bias()` (≤ 0, das TAAU sammelt mehr Detail, als ein
+   internes Pixel zeigt; `surface_lod` hat ihn schon).
 8. **Zeit**: `ctx.timestamps("stufe/modul")` bzw. `ctx.compute(encoder, "stufe/modul")`; Module
    in `geometry`/`forward` misst man per Schalter an/aus. Abgabe: `scripts/shots.sh`.
 
@@ -281,6 +298,43 @@ gemeinsamen Helfern des Lichts. Kies und Nässe malt das Gelände (`terrain/shor
 | `water_min_px` | Mindestbreite eines Laufs in der Totale |
 | `water_debug` | 1 W − Bett, 2 Strömung, 3 Normale |
 
+## Bild über die Zeit
+
+**Kette** (`post`): HDR intern → `taa` (Verlauf in AUSGABEGRÖSSE) → `dof` und `bloom`
+rechnen ihre Ebenen in halber Ausgabegröße → `compose` schärft, legt die Ebenen
+darüber und schreibt `Targets::post` → `tonemap`. Optik nach der Hochskalierung,
+weil Tiefenschärfe und Bloom sonst das Flimmern des Einzelbilds breit streuten;
+halbe Größe genügt, beide sind weich. Es bleibt bei EINEM Pass in voller Größe
+vor dem Tonemapping.
+
+**Vertrag fürs TAAU** (Regeln: `shaders/passes/taa/taa.wgsl`):
+
+- Der Verlauf ruhender opaker Flächen wird NICHT auf die Nachbarfarben geklemmt
+  (das löscht dünne Stämme und Blätter), solange Tiefe und Parallaxe ihn belegen.
+  Wer eine Fläche bewegt, setzt also `world_prev` (Wind, Morph), und wer nur ihre
+  FARBE bewegt (Kaustik, wandernder Wolkenschatten), meldet das über `HDR.a`.
+- `HDR.a` = zeitliche Verlässlichkeit: 1 ruhig (Vorgabe, so schreiben es heute
+  alle), 0 reaktiv, dazwischen stufenlos. Reaktiv heißt: Farbe eng klemmen, nur ein
+  Drittel des Gedächtnisses. Für Glitzern, Schaum, Gischt, ziehende Wolken, Nebel.
+- Forward-Flächen (vor der opaken Tiefe) bekommen ihre Bewegung aus Tiefe und
+  Kamera und gelten höchstens als halb verlässlich.
+
+**Kamerafahrten** (`paths/*.json`, Format im Kopf von `crates/viewer/src/path.rs`):
+Stützpunkte in Godots Orbit-Größen, relativ zu den Kameras der Geschwister-Exporte
+(`<welt>-nah`, `-tal`, `-diorama`) und zum Hauptlauf der Nahsicht, gültig für
+jede Welt. `fluss` ist die Abnahmefahrt, `umkreisung` ein Kreis um die Übersicht.
+Steht Gelände im Weg, hebt sich der Blick weich darüber. `--resolved` schreibt je
+Bild Ziel, Abstand, Gier und Nick absolut, die Vorlage für dieselbe Fahrt in Godot.
+
+**Flimmern messen** (`rr flicker`, Verfahren im Kopf von `flicker.rs`): zieht das
+Vorbild über die Bewegungsvektoren aufs jetzige Bild und zählt den Luminanz-Rest je
+Klasse, ohne frisch Aufgedecktes. Mit `--reference N` stehen daneben `flimmern`
+(was sich stärker ändert als die Referenz an derselben Stelle; Unschärfe zählt
+nicht) und `fehler` (RMSE zur Referenz; Unschärfe und Schmieren zählen).
+`--frames ordner` prüft eine fremde Bildfolge derselben Fahrt, etwa aus Godot.
+`--set stress=1` schaltet den Härtetest dazu (dünne Kronen, Rauschen im Boden),
+`stress=2` mit Wind.
+
 ## Kameratreue (gemessen 2026-12-21)
 
 Godot: rechtshändig, +Y oben, Blick entlang −Z, vertikales fov. `Camera` nimmt
@@ -309,17 +363,15 @@ Verfeinerung Grate hebt, verdeckt sie im Skelett sichtbare Flussstücke.
 
 wgpu 31.0.1 (mit naga 31.0.1 für die Shader-Prüfung), winit 0.30.13, glam 0.34.4,
 bytemuck 1.25.2, image 0.25.10, serde 1.0.230, serde_json 1.0.157,
-pollster 1.0.3, anyhow 1.0.105. Toolchain: Rust 1.100, Edition 2024.
+pollster 1.0.3, anyhow 1.0.105. MP4 schreibt ein installiertes ffmpeg. Toolchain: Rust 1.100, Edition 2024.
 
 ## Offene Punkte
 
 - Himmel ohne Wolken.
 - Wasser: Altarme fehlen, Bäche zeigen am Bett noch das Raster, der Sehstrahl muss
-  fallen (Kamera nie unter der Wasserfläche). `surface_out` liest noch niemand;
-  `gb_motion` zeigt im Wasser die Bewegung des Grunds.
+  fallen (Kamera nie unter der Wasserfläche).
 - Die Fels-Verschiebung (bis 0,42 Welteinheiten) entsteht erst im Vertex-Shader:
   Schattenhöhen, Abpraller und Pflanzenfüße kennen nur das Feld `height`. Bänke werfen
   nur Kontaktschatten, Pflanzen am Wandfuß verschwinden stellenweise im Fels.
 - Vegetation: kein Verdeckungs-Culling, `crown` wird auch bei stehender Kamera neu
   gerechnet; `veg_ao` steckt in der Albedo und dämpft damit auch die Sonne.
-- `rr path` ist nur ein Kreis um den Blickpunkt.

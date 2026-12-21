@@ -371,7 +371,11 @@ mod window {
                     let maximized = if s.window.is_maximized() { "maximiert" } else { "NICHT maximiert" };
                     let missed =
                         if s.missed > 0 { format!(", {} Bilder ohne Fläche", s.missed) } else { String::new() };
-                    let mode = format!("Fenster {maximized}, {}{missed}", s.screen.describe());
+                    // macOS gibt einem Fenster auch ohne VSync nur so viele Bilder ab, wie der
+                    // Schirm zeigt: der Takt hat dann diese Untergrenze, die GPU-Zeit nicht.
+                    let hertz = s.window.current_monitor().and_then(|m| m.refresh_rate_millihertz());
+                    let screen = hertz.map_or(String::new(), |h| format!(", Schirm {} Hz", h / 1000));
+                    let mode = format!("Fenster {maximized}, {}{screen}{missed}", s.screen.describe());
                     self.result = s.meter.report(&s.gpu, &s.renderer, &mode, self.args.opt("json"));
                     el.exit();
                 }
