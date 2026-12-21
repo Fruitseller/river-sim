@@ -1,11 +1,11 @@
 // Bett, Wasser und Pyramide des Säulenatlas.
-#import "common.wgsl"
-#import "terrain_base.wgsl"
+#import "common.wgslt"
+#import "terrain_base.wgslt"
 
 @bind var still: texture_2d<f32>;      // 720², Spiegel oder −100
 @bind var river_h: texture_2d<f32>;    // half²
 @bind var river_a: texture_2d<f32>;
-@bind var state: texture_2d<f32>;      // verstärktes Relief (erode.wgsl)
+@bind var state: texture_2d<f32>;      // verstärktes Relief (erode.wgslt)
 
 @bind var bed: texture_2d<f32>;
 @bind var water: texture_2d<f32>;

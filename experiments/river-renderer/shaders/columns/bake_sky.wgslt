@@ -1,6 +1,6 @@
 // Einfachstreuung durch Rayleigh, Mie und Ozon plus isotroper Mehrfachanteil
 // (Aufbau nach Hillaire 2020, hier direkt integriert statt über LUT-Kette).
-#import "sky.wgsl"
+#import "sky.wgslt"
 
 @bind var src: texture_2d<f32>;
 @bind var out_skymap: texture_storage_2d<rgba16float, write>;

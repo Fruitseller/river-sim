@@ -1,7 +1,10 @@
 # Säulenwelt: Beweis des radikalen Gegenentwurfs (Issue #344)
 
 Bauplan: `research/design-radical.md`. Crate `crates/columns` (Binärdatei `rc`),
-Shader `shaders/columns/`. Teilt mit der Hauptlinie nur `crates/scene`.
+Shader `shaders/columns/*.wgslt`. Teilt mit der Hauptlinie nur `crates/scene`.
+Die Endung ist Absicht: die Dateien sind WGSL-Vorlagen (`@bind` nummeriert
+Bindungen, `$name` liest Stellwerte, s. `shader.rs`), kein reines WGSL, das der
+Shader-Test der Hauptlinie prüfen könnte.
 Stand 2026-12-21, M4 Max (40 GPU-Kerne), Welten `1337-nah/-tal/-diorama`.
 
 ## Urteil
@@ -43,11 +46,11 @@ Kein Dreieck, nur Compute. Einmal je Sim-Stand (`Renderer::bake`):
 
 1. `world.rs` (CPU): Felder umrechnen, Korridor- und Band-Netze als Bett und
    Spiegel rastern, Altarme und Zubringer aus dem Raster-Wasserfeld eintiefen.
-2. `erode.wgsl`: Relief-Verstärkung 1440² → 2880² → 5760² mit implizitem
+2. `erode.wgslt`: Relief-Verstärkung 1440² → 2880² → 5760² mit implizitem
    Stream-Power-Einschnitt, danach großräumig auf die Sim-Höhe zurückgezogen.
-3. `bake_bed.wgsl`: Bett 5760², Spiegel 2880², Felsschale, Max-Pyramide.
-4. `bake_canopy.wgsl`: Baum-Slots, Sonnen- und Himmelsdurchlass des Kronenraums.
-5. `bake_clouds.wgsl`, `bake_light.wgsl`: Wolken, Schattenhöhe 2880² mit
+3. `bake_bed.wgslt`: Bett 5760², Spiegel 2880², Felsschale, Max-Pyramide.
+4. `bake_canopy.wgslt`: Baum-Slots, Sonnen- und Himmelsdurchlass des Kronenraums.
+5. `bake_clouds.wgslt`, `bake_light.wgslt`: Wolken, Schattenhöhe 2880² mit
    Verdecker-Abstand, Strahlungsatlas 1440² (SH-L1, 2 Durchgänge × 144
    Richtungen, je Dispatch EINE Richtung für alle Texel) und Sondengitter
    192×48×192 für Luft, Laub und Steilwände.
@@ -182,15 +185,15 @@ gesehen habe ich Einzelbilder der Fahrt, kein laufendes Video.
 
 ## Was die Hauptlinie übernehmen sollte
 
-1. **Den Pfadverfolger als Messlatte** (`reference.wgsl`). Er hat hier Fehler
+1. **Den Pfadverfolger als Messlatte** (`reference.wgslt`). Er hat hier Fehler
    gezeigt, die im Bild nicht auffielen: Schatten unter Vorsprüngen, zu dunkle
    Meeresspiegelung, zu helles Laub.
-2. **Den Weltatlas** (`bake_light.wgsl`): Schattenhöhe mit Verdecker-Abstand,
+2. **Den Weltatlas** (`bake_light.wgslt`): Schattenhöhe mit Verdecker-Abstand,
    SH-L1-Bestrahlung und Luftsonden. Bodenfehler unter 3 %, je Pixel nur
    Texturzugriffe, unabhängig davon, wer die Primärsicht liefert.
-3. **Die verfolgte Wasserspiegelung und -brechung** im Höhenfeld (`trace.wgsl`),
+3. **Die verfolgte Wasserspiegelung und -brechung** im Höhenfeld (`trace.wgslt`),
    passt in einen Fragment-Shader.
-4. **Die Felsschale** (`shell.wgsl`): als Fragment-Marsch in einer Hülle über
+4. **Die Felsschale** (`shell.wgslt`): als Fragment-Marsch in einer Hülle über
    steilem Fels auch hinter einem Raster-Gelände denkbar (nicht erprobt).
 
 Nicht übernehmen: den Kronenraum als Volumen in seiner jetzigen Form. Mit

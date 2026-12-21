@@ -1,5 +1,5 @@
 // Sim-Höhe auf beliebiger Auflösung lesen (nur Bakes).
-#import "common.wgsl"
+#import "common.wgslt"
 
 @bind var base: texture_2d<f32>;       // 720², Welt-Y
 @bind var surface: texture_2d<f32>;    // Bewuchs, freier Fels, Schnee, Härte

@@ -1,6 +1,6 @@
 // Debug-Ansichten: 1 Iterationen, 2 Normale, 3 Schicht, 4 Höhe/Makrofarbe,
 // 5 Überhänge (rot: über dem Punkt steht Luft und darüber wieder Fels).
-#import "trace.wgsl"
+#import "trace.wgslt"
 
 @bind var ghit: texture_2d<f32>;
 @bind var color: texture_2d<f32>;

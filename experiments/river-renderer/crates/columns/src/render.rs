@@ -13,20 +13,20 @@ use crate::shader::ShaderLib;
 use crate::world::World;
 
 pub const SHADERS: &[&str] = &[
-    "bake_noise.wgsl",
-    "bake_sky.wgsl",
-    "erode.wgsl",
-    "bake_bed.wgsl",
-    "bake_albedo.wgsl",
-    "bake_canopy.wgsl",
-    "bake_clouds.wgsl",
-    "bake_light.wgsl",
-    "primary.wgsl",
-    "shade.wgsl",
-    "reference.wgsl",
-    "post.wgsl",
-    "debug.wgsl",
-    "check.wgsl",
+    "bake_noise.wgslt",
+    "bake_sky.wgslt",
+    "erode.wgslt",
+    "bake_bed.wgslt",
+    "bake_albedo.wgslt",
+    "bake_canopy.wgslt",
+    "bake_clouds.wgslt",
+    "bake_light.wgslt",
+    "primary.wgslt",
+    "shade.wgslt",
+    "reference.wgslt",
+    "post.wgslt",
+    "debug.wgslt",
+    "check.wgslt",
 ];
 
 /// Strahlungsatlas und Sondengitter.

@@ -1,6 +1,6 @@
 // Der eine Tracer: hierarchisch durch die Max-Pyramide der Säulen.
-#import "common.wgsl"
-#import "shell.wgsl"
+#import "common.wgslt"
+#import "shell.wgslt"
 
 @bind var water: texture_2d<f32>;    // 2880²
 @bind var pyr: texture_2d<f32>;      // r Bett, g Bett ∪ Wasser, b dazu Felsschale; 2880² + Mips

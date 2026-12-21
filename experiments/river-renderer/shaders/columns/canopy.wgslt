@@ -2,7 +2,7 @@
 //
 // Zelle c des DUALEN Gitters liegt zwischen vier Slot-Mitten; nur diese vier
 // Bäume können in sie hineinragen (Versatz + halbe Krone < 1 Slot).
-#import "common.wgsl"
+#import "common.wgslt"
 
 @bind var slots: texture_2d<f32>;     // xz-Versatz+Variante+Ton gepackt, Fuß-Y, Höhe, Breite
 @bind var canpyr: texture_2d<f32>;    // höchste Krone je Zelle, Max-Mips; −100 = leer

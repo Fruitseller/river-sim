@@ -1,6 +1,6 @@
 // Oberfläche aus Feldern: Gestein nach Schichtung, Bewuchs nach Hang und
 // Feuchte, Kies und Sand nach dem Fluss. Alles gefiltert auf den Fußabdruck.
-#import "trace.wgsl"
+#import "trace.wgslt"
 
 @bind var surface: texture_2d<f32>;   // Bewuchs, freier Fels, Schnee, Härte
 @bind var cover: texture_2d<f32>;     // Schutt, Eis, Nähe zu stehendem Wasser, Talwiese

@@ -1,5 +1,5 @@
 // Primärsicht: ein Strahl je Pixel.
-#import "trace.wgsl"
+#import "trace.wgslt"
 
 @bind var out_ghit: texture_storage_2d<rgba32float, write>;
 

@@ -4,8 +4,8 @@
 // (Einschnitt ∝ √Einzugsgebiet · Gefälle, implizit gelöst) kurz auf 2-, 4- und
 // 8-facher Auflösung weiter. Danach zieht `erode_bind` die großräumige Höhe auf
 // den Sim-Stand zurück: Form der Sim, Rinnen und Grate aus der Verstärkung.
-#import "common.wgsl"
-#import "terrain_base.wgsl"
+#import "common.wgslt"
+#import "terrain_base.wgslt"
 
 @bind var state: texture_2d<f32>;      // Höhe, Einzugsgebiet, Σ Abflussgewichte
 @bind var low: texture_2d<f32>;

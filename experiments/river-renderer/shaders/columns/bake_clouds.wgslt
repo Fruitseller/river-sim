@@ -1,5 +1,5 @@
-#import "clouds.wgsl"
-#import "shell.wgsl"
+#import "clouds.wgslt"
+#import "shell.wgslt"
 
 @bind var noise2: texture_2d<f32>;
 @bind var clouddens: texture_3d<f32>;

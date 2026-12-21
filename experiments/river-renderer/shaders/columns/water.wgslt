@@ -1,7 +1,7 @@
 // Wasser als Intervall: Fresnel, verfolgte Spiegelung, verfolgte Brechung,
 // Auslöschung entlang des Wegs.
-#import "surface_light.wgsl"
-#import "canopy_shade.wgsl"
+#import "surface_light.wgslt"
+#import "canopy_shade.wgslt"
 
 @bind var wave0: texture_2d<f32>;
 @bind var wave1: texture_2d<f32>;

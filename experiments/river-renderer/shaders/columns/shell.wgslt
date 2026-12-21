@@ -4,8 +4,8 @@
 // Harte Lagen springen vor, weiche treten zurück. Weil die Verschiebung von
 // der HÖHE abhängt, entstehen echte Überhänge: eine Säule trifft den Fels
 // mehrfach. Das kann keine Höhenkarte und kein verschobenes Netz.
-#import "common.wgsl"
-#import "noise3.wgsl"
+#import "common.wgslt"
+#import "noise3.wgslt"
 
 @bind var bed: texture_2d<f32>;      // 5760², Mittelwert-Mips
 @bind var shell: texture_2d<f32>;    // half²: Verschiebungsweite A (Welt, 0 = kein Fels), Hang dh/dx, dh/dz, Schichtebene

@@ -1,7 +1,7 @@
 // Licht in Weltkoordinaten: Sonnenschatten und Strahlungsatlas.
-#import "trace.wgsl"
-#import "light.wgsl"
-#import "sky.wgsl"
+#import "trace.wgslt"
+#import "light.wgslt"
+#import "sky.wgslt"
 
 @bind var cangnd: texture_2d<f32>;
 @bind var cansky: texture_2d<f32>;

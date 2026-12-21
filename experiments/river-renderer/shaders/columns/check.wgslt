@@ -1,6 +1,6 @@
 // Gegenprobe zum hierarchischen Tracer: stur in kleinen Schritten durch dieselbe
 // Fläche. Nur für `rc check` in kleiner Auflösung.
-#import "trace.wgsl"
+#import "trace.wgslt"
 
 @bind var out_ghit: texture_storage_2d<rgba32float, write>;
 

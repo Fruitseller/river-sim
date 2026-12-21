@@ -1,7 +1,7 @@
 // Dunst mit Schatten: jeder Schritt liest die Lichtsäule, Lichtschächte
 // entstehen ohne eigenes Verfahren.
-#import "light.wgsl"
-#import "sky.wgsl"
+#import "light.wgslt"
+#import "sky.wgslt"
 
 const AIR_STEPS: i32 = 14;
 

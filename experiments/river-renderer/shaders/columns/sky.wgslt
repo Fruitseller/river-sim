@@ -1,6 +1,6 @@
 // Himmel: einmal gerechnet (Sonne steht fest), dann nur noch gelesen.
 // Karte: u = Azimut, v = Höhe mit gedehntem Horizont.
-#import "common.wgsl"
+#import "common.wgslt"
 
 @bind var skymap: texture_2d<f32>;
 

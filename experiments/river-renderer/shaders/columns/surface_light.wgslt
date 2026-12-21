@@ -1,8 +1,8 @@
 // Beleuchtetes Bett, über und unter Wasser.
-#import "material.wgsl"
-#import "light.wgsl"
-#import "sky.wgsl"
-#import "canopy.wgsl"
+#import "material.wgslt"
+#import "light.wgslt"
+#import "sky.wgslt"
+#import "canopy.wgslt"
 
 fn d_ggx(nh: f32, a2: f32) -> f32 { return a2 / (PI * sq(nh * nh * (a2 - 1.0) + 1.0)); }
 

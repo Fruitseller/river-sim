@@ -1,10 +1,10 @@
 // Referenz: Pfadverfolgung je Pixel durch dieselben Säulen, Materialien und
 // Bäume. Nichts kommt aus dem Lichtatlas; damit misst die Differenz genau
 // dessen Näherungen. Luftperspektive wie im Echtzeitbild (nicht Gegenstand).
-#import "surface_light.wgsl"
-#import "canopy_shade.wgsl"
-#import "water.wgsl"
-#import "air.wgsl"
+#import "surface_light.wgslt"
+#import "canopy_shade.wgslt"
+#import "water.wgslt"
+#import "air.wgslt"
 
 @bind var out_hdr: texture_storage_2d<rgba16float, write>;
 @bind var out_ghit: texture_storage_2d<rgba32float, write>;

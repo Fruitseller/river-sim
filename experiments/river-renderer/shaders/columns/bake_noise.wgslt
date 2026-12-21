@@ -1,5 +1,5 @@
 // Kachelnde Rauschtexturen mit Mips: gefiltert statt je Pixel gerechnet.
-#import "common.wgsl"
+#import "common.wgslt"
 
 @bind var out_noise2: texture_storage_2d<rgba8unorm, write>;
 @bind var out_noise3: texture_storage_3d<rgba8unorm, write>;

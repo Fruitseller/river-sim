@@ -1,5 +1,5 @@
 // Akkumulation bei stehender Kamera und Ausgabe.
-#import "common.wgsl"
+#import "common.wgslt"
 
 @bind var hdr: texture_2d<f32>;
 @bind var acc: texture_2d<f32>;

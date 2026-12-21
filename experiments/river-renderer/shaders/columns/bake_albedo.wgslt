@@ -1,4 +1,4 @@
-#import "material.wgsl"
+#import "material.wgslt"
 @bind var out_albedo: texture_storage_2d<rgba16float, write>;
 
 // Mittlere Albedo je Atlas-Texel: für Mehrfachlicht und Spiegelbilder.

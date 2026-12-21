@@ -1,7 +1,7 @@
 // Wolken als weiteres Intervall: Dichte und Sonnenlicht liegen als Gitter in
 // der Welt, der Sehstrahl liest sie nur und raut den Rand auf.
-#import "common.wgsl"
-#import "noise3.wgsl"
+#import "common.wgslt"
+#import "noise3.wgslt"
 
 @bind var cloudvol: texture_3d<f32>;   // r Dichte, g Sonnendurchlass, b Höhe im Turm
 @bind var cloudsh: texture_2d<f32>;    // Durchlass am Boden, entlang der Sonne auf y = CL_REF

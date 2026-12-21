@@ -1,6 +1,6 @@
 // Licht aus dem Weltatlas lesen: Lichtsäulen (Sonne) und Strahlungsatlas.
-#import "common.wgsl"
-#import "clouds.wgsl"
+#import "common.wgslt"
+#import "clouds.wgslt"
 
 @bind var sunmap: texture_2d<f32>;    // r Schattenhöhe (Welt-Y), g Abstand zum Verdecker
 @bind var irr_r: texture_2d<f32>;     // SH-L1 der einfallenden Strahlung am Bett

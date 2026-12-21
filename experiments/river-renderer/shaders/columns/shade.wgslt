@@ -1,12 +1,12 @@
 // Bild: Material × Atlas-Licht, Wasser mit verfolgter Brechung und Spiegelung,
 // Luft mit Schatten der Lichtsäulen.
-#import "material.wgsl"
-#import "light.wgsl"
-#import "sky.wgsl"
-#import "surface_light.wgsl"
-#import "water.wgsl"
-#import "air.wgsl"
-#import "canopy_shade.wgsl"
+#import "material.wgslt"
+#import "light.wgslt"
+#import "sky.wgslt"
+#import "surface_light.wgslt"
+#import "water.wgslt"
+#import "air.wgslt"
+#import "canopy_shade.wgslt"
 
 @bind var ghit: texture_2d<f32>;
 @bind var leaves: texture_2d<f32>;

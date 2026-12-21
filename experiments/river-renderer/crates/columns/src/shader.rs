@@ -1,7 +1,7 @@
-//! WGSL von der Platte mit drei Zusätzen, damit Bindungen nicht von Hand
+//! WGSL-Vorlagen (`.wgslt`) von der Platte: drei Zusätze, damit Bindungen nicht von Hand
 //! nummeriert werden:
 //!
-//! - `#import "datei.wgsl"`: höchstens einmal je Modul, Pfad ab Shader-Wurzel.
+//! - `#import "datei.wgslt"`: höchstens einmal je Modul, Pfad ab Shader-Wurzel.
 //! - `@bind var…`: bekommt die nächste freie Bindungsnummer in Gruppe 0; die
 //!   Bindegruppe entsteht später aus dem NAMEN der Variablen (`gpu::Pass`).
 //! - `$name`: Stellwert aus `params::PARAMS`, wird zu `PAR[i][k]`.

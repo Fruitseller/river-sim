@@ -1,6 +1,6 @@
 // Baumslots, Kronen-Pyramide und Licht im Kronenraum.
-#import "material.wgsl"
-#import "canopy.wgsl"
+#import "material.wgslt"
+#import "canopy.wgslt"
 
 @bind var src: texture_2d<f32>;
 @bind var src3: texture_3d<f32>;

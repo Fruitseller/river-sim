@@ -1,8 +1,8 @@
 // Beleuchteter Kronenraum entlang eines Strahls.
-#import "canopy.wgsl"
-#import "trace.wgsl"
-#import "light.wgsl"
-#import "sky.wgsl"
+#import "canopy.wgslt"
+#import "trace.wgslt"
+#import "light.wgslt"
+#import "sky.wgslt"
 
 struct Leaves { c: vec3f, tr: f32, t: f32 };
 
