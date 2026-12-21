@@ -904,12 +904,17 @@ func _setup_scene() -> void:
 	add_child(terrain_tiles)
 	var y_range := _tile_height_range()
 	terrain_tiles.build(world_size, terrain_grid, terrain_mat, y_range.x, y_range.y)
-	# #341: dichteres Netz, damit die Verfeinerung (#238) als echte Form mit
-	# Silhouette ankommt statt nur als Normale. Ohne Verfeinerung bleibt es
-	# bei einem Vertex je Gitterpunkt (der Back-Pass hat keine feinere Fläche).
-	if amplifier != null and terrain_density() > 1:
-		for t in terrain_tiles.instances.size():
-			terrain_tiles.set_density(t, terrain_density())
+	# #341: dichteres Netz nahe der Kamera, damit die Verfeinerung (#238) als
+	# echte Form mit Silhouette ankommt statt nur als Normale; fern bleibt es
+	# bei einem Vertex je Gitterpunkt (TerrainTiles.update_lod). Ohne
+	# Verfeinerung immer Dichte 1 (der Back-Pass hat keine feinere Fläche).
+	# `RS_TERRAIN_DENSITY` legt die Dichte überall fest (A/B im selben Build).
+	if amplifier != null:
+		if OS.get_environment("RS_TERRAIN_DENSITY").is_valid_int():
+			for t in terrain_tiles.instances.size():
+				terrain_tiles.set_density(t, terrain_density())
+		else:
+			terrain_tiles.enable_lod(N * TerrainAmplifier.FACTOR)
 	# Material-Kalibrierung (#174 D); die Gewichte kommen mit jedem
 	# Overlay-Frame (`cover`, `surface`).
 	apply_calibration(sim, "material", [terrain_mat])
@@ -2434,6 +2439,11 @@ func _update_camera() -> void:
 	var offset := Vector3(sin(cam_yaw) * cp, sin(cam_pitch), cos(cam_yaw) * cp) * cam_dist
 	cam.position = cam_target + offset
 	cam.look_at(cam_target, Vector3.UP)
+	if terrain_tiles != null:
+		# Dichte je Kachel nach Abstand (#341); Brennweite in Pixeln der 3D-Szene.
+		var vp := get_viewport()
+		terrain_tiles.update_lod(cam.global_position, vp.get_visible_rect().size.y
+			* vp.scaling_3d_scale / (2.0 * tan(deg_to_rad(cam.fov) * 0.5)), _ground_y)
 	if atmosphere != null:
 		# Scharf bleibt der Pinselpunkt, sonst das Ziel in der Bildmitte.
 		var focus := brush_mi.position if brush_mi != null and brush_mi.visible else cam_target
@@ -2748,6 +2758,10 @@ static func relief_geometry_fade(year: float, age: float) -> float:
 	return smoothstep(0.0, age, year)
 
 ## Sichtbare Höhe unter einem Weltpunkt (nur x/z zählen).
+## Sim-Höhe in Welt-Y an einem Weltpunkt (ohne Verschiebung und Dach).
+func _ground_y(x: float, z: float) -> float:
+	return _sample_h((x + half) / step, (z + half) / step) * hscale
+
 func _surface_y_at(p: Vector3) -> float:
 	return _surface_y((p.x + half) / step, (p.z + half) / step)
 

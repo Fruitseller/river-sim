@@ -20,8 +20,9 @@ zusammengeführt (Commits `2dd5c240` … `e948a5d5`):
 
 - **Gelände:** gescannte Luftbild-Materialien für Wiese, Hang und moosigen
   Fels (Schichten 5–7 in `scan_albedo/scan_normal`), Gebüschflecken, grüne
-  Absätze an Steilhängen; Netz mit vier Vertices je Gitterabstand
-  (`RS_TERRAIN_DENSITY`), damit die Verfeinerung als Silhouette ankommt;
+  Absätze an Steilhängen; Netz nahe der Kamera mit zwei bis vier Vertices je
+  Gitterabstand (Dichte je Kachel nach Abstand, s. Bildzeit unten), damit
+  die Verfeinerung als Silhouette ankommt;
   Felsplatten und Felsbänder in der Verfeinerung (`rock_detail`,
   `shaders/amplify/common.glsl`), durch Mittel und Schranke gebunden wie die
   Erosion. `RS_LANDSCAPE=0` zeigt das alte Material im selben Build.
@@ -42,10 +43,45 @@ Falle: `game/shaders/tree_place.glsl` ist eine importierte Ressource; nach
 Änderung oder Cherry-Pick erst `"$GODOT" --headless --path game --import`,
 sonst läuft still die alte Fassung (Bäume fehlen fast ganz).
 
-Offene Punkte:
+## Bildzeit Entwurf 1
+
+Zeitraffer, `scripts/timelapse-timing.sh .tools/look/S-game game`, je 5
+Läufe interleaved, M4 Max, 3456×2104 maximiert, `balanced` 0,67 MetalFX,
+Median über die Läufe:
+
+| Stand | Mittel | p95 | p99 |
+| --- | ---: | ---: | ---: |
+| S (`373da610`) | 10,7 ms | 12,1 ms | 17,2 ms |
+| E1, Netz überall Dichte 4 | 34,5 ms | 41,1 ms | – |
+| E1, Dichte nach Abstand, Abstand zur AABB | 23,1 ms | 26,3 ms | 30,0 ms |
+| E1, Dichte nach Abstand, Abstand zum Gelände | 15,5 ms | 17,4 ms | 22,8 ms |
+
+Budget #235: 33,3 ms p95. Das dichte Netz überall kostete vor allem
+Fragment-Arbeit: Dreiecke unter einem Pixel werden in 2×2-Blöcken
+schattiert, der teure Terrain-Shader läuft dann mehrfach je Pixel.
+`TerrainTiles.update_lod` wählt deshalb je Kachel die Dichte 1/2/4, sobald
+eine Dreieckskante mindestens 3 px lang ist (Hysterese 1,25, eine Kachel
+je Bild neu). Den Abstand misst es zum Geländepunkt der Kachel, nicht zur
+AABB, denn die reicht über die Höhe der ganzen Welt: Mit ihr galten Kacheln
+weit unter der Kamera als nah. Gegen Risse an Dichtegrenzen hängt an dichten
+Kacheln eine Schürze (Randreihe 0,6 Welteinheiten abgesenkt, `UV2.x`); jede
+Kachel liest die feine Fläche auf der Mip-Stufe ihrer Dichte
+(`instance uniform tile_lod`).
+
+Zerlegung in der Messbühne (`BudgetProbe`, Zustand `d1` = überall Dichte 1,
+gleiche Kamera, Leerlauf): Dichte nach Abstand 14,6 ms, `d1` 13,5 ms.
+Nah-Ansicht mit Dichte nach Abstand gegen feste Dichte 4: mittlere
+Pixelabweichung 1,4/255, nur ferne Grate etwas gröber.
+
+`RS_TERRAIN_DENSITY=1|2|4` legt die Dichte überall fest (A/B im selben Build).
+
+## Offene Punkte
+
 - Werte der Fluss- und Waldsäule stehen noch als Shader-Konstanten, nicht im
-  Kalibrier-Register; `pack_scan_materials.py` und `MANIFEST.md` kennen die
-  Schichten 5–7 noch nicht.
+  Kalibrier-Register.
 - Gischt an Stufen liest sich als weiße Watte.
-- Bildzeit, `simperf --hash`, Zeitraffer und die verdeckten Prüfwelten sind
+- Kamerasprung (F1–F3): die Dichte zieht eine Kachel je Bild nach, ein
+  Neubau bei Dichte 4 kostet ~9 ms (im Prüfpunkt „Im Spiel geprüft" auf
+  Ruckler ansehen).
+- `simperf --hash`, Zeitraffer im Spiel und die verdeckten Prüfwelten sind
   noch nicht geprüft.

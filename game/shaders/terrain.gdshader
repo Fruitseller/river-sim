@@ -363,11 +363,19 @@ vec4 relief_sample(vec2 uv, float lod) {
 
 // Höhenzuschlag in Welteinheiten, mit dem Alter eingeblendet (gleiche Formel
 // wie Main.gd `relief_geometry_fade`) …
+// Mip-Stufe je Kachel (#341, TerrainTiles.update_lod): eine dichte Kachel
+// liest die feine Fläche feiner. Negativ = die globale Stufe des Netzes.
+instance uniform float tile_lod = -1.0;
+// Tiefe der Schürze (Welteinheiten): über dem größten Höhenunterschied
+// zweier Mip-Stufen der Verschiebung an einer Kachelgrenze.
+const float TILE_SKIRT_DEPTH = 0.6;
+
 float relief_lift(vec2 uv) {
 	if (!relief_enabled) {
 		return 0.0;
 	}
-	return (relief_sample(uv, amplify_vertex_lod).r - 0.5) / max(relief_height_code, 1e-6)
+	float lod = tile_lod >= 0.0 ? tile_lod : amplify_vertex_lod;
+	return (relief_sample(uv, lod).r - 0.5) / max(relief_height_code, 1e-6)
 	     * smoothstep(0.0, relief_geometry_age, sim_year);
 }
 
@@ -670,6 +678,9 @@ void vertex() {
 	float lift = calib_window(water_geometry_lift_lo, water_geometry_lift_hi, pond) * lake_gate_at(uv);
 	// Seen hebt die Zeile selbst auf den Spiegel; dort keine Verschiebung.
 	VERTEX.y = mix(hraw, hfv, lift) * hscale + relief_lift(uv) * (1.0 - lift);
+	// Schürze am Rand dichter Kacheln (#341, TerrainTiles): hängt unter die
+	// Kante und verdeckt die Fuge zum gröberen Nachbarn.
+	VERTEX.y -= UV2.x * TILE_SKIRT_DEPTH;
 	// Kronendach: Waldkanten werfen Schatten. An Wasser ist die Maske null.
 	v_forest = 0.0;
 	if (canopy_enabled) {

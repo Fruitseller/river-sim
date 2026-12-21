@@ -16,7 +16,9 @@ extends "res://scripts/Main.gd"
 ##                    nodof, novalleyfog, nospray, nocorridor,
 ##                    nosunbake (Geländeschatten aus den Kaskaden statt
 ##                    aus der Schattenkarte, scripts/SunBake.gd), notreecast
-##                    (Bäume werfen keinen Schatten); noshadow schaltet
+##                    (Bäume werfen keinen Schatten), nomist (Hangnebel,
+##                    #341), d1 (alle Kacheln Dichte 1 statt Dichte nach
+##                    Abstand, #341); noshadow schaltet
 ##                    Kaskaden UND Schattenkarte ab,
 ##                    native (Skalierung 1),
 ##                    scale50/scale67 (bilinear), mfxs67/mfxt67/fsr167/fsr267
@@ -45,6 +47,7 @@ var probe_defaults := {}
 var probe_tiles := {} # Gitterabstände je Kachel -> TerrainTiles
 var probe_mesh_am: ArrayMesh
 var probe_mesh_rev: ArrayMesh
+var probe_lod_off := false
 
 func _ready() -> void:
 	super._ready()
@@ -87,6 +90,15 @@ func _process(delta: float) -> void:
 	last_activity_msec = Time.get_ticks_msec()
 	probe_elapsed += delta
 	super._process(delta)
+
+func _update_camera() -> void:
+	if probe_lod_off:
+		var keep: int = terrain_tiles.lod_fine_texels
+		terrain_tiles.lod_fine_texels = 0
+		super._update_camera()
+		terrain_tiles.lod_fine_texels = keep
+	else:
+		super._update_camera()
 
 func _probe_set(state: String) -> void:
 	probe_state = state
@@ -148,6 +160,22 @@ func _probe_set(state: String) -> void:
 				not state.contains("notrees") and not (i == 3 and state.contains("notreecast")))
 	if spray != null and spray.mmi != null:
 		spray.mmi.visible = not state.contains("nospray")
+	if atmosphere != null and atmosphere.mist != null:
+		atmosphere.mist.visible = Atmosphere.enabled(render_quality) and not state.contains("nomist")
+	if terrain_tiles != null and terrain_tiles.lod_fine_texels > 0:
+		# Dichte 1 überall (#341): Abstands-Dichte aus, Kacheln zurückbauen.
+		probe_lod_off = state.contains("d1")
+		if probe_lod_off:
+			for t in terrain_tiles.instances.size():
+				terrain_tiles.set_density(t, 1)
+		else:
+			# Alle Kacheln sofort auf ihre Dichte, nicht eine je Bild.
+			terrain_tiles.update_lod(cam.global_position, vp.get_visible_rect().size.y
+				* vp.scaling_3d_scale / (2.0 * tan(deg_to_rad(cam.fov) * 0.5)), _ground_y, 1000)
+			var hist := [0, 0, 0, 0, 0]
+			for t in terrain_tiles.instances.size():
+				hist[terrain_tiles.density(t)] += 1
+			print("PROBE_DENSITY %s d1/d2/d4 = %d/%d/%d" % [state, hist[1], hist[2], hist[4]])
 	if corridor != null:
 		# Über die Render-Lage statt `visible`: die ausblendende Fassung
 		# (prev_mi) schaltet ihr `visible` im Zeitraffer selbst.
