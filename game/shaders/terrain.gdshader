@@ -905,11 +905,13 @@ void fragment() {
 	// #341: Abstand zur Küstenlinie (negativ an Land) und seine Pixeländerung,
 	// im gleichförmigen Kontrollfluss.
 	float coast_d = coast_enabled ? coast_distance(v_xz) : 1.0e3;
-	float coast_fw = max(fwidth(coast_d), 1e-5);
 	vec3 material_pos = vec3(wp.x - world_size * 0.5, hval * hscale,
 	                         wp.y - world_size * 0.5);
 	material_pos.y += lift_px;
 	float px_wp = length(fwidth(wp));
+	// Pixelgröße des Küstenabstands: ein Abstandsfeld steigt mit Betrag 1,
+	// also folgt sie der Pixelgröße in der Ebene (kein drittes fwidth).
+	float coast_fw = max(0.75 * px_wp, 1e-5);
 	float px_mat = length(fwidth(material_pos));
 	// Ableitungen der Weltposition für die Scan-Abfragen (textureGrad hinter
 	// den Verzweigungen je Pixel, s. scan_material.gdshaderinc).

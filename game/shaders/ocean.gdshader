@@ -197,7 +197,6 @@ void fragment() {
 		ROUGHNESS = os.roughness;
 		METALLIC = 0.0;
 		SPECULAR = os.specular;
-		SUN_BAKE_FRAGMENT(vec3(p.x, NODE_POSITION_WORLD.y, p.y))
 	} else {
 	if (h > sea_level) {
 		discard;
@@ -267,6 +266,6 @@ void fragment() {
 	ROUGHNESS = water_roughness;
 	METALLIC = 0.0;
 	SPECULAR = water_specular;
-	SUN_BAKE_FRAGMENT(vec3(p.x, NODE_POSITION_WORLD.y, p.y))
 	}
+	SUN_BAKE_FRAGMENT(vec3(p.x, NODE_POSITION_WORLD.y, p.y))
 }

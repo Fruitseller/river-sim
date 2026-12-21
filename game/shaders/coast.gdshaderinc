@@ -13,18 +13,11 @@
 // ihn, damit der Spülsaum an Land mit jedem ankommenden Kamm aufläuft.
 const float COAST_SWELL_FREQ = 0.11;
 
-float coast_hash(vec2 p) {
-	p = fract(p * vec2(123.34, 345.45));
-	p += dot(p, p + 34.345);
-	return fract(p.x * p.y);
-}
+// Wertrauschen aus der gemeinsamen Quelle (#264).
+#include "res://shaders/value_noise.gdshaderinc"
 
 float coast_noise(vec2 p) {
-	vec2 i = floor(p);
-	vec2 f = fract(p);
-	vec2 u = f * f * (3.0 - 2.0 * f);
-	return mix(mix(coast_hash(i), coast_hash(i + vec2(1.0, 0.0)), u.x),
-	           mix(coast_hash(i + vec2(0.0, 1.0)), coast_hash(i + vec2(1.0)), u.x), u.y);
+	return noise2(p);
 }
 
 // Phase der Dünung an der Küstenlinie (in Kämmen): Zeit plus eine Störung
