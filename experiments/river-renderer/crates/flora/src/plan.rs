@@ -12,10 +12,18 @@ pub(crate) enum Outline {
     /// Randpunkte rechts und links, vom Ansatz zur Spitze. Als Fächer vom
     /// Ansatz gezeichnet: ein Dreieck je Punkt.
     Leaf(&'static [(f32, f32)], &'static [(f32, f32)]),
+    /// Laubblatt nahe am Auge: zwei Dreiecke mit Knick an der Mittelrippe,
+    /// jede Hälfte mit eigener Normale. Längs-Lage der breitesten Stelle
+    /// rechts und links.
+    Fold(f32, f32),
 }
 
 /// Drachenviereck: Zweigfächer, Büschel ferner Stufen.
 pub(crate) const KITE: Outline = Outline::Leaf(&[(0.45, 1.0)], &[(0.45, 1.0)]);
+
+/// Splitter: das einzige Dreieck eines Blattbüschels in LOD1 und LOD2. Schief,
+/// damit viele davon nicht nach Muster aussehen.
+pub(crate) const SHARD: Outline = Outline::Leaf(&[(0.38, 1.0)], &[]);
 
 /// Gezackter Büschelumriss: dunkle Füllung hinter den Blättern.
 pub(crate) const RAGGED: Outline =
@@ -37,7 +45,7 @@ impl Outline {
             sum
         };
         match self {
-            Outline::Needle => 0.5,
+            Outline::Needle | Outline::Fold(..) => 0.5,
             Outline::Leaf(right, left) => side(right) + side(left),
         }
     }

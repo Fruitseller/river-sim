@@ -22,6 +22,8 @@ fn cache_is_transparent_and_heals() {
     assert!(cold.trees == packed, "Cache ≠ library");
     let packed: Vec<_> = ground_library(1).iter().map(|x| x.map(pack)).collect();
     assert!(cold.ground == packed, "Cache ≠ ground_library");
+    let packed: Vec<_> = stand_library(1).iter().map(|x| x.map(pack)).collect();
+    assert!(cold.stands == packed, "Cache ≠ stand_library");
 
     let [file] = &files()[..] else { panic!("genau eine Datei erwartet: {:?}", files()) };
     let good = std::fs::read(file).unwrap();

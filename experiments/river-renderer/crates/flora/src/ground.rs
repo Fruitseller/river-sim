@@ -9,7 +9,7 @@ use crate::plan::{Bark, Blade, KITE, Outline, Plan, Shell, Tube, mix};
 use crate::rng::Rng;
 use crate::shade::ShadeGrid;
 use crate::species::srgb;
-use crate::{Mesh, Sphere, bounds, match_look, measure, on_all_cores};
+use crate::{Mesh, Sphere, bounds, calibrate, measure, on_all_cores};
 use glam::Vec3;
 use std::f32::consts::TAU;
 
@@ -124,7 +124,7 @@ pub fn generate_ground(kind: GroundKind, variant: usize, seed: u64) -> GroundPla
     let near = emit.lod(0, 1.0);
     let frame = bounds(&[&near]);
     let look = measure::look(&near, frame.center.into(), frame.radius);
-    let far = match_look(&emit, 1, &look, &frame);
+    let far = calibrate(|scale| emit.lod(1, scale), &look, &frame);
     let bounds = bounds(&[&near, &far]);
     GroundPlant { kind, variant, seed, lods: vec![near, far], bounds, albedo: look.albedo.into() }
 }

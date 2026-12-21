@@ -126,7 +126,7 @@ impl Emit<'_> {
                     color *= 1.0 - 0.85 * dark;
                 }
                 if near {
-                    color *= 1.0 + t.bark.streaks * (0.75 * groove + 0.75 * rng.sym(1.0));
+                    color *= (1.0 + t.bark.streaks * (0.75 * groove + 0.75 * rng.sym(1.0))).max(0.12);
                 }
                 // Der Fuß ist feucht und dunkel.
                 if t.bark.roots > 0.0 {
@@ -202,11 +202,15 @@ impl Emit<'_> {
         // Um die Mitte wachsen, damit die Eichung das Laub nicht verschiebt.
         let base = b.base - b.dir * (b.len * (scale - 1.0) * 0.5);
         let (len, width) = (b.len * scale, b.width * scale);
-        let mut corner = |u: f32, v: f32| {
+        // Ein nahes Blatt ist tiefer gefaltet und längs gewölbt.
+        let (fold, tilt, arch) =
+            if matches!(b.outline, Outline::Fold(..)) { (0.22, 0.70, 0.40) } else { (0.14, 0.45, 0.0) };
+        // `half`: Blatthälfte, deren Normale ein Punkt auf der Mittelrippe trägt.
+        let mut corner = |u: f32, v: f32, half: f32| {
             let p = base + b.dir * (len * u) + side * (width * 0.5 * v)
-                - b.up * (width * 0.14 * v.abs())
+                - b.up * (width * fold * v.abs())
                 - Vec3::Y * (len * b.droop * u * u);
-            let n = (face + side * (0.45 * v)).normalize_or(Vec3::Y);
+            let n = (face + side * (tilt * (v + 0.6 * half)) + b.dir * (arch * (u - 0.4))).normalize_or(Vec3::Y);
             let bend = if b.leaf > 0.0 { self.normal_bend } else { 0.0 };
             mesh.vertices.push(Vertex {
                 position: p.into(),
@@ -220,15 +224,26 @@ impl Emit<'_> {
         };
         match b.outline {
             Outline::Needle => {
-                corner(0.0, -1.0);
-                corner(0.0, 1.0);
-                corner(1.0, 0.0);
+                corner(0.0, -1.0, 0.0);
+                corner(0.0, 1.0, 0.0);
+                corner(1.0, 0.0, 0.0);
             }
             Outline::Leaf(right, left) => {
-                corner(0.0, 0.0);
-                right.iter().for_each(|&(u, v)| corner(u, v));
-                corner(1.0, 0.0);
-                left.iter().rev().for_each(|&(u, v)| corner(u, -v));
+                corner(0.0, 0.0, 0.0);
+                right.iter().for_each(|&(u, v)| corner(u, v, 0.0));
+                corner(1.0, 0.0, 0.0);
+                left.iter().rev().for_each(|&(u, v)| corner(u, -v, 0.0));
+            }
+            // Beide Hälften teilen nur den Ansatz: das Blatt bleibt EIN
+            // zusammenhängendes Element, die Rippe trotzdem eine Kante.
+            Outline::Fold(right, left) => {
+                corner(0.0, 0.0, 0.0);
+                corner(right, 1.0, 0.0);
+                corner(1.0, 0.0, 1.0);
+                corner(1.0, 0.0, -1.0);
+                corner(left, -1.0, 0.0);
+                mesh.indices.extend([0, 1, 2, 0, 3, 4].map(|k| first + k));
+                return;
             }
         }
         for k in first + 1..mesh.vertices.len() as u32 - 1 {

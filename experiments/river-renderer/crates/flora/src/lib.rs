@@ -17,6 +17,7 @@ mod rng;
 mod shade;
 mod snag;
 mod species;
+mod stand;
 mod store;
 
 pub use cache::{Library, library_cached};
@@ -24,7 +25,10 @@ pub use ground::{
     GROUND_LODS, GROUND_VARIANTS, GroundKind, GroundPlant, generate_ground, ground_index, ground_library,
 };
 pub use pack::{PackedMesh, PackedVertex, pack};
-pub use species::Species;
+pub use species::{Species, Swing, Wind};
+pub use stand::{
+    STAND_CLOSED, STAND_LODS, STAND_TILE, STAND_VARIANTS, Stand, StandKind, stand_index, stand_library, stands_from,
+};
 
 use bytemuck::{Pod, Zeroable};
 use emit::Emit;
@@ -124,6 +128,16 @@ pub struct Tree<M = Mesh> {
     pub albedo: [f32; 3],
 }
 
+impl<M> Tree<M> {
+    /// Windverhalten dieses Baums: wie [`Species::wind`], der Stamm eines
+    /// niedrigeren Baums schwingt im Verhältnis der Höhen schneller.
+    pub fn wind(&self) -> Wind {
+        let mut wind = self.species.wind();
+        wind.trunk.frequency *= (self.species.mature_height() / self.crown.top.max(1e-3)).clamp(1.0, 4.0);
+        wind
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Options {
     /// Anteil der Kronenkugel an der Laubnormale: 0 Blattfläche … 1 Kugel.
@@ -160,20 +174,20 @@ pub fn generate_with(species: Species, age: f32, seed: u64, options: &Options) -
     let target = measure::look(&near, frame.center.into(), frame.radius);
     let mut lods = vec![near];
     for lod in 1..LODS {
-        lods.push(match_look(&emit, lod, &target, &frame));
+        lods.push(calibrate(|scale| emit.lod(lod, scale), &target, &frame));
     }
 
     let all: Vec<&Mesh> = lods.iter().collect();
     Tree { species, age, seed, crown: crown(&lods, &plan), bounds: bounds(&all), albedo: target.albedo.into(), lods }
 }
 
-/// Eicht eine grobe Stufe auf LOD0: erst die Laubgröße, bis die
+/// Eicht eine grobe Stufe auf `target`: erst die Laubgröße, bis die
 /// Silhouettenfläche stimmt, dann Farbe und Helligkeit des Laubs.
-fn match_look(emit: &Emit, lod: usize, target: &measure::Look, frame: &Sphere) -> Mesh {
+fn calibrate(build: impl Fn(f32) -> Mesh, target: &measure::Look, frame: &Sphere) -> Mesh {
     let mut scale = 1.0f32;
     let mut best: Option<(f32, Mesh, measure::Look)> = None;
     for _ in 0..5 {
-        let mesh = emit.lod(lod, scale);
+        let mesh = build(scale);
         let look = measure::look(&mesh, frame.center.into(), frame.radius);
         let ratio = target.area / look.area.max(1e-9);
         let error = (ratio - 1.0).abs();
@@ -209,12 +223,15 @@ fn bounds(meshes: &[&Mesh]) -> Sphere {
 
 fn crown(lods: &[Mesh], plan: &plan::Plan) -> CrownHull {
     let bare = plan.shell == Shell::Bare;
-    let points: Vec<Vec3> = lods
-        .iter()
-        .flat_map(|m| &m.vertices)
-        .filter(|v| v.leaf > 0.5 || (bare && v.position[1] > 0.2 * plan.height))
-        .map(|v| v.position.into())
-        .collect();
+    let cover: f32 = if bare { 0.0 } else { plan.blades[0].iter().map(|b| 0.5 * b.area()).sum() };
+    hull(lods, |v| bare && v.position[1] > 0.2 * plan.height, cover)
+}
+
+/// Hülle um alles Laub und die Vertices, die `also` nennt; `cover` ist die
+/// halbe Laubfläche darin.
+fn hull(lods: &[Mesh], also: impl Fn(&Vertex) -> bool, cover: f32) -> CrownHull {
+    let points: Vec<Vec3> =
+        lods.iter().flat_map(|m| &m.vertices).filter(|v| v.leaf > 0.5 || also(v)).map(|v| v.position.into()).collect();
     let base = points.iter().map(|p| p.y).fold(f32::MAX, f32::min);
     let top = points.iter().map(|p| p.y).fold(f32::MIN, f32::max);
     let mut profile = [0.0f32; 8];
@@ -224,7 +241,6 @@ fn crown(lods: &[Mesh], plan: &plan::Plan) -> CrownHull {
         *r = r.max(p.with_y(0.0).length());
     }
     let volume: f32 = profile.iter().map(|r| std::f32::consts::PI * r * r * (top - base) / 8.0).sum();
-    let cover: f32 = if bare { 0.0 } else { plan.blades[0].iter().map(|b| 0.5 * b.area()).sum() };
     CrownHull {
         base,
         top,

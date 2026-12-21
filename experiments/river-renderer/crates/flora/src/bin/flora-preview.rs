@@ -11,8 +11,9 @@
 
 use flora::raster::Raster;
 use flora::{
-    GROUND_LODS, GROUND_VARIANTS, GroundKind, GroundPlant, LIBRARY_AGES, LIBRARY_VARIANTS, LODS, Mesh, PackedVertex,
-    Species, Tree, Vertex, ground_index, ground_library, library, library_index, pack,
+    GROUND_LODS, GROUND_VARIANTS, GroundKind, GroundPlant, LIBRARY_AGES, LIBRARY_VARIANTS, LODS, Mesh, PackedMesh,
+    PackedVertex, STAND_CLOSED, STAND_LODS, STAND_TILE, STAND_VARIANTS, Species, Stand, StandKind, Tree, Vertex,
+    ground_index, ground_library, library, library_index, pack, stand_index, stands_from,
 };
 use glam::{Vec2, Vec3};
 use std::path::Path;
@@ -233,6 +234,8 @@ fn name(s: Species) -> &'static str {
         Species::Maple => "AHORN",
         Species::Shrub => "STRAUCH",
         Species::Snag => "TOTHOLZ",
+        Species::Oak => "EICHE",
+        Species::Ash => "ESCHE",
     }
 }
 
@@ -377,6 +380,109 @@ fn ground_sheet(plants: &[GroundPlant], path: &Path) {
         }
         c.text(x0 + 6, y0 + 6, ground_name(kind));
         c.text(x0 + cell_w * 4 + cell_w / 2 - 2, y0 + 6, "1");
+    }
+    c.save(path);
+}
+
+fn stand_name(k: StandKind) -> &'static str {
+    match k {
+        StandKind::Spruce => "FICHTE/TANNE",
+        StandKind::Larch => "LAERCHE",
+        StandKind::Pine => "KIEFER",
+        StandKind::MountainPine => "KRUMMHOLZ",
+        StandKind::Beech => "BUCHE",
+        StandKind::Mixed => "BERGMISCHWALD",
+        StandKind::Birch => "BIRKE",
+        StandKind::Riparian => "WEICHHOLZAUE",
+        StandKind::Hardwood => "HARTHOLZAUE",
+        StandKind::Shrub => "GEBUESCH",
+    }
+}
+
+/// Bestands-Körper, je Typ: Einzelbäume derselben Arten, geschlossen in
+/// LOD0–2, Rand schräg, geschlossen von oben.
+fn stand_sheet(trees: &[Tree], stands: &[Stand], kinds: &[StandKind], path: &Path) {
+    let (slant, high) = (View::new(0.35, 0.55), View::new(0.35, 1.35));
+    let (cell_w, row_h) = (232usize, 262usize);
+    let mut c = Canvas::new(cell_w * 6, row_h * kinds.len(), SOIL);
+    for (j, &kind) in kinds.iter().enumerate() {
+        let closed = &stands[stand_index(kind, 0)];
+        let zoom = if closed.crown.top < 0.5 { 125.0 } else { 105.0 };
+        let y = (j * row_h) as f32 + 175.0;
+        let mut put = |k: usize, view: &View, m: &Mesh, dx: f32, dy: f32, turn: f32, r: f32| {
+            let foot = Vec2::new((k * cell_w + cell_w / 2) as f32 + dx, y + dy);
+            c.shadow(view, foot, r * zoom);
+            c.mesh(m, view, foot, zoom, -dy / view.eye.y, turn);
+        };
+        let list = kind.species();
+        for i in 0..6usize {
+            let t = &trees[library_index(list[i % list.len()], 2, i % LIBRARY_VARIANTS)];
+            let (x, z) = ((i % 3) as f32 - 1.0 + 0.3 * (i / 3) as f32, (i / 3) as f32 - 0.5);
+            put(0, &slant, &t.lods[1], x * 62.0, z * 70.0, i as f32, t.crown.radius);
+        }
+        for (lod, m) in closed.lods.iter().enumerate() {
+            put(1 + lod, &slant, m, 0.0, 0.0, 0.0, 0.8);
+        }
+        put(4, &slant, &stands[stand_index(kind, STAND_CLOSED)].lods[0], 0.0, 0.0, 0.0, 0.7);
+        put(5, &high, &closed.lods[0], 0.0, 0.0, 0.0, 0.8);
+        c.text(6, j * row_h + 6, stand_name(kind));
+        for lod in 0..STAND_LODS {
+            c.text((1 + lod) * cell_w + 6, j * row_h + 6, &lod.to_string());
+        }
+        c.text(4 * cell_w + 6, j * row_h + 6, "RAND");
+        c.text(5 * cell_w + 6, j * row_h + 6, "OBEN");
+    }
+    c.save(path);
+}
+
+/// Verwendungsgröße: links Einzelbäume, rechts gekachelte Körper derselben
+/// Arten; oben Kronen von 24 px (LOD0/1), unten 11 px (LOD2).
+fn stand_area(trees: &[Tree], stands: &[Stand], path: &Path) {
+    let view = View::new(0.35, 0.62);
+    let kinds = [StandKind::Spruce, StandKind::Mixed, StandKind::Beech, StandKind::Hardwood, StandKind::Riparian];
+    let (half, row_h) = (430usize, 190usize);
+    let mut c = Canvas::new(half * 2, row_h * kinds.len(), SOIL);
+    for (j, kind) in kinds.into_iter().enumerate() {
+        for (zoom, x0, y0, lod) in [(30.0f32, 25.0f32, 45.0f32, 1usize), (13.0, 290.0, 40.0, 2)] {
+            let (nx, nz) = if lod == 1 { (6i32, 5i32) } else { (7, 6) };
+            let mut put = |side: usize, m: &Mesh, wx: f32, wz: f32, turn: f32| {
+                // Weltkoordinaten → Bild, Kacheln achsparallel zur Bildebene.
+                let foot =
+                    Vec2::new((side * half) as f32 + x0 + wx * zoom, (j * row_h) as f32 + y0 + wz * zoom * view.eye.y);
+                c.mesh(m, &view, foot, zoom, -wz * zoom * view.eye.y / view.eye.y, turn + 0.35);
+            };
+            for tz in 0..nz {
+                for tx in 0..nx {
+                    let k = (tz * nx + tx) as u32;
+                    let (wx, wz) = (tx as f32 * STAND_TILE, tz as f32 * STAND_TILE);
+                    let quarter = (hash(k * 3) * 4.0).floor() * std::f32::consts::FRAC_PI_2;
+                    let last = tx + 1 == nx;
+                    let variant = (hash(k * 3 + 1) * 2.0) as usize + if last { STAND_CLOSED } else { 0 };
+                    let s = &stands[stand_index(kind, variant)];
+                    put(1, &s.lods[lod], wx, wz, if last { 0.0 } else { quarter });
+                    let list = kind.species();
+                    let near = if list[0] == Species::Spruce { 0.38 } else { 0.52 };
+                    let n = (STAND_TILE * STAND_TILE / (near * near)) as u32;
+                    for i in 0..n {
+                        let q = k * 64 + i;
+                        let t = &trees[library_index(
+                            list[(hash(q * 5) * list.len() as f32) as usize % list.len()],
+                            2,
+                            q as usize % LIBRARY_VARIANTS,
+                        )];
+                        let (dx, dz) = (hash(q * 5 + 1) - 0.5, hash(q * 5 + 2) - 0.5);
+                        put(
+                            0,
+                            &t.lods[lod + 1],
+                            wx + dx * STAND_TILE,
+                            wz + dz * STAND_TILE,
+                            hash(q * 5 + 3) * std::f32::consts::TAU,
+                        );
+                    }
+                }
+            }
+        }
+        c.text(6, j * row_h + 6, stand_name(kind));
     }
     c.save(path);
 }
@@ -543,19 +649,33 @@ fn main() {
         (0..LODS).map(bytes).sum::<usize>() as f64 / 1e6,
         (0..LODS).map(|l| format!("LOD{l} {:.2}", bytes(l) as f64 / 1e6)).collect::<Vec<_>>().join(", ")
     );
-    let packed: usize = trees
-        .iter()
-        .flat_map(|t| &t.lods)
-        .map(pack)
-        .map(|m| m.vertices.len() * size_of::<PackedVertex>() + m.indices.len() * 2)
-        .sum();
-    println!("gepackt: {:.1} MB", packed as f64 / 1e6);
+    let size = |m: PackedMesh| (m.vertices.len() * size_of::<PackedVertex>() + m.indices.len() * 2) as f64 / 1e6;
+    println!("gepackt: {:.1} MB", trees.iter().flat_map(|t| &t.lods).map(|m| size(pack(m))).sum::<f64>());
+    let start = std::time::Instant::now();
+    let stands = stands_from(&trees, 1);
+    println!(
+        "Bestände: {} Körper in {:.0} ms, gepackt {:.1} MB; Dreiecke im Mittel, Dach, Radius",
+        stands.len(),
+        start.elapsed().as_secs_f64() * 1e3,
+        stands.iter().flat_map(|s| &s.lods).map(|m| size(pack(m))).sum::<f64>()
+    );
+    for k in StandKind::ALL {
+        let set = &stands[stand_index(k, 0)..][..STAND_VARIANTS];
+        let mean = |lod: usize| set.iter().map(|p| p.lods[lod].triangles()).sum::<usize>() / STAND_VARIANTS;
+        let n = (0..STAND_LODS).map(|l| format!("{:>5}", mean(l))).collect::<String>();
+        println!("{:<16}{n} | {:.2} {:.2}", stand_name(k), set[0].crown.top, set[0].crown.radius);
+    }
     assert_eq!(trees.len(), Species::ALL.len() * LIBRARY_AGES.len() * LIBRARY_VARIANTS);
+
+    stand_sheet(&trees, &stands, &StandKind::ALL[..5], &out.join("bestand-1.png"));
+    stand_sheet(&trees, &stands, &StandKind::ALL[5..], &out.join("bestand-2.png"));
+    stand_area(&trees, &stands, &out.join("bestand-flaeche.png"));
 
     use Species::*;
     species_sheet(&trees, &[Spruce, Fir, Larch], &out.join("arten-nadel.png"));
     species_sheet(&trees, &[Pine, MountainPine, Snag], &out.join("arten-kiefer-totholz.png"));
     species_sheet(&trees, &[Beech, Maple, Alder], &out.join("arten-laub.png"));
+    species_sheet(&trees, &[Oak, Ash, Maple], &out.join("arten-aue.png"));
     species_sheet(&trees, &[Birch, Poplar, Willow, Shrub], &out.join("arten-pionier.png"));
     let (needle, leafy): (Vec<Species>, Vec<Species>) =
         Species::ALL.iter().partition(|s| matches!(s, Spruce | Fir | Larch | Pine | MountainPine | Snag));
@@ -577,8 +697,10 @@ fn main() {
     ground_sheet(&plants, &out.join("boden.png"));
     meadow(&trees, &plants, &out.join("waldrand.png"));
     let mature = |list: &[Species]| list.iter().map(|&s| (s, 2)).collect::<Vec<_>>();
-    close_sheet(&trees, &mature(&Species::ALL[..12]), 300.0, 4, &out.join("nah-300.png"));
+    let living: Vec<Species> = Species::ALL.into_iter().filter(|&s| s != Snag).collect();
+    close_sheet(&trees, &mature(&living), 300.0, 5, &out.join("nah-300.png"));
     close_sheet(&trees, &mature(&[Beech, Maple, Birch, Willow]), 600.0, 2, &out.join("nah-600-laub.png"));
+    close_sheet(&trees, &mature(&[Oak, Ash]), 600.0, 2, &out.join("nah-600-aue.png"));
     close_sheet(&trees, &mature(&[Spruce, Fir, Pine, MountainPine]), 600.0, 2, &out.join("nah-600-nadel.png"));
     forest(&trees, &out.join("wald.png"));
 }

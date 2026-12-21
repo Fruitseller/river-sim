@@ -2,10 +2,12 @@
 //!
 //! Fünf Ebenen: Hauptast → Teilkrone → Büschel → Zweig → Blatt. Die Lücken
 //! zwischen den Teilkronen sind die Durchblicke, die Büschel geben der
-//! Oberfläche Relief, und jede LOD-Stufe streicht einfach die unterste Ebene.
+//! Oberfläche Relief. Fernere Stufen zeichnen Splitter ([`SHARD`]: ein Dreieck,
+//! so groß wie wenige Bildpunkte) vor einem dunklen Kern je Teilkrone: der Kern
+//! deckt billig, die Splitter geben Korn und einen aufgelösten Rand.
 
 use crate::plan::{
-    Bark, Blade, FLEX, KITE, Outline, Plan, RAGGED, SPIKY, Shell, Tube, along, growth, mix, smooth, wind,
+    Bark, Blade, FLEX, KITE, Outline, Plan, RAGGED, SHARD, SPIKY, Shell, Tube, along, growth, mix, smooth, wind,
 };
 use crate::rng::Rng;
 use crate::species::Lobed;
@@ -15,9 +17,13 @@ use std::f32::consts::TAU;
 const FRAME: u64 = 1;
 const LOBE: u64 = 2;
 const CLUMP: u64 = 3;
+const FLUTTER: u64 = 4;
 
-/// Büschel, die LOD2 höchstens zeichnet (je 2 Dreiecke).
-const FAR_CLUMPS: usize = 84;
+/// Splitter in LOD1 eines reifen Laubbaums.
+const NEAR_SHARDS: f32 = 950.0;
+
+/// Splitter in LOD2 (je 1 Dreieck).
+const FAR_SHARDS: usize = 126;
 
 pub(crate) fn plan(s: &Lobed, mature_height: f32, age: f32, seed: u64) -> Plan {
     let mut rng = Rng::new(seed, &[FRAME]);
@@ -50,7 +56,7 @@ pub(crate) fn plan(s: &Lobed, mature_height: f32, age: f32, seed: u64) -> Plan {
         let out = Vec3::new(az.cos(), 0.0, az.sin()) * (s.spread * radius * r.range(0.7, 1.1));
         let top = if s.stems == 1 { height * 0.88 } else { height * r.range(0.38, 0.62) };
         let foot = -0.12 * height;
-        let wave = (r.unit() * TAU, r.unit() * TAU, 0.014 * height);
+        let wave = (r.unit() * TAU, r.unit() * TAU, 0.2 * s.gnarl * height);
         let mut tube = Tube {
             points: vec![],
             radii: vec![],
@@ -83,14 +89,16 @@ pub(crate) fn plan(s: &Lobed, mature_height: f32, age: f32, seed: u64) -> Plan {
     let stem_at = |i: usize, y: f32| along(&tubes[i].points, (y - stems[i].2) / (stems[i].1 - stems[i].2));
 
     let mut limbs = vec![];
+    let shards = (NEAR_SHARDS / (s.lobes * s.clumps)).round() as usize;
     let mut blades = [vec![], vec![], vec![]];
     let mut clump_list = vec![];
+    let mut cores = vec![];
     for i in 0..count.ceil() as usize {
         let mut r = Rng::new(seed, &[LOBE, i as u64]);
         // Die jüngste Teilkrone wächst mit dem gebrochenen Anteil ein.
         let part = (count - i as f32).min(1.0);
         // Überständig: einzelne Hauptäste sterben ab und stehen kahl.
-        let dead = i > 1 && r.unit() < if s.stems > 1 { 0.18 } else { 0.34 } * old;
+        let dead = i > 1 && r.unit() < s.dead * old;
         let size = lobe_r * r.range(0.80, 1.18) * mix(0.55, 1.0, part);
         // Teilkrone 0 sitzt auf der Spitze, die übrigen folgen der R2-Folge
         // (Roberts): Höhe und Azimut decken den Mantel für JEDE Zahl von
@@ -118,10 +126,12 @@ pub(crate) fn plan(s: &Lobed, mature_height: f32, age: f32, seed: u64) -> Plan {
         let bow = from.lerp(centre, 0.5) + out * (reach * 0.12) - Vec3::Y * (reach * 0.10);
         let reach01 = |p: Vec3| (p - from).length() / radius;
         let phase = r.unit();
-        let limb_r = (trunk_r * 0.42 * (size / lobe_r) * mix(1.1, 0.6, u)).max(0.0025 * height);
+        let limb_r = (trunk_r * s.limb * (size / lobe_r) * mix(1.1, 0.6, u)).max(0.0025 * height);
         let points: Vec<Vec3> = [0.0f32, 0.33, 0.67, 1.0]
             .iter()
-            .map(|&t| from.lerp(bow, t).lerp(bow.lerp(centre, t), t) + r.dir() * (size * 0.07 * (t * (1.0 - t) * 4.0)))
+            .map(|&t| {
+                from.lerp(bow, t).lerp(bow.lerp(centre, t), t) + r.dir() * (size * s.gnarl * (t * (1.0 - t) * 4.0))
+            })
             .collect();
         limbs.push(Tube {
             wind: points.iter().map(|&p| wind(p.y, height, reach01(p))).collect(),
@@ -129,13 +139,18 @@ pub(crate) fn plan(s: &Lobed, mature_height: f32, age: f32, seed: u64) -> Plan {
             points,
             order: 1,
             phase,
-            color: [s.bark[1], if dead { Vec3::splat(0.30) } else { s.bark[1] * 0.85 }],
+            color: [s.bark[1], if dead { Vec3::new(0.20, 0.185, 0.165) } else { s.bark[1] * 0.85 }],
             bark: Bark { spots: s.spots * 0.4, ..Bark::default() },
         });
 
         let clumps = (s.clumps * r.range(0.85, 1.15) * mix(0.75, 1.0, ripe)).round() as usize;
         let tint = r.range(-0.12, 0.12);
         let spin = r.unit() * TAU;
+        if !dead {
+            let wind = wind(centre.y, height, reach01(centre));
+            let bend = (out * 0.6 + Vec3::Y * 0.6).normalize();
+            cores.push(Clump { centre, out: bend, radius: size, phase, wind, tint, bend, shade: 0.32 });
+        }
         for c in 0..clumps {
             let mut r = Rng::new(seed, &[CLUMP, i as u64, c as u64]);
             // Fibonacci-Kugel, unten ausgedünnt: dort fehlt das Licht.
@@ -151,9 +166,11 @@ pub(crate) fn plan(s: &Lobed, mature_height: f32, age: f32, seed: u64) -> Plan {
             p.y -= s.weep.max(0.0) * size * 0.35 * (1.0 - dy).max(0.0) * r.unit();
             p.y = p.y.max(clump_r * 0.35);
             let tip_wind = wind(p.y, height, reach01(p));
+            // Belaubte Zweige enden IM Büschel, sonst stechen sie heraus.
+            let start = twig_start(&limbs, clumps, c);
             limbs.push(Tube {
-                points: vec![twig_start(&limbs, clumps, c), p],
-                radii: vec![limb_r * 0.30, limb_r * 0.10],
+                points: vec![start, start.lerp(p, if dead { 1.0 } else { 0.8 })],
+                radii: vec![limb_r * 0.30, limb_r * 0.10].into_iter().map(|r| if dead { r * 0.6 } else { r }).collect(),
                 wind: vec![wind(centre.y, height, reach01(centre)) * 0.98, tip_wind],
                 order: 2,
                 phase,
@@ -172,7 +189,7 @@ pub(crate) fn plan(s: &Lobed, mature_height: f32, age: f32, seed: u64) -> Plan {
             // Jede Teilkrone hat eine helle Kappe und einen dunklen Bauch;
             // das Dichtegitter ist dafür zu grob.
             let cap = |dir: Vec3| mix(0.42, 1.0, smooth(-0.75, 0.55, dir.y));
-            clump_list.push(Clump {
+            let clump = Clump {
                 centre: p,
                 out: d,
                 radius: clump_r,
@@ -181,7 +198,8 @@ pub(crate) fn plan(s: &Lobed, mature_height: f32, age: f32, seed: u64) -> Plan {
                 tint,
                 bend: bend_at(p + d * clump_r * 0.5),
                 shade: cap(d),
-            });
+            };
+            clump_list.push(clump);
             let blade = |outline: Outline, base: Vec3, dir: Vec3, up: Vec3, len: f32, width: f32| Blade {
                 outline,
                 base,
@@ -212,7 +230,7 @@ pub(crate) fn plan(s: &Lobed, mature_height: f32, age: f32, seed: u64) -> Plan {
                 b.shade *= if s.needles { 0.45 } else { 0.68 };
                 blades[0].push(b);
             }
-            for _ in 0..s.twigs {
+            for t in 0..s.twigs {
                 // Zweige liegen als Schale um das Büschel: quer zur
                 // Auswärtsrichtung weit, längs dünn.
                 let v = r.dir() * r.unit().sqrt();
@@ -236,31 +254,53 @@ pub(crate) fn plan(s: &Lobed, mature_height: f32, age: f32, seed: u64) -> Plan {
                 for l in 0..s.leaves {
                     let t = l as f32 / (s.leaves - 1).max(1) as f32;
                     let hand = if l % 2 == 0 { 1.0 } else { -1.0 } * if l + 1 == s.leaves { 0.15 } else { 1.0 };
-                    let dir = (axis * 0.75 + side * (0.8 * hand) - Vec3::Y * (0.15 + 0.3 * s.weep) + r.dir() * 0.25)
+                    // Fiederblatt: Blättchen paarweise, ohne eigenen Willen.
+                    let (seat, stray) = if s.pinnate { ((l / 2 * 2) as f32, 0.35) } else { (l as f32, 1.0) };
+                    let dir = (axis * 0.75 + side * (0.8 * hand) - Vec3::Y * (0.15 + 0.3 * s.weep)
+                        + r.dir() * (0.25 * stray))
                         .normalize_or(axis);
-                    let twist = (up + side * (0.35 * hand) + r.dir() * 0.45).normalize_or(up);
+                    let twist = (up + side * (0.35 * hand) + r.dir() * (0.45 * stray)).normalize_or(up);
                     let up = (twist - dir * twist.dot(dir)).normalize_or(up);
                     let size = r.range(0.78, 1.2) * mix(1.05, 0.9, t);
-                    let base = root + axis * (gap * l as f32) - Vec3::Y * (s.weep * 0.15 * reach * t * t);
+                    let base = root + axis * (gap * seat) - Vec3::Y * (s.weep * 0.15 * reach * t * t);
                     let mut b = blade(s.outline, base, dir, up, len * size, s.leaf_width * grow * size);
                     b.color = color(fresh + 0.25 * t + r.sym(0.14));
                     blades[0].push(b);
                 }
-                // LOD1: der ganze Zweig als ein Blatt.
-                let long = reach + len * 0.9;
-                let mut b = blade(KITE, root, axis, up, long, (len * 1.1 + s.leaf_width * grow).min(long));
-                b.color = color(fresh + 0.12);
-                blades[1].push(b);
+                // LOD1: Splitter, reihum auf die Zweige verteilt.
+                let long = (reach + len * 0.9) * 0.70;
+                let wide = mix(0.75, 1.25, (s.leaf_width / s.leaf_len).min(1.0));
+                for k in (t..shards).step_by(s.twigs) {
+                    let hand = if (t + k / s.twigs) % 2 == 0 { 1.0 } else { -1.0 };
+                    let dir = (axis + side * (0.45 * hand) + r.dir() * 0.35).normalize_or(axis);
+                    let twist = (up + side * (0.5 * hand) + r.dir() * 0.4).normalize_or(up);
+                    let base = root + axis * (reach * r.unit()) - dir * (long * 0.4);
+                    let mut b =
+                        blade(SHARD, base, dir, (twist - dir * twist.dot(dir)).normalize_or(up), long, long * wide);
+                    b.color = color(fresh + 0.12 + r.sym(0.3));
+                    b.shade *= r.range(0.82, 1.12);
+                    blades[1].push(b);
+                }
             }
         }
     }
-    far_clumps(s, seed, &clump_list, &mut blades[2]);
+    far(s, seed, &clump_list, &mut blades[2]);
+    // Blätter flirren: jedes geht seinem Ast etwas vor oder nach.
+    let mut r = Rng::new(seed, &[FLUTTER]);
+    for b in blades.iter_mut().flatten() {
+        b.phase = (b.phase + r.sym(0.10)).rem_euclid(1.0);
+    }
+    for (i, c) in cores.iter().enumerate() {
+        let mut r = Rng::new(seed, &[LOBE, 1 << 32, i as u64]);
+        blades[1].push(core(s, &mut r, c, flat, if s.needles { SPIKY } else { RAGGED }));
+        blades[2].push(core(s, &mut r, c, flat, KITE));
+    }
     tubes.extend(limbs);
     Plan { height, tubes, blades, shell: Shell::Hull, opacity: s.opacity }
 }
 
 /// Nadelquirl am Zweigende: eine Bürste, deren Nadeln am Ansatz abstehen und
-/// zur Spitze hin anliegen. In LOD1 bleibt davon ein Blatt.
+/// zur Spitze hin anliegen. In LOD1 bleiben davon zwei Splitter.
 #[allow(clippy::too_many_arguments)]
 fn tuft(
     s: &Lobed,
@@ -296,11 +336,15 @@ fn tuft(
         b.root_shade = 0.45;
         blades[0].push(b);
     }
-    let mut b = blade(KITE, at - axis * (len * 0.1), axis, out, len * 1.7, len * 1.5);
-    b.up = (out - axis * out.dot(axis)).normalize_or(u);
-    b.color = color(0.18);
-    b.root_shade = 0.6;
-    blades[1].push(b);
+    for hand in [1.0, -1.0] {
+        let ring = (u * spin.cos() + v * spin.sin()) * hand;
+        let dir = (axis + ring * 0.65).normalize();
+        let mut b =
+            blade(SHARD, at - dir * (len * 0.2), dir, (out - dir * out.dot(dir)).normalize_or(u), len * 1.6, len * 1.7);
+        b.color = color(0.18 + r.sym(0.25));
+        b.root_shade = 0.6;
+        blades[1].push(b);
+    }
 }
 
 /// Ansatz des Zweigs auf dem äußeren Drittel seines Hauptasts. `limbs` enthält
@@ -311,9 +355,10 @@ fn twig_start(limbs: &[Tube], clumps: usize, c: usize) -> Vec3 {
     along(&limb.points, 1.0 - 0.45 * c as f32 / clumps as f32)
 }
 
+/// Büschel oder Teilkrone, soweit die fernen Stufen sie brauchen.
 struct Clump {
     centre: Vec3,
-    /// Auswärts aus der Teilkrone.
+    /// Auswärts aus der Teilkrone bzw. der Krone.
     out: Vec3,
     radius: f32,
     phase: f32,
@@ -323,33 +368,52 @@ struct Clump {
     shade: f32,
 }
 
-/// LOD2: ein schalenförmig liegendes Viereck je Büschel. Gibt es zu viele
-/// Büschel, trägt eine gleichmäßige Auswahl die Fläche der übrigen mit.
-fn far_clumps(s: &Lobed, seed: u64, clumps: &[Clump], out: &mut Vec<Blade>) {
-    let n = clumps.len().min(FAR_CLUMPS);
-    let grow = (clumps.len() as f32 / n.max(1) as f32).sqrt();
-    for i in 0..n {
-        let &Clump { centre: p, out: d, radius, phase, wind, tint, bend, shade } = &clumps[i * clumps.len() / n];
-        let mut r = Rng::new(seed, &[CLUMP, 1 << 32, i as u64]);
-        let tang = (r.dir() - Vec3::Y * s.weep).normalize_or(Vec3::X);
-        let dir = (tang - d * tang.dot(d)).normalize_or(Vec3::X);
-        let len = radius * 2.1 * grow;
-        out.push(Blade {
-            outline: KITE,
-            base: p - dir * (len * 0.5) + d * (radius * 0.2),
+impl Clump {
+    fn blade(&self, s: &Lobed, outline: Outline, dir: Vec3, up: Vec3, [len, width]: [f32; 2], fresh: f32) -> Blade {
+        Blade {
+            outline,
+            base: self.centre - dir * (len * 0.5),
             dir,
-            up: d,
+            up,
             len,
-            width: radius * 1.7 * grow,
+            width,
             droop: 0.1,
-            bend,
-            color: s.leaf[0].lerp(s.leaf[1], (tint + 0.5 + 0.25 * d.y).clamp(0.0, 1.0)),
-            wind,
+            bend: self.bend,
+            color: s.leaf[0].lerp(s.leaf[1], (self.tint + fresh).clamp(0.0, 1.0)),
+            wind: self.wind,
             flex: FLEX,
-            phase,
-            shade,
+            phase: self.phase,
+            shade: self.shade,
             root_shade: 0.85,
             leaf: 1.0,
-        });
+        }
+    }
+}
+
+/// Dunkler Kern einer Teilkrone: schließt die Krone hinter den Splittern.
+fn core(s: &Lobed, r: &mut Rng, c: &Clump, flat: f32, outline: Outline) -> Blade {
+    let up = (c.out + r.dir() * 0.5).normalize_or(c.out);
+    let dir = up.cross(r.dir()).normalize_or(Vec3::X);
+    let len = c.radius * 1.25 * flat.clamp(0.7, 1.1);
+    c.blade(s, outline, dir, up, [len, len * 0.9], 0.2)
+}
+
+/// LOD2: Splitter in den Büscheln, reihum verteilt.
+fn far(s: &Lobed, seed: u64, clumps: &[Clump], out: &mut Vec<Blade>) {
+    if clumps.is_empty() {
+        return;
+    }
+    let grow = (clumps.len() as f32 / FAR_SHARDS as f32).sqrt();
+    for i in 0..FAR_SHARDS {
+        let c = &clumps[i * clumps.len() / FAR_SHARDS];
+        let mut r = Rng::new(seed, &[CLUMP, 1 << 32, i as u64]);
+        let up = (c.out + r.dir() * 0.6).normalize_or(c.out);
+        let tang = (r.dir() - Vec3::Y * s.weep).normalize_or(Vec3::X);
+        let dir = (tang - up * tang.dot(up)).normalize_or(Vec3::X);
+        let len = c.radius * 1.5 * grow * r.range(0.8, 1.2);
+        let mut b = c.blade(s, SHARD, dir, up, [len, len * 1.2], 0.5 + 0.25 * c.out.y + r.sym(0.35));
+        b.base += (r.dir() * 0.55 + c.out * 0.25) * c.radius;
+        b.shade *= r.range(0.8, 1.15);
+        out.push(b);
     }
 }
