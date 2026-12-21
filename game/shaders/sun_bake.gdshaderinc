@@ -86,7 +86,7 @@ float air_cloud_lit(vec3 world_pos, vec3 cam) {
 		return 1.0;
 	}
 	vec2 at = world_pos.xz + air_cloud_sun_shift * (mid - world_pos.y);
-	float v = textureLod(air_cloud_map, air_cloud_uv(at, air_cloud_drift, air_cloud_alt.z), 1.5).r;
+	float v = textureLod(air_cloud_map, air_cloud_uv(at, air_cloud_drift, air_cloud_alt.z), 1.0).r;
 	float cover = air_cloud_cover(v, at, air_cloud_alt.w, air_cloud_shape.xy, air_cloud_shape.z);
 	// Wie der Körper (air/pass.glsl `ground_clear`): wo das Gelände an die
 	// Wolkenbasis reicht, gibt es keine Wolke und keinen Schatten.
@@ -103,7 +103,7 @@ float air_cloud_lit(vec3 world_pos, vec3 cam) {
 	fade *= smoothstep(AIR_CLOUD_NEAR.x, AIR_CLOUD_NEAR.y, length(vec3(at.x, mid, at.y) - cam));
 	// Der Körper liegt innerhalb des Grundrisses (Rand eingezogen und
 	// angefressen, air/pass.glsl): der Schatten beginnt erst bei etwas Deckung.
-	return 1.0 - smoothstep(0.12, 0.45, cover) * air_cloud_shape.w * fade;
+	return 1.0 - smoothstep(0.2, 0.5, cover) * air_cloud_shape.w * fade;
 }
 
 float sun_bake_lit(vec3 world_pos) {
