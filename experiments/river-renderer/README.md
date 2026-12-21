@@ -391,6 +391,9 @@ weil Tiefenschärfe und Bloom sonst das Flimmern des Einzelbilds breit streuten;
 halbe Größe genügt, beide sind weich. Es bleibt bei EINEM Pass in voller Größe
 vor dem Tonemapping.
 
+**Optik:** `--look klar|natur|diorama` setzt Tiefenschärfe, Bloom und Schärfung
+zusammen (`LOOKS` in `passes/compose/mod.rs`); ohne gilt `dof=0`.
+
 **Vertrag fürs TAAU** (Regeln: `shaders/passes/taa/taa.wgsl`):
 
 - Der Verlauf ruhender opaker Flächen wird NICHT auf die Nachbarfarben geklemmt
@@ -435,13 +438,14 @@ ist, zählt nicht; `je Detail` teilt durch die Feinstruktur, damit Unschärfe
 nicht gewinnt; `sprung%` sind Blöcke, deren Helligkeit springt. `rr flicker`
 bleibt das genauere Maß für `rr` allein.
 
-**Eine Sperre für schwere Jobs.** Auf dem Mac läuft über alle Agenten hinweg höchstens
-EIN schwerer Job (Rendern, Godot, ffmpeg, Build), und nur ab 25 % Akku (`RR_MIN_BATT`):
-unter Dauerlast entlädt er sich trotz Netzteil, bei leerem Akku sind Messungen
-wertlos. Die Sperre ist der Ordner `/tmp/rr-schwer.lock` mit der PID des Halters,
-dieselbe wie im Wrapper `schwer.sh`. Jeder rendernde `rr`-Befehl außer `view` nimmt sie
-selbst, Fremdes startet man mit `rr locked <befehl…>`; unter einem Halter gestartete
-Befehle laufen mit. `rr foreign` zählt Renderer, die laufen statt zu warten.
+**Schwere Jobs** (Rendern, Godot, ffmpeg, Build) laufen auf dem Mac nur durch die
+Schleuse `exports/_abgabe/schwer.sh <befehl…>`: EIN Job zur Zeit über alle Agenten, nur
+mit Freigabe, Netzteil, ab 25 % Akku und mit genug Platz. Unter Dauerlast entlädt sich
+der Akku trotz Netzteil, bei leerem Akku sind Messungen wertlos. Wer `rr` direkt
+startet, bekommt wenigstens dieselbe Sperre (`/tmp/rr-schwer.lock`, PID des Halters
+darin) und die Akkugrenze; Fremdes startet dann `rr locked <befehl…>`. `rr foreign` zählt
+Renderer, die laufen statt zu warten. `bench-ab.sh` geht je Block von rund zwei Minuten
+durch die Schleuse und setzt nach „jetzt nicht“ beim nächsten Aufruf fort.
 
 ## Kameratreue (gemessen 2026-12-21)
 

@@ -23,10 +23,10 @@ def power(folder):
         rows = [line.rstrip("\n").split("\t") for line in f][1:]
     if not rows:
         return
-    charge = [int(r[k]) for r in rows for k in (1, 4) if r[k]]
-    mains = all(r[2] == "ja" and r[5] == "ja" for r in rows)
-    saving = any("1" in (r[3], r[6]) for r in rows)
-    print(f"\nStrom über {len(rows)} Läufe: Akku {min(charge)}–{max(charge)} %, "
+    charge = [int(r[k]) for r in rows for k in (1, 5) if r[k]]
+    mains = all(r[2] == "ja" and r[6] == "ja" for r in rows)
+    saving = any("1" in (r[3], r[7]) for r in rows)
+    print(f"\nStrom über {len(rows)} Blöcke: Akku {min(charge)}–{max(charge)} %, "
           f"Netzteil {'durchgehend' if mains else 'NICHT durchgehend'}, "
           f"Stromsparmodus {'AN' if saving else 'aus'}.")
 

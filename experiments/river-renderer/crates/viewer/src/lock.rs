@@ -3,11 +3,12 @@
 //! sich der Akku trotz Netzteil, und bei leerem Akku laufen Messungen bis zu
 //! viermal langsamer, taugen also ohnehin nichts.
 //!
-//! Dieselbe Sperre wie der gemeinsame Wrapper `schwer.sh`: Ordner
-//! `/tmp/rr-schwer.lock` mit der Datei `pid`; der Eintrag eines toten
-//! Prozesses gilt als frei. Jeder `rr`-Befehl, der rendert, nimmt sie selbst.
-//! Hält sie schon ein Vorfahr (Wrapper, `rr locked`, bench-ab.sh), läuft er
-//! darunter mit. `RR_MIN_BATT` (25) ist die Akkugrenze in Prozent.
+//! Der reguläre Weg ist die Schleuse `schwer.sh` (Freigabe, Akku, Netzteil,
+//! Platz, Zeitgrenze). Dies hier ist das Netz darunter, falls jemand `rr`
+//! direkt startet: dieselbe Sperre (Ordner `/tmp/rr-schwer.lock` mit der Datei
+//! `pid`; der Eintrag eines toten Prozesses gilt als frei), Netzteil und Akku ab
+//! `RR_MIN_BATT` (25) %. Hält sie schon ein Vorfahr (Schleuse, `rr locked`),
+//! läuft der Befehl darunter mit.
 //!
 //! Wer nur wartet, trägt eine Marke `/tmp/rr-schwer.wait.<pid>`; `foreign`
 //! zählt ihn dann nicht als laufenden Renderer.
@@ -96,7 +97,7 @@ impl Power {
 
     fn enough(&self) -> bool {
         let least = std::env::var("RR_MIN_BATT").ok().and_then(|v| v.parse().ok()).unwrap_or(25);
-        self.battery_percent.is_none_or(|p| p >= least)
+        self.on_mains != Some(false) && self.battery_percent.is_none_or(|p| p >= least)
     }
 }
 
@@ -205,7 +206,8 @@ mod tests {
         assert!(!p.enough());
         let p = Power::parse("Now drawing from 'Battery Power'\n -x\t100%; discharging\n", None);
         assert_eq!((p.battery_percent, p.on_mains), (Some(100), Some(false)));
-        assert!(p.enough() && Power::default().enough());
+        assert!(!p.enough(), "ohne Netzteil nie");
+        assert!(Power::default().enough(), "ohne pmset (Linux) keine Grenze");
     }
 
     #[test]

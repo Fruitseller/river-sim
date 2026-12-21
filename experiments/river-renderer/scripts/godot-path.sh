@@ -10,9 +10,9 @@
 # mit gebauter Extension in bin/ und importiertem .godot/).
 # RS_PATH_SECONDS: Dauer einer Standmessung.
 #
-# Sperren: die gemeinsame /tmp/rr-schwer.lock (crates/viewer/src/lock.rs, wartet
-# auch auf genug Akku) und darunter, falls vorhanden, die Aufnahme-Sperre des
-# Godot-Teams (GODOT_LOCK, ein Wrapper-Skript).
+# Aufruf durch die Schleuse schwer.sh; ohne sie nimmt `rr locked` die gemeinsame
+# Sperre /tmp/rr-schwer.lock (crates/viewer/src/lock.rs). Darunter, falls
+# vorhanden, die Aufnahme-Sperre des Godot-Teams (GODOT_LOCK, ein Wrapper-Skript).
 set -euo pipefail
 [ $# -ge 4 ] || { sed -n '2,17p' "$0" >&2; exit 2; }
 mode=$1 export_dir=$2 table=$3 result=$4

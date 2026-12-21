@@ -8,6 +8,17 @@ use crate::targets::HDR_FORMAT;
 
 pub const SWITCHES: &[Switch] = &[Switch { name: "sharpen", default: 0.4, doc: "Schärfung nach dem TAAU (0…1)" }];
 
+/// Benannte Optik (`rr … --look name`): Tiefenschärfe, Bloom und Schärfung zusammen,
+/// Schaltersätze über den Vorgaben, einzelne `--set` gelten danach.
+pub const LOOKS: &[(&str, &[(&str, f32)])] = &[
+    // Zum Beurteilen von Details und für Flimmer-Vergleiche.
+    ("klar", &[("dof", 0.0), ("bloom", 0.02), ("sharpen", 0.4)]),
+    // Leichte Tiefe, Glanz auf Wasser und Schnee; hält jedes Detail lesbar.
+    ("natur", &[("dof", 0.35), ("bloom", 0.05), ("sharpen", 0.4)]),
+    // Modell auf dem Tisch: scharfes Querband durch das Ziel.
+    ("diorama", &[("dof", 1.0), ("bloom", 0.06), ("sharpen", 0.5)]),
+];
+
 pub struct ComposePass {
     /// Ohne TAA: nur auf Ausgabegröße ziehen.
     plain: ImageCompute,
