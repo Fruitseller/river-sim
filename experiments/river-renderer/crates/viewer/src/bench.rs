@@ -101,8 +101,9 @@ pub fn measure(
         println!("GPU-Zeitstempel nicht verfügbar: nur CPU-Bildzeit (Einreichen bis GPU fertig)");
     }
     let line = |name: &str, v: &mut Vec<f64>, note: &str| {
-        let (m, p) = stats(v);
-        println!("  {name:<18} Mittel {m:7.3} ms  p95 {p:7.3} ms{note}");
+        let (lo, m, p) = stats(v);
+        // Das Minimum nähert unter fremder Last die ungestörte Zeit an.
+        println!("  {name:<18} Mittel {m:7.3} ms  p95 {p:7.3} ms  min {lo:7.3} ms{note}");
     };
     for (name, v) in &mut fields {
         line(name, v, "  (einmalig, nur bei neuem Stand)");
@@ -114,9 +115,10 @@ pub fn measure(
     Ok(())
 }
 
-fn stats(v: &mut [f64]) -> (f64, f64) {
+/// Minimum, Mittel, p95.
+fn stats(v: &mut [f64]) -> (f64, f64, f64) {
     v.sort_by(|a, b| a.total_cmp(b));
     let mean = v.iter().sum::<f64>() / v.len() as f64;
     let p95 = v[((v.len() as f64 * 0.95) as usize).min(v.len() - 1)];
-    (mean, p95)
+    (v[0], mean, p95)
 }

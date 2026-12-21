@@ -50,7 +50,7 @@ RR_EXPORT_ROOT=…/exports scripts/shots.sh ausgabe/ [rr-Argumente…]   # Abgab
   Datei:Zeile), `Tab` Schalter wählen, Leertaste schalten, `C` zurück zur
   Export-Kamera, `P` Kamera drucken, Esc beendet. Titelzeile: Bildzeit (CPU).
 - **bench** rendert offscreen fortlaufend (kein Fenster, kein VSync), meldet
-  Mittel und p95 der GPU-Zeit je Pass und gesamt sowie die CPU-Bildzeit, dazu die
+  Mittel, p95 und Minimum der GPU-Zeit je Pass und gesamt sowie die CPU-Bildzeit, dazu die
   interne Auflösung; Feld-Stufen stehen einmalig dabei. Läuft ein Godot, steht
   „UNTER FREMDLAST" in der Kopfzeile, die Zahlen taugen dann nicht zur Bewertung.
   Vorgabe ist die volle Viewportgröße (Godot rendert `balanced` mit Faktor 0,67,
@@ -102,6 +102,11 @@ Gruppe 1). Bauplan: `research/design-light.md`.
   `sky_light sky_sh sky_contrast gi_bounce gi_gain gi_glint`, `air_haze air_ap
   air_shafts air_mist`, `crown_shadow`, `exposure exposure_adapt white_balance tonemap
   agx_contrast agx_saturation`. `white_world=0.12` zeigt nur das Licht.
+- Kosten (M4 Max, 3456×2104, 2026-12-21, **unter Fremdlast** durch andere `rr`;
+  Minimum / Mittel in ms): je Bild Luft-Volumen 1,8–2,1 / 3,0–3,4, Licht-Pass samt
+  Himmel 2,5–2,7 / 3,0–3,9 (davon Kontaktschatten ≈ 0,5, Halbschatten ≈ 0,4; Kronen
+  + 0,2), Tonemap 0,2 / 0,4. Einmal je Weltstand zusammen ≈ 45 (Abpraller 27,
+  Horizonte 9, Schattenhöhen 3–5, Himmelslicht 2–4), noch nicht über Bilder verteilt.
 - Platzhalter: `crown_placeholder` (Ersatz-Kronen aus der Waldmaske, aus, sobald die
   Vegetation `crown` einträgt) und `albedo_raw` (grauer Fels aus dem Rohwert der
   Makrofarbe; mit dem Material des Geländes auf 0).
