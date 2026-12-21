@@ -626,6 +626,13 @@ Offen:
 
 ## Experiment „Wald" (`RS_EXPERIMENT=1`, Branch `t3/forest-canopy-render`, 2026-12-21)
 
+**Seit dem Urteil des Eigners Standard** (2026-12-21, Vorher/Nachher in voller
+Auflösung: „viel detaillierter, die alte kannst du wegschmeißen"). Der
+Schalter ist entfernt, ebenso der alte Laubbaum der Nahsicht
+(`TreeMesh.build_broadleaf`, Büschel-Verschiebung in `tree.gdshader`). Die
+Bewerter sahen den Unterschied auf 2048 px kaum (Fable nah 4:0, sipgate 30
+GLEICH); unten der Stand als Experiment.
+
 Befund auf E3 aus der Nahansicht: der Wald wirkt wie Spielzeug. Laubkronen
 sind glatte Kugeln mit Kugel-Schattierung und harter Silhouette, ähnlich
 groß, stehen vereinzelt auf hellem Rasen; Gold-Laubbäume sind gelbe Kleckse.

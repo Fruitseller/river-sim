@@ -11,8 +11,8 @@ extends RefCounted
 ## und auf dem gröberen Render-Gitter auf). Kronen als Drehkörper mit
 ## `SEGMENTS` Segmenten: Nadelbaum in vier Etagen mit sternförmig
 ## hängenden Astspitzen, Laubbaum als gelappte Kuppel mit kurzem Stamm.
-## Nahsicht: `build_conifer` (diese Lathe, feiner) und `build_broadleaf`
-## (Krone aus Laubbüscheln, eigene Topologie).
+## Nahsicht: `build_conifer` (diese Lathe, feiner) und
+## `build_broadleaf_clumps` (Krone aus Laubbüscheln, eigene Topologie).
 ## `build_shadow` ist die Mischform in grob (6 Segmente, 4 Ringe, 3 Stammseiten,
 ## 54 Dreiecke): ferne Bäume (rund 20 Bildpunkte und weniger) und die
 ## Schattenkarte, wo die Form nur als Umriss zählt.
@@ -158,113 +158,6 @@ static func _make_mesh(con_p: PackedVector3Array, con_n: PackedVector3Array,
 	mesh.custom_aabb = AABB(Vector3(-0.7, TRUNK_BOTTOM, -0.7), Vector3(1.4, 1.2 - TRUNK_BOTTOM, 1.4))
 	return mesh
 
-## Laubbaum der Nahsicht: Stamm und eine Krone aus BLOBS Laubbüscheln
-## (Ikosaeder, einmal unterteilt, leicht verbeult). Eigene Topologie, also
-## keine Mischform: CUSTOM0/1 tragen dieselbe Form wie VERTEX/NORMAL.
-## Je Büschel tragen UV (x, z) und UV2.x (y) seine Mitte und `COLOR.b` seine
-## Nummer: tree.gdshader verschiebt und skaliert die Büschel je Baum, damit
-## keine zwei Kronen gleich aussehen (#341).
-const BLOBS := [
-	# Mitte (x, y, z), Radius — Höhe 1 wie die Lathe-Formen. Unregelmäßig:
-	# eine tragende Mitte, seitlich ausladende Äste, eine Spitze außer Achse.
-	[Vector3(0.00, 0.60, 0.00), 0.25], [Vector3(0.21, 0.50, 0.07), 0.19],
-	[Vector3(-0.19, 0.53, -0.09), 0.20], [Vector3(0.06, 0.80, -0.05), 0.17],
-	[Vector3(-0.07, 0.46, 0.21), 0.17], [Vector3(0.12, 0.68, -0.19), 0.17],
-	[Vector3(-0.15, 0.72, 0.10), 0.15], [Vector3(0.18, 0.40, -0.14), 0.14],
-	[Vector3(-0.02, 0.92, 0.04), 0.10],
-]
-
-static func build_broadleaf() -> ArrayMesh:
-	var p := PackedVector3Array()
-	var uv := PackedVector2Array()
-	var uv2 := PackedVector2Array()
-	var color := PackedColorArray()
-	var idx := PackedInt32Array()
-	var outward: Array[Vector3] = []
-	# Stamm, oben in die Krone hinein.
-	for s in TRUNK_SIDES:
-		var a := TAU * s / TRUNK_SIDES
-		var d := Vector3(cos(a), 0.0, sin(a))
-		p.append(d * TRUNK_RADIUS * 1.1 + Vector3(0, TRUNK_BOTTOM, 0))
-		p.append(d * TRUNK_RADIUS * 0.6 + Vector3(0, 0.55, 0))
-		color.append(Color(0.55, 0.0, 0.0))
-		color.append(Color(0.8, 0.0, 0.0))
-		uv.append(Vector2.ZERO)
-		uv.append(Vector2.ZERO)
-		uv2.append(Vector2.ZERO)
-		uv2.append(Vector2.ZERO)
-	for s in TRUNK_SIDES:
-		var t := (s + 1) % TRUNK_SIDES
-		var a := TAU * (s + 0.5) / TRUNK_SIDES
-		_quad(idx, outward, 2 * s, 2 * t, 2 * t + 1, 2 * s + 1, Vector3(cos(a), 0.0, sin(a)))
-	var ico := _icosphere()
-	var verts: PackedVector3Array = ico[0]
-	var faces: PackedInt32Array = ico[1]
-	var crown_lo := 0.28
-	var crown_hi := 0.98
-	for b in BLOBS.size():
-		var c: Vector3 = BLOBS[b][0]
-		var r: float = BLOBS[b][1]
-		var first := p.size()
-		for v in verts:
-			# Verbeulung: zwei Sinus-Lagen je Büschel verdreht.
-			var bump := 1.0 + 0.12 * sin(5.0 * v.x + 3.0 * v.z + b * 1.7) \
-				+ 0.08 * sin(7.0 * v.y - 4.0 * v.x + b)
-			var q := c + v * r * bump
-			p.append(q)
-			uv.append(Vector2(c.x, c.z))
-			uv2.append(Vector2(c.y, 0.0))
-			# Unten und zur Stammachse dunkler (Selbstschatten der Krone),
-			# die Unterseite jedes Büschels zusätzlich: die Krone liest sich
-			# als Ballen einzelner Laubpartien statt als glatte Kugel.
-			var h := clampf((q.y - crown_lo) / (crown_hi - crown_lo), 0.0, 1.0)
-			var outer := clampf(0.5 + 0.5 * Vector2(q.x, q.z).normalized().dot(Vector2(v.x, v.z)), 0.0, 1.0)
-			var under := clampf(0.5 + 0.5 * v.y, 0.0, 1.0)
-			color.append(Color(lerpf(0.30, 1.0, h) * lerpf(0.6, 1.0, outer) * lerpf(0.55, 1.0, under),
-				1.0, float(b + 1) / 16.0))
-		for f in faces.size() / 3:
-			var a := first + faces[3 * f]
-			var bb := first + faces[3 * f + 1]
-			var cc := first + faces[3 * f + 2]
-			_tri(idx, outward, a, bb, cc, (p[a] + p[bb] + p[cc]) / 3.0 - c)
-	_orient(idx, p, outward)
-	var n := _foliage_normals(p, idx, color, 0.5)
-	var mesh := _make_mesh(p, n, p, n, color, idx, uv, uv2)
-	return mesh
-
-## Ikosaeder, einmal unterteilt (42 Ecken, 80 Dreiecke), Einheitskugel.
-static func _icosphere() -> Array:
-	var t := (1.0 + sqrt(5.0)) / 2.0
-	var v: Array[Vector3] = [
-		Vector3(-1, t, 0), Vector3(1, t, 0), Vector3(-1, -t, 0), Vector3(1, -t, 0),
-		Vector3(0, -1, t), Vector3(0, 1, t), Vector3(0, -1, -t), Vector3(0, 1, -t),
-		Vector3(t, 0, -1), Vector3(t, 0, 1), Vector3(-t, 0, -1), Vector3(-t, 0, 1)]
-	for i in v.size():
-		v[i] = v[i].normalized()
-	var f := PackedInt32Array([0, 11, 5, 0, 5, 1, 0, 1, 7, 0, 7, 10, 0, 10, 11,
-		1, 5, 9, 5, 11, 4, 11, 10, 2, 10, 7, 6, 7, 1, 8,
-		3, 9, 4, 3, 4, 2, 3, 2, 6, 3, 6, 8, 3, 8, 9,
-		4, 9, 5, 2, 4, 11, 6, 2, 10, 8, 6, 7, 9, 8, 1])
-	var mid := {}
-	var out := PackedInt32Array()
-	for k in f.size() / 3:
-		var a := f[3 * k]
-		var b := f[3 * k + 1]
-		var c := f[3 * k + 2]
-		var ab := _midpoint(v, mid, a, b)
-		var bc := _midpoint(v, mid, b, c)
-		var ca := _midpoint(v, mid, c, a)
-		out.append_array([a, ab, ca, b, bc, ab, c, ca, bc, ab, bc, ca])
-	return [PackedVector3Array(v), out]
-
-# Array statt PackedVector3Array: Packed-Arrays kämen hier als Kopie an.
-static func _midpoint(v: Array[Vector3], mid: Dictionary, a: int, b: int) -> int:
-	var key := Vector2i(mini(a, b), maxi(a, b))
-	if not mid.has(key):
-		v.append(((v[a] + v[b]) * 0.5).normalized())
-		mid[key] = v.size() - 1
-	return mid[key]
-
 static func _tri(idx: PackedInt32Array, outward: Array[Vector3], a: int, b: int, c: int,
 		n: Vector3) -> void:
 	idx.append_array([a, b, c])
@@ -317,7 +210,7 @@ static func build_shadow() -> ArrayMesh:
 static func build_conifer() -> ArrayMesh:
 	return build(10)
 
-## Experiment „Wald" (#341, `RS_EXPERIMENT=1`): Laubkrone aus CLUMPS
+## Wald (#341, seit E4 Standard): Laubkrone aus CLUMPS
 ## Laubbüscheln, die tree_wood.gdshader zur Kamera stellt (kein Drehkörper,
 ## keine Kugelfläche). Je Büschel ein Viereck, alle vier Ecken an der
 ## Büschelmitte (VERTEX); die Ecke steht in UV (−1 … 1), Radius und Nummer in

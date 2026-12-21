@@ -110,7 +110,7 @@ layout(set = 0, binding = 15, std140) uniform Params {
 	float leaf_cool;          // 0 … 1: Laub zum kühlen, dunklen Immergrün
 	float stunt;              // Krummholz: Bäume schrumpfen zur Baumgrenze hin
 	float cloak_flat;         // Auwald: Anteil des Hangwalds auf flachem Land
-	float wood;               // 1/0: Experiment „Wald" (RS_EXPERIMENT=1, s. unten)
+	float pad0;
 	float pad1;
 	float pad2;
 	vec4 planes[6]; // Frustum, Normale nach außen: xyz·p − w > 0 heißt außen
@@ -306,10 +306,10 @@ void main() {
 	float region = vnoise(swp * 0.13 + vec2(19.1, 5.4));
 	float alt = clamp((hraw - p.conifer_lo) / max(p.conifer_hi - p.conifer_lo, 1e-6), 0.0, 1.0);
 	float share = clamp(alt * 0.9 + (region - 0.5) * 1.4 + (stand - 0.5) * 0.6 + 0.3, 0.05, 0.95);
-	// Experiment „Wald": Nadelbäume in Gruppen (~40 m) statt einzeln
-	// gestreut. Das Rauschen verschiebt den Zufall nur symmetrisch, der Anteil
-	// bleibt also; einzelne Nadelbäume im Laubwald bleiben.
-	float c_pick = p.wood > 0.5 ? r2.y + (vnoise(swp * 2.4 + vec2(5.1, 8.7)) - 0.5) * 0.9 : r2.y;
+	// Nadelbäume in Gruppen (~40 m) statt einzeln gestreut (#341). Das
+	// Rauschen verschiebt den Zufall nur symmetrisch, der Anteil bleibt also;
+	// einzelne Nadelbäume im Laubwald bleiben.
+	float c_pick = r2.y + (vnoise(swp * 2.4 + vec2(5.1, 8.7)) - 0.5) * 0.9;
 	float con = 1.0 - smoothstep(share - 0.04, share + 0.04, c_pick);
 	// Schlanke Nadelbäume decken je Baum nur gut ein Drittel der Fläche eines
 	// Laubbaums: sie stehen dichter (halber Rang, bleiben also bis zum
@@ -332,16 +332,11 @@ void main() {
 	// Unter der Symbolgröße (Übersicht) liest sich die feine Struktur nur
 	// als Ausdünnung: dort trägt der Bestand nur noch die großen Lichtungen.
 	float far = smoothstep(2.2, 4.5, k);
-	float core = max(max(smoothstep(0.50, 0.85, f), far), p.canopy_close);
-	float thin = mix(0.20, 1.0, smoothstep(0.42, 0.54, gap));
-	if (p.wood > 0.5) {
-		// Experiment „Wald": Horste statt Teppich. Wo die Waldmaske nur
-		// mittel trägt, öffnen sich Wiesen (~40 m) ganz, dazwischen schließt
-		// der Bestand; der volle Wald bleibt geschlossen. Gleich im Waldboden
-		// (terrain.gdshader, `tree_wood`).
-		core = max(max(smoothstep(0.65, 0.95, f), far), p.canopy_close);
-		thin = smoothstep(0.45, 0.52, gap);
-	}
+	// Horste statt Teppich (#341): wo die Waldmaske nur mittel trägt, öffnen
+	// sich Wiesen (~40 m) ganz, dazwischen schließt der Bestand; der volle
+	// Wald bleibt geschlossen. Dieselbe Formel im Waldboden (terrain.gdshader).
+	float core = max(max(smoothstep(0.65, 0.95, f), far), p.canopy_close);
+	float thin = smoothstep(0.45, 0.52, gap);
 	float dens = smoothstep(0.20, 0.50, fe)
 		* smoothstep(p.clear_cut, p.clear_cut + 0.07, clear)
 		* mix(thin, 1.0, core);
@@ -439,13 +434,9 @@ void main() {
 		hm = mix(1.30, 1.70, r3.y);
 		wm = mix(0.80, 1.05, r3.z);
 	} else {
-		hm = mix(0.62, 1.10, r3.y) * mix(0.85, 1.12, age);
-		wm = mix(0.85, 1.15, r3.z);
-		if (p.wood > 0.5) {
-			// Experiment „Wald": Höhe und Kronenbreite streuen unabhängig.
-			hm = mix(0.50, 1.18, r3.y * r3.y * (3.0 - 2.0 * r3.y)) * mix(0.85, 1.12, age);
-			wm = mix(0.78, 1.32, fract(r3.z * 7.13));
-		}
+		// Höhe und Kronenbreite streuen unabhängig (#341).
+		hm = mix(0.50, 1.18, r3.y * r3.y * (3.0 - 2.0 * r3.y)) * mix(0.85, 1.12, age);
+		wm = mix(0.78, 1.32, fract(r3.z * 7.13));
 	}
 
 	hm *= mix(1.0, 0.55, on_wall);
@@ -465,23 +456,18 @@ void main() {
 	vec3 ever = mix(vec3(0.020, 0.052, 0.027), vec3(0.050, 0.096, 0.032), smoothstep(0.35, 0.75, stand));
 	decid = mix(decid, ever * mix(0.85, 1.15, r2.x), p.leaf_cool);
 	vec3 golden = mix(vec3(0.200, 0.175, 0.030), vec3(0.150, 0.160, 0.036), r2.x);
-	if (p.wood > 0.5) {
-		// Experiment „Wald": Gold seltener und nur als Stich ins Laub statt
-		// als gelber Ball; dafür streut der Ton je Baum zwischen Gelb- und
-		// Blaugrün.
-		gold *= 0.8;
-		golden = mix(decid, golden, 0.75);
-		decid = mix(decid, vec3(0.036, 0.088, 0.046), fract(r2.w * 3.71) * 0.55 * (1.0 - lime));
-	}
+	// Gold seltener und nur als Stich ins Laub statt als gelber Ball; dafür
+	// streut der Ton je Baum zwischen Gelb- und Blaugrün (#341).
+	gold *= 0.8;
+	golden = mix(decid, golden, 0.75);
+	decid = mix(decid, vec3(0.036, 0.088, 0.046), fract(r2.w * 3.71) * 0.55 * (1.0 - lime));
 	decid = mix(decid, golden, gold);
 	vec3 bush = mix(vec3(0.036, 0.060, 0.018), vec3(0.050, 0.070, 0.020), r2.w);
 	decid = mix(decid, bush, shrub * (1.0 - gold));
 	vec3 conif = mix(vec3(0.012, 0.034, 0.030), vec3(0.020, 0.046, 0.032), r2.x);
 	vec3 tint = mix(decid, conif, con) * mix(0.8, 1.2, fract(r2.w * 7.31)) * p.leaf_tone;
-	if (p.wood > 0.5) {
-		// Experiment „Wald": jede Krone hebt sich im Ton von der Nachbarin ab.
-		tint *= mix(0.88, 1.14, fract(r2.w * 13.7));
-	}
+	// Jede Krone hebt sich im Ton von der Nachbarin ab (#341).
+	tint *= mix(0.88, 1.14, fract(r2.w * 13.7));
 
 	float size = vis * grow;
 	// Volle Größe; `size` skaliert erst nach der Prüfung unter der Krone.
@@ -519,9 +505,9 @@ void main() {
 	if (size <= 0.01) {
 		return;
 	}
-	if (p.wood > 0.5 && !open_land) {
-		// Experiment „Wald": im dichten Bestand breitere Laubkronen, sie
-		// greifen ineinander (Kronendach statt Einzelkugeln).
+	if (!open_land) {
+		// Im dichten Bestand breitere Laubkronen, sie greifen ineinander
+		// (Kronendach statt Einzelkugeln, #341).
 		w *= mix(1.0, mix(1.06, 1.03, con), smoothstep(0.45, 0.9, dens));
 	}
 	h *= size;

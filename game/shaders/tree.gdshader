@@ -5,10 +5,10 @@
 // Nadelbaum (VERTEX/NORMAL) und Laubbaum (CUSTOM0/CUSTOM1) mit derselben
 // Topologie (TreeMesh.gd), gemischt nach dem Anteil.
 //
-// #341: Laubkronen aus Büscheln (COLOR.b > 0, Mitte in UV/UV2) verschieben
-// und skalieren ihre Büschel je Baum (Saat aus dem Standort), Gebüsch zieht
-// die Krone bis zum Boden; Kronenbasis und Büschel-Unterseiten dunkel, die
-// Kuppe hell, damit die Formen im Streiflicht lesen.
+// Zeichnet Nadelbäume der Nahsicht, die ferne Mischform und die Schatten;
+// die nahen Laubbäume zeichnet tree_wood.gdshader (#341). Gebüsch zieht die
+// Krone bis zum Boden; Kronenbasis dunkel, die Kuppe hell, damit die Formen
+// im Streiflicht lesen.
 shader_type spatial;
 // Die Instanz skaliert ungleichmäßig (schlanke Nadelbäume): Normalen über
 // die inverse Transponierte.
@@ -54,18 +54,6 @@ void vertex() {
 	// Reihenfolge der Pass die Instanzen schreibt.
 	vec2 org = MODEL_MATRIX[3].xz;
 	float seed = fract(sin(dot(org, vec2(12.9898, 78.233))) * 43758.5453);
-	if (COLOR.b > 0.0) {
-		float bi = COLOR.b * 16.0;
-		vec3 c = vec3(UV.x, UV2.x, UV.y);
-		float h1 = tree_hash(seed * 61.3 + bi * 7.17);
-		float h2 = tree_hash(seed * 17.9 + bi * 3.31);
-		float h3 = tree_hash(seed * 29.1 + bi * 11.7);
-		float h4 = tree_hash(seed * 43.7 + bi * 5.93);
-		// Büschel fehlen teils (Lücken in der Krone), andere quellen auf.
-		float sc = mix(0.6, 1.25, h1);
-		vec3 off = (vec3(h2, h3, h4) - 0.5) * vec3(0.16, 0.10, 0.16);
-		v = c + off + (v - c) * sc;
-	}
 	if (shrub > 0.5) {
 		// Busch: Krone bis zum Boden, der Stamm verschwindet darunter.
 		v.y = (v.y - 0.27) / 0.73;
