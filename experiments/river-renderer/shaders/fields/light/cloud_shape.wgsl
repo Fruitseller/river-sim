@@ -60,7 +60,10 @@ fn clouds(p: vec3<f32>, cells: i32, chance: f32, r0: f32, r1: f32, puffs: i32, s
             continue;
         }
         let height = min(radius * mix(0.55, 1.0, b.z), THICK - 1.6);
-        var d = 8.0;
+        // Kern: hält die Wolke zusammen, auch wenn sie über der Insel schrumpft.
+        let core = vec3<f32>(0.62 * radius, 0.5 * height, 0.62 * radius);
+        let k0 = length((q - vec3<f32>(0.0, 0.3 * height, 0.0)) / core);
+        var d = (k0 - 1.0) * min(core.x, core.y);
         for (var i = 0; i < puffs; i++) {
             let u = rnd(id + vec3<i32>(17 * i + 7, 31 * i, 200 + i));
             let v = rnd(id + vec3<i32>(13 * i, 5 * i + 3, 400 + i));

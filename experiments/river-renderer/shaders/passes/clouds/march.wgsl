@@ -175,18 +175,18 @@ fn banks(origin: vec3<f32>, dir: vec3<f32>, limit: f32, offset: f32) -> Layer {
     var t = enter;
     var seen = 0.0;
     var weight = 0.0;
-    for (var k = 0; k < 160 && t < leave; k++) {
+    for (var k = 0; k < 200 && t < leave; k++) {
         let p = origin + dir * t;
         // Weit über dem Boden liegt nichts: große Schritte.
         let above = p.y - surface_height_lod(p.xz, 6.0);
-        let dt = clamp(0.35 * (above - 3.5), max(0.14, 0.0025 * t), 6.0);
+        let dt = clamp(0.35 * (above - 3.5), max(0.1, 0.0022 * t), 6.0);
         let q = p + dir * dt * offset;
         let density = bank_density(q, true);
         if (density > 0.001) {
             // Selbstschatten grob, dazu Berge und Kumuli.
             let shade = (bank_density(q + s * 0.4, false) * 0.8 + bank_density(q + s * 1.2, false) * 1.2);
             let v = sun_visibility_lod(q, 2.0) * cloud_sun_transmit(q);
-            let source = sun_light(q.y) * PI * v * scatter_sun(shade, mu) * sw(SW_CLOUD_LIGHT) + sky * 0.8
+            let source = sun_light(q.y) * PI * v * scatter_sun(shade, mu) * sw(SW_CLOUD_LIGHT) * 0.75 + sky * 0.7
                 + ground_glow(q.xz) * 0.4;
             let through = exp(-density * dt);
             let w = out.transmit * (1.0 - through);
@@ -222,7 +222,8 @@ fn cs_main(@builtin(global_invocation_id) id: vec3<u32>) {
     if (depth > 0.0) {
         limit = distance(world_at(pix), origin);
     }
-    let offset = fract(52.9829189 * fract(dot(vec2<f32>(id.xy), vec2<f32>(0.06711056, 0.00583715))) + 0.618034 * frame.time.w);
+    // 2×2-Muster: das bilineare Hochskalieren mittelt es wieder heraus.
+    let offset = fract(f32((id.x & 1u) * 2u + ((id.x ^ id.y) & 1u)) * 0.25 + 0.125 + 0.618034 * frame.time.w);
     var c = Layer(vec3<f32>(0.0), 1.0);
     if (sw_on(SW_CLOUDS)) {
         c = cumulus(origin, ray, limit, offset);

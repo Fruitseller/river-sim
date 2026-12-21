@@ -102,24 +102,33 @@ fn bank_density(p: vec3<f32>, fine: bool) -> f32 {
         return 0.0;
     }
     let above = p.y - surface_height_lod(p.xz, 3.0);
-    let thick = 0.9 + 2.2 * bank.r;
+    let thick = 1.4 + 2.6 * bank.r;
     let level = p.y - bank.g;
     let band = smoothstep(-0.9, 0.2, level) * (1.0 - smoothstep(0.35 * thick, thick, level));
-    let near = exp(-max(above - 0.4, 0.0) / 1.6) * smoothstep(-0.1, 0.5, above);
+    let near = exp(-max(above - 0.6, 0.0) / 1.5) * smoothstep(-0.1, 0.6, above);
     let body = band * near * bank.r;
     if (body < 0.02) {
         return 0.0;
     }
     let wind = vec3<f32>(frame.time.x * sw(SW_CLOUD_WIND) * 0.6 + sw(SW_CLOUD_SHIFT) * 0.2, 0.0, 0.0);
-    // Entlang des Winds gestreckt.
-    let q = (p - wind) * vec3<f32>(0.7, 1.5, 1.0);
-    let a = textureSampleLevel(noise_volume, samp_wrap, q / 13.0, 0.0);
-    // Schwaden statt Decke: nur wo zwei Wellen zusammentreffen.
-    let patches = textureSampleLevel(noise_volume, samp_wrap, q / 37.0 + 0.21, 0.0).a;
-    var d = body * (0.4 + 2.4 * smoothstep(0.42, 0.66, patches)) - (1.0 - a.a) * 1.25;
-    if (fine) {
-        let b = textureSampleLevel(noise_volume, samp_wrap, (q - 0.6 * wind) / 4.1, 0.0);
-        d -= (1.0 - b.g) * 0.6 * (1.0 - smoothstep(0.0, 0.7, d));
+    // Entlang des Winds gestreckt. Grobe Wellen entscheiden, wo Schwaden stehen;
+    // was davon Wolke wird, entscheidet die Schwelle auf dem ganzen Rauschen:
+    // so sind auch die Körper zerrissen, nicht nur ihre Ränder.
+    let q = (p - wind) * vec3<f32>(0.75, 1.25, 1.0);
+    let patches = textureSampleLevel(noise_volume, samp_wrap, q / 41.0 + 0.21, 0.0).a;
+    let cover = body * smoothstep(0.36, 0.60, patches);
+    if (cover < 0.05) {
+        return 0.0;
     }
+    let a = textureSampleLevel(noise_volume, samp_wrap, q / 17.0, 0.0);
+    var n = 0.52 * a.a + 0.26;
+    if (fine) {
+        let warp = (a.rgb - 0.5) * 2.2;
+        let b = textureSampleLevel(noise_volume, samp_wrap, (q + warp - 0.5 * wind) / 6.1, 0.0);
+        let c = textureSampleLevel(noise_volume, samp_wrap, (q + 1.6 * warp - 0.8 * wind) / 2.3, 0.0);
+        n = 0.52 * a.a + 0.32 * b.g + 0.16 * c.g;
+    }
+    let least = 0.78 - 0.42 * cover;
+    let d = smoothstep(least, least + 0.24, n) * (0.25 + 0.75 * cover) * 1.3;
     return max(d, 0.0) * sw(SW_CLOUD_BANKS);
 }
