@@ -58,13 +58,22 @@ float ign(vec2 px) {
 }
 
 // Anteil in der Sonne an `pos` (Geländeschatten aus der Schattenkarte).
+// Weich statt Ja/Nein: mit wenigen Abgriffen je Strahl zeichnete der harte
+// Test jeden Grat als scharfen Strahl über das Meer (Gegenlicht, #341). Am
+// Rand des Quadrats endet die Karte, dort laufen die Schatten aus.
 float sun_lit(vec3 pos) {
 	vec2 uv = pos.xz / p.far_fade.z + 0.5;
 	if (any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0)))) {
 		return 1.0;
 	}
-	return step(textureLod(shadow_tex, uv, 0.0).r, pos.y + 0.05);
+	float lit = smoothstep(-0.6, 0.6, pos.y + 0.05 - textureLod(shadow_tex, uv, 0.0).r);
+	vec2 edge = min(uv, 1.0 - uv);
+	return mix(1.0, lit, smoothstep(0.0, 0.05, min(edge.x, edge.y)));
 }
+
+// Im Schatten der Luft bleibt Licht, das andere Luft schon gestreut hat
+// (Mehrfachstreuung); die Einfachstreuung allein machte ihn zu dunkel.
+const float AIR_SHADOW_FLOOR = 0.35;
 
 // `margin` hebt den Kartenwert an (vorsichtige Vorprüfung auf groben Stufen).
 float cover_at(vec2 xz, float lod, float margin) {
@@ -141,7 +150,7 @@ void main() {
 				float t = 1.0 - (float(i) + jitter) / float(taps);
 				lit += sun_lit(origin + dir * dist * (1.0 - t * t));
 			}
-			lit /= float(taps);
+			lit = mix(AIR_SHADOW_FLOOR, 1.0, lit / float(taps));
 		}
 		vec3 trans;
 		vec3 scatter;

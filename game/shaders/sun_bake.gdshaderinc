@@ -103,7 +103,12 @@ float sun_bake_lit(vec3 world_pos) {
 		hd = mix(textureLod(sun_bake_prev_tex, uv, 0.0).rg, hd, sun_bake_blend);
 	}
 	float w = sun_bake_soft.y + hd.g * sun_bake_soft.z;
-	return 1.0 - smoothstep(-w, w, hd.r - sun_bake_soft.x - world_pos.y);
+	float lit = 1.0 - smoothstep(-w, w, hd.r - sun_bake_soft.x - world_pos.y);
+	// Am Rand des Quadrats endet die Karte: lange Schatten (tiefe Sonne)
+	// laufen dort aus, statt an einer Geraden abzubrechen.
+	vec2 edge = min(uv, 1.0 - uv);
+	lit = mix(1.0, lit, smoothstep(0.0, 0.05, min(edge.x, edge.y)));
+	return lit;
 }
 
 float sun_bake_schlick(float u) {

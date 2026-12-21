@@ -396,6 +396,45 @@ grün. `SimCore/` und `Extension/` sind gegenüber E1 unverändert.
   statt eines Bergs; nicht reproduzierbar (Neuaufnahme sauber), Ursache
   unbekannt, vermutlich nicht Küste (kein geteilter Pfad).
 
+## Sonnenrichtung: Gegenlicht geprüft, geparkt (2026-12-21)
+
+In allen drei Standardansichten steht die Sonne (Azimut −50°) hinter der
+Kamera: Wasser kann dort nicht glitzern, Gegenlicht fehlt. Die drei
+Zielbilder haben die Sonne dagegen hinten links. Die Sonne ist fest in der
+Welt (#151), eine Richtung muss also für alle drei Ansichten tragen;
+`RS_LOOK_SET` mit `sun_azimuth` dreht sie (Standard unverändert).
+
+| Variante (unter `RS_EXPERIMENT=1`) | Fable gegen E3 | sipgate gegen E3 |
+| --- | --- | --- |
+| 180° | 10:20 (Tal 10:0, Totale 0:10, Nah 0:10) | 18:12 (Tal 10:0, Nah 3:7) |
+| 130° | – | 7:19 |
+| −100° plus Himmels- und Umgebungslicht, Belichtung 1,2 | 5:16 (Totale 0:10, Tal 9 GLEICH) | 13:14 |
+
+Das Tal gewinnt im Gegenlicht klar, Totale und Nahansicht verlieren. Die
+Begründungen sind über beide Bewerter gleich: Felswände im Gegenlicht
+„versumpfen blaustichig", der Wald wird fast schwarz, und auf dem
+Flachwasser liegen lange, gezackte Schatten der Küstenfelsen
+(`img/sonne-gegenlicht.jpg`, Spalten E3, 180°, −100° mit Himmelslicht).
+
+Was dabei gefunden und behoben ist:
+
+- Die Lichtbündel des Luft-Passes (`shaders/air/pass.glsl`) entschieden je
+  Abgriff hart „Sonne ja/nein" und brachen am Rand der Schattenkarte an
+  einer Geraden ab. Jetzt weiche Kante, ein Rest Streulicht im Schatten
+  (`AIR_SHADOW_FLOOR`) und Auslauf am Rand; dasselbe Auslaufen in
+  `sun_bake.gdshaderinc`.
+- Die Zacken auf dem Wasser stammen NICHT aus der Luft (Aufnahme mit
+  `air_shaft_taps` 0 unverändert), sondern aus dem Sonnenschatten auf der
+  Wasserfläche selbst: das Flachwasser ist fast nur vom Grund beleuchtet,
+  im Schatten wird es dunkelblau. Bei −50° fallen diese Schatten von der
+  Kamera weg und sind kaum zu sehen.
+
+Neue Entwurfsschlüssel für weitere Versuche: `sun_azimuth`,
+`air_exposure`, `air_ambient`, `air_bounce` (Himmelslicht der Hänge),
+`air_shaft_taps`. Bevor Gegenlicht wieder antritt, braucht es warmes
+Streulicht in den Schattenseiten statt nur des blauen Himmels und einen
+Wasserschatten, der Spiegelung und Streuung im Wasser getrennt behandelt.
+
 ## Offene Punkte
 
 - Werte der Fluss- und Waldsäule stehen noch als Shader-Konstanten, nicht im
