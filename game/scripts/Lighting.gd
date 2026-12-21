@@ -197,7 +197,7 @@ const AIR_CLOUD_DETAIL := 0.11
 ## Form (Welteinheiten): Tiefe des Rands, bis zu der die Deckung voll
 ## ansteigt; Tiefe der Quellkuppen; Tiefe der Fransen am Rand. `w`: Anteil
 ## des Sonnenlichts, den der Wolkenschatten nimmt (Gelände, Meer, Luft).
-const AIR_CLOUD_FORM := Vector4(2.5, 1.6, 0.5, 0.65)
+const AIR_CLOUD_FORM := Vector4(2.5, 2.0, 0.5, 0.65)
 const AIR_CLOUD_SUN := Vector3(1.12, 0.96, 0.74)
 const AIR_CLOUD_AMBIENT := Vector3(0.17, 0.22, 0.31)
 ## Reichweite des Strahls (Welteinheiten), Schritte je Pixel, Drift je

@@ -112,7 +112,7 @@ float ground_clear(vec2 xz) {
 // Deckung schnell an (steile Flanken statt Watte-Kuppeln), die Zellen der
 // Karte heben einzelne Türme über ihre Nachbarn.
 float cloud_top(vec2 m) {
-	return (0.18 + 0.82 * pow(m.x, 0.6)) * (0.5 + 0.5 * smoothstep(0.35, 0.85, m.y));
+	return (0.26 + 0.74 * pow(m.x, 0.5)) * (0.5 + 0.5 * smoothstep(0.35, 0.85, m.y));
 }
 
 // Dichte an `pos`; `detail` nimmt das 3D-Rauschen dazu (für die fernen
@@ -145,8 +145,12 @@ float cloud_density(vec3 pos, float lod, float step_len, bool detail, out float 
 		return 0.0;
 	}
 	float thick = p.cloud_alt.y;
-	float inside = min(min(m.x * p.cloud_form.x, (top - h) * thick), h * thick * 4.0);
-	float up = smoothstep(0.05, 0.4, rel);
+	// Die Basis ist schmaler als der Bauch: an der Unterkante zieht der Rand
+	// ein, darüber wölben sich die Flanken vor (sonst lag jede Wolke als
+	// flache Scheibe mit glatter Unterkante auf dem Meer).
+	float tuck = (1.0 - smoothstep(0.0, 0.3, rel)) * 0.45 * p.cloud_form.x;
+	float inside = min(min(m.x * p.cloud_form.x - tuck, (top - h) * thick), h * thick * 4.0);
+	float up = smoothstep(0.03, 0.3, rel);
 	if (detail) {
 		vec3 q = (pos + vec3(p.cloud_drift.x, 0.0, p.cloud_drift.y)) * p.cloud_drift.z;
 		vec2 n = textureLod(cloud_noise, q, 0.0).rg;
@@ -182,7 +186,7 @@ float cloud_shadow(vec3 pos) {
 	// Halb so stark wie auf dem Boden: die Luft unter der Wolke bekommt
 	// Streulicht aus der besonnten Luft daneben, und der Dunst über dem
 	// fernen Meer soll nicht in Flecken zerfallen.
-	return 1.0 - smoothstep(0.0, 0.3, cov) * p.cloud_form.w * 0.5 * near;
+	return 1.0 - smoothstep(0.12, 0.45, cov) * p.cloud_form.w * 0.5 * near;
 }
 
 void main() {
