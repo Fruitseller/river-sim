@@ -294,6 +294,18 @@ Lehre aus i5: weniger Schnee verliert jede Ansicht mit Gipfeln, auch wenn
 der Fels gewinnt; der Schnee muss bleiben und nur seine Form ändern.
 
 
+## Talnebel unter „Licht und Luft" (2026-12-21)
+
+Aus der Totalen lagen die Lagen des Talnebels (`valley_fog.gdshader`) als
+graue, unbeleuchtete Flecken über dem Talboden: der erste Eindruck ist
+Schmutz auf dem Bild, nicht Dunst. Der Hangnebel ist es nicht (Aufnahme mit
+`mist_opacity` 0 unverändert), ohne Talnebel ist das Tal klar
+(`img/talnebel-luft-ab.jpg`, links E2, rechts ohne Talnebel). Mit
+`RS_EXPERIMENT=1` trägt die Luftperspektive die Tiefe; dort ist der
+Talnebel jetzt aus (`Atmosphere._valley_fog_gain`, `RS_LOOK_SET` mit
+`valley_fog` stellt ihn für Vergleiche wieder ein). Ohne den Schalter
+bleibt er wie in E1.
+
 ## Offene Punkte
 
 - Werte der Fluss- und Waldsäule stehen noch als Shader-Konstanten, nicht im
