@@ -96,7 +96,8 @@ enum CorridorProfile {
     /// Kalibrier-Register.
     static let shoreFraction = WaterRender.corridorShoreFraction
     /// Thalweg-Versatz zum Prallhang (Anteil der Wasser-Halbbreite × Bogen).
-    /// #341: 0,5 statt 0,4, die tiefe Rinne liegt am Außenufer.
+    /// #341: 0,5 statt 0,4, die tiefe Rinne liegt am Außenufer. Wie
+    /// `bedShelf` im Kalibrier-Register (`water.gdshader` färbt danach).
     static let thalwegShift = 0.5
     /// Der Thalweg rückt nicht in eine Wand (#341, Befund Linux-CI): steht
     /// das Gelände am versetzten Thalweg über dem Wasserspiegel (Prallhang
@@ -108,14 +109,14 @@ enum CorridorProfile {
     /// scharfen Bogen (Bogenstärke −0,89, Halbbreite 2,25 Zellen) bei +1,0
     /// Zellen, die Wand beginnt bei +0,75; das Gelände dort stand bis 0,05
     /// über dem Deckel. Gilt nur für das Mesh; `water.gdshader` färbt weiter
-    /// nach dem festen Versatz (`CORRIDOR_THALWEG_SHIFT`), an solchen Wänden
+    /// nach dem festen Versatz (`water_corridor_thalweg_shift`), an solchen Wänden
     /// sticht ohnehin das Gelände durch das Wasser (`wetRock`-Wächter).
     static let thalwegWallSteps = 4
     /// Kiesbank am Gleithang (#341, Vorlage f): die Uferkante rückt um so
     /// viele Zellen × Gleithang-Anteil weiter ins Innere des Bogens (bis zur
     /// Schutzmaske, `maxReachCells`, und zum Krümmungsradius). Dazwischen
     /// liegt die Bank flach knapp über dem Wasser und steigt erst außen zur
-    /// Aue an (`barShoulder*`).
+    /// Aue an (`shoulderAt`, `shoulderHeight`).
     static let barExtraCells = 1.4
     /// Lage und Höhe des Knicks der Böschung zwischen Uferlinie und
     /// Uferkante: Anteil des Wegs bzw. der Höhe, linear in `gamma`

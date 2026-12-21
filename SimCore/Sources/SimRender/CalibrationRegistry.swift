@@ -162,6 +162,10 @@ public enum CalibrationRegistry {
         ("water_corridor_shore", WaterRender.corridorShoreFraction),
         ("water_corridor_shore_bend", WaterRender.corridorShoreBendShift),
         ("water_corridor_shore_inner", WaterRender.corridorShoreInnerShift),
+        // Thalweg und Bett-Schelf des Querprofils, Mesh und Band-Färbung (#341).
+        ("water_corridor_thalweg_shift", CorridorProfile.thalwegShift),
+        ("water_corridor_bed_shelf_base", CorridorProfile.bedShelf.base),
+        ("water_corridor_bed_shelf_bend", CorridorProfile.bedShelf.bend),
         // Abstand des Deckels über dem Gelände (#261).
         ("water_corridor_lid_clearance", CorridorProfile.lidClearance),
         ("water_ribbon_bank_opacity", WaterRender.ribbonBankOpacity),

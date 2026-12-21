@@ -733,13 +733,13 @@ func _ready() -> void:
 ## der Studie doppelt so viel ohne sichtbaren Gewinn (die Dreiecke liegen in der
 ## Übersicht unter einem Pixel), Normalen und Rinnen kommen ohnehin aus der
 ## feineren Backtextur. Messreihe: docs/graphics-quality.md, Abschnitt #153.
+static func terrain_grid_for(quality: String, n: int) -> int:
+	return PERFORMANCE_TERRAIN_GRID if quality == "performance" else n
+
 ## Vertices je Gitterabstand (#341, `RS_TERRAIN_DENSITY`, 1/2/4).
 static func terrain_density() -> int:
 	var env := OS.get_environment("RS_TERRAIN_DENSITY")
 	return clampi(int(env), 1, 4) if env.is_valid_int() else 4
-
-static func terrain_grid_for(quality: String, n: int) -> int:
-	return PERFORMANCE_TERRAIN_GRID if quality == "performance" else n
 
 func _diag() -> void:
 	_settle_sim()
@@ -1756,6 +1756,8 @@ func _load_world(path: String = SAVE_PATH) -> void:
 		amplifier.sea = sea  # Küstensaum der Verfeinerung
 	if coast_field != null:
 		coast_field.sea = sea
+	if air != null:
+		air.set_sea_y(sea * hscale)  # Wolkenbasis, Luft-Pass, Himmelskarte
 	var y_range := _tile_height_range()
 	terrain_tiles.set_height_range(y_range.x, y_range.y)
 	_after_sim(FRAME_SETTLED) # Wasser-Blend 1.0 → kein Überblenden aus der alten Welt
@@ -2837,11 +2839,11 @@ func _canopy_vertex_lift(i: int, j: int) -> float:
 static func relief_geometry_fade(year: float, age: float) -> float:
 	return smoothstep(0.0, age, year)
 
-## Sichtbare Höhe unter einem Weltpunkt (nur x/z zählen).
 ## Sim-Höhe in Welt-Y an einem Weltpunkt (ohne Verschiebung und Dach).
 func _ground_y(x: float, z: float) -> float:
 	return _sample_h((x + half) / step, (z + half) / step) * hscale
 
+## Sichtbare Höhe unter einem Weltpunkt (nur x/z zählen).
 func _surface_y_at(p: Vector3) -> float:
 	return _surface_y((p.x + half) / step, (p.z + half) / step)
 

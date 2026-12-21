@@ -137,7 +137,11 @@ final class WaterUniformsTests: XCTestCase {
     /// Uferlinie des Korridors: das Band endet dort, der Korridor setzt dort
     /// seinen nassen Saum an (Gremium, Befund 1).
     private static let corridorShoreScalars = ["water_corridor_shore", "water_corridor_shore_bend",
-                                                 "water_corridor_shore_inner"]
+                                                 "water_corridor_shore_inner",
+                                                 // Querprofil: Band färbt wie das Korridor-Mesh (#341).
+                                                 "water_corridor_thalweg_shift",
+                                                 "water_corridor_bed_shelf_base",
+                                                 "water_corridor_bed_shelf_bend"]
     /// Deckel-Abstand über dem Gelände an verbreiterten Kanten: Band und
     /// Korridor heben ihren Deckel gleich weit (`CorridorProfile.lidClearance`, #261).
     private static let corridorLidScalars = ["water_corridor_lid_clearance"]
