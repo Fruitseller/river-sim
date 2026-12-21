@@ -12,7 +12,8 @@ struct Sample {
     extinction: vec3<f32>,
 }
 
-fn air_at(p: vec3<f32>, mu: f32, footprint: f32) -> Sample {
+// `blur`: senkrechte Ausdehnung des Abschnitts, für den der Punkt steht.
+fn air_at(p: vec3<f32>, mu: f32, footprint: f32, blur: f32) -> Sample {
     let h = altitude_km(p.y);
     let m = atm_medium(h);
     let k = sw(SW_AIR_AP) * ATM_KM_PER_UNIT;
@@ -25,52 +26,58 @@ fn air_at(p: vec3<f32>, mu: f32, footprint: f32) -> Sample {
     let single = m.scatter_r * phase_rayleigh(mu) + m.scatter_m * phase_mie(mu, ATM_HAZE_G);
     let multi = (m.scatter_r + m.scatter_m) * atm_multi(h, light_info.sun_disc.w) * ATM_SUN_E * PI;
     var s = Sample((sun * v * single + multi) * k, m.extinction * k);
-    if (sw_on(SW_AIR_MIST)) {
-        let fog = mist_at(p) * sw(SW_AIR_MIST);
-        if (fog > 0.0) {
-            // Tröpfchen: weiß, kräftig nach vorn; dazu gestreutes Himmelslicht.
-            let sky = vec3<f32>(light_globals.sky_sh[0].x, light_globals.sky_sh[1].x, light_globals.sky_sh[2].x)
-                / 0.282095 / (4.0 * PI);
-            s.source += fog * (sun * v * phase_mie(mu, 0.6) + sky);
-            s.extinction += vec3<f32>(fog);
-        }
+    // Tröpfchen und Dunst: hell, kräftig nach vorn gestreut; dazu Himmelslicht.
+    let fog = select(0.0, mist_at(p, v, blur) * sw(SW_AIR_MIST), sw_on(SW_AIR_MIST));
+    let layer = select(0.0, layer_at(p), sw_on(SW_AIR_LAYER));
+    if (fog + layer > 0.0) {
+        let sky = sky_average();
+        s.source += fog * (sun * v * (0.75 * phase_mie(mu, 0.6) + 0.25 / (4.0 * PI)) + sky)
+            // Nach vorn streuen die groben Teilchen, farbneutral (weißer Hof der
+            // Sonne), rundum die feinen, bläulich.
+            + layer * (sun * v * phase_mie(mu, 0.74) + 0.55 * sky * ATM_FINE_TINT);
+        s.extinction += fog + layer * ATM_FINE_TINT;
     }
     return s;
 }
 
-// Bodennebel: kalte Luft sammelt sich über dem tiefsten Punkt der Umgebung, wo
-// das Gelände sie einschließt, und hält sich nur, wo die Sonne noch nicht
-// hinkommt. Liefert die Extinktion je Welteinheit.
-fn mist_at(p: vec3<f32>) -> f32 {
+// Talnebel aus dem Kaltluftsee (fog_pool.wgsl): eine Bank mit gewellter Oberkante,
+// aus der Hügel ragen. Er reißt über den Flüssen auf und löst sich auf, wo ihn
+// die Sonne erreicht (`air_mist_lie` hält ihn am frühen Morgen auch dort).
+// Liefert die Extinktion je Welteinheit.
+fn mist_at(p: vec3<f32>, v: f32, blur: f32) -> f32 {
     let uv = sim_uv(p.xz);
     if (any(uv < vec2<f32>(0.0)) || any(uv > vec2<f32>(1.0))) {
         return 0.0;
     }
-    // Über mehrere Texel gemittelt, die groben Minima sind stufig.
-    var floor_y = 0.0;
-    var rim = 0.0;
-    let e = 1.0 / f32(textureDimensions(height_minmax, 5).x);
-    for (var k = 0; k < 4; k++) {
-        let o = vec2<f32>(f32(k & 1) - 0.5, f32(k >> 1u) - 0.5) * 2.0 * e;
-        floor_y += 0.25 * textureSampleLevel(height_minmax, samp_linear, uv + o, 5.0).x;
-        rim += 0.25 * textureSampleLevel(height_minmax, samp_linear, uv + o * 2.0, 6.0).y;
-    }
-    floor_y = max(floor_y, frame.grid.w);
-    let above = p.y - floor_y;
-    // Früh am Tag liegt der Nebel auch in der Sonne und in offenen Auen.
+    let pool = textureSampleLevel(fog_pool, samp_linear, uv, 0.0);
     let lie = sw(SW_AIR_MIST_LIE);
-    let thick = mix(0.9, 0.7, lie);
-    if (above > 5.0 * thick) {
+    let depth = pool.g * mix(0.55, 1.25, lie);
+    let above = p.y - pool.r;
+    if (depth < 0.05 || above > 1.7 * depth + blur) {
         return 0.0;
     }
-    let enclosed = smoothstep(1.5, 6.0, rim - floor_y);
-    let shade = 1.0 - sun_visibility_lod(vec3<f32>(p.x, p.y - 0.3, p.z), 4.0);
-    let wind = vec3<f32>(0.03, 0.0, 0.02) * frame.time.x;
-    let n = textureSampleLevel(noise_volume, samp_wrap, (p * vec3<f32>(1.0, 1.6, 1.0) + wind) / 11.0, 0.0);
-    let fine = textureSampleLevel(noise_volume, samp_wrap, (p * vec3<f32>(1.0, 1.6, 1.0) + wind * 2.0) / 3.7, 0.0);
-    let body = exp(-max(above, 0.0) / thick) * mix(enclosed, 0.5 * smoothstep(0.3, 2.5, rim - floor_y), lie * (1.0 - enclosed))
-        * mix(shade, 1.0, max(lie, 0.15)) * light_field_weight(p.xz);
-    return max(body * 1.9 * n.a - 0.28 * (1.0 - fine.g) - 0.1, 0.0);
+    let wind = vec3<f32>(0.05, 0.0, 0.012) * frame.time.x;
+    let q = (p - wind) * vec3<f32>(1.0, 1.7, 1.0);
+    let broad = textureSampleLevel(noise_volume, samp_wrap, q / 23.0, 0.0);
+    let fine = textureSampleLevel(noise_volume, samp_wrap, q / 5.9 + 0.31, 0.0);
+    // Oberkante: grobe Wellen, daran feine Schwaden.
+    let top = depth * (0.55 + 1.3 * (broad.a - 0.5)) + 0.55 * (fine.g - 0.55);
+    // Eine Scheibe des Volumens ist oft dicker als die Bank: weiche Kante in ihrer
+    // Breite, sonst treten die Scheiben als Rippel hervor.
+    let soft = 0.3 + 0.5 * blur;
+    let thin = min((top + 0.3) / (2.0 * soft), 1.0);
+    let bank = smoothstep(soft, -soft, above - top) * mix(1.0, thin, clamp(blur, 0.0, 1.0));
+    let torn = 1.0 - 0.9 * pool.b * smoothstep(0.75, 0.35, fine.a + 0.25 * (broad.a - 0.5));
+    let body = bank * torn * mix(0.35, 1.0, pool.a) * smoothstep(0.30, 0.52, broad.a + 0.35 * lie);
+    return body * mix(1.0 - v, 1.0, max(lie, 0.08)) * (0.45 + 0.75 * fine.g) * light_field_weight(p.xz);
+}
+
+// Dunstschicht unter der Inversion: Aerosol, das der Tag nicht über diese Höhe
+// hebt. In ihr stehen die Lichtfinger, die Scharten und Wolkenlücken werfen.
+fn layer_at(p: vec3<f32>) -> f32 {
+    let wave = textureSampleLevel(noise_volume, samp_wrap, vec3<f32>(p.x - 0.1 * frame.time.x, 0.0, p.z) / 90.0, 0.0).a;
+    let top = frame.grid.w + sw(SW_AIR_LAYER_TOP) + 3.0 * (wave - 0.5);
+    return sw(SW_AIR_LAYER) * smoothstep(1.2, -1.2, p.y - top) * (0.6 + 0.8 * wave);
 }
 
 @compute @workgroup_size(8, 8)
@@ -91,7 +98,7 @@ fn cs_main(@builtin(global_invocation_id) id: vec3<u32>) {
         let dt = (t1 - t0) / f32(steps);
         for (var j = 0; j < steps; j++) {
             let t = t0 + (f32(j) + 0.5) * dt;
-            let s = air_at(cam + dir * t, mu, max(spread * t, dt));
+            let s = air_at(cam + dir * t, mu, max(spread * t, dt), dt * abs(dir.y));
             let step_t = exp(-s.extinction * dt);
             light += through * s.source * (1.0 - step_t) / max(s.extinction, vec3<f32>(1e-9));
             through *= step_t;

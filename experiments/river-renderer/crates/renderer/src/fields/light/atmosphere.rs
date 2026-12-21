@@ -20,6 +20,8 @@ pub const OZONE: Vec3 = Vec3::new(2.86e-3, 1.48e-3, 0.015e-3);
 pub const HAZE_KM: f32 = 1.5;
 /// Extinktion des Dunsts relativ zu 550 nm.
 pub const HAZE_TINT: Vec3 = Vec3::new(0.87, 1.0, 1.24);
+/// Dasselbe für feinen Dunst (Ångström-Exponent 1,9) der bodennahen Schicht.
+pub const FINE_TINT: Vec3 = Vec3::new(0.82, 1.0, 1.37);
 /// Einfachstreu-Albedo des Dunsts.
 pub const HAZE_ALBEDO: f32 = 0.94;
 pub const HAZE_G: f32 = 0.78;
@@ -65,10 +67,12 @@ pub fn wgsl() -> String {
          const ATM_OZONE = {};\n\
          const ATM_HAZE_TINT = {};\nconst ATM_HAZE_KM: f32 = {HAZE_KM:?};\n\
          const ATM_HAZE_ALBEDO: f32 = {HAZE_ALBEDO:?};\nconst ATM_HAZE_G: f32 = {HAZE_G:?};\nconst ATM_HAZE_SIDE: f32 = {HAZE_SIDE:?};\n\
+         const ATM_FINE_TINT = {};\n\
          const ATM_SUN_E: f32 = {SUN_E:?};\nconst ATM_KM_PER_UNIT: f32 = {KM_PER_UNIT:?};\n",
         v(RAYLEIGH),
         v(OZONE),
-        v(HAZE_TINT)
+        v(HAZE_TINT),
+        v(FINE_TINT)
     )
 }
 

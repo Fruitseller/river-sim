@@ -39,6 +39,7 @@ pub(super) struct Indirect {
     blend_step: Cell<f32>,
     /// Bilder, die der laufende Durchgang schon braucht.
     frames: Cell<u32>,
+    slow: Cell<bool>,
 }
 
 impl Indirect {
@@ -54,6 +55,7 @@ impl Indirect {
             blend: Cell::new(1.0),
             blend_step: Cell::new(1.0),
             frames: Cell::new(0),
+            slow: Cell::new(false),
         }
     }
 
@@ -68,7 +70,9 @@ impl Indirect {
         self.blend.get().min(1.0)
     }
 
-    pub fn request(&self, horizon: bool) {
+    /// `slow`: nur Wolken sind gezogen, es genügt ein Bruchteil des Budgets.
+    pub fn request(&self, horizon: bool, slow: bool) {
+        self.slow.set(slow && (self.slow.get() || !self.wanted.get() && self.next.get().is_none()));
         self.wanted.set(true);
         self.horizon.set(self.horizon.get() || horizon);
     }
@@ -88,6 +92,7 @@ impl Indirect {
             self.frames.set(self.frames.get() + 1);
             let jobs = &self.jobs[(self.shown.get() + 1) % SETS];
             let bounces = ctx.switches.get("gi_bounce") as u32;
+            let budget = if self.slow.get() { 0.25 * budget } else { budget };
             let mut left = if at_once { f32::MAX } else { budget };
             let mut k = first;
             let mut steps: Vec<&Step> = Vec::new();

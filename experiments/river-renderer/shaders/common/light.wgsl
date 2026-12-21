@@ -220,7 +220,15 @@ fn sun_visibility(s: ShadePoint) -> f32 {
 // Sonnenfarbe aus dem Durchlass der Luft: Gipfel stehen in hellerem, weißerem
 // Licht als das Meer.
 fn sun_light(y: f32) -> vec3<f32> {
-    return ATM_SUN_E * atm_transmittance(altitude_km(y), light_info.sun_disc.w);
+    var e = ATM_SUN_E * atm_transmittance(altitude_km(y), light_info.sun_disc.w);
+    let layer = sw(SW_AIR_LAYER);
+    if (layer > 0.0) {
+        // Der Weg durch die Dunstschicht dämpft und rötet: unten goldenes Licht,
+        // über der Inversion klares. Die Hälfte der Streuung geht geradeaus weiter.
+        let above = max(frame.grid.w + sw(SW_AIR_LAYER_TOP) - y, 0.0) / max(light_info.sun_disc.w, 0.05);
+        e *= exp(-0.5 * layer * min(above, 90.0) * ATM_FINE_TINT);
+    }
+    return e;
 }
 
 // ------------------------------------------------- Himmel und Abpraller

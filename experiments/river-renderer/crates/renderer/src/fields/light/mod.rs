@@ -48,12 +48,14 @@ pub const SWITCHES: &[Switch] = &[
     },
     Switch { name: "air_ap", default: 0.19, doc: "Luft vor dem Gelände: Dichte relativ zum Himmel, 0 = aus" },
     Switch { name: "air_shafts", default: 1.0, doc: "Bergschatten in der Luft (Lichtschächte)" },
-    Switch { name: "air_mist", default: 1.0, doc: "Bodennebel in schattigen Tälern (Dichte), 0 = aus" },
+    Switch { name: "air_mist", default: 1.0, doc: "Talnebel in Kaltluftseen (Dichte), 0 = aus" },
+    Switch { name: "air_mist_lie", default: 0.0, doc: "Talnebel auch in der Sonne und mächtiger (Morgen), 0…1" },
     Switch {
-        name: "air_mist_lie",
+        name: "air_layer",
         default: 0.0,
-        doc: "Bodennebel auch in der Sonne und in offenen Auen (Morgen), 0…1",
+        doc: "Dunstschicht unter der Inversion (Extinktion je Einheit), trägt Lichtfinger",
     },
+    Switch { name: "air_layer_top", default: 9.5, doc: "Oberkante der Dunstschicht über dem Meer (Einheiten)" },
     Switch { name: "clouds", default: 1.0, doc: "Kumuli (Körper, Schatten, Schächte)" },
     Switch { name: "cloud_banks", default: 1.0, doc: "Hangwolken im Luv (Dichte), 0 = aus" },
     Switch { name: "cloud_shadow", default: 1.0, doc: "Wolkenschatten auf Land, Meer und Dunst (Stärke)" },
@@ -99,6 +101,7 @@ const STAGES: &[(&str, &[&str], &[&str])] = &[
     ("fields/noise", &[], &[]),
     ("fields/cloud-shape", &[], &[]),
     ("fields/sun_h", &["sun_elevation", "sun_azimuth", "sun_radius"], &["height"]),
+    ("fields/fog-pool", &[], &["height"]),
     ("fields/cloud-bank", &["cloud_base"], &["height", "fields/sun_h"]),
     ("fields/cloud-od", CLOUD_OD_SWITCHES, &["fields/cloud-shape", "fields/cloud-bank"]),
 ];
@@ -107,8 +110,19 @@ const STAGES: &[(&str, &[&str], &[&str])] = &[
 /// mehrere Bilder (`light_budget`): Schalter und Stufen, die einen neuen
 /// Durchgang auslösen. Gezeigt wird nur ein fertiger Stand, überblendet aus
 /// dem vorigen (`indirect.rs`).
-const INDIRECT_SWITCHES: &[&str] =
-    &["gi_bounce", "gi_glint", "white_world", "sun", "sky_sh", "sky_contrast", "vegetation", "veg_size"];
+const INDIRECT_SWITCHES: &[&str] = &[
+    "gi_bounce",
+    "gi_glint",
+    "white_world",
+    "sun",
+    "sky_sh",
+    "sky_contrast",
+    "vegetation",
+    "veg_size",
+    "clouds",
+    "cloud_shadow",
+    "cloud_shift",
+];
 const INDIRECT_READS: &[&str] = &["fields/sky-luts", "fields/sun_h"];
 
 const SKY_RES: u32 = 2048;
@@ -123,18 +137,28 @@ const DISC_STEPS: [f32; 4] = [-1.0, -1.0 / 3.0, 1.0 / 3.0, 1.0];
 /// Vorgaben, einzelne `--set` gelten danach. Ohne Stimmung scheint die Sonne
 /// des Exports.
 pub const MOODS: &[(&str, &[(&str, f32)])] = &[
-    ("abend", &[("sun_elevation", 9.0), ("air_haze", 0.18)]),
-    ("gegenlicht", &[("sun_elevation", 13.0), ("sun_azimuth", 160.0), ("air_ap", 0.3)]),
+    ("abend", &[("sun_elevation", 9.0), ("air_haze", 0.18), ("air_layer", 0.004), ("camera_kelvin", 7500.0)]),
+    (
+        "gegenlicht",
+        &[
+            ("sun_elevation", 9.0),
+            ("sun_azimuth", 160.0),
+            ("air_haze", 0.18),
+            ("air_layer", 0.018),
+            ("camera_kelvin", 7500.0),
+        ],
+    ),
     (
         "morgendunst",
         &[
             ("sun_elevation", 11.0),
             ("sun_azimuth", 110.0),
-            ("air_haze", 0.22),
-            ("air_ap", 0.32),
-            ("air_mist", 1.8),
-            ("air_mist_lie", 0.8),
+            ("air_haze", 0.2),
+            ("air_layer", 0.008),
+            ("air_mist", 1.6),
+            ("air_mist_lie", 0.85),
             ("cloud_banks", 1.6),
+            ("camera_kelvin", 7000.0),
         ],
     ),
 ];
@@ -213,6 +237,8 @@ enum Slot {
     CloudShape,
     CloudOd,
     Noise,
+    /// Bindung hinter den vorigen Ständen (`PREV_BINDING + SET`).
+    FogPool,
 }
 /// Zuerst die 2D-Felder, dann die 3D-Texturen, zuletzt der kachelnde Sampler.
 const SLOTS_2D: usize = 13;
@@ -260,7 +286,7 @@ pub fn light_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
         count: None,
     });
     entries.push(frame::tex_entry(3 + (SLOTS_2D + SLOTS_3D) as u32, wgpu::TextureSampleType::Depth));
-    entries.extend((0..SET as u32).map(|k| frame::tex_entry(PREV_BINDING + k, float)));
+    entries.extend((0..=SET as u32).map(|k| frame::tex_entry(PREV_BINDING + k, float)));
     device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("light"), entries: &entries })
 }
 
@@ -279,6 +305,7 @@ struct Bank {
     dummy: [wgpu::TextureView; 2],
     wrap: wgpu::Sampler,
     tree_map: wgpu::TextureView,
+    fog_pool: wgpu::TextureView,
 }
 
 impl Bank {
@@ -317,6 +344,14 @@ impl Bank {
                 resource: wgpu::BindingResource::TextureView(view),
             });
         }
+        entries.push(wgpu::BindGroupEntry {
+            binding: PREV_BINDING + SET as u32,
+            resource: wgpu::BindingResource::TextureView(if masked(Slot::FogPool as usize) {
+                &self.dummy[0]
+            } else {
+                &self.fog_pool
+            }),
+        });
         self.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("light"),
             layout: &self.layout,
@@ -348,6 +383,8 @@ pub struct LightField {
     air: Step,
     /// Wolkenzug (Welteinheiten) des Stands in `cloud_od`.
     od_drift: Cell<f32>,
+    /// Dasselbe für den Abpraller.
+    gi_drift: Cell<f32>,
     trees: tree_shadow::TreeShadow,
 }
 
@@ -413,6 +450,7 @@ impl LightField {
         let single = wgpu::TextureFormat::R32Float;
         let cloud_shape = volume(device, "cloud_shape", CLOUD_SHAPE, single);
         let cloud_od = volume(device, "cloud_od", CLOUD_OD, single);
+        let fog_pool = tex("fog_pool", [BANK_RES; 2], 1, half);
         let cloud_bank = tex("cloud_bank", [BANK_RES; 2], 1, half);
         let wrap = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("wrap"),
@@ -463,6 +501,7 @@ impl LightField {
             sets: std::array::from_fn(|k| sets[k].iter().map(whole).collect()),
             wrap,
             tree_map: trees.view.clone(),
+            fog_pool: whole(&fog_pool),
             dummy: [whole(&tex("leer", [1, 1], 1, half)), whole(&volume(device, "leer 3D", [1, 1, 1], half))],
         };
         let table = buffer("sky table", 16 * 65 * 3 * 16, U::STORAGE);
@@ -618,6 +657,19 @@ impl LightField {
         let own = vec![out(&cloud_bank), Read(1, &rain.view, float)];
         step(&mut steps, "fields/cloud-bank", &bank_mod, "cs_main", own, &[Slot::CloudBank], square(BANK_RES), 0);
 
+        // Der Kaltluftsee liest Gruppe 4 nicht, schreibt also in kein gebundenes Feld:
+        // sein Ziel bleibt dort durch die leere Textur ersetzt.
+        let pool_mod = init.shaders.module(device, "fields/light/fog_pool.wgsl")?;
+        let or_height = |name: &str| init.fields.get(name).or_else(|_| init.fields.get("heights"));
+        let (temperature, area) = (or_height("sim_temperature")?, or_height("sim_area")?);
+        let own = vec![
+            out(&fog_pool),
+            Read(1, &rain.view, float),
+            Read(2, &temperature.view, float),
+            Read(3, &area.view, float),
+        ];
+        step(&mut steps, "fields/fog-pool", &pool_mod, "cs_main", own, &[Slot::FogPool], square(BANK_RES), 0);
+
         let od_mod = init.shaders.module(device, "fields/light/cloud_od.wgsl")?;
         let own = vec![Volume(0, whole(&cloud_od), single)];
         step(&mut steps, "fields/cloud-od", &od_mod, "cs_main", own, &[Slot::CloudOd], square(CLOUD_OD[0]), 0);
@@ -714,6 +766,7 @@ impl LightField {
             indirect_dirty: Dirty::on(INDIRECT_SWITCHES),
             air,
             od_drift: Cell::new(f32::NAN),
+            gi_drift: Cell::new(0.0),
             trees,
         })
     }
@@ -774,7 +827,12 @@ impl LightField {
         }
         let upstream = height || INDIRECT_READS.iter().any(|r| fresh.contains(r));
         if self.indirect_dirty.check(ctx, upstream) {
-            self.indirect.request(height || ctx.world_dirty);
+            self.indirect.request(height || ctx.world_dirty, false);
+            self.gi_drift.set(self.od_drift.get());
+        } else if (self.od_drift.get() - self.gi_drift.get()).abs() > 4.0 {
+            // Ziehende Wolken: der Abpraller folgt gemächlich, mit kleinem Budget.
+            self.indirect.request(false, true);
+            self.gi_drift.set(self.od_drift.get());
         }
         self.indirect.advance(encoder, ctx);
         info.cloud = (cloud_drift(self.od_drift.get())).extend(0.0).extend(0.0);

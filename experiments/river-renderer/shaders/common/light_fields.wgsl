@@ -45,6 +45,8 @@ struct LightGlobals {
 @group(4) @binding(27) var prev_irr_gi_b: texture_2d<f32>;
 @group(4) @binding(28) var prev_rad: texture_2d<f32>;
 
+@group(4) @binding(29) var fog_pool: texture_2d<f32>;       // Kaltluftseen, s. fog_pool.wgsl
+
 struct Sh3 {
     r: vec4<f32>,
     g: vec4<f32>,
