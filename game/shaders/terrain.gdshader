@@ -1112,7 +1112,9 @@ void fragment() {
 			// Grüne Absätze in Felswänden: wo die Sim eine Wand hat, die
 			// verfeinerte Fläche aber flach liegt (Felsbänder der Verfeinerung),
 			// wächst unter der Vegetationsgrenze Gras statt Fels und Schutt.
-			float sim_slope_w = length(vec2(hR - hL, hU - hD)) * 0.5 * grid_n * hscale / world_size;
+			// Sim-Anteil der sichtbaren Neigung (ohne die Verschiebung).
+			float sim_slope_w = world_slope * length(vec2(hR - hL, hU - hD) * 0.5 * grid_n)
+			                  / max(length(coarse_slope), 1e-6);
 			float ledge = smoothstep(0.9, 1.6, sim_slope_w) * (1.0 - smoothstep(0.55, 0.95, world_slope))
 			            * (1.0 - alpine) * (1.0 - cold);
 			float ledge_take = (rock + scree) * ledge * 0.85;
@@ -1178,8 +1180,10 @@ void fragment() {
 			terr = macro_color;
 		}
 		// Scan-Normale als Form, mit dem Fels- bzw. Schuttanteil.
-		n_ws = normalize(n_ws + rock_bump * rock + scree_bump * scree
-		                 + land_bump * (vegetation + soil_w) * 0.9);
+		n_ws = normalize(n_ws + rock_bump * rock + scree_bump * scree);
+		// #341: Wiese und Hang tragen ihre Scan-Normale ebenso (ohne
+		// Landschaftsmaterial ist `land_bump` null).
+		n_ws = normalize(n_ws + land_bump * (vegetation + soil_w) * 0.9);
 		// Mikro-Normale aus drei Weltachsen. Ein einfacher Noise-Sample pro Achse
 		// genügt hier; drei weitere vollständige triplanare FBMs kosteten pro Pixel
 		// 27 unnötige Noise-Auswertungen.
