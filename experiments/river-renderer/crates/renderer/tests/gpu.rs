@@ -1,6 +1,7 @@
 //! Mit GPU (nur mit `RR_GPU_TESTS=1`, sonst übersprungen): Synth-Szene
 //! offscreen. Bild nicht leer, Shader neu laden, Größe ändern; Referenz-AA;
-//! Bewegungsvektoren; Höhenfeld samt Mips und Min/Max-Schranken.
+//! Bewegungsvektoren; Höhenfeld samt Mips und Min/Max-Schranken; Schattenhöhen
+//! der Sonne; Lichtschalter wirken einzeln.
 
 use glam::{Mat4, Vec3};
 use renderer::{Camera, Gpu, Offscreen, Renderer};
@@ -230,6 +231,63 @@ fn plants_are_fixed_and_the_crown_field_matches_them() {
 fn read_crown_mip(gpu: &Gpu, t: &wgpu::Texture, mip: u32) -> Vec<f32> {
     let raw = read_f32(gpu, t, mip, 2);
     raw.as_chunks::<2>().0.iter().map(|p| if p[1].to_bits() >> 16 != 0 { 1.0 } else { 0.0 }).collect()
+}
+
+/// Schattenhöhen im Sonnenraum: der parallele Scan muss über alle Texel (auch
+/// über die Nähte seiner 256 Threads) die Rekursion H(i+1) = max(S(i), H(i)) − d
+/// erfüllen, für jede der vier Höhen auf der Sonnenscheibe.
+#[test]
+fn sun_shadow_heights_follow_the_recursion() {
+    let Some(mut t) = rig("sonne", &["sun_res=1024", "sun_elevation=20"]) else { return };
+    let camera = t.camera;
+    t.frame(&camera);
+    let tex = t.r.fields().get("sun_h").unwrap().texture;
+    let n = tex.width() as usize;
+    let h = read_f32(&t.gpu, &tex, 0, 4);
+    let m = &t.r.scene().manifest;
+    let edge = m.world.n as f32 * m.world.cell;
+    let s = Vec3::from(m.light.sun_direction).normalize();
+    let along = glam::Vec2::new(s.x, s.z).normalize();
+    let texel = edge * (along.x.abs() + along.y.abs()) / n as f32;
+    let radius = t.r.switches.get("sun_radius").to_radians();
+    let drop = [-1.0, -1.0 / 3.0, 1.0 / 3.0, 1.0f32].map(|u| (20f32.to_radians() + u * radius).tan() * texel);
+    let top = m.world.height_scale
+        * t.r.scene().buffer("heights").unwrap().f32s().unwrap().iter().fold(0f32, |a, &b| a.max(b));
+    let (mut shaded, mut casters) = (0, 0);
+    for row in (0..n).step_by(37) {
+        for i in 0..n - 1 {
+            let at = |i: usize| &h[(row * n + i) * 4..][..4];
+            let (now, next) = (at(i), at(i + 1));
+            assert!(now[0] >= now[1] && now[1] >= now[2] && now[2] >= now[3], "Klammer ({i}, {row}): {now:?}");
+            for k in 0..4 {
+                let falling = (now[k] - drop[k]).max(-40.0);
+                assert!(next[k] >= falling - 2e-3, "({i}, {row}, {k}): {} unter {falling}", next[k]);
+                let caster = next[k] + drop[k];
+                assert!(caster <= top + 0.2, "Werfer {caster} über dem höchsten Gipfel {top}");
+                shaded += (next[k] <= falling + 2e-3 && falling > -40.0) as u32;
+                casters += (next[k] > falling + 2e-3) as u32;
+            }
+        }
+    }
+    assert!(shaded > 100 && casters > 100, "{shaded} Schatten, {casters} Werfer");
+}
+
+/// Jeder Lichtanteil ist einzeln abschaltbar und trägt etwas bei.
+#[test]
+fn light_terms_switch_independently() {
+    let mean = |sets: &[&str]| {
+        let mut t = rig("schalter", &[&["sun_res=1024", "white_world=0.3", "air_ap=0"], sets].concat())?;
+        let camera = t.camera;
+        let px = t.frame(&camera);
+        // Untere Bildhälfte: Gelände.
+        let half = &px[px.len() / 2..];
+        Some(half.iter().map(|&b| b as f64).sum::<f64>() / half.len() as f64)
+    };
+    let Some(full) = mean(&[]) else { return };
+    for off in ["sun=0", "sky_light=0", "gi_bounce=0"] {
+        let part = mean(&[off]).unwrap();
+        assert!(part < full - 0.05, "{off}: {part} gegen {full}");
+    }
 }
 
 fn read_f32(gpu: &Gpu, t: &wgpu::Texture, mip: u32, comps: u32) -> Vec<f32> {

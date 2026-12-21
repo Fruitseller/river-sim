@@ -10,7 +10,7 @@ pub const SWITCHES: &[Switch] = &[
     Switch { name: "tonemap", default: 1.0, doc: "1 AgX, 2 ACES (Narkowicz), 0 nur Begrenzung" },
     Switch { name: "white_balance", default: 1.5, doc: "Weißabgleich: + warm, - kühl (Drittelblenden)" },
     Switch { name: "agx_contrast", default: 1.55, doc: "AgX-Look: Exponent" },
-    Switch { name: "agx_saturation", default: 1.5, doc: "AgX-Look: Sättigung" },
+    Switch { name: "agx_saturation", default: 1.35, doc: "AgX-Look: Sättigung" },
 ];
 
 pub struct TonemapPass {

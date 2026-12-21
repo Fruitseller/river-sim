@@ -62,7 +62,7 @@ fields → geometry → light → Kopie scene_color/scene_depth → forward → 
 | `gb_normal` | Rg16Float | Weltnormale, oktaedrisch (Hauptachse y) |
 | `gb_id` | R32Uint | Klasse 4 Bit · Flags 4 · Instanz 24 |
 | `gb_motion` | Rg16Float | uv jetzt − uv Vorbild, ohne Jitter |
-| HDR, `scene_color` | Rgba16Float | linear |
+| HDR, `scene_color` | Rgba16Float | linear; nach `light` samt Himmel und Luft |
 
 `geometry` ist EIN Render-Pass (Löschen beim Laden), damit die Tile-GPU den
 G-Buffer nur einmal schreibt; ebenso `forward`. Packen und Lesen nur über
@@ -74,6 +74,10 @@ decken dasselbe Weltquadrat wie die Sim-Raster ab, eine halbe Zelle über die
 äußeren Knoten hinaus (`Field::rect`, `sim_uv`). Gelesen wird nur über
 `common/surface.wgsl`.
 
+**Licht:** Sonnenschatten, Himmelslicht, Abpraller, Himmel und Luft liegen als Felder in
+Gruppe 4 (`fields/light/`) und werden nur über `common/light.wgsl`, `sky.wgsl` und
+`air.wgsl` gelesen. Kein Pass rechnet eigene Schatten oder eigenen Dunst.
+
 ## Bildaufbau (Hauptlinie)
 
 1. Feld-Stufen (Compute, bei Szenenwechsel bzw. amortisiert): Höhen-Verfeinerung
@@ -81,8 +85,8 @@ decken dasselbe Weltquadrat wie die Sim-Raster ab, eine halbe Zelle über die
    Höhen-Pyramide (min/max) für Strahlen, Himmels- und Gelände-GI.
 2. Sichtbarkeit: G-Buffer (Gelände als Quadtree-Kacheln mit Verschiebung im
    Vertex-Shader, Fels mit Vektor-Verschiebung, Vegetation GPU-instanziert).
-3. Licht: Sonne mit Strahl-Schatten über die Höhen-Pyramide plus Schattenkarten
-   für Vegetation, Himmel/indirektes Licht aus den GI-Feldern.
+3. Licht: Sonne aus der Schattenhöhen-Klammer (Weltfeld), Kronen als Dichtefeld, nah
+   Schattenkarte der Bäume; Himmel und Abpraller aus den GI-Feldern.
 4. Wasser: eigene Fläche über dem gezeichneten Bett, Brechung und Tiefenfarbe
    aus der tatsächlichen Szenentiefe, Strömung aus dem Strömungsfeld.
 5. Atmosphäre: physikalischer Himmel, Luftperspektive, volumetrische Wolken und

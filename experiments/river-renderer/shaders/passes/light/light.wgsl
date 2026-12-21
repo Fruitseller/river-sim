@@ -27,6 +27,42 @@ fn env_brdf(f0: f32, roughness: f32, ndv: f32) -> f32 {
     return f0 * (-1.04 * a004 + r.z) + 1.04 * a004 + r.w;
 }
 
+// Kontaktschatten: ein kurzer Strahl zur Sonne im Tiefenbild für alles, was
+// feiner ist als ein Texel der Schattenhöhen (Uferkanten, Felsen, Stämme).
+// Bäume wirft das Kronenfeld, ihre Pixel zählen hier nicht.
+fn contact_visibility(s: Surface, pix: vec2<i32>) -> f32 {
+    let reach = 4.0 * light_info.sun_map.w / f32(textureDimensions(field_sun_h).x);
+    let dist = distance(s.world, frame.camera_pos.xyz);
+    let pixel = 2.0 * tan(0.5 * frame.camera.y) * frame.viewport.w * dist;
+    // Nur wo der Strahl einige Pixel lang ist.
+    let fade = smoothstep(3.0, 7.0, reach / pixel);
+    if (fade <= 0.0) {
+        return 1.0;
+    }
+    let steps = 12;
+    let origin = s.world + s.normal * (0.6 * pixel + 0.004);
+    let offset = fract(52.9829189 * fract(dot(vec2<f32>(pix), vec2<f32>(0.06711056, 0.00583715)))
+        + 0.618034 * frame.time.w);
+    let near = frame.camera_pos.w;
+    let far = frame.camera.x;
+    var hit = 0.0;
+    for (var k = 0; k < steps; k++) {
+        let f = (f32(k) + offset) / f32(steps);
+        let clip = frame.view_proj * vec4<f32>(origin + frame.sun_dir.xyz * reach * f, 1.0);
+        let uv = clip.xy / clip.w * vec2<f32>(0.5, -0.5) + 0.5;
+        if (any(uv <= vec2<f32>(0.0)) || any(uv >= vec2<f32>(1.0))) {
+            break;
+        }
+        let at = vec2<i32>(uv * frame.viewport.xy);
+        // Abstand entlang der Blickachse aus der Reverse-Z-Tiefe (s. `Camera::proj`).
+        let behind = clip.w - near * far / (depth_at(at) * (far - near) + near);
+        if (behind > 0.3 * pixel && behind < 2.5 * reach && textureLoad(gb_id, at, 0).r >> 28u != CLASS_VEGETATION) {
+            hit = max(hit, 1.0 - f * f);
+        }
+    }
+    return 1.0 - hit * fade;
+}
+
 fn sky_pixel(uv: vec2<f32>) -> vec3<f32> {
     let ray = view_ray(uv);
     // Zwischen ferner Schnittebene und wahrem Horizont steht Dunst.
@@ -72,7 +108,12 @@ fn fs_main(in: FullscreenOut) -> @location(0) vec4<f32> {
     if (sw_on(SW_SUN)) {
         let ndl = dot(s.normal, sun_dir);
         if (ndl > 0.0) {
-            let e = sun_light(s.world.y) * ndl * sun_visibility(point);
+            var lit = sun_visibility(point);
+            if (lit > 0.0 && sw_on(SW_SUN_CONTACT) && s.class_id != CLASS_VEGETATION) {
+                // Gleiche Werfer wie im Feld: das Minimum, nicht das Produkt.
+                lit = min(lit, contact_visibility(s, pix));
+            }
+            let e = sun_light(s.world.y) * ndl * lit;
             c += e * (albedo + PI * ggx(s.normal, v, sun_dir, s.roughness, f0));
         }
     }

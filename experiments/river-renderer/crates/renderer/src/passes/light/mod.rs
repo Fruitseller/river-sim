@@ -8,6 +8,7 @@ use crate::targets::HDR_FORMAT;
 
 pub const SWITCHES: &[Switch] = &[
     Switch { name: "sun", default: 1.0, doc: "Sonnenlicht" },
+    Switch { name: "sun_contact", default: 1.0, doc: "Kontaktschatten im Tiefenbild (nur nah)" },
     Switch { name: "sky_light", default: 1.0, doc: "Himmelslicht samt Abpraller" },
     Switch { name: "sun_disk", default: 1.0, doc: "Sonnenscheibe am Himmel" },
     Switch {

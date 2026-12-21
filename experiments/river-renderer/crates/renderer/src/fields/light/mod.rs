@@ -40,7 +40,7 @@ pub const SWITCHES: &[Switch] = &[
     Switch { name: "sky_sh", default: 1.0, doc: "Himmelslicht nach Verdeckung, 0 = freier Himmel überall" },
     Switch { name: "sky_contrast", default: 1.6, doc: "Exponent auf die Himmelssicht (1 = physikalisch)" },
     Switch { name: "gi_bounce", default: 3.0, doc: "Abpraller im Höhenfeld (Durchgänge), 0 = aus" },
-    Switch { name: "gi_gain", default: 1.5, doc: "Stärke des Abprallers (1 = physikalisch)" },
+    Switch { name: "gi_gain", default: 2.0, doc: "Stärke des Abprallers (1 = physikalisch)" },
     Switch { name: "gi_glint", default: 1.0, doc: "Wasser wirft gespiegelte Sonne an die Hänge" },
     Switch { name: "crown_shadow", default: 8.0, doc: "Extinktion der Kronen je Welteinheit, 0 = keine Baumschatten" },
     Switch {
@@ -486,6 +486,8 @@ impl LightField {
         step("air/volume", &air_mod, "cs_main", own, &slots, [air_size[0].div_ceil(8), air_size[1].div_ceil(8), 1], 0);
         let air = steps.pop().expect("gerade angelegt");
 
+        // `sun_h` liegt im Sonnenraum (`LightUniforms::sun_map`), nicht in `rect`.
+        init.fields.register("sun_h", Field::new(sun_h, rect));
         init.fields.register("rad", Field::new(rad, rect));
         if own_crown {
             init.fields.register("crown", crown);

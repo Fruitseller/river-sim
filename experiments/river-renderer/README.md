@@ -3,8 +3,8 @@
 Eigener Landschaftsrenderer in Rust/wgpu/WGSL neben dem Godot-Spiel. Liest einen
 eingefrorenen Szenen-Export (`docs/EXPORT_FORMAT.md`), Aufteilung und Regeln in
 `docs/ARCHITECTURE.md`. Stand: Fundament (G-Buffer, Bildkette, Weltfelder,
-Referenz-AA, Zeitmessung) mit schlichten Platzhaltern für Gelände, Flüsse, Meer,
-Seen, Himmel und Licht; der Look kommt aus den Subsystemen.
+Referenz-AA, Zeitmessung) plus Licht und Luft (§ Licht und Luft); Gelände, Flüsse,
+Meer und Seen sind schlichte Platzhalter, ihr Look kommt aus den Subsystemen.
 
 Alle Befehle aus diesem Ordner (`experiments/river-renderer/`).
 
@@ -66,8 +66,45 @@ RR_EXPORT_ROOT=…/exports scripts/shots.sh ausgabe/ [rr-Argumente…]   # Abgab
 Schalter (`--set name=wert`, im Viewer per Taste; Liste druckt jeder Lauf):
 `jitter height_res terrain terrain_grid rivers corridor vegetation veg_meadow veg_shade
 veg_size veg_symbol veg_thin veg_lod veg_fade veg_wind veg_ao veg_debug sun sky_light debug_view
-sea lakes sun_disk exposure tonemap`. `debug_view`: 1 Albedo, 2 Normale, 3 Tiefe,
-4 Klasse, 5 Rauheit, 6 Bewegung (|Pixel| / 16). `height_res` gilt ab Start bzw. `R`.
+sea lakes sun_disk exposure tonemap`, Licht und Luft s. u. `debug_view`: 1 Albedo,
+2 Normale, 3 Tiefe, 4 Klasse, 5 Rauheit, 6 Bewegung (|Pixel| / 16), 7 Sonnen-
+Sichtbarkeit, 8 Himmelslicht, 9 Abpraller, 10 Offenheit. `height_res` und `sun_res`
+gelten ab Start bzw. `R`. Eigene Kamera für shot, bench und path: `--eye x,y,z
+--look x,y,z` (Welt).
+
+## Licht und Luft
+
+EIN Licht für alle Flächen: Felder über dem Grundriss (`src/fields/light/`, Tabelle
+mit Formaten im Modulkopf), gelesen nur über `common/light.wgsl`, `common/sky.wgsl`
+und `common/air.wgsl` (Gruppe 4, in allen Stufen nach `geometry` gebunden, dazu
+Gruppe 1). Bauplan: `research/design-light.md`.
+
+| Funktion | liefert |
+| --- | --- |
+| `irradiance(welt, n)` | Sonne + Himmel + Abpraller als E/π; mal Albedo = Leuchtdichte |
+| `sun_visibility(shade_point(welt, n))` | sichtbarer Anteil der Sonnenscheibe (Gelände, Kronen); neue Schattenquellen erweitern `ShadePoint` |
+| `sun_light(y)` | Sonne senkrecht zu ihr, E/π, ohne Schatten; Farbe aus dem Durchlass der Luft |
+| `sky_light(welt, n)`, `bounce_light(welt, n)` | Himmelslicht nach Verdeckung, Licht der Hänge, E/π |
+| `scene_radiance(p, richtung, öffnung)` | Spiegelstrahl durchs Höhenfeld: Abstrahlung des Treffers, sonst Himmel |
+| `sky_radiance(richtung)`, `sun_disk(richtung)` | Himmel ohne bzw. nur Sonnenscheibe |
+| `apply_air(farbe, welt)`, `air_between(welt)` | Dunst und Nebel davor (Durchlass, Streulicht) |
+
+- **Forward-Flächen:** `scene_color` enthält Himmel und Luft schon. Wer es bricht,
+  wendet `air_between` nur auf seinen eigenen Anteil an (Beispiel `passes/sea/sea.wgsl`).
+- **Sonne:** `sun_h` hält je Texel vier Schattenhöhen über die Sonnenscheibe; der
+  Halbschatten wächst mit dem Werferabstand, Kaskaden gibt es nicht. Ein
+  (max,+)-Scan je Zeile im Sonnenraum rechnet es exakt.
+- **Farbe der Sonne** ist kein Regler: weißes Licht durch die Luft (`air_haze` =
+  optische Dicke des Dunsts); `frame.sun_color` ist derselbe Wert auf Meereshöhe.
+- **Neu gerechnet** wird je Schalter nur, was daran hängt (`STAGES` in
+  `fields/light/mod.rs`, `fields::Dirty` für andere Erzeuger).
+- Schalter: `sun sun_elevation sun_azimuth sun_radius sun_penumbra sun_contact sun_res`,
+  `sky_light sky_sh sky_contrast gi_bounce gi_gain gi_glint`, `air_haze air_ap
+  air_shafts air_mist`, `crown_shadow`, `exposure exposure_adapt white_balance tonemap
+  agx_contrast agx_saturation`. `white_world=0.12` zeigt nur das Licht.
+- Platzhalter: `crown_placeholder` (Ersatz-Kronen aus der Waldmaske, aus, sobald die
+  Vegetation `crown` einträgt) und `albedo_raw` (grauer Fels aus dem Rohwert der
+  Makrofarbe; mit dem Material des Geländes auf 0).
 
 ## Aufbau
 
@@ -83,7 +120,7 @@ crates/renderer   wgpu-Bibliothek
   src/switches.rs   Feature-Schalter (Name → f32), WGSL-Konstanten SW_<NAME>
   src/timer.rs      GPU-Zeit je Pass (Timestamp-Queries)
 crates/viewer     Binärdatei rr
-shaders/common    frame (Gruppe 0), surface (Gruppe 1), gbuffer_read (Gruppe 2), gbuffer_write, light, sky
+shaders/common    frame (Gruppe 0), surface (Gruppe 1), gbuffer_read (Gruppe 2), gbuffer_write, light_fields (Gruppe 4), light, sky, air
 shaders/fields, shaders/passes/<name>   WGSL je Feld-Erzeuger bzw. Pass
 ```
 
@@ -104,7 +141,7 @@ shaders/fields, shaders/passes/<name>   WGSL je Feld-Erzeuger bzw. Pass
    `SWITCHES` und `new(&PassInit)`, dann je eine Zeile bei `mod`, `SWITCHES`, Struct,
    `new`, `record` in der `mod.rs`. `new` läuft bei Start, `R` und Größenänderung;
    bildgroße Texturen nehmen `init.targets.size`.
-3. **Gruppen**: 0 Frame, 1 Geländefläche, 2 Bild, 3 gehört dem Modul. Layout über
+3. **Gruppen**: 0 Frame, 1 Geländefläche, 2 Bild, 3 gehört dem Modul, 4 Licht (nach `geometry`). Layout über
    `layouts.world(device, own)` (fields, geometry) bzw. `layouts.image(…)` (Rest),
    Pipelines über `GeometryPipeline::build`/`build_forward`, `fullscreen_pipeline`, `compute_pipeline`.
 4. **Felder**: `init.fields.group(&["color", "sim_area"])?` lädt Export-Puffer bei Bedarf
@@ -116,10 +153,9 @@ shaders/fields, shaders/passes/<name>   WGSL je Feld-Erzeuger bzw. Pass
    `*_lod`, `height_minmax`. Wer verfeinert, ersetzt `cs_base` in `shaders/fields/height.wgsl`.
 6. **G-Buffer** nur über `gbuffer_pack(geo_surface(welt, normale, albedo, rauheit, CLASS_…))`
    (bewegte Geometrie setzt `world_prev`) und `gbuffer_load(pixel)`, `motion_at`, `depth_at`,
-   `color_at`. Neue Klasse: Zeile in `CLASSES` (`targets.rs`). Licht auf Forward-Flächen:
-   `irradiance(welt, n)` aus `common/light.wgsl`, Schatten gehören in `sun_visibility`.
+   `color_at`. Neue Klasse: Zeile in `CLASSES` (`targets.rs`). Licht und Luft: § Licht und Luft.
 7. **Schalter**: WGSL `sw(SW_NAME)`/`sw_on(…)`, Rust `ctx.switches.get("name")`. Jede
-   Schalteränderung setzt `ctx.fields_dirty`. Zeitliche Filter bei `ctx.accumulate` aus.
+   Schalteränderung setzt `ctx.fields_dirty`; Erzeuger fragen besser `fields::Dirty` (nur eigene Schalter). Zeitliche Filter bei `ctx.accumulate` aus.
 8. **Zeit**: `ctx.timestamps("stufe/modul")` bzw. `ctx.compute(encoder, "stufe/modul")`; Module
    in `geometry`/`forward` misst man per Schalter an/aus. Abgabe: `scripts/shots.sh`.
 
@@ -190,8 +226,8 @@ pollster 1.0.3, anyhow 1.0.105. Toolchain: Rust 1.100, Edition 2024.
 
 ## Offene Punkte
 
-- Alles Sichtbare ist Platzhalter: kein Schatten, kein Lichtfeld, Himmel und Meer
-  ohne Struktur, glattes Gelände ohne Verfeinerung.
+- Platzhalter: Meer ohne Struktur, glattes Gelände ohne Verfeinerung, Himmel ohne
+  Wolken.
 - `color` wird als sRGB gelesen (EXPORT_FORMAT), Godots Terrain-Shader liest dieselben
   Bytes ohne `source_color` als linear. Fels ist dadurch hier sehr dunkel.
 - Fluss-Bänder und Korridor liegen teils unter der Geländefläche (Godot schreibt die
