@@ -9,6 +9,8 @@ extends RefCounted
 ## Die Wasser-Optik kommt weiter über die Brücke aus SimRender.CalibrationRegistry;
 ## der Himmel ändert nur, was das Wasser spiegelt.
 
+const LookPreset = preload("res://scripts/LookPreset.gd")
+
 ## Feste Welt-Sonne (entschieden 2026-10-08): EINE Richtung, die aus allen
 ## Kamerarichtungen trägt; die Schatten wandern beim Drehen nicht mit.
 ## Azimut in Grad in der Kamera-Konvention von Main._update_camera (Yaw = Azimut
@@ -119,19 +121,29 @@ const QUALITY := {
 static func profile(quality: String) -> Dictionary:
 	return QUALITY.get(quality, QUALITY["balanced"])
 
+## Stellwert des Landschaftsentwurfs (#341, `RS_LOOK`, scripts/LookPreset.gd),
+## sonst die Konstante dieser Datei.
+static func _look(key: String, fallback: Variant) -> Variant:
+	return LookPreset.value(key, fallback)
+
+## Sonnenhöhe in Grad (Entwurf oder SUN_ELEVATION_DEG).
+static func sun_elevation_deg() -> float:
+	return _look("sun_elevation", SUN_ELEVATION_DEG)
+
 ## Einheitsvektor ZUR Sonne.
 static func sun_direction() -> Vector3:
 	var az := deg_to_rad(SUN_AZIMUTH_DEG)
-	var el := deg_to_rad(SUN_ELEVATION_DEG)
+	var el := deg_to_rad(sun_elevation_deg())
 	return Vector3(cos(el) * sin(az), sin(el), cos(el) * cos(az))
 
 static func make_environment(quality: String, sea_y: float) -> Environment:
 	var e := Environment.new()
 	# Prozeduraler Himmel → Umgebungslicht UND Reflexionen fürs Wasser.
 	var sky_mat := ProceduralSkyMaterial.new()
-	sky_mat.sky_top_color = SKY_TOP
-	sky_mat.sky_horizon_color = SKY_HORIZON
-	sky_mat.ground_horizon_color = SKY_HORIZON
+	sky_mat.sky_top_color = _look("sky_top", SKY_TOP)
+	var horizon: Color = _look("sky_horizon", SKY_HORIZON)
+	sky_mat.sky_horizon_color = horizon
+	sky_mat.ground_horizon_color = horizon
 	sky_mat.ground_bottom_color = SKY_GROUND_BOTTOM
 	sky_mat.sun_angle_max = 8.0
 	sky_mat.energy_multiplier = 1.0
@@ -140,13 +152,13 @@ static func make_environment(quality: String, sea_y: float) -> Environment:
 	e.background_mode = Environment.BG_SKY
 	e.sky = sky
 	e.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
-	e.ambient_light_energy = AMBIENT_ENERGY
+	e.ambient_light_energy = _look("ambient_energy", AMBIENT_ENERGY)
 	e.ambient_light_sky_contribution = AMBIENT_SKY_CONTRIBUTION
-	e.ambient_light_color = AMBIENT_COLOR
+	e.ambient_light_color = _look("ambient_color", AMBIENT_COLOR)
 	e.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
 	e.tonemap_mode = Environment.TONE_MAPPER_AGX
-	e.tonemap_exposure = TONEMAP_EXPOSURE
-	e.tonemap_agx_contrast = TONEMAP_AGX_CONTRAST
+	e.tonemap_exposure = _look("exposure", TONEMAP_EXPOSURE)
+	e.tonemap_agx_contrast = _look("agx_contrast", TONEMAP_AGX_CONTRAST)
 	e.ssao_enabled = quality != "performance"
 	e.ssao_radius = 2.5
 	e.ssao_intensity = 2.2
@@ -154,13 +166,13 @@ static func make_environment(quality: String, sea_y: float) -> Environment:
 	e.glow_enabled = false
 	e.adjustment_enabled = true
 	e.adjustment_contrast = ADJUST_CONTRAST
-	e.adjustment_saturation = ADJUST_SATURATION
+	e.adjustment_saturation = _look("saturation", ADJUST_SATURATION)
 	e.fog_enabled = true
 	e.fog_mode = Environment.FOG_MODE_EXPONENTIAL
-	e.fog_light_color = SKY_HORIZON
-	e.fog_density = FOG_DENSITY
+	e.fog_light_color = horizon
+	e.fog_density = _look("fog_density", FOG_DENSITY)
 	e.fog_aerial_perspective = FOG_AERIAL_PERSPECTIVE
-	e.fog_sun_scatter = FOG_SUN_SCATTER
+	e.fog_sun_scatter = _look("fog_sun_scatter", FOG_SUN_SCATTER)
 	e.fog_sky_affect = FOG_SKY_AFFECT
 	e.fog_height = sea_y + VALLEY_FOG_ABOVE_SEA
 	e.fog_height_density = VALLEY_FOG_DENSITY
@@ -174,8 +186,8 @@ static func configure_sun(sun: DirectionalLight3D, quality: String) -> void:
 	RenderingServer.directional_soft_shadow_filter_set_quality(
 		RenderingServer.SHADOW_QUALITY_SOFT_MEDIUM)
 	sun.basis = Basis.looking_at(-sun_direction(), Vector3.UP)
-	sun.light_color = SUN_COLOR
-	sun.light_energy = SUN_ENERGY
+	sun.light_color = _look("sun_color", SUN_COLOR)
+	sun.light_energy = _look("sun_energy", SUN_ENERGY)
 	sun.shadow_enabled = true
 	sun.directional_shadow_mode = (DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
 		if p["shadow_splits"] == 4 else DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS)
@@ -192,7 +204,7 @@ static func apply_clouds(mats: Array[ShaderMaterial], quality: String) -> void:
 	var to_sun := sun_direction()
 	for mat in mats:
 		mat.set_shader_parameter("clouds_enabled", enabled)
-		mat.set_shader_parameter("cloud_strength", CLOUD_STRENGTH)
+		mat.set_shader_parameter("cloud_strength", _look("cloud_strength", CLOUD_STRENGTH))
 		mat.set_shader_parameter("cloud_scale", CLOUD_SCALE)
 		mat.set_shader_parameter("cloud_sun_shift", Vector2(to_sun.x, to_sun.z) / to_sun.y)
 		mat.set_shader_parameter("cloud_base_fade", CLOUD_BASE_FADE)
