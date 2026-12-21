@@ -98,6 +98,85 @@ fn motion_matches_camera_rotation() {
     }
 }
 
+/// Verschiebung UND Drehung: jeder Pixel (Gelände, Meer im Forward-Pass, Himmel)
+/// trägt die Bewegung, die sich aus Abstand und beiden Kameras ergibt.
+#[test]
+fn motion_matches_camera_translation() {
+    let Some(mut t) = rig("verschiebung", &["jitter=1"]) else { return };
+    let before = t.camera;
+    let moved = Mat4::from_translation(Vec3::new(0.6, 0.2, -0.4)) * before.world_from_camera;
+    let now = Camera { world_from_camera: moved * Mat4::from_rotation_y(0.01), ..before };
+    t.frame(&before);
+    t.frame(&now);
+    let (w, h) = (SIZE[0] as f32, SIZE[1] as f32);
+    let half = (now.fov_y * 0.5).tan();
+    let mut seen = [0; 3];
+    for (k, [u, v, z, class]) in t.r.probe(&t.gpu).into_iter().enumerate() {
+        // Der Jitter (≤ 0,5 px) verschiebt nur, WELCHER Punkt im Pixel liegt.
+        let (x, y) = ((k as u32 % SIZE[0]) as f32 + 0.5, (k as u32 / SIZE[0]) as f32 + 0.5);
+        let ray = Vec3::new((2.0 * x / w - 1.0) * half * w / h, (1.0 - 2.0 * y / h) * half, -1.0);
+        let world = if z > 0.0 {
+            now.world_from_camera.transform_point3(ray * z)
+        } else {
+            before.position() + now.world_from_camera.transform_vector3(ray) * 100.0
+        };
+        let (ox, oy, _) = before.project(world, SIZE).unwrap();
+        let off = Vec3::new(u * w - (x - ox), v * h - (y - oy), 0.0).length();
+        assert!(off < 0.15, "Pixel ({x}, {y}), Klasse {class}, Abstand {z}: {off} px daneben");
+        seen[if z == 0.0 { 0 } else { 1 + (class as u32 == renderer::passes::probe::FORWARD) as usize }] += 1;
+    }
+    assert!(seen.iter().all(|&n| n > 100), "Himmel, Grund, Wasser im Bild: {seen:?}");
+}
+
+fn rmse(a: &[u8], b: &[u8]) -> f64 {
+    let sum: f64 = a.iter().zip(b).map(|(&x, &y)| (x as f64 - y as f64).powi(2)).sum();
+    (sum / a.len() as f64).sqrt()
+}
+
+/// TAAU aus 0,67 kommt der nativen Referenz viel näher als das hochgezogene
+/// Einzelbild und steht auf ruhender Kamera still.
+#[test]
+fn taau_converges_to_reference_and_holds_still() {
+    let Some(mut t) = rig("taau", &["stress=1"]) else { return };
+    let camera = t.camera;
+    t.r.start_accumulation();
+    let mut reference = Vec::new();
+    for _ in 0..64 {
+        reference = t.frame(&camera);
+    }
+    t.r.stop_accumulation();
+    t.r.switches.set("render_scale", 0.67).unwrap();
+    let single = t.frame(&camera);
+    assert_eq!(t.r.internal_size(), [214, 121]);
+    t.r.switches.set("taa", 1.0).unwrap();
+    for _ in 0..63 {
+        t.frame(&camera);
+    }
+    let (a, b) = (t.frame(&camera), t.frame(&camera));
+    let (raw, resolved, calm) = (rmse(&single, &reference), rmse(&b, &reference), rmse(&a, &b));
+    eprintln!("Einzelbild {raw:.2}, TAAU {resolved:.2}, Bild zu Bild {calm:.2}");
+    assert!(resolved < 0.6 * raw, "{resolved} gegen {raw}");
+    assert!(calm < 0.25 * raw, "{calm} gegen {raw}");
+}
+
+/// Bloom verteilt Licht um, fügt aber keins hinzu.
+#[test]
+fn bloom_keeps_energy() {
+    // Ohne Tonemapping und dunkel genug, dass nichts abgeschnitten wird.
+    let Some(mut t) = rig("bloom", &["tonemap=0", "exposure=0.2"]) else { return };
+    let camera = t.camera;
+    let linear = |px: &[u8]| {
+        let sum: f64 = px.iter().map(|&b| ((b as f64 / 255.0 + 0.055) / 1.055).powf(2.4)).sum();
+        sum / px.len() as f64
+    };
+    let plain = t.frame(&camera);
+    t.r.switches.set("bloom", 0.5).unwrap();
+    let bloomed = t.frame(&camera);
+    assert!(rmse(&plain, &bloomed) > 1.0, "Bloom wirkt");
+    let (a, b) = (linear(&plain), linear(&bloomed));
+    assert!((a - b).abs() < 0.02 * a, "{a} gegen {b}");
+}
+
 /// Jedes Raster des Exports findet sein Texturformat und lässt sich binden.
 #[test]
 fn every_export_field_binds() {
