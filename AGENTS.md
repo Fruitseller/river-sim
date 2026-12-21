@@ -327,6 +327,12 @@ Mauszeiger (Aufnahmen der Kuppel ohne Maus). In eigenen Dateien stehen
 `RS_TILE_QUADS` (Kachelgröße) in `TerrainTiles.gd`, alle für A/B im selben
 Build. `RS_SUN_BAKE=0` (`Main.gd`) nimmt den Geländeschatten wieder aus den
 Schattenkaskaden statt aus der Schattenkarte (`SunBake.gd`, s. Architektur).
+`RS_EXPERIMENT=1` (`Lighting.experiment()`) schaltet die experimentelle
+Variante „Licht und Luft" ein (#341, Standard aus): Himmel, Luftperspektive
+und Kumulus aus EINER Streuformel (`shaders/air_model.gdshaderinc`,
+`scripts/Air.gd`, `AirEffect.gd`, `shaders/air/`), dazu die Himmelskarte des
+Geländes (`scripts/SkyBake.gd`); Stand, Messung und offene Punkte:
+`docs/look-hillclimb/341-gen/README.md` § Experiment „Licht und Luft".
 Gelände-Verfeinerung (#238):
 `RS_AMPLIFY=0` nimmt den alten Back-Pass (A/B im selben Build),
 `RS_AMPLIFY_DETAIL=1` lässt den Erosionsfilter je Pixel an,

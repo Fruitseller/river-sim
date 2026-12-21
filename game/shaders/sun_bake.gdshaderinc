@@ -82,10 +82,10 @@ float air_cloud_lit(vec3 world_pos) {
 		return 1.0;
 	}
 	vec2 at = world_pos.xz + air_cloud_sun_shift * (mid - world_pos.y);
-	float v = textureLod(air_cloud_map, (at + air_cloud_drift) / air_cloud_alt.z, 1.5).r;
+	float v = textureLod(air_cloud_map, (at + air_cloud_drift) / air_cloud_alt.z, 2.5).r;
 	float cover = air_cloud_cover(v, at, air_cloud_alt.w, air_cloud_shape.xy, air_cloud_shape.z);
 	float fade = 1.0 - smoothstep(air_cloud_alt.x - 0.8, mid, world_pos.y);
-	return 1.0 - smoothstep(0.0, 0.45, cover) * air_cloud_shape.w * fade;
+	return 1.0 - smoothstep(0.0, 0.6, cover) * air_cloud_shape.w * fade;
 }
 
 float sun_bake_lit(vec3 world_pos) {

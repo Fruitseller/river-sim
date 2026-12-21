@@ -39,7 +39,8 @@ layout(set = 0, binding = 5, std140) uniform Params {
 } p;
 
 // Kleinster Schritt durch eine Wolke (Welteinheiten) und Zuwachs je Einheit
-// Abstand zur Kamera.
+// Abstand zur Kamera. Ohne Versatz je Pixel: der Eintritt in die Wolke wird
+// eingekreist (s. main), ein Versatz stünde als Korn im Bild.
 const float CLOUD_STEP_MIN = 0.12;
 const float CLOUD_STEP_GROW = 0.006;
 // Außerhalb einer Wolke: Vielfaches des Schritts.
@@ -50,8 +51,8 @@ Air air() {
 		p.fill.xyz, p.fill.w);
 }
 
-// Festes Rauschen je Pixel (Jimenez 2014): versetzt die Abgriffe, steht im
-// Bild still.
+// Festes Rauschen je Pixel (Jimenez 2014): versetzt die Abgriffe gegen die
+// Schattenkarte, steht im Bild still.
 float ign(vec2 px) {
 	return fract(52.9829189 * fract(dot(px, vec2(0.06711056, 0.00583715))));
 }
@@ -95,7 +96,7 @@ float cloud_density(vec3 pos, float lod, float step_len, bool detail, out float 
 		n = mix(n, 0.55, clamp(step_len * p.cloud_drift.z * 2.0 - 0.5, 0.0, 1.0));
 	}
 	float bump = (1.0 - n) * p.cloud_drift.w;
-	cov -= bump * 0.16;
+	cov -= bump * 0.24;
 	if (cov <= 0.0) {
 		return 0.0;
 	}
@@ -104,7 +105,7 @@ float cloud_density(vec3 pos, float lod, float step_len, bool detail, out float 
 	float top = mix(0.12, 1.0, cov);
 	rel = h / top;
 	float shell = rel + bump * 0.38 * smoothstep(0.1, 0.5, rel);
-	float d = smoothstep(0.0, 0.06, h) * (1.0 - smoothstep(0.82, 1.0, shell)) * smoothstep(0.0, 0.10, cov);
+	float d = smoothstep(0.0, 0.06, h) * (1.0 - smoothstep(0.82, 1.0, shell)) * smoothstep(0.0, 0.25, cov);
 	return d * p.cloud_shape.w;
 }
 
@@ -172,8 +173,7 @@ void main() {
 			// Vorwärtsstreuung hellt den Rand zur Sonne hin auf.
 			float phase = 0.8 + 1.2 * air_phase_m(mu, 0.55);
 			// Schrittweite wächst mit dem Abstand; in der Wolke so fein, dass
-			// ein Schritt nur einen Teil des Lichts schluckt (sonst steht der
-			// Versatz je Pixel als Korn im Bild), außerhalb weit.
+			// ein Schritt nur einen Teil des Lichts schluckt, außerhalb weit.
 			// Auch aus großer Höhe mindestens ein Dutzend Abgriffe in der Schicht.
 			float span = (leave - enter) / 14.0;
 			float t = enter;
@@ -237,11 +237,10 @@ void main() {
 				// Beer plus ein flacherer Anteil für die Mehrfachstreuung im
 				// Inneren (Wrenninge 2013, zwei Oktaven).
 				float beer = exp(-od) * 0.82 + exp(-od * 0.25) * 0.18;
-				// Himmelslicht: in den Furchen zwischen den Türmen und am Bauch
-				// weniger als auf der Kuppe.
-				// Furchen zwischen den Türmen: wo die Karte fein gelesen unter
-				// ihrem groben Mittel liegt, sieht die Stelle weniger Himmel
-				// und weniger Sonne.
+				// Himmelslicht: am Bauch weniger als auf der Kuppe. Furchen
+				// zwischen den Türmen: wo die Karte fein gelesen unter ihrem
+				// groben Mittel liegt, sieht die Stelle weniger Himmel und
+				// weniger Sonne.
 				float pit = clamp((cover_at(pos.xz, lod + 2.5, 0.0) - cover_at(pos.xz, lod, 0.0)) * 3.5, 0.0, 1.0);
 				vec3 light = (p.cloud_sun.rgb * beer * phase + p.cloud_amb.rgb * mix(0.3, 1.0, rel * rel))
 					* (1.0 - 0.55 * pit);
