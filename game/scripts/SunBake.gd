@@ -96,7 +96,7 @@ func setup(p_terrain_mat: ShaderMaterial, p_mats: Array[ShaderMaterial], p_tiles
 		t.texture_rd_rid = _tex[i]
 		_tex2d.append(t)
 	# So viele Verdopplungen, dass der längste Schatten in die Reichweite passt.
-	var reach := max_height / tan(deg_to_rad(Lighting.SUN_ELEVATION_DEG))
+	var reach := max_height / tan(deg_to_rad(Lighting.sun_elevation_deg()))
 	_steps = maxi(1, int(ceil(log(reach / (world_size / SIZE)) / log(2.0))))
 	for mat in mats:
 		mat.set_shader_parameter("sun_bake_world", world_size)

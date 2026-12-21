@@ -28,18 +28,25 @@ uniform vec3 mist_color;
 uniform float mist_strength;
 // Abstand der Kartenmitten (Welteinheiten), aus Atmosphere.gd.
 uniform float mist_spacing;
+// Stellwerte des Landschaftsentwurfs (Atmosphere.gd, scripts/LookPreset.gd):
+// Flankenband zwischen Tal (0) und Grat (1), Schwellen der Bänke im Rauschen,
+// Kartengröße, Deckkraft und Küstennebel (0 = keiner, 1 = Bänke über dem
+// Küstenstreifen und dem Meer davor).
+uniform vec2 mist_band;
+uniform vec2 mist_bank;
+uniform float mist_size;
+uniform float mist_opacity;
+uniform float mist_coast;
 
 // Geschmackswerte (Welteinheiten ≈ 100 m).
 const float RING = 4.5;            // Radius der Umgebung für Tal/Grat
 const float RELIEF_MIN = 2.2;      // ab diesem Relief der Umgebung Gebirge
 const float RELIEF_FULL = 5.0;
-const float FLANK_LO = 0.18;       // relative Lage zwischen Tal (0) und Grat (1)
-const float FLANK_HI = 0.62;
-const float WIDTH = 4.2;           // Kartengröße
+const float WIDTH = 4.2;           // Kartengröße bei mist_size 1
 const float HEIGHT = 1.5;
+const float COAST_REACH = 4.0;     // Küstennebel bis zu dieser Höhe über dem Meer
 const float ABOVE = 0.35;          // Kartenmitte über dem Gelände
 const float SOFT_DEPTH = 0.9;      // weiche Kante am Gelände
-const float OPACITY = 0.62;
 
 varying float v_weight;
 varying vec2 v_uv;
@@ -92,18 +99,22 @@ void vertex() {
 	}
 	float relief = hi - lo;
 	float rel = (h - lo) / max(relief, 1e-3);
-	float flank = smoothstep(FLANK_LO, FLANK_LO + 0.12, rel) * (1.0 - smoothstep(FLANK_HI - 0.12, FLANK_HI, rel));
+	float flank = smoothstep(mist_band.x, mist_band.x + 0.12, rel) * (1.0 - smoothstep(mist_band.y - 0.12, mist_band.y, rel));
 	float mountain = smoothstep(RELIEF_MIN, RELIEF_FULL, relief);
 	float land = smoothstep(sea_y + 0.3, sea_y + 1.5, h);
 	// Bänke: großflächiges Rauschen, treibt mit.
 	float bank = noise(c.xz * 0.06 + vec2(13.0, 5.0) - drift * 0.5);
-	bank = smoothstep(0.36, 0.70, bank);
-	v_weight = flank * mountain * land * bank * mist_strength;
+	bank = smoothstep(mist_bank.x, mist_bank.y, bank);
+	// Küstennebel: wo die Umgebung das Meer berührt und das Gelände niedrig
+	// bleibt, auch über dem Wasser davor.
+	float coast = mist_coast * (1.0 - smoothstep(sea_y + 0.05, sea_y + 0.6, lo))
+		* (1.0 - smoothstep(sea_y + 1.0, sea_y + COAST_REACH, h));
+	v_weight = max(flank * mountain * land, coast) * bank * mist_strength;
 
 	// Karte zur Kamera gedreht, breit statt hoch.
 	vec3 right = normalize(INV_VIEW_MATRIX[0].xyz);
 	vec3 up = normalize(INV_VIEW_MATRIX[1].xyz);
-	float size = mix(0.75, 1.25, v_seed);
+	float size = mix(0.75, 1.25, v_seed) * mist_size;
 	vec3 w = vec3(c.x, h + ABOVE, c.z)
 		+ right * VERTEX.x * WIDTH * size
 		+ up * VERTEX.y * HEIGHT * size;
@@ -131,7 +142,7 @@ void fragment() {
 	float soft = smoothstep(0.0, SOFT_DEPTH, scene_d - frag_d);
 	// Nahe der Kamera aus (die Karte stünde sonst als Fläche vor dem Bild).
 	float near = smoothstep(4.0, 10.0, frag_d);
-	ALPHA = wisp * soft * near * v_weight * OPACITY;
+	ALPHA = wisp * soft * near * v_weight * mist_opacity;
 	// Unterseite etwas grauer: der Schwaden hat Körper.
 	ALBEDO = mist_color * mix(0.82, 1.0, v_uv.y);
 }

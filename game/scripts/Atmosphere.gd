@@ -14,6 +14,8 @@ extends RefCounted
 ## Schicht wird breiter, damit nicht das halbe Bild verschwimmt).
 ## Geschmackswerte, Abnahme am Bild (docs/look/c-materials/).
 
+const LookPreset = preload("res://scripts/LookPreset.gd")
+
 ## Halbe Breite der scharfen Schicht als Anteil des Fokusabstands: flacher
 ## Blick (Neigung 0) bzw. steil (Neigung 90°).
 const SHARP_HALF_FLAT := 0.16
@@ -144,6 +146,12 @@ const MIST_COLOR := Color(1.0, 0.97, 0.92)
 ## Kontrast vom Talboden, sie verdecken nur Teile der Wand.
 const MIST_NEAR := 0.85
 const MIST_FAR := 1.0
+## Flankenband (relative Lage zwischen Tal 0 und Grat 1), Schwellen der Bänke
+## im Rauschen und Deckkraft; die Entwürfe (scripts/LookPreset.gd) verschieben
+## sie, `alpin` etwa legt die Karten als Wolkenmeer in die Täler.
+const MIST_BAND := Vector2(0.18, 0.62)
+const MIST_BANK := Vector2(0.36, 0.70)
+const MIST_OPACITY := 0.62
 
 var mist: MultiMeshInstance3D
 var _mist_mat: ShaderMaterial
@@ -181,6 +189,11 @@ func make_mist(quality: String, world_size: float, hscale: float, grid_n: int,
 	_mist_mat.set_shader_parameter("mist_color", MIST_COLOR)
 	_mist_mat.set_shader_parameter("mist_strength", MIST_NEAR)
 	_mist_mat.set_shader_parameter("mist_spacing", MIST_SPACING)
+	_mist_mat.set_shader_parameter("mist_band", LookPreset.value("mist_band", MIST_BAND))
+	_mist_mat.set_shader_parameter("mist_bank", LookPreset.value("mist_bank", MIST_BANK))
+	_mist_mat.set_shader_parameter("mist_size", LookPreset.value("mist_size", 1.0))
+	_mist_mat.set_shader_parameter("mist_opacity", LookPreset.value("mist_opacity", MIST_OPACITY))
+	_mist_mat.set_shader_parameter("mist_coast", LookPreset.value("mist_coast", 0.0))
 	mist.material_override = _mist_mat
 	return mist
 
