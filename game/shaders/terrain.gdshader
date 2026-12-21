@@ -260,6 +260,12 @@ uniform bool tree_instances = false;
 // CLEAR_CUT/FRAY): der Waldboden folgt derselben Dichte wie tree_place.glsl.
 uniform float tree_clear_cut;
 uniform float tree_fray;
+// Stellwerte der Landschaftsentwürfe (#341, ForestTrees.LOOK_DEFAULTS):
+// geschlossenes Kronendach und Hangwald außerhalb der Waldmaske (0 = aus).
+uniform float tree_canopy_close;
+uniform float tree_cloak;
+uniform float tree_cloak_slope;
+uniform float tree_cloak_flat;
 // Kalibrierung über die Brücke (SimCore.CanopyRender), default-frei.
 uniform float canopy_cell;
 uniform float canopy_height;
@@ -635,6 +641,50 @@ void canopy(vec2 wp, float h, float px, vec2 f_grad, out vec3 col, out float amo
 // Zwei Oktaven wie `fbm2` in tree_place.glsl (Bestandsstruktur), 0 … 1.
 float stand_fbm2(vec2 q) {
 	return vnoise(q) * 0.62 + vnoise(q * 2.07 + vec2(5.3, 1.7)) * 0.38;
+}
+
+// Hangwald (#341): Streifenrauschen quer (`across`) und entlang (`along`) der
+// Falllinie `dir`. Auf 16 feste Richtungen gerastet und zwischen den zwei
+// nächsten überblendet: mit der stetig drehenden Richtung selbst zerfiele
+// das Muster. Gleich in tree_place.glsl (Bäume) und terrain.gdshader
+// (Unterwuchs darunter); wer eine Seite ändert, zieht die andere mit.
+float cloak_stripes(vec2 q, vec2 dir, float across, float along) {
+	float t = atan(dir.y, dir.x) / 0.3926991 + 16.0;
+	float i0 = floor(t);
+	float a0 = i0 * 0.3926991;
+	float a1 = a0 + 0.3926991;
+	vec2 d0 = vec2(cos(a0), sin(a0));
+	vec2 d1 = vec2(cos(a1), sin(a1));
+	float n0 = vnoise(vec2(dot(q, vec2(-d0.y, d0.x)) * across, dot(q, d0) * along) + vec2(9.1, 3.3));
+	float n1 = vnoise(vec2(dot(q, vec2(-d1.y, d1.x)) * across, dot(q, d1) * along) + vec2(9.1, 3.3));
+	return mix(n0, n1, smoothstep(0.25, 0.75, t - i0));
+}
+
+// Bestand am Hang, 0 … 1: ab leichter Neigung (der Talboden bleibt Wiese) bis
+// zur Wand `wall`. Rutschungen (~200 m und ~600 m) reißen ihn auf, an steilen
+// Flanken Lawinenbahnen entlang der Falllinie.
+float cloak_stand(vec2 q, vec2 dir, float slope, float gap, float wall) {
+	float steep = smoothstep(0.6, wall, slope);
+	float slip = stand_fbm2(q * 0.50 + vec2(47.0, 13.0)) * 0.5 + vnoise(q * 0.17 + vec2(3.0, 29.0)) * 0.3 + gap * 0.2;
+	float tex = mix(slip, cloak_stripes(q, dir, 1.1, 0.16) * 0.65 + slip * 0.35, smoothstep(0.5, 1.1, slope));
+	return smoothstep(0.16, 0.38, slope) * (1.0 - smoothstep(wall * 0.8, wall, slope))
+		* smoothstep(mix(0.24, 0.44, steep), mix(0.36, 0.56, steep), tex);
+}
+
+// Wandbewuchs, 0 … 1: Gebüsch auf Bändern quer zur Falllinie, in der Wand
+// oberhalb von `wall`.
+float cloak_ledge(vec2 q, vec2 dir, float slope, float wall) {
+	return smoothstep(wall * 0.8, wall, slope) * (1.0 - smoothstep(wall * 1.35, wall * 1.8, slope))
+		* smoothstep(0.50, 0.64, cloak_stripes(q, dir, 0.35, 2.4));
+}
+
+// Auwald, 0 … 1: auf flachem Land schließt der Wald bis auf große Lichtungen
+// (~400 m, auf der Talboden-Wiese `valley`, Bodenbedeckung A, etwas mehr) und
+// lichte Stellen (`gap`).
+float cloak_flat(vec2 q, float slope, float gap, float valley) {
+	float open = stand_fbm2(q * 0.22 + vec2(61.0, 7.0)) - 0.06 * clamp(valley, 0.0, 1.0);
+	return (1.0 - smoothstep(0.16, 0.38, slope)) * smoothstep(0.33, 0.43, open)
+		* mix(0.55, 1.0, smoothstep(0.36, 0.50, gap));
 }
 
 float shrub_field(vec2 wp) {
@@ -1342,11 +1392,36 @@ void fragment() {
 			float clear_n = stand_fbm2(wp * 0.40 + vec2(31.7, 4.1));
 			float gap_n = stand_fbm2(wp * 1.1 + vec2(7.3, 23.9));
 			float fe = f_m + (gap_n - 0.5) * tree_fray;
-			float core = smoothstep(0.50, 0.85, f_m);
+			float core = max(smoothstep(0.50, 0.85, f_m), tree_canopy_close);
 			float dens = smoothstep(0.20, 0.50, fe)
 				* smoothstep(tree_clear_cut, tree_clear_cut + 0.07, clear_n)
 				* mix(mix(0.20, 1.0, smoothstep(0.42, 0.54, gap_n)), 1.0, core);
 			terr = mix(terr, terr * vec3(0.50, 0.60, 0.44), dens * 0.85);
+		}
+		if (tree_cloak > 0.0) {
+			// Hangwald (Entwurf `kueste`): Unterwuchs unter den Bäumen, die
+			// tree_place.glsl außerhalb der Waldmaske an die Hänge setzt
+			// (dieselbe Dichte aus Sim-Steigung, `cloak_stand`/`cloak_ledge`).
+			// Farn und Moos statt Fels und Wiese, sonst stünde der Wald auf
+			// grauem Stein; die Wand darüber nass und dunkel.
+			vec2 sim_grad = vec2(hR - hL, hU - hD);
+			float sim_slope = length(sim_grad) * 0.5 * grid_n * hscale / world_size;
+			vec2 fall = sim_grad / max(length(sim_grad), 1e-9);
+			float no_snow = 1.0 - smoothstep(0.04, 0.18, surface.b);
+			float gap_c = stand_fbm2(wp * 1.1 + vec2(7.3, 23.9));
+			float soil = smoothstep(0.05, 0.12, surface.r) * (1.0 - smoothstep(0.12, 0.30, surface.g));
+			float cloak_d = tree_cloak * no_snow * (1.0 - smoothstep(0.2, 0.5, f_m))
+				* max(max(cloak_stand(wp, fall, sim_slope, gap_c, tree_cloak_slope),
+					tree_cloak_flat * soil * cloak_flat(wp, sim_slope, gap_c, cover.a)),
+					cloak_ledge(wp, fall, sim_slope, tree_cloak_slope) * 0.8);
+			vec3 under = mix(vec3(0.030, 0.052, 0.020), vec3(0.046, 0.074, 0.026), breakup);
+			// Wand: nass und dunkel, Moos in Strähnen entlang der Falllinie.
+			float wall = tree_cloak * no_snow * smoothstep(tree_cloak_slope * 0.7, tree_cloak_slope, sim_slope);
+			float moss = smoothstep(0.42, 0.62, cloak_stripes(wp, fall, 2.6, 0.22) * 0.7 + breakup * 0.3);
+			terr = mix(terr, terr * vec3(0.46, 0.52, 0.48), wall * 0.85);
+			terr = mix(terr, under * 1.15, wall * moss * 0.7);
+			terr = mix(terr, under, cloak_d * 0.9);
+			land_roughness = mix(land_roughness, 0.92, cloak_d * 0.9);
 		}
 	} else if (canopy_amount > 0.0) {
 		terr = mix(terr, canopy_col, canopy_amount);
