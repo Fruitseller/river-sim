@@ -24,6 +24,10 @@ fn rig(name: &str, sets: &[&str]) -> Option<Rig> {
     scene::synth::write(&dir, 64).unwrap();
     let scene = scene::Scene::load(&dir).unwrap();
     let _ = std::fs::remove_dir_all(&dir);
+    Some(small_rig(scene, sets))
+}
+
+fn small_rig(scene: scene::Scene, sets: &[&str]) -> Rig {
     let camera = Camera::from_scene(&scene.manifest.camera);
     let gpu = Gpu::headless().unwrap();
     let mut switches = renderer::default_switches();
@@ -32,7 +36,7 @@ fn rig(name: &str, sets: &[&str]) -> Option<Rig> {
     }
     let r = Renderer::new(&gpu, scene, switches, &renderer::default_shader_dir(), Offscreen::FORMAT, SIZE).unwrap();
     let off = Offscreen::new(&gpu.device, SIZE);
-    Some(Rig { gpu, r, off, camera })
+    Rig { gpu, r, off, camera }
 }
 
 impl Rig {
@@ -626,6 +630,116 @@ fn carved_height_keeps_the_water_contract() {
         assert!(wet > 100 && bank > 5, "{wet} {bank}");
         assert_eq!((dry_bed, drowned), (0, 0));
     }
+}
+
+/// `common/aue.wgsl` liest auf der GPU dasselbe wie `floodplain::read` in Rust,
+/// über die Bindungen, die auch der Höhen-Erzeuger bekommt.
+#[test]
+fn aue_reads_the_same_on_gpu_and_cpu() {
+    if std::env::var_os("RR_GPU_TESTS").is_none() {
+        return;
+    }
+    use scene::floodplain::{self, read};
+    let demo = floodplain::demo::scene(0.75).unwrap();
+    let mut rigs = vec![small_rig(demo, &["channel_res=512"])];
+    rigs.extend(export_rig());
+    for t in rigs {
+        let f = floodplain::fields(t.r.scene()).unwrap();
+        // Zufällige Punkte in der Aue (Goldener Schnitt über die Texel).
+        let texel = f.rect[3] / f.res as f32;
+        let points: Vec<[f32; 4]> = (0..400_000u64)
+            .map(|k| [k * 0x9E37_79B1 % 1_000_003, k * 0x85EB_CA77 % 1_000_033].map(|v| v as f32 / 1_000_033.0))
+            .map(|u| [f.rect[0] + u[0] * f.rect[3], f.rect[1] + u[1] * f.rect[3], 0.0, 0.0])
+            .filter(|p| {
+                let c = [0, 1].map(|a| (((p[a] - f.rect[a]) / texel) as usize).min(f.res - 1));
+                read::from_half(f.form[c[1] * f.res + c[0]][3]) > 0.5
+            })
+            .take(20_000)
+            .collect();
+        assert!(points.len() > 2000, "{}", points.len());
+        let got = run_aue(&t, &points);
+        renderer::gpu::check_errors().unwrap();
+        // Je Größe der Anteil der Punkte, die weiter abweichen als erlaubt: die
+        // GPU mischt mit 8 Bit Anteil, am Altersbruch springt das Jahr.
+        let limits = [0.02, 60.0, 0.12, 0.0015];
+        let mut off = [0usize; 4];
+        for (p, g) in points.iter().zip(&got) {
+            let xz = [p[0], p[1]];
+            let a = read::aue_at(&f, xz, 0.0);
+            let want = [a.on, a.age, a.ridge, read::aue_relief(&f, xz)];
+            for c in 0..4 {
+                off[c] += ((g[c] - want[c]).abs() > limits[c]) as usize;
+            }
+        }
+        println!("{} Punkte, Ausreißer Deckung/Alter/Rippe/Höhe {off:?}", points.len());
+        assert!(off.iter().all(|&o| o * 50 < points.len()), "{off:?} von {}", points.len());
+    }
+}
+
+/// `aue_at` und `aue_relief` an `points` (xz) auf der GPU: Deckung, Alter, Rippe, Höhe.
+fn run_aue(t: &Rig, points: &[[f32; 4]]) -> Vec<[f32; 4]> {
+    use renderer::frame;
+    use wgpu::util::DeviceExt;
+    let device = &t.gpu.device;
+    let mut lib = renderer::shader_lib(&renderer::default_shader_dir(), &renderer::default_switches());
+    let code = r#"
+#import "common/aue.wgsl"
+@group(3) @binding(0) var<storage, read_write> data: array<vec4<f32>>;
+@compute @workgroup_size(64)
+fn cs_main(@builtin(global_invocation_id) id: vec3<u32>) {
+    if (id.x < arrayLength(&data)) {
+        let xz = data[id.x].xy;
+        let a = aue_at(xz, 0.0);
+        data[id.x] = vec4<f32>(a.on, a.age, a.ridge, aue_relief(xz));
+    }
+}
+"#;
+    lib.set_virtual("test/aue.wgsl", code.into());
+    let module = lib.module(device, "test/aue.wgsl").unwrap();
+    let layouts = frame::Layouts::new(device);
+    let own = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: None,
+        entries: &[frame::storage_buffer_entry(0)],
+    });
+    let pipeline = frame::compute_pipeline(device, &module, &layouts.height_producer(device, &own), "cs_main");
+    let bindings = frame::FrameBindings::new(device, &layouts);
+    let w = &t.r.scene().manifest.world;
+    let uniforms =
+        frame::FrameUniforms { field_rect: renderer::fields::world_rect(w).into(), ..bytemuck::Zeroable::zeroed() };
+    bindings.update(&t.gpu.queue, &uniforms, &renderer::default_switches());
+    let names = ["water_level", "channel", "flow_velocity", "aue_time", "aue_form", "aue_chron"];
+    let fields = names.map(|n| t.r.fields().get(n).unwrap());
+    let entries: Vec<_> = fields.iter().zip(2..).map(|(f, b)| f.entry(b)).collect();
+    let group = |layout, entries: &[wgpu::BindGroupEntry]| {
+        device.create_bind_group(&wgpu::BindGroupDescriptor { label: None, layout, entries })
+    };
+    let surface = group(&layouts.channel, &entries);
+    let data = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        label: None,
+        contents: bytemuck::cast_slice(points),
+        usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+    });
+    let own = group(&own, &[wgpu::BindGroupEntry { binding: 0, resource: data.as_entire_binding() }]);
+    let back = device.create_buffer(&wgpu::BufferDescriptor {
+        label: None,
+        size: data.size(),
+        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+        mapped_at_creation: false,
+    });
+    let mut encoder = device.create_command_encoder(&Default::default());
+    {
+        let mut pass = encoder.begin_compute_pass(&Default::default());
+        pass.set_pipeline(&pipeline);
+        pass.set_bind_group(0, &bindings.bind_group, &[]);
+        pass.set_bind_group(1, &surface, &[]);
+        pass.set_bind_group(3, &own, &[]);
+        pass.dispatch_workgroups((points.len() as u32).div_ceil(64), 1, 1);
+    }
+    encoder.copy_buffer_to_buffer(&data, 0, &back, 0, data.size());
+    t.gpu.queue.submit([encoder.finish()]);
+    back.map_async(wgpu::MapMode::Read, .., |r| r.unwrap());
+    device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+    bytemuck::pod_collect_to_vec(&back.get_mapped_range(..).unwrap())
 }
 
 /// Echter Export aus `RR_TEST_EXPORT` mit den Vorgaben.

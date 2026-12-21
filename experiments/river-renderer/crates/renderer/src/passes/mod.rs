@@ -69,8 +69,9 @@ pub struct Passes {
 
 impl Passes {
     pub fn new(init: &PassInit) -> anyhow::Result<Passes> {
-        // Zuerst das Wasser: Bett-Einschnitt, Bewuchs und Licht lesen dessen Felder.
+        // Zuerst Wasser und Aue: Bett-Einschnitt, Bewuchs und Licht lesen dessen Felder.
         crate::fields::water::register(init)?;
+        crate::fields::aue::register(init)?;
         // Vor allen Lesern: trägt `crown` (liest das Licht), `veg_site`, `veg_ground`, `veg_shore` ein.
         let vegetation = vegetation::VegetationPass::new(init)?;
         Ok(Passes {

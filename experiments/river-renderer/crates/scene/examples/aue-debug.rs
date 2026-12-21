@@ -113,6 +113,19 @@ fn statistics(scene: &Scene, f: &AueFields) {
         "Bereinigt: {} Bankzellen verworfen (Säume, Flecken) · {} Zellen mit abweichendem Alter geglättet",
         info.dropped[0], info.dropped[1]
     );
+    let cells = scene.buffer("sim_barAge").and_then(|b| b.f32s()).unwrap_or_default();
+    let banks: Vec<usize> = (0..cells.len()).filter(|&k| cells[k] >= 0.0).collect();
+    let under = banks.iter().filter(|&&k| {
+        let t = 2 * (k / w.n) * f.res + 2 * (k % w.n);
+        read::from_half(f.form[t][2]) >= 0.0 && read::from_half(f.form[t][1]) < 1.5
+    });
+    println!(
+        "Bankzellen im Export: {}, davon unter Altarm oder Altarm-Saum {:.0} %",
+        banks.len(),
+        share(under.count() as u32, banks.len() as u32)
+    );
+    no_ridges(f);
+    age_steps(f);
     println!("Alter der Bänke (J.)            {}", quantiles(&mut ages));
     println!("Altersgradient (J./Zelle)       {}", quantiles(&mut pace));
     println!("Rippenabstand aus dem Feld (b)  {}", quantiles(&mut spacing));
@@ -155,6 +168,77 @@ fn statistics(scene: &Scene, f: &AueFields) {
     }
 }
 
+/// Warum die Aue keine Rippen trägt, je Texel der erste zutreffende Grund.
+fn no_ridges(f: &AueFields) {
+    let texel = f.rect[3] / f.res as f32;
+    let mut count = [0u32; 7];
+    for k in 0..f.res * f.res {
+        if read::from_half(f.form[k][3]) < 0.5 {
+            continue;
+        }
+        let xz = [k % f.res, k / f.res].map(|c| (c as f32 + 0.5) * texel);
+        let a = read::aue_at(f, [f.rect[0] + xz[0], f.rect[1] + xz[1]], 0.0);
+        let spacing0 = f.info.chronicle.t0 / f.time[k][1].max(1e-3);
+        let why = match () {
+            _ if a.oxq < 1.0 => 0,
+            _ if a.oxq < 1.5 => 1,
+            _ if f.time[k][1] < 1.0 => 2,
+            _ if spacing0 > read::WIDE_FROM => 3,
+            _ if a.disc.abs() < 2.2 * texel => 4,
+            _ if a.spacing < read::MIN_SPACING => 5,
+            _ => 6,
+        };
+        count[why] += 1;
+    }
+    let all = count.iter().sum::<u32>().max(1) as f32;
+    let names = ["Altarm", "Altarm-Saum", "kein Gradient", "zu breit", "am Bruch", "zu eng", "Rippen möglich"];
+    let text: Vec<_> = names.iter().zip(count).map(|(n, c)| format!("{n} {:.1} %", 100.0 * c as f32 / all)).collect();
+    println!("Aue nach Grund: {}", text.join(" · "));
+}
+
+/// Alterssprünge ab 300 Jahren über vier Texel: wie viele zeigt die Aue als
+/// Kante, und liegen sie zwischen Flächen einheitlichen Alters?
+fn age_steps(f: &AueFields) {
+    let texel = f.rect[3] / f.res as f32;
+    let year = |k: usize| f.time[k][0];
+    let (mut all, mut flat, mut bow) = ([0u32; 2], [0u32; 2], 0u32);
+    for d in [1, f.res] {
+        for k in 4 * f.res..f.res * (f.res - 5) {
+            let i = k % f.res;
+            if i < 4 || i >= f.res - 5 || (0..6).any(|t| read::from_half(f.form[k + t * d - 2 * d][3]) < 0.9) {
+                continue;
+            }
+            // Der Sprung liegt am steilsten zwischen k und k + d.
+            let rise = |a: usize| (year(a + d) - year(a)).abs();
+            let steepest = (0..5).all(|t| rise(k + t * d - 2 * d) <= rise(k));
+            if !steepest || (year(k + 3 * d) - year(k - 2 * d)).abs() < 300.0 {
+                continue;
+            }
+            let at = |t: f32| {
+                let step = if d == 1 { [t, 0.0] } else { [0.0, t] };
+                let xz = [0, 1].map(|c| f.rect[c] + ([i, k / f.res][c] as f32 + 1.0 + step[c]) * texel);
+                read::aue_at(f, xz, 0.0)
+            };
+            if at(0.0).oxq < 1.5 {
+                bow += 1;
+                continue;
+            }
+            let edge = (-8..=8).map(|t| at(0.25 * t as f32).scarp.abs()).fold(0.0, f32::max) > 0.5;
+            let calm = |a: usize, b: usize| (year(a) - year(b)).abs() < 5.0;
+            let plateau = calm(k - 2 * d, k - 4 * d) && calm(k + 3 * d, k + 5 * d);
+            for (sum, on) in [(&mut all, true), (&mut flat, plateau)] {
+                sum[0] += on as u32;
+                sum[1] += (on && edge) as u32;
+            }
+        }
+    }
+    println!("Alterssprünge ≥ 300 J.: {:.0} Welt unter Altarmen (nur fortgesetztes Jahr)", bow as f32 * texel);
+    for (name, v) in [("auf der Bank", all), ("davon zwischen einheitlichen Flächen", flat)] {
+        let share = 100.0 * v[1] as f32 / v[0].max(1) as f32;
+        println!("  {name}: {:.0} Welt, als Kante lesbar {share:.0} %", v[0] as f32 * texel);
+    }
+}
+
 /// Quer zu den Alterslinien von Kamm zu Kamm gehen, von einem festen Punktraster
 /// aus; Abstände in Kanalbreiten.
 fn crest_distances(f: &AueFields, width: f32) -> Vec<f32> {
@@ -164,12 +248,18 @@ fn crest_distances(f: &AueFields, width: f32) -> Vec<f32> {
     for s in 0..starts * starts {
         let mut p = [0, 1].map(|c| f.rect[c] + 0.8 * ([s % starts, s / starts][c] as f32 + 0.5));
         let (mut before, mut last, mut crest) = (0.0f32, 0.0f32, None);
+        let mut dir = [0.0f32; 2];
         for k in 0..(4.0 * width / step) as usize {
             let a = read::aue_at(f, p, 0.0);
             // Außerhalb zusammenhängender Rippen neu ansetzen.
             if a.young_dir == [0.0; 2] || a.on < 0.9 || a.scarp != 0.0 {
                 break;
             }
+            // Am jüngsten Punkt kehrt die Richtung um: dort pendelte der Weg.
+            if dir[0] * a.young_dir[0] + dir[1] * a.young_dir[1] < 0.0 {
+                break;
+            }
+            dir = a.young_dir;
             let top = last > 0.3 && last >= before && last > a.ridge;
             if top && let Some(c) = crest.replace(k) {
                 out.push((k - c) as f32 * step / width);

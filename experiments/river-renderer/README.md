@@ -79,13 +79,13 @@ scripts/motion.sh $E ausgabe/ [rr-Argumente…]     # Clips mit/ohne TAAU, Flimm
   Merkmalsbilder mit.
 
 Schalter (`--set name=wert`, im Viewer per Taste; Liste druckt jeder Lauf):
-`jitter render_scale channel_res river_min_q channel_carve height_res surface_godot surface_synth surface_talus terrain terrain_px terrain_morph
+`jitter render_scale channel_res river_min_q channel_carve aue_relief height_res surface_godot surface_synth surface_talus terrain terrain_px terrain_morph
 surface_rock surface_shell surface_material surface_micro surface_debug water water_* vegetation veg_meadow
 veg_size veg_symbol veg_thin veg_full veg_budget veg_prune veg_occlude veg_aggregate veg_fade
 veg_leaf_split veg_wind veg_ao veg_ao_baked veg_debug sun sky_light debug_view
 sun_disk stress taa taa_frames taa_clip dof dof_tilt bloom sharpen exposure tonemap`, Licht und Luft s. u. `debug_view`: 1 Albedo,
 2 Normale, 3 Tiefe, 4 Klasse, 5 Rauheit, 6 Bewegung (|Pixel| / 16), 7 Sonnen-
-Sichtbarkeit, 8 Himmelslicht, 9 Abpraller, 10 Offenheit. `height_res` und `sun_res`
+Sichtbarkeit, 8 Himmelslicht, 9 Abpraller, 10 Offenheit, 11 Geschichte der Aue (§ Aue). `height_res` und `sun_res`
 gelten ab Start bzw. `R`. Eigene Kamera für shot, bench und path: `--eye x,y,z
 --look x,y,z` (Welt). `rr path` und `rr bench` lassen mit `--sun von:bis` die Sonne
 wandern (Grad Höhe), `rr path --turn grad` begrenzt die Drehung.
@@ -189,7 +189,7 @@ crates/renderer   wgpu-Bibliothek
   src/timer.rs      GPU-Zeit je Pass (Timestamp-Queries)
 crates/viewer     Binärdatei rr
 paths/            Kamerafahrten (JSON)
-shaders/common    frame (Gruppe 0), surface (Gruppe 1), gbuffer_read (Gruppe 2), gbuffer_write, light_fields (Gruppe 4), light, sky, air, clouds
+shaders/common    frame (Gruppe 0), surface, channel, aue (Gruppe 1), gbuffer_read (Gruppe 2), gbuffer_write, light_fields (Gruppe 4), light, sky, air, clouds
 shaders/fields, shaders/passes/<name>   WGSL je Feld-Erzeuger bzw. Pass
 ```
 
@@ -212,7 +212,7 @@ shaders/fields, shaders/passes/<name>   WGSL je Feld-Erzeuger bzw. Pass
    `new`, `record` in der `mod.rs`. `new` läuft bei Start und `R`. Wer bildgroße
    Texturen hält (`init.targets.size`, intern), bekommt zusätzlich eine Zeile in
    `Passes::resize`: bei neuer Fenstergröße oder `render_scale` läuft nur das.
-3. **Gruppen**: 0 Frame, 1 Geländefläche, 2 Bild, 3 gehört dem Modul, 4 Licht (nach `geometry`). Layout über
+3. **Gruppen**: 0 Frame, 1 Geländefläche, Gerinne, Aue, 2 Bild, 3 gehört dem Modul, 4 Licht (nach `geometry`). Layout über
    `layouts.world(device, own)` (fields, geometry) bzw. `layouts.image(…)` (Rest),
    Pipelines über `GeometryPipeline::build`/`build_forward`, `fullscreen_pipeline`, `compute_pipeline`.
 4. **Felder**: `init.fields.group(&["color", "sim_area"])?` lädt Export-Puffer bei Bedarf
@@ -360,6 +360,24 @@ gemeinsamen Helfern des Lichts. Kies und Nässe malt das Gelände (`terrain/shor
 | `water_waves` `water_flow` `water_rapids` `water_foam` `water_surf` | Bewegung |
 | `water_min_px` | Mindestbreite eines Laufs in der Totale |
 | `water_debug` | 1 W − Bett, 2 Strömung, 3 Normale |
+
+## Aue
+
+Woher der Fluss kam: `scene::floodplain` rechnet einmal je Szene (nach dem Gerinne) aus
+`sim_barAge` und `sim_oxbow_*` die Felder `aue_time`, `aue_form`, `aue_chron`
+(`fields/aue.rs`; Kanäle, Stufen und Zusicherungen: `crates/scene/README.md` § Aue-Felder).
+Gruppe 1, Bindungen 5–7, also überall gebunden, wo `surface` oder `channel` gebunden ist,
+auch im Erzeuger der Höhe. Einziger Lesezugang:
+
+```wgsl
+#import "common/aue.wgsl"
+let a = aue_at(xz, px);          // px = Bildpunkt in Welt, 0 = Auflösung des Höhenfelds
+let dy = aue_relief(xz);         // Welt-Y, vor channel_carve addieren
+```
+
+`debug_view=11` legt Alter, Rippen, Brüche und Altarme in Falschfarben über das Bild.
+`aue_relief` (Schalter) ist für das Höhenfeld reserviert und steht schon in
+`height::DEPENDS`. Wächter: `aue_reads_the_same_on_gpu_and_cpu`.
 
 ## Bild über die Zeit
 

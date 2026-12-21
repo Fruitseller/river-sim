@@ -31,12 +31,12 @@ pub const SWITCHES: &[Switch] = &[
 
 /// Schalter, von denen Höhe, Min/Max und `terrain_maps` zur Laufzeit abhängen;
 /// alle anderen lassen diese Felder unverändert (`height_res` wirkt nur in `new`).
-pub const DEPENDS: &[&str] = &["surface_synth", "surface_talus", "surface_godot", "channel_carve"];
+pub const DEPENDS: &[&str] = &["surface_synth", "surface_talus", "surface_godot", "channel_carve", "aue_relief"];
 
 pub struct HeightField {
-    /// Gruppe 1: `height`, `height_minmax`.
+    /// Gruppe 1: `height`, `height_minmax`, Wasser- und Aue-Felder.
     pub surface: wgpu::BindGroup,
-    /// Gruppe 1 im eigenen Pass: nur die Wasserfelder.
+    /// Gruppe 1 im eigenen Pass: nur Wasser- und Aue-Felder.
     channel: wgpu::BindGroup,
     synth: Synth,
     /// Stufe 0 aus: Synthese, Sim-Raster, Sim-Raster + Godots Verfeinerung.
@@ -71,15 +71,25 @@ impl HeightField {
         let height = Field::new(texture("height", res, wgpu::TextureFormat::R32Float), rect);
         let minmax = Field::new(texture("height_minmax", res / 2, wgpu::TextureFormat::Rg32Float), rect);
         let [water, bed, flow] = super::water::bindings(init.fields)?;
+        let [time, form, chron] = super::aue::bindings(init.fields)?;
         let surface = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("surface"),
             layout: &init.layouts.surface,
-            entries: &[height.entry(0), minmax.entry(1), water.entry(2), bed.entry(3), flow.entry(4)],
+            entries: &[
+                height.entry(0),
+                minmax.entry(1),
+                water.entry(2),
+                bed.entry(3),
+                flow.entry(4),
+                time.entry(5),
+                form.entry(6),
+                chron.entry(7),
+            ],
         });
         let channel = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("channel"),
             layout: &init.layouts.channel,
-            entries: &[water.entry(2), bed.entry(3), flow.entry(4)],
+            entries: &[water.entry(2), bed.entry(3), flow.entry(4), time.entry(5), form.entry(6), chron.entry(7)],
         });
 
         let module = init.shaders.module(device, "fields/height.wgsl")?;

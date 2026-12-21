@@ -5,7 +5,8 @@
 //! Feste Gruppen (WGSL-Gegenstück in `shaders/common/`):
 //! - 0 `frame.wgsl`: Uniforms, Schalter, Sampler (immer).
 //! - 1 `surface.wgsl`: abgeleitete Geländehöhe (immer außer in ihrem Erzeuger),
-//!   dazu `channel.wgsl`: Wasserspiegel, Gerinne, Strömung (überall).
+//!   dazu `channel.wgsl`: Wasserspiegel, Gerinne, Strömung und `aue.wgsl`:
+//!   Geschichte der Aue (überall).
 //! - 2 `gbuffer_read.wgsl`: Bild lesen (alle Stufen nach `geometry`).
 //! - 3 eigene Bindungen des Moduls (`FieldStore::group` oder selbst gebaut).
 //! - 4 `light_fields.wgsl`: Licht-Felder (alle Stufen nach `geometry`).
@@ -137,7 +138,7 @@ impl FrameUniforms {
 pub struct Layouts {
     pub frame: wgpu::BindGroupLayout,
     pub surface: wgpu::BindGroupLayout,
-    /// Gruppe 1 im Erzeuger der Höhe: nur die Wasserfelder (`channel.wgsl`).
+    /// Gruppe 1 im Erzeuger der Höhe: nur Wasser (`channel.wgsl`) und Aue (`aue.wgsl`).
     pub channel: wgpu::BindGroupLayout,
     /// Bild lesen, s. `Targets::read_*`.
     pub image: wgpu::BindGroupLayout,
@@ -193,8 +194,8 @@ impl Layouts {
                     sampler_entry(3, wgpu::SamplerBindingType::NonFiltering),
                 ],
             ),
-            surface: bgl("surface", &[0, 1, 2, 3, 4].map(|b| tex_entry(b, float))),
-            channel: bgl("channel", &[2, 3, 4].map(|b| tex_entry(b, float))),
+            surface: bgl("surface", &[0, 1, 2, 3, 4, 5, 6, 7].map(|b| tex_entry(b, float))),
+            channel: bgl("channel", &[2, 3, 4, 5, 6, 7].map(|b| tex_entry(b, float))),
             image: bgl(
                 "image",
                 &[
@@ -210,8 +211,8 @@ impl Layouts {
         }
     }
 
-    /// Erzeuger der Geländehöhe selbst: Gruppen 0 und 3, in Gruppe 1 nur die
-    /// Wasserfelder (die ganze Gruppe läse, was er schreibt).
+    /// Erzeuger der Geländehöhe selbst: Gruppen 0 und 3, in Gruppe 1 nur
+    /// Wasser und Aue (die ganze Gruppe läse, was er schreibt).
     pub fn height_producer(&self, device: &wgpu::Device, own: &wgpu::BindGroupLayout) -> wgpu::PipelineLayout {
         pipeline_layout(device, &[Some(&self.frame), Some(&self.channel), None, Some(own)])
     }

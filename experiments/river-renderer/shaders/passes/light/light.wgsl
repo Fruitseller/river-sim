@@ -6,6 +6,7 @@
 #import "common/gbuffer_read.wgsl"
 #import "common/light.wgsl"
 #import "common/air.wgsl"
+#import "passes/light/aue_debug.wgsl"
 
 fn ggx(n: vec3<f32>, v: vec3<f32>, l: vec3<f32>, roughness: f32, f0: f32) -> f32 {
     let h = normalize(v + l);
@@ -100,6 +101,7 @@ fn fs_main(in: FullscreenOut) -> @location(0) vec4<f32> {
         case 7u: { return vec4<f32>(vec3<f32>(sun_visibility(point)), 1.0); }
         case 8u: { return vec4<f32>(terrain_sky_light(s.world, s.normal) * crown_sky_transmit(point), 1.0); }
         case 9u: { return vec4<f32>(terrain_bounce_light(s.world, s.normal) * crown_sky_transmit(point), 1.0); }
+        case 11u: {}
         default: { return vec4<f32>(terrain_sky_light(s.world, s.normal) * crown_sky_transmit(point) / sky_irradiance(s.normal), 1.0); }
     }
     let v = normalize(frame.camera_pos.xyz - s.world);
@@ -137,6 +139,9 @@ fn fs_main(in: FullscreenOut) -> @location(0) vec4<f32> {
         let open = clamp(sky.g / max(sky_irradiance(s.normal).g, 1e-4), 0.0, 1.0);
         c += env_brdf(f0, s.roughness, max(dot(s.normal, v), 0.0)) * open
             * mix(sky_radiance(vec3<f32>(r.x, max(r.y, 0.02), r.z)), sky_irradiance(r), s.roughness);
+    }
+    if (sw_on(SW_DEBUG_VIEW)) {
+        return vec4<f32>(aue_debug(c, s.world), 1.0);
     }
     return vec4<f32>(apply_air(c, s.world), cloud_shade_trust(s.world));
 }

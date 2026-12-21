@@ -17,7 +17,6 @@
 //! Schnitt interpolierter Flächen entsteht, nicht an Texelkanten.
 
 use anyhow::Context;
-use wgpu::util::DeviceExt;
 
 use super::{Field, FieldStore, world_rect};
 use crate::frame::PassInit;
@@ -41,25 +40,7 @@ pub fn register(init: &PassInit) -> anyhow::Result<()> {
     let f = scene::channel::fields(init.scene, &params).context("Gerinnefelder")?;
     let rect = world_rect(&init.scene.manifest.world);
     let upload = |name: &str, size: usize, mips: u32, format: wgpu::TextureFormat, bytes: &[u8]| {
-        let texture = init.device.create_texture_with_data(
-            init.queue,
-            &wgpu::TextureDescriptor {
-                label: Some(name),
-                size: wgpu::Extent3d { width: size as u32, height: size as u32, depth_or_array_layers: 1 },
-                mip_level_count: mips,
-                sample_count: 1,
-                dimension: wgpu::TextureDimension::D2,
-                format,
-                usage: wgpu::TextureUsages::TEXTURE_BINDING
-                    | wgpu::TextureUsages::COPY_DST
-                    | wgpu::TextureUsages::COPY_SRC,
-                view_formats: &[],
-                texture_binding_view_dimension: None,
-            },
-            wgpu::util::TextureDataOrder::LayerMajor,
-            bytes,
-        );
-        init.fields.register(name, Field::new(texture, rect));
+        init.fields.create(name, [size, size], mips, format, bytes, rect);
     };
     use wgpu::TextureFormat as F;
     upload("channel", f.res, 1, F::Rgba16Float, bytemuck::cast_slice(&f.channel));

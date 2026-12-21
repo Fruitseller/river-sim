@@ -8,6 +8,7 @@
 //!   `init.fields.register(name, …)` eintragen, in `record` rechnen. Spätere
 //!   Erzeuger und alle Pässe finden es unter dem Namen.
 
+pub mod aue;
 pub mod height;
 pub mod light;
 pub mod synth;
@@ -26,7 +27,8 @@ use crate::frame::{FrameCtx, PassInit, tex_entry};
 use crate::switches::Switch;
 
 /// Schalter aller Feld-Erzeuger.
-pub const SWITCHES: &[&[Switch]] = &[water::SWITCHES, height::SWITCHES, synth::SWITCHES, light::SWITCHES];
+pub const SWITCHES: &[&[Switch]] =
+    &[water::SWITCHES, aue::SWITCHES, height::SWITCHES, synth::SWITCHES, light::SWITCHES];
 
 /// Die Stufe `fields`: Erzeuger in fester Reihenfolge.
 pub struct FieldStage {
@@ -144,6 +146,29 @@ impl FieldStore {
     /// Abgeleitetes Feld eintragen (ersetzt ein gleichnamiges).
     pub fn register(&self, name: &str, field: Field) {
         self.fields.borrow_mut().insert(name.into(), field);
+    }
+
+    /// Fertig gerechnete Texel hochladen und eintragen; `bytes` Mip für Mip.
+    pub fn create(&self, name: &str, size: [usize; 2], mips: u32, format: F, bytes: &[u8], rect: [f32; 4]) {
+        let texture = self.device.create_texture_with_data(
+            &self.queue,
+            &wgpu::TextureDescriptor {
+                label: Some(name),
+                size: wgpu::Extent3d { width: size[0] as u32, height: size[1] as u32, depth_or_array_layers: 1 },
+                mip_level_count: mips,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING
+                    | wgpu::TextureUsages::COPY_DST
+                    | wgpu::TextureUsages::COPY_SRC,
+                view_formats: &[],
+                texture_binding_view_dimension: None,
+            },
+            wgpu::util::TextureDataOrder::LayerMajor,
+            bytes,
+        );
+        self.register(name, Field::new(texture, rect));
     }
 
     /// Eingetragenes Feld oder der gleichnamige 2D-Puffer des Exports.
