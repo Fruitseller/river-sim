@@ -143,7 +143,7 @@ func advance(u_time: float) -> void:
 		s.x, s.y, s.z, Lighting.AIR_MIE_G,
 		f.x, f.y, f.z, sea_y,
 		cam.far * Lighting.AIR_FAR_FADE.x, cam.far * Lighting.AIR_FAR_FADE.y, world_size,
-			Lighting.AIR_SHAFT_TAPS,
+			float(Lighting._look("air_shaft_taps", Lighting.AIR_SHAFT_TAPS)),
 		sea_y + Lighting.AIR_CLOUD_BASE, Lighting.AIR_CLOUD_THICKNESS, Lighting.AIR_CLOUD_TILE,
 			Lighting.AIR_CLOUD_AMOUNT,
 		Lighting.AIR_CLOUD_CLEAR.x * world_size, Lighting.AIR_CLOUD_CLEAR.y * world_size,

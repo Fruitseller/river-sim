@@ -200,7 +200,7 @@ const AIR_CLOUD_SHADOW_SKY := 0.6
 ## Hänge weitergibt (sun_bake.gdshaderinc `sky_bake_gain`).
 static func sky_bake_gain() -> Vector3:
 	var c := AIR_SUN_COLOR
-	return Vector3(c.r, c.g, c.b) * AIR_SUN_ENERGY * AIR_BOUNCE_GAIN
+	return Vector3(c.r, c.g, c.b) * AIR_SUN_ENERGY * float(_look("air_bounce", AIR_BOUNCE_GAIN))
 
 ## Himmel aus der Streuformel statt des gemalten Verlaufs.
 static func make_air_sky() -> ShaderMaterial:
@@ -225,10 +225,10 @@ static func make_air_sky() -> ShaderMaterial:
 ## Belichtung.
 static func _apply_experiment(e: Environment) -> void:
 	e.sky.sky_material = make_air_sky()
-	e.ambient_light_energy = AIR_AMBIENT_ENERGY
+	e.ambient_light_energy = _look("air_ambient", AIR_AMBIENT_ENERGY)
 	e.ambient_light_sky_contribution = 1.0
 	e.fog_enabled = false
-	e.tonemap_exposure = AIR_EXPOSURE
+	e.tonemap_exposure = _look("air_exposure", AIR_EXPOSURE)
 	e.tonemap_agx_contrast = AIR_AGX_CONTRAST
 	e.adjustment_contrast = AIR_CONTRAST
 	e.adjustment_saturation = AIR_SATURATION
