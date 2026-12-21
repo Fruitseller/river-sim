@@ -37,12 +37,14 @@ fn shore_at(world: vec3<f32>, xz: vec2<f32>, sand: f32) -> Shore {
     let reach = bank.a * (0.10 + 1.25 * smoothstep(0.05, 0.75, bank.g)) + 0.03;
     let across = bank.r / max(reach, 1e-3);
     let on_bar = 1.0 - smoothstep(0.65, 1.15, across + 0.8 * ragged);
-    s.gravel = max(s.gravel, on_bar);
+    // Nur nahe am Spiegel: eine Schluchtwand neben dem Lauf bleibt Fels.
+    let low = 1.0 - smoothstep(0.10, 0.28, world.y - bank.b + 0.12 * ragged);
+    s.gravel = max(s.gravel, on_bar * low);
     let beach = 1.0 - smoothstep(0.25, 0.7, over_sea);
     s.grain = mix(0.72, 0.06, beach) - 0.25 * smoothstep(50.0, 400.0, age);
     s.grain -= 0.40 * clamp(across, 0.0, 1.0) * on_bar * (1.0 - beach);
     // Kapillar- und Spritzsaum.
     s.wet = 1.0 - smoothstep(0.0, 0.055, above + 0.03 * ragged);
-    s.wet = max(s.wet, 1.0 - smoothstep(0.0, 0.05, bank.r + 0.04 * ragged));
+    s.wet = max(s.wet, low * (1.0 - smoothstep(0.0, 0.05, bank.r + 0.04 * ragged)));
     return s;
 }

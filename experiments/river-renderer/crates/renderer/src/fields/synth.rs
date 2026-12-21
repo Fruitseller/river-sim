@@ -26,9 +26,9 @@ const BIND_SIGMA: f32 = 1.1;
 /// Wie weit ein Grat höchstens über die Sim-Fläche wächst (Welt-Y).
 const RISE: f32 = 0.45;
 /// Kegel: halbe Feldauflösung, größte Reichweite in Texeln (Zweierpotenz).
-const TALUS_REACH: u32 = 32;
+const TALUS_REACH: u32 = 64;
 /// Welt-Gefälle, mit dem Schutt liegt (sechsfach überhöhte Welt).
-const TALUS_SLOPE: f32 = 1.05;
+const TALUS_SLOPE: f32 = 0.78;
 
 struct Dispatch {
     pipeline: wgpu::ComputePipeline,
@@ -211,7 +211,7 @@ impl Synth {
             "cs_talus_seed",
             &[&h, &base, &f, &cover, &fixed, &mask],
             &[&cone[0]],
-            [1.35, 0.95, 0.95, 0.0, 0.0, 0.0, 0.0, 0.0],
+            [1.35, 0.95, 1.05, 0.0, 0.0, 0.0, 0.0, 0.0],
         );
         let (mut cur, mut jump) = (0, TALUS_REACH * half / 2048);
         while jump > 0 {

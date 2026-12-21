@@ -229,14 +229,14 @@ fn rock_form(p: vec3<f32>, site: RockSite, soft: f32) -> RockForm {
 
     // Vorsprung der Bank; Übergang zur Nachbarbank an der Fuge.
     // Entlang der Bank mal scharfe Leiste, mal gerundet und niedrig.
-    let strike = vnoise(p.xz * 0.85 + round(b) * 2.3);
-    let contrast = mix(1.0, 0.30, massive) * mix(0.45, 1.25, strike);
+    let strike = 0.6 * vnoise(p.xz * 0.85 + round(b) * 2.3) + 0.4 * vnoise(p.xz * 3.1 + round(b) * 4.1);
+    let contrast = mix(1.0, 0.30, massive) * mix(-0.1, 1.55, smoothstep(0.2, 0.8, strike));
     let near_up = upper - b < b - lower;
     let k2 = select(k - 1.0, k + 1.0, near_up);
     let border = select(lower, upper, near_up);
     let own = bed_ledge(k, site, contrast, block);
     let other = bed_ledge(k2, site, contrast, block);
-    let hw = max(mix(0.42, 0.10, smoothstep(0.35, 0.75, strike)), 0.9 * soft / thick);
+    let hw = max(mix(0.45, 0.10, smoothstep(0.40, 0.70, strike)), 0.9 * soft / thick);
     let t = ramp_d(b, border, hw);   // 0 unter der Fuge, 1 darüber
     let above = select(own, other, near_up);
     let below = select(other, own, near_up);
@@ -246,7 +246,7 @@ fn rock_form(p: vec3<f32>, site: RockSite, soft: f32) -> RockForm {
     let bed_fade = 1.0 - smoothstep(0.08, 0.40, soft / thick);
     let upper_k = max(k, k2);
     let sealed = bed_group(upper_k) != upper_k;
-    let gap = smoothstep(0.35, 0.65, vnoise(p.xz * 1.3 + upper_k * 5.7)) * select(1.0, 0.0, sealed);
+    let gap = smoothstep(0.40, 0.80, vnoise(p.xz * 1.9 + upper_k * 5.7)) * select(1.0, 0.0, sealed);
     let seam = max(1.0 - abs(b - border) / (hw * 1.3), 0.0);
     let seam_depth = 0.022 * gap * bed_fade * mix(1.0, 0.5, massive);
     d -= seam_depth * seam;
@@ -278,7 +278,7 @@ fn rock_form(p: vec3<f32>, site: RockSite, soft: f32) -> RockForm {
         r.facet_id = mix(f1.id, f2.id, 0.45);
     }
 
-    r.crack = clamp((1.0 - notch.x) * joint_fade * joint_gap * 0.8 + seam * bed_fade * gap * 0.7 + (1.0 - pn.x) * pillar_fade * 0.6, 0.0, 1.0);
+    r.crack = clamp((1.0 - notch.x) * joint_fade * joint_gap * 0.8 + seam * bed_fade * gap * 0.35 + (1.0 - pn.x) * pillar_fade * 0.6, 0.0, 1.0);
     // Der Boden bei 0 ist das Höhenfeld.
     let shifted = d + 0.16;
     r.d = clamp(shifted, 0.0, ROCK_REACH);

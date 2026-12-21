@@ -300,8 +300,8 @@ fn cs_talus_seed(@builtin(global_invocation_id) id: vec3<u32>) {
     let sea = frame.grid.w;
     let flow = textureSampleLevel(t2, samp_linear, uv, 0.0).r;
     let scree = textureSampleLevel(t3, samp_linear, uv, 0.0).r;
-    let couloir = smoothstep(0.02, 0.6, flow);
-    let supply = (0.25 + 0.75 * couloir) * (0.35 + 0.65 * smoothstep(0.1, 0.6, scree)) * mix(0.1, 1.3, vnoise(xz * 0.7));
+    let couloir = smoothstep(0.01, 0.35, flow);
+    let supply = (0.12 + 0.88 * couloir) * (0.35 + 0.65 * smoothstep(0.1, 0.6, scree)) * mix(0.1, 1.3, vnoise(xz * 0.7));
     let ground = textureSampleLevel(t5, samp_linear, foot_uv, 0.0).r;
     let ok = slope > par.a.x && foot_slope < par.a.y && foot > sea + 0.05 && ground > 0.4;
     if (ok) {
@@ -312,9 +312,17 @@ fn cs_talus_seed(@builtin(global_invocation_id) id: vec3<u32>) {
     }
 }
 
+// Kegelhöhe an einem Ort im Abstand d der Quelle s, Gelände dort `ground`. Liegt der
+// Kegel höher über Grund, als er selbst hoch ist (er hinge von einem Absatz über
+// die Klippe darunter hinaus), sinkt er STETIG auf den Grund: eine harte
+// Abweisung hinterließ Stufen im Flutraster.
+fn cone_at(s: vec4<f32>, d: f32, slope: f32, ground: f32) -> f32 {
+    let e = s.x - slope * d;
+    return e - 1.6 * max(e - ground - 0.7 * s.w, 0.0);
+}
+
 // Ein Flutschritt (par.a.x = Weite in Texeln, y = Schüttwinkel). t0 = Zustand,
-// t1 = Höhe. Ein Kegel gilt nur, wo er höchstens seine eigene Höhe hoch läge:
-// sonst hinge er von einem Absatz über die Klippe darunter hinaus.
+// t1 = Höhe.
 @compute @workgroup_size(8, 8)
 fn cs_talus_flood(@builtin(global_invocation_id) id: vec3<u32>) {
     let size = vec2<i32>(textureDimensions(t0));
@@ -330,8 +338,8 @@ fn cs_talus_flood(@builtin(global_invocation_id) id: vec3<u32>) {
             if (s.w == 0.0) {
                 continue;
             }
-            let e = s.x - par.a.y * texel * distance(vec2<f32>(c), s.yz);
-            if (e > top && e - ground < s.w) {
+            let e = cone_at(s, texel * distance(vec2<f32>(c), s.yz), par.a.y, ground);
+            if (e > top) {
                 top = e;
                 best = s;
             }
@@ -364,15 +372,15 @@ fn cs_final(@builtin(global_invocation_id) id: vec3<u32>) {
             continue;
         }
         let d = distance(p, s.yz) * frame.field_rect.w / ts.x;
-        let e = s.x - par.a.y * d;
-        if (e > cone && e - h < s.w) {
+        let e = cone_at(s, d, par.a.y, h);
+        if (e > cone) {
             cone = e;
             run = d;
         }
     }
-    cone += (fbm(xz * 5.0, 3) - 0.5) * 0.04;
+    cone += (fbm(xz * 1.6, 4) - 0.5) * 0.16;
     // Weiches Maximum: der Kegel läuft tangential in Wand und Aue aus.
-    let w = 0.05;
+    let w = 0.12;
     let t = clamp(0.5 + 0.5 * (cone - h) / w, 0.0, 1.0);
     let filled = mix(h, cone, t) + w * t * (1.0 - t);
     // Nicht in Wasser und Aue schütten.

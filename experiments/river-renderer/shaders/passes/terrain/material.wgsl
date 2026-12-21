@@ -272,8 +272,8 @@ fn rock(g: GroundPoint, maps: vec4<f32>) -> Layer {
 
 // Schutt: oben am Wandfuß fein, unten grob (große Blöcke rollen am weitesten).
 fn scree(g: GroundPoint, coarse: f32) -> Layer {
-    // Frischer Bruch, etwas heller als die verwitterte Wand.
-    var c = rock_tone(g.at, g.site, 0.6) * 1.08;
+    // Halde: der Ton der Wand darüber, gedämpft (Schatten zwischen den Steinen).
+    var c = rock_tone(g.at, g.site, 0.45) * 0.86;
     c *= mix(0.85, 1.12, cloud(g.base.xz * 2.6, 2.6));
     var l = Layer(c, vec3<f32>(0.0), 0.9, 0.5);
     if (sw_on(SW_SURFACE_MICRO)) {
@@ -361,7 +361,8 @@ fn ground_material(g_in: GroundPoint) -> Material {
     // Erst alle Gewichte, dann nur die Schichten, die am Ende zu sehen sind.
     let loose_at = max(maps.g, smoothstep(0.35, 0.9, cov.r) * smoothstep(2.4, 1.2, g.slope));
     // Der Fuß der Halde wächst zu.
-    let loose = loose_at * (1.0 - smoothstep(0.55, 1.0, maps.a) * surf.r * 0.6);
+    let grown = cloud(xz * 2.1 + 21.0, 2.1) + 0.45 * maps.a + 0.25 * surf.r;
+    let loose = loose_at * (1.0 - smoothstep(0.62, 0.95, grown));
     var bare_rock = g.rock;
     if (g.rock > 0.01) {
         // Absätze tragen Rasen: flache Stellen der verschobenen Fläche.
