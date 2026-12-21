@@ -433,8 +433,9 @@ fn wind_moves_plants_and_reports_the_motion() {
         assert!(expect || n == 0, "{wind}, dt {dt}: {n} bewegte Pixel");
     }
     // Ohne Gelände: dessen LOD-Blätter wechseln je Bild die Reihenfolge, einzelne
-    // Geländepixel runden dann anders (gemessen bis 5/255), der Bewuchs nie.
-    let Some(mut t) = green_rig("wind", &["terrain=0"]) else { return };
+    // Geländepixel runden dann anders (gemessen bis 5/255), der Bewuchs nie. Nur die
+    // Albedo: Licht und TAA mitteln gewollt über mehrere Bilder.
+    let Some(mut t) = green_rig("wind", &["terrain=0", "taa=0", "debug_view=1"]) else { return };
     let camera = close_camera(&mut t);
     shot(&mut t, &camera, 3.0, 0.02);
     let a = shot(&mut t, &camera, 3.0, 0.02);
