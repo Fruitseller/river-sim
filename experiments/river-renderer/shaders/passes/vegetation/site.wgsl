@@ -120,15 +120,15 @@ fn cs_site(@builtin(global_invocation_id) id: vec3<u32>) {
     // Potenzial aus Bewuchs und Feuchte; Rauschen schneidet daraus Bestände
     // mit klarem Rand statt eines grauen Mittels.
     let climate = smoothstep(0.20, 0.95, veg * 0.75 + moist * 0.35);
-    var pot = mix(0.26, 1.10, climate);
-    pot += gallery * 0.42 * smoothstep(0.05, 0.12, min(water.r, water.g));
-    pot += clamp(-ridge, 0.0, 1.0) * 0.45 - max(ridge, 0.0) * 0.45;
-    pot += smoothstep(0.15, 0.55, slope) * 0.22;                     // Hang: nie gemäht, nie überschwemmt
+    var pot = mix(0.23, 0.55, climate);
+    pot += gallery * 0.20 * smoothstep(0.05, 0.12, min(water.r, water.g));
+    pot += clamp(-ridge, 0.0, 1.0) * 0.45 - max(ridge, 0.0) * 0.35;
+    pot += smoothstep(0.25, 0.65, slope) * 0.13;                     // Hang: nie gemäht, nie überschwemmt
     pot -= cover.a * 0.24 * (1.0 - gallery);                        // Talboden-Wiese
     pot += select(0.0, 0.40 * smoothstep(0.15, 0.40, bar_t) * (1.0 - smoothstep(0.75, 1.0, bar_t)), on_bar); // Weichholzaue
     pot -= alpine * 0.75 + talus * 0.35 + raw * 0.8;
     pot -= smoothstep(0.45, 0.85, flow) * smoothstep(0.7, 1.1, slope) * 0.5;  // Lawinen- und Rutschbahn
-    var trees = smoothstep(0.48, 0.56, pot + big * 0.70 + mid * 0.95 + fine * 0.30);
+    var trees = smoothstep(0.49, 0.545, pot + big * 1.7 + mid * 1.5 + fine * 0.25);
     // Offenland: verstreute Einzelbäume und kleine Horste.
     let grove = smoothstep(0.64, 0.74, fbm(xz * 1.9, 53u)) * 0.45 + 0.018;
     trees = max(trees, grove * smoothstep(0.12, 0.40, veg) * (1.0 - alpine) * (1.0 - cover.a * 0.4));
@@ -151,7 +151,7 @@ fn cs_site(@builtin(global_invocation_id) id: vec3<u32>) {
 
     // --- Gebüsch: Mantel am Waldrand, Pioniere, Schutt, über der Waldgrenze ---
     let mantle = smoothstep(0.02, 0.35, trees) * (1.0 - smoothstep(0.45, 0.95, trees));
-    let near_edge = smoothstep(0.30, 0.44, pot + big * 0.55 + mid * 0.75 + fine * 0.28);
+    let near_edge = smoothstep(0.42, 0.50, pot + big * 1.7 + mid * 1.5 + fine * 0.25);
     let pioneer = select(0.0, smoothstep(0.02, 0.10, bar_t + fine * 0.06) * (1.0 - smoothstep(0.22, 0.50, bar_t + fine * 0.2)), on_bar);
     // Bögen der Gleithang-Rücken (Isolinien des Bankalters).
     let ridges = select(1.0, 0.12 + 0.88 * smoothstep(-0.1, 0.5, sin(bar / 300.0 + fine * 2.0)), on_bar);

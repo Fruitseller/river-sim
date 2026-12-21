@@ -74,7 +74,7 @@ fn pick_tree(conifer: f32, moist: f32, wet: f32, age: f32, stature: f32, u: f32,
             return SP_MOUNTAINPINE;
         }
         if (moist < 0.32) {
-            if (w < 0.52) { return SP_PINE; }
+            if (w < 0.34) { return SP_PINE; }
             return select(SP_SPRUCE, SP_LARCH, w > 0.84);
         }
         if (w < 0.56) { return SP_SPRUCE; }
@@ -103,9 +103,9 @@ fn stage_of(age: f32) -> u32 {
 // Farbton je Bestand und je Baum; Faktor auf die Albedo, 0,5 = unverändert.
 fn tint_of(xz: vec2<f32>, r: vec4<f32>, moist: f32, species: u32) -> u32 {
     let stand = fbm(xz * 0.8, 103u) - 0.5;
-    let value = 0.92 + (r.x - 0.5) * 0.36 + stand * 0.30;
+    let value = 0.74 + (r.x - 0.5) * 0.36 + stand * 0.30;
     let warm = (r.y - 0.5) * 0.22 + stand * 0.24 + (0.5 - moist) * 0.22;
-    var c = vec3<f32>(1.0 + warm, 1.0 + warm * 0.25, 1.0 - warm * 0.7) * value;
+    var c = vec3<f32>(0.86 + warm, 1.0 + warm * 0.25, 1.12 - warm * 0.7) * value;
     // Vereinzelt früher Herbst bei Laubholz, gehäuft auf trockenem Grund.
     let broad = species == SP_BIRCH || species == SP_MAPLE || species == SP_BEECH;
     if (broad && r.z < 0.012 + 0.10 * smoothstep(0.6, 0.75, fbm(xz * 1.1, 139u))) {
@@ -113,7 +113,7 @@ fn tint_of(xz: vec2<f32>, r: vec4<f32>, moist: f32, species: u32) -> u32 {
     }
     // Laub der Bibliothek ist sehr gelb: tiefer und grüner, je Art verschieden stark.
     switch (species) {
-        case SP_SPRUCE, SP_FIR: { c *= vec3<f32>(1.55, 1.40, 1.15); }
+        case SP_SPRUCE, SP_FIR: { c *= vec3<f32>(1.05, 1.10, 1.10); }
         case SP_PINE, SP_MOUNTAINPINE, SP_ALDER: { c *= vec3<f32>(1.20, 1.25, 1.05); }
         case SP_WILLOW: { c *= vec3<f32>(0.62, 0.74, 0.62); }
         case SP_LARCH: { c *= vec3<f32>(0.70, 0.90, 0.80); }
