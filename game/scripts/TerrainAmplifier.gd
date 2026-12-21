@@ -25,6 +25,7 @@ extends RefCounted
 ## alten zum neuen Stand blenden kann (`bake_blend`); der letzte Abschnitt
 ## schreibt deshalb erst, wenn die vorige Blende durch ist (`may_publish`).
 
+const LookPreset = preload("res://scripts/LookPreset.gd")
 const SHADER_DIR := "res://shaders/amplify/"
 ## Texel je Sim-Zelle in der feinsten Stufe (zwei Verdopplungen).
 const FACTOR := 4
@@ -81,6 +82,14 @@ var params := {
 	# Der Abtrag summiert sich am Hang auf 30 bis 60 m: mit kleinerem Maß war
 	# die Karte auf allem Land weiß und trug keine Form mehr.
 	"map_erosion": 0.5, "map_deposit": 0.03, "map_scree": 0.08, "map_flow": 4096.0,
+	# Felsform (#341, common.glsl `rock_detail`): Stärke von Platten und
+	# Bändern, Gratschärfe (Anteil der Krümmung der Sim-Fläche, um den
+	# konvexe Rücken an Steilhängen gehoben werden), Bandhöhe in Welteinheiten
+	# und das Gefälle der Sim-Fläche, ab dem die Bänder einsetzen (Bandhöhe 0
+	# = die festen Werte von Entwurf 1, 0,30 ab 0,9). Die Werte hier sind
+	# Entwurf 1; die Entwürfe (scripts/LookPreset.gd) überschreiben
+	# `rock_gain` direkt und alles andere über ihren Schlüssel `amplify`.
+	"rock_gain": 1.0, "rock_ridge": 0.0, "rock_band": 0.0, "rock_band_onset": 0.9,
 }
 
 ## Höchstens dieser Anteil eines Auftrags in EINEM Bild, auch nach einem
@@ -147,6 +156,11 @@ func setup(grid_n: int, world: float, height_scale: float, sea_level: float,
 	rd = RenderingServer.get_rendering_device()
 	if rd == null:
 		return false
+	# Landschaftsentwurf (#341): fehlt ein Schlüssel, bleibt Entwurf 1.
+	params["rock_gain"] = LookPreset.value("rock_gain", params["rock_gain"])
+	var look: Dictionary = LookPreset.value("amplify", {})
+	for key in look:
+		params[key] = look[key]
 	n = grid_n
 	world_size = world
 	hscale = height_scale
@@ -371,7 +385,7 @@ func _plan() -> Array:
 	plan.append(_pass("mean", "mean_" + tag, n,
 		[_tex(0, fin, _nearest), _tex(1, _sim_height, _linear), _img(2, _mean),
 			_tex(3, _flux[1][last], _nearest)],
-		[n, FACTOR, hscale, 0]))
+		[n, FACTOR, hscale, 0] + _rock()))
 	plan.append(_pass("mean_solve", "mean_solve", n,
 		[_tex(0, _mean, _nearest), _img(1, _correction)], [n, p["mean_window"], 0, 0]))
 	plan.append(_pass("bind", "bind_" + tag, s2,
@@ -380,7 +394,7 @@ func _plan() -> Array:
 			_tex(6, _flux[1][last], _nearest)],
 		[s2, s2, hscale, sea, p["bound_down"], p["bound_up"], p["strength"], pond_depth]
 			+ [p["strength_steep"], p["steep_lo"], p["steep_hi"], p["region_cells"],
-				p["region_floor"], n, 0, 0]))
+				p["region_floor"], n, 0, 0] + _rock()))
 	# Ab hier wird das hintere Ausgabe-Ziel beschrieben.
 	var back := 1 - _front if _valid else _front
 	var enc := _pass("encode", "encode_%s_%d" % [tag, back], s2,
@@ -400,6 +414,11 @@ func _plan() -> Array:
 			m["output"] = true
 			plan.append(m)
 	return plan
+
+## Stellwerte der Felsform als vec4 (mean.glsl und bind.glsl, `pc.rock`).
+func _rock() -> Array:
+	var p := params
+	return [p["rock_gain"], p["rock_ridge"], p["rock_band"], p["rock_band_onset"]]
 
 func _hardness() -> Array:
 	var p := params
