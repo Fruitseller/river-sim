@@ -110,7 +110,7 @@ fn fs_main(in: VsOut) -> GBufferOut {
     // Normale der Geländefläche. In der Aufsicht ist ein Pixel an der Wand
     // schmal: feiner lesen als seine lange Kante.
     let footprint = max(length(base_dx), length(base_dy));
-    let n0 = surface_normal_lod(xz, surface_lod(footprint) + lod_bias() - 0.8);
+    let n0 = surface_normal_lod(xz, surface_lod(footprint) - 0.8);
     let lie = lie_at(xz);
 
     var g: GroundPoint;
