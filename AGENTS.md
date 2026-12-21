@@ -324,7 +324,12 @@ damit die Aufnahmebedingungen zweier Stände (#341). `RS_EXPORT=<ordner>`
 (nur zusammen mit `RS_SHOT`, `scripts/SceneExport.gd`, #344) schreibt beim
 Screenshot den gezeigten Stand als Szenen-Export für den Rust-Renderer
 (`experiments/river-renderer/docs/EXPORT_FORMAT.md`,
-`experiments/river-renderer/scripts/export.sh`). `RS_UI_BLUR=0` lässt den Weichzeichner hinter den
+`experiments/river-renderer/scripts/export.sh`). `RS_PATH=<orbits.json>`
+(`scripts/CameraPath.gd`, #344) fährt bei stehender Simulation eine
+Kamerafahrt aus einer Orbit-Tabelle ab, je Bild eine Zeile: mit `RS_PATH_VIDEO`
+als Clip, mit `RS_PATH_OUT`/`RS_PATH_KEEP` als Einzelbilder, mit
+`RS_PATH_TIMING` (`RS_PATH_SECONDS`) als Messung der Bildabstände; Aufruf über
+`experiments/river-renderer/scripts/godot-path.sh`. `RS_UI_BLUR=0` lässt den Weichzeichner hinter den
 Glas-Panels weg (A/B im selben Build, Kosten: `docs/zielbild-measurements.md`
 § Glas-Weichzeichner). `RS_SHOT` blendet auch den Pinsel aus;
 `RS_BRUSH=<Radius>` zeigt die Pinselkuppel trotzdem, in der Bildmitte statt am

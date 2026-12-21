@@ -20,6 +20,9 @@ var spray: RiverSpray
 ## Frames und schreibt beim Screenshot den gezeigten Stand. Ohne den Schalter null.
 const SceneExport = preload("res://scripts/SceneExport.gd")
 var scene_export: SceneExport
+## Kamerafahrt für Aufnahme und Messung (#344, `RS_PATH=<orbits.json>`), sonst null.
+const CameraPath = preload("res://scripts/CameraPath.gd")
+var camera_path: CameraPath
 # Render-Gitter der billigsten Stufe; `balanced` und `quality` zeigen seit #153
 # das volle Sim-Gitter (`terrain_grid_for`).
 const PERFORMANCE_TERRAIN_GRID := 256
@@ -736,6 +739,9 @@ func _ready() -> void:
 		print("RS_RATE ", year_rate)
 	if OS.has_environment("RS_DIAG"):
 		_diag()
+	if OS.has_environment("RS_PATH"):
+		active_fps_cap = 0  # s. ACTIVE_FPS_CAP
+		camera_path = CameraPath.new(self, OS.get_environment("RS_PATH"))
 
 ## Render-Gitter je Qualitätsstufe (#153). Erst das Sim-Gitter trägt die
 ## Silhouette der Render-Verschiebung; ein doppelt so dichtes Gitter kostete in
@@ -1134,7 +1140,8 @@ func _setup_ui() -> void:
 	# verdeckt sonst die halbe linke Bildhälfte, und genau dort liegen in der
 	# A/B-Serie die Mündungen. Die Diagnosewerte stehen ohnehin im Log.
 	# RS_SHOT_UI behält sie für Aufnahmen der Bedienung selbst.
-	layer.visible = not OS.has_environment("RS_SHOT") or OS.has_environment("RS_SHOT_UI")
+	layer.visible = not (OS.has_environment("RS_SHOT") or OS.has_environment("RS_PATH")) \
+		or OS.has_environment("RS_SHOT_UI")
 	add_child(layer)
 	var ui_theme: Theme = load(UI_THEME)
 	hud = Control.new()
@@ -1895,6 +1902,9 @@ func _process(delta: float) -> void:
 			print("RS_FPS avg=", _fps_accum / 200.0)
 			get_tree().quit()
 
+	if camera_path != null:
+		camera_path.advance()
+
 	if sim == null:
 		return
 	# Leerlauf-Drossel (s. IDLE_FPS_CAP): nur wenn wirklich nichts passiert —
@@ -1905,6 +1915,7 @@ func _process(delta: float) -> void:
 	# (ForestTrees) liefen nie — Aufnahmen zeigten das Kronendach statt Bäume.
 	var idle: bool = year_rate == 0.0 and not _jumping and not sculpting \
 		and not OS.has_environment("RS_SHOT") \
+		and camera_path == null \
 		and not sim.stepInFlight() \
 		and not (amplifier != null and (amplifier.busy() or relief_mix < 1.0)) \
 		and not (sun_bake != null and sun_bake.busy()) \
@@ -2646,7 +2657,7 @@ func _update_brush() -> void:
 	# Autonome Screenshots zeigen keinen Pinsel, außer RS_BRUSH verlangt ihn:
 	# dann steht die Kuppel in der Bildmitte statt am Mauszeiger.
 	var fixed := OS.has_environment("RS_BRUSH")
-	if OS.has_environment("RS_SHOT") and not fixed:
+	if (OS.has_environment("RS_SHOT") or camera_path != null) and not fixed:
 		brush_mi.visible = false
 		return
 	# Im Screenshot läuft meist der Zeitraffer; RS_BRUSH zeigt sie trotzdem.
