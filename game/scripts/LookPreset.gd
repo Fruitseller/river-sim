@@ -51,7 +51,7 @@ const PRESETS := {
 		"rock_gain": 1.6,
 		"amplify": {
 			"rock_ridge": 1.2, "rock_band": 0.45, "rock_band_onset": 0.5,
-			"bound_up": 0.32, "bound_down": 0.40, "strength_steep": 1.6,
+			"bound_up": 0.42, "bound_down": 0.55, "strength_steep": 1.2,
 			"thermal_rate": 0.08, "talus": 0.9,
 		},
 		# Wald: licht, mehr Nadelholz.
