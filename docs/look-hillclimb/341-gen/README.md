@@ -904,6 +904,175 @@ bewertet: Kumuli mit Schatten über dem Meer, Inseln frei, keine Fehler.
   `air_cloud_billow`, `air_cloud_wisp`, `air_cloud_shadow`,
   `air_cloud_density`.
 
+## Experiment „Wiese und Boden" (`RS_EXPERIMENT=1`, Branch `t3/experiment-wiese-boden`, 2026-12-21)
+
+Befund auf dem Standard (`e6`, Wald, Fels, Küste, Wolken und Meer aus
+#341): Wiesen und Talböden außerhalb des Waldes sind eine gleichmäßige,
+satt gelbgrüne Fläche. Sie entsteht aus dem Wiesen-Scan (15 m echt, auf 50
+und 190 m gestreckt) mal einer starken Tönung (`vec3(0.50, 1.0, 0.24)`,
+Blau fast null) und liest sich aus der Nähe wie Filz: überall derselbe Ton,
+dasselbe gestreckte Korn. Gemessen (sRGB, sonnige Wiese der Nahansicht):
+Sättigung 0,68 bis 0,81, im Zielbild f 0,40 bis 0,48 bei weiterer
+Helligkeitsspreizung.
+
+Die Variante kompiliert nur mit `#define GROUND_V2`, den `Main.terrain_shader()` bei
+`RS_EXPERIMENT=1` vor die Quelle von `terrain.gdshader` stellt (wie die
+Flusstal-Studie). Der Standard-Shader bleibt damit Zeichen für Zeichen
+gleich, auch im Registerdruck. Nur mit RenderingDevice (die Rauschkarte ist
+ein Compute-Pass). `SimCore/` und `Extension/` sind unberührt.
+
+Was ersetzt ist (`shaders/ground_cover.gdshaderinc`):
+
+| Standard | Experiment | Warum |
+| --- | --- | --- |
+| Wiese = Scan × eine Tönung nach „Trockenheit" (gleitend) | Bestände mit scharfen Grenzen: Trockenrasen, Fettwiese in drei Spielarten (bläulich, frisch, kräuterreich), Feuchtwiese, Ried; im oberen Band alpiner Rasen und Zwergstrauchheide; selten offener Boden | Ein Flickenteppich statt einer Fläche. Die Feuchtezahl folgt Abfluss (`flow_tex`), Mulde/Rücken (`cavity`), Sonnenlage, Neigung und Talboden, dazu Flecken in drei Maßstäben (~150, ~45, ~14 m). |
+| Zwei Wiesen-Scans, Farbe aus dem Scan | ein Scan, nur als Korn (Helligkeit, Farbwechsel begrenzt) | Die gelbe Grundfarbe des Scans trug die Sättigung; die Farbe kommt jetzt aus dem Bestand. Das Korn franst die Bestandsgrenzen im Meter-Maßstab aus. |
+| Gemalte Gebüschflecken (zwei Rauschmaßstäbe, ~5 und ~2 m) | Gestrüpp in Gruppen (~60 m) mit ausgefranstem Rand nach Hang, Nässe und Höhe, Schlagschatten zur sonnenabgewandten Seite | Gruppen statt gleichmäßig gestreuter Tupfen. Einzelbüsche setzt weiter `tree_place.glsl`. |
+| – | Blöcke (0,6 … 1,7 m) je 6-m-Zelle, gehäuft nach Hang, Rücken und Höhe, mit Schatten | Geröll und Blöcke auf Hängen. |
+| – | weltfeste Rauschkarte 4096² (`scripts/GroundNoise.gd`, `shaders/ground/noise.glsl`), einmal beim Start, mit Mips | In der ersten Fassung je Pixel gerechnet kostete das Rauschen in der Nahansicht ~4 ms je Bild (s. Bildzeit). |
+
+Ohne den Schalter rendern alle drei Ansichten wie der Standard (gegen `e6`:
+diorama 0,39, tal 0,12, nah 0,24 von 255 mittlere Abweichung, das Rauschen
+zweier Läufe); mit dem Schalter diorama 1,85, tal 2,16, nah 4,47.
+
+Die Schatten von Gestrüpp und Block dunkeln den Boden als Albedo-Faktor ab
+(`terr *= mix(1, lit, 0,65)`). Als Sonnenschatten über `v_sun_lit` hätten
+sie nur die Sonne genommen, doch `SUN_BAKE_FRAGMENT` muss die letzte
+Anweisung von `fragment()` bleiben und setzt den Wert selbst
+(`SunBakeContractTests`).
+
+![Nahansicht, Wiese in der Flussschlinge: oben Standard, unten Wiese und Boden (volle Auflösung)](img/wiese-boden-ab.jpg)
+
+### Verlauf und Bewerter
+
+A = Standard (`e6`), B = Wiese und Boden, je Ansicht zehn Urteile,
+`LOOK_HAUPT=irgendeine`; je Zelle A : B : GLEICH.
+
+| Runde | Stand | Bewerter | Totale | Tal | Nah | Regel |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | g2: Bestände in Oliv, Stroh und Braun, Sättigung wie Zielbild f | Fable | 4 : 0 : 6 | 5 : 0 : 5 | 5 : 4 : 1 | verwerfen |
+| 2 | g6: alle Bestände in sonnigen Grüntönen, Ried selten, Korn ohne Rotanhebung | Fable | 0 : 0 : 10 | 0 : 0 : 10 | 0 : 1 : 9 | verwerfen |
+| 3 | g7: Blöcke gehäuft, Flecken kräftiger | Fable | 0 : 0 : 10 | 0 : 0 : 10 | 1 : 0 : 9 | verwerfen |
+| 3 | g7 | sipgate | 0 : 0 : 10 | 0 : 0 : 10 | 0 : 0 : 10 | verwerfen |
+
+Der Endstand g8 unterscheidet sich von g7 nur im Weg des Schattens (s. o.)
+und in aufgeräumten Feldern: Aufnahmen g8 gegen g7 0,31 / 0,40 / 0,68 von
+255 (diorama / tal / nah), nicht neu bewertet.
+
+Runde 1 kippte an der Farbe, nicht an den Flecken: gegen die Variante hieß
+es in Totale und Tal „Wiesen oliv-bräunlich, fleckig, stumpf", für den
+Standard „satt frischgrün wie in der Referenz". In der Nahansicht dagegen
+lobten vier Stimmen genau die Flecken („fleckige, gebrochene Gras- und
+Felstöne statt gleichmäßig gelbgrün und glatt, eher wie Knete"). Die erste
+Fassung hatte die Sättigung auf die gemessenen Werte des Zielbilds f
+gesenkt (0,50 statt 0,68); auf 2048 px liest sich das als welkes Gras.
+
+Ab Runde 2 bleiben alle Bestände in der Familie sonniger Grüntöne; die
+Flecken unterscheiden sich in Ton und Helligkeit, nicht mehr im Farbton.
+Damit wertet Fable fast alles als GLEICH („die Wiesen in Y etwas fleckiger,
+das ist zu subtil"). Die eine Stimme für den Standard in Runde 3 begründet
+mit dem Wald am See, der in beiden Bildern derselbe ist. sipgate sieht
+keinen Unterschied. Das Ziel 30 : 0 ist nicht erreicht: die Bewerter
+belohnen auf 2048 px einen satten, gleichmäßigen Ton und sehen die
+Meter-Struktur (Gestrüpp, Blöcke, Korn an Bestandsgrenzen) nicht. Ob der
+Boden gewinnt, entscheidet der Blick in voller Auflösung
+(`.tools/look/boden-vergleich/`, lokal).
+
+Fehlschläge unterwegs:
+- Abfluss der Verfeinerung (`amplify_tex` B) als Feuchtezeiger: auf Land
+  fast überall gesättigt, jeder Talboden wurde Ried. Jetzt `flow_tex`.
+- Gebüsch als Einzelobjekte je 5-m-Zelle (vier Nachbarzellen plus vier
+  zur Sonne): neben den vergrößerten Kartensymbol-Bäumen nur Pünktchen,
+  dazu ein großer Teil der Kosten. Jetzt Gestrüpp als Fleckenfeld.
+- Korn als Farbe des Scans geteilt durch seine gelbe Mittelfarbe: Kies
+  und Steine im Scan wurden blau, ein Schleier über der Wiese.
+- Mikrorelief (Bulten, Buckel) als Normale aus Rauschableitungen je
+  Pixel: zog Schlieren und kostete mit dem übrigen Rauschen je Pixel
+  ~3 ms; entfallen.
+
+### Bildzeit
+
+Zeitraffer, `scripts/timelapse-timing.sh` je Lauf über
+`look-tools/shots-locked.sh`, abwechselnd ohne und mit Schalter (A B, B A,
+A B), 3456×2104 maximiert, `balanced` 0,67 MetalFX, M4 Max, kein fremdes
+Godot im Lauf, Median über 3 Läufe (Mittel / p95 / p99 / Bilder über
+33,3 ms von rund 330 bzw. 480), Endstand g8:
+
+| Kamera | ohne Schalter | mit Schalter |
+| --- | --- | --- |
+| `nah` (`17,10;16;0;0,55`, wie die Aufnahme), Satz 1 | 30,6 / 35,7 / 38,5 ms / 38 | 32,0 / 37,4 / 40,2 ms / 67 |
+| `nah`, Satz 2 | 30,6 / 35,5 / 39,1 ms / 36 | 31,8 / 37,2 / 39,8 ms / 59 |
+| `detail` (Standard des Skripts) | 22,4 / 26,5 / 30,3 ms / 1 | 23,0 / 27,6 / 30,5 ms / 1 |
+
+In der Nahansicht kostet die Variante +1,2 bis +1,4 ms im Mittel und
++1,7 ms im p95; im Standard-Messpunkt +0,6 / +1,1 ms. Die Rechner-Last lag
+bei diesen Läufen bei 5 bis 9 (andere Agenten); g7 kostete unter Last 4 bis
+6 in `nah` +0,8 / +1,0 ms (29,0 / 34,0 gegen 29,8 / 35,0 ms) und im
+`detail` +0,5 / −0,1 ms. Ob g8 wirklich teurer ist oder die Last den
+Abstand streckt, ist offen. Schon der Standard liegt in `nah` über dem
+Budget (p95 34,0 bis 35,7 ms; im Abschnitt „Wald" stand er bei 32,0 ms,
+seitdem kamen Wolken und Meer dazu), mit Schalter 35,0 bis 37,4 ms.
+
+Verlauf: Mit dem Rauschen je Pixel (drei Fleckenmaßstäbe, Verzug, Spielart,
+Gestrüpp, Mikrorelief aus Rauschableitungen) waren es in `nah` +4,6 ms im
+Mittel und +5,3 ms im p95 (p95 40,6 ms). Die Rauschkarte brachte das auf
++0,7 / +0,8 ms. Zerlegung des Rests (je zwei Läufe, abgeschaltet gegen
+an): Sonnenhaken über `v_sun_lit` 0,2 ms, Blöcke als Verzweigung 0,6 ms,
+zweiter Abgriff der Karte für den Gestrüpp-Schatten 0,2 ms. Die Blöcke
+rechnen seitdem ohne Zweig je Zelle; messbar billiger wurde es dadurch
+nicht (Streuung der Messung ±0,2 ms).
+
+### Ruhe im Zeitraffer
+
+`scripts/look/zeitraffer-video.sh` (12 s, 60 J./s) und `flimmern.py`,
+je Ansicht ohne und mit Schalter, Endstand g8 (Feinstruktur: Änderung
+Mittel / p99 / Anteil über 8/255):
+
+| Ansicht | ohne Schalter | mit Schalter |
+| --- | --- | --- |
+| Tal | 2,136 / 24 / 4,03 % | 2,147 / 24 / 4,04 % |
+| Nah | 2,038 / 24 / 3,79 % | 2,029 / 24 / 3,81 % |
+
+Gleich auf die dritte Stelle: die Rauschkarte ist weltfest und ändert sich
+nie, Bestände wechseln nur, wo die Sim Abfluss, Form oder Höhe ändert, und
+gleiten dort mit der Blende von Farbe und Relief. (Eine erste Aufnahme mit
+g7 lief mit verschiedenen Bildraten, 34 gegen 41 Bilder je Sekunde, und
+ergab Tal 2,14 gegen 1,64; die g8-Aufnahmen liefen alle mit 31.)
+
+### Prüfungen
+
+SimCore-Pflichtsuite auf g7: 746 Tests, 1 Fehler
+(`SunBakeContractTests.testEveryLitSpatialShaderReadsTheShadowMap`: der
+Schatten über `v_sun_lit` stand nach `SUN_BAKE_FRAGMENT`); behoben in g8,
+danach die Quelltext-Wächter (`SunBake`, `CompatSamplerBudget`,
+`WaterUniforms`, `CalibrationRegistry`, `RenderContract`, `Material`,
+`Canopy`, `ReliefUniforms`, `WaterRender`, `TimelapseFade`,
+`BarMaterial`, 158 Tests) grün. Godot headless `smoke`, `lighting`,
+`terrain_tiles`, `canopy`, `relief`, `water_uniforms` mit und ohne
+Schalter grün (headless ohne RenderingDevice, dort ist die Variante aus);
+mit Fenster und Schalter `water_uniforms`, `sun_bake`, `amplify`, `canopy`
+grün. `simperf --hash` ist unverändert, weil `SimCore/` und `Extension/`
+nicht berührt sind.
+
+### Offen
+
+- Ziel 30 : 0 nicht erreicht; die Bewerter sehen Bestände nur als
+  Farbtonunterschied und belohnen den satten Ton. Entscheidung durch den
+  Eigner nach den Ausschnitten in voller Auflösung.
+- Innerhalb eines Bestands bleibt die Fläche glatt: Mikrorelief als
+  Normale (Bulten, Buckel) kostete mit Rauschen je Pixel zu viel und ist
+  entfallen; es könnte als vierter Kanal in die Rauschkarte (Ableitung
+  vorgerechnet).
+- Gebüsch als echte Instanzen mit Silhouette und Schatten (wie die Bäume,
+  `tree_place.glsl`) ist nicht versucht; das Gestrüpp hier ist gemalt.
+- Die Nahansicht liegt mit und ohne Schalter über dem Budget von 33,3 ms
+  p95 (Standard 34,0 bis 35,7 ms, mit Schalter 35,0 bis 37,4 ms); die
+  Variante kostet dort +1 bis +1,7 ms im p95.
+- Werte stehen als Konstanten in `ground_cover.gdshaderinc`, nicht im
+  Kalibrier-Register.
+- `performance` und `gl_compatibility` (kein RenderingDevice) bleiben ohne
+  Variante.
+
 ## Offene Punkte
 
 - Werte der Fluss- und Waldsäule stehen noch als Shader-Konstanten, nicht im
