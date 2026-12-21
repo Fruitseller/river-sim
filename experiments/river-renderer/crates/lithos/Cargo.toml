@@ -1,0 +1,20 @@
+[package]
+name = "lithos"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+description = "Prozedurale Gesteinskörper und Haufen mit LOD-Kette (reine CPU-Bibliothek)"
+publish = false
+
+[features]
+# Nur für das Binary `lithos-preview` (Kontaktbögen als PNG).
+preview = ["dep:png"]
+
+[dependencies]
+bytemuck = { version = "1.25", features = ["derive"] }
+glam = "0.34"
+png = { version = "0.18", optional = true }
+
+[[bin]]
+name = "lithos-preview"
+required-features = ["preview"]
