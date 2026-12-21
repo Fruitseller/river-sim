@@ -90,14 +90,31 @@ enum CorridorProfile {
     static let leveeFootCells = 0.9
     /// Uferlinie (Wasser trifft Böschung) als Anteil der sichtbaren
     /// Wasser-Halbbreite auf gerader Strecke; im Bogen wandert sie am Prallhang
-    /// nach außen, am Gleithang nach innen (`shoreBendShift`), dort liegt die
+    /// nach außen, am Gleithang nach innen (`WaterRender.corridorShoreShare`), dort liegt die
     /// Kiesbank. Beide Zahlen liest auch das Band (`water.gdshader` endet
     /// genau hier) und der nasse Saum (`corridor.gdshaderinc`), deshalb im
     /// Kalibrier-Register.
     static let shoreFraction = WaterRender.corridorShoreFraction
-    static let shoreBendShift = WaterRender.corridorShoreBendShift
     /// Thalweg-Versatz zum Prallhang (Anteil der Wasser-Halbbreite × Bogen).
-    static let thalwegShift = 0.4
+    /// #341: 0,5 statt 0,4, die tiefe Rinne liegt am Außenufer.
+    static let thalwegShift = 0.5
+    /// Kiesbank am Gleithang (#341, Vorlage f): die Uferkante rückt um so
+    /// viele Zellen × Gleithang-Anteil weiter ins Innere des Bogens (bis zur
+    /// Schutzmaske, `maxReachCells`, und zum Krümmungsradius). Dazwischen
+    /// liegt die Bank flach knapp über dem Wasser und steigt erst außen zur
+    /// Aue an (`barShoulder*`).
+    static let barExtraCells = 1.4
+    /// Lage und Höhe des Knicks der Böschung zwischen Uferlinie und
+    /// Uferkante: Anteil des Wegs bzw. der Höhe, linear in `gamma`
+    /// (+1 Prallhang, −1 Gleithang). Am Prallhang steht die Wand fast
+    /// senkrecht direkt am Wasser (Knick bei 8 % des Wegs auf 93 % der Höhe),
+    /// am Gleithang liegt die Bank flach (52 % des Wegs auf 17 % der Höhe).
+    static let shoulderAt = (base: 0.3, bend: -0.22)
+    static let shoulderHeight = (base: 0.55, bend: 0.38)
+    /// Bett-Stützpunkt zwischen Uferlinie und Thalweg als Anteil der
+    /// Bett-Tiefe: am Gleithang ein seichter Schelf (25 %), am Prallhang
+    /// fast die volle Tiefe (95 %).
+    static let bedShelf = (base: 0.6, bend: 0.35)
     /// Böschung jenseits der Band-Halbbreite (Zellen): Grundmaß plus Anteil der
     /// Halbbreite. Die Uferkante liegt dort auf dem Gelände.
     static let bankBaseCells = 0.35
@@ -172,6 +189,7 @@ enum CorridorProfile {
                         bend: Double, riffle: Double, cellSize cs: Double,
                         edges: (Double, Double)? = nil,
                         reachLimit: (Double, Double) = (.infinity, .infinity),
+                        barWeight: Double = 1,
                         surface: (Double) -> Double) -> Section {
         var s = Section()
         let vis = max(0, min(1, visible))
@@ -202,13 +220,17 @@ enum CorridorProfile {
         var left: [(Double, Double, Double)] = []
         for side in [-1.0, 1.0] {
             let g = gamma(side)
-            let bar = max(0, -g)
-            let shore = ww * (shoreFraction + shoreBendShift * g)
+            // Kiesbank: Gleithang-Anteil × Krümmungs-Gewicht (`barWeight`,
+            // `CorridorSections.barWeights`): breit im Bogenscheitel, schmal
+            // an den Enden des Bogens.
+            let bar = max(0, -g) * max(0, min(1, barWeight))
+            let shore = ww * WaterRender.corridorShoreShare(gamma: g)
             // Die Innenbogen-Grenze lässt immer Platz für Böschung und Fuß
             // jenseits der Uferlinie: das Wasser selbst ist das Band.
             let limit = max(side < 0 ? reachLimit.0 : reachLimit.1, shore + vis * (footCells + 0.1))
             let reach = min(maxReachCells(halfWidthCells: hw), limit)
-            var edge = min(ww + bankBase * (1 - bankBendShare * g), reach - vis * footCells)
+            var edge = min(ww + bankBase * (1 - bankBendShare * g) + vis * barExtraCells * bar,
+                           reach - vis * footCells)
             let shoreY = water(side * shore)
             if let edges { edge = min(side < 0 ? edges.0 : edges.1, reach - vis * footCells) }
             edge = max(edge, min(shore, reach - vis * footCells))
@@ -226,11 +248,11 @@ enum CorridorProfile {
             let footY = surface(side * footAt)
             // Böschung: am Prallhang steil (der Abfall liegt nah am Wasser,
             // oben eine Schulter), am Gleithang flach (Kiesbank).
-            let midAt = shore + (edge - shore) * (0.3 - 0.15 * g)
-            let midY = shoreY + (top - shoreY) * (0.55 + 0.35 * g)
+            let midAt = shore + (edge - shore) * (shoulderAt.base + shoulderAt.bend * g)
+            let midY = shoreY + (top - shoreY) * (shoulderHeight.base + shoulderHeight.bend * g)
             let bedAt = 0.5 * (shore + side * thalweg)
-            let bedY = water(side * bedAt) - depth * (0.7 + 0.2 * g)
-            let entries = [(side * footAt, footY, 0.0), (side * edge, top, bar), (side * midAt, midY, bar),
+            let bedY = water(side * bedAt) - depth * (bedShelf.base + bedShelf.bend * g)
+            let entries = [(side * footAt, footY, bar), (side * edge, top, bar), (side * midAt, midY, bar),
                            (side * shore, shoreY, bar), (side * bedAt, bedY, bar * 0.5)]
             if side < 0 { left = entries } else { right = entries.reversed() }
         }
@@ -302,6 +324,16 @@ enum CorridorSections {
     static let curvatureSpan = 2
     /// Auslauf an beiden Bandenden (Stützpunkte).
     static let endRampSamples = 4.0
+    /// Kiesbank-Gewicht aus der Krümmung (#341): Halbbreite / Radius des
+    /// Bogens, gemessen über ±`barCurvatureSpan` Stützpunkte (~±3 Zellen)
+    /// und längs geglättet. Die Bogenstärke der Sim ist auf den Mäandern fast
+    /// überall gesättigt (±1), ohne dieses Gewicht lag die Bank als gleich
+    /// breites Band am ganzen Lauf.
+    static let barCurvatureSpan = 6
+    static let barCurvatureLo = 0.04
+    static let barCurvatureHi = 0.2
+    static let barSmoothRadius = 4
+
     /// Ab diesem Korridor-Anteil trägt das Band den vollen Deckel; darunter
     /// ist der Korridor schmaler als sichtbar (`ribbonVisibleLo`).
     static let lidPresence = WaterRender.ribbonVisibleLo
@@ -347,6 +379,7 @@ enum CorridorSections {
                 limits[a] = inner[a] > 0 ? (.infinity, cap) : (cap, .infinity)
             }
         }
+        let barW = barWeights(inputs)
         // Erster Durchgang: Kanten aus der Suche je Stützpunkt.
         var vis = [Double](repeating: 0, count: m)
         var left = [Double](repeating: 0, count: m), right = [Double](repeating: 0, count: m)
@@ -356,7 +389,7 @@ enum CorridorSections {
             let s = CorridorProfile.section(halfWidthCells: i.hw, visible: vis[a],
                                             waterLeft: i.waterLeft, waterRight: i.waterRight,
                                             bend: i.bend, riffle: i.riffle, cellSize: cs,
-                                            reachLimit: limits[a], surface: surface(i))
+                                            reachLimit: limits[a], barWeight: barW[a], surface: surface(i))
             left[a] = abs(s.offsets[CorridorProfile.topColumn])
             right[a] = abs(s.offsets[CorridorProfile.columns - 1 - CorridorProfile.topColumn])
         }
@@ -370,7 +403,34 @@ enum CorridorSections {
                                                waterLeft: i.waterLeft, waterRight: i.waterRight,
                                                bend: i.bend, riffle: i.riffle, cellSize: cs,
                                                edges: (left[a], right[a]), reachLimit: limits[a],
-                                               surface: surface(i)))
+                                               barWeight: barW[a], surface: surface(i)))
+        }
+        return out
+    }
+
+    /// Krümmungs-Gewicht der Kiesbank je Stützpunkt (0 … 1), s. `barCurvatureLo`.
+    static func barWeights(_ inputs: [Input]) -> [Double] {
+        let m = inputs.count
+        guard m >= 3 else { return [Double](repeating: 0, count: m) }
+        var raw = [Double](repeating: 0, count: m)
+        for a in 0..<m {
+            let a0 = max(0, a - barCurvatureSpan), a1 = min(m - 1, a + barCurvatureSpan)
+            guard a1 > a0 else { continue }
+            let t0 = inputs[a0], t1 = inputs[a1]
+            let angle = abs(atan2(t0.tx * t1.tz - t0.tz * t1.tx, t0.tx * t1.tx + t0.tz * t1.tz))
+            var len = 0.0
+            for b in a0..<a1 {
+                let dx = inputs[b + 1].x - inputs[b].x, dz = inputs[b + 1].z - inputs[b].z
+                len += (dx * dx + dz * dz).squareRoot()
+            }
+            guard len > 1e-9 else { continue }
+            raw[a] = smoothstep(barCurvatureLo, barCurvatureHi, inputs[a].hw * angle / len)
+        }
+        var out = raw
+        for a in 0..<m {
+            var sum = 0.0, cnt = 0.0
+            for b in max(0, a - barSmoothRadius)...min(m - 1, a + barSmoothRadius) { sum += raw[b]; cnt += 1 }
+            out[a] = sum / cnt
         }
         return out
     }

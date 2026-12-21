@@ -55,6 +55,44 @@ float corridor_terrain_y(vec2 xz) {
 	return h * corridor_hscale;
 }
 
+// Uferlinie je Seite als Anteil der Wasser-Halbbreite, `gamma` = +1 am
+// Prallhang, −1 am Gleithang (−Seite × Bogenstärke). Spiegel von
+// WaterRender.corridorShoreShare; die drei Uniforms deklarieren die
+// einbindenden Shader (Kalibrier-Register, Gruppe `water`).
+float corridor_shore_share(float gamma) {
+	return water_corridor_shore
+		+ (gamma > 0.0 ? water_corridor_shore_bend : water_corridor_shore_inner) * gamma;
+}
+
+// Lage des Thalwegs und Bett-Schelf (Spiegel von CorridorProfile.thalwegShift
+// und .bedShelf, #341): die Wasserfläche färbt nach demselben Querprofil,
+// das der Korridor als Geometrie baut. Entwurfsphase, noch nicht im Register.
+const float CORRIDOR_THALWEG_SHIFT = 0.5;
+const float CORRIDOR_BED_SHELF_BASE = 0.6;
+const float CORRIDOR_BED_SHELF_BEND = 0.35;
+
+// Relative Tiefe 0 (Uferlinie) … 1 (Thalweg) am signierten Querversatz `s`
+// (Welt, + rechts = UV.x 1) eines Wassers der Halbbreite `ww` mit
+// Bogenstärke `beta` (+ = Prallhang links): stückweise linear wie das
+// Querprofil des Korridors, danach geglättet (breiter seichter Saum, breite
+// tiefe Rinne).
+float corridor_relative_depth(float s, float ww, float beta) {
+	float sl = ww * corridor_shore_share(beta);
+	float sr = ww * corridor_shore_share(-beta);
+	float st = -CORRIDOR_THALWEG_SHIFT * beta * ww;
+	float t;
+	float shelf;
+	if (s < st) {
+		t = clamp((s + sl) / max(st + sl, 1e-5), 0.0, 1.0);
+		shelf = CORRIDOR_BED_SHELF_BASE + CORRIDOR_BED_SHELF_BEND * beta;
+	} else {
+		t = clamp((sr - s) / max(sr - st, 1e-5), 0.0, 1.0);
+		shelf = CORRIDOR_BED_SHELF_BASE - CORRIDOR_BED_SHELF_BEND * beta;
+	}
+	float d = t < 0.5 ? shelf * 2.0 * t : mix(shelf, 1.0, 2.0 * t - 1.0);
+	return d * d * (3.0 - 2.0 * d);
+}
+
 // Verbreiterungs-Faktor ≥ 1 für ein Wasser der Halbbreite `water_half`
 // (Welt) am Weltpunkt `p`. `presence` (0 … 1) blendet ihn an Bandenden aus.
 float corridor_widen(vec3 p, float water_half, float presence, vec3 cam, mat4 proj) {

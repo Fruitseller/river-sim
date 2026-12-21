@@ -31,6 +31,7 @@ uniform float grid_n = 256.0;
 uniform vec3 water_bed_color;
 uniform float water_corridor_shore;
 uniform float water_corridor_shore_bend;
+uniform float water_corridor_shore_inner;
 // Deckel über dem Gelände an verbreiterten Kanten (CorridorProfile.lidClearance).
 uniform float water_corridor_lid_clearance;
 
@@ -39,8 +40,16 @@ uniform float water_corridor_lid_clearance;
 #include "res://shaders/sun_bake.gdshaderinc"
 
 // Geschmackswerte des Korridors.
-const vec3 BANK_SOIL = vec3(0.24, 0.18, 0.12);      // Böschung, Prallhang (Erde)
-const vec3 BANK_GRAVEL = vec3(0.60, 0.56, 0.47);    // Kies im Flachwasser am Gleithang
+const vec3 BANK_SOIL = vec3(0.20, 0.145, 0.095);    // Böschung, Prallhang (Erde)
+const vec3 BANK_SOIL_DARK = vec3(0.075, 0.058, 0.042); // Prallhang: nasse, beschattete Erde (#341)
+const vec3 BANK_ROCK = vec3(0.21, 0.20, 0.18);      // Prallhang: Fels- und Geröllbänder (#341)
+// Kiesbank am Gleithang (#341, Vorlage f): reicht ab der Uferlinie über
+// diesen Anteil des Wegs zum Fuß — schmal ohne Krümmung, bis zum Fuß im
+// Bogenscheitel (v_bar, CorridorSections.barWeights), längs verrauscht.
+const float BAR_REACH_LO = 0.22;
+const float BAR_REACH_HI = 1.0;
+const float BAR_GREEN = 0.9;                        // Bewuchsflecken im hinteren Teil der Bank
+const float BAR_WET_SHARE = 0.22;                   // nasser Kies ab der Uferlinie (Anteil des Wegs)
 const float WET_RIM_SHARE = 0.25;                   // nasser Saum jenseits der Uferlinie (Anteil der Wasser-Halbbreite) …
 const float WET_RIM_MIN = 0.012;                    // … mindestens (Welt) …
 const float WET_RIM_MAX = 0.05;                     // … höchstens (Welt)
@@ -61,6 +70,7 @@ varying float v_water_half;
 
 // Wertrauschen aus derselben Quelle wie Ozean und Bänder (Issue #264).
 #include "res://shaders/value_noise.gdshaderinc"
+#include "res://shaders/river_gravel.gdshaderinc"
 
 void vertex() {
 	vec3 p = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
@@ -107,36 +117,58 @@ void fragment() {
 	}
 	float steep = 1.0 - n_ws.y;
 
-	// Ufer: Grundton ist das Gelände daneben (bewachsenes Ufer), darauf
-	// Erde, wo die Böschung steil ist (Prallhang). Die trockene Bank am
-	// Gleithang malt der Korridor NICHT mehr selbst: dort zeigt das Gelände
-	// seinen Sand (SimRender.BarMaterial); beide zusammen lagen als zwei
-	// helle Bänder nebeneinander (Gremium, Befund 1). Direkt an der
-	// Uferlinie ein schmaler nasser, dunkler Saum.
-	float pebble = noise2(v_world.xz * 55.0) * 0.6 + noise2(v_world.xz * 140.0) * 0.4;
-	vec3 gravel = BANK_GRAVEL * mix(0.8, 1.12, pebble);
-	vec3 soil = BANK_SOIL * mix(0.8, 1.1, noise2(v_world.xz * 30.0));
+	// Ufer (#341, Vorlage f): Grundton ist das Gelände daneben. Am
+	// Gleithang liegt eine breite, unregelmäßige Kiesbank ab der Uferlinie,
+	// am Prallhang eine dunkle Erd- und Felswand. Die trockene Bank malt
+	// seit #341 der Korridor selbst (vorher das Gelände über
+	// SimRender.BarMaterial, dort aber nur als schmaler Saum junger Bank).
 	float above = max(-v_depth, 0.0);
 	float top = smoothstep(1.0 - 2.0 * EDGE_FADE, 1.0, across);
-	float patch = smoothstep(0.3, 0.55, noise2(vec2(UV.y * 1.3, v_bend * 3.0) + 11.0));
-	float bar = smoothstep(0.12, 0.5, v_bar) * (1.0 - smoothstep(0.35, 0.7, steep))
-		* mix(0.35, 1.0, patch) * (1.0 - top);
+	float side = sign(v_off);
+	float gamma = -side * clamp(v_bend, -1.0, 1.0);    // +1 Prallhang, −1 Gleithang
+	float shore = v_water_half * corridor_shore_share(gamma);
+	// Weg von der Uferlinie (0) zum Fuß (1): UV.x läuft linear im
+	// Querversatz, der Fuß liegt bei |UV.x| = 1.
+	float foot = abs(v_off) / max(across, 1e-3);
+	float b = clamp((abs(v_off) - shore) / max(foot - shore, 1e-5), 0.0, 1.0);
+	float edge_n = noise2(vec2(UV.y * 1.4, side * 4.0 + 2.0)) * 0.55 + noise2(v_world.xz * 5.0 + 7.0) * 0.45;
+	float bar_reach = mix(BAR_REACH_LO, BAR_REACH_HI, clamp(v_bar, 0.0, 1.0)) * mix(0.7, 1.12, edge_n)
+		+ (noise2(v_world.xz * 18.0 + 5.0) - 0.5) * 0.14;
+	float bar = smoothstep(0.08, 0.4, max(-gamma, 0.0)) * (1.0 - smoothstep(bar_reach - 0.08, bar_reach, b))
+		* (1.0 - smoothstep(0.45, 0.75, steep));
+	// Nässe fällt ab der Uferlinie stetig: der Saum im Band davor ist ganz
+	// nass (1), hier höchstens 0,85 — sonst lag ein dunklerer Streifen
+	// mitten auf der Bank.
+	float gravel_wet = 0.85 * (1.0 - smoothstep(0.0, BAR_WET_SHARE, b));
+	vec3 gravel = river_gravel(v_world.xz, gravel_wet, footprint);
+	// Rippen der Bank längs des Laufs (frühere Uferlinien) und Bewuchs-
+	// flecken im hinteren Teil: die Bank franst ins Grün aus.
+	float ridge = noise2(vec2(UV.y * 1.5 + side * 9.0, b * 9.0));
+	gravel *= mix(0.86, 1.06, smoothstep(0.2, 0.8, ridge));
+	float green = smoothstep(0.42, 0.6, noise2(v_world.xz * 4.5 + 13.0) * 0.65 + noise2(v_world.xz * 16.0) * 0.35)
+		* smoothstep(0.25, 0.7, b / max(bar_reach, 1e-3)) * BAR_GREEN;
+	gravel = mix(gravel, terrain_col * 0.85, green);
 	// Erde nur auf Flächen, die zum Fluss schauen: die Außenflanke eines
 	// Uferwalls (Kante über flacher Aue) ist keine Prallhang-Wand.
 	vec2 outward_dir = vec2(-v_dir.y, v_dir.x) * sign(UV.x);
 	float facing_in = smoothstep(0.0, 0.15, -dot(n_ws.xz, outward_dir));
-	float cut = smoothstep(0.2, 0.55, steep) * (1.0 - top * 0.5) * facing_in;
+	float cut = smoothstep(0.12, 0.42, steep) * (1.0 - top * 0.5) * facing_in
+		* mix(0.55, 1.0, smoothstep(0.0, 0.5, gamma)) * (1.0 - bar);
+	// Wand: Erde mit liegenden Bändern aus Fels und Geröll, zum Wasser hin
+	// nass und dunkel.
+	float strata = noise2(vec2(v_world.y * 70.0, UV.y * 0.9 + side * 3.0));
+	vec3 soil = mix(BANK_SOIL, BANK_ROCK, smoothstep(0.55, 0.75, strata));
+	soil *= mix(0.75, 1.15, noise2(v_world.xz * 30.0));
+	soil = mix(soil, BANK_SOIL_DARK, (1.0 - smoothstep(0.0, 0.06, above)) * 0.8);
 	vec3 bank = terrain_col * mix(1.0, 0.72, 1.0 - top);
+	bank = mix(bank, gravel, bar);
 	bank = mix(bank, soil, cut);
 	// Nasser Saum über den QUERVERSATZ zur Uferlinie (dieselbe wie im Band),
 	// nicht als Höhenfenster: auf flacher Aue steigt das Ufer kaum, ein
 	// Höhenfenster deckte dort die ganze Böschung (README Look E, verworfen).
-	float side = sign(v_off);
-	float shore = v_water_half
-		* (water_corridor_shore - water_corridor_shore_bend * side * clamp(v_bend, -1.0, 1.0));
 	float rim = clamp(WET_RIM_SHARE * v_water_half, WET_RIM_MIN, WET_RIM_MAX);
 	float wet = (1.0 - smoothstep(0.0, rim, abs(v_off) - shore))
-		* (1.0 - smoothstep(0.5 * WET_RIM_HEIGHT, WET_RIM_HEIGHT, above));
+		* (1.0 - smoothstep(0.5 * WET_RIM_HEIGHT, WET_RIM_HEIGHT, above)) * (1.0 - bar);
 	// 0,75 statt 0,6: der dunkle Saum las sich als Konturring (Gremium 3, 2e).
 	bank *= mix(1.0, 0.75, wet);
 
@@ -147,8 +179,7 @@ void fragment() {
 	float d = max(v_depth, 0.0);
 	// Kies unter Wasser gedämpft (0,5 statt 0,8): hell durchscheinend las er
 	// sich als zweite, innere Rinne (Gremium 4, Befund 4).
-	vec3 shallow_bed = mix(water_bed_color, gravel * 0.5, bar);
-	vec3 under = mix(shallow_bed, water_bed_color, smoothstep(0.0, BED_SHALLOW, d)) * mix(0.85, 1.05, pebble);
+	vec3 under = mix(river_gravel(v_world.xz, 1.0, footprint), water_bed_color, smoothstep(0.0, BED_SHALLOW, d));
 	// Ab Tiefe 0, nicht schon darunter: trockene Spalten tragen Tiefe ≤ 0
 	// (CorridorProfile), ein Fuß unter dem Wasserspiegel genau 0. Mit
 	// smoothstep(−0,002, …) war er dort zu 26 % „unter Wasser“ und zeichnete
@@ -159,8 +190,8 @@ void fragment() {
 	col *= cloud_light(v_world, u_time);
 
 	ALBEDO = col;
-	ROUGHNESS = mix(mix(0.92, 0.45, wet), 1.0, submerged);
-	SPECULAR = mix(mix(0.3, 0.5, wet), 0.0, submerged);
+	ROUGHNESS = mix(mix(mix(0.92, 0.55, gravel_wet * bar), 0.45, wet), 1.0, submerged);
+	SPECULAR = mix(mix(0.3, 0.5, max(wet, gravel_wet * bar)), 0.0, submerged);
 	// Kiesel als Normalen-Rauschen auf der Bank, nur wo sie Pixel tragen.
 	float near = 1.0 - smoothstep(0.01, 0.04, footprint);
 	vec2 pg = vec2(noise2(v_world.xz * 140.0 + 3.1), noise2(v_world.xz * 140.0 + 7.7)) - 0.5;
@@ -177,7 +208,7 @@ void fragment() {
 	// Prallhang, nasser Saum. Sonst scheint das Gelände durch (es liegt dort
 	// ohnehin fast auf der Böschung, samt Sand der Bank); die Makrofarbe
 	// allein ist nicht das fertig schattierte Gelände und las sich grau.
-	float shows = max(cut, wet * 0.85);
+	float shows = max(max(cut, wet * 0.85), bar);
 	float alpha = presence * edge * mix(shows, 1.0, submerged);
 	float share = ribbon_outgoing ? 1.0 - ribbon_blend : ribbon_blend;
 	if (share < 1.0) {

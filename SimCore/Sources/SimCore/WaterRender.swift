@@ -1841,9 +1841,14 @@ public enum WaterRender {
     /// Deckkraft des Bands mit Korridor über dem Riffel (Gremium 4, Befund
     /// 3/4): vorher die Raster-Rampe 0,55…0,95 über der Querlage, damit
     /// schien das Bett als zweites Wasser durch.
-    public static let ribbonBodyShallow = 0.86
+    ///
+    /// #341: 1,0 statt 0,86/0,96 — das Band malt das durchscheinende Bett
+    /// seither selbst (Beer-Lambert über Kies bzw. Rinnengrund nach dem
+    /// Querprofil des Korridors, `water.gdshader`); das Korridor-Bett
+    /// darunter hätte nur ein zweites, anderes Bett beigemischt.
+    public static let ribbonBodyShallow = 1.0
     /// … und im Kolk.
-    public static let ribbonBodyDeep = 0.96
+    public static let ribbonBodyDeep = 1.0
     /// Verstärkung der Kräuselung an Gefälle/Riffel: × (1 + dies ×
     /// max(Riffel, Gefälle)). Gremium 4, Befund 6: 0,5 statt 1,5, die
     /// Kräuselung brannte an Gefällestrecken zu Weißflächen aus.
@@ -1897,8 +1902,25 @@ public enum WaterRender {
     /// das Wasser lag als zweiter Lauf über der trockenen Böschung.
     public static let corridorShoreFraction = 1 - ribbonWaterline
     /// Verschiebung der Uferlinie im Bogen (Anteil der Wasser-Halbbreite ×
-    /// Bogenstärke): am Prallhang nach außen, am Gleithang nach innen.
-    public static let corridorShoreBendShift = 0.18
+    /// Bogenstärke) am PRALLHANG nach außen. Den Gleithang schiebt
+    /// `corridorShoreInnerShift` nach innen.
+    ///
+    /// #341 (Generationssprung Fluss): 0,24 statt 0,18 — das Wasser drängt
+    /// zum Außenufer (Kolk, steile Wand), Vorlage f.
+    public static let corridorShoreBendShift = 0.24
+    /// Verschiebung der Uferlinie am GLEITHANG nach innen (Anteil der
+    /// Wasser-Halbbreite × Bogenstärke). #341: 0,42 statt der gemeinsamen
+    /// 0,18 — im Innenbogen liegt eine breite Kiesbank frei (Vorlage f), die
+    /// Wasserbreite im Bogen schrumpft dafür um ~15 %. Die Bank selbst
+    /// zeichnet der Korridor (`CorridorProfile.barExtraCells`).
+    public static let corridorShoreInnerShift = 0.42
+    /// Uferlinie je Seite als Anteil der Wasser-Halbbreite; `gamma` = +1 am
+    /// Prallhang, −1 am Gleithang (`−Seite × Bogenstärke`). EINE Formel für
+    /// `CorridorProfile.section`, `water.gdshader` und `corridor.gdshaderinc`.
+    @inline(__always)
+    public static func corridorShoreShare(gamma g: Double) -> Double {
+        corridorShoreFraction + (g > 0 ? corridorShoreBendShift : corridorShoreInnerShift) * g
+    }
     /// s. `ribbonWaterlineReach`.
     public static let ribbonWaterlineReachMin = 0.3
     /// Innerste Wasserlinie als Anteil von `ribbonWaterlineReach`:
