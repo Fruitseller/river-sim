@@ -193,7 +193,7 @@ impl Synth {
                 b.run("cs_blur", &[&bind[1]], &[bind[0].texture()], [0.0, 1.0, sigma, 0.0, 0.0, 0.0, 0.0, 0.0]);
                 b.run(
                     "cs_bind",
-                    &[&view(&h[a]), &bind[0], &view(&base)],
+                    &[&view(&h[a]), &bind[0], &view(&base), &view(&fixed)],
                     &[&h[1 - a]],
                     [RISE, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
                 );

@@ -261,13 +261,14 @@ fn cs_blur(@builtin(global_invocation_id) id: vec3<u32>) {
     textureStore(o_rgba16, id.xy, s / n);
 }
 
-// Mittel zurücksetzen. t0 = Höhe, t1 = geglättete Abweichung, t2 = base. Nach oben
+// Mittel zurücksetzen. t0 = Höhe, t1 = geglättete Abweichung, t2 = base,
+// t3 = fest: Wasser, Ufer und Aue bleiben auf der Sim-Fläche stehen. Nach oben
 // hält eine weiche Schranke: ohne sie wüchsen Gratpunkte zu Nadeln.
 @compute @workgroup_size(8, 8)
 fn cs_bind(@builtin(global_invocation_id) id: vec3<u32>) {
     let uv = (vec2<f32>(id.xy) + 0.5) / vec2<f32>(textureDimensions(t0));
     let h = textureLoad(t0, id.xy, 0).rg;
-    let d = textureSampleLevel(t1, samp_linear, uv, 0.0).r;
+    let d = textureSampleLevel(t1, samp_linear, uv, 0.0).r * smoothstep(0.0, 0.2, textureLoad(t3, id.xy, 0).r);
     let base = textureLoad(t2, id.xy, 0).r;
     let up = max(h.x - d - base, 0.0);
     let trim = d + up - par.a.x * tanh(up / par.a.x);
