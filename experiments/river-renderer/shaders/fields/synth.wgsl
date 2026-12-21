@@ -116,16 +116,21 @@ fn cs_static(@builtin(global_invocation_id) id: vec3<u32>) {
     textureStore(o_rgba16, id.xy, vec4<f32>(free * cut, slope, n, soil));
 }
 
-// Anfang der gröbsten Stufe: t0 = base, t1 = sim_area.
+// Anfang der gröbsten Stufe: t0 = base, t1 = sim_area, t2 = fest.
 @compute @workgroup_size(8, 8)
 fn cs_ingest(@builtin(global_invocation_id) id: vec3<u32>) {
     let size = vec2<f32>(textureDimensions(t0));
     let uv = (vec2<f32>(id.xy) + 0.5) / size;
     let h = textureLoad(t0, id.xy, 0).r;
     let texel = frame.field_rect.w / size.x;
+    // Auf glatten Hängen fließt alles parallel, und die Rinnen stehen wie ein
+    // Kamm. Flache Buckel lenken das Wasser zusammen: ungleiche Abstände, Äste.
+    let xz = frame.field_rect.xy + uv * frame.field_rect.w;
+    let st = textureLoad(t2, id.xy, 0);
+    let bumps = (fbm(xz * 0.8 + 51.0, 3) - 0.5) * 0.85 * min(st.g, 1.2) * st.r;
     // Einzugsgebiet je Zelle → Durchfluss je Texel (Breite des Texels statt der Zelle).
     let a = textureSampleLevel(t1, samp_linear, uv, 0.0).r * texel / frame.world.z;
-    textureStore(o_rg32, id.xy, vec4<f32>(h, h, 0.0, 0.0));
+    textureStore(o_rg32, id.xy, vec4<f32>(h + bumps, h + bumps, 0.0, 0.0));
     textureStore(o_rgba16, id.xy, vec4<f32>(clamp(a, texel * texel, par.a.w), 0.0, 0.0, 0.0));
 }
 

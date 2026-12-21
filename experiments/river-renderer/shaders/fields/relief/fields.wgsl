@@ -14,6 +14,7 @@
 @group(3) @binding(7) var f_rain: texture_2d<f32>;
 @group(3) @binding(8) var f_veg: texture_2d<f32>;       // Bewuchsdichte 0…1
 @group(3) @binding(9) var f_forest: texture_2d<f32>;    // Waldmaske
+@group(3) @binding(10) var f_ice: texture_2d<f32>;       // Eisdicke (Sim-Höhe)
 
 @group(3) @binding(20) var scan_albedo: texture_2d_array<f32>;  // rgb Albedo, a Höhe
 @group(3) @binding(21) var scan_normal: texture_2d_array<f32>;  // rg Normale (OpenGL), b Rauheit
@@ -39,14 +40,7 @@ fn field(t: texture_2d<f32>, uv: vec2<f32>) -> vec4<f32> {
 
 fn rock_site(xz: vec2<f32>) -> RockSite {
     let uv = sim_uv(xz);
-    let e = 2.0 / frame.world.w;
-    var s: RockSite;
-    s.bed = field(f_bed, uv).r;
-    s.bed_grad = vec2<f32>(field(f_bed, uv + vec2<f32>(e, 0.0)).r - field(f_bed, uv - vec2<f32>(e, 0.0)).r,
-                           field(f_bed, uv + vec2<f32>(0.0, e)).r - field(f_bed, uv - vec2<f32>(0.0, e)).r)
-                 / (4.0 * frame.world.z);
-    s.province = field(f_province, uv).r;
-    return s;
+    return RockSite(field(f_bed, uv).r, field(f_province, uv).r);
 }
 
 // Geglättetes Gefälle der Geländefläche (Welt), Fenster ≈ eine Sim-Zelle.
@@ -103,6 +97,19 @@ fn rock_amount(xz: vec2<f32>, y: f32, slope: f32, site: RockSite) -> f32 {
 fn dry_foot(xz: vec2<f32>, y: f32) -> f32 {
     let c = channel_at(xz);
     return max(smoothstep(0.0, 0.45, c.shore), smoothstep(0.12, 0.6, y - c.level)) * step(c.level, y);
+}
+
+// Krümmung der Höhenlinie an xz (1/Welt, + = Sporn, − = Rinne): begrenzt den
+// Versatz auf den halben Radius, sonst kreuzten sich Nachbarn.
+fn contour_curvature(xz: vec2<f32>) -> f32 {
+    let r = 0.16;
+    let dir = array<vec2<f32>, 4>(vec2<f32>(r, 0.0), vec2<f32>(-r, 0.0), vec2<f32>(0.0, r), vec2<f32>(0.0, -r));
+    var div = 0.0;
+    for (var k = 0; k < 4; k++) {
+        let g = smooth_grad(xz + dir[k]);
+        div -= dot(g / max(length(g), 0.05), dir[k]);
+    }
+    return div / (2.0 * r * r);
 }
 
 // Verschiebung: Betrag nur an Gefälle, sonst höbe sie die Ebene an.

@@ -13,6 +13,7 @@
 //   sea_slope2(xz)                       Neigungsvarianz des offenen Meers aus dem Wind
 //   wet_at(welt, n, minuten)             Nässe nach dem Schauer: Wasserfilm und Regen
 #import "common/sky.wgsl"
+#import "generated/classes.wgsl"
 #import "common/clouds.wgsl"
 
 @group(4) @binding(21) var tree_shadow_map: texture_depth_2d;
@@ -215,11 +216,28 @@ fn crown_sun_transmit(s: ShadePoint) -> f32 {
     return mix(crown_field_transmit(s), near.x, near.y);
 }
 
+// Fels hängt über, die Schattenhöhen kennen aber nur EINE Höhe je Ort: unter einer
+// Leiste läge die ganze Wand im Schatten. Der Fernschatten wird deshalb vor der
+// Wand abgefragt, um die größte Verschiebung nach außen versetzt; was das eigene
+// Relief verdeckt, steht im G-Buffer (common/relief_shade.wgsl).
+const WALL_CLEARANCE: f32 = 0.30;
+
+fn wall_clearance(s: ShadePoint) -> vec3<f32> {
+    if (s.class_id != CLASS_TERRAIN && s.class_id != CLASS_ROCK) {
+        return vec3<f32>(0.0);
+    }
+    let n = surface_normal_lod(s.world.xz, 3.0);
+    let across = length(n.xz);
+    let slope = across / max(n.y, 0.05);
+    return vec3<f32>(n.x, 0.0, n.z) * (WALL_CLEARANCE * smoothstep(0.55, 1.5, slope) / max(across, 1e-3));
+}
+
 fn sun_visibility(s: ShadePoint) -> f32 {
     // Entlang der Normalen angehoben: die Fläche beschattet sich nicht selbst.
     // Grobe Dreiecke schneiden zudem unter dem Höhenfeld durch, aus dem der
     // Schatten stammt; darunter liegt nie eine sichtbare Fläche.
-    let p = vec3<f32>(s.world.x, max(s.world.y, surface_height(s.world.xz)), s.world.z) + s.normal * 0.02;
+    let q = s.world + wall_clearance(s);
+    let p = vec3<f32>(q.x, max(q.y, surface_height(q.xz)), q.z) + s.normal * 0.02;
     let v = terrain_sun_visibility(p);
     if (v <= 0.0) {
         return 0.0;

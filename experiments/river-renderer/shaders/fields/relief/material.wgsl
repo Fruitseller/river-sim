@@ -166,8 +166,10 @@ fn over(a: Layer, b: Layer, w: f32, sharp: f32) -> Layer {
 
 // --- Schichten --------------------------------------------------------------
 
-// Wiese und Matte: Farbe aus Feuchte (Regen, Abfluss, Mulde), Wärme und
-// Bewuchsdichte der Sim, dazu Flecken in drei Größen.
+// Wiese und Matte. Feucht oder trocken entscheiden Regen, Abfluss, Mulde und
+// Besonnung der Sim-Fläche: Feuchtwiese in Rinnen und Aue, Trockenrasen auf
+// Sonnenhängen und Rücken, darüber alpine Matte. Dazu Formen des Hangs:
+// Lawinenstriche in den Runsen, Fließerde-Loben in der Höhe.
 fn meadow(g: GroundPoint, maps: vec4<f32>, surf: vec4<f32>, cov: vec4<f32>) -> Layer {
     let xz = g.base.xz;
     let uv = sim_uv(xz);
@@ -175,18 +177,33 @@ fn meadow(g: GroundPoint, maps: vec4<f32>, surf: vec4<f32>, cov: vec4<f32>) -> L
     let veg = field(f_veg, uv).r;
     let broad = cloud(xz * 0.35 + 2.0, 0.35);
     let patchy = cloud(xz * 1.9 + 9.0, 1.9);
-    // Mulden und Rinnen feucht, Rücken trocken.
+    let high = g.base.y / frame.world.x;
+    // Besonnung des Hangs (Azimut der Sonne steht für Süden), Mulden und Rinnen.
+    let grad = smooth_grad(xz);
+    let sunny = -dot(grad, normalize(frame.sun_dir.xz)) / (0.45 + length(grad));
     let hollow = clamp((0.5 - maps.b) * 1.2, -0.5, 0.5);
-    let wet = clamp(0.30 * smoothstep(0.2, 1.1, rain) + 0.45 * maps.r + hollow + 0.25 * cov.a + 0.8 * (broad - 0.5) + 0.45 * (patchy - 0.5), 0.0, 1.0);
-    let alpine = smoothstep(0.32, 0.55, g.base.y / frame.world.x);
-    let dry = vec3<f32>(0.152, 0.142, 0.062);
-    let mid = vec3<f32>(0.090, 0.118, 0.037);
-    let lush = vec3<f32>(0.046, 0.084, 0.024);
-    var c = mix(mix(dry, mid, smoothstep(0.05, 0.45, wet)), lush, smoothstep(0.45, 0.95, wet));
-    c = mix(c, vec3<f32>(0.135, 0.122, 0.055), 0.55 * alpine);
+    let wet = clamp(0.16 + 0.30 * smoothstep(0.2, 1.1, rain) + 0.55 * maps.r + hollow + 0.30 * cov.a - 0.42 * sunny
+                    + 0.7 * (broad - 0.5) + 0.45 * (patchy - 0.5), 0.0, 1.0);
+    let alpine = smoothstep(0.32, 0.55, high);
+    let dry = vec3<f32>(0.176, 0.152, 0.074);
+    let mid = vec3<f32>(0.098, 0.118, 0.040);
+    let lush = vec3<f32>(0.044, 0.082, 0.024);
+    var c = mix(mix(dry, mid, smoothstep(0.08, 0.42, wet)), lush, smoothstep(0.42, 0.90, wet));
+    c = mix(c, vec3<f32>(0.128, 0.116, 0.060), 0.6 * alpine);
+    // Lawinenstriche: helle Grasbahnen in steilen Runsen unter Fels.
+    let chute = smoothstep(0.38, 0.60, maps.r) * smoothstep(0.55, 1.0, g.slope) * smoothstep(0.16, 0.30, high);
+    c = mix(c, vec3<f32>(0.120, 0.150, 0.052), 0.55 * chute);
     // Kahle Stellen, wo der Bewuchs der Sim dünn ist und das Gelände steil.
     let bare = smoothstep(0.62, 0.80, patchy + 0.30 * smoothstep(0.4, 1.3, g.slope) + 0.12 * (1.0 - veg));
-    c = mix(c, vec3<f32>(0.190, 0.150, 0.095), 0.7 * bare);
+    c = mix(c, vec3<f32>(0.176, 0.140, 0.092), 0.7 * bare);
+    // Fließerde: zungenförmige Stufen quer zum Hang, nur in der Höhe.
+    let creeping = alpine * smoothstep(0.12, 0.3, g.slope) * smoothstep(1.1, 0.7, g.slope) * (1.0 - smoothstep(0.03, 0.10, g.px));
+    var lobe = 0.0;
+    if (creeping > 0.01) {
+        let w = g.base.y * 3.4 + 2.6 * cloud(xz * 1.1 + 71.0, 1.1);
+        lobe = creeping * smoothstep(0.72, 0.95, fract(w)) * smoothstep(1.0, 0.95, fract(w));
+        c *= 1.0 - 0.45 * lobe;
+    }
     var l = Layer(c, vec3<f32>(0.0), 0.92, 0.45 + 0.2 * (patchy - 0.5));
     if (sw_on(SW_SURFACE_MICRO)) {
         let a = scan_wall(SCAN_MEADOW, g, 0.40, 6.28);
@@ -210,13 +227,6 @@ fn meadow(g: GroundPoint, maps: vec4<f32>, surf: vec4<f32>, cov: vec4<f32>) -> L
             l.bump += vec3<f32>(t.x, 0.0, t.y) * -0.10 * cover_;
             l.height = clamp(l.height + 0.2 * (t.z - 0.5) * cover_, 0.0, 1.0);
         }
-        // Viehgangeln: schmale Tritte quer zum Hang, wo er steil und grün ist.
-        let steps_ = smoothstep(0.35, 0.7, g.slope) * smoothstep(1.5, 1.0, g.slope) * (1.0 - smoothstep(0.006, 0.02, g.px));
-        if (steps_ > 0.0) {
-            let w = (g.world.y + 0.22 * cloud(xz * 2.3, 2.3) + 0.05 * cloud(xz * 9.0, 9.0)) / 0.045;
-            let broken = smoothstep(0.45, 0.75, cloud(xz * 2.7 + 40.0, 2.7));
-            l.bump += vec3<f32>(0.0, 0.22 * cos(w * 6.2831853), 0.0) * steps_ * broken;
-        }
     }
     return l;
 }
@@ -229,15 +239,21 @@ fn forest_floor(g: GroundPoint, meadow_: Layer) -> Layer {
     return l;
 }
 
-// Gesteinston am Ort: Provinz (warmes Sediment ↔ graues Massiv), Bank, dazu
-// Eisen und Verwitterung in großen Flecken. Auch der Schutt stammt daraus.
+// Gesteinston am Ort. Die Härte-Provinz der Sim ordnet die Insel: dunkler Mergel
+// und Schiefer im Becken, heller Kalk dazwischen, graues Massiv im Batholith.
+// Die Grenzen folgen verbogenen Kontakten, nicht dem weichen Verlauf des Felds;
+// innerhalb der Schichtgesteine wechseln Pakete hell und dunkel.
 fn rock_tone(p: vec3<f32>, site: RockSite, bed_id: f32) -> vec3<f32> {
-    let massive = smoothstep(-0.1, 0.9, site.province);
-    let sediment = mix(vec3<f32>(0.190, 0.160, 0.128), vec3<f32>(0.300, 0.262, 0.212), bed_id);
-    let granite = mix(vec3<f32>(0.178, 0.172, 0.168), vec3<f32>(0.262, 0.248, 0.232), bed_id);
+    let bend = cloud(p.xz * 0.45 + p.y * 0.35, 0.45) - 0.5;
+    let prov = site.province + 0.9 * bend;
+    let marl = mix(vec3<f32>(0.098, 0.088, 0.080), vec3<f32>(0.172, 0.148, 0.124), bed_id);
+    let lime = mix(vec3<f32>(0.205, 0.180, 0.146), vec3<f32>(0.330, 0.300, 0.250), bed_id);
+    let granite = mix(vec3<f32>(0.165, 0.162, 0.162), vec3<f32>(0.250, 0.240, 0.232), bed_id);
+    var c = mix(marl, lime, smoothstep(-0.52, -0.34, prov));
+    c = mix(c, granite, smoothstep(0.16, 0.34, prov));
+    // Eisen an wenigen Stellen, Verwitterungsrinde bläulich-grau.
     let stain = cloud(vec2<f32>(p.x + p.z * 0.4, p.y * 1.3 + p.z * 0.7) * 0.75, 0.75);
-    return mix(sediment, granite, massive)
-         * mix(vec3<f32>(0.90, 0.98, 1.06), vec3<f32>(1.12, 0.99, 0.82), smoothstep(0.38, 0.66, stain));
+    return c * mix(vec3<f32>(0.90, 0.97, 1.06), vec3<f32>(1.16, 0.98, 0.76), smoothstep(0.50, 0.74, stain));
 }
 
 // Anstehender Fels: Ton je Bank, Provinz, Block und Bruchfläche; Fugen dunkel,
@@ -256,14 +272,7 @@ fn rock(g: GroundPoint, maps: vec4<f32>) -> Layer {
     c = mix(c, vec3<f32>(0.150, 0.148, 0.098), 0.6 * lichen);
     c *= mix(1.0, 0.62, g.crack);
     var l = Layer(c, vec3<f32>(0.0), 0.82, 0.6);
-    if (sw_on(SW_SURFACE_MICRO)) {
-        let a = scan_wall(SCAN_CLIFF, g, 1.15, 0.6);
-        let b = scan_wall(SCAN_ROCK_JOINTED, g, 0.31, 6.28);
-        l.albedo *= tame(a.albedo, 0.5, 0.95) * tame(b.albedo, 0.2, 0.6);
-        l.bump = a.bump * 0.9 + b.bump * 0.55;
-        l.rough = clamp(0.35 + 0.6 * a.rough, 0.45, 0.95);
-        l.height = 0.35 + 0.5 * a.height;
-    }
+    // Struktur bringt das Bild (terrain.wgsl, `rock_scan`, `rock_fracture`).
     return l;
 }
 
@@ -301,7 +310,8 @@ fn scree(g: GroundPoint, coarse: f32) -> Layer {
 fn gravel(g: GroundPoint, grain: f32) -> Layer {
     let xz = g.base.xz;
     let lens = cloud(xz * 3.1 + 1.7, 3.1);
-    let k = clamp(grain + 1.1 * (lens - 0.5), 0.0, 1.0);
+    // Reiner Sand (Strand, Meeresgrund) trägt keine Geröllnester.
+    let k = clamp(grain + 1.1 * (lens - 0.5) * smoothstep(0.08, 0.30, grain), 0.0, 1.0);
     let sand_c = vec3<f32>(0.390, 0.330, 0.236);
     let stone_c = vec3<f32>(0.300, 0.280, 0.245);
     var sand = Layer(sand_c, vec3<f32>(0.0), 0.9, 0.35);
@@ -321,18 +331,39 @@ fn gravel(g: GroundPoint, grain: f32) -> Layer {
     return over(sand, stone, smoothstep(0.05, 0.60, k), 1.8);
 }
 
-fn snow(g: GroundPoint, ice: f32) -> Layer {
-    var l = Layer(vec3<f32>(0.80, 0.84, 0.90), vec3<f32>(0.0), 0.62, 0.7);
-    let drift = vnoise_d(g.base.xz * vec2<f32>(5.0, 2.2));
-    l.bump = -vec3<f32>(drift.y * 5.0, 0.0, drift.z * 2.2) * 0.012;
+// Schnee und Eis. `ice` blankes Eis 0…1, `depth` Eisdicke (Welt), `thin` 0…1:
+// dünne Decke, Schutt und Firn scheinen durch.
+fn snow(g: GroundPoint, ice: f32, depth: f32, thin: f32) -> Layer {
+    let xz = g.base.xz;
+    // Altschnee: grauer in Mulden mit Staub, weiß, wo der Wind frischen anlegt.
+    let dust = cloud(xz * 1.3 + 13.0, 1.3);
+    var c = mix(vec3<f32>(0.80, 0.83, 0.88), vec3<f32>(0.60, 0.61, 0.62), smoothstep(0.45, 0.72, dust) * 0.6);
+    c = mix(c, vec3<f32>(0.42, 0.40, 0.37), 0.5 * thin * smoothstep(0.4, 0.7, cloud(xz * 5.0, 5.0)));
+    var l = Layer(c, vec3<f32>(0.0), 0.62, 0.7);
+    // Windgangeln quer zum Westwind, in Bahnen gebrochen.
+    let fade = 1.0 - smoothstep(0.02, 0.07, g.px);
+    let ripple = vnoise_d(vec2<f32>(xz.x * 7.0 + 2.0 * cloud(xz * 0.9, 0.9), xz.y * 2.4));
+    l.bump = -vec3<f32>(ripple.y * 7.0, 0.0, ripple.z * 2.4) * 0.022 * fade;
     if (sw_on(SW_SURFACE_MICRO)) {
-        let s = scan_wall(SCAN_SNOW_FIELD, g, 2.3, 6.28);
-        l.albedo *= mix(vec3<f32>(1.0), min(s.albedo, vec3<f32>(1.25)), 0.10);
-        l.bump += s.bump * 0.18;
+        let s = scan_wall(SCAN_SNOW_FIELD, g, 1.7, 6.28);
+        l.albedo *= mix(vec3<f32>(1.0), min(s.albedo, vec3<f32>(1.2)), 0.25);
+        l.bump += s.bump * 0.35;
     }
-    let blue = vec3<f32>(0.42, 0.60, 0.72);
-    l.albedo = mix(l.albedo, blue, 0.8 * ice);
-    l.rough = mix(l.rough, 0.28, ice);
+    // Gletscher: bläuliches Eis, Spalten quer zum Fließen, wo es steiler wird.
+    let glacier = max(ice, smoothstep(0.25, 1.2, depth) * smoothstep(0.12, 0.45, g.slope));
+    let blue = mix(vec3<f32>(0.52, 0.66, 0.74), vec3<f32>(0.34, 0.52, 0.62), cloud(xz * 2.2 + 5.0, 2.2));
+    l.albedo = mix(l.albedo, blue, 0.75 * ice);
+    l.rough = mix(l.rough, 0.30, ice);
+    let broken = glacier * smoothstep(0.15, 0.45, g.slope) * smoothstep(0.40, 0.58, cloud(xz * 0.9 + 33.0, 0.9));
+    if (broken > 0.01) {
+        // Höhenlinien stehen quer zur Fließrichtung.
+        let w = (g.base.y / max(g.slope, 0.25) + 0.30 * cloud(xz * 1.6 + 3.0, 1.6)) / 0.13;
+        let gap = abs(fract(w) - 0.5) * 2.0;
+        let width = 0.16 + 0.8 * g.px / 0.13;
+        let crack = broken * (1.0 - smoothstep(0.0, width, gap)) * min(1.0, 0.16 / width);
+        l.albedo = mix(l.albedo, vec3<f32>(0.10, 0.20, 0.28), crack);
+        l.height -= 0.4 * crack;
+    }
     return l;
 }
 
@@ -360,7 +391,7 @@ fn ground_material(g_in: GroundPoint) -> Material {
     let loose_at = max(maps.g, smoothstep(0.35, 0.9, cov.r) * smoothstep(2.4, 1.2, g.slope));
     // Der Fuß der Halde wächst zu.
     let grown = cloud(xz * 2.1 + 21.0, 2.1) + 0.45 * maps.a + 0.25 * surf.r;
-    let loose = loose_at * (1.0 - smoothstep(0.62, 0.95, grown));
+    let talus = loose_at * (1.0 - smoothstep(0.62, 0.95, grown));
     var bare_rock = g.rock;
     if (g.rock > 0.01) {
         // Absätze tragen Rasen: flache Stellen der verschobenen Fläche.
@@ -371,9 +402,14 @@ fn ground_material(g_in: GroundPoint) -> Material {
     // Schnee: liegt, wo die Sim ihn hat, rutscht von steilen Flächen, hält in Rinnen.
     var white = 0.0;
     if (surf.b > 0.005) {
-        let hold = surf.b * 1.5 + (0.5 - maps.b) * 1.1 + 0.6 * (cloud(xz * 3.0, 3.0) - 0.5) - 1.15 * (1.0 - smoothstep(0.35, 0.80, g.n.y));
-        white = smoothstep(0.28, 0.55, hold) * smoothstep(0.005, 0.10, surf.b);
+        let hold = surf.b * 1.6 + (0.5 - maps.b) * 1.3 + 0.8 * (cloud(xz * 3.0, 3.0) - 0.5) - 1.5 * (1.0 - smoothstep(0.35, 0.86, g.n.y))
+            - 0.35 * g.rock * (g.facet - 0.2);
+        white = smoothstep(0.26, 0.48, hold) * smoothstep(0.005, 0.10, surf.b);
     }
+
+    // Frostschutt: um den Schnee herum hält sich kein Rasen.
+    let frost = smoothstep(0.02, 0.16, surf.b) * smoothstep(0.25, 0.55, cloud(xz * 2.6 + 90.0, 2.6) + 0.6 * surf.b);
+    let loose = max(talus, frost);
 
     const HIDDEN: f32 = 0.97;
     let over_rock = max(shore.gravel, white);
@@ -402,7 +438,7 @@ fn ground_material(g_in: GroundPoint) -> Material {
         l = over(l, gravel(g, shore.grain), shore.gravel, 2.5);
     }
     if (white > 0.0) {
-        l = over(l, snow(g, cov.g), white, 3.0);
+        l = over(l, snow(g, cov.g, field(f_ice, uv).r * frame.world.x, 1.0 - smoothstep(0.55, 0.95, white)), white, 3.0);
     }
     m.rock = bare_rock * (1.0 - over_rock);
     m.stones = max(loose * (1.0 - over_scree), shore.gravel * (1.0 - white));

@@ -142,8 +142,11 @@ impl Synth {
         let w = &init.scene.manifest.world;
         let edge = w.n as f32 * w.cell;
 
-        let sim = upload(init, "synth sim", F::R32Float, bytemuck::cast_slice(&filtered_heights(init.scene)?));
-        let raw = init.fields.get("heights")?.view;
+        let prepared = prepared_heights(init.scene, init.switches.get("river_min_q"))?;
+        let sim = upload(init, "synth sim", F::R32Float, bytemuck::cast_slice(&filtered_heights(w, &prepared)));
+        // `cs_base` liest Sim-Höhen (vor `height_scale`).
+        let raw: Vec<f32> = prepared.iter().map(|h| h / w.height_scale).collect();
+        let raw = upload(init, "synth raw", F::R32Float, bytemuck::cast_slice(&raw));
         let mask = upload(init, "synth mask", F::Rg8Unorm, bytemuck::cast_slice(&masks(init.scene)?));
         let area = init.fields.get("sim_area")?.view;
         let bed = init.fields.get("sim_lithBed")?.view;
@@ -169,7 +172,7 @@ impl Synth {
             match &prev {
                 None => b.run(
                     "cs_ingest",
-                    &[&view(&base), &area],
+                    &[&view(&base), &area, &view(&fixed)],
                     &[&h[0], &f[0]],
                     [0.0, 0.0, 0.0, cap, 0.0, 0.0, 0.0, 0.0],
                 ),
@@ -285,22 +288,84 @@ fn binomial(src: &[f32], n: usize) -> Vec<f32> {
         .collect()
 }
 
-/// Sim-Höhe in Welt-Y ohne Gitter-Reste: D8-Rinnen sind eine Zelle breit und
+/// Sim-Höhe in Welt-Y, zwei Eigenheiten des Rasters bereinigt:
+/// - Meeresgrund: die Küstenerosion der Sim zieht je Zelle eine Bahn seewärts,
+///   im klaren Flachwasser stünden Streifen im Zellmaß. Abseits der Küste wird
+///   der Grund weich, die Küstenlinie bleibt.
+/// - Doppelrinne: neben dem Lauf, den das Gerinne einschneidet, liegt die alte
+///   D8-Rinne der Sim, oft eine Zelle daneben, als dunkler Graben. Im flachen Land
+///   wird sie zugeschüttet (Schließung über fünf Zellen); das Bett schneidet
+///   `channel_carve` danach selbst.
+fn prepared_heights(scene: &Scene, min_discharge: f32) -> anyhow::Result<Vec<f32>> {
+    let w = &scene.manifest.world;
+    let n = w.n;
+    let raw: Vec<f32> = scene.buffer("heights")?.f32s()?.into_iter().map(|h| h * w.height_scale).collect();
+    let sea = w.sea_level * w.height_scale;
+
+    // Nur Meereszellen mitteln: Land zöge den Grund an der Küste hoch.
+    let wet: Vec<f32> = raw.iter().map(|&h| f32::from(h < sea)).collect();
+    let (mut floor, mut weight) = (raw.iter().zip(&wet).map(|(h, m)| h * m).collect::<Vec<_>>(), wet.clone());
+    for _ in 0..24 {
+        (floor, weight) = (binomial(&floor, n), binomial(&weight, n));
+        for k in 0..n * n {
+            floor[k] *= wet[k];
+            weight[k] *= wet[k];
+        }
+    }
+
+    // Schließung: erst Maximum, dann Minimum über 5×5.
+    let filter = |src: &[f32], pick: fn(f32, f32) -> f32| -> Vec<f32> {
+        let axis = |src: &[f32], step: usize| -> Vec<f32> {
+            (0..n * n)
+                .map(|k| {
+                    let at = if step == 1 { k % n } else { k / n };
+                    let mut v = src[k];
+                    for d in 1..=2usize {
+                        if at >= d {
+                            v = pick(v, src[k - d * step]);
+                        }
+                        if at + d < n {
+                            v = pick(v, src[k + d * step]);
+                        }
+                    }
+                    v
+                })
+                .collect()
+        };
+        axis(&axis(src, 1), n)
+    };
+    let closed = filter(&filter(&raw, f32::max), f32::min);
+    let area = scene.buffer("sim_area")?.f32s()?;
+    let mut near: Vec<f32> = area.iter().map(|a| f32::from(a / (w.cell * w.cell) >= min_discharge)).collect();
+    near = filter(&near, f32::max);
+    let (near, slope) = (binomial(&near, n), slope(&binomial(&binomial(&closed, n), n), n, w.cell));
+
+    Ok((0..n * n)
+        .map(|k| {
+            let h = raw[k];
+            if wet[k] > 0.0 {
+                let t = smoothstep(0.05, 0.6, sea - h);
+                return h + (floor[k] / weight[k].max(1e-6) - h).min(sea - 0.01 - h) * t;
+            }
+            h + (closed[k] - h).min(0.6) * near[k] * (1.0 - smoothstep(0.3, 0.8, slope[k]))
+        })
+        .collect())
+}
+
+/// Die vorbereitete Höhe ohne Gitter-Reste: D8-Rinnen sind eine Zelle breit und
 /// laufen in Treppen, an wandernden Ufern wechselt die Höhe von Zelle zu Zelle.
 /// Ein Durchgang überall (das Schachbrett ist die höchste Frequenz des
 /// Rasters), zwei weitere im flachen Land, wo keine Wand weich werden kann.
-fn filtered_heights(scene: &Scene) -> anyhow::Result<Vec<f32>> {
-    let w = &scene.manifest.world;
-    let raw: Vec<f32> = scene.buffer("heights")?.f32s()?.into_iter().map(|h| h * w.height_scale).collect();
-    let once = binomial(&raw, w.n);
+fn filtered_heights(w: &scene::World, raw: &[f32]) -> Vec<f32> {
+    let once = binomial(raw, w.n);
     let flat = binomial(&binomial(&once, w.n), w.n);
     let slope = slope(&flat, w.n, w.cell);
-    Ok((0..raw.len())
+    (0..raw.len())
         .map(|k| {
             let t = smoothstep(0.35, 0.9, slope[k]);
             flat[k] + (once[k] - flat[k]) * t
         })
-        .collect())
+        .collect()
 }
 
 /// Je Zelle zwei Masken (0…255):

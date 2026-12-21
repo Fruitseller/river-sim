@@ -12,8 +12,7 @@
 @group(3) @binding(2) var out_r: texture_storage_2d<rgba16float, write>;
 @group(3) @binding(3) var out_g: texture_storage_2d<rgba16float, write>;
 @group(3) @binding(4) var out_b: texture_storage_2d<rgba16float, write>;
-@group(3) @binding(5) var field_color: texture_2d<f32>;
-@group(3) @binding(6) var field_surface: texture_2d<f32>;    // G Fels, B Schnee
+@group(3) @binding(5) var relief_albedo: texture_2d<f32>;    // √Albedo
 
 @group(3) @binding(9) var<uniform> strip: vec4<u32>;     // x = erste Zeile dieses Streifens
 
@@ -21,20 +20,13 @@ fn xz_of(id: vec2<u32>, size: f32) -> vec2<f32> {
     return frame.field_rect.xy + (vec2<f32>(id) + 0.5) / size * frame.field_rect.w;
 }
 
-// Mittlere Albedo der Landfläche, wie der G-Buffer sie zeigt. Mittelwerte der
-// Schichten in fields/relief/material.wgsl (gemessen mit debug_view=1), für
-// Wald der Kronenhüllen. Die Makrofarbe taugt nicht: linear gelesen ist ihre
-// Wiese mehr als doppelt so hell wie das gezeichnete Material.
-fn land_albedo(xz: vec2<f32>, n: vec3<f32>) -> vec3<f32> {
+// Mittlere Albedo der Landfläche: das gebackene Material des Geländes selbst
+// (fields/relief), dazu der Wald mit dem Mittel der Kronenhüllen.
+fn land_albedo(xz: vec2<f32>) -> vec3<f32> {
     let uv = sim_uv(xz);
-    let surf = textureSampleLevel(field_surface, samp_linear, uv, 0.0);
-    let sand = textureSampleLevel(field_color, samp_linear, uv, 0.0).a;
-    let slope = length(n.xz) / max(n.y, 0.05);
-    var c = vec3<f32>(0.125, 0.122, 0.060);
-    c = mix(c, vec3<f32>(0.050, 0.080, 0.025), textureSampleLevel(field_crown, samp_linear, uv, 1.0).a);
-    c = mix(c, vec3<f32>(0.175, 0.150, 0.115), max(surf.g, smoothstep(0.9, 1.6, slope)));
-    c = mix(c, vec3<f32>(0.300, 0.260, 0.200), sand);
-    return mix(c, vec3<f32>(0.75, 0.77, 0.80), surf.b);
+    let lod = log2(f32(textureDimensions(relief_albedo).x) / f32(textureDimensions(rad_out).x));
+    let c = textureSampleLevel(relief_albedo, samp_linear, uv, lod).rgb;
+    return mix(c * c, vec3<f32>(0.050, 0.080, 0.025), textureSampleLevel(field_crown, samp_linear, uv, 1.0).a);
 }
 
 fn radiosity(id: vec2<u32>, with_bounce: bool) {
@@ -44,7 +36,7 @@ fn radiosity(id: vec2<u32>, with_bounce: bool) {
     let level = water_level_at(xz);
     var n = surface_normal_lod(xz, 1.0);
     var y = h;
-    var albedo = surface_albedo(land_albedo(xz, n));
+    var albedo = surface_albedo(land_albedo(xz));
     let water = smoothstep(0.0, 0.03, level - h);
     if (water > 0.5) {
         n = vec3<f32>(0.0, 1.0, 0.0);

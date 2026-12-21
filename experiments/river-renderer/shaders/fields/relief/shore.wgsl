@@ -11,6 +11,17 @@ struct Shore {
     cut: f32,      // frisch angerissene Erde am Prallhang 0…1
 }
 
+// Sandzufuhr um xz, über drei Zellen gemittelt (A-Kanal der Makrofarbe).
+fn beach_supply(xz: vec2<f32>) -> f32 {
+    var s = 0.0;
+    for (var k = 0; k < 8; k++) {
+        let a = f32(k) * 0.7853982;
+        let r = select(0.55, 0.28, (k & 1) == 1);
+        s += field(f_color, sim_uv(xz + vec2<f32>(cos(a), sin(a)) * r)).a;
+    }
+    return s / 8.0;
+}
+
 // `sand` = A-Kanal der Makrofarbe (Strand bzw. frische Gleithang-Bank).
 fn shore_at(world: vec3<f32>, xz: vec2<f32>, sand: f32) -> Shore {
     var s: Shore;
@@ -21,9 +32,14 @@ fn shore_at(world: vec3<f32>, xz: vec2<f32>, sand: f32) -> Shore {
     let ragged = cloud(xz * 3.3 + 8.0, 3.3) - 0.5;
     let fine = cloud(xz * 9.0 + 3.0, 9.0) - 0.5;
 
-    // Strand und junge Bank der Sim.
+    // Strand: WO sagt die Sim (Zufuhr, Offenheit), seine Kante zieht die Höhe über
+    // dem Meer. Aus dem Zellfeld allein stünden Bögen im Zellmaß.
     let beach = 1.0 - smoothstep(0.25, 0.7, over_sea);
-    s.gravel = beach * smoothstep(0.25, 0.70, sand + 0.45 * ragged * smoothstep(0.02, 0.3, sand));
+    let supply = beach_supply(xz);
+    let reach = 0.50 * smoothstep(0.03, 0.45, supply) + 0.22 * ragged + 0.05 * fine;
+    s.gravel = smoothstep(-0.03, 0.03, reach - over_sea) * smoothstep(0.02, 0.10, supply) * step(-0.5, over_sea);
+    // Junge Bank im Binnenland.
+    s.gravel = max(s.gravel, (1.0 - beach) * smoothstep(0.25, 0.70, sand + 0.45 * ragged * smoothstep(0.02, 0.3, sand)));
     // Unter Wasser und im Saum stehender Gewässer: Sand und Kies statt Wiese.
     s.gravel = max(s.gravel, 1.0 - smoothstep(0.0, 0.04, above + 0.05 * ragged));
     var bar = 9.0;
@@ -41,7 +57,8 @@ fn shore_at(world: vec3<f32>, xz: vec2<f32>, sand: f32) -> Shore {
     let age = field(f_bar_age, sim_uv(xz)).r;
     s.grain = mix(0.55 + 0.25 * c.riffle, 0.25, on_bar) - 0.2 * smoothstep(50.0, 400.0, age);
     s.grain = mix(s.grain, 0.06, beach * smoothstep(0.02, 0.2, sand + select(1.0, 0.0, half_width > 1e-3)));
-    // Kapillarsaum und alles darunter.
-    s.wet = 1.0 - smoothstep(0.002, 0.03, above + 0.02 * ragged);
+    // Kapillarsaum und alles darunter; an steilem Ufer reichen Spritzer höher.
+    let splash = 0.03 + 0.10 * smoothstep(0.05, 0.6, c.side) * step(1e-3, half_width);
+    s.wet = 1.0 - smoothstep(0.002, splash, above + 0.6 * splash * ragged);
     return s;
 }

@@ -824,8 +824,7 @@ impl LightField {
         // Das indirekte Licht, je Stand dieselbe Folge: Horizonte → Himmelslicht →
         // je Abpraller Abstrahlung und Einsammeln, zuletzt die Abstrahlung des
         // fertigen Lichts (Spiegelungen). Große Schritte in Streifen.
-        let color = init.fields.get("color")?;
-        let surface = init.fields.get("surface")?;
+        let albedo = init.fields.get("relief_albedo")?;
         let horizon_view = whole(&horizon);
         let sky_slots = [Slot::IrrSkyR, Slot::IrrSkyG, Slot::IrrSkyB];
         let gi_slots = [Slot::IrrGiR, Slot::IrrGiG, Slot::IrrGiB];
@@ -855,7 +854,7 @@ impl LightField {
                 let entry = if b == 0 { "cs_rad_first" } else { "cs_rad" };
                 for k in 0..STRIPS {
                     let mut own = vec![out(rad), row(2, k)];
-                    own.extend([&color, &surface].iter().zip(5..).map(|(f, b)| Read(b, &f.view, float)));
+                    own.push(Read(5, &albedo.view, float));
                     let from = steps.len();
                     step(&mut steps, "light/gi", &bounce, entry, own, &[Slot::Rad], strip_groups(RAD_RES), set);
                     job(0.25, b, false, &mut steps, from);

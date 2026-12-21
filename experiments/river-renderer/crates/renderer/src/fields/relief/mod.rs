@@ -74,6 +74,7 @@ const FIELDS: &[&str] = &[
     "sim_rain",
     "sim_veg",
     "forest",
+    "sim_ice",
 ];
 
 /// Formate der vier gelesenen Texturen: Versatz, Licht, Albedo, Gewichte.
@@ -127,6 +128,8 @@ pub struct Relief {
     views: Vec<wgpu::TextureView>,
     sampler: wgpu::Sampler,
     scans: [wgpu::TextureView; 2],
+    means: wgpu::Buffer,
+    province: Field,
     /// Sim-Höhen (Welt-Y) für den Abstand der Kamera zum Boden.
     ground: Vec<f32>,
     cells: usize,
@@ -337,6 +340,8 @@ impl Relief {
             })
             .collect();
 
+        // Mittlere Albedo der Fläche (√-kodiert, Mips): die Quelle für den Abpraller.
+        init.fields.register("relief_albedo", Field::new(whole[2].clone(), rect));
         let mut views = Vec::new();
         for t in &whole {
             views.push(t.create_view(&Default::default()));
@@ -350,7 +355,9 @@ impl Relief {
         let mut read_layout = vec![uniform_entry(0, false)];
         read_layout.extend((1..5).map(|b| tex_entry(b, FLOAT)));
         read_layout.extend((5..9).map(array_entry));
-        read_layout.extend([sampler_entry(9), array_entry(10), array_entry(11)]);
+        read_layout.extend([sampler_entry(9), array_entry(10), array_entry(11), uniform_entry(12, false)]);
+        let province = init.fields.get("sim_lithProvince")?;
+        read_layout.push(province.layout_entry(13));
 
         let heights = init.scene.buffer("heights")?.f32s()?;
         Ok(Relief {
@@ -374,6 +381,8 @@ impl Relief {
             views,
             sampler,
             scans: [scans.albedo, scans.normal],
+            means,
+            province,
             ground: heights.into_iter().map(|h| h * world.height_scale).collect(),
             cells: world.n,
             windows: Default::default(),
@@ -381,12 +390,14 @@ impl Relief {
         })
     }
 
-    /// Einträge zum Lesen, passend zu `read_layout` (Bindungen 0–11).
+    /// Einträge zum Lesen, passend zu `read_layout` (Bindungen 0–13).
     pub fn read_entries(&self) -> Vec<wgpu::BindGroupEntry<'_>> {
         let mut e = vec![wgpu::BindGroupEntry { binding: 0, resource: self.info.as_entire_binding() }];
         e.extend(self.views.iter().zip(1..).map(|(v, b)| view_entry(b, v)));
         e.push(wgpu::BindGroupEntry { binding: 9, resource: wgpu::BindingResource::Sampler(&self.sampler) });
         e.extend(self.scans.iter().zip(10..).map(|(v, b)| view_entry(b, v)));
+        e.push(wgpu::BindGroupEntry { binding: 12, resource: self.means.as_entire_binding() });
+        e.push(self.province.entry(13));
         e
     }
 
@@ -446,7 +457,8 @@ impl Relief {
         let u = ctx.uniforms;
         let eye = u.camera_pos.truncate();
         let px = 2.0 * (u.camera.y * 0.5).tan() * u.viewport.w * self.ground_distance(eye);
-        let need = (self.texel / (px * TEXEL_PER_PIXEL)).log2().ceil().max(0.0) as usize;
+        // Eine Stufe mehr: Wände wollen feiner gelesen werden als der Boden davor.
+        let need = ((self.texel / (px * TEXEL_PER_PIXEL)).log2().ceil() + 1.0).max(0.0) as usize;
         let levels = need.min(ctx.switches.get("relief_levels") as usize).min(LEVELS);
         let forward = -u.inv_view.z_axis.truncate();
         let ahead = glam::Vec2::new(forward.x, forward.z);

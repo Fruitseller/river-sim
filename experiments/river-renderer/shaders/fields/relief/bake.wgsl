@@ -55,12 +55,27 @@ fn cs_form(@builtin(global_invocation_id) id: vec3<u32>) {
         rock = rock_amount(xz, base.y, lie.rocky, site);
         let amount = rock * wall_amount(lie.rocky) * dry_foot(xz, base.y);
         if (amount > 0.0) {
-            // In der Falllinie deckt ein Texel mehr Wand als quer dazu.
-            let soft = 1.2 * par.texel * mix(1.0, sqrt(1.0 + lie.slope * lie.slope), 0.6);
-            let form = rock_form(base, site, soft);
-            offset = lie.out_dir * (form.d * amount);
-            attr = vec4<f32>(form.bed_id, form.hard, form.facet_id, form.crack);
+            // Höhe, die ein Texel an der Wand deckt: aus der Fläche selbst, das
+            // geglättete Gefälle unterschätzt Wände um das Mehrfache.
+            let e = max(par.texel, surface_texel());
+            let gx = surface_height(xz + vec2<f32>(e, 0.0)) - surface_height(xz - vec2<f32>(e, 0.0));
+            let gz = surface_height(xz + vec2<f32>(0.0, e)) - surface_height(xz - vec2<f32>(0.0, e));
+            let steep = max(max(length(vec2<f32>(gx, gz)) / (2.0 * e), lie.slope), 1.0);
+            let form = rock_form(base, site, 1.2 * par.texel, 1.4 * par.texel * steep);
+            let k = contour_curvature(xz) * smoothstep(0.35, 1.1, lie.slope);
+            let d = min(form.d * amount, 0.5 / max(-k, 1e-3));
+            offset = lie.out_dir * d;
+            attr = vec4<f32>(form.tone, form.hard, form.facet, form.crack);
         }
+    }
+    let snow = field(f_surface, sim_uv(xz)).b;
+    if (snow > 0.05) {
+        // Auflage rundet flache Stellen; Wächten bauen nach Lee aus (Westwind der Sim).
+        let lay = smoothstep(0.1, 0.6, snow) * (1.0 - smoothstep(0.7, 1.4, lie.slope));
+        let crest = smoothstep(0.25, 0.9, lie.rocky - lie.slope);
+        offset.y += lay * (0.05 + 0.05 * cloud(xz * 1.7 + 5.0, 1.7));
+        offset.x += 0.20 * lay * crest * smoothstep(0.35, 0.65, cloud(xz * 0.8 + 61.0, 0.8));
+        rock *= 1.0 - 0.8 * lay;
     }
     textureStore(o_disp, slot(i), vec4<f32>(offset, rock));
     textureStore(o_attr, slot(i), attr);
@@ -96,7 +111,9 @@ fn occlusion(i: vec2<i32>, p: vec3<f32>, n: vec3<f32>) -> vec2<f32> {
     let dir = sun.xz / flat_len;
     let rise = sun.y / flat_len;
     var lit = 1.0;
-    let q = p + n * (0.7 * par.texel);
+    // Über der Fläche beginnen, so hoch wie der feine Bruch: eine Wand, die nur
+    // streift, beschattet sich nicht selbst; das leistet die Normale.
+    let q = p + n * (0.7 * par.texel + 0.05);
     for (var s = 1; s < REACH; s++) {
         let v = point_at(i + vec2<i32>(round(dir * f32(s)))) - q;
         let ahead = dot(v.xz, dir);

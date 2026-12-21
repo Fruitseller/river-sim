@@ -5,21 +5,23 @@
 #import "common/surface.wgsl"
 #import "common/gbuffer_write.wgsl"
 #import "common/relief_shade.wgsl"
-#import "common/noise.wgsl"
+#import "common/geology.wgsl"
 #import "passes/terrain/relief.wgsl"
 
 // Ganzzahl-Einheiten je Weltkante (lod::UNITS).
 override LOD_UNITS: f32 = 1.0;
 override LOD_SEG: f32 = 16.0;
 
-@group(3) @binding(10) var scan_albedo: texture_2d_array<f32>;
-@group(3) @binding(11) var scan_normal: texture_2d_array<f32>;
-
 // Unterarten in den 4 Flag-Bits des G-Buffers (für Licht und Bewuchs).
 const GROUND_WET: u32 = 1u;
 const GROUND_SNOW: u32 = 2u;
 const GROUND_ICE: u32 = 4u;
 const GROUND_LOOSE: u32 = 8u;   // Schutt, Kies, Sand
+
+@group(3) @binding(10) var scan_albedo: texture_2d_array<f32>;
+@group(3) @binding(11) var scan_normal: texture_2d_array<f32>;
+@group(3) @binding(12) var<uniform> scan_mean: array<vec4<f32>, 10>;
+@group(3) @binding(13) var f_province: texture_2d<f32>;
 
 struct VsOut {
     @builtin(position) pos: vec4<f32>,
@@ -72,25 +74,40 @@ fn vs_main(@location(0) ab: vec2<f32>, @location(1) v0: vec2<f32>, @location(2) 
     return o;
 }
 
-// Feinstruktur an Wänden: dort deckt ein Relief-Texel in der Falllinie mehr als
-// einen Bildpunkt. Ergänzt nur das fehlende Band: Scan in Bildpunkt-Auflösung
-// gegen denselben Scan in Texel-Auflösung.
-struct Band {
-    tone: f32,
+struct RockScan {
+    albedo: vec3<f32>,   // Struktur um 1
     bump: vec3<f32>,
 }
 
-fn scan_band(layer: i32, tile: f32, p: vec3<f32>, dx: vec3<f32>, dy: vec3<f32>, n: vec3<f32>, coarse: f32) -> Band {
-    let side = abs(n.x) > abs(n.z);
-    let f = vec2<f32>(1.0, -1.0) / tile;
-    let uv = select(p.xy, p.zy, side) * f;
-    let gx = select(dx.xy, dx.zy, side) * f;
-    let gy = select(dy.xy, dy.zy, side) * f;
-    let a = textureSampleGrad(scan_albedo, samp_repeat, uv, layer, gx, gy).g;
-    let b = textureSampleGrad(scan_albedo, samp_repeat, uv, layer, gx * coarse, gy * coarse).g;
-    let t = (textureSampleGrad(scan_normal, samp_repeat, uv, layer, gx, gy).rg * 2.0 - 1.0)
-        - (textureSampleGrad(scan_normal, samp_repeat, uv, layer, gx * coarse, gy * coarse).rg * 2.0 - 1.0);
-    return Band(a / max(b, 0.02), select(vec3<f32>(t.x, t.y, 0.0), vec3<f32>(0.0, t.y, t.x), side));
+// Felswand-Scan in zwei Projektionen (Quilez, „Biplanar Mapping"), aufrecht; in
+// der Ferne läuft er über die Mips in sein Mittel, also in den gebackenen Ton.
+fn rock_scan(p: vec3<f32>, dx: vec3<f32>, dy: vec3<f32>, n: vec3<f32>) -> RockScan {
+    const LAYER: i32 = 8;
+    let f = vec2<f32>(1.0, -1.0) / 0.95;
+    let a = abs(n);
+    // Wände: xy oder zy; flache Stellen: xz. Die schwächste Achse entfällt.
+    var w = pow(a, vec3<f32>(6.0));
+    w = max(w - min(w.x, min(w.y, w.z)), vec3<f32>(0.0));
+    w /= w.x + w.y + w.z;
+    var alb = vec3<f32>(0.0);
+    var bump = vec3<f32>(0.0);
+    if (w.x > 0.03) {
+        let uv = p.zy * f + 0.37;
+        let t = textureSampleGrad(scan_normal, samp_repeat, uv, LAYER, dx.zy * f, dy.zy * f).rg * 2.0 - 1.0;
+        alb += w.x * textureSampleGrad(scan_albedo, samp_repeat, uv, LAYER, dx.zy * f, dy.zy * f).rgb;
+        bump += w.x * vec3<f32>(0.0, t.y, t.x);
+    }
+    if (w.y > 0.03) {
+        let t = textureSampleGrad(scan_normal, samp_repeat, p.xz * f, LAYER, dx.xz * f, dy.xz * f).rg * 2.0 - 1.0;
+        alb += w.y * textureSampleGrad(scan_albedo, samp_repeat, p.xz * f, LAYER, dx.xz * f, dy.xz * f).rgb;
+        bump += w.y * vec3<f32>(t.x, 0.0, t.y);
+    }
+    if (w.z > 0.03) {
+        let t = textureSampleGrad(scan_normal, samp_repeat, p.xy * f, LAYER, dx.xy * f, dy.xy * f).rg * 2.0 - 1.0;
+        alb += w.z * textureSampleGrad(scan_albedo, samp_repeat, p.xy * f, LAYER, dx.xy * f, dy.xy * f).rgb;
+        bump += w.z * vec3<f32>(t.x, t.y, 0.0);
+    }
+    return RockScan(alb / (w.x * step(0.03, w.x) + w.y * step(0.03, w.y) + w.z * step(0.03, w.z)) / scan_mean[LAYER].rgb, bump * 0.9);
 }
 
 @fragment
@@ -111,12 +128,16 @@ fn fs_main(in: VsOut) -> GBufferOut {
     var albedo = alb.rgb * alb.rgb;
 
     let px = distance(frame.camera_pos.xyz, in.world) * pixel_angle();
-    let coarse = relief_texel(c) / max(abs(n.y), 0.25) / px;
-    let need = smoothstep(1.3, 2.6, coarse) * w.r;
-    if (need > 0.02 && sw_on(SW_SURFACE_DETAIL)) {
-        let b = scan_band(8, 0.42, in.world, dx, dy, n, coarse);
-        albedo *= mix(1.0, clamp(b.tone, 0.4, 2.0), 0.8 * need);
-        n = normalize(n + (b.bump - n * dot(b.bump, n)) * need);
+    // Fels: Bruch und Scan-Struktur je Bildpunkt im Raum, an Wänden unverzerrt.
+    if (w.r > 0.05 && sw_on(SW_SURFACE_DETAIL)) {
+        let massive = smoothstep(-0.2, 0.8, textureSampleLevel(f_province, samp_linear, sim_uv(in.xz), 0.0).r);
+        let f = rock_fracture(in.world, 1.3 * px, massive);
+        let g = rock_scan(in.world, dx, dy, n);
+        albedo *= mix(vec3<f32>(1.0), g.albedo, 0.85 * w.r);
+        albedo *= (1.0 + w.r * 0.50 * f.tone) * (1.0 - 0.35 * w.r * f.edge) * (1.0 + 0.30 * w.r * f.depth);
+        // Versatz nach außen: die Normale kippt gegen die Ableitung.
+        let tilt = g.bump - f.slope;
+        n = normalize(n + (tilt - n * dot(tilt, n)) * w.r);
     }
 
     var s = geo_surface(in.world, n, albedo, alb.a, select(CLASS_TERRAIN, CLASS_ROCK, w.r > 0.5));

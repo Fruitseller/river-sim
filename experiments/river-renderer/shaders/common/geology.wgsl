@@ -1,45 +1,34 @@
-// Gesteinsform im Raum: Bänke, Klüfte, Bruchflächen. Reine Funktionen eines
-// Raumpunkts, in Vertex (grobe Verschiebung) und Fragment (Normale, Feinform)
-// mit denselben Zahlen.
+// Gesteinsform im Raum: Wandstufen, Bänke, Klüfte, Bruchflächen. Reine Funktionen
+// eines Raumpunkts. `rock_form` backt die Formen, die ein Relief-Texel auflöst
+// (fields/relief/bake.wgsl); `rock_fracture` ergänzt im Bild die feineren
+// Bruch-Oktaven mit denselben Zahlen (passes/terrain/terrain.wgsl).
 //
-// Schichtung: die Schichtkoordinate der Sim (`common/strata.wgsl`), je Paket in
-// sechs Bänke ungleicher Mächtigkeit geteilt (≈ 24 m). Härte der Bank = Härte
-// der Sim an dieser Stelle der Schichtfolge plus Zufall je Bank: harte Bänke
-// stehen vor, weiche wittern zurück. In massigen Provinzen (`sim_lithProvince`
-// hoch, Batholith) treten die Bänke zurück und die Klüfte vor.
-//
-// Verschoben wird nur NACH AUSSEN (≥ 0): das Höhenfeld bleibt der feste Kern,
-// Schattenstrahlen über `height` beginnen damit nie im Berg.
-//
-// Alle Funktionen geben die Ableitung im Raum mit; die Normale kommt daraus,
-// nicht aus Dreiecken oder Bildnachbarn.
+// Geologie statt Mauerwerk:
+//  - Wandstufen folgen der Härtewelle der SIM (`common/strata.wgsl`): harte
+//    Pakete stehen als Kliff vor, weiche wittern zu Absätzen zurück.
+//  - Bankmächtigkeit folgt der Härte: im harten Paket wenige dicke Bänke, im
+//    weichen viele dünne. Fugen sind teils verheilt (mehrere Lagen bilden eine
+//    Bank), wandern seitlich und kreuzen sich: Bänke keilen aus.
+//  - Große Klüfte zerlegen die Wand in Pfeiler; jeder ist gegen den nächsten
+//    versetzt, die Bänke springen dort.
+//  - Kluftabstand ∝ Bankmächtigkeit (Regel aus der Feldgeologie), massige
+//    Provinzen (`sim_lithProvince` hoch) haben fast keine Bänke, dafür
+//    große, hochkant stehende Bruchflächen.
 #import "common/noise.wgsl"
 #import "common/strata.wgsl"
 
-const BEDS_PER_LAYER: f32 = 6.0;
-// Kluftabstand in der Aufsicht: Pfeiler (durch alle Bänke) und Blöcke je Bank;
-// Größe der Bruchflächen (Welteinheiten).
-const PILLAR_CELL: f32 = 1.75;
-const JOINT_CELL: f32 = 0.66;
-const FACET_CELL: f32 = 0.55;
-// Größter Vorsprung nach außen.
-const ROCK_REACH: f32 = 0.42;
-
-// Örtliche Eingänge, je Vertex bzw. Pixel einmal gelesen.
+// Örtliche Eingänge.
 struct RockSite {
     bed: f32,              // sim_lithBed (Sim-Höhe)
-    bed_grad: vec2<f32>,   // Ableitung nach Welt-xz
     province: f32,         // sim_lithProvince
 }
 
 struct RockForm {
-    d: f32,          // Vorsprung nach außen (Welt)
-    g: vec3<f32>,    // Ableitung von d im Raum
-    hard: f32,       // Härte der Bank 0…1
-    bed_id: f32,     // Zufall je Bank 0…1
-    block_id: f32,   // Zufall je Kluftblock 0…1
+    d: f32,          // Versatz nach außen, 0 … ROCK_REACH (Welt)
+    hard: f32,       // Härte des Pakets 0…1
+    tone: f32,       // Zufall je Bank 0…1
+    facet: f32,      // Zufall je Bruchfläche 0…1
     crack: f32,      // 0 … 1 in Fugen und Klüften
-    facet_id: f32,   // Zufall je Bruchfläche 0…1
 }
 
 // Rampe 0…1 mit Ableitung, nie schärfer als `soft`.
@@ -159,163 +148,175 @@ fn joints(xz: vec2<f32>, cell: f32, seed: i32) -> vec4<f32> {
     return vec4<f32>(f2 - f1, id, vec2<f32>(0.848 * g.x - 0.530 * g.y, 0.530 * g.x + 0.848 * g.y) / cell);
 }
 
-fn bed_border(k: f32) -> f32 {
-    return k + 0.62 * (hash11(i32(k), 71) - 0.5);
+// Anteil einer Form der Größe `size`, den eine Abtastung mit `soft` auflöst.
+// Backen und Bild teilen sich die Oktaven über dieselbe Rampe.
+fn resolves(size: f32, soft: f32) -> f32 {
+    return 1.0 - smoothstep(0.16, 0.5, soft / size);
 }
 
-// Bank, zu der k gehört: knapp die Hälfte der Fugen ist geschlossen, zwei Lagen
-// bilden dann EINE mächtige Bank. Gleichmäßige Lagen läsen sich als Mauer.
-fn bed_group(k: f32) -> f32 {
-    return select(k, k - 1.0, hash11(i32(k), 131) < 0.45);
+// Größter Versatz nach außen (Welteinheiten).
+const ROCK_REACH: f32 = 0.46;
+
+// --- Bankung ----------------------------------------------------------------
+// Bänke je Schichtpaket (Periode der Härtewelle) und Dichte im harten bzw. weichen Teil.
+const BEDS: f32 = 7.0;
+const BEDS_HARD: f32 = 3.0;
+
+// Schichtkoordinate → Bankkoordinate, streng monoton: `BEDS` je Paket, dicht im
+// weichen Teil (s = k + ½), weit im harten (s = k).
+fn bed_coord(s: f32) -> f32 {
+    let u = fract(s);
+    return BEDS * floor(s) + BEDS_HARD * u + 2.0 * (BEDS - BEDS_HARD) * (0.5 * u - sin(6.2831853 * u) / 12.5663706);
 }
 
-fn bed_hardness(k: f32, site: RockSite) -> f32 {
-    let group = bed_group(k);
-    let sim = strata_hardness((group + 0.5) / BEDS_PER_LAYER, site.province) * 0.5 + 0.5;
-    return clamp(sim * 0.72 + hash11(i32(group), 5) * 0.56 - 0.14, 0.0, 1.0);
+// Mächtigkeit einer Bank dort (Welt-Y).
+fn bed_thickness(s: f32) -> f32 {
+    return strata_period() / (BEDS_HARD + (BEDS - BEDS_HARD) * (1.0 - cos(6.2831853 * s)));
 }
 
-// Vorsprung einer Bank samt ihrem Kluftblock.
-fn bed_ledge(k: f32, site: RockSite, contrast: f32, block: f32) -> f32 {
-    return 0.150 * contrast * (bed_hardness(k, site) - 0.5) + block;
+struct Bed {
+    id: i32,       // unterste Fuge der Bank
+    ledge: f32,    // Vorsprung −0,5 … 0,5, an den Fugen in die Nachbarn übergehend
+    tone: f32,     // Zufall 0…1, ebenso
+    gap: f32,      // Abstand zur nächsten offenen Fuge (Bankmaß)
+    seam: i32,     // diese Fuge
 }
 
-// Grobform am Punkt p. `soft`: kleinste auflösbare Länge (Vertexabstand bzw.
-// ~1,5 Pixel); feinere Formen laufen in ihr Mittel.
-fn rock_form(p: vec3<f32>, site: RockSite, soft: f32) -> RockForm {
-    var r: RockForm;
-    let massive = smoothstep(-0.1, 0.9, site.province);
-
-    // Unruhe der Bankflächen, sonst läuft jede Fuge wie mit dem Lineal.
-    let wf = vec3<f32>(0.9, 0.35, 0.9);
-    let wob = vnoise3_d(p * wf + 4.0);
-    let wob_amp = 0.22 / strata_period();
-    let layer = strata_layer(p.y, site.bed) + (wob.x - 0.5) * wob_amp;
-    let layer_g = vec3<f32>(-site.bed_grad.x / STRATA_THICKNESS, 1.0 / strata_period(), -site.bed_grad.y / STRATA_THICKNESS)
-                + wob.yzw * wf * wob_amp;
-    let b = layer * BEDS_PER_LAYER;
-    let b_g = layer_g * BEDS_PER_LAYER;
-    var k = floor(b);
-    if (b < bed_border(k)) {
-        k -= 1.0;
-    } else if (b >= bed_border(k + 1.0)) {
-        k += 1.0;
+// Bank an der Koordinate b. `sealed`: Anteil verheilter Fugen. `soft`: halbe
+// Breite des Übergangs (Bankmaß), nie unter der Abtastung, sonst zackt die Kante.
+fn bed_at(b: f32, xz: vec2<f32>, sealed: f32, soft: f32) -> Bed {
+    var at = vec3<f32>(-1e5, -1e5, 1e5);          // untere, zweituntere, obere Fuge
+    var id = vec3<i32>(0);
+    let k0 = i32(floor(b));
+    for (var k = k0 - 6; k <= k0 + 5; k++) {
+        if (hash11(k, 131) < sealed) {
+            continue;
+        }
+        let y = f32(k) + 0.7 * (hash11(k, 71) - 0.5) + 1.7 * (vnoise(xz * 0.42 + f32(k) * 5.3) - 0.5);
+        if (y > b) {
+            if (y < at.z) {
+                at.z = y;
+                id.z = k;
+            }
+        } else if (y > at.x) {
+            at.y = at.x;
+            id.y = id.x;
+            at.x = y;
+            id.x = k;
+        } else if (y > at.y) {
+            at.y = y;
+            id.y = k;
+        }
     }
-    let lower = bed_border(k);
-    let upper = bed_border(k + 1.0);
-    let thick = strata_period() / BEDS_PER_LAYER;
-
-    // Pfeiler: große Klüfte durch die ganze Wand, an ihnen wittern Kamine aus.
-    let pillar_soft = soft / PILLAR_CELL;
-    let pillar_fade = 1.0 - smoothstep(0.12, 0.45, pillar_soft);
-    let pj = joints(p.xz + (wob.x - 0.5) * 0.5, PILLAR_CELL, 7);
-    let pn = ramp_d(pj.x, 0.11 + pillar_soft, 0.11 + pillar_soft);
-    let pillar_depth = 0.13 * pillar_fade * mix(0.75, 1.25, massive);
-    var d = 0.13 * (pj.y - 0.5) * pn.x * pillar_fade - pillar_depth * (1.0 - pn.x);
-    let pg = (0.13 * (pj.y - 0.5) * pillar_fade + pillar_depth) * pn.y * pj.zw;
-    var g = vec3<f32>(pg.x, 0.0, pg.y);
-
-    // Kluftblöcke je Bank, versetzt (Mauerwerk); in massigen Provinzen je Paket.
-    let joint_soft = soft / JOINT_CELL;
-    let joint_fade = 1.0 - smoothstep(0.12, 0.45, joint_soft);
-    let member = i32(floor(bed_group(k) / select(2.0, 7.0, massive > 0.5)));
-    let jn = joints(p.xz, JOINT_CELL, member);
-    let notch = ramp_d(jn.x, 0.10 + joint_soft, 0.10 + joint_soft);
-    let block = 0.075 * (jn.y - 0.5) * joint_fade * notch.x;
-
-    r.hard = bed_hardness(k, site);
-    r.bed_id = hash11(i32(bed_group(k)), 23);
-    r.block_id = jn.y;
-
-    // Vorsprung der Bank; Übergang zur Nachbarbank an der Fuge.
-    // Entlang der Bank mal scharfe Leiste, mal gerundet und niedrig.
-    let strike = 0.6 * vnoise(p.xz * 0.85 + round(b) * 2.3) + 0.4 * vnoise(p.xz * 3.1 + round(b) * 4.1);
-    let contrast = mix(1.0, 0.30, massive) * mix(0.55, 1.75, smoothstep(0.25, 0.75, strike));
-    let near_up = upper - b < b - lower;
-    let k2 = select(k - 1.0, k + 1.0, near_up);
-    let border = select(lower, upper, near_up);
-    let own = bed_ledge(k, site, contrast, block);
-    let other = bed_ledge(k2, site, contrast, block);
-    let hw = max(mix(0.26, 0.09, smoothstep(0.35, 0.60, strike)), 2.2 * soft / thick);
-    let t = ramp_d(b, border, hw);   // 0 unter der Fuge, 1 darüber
-    let above = select(own, other, near_up);
-    let below = select(other, own, near_up);
-    d += mix(below, above, t.x);
-    g += (above - below) * t.y * b_g;
-    // Fuge: Kehle, stückweise offen, zwischen verwachsenen Lagen keine.
-    let bed_fade = 1.0 - smoothstep(0.08, 0.40, soft / thick);
-    let upper_k = max(k, k2);
-    let sealed = bed_group(upper_k) != upper_k;
-    let gap = smoothstep(0.40, 0.80, vnoise(p.xz * 1.9 + upper_k * 5.7)) * select(1.0, 0.0, sealed);
-    let seam = max(1.0 - abs(b - border) / (hw * 1.3), 0.0);
-    let seam_depth = 0.022 * gap * bed_fade * mix(1.0, 0.5, massive);
-    d -= seam_depth * seam;
-    g += seam_depth * select(0.0, 1.0, seam > 0.0) * sign(b - border) / (hw * 1.3) * b_g;
-
-    // Kluft: Kerbe bis unter die Blockfläche.
-    let joint_gap = smoothstep(0.25, 0.6, vnoise(p.xz * 0.8 + f32(member) * 3.1 + 11.0));
-    let joint_depth = 0.065 * joint_gap * joint_fade * mix(0.8, 1.2, massive);
-    d -= joint_depth * (1.0 - notch.x);
-    let ng = joint_depth * notch.y * jn.zw;
-    g += vec3<f32>(ng.x, 0.0, ng.y);
-
-    // Bruchflächen zweier Größen, die große hochkant (Scherben und Rippen).
-    let e1 = vec3<f32>(1.0, 0.60, 1.0) / FACET_CELL;
-    let s1 = soft / FACET_CELL;
-    let f1 = plates3(p * e1, 17, 0.55, 0.10 + 0.5 * s1);
-    let a1 = 0.20 * (1.0 - smoothstep(0.15, 0.5, s1));
-    d += a1 * f1.v.w;
-    g += a1 * f1.v.xyz * e1;
-    r.facet_id = f1.id;
-    let c2 = FACET_CELL * 0.34;
-    let s2 = soft / c2;
-    let a2 = 0.075 * (1.0 - smoothstep(0.15, 0.5, s2));
-    if (a2 > 0.0) {
-        let e2 = vec3<f32>(1.0, 0.8, 1.0) / c2;
-        let f2 = plates3(p * e2 + 7.3, 31, 0.6, 0.10 + 0.5 * s2);
-        d += a2 * f2.v.w;
-        g += a2 * f2.v.xyz * e2;
-        r.facet_id = mix(f1.id, f2.id, 0.45);
-    }
-
-    r.crack = clamp((1.0 - notch.x) * joint_fade * joint_gap * 0.8 + seam * bed_fade * gap * 0.35 + (1.0 - pn.x) * pillar_fade * 0.6, 0.0, 1.0);
-    // Der Boden bei 0 ist das Höhenfeld.
-    let shifted = d + 0.16;
-    r.d = clamp(shifted, 0.0, ROCK_REACH);
-    r.g = select(g, vec3<f32>(0.0), shifted < 0.0 || shifted > ROCK_REACH);
+    let low = 0.5 - 0.5 * smoothstep(0.0, soft, b - at.x);
+    let high = 0.5 - 0.5 * smoothstep(0.0, soft, at.z - b);
+    let w = vec3<f32>(1.0 - low - high, low, high);
+    var r: Bed;
+    r.id = id.x;
+    r.ledge = dot(w, vec3<f32>(hash11(id.x, 5), hash11(id.y, 5), hash11(id.z, 5))) - 0.5;
+    r.tone = dot(w, vec3<f32>(hash11(id.x, 23), hash11(id.y, 23), hash11(id.z, 23)));
+    r.gap = min(b - at.x, at.z - b);
+    r.seam = select(id.z, id.x, b - at.x < at.z - b);
     return r;
 }
 
-// Feinform unterhalb des Vertexabstands, nach INNEN (0 … ROCK_SHELL): kleine
-// Bruchflächen und Haarrisse. xyz Ableitung, w Tiefe.
-const ROCK_SHELL: f32 = 0.045;
+// Grobform am Punkt p des unverschobenen Geländes. Kleinste auflösbare Länge quer
+// (`soft`) und in der Höhe (`soft_y`): das Relief liegt in der Aufsicht, an einer
+// Wand deckt ein Texel viel Höhe. Was an der Höhe hängt, braucht das eigene Maß,
+// sonst zacken die Bankkanten im Raster.
+fn rock_form(p: vec3<f32>, site: RockSite, soft: f32, soft_y: f32) -> RockForm {
+    var r: RockForm;
+    let massive = smoothstep(-0.2, 0.8, site.province);
 
-// Große Hälfte der Feinform, für den Strahl durch die Schale: nur die Tiefe.
-fn rock_fine_depth(p: vec3<f32>, soft: f32) -> f32 {
-    let s1 = soft / 0.075;
-    let w1 = 1.0 - smoothstep(0.2, 0.6, s1);
-    return clamp(0.018 + w1 * 0.030 * plates3(p * vec3<f32>(1.0, 1.2, 1.0) / 0.075, 53, 0.8, 0.09 + 0.5 * s1).v.w, 0.0, ROCK_SHELL);
+    // Pfeiler: große Klüfte durch die ganze Wand, unruhig im Streichen.
+    let sway = (vec2<f32>(vnoise(p.xz * 0.6 + 3.0), vnoise(p.xz * 0.6 + 17.0)) - 0.5) * 1.3;
+    let pillar_cell = mix(1.5, 2.5, massive);
+    let pj = joints(p.xz + sway, pillar_cell, 7);
+    let pillar_open = resolves(0.55, soft) * smoothstep(0.30, 0.65, vnoise(p.xz * 0.5 + 41.0));
+    let cleft = pillar_open * (1.0 - smoothstep(0.0, 0.16 + 0.8 * soft / pillar_cell, pj.x));
+
+    // Schichtkoordinate, verbogen und je Pfeiler verworfen.
+    let bend = (vnoise(p.xz * 0.9 + p.y * 0.2) - 0.5) * 0.26;
+    let s0 = strata_layer(p.y + bend, site.bed) + (pj.y - 0.5) * 0.22;
+    let sim_hard = strata_hardness(s0, site.province);
+
+    // Bänke, senkrecht über die Abtastweite gemittelt.
+    let sealed = mix(0.52, 0.90, massive);
+    let thick = bed_thickness(s0);
+    let bed_amp = clamp(0.42 * thick, 0.02, 0.13) * mix(1.0, 0.45, massive) * resolves(1.3 * thick, soft_y);
+    let bed = bed_at(bed_coord(s0), p.xz, sealed, max(0.10, 0.8 * soft_y / thick));
+    let id = bed.id;
+    // Fuge: schmale Kehle, nur stückweise offen.
+    let seam_open = smoothstep(0.52, 0.80, vnoise(p.xz * 1.5 + f32(bed.seam) * 5.7)) * resolves(0.075, soft_y);
+    let throat = seam_open * exp(-pow(bed.gap * thick / max(0.022, 0.6 * soft_y), 2.0));
+
+    // Klüfte der Bank, Abstand ∝ Mächtigkeit, von Bank zu Bank versetzt.
+    let block_cell = clamp(2.2 * thick, 0.34, 0.95) * mix(0.8, 1.25, hash11(id, 211));
+    let bj = joints(p.xz + sway * 0.4, block_cell, id);
+    let block_seen = resolves(block_cell * 0.6, soft);
+    let joint_open = smoothstep(0.45, 0.75, vnoise(p.xz * 1.1 + f32(id) * 3.1 + 11.0));
+    let slit = block_seen * joint_open * (1.0 - smoothstep(0.0, 0.10 + soft / block_cell, bj.x));
+
+    // Bruchflächen, hochkant; im massigen Gestein tragen sie die Wand.
+    let soft3 = sqrt(soft * max(soft, 0.55 * soft_y));
+    let e1 = vec3<f32>(1.0, 0.45, 1.0) / 1.15;
+    let f1 = plates3(p * e1 + vec3<f32>(sway.x, 0.0, sway.y) * 0.3, 17, 0.75, 0.05 + 0.5 * soft3 / 1.15);
+    let e2 = vec3<f32>(1.0, 0.55, 1.0) / 0.5;
+    let f2 = plates3(p * e2 + 7.3, 31, 0.8, 0.05 + 0.5 * soft3 / 0.5);
+    let facets = mix(0.70, 1.25, massive);
+
+    var d = 0.085 * sim_hard * mix(1.0, 0.5, massive) + 0.03;
+    d += 0.16 * (pj.y - 0.5) * pillar_open - 0.15 * cleft;
+    d += bed_amp * bed.ledge * 2.0 + 0.35 * bed_amp * (bj.y - 0.5) * block_seen;
+    d -= 0.030 * throat + 0.045 * slit;
+    d += facets * (0.17 * f1.v.w * resolves(1.15, soft3) + 0.10 * f2.v.w * resolves(0.5, soft3));
+
+    // Nur nach außen: das Höhenfeld bleibt der feste Kern. Alles, was gegen `height`
+    // rechnet (Kronenlicht, Horizonte, Pflanzen), hielte einen Punkt darunter
+    // für verdeckt.
+    r.d = clamp(d + 0.16, 0.0, ROCK_REACH);
+    r.hard = sim_hard * 0.5 + 0.5;
+    r.tone = bed.tone;
+    r.facet = clamp(0.5 + 0.55 * (f1.id - 0.5) + 0.6 * (f2.id - 0.5), 0.0, 1.0);
+    r.crack = clamp(0.9 * cleft + 0.7 * throat + 0.7 * slit, 0.0, 1.0);
+    return r;
 }
 
-fn rock_fine(p: vec3<f32>, soft: f32) -> vec4<f32> {
-    var d = 0.018;
-    var g = vec3<f32>(0.0);
-    let c1 = 0.075;
-    let s1 = soft / c1;
-    let w1 = 1.0 - smoothstep(0.2, 0.6, s1);
-    if (w1 > 0.0) {
-        let e = vec3<f32>(1.0, 1.2, 1.0) / c1;
-        let b = plates3(p * e, 53, 0.8, 0.09 + 0.5 * s1);
-        d += w1 * 0.030 * b.v.w;
-        g += w1 * 0.030 * b.v.xyz * e;
+// --- Bruch-Oktaven ----------------------------------------------------------
+// Alles unter einem halben Meter mal hundert rechnet das Bild selbst: das Relief
+// liegt in der Aufsicht und hat an Wänden zu wenig Höhenauflösung dafür.
+const FRACTURE_SIZE: f32 = 0.24;
+const FRACTURE_STEP: f32 = 0.40;
+const FRACTURE_DEPTH: f32 = 0.24;
+
+struct Fracture {
+    slope: vec3<f32>,   // Ableitung des Versatzes im Raum
+    tone: f32,          // Ton der Bruchfläche, Mittel 0
+    edge: f32,          // 0 … 1 an Kanten
+    depth: f32,         // Versatz im Verhältnis zur Tiefe, Mittel 0
+}
+
+// `soft`: Bildpunkt an der Wand. `massive` 0…1: hochkante Platten im massigen
+// Gestein, liegende im geschichteten.
+fn rock_fracture(p: vec3<f32>, soft: f32, massive: f32) -> Fracture {
+    var r = Fracture(vec3<f32>(0.0), 0.0, 0.0, 0.0);
+    var size = FRACTURE_SIZE;
+    var offset = 3.1;
+    var amount = 1.0;
+    for (var k = 0; k < 4; k++) {
+        let w = resolves(size, soft) * amount;
+        if (w < 0.03) {
+            break;
+        }
+        let e = vec3<f32>(1.0, mix(1.35, 0.6, massive), 1.0) / size;
+        let f = plates3(p * e + offset, 53 + 24 * k, 0.8, 0.05 + 0.5 * soft / size);
+        r.slope += w * FRACTURE_DEPTH * size * f.v.xyz * e;
+        r.tone += w * (f.id - 0.5);
+        r.edge = max(r.edge, w * (1.0 - smoothstep(0.0, 0.12, f.edge)));
+        r.depth += w * f.v.w;
+        size *= FRACTURE_STEP;
+        offset += 4.7;
+        amount *= 0.85;
     }
-    let c2 = 0.026;
-    let s2 = soft / c2;
-    let w2 = 1.0 - smoothstep(0.2, 0.6, s2);
-    if (w2 > 0.0) {
-        let b = plates3(p / c2 + 3.1, 77, 0.8, 0.10 + 0.5 * s2);
-        d += w2 * 0.010 * b.v.w;
-        g += w2 * 0.010 * b.v.xyz / c2;
-    }
-    return vec4<f32>(g, clamp(d, 0.0, ROCK_SHELL));
+    return r;
 }
