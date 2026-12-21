@@ -113,7 +113,12 @@ Gruppe 1). Bauplan: `research/design-light.md`.
   Halbschatten wächst mit dem Werferabstand, Kaskaden gibt es nicht. Ein
   (max,+)-Scan je Zeile im Sonnenraum rechnet es exakt.
 - **Farbe der Sonne** ist kein Regler: weißes Licht durch die Luft (`air_haze` =
-  optische Dicke des Dunsts); `frame.sun_color` ist derselbe Wert auf Meereshöhe.
+  optische Dicke des Dunsts); `frame.sun_color` ist derselbe Wert auf Meereshöhe. Die
+  Koeffizienten der Luft sind spektral für sRGB angepasst (`scripts/sky_coefficients.py`):
+  einzelne Wellenlängen machten Horizont und Abendsonne lila.
+- **Verdeckung durch das Gelände** lesen Sonne, Horizonte und Abpraller nur über
+  `fields/light/hull.wgsl` (heute das Höhenfeld; dort kommt die Hüllhöhe des verschobenen
+  Felses hinein).
 - **Wolken** (`common/clouds.wgsl`): Kumuli sind eine einmal gerechnete Kachel als
   Abstandsfeld (`cloud_shape`, 38 km Periode) mit flacher Basis über den Gipfeln; über
   der Insel schrumpfen sie (`cloud_clear`). Hangwolken (`cloud_bank`) entstehen, wo der
@@ -138,8 +143,14 @@ Gruppe 1). Bauplan: `research/design-light.md`.
   `sky_light sky_sh sky_contrast gi_bounce gi_gain gi_glint light_budget`, `air_haze
   air_ap air_shafts air_mist air_mist_lie`, `clouds cloud_*`, `crown_shadow crown_self
   tree_shadow tree_shadow_res`, `exposure exposure_adapt white_balance tonemap
-  agx_contrast agx_hue agx_saturation`. `white_world=0.12` zeigt nur das Licht.
-@@KOSTEN@@
+  agx_contrast agx_toe agx_hue agx_saturation`. `white_world=0.12` zeigt nur das Licht.
+- Kosten (M4 Max, 3456×2104, 2026-12-21, zeitweise **unter Fremdlast** durch andere
+  `rr`; Mittel in ms je Bild für nah / tal / diorama): Baum-Schattenkarte 1,5 / 1,9 / 0,4,
+  Licht-Pass samt Himmel 3,8 / 3,4 / 3,3, Wolken-Marsch 1,9 / 5,1 / 3,2, Schärfen über die
+  Zeit 1,9–2,2, Auflegen 0,3–0,5, Tonemap 0,2–0,4. Das Luft-Volumen läuft neben anderen
+  Pässen und erscheint dort als ≈ 0. Wolken in voller Auflösung kosteten im Marsch 16.
+  Einmal beim Start: Wolkenkachel ≈ 45, Rauschen 4–7. Wandernde Sonne: indirektes Licht
+  7 je Bild mit `light_budget=4` (das Budget ist eine grobe Schätzung) statt 29 am Stück.
 - **Albedo des Abprallers** steht als Schichtmittel in `land_albedo`
   (`fields/light/bounce.wgsl`), gemessen am Material des Geländes; wer dort die Farben
   ändert, zieht sie nach.
@@ -386,7 +397,6 @@ pollster 1.0.3, anyhow 1.0.105. MP4 schreibt ein installiertes ffmpeg. Toolchain
 
 ## Offene Punkte
 
-- Himmel ohne Wolken.
 - Wasser: Altarme fehlen, Bäche zeigen am Bett noch das Raster, der Sehstrahl muss
   fallen (Kamera nie unter der Wasserfläche).
 - Die Fels-Verschiebung (bis 0,42 Welteinheiten) entsteht erst im Vertex-Shader:
