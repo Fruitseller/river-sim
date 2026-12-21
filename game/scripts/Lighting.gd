@@ -22,9 +22,9 @@ const SUN_AZIMUTH_DEG := -50.0
 ## der Totalen (Referenz d). Die Schwäche von 28° in #151, im Gegenlicht
 ## schwarze Flanken, fängt heute das kühlere, offenere Himmelslicht
 ## (AMBIENT_*) ab; die Energie gleicht den flacheren Einfall auf Ebenen aus.
-const SUN_ELEVATION_DEG := 30.0
-const SUN_COLOR := Color(1.0, 0.85, 0.66)
-const SUN_ENERGY := 2.4
+const SUN_ELEVATION_DEG := 26.0
+const SUN_COLOR := Color(1.0, 0.79, 0.56)
+const SUN_ENERGY := 2.7
 
 ## Himmel: Horizontfarbe ist zugleich die Farbe der Luftperspektive, damit die
 ## Ferne ohne Kante in den Himmel übergeht.
@@ -54,7 +54,7 @@ const AMBIENT_COLOR := Color(0.56, 0.57, 0.58)
 const TONEMAP_EXPOSURE := 0.95
 const TONEMAP_AGX_CONTRAST := 1.45
 const ADJUST_CONTRAST := 1.08
-const ADJUST_SATURATION := 1.15
+const ADJUST_SATURATION := 1.06
 
 ## Luftperspektive (exponentieller Nebel mit Himmelsanteil) und Talnebel, der
 ## knapp über dem Meer in Tälern und Becken liegt.
