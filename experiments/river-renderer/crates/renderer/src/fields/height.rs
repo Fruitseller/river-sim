@@ -31,11 +31,13 @@ pub const SWITCHES: &[Switch] = &[
 
 /// Schalter, von denen Höhe, Min/Max und `terrain_maps` zur Laufzeit abhängen;
 /// alle anderen lassen diese Felder unverändert (`height_res` wirkt nur in `new`).
-pub const DEPENDS: &[&str] = &["surface_synth", "surface_talus", "surface_godot"];
+pub const DEPENDS: &[&str] = &["surface_synth", "surface_talus", "surface_godot", "channel_carve"];
 
 pub struct HeightField {
     /// Gruppe 1: `height`, `height_minmax`.
     pub surface: wgpu::BindGroup,
+    /// Gruppe 1 im eigenen Pass: nur die Wasserfelder.
+    channel: wgpu::BindGroup,
     synth: Synth,
     /// Stufe 0 aus: Synthese, Sim-Raster, Sim-Raster + Godots Verfeinerung.
     base: [Option<Dispatch>; 3],
@@ -68,10 +70,16 @@ impl HeightField {
         let rect = world_rect(&init.scene.manifest.world);
         let height = Field::new(texture("height", res, wgpu::TextureFormat::R32Float), rect);
         let minmax = Field::new(texture("height_minmax", res / 2, wgpu::TextureFormat::Rg32Float), rect);
+        let [water, bed, flow] = super::water::bindings(init.fields)?;
         let surface = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("surface"),
             layout: &init.layouts.surface,
-            entries: &[height.entry(0), minmax.entry(1)],
+            entries: &[height.entry(0), minmax.entry(1), water.entry(2), bed.entry(3), flow.entry(4)],
+        });
+        let channel = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("channel"),
+            layout: &init.layouts.channel,
+            entries: &[water.entry(2), bed.entry(3), flow.entry(4)],
         });
 
         let module = init.shaders.module(device, "fields/height.wgsl")?;
@@ -118,7 +126,7 @@ impl HeightField {
         }
         init.fields.register("height", height);
         init.fields.register("height_minmax", minmax);
-        Ok(HeightField { surface, synth, base, steps })
+        Ok(HeightField { surface, channel, synth, base, steps })
     }
 
     pub fn record(&self, encoder: &mut wgpu::CommandEncoder, ctx: &FrameCtx) {
@@ -128,9 +136,12 @@ impl HeightField {
             _ => 1,
         };
         if source == 0 {
-            self.synth.record(&mut ctx.compute(encoder, PASS_SYNTH));
+            let mut pass = ctx.compute(encoder, PASS_SYNTH);
+            pass.set_bind_group(1, &self.channel, &[]);
+            self.synth.record(&mut pass);
         }
         let mut pass = ctx.compute(encoder, PASS);
+        pass.set_bind_group(1, &self.channel, &[]);
         for (pipeline, group, size) in self.base[source].iter().chain(&self.steps) {
             pass.set_pipeline(pipeline);
             pass.set_bind_group(3, group, &[]);

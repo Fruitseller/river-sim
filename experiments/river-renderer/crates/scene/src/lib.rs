@@ -7,6 +7,7 @@
 
 mod error;
 mod manifest;
+pub mod channel;
 pub mod synth;
 
 use std::collections::BTreeMap;

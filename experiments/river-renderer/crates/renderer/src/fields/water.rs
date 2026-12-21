@@ -1,0 +1,75 @@
+//! Wasser- und Gerinnefelder (`scene::channel`, CPU, einmal je Szene), gelesen
+//! über `common/channel.wgsl` (Gruppe 1, Bindungen 2–4):
+//!
+//! | Feld | Format | Kanäle |
+//! | --- | --- | --- |
+//! | `water_level` | Rg32Float, `channel_res`² | R Wasserspiegel W (Welt-Y; ohne Wasser −100, jenseits des Ufers stetig unter das Gelände fallend) · G Untergrenze des Geländes (Welt-Y) |
+//! | `channel` | Rgba16Float, `channel_res`² | R Bett-Solltiefe unter W (negativ = Obergrenze des Geländes über W) · G Abstand zur Uferlinie (Welt, negativ im Wasser, gekappt bei 4) · B Seite −1 Gleithang … +1 Prallhang · A Riffel (0 Kolk … 1) |
+//! | `flow_velocity` | Rgba16Float, halbe Auflösung | RG Oberflächengeschwindigkeit xz (Welt/s) · B Weißwasser 0…1 · A Halbbreite des Gerinnes (Welt) |
+//! | `coast` | Rg32Float, n² | R Abstand zur Küstenlinie (Welt, + im Meer) · G Laufzeit der Wellen zur Küste (s) |
+//!
+//! `flow_velocity` heißt nicht `flow`, weil der Export schon einen Puffer `flow` hat.
+//!
+//! Auflösung: 4096² über 112,6 Einheiten sind 0,0275 je Texel, wie das Feld
+//! `height`, das den Einschnitt trägt; der größte Fluss ist 23 Texel breit, der
+//! schmalste Bach zwei. In `nah` (0,008 je Pixel) liegt ein Texel auf 3,5 px; das
+//! genügt, weil alle Kanäle glatte Funktionen sind und die Uferlinie als
+//! Schnitt interpolierter Flächen entsteht, nicht an Texelkanten.
+
+use anyhow::Context;
+use wgpu::util::DeviceExt;
+
+use super::{Field, FieldStore, world_rect};
+use crate::frame::PassInit;
+use crate::switches::Switch;
+
+pub const SWITCHES: &[Switch] = &[
+    Switch { name: "channel_res", default: 4096.0, doc: "Kantenlänge der Gerinnefelder, wirkt beim Start" },
+    Switch { name: "river_min_q", default: 110.0, doc: "kleinster Bach (Zellen Einzugsgebiet), wirkt beim Start" },
+    Switch { name: "channel_carve", default: 1.0, doc: "Bett und Ufer ins Gelände schneiden" },
+];
+
+/// Rechnet und registriert die Felder; einmal je Szene, `R` rechnet nicht neu.
+pub fn register(init: &PassInit) -> anyhow::Result<()> {
+    if init.fields.get("water_level").is_ok() {
+        return Ok(());
+    }
+    let params = scene::channel::Params {
+        res: (init.switches.get("channel_res").clamp(256.0, 8192.0) as usize).next_power_of_two(),
+        min_discharge: init.switches.get("river_min_q"),
+    };
+    let f = scene::channel::fields(init.scene, &params).context("Gerinnefelder")?;
+    let rect = world_rect(&init.scene.manifest.world);
+    let upload = |name: &str, size: usize, format: wgpu::TextureFormat, bytes: &[u8]| {
+        let texture = init.device.create_texture_with_data(
+            init.queue,
+            &wgpu::TextureDescriptor {
+                label: Some(name),
+                size: wgpu::Extent3d { width: size as u32, height: size as u32, depth_or_array_layers: 1 },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING
+                    | wgpu::TextureUsages::COPY_DST
+                    | wgpu::TextureUsages::COPY_SRC,
+                view_formats: &[],
+                texture_binding_view_dimension: None,
+            },
+            wgpu::util::TextureDataOrder::LayerMajor,
+            bytes,
+        );
+        init.fields.register(name, Field::new(texture, rect));
+    };
+    use wgpu::TextureFormat as F;
+    upload("channel", f.res, F::Rgba16Float, bytemuck::cast_slice(&f.channel));
+    upload("flow_velocity", f.res / 2, F::Rgba16Float, bytemuck::cast_slice(&f.flow));
+    upload("coast", f.coast.n, F::Rg32Float, bytemuck::cast_slice(&f.coast.data));
+    upload("water_level", f.res, F::Rg32Float, bytemuck::cast_slice(&f.level));
+    Ok(())
+}
+
+/// Bindungen 2–4 der Gruppe 1, in dieser Reihenfolge.
+pub fn bindings(fields: &FieldStore) -> anyhow::Result<[Field; 3]> {
+    Ok([fields.get("water_level")?, fields.get("channel")?, fields.get("flow_velocity")?])
+}

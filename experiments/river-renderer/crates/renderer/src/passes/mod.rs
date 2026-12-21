@@ -7,11 +7,10 @@
 
 pub mod accumulate;
 pub mod light;
-pub mod rivers;
-pub mod sea;
 pub mod terrain;
 pub mod tonemap;
 pub mod vegetation;
+pub mod water;
 
 use crate::fields::FieldStage;
 use crate::frame::{FrameCtx, PassInit};
@@ -21,12 +20,11 @@ use crate::switches::Switch;
 pub const SWITCHES: &[&[Switch]] = &[
     // geometry
     terrain::SWITCHES,
-    rivers::SWITCHES,
     vegetation::SWITCHES,
     // light
     light::SWITCHES,
     // forward
-    sea::SWITCHES,
+    water::SWITCHES,
     // post
     tonemap::SWITCHES,
 ];
@@ -35,12 +33,11 @@ pub struct Passes {
     pub fields: FieldStage,
     // geometry
     terrain: terrain::TerrainPass,
-    rivers: rivers::RiversPass,
     pub vegetation: vegetation::VegetationPass,
     // light
     light: light::LightPass,
     // forward
-    sea: sea::SeaPass,
+    water: water::WaterPass,
     // post
     accumulate: accumulate::AccumulatePass,
     tonemap: tonemap::TonemapPass,
@@ -48,6 +45,8 @@ pub struct Passes {
 
 impl Passes {
     pub fn new(init: &PassInit) -> anyhow::Result<Passes> {
+        // Zuerst das Wasser: Bett-Einschnitt, Bewuchs und Licht lesen dessen Felder.
+        crate::fields::water::register(init)?;
         // Vor allen Lesern: trägt `crown` (liest das Licht), `veg_site`, `veg_ground`, `veg_shore` ein.
         let vegetation = vegetation::VegetationPass::new(init)?;
         Ok(Passes {
@@ -55,9 +54,8 @@ impl Passes {
             fields: FieldStage::new(init)?,
             vegetation,
             terrain: terrain::TerrainPass::new(init)?,
-            rivers: rivers::RiversPass::new(init)?,
             light: light::LightPass::new(init)?,
-            sea: sea::SeaPass::new(init)?,
+            water: water::WaterPass::new(init)?,
             accumulate: accumulate::AccumulatePass::new(init)?,
             tonemap: tonemap::TonemapPass::new(init)?,
         })
@@ -76,7 +74,6 @@ impl Passes {
         {
             let mut pass = ctx.geometry(encoder);
             self.terrain.draw(&mut pass, ctx);
-            self.rivers.draw(&mut pass, ctx);
             self.vegetation.draw(&mut pass, ctx);
         }
 
@@ -87,10 +84,11 @@ impl Passes {
         ctx.targets.copy_color(encoder);
         ctx.targets.copy_depth(encoder);
 
-        // forward: EIN Pass, liest die Kopien, schreibt HDR und Tiefe.
+        // forward: liest die Kopien, schreibt HDR und Tiefe. Das Wasser hat einen
+        // eigenen Pass (zweites Ziel mit der Bewegung der Oberfläche); weitere
+        // Forward-Flächen (Gischt) kommen danach in `ctx.forward(encoder)`.
         if !debug {
-            let mut pass = ctx.forward(encoder);
-            self.sea.draw(&mut pass, ctx);
+            self.water.record(encoder, ctx);
         }
 
         // air: Wolken, Nebelfetzen (Einhängepunkt); mischen in HDR, lesen die fertige Tiefe.
