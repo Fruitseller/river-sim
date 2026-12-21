@@ -37,7 +37,7 @@ const vec3 SEA_SHALLOW_TINT = vec3(0.016, 0.120, 0.112);
 const vec3 BED_SAND = vec3(0.52, 0.48, 0.35);
 const vec3 BED_GRASS = vec3(0.050, 0.072, 0.040);
 const vec3 BED_ROCK = vec3(0.20, 0.19, 0.17);
-const vec3 BED_MUD = vec3(0.13, 0.13, 0.10);
+const vec3 BED_MUD = vec3(0.075, 0.085, 0.060);
 const vec3 FOAM_COLOR = vec3(0.92, 0.94, 0.94);
 
 // Debug-Ansicht (RS_COAST_DEBUG): 1 Abstand, 2 Brechen, 3 Schaum, 4 Tiefe.
@@ -126,16 +126,45 @@ vec2 sea_wind_grad(vec2 p, float footprint, float t, out float lost) {
 		float fi = float(i);
 		float ang = (hash21(vec2(fi, 3.7)) - 0.5) * 1.9;
 		vec2 dir = vec2(w.x * cos(ang) - w.y * sin(ang), w.x * sin(ang) + w.y * cos(ang));
-		float k = 6.2831853 / lambda;
+		float lam = lambda * (0.8 + 0.4 * hash21(vec2(fi, 1.3)));
+		float k = 6.2831853 / lam;
 		float steep = 0.06 * (1.0 - 0.04 * fi);
 		float omega = sqrt(9.8 * k) * SEA_WAVE_SPEED;
 		float ph = k * dot(dir, p) - omega * t + hash21(vec2(fi, 9.1)) * 6.2831853;
-		float fade = 1.0 - smoothstep(0.12, 0.3, footprint / lambda);
+		float fade = 1.0 - smoothstep(0.12, 0.3, footprint / lam);
 		g += dir * steep * cos(ph) * fade;
 		lost += 0.5 * steep * steep * (1.0 - fade);
 		lambda *= 0.80;
 	}
-	return g;
+	// Böen: die Windsee ist fleckig, nicht überall gleich rau.
+	float gust = 0.55 + 0.9 * noise2(p * 0.045 + vec2(t * 0.004, 0.0));
+	lost *= gust * gust;
+	return g * gust;
+}
+
+// Schaumkronen auf offener See: je Zelle (0,9 Welteinheiten) höchstens eine,
+// längs des Winds gestreckt, mit eigener Lebenszeit. Unter der Pixelgröße
+// bleibt ihr Flächenanteil (keine Funken, die flimmern).
+float sea_whitecaps(vec2 p, float t, float footprint) {
+	vec2 w = normalize(SEA_WIND);
+	vec2 q = vec2(dot(p, w), dot(p, vec2(-w.y, w.x))) / 0.9;
+	vec2 cell = floor(q);
+	float h = hash21(cell + vec2(41.0, 7.0));
+	if (h < 0.80) {
+		return 0.0;
+	}
+	float life = fract(t * 0.05 + hash21(cell + vec2(3.0, 19.0)));
+	float alive = smoothstep(0.0, 0.08, life) * (1.0 - smoothstep(0.25, 0.6, life));
+	vec2 c = cell + 0.3 + 0.4 * sea_hash22(cell);
+	vec2 r = (q - c) * vec2(0.45, 1.0);            // längs des Winds gestreckt
+	float size = 0.035 + 0.05 * hash21(cell + vec2(11.0, 2.0));
+	// Gauß-Fleck, um die Pixelgröße verbreitert und flächentreu abgeschwächt:
+	// aus der Ferne ein schwacher heller Tupfer statt eines Funkens.
+	float px = footprint / 0.9;
+	float s2 = size * size + px * px;
+	float cap = size * size / s2 * exp(-dot(r, r) / s2 * 1.4);
+	cap = smoothstep(0.25, 0.6, cap) * (size * size / s2) + cap * 0.15;
+	return cap * alive * 0.85;
 }
 
 float sea_fbm(vec2 p) {
@@ -162,9 +191,18 @@ OceanSurface ocean_coast(vec2 p, float h_shelf, float footprint, OceanDerivs od,
 	float depth = max(sea_level - h_shelf, 0.0) * coast_hscale;
 	// Unregelmäßiger Schelf: Rinnen und Untiefen, damit das Flachwasser
 	// nicht als gleich breiter Saum um jede Küste liegt.
+	float deep_ref = water_ocean_depth_span * coast_hscale;
 	float relief = sea_fbm(p * 0.13 + vec2(2.0, 7.0));
-	depth *= mix(1.0, 0.35 + 1.3 * relief, smoothstep(0.1, 1.0, d));
-	depth = max(depth, d * 0.02);
+	depth *= mix(1.0, 0.35 + 1.3 * relief,
+	             smoothstep(0.1, 1.0, d) * (1.0 - smoothstep(0.25, 0.7, depth / deep_ref)));
+	// Die geglättete Schelfhöhe liegt an der Küste selbst noch über dem
+	// Spiegel; ohne Mindestneigung stünde dort ein Band mit Tiefe null, durch
+	// das der Grund ungefiltert als grauer Saum durchscheint.
+	depth = max(depth, d * mix(0.22, 0.45, coast_noise(p * 0.6 + vec2(1.0, 8.0))));
+	// Ab der Tiefe des offenen Meers (außerhalb des Gelände-Quadrats gilt
+	// genau sie) nur noch Wasserkörper: sonst stünde der Rand des Quadrats
+	// als Kante im Meer.
+	float open_sea = smoothstep(0.55, 0.95, depth / deep_ref);
 	// Mittlere Neigung des Schelfs zur Küste: Steilküste oder flacher Strand.
 	float shelf = depth / (d + 0.8);
 	float gentle = 1.0 - smoothstep(0.10, 0.35, shelf);
@@ -222,17 +260,26 @@ OceanSurface ocean_coast(vec2 p, float h_shelf, float footprint, OceanDerivs od,
 	                 * smoothstep(0.0, 0.35, breaking)
 	                 * mix(segments * patches, 1.0, smoothstep(0.3, 0.9, breaking));
 	// Wo der Kamm unter die Pixelgröße fällt: sein Mittelwert statt Flimmern.
-	float crest_mean = breaking * 0.22 * (0.6 + 0.4 * patches);
-	crest_foam = mix(crest_foam, crest_mean, smoothstep(0.2, 0.5, fw_ph));
+	float crest_mean = breaking * 0.10 * (0.6 + 0.4 * patches);
+	crest_foam = mix(crest_foam, crest_mean, smoothstep(0.07, 0.2, fw_ph));
 	// Restschaum über der ganzen Zone und knapp davor, als Geflecht.
-	float residual = lace * 0.30 * (1.0 - smoothstep(0.3 * surf_w, 1.3 * surf_w, d))
+	float residual = mix(lace, 0.2, smoothstep(0.02, 0.06, footprint)) * 0.30 * (1.0 - smoothstep(0.3 * surf_w, 1.3 * surf_w, d))
 	               * smoothstep(0.45, 0.8, noise2(p * 0.9 + vec2(1.3, t * 0.03)));
 	// Spülsaum: mit jedem Kamm aufbrandend, an der Linie selbst geschlossen.
 	float swash = SWASH_WIDTH * (0.45 + 0.9 * coast_surge(p, t))
 	            * mix(0.5, 1.2, gentle) * mix(0.6, 1.0, exposure);
-	float wash = 1.0 - smoothstep(swash - od.fw_d, swash + od.fw_d, d);
+	// Mindestens gut ein Pixel breit: aus der Ferne bleibt die Brandung eine
+	// scharfe helle Linie am Ufer statt eines grauen Mittelwert-Bands.
+	swash = max(swash, 1.3 * od.fw_d);
+	float wash = 1.0 - smoothstep(swash - 0.5 * od.fw_d, swash + 0.5 * od.fw_d, d);
+	// Längs der Küste wechselt die Brandung: offene Strände voll, geschützte
+	// Buchten und Felsküsten nur stellenweise.
+	float shore_var = smoothstep(0.2, 0.75, coast_noise(p * 0.35 + vec2(5.5, 2.2)));
+	float shore_gain = mix(0.25, 1.0, exposure) * mix(0.45, 1.0, max(shore_var, gentle * exposure));
 	wash *= mix(lace * 1.1 + 0.25, 1.0, 1.0 - smoothstep(0.0, swash * 0.6 + od.fw_d, d));
-	float foam = clamp(max(max(crest_foam, residual), wash), 0.0, 1.0);
+	wash *= mix(0.35, 1.0, shore_gain);
+	float foam = clamp(max(max(crest_foam * shore_gain, residual), wash), 0.0, 1.0);
+	foam = max(foam, sea_whitecaps(p, t, footprint) * smoothstep(1.5, 4.0, d));
 	// Kein Schaum, wo die Sedimentfahne das Wasser trübt (Mündung).
 	float plume = inside ? sediment_plume(p) : 0.0;
 	foam *= clamp(1.0 - plume * water_ocean_surf_plume_cut, 0.0, 1.0);
@@ -271,9 +318,9 @@ OceanSurface ocean_coast(vec2 p, float h_shelf, float footprint, OceanDerivs od,
 	bed *= mix(0.72, 1.0, smoothstep(0.0, 0.5, d));
 	float bed_depth = depth * (1.0 - 0.45 * bars);
 	// Lichtweg: hinab und zurück, schräg gesehen länger.
-	float path = (bed_depth + 0.05) * (1.0 + 1.0 / max(ndv, 0.25));
-	vec3 trans = exp(-SEA_EXTINCTION * path);
-	vec3 inscatter = mix(SEA_BODY, SEA_SHALLOW_TINT, exp(-depth * 1.3));
+	float path = (bed_depth + 0.04) * (1.0 + 1.0 / max(ndv, 0.25));
+	vec3 trans = exp(-SEA_EXTINCTION * path) * (1.0 - open_sea);
+	vec3 inscatter = mix(SEA_BODY, SEA_SHALLOW_TINT, exp(-depth * 1.3) * (1.0 - open_sea));
 	vec3 water = bed * trans + inscatter * (1.0 - trans);
 	// Sedimentfahne wie im alten Weg.
 	if (plume > 0.0) {
