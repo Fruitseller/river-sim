@@ -56,7 +56,6 @@ fn save_load_continue_equals_no_break() {
 
 /// Wie oben, aber nach dem Laden kommt zuerst der Pinsel.
 #[test]
-#[ignore = "Altfehler im Sim-Kern, behoben auf t3/fix-underice-after-load; nach dessen Merge un-ignorieren"]
 fn brushing_after_load_equals_brushing_without_load() {
     let mut whole = world();
     whole.step(200.0).unwrap();

@@ -253,9 +253,8 @@ dort kommen Toolchain und Cache-Restore dazu.
 | davon `scene` | 17 s |
 | davon `simbridge/memory` | 14 s |
 
-Kommen die Prüfungen aus `t3/sim-bridge` dazu (`check_thread`, `check_ffi`,
-`check_state`), wächst der Testlauf um gut zwei Minuten (`check_thread` allein lokal
-rund 125 s).
+Die Tabelle ist älter als die Prüfungen `check_thread`, `check_ffi` und `check_state`: Sie
+verlängern den Testlauf um gut zwei Minuten (`check_thread` allein lokal rund 125 s).
 
 ## Cache-Strategie
 
