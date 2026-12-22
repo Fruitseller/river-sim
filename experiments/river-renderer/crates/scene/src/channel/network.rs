@@ -235,16 +235,17 @@ fn split(runs: &mut Vec<Line>, at: usize, i: usize) {
 /// desto weiter.
 fn lead_on(line: &mut Line, ahead: Vec<[f32; 2]>) {
     let turn = line.pts.len().saturating_sub(24);
-    let mut pts = line.pts.split_off(turn);
+    let mut pts = line.pts[turn..].to_vec();
     pts.truncate(pts.len().saturating_sub(6).max(1));
     pts.extend(ahead);
-    let q = vec![*line.q.last().unwrap(); pts.len()];
-    line.q.truncate(turn);
-    if length(&pts) > STEP {
-        let bend = resample(&pts, &q, (0.5 * width_cells(q[0]).powi(2)) as usize + 3);
-        line.pts.extend(bend.pts);
-        line.q.extend(bend.q);
+    // Nichts zu biegen: Ein kurzer Lauf, der gleich mündet, verlöre sonst alle Punkte.
+    if length(&pts) <= STEP {
+        return;
     }
+    let q = vec![*line.q.last().unwrap(); pts.len()];
+    let bend = resample(&pts, &q, (0.5 * width_cells(q[0]).powi(2)) as usize + 3);
+    line.pts.splice(turn.., bend.pts);
+    line.q.splice(turn.., bend.q);
 }
 
 /// Erste Strecke eines Laufs ab Punkt `from`, neben der kein D8-Abfluss mehr liegt und deren Bett zu
@@ -473,6 +474,17 @@ mod tests {
         let (mut input, line) = world(Some(cut));
         input.disturb = input.h.iter().map(|&h| if h < 9.0 { 1.0 } else { 0.0 }).collect();
         (input, line)
+    }
+
+    /// Ein Lauf aus wenigen Punkten, der gleich an seinem Ende mündet, behält sie.
+    #[test]
+    fn a_short_run_that_joins_at_once_keeps_its_points() {
+        for (points, ahead) in [(1, vec![]), (1, vec![[0.0, 0.1]]), (4, vec![]), (40, vec![]), (40, vec![[45.0, 0.0]])]
+        {
+            let mut line = Line { pts: (0..points).map(|k| [k as f32, 0.0]).collect(), q: vec![1.0; points] };
+            lead_on(&mut line, ahead);
+            assert!(!line.pts.is_empty() && line.pts.len() == line.q.len(), "{points} Punkte: {:?}", line.pts);
+        }
     }
 
     /// Wie nah (Zellen) ein Lauf an `p` vorbeikommt.
