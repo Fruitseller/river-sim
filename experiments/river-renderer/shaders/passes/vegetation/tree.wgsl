@@ -57,6 +57,19 @@ fn vs_main(in: VsIn, @builtin(instance_index) index: u32) -> VsOut {
         m = vec3<f32>(m.x * cr.x + m.z * cr.y, m.y, m.z * cr.x - m.x * cr.y);
     }
 
+    // Drei Formen je Art und Alter sähe man als Kopien: jeder zweite Baum ist gespiegelt, die
+    // Krone verschieden breit und tief, der Stamm leicht geneigt. Fest am Ort, nicht an der Nummer: die wechselt mit jedem Setzen.
+    var slant = vec2<f32>(0.0);
+    if ((inst.extra & (PLANT_CLUMP | PLANT_GROUND)) == 0u) {
+        let r = hash4(vec2<i32>(round(inst.pos.xz * 512.0)), 257u);
+        let wide = mix(0.84, 1.16, r.y);
+        let shape = vec2<f32>(wide, (2.0 - wide) * select(-1.0, 1.0, r.x > 0.5));
+        own = vec3<f32>(own.x * shape.x, own.y, own.z * shape.y);
+        anchor = vec3<f32>(anchor.x * shape.x, anchor.y, anchor.z * shape.y);
+        m = normalize(vec3<f32>(m.x / shape.x, m.y, m.z / shape.y));
+        slant = (r.zw - 0.5) * 0.16;
+    }
+
     // Element: unter dem Laub-Anteil f volle Größe (Fläche ausgeglichen), darüber 0,
     // dazwischen stetig; beim Stufenwechsel zusätzlich nach Gewicht.
     var s = sqrt(weight);
@@ -73,6 +86,7 @@ fn vs_main(in: VsIn, @builtin(instance_index) index: u32) -> VsOut {
 
     let cs = unpack2x16snorm(inst.rot) * 2.0;
     var offset = vec3<f32>(local.x * cs.x + local.z * cs.y, local.y, local.z * cs.x - local.x * cs.y);
+    offset += vec3<f32>(slant.x, 0.0, slant.y) * local.y;
     if ((inst.extra & (PLANT_CLUMP | PLANT_GROUND)) != 0u) {
         // Breite Körper folgen dem Hang.
         offset.y += dot(unpack_lean(inst.extra), offset.xz);
