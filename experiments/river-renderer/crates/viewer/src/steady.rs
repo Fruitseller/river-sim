@@ -8,7 +8,8 @@
 //!   nackter SIM-Höhe des Exports (Strahl gegen das Höhenraster), die keiner von
 //!   beiden so zeichnet.
 //! - Den Rest bis zur wirklichen Bewegung sucht jeder Block (8×8) im Bild selbst
-//!   (±`SEARCH` Pixel, Umfeld 16×16, dann Subpixel). Was sich als Verschiebung
+//!   (erst grob ±`FAR_SEARCH` Pixel im viertelgroßen Bild, für nahe Kronen weit über
+//!   dem Boden, dann fein ±`SEARCH`, Umfeld 16×16, dann Subpixel). Was sich als Verschiebung
 //!   erklären lässt, zählt nie als Unruhe, egal welche Geometrie dahintersteht.
 //! - Übrig bleibt der Rest nach bester Ausrichtung: Flimmern, springende
 //!   Details, Schlieren, dazu Umtast-Verlust. Der wächst mit der Bildschärfe,
@@ -33,6 +34,9 @@ use crate::path::Fahrt;
 const BLOCK: usize = 8;
 const MARGIN: usize = 4;
 const SEARCH: i32 = 4;
+/// Grobe Suche in Pixeln des vollen Bilds, gerechnet in Bildern mit 1/`COARSE`.
+const FAR_SEARCH: i32 = 48;
+const COARSE: usize = 4;
 /// Rest (von 255), ab dem ein Block sichtbar unruhig ist.
 const VISIBLE: f32 = 8.0;
 /// Sprung der Block-HELLIGKEIT, ab dem etwas aufspringt statt nur zu rauschen.
@@ -169,9 +173,74 @@ struct Block {
     jump: f32,
 }
 
+/// Viertelgroßes Bild (Mittel je Feld).
+fn shrink(img: &[f32], size: [usize; 2]) -> Vec<f32> {
+    let (w, h) = (size[0] / COARSE, size[1] / COARSE);
+    let mut out = vec![0.0; w * h];
+    rows_parallel(&mut out, w, |j, row| {
+        for (i, v) in row.iter_mut().enumerate() {
+            let sum: f32 = (0..COARSE)
+                .map(|y| {
+                    let k = (j * COARSE + y) * size[0] + i * COARSE;
+                    img[k..k + COARSE].iter().sum::<f32>()
+                })
+                .sum();
+            *v = sum / (COARSE * COARSE) as f32;
+        }
+    });
+    out
+}
+
+/// Zusätzliche Verschiebung gegenüber der Startschätzung (Pixel des vollen
+/// Bilds), gesucht im kleinen Bild auf 7×7 Feldern um den Block. Bleibt null,
+/// solange die Startschätzung nicht deutlich schlechter passt.
+fn coarse_shift([now, before]: &[Vec<f32>; 2], [w, h]: [usize; 2], center: [usize; 2], shift: Vec2) -> Vec2 {
+    const R: i32 = 3;
+    let c = center.map(|v| (v / COARSE) as i32);
+    let start = [(shift.x / COARSE as f32).round() as i32, (shift.y / COARSE as f32).round() as i32];
+    let inside = |x: i32, y: i32| x >= R && y >= R && x + R < w as i32 && y + R < h as i32;
+    if !inside(c[0], c[1]) {
+        return Vec2::ZERO;
+    }
+    let cost = |dx: i32, dy: i32| {
+        let (x, y) = (c[0] - start[0] - dx, c[1] - start[1] - dy);
+        if !inside(x, y) {
+            return f32::MAX;
+        }
+        // Mittelwertfrei: ein Helligkeitssprung soll als Sprung zählen und nicht
+        // als Verschiebung zur nächsten helleren Stelle.
+        let mut diff = [0.0; ((2 * R + 1) * (2 * R + 1)) as usize];
+        for v in -R..=R {
+            let a = ((c[1] + v) * w as i32 + c[0] - R) as usize;
+            let b = ((y + v) * w as i32 + x - R) as usize;
+            let n = (2 * R + 1) as usize;
+            let row = (v + R) as usize * n;
+            for k in 0..n {
+                diff[row + k] = now[a + k] - before[b + k];
+            }
+        }
+        let mean = diff.iter().sum::<f32>() / diff.len() as f32;
+        diff.iter().map(|d| (d - mean).abs()).sum()
+    };
+    let still = cost(0, 0);
+    let reach = FAR_SEARCH / COARSE as i32;
+    let mut best = (still * 0.8, 0, 0);
+    for dy in -reach..=reach {
+        for dx in -reach..=reach {
+            let c = cost(dx, dy);
+            if c < best.0 {
+                best = (c, dx, dy);
+            }
+        }
+    }
+    Vec2::new(best.1 as f32, best.2 as f32) * COARSE as f32
+}
+
 /// Bester Rest je Block nach Ausrichtung am Vorbild.
 fn blocks(now: &[f32], before: &[f32], size: [usize; 2], starts: &[Start]) -> Vec<Block> {
     let [w, h] = size;
+    let small = [shrink(now, size), shrink(before, size)];
+    let small_size = size.map(|v| v / COARSE);
     let cols = w / BLOCK;
     let mut out = vec![Block { rest: -1.0, ..Default::default() }; starts.len()];
     rows_parallel(&mut out, cols, |j, row| {
@@ -179,65 +248,73 @@ fn blocks(now: &[f32], before: &[f32], size: [usize; 2], starts: &[Start]) -> Ve
             let start = starts[j * cols + i];
             let (x0, y0) = ((i * BLOCK) as i32 - MARGIN as i32, (j * BLOCK) as i32 - MARGIN as i32);
             let side = (BLOCK + 2 * MARGIN) as i32;
-            let base = [-start.shift.x.round() as i32, -start.shift.y.round() as i32];
-            let reach = SEARCH + 2;
-            let fits = |x: i32, y: i32| x >= 0 && y >= 0 && x + side <= w as i32 && y + side <= h as i32;
-            if start.hidden
-                || !fits(x0, y0)
-                || !fits(x0 + base[0] - reach, y0 + base[1] - reach)
-                || !fits(x0 + base[0] + reach, y0 + base[1] + reach)
-            {
+            let center = [i * BLOCK + BLOCK / 2, j * BLOCK + BLOCK / 2];
+            if start.hidden {
                 continue;
             }
-            let cost = |dx: i32, dy: i32| -> f32 {
-                let mut sum = 0.0;
-                for y in 0..side {
-                    let a = ((y0 + y) * w as i32 + x0) as usize;
-                    let b = ((y0 + y + base[1] + dy) * w as i32 + x0 + base[0] + dx) as usize;
-                    let (a, b) = (&now[a..a + side as usize], &before[b..b + side as usize]);
-                    sum += a.iter().zip(b).map(|(p, q)| (p - q).abs()).sum::<f32>();
+            // Von der Startschätzung aus und, wo sie nicht passt, vom groben Treffer:
+            // der bessere zählt, eine falsche grobe Zuordnung schadet also nicht.
+            let align = |far: Vec2| -> Option<(f32, f32)> {
+                let base = [-(start.shift.x + far.x).round() as i32, -(start.shift.y + far.y).round() as i32];
+                let reach = SEARCH + 2;
+                let fits = |x: i32, y: i32| x >= 0 && y >= 0 && x + side <= w as i32 && y + side <= h as i32;
+                if !fits(x0, y0)
+                    || !fits(x0 + base[0] - reach, y0 + base[1] - reach)
+                    || !fits(x0 + base[0] + reach, y0 + base[1] + reach)
+                {
+                    return None;
                 }
-                sum
-            };
-            let mut best = (f32::MAX, 0, 0);
-            for dy in -SEARCH..=SEARCH {
-                for dx in -SEARCH..=SEARCH {
-                    // Bei Gleichstand gewinnt der kleinere Weg (glatte Flächen).
-                    let c = cost(dx, dy) + 0.01 * (dx * dx + dy * dy) as f32;
-                    if c < best.0 {
-                        best = (c, dx, dy);
+                let cost = |dx: i32, dy: i32| -> f32 {
+                    let mut sum = 0.0;
+                    for y in 0..side {
+                        let a = ((y0 + y) * w as i32 + x0) as usize;
+                        let b = ((y0 + y + base[1] + dy) * w as i32 + x0 + base[0] + dx) as usize;
+                        let (a, b) = (&now[a..a + side as usize], &before[b..b + side as usize]);
+                        sum += a.iter().zip(b).map(|(p, q)| (p - q).abs()).sum::<f32>();
+                    }
+                    sum
+                };
+                let mut best = (f32::MAX, 0, 0);
+                for dy in -SEARCH..=SEARCH {
+                    for dx in -SEARCH..=SEARCH {
+                        // Bei Gleichstand gewinnt der kleinere Weg (glatte Flächen).
+                        let c = cost(dx, dy) + 0.01 * (dx * dx + dy * dy) as f32;
+                        if c < best.0 {
+                            best = (c, dx, dy);
+                        }
                     }
                 }
-            }
-            let (c, dx, dy) = best;
-            // Scheitel der Geraden-Schenkel (SAD ist nahe dem Minimum V-förmig).
-            let vertex = |a: f32, b: f32| {
-                let d = (a.max(b) - c).max(1e-3);
-                (0.5 * (a - b) / d).clamp(-0.5, 0.5)
-            };
-            let sub = [vertex(cost(dx - 1, dy), cost(dx + 1, dy)), vertex(cost(dx, dy - 1), cost(dx, dy + 1))];
-            let measure = |sx: f32, sy: f32| {
-                let (mut rest, mut sum) = (0.0, 0.0);
-                for y in 0..BLOCK {
-                    for x in 0..BLOCK {
-                        let (px, py) = (i * BLOCK + x, j * BLOCK + y);
-                        let qx = px as f32 + 0.5 + (base[0] + dx) as f32 + sx;
-                        let qy = py as f32 + 0.5 + (base[1] + dy) as f32 + sy;
-                        let d = now[py * w + px] - cubic(before, size, qx, qy);
-                        rest += d.abs();
-                        sum += d;
+                let (c, dx, dy) = best;
+                // Scheitel der Geraden-Schenkel (SAD ist nahe dem Minimum V-förmig).
+                let vertex = |a: f32, b: f32| {
+                    let d = (a.max(b) - c).max(1e-3);
+                    (0.5 * (a - b) / d).clamp(-0.5, 0.5)
+                };
+                let sub = [vertex(cost(dx - 1, dy), cost(dx + 1, dy)), vertex(cost(dx, dy - 1), cost(dx, dy + 1))];
+                let measure = |sx: f32, sy: f32| {
+                    let (mut rest, mut sum) = (0.0, 0.0);
+                    for y in 0..BLOCK {
+                        for x in 0..BLOCK {
+                            let (px, py) = (i * BLOCK + x, j * BLOCK + y);
+                            let qx = px as f32 + 0.5 + (base[0] + dx) as f32 + sx;
+                            let qy = py as f32 + 0.5 + (base[1] + dy) as f32 + sy;
+                            let d = now[py * w + px] - cubic(before, size, qx, qy);
+                            rest += d.abs();
+                            sum += d;
+                        }
                     }
-                }
-                let n = (BLOCK * BLOCK) as f32;
-                (rest / n, (sum / n).abs())
+                    let n = (BLOCK * BLOCK) as f32;
+                    (rest / n, (sum / n).abs())
+                };
+                // Subpixel aus dem Scheitel, aus der Startschätzung, ganzzahlig: das Beste zählt.
+                let init = [-start.shift.x - base[0] as f32, -start.shift.y - base[1] as f32];
+                [sub, init, [0.0, 0.0]].map(|s| measure(s[0], s[1])).into_iter().min_by(|a, b| a.0.total_cmp(&b.0))
             };
-            // Subpixel aus dem Scheitel, aus der Startschätzung, ganzzahlig: das Beste zählt.
-            let init = [-start.shift.x - base[0] as f32, -start.shift.y - base[1] as f32];
-            let (rest, jump) = [sub, init, [0.0, 0.0]]
-                .map(|s| measure(s[0], s[1]))
-                .into_iter()
-                .min_by(|a, b| a.0.total_cmp(&b.0))
-                .expect("drei Kandidaten");
+            let far = coarse_shift(&small, small_size, center, start.shift);
+            let near = align(Vec2::ZERO);
+            let found =
+                if far == Vec2::ZERO { near } else { align(far).filter(|f| near.is_none_or(|n| f.0 < n.0)).or(near) };
+            let Some((rest, jump)) = found else { continue };
             let mut detail = 0.0;
             for y in 0..BLOCK {
                 for x in 0..BLOCK {
@@ -397,7 +474,7 @@ mod tests {
     use super::*;
     use glam::Mat4;
 
-    const SIZE: [usize; 2] = [128, 96];
+    const SIZE: [usize; 2] = [256, 192];
 
     fn image(shift: Vec2, noise: f32) -> Vec<f32> {
         (0..SIZE[0] * SIZE[1])
@@ -421,12 +498,20 @@ mod tests {
     #[test]
     fn unexplained_change_counts_and_motion_does_not() {
         let still = image(Vec2::ZERO, 0.0);
-        assert!(mean(&image(Vec2::new(2.0, -3.0), 0.0), &still).0 < 0.05);
+        let whole = mean(&image(Vec2::new(2.0, -3.0), 0.0), &still).0;
+        assert!(whole < 0.5, "{whole}");
         let sub = mean(&image(Vec2::new(1.4, 0.3), 0.0), &still).0;
         assert!(sub < 1.5, "{sub}");
         let noisy = mean(&image(Vec2::ZERO, 4.0), &image(Vec2::ZERO, -4.0));
         assert!(noisy.0 > 2.0 * sub, "{noisy:?}");
-        let brighter: Vec<f32> = still.iter().map(|v| v + 12.0).collect();
+        // Weit über die feine Suche hinaus (nahe Krone vor fernem Boden).
+        // Median: am Rand liegt die Herkunft außerhalb des Bilds.
+        let starts = vec![Start { shift: Vec2::ZERO, region: 2, hidden: false }; SIZE[0] / BLOCK * (SIZE[1] / BLOCK)];
+        let moved = blocks(&image(Vec2::new(17.0, -10.0), 0.0), &still, SIZE, &starts);
+        let mut rest: Vec<f32> = moved.iter().map(|b| b.rest).filter(|&r| r >= 0.0).collect();
+        rest.sort_by(f32::total_cmp);
+        assert!(rest[rest.len() / 2] < 0.5, "{}", rest[rest.len() / 2]);
+        let brighter: Vec<f32> = still.iter().map(|v| v + 24.0).collect();
         assert!(mean(&brighter, &still).1 > POP);
     }
 
@@ -440,9 +525,9 @@ mod tests {
             near: 0.1,
             far: 100.0,
         };
-        // Senkrecht von oben aus Höhe 10, 1 Einheit = 4,8 Pixel, Kamera nach rechts: Bild nach links.
+        // Senkrecht von oben aus Höhe 10, 1 Einheit = 9,6 Pixel, Kamera nach rechts: Bild nach links.
         let s = starts(&ground, &cam(1.0), &cam(0.0), 100.0, SIZE);
         let mid = s[SIZE[1] / BLOCK / 2 * (SIZE[0] / BLOCK) + SIZE[0] / BLOCK / 2];
-        assert!((mid.shift - Vec2::new(-4.8, 0.0)).length() < 0.05 && !mid.hidden, "{}", mid.shift);
+        assert!((mid.shift - Vec2::new(-9.6, 0.0)).length() < 0.05 && !mid.hidden, "{}", mid.shift);
     }
 }

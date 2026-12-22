@@ -74,8 +74,12 @@ fn cs_main(@builtin(global_invocation_id) id: vec3<u32>) {
         let known = clip.w > 0.0 && all(uv > vec2<f32>(0.0)) && all(uv < vec2<f32>(1.0)) && before > 0.0
             && abs(before - dist) < 0.1 * dist + 0.5;
         if (known) {
-            let old = clamp(textureSampleLevel(history, samp_linear, uv, 0.0), min(lo, color), max(hi, color));
-            color = mix(old, color, select(0.1, 0.6, marched));
+            let raw = textureSampleLevel(history, samp_linear, uv, 0.0);
+            let old = clamp(raw, min(lo, color), max(hi, color));
+            // Passt das Vorbild nicht (schnelle Fahrt nah an der Wolke), zählt überall
+            // das neue Bild: verschiedene Anteile zeigten sonst das Marschraster.
+            let miss = smoothstep(0.02, 0.15, abs(raw.a - old.a));
+            color = mix(old, color, mix(select(0.1, 0.6, marched), 1.0, miss));
         }
     }
     textureStore(color_out, pix, color);

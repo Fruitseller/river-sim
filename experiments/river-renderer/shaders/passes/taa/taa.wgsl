@@ -166,19 +166,36 @@ fn cs_main(@builtin(global_invocation_id) id: vec3<u32>) {
     let world = world_from_depth(pixel_uv(near_pix), max(near_depth, 1e-7));
     let moving = visible_motion(near_pix, textureLoad(opaque_depth, near_pix, 0), textureLoad(water_surface, near_pix, 0));
     let motion = moving.motion;
+    if (trust < 1.0) {
+        // Durchscheinende Luft vor dem Grund (nur Wolken senken HDR.a): zieht sie in
+        // der Kamerafahrt anders als er, passt kein Verlauf zu beiden. Ihr Weg ist
+        // unbekannt, auf halber Strecke geschätzt.
+        let eye = frame.camera_pos.xyz;
+        let air = mix(eye, world, 0.5);
+        let slip = length((motion_between(air, air) - motion_between(world, world)) * frame.viewport.xy);
+        trust *= 1.0 - min(16.0 * (1.0 - trust), 1.0) * smoothstep(0.5, 2.0, slip);
+    }
     trust *= 1.0 - moving.reactive;
     let prev_uv = uv - motion;
     let inside = all(prev_uv > vec2<f32>(0.0)) && all(prev_uv < vec2<f32>(1.0));
-    let past = look_back(world, prev_uv, motion);
+    // Eine Wolke hat keine Tiefe im Puffer: gegen die des Grunds geprüft, flöge ihr
+    // Verlauf bei jeder Kamerafahrt weg, und ihr Rand zeigte das halbe Raster.
+    var past = Past(false, 0.0);
+    if (moving.solid) {
+        past = look_back(world, prev_uv, motion);
+    }
     if (frame.jitter.w == 0.0 || !inside || past.hidden) {
         textureStore(resolved, id.xy, vec4<f32>(unsquash(max(from_ycocg(fallback), vec3<f32>(0.0))), max(fresh, 0.25)));
         return;
     }
 
+    // Wo am alten Ort fremde Flächen lagen (nahes Laub mit viel Parallaxe),
+    // zählt der Verlauf so wenig wie bei reaktiven Pixeln.
+    trust *= 1.0 - min(DOUBT * past.doubt, 1.0);
     let old = history_at(prev_uv);
     var h = to_ycocg(squash(old.rgb));
     if (sw(SW_TAA_CLIP) > 0.0) {
-        let extent = sigma * mix(CLIP_TIGHT, CLIP_LOOSE, trust * (1.0 - min(DOUBT * past.doubt, 1.0))) * sw(SW_TAA_CLIP) + 1e-4;
+        let extent = sigma * mix(CLIP_TIGHT, CLIP_LOOSE, trust) * sw(SW_TAA_CLIP) + 1e-4;
         let off = h - mean;
         let over = abs(off) / extent;
         h = mean + off / max(max(over.x, max(over.y, over.z)), 1.0);
