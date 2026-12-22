@@ -31,10 +31,11 @@ const GROUND_LOOSE: u32 = 8u;   // Schutt, Kies, Sand
 
 struct VsOut {
     @builtin(position) pos: vec4<f32>,
-    @location(0) world: vec3<f32>,
+    @location(0) world: vec3<f32>,  // ohne `lift`: Ort der Muster, wie sie gebacken sind
     @location(1) xz: vec2<f32>,     // unverschobener Ort: Koordinate des Reliefs
     @location(2) @interpolate(flat) leaf: u32,
-    @location(3) lift: vec4<f32>,   // `lift_at`: `world` ist ohne V, gezeichnet wird mit
+    @location(3) lift: vec3<f32>,   // so viel höher gezeichnet, und Gefälle dieses Zuschlags
+    @location(4) prev: vec3<f32>,   // Ort im vorigen Bild
 }
 
 // Winkel eines Pixels: Pixelgröße in Welt = Abstand · Winkel.
@@ -45,7 +46,14 @@ fn pixel_angle() -> f32 {
 struct TerrainPoint {
     world: vec3<f32>,
     xz: vec2<f32>,
-    lift: vec4<f32>,
+    lift: vec3<f32>,
+    prev: vec3<f32>,
+}
+
+// Übergang aus dem abgelösten Stand: Form, Normale, Verdeckung und Material laufen
+// gemeinsam herüber. x = 0 zeigt genau, was der alte Renderer zeigte.
+fn settling() -> bool {
+    return frame.settle.y < 1.0;
 }
 
 // Fläche an einem Gitterpunkt (LOD-Einheiten). Hängt nur am Ort, nicht am Blatt:
@@ -55,8 +63,19 @@ fn terrain_point(q: vec2<f32>) -> TerrainPoint {
     let h0 = surface_height_lod(xz, 2.0);
     let dist = distance(frame.camera_pos.xyz, vec3<f32>(xz.x, h0, xz.y));
     let spacing = dist * pixel_angle() * sw(SW_TERRAIN_PX) * 0.7;
-    let d = relief_read(world_disp, clip_disp, xz, relief_coord(xz, 0.7 * spacing)).xyz;
-    return TerrainPoint(vec3<f32>(xz.x, surface_height_lod(xz, surface_level(spacing) - 0.5), xz.y) + d, xz, lift_at(xz));
+    let lod = surface_level(spacing) - 0.5;
+    let v = lift_sim(xz);
+    let now = vec3<f32>(xz.x, surface_height_lod(xz, lod), xz.y)
+        + relief_read(world_disp, clip_disp, xz, relief_coord(xz, 0.7 * spacing, false)).xyz;
+    if (!settling()) {
+        return TerrainPoint(now, xz, v.xzw, now + vec3<f32>(0.0, v.y, 0.0));
+    }
+    let old = vec3<f32>(xz.x, textureSampleLevel(old_height, samp_linear, sim_uv(xz), lod).r, xz.y)
+        + relief_read(old_world_disp, old_clip_disp, xz, relief_coord(xz, 0.7 * spacing, true)).xyz;
+    let up = textureSampleLevel(old_step, samp_linear, sim_uv(xz), 0.0).xyz;
+    let left = 1.0 - frame.settle.xy;
+    return TerrainPoint(mix(now, old, left.x), xz, v.xzw + left.x * up,
+        mix(now, old, left.y) + vec3<f32>(0.0, v.y + left.y * up.x, 0.0));
 }
 
 // `morph`: x Fortschritt, y Schenkel der Elter-Nachbarn (lod.rs `Leaf::morph`).
@@ -74,12 +93,14 @@ fn vs_main(@location(0) ab: vec2<f32>, @location(1) v0: vec2<f32>, @location(2) 
         p.world = mix(0.5 * (a.world + b.world), p.world, morph.x);
         p.xz = mix(0.5 * (a.xz + b.xz), p.xz, morph.x);
         p.lift = mix(0.5 * (a.lift + b.lift), p.lift, morph.x);
+        p.prev = mix(0.5 * (a.prev + b.prev), p.prev, morph.x);
     }
     var o: VsOut;
     o.world = p.world;
     o.xz = p.xz;
     o.leaf = leaf;
     o.lift = p.lift;
+    o.prev = p.prev;
     o.pos = frame.view_proj * vec4<f32>(o.world + vec3<f32>(0.0, o.lift.x, 0.0), 1.0);
     return o;
 }
@@ -137,7 +158,7 @@ fn fs_main(in: VsOut) -> GBufferOut {
     // Schärfer, wie das TAAU auflöst (`lod_bias`).
     let sharper = exp2(lod_bias());
     let foot = max(sqrt(abs(ax.x * ay.y - ax.y * ay.x)), major / 3.0) * sharper;
-    var c = relief_coord(in.xz, 0.9 * foot);
+    var c = relief_coord(in.xz, 0.9 * foot, false);
     let px = distance(frame.camera_pos.xyz, in.world) * pixel_angle() * sharper;
     // Das Relief liegt in der Aufsicht: an einer Wand deckt ein Texel `stretch`-mal so
     // viel Höhe wie Breite, sein feines Muster stünde als senkrechte Schliere. Dort
@@ -148,12 +169,19 @@ fn fs_main(in: VsOut) -> GBufferOut {
     if (sw_on(SW_SURFACE_SPACE)) {
         stretch = clamp(length(cross(dx, dy)) / max(abs(ax.x * ay.y - ax.y * ay.x), 1e-12), 1.0, 16.0);
         lost = smoothstep(1.4, 3.5, relief_texel(c) * stretch / px);
-        c = relief_coord(in.xz, relief_texel(c) * mix(1.0, clamp(0.4 * stretch, 1.0, 4.0), lost));
+        c = relief_coord(in.xz, relief_texel(c) * mix(1.0, clamp(0.4 * stretch, 1.0, 4.0), lost), false);
     }
 
-    let light = relief_read(world_light, clip_light, in.xz, c);
-    let alb = relief_read(world_albedo, clip_albedo, in.xz, c);
-    let w = relief_read(world_weights, clip_weights, in.xz, c);
+    var light = relief_read(world_light, clip_light, in.xz, c);
+    var alb = relief_read(world_albedo, clip_albedo, in.xz, c);
+    var w = relief_read(world_weights, clip_weights, in.xz, c);
+    let left = 1.0 - frame.settle.x;
+    if (left > 0.0) {
+        let at = relief_coord(in.xz, relief_texel(c), true);
+        light = mix(light, relief_read(old_world_light, old_clip_light, in.xz, at), left);
+        alb = mix(alb, relief_read(old_world_albedo, old_clip_albedo, in.xz, at), left);
+        w = mix(w, relief_read(old_world_weights, old_clip_weights, in.xz, at), left);
+    }
     var n = normalize(light.xyz);
     var albedo = alb.rgb * alb.rgb;
     var sky = light.w;
@@ -162,7 +190,11 @@ fn fs_main(in: VsOut) -> GBufferOut {
     // Fels: Bruch und Scan-Struktur je Bildpunkt im Raum, an Wänden unverzerrt.
     if (w.r > 0.05 && sw_on(SW_SURFACE_DETAIL)) {
         let uv = sim_uv(in.xz);
-        let site = RockSite(textureSampleLevel(f_bed, samp_linear, uv, 0.0).r, textureSampleLevel(f_province, samp_linear, uv, 0.0).r);
+        var site = RockSite(textureSampleLevel(f_bed, samp_linear, uv, 0.0).r, textureSampleLevel(f_province, samp_linear, uv, 0.0).r);
+        if (left > 0.0) {
+            site.bed = mix(site.bed, textureSampleLevel(old_bed, samp_linear, uv, 0.0).r, left);
+            site.province = mix(site.province, textureSampleLevel(old_province, samp_linear, uv, 0.0).r, left);
+        }
         let massive = smoothstep(-0.2, 0.8, site.province);
         // Bänke, soweit das Relief sie in der Höhe nicht auflöst: Neigung aus der
         // Differenz über einen Bildpunkt, nur an Wänden (auf Absätzen gibt es keine).
@@ -191,7 +223,10 @@ fn fs_main(in: VsOut) -> GBufferOut {
             // sie unter sich wirft. Er wandert mit der Sonne.
             let ledge = ledge_at(at, in.world.xz);
             // In der Rinne ist die Bank durchbrochen, Kante und Schatten enden an der Kerbe.
-            let cut = gully_cut(textureSampleLevel(f_maps, samp_linear, uv, 0.0));
+            var cut = gully_cut(textureSampleLevel(f_maps, samp_linear, uv, 0.0));
+            if (left > 0.0) {
+                cut = mix(cut, gully_cut(textureSampleLevel(old_maps, samp_linear, uv, 0.0)), left);
+            }
             let rest = w.r * wall * ledge.live * (1.0 - smoothstep(0.10, 0.50, cut))
                 * (1.0 - 0.8 * resolves(0.30, 3.0 * relief_texel(c) * steep));
             if (rest > 0.02) {
@@ -269,11 +304,11 @@ fn fs_main(in: VsOut) -> GBufferOut {
     }
 
     // V erst hier: Relief, Schichten und Scans kennen nur den gebackenen Stand.
-    if (frame.sun_dir.w > 0.0) {
-        n = lift_normal(n, in.lift.zw);
+    if (frame.sun_dir.w > 0.0 || left > 0.0) {
+        n = lift_normal(n, in.lift.yz);
     }
     var s = geo_surface(in.world + vec3<f32>(0.0, in.lift.x, 0.0), n, albedo, rough, select(CLASS_TERRAIN, CLASS_ROCK, w.r > 0.5));
-    s.world_prev = in.world + vec3<f32>(0.0, in.lift.y, 0.0);
+    s.world_prev = in.prev;
     s.flags = select(0u, GROUND_WET, w.b > 0.8) | select(0u, GROUND_LOOSE, w.g > 0.5)
         | select(0u, GROUND_SNOW, snow) | select(0u, GROUND_GUST, gusty);
     if (sw_on(SW_SURFACE_SHADE)) {

@@ -93,6 +93,11 @@ impl FieldStage {
         &self.height.surface
     }
 
+    /// Woraus das Gelände gezeichnet wird, für den nächsten Stand.
+    pub fn drawn(&self) -> relief::Drawn {
+        self.relief.drawn(&self.height.height)
+    }
+
     pub fn relief(&self) -> &relief::Relief {
         &self.relief
     }

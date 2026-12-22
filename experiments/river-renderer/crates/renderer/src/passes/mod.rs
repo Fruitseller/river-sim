@@ -109,7 +109,7 @@ impl Passes {
         let fields = FieldStage::new(init, ground)?;
         lap("Licht");
         let mut passes = Passes {
-            terrain: terrain::TerrainPass::new(init, fields.relief())?,
+            terrain: terrain::TerrainPass::new(init, fields.relief(), &fields.drawn())?,
             boulders: boulders::BoulderPass::new(init, fields.relief())?,
             fields,
             vegetation,
@@ -152,6 +152,12 @@ impl Passes {
     /// Kann der Stand mit der Form seines Vorgängers beginnen?
     pub fn can_glide(&self) -> bool {
         self.rest.ready()
+    }
+
+    /// Der nächste Stand löst `old` ab, s. `Renderer::continue_from`. `step`: Bezugshöhe des
+    /// eigenen minus die des alten Stands (Sim-Raster, Welt-Y).
+    pub fn continue_from(&mut self, old: &Passes, step: &[f32]) {
+        self.terrain.glide_from(self.fields.relief(), &self.fields.drawn(), &old.fields.drawn(), step);
     }
 
     /// Neue Auflösung: nur Module mit eigenen bildgroßen Texturen legen diese

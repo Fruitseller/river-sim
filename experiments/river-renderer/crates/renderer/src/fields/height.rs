@@ -40,6 +40,7 @@ pub const DEPENDS: &[&str] =
 pub struct HeightField {
     /// Gruppe 1: `height`, `height_minmax`, Wasser-, Aue- und Windfelder, `lift`, `rest`.
     pub surface: wgpu::BindGroup,
+    pub height: Field,
     /// Gruppe 1 im eigenen Pass: nur Wasser- und Aue-Felder.
     channel: wgpu::BindGroup,
     synth: Synth,
@@ -198,9 +199,9 @@ impl HeightField {
         for mip in 1..minmax.texture.mip_level_count() {
             steps.push(step("cs_minmax_mip", &[&level(&minmax.texture, mip - 1)], &minmax.texture, mip));
         }
-        init.fields.register("height", height);
+        init.fields.register("height", height.clone());
         init.fields.register("height_minmax", minmax);
-        Ok(HeightField { surface, channel, synth, copy, base, steps, pending: Cell::default() })
+        Ok(HeightField { surface, height, channel, synth, copy, base, steps, pending: Cell::default() })
     }
 
     /// Läuft jedes Bild. `dirty`: Eingang neu, die Synthese beginnt von vorn. Beim

@@ -19,6 +19,25 @@ struct ReliefInfo {
 @group(3) @binding(8) var clip_weights: texture_2d_array<f32>;
 @group(3) @binding(9) var samp_repeat: sampler;
 
+// Der abgelöste Stand, solange ein Übergang läuft (`frame.settle`), sonst noch einmal der
+// eigene: dieselben Texturen in derselben Auflösung, eigene Fenster (TerrainPass::glide_from).
+@group(3) @binding(17) var<uniform> old_relief: ReliefInfo;
+@group(3) @binding(18) var old_world_disp: texture_2d<f32>;
+@group(3) @binding(19) var old_world_light: texture_2d<f32>;
+@group(3) @binding(20) var old_world_albedo: texture_2d<f32>;
+@group(3) @binding(21) var old_world_weights: texture_2d<f32>;
+@group(3) @binding(22) var old_clip_disp: texture_2d_array<f32>;
+@group(3) @binding(23) var old_clip_light: texture_2d_array<f32>;
+@group(3) @binding(24) var old_clip_albedo: texture_2d_array<f32>;
+@group(3) @binding(25) var old_clip_weights: texture_2d_array<f32>;
+@group(3) @binding(26) var old_height: texture_2d<f32>;
+@group(3) @binding(27) var old_province: texture_2d<f32>;
+@group(3) @binding(28) var old_bed: texture_2d<f32>;
+@group(3) @binding(29) var old_maps: texture_2d<f32>;
+// Bezugshöhe des eigenen Stands minus die des alten (Welt-Y) und ihr Gefälle: so viel liegt
+// das V des alten über dem eigenen.
+@group(3) @binding(30) var old_step: texture_2d<f32>;
+
 // Welche Stufen ein Punkt liest: `level` + `blend` zwischen dieser und der
 // feineren; auf Stufe 0 dazu die Mip-Stufe.
 struct ReliefCoord {
@@ -28,11 +47,11 @@ struct ReliefCoord {
 }
 
 // Feinste Stufe, die an xz gültig ist, zum Rand hin stetig auslaufend.
-fn relief_available(xz: vec2<f32>) -> f32 {
+fn relief_available(xz: vec2<f32>, old: bool) -> f32 {
     var a = 0.0;
-    let levels = i32(relief.grid.z);
+    let levels = i32(select(relief.grid.z, old_relief.grid.z, old));
     for (var k = 1; k <= levels; k++) {
-        let r = relief.rect[k];
+        let r = select(relief.rect[k], old_relief.rect[k], old);
         let m = min(min(xz.x - r.x, xz.y - r.y), min(r.z - xz.x, r.w - xz.y));
         let t = clamp(m / (relief.grid.y * exp2(f32(-k)) * 64.0), 0.0, 1.0);
         if (t <= 0.0) {
@@ -46,13 +65,13 @@ fn relief_available(xz: vec2<f32>) -> f32 {
     return a;
 }
 
-// `texel`: gewünschte Texelgröße in Welt.
-fn relief_coord(xz: vec2<f32>, texel: f32) -> ReliefCoord {
+// `texel`: gewünschte Texelgröße in Welt. `old`: in den Fenstern des abgelösten Stands.
+fn relief_coord(xz: vec2<f32>, texel: f32, old: bool) -> ReliefCoord {
     let q = log2(relief.grid.y / max(texel, 1e-6));
     if (q <= 0.0) {
         return ReliefCoord(0, 0.0, -q);
     }
-    let c = min(q, relief_available(xz));
+    let c = min(q, relief_available(xz, old));
     let lo = floor(c);
     return ReliefCoord(i32(lo), c - lo, 0.0);
 }

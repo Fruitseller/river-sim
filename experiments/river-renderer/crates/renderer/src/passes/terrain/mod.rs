@@ -4,7 +4,9 @@
 
 mod lod;
 
-use crate::fields::relief::Relief;
+use std::cell::RefCell;
+
+use crate::fields::relief::{Drawn, Relief};
 use crate::frame::{self, FrameCtx, GeometryPipeline, PassInit};
 use crate::memory::Tracked;
 use crate::switches::Switch;
@@ -42,10 +44,19 @@ pub const SWITCHES: &[Switch] = &[
 
 /// Höchste Abweichung der gezeichneten Fläche von der Sim-Höhe (Welt-Y), ohne `lift`.
 const MARGIN: f32 = 0.8;
+/// Bindung des Höhensprungs zwischen zwei Ständen, hinter `Drawn::layout`.
+const STEP: u32 = 30;
 
 pub struct TerrainPass {
     pipeline: wgpu::RenderPipeline,
-    relief: wgpu::BindGroup,
+    device: wgpu::Device,
+    queue: wgpu::Queue,
+    layout: wgpu::BindGroupLayout,
+    /// Gruppe 3. Statt eines alten Stands steht dort noch einmal der eigene.
+    settled: wgpu::BindGroup,
+    glide: RefCell<Option<Glide>>,
+    /// Sim-Raster: Kante, Zellgröße.
+    grid: (usize, f32),
     lod: lod::Lod,
     patch: wgpu::Buffer,
     indices: wgpu::Buffer,
@@ -53,19 +64,65 @@ pub struct TerrainPass {
     leaves: wgpu::Buffer,
 }
 
+/// Übergang aus dem abgelösten Stand (`frame.settle`). Seine Texturen hält nur die Gruppe:
+/// fällt sie weg, sind sie frei.
+struct Glide {
+    group: wgpu::BindGroup,
+    /// So weit (Welt-Y) kann das Gezeichnete von den Höhen in `lod` abweichen.
+    reach: f32,
+}
+
+/// Bezugshöhe des neuen minus die des alten Stands (x) und ihr Gefälle (yz), n².
+fn step_texture(device: &wgpu::Device, queue: &wgpu::Queue, n: usize, cell: f32, step: &[f32]) -> wgpu::TextureView {
+    let texels: Vec<[f32; 4]> = (0..n * n)
+        .map(|k| {
+            let (i, j) = (k % n, k / n);
+            let x = step[j * n + (i + 1).min(n - 1)] - step[j * n + i.saturating_sub(1)];
+            let z = step[(j + 1).min(n - 1) * n + i] - step[j.saturating_sub(1) * n + i];
+            [step[k], 0.5 * x / cell, 0.5 * z / cell, 0.0]
+        })
+        .collect();
+    let texture = device.texture_with(
+        queue,
+        &wgpu::TextureDescriptor {
+            label: Some("terrain step"),
+            size: wgpu::Extent3d { width: n as u32, height: n as u32, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba32Float,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+            texture_binding_view_dimension: None,
+        },
+        bytemuck::cast_slice(&texels),
+    );
+    texture.create_view(&Default::default())
+}
+
+fn group(
+    device: &wgpu::Device,
+    layout: &wgpu::BindGroupLayout,
+    relief: &Relief,
+    old: &Drawn,
+    step: &wgpu::TextureView,
+) -> wgpu::BindGroup {
+    let mut entries = relief.read_entries();
+    entries.extend(old.entries());
+    entries.push(wgpu::BindGroupEntry { binding: STEP, resource: wgpu::BindingResource::TextureView(step) });
+    device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("terrain"), layout, entries: &entries })
+}
+
 impl TerrainPass {
-    pub fn new(init: &PassInit, relief: &Relief) -> anyhow::Result<TerrainPass> {
+    pub fn new(init: &PassInit, relief: &Relief, own: &Drawn) -> anyhow::Result<TerrainPass> {
         let device = init.device;
         let module = init.shaders.module(device, "passes/terrain/terrain.wgsl")?;
-        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("terrain"),
-            entries: &relief.read_layout,
-        });
-        let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("terrain"),
-            layout: &layout,
-            entries: &relief.read_entries(),
-        });
+        let mut entries = relief.read_layout.clone();
+        entries.extend(Drawn::layout());
+        entries.push(frame::tex_entry(STEP, wgpu::TextureSampleType::Float { filterable: true }));
+        let layout = device
+            .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("terrain"), entries: &entries });
+        let settled = group(device, &layout, relief, own, &step_texture(device, init.queue, 1, 1.0, &[0.0]));
         let corner = wgpu::vertex_attr_array![0 => Float32x2];
         let leaf = wgpu::vertex_attr_array![1 => Float32x2, 2 => Float32x2, 3 => Float32x2, 4 => Float32x2];
         let pipeline = GeometryPipeline {
@@ -95,7 +152,12 @@ impl TerrainPass {
         let (verts, idx) = lod::patch();
         Ok(TerrainPass {
             pipeline,
-            relief: group,
+            device: device.clone(),
+            queue: init.queue.clone(),
+            layout,
+            settled,
+            glide: RefCell::default(),
+            grid: (w.n, w.cell),
             lod: lod::Lod::new(w, &heights),
             patch: frame::vertex_buffer(device, "terrain patch", bytemuck::cast_slice(&verts)),
             index_count: idx.len() as u32,
@@ -109,17 +171,41 @@ impl TerrainPass {
         })
     }
 
+    /// Gleitet aus dem Gelände `old` des abgelösten Stands hervor, solange `frame.settle` läuft.
+    /// `step`: eigene Bezugshöhe minus dessen (Welt-Y, n²).
+    pub fn glide_from(&self, relief: &Relief, own: &Drawn, old: &Drawn, step: &[f32]) {
+        let (n, cell) = self.grid;
+        let fits = own.matches(old) && step.len() == n * n;
+        *self.glide.borrow_mut() = fits.then(|| {
+            let texture = step_texture(&self.device, &self.queue, n, cell, step);
+            let most = step.iter().fold(0.0f32, |m, s| m.max(s.abs()));
+            // Dazu das Detail: auch der alte Stand weicht um `MARGIN` von SEINEN Höhen ab.
+            Glide { group: group(&self.device, &self.layout, relief, old, &texture), reach: most + MARGIN }
+        });
+    }
+
     pub fn draw(&self, pass: &mut wgpu::RenderPass<'_>, ctx: &FrameCtx) {
         if !ctx.switches.on("terrain") {
             return;
         }
         let u = ctx.uniforms;
+        let mut glide = self.glide.borrow_mut();
+        if u.settle.y >= 1.0 {
+            *glide = None;
+        }
+        let (group, reach) = glide.as_ref().map_or((&self.settled, 0.0), |g| (&g.group, g.reach));
         let px_angle = 2.0 * (u.camera.y * 0.5).tan() * u.viewport.w;
         let px = ctx.switches.get("terrain_px").max(0.5);
-        let leaves = self.lod.select(u.camera_pos.truncate(), u.view_proj_stable, px, px_angle, MARGIN + u.sun_dir.w);
+        let leaves = self.lod.select(
+            u.camera_pos.truncate(),
+            u.view_proj_stable,
+            px,
+            px_angle,
+            MARGIN + u.sun_dir.w + reach,
+        );
         ctx.queue.write_buffer(&self.leaves, 0, bytemuck::cast_slice(&leaves));
         pass.set_pipeline(&self.pipeline);
-        pass.set_bind_group(3, &self.relief, &[]);
+        pass.set_bind_group(3, group, &[]);
         pass.set_vertex_buffer(0, self.patch.slice(..));
         pass.set_vertex_buffer(1, self.leaves.slice(..));
         pass.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint32);

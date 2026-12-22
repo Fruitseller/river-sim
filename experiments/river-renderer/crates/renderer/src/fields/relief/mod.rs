@@ -185,6 +185,37 @@ enum Ahead {
     Boulders,
 }
 
+/// Gelände eines Stands, wie `passes/terrain` es liest: Fenster samt ihrer Lage, Weltstufe,
+/// Höhe, Gestein, Karten. Hält nur Griffe; der nächste Stand gleitet daraus hervor.
+pub struct Drawn {
+    info: wgpu::Buffer,
+    views: Vec<wgpu::TextureView>,
+    fields: [wgpu::TextureView; 4],
+    size: [u32; 2],
+}
+
+impl Drawn {
+    /// Bindungen 17–29 in passes/terrain/relief.wgsl.
+    pub fn layout() -> Vec<wgpu::BindGroupLayoutEntry> {
+        let mut e = vec![uniform_entry(17, false)];
+        e.extend((18..22).map(|b| tex_entry(b, FLOAT)));
+        e.extend((22..26).map(array_entry));
+        e.extend((26..30).map(|b| tex_entry(b, FLOAT)));
+        e
+    }
+
+    pub fn entries(&self) -> Vec<wgpu::BindGroupEntry<'_>> {
+        let mut e = vec![wgpu::BindGroupEntry { binding: 17, resource: self.info.as_entire_binding() }];
+        e.extend(self.views.iter().chain(&self.fields).zip(18..).map(|(v, b)| view_entry(b, v)));
+        e
+    }
+
+    /// Gleiche Auflösung: nur dann treffen dieselben Stufen dieselbe Texelgröße.
+    pub fn matches(&self, other: &Drawn) -> bool {
+        self.size == other.size
+    }
+}
+
 /// Setzt die Blöcke der ganzen Welt, einmal je neuem Stand.
 struct Boulders {
     instances: wgpu::Buffer,
@@ -513,6 +544,16 @@ impl Relief {
         e.push(wgpu::BindGroupEntry { binding: 12, resource: self.means.as_entire_binding() });
         e.extend([self.province.entry(13), self.bed.entry(14), view_entry(15, &self.fracture), self.maps.entry(16)]);
         e
+    }
+
+    /// Griffe auf alles, woraus das Gelände dieses Stands gezeichnet wird; `height`: das Feld.
+    pub fn drawn(&self, height: &Field) -> Drawn {
+        Drawn {
+            info: self.info.clone(),
+            views: self.views.clone(),
+            fields: [height, &self.province, &self.bed, &self.maps].map(|f| f.view.clone()),
+            size: [self.n as u32, height.texture.width()],
+        }
     }
 
     /// Bruch-Würfel und umlaufender Sampler ab Bindung `first` (common/fracture.wgsl).
