@@ -49,6 +49,8 @@ scripts/godot-path.sh video|timing $E orbits.json ziel   # dieselbe Fahrt in God
 scripts/bench-ab.sh …/exports ausgabe/            # Bildzeit Godot | rr abwechselnd, mit Tabelle
 scripts/bench-quiet.sh $E [rr-Argumente…]         # rr bench, wartet auf ein Fenster ohne fremde GPU-Last
 scripts/motion.sh $E ausgabe/ [rr-Argumente…]     # Clips mit/ohne TAAU, Flimmer-Zahlen, Standbilder
+scripts/clips.sh boe|schauer|fluss $E clip.mp4 …  # beschriftete Clips: stehende Kamera bzw. Godot | Rust
+target/release/rr path  $E --path kamera --orbit 17,10,20,2.27,0.45 --to 9 --mp4 steh.mp4   # stehende Kamera
 ```
 
 - **shot** rendert offscreen die Export-Kamera in Manifest-Viewportgröße (oder
@@ -118,7 +120,9 @@ einen Rechner:
   Ohne Schleuse, etwa im frischen Klon, gilt nur die Sperre `/tmp/rr-schwer.lock` und die
   Akkugrenze (`RR_MIN_BATT`, 25 %). Fremdes, etwa Godot, startet `rr locked <befehl…>`;
   `rr foreign` zählt Renderer, die laufen statt zu warten. `bench-ab.sh` geht je Block von
-  rund zwei Minuten durch die Schleuse und setzt beim nächsten Aufruf fort.
+  rund zwei Minuten durch die Schleuse und setzt beim nächsten Aufruf fort. Mit
+  `MAX_BLOCKS=1` läuft je Aufruf ein Block. Fällt der Akku in einem Block, zählt nur dieser
+  nicht und der nächste Aufruf holt ihn nach.
 - **Sparsam schreiben:** Volle PNG gibt es nur von den drei Abnahmekameras, alles andere
   ist JPG (`RR_PNG=1` für volle PNG). Zwischenprodukte liegen in einem Temp-Ordner, der mit
   dem Skript verschwindet. `export.sh` ersetzt einen Export erst, wenn der neue geprüft ist.
@@ -618,6 +622,22 @@ jeder 8×8-Block seine Verschiebung im Bild selbst. Was als Bewegung erklärbar
 ist, zählt nicht; `je Detail` teilt durch die Feinstruktur, damit Unschärfe
 nicht gewinnt; `sprung%` sind Blöcke, deren Helligkeit springt. `rr flicker`
 bleibt das genauere Maß für `rr` allein.
+
+**Grenze von `rr steady`: dichtes nahes Laub.** Gemessen 2026-12-22 auf `fluss`, 5,9 bis
+6,7 s (Stand `ad846a94`, 1728×1052, jedes Bildpaar, erste halbe Sekunde, ganzes Bild):
+
+| Folge | sichtbar % | sprung % | je Detail |
+| --- | --- | --- | --- |
+| TAAU | 5,3 | 2,2 | 0,67 |
+| Referenz, 24 gemittelte Bilder je Kamera | 11,5 | 3,0 | 0,70 |
+| TAAU, `veg_wind=0` | 5,3 | 2,2 | 0,67 |
+
+Die saubere Referenz schneidet schlechter ab als das TAAU: 8×8-Blöcke erklären die
+Parallaxe einzelner Blätter nicht, je schärfer das Laub, desto „unruhiger“. Weichzeichnen
+gewänne hier. Regeln daraus: Nahe Kronen beurteilt `rr flicker --reference` (`fehler` und
+`flimmern`). `rr steady` vergleicht zwei Renderer nur bei gleicher Tiefenschärfe, beide mit
+oder beide ohne. Die Tabellen in `_abgabe/bewegung2` und `bewegung3` erfüllen das nicht
+(Godot mit, Rust ohne) und sind mit diesem Vorbehalt zu lesen.
 
 ## Kameratreue (gemessen 2026-12-21)
 
