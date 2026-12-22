@@ -398,6 +398,7 @@ magenta. `rr sweep … --arc 0 --zoom 1 --ramp veg_budget=0.45:0.3` zeigt nur LO
 | Material Makro → Meso → Mikro, Scans mit Hex-Tiling, durch ihr Mittel geteilt | `shaders/fields/relief/{material,shore,fields}.wgsl` | `surface_material`, `surface_micro`, `surface_debug` 1–7 |
 | **Relief-Clipmap:** Form, Normale, Verdeckung und Material gebacken; Weltstufe 2048² mit Mips, bis 5 Fenster um die Kamera (5,5 → 0,17 m·100 je Texel) | `fields/relief/`, `shaders/fields/relief/bake.wgsl` | `relief_res`, `relief_levels`, `relief_budget` |
 | Je Bildpunkt nur, was das Relief in der Aufsicht nicht auflöst: feiner Bruch, Bänke an Wänden, Felswand-Scan | `passes/terrain/terrain.wgsl`, Bruch-Würfel `fields/relief/fracture.rs` | `surface_detail`: 0 aus, 1 Bruch aus dem Würfel, 2 im Raum gerechnet (Qualitätsstufe) |
+| Mittlere Skala der Wände, trägt sie aus der Ferne: Schichtstufen mit Schattenfuge, abgesetzte Pfeiler, dunkler Rinnengrund | `shaders/common/geology.wgsl` (`ledge_*`), `terrain.wgsl`, `material.wgsl` | `surface_ledges` |
 | Aue: Wälle, Senken und Altarme aus `common/aue.wgsl` in der Höhe (vor `channel_carve`), Boden nach Lage und Alter: Kies auf jungen Wällen, feuchter Auelehm in Senken, Torf in Altarmen | `shaders/fields/height.wgsl`, `shaders/fields/relief/floodplain.wgsl` | `aue_relief`, `aue_ground` |
 | Blöcke und Haufen (`lithos`) an Halde, Wandfuß, Ufer, Riffel, Küste, Schwemmkegel: gesetzt je Stand, Auswahl und LOD je Bild | `shaders/fields/relief/boulders.wgsl`, `passes/boulders/` | `boulders` |
 

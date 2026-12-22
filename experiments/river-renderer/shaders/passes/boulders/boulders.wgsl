@@ -67,7 +67,7 @@ fn fs_main(in: VsOut) -> GBufferOut {
     var n = normalize(in.normal);
     var c = in.tone;
     var rough = 0.85;
-    let f = fracture_at(fracture_tile, samp_repeat, in.world, 1.3 * px, 0.0, 0.0);
+    let f = fracture_at(fracture_tile, samp_repeat, in.world, 1.3 * px, 0.0, 0.0, 1.0);
     c *= f.w;
     n = normalize(n - (f.xyz - n * dot(f.xyz, n)) * 0.6);
     // Kanten hell gescheuert, Fugen dunkel.

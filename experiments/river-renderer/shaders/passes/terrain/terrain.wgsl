@@ -149,6 +149,8 @@ fn fs_main(in: VsOut) -> GBufferOut {
     let w = relief_read(world_weights, clip_weights, in.xz, c);
     var n = normalize(light.xyz);
     var albedo = alb.rgb * alb.rgb;
+    var sky = light.w;
+    var sunlit = w.w;
 
     // Fels: Bruch und Scan-Struktur je Bildpunkt im Raum, an Wänden unverzerrt.
     if (w.r > 0.05 && sw_on(SW_SURFACE_DETAIL)) {
@@ -173,24 +175,40 @@ fn fs_main(in: VsOut) -> GBufferOut {
             // Unter einem Vorsprung liegt Schatten, die Fuge ist dunkel.
             albedo *= 1.0 - k * (0.35 * max(hi.throat, lo.throat) + 0.20 * clamp(tilt, 0.0, 1.0));
             albedo *= 1.0 + 0.30 * k * (0.5 * (hi.tone + lo.tone) - 0.5);
+            // Schichtstufe: was das Relief von ihrer Kante verschleift, dazu der Schatten, den
+            // sie unter sich wirft. Er wandert mit der Sonne.
+            let rest = w.r * wall * ledge_live(at.s, in.world.xz, massive)
+                * (1.0 - 0.8 * resolves(0.30, 3.0 * relief_texel(c) * steep));
+            if (rest > 0.02) {
+                let rise = LEDGE * (ledge_profile(at.s + ds, soft_y) - ledge_profile(at.s - ds, soft_y)) / (2.0 * step_);
+                n = normalize(n - vec3<f32>(0.0, clamp(rise, -1.0, 1.0) * rest, 0.0));
+                let sun = frame.sun_dir.xyz;
+                let facing = max(dot(sun.xz, n.xz) / max(length(n.xz), 0.1), 0.2);
+                let reach = LEDGE * clamp(sun.y / facing, 0.3, 2.0) / strata_period();
+                let below = LEDGE_FOOT - fract(at.s + 0.5);
+                let edge = max(soft_y / strata_period(), 0.015);
+                let shade = rest * smoothstep(-edge, edge, below) * (1.0 - smoothstep(0.6 * reach, reach + edge, below));
+                sunlit *= 1.0 - 0.9 * shade;
+                sky *= 1.0 - 0.45 * shade;
+            }
         }
         let g = scan_in_space(SCAN_CLIFF, 0.95, in.world, dx * sharper, dy * sharper, n);
         // Bruchflächen: aus dem Würfel, in der Qualitätsstufe (2) im Raum gerechnet.
+        // Bruch und Korn nur, solange eine Bruchfläche gut zwanzig Bildpunkte misst. Darunter
+        // läse sich das Muster als Knitter; fern tragen Pfeiler, Stufen und die großen Platten.
+        let fine = mix(0.35, 1.0, 1.0 - smoothstep(0.010, 0.030, px));
         var broken: vec4<f32>;
         if (sw(SW_SURFACE_DETAIL) < 1.5) {
-            broken = fracture_at(fracture_tile, samp_repeat, in.world, 1.3 * px, massive, lost * smoothstep(1.5, 3.0, stretch));
+            broken = fracture_at(fracture_tile, samp_repeat, in.world, 1.3 * px, massive, lost * smoothstep(1.5, 3.0, stretch), fine);
         } else {
             let f = rock_fracture(in.world, 1.3 * px, massive);
-            broken = vec4<f32>(f.slope, 1.15 * (1.0 + 0.50 * f.tone) * (1.0 - 0.35 * f.edge) * (1.0 + 0.30 * f.depth));
+            broken = vec4<f32>(f.slope * fine, mix(1.0, 1.15 * (1.0 + 0.50 * f.tone) * (1.0 - 0.35 * f.edge) * (1.0 + 0.30 * f.depth), fine));
         }
-        // Bruch und Korn nur, solange eine Bruchfläche gut zwanzig Bildpunkte misst. Darunter
-        // läse sich das Muster als Knitter; fern tragen Pfeiler und Bänke die Wand.
-        let fine = w.r * mix(0.35, 1.0, 1.0 - smoothstep(0.010, 0.030, px));
-        albedo *= mix(vec3<f32>(1.0), g.albedo, 0.85 * fine);
-        albedo *= mix(1.0, broken.w, fine);
+        albedo *= mix(vec3<f32>(1.0), g.albedo, 0.85 * fine * w.r);
+        albedo *= mix(1.0, broken.w, w.r);
         // Versatz nach außen: die Normale kippt gegen die Ableitung.
-        let tilt = g.bump - broken.xyz;
-        n = normalize(n + (tilt - n * dot(tilt, n)) * fine);
+        let tilt = g.bump * fine - broken.xyz;
+        n = normalize(n + (tilt - n * dot(tilt, n)) * w.r);
     }
 
     // Rasen und Schutt ebenso, wo das Relief zu grob oder gestreckt ist. Kies und Sand
@@ -225,7 +243,7 @@ fn fs_main(in: VsOut) -> GBufferOut {
     s.flags = select(0u, GROUND_WET, w.b > 0.8) | select(0u, GROUND_LOOSE, w.g > 0.5)
         | select(0u, GROUND_SNOW, snow) | select(0u, GROUND_GUST, gusty);
     if (sw_on(SW_SURFACE_SHADE)) {
-        s.instance = relief_shade_pack(light.w, w.w) | relief_moist_pack(w.b);
+        s.instance = relief_shade_pack(sky, sunlit) | relief_moist_pack(w.b);
     }
     if (u32(sw(SW_SURFACE_DEBUG)) == 5u) {
         s.albedo = 0.1 + 0.8 * hash33(vec3<i32>(i32(in.leaf), 1, 2));

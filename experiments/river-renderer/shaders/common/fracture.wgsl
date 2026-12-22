@@ -14,7 +14,8 @@ const FRACTURE_TILE: f32 = 1.44;
 // ist gleich zerbrochen: glatte Platten wechseln mit zerrütteten Zonen.
 //
 // `coarse` 0…1: dazu Platten von 0,8 und 0,3 Welt, wo das Relief sie nicht trägt.
-fn fracture_at(tile: texture_3d<f32>, samp: sampler, p_in: vec3<f32>, px: f32, massive: f32, coarse: f32) -> vec4<f32> {
+// `fine` 0…1: Anteil der vier kleinen Oktaven; die Platten berührt er nicht.
+fn fracture_at(tile: texture_3d<f32>, samp: sampler, p_in: vec3<f32>, px: f32, massive: f32, coarse: f32, fine: f32) -> vec4<f32> {
     const TURN: mat2x2<f32> = mat2x2<f32>(0.80, 0.60, -0.60, 0.80);
     let tall = select(1.5, 0.75, massive > 0.5);
     let p = vec3<f32>(p_in.x, p_in.y * tall, p_in.z);
@@ -24,7 +25,7 @@ fn fracture_at(tile: texture_3d<f32>, samp: sampler, p_in: vec3<f32>, px: f32, m
     var slope = vec3<f32>(0.0);
     var tone = 1.0;
     var scale = 1.0;
-    var amount = broken;
+    var amount = broken * fine;
     for (var k = 0; k < 2; k++) {
         let lod = log2(max(px * scale / texel, 1.0));
         if (lod > 4.5) {
@@ -35,7 +36,7 @@ fn fracture_at(tile: texture_3d<f32>, samp: sampler, p_in: vec3<f32>, px: f32, m
         slope += amount * (t.xyz - 0.5) * 4.0;
         tone *= mix(1.0, 2.0 * t.w, min(amount, 1.0));
         scale *= 6.25;
-        amount = mix(amount, 0.8, 0.5) * 0.85;
+        amount = 0.425 * (amount + 0.8 * fine);
     }
     if (coarse > 0.02) {
         const LARGE: f32 = 0.30;

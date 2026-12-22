@@ -248,24 +248,36 @@ fn forest_floor(g: GroundPoint, meadow_: Layer) -> Layer {
 // und Schiefer im Becken, heller Kalk dazwischen, graues Massiv im Batholith.
 // Die Grenzen folgen verbogenen Kontakten, nicht dem weichen Verlauf des Felds;
 // innerhalb der Schichtgesteine wechseln Pakete hell und dunkel.
+// Eisen im Schichtpaket `up` Pakete über dem Punkt, 0…1. Etwa jedes dritte Paket führt es,
+// an den Rändern reißt ein Fleck das Band auf.
+fn packet_iron(p: vec3<f32>, site: RockSite, up: i32) -> f32 {
+    let stain = cloud(vec2<f32>(p.x + p.z * 0.4, p.y * 1.3 + p.z * 0.7) * 0.75, 0.75);
+    return smoothstep(0.62, 0.80, 0.70 * hash11(i32(floor(packet_at(p, site) + 0.5)) + up, 307) + 0.60 * stain);
+}
+
+// Schichtkoordinate der Formationen: verbogen, damit die Grenzen nicht wie gezogen liegen.
+fn packet_at(p: vec3<f32>, site: RockSite) -> f32 {
+    return strata_layer(p.y + 0.6 * (cloud(p.xz * 0.5 + 61.0, 0.5) - 0.5) + 0.10 * (cloud(p.xz * 3.0 + p.y, 3.0) - 0.5), site.bed);
+}
+
 fn rock_tone(p: vec3<f32>, site: RockSite, bed_id: f32) -> vec3<f32> {
     let bend = cloud(p.xz * 0.45 + p.y * 0.35, 0.45) - 0.5;
     let prov = site.province + 0.9 * bend;
-    let marl = mix(vec3<f32>(0.088, 0.079, 0.072), vec3<f32>(0.150, 0.130, 0.110), bed_id);
-    let lime = mix(vec3<f32>(0.165, 0.144, 0.115), vec3<f32>(0.285, 0.250, 0.200), bed_id);
+    let marl = mix(vec3<f32>(0.084, 0.079, 0.074), vec3<f32>(0.142, 0.130, 0.117), bed_id);
+    let lime = mix(vec3<f32>(0.155, 0.144, 0.130), vec3<f32>(0.270, 0.250, 0.225), bed_id);
     let granite = mix(vec3<f32>(0.118, 0.116, 0.116), vec3<f32>(0.182, 0.176, 0.171), bed_id);
     var c = mix(marl, lime, smoothstep(-0.52, -0.34, prov));
     c = mix(c, granite, smoothstep(0.16, 0.34, prov));
-    // Eisen und Verwitterung färben in Flecken, nicht in Streifen.
-    let stain = cloud(vec2<f32>(p.x + p.z * 0.4, p.y * 1.3 + p.z * 0.7) * 0.75, 0.75);
-    // Formationen: jedes Schichtpaket der Sim hat seinen Ton, harte Bänke etwas heller, manche
-    // davon warm. Sie gliedern die Wand aus der Ferne, der Fleck bricht das Band.
-    let s = strata_layer(p.y + 0.6 * (cloud(p.xz * 0.5 + 61.0, 0.5) - 0.5) + 0.10 * (cloud(p.xz * 3.0 + p.y, 3.0) - 0.5), site.bed);
-    let warm = smoothstep(0.30, 0.78, 0.55 * hash11(i32(floor(s + 0.5)), 307) + 0.75 * stain);
+    // Formationen: jedes Schichtpaket der Sim ist ein Gestein für sich, harte Bänke etwas heller.
+    // Der Grundton ist grau, einzelne Pakete führen Eisen und stehen warm: ein Akzent, kein
+    // Anstrich. Rot zu Blau linear: grau um 1,1, Eisen um 1,6, im Mittel 1,3. Sonne und Farbkurve
+    // machen daraus im Bild knapp das Doppelte.
+    let s = packet_at(p, site);
+    let warm = packet_iron(p, site, 0);
     let bank = smoothstep(0.40, 0.56, abs(2.0 * fract(s) - 1.0));
     let layered = 1.0 - 0.5 * smoothstep(0.16, 0.34, prov);
-    c *= mix(1.0, mix(0.86, 1.12, bank), layered);
-    return c * mix(vec3<f32>(0.98, 0.99, 1.02), vec3<f32>(1.35, 1.22, 1.08), warm);
+    c *= mix(1.0, mix(0.86, 1.12, bank) * mix(0.88, 1.12, hash11(i32(floor(s + 0.5)), 311)), layered);
+    return c * mix(vec3<f32>(1.00, 1.02, 1.06), vec3<f32>(1.28, 1.10, 0.96), warm);
 }
 
 // Anstehender Fels: Ton je Bank, Provinz, Block und Bruchfläche; Fugen dunkel,
@@ -274,14 +286,26 @@ fn rock(g: GroundPoint, maps: vec4<f32>) -> Layer {
     let p = g.at;
     var c = rock_tone(p, g.site, g.tone);
     c *= mix(0.82, 1.14, g.hard) * mix(0.78, 1.20, g.facet);
+    // Mittlere Skala: jeder Pfeiler hat seinen Ton, und Rinnen sind im Grund feucht, dunkler
+    // und kühler. Das gliedert die Wand noch, wo Fugen und Bruch unter den Bildpunkt fallen.
+    if (sw_on(SW_SURFACE_LEDGES)) {
+        let pillar = rock_frame(g.base, g.site).pillar;
+        c *= 1.0 + 0.26 * (pillar.y - 0.5) * smoothstep(0.0, 0.12, pillar.x);
+        let rill = smoothstep(0.47, 0.32, maps.b) * smoothstep(0.25, 0.45, maps.r) * smoothstep(0.6, 1.0, g.slope);
+        c *= mix(vec3<f32>(1.0), vec3<f32>(0.58, 0.64, 0.74), 0.85 * rill);
+    }
     // Wasserstreifen: schmal quer, lang in der Falllinie.
     let across = dot(p.xz, normalize(vec2<f32>(-g.n.z, g.n.x) + 1e-4));
     let streak = cloud(vec2<f32>(across * 4.0, p.y * 0.55) + 31.0, 4.0);
     let steep = smoothstep(1.0, 2.2, g.slope);
     c *= mix(1.0, 0.58, steep * smoothstep(0.50, 0.70, streak));
+    // Rostfahnen: unter einem eisenführenden Paket läuft es die Wand hinab.
+    let trail = cloud(vec2<f32>(across * 3.1 + 9.0, p.y * 0.35), 3.1);
+    let rust = steep * smoothstep(0.50, 0.68, trail) * packet_iron(p, g.site, 1);
+    c *= mix(vec3<f32>(1.0), vec3<f32>(1.14, 0.98, 0.80), 0.9 * rust);
     // Flechten auf Schultern.
     let lichen = smoothstep(0.35, 0.8, g.n.y) * smoothstep(0.42, 0.66, cloud(p.xz * 6.0 + p.y * 3.0, 6.0));
-    c = mix(c, vec3<f32>(0.150, 0.148, 0.098), 0.6 * lichen);
+    c = mix(c, vec3<f32>(0.140, 0.144, 0.108), 0.6 * lichen);
     c *= mix(1.0, 0.62, g.crack);
     var l = Layer(c, vec3<f32>(0.0), 0.82, 0.6);
     // Struktur bringt das Bild (terrain.wgsl, `rock_scan`, `rock_fracture`).

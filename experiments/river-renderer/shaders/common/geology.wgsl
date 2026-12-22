@@ -302,6 +302,27 @@ fn beds_baked(thick: f32, soft_y: f32) -> f32 {
     return resolves(0.8 * thick, soft_y);
 }
 
+// --- Schichtstufen ----------------------------------------------------------
+// Was die Wand aus der Ferne gliedert: das harte Paket steht als Kliff vor, sein Fuß ist
+// unterschnitten, nach oben weicht es zum nächsten Absatz zurück. Eine Stufe je Periode
+// der Härtewelle (1,44 Welt), also auch dort noch zu sehen, wo Bänke unter den Bildpunkt fallen.
+const LEDGE: f32 = 0.17;            // Vorsprung (Welt)
+const LEDGE_FOOT: f32 = 0.27;       // Unterkante im Paket, 0 … 1 von weicher zu weicher Mitte
+
+// Profil 0…1 an der Schichtkoordinate s. `soft`: Höhen-Abtastung (Welt-Y).
+fn ledge_profile(s: f32, soft: f32) -> f32 {
+    let u = fract(s + 0.5);
+    let e = clamp(soft / strata_period(), 0.02, 0.2);
+    return smoothstep(LEDGE_FOOT - e, LEDGE_FOOT + e, u) * (1.0 - smoothstep(0.62, 1.0, u));
+}
+
+// Wie weit die Stufe hier ausgebildet ist, 0…1: jede setzt seitlich aus, im massigen Gestein fehlt sie fast.
+fn ledge_live(s: f32, xz: vec2<f32>, massive: f32) -> f32 {
+    let k = i32(floor(s + 0.5));
+    let run = smoothstep(0.32, 0.58, vnoise(xz * 0.50 + f32(k & 63) * 7.3));
+    return run * mix(0.55, 1.0, hash11(k, 409)) * mix(1.0, 0.35, massive) * sw(SW_SURFACE_LEDGES);
+}
+
 // Grobform am Punkt p des unverschobenen Geländes. Kleinste auflösbare Länge quer
 // (`soft`) und in der Höhe (`soft_y`): das Relief liegt in der Aufsicht, an einer
 // Wand deckt ein Texel viel Höhe. Was an der Höhe hängt, braucht das eigene Maß,
@@ -338,7 +359,9 @@ fn rock_form(p: vec3<f32>, site: RockSite, soft: f32, soft_y: f32) -> RockForm {
     let facets = mix(0.95, 1.40, massive);
 
     var d = 0.085 * sim_hard * mix(1.0, 0.5, massive) + 0.03;
-    d += 0.16 * (f.pillar.y - 0.5) * pillar_open - 0.15 * cleft;
+    let mid = sw(SW_SURFACE_LEDGES);
+    d += mix(0.16, 0.26, mid) * (f.pillar.y - 0.5) * pillar_open - mix(0.15, 0.24, mid) * cleft;
+    d += LEDGE * (ledge_live(f.s, p.xz, massive) * ledge_profile(f.s, soft_y) - 0.2 * mid);
     d += baked * (beds.d + beds.inside * (0.045 * (bj.y - 0.5) * block_seen - 0.045 * slit));
     d += facets * (0.17 * f1.v.w * resolves(1.15, soft3) + 0.10 * f2.v.w * resolves(0.5, soft3));
 
