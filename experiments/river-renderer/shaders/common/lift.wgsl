@@ -23,6 +23,18 @@ fn gliding() -> bool {
     return frame.settle.y < 1.0;
 }
 
+// Fortschritt vom vorigen in diesen Stand der Sim an einem Ort, für alles, was beide mischt. x jetzt,
+// y im vorigen Bild: 0 alter, 1 neuer Stand, nie später fertig als `frame.settle`. z Uhr minus Ankunft
+// des Wassers (negativ: es kommt noch), w Anteil neues Flussbett (0: z gilt nicht).
+fn settle_at(xz: vec2<f32>) -> vec4<f32> {
+    return vec4<f32>(frame.settle.xy, 1.0, 0.0);
+}
+
+// Gefälle von `settle_at(xz).x`: gehört, mal Höhenunterschied der Stände, zur Normalen. Null, wo w = 0.
+fn settle_slope(xz: vec2<f32>) -> vec2<f32> {
+    return vec2<f32>(0.0);
+}
+
 // x Verschiebung jetzt, y im vorigen Bild (Welt-Y), zw Gefälle d/dx, d/dz. Alles null,
 // solange nichts verschoben ist (`frame.sun_dir.w` = Schranke des Betrags).
 fn lift_at(xz: vec2<f32>) -> vec4<f32> {
