@@ -23,7 +23,7 @@ pub struct WaterFields {
     /// x Wasserspiegel W (Welt-Y), y Untergrenze des Geländes (Welt-Y).
     pub level: Vec<[f32; 2]>,
     /// x Solltiefe unter W (negativ = Obergrenze über W), y Abstand zur
-    /// Uferlinie (negativ im Wasser), z Seite (−1 Gleithang … +1 Prallhang),
+    /// Uferlinie (negativ im Wasser), z Seite (−1 Gleithang … +1 Prallhang, unter −1 der Kies eines verlassenen Betts),
     /// w Riffel (0 Kolk … 1); Halbfloat-Bits.
     pub channel: Vec<[u16; 4]>,
     /// Halbe Auflösung, alle Mip-Stufen hintereinander: xy Geschwindigkeit
@@ -72,6 +72,8 @@ struct Acc {
     /// Tümpel der Aue an dieser Stelle oder in Ufernähe.
     pond: Option<Pond>,
     shore: f32,
+    /// Lage im Kies verlassener Betten: 0 am letzten Wasser, 1 an der alten Uferlinie.
+    bed: f32,
     /// Seite, Riffel, vx, vz, Schaum, Halbbreite, Spiegel, drei Stoffe, Bindung,
     /// gewichtet mit der Nähe zum Wasser: an Zusammenflüssen geht alles stetig
     /// ineinander über.
@@ -79,8 +81,17 @@ struct Acc {
     weight: f32,
 }
 
-const EMPTY: Acc =
-    Acc { hi: 1e3, lo: -1e3, level: NO_WATER, standing: false, pond: None, shore: 4.0, sum: [0.0; 11], weight: 0.0 };
+const EMPTY: Acc = Acc {
+    hi: 1e3,
+    lo: -1e3,
+    level: NO_WATER,
+    standing: false,
+    pond: None,
+    shore: 4.0,
+    bed: 1e9,
+    sum: [0.0; 11],
+    weight: 0.0,
+};
 
 const TILE: usize = 128;
 /// Tiefste fließende Wassersäule (Kolk im engen Bogen).
@@ -251,7 +262,7 @@ pub(super) fn rasterize(input: &Input, quality: &Quality, rivers: &[Vec<Station>
             }
             let depth = if hi < 900.0 { level - hi } else { NO_CUT };
             b.level[j][i] = [level, lo.min(hi)];
-            b.channel[j][i] = [depth, shore, a.sum[0] / w, riffle].map(half_bits);
+            b.channel[j][i] = [depth, shore, a.side(), riffle].map(half_bits);
             // Simuliert wird, was mindestens fünf Texel breit ist und fließt.
             let moving = (a.sum[2] / w).hypot(a.sum[3] / w) > 0.01;
             b.simulated[j][i] = a.weight > 0.0 && a.shore < 0.06 && a.sum[5] / w > 0.065 && moving;
@@ -368,6 +379,19 @@ fn by_rows<T: Send>(out: &mut [T], width: usize, f: impl Fn(usize) -> T + Sync) 
 }
 
 impl Acc {
+    /// Seite, wie der Shader sie liest: seine `bar_position` ergibt im Kies eines verlassenen
+    /// Betts `bed`, dafür geht sie unter −1.
+    fn side(&self) -> f32 {
+        let (side, width) = (self.sum[0] / self.weight.max(1e-20), 2.0 * self.sum[5] / self.weight.max(1e-20));
+        let bar = |inner: f32| width * (0.18 + 1.25 * inner * inner);
+        let wide = self.shore / self.bed.max(1e-4);
+        if self.shore <= 0.0 || wide <= bar(side.min(0.0)) {
+            return side;
+        }
+        let inner = ((wide / width.max(1e-4) - 0.18) / 1.25).max(0.0).sqrt();
+        side.max(0.0) * (1.0 - smoothstep(0.0, 0.3, inner)) - inner
+    }
+
     /// `closed`: Aue ohne schmale Gräben. Die Rinne der Sim liegt oft ein, zwei
     /// Zellen neben der Mittellinie und bliebe als trockener Doppelgraben stehen;
     /// an größeren Flüssen wird sie aufgefüllt.
@@ -375,14 +399,27 @@ impl Acc {
         let b = bounds(st, n);
         // Altwasser kommt nach den Flüssen dran und lässt ihre Dämme stehen: trüge sein flaches
         // Ufer einen ab, stünde dort das Wasser des Nachbarn frei.
-        let still = st.speed <= 0.0 && b.shore > 0.0;
-        self.hi = self.hi.min(if still { (st.level + b.hi).max(self.lo) } else { st.level + b.hi });
+        // Dasselbe gilt für ein Bett ohne Wasser: seine Rinne wäre schmaler als ein Texel und stünde
+        // im Damm des Nachbarn als Kette von Löchern.
+        let width = st.half[0] + st.half[1];
+        let still = if st.speed > 0.0 {
+            0.0
+        } else if b.shore > 0.0 {
+            1.0
+        } else {
+            smoothstep(0.05, 0.02, width)
+        };
+        let hi = st.level + b.hi;
+        self.hi = self.hi.min(lerp(hi, hi.max(self.lo), still));
         // Wo schon ein See oder das Meer auf gleicher Höhe steht, gibt es kein Ufer.
         let bank = if self.standing { 0.0 } else { smoothstep(0.02, 0.05, st.level - self.level) };
         self.lo = self.lo.max(st.level + b.lo - 6.0 * (1.0 - bank));
         if b.shore > 0.0 {
-            let size = smoothstep(0.03, 0.09, st.half[0] + st.half[1]) * (1.0 - smoothstep(0.35, 0.8, st.slope));
-            let past = (b.shore - section::levee_reach(st)).max(0.0);
+            // Ein trockenes Bett, viel Kies und kaum Wasser, bleibt aufgefüllt, bis es zuwächst: im
+            // groben Raster der Sim ist die alte Rinne nur eine Kette tiefer Zellen.
+            let bed = (st.bar[0].max(st.bar[1]) - 4.0 * width).max(0.0);
+            let size = smoothstep(0.03, 0.09, width + bed) * (1.0 - smoothstep(0.35, 0.8, st.slope));
+            let past = (b.shore - section::levee_reach(st) - bed).max(0.0);
             self.lo = self.lo.max(closed - 0.01 - 1.5 * past * past - 4.0 * (1.0 - size * bank));
         }
         self.shore = self.shore.min(b.shore);
@@ -415,6 +452,13 @@ impl Acc {
         let half = 0.5 * (st.half[0] + st.half[1]);
         // Stehendes Wasser hat keinen Prallhang: dort trägt die Seite die Lage im Wind.
         let side = if st.speed > 0.0 { b.side } else { st.veil[0] };
+        // Wo sich das Wasser aus seinem Bett zurückzieht, reicht der Kies weiter, als die Breite es
+        // hergibt.
+        let bar = st.bar[usize::from(n > 0.0)];
+        let bar = bar * smoothstep(1.6, 2.6, bar / width.max(1e-4));
+        if bar > 0.0 {
+            self.bed = self.bed.min(b.shore.max(0.0) / bar);
+        }
         let values = [
             side,
             if boil > 0.02 { 1.0 + boil } else { st.riffle },
@@ -548,4 +592,42 @@ pub fn half_bits(x: f32) -> u16 {
     }
     let v = ((e as u32) << 10) + ((m + 0x1000) >> 13);
     sign | (v as u16).min(0x7bff)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Ein Bach neben dem Bett, das der Strich trockengelegt hat, quer geschnitten im Texelmaß.
+    #[test]
+    fn a_dry_bed_keeps_its_gravel_and_no_trench() {
+        let run = |half: f32, bar: f32, speed: f32, discharge: f32, level: f32| Station {
+            tan: [1.0, 0.0],
+            half: [half; 2],
+            bar: [bar; 2],
+            depth: 0.3 * half,
+            open: 1.0,
+            speed,
+            discharge,
+            level,
+            ..Station::default()
+        };
+        let (creek, bed) = (run(0.06, 0.02, 0.4, 900.0, 0.90), run(0.006, 0.36, 0.0, 1.0, 0.85));
+        let cut = |z: f32| {
+            let mut a = EMPTY;
+            a.add(&creek, z, 1.0);
+            a.add(&bed, z - 0.2, 1.0);
+            a
+        };
+        for shift in 0..5 {
+            let hi = [-1, 0, 1].map(|k| cut(0.2 + 0.0025 * shift as f32 + 0.0275 * k as f32).hi);
+            assert!(hi[1] > hi[0].min(hi[2]) - 0.02, "Loch in der Mitte: {hi:?}");
+        }
+        // Lage auf der Bank wie `bar_position` im Shader: Kies bis fast an die alte Uferlinie.
+        let bank = |z: f32| {
+            let a = cut(z);
+            a.shore / (2.0 * a.sum[5] / a.weight * (0.18 + 1.25 * a.side().min(0.0).powi(2)))
+        };
+        assert!(bank(0.45) < 0.75 && bank(0.54) > 0.85, "{} {}", bank(0.45), bank(0.54));
+    }
 }

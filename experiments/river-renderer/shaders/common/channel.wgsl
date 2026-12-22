@@ -20,7 +20,7 @@ struct Channel {
     level: f32,   // Wasserspiegel W (Welt-Y); jenseits des Ufers fällt er unter das Gelände
     depth: f32,   // Solltiefe des Betts unter W; negativ = Gelände höchstens −depth über W
     shore: f32,   // Abstand zur Uferlinie (Welt), negativ im Wasser, ab 4 gekappt
-    side: f32,    // −1 Gleithang (Kiesbank) … +1 Prallhang
+    side: f32,    // −1 Gleithang (Kiesbank) … +1 Prallhang; unter −1 der Kies eines verlassenen Betts
     riffle: f32,  // 0 Kolk … 1 Riffel
     boil: f32,    // brodelndes Becken unter einem Fall: 1 am Aufprall … 0 (im Feld Riffel − 1)
 }

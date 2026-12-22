@@ -57,8 +57,11 @@ fn shore_at(world: vec3<f32>, xz: vec2<f32>, sand: f32) -> Shore {
         // Gleithang: die Bank bis zur Kante der Aue. Am Prallhang nur bis ans Wasser.
         bar = bar_position(c, half_width);
         let outer = smoothstep(0.05, 0.35, c.side) * smoothstep(0.0, 0.03, c.shore);
+        // Im verlassenen Bett ist der Spiegel nur noch der eines Rinnsals und fällt gleich daneben
+        // ab: der Kies reicht dort so weit, wie das Feld sagt.
+        let abandoned = smoothstep(-1.0, -1.3, c.side);
         s.gravel = max(s.gravel, (1.0 - smoothstep(0.75, 1.05, bar + (0.9 * ragged + 0.5 * fine) * smoothstep(0.0, 0.3, bar)))
-            * (1.0 - outer) * (1.0 - smoothstep(0.25, 0.5, above)));
+            * (1.0 - outer) * max(1.0 - smoothstep(0.25, 0.5, above), abandoned));
         s.cut = smoothstep(0.15, 0.6, c.side) * step(0.0, c.shore) * (1.0 - smoothstep(0.05, 0.16, c.shore + 0.15 * ragged))
             * (1.0 - smoothstep(0.10, 0.25, above + 0.2 * ragged)) * 0.8
             // Kein gleichmäßiges Band: stellenweise reicht das Gras bis ans Wasser.

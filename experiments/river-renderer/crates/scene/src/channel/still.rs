@@ -58,7 +58,7 @@ impl StillWater {
         let mut ponds =
             areas(n, |k| input.floodplain[k] && !in_lake[k] && above_sea(k) && input.standing(k) > POND_DEPTH);
         ponds.retain(|a| a.len() >= POND_CELLS);
-        let ponds = ponds.concat();
+        let ponds = broad(n, &ponds.concat());
         // Meer: vom Rand her zusammenhängend unter dem Meeresspiegel.
         let edge = (0..n).flat_map(|k| [k, (n - 1) * n + k, k * n, k * n + n - 1]);
         let sea = flood(n, edge, |k| input.h[k] < input.sea);
@@ -113,6 +113,16 @@ impl Pond {
     }
 }
 
+/// Nur Zellen, die mit drei Nachbarn ein Quadrat bilden. Eine Rinne von einer Zelle Breite ist
+/// kein Tümpel: schräg im Raster stünde sie als Perlenkette dunkler Löcher da.
+fn broad(n: usize, cells: &[usize]) -> Vec<usize> {
+    let mut wet = vec![false; n * n];
+    cells.iter().for_each(|&k| wet[k] = true);
+    let square = |k: usize| k % n + 1 < n && k / n + 1 < n && wet[k] && wet[k + 1] && wet[k + n] && wet[k + n + 1];
+    let corner = |k: &usize| [0, 1, n, n + 1].iter().any(|d| k.checked_sub(*d).is_some_and(square));
+    cells.iter().copied().filter(corner).collect()
+}
+
 /// Zusammenhängende Flächen (4 Nachbarn) der Zellen mit `wet`.
 pub(super) fn areas(n: usize, wet: impl Fn(usize) -> bool) -> Vec<Vec<usize>> {
     let mut seen = vec![false; n * n];
@@ -142,4 +152,17 @@ fn flood(n: usize, start: impl IntoIterator<Item = usize>, wet: impl Fn(usize) -
         stack.extend(near.into_iter().filter(|x| x.0 && wet(x.1)).map(|x| x.1));
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_ditch_one_cell_wide_is_no_pond() {
+        // Schräge Treppe von (2, 2) an, darunter ein Tümpel von 3 × 2 Zellen mit einem Ausläufer.
+        let stair = [22, 23, 33, 34, 44, 45];
+        let pond = [72, 73, 74, 82, 83, 84];
+        assert_eq!(broad(10, &[&stair[..], &pond, &[85, 86]].concat()), pond);
+    }
 }
