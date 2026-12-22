@@ -1,5 +1,5 @@
 // Alle Pflanzen in den G-Buffer (CLASS_VEGETATION). Opak, ohne `discard`.
-// Flags: Bit 0 Laub (durchscheinend), Bit 1 Bodenbewuchs.
+// Flags: Bit 0 Laub (durchscheinend), Bit 1 Bodenbewuchs, Bit 2 eine Böe ändert die Farbe.
 // Instanz (24 Bit): 16–23 Himmelslicht der eigenen Krone (`surface_ao`), 0–7 Nummer.
 #import "passes/vegetation/veg_view.wgsl"
 #import "passes/vegetation/wind.wgsl"
@@ -7,6 +7,11 @@
 
 @group(3) @binding(1) var<storage, read> visible: array<Instance>;
 @group(3) @binding(2) var<storage, read> hulls: array<Hull>;
+
+// Himmel auf dem sichtbaren Laub der unteren Kronenhälfte, aus den Strahlproben von
+// `flora` (`ao`, gewichtet mit sich selbst: so wahrscheinlich sieht man das Blatt).
+// Gemessen 0,21–0,27, ohne Ordnung nach Art oder Dichte, also EIN Wert.
+const BELLY_SKY: f32 = 0.25;
 
 struct VsIn {
     @location(0) position_ao: vec4<f32>,
@@ -62,8 +67,11 @@ fn vs_main(in: VsIn, @builtin(instance_index) index: u32) -> VsOut {
     // Bäume bringen die Biegelinie mit, Halme nur ihre Höhe. Holz zittert nicht.
     let bend = select(in.normal_wind.z, in.normal_wind.z * in.normal_wind.z, ground);
     let reach = h.wind * vec4<f32>(inst.size, 1.0, select(0.0, inst.size, leaf), 1.0);
-    let wind = wind_sway(inst.pos, bend, in.normal_wind.w + f32(inst.mesh >> 24u) / 256.0, reach, tint.a);
-    world += wind.now;
+    let phase = in.normal_wind.w + f32(inst.mesh >> 24u) / 256.0;
+    let air = unpack4x8unorm(inst.air);
+    let moved = sway(inst.lean.x, air.y, bend, phase, reach, frame.time.x);
+    let moved_before = sway(inst.lean.y, air.y, bend, phase, reach, frame.time.x - frame.time.y);
+    world += moved;
 
     var m = octa_decode(in.normal_wind.xy);
     var albedo = in.color_leaf.rgb * in.color_leaf.rgb;
@@ -90,7 +98,10 @@ fn vs_main(in: VsIn, @builtin(instance_index) index: u32) -> VsOut {
         let up = clamp((anchor.y - h.base) / max(h.top - h.base, 1e-3), 0.0, 1.0);
         // Krone als Körper: die Kuppel frei, Flanken und Bauch dunkel. So trennt sich
         // im geschlossenen Dach jede Krone von der nächsten.
-        ao = mix(ao, 0.10 + 0.90 * smoothstep(0.15, 1.05, 0.55 * volume.y + 0.60 * up), far * 0.85);
+        ao = mix(ao, BELLY_SKY + (1.0 - BELLY_SKY) * smoothstep(0.15, 1.05, 0.55 * volume.y + 0.60 * up), far * 0.85);
+        // `ao` zählt über den ganzen Himmel. Die Hälfte, die eine Flanke gar nicht ansieht,
+        // zieht im Licht-Pass schon ihre Normale ab: hier bleibt nur die Verdeckung.
+        ao = min(ao / (0.5 + 0.5 * max(m.y, 0.0)), 1.0);
     }
     if (ground) {
         // Fern zählt der Rasen, nicht das Blatt: Licht und Farbe des Bodens, sonst
@@ -118,12 +129,14 @@ fn vs_main(in: VsIn, @builtin(instance_index) index: u32) -> VsOut {
         albedo *= tint.rgb * 2.0;
     }
 
-    // Weiches Laub (Pappel, Weide, Birke) schimmert stärker als Nadelholz.
+    // Die Front dreht Blätter auf ihre helle Unterseite: Weide, Pappel und Esche blitzen,
+    // Nadelholz kaum. Welche Blätter drehen, bleibt gleich, sonst flimmerte es.
     var sheen = 0.0;
-    if (leaf && h.wind.x > 0.0) {
-        sheen = wind_sheen(inst.pos, in.normal_wind.z, tint.a) * select(clamp(h.wind.z * 8.0, 0.0, 0.30), 0.30, ground);
+    if (leaf) {
+        let turned = mix(1.0, 0.45 + 1.1 * fract(in.anchor_rank.w * 5.17 + 0.3), smoothstep(16.0, 40.0, px));
+        sheen = clamp(air.x * h.center.w * turned * (0.5 + 0.5 * clamp(in.normal_wind.z, 0.0, 1.0)), 0.0, 1.0);
         let light = dot(albedo, vec3<f32>(0.2126, 0.7152, 0.0722));
-        albedo = mix(albedo, vec3<f32>(light) * vec3<f32>(1.02, 1.06, 0.96), sheen * 0.8) * (1.0 + 1.3 * sheen);
+        albedo = mix(albedo, vec3<f32>(light) * vec3<f32>(1.02, 1.06, 0.96), sheen * 0.8) * (1.0 + 2.6 * sheen);
     }
 
     var o: VsOut;
@@ -134,8 +147,9 @@ fn vs_main(in: VsIn, @builtin(instance_index) index: u32) -> VsOut {
     ao = mix(1.0, ao, sw(SW_VEG_AO));
     // Himmelslicht dämpft der Licht-Pass (`surface_ao`); in die Albedo nur zum Vergleich.
     o.color_ao = vec4<f32>(albedo * select(1.0, ao, sw_on(SW_VEG_AO_BAKED)), ao);
-    o.sway = wind.now - wind.before;
-    o.id = (inst.extra >> 24u) | (mesh << 8u) | select(0u, 1u << 24u, leaf) | select(0u, 2u << 24u, ground);
+    o.sway = moved - moved_before;
+    o.id = (inst.extra >> 24u) | (mesh << 8u) | select(0u, 1u << 24u, leaf) | select(0u, 2u << 24u, ground)
+        | select(0u, 4u << 24u, sheen > 0.05);
     return o;
 }
 

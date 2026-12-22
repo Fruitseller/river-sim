@@ -12,7 +12,7 @@ use crate::frame::{self, FrameCtx, PassInit};
 /// Einträge der Instanzlisten je Bild (Übergänge zählen doppelt).
 const MAX_VISIBLE: u64 = 3 << 18;
 /// `Instance` in veg_view.wgsl.
-const INSTANCE_BYTES: u64 = 32;
+const INSTANCE_BYTES: u64 = 48;
 
 /// Spiegel von `struct View` in veg_view.wgsl.
 #[repr(C)]

@@ -7,6 +7,7 @@
 // das Mesh stetig aus (library.rs), unter FMIN wechselt die Stufe; in der schmalen
 // Übergangszone steht die Pflanze in zwei Listen mit Gewicht w und 1 − w.
 #import "passes/vegetation/veg_view.wgsl"
+#import "passes/vegetation/wind.wgsl"
 
 @group(3) @binding(0) var<storage, read> plants: array<Plant>;
 @group(3) @binding(1) var<storage, read> hulls: array<Hull>;
@@ -246,6 +247,11 @@ fn cs_write(@builtin(global_invocation_id) id: vec3<u32>) {
     let mesh = plant_mesh(p);
     let yaw = plant_yaw(p);
     let rot = pack2x16snorm(vec2<f32>(cos(yaw), sin(yaw)) * plant_width(p) * 0.5);
+    let hull = hulls[mesh];
+    var stir = Stir(vec2<u32>(0u), 0u);
+    if (sw_on(SW_VEG_WIND) && !own_view() && hull.wind.x > 0.0) {
+        stir = plant_stir(p.pos.xz, hull.top * p.scale, hull.wind.y);
+    }
     let w = (c.bits >> 16u) & 255u;
     for (var k = 0u; k < 2u; k++) {
         let step = (c.bits >> (4u * k)) & 15u;
@@ -264,7 +270,7 @@ fn cs_write(@builtin(global_invocation_id) id: vec3<u32>) {
                 let r = pack2x16snorm(vec2<f32>(cos(turn), sin(turn)) * plant_width(p) * 0.5);
                 let share = u32(round(clamp(split - f32(j), 0.0, 1.0) / split * 255.0));
                 visible[i] = Instance(p.pos, c.size, r, mesh | (255u << 8u) | (share << 16u) | (p.bits & 0xff000000u),
-                    p.tint, (p.extra & 0xffffffu) | PLANT_SPLIT | select(PLANT_LEAF_COPY, 0u, j == 0u) | (id.x << 24u));
+                    p.tint, (p.extra & 0xffffffu) | PLANT_SPLIT | select(PLANT_LEAF_COPY, 0u, j == 0u) | (id.x << 24u), stir.lean, stir.air, 0u);
             }
             continue;
         }
@@ -274,7 +280,7 @@ fn cs_write(@builtin(global_invocation_id) id: vec3<u32>) {
             let f = select((c.bits >> 8u) & 255u, 255u, k == 1u);
             let weight = select(w, 255u - w, k == 1u);
             visible[i] = Instance(p.pos, c.size, rot, mesh | (f << 8u) | (weight << 16u) | (p.bits & 0xff000000u),
-                p.tint, (p.extra & 0xffffffu) | (id.x << 24u));
+                p.tint, (p.extra & 0xffffffu) | (id.x << 24u), stir.lean, stir.air, 0u);
         }
     }
 }

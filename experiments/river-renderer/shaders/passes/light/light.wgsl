@@ -170,5 +170,6 @@ fn fs_main(in: FullscreenOut) -> @location(0) vec4<f32> {
     if (sw_on(SW_DEBUG_VIEW)) {
         return vec4<f32>(aue_debug(c, s.world), 1.0);
     }
-    return vec4<f32>(apply_air(c, s.world), cloud_shade_trust(s.world));
+    let gusty = s.class_id == CLASS_VEGETATION && (s.flags & FLAG_GUST) != 0u && frame.time.y > 0.0;
+    return vec4<f32>(apply_air(c, s.world), cloud_shade_trust(s.world) * select(1.0, 0.5, gusty));
 }

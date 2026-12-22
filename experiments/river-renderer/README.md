@@ -352,15 +352,19 @@ Welt stehen ortsfest in EINEM Puffer; die Kamera wählt nur aus.
 - **`crown`** (Rgba16Float, 4096², weltfest): r Kronenbasis, g Kronendach über dem
   Gelände des Texels (Welteinheiten), b Extinktion/40 (1/Welteinheit), a Deckung. Echte
   Größe, ohne das Kartensymbol der Kamera; Stämme fehlen darin.
-- **Flags** der Klasse `vegetation`: Bit 0 Laub (durchscheinend), Bit 1 Bodenbewuchs,
+- **Flags** der Klasse `vegetation`: Bit 0 Laub (durchscheinend), Bit 1 Bodenbewuchs, Bit 2 Böe,
   keins = Holz. **Instanz:** Bits 16–23 Himmelslicht durch die eigene Krone, gelesen mit
   `surface_ao(s)`; 0–7 Nummer.
-- **Eigenverschattung (ao):** dämpft im Licht-Pass Himmel und Abpraller, nicht die Sonne. `veg_ao_baked=1` legt sie zum Vergleich zusätzlich in die Albedo.
-- **Wind:** ein Böenfeld, Ausschlag und Frequenz je Art (`Tree::wind`), im Bestand gedämpft; `veg_sheen` lässt die Böe
-  als Lichtwelle über Laub und Gras laufen (auch dort sichtbar, wo der Ausschlag unter
-  einem Pixel liegt); `world_prev` trägt
-  dieselbe Verschiebung zur Zeit des Vorbilds. Nicht enthalten: Größenänderung durch
-  Kartensymbol und Stufenwechsel bei bewegter Kamera.
+- **Eigenverschattung (ao):** `light.wgsl` nimmt Himmel und Abpraller mit `surface_ao(s)`
+  mal, die Sonne nicht. `veg_ao_baked=1` legt sie zum Vergleich zusätzlich in die Albedo.
+- **Wind:** Die Auswahl fragt `wind_at` einmal je Pflanze (`plant_stir` in `wind.wgsl`) und
+  legt Neigung jetzt und im Vorbild, Unruhe und Blitz in die Instanz; der Vertex-Shader
+  biegt mit der Biegelinie der Art (`Tree::wind`). Trifft die Front, schießt die Krone über
+  und federt zurück. An der Front drehen sich Blätter auf ihre helle Unterseite
+  (`veg_sheen`, Stärke je Art: `silver` in `library.rs`); solche Pixel tragen `FLAG_GUST`,
+  die Licht-Stufe meldet sie dem TAAU als reaktiv. `world_prev` trägt dieselbe Verschiebung
+  zur Zeit des Vorbilds. Nicht enthalten: Größenänderung durch Kartensymbol und
+  Stufenwechsel bei bewegter Kamera.
 - **Zweite Ansicht** (Schattenkarte): `cull_depth(encoder, ctx, view_proj, px)` vor,
   `draw_depth_only(pass, ctx)` im Tiefenpass; Muster `Renderer::vegetation_depth`.
 

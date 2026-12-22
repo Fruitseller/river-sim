@@ -30,6 +30,8 @@ struct ShadePoint {
 
 // Flag der Klasse `vegetation`: Laub, durchscheinend.
 const FLAG_FOLIAGE: u32 = 1u;
+// Ebenso: eine Böe ändert gerade die Farbe, ohne dass sich etwas bewegt.
+const FLAG_GUST: u32 = 4u;
 
 fn shade_point(world: vec3<f32>, normal: vec3<f32>) -> ShadePoint {
     return ShadePoint(world, normal, vec2<f32>(-1.0), 0u, 0u);

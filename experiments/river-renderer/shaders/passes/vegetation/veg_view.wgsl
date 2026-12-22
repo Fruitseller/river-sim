@@ -9,7 +9,7 @@ struct View {
 
 @group(3) @binding(7) var<uniform> view: View;
 
-// Eine sichtbare Pflanze in einer Zeichenliste (32 Byte), fertig für den Vertex-Shader.
+// Eine sichtbare Pflanze in einer Zeichenliste (48 Byte), fertig für den Vertex-Shader.
 struct Instance {
     pos: vec3<f32>,
     size: f32,
@@ -17,6 +17,9 @@ struct Instance {
     mesh: u32,       // 0–7 Mesh, 8–15 Laub-Anteil f, 16–23 Gewicht der Stufe, 24–31 Phase
     tint: u32,       // wie Plant
     extra: u32,      // 0–23 wie Plant, 24–31 Nummer
+    lean: vec2<u32>, // wind.wgsl: `Stir`
+    air: u32,
+    pad: u32,
 }
 
 fn own_view() -> bool {

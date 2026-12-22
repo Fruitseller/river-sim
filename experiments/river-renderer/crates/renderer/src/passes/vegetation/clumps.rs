@@ -82,6 +82,8 @@ fn entry(family: usize, variant: usize) -> Entry {
         profile: [radius; 8],
         albedo: [1.0, 1.0, 1.0, 0.0],
         wind: [0.05 * top, 0.25, 0.012 * top, 1.0],
+        // Nadelholz, Kiefer, Laubwolke, Dickicht.
+        center: [0.0, 0.0, 0.0, [0.05, 0.15, 0.40, 0.10][family]],
         ..Default::default()
     };
     let empty = [flora::Mesh::default(), flora::Mesh::default()];

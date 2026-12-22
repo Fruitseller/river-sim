@@ -64,7 +64,7 @@ pub struct Hull {
     pub albedo: [f32; 4],
     /// Stamm: Ausschlag (Mesh-Einheiten), Frequenz (Hz); Laub ebenso. 0 = starr.
     pub wind: [f32; 4],
-    /// Mitte und halbe Kanten der Hülle aller Stufen.
+    /// Mitte und halbe Kanten der Hülle aller Stufen; `center.w` Silber der Blattunterseite.
     pub center: [f32; 4],
     pub extent: [f32; 4],
     /// Dreiecke je Stufe, 0 = fehlt.
@@ -178,7 +178,7 @@ pub(crate) fn cache_dir() -> std::path::PathBuf {
 
 /// Ausschlag bei Gewicht und Nachgiebigkeit 1 in voller Böe, in Mesh-Einheiten.
 /// Das Gewicht der Meshes ist schon die Biegelinie (flora/README § Wind).
-const WIND_REACH: f32 = 0.13;
+const WIND_REACH: f32 = 0.18;
 
 fn wind(t: &flora::Tree) -> [f32; 4] {
     let w = t.wind();
@@ -199,6 +199,7 @@ fn entries() -> Vec<Entry> {
             profile: c.profile,
             albedo: [r, g, b, 0.0],
             wind: wind(&t),
+            center: [0.0, 0.0, 0.0, silver(t.species)],
             ..Default::default()
         };
         Entry { lods: t.lods, hull, rooted: false }
@@ -214,7 +215,8 @@ fn entries() -> Vec<Entry> {
             extinction: 1.0,
             profile: [radius; 8],
             albedo: [r, g, b, 0.0],
-            wind: if rigid { [0.0; 4] } else { [0.35 * h, 0.5, 0.09 * h, 1.1] },
+            wind: if rigid { [0.0; 4] } else { [0.45 * h, 0.5, 0.09 * h, 1.1] },
+            center: [0.0, 0.0, 0.0, if rigid { 0.0 } else { 0.5 }],
             ..Default::default()
         };
         // Ihre zwei Stufen haben so viele Dreiecke wie die groben der Bäume.
@@ -222,6 +224,21 @@ fn entries() -> Vec<Entry> {
         Entry { lods: empty.into_iter().chain(p.lods).collect(), hull, rooted: true }
     });
     trees.chain(ground).chain(clumps::entries()).collect()
+}
+
+/// Wie viel heller die Blattunterseite ist, 0…1: Weide und Pappel filzig weiß, Esche
+/// und Birke matt, Nadeln drehen sich nicht.
+fn silver(s: Species) -> f32 {
+    match s {
+        Species::Willow => 1.0,
+        Species::Poplar => 0.9,
+        Species::Ash => 0.65,
+        Species::Birch => 0.5,
+        Species::Alder | Species::Beech | Species::Maple | Species::Oak | Species::Shrub => 0.45,
+        Species::Larch | Species::Pine => 0.15,
+        Species::MountainPine | Species::Spruce | Species::Fir => 0.05,
+        Species::Snag => 0.0,
+    }
 }
 
 /// Mittlere Farbe des Laubs ohne Holz (`Tree::albedo` mittelt den Stamm mit).
@@ -242,7 +259,7 @@ fn build() -> Data {
         let lo = points().fold(Vec3::splat(f32::MAX), Vec3::min).min(Vec3::ZERO);
         let hi = points().fold(Vec3::splat(f32::MIN), Vec3::max);
         let (center, extent) = ((lo + hi) * 0.5, ((hi - lo) * 0.5).max(Vec3::splat(1e-6)));
-        hull.center = center.extend(0.0).to_array();
+        hull.center = center.extend(hull.center[3]).to_array();
         hull.extent = extent.extend(0.0).to_array();
         for (lod, m) in e.lods.iter().enumerate() {
             hull.triangles[lod] = m.triangles() as f32;

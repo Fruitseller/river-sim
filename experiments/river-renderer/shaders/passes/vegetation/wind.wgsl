@@ -1,49 +1,46 @@
-// Wind: EIN Böenfeld über der Landschaft, Ausschlag und Frequenz je Mesh (`Hull::wind`).
+// Antwort der Pflanzen auf den Wind. Was je Pflanze gleich ist (Neigung, Böe, Blitz),
+// rechnet die Auswahl (cull.wgsl) einmal; der Vertex-Shader biegt und flirrt damit.
 #import "common/frame.wgsl"
+#import "common/wind.wgsl"
 #import "passes/vegetation/veg.wgsl"
 
-struct Sway {
-    now: vec3<f32>,
-    before: vec3<f32>,   // im Vorbild, für gb_motion
+// Neigung in Vielfachen des Ausschlags `Hull::wind.x`, etwa −0,4…1,6. Zustandslos:
+// das Nachschwingen folgt aus dem Unterschied zur Böe eine Viertelschwingung früher.
+// Trifft die Front, schießt die Krone über, dahinter federt sie zurück.
+fn plant_lean(root: vec2<f32>, height: f32, hz: f32, time: f32) -> vec2<f32> {
+    let w = wind_at(root, height, time);
+    let before = wind_at(root, height, time - 0.25 / max(hz, 0.1));
+    let ring = 0.15 * sin(TAU * hz * time + dot(root, vec2<f32>(3.1, 2.3)));
+    return w.dir * ((0.25 * w.mean + w.gust * (0.8 + ring) + 0.5 * (w.gust - before.gust)));
 }
 
-// Böen ziehen als gekrümmte Fronten mit dem Westwind der Sim über die Insel, 0…1.
-fn gust(xz: vec2<f32>, time: f32) -> f32 {
-    let along = dot(xz, vec2<f32>(0.94, 0.34));
-    let across = dot(xz, vec2<f32>(-0.34, 0.94));
-    let a = sin(along * 0.85 - time * 1.0 + sin(across * 0.55 + time * 0.21) * 1.6);
-    let b = sin(along * 2.3 + across * 0.9 - time * 1.9 + 1.7);
-    // Quer dazu zerfällt die Front in Böen, sonst liefe sie als Streifen durch.
-    let patchy = 0.62 + 0.38 * sin(across * 0.9 + along * 0.31 + time * 0.27 + 0.8 * sin(along * 0.4));
-    return smoothstep(-0.5, 1.4, a + 0.35 * b) * patchy;
+// Blitz 0…1, für Kronen, Gras und den fernen Wiesenton dieselbe Kurve: die Vorderkante
+// leuchtet auf und klingt ab, ein Rest bleibt, solange die Böe weht. Zieht nach
+// common/meadow_wind.wgsl um, sobald die Datei da ist.
+fn meadow_flash(w: Wind) -> f32 {
+    let edge = smoothstep(-WIND_RISE, 0.0, w.front) * exp(-max(w.front, 0.0) / 1.6);
+    return w.gust * (0.20 + 0.80 * edge);
 }
 
-// `weight` ist die Biegelinie, `reach` = Hull::wind in Welteinheiten.
-fn sway_at(root: vec3<f32>, weight: f32, phase: f32, reach: vec4<f32>, shelter: f32, time: f32) -> vec3<f32> {
-    let g = gust(root.xz, time) * (1.0 - 0.65 * shelter);
-    // Der ganze Baum neigt sich mit der Böe und schwingt nach, das Laub zittert darin.
-    let nod = g * (0.75 + 0.25 * sin(TAU * reach.y * time + dot(root.xz, vec2<f32>(3.1, 2.3))));
-    let flutter = sin(TAU * (reach.w * time + phase)) * (0.25 + 0.75 * g);
-    let bend = weight * reach.x * (0.12 + nod);
-    let lift = weight * reach.z * flutter;
-    return vec3<f32>(bend * 0.94 - lift * 0.34, -bend * bend / max(reach.x * 6.0, 1e-5) + lift * 0.4, bend * 0.34 + lift * 0.94);
+struct Stir {
+    lean: vec2<u32>,    // jetzt, im Vorbild: snorm2x16, ×2
+    air: u32,           // unorm4x8: Blitz der Front, Unruhe
 }
 
-// Verschiebung jetzt und im Vorbild; Zeit nur aus dem Frame, Standbilder bleiben gleich.
-fn wind_sway(root: vec3<f32>, weight: f32, phase: f32, reach: vec4<f32>, shelter: f32) -> Sway {
-    if (!sw_on(SW_VEG_WIND) || reach.x <= 0.0) {
-        return Sway(vec3<f32>(0.0), vec3<f32>(0.0));
-    }
-    let w = max(weight, 0.0);
-    return Sway(sway_at(root, w, phase, reach, shelter, frame.time.x),
-        sway_at(root, w, phase, reach, shelter, frame.time.x - frame.time.y));
+// Nur für die Kamera: die Schattenkarte zeigt stehende Kronen.
+fn plant_stir(root: vec2<f32>, height: f32, hz: f32) -> Stir {
+    let t = frame.time.x;
+    let w = wind_at(root, height, t);
+    let flash = sw(SW_VEG_SHEEN) * meadow_flash(w);
+    return Stir(vec2<u32>(pack2x16snorm(plant_lean(root, height, hz, t) * 0.5),
+        pack2x16snorm(plant_lean(root, height, hz, t - frame.time.y) * 0.5)),
+        pack4x8unorm(vec4<f32>(flash, 0.25 * w.mean + w.gust, 0.0, 0.0)));
 }
 
-// Lichtwelle der Böe: Laub zeigt die helle Unterseite, Gras legt sich in den Glanz.
-// 0…1 an der Spitze; bewegt sich so langsam wie die Böe, flimmert also nicht.
-fn wind_sheen(root: vec3<f32>, weight: f32, shelter: f32) -> f32 {
-    if (!sw_on(SW_VEG_WIND)) {
-        return 0.0;
-    }
-    return sw(SW_VEG_SHEEN) * gust(root.xz, frame.time.x) * (1.0 - 0.4 * shelter) * (0.35 + 0.65 * clamp(weight, 0.0, 1.0));
+// Weg eines Punkts: `weight` ist die Biegelinie, `reach` = Hull::wind in Welteinheiten.
+fn sway(lean: u32, stir: f32, weight: f32, phase: f32, reach: vec4<f32>, time: f32) -> vec3<f32> {
+    let bend = unpack2x16snorm(lean) * 2.0 * weight * reach.x;
+    let flutter = weight * reach.z * stir * sin(TAU * (reach.w * time + phase));
+    return vec3<f32>(bend.x - flutter * 0.34, flutter * 0.4 - dot(bend, bend) / max(reach.x * 6.0, 1e-5),
+        bend.y + flutter * 0.94);
 }
