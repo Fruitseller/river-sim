@@ -808,3 +808,40 @@ fn wgsl_and_rust_share_their_constants() {
     assert!(a.len() >= 12, "{a:?}");
     assert_eq!(a, b);
 }
+
+/// `channel::fields_with_floodplain` rechnet Flüsse und Auengeschichte nur einmal und
+/// liefert Bit für Bit, was die beiden einzelnen Wege liefern, auch bei verstelltem Bachmaß.
+#[test]
+fn shared_past_equals_the_separate_paths() {
+    use bytemuck::cast_slice;
+    fn raw<'a>(w: &'a channel::WaterFields, a: &'a AueFields) -> [&'a [u8]; 10] {
+        [
+            cast_slice(&w.level),
+            cast_slice(&w.channel),
+            cast_slice(&w.flow),
+            cast_slice(&w.quality),
+            cast_slice(&w.coast.data),
+            cast_slice(&w.sim),
+            cast_slice(&w.spray),
+            cast_slice(&a.time),
+            cast_slice(&a.form),
+            cast_slice(&a.chron),
+        ]
+    }
+    let mut scenes = vec![("synth-aue".to_string(), demo::scene(0.75).unwrap())];
+    if let Some(root) = std::env::var_os("RR_EXPORT_ROOT") {
+        for e in std::fs::read_dir(root).unwrap().flatten().filter(|e| e.path().join("manifest.json").is_file()) {
+            scenes.push((e.file_name().to_string_lossy().into_owned(), Scene::load(e.path()).unwrap()));
+        }
+    }
+    for (name, scene) in scenes {
+        for min_discharge in [channel::Params::default().min_discharge, 400.0] {
+            let params = channel::Params { res: 1024, min_discharge, ..Default::default() };
+            let (water, aue) = channel::fields_with_floodplain(&scene, &params).unwrap();
+            let (water2, aue2) = (channel::fields(&scene, &params).unwrap(), fields(&scene).unwrap());
+            for (k, (a, b)) in raw(&water, &aue).into_iter().zip(raw(&water2, &aue2)).enumerate() {
+                assert!(a == b, "{name}, {min_discharge}: Feld {k}");
+            }
+        }
+    }
+}

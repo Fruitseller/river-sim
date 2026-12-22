@@ -76,19 +76,24 @@ pub struct Info {
     pub all_arms: Vec<(usize, f32)>,
 }
 
-/// Rechnet die drei Felder; einmal je Szene, nach `channel::fields`.
+/// Rechnet die drei Felder; einmal je Szene. Wer auch `channel::fields` braucht, ruft
+/// `channel::fields_with_floodplain`.
 pub fn fields(scene: &Scene) -> Result<AueFields, SceneError> {
     let input = Input::new(scene)?;
+    fields_from(scene, &input, &channel::flowing(scene, &input)?)
+}
+
+/// `rivers`: `channel::flowing` zu `input`.
+pub(crate) fn fields_from(scene: &Scene, input: &Input, rivers: &[Vec<Station>]) -> Result<AueFields, SceneError> {
     let (n, res) = (input.n, RES_PER_CELL * input.n);
     let year = scene.manifest.world.year as f32;
-    let rivers = channel::flowing(scene, &input)?;
-    let slope = form::slope(&input);
-    let Past { width, banks, arms, all_arms } = past(scene, &input, &rivers, &slope)?;
-    let (level, far) = nearest_level(&input, &rivers, width);
+    let slope = form::slope(input);
+    let Past { width, banks, arms, all_arms } = past(scene, input, rivers, &slope)?;
+    let (level, far) = nearest_level(input, rivers, width);
     let far: Vec<f32> = far.iter().map(|d| d / width).collect();
-    let dry = outside_water(&input, res, &rivers, 0.0);
-    let bows = oxbow::rasterize(&input, res, &arms);
-    let surface = form::Surface::new(&input, &banks, &bows, &slope, &far, year);
+    let dry = outside_water(input, res, rivers, 0.0);
+    let bows = oxbow::rasterize(input, res, &arms);
+    let surface = form::Surface::new(input, &banks, &bows, &slope, &far, year);
     let time = (0..res * res).map(|k| [surface.year[k], banks.way[k], banks.disc[k], sample2(&level, n, k)]).collect();
     let upper = (0..res * res).map(|k| [0.0, bows[k].q, bows[k].fill, surface.on[k] * dry[k]]);
     let lower = (0..res * res)
@@ -118,7 +123,7 @@ pub fn fields(scene: &Scene) -> Result<AueFields, SceneError> {
     let detail = par_map(res * res, |k| {
         read::aue_relief(&out, [0, 1].map(|c| rect[c] + ([k % res, k / res][c] as f32 + 0.5) * texel))
     });
-    let form = form::mean_form(&input, &surface, &bows, [&level, &far], &detail, year, width);
+    let form = form::mean_form(input, &surface, &bows, [&level, &far], &detail, year, width);
     out.form.iter_mut().zip(form).for_each(|(t, v)| t[0] = half_bits(v));
     Ok(out)
 }

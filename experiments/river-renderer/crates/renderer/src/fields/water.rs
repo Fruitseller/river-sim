@@ -30,7 +30,8 @@ pub const SWITCHES: &[Switch] = &[
     Switch { name: "channel_carve", default: 1.0, doc: "Bett und Ufer ins Gelände schneiden" },
 ];
 
-/// Rechnet und registriert die Felder; einmal je Szene, `R` rechnet nicht neu.
+/// Rechnet und registriert die Felder samt denen der Aue (`aue`): beide teilen den
+/// teuersten Teil der Rechnung. Einmal je Szene, `R` rechnet nicht neu.
 pub fn register(init: &PassInit) -> anyhow::Result<()> {
     if init.fields.get("water_level").is_ok() {
         return Ok(());
@@ -40,7 +41,8 @@ pub fn register(init: &PassInit) -> anyhow::Result<()> {
         min_discharge: init.switches.get("river_min_q"),
         boulders: init.switches.get("river_boulders"),
     };
-    let f = scene::channel::fields(init.scene, &params).context("Gerinnefelder")?;
+    let (f, aue) = scene::channel::fields_with_floodplain(init.scene, &params).context("Gerinne- und Aue-Felder")?;
+    super::aue::upload(init, &aue);
     let rect = world_rect(&init.scene.manifest.world);
     let upload = |name: &str, size: usize, mips: u32, format: wgpu::TextureFormat, bytes: &[u8]| {
         init.fields.create(name, [size, size], mips, format, bytes, rect);

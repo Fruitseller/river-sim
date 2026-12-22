@@ -26,6 +26,7 @@ pub use spray::Emitter;
 pub use station::Station;
 pub use tiles::{SimTile, TILE as SIM_TILE};
 
+use crate::floodplain::{Arm, AueFields};
 use crate::{Scene, SceneError};
 
 /// Stellgrößen, die der Renderer als Schalter reicht.
@@ -186,9 +187,13 @@ fn build(
 ) -> Result<Vec<Vec<Station>>, SceneError> {
     let mut rivers = running(scene, input, quality, params)?;
     let arms = crate::floodplain::visible_arms(scene, input, &rivers)?;
-    rivers.extend(oxbow::build(input, quality, &arms));
-    oxbow::drain(input, &arms);
+    add_arms(input, quality, &mut rivers, &arms);
     Ok(rivers)
+}
+
+fn add_arms(input: &mut Input, quality: &quality::Quality, rivers: &mut Vec<Vec<Station>>, arms: &[Arm]) {
+    rivers.extend(oxbow::build(input, quality, arms));
+    oxbow::drain(input, arms);
 }
 
 /// Alle Wasserfelder (`WaterFields`).
@@ -197,6 +202,22 @@ pub fn fields(scene: &Scene, params: &Params) -> Result<WaterFields, SceneError>
     let quality = quality::Quality::new(scene, &input);
     let rivers = build(scene, &mut input, &quality, params)?;
     Ok(raster::rasterize(&input, &quality, &rivers, params))
+}
+
+/// `fields` und `floodplain::fields` zusammen, bitgleich. Beide brauchen dieselben
+/// Flüsse und dieselbe Auengeschichte; hier entstehen sie einmal.
+pub fn fields_with_floodplain(scene: &Scene, params: &Params) -> Result<(WaterFields, AueFields), SceneError> {
+    // Die Aue rechnet immer mit den Flüssen der Vorgabe.
+    if params.min_discharge != Params::default().min_discharge {
+        return Ok((fields(scene, params)?, crate::floodplain::fields(scene)?));
+    }
+    let mut input = Input::new(scene)?;
+    let quality = quality::Quality::new(scene, &input);
+    let mut rivers = running(scene, &input, &quality, params)?;
+    // Zuerst die Aue: `add_arms` nimmt `input` danach Wasser weg.
+    let aue = crate::floodplain::fields_from(scene, &input, &rivers)?;
+    add_arms(&mut input, &quality, &mut rivers, &aue.info.arms);
+    Ok((raster::rasterize(&input, &quality, &rivers, params), aue))
 }
 
 pub(crate) fn smoothstep(a: f32, b: f32, x: f32) -> f32 {

@@ -18,12 +18,17 @@ use crate::switches::Switch;
 pub const SWITCHES: &[Switch] =
     &[Switch { name: "aue_relief", default: 1.0, doc: "Uferwälle, Altarm-Mulden und Kanten der Aue im Höhenfeld" }];
 
-/// Rechnet und registriert die Felder; einmal je Szene, `R` rechnet nicht neu.
+/// Rechnet und registriert die Felder, falls `water::register` das nicht schon tat.
 pub fn register(init: &PassInit) -> anyhow::Result<()> {
     if init.fields.get("aue_time").is_ok() {
         return Ok(());
     }
-    let f = scene::floodplain::fields(init.scene).context("Aue-Felder")?;
+    upload(init, &scene::floodplain::fields(init.scene).context("Aue-Felder")?);
+    Ok(())
+}
+
+/// Auch für `water::register`, das die Aue mitrechnet.
+pub fn upload(init: &PassInit, f: &scene::floodplain::AueFields) {
     let size = [f.res, f.res];
     init.fields.create("aue_form", [f.res, 2 * f.res], 1, F::Rgba16Float, bytemuck::cast_slice(&f.form), f.rect);
     init.fields.create(
@@ -35,7 +40,6 @@ pub fn register(init: &PassInit) -> anyhow::Result<()> {
         f.rect,
     );
     init.fields.create("aue_time", size, 1, F::Rgba32Float, bytemuck::cast_slice(&f.time), f.rect);
-    Ok(())
 }
 
 /// Bindungen 5–7 der Gruppe 1, in dieser Reihenfolge.
