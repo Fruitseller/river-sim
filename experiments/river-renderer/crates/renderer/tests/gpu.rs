@@ -228,6 +228,37 @@ fn a_successor_glides_from_the_old_ground_to_its_own() {
     assert_eq!(apart(&last, &last, [0, 2]), 0.0, "am Ende die eigene Form");
 }
 
+/// Große Uploads laufen über einen eigenen Puffer: jede Schicht und Stufe kommt an, auch mit
+/// Zeilen, die nicht auf 256 Bytes aufgehen.
+#[test]
+fn large_uploads_arrive_whole() {
+    use renderer::memory::Tracked;
+    if std::env::var_os("RR_GPU_TESTS").is_none() {
+        return;
+    }
+    let gpu = Gpu::headless().unwrap();
+    let data: Vec<f32> = (0..(301 * 300 + 150 * 150) * 4).map(|k| k as f32).collect();
+    let texture = gpu.device.texture_with(
+        &gpu.queue,
+        &wgpu::TextureDescriptor {
+            label: Some("Probe"),
+            size: wgpu::Extent3d { width: 301, height: 300, depth_or_array_layers: 1 },
+            mip_level_count: 2,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba32Float,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+            texture_binding_view_dimension: None,
+        },
+        bytemuck::cast_slice(&data),
+    );
+    let (first, second) = data.split_at(301 * 300 * 4);
+    assert!(read_f32(&gpu, &texture, 0, 4) == first, "Stufe 0");
+    assert!(read_f32(&gpu, &texture, 1, 4) == second, "Stufe 1");
+    renderer::gpu::check_errors().unwrap();
+}
+
 /// V = 0 ändert kein Bild, ein Hügel aus V ist zu sehen, und `lift=0` schaltet ihn ab.
 #[test]
 fn lift_raises_the_ground_at_once() {

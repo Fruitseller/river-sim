@@ -83,11 +83,7 @@ impl Tracked for wgpu::Device {
 
     #[track_caller]
     fn texture_with(&self, queue: &wgpu::Queue, desc: &wgpu::TextureDescriptor, data: &[u8]) -> wgpu::Texture {
-        note_texture(
-            self.create_texture_with_data(queue, desc, TextureDataOrder::LayerMajor, data),
-            desc.label,
-            Location::caller(),
-        )
+        note_texture(upload(self, queue, desc, data), desc.label, Location::caller())
     }
 
     #[track_caller]
@@ -99,6 +95,69 @@ impl Tracked for wgpu::Device {
     fn buffer_with(&self, desc: &BufferInitDescriptor) -> wgpu::Buffer {
         note_buffer(self.create_buffer_init(desc), desc.label, Location::caller())
     }
+}
+
+/// Ab dieser Größe geht ein Upload über einen eigenen Puffer.
+const LARGE: usize = 1 << 20;
+
+/// Textur anlegen und füllen, ohne den Faden aufzuhalten, der zeichnet. `Queue::write_texture`
+/// kopiert die Daten unter der Sperre, die auch jedes `write_buffer` und `submit` eines Bilds
+/// braucht; bei den 134 MB des Wasserspiegels wartete ein Bild des Spiels so lange mit. Hier
+/// kopiert die CPU in einen eigenen Puffer, gesperrt ist nur das Einreichen.
+fn upload(device: &wgpu::Device, queue: &wgpu::Queue, desc: &wgpu::TextureDescriptor, data: &[u8]) -> wgpu::Texture {
+    if data.len() < LARGE || desc.dimension != wgpu::TextureDimension::D2 {
+        return device.create_texture_with_data(queue, desc, TextureDataOrder::LayerMajor, data);
+    }
+    let texture =
+        device.create_texture(&wgpu::TextureDescriptor { usage: desc.usage | wgpu::TextureUsages::COPY_DST, ..*desc });
+    let block = desc.format.block_copy_size(None).expect("Farbformat");
+    let (bw, bh) = desc.format.block_dimensions();
+    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("upload") });
+    let mut rest = data;
+    for layer in 0..desc.size.depth_or_array_layers {
+        for mip in 0..desc.mip_level_count {
+            // Kopiert werden ganze Blöcke, auch wo die Stufe kleiner ist als einer.
+            let [width, height] = [(desc.size.width, bw), (desc.size.height, bh)]
+                .map(|(size, block)| (size >> mip).max(1).next_multiple_of(block));
+            let (row, rows) = ((width / bw * block) as usize, height / bh);
+            let padded = row.next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT as usize);
+            let (level, after) = rest.split_at(row * rows as usize);
+            rest = after;
+            // Lebt nur bis zum Ende dieser Kopie, darum nicht in der Aufstellung.
+            let staging = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("upload"),
+                size: (padded * rows as usize) as u64,
+                usage: wgpu::BufferUsages::MAP_WRITE | wgpu::BufferUsages::COPY_SRC,
+                mapped_at_creation: true,
+            });
+            {
+                let mut to = staging.get_mapped_range_mut(..).expect("beim Anlegen gemappt");
+                for (k, from) in level.chunks_exact(row).enumerate() {
+                    to.slice(k * padded..k * padded + row).copy_from_slice(from);
+                }
+            }
+            staging.unmap();
+            encoder.copy_buffer_to_texture(
+                wgpu::TexelCopyBufferInfo {
+                    buffer: &staging,
+                    layout: wgpu::TexelCopyBufferLayout {
+                        offset: 0,
+                        bytes_per_row: Some(padded as u32),
+                        rows_per_image: None,
+                    },
+                },
+                wgpu::TexelCopyTextureInfo {
+                    texture: &texture,
+                    mip_level: mip,
+                    origin: wgpu::Origin3d { x: 0, y: 0, z: layer },
+                    aspect: wgpu::TextureAspect::All,
+                },
+                wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
+            );
+        }
+    }
+    queue.submit([encoder.finish()]);
+    texture
 }
 
 fn note_texture(t: wgpu::Texture, label: wgpu::Label, from: &Location<'static>) -> wgpu::Texture {
