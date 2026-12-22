@@ -24,6 +24,17 @@ use anyhow::Context;
 
 const LOCK: &str = "/tmp/rr-schwer.lock";
 
+fn holder(lock: &Path) -> Option<u32> {
+    std::fs::read_to_string(lock.join("pid")).ok()?.trim().parse().ok()
+}
+
+/// Halter aller Plätze der Schleuse: `LOCK` und daneben `…lock2`, `…lock3` und so fort.
+fn holders(first: &Path) -> Vec<u32> {
+    let (Some(dir), Some(name)) = (first.parent(), first.file_name().and_then(|n| n.to_str())) else { return vec![] };
+    let slots = std::fs::read_dir(dir).into_iter().flatten().flatten();
+    slots.filter(|e| e.file_name().to_string_lossy().starts_with(name)).filter_map(|e| holder(&e.path())).collect()
+}
+
 /// Gibt die Sperre beim Fallenlassen frei.
 pub struct Guard {
     held: bool,
@@ -165,25 +176,34 @@ fn gate(args: &[String], over: Option<std::ffi::OsString>) -> Option<PathBuf> {
     args.iter().filter_map(root).map(|r| r.join("_abgabe/schwer.sh")).find(|p| p.is_file())
 }
 
+/// Misst der Befehl Zeiten? Dann muss er allein laufen (`RR_MESSUNG=1` der Schleuse).
+fn measures(args: &[String]) -> bool {
+    args.first().is_some_and(|a| a == "bench") || args.iter().any(|a| a == "--timings")
+}
+
 /// Nimmt die Sperre für einen schweren Job; wartet auf Akku und andere Jobs.
 pub fn heavy() -> anyhow::Result<Guard> {
     let own = std::process::id();
-    let holder = std::fs::read_to_string(Path::new(LOCK).join("pid")).ok().and_then(|t| t.trim().parse().ok());
-    if !holder.is_some_and(|h| descends(&processes(), own, h)) {
-        let args: Vec<String> = std::env::args().collect();
-        if let Some(gate) = gate(&args[1..], std::env::var_os("RR_GATE")) {
-            use std::os::unix::process::CommandExt;
-            let own = std::env::current_exe()?;
-            // Ersetzt diesen Prozess; kehrt nur bei einem Fehler zurück.
-            return Err(std::process::Command::new(&gate).arg(own).args(&args[1..]).exec())
-                .with_context(|| format!("Schleuse {} nicht startbar", gate.display()));
+    let all = processes();
+    if holders(Path::new(LOCK)).into_iter().any(|h| descends(&all, own, h)) {
+        return Ok(Guard { held: false });
+    }
+    // Hält kein Vorfahr einen Platz, geht es durch die Schleuse.
+    let args: Vec<String> = std::env::args().collect();
+    if let Some(gate) = gate(&args[1..], std::env::var_os("RR_GATE")) {
+        use std::os::unix::process::CommandExt;
+        let mut job = std::process::Command::new(&gate);
+        job.arg(std::env::current_exe()?).args(&args[1..]);
+        if measures(&args[1..]) {
+            job.env("RR_MESSUNG", "1");
         }
+        // Ersetzt diesen Prozess; kehrt nur bei einem Fehler zurück.
+        return Err(job.exec()).with_context(|| format!("Schleuse {} nicht startbar", gate.display()));
     }
     let mut mark: Option<Waiting> = None;
     let mut told = String::new();
     loop {
-        let holder = std::fs::read_to_string(Path::new(LOCK).join("pid")).ok();
-        let holder: Option<u32> = holder.and_then(|t| t.trim().parse().ok());
+        let holder = holder(Path::new(LOCK));
         let all = holder.map(|_| processes()).unwrap_or_default();
         if holder.is_some_and(|h| descends(&all, own, h)) {
             return Ok(Guard { held: false });
@@ -256,6 +276,27 @@ mod tests {
         assert_eq!(gate(&["shot".into(), "synth".into()], None), None);
         assert_eq!(gate(&args, Some(root.join("fehlt").into())), None);
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn every_slot_of_the_gate_counts() {
+        let root = std::env::temp_dir().join(format!("rr-slots-{}", std::process::id()));
+        for (slot, pid) in [("x.lock", "11"), ("x.lock2", "22\n"), ("x.lock3", "33"), ("x.wait", "44"), ("x.lock4", "")]
+        {
+            std::fs::create_dir_all(root.join(slot)).unwrap();
+            std::fs::write(root.join(slot).join("pid"), pid).unwrap();
+        }
+        let mut found = holders(&root.join("x.lock"));
+        found.sort();
+        assert_eq!(found, [11, 22, 33]);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn timed_commands_ask_to_run_alone() {
+        let args = |s: &str| s.split(' ').map(String::from).collect::<Vec<_>>();
+        assert!(measures(&args("bench exports/1337-nah")) && measures(&args("shot x --out a.png --timings")));
+        assert!(!measures(&args("shot x --out bench")) && !measures(&args("path x --mp4 a.mp4")));
     }
 
     #[test]
