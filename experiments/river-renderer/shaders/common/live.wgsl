@@ -125,5 +125,7 @@ fn front_flow(xz: vec2<f32>) -> vec2<f32> {
     }
     let g = vec2<f32>(s.x - s.y, s.z - s.w) / (2.0 * d);
     let steep = length(g);
-    return g / max(steep, 1e-4) * smoothstep(0.02, 0.15, steep);
+    // Die Front braucht rund 0,4 s je Einheit. Ein Sprung der Zeiten ist keine schnelle Front,
+    // sondern der Rand eines Sees, der erst später überläuft.
+    return g / max(steep, 1e-4) * smoothstep(0.02, 0.15, steep) * (1.0 - smoothstep(0.8, 1.6, steep));
 }
