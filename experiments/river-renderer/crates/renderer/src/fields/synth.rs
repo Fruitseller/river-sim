@@ -347,8 +347,9 @@ fn prepared_heights(scene: &Scene, min_discharge: f32) -> anyhow::Result<Vec<f32
     // Nur Meereszellen mitteln: Land zöge den Grund an der Küste hoch.
     let wet: Vec<f32> = raw.iter().map(|&h| f32::from(h < sea)).collect();
     let (mut floor, mut weight) = (raw.iter().zip(&wet).map(|(h, m)| h * m).collect::<Vec<_>>(), wet.clone());
-    // Weiten in Welteinheiten: σ ≈ 0,54 für den Grund, Radius 0,31 für die Schließung.
-    let passes = (24.0 * (0.156 / w.cell).powi(2)).round() as usize;
+    // Weiten in Welteinheiten: σ ≈ 0,38 für den Grund, Radius 0,31 für die Schließung. Weiter
+    // geglättet verschöbe der Grund ganze Blöcke (0,54: 0,14 an der Schelfkante, jetzt 0,08).
+    let passes = (12.0 * (0.156 / w.cell).powi(2)).round() as usize;
     let radius = (0.31 / w.cell).round() as usize;
     for _ in 0..passes {
         (floor, weight) = (binomial(&floor, n), binomial(&weight, n));
