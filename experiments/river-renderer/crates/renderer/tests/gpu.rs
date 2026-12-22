@@ -1165,6 +1165,71 @@ fn export_rig(sets: &[&str]) -> Option<Rig> {
     Some(Rig { gpu, r, off, camera })
 }
 
+/// Strömungssimulation: Ruhe bleibt Ruhe (Meer ohne Dünung über unebenem Grund),
+/// der Fluss läuft im Mittel wie das analytische Feld, nichts läuft davon.
+#[test]
+fn simulated_water_is_balanced_and_flows_downstream() {
+    let sets = ["height_res=512", "channel_res=512", "water_swell=0", "water_sim_warmup=6"];
+    let Some(mut t) = rig("stroemung", &sets) else { return };
+    let camera = t.camera;
+    t.frame(&camera);
+    let sim = read_half(&t.gpu, &t.r.fields().get("sim_flow").unwrap().texture);
+    let still = read_f32(&t.gpu, &t.r.fields().get("coast").unwrap().texture, 0, 2);
+    let level = read_f32(&t.gpu, &t.r.fields().get("water_level").unwrap().texture, 0, 2); // Meer der Synth-Szene: 0
+    let flow = read_half(&t.gpu, &t.r.fields().get("flow_velocity").unwrap().texture);
+    let (res, n) = (512usize, 64usize);
+    let (mut sea, mut agree, mut river) = (0, 0.0f64, 0.0f64);
+    for (k, c) in sim.iter().enumerate().filter(|(_, c)| c[3] >= 1.0) {
+        assert!(c.iter().all(|v| v.is_finite()) && c[0].hypot(c[1]) < 1.7 && c[2].abs() < 0.45, "Texel {k}: {c:?}");
+        let (x, z) = (k % res, k / res);
+        let off = still[2 * (z * n / res * n + x * n / res)];
+        let f = flow[(z / 2) * (res / 2) + x / 2];
+        // Fern der Mündung (der Fluss läuft bei |x| < 12 ins Meer).
+        let far = (x as f32 / res as f32 - 0.5).abs() * 100.0 > 25.0;
+        if off > 0.8 && far && level[2 * k].abs() < 0.005 {
+            sea += 1;
+            assert!(c[2].abs() < 0.01 && c[0].hypot(c[1]) < 0.05, "Meer bei Abstand {off}: {c:?}");
+        }
+        if off < -1.0 && f[0].hypot(f[1]) > 0.05 {
+            agree += (c[0] * f[0] + c[1] * f[1]) as f64;
+            river += (f[0] * f[0] + f[1] * f[1]) as f64;
+        }
+    }
+    println!("Meer {sea} Texel; Strömung entlang des analytischen Felds: {:.2}", agree / river);
+    assert!(sea > 50 && river > 0.0 && (0.4..1.8).contains(&(agree / river)), "{sea} {agree} {river}");
+}
+
+fn read_half(gpu: &Gpu, t: &wgpu::Texture) -> Vec<[f32; 4]> {
+    let row = (t.width() * 8).next_multiple_of(256);
+    let buffer = gpu.device.create_buffer(&wgpu::BufferDescriptor {
+        label: None,
+        size: (row * t.height()) as u64,
+        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+        mapped_at_creation: false,
+    });
+    let mut encoder = gpu.device.create_command_encoder(&Default::default());
+    encoder.copy_texture_to_buffer(
+        t.as_image_copy(),
+        wgpu::TexelCopyBufferInfo {
+            buffer: &buffer,
+            layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(row), rows_per_image: None },
+        },
+        wgpu::Extent3d { width: t.width(), height: t.height(), depth_or_array_layers: 1 },
+    );
+    gpu.queue.submit([encoder.finish()]);
+    buffer.map_async(wgpu::MapMode::Read, .., |r| r.unwrap());
+    gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+    let data = buffer.get_mapped_range(..).unwrap();
+    let decode = |b: u16| {
+        let (s, e, m) = (if b >> 15 == 1 { -1.0 } else { 1.0 }, (b >> 10) & 31, (b & 1023) as f32);
+        s * if e == 0 { m * 2f32.powi(-24) } else { (1.0 + m / 1024.0) * 2f32.powi(e as i32 - 15) }
+    };
+    data.chunks_exact(row as usize)
+        .flat_map(|r| bytemuck::pod_collect_to_vec::<u8, [u16; 4]>(&r[..(t.width() * 8) as usize]))
+        .map(|c| c.map(decode))
+        .collect()
+}
+
 fn read_f32(gpu: &Gpu, t: &wgpu::Texture, mip: u32, comps: u32) -> Vec<f32> {
     let [size, height] = [t.width(), t.height()].map(|s| (s >> mip).max(1));
     let row = (size * comps * 4).next_multiple_of(256);

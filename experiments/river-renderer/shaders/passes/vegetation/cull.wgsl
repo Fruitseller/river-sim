@@ -8,6 +8,7 @@
 // Übergangszone steht die Pflanze in zwei Listen mit Gewicht w und 1 − w.
 #import "passes/vegetation/veg_view.wgsl"
 #import "passes/vegetation/wind.wgsl"
+#import "common/channel.wgsl"
 
 @group(3) @binding(0) var<storage, read> plants: array<Plant>;
 @group(3) @binding(1) var<storage, read> hulls: array<Hull>;
@@ -70,6 +71,28 @@ fn behind_terrain(top: vec3<f32>, start: f32) -> bool {
 
 var<private> sky_floor: f32;
 
+// Freie Sicht auf Flüsse: Aus der Ferne blickt die Kamera flach, und die Bäume sind
+// als Kartensymbol vergrößert; ein Uferwald verdeckte damit ganze Läufe. Liegt in
+// Blickrichtung hinter der Pflanze ein breiter Lauf, bleibt ihr Wipfel unter der
+// Sichtlinie dorthin. Liefert den Faktor auf die Größe (1 = nichts dahinter).
+fn river_sight(p: vec3<f32>, height: f32, dist: f32) -> f32 {
+    let strength = sw(SW_VEG_RIVER_SIGHT) * smoothstep(20.0, 34.0, dist);
+    let eye = frame.camera_pos.xyz - p;
+    let flat_len = max(length(eye.xz), 1e-3);
+    let slope = max(eye.y / flat_len, 0.05);
+    let reach = height / slope;
+    if (strength <= 0.0 || reach < 0.15) {
+        return 1.0;
+    }
+    var limit = 1.0;
+    for (var i = 0; i < 7; i++) {
+        let t = reach * (f32(i) + 0.5) / 7.0;
+        let wide = smoothstep(0.14, 0.28, flow_at_lod(p.xz - eye.xz / flat_len * t, 1.5).w);
+        limit = min(limit, mix(1.0, clamp(t / reach, 0.25, 1.0), wide));
+    }
+    return mix(1.0, limit, strength);
+}
+
 // Anteil, zu dem Bestands-Körper die Einzelbäume vertreten. Maß ist die Höhe eines
 // Waldbaums im Bild, bezogen auf 1410 Zeilen: dieselbe Kamera sieht in jeder
 // Auflösung dieselbe Mischung.
@@ -105,6 +128,9 @@ fn pick(p: Plant) -> Pick {
     }
     if (size <= 0.0 || grown <= 0.02) {
         return none;
+    }
+    if ((p.extra & PLANT_GROUND) == 0u) {
+        size *= river_sight(p.pos, hull.top * size, dist);
     }
     let width = plant_width(p);
     let mid = p.pos + vec3<f32>(0.0, 0.5 * hull.top * size, 0.0);

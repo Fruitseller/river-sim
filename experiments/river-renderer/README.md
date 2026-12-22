@@ -88,7 +88,7 @@ Schalter (`--set name=wert`, im Viewer per Taste; Liste druckt jeder Lauf):
 `jitter render_scale channel_res river_min_q channel_carve aue_relief height_res surface_godot surface_synth surface_talus surface_route terrain terrain_px terrain_morph
 synth_budget surface_rock surface_material surface_micro surface_top relief_res relief_levels relief_budget
 surface_detail surface_space surface_shade surface_debug aue_ground boulders water water_* vegetation veg_meadow
-veg_size veg_symbol veg_thin veg_full veg_budget veg_prune veg_occlude veg_aggregate veg_fade
+veg_size veg_symbol veg_river_sight veg_thin veg_full veg_budget veg_prune veg_occlude veg_aggregate veg_fade
 veg_leaf_split veg_wind veg_sheen veg_ao veg_ao_baked veg_debug sun sky_light debug_view
 sun_disk stress taa taa_frames taa_clip dof dof_tilt bloom sharpen exposure tonemap`, Licht und Luft s. u. `debug_view`: 1 Albedo,
 2 Normale, 3 Tiefe, 4 Klasse, 5 Rauheit, 6 Bewegung (|Pixel| / 16), 7 Sonnen-
@@ -435,48 +435,79 @@ magenta. `rr sweep … --arc 0 --zoom 1 --ramp veg_budget=0.45:0.3` zeigt nur LO
 ## Wasser und Gerinne
 
 Der Wasserspiegel ist ein Feld, keine Geometrie. `scene::channel` (CPU, ohne GPU
-testbar) rechnet aus Mäander-Läufen, D8-Netz, `filled` und Meeresspiegel einmal je
-Szene vier Raster; `common/channel.wgsl` (Gruppe 1, in jedem Shader mit
-`surface`) ist der einzige Lesezugang:
+testbar) rechnet einmal je Szene aus Mäander-Läufen, D8-Netz, Altarmen, `filled`,
+Eis und Meeresspiegel vier Raster; `common/channel.wgsl` (Gruppe 1, überall mit
+`surface` gebunden) ist der einzige Lesezugang:
 
 | Feld | Kanäle |
 | --- | --- |
 | `water_level` (Rg32Float, 4096²) | R Spiegel W (Welt-Y; jenseits des Ufers unter das Gelände fallend, ohne Wasser −100) · G Untergrenze des Geländes |
-| `channel` (Rgba16Float, 4096²) | R Bett-Solltiefe unter W (negativ = Obergrenze über W) · G Abstand zur Uferlinie (Welt, negativ im Wasser, gekappt bei 4) · B −1 Gleithang … +1 Prallhang · A 0 Kolk … 1 Riffel |
+| `channel` (Rgba16Float, 4096²) | R Bett-Solltiefe unter W (negativ = Obergrenze über W) · G Abstand zur Uferlinie (Welt, negativ im Wasser, gekappt bei 4) · B −1 Gleithang … +1 Prallhang · A 0 Kolk … 1 Riffel, **negativ = Altarm** (−0,05 offen … −1 verlandet, dort Schilf) |
 | `flow_velocity` (Rgba16Float, 2048², Mips) | RG Geschwindigkeit xz (Welt/s) · B Weißwasser · A Halbbreite (Welt, 0 = kein Gerinne) |
+| `water_quality` (Rgba8Unorm, 2048²) | R Fracht · G Gletschermilch · B Huminstoffe · A Bindung der Simulation |
 | `coast` (Rg32Float, n²) | R Abstand zur Küste (+ im Meer) · G Wellen-Laufzeit zur Küste (s) |
+| `sim_flow` (Rgba16Float, 4096², je Bild) | RG simulierte Geschwindigkeit · B Spiegel − W · A 0 außerhalb der Kacheln, sonst 1 + Schaumquelle |
 
 ```wgsl
 struct Channel { level: f32, depth: f32, shore: f32, side: f32, riffle: f32 }
 fn channel_at(xz: vec2<f32>) -> Channel
 fn water_level_at(xz: vec2<f32>) -> f32        // < NO_WATER: weit und breit kein Wasser
 fn flow_at(xz: vec2<f32>) -> vec4<f32>         // dazu flow_at_lod(xz, lod)
+fn bar_position(c: Channel, half_width: f32) -> f32
 fn channel_carve(h: f32, xz: vec2<f32>) -> f32 // letzter Schritt der Höhen-Synthese
 ```
 
 `channel_carve` klemmt jede Geländehöhe zwischen Unter- und Obergrenze: im
 Wasser ist das Ergebnis W − Tiefe, am Ufer mindestens W + 0,008. Es addiert
-nichts, die Verfeinerung darunter ist beliebig. Wächter:
-`scene/src/channel/tests.rs` (mit `RR_EXPORT_ROOT` auch an den echten Exporten)
-und `carved_height_keeps_the_water_contract` (GPU, mit `RR_TEST_EXPORT` am Export).
+nichts, die Verfeinerung darunter ist beliebig.
+
+| Baustein | Ort |
+| --- | --- |
+| Läufe, Bäche (pendeln auf flachem Grund, beginnen am Eisrand), Zusammenflüsse | `scene/src/channel/{network,station}.rs` |
+| Querprofil, Blöcke in Schnellen, Farbgrenze hinter Zusammenflüssen | `section.rs` |
+| Fracht, Gletschermilch, Huminstoffe: Quelle je Zelle, stromab über den D8-Baum summiert, Seen klären | `quality.rs` |
+| Altarme aus `sim_oxbow_*`: Sicheln mit einem Spiegel, nass nur, wo die Sim noch **gemessene Resttiefe** hat und keine jüngere Bank sie überdeckt; der Rest ist verlandet und bleibt Gelände | `oxbow.rs` |
+| Stillwasser aus `filled` > `heights`: Seen (tief genug, ≥ 8 Zellen), in der Aue auch flache Tümpel (≥ 4 Zellen) mit Bett und Ufer aus der Mulde der Sim | `still.rs` |
+| Gischt-Quellen (Fall, Aufschlag, Felsküste) | `spray.rs` |
+
+**Strömungssimulation** (`passes/water/sim.rs`, `sim*.wgsl`): Flachwassergleichungen
+(HLLC, hydrostatische Rekonstruktion, zweite Ordnung) auf dem GEZEICHNETEN Bett, nur
+auf Kacheln mit Fluss oder Küste (rund ein Fünftel der Welt), je Bild nur auf
+sichtbaren. Quellen und Ränder folgen dem analytischen Feld, dazwischen ist die
+Strömung frei. Sie trägt Schaum und Farbstoffe mit; an der Küste läuft dieselbe
+Rechnung mit Dünung vom Außenrand, die Brandung bricht über der echten Wassertiefe.
+Nach einem Zeitsprung läuft sie `water_sim_warmup` Sekunden ein, ein Standbild hängt
+damit nur von seiner Zeit ab. `water_sim=0` ist der analytische Weg (Vergleich,
+Rückfall ohne Kacheln).
 
 `passes/water` zeichnet Fluss, See und Meer in einem Vollbild-Pass: Eintritt des
 Sehstrahls in W, Uferlinie = Schnitt mit dem gezeichneten Bett. Ausnahme sind
-Wände und Bäche unter drei Texeln Breite, dort gilt der Uferabstand. Die Tiefe
-der Oberfläche steht danach in `depth`, `WaterPass::surface_out` hat für zeitliche
-Filter Bewegung samt Strömung (xy), reaktiv (z), Deckung (w; 0 = `gb_motion`).
+Wände und Bäche unter drei Texeln Breite, dort gilt der Uferabstand. In der Totale
+scheinen schmale Läufe durch das Kronendach, sonst zerfiele das Flussnetz im Wald.
+
+**Für die Nachbearbeitung:** `WaterPass::surface_out()` (Rgba16Float, Bildgröße): xy
+Bewegung der Wasseroberfläche samt Strömung (uv, jetzt − Vorbild), z reaktiv 0…1
+(Schaum, schnelles Wasser), w Deckung (0 = kein Wasser, dann gilt `gb_motion`).
+`HDR.a` trägt dieselbe Aussage als Verlässlichkeit (1 − reaktiv · Deckung); die Gischt
+senkt es um ihre Deckung. Die Tiefe der Oberfläche steht in `depth`.
 Schatten, Spiegelung (`scene_radiance`), Sonnenglanz (`sun_glint`) und Dunst kommen aus den
 gemeinsamen Helfern des Lichts. Kies und Nässe malt das Gelände (`fields/relief/shore.wgsl`);
 `record_bed` ist die Vergleichsfassung als Abziehbild (`water_bed=1`).
 
 | Schalter | Wirkung |
 | --- | --- |
-| `channel_carve` · `channel_res` · `river_min_q` | Einschnitt · Rasterkante · kleinster Bach (die letzten beiden beim Start) |
+| `channel_carve` · `channel_res` · `river_min_q` · `river_boulders` | Einschnitt · Rasterkante · kleinster Bach · Blöcke (die letzten drei beim Start) |
 | `water` · `water_bed` | Wasserfläche · Ufermaterial als Abziehbild (Vergleich, Vorgabe aus) |
-| `water_refraction` `water_absorb` `water_reflect` `water_terrain_reflection` `water_caustics` | Optik |
-| `water_waves` `water_flow` `water_rapids` `water_foam` `water_surf` | Bewegung |
+| `water_refraction` `water_absorb` `water_reflect` `water_terrain_reflection` `water_caustics` `water_quality` | Optik, Farbe aus den mitgeführten Stoffen |
+| `water_waves` `water_flow` `water_rapids` `water_foam` `water_foam_life` `water_surf` `water_spray` | Bewegung, Schaum, Gischt |
+| `water_sim` `water_sim_bind` `water_sim_warmup` `water_swell` | Simulation, Bindung ans analytische Feld, Einlauf, Dünung |
 | `water_min_px` | Mindestbreite eines Laufs in der Totale |
-| `water_debug` | 1 W − Bett, 2 Strömung, 3 Normale |
+| `water_debug` | 1 W − Bett, 2 Strömung, 3 Normale, 4 Schaum, 5 Farbstoffe, 6 Spiegel − W |
+
+Wächter: `scene/src/channel/tests.rs` (mit `RR_EXPORT_ROOT` auch an den echten
+Exporten), `carved_height_keeps_the_water_contract` und
+`simulated_water_is_balanced_and_flows_downstream` (GPU). Stützpunkte an einem Ort:
+`cargo run --release -p scene --example stations -- <export> x z radius`.
 
 ## Aue
 
@@ -583,8 +614,8 @@ pollster 1.0.3, anyhow 1.0.105. MP4 schreibt ein installiertes ffmpeg. Toolchain
 
 ## Offene Punkte
 
-- Wasser: Altarme fehlen, Bäche zeigen am Bett noch das Raster, der Sehstrahl muss
-  fallen (Kamera nie unter der Wasserfläche).
+- Wasser: der Sehstrahl muss fallen (Kamera nie unter der Wasserfläche); Bäche unter
+  fünf Texeln Breite sind nicht simuliert.
 - Die Fels-Verschiebung (bis 0,42 Welteinheiten) entsteht erst im Vertex-Shader:
   Schattenhöhen, Abpraller und Pflanzenfüße kennen nur das Feld `height`. Bänke werfen
   nur Kontaktschatten, Pflanzen am Wandfuß verschwinden stellenweise im Fels.

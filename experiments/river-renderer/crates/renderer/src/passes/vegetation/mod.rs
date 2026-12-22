@@ -31,6 +31,11 @@ pub const SWITCHES: &[Switch] = &[
     Switch { name: "veg_meadow", default: 1.0, doc: "Bodenbewuchs in der Nähe: Gras, Kraut, Blüten" },
     Switch { name: "veg_size", default: 0.7, doc: "Baumgröße: 1 = reifer Baum 52 m, 0,7 = 36 m" },
     Switch { name: "veg_symbol", default: 1.4, doc: "Kartensymbol: größter Faktor ferner Bäume (1 = aus)" },
+    Switch {
+        name: "veg_river_sight",
+        default: 1.0,
+        doc: "Ferne Bäume bleiben unter der Sichtlinie zu breiten Flüssen",
+    },
     Switch { name: "veg_thin", default: 0.6, doc: "Ausdünnung mit dem Kartensymbol, Exponent (2 = Fläche bleibt)" },
     Switch {
         name: "veg_full", default: 0.0, doc: "Qualitätsstufe: fünffaches Dreiecks-Budget, keine Bestands-Körper"

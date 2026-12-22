@@ -4,8 +4,12 @@
 //! Oberfläche und `surface_out` für zeitliche Filter. Davor rechnet ein kleiner
 //! Rechen-Pass die Wellenkacheln des Bilds.
 
+mod sim;
+mod spray;
+
 use wgpu::util::DeviceExt;
 
+use crate::fields::Dirty;
 use crate::frame::{self, FrameCtx, PassInit, tex_entry};
 use crate::switches::Switch;
 use crate::targets::{ALBEDO_FORMAT, HDR_FORMAT, Targets};
@@ -29,8 +33,23 @@ pub const SWITCHES: &[Switch] = &[
     Switch { name: "water_flow", default: 1.0, doc: "Strömung: transportierte Kräuselung und Fäden" },
     Switch { name: "water_rapids", default: 1.0, doc: "stehende Wellen und Weißwasser an Riffeln" },
     Switch { name: "water_foam", default: 1.0, doc: "Schaumstärke" },
-    Switch { name: "water_min_px", default: 1.6, doc: "Mindestbreite eines Laufs in der Totale (Pixel)" },
-    Switch { name: "water_debug", default: 0.0, doc: "1 W − Bett, 2 Strömung, 3 Normale" },
+    Switch { name: "water_min_px", default: 2.4, doc: "Mindestbreite eines Laufs in der Totale (Pixel)" },
+    Switch { name: "water_quality", default: 1.0, doc: "Wasserfarbe aus Fracht, Gletschermilch, Huminstoffen" },
+    Switch {
+        name: "water_sim",
+        default: 1.0,
+        doc: "Strömungssimulation (Flachwasser) statt nur analytischer Strömung",
+    },
+    Switch { name: "water_sim_bind", default: 0.10, doc: "Bindung der freien Strömung an das analytische Feld (1/s)" },
+    Switch { name: "water_sim_warmup", default: 8.0, doc: "Einlauf der Simulation vor dem ersten Bild (s)" },
+    Switch { name: "water_spray", default: 1.0, doc: "Gischt an Fällen, Aufschlägen und Felsküsten (Stärke)" },
+    Switch { name: "water_foam_life", default: 2.6, doc: "Lebensdauer des Schaums im Fluss (s)" },
+    Switch { name: "water_swell", default: 1.0, doc: "Höhe der Dünung vor der Küste" },
+    Switch {
+        name: "water_debug",
+        default: 0.0,
+        doc: "1 W − Bett, 2 Strömung, 3 Normale, 4 Schaum, 5 Farbstoffe, 6 Spiegel gegen analytisch",
+    },
 ];
 
 /// Wie `TILE`, `LAYERS`, `WAVES` in waves.wgsl.
@@ -43,7 +62,12 @@ const NOISE: u32 = 512;
 
 pub struct WaterPass {
     pipeline: wgpu::RenderPipeline,
-    group: wgpu::BindGroup,
+    /// Je Stand der Farbstoffe (`Sim::carried`) eine Gruppe.
+    groups: [wgpu::BindGroup; 2],
+    sim: Option<sim::Sim>,
+    spray: Option<spray::Spray>,
+    /// Was die Simulation neu einlaufen lässt.
+    sim_dirty: Dirty,
     /// Je Dispatch: Pipeline, Bindung, Kantenlänge des Ziels.
     waves: Vec<(wgpu::ComputePipeline, wgpu::BindGroup, u32)>,
     surface_out: wgpu::TextureView,
@@ -86,21 +110,38 @@ impl WaterPass {
                 plume.layout_entry(3),
                 tex_entry(4, float),
                 storage_buffer_entry(5),
+                tex_entry(6, float),
+                tex_entry(7, float),
+                tex_entry(8, float),
             ],
         });
+        let sim = sim::Sim::new(init)?;
+        let quality = init.fields.get("water_quality")?;
         let view = |t: &wgpu::Texture| t.create_view(&Default::default());
-        let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("water"),
-            layout: &layout,
-            entries: &[
-                wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&view(&tiles)) },
-                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&sampler) },
-                coast.entry(2),
-                plume.entry(3),
-                wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::TextureView(&view(&noise)) },
-                wgpu::BindGroupEntry { binding: 5, resource: sizes.as_entire_binding() },
-            ],
+        // Ohne Kacheln liest der Shader eine leere Textur (Anteil 0 der Simulation).
+        let none = view(&texture(device, "no sim", [1, 1], wgpu::TextureUsages::TEXTURE_BINDING));
+        let (wave_view, noise_view) = (view(&tiles), view(&noise));
+        let groups = [0, 1].map(|k| {
+            let (flow, tracers) = sim.as_ref().map_or((&none, &none), |s| (&s.flow, &s.tracers[k]));
+            let bind = |binding, v| wgpu::BindGroupEntry { binding, resource: wgpu::BindingResource::TextureView(v) };
+            device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("water"),
+                layout: &layout,
+                entries: &[
+                    bind(0, &wave_view),
+                    wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&sampler) },
+                    coast.entry(2),
+                    plume.entry(3),
+                    bind(4, &noise_view),
+                    wgpu::BindGroupEntry { binding: 5, resource: sizes.as_entire_binding() },
+                    bind(6, flow),
+                    bind(7, tracers),
+                    quality.entry(8),
+                ],
+            })
         });
+        let stained = sim.as_ref().map_or([&none, &none], |s| [&s.tracers[0], &s.tracers[1]]);
+        let spray = spray::Spray::new(init, stained, &noise_view, &sampler)?;
         let bed = bed_pass(init, &view(&noise), &sampler, &coast)?;
         let module = init.shaders.module(device, "passes/water/water.wgsl")?;
         let target = |format: wgpu::TextureFormat| Some(wgpu::ColorTargetState::from(format));
@@ -125,7 +166,14 @@ impl WaterPass {
             multiview_mask: None,
             cache: None,
         });
-        Ok(WaterPass { pipeline, group, waves, surface_out: surface_target(device, init.targets), bed })
+        // Bett und eigene Regler; alles andere lässt den Zustand weiterlaufen.
+        let watched = [
+            crate::fields::height::DEPENDS,
+            &["water_sim", "water_sim_bind", "water_sim_warmup", "water_foam_life", "water_swell"],
+        ]
+        .concat();
+        let surface_out = surface_target(device, init.targets);
+        Ok(WaterPass { pipeline, groups, sim, spray, sim_dirty: Dirty::on(&watched), waves, surface_out, bed })
     }
 
     pub fn resize(&mut self, device: &wgpu::Device, targets: &Targets) {
@@ -159,6 +207,9 @@ impl WaterPass {
 
     pub fn record(&self, encoder: &mut wgpu::CommandEncoder, ctx: &FrameCtx) {
         let on = ctx.switches.on("water");
+        if let Some(sim) = self.sim.as_ref().filter(|_| on && ctx.switches.on("water_sim")) {
+            sim.record(encoder, ctx, self.sim_dirty.check(ctx, false));
+        }
         if on {
             let mut pass = ctx.compute(encoder, "forward/water_waves");
             for (pipeline, group, size) in &self.waves {
@@ -193,26 +244,19 @@ impl WaterPass {
         if on {
             ctx.bind_image(&mut pass, &t.read_scene);
             pass.set_pipeline(&self.pipeline);
-            pass.set_bind_group(3, &self.group, &[]);
+            pass.set_bind_group(3, &self.groups[self.sim.as_ref().map_or(0, |s| s.carried())], &[]);
             pass.draw(0..3, 0..1);
+        }
+        drop(pass);
+        if let Some(spray) = self.spray.as_ref().filter(|_| on) {
+            spray.draw(&mut ctx.forward(encoder), ctx, self.sim.as_ref().map_or(0, |s| s.carried()));
         }
     }
 }
 
 fn surface_target(device: &wgpu::Device, targets: &Targets) -> wgpu::TextureView {
-    let [width, height] = targets.size;
-    let texture = device.create_texture(&wgpu::TextureDescriptor {
-        label: Some("water surface"),
-        size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
-        mip_level_count: 1,
-        sample_count: 1,
-        dimension: wgpu::TextureDimension::D2,
-        format: HDR_FORMAT,
-        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
-        view_formats: &[],
-        texture_binding_view_dimension: None,
-    });
-    texture.create_view(&Default::default())
+    let usage = wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING;
+    texture(device, "water surface", targets.size, usage).create_view(&Default::default())
 }
 
 /// Abziehbild: liest Tiefe, Klasse und Normale, mischt nur die Farbe der Albedo
@@ -328,6 +372,20 @@ fn array_entry(binding: u32) -> wgpu::BindGroupLayoutEntry {
         },
         count: None,
     }
+}
+
+fn texture(device: &wgpu::Device, label: &str, size: [u32; 2], usage: wgpu::TextureUsages) -> wgpu::Texture {
+    device.create_texture(&wgpu::TextureDescriptor {
+        label: Some(label),
+        size: wgpu::Extent3d { width: size[0], height: size[1], depth_or_array_layers: 1 },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: HDR_FORMAT,
+        usage,
+        view_formats: &[],
+        texture_binding_view_dimension: None,
+    })
 }
 
 fn storage_buffer_entry(binding: u32) -> wgpu::BindGroupLayoutEntry {

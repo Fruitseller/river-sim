@@ -41,7 +41,10 @@ fn shore_at(world: vec3<f32>, xz: vec2<f32>, sand: f32) -> Shore {
     // Junge Bank im Binnenland.
     s.gravel = max(s.gravel, (1.0 - beach) * smoothstep(0.25, 0.70, sand + 0.45 * ragged * smoothstep(0.02, 0.3, sand)));
     // Unter Wasser und im Saum stehender Gewässer: Sand und Kies statt Wiese.
-    s.gravel = max(s.gravel, 1.0 - smoothstep(0.0, 0.04, above + 0.05 * ragged));
+    // Trockene Senken neben dem Fluss liegen auf Höhe des Spiegels, ohne je Ufer
+    // zu sein (der Damm füllt sie auf): dort zählt der Abstand, nicht die Höhe.
+    let inland = smoothstep(0.03, 0.12, c.shore) * step(c.shore, 3.5) * smoothstep(-0.004, 0.0, above);
+    s.gravel = max(s.gravel, (1.0 - smoothstep(0.0, 0.04, above + 0.05 * ragged)) * (1.0 - inland));
     var bar = 9.0;
     if (half_width > 1e-3 && c.shore < 3.0) {
         // Gleithang: die Bank bis zur Kante der Aue. Am Prallhang nur bis ans Wasser.
@@ -50,16 +53,25 @@ fn shore_at(world: vec3<f32>, xz: vec2<f32>, sand: f32) -> Shore {
         s.gravel = max(s.gravel, (1.0 - smoothstep(0.75, 1.05, bar + (0.9 * ragged + 0.5 * fine) * smoothstep(0.0, 0.3, bar)))
             * (1.0 - outer) * (1.0 - smoothstep(0.25, 0.5, above)));
         s.cut = smoothstep(0.15, 0.6, c.side) * step(0.0, c.shore) * (1.0 - smoothstep(0.05, 0.16, c.shore + 0.15 * ragged))
-            * (1.0 - smoothstep(0.10, 0.25, above + 0.2 * ragged)) * 0.8;
+            * (1.0 - smoothstep(0.10, 0.25, above + 0.2 * ragged)) * 0.8
+            // Kein gleichmäßiges Band: stellenweise reicht das Gras bis ans Wasser.
+            * smoothstep(0.30, 0.62, cloud(xz * 0.9 + 60.0, 0.9));
     }
+    // Altarme und Tümpel (negatives Riffel): dunkler Schlick, kein Kies.
+    let still = smoothstep(0.0, -0.04, c.riffle) * (1.0 - beach);
+    s.gravel *= 1.0 - still;
+    s.cut = max(s.cut, still * (1.0 - smoothstep(-0.005, 0.012, above + 0.02 * ragged)));
     // Korn: am Wasser und auf Riffeln grob, zur Aue hin sandig; am Meer Sand.
     let on_bar = clamp(bar, 0.0, 1.0);
     let age = field(f_bar_age, sim_uv(xz)).r;
     s.grain = mix(0.55 + 0.25 * c.riffle, 0.25, on_bar) - 0.2 * smoothstep(50.0, 400.0, age);
-    s.grain = mix(s.grain, 0.06, beach * smoothstep(0.02, 0.2, sand + select(1.0, 0.0, half_width > 1e-3)));
+    // Strand: Sand. Unter Wasser erst recht, Geröll nur im Gerinne selbst.
+    let river_bed = select(0.0, 1.0 - smoothstep(0.0, 0.35, c.shore), half_width > 1e-3);
+    let sandy = mix(0.06, -0.45, smoothstep(0.03, -0.08, over_sea));
+    s.grain = mix(s.grain, sandy, beach * smoothstep(0.02, 0.2, sand + 1.0 - river_bed));
     // Kapillarsaum und alles darunter; an steilem Ufer reichen Spritzer höher.
     // Am Prallhang steht der Fuß dauernd im Spritzwasser: ein dunkler Sockel.
     let splash = 0.03 + 0.19 * smoothstep(0.05, 0.6, c.side) * smoothstep(0.03, 0.15, half_width);
-    s.wet = 1.0 - smoothstep(0.002, splash, above + 0.6 * splash * ragged);
+    s.wet = (1.0 - smoothstep(0.002, splash, above + 0.6 * splash * ragged)) * (1.0 - inland);
     return s;
 }

@@ -512,6 +512,11 @@ fn sea_slope2(xz: vec2<f32>) -> f32 {
 // Glitzerpfad der Totalen, schmale Einzelblitze je Welle. Schatten von Bergen,
 // Bäumen und Wolken stecken drin; `n` ist die Normale der sichtbaren Wellen.
 fn sun_glint(world: vec3<f32>, n: vec3<f32>, v: vec3<f32>, slope2: f32) -> vec3<f32> {
+    return sun_glint_lit(world, n, v, slope2, sun_visibility(shade_point(world, n)));
+}
+
+// Dasselbe mit schon bekannter Sichtbarkeit der Sonne.
+fn sun_glint_lit(world: vec3<f32>, n: vec3<f32>, v: vec3<f32>, slope2: f32, visible: f32) -> vec3<f32> {
     let s = frame.sun_dir.xyz;
     let ndv = dot(n, v);
     if (dot(n, s) <= 0.0 || ndv <= 0.0 || !sw_on(SW_SUN)) {
@@ -523,7 +528,7 @@ fn sun_glint(world: vec3<f32>, n: vec3<f32>, v: vec3<f32>, slope2: f32) -> vec3<
     let var2 = slope2 + light_info.sun_disc.x * light_info.sun_disc.x;
     let d = exp(-(1.0 - c * c) / (c * c * var2)) / (PI * var2 * c * c * c * c);
     let f = 0.02 + 0.98 * pow(1.0 - max(dot(h, v), 0.0), 5.0);
-    return PI * sun_light(world.y) * sun_visibility(shade_point(world, n)) * f * d / (4.0 * max(ndv, 0.05));
+    return PI * sun_light(world.y) * visible * f * d / (4.0 * max(ndv, 0.05));
 }
 
 // Leuchtdichte, die aus Richtung `dir` an `origin` ankommt: ein Strahl durch

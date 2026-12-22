@@ -168,11 +168,19 @@ pub struct FieldStore {
     queue: wgpu::Queue,
     scene: Arc<scene::Scene>,
     fields: RefCell<BTreeMap<String, Field>>,
+    /// Listen, die kein Raster sind (z. B. `sim_tiles`), als Rohbytes.
+    lists: RefCell<BTreeMap<String, Arc<[u8]>>>,
 }
 
 impl FieldStore {
     pub fn new(device: &wgpu::Device, queue: &wgpu::Queue, scene: Arc<scene::Scene>) -> FieldStore {
-        FieldStore { device: device.clone(), queue: queue.clone(), scene, fields: Default::default() }
+        FieldStore {
+            device: device.clone(),
+            queue: queue.clone(),
+            scene,
+            fields: Default::default(),
+            lists: Default::default(),
+        }
     }
 
     /// Abgeleitetes Feld eintragen (ersetzt ein gleichnamiges).
@@ -201,6 +209,15 @@ impl FieldStore {
             bytes,
         );
         self.register(name, Field::new(texture, rect));
+    }
+
+    /// Liste eintragen bzw. holen (leer, wenn es sie nicht gibt).
+    pub fn register_list<T: bytemuck::NoUninit>(&self, name: &str, items: &[T]) {
+        self.lists.borrow_mut().insert(name.into(), bytemuck::cast_slice(items).into());
+    }
+
+    pub fn list<T: bytemuck::Pod>(&self, name: &str) -> Vec<T> {
+        self.lists.borrow().get(name).map_or_else(Vec::new, |b| bytemuck::pod_collect_to_vec(b))
     }
 
     /// Eingetragenes Feld oder der gleichnamige 2D-Puffer des Exports.

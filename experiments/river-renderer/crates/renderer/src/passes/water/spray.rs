@@ -1,0 +1,129 @@
+//! Gischt (Stufe `forward`, nach dem Wasser): weiche, beleuchtete Partikel an den
+//! Quellen aus `scene::channel::spray`. Der Alphakanal des Bilds (zeitliche
+//! Verlässlichkeit) sinkt mit der Deckung.
+
+use scene::channel::Emitter;
+use wgpu::util::DeviceExt;
+
+use crate::frame::{self, FrameCtx, PassInit, tex_entry};
+use crate::targets::HDR_FORMAT;
+
+/// Partikel je Quelle bei voller Stärke: Fall, Aufschlag, Felsküste.
+const COUNT: [f32; 3] = [120.0, 700.0, 40.0];
+
+pub struct Spray {
+    pipeline: wgpu::RenderPipeline,
+    /// Je Stand der Farbstoffe (`Sim::carried`) eine Gruppe.
+    groups: [wgpu::BindGroup; 2],
+    count: u32,
+}
+
+impl Spray {
+    pub fn new(
+        init: &PassInit,
+        tracers: [&wgpu::TextureView; 2],
+        noise: &wgpu::TextureView,
+        sampler: &wgpu::Sampler,
+    ) -> anyhow::Result<Option<Spray>> {
+        let device = init.device;
+        let emitters: Vec<Emitter> = init.fields.list("spray_emitters");
+        let mut seed = 1u32;
+        let particles: Vec<[u32; 2]> = emitters
+            .iter()
+            .enumerate()
+            .flat_map(|(k, e)| {
+                let n = (COUNT[e.kind as usize] * e.strength).ceil() as u32;
+                (0..n)
+                    .map(|_| {
+                        seed = seed.wrapping_mul(0x915F_77F5).wrapping_add(0x3C6E_F35F);
+                        [k as u32, seed ^ (seed >> 15)]
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .collect();
+        if particles.is_empty() {
+            return Ok(None);
+        }
+        let storage = |label, contents: &[u8]| {
+            device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some(label),
+                contents,
+                usage: wgpu::BufferUsages::STORAGE,
+            })
+        };
+        let emitters = storage("spray emitters", bytemuck::cast_slice(&emitters));
+        let count = particles.len() as u32;
+        let particles = storage("spray particles", bytemuck::cast_slice(&particles));
+        let buffer = |binding| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility: wgpu::ShaderStages::VERTEX,
+            ty: wgpu::BindingType::Buffer {
+                ty: wgpu::BufferBindingType::Storage { read_only: true },
+                has_dynamic_offset: false,
+                min_binding_size: None,
+            },
+            count: None,
+        };
+        let float = wgpu::TextureSampleType::Float { filterable: true };
+        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("spray"),
+            entries: &[buffer(0), buffer(1), tex_entry(2, float), tex_entry(3, float), super::sampler_entry(4)],
+        });
+        let groups = tracers.map(|t| {
+            let view = |binding, v| wgpu::BindGroupEntry { binding, resource: wgpu::BindingResource::TextureView(v) };
+            device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("spray"),
+                layout: &layout,
+                entries: &[
+                    wgpu::BindGroupEntry { binding: 0, resource: emitters.as_entire_binding() },
+                    wgpu::BindGroupEntry { binding: 1, resource: particles.as_entire_binding() },
+                    view(2, t),
+                    view(3, noise),
+                    wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::Sampler(sampler) },
+                ],
+            })
+        });
+        let module = init.shaders.module(device, "passes/water/spray.wgsl")?;
+        let over = |src_factor| wgpu::BlendComponent {
+            src_factor,
+            dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha,
+            operation: wgpu::BlendOperation::Add,
+        };
+        let blend = wgpu::BlendState { color: over(wgpu::BlendFactor::One), alpha: over(wgpu::BlendFactor::Zero) };
+        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("spray"),
+            layout: Some(&init.layouts.image(device, Some(&layout))),
+            vertex: wgpu::VertexState {
+                module: &module,
+                entry_point: Some("vs_main"),
+                compilation_options: Default::default(),
+                buffers: &[],
+            },
+            primitive: wgpu::PrimitiveState { topology: wgpu::PrimitiveTopology::TriangleStrip, ..Default::default() },
+            depth_stencil: Some(frame::depth_state(false, wgpu::CompareFunction::Greater, Default::default())),
+            multisample: Default::default(),
+            fragment: Some(wgpu::FragmentState {
+                module: &module,
+                entry_point: Some("fs_main"),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: HDR_FORMAT,
+                    blend: Some(blend),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            multiview_mask: None,
+            cache: None,
+        });
+        Ok(Some(Spray { pipeline, groups, count }))
+    }
+
+    /// Im gemeinsamen Forward-Pass (`FrameCtx::forward`).
+    pub fn draw(&self, pass: &mut wgpu::RenderPass<'_>, ctx: &FrameCtx, carried: usize) {
+        if ctx.switches.on("water_spray") {
+            pass.set_pipeline(&self.pipeline);
+            pass.set_bind_group(3, &self.groups[carried], &[]);
+            pass.draw(0..4, 0..self.count);
+        }
+    }
+}

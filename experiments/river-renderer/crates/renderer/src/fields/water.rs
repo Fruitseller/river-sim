@@ -4,8 +4,9 @@
 //! | Feld | Format | Kanäle |
 //! | --- | --- | --- |
 //! | `water_level` | Rg32Float, `channel_res`² | R Wasserspiegel W (Welt-Y; ohne Wasser −100, jenseits des Ufers stetig unter das Gelände fallend) · G Untergrenze des Geländes (Welt-Y) |
-//! | `channel` | Rgba16Float, `channel_res`² | R Bett-Solltiefe unter W (negativ = Obergrenze des Geländes über W) · G Abstand zur Uferlinie (Welt, negativ im Wasser, gekappt bei 4) · B Seite −1 Gleithang … +1 Prallhang · A Riffel (0 Kolk … 1) |
+//! | `channel` | Rgba16Float, `channel_res`² | R Bett-Solltiefe unter W (negativ = Obergrenze des Geländes über W) · G Abstand zur Uferlinie (Welt, negativ im Wasser, gekappt bei 4) · B Seite −1 Gleithang … +1 Prallhang · A Riffel (0 Kolk … 1; negativ = Altarm, −0,05 offen … −1 verlandet: Schilf) |
 //! | `flow_velocity` | Rgba16Float, halbe Auflösung, Mips | RG Oberflächengeschwindigkeit xz (Welt/s) · B Weißwasser 0…1 · A Halbbreite des Gerinnes (Welt) |
+//! | `water_quality` | Rgba8Unorm, halbe Auflösung | R Fracht · G Gletschermilch · B Huminstoffe · A Bindung der Simulation |
 //! | `coast` | Rg32Float, n² | R Abstand zur Küstenlinie (Welt, + im Meer) · G Laufzeit der Wellen zur Küste (s) |
 //!
 //! `flow_velocity` heißt nicht `flow`, weil der Export schon einen Puffer `flow` hat.
@@ -25,6 +26,7 @@ use crate::switches::Switch;
 pub const SWITCHES: &[Switch] = &[
     Switch { name: "channel_res", default: 4096.0, doc: "Kantenlänge der Gerinnefelder, wirkt beim Start" },
     Switch { name: "river_min_q", default: 160.0, doc: "kleinster Bach (Zellen Einzugsgebiet), wirkt beim Start" },
+    Switch { name: "river_boulders", default: 1.0, doc: "Felsblöcke in Schnellen, wirkt beim Start" },
     Switch { name: "channel_carve", default: 1.0, doc: "Bett und Ufer ins Gelände schneiden" },
 ];
 
@@ -36,6 +38,7 @@ pub fn register(init: &PassInit) -> anyhow::Result<()> {
     let params = scene::channel::Params {
         res: (init.switches.get("channel_res").clamp(256.0, 8192.0) as usize).next_power_of_two(),
         min_discharge: init.switches.get("river_min_q"),
+        boulders: init.switches.get("river_boulders"),
     };
     let f = scene::channel::fields(init.scene, &params).context("Gerinnefelder")?;
     let rect = world_rect(&init.scene.manifest.world);
@@ -45,6 +48,9 @@ pub fn register(init: &PassInit) -> anyhow::Result<()> {
     use wgpu::TextureFormat as F;
     upload("channel", f.res, 1, F::Rgba16Float, bytemuck::cast_slice(&f.channel));
     upload("flow_velocity", f.res / 2, (f.res / 2).ilog2() + 1, F::Rgba16Float, bytemuck::cast_slice(&f.flow));
+    upload("water_quality", f.res / 2, 1, F::Rgba8Unorm, bytemuck::cast_slice(&f.quality));
+    init.fields.register_list("sim_tiles", &f.sim);
+    init.fields.register_list("spray_emitters", &f.spray);
     upload("coast", f.coast.n, 1, F::Rg32Float, bytemuck::cast_slice(&f.coast.data));
     upload("water_level", f.res, 1, F::Rg32Float, bytemuck::cast_slice(&f.level));
     Ok(())
