@@ -79,14 +79,11 @@ jobs:
           restore-keys: |
             rr-release-${{ runner.os }}-${{ runner.arch }}-
 
-      # BEDINGT: die Swift-Brücke (SimCore als Dylib mit C-ABI) entsteht parallel
-      # unter simbridge/. Solange es sie im gebauten Stand nicht gibt, wird dieser
-      # Schritt übersprungen. Sie wird VOR cargo gebaut, weil crates/simbridge
-      # gegen sie linken wird. Swift kommt aus dem Xcode des Runners.
-      # Wie crates/simbridge die Bibliothek findet, legt die Brücke fest; hier
-      # steht ihr Ordner als SIMBRIDGE_LIB_DIR in der Umgebung (ggf. angleichen).
-      - name: Swift-Brücke bauen (nur wenn simbridge/Package.swift existiert)
-        if: hashFiles('experiments/river-renderer/simbridge/Package.swift') != ''
+      # Die Swift-Brücke (SimCore als Dylib mit C-ABI), mit dem Swift aus dem Xcode
+      # des Runners. Eigener Schritt vor cargo, damit ein Swift-Fehler als solcher
+      # dasteht: mit SIMBRIDGE_LIB_DIR nimmt crates/simbridge/build.rs die fertige
+      # Bibliothek und baut nicht selbst.
+      - name: Swift-Brücke bauen
         run: |
           swift --version
           swift build -c release --package-path simbridge
