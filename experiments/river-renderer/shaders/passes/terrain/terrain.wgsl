@@ -170,7 +170,10 @@ fn fs_main(in: VsOut) -> GBufferOut {
         // Erst ab 50° Neigung: auf flacheren Flanken laufen die Lagen als Höhenlinien, von oben
         // gesehen steht dort Holzmaserung.
         let wall = smoothstep(0.64, 0.38, abs(n.y));
-        let soft_y = 1.3 * px;
+        // Von oben auf eine Wand gesehen deckt ein Bildpunkt viel mehr Höhe als Breite. Was dazwischen
+        // liegt, bliebe als Haarlinie entlang der Höhenlinien stehen, die Flanke sähe gemasert aus.
+        let long = max(px, 0.75 * sharper * max(length(dx), length(dy)));
+        let soft_y = 1.3 * long;
         if (wall > 0.0 && soft_y < 0.12) {
             let at = rock_frame(in.world, site);
             let step_ = max(soft_y, 0.012);
@@ -215,12 +218,12 @@ fn fs_main(in: VsOut) -> GBufferOut {
         // Bruchflächen: aus dem Würfel, in der Qualitätsstufe (2) im Raum gerechnet.
         // Bruch und Korn nur, solange eine Bruchfläche gut zwanzig Bildpunkte misst. Darunter
         // läse sich das Muster als Knitter; fern tragen Pfeiler, Stufen und die großen Platten.
-        let fine = mix(0.35, 1.0, 1.0 - smoothstep(0.010, 0.030, px));
+        let fine = mix(0.35, 1.0, 1.0 - smoothstep(0.010, 0.030, long));
         var broken: vec4<f32>;
         if (sw(SW_SURFACE_DETAIL) < 1.5) {
-            broken = fracture_at(fracture_tile, samp_repeat, in.world, 1.3 * px, massive, lost * smoothstep(1.5, 3.0, stretch), fine);
+            broken = fracture_at(fracture_tile, samp_repeat, in.world, 1.3 * long, massive, lost * smoothstep(1.5, 3.0, stretch), fine);
         } else {
-            let f = rock_fracture(in.world, 1.3 * px, massive);
+            let f = rock_fracture(in.world, 1.3 * long, massive);
             broken = vec4<f32>(f.slope * fine, mix(1.0, 1.15 * (1.0 + 0.50 * f.tone) * (1.0 - 0.35 * f.edge) * (1.0 + 0.30 * f.depth), fine));
         }
         albedo *= mix(vec3<f32>(1.0), g.albedo, 0.85 * fine * w.r);
