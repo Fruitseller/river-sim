@@ -305,6 +305,38 @@ fn taau_converges_to_reference_and_holds_still() {
 }
 
 /// Bloom verteilt Licht um, fügt aber keins hinzu.
+/// Nach einem langen Bild (Hänger, Zeitsprung) steht das neue Licht schneller im Bild
+/// als mit demselben Verlauf nach einem kurzen: nichts zieht nach. Maß ist die mittlere
+/// Helligkeit; der RMSE wäre vor allem das Rauschen des kurzen Verlaufs.
+#[test]
+fn taau_forgets_after_a_long_frame() {
+    let sets =
+        ["render_scale=0.67", "taa=1", "stress=1", "light_budget=0", "clouds=0", "air_mist=0", "sun_elevation=20"];
+    let Some(mut t) = rig("langes-bild", &sets) else { return };
+    let camera = t.camera;
+    let run = |t: &mut Rig, frames: u32, dt: f32| {
+        for _ in 0..frames {
+            t.r.render(&t.gpu, &camera, 0.0, dt, &t.off.view);
+        }
+        t.off.read(&t.gpu)
+    };
+    let mut lag = |dt: f32| {
+        t.r.switches.set("sun_elevation", 20.0).unwrap();
+        run(&mut t, 80, 1.0 / 60.0);
+        t.r.switches.set("sun_elevation", 50.0).unwrap();
+        run(&mut t, 1, dt);
+        let soon = run(&mut t, 1, 1.0 / 60.0);
+        let settled = run(&mut t, 120, 1.0 / 60.0);
+        let mean = |px: &[u8]| px.iter().map(|&v| v as f64).sum::<f64>() / px.len() as f64;
+        (mean(&soon) - mean(&settled)).abs()
+    };
+    let (short, long) = (lag(1.0 / 60.0), lag(1.0));
+    renderer::gpu::check_errors().unwrap();
+    eprintln!("Abstand zum neuen Stand: kurzes Bild {short:.2}, langes {long:.2}");
+    assert!(short > 1.0, "der Sonnensprung ist zu sehen: {short}");
+    assert!(long < 0.5 * short, "langes Bild {long}, kurzes {short}");
+}
+
 #[test]
 fn bloom_keeps_energy() {
     // Ohne Tonemapping und dunkel genug, dass nichts abgeschnitten wird.

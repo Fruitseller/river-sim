@@ -32,6 +32,10 @@ const MOVING_MEMORY: f32 = 10.0;
 // Verdeckung zählt erst ab dieser Parallaxe (interne Pixel): darunter ist es
 // nur der Jitter auf dünner Geometrie.
 const PARALLAX_MIN: f32 = 0.75;
+// Das Gedächtnis zählt Bilder. Dauert eines länger als so viele Sekunden, ist der
+// Verlauf veraltet (Licht, Wolken, Welt sind weiter) und verfällt mit dem Quadrat:
+// nach 0,2 s zählt noch ein Viertel, nach 1 s nichts mehr.
+const LONG_FRAME: f32 = 0.1;
 // Umkreis (Radius² in internen Pixeln), aus dem der vorderste Nachbar die Bewegung
 // vorgibt. Das ganze 3×3 zog in dichtem Laub zu viel Hintergrund mit; so flimmert die
 // Vegetation gegen die Referenz 21–23 % weniger (`fluss` bei 2, 6 und 12 s).
@@ -209,7 +213,8 @@ fn cs_main(@builtin(global_invocation_id) id: vec3<u32>) {
     let speed = length(motion * out_size);
     let frames = min(sw(SW_TAA_FRAMES), mix(sw(SW_TAA_FRAMES), MOVING_MEMORY, smoothstep(0.0, 8.0, speed)));
     let memory = frames * mix(REACTIVE_MEMORY, 1.0, trust * trust) / (ratio * ratio);
-    let kept = min(old.a, memory);
+    let recent = min(LONG_FRAME / max(frame.time.y, 1e-4), 1.0);
+    let kept = min(old.a, memory) * recent * recent;
     let young = 1.0 - smoothstep(0.5, 3.0, kept);
     // Reaktive Pixel vergessen schnell: mit ortsabhängigem Gewicht bliebe das
     // Raster der Proben stehen. Dort zählt der breite Kern, überall gleich viel.

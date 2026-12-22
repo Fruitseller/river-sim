@@ -9,7 +9,11 @@ use crate::targets::{HDR_FORMAT, Targets};
 
 pub const SWITCHES: &[Switch] = &[
     Switch { name: "dof", default: 0.0, doc: "Tilt-Shift-Tiefenschärfe (Faktor auf die Linsenöffnung), 0 aus" },
-    Switch { name: "dof_far", default: 1.0, doc: "Tiefenschärfe: Anteil der Linsenöffnung in der Totalen (1 = Modell auf dem Tisch)" },
+    Switch {
+        name: "dof_far",
+        default: 1.0,
+        doc: "Tiefenschärfe: Anteil der Linsenöffnung in der Totalen (1 = Modell auf dem Tisch)",
+    },
     Switch { name: "dof_tilt", default: 1.0, doc: "Schärfeebene: 0 parallel zum Bild, 1 senkrecht in der Welt" },
 ];
 
