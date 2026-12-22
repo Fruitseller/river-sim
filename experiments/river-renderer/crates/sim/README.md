@@ -18,6 +18,51 @@ Fingerabdruck) und `deltas.md` (Unterschiede je Feld). Gerechnet im Takt des
 Zeitraffers. `water`, `protect` und `forest` hängen an der Vorgeschichte der Frames
 (`crates/simbridge/README.md`): dieselbe Folge entsteht nur mit denselben Schaltern. Schalter im Kopf von `examples/record.rs`.
 
+## Der Sprung alle 1000 Jahre
+
+Der Mäandergürtel koppelt alle 1000 Jahre in EINEM Schritt neu ans Flussnetz
+(`meanderBeltCouplingYears`): Flüsse wechseln dabei schlagartig den Lauf. Die Folge
+darüber hinweg, sieben Stände, Kopplung im Schritt 20.000 → 20.015:
+
+```sh
+cargo run --release -p sim --features bridge --example record -- target/record \
+    --year 19955 --settle 955 --gaps 15,15,15,15,60,240
+```
+
+`deltas.md` stellt den Schritt neben die ruhigen davor. Seed 1337, Linux (2026-12-22):
+
+| Je Schritt von 15 Jahren | drei ruhige davor | mit Kopplung |
+| --- | ---: | ---: |
+| neuer / verlassener Lauf, Zellen (von rund 17.000) | 0–20 / 0–10 | 2036 / 1544 |
+| Läufe | 629 | 629 → 663 |
+| Höhe: Zellen mit Änderung über 0,001 | 1634–1826 | 6615 |
+| `water` R (Fluss): Sprung über 64, heller / dunkler | 321–631 / 257–926 | 1057 / 1140 |
+| `water` G (See): Sprung über 64 | 0 | 99 |
+| `forest`: Sprung über 64, mehr / weniger | 0 / 169–246 | 0 / 362 |
+| `protect`: gewechselt | 2527–3487 | 4603 |
+
+- **Flüsse** tragen den Ruck: rund 12 % der Mäanderlinien liegen danach woanders, auch
+  an den größten Flüssen (Abfluss bis 38.000 Zellen). Alles, was der Renderer aus
+  `sim_meander_*` baut (Gerinne, Aue), springt mit.
+- **Höhen** folgen kaum: in 3 Zellen Umgebung der gewechselten Läufe p99 0,004, sonst
+  0,0008 (ruhig 0,0004). Der größte Einzelwert, 0,046, ist nicht größer als sonst.
+- **Wasserfeld**: gut die Hälfte der Sprünge liegt an den gewechselten Läufen.
+- **Waldmaske**: Wald weicht dem neuen Wasser sofort, wächst am alten Lauf aber
+  langsam nach (150 Jahre am Wasser, sonst 800). Der eine Schritt bringt also nur Lücken.
+- **Höhenbänder** (`bands`) ändern sich nicht mehr als sonst. Das Mesh der Flussbänder
+  kennt die Brücke nicht.
+
+Zum Abfangen: `sim_meander_born` nennt je Knoten das Jahr der Kopplung, die ihn einsetzte
+(hier 20.000); nach dem Laden ist es überall −∞. Verlassene Strecken stehen nirgends, hier
+auch nicht als Altarm, sie ergeben sich nur aus dem Vergleich mit dem Stand davor.
+Godot lässt neue Arme über 180 Sim-Jahre einwachsen und verlassene über 150 versiegen
+(`WaterRender.ribbonGrowYears`, `ribbonGhostYears`), bei 60 J./s also 3 und 2,5 s. `Packet::Full` trägt `sim_meander_born` NICHT, solange der Renderer es nicht
+liest (`FIELDS` in `src/bridge.rs`).
+
+Nach dem Laden eines Stands läuft der Takt weiter, der Übertrag steht im Spielstand. Ein
+Pinselstrich, der einen Lauf zerstört, zieht die nächste Kopplung auf den nächsten Schritt
+vor.
+
 ## Was ein neuer Weltstand auf der CPU kostet
 
 n = 720, Seed 1337, `channel_res` 4096, 5 Läufe mit je neuem Stand, alt und neu im selben
@@ -60,3 +105,5 @@ Mit Absicht, der Rest der Regeln folgt Godot:
 - Im Strich kommt der Abfluss erst am Ende nach, nicht alle 150 ms.
 - Holt niemand Pakete ab (verdecktes Fenster), steht die Zeit nach 16 Paketen. Befehle,
   auch `Save`, wirken weiter.
+- `Packet::Full` trägt das Wasserfeld des Stands unvermischt. Godot blendet es im
+  Zeitraffer in Schritten von 0,15 ein; hier muss das der Empfänger tun.

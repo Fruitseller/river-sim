@@ -69,8 +69,10 @@ pub fn next_seed(seed: u32) -> u32 {
     ((u64::from(seed) * 16807 + 1) % 2_147_483_647) as u32
 }
 
-/// Ein Pinseleinsatz, schon mit der Zeit verrechnet
-/// (Stärke × min(Δt, 0,05) × 60).
+/// Ein Pinseleinsatz. Was `Main.gd` dazu tut, macht hier das Spiel:
+/// - Stärke schon mit der Zeit verrechnet (Stärke × min(Δt, 0,05) × 60).
+/// - Außer [`Tool::Pickaxe`]: Einzelhiebe mit Stärke × 1,5 ohne Zeit, einer am Anfang
+///   des Strichs, dann alle 1,5 Zellen entlang des Wegs. Stillhalten gräbt nicht.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Dab {
     pub tool: Tool,
@@ -79,7 +81,7 @@ pub struct Dab {
     pub z: f32,
     pub radius: f32,
     pub strength: f32,
-    /// Sim-Höhe, nur für [`Tool::Flatten`].
+    /// Nur für [`Tool::Flatten`]: Sim-Höhe unter dem Zeiger am Anfang des Strichs.
     pub target: f32,
 }
 

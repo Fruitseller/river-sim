@@ -20,20 +20,36 @@
 //! `--settle`: so viele Jahre vor dem ersten Stand laufen schon in kleinen Schritten,
 //! davor in 2000ern; beim Wechsel springt die Welt nach. Dort und alle 1000 Jahre danach
 //! koppelt der Mäandergürtel in EINEM Schritt neu ans Flussnetz
-//! (`meanderBeltCouplingYears`). Mit 500 liegt das außerhalb der Folge, mit 1000 im
-//! ersten Abstand: so lässt sich der Ruck eigens aufzeichnen.
+//! (`meanderBeltCouplingYears`). Mit 500 liegt das außerhalb der Folge. Die Folge ÜBER
+//! eine Kopplung (vier Stände davor, der vierte unmittelbar; einer danach, zwei später):
+//!
+//! ```sh
+//! cargo run --release -p sim --features bridge --example record -- <ordner> \
+//!     --year 19955 --settle 955 --gaps 15,15,15,15,60,240
+//! ```
+//!
+//! `--deltas <ordner>` rechnet nur `deltas.md` einer fertigen Folge neu, ohne Sim.
+//! Was die Kopplung ändert, beschreibt `crates/sim/README.md`.
 
 use std::fmt::Write;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context, bail};
 use scene::{Buffer, DType, Scene};
 
 fn main() -> anyhow::Result<()> {
     let mut args = std::env::args().skip(1);
-    let out = PathBuf::from(
-        args.next().context("Aufruf: record <ordner> [--seed …] [--year …] [--gaps …] [--step …] [--settle …]")?,
-    );
+    let usage = "Aufruf: record <ordner> [--seed …] [--year …] [--gaps …] [--step …] [--settle …] | --deltas <ordner>";
+    let first = args.next().context(usage)?;
+    if first == "--deltas" {
+        let dir = PathBuf::from(args.next().context(usage)?);
+        let sequence: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(dir.join("folge.json"))?)?;
+        let names = sequence["staende"].as_array().context("folge.json ohne staende")?;
+        let states: Result<Vec<_>, _> =
+            names.iter().map(|s| Scene::load(dir.join(s["ordner"].as_str().unwrap_or_default()))).collect();
+        return write_deltas(&dir, &states?);
+    }
+    let out = PathBuf::from(first);
     let (mut seed, mut year, mut gaps, mut tick) =
         (1337u32, 20_000.0f64, vec![15.0f64, 45.0, 60.0, 120.0, 240.0], 15.0f64);
     let mut settle = 500.0f64;
@@ -83,10 +99,161 @@ fn main() -> anyhow::Result<()> {
     }
     let sequence = serde_json::json!({ "seed": seed, "schritt_jahre": tick, "staende": sequence });
     std::fs::write(out.join("folge.json"), serde_json::to_string_pretty(&sequence)?)?;
-    let table = table(&states)?;
-    std::fs::write(out.join("deltas.md"), &table)?;
-    println!("\n{table}");
+    write_deltas(&out, &states)
+}
+
+fn write_deltas(dir: &Path, states: &[Scene]) -> anyhow::Result<()> {
+    let text = format!("{}\n{}", table(states)?, visible(states)?);
+    std::fs::write(dir.join("deltas.md"), &text)?;
+    println!("\n{text}");
     Ok(())
+}
+
+/// Was davon ins Auge fällt, und wie viel an den Flüssen liegt, die ihren Lauf wechseln.
+fn visible(states: &[Scene]) -> anyhow::Result<String> {
+    const ROWS: [&str; 14] = [
+        "Läufe (Zahl)",
+        "Läufe (Länge, Zellen)",
+        "neuer Lauf (Zellen)",
+        "verlassener Lauf (Zellen)",
+        "größter Abfluss darin (neu / verlassen, Zellen)",
+        "Umgebung davon (% der Fläche)",
+        "Höhe: Zellen über 0,001",
+        "Höhe: p99 in der Umgebung / sonst",
+        "Fluss-Kanal (`water` R) über 64: heller",
+        "Fluss-Kanal (`water` R) über 64: dunkler",
+        "See-Kanal (`water` G) über 64",
+        "Wald (`forest`) über 64: mehr",
+        "Wald (`forest`) über 64: weniger",
+        "Schutzmaske (`protect`): gewechselt",
+    ];
+    let mut rows: Vec<String> = ROWS.iter().map(|name| format!("| {name} |")).collect();
+    let mut head = String::from("| |");
+    for pair in states.windows(2) {
+        let (a, b) = (&pair[0], &pair[1]);
+        write!(head, " {:.0} → {:.0} |", a.manifest.world.year, b.manifest.world.year)?;
+        let n = a.manifest.world.n;
+        let (old, new) = (Course::of(a)?, Course::of(b)?);
+        let (old_near, new_near) = (near(n, old.points.iter(), 1.5), near(n, new.points.iter(), 1.5));
+        let gone: Vec<_> = old.points.iter().filter(|p| !new_near[p.cell(n)]).collect();
+        let fresh: Vec<_> = new.points.iter().filter(|p| !old_near[p.cell(n)]).collect();
+        let around = near(n, gone.iter().chain(&fresh).copied(), 3.0);
+        let flow = |points: &[&Point]| points.iter().map(|p| p.discharge).fold(0.0, f32::max);
+
+        let change = |name: &str, component: usize| -> anyhow::Result<Vec<f64>> {
+            let (a, b) = (a.buffer(name)?, b.buffer(name)?);
+            let pick = |b: &Buffer| -> anyhow::Result<Vec<f64>> {
+                Ok(values(b)?.into_iter().skip(component).step_by(b.len() / (n * n)).collect())
+            };
+            Ok(pick(a)?.iter().zip(pick(b)?).map(|(a, b)| b - a).collect())
+        };
+        // Zahl der Zellen, dahinter der Anteil in der Umgebung.
+        let count = |change: &[f64], test: &dyn Fn(f64) -> bool| {
+            let hits: Vec<bool> =
+                change.iter().zip(&around).filter(|(d, _)| test(**d)).map(|(_, near)| *near).collect();
+            let near = hits.iter().filter(|near| **near).count();
+            format!("{} ({:.0} %)", hits.len(), 100.0 * near as f64 / hits.len().max(1) as f64)
+        };
+        let p99 = |change: &[f64], inside: bool| {
+            let mut part: Vec<f64> =
+                change.iter().zip(&around).filter(|(_, near)| **near == inside).map(|(d, _)| d.abs()).collect();
+            part.sort_by(f64::total_cmp);
+            part.get(part.len().saturating_sub(1) * 99 / 100).map_or("–".into(), |v| short(*v))
+        };
+        let height = change("heights", 0)?;
+        let (river, lake) = (change("water", 0)?, change("water", 1)?);
+        let (forest, protect) = (change("forest", 0)?, change("protect", 0)?);
+        let share = 100.0 * around.iter().filter(|near| **near).count() as f64 / around.len() as f64;
+        let cells = [
+            format!("{} → {}", old.runs, new.runs),
+            format!("{:.0} → {:.0}", old.length(), new.length()),
+            format!("{:.0}", fresh.len() as f32 * SPACING),
+            format!("{:.0}", gone.len() as f32 * SPACING),
+            format!("{:.0} / {:.0}", flow(&fresh), flow(&gone)),
+            format!("{share:.1}"),
+            count(&height, &|d| d.abs() > 0.001),
+            format!("{} / {}", p99(&height, true), p99(&height, false)),
+            count(&river, &|d| d > 64.0),
+            count(&river, &|d| d < -64.0),
+            count(&lake, &|d| d.abs() > 64.0),
+            count(&forest, &|d| d > 64.0),
+            count(&forest, &|d| d < -64.0),
+            count(&protect, &|d| d != 0.0),
+        ];
+        for (row, cell) in rows.iter_mut().zip(cells) {
+            write!(row, " {cell} |")?;
+        }
+    }
+    Ok(format!(
+        "Neuer und verlassener Lauf: Strecke der Mäanderlinien, die weiter als 1,5 Zellen von \
+         jeder Linie des anderen Stands liegt. Umgebung: 3 Zellen darum. In Klammern der Anteil der \
+         Zellen, der darin liegt.\n\n{head}\n| --- |{}\n{}\n",
+        " ---: |".repeat(states.len() - 1),
+        rows.join("\n")
+    ))
+}
+
+/// Abstand der Punkte, in die eine Linie zerlegt wird, in Zellen.
+const SPACING: f32 = 0.25;
+
+struct Point {
+    x: f32,
+    z: f32,
+    discharge: f32,
+}
+
+impl Point {
+    fn cell(&self, n: usize) -> usize {
+        let clamp = |v: f32| (v.round().max(0.0) as usize).min(n - 1);
+        clamp(self.z) * n + clamp(self.x)
+    }
+}
+
+/// Alle Mäanderlinien eines Stands, dicht abgetastet.
+struct Course {
+    runs: usize,
+    points: Vec<Point>,
+}
+
+impl Course {
+    fn of(scene: &Scene) -> anyhow::Result<Course> {
+        let cells = scene.buffer("sim_meander_cell")?.f32s()?;
+        let discharge = scene.buffer("sim_meander_discharge")?.f32s()?;
+        let starts = scene.buffer("sim_meander_strip_starts")?.indices()?;
+        let mut points = Vec::new();
+        for run in starts.windows(2) {
+            for i in run[0] as usize..(run[1] as usize).saturating_sub(1) {
+                let (x, z) = (cells[2 * i], cells[2 * i + 1]);
+                let (dx, dz) = (cells[2 * i + 2] - x, cells[2 * i + 3] - z);
+                let steps = (dx.hypot(dz) / SPACING).round() as usize;
+                points.extend((0..steps).map(|s| {
+                    let t = s as f32 / steps as f32;
+                    Point { x: x + dx * t, z: z + dz * t, discharge: discharge[i] }
+                }));
+            }
+        }
+        Ok(Course { runs: starts.len().saturating_sub(1), points })
+    }
+
+    fn length(&self) -> f32 {
+        self.points.len() as f32 * SPACING
+    }
+}
+
+/// Zellen, deren Mitte höchstens `radius` von einem der Punkte entfernt ist.
+fn near<'a>(n: usize, points: impl Iterator<Item = &'a Point>, radius: f32) -> Vec<bool> {
+    let mut mask = vec![false; n * n];
+    let range = |v: f32| (v - radius).ceil().max(0.0) as usize..=((v + radius).max(0.0) as usize).min(n - 1);
+    for p in points {
+        for j in range(p.z) {
+            for i in range(p.x) {
+                if (i as f32 - p.x).hypot(j as f32 - p.z) <= radius {
+                    mask[j * n + i] = true;
+                }
+            }
+        }
+    }
+    mask
 }
 
 /// Zeile je Feld, Spalte je Abstand: Anteil geänderter Werte in Prozent, dann p99 und
