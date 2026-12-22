@@ -222,10 +222,10 @@ fn fs_main(in: VsOut) -> GBufferOut {
     }
 
     var s = geo_surface(in.world, n, albedo, rough, select(CLASS_TERRAIN, CLASS_ROCK, w.r > 0.5));
-    s.flags = select(0u, GROUND_WET, w.b > 0.5) | select(0u, GROUND_LOOSE, w.g > 0.5)
+    s.flags = select(0u, GROUND_WET, w.b > 0.8) | select(0u, GROUND_LOOSE, w.g > 0.5)
         | select(0u, GROUND_SNOW, snow) | select(0u, GROUND_GUST, gusty);
     if (sw_on(SW_SURFACE_SHADE)) {
-        s.instance = relief_shade_pack(light.w, w.w);
+        s.instance = relief_shade_pack(light.w, w.w) | relief_moist_pack(w.b);
     }
     if (u32(sw(SW_SURFACE_DEBUG)) == 5u) {
         s.albedo = 0.1 + 0.8 * hash33(vec3<i32>(i32(in.leaf), 1, 2));

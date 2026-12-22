@@ -4,6 +4,7 @@
 // Fläche macht. Poröses dunkelt stark, Glattes kaum, beides wird glänzend (Lagarde 2013).
 #import "common/gbuffer_read.wgsl"
 #import "common/light.wgsl"
+#import "common/relief_shade.wgsl"
 
 // Flags des Geländes (passes/terrain/terrain.wgsl): 1 Ufer (schon nass), 2 Schnee und Eis. 4 ist
 // die Böe und zählt nicht: sonst bliebe die Wiese trocken, solange sie weht.
@@ -37,6 +38,12 @@ fn wet_surface(s: ptr<function, Surface>) {
                 dark = 0.65;
                 gloss = 0.55;
             }
+            // Feuchter Grund (Senken und Altarme der Aue) ist schon dunkel, spiegelt nach dem
+            // Regen als Erstes und trocknet zuletzt.
+            let moist = relief_moisture((*s).class_id, (*s).instance);
+            minutes *= 1.0 + 5.0 * moist;
+            dark = mix(dark, 0.95, moist);
+            gloss = mix(gloss, 0.16, moist);
         }
         case CLASS_VEGETATION: {
             minutes = 40.0;
