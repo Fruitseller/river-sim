@@ -250,6 +250,11 @@ pub(super) fn rasterize(input: &Input, quality: &Quality, rivers: &[Vec<Station>
             if a.weight > 0.0 && a.shore > 0.0 && level > still {
                 level = level.min(a.hi - 0.003).max(still);
             }
+            // Im Kies eines verlassenen Betts liegt der Spiegel knapp unter dem Grund, gleich welcher Lauf
+            // der nächste ist: der Shader hielte ihn sonst nur auf einer Seite der Grenze für Ufer.
+            if a.shore > 0.0 && a.bed < 1.5 {
+                level = level.max(a.lo.min(a.hi) - 0.2 - 3.0 * (a.bed - 0.9).max(0.0));
+            }
             let (mut lo, mut hi, mut shore, mut riffle) = (a.lo, a.hi, a.shore, a.sum[1] / w);
             // Tümpel: Grund und Ufer aus der Mulde der Sim. Im Gerinne gilt dessen Bett.
             if let Some(p) = pond.filter(|p| a.shore > 0.02 && a.hi > p.level) {
@@ -279,7 +284,7 @@ pub(super) fn rasterize(input: &Input, quality: &Quality, rivers: &[Vec<Station>
                     q[2] = q[2].max(0.6 * (1.0 - near)); // Laub und Algen
                 }
                 b.quality[j / 2][i / 2] = q.map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u8);
-                let v = [a.sum[2] / w, a.sum[3] / w, (a.sum[4] / w).min(1.0), a.sum[5] / w];
+                let v = [a.sum[2] / w, a.sum[3] / w, (a.sum[4] / w).min(1.0), a.half()];
                 b.flow[j / 2][i / 2] = v;
             }
         }
@@ -379,10 +384,18 @@ fn by_rows<T: Send>(out: &mut [T], width: usize, f: impl Fn(usize) -> T + Sync) 
 }
 
 impl Acc {
+    /// Halbbreite, wie der Shader sie liest. Im Kies eines verlassenen Betts nie viel schmaler als
+    /// er: der Shader multipliziert sie gefiltert mit der Seite, und wo an ein Rinnsal ein Fluss
+    /// grenzt, ergäbe das einen Streifen ohne Kies.
+    fn half(&self) -> f32 {
+        let half = self.sum[5] / self.weight.max(1e-20);
+        if self.shore <= 0.0 { half } else { half.max(self.shore / self.bed.max(1e-4) / 6.0) }
+    }
+
     /// Seite, wie der Shader sie liest: seine `bar_position` ergibt im Kies eines verlassenen
     /// Betts `bed`, dafür geht sie unter −1.
     fn side(&self) -> f32 {
-        let (side, width) = (self.sum[0] / self.weight.max(1e-20), 2.0 * self.sum[5] / self.weight.max(1e-20));
+        let (side, width) = (self.sum[0] / self.weight.max(1e-20), 2.0 * self.half());
         let bar = |inner: f32| width * (0.18 + 1.25 * inner * inner);
         let wide = self.shore / self.bed.max(1e-4);
         if self.shore <= 0.0 || wide <= bar(side.min(0.0)) {
@@ -626,8 +639,42 @@ mod tests {
         // Lage auf der Bank wie `bar_position` im Shader: Kies bis fast an die alte Uferlinie.
         let bank = |z: f32| {
             let a = cut(z);
-            a.shore / (2.0 * a.sum[5] / a.weight * (0.18 + 1.25 * a.side().min(0.0).powi(2)))
+            a.shore / (2.0 * a.half() * (0.18 + 1.25 * a.side().min(0.0).powi(2)))
         };
         assert!(bank(0.45) < 0.75 && bank(0.54) > 0.85, "{} {}", bank(0.45), bank(0.54));
+    }
+
+    /// Grenzt an den Kies eines verlassenen Betts ein breiter Fluss, reißt der Kies an der Grenze
+    /// nicht ab, auch wenn der Shader Seite und Breite getrennt filtert.
+    #[test]
+    fn the_gravel_of_a_dry_bed_reaches_across_to_the_next_river() {
+        let run = |half: f32, bar: f32, speed: f32, discharge: f32| Station {
+            tan: [1.0, 0.0],
+            half: [half; 2],
+            bar: [bar; 2],
+            depth: 0.3 * half,
+            open: 1.0,
+            speed,
+            discharge,
+            ..Station::default()
+        };
+        let (river, bed) = (run(0.35, 0.1, 0.8, 4000.0), run(0.006, 0.6, 0.0, 1.0));
+        let at = |z: f32| {
+            let mut a = EMPTY;
+            a.add(&river, z, 1.0);
+            a.add(&bed, z - 1.25, 1.0);
+            (a.shore, a.side(), a.half(), a.bed)
+        };
+        // Mitten zwischen zwei Texeln; die Breite liegt in halber Auflösung.
+        let texel = 0.0275;
+        for k in 0..90 {
+            let z = 0.60 + 0.005 * k as f32;
+            let (a, b) = (at(z - 0.5 * texel), at(z + 0.5 * texel));
+            let (shore, side) = (0.5 * (a.0 + b.0), 0.5 * (a.1 + b.1));
+            let half = 0.5 * (at(z - texel).2 + at(z + texel).2);
+            let position = shore / (2.0 * half * (0.18 + 1.25 * side.min(0.0).powi(2)));
+            let bed = 0.5 * (a.3 + b.3);
+            assert!(bed > 1.0 || shore < 0.2 || (position - bed).abs() < 0.15, "z {z}: Lage {position} statt {bed}");
+        }
     }
 }
