@@ -49,8 +49,13 @@ pub const SWITCHES: &[Switch] = &[
     Switch { name: "water_sim_bind", default: 0.10, doc: "Bindung der freien Strömung an das analytische Feld (1/s)" },
     Switch {
         name: "water_sim_budget",
-        default: 18_000.0,
-        doc: "Deckel der Simulation: Schritte × Kacheln je Bild (rund 2 ms auf dem M4 Max), 0 = ohne",
+        default: 27_000.0,
+        doc: "Deckel der Simulation: Schritte × Kacheln je Bild (rund 3 ms auf dem M4 Max), 0 = ohne",
+    },
+    Switch {
+        name: "water_sim_px",
+        default: 0.85,
+        doc: "Reichweite der Simulation: kleinste Zelle im Bild (Ausgabepixel), 0 = alles im Bild",
     },
     Switch {
         name: "water_sim_warmup",
@@ -128,6 +133,8 @@ impl WaterPass {
                 tex_entry(6, float),
                 tex_entry(7, float),
                 tex_entry(8, float),
+                tex_entry(10, float),
+                tex_entry(11, wgpu::TextureSampleType::Uint),
             ],
         });
         let sim = sim::Sim::new(init)?;
@@ -136,6 +143,8 @@ impl WaterPass {
         // Ohne Kacheln liest der Shader eine leere Textur (Anteil 0 der Simulation).
         let none = view(&texture(device, "no sim", [1, 1], wgpu::TextureUsages::TEXTURE_BINDING));
         let (wave_view, noise_view) = (view(&tiles), view(&noise));
+        let empty = sim::index(init, &[], 1);
+        let index = sim.as_ref().map_or(&empty, |s| &s.index);
         let groups = [0, 1].map(|k| {
             let (flow, tracers) = sim.as_ref().map_or((&none, &none), |s| (&s.flow, &s.tracers[k]));
             let bind = |binding, v| wgpu::BindGroupEntry { binding, resource: wgpu::BindingResource::TextureView(v) };
@@ -152,11 +161,13 @@ impl WaterPass {
                     bind(6, flow),
                     bind(7, tracers),
                     quality.entry(8),
+                    bind(10, sim.as_ref().map_or(&none, |s| &s.share)),
+                    bind(11, index),
                 ],
             })
         });
         let stained = sim.as_ref().map_or([&none, &none], |s| [&s.tracers[0], &s.tracers[1]]);
-        let spray = spray::Spray::new(init, stained, &noise_view, &sampler)?;
+        let spray = spray::Spray::new(init, stained, index, &noise_view, &sampler)?;
         let bed = bed_pass(init, &view(&noise), &sampler, &coast)?;
         let module = init.shaders.module(device, "passes/water/water.wgsl")?;
         let target = |format: wgpu::TextureFormat| Some(wgpu::ColorTargetState::from(format));

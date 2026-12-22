@@ -1,9 +1,8 @@
 // Schaum und Farbstoffe mit der simulierten Strömung mitführen (Semi-Lagrange,
 // Catmull-Rom). x Schaum, yzw Fracht, Gletschermilch, Huminstoffe.
 #import "common/channel.wgsl"
-#import "passes/water/sim_common.wgsl"
+#import "passes/water/sim_rim.wgsl"
 
-@group(3) @binding(0) var<storage, read> tiles: array<SimTile>;
 @group(3) @binding(1) var<storage, read> ground: array<Ground>;
 @group(3) @binding(2) var flow: texture_2d<f32>;           // sim_flow
 @group(3) @binding(3) var before: texture_2d<f32>;
@@ -12,6 +11,17 @@
 @group(3) @binding(6) var<storage, read> carry: array<f32>;  // Zeitschritt
 @group(3) @binding(7) var<storage, read> clock: array<f32>;  // Zeit der Simulation
 @group(3) @binding(8) var<storage, read> active_tiles: array<u32>;
+@group(3) @binding(9) var sim_index: texture_2d<u32>;
+
+fn put(tile: u32, l: vec2<u32>, v: vec4<f32>) {
+    textureStore(after, atlas_corner(tile) + vec2<i32>(l), v);
+    var copies = rim_copies(tile, l);
+    for (var i = 0; i < 3; i++) {
+        if (copies[i].x >= 0) {
+            textureStore(after, atlas_corner(u32(copies[i].x)) + copies[i].yz, v);
+        }
+    }
+}
 
 fn lattice(p: vec3<f32>) -> f32 {
     var q = fract(p * vec3<f32>(0.1031, 0.1030, 0.0973));
@@ -31,7 +41,7 @@ fn bursts(p: vec3<f32>) -> f32 {
 
 // Catmull-Rom über neun bilineare Abgriffe, an die Nachbarschaft geklemmt.
 fn sharp(p: vec2<f32>) -> vec4<f32> {
-    let size = vec2<f32>(textureDimensions(before));
+    let size = vec2<f32>(f32(textureDimensions(sim_index).x * TILE));
     let t = p - 0.5;
     let f = fract(t);
     let b = floor(t) + 0.5;
@@ -44,17 +54,17 @@ fn sharp(p: vec2<f32>) -> vec4<f32> {
     let p12 = (b + w2 / w12) / size;
     let p3 = (b + 2.0) / size;
     var s = vec4<f32>(0.0);
-    s += textureSampleLevel(before, samp_linear, vec2<f32>(p12.x, p0.y), 0.0) * w12.x * w0.y;
-    s += textureSampleLevel(before, samp_linear, vec2<f32>(p0.x, p12.y), 0.0) * w0.x * w12.y;
-    s += textureSampleLevel(before, samp_linear, p12, 0.0) * w12.x * w12.y;
-    s += textureSampleLevel(before, samp_linear, vec2<f32>(p3.x, p12.y), 0.0) * w3.x * w12.y;
-    s += textureSampleLevel(before, samp_linear, vec2<f32>(p12.x, p3.y), 0.0) * w12.x * w3.y;
+    s += atlas_sample(sim_index, before, vec2<f32>(p12.x, p0.y)) * w12.x * w0.y;
+    s += atlas_sample(sim_index, before, vec2<f32>(p0.x, p12.y)) * w0.x * w12.y;
+    s += atlas_sample(sim_index, before, p12) * w12.x * w12.y;
+    s += atlas_sample(sim_index, before, vec2<f32>(p3.x, p12.y)) * w3.x * w12.y;
+    s += atlas_sample(sim_index, before, vec2<f32>(p12.x, p3.y)) * w12.x * w3.y;
     let total = w12.x * w0.y + w0.x * w12.y + w12.x * w12.y + w3.x * w12.y + w12.x * w3.y;
     let c = vec2<i32>(floor(t));
-    let q00 = textureLoad(before, c, 0);
-    let q10 = textureLoad(before, c + vec2<i32>(1, 0), 0);
-    let q01 = textureLoad(before, c + vec2<i32>(0, 1), 0);
-    let q11 = textureLoad(before, c + vec2<i32>(1, 1), 0);
+    let q00 = atlas_load(sim_index, before, c);
+    let q10 = atlas_load(sim_index, before, c + vec2<i32>(1, 0));
+    let q01 = atlas_load(sim_index, before, c + vec2<i32>(0, 1));
+    let q11 = atlas_load(sim_index, before, c + vec2<i32>(1, 1));
     return clamp(s / total, min(min(q00, q10), min(q01, q11)), max(max(q00, q10), max(q01, q11)));
 }
 
@@ -62,26 +72,27 @@ fn sharp(p: vec2<f32>) -> vec4<f32> {
 fn cs_carry(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_id) l: vec3<u32>) {
     let tile = active_tiles[group.x];
     let texel = vec2<u32>(tiles[tile].x, tiles[tile].z) * TILE + l.xy;
-    let size = f32(textureDimensions(flow).x);
+    let size = f32(textureDimensions(sim_index).x * TILE);
+    let at = atlas_corner(tile) + vec2<i32>(l.xy);
     let uv = (vec2<f32>(texel) + 0.5) / size;
     let g = ground[tile * CELLS + l.y * TILE + l.x];
     let q = textureSampleLevel(quality_field, samp_linear, uv, 0.0);
     let dt = carry[0];
     let inv = size / frame.field_rect.w;
-    let here = textureLoad(flow, texel, 0);
+    let here = textureLoad(flow, at, 0);
     // Mittelpunktsregel rückwärts.
-    let mid = textureSampleLevel(flow, samp_linear, uv - here.xy * (0.5 * dt * inv / size), 0.0);
+    let mid = atlas_sample(sim_index, flow, uv - here.xy * (0.5 * dt * inv / size));
     let origin = vec2<f32>(texel) + 0.5 - mid.xy * dt * inv;
     var v = sharp(origin);
     // Außerhalb der Kacheln steht nichts: dort gilt das eigene Ziel.
-    let known = textureSampleLevel(flow, samp_linear, origin / size, 0.0).w;
+    let known = atlas_sample(sim_index, flow, origin / size).w;
     v = select(vec4<f32>(v.x * 0.5, q.rgb), v, known >= 0.999);
 
     // Schaum treibt oben: wo die Strömung zusammenläuft, verdichtet er sich.
-    let e = textureLoad(flow, vec2<i32>(texel) + vec2<i32>(1, 0), 0);
-    let o = textureLoad(flow, vec2<i32>(texel) - vec2<i32>(1, 0), 0);
-    let s = textureLoad(flow, vec2<i32>(texel) + vec2<i32>(0, 1), 0);
-    let n = textureLoad(flow, vec2<i32>(texel) - vec2<i32>(0, 1), 0);
+    let e = textureLoad(flow, at + vec2<i32>(1, 0), 0);
+    let o = textureLoad(flow, at - vec2<i32>(1, 0), 0);
+    let s = textureLoad(flow, at + vec2<i32>(0, 1), 0);
+    let n = textureLoad(flow, at - vec2<i32>(0, 1), 0);
     let div = 0.5 * inv * (e.x - o.x + s.y - n.y);
     let curl = 0.5 * inv * (e.y - o.y - s.x + n.x);
     var foam = v.x * exp(clamp(-div, -1.0, 1.0) * dt);
@@ -107,7 +118,7 @@ fn cs_carry(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_i
         // Draußen verdünnt sich die Fahne.
         v = vec4<f32>(v.x, v.yzw * exp(-dt * mix(0.35, 3.0, g.hold) * g.sea * vec3<f32>(1.0, 1.0, 2.5)));
     }
-    textureStore(after, texel, v);
+    put(tile, l.xy, v);
 }
 
 // Anfang: kein Schaum, Stoffe aus dem analytischen Feld.
@@ -115,6 +126,6 @@ fn cs_carry(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_i
 fn cs_seed(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_id) l: vec3<u32>) {
     let tile = active_tiles[group.x];
     let texel = vec2<u32>(tiles[tile].x, tiles[tile].z) * TILE + l.xy;
-    let uv = (vec2<f32>(texel) + 0.5) / f32(textureDimensions(flow).x);
-    textureStore(after, texel, vec4<f32>(0.0, textureSampleLevel(quality_field, samp_linear, uv, 0.0).rgb));
+    let uv = (vec2<f32>(texel) + 0.5) / f32(textureDimensions(sim_index).x * TILE);
+    put(tile, l.xy, vec4<f32>(0.0, textureSampleLevel(quality_field, samp_linear, uv, 0.0).rgb));
 }

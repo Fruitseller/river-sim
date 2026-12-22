@@ -1,13 +1,13 @@
-// Zustand der Kacheln → Textur `sim_flow` für alle Leser: xy Geschwindigkeit,
+// Zustand der Kacheln → Atlas `sim_flow` für alle Leser: xy Geschwindigkeit,
 // z Abweichung des Spiegels von W, w 0 außerhalb, sonst 1 + Schaumquelle.
 #import "common/frame.wgsl"
-#import "passes/water/sim_common.wgsl"
+#import "passes/water/sim_rim.wgsl"
 
-@group(3) @binding(0) var<storage, read> tiles: array<SimTile>;
 @group(3) @binding(1) var<storage, read> ground: array<Ground>;
 @group(3) @binding(2) var<storage, read> state: array<vec4<f32>>;
 @group(3) @binding(3) var dst: texture_storage_2d<rgba16float, write>;
 @group(3) @binding(4) var<storage, read> active_tiles: array<u32>;
+@group(3) @binding(5) var sim_index: texture_2d<u32>;
 
 const SPAN: u32 = 18u;
 var<workgroup> cells: array<vec4<f32>, 324>;   // Spiegel, Tiefe, Geschwindigkeit
@@ -51,7 +51,7 @@ fn cs_publish(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation
             level = dot(wet, vec4<f32>(e.x, o.x, s.x, n.x)) / sum;
         }
     }
-    let inv = f32(textureDimensions(dst).x) / frame.field_rect.w;
+    let inv = f32(textureDimensions(sim_index).x * TILE) / frame.field_rect.w;
     // Wo Wasser zusammenschießt (Wechselsprung, Brecher) oder schießt, reißt es Luft ein.
     let squeeze = -0.5 * inv * (e.z - o.z + s.w - n.w);
     let speed = length(c.zw);
@@ -61,6 +61,12 @@ fn cs_publish(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation
     // Brandung: die Front reißt auf, sobald sie steiler als etwa 1:4 steht.
     source = mix(source, 1.4 * smoothstep(0.16, 0.42, steep) + smoothstep(0.8, 3.0, squeeze), g.sea * smoothstep(0.32, 0.22, c.y));
     source *= smoothstep(DRY, 0.012, c.y);
-    let texel = vec2<u32>(tiles[tile].x, tiles[tile].z) * TILE + l.xy;
-    textureStore(dst, texel, vec4<f32>(c.zw, clamp(level - g.level, -0.4, 0.4), 1.0 + clamp(source, 0.0, 2.0)));
+    let out = vec4<f32>(c.zw, clamp(level - g.level, -0.4, 0.4), 1.0 + clamp(source, 0.0, 2.0));
+    textureStore(dst, atlas_corner(tile) + vec2<i32>(l.xy), out);
+    var copies = rim_copies(tile, l.xy);
+    for (var i = 0; i < 3; i++) {
+        if (copies[i].x >= 0) {
+            textureStore(dst, atlas_corner(u32(copies[i].x)) + copies[i].yz, out);
+        }
+    }
 }

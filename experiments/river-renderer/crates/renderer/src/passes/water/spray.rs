@@ -22,6 +22,7 @@ impl Spray {
     pub fn new(
         init: &PassInit,
         tracers: [&wgpu::TextureView; 2],
+        index: &wgpu::TextureView,
         noise: &wgpu::TextureView,
         sampler: &wgpu::Sampler,
     ) -> anyhow::Result<Option<Spray>> {
@@ -67,7 +68,14 @@ impl Spray {
         let float = wgpu::TextureSampleType::Float { filterable: true };
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("spray"),
-            entries: &[buffer(0), buffer(1), tex_entry(2, float), tex_entry(3, float), super::sampler_entry(4)],
+            entries: &[
+                buffer(0),
+                buffer(1),
+                tex_entry(2, float),
+                tex_entry(3, float),
+                super::sampler_entry(4),
+                tex_entry(5, wgpu::TextureSampleType::Uint),
+            ],
         });
         let groups = tracers.map(|t| {
             let view = |binding, v| wgpu::BindGroupEntry { binding, resource: wgpu::BindingResource::TextureView(v) };
@@ -80,6 +88,7 @@ impl Spray {
                     view(2, t),
                     view(3, noise),
                     wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::Sampler(sampler) },
+                    view(5, index),
                 ],
             })
         });

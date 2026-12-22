@@ -453,7 +453,8 @@ fn cloud_mirror(origin: vec3<f32>, dir: vec3<f32>, spread: f32, sky: vec3<f32>) 
         if (d < -0.3) {
             break;
         }
-        t += max(d, 1.5);
+        // Ein breiter Strahl braucht den Rand nicht genauer, als er ihn verwischt.
+        t += max(d, max(1.5, select(0.0, 0.35 * min(spread * t, 12.0), sw_on(SW_WATER_LEAN))));
     }
     // Raues Wasser verwischt sie: der Rand wird so breit wie der Strahl dort.
     let blur = min(spread * at, 60.0);
@@ -571,7 +572,7 @@ fn scene_radiance(origin: vec3<f32>, dir: vec3<f32>, spread: f32) -> vec3<f32> {
 
 fn scene_ray(origin: vec3<f32>, dir: vec3<f32>, spread: f32) -> vec3<f32> {
     let sky = shower_sky(origin, dir, sky_radiance(vec3<f32>(dir.x, max(dir.y, 0.004), dir.z)), spread);
-    let t = trace_surface(origin, dir, 160.0);
+    let t = trace_cone(origin, dir, 160.0, select(0.0, spread, sw_on(SW_WATER_LEAN)));
     if (t < 0.0) {
         return cloud_mirror(origin, dir, spread, sky);
     }
@@ -583,6 +584,12 @@ fn scene_ray(origin: vec3<f32>, dir: vec3<f32>, spread: f32) -> vec3<f32> {
 
 // Strecke bis zum Gelände, −1 = verfehlt.
 fn trace_surface(origin: vec3<f32>, dir: vec3<f32>, t_max: f32) -> f32 {
+    return trace_cone(origin, dir, t_max, 0.0);
+}
+
+// Dasselbe für einen Strahl der Öffnung `spread` (rad): er prüft das Gelände nur so fein,
+// wie er dort breit ist, 0 = auf den Texel genau.
+fn trace_cone(origin: vec3<f32>, dir: vec3<f32>, t_max: f32, spread: f32) -> f32 {
     let flat_len = max(length(dir.xz), 1e-4);
     let top = f32(textureNumLevels(height_minmax)) - 1.0;
     let cell0 = 2.0 * surface_texel();       // Kante eines Texels von height_minmax, Stufe 0
@@ -610,15 +617,17 @@ fn trace_surface(origin: vec3<f32>, dir: vec3<f32>, t_max: f32) -> f32 {
         let to = (next - uv) * frame.field_rect.w / select(dir.xz, vec2<f32>(1e-6), abs(dir.xz) < vec2<f32>(1e-6));
         let dt = max(min(to.x, to.y), 0.0) + 1e-3 / flat_len;
         let low = min(p.y, p.y + dir.y * dt);
+        let fine = min(floor(log2(max(0.35 * spread * t / cell0, 1.0))), top);
         if (low > hi) {
             t += dt;
             level = min(level + 1.0, top);
-        } else if (level > 0.0) {
+        } else if (level > fine) {
             level -= 1.0;
         } else {
             let q = p + dir * dt;
-            let a = p.y - surface_height(p.xz);
-            let b = q.y - surface_height(q.xz);
+            let lod = select(0.0, fine + 1.0, fine > 0.0);
+            let a = p.y - surface_height_lod(p.xz, lod);
+            let b = q.y - surface_height_lod(q.xz, lod);
             if (a <= 0.0) {
                 return t;
             }

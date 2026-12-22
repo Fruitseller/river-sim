@@ -264,7 +264,8 @@ fn cs_stage1(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_
         prim[slot(l.x + HALO, l.y + HALO - TILE)] = primitive(state_a[m], ground[m].bed);
     }
     workgroupBarrier();
-    state_b[k] = vec4<f32>(max(s.x + DT * rate(l.xy).x, 0.0), s.yz + DT * rate(l.xy).yz, 0.0);
+    let change = DT * rate(l.xy);
+    state_b[k] = vec4<f32>(max(s.x + change.x, 0.0), s.yz + change.yz, 0.0);
 }
 
 @compute @workgroup_size(16, 16)

@@ -2264,7 +2264,7 @@ fn simulated_water_is_balanced_and_flows_downstream() {
     let Some(mut t) = rig("stroemung", &sets) else { return };
     let camera = t.camera;
     t.frame(&camera);
-    let sim = read_half(&t.gpu, &t.r.fields().get("sim_flow").unwrap().texture);
+    let sim = simulated_flow(&t, 512);
     let still = read_f32(&t.gpu, &t.r.fields().get("coast").unwrap().texture, 0, 2);
     let level = read_f32(&t.gpu, &t.r.fields().get("water_level").unwrap().texture, 0, 2); // Meer der Synth-Szene: 0
     let flow = read_half(&t.gpu, &t.r.fields().get("flow_velocity").unwrap().texture);
@@ -2295,16 +2295,18 @@ fn simulated_water_is_balanced_and_flows_downstream() {
 /// danach läuft die Simulation weiter.
 #[test]
 fn a_time_jump_does_not_flood_the_simulation() {
-    let sets = ["height_res=512", "channel_res=512"];
+    // Die Testbilder sind klein: ohne die Grenze der Reichweite läuft alles im Bild.
+    let sets = ["height_res=512", "channel_res=512", "water_sim_px=0"];
     let Some(mut t) = rig("zeitsprung", &sets) else { return };
-    time_jump(&mut t, 18_000);
+    time_jump(&mut t);
     // Echte Welt: hier zählt auch die Zeit.
-    let Some(mut t) = export_rig(&[]) else { return };
-    time_jump(&mut t, 18_000);
+    let Some(mut t) = export_rig(&["water_sim_px=0"]) else { return };
+    time_jump(&mut t);
 }
 
-fn time_jump(t: &mut Rig, budget: u32) {
+fn time_jump(t: &mut Rig) {
     let camera = t.camera;
+    let budget = t.r.switches.get("water_sim_budget") as u32;
     let frame = |t: &mut Rig, time: f32, dt: f32| {
         let started = std::time::Instant::now();
         t.r.render(&t.gpu, &camera, time, dt, &t.off.view);
@@ -2314,7 +2316,7 @@ fn time_jump(t: &mut Rig, budget: u32) {
         assert!(work.steps * work.tiles <= budget.max(work.tiles), "{work:?}");
         (work, started.elapsed().as_secs_f64() * 1e3)
     };
-    let flow = |t: &Rig| read_half(&t.gpu, &t.r.fields().get("sim_flow").unwrap().texture);
+    let flow = |t: &Rig| simulated_flow(t, t.r.fields().get("water_level").unwrap().texture.width() as usize);
     // Das erste Bild belegt alle Kacheln und rechnet keinen Schritt.
     let (first, _) = frame(t, 100.0, 1.0 / 60.0);
     assert!(first.tiles > 0 && first.steps == 0, "{first:?}");
@@ -2361,6 +2363,25 @@ fn time_jump(t: &mut Rig, budget: u32) {
     };
     let ((work, busy), (_, still)) = (run(0.1), run(0.0));
     println!("{work:?}: {busy:.2} ms am Deckel, {still:.2} ms im Stand");
+}
+
+/// `sim_flow` aus dem Kachelatlas über das Raster der ganzen Welt, `res`².
+fn simulated_flow(t: &Rig, res: usize) -> Vec<[f32; 4]> {
+    use renderer::passes::water::sim::{ATLAS_COLUMNS, ATLAS_EDGE};
+    let atlas = read_half(&t.gpu, &t.r.fields().get("sim_flow").unwrap().texture);
+    let (columns, edge) = (ATLAS_COLUMNS as usize, ATLAS_EDGE as usize);
+    let tiles: Vec<scene::channel::SimTile> = t.r.fields().list("sim_tiles");
+    let mut out = vec![[0.0; 4]; res * res];
+    for (k, tile) in tiles.iter().enumerate() {
+        let from = ((k / columns) * edge + 1) * columns * edge + (k % columns) * edge + 1;
+        for j in 0..scene::channel::SIM_TILE {
+            let to =
+                (tile.z as usize * scene::channel::SIM_TILE + j) * res + tile.x as usize * scene::channel::SIM_TILE;
+            let row = from + j * columns * edge;
+            out[to..to + scene::channel::SIM_TILE].copy_from_slice(&atlas[row..row + scene::channel::SIM_TILE]);
+        }
+    }
+    out
 }
 
 fn read_half(gpu: &Gpu, t: &wgpu::Texture) -> Vec<[f32; 4]> {

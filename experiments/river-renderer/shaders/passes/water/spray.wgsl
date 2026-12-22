@@ -6,6 +6,7 @@
 #import "common/light.wgsl"
 #import "common/air.wgsl"
 #import "common/wind.wgsl"
+#import "passes/water/sim_atlas.wgsl"
 
 struct Emitter {
     pos: vec3<f32>,
@@ -20,6 +21,7 @@ struct Emitter {
 @group(3) @binding(2) var sim_tracers: texture_2d<f32>;
 @group(3) @binding(3) var noise_tile: texture_2d<f32>;
 @group(3) @binding(4) var samp_repeat: sampler;
+@group(3) @binding(5) var sim_index: texture_2d<u32>;
 
 const STRAND: u32 = 12u;   // Teilchen je Schwade
 
@@ -103,7 +105,7 @@ fn vs_main(@builtin(vertex_index) corner: u32, @builtin(instance_index) k: u32) 
     var strength = e.strength;
     if (e.kind == 2.0) {
         // Der Brecher vor dem Fels entscheidet; seine Stärke gilt für den ganzen Wurf.
-        let foam = textureSampleLevel(sim_tracers, samp_linear, sim_uv(e.pos.xz + e.dir * 0.10), 0.0).x;
+        let foam = atlas_sample(sim_index, sim_tracers, sim_uv(e.pos.xz + e.dir * 0.10)).x;
         strength *= smoothstep(0.25, 0.9, foam);
     }
     let cross = vec2<f32>(-e.dir.y, e.dir.x);

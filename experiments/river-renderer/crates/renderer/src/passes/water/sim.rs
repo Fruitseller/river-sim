@@ -12,9 +12,14 @@
 //! laufen von dort in Echtzeit. Ohne Deckel (0: Standbild, Film) läuft die Simulation
 //! dabei `water_sim_warmup` Sekunden im ersten Bild ein, und ein Bild hängt nur von
 //! seiner Zeit ab.
+//!
+//! Reichweite: gerechnet wird, was im Bild liegt und nah genug ist, dass man die Wellen
+//! der Zellen noch sieht (`water_sim_px`), höchstens `MAX_TILES` Kacheln. So bleibt für
+//! jede Ansicht Echtzeit im Deckel. Dahinter, und solange eine Kachel noch einläuft, zeigt
+//! `water.wgsl` das analytische Feld; den Anteil je Kachel trägt die Textur `share`.
 
 use crate::memory::Tracked;
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 
 use glam::{Vec2, Vec3};
 use scene::channel::{SIM_TILE, SimTile};
@@ -27,8 +32,13 @@ use crate::targets::HDR_FORMAT;
 const DT: f64 = 1.0 / 180.0;
 /// Rückstand (s), den die Simulation höchstens aufholt.
 const MAX_LAG: f64 = 0.1;
+/// So viele Kacheln laufen bei 45 Bildern je Sekunde noch in Echtzeit unter dem Deckel.
+const MAX_TILES: usize = 5500;
 /// Schritte je Transport von Schaum und Farbe (1/60 s).
 const STEPS_PER_CARRY: u32 = 3;
+/// Kacheln je Zeile des Atlas und Texel je Kachelkante samt Rand, s. `sim_atlas.wgsl`.
+pub const ATLAS_COLUMNS: u32 = 128;
+pub const ATLAS_EDGE: u32 = SIM_TILE as u32 + 2;
 /// Zellen je Kachel und Größe von `struct Ground`.
 const CELLS: u64 = 256;
 const GROUND_BYTES: u64 = 32;
@@ -50,7 +60,12 @@ pub struct Sim {
     carry_groups: [wgpu::BindGroup; 2],
     clock: wgpu::Buffer,
     carry_dt: wgpu::Buffer,
+    /// Atlas: nur belegte Kacheln (`ATLAS_*`), `index` sagt, wo eine Kachel der Welt liegt.
     pub flow: wgpu::TextureView,
+    pub index: wgpu::TextureView,
+    /// Anteil der Simulation am gezeigten Wasser, ein Texel je Kachel der Welt (R8Unorm).
+    pub share: wgpu::TextureView,
+    shares: RefCell<Shares>,
     /// Schaum und Farbstoffe; `carried` sagt, welche der beiden gilt.
     pub tracers: [wgpu::TextureView; 2],
     state: Cell<State>,
@@ -63,6 +78,24 @@ pub struct SimWork {
     pub steps: u32,
     /// Kacheln je Schritt.
     pub tiles: u32,
+}
+
+impl SimWork {
+    /// Gerechnete Wasserzeit (s).
+    pub fn seconds(&self) -> f64 {
+        self.steps as f64 * DT
+    }
+}
+
+struct Shares {
+    texture: wgpu::Texture,
+    /// Kachel der Welt ohne Wasser neben einer mit: übernimmt deren Anteil, sonst filterte
+    /// die Textur ihn am Rand gegen null.
+    rim: Vec<(usize, u32)>,
+    /// Gerechnete Wasserzeit je Kachel (s).
+    age: Vec<f32>,
+    /// Zuletzt hochgeladen.
+    shown: Vec<u8>,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -79,7 +112,8 @@ impl Sim {
         let device = init.device;
         let list: Vec<SimTile> = init.fields.list("sim_tiles");
         let count = list.len() as u32;
-        if count == 0 || count > device.limits().max_compute_workgroups_per_dimension {
+        let most = device.limits().max_compute_workgroups_per_dimension.min(u16::MAX as u32 - 1);
+        if count == 0 || count > most {
             return Ok(None);
         }
         let tiles = device.buffer_with(&wgpu::util::BufferInitDescriptor {
@@ -107,11 +141,15 @@ impl Sim {
         });
         let level = init.fields.get("water_level")?;
         let res = level.texture.width();
-        let dense = |label: &str| {
+        let atlas = |label: &str| {
             // Nur Kacheln mit Wasser werden beschrieben, außerhalb muss null stehen.
             let texture = device.texture_own(&wgpu::TextureDescriptor {
                 label: Some(label),
-                size: wgpu::Extent3d { width: res, height: res, depth_or_array_layers: 1 },
+                size: wgpu::Extent3d {
+                    width: ATLAS_COLUMNS * ATLAS_EDGE,
+                    height: count.div_ceil(ATLAS_COLUMNS) * ATLAS_EDGE,
+                    depth_or_array_layers: 1,
+                },
                 mip_level_count: 1,
                 sample_count: 1,
                 dimension: wgpu::TextureDimension::D2,
@@ -124,11 +162,15 @@ impl Sim {
             });
             Field::new(texture, level.rect)
         };
-        let flow = dense("sim_flow");
-        // Für andere Leser: xy Tempo, z Spiegel − W, w 0 außerhalb, sonst 1 + Schaumquelle.
+        let flow = atlas("sim_flow");
+        // Für andere Leser, als Atlas: xy Tempo, z Spiegel − W, w 0 außerhalb, sonst 1 + Schaumquelle.
         init.fields.register("sim_flow", flow.clone());
         let flow = flow.view;
-        let tracers = [dense("sim_tracers a").view, dense("sim_tracers b").view];
+        let tracers = [atlas("sim_tracers a").view, atlas("sim_tracers b").view];
+        let shares = Shares::new(device, &list, res / SIM_TILE as u32);
+        let share = shares.texture.create_view(&Default::default());
+        let index = index(init, &list, res / SIM_TILE as u32);
+        let uint = wgpu::TextureSampleType::Uint;
         let quality = init.fields.get("water_quality")?;
         let coast = init.fields.get("coast")?;
 
@@ -168,7 +210,8 @@ impl Sim {
         let pipeline_layout = init.layouts.world(device, Some(&core_layout));
         let core_pipeline = |entry| frame::compute_pipeline(device, &module, &pipeline_layout, entry);
 
-        let publish_layout = layout("sim publish", &[ro(0), ro(1), ro(2), storage_entry(3, HDR_FORMAT), ro(4)]);
+        let publish_layout =
+            layout("sim publish", &[ro(0), ro(1), ro(2), storage_entry(3, HDR_FORMAT), ro(4), tex_entry(5, uint)]);
         let publish_group = group(
             "sim publish",
             &publish_layout,
@@ -178,6 +221,7 @@ impl Sim {
                 states[0].as_entire_binding(),
                 tex(&flow),
                 active.as_entire_binding(),
+                tex(&index),
             ],
         );
         let module = init.shaders.module(device, "passes/water/sim_publish.wgsl")?;
@@ -196,6 +240,7 @@ impl Sim {
                 ro(6),
                 ro(7),
                 ro(8),
+                tex_entry(9, uint),
             ],
         );
         let carry_group = |from: usize, to: usize| {
@@ -212,6 +257,7 @@ impl Sim {
                     carry_dt.as_entire_binding(),
                     clock.as_entire_binding(),
                     active.as_entire_binding(),
+                    tex(&index),
                 ],
             )
         };
@@ -235,6 +281,9 @@ impl Sim {
             clock,
             carry_dt,
             flow,
+            index,
+            share,
+            shares: RefCell::new(shares),
             tracers,
             state: Default::default(),
             work: Default::default(),
@@ -253,18 +302,31 @@ impl Sim {
     /// Rechnet bis zur Zeit des Bilds; `changed` = Bett oder Schalter neu.
     pub fn record(&self, encoder: &mut wgpu::CommandEncoder, ctx: &FrameCtx, changed: bool) {
         let now = ctx.uniforms.time.x as f64;
-        let mut s = self.state.get();
         self.work.set(Default::default());
-        let budget = ctx.switches.get("water_sim_budget").max(0.0) as u32;
         // Belegen und Einlaufen läuft überall, danach nur, was zu sehen ist; der Rest
         // steht und rechnet weiter, sobald er ins Bild kommt.
-        let restart = changed || s.time.is_none_or(|t| now < t - DT);
-        let active: Vec<u32> =
-            (0..self.tiles.len() as u32).filter(|&k| restart || self.visible(&self.tiles[k as usize], ctx)).collect();
-        if active.is_empty() {
-            return;
+        let restart = changed || self.state.get().time.is_none_or(|t| now < t - DT);
+        let seen = self.seen(ctx);
+        let reach = self.reach(ctx, &seen);
+        let active: Vec<u32> = match restart {
+            true => (0..self.tiles.len() as u32).collect(),
+            false => seen.iter().filter(|t| t.1 < reach).map(|t| t.0).collect(),
+        };
+        if !active.is_empty() {
+            self.advance(encoder, ctx, &active, restart);
         }
-        ctx.queue.write_buffer(&self.active, 0, bytemuck::cast_slice(&active));
+        // Auch ohne Arbeit: was außer Reichweite gerät, gibt seinen Anteil ab.
+        let eye = ctx.uniforms.camera_pos.truncate();
+        let near = |t: &SimTile| 1.0 - smoothstep(0.75, 0.97, self.center(t).distance(eye) / reach);
+        self.shares.borrow_mut().update(ctx.queue, &self.tiles, near);
+    }
+
+    /// Ein Bild Arbeit an den Kacheln `active`; `restart` belegt sie neu.
+    fn advance(&self, encoder: &mut wgpu::CommandEncoder, ctx: &FrameCtx, active: &[u32], restart: bool) {
+        let now = ctx.uniforms.time.x as f64;
+        let mut s = self.state.get();
+        let budget = ctx.switches.get("water_sim_budget").max(0.0) as u32;
+        ctx.queue.write_buffer(&self.active, 0, bytemuck::cast_slice(active));
         let tiles = active.len() as u32;
         if restart {
             ctx.trace.event(format!("Strömung neu gestartet ({} Kacheln)", active.len()));
@@ -279,6 +341,7 @@ impl Sim {
             pass.dispatch_workgroups(tiles, 1, 1);
             drop(pass);
             s = State { time: Some(now - warmup), steps: 0, carried: 1 };
+            self.shares.borrow_mut().age.fill(0.0);
         }
         let (start, steps) = plan(s.time.unwrap_or(now), now, tiles, budget);
         // Die Uhr der GPU zählt in f32: jedes Bild neu gestellt, läuft sie nicht davon.
@@ -305,10 +368,23 @@ impl Sim {
                 s.carried = 1 - s.carried;
             }
         }
-        self.publish(&mut pass, tiles);
+        if restart || (steps > 0 && !s.steps.is_multiple_of(STEPS_PER_CARRY as u64)) {
+            self.publish(&mut pass, tiles);
+        }
         s.time = Some(start + steps as f64 * DT);
         self.state.set(s);
         self.work.set(SimWork { steps, tiles });
+        let mut shares = self.shares.borrow_mut();
+        for &k in active {
+            shares.age[k as usize] += (steps as f64 * DT) as f32;
+        }
+    }
+
+    /// Kachelmitte auf dem Wasserspiegel (Welt).
+    fn center(&self, t: &SimTile) -> Vec3 {
+        let edge = self.rect[3] * SIM_TILE as f32 / self.res as f32;
+        let xz = Vec2::new(self.rect[0], self.rect[1]) + (Vec2::new(t.x as f32, t.z as f32) + 0.5) * edge;
+        Vec3::new(xz.x, t.level, xz.y)
     }
 
     fn publish(&self, pass: &mut wgpu::ComputePass<'_>, tiles: u32) {
@@ -317,15 +393,117 @@ impl Sim {
         pass.dispatch_workgroups(tiles, 1, 1);
     }
 
-    /// Kugel um die Kachel gegen das Blickfeld, mit einer Kachel Rand.
-    fn visible(&self, t: &SimTile, ctx: &FrameCtx) -> bool {
+    /// Kacheln im Bild mit ihrem Abstand von der Kamera.
+    fn seen(&self, ctx: &FrameCtx) -> Vec<(u32, f32)> {
         let edge = self.rect[3] * SIM_TILE as f32 / self.res as f32;
-        let xz = Vec2::new(self.rect[0], self.rect[1]) + (Vec2::new(t.x as f32, t.z as f32) + 0.5) * edge;
-        let clip = ctx.uniforms.view_proj * Vec3::new(xz.x, t.level, xz.y).extend(1.0);
-        // Abstand zu den Seitenebenen: Radius quer im Clip-Raum.
-        let r = 2.2 * edge * Vec2::new(ctx.uniforms.proj.x_axis.x, ctx.uniforms.proj.y_axis.y).abs().max_element();
-        clip.w > -2.0 * edge && clip.x.abs() < clip.w + r && clip.y.abs() < clip.w + r
+        let (proj, eye) = (ctx.uniforms.proj, ctx.uniforms.camera_pos.truncate());
+        // Kugel um die Kachel gegen die Seitenebenen, mit einer Kachel Rand.
+        let r = 2.2 * edge * Vec2::new(proj.x_axis.x, proj.y_axis.y).abs().max_element();
+        let inside = |p: Vec3| {
+            let clip = ctx.uniforms.view_proj * p.extend(1.0);
+            clip.w > -2.0 * edge && clip.x.abs() < clip.w + r && clip.y.abs() < clip.w + r
+        };
+        let all = self.tiles.iter().enumerate().map(|(k, t)| (k as u32, self.center(t)));
+        all.filter(|t| inside(t.1)).map(|t| (t.0, t.1.distance(eye))).collect()
     }
+
+    /// Reichweite der Simulation ab der Kamera (Welt).
+    fn reach(&self, ctx: &FrameCtx, seen: &[(u32, f32)]) -> f32 {
+        let least = ctx.switches.get("water_sim_px");
+        if least <= 0.0 {
+            return 1e6;
+        }
+        // Bildschirmgröße einer Zelle in Ausgabepixeln: so hängt das Wasser nicht am TAAU.
+        let texel = self.rect[3] / self.res as f32;
+        let far = texel * 0.5 * ctx.uniforms.proj.y_axis.y.abs() * ctx.targets.output[1] as f32 / least;
+        reach(seen, far, MAX_TILES)
+    }
+}
+
+/// Je Kachel der Welt (`n`²) ihre Nummer im Atlas + 1, 0 = keine.
+pub fn index(init: &PassInit, tiles: &[SimTile], n: u32) -> wgpu::TextureView {
+    let mut cells = vec![0u16; (n * n) as usize];
+    for (k, t) in tiles.iter().enumerate() {
+        cells[(t.z * n + t.x) as usize] = u16::try_from(k + 1).expect("höchstens 65.535 Kacheln");
+    }
+    let descriptor = wgpu::TextureDescriptor {
+        label: Some("sim index"),
+        size: wgpu::Extent3d { width: n, height: n, depth_or_array_layers: 1 },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::R16Uint,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING,
+        view_formats: &[],
+        texture_binding_view_dimension: None,
+    };
+    let texture = init.device.texture_with(init.queue, &descriptor, bytemuck::cast_slice(&cells));
+    texture.create_view(&Default::default())
+}
+
+impl Shares {
+    fn new(device: &wgpu::Device, tiles: &[SimTile], n: u32) -> Shares {
+        let texture = device.texture_own(&wgpu::TextureDescriptor {
+            label: Some("sim share"),
+            size: wgpu::Extent3d { width: n, height: n, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::R8Unorm,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+            texture_binding_view_dimension: None,
+        });
+        let n = n as usize;
+        let mut taken = vec![false; n * n];
+        tiles.iter().for_each(|t| taken[t.z as usize * n + t.x as usize] = true);
+        let around = |v: u32| (v as usize).saturating_sub(1)..(v as usize + 2).min(n);
+        let rim = |(k, t): (usize, &SimTile)| -> Vec<(usize, u32)> {
+            around(t.z).flat_map(|z| around(t.x).map(move |x| (z * n + x, k as u32))).collect()
+        };
+        let rim = tiles.iter().enumerate().flat_map(rim).filter(|c| !taken[c.0]).collect();
+        Shares { texture, rim, age: vec![0.0; tiles.len()], shown: vec![0; n * n] }
+    }
+
+    /// Lädt die Anteile hoch, wenn sie sich geändert haben. `near` sagt je Kachel, wie weit
+    /// sie in Reichweite liegt (0…1).
+    fn update(&mut self, queue: &wgpu::Queue, tiles: &[SimTile], near: impl Fn(&SimTile) -> f32) {
+        let size = self.texture.size();
+        let mut now = vec![0u8; self.shown.len()];
+        let cell = |t: &SimTile| (t.z * size.width + t.x) as usize;
+        for (t, &age) in tiles.iter().zip(&self.age) {
+            now[cell(t)] = (255.0 * near(t) * settled(t.kind, age)).round() as u8;
+        }
+        for &(c, k) in &self.rim {
+            now[c] = now[c].max(now[cell(&tiles[k as usize])]);
+        }
+        if now == self.shown {
+            return;
+        }
+        let rows = wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(size.width), rows_per_image: None };
+        queue.write_texture(self.texture.as_image_copy(), &now, rows, size);
+        self.shown = now;
+    }
+}
+
+/// Wie weit eine Kachel eingelaufen ist: der Fluss trägt nach ein paar Sekunden Schaum, die
+/// Dünung muss erst vom Außenrand bis an den Strand kommen.
+fn settled(kind: u32, age: f32) -> f32 {
+    if kind & 2 > 0 { smoothstep(4.0, 7.0, age) } else { smoothstep(1.5, 4.0, age) }
+}
+
+fn smoothstep(a: f32, b: f32, x: f32) -> f32 {
+    let t = ((x - a) / (b - a)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// Reichweite, in der höchstens `most` der Kacheln `(Nummer, Abstand)` liegen, nie über `far`.
+fn reach(seen: &[(u32, f32)], far: f32, most: usize) -> f32 {
+    let mut near: Vec<f32> = seen.iter().map(|t| t.1).filter(|&d| d < far).collect();
+    if near.len() <= most {
+        return far;
+    }
+    *near.select_nth_unstable_by(most, f32::total_cmp).1
 }
 
 /// Arbeit eines Bilds: Zeit, auf der es beginnt, und Zahl der Schritte. Schritte mal
@@ -355,6 +533,8 @@ fn storage(binding: u32, read_only: bool) -> wgpu::BindGroupLayoutEntry {
 mod tests {
     use super::*;
 
+    const BUDGET: u32 = 18_000;
+
     /// Fährt Bilder der Länge `frame` ab; Ergebnis: höchste Arbeit je Bild und Rückstand.
     fn run(frame: f64, tiles: u32, budget: u32) -> (u32, f64) {
         let (mut time, mut now, mut most) = (0.0, 0.0, 0);
@@ -369,17 +549,27 @@ mod tests {
     }
 
     #[test]
+    fn reach_never_takes_more_tiles_than_fit() {
+        let seen: Vec<(u32, f32)> = (0..1000).map(|k| (k, ((k * 377) % 1000) as f32)).collect();
+        let within = |r: f32| seen.iter().filter(|t| t.1 < r).count();
+        assert_eq!(reach(&seen, 300.0, 500), 300.0);
+        assert_eq!(within(reach(&seen, 2000.0, 500)), 500);
+        assert_eq!(within(reach(&seen, 2000.0, 1000)), 1000);
+        assert_eq!(reach(&[], 40.0, 500), 40.0);
+    }
+
+    #[test]
     fn work_per_frame_is_bounded_however_long_the_gap() {
         // Schnelle Bilder: jeder Schritt wird gerechnet.
-        let (work, lag) = run(1.0 / 60.0, 1000, 18_000);
+        let (work, lag) = run(1.0 / 60.0, 1000, BUDGET);
         assert!(work == 3000 && lag.abs() < DT, "{work} {lag}");
         // Lange Bilder und volle Welt: gleiche Arbeit, der Rückstand wächst nicht.
         for (frame, tiles) in [(0.05, 6000), (0.9, 100), (1.5, 6000), (30.0, 6000), (0.05, 12_000)] {
-            let (work, lag) = run(frame, tiles, 18_000);
-            assert!(work <= 18_000 && lag <= MAX_LAG + 1e-9, "{frame} s, {tiles} Kacheln: {work} {lag}");
+            let (work, lag) = run(frame, tiles, BUDGET);
+            assert!(work <= BUDGET && lag <= MAX_LAG + 1e-9, "{frame} s, {tiles} Kacheln: {work} {lag}");
         }
         // Ein Schritt bleibt auch, wo er den Deckel sprengt: sonst stünde das Wasser.
-        assert_eq!(plan(0.0, 1.0, 50_000, 18_000).1, 1);
+        assert_eq!(plan(0.0, 1.0, 50_000, BUDGET).1, 1);
         // Ohne Deckel (Standbild, Film) läuft alles nach.
         assert_eq!(plan(-8.0, 0.0, 12_000, 0), (-8.0, 1440));
     }

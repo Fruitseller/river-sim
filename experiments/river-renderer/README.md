@@ -503,7 +503,7 @@ Eis und Meeresspiegel vier Raster; `common/channel.wgsl` (Gruppe 1, überall mit
 | `flow_velocity` (Rgba16Float, 2048², Mips) | RG Geschwindigkeit xz (Welt/s) · B Weißwasser · A Halbbreite (Welt, 0 = kein Gerinne) |
 | `water_quality` (Rgba8Unorm, 2048²) | R Fracht · G Gletschermilch · B Huminstoffe · A Bindung der Simulation |
 | `coast` (Rg32Float, n²) | R Abstand zur Küste (+ im Meer) · G Wellen-Laufzeit zur Küste (s) |
-| `sim_flow` (Rgba16Float, 4096², je Bild) | RG simulierte Geschwindigkeit · B Spiegel − W · A 0 außerhalb der Kacheln, sonst 1 + Schaumquelle |
+| `sim_flow` (Rgba16Float, Kachelatlas, lesen über `sim_atlas.wgsl`, je Bild) | RG simulierte Geschwindigkeit · B Spiegel − W · A 0 außerhalb der Kacheln, sonst 1 + Schaumquelle |
 
 ```wgsl
 struct Channel { level: f32, depth: f32, shore: f32, side: f32, riffle: f32 }
@@ -530,10 +530,11 @@ nichts, die Verfeinerung darunter ist beliebig.
 **Strömungssimulation** (`passes/water/sim.rs`, `sim*.wgsl`): Flachwassergleichungen
 (HLLC, hydrostatische Rekonstruktion, zweite Ordnung) auf dem GEZEICHNETEN Bett, nur
 auf Kacheln mit Fluss oder Küste (rund ein Fünftel der Welt), je Bild nur auf
-sichtbaren. Quellen und Ränder folgen dem analytischen Feld, dazwischen ist die
+sichtbaren, deren Zellen im Bild groß genug sind (`water_sim_px`). Dahinter und solange
+eine Kachel einläuft, zeigt `water.wgsl` das analytische Feld (Textur `share`). Quellen und Ränder folgen dem analytischen Feld, dazwischen ist die
 Strömung frei. Sie trägt Schaum und Farbstoffe mit; an der Küste läuft dieselbe
 Rechnung mit Dünung vom Außenrand, die Brandung bricht über der echten Wassertiefe.
-Je Bild rechnet sie höchstens `water_sim_budget` Kachelschritte (rund 2 ms). Was darüber
+Je Bild rechnet sie höchstens `water_sim_budget` Kachelschritte (rund 3 ms). Was darüber
 liegt, verfällt: nach einem Hänger springt die Uhr vor und der Zustand bleibt, ein neues
 Bett beginnt beim analytischen Feld und läuft in Echtzeit weiter. Standbilder und Filme
 (`rr shot`, `path`, `sweep`) setzen den Deckel auf 0; nur dort läuft sie im ersten Bild
@@ -561,7 +562,7 @@ gemeinsamen Helfern des Lichts. Kies und Nässe malt das Gelände (`fields/relie
 | `water_refraction` `water_absorb` `water_reflect` `water_terrain_reflection` `water_caustics` `water_quality` | Optik, Farbe aus den mitgeführten Stoffen |
 | `water_lean` · `water_still` | Sparweg in der Ferne · Altarme als Spiegel (beide für das A/B) |
 | `water_waves` `water_wind` `water_flow` `water_rapids` `water_foam` `water_foam_life` `water_surf` `water_spray` | Bewegung, Schaum, Gischt |
-| `water_sim` `water_sim_bind` `water_sim_budget` `water_sim_warmup` `water_swell` | Simulation, Bindung ans analytische Feld, Deckel je Bild, Einlauf ohne Deckel, Dünung |
+| `water_sim` `water_sim_bind` `water_sim_px` `water_sim_budget` `water_sim_warmup` `water_swell` | Simulation, Bindung ans analytische Feld, Reichweite (kleinste Zelle in Pixeln), Deckel je Bild, Einlauf ohne Deckel, Dünung |
 | `water_min_px` | Mindestbreite eines Laufs in der Totale |
 | `water_debug` | 1 W − Bett, 2 Strömung, 3 Normale, 4 Schaum, 5 Farbstoffe, 6 Spiegel − W |
 
