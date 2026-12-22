@@ -113,8 +113,6 @@ pub struct Game {
     prepared: bool,
     /// Scheiben, die er schon hatte.
     slices: u32,
-    /// Wann der gezeigte Stand kam.
-    swapped: Instant,
     /// Bilder seit dem letzten Tausch.
     since_swap: u32,
     /// Der gezeigte Stand ist ganz da, der nächste noch nicht fertig.
@@ -126,6 +124,8 @@ pub struct Game {
     /// Aufträge beim Worker, dazu ein angefordertes, noch nicht eingetroffenes Paket.
     building: usize,
     requested: bool,
+    /// Wann der nächste Stand bestellt wurde.
+    ordered: Instant,
     /// Letzte Meldung der Simulation, steht einige Sekunden im Titel.
     notice: Option<(String, Instant)>,
     /// Erste Fehlermeldung.
@@ -182,7 +182,6 @@ impl Game {
             ready: None,
             prepared: false,
             slices: 0,
-            swapped: Instant::now(),
             since_swap: 0,
             late: false,
             last_stroke: None,
@@ -191,6 +190,7 @@ impl Game {
             building: 0,
             // Das erste Paket einer Welt kommt von selbst.
             requested: true,
+            ordered: Instant::now(),
             notice: None,
             failed: None,
             camera: GameCamera::new(),
@@ -637,8 +637,13 @@ impl Game {
             self.install(b);
         }
         let resting = !self.stroke && self.last_stroke.is_none_or(|l| l.ended.elapsed() >= STROKE_PAUSE);
-        if self.behind() && resting && !self.busy() && self.failed.is_none() {
-            self.requested = true;
+        // Im Zeitraffer in gleichen Abständen, sonst sofort.
+        let due = !self.running || self.shown.as_ref().is_none_or(|s| s.clock.due(SPEEDS[self.speed]));
+        if self.behind() && due && resting && !self.busy() && self.failed.is_none() {
+            (self.requested, self.ordered) = (true, Instant::now());
+            if let Some(s) = &mut self.shown {
+                s.clock.order();
+            }
             self.source.send(Command::RequestFull);
         }
     }
@@ -671,7 +676,7 @@ impl Game {
             self.slices += 1;
             self.journal.event(format!("Scheibe {}", self.slices));
             if let Some(s) = self.shown.as_mut().filter(|_| self.prepared && self.running) {
-                s.clock.took(self.swapped.elapsed().as_secs_f64());
+                s.clock.took(self.ordered.elapsed().as_secs_f64());
             }
         }
         // Nie zwei Übergänge zugleich.
@@ -701,7 +706,6 @@ impl Game {
     fn install(&mut self, mut b: Built) {
         let started = Instant::now();
         (self.dropped, self.since_swap, self.prepared) = (0, 0, false);
-        self.swapped = started;
         b.renderer.resize(&self.gpu, self.size);
         self.journal.event(format!("Weltstand {}.{} übernommen", b.stamp.world, b.stamp.state));
         let first = self.shown.is_none();

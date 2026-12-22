@@ -8,6 +8,10 @@
 //! Anzeigezeit hält deshalb gut zwei Umläufe Abstand zur Simulation. Am Anfang des Zeitraffers
 //! läuft sie langsamer und die Simulation schneller, bis er da ist.
 //!
+//! Bestellt wird in gleichen Abständen von einem halben Vorlauf (`due`). Bestellte man sofort
+//! nach jedem Tausch, ergäben je zwei Abstände zusammen den Vorlauf, und ein ungleiches Paar
+//! bliebe für immer ungleich: kurz, lang, kurz, lang.
+//!
 //! Ein Pinselstrich wirkt in der Simulation, also in der Zukunft des Bilds. Sein Unterschied
 //! liegt sofort auf allen gepufferten Höhen und fällt weg, wo sie ihn selbst enthalten.
 
@@ -49,6 +53,8 @@ pub struct Clock {
     soft: bool,
     /// So lange (s) braucht ein Stand von der Bestellung, bis er fertig ist.
     cycle: f64,
+    /// Jahr des zuletzt bestellten Stands.
+    ordered: f64,
     /// Fehlt Vorlauf?
     hungry: bool,
     changed: bool,
@@ -67,6 +73,7 @@ impl Clock {
             least: 1.0,
             soft: false,
             cycle: 3.0,
+            ordered: year,
             hungry: false,
             changed: true,
         }
@@ -81,6 +88,17 @@ impl Clock {
 
     pub fn now(&self) -> f64 {
         self.now
+    }
+
+    /// Ist im Zeitraffer der nächste Stand zu bestellen? Etwas früher als nach dem halben
+    /// Vorlauf, damit das Warten nicht selbst zum Takt wird.
+    pub fn due(&self, rate: f64) -> bool {
+        self.last_year() - self.ordered >= 0.48 * LEAD * rate * self.cycle
+    }
+
+    /// Der nächste Stand ist bestellt.
+    pub fn order(&mut self) {
+        self.ordered = self.last_year();
     }
 
     /// Letzte Höhen der Simulation.
@@ -219,35 +237,40 @@ mod tests {
     const DT: f64 = 1.0 / 60.0;
 
     /// Simulation und Spiel im Kleinen: Höhe = Jahr / 1000, Takt 0,25 s, ein Stand braucht
-    /// `cycle` Sekunden. Liefert je Bild Jahr, Fortschritt und Höhe.
-    fn play(cycle: f64, rate: f64, seconds: f64) -> Vec<(f64, f32, f32)> {
+    /// `cycle` Sekunden. Liefert je Bild Jahr, Fortschritt und Höhe, dazu die Zeiten der Tausche.
+    fn play(cycle: f64, rate: f64, seconds: f64) -> (Vec<(f64, f32, f32)>, Vec<f64>) {
         let mut c = Clock::new(0.0, flat(0.0));
-        let (mut sim, mut tick, mut since, mut order, mut out) = (0.0, 0.0, 0.0, 0.0, Vec::new());
-        let mut path = Vec::new();
-        for _ in 0..(seconds / DT) as usize {
+        let (mut sim, mut tick, mut since, mut order, mut out) = (0.0, 0.0, 0.0, Some(0.0), Vec::new());
+        let (mut path, mut shown) = (Vec::new(), Vec::new());
+        for k in 0..(seconds / DT) as usize {
             (tick, since) = (tick + DT, since + DT);
             if tick >= 0.25 {
                 (sim, tick) = (sim + c.sim_rate(rate) * tick, 0.0);
                 c.push(sim, flat((sim / 1000.0) as f32));
             }
             c.step(DT, true, rate);
-            if since >= cycle && c.settled() {
-                c.show(order, true);
-                (since, order) = (0.0, sim);
-            } else if since < DT * 1.5 {
+            // Der dritte braucht länger: So entsteht ein ungleiches Paar.
+            let takes = if shown.len() == 2 { 2.0 * cycle } else { cycle };
+            if order.is_some() && since >= takes && c.settled() {
+                c.show(order.take().unwrap(), true);
+                shown.push(k as f64 * DT);
+            }
+            if order.is_none() && c.due(rate) {
+                c.order();
                 c.took(cycle);
+                (since, order) = (0.0, Some(sim));
             }
             c.heights(&mut out);
             path.push((c.now(), c.settle(), out[0]));
         }
-        path
+        (path, shown)
     }
 
     /// Die Anzeigezeit springt nie und ruht nie, und die Höhe folgt ihr.
     #[test]
     fn the_shown_year_grows_every_frame() {
         for (cycle, rate) in [(2.6, 60.0), (4.0, 60.0), (2.6, 30.0)] {
-            let path = play(cycle, rate, 60.0);
+            let (path, _) = play(cycle, rate, 60.0);
             for w in path[60..].windows(2) {
                 let step = w[1].0 - w[0].0;
                 assert!(step > 0.2 * rate * DT && step < 2.1 * rate * DT, "{step} bei {}", w[0].0);
@@ -262,7 +285,11 @@ mod tests {
     /// Eingeschwungen gleitet jeder Stand fast die ganze Strecke bis zum nächsten.
     #[test]
     fn a_state_glides_until_the_next_one() {
-        let path = play(2.6, 60.0, 90.0);
+        let (path, shown) = play(2.6, 60.0, 90.0);
+        // In gleichen Abständen, nicht kurz, lang, kurz, lang.
+        for w in shown[shown.len() - 9..].windows(2) {
+            assert!((2.85..3.0).contains(&(w[1] - w[0])), "{shown:?}");
+        }
         let late = &path[path.len() - 1800..];
         let resting = late.iter().filter(|p| p.1 >= 1.0).count();
         assert!(resting < 1800 / 20, "{resting} von 1800 Bildern ohne Bewegung");
