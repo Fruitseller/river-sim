@@ -62,8 +62,11 @@ fn shore_at(world: vec3<f32>, xz: vec2<f32>, sand: f32) -> Shore {
             // Kein gleichmäßiges Band: stellenweise reicht das Gras bis ans Wasser.
             * smoothstep(0.30, 0.62, cloud(xz * 0.9 + 60.0, 0.9));
     }
-    // Altarme und Tümpel (negatives Riffel): dunkler Schlick, kein Kies.
-    let still = smoothstep(0.0, -0.04, c.riffle) * (1.0 - beach);
+    // Altarme und Tümpel (negatives Riffel): dunkler Schlick, kein Kies. Schneidet ein Tümpel
+    // der Sim die Bank eines fließenden Laufs an, bleibt sie Bank: sonst stünde zwischen Kies und
+    // Fluss ein Streifen Schlick und Wiese.
+    let running = step(0.01, length(flow_at(xz).xy));
+    let still = smoothstep(0.0, -0.04, c.riffle) * (1.0 - beach) * (1.0 - running);
     s.gravel *= 1.0 - still;
     s.cut = max(s.cut, still * (1.0 - smoothstep(-0.005, 0.012, above + 0.02 * ragged)));
     // Korn: am Wasser und auf Riffeln grob, zur Aue hin sandig; am Meer Sand.
