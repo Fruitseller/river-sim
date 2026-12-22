@@ -14,8 +14,9 @@
 //!
 //! Die Gruppe folgt aus der Klasse vor und nach dem Wechsel (`group`): „neu“ und „weg“ sind
 //! Pflanzen bzw. Binnenwasser, die an diesem Pixel erst seit B bzw. nur in A stehen.
-//! Getauscht wird wie im Spiel: Der neue Renderer rechnet seine Felder vorher und setzt das
-//! Bild des alten fort (`Renderer::continue_from`). `--cold 1` lässt das weg, sein Verlauf beginnt
+//! Getauscht wird wie im Spiel: Der neue Renderer kennt die Bäume des alten
+//! (`Renderer::carry`), rechnet seine Felder vorher und setzt dessen Bild fort
+//! (`Renderer::continue_from`). `--cold 1` lässt das weg, sein Verlauf beginnt
 //! leer. `--twin 1` tauscht den ersten Stand gegen sich selbst: Alles, was dann springt, kommt
 //! vom Tausch und nicht von der Welt.
 //!
@@ -273,7 +274,9 @@ pub fn run(args: &Args) -> anyhow::Result<()> {
         }
         let camera = camera.expect("gerade gesetzt");
         let ground = Ground::new(&scene)?;
-        let mut renderer = Renderer::new(&gpu, scene, switches.clone(), &args.shader_dir(), Offscreen::FORMAT, size)?;
+        let carry = old.as_ref().filter(|_| !cold).map(|old| old.renderer.carry());
+        let (set, shaders) = (switches.clone(), args.shader_dir());
+        let mut renderer = Renderer::following(&gpu, scene, set, &shaders, Offscreen::FORMAT, size, carry)?;
         let start = n as u32 * HOLD * FPS;
         match &old {
             Some(old) => {
