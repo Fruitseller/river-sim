@@ -183,6 +183,22 @@ final class WorldSnapshotTests: XCTestCase {
         XCTAssertEqual(t.years, loaded.years)
     }
 
+    /// Der Pinsel DIREKT nach dem Laden, vor dem ersten Schritt: Eiszellen
+    /// bleiben gesperrt wie ohne Laden. `underIce` reist nicht mit, `restore`
+    /// muss sie also selbst aus `ice` bauen.
+    func testBrushRightAfterLoadStillStopsAtTheIce() throws {
+        let t = Terrain(config: cfg(), seed: 1337)
+        for _ in 0..<5 { t.step(dtYears: 1000) }
+        let k = try XCTUnwrap(t.underIce.firstIndex(of: true), "Testaufbau: kein Eis")
+        let loaded = try WorldSnapshot.decode(WorldSnapshot.encode(t))
+        XCTAssertEqual(loaded.underIce, t.underIce)
+        for w in [t, loaded] {
+            w.sculpt(gx: Double(k % w.cfg.n), gz: Double(k / w.cfg.n),
+                     radiusWorld: 6 * w.cfg.cellSize, dir: 1)
+        }
+        assertSameState(t.state, loaded.state, "Pinselhieb nach dem Laden")
+    }
+
     /// Eigener Round-Trip für die **Mäander-Historie** (Abnahmepunkt 3 nennt sie
     /// ausdrücklich): der Produktionspfad braucht bei Testauflösung sehr lange
     /// bis zum ersten Cutoff (gemessen: 60 Läufe, 0 Altarme nach 800 Jahren bei

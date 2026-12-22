@@ -8679,10 +8679,12 @@ extension Terrain {
         lithHardness = s.lithHardness; lithErodeK = s.lithErodeK
         lithBed = s.lithBed; lithProvince = s.lithProvince
         temperature = s.temperature; snow = s.snow; ice = s.ice
-        // Ableitung aus `ice` und deshalb NICHT im Inventar (#35): der erste
-        // `updateIce` des nächsten Schritts baut sie neu, und bis dahin darf
-        // keine Maske eines anderen Terrains stehen bleiben.
+        // Ableitung aus `ice` und deshalb NICHT im Inventar (#35). Gleich hier
+        // gebaut, nicht erst im `updateIce` des nächsten Schritts: der Pinsel
+        // liest sie vorher und grübe sonst nach dem Laden unter Eis. Nach
+        // `updateIce` ändert kein Pass mehr `ice`, es ist also dieselbe Maske.
         underIce = []
+        if cfg.iceEnabled { rebuildIceMask() }
         veg = s.veg; vegClass = s.vegClass; riparian = s.riparian
         heightBands = s.heightBands
         hf = s.hf; waterLevel = s.waterLevel; lakeBalance = s.lakeBalance

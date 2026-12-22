@@ -105,9 +105,9 @@ final class StateInventoryTests: XCTestCase {
         ("underIce", .derived(reason:
             "Reine Ableitung aus `ice` (Schwelle `cfg.iceMinThickness`, Issue "
             + "#35): `updateIce` baut die Maske je Schritt neu, und zwar VOR "
-            + "jedem Konsumenten. Sie wird beim Zurückspielen trotzdem von Hand "
-            + "geleert — sonst gatete die Maske eines FREMDEN Terrains den "
-            + "fluvialen Abtrag, bis der erste `updateIce` läuft.",
+            + "jedem Konsumenten im Schritt. Der Pinsel liest sie aber auch "
+            + "davor: `restore` leert sie deshalb von Hand (sonst gatete die "
+            + "Maske eines FREMDEN Terrains) und baut sie aus `ice` neu.",
             clearedOnRestore: true)),
         ("iceRate", .scratch(reason:
             "Arbeitspuffer des Eistransports (Zwei-Phasen-Scratch, s. "
