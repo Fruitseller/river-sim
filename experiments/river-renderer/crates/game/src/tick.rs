@@ -54,8 +54,8 @@ impl Tick {
 
     /// Ein fertiges Bild. `state` zählt die Übernahmen vor ihm: Steigt er, ist es ein Tausch-Bild.
     pub fn push(&mut self, rgba: &[u8], year: f64, state: usize, stroke: bool, settle: f32) -> anyhow::Result<()> {
-        let luma = |p: &[u8]| 0.2126 * p[0] as f32 + 0.7152 * p[1] as f32 + 0.0722 * p[2] as f32;
-        let now: Vec<f32> = rgba.chunks_exact(4).map(luma).collect();
+        let luma = |p: &[u8; 4]| 0.2126 * p[0] as f32 + 0.7152 * p[1] as f32 + 0.0722 * p[2] as f32;
+        let now: Vec<f32> = rgba.as_chunks::<4>().0.iter().map(luma).collect();
         let mut line =
             format!("{:.4},{year:.2},{state},{},{settle:.4}", self.started.elapsed().as_secs_f64(), stroke as u8);
         for class in [LAND, WATER] {

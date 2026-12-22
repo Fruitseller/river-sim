@@ -351,10 +351,11 @@ impl Game {
         let Some(s) = &self.shown else { return vec![crate::tick::SKY; (self.size[0] * self.size[1]) as usize] };
         let ([w, h], [iw, ih]) = (self.size, s.renderer.internal_size());
         let probe = s.renderer.probe(&self.gpu);
-        let water = renderer::targets::class_id("water");
+        // Wasser schreibt keinen G-Buffer, die Prüfwerte nennen es `FORWARD`; `water` ist sein Bett.
+        let water = [renderer::targets::class_id("water"), renderer::passes::probe::FORWARD];
         let class = |id: u32| match id {
             0 => crate::tick::SKY,
-            id if id == water => crate::tick::WATER,
+            id if water.contains(&id) => crate::tick::WATER,
             _ => crate::tick::LAND,
         };
         let at = |x: u32, y: u32| probe[(y * ih / h * iw + x * iw / w) as usize][3] as u32;
