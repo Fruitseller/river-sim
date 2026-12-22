@@ -53,11 +53,12 @@ cargo run --release -p sim --features bridge --example record -- target/record \
   kennt die Brücke nicht.
 
 Zum Abfangen: `sim_meander_born` nennt je Knoten das Jahr der Kopplung, die ihn einsetzte
-(hier 20.000); nach dem Laden ist es überall −∞. Verlassene Strecken stehen nirgends, hier
-auch nicht als Altarm, sie ergeben sich nur aus dem Vergleich mit dem Stand davor.
+(hier 20.000); in einer frischen Welt und nach dem Laden ist es überall −∞. Verlassene
+Strecken stehen nirgends, hier auch nicht als Altarm, sie ergeben sich nur aus dem
+Vergleich mit dem Stand davor.
 Godot lässt neue Arme über 180 Sim-Jahre einwachsen und verlassene über 150 versiegen
-(`WaterRender.ribbonGrowYears`, `ribbonGhostYears`), bei 60 J./s also 3 und 2,5 s. `Packet::Full` trägt `sim_meander_born` NICHT, solange der Renderer es nicht
-liest (`FIELDS` in `src/bridge.rs`).
+(`WaterRender.ribbonGrowYears`, `ribbonGhostYears`), bei 60 J./s also 3 und 2,5 s.
+`Packet::Full` trägt `sim_meander_born`. Älter als 180 Jahre heißt ausgewachsen.
 
 Nach dem Laden eines Stands läuft der Takt weiter, der Übertrag steht im Spielstand. Ein
 Pinselstrich, der einen Lauf zerstört, zieht die nächste Kopplung auf den nächsten Schritt

@@ -11,7 +11,8 @@ use crate::engine::{Backend, Result, Worker};
 use crate::{Command, Dab, Packet, Tool, WorldSource};
 
 /// Felder des vollen Pakets: alles, was `renderer` und `scene` lesen
-/// (`docs/LIVE_PLAN.md` § 2.2 und 2.4).
+/// (`docs/LIVE_PLAN.md` § 2.2 und 2.4), dazu `sim_meander_born` zum Einblenden neuer
+/// Arme (README § Der Sprung alle 1000 Jahre).
 const FIELDS: &[&str] = &[
     "heights",
     "filled",
@@ -41,6 +42,7 @@ const FIELDS: &[&str] = &[
     "sim_meander_discharge",
     "sim_meander_strip_starts",
     "sim_meander_width",
+    "sim_meander_born",
     "sim_oxbow_cell",
     "sim_oxbow_strip_starts",
     "sim_oxbow_age",

@@ -99,6 +99,26 @@ fn quitting_during_generation_is_immediate() {
     }
 }
 
+/// `sim_meander_born` im vollen Paket: frische Welt ganz ausgewachsen (−∞), nach einer
+/// Kopplung tragen die eingesetzten Knoten ihr Jahr.
+#[test]
+fn full_packets_carry_the_birth_years_of_new_arms() {
+    let mut live = small();
+    let born = |scene: &scene::Scene| {
+        let born = scene.buffers["sim_meander_born"].f32s().unwrap();
+        assert_eq!(born.len(), scene.buffers["sim_meander_cell"].rows());
+        born
+    };
+    assert!(born(&full(&mut live).1).iter().all(|b| *b == f32::NEG_INFINITY));
+    // Zwei Stücke, die Kopplung läuft im zweiten ab Jahr 2000.
+    live.send(Command::Jump(2100.0));
+    while !matches!(next(&mut live), Packet::Fast { trigger: Trigger::Settled, .. }) {}
+    live.send(Command::RequestFull);
+    let born = born(&full(&mut live).1);
+    assert!(born.contains(&2000.0), "keine neuen Arme");
+    assert!(born.iter().all(|b| [f32::NEG_INFINITY, 0.0, 2000.0].contains(b)));
+}
+
 /// Laden bringt die Welt samt Seed und Jahr zurück; ein anderes Gitter wird abgelehnt.
 #[test]
 fn loading_makes_a_new_world_or_an_error() {
@@ -168,7 +188,7 @@ fn full_scene_equals_the_file() {
         assert_eq!(serde_json::to_value(&buffer.shape).unwrap(), entry["shape"], "{name}");
         sim_fields += 1;
     }
-    assert_eq!(sim_fields, 20);
+    assert_eq!(sim_fields, 21);
     // Höhe und Seespiegel des Frames sind Sim-Felder unter anderem Namen.
     for (frame, sim) in [("heights", "sim_h"), ("filled", "sim_waterLevel")] {
         assert!(
