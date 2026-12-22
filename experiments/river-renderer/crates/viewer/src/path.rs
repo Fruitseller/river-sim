@@ -466,6 +466,8 @@ pub fn run(args: &Args) -> anyhow::Result<()> {
         None => None,
     };
     let dt = 1.0 / fahrt.fps as f32;
+    // `--time s`: Bildzeit am Anfang, damit Wind, Wolken und Wasser über Schnitte weiterlaufen.
+    let start: f32 = args.num("time", 0.0)?;
     let samples: u32 = args.num("accumulate", 0)?;
     // `--sun von:bis`: die Sonne wandert über die Fahrt.
     let sun = args.sun_path()?;
@@ -473,7 +475,7 @@ pub fn run(args: &Args) -> anyhow::Result<()> {
     if let Some(e) = elevation(0) {
         renderer.switches.set("sun_elevation", e).map_err(anyhow::Error::msg)?;
     }
-    crate::settle(&gpu, &mut renderer, &fahrt.frames[0].camera(&lens), 0.0, &offscreen);
+    crate::settle(&gpu, &mut renderer, &fahrt.frames[0].camera(&lens), start, &offscreen);
     for (f, o) in fahrt.frames.iter().enumerate() {
         renderer.focus = o.dist;
         if let Some(e) = elevation(f) {
@@ -483,7 +485,7 @@ pub fn run(args: &Args) -> anyhow::Result<()> {
             renderer.start_accumulation();
         }
         for _ in 0..samples.max(1) {
-            renderer.render(&gpu, &o.camera(&lens), f as f32 * dt, dt, &offscreen.view);
+            renderer.render(&gpu, &o.camera(&lens), start + f as f32 * dt, dt, &offscreen.view);
         }
         let rgba = offscreen.read(&gpu);
         if let Some(v) = &mut video {

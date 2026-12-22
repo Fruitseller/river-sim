@@ -231,7 +231,7 @@ fn offscreen_renderer(args: &Args) -> anyhow::Result<(Gpu, Renderer, Offscreen, 
 
 /// `--orbit x,z,abstand,yaw,pitch`: eigene Kamera um einen Geländepunkt, Winkel
 /// (rad) wie `camera.orbit` im Manifest.
-fn orbit(args: &Args, scene: &scene::Scene) -> anyhow::Result<Option<orbit::Orbit>> {
+fn orbit(args: &Args, scene: &scene::Scene) -> anyhow::Result<Option<renderer::orbit::Orbit>> {
     let Some(text) = args.opt("orbit") else { return Ok(None) };
     let v: Vec<f32> =
         text.split(',').map(str::parse).collect::<Result<_, _>>().context("--orbit x,z,abstand,yaw,pitch")?;
@@ -240,7 +240,7 @@ fn orbit(args: &Args, scene: &scene::Scene) -> anyhow::Result<Option<orbit::Orbi
     let cell = |p: f32, o: f32| (((p - o) / w.cell).round().max(0.0) as usize).min(w.n - 1);
     let k = cell(z, w.grid_origin[1]) * w.n + cell(x, w.grid_origin[0]);
     let y = scene.buffer("heights")?.f32s()?[k].max(w.sea_level) * w.height_scale;
-    Ok(Some(orbit::Orbit { target: glam::Vec3::new(x, y, z), dist, yaw, pitch }))
+    Ok(Some(renderer::orbit::Orbit { target: glam::Vec3::new(x, y, z), dist, yaw, pitch }))
 }
 
 fn save_png(path: &Path, size: [u32; 2], rgba: Vec<u8>) -> anyhow::Result<()> {

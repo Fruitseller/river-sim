@@ -4,6 +4,7 @@
 #   scripts/clips.sh boe     <export …-nah> <clip.mp4>                 stehende Kamera, links gleichmäßiger Wind, rechts mit Böen
 #   scripts/clips.sh schauer <export …-nah> <clip.mp4>                 stehende Kamera, Schauer von 0,4 bis 0,8
 #   scripts/clips.sh fluss   <export …-nah> <clip.mp4> <godot.mp4>     Fahrt `fluss`, Godot | Rust
+#   scripts/clips.sh folge   <folge-ordner> <clip.mp4>                 stehende Kamera, je Weltstand 1 s, harte Schnitte
 #   scripts/clips.sh paar    <links.mp4> <text> <rechts.mp4> <text> <clip.mp4>
 #
 # Weitere rr-Argumente (`--set …`, `--look …`) in RR_ARGS, nur für die linke Seite
@@ -12,7 +13,7 @@
 # Clips, ORBIT= (leer) nimmt die Kamera des Exports.
 # Jeder Schritt geht einzeln durch die Schleuse (`gate.sh`).
 set -euo pipefail
-[ $# -ge 3 ] || { sed -n '2,15p' "$0" >&2; exit 2; }
+[ $# -ge 3 ] || { sed -n '2,17p' "$0" >&2; exit 2; }
 root=$(cd "$(dirname "$0")/.." && pwd)
 rr=${RR:-$root/target/release/rr}
 . "$root/scripts/gate.sh"
@@ -20,7 +21,7 @@ make_work
 read -ra args <<<"${RR_ARGS:-}"
 read -ra left <<<"${LEFT_ARGS:---set wind_gust=0}"
 orbit=${ORBIT-17,10,20,2.27,0.45}
-still=(--path kamera ${orbit:+--orbit "$orbit"})
+still=(--path kamera --size "${SIZE:-3456x2104}" ${orbit:+--orbit "$orbit"})
 
 label() { # <text> <png>
     python3 - "$1" "$2" <<'PY'
@@ -70,6 +71,25 @@ fluss)
     fi
     pair "$4" "${LEFT_LABEL:-Godot, mit Tiefenschärfe}" "$single" "${RIGHT_LABEL:-Rust ($head), mit Tiefenschärfe}" "$3"
     ;;
+folge)
+    # Je Stand ein eigener Lauf; die Bildzeit läuft über die Schnitte weiter, es springt nur
+    # die Welt. Böen aus, sonst mischt sich ihre Bewegung hinein.
+    states=($(python3 -c 'import json,sys; [print(s["ordner"], int(s["jahr"])) for s in json.load(open(sys.argv[1]))["staende"]]' "$2/folge.json"))
+    inputs=() filter= joined= n=0
+    for ((k = 0; k < ${#states[@]}; k += 2)); do
+        clip "$rr" "$work/$n.mp4" "$2/${states[k]}" "${still[@]}" --to 1 --time "$n" --set wind_gust=0
+        label "Jahr ${states[k + 1]} · harter Schnitt ($head)" "$work/$n.png"
+        inputs+=(-i "$work/$n.mp4" -i "$work/$n.png")
+        filter+="[$((2 * n)):v][$((2 * n + 1)):v]overlay=24:24[v$n];" joined+="[v$n]"
+        n=$((n + 1))
+    done
+    heavy 0.1 ffmpeg -y -loglevel error "${inputs[@]}" -filter_complex "$filter${joined}concat=n=$n:v=1[v]" -map "[v]" \
+        -c:v libx264 -preset medium -crf 20 -pix_fmt yuv420p -colorspace bt709 -color_primaries bt709 -color_trc bt709 \
+        -movflags +faststart "$work/folge.mp4"
+    mkdir -p "$(dirname "$3")"
+    mv "$work/folge.mp4" "$3"
+    echo "$3"
+    ;;
 paar) pair "$2" "$3" "$4" "$5" "$6" ;;
-*) echo "boe, schauer, fluss oder paar, nicht $1" >&2; exit 2 ;;
+*) echo "boe, schauer, fluss, folge oder paar, nicht $1" >&2; exit 2 ;;
 esac
