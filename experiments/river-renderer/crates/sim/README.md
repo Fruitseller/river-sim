@@ -12,9 +12,10 @@ cargo run --release -p sim --features bridge --example fields    # Messung unten
 cargo run --release -p sim --features bridge --example record -- target/record
 ```
 
-`record` schreibt fünf Weltstände (Seed 1337, Jahre 20.000, 20.060, 20.120, 20.240,
-20.480) als Ordner für `Scene::load`, zusammen rund 410 MB, und die Unterschiede je Feld
-als `deltas.md`. Schalter im Kopf von `examples/record.rs`.
+`record` schreibt sechs Weltstände (Seed 1337, Jahr 20.000, dann +15, +60, +120, +240,
++480) als Ordner für `Scene::load`, zusammen rund 490 MB, dazu `folge.json` (Seed, Jahr,
+Fingerabdruck) und `deltas.md` (Unterschiede je Feld). Gerechnet im Takt des
+Zeitraffers. Schalter im Kopf von `examples/record.rs`.
 
 ## Was ein neuer Weltstand auf der CPU kostet
 

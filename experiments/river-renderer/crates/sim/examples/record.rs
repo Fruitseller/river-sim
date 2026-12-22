@@ -1,15 +1,24 @@
 //! Schreibt eine Folge von Weltständen als Ordner, die `Scene::load` liest, und die
-//! Unterschiede je Feld dazwischen als Tabelle. Je Ordner der ganze Sim-Teil eines
-//! Exports und die Frame-Felder; ohne Bänder, `godot.png`, Spielstand und mit einer
-//! Platzhalter-Kamera.
+//! Unterschiede je Feld dazwischen als Tabelle (`deltas.md`). Je Ordner alle Felder der
+//! Brücke: der Sim-Teil eines Exports und die Frame-Felder (Masken, Wasserfeld, Farben,
+//! Höhenbänder), mehr als `Packet::Full` trägt. Ohne das Mesh der Flussbänder,
+//! `godot.png` und Spielstand, die Kamera ist ein Platzhalter. `folge.json` nennt die
+//! Stände der Reihe nach mit Jahr und Fingerabdruck (nur je Maschine vergleichbar).
 //!
 //! ```sh
 //! cargo run --release -p sim --features bridge --example record -- <ordner> \
-//!     [--seed 1337] [--year 20000] [--gaps 60,60,120,240] [--step 15]
+//!     [--seed 1337] [--year 20000] [--gaps 15,45,60,120,240] [--step 15] [--settle 500]
 //! ```
 //!
 //! `--gaps`: Jahre zwischen den Ständen. `--step`: Jahre je Schritt dazwischen; 15 ist
-//! ein Takt bei 60 J./s.
+//! ein Takt bei 60 J./s. Wie im Spiel folgt auf jeden Schritt ein Frame: daran hängt
+//! das Gedächtnis der Waldmaske (Wald wächst langsam nach).
+//!
+//! `--settle`: so viele Jahre vor dem ersten Stand laufen schon in kleinen Schritten,
+//! davor in 2000ern; beim Wechsel springt die Welt nach. Dort und alle 1000 Jahre danach
+//! koppelt der Mäandergürtel in EINEM Schritt neu ans Flussnetz
+//! (`meanderBeltCouplingYears`). Mit 500 liegt das außerhalb der Folge, mit 1000 im
+//! ersten Abstand: so lässt sich der Ruck eigens aufzeichnen.
 
 use std::fmt::Write;
 use std::path::PathBuf;
@@ -19,9 +28,12 @@ use scene::{Buffer, DType, Scene};
 
 fn main() -> anyhow::Result<()> {
     let mut args = std::env::args().skip(1);
-    let out =
-        PathBuf::from(args.next().context("Aufruf: record <ordner> [--seed …] [--year …] [--gaps …] [--step …]")?);
-    let (mut seed, mut year, mut gaps, mut tick) = (1337u32, 20_000.0f64, vec![60.0f64, 60.0, 120.0, 240.0], 15.0f64);
+    let out = PathBuf::from(
+        args.next().context("Aufruf: record <ordner> [--seed …] [--year …] [--gaps …] [--step …] [--settle …]")?,
+    );
+    let (mut seed, mut year, mut gaps, mut tick) =
+        (1337u32, 20_000.0f64, vec![15.0f64, 45.0, 60.0, 120.0, 240.0], 15.0f64);
+    let mut settle = 500.0f64;
     while let Some(flag) = args.next() {
         let value = args.next().with_context(|| format!("{flag} ohne Wert"))?;
         match flag.as_str() {
@@ -29,6 +41,7 @@ fn main() -> anyhow::Result<()> {
             "--year" => year = value.parse()?,
             "--gaps" => gaps = value.split(',').map(str::parse).collect::<Result<_, _>>()?,
             "--step" => tick = value.parse()?,
+            "--settle" => settle = value.parse()?,
             _ => bail!("unbekannter Schalter {flag}"),
         }
     }
@@ -36,30 +49,37 @@ fn main() -> anyhow::Result<()> {
 
     let mut world = simbridge::World::new(seed)?;
     world.recompute_flow()?; // wie das Spiel nach dem Erzeugen
-    let advance = |world: &mut simbridge::World, years: f64, step: f64| -> anyhow::Result<()> {
+    let timelapse = |world: &mut simbridge::World, years: f64| -> anyhow::Result<()> {
         let end = world.year() + years;
         while end - world.year() > 1e-6 {
-            world.step(step.min(end - world.year()))?;
+            world.step(tick.min(end - world.year()))?;
+            world.prepare_frame()?;
         }
         Ok(())
     };
-    // Die letzten 1000 Jahre schon im kleinen Schritt: beim Wechsel von großen auf kleine
-    // Schritte springt die Welt nach, das stünde sonst im ersten Abstand.
-    let settle = year.min(1000.0);
-    advance(&mut world, year - settle, 2000.0)?;
-    advance(&mut world, settle, tick)?;
+    settle = settle.clamp(0.0, year);
+    while year - settle - world.year() > 1e-6 {
+        world.step((year - settle - world.year()).min(2000.0))?;
+    }
+    timelapse(&mut world, settle)?;
 
     let names: Vec<&str> = simbridge::fields().iter().map(|f| f.name).collect();
     let mut states: Vec<Scene> = Vec::new();
+    let mut sequence = Vec::new();
     for gap in std::iter::once(0.0).chain(gaps) {
-        advance(&mut world, gap, tick)?;
+        timelapse(&mut world, gap)?;
         let scene = sim::build_scene_with(&mut world, &names).map_err(anyhow::Error::msg)?;
-        let dir = out.join(format!("{seed}-{:06.0}", world.year()));
+        let name = format!("{seed}-{:06.0}", world.year());
+        let dir = out.join(&name);
         scene.save(&dir)?;
         Scene::load(&dir)?;
         println!("{}", dir.display());
+        let fingerprint = format!("{:016x}", world.fingerprint()?);
+        sequence.push(serde_json::json!({ "ordner": name, "jahr": world.year(), "fingerabdruck": fingerprint }));
         states.push(scene);
     }
+    let sequence = serde_json::json!({ "seed": seed, "schritt_jahre": tick, "staende": sequence });
+    std::fs::write(out.join("folge.json"), serde_json::to_string_pretty(&sequence)?)?;
     let table = table(&states)?;
     std::fs::write(out.join("deltas.md"), &table)?;
     println!("\n{table}");
