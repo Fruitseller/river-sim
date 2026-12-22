@@ -41,7 +41,7 @@ pub fn register(init: &PassInit) -> anyhow::Result<()> {
         min_discharge: init.switches.get("river_min_q"),
         boulders: init.switches.get("river_boulders"),
     };
-    let memory = &mut init.memory.borrow_mut().channel;
+    let memory = &mut init.memory.borrow_mut();
     let (f, aue) =
         scene::channel::fields_with_floodplain(init.scene, &params, memory).context("Gerinne- und Aue-Felder")?;
     super::aue::upload(init, &aue);

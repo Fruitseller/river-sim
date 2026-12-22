@@ -1,22 +1,28 @@
 //! Zeiten und Prüfsummen von Gerinne und Aue: ein Umbau, der nichts ändern soll, lässt
-//! alle Summen stehen. Sie gelten je Maschine.
+//! alle Summen stehen. Sie gelten je Maschine. Mit einem früheren Stand derselben Welt misst es
+//! den Schritt von dort.
 //!
-//! `cargo run --release -p scene --example water-fields -- <export> [läufe]`
+//! `cargo run --release -p scene --example water-fields -- <export> [läufe] [früherer export]`
 
 use std::hash::{DefaultHasher, Hasher};
 use std::time::Instant;
 
-use scene::channel::Params;
+use scene::channel::{Params, fields_with_floodplain};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut args = std::env::args().skip(1);
-    let scene = scene::Scene::load(args.next().ok_or("Aufruf: water-fields <export> [läufe]")?)?;
+    let scene = scene::Scene::load(args.next().ok_or("Aufruf: water-fields <export> [läufe] [früherer export]")?)?;
     let runs: usize = args.next().map_or(Ok(5), |v| v.parse())?;
+    let (params, mut before) = (Params::default(), Default::default());
+    if let Some(dir) = args.next() {
+        fields_with_floodplain(&scene::Scene::load(dir)?, &params, &mut before)?;
+    }
     let mut times = Vec::new();
     let mut result = None;
     for _ in 0..runs.max(1) {
+        let mut memory = before.clone();
         let start = Instant::now();
-        result = Some(scene::channel::fields_with_floodplain(&scene, &Params::default(), &mut Default::default())?);
+        result = Some(fields_with_floodplain(&scene, &params, &mut memory)?);
         times.push(start.elapsed().as_secs_f64() * 1e3);
     }
     times.sort_by(f64::total_cmp);

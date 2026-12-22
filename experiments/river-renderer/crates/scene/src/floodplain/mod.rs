@@ -4,7 +4,8 @@
 //! in der ein Bett das andere gelöscht hat (`oxbow`), daraus die mittlere Geländeform
 //! (`form`). Die Uferwälle selbst entstehen erst beim Lesen:
 //! `shaders/common/aue.wgsl`, in Rust gespiegelt in `read`. `check` misst, ob sich
-//! der frühere Lauf aus der Höhe allein ablesen lässt.
+//! der frühere Lauf aus der Höhe allein ablesen lässt. Zwischen zwei Weltständen gleiten die
+//! Felder (`memory`), wie viel dabei springt, zählt `examples/aue-folge.rs`.
 //!
 //! | Feld | Format | Kanäle |
 //! | --- | --- | --- |
@@ -20,12 +21,14 @@ pub mod check;
 pub mod demo;
 mod form;
 mod lobes;
+mod memory;
 mod oxbow;
 pub mod read;
 mod shores;
 
 pub use form::filtered_heights;
 pub use lobes::Lobe;
+pub use memory::Memory;
 pub use oxbow::{Arm, Pool, relict};
 pub use shores::Shore;
 
@@ -84,28 +87,64 @@ pub fn fields(scene: &Scene) -> Result<AueFields, SceneError> {
     let input = Input::new(scene)?;
     let rivers = channel::flowing(scene, &input)?;
     let past = Past::new(scene, &input, &rivers)?;
-    Ok(fields_from(&input, &rivers, past))
+    Ok(fields_from(&input, &rivers, || rivers.clone(), past, &mut Memory::default()))
 }
 
-/// `rivers`: `channel::flowing` zu `input`, beides dasselbe wie für `past`.
-pub(crate) fn fields_from(input: &Input, rivers: &[Vec<Station>], past: Past) -> AueFields {
+/// `rivers`: `channel::flowing` zu `input`, beides dasselbe wie für `past`. `shown`: was davon
+/// zu sehen ist, in derselben Reihenfolge, dahinter alles, was steht oder versiegt; erst
+/// abgefragt, wenn der Rest fertig ist.
+pub(crate) fn fields_from(
+    input: &Input,
+    rivers: &[Vec<Station>],
+    shown: impl FnOnce() -> Vec<Vec<Station>>,
+    past: Past,
+    memory: &mut Memory,
+) -> AueFields {
     let (n, res) = (input.n, RES_PER_CELL * input.n);
     let Past { year, width, slope, banks, arms, all_arms } = past;
     let (level, far) = nearest_level(input, rivers, width);
     let far: Vec<f32> = far.iter().map(|d| d / width).collect();
-    let dry = outside_water(input, res, rivers, 0.0);
     let bows = oxbow::rasterize(input, res, &arms);
     let surface = form::Surface::new(input, &banks, &bows, &slope, &far, year);
-    let time = par_map(res * res, |k| [surface.year[k], banks.way[k], banks.disc[k], sample2(&level, n, k)]);
-    let form = par_map(2 * res * res, |t| {
+    let mut time = par_map(res * res, |k| [surface.year[k], banks.way[k], banks.disc[k], sample2(&level, n, k)]);
+    let shown = shown();
+    let dry = {
+        // Was versiegt oder zum Altarm wird, gibt sein Bett mit dem Tempo frei.
+        let flows = |r: usize, s: &Station| if r < rivers.len() { 1.0 } else { smoothstep(0.0, 0.2, s.speed) };
+        let stations = shown.iter().enumerate().flat_map(|(r, run)| run.iter().map(move |s| (s, flows(r, s))));
+        outside_water(input, res, [0.0, memory::SHORE], stations)
+    };
+    let target = |k: usize, had: bool| {
+        let (on, cut, b) = (surface.on[k], surface.cut[k], &bows[k]);
+        let edge = cut > 0.0 && banks.disc[k].abs() < 0.5;
+        if !(had || on > 0.0 || edge || dry[k][1] < 1.0) {
+            return None;
+        }
+        let values =
+            [on, cut, b.q, b.fill, b.bank(), time[k][0], time[k][3], banks.set[k], banks.run[k] * surface.walls[k]];
+        Some(memory::Target { values, dry: dry[k] })
+    };
+    let passed = memory.step(f64::from(year), res, target);
+    let mut form = par_map(2 * res * res, |t| {
         let k = t % (res * res);
         let texel = if t < res * res {
-            [0.0, bows[k].q, bows[k].fill, surface.on[k] * dry[k]]
+            [0.0, bows[k].q, bows[k].fill, surface.on[k] * dry[k][0]]
         } else {
-            [banks.run[k] * surface.walls[k], banks.set[k], bows[k].bank(), surface.cut[k] * dry[k]]
+            [banks.run[k] * surface.walls[k], banks.set[k], bows[k].bank(), surface.cut[k] * dry[k][0]]
         };
         texel.map(half_bits)
     });
+    for (k, v) in memory.shown().filter(|_| passed.is_some()) {
+        use memory::{BANK, CUT, FILL, LEVEL, ON, Q, RUN, SET, YEAR};
+        (time[k][0], time[k][3]) = (v[YEAR], v[LEVEL]);
+        let arm = match v[Q] < 2.0 {
+            true => [v[Q], v[FILL], v[BANK]],
+            false if bows[k].q >= 2.0 => [bows[k].q, bows[k].fill, bows[k].bank()],
+            false => [4.0, -1.0, 0.0],
+        };
+        form[k] = [0.0, arm[0], arm[1], v[ON] * dry[k][0]].map(half_bits);
+        form[res * res + k] = [v[RUN], v[SET], arm[2], v[CUT] * dry[k][0]].map(half_bits);
+    }
     let edge = n as f32 * input.cell;
     let rect = [input.origin[0] - 0.5 * input.cell, input.origin[1] - 0.5 * input.cell, 1.0 / edge, edge];
     let mut out = AueFields {
@@ -130,7 +169,11 @@ pub(crate) fn fields_from(input: &Input, rivers: &[Vec<Station>], past: Past) ->
     let detail = par_map(res * res, |k| {
         read::aue_relief(&out, [0, 1].map(|c| rect[c] + ([k % res, k / res][c] as f32 + 0.5) * texel))
     });
-    let form = form::mean_form(input, &surface, &bows, [&level, &far], &detail, year, width);
+    let mut form = form::mean_form(input, &surface, &bows, [&level, &far], &detail, year, width);
+    let heights: Vec<_> = memory.heights(passed, |k| form[k] + detail[k]).collect();
+    for (k, height) in heights.into_iter().filter(|_| passed.is_some()) {
+        form[k] = height - detail[k];
+    }
     out.form.iter_mut().zip(form).for_each(|(t, v)| t[0] = half_bits(v));
     out
 }
@@ -162,8 +205,9 @@ impl Past {
             let far = |m: &([f32; 2], f32)| (m.0[0] - p[0]).hypot(m.0[1] - p[1]);
             nodes.iter().min_by(|a, b| far(a).total_cmp(&far(b))).map_or(width, |m| m.1)
         };
-        let cut = outside_water(input, n, rivers, CUT_MIN_Q);
-        let wet: Vec<bool> = cut.iter().map(|d| *d < 0.5).collect();
+        let cut = rivers.iter().flatten().filter(|s| s.discharge >= CUT_MIN_Q);
+        let cut = outside_water(input, n, [0.0], cut.map(|s| (s, 1.0)));
+        let wet: Vec<bool> = cut.iter().map(|d| d[0] < 0.5).collect();
         let banks = lobes::lobes(n, input.cell, year, &age, &wet, width_at);
         let covered = |k: usize| {
             let t = RES_PER_CELL * (k / n) * res + RES_PER_CELL * (k % n);
@@ -286,17 +330,25 @@ fn river_beds(input: &Input, rivers: &[Vec<Station>]) -> Vec<f32> {
     out
 }
 
-/// 0 im heutigen Flusswasser ab `min_q` Abfluss, 1 außerhalb, Übergang über ein Texel.
-fn outside_water(input: &Input, res: usize, rivers: &[Vec<Station>], min_q: f32) -> Vec<f32> {
+/// 0 im Wasser der Stützpunkte, 1 außerhalb, Übergang über ein Texel; je Wert von `beside`
+/// (aufsteigend) um so viele Texel weiter. Zu jedem Stützpunkt gehört, wie weit er zählt (0…1).
+fn outside_water<'a, const M: usize>(
+    input: &Input,
+    res: usize,
+    beside: [f32; M],
+    stations: impl Iterator<Item = (&'a Station, f32)>,
+) -> Vec<[f32; M]> {
     let texel = input.n as f32 * input.cell / res as f32;
-    let mut out = vec![1.0f32; res * res];
-    for s in rivers.iter().flatten().filter(|s| s.discharge >= min_q) {
+    let mut out = vec![[1.0f32; M]; res * res];
+    for (s, part) in stations.filter(|s| s.1 > 0.0) {
         let c = [0, 1].map(|k| (s.pos[k] - input.origin[k] + 0.5 * input.cell) / texel - 0.5);
         let r = 0.5 * (s.half[0] + s.half[1]) / texel;
-        for [i, j] in disc_texels(c, r + 1.0, res) {
+        for [i, j] in disc_texels(c, r + beside[M - 1] + 1.0, res) {
             let d = (i as f32 - c[0]).hypot(j as f32 - c[1]);
-            let v = &mut out[j * res + i];
-            *v = v.min((d - r + 0.5).clamp(0.0, 1.0));
+            for (v, beside) in out[j * res + i].iter_mut().zip(beside) {
+                let dry = (d - r - beside + 0.5).clamp(0.0, 1.0);
+                *v = v.min(if part < 1.0 { lerp(1.0, dry, part) } else { dry });
+            }
         }
     }
     out

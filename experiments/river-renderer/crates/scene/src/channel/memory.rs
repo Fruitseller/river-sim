@@ -3,8 +3,7 @@
 //! Schritt neu ans Flussnetz; ohne Gedächtnis spränge das Bild.
 //!
 //! Behalten werden nur die zuletzt gezeigten Läufe. Lage, Breite, Spiegel und alles Übrige in
-//! `Size` nähern sich dem neuen Stand wie eine kritisch gedämpfte Feder: sie setzt sanft ein,
-//! und viele kleine Schritte ergeben dasselbe wie ein großer. Altarme laufen mit: aus der
+//! `Size` nähern sich dem neuen Stand wie eine kritisch gedämpfte Feder (`memory::ease`). Altarme laufen mit: aus der
 //! abgeschnittenen Schleife wird im selben Bett stehendes Wasser. Einwachsende und versiegende
 //! Arme sind gewöhnliche Läufe, Bett, Kies und Bewuchs folgen also von selbst.
 
@@ -85,9 +84,7 @@ impl Lag {
             } else {
                 DRY
             };
-            let (pull, left) = (v + d / tau, (-years / tau).exp());
-            self.off[k] = (d + pull * years) * left;
-            self.rate[k] = (v - pull * years / tau) * left;
+            (self.off[k], self.rate[k]) = crate::memory::ease(d, v, years, tau);
         }
         self
     }
@@ -791,7 +788,7 @@ mod tests {
         let name = |p: &std::path::Path| p.file_name().unwrap().to_string_lossy().into_owned();
         let params = crate::channel::Params { res: 2048, ..Default::default() };
         // Fließend und nass: halbe Auflösung wie das Strömungsfeld.
-        let wet = |scene: &crate::Scene, memory: &mut Memory| -> Vec<bool> {
+        let wet = |scene: &crate::Scene, memory: &mut crate::Memory| -> Vec<bool> {
             let (f, _) = crate::channel::fields_with_floodplain(scene, &params, memory).unwrap();
             let half = params.res / 2;
             // Halbfloat: Vorzeichen gesetzt heißt Uferabstand unter null.
@@ -805,12 +802,12 @@ mod tests {
         };
         for folder in list(std::path::Path::new(&root)).into_iter().filter(|p| name(p).starts_with("folge-")) {
             let states: Vec<_> = list(&folder).into_iter().filter(|p| p.join("manifest.json").exists()).collect();
-            let (mut memory, mut last): (Memory, Option<[Vec<bool>; 2]>) = Default::default();
+            let (mut memory, mut last): (crate::Memory, Option<[Vec<bool>; 2]>) = Default::default();
             // Nur kurze Schritte: über Jahrhunderte darf sich alles ändern.
             let (mut total, mut year) = ([0usize; 2], f64::MAX);
             for dir in &states {
                 let scene = crate::Scene::load(dir).unwrap();
-                let now = [wet(&scene, &mut memory), wet(&scene, &mut Memory::default())];
+                let now = [wet(&scene, &mut memory), wet(&scene, &mut Default::default())];
                 if let Some(last) = &last {
                     let moved = [0, 1].map(|k| now[k].iter().zip(&last[k]).filter(|(a, b)| a != b).count());
                     println!("{}: {} Texel wechseln, ohne Gedächtnis {}", name(dir), moved[0], moved[1]);

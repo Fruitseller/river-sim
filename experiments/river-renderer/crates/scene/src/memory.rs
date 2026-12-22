@@ -11,4 +11,13 @@
 pub struct Memory {
     /// Flussläufe, wie sie zuletzt gezeigt wurden.
     pub channel: crate::channel::Memory,
+    /// Die Aue, wie sie zuletzt gezeigt wurde.
+    pub floodplain: crate::floodplain::Memory,
+}
+
+/// Kritisch gedämpfte Feder: Rückstand `off` und seine Änderung `rate` (je Jahr) nach `years`.
+/// Sie setzt sanft ein, und viele kleine Schritte ergeben dasselbe wie ein großer.
+pub(crate) fn ease(off: f32, rate: f32, years: f32, tau: f32) -> (f32, f32) {
+    let (pull, left) = (rate + off / tau, (-years / tau).exp());
+    ((off + pull * years) * left, (rate - pull * years / tau) * left)
 }
