@@ -74,6 +74,14 @@ impl Ground {
         Ok(Ground { y, n: w.n, origin: Vec2::from(w.grid_origin), cell: w.cell, sea })
     }
 
+    /// Neue Sim-Höhen auf demselben Raster (schnelles Paket).
+    pub fn set_heights(&mut self, heights: &[f32], height_scale: f32) {
+        assert_eq!(heights.len(), self.y.len(), "gleiches Raster");
+        for (y, h) in self.y.iter_mut().zip(heights) {
+            *y = (h * height_scale).max(self.sea);
+        }
+    }
+
     /// Ebene auf Höhe `y`, für Tests.
     pub fn flat(y: f32) -> Ground {
         Ground { y: vec![y; 4], n: 2, origin: Vec2::splat(-500.0), cell: 1000.0, sea: y }

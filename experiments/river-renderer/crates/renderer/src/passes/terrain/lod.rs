@@ -61,9 +61,6 @@ pub struct Lod {
     unit: f32,
     /// je Gitterpunkt: Streckung, Höhe min, Höhe max (gesättigt).
     data: Vec<[f32; 3]>,
-    /// Zuschlag auf die Höhenschranken beim Ausblenden (nicht beim Abstand:
-    /// sonst stünde eine tiefe Kamera „in" jeder Hülle).
-    margin: f32,
 }
 
 /// Kleinster Abstand, mit dem die Kantenlänge verglichen wird (Welt).
@@ -73,6 +70,9 @@ struct Walk<'a> {
     lod: &'a Lod,
     eye: Vec3,
     planes: [Vec4; 5],
+    /// Zuschlag auf die Höhenschranken beim Ausblenden (nicht beim Abstand:
+    /// sonst stünde eine tiefe Kamera „in" jeder Hülle).
+    margin: f32,
     /// Schwelle für H · stretch / Abstand.
     limit: f32,
     max_depth: u32,
@@ -80,9 +80,8 @@ struct Walk<'a> {
 }
 
 impl Lod {
-    /// `heights`: Sim-Raster n×n in Welt-Y. `margin`: wie weit die gezeichnete
-    /// Fläche davon höchstens abweicht (Synthese, Fels-Verschiebung).
-    pub fn new(w: &scene::World, heights: &[f32], margin: f32) -> Lod {
+    /// `heights`: Sim-Raster n×n in Welt-Y.
+    pub fn new(w: &scene::World, heights: &[f32]) -> Lod {
         let n = w.n;
         let side = GRID + 1;
         let at = |x: f32, z: f32| -> f32 {
@@ -156,16 +155,18 @@ impl Lod {
             }
             h *= 2;
         }
-        Lod { origin: w.grid_origin, unit: edge / UNITS, data, margin }
+        Lod { origin: w.grid_origin, unit: edge / UNITS, data }
     }
 
     /// Blätter für diese Kamera. `edge_px`: Zielabstand der Vertices in Pixeln
     /// (räumlich gemessen), `px_angle`: Winkel eines Pixels.
+    /// `margin`: wie weit die gezeichnete Fläche höchstens von den Höhen abweicht
+    /// (Synthese, Fels-Verschiebung, `lift`).
     /// Passt die Auswahl nicht in den Puffer, wird sie gröber wiederholt.
-    pub fn select(&self, eye: Vec3, view_proj: Mat4, edge_px: f32, px_angle: f32) -> Vec<Leaf> {
+    pub fn select(&self, eye: Vec3, view_proj: Mat4, edge_px: f32, px_angle: f32, margin: f32) -> Vec<Leaf> {
         let mut edge = edge_px;
         loop {
-            let leaves = self.walk(eye, view_proj, edge, px_angle);
+            let leaves = self.walk(eye, view_proj, edge, px_angle, margin);
             if leaves.len() < MAX_LEAVES || edge > 64.0 {
                 return leaves;
             }
@@ -173,7 +174,7 @@ impl Lod {
         }
     }
 
-    fn walk(&self, eye: Vec3, view_proj: Mat4, edge_px: f32, px_angle: f32) -> Vec<Leaf> {
+    fn walk(&self, eye: Vec3, view_proj: Mat4, edge_px: f32, px_angle: f32, margin: f32) -> Vec<Leaf> {
         let r = [view_proj.row(0), view_proj.row(1), view_proj.row(3)];
         // Links, rechts, unten, oben, hinter der Kamera; fern schneidet nichts.
         let planes = [r[2] + r[0], r[2] - r[0], r[2] + r[1], r[2] - r[1], r[2]].map(|p| p / p.truncate().length());
@@ -181,6 +182,7 @@ impl Lod {
             lod: self,
             eye,
             planes,
+            margin,
             // Hypotenuse eines Blatts = SEG Segmente; das Teilen halbiert erst
             // nach zwei Stufen, im Mittel liegen die Kanten bei edge_px · 0,85.
             limit: edge_px * px_angle * SEG as f32,
@@ -247,7 +249,7 @@ impl Walk<'_> {
     fn outside(&self, t: [P; 3], d: [f32; 3]) -> bool {
         let q = t.map(|p| self.lod.world([p[0] as f32, p[1] as f32]));
         self.planes.iter().any(|p| {
-            let y = if p.y > 0.0 { d[2] + self.lod.margin } else { d[1] - self.lod.margin };
+            let y = if p.y > 0.0 { d[2] + self.margin } else { d[1] - self.margin };
             // 0,3: waagrechte Fels-Verschiebung.
             q.iter().all(|v| p.x * v[0] + p.y * y + p.z * v[1] + p.w < -0.3)
         })
@@ -301,7 +303,7 @@ mod tests {
     fn lod() -> Lod {
         // Ebene mit einer steilen Stufe.
         let h: Vec<f32> = (0..128 * 128).map(|k| ((k % 128) as f32 - 64.0).clamp(-2.0, 2.0) * 3.0).collect();
-        Lod::new(&world(), &h, 0.2)
+        Lod::new(&world(), &h)
     }
 
     fn camera(eye: Vec3, target: Vec3) -> Mat4 {
@@ -319,7 +321,7 @@ mod tests {
     #[test]
     fn leaves_conform() {
         let eye = Vec3::new(3.0, 30.0, -5.0);
-        let leaves = lod().select(eye, camera(eye, eye - Vec3::new(0.0, 1.0, 0.001)), 4.0, 2e-3);
+        let leaves = lod().select(eye, camera(eye, eye - Vec3::new(0.0, 1.0, 0.001)), 4.0, 2e-3, 0.2);
         assert!(leaves.len() > 500, "{}", leaves.len());
         let mut edges: HashMap<[u32; 4], i32> = HashMap::new();
         for l in &leaves {
@@ -343,7 +345,7 @@ mod tests {
     #[test]
     fn morph_agrees_across_edges() {
         let eye = Vec3::new(3.0, 30.0, -5.0);
-        let leaves = lod().select(eye, camera(eye, eye - Vec3::new(0.0, 1.0, 0.001)), 4.0, 2e-3);
+        let leaves = lod().select(eye, camera(eye, eye - Vec3::new(0.0, 1.0, 0.001)), 4.0, 2e-3, 0.2);
         let mut edges: HashMap<[u32; 4], Vec<(bool, f32)>> = HashMap::new();
         let mut moving = 0;
         for l in &leaves {
@@ -370,7 +372,7 @@ mod tests {
     #[test]
     fn steep_ground_is_finer() {
         let eye = Vec3::new(0.0, 30.0, 0.0);
-        let leaves = lod().select(eye, camera(eye, Vec3::new(0.0, 0.0, 0.001)), 4.0, 2e-3);
+        let leaves = lod().select(eye, camera(eye, Vec3::new(0.0, 0.0, 0.001)), 4.0, 2e-3, 0.2);
         let lod = lod();
         let count = |lo: f32, hi: f32| {
             leaves
@@ -392,7 +394,7 @@ mod tests {
     fn corners_hit_cell_centers() {
         let mut w = world();
         w.world_size = 113.0;
-        let lod = Lod::new(&w, &vec![0.0; w.n * w.n], 0.0);
+        let lod = Lod::new(&w, &vec![0.0; w.n * w.n]);
         let rect = crate::fields::world_rect(&w);
         for (units, texel) in [(0.0, 0.5), (UNITS, 127.5)] {
             let uv = (lod.world([units, 0.0])[0] - rect[0]) * rect[2];

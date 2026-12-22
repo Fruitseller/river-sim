@@ -7,6 +7,7 @@
 #import "common/relief_shade.wgsl"
 #import "common/geology.wgsl"
 #import "common/fracture.wgsl"
+#import "common/lift.wgsl"
 #import "common/meadow_wind.wgsl"
 #import "passes/terrain/relief.wgsl"
 
@@ -32,6 +33,7 @@ struct VsOut {
     @location(0) world: vec3<f32>,
     @location(1) xz: vec2<f32>,     // unverschobener Ort: Koordinate des Reliefs
     @location(2) @interpolate(flat) leaf: u32,
+    @location(3) lift: vec4<f32>,   // `lift_at`: `world` ist ohne V, gezeichnet wird mit
 }
 
 // Winkel eines Pixels: Pixelgröße in Welt = Abstand · Winkel.
@@ -42,6 +44,7 @@ fn pixel_angle() -> f32 {
 struct TerrainPoint {
     world: vec3<f32>,
     xz: vec2<f32>,
+    lift: vec4<f32>,
 }
 
 // Fläche an einem Gitterpunkt (LOD-Einheiten). Hängt nur am Ort, nicht am Blatt:
@@ -52,7 +55,7 @@ fn terrain_point(q: vec2<f32>) -> TerrainPoint {
     let dist = distance(frame.camera_pos.xyz, vec3<f32>(xz.x, h0, xz.y));
     let spacing = dist * pixel_angle() * sw(SW_TERRAIN_PX) * 0.7;
     let d = relief_read(world_disp, clip_disp, xz, relief_coord(xz, 0.7 * spacing)).xyz;
-    return TerrainPoint(vec3<f32>(xz.x, surface_height_lod(xz, surface_level(spacing) - 0.5), xz.y) + d, xz);
+    return TerrainPoint(vec3<f32>(xz.x, surface_height_lod(xz, surface_level(spacing) - 0.5), xz.y) + d, xz, lift_at(xz));
 }
 
 // `morph`: x Fortschritt, y Schenkel der Elter-Nachbarn (lod.rs `Leaf::morph`).
@@ -69,12 +72,14 @@ fn vs_main(@location(0) ab: vec2<f32>, @location(1) v0: vec2<f32>, @location(2) 
         let b = terrain_point(q + step_);
         p.world = mix(0.5 * (a.world + b.world), p.world, morph.x);
         p.xz = mix(0.5 * (a.xz + b.xz), p.xz, morph.x);
+        p.lift = mix(0.5 * (a.lift + b.lift), p.lift, morph.x);
     }
     var o: VsOut;
     o.world = p.world;
     o.xz = p.xz;
     o.leaf = leaf;
-    o.pos = frame.view_proj * vec4<f32>(o.world, 1.0);
+    o.lift = p.lift;
+    o.pos = frame.view_proj * vec4<f32>(o.world + vec3<f32>(0.0, o.lift.x, 0.0), 1.0);
     return o;
 }
 
@@ -240,7 +245,12 @@ fn fs_main(in: VsOut) -> GBufferOut {
         }
     }
 
-    var s = geo_surface(in.world, n, albedo, rough, select(CLASS_TERRAIN, CLASS_ROCK, w.r > 0.5));
+    // V erst hier: Relief, Schichten und Scans kennen nur den gebackenen Stand.
+    if (frame.sun_dir.w > 0.0) {
+        n = lift_normal(n, in.lift.zw);
+    }
+    var s = geo_surface(in.world + vec3<f32>(0.0, in.lift.x, 0.0), n, albedo, rough, select(CLASS_TERRAIN, CLASS_ROCK, w.r > 0.5));
+    s.world_prev = in.world + vec3<f32>(0.0, in.lift.y, 0.0);
     s.flags = select(0u, GROUND_WET, w.b > 0.8) | select(0u, GROUND_LOOSE, w.g > 0.5)
         | select(0u, GROUND_SNOW, snow) | select(0u, GROUND_GUST, gusty);
     if (sw_on(SW_SURFACE_SHADE)) {

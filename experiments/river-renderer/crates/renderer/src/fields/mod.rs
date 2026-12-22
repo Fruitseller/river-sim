@@ -10,6 +10,7 @@
 
 pub mod aue;
 pub mod height;
+pub mod lift;
 pub mod light;
 pub mod relief;
 pub mod synth;
@@ -36,6 +37,7 @@ pub const SWITCHES: &[&[Switch]] = &[
     synth::SWITCHES,
     relief::SWITCHES,
     wind::SWITCHES,
+    lift::SWITCHES,
     light::SWITCHES,
 ];
 
@@ -233,6 +235,11 @@ impl FieldStore {
 
     pub fn list<T: bytemuck::Pod>(&self, name: &str) -> Vec<T> {
         self.lists.borrow().get(name).map_or_else(Vec::new, |b| bytemuck::pod_collect_to_vec(b))
+    }
+
+    /// Ist das Feld eingetragen?
+    pub fn registered(&self, name: &str) -> bool {
+        self.fields.borrow().contains_key(name)
     }
 
     /// Eingetragenes Feld oder der gleichnamige 2D-Puffer des Exports.

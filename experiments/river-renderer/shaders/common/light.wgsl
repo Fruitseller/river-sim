@@ -15,6 +15,7 @@
 #import "common/sky.wgsl"
 #import "generated/classes.wgsl"
 #import "common/clouds.wgsl"
+#import "common/lift.wgsl"
 
 @group(4) @binding(21) var tree_shadow_map: texture_depth_2d;
 
@@ -77,9 +78,21 @@ fn disc_above(u: f32) -> f32 {
     return (acos(x) - x * sqrt(1.0 - x * x)) / PI;
 }
 
+// `sun_h` speichert absolute Höhen des gebackenen Stands. Ein Punkt des Bilds wird dort ohne
+// die Verschiebung abgefragt: abgesenkt läge er sonst unter seiner eigenen Schattenhöhe. Der
+// Abpraller rechnet selbst im gebackenen Stand und schaltet das ab.
+var<private> without_lift: bool = false;
+
+fn sun_query_y(world: vec3<f32>) -> f32 {
+    if (without_lift) {
+        return world.y;
+    }
+    return world.y - lift_at(world.xz).x;
+}
+
 // Ein Abgriff, für Luft und grobe Empfänger.
 fn sun_visibility_lod(world: vec3<f32>, lod: f32) -> f32 {
-    return disc_above(sun_horizon(sun_heights(world.xz, lod), world.y));
+    return disc_above(sun_horizon(sun_heights(world.xz, lod), sun_query_y(world)));
 }
 
 // Gelände-Schatten mit dem Halbschatten der ganzen Scheibe: die Klammer trägt
@@ -87,9 +100,10 @@ fn sun_visibility_lod(world: vec3<f32>, lod: f32) -> f32 {
 // Streifen liegen am Boden um Werferabstand × Winkel auseinander, der Abstand
 // folgt aus der Breite der Klammer.
 fn terrain_sun_visibility(world: vec3<f32>) -> f32 {
+    let y = sun_query_y(world);
     let h = sun_heights(world.xz, 0.0);
     if (!sw_on(SW_SUN_PENUMBRA)) {
-        return select(0.0, 1.0, world.y > 0.5 * (h.y + h.z));
+        return select(0.0, 1.0, y > 0.5 * (h.y + h.z));
     }
     let near = sun_heights(world.xz, 3.0);
     let r = light_info.sun_disc.x;
@@ -100,7 +114,7 @@ fn terrain_sun_visibility(world: vec3<f32>) -> f32 {
     for (var k = -2; k <= 2; k++) {
         let s = f32(k) * 0.4;
         let chord = sqrt(1.0 - s * s);
-        let u = sun_horizon(select(sun_heights(world.xz + side * s, 0.0), h, k == 0), world.y);
+        let u = sun_horizon(select(sun_heights(world.xz + side * s, 0.0), h, k == 0), y);
         sum += clamp(chord - u, 0.0, 2.0 * chord) * 0.5;
         weight += chord;
     }

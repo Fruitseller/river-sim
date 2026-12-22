@@ -203,8 +203,8 @@ pub fn report(device: &wgpu::Device) -> String {
     let named: u64 = cpu.values().sum();
     match &process {
         Some(p) => {
-            line("", p.malloc_used, "Programmspeicher in Gebrauch (malloc)");
-            line("", p.malloc_held.saturating_sub(p.malloc_used), "vom Allokator gehalten, aber frei");
+            line("", p.malloc_used, "Programmspeicher im System-Allokator (Treiber, Swift; Rust nur ohne eigenen)");
+            line("", p.malloc_held.saturating_sub(p.malloc_used), "davon leer zurückgehalten");
         }
         None => line("", named, "Programmspeicher mit bekannter Herkunft"),
     }
@@ -214,7 +214,10 @@ pub fn report(device: &wgpu::Device) -> String {
         line("  ", *bytes, name);
     }
     if let Some(p) = &process {
-        line("  ", p.malloc_used.saturating_sub(named), "übrige");
+        // Unter Metal ist alles bis hier bekannt; der Rest ist Rust-Speicher ohne Namen und
+        // was der Treiber neben den Texturen hält.
+        let known = named + live::allocated(device).unwrap_or(total) + p.malloc_held;
+        line("", p.footprint.saturating_sub(known), "ungeklärt");
     }
     s
 }

@@ -86,6 +86,9 @@ pub struct Renderer {
     layouts: Layouts,
     frame: FrameBindings,
     fields: FieldStore,
+    /// Verschiebung des Geländes gegen den gerechneten Stand, s. `set_lift`.
+    lift: fields::lift::Lift,
+    lift_next: Option<Vec<f32>>,
     targets: Targets,
     passes: passes::Passes,
     output_format: wgpu::TextureFormat,
@@ -125,7 +128,10 @@ impl Renderer {
         let focus =
             scene.manifest.camera.orbit["dist"].as_f64().map_or(scene.manifest.world.world_size / 3.0, |d| d as f32);
         let passes = build_passes(gpu, &shaders, &layouts, &scene, &fields, &targets, &switches, output_format)?;
+        let lift = fields::lift::Lift::new(&fields, &scene.manifest.world)?;
         Ok(Renderer {
+            lift,
+            lift_next: None,
             scene,
             switches,
             shaders,
@@ -152,6 +158,12 @@ impl Renderer {
 
     pub fn fields(&self) -> &FieldStore {
         &self.fields
+    }
+
+    /// Verschiebt das gezeichnete Gelände ab dem nächsten Bild um `v` (n², Welt-Y) gegen
+    /// den Stand, aus dem dieser Renderer gerechnet ist. Bleibt, bis ein neuer Wert kommt.
+    pub fn set_lift(&mut self, v: Vec<f32>) {
+        self.lift_next = Some(v);
     }
 
     /// Woraus der Aufbau bestand: Abschnitte (ms) und, darin enthalten, die Uploads (ms).
@@ -381,7 +393,7 @@ impl Renderer {
     /// sehen ist. Am Stück sind das rund 0,4 s GPU; ungerufen stünde so lange das erste Bild.
     pub fn first_frame(&mut self, gpu: &Gpu, camera: &Camera) {
         let [width, height] = self.targets.output;
-        let unseen = gpu.device.create_texture(&wgpu::TextureDescriptor {
+        let unseen = gpu.device.texture_own(&wgpu::TextureDescriptor {
             label: Some("erstes Bild"),
             size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
             mip_level_count: 1,
@@ -431,6 +443,8 @@ impl Renderer {
             },
         );
         fields::light::apply_sun(&mut uniforms, &self.switches);
+        self.lift.update(&gpu.queue, self.lift_next.take().as_deref());
+        uniforms.sun_dir.w = if self.switches.on("lift") { self.lift.most() } else { 0.0 };
         uniforms.camera.w = self.focus;
         uniforms.jitter.z = if taa { scale.log2() } else { 0.0 };
         // Neuer Stand (Schalter, Shader): das gesammelte Vorbild zeigt etwas anderes.

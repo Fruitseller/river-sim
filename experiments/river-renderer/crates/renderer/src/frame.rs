@@ -41,7 +41,7 @@ pub struct FrameUniforms {
     pub camera_pos: Vec4,
     /// x far, y fov_y (rad), z Seitenverhältnis, w Fokusabstand (`Renderer::focus`).
     pub camera: Vec4,
-    /// xyz Richtung ZUR Sonne (normiert), w frei.
+    /// xyz Richtung ZUR Sonne (normiert), w größte Verschiebung |V| des Geländes.
     pub sun_dir: Vec4,
     /// rgb Farbe × Energie, w frei.
     pub sun_color: Vec4,
@@ -194,7 +194,8 @@ impl Layouts {
                     sampler_entry(3, wgpu::SamplerBindingType::NonFiltering),
                 ],
             ),
-            surface: bgl("surface", &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9].map(|b| tex_entry(b, float))),
+            // 10 ist dem Strandfeld versprochen (common/strand.wgsl).
+            surface: bgl("surface", &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 11].map(|b| tex_entry(b, float))),
             channel: bgl("channel", &[2, 3, 4, 5, 6, 7].map(|b| tex_entry(b, float))),
             image: bgl(
                 "image",

@@ -38,7 +38,7 @@ pub const SWITCHES: &[Switch] = &[
     },
 ];
 
-/// Höchste Abweichung der gezeichneten Fläche von der Sim-Höhe (Welt-Y).
+/// Höchste Abweichung der gezeichneten Fläche von der Sim-Höhe (Welt-Y), ohne `lift`.
 const MARGIN: f32 = 0.8;
 
 pub struct TerrainPass {
@@ -94,7 +94,7 @@ impl TerrainPass {
         Ok(TerrainPass {
             pipeline,
             relief: group,
-            lod: lod::Lod::new(w, &heights, MARGIN),
+            lod: lod::Lod::new(w, &heights),
             patch: frame::vertex_buffer(device, "terrain patch", bytemuck::cast_slice(&verts)),
             index_count: idx.len() as u32,
             indices: frame::index_buffer(device, "terrain indices", &idx),
@@ -114,7 +114,7 @@ impl TerrainPass {
         let u = ctx.uniforms;
         let px_angle = 2.0 * (u.camera.y * 0.5).tan() * u.viewport.w;
         let px = ctx.switches.get("terrain_px").max(0.5);
-        let leaves = self.lod.select(u.camera_pos.truncate(), u.view_proj_stable, px, px_angle);
+        let leaves = self.lod.select(u.camera_pos.truncate(), u.view_proj_stable, px, px_angle, MARGIN + u.sun_dir.w);
         ctx.queue.write_buffer(&self.leaves, 0, bytemuck::cast_slice(&leaves));
         pass.set_pipeline(&self.pipeline);
         pass.set_bind_group(3, &self.relief, &[]);

@@ -83,11 +83,12 @@ fn a_shared_successor_draws_like_a_fresh_renderer() {
         scene
     };
     let sets = ["water_sim_budget=0"];
-    let expected = {
-        let mut t = small_rig(scene(0.4), &sets);
+    let fresh = |raise| {
+        let mut t = small_rig(scene(raise), &sets);
         let camera = t.camera;
         [t.frame(&camera), t.frame(&camera)]
     };
+    let (before, expected) = (fresh(0.0), fresh(0.4));
     let mut t = small_rig(scene(0.0), &sets);
     let (camera, pool) = (t.camera, renderer::pool::Pool::default());
     let build = |t: &Rig, raise| {
@@ -97,14 +98,62 @@ fn a_shared_successor_draws_like_a_fresh_renderer() {
     t.r = build(&t, 0.0);
     let old = t.frame(&camera);
     let next = build(&t, 0.4);
-    assert_same(&old, &t.frame(&camera), "der alte zeichnet beim Bau weiter");
+    let during = t.frame(&camera);
+    assert_same(&before[1], &during, "der alte zeichnet beim Bau weiter");
     let retired = std::mem::replace(&mut t.r, next);
     let drawn = [t.frame(&camera), t.frame(&camera)];
     drop(retired);
     assert_ne!(drawn[0], old, "neuer Stand ist zu sehen");
-    for (a, b) in expected.iter().zip(&drawn) {
-        assert_same(a, b, "Nachfolger gegen frischen Renderer");
+    // `RR_SHOW=<ordner>`: beide Vergleiche als Bild, dreißigfach verstärkte Differenz.
+    if let Some(dir) = std::env::var_os("RR_SHOW") {
+        let save = |name: &str, px: Vec<u8>| {
+            let file = std::path::Path::new(&dir).join(name);
+            image::RgbaImage::from_raw(SIZE[0], SIZE[1], px).unwrap().save(file).unwrap();
+        };
+        let apart = |a: &[u8], b: &[u8]| -> Vec<u8> {
+            let d = |(k, (a, b)): (usize, (&u8, &u8))| if k % 4 == 3 { 255 } else { a.abs_diff(*b).saturating_mul(30) };
+            a.iter().zip(b).enumerate().map(d).collect()
+        };
+        save("alter-waehrend-des-baus.png", during.clone());
+        save("alter-differenz.png", apart(&before[1], &during));
+        save("neuer-geteilt.png", drawn[0].clone());
+        save("neuer-differenz.png", apart(&expected[0], &drawn[0]));
     }
+    for (k, (a, b)) in expected.iter().zip(&drawn).enumerate() {
+        assert_same(a, b, &format!("Nachfolger gegen frischen Renderer, Bild {k}"));
+    }
+}
+
+/// V = 0 ändert kein Bild, ein Hügel aus V ist zu sehen, und `lift=0` schaltet ihn ab.
+#[test]
+fn lift_raises_the_ground_at_once() {
+    let Some(mut t) = rig("lift", &["vegetation=0", "clouds=0"]) else { return };
+    let camera = t.camera;
+    let n = 64;
+    t.frame(&camera);
+    let flat = t.frame(&camera);
+    t.r.set_lift(vec![0.0; n * n]);
+    assert_same(&flat, &t.frame(&camera), "V = 0");
+    let hill = |raise: f32| -> Vec<f32> {
+        (0..n * n)
+            .map(|k| {
+                let d = ((k % n) as f32 - 32.0).hypot((k / n) as f32 - 30.0) / 10.0;
+                raise * (1.0 - d * d).max(0.0).powi(2)
+            })
+            .collect()
+    };
+    let changed = |a: &[u8], b: &[u8]| a.iter().zip(b).filter(|(a, b)| a.abs_diff(**b) > 8).count();
+    for raise in [4.0, -4.0] {
+        t.r.set_lift(hill(raise));
+        let px = t.frame(&camera);
+        assert!(changed(&flat, &px) > 3000, "V = {raise}: {} Bytes", changed(&flat, &px));
+        // Abgesenkt darf der Grund nicht schwarz werden.
+        let dark = |px: &[u8]| px.as_chunks::<4>().0.iter().filter(|p| p[..3].iter().all(|c| *c < 12)).count();
+        assert!(dark(&px) <= dark(&flat) + 60, "V = {raise}: {} schwarze Punkte, vorher {}", dark(&px), dark(&flat));
+    }
+    t.r.switches.set("lift", 0.0).unwrap();
+    let off = t.frame(&camera);
+    assert!(changed(&flat, &off) < 200, "lift=0: {} Bytes", changed(&flat, &off));
 }
 
 #[test]
@@ -1108,7 +1157,11 @@ fn cs_main(@builtin(global_invocation_id) id: vec3<u32>) {{
         frame::FrameUniforms { field_rect: renderer::fields::world_rect(w).into(), ..bytemuck::Zeroable::zeroed() };
     bindings.update(&t.gpu.queue, &uniforms, &renderer::default_switches());
     let fields: Vec<_> = probe.fields.iter().map(|n| t.r.fields().get(n).unwrap()).collect();
-    let entries: Vec<_> = fields.iter().zip(if whole { 0.. } else { 2.. }).map(|(f, b)| f.entry(b)).collect();
+    let mut entries: Vec<_> = fields.iter().zip(if whole { 0.. } else { 2.. }).map(|(f, b)| f.entry(b)).collect();
+    let lift = t.r.fields().get("lift").unwrap();
+    if whole {
+        entries.push(lift.entry(11));
+    }
     let group = |layout, entries: &[wgpu::BindGroupEntry]| {
         device.create_bind_group(&wgpu::BindGroupDescriptor { label: None, layout, entries })
     };

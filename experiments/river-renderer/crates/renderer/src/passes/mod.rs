@@ -83,6 +83,7 @@ impl Passes {
         crate::fields::aue::register(init)?;
         lap("Aue");
         crate::fields::wind::register(init)?;
+        crate::fields::lift::register(init);
         lap("Wind");
         let ground = crate::fields::Ground::new(init)?;
         lap("Boden");

@@ -66,7 +66,8 @@ fn cs_main(@builtin(global_invocation_id) id: vec3<u32>) {
     var color = sum / weight;
     cloud /= weight;
     let marched = all(f < vec2<f32>(1e-3));
-    if (scale > 1 && sw_on(SW_CLOUD_TEMPORAL) && frame.time.w == 0.0) {
+    // Nur ein gültiges Vorbild: Beim ersten Bild eines Stands steht hier noch der vorige.
+    if (scale > 1 && frame.jitter.w > 0.0 && sw_on(SW_CLOUD_TEMPORAL) && frame.time.w == 0.0) {
         let world = frame.camera_pos.xyz + view_ray(pixel_uv(pix)) * cloud;
         let clip = frame.prev_view_proj * vec4<f32>(world, 1.0);
         let uv = clip.xy / clip.w * vec2<f32>(0.5, -0.5) + 0.5;
