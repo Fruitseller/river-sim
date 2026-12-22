@@ -9,6 +9,7 @@
 #import "common/channel.wgsl"
 #import "common/light.wgsl"
 #import "common/air.wgsl"
+#import "common/wind.wgsl"
 
 @group(3) @binding(0) var wave_tiles: texture_2d_array<f32>;
 @group(3) @binding(1) var samp_repeat: sampler;
@@ -116,7 +117,8 @@ fn tile_lod(footprint: f32, size: f32) -> f32 {
 }
 
 fn wave_layer(xz: vec2<f32>, layer: u32, gain: f32, fp: Footprint, acc: ptr<function, Waves>) {
-    // Je Stufe gedreht, damit sich die Kacheln nicht aufeinander abbilden.
+    // Je Stufe gedreht, damit sich die Kacheln nicht aufeinander abbilden; die
+    // Laufrichtung gleicht `spectrum` in passes/water/mod.rs aus.
     let a = f32(layer) * 0.9 + 0.3;
     let r = mat2x2<f32>(cos(a), sin(a), -sin(a), cos(a));
     let size = tile_size[layer].x;
@@ -233,6 +235,45 @@ fn foam_net(xz: vec2<f32>, v: vec2<f32>, lod: f32) -> f32 {
     return clamp(acc * inverseSqrt(w2) * 2.3 + 0.5, 0.0, 1.0);
 }
 
+// --- Wind -------------------------------------------------------------------
+
+// Der Wind zeichnet das Wasser unabhängig von der Strömung: Kräuselung quer zu ihm,
+// in Katzenpfoten, die mit der Böenfront übers Wasser laufen. Schaum, Stromstriche
+// und stehende Wellen gehören dem Fluss und wissen nichts davon.
+struct Breeze {
+    slope: vec2<f32>,
+    variance: f32,
+    paw: f32,        // 0 glatt … 1 aufgeraut
+}
+
+fn breeze(air: Wind, xz: vec2<f32>, footprint: f32) -> Breeze {
+    let t = frame.time.x;
+    let side = vec2<f32>(-WIND_DIR.y, WIND_DIR.x);
+    let at = vec2<f32>(dot(xz, WIND_DIR), dot(xz, side));
+    // Das Muster zieht mit den Fronten, längs gestreckt.
+    let p = vec2<f32>(at.x - WIND_FRONT_SPEED * t, at.y);
+    let patches = 0.6 * textureSampleLevel(noise_tile, samp_repeat, p / vec2<f32>(9.0, 4.2), tile_lod(footprint, 4.2)).r
+        + 0.4 * textureSampleLevel(noise_tile, samp_repeat, p / vec2<f32>(2.6, 1.2) + 0.3, tile_lod(footprint, 1.2)).g;
+    // An der Vorderkante sitzt die stärkste Kräuselung. Windschatten und die groben
+    // Lücken stecken schon in Böe und Grundwind, hier kommt nur die feine Körnung dazu.
+    let force = 0.14 * air.mean + 0.95 * air.gust + 0.35 * wind_edge(air);
+    let paw = smoothstep(0.24, 0.58, force + 0.5 * (patches - 0.5));
+    // Kapillarwellen: Kämme quer zum Wind, langsam mit ihm.
+    var steep = 0.0;
+    var lost = 0.0;
+    for (var i = 0; i < 2; i++) {
+        let len = select(0.30, 0.62, i == 0);
+        let k = vec2<f32>(at.x - select(0.16, 0.24, i == 0) * t, at.y) / vec2<f32>(len, 3.2 * len);
+        let lod = tile_lod(footprint, len);
+        let h = 0.012;
+        steep += 0.015 * (textureSampleLevel(noise_tile, samp_repeat, k + vec2<f32>(h, 0.0), lod).g
+            - textureSampleLevel(noise_tile, samp_repeat, k - vec2<f32>(h, 0.0), lod).g) / h;
+        lost += 0.5 * smoothstep(1.0, 4.0, lod);
+    }
+    let gain = 0.10 * min(air.mean, 1.0) + 2.2 * paw;
+    return Breeze(air.dir * steep * gain, paw * paw * (0.032 + 0.018 * lost), paw);
+}
+
 // Strähnen im fallenden Wasser: langes, schnelles Rauschen längs der Falllinie.
 fn fall_strands(xz: vec2<f32>, v: vec2<f32>, lod: f32) -> f32 {
     let period = 0.45;
@@ -323,13 +364,14 @@ fn water_body(tint: vec3<f32>, sea: f32, lake: f32, bubbles: f32) -> Body {
 // Sonne auf dem Wasser, EINMAL je Pixel. Den Marsch durch die Baumkronen nur, wo
 // deren Schatten hinreicht: auf offener See kostete er mehr als die Wellen.
 // Wolkenschatten auf dem Meer: Wasser streut seitlich, und keine Struktur des
-// Bodens bricht den Rand. Hart gelesen läge er als Tintenfleck auf der Fläche.
-fn sea_cloud_sun(e: vec3<f32>) -> f32 {
-    var sum = cloud_sun_transmit(e);
+// Bodens bricht den Rand. Hart gelesen läge er als Tintenfleck auf der Fläche. Nur
+// die Kumuli: die Schauerdecke ist in ihrer Karte schon weich.
+fn sea_cumulus_sun(e: vec3<f32>) -> f32 {
+    var sum = cumulus_sun_transmit(e);
     for (var i = 0; i < 8; i++) {
         let a = f32(i) * 2.399963;
         let r = 2.6 * sqrt((f32(i) + 0.7) / 8.0);
-        sum += cloud_sun_transmit(e + vec3<f32>(cos(a) * r, 0.0, sin(a) * r));
+        sum += cumulus_sun_transmit(e + vec3<f32>(cos(a) * r, 0.0, sin(a) * r));
     }
     return sum / 9.0;
 }
@@ -340,7 +382,7 @@ fn water_sun(e: vec3<f32>, uv: vec2<f32>, from_coast: f32) -> f32 {
     }
     let up = vec3<f32>(0.0, 1.0, 0.0);
     if (from_coast > CROWN_TOP / max(frame.sun_dir.y, 0.15)) {
-        return terrain_sun_visibility(e + up * 0.02) * sea_cloud_sun(e);
+        return terrain_sun_visibility(e + up * 0.02) * sea_cumulus_sun(e) * shower_sun(e);
     }
     return sun_visibility(ShadePoint(e, up, uv, 0u, 0u));
 }
@@ -520,20 +562,21 @@ fn fs_main(in: FullscreenOut) -> Out {
     var at_fall = vec2<f32>(0.0);   // Gefälle des Spiegels W
     // Im Sturz, auch auf dessen flachen Absätzen: dort läge sonst grünes Wasser mitten im Fall.
     let plunge = river * smoothstep(0.5, 0.8, flow_at_lod(e.xz, 3.0).z);
+    let blow = wind_at(e.xz, 0.05, frame.time.x);
     if (at_sea > 0.0 && sw_on(SW_WATER_WAVES)) {
         // Im Flachen wird die Dünung kürzer und leiser, die Brandung übernimmt.
         let calm = mix(0.35, 1.0, smoothstep(0.0, 3.0, mix(4.0, coast.x, inside)));
         // Böen: Felder rauen und glatten Wassers, viel größer als die Wellen.
-        let drift = frame.time.x * vec2<f32>(0.004, 0.0025);
-        let gust = textureSampleLevel(noise_tile, samp_repeat, e.xz / 137.0 + drift, tile_lod(footprint, 137.0)).r;
-        let wind = mix(0.45, 1.35, smoothstep(0.35, 0.65, gust));
+        let field = (e.xz - WIND_DIR * 0.55 * frame.time.x) / 137.0;
+        let rough = textureSampleLevel(noise_tile, samp_repeat, field, tile_lod(footprint, 137.0)).r;
+        let wind = mix(0.45, 1.25, smoothstep(0.35, 0.65, rough)) * mix(0.45, 1.0, min(blow.mean, 1.0)) + 0.30 * blow.gust * sw(SW_WATER_WIND);
         wave_layer(e.xz, 0u, at_sea * calm * mix(0.8, 1.25, wind - 0.45), fp, &w);
         wave_layer(e.xz, 1u, at_sea * calm * wind, fp, &w);
         // Schaumkronen: wo Böen über hohe Kämme gehen, in Fetzen mit dem Wind.
         let open_sea = at_sea * smoothstep(1.4, 3.5, mix(6.0, coast.x, inside));
         if (open_sea > 0.0) {
-            let q = e.xz - frame.time.x * vec2<f32>(0.075, 0.027);
-            let shreds = textureSampleLevel(noise_tile, samp_repeat, vec2<f32>(q.x * 0.94 + q.y * 0.34, (q.y * 0.94 - q.x * 0.34) * 0.45) / 0.9, tile_lod(footprint, 0.9) + 0.5).g;
+            let q = e.xz - frame.time.x * 0.08 * WIND_DIR;
+            let shreds = textureSampleLevel(noise_tile, samp_repeat, vec2<f32>(dot(q, WIND_DIR), dot(q, vec2<f32>(-WIND_DIR.y, WIND_DIR.x)) * 0.45) / 0.9, tile_lod(footprint, 0.9) + 0.5).g;
             let crest = smoothstep(0.036, 0.054, w.height + 0.030 * (shreds - 0.5));
             caps = 0.45 * open_sea * crest * smoothstep(0.95, 1.3, wind) * smoothstep(0.42, 0.62, shreds)
                 * exp(-pow(footprint / 0.018, 2.0));
@@ -550,8 +593,10 @@ fn fs_main(in: FullscreenOut) -> Out {
         }
     }
     if (lake > 0.0 && sw_on(SW_WATER_WAVES)) {
-        wave_layer(e.xz, 1u, lake * 0.16, fp, &w);
-        wave_layer(e.xz, 2u, lake * 0.35, fp, &w);
+        // Auf Seen und Altarmen ist der Wind die einzige Bewegung.
+        let blown = 0.25 + 0.75 * min(blow.mean, 1.0) + 0.8 * blow.gust;
+        wave_layer(e.xz, 1u, lake * 0.12 * blown, fp, &w);
+        wave_layer(e.xz, 2u, lake * 0.28 * blown, fp, &w);
     }
     if (river > 0.0) {
         let che = channel_at(e.xz);
@@ -570,7 +615,8 @@ fn fs_main(in: FullscreenOut) -> Out {
             // Transport mit geglätteter Strömung: an Zusammenflüssen und Ufern
             // staucht das volle Gefälle der Geschwindigkeit das Muster zu Riefen.
             let v = mix(flow_at_lod(e.xz, 2.5).xy, se.v, se.on);
-            let ruffle = mix(0.35, 1.5, lane) * mix(0.4, 1.0, smoothstep(0.08, 0.5, speed));
+            // Ruhige Strecken sind glatt: dort zeichnet der Wind, nicht der Fluss.
+            let ruffle = mix(0.35, 1.5, lane) * mix(0.12, 1.0, smoothstep(0.18, 0.65, speed));
             flow_waves(e.xz, v, 2u, river * ruffle, fp, &w);
             flow_waves(e.xz * 0.45, v * 0.45, 2u, river * ruffle * 0.7, fp, &w);
             // Luftblasen: hinter Schwellen und in schnellen Bahnen streut das
@@ -613,6 +659,16 @@ fn fs_main(in: FullscreenOut) -> Out {
                 aeration = max(aeration, river * solid);
             }
         }
+    }
+    // Im Weißwasser und im Fall sieht man den Wind nicht; auf dem Meer überlagert er
+    // die Windsee nur.
+    var paw = 0.0;
+    if (sw_on(SW_WATER_WIND) && inside > 0.0) {
+        let b = breeze(blow, e.xz, footprint);
+        let seen = sw(SW_WATER_WIND) * inside * (1.0 - smoothstep(0.3, 0.8, foam)) * (1.0 - plunge) * mix(1.0, 0.6, at_sea);
+        w.slope += b.slope * seen;
+        w.variance += b.variance * seen;
+        paw = b.paw * min(seen, 1.0);
     }
     if (se.on > 0.0) {
         // Steile Fronten brechen, statt den Strand zu spiegeln: gedämpft, der Rest
@@ -664,7 +720,7 @@ fn fs_main(in: FullscreenOut) -> Out {
     let falling = river * max(smoothstep(0.4, 1.0, length(at_fall)), plunge);
     if (at_sea > 0.0 && inside > 0.0 && coast.x <= CROWN_TOP / max(frame.sun_dir.y, 0.15)) {
         // Vor der Küste (Kronenschatten) steckt der harte Schatten schon in `sun`.
-        sun *= mix(1.0, min(sea_cloud_sun(e) / max(cloud_sun_transmit(e), 0.05), 6.0), at_sea);
+        sun *= mix(1.0, min(sea_cumulus_sun(e) / max(cumulus_sun_transmit(e), 0.05), 6.0), at_sea);
     }
     if (falling > 0.0 && sw_on(SW_SUN)) {
         let soft = 0.5 * (sun_visibility_lod(e, 3.5) + sun_visibility_lod(e, 5.0)) * cloud_sun_transmit(e);
@@ -726,7 +782,7 @@ fn fs_main(in: FullscreenOut) -> Out {
         // Wasser streut seitlich: Schatten der Berge haben auf dem Schelf keine
         // Kante. Der Grund im Bild ist hart beleuchtet, das Verhältnis der weichen
         // zur harten Beleuchtung gleicht das aus.
-        let soft = 0.5 * (sun_visibility_lod(e, 5.0) + sun_visibility_lod(e, 6.5)) * sea_cloud_sun(e);
+        let soft = 0.5 * (sun_visibility_lod(e, 5.0) + sun_visibility_lod(e, 6.5)) * sea_cumulus_sun(e) * shower_sun(e);
         let flat_up = vec3<f32>(0.0, 1.0, 0.0);
         let ratio = water_light(e, flat_up, soft) / max(water_light(e, flat_up, sun), vec3<f32>(1e-4));
         let deep_enough = at_sea * smoothstep(0.02, 0.35, column) * select(0.0, 1.0, sw_on(SW_SUN));
@@ -809,7 +865,7 @@ fn fs_main(in: FullscreenOut) -> Out {
     o.depth = max(project(e).z, raw_depth);
     let moved = vec3<f32>(se.v.x, 0.0, se.v.y) * max(river, se.on) * frame.time.y;
     // Reaktiv: Schaum und schnelles Wasser zeichnen sich jedes Bild neu.
-    let reactive = clamp(0.25 + 0.7 * foam + 0.5 * speed * max(river, se.on), 0.0, 1.0);
+    let reactive = clamp(0.25 + 0.7 * foam + 0.5 * speed * max(river, se.on) + 0.3 * paw, 0.0, 1.0);
     o.surface = vec4<f32>(motion_between(e, e - moved), reactive, cover);
     // Alpha: zeitliche Verlässlichkeit für die Nachbearbeitung (1 ruhig, 0 reaktiv).
     o.color = vec4<f32>(mix(color_at(pix), color, cover), 1.0 - reactive * cover);
