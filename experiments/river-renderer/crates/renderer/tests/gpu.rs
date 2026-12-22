@@ -57,6 +57,14 @@ fn assert_same(a: &[u8], b: &[u8], what: &str) {
     assert!(off.len() <= 24 && most <= 6, "{what}: {} Bytes anders, höchstens um {most}", off.len());
 }
 
+/// Legt ein Bild ab, wenn `RR_SHOW` einen Ordner nennt.
+fn show(name: &str, px: &[u8]) {
+    if let Some(dir) = std::env::var_os("RR_SHOW") {
+        let file = std::path::Path::new(&dir).join(name);
+        image::RgbaImage::from_raw(SIZE[0], SIZE[1], px.to_vec()).unwrap().save(file).unwrap();
+    }
+}
+
 fn at(px: &[u8], x: usize, y: usize) -> [u8; 3] {
     let k = (y * SIZE[0] as usize + x) * 4;
     [px[k], px[k + 1], px[k + 2]]
@@ -392,6 +400,89 @@ fn a_successor_glides_from_the_old_water() {
     }
     let between = |&k: &usize| (half[k][0] - 0.5 * (old[k][0] + last[k][0])).abs() < 0.02;
     assert!(river.iter().all(between), "auf halbem Weg in der Mitte");
+}
+
+/// Der Schatten wechselt mit der Form: Im Tausch-Bild steht noch der des alten Stands, danach
+/// geht er Bild für Bild in den eigenen über. Der neue Stand hat eine Rinne und einen Hügel, die
+/// der alte nicht kennt.
+#[test]
+fn shadows_glide_into_the_next_state() {
+    if std::env::var_os("RR_GPU_TESTS").is_none() {
+        return;
+    }
+    let n = 64;
+    let scene = |raise: f32| {
+        let dir = std::env::temp_dir().join(format!("rr-gpu-test-schattengleiten-{raise}-{}", std::process::id()));
+        scene::synth::write(&dir, n).unwrap();
+        let mut scene = scene::Scene::load(&dir).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        let scale = scene.manifest.world.height_scale;
+        for name in ["heights", "filled"] {
+            let mut h = scene.buffer(name).unwrap().f32s().unwrap();
+            for (k, h) in h.iter_mut().enumerate() {
+                let (x, z) = ((k % n) as f32 - 32.0, (k / n) as f32 - 30.0);
+                let bump = |r: f32| (1.0 - r * r).max(0.0).powi(2);
+                *h += raise * (8.0 * bump(x.hypot(z) / 6.0) - 2.0 * bump((x - z - 12.0) / 4.0)) / scale;
+            }
+            scene.buffers.get_mut(name).unwrap().bytes = bytemuck::cast_slice(&h).to_vec();
+        }
+        scene
+    };
+    // Erst nur die Sonnensicht (0 im Schatten, 255 in voller Sonne), dann das ganze Bild.
+    for (name, view, far) in [("Sonne", "debug_view=7", 64), ("Bild", "debug_view=0", 24)] {
+        let sets = ["vegetation=0", "water=0", "boulders=0", "sun_elevation=20", "sun_azimuth=90", view];
+        swap_frames(&scene, &sets, name, far);
+    }
+}
+
+fn swap_frames(scene: &dyn Fn(f32) -> scene::Scene, sets: &[&str], what: &str, far: u8) {
+    let mut t = small_rig(scene(0.0), sets);
+    let (camera, pool) = (t.camera, renderer::pool::Pool::default());
+    let build = |t: &Rig, raise, carry| {
+        let (switches, dir) = (t.r.switches.clone(), renderer::resources::shaders());
+        let memory = &mut Default::default();
+        let make = || Renderer::following(&t.gpu, scene(raise), switches, &dir, Offscreen::FORMAT, SIZE, carry, memory);
+        pool.scope(make).unwrap()
+    };
+    t.r = build(&t, 0.0, None);
+    t.frame(&camera);
+    let old = t.frame(&camera);
+    let own = small_rig(scene(1.0), sets).frame(&camera);
+    // Punkte, die sich um mehr als `far` von 255 ändern.
+    let jump = |a: &[u8], b: &[u8]| (0..a.len()).step_by(4).filter(|&k| a[k].abs_diff(b[k]) > far).count();
+    let change = jump(&old, &own);
+    assert!(change > 300, "{what}: die Stände unterscheiden sich: {change}");
+    let mut next = build(&t, 1.0, Some(t.r.carry()));
+    while !next.advance(&t.gpu, &camera, 6.0) {}
+    next.settle_seconds = 0.5;
+    next.continue_from(&t.r);
+    next.set_heights(&scene(1.0).buffer("heights").unwrap().f32s().unwrap());
+    let retired = std::mem::replace(&mut t.r, next);
+    let mut last = old;
+    let mut most = (0, 0);
+    for k in 0..40 {
+        t.r.render(&t.gpu, &camera, 0.0, 1.0 / 60.0, &t.off.view);
+        let now = t.off.read(&t.gpu);
+        renderer::gpu::check_errors().unwrap();
+        let moved = jump(&last, &now);
+        if k == 0 {
+            for (name, px) in [("alt", &last), ("tausch", &now), ("eigen", &own)] {
+                show(&format!("gleiten-{what}-{name}.png"), px);
+            }
+        }
+        if k == 0 {
+            println!("{what}, Tausch-Bild: {moved} von {change} Punkten springen");
+            // Der Rest liegt an steilen Kanten der neuen Form, wo Karte und Bild den Fels
+            // verschieden fein sehen (gemessen 22 % statt 100 % ohne das Gleiten).
+            assert!(moved * 3 < change, "{what}: im Tausch-Bild springen {moved} von {change} Punkten");
+        }
+        most = most.max((moved, k));
+        last = now;
+    }
+    drop(retired);
+    println!("{what}, danach höchstens {} in Bild {}; am Ende {} neben dem eigenen", most.0, most.1, jump(&last, &own));
+    assert!(most.0 * 3 < change, "{what}: in Bild {} springen {} von {change} Punkten", most.1, most.0);
+    assert!(jump(&last, &own) * 20 < change, "{what}: am Ende {} Punkte neben dem eigenen Stand", jump(&last, &own));
 }
 
 /// Große Uploads laufen über einen eigenen Puffer: jede Schicht und Stufe kommt an, auch mit

@@ -1,7 +1,8 @@
 //! Das indirekte Licht über mehrere Bilder verteilt. Drei Stände: der vorige und
 //! der gezeigte werden im Shader überblendet, der dritte ist in Arbeit. Ein
 //! Stand wird erst gezeigt, wenn er vollständig ist; die Blende dauert so
-//! lange wie die Arbeit am nächsten. Wandert die Sonne oder wächst das Gelände
+//! lange wie die Arbeit am nächsten, beim Gleiten in einen neuen Weltstand (`frame.settle`)
+//! bis zu dessen Ende: Licht und Gelände kommen zugleich an. Wandert die Sonne oder wächst das Gelände
 //! im Zeitraffer, läuft das Licht damit stetig mit, ohne Bildzeitspitzen.
 //! Sonnenschatten und Himmel rechnet jedes Bild selbst (`STAGES`).
 //!
@@ -29,6 +30,8 @@ pub(super) struct Job {
 
 /// Kürzeste Blende in Bildern.
 const MIN_BLEND: u32 = 6;
+/// Danach beginnt keine Blende mehr mit dem Weltstand: der Rest seines Wegs wäre ein Sprung.
+const LATEST: f32 = 0.8;
 
 pub(super) struct Indirect {
     jobs: [Vec<Job>; SETS],
@@ -43,6 +46,8 @@ pub(super) struct Indirect {
     working_horizon: Cell<bool>,
     blend: Cell<f32>,
     blend_step: Cell<f32>,
+    /// Fortschritt des Weltstands (`frame.settle`), bei dem die Blende begann: sie folgt ihm.
+    glide: Cell<Option<f32>>,
     /// Bilder, die der laufende Durchgang schon braucht.
     frames: Cell<u32>,
     slow: Cell<bool>,
@@ -62,6 +67,7 @@ impl Indirect {
             working_horizon: Cell::new(false),
             blend: Cell::new(1.0),
             blend_step: Cell::new(1.0),
+            glide: Cell::new(None),
             frames: Cell::new(0),
             slow: Cell::new(false),
             mark,
@@ -94,7 +100,11 @@ impl Indirect {
     }
 
     pub fn advance(&self, encoder: &mut wgpu::CommandEncoder, ctx: &FrameCtx) {
-        self.blend.set(self.blend.get() + self.blend_step.get());
+        let settle = ctx.uniforms.settle.x;
+        self.blend.set(match self.glide.get() {
+            Some(from) => (settle - from) / (1.0 - from),
+            None => self.blend.get() + self.blend_step.get(),
+        });
         let budget = ctx.switches.get("light_budget");
         // Erstes Bild, Referenzbild, Budget 0 oder noch gar kein Licht: vollständig, ohne Blende.
         let at_once = ctx.world_dirty || ctx.accumulate || budget <= 0.0 || self.mark.load(Ordering::Relaxed) == 0;
@@ -134,6 +144,7 @@ impl Indirect {
             self.mark.store(self.shown.get() as u32 + 1, Ordering::Relaxed);
             self.blend.set(if at_once { 1.0 } else { 0.0 });
             self.blend_step.set(1.0 / self.frames.get().max(MIN_BLEND) as f32);
+            self.glide.set((!at_once && settle < LATEST).then_some(settle));
         }
     }
 }

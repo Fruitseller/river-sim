@@ -531,7 +531,7 @@ fn water_sun(e: vec3<f32>, uv: vec2<f32>, from_coast: f32) -> f32 {
         // Auf offener See genügt der gemittelte Geländeschatten: Wasser zeigt keine Kante.
         var land = 0.0;
         if (sw_on(SW_WATER_LEAN)) {
-            land = sun_visibility_lod(e + up * 0.02, 2.0);
+            land = then_sun(sun_visibility_lod(e + up * 0.02, 2.0), e.xz, 1.0);
         } else {
             land = terrain_sun_visibility(e + up * 0.02);
         }

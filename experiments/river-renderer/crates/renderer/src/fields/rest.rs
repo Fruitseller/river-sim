@@ -26,13 +26,16 @@ const PASS: &str = "fields/rest";
 /// Boden des gezeigten Stands (`Carry`).
 #[derive(Clone)]
 pub struct GroundCarry {
-    height: wgpu::TextureView,
+    pub(super) height: wgpu::TextureView,
     heights: wgpu::TextureView,
+    /// Oberste Fläche samt Fels: für den Schatten, den er zeigte (`fields::light`).
+    pub(super) top: wgpu::TextureView,
 }
 
 impl GroundCarry {
     pub fn of(fields: &super::FieldStore) -> anyhow::Result<GroundCarry> {
-        Ok(GroundCarry { height: fields.get("height")?.view, heights: fields.get("heights")?.view })
+        let view = |name| fields.get(name).map(|f| f.view);
+        Ok(GroundCarry { height: view("height")?, heights: view("heights")?, top: view("surface_top")? })
     }
 }
 

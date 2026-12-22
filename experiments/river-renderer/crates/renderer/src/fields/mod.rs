@@ -9,6 +9,7 @@
 //!   Erzeuger und alle Pässe finden es unter dem Namen.
 
 pub mod aue;
+mod fade;
 pub mod height;
 pub mod lift;
 pub mod light;

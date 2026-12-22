@@ -20,6 +20,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use crate::memory::Tracked;
 use wgpu::TextureFormat as F;
 
+use super::fade::Fade;
 use super::{Dirty, Field, world_rect};
 use crate::frame::{self, FrameCtx, PassInit, storage_entry, tex_entry};
 use crate::switches::Switch;
@@ -198,7 +199,10 @@ pub fn register(init: &PassInit) -> anyhow::Result<()> {
     let f = flow(&heights, w.n, w.cell, w.sea_level * w.height_scale);
     let rect = world_rect(w);
     init.fields.create("wind_flow", [f.n; 2], 1, F::Rgba32Float, bytemuck::cast_slice(&f.texels), rect);
-    let usage = wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST | wgpu::TextureUsages::COPY_SRC;
+    let usage = wgpu::TextureUsages::TEXTURE_BINDING
+        | wgpu::TextureUsages::STORAGE_BINDING
+        | wgpu::TextureUsages::COPY_DST
+        | wgpu::TextureUsages::COPY_SRC;
     init.fields.register("wind_shelter", Field::new(shelter_texture(init.device, "wind_shelter", usage), rect));
     Ok(())
 }
@@ -235,12 +239,16 @@ pub struct Shelter {
     next: Cell<u32>,
     /// Trägt `shown` schon einen Inhalt, auch vom Vorgänger (`crate::pool`)?
     mark: Arc<AtomicU32>,
+    /// Gleitet das Gelände, geht `shown` mit ihm von einem Stand in den nächsten über.
+    fade: Fade,
+    glide: Cell<bool>,
 }
 
 impl Shelter {
     pub fn new(init: &PassInit) -> anyhow::Result<Shelter> {
         let device = init.device;
-        let usage = wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::COPY_SRC;
+        let usage =
+            wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_SRC;
         let work = shelter_texture(device, "wind_shelter (in Arbeit)", usage);
         let crown = init.fields.get("crown")?;
         let float = wgpu::TextureSampleType::Float { filterable: true };
@@ -282,7 +290,9 @@ impl Shelter {
         // Dieselben Schalter, die den Bestand neu setzen (`passes/vegetation`).
         let dirty = Dirty::on(&["vegetation", "veg_size", "veg_aue"]);
         let mark = crate::pool::filled(&shown);
-        Ok(Shelter { pipeline, own, work, shown, dirty, next: Cell::new(SHELTER_STRIPS), mark })
+        let fade = Fade::new(init, "fields/wind-fade", &shown, Some(work.clone()), 4)?;
+        let (next, glide) = (Cell::new(SHELTER_STRIPS), Cell::new(false));
+        Ok(Shelter { pipeline, own, work, shown, dirty, next, mark, fade, glide })
     }
 
     /// Nach dem Kronenfeld der Vegetation; `height` = das Gelände ist eben neu gerechnet.
@@ -291,8 +301,14 @@ impl Shelter {
             || ctx.accumulate
             || ctx.switches.get("light_budget") <= 0.0
             || self.mark.load(Ordering::Relaxed) == 0;
+        self.fade.record(encoder, ctx);
         if self.dirty.check(ctx, height) {
             self.next.set(0);
+            self.fade.stop();
+            self.glide.set(!whole && ctx.uniforms.settle.x < 1.0);
+            if self.glide.get() {
+                self.fade.keep(encoder);
+            }
             if !whole {
                 // Das Tausch-Bild gehört dem Sonnenschatten.
                 return;
@@ -312,7 +328,9 @@ impl Shelter {
             }
         }
         self.next.set(end);
-        if end == SHELTER_STRIPS {
+        if end == SHELTER_STRIPS && self.glide.take() {
+            self.fade.begin(ctx);
+        } else if end == SHELTER_STRIPS {
             encoder.copy_texture_to_texture(self.work.as_image_copy(), self.shown.as_image_copy(), self.shown.size());
             self.mark.store(1, Ordering::Relaxed);
         }
