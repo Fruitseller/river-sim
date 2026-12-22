@@ -164,6 +164,15 @@ public final class WorldSession<Packed> {
     @discardableResult
     public func beginStep(years: Double, trigger: FrameTrigger, now: Double,
                           pack: @escaping (WorldFrame) -> Packed) -> Bool {
+        start(years: years) { terrain, render in
+            pack(Self.frame(terrain, render, trigger, now: now))
+        }
+    }
+
+    /// Der eine Start eines Hintergrund-Schritts; `finish` läuft nach dem
+    /// Schritt noch im Job und liefert dessen Ergebnis.
+    private func start(years: Double,
+                       finish: @escaping (Terrain, RenderState) -> Packed) -> Bool {
         guard !job.isPending else { return false }
         // Ohne Job unterwegs gehören Welt und Render-Zustand ab hier dem Job.
         // Er erfasst NUR sie, nie die Sitzung: hielte er sie, liefe ihr
@@ -176,7 +185,7 @@ public final class WorldSession<Packed> {
         return job.start {
             terrain.step(dtYears: years)
             Self.invalidate(terrain, render, .advanced)
-            return pack(Self.frame(terrain, render, trigger, now: now))
+            return finish(terrain, render)
         }
     }
 
@@ -227,8 +236,10 @@ public final class WorldSession<Packed> {
     public var heightBands: HeightBands { world.heightBands }
     public var flowArea: [Double] { world.area }
     public var receivers: [Int32] { world.receiver }
+    /// Werte eines Felds aus `WorldField.all` (Rust-Brücke `RiverSimBridge`).
+    public func values(of field: WorldField) -> FieldValues { field.values(in: world) }
     /// Fingerabdruck des kompletten Zustands-Inventars, für die Wächter.
-    func fingerprint() -> UInt64 { world.fingerprint() }
+    public func fingerprint() -> UInt64 { world.fingerprint() }
     /// Effektive Maximal-Breite der Spitzhacke (Welteinheiten).
     public var pickaxeMaxRadiusWorld: Double { Terrain.pickaxeMaxCells * world.cfg.cellSize }
 
@@ -259,6 +270,15 @@ public final class WorldSession<Packed> {
     /// Letztes Band-Bauergebnis — `internal`: es reist im Frame (`WorldFrame`
     /// packt es für die Brücke), die Brücke liest es nicht selbst.
     var riverRibbonMesh: RibbonMesh { render.riverRibbonMesh }
+}
+
+/// Sitzung ohne Frame-Abnehmer (Rust-Brücke): der Schritt läuft ohne
+/// Render-Aufbereitung, der Aufrufer liest danach die Felder, die er braucht.
+extension WorldSession where Packed == Void {
+    /// Wie `beginStep(years:trigger:now:pack:)`, aber nur der Schritt.
+    public func beginStep(years: Double) -> Bool {
+        start(years: years) { _, _ in }
+    }
 }
 
 /// Ein Frame samt der Welt-Werte, die er mitnimmt (Höhe, Jahr, Seespiegel,

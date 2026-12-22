@@ -769,6 +769,11 @@ Dirty-Snapshots), liest das Terrain und ändert es nie:
   mehr nach außen: Der Frame (`renderFrame`/`beginStep`) ist der einzige
   Weg, dazu Diagnose, `deferWaterTail` und `renderGrid`. Wächter:
   `SimCoreTests/WorldSessionTests.swift`.
+- `WorldField`: Feldliste und Lesezugriff für Abnehmer ohne Godot. Die
+  Rust-Brücke `experiments/river-renderer/simbridge` (C-ABI über
+  `WorldSession<Void>`, Schritt ohne Frame) liest damit dieselben Felder wie
+  `simexport`; ein neues Inventarfeld ist automatisch dabei (Wächter:
+  `experiments/river-renderer/crates/simbridge/tests/world.rs`, NICHT in CI).
 - `BackgroundJob`: höchstens EIN Hintergrund-Job mit einem Ergebnis-Platz,
   die ganze Nebenläufigkeit des Zeitraffers (`WorldSession.beginStep`). Ein
   Besitzer-Thread; `isReady` blockiert nie, `wait`/`take` zählen ihre

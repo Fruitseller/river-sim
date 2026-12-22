@@ -629,6 +629,46 @@ extension Terrain {
     public func fingerprint() -> UInt64 { state.fingerprint() }
 }
 
+// MARK: - Lesender Feldzugriff (Rust-Brücke)
+
+/// Werte eines Felds mit ihrem Elementtyp.
+public enum FieldValues {
+    case f64([Double]), f32([Float]), i32([Int32]), u32([UInt32]), u8([UInt8]), bool([Bool])
+}
+
+/// Lesender Zugang zum Feld-Inventar, `package`: nach außen reicht ihn nur
+/// `SimRender.WorldField` über die Welt-Sitzung. Quelle sind dieselben Tabellen
+/// wie Speicherformat und Fingerabdruck, ein neues Inventarfeld ist also ohne
+/// Zutun dabei.
+extension Terrain {
+    package static var stateFieldNames: (f64: [String], i32: [String], u8: [String], bool: [String]) {
+        (WorldSnapshot.doubleFields.map(\.name), WorldSnapshot.int32Fields.map(\.name),
+         WorldSnapshot.uint8Fields.map(\.name), WorldSnapshot.boolFields.map(\.name))
+    }
+
+    /// Werte des Inventarfelds `name`; `nil` = kein Feld dieses Namens.
+    package func stateValues(_ name: String) -> FieldValues? {
+        let s = state
+        if let f = WorldSnapshot.doubleFields.first(where: { $0.name == name }) { return .f64(s[keyPath: f.path]) }
+        if let f = WorldSnapshot.int32Fields.first(where: { $0.name == name }) { return .i32(s[keyPath: f.path]) }
+        if let f = WorldSnapshot.uint8Fields.first(where: { $0.name == name }) { return .u8(s[keyPath: f.path]) }
+        if let f = WorldSnapshot.boolFields.first(where: { $0.name == name }) { return .bool(s[keyPath: f.path]) }
+        return nil
+    }
+
+    /// Abfluss-Gewicht, das der NÄCHSTE Schritt zu Beginn sähe: `computeRain`
+    /// auf einer Kopie, die Welt selbst bleibt unberührt. Dieselbe Bedeutung
+    /// wie `sim_flowWeight` aus `simexport`; `flowWeight` der laufenden Welt
+    /// ist dagegen das Gewicht des LETZTEN Schritts.
+    package func nextFlowWeight() -> [Double] {
+        let s = state
+        let copy = Terrain(allocating: cfg, seed: s.seed)
+        copy.restore(s)
+        copy.computeRain()
+        return copy.flowWeight
+    }
+}
+
 // MARK: - Fehler
 
 public enum SnapshotError: Error, CustomStringConvertible {
