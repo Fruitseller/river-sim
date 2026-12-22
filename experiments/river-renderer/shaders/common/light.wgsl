@@ -7,7 +7,7 @@
 //   sun_light(welt.y)           Sonne auf eine Fläche senkrecht zu ihr, E/π, ohne Schatten
 //   sky_light(welt, n)          Himmelslicht nach Verdeckung, E/π
 //   bounce_light(welt, n)       Licht von besonnten und hellen Hängen, E/π
-//   scene_radiance(p, richtung, öffnung) Gelände, Wolken oder Himmel (Spiegelung)
+//   scene_radiance(gelände, p, richtung, öffnung) Gelände, Wolken oder Himmel (Spiegelung)
 //   water_mirror(n, v, slope2)           Spiegelrichtung, Fresnel, Öffnung bewegten Wassers
 //   sun_glint(welt, n, v, slope2)        Sonnenglanz auf bewegtem Wasser, samt Schatten
 //   sea_slope2(xz)                       Neigungsvarianz des offenen Meers aus dem Wind
@@ -603,20 +603,21 @@ fn sun_glint_lit(world: vec3<f32>, n: vec3<f32>, v: vec3<f32>, slope2: f32, visi
 // aus dem Lichtfeld, sonst der Himmel. `spread` = Öffnung des Strahls (rad,
 // 0 = Spiegel) wählt die Mip-Stufe des Treffers.
 // Bewegtes Wasser (`spread` > 0,05) mittelt senkrecht über den Kegel, sonst stünde eine
-// Felswand als Fläche mit harter Kante im Fluss.
-fn scene_radiance(origin: vec3<f32>, dir: vec3<f32>, spread: f32) -> vec3<f32> {
-    let mid = scene_ray(origin, dir, spread);
+// Felswand als Fläche mit harter Kante im Fluss. `heights`, `bounds`: das Gelände, `height_field`
+// und `height_minmax` oder die des vorigen Stands.
+fn scene_radiance(heights: texture_2d<f32>, bounds: texture_2d<f32>, origin: vec3<f32>, dir: vec3<f32>, spread: f32) -> vec3<f32> {
+    let mid = scene_ray(heights, bounds, origin, dir, spread);
     if (spread <= 0.05) {
         return mid;
     }
     let up = normalize(dir + vec3<f32>(0.0, 0.9 * spread, 0.0));
     let low = normalize(vec3<f32>(dir.x, max(dir.y - 0.9 * spread, 0.02), dir.z));
-    return 0.4 * mid + 0.3 * scene_ray(origin, up, spread) + 0.3 * scene_ray(origin, low, spread);
+    return 0.4 * mid + 0.3 * scene_ray(heights, bounds, origin, up, spread) + 0.3 * scene_ray(heights, bounds, origin, low, spread);
 }
 
-fn scene_ray(origin: vec3<f32>, dir: vec3<f32>, spread: f32) -> vec3<f32> {
+fn scene_ray(heights: texture_2d<f32>, bounds: texture_2d<f32>, origin: vec3<f32>, dir: vec3<f32>, spread: f32) -> vec3<f32> {
     let sky = shower_sky(origin, dir, sky_radiance(vec3<f32>(dir.x, max(dir.y, 0.004), dir.z)), spread);
-    let t = trace_cone(origin, dir, 160.0, select(0.0, spread, sw_on(SW_WATER_LEAN)));
+    let t = trace_cone(heights, bounds, origin, dir, 160.0, select(0.0, spread, sw_on(SW_WATER_LEAN)));
     if (t < 0.0) {
         return cloud_mirror(origin, dir, spread, sky);
     }
@@ -628,14 +629,14 @@ fn scene_ray(origin: vec3<f32>, dir: vec3<f32>, spread: f32) -> vec3<f32> {
 
 // Strecke bis zum Gelände, −1 = verfehlt.
 fn trace_surface(origin: vec3<f32>, dir: vec3<f32>, t_max: f32) -> f32 {
-    return trace_cone(origin, dir, t_max, 0.0);
+    return trace_cone(height_field, height_minmax, origin, dir, t_max, 0.0);
 }
 
 // Dasselbe für einen Strahl der Öffnung `spread` (rad): er prüft das Gelände nur so fein,
 // wie er dort breit ist, 0 = auf den Texel genau.
-fn trace_cone(origin: vec3<f32>, dir: vec3<f32>, t_max: f32, spread: f32) -> f32 {
+fn trace_cone(heights: texture_2d<f32>, bounds: texture_2d<f32>, origin: vec3<f32>, dir: vec3<f32>, t_max: f32, spread: f32) -> f32 {
     let flat_len = max(length(dir.xz), 1e-4);
-    let top = f32(textureNumLevels(height_minmax)) - 1.0;
+    let top = f32(textureNumLevels(bounds)) - 1.0;
     let cell0 = 2.0 * surface_texel();       // Kante eines Texels von height_minmax, Stufe 0
     // Außerhalb des Felds beginnt der Strahl an seinem Rand.
     let inv = 1.0 / select(dir.xz, vec2<f32>(1e-6), abs(dir.xz) < vec2<f32>(1e-6));
@@ -653,9 +654,9 @@ fn trace_cone(origin: vec3<f32>, dir: vec3<f32>, t_max: f32, spread: f32) -> f32
         if (any(uv < vec2<f32>(0.0)) || any(uv > vec2<f32>(1.0))) {
             return -1.0;
         }
-        let size = vec2<f32>(textureDimensions(height_minmax, i32(level)));
+        let size = vec2<f32>(textureDimensions(bounds, i32(level)));
         let c = floor(uv * size);
-        let hi = textureLoad(height_minmax, vec2<i32>(clamp(c, vec2<f32>(0.0), size - 1.0)), i32(level)).y;
+        let hi = textureLoad(bounds, vec2<i32>(clamp(c, vec2<f32>(0.0), size - 1.0)), i32(level)).y;
         // Austritt aus dieser Zelle.
         let next = (c + select(vec2<f32>(0.0), vec2<f32>(1.0), dir.xz > vec2<f32>(0.0))) / size;
         let to = (next - uv) * frame.field_rect.w / select(dir.xz, vec2<f32>(1e-6), abs(dir.xz) < vec2<f32>(1e-6));
@@ -670,8 +671,8 @@ fn trace_cone(origin: vec3<f32>, dir: vec3<f32>, t_max: f32, spread: f32) -> f32
         } else {
             let q = p + dir * dt;
             let lod = select(0.0, fine + 1.0, fine > 0.0);
-            let a = p.y - surface_height_lod(p.xz, lod);
-            let b = q.y - surface_height_lod(q.xz, lod);
+            let a = p.y - textureSampleLevel(heights, samp_linear, sim_uv(p.xz), lod).r;
+            let b = q.y - textureSampleLevel(heights, samp_linear, sim_uv(q.xz), lod).r;
             if (a <= 0.0) {
                 return t;
             }
@@ -683,7 +684,7 @@ fn trace_cone(origin: vec3<f32>, dir: vec3<f32>, t_max: f32, spread: f32) -> f32
     }
     // Schritte erschöpft: streifender Strahl dicht am Hang.
     let p = origin + dir * t;
-    return select(-1.0, t, t < t_max && p.y - surface_height(p.xz) < 0.5);
+    return select(-1.0, t, t < t_max && p.y - textureSampleLevel(heights, samp_linear, sim_uv(p.xz), 0.0).r < 0.5);
 }
 
 // Albedo, mit der gerechnet wird (Licht-Pass und Lichtfeld gleich).

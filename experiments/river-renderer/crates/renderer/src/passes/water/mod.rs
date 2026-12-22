@@ -137,8 +137,15 @@ impl WaterPass {
             ..Default::default()
         });
         let float = wgpu::TextureSampleType::Float { filterable: true };
-        let shown =
-            Shown([coast.clone(), plume.clone(), init.fields.get("water_quality")?, init.fields.get("flow_velocity")?]);
+        let get = |name| init.fields.get(name);
+        let shown = Shown([
+            coast.clone(),
+            plume.clone(),
+            get("water_quality")?,
+            get("flow_velocity")?,
+            get("height")?,
+            get("height_minmax")?,
+        ]);
         let mut entries = vec![
             array_entry(0),
             sampler_entry(1),
@@ -320,9 +327,9 @@ impl WaterPass {
     }
 }
 
-/// Felder des Stands, die allein das Wasser über Gruppe 3 liest: `coast`, `plume`,
-/// `water_quality`, `flow_velocity`.
-struct Shown([Field; 4]);
+/// Felder des Stands, die das Wasser beim Übergang auch vom vorigen liest: `coast`, `plume`,
+/// `water_quality`, `flow_velocity`, und für das Spiegelbild `height`, `height_minmax`.
+struct Shown([Field; 6]);
 
 /// Erste Bindung der Felder des vorigen Stands, in der Reihenfolge von `Shown`.
 const PAST: u32 = 12;

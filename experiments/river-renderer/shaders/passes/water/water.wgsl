@@ -32,6 +32,8 @@
 @group(3) @binding(13) var past_plume: texture_2d<f32>;
 @group(3) @binding(14) var past_quality: texture_2d<f32>;
 @group(3) @binding(15) var past_flow: texture_2d<f32>;
+@group(3) @binding(16) var past_height: texture_2d<f32>;
+@group(3) @binding(17) var past_minmax: texture_2d<f32>;
 
 struct Out {
     @location(0) color: vec4<f32>,
@@ -62,6 +64,11 @@ fn shown_field(now: texture_2d<f32>, past: texture_2d<f32>, uv: vec2<f32>, lod: 
 
 fn shown_flow(xz: vec2<f32>, lod: f32) -> vec4<f32> {
     return shown_field(flow_velocity_field, past_flow, channel_uv(xz), lod);
+}
+
+// Geländehöhe der Mip-Stufe `lod`, wie sie gerade zu sehen ist.
+fn shown_height(xz: vec2<f32>, lod: f32) -> f32 {
+    return shown_field(height_field, past_height, sim_uv(xz), lod).r;
 }
 
 // Kubischer B-Spline über vier bilineare Abgriffe: das Küstenfeld liegt auf dem
@@ -264,12 +271,28 @@ fn fish_ring(xz: vec2<f32>) -> vec2<f32> {
     return to / max(r, 1e-3) * gone * 0.35 * exp(-0.5 * front * front) * cos(2.4 * front);
 }
 
+// Beim Übergang spiegelt jeder Bildpunkt entweder das Gelände des vorigen oder das des neuen
+// Stands, der Anteil folgt der Uhr: ein Strahl wie sonst, das TAAU mittelt die beiden.
+var<private> mirrors_past: bool = false;
+
+fn mirror_world(pix: vec2<f32>, xz: vec2<f32>) {
+    let dither = fract(52.9829189 * fract(dot(pix, vec2<f32>(0.06711056, 0.00583715))) + noise_phase());
+    mirrors_past = gliding() && dither >= settle_at(xz).x;
+}
+
+fn mirror_ray(origin: vec3<f32>, dir: vec3<f32>, spread: f32) -> vec3<f32> {
+    if (mirrors_past) {
+        return scene_ray(past_height, past_minmax, origin, dir, spread);
+    }
+    return scene_ray(height_field, height_minmax, origin, dir, spread);
+}
+
 // Spiegelbild aus dem fertigen Bild: so stehen auch Uferbäume und die Kontur des Fels
 // darin. Verfehlt der Strahl alles Sichtbare, gilt das Weltfeld.
 fn still_mirror(origin: vec3<f32>, dir: vec3<f32>) -> vec3<f32> {
     let cam = frame.camera_pos.xyz;
     let size = vec2<f32>(textureDimensions(image_color));
-    let world = scene_ray(origin, dir, 0.004);
+    let world = mirror_ray(origin, dir, 0.004);
     var before = 0.02;
     var t = 0.05;
     for (var i = 0; i < 26; i++) {
@@ -327,10 +350,13 @@ fn mirror_radiance(origin: vec3<f32>, dir: vec3<f32>, spread: f32, footprint: f3
         return still_mirror(origin, dir);
     }
     if (!sw_on(SW_WATER_LEAN) || footprint < 0.03) {
-        return scene_radiance(origin, dir, spread);
+        if (mirrors_past) {
+            return scene_radiance(past_height, past_minmax, origin, dir, spread);
+        }
+        return scene_radiance(height_field, height_minmax, origin, dir, spread);
     }
     if (may_hit_land(origin, dir)) {
-        return scene_ray(origin, dir, spread);
+        return mirror_ray(origin, dir, spread);
     }
     let sky = shower_sky(origin, dir, sky_radiance(vec3<f32>(dir.x, max(dir.y, 0.004), dir.z)), spread);
     return cloud_mirror(origin, dir, spread, sky);
@@ -594,7 +620,10 @@ fn sea_bed(e: vec3<f32>, at: vec2<f32>, pix: vec2<i32>, column: f32, sun: f32) -
     var tilt = 1.0;
     if (direct > 0.0) {
         let ray = -refract(-frame.sun_dir.xyz, up, ETA);
-        tilt = clamp(dot(surface_normal_lod(at, 2.0), ray) / max(ray.y, 0.2), 0.0, 2.0);
+        let h = 4.0 * surface_texel();
+        let slope = vec2<f32>(shown_height(at + vec2<f32>(h, 0.0), 2.0) - shown_height(at - vec2<f32>(h, 0.0), 2.0),
+            shown_height(at + vec2<f32>(0.0, h), 2.0) - shown_height(at - vec2<f32>(0.0, h), 2.0)) / (2.0 * h);
+        tilt = clamp(dot(normalize(vec3<f32>(-slope.x, 1.0, -slope.y)), ray) / max(ray.y, 0.2), 0.0, 2.0);
     }
     return textureLoad(gb_albedo, pix, 0).rgb * water_light(e, up, sun) * mix(1.0, tilt, direct);
 }
@@ -1024,7 +1053,7 @@ fn fs_main(in: FullscreenOut) -> Out {
     }
     if (at_sea > 0.0 && se.on < 1.0 && inside > 0.0 && coast.x < 1.0 && sw_on(SW_WATER_SURF)) {
         let b = breaker(coast, e.xz);
-        let bed = sea_y - surface_height_lod(e.xz, 2.0);
+        let bed = sea_y - shown_height(e.xz, 2.0);
         // Laufrichtung zum Strand: Gefälle der Laufzeit. Wo sie flach liegt (Mitte einer
         // Bucht), gibt es keine Front, sonst stünde dort der ganze Fleck auf einmal weiß.
         let d = 0.12;
@@ -1086,7 +1115,7 @@ fn fs_main(in: FullscreenOut) -> Out {
     if (at_sea > 0.0 && raw_depth > 0.0 && inside > 0.0) {
         let down = refract(ray, vec3<f32>(0.0, 1.0, 0.0), ETA);
         // Zwei Mittel: das breite höbe vor einer steilen Küste den Grund bis an den Spiegel.
-        let ground = min(surface_height_lod(e.xz, 5.0), surface_height_lod(e.xz, 3.0));
+        let ground = min(shown_height(e.xz, 5.0), shown_height(e.xz, 3.0));
         even = max(sea_y - ground, 0.05);
         even_path = even / max(-down.y, 0.2);
     }
@@ -1192,6 +1221,7 @@ fn fs_main(in: FullscreenOut) -> Out {
     }
 
     // Spiegelung und Glanz.
+    mirror_world(in.pos.xy, e.xz);
     // Neigungsvarianz der Wellen unter einem Pixel, dazu feinste Kräuselung; auf dem
     // Meer ziehen Böen und Lee als rauere und glattere Streifen darüber.
     var slope2 = 0.0015 + min(w.variance, 0.2);
