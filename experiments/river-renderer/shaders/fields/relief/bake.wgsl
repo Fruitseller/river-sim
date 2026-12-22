@@ -60,6 +60,25 @@ fn smooth_height(xz: vec2<f32>) -> f32 {
                  + s1.x * textureSampleLevel(height_field, samp_linear, vec2<f32>(b.x, b.y), 0.0).r);
 }
 
+// Kerbe samt ihren Rändern, 0…1: neben der Rinne weicht der Fels auf 0,25 Welt stetig zurück.
+// Zöge sich nur ihr Grund zurück, kreuzten sich die vorstehenden Ränder über ihm, die Fläche
+// stülpte sich um, und in der Wand stünde ein Loch.
+fn gully_near(xz: vec2<f32>, out_dir: vec2<f32>) -> f32 {
+    if (!sw_on(SW_SURFACE_BREACH)) {
+        return 0.0;
+    }
+    let along = out_dir / max(length(out_dir), 1e-3);
+    let side = vec2<f32>(-along.y, along.x);
+    var cut = 0.0;
+    for (var i = -3; i <= 3; i++) {
+        let t = f32(i) / 3.0;
+        let fall = 1.0 - 0.75 * t * t;
+        cut = max(cut, fall * gully_cut(textureSampleLevel(f_maps, samp_linear, sim_uv(xz + side * (0.24 * t)), 0.0)));
+        cut = max(cut, 0.6 * fall * gully_cut(textureSampleLevel(f_maps, samp_linear, sim_uv(xz + along * (0.12 * t)), 0.0)));
+    }
+    return cut;
+}
+
 @compute @workgroup_size(8, 8)
 fn cs_form(@builtin(global_invocation_id) id: vec3<u32>) {
     if (any(id.xy >= par.size)) {
@@ -84,9 +103,12 @@ fn cs_form(@builtin(global_invocation_id) id: vec3<u32>) {
             let gx = surface_height(xz + vec2<f32>(e, 0.0)) - surface_height(xz - vec2<f32>(e, 0.0));
             let gz = surface_height(xz + vec2<f32>(0.0, e)) - surface_height(xz - vec2<f32>(0.0, e));
             let steep = max(max(length(vec2<f32>(gx, gz)) / (2.0 * e), lie.slope), 1.0);
-            let form = rock_form(base, site, 1.2 * par.texel, 3.0 * par.texel * steep);
+            let cut = gully_near(xz, lie.out_dir.xz);
+            let form = rock_form(base, site, 1.2 * par.texel, 3.0 * par.texel * steep, cut);
             let k = contour_curvature(xz) * smoothstep(0.35, 1.1, lie.slope);
             let d = min(form.d * amount, 0.5 / max(-k, 1e-3));
+            // Der Schuttfächer in der Kerbe ist nur Material: höbe er sie an, stülpte sich die Fläche in
+            // der engen Rinne um, und in der Wand stünde ein Loch.
             offset = lie.out_dir * d;
             attr = vec4<f32>(form.tone, form.hard, form.facet, form.crack);
         }

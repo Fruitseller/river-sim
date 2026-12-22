@@ -27,6 +27,7 @@ const GROUND_LOOSE: u32 = 8u;   // Schutt, Kies, Sand
 @group(3) @binding(13) var f_province: texture_2d<f32>;
 @group(3) @binding(14) var f_bed: texture_2d<f32>;
 @group(3) @binding(15) var fracture_tile: texture_3d<f32>;   // fields/relief/fracture.rs
+@group(3) @binding(16) var f_maps: texture_2d<f32>;          // Synthese: R Abfluss, B Abtrag
 
 struct VsOut {
     @builtin(position) pos: vec4<f32>,
@@ -182,15 +183,18 @@ fn fs_main(in: VsOut) -> GBufferOut {
             albedo *= 1.0 + 0.30 * k * (0.5 * (hi.tone + lo.tone) - 0.5);
             // Schichtstufe: was das Relief von ihrer Kante verschleift, dazu der Schatten, den
             // sie unter sich wirft. Er wandert mit der Sonne.
-            let rest = w.r * wall * ledge_live(at.s, in.world.xz, massive)
+            let ledge = ledge_at(at, in.world.xz);
+            // In der Rinne ist die Bank durchbrochen, Kante und Schatten enden an der Kerbe.
+            let cut = gully_cut(textureSampleLevel(f_maps, samp_linear, uv, 0.0));
+            let rest = w.r * wall * ledge.live * (1.0 - smoothstep(0.10, 0.50, cut))
                 * (1.0 - 0.8 * resolves(0.30, 3.0 * relief_texel(c) * steep));
             if (rest > 0.02) {
-                let rise = LEDGE * (ledge_profile(at.s + ds, soft_y) - ledge_profile(at.s - ds, soft_y)) / (2.0 * step_);
+                let rise = LEDGE * (ledge_profile(ledge.s + ds, ledge.foot, soft_y) - ledge_profile(ledge.s - ds, ledge.foot, soft_y)) / (2.0 * step_);
                 n = normalize(n - vec3<f32>(0.0, clamp(rise, -1.0, 1.0) * rest, 0.0));
                 let sun = frame.sun_dir.xyz;
                 let facing = max(dot(sun.xz, n.xz) / max(length(n.xz), 0.1), 0.2);
                 let reach = LEDGE * clamp(sun.y / facing, 0.3, 2.0) / strata_period();
-                let below = LEDGE_FOOT - fract(at.s + 0.5);
+                let below = ledge.foot - fract(ledge.s + 0.5);
                 let edge = max(soft_y / strata_period(), 0.015);
                 let shade = rest * smoothstep(-edge, edge, below) * (1.0 - smoothstep(0.6 * reach, reach + edge, below));
                 sunlit *= 1.0 - 0.9 * shade;
@@ -222,7 +226,14 @@ fn fs_main(in: VsOut) -> GBufferOut {
     let soft = (1.0 - w.r) * lost * select(1.0, smoothstep(1.15, 1.5, stretch), loose)
         * (1.0 - smoothstep(0.30, 0.42, min(albedo.r, albedo.g)));
     if (soft > 0.03 && sw_on(SW_SURFACE_DETAIL)) {
-        let g = scan_in_space(select(SCAN_MEADOW, SCAN_SCREE, loose), 0.40, in.world, dx * sharper, dy * sharper, n);
+        var g = scan_in_space(select(SCAN_MEADOW, SCAN_SCREE, loose), 0.40, in.world, dx * sharper, dy * sharper, n);
+        // In der Wand braucht der Schutt grobe Steine, die feinen verschwimmen zur Schliere.
+        let coarse = smoothstep(1.4, 2.2, stretch);
+        if (loose && coarse > 0.0) {
+            let big = scan_in_space(SCAN_SCREE, 1.25, in.world, dx * sharper, dy * sharper, n);
+            g.albedo = mix(g.albedo, big.albedo, 0.8 * coarse);
+            g.bump = mix(g.bump, 1.3 * big.bump, 0.8 * coarse);
+        }
         let grey = dot(g.albedo, vec3<f32>(0.2126, 0.7152, 0.0722));
         albedo *= mix(vec3<f32>(1.0), mix(vec3<f32>(grey), g.albedo, 0.25), 0.8 * soft);
         n = normalize(n + (g.bump - n * dot(g.bump, n)) * (0.6 * soft));

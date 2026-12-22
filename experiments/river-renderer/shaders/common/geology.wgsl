@@ -309,25 +309,53 @@ fn beds_baked(thick: f32, soft_y: f32) -> f32 {
 const LEDGE: f32 = 0.17;            // Vorsprung (Welt)
 const LEDGE_FOOT: f32 = 0.27;       // Unterkante im Paket, 0 … 1 von weicher zu weicher Mitte
 
-// Profil 0…1 an der Schichtkoordinate s. `soft`: Höhen-Abtastung (Welt-Y).
-fn ledge_profile(s: f32, soft: f32) -> f32 {
-    let u = fract(s + 0.5);
-    let e = clamp(soft / strata_period(), 0.02, 0.2);
-    return smoothstep(LEDGE_FOOT - e, LEDGE_FOOT + e, u) * (1.0 - smoothstep(0.62, 1.0, u));
+// Eine Stufe am Ort.
+struct Ledge {
+    s: f32,       // ihre Schichtkoordinate: je Pfeiler verworfen und leicht gekippt
+    foot: f32,    // Unterkante im Paket
+    live: f32,    // wie weit sie hier steht, 0…1, ohne Rinnen
 }
 
-// Wie weit die Stufe hier ausgebildet ist, 0…1: jede setzt seitlich aus, im massigen Gestein fehlt sie fast.
-fn ledge_live(s: f32, xz: vec2<f32>, massive: f32) -> f32 {
-    let k = i32(floor(s + 0.5));
-    let run = smoothstep(0.32, 0.58, vnoise(xz * 0.50 + f32(k & 63) * 7.3));
+// Profil 0…1 an der Schichtkoordinate s. `soft`: Höhen-Abtastung (Welt-Y).
+fn ledge_profile(s: f32, foot: f32, soft: f32) -> f32 {
+    let u = fract(s + 0.5);
+    let e = clamp(soft / strata_period(), 0.02, 0.15);
+    return smoothstep(foot - e, foot + e, u) * (1.0 - smoothstep(0.62, 1.0, u));
+}
+
+// Wie weit die Bank des Pakets k hier ausgebildet ist, 0…1. Sie keilt seitlich aus, im
+// massigen Gestein fehlt sie fast.
+fn ledge_run(k: i32, xz: vec2<f32>, massive: f32) -> f32 {
+    let b = sw(SW_SURFACE_BREACH);
+    let run = smoothstep(mix(0.32, 0.42, b), mix(0.58, 0.64, b), vnoise(xz * mix(0.50, 0.62, b) + f32(k & 63) * 7.3));
     return run * mix(0.55, 1.0, hash11(k, 409)) * mix(1.0, 0.35, massive) * sw(SW_SURFACE_LEDGES);
+}
+
+// Schichten liegen nicht wie Mauerlagen: an jeder großen Kluft setzt die Bank versetzt fort
+// und endet vor ihr, sie fällt leicht ein, und ihre Unterkante wandert.
+fn ledge_at(f: RockFrame, xz: vec2<f32>) -> Ledge {
+    let b = sw(SW_SURFACE_BREACH);
+    let own = fract(f.pillar.y * vec2<f32>(7.31, 41.7));
+    var r: Ledge;
+    r.s = f.s + b * (0.34 * (own.x - 0.5) + 0.50 * (vnoise(xz * 0.35 + 60.0 * own.y) - 0.5));
+    let k = i32(floor(r.s + 0.5));
+    r.foot = LEDGE_FOOT + b * 0.24 * (vnoise(xz * 0.9 + f32(k & 63) * 7.3 + 17.0) - 0.5);
+    r.live = ledge_run(k, xz, f.massive) * mix(1.0, smoothstep(0.0, 0.10, f.pillar.x), b);
+    return r;
+}
+
+// Rinne der Sim am Ort, 0…1: eingeschnitten UND wasserführend (`terrain_maps`; das Netz
+// folgt ihrem D8-Weg, `surface_route`). Wo sie eine Bank quert, ist die Bank durchbrochen.
+fn gully_cut(maps: vec4<f32>) -> f32 {
+    return sw(SW_SURFACE_BREACH) * smoothstep(0.47, 0.36, maps.b) * smoothstep(0.28, 0.44, maps.r);
 }
 
 // Grobform am Punkt p des unverschobenen Geländes. Kleinste auflösbare Länge quer
 // (`soft`) und in der Höhe (`soft_y`): das Relief liegt in der Aufsicht, an einer
 // Wand deckt ein Texel viel Höhe. Was an der Höhe hängt, braucht das eigene Maß,
 // sonst zacken die Bankkanten im Raster.
-fn rock_form(p: vec3<f32>, site: RockSite, soft: f32, soft_y: f32) -> RockForm {
+// `cut` (`gully_cut`): in der Rinne steht der Fels nicht vor, sie kerbt Bank und Pfeiler.
+fn rock_form(p: vec3<f32>, site: RockSite, soft: f32, soft_y: f32, cut: f32) -> RockForm {
     var r: RockForm;
     let f = rock_frame(p, site);
     let massive = f.massive;
@@ -361,14 +389,15 @@ fn rock_form(p: vec3<f32>, site: RockSite, soft: f32, soft_y: f32) -> RockForm {
     var d = 0.085 * sim_hard * mix(1.0, 0.5, massive) + 0.03;
     let mid = sw(SW_SURFACE_LEDGES);
     d += mix(0.16, 0.26, mid) * (f.pillar.y - 0.5) * pillar_open - mix(0.15, 0.24, mid) * cleft;
-    d += LEDGE * (ledge_live(f.s, p.xz, massive) * ledge_profile(f.s, soft_y) - 0.2 * mid);
+    let ledge = ledge_at(f, p.xz);
+    d += LEDGE * (ledge.live * ledge_profile(ledge.s, ledge.foot, soft_y) - 0.2 * mid);
     d += baked * (beds.d + beds.inside * (0.045 * (bj.y - 0.5) * block_seen - 0.045 * slit));
     d += facets * (0.17 * f1.v.w * resolves(1.15, soft3) + 0.10 * f2.v.w * resolves(0.5, soft3));
 
     // Nur nach außen: das Höhenfeld bleibt der feste Kern. Alles, was gegen `height`
     // rechnet (Kronenlicht, Horizonte, Pflanzen), hielte einen Punkt darunter
     // für verdeckt.
-    r.d = clamp(d + 0.16, 0.0, ROCK_REACH);
+    r.d = clamp(d + 0.16, 0.0, ROCK_REACH) * (1.0 - 0.8 * cut);
     r.hard = sim_hard * 0.5 + 0.5;
     r.tone = beds.tone;
     r.facet = clamp(0.5 + 0.55 * (f1.id - 0.5) + 0.6 * (f2.id - 0.5), 0.0, 1.0);

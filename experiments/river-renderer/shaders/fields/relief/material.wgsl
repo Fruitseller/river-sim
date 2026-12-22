@@ -293,6 +293,7 @@ fn rock(g: GroundPoint, maps: vec4<f32>) -> Layer {
         c *= 1.0 + 0.26 * (pillar.y - 0.5) * smoothstep(0.0, 0.12, pillar.x);
         let rill = smoothstep(0.47, 0.32, maps.b) * smoothstep(0.25, 0.45, maps.r) * smoothstep(0.6, 1.0, g.slope);
         c *= mix(vec3<f32>(1.0), vec3<f32>(0.58, 0.64, 0.74), 0.85 * rill);
+        c *= mix(vec3<f32>(1.0), vec3<f32>(0.70, 0.74, 0.82), gully_cut(maps));
     }
     // Wasserstreifen: schmal quer, lang in der Falllinie.
     let across = dot(p.xz, normalize(vec2<f32>(-g.n.z, g.n.x) + 1e-4));
@@ -313,9 +314,10 @@ fn rock(g: GroundPoint, maps: vec4<f32>) -> Layer {
 }
 
 // Schutt: oben am Wandfuß fein, unten grob (große Blöcke rollen am weitesten).
-fn scree(g: GroundPoint, coarse: f32) -> Layer {
+// `lift`: so hoch darüber (Welt-Y) steht das Gestein an, aus dem der Schutt kommt.
+fn scree(g: GroundPoint, coarse: f32, lift: f32) -> Layer {
     // Halde: der Ton der Wand darüber, gedämpft (Schatten zwischen den Steinen).
-    var c = rock_tone(g.at, g.site, 0.45) * 0.86;
+    var c = rock_tone(g.at + vec3<f32>(0.0, lift, 0.0), g.site, 0.45) * 0.86;
     c *= mix(0.85, 1.12, cloud(g.base.xz * 2.6, 2.6));
     var l = Layer(c, vec3<f32>(0.0), 0.9, 0.5);
     if (sw_on(SW_SURFACE_MICRO)) {
@@ -403,6 +405,80 @@ fn snow(g: GroundPoint, ice: f32, depth: f32, thin: f32) -> Layer {
     return l;
 }
 
+// Schuttfächer: unter der Kerbe, die eine Rinne in eine Schichtstufe schneidet (Spitze in
+// der Kerbe, nach unten breiter, bis zur Oberkante der nächsten Bank), und am Wandfuß unter
+// ihrer Mündung. Zusammen mit den Kerben ergibt das einen Weg vom Grat bis ins Tal.
+struct Fan {
+    amount: f32,
+    thick: f32,    // 0 an der Spitze … 1 am Fuß
+    lift: f32,     // Höhe hinauf in die durchbrochene Bank (Welt-Y)
+}
+
+fn breach_fan(base: vec3<f32>, site: RockSite) -> Fan {
+    var r = Fan(0.0, 0.0, 0.0);
+    let grad = smooth_grad(base.xz);
+    let steep = length(grad);
+    if (steep < 0.25 || !sw_on(SW_SURFACE_BREACH) || !sw_on(SW_SURFACE_LEDGES)) {
+        return r;
+    }
+    if (steep < 1.25) {
+        return mouth_fan(base, grad / steep, steep);
+    }
+    let f = rock_frame(base, site);
+    let l = ledge_at(f, base.xz);
+    // Abstand hinauf zur Unterkante der Bank darüber, in Paketen.
+    let u = fract(l.s + 0.5);
+    let below = select(l.foot - u, 1.0 + l.foot - u, u > l.foot);
+    let span = smoothstep(0.0, 0.05, below) * (1.0 - smoothstep(0.58, 0.72, below));
+    let bank = ledge_run(i32(floor(l.s + 0.5)) + select(0, 1, u > l.foot), base.xz, f.massive);
+    if (span * bank < 0.02) {
+        return r;
+    }
+    let drop = below * strata_period();
+    let up = grad / steep;
+    let side = vec2<f32>(-up.y, up.x);
+    let apex = base.xz + up * (drop + 0.12) / max(steep, 1.0);
+    let half_width = 0.05 + 0.40 * drop;
+    var m = 0.0;
+    for (var i = -3; i <= 3; i++) {
+        let t = f32(i) / 3.0;
+        let at = sim_uv(apex + side * (t * half_width));
+        m = max(m, gully_cut(textureSampleLevel(f_maps, samp_linear, at, 0.0)) * (1.0 - 0.7 * t * t));
+    }
+    let ragged = cloud(base.xz * 7.0 + base.y * 2.0, 7.0) - 0.5;
+    r.amount = span * smoothstep(0.02, 0.15, bank) * smoothstep(0.28, 0.55, m + 0.35 * ragged);
+    r.thick = smoothstep(0.0, 0.50, below);
+    r.lift = drop + 0.35 * strata_period();
+    return r;
+}
+
+// Fächer am Wandfuß: bis 1,8 Welt unter der Mündung einer Rinne, mit 20° auffächernd.
+fn mouth_fan(base: vec3<f32>, up: vec2<f32>, steep: f32) -> Fan {
+    let side = vec2<f32>(-up.y, up.x);
+    var m = 0.0;
+    var far = 0.0;
+    for (var k = 0; k < 5; k++) {
+        let run = 0.22 + 0.36 * f32(k);
+        for (var i = -1; i <= 1; i++) {
+            let at = base.xz + up * run + side * (f32(i) * 0.34 * run);
+            // Nur Rinnen, die dort noch in der Wand laufen.
+            let wall = smoothstep(0.9, 1.5, length(smooth_grad(at)));
+            let cut = gully_cut(textureSampleLevel(f_maps, samp_linear, sim_uv(at), 0.0)) * wall
+                * (1.0 - 0.45 * f32(abs(i))) * (1.0 - 0.13 * f32(k));
+            if (cut > m) {
+                m = cut;
+                far = run;
+            }
+        }
+    }
+    let ragged = cloud(base.xz * 5.0, 5.0) - 0.5;
+    var r: Fan;
+    r.amount = smoothstep(0.22, 0.48, m + 0.45 * ragged) * smoothstep(0.25, 0.45, steep);
+    r.thick = 0.3 + 0.35 * far;
+    r.lift = 0.6 + steep * far;
+    return r;
+}
+
 fn ground_material(g_in: GroundPoint) -> Material {
     var g = g_in;
     let xz = g.base.xz;
@@ -459,6 +535,8 @@ fn ground_material(g_in: GroundPoint) -> Material {
         let face = smoothstep(0.0, 0.06, strip) * smoothstep(0.45, 0.65, g.slope) * (1.0 - shore.cut) * step(frame.grid.w, g.world.y);
         bare_rock = max(bare_rock * (1.0 - 0.95 * ledge), face) * (1.0 - 0.85 * rill);
     }
+    let fan = breach_fan(g.base, g.site);
+    bare_rock *= 1.0 - fan.amount;
     // Schnee. Die Sim sagt, WO Schnee fällt und bleibt (Zellmaß); wie er liegt,
     // folgt aus Form und Exposition: Wind räumt Grate und Kuppen, er sammelt sich in
     // Rinnen und Karen, hält auf Schattenhängen und rutscht von Wänden. In
@@ -491,7 +569,7 @@ fn ground_material(g_in: GroundPoint) -> Material {
     }
     // Frostschutt: um den Schnee herum hält sich kein Rasen.
     let frost = smoothstep(0.02, 0.16, cover_) * smoothstep(0.25, 0.55, cloud(xz * 2.6 + 90.0, 2.6) + 0.6 * cover_);
-    let loose = max(max(talus, frost), rill);
+    let loose = max(max(max(talus, frost), rill), fan.amount);
 
     const HIDDEN: f32 = 0.97;
     let over_rock = max(shore.gravel, white);
@@ -520,7 +598,12 @@ fn ground_material(g_in: GroundPoint) -> Material {
         }
     }
     if (loose > 0.01 && over_scree < HIDDEN) {
-        l = over(l, scree(g, maps.a), loose, 3.0);
+        // Haldenschutt stammt aus der Wand darüber, der Fächer aus der durchbrochenen Bank.
+        let lift = mix(0.8 * sw(SW_SURFACE_BREACH), fan.lift, fan.amount);
+        var s = scree(g, mix(maps.a, 0.30 + 0.5 * fan.thick, fan.amount), lift);
+        // Frischer Bruch ist heller als alte Halde.
+        s.albedo *= mix(1.0, 1.32, fan.amount);
+        l = over(l, s, loose, 3.0);
     }
     if (bare_rock > 0.01 && over_rock < HIDDEN) {
         l = over(l, rock(g, maps), bare_rock, 3.5);

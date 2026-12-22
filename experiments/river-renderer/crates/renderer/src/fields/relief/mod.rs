@@ -38,6 +38,11 @@ pub const SWITCHES: &[Switch] = &[
         default: 1.0,
         doc: "Wände in der mittleren Skala: Schichtstufen mit Schattenfuge, abgesetzte Pfeiler, dunkler Rinnengrund",
     },
+    Switch {
+        name: "surface_breach",
+        default: 1.0,
+        doc: "Rinnen durchbrechen die Schichtstufen: Kerbe, darunter Schuttfächer; Bänke versetzt und auskeilend",
+    },
     Switch { name: "surface_material", default: 1.0, doc: "Material aus den Feldern (0 = Makrofarbe des Exports)" },
     Switch { name: "surface_micro", default: 1.0, doc: "Mikrostruktur aus Scans und Rauschen (gebacken)" },
     Switch {
@@ -59,6 +64,7 @@ pub const SWITCHES: &[Switch] = &[
 const DEPENDS: &[&str] = &[
     "surface_rock",
     "surface_ledges",
+    "surface_breach",
     "surface_material",
     "surface_micro",
     "surface_debug",
@@ -145,6 +151,8 @@ pub struct Relief {
     means: wgpu::Buffer,
     province: Field,
     bed: Field,
+    /// Abfluss, Schutt, Abtrag der Synthese: wo eine Rinne die Bank durchbricht.
+    maps: Field,
     fracture: wgpu::TextureView,
     /// Sim-Höhen (Welt-Y) für den Abstand der Kamera zum Boden.
     ground: Vec<f32>,
@@ -437,7 +445,13 @@ impl Relief {
         read_layout.extend([sampler_entry(9), array_entry(10), array_entry(11), uniform_entry(12, false)]);
         let province = init.fields.get("sim_lithProvince")?;
         let bed = init.fields.get("sim_lithBed")?;
-        read_layout.extend([province.layout_entry(13), bed.layout_entry(14), fracture::layout_entry(15)]);
+        let maps = init.fields.get("terrain_maps")?;
+        read_layout.extend([
+            province.layout_entry(13),
+            bed.layout_entry(14),
+            fracture::layout_entry(15),
+            maps.layout_entry(16),
+        ]);
         let fracture = fracture::texture(device, init.queue);
 
         let heights = init.scene.buffer("heights")?.f32s()?;
@@ -466,6 +480,7 @@ impl Relief {
             means,
             province,
             bed,
+            maps,
             fracture,
             ground: heights.into_iter().map(|h| h * world.height_scale).collect(),
             cells: world.n,
@@ -475,14 +490,14 @@ impl Relief {
         })
     }
 
-    /// Einträge zum Lesen, passend zu `read_layout` (Bindungen 0–15).
+    /// Einträge zum Lesen, passend zu `read_layout` (Bindungen 0–16).
     pub fn read_entries(&self) -> Vec<wgpu::BindGroupEntry<'_>> {
         let mut e = vec![wgpu::BindGroupEntry { binding: 0, resource: self.info.as_entire_binding() }];
         e.extend(self.views.iter().zip(1..).map(|(v, b)| view_entry(b, v)));
         e.push(wgpu::BindGroupEntry { binding: 9, resource: wgpu::BindingResource::Sampler(&self.sampler) });
         e.extend(self.scans.iter().zip(10..).map(|(v, b)| view_entry(b, v)));
         e.push(wgpu::BindGroupEntry { binding: 12, resource: self.means.as_entire_binding() });
-        e.extend([self.province.entry(13), self.bed.entry(14), view_entry(15, &self.fracture)]);
+        e.extend([self.province.entry(13), self.bed.entry(14), view_entry(15, &self.fracture), self.maps.entry(16)]);
         e
     }
 
