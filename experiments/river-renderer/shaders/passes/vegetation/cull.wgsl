@@ -136,14 +136,15 @@ fn pick(p: Plant) -> Pick {
     if (size <= 0.0 || grown <= 0.02) {
         return none;
     }
-    if ((p.extra & PLANT_GROUND) == 0u) {
-        size *= river_sight(p.pos, hull.top * size, dist);
-    }
     let width = plant_width(p);
     let mid = p.pos + vec3<f32>(0.0, 0.5 * hull.top * size, 0.0);
     let reach = max(hull.top * 0.5, hull.radius * width) * 1.3 * size;
     if (outside(mid, reach)) {
         return none;
+    }
+    // Schrumpft nur: was hier schon aus dem Bild war, bleibt es, und erst jetzt lohnt die Rechnung.
+    if ((p.extra & PLANT_GROUND) == 0u) {
+        size *= river_sight(p.pos, hull.top * size, dist);
     }
     // Was kleiner als ein paar Pixel ist, verschwindet stetig, statt zu rauschen.
     let ground = (p.extra & PLANT_GROUND) != 0u;
