@@ -2,6 +2,9 @@
 #import "common/fullscreen.wgsl"
 #import "common/gbuffer_read.wgsl"
 #import "common/light_fields.wgsl"
+#import "common/wind.wgsl"
+#import "common/surface.wgsl"
+#import "common/channel.wgsl"
 
 @group(3) @binding(0) var local_base: texture_2d<f32>;    // a, b (s. local.wgsl)
 
@@ -95,6 +98,13 @@ fn fs_main(in: FullscreenOut) -> @location(0) vec4<f32> {
         case 0u: {}
         case 1u: { c = agx(c, sw(SW_AGX_CONTRAST), sw(SW_AGX_SATURATION)); }
         default: { c = aces(c); }
+    }
+    if (sw_on(SW_WIND_DEBUG)) {
+        let at = vec2<i32>(in.uv * frame.viewport.xy);
+        if (depth_at(at) > 0.0) {
+            let p = world_at(at);
+            c = wind_debug(c, p.xz, max(p.y - max(surface_height(p.xz), water_level_at(p.xz)), 0.0));
+        }
     }
     return vec4<f32>(dither(clamp(c, vec3<f32>(0.0), vec3<f32>(1.0)), in.pos.xy), 1.0);
 }

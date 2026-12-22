@@ -911,7 +911,7 @@ fn aue_reads_the_same_on_gpu_and_cpu() {
             .take(20_000)
             .collect();
         assert!(points.len() > 2000, "{}", points.len());
-        let got = run_aue(&t, &points);
+        let got = run_points(&t, AUE_PROBE, &points);
         renderer::gpu::check_errors().unwrap();
         // Je Größe der Anteil der Punkte, die weiter abweichen als erlaubt: die
         // GPU mischt mit 8 Bit Anteil, am Altersbruch springt das Jahr.
@@ -930,44 +930,80 @@ fn aue_reads_the_same_on_gpu_and_cpu() {
     }
 }
 
-/// `aue_at` und `aue_relief` an `points` (xz) auf der GPU: Deckung, Alter, Rippe, Höhe.
-fn run_aue(t: &Rig, points: &[[f32; 4]]) -> Vec<[f32; 4]> {
+/// `aue_at` und `aue_relief` am Punkt: Deckung, Alter, Rippe, Höhe. Gruppe 1 wie beim
+/// Erzeuger der Höhe.
+const AUE_PROBE: Probe = Probe {
+    fields: &["water_level", "channel", "flow_velocity", "aue_time", "aue_form", "aue_chron"],
+    import: "common/aue.wgsl",
+    body: "let a = aue_at(p.xy, 0.0); data[id.x] = vec4<f32>(a.on, a.age, a.ridge, aue_relief(p.xy));",
+};
+
+/// `wind_at` am Punkt (xz, Höhe, t): Front, Böe, Windschatten, Tempo. Ganze Gruppe 1.
+const WIND_PROBE: Probe = Probe {
+    fields: &[
+        "height",
+        "height_minmax",
+        "water_level",
+        "channel",
+        "flow_velocity",
+        "aue_time",
+        "aue_form",
+        "aue_chron",
+        "wind_flow",
+        "wind_shelter",
+    ],
+    import: "common/wind.wgsl",
+    body: "let w = wind_at(p.xy, p.z, p.w); data[id.x] = vec4<f32>(w.front, w.gust, w.shelter, w.mean);",
+};
+
+/// Ein Stück WGSL je Punkt `p`, das sein Ergebnis nach `data[id.x]` schreibt.
+struct Probe {
+    fields: &'static [&'static str],
+    import: &'static str,
+    body: &'static str,
+}
+
+fn run_points(t: &Rig, probe: Probe, points: &[[f32; 4]]) -> Vec<[f32; 4]> {
     use renderer::frame;
     use wgpu::util::DeviceExt;
     let device = &t.gpu.device;
     let mut lib = renderer::shader_lib(&renderer::default_shader_dir(), &renderer::default_switches());
-    let code = r#"
-#import "common/aue.wgsl"
+    let code = format!(
+        r#"
+#import "{}"
 @group(3) @binding(0) var<storage, read_write> data: array<vec4<f32>>;
 @compute @workgroup_size(64)
-fn cs_main(@builtin(global_invocation_id) id: vec3<u32>) {
-    if (id.x < arrayLength(&data)) {
-        let xz = data[id.x].xy;
-        let a = aue_at(xz, 0.0);
-        data[id.x] = vec4<f32>(a.on, a.age, a.ridge, aue_relief(xz));
-    }
-}
-"#;
-    lib.set_virtual("test/aue.wgsl", code.into());
-    let module = lib.module(device, "test/aue.wgsl").unwrap();
+fn cs_main(@builtin(global_invocation_id) id: vec3<u32>) {{
+    if (id.x < arrayLength(&data)) {{
+        let p = data[id.x];
+        {}
+    }}
+}}
+"#,
+        probe.import, probe.body
+    );
+    lib.set_virtual("test/probe.wgsl", code);
+    let module = lib.module(device, "test/probe.wgsl").unwrap();
+    // Ohne die Höhe selbst ist es die Gruppe des Höhen-Erzeugers, Bindungen ab 2.
+    let whole = probe.fields[0] == "height";
     let layouts = frame::Layouts::new(device);
     let own = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
         label: None,
         entries: &[frame::storage_buffer_entry(0)],
     });
-    let pipeline = frame::compute_pipeline(device, &module, &layouts.height_producer(device, &own), "cs_main");
+    let layout = if whole { layouts.world(device, Some(&own)) } else { layouts.height_producer(device, &own) };
+    let pipeline = frame::compute_pipeline(device, &module, &layout, "cs_main");
     let bindings = frame::FrameBindings::new(device, &layouts);
     let w = &t.r.scene().manifest.world;
     let uniforms =
         frame::FrameUniforms { field_rect: renderer::fields::world_rect(w).into(), ..bytemuck::Zeroable::zeroed() };
     bindings.update(&t.gpu.queue, &uniforms, &renderer::default_switches());
-    let names = ["water_level", "channel", "flow_velocity", "aue_time", "aue_form", "aue_chron"];
-    let fields = names.map(|n| t.r.fields().get(n).unwrap());
-    let entries: Vec<_> = fields.iter().zip(2..).map(|(f, b)| f.entry(b)).collect();
+    let fields: Vec<_> = probe.fields.iter().map(|n| t.r.fields().get(n).unwrap()).collect();
+    let entries: Vec<_> = fields.iter().zip(if whole { 0.. } else { 2.. }).map(|(f, b)| f.entry(b)).collect();
     let group = |layout, entries: &[wgpu::BindGroupEntry]| {
         device.create_bind_group(&wgpu::BindGroupDescriptor { label: None, layout, entries })
     };
-    let surface = group(&layouts.channel, &entries);
+    let surface = group(if whole { &layouts.surface } else { &layouts.channel }, &entries);
     let data = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
         label: None,
         contents: bytemuck::cast_slice(points),
@@ -994,6 +1030,98 @@ fn cs_main(@builtin(global_invocation_id) id: vec3<u32>) {
     back.map_async(wgpu::MapMode::Read, .., |r| r.unwrap());
     device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
     bytemuck::pod_collect_to_vec(&back.get_mapped_range(..).unwrap())
+}
+
+/// Böenfronten ziehen in Windrichtung, mit der Geschwindigkeit, die der Vertrag nennt.
+#[test]
+fn gust_fronts_move_with_the_wind() {
+    use renderer::fields::wind::{DIR, FRONT_SPEED};
+    let Some(mut t) = rig("boe", &[]) else { return };
+    let camera = t.camera;
+    t.frame(&camera);
+    let at = |step: f32, time: f32| -> Vec<[f32; 4]> {
+        let points: Vec<[f32; 4]> = (0..40 * 40)
+            .map(|k| {
+                [(k % 40) as f32 * 2.0 - 40.0 + step * DIR[0], (k / 40) as f32 * 2.0 - 40.0 + step * DIR[1], 0.0, time]
+            })
+            .collect();
+        run_points(&t, WIND_PROBE, &points)
+    };
+    let (now, later, ahead) = (at(0.0, 10.0), at(0.0, 10.4), at(1.0, 10.0));
+    renderer::gpu::check_errors().unwrap();
+    let near: Vec<usize> = (0..now.len()).filter(|&k| now[k][0].abs() < 1.5).collect();
+    assert!(near.len() > 60, "nur {} Punkte an einer Front", near.len());
+    let share = |test: &dyn Fn(usize) -> bool| near.iter().filter(|&&k| test(k)).count() as f32 / near.len() as f32;
+    // Nach 0,4 s ist jede Front um 0,4 · Tempo weiter durch.
+    let moved = share(&|k| (later[k][0] - now[k][0] - 0.4 * FRONT_SPEED).abs() < 0.02);
+    assert!(moved > 0.95, "Tempo stimmt an {moved}");
+    // Eine Einheit weiter im Wind kommt sie später an.
+    let onward = share(&|k| (0.3..2.0).contains(&(now[k][0] - ahead[k][0])));
+    assert!(onward > 0.9, "Richtung stimmt an {onward}");
+    // Die Vorderkante trägt die Böe, davor ist es ruhig.
+    let mean = |pick: &dyn Fn(f32) -> bool| {
+        let g: Vec<f32> = now.iter().filter(|w| pick(w[0]) && w[2] < 0.1).map(|w| w[1]).collect();
+        g.iter().sum::<f32>() / g.len() as f32
+    };
+    let (behind, before) = (mean(&|f| (0.0..2.0).contains(&f)), mean(&|f| (-4.0..-1.3).contains(&f)));
+    assert!(behind > 3.0 * before, "Böe {behind} hinter der Front, {before} davor");
+    // Und das Standbild steht: dieselbe Zeit gibt dasselbe Feld.
+    assert_eq!(now, at(0.0, 10.0));
+}
+
+/// Windschatten und Grundwind an den Stellen `xs` einer Welt, deren Höhe (Einheiten) nur
+/// von x abhängt. Nördlich der Quelle, dort gibt es keinen Fluss.
+fn lee(name: &str, height: impl Fn(f32) -> f32, xs: [f32; 3]) -> Option<[[f32; 2]; 3]> {
+    std::env::var_os("RR_GPU_TESTS")?;
+    let dir = std::env::temp_dir().join(format!("rr-gpu-test-{name}-{}", std::process::id()));
+    let n = 400;
+    scene::synth::write(&dir, n).unwrap();
+    let cell = 100.0 / (n as f32 - 1.0);
+    let heights: Vec<f32> = (0..n * n).map(|k| height((k % n) as f32 * cell - 50.0) / 12.0).collect();
+    for name in ["heights", "filled"] {
+        std::fs::write(dir.join(format!("buffers/{name}.bin")), bytemuck::cast_slice(&heights)).unwrap();
+    }
+    let scene = scene::Scene::load(&dir).unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    let mut t = small_rig(scene, &["vegetation=0", "surface_synth=0", "channel_carve=0", "height_res=2048"]);
+    let camera = t.camera;
+    t.frame(&camera);
+    let got = run_points(&t, WIND_PROBE, &xs.map(|x| [x, -35.0, 0.0, 0.0]));
+    Some([0, 1, 2].map(|k| [got[k][2], got[k][3]]))
+}
+
+/// Hinter einem Riegel quer zum Wind steht die Luft, nach einigen Höhen weht es wieder.
+#[test]
+fn a_bar_shelters_its_lee() {
+    let bar = |x: f32| 2.4 + 0.4 * (1.0 - ((x.abs() - 0.25) / 0.25).clamp(0.0, 1.0));
+    let Some([before, behind, far]) = lee("riegel", bar, [-6.0, 1.0, 6.0]) else { return };
+    assert!(before[0] < 0.05 && far[0] < 0.05, "davor {before:?}, weit dahinter {far:?}");
+    assert!(behind[0] > 0.4 && behind[1] < 0.75 * far[1], "im Lee {behind:?} gegen {far:?}");
+}
+
+/// An einem Hang, der mit dem Wind fällt, liegt die Strömung an: Böen laufen ihn hinab.
+#[test]
+fn a_leeward_slope_is_not_sheltered() {
+    let Some(got) = lee("hang", |x| 9.0 - 0.15 * x, [-20.0, 0.0, 20.0]) else { return };
+    assert!(got.iter().all(|w| w[0] < 0.05), "{got:?}");
+}
+
+/// Im Bestand ist es am Boden still, über dem Kronendach weht es: dort läuft die Böe.
+#[test]
+fn the_canopy_carries_the_wind() {
+    let Some(mut t) = green_rig("dach", &[]) else { return };
+    let camera = t.camera;
+    t.frame(&camera);
+    let grid = |height: f32| -> Vec<[f32; 4]> {
+        let points: Vec<_> =
+            (0..60 * 60).map(|k| [(k % 60) as f32 - 30.0, (k / 60) as f32 - 45.0, height, 0.0]).collect();
+        run_points(&t, WIND_PROBE, &points)
+    };
+    let (ground, roof) = (grid(0.0), grid(0.4));
+    let still: Vec<usize> = (0..ground.len()).filter(|&k| ground[k][2] > 0.7).collect();
+    assert!(still.len() > 200, "nur {} windstille Stellen", still.len());
+    let mean = still.iter().map(|&k| roof[k][2]).sum::<f32>() / still.len() as f32;
+    assert!(mean < 0.45, "Windschatten über dem Dach im Mittel {mean}");
 }
 
 /// Echter Export aus `RR_TEST_EXPORT` mit den Vorgaben und `sets`.

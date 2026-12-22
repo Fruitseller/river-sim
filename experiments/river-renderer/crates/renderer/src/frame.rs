@@ -194,7 +194,7 @@ impl Layouts {
                     sampler_entry(3, wgpu::SamplerBindingType::NonFiltering),
                 ],
             ),
-            surface: bgl("surface", &[0, 1, 2, 3, 4, 5, 6, 7].map(|b| tex_entry(b, float))),
+            surface: bgl("surface", &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9].map(|b| tex_entry(b, float))),
             channel: bgl("channel", &[2, 3, 4, 5, 6, 7].map(|b| tex_entry(b, float))),
             image: bgl(
                 "image",

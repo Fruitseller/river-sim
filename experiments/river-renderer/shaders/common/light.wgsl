@@ -398,7 +398,7 @@ fn shower_sky(p: vec3<f32>, dir: vec3<f32>, clear: vec3<f32>, spread: f32) -> ve
     let lod = log2(max(t * spread * 4.0, 1.0));
     let open = shower_at(hit, sun_lean(), light_info.shower.x, lod).r;
     // Die Unterseite der Decke hat Wülste; im rauen Spiegel und in der Ferne verwischen sie.
-    let wave = textureSampleLevel(noise_volume, samp_wrap, vec3<f32>((hit.xz - SHOWER_WIND * light_info.shower.x) / 90.0, 0.7), 0.0).a - 0.5;
+    let wave = textureSampleLevel(noise_volume, samp_wrap, vec3<f32>((hit.xz - WIND_DIR * light_info.shower.x) / 90.0, 0.7), 0.0).a - 0.5;
     let grey = overcast_zenith(p.y) * (1.0 + 2.0 * up) / 3.0 * (1.0 + 1.6 * wave * exp(-10.0 * spread - t / 900.0));
     // Dünne Ränder streuen die Sonne nach vorn: der helle Saum um das Fenster.
     let rim = 4.0 * open * (1.0 - open) * 0.3 * PI * phase_mie(dot(dir, frame.sun_dir.xyz), 0.6) * sun_light(deck);
@@ -491,7 +491,7 @@ fn water_mirror(n: vec3<f32>, v: vec3<f32>, slope2: f32) -> WaterMirror {
 const SEA_SLOPE2_MEAN: f32 = 0.030;
 
 fn sea_slope2(xz: vec2<f32>) -> f32 {
-    let q = vec3<f32>(xz - vec2<f32>(0.5, 0.1) * frame.time.x, 0.0).xzy;
+    let q = vec3<f32>(xz - WIND_DIR * 0.5 * frame.time.x, 0.0).xzy;
     let gust = textureSampleLevel(noise_volume, samp_wrap, q * vec3<f32>(1.0, 1.0, 2.6) / 190.0, 0.0).a
         + 0.6 * textureSampleLevel(noise_volume, samp_wrap, q * vec3<f32>(1.0, 1.0, 2.2) / 47.0 + 0.4, 0.0).a;
     var wind = 6.5 * mix(0.35, 1.45, smoothstep(0.62, 0.98, gust));

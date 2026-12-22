@@ -28,9 +28,9 @@ fn cloud_base() -> f32 {
     return sw(SW_CLOUD_BASE);
 }
 
-// Zug mit dem Westwind der Simulation (+x), leicht nach Süden drehend.
+// Zug mit dem Wind (`WIND_DIR`, eine Richtung für alles, was weht).
 fn cloud_drift() -> vec2<f32> {
-    return vec2<f32>(1.0, 0.22) * (frame.time.x * sw(SW_CLOUD_WIND) + sw(SW_CLOUD_SHIFT));
+    return WIND_DIR * (frame.time.x * sw(SW_CLOUD_WIND) + sw(SW_CLOUD_SHIFT));
 }
 
 // Um so viele Einheiten schrumpfen (> 0) oder wachsen (< 0) die Kumuli an xz:
@@ -154,10 +154,10 @@ fn bank_density(p: vec3<f32>, fine: bool) -> f32 {
     if (body < 0.02) {
         return 0.0;
     }
-    let wind = vec3<f32>(frame.time.x * sw(SW_CLOUD_WIND) * 0.6 + sw(SW_CLOUD_SHIFT) * 0.2, 0.0, 0.0);
+    let wind = vec3<f32>(WIND_DIR.x, 0.0, WIND_DIR.y) * (frame.time.x * sw(SW_CLOUD_WIND) * 0.6 + sw(SW_CLOUD_SHIFT) * 0.2);
     // Schleier liegen waagerecht auf dem Kondensationsniveau und ziehen sich am Hang
     // entlang: Schichten in der Höhe ÜBER diesem Niveau, weit gestreckt im Grundriss.
-    let q = vec3<f32>(p.x - wind.x, 2.6 * level, p.z) * vec3<f32>(0.6, 1.0, 0.8);
+    let q = vec3<f32>(p.x - wind.x, 2.6 * level, p.z - wind.z) * vec3<f32>(0.6, 1.0, 0.8);
     let patches = textureSampleLevel(noise_volume, samp_wrap, vec3<f32>(q.x, 0.0, q.z) / 43.0 + 0.21, 0.0).a;
     let cover = body * smoothstep(0.38, 0.62, patches);
     if (cover < 0.05) {

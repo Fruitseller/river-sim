@@ -37,7 +37,7 @@ pub const DEPENDS: &[&str] =
     &["surface_synth", "surface_talus", "surface_route", "surface_godot", "channel_carve", "aue_relief"];
 
 pub struct HeightField {
-    /// Gruppe 1: `height`, `height_minmax`, Wasser- und Aue-Felder.
+    /// Gruppe 1: `height`, `height_minmax`, Wasser-, Aue- und Windfelder.
     pub surface: wgpu::BindGroup,
     /// Gruppe 1 im eigenen Pass: nur Wasser- und Aue-Felder.
     channel: wgpu::BindGroup,
@@ -77,6 +77,7 @@ impl HeightField {
         let minmax = Field::new(texture("height_minmax", res / 2, wgpu::TextureFormat::Rg32Float), rect);
         let [water, bed, flow] = super::water::bindings(init.fields)?;
         let [time, form, chron] = super::aue::bindings(init.fields)?;
+        let [wind_flow, wind_shelter] = super::wind::bindings(init.fields)?;
         let surface = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("surface"),
             layout: &init.layouts.surface,
@@ -89,6 +90,8 @@ impl HeightField {
                 time.entry(5),
                 form.entry(6),
                 chron.entry(7),
+                wind_flow.entry(8),
+                wind_shelter.entry(9),
             ],
         });
         let channel = device.create_bind_group(&wgpu::BindGroupDescriptor {

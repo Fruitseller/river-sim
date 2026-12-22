@@ -200,6 +200,17 @@ Gruppe 1). Bauplan: `research/design-light.md`.
   fertiger Stand, überblendet aus dem vorigen (`indirect.rs`). Sonnenschatten, Himmel und
   Wolkentiefe rechnet jedes Bild, in dem sich die Sonne ändert. Was welcher Schalter neu
   auslöst: `STAGES` in `fields/light/mod.rs`, `fields::Dirty` für andere Erzeuger.
+- **Wind** (`common/wind.wgsl`, Felder `src/fields/wind.rs`): EINE Richtung (`WIND_DIR`) für
+  Wolken, Schauer, Nebel, Bewuchs und Wasser. `wind_at(xz, höhe, t)` liefert `dir`, `mean`
+  (0…1,7 des freien Winds), `gust` (0…1), `front` (Abstand zur nächsten Böenfront, < 0 sie
+  kommt noch) und `shelter` (0…1); Lee steckt in `mean` und `gust` schon drin. Böen sind
+  Fronten, keine Rauschflecken: sie ziehen mit 3 Einheiten/s, im Mittel alle 26 Einheiten
+  eine, das Gelände lässt sie voraneilen und auffächern (`wind_flow`). `wind_shelter` ist
+  der Windschatten hinter Böschung, Bank und Baumreihe, bis acht Hindernishöhen weit.
+  Kronen fragen mit der Höhe ihres Dachs, nicht mit 0: darunter ist es still. Gruppe 1, also
+  in jeder Stufe lesbar; zwei Zugriffe und rund 150 Rechenschritte je
+  Aufruf, Bewuchs deshalb je Pflanze, nicht je Vertex. `wind_drift` verschiebt, was
+  mitgetragen wird. `wind_debug=1` zeigt alles in Falschfarben.
 - **Schauer** (`--mood schauer`, `common/shower.wgsl`, Konzept `research/konzept-schauer.md`):
   Decke, Sonnenfenster und Regen sind EIN Muster (`shower_map`), das mit dem Westwind
   zieht. `shower_t` 0…1 schiebt es über die Insel, ohne den Schalter läuft es mit der
@@ -216,7 +227,7 @@ Gruppe 1). Bauplan: `research/design-light.md`.
   rendert sie mit.
 - Schalter: `sun sun_elevation sun_azimuth sun_radius sun_penumbra sun_contact sun_res`,
   `sky_light sky_sh sky_contrast gi_bounce gi_gain gi_glint light_budget`, `air_haze
-  air_ap air_shafts air_mist air_mist_lie air_layer air_layer_top`, `clouds cloud_* sea_rough`, `shower shower_*`, `crown_shadow crown_self
+  air_ap air_shafts air_mist air_mist_lie air_layer air_layer_top`, `clouds cloud_* sea_rough`, `shower shower_*`, `wind_gust wind_debug`, `crown_shadow crown_self
   tree_shadow tree_shadow_res`, `exposure exposure_adapt camera_kelvin local_shadows
   tonemap agx_contrast agx_toe agx_hue agx_saturation agx_lights`. `white_world=0.12` zeigt nur das Licht.
 - Kosten von Stufe 2, seither nicht neu gemessen (M4 Max, 3456×2104, 2026-12-21, zeitweise **unter Fremdlast** durch andere

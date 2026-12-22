@@ -75,6 +75,7 @@ impl Passes {
         // Zuerst Wasser und Aue: Bett-Einschnitt, Bewuchs und Licht lesen dessen Felder.
         crate::fields::water::register(init)?;
         crate::fields::aue::register(init)?;
+        crate::fields::wind::register(init)?;
         let ground = crate::fields::Ground::new(init)?;
         // Vor dem Licht: trägt `crown` (liest das Licht), `veg_site`, `veg_ground`, `veg_shore` ein.
         let vegetation = vegetation::VegetationPass::new(init)?;

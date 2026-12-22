@@ -17,9 +17,8 @@
 
 // Karte im Windsystem: x längs (positiv = voraus), y quer. Ecke und Kanten in Einheiten.
 const SHOWER_RECT = vec4<f32>(-128.0, -64.0, 256.0, 128.0);
-const SHOWER_WIND = vec2<f32>(0.9766, 0.2149);
 // Regenschleier hängen am Boden nach: unten bläst es schwächer.
-const RAIN_LEAN = vec2<f32>(0.39, 0.086);
+const RAIN_LEAN = 0.4 * WIND_DIR;
 
 // Weltfelder (Abpraller) rechnen ohne Wetter: es zieht, sie stehen.
 var<private> without_weather: bool = false;
@@ -35,7 +34,7 @@ fn shower_strength() -> f32 {
 // (`sun_lean`), Regen fast senkrecht (`RAIN_LEAN`), beide lesen dieselbe Karte.
 fn shower_at(p: vec3<f32>, lean: vec2<f32>, path: f32, lod: f32) -> vec4<f32> {
     let g = p.xz - lean * (p.y - light_info.shower_axes.x);
-    let q = vec2<f32>(dot(g, SHOWER_WIND) - path, dot(g, vec2<f32>(-SHOWER_WIND.y, SHOWER_WIND.x)) - light_info.shower.y);
+    let q = vec2<f32>(dot(g, WIND_DIR) - path, dot(g, vec2<f32>(-WIND_DIR.y, WIND_DIR.x)) - light_info.shower.y);
     return textureSampleLevel(shower_map, samp_linear, (q - SHOWER_RECT.xy) / SHOWER_RECT.zw, lod);
 }
 

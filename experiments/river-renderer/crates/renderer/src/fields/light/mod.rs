@@ -241,10 +241,10 @@ pub fn apply_sun(u: &mut FrameUniforms, switches: &Switches) {
     u.sun_color = (t * atmosphere::SUN_E).extend(0.0);
 }
 
-/// `generated/weather.wgsl`: ohne Schauer steht er gar nicht erst in den Pipelines. Je
+/// `generated/weather.wgsl`: die Zahlen des Winds, und ob es einen Schauer gibt. Ohne Schauer steht er gar nicht erst in den Pipelines. Je
 /// Pixel abgefragt kostete er auch abgeschaltet einige Hundertstel ms im Licht-Pass.
 pub fn weather_wgsl(switches: &Switches) -> String {
-    format!("const SHOWER_BUILT: bool = {};\n", switches.on("shower"))
+    format!("const SHOWER_BUILT: bool = {};\n{}", switches.on("shower"), super::wind::wgsl())
 }
 
 /// Stand des Schauers 0…1. Bei einer Fahrt aus der Bildzeit, nie als Schalter je Bild:
@@ -1024,7 +1024,7 @@ impl LightField {
 
 /// Zugrichtung wie `cloud_drift` in `common/clouds.wgsl`.
 fn cloud_drift(way: f32) -> Vec2 {
-    Vec2::new(1.0, 0.22) * way
+    Vec2::from(super::wind::DIR) * way
 }
 
 fn run(encoder: &mut wgpu::CommandEncoder, ctx: &FrameCtx, name: &'static str, steps: &[&Step]) {

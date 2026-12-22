@@ -14,6 +14,7 @@ pub mod light;
 pub mod relief;
 pub mod synth;
 pub mod water;
+pub mod wind;
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -29,7 +30,15 @@ use crate::switches::Switch;
 
 /// Schalter aller Feld-Erzeuger.
 pub const SWITCHES: &[&[Switch]] =
-    &[water::SWITCHES, aue::SWITCHES, height::SWITCHES, synth::SWITCHES, relief::SWITCHES, light::SWITCHES];
+    &[
+        water::SWITCHES,
+        aue::SWITCHES,
+        height::SWITCHES,
+        synth::SWITCHES,
+        relief::SWITCHES,
+        wind::SWITCHES,
+        light::SWITCHES,
+    ];
 
 /// Die Stufe `fields`: Erzeuger in fester Reihenfolge.
 pub struct FieldStage {
@@ -37,6 +46,7 @@ pub struct FieldStage {
     height_dirty: Dirty,
     /// Fels, Normale, Verdeckung und Material des Geländes; trägt `surface_top` ein.
     relief: relief::Relief,
+    shelter: wind::Shelter,
     /// Zuletzt (`record_light`): liest alle anderen Felder, auch `crown` der Vegetation.
     light: light::LightField,
 }
@@ -60,6 +70,7 @@ impl FieldStage {
             height: ground.height,
             height_dirty: Dirty::on(height::DEPENDS),
             relief: ground.relief,
+            shelter: wind::Shelter::new(init)?,
             light: light::LightField::new(init)?,
         })
     }
@@ -97,6 +108,7 @@ impl FieldStage {
         height: bool,
         trees: &crate::passes::vegetation::VegetationPass,
     ) {
+        self.shelter.record(encoder, ctx, height);
         self.light.record(encoder, ctx, height, trees);
     }
 }

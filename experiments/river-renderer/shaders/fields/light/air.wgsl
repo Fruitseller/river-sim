@@ -3,6 +3,7 @@
 // Bergschatten und Lichtschächte im Dunst sind derselbe Schatten wie am Boden.
 #import "common/light.wgsl"
 #import "common/air.wgsl"
+#import "common/wind.wgsl"
 
 @group(3) @binding(0) var scatter_out: texture_storage_3d<rgba16float, write>;
 @group(3) @binding(1) var transmit_out: texture_storage_3d<rgba16float, write>;
@@ -57,27 +58,38 @@ fn rain_veil(p: vec3<f32>) -> f32 {
     if (rate <= 0.0) {
         return 0.0;
     }
-    let g = p.xz - RAIN_LEAN * p.y - SHOWER_WIND * light_info.shower.x;
+    let g = p.xz - RAIN_LEAN * p.y - WIND_DIR * light_info.shower.x;
     let n = textureSampleLevel(noise_volume, samp_wrap, vec3<f32>(g.x / 13.0, p.y / 60.0, g.y / 13.0), 0.0).a;
     return rate * (0.006 + 0.045 * smoothstep(0.50, 0.70, n));
 }
 
-// Dampf über nassem Boden, den die Sonne eben trifft. Der Nachlauf in der Karte lässt
-// Fetzen hinter dem Licht stehen.
+// Dampf über nassem Boden, den die Sonne eben trifft: einzelne Schwaden, die an festen
+// Stellen aus dem Boden steigen, sich im Wind neigen und mit der Höhe zerfasern. Der
+// Nachlauf in der Karte lässt sie hinter dem Licht noch stehen, eine Böe reißt sie ab.
+// Breit und dünn: feinere Fetzen löst das Volumen (9 Pixel je Säule) nicht auf, sie
+// stünden als Wattebäusche da.
 fn steam_at(p: vec3<f32>) -> f32 {
     let above = p.y - surface_height_lod(p.xz, 3.0);
-    if (above > 1.5) {
+    if (above > 1.8) {
         return 0.0;
     }
     let late = shower_at(p, sun_lean(), light_info.shower.x, 0.0).b;
-    if (late < 0.15) {
+    if (late < 0.3) {
         return 0.0;
     }
-    let lit = sun_visibility_lod(vec3<f32>(p.x, p.y - above + 0.1, p.z), 2.0);
-    let wind = vec3<f32>(0.03, 0.0, 0.02) * frame.time.x;
-    let n = textureSampleLevel(noise_volume, samp_wrap, (p - wind) / 9.0, 0.0).a;
-    return 0.9 * shower_strength() * exp(-max(above, 0.0) / 0.3) * smoothstep(0.15, 0.6, late) * lit
-        * smoothstep(0.50, 0.72, n) * light_field_weight(p.xz);
+    let up = max(above, 0.0);
+    let w = wind_at(p.xz, up, frame.time.x);
+    // Zurück zum Fuß der Schwade: oben ist sie weiter verweht.
+    let foot = p.xz - w.dir * up * (0.5 + 1.5 * w.gust);
+    let lit = sun_visibility_lod(vec3<f32>(foot.x, p.y - above + 0.1, foot.y), 2.0);
+    let source = textureSampleLevel(noise_volume, samp_wrap, vec3<f32>(foot.x, 0.0, foot.y) / 13.0, 0.0).a;
+    // Aufstieg 0,25 Einheiten je Sekunde, gerafft wie der Schauer.
+    let q = vec3<f32>(foot.x, 0.35 * (p.y - 0.25 * frame.time.x), foot.y);
+    let n = textureSampleLevel(noise_volume, samp_wrap, q / 6.5, 0.0);
+    let least = mix(0.34, 0.58, up / 1.8);
+    let wisp = smoothstep(least, least + 0.30, n.a);
+    return 0.75 * shower_strength() * smoothstep(0.3, 0.85, late) * lit * smoothstep(0.50, 0.68, source) * wisp
+        * exp(-up / 0.8) * (1.0 - 0.6 * w.gust) * light_field_weight(p.xz);
 }
 
 // Talnebel aus dem Kaltluftsee (fog_pool.wgsl): eine Bank mit gewellter Oberkante,
@@ -96,8 +108,11 @@ fn mist_at(p: vec3<f32>, v: f32, blur: f32) -> f32 {
     if (depth < 0.05 || above > 1.7 * depth + blur) {
         return 0.0;
     }
-    let wind = vec3<f32>(0.05, 0.0, 0.012) * frame.time.x;
-    let q = (p - wind) * vec3<f32>(1.0, 1.7, 1.0);
+    // Die Schwaden ziehen mit der Luft, jede Böe schiebt sie ein Stück weiter und reißt
+    // sie dabei auf.
+    let w = wind_at(p.xz, max(above, 0.0), frame.time.x);
+    let drift = wind_drift(p.xz, frame.time.x, 1.6);
+    let q = (p - vec3<f32>(drift.x, 0.0, drift.y)) * vec3<f32>(1.0, 1.7, 1.0);
     let broad = textureSampleLevel(noise_volume, samp_wrap, q / 23.0, 0.0);
     let fine = textureSampleLevel(noise_volume, samp_wrap, q / 5.9 + 0.31, 0.0);
     // Oberkante: grobe Wellen, daran feine Schwaden.
@@ -111,7 +126,7 @@ fn mist_at(p: vec3<f32>, v: f32, blur: f32) -> f32 {
     let body = bank * torn * mix(0.35, 1.0, pool.a) 
         // Am Tag bleiben Schwaden, kein Schleier über der ganzen Aue.
         * smoothstep(mix(0.50, 0.30, min(2.0 * lie, 1.0)), mix(0.62, 0.52, min(2.0 * lie, 1.0)), broad.a + 0.35 * lie);
-    return body * mix(1.0 - v, 1.0, max(lie, 0.08)) * (0.45 + 0.75 * fine.g) * light_field_weight(p.xz);
+    return body * mix(1.0 - v, 1.0, max(lie, 0.08)) * (0.45 + 0.75 * fine.g) * light_field_weight(p.xz) * (1.0 - 0.7 * w.gust);
 }
 
 // Dunstschicht unter der Inversion: Aerosol, das der Tag nicht über diese Höhe
