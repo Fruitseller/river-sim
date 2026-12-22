@@ -426,9 +426,11 @@ fn ground_material(g_in: GroundPoint) -> Material {
     var shore = shore_at(g.world, xz, col.a * (1.0 - aue.on));
     shore.gravel = max(shore.gravel * (1.0 - aue.grown), aue.gravel) * (1.0 - aue.mud);
     shore.grain = mix(shore.grain, aue.grain, aue.gravel);
-    // In der Aue läuft der Kies in die Wiese aus, statt an einer Kante zu enden.
+    // In der Aue und am oberen Strand läuft er in die Wiese aus, statt an einer Kante zu enden.
+    let over_sea = g.world.y - frame.grid.w;
+    let soft_edge = max(aue.on, smoothstep(0.03, 0.10, over_sea) * (1.0 - smoothstep(0.5, 0.9, over_sea)));
     let fray = 0.6 * cloud(xz * 8.0 + 11.0, 8.0) + 0.4 * cloud(xz * 23.0 + 3.0, 23.0) - 0.5;
-    shore.gravel = clamp(shore.gravel + 3.0 * aue.on * fray * shore.gravel * (1.0 - shore.gravel), 0.0, 1.0);
+    shore.gravel = clamp(shore.gravel + 3.0 * soft_edge * fray * shore.gravel * (1.0 - shore.gravel), 0.0, 1.0);
     // Auf einem Steilhang bleibt kein Kies liegen: Bäche laufen dort über Fels. Der Meeresgrund
     // bleibt sandig, sonst läge dort Wiese.
     shore.gravel *= 1.0 - smoothstep(0.55, 1.1, g.slope) * smoothstep(-0.02, 0.03, g.world.y - frame.grid.w);
@@ -522,7 +524,7 @@ fn ground_material(g_in: GroundPoint) -> Material {
         l = over(l, rock(g, maps), bare_rock, 3.5);
     }
     if (shore.gravel > 0.01 && white < HIDDEN) {
-        l = over(l, gravel(g, shore.grain), shore.gravel, mix(2.5, 1.2, aue.on));
+        l = over(l, gravel(g, shore.grain), shore.gravel, mix(2.5, 1.2, soft_edge));
     }
     if (white > 0.0) {
         l = over(l, snow(g, cov.g, field(f_ice, uv).r * frame.world.x, 1.0 - smoothstep(0.55, 0.95, white)), white, 3.0);

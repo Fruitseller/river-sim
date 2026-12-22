@@ -11,20 +11,23 @@ struct Shore {
     cut: f32,      // frisch angerissene Erde am Prallhang 0…1
 }
 
-// Sandzufuhr um xz, über drei Zellen gemittelt (A-Kanal der Makrofarbe). Nur über Land: das
+// Sand der Sim um xz (A-Kanal der Makrofarbe), über gut eine Zelle gemittelt. Nur über Land: das
 // Meer trägt dort 0, zum Wasser hin sänke das Mittel ab, und zwischen Sand und Brandung
-// stünden Keile aus Gras.
+// stünden Keile aus Gras. Weiter gemittelt läge auf flachen Mündungen überall Sand.
 fn beach_supply(xz: vec2<f32>) -> f32 {
-    var s = 0.0;
-    var land = 0.0;
+    var s = 2.0 * field(f_color, sim_uv(xz)).a;
+    var land = 2.0 * land_at(xz);
     for (var k = 0; k < 8; k++) {
         let a = f32(k) * 0.7853982;
-        let r = select(0.55, 0.28, (k & 1) == 1);
-        let q = xz + vec2<f32>(cos(a), sin(a)) * r;
+        let q = xz + vec2<f32>(cos(a), sin(a)) * 0.18;
         s += field(f_color, sim_uv(q)).a;
-        land += smoothstep(-0.01, 0.01, surface_height_lod(q, 1.0) - frame.grid.w);
+        land += land_at(q);
     }
-    return clamp(s / max(land, 1.6), 0.0, 1.0);
+    return clamp(s / max(land, 1.5), 0.0, 1.0);
+}
+
+fn land_at(xz: vec2<f32>) -> f32 {
+    return smoothstep(-0.01, 0.01, surface_height_lod(xz, 1.0) - frame.grid.w);
 }
 
 // `sand` = A-Kanal der Makrofarbe (Strand bzw. frische Gleithang-Bank).
@@ -37,12 +40,11 @@ fn shore_at(world: vec3<f32>, xz: vec2<f32>, sand: f32) -> Shore {
     let ragged = cloud(xz * 3.3 + 8.0, 3.3) - 0.5;
     let fine = cloud(xz * 9.0 + 3.0, 9.0) - 0.5;
 
-    // Strand: WO sagt die Sim (Zufuhr, Offenheit), seine Kante zieht die Höhe über
-    // dem Meer. Aus dem Zellfeld allein stünden Bögen im Zellmaß.
+    // Strand: WO sagt die Sim (Zufuhr, Offenheit), und nur dort liegt Sand. Das Rauschen nimmt
+    // seiner Kante das Zellmaß.
     let beach = 1.0 - smoothstep(0.25, 0.7, over_sea);
     let supply = beach_supply(xz);
-    let reach = 0.50 * smoothstep(0.03, 0.45, supply) + 0.22 * ragged + 0.05 * fine;
-    s.gravel = smoothstep(-0.03, 0.03, reach - over_sea) * smoothstep(0.02, 0.10, supply) * step(-0.5, over_sea);
+    s.gravel = beach * smoothstep(0.22, 0.58, supply + (0.30 * ragged + 0.15 * fine) * smoothstep(0.02, 0.3, supply)) * step(-0.5, over_sea);
     // Junge Bank im Binnenland.
     s.gravel = max(s.gravel, (1.0 - beach) * smoothstep(0.25, 0.70, sand + 0.45 * ragged * smoothstep(0.02, 0.3, sand)));
     // Unter Wasser und im Saum stehender Gewässer: Sand und Kies statt Wiese.
