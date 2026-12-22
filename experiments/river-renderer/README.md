@@ -467,7 +467,7 @@ nichts, die Verfeinerung darunter ist beliebig.
 | Querprofil, Blöcke in Schnellen, Farbgrenze hinter Zusammenflüssen | `section.rs` |
 | Fracht, Gletschermilch, Huminstoffe: Quelle je Zelle, stromab über den D8-Baum summiert, Seen klären | `quality.rs` |
 | Altarme aus `sim_oxbow_*`: Sicheln mit einem Spiegel, nass nur, wo die Sim noch **gemessene Resttiefe** hat und keine jüngere Bank sie überdeckt; der Rest ist verlandet und bleibt Gelände | `oxbow.rs` |
-| Stillwasser aus `filled` > `heights`: Seen (tief genug, ≥ 8 Zellen), in der Aue auch flache Tümpel (≥ 4 Zellen) mit Bett und Ufer aus der Mulde der Sim | `still.rs` |
+| Stillwasser aus `filled` > `heights`: Seen (tief genug, ≥ 8 Zellen), in der Aue auch flache Tümpel (≥ 4 Zellen) mit Bett und Ufer aus der Mulde der Sim. Staupfützen, die für ihren Durchfluss viel zu klein sind (enge Schluchten), laufen vorher aus (`Input::drain_plugs`) | `still.rs`, `mod.rs` |
 | Gischt-Quellen (Fall, Aufschlag, Felsküste) | `spray.rs` |
 
 **Strömungssimulation** (`passes/water/sim.rs`, `sim*.wgsl`): Flachwassergleichungen

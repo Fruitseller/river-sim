@@ -95,7 +95,7 @@ fn cs_carry(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_i
         * mix(3.4 * smoothstep(0.42, 0.72, burst), 1.0, 0.5 * g.sea)
         // Einzelne Flocken treiben auf jedem fließenden Wasser: der Tracer, an dem
         // man auch im glatten Lauf Richtung und Tempo sieht.
-        + 2.6 * smoothstep(0.86, 0.94, bursts(vec3<f32>(p / 0.034 + 31.0, t * 3.0))) * smoothstep(0.10, 0.30, length(here.xy)) * (1.0 - g.sea);
+        + 1.5 * smoothstep(0.86, 0.94, bursts(vec3<f32>(p / 0.034 + 31.0, t * 3.0))) * smoothstep(0.10, 0.30, length(here.xy)) * (1.0 - g.sea);
     foam = foam * exp(-dt / life) + source * dt * 2.6;
     v.x = min(foam, 1.5);
 

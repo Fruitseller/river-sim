@@ -1,7 +1,8 @@
 // EINE Wasserfläche für Fluss, See und Meer: je Pixel wird der Eintritt des
 // Sehstrahls in den Spiegel W gesucht (common/channel.wgsl). Die Uferlinie ist
 // der Schnitt von W mit dem gezeichneten Bett, es gibt kein Wasser-Mesh.
-// Grenze: der Sehstrahl fällt (Kamera über dem Wasser, Blick nicht nach oben).
+// Grenze: die Kamera steht über dem Wasser. Aufsteigende Strahlen treffen nur
+// Fälle; offene Flächen über Augenhöhe gibt es nicht.
 #import "common/fullscreen.wgsl"
 #import "common/gbuffer_read.wgsl"
 #import "common/surface.wgsl"
@@ -321,13 +322,25 @@ fn water_body(tint: vec3<f32>, sea: f32, lake: f32, bubbles: f32) -> Body {
 
 // Sonne auf dem Wasser, EINMAL je Pixel. Den Marsch durch die Baumkronen nur, wo
 // deren Schatten hinreicht: auf offener See kostete er mehr als die Wellen.
+// Wolkenschatten auf dem Meer: Wasser streut seitlich, und keine Struktur des
+// Bodens bricht den Rand. Hart gelesen läge er als Tintenfleck auf der Fläche.
+fn sea_cloud_sun(e: vec3<f32>) -> f32 {
+    var sum = cloud_sun_transmit(e);
+    for (var i = 0; i < 8; i++) {
+        let a = f32(i) * 2.399963;
+        let r = 2.6 * sqrt((f32(i) + 0.7) / 8.0);
+        sum += cloud_sun_transmit(e + vec3<f32>(cos(a) * r, 0.0, sin(a) * r));
+    }
+    return sum / 9.0;
+}
+
 fn water_sun(e: vec3<f32>, uv: vec2<f32>, from_coast: f32) -> f32 {
     if (!sw_on(SW_SUN)) {
         return 0.0;
     }
     let up = vec3<f32>(0.0, 1.0, 0.0);
     if (from_coast > CROWN_TOP / max(frame.sun_dir.y, 0.15)) {
-        return terrain_sun_visibility(e + up * 0.02) * cloud_sun_transmit(e);
+        return terrain_sun_visibility(e + up * 0.02) * sea_cloud_sun(e);
     }
     return sun_visibility(ShadePoint(e, up, uv, 0u, 0u));
 }
@@ -366,9 +379,17 @@ fn fs_main(in: FullscreenOut) -> Out {
     var dist = distance(cam, p);
     let pixel = 2.0 * tan(0.5 * frame.camera.y) * frame.viewport.w * dist;
     let steep = max(-ray.y, 0.08);
-    let footprint = pixel / sqrt(steep);
+    // Ein Fall steht dem Blick entgegen: sein Muster ist nicht verkürzt wie eine Ebene.
+    var facing = -ray.y;
+    if (flow_at_lod(p.xz, 3.0).z > 0.4) {
+        let h = 0.06;
+        let tilt = vec2<f32>(water_level_at(p.xz + vec2<f32>(h, 0.0)) - water_level_at(p.xz - vec2<f32>(h, 0.0)),
+            water_level_at(p.xz + vec2<f32>(0.0, h)) - water_level_at(p.xz - vec2<f32>(0.0, h))) / (2.0 * h);
+        facing = max(facing, dot(-ray, normalize(vec3<f32>(-tilt.x, 1.0, -tilt.y))));
+    }
+    let footprint = pixel / sqrt(max(facing, 0.08));
     let ground_dir = normalize(ray.xz + vec2<f32>(1e-6, 0.0));
-    let fp = Footprint(vec2<f32>(-ground_dir.y, ground_dir.x) * pixel, ground_dir * pixel / max(-ray.y, 0.01), footprint);
+    let fp = Footprint(vec2<f32>(-ground_dir.y, ground_dir.x) * pixel, ground_dir * pixel / max(facing, 0.01), footprint);
 
     // Uferlinie vom Höhenfeld statt vom Geländegitter: ein paar Schritte
     // entlang des Strahls auf die feinste Fläche.
@@ -450,6 +471,30 @@ fn fs_main(in: FullscreenOut) -> Out {
         let q = cam + ray * t_in;
         t_in = clamp(t_in + (q.y - max(water_surface_level(q.xz), p.y)) / steep, max(dist - 40.0, 0.0), dist);
     }
+    // Am Fall und beim Blick von unten verfehlt Newton die Fläche: dort rückwärts
+    // vom Bett aus dem Wasser heraus, dann einschachteln.
+    let reached = cam + ray * t_in;
+    if (ray.y > 0.0 || abs(reached.y - max(water_surface_level(reached.xz), p.y)) > 0.012 + 0.5 * footprint) {
+        var under = dist;
+        var over = dist;
+        var back = 0.02;
+        var found = false;
+        for (var i = 0; i < 9 && !found; i++) {
+            over = max(dist - back, 0.0);
+            let q = cam + ray * over;
+            found = q.y > water_surface_level(q.xz);
+            under = select(over, under, found);
+            back *= 1.7;
+        }
+        for (var i = 0; i < 5 && found; i++) {
+            let mid = 0.5 * (under + over);
+            let q = cam + ray * mid;
+            let above = q.y > water_surface_level(q.xz);
+            over = select(over, mid, above);
+            under = select(mid, under, above);
+        }
+        t_in = select(select(t_in, dist, ray.y > 0.0), over, found);
+    }
     let e = cam + ray * t_in;
 
     // Was für ein Wasser ist das?
@@ -473,6 +518,8 @@ fn fs_main(in: FullscreenOut) -> Out {
     var aeration = 0.0;
     var caps = 0.0;
     var at_fall = vec2<f32>(0.0);   // Gefälle des Spiegels W
+    // Im Sturz, auch auf dessen flachen Absätzen: dort läge sonst grünes Wasser mitten im Fall.
+    let plunge = river * smoothstep(0.5, 0.8, flow_at_lod(e.xz, 3.0).z);
     if (at_sea > 0.0 && sw_on(SW_WATER_WAVES)) {
         // Im Flachen wird die Dünung kürzer und leiser, die Brandung übernimmt.
         let calm = mix(0.35, 1.0, smoothstep(0.0, 3.0, mix(4.0, coast.x, inside)));
@@ -552,7 +599,7 @@ fn fs_main(in: FullscreenOut) -> Out {
             lace = mix(1.0, mix(0.62, 1.05, net), river);
             aeration = max(aeration, river * smoothstep(0.03, 0.7, carried.x) * se.on);
             // Im freien Fall ist alles weiß, nur in Strähnen dichter.
-            let drop = smoothstep(0.30, 0.75, fall);
+            let drop = max(smoothstep(0.30, 0.75, fall), plunge);
             // Schnelle Strecken tragen den Schaum der Simulation, erst der Sturz ist weiß.
             let solid = max(drop, smoothstep(0.75, 1.0, fe.z) * smoothstep(0.15, 0.4, fall));
             if (solid > 0.02) {
@@ -614,7 +661,11 @@ fn fs_main(in: FullscreenOut) -> Out {
     var sun = water_sun(e, in.uv, mix(9.0, coast.x, inside));
     // Fallendes Wasser ist ein Vorhang, keine Fläche: es streut das Licht in sich.
     // Hart beschattet stünden Stufen des Spiegels als grelle Flecken in der Klamm.
-    let falling = river * smoothstep(0.4, 1.0, length(at_fall));
+    let falling = river * max(smoothstep(0.4, 1.0, length(at_fall)), plunge);
+    if (at_sea > 0.0 && inside > 0.0 && coast.x <= CROWN_TOP / max(frame.sun_dir.y, 0.15)) {
+        // Vor der Küste (Kronenschatten) steckt der harte Schatten schon in `sun`.
+        sun *= mix(1.0, min(sea_cloud_sun(e) / max(cloud_sun_transmit(e), 0.05), 6.0), at_sea);
+    }
     if (falling > 0.0 && sw_on(SW_SUN)) {
         let soft = 0.5 * (sun_visibility_lod(e, 3.5) + sun_visibility_lod(e, 5.0)) * cloud_sun_transmit(e);
         sun = mix(sun, soft, falling);
@@ -675,7 +726,7 @@ fn fs_main(in: FullscreenOut) -> Out {
         // Wasser streut seitlich: Schatten der Berge haben auf dem Schelf keine
         // Kante. Der Grund im Bild ist hart beleuchtet, das Verhältnis der weichen
         // zur harten Beleuchtung gleicht das aus.
-        let soft = 0.5 * (sun_visibility_lod(e, 5.0) + sun_visibility_lod(e, 6.5)) * cloud_sun_transmit(e);
+        let soft = 0.5 * (sun_visibility_lod(e, 5.0) + sun_visibility_lod(e, 6.5)) * sea_cloud_sun(e);
         let flat_up = vec3<f32>(0.0, 1.0, 0.0);
         let ratio = water_light(e, flat_up, soft) / max(water_light(e, flat_up, sun), vec3<f32>(1e-4));
         let deep_enough = at_sea * smoothstep(0.02, 0.35, column) * select(0.0, 1.0, sw_on(SW_SUN));

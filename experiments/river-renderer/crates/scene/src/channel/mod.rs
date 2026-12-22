@@ -89,7 +89,7 @@ impl Input {
             Some(b) if b.dtype == crate::DType::I32 => bytemuck::pod_collect_to_vec(&b.bytes),
             _ => Vec::new(),
         };
-        Ok(Input {
+        let mut input = Input {
             n: w.n,
             cell: w.cell,
             origin: w.grid_origin,
@@ -101,7 +101,29 @@ impl Input {
             bar_age,
             area,
             receiver,
-        })
+        };
+        input.drain_plugs();
+        Ok(input)
+    }
+
+    /// Lässt Pfützen aus, die ein Fluss längst verfüllt oder durchschnitten hätte:
+    /// die Sim staut in engen Schluchten Wasser hinter einzelnen Zellen. Maß ist die
+    /// Fläche gegen den Durchfluss; ein Bergsee liegt weit darüber. In der Aue
+    /// entscheidet `still`.
+    fn drain_plugs(&mut self) {
+        const LAKE_PER_FLOW: f32 = 0.02;
+        if self.area.is_empty() {
+            return;
+        }
+        let wet = |k: usize| self.standing(k) > 0.01 && self.filled[k] > self.sea + 1e-3 && !self.floodplain[k];
+        let mut areas = still::areas(self.n, wet);
+        areas.retain(|a| {
+            let flow = a.iter().map(|&k| self.area[k]).fold(0.0, f32::max);
+            (a.len() as f32) < LAKE_PER_FLOW * flow
+        });
+        for k in areas.concat() {
+            self.filled[k] = self.h[k];
+        }
     }
 
     /// Tiefe stehenden Wassers in Zelle k, unter 0 = keines (oder Eis).

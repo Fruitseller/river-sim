@@ -344,6 +344,8 @@ impl Acc {
         let riffle = 0.95
             * lerp(0.10, 1.0, smoothstep(-0.05, 0.40, torn))
             * st.riffle.max(0.0)
+            // Im Tiefland kräuselt eine Schwelle das Wasser nur, weiß wird sie erst im Gefälle.
+            * lerp(0.30, 1.0, smoothstep(0.05, 0.18, st.slope))
             * smoothstep(0.10, 0.36, st.speed)
             * smoothstep(0.10, 0.4, st.half[0] + st.half[1]);
         let against = 0.5 * smoothstep(0.55, 0.95, b.side) * smoothstep(0.15, 0.4, st.speed);

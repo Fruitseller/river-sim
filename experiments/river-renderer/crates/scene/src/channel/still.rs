@@ -107,7 +107,7 @@ impl Pond {
 }
 
 /// Zusammenhängende Flächen (4 Nachbarn) der Zellen mit `wet`.
-fn areas(n: usize, wet: impl Fn(usize) -> bool) -> Vec<Vec<usize>> {
+pub(super) fn areas(n: usize, wet: impl Fn(usize) -> bool) -> Vec<Vec<usize>> {
     let mut seen = vec![false; n * n];
     let mut out = Vec::new();
     for start in 0..n * n {
