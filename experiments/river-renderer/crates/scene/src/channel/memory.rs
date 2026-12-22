@@ -158,6 +158,18 @@ impl Memory {
         self.year.filter(|&y| y <= year).map(|_| self.shown.iter().map(|r| &r.stations[..]))
     }
 
+    /// Größe: Läufe, davon versiegend, Stützpunkte aller Läufe, belegte Bytes.
+    pub fn size(&self) -> [usize; 4] {
+        let points = |r: &Run| r.stations.len();
+        let bytes = |r: &Run| r.stations.capacity() * size_of::<Station>() + r.lag.capacity() * size_of::<Lag>();
+        [
+            self.shown.len(),
+            self.shown.iter().filter(|r| r.dry).count(),
+            self.shown.iter().map(points).sum(),
+            self.shown.capacity() * size_of::<Run>() + self.shown.iter().map(bytes).sum::<usize>(),
+        ]
+    }
+
     /// Aus `rivers`, den ausgewachsenen Läufen des Stands `year`, wird, was zu zeigen ist;
     /// dahinter kommen die versiegenden. `born`: Knoten der Sim (Zelle) und das Jahr, in dem
     /// die Kopplung sie eingesetzt hat, −∞ = schon immer da. Ergebnis: Stützpunkte, an denen
@@ -593,6 +605,28 @@ mod tests {
         // Ein weiter Sprung lässt nichts übrig.
         let far = after(&memory, 25_000.0, 100.0);
         assert!(far.len() == 1 && (far[0][60].half[0] - 0.3).abs() < 1e-6);
+    }
+
+    /// Was verlassen wird, verschwindet auch wieder: Das Gedächtnis wächst nicht mit den Jahren,
+    /// egal wie oft der Fluss sein Bett wechselt und ob dazwischen gemalt wird.
+    #[test]
+    fn the_memory_does_not_grow_with_the_years() {
+        let mut memory = Memory::default();
+        let (mut year, mut sizes) = (0.0, Vec::new());
+        for k in 0..600 {
+            // Alle fünf Stände ein anderes Bett, ein Bach quert die alten.
+            let course = 30.0 + (k / 5 * 7 % 12) as f32 * 12.0;
+            let mut rivers = vec![run(course, 0.3), run(35.0 + (k % 9) as f32 * 14.0, 0.05)[k % 40..].to_vec()];
+            // Jeder siebte Stand kommt vom Pinsel, ohne vergangene Zeit.
+            year += if k % 7 == 0 { 0.0 } else { 12.0 + (k % 9) as f64 * 6.0 };
+            memory.step(&input(), year, &[], &mut rivers);
+            sizes.push(memory.size());
+        }
+        let most = |range: std::ops::Range<usize>| sizes[range].iter().map(|s| s[2]).max().unwrap();
+        assert!(most(500..600) <= most(0..100) * 11 / 10, "{} {}", most(0..100), most(500..600));
+        // Ohne Wechsel bleibt nur, was fließt.
+        memory.step(&input(), year + 2000.0, &[], &mut vec![run(30.0, 0.3)]);
+        assert_eq!(memory.size()[..3], [1, 0, 120]);
     }
 
     #[test]
