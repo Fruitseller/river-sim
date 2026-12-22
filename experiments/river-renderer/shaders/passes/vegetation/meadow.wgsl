@@ -6,6 +6,7 @@
 // schrumpfen sie auf 0; der äußerste geht in die Bodenfarbe über (tree.wgsl).
 #import "passes/vegetation/species.wgsl"
 #import "common/meadow_tone.wgsl"
+#import "passes/vegetation/succession.wgsl"
 
 @group(3) @binding(0) var site_tex: texture_2d<f32>;
 @group(3) @binding(1) var ground_tex: texture_2d<f32>;
@@ -69,6 +70,26 @@ fn community(xz: vec2<f32>, s: vec4<f32>, moist: f32, shade: f32, water: f32, v:
     return vec2<f32>(f32(select(GK_GRASSSHORT, GK_GRASSLONG, v.z < tall)), mix(1.0, 1.15, tall));
 }
 
+// Aue: Krautbänder nach Wall und Senke. Die Halmhöhe verstärkt das Relief: hohe dunkle
+// Seggen unten, kurzer trockener Rasen mit Blüten oben, Hochstauden auf junger Bank.
+fn floodplain_community(xz: vec2<f32>, f: Floodplain, other: vec2<f32>, shade: f32, v: vec4<f32>) -> vec2<f32> {
+    let wet = max(clamp(-f.wall * 1.3 - 0.5 * f.lift, 0.0, 1.0), f.bed);
+    if (v.x < wet * 0.92) {
+        return vec2<f32>(f32(select(GK_SEDGE, GK_TALLHERB, v.y > 0.94)), 1.25);
+    }
+    if (shade > 0.45) {
+        return other;
+    }
+    if (f.stage < 1.0 && v.y < 0.55) {
+        return vec2<f32>(f32(select(GK_GRASSLONG, GK_TALLHERB, v.y < 0.05)), 0.95);
+    }
+    let dry = clamp(f.wall * 1.1 + 0.4 * f.lift, 0.0, 1.0);
+    if (v.y < dry * 0.75) {
+        return vec2<f32>(f32(select(GK_GRASSDRY, GK_FLOWERS, v.z > 0.96)), 0.72);
+    }
+    return vec2<f32>(other.x, other.y * (1.0 - 0.3 * dry));
+}
+
 // Bodenfarbe unter der Pflanze: die Töne von `meadow` und `forest_floor` in
 // fields/relief/material.wgsl. Büschel gehen am Fuß und in der Ferne darin auf.
 fn soil_color(xz: vec2<f32>, moist: f32, stature: f32, shade: f32) -> vec3<f32> {
@@ -114,7 +135,9 @@ fn cs_scatter(@builtin(global_invocation_id) id: vec3<u32>, @builtin(num_workgro
     let w = textureSampleLevel(shore, samp_linear, uv, 0.0);
     let shade = textureSampleLevel(crown_tex, samp_linear, uv, 2.0).a;
     let q = hash4(c, salt + 1u);
-    let kind = community(xz, s, g.a, shade, min(w.r, w.g) + (1.0 - smoothstep(0.1, 0.3, w.a)), q);
+    var kind = community(xz, s, g.a, shade, min(w.r, w.g) + (1.0 - smoothstep(0.1, 0.3, w.a)), q);
+    let aue = floodplain_at(xz, 0.0);
+    if (aue.on > 0.5) { kind = floodplain_community(xz, aue, kind, shade, q); }
     let size = 0.52 * sw(SW_VEG_SIZE) * RING_SIZE[level] * kind.y * (0.75 + 0.5 * r.w) * fade;
     if (size <= 0.0) {
         return;

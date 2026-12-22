@@ -54,6 +54,7 @@ pub const SWITCHES: &[Switch] = &[
         default: 7.0,
         doc: "Nahe Bäume: Laub in bis zu so viele feinere Kopien teilen, 1 aus",
     },
+    Switch { name: "veg_aue", default: 1.0, doc: "Bewuchs der Aue nach ihrer Geschichte: Sukzession, Wälle, Altarme" },
     Switch { name: "veg_sheen", default: 1.0, doc: "Lichtwelle der Böen über Laub und Gras" },
     Switch { name: "veg_wind", default: 1.0, doc: "Wind" },
     Switch { name: "veg_ao", default: 0.9, doc: "Stärke der Kronen-Eigenverschattung (ao, reist in gb_id)" },
@@ -122,7 +123,7 @@ impl VegetationPass {
             library,
             plants,
             // `vegetation`: ohne Pflanzen ist auch das Kronenfeld leer.
-            dirty: Dirty::on(&["vegetation", "veg_size"]),
+            dirty: Dirty::on(&["vegetation", "veg_size", "veg_aue"]),
             crown,
             meadow,
             camera,

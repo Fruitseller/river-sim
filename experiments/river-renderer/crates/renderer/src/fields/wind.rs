@@ -240,7 +240,7 @@ impl Shelter {
         let pipeline = frame::compute_pipeline(device, &module, &init.layouts.world(device, Some(&layout)), "cs_main");
         let shown = init.fields.get("wind_shelter")?.texture;
         // Dieselben Schalter, die den Bestand neu setzen (`passes/vegetation`).
-        Ok(Shelter { pipeline, own, work, shown, dirty: Dirty::on(&["vegetation", "veg_size"]) })
+        Ok(Shelter { pipeline, own, work, shown, dirty: Dirty::on(&["vegetation", "veg_size", "veg_aue"]) })
     }
 
     /// Nach dem Kronenfeld der Vegetation; `height` = das Gelände ist eben neu gerechnet.

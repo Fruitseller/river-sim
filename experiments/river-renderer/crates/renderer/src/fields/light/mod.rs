@@ -144,6 +144,7 @@ const INDIRECT_SWITCHES: &[&str] = &[
     "sky_contrast",
     "vegetation",
     "veg_size",
+    "veg_aue",
     "clouds",
     "cloud_shadow",
     "cloud_shift",

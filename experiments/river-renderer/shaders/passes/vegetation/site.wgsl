@@ -5,6 +5,7 @@
 #import "passes/vegetation/veg.wgsl"
 #import "passes/vegetation/species.wgsl"
 #import "common/channel.wgsl"
+#import "passes/vegetation/succession.wgsl"
 
 struct Bands {
     // Höhenbänder des Exports, Welt-Y: vegFull, vegNone, rockStart, rockFull
@@ -77,7 +78,9 @@ fn cs_site(@builtin(global_invocation_id) id: vec3<u32>) {
     // --- Klima ---
     // Ferne vom Wasser zählt weniger als Regen; `veg` trägt Regen, Hang und Höhe der Sim.
     let gallery = smoothstep(0.62, 0.08, min(water.r, water.g)) * smoothstep(0.05, 0.4, rip + 0.25);
-    let moist = clamp(rain * 0.75 + gallery * 0.45 + max(-ridge, 0.0) * 0.25 + cover.a * 0.10, 0.0, 1.0);
+    let aue = floodplain_at(xz, AUE_CROWN_SPACING);
+    let wetter = aue.on * (0.55 * aue.bed - 0.32 * aue.wall * (1.0 - aue.bed));
+    let moist = clamp(wetter + rain * 0.75 + gallery * 0.45 + max(-ridge, 0.0) * 0.25 + cover.a * 0.10, 0.0, 1.0);
     // Waldgrenze: Höhenband der Sim, in Rinnen und an Rippen verschoben.
     let line = bands.veg_rock.x - 1.0;
     let above = (h - line + big * 1.8 + mid * 1.4 - ridge * 0.6) / 2.6;   // 0 Bergwald … 1 Matte
@@ -101,9 +104,10 @@ fn cs_site(@builtin(global_invocation_id) id: vec3<u32>) {
 
     // --- Bank-Sukzession: Kies → Weidengebüsch → Erlen/Pappeln → Bestand ---
     // Scroll-Bars: Bewuchs in Bögen entlang der Isolinien des Bankalters.
-    let on_bar = bar >= 0.0;
+    let on_bar = bar >= 0.0 && aue.on < 0.5;
     let bar_t = select(1.0, clamp(bar / 5000.0, 0.0, 1.0), on_bar);
-    let bare = select(smoothstep(0.25, 0.6, sand), 1.0 - smoothstep(0.03, 0.16, bar_t + fine * 0.10), on_bar);
+    let bare = mix(select(smoothstep(0.25, 0.6, sand), 1.0 - smoothstep(0.03, 0.16, bar_t + fine * 0.10), on_bar),
+        1.0 - smoothstep(0.15, 0.6, aue.stage), aue.on);
     let beach = smoothstep(0.55, 0.15, water.a) * smoothstep(0.10, 0.35, sand);
 
     // --- Bestand ---
@@ -126,9 +130,13 @@ fn cs_site(@builtin(global_invocation_id) id: vec3<u32>) {
     pot -= glade * thin * 0.9 + alpine * 0.55 + raw * 0.8 + talus * 0.3;
     pot -= smoothstep(0.45, 0.85, flow) * smoothstep(0.7, 1.1, slope) * 0.5;  // Lawinen- und Rutschbahn
     pot += clamp(-ridge, 0.0, 1.0) * 0.15 - max(ridge, 0.0) * 0.20 + big * 0.35 + mid * 0.45 + fine * 0.25;
+    // Aue: im Wald der Sim reißen die Senken streckenweise Gassen, im Bett des Altarms
+    // steht nichts Hohes.
+    let gaps = smoothstep(-0.54, -0.44, aue.lift);
+    pot = mix(pot, smoothstep(0.42, 0.62, forest) * gaps * (1.0 - 0.9 * aue.bed * smoothstep(0.95, 0.80, aue.fill)), aue.on);
     let edge_line = smoothstep(0.47, 0.53, pot);
     // Offenland: kleine, in sich geschlossene Haine und seltene Einzelbäume.
-    let grove = smoothstep(0.685, 0.70, veg_fbm(xz * 1.9, 53u)) * smoothstep(0.30, 0.50, veg) * smoothstep(0.05, 0.25, forest);
+    let grove = smoothstep(0.685, 0.70, veg_fbm(xz * 1.9, 53u)) * smoothstep(0.30, 0.50, veg) * smoothstep(0.05, 0.25, forest) * (1.0 - aue.on);
     var trees = max(edge_line, max(grove, 0.008 * smoothstep(0.12, 0.40, veg)) * (1.0 - alpine));
     let site_ok = soil * clear_of_rock * (1.0 - bare * (1.0 - forest_at(xz))) * (1.0 - beach) * smoothstep(0.07, 0.13, shore_gap)
         * smoothstep(0.0, 0.03, water.b);
@@ -152,6 +160,7 @@ fn cs_site(@builtin(global_invocation_id) id: vec3<u32>) {
     age = mix(age * 0.85, age, core);
     // Höchstens so alt wie die Bank; wo die Sim dort schon Wald führt, kein Sämlingsfeld mehr.
     age = min(age, max(mix(0.06, 1.0, smoothstep(0.05, 0.55, bar_t)), 0.50 * edge_line));
+    age = mix(age, floodplain_age(aue.stage), aue.on);
     age *= 1.0 - 0.7 * raw;
     let stature = mix(1.0, 0.42, smoothstep(-0.55, 0.7, above)) * mix(1.0, 0.8, talus);
 
@@ -160,7 +169,9 @@ fn cs_site(@builtin(global_invocation_id) id: vec3<u32>) {
     let region = veg_fbm(xz * 0.21, 61u) - 0.5;
     // Je Fleck eine Hauptbaumart: der Anteil kippt, statt überall halb und halb zu sein.
     let lean = alt * 1.25 + 0.24 + smoothstep(0.30, 0.8, slope) * 0.35 + region * 1.2 + patch_.y * 0.95
-        + (veg_fbm(xz * 1.6, 67u) - 0.5) * 0.25 - gallery * 0.70;
+        + (veg_fbm(xz * 1.6, 67u) - 0.5) * 0.25 - gallery * 0.70
+        // Talboden: Laubholz. Sonst stünden zwischen den Bänken bekannten Alters Fichten.
+        - select(0.0, 0.9 * cover.a * (1.0 - smoothstep(0.15, 0.40, slope)), sw_on(SW_VEG_AUE));
     let conifer = 0.06 + 0.88 * smoothstep(0.40, 0.60, lean);
 
     // --- Gebüsch: Mantel am Waldrand, Pioniere, Schutt, über der Waldgrenze ---
@@ -185,14 +196,27 @@ fn cs_site(@builtin(global_invocation_id) id: vec3<u32>) {
     shrubs = max(shrubs, 0.0015 * smoothstep(0.1, 0.3, veg));
     shrubs *= (1.0 - smoothstep(0.35, 0.75, surf.g)) * (1.0 - smoothstep(0.10, 0.35, surf.b)) * (1.0 - bare)
         * (1.0 - smoothstep(1.2, 1.9, slope));
-    shrubs = max(shrubs, max(pioneer * ridges * 0.7, willows * 0.55));
+    shrubs = max(shrubs, max(pioneer * ridges * 0.7, willows * 0.55 * (1.0 - aue.on)));
+    // Aue außerhalb des Walds: Gebüsch in geschlossenen Stücken auf den Wällen, auf der
+    // jungen Bank breiter; dazu die alten Ufer der Altarme und ihre Narben.
+    let young_bank = smoothstep(0.75, 1.0, aue.stage) * (1.0 - smoothstep(1.35, 1.55, aue.stage));
+    let scrub = 0.9 * young_bank * smoothstep(0.24, 0.34, aue.lift);
+    let hedge = 0.9 * smoothstep(1.35, 1.55, aue.stage) * smoothstep(0.52, 0.62, aue.lift);
+    let bank = 0.60 * aue.rim * smoothstep(0.42, 0.52, veg_fbm(xz * 1.7, 197u));
+    let scar = 0.30 * aue.bed * smoothstep(0.70, 0.90, aue.fill) * smoothstep(0.54, 0.62, veg_fbm(xz * 2.1, 199u));
+    let on_aue = max(max(scrub, hedge) * (1.0 - aue.bed), max(bank, scar)) * (1.0 - edge_line) * (1.0 - smoothstep(0.35, 0.75, surf.g));
+    shrubs = mix(shrubs, on_aue, aue.on);
     shrubs *= clear_of_rock * smoothstep(0.02, 0.06, min(water.r, water.g)) * (1.0 - beach) * smoothstep(0.0, 0.02, water.b);
 
     // --- Schilf: flacher Saum stehenden Wassers, nicht am Meer ---
     let flat = 1.0 - smoothstep(0.35, 0.9, slope);
     let calm = smoothstep(0.17, 0.02, water.g) * smoothstep(0.15, 0.4, water.a);
     let slack = smoothstep(0.10, 0.03, water.r) * (1.0 - bare) * smoothstep(0.62, 0.70, veg_fbm(xz * 1.3, 97u)) * 0.6;
-    let reed = max(calm * smoothstep(0.34, 0.46, veg_fbm(xz * 1.7, 91u)), slack) * flat
+    // Röhricht in den nassesten Senken junger Bänke und in halb verlandeten Altarmen.
+    let swale = smoothstep(0.35, 0.75, -aue.wall) * smoothstep(0.05, 0.35, -aue.lift) * smoothstep(0.5, 0.9, aue.stage)
+        * (1.0 - smoothstep(2.0, 2.6, aue.stage)) * 0.45;
+    let mire = aue.bed * smoothstep(0.15, 0.35, aue.fill) * (1.0 - 0.75 * smoothstep(0.80, 0.95, aue.fill)) * 0.7;
+    let reed = max(max(calm * smoothstep(0.34, 0.46, veg_fbm(xz * 1.7, 91u)), slack * (1.0 - aue.on)), max(swale, mire) * (1.0 - edge_line)) * flat
         * (1.0 - smoothstep(0.25, 0.6, sand)) * (1.0 - alpine);
 
     let grass = clamp(0.35 + veg * 0.8, 0.0, 1.0) * (1.0 - smoothstep(0.25, 0.6, surf.g + fine * 0.3))

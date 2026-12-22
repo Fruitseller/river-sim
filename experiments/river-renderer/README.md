@@ -89,7 +89,7 @@ Schalter (`--set name=wert`, im Viewer per Taste; Liste druckt jeder Lauf):
 synth_budget surface_rock surface_material surface_micro surface_top relief_res relief_levels relief_budget
 surface_detail surface_space surface_shade surface_debug aue_ground boulders water water_* vegetation veg_meadow
 veg_size veg_symbol veg_river_sight veg_thin veg_full veg_budget veg_prune veg_occlude veg_aggregate veg_fade
-veg_leaf_split veg_wind veg_sheen veg_ao veg_ao_baked veg_debug sun sky_light debug_view
+veg_leaf_split veg_aue veg_wind veg_sheen veg_ao veg_ao_baked veg_debug sun sky_light debug_view
 sun_disk stress taa taa_frames taa_clip dof dof_tilt bloom sharpen exposure tonemap`, Licht und Luft s. u. `debug_view`: 1 Albedo,
 2 Normale, 3 Tiefe, 4 Klasse, 5 Rauheit, 6 Bewegung (|Pixel| / 16), 7 Sonnen-
 Sichtbarkeit, 8 Himmelslicht, 9 Abpraller, 10 Offenheit, 11 Geschichte der Aue (§ Aue), 12 zeitliche Verlässlichkeit (HDR.a). `height_res` und `sun_res`
@@ -331,6 +331,11 @@ Welt stehen ortsfest in EINEM Puffer; die Kamera wählt nur aus.
   verschiebt nur den Rand und lichtet, wo die Maske selbst licht ist. Wächter:
   `trees_follow_the_forest_mask`. Messen: `rr cover <export> --out bild.png` (Rot
   Baumdichte, Grün gedeckter Anteil, Blau Maske).
+- **Auengeschichte** (`veg_aue`, `succession.wgsl`): Auf Bänken bekannten Alters bestimmt
+  `aue_at` Art, Höhe und Farbe: Weidengebüsch → Weichholz (Weide, Pappel, Erle) → Hartholz
+  (Eiche, Esche). Wall und Senke verschieben nur die Schwellen, zusammen mit Rauschen: so
+  entstehen Stücke und Gassen statt Reihen. Altarme tragen Röhricht, am alten Ufer Weiden.
+  Bäume stehen auch hier nur in der Waldmaske; daneben zeichnen Gebüsch und Kraut.
 - **Baumgröße** (`veg_size` 0,7: reifer Baum ~36 m): Größere Bäume verdecken im Schrägblick
   die Wiesen hinter sich. Im sichtbaren Tiefland von `1337-tal` (Maske 42 %) nahm die
   Vegetation mit 52 m und Kartensymbol 1,7 61 % der Bildpunkte ein, so 52 %.
@@ -343,7 +348,8 @@ Welt stehen ortsfest in EINEM Puffer; die Kamera wählt nur aus.
   Stufe wechselt mit derselben Bewegung, ohne Dither und `discard`. `veg_full=1` ist
   die Qualitätsstufe (fünffaches Budget, keine Bestands-Körper).
 - **Nähe:** Ab 120 Pixel Baumhöhe zeichnet `veg_leaf_split` das Laub von LOD0 in bis zu
-  sieben gedrehten Kopien mit entsprechend kleineren Blättern; das Holz nur einmal.
+  sieben Kopien mit entsprechend kleineren Blättern, jedes Blatt für sich versetzt
+  (ganze Kopien gedreht ergäben Ringe um den Stamm); das Holz nur einmal.
 - **Uferprofil:** An großen Flüssen steigt die erlaubte Höhe vom Ufer mit ~23° an
   (`river_cap`), damit das Wasser vom Hang aus sichtbar bleibt.
 - **Ferne:** Unter `veg_aggregate` Pixel Baumhöhe (auf 1410 Zeilen bezogen) vertritt ein
