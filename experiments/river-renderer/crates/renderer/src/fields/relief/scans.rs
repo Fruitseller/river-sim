@@ -91,14 +91,22 @@ fn load(dir: &Path) -> anyhow::Result<Pixels> {
     let (other, normal) = read("scan_normal.png")?;
     anyhow::ensure!(size == other, "Scan-Arrays verschieden groß: {size} und {other}");
     let layer = (size * size * 4) as usize;
+    // Alle Stufen einer Ebene: 4/3 der feinsten, ohne den Rest unter einem Texel.
+    let chain = (0..=size.ilog2()).map(|m| ((size >> m).pow(2) * 4) as usize).sum::<usize>();
     let mut means = [[0.0f32; 4]; LAYERS as usize];
     let (mut a, mut n) = (Vec::new(), Vec::new());
     for (k, m) in means.iter_mut().enumerate() {
         *m = mip_chain(&albedo[k * layer..(k + 1) * layer], size, true, &mut a);
         mip_chain(&normal[k * layer..(k + 1) * layer], size, false, &mut n);
+        // Die feinste Stufe bleibt weg: 0,26 bis 1,7 Welt je Kachel sind bei 512 Texeln höchstens
+        // 0,003 Welt je Texel, feiner als ein Bildpunkt ab 4 Einheiten Abstand.
+        for v in [&mut a, &mut n] {
+            let at = v.len() - chain;
+            v.drain(at..at + layer);
+        }
     }
     crate::memory::cpu("Scans", a.capacity() + n.capacity());
-    Ok(Pixels { size, albedo: a, normal: n, means })
+    Ok(Pixels { size: size / 2, albedo: a, normal: n, means })
 }
 
 fn to_linear(b: u8) -> f32 {
