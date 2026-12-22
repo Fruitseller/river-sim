@@ -51,6 +51,8 @@ const USAGE: &str =
   --input           Eingabe-Prüfung im Fenster: Maus, Tasten, Trackpad (nur macOS)
   --strokes n       Pinsel-Prüfung im Fenster: n Striche. Fehler, wenn ein Bild über 50 ms dauert
                     oder es mehr Übernahmen als Striche gibt
+  --lapse [s]       Zeitraffer-Prüfung im Fenster: 60 J./s (Vorgabe 40 s), stehend und fahrend. Fehler,
+                    wenn ein Bild über 50 ms dauert
   --view 1|2|3      nur diese Ansicht prüfen
   --vsync 0         ohne Bildsynchronisation; die Prüfung misst dann nur
   --report-memory   Speicher-Aufstellung nach dem Lauf auch auf stderr
@@ -75,6 +77,7 @@ struct Options {
     view: Option<usize>,
     demo: bool,
     strokes: Option<usize>,
+    lapse: Option<f32>,
     cut: Option<script::Cut>,
     clip: bool,
     input: bool,
@@ -95,6 +98,7 @@ impl Options {
             view: None,
             demo: false,
             strokes: None,
+            lapse: None,
             cut: None,
             clip: false,
             input: false,
@@ -117,6 +121,7 @@ impl Options {
                     o.view = Some(k - 1);
                 }
                 "--strokes" => o.strokes = Some(value().context("--strokes anzahl")?.parse()?),
+                "--lapse" => o.lapse = Some(value().map_or(Ok(40.0), |v| v.parse())?),
                 "--input" => o.input = true,
                 "--cut" => o.cut = Some(value().context("--cut x0,z0,x1,z1,sekunden")?.parse()?),
                 "--out" => o.out = Some(value().context("--out ordner")?.into()),
@@ -143,6 +148,9 @@ impl Options {
     fn script(&self) -> Option<Script> {
         if let Some(count) = self.strokes {
             return Some(Script::strokes(count, self.vsync));
+        }
+        if let Some(seconds) = self.lapse {
+            return Some(Script::lapse(seconds, self.vsync));
         }
         if let Some(cut) = self.cut {
             return Some(Script::cut(cut));
@@ -196,7 +204,7 @@ impl Options {
 
 fn main() -> anyhow::Result<()> {
     let options = Options::parse(std::env::args().skip(1))?;
-    if options.check.is_some() || options.strokes.is_some() {
+    if options.check.is_some() || options.strokes.is_some() || options.lapse.is_some() {
         measure_alone(options.world.as_deref())?;
     }
     if let Some(out) = options.out.clone() {
