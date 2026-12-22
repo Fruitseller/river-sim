@@ -479,6 +479,24 @@ fn mouth_fan(base: vec3<f32>, up: vec2<f32>, steep: f32) -> Fan {
     return r;
 }
 
+// Schuttsaum am Fuß eines Felsens, 0…1: steigt das Gelände im Umkreis von einer halben Welt
+// steil an, liegt hier, was heruntergefallen ist, zum Rand hin lückiger. Ohne ihn stünde ein
+// Rücken wie hingestellt in der Wiese.
+fn rock_apron(xz: vec2<f32>, slope: f32) -> f32 {
+    if (slope > 1.1 || !sw_on(SW_SURFACE_BREACH)) {
+        return 0.0;
+    }
+    let h = surface_height_lod(xz, 1.0);
+    var rise = 0.0;
+    for (var k = 0; k < 8; k++) {
+        let a = f32(k) * 0.7853982;
+        let r = select(0.55, 0.26, (k & 1) == 1);
+        rise = max(rise, (surface_height_lod(xz + vec2<f32>(cos(a), sin(a)) * r, 1.0) - h) / r);
+    }
+    let near = smoothstep(0.75, 1.7, rise);
+    return smoothstep(0.52, 0.74, 0.62 * near + 0.75 * (cloud(xz * 3.6 + 41.0, 3.6) - 0.5) + 0.35 * (cloud(xz * 13.0, 13.0) - 0.5) + 0.12);
+}
+
 fn ground_material(g_in: GroundPoint) -> Material {
     var g = g_in;
     let xz = g.base.xz;
@@ -535,6 +553,7 @@ fn ground_material(g_in: GroundPoint) -> Material {
         let face = smoothstep(0.0, 0.06, strip) * smoothstep(0.45, 0.65, g.slope) * (1.0 - shore.cut) * step(frame.grid.w, g.world.y);
         bare_rock = max(bare_rock * (1.0 - 0.95 * ledge), face) * (1.0 - 0.85 * rill);
     }
+    let apron = rock_apron(xz, g.slope) * (1.0 - shore.gravel);
     let fan = breach_fan(g.base, g.site);
     bare_rock *= 1.0 - fan.amount;
     // Schnee. Die Sim sagt, WO Schnee fällt und bleibt (Zellmaß); wie er liegt,
@@ -569,7 +588,7 @@ fn ground_material(g_in: GroundPoint) -> Material {
     }
     // Frostschutt: um den Schnee herum hält sich kein Rasen.
     let frost = smoothstep(0.02, 0.16, cover_) * smoothstep(0.25, 0.55, cloud(xz * 2.6 + 90.0, 2.6) + 0.6 * cover_);
-    let loose = max(max(max(talus, frost), rill), fan.amount);
+    let loose = max(max(max(talus, frost), rill), max(fan.amount, apron));
 
     const HIDDEN: f32 = 0.97;
     let over_rock = max(shore.gravel, white);
