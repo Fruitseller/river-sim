@@ -383,8 +383,8 @@ impl Renderer {
         self.passes.vegetation.read_trees(gpu)
     }
 
-    /// Fuß aller gezeichneten Pflanzen des letzten Bilds; für Tests.
-    pub fn vegetation_visible(&self, gpu: &Gpu) -> Vec<[f32; 3]> {
+    /// Fuß und Größe aller gezeichneten Pflanzen des letzten Bilds; für Tests.
+    pub fn vegetation_visible(&self, gpu: &Gpu) -> Vec<[f32; 4]> {
         self.passes.vegetation.read_visible(gpu)
     }
 

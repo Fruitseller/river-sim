@@ -29,7 +29,7 @@ struct VsOut {
     @location(0) world: vec3<f32>,
     @location(1) normal: vec3<f32>,
     @location(2) color_ao: vec4<f32>,
-    @location(3) sway: vec3<f32>,                    // Weg seit dem Vorbild, Wind und Boden
+    @location(3) sway: vec3<f32>,                    // Weg seit dem Vorbild: Wind, Boden, Wachsen
     @location(4) @interpolate(flat) id: u32,         // 0–7 Nummer, 8–15 Mesh, 24–27 Flags
 }
 
@@ -201,7 +201,8 @@ fn vs_main(in: VsIn, @builtin(instance_index) index: u32) -> VsOut {
     ao = mix(1.0, ao, sw(SW_VEG_AO));
     // Himmelslicht dämpft der Licht-Pass (`surface_ao`); in die Albedo nur zum Vergleich.
     o.color_ao = vec4<f32>(albedo * select(1.0, ao, sw_on(SW_VEG_AO_BAKED)), ao);
-    o.sway = moved - moved_before + vec3<f32>(0.0, unpack2x16snorm(inst.copy).y, 0.0);
+    let shift = unpack_moved(inst.copy);
+    o.sway = moved - moved_before + vec3<f32>(0.0, shift.x, 0.0) + inst.size * (1.0 - shift.y) * offset;
     o.id = (inst.extra >> 24u) | (mesh << 8u) | select(0u, 1u << 24u, leaf) | select(0u, 2u << 24u, ground)
         | select(0u, 4u << 24u, sheen > select(0.08, 0.30, ground));
     return o;

@@ -23,8 +23,9 @@ fn vs_main(@builtin(vertex_index) k: u32, @builtin(instance_index) instance: u32
     let size = p.scale;
     let corner = vec2<f32>(f32((0x32u >> k) & 1u), f32((0x2cu >> k) & 1u)) * 2.0 - 1.0;
     var o: VsOut;
-    if ((p.extra & (PLANT_CLUMP | PLANT_GROUND)) != 0u) {
-        // Bestands-Körper vertreten Bäume, die schon im Feld stehen; Kraut ist keine Krone.
+    if ((p.extra & (PLANT_CLUMP | PLANT_GROUND)) != 0u || settle_role(p.extra) == SETTLE_GONE) {
+        // Bestands-Körper vertreten Bäume, die schon im Feld stehen; Kraut ist keine Krone, und das Feld gilt
+        // für den neuen Stand.
         o.pos = vec4<f32>(0.0, 0.0, -1.0, 1.0);
         return o;
     }

@@ -10,7 +10,7 @@ struct Plant {
     bits: u32,        // 0–7 Mesh, 8–15 Drehung, 16–23 Breite ×(0,5…1,5), 24–31 Phase
     rank: f32,        // 0…1: wer mit wachsendem Kartensymbol zuerst weicht (hoch = zuerst)
     tint: u32,        // rgb Faktor auf die Albedo (unorm, ×2), a Windschutz des Bestands
-    extra: u32,       // 0–7, 8–15 Hangneigung x, z (snorm, ×2); 16–23 PLANT_*
+    extra: u32,       // 0–7, 8–15 Hangneigung x, z (snorm, ×2); 16–23 PLANT_*, 24–31 `settle_role`
 }
 
 // Wird in der Ferne von einem Bestands-Körper vertreten.
@@ -26,6 +26,47 @@ const PLANT_OWN_COLOR: u32 = 1u << 19u;
 // Nur in `Instance.extra`: Baum mit geteiltem Laub bzw. dessen Kopie ohne Holz.
 const PLANT_SPLIT: u32 = 1u << 20u;
 const PLANT_LEAF_COPY: u32 = 1u << 21u;
+
+// `Plant.extra` 24–31: Rolle beim Ausgleiten nach einem neuen Stand (match.wgsl). 0 bleibt, wie
+// sie ist; ab 3 bleibt sie, war aber anders groß (log2 des Verhältnisses −2 … +2).
+const SETTLE_STAYS: u32 = 0u;
+const SETTLE_NEW: u32 = 1u;
+const SETTLE_GONE: u32 = 2u;
+
+fn settle_role(extra: u32) -> u32 {
+    return extra >> 24u;
+}
+
+// Rolle einer bleibenden Pflanze, die `ratio`-mal so groß war.
+fn settle_resized(ratio: f32) -> u32 {
+    let e = clamp(log2(max(ratio, 1e-3)), -2.0, 2.0);
+    return select(3u + u32(round((e + 2.0) * 63.0)), SETTLE_STAYS, abs(e) < 0.01);
+}
+
+// Faktor auf die Größe, `s` = Stand der Uhr (0 alter Stand … 1 neuer). Wurzel, damit die
+// Kronenflächen von Neuen und Wegfallenden zusammen gleich bleiben: linear stünde der Wald auf
+// halbem Weg halb so dicht da. Die Uhr läuft an beiden Enden weich, die Steilheit fällt nicht auf.
+fn settle_scale(extra: u32, s: f32) -> f32 {
+    let role = settle_role(extra);
+    switch (role) {
+        case SETTLE_STAYS: { return 1.0; }
+        case SETTLE_NEW: { return sqrt(s); }
+        case SETTLE_GONE: { return sqrt(1.0 - s); }
+        default: { return mix(exp2(f32(role - 3u) / 63.0 - 2.0), 1.0, s); }
+    }
+}
+
+// Was Strich und Sim an einem Platz noch stehen lassen, 0…1: nichts, wo der Aushub unter den
+// Wasserspiegel `level` reicht oder eine Wand entstand. `y` Fuß im gerechneten Stand, `v` nur V.
+fn dug_scale(y: f32, v: vec4<f32>, level: f32) -> f32 {
+    let wall = 1.0 - smoothstep(1.2, 2.0, length(v.zw));
+    return wall * select(1.0, smoothstep(0.0, 0.05, y + v.x - max(level, frame.grid.w)), v.x < -0.03);
+}
+
+// Uhr des Ausgleitens: x jetzt, y im vorigen Bild; ohne Schalter `veg_settle` gleich am Ziel.
+fn veg_settle() -> vec2<f32> {
+    return select(vec2<f32>(1.0), frame.settle.xy, sw_on(SW_VEG_SETTLE));
+}
 
 // Kronen-Hülle eines Meshes (Drehkörper), Einheiten des Meshes.
 struct Hull {

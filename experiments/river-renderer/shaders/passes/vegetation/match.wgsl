@@ -1,0 +1,129 @@
+// Alter gegen neuer Bestand, einmal nach dem Setzen, wenn ein Stand auf einen anderen folgt.
+// Jede Pflanze hat ihren festen Platz: xz ist in zwei Ständen bitgleich. Eine Hash-Tabelle
+// über den Platz sagt deshalb für Bäume, Büsche, Schilf und Körper gleichermaßen, was bleibt,
+// dazukommt und wegfällt. Beim Ausgleiten (`frame.settle`) stehen die einen still, die anderen
+// wachsen oder schrumpfen (`settle_scale`, veg.wgsl).
+//
+// 1. cs_old: alte Pflanzen in die Tabelle.
+// 2. cs_new: neue suchen sich darin; wer sich nicht findet, ist neu.
+// 3. cs_gone: alte, die niemand fand, hinten an den neuen Bestand anhängen.
+// Danach noch einmal cs_finish (place.wgsl): die Zähler sind gewachsen.
+#import "passes/vegetation/veg.wgsl"
+
+@group(3) @binding(0) var<storage, read_write> plants: array<Plant>;
+@group(3) @binding(1) var<storage, read_write> counter: array<atomic<u32>>;
+@group(3) @binding(2) var<storage, read> old_plants: array<Plant>;
+@group(3) @binding(3) var<storage, read> old_counter: array<u32>;
+// Nummer der alten Pflanze + 1, 0 = frei; FOUND, sobald eine neue sie gefunden hat.
+@group(3) @binding(4) var<storage, read_write> table: array<atomic<u32>>;
+@group(3) @binding(5) var<storage, read> counted: array<u32>;   // derselbe Puffer wie `counter`, nur lesend
+@group(3) @binding(6) var surface_top: texture_2d<f32>;
+@group(3) @binding(7) var lift_then: texture_2d<f32>;    // V und Wasserspiegel des Vorgängers
+@group(3) @binding(8) var level_then: texture_2d<f32>;
+
+const FOUND: u32 = 0x80000000u;
+const PROBES: u32 = 64u;
+
+fn first_slot(xz: vec2<f32>) -> u32 {
+    let b = bitcast<vec2<u32>>(xz);
+    var h = b.x * 1664525u ^ (b.y * 2654435761u + 1013904223u);
+    h = (h ^ (h >> 15u)) * 2246822519u;
+    return h ^ (h >> 13u);
+}
+
+// Die alte Pflanze an diesem Platz: ihr Fach in der Tabelle, sonst ~0.
+fn find(xz: vec2<f32>) -> u32 {
+    let size = arrayLength(&table);
+    let start = first_slot(xz);
+    for (var k = 0u; k < PROBES; k++) {
+        let slot = (start + k) % size;
+        let v = atomicLoad(&table[slot]) & ~FOUND;
+        if (v == 0u) {
+            break;
+        }
+        if (all(old_plants[v - 1u].pos.xz == xz)) {
+            return slot;
+        }
+    }
+    return ~0u;
+}
+
+// So groß stand die alte Pflanze zuletzt da: Was ein Strich schon geräumt hat, taucht beim
+// Tausch nicht wieder auf.
+fn shown_scale(p: Plant) -> f32 {
+    if (!sw_on(SW_LIFT)) {
+        return p.scale;
+    }
+    let uv = sim_uv(p.pos.xz);
+    return p.scale * dug_scale(p.pos.y, textureSampleLevel(lift_then, samp_linear, uv, 0.0),
+        textureSampleLevel(level_then, samp_linear, uv, 0.0).r);
+}
+
+fn old_stands(i: u32) -> bool {
+    return i < min(old_counter[0], arrayLength(&old_plants)) && settle_role(old_plants[i].extra) != SETTLE_GONE;
+}
+
+@compute @workgroup_size(256)
+fn cs_old(@builtin(global_invocation_id) id: vec3<u32>) {
+    if (!old_stands(id.x)) {
+        return;
+    }
+    let size = arrayLength(&table);
+    let start = first_slot(old_plants[id.x].pos.xz);
+    for (var k = 0u; k < PROBES; k++) {
+        let slot = (start + k) % size;
+        loop {
+            let r = atomicCompareExchangeWeak(&table[slot], 0u, id.x + 1u);
+            if (r.exchanged) {
+                return;
+            }
+            // Darf auch bei freiem Fach fehlschlagen: dann noch einmal.
+            if (r.old_value != 0u) {
+                break;
+            }
+        }
+    }
+}
+
+@compute @workgroup_size(256)
+fn cs_new(@builtin(global_invocation_id) id: vec3<u32>) {
+    if (id.x >= counted[0]) {
+        return;
+    }
+    let p = plants[id.x];
+    let slot = find(p.pos.xz);
+    var role = SETTLE_NEW;
+    if (slot != ~0u) {
+        let old = old_plants[(atomicLoad(&table[slot]) & ~FOUND) - 1u];
+        // Anderes Mesh (Art, Alter): das alte schrumpft, das neue wächst.
+        if (plant_mesh(old) == plant_mesh(p)) {
+            atomicOr(&table[slot], FOUND);
+            let ratio = shown_scale(old) / max(p.scale, 1e-6);
+            role = select(settle_resized(ratio), SETTLE_NEW, ratio < 0.05);
+        }
+    }
+    plants[id.x].extra = (p.extra & 0xffffffu) | (role << 24u);
+}
+
+@compute @workgroup_size(256)
+fn cs_gone(@builtin(global_invocation_id) id: vec3<u32>) {
+    if (!old_stands(id.x)) {
+        return;
+    }
+    var p = old_plants[id.x];
+    let slot = find(p.pos.xz);
+    // Ohne Fach (Tabelle voll) verschwindet sie sofort.
+    if (slot == ~0u || (atomicLoad(&table[slot]) & FOUND) != 0u) {
+        return;
+    }
+    p.scale = shown_scale(p);
+    if (p.scale <= 0.0) {
+        return;
+    }
+    p.pos.y = textureSampleLevel(surface_top, samp_linear, sim_uv(p.pos.xz), 0.0).r;
+    p.extra = (p.extra & 0xffffffu) | (SETTLE_GONE << 24u);
+    let i = atomicAdd(&counter[0], 1u);
+    if (i < arrayLength(&plants)) {
+        plants[i] = p;
+    }
+}

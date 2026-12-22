@@ -16,6 +16,18 @@
 @group(3) @binding(4) var shore: texture_2d<f32>;
 @group(3) @binding(5) var<storage, read_write> plants: array<Plant>;
 @group(3) @binding(6) var<storage, read_write> counter: array<atomic<u32>>;   // s. place.wgsl
+// Standort des vorigen Stands, solange der neue ausgleitet (sonst leer).
+@group(3) @binding(7) var site_then: texture_2d<f32>;
+@group(3) @binding(8) var ground_then: texture_2d<f32>;
+
+fn settled(now: texture_2d<f32>, then: texture_2d<f32>, uv: vec2<f32>) -> vec4<f32> {
+    let v = textureSampleLevel(now, samp_linear, uv, 0.0);
+    let s = veg_settle().x;
+    if (s >= 1.0 || textureDimensions(then).x == 1u) {
+        return v;
+    }
+    return mix(textureSampleLevel(then, samp_linear, uv, 0.0), v, s);
+}
 
 const CELL0: f32 = 0.0175;
 const RANGE0: f32 = 2.6;
@@ -116,12 +128,12 @@ fn cs_scatter(@builtin(global_invocation_id) id: vec3<u32>, @builtin(num_workgro
     if (any(uv <= vec2<f32>(0.0)) || any(uv >= vec2<f32>(1.0))) {
         return;
     }
-    let g = textureSampleLevel(ground_tex, samp_linear, uv, 0.0);
+    let g = settled(ground_tex, ground_then, uv);
     if (r.z > smoothstep(0.18, 0.62, g.b)) {
         return;
     }
     let p = vec3<f32>(xz.x, textureSampleLevel(surface_top, samp_linear, uv, 0.0).r, xz.y);
-    // Gesetzt wird im Bezugsraum des Stands, `on_lift` (cull.wgsl) hebt an.
+    // Gesetzt wird im Bezugsraum des Stands, `placed` (cull.wgsl) hebt an.
     let seen = p + vec3<f32>(0.0, lift_at(xz).x, 0.0);
     if (seen.y < frame.grid.w || p.y < frame.grid.w || !in_view(seen, cell * 3.0)) {
         return;
@@ -135,7 +147,7 @@ fn cs_scatter(@builtin(global_invocation_id) id: vec3<u32>, @builtin(num_workgro
     if (fade <= 0.05) {
         return;
     }
-    let s = textureSampleLevel(site_tex, samp_linear, uv, 0.0);
+    let s = settled(site_tex, site_then, uv);
     let w = textureSampleLevel(shore, samp_linear, uv, 0.0);
     let shade = textureSampleLevel(crown_tex, samp_linear, uv, 2.0).a;
     let q = hash4(c, salt + 1u);

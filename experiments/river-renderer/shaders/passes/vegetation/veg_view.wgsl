@@ -19,7 +19,7 @@ struct Instance {
     extra: u32,      // 0–23 wie Plant, 24–31 Nummer
     lean: vec2<u32>, // wind.wgsl: `Stir`
     air: u32,
-    copy: u32,       // 0–7 Nummer der Laub-Kopie (PLANT_SPLIT), 16–31 Hub des Bodens seit dem Vorbild (snorm16, Welt)
+    copy: u32,       // 0–7 Nummer der Laub-Kopie (PLANT_SPLIT), 8–31 `pack_moved`
 }
 
 fn own_view() -> bool {
@@ -40,4 +40,16 @@ fn veg_pixels(dist: f32) -> f32 {
         return view.params.y;
     }
     return frame.proj[1][1] * frame.viewport.y * 0.5 / dist * exp2(-lod_bias());
+}
+
+// Was sich seit dem Vorbild am Fuß änderte: Hub des Bodens (Welt, ±0,5) und Größe im Vorbild
+// durch Größe jetzt (0…2). Ruhe (0 und 1) kommt genau so wieder heraus.
+fn pack_moved(rise: f32, size: f32) -> u32 {
+    let r = u32(clamp(round(rise * 4096.0) + 2048.0, 0.0, 4095.0));
+    let g = u32(clamp(round(size * 2048.0), 0.0, 4095.0));
+    return (r << 8u) | (g << 20u);
+}
+
+fn unpack_moved(copy: u32) -> vec2<f32> {
+    return vec2<f32>((f32((copy >> 8u) & 4095u) - 2048.0) / 4096.0, f32(copy >> 20u) / 2048.0);
 }

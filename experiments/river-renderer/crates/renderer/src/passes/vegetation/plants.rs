@@ -14,6 +14,7 @@ use wgpu::TextureUsages as T;
 
 use super::bind::{Kept, Recipe, Slot, group, world_texture};
 use super::library::Library;
+use super::matching::Matching;
 use crate::fields::{Field, world_rect};
 use crate::frame::{self, FrameCtx, PassInit};
 
@@ -49,17 +50,23 @@ struct Memory {
 /// Der Bestand eines Stands, wie ihn der nächste weiterführt (memory.wgsl).
 #[derive(Clone)]
 pub struct FloraCarry {
+    /// Der gesetzte Bestand und sein Zähler: der Nachfolger gleicht seinen damit ab.
+    pub(super) plants: wgpu::Buffer,
+    pub(super) counter: wgpu::Buffer,
     candidates: wgpu::Buffer,
     state: wgpu::Buffer,
     /// Waldmaske, Sim-Höhe, Standort und Boden.
-    fields: [Field; 4],
+    pub(super) fields: [Field; 4],
+    /// Verschiebung V und Wasserspiegel: was ein Strich schon geräumt hat.
+    pub(super) dug: [Field; 2],
     /// Der Bestand steht: ein Stand, der nie ein Bild zeigte, hat keinen.
     placed: Arc<AtomicBool>,
 }
 
-/// Der Vorgänger, bis das erste Setzen ihn übernommen hat.
+/// Der Vorgänger, bis das erste Setzen ihn übernommen und abgeglichen hat.
 struct Legacy {
     from: FloraCarry,
+    matching: Matching,
     /// Statt der eigenen Gruppe 3: Schritt und Gruppe mit den Feldern des Vorgängers.
     groups: Vec<(usize, wgpu::BindGroup)>,
 }
@@ -193,6 +200,9 @@ impl Plants {
         step(PLACE, "cs_finish", 1, 1, &slots)?;
 
         let own = FloraCarry {
+            dug: [get("lift")?, get("water_level")?],
+            plants: buffer.clone(),
+            counter: counter.clone(),
             fields: [forest.clone(), heights.clone(), site.clone(), ground.clone()],
             candidates,
             state,
@@ -202,12 +212,16 @@ impl Plants {
             init.fields.register(name, f);
         }
         let world = &init.scene.manifest.world;
-        let legacy = init.carry.and_then(|c| Some((c.years(world), c.flora.clone()?))).map(|(years, from)| {
+        let legacy = init.carry.and_then(|c| Some((c.years(world), c.flora.clone()?)));
+        let legacy = legacy.map(|(years, from)| {
+            let matching = Matching::new(init, &from, &buffer, &counter, &top)?;
             let memory = memory(Memory { years, on: 1.0, salt: world.year as u32, spare: 0 });
             let [forest, heights, site, ground] = from.fields.each_ref().map(|f| Kept::View(f.view.clone()));
             let then = [(17, forest), (19, heights), (MEMORY, Kept::Buffer(memory)), (21, site), (22, ground)];
-            Legacy { from, groups: recipes.iter().map(|(step, r)| (*step, r.with(device, &then))).collect() }
+            let groups = recipes.iter().map(|(step, r)| (*step, r.with(device, &then))).collect();
+            anyhow::Ok(Legacy { from, matching, groups })
         });
+        let legacy = legacy.transpose()?;
         Ok(Plants { buffer, counter, steps, own, legacy: RefCell::new(legacy) })
     }
 
@@ -222,7 +236,7 @@ impl Plants {
 
     pub fn place(&self, encoder: &mut wgpu::CommandEncoder, ctx: &FrameCtx) {
         encoder.clear_buffer(&self.counter, 0, None);
-        let legacy = self.legacy.take();
+        let legacy = self.legacy.borrow();
         if let Some(Legacy { from, .. }) = legacy.as_ref().filter(|old| old.stands()) {
             for (from, to) in [(&from.candidates, &self.own.candidates), (&from.state, &self.own.state)] {
                 encoder.copy_buffer_to_buffer(from, 0, to, 0, None);
@@ -230,6 +244,16 @@ impl Plants {
         }
         self.own.placed.store(true, Ordering::Relaxed);
         self.run(encoder, ctx, SITE_STEPS..self.steps.len(), legacy.as_ref());
+    }
+
+    /// Nach `place`: gleicht den Bestand mit dem Vorgänger ab und lässt diesen los.
+    pub fn settle(&self, encoder: &mut wgpu::CommandEncoder, ctx: &FrameCtx) {
+        let legacy = self.legacy.take();
+        if let Some(old) = legacy.filter(|old| old.stands() && ctx.switches.on("veg_settle")) {
+            old.matching.record(encoder, ctx);
+            // Wegfallende sind dazugekommen: `cs_finish` zählt noch einmal.
+            self.run(encoder, ctx, self.steps.len() - 1..self.steps.len(), None);
+        }
     }
 
     fn run(&self, encoder: &mut wgpu::CommandEncoder, ctx: &FrameCtx, steps: Range<usize>, legacy: Option<&Legacy>) {

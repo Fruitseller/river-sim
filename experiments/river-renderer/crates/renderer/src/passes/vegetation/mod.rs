@@ -15,6 +15,7 @@ mod bind;
 mod clumps;
 mod crown;
 pub mod library;
+mod matching;
 mod meadow;
 mod plants;
 mod view;
@@ -66,6 +67,11 @@ pub const SWITCHES: &[Switch] = &[
         name: "veg_ao_baked",
         default: 0.0,
         doc: "ao zusätzlich in die Albedo (Vergleich mit dem Stand vor `surface_ao`)",
+    },
+    Switch {
+        name: "veg_settle",
+        default: 1.0,
+        doc: "Bestand gleitet in den neuen Stand (`frame.settle`), 0 = springt",
     },
     Switch { name: "veg_debug", default: 0.0, doc: "Falschfarben mit debug_view=1: 1 Art, 2 Alter" },
 ];
@@ -155,11 +161,12 @@ impl VegetationPass {
                 self.plants.sites(encoder, ctx);
             }
             1 => self.plants.place(encoder, ctx),
-            2 => self.crown.record(encoder, ctx, &self.plants),
+            2 => self.plants.settle(encoder, ctx),
+            3 => self.crown.record(encoder, ctx, &self.plants),
             _ => return true,
         }
         self.ahead.set(step + 1);
-        step == 2
+        step == 3
     }
 
     /// Nach den Feldern, vor `geometry`.
@@ -169,6 +176,7 @@ impl VegetationPass {
             ctx.trace.event("Pflanzen gesetzt");
             self.plants.sites(encoder, ctx);
             self.plants.place(encoder, ctx);
+            self.plants.settle(encoder, ctx);
             self.crown.record(encoder, ctx, &self.plants);
         }
         if !ctx.switches.on("vegetation") {
@@ -232,7 +240,9 @@ impl VegetationPass {
     pub fn read_trees(&self, gpu: &crate::Gpu) -> Vec<Tree> {
         let n = read_u32(gpu, &self.plants.counter)[0] as usize;
         let raw = read_u32(gpu, &self.plants.buffer);
-        let trees = raw.as_chunks::<8>().0.iter().take(n).filter(|p| library::group(p[4] as usize & 255) == 0);
+        // Ohne die, die beim Ausgleiten nur noch schrumpfen (`SETTLE_GONE`).
+        let stands = |p: &&[u32; 8]| library::group(p[4] as usize & 255) == 0 && p[7] >> 24 != 2;
+        let trees = raw.as_chunks::<8>().0.iter().take(n).filter(stands);
         trees
             .map(|p| {
                 let mesh = p[4] as usize & 255;
@@ -247,11 +257,11 @@ impl VegetationPass {
             .collect()
     }
 
-    /// Fuß (xyz) aller gezeichneten Instanzen des letzten Bilds, für Tests.
-    pub fn read_visible(&self, gpu: &crate::Gpu) -> Vec<[f32; 3]> {
+    /// Fuß (xyz) und Größe aller gezeichneten Instanzen des letzten Bilds, für Tests.
+    pub fn read_visible(&self, gpu: &crate::Gpu) -> Vec<[f32; 4]> {
         let n: u32 = read_u32(gpu, &self.camera.args).as_chunks::<5>().0.iter().map(|a| a[1]).sum();
         let raw = read_u32(gpu, &self.camera.visible);
-        raw.as_chunks::<12>().0.iter().take(n as usize).map(|p| [p[0], p[1], p[2]].map(f32::from_bits)).collect()
+        raw.as_chunks::<12>().0.iter().take(n as usize).map(|p| [p[0], p[1], p[2], p[3]].map(f32::from_bits)).collect()
     }
 
     pub fn read_plants(&self, gpu: &crate::Gpu) -> Vec<[f32; 4]> {

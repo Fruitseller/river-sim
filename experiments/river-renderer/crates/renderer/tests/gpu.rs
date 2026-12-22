@@ -318,6 +318,105 @@ fn plants_follow_the_lift() {
     assert_eq!(feet(0.0).len(), flat.len(), "zurück auf null");
 }
 
+/// Ausgleiten nach einem neuen Stand: am Anfang steht der alte Bestand, am Ende genau der, der
+/// ohne Übergang dastünde, dazwischen ändert sich jede Pflanze nur in der Größe.
+#[test]
+fn the_stock_glides_into_the_next_state() {
+    if std::env::var_os("RR_GPU_TESTS").is_none() {
+        return;
+    }
+    let dir = std::env::temp_dir().join(format!("rr-gpu-test-ausgleiten-{}", std::process::id()));
+    scene::synth::write(&dir, 64).unwrap();
+    let scene = |shift: usize| {
+        let mut scene = scene::Scene::load(&dir).unwrap();
+        let bytes = |v: f32| std::iter::repeat_n(v.to_le_bytes(), 64 * 64).flatten().collect::<Vec<u8>>();
+        for (name, v) in [("sim_veg", 0.9), ("sim_rain", 0.6), ("sim_barAge", -1.0)] {
+            scene.buffers.get_mut(name).unwrap().bytes = bytes(v);
+        }
+        let island = |k: usize| if cell_noise(k + shift, 64, 9) > -0.2 { 255 } else { 0 };
+        scene.buffers.get_mut("forest").unwrap().bytes = (0..64 * 64).map(island).collect();
+        scene
+    };
+    type Stock = std::collections::HashMap<[u32; 2], f32>;
+    // Ohne die Wiese: sie mischt ihre Felder und hat eigene Größen.
+    let sets = ["clouds=0", "veg_meadow=0"];
+    let stock = |t: &mut Rig| -> Stock {
+        let camera = t.camera;
+        t.frame(&camera);
+        let seen = t.r.vegetation_visible(&t.gpu);
+        // Im LOD-Übergang steht eine Pflanze zweimal in den Listen.
+        seen.into_iter().map(|p| ([p[0].to_bits(), p[2].to_bits()], p[3])).collect()
+    };
+    let mut old = small_rig(scene(0), &sets);
+    let before = stock(&mut old);
+    // Wer in der Welt steht, auch zu klein zum Zeichnen.
+    let places = |t: &Rig| -> std::collections::HashSet<[u32; 2]> {
+        t.r.vegetation_plants(&t.gpu).iter().map(|p| [p[0].to_bits(), p[2].to_bits()]).collect()
+    };
+    let old_places = places(&old);
+    let next = |old: &Rig, glide: f32| {
+        let mut switches = old.r.switches.clone();
+        switches.set("veg_settle", glide).unwrap();
+        let shaders = renderer::resources::shaders();
+        let carry = Some(old.r.carry());
+        Renderer::following(&old.gpu, scene(2), switches, &shaders, Offscreen::FORMAT, SIZE, carry).unwrap()
+    };
+    let (hard, soft) = (next(&old, 0.0), next(&old, 1.0));
+    let apart = |a: &Stock, b: &Stock| -> (usize, f32) {
+        let lone = a.keys().filter(|k| !b.contains_key(*k)).count() + b.keys().filter(|k| !a.contains_key(*k)).count();
+        let sizes = a.iter().filter_map(|(k, v)| Some((v / b.get(k)? - 1.0).abs()));
+        (lone, sizes.fold(0.0, f32::max))
+    };
+    old.r = hard;
+    let after = stock(&mut old);
+    let new_places = places(&old);
+    let changed = apart(&before, &after).0;
+    assert!(changed > 100, "der Wald muss sich ändern: {changed} von {}", before.len());
+    old.r = soft;
+    old.r.switches.set("settle_hold", 0.0).unwrap();
+    let start = stock(&mut old);
+    let (lone, size) = apart(&before, &start);
+    println!(
+        "Bestand {} → {}, {changed} verschieden; Uhr 0: {lone} verschieden, Größe bis {size}",
+        before.len(),
+        after.len()
+    );
+    assert!(lone * 50 < changed && size < 0.02, "Uhr 0: {lone} von {changed} springen, Größe bis {size}");
+    old.r.switches.set("settle_hold", 0.5).unwrap();
+    let middle = stock(&mut old);
+    // Bleibende stehen still. Andere sind kleiner als in ihrem Stand; die kleinsten fallen dabei
+    // unter die Grenze, ab der etwas gezeichnet wird.
+    let stays = before.iter().filter(|(k, v)| after.get(*k).is_some_and(|w| (*v / w - 1.0).abs() < 1e-3));
+    let moved = stays.clone().filter(|(k, v)| middle.get(*k).is_none_or(|w| (*v / w - 1.0).abs() > 1e-3)).count();
+    assert_eq!(moved, 0, "von {} bleibenden Pflanzen", stays.count());
+    let full = |k: &[u32; 2]| old_places.contains(k) != new_places.contains(k);
+    let grown = middle.iter().filter(|(k, _)| full(k));
+    let grown: Vec<f32> = grown.filter_map(|(k, v)| Some(v / before.get(k).or(after.get(k))?)).collect();
+    println!("Uhr 0,5: {} wachsen oder schrumpfen", grown.len());
+    assert!(grown.len() * 4 > changed, "auf halbem Weg fehlen Pflanzen: {} von {changed}", grown.len());
+    // Die Fläche der Krone ist halb so groß; was dabei nur noch wenige Pixel hoch ist, blendet
+    // die Auswahl zusätzlich aus, ist also noch kleiner, nie größer.
+    let half = 0.5f32.sqrt();
+    let (exact, larger) = (|v: &&f32| (**v - half).abs() < 0.01, |v: &&f32| **v > half + 0.01);
+    let (exact, larger) = (grown.iter().filter(exact).count(), grown.iter().filter(larger).count());
+    assert!(larger == 0 && exact * 2 > grown.len(), "{larger} zu groß, {exact} von {} genau", grown.len());
+    old.r.switches.set("settle_hold", 1.0).unwrap();
+    assert_eq!(apart(&after, &stock(&mut old)), (0, 0.0), "Uhr 1: der neue Bestand");
+
+    // Was ein Strich unter Wasser gesetzt hat, ist schon weg und taucht beim Tausch nicht auf.
+    let mut old = small_rig(scene(0), &sets);
+    stock(&mut old);
+    let base = old.r.scene().buffer("heights").unwrap().f32s().unwrap();
+    let sunk: Vec<f32> = base.iter().map(|h| h - 100.0).collect();
+    old.r.set_heights(&sunk);
+    assert!(stock(&mut old).is_empty(), "Strich unter das Meer");
+    old.r = next(&old, 1.0);
+    old.r.switches.set("settle_hold", 0.0).unwrap();
+    let back = stock(&mut old).into_iter().filter(|(k, _)| before.contains_key(k)).count();
+    assert!(back * 20 < before.len(), "{back} geräumte Pflanzen tauchen wieder auf");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn synth_scene_renders() {
     let Some(mut t) = rig("bild", &[]) else { return };
