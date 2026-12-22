@@ -64,6 +64,8 @@ impl Worker {
                 scene::reserve_cores(3);
                 scene::step_back();
                 let pool = renderer::pool::Pool::default();
+                // Was an Flüssen von Stand zu Stand wächst und vergeht; mit jeder neuen Welt leer.
+                let mut memory = scene::Memory::default();
                 let mut world = None;
                 for job in todo {
                     let Job::Build { stamp, scene, size, carry, since } = job else {
@@ -74,13 +76,16 @@ impl Worker {
                     };
                     if world.replace(stamp.world) != Some(stamp.world) {
                         pool.forget();
+                        memory = Default::default();
                     }
                     let started = Instant::now();
                     let built = Ground::new(&scene).and_then(|ground| {
                         let camera = renderer::Camera::from_scene(&scene.manifest.camera);
                         let (switches, carry) = (switches.clone(), carry.map(|c| *c));
-                        let mut renderer =
-                            pool.scope(|| Renderer::following(&gpu, *scene, switches, &shaders, format, size, carry))?;
+                        let memory = &mut memory;
+                        let mut renderer = pool.scope(|| {
+                            Renderer::following(&gpu, *scene, switches, &shaders, format, size, carry, memory)
+                        })?;
                         if std::mem::take(&mut first) {
                             renderer.first_frame(&gpu, &camera);
                         }

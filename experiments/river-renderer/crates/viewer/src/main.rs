@@ -210,16 +210,18 @@ fn offscreen_renderer(args: &Args) -> anyhow::Result<(Gpu, Renderer, Offscreen, 
     let camera = camera(args, &scene)?;
     let gpu = Gpu::headless()?;
     let switches = still_switches(args)?;
-    let mut older = None;
+    let (mut older, mut memory) = (None, scene::Memory::default());
     for dir in args.opt("after").iter().flat_map(|v| v.split(',')) {
         let scene = scene::Scene::load(Path::new(dir)).with_context(|| format!("--after {dir}"))?;
         let small = [64, 64];
         let (switches, shaders) = (switches.clone(), args.shader_dir());
-        let mut r = Renderer::following(&gpu, scene, switches, &shaders, Offscreen::FORMAT, small, older)?;
+        let mut r = Renderer::following(&gpu, scene, switches, &shaders, Offscreen::FORMAT, small, older, &mut memory)?;
         r.render(&gpu, &camera, 0.0, 0.0, &Offscreen::new(&gpu.device, small).view);
         older = Some(r.carry());
     }
-    let mut renderer = Renderer::following(&gpu, scene, switches, &args.shader_dir(), Offscreen::FORMAT, size, older)?;
+    let shaders = args.shader_dir();
+    let mut renderer =
+        Renderer::following(&gpu, scene, switches, &shaders, Offscreen::FORMAT, size, older, &mut memory)?;
     brush(args, &mut renderer)?;
     let offscreen = Offscreen::new(&gpu.device, size);
     Ok((gpu, renderer, offscreen, camera))

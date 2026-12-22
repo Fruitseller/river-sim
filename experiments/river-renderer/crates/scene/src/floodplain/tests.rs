@@ -905,7 +905,7 @@ fn shared_past_equals_the_separate_paths() {
     for (name, scene) in scenes {
         for min_discharge in [channel::Params::default().min_discharge, 400.0] {
             let params = channel::Params { res: 1024, min_discharge, ..Default::default() };
-            let (water, aue) = channel::fields_with_floodplain(&scene, &params).unwrap();
+            let (water, aue) = channel::fields_with_floodplain(&scene, &params, &mut Default::default()).unwrap();
             let (water2, aue2) = (channel::fields(&scene, &params).unwrap(), fields(&scene).unwrap());
             for (k, (a, b)) in raw(&water, &aue).into_iter().zip(raw(&water2, &aue2)).enumerate() {
                 assert!(a == b, "{name}, {min_discharge}: Feld {k}");

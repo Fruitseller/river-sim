@@ -37,6 +37,8 @@ pub struct WaterFields {
     pub sim: Vec<SimTile>,
     /// Quellen der Gischt.
     pub spray: Vec<Emitter>,
+    /// Quelle des Schwebstoffstoßes je Zelle (n², 0…255), leer ohne; s. `silt.rs`.
+    pub silt: Vec<u8>,
 }
 
 /// Küste auf dem Sim-Raster.
@@ -196,6 +198,7 @@ pub(super) fn rasterize(input: &Input, quality: &Quality, rivers: &[Vec<Station>
         coast: coast(input),
         sim: Vec::new(),
         spray: spray::emitters(input, rivers),
+        silt: Vec::new(),
     };
     let mut simulated = vec![false; res * res];
     let mut flow = vec![[0.0f32; 4]; half * half];

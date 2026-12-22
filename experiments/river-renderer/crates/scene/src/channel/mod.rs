@@ -10,16 +10,19 @@
 //! das Gelände darunter hat, spielt damit keine Rolle.
 
 pub(crate) mod march;
+mod memory;
 pub(crate) mod network;
 mod oxbow;
 mod quality;
 mod raster;
 mod section;
+mod silt;
 mod spray;
 pub(crate) mod station;
 mod still;
 mod tiles;
 
+pub use memory::Memory;
 pub(crate) use raster::half_bits;
 pub use raster::{Coast, WaterFields};
 pub use spray::Emitter;
@@ -205,11 +208,27 @@ pub fn fields(scene: &Scene, params: &Params) -> Result<WaterFields, SceneError>
     Ok(raster::rasterize(&input, &quality, &rivers, params))
 }
 
+/// Knoten der Mäander-Läufe (Zelle) mit dem Jahr, in dem die Kopplung sie eingesetzt hat.
+fn born(scene: &Scene) -> Result<Vec<([f32; 2], f64)>, SceneError> {
+    let (Some(cells), Some(years)) = (scene.buffers.get("sim_meander_cell"), scene.buffers.get("sim_meander_born"))
+    else {
+        return Ok(Vec::new());
+    };
+    let cells = cells.f32s()?;
+    Ok(cells.as_chunks::<2>().0.iter().copied().zip(years.f32s()?.into_iter().map(f64::from)).collect())
+}
+
 /// `fields` und `floodplain::fields` zusammen, bitgleich. Beide brauchen dieselben
 /// Flüsse und dieselbe Auengeschichte; hier entstehen sie einmal, der Rest läuft nebeneinander.
-pub fn fields_with_floodplain(scene: &Scene, params: &Params) -> Result<(WaterFields, AueFields), SceneError> {
+/// `memory` kommt vom vorigen Stand derselben Welt, leer ist alles ausgewachsen.
+pub fn fields_with_floodplain(
+    scene: &Scene,
+    params: &Params,
+    memory: &mut Memory,
+) -> Result<(WaterFields, AueFields), SceneError> {
     // Die Aue rechnet immer mit den Flüssen der Vorgabe.
     if params.min_discharge != Params::default().min_discharge {
+        *memory = Memory::default();
         return Ok((fields(scene, params)?, crate::floodplain::fields(scene)?));
     }
     let input = Input::new(scene)?;
@@ -217,6 +236,8 @@ pub fn fields_with_floodplain(scene: &Scene, params: &Params) -> Result<(WaterFi
     let rivers = running(scene, &input, &quality, params)?;
     let past = Past::new(scene, &input, &rivers)?;
     let arms = past.arms.clone();
+    let (year, born) = (scene.manifest.world.year, born(scene)?);
+    let cut = scene.buffers.get("cut").filter(|b| b.len() == input.n * input.n).map(|b| b.f32s()).transpose()?;
     Ok(std::thread::scope(|scope| {
         let aue = scope.spawn(|| {
             crate::step_back();
@@ -225,7 +246,11 @@ pub fn fields_with_floodplain(scene: &Scene, params: &Params) -> Result<(WaterFi
         // `add_arms` nimmt dem Stillwasser Flächen weg, die die Aue daneben noch liest.
         let (mut input, mut rivers) = (input.clone(), rivers.clone());
         add_arms(&mut input, &quality, &mut rivers, &arms);
-        (raster::rasterize(&input, &quality, &rivers, params), aue.join().expect("Aue"))
+        // Die Auengeschichte kennt nur ausgewachsene Läufe, gezeigt wird der Übergang.
+        let opened = memory.step(&input, year, &born, &mut rivers);
+        let silt = cut.map_or(Vec::new(), |cut| silt::source(&input, &cut, &opened));
+        let water = WaterFields { silt, ..raster::rasterize(&input, &quality, &rivers, params) };
+        (water, aue.join().expect("Aue"))
     }))
 }
 

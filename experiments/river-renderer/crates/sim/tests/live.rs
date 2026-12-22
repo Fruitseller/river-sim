@@ -267,7 +267,7 @@ fn full_scene_equals_the_file() {
     }
 
     let params = scene::channel::Params { res: 1024, ..Default::default() };
-    let (water, aue) = scene::channel::fields_with_floodplain(&scene, &params).unwrap();
+    let (water, aue) = scene::channel::fields_with_floodplain(&scene, &params, &mut Default::default()).unwrap();
     assert!(!water.sim.is_empty() && !aue.info.lobes.is_empty());
 }
 

@@ -41,7 +41,9 @@ pub fn register(init: &PassInit) -> anyhow::Result<()> {
         min_discharge: init.switches.get("river_min_q"),
         boulders: init.switches.get("river_boulders"),
     };
-    let (f, aue) = scene::channel::fields_with_floodplain(init.scene, &params).context("Gerinne- und Aue-Felder")?;
+    let memory = &mut init.memory.borrow_mut().channel;
+    let (f, aue) =
+        scene::channel::fields_with_floodplain(init.scene, &params, memory).context("Gerinne- und Aue-Felder")?;
     super::aue::upload(init, &aue);
     let rect = world_rect(&init.scene.manifest.world);
     let upload = |name: &str, size: usize, mips: u32, format: wgpu::TextureFormat, bytes: &[u8]| {
@@ -53,6 +55,8 @@ pub fn register(init: &PassInit) -> anyhow::Result<()> {
     upload("water_quality", f.res / 2, 1, F::Rgba8Unorm, bytemuck::cast_slice(&f.quality));
     init.fields.register_list("sim_tiles", &f.sim);
     init.fields.register_list("spray_emitters", &f.spray);
+    let silt = if f.silt.is_empty() { (1, &[0u8][..]) } else { (f.coast.n, &f.silt[..]) };
+    upload("silt", silt.0, 1, F::R8Unorm, silt.1);
     upload("coast", f.coast.n, 1, F::Rg32Float, bytemuck::cast_slice(&f.coast.data));
     upload("water_level", f.res, 1, F::Rg32Float, bytemuck::cast_slice(&f.level));
     Ok(())

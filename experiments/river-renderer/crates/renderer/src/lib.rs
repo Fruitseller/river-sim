@@ -30,6 +30,7 @@ pub mod timer;
 pub mod trace;
 
 use crate::memory::Tracked;
+use std::cell::RefCell;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -143,11 +144,14 @@ impl Renderer {
         output_format: wgpu::TextureFormat,
         size: [u32; 2],
     ) -> anyhow::Result<Renderer> {
-        Renderer::following(gpu, scene, switches, shader_dir, output_format, size, None)
+        Renderer::following(gpu, scene, switches, shader_dir, output_format, size, None, &mut Default::default())
     }
 
-    /// Wie `new`, aber als Fortsetzung eines früheren Stands derselben Welt: der Wald wächst
-    /// weiter, statt neu gesetzt zu werden. Ohne `carry` dasselbe wie `new`.
+    /// Wie `new`, aber als Fortsetzung eines früheren Stands derselben Welt. `carry` ist dessen
+    /// GPU-Zustand: der Wald wächst weiter, statt neu gesetzt zu werden. `memory` ist, was auf
+    /// der CPU über Sim-Jahre wächst und vergeht (`scene::Memory`); es nimmt den neuen Stand
+    /// auf. Ohne `carry` und mit leerem Gedächtnis dasselbe wie `new`.
+    #[allow(clippy::too_many_arguments)]
     pub fn following(
         gpu: &Gpu,
         scene: scene::Scene,
@@ -156,6 +160,7 @@ impl Renderer {
         output_format: wgpu::TextureFormat,
         size: [u32; 2],
         carry: Option<Carry>,
+        memory: &mut scene::Memory,
     ) -> anyhow::Result<Renderer> {
         let carry = carry.filter(|c| c.fits(&scene.manifest.world));
         anyhow::ensure!(output_format.has_srgb_suffix(), "Ausgabeformat {output_format:?} ist kein sRGB-Format");
@@ -168,8 +173,21 @@ impl Renderer {
         let targets = Targets::new(device, &layouts, internal_size(size, switches.get("render_scale")), size);
         let focus =
             scene.manifest.camera.orbit["dist"].as_f64().map_or(scene.manifest.world.world_size / 3.0, |d| d as f32);
-        let passes =
-            build_passes(gpu, &shaders, &layouts, &scene, &fields, &targets, &switches, output_format, carry.as_ref())?;
+        let shared = RefCell::new(std::mem::take(memory));
+        let passes = build_passes(
+            gpu,
+            &shaders,
+            &layouts,
+            &scene,
+            &fields,
+            &targets,
+            &switches,
+            &shared,
+            output_format,
+            carry.as_ref(),
+        );
+        *memory = shared.into_inner();
+        let passes = passes?;
         let lift = fields::lift::Lift::new(&fields, &scene)?;
         Ok(Renderer {
             lift,
@@ -492,6 +510,8 @@ impl Renderer {
             &self.fields,
             &self.targets,
             &self.switches,
+            // Die Gerinnefelder stehen schon, hier wächst nichts.
+            &Default::default(),
             self.output_format,
             None,
         )?;
@@ -690,6 +710,7 @@ fn build_passes(
     fields: &FieldStore,
     targets: &Targets,
     switches: &Switches,
+    memory: &RefCell<scene::Memory>,
     output_format: wgpu::TextureFormat,
     carry: Option<&Carry>,
 ) -> anyhow::Result<passes::Passes> {
@@ -703,6 +724,7 @@ fn build_passes(
             fields,
             targets,
             switches,
+            memory,
             output_format,
             carry,
         })

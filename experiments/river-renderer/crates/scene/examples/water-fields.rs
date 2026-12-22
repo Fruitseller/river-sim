@@ -16,7 +16,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut result = None;
     for _ in 0..runs.max(1) {
         let start = Instant::now();
-        result = Some(scene::channel::fields_with_floodplain(&scene, &Params::default())?);
+        result = Some(scene::channel::fields_with_floodplain(&scene, &Params::default(), &mut Default::default())?);
         times.push(start.elapsed().as_secs_f64() * 1e3);
     }
     times.sort_by(f64::total_cmp);

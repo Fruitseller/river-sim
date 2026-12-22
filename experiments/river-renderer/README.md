@@ -502,6 +502,7 @@ Eis und Meeresspiegel vier Raster; `common/channel.wgsl` (Gruppe 1, überall mit
 | `channel` (Rgba16Float, 4096²) | R Bett-Solltiefe unter W (negativ = Obergrenze über W) · G Abstand zur Uferlinie (Welt, negativ im Wasser, gekappt bei 4) · B −1 Gleithang … +1 Prallhang · A 0 Kolk … 1 Riffel, **negativ = Altarm** (−0,05 offen … −1 verlandet, dort Schilf) |
 | `flow_velocity` (Rgba16Float, 2048², Mips) | RG Geschwindigkeit xz (Welt/s) · B Weißwasser · A Halbbreite (Welt, 0 = kein Gerinne) |
 | `water_quality` (Rgba8Unorm, 2048²) | R Fracht · G Gletschermilch · B Huminstoffe · A Bindung der Simulation |
+| `silt` (R8Unorm, n², sonst 1²) | Quelle des Schwebstoffstoßes nach einem Durchstich (`scene/src/channel/silt.rs`, Puffer `cut` der Szene) |
 | `coast` (Rg32Float, n²) | R Abstand zur Küste (+ im Meer) · G Wellen-Laufzeit zur Küste (s) |
 | `sim_flow` (Rgba16Float, Kachelatlas, lesen über `sim_atlas.wgsl`, je Bild) | RG simulierte Geschwindigkeit · B Spiegel − W · A 0 außerhalb der Kacheln, sonst 1 + Schaumquelle |
 

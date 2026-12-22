@@ -66,6 +66,8 @@ pub struct Sim {
     /// Anteil der Simulation am gezeigten Wasser, ein Texel je Kachel der Welt (R8Unorm).
     pub share: wgpu::TextureView,
     shares: RefCell<Shares>,
+    /// Ein Durchstich trägt Schlamm ein (`silt`).
+    muddy: bool,
     /// Schaum und Farbstoffe; `carried` sagt, welche der beiden gilt.
     pub tracers: [wgpu::TextureView; 2],
     state: Cell<State>,
@@ -173,6 +175,7 @@ impl Sim {
         let uint = wgpu::TextureSampleType::Uint;
         let quality = init.fields.get("water_quality")?;
         let coast = init.fields.get("coast")?;
+        let silt = init.fields.get("silt")?;
 
         let rw = |binding| storage(binding, false);
         let ro = |binding| storage(binding, true);
@@ -241,6 +244,7 @@ impl Sim {
                 ro(7),
                 ro(8),
                 tex_entry(9, uint),
+                silt.layout_entry(10),
             ],
         );
         let carry_group = |from: usize, to: usize| {
@@ -258,6 +262,7 @@ impl Sim {
                     clock.as_entire_binding(),
                     active.as_entire_binding(),
                     tex(&index),
+                    tex(&silt.view),
                 ],
             )
         };
@@ -284,6 +289,7 @@ impl Sim {
             index,
             share,
             shares: RefCell::new(shares),
+            muddy: silt.texture.width() > 1,
             tracers,
             state: Default::default(),
             work: Default::default(),
@@ -318,7 +324,7 @@ impl Sim {
         // Auch ohne Arbeit: was außer Reichweite gerät, gibt seinen Anteil ab.
         let eye = ctx.uniforms.camera_pos.truncate();
         let near = |t: &SimTile| 1.0 - smoothstep(0.75, 0.97, self.center(t).distance(eye) / reach);
-        self.shares.borrow_mut().update(ctx.queue, &self.tiles, near);
+        self.shares.borrow_mut().update(ctx.queue, &self.tiles, near, self.muddy);
     }
 
     /// Ein Bild Arbeit an den Kacheln `active`; `restart` belegt sie neu.
@@ -331,7 +337,9 @@ impl Sim {
         if restart {
             ctx.trace.event(format!("Strömung neu gestartet ({} Kacheln)", active.len()));
             let warmup = if budget > 0 { 0.0 } else { ctx.switches.get("water_sim_warmup").clamp(0.0, 30.0) as f64 };
-            ctx.queue.write_buffer(&self.carry_dt, 0, bytemuck::cast_slice(&[(DT * STEPS_PER_CARRY as f64) as f32; 4]));
+            let start = (now - warmup) as f32;
+            let carry = [(DT * STEPS_PER_CARRY as f64) as f32, start, self.muddy as u32 as f32, 0.0];
+            ctx.queue.write_buffer(&self.carry_dt, 0, bytemuck::cast_slice(&carry));
             let mut pass = ctx.compute(encoder, "water/sim_start");
             pass.set_pipeline(&self.ground);
             pass.set_bind_group(3, &self.core, &[]);
@@ -466,13 +474,13 @@ impl Shares {
     }
 
     /// Lädt die Anteile hoch, wenn sie sich geändert haben. `near` sagt je Kachel, wie weit
-    /// sie in Reichweite liegt (0…1).
-    fn update(&mut self, queue: &wgpu::Queue, tiles: &[SimTile], near: impl Fn(&SimTile) -> f32) {
+    /// sie in Reichweite liegt (0…1), `soon`, dass der Fluss gleich zu sehen sein soll.
+    fn update(&mut self, queue: &wgpu::Queue, tiles: &[SimTile], near: impl Fn(&SimTile) -> f32, soon: bool) {
         let size = self.texture.size();
         let mut now = vec![0u8; self.shown.len()];
         let cell = |t: &SimTile| (t.z * size.width + t.x) as usize;
         for (t, &age) in tiles.iter().zip(&self.age) {
-            now[cell(t)] = (255.0 * near(t) * settled(t.kind, age)).round() as u8;
+            now[cell(t)] = (255.0 * near(t) * settled(t.kind, age, soon)).round() as u8;
         }
         for &(c, k) in &self.rim {
             now[c] = now[c].max(now[cell(&tiles[k as usize])]);
@@ -487,9 +495,14 @@ impl Shares {
 }
 
 /// Wie weit eine Kachel eingelaufen ist: der Fluss trägt nach ein paar Sekunden Schaum, die
-/// Dünung muss erst vom Außenrand bis an den Strand kommen.
-fn settled(kind: u32, age: f32) -> f32 {
-    if kind & 2 > 0 { smoothstep(4.0, 7.0, age) } else { smoothstep(1.5, 4.0, age) }
+/// Dünung muss erst vom Außenrand bis an den Strand kommen. Nach einem Durchstich (`soon`)
+/// zählt der Fluss sofort: die Schlammfahne zieht in den ersten Sekunden los.
+fn settled(kind: u32, age: f32, soon: bool) -> f32 {
+    match (kind & 2 > 0, soon) {
+        (true, _) => smoothstep(4.0, 7.0, age),
+        (false, false) => smoothstep(1.5, 4.0, age),
+        (false, true) => smoothstep(0.2, 1.2, age),
+    }
 }
 
 fn smoothstep(a: f32, b: f32, x: f32) -> f32 {

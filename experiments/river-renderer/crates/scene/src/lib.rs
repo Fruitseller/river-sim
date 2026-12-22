@@ -9,6 +9,7 @@ pub mod channel;
 mod error;
 pub mod floodplain;
 mod manifest;
+mod memory;
 pub mod synth;
 
 use std::collections::BTreeMap;
@@ -16,6 +17,7 @@ use std::path::{Path, PathBuf};
 
 pub use error::SceneError;
 pub use manifest::{Camera, Light, Manifest, MeshDesc, World};
+pub use memory::Memory;
 
 static RESERVED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 

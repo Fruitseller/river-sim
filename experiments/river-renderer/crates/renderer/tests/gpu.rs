@@ -292,8 +292,17 @@ fn a_successor_glides_from_the_old_ground_to_its_own() {
     };
     let old = ground(&t);
     let (carry, dir) = (t.r.carry(), renderer::resources::shaders());
-    let mut next =
-        Renderer::following(&t.gpu, scene, t.r.switches.clone(), &dir, Offscreen::FORMAT, SIZE, Some(carry)).unwrap();
+    let mut next = Renderer::following(
+        &t.gpu,
+        scene,
+        t.r.switches.clone(),
+        &dir,
+        Offscreen::FORMAT,
+        SIZE,
+        Some(carry),
+        &mut Default::default(),
+    )
+    .unwrap();
     while !next.advance(&t.gpu, &camera, 6.0) {}
     next.continue_from(&t.r);
     next.set_heights(&now);
@@ -483,7 +492,8 @@ fn the_stock_glides_into_the_next_state() {
         switches.set("veg_settle", glide).unwrap();
         let shaders = renderer::resources::shaders();
         let carry = Some(old.r.carry());
-        Renderer::following(&old.gpu, scene(2), switches, &shaders, Offscreen::FORMAT, SIZE, carry).unwrap()
+        let memory = &mut Default::default();
+        Renderer::following(&old.gpu, scene(2), switches, &shaders, Offscreen::FORMAT, SIZE, carry, memory).unwrap()
     };
     let (hard, soft) = (next(&old, 0.0), next(&old, 1.0));
     let apart = |a: &Stock, b: &Stock| -> (usize, f32) {
@@ -897,7 +907,9 @@ fn plants_set_ahead_are_the_plants_set_at_once() {
     let plants = |ahead: bool, carry: Option<renderer::Carry>| {
         let scene = forest_scene("vorab-wald-neu", island(10));
         let (switches, dir) = (t.r.switches.clone(), renderer::resources::shaders());
-        let mut r = Renderer::following(&t.gpu, scene, switches, &dir, Offscreen::FORMAT, SIZE, carry).unwrap();
+        let mut r =
+            Renderer::following(&t.gpu, scene, switches, &dir, Offscreen::FORMAT, SIZE, carry, &mut Default::default())
+                .unwrap();
         while ahead && !r.advance(&t.gpu, &camera, 1.0) {}
         for _ in 0..2 {
             r.render(&t.gpu, &camera, 0.0, 0.0, &t.off.view);
@@ -1133,7 +1145,9 @@ fn small_changes_keep_the_forest() {
             switches.set_from_arg("height_res=256").unwrap();
         }
         let shaders = renderer::resources::shaders();
-        let mut r = Renderer::following(&gpu, scene, switches, &shaders, Offscreen::FORMAT, SIZE, carry).unwrap();
+        let memory = &mut scene::Memory::default();
+        let mut r =
+            Renderer::following(&gpu, scene, switches, &shaders, Offscreen::FORMAT, SIZE, carry, memory).unwrap();
         // Mehrere Bilder: das erste darf nicht das einzige mit dem übernommenen Wald sein.
         for k in 0..3 {
             r.render(&gpu, &camera, k as f32 * 0.1, 0.1, &Offscreen::new(&gpu.device, SIZE).view);
@@ -2161,8 +2175,17 @@ fn the_ground_glides_from_the_old_state_into_the_new() {
     let old = views(&mut t, 0.0);
     let dir = renderer::resources::shaders();
     let build = |t: &Rig| {
-        Renderer::following(&t.gpu, scene(1.0), t.r.switches.clone(), &dir, Offscreen::FORMAT, SIZE, Some(t.r.carry()))
-            .unwrap()
+        Renderer::following(
+            &t.gpu,
+            scene(1.0),
+            t.r.switches.clone(),
+            &dir,
+            Offscreen::FORMAT,
+            SIZE,
+            Some(t.r.carry()),
+            &mut Default::default(),
+        )
+        .unwrap()
     };
     let mut alone = small_rig(scene(1.0), &sets);
     alone.frame(&camera);

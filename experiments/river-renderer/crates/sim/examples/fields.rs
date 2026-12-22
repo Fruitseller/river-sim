@@ -44,7 +44,11 @@ fn main() -> anyhow::Result<()> {
         time!(4, "  davon sim_flowWeight", world.field_bytes("sim_flowWeight")?);
         time!(5, "Gerinne allein (channel::fields)", channel::fields(&scene, &params)?);
         time!(6, "Aue allein (floodplain::fields)", floodplain::fields(&scene)?);
-        time!(7, "beide mit geteiltem past", channel::fields_with_floodplain(&scene, &params)?);
+        time!(
+            7,
+            "beide mit geteiltem past",
+            channel::fields_with_floodplain(&scene, &params, &mut Default::default())?
+        );
         time!(8, "Synthese-Vorbereitung", synth::Prepared::new(&scene, params.min_discharge)?);
         let w = &scene.manifest.world;
         let heights: Vec<f32> = scene.buffer("heights")?.f32s()?.iter().map(|h| h * w.height_scale).collect();

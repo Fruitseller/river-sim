@@ -327,6 +327,8 @@ pub struct PassInit<'a> {
     pub targets: &'a Targets,
     /// Startwerte; für Schalter, die beim Anlegen gelesen werden (Auflösungen).
     pub switches: &'a Switches,
+    /// Vom vorigen Stand derselben Welt; jeder Teil liest seinen und schreibt den neuen.
+    pub memory: &'a std::cell::RefCell<scene::Memory>,
     /// Format des Ausgabeziels (nur der letzte Pass schreibt dorthin).
     pub output_format: wgpu::TextureFormat,
     /// GPU-Zustand des vorigen Stands derselben Welt; ohne ihn beginnt alles von vorn.

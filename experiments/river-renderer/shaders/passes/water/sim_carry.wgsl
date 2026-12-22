@@ -8,10 +8,11 @@
 @group(3) @binding(3) var before: texture_2d<f32>;
 @group(3) @binding(4) var quality_field: texture_2d<f32>;
 @group(3) @binding(5) var after: texture_storage_2d<rgba16float, write>;
-@group(3) @binding(6) var<storage, read> carry: array<f32>;  // Zeitschritt
+@group(3) @binding(6) var<storage, read> carry: array<f32>;  // Zeitschritt, Beginn (s), 1 = Schwebstoffstoß
 @group(3) @binding(7) var<storage, read> clock: array<f32>;  // Zeit der Simulation
 @group(3) @binding(8) var<storage, read> active_tiles: array<u32>;
 @group(3) @binding(9) var sim_index: texture_2d<u32>;
+@group(3) @binding(10) var silt_field: texture_2d<f32>;      // Quelle des Stoßes, s. scene/src/channel/silt.rs
 
 fn put(tile: u32, l: vec2<u32>, v: vec4<f32>) {
     textureStore(after, atlas_corner(tile) + vec2<i32>(l), v);
@@ -113,7 +114,16 @@ fn cs_carry(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_i
     v.x = min(foam, 1.5);
 
     let bind = 1.0 - exp(-dt * mix(0.04, 5.0, g.hold * (1.0 - g.sea)));
-    v = vec4<f32>(v.x, mix(v.yzw, q.rgb, bind));
+    // Eine Schlammfahne soll die ganze Strecke zeigen: ihre Fracht setzt sich langsamer ab.
+    let settle_silt = select(bind, 1.0 - exp(-dt * mix(0.012, 5.0, g.hold * (1.0 - g.sea))), carry[2] > 0.0);
+    v = vec4<f32>(v.x, mix(v.yzw, q.rgb, vec3<f32>(settle_silt, bind, bind)));
+    if (carry[2] > 0.0) {
+        // Durchstich: der frische Boden löst sich in den ersten zehn Sekunden, danach zieht die
+        // Fahne mit der Strömung ab und das Wasser wird wieder klar.
+        let mud = textureSampleLevel(silt_field, samp_linear, uv, 0.0).r;
+        let left = exp(-max(clock[0] - carry[1], 0.0) / 10.0);
+        v.y = mix(v.y, 1.0, 1.0 - exp(-dt * 9.0 * mud * left));
+    }
     if (g.sea > 0.0) {
         // Draußen verdünnt sich die Fahne.
         v = vec4<f32>(v.x, v.yzw * exp(-dt * mix(0.35, 3.0, g.hold) * g.sea * vec3<f32>(1.0, 1.0, 2.5)));

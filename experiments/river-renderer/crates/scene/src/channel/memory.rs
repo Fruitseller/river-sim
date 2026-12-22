@@ -1,0 +1,822 @@
+//! Was die Gerinne von Weltstand zu Weltstand mitnehmen: neue Arme wachsen ein, verlassene
+//! versiegen, beides in Sim-Jahren. Alle 1000 Jahre koppelt die Sim ihre Mäander in EINEM
+//! Schritt neu ans Flussnetz; ohne Gedächtnis spränge das Bild.
+//!
+//! Behalten werden nur die zuletzt gezeigten Läufe. Lage, Breite, Spiegel und alles Übrige in
+//! `Size` nähern sich dem neuen Stand wie eine kritisch gedämpfte Feder: sie setzt sanft ein,
+//! und viele kleine Schritte ergeben dasselbe wie ein großer. Altarme laufen mit: aus der
+//! abgeschnittenen Schleife wird im selben Bett stehendes Wasser. Einwachsende und versiegende
+//! Arme sind gewöhnliche Läufe, Bett, Kies und Bewuchs folgen also von selbst.
+
+use super::network::dist;
+use super::station::Station;
+use super::{Input, lerp, smoothstep};
+
+/// Zeitkonstanten (Sim-Jahre): nach dem Viereinhalbfachen, also 180 und 150 Jahren, sind es
+/// 94 %. Gegenstück `WaterRender.ribbonGrowYears` und `ribbonGhostYears`.
+const GROW: f32 = 40.0;
+const DRY: f32 = 33.0;
+/// Seitwärts folgt der gezeigte Lauf schneller, sonst läge er neben seiner Rinne.
+const SLIDE: f32 = 12.0;
+/// Schmaler (Halbbreite, Welt) zeigt das Raster einen versiegenden Arm nicht mehr.
+const GONE: f32 = 0.012;
+/// Schmaler (Welt) ist vom Kies eines verlassenen Betts nichts mehr zu sehen.
+const BED: f32 = 0.05;
+/// So hoch (Welt) darf das Gelände über dem alten Spiegel liegen, sonst ist das Bett verschüttet.
+const BURIED: f32 = 0.4;
+/// Kürzer verlassen (Stützpunkte) und davor wie dahinter vom selben Lauf gedeckt: Zittern
+/// der Mittellinie.
+const JITTER: usize = 8;
+/// Kürzer gedeckt versiegt ein Lauf durchgehend, sonst zerfiele er in Stücke.
+const TOUCH: usize = 16;
+/// Weniger Stützpunkte zeichnen keinen Lauf.
+const MIN_RUN: usize = 3;
+/// So weit (Stützpunkte) zieht der Spiegel des Nachbarn einen angrenzenden Lauf mit.
+const LEAN: f32 = 24.0;
+
+/// Teil `channel` von `scene::Memory`.
+#[derive(Clone, Default)]
+pub struct Memory {
+    /// Jahr des letzten Stands, `None` = leer.
+    year: Option<f64>,
+    shown: Vec<Run>,
+}
+
+/// Ein gezeigter Lauf; `dry` = in der Sim verlassen.
+#[derive(Clone)]
+struct Run {
+    stations: Vec<Station>,
+    lag: Vec<Lag>,
+    dry: bool,
+}
+
+/// Größen, die sich angleichen: Halbbreiten, Tiefe, Bänke, Abfluss, Schaum, Tempo; ab `LEVEL`,
+/// was kein Lauf verliert: Spiegel, Riffel, drei Stoffe; zuletzt der Versatz (Welt).
+type Size = [f32; 15];
+const LEVEL: usize = 8;
+const RIFFLE: usize = 9;
+const OFFSET: usize = 13;
+
+/// Was einem Stützpunkt zu seinem Ziel fehlt, und wie schnell es sich ändert (je Jahr).
+#[derive(Clone, Copy, Default)]
+struct Lag {
+    off: Size,
+    rate: Size,
+}
+
+/// Alter Lauf an einem Stützpunkt und dessen Rückstand.
+type Was<'a> = Option<(&'a Station, Option<&'a Lag>)>;
+
+impl Lag {
+    /// `years` weiter; `turned`: der Lauf fließt jetzt andersherum, links ist rechts.
+    fn after(mut self, years: f32, turned: bool) -> Lag {
+        for v in [&mut self.off, &mut self.rate].into_iter().filter(|_| turned) {
+            v.swap(0, 1);
+            v.swap(3, 4);
+        }
+        for k in 0..self.off.len() {
+            let (d, v) = (self.off[k], self.rate[k]);
+            let tau = if k >= OFFSET {
+                SLIDE
+            } else if d < 0.0 && k < LEVEL {
+                GROW
+            } else {
+                DRY
+            };
+            let (pull, left) = (v + d / tau, (-years / tau).exp());
+            self.off[k] = (d + pull * years) * left;
+            self.rate[k] = (v - pull * years / tau) * left;
+        }
+        self
+    }
+}
+
+fn size(s: &Station) -> Size {
+    let [silt, milk, humus] = s.tint;
+    let size = [s.half[0], s.half[1], s.depth, s.bar[0], s.bar[1], s.discharge, s.foam, s.speed];
+    let kept = [s.level, s.riffle, silt, milk, humus, 0.0, 0.0];
+    std::array::from_fn(|k| if k < LEVEL { size[k] } else { kept[k - LEVEL] })
+}
+
+fn resize(s: &mut Station, v: Size) {
+    s.half = [v[0].max(0.006), v[1].max(0.006)];
+    s.depth = v[2].max(0.004);
+    s.bar = [v[3].max(0.0), v[4].max(0.0)];
+    s.discharge = v[5].max(1.0);
+    s.foam = v[6].clamp(0.0, 1.0);
+    // Genau 0 heißt stehend.
+    s.speed = if v[7] < 0.01 { 0.0 } else { v[7] };
+    s.level = v[LEVEL];
+    s.riffle = v[RIFFLE].clamp(-1.0, 1.0);
+    s.tint = [v[10], v[11], v[12]].map(|t| t.clamp(0.0, 1.0));
+    s.pos = [s.pos[0] + v[OFFSET], s.pos[1] + v[OFFSET + 1]];
+}
+
+/// Füllt Lücken zwischen bekannten Werten: dazwischen im Verhältnis der Abstände, und jeder
+/// wirkt nur `reach` Stützpunkte weit. Ohne bekannten 0.
+fn bridge(known: &[Option<f32>], reach: f32) -> Vec<f32> {
+    let seen = |order: &mut dyn Iterator<Item = usize>| {
+        let (mut last, mut out) = (None, vec![(0.0, f32::MAX); known.len()]);
+        for i in order {
+            last = known[i].map(|v| (v, i)).or(last);
+            if let Some((v, at)) = last {
+                out[i] = (v, i.abs_diff(at) as f32);
+            }
+        }
+        out
+    };
+    let (before, behind) = (seen(&mut (0..known.len())), seen(&mut (0..known.len()).rev()));
+    let weight = |d: f32| if d == f32::MAX { 0.0 } else { (1.0 - smoothstep(0.0, reach, d)) / d.max(0.01) };
+    let mean = |(a, b): (&(f32, f32), &(f32, f32))| {
+        let (u, v) = (weight(a.1), weight(b.1));
+        // Der nähere bestimmt, wie viel davon ankommt.
+        let near = 1.0 - smoothstep(0.0, reach, a.1.min(b.1));
+        if u + v > 0.0 { near * (u * a.0 + v * b.0) / (u + v) } else { 0.0 }
+    };
+    before.iter().zip(&behind).map(mean).collect()
+}
+
+fn along(a: &Station, b: &Station) -> f32 {
+    a.tan[0] * b.tan[0] + a.tan[1] * b.tan[1]
+}
+
+fn wide(s: &Station) -> f32 {
+    s.half[0] + s.half[1]
+}
+
+/// Kolk und Riffel wechseln im Takt der Breite. Fließt im alten Bett nur noch ein Rinnsal,
+/// zeigt sich sein enges Muster erst, wenn auch das Wasser so schmal ist (`shown`).
+fn pattern(s: &Station, shown: f32) -> f32 {
+    s.riffle * (wide(s) / shown.max(1e-4)).min(1.0)
+}
+
+impl Memory {
+    /// Aus `rivers`, den ausgewachsenen Läufen des Stands `year`, wird, was zu zeigen ist;
+    /// dahinter kommen die versiegenden. `born`: Knoten der Sim (Zelle) und das Jahr, in dem
+    /// die Kopplung sie eingesetzt hat, −∞ = schon immer da. Ergebnis: Stützpunkte, an denen
+    /// vorher nichts floss, ausgewachsen, ohne die Altarme; ohne vorigen Stand alle.
+    pub(super) fn step(
+        &mut self,
+        input: &Input,
+        year: f64,
+        born: &[([f32; 2], f64)],
+        rivers: &mut Vec<Vec<Station>>,
+    ) -> Vec<Station> {
+        let mut opened: Vec<Station> = rivers.iter().flatten().filter(|s| s.speed > 0.0).copied().collect();
+        let mut lag: Vec<Vec<Lag>> = rivers.iter().map(|r| vec![Lag::default(); r.len()]).collect();
+        let mut dry = Vec::new();
+        // Läuft die Uhr rückwärts, ist es eine andere Welt.
+        if let Some(before) = self.year.filter(|&y| y <= year) {
+            let near = |dry| {
+                let runs = self.shown.iter().filter(move |r| dry || !r.dry);
+                Near::new(input, runs.map(|r| (&r.stations[..], &r.lag[..])))
+            };
+            let mut old = near(false);
+            opened.retain(|s| old.find(s, 0.0).is_none());
+            // Nach einem Strich ist das Wasser sofort da, auch in einem trockenen Bett.
+            if year > before {
+                old = near(true);
+            }
+            let fresh: Vec<_> = born.iter().filter(|b| b.1.is_finite() && b.1 > before).copied().collect();
+            for (r, lag) in rivers.iter_mut().zip(&mut lag) {
+                *lag = grow(r, input, &old, &fresh, (before, year));
+            }
+            let now = Near::new(input, rivers.iter().map(|r| (&r[..], Default::default())));
+            dry = dried(&self.shown, input, &now, (year - before) as f32);
+        }
+        self.year = Some(year);
+        self.shown = rivers.iter().zip(lag).map(|(r, lag)| Run { stations: r.clone(), lag, dry: false }).collect();
+        rivers.extend(dry.iter().map(|r| r.stations.clone()));
+        self.shown.append(&mut dry);
+        opened
+    }
+}
+
+fn grow(
+    river: &mut [Station],
+    input: &Input,
+    old: &Near,
+    fresh: &[([f32; 2], f64)],
+    (before, year): (f64, f64),
+) -> Vec<Lag> {
+    let passed = (year - before) as f32;
+    let still = river[0].speed <= 0.0;
+    let was = slid(river, old, input.cell);
+    let mut each: Vec<Lag> = river
+        .iter()
+        .zip(&was)
+        .map(|(s, was)| match *was {
+            Some((o, lag)) => {
+                let along = along(o, s);
+                let mut lag = lag.copied().unwrap_or_default();
+                // Ohne vergangene Zeit war es der Pinsel: das Ziel springt mit, der Rückstand bleibt.
+                if passed > 0.0 {
+                    let (had, full) = (size(o), size(s));
+                    let d = [o.pos[0] - s.pos[0], o.pos[1] - s.pos[1]];
+                    let across = -s.tan[1] * d[0] + s.tan[0] * d[1];
+                    let turned = along < 0.0;
+                    lag.off = std::array::from_fn(|k| {
+                        // `after` tauscht links und rechts; hier zählt das Ziel in alter Ordnung.
+                        let pair = [1, 0, 2, 4, 3];
+                        had[k] - full[if turned && k < pair.len() { pair[k] } else { k }]
+                    });
+                    lag.off[RIFFLE] = had[RIFFLE] - pattern(s, wide(o));
+                    (lag.off[OFFSET], lag.off[OFFSET + 1]) = (-s.tan[1] * across, s.tan[0] * across);
+                }
+                lag.after(passed, along < 0.0)
+            }
+            // Ohne vergangene Zeit hat ihn der Pinsel verlegt: er ist sofort da.
+            None if passed <= 0.0 => Lag::default(),
+            None => {
+                let at = [0, 1].map(|c| (s.pos[c] - input.origin[c]) / input.cell);
+                let near = fresh.iter().filter(|b| dist(b.0, at) < 2.5);
+                let since = near.min_by(|a, b| dist(a.0, at).total_cmp(&dist(b.0, at))).map_or(before, |b| b.1);
+                let full = size(s);
+                let none =
+                    Lag { off: std::array::from_fn(|k| if k < LEVEL { -full[k] } else { 0.0 }), ..Lag::default() };
+                none.after((year - since.min(year)) as f32, false)
+            }
+        })
+        .collect();
+    // Ein neues Stück schließt mit seinem Spiegel an den alten Lauf an.
+    let known: Vec<_> = each.iter().zip(&was).map(|(l, was)| was.map(|_| l.off[LEVEL])).collect();
+    for (l, v) in each.iter_mut().zip(bridge(&known, LEAN)) {
+        l.off[LEVEL] = v;
+    }
+    // Um Nähte über ein paar Punkte gemittelt: kein Absatz, wo neuer und alter Lauf oder zwei
+    // alte aneinanderstoßen. Sonst gilt der Rückstand genau, gemittelt käme alles Feine des
+    // neuen Laufs (Stufen im Spiegel) sofort durch.
+    let seam = seams(&was, 3.0 * input.cell);
+    let lag: Vec<Lag> = (0..each.len())
+        .map(|i| {
+            let near = &each[i.saturating_sub(4)..(i + 5).min(each.len())];
+            let mean = |v: fn(&Lag) -> &Size, k: usize| {
+                let mean = near.iter().map(|l| v(l)[k]).sum::<f32>() / near.len() as f32;
+                lerp(v(&each[i])[k], mean, seam[i])
+            };
+            Lag {
+                off: std::array::from_fn(|k| mean(|l| &l.off, k)),
+                rate: std::array::from_fn(|k| mean(|l| &l.rate, k)),
+            }
+        })
+        .collect();
+    keep_phase(river, &was);
+    for ((s, l), was) in river.iter_mut().zip(&lag).zip(&was) {
+        let full = size(s);
+        let mut shown: Size = std::array::from_fn(|k| full[k] + l.off[k]);
+        // Unter 0 heißt stehend: das ist nur ein Altarm oder was gerade noch einer war.
+        let least = s.riffle.min(was.map_or(0.0, |(o, _)| o.riffle)).min(0.0);
+        shown[RIFFLE] = (pattern(s, shown[0] + shown[1]) + l.off[RIFFLE]).max(least);
+        resize(s, shown);
+    }
+    let pos: Vec<[f32; 2]> = river.iter().map(|s| s.pos).collect();
+    for (i, s) in river.iter_mut().enumerate() {
+        let (a, b) = (pos[i.saturating_sub(2)], pos[(i + 2).min(pos.len() - 1)]);
+        let d = dist(a, b);
+        if d > 1e-5 {
+            s.tan = [(b[0] - a[0]) / d, (b[1] - a[1]) / d];
+        }
+    }
+    for i in 1..if still { 0 } else { river.len() } {
+        river[i].level = river[i].level.min(river[i - 1].level);
+    }
+    lag
+}
+
+/// Der alte Lauf an jedem Stützpunkt. Liegt das alte Bett auf einer kurzen Strecke zu weit daneben,
+/// davor und dahinter aber nicht, ist der Lauf dort nur gerutscht: gesucht wird, wo es nach seinem
+/// Versatz an beiden Enden liegen müsste. Sonst finge der Fluss mitten im Bett als Faden neu an
+/// oder hielte sich für den Bach, der dort mündet.
+fn slid<'a>(river: &[Station], old: &Near<'a>, cell: f32) -> Vec<Was<'a>> {
+    let mut was: Vec<_> = river.iter().map(|s| old.find(s, 0.0)).collect();
+    let at = breaks(&was, 3.0 * cell);
+    let mut done = 0;
+    for (k, &start) in at.iter().enumerate() {
+        let Some((a, _)) = was[start - 1].filter(|_| start >= done) else { continue };
+        let from = &river[start - 1];
+        for &end in at[k + 1..].iter().take_while(|&&end| end - start < LEAN as usize) {
+            let Some((b, _)) = was[end] else { continue };
+            let to = &river[end];
+            let way = to.s - from.s;
+            if ((a.s - b.s).abs() - way).abs() > 0.5 * way + cell {
+                continue;
+            }
+            let found: Vec<_> = (start..end)
+                .map(|i| {
+                    let t = (i + 1 - start) as f32 / (end + 1 - start) as f32;
+                    let aside = |c: usize| lerp(a.pos[c] - from.pos[c], b.pos[c] - to.pos[c], t);
+                    let pos = std::array::from_fn(|c| river[i].pos[c] + aside(c));
+                    let there = old.find(&Station { pos, half: a.half, ..river[i] }, 0.6);
+                    there.filter(|(o, _)| (o.s - lerp(a.s, b.s, t)).abs() < 0.25 * way + 2.0 * cell)
+                })
+                .collect();
+            if found.iter().all(|f| f.is_some()) {
+                was[start..end].copy_from_slice(&found);
+                done = end + 1;
+                break;
+            }
+        }
+    }
+    was
+}
+
+/// Stützpunkte, an denen der gefundene alte Lauf beginnt, endet oder wechselt: sein `s` springt
+/// um mehr als `jump`.
+fn breaks(was: &[Was], jump: f32) -> Vec<usize> {
+    let apart = |i: &usize| match (was[i - 1], was[*i]) {
+        (Some((a, _)), Some((b, _))) => (a.s - b.s).abs() > jump,
+        (a, b) => a.is_some() != b.is_some(),
+    };
+    (1..was.len()).filter(apart).collect()
+}
+
+/// Nähe zu einer solchen Naht: 1 bis vier Punkte daneben, ab zwölf 0.
+fn seams(was: &[Was], jump: f32) -> Vec<f32> {
+    let at = breaks(was, jump);
+    (0..was.len())
+        .map(|i| {
+            let k = at.partition_point(|&s| s <= i);
+            let near = [k.checked_sub(1).map(|k| i - at[k]), at.get(k).map(|s| s - i)].into_iter().flatten().min();
+            near.map_or(0.0, |d| 1.0 - smoothstep(4.0, 12.0, d as f32))
+        })
+        .collect()
+}
+
+/// Buchten, Rippen und Abbrüche der Ufer hängen an der Bogenlänge. Sie zählt am alten Lauf
+/// weiter, sonst wanderte das ganze Muster, sobald weiter oben ein Bogen länger wird.
+fn keep_phase(river: &mut [Station], was: &[Was]) {
+    let known: Vec<_> = river
+        .iter()
+        .zip(was)
+        .map(|(s, was)| {
+            let (o, _) = was.filter(|(o, _)| along(o, s) > 0.0)?;
+            Some(o.s + (s.pos[0] - o.pos[0]) * o.tan[0] + (s.pos[1] - o.pos[1]) * o.tan[1] - s.s)
+        })
+        .collect();
+    let Some(mut shift) = known.iter().flatten().next().copied() else { return };
+    let mut last = river[0].s;
+    for (s, known) in river.iter_mut().zip(known) {
+        // Höchstens halb so schnell wie der Lauf selbst: das Muster dehnt sich, statt zu reißen.
+        let most = 0.5 * (s.s - last);
+        last = s.s;
+        shift += (known.unwrap_or(shift) - shift).clamp(-most, most);
+        s.s += shift;
+    }
+}
+
+/// Strecken von `shown`, die kein Lauf des neuen Stands mehr deckt, um `passed` Jahre
+/// weiter versiegt. Ohne vergangene Zeit hat der Pinsel den Lauf verlegt: das Wasser ist sofort
+/// weg, sein Kies bleibt liegen.
+fn dried(shown: &[Run], input: &Input, now: &Near, passed: f32) -> Vec<Run> {
+    let mut out = Vec::new();
+    for run in shown {
+        // Ein schmaler Bach im breiten Bett deckt es nicht.
+        let cover: Vec<_> = run.stations.iter().map(|s| now.find(s, 0.6)).collect();
+        let mut open: Vec<bool> = cover.iter().map(|c| c.is_none()).collect();
+        flip_short(&mut open, false, TOUCH, |_| true);
+        flip_short(&mut open, true, JITTER, |r| {
+            let (Some((a, _)), Some((b, _))) = (cover[r.start - 1], cover[r.end]) else { return false };
+            let was = run.stations[r.end].s - run.stations[r.start - 1].s;
+            ((b.s - a.s).abs() - was).abs() < 0.5 * was
+        });
+        for (open, s) in open.iter_mut().zip(&run.stations).filter(|_| passed <= 0.0) {
+            *open &= !lost(input, s);
+        }
+        // Der heutige Lauf zieht den Spiegel der angrenzenden Stücke mit, nicht, was sie nur
+        // streift: das wechselte von Punkt zu Punkt.
+        let gap: Vec<_> = (cover.iter().zip(&open).zip(&run.stations))
+            .map(|((c, open), s)| c.filter(|_| !open).map(|(o, _)| o.level - s.level))
+            .collect();
+        let lean = bridge(&gap, LEAN);
+        let mut start = 0;
+        for part in open.chunk_by(|a, b| a == b) {
+            let range = start..start + part.len();
+            start = range.end;
+            if !part[0] || part.len() < MIN_RUN {
+                continue;
+            }
+            // Ein Stück in den heutigen Lauf hinein, sonst klaffte dort eine Lücke. An den
+            // Enden zuerst schmal: ein Arm fällt von seinen Anschlüssen her trocken.
+            let wide = range.start.saturating_sub(3)..(range.end + 3).min(run.stations.len());
+            let m = wide.len();
+            let mut arm = Run { stations: run.stations[wide.clone()].to_vec(), lag: Vec::new(), dry: true };
+            for (i, ((s, lag), lean)) in
+                arm.stations.iter_mut().zip(&run.lag[wide.clone()]).zip(&lean[wide]).enumerate()
+            {
+                let end = smoothstep(0.0, 12.0, i.min(m - 1 - i) as f32);
+                // Ziel ist nichts, der Rückstand also alles, was noch da ist; er bleibt liegen.
+                // Spiegel und Farbe behält er.
+                let had = size(s);
+                let water = |v: &Size| std::array::from_fn(|k| if k < LEVEL { v[k] } else { 0.0 });
+                let left = if run.dry || passed > 0.0 {
+                    Lag { off: water(&had), rate: water(&lag.rate) }.after(passed * (2.0 - end), false)
+                } else {
+                    Lag::default()
+                };
+                let (wet, bar) = (s.half, s.bar);
+                resize(s, std::array::from_fn(|k| if k < LEVEL { left.off[k] } else { had[k] }));
+                s.level += lean;
+                // Das Wasser zieht sich in die Rinne zurück und lässt sein Bett als Kies liegen,
+                // das erst später zuwächst.
+                let kept = (-passed / (3.0 * DRY)).exp();
+                s.bar = std::array::from_fn(|c| (bar[c] + (wet[c] - s.half[c]).max(0.0)) * kept);
+                s.bend *= (s.half[0] + s.half[1]) / (wet[0] + wet[1]);
+                arm.lag.push(left);
+            }
+            if arm.stations.iter().any(|s| s.half[0].max(s.half[1]) > GONE || s.bar[0].max(s.bar[1]) > BED) {
+                out.push(arm);
+            }
+        }
+    }
+    out
+}
+
+/// Der Strich hat das Bett bei `s` verschüttet oder aufgestaut.
+fn lost(input: &Input, s: &Station) -> bool {
+    let [x, z] = [0, 1].map(|c| (((s.pos[c] - input.origin[c]) / input.cell) as usize).min(input.n - 1));
+    let (ground, water) = (input.h[z * input.n + x], input.filled[z * input.n + x]);
+    ground > s.level + BURIED || water > ground.max(s.level) + BED
+}
+
+/// Dreht Strecken mit dem Wert `from` um, die kürzer als `shorter` sind, beiderseits Nachbarn
+/// haben und `ok` bestehen.
+fn flip_short(v: &mut [bool], from: bool, shorter: usize, ok: impl Fn(std::ops::Range<usize>) -> bool) {
+    let mut start = 0;
+    while start < v.len() {
+        let end = (start..v.len()).find(|&i| v[i] != v[start]).unwrap_or(v.len());
+        if v[start] == from && start > 0 && end < v.len() && end - start < shorter && ok(start..end) {
+            v[start..end].fill(!from);
+        }
+        start = end;
+    }
+}
+
+/// Stützpunkte nach Ort, für „lag hier schon ein Lauf?".
+struct Near<'a> {
+    origin: [f32; 2],
+    cell: f32,
+    n: i32,
+    bins: Vec<Vec<(&'a Station, Option<&'a Lag>)>>,
+}
+
+impl<'a> Near<'a> {
+    /// Kantenlänge eines Fachs (Zellen), weiter reicht `find` nie.
+    const BIN: f32 = 8.0;
+
+    fn new(input: &Input, runs: impl Iterator<Item = (&'a [Station], &'a [Lag])>) -> Near<'a> {
+        let n = (input.n as f32 / Self::BIN).ceil() as i32 + 1;
+        let mut near = Near { origin: input.origin, cell: input.cell, n, bins: vec![Vec::new(); (n * n) as usize] };
+        for (stations, lag) in runs {
+            for (k, s) in stations.iter().enumerate() {
+                let [x, z] = near.bin(s.pos);
+                near.bins[(z * n + x) as usize].push((s, lag.get(k)));
+            }
+        }
+        near
+    }
+
+    fn bin(&self, p: [f32; 2]) -> [i32; 2] {
+        [0, 1].map(|c| (((p[c] - self.origin[c]) / self.cell / Self::BIN) as i32).clamp(0, self.n - 1))
+    }
+
+    /// Der Lauf, der hier schon lag: neben `s`, nicht davor zu Ende, längs statt quer und
+    /// möglichst gleich breit, sonst hielte sich ein Bach an der Mündung für den Fluss. `least`: seine Breite mindestens, in
+    /// Breiten von `s`.
+    fn find(&self, s: &Station, least: f32) -> Option<(&'a Station, Option<&'a Lag>)> {
+        let [x, z] = self.bin(s.pos);
+        let mut best: Option<(f32, (&'a Station, Option<&'a Lag>))> = None;
+        for j in (z - 1).max(0)..=(z + 1).min(self.n - 1) {
+            for i in (x - 1).max(0)..=(x + 1).min(self.n - 1) {
+                for &(o, lag) in &self.bins[(j * self.n + i) as usize] {
+                    let d = dist(o.pos, s.pos);
+                    let turned = 1.0 - along(o, s).abs();
+                    let ahead = (o.pos[0] - s.pos[0]) * s.tan[0] + (o.pos[1] - s.pos[1]) * s.tan[1];
+                    if ahead.abs() > self.cell
+                        || d > 0.25 * (wide(o) + wide(s)) + self.cell
+                        || turned > 0.5
+                        || wide(o) < least * wide(s)
+                    {
+                        continue;
+                    }
+                    let cost = d / self.cell + 2.0 * turned + 0.5 * (wide(o) / wide(s)).ln().abs();
+                    if best.is_none_or(|b| cost < b.0) {
+                        best = Some((cost, (o, lag)));
+                    }
+                }
+            }
+        }
+        best.map(|b| b.1)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn input() -> Input {
+        let flat = vec![0.0; 200 * 200];
+        Input {
+            n: 200,
+            cell: 0.16,
+            origin: [0.0; 2],
+            sea: -1.0,
+            h: flat.clone(),
+            filled: flat.clone(),
+            ice: flat,
+            floodplain: vec![false; 200 * 200],
+            area: Vec::new(),
+            receiver: Vec::new(),
+        }
+    }
+
+    /// Gerader Lauf in x-Richtung bei `z` (Zellen).
+    fn run(z: f32, half: f32) -> Vec<Station> {
+        (0..120)
+            .map(|i| Station {
+                pos: [(20.0 + 0.5 * i as f32) * 0.16, z * 0.16],
+                tan: [1.0, 0.0],
+                s: i as f32 * 0.08,
+                discharge: 5000.0,
+                half: [half; 2],
+                depth: 0.15,
+                speed: 0.4,
+                open: 1.0,
+                ..Station::default()
+            })
+            .collect()
+    }
+
+    fn after(memory: &Memory, year: f64, z: f32) -> Vec<Vec<Station>> {
+        let mut rivers = vec![run(z, 0.3)];
+        memory.clone().step(&input(), year, &[], &mut rivers);
+        rivers
+    }
+
+    #[test]
+    fn an_empty_memory_shows_everything_grown() {
+        let mut rivers = vec![run(60.0, 0.3)];
+        Memory::default().step(&input(), 20_000.0, &[], &mut rivers);
+        assert_eq!(rivers.len(), 1);
+        assert!(rivers[0].iter().zip(run(60.0, 0.3)).all(|(a, b)| size(a) == size(&b)));
+    }
+
+    #[test]
+    fn a_new_arm_grows_while_the_old_one_dries_up() {
+        let mut memory = Memory::default();
+        memory.step(&input(), 20_000.0, &[], &mut vec![run(60.0, 0.3)]);
+        // Kurz nach der Kopplung steht der alte Arm fast voll da, der neue ist ein Faden.
+        let early = after(&memory, 20_005.0, 100.0);
+        assert_eq!(early.len(), 2);
+        assert!(early[0][60].half[0] < 0.05 && early[1][60].half[0] > 0.24, "{:?}", early[0][60].half);
+        let late = after(&memory, 20_180.0, 100.0);
+        assert!(late[0][60].half[0] > 0.28);
+        assert!(late.get(1).is_none_or(|r| r[60].half[0] < 0.02));
+        // Ein Stück neben dem alten: derselbe Lauf, er rückt herüber, statt zu springen.
+        let aside = |year| after(&memory, year, 62.0)[0][60].pos[1] / 0.16;
+        assert!(aside(20_002.0) < 60.2 && aside(20_100.0) > 61.9, "{} {}", aside(20_002.0), aside(20_100.0));
+        // Ein weiter Sprung lässt nichts übrig.
+        let far = after(&memory, 25_000.0, 100.0);
+        assert!(far.len() == 1 && (far[0][60].half[0] - 0.3).abs() < 1e-6);
+    }
+
+    #[test]
+    fn many_small_steps_equal_one_big_step() {
+        let mut memory = Memory::default();
+        memory.step(&input(), 0.0, &[], &mut vec![run(60.0, 0.3)]);
+        let once = after(&memory, 60.0, 100.0);
+        let mut last = Vec::new();
+        for year in [15.0, 30.0, 45.0, 60.0] {
+            last = vec![run(100.0, 0.3)];
+            memory.step(&input(), year, &[], &mut last);
+        }
+        assert!((once[0][60].half[0] - last[0][60].half[0]).abs() < 1e-3);
+        assert!((once[1][40].half[0] - last[1][40].half[0]).abs() < 1e-3);
+    }
+
+    /// Wo ein Altarm die abgeschnittene Schleife übernimmt, steht beiderseits der Naht dasselbe
+    /// Wasser: gleich hoch, gleich breit, und es kommt erst allmählich zur Ruhe.
+    #[test]
+    fn a_cut_loop_turns_into_an_oxbow_without_a_step() {
+        let mut memory = Memory::default();
+        memory.step(&input(), 0.0, &[], &mut vec![run(60.0, 0.3)]);
+        let mut arm = run(60.0, 0.2)[40..80].to_vec();
+        arm.iter_mut().for_each(|s| (s.level, s.speed, s.riffle) = (-0.2, 0.0, -0.05));
+        let opened = memory.step(&input(), 15.0, &[], &mut vec![run(100.0, 0.3), arm.clone()]);
+        assert_eq!(opened.len(), 120);
+        for year in [30.0, 60.0, 120.0] {
+            let mut shown = vec![run(100.0, 0.3), arm.clone()];
+            memory.step(&input(), year, &[], &mut shown);
+            let (arm, dry) = (&shown[1], &shown[2..]);
+            assert!(year > 60.0 || dry.len() == 2 && arm[20].speed > 0.0, "{year}: {}", dry.len());
+            for (end, side) in [(&arm[0], dry.first()), (&arm[39], dry.get(1))] {
+                let Some(side) = side else { continue };
+                let near = side.iter().min_by(|a, b| dist(a.pos, end.pos).total_cmp(&dist(b.pos, end.pos))).unwrap();
+                assert!((near.level - end.level).abs() < 0.02, "{year}: {} {}", near.level, end.level);
+            }
+        }
+        // Fern der Naht bleibt der versiegende Lauf auf seiner Höhe, der Altarm geht auf seine.
+        let mut late = vec![run(100.0, 0.3), arm];
+        memory.step(&input(), 500.0, &[], &mut late);
+        assert!(late.len() == 2 && (late[1][20].level + 0.2).abs() < 1e-3 && late[1][20].speed == 0.0);
+    }
+
+    /// Endet der neue Lauf früher, versiegt der Rest des alten; er fehlt nicht einfach.
+    #[test]
+    fn a_shortened_river_leaves_no_gap() {
+        let mut memory = Memory::default();
+        memory.step(&input(), 0.0, &[], &mut vec![run(60.0, 0.6)]);
+        let mut shown = vec![run(60.0, 0.6)[..110].to_vec()];
+        memory.step(&input(), 5.0, &[], &mut shown);
+        assert_eq!(shown.len(), 2);
+        let (end, rest) = (shown[0][109].pos[0], &shown[1]);
+        assert!(rest[0].pos[0] <= end && rest.last().unwrap().pos[0] > end + 0.7, "{end} {:?}", rest[0].pos);
+    }
+
+    /// Decken den alten Lauf abwechselnd zwei neue mit verschiedenem Spiegel, versiegt er in
+    /// einem Stück und ohne Stufen; sonst läge ein Streifenmuster aus zwei Wassern im Bett.
+    #[test]
+    fn a_drying_bed_has_no_steps_where_new_rivers_touch_it() {
+        let mut memory = Memory::default();
+        memory.step(&input(), 0.0, &[], &mut vec![run(60.0, 0.3)]);
+        let touching = |block: usize, level: f32| {
+            let mut r = run(60.0, 0.05);
+            r.iter_mut().for_each(|s| s.level = level);
+            r[30..90].iter_mut().enumerate().filter(|(i, _)| i / 3 % 8 == block).for_each(|(_, s)| s.half = [0.3; 2]);
+            r
+        };
+        let mut shown = vec![touching(0, -0.1), touching(4, -0.5)];
+        memory.step(&input(), 100.0, &[], &mut shown);
+        assert_eq!(shown.len(), 3);
+        let step = shown[2].windows(2).map(|w| (w[0].level - w[1].level).abs()).fold(0.0, f32::max);
+        assert!(step < 0.02, "Stufe {step}");
+    }
+
+    /// Bleibt vom Fluss ein Rinnsal, liegt dessen enges Riffel-Muster nicht quer über dem noch
+    /// breiten Wasser.
+    #[test]
+    fn a_shrinking_river_does_not_wear_the_pattern_of_the_creek_it_becomes() {
+        let mut memory = Memory::default();
+        memory.step(&input(), 0.0, &[], &mut vec![run(60.0, 0.3)]);
+        let mut creek = run(60.0, 0.01);
+        creek.iter_mut().enumerate().for_each(|(i, s)| s.riffle = if i % 3 == 0 { 0.6 } else { 0.0 });
+        let steps = |year| {
+            let mut shown = vec![creek.clone()];
+            memory.clone().step(&input(), year, &[], &mut shown);
+            shown[0].windows(2).map(|w| (w[0].riffle - w[1].riffle).abs()).fold(0.0, f32::max)
+        };
+        assert!(steps(15.0) < 0.05 && steps(1000.0) > 0.5, "{} {}", steps(15.0), steps(1000.0));
+    }
+
+    /// Ein Riffelwert unter 0 heißt stehendes Wasser. Auch wo der Rückstand um
+    /// eine Naht gemittelt wird, fließt der Fluss: sonst läge quer in ihm eine glatte Fläche, die
+    /// den Himmel spiegelt.
+    #[test]
+    fn a_flowing_river_never_shows_standing_water() {
+        let mut memory = Memory::default();
+        let mut before = run(60.0, 0.3);
+        before[60..].iter_mut().for_each(|s| s.s += 10.0);
+        memory.step(&input(), 0.0, &[], &mut vec![before[..60].to_vec(), before[60..].to_vec()]);
+        let mut after = run(60.0, 0.3);
+        after[..60].iter_mut().for_each(|s| s.riffle = 0.5);
+        for year in [5.0, 10.0, 20.0, 40.0] {
+            let mut shown = vec![after.clone()];
+            memory.step(&input(), year, &[], &mut shown);
+            let least = shown[0].iter().map(|s| s.riffle).fold(1.0, f32::min);
+            assert!(least >= 0.0, "{year}: {least}");
+        }
+    }
+
+    /// Dasselbe für den Spiegel: Das Rinnsal fällt in kleinen Stufen über sein Bett, der noch
+    /// breite Fluss nicht; sonst stünden quer über ihm schräge Flächen, die den Himmel spiegeln.
+    #[test]
+    fn a_shrinking_river_does_not_show_the_steps_of_the_creek_it_becomes() {
+        let mut memory = Memory::default();
+        let sloping = |half: f32, step: usize| {
+            let mut r = run(60.0, half);
+            r.iter_mut().enumerate().for_each(|(i, s)| s.level = -0.005 * (i / step * step) as f32);
+            r
+        };
+        memory.step(&input(), 0.0, &[], &mut vec![sloping(0.3, 1)]);
+        let mut steps = Vec::new();
+        for year in [5.0, 10.0, 15.0, 1000.0] {
+            let mut shown = vec![sloping(0.01, 12)];
+            memory.step(&input(), year, &[], &mut shown);
+            steps.push(shown[0].windows(2).map(|w| w[0].level - w[1].level).fold(0.0, f32::max));
+        }
+        assert!(steps[2] < 0.015 && steps[3] > 0.05, "{steps:?}");
+    }
+
+    /// Biegt der neue Lauf kurz weiter aus, als das alte Bett breit ist, bleibt es ein Fluss: er
+    /// rutscht hinüber, ohne dort als Faden neu anzufangen.
+    #[test]
+    fn a_river_that_swings_out_for_a_moment_stays_whole() {
+        // Der Bach, der neben dem Bett lag, ist kein Teil des Flusses, auch wo er näher liegt.
+        let mut creek = run(63.5, 0.05)[45..75].to_vec();
+        creek.iter_mut().for_each(|s| s.s += 7.0);
+        for before in [vec![run(60.0, 0.3)], vec![run(60.0, 0.3), creek]] {
+            let mut memory = Memory::default();
+            memory.step(&input(), 0.0, &[], &mut before.clone());
+            let mut shown = vec![run(60.0, 0.3)];
+            for (i, s) in shown[0].iter_mut().enumerate() {
+                s.pos[1] += 0.6 * smoothstep(20.0, 0.0, (i as f32 - 60.0).abs());
+            }
+            memory.step(&input(), 5.0, &[], &mut shown);
+            assert_eq!(shown.len(), before.len());
+            let least = shown[0].iter().map(|s| s.half[0]).fold(f32::MAX, f32::min);
+            assert!(least > 0.28 && (shown[0][60].pos[1] / 0.16 - 60.0).abs() < 0.6, "{least} {:?}", shown[0][60].pos);
+        }
+    }
+
+    #[test]
+    fn short_stretches_join_their_neighbours() {
+        let mut v = [true, false, false, true, false, false, false, true, false];
+        flip_short(&mut v, false, 3, |_| true);
+        assert_eq!(v, [true, true, true, true, false, false, false, true, false]);
+        flip_short(&mut v, true, 3, |r| r.start == 7);
+        assert_eq!(v, [true, true, true, true, false, false, false, false, false]);
+    }
+
+    /// Wird der Lauf weiter oben länger, bleibt das Muster seiner Ufer, wo es war.
+    #[test]
+    fn banks_keep_their_pattern_when_the_river_grows_longer() {
+        let mut memory = Memory::default();
+        memory.step(&input(), 0.0, &[], &mut vec![run(60.0, 0.3)]);
+        let mut longer = vec![run(60.0, 0.3)];
+        longer[0].iter_mut().for_each(|s| s.s += 0.37);
+        memory.step(&input(), 15.0, &[], &mut longer);
+        assert!(longer[0].iter().zip(run(60.0, 0.3)).all(|(a, b)| (a.s - b.s).abs() < 1e-3));
+    }
+
+    /// Folgen echter Weltstände (`RR_EXPORT_ROOT/folge-*`): mit Gedächtnis wechselt von Stand zu
+    /// Stand viel weniger zwischen Land und Wasser als ohne, auch über eine Kopplung hinweg.
+    #[test]
+    fn rivers_do_not_jump_between_world_states() {
+        let Some(root) = std::env::var_os("RR_EXPORT_ROOT") else { return };
+        let list = |dir: &std::path::Path| {
+            let mut v: Vec<_> = std::fs::read_dir(dir).unwrap().flatten().map(|e| e.path()).collect();
+            v.sort();
+            v
+        };
+        let name = |p: &std::path::Path| p.file_name().unwrap().to_string_lossy().into_owned();
+        let params = crate::channel::Params { res: 2048, ..Default::default() };
+        // Fließend und nass: halbe Auflösung wie das Strömungsfeld.
+        let wet = |scene: &crate::Scene, memory: &mut Memory| -> Vec<bool> {
+            let (f, _) = crate::channel::fields_with_floodplain(scene, &params, memory).unwrap();
+            let half = params.res / 2;
+            // Halbfloat: Vorzeichen gesetzt heißt Uferabstand unter null.
+            (0..half * half)
+                .map(|k| {
+                    let c = f.channel[(k / half) * 2 * params.res + (k % half) * 2];
+                    let v = f.flow[k];
+                    c[1] >> 15 == 1 && (v[0] & 0x7fff) + (v[1] & 0x7fff) > 0
+                })
+                .collect()
+        };
+        for folder in list(std::path::Path::new(&root)).into_iter().filter(|p| name(p).starts_with("folge-")) {
+            let states: Vec<_> = list(&folder).into_iter().filter(|p| p.join("manifest.json").exists()).collect();
+            let (mut memory, mut last): (Memory, Option<[Vec<bool>; 2]>) = Default::default();
+            // Nur kurze Schritte: über Jahrhunderte darf sich alles ändern.
+            let (mut total, mut year) = ([0usize; 2], f64::MAX);
+            for dir in &states {
+                let scene = crate::Scene::load(dir).unwrap();
+                let now = [wet(&scene, &mut memory), wet(&scene, &mut Memory::default())];
+                if let Some(last) = &last {
+                    let moved = [0, 1].map(|k| now[k].iter().zip(&last[k]).filter(|(a, b)| a != b).count());
+                    println!("{}: {} Texel wechseln, ohne Gedächtnis {}", name(dir), moved[0], moved[1]);
+                    if scene.manifest.world.year - year < 20.0 {
+                        total = [total[0] + moved[0], total[1] + moved[1]];
+                    }
+                }
+                (last, year) = (Some(now), scene.manifest.world.year);
+            }
+            assert!(10 * total[0] < 6 * total[1], "{}: {total:?}", name(&folder));
+        }
+    }
+
+    #[test]
+    fn a_stroke_moves_the_river_at_once() {
+        let mut memory = Memory::default();
+        memory.step(&input(), 500.0, &[], &mut vec![run(60.0, 0.3)]);
+        // Sein altes Bett liegt trocken da und wächst erst mit den Jahren zu.
+        let mut moved = memory.clone();
+        let mut now = vec![run(100.0, 0.3)];
+        // Neu durchflossen ist nur der verlegte Lauf, nicht der alte.
+        assert_eq!(moved.step(&input(), 500.0, &[], &mut now).len(), 120);
+        assert_eq!(memory.step(&input(), 500.0, &[], &mut vec![run(60.0, 0.3)]).len(), 0);
+        assert!(now.len() == 2 && now[0][60].half[0] == 0.3);
+        assert!(now[1][60].half[0] < GONE && now[1][60].bar[0] > 0.28, "{:?}", now[1][60]);
+        let bed = |year| after(&moved, year, 100.0).get(1).map_or(0.0, |r| r[60].bar[0]);
+        assert!(bed(500.0) > 0.28 && (0.1..0.25).contains(&bed(550.0)) && bed(900.0) == 0.0, "{}", bed(550.0));
+        // Der nächste Strich holt das Wasser zurück: voll da, und das Bett ist neu durchflossen.
+        let mut back = vec![run(60.0, 0.3)];
+        assert_eq!(moved.clone().step(&input(), 500.0, &[], &mut back).len(), 120);
+        assert!(back[0][60].half[0] == 0.3 && back[1][60].half[0] < GONE);
+        // Zugeschüttet oder aufgestaut bleibt vom Bett nichts.
+        for (h, filled) in [(1.0, 1.0), (0.0, 0.5)] {
+            let world = Input { h: vec![h; 200 * 200], filled: vec![filled; 200 * 200], ..input() };
+            let mut shown = vec![run(100.0, 0.3)];
+            memory.clone().step(&world, 500.0, &[], &mut shown);
+            assert_eq!(shown.len(), 1);
+        }
+    }
+}
