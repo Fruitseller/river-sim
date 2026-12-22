@@ -57,6 +57,12 @@ fn wet_surface(s: ptr<function, Surface>) {
         default: { return; }
     }
     let film = wet_at((*s).world, (*s).normal, minutes).film;
+    // In Senken steht das Wasser: der Spiegel liegt waagerecht, nicht auf der Krume. Ohne das
+    // streut die raue Normale die Spiegelung weg, und die Senke ist nur dunkel.
+    let pool = 0.9 * film * smoothstep(0.35, 0.75, relief_moisture((*s).class_id, (*s).instance));
+    if (pool > 0.0) {
+        (*s).normal = normalize(mix((*s).normal, vec3<f32>(0.0, 1.0, 0.0), pool));
+    }
     if ((*s).class_id == CLASS_VEGETATION && (flags & 1u) != 0u) {
         // Der Wasserfilm nimmt der Oberfläche den grauen Streuglanz, die Blattfarbe bleibt.
         let grey = dot((*s).albedo, vec3<f32>(0.2126, 0.7152, 0.0722));
