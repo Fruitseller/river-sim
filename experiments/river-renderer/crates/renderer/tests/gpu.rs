@@ -1871,3 +1871,52 @@ fn detail_jump_between_world_states() {
         }
     }
 }
+
+/// `advance` rechnet Höhe, Karten und Fels in Scheiben bitgleich mit dem ersten Bild am Stück,
+/// und das erste Bild rechnet sie dann nicht noch einmal. Mit `RR_TEST_EXPORT` dazu die
+/// GPU-Zeit je Scheibe auf einer echten Welt (allein auf der GPU laufen lassen).
+#[test]
+fn advancing_in_slices_equals_the_first_frame() {
+    let fields = ["height", "terrain_maps", "surface_top", "relief_albedo", "relief_weights"];
+    let read = |t: &Rig| {
+        fields.map(|name| {
+            let texels = read_f32(&t.gpu, &t.r.fields().get(name).unwrap().texture, 0, 1);
+            texels.iter().map(|v| v.to_bits()).collect::<Vec<_>>()
+        })
+    };
+    let pairs = [(rig("vorab-ganz", &[]), rig("vorab", &[]), 0.05), (export_rig(&[]), export_rig(&[]), 6.0)];
+    for (whole, sliced, budget) in pairs {
+        let (Some(mut whole), Some(mut t)) = (whole, sliced) else { continue };
+        let camera = whole.camera;
+        whole.frame(&camera);
+        let mut times = Vec::new();
+        loop {
+            let start = std::time::Instant::now();
+            let done = t.r.advance(&t.gpu, &camera, budget);
+            t.gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+            times.push(start.elapsed().as_secs_f64() * 1e3);
+            if done {
+                break;
+            }
+            assert!(times.len() < 5000, "wird nicht fertig");
+        }
+        assert!(times.len() > 8, "nur {} Scheiben", times.len());
+        let ahead = read(&t);
+        t.frame(&camera);
+        let (first, want) = (read(&t), read(&whole));
+        for (k, name) in fields.iter().enumerate() {
+            let wrong = |a: &[u32]| a.iter().zip(&want[k]).filter(|(x, y)| x != y).count();
+            assert_eq!((wrong(&ahead[k]), wrong(&first[k])), (0, 0), "{name}");
+        }
+        let (_, events) = t.r.trace.take();
+        assert!(!events.iter().any(|e| e.contains("Höhe fertig") || e.contains("Relief")), "{events:?}");
+        times.sort_by(f64::total_cmp);
+        let sum: f64 = times.iter().sum();
+        println!(
+            "Scheiben zu {budget} ms: {} Stück, zusammen {sum:.0} ms, Median {:.1}, größte {:.1}",
+            times.len(),
+            times[times.len() / 2],
+            times[times.len() - 1]
+        );
+    }
+}

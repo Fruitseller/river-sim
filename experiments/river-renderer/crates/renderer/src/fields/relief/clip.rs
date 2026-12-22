@@ -46,7 +46,7 @@ impl Rect {
     }
 
     /// Doppelt so feines Gitter.
-    fn finer(&self) -> Rect {
+    pub fn finer(&self) -> Rect {
         Rect { min: self.min.map(|v| 2 * v), max: self.max.map(|v| 2 * v) }
     }
 

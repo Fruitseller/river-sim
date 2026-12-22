@@ -114,6 +114,13 @@ impl Passes {
         Ok(passes)
     }
 
+    /// Weltfelder eines noch nicht gezeigten Stands, eine Scheibe je Aufruf (`Renderer::advance`).
+    /// Reihenfolge wie in `record`: wer liest, kommt nach dem, der schreibt. `true`: fertig.
+    pub fn advance(&self, encoder: &mut wgpu::CommandEncoder, ctx: &FrameCtx, ms: f32) -> bool {
+        // Bewuchs und Licht hängen sich hier an; bis dahin rechnen sie im ersten Bild.
+        self.fields.advance(encoder, ctx, ms)
+    }
+
     /// Neue Auflösung: nur Module mit eigenen bildgroßen Texturen legen diese
     /// neu an, Pipelines und Weltfelder bleiben. Wer solche Texturen hält,
     /// bekommt hier eine Zeile.

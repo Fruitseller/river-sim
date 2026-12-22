@@ -446,6 +446,49 @@ impl Renderer {
         let _ = gpu.device.poll(wgpu::PollType::Wait { submission_index, timeout: None });
     }
 
+    /// Rechnet an den Weltfeldern eines Stands weiter, den noch niemand sieht: je Aufruf eine
+    /// Scheibe von höchstens rund `budget_ms` GPU, eingereicht, nicht abgewartet. `true`: die
+    /// Felder stehen, das nächste `render` rechnet sie nicht noch einmal. `camera` sagt, worum
+    /// die feinen Relief-Fenster liegen sollen; was sich bis zum ersten Bild ändert, zieht
+    /// dieses nach.
+    pub fn advance(&mut self, gpu: &Gpu, camera: &Camera, budget_ms: f32) -> bool {
+        self.trace.begin();
+        let input = FrameInput {
+            camera,
+            size: self.targets.size,
+            time: 0.0,
+            dt: 0.0,
+            frame_index: 0,
+            prev_view_proj: None,
+            jitter: glam::Vec2::ZERO,
+            accumulated: 0,
+        };
+        let mut uniforms = FrameUniforms::new(&self.scene.manifest, &input);
+        fields::light::apply_sun(&mut uniforms, &self.switches);
+        self.frame.update(&gpu.queue, &uniforms, &self.switches);
+        let mut encoder = gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("advance") });
+        let ctx = FrameCtx {
+            frame: &self.frame.bind_group,
+            surface: self.passes.fields.surface(),
+            light: self.passes.fields.light(),
+            targets: &self.targets,
+            // Gezeichnet wird nichts; irgendein Ziel verlangt der Kontext.
+            output: &self.targets.hdr,
+            switches: &self.switches,
+            camera: *camera,
+            time: 0.0,
+            timer: None,
+            world_dirty: false,
+            accumulate: false,
+            queue: &gpu.queue,
+            uniforms: &uniforms,
+            trace: &self.trace,
+        };
+        let done = self.passes.advance(&mut encoder, &ctx, budget_ms);
+        gpu.queue.submit([encoder.finish()]);
+        done
+    }
+
     /// Ein Bild nach `output` (Größe = `size()`), eingereicht, nicht abgewartet.
     pub fn render(
         &mut self,

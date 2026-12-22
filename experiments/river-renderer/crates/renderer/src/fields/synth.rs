@@ -46,6 +46,8 @@ const SETTLE: [[f32; 2]; 2] = [[0.6, 0.25], [1.5, 0.08]];
 const RISE: f32 = 0.45;
 /// Kegel: halbe Feldauflösung, größte Reichweite in Texeln (Zweierpotenz).
 const TALUS_REACH: u32 = 64;
+/// Texel-Schritte je Millisekunde GPU (M4 Max: 1,08 Mrd. in 183 ms).
+pub const TEXELS_PER_MS: f32 = 5.9e6;
 /// Welt-Gefälle, mit dem Schutt liegt (sechsfach überhöhte Welt).
 const TALUS_SLOPE: f32 = 0.78;
 

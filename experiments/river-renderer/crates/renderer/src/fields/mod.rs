@@ -48,6 +48,7 @@ pub struct FieldStage {
     /// Fels, Normale, Verdeckung und Material des Geländes; trägt `surface_top` ein.
     relief: relief::Relief,
     shelter: wind::Shelter,
+    ahead: Cell<Ahead>,
     /// Zuletzt (`record_light`): liest alle anderen Felder, auch `crown` der Vegetation.
     light: light::LightField,
 }
@@ -65,6 +66,15 @@ impl Ground {
     }
 }
 
+/// Wie weit `FieldStage::advance` ist.
+#[derive(Clone, Copy, PartialEq)]
+enum Ahead {
+    Start,
+    Height,
+    Relief,
+    Done,
+}
+
 impl FieldStage {
     pub fn new(init: &PassInit, ground: Ground) -> anyhow::Result<FieldStage> {
         Ok(FieldStage {
@@ -72,6 +82,7 @@ impl FieldStage {
             height_dirty: Dirty::on(height::DEPENDS),
             relief: ground.relief,
             shelter: wind::Shelter::new(init)?,
+            ahead: Cell::new(Ahead::Start),
             light: light::LightField::new(init)?,
         })
     }
@@ -95,10 +106,38 @@ impl FieldStage {
         self.light.resize(device, targets);
     }
 
+    /// Rechnet Höhe und Fels eines noch nicht gezeigten Stands in Scheiben von höchstens rund
+    /// `ms` Millisekunden GPU, je Aufruf eine. `true`: beides steht, `record` rechnet es nicht
+    /// noch einmal.
+    pub fn advance(&self, encoder: &mut wgpu::CommandEncoder, ctx: &FrameCtx, ms: f32) -> bool {
+        let next = match self.ahead.get() {
+            stage @ (Ahead::Start | Ahead::Height) => {
+                self.height_dirty.check(ctx, false);
+                let texels = (ms * synth::TEXELS_PER_MS) as u64;
+                if self.height.record(encoder, ctx, stage == Ahead::Start, Some(texels)) {
+                    Ahead::Relief
+                } else {
+                    Ahead::Height
+                }
+            }
+            Ahead::Relief if self.relief.advance(encoder, ctx, ms) => Ahead::Done,
+            stage => stage,
+        };
+        self.ahead.set(next);
+        next == Ahead::Done
+    }
+
     /// Läuft jedes Bild; wer nur bei neuem Stand rechnet, fragt seinen `Dirty`.
     /// Liefert, ob das Gelände oder sein Fels neu ist (für `record_light`).
     pub fn record(&self, encoder: &mut wgpu::CommandEncoder, ctx: &FrameCtx) -> bool {
-        let height = self.height.record(encoder, ctx, self.height_dirty.check(ctx, false));
+        if ctx.world_dirty && self.ahead.replace(Ahead::Start) == Ahead::Done {
+            // Schon vorausgerechnet; nur seither geänderte Schalter und die Kamera zählen.
+            let quiet = FrameCtx { world_dirty: false, ..*ctx };
+            let height = self.height.record(encoder, &quiet, self.height_dirty.check(&quiet, false), None);
+            self.relief.record(encoder, &quiet, height);
+            return true;
+        }
+        let height = self.height.record(encoder, ctx, self.height_dirty.check(ctx, false), None);
         self.relief.record(encoder, ctx, height)
     }
 

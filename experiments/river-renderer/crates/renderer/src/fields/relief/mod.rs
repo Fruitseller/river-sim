@@ -18,7 +18,7 @@ mod fracture;
 mod scans;
 
 use crate::memory::Tracked;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 
 use wgpu::TextureFormat as F;
 
@@ -78,6 +78,8 @@ const SHADE_DEPENDS: &[&str] = &["sun_elevation", "sun_azimuth"];
 const LEVELS: usize = 4;
 /// Gewünschte Texel je Bildpunkt, bis zu der eine Stufe gebraucht wird.
 const TEXEL_PER_PIXEL: f32 = 0.9;
+/// Texel Form (samt ihrer Schattierung) je Millisekunde GPU (M4 Max: 25 Mio. in 55 ms).
+const FORM_TEXELS_PER_MS: f32 = 0.45e6;
 /// Bildweite von `surface_top`, wie `height`.
 const TOP_FORMAT: F = F::R32Float;
 
@@ -160,6 +162,7 @@ pub struct Relief {
     windows: RefCell<[Window; LEVELS + 1]>,
     dirty: Dirty,
     shade_dirty: Dirty,
+    ahead: Cell<Ahead>,
 }
 
 /// Platz für Blöcke (32 Byte je Stück) und Raster der Kandidaten je Größenklasse
@@ -172,6 +175,15 @@ const BOULDER_CELLS: [(&str, f32); 5] = [
     ("cs_place_small", 0.060),
     ("cs_place_piles", 0.42),
 ];
+
+/// Was `Relief::advance` als Nächstes tut.
+#[derive(Clone, Copy, PartialEq)]
+enum Ahead {
+    Start,
+    Bake,
+    Top,
+    Boulders,
+}
 
 /// Setzt die Blöcke der ganzen Welt, einmal je neuem Stand.
 struct Boulders {
@@ -482,6 +494,7 @@ impl Relief {
             windows: Default::default(),
             dirty: Dirty::on(DEPENDS),
             shade_dirty: Dirty::on(SHADE_DEPENDS),
+            ahead: Cell::new(Ahead::Start),
         })
     }
 
@@ -535,6 +548,51 @@ impl Relief {
         // Nur eine andere Sonne: neu gebacken wird, Bestand und Blöcke bleiben stehen.
         let moved = self.dirty.check(ctx, upstream);
         let fresh = self.shade_dirty.check(ctx, moved);
+        let budget = if fresh { i64::MAX / 4 } else { (ctx.switches.get("relief_budget") as f64 * 1e6) as i64 };
+        self.bake(encoder, ctx, fresh, budget);
+        if moved {
+            self.top.record(encoder, ctx);
+            self.place_boulders(encoder, ctx);
+        }
+        moved
+    }
+
+    /// Dasselbe für einen Stand, der noch nicht zu sehen ist: je Aufruf eine Scheibe von
+    /// höchstens rund `ms` Millisekunden GPU. `true`: alles steht.
+    pub fn advance(&self, encoder: &mut wgpu::CommandEncoder, ctx: &FrameCtx, ms: f32) -> bool {
+        let next = match self.ahead.get() {
+            stage @ (Ahead::Start | Ahead::Bake) => {
+                // Die Schalter gelten ab jetzt als gesehen, sonst backte das erste Bild noch einmal.
+                self.dirty.check(ctx, true);
+                self.shade_dirty.check(ctx, true);
+                let budget = (ms * FORM_TEXELS_PER_MS) as i64;
+                if self.bake(encoder, ctx, stage == Ahead::Start, budget) { Ahead::Top } else { Ahead::Bake }
+            }
+            Ahead::Top => {
+                self.top.record(encoder, ctx);
+                Ahead::Boulders
+            }
+            Ahead::Boulders => {
+                self.place_boulders(encoder, ctx);
+                Ahead::Start
+            }
+        };
+        self.ahead.set(next);
+        next == Ahead::Start
+    }
+
+    fn place_boulders(&self, encoder: &mut wgpu::CommandEncoder, ctx: &FrameCtx) {
+        let mut pass = ctx.compute(encoder, "fields/boulders");
+        pass.set_bind_group(3, &self.boulders.group, &[0]);
+        for (pipeline, groups) in &self.boulders.steps {
+            pass.set_pipeline(pipeline);
+            pass.dispatch_workgroups(*groups, *groups, 1);
+        }
+    }
+
+    /// Backt, was der Weltstufe und den Fenstern um die Kamera fehlt, höchstens `budget` Texel
+    /// Form (`fresh`: alles verwerfen und neu). `true`: nichts fehlt mehr.
+    fn bake(&self, encoder: &mut wgpu::CommandEncoder, ctx: &FrameCtx, fresh: bool, mut budget: i64) -> bool {
         let mut windows = self.windows.borrow_mut();
         let n = self.n;
         let mut slots: Vec<Params> = Vec::new();
@@ -556,11 +614,15 @@ impl Relief {
         };
         if fresh {
             *windows = Default::default();
-            let all = Rect::new([0, 0], [n, n]);
-            windows[0] = Window { form: all, shade: all };
-            let form = push(&mut slots, 0, &[all]);
-            let shade = push(&mut slots, 0, &[all]);
+        }
+        let all = Rect::new([0, 0], [n, n]);
+        let mut done = true;
+        if windows[0].shade != all {
+            let jobs = windows[0].advance(all, all, n, 0, &mut budget);
+            let form = push(&mut slots, 0, &jobs.form);
+            let shade = push(&mut slots, 0, &jobs.shade);
             runs.push((0, form, shade));
+            done = windows[0].shade == all;
         }
 
         // Fenster-Stufen: so viele, wie der nächste Bodenpunkt verlangt.
@@ -574,8 +636,8 @@ impl Relief {
         let ahead = glam::Vec2::new(forward.x, forward.z);
         // Vor die Kamera gerückt, senkrecht nach unten blickend mittig.
         let ahead = ahead.normalize_or_zero() * (1.6 * ahead.length()).min(1.0) * 0.55;
-        let mut budget = if fresh { i64::MAX / 4 } else { (ctx.switches.get("relief_budget") as f64 * 1e6) as i64 };
-        for level in 1..=levels {
+        // Die Fenster bauen auf der ganzen Weltstufe auf.
+        for level in 1..=if done { levels } else { 0 } {
             let texel = self.texel * 0.5f32.powi(level as i32);
             let half = 0.5 * n as f32;
             let center =
@@ -584,8 +646,10 @@ impl Relief {
             let parent = windows[level - 1].shade;
             let jobs = windows[level].advance(target, parent, n, level as u32, &mut budget);
             if slots.len() + jobs.form.len() + jobs.shade.len() > SLOTS as usize {
+                done = false;
                 break;
             }
+            done &= windows[level].form == target.intersect(&parent.finer());
             let form = push(&mut slots, level, &jobs.form);
             let shade = push(&mut slots, level, &jobs.shade);
             runs.push((level, form, shade));
@@ -611,18 +675,9 @@ impl Relief {
                         pass.dispatch_workgroups(w.div_ceil(8), h.div_ceil(8), 1);
                     }
                 }
-                if level == 0 {
+                if level == 0 && windows[0].shade == all {
                     dispatch_mips(&mut pass, &self.mips);
                 }
-            }
-        }
-        if moved {
-            self.top.record(encoder, ctx);
-            let mut pass = ctx.compute(encoder, "fields/boulders");
-            pass.set_bind_group(3, &self.boulders.group, &[0]);
-            for (pipeline, groups) in &self.boulders.steps {
-                pass.set_pipeline(pipeline);
-                pass.dispatch_workgroups(*groups, *groups, 1);
             }
         }
 
@@ -640,7 +695,7 @@ impl Relief {
             }
         }
         self.queue.write_buffer(&self.info, 0, bytemuck::bytes_of(&info));
-        moved
+        done
     }
 }
 

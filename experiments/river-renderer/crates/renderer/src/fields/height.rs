@@ -53,6 +53,9 @@ pub struct HeightField {
     pending: Cell<Option<usize>>,
 }
 
+/// `pending`, wenn nach der Synthese nur noch ihr Ergebnis nach `height` muss.
+const COPY: usize = usize::MAX;
+
 struct FromSynth {
     device: wgpu::Device,
     layout: wgpu::BindGroupLayout,
@@ -193,8 +196,9 @@ impl HeightField {
 
     /// Läuft jedes Bild. `dirty`: Eingang neu, die Synthese beginnt von vorn. Beim
     /// ersten Bild eines Stands und im Referenzbild rechnet sie am Stück, sonst in
-    /// Scheiben (`synth_budget`). Liefert, ob `height` in diesem Bild neu wurde.
-    pub fn record(&self, encoder: &mut wgpu::CommandEncoder, ctx: &FrameCtx, dirty: bool) -> bool {
+    /// Scheiben: `texels` (`FieldStage::advance`) oder `synth_budget`. Liefert, ob `height`
+    /// in diesem Bild neu wurde.
+    pub fn record(&self, encoder: &mut wgpu::CommandEncoder, ctx: &FrameCtx, dirty: bool, texels: Option<u64>) -> bool {
         if dirty {
             self.pending.set(Some(0));
         }
@@ -208,8 +212,11 @@ impl HeightField {
             let mut pass = ctx.compute(encoder, PASS_SYNTH);
             pass.set_bind_group(1, &self.channel, &[]);
             let budget = ctx.switches.get("synth_budget").max(0.0) as f64 * 1e6;
-            let whole = ctx.world_dirty || ctx.accumulate || budget == 0.0;
-            let next = self.synth.record(&mut pass, from, if whole { u64::MAX } else { budget as u64 });
+            let whole = texels.is_none() && (ctx.world_dirty || ctx.accumulate || budget == 0.0);
+            let budget = texels.unwrap_or(budget as u64);
+            let next = self.synth.record(&mut pass, from, if whole { u64::MAX } else { budget });
+            // Kopie, Mips und Schranken kosten selbst rund 2 ms: in Scheiben ein Bild für sich.
+            let next = next.or((!whole && from != COPY).then_some(COPY));
             if next.is_some() {
                 ctx.trace.event("Synthese-Scheibe");
                 self.pending.set(next);
