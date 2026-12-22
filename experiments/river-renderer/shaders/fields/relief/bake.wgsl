@@ -24,7 +24,7 @@ struct Params {
 @group(3) @binding(33) var i_disp: texture_2d<f32>;
 @group(3) @binding(35) var parent_light: texture_2d<f32>;
 @group(3) @binding(36) var parent_weights: texture_2d<f32>;
-@group(3) @binding(37) var o_light: texture_storage_2d<rgba16float, write>;
+@group(3) @binding(37) var o_light: texture_storage_2d<rgba8snorm, write>;
 @group(3) @binding(38) var o_albedo: texture_storage_2d<rgba8unorm, read_write>;   // vorher: attr der Form
 @group(3) @binding(39) var o_weights: texture_storage_2d<rgba8unorm, write>;
 
@@ -207,7 +207,9 @@ fn cs_shade(@builtin(global_invocation_id) id: vec3<u32>) {
         occ.x *= textureSampleLevel(parent_light, samp_repeat, uv, 0.0).w;
         occ.y = min(occ.y, textureSampleLevel(parent_weights, samp_repeat, uv, 0.0).w);
     }
-    textureStore(o_light, slot(i), vec4<f32>(m.normal, occ.x));
+    // Acht Bit je Achse, die Rundung verrauscht: auf glatten Hängen stünden sonst Stufen im Licht.
+    let dither = (hash23(i, 911) - 0.5) / 127.0;
+    textureStore(o_light, slot(i), vec4<f32>(clamp(m.normal + dither, vec3<f32>(-1.0), vec3<f32>(1.0)), occ.x));
     textureStore(o_albedo, slot(i), vec4<f32>(sqrt(m.albedo), m.roughness));
     textureStore(o_weights, slot(i), vec4<f32>(m.rock, m.stones, m.wet, occ.y));
 }

@@ -97,7 +97,7 @@ const FIELDS: &[&str] = &[
 ];
 
 /// Formate der vier gelesenen Texturen: Versatz, Licht, Albedo, Gewichte.
-const READ: [F; 4] = [F::Rgba16Float, F::Rgba16Float, F::Rgba8Unorm, F::Rgba8Unorm];
+const READ: [F; 4] = [F::Rgba16Float, F::Rgba8Snorm, F::Rgba8Unorm, F::Rgba8Unorm];
 
 /// Spiegel von `ReliefInfo` in passes/terrain/relief.wgsl.
 #[repr(C)]
@@ -347,7 +347,7 @@ impl Relief {
                 tex_entry(33, FLOAT),
                 tex_entry(35, FLOAT),
                 tex_entry(36, FLOAT),
-                storage_entry(37, F::Rgba16Float),
+                storage_entry(37, F::Rgba8Snorm),
                 waiting,
                 storage_entry(39, F::Rgba8Unorm),
             ],
@@ -660,6 +660,7 @@ fn mip_steps(init: &PassInit, textures: &[wgpu::Texture]) -> anyhow::Result<Vec<
         let (binding, entry) = match t.format() {
             F::Rgba16Float => (1, "cs_mip16"),
             F::Rgba8Unorm => (2, "cs_mip8"),
+            F::Rgba8Snorm => (4, "cs_mip8s"),
             _ => (3, "cs_mip32"),
         };
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
