@@ -82,7 +82,7 @@ done
 if [ ${#dylibs[@]} -eq 0 ] && [ -d "$rr_root/simbridge/.build/release" ]; then
     while IFS= read -r -d '' lib; do
         dylibs+=("$lib")
-    done < <(find "$rr_root/simbridge/.build/release" -maxdepth 1 -name 'lib*.dylib' -type f -print0)
+    done < <(find "$rr_root/simbridge/.build/release/" -maxdepth 1 -name 'lib*.dylib' -type f -print0)
     [ ${#dylibs[@]} -eq 0 ] || note "Swift-Brücke gefunden: ${dylibs[*]}"
 fi
 for lib in ${dylibs[@]+"${dylibs[@]}"}; do
