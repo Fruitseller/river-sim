@@ -4,8 +4,10 @@
 //! Zwei Größen kommen aus der Sim. Der WEG: zwischen zwei Altern liegt die Fläche
 //! dazwischen, geteilt durch die Länge der Linie. Das TEMPO: Jahre je Weg. Wo das Ufer
 //! schnell wanderte, blieben weite, flache Wälle zurück, wo es stand, wuchs ein hoher.
-//! Dazu kommt, was die Sim nicht kennt: Hochwasser verschiedener Stärke, als
-//! Streuung je Wall.
+//!
+//! Was die Sim nicht kennt, sind einzelne Hochwasser. Sie stehen in EINER Chronik für die
+//! ganze Aue, fest am absoluten Jahr (`flood`): wandert die Welt weiter, bleibt jeder Wall,
+//! wo er steht, und nur am jungen Ufer kommen neue dazu.
 
 use super::{CHRON_SIZE, LEVELS, lobes::MIN_PACE, read};
 
@@ -17,26 +19,27 @@ pub struct Shore {
     pub way: f32,
     /// Höhe des Walls gegenüber dem Mittel.
     pub hub: f32,
+    /// Nummer des Hochwassers in der Chronik.
+    pub flood: i32,
 }
 
-/// Grundabstand zweier Wälle bei mittlerem Tempo (Kanalbreiten); mit der Streuung liegt
-/// das Mittel bei gut einer halben Breite (Strick et al. 2018).
-const SPACING: f32 = 0.4;
-/// Kleinster und größter Abstand.
-const GAPS: [f32; 2] = [0.24, 2.4];
-/// Der jüngste Wall steht gleich hinter dem letzten Ufer.
-const FIRST: f32 = 0.12;
+/// Mittlerer Abstand zweier Wälle (Kanalbreiten, Strick et al. 2018).
+const SPACING: f32 = 0.5;
+/// Hochwasser, die Wälle bauen könnten: eines je so vielen Jahren. Seine Stärke ist
+/// exponentiell verteilt, die stärksten einer langen Zeit ragen also weit heraus.
+const FLOOD_YEARS: f32 = 20.0;
+/// Platz, den ein Wall um sich lässt (Kanalbreiten): Grundwert, Grenzen, und wie er mit der
+/// Stärke des Hochwassers und zufällig schwankt (ln). Neben hohen liegen breite Senken.
+const ROOM: f32 = 0.26;
+const ROOM_LIMITS: [f32; 2] = [0.22, 2.0];
+const ROOM_BY: [f32; 2] = [0.3, 0.75];
 /// Kürzer als so viele Kanalbreiten ist kein Weg, auf dem Wälle stehen könnten.
 const MIN_TRAVEL: f32 = 0.4;
-/// Wirkung des Tempos auf Abstand und Höhe, Streuung der Hochwasser auf beide (jeweils
-/// im Logarithmus).
+/// So weit vom Rand des Wegs steht der erste und der letzte.
+const MARGIN: f32 = 0.08;
+/// Wirkung des Tempos auf Abstand und Höhe, und der Stärke auf die Höhe (ln).
 const BY_PACE: [f32; 2] = [0.6, 0.8];
-const BY_FLOOD: [f32; 2] = [0.75, 0.85];
-/// Neben einem hohen Wall liegt eine breite Senke: Wirkung seiner Stärke auf die Abstände
-/// zu beiden Seiten.
-const BY_WALL: f32 = 0.2;
-/// So hoch ist der höchste Wall eines Satzes mindestens.
-const LEADER: f32 = 1.6;
+const BY_FLOOD: f32 = 0.6;
 /// Schrittweite auf dem Weg (Kanalbreiten).
 const STEP: f32 = 0.02;
 /// So weit über beide Enden des Wegs reicht die Tabelle.
@@ -53,8 +56,8 @@ pub struct Walls {
 }
 
 /// `samples`: Alter und Steigung (Jahre je Zelle) der Texel eines Lappens, `per_cell`
-/// Texel je Zelle, `width` Kanalbreite (Zellen).
-pub fn walls(mut samples: Vec<[f32; 2]>, per_cell: f32, width: f32, seed: u32) -> Walls {
+/// Texel je Zelle, `width` Kanalbreite (Zellen), `now` das Jahr heute.
+pub fn walls(mut samples: Vec<[f32; 2]>, per_cell: f32, width: f32, now: f32) -> Walls {
     samples.sort_by(|a, b| a[0].total_cmp(&b[0]).then(a[1].total_cmp(&b[1])));
     let t = &samples;
     let mut out = Walls { at: Vec::new(), path: vec![[0.0, 0.0]], travel: 0.0, known: [0.0; 2] };
@@ -79,12 +82,12 @@ pub fn walls(mut samples: Vec<[f32; 2]>, per_cell: f32, width: f32, seed: u32) -
     if out.travel < MIN_TRAVEL {
         return out;
     }
-    out.place(seed);
+    out.place(now);
     out
 }
 
 impl Walls {
-    fn place(&mut self, seed: u32) {
+    fn place(&mut self, now: f32) {
         // ln(Jahre je Kanalbreite) entlang des Wegs, über 0,14 Breiten gemittelt.
         let count = (self.travel / STEP) as usize + 1;
         let raw: Vec<f32> = (0..count).map(|k| self.age_at(k as f32 * STEP)).collect();
@@ -95,41 +98,36 @@ impl Walls {
             })
             .collect();
         let mean = stay.iter().sum::<f32>() / count as f32;
-        let still = |s: f32| (stay[((s / STEP) as usize).min(count - 1)] - mean).clamp(-1.2, 1.2);
-        let strength = |k: u32| normal(seed, 2 * k + 1);
-        let mut ways = vec![FIRST];
-        loop {
-            let at = ways[ways.len() - 1];
-            let k = ways.len() as u32;
-            let flood = BY_FLOOD[0] * normal(seed, 2 * k) + BY_WALL * (strength(k - 1) + strength(k));
-            let want = (SPACING * (flood - BY_PACE[0] * still(at + 0.3)).exp()).clamp(GAPS[0], GAPS[1]);
-            let (lo, hi) = (at + 0.75 * want, (at + 1.3 * want).min(self.travel));
-            if lo > self.travel - 0.08 {
-                break;
-            }
-            // In der Nähe des Solls bevorzugt dort, wo das Ufer lange stand.
-            let score = |s: f32| still(s) - 0.8 * ((s - at - want) / (0.3 * want)).powi(2);
-            let steps = ((hi - lo) / STEP) as usize;
-            let best = (0..=steps).map(|k| lo + k as f32 * STEP).max_by(|a, b| score(*a).total_cmp(&score(*b)));
-            ways.push(best.unwrap_or(lo));
-        }
-        let gap = |k: usize| if k == 0 { f32::MAX } else { ways[k] - ways[k - 1] };
-        self.at = (0..ways.len())
-            .map(|k| {
-                let flood = BY_FLOOD[1] * strength(k as u32);
-                let hub = (BY_PACE[1] * still(ways[k]) + flood - 0.2).exp().clamp(0.12, 2.2);
-                // Dicht hintereinander ist kein Platz für zwei hohe.
-                let room = gap(k).min(if k + 1 < ways.len() { gap(k + 1) } else { f32::MAX });
-                Shore { year: self.age_at(ways[k]), way: ways[k], hub: hub * (room / 0.4).min(1.0) }
+        let at = |way: f32| ((way / STEP) as usize).min(count - 1);
+        let still = |way: f32| (stay[at(way)] - mean).clamp(-1.2, 1.2);
+        // Alle Hochwasser, solange das Ufer hier wanderte, das stärkste zuerst. `rank`: Stärke
+        // gegen das, was in der Zeit für einen Wallabstand zu erwarten ist.
+        let last = self.path[self.path.len() - 1][0];
+        let numbers = ((now - last) / FLOOD_YEARS).floor() as i32..=((now - self.path[0][0]) / FLOOD_YEARS) as i32;
+        let mut floods: Vec<(f32, f32, i32)> = numbers
+            .filter_map(|number| {
+                let (year, strength) = flood(number);
+                let way = self.way_at(now - year);
+                let usual = (stay[at(way)] + (SPACING / FLOOD_YEARS).ln()).max(0.0);
+                let inside = way > MARGIN && way < self.travel - MARGIN;
+                inside.then_some((way, (strength - usual).clamp(-2.0, 4.0), number))
             })
             .collect();
-        // Das letzte Ufer vor dem Verlassen trägt die Form des früheren Laufs.
-        self.at[0].hub = self.at[0].hub.max(1.2);
-        // Ein Hochwasser überragt die anderen: an diesem Wall hält sich das Auge fest.
-        if let Some(leader) = self.at.iter_mut().skip(1).max_by(|a, b| a.hub.total_cmp(&b.hub)) {
-            leader.hub = leader.hub.max(LEADER);
+        floods.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.2.cmp(&b.2)));
+        // Ein schwächeres findet nur Platz, wo ihm kein stärkeres zu nahe steht: ein neuer
+        // Wall am jungen Ufer ändert damit nichts an den alten.
+        let mut taken: Vec<(f32, f32)> = Vec::new();
+        for (way, rank, number) in floods {
+            if taken.iter().any(|&(other, room)| (other - way).abs() < room) {
+                continue;
+            }
+            let spread = ROOM_BY[0] * rank + ROOM_BY[1] * normal(number as u32, 1) - BY_PACE[0] * still(way);
+            taken.push((way, (ROOM * spread.exp()).clamp(ROOM_LIMITS[0], ROOM_LIMITS[1])));
+            let hub = (BY_PACE[1] * still(way) + BY_FLOOD * (rank - 0.5)).exp().clamp(0.12, 2.2);
+            self.at.push(Shore { year: self.age_at(way), way, hub, flood: number });
         }
-        let spread = ways.iter().map(|&s| still(s).powi(2)).sum::<f32>() / ways.len() as f32;
+        self.at.sort_by(|a, b| a.way.total_cmp(&b.way));
+        let spread = self.at.iter().map(|s| still(s.way).powi(2)).sum::<f32>() / self.at.len().max(1) as f32;
         self.known = BY_PACE.map(|e| e * spread.sqrt());
     }
 
@@ -201,7 +199,7 @@ impl Table {
             let count = ((l.travel + 2.0 * PAD) / step).ceil() as usize + 2;
             for (level, kept) in levels(&l.at).into_iter().enumerate() {
                 // An beiden Enden ein Wall ohne Höhe.
-                let end = |way: f32| Shore { year: 0.0, way, hub: 0.0 };
+                let end = |way: f32| Shore { year: 0.0, way, hub: 0.0, flood: 0 };
                 let row: Vec<Shore> = std::iter::once(end(-PAD - 0.1))
                     .chain(kept)
                     .chain([end(l.travel + PAD + 0.1), end(l.travel + PAD + 1.0)])
@@ -235,15 +233,13 @@ impl Table {
 }
 
 /// Die Wälle je Stufe: Stufe L behält die höchsten im Abstand von mindestens
-/// 0,35 · 2^L Kanalbreiten. Jede Stufe ist eine Auswahl der feineren, der jüngste Wall
-/// bleibt in allen.
+/// 0,35 · 2^L Kanalbreiten. Jede Stufe ist eine Auswahl der feineren.
 fn levels(at: &[Shore]) -> [Vec<Shore>; LEVELS] {
     let mut kept: Vec<usize> = (0..at.len()).collect();
     std::array::from_fn(|level| {
         if level > 0 {
             let mut order = kept.clone();
             order.sort_by(|&a, &b| at[b].hub.total_cmp(&at[a].hub).then(a.cmp(&b)));
-            order.sort_by_key(|&k| k != 0);
             let mut chosen: Vec<usize> = Vec::new();
             for k in order {
                 if chosen.iter().all(|&m| (at[m].way - at[k].way).abs() >= 0.35 * (1 << level) as f32) {
@@ -255,6 +251,12 @@ fn levels(at: &[Shore]) -> [Vec<Shore>; LEVELS] {
         }
         kept.iter().map(|&k| at[k]).collect()
     })
+}
+
+/// Jahr und Stärke (exponentiell verteilt, Mittel 1) eines Hochwassers der Chronik.
+fn flood(number: i32) -> (f32, f32) {
+    let year = (number as f32 + chance(number as u32, 11)) * FLOOD_YEARS;
+    (year, -(1.0 - chance(number as u32, 12)).max(1e-4).ln())
 }
 
 /// 0…1, nur aus zwei Nummern.

@@ -41,8 +41,13 @@ const DOUBT: [f32; 2] = [0.15, 0.3];
 /// Lagefehler der Sim) schwankt der Weg entlang der Linie, damit Nachbarn einander
 /// näher kommen und wieder auseinanderlaufen.
 const DRIFT: f32 = 0.15;
-/// Länge (Kanalbreiten), über die ein Wall anschwillt und ausläuft.
+/// Über so viele Jahre ändert sich das Muster dieser Schwankung.
+const DRIFT_YEARS: f32 = 800.0;
+/// Länge (`PATCH`), über die ein Wall anschwillt und ausläuft.
 const RUN: f32 = 1.8;
+/// Maß für Muster am Ort (Zellen), rund eine Kanalbreite. Fest statt gemessen: sonst
+/// verschöbe jede Änderung der Breite das Muster der ganzen Welt.
+const PATCH: f32 = 6.0;
 /// Ein Kamm, dessen Linie höchstens zu diesem Anteil am Rand des Lappens endet,
 /// liefe im Kreis.
 const OPEN_ENDS: f32 = 0.25;
@@ -146,24 +151,24 @@ pub fn lobes(
         let width = width_at([m[0], m[1]]);
         let covered = || members[l].iter().filter(|&&k| texels[k].cover > 0.5);
         let samples = covered().map(|&k| [plane[k].age, plane[k].slope[0].hypot(plane[k].slope[1])]).collect();
-        let mut walls = walls(samples, per_cell, width, l as u32);
+        let mut walls = walls(samples, per_cell, width, now);
         let mut own = vec![[0.0f32, 1.0]; members[l].len()];
         let mut rings = 0;
         if !walls.at.is_empty() {
-            let at = |k: usize| [k % res, k / res].map(|c| c as f32 / (RES_PER_CELL as f32 * width));
+            let at = |k: usize| [k % res, k / res].map(|c| c as f32 / (RES_PER_CELL as f32 * PATCH));
             let mut way: Vec<f32> = members[l].iter().map(|&k| walls.way_at(plane[k].age)).collect();
             doubt(&mut walls, &members[l], &way, &plane, |t| value[map.cell(t).0], width);
             for (w, &k) in way.iter_mut().zip(&members[l]) {
-                let ([x, z], layer) = (at(k), *w / 0.7);
-                let level = |d: f32| noise(x / 2.5, z / 2.5, (l as u32) << 8 | (layer + d) as u32);
-                *w += DRIFT * lerp(level(0.0), level(1.0), smoothstep(0.0, 1.0, layer.fract()));
+                let ([x, z], layer) = (at(k), (now - plane[k].age) / DRIFT_YEARS);
+                let level = |d: i32| noise(x / 2.5, z / 2.5, (layer.floor() as i32 + d) as u32);
+                *w += DRIFT * lerp(level(0), level(1), smoothstep(0.0, 1.0, layer - layer.floor()));
             }
             let index = Index::new(res, &members[l]);
             rings = open_rings(&index, &members[l], &walls, &mut way);
             soften(&index, &members[l], &mut way);
             for ((o, w), &k) in own.iter_mut().zip(way).zip(&members[l]) {
                 let [x, z] = at(k);
-                *o = [w, walls.between(w).into_iter().map(|(i, p)| p * run(&walls.at[i], l, i, x, z)).sum()];
+                *o = [w, walls.between(w).into_iter().map(|(i, p)| p * run(&walls.at[i], x, z)).sum()];
             }
         }
         let age = median(covered().map(|&k| plane[k].age).collect()).unwrap_or(0.0);
@@ -428,10 +433,10 @@ fn doubt(walls: &mut Walls, members: &[usize], way: &[f32], plane: &[Plane], raw
     }
 }
 
-/// Wie hoch der Wall `k` des Lappens an diesem Ort (Kanalbreiten) im Vergleich zu
-/// seinem Mittel ist: schwache brechen ab und setzen neu an, starke laufen durch.
-fn run(wall: &Shore, lobe: usize, k: usize, x: f32, z: f32) -> f32 {
-    let seed = (lobe as u32).wrapping_mul(977) ^ (k as u32) << 16;
+/// Wie hoch ein Wall an diesem Ort (`PATCH`) im Vergleich zu seinem Mittel ist: schwache
+/// brechen ab und setzen neu an, starke laufen durch.
+fn run(wall: &Shore, x: f32, z: f32) -> f32 {
+    let seed = (wall.flood as u32).wrapping_mul(977);
     let strong = smoothstep(0.5, 1.5, wall.hub);
     let from = lerp(-0.1, -1.1, strong);
     1.15 * smoothstep(from, from + lerp(0.35, 1.1, strong), noise(x / RUN, z / RUN, seed))

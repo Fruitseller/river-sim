@@ -42,9 +42,11 @@ dasselbe in Rust.
 3. *Weg und Tempo* (`shores.rs`). Zwischen zwei Altern liegt die Fläche dazwischen
    geteilt durch die Länge der Linie: die Strecke, um die das Ufer wanderte. Jahre je
    Strecke sind sein Tempo. Wo es schnell ging, stehen die Wälle weit auseinander und
-   bleiben flach; wo das Ufer stand, wuchs ein hoher. Dazu streut jedes Hochwasser um
-   sich selbst. Abstand 0,24–2,4 Kanalbreiten, Mittel gut eine halbe (Strick et al.
-   2018). In jedem Satz überragt ein Wall die anderen; neben hohen Wällen liegen breite
+   bleiben flach; wo das Ufer stand, wuchs ein hoher. Welches Hochwasser wie stark war,
+   steht in EINER Chronik für die ganze Aue, fest am absoluten Jahr: läuft die Welt
+   weiter, bleibt jeder Wall, wo er steht, und nur am jungen Ufer kommen neue dazu. Ein
+   schwächeres findet nur Platz, wo kein stärkeres zu nahe steht. Abstand 0,22 bis gut 2
+   Kanalbreiten, Mittel eine halbe (Strick et al. 2018); neben hohen Wällen liegen breite
    Senken.
 4. *Auslaufen und Gabeln.* Der Weg schwankt entlang der Linie um 0,15 Breiten (weniger
    als der Lagefehler der Sim): Nachbarn laufen zusammen und auseinander. Schwache Wälle
