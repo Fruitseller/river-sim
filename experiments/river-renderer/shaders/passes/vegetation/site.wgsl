@@ -256,8 +256,8 @@ fn cs_site(@builtin(global_invocation_id) id: vec3<u32>) {
         site = mix(textureLoad(site_then, id.xy, 0), site, fresh) + dice;
         ground = mix(textureLoad(ground_then, id.xy, 0), ground, fresh) + dice.wzyx;
         // Das Ufer wartet nicht.
-        site.r = min(site.r, smoothstep(0.07, 0.13, shore_gap) * smoothstep(0.0, 0.03, water.b));
-        ground.r = min(ground.r, smoothstep(0.02, 0.06, shore_gap) * smoothstep(0.0, 0.02, water.b));
+        site.r = min(site.r, smoothstep(0.30, 0.55, smoothstep(0.07, 0.13, shore_gap) * smoothstep(0.0, 0.03, water.b)));
+        ground.r = min(ground.r, 1.7 * smoothstep(0.02, 0.06, shore_gap) * smoothstep(0.0, 0.02, water.b));
     }
     textureStore(site_out, id.xy, site);
     textureStore(ground_out, id.xy, ground);

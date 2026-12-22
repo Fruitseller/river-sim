@@ -646,6 +646,9 @@ fn small_changes_keep_the_forest() {
                 let row = compare(name, &before, &plant(&dir, memory.then_some(&old)).0);
                 if what.is_empty() {
                     assert_eq!(row, [0.0; 8], "gleiche Sim, anderer Wald");
+                } else if memory {
+                    // Verschwunden und neu, wo die Waldmaske der Sim gleich blieb.
+                    assert!(row[2] + row[5] < 1.0, "Wald springt: {row:?}");
                 }
             }
         }

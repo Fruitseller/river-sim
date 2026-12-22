@@ -3,6 +3,7 @@
 //! ```text
 //! rr shot    <export> --out bild.png [--size BxH] [--set name=wert]… [--accumulate N] [--timings]
 //!            [--time sekunden] [--eye x,y,z --look x,y,z | --orbit x,z,abstand,yaw,pitch]   (eigene Kamera, auch bench, path, sweep)
+//!            [--after <export>[,<export>…]]   frühere Stände derselben Welt: ihr Wald wächst weiter
 //! rr view    <export> [--set name=wert]…
 //! rr bench   <export> [--seconds N] [--size BxH] [--path name] [--window 1 [--vsync 1]] [--json datei]
 //! rr path    <export> [--path name|datei.json] [--out ordner] [--mp4 datei] [--resolved datei.json]
@@ -136,7 +137,7 @@ impl Args {
 }
 
 const USAGE: &str =
-    "rr shot    <export> --out bild.png [--size BxH] [--set name=wert]... [--accumulate N] [--time S] [--timings]
+    "rr shot    <export> --out bild.png [--size BxH] [--set name=wert]... [--accumulate N] [--time S] [--timings] [--after <export>[,<export>...]]
            [--eye x,y,z --look x,y,z | --orbit x,z,abstand,yaw,pitch] [--mood abend|gegenlicht|morgendunst]
            [--look klar|natur|diorama] (auch bench, path, sweep; --mood und --look überall)
 rr view    <export> [--set name=wert]...
@@ -211,7 +212,21 @@ fn offscreen_renderer(args: &Args) -> anyhow::Result<(Gpu, Renderer, Offscreen, 
     if !args.sets.iter().any(|s| s.starts_with("water_sim_budget")) {
         switches.set("water_sim_budget", 0.0).map_err(anyhow::Error::msg)?;
     }
+    let mut older = None;
+    for dir in args.opt("after").iter().flat_map(|v| v.split(',')) {
+        let scene = scene::Scene::load(Path::new(dir)).with_context(|| format!("--after {dir}"))?;
+        let small = [64, 64];
+        let mut r = Renderer::new(&gpu, scene, switches.clone(), &args.shader_dir(), Offscreen::FORMAT, small)?;
+        if let Some(old) = &older {
+            r.inherit(&gpu, old);
+        }
+        r.render(&gpu, &camera, 0.0, 0.0, &Offscreen::new(&gpu.device, small).view);
+        older = Some(r);
+    }
     let renderer = Renderer::new(&gpu, scene, switches, &args.shader_dir(), Offscreen::FORMAT, size)?;
+    if let Some(old) = &older {
+        renderer.inherit(&gpu, old);
+    }
     let offscreen = Offscreen::new(&gpu.device, size);
     Ok((gpu, renderer, offscreen, camera))
 }

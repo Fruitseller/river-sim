@@ -88,11 +88,10 @@ fn cs_candidates(@builtin(global_invocation_id) id: vec3<u32>) {
         return;
     }
     let s = textureSampleLevel(site_tex, samp_linear, uv, 0.0);
-    let w = textureSampleLevel(shore, samp_linear, uv, 0.0);
     // Der Bestand des Vorgängers liegt noch in `state` und `candidates`: Baum bleibt Baum,
     // Lücke bleibt Lücke, bis der Platz an der Reihe ist.
     if (hash4(c, 277u ^ memory.salt).x >= renewal(xz)) {
-        if (before == ALIVE && min(w.r, w.g) > 0.07 && w.b > 0.0) {
+        if (before == ALIVE && s.r > 0.0) {
             // Wer steht, hat den Platz: kein Neuer verdrängt ihn.
             candidates[k].prio = max(candidates[k].prio, r.w * 1e-3 + STANDING);
             candidates[k].extra = select(0u, PLANT_COVERED, interior(xz));
@@ -104,6 +103,7 @@ fn cs_candidates(@builtin(global_invocation_id) id: vec3<u32>) {
         return;
     }
     let g = textureSampleLevel(ground_tex, samp_linear, uv, 0.0);
+    let w = textureSampleLevel(shore, samp_linear, uv, 0.0);
     let q = hash4(c, 237u);
     let t = hash4(c, 238u);
     let u = horst(xz, q.x);
