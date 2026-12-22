@@ -28,7 +28,8 @@ enum Act {
     ExportView,
     Drive,
     Stroke,
-    /// Strich an dieser Stelle des Bilds (Anteile), `invert` = absenken.
+    /// Strich an dieser Stelle des Bilds (Anteile), `invert` = absenken. Wieder an derselben
+    /// Stelle trifft er denselben Ort der Welt: Der Hügel davor verdeckt ihn sonst.
     StrokeAt(Vec2, bool),
     StrokeEnd,
     /// Kamera auf den Durchlass, Pinsel auf seinen Anfang.
@@ -106,6 +107,8 @@ pub struct Script {
     tables: Vec<(String, f64, FrameTimes)>,
     /// Ort des Strichs und die Höhen vor ihm (ganze Welt).
     mark: Option<(Vec2, Vec<f32>)>,
+    /// Orte der Striche an festen Bildstellen (`Act::StrokeAt`).
+    spots: Vec<(Vec2, Vec2)>,
     /// Ansichten statt Urteil: nur messen.
     judge: bool,
     /// Längstes erlaubtes Bild (ms).
@@ -192,8 +195,8 @@ impl Script {
         let first = phases.len();
         for k in 0..if brush { (seconds / 6.0).ceil() as usize } else { 0 } {
             let at = [Vec2::new(0.5, 0.5), Vec2::new(0.3, 0.45), Vec2::new(0.66, 0.6)][k % 3];
-            phases.push(phase("Strich", Act::StrokeAt(at, k / 3 % 2 == 1), Until::After(0.8)));
-            phases.push(phase("danach", Act::StrokeEnd, Until::After(5.2)));
+            phases.push(phase("Strich", Act::StrokeAt(at, k / 3 % 2 == 1), Until::After(0.5)));
+            phases.push(phase("danach", Act::StrokeEnd, Until::After(5.5)));
         }
         if !brush {
             phases.push(phase("Zeitraffer", Act::Nothing, Until::After(seconds)));
@@ -259,6 +262,7 @@ impl Script {
             failures: Vec::new(),
             tables: Vec::new(),
             mark: None,
+            spots: Vec::new(),
             judge: true,
             longest: MAX_MS,
             strokes: 0,
@@ -390,6 +394,13 @@ impl Script {
             }
             Act::StrokeAt(at, invert) => {
                 game.cursor = Some(at * Vec2::new(size[0] as f32, size[1] as f32));
+                game.aim = None;
+                let known = self.spots.iter().find(|s| s.0 == at).map(|s| s.1);
+                let spot = known.or(game.pointer().map(|p| Vec2::new(p.x, p.z)));
+                if let Some(spot) = spot.filter(|_| known.is_none()) {
+                    self.spots.push((at, spot));
+                }
+                game.aim = spot;
                 game.invert = invert;
                 game.begin_stroke();
             }
