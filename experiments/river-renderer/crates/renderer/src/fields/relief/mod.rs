@@ -56,7 +56,7 @@ pub const SWITCHES: &[Switch] = &[
         doc: "Boden der Aue: Kies auf jungen Wällen, Auelehm in Senken, Torf in Altarmen, nach Alter",
     },
     Switch { name: "relief_res", default: 2048.0, doc: "Fensterkante der Relief-Stufen in Texeln, wirkt nach R" },
-    Switch { name: "relief_levels", default: 5.0, doc: "Relief-Stufen um die Kamera über der Weltstufe (0…5)" },
+    Switch { name: "relief_levels", default: 4.0, doc: "Relief-Stufen um die Kamera über der Weltstufe (0…4)" },
     Switch { name: "relief_budget", default: 1.5, doc: "Neu gebackene Relief-Texel je Bild (Mio.) bei Kamerafahrt" },
 ];
 
@@ -75,7 +75,7 @@ const DEPENDS: &[&str] = &[
 const SHADE_DEPENDS: &[&str] = &["sun_elevation", "sun_azimuth"];
 
 /// Fenster-Stufen über der Weltstufe (Speicher wird für alle angelegt).
-const LEVELS: usize = 5;
+const LEVELS: usize = 4;
 /// Gewünschte Texel je Bildpunkt, bis zu der eine Stufe gebraucht wird.
 const TEXEL_PER_PIXEL: f32 = 0.9;
 /// Bildweite von `surface_top`, wie `height`.
