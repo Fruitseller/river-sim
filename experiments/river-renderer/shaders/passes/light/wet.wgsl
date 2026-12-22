@@ -5,6 +5,7 @@
 #import "common/gbuffer_read.wgsl"
 #import "common/light.wgsl"
 #import "common/relief_shade.wgsl"
+#import "common/aue.wgsl"
 
 // Flags des Geländes (passes/terrain/terrain.wgsl): 1 Ufer (schon nass), 2 Schnee und Eis. 4 ist
 // die Böe und zählt nicht: sonst bliebe die Wiese trocken, solange sie weht.
@@ -20,6 +21,7 @@ fn wet_surface(s: ptr<function, Surface>) {
     var minutes = 30.0;
     var dark = 0.80;
     var gloss = 0.50;
+    var stand = 0.0;                // stehendes Wasser 0…1
     switch ((*s).class_id) {
         case CLASS_ROCK, CLASS_TERRAIN: {
             if ((flags & WET_ALREADY) != 0u) {
@@ -44,6 +46,12 @@ fn wet_surface(s: ptr<function, Surface>) {
             minutes *= 1.0 + 5.0 * moist;
             dark = mix(dark, 0.95, moist);
             gloss = mix(gloss, 0.16, moist);
+            // In den tiefsten Senken und Altarmen steht es und versickert zuletzt.
+            if (moist > 0.03) {
+                let a = aue_at((*s).world.xz, 0.02);
+                let low = a.on * max(smoothstep(0.45, 0.80, -a.line) * (1.0 - 0.5 * smoothstep(6000.0, 14000.0, a.age)), smoothstep(0.35, 0.70, a.oxbow));
+                stand = smoothstep(0.25, 0.60, low * wet_at((*s).world, vec3<f32>(0.0, 1.0, 0.0), 180.0).film);
+            }
         }
         case CLASS_VEGETATION: {
             minutes = 40.0;
@@ -59,7 +67,7 @@ fn wet_surface(s: ptr<function, Surface>) {
     let film = wet_at((*s).world, (*s).normal, minutes).film;
     // In Senken steht das Wasser: der Spiegel liegt waagerecht, nicht auf der Krume. Ohne das
     // streut die raue Normale die Spiegelung weg, und die Senke ist nur dunkel.
-    let pool = 0.9 * film * smoothstep(0.35, 0.75, relief_moisture((*s).class_id, (*s).instance));
+    let pool = max(0.94 * stand, 0.9 * film * smoothstep(0.35, 0.75, relief_moisture((*s).class_id, (*s).instance)));
     if (pool > 0.0) {
         (*s).normal = normalize(mix((*s).normal, vec3<f32>(0.0, 1.0, 0.0), pool));
     }
@@ -70,4 +78,7 @@ fn wet_surface(s: ptr<function, Surface>) {
     }
     (*s).albedo *= mix(1.0, dark, film);
     (*s).roughness = mix((*s).roughness, min((*s).roughness, gloss), 0.85 * film);
+    // Der Film spiegelt den Himmel und verdunkelt den Boden darunter.
+    (*s).albedo *= mix(1.0, 0.45, stand);
+    (*s).roughness = mix((*s).roughness, 0.06, stand);
 }
