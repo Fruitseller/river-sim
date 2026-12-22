@@ -129,6 +129,11 @@ impl Lift {
         }
     }
 
+    /// Bezugshöhe dieses Stands minus die von `old` (Welt-Y): `V_alt` = `V` + dieser Sprung.
+    pub fn step_from(&self, old: &Lift) -> Vec<f32> {
+        self.base.iter().zip(&old.base).map(|(new, old)| (new - old) * self.scale).collect()
+    }
+
     /// `V` und Gefälle aus den Höhen; geänderte Zeilen, ohne und mit Rand fürs Gefälle.
     fn raise(&mut self) -> Option<(std::ops::Range<usize>, std::ops::Range<usize>)> {
         let n = self.n;

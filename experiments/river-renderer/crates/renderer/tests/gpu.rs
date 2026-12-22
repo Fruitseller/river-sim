@@ -1753,8 +1753,10 @@ fn the_ground_glides_from_the_old_state_into_the_new() {
     t.r.set_heights(&now);
     let old = views(&mut t, 0.0);
     let dir = renderer::resources::shaders();
-    let build =
-        |t: &Rig| Renderer::new(&t.gpu, scene(1.0), t.r.switches.clone(), &dir, Offscreen::FORMAT, SIZE).unwrap();
+    let build = |t: &Rig| {
+        Renderer::following(&t.gpu, scene(1.0), t.r.switches.clone(), &dir, Offscreen::FORMAT, SIZE, Some(t.r.carry()))
+            .unwrap()
+    };
     let mut alone = small_rig(scene(1.0), &sets);
     alone.frame(&camera);
     let expected = views(&mut alone, 0.0);

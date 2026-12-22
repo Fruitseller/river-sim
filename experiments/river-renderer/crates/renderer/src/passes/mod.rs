@@ -151,7 +151,7 @@ impl Passes {
 
     /// Kann der Stand mit der Form seines Vorgängers beginnen?
     pub fn can_glide(&self) -> bool {
-        self.rest.ready()
+        self.rest.followed()
     }
 
     /// Der nächste Stand löst `old` ab, s. `Renderer::continue_from`. `step`: Bezugshöhe des

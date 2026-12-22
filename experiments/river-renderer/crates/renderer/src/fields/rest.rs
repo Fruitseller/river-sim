@@ -119,8 +119,8 @@ impl Rest {
         pass.dispatch_workgroups(size.div_ceil(8), size.div_ceil(8), 1);
     }
 
-    /// Steht der Unterschied zum Vorgänger bereit?
-    pub fn ready(&self) -> bool {
-        self.followed && self.step.borrow().is_none()
+    /// Mit Vorgänger gebaut? Spätestens das erste Bild rechnet den Unterschied, bevor es zeichnet.
+    pub fn followed(&self) -> bool {
+        self.followed
     }
 }

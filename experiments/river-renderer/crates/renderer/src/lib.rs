@@ -199,10 +199,11 @@ impl Renderer {
 
     /// Löst `old` ab, einen Stand derselben Welt, unmittelbar vor dem ersten eigenen `render`:
     /// Das Gelände beginnt mit der Form, die `old` zeigte, und gleitet in `settle_seconds` in
-    /// die eigene. Dafür muss der Stand mit `carry` von `old` gebaut sein und seine Felder
-    /// müssen stehen (`advance`), sonst wechselt die Form hart. `old` rechnet danach nichts mehr.
+    /// die eigene. Dafür muss der Stand mit `carry` von `old` gebaut sein, sonst wechselt die Form
+    /// hart. `old` rechnet danach nichts mehr.
     pub fn continue_from(&mut self, old: &Renderer) {
         if self.settle_seconds > 0.0 && self.passes.can_glide() {
+            self.passes.continue_from(&old.passes, &self.lift.step_from(&old.lift));
             self.lift.continue_from(&old.lift);
             self.lift_changed = true;
             self.settle = [0.0; 2];
