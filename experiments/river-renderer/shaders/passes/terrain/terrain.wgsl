@@ -7,6 +7,7 @@
 #import "common/relief_shade.wgsl"
 #import "common/geology.wgsl"
 #import "common/fracture.wgsl"
+#import "common/meadow_wind.wgsl"
 #import "passes/terrain/relief.wgsl"
 
 // Ganzzahl-Einheiten je Weltkante (lod::UNITS).
@@ -204,8 +205,21 @@ fn fs_main(in: VsOut) -> GBufferOut {
         n = normalize(n + (g.bump - n * dot(g.bump, n)) * (0.6 * soft));
     }
 
-    var s = geo_surface(in.world, n, albedo, alb.a, select(CLASS_TERRAIN, CLASS_ROCK, w.r > 0.5));
     let snow = min(albedo.r, albedo.g) > 0.42;
+    // Böe auf der Wiese, auch wo kein Halm mehr steht. Grün genug heißt Wiese: Rohboden,
+    // Schlick und Sand legen sich nicht.
+    var rough = alb.a;
+    let turf = (1.0 - w.r) * (1.0 - w.g) * smoothstep(0.78, 0.90, albedo.g / max(albedo.r, 1e-4)) * select(1.0, 0.0, snow);
+    if (turf > 0.05 && sw_on(SW_SURFACE_GUST)) {
+        let wind = wind_at(in.world.xz, MEADOW_WIND_HEIGHT, frame.time.x);
+        let flash = sw(SW_SURFACE_GUST) * turf * meadow_flash(wind);
+        if (flash > 0.01) {
+            albedo = meadow_laid(albedo, flash * meadow_silk(in.world.xz, wind.dir, px));
+            rough = mix(rough, 0.6, 0.6 * flash);
+        }
+    }
+
+    var s = geo_surface(in.world, n, albedo, rough, select(CLASS_TERRAIN, CLASS_ROCK, w.r > 0.5));
     s.flags = select(0u, GROUND_WET, w.b > 0.5) | select(0u, GROUND_LOOSE, w.g > 0.5)
         | select(0u, select(GROUND_SNOW, GROUND_ICE, alb.a < 0.4), snow);
     if (sw_on(SW_SURFACE_SHADE)) {

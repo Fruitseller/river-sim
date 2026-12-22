@@ -87,7 +87,7 @@ scripts/motion.sh $E ausgabe/ [rr-Argumente…]     # Clips mit/ohne TAAU, Flimm
 Schalter (`--set name=wert`, im Viewer per Taste; Liste druckt jeder Lauf):
 `jitter render_scale channel_res river_min_q channel_carve aue_relief height_res surface_godot surface_synth surface_talus surface_route terrain terrain_px terrain_morph
 synth_budget surface_rock surface_material surface_micro surface_top relief_res relief_levels relief_budget
-surface_detail surface_space surface_shade surface_debug aue_ground boulders water water_* vegetation veg_meadow
+surface_detail surface_space surface_gust surface_shade surface_debug aue_ground boulders water water_* vegetation veg_meadow
 veg_size veg_symbol veg_river_sight veg_thin veg_full veg_budget veg_prune veg_occlude veg_aggregate veg_fade
 veg_leaf_split veg_aue veg_wind veg_sheen veg_ao veg_ao_baked veg_debug sun sky_light debug_view
 sun_disk stress taa taa_frames taa_clip dof dof_tilt bloom sharpen exposure tonemap`, Licht und Luft s. u. `debug_view`: 1 Albedo,
@@ -406,6 +406,8 @@ magenta. `rr sweep … --arc 0 --zoom 1 --ramp veg_budget=0.45:0.3` zeigt nur LO
 - **Wände:** Das Relief liegt in der Aufsicht, an Wänden wird sein feines Muster zu senkrechten Schlieren.
   Wo es gestreckt oder zu grob ist, liest das Bild nur die grobe Form und holt das Feine je Bildpunkt aus
   dem Raum (`surface_space`; 0 zeigt die Schlieren).
+- **Böe auf der Wiese:** `common/meadow_wind.wgsl` (`meadow_flash`) ist die eine Kurve für die ferne Wiese
+  und das echte Gras: gleiche Phase, gleiche Stärke (`surface_gust`; Gras: `veg_sheen`).
 - **Wiesenton:** `common/meadow_tone.wgsl` für Boden und Büschel, abgeglichen auf Rot ≈ Grün im
   besonnten Bild (Zielbilder d/e/f).
 - **Boden für den Bewuchs** (`fields::Ground` entsteht VOR `VegetationPass::new`, die Felder sind dort bindbar):
