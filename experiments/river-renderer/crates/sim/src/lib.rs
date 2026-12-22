@@ -10,7 +10,7 @@ mod bridge;
 mod engine;
 
 #[cfg(feature = "bridge")]
-pub use bridge::{LiveWorld, build_scene};
+pub use bridge::{LiveWorld, build_scene, build_scene_with};
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -27,28 +27,39 @@ pub enum Command {
     /// Jahre je Sekunde, 0 = Pause. Takt (0,25 s) und Deckel (240 J. je Schritt)
     /// liegen im Sim-Thread.
     Rate(f64),
-    /// Ab hier ruhen Zeitraffer und Sprung, bis [`Command::StrokeEnd`].
+    /// Ab hier ruhen Zeitraffer, Sprung und volle Pakete, bis
+    /// [`Command::StrokeEnd`]: der Thread rechnet nur Hiebe, die Höhe fließt.
     StrokeBegin,
     /// Wirkt nur innerhalb eines Strichs. Neu und Laden beenden ihn: Hiebe, die
     /// noch der alten Welt galten, verfallen. Wartende Hiebe geben EIN `Fast`.
     Dab(Dab),
-    /// Abfluss neu, danach ein `Fast` mit [`Trigger::Settled`].
+    /// Abfluss neu (im Strich bleibt er alt), danach ein `Fast` mit [`Trigger::Settled`].
     StrokeEnd,
-    /// Mehrere offene Anforderungen fallen zu EINER zusammen.
+    /// Mehrere offene Anforderungen fallen zu EINER zusammen. Im Strich wartet sie
+    /// auf dessen Ende.
     RequestFull,
-    /// Neue Welt. Hält Zeitraffer und Sprung an.
+    /// Neue Welt. Der Zeitraffer läuft in seinem Tempo weiter, ein Sprung endet
+    /// (Godot führte ihn auf der neuen Insel fort). Seed: [`next_seed`].
     Generate { seed: u32 },
     /// Ersetzt die Welt durch einen Spielstand, hält Zeitraffer und Sprung an.
-    /// Bei Fehler (auch: anderes Gitter) bleibt die alte.
+    /// Bei Fehler (auch: anderes Gitter, laufender Sprung) bleibt die alte. Die
+    /// nächste Insel folgt weiter aus dem Seed der Sitzung, nicht dem geladenen.
     Load(PathBuf),
-    /// Schreibt den Spielstand, Antwort: [`Packet::Saved`].
+    /// Schreibt den Spielstand, Antwort: [`Packet::Saved`]. Im Sprung ein Fehler;
+    /// wer beim Beenden sichern will, schickt vorher [`Command::CancelJump`].
     Save(PathBuf),
     /// So viele Jahre so schnell wie möglich, in Stücken zu 2.000. Jedes Stück
     /// meldet ein `Fast` mit [`Trigger::JumpChunk`], das letzte `Settled`.
-    /// Mehrere Sprünge addieren sich.
+    /// Ein weiterer Sprung verfällt, solange einer läuft (Doppelklick).
     Jump(f64),
     /// Beendet den Sprung nach dem laufenden Stück mit einem `Settled`.
     CancelJump,
+}
+
+/// Seed der nächsten Insel, wie `Main.gd::_regen`. Das Spiel führt den Seed der
+/// Sitzung selbst; Laden ändert ihn nicht.
+pub fn next_seed(seed: u32) -> u32 {
+    ((u64::from(seed) * 16807 + 1) % 2_147_483_647) as u32
 }
 
 /// Ein Pinseleinsatz, schon mit der Zeit verrechnet

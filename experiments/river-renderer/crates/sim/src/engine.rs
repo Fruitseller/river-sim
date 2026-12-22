@@ -4,8 +4,8 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, SyncSender, TryRecvError};
-use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use crate::{Command, Dab, Packet, Stamp, Trigger, WorldSource};
@@ -15,8 +15,6 @@ const TICK: Duration = Duration::from_millis(250);
 const MAX_STEP_YEARS: f64 = 240.0;
 /// Stück eines Sprungs, dazwischen kommen Befehle an die Reihe.
 const JUMP_CHUNK_YEARS: f64 = 2000.0;
-/// Abfluss-Nachzug im Strich (`Main.gd`: `SCULPT_REFRESH_SECONDS`).
-const STROKE_FLOW: Duration = Duration::from_millis(150);
 /// Holt das Spiel nichts ab (verdecktes Fenster), wartet die Sim nach so vielen Paketen,
 /// statt je Takt 2 MB aufzustauen.
 const OUTBOX: usize = 16;
@@ -38,13 +36,15 @@ pub trait Backend {
     fn scene(&mut self) -> Result<scene::Scene>;
 }
 
-/// Verbindung des Hauptthreads zum Sim-Thread. `Drop` beendet ihn und wartet dabei
-/// höchstens den Schritt (oder die Erzeugung) ab, der gerade rechnet; Befehle davor,
-/// etwa ein `Save`, führt er noch aus.
+/// Verbindung des Hauptthreads zum Sim-Thread. `Drop` wartet NICHT auf ihn, denn
+/// Schritt und Erzeugung lassen sich nicht abbrechen: der Thread endet nach dem
+/// laufenden Aufruf von selbst, oder mit dem Prozess. Einzige Ausnahme ist ein offenes
+/// `Save`, das führt er noch zu Ende.
 pub struct Worker {
     commands: Option<Sender<Command>>,
     packets: Receiver<Packet>,
-    thread: Option<JoinHandle<()>>,
+    /// Geschickte, noch nicht ausgeführte `Save`.
+    saves: Arc<AtomicUsize>,
 }
 
 impl Worker {
@@ -52,15 +52,17 @@ impl Worker {
     pub fn spawn<B: Backend>(make: impl FnOnce() -> Result<B> + Send + 'static) -> Worker {
         let (commands, inbox) = mpsc::channel();
         let (outbox, packets) = mpsc::sync_channel(OUTBOX);
+        let saves = Arc::new(AtomicUsize::new(0));
+        let open_saves = saves.clone();
         let run = move || {
             raise_priority();
             match make() {
-                Ok(backend) => Engine::new(backend, outbox).run(&inbox),
+                Ok(backend) => Engine::new(backend, outbox, open_saves).run(&inbox),
                 Err(error) => drop(outbox.send(Packet::Error(error))),
             }
         };
-        let thread = std::thread::Builder::new().name("river-sim".into()).spawn(run).expect("Thread startet");
-        Worker { commands: Some(commands), packets, thread: Some(thread) }
+        std::thread::Builder::new().name("river-sim".into()).spawn(run).expect("Thread startet");
+        Worker { commands: Some(commands), packets, saves }
     }
 }
 
@@ -68,6 +70,9 @@ impl WorldSource for Worker {
     fn send(&mut self, command: Command) {
         // Scheitert nur, wenn der Thread tot ist; das meldet `try_recv`.
         if let Some(commands) = &self.commands {
+            if matches!(command, Command::Save(_)) {
+                self.saves.fetch_add(1, Ordering::Relaxed);
+            }
             let _ = commands.send(command);
         }
     }
@@ -88,11 +93,8 @@ impl WorldSource for Worker {
 impl Drop for Worker {
     fn drop(&mut self) {
         self.commands = None;
-        // Bis der Thread endet: sein voller Ausgang darf ihn nicht aufhalten.
-        while self.packets.recv().is_ok() {}
-        if let Some(thread) = self.thread.take() {
-            let _ = thread.join();
-        }
+        // Der Thread zählt herunter, BEVOR er antwortet. Stirbt er, scheitert `recv`.
+        while self.saves.load(Ordering::Relaxed) > 0 && self.packets.recv().is_ok() {}
     }
 }
 
@@ -116,7 +118,7 @@ struct Engine<B> {
     /// Hiebe seit dem letzten Paket bzw. seit dem letzten Abfluss-Nachzug.
     unsent: bool,
     stale: bool,
-    last_flow: Instant,
+    saves: Arc<AtomicUsize>,
 }
 
 /// Der Empfänger ist weg: aufhören.
@@ -124,7 +126,7 @@ struct Gone;
 type Sent = std::result::Result<(), Gone>;
 
 impl<B: Backend> Engine<B> {
-    fn new(backend: B, packets: SyncSender<Packet>) -> Self {
+    fn new(backend: B, packets: SyncSender<Packet>, saves: Arc<AtomicUsize>) -> Self {
         let now = Instant::now();
         Engine {
             backend,
@@ -141,7 +143,7 @@ impl<B: Backend> Engine<B> {
             stroking: false,
             unsent: false,
             stale: false,
-            last_flow: now,
+            saves,
         }
     }
 
@@ -173,12 +175,9 @@ impl<B: Backend> Engine<B> {
 
     /// Wie lange höchstens auf Befehle zu warten ist; `None` = bis einer kommt.
     fn idle(&self) -> Option<Duration> {
-        if self.want_full {
-            Some(Duration::ZERO)
-        } else if self.stroking {
-            // Der letzte Nachzug steht noch aus: der Zeiger ruht mit gedrückter Taste.
-            self.stale.then(|| STROKE_FLOW.saturating_sub(self.last_flow.elapsed()))
-        } else if self.jump > 0.0 {
+        if self.stroking {
+            None
+        } else if self.want_full || self.jump > 0.0 {
             Some(Duration::ZERO)
         } else if self.rate > 0.0 {
             Some(TICK.saturating_sub(self.tick.elapsed()))
@@ -188,17 +187,15 @@ impl<B: Backend> Engine<B> {
     }
 
     fn work(&mut self) -> Sent {
+        if self.idle() != Some(Duration::ZERO) {
+            return Ok(());
+        }
         if self.want_full {
             self.want_full = false;
             self.fresh_flow()?;
             return self.send_full();
         }
-        if self.idle() != Some(Duration::ZERO) {
-            return Ok(());
-        }
-        if self.stroking {
-            self.fresh_flow()
-        } else if self.jump > 0.0 {
+        if self.jump > 0.0 {
             let years = self.jump.min(JUMP_CHUNK_YEARS);
             self.jump -= years;
             let done = self.jump <= 0.0;
@@ -226,10 +223,7 @@ impl<B: Backend> Engine<B> {
                 self.rate = rate;
             }
             Command::Rate(rate) => self.fail(format!("Tempo {rate} ist keine Zahl ab 0"))?,
-            Command::StrokeBegin => {
-                self.stroking = true;
-                self.last_flow = Instant::now();
-            }
+            Command::StrokeBegin => self.stroking = true,
             Command::Dab(dab) if self.stroking => {
                 let done = self.backend.dab(&dab);
                 if self.check(done)?.is_some() {
@@ -251,14 +245,20 @@ impl<B: Backend> Engine<B> {
                     self.new_world()?;
                 }
             }
+            Command::Load(_) if self.jump > 0.0 => self.fail("Zeitsprung läuft, später laden".into())?,
             Command::Load(path) => {
                 let done = self.backend.load(&path);
                 if self.check(done)?.is_some() {
+                    self.rate = 0.0;
                     self.new_world()?;
                 }
             }
             Command::Save(path) => self.save(path)?,
-            Command::Jump(years) if years.is_finite() && years > 0.0 => self.jump += years,
+            Command::Jump(years) if years.is_finite() && years > 0.0 => {
+                if self.jump <= 0.0 {
+                    self.jump = years;
+                }
+            }
             Command::Jump(years) => self.fail(format!("Sprung um {years} Jahre geht nicht"))?,
             Command::CancelJump => {
                 if std::mem::take(&mut self.jump) > 0.0 {
@@ -276,7 +276,6 @@ impl<B: Backend> Engine<B> {
         self.state += 1;
         self.last = Trigger::Settled;
         self.want_full = false;
-        self.rate = 0.0;
         self.jump = 0.0;
         self.rest();
         (self.stroking, self.unsent, self.stale) = (false, false, false);
@@ -284,8 +283,13 @@ impl<B: Backend> Engine<B> {
     }
 
     fn save(&mut self, path: PathBuf) -> Sent {
-        self.fresh_flow()?;
-        let done = self.backend.save(&path);
+        let done = if self.jump > 0.0 {
+            Err("Zeitsprung läuft, später speichern".into())
+        } else {
+            self.fresh_flow()?;
+            self.backend.save(&path)
+        };
+        self.saves.fetch_sub(1, Ordering::Relaxed);
         match self.check(done)? {
             Some(bytes) => self.send(Packet::Saved { path, bytes }),
             None => Ok(()),
@@ -305,13 +309,7 @@ impl<B: Backend> Engine<B> {
     }
 
     fn flush_dabs(&mut self) -> Sent {
-        if !self.unsent {
-            return Ok(());
-        }
-        if self.last_flow.elapsed() >= STROKE_FLOW {
-            self.fresh_flow()?;
-        }
-        self.changed(Trigger::Stroke)
+        if self.unsent { self.changed(Trigger::Stroke) } else { Ok(()) }
     }
 
     /// Zieht Abfluss, Seen und Höhenbänder nach Hieben nach.
@@ -319,7 +317,6 @@ impl<B: Backend> Engine<B> {
         if std::mem::take(&mut self.stale) {
             let done = self.backend.recompute_flow();
             self.check(done)?;
-            self.last_flow = Instant::now();
             self.state += 1;
         }
         Ok(())

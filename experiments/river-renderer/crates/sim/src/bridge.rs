@@ -11,8 +11,7 @@ use crate::engine::{Backend, Result, Worker};
 use crate::{Command, Dab, Packet, Tool, WorldSource};
 
 /// Felder des vollen Pakets: alles, was `renderer` und `scene` lesen
-/// (`docs/LIVE_PLAN.md` § 2.2 und 2.4). `sim_flowWeight` kostet am meisten, die Brücke
-/// rechnet es beim Lesen nach.
+/// (`docs/LIVE_PLAN.md` § 2.2 und 2.4).
 const FIELDS: &[&str] = &[
     "heights",
     "filled",
@@ -47,7 +46,8 @@ const FIELDS: &[&str] = &[
     "sim_oxbow_age",
 ];
 
-/// Die echte Simulation hinter [`WorldSource`]. `Drop` wartet den laufenden Schritt ab.
+/// Die echte Simulation hinter [`WorldSource`]. `Drop` wartet nur ein offenes
+/// Speichern ab, das Spiel kann also jederzeit enden, auch während der Erzeugung.
 pub struct LiveWorld(Worker);
 
 impl LiveWorld {
@@ -60,7 +60,9 @@ impl LiveWorld {
     /// Kleinere oder kürzer eingelaufene Welt für Tests, s. [`World::with_grid`].
     pub fn with_grid(seed: u32, n: i32, settle_years: Option<f64>) -> LiveWorld {
         LiveWorld(Worker::spawn(move || {
-            let world = World::with_grid(seed, n, settle_years).map_err(text)?;
+            let mut world = World::with_grid(seed, n, settle_years).map_err(text)?;
+            // Nach dem Erzeugen immer, wie `Main.gd`; dieselbe Welt altert sonst anders.
+            world.recompute_flow().map_err(text)?;
             Ok(Bridge { world, settle_years })
         }))
     }
@@ -87,7 +89,8 @@ fn text(error: impl std::fmt::Display) -> String {
 
 impl Backend for Bridge {
     fn generate(&mut self, seed: u32) -> Result<()> {
-        self.world.generate(seed, self.settle_years).map_err(text)
+        self.world.generate(seed, self.settle_years).map_err(text)?;
+        self.world.recompute_flow().map_err(text)
     }
 
     fn load(&mut self, path: &Path) -> Result<()> {
@@ -139,10 +142,15 @@ impl Backend for Bridge {
 /// mit den Feldern, die der Renderer liest. Kopiert Felder, rechnet kein Gerinne.
 /// Kamera: Platzhalter, die setzt das Spiel.
 pub fn build_scene(world: &mut World) -> Result<Scene> {
+    build_scene_with(world, FIELDS)
+}
+
+/// Wie [`build_scene`], mit den genannten Feldern der Brücke.
+pub fn build_scene_with(world: &mut World, names: &[&str]) -> Result<Scene> {
     world.prepare_frame().map_err(text)?;
     let n = world.grid_size();
-    let mut buffers = Vec::with_capacity(FIELDS.len());
-    for &name in FIELDS {
+    let mut buffers = Vec::with_capacity(names.len());
+    for &name in names {
         let field =
             simbridge::fields().iter().find(|f| f.name == name).ok_or(format!("die Brücke kennt {name} nicht"))?;
         let bytes = world.field_bytes(name).map_err(text)?;

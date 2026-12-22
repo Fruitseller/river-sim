@@ -66,6 +66,7 @@ fn thread_equals_the_bridge() {
     assert_eq!(bytes as u64, std::fs::metadata(&path).unwrap().len());
 
     let mut direct = World::with_grid(SEED, 128, Some(400.0)).unwrap();
+    direct.recompute_flow().unwrap(); // wie Godot nach dem Erzeugen
     direct.step(300.0).unwrap();
     direct.brush(simbridge::Tool::Raise, 1.0, -2.0, 1.5, f64::from(0.7f32)).unwrap();
     direct.recompute_flow().unwrap();
@@ -73,6 +74,29 @@ fn thread_equals_the_bridge() {
     let mut saved = World::with_grid(1, 64, Some(0.0)).unwrap();
     saved.load(&path).unwrap();
     assert_eq!(saved.fingerprint().unwrap(), direct.fingerprint().unwrap());
+}
+
+/// Der Prozess endet mitten in der Erzeugung (rund 18 s) sofort und sauber. Nur ein
+/// eigener Prozess zeigt das: er ruft diesen Test mit gesetzter Variablen noch einmal.
+#[test]
+fn quitting_during_generation_is_immediate() {
+    const CHILD: &str = "SIM_TEST_QUIT";
+    if std::env::var_os(CHILD).is_some() {
+        let world = LiveWorld::start(SEED);
+        std::thread::sleep(Duration::from_millis(500));
+        drop(world);
+        return;
+    }
+    for _ in 0..5 {
+        let start = Instant::now();
+        let status = Process::new(std::env::current_exe().unwrap())
+            .args(["--exact", "quitting_during_generation_is_immediate"])
+            .env(CHILD, "1")
+            .status()
+            .unwrap();
+        assert!(status.success(), "{status}");
+        assert!(start.elapsed() < Duration::from_secs(5), "{:?}", start.elapsed());
+    }
 }
 
 /// Laden bringt die Welt samt Seed und Jahr zurück; ein anderes Gitter wird abgelehnt.

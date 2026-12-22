@@ -152,7 +152,7 @@ fn first_packet_is_full_even_if_commands_wait() {
 }
 
 #[test]
-fn waiting_dabs_make_one_packet_and_one_flow() {
+fn a_stroke_only_sends_heights_until_it_ends() {
     let (mut worker, log, gate) = start(Duration::ZERO);
     worker.send(Command::StrokeBegin);
     (0..50).for_each(|_| worker.send(Command::Dab(DAB)));
@@ -160,18 +160,18 @@ fn waiting_dabs_make_one_packet_and_one_flow() {
     assert_eq!(short(&next(&mut worker)), "full Settled 0");
     let Packet::Fast { trigger: Trigger::Stroke, heights, .. } = next(&mut worker) else { panic!("kein Strich") };
     assert_eq!(heights[0], 50.0);
-    // Der Zeiger ruht: der Abfluss kommt trotzdem nach, ohne weiteres Paket.
+    // Kein Abfluss und kein volles Paket hält den Strich auf.
+    worker.send(Command::RequestFull);
     quiet(&mut worker);
-    let flows = |log: &Log| log.lock().unwrap().iter().filter(|l| *l == "flow").count();
-    assert_eq!(flows(&log), 1);
-    // Am Strich-Ende ist er schon frisch.
+    let rest = |log: &Log| log.lock().unwrap().iter().filter(|l| *l != "dab").cloned().collect::<Vec<_>>();
+    assert_eq!(rest(&log), ["scene"]);
     worker.send(Command::StrokeEnd);
-    assert_eq!(short(&next(&mut worker)), "fast Settled 0");
-    assert_eq!(flows(&log), 1);
+    assert_eq!(take(&mut worker, 2), ["fast Settled 0", "full Settled 0"]);
+    assert_eq!(rest(&log), ["scene", "flow", "scene"]);
 }
 
 #[test]
-fn full_and_save_see_fresh_flow() {
+fn saving_in_a_stroke_sees_fresh_flow() {
     let (mut worker, log, gate) = start(Duration::ZERO);
     let path = PathBuf::from("welt");
     for command in [Command::StrokeBegin, Command::Dab(DAB), Command::Save(path)] {
@@ -179,10 +179,7 @@ fn full_and_save_see_fresh_flow() {
     }
     drop(gate);
     assert_eq!(take(&mut worker, 3), ["full Settled 0", "saved 7", "fast Stroke 0"]);
-    worker.send(Command::Dab(DAB));
-    worker.send(Command::RequestFull);
-    assert_eq!(take(&mut worker, 2), ["fast Stroke 0", "full Stroke 0"]);
-    assert_eq!(log.lock().unwrap()[..], ["scene", "dab", "flow", "save", "dab", "flow", "scene"]);
+    assert_eq!(log.lock().unwrap()[..], ["scene", "dab", "flow", "save"]);
 }
 
 #[test]
@@ -250,10 +247,46 @@ fn jump_runs_in_chunks_and_can_be_cancelled() {
     quiet(&mut worker);
 }
 
+/// Wie Godot: im Sprung kein zweiter, kein Speichern, kein Laden.
 #[test]
-fn a_new_world_stops_everything_and_starts_with_full() {
+fn a_running_jump_locks_jump_save_and_load() {
     let (mut worker, log, gate) = start(Duration::ZERO);
-    let old = [Command::StrokeBegin, Command::Dab(DAB), Command::Jump(1e5), Command::Rate(100.0)];
+    let welt = || PathBuf::from("welt");
+    for command in [Command::Jump(3000.0), Command::Jump(1e9), Command::Save(welt()), Command::Load(welt())] {
+        worker.send(command);
+    }
+    drop(gate);
+    let expected = [
+        "full Settled 0",
+        "error Zeitsprung läuft, später speichern",
+        "error Zeitsprung läuft, später laden",
+        "fast JumpChunk 2000",
+        "fast Settled 3000",
+    ];
+    assert_eq!(take(&mut worker, 5), expected);
+    quiet(&mut worker);
+    assert_eq!(log.lock().unwrap()[..], ["scene", "step 2000", "step 1000"]);
+}
+
+/// Wie Godot: „Neue Insel" lässt den Zeitraffer laufen, Laden hält ihn an.
+#[test]
+fn generate_keeps_the_rate_and_load_pauses() {
+    let (mut worker, _, gate) = start(Duration::ZERO);
+    worker.send(Command::Rate(100.0));
+    worker.send(Command::Generate { seed: 5 });
+    drop(gate);
+    assert_eq!(take(&mut worker, 2), ["full Settled 0", "full Settled 0"]);
+    assert!(matches!(next(&mut worker), Packet::Fast { trigger: Trigger::Timelapse, .. }));
+    worker.send(Command::Load("welt".into()));
+    while !matches!(next(&mut worker), Packet::Full { .. }) {}
+    quiet(&mut worker);
+    assert_eq!([crate::next_seed(1337), crate::next_seed(2_147_483_646)], [22_470_960, 2_147_466_841]);
+}
+
+#[test]
+fn a_new_world_ends_stroke_and_jump_and_starts_with_full() {
+    let (mut worker, log, gate) = start(Duration::ZERO);
+    let old = [Command::StrokeBegin, Command::Dab(DAB), Command::Jump(1e5)];
     old.into_iter().for_each(|c| worker.send(c));
     worker.send(Command::Generate { seed: 5 });
     worker.send(Command::Dab(DAB));
@@ -311,28 +344,36 @@ fn bad_values_are_errors_and_the_world_goes_on() {
     assert_eq!(short(&next(&mut worker)), "fast Stroke 0");
 }
 
-/// Beenden mitten im Schritt wartet ihn ab, führt wartende Befehle davor noch aus und
-/// bricht den Rest des Sprungs ab. Auch dann, wenn der Ausgang voll ist.
+/// Beenden wartet weder Schritt noch Erzeugung ab, ein offenes Speichern aber schon,
+/// auch bei vollem Ausgang.
 #[test]
-fn drop_during_a_step_saves_and_ends() {
-    let (mut worker, log, gate) = start(Duration::from_millis(200));
-    worker.send(Command::Jump(1e6));
-    drop(gate);
-    next(&mut worker);
-    while steps(&log) == 0 {
+fn drop_only_waits_for_an_open_save() {
+    let long = Duration::from_secs(3);
+    let (mut worker, log, gate) = start(long);
+    let begin = Instant::now();
+    drop(worker);
+    let (mut busy, steps_log, open) = start(long);
+    busy.send(Command::Jump(1e6));
+    drop(open);
+    while steps(&steps_log) == 0 {
         std::thread::yield_now();
     }
-    worker.send(Command::Save("welt".into()));
-    drop(worker);
-    let log = log.lock().unwrap();
-    assert!(log.contains(&"save".to_string()) && log.len() < 6, "{log:?}");
+    drop(busy);
+    assert!(begin.elapsed() < long / 2, "Drop hat gewartet");
+    drop(gate);
+    assert!(log.lock().unwrap().len() <= 1);
 
-    let (mut worker, full, gate) = start(Duration::ZERO);
+    let (next_worker, log, gate) = start(Duration::ZERO);
+    worker = next_worker;
+    // Der Ausgang läuft voll, bevor Abbruch und Speichern an die Reihe kommen.
     worker.send(Command::Jump(1e9));
     drop(gate);
     std::thread::sleep(Duration::from_millis(200));
-    assert!(steps(&full) <= OUTBOX + 1, "der Ausgang staut sich nicht");
+    assert!(steps(&log) <= OUTBOX + 1, "der Ausgang staut sich nicht");
+    worker.send(Command::CancelJump);
+    worker.send(Command::Save("welt".into()));
     drop(worker);
+    assert_eq!(log.lock().unwrap().last().unwrap(), "save");
 }
 
 #[test]
