@@ -1884,17 +1884,22 @@ fn advancing_in_slices_equals_the_first_frame() {
             texels.iter().map(|v| v.to_bits()).collect::<Vec<_>>()
         })
     };
-    let pairs = [(rig("vorab-ganz", &[]), rig("vorab", &[]), 0.05), (export_rig(&[]), export_rig(&[]), 6.0)];
-    for (whole, sliced, budget) in pairs {
-        let (Some(mut whole), Some(mut t)) = (whole, sliced) else { continue };
+    for (export, budget) in [(false, 0.05), (true, 6.0)] {
+        let new = |name| if export { export_rig(&[]) } else { rig(name, &[]) };
+        let Some(mut whole) = new("vorab-ganz") else { continue };
         let camera = whole.camera;
         whole.frame(&camera);
-        let mut times = Vec::new();
+        let Some(mut t) = new("vorab") else { continue };
+        // Wie bei der Übernahme im Spiel: der alte Stand lebt, der neue rechnet voraus.
+        let megabytes = |t: &Rig| renderer::memory::driver_bytes(&t.gpu.device).unwrap_or(0) / 1_000_000;
+        let before = megabytes(&t);
+        let (mut times, mut peak) = (Vec::new(), before);
         loop {
             let start = std::time::Instant::now();
             let done = t.r.advance(&t.gpu, &camera, budget);
             t.gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
             times.push(start.elapsed().as_secs_f64() * 1e3);
+            peak = peak.max(megabytes(&t));
             if done {
                 break;
             }
@@ -1913,10 +1918,12 @@ fn advancing_in_slices_equals_the_first_frame() {
         times.sort_by(f64::total_cmp);
         let sum: f64 = times.iter().sum();
         println!(
-            "Scheiben zu {budget} ms: {} Stück, zusammen {sum:.0} ms, Median {:.1}, größte {:.1}",
+            "Scheiben zu {budget} ms: {} Stück, zusammen {sum:.0} ms, Median {:.1}, größte {:.1}; \
+             Speicher {before} MB, Spitze {peak}, danach {}",
             times.len(),
             times[times.len() / 2],
-            times[times.len() - 1]
+            times[times.len() - 1],
+            megabytes(&t)
         );
     }
 }
