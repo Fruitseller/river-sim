@@ -215,7 +215,9 @@ fn texture(device: &wgpu::Device, label: &str, size: u32, layers: u32, mips: u32
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
         format,
-        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::STORAGE_BINDING,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING
+            | wgpu::TextureUsages::STORAGE_BINDING
+            | wgpu::TextureUsages::COPY_SRC, // Tests lesen zurück
         view_formats: &[],
         texture_binding_view_dimension: None,
     })
