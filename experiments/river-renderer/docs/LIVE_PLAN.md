@@ -1,6 +1,8 @@
 # Vom Prototyp zum Spiel: Live-Anbindung des Rust-Renderers
 
-Status: Plan, nur M0 (Messen) ist erledigt. Stand der Belege: Commit `62dcfa19`.
+Status: Plan, Fassung 2 nach dem Review vom 2026-12-22 (`LIVE_PLAN_REVIEW.md`, Zweig
+`t3/live-plan-review`). Erledigt ist nur der erste Teil von M0 (Messen). Stand der Belege:
+Renderer `82235e12`, Brücke `5b7ab4be` (Zweig `t3/sim-bridge`, noch nicht integriert).
 
 Ziel: Der Renderer unter `experiments/river-renderer` zeigt eine laufende Welt statt eines
 Exports, hat die Bedienung der Godot-Fassung und erscheint als Mac-App in einem von Hand
@@ -8,32 +10,39 @@ ausgelösten GitHub-Release. Die Simulationsphysik bleibt, wie sie ist.
 
 Kürzel in den Belegen:
 
-- `R/` = `experiments/river-renderer/crates/renderer/src/`
+- `R/` = `experiments/river-renderer/crates/renderer/src/`, `WGSL/` = `experiments/river-renderer/shaders/`
 - `S/` = `experiments/river-renderer/crates/scene/src/`
-- `V/` = `experiments/river-renderer/crates/viewer/src/`
+- `View/` = `experiments/river-renderer/crates/viewer/src/`
 - `Sim/` = `SimCore/Sources/SimCore/`, `Rend/` = `SimCore/Sources/SimRender/`
 - `Main.gd` = `game/scripts/Main.gd`
 
-**[Annahme]** heißt: nicht gemessen und nicht am Code belegt. Zahlen „M4 Max" stammen aus dem
-Auftrag oder aus `docs/perf-measurements.md`, Zahlen „VM" habe ich für diesen Plan auf einer
-Linux-VM mit 4 Kernen gemessen (Anhang A). VM-Zeiten zeigen Verhältnisse, keine Mac-Zeiten.
+Begriffe: `V` ist die Verschiebung aus § 3.3. A ist der gezeigte Detailstand, B der nächste. Die
+**Zeitrafferstufe** rechnet Höhe und Gerinne mit 2048², die **volle Stufe** mit 4096².
+
+**[Annahme]** heißt: nicht gemessen und nicht am Code belegt. **[gerechnet]** heißt: aus Formaten,
+Schrittlisten oder Messwerten im Text ausgerechnet. **[Setzung]** ist ein Schwellwert, den ich
+gewählt habe. Zahlen „M4 Max" stammen aus Anhang A, der README des Renderers oder
+`docs/perf-measurements.md`, Zahlen „VM" von einer Linux-VM mit 4 Kernen. VM-Zeiten zeigen
+Verhältnisse, keine Mac-Zeiten.
 
 ## Kurzfassung
 
 1. Die Sim läuft im selben Prozess, als Swift-Bibliothek mit C-ABI. Ein eigener Sim-Thread
    besitzt die `WorldSession` allein, der Hauptthread schickt Befehle und holt Ergebnisse ab.
-2. Der Renderer bekommt zwei Datenwege. Der schnelle bringt je Sim-Takt nur die Höhe und zeigt
-   sie als Verschiebung auf dem letzten Detailstand. Der langsame rechnet Gerinne, Synthese,
-   Relief und Pflanzen im Hintergrund neu und wird überblendet.
-3. Nur geänderte Kacheln zu rechnen lohnt sich im Zeitraffer nicht: Bei vier Takten sind
-   35 bis 64 % aller Kacheln betroffen, je nach Schwelle zwischen 0,02 und 0,002 Welteinheiten
-   (gemessen, Anhang A).
-4. Der größte unbekannte Posten ist CPU-Arbeit, die heute beim Laden läuft: `channel` und
-   `floodplain` brauchen auf der VM zusammen 8,5 bis 10 s je Weltstand, auf dem M4 Max 2,2 s
-   (M0, Anhang A). Ohne das doppelte `past` wären es rechnerisch 1,5 s: Das Gerinne kann auf
-   der CPU bleiben.
-5. Der erste spielbare Schnitt (M1) rechnet jeden Weltstand noch ganz neu. Er zeigt früh, ob
-   die Kette trägt. Flüssig wird sie erst mit M2 und M3.
+   Das steht auf `t3/sim-bridge` schon, ist aber nie auf macOS gelaufen.
+2. Der Renderer bekommt zwei Datenwege. Der schnelle bringt je Sim-Takt die Höhe und zeigt sie als
+   Verschiebung `V`. `V` wirkt nur dort, wo Geometrie ausgegeben wird. Alles Gebackene wird im
+   Bezugsraum von A abgefragt, sonst werden Hänge schwarz. Der langsame Weg rechnet Gerinne,
+   Synthese, Relief, Pflanzen und Licht im Hintergrund neu.
+3. Im Zeitraffer rechnet der langsame Weg immer in der Zeitrafferstufe. Die volle Stufe folgt bei
+   Pause und Strichende. Ein Detailstand ist damit rund 3 s alt, wenn er fertig eingeblendet ist
+   [gerechnet]. In voller Stufe wären es rund 5 s.
+4. Ob das Detail von Stand zu Stand ruhig bleibt, weiß niemand. Fünf Versuche in M0 klären das und
+   die übrigen Unbekannten, bevor jemand Pässe umbaut. Scheitert Versuch a und b oder Versuch c,
+   wird § 3 neu entworfen. Brücke, Bedienung und Release laufen davon unabhängig weiter.
+5. Der erste spielbare Schnitt (M1) baut je Weltstand einen neuen `Renderer` und zeigt analytisches
+   Wasser. Er stockt bei jeder Übernahme sichtbar. M2 nimmt die Stocker weg und schaltet hart um,
+   M3 blendet.
 
 ## 1. Zielarchitektur
 
@@ -52,102 +61,116 @@ Entscheidung: ein Prozess, Swift als dynamische Bibliothek mit C-ABI.
 Die Datenmenge entscheidet nichts: Ein voller Stand sind rund 37 MB (§ 2), einmal je Sekunde.
 Für den gemeinsamen Prozess spricht die kleinere Zahl beweglicher Teile.
 
-Neue Pakete:
+Pakete, die drei ersten gibt es auf `t3/sim-bridge`:
 
-- `experiments/river-renderer/simbridge/` ist ein Swift-Paket nach dem Muster von
-  `simexport/Package.swift` (tools 6.0, macOS 13, Pfad-Abhängigkeit auf `SimCore`), Produkt
-  `libriversim` (dynamisch), Einstiege per `@_cdecl`, dazu ein handgeschriebener C-Header.
-- `crates/sim` enthält die Rust-Seite: `extern "C"`, sichere Hülle, Sim-Thread, Befehle.
-  Ohne die Bibliothek muss der Rest des Workspace weiter bauen, sonst verliert der Renderer
-  seine heutigen Tests auf Rechnern ohne Swift.
-- `crates/game` ist das Spiel. `crates/viewer` bleibt Werkzeug für Shots, Benches und Kamerafahrten.
+- `experiments/river-renderer/simbridge/` ist das Swift-Paket, Produkt `RiverSimBridge`
+  (dynamisch), Einstiege per `@_cdecl`, Header `include/river_sim_bridge.h`.
+- `crates/simbridge` enthält `extern "C"` und die sichere Hülle `World`. `build.rs` baut die
+  Swift-Seite oder nimmt eine fertige Bibliothek aus `SIMBRIDGE_LIB_DIR`. Die Crate steht nicht in
+  `default-members`, der übrige Workspace baut also weiter ohne Swift.
+- `crates/sim` enthält Sim-Thread, Befehle und Pakete (`WorldSource`, `Command`, `Packet`). Die
+  echte Sim hängt am Feature `bridge`, Tests laufen mit einer Attrappe.
+- `crates/game` ist das Spiel und fehlt noch. `crates/viewer` bleibt Werkzeug für Shots, Benches
+  und Kamerafahrten.
 
 ### 1.2 Threads
 
 ```
 Hauptthread (winit)      Sim-Thread (Rust, besitzt WorldSession)    Feld-Worker (Rust)
-Eingabe, UI, Kamera  ──► Befehle in Reihenfolge ──► step/brush/…
-schnelles Paket      ◄── Höhe je Takt
-                         volles Paket (auf Anforderung) ──────────► channel, floodplain,
+Eingabe, UI, Kamera  ──► Command in Reihenfolge ──► step/brush/…
+Packet::Fast         ◄── Höhe und Seespiegel je Takt
+                         Packet::Full (auf RequestFull) ───────────► channel, floodplain,
                                                                     Synthese-Vorbereitung,
                                                                     Staging-Puffer füllen
 Detailstand abholen  ◄──────────────────────────────────────────── fertiges Bündel
-GPU-Arbeit in Scheiben, Überblenden
+GPU-Arbeit in Scheiben, Umschalten oder Blenden
 ```
 
-`WorldSession` verlangt genau einen Besitzer-Thread (`Rend/WorldSession.swift:29` ff.). Den
-stellt in Rust ein eigener Thread. Er ruft die synchronen Einstiege `step` und `renderFrame`
-statt `beginStep`/`stepReady`/`finishStep`.
-
-Das weicht von der Vorannahme im Auftrag ab, und zwar aus einem Grund: `beginStep` holt nur den
-Zeitraffer vom Hauptthread. `generate`, `load`, `save`, `recomputeFlow` und Sprünge blockieren
-Godot heute (`docs/perf-measurements.md` § L, „Offene Punkte"). Einlauf und Erzeugung dauerten
-auf der VM 18 bis 25 s, `recomputeFlow` 35 ms auf dem M4 Max. Mit einem Sim-Thread laufen alle
-Befehle auf demselben Weg im Hintergrund. Die Rechnung ist dieselbe:
-`testBackgroundStepsAreBitIdenticalToSynchronousSteps` in `WorldSessionTests.swift:222` prüft
-die Gleichheit beider Wege schon heute.
+`WorldSession` verlangt genau einen Besitzer-Thread (`Rend/WorldSession.swift:29` ff.). Den stellt
+in Rust ein eigener Thread, er ruft die synchronen Einstiege. `beginStep` holt nur den Zeitraffer
+vom Hauptthread. `generate`, `load`, `save`, `recomputeFlow` und Sprünge blockieren Godot heute
+(`docs/perf-measurements.md` § L, „Offene Punkte"). Einlauf und Erzeugung dauerten auf der VM 18
+bis 25 s. Mit einem Sim-Thread laufen alle Befehle auf demselben Weg im Hintergrund. Die Rechnung
+bleibt dieselbe, `testBackgroundStepsAreBitIdenticalToSynchronousSteps`
+(`WorldSessionTests.swift:222`) prüft beide Wege.
 
 Regeln:
 
 - Der Hauptthread wartet nie auf Sim oder Feld-Worker. Er liest Kanäle nur mit `try_recv`.
 - Der Sim-Thread beginnt einen Zeitrafferschritt nur, wenn kein Befehl wartet.
-- Pinselbefehle fasst er zusammen, bevor er `recomputeFlow` ruft.
-- Kommt ein Pinselstrich während eines Schritts, wartet der Befehl dessen Rest ab: höchstens
-  Schritt plus Frame, auf dem M4 Max 47–57 ms plus 31–37 ms (§ L). Godot lässt den Strich in
-  dieser Zeit aussetzen, hier geht nichts verloren.
-- Der Sim-Thread setzt auf dem Mac die QoS-Klasse `userInitiated` wie
-  `Rend/BackgroundJob.swift:57`. Ob `utility` ruhigere Bilder gibt, ist wie bei Godot ungemessen.
-- Sprünge laufen in 2.000-Jahre-Stücken. Zwischen den Stücken prüft der Thread auf Abbruch.
+- Kommt der erste Pinselhieb während eines Schritts, wartet er dessen Rest ab. Mit einem
+  angeforderten vollen Paket dahinter sind das auf dem M4 Max bis zu 94 ms (47–57 ms Schritt plus
+  31–37 ms Frame, § L). Sichtbar ist die Wartezeit nicht, weil der Renderer den Strich vorhersagt
+  (§ 3.8).
+- Der Sim-Thread setzt auf dem Mac die QoS-Klasse `userInitiated` wie `Rend/BackgroundJob.swift:57`.
+- Die Sim nutzt über `concurrentPerform` alle Kerne, Gerinne und Aue nehmen
+  `available_parallelism` (`S/channel/raster.rs:116`, `S/floodplain/mod.rs:341`). Beide laufen im
+  Zeitraffer gleichzeitig. Wie viel das kostet, misst Versuch d. Der Feld-Worker bekommt eine
+  einstellbare Thread-Obergrenze.
+- Sprünge laufen in 2.000-Jahre-Stücken. Zwischen den Stücken kommt `CancelJump` an die Reihe.
+- Jeder Aufruf der C-ABI läuft auf macOS in einem eigenen `autoreleasepool`. Der Sim-Thread ist ein
+  Rust-Thread ohne Run-Loop, `SimCore` legt selbst keinen Pool an. Objekte, die Foundation
+  autoreleast, lägen sonst bis zum Ende des Threads.
 
 ### 1.3 Besitz
 
 | Was | Besitzer |
 | --- | --- |
 | `Terrain`, `RenderState` | `WorldSession` auf dem Sim-Thread |
-| Paket (Puffer eines Stands) | Swift legt an, Rust hält einen Verweis und gibt ihn mit `rs_frame_release` frei |
+| Paket | Rust. `rsb_read_field` kopiert in einen Puffer des Aufrufers, Swift gibt keinen Speicher heraus |
 | Gezeigter Stand (Höhe, Seespiegel, Jahr, `area`, `receiver`) | Hauptthread. Raycast, Pinselkuppel, Kamera-Presets und Jahresanzeige lesen nur ihn |
-| Detailstand A (gezeigt) und B (in Arbeit) | Renderer auf dem Hauptthread |
+| Vorhersage des laufenden Strichs | Hauptthread (§ 3.8) |
+| Detailstand A und B | Renderer auf dem Hauptthread |
 | Tempo, Werkzeug, Kamera, UI | Hauptthread |
 
-Jedes Paket trägt eine Weltnummer (steigt bei Neu und Laden) und eine Standnummer. Der Renderer
-verwirft Ergebnisse alter Weltnummern. Damit entfällt die Disziplin von Godots `_settle_sim()`:
-Pakete kommen aus einem Kanal in Reihenfolge an, ein älterer Stand kann keinen neueren verdrängen.
+Jedes Paket trägt `Stamp { world, state, year }`. `world` steigt bei Neu und Laden, `state` bei
+jeder Änderung. Der Renderer verwirft Ergebnisse alter Welten. Damit entfällt die Disziplin von
+Godots `_settle_sim()`: Pakete kommen aus einem Kanal in Reihenfolge an, ein älterer Stand kann
+keinen neueren verdrängen.
 
 ### 1.4 C-ABI
 
-Skizze, Namen vorläufig:
+Stand auf `t3/sim-bridge`, alle Namen mit Vorsatz `rsb_`:
 
-```c
-uint32_t  rs_abi_version(void);
-RsStatus  rs_create(uint32_t seed, double settle_years, RsWorld **out, RsError *err);
-void      rs_destroy(RsWorld *);
-RsStatus  rs_step(RsWorld *, double years);
-RsStatus  rs_brush(RsWorld *, int32_t tool, double gx, double gz, double radius, double strength, double target);
-RsStatus  rs_recompute_flow(RsWorld *);
-RsStatus  rs_generate(RsWorld *, uint32_t seed, double settle_years);
-RsStatus  rs_save(RsWorld *, const char *path, RsError *err);
-RsStatus  rs_load(RsWorld *, const char *path, RsError *err);
-RsStatus  rs_frame(RsWorld *, int32_t trigger, double now, uint32_t detail, RsFrame **out);
-RsStatus  rs_frame_field(const RsFrame *, uint32_t field, RsSlice *out);   /* Zeiger, Länge, dtype */
-void      rs_frame_release(RsFrame *);
-RsStatus  rs_diagnostics(RsWorld *, RsDiag *out);
-```
+| Gruppe | Funktionen |
+| --- | --- |
+| Lebenszyklus | `create(seed, n, settle_years)`, `destroy`, `generate`, `last_error` |
+| Zeit | `step`; `begin_step`, `step_ready`, `step_in_flight`, `finish_step` (der Sim-Thread braucht nur `step`) |
+| Eingriffe | `brush(world, tool, x, z, radius, strength, target)`, `recompute_flow` |
+| Spielstand | `save`, `load`, `saved_grid_size` |
+| Kennwerte | `seed`, `year`, `grid_size`, `world_size`, `cell_size`, `sea_level`, `height_floor`, `height_ceiling`, `height_scale`, `fingerprint` |
+| Felder | `prepare_frame`, `field_count`, `field_info`, `read_field` |
 
-`rs_frame` wandelt `Double` nach `Float` noch auf dem Sim-Thread. Die Brücke fährt
-`SimConfig.production`, `SimConfig.productionSettleYears` und `RenderContract.defaultSeed`,
-genau wie `SimNode`, sonst entstünde eine andere Welt.
+Fehler kommen als negative Codes (`RSB_ERR_ARGUMENT`, `_STEP`, `_IO`, `_FRAME`), der Klartext aus
+`rsb_last_error`. Felder mit Vorsatz `sim_` sind jederzeit lesbar. Die Frame-Felder gibt es erst
+nach `rsb_prepare_frame`, und jede Änderung der Welt verwirft sie. `prepare_frame` ruft
+`renderFrame(.settled)`, also Overlays und Bänder ohne Drossel aus genau einem Stand.
+
+Was Brücke und `crates/sim` noch fehlt:
+
+1. Eine Versionsnummer. Im Bundle kommen Programm und Bibliothek aus demselben Lauf, beim
+   Entwickeln nicht.
+2. Diagnose: Kennzahlen, Δ-Karte, Referenz setzen (`debugTerrainStats`, `heightDifferenceBytes`,
+   `captureDebugReference`). Nötig für M6.
+3. Der Seespiegel im schnellen Paket. `Packet::Fast` trägt nur `heights`. Das Feld
+   `sim_waterLevel` ist ohne `prepare_frame` lesbar, es fehlt also nur die Zeile in `crates/sim`.
+   § 3.3 braucht sie.
+4. Der `autoreleasepool` aus § 1.2.
+5. Die Nummer des letzten enthaltenen Pinselhiebs im schnellen Paket (§ 3.8).
 
 ### 1.5 Fehlerfälle
 
 | Fall | Verhalten |
 | --- | --- |
-| Bibliothek passt nicht zum Programm | `rs_abi_version` beim Start prüfen, Abbruch mit Klartext |
-| Laden scheitert | Status plus Meldung. Die Welt bleibt unverändert (`testFailedLoadLeavesTheWorldUntouched`, `WorldSessionTests.swift:91`) |
-| Spielstand hat anderes `n` oder `world` | wie Godot vorher mit `peekConfig` prüfen und ablehnen (`Main.gd:1783`) |
-| Speichern scheitert, Platte voll | Status plus Meldung. Der alte Spielstand bleibt, weil `WorldSnapshot` schon atomar schreibt (`Sim/WorldSnapshot.swift:155`) |
-| Swift-Trap (`precondition`, Überlauf) | Prozess endet. Nicht abfangbar. Vorschlag: Autosave alle 5 min in eine eigene Datei |
+| Bibliothek passt nicht zum Programm | Versionsnummer beim Start prüfen, Abbruch mit Klartext |
+| Laden scheitert | `Packet::Error`. Die Welt bleibt unverändert (`testFailedLoadLeavesTheWorldUntouched`, `WorldSessionTests.swift:91`) |
+| Spielstand hat anderes Gitter | `rsb_saved_grid_size` vor dem Laden prüfen und ablehnen, wie `Main.gd:1783` |
+| Speichern scheitert, Platte voll | `Packet::Error`. Der alte Spielstand bleibt, weil `WorldSnapshot` atomar schreibt (`Sim/WorldSnapshot.swift:155`) |
+| Swift-Trap (`precondition`, Überlauf) | Prozess endet, nicht abfangbar. Autosave alle 5 min in eine eigene Datei (M5) |
+| **Beenden** | Das Fenster schließt sofort. Steht kein Speichern aus, endet der Prozess ohne den Sim-Thread abzuwarten. Heute wartet `Drop` von `Worker` den laufenden Schritt ab, während `generate` also bis zu 25 s (VM). Steht ein `Save` aus, wartet das Spiel auf `Packet::Saved` oder `Error` und zeigt das an |
 | Sim langsamer als der Takt | Takte fallen aus, Jahre sammeln sich bis zum Deckel 240 je Schritt (`Main.gd:1969`) |
-| Feld-Worker langsamer als die Sim | Der Worker fordert das nächste volle Paket erst an, wenn er frei ist. Es staut sich nichts |
+| Feld-Worker langsamer als die Sim | `RequestFull` geht erst raus, wenn er frei ist. Es staut sich nichts |
+| Fenster verdeckt | Nach 16 nicht abgeholten Paketen wartet die Sim (`OUTBOX`) |
 | Fehler im Feld-Worker | alter Detailstand bleibt, Meldung in der Diagnose |
 | GPU-Gerät verloren | heute nur gezählt und gemeldet (`R/gpu.rs`). Spiel: Hinweis, Welt sichern, Renderer neu aufbauen |
 
@@ -155,20 +178,20 @@ genau wie `SimNode`, sonst entstünde eine andere Welt.
 
 ### 2.1 Zwei Pakete
 
-- **Schnell**, jeder Sim-Takt und jeder Pinsel-Nachzug: `heights`, Jahr, Auslöser. 2,1 MB.
-- **Voll**, auf Anforderung des Feld-Workers: alles, was die Tabellen als „voll" führen, aus einem
-  einzigen Weltstand. Rund 37 MB bei n = 720.
+- **`Fast`**, jeder Sim-Takt und jede Gruppe von Pinselhieben: `heights`, dazu nach Lücke 3 aus
+  § 1.4 der Seespiegel. Je 2,1 MB.
+- **`Full`**, auf `RequestFull`: eine geprüfte `Scene` aus einem einzigen Weltstand
+  (`Scene::from_parts`). Rund 37 MB bei n = 720. Das erste Paket jeder Welt ist immer ein `Full`.
 
 Ein voller Stand darf nie gemischt sein. Bett, Wasserspiegel und Abfluss müssen aus demselben
-Schritt stammen, sonst steht Wasser neben dem Gerinne. `RenderState.frame` drosselt Overlays auf
-0,30 s (`Rend/RenderState.swift`, `overlayIntervalSeconds`) und liefert dazwischen `nil`. Das
-volle Paket entsteht deshalb nur aus einem Frame, der Overlays enthält. `rs_frame` mit
-`detail = 1` muss sie erzwingen können. Der Auslöser `.settled` täte das heute schon, umgeht aber
-auch die weiche Wasserblende von 0,15. Das Rust-Bild nutzt davon nur den G-Kanal, `.settled` ist
-hier also vertretbar **[Annahme, am Bild prüfen]**.
+Schritt stammen, sonst steht Wasser neben dem Gerinne. `RenderState.frame` drosselt Overlays sonst
+auf 0,30 s und Bänder auf 1 Hz, `.settled` umgeht beides (`Rend/RenderState.swift:220–229`).
+`.settled` umgeht auch die weiche Wasserblende von 0,15. Das Rust-Bild nutzt von `water` nur den
+G-Kanal, und die Synthese schneidet ihn hart bei 90 (`R/fields/synth.rs:434`). Seeufer nahe der
+Schwelle könnten deshalb von Stand zu Stand kippen **[Annahme]**. Versuch a sieht das mit.
 
-Schmutzige Bereiche überträgt die Brücke in keinem Fall. Im Zeitraffer ändert sich zu viel, und
-37 MB je Sekunde sind auf dem Mac kein Engpass. Für den Pinsel genügt sein Kreis.
+Schmutzige Bereiche überträgt die Brücke nicht. Im Zeitraffer ändert sich zu viel (§ 3.2), und
+37 MB alle ein bis zwei Sekunden sind auf dem Mac kein Engpass.
 
 ### 2.2 Frame-Felder
 
@@ -235,18 +258,19 @@ Alle kommen mit dem vollen Paket, alle ändern sich weltweit.
 | `sim_meander_width` | `MeanderState.beltWidthCells` (`Sim/Meander.swift:590`) | public | klein | Aue |
 | `sim_oxbow_{cell,strip_starts,age}` | `meander` | public | klein | Aue, Altarme |
 
-`lithBed` und `lithProvince` reisen nur bei neuer Weltnummer. Die `flowWeight`-Werte live und im
-Export können sich unterscheiden: Der Export rechnet sie aus dem geladenen Stand nach, live
-stammen sie aus dem letzten Schritt.
+`lithBed` und `lithProvince` ändern sich nur mit der Welt und müssten nur dann reisen. Die Brücke
+schickt sie heute immer mit, zusammen 4 MB. `flowWeight` rechnet sie wie der Export auf einer Kopie
+der Welt nach (`nextFlowWeight`): auf der VM 94 der 103 ms für alle Felder. Wird das auf dem Mac
+zum Posten, reicht der Wert des letzten Schritts.
 
-`sim_meander_world` liest nur die Kamerafahrt des Viewers (`V/path.rs:94`). Es ist
+`sim_meander_world` liest nur die Kamerafahrt des Viewers (`View/path.rs:94`). Es ist
 `grid_origin + cell · (i, j)` und braucht keine Übertragung.
 
 ### 2.5 Sim-Felder ohne Leser
 
 Diese überträgt die Brücke nicht. Wer eines braucht, ergänzt eine Zeile in Brücke und Tabelle.
 
-`sim_h` (gleich `heights`), `sim_waterLevel` (gleich `filled`), `sim_rock`, `sim_sed`,
+`sim_h` (gleich `heights`), `sim_rock`, `sim_sed`,
 `sim_upliftBase`, `sim_rainWeight`, `sim_lithHardness`, `sim_snow`, `sim_hf`, `sim_lakeBalance`,
 `sim_saltCrust`, `sim_endorheicInflow`, `sim_endorheicBasin`, `sim_playaBed`, `sim_areaMFD`,
 `sim_floodParent`, `sim_order`, `sim_isChannel`, `sim_streamMap`, `sim_streamRate`, `sim_disturb`,
@@ -257,20 +281,15 @@ Zwei davon könnten später nützen. `sim_meander_born` gibt es nur live, im Spi
 und es sagt, wo ein Arm neu einwächst. `sim_saltCrust` zeigt Playas, die der Rust-Renderer heute
 nur über die Makrofarbe kennt.
 
-### 2.6 Was in Swift fehlt
+### 2.6 Swift-Seite
 
-`WorldSession` gibt `Terrain` nicht heraus, und `WorldFrame` enthält kein Feld aus § 2.4. Nötig:
+Erledigt auf `t3/sim-bridge`: `SimRender.WorldField` und `WorldSession.values(of:)` geben die
+Felder heraus, `SimCore` öffnet die privaten nur mit Zugriffsstufe `package`. Die Physik ist
+unberührt, Abnahme bleibt `simperf --hash` vorher gleich nachher.
 
-1. In `SimRender` ein Werttyp, Arbeitsname `RendererFields`, und
-   `WorldSession.rendererFields()`, das wie jeder andere Zugriff auf einen laufenden Schritt wartet.
-2. In `SimCore` Lesezugriff auf `lithErodeK`, `riparian`, `lithBed`, `lithProvince`. Swifts
-   Zugriffsstufe `package` reicht, weil `SimRender` im selben Paket liegt. Nach außen wird nichts
-   öffentlich.
-3. Eine Möglichkeit, Overlays für das volle Paket zu erzwingen (§ 2.1).
-
-Keiner der Punkte ändert die Physik. Abnahme: `simperf --hash` vorher und nachher gleich. Jede
-Änderung unter `SimCore/Sources` ändert aber den Build-Stempel (`scripts/build-stamp.sh`), die
-Godot-Extension ist danach neu zu bauen. Die drei Punkte gehören deshalb in einen einzigen Commit.
+Offen sind die Lücken aus § 1.4. Jede Änderung unter `SimCore/Sources` ändert den Build-Stempel
+(`scripts/build-stamp.sh`), die Godot-Extension ist danach neu zu bauen. Die Diagnose für M6
+gehört deshalb in einen einzigen Commit.
 
 ## 3. Aktualisierung im Zeitraffer
 
@@ -278,17 +297,21 @@ Godot-Extension ist danach neu zu bauen. Die drei Punkte gehören deshalb in ein
 
 Der Renderer kennt keinen zweiten Weltstand:
 
-- `Renderer` hält eine feste `Arc<Scene>` (`R/lib.rs:78`), es gibt keinen Weg, sie zu tauschen.
-- `mark_fields_dirty` (`R/lib.rs:343`) rechnet nur dieselben Texturen neu. `world_dirty` schaltet
-  dabei alle Scheiben ab: Synthese (`R/fields/height.rs:167`), Relief (`R/fields/relief/mod.rs:560`)
-  und indirektes Licht (`R/fields/light/indirect.rs:84`) laufen dann in einem Bild.
-- Die Felder von Gerinne, Aue und Wind entstehen einmal je Szene und kehren danach früh zurück
-  (`R/fields/water.rs:35`, `aue.rs:23`, `wind.rs:177`).
-- Ein neuer Stand verwirft das TAA-Vorbild (`R/lib.rs`, `render`, Variable `same`). Bei einem
-  Stand je Sekunde flimmerte das Bild jede Sekunde.
+- `Renderer` hält eine feste `Arc<Scene>` und einen festen Feldspeicher (`R/lib.rs`, `struct
+  Renderer`), es gibt keinen Weg, sie zu tauschen. Die Taste `R` hilft nicht: Sie baut nur die Pässe
+  neu, die Felder von Gerinne, Aue und Wind kehren früh zurück (`R/fields/water.rs:35`,
+  `aue.rs:23`, `wind.rs:177`).
+- `mark_fields_dirty` (`R/lib.rs:343`) rechnet dieselben Texturen neu. `world_dirty` schaltet dabei
+  alle Scheiben ab: Synthese (`R/fields/height.rs:167`), Relief (`R/fields/relief/mod.rs:572`) und
+  indirektes Licht (`R/fields/light/indirect.rs:84`) laufen dann in einem Bild. Mit dem Einlauf des
+  Wassers sind das über 2 s GPU am Stück.
+- Sonnenhöhe `sun_h`, Nebelbecken und Wolkenbank rechnen je in einem Bild, sobald sich die Höhe
+  ändert (`STAGES` in `R/fields/light/mod.rs:118–130`). Dafür gibt es keine Zahlen.
+- Ein neuer Stand verwirft das TAA-Vorbild (`R/lib.rs`, `render`, Variable `same`).
 - `HeightField::record` beginnt bei jedem neuen Eingang von vorn (`height.rs:154`). Kommt der
-  nächste Stand, bevor die rund 37 Bilder einer verteilten Synthese vorbei sind, wird sie nie
-  fertig. Deshalb fordert der Renderer Stände an, statt sie geschickt zu bekommen.
+  nächste Stand, bevor die Scheiben durch sind, wird die Synthese nie fertig. Deshalb fordert der
+  Renderer Stände an, statt sie geschickt zu bekommen.
+- Die Strömungssimulation holt Zeit nach (§ 3.6).
 
 ### 3.2 Kacheln helfen nicht
 
@@ -308,144 +331,255 @@ Stand je Sekunde ist fast die halbe Karte und damit der größte Teil des Lands 
 nennt für diesen Fall selbst den besseren Weg, einen größeren Takt mit Überblendung. Kacheln
 bleiben eine Option für den Pinsel, der nur einen Kreis berührt.
 
-### 3.3 Schneller Weg: die Verschiebung
-
-Zwischen zwei Detailständen soll das Gelände nicht stehen. Vorschlag:
+### 3.3 Schneller Weg: `V` nur an der Geometrie
 
 ```
-gezeigte Höhe(x, z) = Detailhöhe_A(x, z) + V(x, z)
-V = Sim-Höhe jetzt − Sim-Höhe, aus der A gerechnet ist
+V_A(x, z)       = Sim-Höhe jetzt − Sim-Höhe, aus der A gerechnet ist
+gezeigter Punkt = p_A + (0, V_A, 0)
+Abfrage         = Feld_A(p − (0, V_A, 0))
 ```
 
-`V` ist eine Textur 720² R32F (2 MB), bilinear gelesen, je Takt neu geschrieben und über 0,25 s
-geglättet. Alle Geländeleser holen die Höhe über `shaders/common/surface.wgsl`, die Datei nennt
-sich selbst die eine sichtbare Fläche. Eine Stelle deckt also die meisten Leser ab. Ausnahmen, die
-einzeln nachzuziehen sind:
+`V` ist eine Textur 720² R32F, bilinear gelesen, je Takt neu geschrieben. Zwischen zwei Takten
+gleitet sie linear, das Gelände läuft der Sim also einen Takt (0,25 s) nach.
 
-- `surface_top` in `meadow.wgsl:122`, `place.wgsl:189`, `site.wgsl:36` und `hull.wgsl:13`,
-- `height_minmax` in `cull.wgsl:242` und `common/light.wgsl:593` (Schranken um max |V| weiten),
-- Wasserspiegel und Simulationsbett: beide um dasselbe `V` heben, dann bleibt die Wassertiefe gleich,
-- bereits gesetzte Pflanzen und Blöcke: `V` im Vertex-Shader addieren.
+Fassung 1 wollte `V` in `surface.wgsl` addieren. Das ist falsch, der Code zeigt es: `sun_h`
+speichert absolute Schattenhöhen (`WGSL/fields/light/sun.wgsl:66–70`), und `common/light.wgsl:89–107`
+vergleicht sie mit der Höhe des Punkts. Sinkt eine ebene Fläche um mehr als rund 0,04, liegt sie
+unter ihrer eigenen Schattenhöhe und wird schwarz. Nach vier Takten bei 60 J./s haben 23 % der
+Kacheln eine Zelle über 0,05 (Anhang A). Dazu lesen die Back-Pässe dieselbe Funktion, sie würden
+`V` einbacken, `surface_top` sogar doppelt.
 
-Das trägt auch den Pinsel: Der Hügel wächst im nächsten Bild unter dem Mauszeiger, obwohl die
-Synthese erst später nachkommt.
+Also gilt: **Wer Geometrie ausgibt, addiert `V`. Wer ein Feld liest, zieht `V` vorher ab.**
 
-Grenzen, ehrlich benannt: Wo ein Fluss sein Bett verlegt, hebt `V` das alte Gerinne an, statt ein
-neues zu zeigen. Das sieht man, bis B übernommen ist. An der Küste kann `V` Land unter den
-Meeresspiegel drücken, bevor die Küstenfelder folgen. Ob das im Zeitraffer auffällt, ist offen
-**[Annahme: bei 1 bis 2 s Abstand vertretbar]**. Das ist der erste Versuch in M2.
+| Leser | Umgang mit `V` |
+| --- | --- |
+| Gelände, Pflanzen, Blöcke, Wiese (Vertex) | `V` am Ausgang addieren. Bei Pflanzen und Blöcken am Fußpunkt, sonst verbiegen sie sich |
+| `surface.wgsl`, `surface_top`, Relief samt Fenstern, `wind_shelter`, Abpraller | kennen `V` nicht, sie bleiben im Bezugsraum von A. Fensterstreifen, die beim Schwenk neu entstehen, passen damit ohne Naht an alte |
+| Schatten `sun_h`, Kronenschatten, Himmelssicht | Abfrage mit `p.y − V_A` |
+| Gesteinsschichten und Scans (`terrain.wgsl:166`, `geology.wgsl:259`) | Abfrage mit `p.y − V_A`. Die Schicht wandert im Zeitraffer mit dem Hang und springt beim nächsten Stand zurück. Wie sehr das auffällt, zeigt Versuch c |
+| Luft, Nebel, Wolken | echte Höhe `p.y`. Die Dichte ändert sich über 0,1 Einheiten nicht sichtbar **[Annahme]** |
+| G-Puffer `world_prev` | trägt den Punkt mit dem `V` des VORIGEN Bilds. Das Gelände meldet heute „ruht" (`WGSL/common/gbuffer_write.wgsl:25–28`), mit `V` gäbe das Geisterbilder. Bäume setzen das Feld schon (`tree.wgsl:193`) |
+| LOD und Auswahl | `height_minmax` um den größten und kleinsten `V`-Wert der Kachel weiten. Die CPU-Kopien in `R/passes/terrain/mod.rs` (fester Rand 0,8, Z. 41), `Relief::ground` (`R/fields/relief/mod.rs:448`) und `TreeShadow::heights` (`tree_shadow.rs:76`) je Takt nachführen. Beim Anheben mit Stärke 1 wächst der Hügel um 0,144 Einheiten je Bild, der feste Rand ist nach rund 0,1 s verbraucht |
 
-### 3.4 Langsamer Weg: Stand B rechnen, dann blenden
+**Wasser** bekommt eine eigene Verschiebung `V_w` = Seespiegel jetzt − Seespiegel von A. Trockene
+Zellen und Flüsse haben dort den Wert des Betts, Seen ihren Spiegel. Im Meer ist `V_w` fest 0. Das
+ist Pflicht, denn der Wasserpass erkennt das Meer am Abstand zum Meeresspiegel (`water.wgsl:664`
+von 0,03 bis 0,12, `sim.wgsl:48` von 0,02 bis 0,06). Der Übergang von `V` zu `V_w` an der
+Uferlinie kann eine Stufe zeigen **[Annahme, Versuch c]**.
 
-1. Der Feld-Worker ist frei und fordert ein volles Paket an.
-2. Er rechnet auf der CPU: `Input`, Netz, Aue, Gerinne-Raster, Synthese-Vorbereitung, Wind.
-3. Er schreibt die Ergebnisse in Staging-Puffer, die er selbst abgebildet hat. Der Hauptthread
-   bekommt nur noch Kopierbefehle.
-4. Der Renderer kopiert in Scheiben und rechnet auf der GPU B in Scheiben fertig.
-5. Er blendet über 0,5 s von A nach B. Dabei geht `V` auf die Differenz zum Stand von B über,
-   die gezeigte Grobform bleibt also gleich. Nur Feinheiten und Material wechseln.
-6. A wird frei und dient dem nächsten Stand als Ziel.
+Grenzen: Verlegt ein Fluss sein Bett, hebt `V` das alte Gerinne an, statt ein neues zu zeigen. Neue
+Schlagschatten entstehen erst mit B. Für Sprünge über 2.000 Jahre taugt `V` nicht (§ 3.9).
 
-Das Muster gibt es im Renderer schon: Das indirekte Licht hält drei Sätze, zwei gezeigte im
-Überblenden und einen in Arbeit (`R/fields/light/indirect.rs:1–5`).
+### 3.4 Langsamer Weg: Stand B
 
-Bindungsgruppen halten Views fest. Der Umbau legt deshalb für A und B je eigene Texturen und
-Bindungsgruppen an und tauscht nur, welche gebunden ist. Texturen neu zu registrieren hieße, alle
-Pässe neu zu bauen.
+1. Der Feld-Worker ist frei und schickt `RequestFull`.
+2. Er rechnet auf der CPU: Netz, Aue (mit geteiltem `past`), Gerinne-Raster,
+   Synthese-Vorbereitung, Wind.
+3. Er schreibt die Ergebnisse in Staging-Puffer. Der Hauptthread bekommt nur Kopierbefehle.
+4. Der Renderer kopiert in Scheiben und rechnet B auf der GPU in Scheiben fertig.
+5. Er wechselt von A nach B. In M2 hart, ab M3 über 0,5 s.
+6. Erst nach dem Wechsel ist A frei und dient als Ziel des nächsten Stands.
 
-Speicher für den zweiten Satz, gerechnet aus den Formaten:
+Beim Wechsel gilt `gezeigte Höhe = mix(h_A + V_A, h_B + V_B, t)`. Beide Summen haben dieselbe
+Grobform, es wechseln also nur Feinheiten und Material. Gebackenes fragt jeder Satz in seinem
+eigenen Bezugsraum ab. Im Blendfenster liest das Gelände damit je Pixel zwei Sätze. Was das
+kostet, ist ungemessen und gehört in Versuch c.
 
-| Feld | Format und Größe | MiB |
-| --- | --- | ---: |
-| `water_level` | Rg32F 4096² | 128 |
-| `channel` | Rgba16F 4096² | 128 |
-| `flow_velocity` | Rgba16F 2048² mit Mips | 43 |
-| `water_quality` | Rgba8 2048² | 16 |
-| `aue_time`, `aue_form`, `aue_chron` | Rgba32F 1440², Rgba16F 1440×2880, Rgba32F 4096×13 | 64 |
-| `coast` | Rg32F 720² | 4 |
-| `height` | R32F 4096² mit Mips | 85 |
-| **Summe** | | **468** |
+Bindungsgruppen halten Views fest. Jeder Satz hat deshalb eigene Texturen und eigene Gruppen,
+getauscht wird nur, welche gebunden ist. Das indirekte Licht macht es vor: zwei gezeigte Sätze im
+Überblenden, einer in Arbeit (`R/fields/light/indirect.rs:1–5`).
 
-Dazu kommen Relief, `surface_top` und der Pflanzenpuffer (64 MiB). Auf 64 GB ist das egal, auf
-einem Mac mit 8 GB nicht. Kleinere Stufen (`channel_res` 2048) gehören zu den Qualitätsstufen.
+### 3.5 Zwei Stufen: 2048² im Zeitraffer, 4096² im Stand
 
-### 3.5 Je Subsystem
+Der reguläre Weg im Zeitraffer rechnet Höhe, Gerinne, Sonnenhöhe und Kronenfeld in der
+Zeitrafferstufe, dazu die Relief-Stufen mit 1024 statt 2048 Texeln. Pause und Strichende rechnen
+erst dieselbe Stufe und danach die volle.
 
-Kosten GPU M4 Max aus dem Auftrag, CPU von der VM (Anhang A).
+Am Code nachgerechnet lohnt sich das doppelt. Beide Stufen beginnen mit denselben Ebenen: 512²,
+1024² und 2048² sind in der 4096²-Synthese genau die Ebenen der 2048²-Synthese (`first = res >>
+(levels − 1)`, gleiche `BLOCKS`). **Die volle Stufe kann also auf dem fertigen 2048²-Stand
+weiterrechnen**, statt neu zu beginnen. Dafür muss der Renderer Höhe, Abfluss und Basis der
+letzten Ebene aufheben.
 
-| Subsystem | Bei neuem Stand nötig | Kosten heute | Weg |
-| --- | --- | --- | --- |
-| Gerinne `scene::channel` | alles, die Zentrumslinien wandern | **M4 Max 1,15 s**, VM 5,3–6,7 s. Auf der VM davon Aue-Vorarbeit `past` rund 1,8 s, Raster 2,0 s, Einsammeln und Mips rund 1 s, seriell | Worker. `past` nur einmal rechnen, `lobes` parallelisieren, Einsammeln parallel, Kacheln ohne Wasser überspringen |
-| Aue `scene::floodplain` | alles | **M4 Max 1,01 s**, davon 0,67 s dasselbe `past` noch einmal. VM 3,2–3,9 s, davon 1,7–1,9 s | Worker. Ergebnis von `past` aus dem Gerinneschritt übernehmen |
-| Synthese-Vorbereitung (`synth.rs:164–170`) | alles | CPU, ein Thread, M4 Max 0,13 s | Worker |
-| Hochladen | rund 380 MiB aus Gerinne und Aue | M4 Max 41 ms am Stück | Staging im Worker, 16 MiB je Bild **[Annahme]** = 24 Bilder. Nur Kacheln mit Inhalt senken das |
-| Höhen-Synthese | ganz | GPU rund 190 ms | Scheiben nach `synth_budget`: 24 Mio. Texelschritte je Bild, rund 37 Bilder zu 5 ms |
-| Relief | Weltstufe und alle Fenster | GPU rund 53 ms | in B backen, Budget auch bei neuem Stand. Heute hebt `fresh` das Budget auf |
-| Pflanzen | alle setzen | GPU rund 7 ms | in B setzen, im Blendfenster die alten schrumpfen und neue wachsen lassen. Der Ort hängt am Hash der Position, die meisten Pflanzen bleiben also stehen |
-| Kronenfeld | folgt den Pflanzen | GPU rund 4,7 ms | ein Bild ohne andere Weltarbeit |
-| Strömungssimulation | neues Bett, neue Kachelliste | GPU rund 1,8 s Einlauf über alle Kacheln | **nicht neu einlaufen**, Warmstart (§ 3.6) |
-| Wind `wind_flow` | hängt an der Höhe | CPU, **ungemessen** | Worker, nur jeder vierte Stand. Der Wind reagiert auf Großformen |
-| `wind_shelter` | hängt an Höhe und Kronen | GPU, **ungemessen** | mit B |
-| Sonnenhöhe, Nebelbecken | hängen an der Höhe | GPU, im Auftrag nicht beziffert | mit B |
-| Wolkendichte | Regen, Temperatur, Abfluss | schon über 8 Bilder verteilt | jeder vierte Stand |
-| Wolkenform, Rauschen | hängt nicht an der Welt | 32 ms einmalig | nur beim Start |
-| Indirektes Licht | hängt an allem | verteilt, `light_budget` 4 ms je Bild | wie heute, aber ohne „alles sofort" bei neuem Stand |
-| TAA | – | Vorbild wird verworfen | behalten, solange nur geblendet wird. Verwerfen nur bei Neu und Laden |
+| Synthese | Mio. Texelschritte | Bilder bei 24 Mio. je Bild | GPU am Stück |
+| --- | ---: | ---: | ---: |
+| 2048² | 448 | 21 | ≈ 73 ms |
+| 4096² von vorn | 1.169 | 63 | ≈ 190 ms |
+| 4096² als Fortsetzung | 743 | 44 | ≈ 121 ms |
 
-### 3.6 Wasser: Warmstart
+[gerechnet aus der Schrittliste in `R/fields/synth.rs`; ms über 190 ms für 1.169 Mio.] Fassung 1
+nannte 37 Bilder. Das war falsch, weil ein Schritt auf 4096² schon 16,8 Mio. Texel hat und zwei
+davon nicht in ein Bild passen.
 
-Der härteste Brocken auf der GPU. Heute entstehen Kachelliste und Puffer bei der Erzeugung in
-fester Größe (`R/passes/water/sim.rs:63` ff.). Jede Änderung setzt alles zurück und rechnet
-8 Sekunden Wasserzeit in Schritten von 1/180 s, also 1.440 Schritte über alle Kacheln
-(`sim.rs:240–256`, `water_sim_warmup` in `water/mod.rs:47`).
+**Speicher.** Heute belegt eine Welt über 3 GiB [gerechnet]: Arbeitstexturen der Synthese 1.320 MiB,
+Relief mit Fenstern rund 700, Strömungssimulation 380, `sun_h` 340, Kronenfeld 171, Gerinne und Aue
+383, dazu Höhe, Licht und Bildziele. Was ein Satz zusätzlich kostet:
 
-Plan:
+| Je Satz | 4096² (MiB) | Zeitrafferstufe (MiB) |
+| --- | ---: | ---: |
+| `height`, `height_minmax`, `surface_top` | 213 | 53 |
+| Geländekarten der Synthese | 64 | 16 |
+| `water_level`, `channel`, `flow_velocity`, `water_quality` | 315 | 79 |
+| Aue, `coast` (Größe fest) | 68 | 68 |
+| Relief: Weltstufe, Fenster, Attribute | 704 | 176 |
+| `sun_h` | 340 | 85 |
+| Kronenfeld | 171 | 43 |
+| Pflanzenpuffer | 64 | 64 |
+| **Summe** | **1.939** | **584** |
 
-- Kachelvorrat mit fester Obergrenze und Freiliste, Schlüssel ist die Kachelposition.
-- Kacheln, die es in A und B gibt, behalten Tiefe, Geschwindigkeit und Schaum. Das Bett wechselt
-  gleitend über das Blendfenster, damit keine Welle entsteht.
-- Neue Kacheln starten mit Solltiefe und Fließrichtung aus `channel` und `flow_velocity`. Nur sie
-  laufen kurz ein.
-- Kacheln außerhalb des Bilds rechnen schon heute nicht (`sim.rs`, `visible`).
+Folgerung: ein voller Satz und zwei kleine, nicht zwei volle. Der Zeitraffer pendelt zwischen den
+kleinen, Pause und Strichende rechnen in den großen, während ein kleiner zu sehen ist. Das kostet
+rund 1,2 GiB über dem heutigen Stand statt 1,9 GiB. Die Arbeitstexturen der Synthese (1,3 GiB) teilen
+sich alle. Auf Geräten mit 8 GB reicht das trotzdem nicht. Dort bliebe nur die kleine Stufe mit
+hartem Umschalten (offene Frage 1). Was wirklich belegt ist, misst Versuch e.
 
-Rückfall, wenn der Warmstart schwappt: Im Zeitraffer zeigt das Wasser nur die Geschwindigkeit aus
-`flow_velocity`, die Simulation läuft erst bei Pause wieder an. Bei 60 Jahren je Sekunde ist eine
-Welle in Echtzeit ohnehin nicht stimmig. Diese Fassung ist die billigere, sie sollte in M3 zuerst
-stehen.
+Ob 2048² in der Ansicht `nah` gut genug aussieht, ist nicht geprüft. Ein Texel misst dort 0,055
+statt 0,027 Einheiten. `height_res`, `sun_res` und `relief_res` gibt es als Schalter, ein
+Bildvergleich geht also vor jedem Umbau (Versuch a). Die Kante des Kronenfelds steht fest im Code
+(`crown.rs:16`).
 
-### 3.7 Budget und Reihenfolge je Bild
+### 3.6 Wasser und die Regel gegen Nachholen
 
-Das Bild kostet in `nah` schon 19,5 ms. 60 Bilder je Sekunde sind heute also auch im Stand nicht
-erreicht. Ziel im Zeitraffer: Median ≤ 25 ms, p95 ≤ 33,3 ms. Das ist die Grenze, an der sich auch
-Godots Messreihe misst (`docs/perf-measurements.md` § L).
+**Regel: Keine Stufe holt Arbeit nach, die mit einem Zeitsprung wächst.** Alles, was in fester
+Schrittweite rechnet, hat einen Deckel je Bild und verwirft den Rest.
 
-Damit bleiben rund 5 ms GPU und 2 ms Hauptthread für Weltarbeit. Reihenfolge, Rest verfällt nicht,
-sondern geht ins nächste Bild:
+Der Anlass: Alle Bildzeiten vor `402d6786` liefen mit fester Zeit (1/60 s je Bild). Im Fenster mit
+Wanduhr brauchte der Viewer 1,9 s je Bild. Nach jedem Bild ab 1 s hielt die Strömungssimulation das
+für einen Zeitsprung und lief 8 Sekunden Wasserzeit neu ein (`R/passes/water/sim.rs:239`). Das
+nächste Bild dauerte dadurch wieder über 1 s. Auch darunter holt sie nach: Ein Bild von 0,9 s
+zieht rund 162 Schritte nach sich (Schleife ab Z. 262).
 
-1. `V` hochladen (2 MB) und Wasserspiegel anpassen, immer.
-2. Überblenden, falls B fertig ist.
-3. Genau eine große Arbeit an B: Kopieren, dann Synthese, dann Relief, dann Pflanzen und Kronen.
-4. Indirektes Licht mit dem, was übrig bleibt.
+Für den Live-Betrieb heißt das:
 
-Rechnung für die GPU auf dem M4 Max: 190 + 53 + 7 + 4,7 ≈ 255 ms, dazu `surface_top` mit 6–8 ms
-laut Entwurf. Bei 5 ms je Bild sind das 53 Bilder, mit dem Kopieren zusammen rund 77. Bei 25 ms je
-Bild dauert ein Detailstand damit knapp 2 s. Der CPU-Teil läuft parallel dazu und muss ebenfalls
-unter 2 s bleiben. Dann liegt das gezeigte Detail 2 bis 4 s hinter der Sim. Die Grobform liegt
-dank `V` höchstens einen Takt zurück.
+- höchstens 4 Schritte je Bild [Setzung], überzählige Zeit verfällt. Das Wasser läuft dann kurz
+  langsamer. Der Einlauf nach Zeitsprung bleibt nur für `rr shot` und Tests.
+- Ein Einlauf über alle Kacheln kostet rund 1,8 s GPU für 1.440 Schritte, also 1,25 ms je
+  Schritt. In Scheiben zu 4 Schritten sind das 360 Bilder oder 6 bis 9 s.
 
-Bei Pause, Strichende und Sprungende darf B mehr bekommen, etwa 12 ms je Bild. Neu und Laden
-zeigen einen Ladezustand und rechnen am Stück.
+Daraus folgen drei Stufen:
 
-### 3.8 Härteste Brocken
+- **M1:** überall `water_sim=0`, der analytische Weg. Es gibt ihn als Schalter
+  (`R/passes/water/mod.rs:217`).
+- **M2:** im Zeitraffer und im Strich analytisch. Nach der Pause läuft die Simulation unsichtbar in
+  Scheiben ein und wird dann eingeblendet.
+- **M3:** Warmstart. Kachelvorrat mit fester Obergrenze und Freiliste, heute liegt die Liste seit
+  `Sim::new` fest (`sim.rs:63–92`). Kacheln aus A behalten Tiefe, Geschwindigkeit und Schaum, neue
+  starten mit Solltiefe und Fließrichtung aus dem Gerinnefeld. Schwappt das, bleibt es im
+  Zeitraffer beim analytischen Wasser. Bei 60 Jahren je Sekunde ist eine Welle in Echtzeit ohnehin
+  nicht stimmig.
 
-1. **Gerinne und Aue auf der CPU.** Auf dem M4 Max 2,2 s (M0, Anhang A), auf der VM 8,5 bis 10 s.
-   `past` läuft doppelt und kostet je 0,67 s; einmal gerechnet bleiben rechnerisch
-   1,5 s. Die Rasterung muss nicht auf die GPU, ihre Kacheln brauchen nur 0,14 s.
-2. **Wasser ohne Einlauf.** Kein Vorbild im Code, Stabilität ungewiss.
+### 3.7 Budget
+
+Das Bild kostet in `nah` 19,5 ms, gemessen bei 3456 × 2104. Der Referenzbildschirm hat 6016 × 3260,
+also 2,7-mal so viele Pixel. In nativer Auflösung ist er für dieses Bild nicht flüssig zu haben,
+auch ohne Weltarbeit. Jede Abnahme nennt deshalb Fenstergröße und `render_scale`. Vorgabe für den
+Zeitraffer: `render_scale` so, dass das Standbild höchstens 19 ms braucht [Setzung].
+
+Ziel im Zeitraffer: Median ≤ 25 ms, p95 ≤ 33,3 ms. Für Weltarbeit bleiben rund 5 ms GPU und 2 ms
+Hauptthread. Reihenfolge je Bild, der Rest geht ins nächste:
+
+1. `V` und `V_w` hochladen, immer.
+2. Blenden, falls B fertig ist.
+3. Genau eine große Arbeit an B.
+
+| Schritt an B | Zeitrafferstufe, Bilder | volle Stufe als Fortsetzung, Bilder |
+| --- | ---: | ---: |
+| Kopieren, 16 MiB je Bild (147 bzw. 383 MiB) | 10 | 24 |
+| Synthese | 21 | 44 |
+| Relief mit Fenstern, 1,5 Mio. Texel je Bild | 5 | 17 |
+| `surface_top`, Pflanzen (7 ms), Kronenfeld (4,7 ms) | 4 | 4 |
+| `sun_h`, Nebelbecken, Wolkenbank | 3, **ungemessen** | 3, **ungemessen** |
+| Indirektes Licht, 29 ms am Stück | 4 | 4 |
+| **Summe** | **47 ≈ 1,2 s** | **96 ≈ 2,4 s** |
+
+[gerechnet, 25 ms je Bild; Kopieren mit 16 MiB je Bild ist eine Annahme.] Das indirekte Licht
+kostet bei `light_budget=4` in Wahrheit 7 ms je Bild (README des Renderers), diese vier Bilder
+liegen also über dem Budget. `light_budget=3` ist zu probieren.
+
+| Alter des Details im Zeitraffer | Zeitrafferstufe | volle Stufe von vorn |
+| --- | ---: | ---: |
+| CPU (ohne Last, geteiltes `past`) | 1,35 s | 1,63 s |
+| GPU in Scheiben | 1,2 s | 2,9 s |
+| Blende | 0,5 s | 0,5 s |
+| **Alter, wenn B ganz zu sehen ist** | **≈ 3,1 s** | **≈ 5,0 s** |
+| Kürzester Abstand zweier Stände | 1,7 s | 3,4 s |
+
+[gerechnet.] Der Abstand ist das größere von CPU und GPU samt Blende, weil A erst nach der Blende frei
+wird. Kurz vor dem nächsten Wechsel ist das Detail also rund 5 s alt. Die CPU-Zeile nimmt an, dass
+Raster und Einsammeln mit der Fläche schrumpfen. Mit laufender Sim wird sie länger, Versuch d misst
+es. Vorbereitung des Frames und Kopie der Felder kommen dazu, auf dem Mac ungemessen.
+
+Bei Pause und Strichende darf Weltarbeit 12 ms je Bild nehmen. Die volle Stufe steht dann nach
+rund 1,3 s [gerechnet, 40 Bilder zu 31 ms]. Neu und Laden zeigen einen Ladezustand und dürfen am
+Stück rechnen.
+
+### 3.8 Pinsel
+
+Während des Strichs rechnet niemand einen Frame. Der Sim-Thread nimmt Hiebe an und schickt `Fast`.
+Auf dem M4 Max kosten Abfluss 35 ms und Frame 31–37 ms. Alle 0,15 s beides wie in Godot
+(`Main.gd:2012–2064`) hielte den Sim-Thread zu rund 45 % der Zeit beschäftigt.
+
+- **Vorhersage.** Anheben, Absenken und Einebnen rechnet der Renderer im selben Bild auf seine Kopie
+  der Höhe: `± 0,006 · Stärke · w` und `(Ziel − h) · min(1, 0,18 · Stärke) · w` mit
+  `w = (1 − d²)²`, begrenzt auf Boden und Deckel (`Sim/Terrain.swift:5184–5235`, `5291`, `5312`).
+  Unter Eis passiert nichts, der Renderer kennt `ice` aus dem letzten vollen Paket. Trifft das
+  `Fast` mit diesen Hieben ein, ersetzt es die Vorhersage. Noch nicht bestätigte Hiebe rechnet er
+  darauf neu. Dafür muss `Fast` sagen, welchen Hieb es zuletzt enthält (Lücke 5 in § 1.4).
+- **Ohne Vorhersage.** Glätten, Aufrauen und Spitzhacke warten auf `Fast`. Aufrauen braucht das
+  Rauschen der Sim, die beiden anderen wären möglich, sparen aber nur wenige Bilder.
+- **Abfluss** im Strich alle 0,5 s statt 0,15 s [Setzung] und am Strichende. Er dient dort nur dem
+  Seespiegel. Ob das Ergebnis der Sim vom Takt abhängt, muss der Vergleich in M4 zeigen. Tut es
+  das, bleibt es bei 0,15 s, damit beide Fassungen dieselbe Welt ergeben.
+- **Kachelweg nur für den Pinselkreis.** Alle 0,2 s rechnet die Synthese die letzte 2048²-Ebene im
+  Kreis samt Rand auf dem bisherigen Detail neu, dazu Relief und Sonnenhöhe im Ausschnitt. Bei
+  Radius 10 sind das etwa 500² Texel und 17 Mio. Texelschritte, ein Bild. Bei Radius 30 etwa 1.250²
+  Texel und 105 Mio., fünf Bilder [gerechnet]. Der Weg kommt mit M4. Bis dahin zeigt der Strich
+  `V` auf altem Detail. Schatten, Material und Bäume folgen erst mit B.
+
+Am Strichende folgt ein volles Paket, dann die Zeitrafferstufe, dann die volle.
+
+### 3.9 Sprung, Neu, Laden
+
+Godot zeigt im Sprung jedes 2.000-Jahre-Stück (`Main.gd:1679`). Der Renderer bekommt nach jedem
+Stück ein `Fast`, aber `V` taugt für solche Abstände nicht. Regel: Im Sprung ändert
+sich `V` nicht, und jeder neu gezeigte Stand beginnt mit `V` = 0. Der Feld-Worker fordert laufend volle Pakete an und zeigt jeden
+Stand, den er schafft, in der Zeitrafferstufe mit hartem Umschalten. Stücke dazwischen fallen aus.
+Jahr und Fortschritt laufen mit jedem Stück weiter. Neu und Laden schalten hart um und verwerfen
+das TAA-Vorbild.
+
+### 3.10 Je Subsystem
+
+| Subsystem | Kosten heute | Weg |
+| --- | --- | --- |
+| Gerinne `scene::channel` | **M4 Max 1,15 s**, davon `visible_arms` 0,67, Raster und Einsammeln 0,38 | Worker. Danach `lobes` und Einsammeln parallelisieren |
+| Aue `scene::floodplain` | **M4 Max 1,01 s**, davon 0,67 dasselbe `past` noch einmal | Worker. Geteiltes `past` liegt auf `t3/sim-bridge` (`3a4a06cc`), bitgleich, auf der VM 24 % weniger |
+| Synthese-Vorbereitung | M4 Max 0,13 s, ein Thread | Worker |
+| Hochladen | M4 Max 55 ms am Stück | Staging, Scheiben |
+| Höhen-Synthese | rund 190 ms | Scheiben, zwei Stufen. Ob „neu rechnen" oder „fortführen", entscheiden Versuch a und b |
+| Relief | rund 53 ms | in B backen. Heute hebt `fresh` das Budget auf |
+| Pflanzen, Kronenfeld | rund 7 und 4,7 ms | in B setzen. Der Ort hängt am Hash der Position, die meisten bleiben also stehen. Ab M3 schrumpfen und wachsen die übrigen |
+| Strömungssimulation | 1,8 s Einlauf | § 3.6 |
+| Wind | `wind_flow` M4 Max 11 ms CPU, `wind_shelter` GPU ungemessen | Worker, mit B |
+| Sonnenhöhe, Nebelbecken, Wolkenbank | GPU, **ungemessen** | mit B, `sun_h` bei Bedarf in Streifen |
+| Wolkendichte | über 8 Bilder verteilt | jeder vierte Stand |
+| Wolkenform, Rauschen | einmalig 45 und 4–7 ms | nur beim Start |
+| Indirektes Licht | 29 ms am Stück, 7 je Bild verteilt | wie heute, ohne „alles sofort" bei neuem Stand |
+| TAA | Vorbild wird verworfen | behalten, `world_prev` mit `V`. Verwerfen nur bei Neu, Laden und Sprung |
+
+### 3.11 Härteste Brocken
+
+1. **Ruhiges Detail.** Die Synthese hat harte Schalter: Einzugsgebiete ab 48 Zellen
+   (`synth.rs:458–529`), die Seeschwelle (`:434`), den Start mit `sim_area` (`synth.wgsl:147`). Kippt
+   ein Schalter, ändert sich Detail ohne Anlass. Eine Blende alle 2 s macht daraus ein Atmen.
+   Godots Verfeinerung antwortet mit dem 1,0- bis 2,6-Fachen der Sim-Änderung je Takt (p99,
+   `docs/look/d-amplify/README.md`), und ihr Zeitraffer flimmert nicht stärker als der alte.
+   Für die Rust-Synthese gibt es keine Zahl.
+2. **Zweiter Satz quer durch die Pässe.** Relief, Pflanzen und Licht sind auf einen Stand gebaut.
+   Das ist mehr Umbau als Rechenzeit.
 3. **Fluss wechselt sein Bett.** Eine Überblendung zeigt für 0,5 s zwei halbe Flüsse. Godot blendet
-   seine Bänder über 1,0 s (`Main.gd:95`) und lässt Arme in Sim-Jahren einwachsen. Hier fehlt das.
-4. **Relief und Pflanzen in B.** Beide sind auf einen Stand gebaut. Der zweite Satz kostet Umbau
-   quer durch die Pässe, mehr als Rechenzeit.
+   seine Bänder über 1,0 s (`Main.gd:95`) und lässt Arme in Sim-Jahren einwachsen.
+4. **Wasser ohne Einlauf.** Kein Vorbild im Code, Stabilität ungewiss.
+5. **CPU neben der Sim.** 1,35 s gelten nur ohne Last.
 
 ## 4. Funktionsparität mit Godot
 
@@ -466,15 +600,15 @@ Quelle: `Main.gd:508–516` und `Sim/BrushTool.swift`.
 | Spitzhacke (6) | Modus 5, Einzelhiebe alle 1,5 Zellen, Stärke × 1,5, Radius höchstens `pickaxeMaxRadiusWorld`, Kuppel-Exponent 4 | M | Strichlogik |
 | Radius | 3 bis 30, Schritt 1, Vorgabe 10, `[` und `]` je 2 | S | UI |
 | Stärke | 0,25 bis 3,0, Schritt 0,05, Vorgabe 1. Je Bild × min(Δt, 0,05) × 60 | S | UI |
-| Nachzug im Strich | alle 0,15 s Abfluss neu und Frame `stroke`, am Ende `settled` | S | Sim-Thread |
-| Strich und Zeitraffer | während des Strichs beginnen keine Schritte | S | Sim-Thread |
-| Sofort sichtbar | jedes Bild im Strich | M | § 3.3 |
+| Nachzug im Strich | Godot: alle 0,15 s Abfluss neu und Frame `stroke`, am Ende `settled`. Hier ohne Frame, § 3.8 | S | Sim-Thread |
+| Strich und Zeitraffer | während des Strichs beginnen keine Schritte und keine Sprungstücke | S | Sim-Thread, gibt es |
+| Sofort sichtbar | jedes Bild im Strich | M | Vorhersage, § 3.8 |
 
 ### 4.2 Zeiger
 
 | Funktion | Verhalten | Aufwand | Braucht |
 | --- | --- | :-: | --- |
-| Raycast | auf der gezeigten Fläche, `Main.gd:2750–2783` | S | `Ground::trace` in `V/orbit.rs:123` liest heute nur die Sim-Höhe eines Exports |
+| Raycast | auf der gezeigten Fläche, `Main.gd:2750–2783` | S | `Ground::trace` in `View/orbit.rs:123` liest heute nur die Sim-Höhe eines Exports |
 | Raycast auf Detailhöhe | Godot rechnet die Relief-Verschiebung mit ein | M | grobe Rückgabe der Höhe von der GPU oder eine CPU-Näherung. Für M1 reicht die Sim-Höhe |
 | Pinselkuppel | 5 Breitenkreise, 12 Meridiane, 96 Segmente, Höhe 0,5 · r · w(d), Abstand 0,08, sichtbar bei Pause oder im Strich | M | Linienpass nach Tonemapping |
 
@@ -484,8 +618,13 @@ Quelle: `Main.gd:508–516` und `Sim/BrushTool.swift`.
 | --- | --- | :-: | --- |
 | Tempo | 10, 30, 60 J./s, Knopf schaltet reihum | S | Sim-Thread |
 | Pause, Abspielen | Leertaste, merkt sich das letzte Tempo | S | – |
-| Takt | alle 0,25 s, höchstens 240 Jahre je Schritt | S | – |
+| Startzustand | Pause, letztes Tempo 30, Kameraabstand 1,35 × Weltbreite, Gier 0,7, Neigung 0,85 (`Main.gd:401`, `402`, `437`, `448`, `638`) | S | – |
+| Takt | alle 0,25 s, höchstens 240 Jahre je Schritt | S | Sim-Thread, gibt es |
 | Sprünge | +100, +1.000, +10.000, +100.000 in Stücken zu 2.000 J. | M | Fortschritt und Abbruch. Beides fehlt in Godot. 20.000 J. dauerten auf der VM 17–19 s, +100.000 also grob 90 s |
+| Bild im Sprung | Godot zeigt jedes Stück (`Main.gd:1679`) | M | § 3.9. Abweichung: Stücke können ausfallen |
+| Sperren im Sprung | Godot nimmt keinen zweiten Sprung, kein Speichern und kein Laden an und sagt das (`Main.gd:1665`, `1699`, `1719`) | S | `crates/sim` addiert Sprünge und arbeitet `Save` zwischen zwei Stücken ab. Vorschlag: Speichern im Sprung erlauben, zweiten Sprung und Laden sperren |
+| Tempo der Animation | Wasser und Wolken laufen im Zeitraffer × 2,5, sonst × 0,7 (`Main.gd:1918`) | S | Faktor auf die Zeit des Renderers. Mit dem Schrittdeckel aus § 3.6 zu prüfen: × 2,5 braucht 2,5-mal so viele Schritte |
+| Aussehen nach Alter | `detail_strength` und `sim_year` hängen am Jahr (`Main.gd:2220–2221`) | S | Der Eigner entscheidet, ob Rust das übernimmt (offene Frage 6) |
 | Flüssiger Zeitraffer | siehe § 3 | L | M2, M3 |
 
 ### 4.4 Welt
@@ -493,7 +632,9 @@ Quelle: `Main.gd:508–516` und `Sim/BrushTool.swift`.
 | Funktion | Verhalten | Aufwand | Braucht |
 | --- | --- | :-: | --- |
 | Neue Insel | Seed = (Seed · 16807 + 1) mod 2147483647, danach Abfluss und Frame | S | Brücke, Ladezustand |
-| Seed-Anzeige | aktueller Seed | S | UI |
+| Neue Insel im Zeitraffer | Godot lässt den Zeitraffer weiterlaufen (`Main.gd:2224–2227`) | S | `crates/sim` setzt das Tempo auf 0. Das Spiel schickt nach dem ersten `Full` das alte Tempo noch einmal |
+| Seed-Anzeige | aktueller Seed, nach dem Laden „geladene Welt" (`Main.gd:1659`) | S | UI |
+| Nächste Insel nach dem Laden | folgt aus dem Seed der Sitzung vor dem Laden (`Main.gd:1688`) | S | Das Spiel führt den Seed selbst, nicht `rsb_seed` |
 | Seed eingeben | gibt es in Godot nur über `RS_SEED` | S | Zusatz, gehört ins Neu-Menü |
 | Speichern (F5) | eine Datei `welt.rsworld`. Gemessen 107,6 MB bei n = 720 | S | Sim-Thread, Nutzerordner |
 | Laden (F9) | Geometrie prüfen, danach Pause, Fehlerdialog | S | Brücke |
@@ -505,12 +646,12 @@ Quelle: `Main.gd:551–560`, `2077–2093`, `2536–2602`.
 
 | Funktion | Verhalten | Aufwand | Braucht |
 | --- | --- | :-: | --- |
-| Orbit | rechte Maustaste, 0,005 rad je Pixel, Neigung 0,15 bis 1,5 | S | `Orbit` in `V/orbit.rs` ist schon in Godots Maßen |
+| Orbit | rechte Maustaste, 0,005 rad je Pixel, Neigung 0,15 bis 1,5 | S | `Orbit` in `View/orbit.rs` ist schon in Godots Maßen |
 | Zoom | Mausrad ± 8, `+`/`−` ± 12, Wischen und Kneifen am Trackpad, Abstand 20 bis 4 × Weltbreite | S | winit |
-| Schwenk | WASD, Tempo 0,4 × Abstand | S | – |
+| Schwenk | WASD, Tempo 0,4 × Abstand. Das Ziel bleibt in 92 % der halben Weltbreite (`Main.gd:2090–2093`) | S | – |
 | F1 Diorama | Land zu 85 % im Bild, Neigung 0,62, Gier bleibt | M | `frame_land` übertragen |
 | F2 Tal, F3 Nah | Abstand 30 und 22, Neigung 0,40 und 0,52, 12 und 4 Einheiten oberhalb der Mündung, Neigung steigt bis freie Sicht | M | `area`, `receiver`; `river_view`, `_clear_pitch` |
-| Fahrt | 0,6 s | S | – |
+| Fahrt | 0,6 s, die Gier dreht den kürzeren Weg (`Main.gd:1447`) | S | – |
 | Schärfe auf Pinsel oder Ziel | Tilt-Shift | S | `Renderer::focus` gibt es |
 
 ### 4.6 Anzeigen, Qualität, Leerlauf
@@ -519,10 +660,12 @@ Quelle: `Main.gd:551–560`, `2077–2093`, `2536–2602`.
 | --- | --- | :-: | --- |
 | Jahr, Tempo, Status, Hinweiszeile | wie Godot | S | UI |
 | Diagnose | Kennzahlen, Warnung zur Relief-Untergrenze, 1 Hz | S | `debugTerrainStats` |
+| Warnung bei ungültigen Höhen | Anzahl als Warnzeile, Magenta in der Δ-Karte (`Main.gd:2128`, `Rend/TerrainDiagnostics.swift:150`) | S | wie Diagnose |
 | Δ-Karte mit Legende | Skala aus größtem Auf- und Abtrag, 0,005 bis 0,25 | M | `heightDifferenceBytes`, Textur im Geländepass |
 | Referenz setzen | neuer Vergleichspunkt | S | `captureDebugReference` |
 | Qualitätsstufen | Godot: `performance` 0,5, `balanced` 0,67, `quality` 1,0 je Achse, nur über `RS_QUALITY` | M | `render_scale` plus Voreinstellungen der Schalter, im Spiel wählbar |
-| Leerlauf | nach 3 s ohne Eingabe kein Bild mehr, sonst höchstens 60 Bilder/s | M | siehe offene Frage 4: Wasser und Wolken bewegen sich hier ständig |
+| Leerlauf | nach 3 s ohne Eingabe kein Bild mehr, sonst höchstens 60 Bilder/s | M | siehe offene Frage 3: Wasser und Wolken bewegen sich hier ständig |
+| Aufwachen | auch durch Klick auf die UI, Größenwechsel und Fokus (`Main.gd:2603–2630`) | S | winit-Ereignisse, eguis `repaint`-Wunsch |
 | Screenshot | `RS_SHOT` | S | `rr shot` gibt es |
 
 Nicht übernommen werden die `RS_*`-Schalter der Bildstudien, die Compatibility-Darstellung und
@@ -532,7 +675,7 @@ Nicht übernommen werden die `RS_*`-Schalter der Bildstudien, die Compatibility-
 
 ### 5.1 Fenster und Eingabe
 
-winit bleibt bei 0.30.13 (`Cargo.toml:12`). `V/view.rs` hat bereits Fenster, Oberfläche und
+winit bleibt bei 0.30.13 (`Cargo.toml:12`). `View/view.rs` hat bereits Fenster, Oberfläche und
 Größenwechsel. Das Spiel übernimmt `Screen` und ersetzt die freie Kamera durch `Orbit`.
 winit 0.31 gibt es nur als Beta (Stand 2026-12-08), das bleibt außen vor.
 
@@ -573,54 +716,51 @@ rechts Diagnose, Welt und Kamera, unten der Hinweistext. Werkzeuge stehen als Ta
 
 ## 6. Auslieferung
 
-### 6.1 Was heute am Checkout hängt
+Paketbau, Workflow und die Liste der Pfade gibt es im Integrationszweig schon:
+`experiments/river-renderer/docs/RELEASE.md`, `experiments/river-renderer/scripts/package-macos.sh`
+und `.github/workflows/release.yml`. Sie packen heute `rr`. Dieser Abschnitt nennt nur, was für das
+Spiel dazukommt.
 
-| Was | Beleg | Im Bundle |
+### 6.1 Was noch am Checkout hängt
+
+RELEASE.md § „Verschiebbare Ressourcen" führt jede Stelle. Für das Spiel zählen:
+
+| Was | Heute im Bundle | Nötig |
 | --- | --- | --- |
-| Shader, 988 KB | `R/lib.rs:32–36`, `RR_SHADERS` oder `CARGO_MANIFEST_DIR` | `Contents/Resources/shaders` |
-| Material-Scans, zwei PNG, 51,7 MB | `R/fields/relief/scans.rs:32–36`, `RR_MATERIALS` | `Contents/Resources/materials` |
-| Generator-Cache für Pflanzen und Steine | `R/passes/vegetation/library.rs:175–177`, keine Umgebungsvariable | `~/Library/Caches/<Kennung>/` |
-| Kamerafahrten | `V/path.rs:319` | nicht nötig |
-| Spielstände | neu | `~/Library/Application Support/<Kennung>/saves/` |
+| Shader, Material-Scans | gehen, der Starter setzt `RR_SHADERS` und `RR_MATERIALS` | Helfer, der auch ohne Starter im Bundle sucht |
+| Cache für Pflanzen und Steine (`R/passes/vegetation/library.rs:175`) | wird nie gespeichert, jeder Start rechnet ihn neu. Auf dem M4 Max 9,4 statt 6,6 s (Anhang A) | Variable `RR_CACHE`, sonst `~/Library/Caches/io.github.fruitseller.riversim/` |
+| Netzteil-Sperre (`View/lock.rs:108`) | blockiert `rr` am Akku | das Spiel nimmt die Sperre nicht |
+| Spielstände | gibt es nicht | `~/Library/Application Support/io.github.fruitseller.riversim/` |
 
-Eine Funktion `Paths` in `crates/renderer` löst das: Umgebungsvariable, sonst Ressourcen neben dem
-Programm, sonst Checkout. Shader bleiben Dateien, damit das Neuladen mit `R` beim Entwickeln
-weiter geht. Der Cache prüft selbst, ob er zu seinen Quellen passt (Kommentar an `cache_dir`),
-muss aber mit nur lesbarem Bundle und leerem Nutzerordner zurechtkommen.
-
-Wie lange der erste Start ohne Cache dauert, ist ungemessen. Dauert er mehr als ein paar
-Sekunden, gehört der fertige Cache ins Bundle.
+Shader bleiben Dateien, damit das Neuladen mit `R` beim Entwickeln weiter geht.
 
 ### 6.2 Mac-Bundle
 
-```
-River Sim.app/Contents/
-  Info.plist
-  MacOS/river-sim            Rust, @rpath → ../Frameworks
-  Frameworks/libriversim.dylib
-  Resources/shaders, materials, NOTICE, LICENSE
-```
+`package-macos.sh` baut `RiverSim.app` mit Starter, `rr`, `Frameworks/lib*.dylib` und
+`Resources/`, signiert ad hoc und schreibt ZIP samt SHA-256. Für das Spiel ändert sich:
 
-- Zuerst nur arm64. macOS 13 ist die Untergrenze aus `SimCore/Package.swift:6`. Ob der Renderer
-  dort läuft, muss ein Gerät zeigen.
-- Die Swift-Runtime ist Teil von macOS, das Bundle braucht sie nicht. `otool -L` prüft im
-  Release-Lauf, dass keine Pfade aus Xcode oder dem Checkout übrig sind.
-- `NOTICE` muss mit: `ErosionFilter.swift` steht unter MPL-2.0, die Synthese hat MIT-Anteile, die
-  Scans sind CC0.
-- Ein Skript `scripts/build-app.sh` baut erst Swift, dann Cargo, dann das Bundle. CI und Mensch
-  rufen dasselbe Skript.
+- Gebaut und verpackt wird `crates/game` mit Feature `bridge` statt `viewer`. Es wird
+  `CFBundleExecutable`, der Starter entfällt.
+- `libRiverSimBridge.dylib` kommt nach `Frameworks/`. Das Skript biegt die Pfade auf `@rpath` um und
+  bricht ab, wenn eine Bibliothek außerhalb von System und Bundle hängt. Die Swift-Runtime ist Teil
+  von macOS.
+- Zuerst nur arm64, ab macOS 13 (`SimCore/Package.swift:6`). Ob der Renderer dort läuft, muss ein
+  Gerät zeigen.
+- `NOTICE` und `LICENSE` sind dabei. Die Liste der Lizenzen fremder Crates fehlt noch.
 
 ### 6.3 Release
 
-Ein neuer Workflow `release.yml` mit `workflow_dispatch` und Eingabe der Version, Läufer
-`macos-15` oder `macos-26` (arm64, laut `actions/runner-images`). Das Abbild `macos-26-arm64`
-bringt Rust 1.100.1 mit. Schritte: Tests, `build-app.sh`, signieren, ZIP oder DMG, Prüfsumme,
-Entwurf eines GitHub-Release. Freigeben tut ein Mensch. `contents: write` bekommt nur dieser
-Workflow, Actions sind wie in `ci.yml` per SHA festgelegt.
+`release.yml` startet, wenn jemand ein GitHub-Release veröffentlicht, oder von Hand mit einem Tag.
+Es läuft auf `macos-26`, baut die Brücke, sobald `simbridge/Package.swift` im Stand liegt, setzt
+`SIMBRIDGE_LIB_DIR`, paketiert, prüft den Start und hängt ZIP und Prüfsumme an. Auf einem echten
+Läufer ist der Workflow noch nicht durchgelaufen.
 
-Signatur ist eine Entscheidung des Eigners. Ad-hoc signiert (`codesign -s -`) startet die App,
-nach dem Herunterladen verlangt macOS aber eine Freigabe von Hand in den Systemeinstellungen. Ohne
-Hürde geht es nur mit Developer ID und Notarisierung, also mit bezahltem Entwicklerkonto.
+Ein bezahltes Apple-Entwicklerkonto gibt es nicht und ist nicht geplant. Die App bleibt ad hoc
+signiert und nicht notarisiert. Nutzer geben sie einmal in den Systemeinstellungen frei oder
+rufen `xattr -dr com.apple.quarantine`. RELEASE.md beschreibt beides.
+
+Für das Spiel braucht der Start-Test einen eigenen Modus: Welt mit kleinem Gitter erzeugen, einen
+Schritt rechnen, Fingerabdruck drucken, beenden. Das prüft Brücke und Bundle ohne GPU.
 
 ### 6.4 Linux und Windows, nur Ausblick
 
@@ -630,59 +770,161 @@ einem stabilen Mac-Release.
 
 ## 7. Meilensteine
 
-Messungen, wo nicht anders gesagt, auf dem M4 Max, maximiertes Fenster, Seed 1337, Ansicht `nah`.
+Messungen auf dem M4 Max, maximiertes Fenster, Seed 1337, Ansicht `nah`. Jede Bildzeit nennt
+Fenstergröße, `render_scale` und Stufe. **Jede Abnahme enthält einen Lauf in Echtzeit mit dem
+längsten Bild** (`rr bench --wall 1`), nicht nur Mediane bei fester Zeit.
 
 | | Inhalt | Abnahme | Hängt an |
 | --- | --- | --- | --- |
-| **M0** Messen | Zeiten von `channel`, `floodplain`, Synthese-Vorbereitung, Wind und Upload auf dem M4 Max. Start ohne Cache | Tabelle in `LIVE_PLAN.md` ergänzt, je 5 Läufe, Median. Entscheidung, ob Gerinne auf der CPU bleibt. **Erledigt 2026-12-22** (Anhang A): es bleibt, sobald `past` nur einmal läuft | – |
-| **M1** Spielbarer Schnitt | `simbridge`, `crates/sim`, `crates/game`. Welt aus Seed ohne Export, Orbit, Anheben, Zeitraffer 60 J./s, volle Neuberechnung je Stand | siehe unten | – |
-| **M2** Flüssige Grobform | Verschiebung `V`, zwei Sätze Weltfelder, Feld-Worker, `past` nur einmal, TAA bleibt | Zeitraffer 60 J./s über 60 s: Bild Median ≤ 25 ms, p95 ≤ 33,3 ms, kein Bild > 100 ms. Pinsel im nächsten Bild sichtbar | M0, M1 |
-| **M3** Flüssiges Detail | Relief, Pflanzen und Wasser im zweiten Satz, Überblenden, Wasser ohne Einlauf | Detailstand höchstens 4 s alt, Bildzeiten wie M2, kein sichtbarer Sprung im Video nach Urteil des Eigners | M2 |
-| **M4** Alle Werkzeuge | sechs Werkzeuge, Kuppel, Radius, Stärke, Nachzug | gleiche Strichfolge über Brücke und direkt über `WorldSession` ergibt denselben Fingerabdruck | M1 |
-| **M5** Welt und Zeit | Neu, Speichern, Laden, Sprünge mit Abbruch, Kamera F1–F3 | Speichern → Laden → 10 Schritte bitgleich. Hauptthread während aller Aktionen nie > 5 ms blockiert | M1 |
-| **M6** Bedienung vollständig | egui-Panels, Diagnose, Δ-Karte, Qualitätsstufen, Leerlauf | jede Zeile aus § 4 abgehakt oder vom Eigner gestrichen | M1, M4, M5 |
-| **M7** Release | Pfade, Bundle, `release.yml` | heruntergeladene App startet auf einem zweiten Mac ohne Checkout, Swift und Rust, 30 min Zeitraffer ohne Fehler | M1. Freigabe nach M6 |
+| **M0** Messen und Versuche | Erster Teil **erledigt 2026-12-22** (Anhang A): Gerinne bleibt auf der CPU. Offen: Folge aufzeichnen, Versuche a bis e | jede Entscheidungsregel unten ist mit Zahlen beantwortet und hier eingetragen | Folge braucht `t3/sim-bridge` |
+| **M1** Spielbarer Schnitt | `crates/game` auf der Brücke. Zeitraffer 60 J./s, analytisches Wasser, je Weltstand ein neuer `Renderer`, Anheben | siehe unten | Folge |
+| **M2** Tausch ohne Stocken | zwei kleine und ein voller Satz für ALLE Weltfelder, alles in Scheiben, Feld-Worker, `V`, hartes Umschalten, TAA bleibt | 60 J./s über 60 s Wanduhr: Median ≤ 25 ms, p95 ≤ 33,3 ms, kein Bild > 100 ms. Alter des Details beim Umschalten ≤ 3,5 s, nie > 6 s | M1, Versuche a bis e |
+| **M3** Blenden | Überblenden der Sätze, Warmstart des Wassers, Übergänge wandernder Flüsse, Pflanzen wachsen und schrumpfen | Bildzeiten wie M2, kein Bild > 50 ms. Alter beim Ende der Blende ≤ 4 s, nie > 6 s. Kein sichtbarer Sprung und kein Atmen im Video nach Urteil des Eigners | M2 |
+| **M4** Alle Werkzeuge | sechs Werkzeuge, Kuppel, Radius, Stärke, Vorhersage, Kachelweg im Pinselkreis | gleiche Folge aus Hieben und Abfluss-Nachzügen über Brücke und direkt über `WorldSession` ergibt denselben Fingerabdruck. Anheben im nächsten Bild sichtbar, längstes Bild im Strich ≤ 50 ms | M1, Kachelweg M2 |
+| **M5** Welt und Zeit | Neu, Speichern, Laden, Autosave, Sprünge mit Abbruch, Kamera F1–F3, Beenden ohne Warten | Speichern → Laden → 10 Schritte bitgleich. Hauptthread wartet nie > 5 ms auf die Sim. Beenden während `generate` schließt in unter 1 s. Autosave überlebt einen erzwungenen Absturz | M1 |
+| **M6** Bedienung vollständig | egui-Panels, Diagnose (Lücke 2 in § 1.4), Δ-Karte, Qualitätsstufen, Leerlauf | jede Zeile aus § 4 abgehakt oder vom Eigner gestrichen | M1, M4, M5 |
+| **M7** Release | Spiel statt `rr` im Bundle, Cache-Pfad, Start-Test mit Brücke | heruntergeladene App startet auf einem zweiten Mac ohne Checkout, Swift und Rust, 30 min Zeitraffer ohne Fehler und ohne wachsenden Speicher | M1. Freigabe nach M6 |
+
+Die Grenzen 100 und 50 ms sind Setzungen. In M2 muss dafür jede Stufe aus § 3.10 in Scheiben laufen.
+`sun_h`, Nebelbecken und Wolkenbank sind noch ungemessen, sie könnten eigene Scheiben brauchen.
+
+### Vor M1: eine aufgezeichnete Folge
+
+Ein kleiner eigener Schritt, den Versuche und Tests gleichermaßen brauchen (§ 8.2).
+
+- Ein Programm in `crates/sim` fährt die Brücke: Seed 1337 bis Jahr 20.000, dann 80 Takte zu
+  15 Jahren. Es schreibt je Takt `heights` und Seespiegel, je vierten Takt einen vollen Stand im
+  Exportformat, das `Scene::load` schon liest. Das sind 20 Stände im Abstand von 60 Jahren und rund
+  1,1 GB auf der Platte. Eine zweite Folge enthält einen Strich, eine dritte einen Sprung.
+- `rr` bekommt einen Abspieler, der die Folge mit Wanduhr wie `WorldSource` liefert. Er kommt ohne
+  Swift aus, die Folge kann also auf Linux entstehen und auf dem Mac laufen.
+- Abnahme: Der 20. Stand der Folge und ein direkter Export derselben Welt auf derselben Maschine
+  haben gleiche Felder, `flowWeight` eingeschlossen, wenn beide es auf einer Kopie nachrechnen. Der
+  Abspieler zeigt die Folge mit neuem `Renderer` je Stand.
+
+### Die Versuche in M0
+
+Alle laufen als Wegwerf-Patch auf dem Renderer, vor jedem Umbau der Pässe. Schwellen sind
+Setzungen und stehen vor der Messung fest.
+
+**a) Ruhiges Detail.**
+
+- *Aufbau:* Fünf Stände der Folge im Abstand von 60 bis 240 Jahren durch die heutige Synthese, in
+  2048² und 4096². Dazu ein Video, das alle 2 s mit 0,5 s Blende von Stand zu Stand geht,
+  Kameras `nah` und `tal`, einmal mit Synthese und einmal nur mit hochskalierter Sim-Höhe. Und je
+  ein Standbild `nah` in beiden Stufen.
+- *Messgröße:* p50, p95 und p99 von |Δ Detail| und |Δ Sim| je Landtexel, Detail = Höhe minus
+  hochskalierte Sim-Höhe. Dazu der Anteil „grundloser" Texel mit |Δ Detail| > 0,04 bei |Δ Sim| <
+  0,005. Im Video die Feinstruktur-Zahlen aus `scripts/look/flimmern.py`.
+- *Entscheidung:* „Neu rechnen und blenden" gilt, wenn das p99-Verhältnis bei 60 Jahren ≤ 2,6 ist
+  (Godots schlechtester Takt), grundlose Texel ≤ 1 % sind, die Feinstruktur ≤ 10 % unruhiger ist als
+  ohne Synthese und der Eigner im Video kein Atmen sieht. Sonst zählt Versuch b. Die 2048²-Stufe
+  gilt, wenn der Eigner das Standbild im Zeitraffer annimmt.
+
+**b) Fortgeführte Abweichung.**
+
+- *Aufbau:* Statt B von vorn zu rechnen, startet es mit `h = Basis_neu + (1 − ε) · (h_A −
+  Basis_A)`, ε = 0,05, und rechnet nur einen Block der letzten Ebene. So geht die Synthese heute
+  schon von Ebene zu Ebene (`cs_refine`, `synth.wgsl:152–177`). Das Abflussfeld wird mitgeführt.
+  Verglichen werden 20 Stände in Folge gegen „neu rechnen".
+- *Messgröße:* wie a, dazu die Drift nach 20 Ständen: p99 von |h fortgeführt − h frisch|. Im Bild:
+  Bleiben Rinnen stehen, wo der Fluss schon weg ist?
+- *Kosten* [gerechnet]: bei 2048² 73 Mio. Texelschritte, 16 % der Stufe oder 4 statt 21 Bilder. Bei
+  4096² 288 Mio., also 25 %.
+- *Entscheidung:* „Fortführen" gewinnt, wenn der Anteil grundloser Texel höchstens halb so groß ist
+  wie in a und die Drift p99 ≤ 0,1 bleibt. Ist zusätzlich die Änderung je Stand p99 ≤ 0,01, dürfen
+  Höhe, Relief und `sun_h` ohne Blende wechseln. Dann schrumpft der zweite Satz auf Höhe und
+  Gerinnefelder. Nach Pause wird immer frisch gerechnet. Fallen a und b durch, wird § 3 neu
+  entworfen.
+
+**c) `V` mit Schatten.**
+
+- *Aufbau:* `V` nach der Tabelle in § 3.3 in Gelände, Bäumen, Wasser und `world_prev`, Sprung über
+  1, 4 und 8 Takte der Folge. Vergleich mit dem frisch gerechneten Stand am selben Jahr. Dazu ein
+  Bild mit zwei gebundenen Sätzen und `t = 0,5`, nur für die Zeit.
+- *Messgröße:* Anteil der Landpixel, deren direkte Sonne sich gegenüber A um mehr als die Hälfte
+  ändert. Stufen am Ufer in Einheiten. Zeit je Bild mit `V` und mit zwei Sätzen. Geisterbilder in
+  einer Kamerafahrt.
+- *Entscheidung:* `V` gilt, wenn höchstens 0,5 % der Landpixel ihre Sonne wechseln, keine Uferstufe
+  über 0,03 liegt und `V` ≤ 0,5 ms kostet. Scheitert nur das Ufer, bleibt `V` dort in einem Saum auf
+  0. Scheitert der Schatten, entfällt `V` im Zeitraffer. Dann springt auch die Grobform alle 2 s,
+  und § 3 wird neu entworfen. Kosten zwei Sätze mehr als 4 ms, blendet M3 nur Höhe und Farbe.
+
+**d) CPU neben laufender Sim.**
+
+- *Aufbau:* Brücke auf dem M4 Max bei 60 J./s, daneben Gerinne, Aue (geteiltes `past`),
+  Synthese-Vorbereitung und Wind im Feld-Worker, in beiden Stufen und mit 4, 8 und 16 Threads. Dabei
+  rendert `rr bench --wall 1`.
+- *Messgröße:* Zeit je Weltstand (Median, p95), Dauer eines Sim-Schritts mit und ohne Worker,
+  längstes Bild. Dazu `prepare_frame` und Kopie der Felder.
+- *Entscheidung:* Bis 2 s je Stand in der Zeitrafferstufe bleibt der Plan. Darüber kommen `lobes`
+  und Einsammeln vor M2 dran. Die Thread-Obergrenze ist die größte, bei der der Sim-Schritt p95
+  unter dem Takt von 250 ms bleibt und das längste Bild nicht wächst.
+
+**e) Belegter GPU-Speicher.**
+
+- *Aufbau:* `rr view` in `nah`, volle Stufe, dann mit `height_res`, `sun_res` und `relief_res` der
+  Zeitrafferstufe. Danach zwei `Renderer` zugleich wie in M1.
+- *Messgröße:* belegter Speicher des Metal-Geräts (`currentAllocatedSize`) und `footprint` des
+  Prozesses, verglichen mit der Tabelle in § 3.5.
+- *Entscheidung:* Ein voller Satz und zwei kleine gelten, wenn alles zusammen unter 60 % des
+  Speichers des kleinsten Zielgeräts bleibt. Sonst entfällt dort der volle Satz, während der
+  Zeitraffer läuft. Belegen zwei `Renderer` mehr als 60 % der 64 GB des Referenz-Macs, baut M1 den
+  alten vor dem neuen ab.
 
 ### M1 im Einzelnen
 
-Kleinster Schnitt, der die ganze Kette beweist:
+Kleinster Schnitt, der die ganze Kette beweist. Brücke, Sim-Thread und `Scene::from_parts` stehen
+auf `t3/sim-bridge` bereit, müssen aber erst auf macOS laufen.
 
-1. Swift: § 2.6 als ein Commit, dann `simbridge`.
-2. `Scene::from_parts` neben `Scene::load` (`S/lib.rs:148`): baut `Scene` aus Puffern im Speicher.
-   `check_grid` läuft auch hier.
-3. `crates/sim` mit Sim-Thread.
-4. Neuer Stand heißt in M1: Feld-Worker rechnet Gerinne und Aue vor, der Renderer baut die Pässe
-   neu wie bei `R`. Das ruckelt, und das ist in Ordnung.
-5. Tasten statt UI: Leertaste, linke Maustaste, Jahr im Fenstertitel.
+1. `crates/game` mit Fenster, `Orbit` und Tasten statt UI: Leertaste, linke Maustaste, Jahr im
+   Fenstertitel.
+2. Je Weltstand entsteht ein neuer `Renderer` aus der `Scene` des vollen Pakets, mit
+   `water_sim=0`. Der alte fällt danach weg. Den nächsten Stand fordert das Spiel erst danach an.
+3. Die Höhe aus `Fast` bedient nur Raycast und Jahresanzeige. `V` kommt erst mit M2.
+
+Das ist absichtlich grob. Ein neuer `Renderer` übersetzt alle Pipelines neu, einen
+Pipeline-Cache gibt es nicht, und rechnet Gerinne, Aue und alle Weltfelder in einem Rutsch. Das
+Bild steht dabei mehrere Sekunden (ein kalter Start dauert 6,6 s bis zum ersten Bild, Anhang A).
+Kurz liegen zwei Renderer im Speicher, zusammen über 6 GiB [gerechnet]. Wer das abmildern will,
+ist schon in M2.
 
 Abnahme M1:
 
-- Start ohne Export-Ordner auf der Platte zeigt die Insel zu Seed 1337. Fingerabdruck der Welt
-  gleich der über `WorldSession` direkt erzeugten.
-- Kamera dreht während des Zeitraffers und während der Erzeugung weiter. Nur die Übernahme eines
-  Stands darf das Bild anhalten. Diese Zeit wird gemessen und protokolliert, ein Grenzwert gilt
-  erst ab M2.
+- Start ohne Export-Ordner auf der Platte zeigt die Insel zu Seed 1337. Der Fingerabdruck der Welt
+  ist gleich dem über `WorldSession` direkt erzeugten.
+- Die Kamera dreht während der Erzeugung weiter und ebenso zwischen zwei Übernahmen. Nur die
+  Übernahme hält das Bild an. Längstes Bild und GPU-Zeit je Übernahme stehen im Protokoll, ein
+  Grenzwert gilt erst ab M2.
 - Zwei Screenshots im Abstand von 1.000 Sim-Jahren zeigen verschiedenes Gelände.
 - Ein Strich Anheben ist nach der nächsten Übernahme zu sehen und bleibt nach 100 Jahren messbar.
+- 50 Übernahmen hintereinander ohne wachsenden Speicher.
 
 ### Was parallel laufen kann
 
-- M0 sofort, unabhängig von allem.
-- In M1: Swift-Seite und `Scene::from_parts` getrennt, sobald der C-Header steht.
-- Nach M1: M2 (Renderer), M4 und M5 (Spiel) und der Pfad-Teil von M7. M2 und M3 fassen dieselben
-  Dateien an und bleiben in einer Hand.
+- Sofort: `simbridge` auf dem Mac bauen und testen, die Lücken 1, 3, 4 und 5 aus § 1.4, dazu Versuch e.
+- Mit der Folge: Versuche a, b und c. Versuch d braucht die Brücke auf dem Mac.
+- M1 hängt an keinem Versuch. M2 beginnt erst, wenn a bis e beantwortet sind.
+- Nach M1: M2 (Renderer), M4 ohne Kachelweg und M5 (Spiel), der Pfad-Teil von M7. M2 und M3
+  fassen dieselben Dateien an und bleiben in einer Hand.
 - egui-Pass und Panels von M6 lassen sich gegen einen festen Export bauen, ohne Brücke.
 
 ### Risiken
 
 | Risiko | Folge | Gegenmittel |
 | --- | --- | --- |
-| Gerinne auf der CPU bleibt > 2 s | Detail hinkt weit nach | M0: 2,2 s, ohne doppeltes `past` rechnerisch 1,5 s. `past` teilen, dann `lobes` weiter parallelisieren |
-| `V` sieht an wandernden Flüssen falsch aus | M2 verfehlt den Zweck | früher Versuch mit zwei Exporten derselben Welt, vor dem Umbau der Pässe |
-| Warmstart des Wassers instabil | Schwappen bei jedem Stand | Rückfall aus § 3.6 |
-| Zweiter Satz verdoppelt Speicher | kleine Macs lagern aus | Qualitätsstufe mit `channel_res` 2048, Speicher in der Diagnose zeigen |
-| Bild kostet 19,5 ms schon im Stand | kein Spielraum | Zeitraffer darf `render_scale` senken. Messen, bevor M3 beginnt |
-| Swift-Trap beendet das Spiel | Fortschritt verloren | Autosave, Dauerlauf in M7 |
+| Detail kippt von Stand zu Stand | das Land atmet im Takt der Blende | Versuch a, sonst Fortführen (b), sonst § 3 neu |
+| Schatten unter `V` falsch | schwarze Hänge, Uferstufen, Geisterbilder | Abfrage im Bezugsraum, Versuch c vor dem Umbau |
+| Blende liest zwei Sätze je Pixel | Bild kostet in 0,5 von 1,7 s mehr | Versuch c misst es. Notfalls nur Höhe und Farbe blenden |
+| Speicher: heute schon > 3 GiB, mit Zusatzsätzen > 4 GiB [gerechnet] | kleine Macs lagern aus | Versuch e, kleine Sätze, Grenze je Gerät |
+| Bildgröße 6016 × 3260, gemessen wurde bei 3456 × 2104 | 2,7-mal so viele Pixel, kein Spielraum für Weltarbeit | `render_scale` je Stufe, jede Messung nennt die Größe |
+| Eine Stufe holt Zeit nach | ein langes Bild zieht das nächste nach sich, 1,9 s je Bild sind so entstanden | Regel aus § 3.6, Echtzeitlauf in jeder Abnahme |
+| `sun_h`, Nebelbecken, Wolkenbank in einem Bild | M2 reißt die 100 ms | messen, sobald die Folge läuft. Sonst Streifen |
+| CPU-Zeit unter Last > 2 s | Detail hinkt weiter nach | Versuch d, `lobes` und Einsammeln parallelisieren |
+| `V` sieht an wandernden Flüssen falsch aus | Wasser am Hang für bis zu 5 s | Versuch c mit 8 Takten, Flussübergänge in M3 |
+| Warmstart des Wassers instabil | Schwappen bei jedem Stand | analytisches Wasser im Zeitraffer behalten |
+| Brücke lief nie auf macOS | M1 beginnt später | zuerst dran, Speichertest auch dort |
+| Swift-Trap beendet das Spiel | Fortschritt verloren | Autosave in M5, Dauerlauf in M7 |
 | Zwei Oberflächen pflegen | Godot und Rust laufen auseinander | Eigner legt fest, ab wann Godot nur noch Referenz ist |
 
 ## 8. Tests und CI
@@ -694,12 +936,13 @@ Abnahme M1:
 | Brücke gleich direkte `WorldSession`: 6 Schritte, Strich dazwischen, alle Felder bitgleich. Vorbild `WorldSessionTests.swift:222` | `simbridge`, XCTest |
 | Dasselbe von Rust über die geladene Bibliothek und den Sim-Thread, Vergleich des Fingerabdrucks | `crates/sim` |
 | Feldvertrag: Name, dtype, Länge jedes Felds in C-Header, Swift und Rust gleich | beide Seiten |
-| `RendererFields` gegen `simexport` derselben Welt, `flowWeight` ausgenommen (§ 2.4) | `simbridge`, XCTest |
+| Felder der Brücke gegen `simexport` derselben Welt | `simbridge`, XCTest |
 | Fehlerwege: kaputte Datei, falsche Größe, unendliche Pinselwerte | `simbridge` |
-| Speicher: 1.000 Pakete holen und freigeben, keine lebenden Pakete übrig | `simbridge` |
-| Sim-Thread: Reihenfolge der Befehle, Abbruch eines Sprungs, Ende während eines Schritts | `crates/sim` mit Attrappe |
-| Feld-Worker: geteiltes `past` gleich doppelt gerechnetes, 1 Thread gleich 16 Threads | `crates/scene` |
-| Strichlogik, Tempo, Kamera-Presets gegen Zahlen aus Godot | `crates/game` |
+| Speicher: 1.000 Schritte samt Paketen, der Prozess wächst nicht. **Auch auf dem Mac**, denn nur dort gibt es Autorelease-Pools | `crates/sim` |
+| Sim-Thread: Reihenfolge der Befehle, Abbruch eines Sprungs, Beenden während Schritt und `generate` | `crates/sim` mit Attrappe |
+| Geteiltes `past` gleich doppelt gerechnetes (gibt es auf `t3/sim-bridge`), 1 Thread gleich 16 Threads | `crates/scene` |
+| Vorhersage des Pinsels gleich `Fast` der Sim für Anheben, Absenken und Einebnen, bis auf f32-Rundung | `crates/game` mit Brücke |
+| Strichlogik, Tempo, Sperren, Kamera-Presets gegen Zahlen aus Godot | `crates/game` |
 | Alle Shader durch naga | gibt es, `tests/shaders.rs` |
 
 ### 8.2 Mit GPU
@@ -707,23 +950,29 @@ Abnahme M1:
 `R/../tests/gpu.rs` läuft mit `RR_GPU_TESTS=1`. Dazu kommen:
 
 - Stand A → B in Scheiben ergibt dieselben Felder wie ein frisch gebauter Renderer mit B. Vorbild
-  `sliced_synthesis_equals_the_whole` (`tests/gpu.rs:721`).
-- `V = 0` ändert kein Pixel.
+  `sliced_synthesis_equals_the_whole` (`tests/gpu.rs:721`). Gewinnt „Fortführen" in Versuch b, gilt
+  das nur nach einer Pause, denn dann hängt das Ergebnis am Weg.
+- Volle Stufe als Fortsetzung der Zeitrafferstufe gleich voller Stufe von vorn. Der Test zeigt
+  auch, ob die gröberen Gerinnefelder ins Ergebnis eingehen.
+- `V = 0` ändert kein Pixel. Ein überall gleiches `V` auf Land verschiebt nur, die direkte Sonne
+  bleibt.
+- Ein Zeitsprung von 0,9 s und einer von 10 s kosten gleich viele Wasserschritte.
 - Wasserbilanz nach Warmstart, Vorbild `simulated_water_is_balanced_and_flows_downstream` (`:1225`).
-- Zeitraffer-Messung als `rr bench`-Betrieb, der eine aufgezeichnete Folge von Ständen abspielt.
+- Der Abspieler der Folge als `rr bench`-Betrieb mit `--wall 1`. Er meldet Median, p95, längstes
+  Bild, Alter des Details und belegten Speicher.
 
 ### 8.3 Was `ci.yml` zusätzlich braucht
 
-Heute gibt es zwei Jobs, `test` und `godot-contract`, beide auf `ubuntu-22.04`. Weder Rust noch
-`simexport` laufen dort. Dazu:
+Heute gibt es dort zwei Jobs, `test` und `godot-contract`, beide auf `ubuntu-22.04`. Weder Rust
+noch `simexport` laufen dort. Dazu:
 
 1. **`renderer`** auf `ubuntu-22.04`: Rust fest auf 1.100, `cargo fmt --check`, `cargo clippy`,
    `cargo test --release` ohne GPU, Cache nach `Cargo.lock`. Ohne Swift, ab sofort möglich.
 2. **`bridge`** auf `ubuntu-22.04`: Swift über die vorhandene Composite-Action
    `.github/actions/swift-toolchain`, `swift test` für `simbridge` und `simexport`, dann
-   `cargo test -p sim` gegen die gebaute Bibliothek. Prüft die ABI auf Linux.
-3. **`mac-app`** auf einem macOS-Läufer: `build-app.sh` ohne Release. Bei Pull Requests nur, wenn
-   sich Brücke, App oder Skript ändern, sonst täglich.
+   `cargo test -p sim --features bridge` gegen die gebaute Bibliothek. Prüft die ABI auf Linux.
+3. **`mac-app`** auf `macos-26`: `package-macos.sh` ohne Release, dazu der Speichertest der Brücke.
+   Bei Pull Requests nur, wenn sich Brücke, App oder Skript ändern, sonst täglich.
 
 GPU-Tests laufen vorerst lokal auf dem Referenz-Mac. Ob llvmpipe in CI für diesen Renderer taugt,
 ist offen: Er verlangt filterbare R32F-Texturen und 4096²-Compute. Ein Versuch mit der
@@ -743,17 +992,19 @@ Laufzeiten der drei Jobs sind unbekannt. Sie kommen nach dem ersten Lauf in `doc
 ## 9. Offene Fragen an den Eigner
 
 1. **Zielgeräte.** Nur M-Max-Klasse, oder auch ein MacBook Air mit 8 bis 16 GB? Davon hängen
-   Speicherplan und Qualitätsstufen ab.
-2. **Signatur.** Gibt es ein Apple-Entwicklerkonto für Developer ID und Notarisierung? Sonst
-   müssen Nutzer die App von Hand freigeben.
-3. **Verzögerung im Detail.** Ist es in Ordnung, wenn Feinheiten im Zeitraffer 2 bis 4 s
-   nachlaufen, solange die Grobform sofort folgt? Und darf das Wasser im Zeitraffer vereinfacht
-   fließen?
-4. **Leerlauf.** Godot friert das Bild nach 3 s ein. Hier bewegen sich Wasser, Wind und Wolken.
+   Speicherplan und Qualitätsstufen ab. 8 GB hieße: nur die kleine Stufe, hartes Umschalten.
+2. **Verzögerung im Detail.** Ist es in Ordnung, wenn Feinheiten im Zeitraffer 3 bis 5 s
+   nachlaufen und halb so fein sind, solange die Grobform sofort folgt? Und darf das Wasser im
+   Zeitraffer vereinfacht fließen?
+3. **Leerlauf.** Godot friert das Bild nach 3 s ein. Hier bewegen sich Wasser, Wind und Wolken.
    Weiterlaufen mit weniger Bildern, oder einfrieren?
-5. **Rolle von Godot.** Ab welchem Meilenstein gilt die Rust-Fassung als das Spiel, und wird die
+4. **Rolle von Godot.** Ab welchem Meilenstein gilt die Rust-Fassung als das Spiel, und wird die
    Godot-Fassung danach entfernt oder als Referenz gepflegt?
-6. **Ort und Name.** Bleibt das Spiel unter `experiments/`, und wie heißen App und Bundle-Kennung?
+5. **Ort und Name.** Bleibt das Spiel unter `experiments/`? Das Paket heißt heute `RiverSim.app`
+   mit der Kennung `io.github.fruitseller.riversim`. Bleibt es dabei, stehen daran auch die Pfade
+   für Cache und Spielstände fest.
+6. **Aussehen nach Alter.** Godot ändert die Detailstärke des Geländes mit dem Sim-Jahr. Soll die
+   Rust-Fassung das übernehmen?
 
 ## Anhang A: Messungen für diesen Plan
 
@@ -793,8 +1044,21 @@ Zerlegung in einem Lauf mit Zeitmarken: `lobes::lobes` in `floodplain/mod.rs` (`
 1,6 s, und zwar einmal in jedem der beiden Aufrufe. Die Kachelrasterung in `channel/raster.rs`
 rund 2,0 s auf 4 Threads, danach rund 1 s seriell.
 
-**Auf der VM nicht gemessen**: alles auf der GPU, `Synth::new`, `wind_flow`, Upload, Erzeugung
-des Pflanzen- und Steincaches.
+**Brücke** (`crates/sim/README.md` auf `t3/sim-bridge`, VM, ein Weltstand, n = 720):
+
+| | ms |
+| --- | ---: |
+| Sim-Schritt 200 J. | 243 |
+| `Fast` | 0,8 |
+| `prepare_frame` | 214 |
+| alle Felder kopieren samt `Scene::from_parts` | 103, davon `flowWeight` 94 |
+| `channel::fields` / `floodplain::fields` | 4663 / 2663 |
+| beide mit geteiltem `past` | 5571 statt 7326 |
+| Synthese-Vorbereitung / Wind | 416 / 27 |
+
+Auf macOS ist die Brücke nie gelaufen.
+
+**Auf der VM nicht gemessen**: alles auf der GPU.
 
 ### M0 auf dem M4 Max
 
@@ -828,7 +1092,8 @@ lagen `channel` bei 1224 und `floodplain` bei 1043 ms.
 
 **Folgerung.** Das Ziel unter 2 s ist heute knapp verfehlt. Fällt das zweite `past` weg, bleiben
 rechnerisch 1,63 s, das Gerinne bleibt also auf der CPU. Danach lohnen `lobes` (488 ms)
-und das Einsammeln (235 ms) mehr als die Kacheln der Rasterung. Gemessen ist das ohne Last: Neben Sim-Thread und laufendem Bild wird es länger.
+und das Einsammeln (235 ms) mehr als die Kacheln der Rasterung. Gemessen ist das ohne
+Last: Neben Sim-Thread und laufendem Bild wird es länger.
 
 **Start** (`rr shot`, 1728 × 1052, bis zum fertigen Bild, 5 Läufe, Median):
 
