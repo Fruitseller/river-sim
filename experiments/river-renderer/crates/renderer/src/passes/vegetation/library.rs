@@ -178,7 +178,7 @@ pub(crate) fn cache_dir() -> std::path::PathBuf {
 
 /// Ausschlag bei Gewicht und Nachgiebigkeit 1 in voller Böe, in Mesh-Einheiten.
 /// Das Gewicht der Meshes ist schon die Biegelinie (flora/README § Wind).
-const WIND_REACH: f32 = 0.18;
+const WIND_REACH: f32 = 0.26;
 
 fn wind(t: &flora::Tree) -> [f32; 4] {
     let w = t.wind();
@@ -227,16 +227,18 @@ fn entries() -> Vec<Entry> {
 }
 
 /// Wie viel heller die Blattunterseite ist, 0…1: Weide und Pappel filzig weiß, Esche
-/// und Birke matt, Nadeln drehen sich nicht.
+/// und Birke matt, Nadelzweige nur wenig.
 fn silver(s: Species) -> f32 {
     match s {
         Species::Willow => 1.0,
         Species::Poplar => 0.9,
         Species::Ash => 0.65,
         Species::Birch => 0.5,
-        Species::Alder | Species::Beech | Species::Maple | Species::Oak | Species::Shrub => 0.45,
-        Species::Larch | Species::Pine => 0.15,
-        Species::MountainPine | Species::Spruce | Species::Fir => 0.05,
+        Species::Alder | Species::Beech | Species::Maple | Species::Oak | Species::Shrub => 0.55,
+        Species::Larch | Species::Pine => 0.30,
+        // Weiße Streifen auf der Nadelunterseite.
+        Species::Fir => 0.25,
+        Species::MountainPine | Species::Spruce => 0.18,
         Species::Snag => 0.0,
     }
 }

@@ -4,14 +4,11 @@
 #import "common/meadow_wind.wgsl"
 #import "passes/vegetation/veg.wgsl"
 
-// Neigung in Vielfachen des Ausschlags `Hull::wind.x`, etwa −0,4…1,6. Zustandslos:
-// das Nachschwingen folgt aus dem Unterschied zur Böe eine Viertelschwingung früher.
-// Trifft die Front, schießt die Krone über, dahinter federt sie zurück.
-fn plant_lean(root: vec2<f32>, height: f32, hz: f32, time: f32) -> vec2<f32> {
-    let w = wind_at(root, height, time);
-    let before = wind_at(root, height, time - 0.25 / max(hz, 0.1));
-    let ring = 0.15 * sin(TAU * hz * time + dot(root, vec2<f32>(3.1, 2.3)));
-    return w.dir * ((0.25 * w.mean + w.gust * (0.8 + ring) + 0.5 * (w.gust - before.gust)));
+// Blitz der Kronen: fast nur die Vorderkante, dafür kräftig (Gras: `meadow_flash`). Ein
+// Bestand ist dunkler und unruhiger als Gras, dieselbe Kurve ginge in ihm unter.
+fn crown_flash(w: Wind) -> f32 {
+    // Im Tal ist die Böe halb so stark wie auf der Kuppe; umschlagen soll das Laub in beiden.
+    return min(0.10 * w.gust + 3.50 * wind_edge(w), 1.0);
 }
 
 struct Stir {
@@ -19,14 +16,34 @@ struct Stir {
     air: u32,           // unorm4x8: Blitz der Front, Unruhe
 }
 
-// Nur für die Kamera: die Schattenkarte zeigt stehende Kronen.
-fn plant_stir(root: vec2<f32>, height: f32, hz: f32) -> Stir {
+// Neigung in Vielfachen des Ausschlags `Hull::wind.x`, etwa −0,4…1,6. Zustandslos:
+// das Nachschwingen folgt aus dem Unterschied zur Böe eine Viertelschwingung früher.
+// Trifft die Front, schießt die Krone über, dahinter federt sie zurück.
+fn plant_lean(w: Wind, root: vec2<f32>, height: f32, hz: f32, time: f32) -> u32 {
+    let before = wind_at(root, height, time - 0.25 / max(hz, 0.1));
+    let ring = 0.15 * sin(TAU * hz * time + dot(root, vec2<f32>(3.1, 2.3)));
+    return pack2x16snorm(w.dir * (0.5 * (0.25 * w.mean + w.gust * (0.8 + ring) + 0.5 * (w.gust - before.gust))));
+}
+
+// Nur für die Kamera: die Schattenkarte zeigt stehende Kronen. Ein bis vier Abfragen des
+// Windfelds: unter `STILL_PX` Pixeln Höhe sähe man die Neigung nicht, dort nur der Blitz.
+const STILL_PX: f32 = 7.0;
+
+fn plant_stir(root: vec2<f32>, height: f32, hz: f32, crown: bool, px: f32) -> Stir {
     let t = frame.time.x;
     let w = wind_at(root, height, t);
-    let flash = sw(SW_VEG_SHEEN) * meadow_flash(w);
-    return Stir(vec2<u32>(pack2x16snorm(plant_lean(root, height, hz, t) * 0.5),
-        pack2x16snorm(plant_lean(root, height, hz, t - frame.time.y) * 0.5)),
-        pack4x8unorm(vec4<f32>(flash, 0.25 * w.mean + w.gust, 0.0, 0.0)));
+    let flash = sw(SW_VEG_SHEEN) * select(meadow_flash(w), crown_flash(w), crown);
+    var s = Stir(vec2<u32>(0u), pack4x8unorm(vec4<f32>(flash, 0.0, 0.0, 0.0)));
+    if (px < STILL_PX) {
+        return s;
+    }
+    s.air = pack4x8unorm(vec4<f32>(flash, 0.25 * w.mean + w.gust, 0.0, 0.0));
+    s.lean = vec2<u32>(plant_lean(w, root, height, hz, t));
+    if (frame.time.y != 0.0) {
+        let old = t - frame.time.y;
+        s.lean.y = plant_lean(wind_at(root, height, old), root, height, hz, old);
+    }
+    return s;
 }
 
 // Weg eines Punkts: `weight` ist die Biegelinie, `reach` = Hull::wind in Welteinheiten.

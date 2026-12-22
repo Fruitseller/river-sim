@@ -13,6 +13,9 @@
 // Gemessen 0,21–0,27, ohne Ordnung nach Art oder Dichte, also EIN Wert.
 const BELLY_SKY: f32 = 0.25;
 
+// Blattunterseite: matt, silbrig, fast ohne Grün (Reflexion 0,25–0,35).
+const UNDERSIDE: vec3<f32> = vec3<f32>(0.27, 0.30, 0.24);
+
 struct VsIn {
     @location(0) position_ao: vec4<f32>,
     @location(1) anchor_rank: vec4<f32>,
@@ -145,14 +148,22 @@ fn vs_main(in: VsIn, @builtin(instance_index) index: u32) -> VsOut {
     var sheen = 0.0;
     if (leaf) {
         let turned = mix(1.0, 0.45 + 1.1 * fract(in.anchor_rank.w * 5.17 + 0.3), smoothstep(16.0, 40.0, px));
-        sheen = clamp(air.x * h.center.w * turned * (0.5 + 0.5 * clamp(in.normal_wind.z, 0.0, 1.0)), 0.0, 1.0);
-        let light = dot(albedo, vec3<f32>(0.2126, 0.7152, 0.0722));
-        albedo = mix(albedo, vec3<f32>(light) * vec3<f32>(1.02, 1.06, 0.96), sheen * 0.8) * (1.0 + 2.6 * sheen);
+        if (ground) {
+            // Wie `meadow_laid` (common/meadow_wind.wgsl), sonst springt die Übergabe.
+            sheen = clamp(air.x * h.center.w * turned * (0.5 + 0.5 * clamp(in.normal_wind.z, 0.0, 1.0)), 0.0, 1.0);
+            let light = dot(albedo, vec3<f32>(0.2126, 0.7152, 0.0722));
+            albedo = mix(albedo, vec3<f32>(light) * vec3<f32>(1.02, 1.06, 0.96), sheen * 0.8) * (1.0 + 2.6 * sheen);
+        } else {
+            // Unterseite als eigene Farbe statt als Faktor: auch dunkles Laub schlägt um.
+            sheen = clamp(air.x * h.center.w * turned, 0.0, 1.0);
+            albedo = mix(albedo, UNDERSIDE, 0.85 * sheen);
+            ao = mix(ao, 1.0, 0.4 * sheen);
+        }
     }
 
     var o: VsOut;
     o.normal = normalize(normalize(vec3<f32>(m.x * cs.x + m.z * cs.y, m.y * length(cs), m.z * cs.x - m.x * cs.y))
-        + vec3<f32>(0.94, 0.0, 0.34) * sheen * 0.8);
+        + vec3<f32>(WIND_DIR.x, 0.0, WIND_DIR.y) * sheen * 0.8);
     o.world = world;
     o.pos = veg_view_proj() * vec4<f32>(world, 1.0);
     ao = mix(1.0, ao, sw(SW_VEG_AO));

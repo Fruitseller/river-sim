@@ -279,7 +279,12 @@ fn cs_write(@builtin(global_invocation_id) id: vec3<u32>) {
     let hull = hulls[mesh];
     var stir = Stir(vec2<u32>(0u), 0u);
     if (sw_on(SW_VEG_WIND) && !own_view() && hull.wind.x > 0.0) {
-        stir = plant_stir(p.pos.xz, hull.top * p.scale, hull.wind.y);
+        // Was man im Bestand von außen sieht, gehört zum Dach: kleine Bäume dort nicht in
+        // die Stille am Waldboden stellen.
+        let top = hull.top * p.scale;
+        let height = select(top, max(top, WIND_CROWN), (p.extra & PLANT_COVERED) != 0u);
+        stir = plant_stir(p.pos.xz, height, hull.wind.y, (p.extra & PLANT_GROUND) == 0u,
+            hull.top * c.size * veg_pixels(distance(frame.camera_pos.xyz, p.pos)));
     }
     let w = (c.bits >> 16u) & 255u;
     for (var k = 0u; k < 2u; k++) {
