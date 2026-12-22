@@ -453,6 +453,10 @@ fn swap_frames(scene: &dyn Fn(f32) -> scene::Scene, sets: &[&str], what: &str, f
     };
     t.r = build(&t, 0.0, None);
     t.frame(&camera);
+    // Wie im Spiel: Die grobe Form des nächsten Stands zeigt der alte schon als Verschiebung.
+    let now = scene(1.0).buffer("heights").unwrap().f32s().unwrap();
+    t.r.set_heights(&now);
+    t.frame(&camera);
     let old = t.frame(&camera);
     let own = small_rig(scene(1.0), sets).frame(&camera);
     // Punkte, die sich um mehr als `far` von 255 ändern.
@@ -463,18 +467,18 @@ fn swap_frames(scene: &dyn Fn(f32) -> scene::Scene, sets: &[&str], what: &str, f
     while !next.advance(&t.gpu, &camera, 6.0) {}
     next.settle_seconds = 0.5;
     next.continue_from(&t.r);
-    next.set_heights(&scene(1.0).buffer("heights").unwrap().f32s().unwrap());
+    next.set_heights(&now);
     let retired = std::mem::replace(&mut t.r, next);
     let mut last = old;
     let mut most = (0, 0);
     for k in 0..40 {
         t.r.render(&t.gpu, &camera, 0.0, 1.0 / 60.0, &t.off.view);
-        let now = t.off.read(&t.gpu);
+        let px = t.off.read(&t.gpu);
         renderer::gpu::check_errors().unwrap();
-        let moved = jump(&last, &now);
+        let moved = jump(&last, &px);
         if k == 0 {
-            for (name, px) in [("alt", &last), ("tausch", &now), ("eigen", &own)] {
-                show(&format!("gleiten-{what}-{name}.png"), px);
+            for (name, image) in [("alt", &last), ("tausch", &px), ("eigen", &own)] {
+                show(&format!("gleiten-{what}-{name}.png"), image);
             }
         }
         if k == 0 {
@@ -482,7 +486,7 @@ fn swap_frames(scene: &dyn Fn(f32) -> scene::Scene, sets: &[&str], what: &str, f
             assert!(moved * 20 < change, "{what}: im Tausch-Bild springen {moved} von {change} Punkten");
         }
         most = most.max((moved, k));
-        last = now;
+        last = px;
     }
     drop(retired);
     println!("{what}, danach höchstens {} in Bild {}; am Ende {} neben dem eigenen", most.0, most.1, jump(&last, &own));
