@@ -22,11 +22,10 @@ struct Params {
 @group(3) @binding(31) var o_disp: texture_storage_2d<rgba16float, write>;
 @group(3) @binding(32) var o_attr: texture_storage_2d<rgba8unorm, write>;
 @group(3) @binding(33) var i_disp: texture_2d<f32>;
-@group(3) @binding(34) var i_attr: texture_2d<f32>;
 @group(3) @binding(35) var parent_light: texture_2d<f32>;
 @group(3) @binding(36) var parent_weights: texture_2d<f32>;
 @group(3) @binding(37) var o_light: texture_storage_2d<rgba16float, write>;
-@group(3) @binding(38) var o_albedo: texture_storage_2d<rgba8unorm, write>;
+@group(3) @binding(38) var o_albedo: texture_storage_2d<rgba8unorm, read_write>;   // vorher: attr der Form
 @group(3) @binding(39) var o_weights: texture_storage_2d<rgba8unorm, write>;
 
 fn slot(i: vec2<i32>) -> vec2<i32> {
@@ -181,7 +180,7 @@ fn cs_shade(@builtin(global_invocation_id) id: vec3<u32>) {
     let pu = 0.5 * (point_at(i + vec2<i32>(1, 0)) - point_at(i - vec2<i32>(1, 0)));
     let pv = 0.5 * (point_at(i + vec2<i32>(0, 1)) - point_at(i - vec2<i32>(0, 1)));
     let n = normalize(cross(pv, pu));
-    let attr = textureLoad(i_attr, slot(i), 0);
+    let attr = textureLoad(o_albedo, slot(i));
     let lie = lie_at(xz);
     cloud_px = par.texel;
 

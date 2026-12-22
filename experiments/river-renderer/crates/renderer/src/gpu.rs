@@ -44,7 +44,9 @@ impl Gpu {
             | wgpu::Features::SUBGROUP
             | wgpu::Features::INDIRECT_FIRST_INSTANCE;
         // R32Float-Höhe wird linear gelesen (`surface_height`).
-        let required_features = (adapter.features() & optional) | wgpu::Features::FLOAT32_FILTERABLE;
+        let required_features = (adapter.features() & optional) | wgpu::Features::FLOAT32_FILTERABLE
+            // Lesen und Schreiben derselben Rgba8-Textur (fields/relief).
+            | wgpu::Features::TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES;
         let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
             label: Some("river-renderer"),
             required_features,

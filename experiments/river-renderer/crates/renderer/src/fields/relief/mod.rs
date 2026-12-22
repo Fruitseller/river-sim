@@ -272,7 +272,6 @@ impl Relief {
         let mips = n.ilog2() + 1;
         let whole = READ.map(|f| texture(device, "relief world", n, 1, mips, f));
         let clips = READ.map(|f| texture(device, "relief clip", n, LEVELS as u32, 1, f));
-        let attr = texture(device, "relief attr", n, LEVELS as u32 + 1, 1, F::Rgba8Unorm);
         let at = |k: usize, level: usize| {
             if level == 0 { slice(&whole[k], 0, 0) } else { slice(&clips[k], level as u32 - 1, 0) }
         };
@@ -336,15 +335,20 @@ impl Relief {
             device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some(label), entries: &entries })
         };
         let form_layout = layout("relief form", &[storage_entry(31, F::Rgba16Float), storage_entry(32, F::Rgba8Unorm)]);
+        // Die Bankwerte der Form warten im Platz der Albedo, bis die Schattierung sie liest und
+        // überschreibt: gelesen wird dort erst, was schattiert ist (`Window`).
+        let mut waiting = storage_entry(38, F::Rgba8Unorm);
+        if let wgpu::BindingType::StorageTexture { access, .. } = &mut waiting.ty {
+            *access = wgpu::StorageTextureAccess::ReadWrite;
+        }
         let shade_layout = layout(
             "relief shade",
             &[
                 tex_entry(33, FLOAT),
-                tex_entry(34, FLOAT),
                 tex_entry(35, FLOAT),
                 tex_entry(36, FLOAT),
                 storage_entry(37, F::Rgba16Float),
-                storage_entry(38, F::Rgba8Unorm),
+                waiting,
                 storage_entry(39, F::Rgba8Unorm),
             ],
         );
@@ -355,7 +359,6 @@ impl Relief {
         let empty = slice(&texture(device, "relief empty", 1, 1, 1, F::Rgba8Unorm), 0, 0);
         let groups = (0..=LEVELS)
             .map(|level| {
-                let attr = slice(&attr, level as u32, 0);
                 let group = |label, layout, extra: &[(u32, &wgpu::TextureView)]| {
                     let mut entries = shared.clone();
                     entries.extend(extra.iter().map(|(b, v)| view_entry(*b, v)));
@@ -368,19 +371,11 @@ impl Relief {
                 let [disp, light, albedo, weights] = [0, 1, 2, 3].map(|k| at(k, level));
                 let parent = |k| if level == 0 { empty.clone() } else { at(k, level - 1) };
                 [
-                    group("relief form", &form_layout, &[(31, &disp), (32, &attr)]),
+                    group("relief form", &form_layout, &[(31, &disp), (32, &albedo)]),
                     group(
                         "relief shade",
                         &shade_layout,
-                        &[
-                            (33, &disp),
-                            (34, &attr),
-                            (35, &parent(1)),
-                            (36, &parent(3)),
-                            (37, &light),
-                            (38, &albedo),
-                            (39, &weights),
-                        ],
+                        &[(33, &disp), (35, &parent(1)), (36, &parent(3)), (37, &light), (38, &albedo), (39, &weights)],
                     ),
                 ]
             })
