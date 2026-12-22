@@ -10,8 +10,9 @@
 @group(3) @binding(1) var<storage, read> visible: array<u32>;
 @group(3) @binding(2) var<storage, read> meshes: array<Mesh>;
 @group(3) @binding(3) var<storage, read> lifts: array<vec2<f32>>;
-@group(3) @binding(4) var fracture_tile: texture_3d<f32>;
-@group(3) @binding(5) var samp_repeat: sampler;
+@group(3) @binding(4) var<storage, read> boulders_was: array<Boulder>;
+@group(3) @binding(5) var fracture_tile: texture_3d<f32>;
+@group(3) @binding(6) var samp_repeat: sampler;
 
 struct VsIn {
     @location(0) position_ao: vec4<f32>,
@@ -37,30 +38,53 @@ fn lithos_octa(e: vec2<f32>) -> vec3<f32> {
     return normalize(vec3<f32>(e - select(vec2<f32>(-t), vec2<f32>(t), e >= vec2<f32>(0.0)), z));
 }
 
+fn turned(b: Boulder) -> f32 {
+    return f32(b.mesh >> 16u) / 65536.0 * 6.2831853;
+}
+
+fn tone_of(b: Boulder) -> vec3<f32> {
+    let t = unpack4x8unorm(b.tone).rgb;
+    return t * t;
+}
+
 @vertex
 fn vs_main(in: VsIn, @builtin(instance_index) k: u32) -> VsOut {
     let v = visible[k];
     let b = boulders[v & 0x0fffffffu];
     let m = meshes[(b.mesh & 0xffffu) * LITHOS_LODS + (v >> 28u)];
     let p = m.center.xyz + in.position_ao.xyz * m.extent.xyz;
-    let a = f32(b.mesh >> 16u) / 65536.0 * 6.2831853;
-    let up = octa_decode(unpack2x16snorm(b.normal));
+    var at = vec4<f32>(b.pos, b.scale);
+    var a = turned(b);
+    var up = octa_decode(unpack2x16snorm(b.normal));
+    var tone = tone_of(b);
+    var level = vec2<f32>(b.level);
+    var t = 1.0;
+    if (gliding()) {
+        let was = boulders_was[v & 0x0fffffffu];
+        t = settle_at(b.pos.xz).x;
+        let left = 1.0 - t;
+        at = boulder_place(b, was, t);
+        let more = turned(was) - a;
+        a += left * (more - 6.2831853 * round(more / 6.2831853));
+        up = normalize(mix(up, octa_decode(unpack2x16snorm(was.normal)), left));
+        tone = mix(tone, tone_of(was), left);
+        level.y = was.level;
+    }
     // Drehung um die Hochachse, dann Hochachse auf `up`.
     let side = normalize(cross(up, vec3<f32>(sin(a), 0.0, cos(a))));
     let front = cross(side, up);
     let r = mat3x3<f32>(side, up, front);
-    let tone = unpack4x8unorm(b.tone);
     var o: VsOut;
-    o.local = p * b.scale;
-    o.world = b.pos + r * o.local;
+    o.local = p * at.w;
+    o.world = at.xyz + r * o.local;
     o.normal = r * lithos_octa(in.normal);
     let c = in.color_face.rgb;
-    o.tone = tone.rgb * tone.rgb * (2.0 * c * c);
+    o.tone = tone * (2.0 * c * c);
     o.lift = lifts[k];
     let y = o.world.y + o.lift.x;
-    let wet = 1.0 - smoothstep(0.0, 0.03, y - b.level);
-    o.shade = vec4<f32>(in.position_ao.w, in.up_edge, wet);
-    o.face_scale = vec2<f32>(round(in.color_face.a * 5.0), b.scale);
+    let wet = 1.0 - smoothstep(vec2<f32>(0.0), vec2<f32>(0.03), y - level);
+    o.shade = vec4<f32>(in.position_ao.w, in.up_edge, mix(wet.y, wet.x, t));
+    o.face_scale = vec2<f32>(round(in.color_face.a * 5.0), at.w);
     o.pos = frame.view_proj * vec4<f32>(o.world.x, y, o.world.z, 1.0);
     return o;
 }

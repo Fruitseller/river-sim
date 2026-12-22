@@ -64,7 +64,7 @@ impl BoulderPass {
     pub fn new(init: &PassInit, relief: &Relief) -> anyhow::Result<BoulderPass> {
         let device = init.device;
         let library = Library::new(device);
-        let (instances, counter) = relief.boulders();
+        let [instances, was, counter] = relief.boulders();
         let buffer = |label, size, usage| {
             device.buffer(&wgpu::BufferDescriptor { label: Some(label), size, usage, mapped_at_creation: false })
         };
@@ -74,8 +74,8 @@ impl BoulderPass {
         let args = buffer("boulder draw args", BUCKETS as u64 * 20, U::STORAGE | U::INDIRECT);
 
         let module = init.shaders.module(device, "passes/boulders/cull.wgsl")?;
-        let buffers = [instances, counter, &library.templates, &counts, &visible, &args, &lifts];
-        let (layout, cull_group) = storage_group(device, "boulder cull", &buffers, 3, Vec::new());
+        let buffers = [instances, counter, &library.templates, was, &counts, &visible, &args, &lifts];
+        let (layout, cull_group) = storage_group(device, "boulder cull", &buffers, 4, Vec::new());
         let layout = init.layouts.world(device, Some(&layout));
         let cull = ["cs_clear", "cs_count", "cs_offsets", "cs_write"]
             .map(|entry| frame::compute_pipeline(device, &module, &layout, entry));
@@ -84,9 +84,9 @@ impl BoulderPass {
         let (layout, draw_group) = storage_group(
             device,
             "boulders",
-            &[instances, &visible, &library.templates, &lifts],
-            4,
-            relief.fracture_entries(4),
+            &[instances, &visible, &library.templates, &lifts, was],
+            5,
+            relief.fracture_entries(5),
         );
         let pipeline = GeometryPipeline {
             label: "boulders",

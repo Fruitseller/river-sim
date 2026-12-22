@@ -25,10 +25,19 @@ struct Boulder {
 @group(3) @binding(40) var<storage, read_write> boulders: array<Boulder>;
 // 0 Zahl, 4–6 Arbeitsgruppen der Auswahl.
 @group(3) @binding(41) var<storage, read_write> boulder_count: array<atomic<u32>, 8>;
+// Je Kandidat sein Block + 1, 0 = keiner. So findet der nächste Stand, was schon lag.
+@group(3) @binding(42) var<storage, read_write> slots: array<u32>;
+// Dasselbe vom Vorgänger, dazu seine Höhe; ohne ihn Platzhalter.
+@group(3) @binding(43) var<storage, read> old_slots: array<u32>;
+@group(3) @binding(44) var<storage, read> old_boulders: array<Boulder>;
+@group(3) @binding(45) var old_height: texture_2d<f32>;
+// Zu jedem Block, wie er im vorigen Stand lag: Gezeichnet wird ein Übergang von hier nach dort.
+@group(3) @binding(46) var<storage, read_write> boulders_was: array<Boulder>;
 
-// Raster der Kandidaten je Größenklasse (Welteinheiten) und Größe der Blöcke.
+// Raster der Kandidaten je Größenklasse (Welteinheiten), zuletzt die Haufen, und Größe der Blöcke.
 // Die Zahl fällt etwa mit dem Quadrat der Größe: wenige große, viele kleine.
-const CELLS: array<f32, 4> = array<f32, 4>(0.70, 0.30, 0.13, 0.060);
+const CELLS: array<f32, 5> = array<f32, 5>(0.70, 0.30, 0.13, 0.060, 0.42);
+const PILES: i32 = 4;
 const SIZE_LO: array<f32, 4> = array<f32, 4>(0.22, 0.10, 0.050, 0.022);
 const SIZE_HI: array<f32, 4> = array<f32, 4>(0.55, 0.22, 0.100, 0.050);
 
@@ -46,29 +55,86 @@ fn pack_tone(c: vec3<f32>) -> u32 {
     return pack4x8unorm(vec4<f32>(sqrt(c), 0.0));
 }
 
-fn put(b: Boulder) {
+fn cells_in(class_: i32) -> u32 {
+    return u32(ceil(frame.field_rect.w / CELLS[class_]));
+}
+
+// Laufende Nummer eines Kandidaten, in jedem Stand dieselbe.
+fn candidate(cell: vec2<u32>, class_: i32) -> u32 {
+    var first = 0u;
+    for (var k = 0; k < class_; k++) {
+        first += cells_in(k) * cells_in(k);
+    }
+    return first + cell.y * cells_in(class_) + cell.x;
+}
+
+fn has_old() -> bool {
+    return arrayLength(&old_slots) == arrayLength(&slots);
+}
+
+fn append(was: Boulder, b: Boulder) -> u32 {
     let k = atomicAdd(&boulder_count[0], 1u);
-    if (k < arrayLength(&boulders)) {
-        boulders[k] = b;
+    if (k >= arrayLength(&boulders)) {
+        return 0u;
+    }
+    boulders[k] = b;
+    boulders_was[k] = was;
+    return k + 1u;
+}
+
+// Der Block im Boden: Größe null, die Mitte so tief, wie er steckt.
+fn buried(b: Boulder) -> Boulder {
+    var none = b;
+    none.pos.y -= 0.35 * b.scale;
+    none.scale = 0.0;
+    return none;
+}
+
+// Wie der Block des Vorgängers an diesem Platz lag. Seine Höhe rechnet ab jetzt gegen das neue
+// Gelände, wie `lift_at` es verschiebt.
+fn before(at: u32) -> Boulder {
+    var b = old_boulders[old_slots[at] - 1u];
+    b.pos.y += surface_height(b.pos.xz) - textureSampleLevel(old_height, samp_linear, sim_uv(b.pos.xz), 0.0).r;
+    return b;
+}
+
+fn put(at: u32, b: Boulder) {
+    if (!has_old()) {
+        slots[at] = append(b, b);
+        return;
+    }
+    var was = buried(b);
+    if (old_slots[at] != 0u) {
+        let old = before(at);
+        if (((old.mesh ^ b.mesh) & 0xffffu) == 0u) {
+            was = old;
+        } else {
+            append(old, buried(old));
+        }
+    }
+    slots[at] = append(was, b);
+}
+
+// Hier lag beim Vorgänger ein Block, jetzt keiner mehr: er sinkt ein.
+fn leave(at: u32) {
+    if (has_old() && old_slots[at] != 0u) {
+        let old = before(at);
+        append(old, buried(old));
     }
 }
 
-fn place(cell: vec2<u32>, class_: i32) {
-    let cells = u32(ceil(frame.field_rect.w / CELLS[class_]));
-    if (any(cell >= vec2<u32>(cells))) {
-        return;
-    }
+fn place(cell: vec2<u32>, class_: i32) -> bool {
     let h = hash23(vec2<i32>(cell), 4711 + class_);
     let u = hash23(vec2<i32>(cell), 9973 + class_);
     let xz = frame.field_rect.xy + (vec2<f32>(cell) + 0.1 + 0.8 * h.xy) * CELLS[class_];
     let uv = sim_uv(xz);
     if (any(uv < vec2<f32>(0.002)) || any(uv > vec2<f32>(0.998))) {
-        return;
+        return false;
     }
     let y = surface_height(xz);
     let over_sea = y - frame.grid.w;
     if (over_sea < -0.25) {
-        return;
+        return false;
     }
     let maps = textureSampleLevel(f_maps, samp_linear, uv, 0.0);
     let grad = smooth_grad(xz);
@@ -76,7 +142,7 @@ fn place(cell: vec2<u32>, class_: i32) {
     let disp = textureSampleLevel(i_disp, samp_linear, uv, 0.0);
     // In der Wand liegt nichts.
     if (slope > 1.25 || disp.w > 0.6) {
-        return;
+        return false;
     }
     let site = rock_site(xz);
     let massive = smoothstep(0.1, 0.4, site.province);
@@ -124,7 +190,7 @@ fn place(cell: vec2<u32>, class_: i32) {
         round_ = 0.6;
     }
     if (h.z >= chance) {
-        return;
+        return false;
     }
 
     let rank = u.x * u.x * u.x;
@@ -151,30 +217,45 @@ fn place(cell: vec2<u32>, class_: i32) {
     let pos = vec3<f32>(xz.x, y, xz.y) + disp.xyz + (lie_n * (HALF_HEIGHT - sink) - n * HALF_HEIGHT) * size;
     var tone = rock_tone(pos, site, 0.35 + 0.5 * h.y) * mix(0.66, 0.92, u.z);
     let level = select(DRY, max(c.level, frame.grid.w), c.shore < 0.08 || over_sea < 0.14);
-    put(Boulder(pos, size, pack2x16snorm(octa_encode(n)), mesh | (u32(h.x * 7919.0 * 65535.0) << 16u), pack_tone(tone), level));
+    put(candidate(cell, class_), Boulder(pos, size, pack2x16snorm(octa_encode(n)), mesh | (u32(h.x * 7919.0 * 65535.0) << 16u), pack_tone(tone), level));
+    return true;
+}
+
+// Ein Kandidat: setzen oder den des Vorgängers wegräumen.
+fn settle_cell(cell: vec2<u32>, class_: i32) {
+    if (any(cell >= vec2<u32>(cells_in(class_)))) {
+        return;
+    }
+    var lies = false;
+    if (class_ == PILES) {
+        lies = pile(cell);
+    } else {
+        lies = place(cell, class_);
+    }
+    if (!lies) {
+        leave(candidate(cell, class_));
+    }
 }
 
 @compute @workgroup_size(8, 8)
 fn cs_place_huge(@builtin(global_invocation_id) id: vec3<u32>) {
-    place(id.xy, 0);
+    settle_cell(id.xy, 0);
 }
 
 @compute @workgroup_size(8, 8)
 fn cs_place_large(@builtin(global_invocation_id) id: vec3<u32>) {
-    place(id.xy, 1);
+    settle_cell(id.xy, 1);
 }
 
 @compute @workgroup_size(8, 8)
 fn cs_place_medium(@builtin(global_invocation_id) id: vec3<u32>) {
-    place(id.xy, 2);
+    settle_cell(id.xy, 2);
 }
 
 @compute @workgroup_size(8, 8)
 fn cs_place_small(@builtin(global_invocation_id) id: vec3<u32>) {
-    place(id.xy, 3);
+    settle_cell(id.xy, 3);
 }
-
-const PILE_CELL: f32 = 0.42;
 
 // Drehung (obere 16 Bit von `mesh`), die +X des Meshes nach `d` legt.
 fn heading(d: vec2<f32>) -> u32 {
@@ -189,23 +270,19 @@ fn landward(xz: vec2<f32>) -> vec2<f32> {
     return g / max(length(g), 1e-4);
 }
 
-@compute @workgroup_size(8, 8)
-fn cs_place_piles(@builtin(global_invocation_id) id: vec3<u32>) {
-    if (any(id.xy >= vec2<u32>(u32(ceil(frame.field_rect.w / PILE_CELL))))) {
-        return;
-    }
-    let h = hash23(vec2<i32>(id.xy), 4801);
-    let u = hash23(vec2<i32>(id.xy), 9907);
-    var xz = frame.field_rect.xy + (vec2<f32>(id.xy) + 0.1 + 0.8 * h.xy) * PILE_CELL;
+fn pile(cell: vec2<u32>) -> bool {
+    let h = hash23(vec2<i32>(cell), 4801);
+    let u = hash23(vec2<i32>(cell), 9907);
+    var xz = frame.field_rect.xy + (vec2<f32>(cell) + 0.1 + 0.8 * h.xy) * CELLS[PILES];
     let uv = sim_uv(xz);
     if (any(uv < vec2<f32>(0.005)) || any(uv > vec2<f32>(0.995))) {
-        return;
+        return false;
     }
     let over_sea = surface_height(xz) - frame.grid.w;
     let grad = smooth_grad(xz);
     let slope = length(grad);
     if (over_sea < -0.12 || slope > 0.9) {
-        return;
+        return false;
     }
     let down = -grad / max(slope, 1e-3);
     let up = xz - down * 0.45;
@@ -268,13 +345,19 @@ fn cs_place_piles(@builtin(global_invocation_id) id: vec3<u32>) {
         chance = 0.7 * smoothstep(0.32, 0.55, maps.r) * smoothstep(0.12, 0.25, slope) * smoothstep(0.2, 0.7, wall);
     }
     if (h.z >= chance || size < 0.06) {
-        return;
+        return false;
     }
     let site = rock_site(xz);
     let n = normalize(vec3<f32>(-grad.x, 1.1, -grad.y));
     let pos = vec3<f32>(xz.x, surface_height(xz), xz.y) + textureSampleLevel(i_disp, samp_linear, sim_uv(xz), 0.0).xyz;
     let tone = mix(rock_tone(pos, site, 0.35 + 0.4 * h.y) * 0.85, vec3<f32>(0.255, 0.240, 0.212), 0.7 * round_);
-    put(Boulder(pos, size, pack2x16snorm(octa_encode(n)), (mesh + u32(u.z * 2.999)) | heading(dir), pack_tone(tone), level));
+    put(candidate(cell, PILES), Boulder(pos, size, pack2x16snorm(octa_encode(n)), (mesh + u32(u.z * 2.999)) | heading(dir), pack_tone(tone), level));
+    return true;
+}
+
+@compute @workgroup_size(8, 8)
+fn cs_place_piles(@builtin(global_invocation_id) id: vec3<u32>) {
+    settle_cell(id.xy, PILES);
 }
 
 @compute @workgroup_size(1)

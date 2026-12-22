@@ -447,6 +447,7 @@ impl Renderer {
         carry.spray = self.fields.list("spray_emitters");
         carry.live = self.live.carry(self.uniforms.time.x);
         carry.shape = Some(self.passes.fields.shape());
+        carry.boulders = Some(self.passes.fields.relief().carry());
         carry
     }
 

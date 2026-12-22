@@ -46,6 +46,10 @@ impl GroundCarry {
             sun,
         })
     }
+
+    pub fn height(&self) -> &wgpu::TextureView {
+        &self.height
+    }
 }
 
 /// `generated/rest.wgsl`

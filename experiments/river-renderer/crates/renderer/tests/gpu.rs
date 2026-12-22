@@ -2965,6 +2965,83 @@ fn advancing_in_slices_equals_the_first_frame() {
     }
 }
 
+/// Blöcke im Übergang zwischen zwei Ständen: im ersten Bild die des alten, am Ende genau die, die
+/// der neue Stand ohne Vorgänger zeigt. Braucht die echte Welt.
+#[test]
+fn boulders_grow_and_sink_between_states() {
+    let sets = [
+        "vegetation=0",
+        "clouds=0",
+        "water=0",
+        "taa=0",
+        "render_scale=1",
+        "debug_view=1",
+        "surface_gust=0",
+        "surface_keep=0",
+    ];
+    let Some(mut old) = std::env::var_os("RR_GPU_TESTS").and_then(|_| export_rig(&sets)) else { return };
+    let dir = std::env::var_os("RR_TEST_EXPORT").unwrap();
+    let w = old.r.scene().manifest.world.clone();
+    // Der neue Stand: das Land sacht gewellt, Halden und Ufer verschieben sich.
+    let next = || {
+        let mut scene = scene::Scene::load(&dir).unwrap();
+        for name in ["heights", "filled"] {
+            let mut h = scene.buffer(name).unwrap().f32s().unwrap();
+            for (k, h) in h.iter_mut().enumerate().filter(|(_, h)| (**h - w.sea_level) * w.height_scale > 0.2) {
+                *h += 0.25 / w.height_scale * ((k % w.n) as f32 * 0.35).sin() * ((k / w.n) as f32 * 0.3).cos();
+            }
+            scene.buffers.get_mut(name).unwrap().bytes = bytemuck::cast_slice(&h).to_vec();
+        }
+        scene
+    };
+    let now = next().buffer("heights").unwrap().f32s().unwrap();
+    let camera = old.camera;
+    let mask = |t: &mut Rig| -> Vec<bool> {
+        let [with, without] = [1.0, 0.0].map(|on| {
+            t.r.switches.set("boulders", on).unwrap();
+            t.frame(&camera)
+        });
+        let apart = |(a, b): (&[u8; 4], &[u8; 4])| (0..3).any(|c| a[c].abs_diff(b[c]) > 3);
+        with.as_chunks::<4>().0.iter().zip(without.as_chunks::<4>().0).map(apart).collect()
+    };
+    let build = |gpu: &Gpu, switches: &renderer::Switches, carry| {
+        let (shaders, memory) = (renderer::resources::shaders(), &mut Default::default());
+        Renderer::following(gpu, next(), switches.clone(), &shaders, Offscreen::FORMAT, SIZE, carry, memory).unwrap()
+    };
+    old.frame(&camera);
+    old.r.set_heights(&now);
+    let before = mask(&mut old);
+    let mut switches = old.r.switches.clone();
+    switches.set("boulders", 1.0).unwrap();
+    let mut follower = build(&old.gpu, &switches, Some(old.r.carry()));
+    follower.set_heights(&now);
+    follower.continue_from(&old.r);
+    let fresh = build(&old.gpu, &switches, None);
+    let mut t = old;
+    t.r = follower;
+    let first = mask(&mut t);
+    for _ in 0..2 {
+        t.r.render(&t.gpu, &camera, 0.0, 1.0, &t.off.view);
+    }
+    let last = mask(&mut t);
+    t.r = fresh;
+    t.r.set_heights(&now);
+    t.frame(&camera);
+    let alone = mask(&mut t);
+    let count = |a: &[bool]| a.iter().filter(|p| **p).count();
+    let shared = |a: &[bool], b: &[bool]| {
+        a.iter().zip(b).filter(|(a, b)| **a && **b).count() as f32 / count(a).max(count(b)).max(1) as f32
+    };
+    let [states, start, end] = [shared(&before, &alone), shared(&before, &first), shared(&alone, &last)];
+    println!(
+        "Blöcke im Übergang: {} → {} Bildpunkte, die Stände teilen {states:.2}, erstes Bild {start:.2}, Ende {end:.2}",
+        count(&before),
+        count(&alone)
+    );
+    assert!(count(&before) > 100 && states < 0.9, "der Test sieht keinen Unterschied der Stände");
+    assert!(start > 0.93 && end > 0.97, "erstes Bild {start}, Ende {end}");
+}
+
 /// Messung, kein Wächter (`RR_MEASURE=1`, `RR_TEST_EXPORT`): Was neue Relief-Fenster kosten, nach
 /// einem Sprung der Kamera über Fels und über Land. Daraus stammt `MS_PER_MILLION`.
 #[test]

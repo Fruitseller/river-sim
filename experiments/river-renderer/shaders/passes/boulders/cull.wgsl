@@ -14,11 +14,12 @@ struct DrawArgs {
 @group(3) @binding(0) var<storage, read> boulders: array<Boulder>;
 @group(3) @binding(1) var<storage, read> boulder_count: array<u32>;
 @group(3) @binding(2) var<storage, read> meshes: array<Mesh>;
-@group(3) @binding(3) var<storage, read_write> counts: array<atomic<u32>>;
-@group(3) @binding(4) var<storage, read_write> visible: array<u32>;
-@group(3) @binding(5) var<storage, read_write> args: array<DrawArgs>;
+@group(3) @binding(3) var<storage, read> boulders_was: array<Boulder>;
+@group(3) @binding(4) var<storage, read_write> counts: array<atomic<u32>>;
+@group(3) @binding(5) var<storage, read_write> visible: array<u32>;
+@group(3) @binding(6) var<storage, read_write> args: array<DrawArgs>;
 // Je Platz in `visible`: V jetzt und im Vorbild. Einmal je Block, er steht starr.
-@group(3) @binding(6) var<storage, read_write> lifts: array<vec2<f32>>;
+@group(3) @binding(7) var<storage, read_write> lifts: array<vec2<f32>>;
 
 // Größe in Pixeln, ab der eine Stufe gilt; darunter die nächste. Unter LAST weg.
 const LOD_PX: vec3<f32> = vec3<f32>(70.0, 24.0, 9.0);
@@ -26,23 +27,34 @@ const LOD_PX: vec3<f32> = vec3<f32>(70.0, 24.0, 9.0);
 const PILE_PX: vec3<f32> = vec3<f32>(220.0, 110.0, 40.0);
 const LAST_PX: f32 = 1.6;
 
+fn placed(k: u32) -> vec4<f32> {
+    if (gliding()) {
+        return boulder_place(boulders[k], boulders_was[k], settle_at(boulders[k].pos.xz).x);
+    }
+    return vec4<f32>(boulders[k].pos, boulders[k].scale);
+}
+
 fn bucket(k: u32) -> u32 {
-    let b = boulders[k];
-    let center = b.pos + vec3<f32>(0.0, 0.3 * b.scale + lift_at(b.pos.xz).x, 0.0);
+    let at = placed(k);
+    let scale = at.w;
+    if (scale <= 0.0) {
+        return LITHOS_BUCKETS;
+    }
+    let center = at.xyz + vec3<f32>(0.0, 0.3 * scale + lift_at(at.xz).x, 0.0);
     let m = transpose(frame.view_proj);
     let planes = array<vec4<f32>, 5>(m[3] + m[0], m[3] - m[0], m[3] + m[1], m[3] - m[1], m[3]);
     for (var i = 0; i < 5; i++) {
-        if (dot(planes[i], vec4<f32>(center, 1.0)) < -b.scale * length(planes[i].xyz)) {
+        if (dot(planes[i], vec4<f32>(center, 1.0)) < -scale * length(planes[i].xyz)) {
             return LITHOS_BUCKETS;
         }
     }
-    let px = b.scale / lod_texel() / (2.0 * tan(frame.camera.y * 0.5) * distance(frame.camera_pos.xyz, center));
+    let px = scale / lod_texel() / (2.0 * tan(frame.camera.y * 0.5) * distance(frame.camera_pos.xyz, center));
     if (px < LAST_PX) {
         return LITHOS_BUCKETS;
     }
-    let mesh = b.mesh & 0xffffu;
-    let at = select(LOD_PX, PILE_PX, mesh >= LITHOS_PILES);
-    let lod = select(select(select(3u, 2u, px >= at.z), 1u, px >= at.y), 0u, px >= at.x);
+    let mesh = boulders[k].mesh & 0xffffu;
+    let limit = select(LOD_PX, PILE_PX, mesh >= LITHOS_PILES);
+    let lod = select(select(select(3u, 2u, px >= limit.z), 1u, px >= limit.y), 0u, px >= limit.x);
     return mesh * LITHOS_LODS + lod;
 }
 
@@ -84,7 +96,7 @@ fn cs_write(@builtin(global_invocation_id) id: vec3<u32>) {
             if (i < arrayLength(&visible)) {
                 // Stufe mitgeben: das Entpacken hängt am Mesh der Stufe.
                 visible[i] = id.x | ((b % LITHOS_LODS) << 28u);
-                lifts[i] = lift_at(boulders[id.x].pos.xz).xy;
+                lifts[i] = lift_at(placed(id.x).xz).xy;
             }
         }
     }

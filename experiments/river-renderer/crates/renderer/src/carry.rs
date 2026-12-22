@@ -6,6 +6,7 @@
 //! CPU-Zustand gehört nicht hierher, der reist im Worker mit der Szene.
 
 use crate::fields::past_water::WaterCarry;
+use crate::fields::relief::BoulderCarry;
 use crate::fields::rest::GroundCarry;
 use crate::fields::synth::ShapeCarry;
 use crate::passes::vegetation::FloraCarry;
@@ -25,6 +26,7 @@ pub struct Carry {
     pub live: Option<crate::fields::live::Changes>,
     /// Rinnen und Grate: Sie bleiben, wo die Sim stillstand.
     pub shape: Option<ShapeCarry>,
+    pub boulders: Option<BoulderCarry>,
 }
 
 impl Carry {
@@ -37,6 +39,7 @@ impl Carry {
             spray: Vec::new(),
             live: None,
             shape: None,
+            boulders: None,
         }
     }
 

@@ -270,10 +270,23 @@ impl Effort {
 /// Setzt die Blöcke der ganzen Welt, einmal je neuem Stand.
 struct Boulders {
     instances: wgpu::Buffer,
+    /// Dieselben, wie sie im vorigen Stand lagen.
+    was: wgpu::Buffer,
     counter: wgpu::Buffer,
+    /// Je Kandidat sein Platz in `instances`, für den nächsten Stand.
+    slots: wgpu::Buffer,
     group: wgpu::BindGroup,
+    /// Dasselbe mit den Blöcken des Vorgängers, einmal: danach sind dessen Puffer frei.
+    after: Cell<Option<wgpu::BindGroup>>,
     /// Pipeline und Arbeitsgruppen je Kante.
     steps: Vec<(wgpu::ComputePipeline, u32)>,
+}
+
+/// Blöcke des gezeigten Stands (`Carry`): Was der nächste wieder setzt, bleibt stehen.
+#[derive(Clone)]
+pub struct BoulderCarry {
+    instances: wgpu::Buffer,
+    slots: wgpu::Buffer,
 }
 
 /// `surface_top`: Zeichnen von oben, dann Mips.
@@ -487,37 +500,61 @@ impl Relief {
             };
             use wgpu::BufferUsages as U;
             let instances = buffer("boulders", MAX_BOULDERS * 32, U::STORAGE);
+            let was = buffer("boulders was", MAX_BOULDERS * 32, U::STORAGE);
             let counter = buffer("boulder counter", 32, U::STORAGE | U::INDIRECT | U::COPY_SRC);
-            let storage = |binding| wgpu::BindGroupLayoutEntry {
+            let candidates: u64 = BOULDER_CELLS.iter().map(|(_, cell)| ((rect[3] / cell).ceil() as u64).pow(2)).sum();
+            let slots = buffer("boulder slots", candidates * 4, U::STORAGE | U::COPY_DST);
+            let none = buffer("boulder none", 32, U::STORAGE);
+            let storage = |binding, read_only| wgpu::BindGroupLayoutEntry {
                 binding,
                 visibility: wgpu::ShaderStages::COMPUTE,
                 ty: wgpu::BindingType::Buffer {
-                    ty: wgpu::BufferBindingType::Storage { read_only: false },
+                    ty: wgpu::BufferBindingType::Storage { read_only },
                     has_dynamic_offset: false,
                     min_binding_size: None,
                 },
                 count: None,
             };
-            let layout = layout("boulders", &[tex_entry(33, FLOAT), storage(40), storage(41)]);
+            let layout = layout(
+                "boulders",
+                &[
+                    tex_entry(33, FLOAT),
+                    storage(40, false),
+                    storage(41, false),
+                    storage(42, false),
+                    storage(43, true),
+                    storage(44, true),
+                    tex_entry(45, FLOAT),
+                    storage(46, false),
+                ],
+            );
             let disp = whole[0].create_view(&Default::default());
-            let mut entries = shared.clone();
-            entries.extend([
-                view_entry(33, &disp),
-                wgpu::BindGroupEntry { binding: 40, resource: instances.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 41, resource: counter.as_entire_binding() },
-            ]);
-            let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("boulders"),
-                layout: &layout,
-                entries: &entries,
-            });
+            let group = |old_slots: &wgpu::Buffer, old: &wgpu::Buffer, height: &wgpu::TextureView| {
+                let mut entries = shared.clone();
+                entries.extend([view_entry(33, &disp), view_entry(45, height)]);
+                entries.push(wgpu::BindGroupEntry { binding: 46, resource: was.as_entire_binding() });
+                entries.extend(
+                    [&instances, &counter, &slots, old_slots, old]
+                        .into_iter()
+                        .zip(40..)
+                        .map(|(b, binding)| wgpu::BindGroupEntry { binding, resource: b.as_entire_binding() }),
+                );
+                device.create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some("boulders"),
+                    layout: &layout,
+                    entries: &entries,
+                })
+            };
+            let after = init.carry.and_then(|c| c.boulders.as_ref().zip(c.ground.as_ref()));
+            let after = after.map(|(b, ground)| group(&b.slots, &b.instances, ground.height()));
+            let group = group(&none, &none, &empty);
             let module = init.shaders.module(device, "fields/relief/boulders.wgsl")?;
             let pipeline_layout = init.layouts.world(device, Some(&layout));
             let step = |entry, groups| (frame::compute_pipeline(device, &module, &pipeline_layout, entry), groups);
             let mut steps = vec![step("cs_clear", 1)];
             steps.extend(BOULDER_CELLS.map(|(entry, cell)| step(entry, ((rect[3] / cell).ceil() as u32).div_ceil(8))));
             steps.push(step("cs_finish", 1));
-            Boulders { instances, counter, group, steps }
+            Boulders { instances, was, counter, slots, group, after: Cell::new(after), steps }
         };
 
         // Mittlere Albedo der Fläche (√-kodiert, Mips): die Quelle für den Abpraller.
@@ -623,9 +660,13 @@ impl Relief {
         self.behind.get()
     }
 
-    /// Gesetzte Blöcke und ihr Zähler (s. fields/relief/boulders.wgsl).
-    pub fn boulders(&self) -> (&wgpu::Buffer, &wgpu::Buffer) {
-        (&self.boulders.instances, &self.boulders.counter)
+    /// Gesetzte Blöcke, ihre Lage im vorigen Stand und ihr Zähler (s. fields/relief/boulders.wgsl).
+    pub fn boulders(&self) -> [&wgpu::Buffer; 3] {
+        [&self.boulders.instances, &self.boulders.was, &self.boulders.counter]
+    }
+
+    pub fn carry(&self) -> BoulderCarry {
+        BoulderCarry { instances: self.boulders.instances.clone(), slots: self.boulders.slots.clone() }
     }
 
     /// Kleinster Abstand der Kamera zum Gelände, aus den Sim-Zellen der Umgebung.
@@ -689,8 +730,10 @@ impl Relief {
     }
 
     fn place_boulders(&self, encoder: &mut wgpu::CommandEncoder, ctx: &FrameCtx) {
+        encoder.clear_buffer(&self.boulders.slots, 0, None);
+        let after = self.boulders.after.take();
         let mut pass = ctx.compute(encoder, "fields/boulders");
-        pass.set_bind_group(3, &self.boulders.group, &[0]);
+        pass.set_bind_group(3, after.as_ref().unwrap_or(&self.boulders.group), &[0]);
         for (pipeline, groups) in &self.boulders.steps {
             pass.set_pipeline(pipeline);
             pass.dispatch_workgroups(*groups, *groups, 1);
