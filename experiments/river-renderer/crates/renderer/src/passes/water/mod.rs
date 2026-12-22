@@ -7,10 +7,9 @@
 pub mod sim;
 mod spray;
 
-use wgpu::util::DeviceExt;
-
 use crate::fields::Dirty;
 use crate::frame::{self, FrameCtx, PassInit, tex_entry};
+use crate::memory::Tracked;
 use crate::switches::Switch;
 use crate::targets::{ALBEDO_FORMAT, HDR_FORMAT, Targets};
 
@@ -94,7 +93,7 @@ impl WaterPass {
     pub fn new(init: &PassInit) -> anyhow::Result<WaterPass> {
         let device = init.device;
         let storage = |label, data: &[[f32; 4]]| {
-            device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            device.buffer_with(&wgpu::util::BufferInitDescriptor {
                 label: Some(label),
                 contents: bytemuck::cast_slice(data),
                 usage: wgpu::BufferUsages::STORAGE,
@@ -396,7 +395,7 @@ fn array_entry(binding: u32) -> wgpu::BindGroupLayoutEntry {
 }
 
 fn texture(device: &wgpu::Device, label: &str, size: [u32; 2], usage: wgpu::TextureUsages) -> wgpu::Texture {
-    device.create_texture(&wgpu::TextureDescriptor {
+    device.texture(&wgpu::TextureDescriptor {
         label: Some(label),
         size: wgpu::Extent3d { width: size[0], height: size[1], depth_or_array_layers: 1 },
         mip_level_count: 1,
@@ -464,7 +463,7 @@ fn wave_tiles(
 ) -> anyhow::Result<(Steps, wgpu::Texture)> {
     let device = init.device;
     let mips = TILE.ilog2() + 1;
-    let texture = device.create_texture(&wgpu::TextureDescriptor {
+    let texture = device.texture(&wgpu::TextureDescriptor {
         label: Some("wave tiles"),
         size: wgpu::Extent3d { width: TILE, height: TILE, depth_or_array_layers: LAYERS },
         mip_level_count: mips,
@@ -495,7 +494,7 @@ fn wave_tiles(
     });
     // Stufe 0 liest nichts; gebunden wird dort ein leerer Platzhalter.
     let empty = device
-        .create_texture(&wgpu::TextureDescriptor {
+        .texture(&wgpu::TextureDescriptor {
             label: Some("waves empty"),
             size: wgpu::Extent3d { width: 1, height: 1, depth_or_array_layers: LAYERS },
             mip_level_count: 1,
@@ -599,7 +598,7 @@ fn noise_tile(init: &PassInit) -> wgpu::Texture {
             .collect();
         size = h;
     }
-    init.device.create_texture_with_data(
+    init.device.texture_with(
         init.queue,
         &wgpu::TextureDescriptor {
             label: Some("water noise"),
@@ -612,7 +611,6 @@ fn noise_tile(init: &PassInit) -> wgpu::Texture {
             view_formats: &[],
             texture_binding_view_dimension: None,
         },
-        wgpu::util::TextureDataOrder::LayerMajor,
         &bytes,
     )
 }

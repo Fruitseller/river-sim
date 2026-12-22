@@ -62,6 +62,51 @@ fn at(px: &[u8], x: usize, y: usize) -> [u8; 3] {
     [px[k], px[k + 1], px[k + 2]]
 }
 
+/// Übernahme eines Stands: Der neue Renderer teilt sich Texturen mit dem alten
+/// (`renderer::pool`). Sein Bild gleicht dem eines Renderers, der allein entstand, auch
+/// wenn der alte während des Baus und danach noch ein Bild zeichnet.
+#[test]
+fn a_shared_successor_draws_like_a_fresh_renderer() {
+    if std::env::var_os("RR_GPU_TESTS").is_none() {
+        return;
+    }
+    let scene = |raise: f32| {
+        let dir = std::env::temp_dir().join(format!("rr-gpu-test-pool-{raise}-{}", std::process::id()));
+        scene::synth::write(&dir, 64).unwrap();
+        let mut scene = scene::Scene::load(&dir).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        for name in ["heights", "filled"] {
+            let mut h = scene.buffer(name).unwrap().f32s().unwrap();
+            h.iter_mut().filter(|h| **h > 0.0).for_each(|h| *h *= 1.0 + raise);
+            scene.buffers.get_mut(name).unwrap().bytes = bytemuck::cast_slice(&h).to_vec();
+        }
+        scene
+    };
+    let sets = ["water_sim_budget=0"];
+    let expected = {
+        let mut t = small_rig(scene(0.4), &sets);
+        let camera = t.camera;
+        [t.frame(&camera), t.frame(&camera)]
+    };
+    let mut t = small_rig(scene(0.0), &sets);
+    let (camera, pool) = (t.camera, renderer::pool::Pool::default());
+    let build = |t: &Rig, raise| {
+        let (switches, dir) = (t.r.switches.clone(), renderer::resources::shaders());
+        pool.scope(|| Renderer::new(&t.gpu, scene(raise), switches, &dir, Offscreen::FORMAT, SIZE)).unwrap()
+    };
+    t.r = build(&t, 0.0);
+    let old = t.frame(&camera);
+    let next = build(&t, 0.4);
+    assert_same(&old, &t.frame(&camera), "der alte zeichnet beim Bau weiter");
+    let retired = std::mem::replace(&mut t.r, next);
+    let drawn = [t.frame(&camera), t.frame(&camera)];
+    drop(retired);
+    assert_ne!(drawn[0], old, "neuer Stand ist zu sehen");
+    for (a, b) in expected.iter().zip(&drawn) {
+        assert_same(a, b, "Nachfolger gegen frischen Renderer");
+    }
+}
+
 #[test]
 fn synth_scene_renders() {
     let Some(mut t) = rig("bild", &[]) else { return };

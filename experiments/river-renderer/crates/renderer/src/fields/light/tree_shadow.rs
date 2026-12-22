@@ -7,6 +7,7 @@
 //! Neu ausgewählt wird nur, wenn sich Ausschnitt, Bestand oder Abstand geändert haben,
 //! neu gezeichnet dazu im Takt des Winds (`WIND_STEP`), nicht je Bild.
 
+use crate::memory::Tracked;
 use std::cell::Cell;
 
 use glam::{Mat4, Vec2, Vec3, Vec4};
@@ -61,7 +62,7 @@ struct Drawn {
 impl TreeShadow {
     pub fn new(init: &PassInit, rect: [f32; 4]) -> anyhow::Result<TreeShadow> {
         let res = init.switches.get("tree_shadow_res").clamp(512.0, 8192.0) as u32;
-        let map = init.device.create_texture(&wgpu::TextureDescriptor {
+        let map = init.device.texture(&wgpu::TextureDescriptor {
             label: Some("tree_shadow"),
             size: wgpu::Extent3d { width: res, height: res, depth_or_array_layers: 1 },
             mip_level_count: 1,

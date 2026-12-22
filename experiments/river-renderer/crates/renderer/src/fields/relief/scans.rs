@@ -4,6 +4,7 @@
 //! Mittel: ein Scan bringt nur Struktur, der Farbton bleibt beim Feld, und mit
 //! wachsendem Bildpunkt läuft das Material exakt in seinen Makroton aus.
 
+use crate::memory::Tracked;
 use std::path::Path;
 use std::sync::OnceLock;
 
@@ -33,17 +34,16 @@ impl Scans {
     pub fn new(init: &PassInit) -> anyhow::Result<Scans> {
         // Einmal je Prozess: `new` läuft bei jedem R und jeder Größenänderung.
         static PIXELS: OnceLock<Pixels> = OnceLock::new();
-        let px = match PIXELS.get() {
+        let px: &'static Pixels = match PIXELS.get() {
             Some(p) => p,
             None => {
                 let loaded = load(&crate::resources::materials())?;
                 PIXELS.get_or_init(|| loaded)
             }
         };
-        use wgpu::util::DeviceExt;
-        let texture = |label, format, data: &[u8]| {
+        let texture = |label, format, data: &'static [u8]| {
             init.device
-                .create_texture_with_data(
+                .texture_shared(
                     init.queue,
                     &wgpu::TextureDescriptor {
                         label: Some(label),
@@ -56,7 +56,6 @@ impl Scans {
                         view_formats: &[],
                         texture_binding_view_dimension: None,
                     },
-                    wgpu::util::TextureDataOrder::LayerMajor,
                     data,
                 )
                 .create_view(&wgpu::TextureViewDescriptor {
@@ -98,6 +97,7 @@ fn load(dir: &Path) -> anyhow::Result<Pixels> {
         *m = mip_chain(&albedo[k * layer..(k + 1) * layer], size, true, &mut a);
         mip_chain(&normal[k * layer..(k + 1) * layer], size, false, &mut n);
     }
+    crate::memory::cpu("Scans", a.capacity() + n.capacity());
     Ok(Pixels { size, albedo: a, normal: n, means })
 }
 

@@ -2,6 +2,7 @@
 //! und Packung stehen NUR hier und in `shaders/common/gbuffer_write.wgsl` bzw.
 //! `gbuffer_read.wgsl`; alle Module benutzen diese beiden Helfer.
 
+use crate::memory::Tracked;
 use std::fmt::Write;
 
 use crate::frame::Layouts;
@@ -84,7 +85,7 @@ impl Targets {
         use wgpu::TextureUsages as U;
         let sized = |label, format, extra: U, size: [u32; 2]| {
             device
-                .create_texture(&wgpu::TextureDescriptor {
+                .texture(&wgpu::TextureDescriptor {
                     label: Some(label),
                     size: wgpu::Extent3d { width: size[0], height: size[1], depth_or_array_layers: 1 },
                     mip_level_count: 1,

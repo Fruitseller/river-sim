@@ -8,6 +8,7 @@
 //! den Texelblock t·2^(m+1) … (t+1)·2^(m+1), je Seite um einen Texel
 //! erweitert. Damit gilt die Schranke auch für bilinear gelesene Höhen.
 
+use crate::memory::Tracked;
 use std::cell::Cell;
 
 use crate::fields::synth::Synth;
@@ -58,7 +59,7 @@ impl HeightField {
         let device = init.device;
         let res = (init.switches.get("height_res").clamp(256.0, 8192.0) as u32).next_power_of_two();
         let texture = |label, size: u32, format| {
-            device.create_texture(&wgpu::TextureDescriptor {
+            device.texture(&wgpu::TextureDescriptor {
                 label: Some(label),
                 size: wgpu::Extent3d { width: size, height: size, depth_or_array_layers: 1 },
                 mip_level_count: size.ilog2() + 1,

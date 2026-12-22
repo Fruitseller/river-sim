@@ -13,6 +13,7 @@
 //! hinter Engen auf, ohne eigene Regeln. `wind_shelter` rechnet die GPU bei neuem
 //! Gelände oder Bestand (`fields/wind/shelter.wgsl`).
 
+use crate::memory::Tracked;
 use wgpu::TextureFormat as F;
 
 use super::{Dirty, Field, world_rect};
@@ -188,7 +189,7 @@ pub fn register(init: &PassInit) -> anyhow::Result<()> {
 }
 
 fn shelter_texture(device: &wgpu::Device, label: &str, usage: wgpu::TextureUsages) -> wgpu::Texture {
-    device.create_texture(&wgpu::TextureDescriptor {
+    device.texture(&wgpu::TextureDescriptor {
         label: Some(label),
         size: wgpu::Extent3d { width: SHELTER_RES, height: SHELTER_RES, depth_or_array_layers: 1 },
         mip_level_count: 1,

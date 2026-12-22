@@ -5,6 +5,7 @@
 
 pub mod library;
 
+use crate::memory::Tracked;
 use wgpu::BufferUsages as U;
 
 use crate::fields::relief::Relief;
@@ -65,7 +66,7 @@ impl BoulderPass {
         let library = Library::new(device);
         let (instances, counter) = relief.boulders();
         let buffer = |label, size, usage| {
-            device.create_buffer(&wgpu::BufferDescriptor { label: Some(label), size, usage, mapped_at_creation: false })
+            device.buffer(&wgpu::BufferDescriptor { label: Some(label), size, usage, mapped_at_creation: false })
         };
         let counts = buffer("boulder counts", BUCKETS as u64 * 4, U::STORAGE);
         let visible = buffer("boulder visible", instances.size() / 8, U::STORAGE);

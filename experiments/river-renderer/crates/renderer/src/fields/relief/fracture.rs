@@ -8,6 +8,7 @@
 //! RGB Ableitung des Versatzes (`0,5 + s / SLOPE_RANGE`), A Albedo-Faktor / 2, im
 //! Mittel neutral.
 
+use crate::memory::Tracked;
 use std::sync::OnceLock;
 
 use super::clouds::hash;
@@ -143,7 +144,6 @@ pub fn layout_entry(binding: u32) -> wgpu::BindGroupLayoutEntry {
 }
 
 pub fn texture(device: &wgpu::Device, queue: &wgpu::Queue) -> wgpu::TextureView {
-    use wgpu::util::DeviceExt;
     let desc = wgpu::TextureDescriptor {
         label: Some("rock fracture"),
         size: wgpu::Extent3d { width: SIZE as u32, height: SIZE as u32, depth_or_array_layers: SIZE as u32 },
@@ -155,9 +155,7 @@ pub fn texture(device: &wgpu::Device, queue: &wgpu::Queue) -> wgpu::TextureView 
         view_formats: &[],
         texture_binding_view_dimension: None,
     };
-    device
-        .create_texture_with_data(queue, &desc, wgpu::util::TextureDataOrder::LayerMajor, pixels())
-        .create_view(&Default::default())
+    device.texture_shared(queue, &desc, pixels()).create_view(&Default::default())
 }
 
 #[cfg(test)]

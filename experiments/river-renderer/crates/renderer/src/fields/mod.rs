@@ -16,6 +16,7 @@ pub mod synth;
 pub mod water;
 pub mod wind;
 
+use crate::memory::Tracked;
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -23,7 +24,6 @@ use std::sync::Arc;
 use anyhow::{Context, bail, ensure};
 use scene::DType;
 use wgpu::TextureFormat as F;
-use wgpu::util::DeviceExt;
 
 use crate::frame::{FrameCtx, PassInit, tex_entry};
 use crate::switches::Switch;
@@ -176,6 +176,7 @@ pub struct FieldStore {
 
 impl FieldStore {
     pub fn new(device: &wgpu::Device, queue: &wgpu::Queue, scene: Arc<scene::Scene>) -> FieldStore {
+        crate::memory::cpu("Szene des Renderers", scene.buffers.values().map(|b| b.bytes.len()).sum());
         FieldStore {
             device: device.clone(),
             queue: queue.clone(),
@@ -194,8 +195,7 @@ impl FieldStore {
     /// Textur anlegen und füllen, `bytes` Mip für Mip.
     fn texture(&self, desc: &wgpu::TextureDescriptor, bytes: &[u8]) -> wgpu::Texture {
         let since = std::time::Instant::now();
-        let order = wgpu::util::TextureDataOrder::LayerMajor;
-        let texture = self.device.create_texture_with_data(&self.queue, desc, order, bytes);
+        let texture = self.device.texture_with(&self.queue, desc, bytes);
         self.uploading.set(self.uploading.get() + since.elapsed().as_secs_f64());
         texture
     }

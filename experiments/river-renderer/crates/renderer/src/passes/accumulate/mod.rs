@@ -3,6 +3,7 @@
 //! eigene Textur, die `compose` statt des HDR liest. Gerechnet wird immer in
 //! Ausgabegröße (`Renderer::start_accumulation` setzt `render_scale` auf 1).
 
+use crate::memory::Tracked;
 use std::cell::OnceCell;
 
 use crate::frame::{self, FrameCtx, PassInit, post_texture, storage_entry};
@@ -36,7 +37,7 @@ impl AccumulatePass {
     pub fn record(&self, encoder: &mut wgpu::CommandEncoder, ctx: &FrameCtx) -> &wgpu::TextureView {
         let [w, h] = ctx.targets.size;
         let (group, mean) = self.sized.get_or_init(|| {
-            let sum = self.device.create_buffer(&wgpu::BufferDescriptor {
+            let sum = self.device.buffer(&wgpu::BufferDescriptor {
                 label: Some("accumulate sum"),
                 size: w as u64 * h as u64 * 16,
                 usage: wgpu::BufferUsages::STORAGE,

@@ -17,10 +17,10 @@ mod clouds;
 mod fracture;
 mod scans;
 
+use crate::memory::Tracked;
 use std::cell::RefCell;
 
 use wgpu::TextureFormat as F;
-use wgpu::util::DeviceExt;
 
 use crate::fields::{Dirty, Field, world_rect};
 use crate::frame::{self, FrameCtx, PassInit, storage_entry, tex_entry};
@@ -187,7 +187,7 @@ struct Top {
 }
 
 fn texture(device: &wgpu::Device, label: &str, size: u32, layers: u32, mips: u32, format: F) -> wgpu::Texture {
-    device.create_texture(&wgpu::TextureDescriptor {
+    device.texture(&wgpu::TextureDescriptor {
         label: Some(label),
         size: wgpu::Extent3d { width: size, height: size, depth_or_array_layers: layers },
         mip_level_count: mips,
@@ -281,13 +281,13 @@ impl Relief {
             ..Default::default()
         });
         let scans = scans::Scans::new(init)?;
-        let means = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        let means = device.buffer_with(&wgpu::util::BufferInitDescriptor {
             label: Some("scan means"),
             contents: bytemuck::cast_slice(&scans.means),
             usage: wgpu::BufferUsages::UNIFORM,
         });
         let clouds = clouds::texture(device, init.queue);
-        let params = device.create_buffer(&wgpu::BufferDescriptor {
+        let params = device.buffer(&wgpu::BufferDescriptor {
             label: Some("relief params"),
             size: SLOTS * STRIDE,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
@@ -380,12 +380,7 @@ impl Relief {
 
         let boulders = {
             let buffer = |label, size, usage| {
-                device.create_buffer(&wgpu::BufferDescriptor {
-                    label: Some(label),
-                    size,
-                    usage,
-                    mapped_at_creation: false,
-                })
+                device.buffer(&wgpu::BufferDescriptor { label: Some(label), size, usage, mapped_at_creation: false })
             };
             use wgpu::BufferUsages as U;
             let instances = buffer("boulders", MAX_BOULDERS * 32, U::STORAGE);
@@ -455,7 +450,7 @@ impl Relief {
             shade: pipeline(&shade_layout, "cs_shade"),
             groups,
             params,
-            info: device.create_buffer(&wgpu::BufferDescriptor {
+            info: device.buffer(&wgpu::BufferDescriptor {
                 label: Some("relief info"),
                 size: std::mem::size_of::<Info>() as u64,
                 usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
@@ -688,7 +683,7 @@ impl Top {
         let mips = size.ilog2() + 1;
         let extent = wgpu::Extent3d { width: size, height: size, depth_or_array_layers: 1 };
         let target = |label, format, mips, extra| {
-            device.create_texture(&wgpu::TextureDescriptor {
+            device.texture(&wgpu::TextureDescriptor {
                 label: Some(label),
                 size: extent,
                 mip_level_count: mips,

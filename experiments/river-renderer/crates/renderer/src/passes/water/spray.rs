@@ -2,8 +2,8 @@
 //! Quellen aus `scene::channel::spray`. Der Alphakanal des Bilds (zeitliche
 //! Verlässlichkeit) sinkt mit der Deckung.
 
+use crate::memory::Tracked;
 use scene::channel::Emitter;
-use wgpu::util::DeviceExt;
 
 use crate::frame::{self, FrameCtx, PassInit, tex_entry};
 use crate::targets::HDR_FORMAT;
@@ -45,7 +45,7 @@ impl Spray {
             return Ok(None);
         }
         let storage = |label, contents: &[u8]| {
-            device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            device.buffer_with(&wgpu::util::BufferInitDescriptor {
                 label: Some(label),
                 contents,
                 usage: wgpu::BufferUsages::STORAGE,

@@ -2,10 +2,10 @@
 //! Wasserabstand (`veg_shore`) → Standort-Felder (`veg_site`, `veg_ground`) →
 //! Pflanzen-Puffer für die ganze Welt.
 
+use crate::memory::Tracked;
 use wgpu::BufferUsages as U;
 use wgpu::TextureFormat as F;
 use wgpu::TextureUsages as T;
-use wgpu::util::DeviceExt;
 
 use super::bind::{Slot, group, world_texture};
 use super::library::Library;
@@ -54,7 +54,7 @@ impl Plants {
         let ground = field("veg_ground", F::Rgba8Unorm, T::STORAGE_BINDING);
 
         let storage = |label, size, extra| {
-            device.create_buffer(&wgpu::BufferDescriptor {
+            device.buffer(&wgpu::BufferDescriptor {
                 label: Some(label),
                 size,
                 usage: U::STORAGE | U::COPY_DST | U::COPY_SRC | extra,
@@ -75,7 +75,7 @@ impl Plants {
             Err(_) => [0.55, 0.8, 0.6, 0.8, 0.7, 0.9, 0.2, 0.5].map(|h| h * hs).to_vec(),
         };
         anyhow::ensure!(bands.len() == 8, "`bands`: 8 Werte erwartet, {} gefunden", bands.len());
-        let bands = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        let bands = device.buffer_with(&wgpu::util::BufferInitDescriptor {
             label: Some("height bands"),
             contents: bytemuck::cast_slice(&bands),
             usage: U::UNIFORM,

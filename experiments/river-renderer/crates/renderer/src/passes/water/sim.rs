@@ -13,11 +13,11 @@
 //! dabei `water_sim_warmup` Sekunden im ersten Bild ein, und ein Bild hängt nur von
 //! seiner Zeit ab.
 
+use crate::memory::Tracked;
 use std::cell::Cell;
 
 use glam::{Vec2, Vec3};
 use scene::channel::{SIM_TILE, SimTile};
-use wgpu::util::DeviceExt;
 
 use crate::fields::Field;
 use crate::frame::{self, FrameCtx, PassInit, storage_entry, tex_entry};
@@ -82,13 +82,13 @@ impl Sim {
         if count == 0 || count > device.limits().max_compute_workgroups_per_dimension {
             return Ok(None);
         }
-        let tiles = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        let tiles = device.buffer_with(&wgpu::util::BufferInitDescriptor {
             label: Some("sim tiles"),
             contents: bytemuck::cast_slice(&list),
             usage: wgpu::BufferUsages::STORAGE,
         });
         let buffer = |label, size| {
-            device.create_buffer(&wgpu::BufferDescriptor {
+            device.buffer(&wgpu::BufferDescriptor {
                 label: Some(label),
                 size,
                 usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
@@ -100,7 +100,7 @@ impl Sim {
         let states = [buffer("sim state a", cells * 16), buffer("sim state b", cells * 16)];
         let clock = buffer("sim clock", 16);
         let active = buffer("sim active tiles", count as u64 * 4);
-        let carry_dt = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        let carry_dt = device.buffer_with(&wgpu::util::BufferInitDescriptor {
             label: Some("sim carry dt"),
             contents: bytemuck::cast_slice(&[0.0f32; 4]),
             usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
@@ -108,7 +108,8 @@ impl Sim {
         let level = init.fields.get("water_level")?;
         let res = level.texture.width();
         let dense = |label: &str| {
-            let texture = device.create_texture(&wgpu::TextureDescriptor {
+            // Nur Kacheln mit Wasser werden beschrieben, außerhalb muss null stehen.
+            let texture = device.texture_own(&wgpu::TextureDescriptor {
                 label: Some(label),
                 size: wgpu::Extent3d { width: res, height: res, depth_or_array_layers: 1 },
                 mip_level_count: 1,

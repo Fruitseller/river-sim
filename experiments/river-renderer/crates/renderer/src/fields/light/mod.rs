@@ -26,6 +26,7 @@ pub mod atmosphere;
 mod indirect;
 mod tree_shadow;
 
+use crate::memory::Tracked;
 use std::cell::Cell;
 
 use glam::{Vec2, Vec3, Vec4};
@@ -499,7 +500,7 @@ pub struct LightField {
 const HALF: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 
 fn volume(device: &wgpu::Device, label: &str, size: [u32; 3], format: wgpu::TextureFormat) -> wgpu::Texture {
-    device.create_texture(&wgpu::TextureDescriptor {
+    device.texture(&wgpu::TextureDescriptor {
         label: Some(label),
         size: wgpu::Extent3d { width: size[0], height: size[1], depth_or_array_layers: size[2] },
         mip_level_count: 1,
@@ -527,7 +528,7 @@ impl LightField {
         let device = init.device;
         let rect = world_rect(&init.scene.manifest.world);
         let tex = |label, size: [u32; 2], mips, format| {
-            device.create_texture(&wgpu::TextureDescriptor {
+            device.texture(&wgpu::TextureDescriptor {
                 label: Some(label),
                 size: wgpu::Extent3d { width: size[0], height: size[1], depth_or_array_layers: 1 },
                 mip_level_count: mips,
@@ -578,7 +579,7 @@ impl LightField {
         let trees = tree_shadow::TreeShadow::new(init, rect)?;
 
         let buffer = |label, size, usage| {
-            device.create_buffer(&wgpu::BufferDescriptor { label: Some(label), size, usage, mapped_at_creation: false })
+            device.buffer(&wgpu::BufferDescriptor { label: Some(label), size, usage, mapped_at_creation: false })
         };
         use wgpu::BufferUsages as U;
         let globals_size = 5 * 16;

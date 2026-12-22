@@ -3,11 +3,11 @@
 //! Die Bibliothek kostet beim allerersten Start einige Sekunden, danach liegt sie
 //! gepackt in `target/cache/`.
 
+use crate::memory::Tracked;
 use std::fmt::Write;
 use std::sync::OnceLock;
 
 use lithos::{AggregateKind, LODS, PackedVertex, RockKind, aggregate_index, library_index};
-use wgpu::util::DeviceExt;
 
 /// Fester Seed: die Meshes hängen nicht an der Welt.
 const SEED: u64 = 344;
@@ -118,9 +118,11 @@ impl Library {
     pub fn new(device: &wgpu::Device) -> Library {
         static DATA: OnceLock<Data> = OnceLock::new();
         let d = DATA.get_or_init(build);
-        let buffer = |label, contents: &[u8], usage| {
-            device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some(label), contents, usage })
-        };
+        let buffer = |label, contents: &'static [u8], usage| device.buffer_shared(label, usage, contents);
+        crate::memory::cpu(
+            "Bibliothek lithos",
+            d.vertices.len() * size_of_val(&d.vertices[0]) + size_of_val(&d.indices[..]),
+        );
         use wgpu::BufferUsages as U;
         Library {
             vertices: buffer("lithos vertices", &d.vertices, U::VERTEX),

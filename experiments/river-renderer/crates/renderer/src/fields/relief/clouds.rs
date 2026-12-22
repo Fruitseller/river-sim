@@ -3,6 +3,7 @@
 //! braucht rund ein Dutzend solcher Masken; gerechnet kostete das im Fragment
 //! mehr als alle Scans zusammen (Messung im README). Die Mips filtern nebenbei.
 
+use crate::memory::Tracked;
 use std::sync::OnceLock;
 
 /// Kantenlänge in Texeln und Periode in Rauschzellen (Gegenstück in fields.wgsl).
@@ -74,9 +75,8 @@ fn pixels() -> &'static [u8] {
 }
 
 pub fn texture(device: &wgpu::Device, queue: &wgpu::Queue) -> wgpu::TextureView {
-    use wgpu::util::DeviceExt;
     device
-        .create_texture_with_data(
+        .texture_shared(
             queue,
             &wgpu::TextureDescriptor {
                 label: Some("terrain clouds"),
@@ -89,7 +89,6 @@ pub fn texture(device: &wgpu::Device, queue: &wgpu::Queue) -> wgpu::TextureView 
                 view_formats: &[],
                 texture_binding_view_dimension: None,
             },
-            wgpu::util::TextureDataOrder::LayerMajor,
             pixels(),
         )
         .create_view(&Default::default())

@@ -14,8 +14,8 @@
 //! Änderungen hier klein und additiv halten: neue Uniform-Felder hinten an
 //! `FrameUniforms` UND `struct Frame` anhängen.
 
+use crate::memory::Tracked;
 use glam::{Mat4, Vec2, Vec4};
-use wgpu::util::DeviceExt;
 
 use crate::camera::Camera;
 use crate::fields::FieldStore;
@@ -251,7 +251,7 @@ pub struct FrameBindings {
 impl FrameBindings {
     pub fn new(device: &wgpu::Device, layouts: &Layouts) -> FrameBindings {
         let buf = |label, size: usize| {
-            device.create_buffer(&wgpu::BufferDescriptor {
+            device.buffer(&wgpu::BufferDescriptor {
                 label: Some(label),
                 size: size as u64,
                 usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
@@ -421,7 +421,7 @@ fn depth_attachment(view: &wgpu::TextureView, load: wgpu::LoadOp<f32>) -> wgpu::
 
 /// Vertex-Puffer aus Rohdaten.
 pub fn vertex_buffer(device: &wgpu::Device, label: &str, data: &[u8]) -> wgpu::Buffer {
-    device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+    device.buffer_with(&wgpu::util::BufferInitDescriptor {
         label: Some(label),
         contents: data,
         usage: wgpu::BufferUsages::VERTEX,
@@ -429,7 +429,7 @@ pub fn vertex_buffer(device: &wgpu::Device, label: &str, data: &[u8]) -> wgpu::B
 }
 
 pub fn index_buffer(device: &wgpu::Device, label: &str, data: &[u32]) -> wgpu::Buffer {
-    device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+    device.buffer_with(&wgpu::util::BufferInitDescriptor {
         label: Some(label),
         contents: bytemuck::cast_slice(data),
         usage: wgpu::BufferUsages::INDEX,
@@ -629,7 +629,7 @@ impl ImageCompute {
 
 /// HDR-Textur eines `post`-Moduls: lesbar und per Compute beschreibbar.
 pub fn post_texture(device: &wgpu::Device, label: &str, size: [u32; 2], mips: u32) -> wgpu::Texture {
-    device.create_texture(&wgpu::TextureDescriptor {
+    device.texture(&wgpu::TextureDescriptor {
         label: Some(label),
         size: wgpu::Extent3d { width: size[0].max(1), height: size[1].max(1), depth_or_array_layers: 1 },
         mip_level_count: mips,

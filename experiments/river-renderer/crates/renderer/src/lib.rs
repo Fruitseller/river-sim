@@ -3,6 +3,7 @@
 //! - `frame`: gemeinsame Uniforms, Layouts, Pipeline-Helfer.
 //! - `targets`: G-Buffer, HDR, Kopien; Formate und Flächen-Klassen.
 //! - `fields`: Register der Weltfelder und ihre Erzeuger.
+//! - `memory`: Aufstellung aller Texturen und Puffer.
 //! - `passes`: je Pass ein Modul, feste Reihenfolge in `Passes::record`.
 //! - `resources`: Ordner der Shader, Scans, Fahrten und des Caches.
 //! - `shader`: WGSL von der Platte mit `#import`, Fehler mit Datei/Zeile.
@@ -13,8 +14,10 @@ pub mod camera;
 pub mod fields;
 pub mod frame;
 pub mod gpu;
+pub mod memory;
 pub mod orbit;
 pub mod passes;
+pub mod pool;
 pub mod resources;
 pub mod screen;
 pub mod shader;
@@ -23,6 +26,7 @@ pub mod targets;
 pub mod timer;
 pub mod trace;
 
+use crate::memory::Tracked;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -177,7 +181,7 @@ impl Renderer {
         aggregate: f32,
     ) -> Vec<f32> {
         let extent = wgpu::Extent3d { width: size, height: size, depth_or_array_layers: 1 };
-        let map = gpu.device.create_texture(&wgpu::TextureDescriptor {
+        let map = gpu.device.texture(&wgpu::TextureDescriptor {
             label: Some("vegetation depth"),
             size: extent,
             mip_level_count: 1,
@@ -222,7 +226,7 @@ impl Renderer {
             self.passes.vegetation.draw_depth_only(&mut pass, &ctx);
         }
         let row = (size * 4).next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
-        let buffer = gpu.device.create_buffer(&wgpu::BufferDescriptor {
+        let buffer = gpu.device.buffer(&wgpu::BufferDescriptor {
             label: Some("vegetation depth"),
             size: row as u64 * size as u64,
             usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
@@ -272,7 +276,7 @@ impl Renderer {
         let t = self.fields.get(name)?.texture;
         anyhow::ensure!(t.format() == wgpu::TextureFormat::Rgba8Unorm, "`{name}` ist {:?}", t.format());
         let row = (t.width() * 4).next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
-        let buffer = gpu.device.create_buffer(&wgpu::BufferDescriptor {
+        let buffer = gpu.device.buffer(&wgpu::BufferDescriptor {
             label: Some("read field"),
             size: row as u64 * t.height() as u64,
             usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
@@ -508,7 +512,7 @@ impl Offscreen {
     pub const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
 
     pub fn new(device: &wgpu::Device, size: [u32; 2]) -> Offscreen {
-        let texture = device.create_texture(&wgpu::TextureDescriptor {
+        let texture = device.texture(&wgpu::TextureDescriptor {
             label: Some("offscreen"),
             size: wgpu::Extent3d { width: size[0], height: size[1], depth_or_array_layers: 1 },
             mip_level_count: 1,
@@ -521,7 +525,7 @@ impl Offscreen {
         });
         let padded_row =
             (size[0] * 4).div_ceil(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT) * wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
-        let readback = device.create_buffer(&wgpu::BufferDescriptor {
+        let readback = device.buffer(&wgpu::BufferDescriptor {
             label: Some("offscreen readback"),
             size: padded_row as u64 * size[1] as u64,
             usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,

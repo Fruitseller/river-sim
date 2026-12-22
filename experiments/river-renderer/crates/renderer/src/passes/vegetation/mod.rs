@@ -19,6 +19,7 @@ mod meadow;
 mod plants;
 mod view;
 
+use crate::memory::Tracked;
 use wgpu::BufferUsages as U;
 
 use crate::fields::Dirty;
@@ -231,7 +232,7 @@ impl Stats {
 }
 
 fn read_u32(gpu: &crate::Gpu, buffer: &wgpu::Buffer) -> Vec<u32> {
-    let copy = gpu.device.create_buffer(&wgpu::BufferDescriptor {
+    let copy = gpu.device.buffer(&wgpu::BufferDescriptor {
         label: Some("veg stats"),
         size: buffer.size(),
         usage: U::COPY_DST | U::MAP_READ,

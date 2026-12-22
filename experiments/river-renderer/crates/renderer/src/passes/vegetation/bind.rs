@@ -2,6 +2,7 @@
 
 use crate::fields::Field;
 use crate::frame::{ALL, storage_entry};
+use crate::memory::Tracked;
 
 pub enum Slot<'a> {
     Field(&'a Field),
@@ -58,7 +59,7 @@ pub fn world_texture(
     format: wgpu::TextureFormat,
     usage: wgpu::TextureUsages,
 ) -> wgpu::Texture {
-    device.create_texture(&wgpu::TextureDescriptor {
+    device.texture(&wgpu::TextureDescriptor {
         label: Some(label),
         size: wgpu::Extent3d { width: size, height: size, depth_or_array_layers: 1 },
         mip_level_count: mips,

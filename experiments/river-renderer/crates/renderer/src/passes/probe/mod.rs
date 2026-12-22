@@ -3,6 +3,7 @@
 //! Flimmer-Messung und Tests.
 
 use crate::frame::{self, PassInit, tex_entry};
+use crate::memory::Tracked;
 use crate::passes::taa::water_entry;
 use crate::targets::Targets;
 
@@ -36,7 +37,7 @@ impl ProbePass {
     ) -> Vec<[f32; 4]> {
         let bytes = t.size[0] as u64 * t.size[1] as u64 * 16;
         let buffer = |usage| {
-            gpu.device.create_buffer(&wgpu::BufferDescriptor {
+            gpu.device.buffer(&wgpu::BufferDescriptor {
                 label: Some("probe"),
                 size: bytes,
                 usage,

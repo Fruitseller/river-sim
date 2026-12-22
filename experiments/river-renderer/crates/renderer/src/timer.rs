@@ -7,6 +7,7 @@
 //! fertig ist; im selben Befehlspuffer fehlte unter Metal der Endstempel des
 //! letzten Passes (0).
 
+use crate::memory::Tracked;
 use std::cell::{Cell, RefCell};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -52,7 +53,7 @@ impl GpuTimer {
         }
         let count = MAX_PASSES * 2;
         let buffer = |label, usage| {
-            device.create_buffer(&wgpu::BufferDescriptor {
+            device.buffer(&wgpu::BufferDescriptor {
                 label: Some(label),
                 size: count as u64 * 8,
                 usage,

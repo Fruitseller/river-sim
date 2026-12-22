@@ -2,6 +2,7 @@
 //! EINE Matrix. Das Bild ist eine Ansicht, eine Schattenkarte eine zweite;
 //! beide teilen Pflanzen, Meshes und den Vertex-Shader.
 
+use crate::memory::Tracked;
 use wgpu::BufferUsages as U;
 
 use super::bind::{Slot, group};
@@ -37,7 +38,7 @@ impl View {
     pub fn new(init: &PassInit, world: &Plants, library: &Library) -> anyhow::Result<View> {
         let device = init.device;
         let buffer = |label, size, usage| {
-            device.create_buffer(&wgpu::BufferDescriptor { label: Some(label), size, usage, mapped_at_creation: false })
+            device.buffer(&wgpu::BufferDescriptor { label: Some(label), size, usage, mapped_at_creation: false })
         };
         let buckets = library::buckets() as u64;
         let uniform = buffer("veg view", size_of::<ViewUniform>() as u64, U::UNIFORM | U::COPY_DST);

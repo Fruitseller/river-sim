@@ -6,6 +6,7 @@ mod lod;
 
 use crate::fields::relief::Relief;
 use crate::frame::{self, FrameCtx, GeometryPipeline, PassInit};
+use crate::memory::Tracked;
 use crate::switches::Switch;
 
 pub const SWITCHES: &[Switch] = &[
@@ -97,7 +98,7 @@ impl TerrainPass {
             patch: frame::vertex_buffer(device, "terrain patch", bytemuck::cast_slice(&verts)),
             index_count: idx.len() as u32,
             indices: frame::index_buffer(device, "terrain indices", &idx),
-            leaves: device.create_buffer(&wgpu::BufferDescriptor {
+            leaves: device.buffer(&wgpu::BufferDescriptor {
                 label: Some("terrain leaves"),
                 size: (lod::MAX_LEAVES * std::mem::size_of::<lod::Leaf>()) as u64,
                 usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,

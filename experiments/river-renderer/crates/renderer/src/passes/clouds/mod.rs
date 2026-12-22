@@ -3,6 +3,7 @@
 //! volle Auflösung gebracht (`resolve.wgsl`) und über das Bild gelegt. Ihre
 //! Schatten liest die Sonne aus `cloud_od` (`fields::light`), nicht von hier.
 
+use crate::memory::Tracked;
 use std::cell::Cell;
 
 use wgpu::TextureFormat as F;
@@ -77,7 +78,7 @@ impl Sized {
         let size = full.map(|s| s.div_ceil(scale));
         let texture = |label, [width, height]: [u32; 2], format| {
             device
-                .create_texture(&wgpu::TextureDescriptor {
+                .texture(&wgpu::TextureDescriptor {
                     label: Some(label),
                     size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
                     mip_level_count: 1,

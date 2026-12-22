@@ -10,6 +10,7 @@
 //! - `HDR.a` ist die zeitliche Verlässlichkeit: 1 ruhig, 0 reaktiv (Glitzern,
 //!   Gischt, ziehende Wolken); reaktive Pixel vergessen schneller.
 
+use crate::memory::Tracked;
 use std::cell::Cell;
 
 use crate::frame::{FrameCtx, ImageCompute, PassInit, post_texture, storage_entry, tex_entry};
@@ -47,7 +48,7 @@ struct Sized {
 impl Sized {
     fn new(device: &wgpu::Device, targets: &Targets) -> Sized {
         let [w, h] = targets.size;
-        let prev_depth = device.create_texture(&wgpu::TextureDescriptor {
+        let prev_depth = device.texture(&wgpu::TextureDescriptor {
             label: Some("taa prev depth"),
             size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
             mip_level_count: 1,

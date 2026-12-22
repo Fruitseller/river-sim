@@ -3,9 +3,9 @@
 //! `shaders/fields/synth.wgsl`. Ergebnis: Textur `out` (R32F, Quelle von
 //! `height`) und das Feld `terrain_maps` (RGBA8: Abfluss, Schutt, Abtrag, Korn).
 
+use crate::memory::Tracked;
 use scene::Scene;
 use wgpu::TextureFormat as F;
-use wgpu::util::DeviceExt;
 
 use crate::fields::{Field, world_rect};
 use crate::frame::{self, PassInit, storage_entry, tex_entry};
@@ -74,7 +74,7 @@ struct Builder<'a> {
 
 impl Builder<'_> {
     fn texture(&self, label: &str, size: u32, format: F, mips: u32) -> wgpu::Texture {
-        self.init.device.create_texture(&wgpu::TextureDescriptor {
+        self.init.device.texture(&wgpu::TextureDescriptor {
             label: Some(label),
             size: wgpu::Extent3d { width: size, height: size, depth_or_array_layers: 1 },
             mip_level_count: mips,
@@ -129,7 +129,7 @@ impl Builder<'_> {
             self.pipelines.push((entry.into(), pipeline, layout));
         }
         let (_, pipeline, layout) = self.pipelines.iter().find(|(n, ..)| n == entry).expect("eben angelegt");
-        let buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        let buffer = device.buffer_with(&wgpu::util::BufferInitDescriptor {
             label: Some(entry),
             contents: bytemuck::cast_slice(&params),
             usage: wgpu::BufferUsages::UNIFORM,
@@ -297,7 +297,7 @@ impl Synth {
 fn upload(init: &PassInit, label: &str, format: F, data: &[u8]) -> wgpu::TextureView {
     let n = init.scene.manifest.world.n as u32;
     init.device
-        .create_texture_with_data(
+        .texture_with(
             init.queue,
             &wgpu::TextureDescriptor {
                 label: Some(label),
@@ -310,7 +310,6 @@ fn upload(init: &PassInit, label: &str, format: F, data: &[u8]) -> wgpu::Texture
                 view_formats: &[],
                 texture_binding_view_dimension: None,
             },
-            wgpu::util::TextureDataOrder::LayerMajor,
             data,
         )
         .create_view(&Default::default())

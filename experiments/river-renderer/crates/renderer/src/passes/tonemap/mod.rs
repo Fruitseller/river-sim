@@ -8,6 +8,7 @@
 //! kräftig sein, ohne dass Schattenhänge absaufen.
 
 use crate::frame::{self, FrameCtx, ImageCompute, PassInit, storage_entry, tex_entry};
+use crate::memory::Tracked;
 use crate::switches::Switch;
 use crate::targets::Targets;
 
@@ -50,7 +51,7 @@ impl Base {
         let size = targets.output.map(|v| v.div_ceil(BASE_SCALE));
         let views = [0, 1].map(|_| {
             device
-                .create_texture(&wgpu::TextureDescriptor {
+                .texture(&wgpu::TextureDescriptor {
                     label: Some("local exposure"),
                     size: wgpu::Extent3d { width: size[0], height: size[1], depth_or_array_layers: 1 },
                     mip_level_count: 1,

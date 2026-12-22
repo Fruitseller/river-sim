@@ -12,6 +12,7 @@
 //! Anker und vergrößert die übrigen um 1/√f (stochastische Vereinfachung nach Cook
 //! u. a. 2007). Dieselbe Bewegung trägt den Wechsel der LOD-Stufe.
 
+use crate::memory::Tracked;
 use std::fmt::Write;
 use std::sync::OnceLock;
 
@@ -19,7 +20,6 @@ use bytemuck::{Pod, Zeroable};
 use flora::GROUND_VARIANTS;
 use flora::{GroundKind, LODS, Species};
 use glam::Vec3;
-use wgpu::util::DeviceExt;
 
 use super::clumps;
 
@@ -158,9 +158,11 @@ impl Library {
     pub fn new(device: &wgpu::Device) -> Library {
         static DATA: OnceLock<Data> = OnceLock::new();
         let d = DATA.get_or_init(build);
-        let buffer = |label, contents: &[u8], usage| {
-            device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some(label), contents, usage })
-        };
+        let buffer = |label, contents: &'static [u8], usage| device.buffer_shared(label, usage, contents);
+        crate::memory::cpu(
+            "Bibliothek flora",
+            d.vertices.len() * size_of_val(&d.vertices[0]) + size_of_val(&d.indices[..]),
+        );
         use wgpu::BufferUsages as U;
         Library {
             vertices: buffer("flora vertices", bytemuck::cast_slice(&d.vertices), U::VERTEX),

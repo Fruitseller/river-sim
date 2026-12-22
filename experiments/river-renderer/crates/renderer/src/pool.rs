@@ -1,0 +1,114 @@
+//! Geteilte GPU-Objekte zweier Renderer. Bei der Übernahme eines Weltstands entsteht der
+//! neue Renderer im Hintergrund, während der alte noch zeichnet; danach zeichnet der alte
+//! nie wieder. Zwei Arten von Objekten dürfen deshalb beiden gehören:
+//!
+//! - Texturen ohne Anfangsinhalt: Was die GPU selbst füllt (Bildziele, Arbeitstexturen,
+//!   abgeleitete Felder), beschreibt der neue Renderer erst in seinem ersten Bild.
+//! - Unveränderliche Daten des Programms (Bibliotheken, Scans, Rauschen).
+//!
+//! Eigene Kopien brauchen nur, was der Worker beim Bauen hochlädt, und Puffer.
+//!
+//! [`Pool::scope`] schaltet das Teilen für einen Bau ein; [`crate::memory::Tracked`] fragt
+//! hier nach. Die k-te Textur gleicher Beschreibung bekommt den k-ten Platz. Voraussetzung:
+//! Wer eine Textur nur stellenweise beschreibt und den Rest als null liest, holt sie mit
+//! `texture_own`.
+
+use std::cell::RefCell;
+use std::sync::{Arc, Mutex};
+
+#[derive(Clone, PartialEq)]
+struct Key {
+    label: String,
+    size: wgpu::Extent3d,
+    mips: u32,
+    samples: u32,
+    dimension: wgpu::TextureDimension,
+    format: wgpu::TextureFormat,
+    usage: wgpu::TextureUsages,
+    /// Adresse der Daten, 0 = ohne Anfangsinhalt.
+    data: usize,
+}
+
+#[derive(Clone, PartialEq)]
+struct BufferKey {
+    label: String,
+    usage: wgpu::BufferUsages,
+    data: usize,
+    len: usize,
+}
+
+struct Slot<K, T> {
+    key: K,
+    object: T,
+    used: bool,
+}
+
+#[derive(Default)]
+struct Slots {
+    textures: Vec<Slot<Key, wgpu::Texture>>,
+    buffers: Vec<Slot<BufferKey, wgpu::Buffer>>,
+}
+
+/// Je GPU-Gerät einer. Höchstens ein Bau zur Zeit.
+#[derive(Clone, Default)]
+pub struct Pool(Arc<Mutex<Slots>>);
+
+thread_local! {
+    static ACTIVE: RefCell<Option<Pool>> = const { RefCell::new(None) };
+}
+
+impl Pool {
+    /// Baut mit geteilten Objekten. Was dieser Bau nicht mehr braucht, gibt der Vorrat frei;
+    /// der alte Renderer hält es, solange er lebt.
+    pub fn scope<R>(&self, build: impl FnOnce() -> R) -> R {
+        ACTIVE.set(Some(self.clone()));
+        let out = build();
+        ACTIVE.set(None);
+        let mut slots = self.0.lock().unwrap();
+        slots.textures.retain_mut(|s| std::mem::take(&mut s.used));
+        slots.buffers.retain_mut(|s| std::mem::take(&mut s.used));
+        out
+    }
+}
+
+fn take<K: PartialEq, T: Clone>(slots: &mut Vec<Slot<K, T>>, key: K, make: impl FnOnce() -> T) -> T {
+    if let Some(s) = slots.iter_mut().find(|s| !s.used && s.key == key) {
+        s.used = true;
+        return s.object.clone();
+    }
+    let object = make();
+    slots.push(Slot { key, object: object.clone(), used: true });
+    object
+}
+
+/// Aus dem Vorrat des laufenden Baus, sonst neu. `data`: `None` = ohne Anfangsinhalt.
+pub(crate) fn texture(
+    desc: &wgpu::TextureDescriptor,
+    data: Option<&'static [u8]>,
+    make: impl FnOnce() -> wgpu::Texture,
+) -> wgpu::Texture {
+    let Some(pool) = ACTIVE.with_borrow(Clone::clone) else { return make() };
+    let key = Key {
+        label: desc.label.unwrap_or_default().into(),
+        size: desc.size,
+        mips: desc.mip_level_count,
+        samples: desc.sample_count,
+        dimension: desc.dimension,
+        format: desc.format,
+        usage: desc.usage,
+        data: data.map_or(0, |d| d.as_ptr() as usize),
+    };
+    take(&mut pool.0.lock().unwrap().textures, key, make)
+}
+
+/// Unveränderlicher Puffer aus Daten des Programms.
+pub(crate) fn buffer(
+    label: &str,
+    usage: wgpu::BufferUsages,
+    data: &'static [u8],
+    make: impl FnOnce() -> wgpu::Buffer,
+) -> wgpu::Buffer {
+    let Some(pool) = ACTIVE.with_borrow(Clone::clone) else { return make() };
+    let key = BufferKey { label: label.into(), usage, data: data.as_ptr() as usize, len: data.len() };
+    take(&mut pool.0.lock().unwrap().buffers, key, make)
+}

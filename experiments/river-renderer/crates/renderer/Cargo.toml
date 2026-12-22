@@ -15,3 +15,9 @@ anyhow.workspace = true
 image.workspace = true
 pollster.workspace = true
 naga = { version = "31.0.1", features = ["wgsl-in"] }
+
+# Nur für die Speicher-Aufstellung (memory.rs); objc2-Versionen wie in wgpu-hal.
+[target.'cfg(target_os = "macos")'.dependencies]
+libc = "0.2"
+objc2 = "0.6.5"
+objc2-metal = { version = "0.3.2", default-features = false, features = ["std", "MTLAllocation", "MTLBuffer", "MTLDevice", "MTLResource", "MTLTexture"] }
