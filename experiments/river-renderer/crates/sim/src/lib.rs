@@ -86,6 +86,8 @@ pub enum Trigger {
     Stroke = 3,
 }
 
+// Ein paar Pakete je Sekunde: 600 Byte mehr je `Fast` sind egal.
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug)]
 pub enum Packet {
     /// Je Takt und je Pinsel-Nachzug. n×n, row-major, Sim-Höhe.
