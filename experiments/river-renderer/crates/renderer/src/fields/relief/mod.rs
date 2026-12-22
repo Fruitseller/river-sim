@@ -56,8 +56,15 @@ pub const SWITCHES: &[Switch] = &[
 ];
 
 /// Schalter, die das Gebackene ändern (`surface_debug` malt teils beim Backen).
-const DEPENDS: &[&str] =
-    &["surface_rock", "surface_ledges", "surface_material", "surface_micro", "surface_debug", "surface_top", "aue_ground"];
+const DEPENDS: &[&str] = &[
+    "surface_rock",
+    "surface_ledges",
+    "surface_material",
+    "surface_micro",
+    "surface_debug",
+    "surface_top",
+    "aue_ground",
+];
 /// Dazu für die gebackene Verdeckung: mit der Sonne ändert sie sich, die Form nicht.
 const SHADE_DEPENDS: &[&str] = &["sun_elevation", "sun_azimuth"];
 
