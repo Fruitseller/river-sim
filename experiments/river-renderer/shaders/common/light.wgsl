@@ -144,6 +144,12 @@ const CROWN_STEPS: i32 = 24;
 // in passes/vegetation/crown.wgsl.
 const CROWN_SIGMA: f32 = 40.0;
 
+// Was vom Kronenfeld über einem Aushub noch gilt: mit dem Grund sind seine Bäume weg, das Feld
+// kennt sie bis zum nächsten Stand der Sim. Die frische Grube stünde sonst schwarz im Waldschatten.
+fn crown_left(xz: vec2<f32>) -> f32 {
+    return smoothstep(-0.25, -0.05, lift_sim(xz).x);
+}
+
 // Durchlass der Baumkronen zur Sonne: Beer-Lambert durch das Kronenfeld. Trägt die
 // Ferne, wo Bäume kleiner als ein paar Pixel sind, und alles außerhalb der
 // Schattenkarte. Laub steht in Büscheln und streut weiter, das mildert die
@@ -151,7 +157,9 @@ const CROWN_SIGMA: f32 = 40.0;
 fn crown_field_transmit(s: ShadePoint) -> f32 {
     let foliage = (s.flags & FLAG_FOLIAGE) != 0u;
     let sun = frame.sun_dir.xyz;
-    let start = s.world + s.normal * select(0.004, 0.03, foliage) + sun * 0.01;
+    var start = s.world + s.normal * select(0.004, 0.03, foliage) + sun * 0.01;
+    // Das Feld misst über dem gerechneten Gelände.
+    start.y -= lift_at(start.xz).x;
     // Nicht höher suchen als die höchsten Kronen der Umgebung.
     let around = textureSampleLevel(field_crown, samp_linear, sim_uv(start.xz + sun.xz * 0.5), 5.0);
     let top = select(CROWN_TOP, min(1.8 * around.g + 0.12, CROWN_TOP), around.a > 0.002);
@@ -171,7 +179,7 @@ fn crown_field_transmit(s: ShadePoint) -> f32 {
         let c = textureSampleLevel(field_crown, samp_linear, sim_uv(p.xz), lod);
         if (c.a > 0.01) {
             let y = p.y - surface_height_lod(p.xz, 1.0);
-            tau += dt * c.b * c.a * smoothstep(c.r - soft, c.r + soft, y)
+            tau += dt * c.b * c.a * crown_left(p.xz) * smoothstep(c.r - soft, c.r + soft, y)
                 * (1.0 - smoothstep(c.g - soft, c.g + soft, y));
         }
     }
@@ -334,10 +342,10 @@ fn crown_sky_transmit(s: ShadePoint) -> f32 {
         return 1.0;
     }
     let c = textureSampleLevel(field_crown, samp_linear, sim_uv(s.world.xz), 2.5);
-    let y = s.world.y - surface_height_lod(s.world.xz, 1.0);
+    let y = s.world.y - lift_at(s.world.xz).x - surface_height_lod(s.world.xz, 1.0);
     let above = clamp((c.g - y) / max(c.g, 0.05), 0.0, 1.0);
     let least = select(0.20, 0.34, (s.flags & FLAG_FOLIAGE) != 0u);
-    return mix(1.0, least, c.a * above * min(sw(SW_CROWN_SHADOW), 1.0));
+    return mix(1.0, least, c.a * above * crown_left(s.world.xz) * min(sw(SW_CROWN_SHADOW), 1.0));
 }
 
 // Zenit der geschlossenen Schauerdecke (Leuchtdichte): unter ihr bleibt ein knappes
