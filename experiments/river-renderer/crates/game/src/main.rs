@@ -53,9 +53,9 @@ const USAGE: &str =
   --input           Eingabe-Prüfung im Fenster: Maus, Tasten, Trackpad (nur macOS)
   --strokes n       Pinsel-Prüfung im Fenster: n Striche. Fehler, wenn ein Bild über 50 ms dauert
                     oder es mehr Übernahmen als Striche gibt
-  --rate 10|30|60   mit --lapse und --out: Kamera steht (--view), Tick-Kurve nach kurve.csv
+  --rate 10|30|60   mit --lapse: Tempo; dazu mit --out: Kamera steht (--view), Tick-Kurve nach kurve.csv
                     (Auswertung: scripts/tick.py); --brush pinselt dabei alle sechs Sekunden
-  --lapse [s]       Zeitraffer-Prüfung im Fenster: 60 J./s (Vorgabe 40 s), stehend und fahrend. Fehler,
+  --lapse [s]       Zeitraffer-Prüfung im Fenster (Vorgabe 40 s mit 60 J./s), stehend und fahrend. Fehler,
                     wenn ein Bild über 50 ms dauert
   --view 1|2|3      nur diese Ansicht prüfen
   --vsync 0         ohne Bildsynchronisation; die Prüfung misst dann nur
@@ -160,11 +160,11 @@ impl Options {
         if let Some(count) = self.strokes {
             return Some(Script::strokes(count, self.vsync));
         }
-        if let (Some(seconds), Some(rate)) = (self.lapse, self.rate) {
+        if let (Some(seconds), Some(rate), Some(_)) = (self.lapse, self.rate, &self.out) {
             return Some(Script::watch(seconds, self.view.unwrap_or(1), rate, self.brush));
         }
         if let Some(seconds) = self.lapse {
-            return Some(Script::lapse(seconds, self.vsync));
+            return Some(Script::lapse(seconds, self.rate.unwrap_or(60.0), self.vsync));
         }
         if let Some(cut) = self.cut {
             return Some(Script::cut(cut));
