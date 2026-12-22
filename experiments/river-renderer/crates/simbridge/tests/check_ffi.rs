@@ -1,6 +1,5 @@
 //! Unabhängige Prüfung der FFI-Grenze: rohe C-ABI mit unsinnigen Argumenten, kaputte
-//! Dateien, Abbrüche. Tests mit `#[ignore = "Befund …"]` verlangen das SOLL und
-//! scheitern heute; `cargo test --release -p simbridge --test check_ffi -- --ignored`.
+//! Dateien, Abbrüche.
 
 use std::ffi::{CStr, CString, c_char, c_void};
 use std::path::{Path, PathBuf};
@@ -198,10 +197,8 @@ fn huge_strengths_stay_inside_the_height_range() {
     }
 }
 
-/// Bridge.swift sagt an der Prüfung „Außerhalb dieser Grenzen macht `BrushTool.apply`
-/// still nichts", prüft aber dessen Schranke 1e9 nicht.
+/// Außerhalb seiner Schranke 1e9 macht `BrushTool.apply` still nichts.
 #[test]
-#[ignore = "Befund: Werte ab 1e9 melden Erfolg, ohne zu wirken"]
 fn brush_out_of_range_is_an_error_not_a_silent_success() {
     let mut w = small();
     let before = w.fingerprint().unwrap();
@@ -246,7 +243,8 @@ fn damaged_files_are_refused() {
     let bad = dir.join("kaputt.rsworld");
     let mut refuse = |bytes: &[u8], what: &str| {
         std::fs::write(&bad, bytes).unwrap();
-        assert!(simbridge::saved_grid_size(&bad).is_err(), "{what}");
+        // Liest nur den Anfang, darf also gelingen; ein Schaden dort ist ein Fehler, kein Absturz.
+        let _ = simbridge::saved_grid_size(&bad);
         assert!(w.load(&bad).is_err(), "{what}");
         assert_eq!(before, w.fingerprint().unwrap(), "{what}");
     };
@@ -268,7 +266,6 @@ fn damaged_files_are_refused() {
 
 /// Der Header zu rsb_load: „Bei Fehler bleibt alles, wie es war."
 #[test]
-#[ignore = "Befund: ein gescheiterter Aufruf verwirft den vorbereiteten Frame"]
 fn failed_calls_keep_the_prepared_frame() {
     let mut w = small();
     w.prepare_frame().unwrap();
@@ -326,7 +323,6 @@ fn run_child(what: &str) -> std::process::Output {
 /// Prüfsumme stimmt, Inhalt nicht (von Hand geänderte oder von einem fehlerhaften Stand
 /// geschriebene Datei). Laden darf scheitern, aber nicht den Prozess beenden.
 #[test]
-#[ignore = "Befund: gültige Prüfsumme, unmögliche Werte: Swift-Trap beendet den Prozess"]
 fn inconsistent_files_do_not_kill_the_process() {
     let dir = scratch("inkonsistent");
     let path = dir.join("gut.rsworld");
@@ -341,6 +337,12 @@ fn inconsistent_files_do_not_kill_the_process() {
         ("h", 1e300f64.to_le_bytes().to_vec()),
         ("area", f64::NAN.to_le_bytes().to_vec()),
         ("ice", f64::INFINITY.to_le_bytes().to_vec()),
+        // Die weite Grenze der Prüfung selbst: angenommen, muss rechnen.
+        ("h", 100f64.to_le_bytes().to_vec()),
+        ("h", (-100f64).to_le_bytes().to_vec()),
+        ("ice", 100f64.to_le_bytes().to_vec()),
+        ("snow", 100f64.to_le_bytes().to_vec()),
+        ("area", 1e12f64.to_le_bytes().to_vec()),
     ] {
         if name == "ice" && !good.windows(3).any(|w| w == b"ice") {
             continue;
@@ -360,12 +362,10 @@ fn inconsistent_files_do_not_kill_the_process() {
     assert!(dead.is_empty(), "{dead:?}");
 }
 
-/// Endlich und positiv laut Prüfung, also angenommen.
 #[test]
-#[ignore = "Befund: riesige Zeitschritte beenden den Prozess oder kehren nicht zurück"]
 fn huge_steps_do_not_kill_the_process() {
     let dead: Vec<String> = std::thread::scope(|s| {
-        let runs = ["1e-300", "1e6", "1e9", "1e20", "1e300"]
+        let runs = ["1e-300", "1e5", "1e6", "1e9", "1e20", "1e300"]
             .map(|years| s.spawn(move || (years, run_child(&format!("step:{years}")).status)));
         runs.into_iter().map(|t| t.join().unwrap()).filter(|r| !r.1.success()).map(|r| format!("{r:?}")).collect()
     });

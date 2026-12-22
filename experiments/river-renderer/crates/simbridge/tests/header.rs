@@ -25,3 +25,15 @@ fn header_swift_and_rust_declare_the_same_functions() {
     assert_eq!(swift, rust);
     assert_eq!(swift, header);
 }
+
+#[test]
+fn header_swift_and_rust_have_the_same_abi_version() {
+    let number = |source: &str, before: &str| -> i32 {
+        let rest = source.split(before).nth(1).expect(before);
+        rest.split(|c: char| !c.is_ascii_digit()).next().unwrap().parse().unwrap()
+    };
+    let header = number(include_str!("../../../simbridge/include/river_sim_bridge.h"), "#define RSB_ABI_VERSION ");
+    let swift = number(include_str!("../../../simbridge/Sources/RiverSimBridge/Bridge.swift"), "abiVersion: Int32 = ");
+    let rust = number(include_str!("../src/ffi.rs"), "RSB_ABI_VERSION: i32 = ");
+    assert_eq!([swift, rust], [header; 2]);
+}

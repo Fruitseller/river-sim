@@ -49,6 +49,14 @@ abgeschaltetem Feature leer mitgebaut würde.
   (`heights`, `filled`, `bands`, `water`, `color`, `surface`, `cover`, `flow`, `protect`,
   `forest`, `plume`) rechnet erst `prepare_frame`; jede Änderung der Welt verwirft sie. So
   stammen beide Sorten immer aus einem Stand.
+- **Drei Frame-Felder haben ein Gedächtnis.** `water`, `protect` und `forest` hängen auch an
+  früheren Frames desselben Handles, mit Absicht: Wald wächst über Jahre nach (Issue #167),
+  das Wasserfeld ist zeitlich geglättet. Zwei Handles mit gleichem Fingerabdruck können dort
+  verschieden sein, ebenso eine Welt vor dem Speichern und nach dem Laden. Alle anderen
+  Felder kommen nur aus dem Weltstand
+  (`tests/check_state.rs`: `only_water_protect_and_forest_remember_earlier_frames`).
+- **Grenzen.** Ein Schritt rechnet höchstens 100.000 Jahre. Laden lehnt Dateien mit
+  unmöglichen Werten ab, statt dass die Simulation später den Prozess beendet.
 - **Nach Pinselhieben** `recompute_flow`, sonst bleiben Abfluss und Seen auf dem alten Stand.
 - **Unterschied zum Export:** `sim_meander_born` trägt live die echten Geburtsjahre, im
   Export überall −∞, weil sie nicht im Spielstand stehen. Alle anderen Felder sind

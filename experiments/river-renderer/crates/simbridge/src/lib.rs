@@ -168,12 +168,33 @@ pub fn height_ceiling() -> f64 {
     unsafe { ffi::rsb_height_ceiling() }
 }
 
+/// Passt die geladene Bibliothek zu diesem Crate? Im Bundle immer, beim Entwickeln
+/// kann eine alte Datei liegen.
+fn check_abi() -> Result<()> {
+    // SAFETY: nimmt keine Argumente.
+    let found = unsafe { ffi::rsb_abi_version() };
+    if found == ffi::RSB_ABI_VERSION {
+        return Ok(());
+    }
+    let own = ffi::RSB_ABI_VERSION;
+    Err(Error(format!("RiverSimBridge hat die ABI-Version {found}, das Programm erwartet {own}: beide neu bauen")))
+}
+
 /// Gitter `n` eines Spielstands, ohne ihn zu laden: [`World::load`] ersetzt auch
-/// das Gitter, wer das nicht will, fragt vorher.
+/// Gitter und Weltgröße, wer das nicht will, fragt vorher. Liest nur den Dateianfang;
+/// ob der Rest heil ist, sagt erst das Laden.
 pub fn saved_grid_size(path: &Path) -> Result<usize> {
     let path = c_path(path)?;
     // SAFETY: gültiger null-terminierter Pfad.
     size(i64::from(unsafe { ffi::rsb_saved_grid_size(path.as_ptr()) }))
+}
+
+/// Weltgröße eines Spielstands, wie [`saved_grid_size`].
+pub fn saved_world_size(path: &Path) -> Result<f64> {
+    let path = c_path(path)?;
+    // SAFETY: gültiger null-terminierter Pfad.
+    let size = unsafe { ffi::rsb_saved_world_size(path.as_ptr()) };
+    if size.is_nan() { Err(last_error()) } else { Ok(size) }
 }
 
 /// Eine laufende Welt. `Drop` gibt sie frei und wartet dabei einen rechnenden
@@ -196,6 +217,7 @@ impl World {
     /// Tests. `n = 0` ist das Produktionsgitter, `settle_years = None` der
     /// Einlauf der Produktion.
     pub fn with_grid(seed: u32, n: i32, settle_years: Option<f64>) -> Result<Self> {
+        check_abi()?;
         // SAFETY: nur Werte; NULL heißt Fehler.
         let handle = unsafe { ffi::rsb_create(seed, n, settle_arg(settle_years)?) };
         NonNull::new(handle).map(Self).ok_or_else(last_error)
@@ -212,7 +234,7 @@ impl World {
         check(unsafe { ffi::rsb_generate(self.ptr(), seed, settle_arg(settle_years)?) })
     }
 
-    /// Rechnet synchron.
+    /// Rechnet synchron, höchstens 100.000 Jahre auf einmal.
     pub fn step(&mut self, years: f64) -> Result<()> {
         check(unsafe { ffi::rsb_step(self.ptr(), years) })
     }

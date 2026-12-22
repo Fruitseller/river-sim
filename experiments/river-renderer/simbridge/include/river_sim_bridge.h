@@ -41,6 +41,14 @@ enum {
     RSB_ERR_FRAME = -4     /* Frame-Feld ohne gültiges rsb_prepare_frame */
 };
 
+/* Version dieser ABI. rsb_abi_version nennt die der Bibliothek; ist sie eine
+ * andere, passen Programm und Bibliothek nicht zusammen: sonst nichts aufrufen. */
+#define RSB_ABI_VERSION 1
+int32_t rsb_abi_version(void);
+
+/* Größter einzelner Schritt. Weiter kommt man in Stücken. */
+#define RSB_MAX_STEP_YEARS 100000.0
+
 /* Elementtypen der Felder */
 enum { RSB_F32 = 0, RSB_I32 = 1, RSB_U32 = 2, RSB_U8 = 3 };
 
@@ -70,7 +78,7 @@ void rsb_destroy(RSBWorld *world);
 /* Neue Welt im selben Handle, Gitter und Config bleiben. */
 int32_t rsb_generate(RSBWorld *world, uint32_t seed, double settle_years);
 
-/* Rechnet years > 0 Jahre synchron. */
+/* Rechnet synchron, 0 < years <= RSB_MAX_STEP_YEARS, sonst RSB_ERR_ARGUMENT. */
 int32_t rsb_step(RSBWorld *world, double years);
 /* Startet denselben Schritt im Hintergrund und kehrt sofort zurück.
  * RSB_ERR_STEP, solange der vorige nicht abgeholt ist. */
@@ -85,7 +93,7 @@ int32_t rsb_finish_step(RSBWorld *world);
 
 /* --- Pinsel -------------------------------------------------------------- */
 
-/* Ein Hieb. target ist die Zielhöhe von RSB_TOOL_FLATTEN, sonst ohne Wirkung.
+/* Ein Hieb. Beträge ab 1e9 sind ein Fehler. target ist die Zielhöhe von RSB_TOOL_FLATTEN, sonst ohne Wirkung.
  * RSB_TOOL_PICKAXE deckelt den Radius auf drei Zellen. */
 int32_t rsb_brush(RSBWorld *world, int32_t tool, double x, double z,
                   double radius, double strength, double target);
@@ -96,13 +104,15 @@ int32_t rsb_recompute_flow(RSBWorld *world);
 
 /* Rückgabe: geschriebene Byte. */
 int64_t rsb_save(RSBWorld *world, const char *path);
-/* Ersetzt die Welt samt Config, das Gitter kann sich also ändern. Bei Fehler
- * bleibt alles, wie es war. */
+/* Ersetzt die Welt samt Config, Gitter und Weltgröße können sich also ändern.
+ * Prüft Prüfsumme und Werte. Bei Fehler bleibt alles, wie es war, auch der
+ * vorbereitete Frame. */
 int32_t rsb_load(RSBWorld *world, const char *path);
 
-/* Gitter n eines Spielstands, ohne ihn zu übernehmen. Liest und prüft die ganze
- * Datei. */
+/* Gitter n bzw. Weltgröße (NaN bei Fehler) eines Spielstands. Liest nur den
+ * Dateianfang: ob der Rest heil ist, sagt erst rsb_load. */
 int32_t rsb_saved_grid_size(const char *path);
+double rsb_saved_world_size(const char *path);
 
 /* --- Kennzahlen (NaN bzw. negativ bei NULL-Handle) ------------------------- */
 
@@ -127,9 +137,14 @@ int32_t rsb_fingerprint(const RSBWorld *world, uint64_t *out);
  * Welt. Die übrigen (heights, filled, bands, water, color, surface, cover, flow,
  * protect, forest, plume) sind Render-Aufbereitung und kommen aus dem Frame, den
  * rsb_prepare_frame rechnet. Jede Änderung der Welt (generate, step, begin_step,
- * brush, recompute_flow, load) verwirft ihn. Wer rsb_prepare_frame ruft und dann
+ * brush, recompute_flow, load) verwirft ihn, ein abgelehnter Aufruf nicht. Wer rsb_prepare_frame ruft und dann
  * beide Sorten liest, hat also immer EINEN Weltstand. Nach Pinselhieben vorher
- * rsb_recompute_flow, sonst ist der Abfluss alt. Mehrfach rufen kostet nichts. */
+ * rsb_recompute_flow, sonst ist der Abfluss alt. Mehrfach rufen kostet nichts.
+ *
+ * water, protect und forest hängen auch an früheren Frames DESSELBEN Handles:
+ * Wald wächst über Jahre nach, das Wasser klingt über Frames ab. Dieselbe Welt
+ * kann dort also anders aussehen, je nachdem, wie oft vorher ein Frame entstand.
+ * generate, load und jeder Pinselhieb beginnen das Wald-Gedächtnis neu. */
 int32_t rsb_prepare_frame(RSBWorld *world);
 
 /* Zahl der Felder; Liste und Namen sind je Bibliothek fest. */

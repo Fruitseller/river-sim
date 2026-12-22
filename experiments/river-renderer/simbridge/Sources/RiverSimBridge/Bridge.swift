@@ -11,6 +11,13 @@ import SimRender
 /// Ohne Frame-Abnehmer: der Hintergrund-Schritt rechnet nur die Welt.
 private typealias Session = WorldSession<Void>
 
+/// Steigt mit jeder Änderung der ABI, die ein älteres Programm falsch benutzte
+/// (`RSB_ABI_VERSION` im Header, `ffi.rs`).
+private let abiVersion: Int32 = 1
+
+@_cdecl("rsb_abi_version")
+public func rsbAbiVersion() -> Int32 { abiVersion }
+
 private let ok: Int32 = 0
 private let errArgument: Int32 = -1
 private let errStep: Int32 = -2
@@ -74,9 +81,9 @@ private func object(_ handle: UnsafeRawPointer?) -> Handle? {
 /// Zum Lesen.
 private func session(_ handle: UnsafeRawPointer?) -> Session? { object(handle)?.session }
 
-/// Zum Ändern der Welt.
-private func changing(_ handle: UnsafeRawPointer?) -> Session? {
-    guard let object = object(handle) else { return nil }
+/// Erst wenn alle Argumente geprüft sind: die Welt ändert sich, der Frame ist alt.
+/// Ein abgelehnter Aufruf lässt ihn stehen.
+private func changing(_ object: Handle) -> Session {
     object.frame = nil
     return object.session
 }
@@ -121,27 +128,32 @@ public func rsbDestroy(_ handle: UnsafeMutableRawPointer?) {
 @_cdecl("rsb_generate")
 public func rsbGenerate(_ handle: UnsafeMutableRawPointer?, _ seed: UInt32, _ settleYears: Double) -> Int32 {
     pooled {
-        guard let session = changing(handle), let settleYears = settle(settleYears) else { return errArgument }
-        session.generate(seed: seed, settleYears: settleYears)
+        guard let object = object(handle), let settleYears = settle(settleYears) else { return errArgument }
+        changing(object).generate(seed: seed, settleYears: settleYears)
         return ok
     }
 }
 
 // MARK: - Schritt
 
+/// Größter EINZELNER Schritt (`RSB_MAX_STEP_YEARS`). Die Pässe takten einen Schritt in
+/// Teilschritte unter: 1e9 Jahre kehren nicht zurück, 1e20 beenden den Prozess (Trap
+/// bei `Int(…)`). Das Spiel rechnet Sprünge ohnehin in Stücken zu 2000 Jahren.
+private let maxStepYears = 100_000.0
+
 /// `Terrain.step` macht aus ungültigen Zeitschritten still einen No-op; über
 /// die Grenze ist das ein Fehler.
 private func checkYears(_ years: Double) -> Bool {
-    if years.isFinite, years > 0 { return true }
-    _ = fail(errArgument, "Zeitschritt \(years) ist nicht endlich und positiv")
+    if years > 0, years <= maxStepYears { return true }
+    _ = fail(errArgument, "Zeitschritt \(years) liegt nicht in (0, \(maxStepYears)] Jahren")
     return false
 }
 
 @_cdecl("rsb_step")
 public func rsbStep(_ handle: UnsafeMutableRawPointer?, _ years: Double) -> Int32 {
     pooled {
-        guard let session = changing(handle), checkYears(years) else { return errArgument }
-        session.step(years: years)
+        guard let object = object(handle), checkYears(years) else { return errArgument }
+        changing(object).step(years: years)
         return ok
     }
 }
@@ -149,10 +161,11 @@ public func rsbStep(_ handle: UnsafeMutableRawPointer?, _ years: Double) -> Int3
 @_cdecl("rsb_begin_step")
 public func rsbBeginStep(_ handle: UnsafeMutableRawPointer?, _ years: Double) -> Int32 {
     pooled {
-        guard let session = changing(handle), checkYears(years) else { return errArgument }
-        guard session.beginStep(years: years) else {
+        guard let object = object(handle), checkYears(years) else { return errArgument }
+        guard object.session.beginStep(years: years) else {
             return fail(errStep, "Der vorige Schritt ist noch unterwegs, erst rsb_finish_step")
         }
+        object.frame = nil
         return ok
     }
 }
@@ -188,19 +201,20 @@ public func rsbFinishStep(_ handle: UnsafeMutableRawPointer?) -> Int32 {
 public func rsbBrush(_ handle: UnsafeMutableRawPointer?, _ tool: Int32, _ x: Double, _ z: Double,
                      _ radius: Double, _ strength: Double, _ target: Double) -> Int32 {
     pooled {
-        guard let session = changing(handle) else { return errArgument }
+        guard let object = object(handle) else { return errArgument }
         guard let brush = BrushTool(rawValue: Int(tool)) else {
             return fail(errArgument, "Unbekanntes Werkzeug \(tool)")
         }
-        let config = session.config
+        let config = object.session.config
         // Außerhalb dieser Grenzen macht `BrushTool.apply` still nichts.
-        guard x.isFinite, z.isFinite, strength.isFinite, target.isFinite,
-              radius > 0, radius <= config.world else {
-            return fail(errArgument, "Pinsel: Werte müssen endlich sein, Radius in (0, \(config.world)]")
-        }
         let half = config.world / 2
-        session.brush(brush, gx: (x + half) / config.cellSize, gz: (z + half) / config.cellSize,
-                      radiusWorld: radius, strength: strength, target: target)
+        let gx = (x + half) / config.cellSize, gz = (z + half) / config.cellSize
+        guard [gx, gz, strength, target].allSatisfy({ abs($0) < 1e9 }), // auch NaN
+              radius > 0, radius <= config.world else {
+            return fail(errArgument, "Pinsel: Werte müssen unter 1e9 liegen, Radius in (0, \(config.world)]")
+        }
+        changing(object).brush(brush, gx: gx, gz: gz, radiusWorld: radius,
+                               strength: strength, target: target)
         return ok
     }
 }
@@ -208,8 +222,8 @@ public func rsbBrush(_ handle: UnsafeMutableRawPointer?, _ tool: Int32, _ x: Dou
 @_cdecl("rsb_recompute_flow")
 public func rsbRecomputeFlow(_ handle: UnsafeMutableRawPointer?) -> Int32 {
     pooled {
-        guard let session = changing(handle) else { return errArgument }
-        session.recomputeFlow()
+        guard let object = object(handle) else { return errArgument }
+        changing(object).recomputeFlow()
         return ok
     }
 }
@@ -236,10 +250,11 @@ public func rsbSave(_ handle: UnsafeMutableRawPointer?, _ path: UnsafePointer<CC
 @_cdecl("rsb_load")
 public func rsbLoad(_ handle: UnsafeMutableRawPointer?, _ path: UnsafePointer<CChar>?) -> Int32 {
     pooled {
-        guard let session = changing(handle) else { return errArgument }
+        guard let object = object(handle) else { return errArgument }
         guard let path else { return fail(errArgument, "Pfad ist NULL") }
         do {
-            try session.load(from: String(cString: path))
+            try object.session.load(from: String(cString: path))
+            object.frame = nil
             return ok
         } catch {
             return fail(errIO, describe(error))
@@ -247,15 +262,35 @@ public func rsbLoad(_ handle: UnsafeMutableRawPointer?, _ path: UnsafePointer<CC
     }
 }
 
+/// Config eines Spielstands, nur aus dem Dateianfang; `nil` = Fehler, mit Meldung.
+private func savedConfig(_ path: UnsafePointer<CChar>) -> SimConfig? {
+    do {
+        let config = try WorldSnapshot.peekConfig(at: String(cString: path))
+        guard let violation = config.gridViolation else { return config }
+        _ = fail(errIO, violation)
+    } catch {
+        _ = fail(errIO, describe(error))
+    }
+    return nil
+}
+
 @_cdecl("rsb_saved_grid_size")
 public func rsbSavedGridSize(_ path: UnsafePointer<CChar>?) -> Int32 {
     pooled {
         guard let path else { return fail(errArgument, "Pfad ist NULL") }
-        do {
-            return Int32(try WorldSnapshot.read(from: String(cString: path)).cfg.n)
-        } catch {
-            return fail(errIO, describe(error))
+        guard let config = savedConfig(path) else { return errIO }
+        return Int32(exactly: config.n) ?? fail(errIO, "Gitterauflösung n = \(config.n) ist zu groß")
+    }
+}
+
+@_cdecl("rsb_saved_world_size")
+public func rsbSavedWorldSize(_ path: UnsafePointer<CChar>?) -> Double {
+    pooled {
+        guard let path else {
+            _ = fail(errArgument, "Pfad ist NULL")
+            return .nan
         }
+        return savedConfig(path)?.world ?? .nan
     }
 }
 

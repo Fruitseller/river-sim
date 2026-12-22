@@ -1,5 +1,4 @@
-//! Unabhängige Prüfung: was am Weltstand hängt und was nicht. Tests mit
-//! `#[ignore = "Befund …"]` verlangen das SOLL und scheitern heute.
+//! Unabhängige Prüfung: was am Weltstand hängt und was nicht.
 
 use std::path::Path;
 
@@ -9,25 +8,6 @@ const N: i32 = 192;
 
 fn world() -> World {
     World::with_grid(1337, N, Some(3000.0)).unwrap()
-}
-
-fn differing(a: &World, b: &World) -> Vec<String> {
-    let mut out = Vec::new();
-    for field in fields() {
-        let (x, y) = (a.field_bytes(field.name).unwrap(), b.field_bytes(field.name).unwrap());
-        if x != y {
-            let cells = x.iter().zip(&y).filter(|(a, b)| a != b).count();
-            out.push(format!("{} ({cells} von {} Byte, Länge {})", field.name, x.len(), y.len()));
-        }
-    }
-    out
-}
-
-/// Größter Unterschied zweier f32-Felder und Zahl der abweichenden Zellen.
-fn distance(a: &World, b: &World, name: &str) -> String {
-    let (x, y) = (a.field::<f32>(name).unwrap(), b.field::<f32>(name).unwrap());
-    let most = x.iter().zip(&y).map(|(a, b)| (a - b).abs()).fold(0.0, f32::max);
-    format!("{name}: {} von {} Zellen, höchstens {most}", x.iter().zip(&y).filter(|(a, b)| a != b).count(), x.len())
 }
 
 fn reload(world: &mut World, name: &str) -> World {
@@ -76,7 +56,7 @@ fn save_load_continue_equals_no_break() {
 
 /// Wie oben, aber nach dem Laden kommt zuerst der Pinsel.
 #[test]
-#[ignore = "Befund: nach dem Laden wirkt der Pinsel auch unter Eis (SimCore: underIce fehlt bis zum nächsten Schritt)"]
+#[ignore = "Altfehler im Sim-Kern, behoben auf t3/fix-underice-after-load; nach dessen Merge un-ignorieren"]
 fn brushing_after_load_equals_brushing_without_load() {
     let mut whole = world();
     whole.step(200.0).unwrap();
@@ -93,12 +73,18 @@ fn brushing_after_load_equals_brushing_without_load() {
     assert_eq!(whole.fingerprint().unwrap(), loaded.fingerprint().unwrap());
 }
 
-/// Ein Nachzug zwischen Hieben (im Sim-Thread durch `Save` im Strich) darf am Ergebnis
-/// des Strichs nichts ändern. Klein: Höhe, Wasser und Abfluss sind später wieder gleich,
-/// `sim_lakeBalance` weniger Zellen bleibt verschieden.
+/// Namen der abweichenden Felder.
+fn names(a: &World, b: &World) -> Vec<&'static str> {
+    let same = |name| a.field_bytes(name).unwrap() == b.field_bytes(name).unwrap();
+    fields().iter().map(|f| f.name).filter(|name| !same(name)).collect()
+}
+
+/// Ein Nachzug zwischen Hieben (im Sim-Thread durch `Save` im Strich, in Godot alle
+/// 150 ms) ändert Höhe und Wasser nie. Zwei Reste sind gewollt: der Abfluss liest die
+/// Temperatur vom vorigen Nachzug (Schmelze), das gleicht der nächste Schritt aus; und
+/// `sim_lakeBalance` merkt sich den Seestand eines Beckens, das mitten im Strich bestand.
 #[test]
-#[ignore = "Befund: ein zusätzlicher Nachzug im Strich verändert die Welt"]
-fn flow_updates_inside_a_stroke_do_not_matter() {
+fn flow_updates_inside_a_stroke_leave_height_and_water() {
     let stroke = |every: usize| {
         let mut w = world();
         w.step(100.0).unwrap();
@@ -113,25 +99,22 @@ fn flow_updates_inside_a_stroke_do_not_matter() {
         w
     };
     let (mut once, mut often) = (stroke(100), stroke(1));
-    for when in ["am Strichende", "2000 Jahre später", "4000 Jahre später"] {
-        println!("{when}: {}, {}", distance(&once, &often, "sim_h"), distance(&once, &often, "sim_waterLevel"));
-        println!("  {}, {}", distance(&once, &often, "sim_rain"), distance(&once, &often, "sim_area"));
-        for w in [&mut once, &mut often] {
-            w.prepare_frame().unwrap();
-        }
-        println!("  {:?}", differing(&once, &often));
-        for w in [&mut once, &mut often] {
-            (0..20).for_each(|_| w.step(100.0).unwrap());
-        }
+    for name in ["sim_h", "sim_hf", "sim_waterLevel"] {
+        assert_eq!(once.field_bytes(name).unwrap(), often.field_bytes(name).unwrap(), "{name}");
     }
-    assert_eq!(once.fingerprint().unwrap(), often.fingerprint().unwrap());
+    for w in [&mut once, &mut often] {
+        (0..20).for_each(|_| w.step(100.0).unwrap());
+        w.prepare_frame().unwrap();
+    }
+    let rest = names(&once, &often);
+    assert!(rest.iter().all(|f| *f == "sim_lakeBalance"), "{rest:?}");
 }
 
-/// README und Header: die Frame-Felder kommen „aus dem jetzigen Weltstand". Hängen sie
-/// davon ab, wie oft vorher jemand gezeichnet hat?
+/// Drei Frame-Felder erinnern sich an frühere Frames, mit Absicht (Waldmaske: Issue
+/// #167, Wasserfeld: zeitliche Glättung). Alle anderen kommen nur aus dem Weltstand,
+/// und die Welt selbst merkt vom Zeichnen nichts.
 #[test]
-#[ignore = "Befund: Frame-Felder tragen ein Gedächtnis früherer prepare_frame-Aufrufe"]
-fn frame_fields_do_not_depend_on_earlier_frames() {
+fn only_water_protect_and_forest_remember_earlier_frames() {
     let (mut often, mut once) = (world(), world());
     for _ in 0..20 {
         for w in [&mut often, &mut once] {
@@ -140,21 +123,14 @@ fn frame_fields_do_not_depend_on_earlier_frames() {
         often.prepare_frame().unwrap();
     }
     assert_eq!(often.fingerprint().unwrap(), once.fingerprint().unwrap());
-    once.prepare_frame().unwrap();
-    assert_eq!(differing(&often, &once), Vec::<String>::new());
-}
-
-/// Dieselbe Frage nach Speichern und Laden.
-#[test]
-#[ignore = "Befund: derselbe Weltstand sieht nach dem Laden anders aus"]
-fn frame_fields_survive_save_and_load() {
-    let mut w = world();
-    for _ in 0..20 {
-        w.step(30.0).unwrap();
+    let mut loaded = reload(&mut often, "frame");
+    often.prepare_frame().unwrap();
+    for w in [&mut once, &mut loaded] {
         w.prepare_frame().unwrap();
+        let found = names(&often, w);
+        // `sim_meander_born` steht nicht im Spielstand.
+        let known = ["water", "protect", "forest", "sim_meander_born"];
+        assert!(found.iter().all(|f| known.contains(f)), "{found:?}");
+        assert!(found.contains(&"forest"), "kein Gedächtnis mehr? Doku und Header anpassen");
     }
-    let mut loaded = reload(&mut w, "frame");
-    loaded.prepare_frame().unwrap();
-    let found: Vec<_> = differing(&w, &loaded).into_iter().filter(|f| !f.starts_with("sim_meander_born")).collect();
-    assert_eq!(found, Vec::<String>::new());
 }

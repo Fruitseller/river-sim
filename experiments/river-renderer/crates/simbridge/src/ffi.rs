@@ -10,8 +10,10 @@ pub struct RsbWorld {
 }
 
 pub const RSB_OK: i32 = 0;
+pub const RSB_ABI_VERSION: i32 = 1;
 
 unsafe extern "C" {
+    pub fn rsb_abi_version() -> i32;
     pub fn rsb_last_error(buffer: *mut c_char, capacity: i64) -> i64;
     pub fn rsb_create(seed: u32, n: i32, settle_years: f64) -> *mut RsbWorld;
     pub fn rsb_destroy(world: *mut RsbWorld);
@@ -26,6 +28,7 @@ unsafe extern "C" {
     pub fn rsb_save(world: *mut RsbWorld, path: *const c_char) -> i64;
     pub fn rsb_load(world: *mut RsbWorld, path: *const c_char) -> i32;
     pub fn rsb_saved_grid_size(path: *const c_char) -> i32;
+    pub fn rsb_saved_world_size(path: *const c_char) -> f64;
     pub fn rsb_seed(world: *const RsbWorld) -> u32;
     pub fn rsb_year(world: *const RsbWorld) -> f64;
     pub fn rsb_grid_size(world: *const RsbWorld) -> i32;
