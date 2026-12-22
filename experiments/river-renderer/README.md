@@ -87,7 +87,7 @@ scripts/motion.sh $E ausgabe/ [rr-Argumente…]     # Clips mit/ohne TAAU, Flimm
 Schalter (`--set name=wert`, im Viewer per Taste; Liste druckt jeder Lauf):
 `jitter render_scale channel_res river_min_q channel_carve aue_relief height_res surface_godot surface_synth surface_talus terrain terrain_px terrain_morph
 synth_budget surface_rock surface_material surface_micro surface_top relief_res relief_levels relief_budget
-surface_detail surface_shade surface_debug boulders water water_* vegetation veg_meadow
+surface_detail surface_shade surface_debug aue_ground boulders water water_* vegetation veg_meadow
 veg_size veg_symbol veg_thin veg_full veg_budget veg_prune veg_occlude veg_aggregate veg_fade
 veg_leaf_split veg_belt veg_wind veg_sheen veg_ao veg_ao_baked veg_debug sun sky_light debug_view
 sun_disk stress taa taa_frames taa_clip dof dof_tilt bloom sharpen exposure tonemap`, Licht und Luft s. u. `debug_view`: 1 Albedo,
@@ -360,6 +360,7 @@ magenta. `rr sweep … --arc 0 --zoom 1 --ramp veg_budget=0.45:0.3` zeigt nur LO
 | Material Makro → Meso → Mikro, Scans mit Hex-Tiling, durch ihr Mittel geteilt | `shaders/fields/relief/{material,shore,fields}.wgsl` | `surface_material`, `surface_micro`, `surface_debug` 1–7 |
 | **Relief-Clipmap:** Form, Normale, Verdeckung und Material gebacken; Weltstufe 2048² mit Mips, bis 5 Fenster um die Kamera (5,5 → 0,17 m·100 je Texel) | `fields/relief/`, `shaders/fields/relief/bake.wgsl` | `relief_res`, `relief_levels`, `relief_budget` |
 | Je Bildpunkt nur, was das Relief in der Aufsicht nicht auflöst: feiner Bruch, Bänke an Wänden, Felswand-Scan | `passes/terrain/terrain.wgsl`, Bruch-Würfel `fields/relief/fracture.rs` | `surface_detail`: 0 aus, 1 Bruch aus dem Würfel, 2 im Raum gerechnet (Qualitätsstufe) |
+| Aue nach Bankalter: Rippen und Senken in der Höhe (vor `channel_carve`, stückweise ausgesetzt), Boden Kies → Schluff → Rohboden → Wiese | `shaders/fields/height.wgsl`, `shaders/fields/relief/floodplain.wgsl` | `aue_relief`, `aue_ground` |
 | Blöcke und Haufen (`lithos`) an Halde, Wandfuß, Ufer, Riffel, Küste, Schwemmkegel: gesetzt je Stand, Auswahl und LOD je Bild | `shaders/fields/relief/boulders.wgsl`, `passes/boulders/` | `boulders` |
 
 - **Schnittstelle zum Licht:** EIN Feld, `surface_top` (R32F, Raster und Mips wie `height`): die

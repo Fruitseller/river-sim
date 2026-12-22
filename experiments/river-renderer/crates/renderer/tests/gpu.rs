@@ -48,6 +48,15 @@ impl Rig {
     }
 }
 
+/// Gleiches Bild. Nicht bitgleich: Pflanzen kommen über atomare Zähler in ihre
+/// Listen, bei gleicher Tiefe entscheidet die Reihenfolge. Gemessen an drei Pixeln bis
+/// 5 Bytes um höchstens 2, mit `vegetation=0` nie (je 20 Läufe).
+fn assert_same(a: &[u8], b: &[u8], what: &str) {
+    let off: Vec<u8> = a.iter().zip(b).map(|(a, b)| a.abs_diff(*b)).filter(|&d| d > 0).collect();
+    let most = off.iter().max().copied().unwrap_or(0);
+    assert!(off.len() <= 24 && most <= 6, "{what}: {} Bytes anders, höchstens um {most}", off.len());
+}
+
 fn at(px: &[u8], x: usize, y: usize) -> [u8; 3] {
     let k = (y * SIZE[0] as usize + x) * 4;
     [px[k], px[k + 1], px[k + 2]]
@@ -62,12 +71,7 @@ fn synth_scene_renders() {
     assert!(sky[2] > sky[0], "Himmel oben bläulich: {sky:?}");
     assert_ne!(sky, ground, "Gelände unterscheidet sich vom Himmel");
     t.r.reload_shaders(&t.gpu).unwrap();
-    // Nicht bitgleich: Pflanzen kommen über atomare Zähler in ihre Listen, bei gleicher
-    // Tiefe entscheidet die Reihenfolge. Gemessen an drei Pixeln bis 5 Bytes um höchstens 2,
-    // mit `vegetation=0` nie (20 Läufe).
-    let again = t.frame(&camera);
-    let off: Vec<u8> = px.iter().zip(&again).map(|(a, b)| a.abs_diff(*b)).filter(|&d| d > 0).collect();
-    assert!(off.len() <= 24 && off.iter().all(|&d| d <= 6), "nach Neuladen anders: {} Bytes", off.len());
+    assert_same(&px, &t.frame(&camera), "nach Neuladen");
 
     // Referenz-AA glättet Kanten, lässt die Helligkeit aber stehen.
     t.r.start_accumulation();
@@ -461,7 +465,7 @@ fn shower_changes_the_light_and_nothing_else() {
         t.frame(&camera)
     };
     let clear = shot(&["shower=0"]);
-    assert_eq!(clear, shot(&["shower_t=0.6"]), "ohne Schauer zählt sein Stand nicht");
+    assert_same(&clear, &shot(&["shower_t=0.6"]), "ohne Schauer zählt sein Stand nicht");
     // Sichtbare Sonne je Pixel (`debug_view=7`), Mittel des Rotkanals.
     let mut sun = |sets: &[&str]| {
         let px = shot(&[&["debug_view=7"], sets].concat());
@@ -470,7 +474,7 @@ fn shower_changes_the_light_and_nothing_else() {
     let (free, deck) = (sun(&["shower=0"]), sun(&["shower=1", "shower_t=0"]));
     assert!(free > 10.0 && deck < 0.1 * free, "Decke {deck} gegen freie Sonne {free}");
     for view in ["debug_view=1", "debug_view=2", "debug_view=5"] {
-        assert_eq!(shot(&[view, "shower_t=0"]), shot(&[view, "shower_t=1"]), "{view}");
+        assert_same(&shot(&[view, "shower_t=0"]), &shot(&[view, "shower_t=1"]), view);
     }
 }
 
