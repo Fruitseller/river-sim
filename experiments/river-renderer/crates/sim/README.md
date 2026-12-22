@@ -103,12 +103,6 @@ Nach dem Laden eines Stands läuft der Takt weiter, der Übertrag steht im Spiel
 Pinselstrich, der einen Lauf zerstört, zieht die nächste Kopplung auf den nächsten Schritt
 vor.
 
-## Offen
-
-Sobald dieser Zweig `main` ab `e4eadd7d` enthält (Eis-Fix, PR #346): `#[ignore]` von
-`brushing_after_load_equals_brushing_without_load` in `crates/simbridge/tests/check_state.rs`
-entfernen und diesen Abschnitt löschen.
-
 ## Was ein neuer Weltstand auf der CPU kostet
 
 n = 720, Seed 1337, `channel_res` 4096, 5 Läufe mit je neuem Stand, alt und neu im selben
