@@ -1,14 +1,15 @@
 #!/usr/bin/env bash
 # Beschriftete Clips der Abnahme (1728 breit je Seite, 60 Bilder je Sekunde).
 #
-#   scripts/clips.sh boe     <export …-nah> <clip.mp4>                 stehende Kamera, links ohne, rechts mit Wind
+#   scripts/clips.sh boe     <export …-nah> <clip.mp4>                 stehende Kamera, links gleichmäßiger Wind, rechts mit Böen
 #   scripts/clips.sh schauer <export …-nah> <clip.mp4>                 stehende Kamera, Schauer von 0,4 bis 0,8
 #   scripts/clips.sh fluss   <export …-nah> <clip.mp4> <godot.mp4>     Fahrt `fluss`, Godot | Rust
 #   scripts/clips.sh paar    <links.mp4> <text> <rechts.mp4> <text> <clip.mp4>
 #
 # Weitere rr-Argumente (`--set …`, `--look …`) in RR_ARGS, nur für die linke Seite
-# der Böen in LEFT_ARGS (Vorgabe `--set veg_wind=0`). LEFT_RR: andere Binärdatei für
-# links (älterer Stand). ORBIT, SECONDS_EACH: Kamera und Dauer der stehenden Clips.
+# der Böen in LEFT_ARGS (Vorgabe `--set wind_gust=0`: Neigung, Lichtwelle und Wiesenstreifen der Böen aus). LEFT_RR: andere Binärdatei für
+# links (älterer Stand). ORBIT, SECONDS_EACH: Kamera und Dauer der stehenden
+# Clips, ORBIT= (leer) nimmt die Kamera des Exports.
 # Jeder Schritt geht einzeln durch die Schleuse (`gate.sh`).
 set -euo pipefail
 [ $# -ge 3 ] || { sed -n '2,15p' "$0" >&2; exit 2; }
@@ -17,8 +18,9 @@ rr=${RR:-$root/target/release/rr}
 . "$root/scripts/gate.sh"
 make_work
 read -ra args <<<"${RR_ARGS:-}"
-read -ra left <<<"${LEFT_ARGS:---set veg_wind=0}"
-still=(--path kamera --orbit "${ORBIT:-17,10,20,2.27,0.45}")
+read -ra left <<<"${LEFT_ARGS:---set wind_gust=0}"
+orbit=${ORBIT-17,10,20,2.27,0.45}
+still=(--path kamera ${orbit:+--orbit "$orbit"})
 
 label() { # <text> <png>
     python3 - "$1" "$2" <<'PY'
@@ -49,7 +51,7 @@ case $1 in
 boe)
     clip "${LEFT_RR:-$rr}" "$work/a.mp4" "$2" "${still[@]}" --to "${SECONDS_EACH:-9}" "${left[@]}"
     clip "$rr" "$work/b.mp4" "$2" "${still[@]}" --to "${SECONDS_EACH:-9}"
-    pair "$work/a.mp4" "${LEFT_LABEL:-ohne Wind ($head)}" "$work/b.mp4" "${RIGHT_LABEL:-mit Böen ($head)}" "$3"
+    pair "$work/a.mp4" "${LEFT_LABEL:-ohne Böen: wind_gust=0, gleichmäßiger Wind ($head)}" "$work/b.mp4" "${RIGHT_LABEL:-mit Böen ($head)}" "$3"
     ;;
 schauer)
     # 30 s Durchzug, Bildzeit 0 bei 0,4: zwölf Sekunden bis 0,8.
