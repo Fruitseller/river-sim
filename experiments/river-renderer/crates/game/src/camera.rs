@@ -1,0 +1,384 @@
+//! Kamera des Spiels in Godots Maßen (`Main.gd`): Orbit um einen Blickpunkt auf dem
+//! Gelände mit den Ansichten F1–F3, dazu der freie Flug aus `rr view`.
+
+use std::f32::consts::{PI, TAU};
+
+use glam::{Mat4, Vec2, Vec3};
+use renderer::Camera;
+use renderer::orbit::{Ground, Orbit};
+use scene::Scene;
+
+const DIST_MIN: f32 = 20.0;
+/// Größter Abstand in Weltbreiten.
+const DIST_MAX: f32 = 4.0;
+const PITCH: std::ops::RangeInclusive<f32> = 0.15..=1.5;
+const TURN: f32 = 0.005;
+/// Schwenk je Sekunde relativ zum Abstand.
+const PAN: f32 = 0.4;
+const PRESET_SECONDS: f32 = 0.6;
+/// Der Blickpunkt folgt der Geländehöhe (s), sonst springt das Bild an Kanten.
+const FOLLOW: f32 = 0.25;
+/// Luft zwischen Auge und Gelände.
+const CLEARANCE: f32 = 0.6;
+
+/// Optik des Spiels (`Main.gd`: fov 55°).
+pub const LENS: Camera =
+    Camera { world_from_camera: Mat4::IDENTITY, fov_y: 55.0 / 180.0 * PI, near: 0.05, far: 1000.0 };
+
+pub enum Preset {
+    /// Ganze Insel, so groß, dass sie diesen Anteil des Bilds füllt.
+    Land { fill: f32, pitch: f32 },
+    /// Größter Fluss, so weit oberhalb der Mündung, mit Blick talaufwärts.
+    River { dist: f32, pitch: f32, upstream: f32 },
+}
+
+/// F1 Diorama, F2 Tal, F3 Nah.
+pub const PRESETS: [Preset; 3] = [
+    Preset::Land { fill: 0.85, pitch: 0.62 },
+    Preset::River { dist: 30.0, pitch: 0.40, upstream: 12.0 },
+    Preset::River { dist: 22.0, pitch: 0.52, upstream: 4.0 },
+];
+
+/// Gedrückte Richtungen, je −1…1.
+#[derive(Clone, Copy, Default)]
+pub struct Drive {
+    pub right: f32,
+    pub forward: f32,
+    /// Nur im Flug.
+    pub up: f32,
+    pub fast: bool,
+}
+
+struct Fly {
+    pos: Vec3,
+    yaw: f32,
+    pitch: f32,
+}
+
+impl Fly {
+    fn camera(&self) -> Camera {
+        let turn = Mat4::from_rotation_y(self.yaw) * Mat4::from_rotation_x(self.pitch);
+        Camera { world_from_camera: Mat4::from_translation(self.pos) * turn, ..LENS }
+    }
+}
+
+pub struct GameCamera {
+    pub orbit: Orbit,
+    /// Laufende Fahrt zu einer Ansicht: Start, Ziel, Zeit.
+    drive: Option<(Orbit, Orbit, f32)>,
+    fly: Option<Fly>,
+    world: f32,
+}
+
+impl GameCamera {
+    pub fn new() -> GameCamera {
+        let orbit = Orbit { target: Vec3::ZERO, dist: 135.0, yaw: 0.7, pitch: 0.85 };
+        GameCamera { orbit, drive: None, fly: None, world: 112.0 }
+    }
+
+    pub fn set_world(&mut self, size: f32) {
+        self.world = size;
+    }
+
+    pub fn flying(&self) -> bool {
+        self.fly.is_some()
+    }
+
+    /// Orbit ↔ freier Flug, ohne Sprung im Bild: Der Orbit greift den Punkt auf, auf
+    /// den der Flug blickt.
+    pub fn toggle_fly(&mut self, ground: &Ground) {
+        self.drive = None;
+        let camera = self.camera(ground);
+        let (pos, f) = (camera.position(), camera.forward());
+        match self.fly.take() {
+            None => self.fly = Some(Fly { pos, yaw: (-f.x).atan2(-f.z), pitch: f.y.asin() }),
+            Some(fly) => {
+                let pitch = (-fly.pitch).clamp(*PITCH.start(), *PITCH.end());
+                let look = Orbit { target: pos, dist: 0.0, yaw: fly.yaw, pitch }.camera(&LENS).forward();
+                let dist = ground.trace(pos, look, self.world * 2.0).unwrap_or(self.world * 0.5).max(DIST_MIN);
+                self.orbit = Orbit { target: pos + look * dist, dist, yaw: fly.yaw, pitch };
+            }
+        }
+    }
+
+    /// Ziehen mit der rechten Maustaste (Pixel).
+    pub fn turn(&mut self, d: Vec2) {
+        match &mut self.fly {
+            Some(f) => {
+                f.yaw -= d.x * TURN;
+                f.pitch = (f.pitch - d.y * TURN).clamp(-1.55, 1.55);
+            }
+            None => {
+                self.drive = None;
+                self.orbit.yaw -= d.x * TURN;
+                self.orbit.pitch = (self.orbit.pitch + d.y * TURN).clamp(*PITCH.start(), *PITCH.end());
+            }
+        }
+    }
+
+    /// Abstand ändern: `add` Einheiten, dann mal `times`.
+    pub fn zoom(&mut self, add: f32, times: f32) {
+        self.drive = None;
+        self.orbit.dist = ((self.orbit.dist + add) * times).clamp(DIST_MIN, self.world * DIST_MAX);
+    }
+
+    pub fn step(&mut self, d: Drive, ground: &Ground, dt: f32) {
+        if let Some(f) = &mut self.fly {
+            let m = f.camera().world_from_camera;
+            let v = m.x_axis.truncate() * d.right - m.z_axis.truncate() * d.forward + Vec3::Y * d.up;
+            f.pos += v.normalize_or_zero() * self.world / 15.0 * if d.fast { 4.0 } else { 1.0 } * dt;
+            return;
+        }
+        if let Some((from, to, t)) = &mut self.drive {
+            *t += dt / PRESET_SECONDS;
+            // Sinus, weich an beiden Enden (Godot TRANS_SINE, EASE_IN_OUT).
+            let k = 0.5 - 0.5 * (t.min(1.0) * PI).cos();
+            let mix = |a: f32, b: f32| a + (b - a) * k;
+            self.orbit = Orbit {
+                target: from.target.lerp(to.target, k),
+                dist: mix(from.dist, to.dist),
+                yaw: mix(from.yaw, to.yaw),
+                pitch: mix(from.pitch, to.pitch),
+            };
+            if *t >= 1.0 {
+                self.drive = None;
+            }
+            return;
+        }
+        let o = &mut self.orbit;
+        let (s, c) = o.yaw.sin_cos();
+        let v = (Vec2::new(c, -s) * d.right + Vec2::new(-s, -c) * d.forward).normalize_or_zero();
+        let edge = self.world * 0.5 * 0.92;
+        let xz = o.target.with_y(0.0) + Vec3::new(v.x, 0.0, v.y) * o.dist * PAN * dt;
+        let xz = Vec2::new(xz.x.clamp(-edge, edge), xz.z.clamp(-edge, edge));
+        let y = o.target.y + (ground.at(xz) - o.target.y) * (1.0 - (-dt / FOLLOW).exp());
+        o.target = Vec3::new(xz.x, y, xz.y);
+    }
+
+    /// Kamera des Bilds. Im Orbit steigt sie, bis das Auge über dem Gelände steht.
+    pub fn camera(&self, ground: &Ground) -> Camera {
+        if let Some(f) = &self.fly {
+            return f.camera();
+        }
+        let mut o = self.orbit;
+        let inside = |o: &Orbit| {
+            let e = o.eye();
+            e.y < ground.at(Vec2::new(e.x, e.z)) + CLEARANCE
+        };
+        while o.pitch < *PITCH.end() && inside(&o) {
+            o.pitch += 0.01;
+        }
+        o.camera(&LENS)
+    }
+
+    /// Ansicht F1–F3 für die gezeigte Welt anfahren, `jump` = ohne Fahrt.
+    pub fn preset(
+        &mut self,
+        preset: &Preset,
+        scene: &Scene,
+        ground: &Ground,
+        aspect: f32,
+        jump: bool,
+    ) -> anyhow::Result<()> {
+        let from = self.orbit;
+        let mut to = match *preset {
+            Preset::Land { fill, pitch } => frame_land(scene, ground, from, fill, pitch, aspect)?,
+            Preset::River { dist, pitch, upstream } => river_view(scene, ground, from, dist, pitch, upstream)?,
+        };
+        to.dist = to.dist.clamp(DIST_MIN, self.world * DIST_MAX);
+        // Über den kürzeren Bogen drehen, nicht einmal um die Insel.
+        to.yaw = from.yaw + (to.yaw - from.yaw + PI).rem_euclid(TAU) - PI;
+        self.fly = None;
+        if jump {
+            (self.orbit, self.drive) = (to, None);
+        } else {
+            self.drive = Some((from, to, 0.0));
+        }
+        Ok(())
+    }
+}
+
+/// `Main.frame_land`: Kamera mit Gier und Neigung, die die Landzellen mittig zeigt und
+/// in der knapperen Bildrichtung bis `fill` füllt. Herleitung dort. Ohne Land bleibt
+/// der Blick stehen.
+fn frame_land(scene: &Scene, ground: &Ground, now: Orbit, fill: f32, pitch: f32, aspect: f32) -> anyhow::Result<Orbit> {
+    let w = &scene.manifest.world;
+    let h = scene.buffer("heights")?.f32s()?;
+    let axes = Orbit { target: Vec3::ZERO, dist: 0.0, yaw: now.yaw, pitch }.camera(&LENS).world_from_camera;
+    let [right, up, back] = [axes.x_axis, axes.y_axis, axes.z_axis].map(|a| a.truncate());
+    let stride = (w.n / 180).max(1);
+    let (mut vertical, mut horizontal) = (Vec::new(), Vec::new());
+    let (mut lo, mut hi, mut y_sum) = (Vec3::INFINITY, Vec3::NEG_INFINITY, 0.0);
+    for j in (0..w.n).step_by(stride) {
+        for i in (0..w.n).step_by(stride) {
+            let y = h[j * w.n + i];
+            if y <= w.sea_level {
+                continue;
+            }
+            let p = Vec3::new(
+                w.grid_origin[0] + i as f32 * w.cell,
+                y * w.height_scale,
+                w.grid_origin[1] + j as f32 * w.cell,
+            );
+            vertical.push(Vec2::new(p.dot(up), p.dot(back)));
+            horizontal.push(Vec2::new(p.dot(right), p.dot(back)));
+            (lo, hi, y_sum) = (lo.min(p), hi.max(p), y_sum + p.y);
+        }
+    }
+    if vertical.is_empty() {
+        return Ok(Orbit { pitch, ..now });
+    }
+    let kv = (LENS.fov_y * 0.5).tan() * fill;
+    let kh = kv * aspect;
+    let (mut v, mut r) = (edge_fit(&vertical, kv), edge_fit(&horizontal, kh));
+    let depth = v.y.max(r.y);
+    if v.y < depth {
+        v = edge_fit_at(&vertical, depth, kv);
+    } else {
+        r = edge_fit_at(&horizontal, depth, kh);
+    }
+    let eye = up * v.x + right * r.x + back * depth;
+    let mid = Vec3::new((lo.x + hi.x) * 0.5, y_sum / vertical.len() as f32, (lo.z + hi.z) * 0.5);
+    // Drehpunkt auf die Fläche in der Bildmitte legen, Auge und Rahmen bleiben.
+    let dist = ground.trace(eye, -back, w.world_size * 6.0).unwrap_or((eye - mid).dot(back));
+    Ok(Orbit { target: eye - back * dist, dist, yaw: now.yaw, pitch })
+}
+
+/// (Versatz, Tiefe) des Auges, bei dem beide Bildkanten mit Steigung `k` knapp sitzen.
+fn edge_fit(points: &[Vec2], k: f32) -> Vec2 {
+    let far = |sign: f32| points.iter().map(|q| sign * q.x + k * q.y).fold(f32::MIN, f32::max);
+    let (a, b) = (far(1.0), far(-1.0));
+    Vec2::new((a - b) * 0.5, (a + b) / (2.0 * k))
+}
+
+/// Dasselbe mit vorgegebener Tiefe: Bisektion über die Steigung.
+fn edge_fit_at(points: &[Vec2], depth: f32, k_max: f32) -> Vec2 {
+    let (mut lo, mut hi) = (0.0, k_max);
+    for _ in 0..24 {
+        let k = (lo + hi) * 0.5;
+        if edge_fit(points, k).y > depth { lo = k } else { hi = k }
+    }
+    Vec2::new(edge_fit(points, hi).x, depth)
+}
+
+/// `Main.river_view` samt `_clear_pitch`: vom größten Einzugsgebiet zur Mündung, dann
+/// `upstream` Einheiten den größten Zuflüssen nach. Ohne Lauf bleibt der Blickpunkt.
+fn river_view(
+    scene: &Scene,
+    ground: &Ground,
+    now: Orbit,
+    dist: f32,
+    pitch: f32,
+    upstream: f32,
+) -> anyhow::Result<Orbit> {
+    let w = &scene.manifest.world;
+    let n = w.n;
+    let h = scene.buffer("heights")?.f32s()?;
+    let area = scene.buffer("sim_area")?.f32s()?;
+    let receiver: Vec<i32> = bytemuck::pod_collect_to_vec(&scene.buffer("sim_receiver")?.bytes);
+    let land = |k: usize| h[k] > w.sea_level;
+    let at = |k: usize| Vec2::from(w.grid_origin) + Vec2::new((k % n) as f32, (k / n) as f32) * w.cell;
+    let mut o = Orbit { dist, pitch, ..now };
+    let largest = (0..h.len()).filter(|&k| land(k)).max_by(|&a, &b| area[a].total_cmp(&area[b]));
+    if let Some(mut mouth) = largest.filter(|&k| area[k] > 0.0) {
+        for _ in 0..h.len() {
+            match usize::try_from(receiver[mouth]) {
+                Ok(r) if r < h.len() && r != mouth && land(r) => mouth = r,
+                _ => break,
+            }
+        }
+        let (mut cell, mut walked) = (mouth, 0.0);
+        while walked < upstream {
+            let (i, j) = (cell % n, cell / n);
+            let around = (j.saturating_sub(1)..=(j + 1).min(n - 1))
+                .flat_map(|j| (i.saturating_sub(1)..=(i + 1).min(n - 1)).map(move |i| j * n + i));
+            let feeds = around.filter(|&k| k != cell && receiver[k] == cell as i32 && land(k));
+            let Some(next) = feeds.max_by(|&a, &b| area[a].total_cmp(&area[b])) else { break };
+            walked += at(cell).distance(at(next));
+            cell = next;
+        }
+        let target = at(cell);
+        let mut seaward = at(mouth) - target;
+        if seaward.length() < w.cell {
+            seaward = at(mouth);
+        }
+        o.target = Vec3::new(target.x, 0.0, target.y);
+        o.yaw = seaward.x.atan2(seaward.y);
+    }
+    o.target.y = ground.at(Vec2::new(o.target.x, o.target.z));
+    while o.pitch < 1.3 && blocked(ground, &o) {
+        o.pitch += 0.05;
+    }
+    Ok(o)
+}
+
+/// Verdeckt Gelände die Sicht vom Ziel zum Auge? Die nahe Umgebung des Ziels zählt
+/// nicht, am Auge ist 1 Einheit Luft nötig.
+fn blocked(ground: &Ground, o: &Orbit) -> bool {
+    (6..25).any(|s| {
+        let t = s as f32 / 24.0;
+        let p = o.target.lerp(o.eye(), t);
+        p.y < ground.at(Vec2::new(p.x, p.z)) + t
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn synth(name: &str) -> (Scene, Ground) {
+        let dir = std::env::temp_dir().join(format!("riversim-kamera-{name}-{}", std::process::id()));
+        scene::synth::write(&dir, 128).unwrap();
+        let s = Scene::load(&dir).unwrap();
+        std::fs::remove_dir_all(dir).unwrap();
+        let g = Ground::new(&s).unwrap();
+        (s, g)
+    }
+
+    /// F1: alles Land liegt im Bild, in einer Richtung genau bis 85 %.
+    #[test]
+    fn diorama_frames_the_land() {
+        let (s, g) = synth("land");
+        let mut cam = GameCamera::new();
+        cam.preset(&PRESETS[0], &s, &g, 1.6, true).unwrap();
+        let c = cam.orbit.camera(&LENS);
+        let w = &s.manifest.world;
+        let h = s.buffer("heights").unwrap().f32s().unwrap();
+        let (mut x, mut y) = (0.0f32, 0.0f32);
+        for k in (0..h.len()).filter(|&k| h[k] > w.sea_level) {
+            let p = Vec3::new(
+                w.grid_origin[0] + (k % w.n) as f32 * w.cell,
+                h[k] * w.height_scale,
+                w.grid_origin[1] + (k / w.n) as f32 * w.cell,
+            );
+            let (px, py, _) = c.project(p, [1600, 1000]).unwrap();
+            x = x.max((px / 800.0 - 1.0).abs());
+            y = y.max((py / 500.0 - 1.0).abs());
+        }
+        assert!((x.max(y) - 0.85).abs() < 0.01, "{x} {y}");
+    }
+
+    #[test]
+    fn pan_follows_the_view_and_the_ground() {
+        let mut cam = GameCamera::new();
+        cam.orbit = Orbit { target: Vec3::ZERO, dist: 50.0, yaw: 0.0, pitch: 0.6 };
+        let g = Ground::flat(3.0);
+        for _ in 0..60 {
+            cam.step(Drive { forward: 1.0, ..Default::default() }, &g, 1.0 / 60.0);
+        }
+        // Gier 0 blickt nach −Z; 0,4 × Abstand je Sekunde.
+        assert!((cam.orbit.target - Vec3::new(0.0, 3.0, -20.0)).length() < 0.1, "{}", cam.orbit.target);
+    }
+
+    #[test]
+    fn flying_and_back_keeps_the_view() {
+        let mut cam = GameCamera::new();
+        cam.orbit = Orbit { target: Vec3::new(5.0, 1.0, 2.0), dist: 40.0, yaw: 0.9, pitch: 0.6 };
+        let g = Ground::flat(1.0);
+        let before = cam.camera(&g).world_from_camera;
+        cam.toggle_fly(&g);
+        assert!(cam.flying() && cam.camera(&g).world_from_camera.abs_diff_eq(before, 1e-4));
+        cam.toggle_fly(&g);
+        assert!(!cam.flying() && cam.camera(&g).world_from_camera.abs_diff_eq(before, 1e-2));
+    }
+}

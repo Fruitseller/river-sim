@@ -1,0 +1,325 @@
+//! Hänger-Protokoll, immer an: jedes Bild über 50 ms als eine Zeile in einer kleinen,
+//! rotierenden Logdatei (`renderer::resources::log_file`), alle 5 s eine Sammelzeile,
+//! am Ende eine Zusammenfassung auf stderr.
+//!
+//! Bildzeit = Wanduhr von Bildbeginn zu Bildbeginn. Weil die GPU ein bis zwei Bilder
+//! nachläuft, liegt die Ursache eines Hängers oft im Bild DAVOR: Die Zeile nennt
+//! deshalb GPU-Zeiten und Ereignisse der letzten drei Bilder.
+
+use std::collections::VecDeque;
+use std::fs::File;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use renderer::timer::FrameTimes;
+
+const SLOW_MS: f64 = 50.0;
+const LONG_MS: f64 = 33.3;
+const COLLECT: Duration = Duration::from_secs(5);
+const MAX_BYTES: u64 = 1 << 20;
+/// Bilder vor dem Hänger, die die Zeile mit erklärt.
+const BEFORE: usize = 2;
+/// So viele Bilder wartet eine Zeile auf ihre GPU-Zeiten.
+const PATIENCE: usize = 12;
+
+#[derive(Default)]
+struct Frame {
+    number: u64,
+    at: f64,
+    gap: f64,
+    cpu: Vec<(&'static str, f64)>,
+    events: Vec<String>,
+    /// Nummer im GPU-Timer.
+    serial: Option<u64>,
+    gpu: Option<FrameTimes>,
+}
+
+pub struct Journal {
+    path: PathBuf,
+    file: Option<File>,
+    bytes: u64,
+    started: Instant,
+    /// Beginn des laufenden Bilds.
+    begun: Option<Instant>,
+    current: Frame,
+    count: u64,
+    past: VecDeque<Frame>,
+    /// Nummern der langsamen Bilder, deren Zeile noch aussteht.
+    slow: VecDeque<u64>,
+    bundle: Vec<f64>,
+    bundle_since: Instant,
+    all: Vec<f64>,
+}
+
+impl Journal {
+    pub fn open(path: PathBuf) -> Journal {
+        let now = Instant::now();
+        let mut j = Journal {
+            file: None,
+            bytes: 0,
+            path,
+            started: now,
+            begun: None,
+            current: Frame::default(),
+            count: 0,
+            past: VecDeque::new(),
+            slow: VecDeque::new(),
+            bundle: Vec::new(),
+            bundle_since: now,
+            all: Vec::new(),
+        };
+        if let Err(e) = j.reopen() {
+            eprintln!("Protokoll {} nicht schreibbar: {e}", j.path.display());
+        }
+        j
+    }
+
+    fn reopen(&mut self) -> std::io::Result<()> {
+        std::fs::create_dir_all(self.path.parent().unwrap_or(Path::new(".")))?;
+        if std::fs::metadata(&self.path).is_ok_and(|m| m.len() > MAX_BYTES / 2) {
+            std::fs::rename(&self.path, self.path.with_extension("1.log"))?;
+        }
+        let file = File::options().create(true).append(true).open(&self.path)?;
+        self.bytes = file.metadata()?.len();
+        self.file = Some(file);
+        Ok(())
+    }
+
+    /// Eine Zeile mit Zeitpunkt (UTC und Sekunden seit dem Start).
+    pub fn write(&mut self, line: &str) {
+        let at = self.started.elapsed().as_secs_f64();
+        self.write_at(at, line);
+    }
+
+    fn write_at(&mut self, at: f64, line: &str) {
+        let ago = Duration::from_secs_f64((self.started.elapsed().as_secs_f64() - at).max(0.0));
+        let text = format!("{} +{at:.3} s {line}\n", utc(SystemTime::now() - ago));
+        if self.bytes > MAX_BYTES && self.reopen().is_err() {
+            self.file = None;
+        }
+        if let Some(f) = &mut self.file {
+            // Ein volles Dateisystem darf das Spiel nicht anhalten.
+            let _ = f.write_all(text.as_bytes());
+            self.bytes += text.len() as u64;
+        }
+    }
+
+    /// Ereignis des laufenden Bilds.
+    pub fn event(&mut self, what: impl Into<String>) {
+        self.current.events.push(what.into());
+    }
+
+    /// CPU-Abschnitt des laufenden Bilds.
+    pub fn stage(&mut self, name: &'static str, took: Duration) {
+        self.current.cpu.push((name, ms(took)));
+    }
+
+    /// Was der Renderer über dieses Bild weiß.
+    pub fn rendered(&mut self, trace: &renderer::trace::Trace, serial: Option<u64>) {
+        let (stages, events) = trace.take();
+        self.current.cpu.extend(stages);
+        self.current.events.extend(events);
+        self.current.serial = serial;
+    }
+
+    pub fn gpu(&mut self, times: Vec<(u64, FrameTimes)>) {
+        for (serial, t) in times {
+            if let Some(f) = self.past.iter_mut().find(|f| f.serial == Some(serial)) {
+                f.gpu = Some(t);
+            }
+        }
+    }
+
+    /// Beginn eines Bilds. Liefert die Dauer des vorigen.
+    pub fn begin(&mut self, now: Instant) -> Option<Duration> {
+        let gap = self.begun.replace(now).map(|t| now - t);
+        if let Some(gap) = gap {
+            self.finish(ms(gap), now);
+        }
+        self.current.at = (now - self.started).as_secs_f64();
+        gap
+    }
+
+    /// Das Fenster ist verdeckt: Die Pause zählt nicht als Bild.
+    pub fn suspend(&mut self) {
+        self.begun = None;
+    }
+
+    fn finish(&mut self, gap: f64, now: Instant) {
+        self.count += 1;
+        let frame = Frame { number: self.count, gap, ..std::mem::take(&mut self.current) };
+        self.past.push_back(frame);
+        self.past.truncate_front(PATIENCE + BEFORE + 2);
+        self.bundle.push(gap);
+        // Genug für Perzentile, begrenzt für lange Sitzungen.
+        if self.all.len() < 1_000_000 {
+            self.all.push(gap);
+        }
+        if gap > SLOW_MS {
+            self.slow.push_back(self.count);
+        }
+        while let Some(&n) = self.slow.front() {
+            let known = |f: &Frame| f.gpu.is_some() || f.serial.is_none();
+            let explained = self.past.iter().filter(|f| f.number <= n && f.number + BEFORE as u64 >= n).all(known);
+            if !explained && self.count < n + PATIENCE as u64 {
+                break;
+            }
+            self.report(n);
+        }
+        if now - self.bundle_since >= COLLECT {
+            let line = format!("SAMMEL {}", describe(&mut std::mem::take(&mut self.bundle)));
+            self.write(&line);
+            self.bundle_since = now;
+        }
+    }
+
+    fn report(&mut self, n: u64) {
+        self.slow.pop_front();
+        if let Some(k) = self.past.iter().position(|f| f.number == n) {
+            let line = slow_line(self.past.range(k.saturating_sub(BEFORE)..=k));
+            let at = self.past[k].at;
+            self.write_at(at, &line);
+        }
+    }
+
+    /// Letzte Zeilen und die Zusammenfassung.
+    pub fn close(&mut self) {
+        while let Some(&n) = self.slow.front() {
+            self.report(n);
+        }
+        if self.all.is_empty() {
+            return;
+        }
+        let line = format!("ENDE {}", describe(&mut std::mem::take(&mut self.all)));
+        self.write(&line);
+        eprintln!("Bildzeiten: {}\nProtokoll: {}", &line[5..], self.path.display());
+    }
+}
+
+trait TruncateFront {
+    fn truncate_front(&mut self, len: usize);
+}
+
+impl<T> TruncateFront for VecDeque<T> {
+    fn truncate_front(&mut self, len: usize) {
+        self.drain(..self.len().saturating_sub(len));
+    }
+}
+
+fn slow_line<'a>(frames: impl Iterator<Item = &'a Frame> + Clone) -> String {
+    let last = frames.clone().last().expect("mindestens das Bild selbst");
+    let known: f64 = last.cpu.iter().map(|c| c.1).sum();
+    let mut line = format!("LANGSAM Bild {}: {:.0} ms | CPU {}", last.number, last.gap, top(&last.cpu));
+    line += &format!(", außerhalb {:.0}", (last.gap - known).max(0.0));
+    line += " | GPU";
+    for f in frames.clone() {
+        let Some(gpu) = &f.gpu else {
+            line += &format!(" [{}: unbekannt]", f.number);
+            continue;
+        };
+        let (total, passes) = gpu.split_last().expect("zuletzt `gesamt`");
+        let detail = if total.1 > 25.0 { format!(": {}", top(passes)) } else { String::new() };
+        line += &format!(" [{}: {:.0} ms{detail}]", f.number, total.1);
+    }
+    line += " | Ereignisse";
+    let mut none = true;
+    for f in frames.filter(|f| !f.events.is_empty()) {
+        line += &format!(" [{}: {}]", f.number, f.events.join("; "));
+        none = false;
+    }
+    if none {
+        line += " keine";
+    }
+    line
+}
+
+/// Die größten fünf Posten ab 0,5 ms.
+fn top(items: &[(&'static str, f64)]) -> String {
+    let mut v: Vec<_> = items.iter().filter(|i| i.1 >= 0.5).collect();
+    v.sort_by(|a, b| b.1.total_cmp(&a.1));
+    v.iter().take(5).map(|(name, t)| format!("{name} {t:.0}")).collect::<Vec<_>>().join(", ")
+}
+
+/// Anzahl, Median, p95, Maximum, Bilder über 33 und 50 ms.
+pub fn describe(v: &mut [f64]) -> String {
+    let [m, p, max] = [0.5, 0.95, 1.0].map(|q| quantile(v, q));
+    let over = |limit: f64| v.iter().filter(|t| **t > limit).count();
+    format!(
+        "{} Bilder, Median {m:.1}, p95 {p:.1}, Maximum {max:.1} ms, über 33 ms: {}, über 50 ms: {}",
+        v.len(),
+        over(LONG_MS),
+        over(SLOW_MS)
+    )
+}
+
+/// Sortiert `v`. Leer = 0.
+pub fn quantile(v: &mut [f64], q: f64) -> f64 {
+    v.sort_by(f64::total_cmp);
+    v.get((v.len().saturating_sub(1) as f64 * q).round() as usize).copied().unwrap_or(0.0)
+}
+
+pub fn ms(d: Duration) -> f64 {
+    d.as_secs_f64() * 1e3
+}
+
+/// `2026-12-22T14:03:11Z`. Tage → Datum nach Howard Hinnant, `civil_from_days`.
+fn utc(t: SystemTime) -> String {
+    let s = t.duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
+    let z = s / 86_400 + 719_468;
+    let (era, doe) = (z / 146_097, z % 146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let (day, month) = (doy - (153 * mp + 2) / 5 + 1, if mp < 10 { mp + 3 } else { mp - 9 });
+    let year = yoe + era * 400 + (month <= 2) as u64;
+    format!("{year}-{month:02}-{day:02}T{:02}:{:02}:{:02}Z", s / 3600 % 24, s / 60 % 60, s % 60)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn utc_dates() {
+        let at = |s| utc(UNIX_EPOCH + Duration::from_secs(s));
+        assert_eq!(at(0), "1970-01-01T00:00:00Z");
+        assert_eq!(at(951_782_399), "2000-02-28T23:59:59Z");
+        assert_eq!(at(951_782_400), "2000-02-29T00:00:00Z");
+        assert_eq!(at(1_798_761_599), "2026-12-31T23:59:59Z");
+    }
+
+    #[test]
+    fn quantiles() {
+        assert_eq!([0.0, 0.5, 1.0].map(|q| quantile(&mut [5.0, 1.0, 3.0], q)), [1.0, 3.0, 5.0]);
+        assert_eq!(quantile(&mut [], 0.5), 0.0);
+    }
+
+    /// Der Hänger zeigt sich ein Bild nach seiner Ursache; die Zeile nennt sie trotzdem.
+    #[test]
+    fn a_slow_frame_names_the_frame_that_caused_it() {
+        let path = std::env::temp_dir().join(format!("riversim-journal-{}.log", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let mut j = Journal::open(path.clone());
+        let t = Instant::now();
+        let at = |ms: u64| t + Duration::from_millis(ms);
+        j.begin(at(0));
+        j.event("Strömung neu gestartet");
+        j.current.serial = Some(1);
+        j.begin(at(16));
+        j.stage("Warten", Duration::from_millis(1800));
+        j.current.serial = Some(2);
+        j.begin(at(1820));
+        j.gpu(vec![(1, vec![("water/sim", 1790.0), ("gesamt", 1800.0)]), (2, vec![("light", 9.0), ("gesamt", 14.0)])]);
+        j.begin(at(1836));
+        j.close();
+        let text = std::fs::read_to_string(&path).unwrap();
+        std::fs::remove_file(path).unwrap();
+        let slow: Vec<_> = text.lines().filter(|l| l.contains("LANGSAM")).collect();
+        assert_eq!(slow.len(), 1, "{text}");
+        for part in ["Bild 2: 1804 ms", "Warten 1800", "[1: 1800 ms: water/sim 1790]", "[1: Strömung neu gestartet]"] {
+            assert!(slow[0].contains(part), "{part} fehlt in {}", slow[0]);
+        }
+        assert!(text.contains("ENDE 3 Bilder"));
+    }
+}
