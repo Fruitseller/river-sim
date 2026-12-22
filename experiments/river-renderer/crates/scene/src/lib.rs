@@ -208,6 +208,19 @@ impl Scene {
         Scene::checked(PathBuf::new(), manifest, buffers)
     }
 
+    /// Schreibt die Szene als Ordner, den `load` wieder liest.
+    pub fn save(&self, dir: &Path) -> Result<(), SceneError> {
+        let io = |e: std::io::Error| SceneError::Io { path: dir.into(), reason: e.to_string() };
+        std::fs::create_dir_all(dir.join("buffers")).map_err(io)?;
+        let mut manifest = self.manifest.clone();
+        for (name, desc) in &mut manifest.buffers {
+            desc.file = format!("buffers/{name}.bin");
+            std::fs::write(dir.join(&desc.file), &self.buffer(name)?.bytes).map_err(io)?;
+        }
+        let text = serde_json::to_string_pretty(&manifest).expect("Manifest serialisierbar");
+        std::fs::write(dir.join("manifest.json"), text).map_err(io)
+    }
+
     /// Alle Prüfungen, gleich woher die Puffer kommen.
     fn checked(dir: PathBuf, manifest: Manifest, parts: Vec<Buffer>) -> Result<Scene, SceneError> {
         let mut buffers = BTreeMap::new();

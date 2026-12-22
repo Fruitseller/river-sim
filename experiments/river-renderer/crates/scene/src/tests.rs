@@ -72,6 +72,11 @@ fn parts_make_the_same_scene_as_files() {
         assert_eq!((&desc.dtype, &desc.shape, &desc.source), (&file.dtype, &file.shape, &file.source), "{name}");
     }
 
+    // Und zurück auf die Platte.
+    let copy = t.path().join("kopie");
+    live.save(&copy).unwrap();
+    assert_eq!(Scene::load(&copy).unwrap().buffers, live.buffers);
+
     let broken = |change: &dyn Fn(&mut Vec<crate::Buffer>)| {
         let mut p = parts();
         change(&mut p);
