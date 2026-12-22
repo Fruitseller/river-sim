@@ -384,9 +384,12 @@ fn a_successor_glides_from_the_old_water() {
     let carry = Some(t.r.carry());
     let switches = t.r.switches.clone();
     let memory = &mut Default::default();
+    let heights = scene.buffer("heights").unwrap().f32s().unwrap();
     let mut next =
         Renderer::following(&t.gpu, scene, switches, &shaders, Offscreen::FORMAT, SIZE, carry, memory).unwrap();
     next.continue_from(&t.r);
+    // Die Höhen sind schon die neuen: hier zählt allein der Übergang des Wassers.
+    next.set_heights(&heights);
     t.r = next;
     let draw = |t: &mut Rig, dt: f32| {
         t.r.render(&t.gpu, &camera, 0.0, dt, &t.off.view);
@@ -2570,6 +2573,109 @@ fn rising_ground_stays_dry_beside_new_water() {
     let lake = (0..new.len()).filter(|&k| new[k] && !old[k]).count();
     assert!(lake > 100, "der neue See fehlt ({lake})");
     assert!(most < lake / 10, "{most} trockene Punkte werden unterwegs nass, der See hat {lake}");
+}
+
+/// Senkt ein Strich Küste und Meeresgrund, steht darüber überall Meer: Weder das versiegende Wasser
+/// der Sim noch der Rand einer Grube zieht den Spiegel unter Normalnull. Vor der Übernahme, beim
+/// Ausgleiten danach und wenn der Strich in ein laufendes Ausgleiten fällt.
+#[test]
+fn land_a_stroke_lowers_below_the_sea_floods() {
+    if std::env::var_os("RR_GPU_TESTS").is_none() {
+        return;
+    }
+    let world = stirred_scene(0.0).manifest.world;
+    let (n, cell) = (world.n, world.cell);
+    let shore = stirred_scene(0.0).buffer("heights").unwrap().f32s().unwrap();
+    // Mitten auf der Küste: die Zelle mit Land im Norden und Meer im Süden, am nächsten der Mitte.
+    let coast = (0..n * (n - 1)).filter(|&k| shore[k] > 0.0 && shore[k + n] <= 0.0);
+    let middle = coast.min_by_key(|&k| (k % n).abs_diff(n / 2)).unwrap();
+    // `stroke`: das Land nach dem Strich. Vorher läuft ein Fluss darüber ins Meer.
+    let scene = |stroke: bool| {
+        let mut scene = stirred_scene(0.0);
+        let mut put = |name: &str, change: &dyn Fn(usize, f32) -> f32| {
+            let v: Vec<f32> =
+                (scene.buffer(name).unwrap().f32s().unwrap().iter().enumerate()).map(|(k, &v)| change(k, v)).collect();
+            scene.buffers.get_mut(name).unwrap().bytes = bytemuck::cast_slice(&v).to_vec();
+        };
+        let lowered = |k: usize, h: f32| {
+            let d = ((k % n) as f32 - (middle % n) as f32).hypot((k / n) as f32 - (middle / n) as f32);
+            if stroke && d < 10.0 { h.min(0.0) - 0.05 * (1.0 - d / 10.0) - 0.02 } else { h }
+        };
+        put("heights", &lowered);
+        put("filled", &lowered);
+        let runs = |k: usize| !stroke && k % n == middle % n && (k / n).abs_diff(middle / n) < 10;
+        put("sim_area", &|k, _| if runs(k) { (4000.0 + (k / n) as f32) * cell * cell } else { cell * cell });
+        let next: Vec<i32> = (0..n * n).map(|k| if runs(k) { (k + n) as i32 } else { -1 }).collect();
+        scene.buffers.get_mut("sim_receiver").unwrap().bytes = bytemuck::cast_slice(&next).to_vec();
+        scene
+    };
+    let after = scene(true);
+    let strike = |t: &mut Rig| {
+        let [heights, filled] = ["heights", "filled"].map(|name| after.buffer(name).unwrap().f32s().unwrap());
+        t.r.set_heights(&heights);
+        t.r.set_water(50.0, &heights, &filled, &["sim_receiver", "sim_area"].map(|b| after.buffer(b).unwrap().clone()))
+            .unwrap();
+    };
+    let follow = |t: &mut Rig, scene: scene::Scene| {
+        let (switches, dir, carry) = (t.r.switches.clone(), renderer::resources::shaders(), Some(t.r.carry()));
+        let memory = &mut Default::default();
+        let mut next =
+            Renderer::following(&t.gpu, scene, switches, &dir, Offscreen::FORMAT, SIZE, carry, memory).unwrap();
+        next.continue_from(&t.r);
+        t.r = next;
+    };
+    let place = world.grid_origin.iter().zip([middle % n, middle / n]).map(|(o, k)| o + k as f32 * cell);
+    let [x, z] = *place.collect::<Vec<_>>() else { unreachable!() };
+    let look = glam::camera::rh::view::look_at_mat4(Vec3::new(x, 40.0, z + 12.0), Vec3::new(x, 0.0, z), Vec3::Y);
+    let camera = Camera { world_from_camera: look.inverse(), ..Camera::from_scene(&after.manifest.camera) };
+    let tan = (0.5 * camera.fov_y).tan();
+    let wide = SIZE[0] as usize;
+    let check = |t: &mut Rig, time: f32, what: &str| {
+        t.r.render(&t.gpu, &camera, time, 0.0, &t.off.view);
+        show(&format!("flut-{what}.png"), &t.off.read(&t.gpu));
+        let sea = t.r.frame_uniforms().grid[3];
+        let (mut wet, mut bare) = (0, Vec::new());
+        for (k, p) in t.r.probe(&t.gpu).iter().enumerate().filter(|(_, p)| p[2] > 0.0) {
+            let [u, v] = [(k % wide) as f32 / SIZE[0] as f32, (k / wide) as f32 / SIZE[1] as f32];
+            let side = tan * SIZE[0] as f32 / SIZE[1] as f32;
+            let ray = Vec3::new((2.0 * u - 1.0) * side, (1.0 - 2.0 * v) * tan, -1.0);
+            let place = camera.world_from_camera.transform_point3(ray * p[2]);
+            // Nur unter dem Strich: Daneben hat die Testwelt Senken, die trocken unter dem Meer liegen.
+            if (place.x - x).hypot(place.z - z) > 10.0 * cell {
+                continue;
+            }
+            if p[3] as u32 == renderer::passes::probe::FORWARD {
+                wet += 1;
+            } else if place.y < sea - 0.1 {
+                bare.push([k % wide, k / wide]);
+            }
+        }
+        renderer::gpu::check_errors().unwrap();
+        println!("{what}: {wet} Bildpunkte Wasser, {} trockener Meeresgrund", bare.len());
+        assert!(wet > 5_000, "{what}: der Test sieht das Meer nicht");
+        assert!(bare.is_empty(), "{what}: trockener Meeresgrund, z. B. {:?}", &bare[..bare.len().min(8)]);
+    };
+    let sets = ["vegetation=0", "clouds=0", "boulders=0", "channel_res=512"];
+    let mut t = small_rig(scene(false), &sets);
+    t.frame(&camera);
+    strike(&mut t);
+    // Gleich nach dem Strich und wenn der Fluss leer ist.
+    check(&mut t, 50.0, "vor der Übernahme");
+    check(&mut t, 60.0, "leer gelaufen");
+    follow(&mut t, scene(true));
+    strike(&mut t);
+    for settle in [0.0, 0.5, 0.9] {
+        t.r.settle_at = Some(settle);
+        check(&mut t, 60.0, &format!("Übernahme {settle}"));
+    }
+    let mut t = small_rig(scene(false), &sets);
+    t.frame(&camera);
+    follow(&mut t, scene(false));
+    strike(&mut t);
+    for settle in [0.0, 0.5, 0.9] {
+        t.r.settle_at = Some(settle);
+        check(&mut t, 60.0, &format!("Strich im Ausgleiten {settle}"));
+    }
 }
 
 /// Blöcke stehen auf dem verschobenen Gelände: Hebt `V` die ganze Welt und die Kamera mit

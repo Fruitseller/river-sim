@@ -26,6 +26,7 @@ struct Front {
     drains: f32,  // Gewicht, wo es geht
     age: f32,     // Sekunden seit der Ankunft, davor negativ; gilt nur mit `fills` oder `drains`
     fresh: f32,   // Gewicht, wo die Wasserfelder das neue Bett noch nicht kennen
+    flood: f32,   // Anteil 0…1, zu dem hier Meer steht, wo die Felder noch Land und Bäche haben
 }
 
 // Wie weit der Spiegel aus dem vorigen Stand im neuen ist.
@@ -41,7 +42,17 @@ fn front_at(xz: vec2<f32>) -> Front {
         c = textureSampleLevel(live_field, samp_linear, sim_uv(xz), 0.0);
     }
     if (!gliding()) {
-        return front_of(held(xz, water_level_at(xz)), c, c.w < 0.0);
+        let v = lift_sim(xz).x;
+        let level = water_level_at(xz);
+        if (v >= 0.0 && c.w == 0.0) {
+            return front_of(level, c, false);
+        }
+        let own = surface_height(xz);
+        let coastal = may_flood(own, level);
+        // Hat ein Strich den Boden seither gesenkt, sinkt der Fluss mit ihm.
+        let depth = select(-EMPTY, level - own, level > NO_WATER);
+        let here = front_of(tied(level, own + v, depth, channel_at(xz).shore, coastal), c, c.w < 0.0);
+        return at_sea_level(here, own + v, flooded(own, own + v), coastal, v < 0.0);
     }
     var f = front_of(water_level_at(xz), c, c.w < 0.0);
     // Der vorige Stand kannte die Änderung noch nicht, er zeigte ihren Anfang.
@@ -54,20 +65,8 @@ fn front_at(xz: vec2<f32>) -> Front {
     return f;
 }
 
-// Die Wasserfelder kennen nur den Boden ihres Stands. Hat ihn seither ein Strich gesenkt, sinkt
-// der Fluss mit ihm, sonst hinge der Spiegel als Lappen über dem Hang; ein See behält seinen, und
-// was dabei unter das Meer gerät, läuft voll. Gehobenes Land taucht von selbst auf.
-fn held(xz: vec2<f32>, level: f32) -> f32 {
-    let v = lift_sim(xz).x;
-    if (v >= 0.0) {
-        return level;
-    }
-    let own = surface_height(xz);
-    return tied(level, own + v, select(-EMPTY, level - own, level > NO_WATER), channel_at(xz).shore,
-        own >= frame.grid.w || level > frame.grid.w - 1e-3);
-}
-
-// Spiegel `level`, aber höchstens `depth` über dem gezeigten `ground`. Seen (kein Ufer eines
+// Spiegel `level`, aber höchstens `depth` über dem gezeigten `ground`: Die Wasserfelder kennen nur
+// den Boden ihres Stands, über gesenktem hinge der Fluss sonst als Lappen. Seen (kein Ufer eines
 // Gerinnes in der Nähe) und das Meer sind waagerecht und bleiben. `coastal`: darf Meer werden.
 fn tied(level: f32, ground: f32, depth: f32, shore: f32, coastal: bool) -> f32 {
     let sea = frame.grid.w;
@@ -81,21 +80,53 @@ fn tied(level: f32, ground: f32, depth: f32, shore: f32, coastal: bool) -> f32 {
     return select(out, max(out, sea), coastal && ground < sea);
 }
 
+// Wie weit über dem gezeigten `ground` Meer steht, wo der Stand mit dem Boden `own` noch Land hat.
+fn flooded(own: f32, ground: f32) -> f32 {
+    return smoothstep(0.0, 0.1, frame.grid.w - ground) * smoothstep(-0.05, 0.05, own - frame.grid.w);
+}
+
+// Ob Land eines Stands Meer wird, wenn es unter Normalnull sinkt: Eine Senke, die schon darunter
+// liegt und trocken ist, bleibt es.
+fn may_flood(own: f32, level: f32) -> bool {
+    return own >= frame.grid.w || level > frame.grid.w - 1e-3;
+}
+
+// Unter dem Meeresspiegel läuft nichts leer: Was ein Strich absenkt, steht unter Wasser, auch wo
+// der Lauf darin versiegt oder der Strich eine Grube im Meeresgrund hinterlässt. `lowered`: Am
+// steilen Rand eines Strichs liegt das Geländegitter tiefer als `ground`, der Spiegel reicht
+// deshalb in den Hang hinein, das Ufer schneidet das Gelände.
+fn at_sea_level(front: Front, ground: f32, flood: f32, coastal: bool, lowered: bool) -> Front {
+    var f = front;
+    if (coastal && ground < frame.grid.w + select(0.0, 0.5, lowered)) {
+        f.level = max(f.level, frame.grid.w);
+        f.top = max(f.top, f.level); // sonst hält der Wasserpass den Grund für Land abseits des Wassers
+        f.flood = flood;
+    }
+    return f;
+}
+
 // `front_at` beim Gleiten auch dort, wo der Boden in derselben Zeit um mehr als `EMPTY` steigt
 // oder fällt: Zwischen den Ständen gleitet dann die Tiefe über dem Boden statt des Spiegels.
 // Braucht das Höhenfeld des vorigen Stands.
 fn front_on_ground(xz: vec2<f32>, past_height: texture_2d<f32>) -> Front {
     var f = front_at(xz);
     let sea = frame.grid.w;
-    if (!gliding() || f.fills + f.drains > 0.0 || abs(f.level - sea) < 1e-3) {
+    let own = surface_height(xz);
+    if (!gliding() || (own < sea && abs(f.level - sea) < 1e-3)) {
         return f;
     }
     let now = water_level_at(xz);
     let past = past_at(xz);
-    let own = surface_height(xz);
+    let ground = own + lift_at(xz).x;
     let old = textureSampleLevel(past_height, samp_linear, sim_uv(xz), 0.0).r;
+    let coastal = may_flood(own, now) && may_flood(old, past.x);
+    let flood = mix(flooded(old, ground), flooded(own, ground), settle_at(xz).x);
+    f = at_sea_level(f, ground, flood, coastal, lift_sim(xz).x < 0.0);
+    if (f.fills + f.drains > 0.0 || abs(f.level - sea) < 1e-3) {
+        return f;
+    }
     let depth = mix(select(-EMPTY, past.x - old, past.x > NO_WATER), select(-EMPTY, now - own, now > NO_WATER), front_settle(xz));
-    f.level = tied(f.level, own + lift_at(xz).x, depth, past.y, own >= sea || max(now, past.x) > sea - 1e-3);
+    f.level = tied(f.level, ground, depth, past.y, coastal);
     f.top = f.level;
     return f;
 }
@@ -118,7 +149,7 @@ fn past_at(xz: vec2<f32>) -> vec4<f32> {
 
 // `fine`: Spiegel eines Stands, `c`: Änderung hier, `later`: der Stand zeigt schon ihr Ziel.
 fn front_of(fine: f32, c: vec4<f32>, later: bool) -> Front {
-    var f = Front(fine, fine, 1.0, 0.0, 0.0, 0.0, 0.0);
+    var f = Front(fine, fine, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0);
     let on = abs(c.w);
     if (on < 0.004) {
         return f;

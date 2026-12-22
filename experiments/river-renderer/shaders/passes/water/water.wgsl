@@ -504,6 +504,12 @@ fn flow_lanes(xz: vec2<f32>, lod: f32) -> f32 {
     return clamp((s / 8.0 - 0.5) * 2.6 + 0.5, 0.0, 1.0);
 }
 
+// Frisch überflutetes Land liegt im Küstenfeld noch hinter dem Strand: dort ist offenes Wasser,
+// ohne Brandung und ohne die Ufer seiner Bäche.
+fn off_coast(coast: vec2<f32>, flood: f32) -> vec2<f32> {
+    return vec2<f32>(mix(coast.x, max(coast.x, 1.1), flood), coast.y);
+}
+
 // --- Brandung ---------------------------------------------------------------
 
 // Wellenzüge laufen auf den Isolinien der Laufzeit zur Küste (coast.y): im
@@ -752,10 +758,10 @@ fn fs_main(in: FullscreenOut) -> Out {
     if (!open_sea) {
         half_width = shown_flow(p.xz, 0.0).w;
         if (!sw_on(SW_WATER_LEAN) || abs(level - p.y) < 0.3 || half_width > 1e-3) {
-            coast_p = coast_at(p.xz);
+            coast_p = off_coast(coast_at(p.xz), front.flood);
         }
         let at_p = stream_at(p.xz);
-        level += mix(swash(coast_p, p.xz, level), at_p.lift, at_p.on) * front.fine;
+        level += mix(swash(coast_p, p.xz, level), at_p.lift, at_p.on * (1.0 - front.flood)) * front.fine;
         ch = shown_channel(p.xz);
     }
 
@@ -835,6 +841,7 @@ fn fs_main(in: FullscreenOut) -> Out {
 
     // Was für ein Wasser ist das?
     let inside = inside_world(e.xz);
+    let arrival = front_here(e.xz);
     var coast = offing;
     var fe = vec4<f32>(0.0);
     var se = Stream(vec2<f32>(0.0), 0.0, 0.0);
@@ -844,9 +851,10 @@ fn fs_main(in: FullscreenOut) -> Out {
     // Altarm: Wasser ohne Strömung in einem Bett mit negativem Riffel.
     var still = 0.0;
     if (!open_sea) {
-        coast = coast_at(e.xz);
+        coast = off_coast(coast_at(e.xz), arrival.flood);
         fe = shown_flow(e.xz, 0.0);
         se = stream_at(e.xz);
+        se.on *= 1.0 - arrival.flood;
         carried = atlas_sample(sim_index, sim_tracers, sim_uv(e.xz));
         near_sea = smoothstep(0.12, 0.03, abs(level_here(e.xz) - sea_y));
         let bank = shown_channel(e.xz);
@@ -856,7 +864,6 @@ fn fs_main(in: FullscreenOut) -> Out {
         river *= 1.0 - still;
     }
     // Im neuen Bett weiß noch kein Feld von der Strömung, sie folgt der Front.
-    let arrival = front_here(e.xz);
     var surge = 0.0;
     if (arrival.fills > 0.0 && arrival.age < 4.0) {
         let run = front_flow(e.xz);
