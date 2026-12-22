@@ -57,7 +57,7 @@ const USAGE: &str =
                     (Auswertung: scripts/tick.py); --brush pinselt dabei alle sechs Sekunden
   --lapse [s]       Zeitraffer-Prüfung im Fenster (Vorgabe 40 s mit 60 J./s), stehend und fahrend. Fehler,
                     wenn ein Bild über 50 ms dauert
-  --view 1|2|3      nur diese Ansicht prüfen
+  --view 1|2|3      nur diese Ansicht prüfen; bei --lapse die Ansicht (Vorgabe 2)
   --vsync 0         ohne Bildsynchronisation; die Prüfung misst dann nur
   --report-memory   Speicher-Aufstellung nach dem Lauf auch auf stderr
   --demo [ordner]   Strich und Zeitraffer vorspielen; mit Ordner ohne Fenster, Bilder dorthin
@@ -164,7 +164,7 @@ impl Options {
             return Some(Script::watch(seconds, self.view.unwrap_or(1), rate, self.brush));
         }
         if let Some(seconds) = self.lapse {
-            return Some(Script::lapse(seconds, self.rate.unwrap_or(60.0), self.vsync));
+            return Some(Script::lapse(seconds, self.view, self.rate.unwrap_or(60.0), self.vsync));
         }
         if let Some(cut) = self.cut {
             return Some(Script::cut(cut));
