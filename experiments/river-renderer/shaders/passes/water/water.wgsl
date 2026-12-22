@@ -735,7 +735,9 @@ fn fs_main(in: FullscreenOut) -> Out {
         * smoothstep(0.05, -0.15, coast_p.x)
         // Steht das Wasser dort gerade nicht, zählt allein das Bett.
         * front.fine;
-    var cover = smoothstep(0.0, 0.002 + 0.2 * footprint, depth_p);
+    // Ein fallender Spiegel sinkt gleichlaufend mit dem Bett: ohne breiteren Saum zeichneten
+    // Millimeter zwischen beiden das Raster ihrer Texel nach.
+    var cover = smoothstep(0.0, 0.002 + 0.2 * footprint + 0.03 * (1.0 - front.fine), depth_p);
     cover = mix(cover, clamp(0.5 - edge.shore / footprint, 0.0, 1.0), wall);
     depth_p = max(depth_p, 0.0);
     let is_channel = half_width > 1e-3 && ch.shore < 1.0;

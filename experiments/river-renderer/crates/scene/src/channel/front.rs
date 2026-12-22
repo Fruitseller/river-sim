@@ -24,6 +24,8 @@ pub const RISE: f32 = 0.7;
 /// Wassersäule eines Laufs und wie tief er unter seinen Spiegel sinkt, bis er leer ist (Welt).
 const COLUMN: [f32; 2] = [0.04, 0.18];
 const EMPTY: f32 = 0.35;
+/// Um so viel je Zelle fällt der Spiegel oberhalb einer Bachmündung ins leere Bett ab.
+const BACKWATER: f32 = 0.03;
 
 /// Ein Stand der Sim auf ihrem Raster: Höhe und Seespiegel (Welt), Empfänger (−1 = Senke, Meer),
 /// Einzugsgebiet (Zellen).
@@ -94,7 +96,11 @@ pub fn changes(n: usize, cell: f32, before: &State, after: &State) -> Option<Vec
                 let near = around(n, at(n, k), at(n, k), 1.0).filter(|&o| other.area[o] >= MIN_FLOW);
                 near.map(|o| other.filled[o] + column(other.area[o])).fold(f32::MIN, f32::max)
             });
-            let creek: Vec<f32> = creek.collect();
+            let mut creek: Vec<f32> = creek.collect();
+            // Sein Wasser läuft bergauf aus statt an einer Kante zu enden.
+            for i in (1..way.len()).rev() {
+                creek[i - 1] = creek[i - 1].max(creek[i] - BACKWATER);
+            }
             for i in 1..way.len() {
                 let q = own.area[way[i]];
                 let half = 0.5 * width_cells(q);
@@ -325,6 +331,9 @@ mod tests {
             let (c, bed) = (c[j * N + i], after.heights[j * N + i]);
             assert!(c.weight == 1.0 && c.to < c.from && (c.to > bed) == wet, "{i},{j}: {bed} {c:?}");
         }
+        // Oberhalb der Mündung läuft es flach aus.
+        let end: Vec<f32> = (30..=40).map(|i| c[70 * N + i].to).collect();
+        assert!(end.windows(2).all(|w| (w[1] - w[0]).abs() < 1.5 * BACKWATER), "{end:?}");
     }
 
     #[test]
