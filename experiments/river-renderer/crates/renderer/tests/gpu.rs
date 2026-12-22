@@ -821,7 +821,8 @@ fn a_successor_continues_the_picture() {
         let set = a.r.switches.clone();
         let format = Offscreen::FORMAT;
         let carry = Some(a.r.carry());
-        let mut b = Renderer::following(&a.gpu, scene, set, &shaders, format, SIZE, carry).unwrap();
+        let memory = &mut Default::default();
+        let mut b = Renderer::following(&a.gpu, scene, set, &shaders, format, SIZE, carry, memory).unwrap();
         if sliced {
             assert!((0..2000).any(|_| b.advance(&a.gpu, &camera, 2.0)), "`advance` wird nicht fertig");
         } else {

@@ -258,6 +258,7 @@ pub fn run(args: &Args) -> anyhow::Result<()> {
     let dt = 1.0 / FPS as f32;
     let mut camera: Option<Camera> = None;
     let mut old: Option<Old> = None;
+    let mut memory = scene::Memory::default();
     let mut rows = Vec::new();
     println!(
         "Standwechsel in {}: {}×{}, {HOLD} s je Stand, sichtbar ab {VISIBLE} von 255 | {}",
@@ -276,7 +277,11 @@ pub fn run(args: &Args) -> anyhow::Result<()> {
         let ground = Ground::new(&scene)?;
         let carry = old.as_ref().filter(|_| !cold).map(|old| old.renderer.carry());
         let (set, shaders) = (switches.clone(), args.shader_dir());
-        let mut renderer = Renderer::following(&gpu, scene, set, &shaders, Offscreen::FORMAT, size, carry)?;
+        if cold {
+            memory = Default::default();
+        }
+        let mut renderer =
+            Renderer::following(&gpu, scene, set, &shaders, Offscreen::FORMAT, size, carry, &mut memory)?;
         let start = n as u32 * HOLD * FPS;
         match &old {
             Some(old) => {
