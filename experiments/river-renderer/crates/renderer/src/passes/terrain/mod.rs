@@ -28,7 +28,7 @@ pub const SWITCHES: &[Switch] = &[
         doc: "Wo die Aufsicht gestreckt oder zu grob ist, Feines je Bildpunkt aus dem Raum (0 = gebacken, mit Schlieren)",
     },
     Switch {
-        name: "surface_gust", default: 1.0, doc: "Böen laufen als heller Streifen über die ferne Wiese, Stärke"
+        name: "surface_gust", default: 1.0, doc: "Schimmern der fernen Wiese im Wind: Striche und Flecken, die mit der Böe anschwellen"
     },
     Switch { name: "surface_shade", default: 1.0, doc: "Verdeckung durch das eigene Relief an das Licht geben" },
     Switch {

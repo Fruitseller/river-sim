@@ -422,8 +422,9 @@ magenta. `rr sweep … --arc 0 --zoom 1 --ramp veg_budget=0.45:0.3` zeigt nur LO
 - **Wände:** Das Relief liegt in der Aufsicht, an Wänden wird sein feines Muster zu senkrechten Schlieren.
   Wo es gestreckt oder zu grob ist, liest das Bild nur die grobe Form und holt das Feine je Bildpunkt aus
   dem Raum (`surface_space`; 0 zeigt die Schlieren).
-- **Böe auf der Wiese:** `common/meadow_wind.wgsl` (`meadow_flash`) ist die eine Kurve für die ferne Wiese
-  und das echte Gras: gleiche Phase, gleiche Stärke (`surface_gust`; Gras: `veg_sheen`).
+- **Wind auf der Wiese:** `common/meadow_wind.wgsl`. Die ferne Wiese schimmert in Strichen und Flecken
+  (`meadow_shimmer`, höchstens ein Viertel heller, `surface_gust`), das echte Gras nimmt `meadow_flash`
+  (`veg_sheen`). Beide lesen `wind_at`; die Stärke der Böe regelt allein `wind_gust`.
 - **Wiesenton:** `common/meadow_tone.wgsl` für Boden und Büschel, abgeglichen auf Rot ≈ Grün im
   besonnten Bild (Zielbilder d/e/f).
 - **Boden für den Bewuchs** (`fields::Ground` entsteht VOR `VegetationPass::new`, die Felder sind dort bindbar):

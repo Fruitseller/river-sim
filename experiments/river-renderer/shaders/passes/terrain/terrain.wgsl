@@ -237,12 +237,11 @@ fn fs_main(in: VsOut) -> GBufferOut {
         * smoothstep(0.86, 0.95, normalize(light.xyz).y) * select(1.0, 0.0, snow);
     if (turf > 0.05 && sw_on(SW_SURFACE_GUST)) {
         let wind = wind_at(in.world.xz, MEADOW_WIND_HEIGHT, frame.time.x);
-        let flash = sw(SW_SURFACE_GUST) * turf * meadow_flash(wind) * meadow_far(px);
-        if (flash > 0.01) {
-            albedo = meadow_laid(albedo, flash * meadow_silk(in.world.xz, wind.dir, px));
-            rough = mix(rough, 0.6, 0.6 * flash);
-            gusty = flash > 0.05;
-        }
+        let shimmer = sw(SW_SURFACE_GUST) * turf * meadow_shimmer(in.world.xz, wind, frame.time.x, px);
+        albedo = meadow_laid(albedo, shimmer);
+        rough = mix(rough, 0.7, 0.3 * min(shimmer, 1.0));
+        // Erst was sich merklich ändert, kürzt dem TAAU den Verlauf.
+        gusty = shimmer > 0.30;
     }
 
     // V erst hier: Relief, Schichten und Scans kennen nur den gebackenen Stand.
