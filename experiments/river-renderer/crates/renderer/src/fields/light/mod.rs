@@ -28,6 +28,8 @@ mod tree_shadow;
 
 use crate::memory::Tracked;
 use std::cell::Cell;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering};
 
 use glam::{Vec2, Vec3, Vec4};
 
@@ -494,6 +496,8 @@ pub struct LightField {
     /// Dasselbe für den Abpraller.
     gi_drift: Cell<f32>,
     trees: tree_shadow::TreeShadow,
+    /// Stufen ohne Weltbezug und ob ihr Ziel schon gefüllt ist (vom vorigen Renderer).
+    timeless: [(&'static str, Arc<AtomicU32>); 2],
 }
 
 /// Farbformat der meisten Licht-Felder.
@@ -560,6 +564,8 @@ impl LightField {
         let noise = volume(device, "noise", [NOISE_RES; 3], wgpu::TextureFormat::Rgba8Unorm);
         let single = wgpu::TextureFormat::R32Float;
         let cloud_shape = volume(device, "cloud_shape", CLOUD_SHAPE, single);
+        let timeless =
+            [("fields/noise", crate::pool::filled(&noise)), ("fields/cloud-shape", crate::pool::filled(&cloud_shape))];
         let cloud_od = ["cloud_od (in Arbeit)", "cloud_od"].map(|l| volume(device, l, CLOUD_OD, single));
         let shower = tex("shower_map", SHOWER, SHOWER_MIPS, half);
         let fog_pool = tex("fog_pool", [BANK_RES; 2], 1, half);
@@ -884,6 +890,7 @@ impl LightField {
         let m = &init.scene.manifest.light;
         Ok(LightField {
             queue: init.queue.clone(),
+            timeless,
             groups: shown_groups(&bank),
             bank,
             indirect: Indirect::new(jobs),
@@ -950,6 +957,11 @@ impl LightField {
             let jump = *name == CLOUD_OD_PASS && ctx.switches.on("clouds") && (drift - self.od_drift.get()).abs() > 3.0;
             let upstream = jump || reads.iter().any(|r| fresh.contains(r) || (*r == "height" && height));
             if !dirty.check(ctx, upstream) {
+                continue;
+            }
+            if let Some((_, filled)) = self.timeless.iter().find(|t| t.0 == *name)
+                && filled.swap(1, Ordering::Relaxed) != 0
+            {
                 continue;
             }
             fresh.push(*name);

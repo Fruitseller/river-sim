@@ -14,6 +14,7 @@
 //! `texture_own`.
 
 use std::cell::RefCell;
+use std::sync::atomic::AtomicU32;
 use std::sync::{Arc, Mutex};
 
 #[derive(Clone, PartialEq)]
@@ -41,6 +42,8 @@ struct Slot<K, T> {
     key: K,
     object: T,
     used: bool,
+    /// Was der Nachfolger über den Inhalt wissen muss, s. [`filled`].
+    filled: Arc<AtomicU32>,
 }
 
 #[derive(Default)]
@@ -58,6 +61,12 @@ thread_local! {
 }
 
 impl Pool {
+    /// Andere Welt: Der nächste Bau übernimmt keinen Inhalt.
+    pub fn forget(&self) {
+        let mut slots = self.0.lock().unwrap();
+        slots.textures.iter_mut().for_each(|s| s.filled = Default::default());
+    }
+
     /// Baut mit geteilten Objekten. Was dieser Bau nicht mehr braucht, gibt der Vorrat frei;
     /// der alte Renderer hält es, solange er lebt.
     pub fn scope<R>(&self, build: impl FnOnce() -> R) -> R {
@@ -77,7 +86,7 @@ fn take<K: PartialEq, T: Clone>(slots: &mut Vec<Slot<K, T>>, key: K, make: impl 
         return s.object.clone();
     }
     let object = make();
-    slots.push(Slot { key, object: object.clone(), used: true });
+    slots.push(Slot { key, object: object.clone(), used: true, filled: Default::default() });
     object
 }
 
@@ -99,6 +108,15 @@ pub(crate) fn texture(
         data: data.map_or(0, |d| d.as_ptr() as usize),
     };
     take(&mut pool.0.lock().unwrap().textures, key, make)
+}
+
+/// Marke einer Textur, deren Inhalt der Nachfolger weiter benutzt: 0 = leer, sonst ein Wert
+/// des Erzeugers. Wer die Textur füllt, setzt sie. Außerhalb eines geteilten Baus ist sie
+/// immer neu, nach [`Pool::forget`] auch.
+pub(crate) fn filled(texture: &wgpu::Texture) -> Arc<AtomicU32> {
+    let Some(pool) = ACTIVE.with_borrow(Clone::clone) else { return Default::default() };
+    let slots = pool.0.lock().unwrap();
+    slots.textures.iter().find(|s| s.object == *texture).map_or_else(Default::default, |s| s.filled.clone())
 }
 
 /// Unveränderlicher Puffer aus Daten des Programms.
