@@ -186,7 +186,11 @@ Gruppe 1). Bauplan: `research/design-light.md`.
   (`tree_shadow.rs`), dahinter und in der Ferne das Kronenfeld `crown`. Im Laub zählt die
   Dicke hinter der ersten Fläche. `crown_shadow` steuert Schatten auf anderen Flächen,
   `crown_self` die Selbstverschattung. Unter dem Dach dämpft `crown_sky_transmit` den
-  Himmel, Laub (`FLAG_FOLIAGE`) scheint durch.
+  Himmel, Laub (`FLAG_FOLIAGE`) lässt Sonne und Himmel durch. Das Kronenfeld enthält auch
+  den eigenen Baum: für Bäume zählt deshalb die stärkere von `crown_sky_transmit` und
+  `surface_ao`, nicht das Produkt. Die Karte kennt nur die erste Krone zur Sonne hin;
+  hinter ihr bleibt ein Rest von rund 10 % (`leaf_transmit`), sonst wird jeder Bestand am
+  sonnenabgewandten Hang schwarz.
 - **Nur bei Bedarf:** die Baum-Schattenkarte wählt neu aus, wenn sich Ausschnitt oder
   Bestand ändern, und zeichnet im Takt des Winds (0,06 s); `cloud_od` entsteht streifenweise
   über acht Bilder in einer zweiten Textur und wird am Stück ausgetauscht.
@@ -333,8 +337,7 @@ Welt stehen ortsfest in EINEM Puffer; die Kamera wählt nur aus.
 - **Flags** der Klasse `vegetation`: Bit 0 Laub (durchscheinend), Bit 1 Bodenbewuchs,
   keins = Holz. **Instanz:** Bits 16–23 Himmelslicht durch die eigene Krone, gelesen mit
   `surface_ao(s)`; 0–7 Nummer.
-- **Eigenverschattung (ao):** `light.wgsl` nimmt Himmel und Abpraller mit `surface_ao(s)`
-  mal, die Sonne nicht. `veg_ao_baked=1` legt sie zum Vergleich zusätzlich in die Albedo.
+- **Eigenverschattung (ao):** dämpft im Licht-Pass Himmel und Abpraller, nicht die Sonne. `veg_ao_baked=1` legt sie zum Vergleich zusätzlich in die Albedo.
 - **Wind:** ein Böenfeld, Ausschlag und Frequenz je Art (`Tree::wind`), im Bestand gedämpft; `veg_sheen` lässt die Böe
   als Lichtwelle über Laub und Gras laufen (auch dort sichtbar, wo der Ausschlag unter
   einem Pixel liegt); `world_prev` trägt

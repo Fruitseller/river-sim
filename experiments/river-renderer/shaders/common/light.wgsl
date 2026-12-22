@@ -143,12 +143,21 @@ fn crown_field_transmit(s: ShadePoint) -> f32 {
         }
     }
     let strength = select(0.55 * sw(SW_CROWN_SHADOW), 0.38 * sw(SW_CROWN_SELF), foliage);
-    return exp(-tau * CROWN_SIGMA * strength);
+    let t = exp(-tau * CROWN_SIGMA * strength);
+    // Im Laub bleibt derselbe Rest wie hinter der Schattenkarte.
+    return select(t, mix(1.0, mix(0.06, 1.0, t), min(sw(SW_CROWN_SELF), 1.0)), foliage);
 }
 
 // Extinktion im Laub je Welteinheit, entlang der Tiefe hinter der ersten
 // Fläche der Schattenkarte: die Krone wird nach innen dunkel statt schwarz.
 const LEAF_SIGMA: f32 = 16.0;
+
+// Sonne im Laub, `depth` Einheiten hinter der ersten Krone. Die Karte kennt nur diese
+// eine Fläche: dahinter liegt höchstens eine Krone Laub, dann Luft bis zur nächsten.
+// Durch eine ganze Krone kommen rund 10 % (Lücken, Streuung), mit jeder weiteren weniger.
+fn leaf_transmit(depth: vec4<f32>) -> vec4<f32> {
+    return 0.9 * exp(-depth * LEAF_SIGMA * sw(SW_CROWN_SELF)) + 0.1 * exp(-depth * 1.5 * sw(SW_CROWN_SELF));
+}
 
 // Die echten Bäume aus der Schattenkarte. x Durchlass, y Gewicht (0 = außerhalb).
 fn tree_map_transmit(s: ShadePoint) -> vec2<f32> {
@@ -184,7 +193,7 @@ fn tree_map_transmit(s: ShadePoint) -> vec2<f32> {
             let w = vec4<f32>((1.0 - f.x) * f.y, f.x * f.y, f.x * (1.0 - f.y), (1.0 - f.x) * (1.0 - f.y));
             var lit = select(vec4<f32>(1.0), vec4<f32>(0.06), behind > vec4<f32>(0.0));
             if (foliage) {
-                lit = exp(-behind * LEAF_SIGMA * sw(SW_CROWN_SELF));
+                lit = leaf_transmit(behind);
             }
             let k = f32((2 - abs(i)) * (2 - abs(j)));
             sum += k * dot(lit, w);

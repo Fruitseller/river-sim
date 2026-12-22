@@ -9,6 +9,9 @@
 #import "passes/light/aue_debug.wgsl"
 #import "passes/light/wet.wgsl"
 
+// Was ein Blatt durchlässt, bezogen auf das, was es zurückwirft: gelbgrün.
+const LEAF_THROUGH = vec3<f32>(0.41, 0.47, 0.14);
+
 fn ggx(n: vec3<f32>, v: vec3<f32>, l: vec3<f32>, roughness: f32, f0: f32) -> f32 {
     let h = normalize(v + l);
     let ndl = max(dot(n, l), 1e-3);
@@ -118,9 +121,9 @@ fn fs_main(in: FullscreenOut) -> @location(0) vec4<f32> {
     let albedo = surface_albedo(s.albedo);
     var c = vec3<f32>(0.0);
     let f0 = 0.04;
+    let foliage = s.class_id == CLASS_VEGETATION && (s.flags & FLAG_FOLIAGE) != 0u;
     if (sw_on(SW_SUN)) {
         let ndl = dot(s.normal, sun_dir);
-        let foliage = s.class_id == CLASS_VEGETATION && (s.flags & FLAG_FOLIAGE) != 0u;
         if (ndl > 0.0 || foliage) {
             var lit = sun_visibility(point);
             if (lit > 0.0 && sw_on(SW_SUN_CONTACT) && s.class_id != CLASS_VEGETATION) {
@@ -138,14 +141,23 @@ fn fs_main(in: FullscreenOut) -> @location(0) vec4<f32> {
                 // Durchscheinendes Laub, am stärksten gegen die Sonne gesehen.
                 let back = 0.5 - 0.5 * ndl;
                 let phase = 0.35 + 1.1 * pow(max(dot(-v, sun_dir), 0.0), 3.0);
-                c += e * albedo * vec3<f32>(0.75, 0.85, 0.25) * (0.55 * back * phase);
+                c += e * albedo * LEAF_THROUGH * (back * phase);
             }
         }
     }
     if (sw_on(SW_SKY_LIGHT)) {
-        let crowns = crown_sky_transmit(point) * surface_ao(s);
+        // Das Kronenfeld enthält auch den eigenen Baum, `surface_ao` rechnet dieselbe Krone
+        // noch einmal: für Bäume gilt die stärkere Verdeckung, nicht das Produkt. Kraut
+        // (Flag 2) steht nicht im Feld.
+        let stand = crown_sky_transmit(point);
+        let tree = s.class_id == CLASS_VEGETATION && (s.flags & 2u) == 0u;
+        let crowns = select(stand * surface_ao(s), min(stand, surface_ao(s)), tree);
         let sky = terrain_sky_light(s.world, s.normal) * crowns;
         c += albedo * (sky + terrain_bounce_light(s.world, s.normal) * crowns);
+        if (foliage) {
+            // Blätter und Nadeln lassen auch das Himmelslicht der Rückseite durch.
+            c += albedo * LEAF_THROUGH * terrain_sky_light(s.world, -s.normal) * crowns;
+        }
         // Himmelsglanz rauer Flächen: Himmel in Spiegelrichtung, so weit
         // verdeckt wie das diffuse Himmelslicht.
         let r = normalize(mix(reflect(-v, s.normal), s.normal, s.roughness * s.roughness));
