@@ -1715,6 +1715,76 @@ fn the_canopy_carries_the_wind() {
     assert!(mean < 0.25, "Windschatten über dem Dach im Mittel {mean}");
 }
 
+/// Übernahme als Ausgleiten: Im ersten Bild zeigt das Gelände des neuen Renderers, was der alte
+/// zeigte (Farbe, Normale, Tiefe), am Ende genau das, was er ohne Vorgänger zeigt.
+#[test]
+fn the_ground_glides_from_the_old_state_into_the_new() {
+    if std::env::var_os("RR_GPU_TESTS").is_none() {
+        return;
+    }
+    let scene = |years: f32| {
+        let dir = std::env::temp_dir().join(format!("rr-gpu-test-gleiten-{years}-{}", std::process::id()));
+        scene::synth::write(&dir, 64).unwrap();
+        let mut scene = scene::Scene::load(&dir).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        for name in ["heights", "filled"] {
+            let mut h = scene.buffer(name).unwrap().f32s().unwrap();
+            for (k, h) in h.iter_mut().enumerate().filter(|(_, h)| **h > 0.0) {
+                *h += years * 0.03 * ((k % 64) as f32 * 0.9).sin() * ((k / 64) as f32 * 0.7).cos();
+            }
+            scene.buffers.get_mut(name).unwrap().bytes = bytemuck::cast_slice(&h).to_vec();
+        }
+        scene
+    };
+    let sets = ["vegetation=0", "clouds=0", "water=0", "boulders=0", "surface_gust=0"];
+    let now = scene(1.0).buffer("heights").unwrap().f32s().unwrap();
+    let views = |t: &mut Rig, dt: f32| {
+        let camera = t.camera;
+        [1.0, 2.0, 3.0].map(|view| {
+            t.r.switches.set("debug_view", view).unwrap();
+            t.r.render(&t.gpu, &camera, 0.0, dt, &t.off.view);
+            t.off.read(&t.gpu)
+        })
+    };
+    // Der alte Stand ist aus früheren Höhen gerechnet und zeigt den Unterschied als V.
+    let mut t = small_rig(scene(0.0), &sets);
+    let camera = t.camera;
+    t.frame(&camera);
+    t.r.set_heights(&now);
+    let old = views(&mut t, 0.0);
+    let dir = renderer::resources::shaders();
+    let build =
+        |t: &Rig| Renderer::new(&t.gpu, scene(1.0), t.r.switches.clone(), &dir, Offscreen::FORMAT, SIZE).unwrap();
+    let mut alone = small_rig(scene(1.0), &sets);
+    alone.frame(&camera);
+    let expected = views(&mut alone, 0.0);
+    let mut next = build(&t);
+    next.set_heights(&now);
+    next.continue_from(&t.r);
+    drop(std::mem::replace(&mut t.r, next));
+    let first = views(&mut t, 0.0);
+    let half = views(&mut t, 0.5 / 3.0);
+    let last = {
+        views(&mut t, 1.0);
+        views(&mut t, 1.0)
+    };
+    renderer::gpu::check_errors().unwrap();
+    // Anteil der Bildpunkte, die sich merklich unterscheiden.
+    let apart = |a: &[u8], b: &[u8]| {
+        let (a, b) = (a.as_chunks::<4>().0, b.as_chunks::<4>().0);
+        a.iter().zip(b).filter(|(a, b)| (0..3).any(|c| a[c].abs_diff(b[c]) > 8)).count() as f32 / a.len() as f32
+    };
+    for (k, what) in ["Farbe", "Normale", "Tiefe"].iter().enumerate() {
+        let [cut, start, end] =
+            [apart(&old[k], &expected[k]), apart(&old[k], &first[k]), apart(&expected[k], &last[k])];
+        let mid = [apart(&old[k], &half[k]), apart(&expected[k], &half[k])];
+        println!("Ausgleiten, {what}: harter Schnitt {cut:.4}, erstes Bild {start:.4}, Mitte {mid:.3?}, Ende {end:.4}");
+        assert!(end < 0.001, "{what}: am Ende nicht der neue Stand ({end})");
+        assert!(start < 0.01 && start < 0.2 * cut.max(0.01), "{what}: das erste Bild springt ({start} von {cut})");
+    }
+    assert!(apart(&old[1], &expected[1]) > 0.05, "der Test sieht keinen Unterschied der Stände");
+}
+
 /// Blöcke stehen auf dem verschobenen Gelände: Hebt `V` die ganze Welt und die Kamera mit
 /// ihr, decken sie dieselben Bildpunkte. Braucht die echte Welt, am kleinen Raster liegt keiner.
 #[test]
