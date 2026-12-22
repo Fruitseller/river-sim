@@ -16,9 +16,10 @@ simbridge = { path = "../simbridge", optional = true }
 
 [dev-dependencies]
 serde_json.workspace = true
-# Nur das Messbeispiel `fields`: Synthese-Vorbereitung und Wind.
+# Nur die Messbeispiele `fields` (Synthese-Vorbereitung und Wind) und `form`.
 renderer = { path = "../renderer" }
 anyhow.workspace = true
+bytemuck.workspace = true
 
 [[test]]
 name = "live"
@@ -42,4 +43,8 @@ required-features = ["bridge"]
 
 [[example]]
 name = "dauer"
+required-features = ["bridge"]
+
+[[example]]
+name = "form"
 required-features = ["bridge"]

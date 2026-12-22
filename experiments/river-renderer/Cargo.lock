@@ -1733,6 +1733,7 @@ name = "sim"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bytemuck",
  "renderer",
  "scene",
  "serde_json",

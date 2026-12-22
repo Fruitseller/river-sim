@@ -404,10 +404,11 @@ impl Renderer {
         self.vegetation_depth(gpu, ortho * look, texels, texels as f32 / size, aggregate)
     }
 
-    /// Stufe 0 eines Rgba8-Felds, zeilenweise.
+    /// Stufe 0 eines Felds aus Rgba8 oder R32Float, zeilenweise.
     pub fn read_field(&self, gpu: &Gpu, name: &str) -> anyhow::Result<Vec<u8>> {
         let t = self.fields.get(name)?.texture;
-        anyhow::ensure!(t.format() == wgpu::TextureFormat::Rgba8Unorm, "`{name}` ist {:?}", t.format());
+        let four_bytes = matches!(t.format(), wgpu::TextureFormat::Rgba8Unorm | wgpu::TextureFormat::R32Float);
+        anyhow::ensure!(four_bytes, "`{name}` ist {:?}", t.format());
         anyhow::ensure!(t.usage().contains(wgpu::TextureUsages::COPY_SRC), "`{name}` ohne COPY_SRC: läse still Nullen");
         let row = (t.width() * 4).next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
         let buffer = gpu.device.buffer(&wgpu::BufferDescriptor {
