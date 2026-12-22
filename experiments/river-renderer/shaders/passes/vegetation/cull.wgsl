@@ -123,6 +123,16 @@ fn behind_terrain(top: vec3<f32>, start: f32) -> bool {
 
 var<private> sky_floor: f32;
 
+// Liegt hier ein breiter Lauf? Die Halbbreite steht auch weit neben ihm im Feld: erst der
+// Uferabstand sagt, ob dort Wasser ist. Sonst schrumpfte der Wald der ganzen Aue.
+fn river_at(flow: texture_2d<f32>, channel: texture_2d<f32>, uv: vec2<f32>) -> f32 {
+    let wide = smoothstep(0.14, 0.28, textureSampleLevel(flow, samp_linear, uv, 1.5).w);
+    if (wide <= 0.0) {
+        return 0.0;
+    }
+    return wide * smoothstep(0.03, -0.03, textureSampleLevel(channel, samp_linear, uv, 0.0).g);
+}
+
 // Freie Sicht auf Flüsse: Aus der Ferne blickt die Kamera flach, und die Bäume sind
 // als Kartensymbol vergrößert; ein Uferwald verdeckte damit ganze Läufe. Liegt in
 // Blickrichtung hinter der Pflanze ein breiter Lauf, bleibt ihr Wipfel unter der
@@ -141,16 +151,11 @@ fn river_sight(p: vec3<f32>, height: f32, dist: f32) -> f32 {
     for (var i = 0; i < 7; i++) {
         let t = reach * (f32(i) + 0.5) / 7.0;
         let q = p.xz - eye.xz / flat_len * t;
-        // Die Halbbreite steht auch weit neben dem Lauf im Feld: erst der Uferabstand sagt,
-        // ob dort Wasser liegt. Sonst schrumpfte der Wald der ganzen Aue.
-        let wide = smoothstep(0.14, 0.28, flow_at_lod(q, 1.5).w) * smoothstep(0.03, -0.03, channel_at(q).shore);
+        let uv = channel_uv(q);
         let cap = clamp(t / reach, 0.25, 1.0);
-        limit.x = min(limit.x, mix(1.0, cap, wide));
+        limit.x = min(limit.x, mix(1.0, cap, river_at(flow_velocity_field, channel_field, uv)));
         if (s < 1.0) {
-            let uv = channel_uv(q);
-            let was = smoothstep(0.14, 0.28, textureSampleLevel(flow_then, samp_linear, uv, 1.5).w)
-                * smoothstep(0.03, -0.03, textureSampleLevel(channel_then, samp_linear, uv, 0.0).g);
-            limit.y = min(limit.y, mix(1.0, cap, was));
+            limit.y = min(limit.y, mix(1.0, cap, river_at(flow_then, channel_then, uv)));
         }
     }
     return mix(1.0, mix(limit.y, limit.x, s), strength);

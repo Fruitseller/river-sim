@@ -5,7 +5,8 @@
 //! genau den Bäumen des Bilds, samt Stämmen und Wind.
 //!
 //! Neu ausgewählt wird nur, wenn sich Ausschnitt, Bestand oder Abstand geändert haben,
-//! neu gezeichnet dazu im Takt des Winds (`WIND_STEP`), nicht je Bild.
+//! beim Ausgleiten im Takt von `GROW_STEP`, neu gezeichnet dazu im Takt des Winds
+//! (`WIND_STEP`), nicht je Bild.
 
 use crate::memory::Tracked;
 use std::cell::Cell;
@@ -22,6 +23,9 @@ const DEPTH_RANGE: f32 = 260.0;
 /// So lange (s) steht der Schatten schwankender Bäume: ihr Ausschlag wächst in der Zeit
 /// um Bruchteile eines Texels.
 const WIND_STEP: f32 = 0.06;
+/// So lange (s) gilt die Auswahl, während ein neuer Stand ausgleitet und Bäume wachsen und
+/// schrumpfen: Sie ist der teure Teil, und in dieser Zeit ändert sich ein Baum um wenige Prozent.
+const GROW_STEP: f32 = 0.15;
 /// Der Ausschnitt bleibt liegen, bis sein Mittelpunkt um diesen Teil der halben Kante
 /// gewandert ist; der Zuschlag in `need` deckt das ab.
 const HOLD: f32 = 0.08;
@@ -57,6 +61,9 @@ struct Drawn {
     view_proj: Mat4,
     eye: Vec3,
     time: f32,
+    /// Zeit der letzten Auswahl, und ob dabei alle Bäume ausgewachsen waren.
+    picked: f32,
+    grown: bool,
 }
 
 impl TreeShadow {
@@ -159,16 +166,16 @@ impl TreeShadow {
             || self.drawn.get().is_none_or(|d| d.view_proj != fit.view_proj || d.eye.distance(eye) > 0.02 * fit.focus);
         let due = self.drawn.get().is_some_and(|d| (ctx.time - d.time).abs() >= WIND_STEP);
         // Beim Ausgleiten wachsen und schrumpfen Bäume, dann reicht Neuzeichnen nicht.
-        let changed = changed || due && ctx.uniforms.settle.y < 1.0;
+        let still = ctx.uniforms.settle.x >= 1.0;
+        let growing = |d: Drawn| !d.grown && (still || (ctx.time - d.picked).abs() >= GROW_STEP);
+        let changed = changed || self.drawn.get().is_some_and(growing);
         let swayed = on && due && ctx.switches.on("veg_wind");
         if !changed && !swayed {
             return;
         }
-        self.drawn.set(Some(Drawn {
-            view_proj: fit.view_proj,
-            eye: if changed { eye } else { self.drawn.get().map_or(eye, |d| d.eye) },
-            time: ctx.time,
-        }));
+        let picked = Drawn { view_proj: fit.view_proj, eye, time: ctx.time, picked: ctx.time, grown: still };
+        let picked = self.drawn.get().filter(|_| !changed).unwrap_or(picked);
+        self.drawn.set(Some(Drawn { view_proj: fit.view_proj, time: ctx.time, ..picked }));
         if on && changed {
             // Umriss und Lücken zählen, nicht das Blatt: gröbere Stufen als im Bild.
             let pixels = 0.2 * self.res as f32 / (2.0 * fit.half);
