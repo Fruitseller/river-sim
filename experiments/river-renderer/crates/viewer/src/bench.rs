@@ -91,6 +91,9 @@ struct Meter {
     seconds: f64,
     section: Section,
     frame: u32,
+    /// Bildnummer über alle Abschnitte: die Bildzeit läuft durch. Spränge sie zurück,
+    /// liefe die Strömungssimulation neu ein, ein Bild von fast 2 s mitten in der Messung.
+    clock: u32,
     started: Instant,
     last: Option<Instant>,
     in_flight: VecDeque<wgpu::SubmissionIndex>,
@@ -117,6 +120,7 @@ impl Meter {
             seconds: 10.0,
             section: Section::Warmup,
             frame: 0,
+            clock: 0,
             started: Instant::now(),
             last: None,
             in_flight: VecDeque::new(),
@@ -159,8 +163,9 @@ impl Meter {
                 let now = Instant::now();
                 ((now - *start).as_secs_f32(), (now - std::mem::replace(last, now)).as_secs_f32())
             }
-            None => (self.frame as f32 / 60.0, 1.0 / 60.0),
+            None => (self.clock as f32 / 60.0, 1.0 / 60.0),
         };
+        self.clock += 1;
         let submission = renderer.render(gpu, camera, time, dt, view);
         self.in_flight.extend(submission);
         if self.in_flight.len() >= IN_FLIGHT {
