@@ -24,11 +24,12 @@ struct AueGround {
     dry: f32,       // Wall, Uferwall eines Altarms
     young: f32,     // dünner Rasen auf hellem Boden
     old: f32,       // tiefgründiger, dunkler Lehm
+    levee: f32,     // davon der Uferwall um einen Altarm
 }
 
 // `px` Texel in Welt, `y` Höhe des Punkts.
 fn aue_ground(xz: vec2<f32>, px: f32, y: f32) -> AueGround {
-    var o = AueGround(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+    var o = AueGround(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
     if (!sw_on(SW_AUE_GROUND)) {
         return o;
     }
@@ -45,7 +46,7 @@ fn aue_ground(xz: vec2<f32>, px: f32, y: f32) -> AueGround {
     let swale = max(-a.line, 0.0);
     let crest = max(a.line, 0.0);
     // `oxbow` gilt nur mit Deckung; am Rand des Betts läuft das Alter durch, also weich.
-    let bed = smoothstep(0.05, 0.45, a.oxbow);
+    let bed = smoothstep(0.03, 0.25, a.oxbow);
     let faded = smoothstep(2500.0, 9000.0, a.age);
     let ragged = cloud(xz * 2.3 + 5.0, 2.3) + 0.5 * cloud(xz * 8.0 + 31.0, 8.0) - 0.75;
     // Wälle und Senken zeichnen sich nur stellenweise ab. Als durchgehende Linien läsen sich
@@ -73,11 +74,13 @@ fn aue_ground(xz: vec2<f32>, px: f32, y: f32) -> AueGround {
     let c = channel_at(xz);
     let still = select(1.0, smoothstep(0.5, 0.9, c.shore), flow_at(xz).w > 1e-3);
     o.mud = a.on * still * (1.0 - smoothstep(0.0, 0.05, y - c.level + 0.02 * ragged));
-    o.peat = a.on * bed * (1.0 - 0.5 * faded);
-    o.wet = a.on * max(trace * smoothstep(0.05, 0.80, swale), bed * (1.0 - 0.5 * faded) * (1.0 - 0.35 * a.fill));
+    // Ein Altarm bleibt eine Sichel, auch nach Jahrtausenden: moorig im Bett, außen der trockene Uferwall.
+    o.peat = a.on * bed * (1.0 - 0.2 * faded);
+    o.wet = a.on * max(trace * smoothstep(0.05, 0.80, swale), bed * (1.0 - 0.2 * faded) * (1.0 - 0.25 * a.fill));
     o.dark = 0.6 * o.wet + 0.25 * a.on * max(-a.scarp, 0.0);
     let levee = smoothstep(0.95, 1.20, a.oxq) * (1.0 - smoothstep(1.35, 1.75, a.oxq));
-    o.dry = a.on * max(trace * crest, 0.8 * levee * (1.0 - 0.6 * faded));
+    o.levee = a.on * levee * (1.0 - 0.35 * faded);
+    o.dry = max(a.on * trace * crest, o.levee);
     o.young = a.on * (1.0 - bed) * (1.0 - smoothstep(1500.0, 5500.0, age));
     o.old = a.on * smoothstep(6000.0, 14000.0, age);
     return o;

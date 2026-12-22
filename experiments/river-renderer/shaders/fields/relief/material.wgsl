@@ -505,9 +505,11 @@ fn ground_material(g_in: GroundPoint) -> Material {
             l = over(l, forest_floor(g, l), 0.85 * smoothstep(0.0, 1.0, wood + 0.7 * (cloud(xz * 3.0, 3.0) - 0.5)), 1.0);
         }
         if (aue.on > 0.01) {
-            // Sand und Schluff, noch lückig; Torf im Altarm; Schlick am Stillwasser.
+            // Sand und Schluff, noch lückig; fahler Rasen auf dem Uferwall des Altarms, Torf in
+            // seinem Bett; Schlick am Stillwasser.
+            l = over(l, Layer(vec3<f32>(0.235, 0.205, 0.120), l.bump * 0.8, 0.90, 0.45), 0.60 * aue.levee, 1.5);
             l = over(l, Layer(vec3<f32>(0.235, 0.198, 0.140), l.bump * 0.4, 0.88, 0.42), 0.85 * aue.loam, 2.0);
-            l = over(l, Layer(vec3<f32>(0.072, 0.062, 0.036), l.bump * 0.6, 0.70, 0.40), 0.75 * aue.peat, 2.0);
+            l = over(l, Layer(vec3<f32>(0.062, 0.054, 0.034), l.bump * 0.6, 0.70, 0.40), 0.95 * aue.peat, 2.0);
             l = over(l, Layer(vec3<f32>(0.080, 0.070, 0.050), l.bump * 0.3, 0.35, 0.35), aue.mud, 2.0);
             l.albedo *= 1.0 - 0.35 * aue.dark;
         }
