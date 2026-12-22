@@ -100,7 +100,7 @@ fn wall_level(fields: &AueFields, phase: f32, level: usize, old: f32) -> [f32; 2
 fn edge_profile(d: f32) -> f32 {
     let top = 0.45 * (1.0 - smoothstep(0.06, 0.40, d));
     let foot = -0.55 * (1.0 - smoothstep(0.10, 0.48, -d));
-    lerp(foot, top, smoothstep(-0.10, 0.07, d))
+    lerp(foot, top, smoothstep(-0.17, 0.13, d))
 }
 
 /// Die vier Texel um `uv` und ihre bilinearen Anteile, am Rand geklemmt.

@@ -114,7 +114,7 @@ fn wall_level(phase: f32, level: u32, old: f32) -> vec2<f32> {
 fn edge_profile(d: f32) -> f32 {
     let top = 0.45 * (1.0 - smoothstep(0.06, 0.40, d));
     let foot = -0.55 * (1.0 - smoothstep(0.10, 0.48, -d));
-    return mix(foot, top, smoothstep(-0.10, 0.07, d));
+    return mix(foot, top, smoothstep(-0.17, 0.13, d));
 }
 
 fn aue_at(xz: vec2<f32>, px: f32) -> Aue {
