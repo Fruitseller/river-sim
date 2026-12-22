@@ -518,6 +518,7 @@ gemeinsamen Helfern des Lichts. Kies und Nässe malt das Gelände (`fields/relie
 | `channel_carve` · `channel_res` · `river_min_q` · `river_boulders` | Einschnitt · Rasterkante · kleinster Bach · Blöcke (die letzten drei beim Start) |
 | `water` · `water_bed` | Wasserfläche · Ufermaterial als Abziehbild (Vergleich, Vorgabe aus) |
 | `water_refraction` `water_absorb` `water_reflect` `water_terrain_reflection` `water_caustics` `water_quality` | Optik, Farbe aus den mitgeführten Stoffen |
+| `water_lean` · `water_still` | Sparweg in der Ferne · Altarme als Spiegel (beide für das A/B) |
 | `water_waves` `water_wind` `water_flow` `water_rapids` `water_foam` `water_foam_life` `water_surf` `water_spray` | Bewegung, Schaum, Gischt |
 | `water_sim` `water_sim_bind` `water_sim_warmup` `water_swell` | Simulation, Bindung ans analytische Feld, Einlauf, Dünung |
 | `water_min_px` | Mindestbreite eines Laufs in der Totale |

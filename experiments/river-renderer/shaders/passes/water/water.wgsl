@@ -117,6 +117,11 @@ fn tile_lod(footprint: f32, size: f32) -> f32 {
 }
 
 fn wave_layer(xz: vec2<f32>, layer: u32, gain: f32, fp: Footprint, acc: ptr<function, Waves>) {
+    // Kleiner als ein Pixel: statt der Kachel gilt ihre mittlere Steigung (`spectrum`).
+    if (layer == 2u && sw_on(SW_WATER_LEAN) && fp.mean > 0.10) {
+        (*acc).variance += gain * gain * 0.0072;
+        return;
+    }
     // Je Stufe gedreht, damit sich die Kacheln nicht aufeinander abbilden; die
     // Laufrichtung gleicht `spectrum` in passes/water/mod.rs aus.
     let a = f32(layer) * 0.9 + 0.3;
@@ -179,6 +184,106 @@ fn standing_waves(xz: vec2<f32>, dir: vec2<f32>, lambda: f32) -> vec3<f32> {
         }
     }
     return out;
+}
+
+// --- Altarm -----------------------------------------------------------------
+
+// Freie Wasserstrecke gegen den Wind (Welt), grob in vier Schritten.
+fn open_reach(xz: vec2<f32>, wind: vec2<f32>) -> f32 {
+    var d = 0.15;
+    var clear = 0.0;
+    for (var i = 0; i < 5; i++) {
+        if (channel_at(xz - wind * d).shore > 0.0) { break; }
+        clear = d;
+        d *= 2.1;
+    }
+    return clear;
+}
+
+// Ab und zu springt ein Fisch: ein Ring, der ausläuft und vergeht. Steigung.
+fn fish_ring(xz: vec2<f32>) -> vec2<f32> {
+    let cell = 1.3;
+    let c = floor(xz / cell);
+    let h = hash2(c + 71.0);
+    let period = 9.0 + 8.0 * h.z;
+    let age = fract(frame.time.x / period + h.w) * period;
+    let to = xz - (c + 0.35 + 0.30 * h.xy) * cell;
+    let r = length(to);
+    let front = (r - 0.10 * age) / 0.022;
+    let gone = exp(-1.1 * age) * smoothstep(0.0, 0.15, age);
+    return to / max(r, 1e-3) * gone * 0.35 * exp(-0.5 * front * front) * cos(2.4 * front);
+}
+
+// Spiegelbild aus dem fertigen Bild: so stehen auch Uferbäume und die Kontur des Fels
+// darin. Verfehlt der Strahl alles Sichtbare, gilt das Weltfeld.
+fn still_mirror(origin: vec3<f32>, dir: vec3<f32>) -> vec3<f32> {
+    let cam = frame.camera_pos.xyz;
+    let size = vec2<f32>(textureDimensions(image_color));
+    let world = scene_ray(origin, dir, 0.004);
+    var before = 0.02;
+    var t = 0.05;
+    for (var i = 0; i < 26; i++) {
+        let p = origin + dir * t;
+        let at = project(p);
+        if (any(at.xy < vec2<f32>(0.0)) || any(at.xy > vec2<f32>(1.0))) { break; }
+        let d = depth_at(vec2<i32>(at.xy * size));
+        if (d > 0.0) {
+            let behind = distance(cam, p) - distance(cam, world_from_depth(at.xy, d));
+            if (behind > 0.004 && behind < 0.12 + 0.35 * (t - before)) {
+                // Einschachteln zwischen dem letzten freien Punkt und dem Treffer.
+                var lo = before;
+                var hi = t;
+                for (var k = 0; k < 4; k++) {
+                    let mid = 0.5 * (lo + hi);
+                    let q = origin + dir * mid;
+                    let u = project(q);
+                    let hit = distance(cam, q) > distance(cam, world_from_depth(u.xy, max(depth_at(vec2<i32>(u.xy * size)), 1e-7)));
+                    lo = select(mid, lo, hit);
+                    hi = select(hi, mid, hit);
+                }
+                let u = project(origin + dir * hi).xy;
+                let rim = min(min(u.x, 1.0 - u.x), min(u.y, 1.0 - u.y));
+                return mix(world, textureSampleLevel(image_color, samp_linear, u, 0.0).rgb, smoothstep(0.0, 0.06, rim));
+            }
+        }
+        before = t;
+        t *= 1.24;
+    }
+    return world;
+}
+
+// --- Spiegel ----------------------------------------------------------------
+
+// Kann der Strahl das Land überhaupt treffen? Kreis um die Insel, höchster Gipfel.
+fn may_hit_land(origin: vec3<f32>, dir: vec3<f32>) -> bool {
+    let to = frame.field_rect.xy + 0.5 * frame.field_rect.w - origin.xz;
+    let radius = 0.46 * frame.field_rect.w;
+    let len2 = max(dot(dir.xz, dir.xz), 1e-6);
+    let t = dot(to, dir.xz) / len2;
+    let side2 = dot(to, to) - t * t * len2;
+    if (side2 > radius * radius) {
+        return false;
+    }
+    let reach = sqrt((radius * radius - side2) / len2);
+    let enter = max(t - reach, 0.0);
+    let peak = textureLoad(height_minmax, vec2<i32>(0), i32(textureNumLevels(height_minmax)) - 1).y;
+    return t + reach > 0.0 && origin.y + dir.y * enter < peak;
+}
+
+// Spiegelbild des Wassers. In der Ferne mittelt ein Pixel über viele Wellen: ein Strahl
+// mit grober Stufe genügt, und wo kein Land im Weg stehen kann, fragt er nur den Himmel.
+fn mirror_radiance(origin: vec3<f32>, dir: vec3<f32>, spread: f32, footprint: f32, calm: f32) -> vec3<f32> {
+    if (calm > 0.5) {
+        return still_mirror(origin, dir);
+    }
+    if (!sw_on(SW_WATER_LEAN) || footprint < 0.03) {
+        return scene_radiance(origin, dir, spread);
+    }
+    if (may_hit_land(origin, dir)) {
+        return scene_ray(origin, dir, spread);
+    }
+    let sky = shower_sky(origin, dir, sky_radiance(vec3<f32>(dir.x, max(dir.y, 0.004), dir.z)), spread);
+    return cloud_mirror(origin, dir, spread, sky);
 }
 
 // --- Schaum -----------------------------------------------------------------
@@ -260,9 +365,12 @@ fn breeze(air: Wind, xz: vec2<f32>, footprint: f32) -> Breeze {
     // Kapillarwellen: Kämme quer zum Wind, langsam mit ihm.
     var steep = 0.0;
     var lost = 0.0;
-    for (var i = 0; i < 2; i++) {
-        let len = select(0.30, 0.62, i == 0);
-        let k = vec2<f32>(at.x - select(0.16, 0.24, i == 0) * t, at.y) / vec2<f32>(len, 2.1 * len);
+    // Fern sind die Kämme kleiner als ein Pixel: nur ihre Rauheit bleibt.
+    let drawn = select(2, 0, sw_on(SW_WATER_LEAN) && footprint > 0.10);
+    if (drawn == 0) { lost = 1.0; }
+    for (var i = 0; i < drawn; i++) {
+        let len = select(0.21, 0.40, i == 0);
+        let k = vec2<f32>(at.x - select(0.16, 0.24, i == 0) * t, at.y) / vec2<f32>(len, 1.6 * len);
         let lod = tile_lod(footprint, len);
         let h = 0.012;
         steep += 0.015 * (textureSampleLevel(noise_tile, samp_repeat, k + vec2<f32>(h, 0.0), lod).g
@@ -270,7 +378,7 @@ fn breeze(air: Wind, xz: vec2<f32>, footprint: f32) -> Breeze {
         lost += 0.5 * smoothstep(1.0, 4.0, lod);
     }
     // Der Spiegel wird vor allem matt; die einzelnen Kämme bleiben beiläufig.
-    let gain = 0.10 * min(air.mean, 1.0) + 0.85 * paw;
+    let gain = 0.10 * min(air.mean, 1.0) + 0.60 * paw;
     return Breeze(air.dir * steep * gain, paw * (0.020 + 0.012 * lost), paw);
 }
 
@@ -366,14 +474,22 @@ fn water_body(tint: vec3<f32>, sea: f32, lake: f32, bubbles: f32) -> Body {
 // Wolkenschatten auf dem Meer: Wasser streut seitlich, und keine Struktur des
 // Bodens bricht den Rand. Hart gelesen läge er als Tintenfleck auf der Fläche. Nur
 // die Kumuli: die Schauerdecke ist in ihrer Karte schon weich.
+var<private> cumulus_known: f32 = -1.0;
+
 fn sea_cumulus_sun(e: vec3<f32>) -> f32 {
+    if (cumulus_known >= 0.0) {
+        return cumulus_known;
+    }
     var sum = cumulus_sun_transmit(e);
-    for (var i = 0; i < 8; i++) {
+    let taps = select(8, 4, sw_on(SW_WATER_LEAN));
+    for (var i = 0; i < taps; i++) {
         let a = f32(i) * 2.399963;
-        let r = 2.6 * sqrt((f32(i) + 0.7) / 8.0);
+        let r = 2.6 * sqrt((f32(i) + 0.7) / f32(taps));
         sum += cumulus_sun_transmit(e + vec3<f32>(cos(a) * r, 0.0, sin(a) * r));
     }
-    return sum / 9.0;
+    // Unter Quellwolken bleibt das Meer hell: das Licht streut im Wasser zur Seite.
+    cumulus_known = mix(0.30, 1.0, sum / f32(taps + 1));
+    return cumulus_known;
 }
 
 fn water_sun(e: vec3<f32>, uv: vec2<f32>, from_coast: f32) -> f32 {
@@ -565,7 +681,15 @@ fn fs_main(in: FullscreenOut) -> Out {
     var at_fall = vec2<f32>(0.0);   // Gefälle des Spiegels W
     // Im Sturz, auch auf dessen flachen Absätzen: dort läge sonst grünes Wasser mitten im Fall.
     let plunge = river * smoothstep(0.5, 0.8, flow_at_lod(e.xz, 3.0).z);
-    let blow = wind_at(e.xz, 0.05, frame.time.x);
+    var blow = wind_at(e.xz, 0.05, frame.time.x);
+    // Das Windfeld endet mit der Sim-Fläche; draußen und ein Stück vor der Küste weht es
+    // wieder frei, sonst stünde sein Rand als Kante auf dem Meer.
+    blow.mean = mix(blow.mean, 1.0, at_sea * max(smoothstep(1.0, 9.0, coast.x), 1.0 - inside));
+    // Altarm: wie viel Wellen er haben kann, sagt die freie Strecke gegen den Wind.
+    var calm = 0.0;
+    if (still > 0.0 && sw_on(SW_WATER_STILL)) {
+        calm = still * (1.0 - smoothstep(0.7, 3.0, open_reach(e.xz, blow.dir)));
+    }
     if (at_sea > 0.0 && sw_on(SW_WATER_WAVES)) {
         // Im Flachen wird die Dünung kürzer und leiser, die Brandung übernimmt.
         let calm = mix(0.35, 1.0, smoothstep(0.0, 3.0, mix(4.0, coast.x, inside)));
@@ -597,7 +721,7 @@ fn fs_main(in: FullscreenOut) -> Out {
     }
     if (lake > 0.0 && sw_on(SW_WATER_WAVES)) {
         // Auf Seen und Altarmen ist der Wind die einzige Bewegung.
-        let blown = 0.25 + 0.75 * min(blow.mean, 1.0) + 0.8 * blow.gust;
+        let blown = (0.25 + 0.75 * min(blow.mean, 1.0) + 0.8 * blow.gust) * (1.0 - calm);
         wave_layer(e.xz, 1u, lake * 0.12 * blown, fp, &w);
         wave_layer(e.xz, 2u, lake * 0.28 * blown, fp, &w);
     }
@@ -669,9 +793,11 @@ fn fs_main(in: FullscreenOut) -> Out {
     if (sw_on(SW_WATER_WIND) && inside > 0.0) {
         let b = breeze(blow, e.xz, footprint);
         let seen = inside * (1.0 - smoothstep(0.3, 0.8, foam)) * (1.0 - plunge) * mix(1.0, 0.6, at_sea);
-        w.slope += b.slope * seen;
-        w.variance += b.variance * seen;
-        paw = b.paw * min(seen, 1.0);
+        // Im geschützten Altarm bleibt davon fast nichts.
+        let felt = seen * (1.0 - 0.97 * calm);
+        w.slope += b.slope * felt;
+        w.variance += b.variance * felt;
+        paw = b.paw * min(felt, 1.0);
     }
     // Becken unter dem Fall: am Aufprall brodelt es, Ringe laufen aus und tragen Schaum,
     // den die Strömung stromab zerreißt (Simulation).
@@ -693,6 +819,13 @@ fn fs_main(in: FullscreenOut) -> Out {
         w.variance += 0.06 * churn;
         foam = max(foam, max(churn * mix(0.55, 1.0, lacework), ring * smoothstep(0.35, 0.75, lacework) * 0.85));
         aeration = max(aeration, smoothstep(0.05, 0.6, here.boil));
+    }
+    // Was das Spiegelbild kurz auflöst: ein Fischring, eine verirrte Katzenpfote.
+    if (calm > 0.0) {
+        w.slope += calm * fish_ring(e.xz);
+        let t = frame.time.x;
+        let stray = textureSampleLevel(noise_tile, samp_repeat, (e.xz - 0.30 * t * blow.dir) / 2.3, tile_lod(footprint, 2.3)).r;
+        w.variance += calm * 0.006 * blow.gust * smoothstep(0.62, 0.80, stray);
     }
     if (se.on > 0.0) {
         // Steile Fronten brechen, statt den Strand zu spiegeln: gedämpft, der Rest
@@ -819,11 +952,12 @@ fn fs_main(in: FullscreenOut) -> Out {
         let fixed = textureSampleLevel(quality_field, samp_linear, sim_uv(e.xz), 0.0).rgb * (1.0 - at_sea);
         tint = mix(fixed, carried.yzw, se.on) + vec3<f32>(0.6, 0.1, 0.0) * plume;
     }
+    tint.z *= mix(1.0, 0.40, still); // nur ein Hauch Braun vom Laub
     var body = water_body(tint, at_sea, lake, aeration);
-    // Altwasser über Faulschlamm: der flache Grund schimmert nicht durch, das Bild macht der
-    // Spiegel.
-    body.extinction *= mix(1.0, 3.2, still);
-    body.scatter *= mix(1.0, 0.40, still);
+    // Altwasser: klar und dunkel, im Flachen scheint der Grund durch. Schwarz ist es nicht,
+    // seine Farbe macht der Spiegel.
+    body.extinction *= mix(1.0, 1.5, still);
+    body.scatter *= mix(1.0, 0.65, still);
     let up = vec3<f32>(0.0, 1.0, 0.0);
     let light = water_light(e, up, body_sun);
     // `own` leuchtet ab der Oberfläche und bekommt gleich die Luft davor; der Grund
@@ -844,8 +978,11 @@ fn fs_main(in: FullscreenOut) -> Out {
     // Meer ziehen Böen und Lee als rauere und glattere Streifen darüber.
     var slope2 = 0.0015 + min(w.variance, 0.2);
     slope2 *= mix(1.0, sea_slope2(e.xz) / SEA_SLOPE2_MEAN, at_sea);
+    slope2 = mix(slope2, 0.00002 + min(w.variance, 0.2), calm);
     let wavy = water_mirror(n, v, slope2);
-    let f = wavy.fresnel;
+    // Gestaltet: senkrecht gesehen spiegelte Wasser nur 2 %. Der Altarm soll auch von oben
+    // sein Ufer zeigen, als Gegenpol zum Fluss.
+    let f = mix(wavy.fresnel, 0.20 + 0.80 * wavy.fresnel, calm);
     let r = wavy.dir;
     if (sw_on(SW_WATER_REFLECT)) {
         var mirror = sky_radiance(r);
@@ -857,13 +994,13 @@ fn fs_main(in: FullscreenOut) -> Out {
             if (wide > 0.0) {
                 // In der Brandung spiegelt das Wasser kein Bild, nur einen Ton: sonst stünde
                 // der Strand als sandfarbener Fleck in jeder Wellenfront.
-                mirror = scene_radiance(e, r, max(wavy.spread, 0.45 * at_sea * se.on)) * wide;
+                mirror = mirror_radiance(e, r, max(wavy.spread, 0.45 * at_sea * se.on), footprint, calm) * wide;
             }
             if (wide < 1.0) {
                 mirror += terrain_sky_light(e, up) * (1.0 - wide);
             }
         }
-        own = own * (1.0 - f) + mirror * f + sun_glint_lit(e, n, v, slope2, sun);
+        own = own * (1.0 - f) + mirror * f + sun_glint_lit(e, n, v, max(slope2, 0.0006), sun);
         ground *= 1.0 - f;
     }
 

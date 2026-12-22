@@ -32,8 +32,12 @@ pub const SWITCHES: &[Switch] = &[
     Switch { name: "water_waves", default: 1.0, doc: "Wellen auf See und Meer" },
     Switch { name: "water_flow", default: 1.0, doc: "Strömung: transportierte Kräuselung und Fäden" },
     Switch {
-        name: "water_wind", default: 1.0, doc: "Kräuselung durch Böen (an/aus; die Stärke regelt wind_gust)"
+        name: "water_lean",
+        default: 1.0,
+        doc: "Fern billiger: ein Spiegelstrahl, weniger Wellen und Wolkenabgriffe",
     },
+    Switch { name: "water_still", default: 1.0, doc: "Altarme als Spiegel statt gekräuselt" },
+    Switch { name: "water_wind", default: 1.0, doc: "Kräuselung durch Böen (an/aus; die Stärke regelt wind_gust)" },
     Switch { name: "water_rapids", default: 1.0, doc: "stehende Wellen und Weißwasser an Riffeln" },
     Switch { name: "water_foam", default: 1.0, doc: "Schaumstärke" },
     Switch { name: "water_min_px", default: 2.4, doc: "Mindestbreite eines Laufs in der Totale (Pixel)" },
@@ -428,7 +432,7 @@ fn spectrum() -> Vec<[f32; 4]> {
         for _ in 0..WAVES {
             // 3 … 24 Wellen je Kachel, logarithmisch verteilt.
             let m = 3.0 * 8.0f32.powf(random(&mut seed));
-            let spread = heading + (random(&mut seed) + random(&mut seed) - 1.0) * 1.3;
+            let spread = heading + (random(&mut seed) + random(&mut seed) - 1.0) * 1.9;
             let k = [(m * spread.cos()).round(), (m * spread.sin()).round()].map(|v| v * std::f32::consts::TAU / size);
             let len = k[0].hypot(k[1]).max(1e-3);
             out.push([k[0], k[1], slope / len, random(&mut seed) * std::f32::consts::TAU]);

@@ -137,11 +137,11 @@ fn vs_main(@builtin(vertex_index) corner: u32, @builtin(instance_index) k: u32) 
         }
         // Im Wind zerreißt sie schneller.
         let torn = clamp(length(speed.xz) / 0.9, 0.0, 1.0);
-        radius = mix(0.030, 0.30, sqrt(t)) * mix(0.6, 1.3, s.y) * mix(0.6, 1.0, strength);
+        radius = mix(0.022, 0.24, sqrt(t)) * mix(0.5, 1.4, s.y) * mix(0.6, 1.0, strength);
         at += (vec3<f32>(s.x, s.z, s.w) - 0.5) * vec3<f32>(1.0, 0.7, 1.0) * 1.1 * radius;
         // Am Aufprall noch klar, dicht wird sie erst im Aufsteigen: das Becken bleibt offen.
         // Dünn genug, dass man durch alle Schwaden zugleich noch den Aufprall sieht.
-        alpha = mix(0.052, 0.030, torn) * smoothstep(0.02, 0.38, t) * pow(1.0 - t, 1.2);
+        alpha = mix(0.034, 0.022, torn) * smoothstep(0.02, 0.45, t) * pow(1.0 - t, 1.2);
     } else {
         at += v * sec + vec3<f32>(0.0, -0.5 * up * sec * sec, 0.0);
         speed = v - vec3<f32>(0.0, up * sec, 0.0);
@@ -164,7 +164,7 @@ fn vs_main(@builtin(vertex_index) corner: u32, @builtin(instance_index) k: u32) 
     let flat_speed = vec2<f32>(dot(speed, right), dot(speed, over));
     let pace = length(flat_speed);
     let axis = select(vec2<f32>(1.0, 0.0), flat_speed / max(pace, 1e-4), pace > 0.02);
-    let stretch = 1.0 + select(min(pace * 0.045 / shown, 4.0), min(2.2 * pace, 1.6), mist);
+    let stretch = 1.0 + select(min(pace * 0.045 / shown, 4.0), min(0.9 + 3.0 * pace, 2.6), mist);
     let uv = vec2<f32>(f32(corner & 1u), f32(corner >> 1u)) * 2.0 - 1.0;
     let q = (axis * uv.x * stretch + vec2<f32>(-axis.y, axis.x) * uv.y) * shown;
     let point = at + right * q.x + over * q.y;
