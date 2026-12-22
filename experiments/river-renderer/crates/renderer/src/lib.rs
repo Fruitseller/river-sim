@@ -447,6 +447,13 @@ impl Renderer {
         self.scale = scale;
     }
 
+    /// 1 / Bildhöhe für die Wahl der Detailstufen: die gewählte Auflösung, nicht die geregelte.
+    /// Sonst wechselte mit ihr auch die Geometrie.
+    fn lod_texel(&self) -> f32 {
+        let nominal = internal_size(self.targets.output, self.switches.get("render_scale"));
+        1.0 / if self.scale.is_some() { nominal[1] } else { self.targets.size[1] } as f32
+    }
+
     /// Legt die Ziele neu an, wenn Ausgabegröße oder interne Auflösung nicht mehr passen.
     fn fit_targets(&mut self, gpu: &Gpu, output: [u32; 2]) {
         let free = self.accumulated.is_none();
@@ -541,6 +548,7 @@ impl Renderer {
         let input = FrameInput {
             camera,
             size: self.targets.size,
+            output: self.targets.output,
             time: 0.0,
             dt: 0.0,
             frame_index: 0,
@@ -550,6 +558,7 @@ impl Renderer {
         };
         let mut uniforms = FrameUniforms::new(&self.scene.manifest, &input);
         fields::light::apply_sun(&mut uniforms, &self.switches);
+        uniforms.sun_color.w = self.lod_texel();
         self.frame.update(&gpu.queue, &uniforms, &self.switches);
         let mut encoder = gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("advance") });
         let ctx = FrameCtx {
@@ -620,10 +629,7 @@ impl Renderer {
         // Das Vorbild zählt mit: Im letzten Bild ist die Form fertig, die Bewegung noch nicht.
         uniforms.sun_dir.w = most + if before < 1.0 { fields::rest::MOST } else { 0.0 };
         uniforms.camera.w = self.focus;
-        // Detailstufen nach der gewählten, nicht nach der geregelten Auflösung: Sonst
-        // wechselte mit ihr auch die Geometrie.
-        let nominal = internal_size(self.targets.output, self.switches.get("render_scale"));
-        uniforms.sun_color.w = if self.scale.is_some() { 1.0 / nominal[1] as f32 } else { uniforms.viewport.w };
+        uniforms.sun_color.w = self.lod_texel();
         uniforms.jitter.z = if taa { scale.log2() } else { 0.0 };
         // Neuer Stand (Schalter, Shader): das gesammelte Vorbild zeigt etwas anderes.
         let same = self.seen.as_deref().is_some_and(|old| self.switches.same_except(old, CONTINUOUS));
