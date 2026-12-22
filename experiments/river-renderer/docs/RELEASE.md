@@ -45,7 +45,7 @@ RiverSim.app/
       shaders/            Kopie von experiments/river-renderer/shaders/
       materials/          scan_albedo.png, scan_normal.png, MANIFEST.md (CC0, Herkunft dort)
       paths/              Kamerafahrten (Kamerafahrten für `rr path`)
-      LICENSE, NOTICE
+      LICENSE, NOTICE, THIRD-PARTY-LICENSES.txt
 ```
 
 Alles ist ad hoc signiert (`codesign --sign -`), nicht notarisiert. Die
@@ -55,16 +55,28 @@ Prüfsumme prüft man nach dem Herunterladen mit:
 shasum -a 256 -c RiverSim-v0.3.0-macos-arm64.zip.sha256
 ```
 
-Bedienung: **Doppelklick** erzeugt die Insel zu Seed 1337 (rund 10 s Ladebild) und
+Bedienung: **Doppelklick** erzeugt die Insel zu Seed 1337 (Ladebild rund 10 s, beim allerersten Start rund 30 s) und
 startet das Spiel. Tasten und weitere Aufrufe:
 
 ```sh
 RiverSim.app/Contents/MacOS/RiverSim --help
 ```
 
-Lizenzhinweise der eingebundenen Rust-Crates (wgpu, winit, image, …) liegen
-noch NICHT bei; für eine öffentliche Verteilung fehlt also eine
-Drittlizenz-Liste (z. B. mit `cargo about` erzeugt). Offener Punkt.
+**Verteilt wird nur das ZIP aus CI.** Ein lokal gepacktes Bundle enthält Pfade aus dem
+Home-Verzeichnis dessen, der es gebaut hat, und ist nur zum eigenen Ausprobieren da.
+
+## Drittlizenzen
+
+`THIRD-PARTY-LICENSES.txt` nennt die eingebundenen Rust-Crates samt Lizenztexten und ist
+eingecheckt. `scripts/package-macos.sh` vergleicht sie mit `cargo tree` und bricht ab, wenn
+eine Bibliothek fehlt; der Runner braucht dafür kein weiteres Werkzeug. Nach einer Änderung
+an den Abhängigkeiten neu erzeugen (`cargo-about` 0.9.3, Regeln in `about.toml`, Vorlage
+`about.hbs`), aus `experiments/river-renderer/`:
+
+```sh
+cargo about generate --locked -m crates/game/Cargo.toml --features bridge \
+    about.hbs -o THIRD-PARTY-LICENSES.txt
+```
 
 ## Öffnen ohne Notarisierung (Gatekeeper)
 

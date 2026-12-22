@@ -79,6 +79,16 @@ for f in LICENSE NOTICE; do
     [ -f "$repo_root/$f" ] || fail "Lizenztext fehlt: $repo_root/$f"
 done
 
+# Die eingecheckte Lizenzliste muss jede Bibliothek nennen, die im Programm steckt.
+licenses="$rr_root/THIRD-PARTY-LICENSES.txt"
+[ -f "$licenses" ] || fail "Lizenzliste fehlt: $licenses"
+crates="$(cd "$rr_root" && cargo tree -p game --features bridge -e normal --locked \
+    --target aarch64-apple-darwin --prefix none --format '{p}')" || fail "cargo tree scheitert"
+missing="$(printf '%s\n' "$crates" | grep -v '(/' | sed -E 's/^([^ ]+) v([^ ]+).*/  \1 \2/' | sort -u \
+    | while IFS= read -r c; do grep -qE "^$c( |\$)" "$licenses" || echo "$c"; done)"
+[ -z "$missing" ] || fail "THIRD-PARTY-LICENSES.txt ist veraltet (docs/RELEASE.md § Drittlizenzen), es fehlt:
+$missing"
+
 if [ ${#dylibs[@]} -eq 0 ] && [ -d "$rr_root/simbridge/.build/release" ]; then
     while IFS= read -r -d '' lib; do
         dylibs+=("$lib")
@@ -115,7 +125,7 @@ cp "$materials/scan_albedo.png" "$materials/scan_normal.png" "$materials/MANIFES
 if [ -d "$paths_dir" ]; then
     cp -R "$paths_dir" "$contents/Resources/paths"
 fi
-cp "$repo_root/LICENSE" "$repo_root/NOTICE" "$contents/Resources/"
+cp "$repo_root/LICENSE" "$repo_root/NOTICE" "$licenses" "$contents/Resources/"
 
 cat > "$contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>

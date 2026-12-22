@@ -4,6 +4,7 @@ description = "Die laufende Welt für das Spiel: Befehle hinein, Pakete heraus (
 edition.workspace = true
 version.workspace = true
 license.workspace = true
+publish = false
 
 [features]
 # Die echte Simulation (`LiveWorld::start`). Braucht Swift, s. crates/simbridge/README.md.

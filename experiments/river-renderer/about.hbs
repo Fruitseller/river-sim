@@ -1,0 +1,15 @@
+RiverSim enthält die folgenden Bibliotheken Dritter (Rust-Crates) unter ihren Lizenzen.
+Nennt ein Lizenztext keinen Urheber, sind es die bei der Bibliothek genannten Autoren.
+Die Lizenz von RiverSim selbst steht in LICENSE, weitere Herkunftshinweise in NOTICE.
+{{#each licenses}}
+
+================================================================================
+{{{name}}} ({{id}})
+
+{{#each used_by}}
+  {{crate.name}} {{crate.version}}{{#if crate.repository}}  {{{crate.repository}}}{{/if}}{{#if crate.authors}}
+      {{#each crate.authors}}{{{this}}}{{#unless @last}}, {{/unless}}{{/each}}{{/if}}
+{{/each}}
+--------------------------------------------------------------------------------
+{{{text}}}
+{{/each}}
