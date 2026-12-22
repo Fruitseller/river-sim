@@ -37,6 +37,7 @@ pub struct Memory {
     /// Jahr des letzten Stands, `None` = leer.
     year: Option<f64>,
     /// Je Zeile des Rasters die Texel, an denen etwas zu sehen ist oder war, aufsteigend.
+    /// Höchstens jeder einmal, also nie mehr als das Raster (270 MiB); was ausgeglitten ist, fällt weg.
     rows: Vec<Vec<Texel>>,
 }
 
@@ -100,7 +101,10 @@ impl Memory {
                     None => Texel::settled(k, &to),
                 })
             };
-            (row * res..(row + 1) * res).filter_map(one).collect()
+            let mut texels: Vec<Texel> = (row * res..(row + 1) * res).filter_map(one).collect();
+            // Bleibt bis zum nächsten Stand liegen, der Vorrat vom Wachsen wäre ein Drittel davon.
+            texels.shrink_to_fit();
+            texels
         });
         self.year = Some(year);
         passed
@@ -235,6 +239,25 @@ mod tests {
         };
         let (one, many) = (run(1), run(24));
         assert!((0..4).all(|k| (one[k] - many[k]).abs() < 2e-3 * one[k].abs().max(1.0)), "{one:?} {many:?}");
+    }
+
+    /// Eine Aue, die mit jedem Stand weiterwandert, lässt nichts liegen.
+    #[test]
+    fn the_memory_does_not_grow_with_the_states() {
+        const RES: usize = 64;
+        let mut memory = Memory::default();
+        let mut bytes = Vec::new();
+        for state in 0..=200 {
+            let target = |k: usize, had: bool| {
+                let on = f32::from((k + RES - state % RES) % RES < 8);
+                let values = [on, 0.0, 4.0, -1.0, 0.0, 15000.0, 0.0, 0.0, 0.0];
+                (had || on > 0.0).then_some(Target { values, dry: [1.0; 2] })
+            };
+            let passed = memory.step(20000.0 + 20.0 * state as f64, RES, target);
+            memory.heights(passed, |k| 0.05 * f32::from((k + RES - state % RES) % RES < 8)).for_each(drop);
+            bytes.push(memory.rows.iter().map(|r| r.capacity() * size_of::<Texel>()).sum::<usize>());
+        }
+        assert!(bytes[20] > bytes[0] && bytes[200] <= bytes[20], "{bytes:?}");
     }
 
     /// Was aus dem Wasser auftaucht, war vorher nicht zu sehen und ist sofort am Ziel, aber
