@@ -1,0 +1,100 @@
+//! Die laufende Welt für das Spiel (`docs/LIVE_PLAN.md` § 1.2, § 2.1): der
+//! Hauptthread schickt [`Command`]s und holt [`Packet`]s ab, gerechnet wird auf
+//! einem eigenen Thread. Ohne Feature hängt die Crate nicht an Swift, das Spiel
+//! kann [`WorldSource`] also auch mit einer Attrappe erfüllen.
+
+use std::path::PathBuf;
+use std::sync::Arc;
+
+/// Einziger Weg vom Hauptthread zur Welt. Beide Aufrufe kehren sofort zurück.
+pub trait WorldSource {
+    fn send(&mut self, command: Command);
+    /// Pakete kommen in der Reihenfolge der Weltstände an.
+    fn try_recv(&mut self) -> Option<Packet>;
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Command {
+    /// Jahre je Sekunde, 0 = Pause. Takt (0,25 s) und Deckel (240 J. je Schritt)
+    /// liegen im Sim-Thread.
+    Rate(f64),
+    /// Ab hier beginnt kein Zeitrafferschritt, bis [`Command::StrokeEnd`].
+    StrokeBegin,
+    Dab(Dab),
+    /// Abfluss neu, danach ein `Fast` mit [`Trigger::Settled`].
+    StrokeEnd,
+    /// Mehrere offene Anforderungen fallen zu EINER zusammen.
+    RequestFull,
+    /// Neue Welt. Hält Zeitraffer und Sprung an.
+    Generate {
+        seed: u32,
+    },
+    /// Ersetzt die Welt durch einen Spielstand, hält Zeitraffer und Sprung an.
+    /// Bei Fehler (auch: anderes Gitter) bleibt die alte.
+    Load(PathBuf),
+    /// Schreibt den Spielstand, Antwort: [`Packet::Saved`].
+    Save(PathBuf),
+    /// So viele Jahre so schnell wie möglich, in Stücken zu 2.000. Jedes Stück
+    /// meldet ein `Fast` mit [`Trigger::JumpChunk`], das letzte `Settled`.
+    /// Mehrere Sprünge addieren sich.
+    Jump(f64),
+    /// Beendet den Sprung nach dem laufenden Stück mit einem `Settled`.
+    CancelJump,
+}
+
+/// Ein Pinseleinsatz, schon mit der Zeit verrechnet
+/// (Stärke × min(Δt, 0,05) × 60).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Dab {
+    pub tool: Tool,
+    /// Welteinheiten, Weltmitte = (0, 0).
+    pub x: f32,
+    pub z: f32,
+    pub radius: f32,
+    pub strength: f32,
+    /// Sim-Höhe, nur für [`Tool::Flatten`].
+    pub target: f32,
+}
+
+/// Werte wie `SimCore.BrushTool`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tool {
+    Raise = 0,
+    Lower = 1,
+    Smooth = 2,
+    Flatten = 3,
+    Roughen = 4,
+    Pickaxe = 5,
+}
+
+/// Welcher Weltstand.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Stamp {
+    /// Steigt bei Neu und Laden.
+    pub world: u32,
+    /// Steigt mit jeder Änderung, auch über Welten hinweg.
+    pub state: u64,
+    pub year: f64,
+}
+
+/// Was den Stand ausgelöst hat, Werte wie `SimRender.FrameTrigger`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Trigger {
+    Settled = 0,
+    JumpChunk = 1,
+    Timelapse = 2,
+    Stroke = 3,
+}
+
+#[derive(Debug)]
+pub enum Packet {
+    /// Je Takt und je Pinsel-Nachzug. n×n, row-major, Sim-Höhe.
+    Fast { stamp: Stamp, trigger: Trigger, heights: Arc<[f32]> },
+    /// Alles aus EINEM Weltstand, auf [`Command::RequestFull`]. Außerdem ohne
+    /// Anforderung das ERSTE Paket jeder Welt (Start, Neu, Laden).
+    Full { stamp: Stamp, trigger: Trigger, scene: scene::Scene },
+    /// Spielstand geschrieben, Größe in Bytes.
+    Saved { path: PathBuf, bytes: usize },
+    /// Klartext für die Anzeige; die Welt läuft weiter.
+    Error(String),
+}

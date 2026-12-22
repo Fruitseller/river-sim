@@ -1,0 +1,9 @@
+[package]
+name = "sim"
+description = "Die laufende Welt für das Spiel: Befehle hinein, Pakete heraus (docs/LIVE_PLAN.md § 1.2)"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+
+[dependencies]
+scene = { path = "../scene" }
