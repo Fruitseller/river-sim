@@ -28,18 +28,12 @@ impl Spray {
     ) -> anyhow::Result<Option<Spray>> {
         let device = init.device;
         let emitters: Vec<Emitter> = init.fields.list("spray_emitters");
-        let mut seed = 1u32;
         let particles: Vec<[u32; 2]> = emitters
             .iter()
             .enumerate()
             .flat_map(|(k, e)| {
                 let n = (COUNT[e.kind as usize] * e.strength).ceil() as u32;
-                (0..n)
-                    .map(|_| {
-                        seed = seed.wrapping_mul(0x915F_77F5).wrapping_add(0x3C6E_F35F);
-                        [k as u32, seed ^ (seed >> 15)]
-                    })
-                    .collect::<Vec<_>>()
+                (0..n).map(move |i| [k as u32, i])
             })
             .collect();
         if particles.is_empty() {

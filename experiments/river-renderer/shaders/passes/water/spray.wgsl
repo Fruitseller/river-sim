@@ -6,6 +6,7 @@
 #import "common/light.wgsl"
 #import "common/air.wgsl"
 #import "common/wind.wgsl"
+#import "common/live.wgsl"
 #import "passes/water/sim_atlas.wgsl"
 
 struct Emitter {
@@ -17,7 +18,7 @@ struct Emitter {
 }
 
 @group(3) @binding(0) var<storage, read> emitters: array<Emitter>;
-@group(3) @binding(1) var<storage, read> particles: array<vec2<u32>>;  // Quelle, Zufallszahl
+@group(3) @binding(1) var<storage, read> particles: array<vec2<u32>>;  // Quelle, Nummer darin
 @group(3) @binding(2) var sim_tracers: texture_2d<f32>;
 @group(3) @binding(3) var noise_tile: texture_2d<f32>;
 @group(3) @binding(4) var samp_repeat: sampler;
@@ -44,6 +45,23 @@ fn random(seed: u32) -> vec4<f32> {
     v.x += v.y * v.w;
     v.y += v.z * v.x;
     return vec4<f32>(v & vec4<u32>(0xffffu)) / 65535.0;
+}
+
+// Startzahl einer Quelle: hängt am Ort, nicht am Platz in der Liste, sonst finge mit jedem
+// neuen Weltstand alle Gischt von vorn an. Ein Aufschlag steht allein und darf wandern, die
+// Quellen eines Falls liegen dicht beieinander.
+fn seed_of(e: Emitter) -> u32 {
+    let at = vec2<u32>(vec2<i32>(floor(e.pos.xz * select(16.0, 2.0, e.kind == 1.0))) + 4096);
+    return (at.x * 0x85ebca6bu) ^ (at.y * 0xc2b2ae35u) ^ (u32(e.kind) * 0x27d4eb2fu);
+}
+
+// Es spritzt erst, wo das Wasser angekommen ist, und nicht mehr, wo es fort ist.
+fn running(e: Emitter) -> f32 {
+    if (e.kind == 2.0) {
+        return 1.0;
+    }
+    let there = select(1.0, frame.settle.x, gliding() && past_at(e.pos.xz).x <= NO_WATER);
+    return there * front_at(e.pos.xz).fine;
 }
 
 // Luftbewegung an einem Punkt der Schwade (Welt/s). In der Schlucht kanalisiert: unter
@@ -76,14 +94,14 @@ fn vs_main(@builtin(vertex_index) corner: u32, @builtin(instance_index) k: u32) 
     if (origin.w < -4.0 || any(abs(origin.xy) > vec2<f32>(1.3 * abs(origin.w) + 6.0))) {
         return o;
     }
-    var a = random(p.y);
+    let own = seed_of(e) + p.y * 0x9e3779b1u;
+    var a = random(own);
     let plunge = e.kind == 1.0;
     // Nebel in Schwaden: je `STRAND` Teilchen teilen Geburt, Ort und Bahn und folgen
     // einander wie Perlen auf der Schnur. Einzeln gestreut ergäben sie einen Ball.
-    let group = k / STRAND;
-    let link = f32(k % STRAND) / f32(STRAND);
-    let shared_seed = group * 0x9e3779b1u + 77u;
-    let mist = random(shared_seed).x < select(0.12, 0.40, plunge) && particles[group * STRAND].x == p.x;
+    let link = f32(p.y % STRAND) / f32(STRAND);
+    let shared_seed = seed_of(e) + (p.y / STRAND) * 0x6c078965u + 77u;
+    let mist = random(shared_seed).x < select(0.12, 0.40, plunge);
     if (mist) {
         a = random(shared_seed + 1u);
     }
@@ -99,10 +117,10 @@ fn vs_main(@builtin(vertex_index) corner: u32, @builtin(instance_index) k: u32) 
     let phase = frame.time.x / life + a.z - select(0.0, 0.10 * link, mist);
     let t = fract(phase);
     let turn_no = u32(i32(floor(phase)) + 65536);
-    let r = random(select(p.y, shared_seed, mist) ^ (turn_no * 0x9e3779b1u));
-    let s = random(p.y + turn_no * 0x2545f491u);
+    let r = random(select(own, shared_seed, mist) ^ (turn_no * 0x9e3779b1u));
+    let s = random(own + turn_no * 0x2545f491u);
 
-    var strength = e.strength;
+    var strength = e.strength * running(e);
     if (e.kind == 2.0) {
         // Der Brecher vor dem Fels entscheidet; seine Stärke gilt für den ganzen Wurf.
         let foam = atlas_sample(sim_index, sim_tracers, sim_uv(e.pos.xz + e.dir * 0.10)).x;
