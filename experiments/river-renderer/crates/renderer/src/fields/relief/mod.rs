@@ -78,8 +78,9 @@ const SHADE_DEPENDS: &[&str] = &["sun_elevation", "sun_azimuth"];
 const LEVELS: usize = 4;
 /// Gewünschte Texel je Bildpunkt, bis zu der eine Stufe gebraucht wird.
 const TEXEL_PER_PIXEL: f32 = 0.9;
-/// Texel Form (samt ihrer Schattierung) je Millisekunde GPU (M4 Max: 25 Mio. in 55 ms).
-const FORM_TEXELS_PER_MS: f32 = 0.45e6;
+/// Texel Form (samt ihrer Schattierung) je Millisekunde GPU. Bei 6 ms Vorgabe dauert eine Scheibe
+/// auf dem M4 Max rund 8: kleinere hießen mehr Bilder bis zum neuen Stand.
+const FORM_TEXELS_PER_MS: f32 = 0.38e6;
 /// Bildweite von `surface_top`, wie `height`.
 const TOP_FORMAT: F = F::R32Float;
 
@@ -598,7 +599,8 @@ impl Relief {
         let budget = if fresh { i64::MAX / 4 } else { (ctx.switches.get("relief_budget") as f64 * 1e6) as i64 };
         self.bake(encoder, ctx, fresh, budget);
         if moved {
-            self.top.record(encoder, ctx);
+            self.top.draw(encoder, ctx);
+            self.top.reduce(encoder, ctx);
             self.place_boulders(encoder, ctx);
         }
         moved
@@ -616,10 +618,11 @@ impl Relief {
                 if self.bake(encoder, ctx, stage == Ahead::Start, budget) { Ahead::Top } else { Ahead::Bake }
             }
             Ahead::Top => {
-                self.top.record(encoder, ctx);
+                self.top.draw(encoder, ctx);
                 Ahead::Boulders
             }
             Ahead::Boulders => {
+                self.top.reduce(encoder, ctx);
                 self.place_boulders(encoder, ctx);
                 Ahead::Start
             }
@@ -664,6 +667,9 @@ impl Relief {
         }
         let all = Rect::new([0, 0], [n, n]);
         let mut done = true;
+        // In Scheiben beginnen die Fenster erst im Bild nach der Weltstufe: ihre Texturen zum
+        // ersten Mal zu benutzen kostet selbst einige Millisekunden.
+        let sliced = budget < i64::MAX / 8 && windows[0].shade != all;
         if windows[0].shade != all {
             let jobs = windows[0].advance(all, all, n, 0, &mut budget);
             let form = push(&mut slots, 0, &jobs.form);
@@ -684,6 +690,7 @@ impl Relief {
         // Vor die Kamera gerückt, senkrecht nach unten blickend mittig.
         let ahead = ahead.normalize_or_zero() * (1.6 * ahead.length()).min(1.0) * 0.55;
         // Die Fenster bauen auf der ganzen Weltstufe auf.
+        done &= !sliced;
         for level in 1..=if done { levels } else { 0 } {
             let texel = self.texel * 0.5f32.powi(level as i32);
             let half = 0.5 * n as f32;
@@ -863,40 +870,41 @@ impl Top {
         Ok(out)
     }
 
-    fn record(&self, encoder: &mut wgpu::CommandEncoder, ctx: &FrameCtx) {
-        {
-            // Nur für diesen einen Durchgang, sonst lägen dauerhaft 68 MB dafür brach.
-            let size = self.target.texture().size();
-            let depth = self.device.texture_own(&wgpu::TextureDescriptor {
-                label: Some("surface_top depth"),
-                size,
-                mip_level_count: 1,
-                sample_count: 1,
-                dimension: wgpu::TextureDimension::D2,
-                format: crate::targets::DEPTH_FORMAT,
-                usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
-                view_formats: &[],
-                texture_binding_view_dimension: None,
-            });
-            let depth = depth.create_view(&Default::default());
-            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("surface_top"),
-                color_attachments: &[frame::color_attachment(&self.target, true)],
-                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                    view: &depth,
-                    depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(0.0), store: wgpu::StoreOp::Discard }),
-                    stencil_ops: None,
-                }),
-                timestamp_writes: ctx.timestamps("fields/top"),
-                ..Default::default()
-            });
-            pass.set_bind_group(0, ctx.frame, &[]);
-            pass.set_bind_group(1, ctx.surface, &[]);
-            pass.set_pipeline(&self.pipeline);
-            pass.set_bind_group(3, &self.group, &[]);
-            pass.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint32);
-            pass.draw_indexed(0..self.index_count, 0, 0..self.tiles);
-        }
+    fn draw(&self, encoder: &mut wgpu::CommandEncoder, ctx: &FrameCtx) {
+        // Nur für diesen einen Durchgang, sonst lägen dauerhaft 68 MB dafür brach.
+        let size = self.target.texture().size();
+        let depth = self.device.texture_own(&wgpu::TextureDescriptor {
+            label: Some("surface_top depth"),
+            size,
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: crate::targets::DEPTH_FORMAT,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            view_formats: &[],
+            texture_binding_view_dimension: None,
+        });
+        let depth = depth.create_view(&Default::default());
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("surface_top"),
+            color_attachments: &[frame::color_attachment(&self.target, true)],
+            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                view: &depth,
+                depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(0.0), store: wgpu::StoreOp::Discard }),
+                stencil_ops: None,
+            }),
+            timestamp_writes: ctx.timestamps("fields/top"),
+            ..Default::default()
+        });
+        pass.set_bind_group(0, ctx.frame, &[]);
+        pass.set_bind_group(1, ctx.surface, &[]);
+        pass.set_pipeline(&self.pipeline);
+        pass.set_bind_group(3, &self.group, &[]);
+        pass.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint32);
+        pass.draw_indexed(0..self.index_count, 0, 0..self.tiles);
+    }
+
+    fn reduce(&self, encoder: &mut wgpu::CommandEncoder, ctx: &FrameCtx) {
         let mut pass = ctx.compute(encoder, "fields/top_mips");
         dispatch_mips(&mut pass, &self.mips);
     }

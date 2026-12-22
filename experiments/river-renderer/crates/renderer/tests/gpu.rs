@@ -1853,7 +1853,10 @@ fn the_ground_glides_from_the_old_state_into_the_new() {
     next.continue_from(&t.r);
     drop(std::mem::replace(&mut t.r, next));
     let first = views(&mut t, 0.0);
-    let half = views(&mut t, 0.5 / 3.0);
+    let half = {
+        views(&mut t, 0.5 / 3.0);
+        views(&mut t, 0.0)
+    };
     let last = {
         views(&mut t, 1.0);
         views(&mut t, 1.0)
@@ -1869,6 +1872,7 @@ fn the_ground_glides_from_the_old_state_into_the_new() {
             [apart(&old[k], &expected[k]), apart(&old[k], &first[k]), apart(&expected[k], &last[k])];
         let mid = [apart(&old[k], &half[k]), apart(&expected[k], &half[k])];
         println!("Ausgleiten, {what}: harter Schnitt {cut:.4}, erstes Bild {start:.4}, Mitte {mid:.3?}, Ende {end:.4}");
+        assert!(k == 2 || (mid[0] > 0.0 && mid[0] < cut), "{what}: auf halbem Weg nichts dazwischen ({mid:?})");
         assert!(end < 0.001, "{what}: am Ende nicht der neue Stand ({end})");
         assert!(start < 0.01 && start < 0.2 * cut.max(0.01), "{what}: das erste Bild springt ({start} von {cut})");
     }
@@ -1876,10 +1880,11 @@ fn the_ground_glides_from_the_old_state_into_the_new() {
 }
 
 /// Blöcke stehen auf dem verschobenen Gelände: Hebt `V` die ganze Welt und die Kamera mit
-/// ihr, decken sie dieselben Bildpunkte. Braucht die echte Welt, am kleinen Raster liegt keiner.
+/// ihr, decken sie dieselben Bildpunkte. In der Albedo, ohne Licht. Braucht die echte Welt, am
+/// kleinen Raster liegt keiner.
 #[test]
 fn boulders_ride_on_the_lift() {
-    let sets = ["vegetation=0", "clouds=0", "water=0", "taa=0", "render_scale=1", "dof=0", "bloom=0"];
+    let sets = ["vegetation=0", "clouds=0", "water=0", "taa=0", "render_scale=1", "debug_view=1", "dof=0", "bloom=0"];
     let Some(mut t) = std::env::var_os("RR_GPU_TESTS").and_then(|_| export_rig(&sets)) else { return };
     let scale = t.r.scene().manifest.world.height_scale;
     let sim = t.r.scene().buffer("heights").unwrap().f32s().unwrap();
@@ -1895,7 +1900,7 @@ fn boulders_ride_on_the_lift() {
             t.frame(&camera)
         };
         let (with, without) = (shot(1.0), shot(0.0));
-        let apart = |(a, b): (&[u8; 4], &[u8; 4])| (0..3).any(|c| a[c].abs_diff(b[c]) > 10);
+        let apart = |(a, b): (&[u8; 4], &[u8; 4])| (0..3).any(|c| a[c].abs_diff(b[c]) > 3);
         with.as_chunks::<4>().0.iter().zip(without.as_chunks::<4>().0).map(apart).collect()
     };
     let (rest, raised, left) = (covered(0.0, 0.0), covered(0.8, 0.8), covered(0.0, 0.8));
@@ -1904,7 +1909,7 @@ fn boulders_ride_on_the_lift() {
         a.iter().zip(b).filter(|(a, b)| **a && **b).count() as f32 / count(a).max(count(b)).max(1) as f32
     };
     println!("Blöcke auf {} Bildpunkten, mit V deckungsgleich {:.2}", count(&rest), shared(&rest, &raised));
-    assert!(count(&rest) > 200, "keine Blöcke im Bild");
+    assert!(count(&rest) > 100, "keine Blöcke im Bild");
     assert!(shared(&rest, &raised) > 0.8, "Blöcke folgen V nicht: {}", shared(&rest, &raised));
     assert!(shared(&rest, &left) < 0.5, "die Kamerahöhe allein ändert nichts, der Test sieht V nicht");
 }

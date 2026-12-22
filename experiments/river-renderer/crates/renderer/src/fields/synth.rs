@@ -47,26 +47,27 @@ const SETTLE: [[f32; 2]; 2] = [[0.6, 0.25], [1.5, 0.08]];
 const RISE: f32 = 0.45;
 /// Kegel: halbe Feldauflösung, größte Reichweite in Texeln (Zweierpotenz).
 const TALUS_REACH: u32 = 64;
-/// Texel-Schritte je Millisekunde GPU (M4 Max: 1,08 Mrd. in 183 ms).
-pub const TEXELS_PER_MS: f32 = 5.9e6;
+/// Kosten nach `PASSES` je Millisekunde GPU (M4 Max: 1,59 Mrd. in 183 ms).
+pub const TEXELS_PER_MS: f32 = 8.7e6;
 /// Welt-Gefälle, mit dem Schutt liegt (sechsfach überhöhte Welt).
 const TALUS_SLOPE: f32 = 0.78;
 
-/// Pässe von `synth.wgsl`: Zahl der Eingänge (Bindungen ab 0) und Formate der Ausgänge.
-const PASSES: &[(&str, u32, &[F])] = &[
-    ("cs_base", 3, &[F::R32Float]),
-    ("cs_static", 3, &[F::Rgba16Float]),
-    ("cs_ingest", 4, &[F::Rg32Float, F::Rgba16Float]),
-    ("cs_refine", 6, &[F::Rg32Float, F::Rgba16Float]),
-    ("cs_step", 5, &[F::Rg32Float, F::Rgba16Float]),
-    ("cs_offset", 2, &[F::Rgba16Float]),
-    ("cs_blur", 1, &[F::Rgba16Float]),
-    ("cs_bind", 4, &[F::Rg32Float]),
-    ("cs_talus_seed", 6, &[F::Rgba32Float]),
-    ("cs_talus_flood", 2, &[F::Rgba32Float]),
-    ("cs_final", 5, &[F::Rg32Float, F::Rgba8Unorm]),
-    ("cs_excess", 3, &[F::Rgba16Float]),
-    ("cs_settle", 4, &[F::Rg32Float]),
+/// Pässe von `synth.wgsl`: Zahl der Eingänge (Bindungen ab 0), Formate der Ausgänge und Kosten
+/// je Texel, gemessen am Erosionsschritt. Bei `cs_base` zählt das Nullen der neuen Stufe mit.
+const PASSES: &[(&str, u32, &[F], u64)] = &[
+    ("cs_base", 3, &[F::R32Float], 4),
+    ("cs_static", 3, &[F::Rgba16Float], 4),
+    ("cs_ingest", 4, &[F::Rg32Float, F::Rgba16Float], 2),
+    ("cs_refine", 6, &[F::Rg32Float, F::Rgba16Float], 3),
+    ("cs_step", 5, &[F::Rg32Float, F::Rgba16Float], 1),
+    ("cs_offset", 2, &[F::Rgba16Float], 1),
+    ("cs_blur", 1, &[F::Rgba16Float], 1),
+    ("cs_bind", 4, &[F::Rg32Float], 1),
+    ("cs_talus_seed", 6, &[F::Rgba32Float], 1),
+    ("cs_talus_flood", 2, &[F::Rgba32Float], 1),
+    ("cs_final", 5, &[F::Rg32Float, F::Rgba8Unorm], 5),
+    ("cs_excess", 3, &[F::Rgba16Float], 1),
+    ("cs_settle", 4, &[F::Rg32Float], 2),
 ];
 
 /// Bindung eines Ausgangs in `synth.wgsl`; die Parameter liegen an 14.
@@ -82,6 +83,7 @@ fn slot(format: F) -> u32 {
 
 struct Pipeline {
     entry: &'static str,
+    cost: u64,
     pipeline: wgpu::ComputePipeline,
     layout: wgpu::BindGroupLayout,
 }
@@ -91,12 +93,8 @@ struct Dispatch {
     pipeline: wgpu::ComputePipeline,
     group: wgpu::BindGroup,
     size: [u32; 2],
-}
-
-impl Dispatch {
-    fn texels(&self) -> u64 {
-        u64::from(self.size[0]) * u64::from(self.size[1])
-    }
+    /// In Texeln eines Erosionsschritts.
+    cost: u64,
 }
 
 /// Dauerhaft: Eingänge im Raster der Sim, Pipelines und `terrain_maps`. Die Zwischenstufen
@@ -150,7 +148,7 @@ impl Synth {
         let input = Prepared::new(init.scene, init.switches.get("river_min_q"))?;
         let pipelines = PASSES
             .iter()
-            .map(|&(entry, inputs, outputs)| {
+            .map(|&(entry, inputs, outputs, cost)| {
                 let float = wgpu::TextureSampleType::Float { filterable: true };
                 let mut entries: Vec<_> = (0..inputs).map(|k| tex_entry(k, float)).collect();
                 entries.extend(outputs.iter().map(|&f| storage_entry(slot(f), f)));
@@ -169,7 +167,7 @@ impl Synth {
                     entries: &entries,
                 });
                 let shared = init.layouts.height_producer(device, &layout);
-                Pipeline { entry, pipeline: frame::compute_pipeline(device, &module, &shared, entry), layout }
+                Pipeline { entry, cost, pipeline: frame::compute_pipeline(device, &module, &shared, entry), layout }
             })
             .collect();
         let maps = texture(device, "terrain_maps", res, F::Rgba8Unorm);
@@ -211,7 +209,7 @@ impl Synth {
                 }
                 self.stage(job);
             }
-            let next = job.steps[0].texels();
+            let next = job.steps[0].cost;
             if spent > 0 && spent + next > texels {
                 return false;
             }
@@ -257,8 +255,11 @@ impl Synth {
             layout: &p.layout,
             entries: &entries,
         });
-        let size = outputs[0].texture().size();
-        job.steps.push_back(Dispatch { pipeline: p.pipeline.clone(), group, size: [size.width, size.height] });
+        // Wer mittelt, liest mehr Texel, als er schreibt.
+        let [size, read] = [outputs[0], inputs[0]].map(|v| v.texture().size());
+        let texels = u64::from(size.width * size.height).max(u64::from(read.width * read.height));
+        let size = [size.width, size.height];
+        job.steps.push_back(Dispatch { pipeline: p.pipeline.clone(), group, size, cost: texels * p.cost });
     }
 
     fn view(&self, label: &str, size: u32, format: F) -> wgpu::TextureView {
