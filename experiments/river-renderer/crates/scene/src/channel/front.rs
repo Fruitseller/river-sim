@@ -1,0 +1,342 @@
+//! Grobes Wasser gleich nach einem Pinselstrich, solange der volle Stand noch rechnet: Das Wasser
+//! nimmt den neuen Weg nicht überall zugleich, sondern läuft vom Einlauf her ein, der verlassene
+//! Lauf fällt in denselben Sekunden von dort her trocken, Seen steigen und sinken. Grundlage ist
+//! das D8-Netz samt Seespiegel vor und nach dem Strich, betrachtet nur, was am Strich hängt:
+//! nach einem Zeitraffer hat sich das Netz auch weit weg geändert.
+
+use super::network::dist;
+use super::station::width_cells;
+use super::still::areas;
+
+/// Kleinster gezeigter Lauf (Zellen Einzugsgebiet).
+const MIN_FLOW: f32 = 300.0;
+/// Führt eine Zelle weniger als diesen Anteil, gehört das Wasser nicht mehr ihr.
+const SHARE: f32 = 0.5;
+/// Ab dieser Änderung (Welt) zählt eine Zelle als verändert.
+const MOVED: f32 = 0.004;
+/// So viele Zellen darf ein Weg fremdes Wasser queren.
+const GAP: usize = 6;
+/// Tempo der Front (Welt/s), und in welchen Grenzen (s) sie am Ende ist.
+const SPEED: f32 = 2.5;
+const SECONDS: [f32; 2] = [1.0, 4.0];
+/// So lange (s) steigt oder sinkt der Spiegel an einer Stelle. Gegenstück `RISE` in live.wgsl.
+pub const RISE: f32 = 0.7;
+/// Wassersäule eines Laufs und wie tief er unter seinen Spiegel sinkt, bis er leer ist (Welt).
+const COLUMN: [f32; 2] = [0.04, 0.18];
+const EMPTY: f32 = 0.35;
+
+/// Ein Stand der Sim auf ihrem Raster: Höhe und Seespiegel (Welt), Empfänger (−1 = Senke, Meer),
+/// Einzugsgebiet (Zellen).
+#[derive(Clone, Copy)]
+pub struct State<'a> {
+    pub heights: &'a [f32],
+    pub filled: &'a [f32],
+    pub receiver: &'a [i32],
+    pub area: &'a [f32],
+}
+
+/// Je Zelle: Der Spiegel geht ab `start` (s nach dem Strich) in `RISE` Sekunden von `from` nach
+/// `to` (Welt). `weight` 0 = hier ändert sich nichts.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Change {
+    pub from: f32,
+    pub to: f32,
+    pub start: f32,
+    pub weight: f32,
+}
+
+/// Was sich zwischen `before` und `after` am Wasser ändert (n²), `None` = nichts.
+pub fn changes(n: usize, cell: f32, before: &State, after: &State) -> Option<Vec<Change>> {
+    let mut near: Vec<bool> = before.heights.iter().zip(after.heights).map(|(a, b)| (a - b).abs() > MOVED).collect();
+    if !near.contains(&true) {
+        return None;
+    }
+    near = grown(n, &near);
+    let mut out = vec![Change::default(); n * n];
+
+    // Seen: jede zusammenhängende Fläche mit neuem Spiegel, die an den Strich reicht.
+    let wet = |s: &State, k: usize| s.filled[k] - s.heights[k] > MOVED;
+    let moved = |k: usize| (wet(before, k) || wet(after, k)) && (before.filled[k] - after.filled[k]).abs() > MOVED;
+    let mut rising = vec![false; n * n];
+    let mut lakes = areas(n, moved);
+    lakes.retain(|a| a.iter().any(|&k| near[k]));
+    for lake in lakes {
+        let floor = |s: &State| lake.iter().map(|&k| s.heights[k]).fold(f32::MAX, f32::min);
+        let (floor, dry) = (floor(after), floor(before));
+        for &k in &lake {
+            let from = if wet(before, k) { before.filled[k] } else { floor.min(dry) };
+            let to = if wet(after, k) { after.filled[k] } else { floor.min(dry) - MOVED };
+            out[k] = Change { from, to, start: 0.0, weight: 1.0 };
+            (near[k], rising[k]) = (true, to > from);
+        }
+        // Eine Zelle übers Ufer: die Uferlinie zieht das Gelände.
+        for k in lake {
+            let change = out[k];
+            for o in neighbours(n, k).filter(|&o| !wet(before, o) && !wet(after, o)) {
+                out[o] = change;
+            }
+        }
+    }
+    let near = grown(n, &near);
+    let rising = grown(n, &rising);
+
+    let mut best = vec![f32::MAX; n * n];
+    for (own, other, fills) in [(after, before, true), (before, after, false)] {
+        for way in ways(n, own, other, &near) {
+            let long = length(n, &way);
+            let seconds = (long.last().unwrap() * cell / SPEED).clamp(SECONDS[0], SECONDS[1]);
+            // Ein Überlauf beginnt erst, wenn der See voll ist.
+            let wait = if fills && rising[way[0]] { RISE } else { 0.0 };
+            let line = smooth(n, &way);
+            for i in 1..way.len() {
+                let q = own.area[way[i]];
+                let half = 0.5 * width_cells(q);
+                let column = (0.25 * half * cell).clamp(COLUMN[0], COLUMN[1]);
+                let reach = half + 2.0;
+                for k in around(n, line[i - 1], line[i], reach) {
+                    let p = at(n, k);
+                    let (d, u) = to_segment(p, line[i - 1], line[i]);
+                    // Näher an Wasser, das bleibt, gehört die Zelle dem.
+                    if d >= reach || d >= best[k] || lasting(n, other, k, d, SHARE * q) {
+                        continue;
+                    }
+                    best[k] = d;
+                    let mix = |a: f32, b: f32| a + (b - a) * u;
+                    let level = mix(own.filled[way[i - 1]], own.filled[way[i]]) + column;
+                    let start = wait + seconds * mix(long[i - 1], long[i]) / long[way.len() - 1];
+                    let (full, empty) = (level, level - EMPTY);
+                    let (from, to) = if fills { (empty, full) } else { (full, empty) };
+                    if out[k].weight < 1.0 || out[k].start > 0.0 {
+                        out[k] = Change { from, to, start, weight: (reach - d).min(1.0) };
+                    }
+                }
+            }
+        }
+    }
+    // Ringsum dieselben Werte ohne Gewicht: Die Textur wird zwischen den Zellen gemittelt.
+    let inner = out.clone();
+    for (k, o) in out.iter_mut().enumerate().filter(|(_, o)| o.weight == 0.0) {
+        let most = neighbours(n, k).max_by(|&a, &b| inner[a].weight.total_cmp(&inner[b].weight));
+        if let Some(c) = most.map(|m| inner[m]).filter(|c| c.weight > 0.0) {
+            *o = Change { weight: 0.0, ..c };
+        }
+    }
+    inner.iter().any(|c| c.weight > 0.0).then_some(out)
+}
+
+/// Wege in `own`, die in `other` kein oder viel weniger Wasser führten und an `near` reichen, je
+/// vom letzten Punkt, der schon eines führte, bis zum nächsten.
+fn ways(n: usize, own: &State, other: &State, near: &[bool]) -> Vec<Vec<usize>> {
+    let fresh = |k: usize| own.area[k] >= MIN_FLOW && !lasting(n, other, k, 1.5, SHARE * own.area[k]);
+    let mut taken = vec![false; n * n];
+    let mut out = Vec::new();
+    // Der größte Lauf zuerst, kleinere münden in ihn.
+    let mut seeds: Vec<usize> = (0..n * n).filter(|&k| near[k] && fresh(k)).collect();
+    seeds.sort_by(|&a, &b| own.area[b].total_cmp(&own.area[a]));
+    for seed in seeds {
+        if taken[seed] {
+            continue;
+        }
+        let mut head = seed;
+        while fresh(head) {
+            let donors = neighbours(n, head).filter(|&d| own.receiver[d] == head as i32);
+            match donors.max_by(|&a, &b| own.area[a].total_cmp(&own.area[b])) {
+                Some(d) if own.area[d] >= MIN_FLOW => head = d,
+                _ => break,
+            }
+        }
+        let (mut way, mut last) = (vec![head], 0);
+        while let Ok(k) = usize::try_from(own.receiver[way[way.len() - 1]]) {
+            let i = way.len();
+            way.push(k);
+            if fresh(k) {
+                last = i;
+            }
+            if taken[k] || i - last > GAP {
+                break;
+            }
+        }
+        way.truncate(last + 2);
+        way.iter().skip(1).for_each(|&k| taken[k] = true);
+        if way.len() > 2 {
+            out.push(way);
+        }
+    }
+    out
+}
+
+/// Führt `s` höchstens `reach` Zellen von `k` mindestens `flow`?
+fn lasting(n: usize, s: &State, k: usize, reach: f32, flow: f32) -> bool {
+    let p = at(n, k);
+    around(n, p, p, reach).any(|o| s.area[o] >= flow && dist(at(n, o), p) <= reach)
+}
+
+fn at(n: usize, k: usize) -> [f32; 2] {
+    [(k % n) as f32, (k / n) as f32]
+}
+
+/// Zellen im Rechteck um die Strecke `a`–`b`, `reach` Zellen weiter.
+fn around(n: usize, a: [f32; 2], b: [f32; 2], reach: f32) -> impl Iterator<Item = usize> {
+    let range = move |c: usize| {
+        let (lo, hi) = (a[c].min(b[c]) - reach, a[c].max(b[c]) + reach);
+        lo.ceil().max(0.0) as usize..(hi.floor().max(0.0) as usize + 1).min(n)
+    };
+    range(1).flat_map(move |j| range(0).map(move |i| j * n + i))
+}
+
+fn neighbours(n: usize, k: usize) -> impl Iterator<Item = usize> {
+    let p = at(n, k);
+    around(n, p, p, 1.0).filter(move |&o| o != k)
+}
+
+/// `on` samt den Nachbarzellen.
+fn grown(n: usize, on: &[bool]) -> Vec<bool> {
+    let mut out = on.to_vec();
+    (0..n * n).filter(|&k| on[k]).for_each(|k| neighbours(n, k).for_each(|o| out[o] = true));
+    out
+}
+
+/// Weg ab dem ersten Punkt (Zellen).
+fn length(n: usize, way: &[usize]) -> Vec<f32> {
+    let mut sum = 0.0;
+    let steps = way.windows(2).map(|w| dist(at(n, w[0]), at(n, w[1])));
+    std::iter::once(0.0)
+        .chain(steps.map(|d| {
+            sum += d;
+            sum
+        }))
+        .collect()
+}
+
+/// Die Treppe des Rasters geglättet, Enden fest.
+fn smooth(n: usize, way: &[usize]) -> Vec<[f32; 2]> {
+    let mut line: Vec<[f32; 2]> = way.iter().map(|&k| at(n, k)).collect();
+    for _ in 0..4 {
+        let old = line.clone();
+        for i in 1..line.len() - 1 {
+            line[i] = [0, 1].map(|c| 0.25 * old[i - 1][c] + 0.5 * old[i][c] + 0.25 * old[i + 1][c]);
+        }
+    }
+    line
+}
+
+/// Abstand von `p` zur Strecke und wo auf ihr (0…1).
+fn to_segment(p: [f32; 2], a: [f32; 2], b: [f32; 2]) -> (f32, f32) {
+    let (v, d) = ([p[0] - a[0], p[1] - a[1]], [b[0] - a[0], b[1] - a[1]]);
+    let u = ((v[0] * d[0] + v[1] * d[1]) / (d[0] * d[0] + d[1] * d[1]).max(1e-9)).clamp(0.0, 1.0);
+    (dist(v, [u * d[0], u * d[1]]), u)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const N: usize = 80;
+    const CELL: f32 = 0.156;
+
+    struct Land {
+        heights: Vec<f32>,
+        filled: Vec<f32>,
+        receiver: Vec<i32>,
+        area: Vec<f32>,
+    }
+
+    impl Land {
+        fn state(&self) -> State<'_> {
+            State { heights: &self.heights, filled: &self.filled, receiver: &self.receiver, area: &self.area }
+        }
+    }
+
+    /// Ebene mit einem Fluss entlang der Eckpunkte `path` (Zellen), er fällt stetig.
+    fn land(path: &[[usize; 2]]) -> Land {
+        let mut l = Land {
+            heights: vec![1.0; N * N],
+            filled: vec![1.0; N * N],
+            receiver: vec![-1; N * N],
+            area: vec![1.0; N * N],
+        };
+        let mut cells = vec![path[0][1] * N + path[0][0]];
+        for w in path.windows(2) {
+            let mut p = w[0];
+            while p != w[1] {
+                p = [0, 1].map(|c| if p[c] < w[1][c] { p[c] + 1 } else { p[c] - (p[c] > w[1][c]) as usize });
+                cells.push(p[1] * N + p[0]);
+            }
+        }
+        for (i, &k) in cells.iter().enumerate() {
+            l.receiver[k] = cells.get(i + 1).map_or(-1, |&r| r as i32);
+            l.area[k] = 4000.0 + i as f32;
+            l.heights[k] = 0.8 - 0.002 * i as f32;
+            l.filled[k] = l.heights[k];
+        }
+        l
+    }
+
+    /// Schleife von links nach rechts, und derselbe Fluss durch ihren Hals gestochen.
+    fn cut_loop() -> (Land, Land) {
+        let before = land(&[[2, 40], [30, 40], [30, 70], [50, 70], [50, 40], [78, 40]]);
+        let mut after = land(&[[2, 40], [78, 40]]);
+        // Das alte Bett bleibt als Rinne stehen, nur der Hals ist abgetragen.
+        for k in 0..N * N {
+            if before.area[k] > 1.0 && after.area[k] <= 1.0 {
+                (after.heights[k], after.filled[k]) = (before.heights[k], before.heights[k]);
+            }
+        }
+        (before, after)
+    }
+
+    #[test]
+    fn a_cut_neck_fills_from_the_inlet_and_the_loop_drains_from_there() {
+        let (before, after) = cut_loop();
+        let c = changes(N, CELL, &before.state(), &after.state()).unwrap();
+        let at = |i: usize, j: usize| c[j * N + i];
+        // Durch den Hals steigt das Wasser nacheinander von links nach rechts.
+        let neck: Vec<Change> = (33..48).map(|i| at(i, 40)).collect();
+        assert!(neck.iter().all(|c| c.weight == 1.0 && c.to > c.from), "{neck:?}");
+        assert!(neck.windows(2).all(|w| w[0].start < w[1].start));
+        // Die Schleife fällt in Fließrichtung trocken: hinab, hinüber, herauf.
+        let ring = [at(30, 50), at(30, 65), at(40, 70), at(50, 65), at(50, 50)];
+        assert!(ring.iter().all(|c| c.weight == 1.0 && c.to < c.from), "{ring:?}");
+        assert!(ring.windows(2).all(|w| w[0].start < w[1].start), "{ring:?}");
+        // Beides ist in Sekunden vorbei.
+        assert!(c.iter().all(|c| (0.0..=SECONDS[1]).contains(&c.start)));
+        // Vor und hinter der Schleife fließt es weiter wie bisher, abseits ist nichts.
+        for (i, j) in [(10, 40), (70, 40), (40, 55), (5, 5)] {
+            assert_eq!(at(i, j).weight, 0.0, "{i},{j}");
+        }
+    }
+
+    #[test]
+    fn far_from_the_stroke_nothing_changes() {
+        let (before, mut after) = cut_loop();
+        // Dieselbe Verlegung des Netzes ohne Hieb, dazu ein Hieb weit weg.
+        after.heights = before.heights.clone();
+        after.filled = before.filled.clone();
+        assert!(changes(N, CELL, &before.state(), &after.state()).is_none());
+        after.heights[5 * N + 5] -= 0.1;
+        after.filled[5 * N + 5] -= 0.1;
+        assert!(changes(N, CELL, &before.state(), &after.state()).is_none());
+    }
+
+    #[test]
+    fn a_dam_fills_its_lake_before_it_spills() {
+        let before = land(&[[2, 40], [78, 40]]);
+        let mut after = land(&[[2, 40], [38, 40], [38, 60], [78, 60]]);
+        for i in 39..79 {
+            (after.heights[40 * N + i], after.filled[40 * N + i]) =
+                (before.heights[40 * N + i], before.heights[40 * N + i]);
+        }
+        (after.heights[40 * N + 40], after.filled[40 * N + 40]) = (1.2, 1.2);
+        for i in 25..40 {
+            after.filled[40 * N + i] = 0.95;
+        }
+        let c = changes(N, CELL, &before.state(), &after.state()).unwrap();
+        let at = |i: usize, j: usize| c[j * N + i];
+        let lake = at(30, 40);
+        assert!(lake.start == 0.0 && lake.to == 0.95 && lake.from < 0.8, "{lake:?}");
+        let spill = at(38, 50);
+        assert!(spill.weight == 1.0 && spill.to > spill.from && spill.start > RISE, "{spill:?}");
+        let below = at(60, 40);
+        assert!(below.weight == 1.0 && below.to < below.from, "{below:?}");
+    }
+}

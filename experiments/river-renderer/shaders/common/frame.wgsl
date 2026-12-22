@@ -22,7 +22,7 @@ struct Frame {
     jitter: vec4<f32>,       // xy Pixel (rechts, unten), z Mip-Versatz, w Vorbild gültig
     ambient: vec4<f32>,      // rgb Umgebungslicht
     field_rect: vec4<f32>,   // Sim-Raster-Felder: Ecke xz, 1/Kante, Kante (s. surface.wgsl)
-    settle: vec4<f32>,       // Übergang vom vorigen Stand: x jetzt, y im Vorbild (0 alt … 1 keiner), z größtes |V|
+    settle: vec4<f32>,       // Übergang vom vorigen Stand: x jetzt, y im Vorbild (0 alt … 1 keiner), z größtes |V|, w Wasser unterwegs (common/live.wgsl)
 }
 
 @group(0) @binding(0) var<uniform> frame: Frame;

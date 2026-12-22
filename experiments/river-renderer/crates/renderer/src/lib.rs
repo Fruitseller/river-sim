@@ -110,6 +110,7 @@ pub struct Renderer {
     settle: [f32; 2],
     /// Dauer des Übergangs (s), 0 = harter Wechsel.
     pub settle_seconds: f32,
+    live: fields::live::Live,
     targets: Targets,
     passes: passes::Passes,
     output_format: wgpu::TextureFormat,
@@ -189,11 +190,13 @@ impl Renderer {
         *memory = shared.into_inner();
         let passes = passes?;
         let lift = fields::lift::Lift::new(&fields, &scene)?;
+        let live = fields::live::Live::new(&fields, &scene, carry.as_ref().and_then(|c| c.live.as_ref()))?;
         Ok(Renderer {
             lift,
             lift_changed: false,
             settle: [1.0; 2],
             settle_seconds: 1.0,
+            live,
             scene,
             switches,
             shaders,
@@ -240,6 +243,19 @@ impl Renderer {
     /// Uniforms des letzten Bilds, für Tests.
     pub fn frame_uniforms(&self) -> &FrameUniforms {
         &self.uniforms
+    }
+
+    /// Wasser am Strichende: Höhen und Seespiegel (Sim-Einheiten, n²) samt `sim_receiver` und
+    /// `sim_area` aus demselben Paket. Von da an läuft es den neuen Weg entlang ein und aus dem
+    /// alten ab, auch über den nächsten Stand hinweg. `time`: dieselbe Uhr wie bei `render`.
+    pub fn set_water(
+        &mut self,
+        time: f32,
+        heights: &[f32],
+        filled: &[f32],
+        fields: &[scene::Buffer],
+    ) -> anyhow::Result<()> {
+        self.live.set(time, heights, filled, fields, self.switches.on("water_front"))
     }
 
     /// Woraus der Aufbau bestand: Abschnitte (ms) und, darin enthalten, die Uploads (ms).
@@ -397,6 +413,7 @@ impl Renderer {
         let mut carry = Carry::of(&self.scene.manifest.world);
         carry.flora = Some(self.passes.vegetation.carry());
         carry.ground = fields::rest::GroundCarry::of(&self.fields).ok();
+        carry.live = self.live.carry(self.uniforms.time.x);
         carry
     }
 
@@ -644,12 +661,13 @@ impl Renderer {
         );
         fields::light::apply_sun(&mut uniforms, &self.switches);
         self.lift.update(&gpu.queue, std::mem::take(&mut self.lift_changed));
+        self.live.update(&gpu.queue);
         // Weich an beiden Enden.
         let settle = self.settle[0] * self.settle[0] * (3.0 - 2.0 * self.settle[0]);
         let hold = self.switches.get("settle_hold");
         let [now, before] = if hold < 1.0 { [hold; 2] } else { [settle, self.settle[1]] };
         let most = if self.switches.on("lift") { self.lift.most() } else { 0.0 };
-        uniforms.settle = glam::Vec4::new(now, before, most, 0.0);
+        uniforms.settle = glam::Vec4::new(now, before, most, self.live.running(time) as u32 as f32);
         // Das Vorbild zählt mit: Im letzten Bild ist die Form fertig, die Bewegung noch nicht.
         uniforms.sun_dir.w = most + if before < 1.0 { fields::rest::MOST } else { 0.0 };
         uniforms.camera.w = self.focus;

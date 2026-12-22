@@ -43,7 +43,7 @@ pub struct FrameUniforms {
     pub camera: Vec4,
     /// xyz Richtung ZUR Sonne (normiert), w Schranke der Verschiebung des Geländes (`common/lift.wgsl`).
     pub sun_dir: Vec4,
-    /// rgb Farbe × Energie, w frei.
+    /// rgb Farbe × Energie, w 1 / Bildhöhe für Detailstufen (`lod_texel`).
     pub sun_color: Vec4,
     /// Breite, Höhe, 1/Breite, 1/Höhe (Pixel des internen Ziels).
     pub viewport: Vec4,
@@ -64,7 +64,7 @@ pub struct FrameUniforms {
     /// Weltabdeckung aller Sim-Raster-Felder und von `height`: xy Ecke (xz), z 1/Kante, w Kante.
     pub field_rect: Vec4,
     /// Übergang vom vorigen Stand (`Renderer::continue_from`): x jetzt, y im Vorbild,
-    /// 0 = Form des alten, 1 = kein Übergang; z größtes |V| (`fields::lift`).
+    /// 0 = Form des alten, 1 = kein Übergang; z größtes |V| (`fields::lift`), w Wasser unterwegs (`fields::live`).
     pub settle: Vec4,
 }
 
@@ -202,8 +202,8 @@ impl Layouts {
                     sampler_entry(3, wgpu::SamplerBindingType::NonFiltering),
                 ],
             ),
-            // 10 ist dem Strandfeld versprochen (common/strand.wgsl), 12 dem Wasserspiegel jetzt.
-            surface: bgl("surface", &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 13].map(|b| tex_entry(b, float))),
+            // 10 ist dem Strandfeld versprochen (common/strand.wgsl).
+            surface: bgl("surface", &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 12, 13].map(|b| tex_entry(b, float))),
             channel: bgl("channel", &[2, 3, 4, 5, 6, 7].map(|b| tex_entry(b, float))),
             image: bgl(
                 "image",

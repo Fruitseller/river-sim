@@ -9,6 +9,7 @@
 //! Tiefe), am Ufer liegt die Untergrenze über dem Spiegel. Welche Verfeinerung
 //! das Gelände darunter hat, spielt damit keine Rolle.
 
+pub mod front;
 pub(crate) mod march;
 mod memory;
 pub(crate) mod network;

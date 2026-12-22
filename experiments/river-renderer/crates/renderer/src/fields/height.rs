@@ -130,6 +130,7 @@ impl HeightField {
                 wind_flow.entry(8),
                 wind_shelter.entry(9),
                 init.fields.get("lift")?.entry(11),
+                init.fields.get("live")?.entry(12),
                 init.fields.get("rest")?.entry(13),
             ],
         });

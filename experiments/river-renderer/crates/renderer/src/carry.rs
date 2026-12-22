@@ -15,11 +15,13 @@ pub struct Carry {
     pub flora: Option<FloraCarry>,
     /// Für den Übergang der Form, s. `fields::rest`.
     pub ground: Option<GroundCarry>,
+    /// Wasser, das nach einem Strich noch unterwegs ist.
+    pub live: Option<crate::fields::live::Changes>,
 }
 
 impl Carry {
     pub(crate) fn of(world: &scene::World) -> Carry {
-        Carry { world: world.clone(), flora: None, ground: None }
+        Carry { world: world.clone(), flora: None, ground: None, live: None }
     }
 
     /// Derselbe Ausschnitt, nicht früher. Ob es dieselbe Welt ist (Neu, Laden), weiß nur der Aufrufer.

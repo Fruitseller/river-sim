@@ -7,6 +7,8 @@
 #import "common/gbuffer_read.wgsl"
 #import "common/surface.wgsl"
 #import "common/channel.wgsl"
+#import "common/lift.wgsl"
+#import "common/live.wgsl"
 #import "common/light.wgsl"
 #import "common/air.wgsl"
 #import "common/wind.wgsl"
@@ -63,6 +65,15 @@ fn coast_at(xz: vec2<f32>) -> vec2<f32> {
     return s;
 }
 
+// Frisch überströmter Grund: Das Bild zeigt dort noch die Wiese von vorher, das Wasser hat sie
+// zu Kies gewaschen. Die Helligkeit der Beleuchtung bleibt, die Farbe wechselt.
+fn washed(color: vec3<f32>, xz: vec2<f32>, footprint: f32, share: f32) -> vec3<f32> {
+    let grain = textureSampleLevel(noise_tile, samp_repeat, xz / 0.37, tile_lod(footprint, 0.37)).a
+        + textureSampleLevel(noise_tile, samp_repeat, xz / 0.83, tile_lod(footprint, 0.83)).a;
+    let light = dot(color, vec3<f32>(0.25, 0.65, 0.10)) / 0.11;
+    return mix(color, light * vec3<f32>(0.24, 0.215, 0.18) * (0.55 + 0.5 * grain), share);
+}
+
 // Strömung am Ort: simuliert, wo es Kacheln gibt, sonst das analytische Feld.
 struct Stream {
     v: vec2<f32>,
@@ -86,7 +97,8 @@ fn stream_at(xz: vec2<f32>) -> Stream {
 
 // Spiegel samt Wellen der Simulation; `stream_at` ohne die Strömung.
 fn water_surface_level(xz: vec2<f32>) -> f32 {
-    let level = water_level_at(xz);
+    let front = front_at(xz);
+    let level = front.level;
     if (!sw_on(SW_WATER_SIM)) {
         return level;
     }
@@ -95,7 +107,7 @@ fn water_surface_level(xz: vec2<f32>) -> f32 {
         return level;
     }
     let s = atlas_sample(sim_index, sim_flow, sim_uv(xz));
-    return level + s.z * smoothstep(0.5, 0.95, s.w) * share;
+    return level + s.z * smoothstep(0.5, 0.95, s.w) * share * front.fine;
 }
 
 // Neigung der simulierten Wellen (Stau vor Blöcken, Sprünge, Brandung).
@@ -567,6 +579,15 @@ fn sea_bed(e: vec3<f32>, at: vec2<f32>, pix: vec2<i32>, column: f32, sun: f32) -
     return textureLoad(gb_albedo, pix, 0).rgb * water_light(e, up, sun) * mix(1.0, tilt, direct);
 }
 
+// Ausgabe ohne Wasser: nur der Grund, `damp` nass (0…1), `washed_out` von der Strömung freigelegt.
+fn damp_bed(pix: vec2<i32>, xz: vec2<f32>, footprint: f32, depth: f32, damp: f32, washed_out: f32) -> Out {
+    var o: Out;
+    o.color = vec4<f32>(washed(color_at(pix), xz, footprint, damp * washed_out) * mix(1.0, 0.45, damp), 1.0);
+    o.surface = vec4<f32>(0.0);
+    o.depth = depth;
+    return o;
+}
+
 @fragment
 fn fs_main(in: FullscreenOut) -> Out {
     let pix = vec2<i32>(in.pos.xy);
@@ -596,15 +617,15 @@ fn fs_main(in: FullscreenOut) -> Out {
     // ein Bach in der Totale gezeichnet wird. Durchs Kronendach schimmert er noch, also nur,
     // wo es weit und breit keinen gibt.
     if (sw_on(SW_WATER_LEAN) && raw_depth > 0.0 && (cls != CLASS_VEGETATION || pixel < 0.006 || flow_at_lod(p.xz, 6.0).w < 1e-4)
-        && p.y > water_level_at(p.xz) + 0.5 && channel_at(p.xz).shore > 0.3 + 6.0 * pixel) {
+        && p.y > front_at(p.xz).top + 0.5 && channel_at(p.xz).shore > 0.3 + 6.0 * pixel) {
         discard;
     }
     // Ein Fall steht dem Blick entgegen: sein Muster ist nicht verkürzt wie eine Ebene.
     var facing = -ray.y;
     if (flow_at_lod(p.xz, 3.0).z > 0.4) {
         let h = 0.06;
-        let tilt = vec2<f32>(water_level_at(p.xz + vec2<f32>(h, 0.0)) - water_level_at(p.xz - vec2<f32>(h, 0.0)),
-            water_level_at(p.xz + vec2<f32>(0.0, h)) - water_level_at(p.xz - vec2<f32>(0.0, h))) / (2.0 * h);
+        let tilt = vec2<f32>(shown_level(p.xz + vec2<f32>(h, 0.0)) - shown_level(p.xz - vec2<f32>(h, 0.0)),
+            shown_level(p.xz + vec2<f32>(0.0, h)) - shown_level(p.xz - vec2<f32>(0.0, h))) / (2.0 * h);
         facing = max(facing, dot(-ray, normalize(vec3<f32>(-tilt.x, 1.0, -tilt.y))));
     }
     let footprint = pixel / sqrt(max(facing, 0.08));
@@ -614,15 +635,15 @@ fn fs_main(in: FullscreenOut) -> Out {
     // Uferlinie vom Höhenfeld statt vom Geländegitter: ein paar Schritte
     // entlang des Strahls auf die feinste Fläche.
     // Tief unter dem Spiegel liegt keine Uferlinie.
-    if (on_ground && footprint < 0.06 && (!sw_on(SW_WATER_LEAN) || p.y > water_level_at(p.xz) - 0.3)) {
+    if (on_ground && footprint < 0.06 && (!sw_on(SW_WATER_LEAN) || p.y > shown_level(p.xz) - 0.3)) {
         var t = 0.0;
         for (var i = 0; i < 3; i++) {
             let q = p + ray * t;
             let e = 0.5 * surface_texel();
-            let gx = surface_height(q.xz + vec2<f32>(e, 0.0)) - surface_height(q.xz - vec2<f32>(e, 0.0));
-            let gz = surface_height(q.xz + vec2<f32>(0.0, e)) - surface_height(q.xz - vec2<f32>(0.0, e));
+            let gx = ground_at(q.xz + vec2<f32>(e, 0.0)) - ground_at(q.xz - vec2<f32>(e, 0.0));
+            let gz = ground_at(q.xz + vec2<f32>(0.0, e)) - ground_at(q.xz - vec2<f32>(0.0, e));
             let slope = min(ray.y - dot(vec2<f32>(gx, gz) / (2.0 * e), ray.xz), -0.1);
-            t = clamp(t - (q.y - surface_height(q.xz)) / slope, -0.12, 0.12);
+            t = clamp(t - (q.y - ground_at(q.xz)) / slope, -0.12, 0.12);
         }
         p += ray * t;
     }
@@ -634,7 +655,7 @@ fn fs_main(in: FullscreenOut) -> Out {
     if (cls == CLASS_VEGETATION && footprint > 0.02) {
         var q = p;
         for (var i = 0; i < 3; i++) {
-            q += ray * ((q.y - surface_height(q.xz)) / steep);
+            q += ray * ((q.y - ground_at(q.xz)) / steep);
         }
         let under = flow_at(q.xz).w;
         let slim = select(0.0, 1.0 - smoothstep(2.5, 6.0, 2.0 * under / footprint), under > 1e-3);
@@ -645,8 +666,16 @@ fn fs_main(in: FullscreenOut) -> Out {
         }
     }
 
-    var level = water_level_at(p.xz);
-    if (level < NO_WATER) { discard; }
+    let front = front_at(p.xz);
+    var level = front.level;
+    // Nasser Kies: kurz bevor das Wasser kommt und noch eine Weile, nachdem es gegangen ist.
+    let damp = (front.fills * smoothstep(-0.5, -0.1, front.age) + front.drains * (1.0 - smoothstep(1.0, 7.0, front.age)))
+        * (1.0 - smoothstep(0.0, 0.03, p.y - front.top)) * select(0.0, 1.0, on_ground);
+    let new_bed = front.fresh * smoothstep(-0.5, -0.1, front.age);
+    if (level < NO_WATER) {
+        if (damp < 0.01) { discard; }
+        return damp_bed(pix, p.xz, footprint, raw_depth, damp, new_bed);
+    }
     // Offene See, weiter draußen als Kacheln und Gerinne reichen: der Spiegel ist eine Ebene,
     // und keines der Felder am Ufer hat dort etwas zu sagen.
     let on_sea = cam + ray * ((sea_y - cam.y) / min(ray.y, -1e-3));
@@ -664,7 +693,7 @@ fn fs_main(in: FullscreenOut) -> Out {
             coast_p = coast_at(p.xz);
         }
         let at_p = stream_at(p.xz);
-        level += mix(swash(coast_p, p.xz, level), at_p.lift, at_p.on);
+        level += mix(swash(coast_p, p.xz, level), at_p.lift, at_p.on) * front.fine;
         ch = channel_at(p.xz);
     }
 
@@ -683,7 +712,9 @@ fn fs_main(in: FullscreenOut) -> Out {
         * (1.0 - smoothstep(1.5, 3.0, abs(edge.shore) / surface_texel()))
         * select(0.0, 1.0, distance(cam, plane) < dist + 2.5 * surface_texel())
         // Im Meer endet das Gerinne ohne Ufer.
-        * smoothstep(0.05, -0.15, coast_p.x);
+        * smoothstep(0.05, -0.15, coast_p.x)
+        // Steht das Wasser dort gerade nicht, zählt allein das Bett.
+        * front.fine;
     var cover = smoothstep(0.0, 0.002 + 0.2 * footprint, depth_p);
     cover = mix(cover, clamp(0.5 - edge.shore / footprint, 0.0, 1.0), wall);
     depth_p = max(depth_p, 0.0);
@@ -694,11 +725,14 @@ fn fs_main(in: FullscreenOut) -> Out {
         let r = ch.shore + half_width;
         let far_cover = clamp((max(half_width, min_half) - r) / footprint + 0.5, 0.0, 1.0)
             // Verbreitert, aber nur wenig blasser: der Lauf soll lesbar bleiben.
-            * pow(min(half_width / min_half, 1.0), 0.35);
+            * pow(min(half_width / min_half, 1.0), 0.35) * front.fine;
         cover = mix(max(far_cover, cover * step(0.05, ch.shore)), cover, near);
     }
     cover *= canopy;
-    if (cover < 0.004) { discard; }
+    if (cover < 0.004) {
+        if (damp < 0.01) { discard; }
+        return damp_bed(pix, p.xz, footprint, raw_depth, damp, new_bed);
+    }
 
     // Eintritt in den Spiegel, zwei Newton-Schritte (Spiegelgefälle).
     var t_in = select(dist - max(depth_p, 0.0) / steep, distance(cam, on_sea), open_sea);
@@ -747,13 +781,31 @@ fn fs_main(in: FullscreenOut) -> Out {
         fe = flow_at(e.xz);
         se = stream_at(e.xz);
         carried = atlas_sample(sim_index, sim_tracers, sim_uv(e.xz));
-        near_sea = smoothstep(0.12, 0.03, abs(water_level_at(e.xz) - sea_y));
+        near_sea = smoothstep(0.12, 0.03, abs(shown_level(e.xz) - sea_y));
         let bank = channel_at(e.xz);
         river = select(0.0, 1.0 - smoothstep(-0.02, 0.3, bank.shore), fe.w > 1e-3) * inside
             * (1.0 - near_sea * smoothstep(-0.25, 0.12, coast.x));
         still = select(0.0, smoothstep(0.0, -0.04, bank.riffle), fe.w > 1e-3) * (1.0 - near_sea);
         river *= 1.0 - still;
     }
+    // Im neuen Bett weiß noch kein Feld von der Strömung, sie folgt der Front.
+    let arrival = front_at(e.xz);
+    var surge = 0.0;
+    if (arrival.fills > 0.0 && arrival.age < 4.0) {
+        let run = front_flow(e.xz);
+        let fast = length(run);
+        // Die Nase schäumt, dahinter beruhigt es sich.
+        surge = arrival.fills * fast * smoothstep(0.0, 0.25, arrival.age) * exp(-max(arrival.age - 0.3, 0.0) / 0.9);
+    }
+    if (arrival.fresh > 0.0) {
+        let run = front_flow(e.xz);
+        let share = arrival.fresh * length(run);
+        se = Stream(mix(se.v, 0.55 * run, share), se.lift * (1.0 - share), se.on * (1.0 - share));
+        fe = mix(fe, vec4<f32>(se.v, 0.35, 0.2), share);
+        river = max(river, share * inside * (1.0 - near_sea));
+        still *= 1.0 - share;
+    }
+    se.v *= mix(0.3, 1.0, arrival.fine);
     let at_sea = near_sea * (1.0 - river) * (1.0 - still);
     let lake = 1.0 - at_sea - river;
     let speed = length(se.v);
@@ -825,8 +877,8 @@ fn fs_main(in: FullscreenOut) -> Out {
         let che = channel_at(e.xz);
         // Gefälle des Spiegels selbst: Rutschen und Stufen kippen die Fläche.
         let h = 0.03;
-        let tilt = vec2<f32>(water_level_at(e.xz + vec2<f32>(h, 0.0)) - water_level_at(e.xz - vec2<f32>(h, 0.0)),
-            water_level_at(e.xz + vec2<f32>(0.0, h)) - water_level_at(e.xz - vec2<f32>(0.0, h))) / (2.0 * h);
+        let tilt = vec2<f32>(shown_level(e.xz + vec2<f32>(h, 0.0)) - shown_level(e.xz - vec2<f32>(h, 0.0)),
+            shown_level(e.xz + vec2<f32>(0.0, h)) - shown_level(e.xz - vec2<f32>(0.0, h))) / (2.0 * h);
         let fall = length(tilt) * step(che.shore, -h);
         at_fall = tilt * step(che.shore, -h);
         // Kleine Spiegelunterschiede (Zusammenflüsse) bleiben unsichtbar.
@@ -963,6 +1015,12 @@ fn fs_main(in: FullscreenOut) -> Out {
         w.slope += at_sea * (1.0 - se.on) * 0.05 * shape * g;
     }
     foam = max(foam, max(surf, caps));
+    if (surge > 0.01) {
+        let net = foam_net(e.xz, se.v, tile_lod(footprint, 2.7));
+        foam = max(foam, smoothstep(0.14, 0.95, 1.5 * surge * mix(0.22, 1.4, net) - 0.10 * (1.0 - net)));
+        aeration = max(aeration, 0.5 * surge);
+        w.variance += 0.05 * surge;
+    }
     // Totale: ein Bach unter wenigen Pixeln zeigt keine Fahnen mehr, wohl aber
     // deren Mittel. Sonst bliebe nur ein dunkler Faden.
     if (is_channel) {
@@ -1017,7 +1075,7 @@ fn fs_main(in: FullscreenOut) -> Out {
             let tr = refract(ray, normalize(vec3<f32>(-bend.x, 1.0, -bend.y)), ETA);
             var q = e;
             for (var i = 0; i < 3; i++) {
-                let d = max(e.y - surface_height(q.xz), 0.0);
+                let d = max(e.y - ground_at(q.xz), 0.0);
                 q = e + tr * (d / max(-tr.y, 0.2));
             }
             // Am Bildrand läuft der Versatz aus, statt ins Leere zu greifen.
@@ -1041,6 +1099,7 @@ fn fs_main(in: FullscreenOut) -> Out {
         if (at_sea > 0.0 && column > 0.02) {
             bed_color = mix(bed_color, sea_bed(e, bed_at, bed_pix, column, sun), at_sea * smoothstep(0.02, 0.15, column));
         }
+        if (new_bed > 0.0) { bed_color = washed(bed_color, p.xz, footprint, new_bed); }
         if (sw_on(SW_WATER_CAUSTICS) && column > 0.0 && column < 1.0) {
             // Lichtnetz auf dem Grund: zwei gegenläufige Zellmuster, nur im
             // klaren Flachen und in der Nähe.

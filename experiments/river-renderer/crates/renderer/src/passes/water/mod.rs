@@ -39,6 +39,11 @@ pub const SWITCHES: &[Switch] = &[
     Switch { name: "water_wind", default: 1.0, doc: "Kräuselung durch Böen (an/aus; die Stärke regelt wind_gust)" },
     Switch { name: "water_rapids", default: 1.0, doc: "stehende Wellen und Weißwasser an Riffeln" },
     Switch { name: "water_foam", default: 1.0, doc: "Schaumstärke" },
+    Switch {
+        name: "water_front",
+        default: 1.0,
+        doc: "Nach einem Pinselstrich läuft das Wasser den neuen Weg entlang ein, 0 = überall zugleich",
+    },
     Switch { name: "water_min_px", default: 2.4, doc: "Mindestbreite eines Laufs in der Totale (Pixel)" },
     Switch { name: "water_quality", default: 1.0, doc: "Wasserfarbe aus Fracht, Gletschermilch, Huminstoffen" },
     Switch {
