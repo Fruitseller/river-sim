@@ -24,6 +24,8 @@ pub const STEP: f32 = 0.5;
 const MIN_LENGTH: f32 = 7.0;
 /// D8-Ketten erst ab diesem Abfluss: darunter hat jeder Hang eine Rinne.
 const BRANCH_MIN_Q: f32 = 900.0;
+/// So weit (Zellen Einzugsgebiet) reicht er stromauf, sonst käme er mitten im Hang aus dem Nichts.
+const SPRING: f32 = 200.0;
 /// Ein Seitenarm, der einen Lauf verlässt, führt diesen Anteil des Abflusses: im
 /// D8-Netz der Sim fließt dort alles, im Mäander-Lauf ebenso.
 const BRANCH_SHARE: f32 = 0.6;
@@ -344,6 +346,13 @@ fn branches(input: &Input, runs: &[Line]) -> Vec<Line> {
         if chain.len() < 12 {
             continue;
         }
+        // Führt ein anderer Lauf dieses Wasser heran, nur noch bis in ihn hinein.
+        let (mut up, mut into) = (donor[head], 0);
+        while !departs && into < 4 && up != usize::MAX && input.area[up] >= SPRING && input.ice[up] < 0.05 {
+            chain.insert(0, up);
+            into = if cover[up] > 0.8 * input.area[up] { into + 1 } else { 0 };
+            up = donor[up];
+        }
         let pts: Vec<[f32; 2]> = chain.iter().map(|&k| [(k % n) as f32, (k / n) as f32]).collect();
         let share = if departs { BRANCH_SHARE } else { 1.0 };
         let q: Vec<f32> = chain.iter().map(|&k| input.area[k] * share).collect();
@@ -435,6 +444,22 @@ mod tests {
             assert!(nearest(&runs, [55.0, j as f32]) < 1.0, "Lücke bei {j}");
         }
         assert!(branches(&input, &runs).is_empty(), "derselbe Weg noch einmal als Seitenarm");
+    }
+
+    /// Ein Seitenarm beginnt nicht dort, wo sein Abfluss die Schwelle nimmt, sondern an der Quelle.
+    #[test]
+    fn a_creek_without_a_run_starts_at_its_spring() {
+        let (mut input, line) = world(None);
+        for j in 5..38 {
+            let k = j * input.n + 90;
+            input.area[k] = 50.0 * j as f32;
+            input.receiver[k] = (k + input.n) as i32;
+        }
+        let creeks = branches(&input, &[line]);
+        assert_eq!(creeks.len(), 1);
+        let top = creeks[0].pts[0];
+        assert!((3.0..6.0).contains(&top[1]), "{top:?}");
+        assert!(creeks[0].q[0] < 300.0 && nearest(&creeks, [90.0, 37.0]) < 2.0);
     }
 
     /// Solange das alte Bett kaum höher liegt, führen bis zur Kopplung beide Wege Wasser.
