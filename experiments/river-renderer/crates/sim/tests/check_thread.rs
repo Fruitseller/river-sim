@@ -71,6 +71,7 @@ fn storm_of_commands() {
     let mut world = live(64);
     let (mut sent, mut saves, mut worlds, mut bad) = (0u64, Vec::new(), 1u32, 0u32);
     let (mut saved, mut errors, mut fulls, mut fasts) = (Vec::new(), 0u32, 0u32, 0u32);
+    let (mut save_refused, mut load_refused) = (0usize, 0u32);
     let mut last = Stamp { world: 0, state: 0, year: 0.0 };
     let mut longest = Duration::ZERO;
     let mut take = |world: &mut LiveWorld| -> bool {
@@ -92,6 +93,9 @@ fn storm_of_commands() {
         }
         match packet {
             Packet::Saved { path, .. } => saved.push(path),
+            // Im Zeitsprung lehnt der Thread beides ab, auch das Laden einer kaputten Datei.
+            Packet::Error(e) if e.contains("später speichern") => save_refused += 1,
+            Packet::Error(e) if e.contains("später laden") => load_refused += 1,
             Packet::Error(_) => errors += 1,
             Packet::Full { scene, stamp, .. } => {
                 assert_eq!(scene.manifest.world.year, stamp.year);
@@ -170,11 +174,13 @@ fn storm_of_commands() {
     std::thread::sleep(Duration::from_millis(300));
     while take(&mut world) {}
     println!(
-        "Seed {seed}: {sent} Befehle, {fasts} Fast, {fulls} Full, {} Saved, {worlds} Welten, {errors} Fehler; längstes try_recv {longest:?}",
+        "Seed {seed}: {sent} Befehle, {fasts} Fast, {fulls} Full, {} Saved, {worlds} Welten, {errors} Fehler, abgelehnt {save_refused} Speichern, {load_refused} Laden; längstes try_recv {longest:?}",
         saved.len()
     );
-    assert_eq!(saved, saves, "Speicherbefehl verloren oder vertauscht");
-    assert_eq!((last.world, errors), (worlds, bad), "Welt oder Fehler verloren");
+    assert_eq!(saved.len() + save_refused, saves.len(), "Speicherbefehl verloren");
+    let mut order = saves.iter();
+    assert!(saved.iter().all(|path| order.any(|p| p == path)), "Speicherbefehle vertauscht");
+    assert_eq!(last.world + errors + load_refused, worlds + bad, "Welt oder Fehler verloren");
 }
 
 /// Dieselbe Befehlsfolge, `sleep` zwischen zwei Bildern, `extra`: `RequestFull` je Bild.
@@ -216,48 +222,60 @@ fn jumps_do_not_depend_on_the_reader() {
 }
 
 #[test]
-#[ignore = "Befund: gleiche Hiebe, andere Welt, je nach Tempo des Hauptthreads"]
 fn strokes_do_not_depend_on_the_frame_rate() {
     assert_eq!(play("strich-schnell", 0, false, true), play("strich-langsam", 40, false, true));
 }
 
-/// Klein: am Ende weicht nur `sim_lakeBalance` ab (check_state.rs). Ein volles Paket ist lesend gemeint (`Backend::scene`: „ohne ihn zu ändern").
+/// Ein volles Paket ist lesend gemeint (`Backend::scene`: „ohne ihn zu ändern").
 #[test]
-#[ignore = "Befund: RequestFull im Strich verändert die Welt"]
 fn requesting_full_in_a_stroke_does_not_change_the_world() {
     assert_eq!(play("voll-ohne", 2, false, true), play("voll-mit", 2, true, true));
 }
 
-/// Dieselben zwei Sprungbefehle, einmal sofort hintereinander, einmal kurz danach. In
-/// Main.gd kann das nicht vorkommen: dort sperrt der laufende Sprung den zweiten.
+/// Ein zweiter Sprung verfällt, solange einer läuft, und lässt keine Spur.
 #[test]
-#[ignore = "Befund: addierte Sprünge stückeln je nach Zeitpunkt anders, die Welt weicht ab"]
-fn two_jumps_give_one_world() {
-    let run = |name: &str, first_done: bool| {
+fn a_second_jump_leaves_no_trace() {
+    let run = |name: &str, extra: usize| {
         let path = scratch(name).join("welt");
         let mut world = live(128);
         wait(&mut world, |p| matches!(p, Packet::Full { .. }));
-        world.send(Command::Jump(3000.0));
-        if first_done {
-            wait(&mut world, |p| matches!(p, Packet::Fast { trigger: Trigger::Settled, .. }));
-        }
-        world.send(Command::Jump(3000.0));
+        (0..=extra).for_each(|_| world.send(Command::Jump(5000.0)));
         wait(&mut world, |p| matches!(p, Packet::Fast { trigger: Trigger::Settled, .. }));
         world.send(Command::Save(path.clone()));
         wait(&mut world, |p| matches!(p, Packet::Saved { .. }));
         fingerprint(&path)
     };
-    assert_eq!(run("sprung-a", false), run("sprung-b", true));
+    assert_eq!(run("sprung-a", 0), run("sprung-b", 3));
+}
+
+/// Beenden mitten im Sprung: `CancelJump`, `Save`, `Drop` sichert den Stand; `Save` allein
+/// nicht, und niemand erfährt davon, weil `Drop` die Pakete verwirft.
+#[test]
+fn quitting_in_a_jump_saves_only_after_cancel() {
+    for cancel in [true, false] {
+        let path = scratch(&format!("beenden-{cancel}")).join("welt");
+        let mut world = live(64);
+        world.send(Command::Jump(1e9));
+        wait(&mut world, |p| matches!(p, Packet::Fast { .. }));
+        if cancel {
+            world.send(Command::CancelJump);
+        }
+        world.send(Command::Save(path.clone()));
+        drop(world);
+        assert_eq!(path.exists(), cancel);
+    }
 }
 
 /// Verlangt das Spiel in jedem Bild ein volles Paket (laut `Command::RequestFull` erlaubt:
 /// „fallen zu EINER zusammen"), muss der Zeitraffer trotzdem laufen.
-/// Fällt nur auf, wenn ein volles Paket länger dauert als ein Bild, also auf dem
-/// Produktionsgitter. Anderes Gitter: `CHECK_N`.
+/// Der Schritt kommt nur dran, wenn der Eingang nach einem vollen Paket leer ist: Dauert
+/// ein (wiederholtes) Paket länger als ein Bild, steht die Zeit. Bild: `CHECK_FRAME_MS`
+/// (4), Gitter: `CHECK_N` (0 = Produktion).
 #[test]
-#[ignore = "Befund: RequestFull in jedem Bild hält Zeitraffer und Sprung an"]
+#[ignore = "Befund: schnell wiederholtes RequestFull hält Zeitraffer und Sprung an"]
 fn requesting_full_every_frame_does_not_stop_time() {
-    let n = std::env::var("CHECK_N").map_or(0, |v| v.parse().unwrap());
+    let number = |key: &str, default: i32| std::env::var(key).map_or(default, |v| v.parse().unwrap());
+    let (n, frame) = (number("CHECK_N", 0), number("CHECK_FRAME_MS", 4) as u64);
     let mut results = Vec::new();
     for (name, command) in [("Zeitraffer 100 J./s", Command::Rate(100.0)), ("Sprung 100.000 J.", Command::Jump(1e5))] {
         for ask in [false, true] {
@@ -276,7 +294,7 @@ fn requesting_full_every_frame_does_not_stop_time() {
                     fulls += u32::from(matches!(packet, Packet::Full { .. }));
                     year = stamp(&packet).map_or(year, |s| s.year);
                 }
-                std::thread::sleep(Duration::from_millis(16));
+                std::thread::sleep(Duration::from_millis(frame));
             }
             let years = year - first.year;
             println!("{name}, RequestFull je Bild {ask}: {years:.0} Jahre in 8 s, {fulls} volle Pakete");
@@ -293,8 +311,9 @@ fn saving_works_while_nobody_reads() {
     let path = scratch("verdeckt").join("welt");
     let mut world = live(64);
     wait(&mut world, |p| matches!(p, Packet::Full { .. }));
-    world.send(Command::Jump(1e6));
-    std::thread::sleep(Duration::from_secs(4));
+    world.send(Command::Rate(100.0));
+    // 16 Pakete zu 0,25 s füllen den Ausgang.
+    std::thread::sleep(Duration::from_secs(6));
     world.send(Command::Save(path.clone()));
     std::thread::sleep(Duration::from_secs(4));
     let written = path.exists();

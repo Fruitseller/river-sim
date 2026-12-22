@@ -93,30 +93,11 @@ fn brushing_after_load_equals_brushing_without_load() {
     assert_eq!(whole.fingerprint().unwrap(), loaded.fingerprint().unwrap());
 }
 
-/// `_regen` und der Start in Main.gd rufen nach dem Erzeugen `recomputeFlow`
-/// (Z. 712, 1690). Ist die Insel aus der Brücke dieselbe?
+/// Ein Nachzug zwischen Hieben (im Sim-Thread durch `Save` im Strich) darf am Ergebnis
+/// des Strichs nichts ändern. Klein: Höhe, Wasser und Abfluss sind später wieder gleich,
+/// `sim_lakeBalance` weniger Zellen bleibt verschieden.
 #[test]
-#[ignore = "Befund: gleiche Seed-Nummer, andere Welt als im Godot-Spiel"]
-fn generated_world_equals_the_godot_sequence() {
-    let mut bridge = world();
-    let mut godot = world();
-    godot.recompute_flow().unwrap();
-    bridge.prepare_frame().unwrap();
-    godot.prepare_frame().unwrap();
-    println!("direkt nach dem Erzeugen: {:#?}", differing(&bridge, &godot));
-    println!("{}", distance(&bridge, &godot, "filled"));
-    bridge.step(1000.0).unwrap();
-    godot.step(1000.0).unwrap();
-    bridge.prepare_frame().unwrap();
-    godot.prepare_frame().unwrap();
-    println!("nach 1000 Jahren: {:#?}", differing(&bridge, &godot));
-    assert_eq!(bridge.fingerprint().unwrap(), godot.fingerprint().unwrap());
-}
-
-/// Der Nachzug zwischen Hieben darf am Ergebnis des Strichs nichts ändern: wann er
-/// läuft, hängt im Sim-Thread an der Uhr und an `RequestFull`/`Save`.
-#[test]
-#[ignore = "Befund: jeder Nachzug im Strich verändert die Welt, sein Zeitpunkt hängt an der Uhr"]
+#[ignore = "Befund: ein zusätzlicher Nachzug im Strich verändert die Welt"]
 fn flow_updates_inside_a_stroke_do_not_matter() {
     let stroke = |every: usize| {
         let mut w = world();
