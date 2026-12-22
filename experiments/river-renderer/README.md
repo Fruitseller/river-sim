@@ -355,8 +355,9 @@ Welt stehen ortsfest in EINEM Puffer; die Kamera wählt nur aus.
 - **Flags** der Klasse `vegetation`: Bit 0 Laub (durchscheinend), Bit 1 Bodenbewuchs, Bit 2 Böe,
   keins = Holz. **Instanz:** Bits 16–23 Himmelslicht durch die eigene Krone, gelesen mit
   `surface_ao(s)`; 0–7 Nummer.
-- **Eigenverschattung (ao):** `light.wgsl` nimmt Himmel und Abpraller mit `surface_ao(s)`
-  mal, die Sonne nicht. `veg_ao_baked=1` legt sie zum Vergleich zusätzlich in die Albedo.
+- **Eigenverschattung (ao):** dämpft im Licht-Pass Himmel und Abpraller, nicht die Sonne;
+  für Bäume zählt die stärkere von `surface_ao(s)` und `crown_sky_transmit`, nicht das Produkt.
+  `veg_ao_baked=1` legt sie zum Vergleich zusätzlich in die Albedo.
 - **Wind:** Die Auswahl fragt `wind_at` einmal je Pflanze (`plant_stir` in `wind.wgsl`) und
   legt Neigung jetzt und im Vorbild, Unruhe und Blitz in die Instanz; der Vertex-Shader
   biegt mit der Biegelinie der Art (`Tree::wind`). Trifft die Front, schießt die Krone über
