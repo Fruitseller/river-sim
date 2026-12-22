@@ -160,7 +160,8 @@ impl State {
         let ground = Ground::new(&scene)?;
         let camera = Camera::from_scene(&scene.manifest.camera);
         let world_size = scene.manifest.world.world_size;
-        let renderer = Renderer::new(&gpu, scene, switches, shaders, screen.format(), screen.size())?;
+        let mut renderer = Renderer::new(&gpu, scene, switches, shaders, screen.format(), screen.size())?;
+        renderer.first_frame(&gpu, &camera);
         println!(
             "rr view: {} | {}×{} | Schalter: {}",
             gpu.describe(),

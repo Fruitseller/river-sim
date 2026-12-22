@@ -54,13 +54,20 @@ impl Worker {
         std::thread::Builder::new()
             .name("felder".into())
             .spawn(move || {
+                // Vor der ersten Welt steht noch ein Ladebild: deren Felder rechnet er samt GPU
+                // fertig. Später liefe das nur in die Bilder des alten Stands hinein.
+                let mut first = true;
                 for job in todo {
                     let Job::Build { stamp, scene, size, since } = job else { continue };
                     let started = Instant::now();
                     let mut switches = switches.clone();
                     let _ = switches.set("water_sim_warmup", WARMUP);
                     let built = Ground::new(&scene).and_then(|ground| {
-                        let renderer = Renderer::new(&gpu, *scene, switches, &shaders, format, size)?;
+                        let camera = renderer::Camera::from_scene(&scene.manifest.camera);
+                        let mut renderer = Renderer::new(&gpu, *scene, switches, &shaders, format, size)?;
+                        if std::mem::take(&mut first) {
+                            renderer.first_frame(&gpu, &camera);
+                        }
                         Ok(Built { stamp, renderer, ground, since, worker: started.elapsed() })
                     });
                     if out.send(built).is_err() {

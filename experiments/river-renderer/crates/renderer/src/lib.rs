@@ -373,6 +373,25 @@ impl Renderer {
         self.passes.probe(gpu, &self.frame.bind_group, &self.targets)
     }
 
+    /// Rechnet die Weltfelder eines neuen Stands und wartet darauf, bevor das erste Bild zu
+    /// sehen ist. Am Stück sind das rund 0,4 s GPU; ungerufen stünde so lange das erste Bild.
+    pub fn first_frame(&mut self, gpu: &Gpu, camera: &Camera) {
+        let [width, height] = self.targets.output;
+        let unseen = gpu.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("erstes Bild"),
+            size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: self.output_format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            view_formats: &[],
+            texture_binding_view_dimension: None,
+        });
+        let submission_index = self.render(gpu, camera, 0.0, 0.0, &unseen.create_view(&Default::default()));
+        let _ = gpu.device.poll(wgpu::PollType::Wait { submission_index, timeout: None });
+    }
+
     /// Ein Bild nach `output` (Größe = `size()`), eingereicht, nicht abgewartet.
     pub fn render(
         &mut self,

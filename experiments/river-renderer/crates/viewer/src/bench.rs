@@ -10,7 +10,8 @@
 //! den VSync-Fall), sonst offscreen. `--path name` fährt eine Kamerafahrt ab.
 //! `--wall 1` gibt dem Renderer die Wanduhr wie `rr view` statt fester 1/60 s je Bild:
 //! nur so zeigen sich Hänger, die ein langes Bild selbst auslöst. Das Aufwärmen dauert dann
-//! mindestens `WALL_WARMUP` und steht als eigene Zeile da.
+//! mindestens `WALL_WARMUP`, beginnt im Fenster mit dem ersten sichtbaren Bild und steht als
+//! eigene Zeile da; Bilder über `SLOW` nennen CPU-Abschnitte und Ereignisse.
 //! `--json datei` schreibt alles maschinenlesbar.
 //!
 //! Läuft nebenher ein Godot oder ein zweites `rr`, trägt die Ausgabe den Zusatz
@@ -33,6 +34,8 @@ use crate::path::Fahrt;
 const IN_FLIGHT: usize = 2;
 /// Kürzestes Aufwärmen mit Wanduhr (s).
 const WALL_WARMUP: f64 = 2.0;
+/// Ab hier (ms) bekommt ein Bild mit Wanduhr eine eigene Zeile.
+const SLOW: f64 = 50.0;
 
 pub fn run(args: &Args) -> anyhow::Result<()> {
     let _lock = crate::lock::heavy()?;
@@ -91,6 +94,8 @@ struct Meter {
     started: Instant,
     last: Option<Instant>,
     in_flight: VecDeque<wgpu::SubmissionIndex>,
+    /// Was die letzten Bilder getan haben, für `SLOW`: die GPU läuft bis zu zwei Bilder nach.
+    recent: VecDeque<String>,
     pace: Vec<f64>,
     /// Bildzeiten im Aufwärmen, ab dem zweiten Bild.
     start: Vec<f64>,
@@ -115,6 +120,7 @@ impl Meter {
             started: Instant::now(),
             last: None,
             in_flight: VecDeque::new(),
+            recent: VecDeque::new(),
             pace: Vec::new(),
             start: Vec::new(),
             fields: Series::new(),
@@ -146,14 +152,45 @@ impl Meter {
         self.last = None;
     }
 
+    /// Zeichnet ein Bild mit der Uhr der Messung; Ergebnis: Abstand zum vorigen (ms).
+    fn draw(&mut self, gpu: &Gpu, renderer: &mut Renderer, camera: &Camera, view: &wgpu::TextureView) -> Option<f64> {
+        let (time, dt) = match &mut self.wall {
+            Some([start, last]) => {
+                let now = Instant::now();
+                ((now - *start).as_secs_f32(), (now - std::mem::replace(last, now)).as_secs_f32())
+            }
+            None => (self.frame as f32 / 60.0, 1.0 / 60.0),
+        };
+        let submission = renderer.render(gpu, camera, time, dt, view);
+        self.in_flight.extend(submission);
+        if self.in_flight.len() >= IN_FLIGHT {
+            let oldest = self.in_flight.pop_front();
+            let _ = gpu.device.poll(wgpu::PollType::Wait { submission_index: oldest, timeout: None });
+        }
+        let now = Instant::now();
+        let interval = self.last.replace(now).map(|t| (now - t).as_secs_f64() * 1e3);
+        let (stages, events) = renderer.trace.take();
+        if self.wall.is_some() {
+            let stages: Vec<_> = stages.iter().filter(|s| s.1 >= 0.5).map(|(n, t)| format!("{n} {t:.1}")).collect();
+            self.recent.push_back(format!("[CPU {}; {}]", stages.join(", "), events.join("; ")));
+            if self.recent.len() > IN_FLIGHT + 1 {
+                self.recent.pop_front();
+            }
+            if let Some(ms) = interval.filter(|ms| *ms > SLOW) {
+                println!("  LANGSAM {ms:.0} ms, Bilder bis dahin: {}", Vec::from(self.recent.clone()).join(" "));
+            }
+        }
+        interval
+    }
+
     /// Rendert ein Bild; `true`, wenn die Messung fertig ist.
     fn frame(&mut self, gpu: &Gpu, renderer: &mut Renderer, view: &wgpu::TextureView) -> bool {
         if self.section == Section::Warmup && self.frame == 0 {
             // Die Feld-Stufen laufen nur im ersten Bild: gleich mitmessen.
             renderer.timer = renderer::timer::GpuTimer::new(&gpu.device, &gpu.queue);
-            renderer.mark_fields_dirty();
-            if let Some(wall) = &mut self.wall {
-                *wall = [Instant::now(); 2];
+            // Mit Wanduhr nicht: dort zählt der Start, wie er zu sehen ist.
+            if self.wall.is_none() {
+                renderer.mark_fields_dirty();
             }
         }
         let orbit: Option<Orbit> = self.fahrt.as_ref().map(|f| match self.section {
@@ -172,21 +209,7 @@ impl Meter {
             };
             let _ = renderer.switches.set("sun_elevation", from + (to - from) * t.min(1.0));
         }
-        let (time, dt) = match &mut self.wall {
-            Some([start, last]) => {
-                let now = Instant::now();
-                ((now - *start).as_secs_f32(), (now - std::mem::replace(last, now)).as_secs_f32())
-            }
-            None => (self.frame as f32 / 60.0, 1.0 / 60.0),
-        };
-        let submission = renderer.render(gpu, &camera, time, dt, view);
-        self.in_flight.extend(submission);
-        if self.in_flight.len() >= IN_FLIGHT {
-            let oldest = self.in_flight.pop_front();
-            let _ = gpu.device.poll(wgpu::PollType::Wait { submission_index: oldest, timeout: None });
-        }
-        let now = Instant::now();
-        let interval = self.last.replace(now).map(|t| (now - t).as_secs_f64() * 1e3);
+        let interval = self.draw(gpu, renderer, &camera, view);
         match self.section {
             Section::Warmup => self.start.extend(interval),
             Section::Pace => self.pace.extend(interval),
@@ -359,8 +382,9 @@ mod window {
             let (gpu, screen) = renderer::Screen::new(window.clone(), window.inner_size().into(), vsync)?;
             let scene = args.scene()?;
             let lens = Camera::from_scene(&scene.manifest.camera);
-            let renderer =
+            let mut renderer =
                 Renderer::new(&gpu, scene, args.switches()?, &args.shader_dir(), screen.format(), screen.size())?;
+            renderer.first_frame(&gpu, &lens);
             let meter = Meter::new(args, &renderer, lens)?;
             Ok(State { window, screen, gpu, renderer, meter, steady: 0, missed: 0 })
         }
@@ -374,7 +398,13 @@ mod window {
             let mut done = false;
             if self.steady < STEADY {
                 self.steady += 1;
-                self.renderer.render(&self.gpu, &self.meter.lens, 0.0, 0.0, &view);
+                if self.meter.wall.is_some() {
+                    let lens = self.meter.lens;
+                    let interval = self.meter.draw(&self.gpu, &mut self.renderer, &lens, &view);
+                    self.meter.start.extend(interval);
+                } else {
+                    self.renderer.render(&self.gpu, &self.meter.lens, 0.0, 0.0, &view);
+                }
             } else {
                 done = self.meter.frame(&self.gpu, &mut self.renderer, &view);
             }
