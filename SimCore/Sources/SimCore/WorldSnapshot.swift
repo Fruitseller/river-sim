@@ -381,6 +381,8 @@ public enum WorldSnapshot {
             for _ in 0..<nodeCount {
                 nodes.append(MeanderNode(x: try body.f64(), z: try body.f64()))
             }
+            try validateChannel(index: oxbows.count, nodes: nodes, discharge: [], n: config.n,
+                                kind: "Altarm")
             oxbows.append(nodes)
         }
         state.oxbows = oxbows
@@ -389,6 +391,7 @@ public enum WorldSnapshot {
         guard body.remaining == 0 else {
             throw SnapshotError.trailingBytes(count: body.remaining)
         }
+        try validateValues(state)
 
         let terrain = Terrain(allocating: config, seed: state.seed)
         terrain.restore(state)
@@ -407,19 +410,70 @@ public enum WorldSnapshot {
     /// beide). Eine Datei, die das verletzt, ist kaputt und wird abgelehnt,
     /// statt im Band-Bau still Flüsse zu verlieren.
     private static func validateChannel(index: Int, nodes: [MeanderNode],
-                                        discharge: [Double], n: Int) throws {
+                                        discharge: [Double], n: Int,
+                                        kind: String = "Mäander-Lauf") throws {
         let lo = -0.5, hi = Double(n) - 0.5
         for (k, node) in nodes.enumerated() {
             let inGrid = { (v: Double) in v.isFinite && v > lo && v < hi }
             guard inGrid(node.x), inGrid(node.z) else {
                 throw SnapshotError.invalidState(
-                    reason: "Mäander-Lauf \(index), Knoten \(k) liegt bei (\(node.x), \(node.z)), "
+                    reason: "\(kind) \(index), Knoten \(k) liegt bei (\(node.x), \(node.z)), "
                         + "außerhalb des Gitters (\(lo), \(hi))")
             }
         }
         if let k = discharge.firstIndex(where: { !$0.isFinite }) {
             throw SnapshotError.invalidState(
                 reason: "Mäander-Lauf \(index), Knoten \(k): Abfluss \(discharge[k]) ist nicht endlich")
+        }
+    }
+
+    /// Felder in Einheiten der Sim-Höhe.
+    private static let heightFields: Set<String> = [
+        "h", "rock", "sed", "upliftBase", "hf", "waterLevel", "lakeBalance", "snow", "ice",
+    ]
+
+    /// Werte, mit denen ein Pass rechnen kann. Eine Datei mit gültiger Prüfsumme,
+    /// aber `h = 1e300` oder unendlichem Eis beendete sonst den PROZESS (Trap bei
+    /// `Int(…)` in den Pässen), und ein Zellindex außerhalb des Gitters läse
+    /// fremden Speicher. Bewusst weit: Höhen liegen bei −0,3 … 1,4, erlaubt ist
+    /// ±100; alles Übrige (Abfluss, Alter, Jahre) darf bis 1e12.
+    private static func validateValues(_ s: TerrainState) throws {
+        func check(_ name: String, _ values: [Double], _ range: ClosedRange<Double>) throws {
+            // `contains` ist für NaN falsch, eine Prüfung fängt also alles.
+            guard let k = values.firstIndex(where: { !range.contains($0) }) else { return }
+            throw SnapshotError.invalidState(
+                reason: "Feld „\(name)“, Eintrag \(k): \(values[k]) ist kein möglicher Wert")
+        }
+        let anything = -1e12...1e12
+        for f in doubleFields {
+            try check(f.name, s[keyPath: f.path],
+                      heightFields.contains(f.name) ? -100...100 : anything)
+        }
+        for ch in s.meanderChannels { try check("Abfluss der Läufe", ch.discharge, anything) }
+        try check("Alter der Altarme", s.oxbowAge, anything)
+        try check("Jahr", [s.years], 0...1e12)
+        // Beide Überträge treiben im nächsten Schritt Schleifen: `dropCarry` ist ein
+        // angebrochener Tropfen, der Kopplungstakt höchstens Takt plus ein Schritt.
+        try check("Tropfen-Übertrag", [s.dropCarry], 0...1)
+        try check("Kopplungstakt", [s.beltCouplingCarry], 0...1e6)
+        let b = s.heightBands
+        try check("Höhenbänder", [b.vegFull, b.vegRamp, b.rockStart, b.rockFull, b.snowStart,
+                                  b.snowFull, b.coniferLow, b.coniferHigh], anything)
+
+        let cells = Int32(s.h.count)
+        for f in int32Fields {
+            // −1 = kein Empfänger; `order` zählt jede Zelle auf, dort gibt es das nicht.
+            let lowest: Int32 = f.name == "order" ? 0 : -1
+            let values = s[keyPath: f.path]
+            if let k = values.firstIndex(where: { $0 < lowest || $0 >= cells }) {
+                throw SnapshotError.invalidState(
+                    reason: "Feld „\(f.name)“, Eintrag \(k): Zelle \(values[k]) gibt es nicht")
+            }
+        }
+        // Indiziert `Terrain.vegTypeFactor`: Gras, Busch, Wald, Auwald.
+        if let k = s.vegClass.firstIndex(where: { $0 > 3 }) {
+            throw SnapshotError.invalidState(
+                reason: "Feld „vegClass“, Eintrag \(k): Klasse \(s.vegClass[k]) gibt es nicht")
         }
     }
 

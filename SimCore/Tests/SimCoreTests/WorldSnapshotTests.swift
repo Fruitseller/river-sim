@@ -361,6 +361,51 @@ final class WorldSnapshotTests: XCTestCase {
         }
     }
 
+    /// Dieselbe Lade-Grenze für die Zahlenfelder: unmögliche Werte mit gültiger
+    /// Prüfsumme beendeten den Prozess (Trap in `Int(…)`) oder läsen mit einem
+    /// falschen Zellindex fremden Speicher.
+    func testImpossibleValuesAreRejectedOnLoad() throws {
+        let good = Terrain(config: cfg(n: 96), seed: 7)
+        good.step(dtYears: 2000)
+        XCTAssertFalse(good.state.ice.isEmpty, "Testaufbau: kein Eisfeld")
+        func file(_ edit: (inout TerrainState) -> Void) throws -> Data {
+            var s = good.state
+            edit(&s)
+            let t = Terrain(allocating: good.cfg, seed: 7)
+            t.restore(s)
+            return try WorldSnapshot.encode(t)
+        }
+        XCTAssertNoThrow(try WorldSnapshot.decode(file { _ in }))
+        var cases: [(mentions: String, data: Data)] = [
+            ("„h“, Eintrag 9", try file { $0.h[9] = 1e300 }),
+            ("„ice“", try file { $0.ice[9] = .infinity }),
+            ("Zelle 9216", try file { $0.receiver[9] = 9216 }),
+            ("Zelle -2", try file { $0.floodParent[9] = -2 }),
+            ("Zelle -1", try file { $0.order[9] = -1 }),
+            ("„vegClass“", try file { $0.vegClass[9] = 4 }),
+            ("Jahr", try file { $0.years = -1 }),
+            ("Tropfen-Übertrag", try file { $0.dropCarry = 1e15 }),
+            ("Kopplungstakt", try file { $0.beltCouplingCarry = .nan }),
+            ("Höhenbänder", try file { $0.heightBands.snowStart = .nan }),
+            ("Alter der Altarme", try file { $0.oxbows = [[]]; $0.oxbowAge = [.infinity] }),
+            ("Altarm 0", try file {
+                $0.oxbows = [[MeanderNode(x: 1e300, z: 1)]]; $0.oxbowAge = [1]
+            }),
+        ]
+        // Ein neues Feld ist über die Tabelle automatisch dabei.
+        for f in WorldSnapshot.doubleFields where !good.state[keyPath: f.path].isEmpty {
+            cases.append(("„\(f.name)“", try file { $0[keyPath: f.path][3] = .nan }))
+        }
+        for c in cases {
+            XCTAssertThrowsError(try WorldSnapshot.decode(c.data), c.mentions) { error in
+                guard case SnapshotError.invalidState = error else {
+                    return XCTFail("\(c.mentions): erwartet invalidState, bekam \(error)")
+                }
+                XCTAssertTrue("\(error)".contains(c.mentions), "\(c.mentions): \(error)")
+            }
+        }
+    }
+
     /// Vorprüfung ohne Vollladen: Version und Config stehen am Dateianfang, damit
     /// ein Frontend entscheiden kann, ob es die Welt darstellen kann (`Main.gd`
     /// prüft so die Gitterauflösung, bevor es die laufende Welt ersetzt).
