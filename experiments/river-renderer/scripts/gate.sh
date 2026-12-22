@@ -8,6 +8,9 @@
 # leer (RR_GATE=) oder fehlt die Datei, läuft der Befehl direkt. RR_WER: Name, unter dem die
 # Schleuse den Aufrufer freigibt; kommt aus der Umgebung, hier steht keiner fest.
 #
+# RR_MESSUNG=1: der Job misst Zeiten und läuft allein. RR_PARALLEL=1: er misst keine und
+# darf neben einem anderen laufen (zweiter Platz der Schleuse).
+#
 # Ende 75 = „jetzt nicht“: das aufrufende Skript bricht ab. Später mit RR_RESUME=1
 # erneut starten, dann bleiben schon fertige Ergebnisse stehen (`have`).
 # Skripte, die `heavy` benutzen, NICHT selbst in die Schleuse stellen: die Sperre

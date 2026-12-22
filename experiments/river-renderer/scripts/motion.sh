@@ -16,6 +16,7 @@ shift 2
 root=$(cd "$(dirname "$0")/.." && pwd)
 rr=${RR:-$root/target/release/rr}
 . "$root/scripts/gate.sh"
+export RR_PARALLEL=${RR_PARALLEL:-1}
 make_work
 mkdir -p "$out"
 have "$out/fluss-orbits.json" || heavy 0.1 "$rr" path "$export_dir" --path fluss --resolved "$out/fluss-orbits.json"

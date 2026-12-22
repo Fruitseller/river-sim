@@ -24,6 +24,7 @@ godot=${GODOT:?GODOT=<Godot-Binärdatei> setzen}
 rr=${RR:-$root/target/release/rr}
 team=${GODOT_LOCK:-}
 . "$root/scripts/gate.sh"
+if [ "$mode" = timing ]; then export RR_MESSUNG=1; else export RR_PARALLEL=${RR_PARALLEL:-1}; fi
 export RR_GATE # `rr locked` startet sich durch diese Schleuse neu
 make_work
 abs() { case $1 in /*) echo "$1" ;; *) echo "$PWD/$1" ;; esac; }

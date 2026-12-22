@@ -49,6 +49,7 @@ if [ "$1" = --block ]; then
 fi
 
 . "$root/scripts/gate.sh"
+export RR_MESSUNG=1 # allein auf dem Rechner, s. gate.sh
 make_work
 log=$work/bench.log
 : >"$log"

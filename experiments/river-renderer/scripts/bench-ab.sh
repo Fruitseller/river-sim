@@ -111,6 +111,7 @@ out=$(cd "$2" && pwd)
 shift 2
 args=("$@")
 . "$root/scripts/gate.sh"
+export RR_MESSUNG=1 # allein auf dem Rechner, s. gate.sh
 if [ "${FRESH:-0}" = 1 ]; then rm -f "$out"/lauf-*.json "$out/strom.tsv"; fi
 state="$(git -C "$root" rev-parse --short HEAD)$(git -C "$root" diff --quiet HEAD -- "$root" || echo +) ${args[*]-}"
 if ls "$out"/lauf-*.json >/dev/null 2>&1 && [ "$(cat "$out/stand.txt" 2>/dev/null)" != "$state" ]; then

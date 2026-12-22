@@ -17,6 +17,7 @@ set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 rr=${RR:-$root/target/release/rr}
 . "$root/scripts/gate.sh"
+export RR_PARALLEL=${RR_PARALLEL:-1}
 make_work
 read -ra args <<<"${RR_ARGS:-}"
 read -ra left <<<"${LEFT_ARGS:---set wind_gust=0}"
