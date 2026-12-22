@@ -163,7 +163,9 @@ impl FieldStage {
 /// gerechnet hat: `exposure` oder `debug_view` lassen die Weltfelder stehen.
 pub struct Dirty {
     names: Vec<&'static str>,
-    seen: RefCell<Vec<f32>>,
+    /// `None` = noch nie gefragt. Eine leere Liste hieße für einen Erzeuger ohne Schalter
+    /// „unverändert“, und er rechnete nie, wenn der Weltstand schon vorausgerechnet ist.
+    seen: RefCell<Option<Vec<f32>>>,
 }
 
 impl Dirty {
@@ -180,8 +182,8 @@ impl Dirty {
     /// gelesenes Feld eben neu gerechnet wurde (`upstream`).
     pub fn check(&self, ctx: &FrameCtx, upstream: bool) -> bool {
         let now: Vec<f32> = self.names.iter().map(|n| ctx.switches.get(n)).collect();
-        let changed = *self.seen.borrow() != now;
-        *self.seen.borrow_mut() = now;
+        let changed = self.seen.borrow().as_ref() != Some(&now);
+        *self.seen.borrow_mut() = Some(now);
         ctx.world_dirty || upstream || changed
     }
 }
