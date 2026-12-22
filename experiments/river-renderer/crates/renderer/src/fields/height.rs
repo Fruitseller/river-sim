@@ -43,12 +43,36 @@ pub struct HeightField {
     /// Gruppe 1 im eigenen Pass: nur Wasser- und Aue-Felder.
     channel: wgpu::BindGroup,
     synth: Synth,
-    /// Stufe 0 aus: Synthese, Sim-Raster, Sim-Raster + Godots Verfeinerung.
-    base: [Option<Dispatch>; 3],
+    /// Stufe 0 aus der Synthese: deren Ergebnis gibt es nur, bis es hier steht.
+    copy: FromSynth,
+    /// Stufe 0 ohne sie: Sim-Raster, Sim-Raster + Godots Verfeinerung.
+    base: [Option<Dispatch>; 2],
     /// Mips und Min/Max.
     steps: Vec<Dispatch>,
     /// Nächster Schritt einer laufenden Synthese.
     pending: Cell<Option<usize>>,
+}
+
+struct FromSynth {
+    device: wgpu::Device,
+    layout: wgpu::BindGroupLayout,
+    pipeline: wgpu::ComputePipeline,
+    target: wgpu::TextureView,
+    size: u32,
+}
+
+impl FromSynth {
+    fn step(&self, out: &wgpu::TextureView) -> Dispatch {
+        let group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("cs_copy"),
+            layout: &self.layout,
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(out) },
+                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&self.target) },
+            ],
+        });
+        (self.pipeline.clone(), group, self.size)
+    }
 }
 
 /// Pipeline, Bindung, Kantenlänge des Ziels.
@@ -132,10 +156,28 @@ impl HeightField {
         let sim = init.fields.get("heights")?.view;
         let godot = init.scene.buffers.contains_key("amplify_relief").then(|| init.fields.get("amplify_relief"));
         let base = [
-            Some(step("cs_copy", &[&synth.out.create_view(&Default::default())], &height.texture, 0)),
             Some(step("cs_base", &[&sim], &height.texture, 0)),
             godot.transpose()?.map(|g| step("cs_godot", &[&sim, &g.view], &height.texture, 0)),
         ];
+        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("cs_copy"),
+            entries: &[
+                frame::tex_entry(0, wgpu::TextureSampleType::Float { filterable: true }),
+                storage_entry(1, height.texture.format()),
+            ],
+        });
+        let copy = FromSynth {
+            pipeline: frame::compute_pipeline(
+                device,
+                &module,
+                &init.layouts.height_producer(device, &layout),
+                "cs_copy",
+            ),
+            device: device.clone(),
+            layout,
+            target: level(&height.texture, 0),
+            size: res,
+        };
         let mut steps = Vec::new();
         for mip in 1..height.texture.mip_level_count() {
             steps.push(step("cs_mip", &[&level(&height.texture, mip - 1)], &height.texture, mip));
@@ -146,7 +188,7 @@ impl HeightField {
         }
         init.fields.register("height", height);
         init.fields.register("height_minmax", minmax);
-        Ok(HeightField { surface, channel, synth, base, steps, pending: Cell::new(None) })
+        Ok(HeightField { surface, channel, synth, copy, base, steps, pending: Cell::new(None) })
     }
 
     /// Läuft jedes Bild. `dirty`: Eingang neu, die Synthese beginnt von vorn. Beim
@@ -158,11 +200,11 @@ impl HeightField {
         }
         let Some(from) = self.pending.take() else { return false };
         let source = match (ctx.switches.on("surface_godot"), ctx.switches.on("surface_synth")) {
-            (true, _) if self.base[2].is_some() => 2,
-            (_, true) => 0,
-            _ => 1,
+            (true, _) if self.base[1].is_some() => Some(1),
+            (_, true) => None,
+            _ => Some(0),
         };
-        if source == 0 {
+        if source.is_none() {
             let mut pass = ctx.compute(encoder, PASS_SYNTH);
             pass.set_bind_group(1, &self.channel, &[]);
             let budget = ctx.switches.get("synth_budget").max(0.0) as f64 * 1e6;
@@ -175,9 +217,18 @@ impl HeightField {
             }
         }
         ctx.trace.event("Höhe fertig");
+        let copied;
+        let base = match source {
+            Some(k) => self.base[k].as_ref(),
+            None => {
+                copied = self.copy.step(&self.synth.out());
+                Some(&copied)
+            }
+        };
+        self.synth.release();
         let mut pass = ctx.compute(encoder, PASS);
         pass.set_bind_group(1, &self.channel, &[]);
-        for (pipeline, group, size) in self.base[source].iter().chain(&self.steps) {
+        for (pipeline, group, size) in base.into_iter().chain(&self.steps) {
             pass.set_pipeline(pipeline);
             pass.set_bind_group(3, group, &[]);
             pass.dispatch_workgroups(size.div_ceil(8), size.div_ceil(8), 1);

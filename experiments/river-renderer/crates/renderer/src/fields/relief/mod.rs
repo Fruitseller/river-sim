@@ -190,7 +190,7 @@ struct Top {
     index_count: u32,
     tiles: u32,
     target: wgpu::TextureView,
-    depth: wgpu::TextureView,
+    device: wgpu::Device,
     mips: Vec<MipStep>,
 }
 
@@ -712,7 +712,6 @@ impl Top {
         };
         use wgpu::TextureUsages as U;
         let top = target("surface_top", TOP_FORMAT, mips, U::TEXTURE_BINDING | U::STORAGE_BINDING | U::COPY_SRC);
-        let depth = target("surface_top depth", crate::targets::DEPTH_FORMAT, 1, U::empty());
 
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("surface_top"),
@@ -759,7 +758,7 @@ impl Top {
             indices: frame::index_buffer(device, "surface_top", &idx),
             tiles: (n / PATCH).pow(2),
             target: slice(&top, 0, 0),
-            depth: depth.create_view(&Default::default()),
+            device: device.clone(),
             mips: steps,
         };
         init.fields.register("surface_top", Field::new(top, world_rect(&init.scene.manifest.world)));
@@ -768,11 +767,25 @@ impl Top {
 
     fn record(&self, encoder: &mut wgpu::CommandEncoder, ctx: &FrameCtx) {
         {
+            // Nur für diesen einen Durchgang, sonst lägen dauerhaft 68 MB dafür brach.
+            let size = self.target.texture().size();
+            let depth = self.device.texture_own(&wgpu::TextureDescriptor {
+                label: Some("surface_top depth"),
+                size,
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: crate::targets::DEPTH_FORMAT,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+                view_formats: &[],
+                texture_binding_view_dimension: None,
+            });
+            let depth = depth.create_view(&Default::default());
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("surface_top"),
                 color_attachments: &[frame::color_attachment(&self.target, true)],
                 depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                    view: &self.depth,
+                    view: &depth,
                     depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(0.0), store: wgpu::StoreOp::Discard }),
                     stencil_ops: None,
                 }),
