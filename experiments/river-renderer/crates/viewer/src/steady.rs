@@ -476,12 +476,27 @@ mod tests {
 
     const SIZE: [usize; 2] = [256, 192];
 
+    /// Glattes Rauschen ohne Periode: bei einem Sinusmuster passt auch eine
+    /// Verschiebung um die Wellenlänge, die grobe Suche hätte kein eindeutiges Ziel.
+    fn texture(p: Vec2) -> f32 {
+        let corner = |c: Vec2| {
+            let mut h = (c.x as i32 as u32).wrapping_mul(0x9E37_79B1) ^ (c.y as i32 as u32).wrapping_mul(0x85EB_CA77);
+            h = (h ^ (h >> 15)).wrapping_mul(0x2C1B_3C6D);
+            h = (h ^ (h >> 12)).wrapping_mul(0x297A_2D39);
+            (h ^ (h >> 15)) as f32 / u32::MAX as f32 * 2.0 - 1.0
+        };
+        let (c, f) = (p.floor(), p - p.floor());
+        let w = f * f * (3.0 - 2.0 * f);
+        let row = |y: f32| corner(c + Vec2::new(0.0, y)) * (1.0 - w.x) + corner(c + Vec2::new(1.0, y)) * w.x;
+        row(0.0) * (1.0 - w.y) + row(1.0) * w.y
+    }
+
     fn image(shift: Vec2, noise: f32) -> Vec<f32> {
         (0..SIZE[0] * SIZE[1])
             .map(|k| {
                 let p = Vec2::new((k % SIZE[0]) as f32, (k / SIZE[0]) as f32) - shift;
                 let flip = if (k / SIZE[0] + k).is_multiple_of(2) { noise } else { -noise };
-                128.0 + 50.0 * (p.x * 0.35).sin() * (p.y * 0.27).cos() + 20.0 * (p.x * 0.11 + p.y * 0.4).sin() + flip
+                128.0 + 50.0 * texture(p / 9.0) + 30.0 * texture(p / 23.0) + flip
             })
             .collect()
     }
@@ -511,7 +526,7 @@ mod tests {
         let mut rest: Vec<f32> = moved.iter().map(|b| b.rest).filter(|&r| r >= 0.0).collect();
         rest.sort_by(f32::total_cmp);
         assert!(rest[rest.len() / 2] < 0.5, "{}", rest[rest.len() / 2]);
-        let brighter: Vec<f32> = still.iter().map(|v| v + 24.0).collect();
+        let brighter: Vec<f32> = still.iter().map(|v| v + 12.0).collect();
         assert!(mean(&brighter, &still).1 > POP);
     }
 
