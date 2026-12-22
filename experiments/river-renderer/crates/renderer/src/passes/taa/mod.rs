@@ -21,6 +21,11 @@ pub const SWITCHES: &[Switch] = &[
     Switch { name: "taa", default: 1.0, doc: "zeitliche Glättung und Hochskalierung (TAAU)" },
     Switch { name: "taa_frames", default: 24.0, doc: "TAAU: Gedächtnis in Bildern (Standbild)" },
     Switch { name: "taa_clip", default: 1.0, doc: "TAAU: Faktor auf die Weite der Farbklemmung, 0 = keine" },
+    Switch {
+        name: "taa_swap",
+        default: 1.0,
+        doc: "neuer Weltstand: 1 = das Bild blendet über den Verlauf hinein, 0 = geänderte Stellen sofort neu",
+    },
 ];
 
 /// Läuft das TAA in diesem Bild? Referenzbild und Prüfansichten bleiben ungefiltert.

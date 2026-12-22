@@ -456,8 +456,8 @@ impl Renderer {
     ///   Form hart.
     /// - Das Wasser strömt weiter, wo es zuletzt zu sehen war, statt neu anzulaufen.
     /// - Verlauf von TAAU und Wolken, Kamera, Bildzähler und Auflösung laufen weiter. Wo die Welt
-    ///   gleich blieb, steht das Bild, wo sie sich änderte, verwirft das TAAU sein Vorbild
-    ///   (`taa.wgsl`, `world_changed`).
+    ///   gleich blieb, steht das Bild, wo sie sich änderte, blendet es über den Verlauf des TAAU
+    ///   hinein. Mit `taa_swap=0` verwirft es dort sein Vorbild (`taa.wgsl`, `world_changed`).
     pub fn continue_from(&mut self, old: &Renderer) {
         self.passes.water.continue_from(&old.passes.water);
         if self.settle_seconds > 0.0 && self.passes.can_glide() {
@@ -681,6 +681,9 @@ impl Renderer {
         uniforms.jitter.w = match (self.prev_view_proj.is_some() && same, std::mem::take(&mut self.continued)) {
             (false, _) => 0.0,
             (true, false) => 1.0,
+            // Was am Tausch noch springt, blendet über das Gedächtnis des Verlaufs (`taa_frames`),
+            // statt in einem Bild dazustehen: Im Zeitraffer sieht man sonst jeden Tausch.
+            (true, true) if self.switches.on("taa_swap") => 1.0,
             (true, true) => 2.0,
         };
         self.frame.update(&gpu.queue, &uniforms, &self.switches);
