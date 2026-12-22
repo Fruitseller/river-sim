@@ -47,15 +47,18 @@ fn floodplain_at(xz: vec2<f32>, spacing: f32) -> Floodplain {
     let broad = veg_fbm(xz * 0.95, 181u) - 0.5;
     let small = veg_fbm(xz * 2.6, 191u) - 0.5;
     f.on = a.on;
-    // Zum Alter des ganzen Lappens gezogen: breitere Zonen, die man auch von fern trennt.
+    // Der Unterschied innerhalb EINER Bank zählt anderthalbfach: vom Ufer landein durchläuft
+    // sie so mehrere Stufen, und deren Grenzen zeichnen den Bogen.
     // Feines Rauschen verzahnt die Zonen: ihre Grenze ist ein Saum, keine Linie.
     let fine = veg_fbm(xz * 6.5, 241u) - 0.5;
-    f.stage = aue_stage(mix(a.age01, a.set01, 0.35) + 0.10 * broad + 0.05 * small + 0.07 * fine);
+    // Kahl ist nur, was wirklich frisch liegt: nach unten zählt höchstens das wahre Alter.
+    let spread = max(a.set01 + 1.5 * (a.age01 - a.set01), min(a.age01, 0.14));
+    f.stage = aue_stage(spread + 0.06 * broad + 0.04 * small + 0.06 * fine);
     f.wall = a.line;
-    // Der Wall führt, aber nicht überall gleich stark: Streifen brechen ab, verschmelzen und
-    // werden breiter. Mit festem Gewicht liefen sie durch wie Rebzeilen.
-    let lead = mix(0.25, 1.15, smoothstep(0.38, 0.60, veg_fbm(xz * 0.62, 223u)));
-    f.lift = lead * a.line + 1.0 * broad + 0.8 * small;
+    // Der Wall führt: Säume laufen dem alten Ufer entlang und brechen nur hier und da ab. Mit
+    // festem Gewicht stünden sie wie Rebzeilen, mit mehr Rauschen läse man keinen Bogen.
+    let lead = mix(0.65, 1.25, smoothstep(0.38, 0.60, veg_fbm(xz * 0.62, 223u)));
+    f.lift = lead * a.line + 0.8 * broad + 0.35 * small;
     f.bed = a.on * smoothstep(0.0, 0.2, a.oxbow);
     f.q = a.oxq;
     f.rim = a.on * smoothstep(0.92, 1.05, a.oxq) * (1.0 - smoothstep(1.55, 1.85, a.oxq));
@@ -90,13 +93,13 @@ fn floodplain_age(stage: f32) -> f32 {
 // ZIELHÖHE gegenüber dem Waldbaum, durch die des Meshes zu teilen (junge sind schon klein).
 // Weichholz überragt alles, Hartholz steht niedriger und breiter.
 fn floodplain_height(f: Floodplain) -> f32 {
-    let grown = mix(0.60, 1.22, smoothstep(1.4, 1.6, f.stage));
+    let grown = mix(0.60, 1.32, smoothstep(1.4, 1.6, f.stage));
     return mix(grown, 0.88, smoothstep(2.4, 2.6, f.stage)) * (1.0 + 0.18 * clamp(f.lift, -1.0, 1.0)) * (1.0 - 0.35 * f.rim);
 }
 
 // Dickicht: niedrig am Wasser, steigt zur älteren Seite und auf den Wällen an.
 fn scrub_height(f: Floodplain) -> f32 {
-    return (0.24 + 0.12 * smoothstep(0.7, 1.3, f.stage) + 0.14 * f.rim * f.steep) * (1.0 + 0.25 * clamp(f.lift, -1.0, 1.0));
+    return (0.22 + 0.10 * smoothstep(0.7, 1.3, f.stage) + 0.14 * f.rim * f.steep) * (1.0 + 0.25 * clamp(f.lift, -1.0, 1.0));
 }
 
 // Höchste Pflanze am Altarm (Welt), wie `river_cap` am Fluss: höhere Bäume deckten das Bett

@@ -144,14 +144,14 @@ fn cs_site(@builtin(global_invocation_id) id: vec3<u32>) {
     // Dickicht statt Bäumen, das Bett eines Altarms bleibt als Sichel offen.
     let stand = smoothstep(0.42, 0.62, forest);
     let ripe = smoothstep(1.45, 1.55, aue.stage);
-    pot = mix(pot, stand * smoothstep(-0.40, -0.34, aue.lift) * max(ripe, aue.rim) * (1.0 - aue.bed), aue.on);
+    pot = mix(pot, stand * smoothstep(-0.56, -0.50, aue.lift) * max(ripe, aue.rim) * (1.0 - aue.bed), aue.on);
     let edge_line = smoothstep(0.47, 0.53, pot);
     // Offenland: kleine, in sich geschlossene Haine und seltene Einzelbäume.
     let grove = smoothstep(0.685, 0.70, veg_fbm(xz * 1.9, 53u)) * smoothstep(0.30, 0.50, veg) * smoothstep(0.05, 0.25, forest) * (1.0 - aue.on);
     var trees = max(edge_line, max(grove, 0.008 * smoothstep(0.12, 0.40, veg)) * (1.0 - alpine));
     // Einzelne hohe Bäume durchstoßen das junge Dickicht (place.wgsl macht sie zu Weichholz),
     // zur nächsten Zone hin immer mehr.
-    trees = max(trees, mix(0.02, 0.18, smoothstep(1.05, 1.45, aue.stage)) * aue.on * stand * (1.0 - ripe) * (1.0 - aue.bed) * smoothstep(0.80, 0.90, aue.stage));
+    trees = max(trees, mix(0.012, 0.09, smoothstep(1.15, 1.45, aue.stage)) * aue.on * stand * (1.0 - ripe) * (1.0 - aue.bed) * smoothstep(0.80, 0.90, aue.stage));
     let site_ok = soil * clear_of_rock * (1.0 - bare * (1.0 - forest_at(xz))) * (1.0 - beach) * smoothstep(0.07, 0.13, shore_gap)
         * smoothstep(0.0, 0.03, water.b);
     trees *= smoothstep(0.30, 0.55, site_ok);
@@ -214,7 +214,7 @@ fn cs_site(@builtin(global_invocation_id) id: vec3<u32>) {
     // Aue: geschlossenes Dickicht mit harter Kante zur Senke. Auf der jungen Bank füllt es
     // den Wald der Sim ganz, daneben nur die Wälle; am alten Prallufer säumt es den Altarm.
     let young_bank = smoothstep(0.80, 0.90, aue.stage) * (1.0 - ripe);
-    let scrub = young_bank * smoothstep(-0.02, 0.02, aue.lift - mix(0.38, -0.28, stand));
+    let scrub = young_bank * smoothstep(-0.02, 0.02, aue.lift - mix(0.45, -0.46, stand));
     let hedge = ripe * smoothstep(0.54, 0.58, aue.lift);
     let bank = aue.rim * mix(0.10, 1.0, aue.steep) * smoothstep(0.24, 0.28, veg_fbm(xz * 1.7, 197u));
     let on_aue = 0.80 * max(max(scrub, hedge) * (1.0 - aue.bed), bank) * (1.0 - edge_line) * (1.0 - smoothstep(0.35, 0.75, surf.g));
