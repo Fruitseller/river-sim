@@ -4,7 +4,7 @@
 //! Mittel: ein Scan bringt nur Struktur, der Farbton bleibt beim Feld, und mit
 //! wachsendem Bildpunkt läuft das Material exakt in seinen Makroton aus.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::OnceLock;
 
 use anyhow::Context;
@@ -29,12 +29,6 @@ pub struct Scans {
     pub means: [[f32; 4]; LAYERS as usize],
 }
 
-fn asset_dir() -> PathBuf {
-    std::env::var_os("RR_MATERIALS")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../../game/assets/materials"))
-}
-
 impl Scans {
     pub fn new(init: &PassInit) -> anyhow::Result<Scans> {
         // Einmal je Prozess: `new` läuft bei jedem R und jeder Größenänderung.
@@ -42,7 +36,7 @@ impl Scans {
         let px = match PIXELS.get() {
             Some(p) => p,
             None => {
-                let loaded = load(&asset_dir())?;
+                let loaded = load(&crate::resources::materials())?;
                 PIXELS.get_or_init(|| loaded)
             }
         };

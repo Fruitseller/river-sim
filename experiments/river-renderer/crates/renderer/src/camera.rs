@@ -55,6 +55,15 @@ impl Camera {
         )
     }
 
+    /// Strahl durch einen Bildpunkt (Pixel, y nach unten): Richtung, normiert, ab
+    /// `position()`. Umkehrung von `project`.
+    pub fn ray(&self, pixel: [f32; 2], size: [u32; 2]) -> Vec3 {
+        let half = (self.fov_y * 0.5).tan();
+        let x = (pixel[0] / size[0] as f32 * 2.0 - 1.0) * half * size[0] as f32 / size[1] as f32;
+        let y = (1.0 - pixel[1] / size[1] as f32 * 2.0) * half;
+        self.world_from_camera.transform_vector3(Vec3::new(x, y, -1.0)).normalize()
+    }
+
     /// Weltpunkt → Pixel (x nach rechts, y nach unten) und Tiefe; `None` hinter
     /// der Kamera. Für Prüfungen und Markierungen ohne GPU.
     pub fn project(&self, p: Vec3, size: [u32; 2]) -> Option<(f32, f32, f32)> {
@@ -100,6 +109,15 @@ mod tests {
         let (_, _, zn) = c.project(Vec3::new(0.0, 0.0, -0.5), [100, 100]).unwrap();
         let (_, _, zf) = c.project(Vec3::new(0.0, 0.0, -100.0), [100, 100]).unwrap();
         assert!((zn - 1.0).abs() < 1e-5 && zf.abs() < 1e-5);
+    }
+
+    #[test]
+    fn ray_inverts_project() {
+        let c = cam();
+        let p = Vec3::new(3.0, 1.0, -4.0);
+        let (x, y, _) = c.project(p, [800, 600]).unwrap();
+        let off = c.ray([x, y], [800, 600]) - (p - c.position()).normalize();
+        assert!(off.length() < 1e-4, "{off}");
     }
 
     #[test]

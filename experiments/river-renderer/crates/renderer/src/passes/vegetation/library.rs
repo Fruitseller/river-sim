@@ -171,11 +171,6 @@ impl Library {
     }
 }
 
-/// Platten-Cache der Generatoren; prüft selbst, ob er zu ihren Quellen passt.
-pub(crate) fn cache_dir() -> std::path::PathBuf {
-    std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/cache")
-}
-
 /// Ausschlag bei Gewicht und Nachgiebigkeit 1 in voller Böe, in Mesh-Einheiten.
 /// Das Gewicht der Meshes ist schon die Biegelinie (flora/README § Wind).
 const WIND_REACH: f32 = 0.26;
@@ -186,7 +181,7 @@ fn wind(t: &flora::Tree) -> [f32; 4] {
 }
 
 fn entries() -> Vec<Entry> {
-    let library = flora::library_cached(SEED, cache_dir());
+    let library = flora::library_cached(SEED, crate::resources::cache());
     let trees = library.trees.iter().map(|t| t.map(flora::PackedMesh::unpack)).map(|t| {
         let c = t.crown;
         let [r, g, b] = leaf_albedo(&t);

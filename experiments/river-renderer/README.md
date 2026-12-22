@@ -22,7 +22,8 @@ Die Simulation live statt aus dem Export (Swift nötig, deshalb nur mit `-p simb
 
 Shader liegen in `shaders/` und werden zur LAUFZEIT gelesen: eine Shader-Änderung
 braucht keinen Neubau (`rr view`: Taste `R`). Anderer Ordner: `--shaders <ordner>`
-oder `RR_SHADERS`.
+oder `RR_SHADERS`. Alle Ordner (Shader, Scans, Fahrten, Cache) sucht `renderer::resources`:
+Umgebungsvariable, App-Bundle (`../Resources/…`), neben dem Programm, Quellbaum.
 
 ## Befehle
 
@@ -356,7 +357,8 @@ Welt stehen ortsfest in EINEM Puffer; die Kamera wählt nur aus.
 - **Meshes** kommen nur aus `library.rs` (`flora::library`, `flora::ground_library`,
   `clumps.rs`). 20 Byte je Vertex wie `flora::pack`, aber mit Ankerpunkt und Rang je
   Laub-Element, die der Übergang braucht; Indizes 16 Bit. Gerechnete
-  Bäume liegen als Platten-Cache in `target/cache/` (prüft selbst, ob er passt).
+  Bäume liegen als Platten-Cache im Cache-Ordner des Nutzers (`renderer::resources::cache`, macOS
+  `~/Library/Caches/io.github.fruitseller.riversim/`, `RR_CACHE`; prüft selbst, ob er passt).
 - **Detail nach Bildfläche:** `veg_budget` Dreiecke je Pixel Pflanzenfläche. Innerhalb
   einer Stufe entfallen Laub-Elemente nach Rang, der Rest wächst zum Ausgleich; die
   Stufe wechselt mit derselben Bewegung, ohne Dither und `discard`. `veg_full=1` ist

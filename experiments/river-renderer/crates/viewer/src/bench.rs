@@ -20,6 +20,7 @@ use std::collections::VecDeque;
 use std::sync::Arc;
 use std::time::Instant;
 
+use renderer::orbit::Orbit;
 use renderer::{Camera, Gpu, Offscreen, Renderer};
 use winit::application::ApplicationHandler;
 use winit::event::WindowEvent;
@@ -27,7 +28,6 @@ use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::window::{Window, WindowId};
 
 use crate::Args;
-use crate::orbit::Orbit;
 use crate::path::Fahrt;
 
 const IN_FLIGHT: usize = 2;
@@ -343,7 +343,7 @@ mod window {
 
     struct State {
         window: Arc<Window>,
-        screen: crate::view::Screen,
+        screen: renderer::Screen,
         gpu: Gpu,
         renderer: Renderer,
         meter: Meter,
@@ -356,7 +356,7 @@ mod window {
             let window =
                 Arc::new(el.create_window(Window::default_attributes().with_title("rr bench").with_maximized(true))?);
             let vsync = args.num("vsync", 0)? != 0;
-            let (gpu, screen) = crate::view::Screen::new(window.clone(), vsync)?;
+            let (gpu, screen) = renderer::Screen::new(window.clone(), window.inner_size().into(), vsync)?;
             let scene = args.scene()?;
             let lens = Camera::from_scene(&scene.manifest.camera);
             let renderer =

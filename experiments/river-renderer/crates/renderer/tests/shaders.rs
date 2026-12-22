@@ -17,7 +17,7 @@ fn wgsl_files(dir: &Path, root: &Path, out: &mut Vec<String>) {
 
 #[test]
 fn all_shaders_validate() {
-    let root = renderer::default_shader_dir();
+    let root = renderer::resources::shaders();
     let lib = renderer::shader_lib(&root, &renderer::default_switches());
     let mut files = Vec::new();
     wgsl_files(&root, &root, &mut files);

@@ -4,6 +4,7 @@
 //! - `targets`: G-Buffer, HDR, Kopien; Formate und Flächen-Klassen.
 //! - `fields`: Register der Weltfelder und ihre Erzeuger.
 //! - `passes`: je Pass ein Modul, feste Reihenfolge in `Passes::record`.
+//! - `resources`: Ordner der Shader, Scans, Fahrten und des Caches.
 //! - `shader`: WGSL von der Platte mit `#import`, Fehler mit Datei/Zeile.
 //! - `switches`: Feature-Schalter (`--set name=wert`).
 
@@ -11,29 +12,26 @@ pub mod camera;
 pub mod fields;
 pub mod frame;
 pub mod gpu;
+pub mod orbit;
 pub mod passes;
+pub mod resources;
+pub mod screen;
 pub mod shader;
 pub mod switches;
 pub mod targets;
 pub mod timer;
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 
 pub use camera::Camera;
 pub use gpu::Gpu;
+pub use screen::Screen;
 pub use switches::Switches;
 
 use fields::FieldStore;
 use frame::{FrameBindings, FrameCtx, FrameInput, FrameUniforms, Layouts, PassInit};
 use targets::Targets;
-
-/// Shader-Wurzel des Checkouts (zur Laufzeit gelesen, nicht eingebettet).
-pub fn default_shader_dir() -> PathBuf {
-    std::env::var_os("RR_SHADERS")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../../shaders"))
-}
 
 /// Alle Schalter mit Vorgaben.
 pub fn default_switches() -> Switches {

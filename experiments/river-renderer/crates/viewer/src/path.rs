@@ -17,10 +17,10 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, bail};
 use glam::{Vec2, Vec3};
 use renderer::Camera;
+use renderer::orbit::{Ground, Orbit};
 use serde::Deserialize;
 
 use crate::Args;
-use crate::orbit::{Ground, Orbit};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -316,7 +316,7 @@ impl Fahrt {
         let file = if name.ends_with(".json") {
             PathBuf::from(name)
         } else {
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../paths").join(format!("{name}.json"))
+            renderer::resources::paths().join(format!("{name}.json"))
         };
         let text = std::fs::read_to_string(&file).with_context(|| format!("Fahrt {} nicht lesbar", file.display()))?;
         let spec: PathFile = serde_json::from_str(&text).with_context(|| file.display().to_string())?;
@@ -506,7 +506,7 @@ mod tests {
     }
 
     fn file(name: &str) -> PathFile {
-        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../paths").join(name);
+        let path = renderer::resources::paths().join(name);
         serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
     }
 

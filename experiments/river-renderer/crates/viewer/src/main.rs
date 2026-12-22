@@ -23,7 +23,6 @@ mod compare;
 mod cover;
 mod flicker;
 mod lock;
-mod orbit;
 mod path;
 mod steady;
 mod sweep;
@@ -100,7 +99,7 @@ impl Args {
     }
 
     pub fn shader_dir(&self) -> PathBuf {
-        self.opt("shaders").map(PathBuf::from).unwrap_or_else(renderer::default_shader_dir)
+        self.opt("shaders").map(PathBuf::from).unwrap_or_else(renderer::resources::shaders)
     }
 
     pub fn switches(&self) -> anyhow::Result<Switches> {

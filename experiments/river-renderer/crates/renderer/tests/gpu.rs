@@ -34,7 +34,7 @@ fn small_rig(scene: scene::Scene, sets: &[&str]) -> Rig {
     for s in ["height_res=256", "render_scale=1", "taa=0", "bloom=0"].iter().chain(sets) {
         switches.set_from_arg(s).unwrap();
     }
-    let r = Renderer::new(&gpu, scene, switches, &renderer::default_shader_dir(), Offscreen::FORMAT, SIZE).unwrap();
+    let r = Renderer::new(&gpu, scene, switches, &renderer::resources::shaders(), Offscreen::FORMAT, SIZE).unwrap();
     let off = Offscreen::new(&gpu.device, SIZE);
     Rig { gpu, r, off, camera }
 }
@@ -297,7 +297,7 @@ fn forest_rig(name: &str, sets: &[&str], forest: Vec<u8>) -> Option<Rig> {
     for s in ["height_res=256"].iter().chain(sets) {
         switches.set_from_arg(s).unwrap();
     }
-    let r = Renderer::new(&gpu, scene, switches, &renderer::default_shader_dir(), Offscreen::FORMAT, SIZE).unwrap();
+    let r = Renderer::new(&gpu, scene, switches, &renderer::resources::shaders(), Offscreen::FORMAT, SIZE).unwrap();
     let off = Offscreen::new(&gpu.device, SIZE);
     Some(Rig { gpu, r, off, camera })
 }
@@ -1031,7 +1031,7 @@ fn run_points(t: &Rig, probe: Probe, points: &[[f32; 4]]) -> Vec<[f32; 4]> {
     use renderer::frame;
     use wgpu::util::DeviceExt;
     let device = &t.gpu.device;
-    let mut lib = renderer::shader_lib(&renderer::default_shader_dir(), &renderer::default_switches());
+    let mut lib = renderer::shader_lib(&renderer::resources::shaders(), &renderer::default_switches());
     let code = format!(
         r#"
 #import "{}"
@@ -1209,7 +1209,7 @@ fn export_rig(sets: &[&str]) -> Option<Rig> {
     let scene = scene::Scene::load(std::env::var_os("RR_TEST_EXPORT")?).unwrap();
     let camera = Camera::from_scene(&scene.manifest.camera);
     let gpu = Gpu::headless().unwrap();
-    let dir = renderer::default_shader_dir();
+    let dir = renderer::resources::shaders();
     let mut switches = renderer::default_switches();
     for s in sets {
         switches.set_from_arg(s).unwrap();

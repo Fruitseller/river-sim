@@ -9,8 +9,6 @@ use std::sync::OnceLock;
 use lithos::{AggregateKind, LODS, PackedVertex, RockKind, aggregate_index, library_index};
 use wgpu::util::DeviceExt;
 
-use crate::passes::vegetation::library::cache_dir;
-
 /// Fester Seed: die Meshes hängen nicht an der Welt.
 const SEED: u64 = 344;
 /// Varianten je Zeile, einzelne Steine und Haufen (Gegenstück `variant` in boulders.wgsl).
@@ -77,7 +75,7 @@ struct Data {
 }
 
 fn build() -> Data {
-    let library = lithos::library_cached(SEED, cache_dir());
+    let library = lithos::library_cached(SEED, crate::resources::cache());
     let rocks = ROWS.iter().flat_map(|&(_, kind, stage)| (0..VARIANTS).map(move |v| library_index(kind, stage, v)));
     let piles = PILES.iter().flat_map(|&(_, kind)| (0..PILE_VARIANTS).map(move |v| aggregate_index(kind, v)));
     let chains = rocks.map(|k| &library.rocks[k].lods).chain(piles.map(|k| &library.aggregates[k].lods));

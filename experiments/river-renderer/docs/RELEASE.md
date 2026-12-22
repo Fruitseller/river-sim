@@ -45,7 +45,7 @@ RiverSim.app/
     Resources/
       shaders/            Kopie von experiments/river-renderer/shaders/
       materials/          scan_albedo.png, scan_normal.png, MANIFEST.md (CC0, Herkunft dort)
-      paths/              Kamerafahrten (heute von rr noch NICHT gefunden, s. u.)
+      paths/              Kamerafahrten (Kamerafahrten für `rr path`)
       LICENSE, NOTICE
 ```
 
@@ -138,28 +138,29 @@ Zusammenfassung des Laufs).
 
 ## Verschiebbare Ressourcen
 
-Heute findet der Renderer mehrere Dateien über den QUELLBAUM: `env!("CARGO_MANIFEST_DIR")`
-wird beim Bauen eingebrannt, im Release also ein Pfad auf dem Runner
-(`/Users/runner/work/…`), den es auf keinem anderen Mac gibt. Die Tabelle
-listet jede solche Stelle im Stand `t3/rust-landscape-renderer` (Dezember
-2026) mit Vorschlag. Vorgeschlagene Suchreihenfolge überall:
-**Umgebungsvariable → Bundle (`<exe>/../Resources/…`, bzw. neben dem Binary) →
-Quellbaum (`CARGO_MANIFEST_DIR`, für Entwickler)**. Am besten EIN Helfer im
-Crate `renderer`, z. B. `renderer::resource_dir(var, bundle_sub, dev_path)`,
-der `std::env::current_exe()` auswertet und nur existierende Ordner nimmt.
+Alle Ordner sucht EIN Helfer, `crates/renderer/src/resources.rs`: **Umgebungsvariable →
+Bundle (`<exe>/../Resources/<name>`) → neben dem Binary → Quellbaum
+(`CARGO_MANIFEST_DIR`, für Entwickler)**. Geprüft per Test am Ordnerbaum, noch nicht
+an einem fertigen Bundle.
 
-| Stelle | braucht heute | heute im Paket | Vorschlag |
+| Was | Variable | Bundle | Quellbaum |
 | --- | --- | --- | --- |
-| `crates/renderer/src/lib.rs:32-35` (`default_shader_dir`) | `shaders/` relativ zum Crate | **geht** über den Starter (`RR_SHADERS`) | `RR_SHADERS` → `<exe>/../Resources/shaders` → `<exe>/shaders` → Quellbaum |
-| `crates/viewer/src/main.rs:102-103` (`Args::shader_dir`) | `--shaders`, sonst obiges | geht (wie oben) | bleibt; nutzt den Helfer mit |
-| `crates/renderer/src/fields/relief/scans.rs:32-35` (`asset_dir`) | `game/assets/materials/` vier Ebenen über dem Crate | **geht** über den Starter (`RR_MATERIALS`) | `RR_MATERIALS` → `<exe>/../Resources/materials` → Quellbaum |
-| `crates/renderer/src/passes/vegetation/library.rs:175-177` (`cache_dir`), gelesen von `library.rs:189` (flora) und `passes/boulders/library.rs:80` (lithos) | Schreib-Cache `target/cache/` | **geht nicht, aber startet**: der eingebrannte Pfad existiert nicht, `store::save` scheitert still, die Bibliotheken werden bei JEDEM Start neu gerechnet (langsamer Start) | neue Variable `RR_CACHE` → `~/Library/Caches/io.github.fruitseller.riversim/` (macOS, `$HOME` + `Library/Caches`; Linux `$XDG_CACHE_HOME` bzw. `~/.cache/river-sim`) → Quellbaum-`target/cache` nur für Entwickler. Der Starter kann das nicht ersetzen, weil es keine Variable gibt |
-| `crates/viewer/src/path.rs:319` (Fahrt nach Namen) | `paths/<name>.json` relativ zum Crate | **geht nicht** nach Namen (`--path fluss`); geht mit vollem Pfad (`--path …/Resources/paths/fluss.json`) | `RR_PATHS` → `<exe>/../Resources/paths` → Quellbaum |
-| `crates/viewer/src/lock.rs:25`, `:45`, `:151` | `/tmp/rr-schwer.lock`, `/tmp/rr-schwer.wait.<pid>` | geht (`/tmp` gibt es auf jedem Mac) | für das Spiel unkritisch; sauberer `std::env::temp_dir()` (pro Nutzer unter macOS) |
-| `crates/viewer/src/lock.rs:107-110` (`Power::enough`) | kein Pfad, aber Netzteil-Pflicht | **blockiert** am Akku jeden rendernden Befehl außer `view` (`shot`, `path`, `bench` …): „rr wartet: … NUR AKKU“ ohne Ende | im Spiel aus: Sperre nur, wenn eine Variable (z. B. `RR_HEAVY_LOCK=1`) oder eine Schleuse gesetzt ist; der Doppelklick (`view`) ist nicht betroffen |
-| `crates/viewer/src/path.rs:408`, `steady.rs:57`, `:65` | `ffmpeg`/`ffprobe` aus dem `PATH` | aus dem Finder gestartet fehlt Homebrews `/opt/homebrew/bin` im `PATH` | nur Entwicklerbefehle (`--mp4`, `steady`); Meldung mit Hinweis oder `RR_FFMPEG` |
-| `crates/viewer/src/main.rs:129` (`synth`) | `$TMPDIR/rr-synth` | geht | bleibt |
-| `crates/columns/src/main.rs:84-87` (`rc`, Säulenwelt) | `shaders/columns/` relativ zum Crate | nicht im Paket | erst wenn `rc` ausgeliefert wird; dann wie Shader oben |
+| Shader | `RR_SHADERS` (`rr --shaders` geht vor) | `Resources/shaders` | `shaders/` |
+| Material-Scans | `RR_MATERIALS` | `Resources/materials` | `game/assets/materials/` |
+| Kamerafahrten nach Namen | `RR_PATHS` | `Resources/paths` | `paths/` |
+| Schreib-Cache (flora, lithos; 66 MB) | `RR_CACHE` | nie im Bundle | `~/Library/Caches/io.github.fruitseller.riversim/`, Linux `$XDG_CACHE_HOME` bzw. `~/.cache` |
+
+Der Cache liegt damit je Nutzer und nicht mehr je Checkout: Zwei Checkouts mit
+verschiedenen Quellen von `flora` oder `lithos` rechnen ihn sich gegenseitig neu.
+Wer das vermeiden will, setzt `RR_CACHE=target/cache`.
+
+Weiter offen:
+
+| Stelle | braucht heute | Vorschlag |
+| --- | --- | --- |
+| `crates/viewer/src/lock.rs` | `/tmp/rr-schwer.lock`, Netzteil-Pflicht für `shot`, `path`, `bench` … | gilt nur für die Messwerkzeuge in `rr`; das Spiel (`crates/game`) kennt keine Sperre |
+| `crates/viewer/src/path.rs`, `steady.rs` | `ffmpeg`/`ffprobe` aus dem `PATH` | nur Entwicklerbefehle; Meldung mit Hinweis oder `RR_FFMPEG` |
+| `crates/columns/src/main.rs` (`rc`, Säulenwelt) | `shaders/columns/` relativ zum Crate | erst wenn `rc` ausgeliefert wird |
 
 Nur Tests und Entwickler-Werkzeuge, bleiben am Quellbaum (kein Handlungsbedarf):
 `crates/viewer/src/path.rs:509` (Test), `crates/scene/src/floodplain/tests.rs:763`, `:796`,
@@ -167,10 +168,8 @@ Nur Tests und Entwickler-Werkzeuge, bleiben am Quellbaum (kein Handlungsbedarf):
 `crates/lithos/src/bin/lithos-preview.rs:958`, `crates/*/build.rs` (Quellen-Hash zur
 Bauzeit, nicht zur Laufzeit).
 
-Sobald die Stellen umgebaut sind, kann der Starter entfallen: dann wird `rr`
-selbst `CFBundleExecutable` (in `package-macos.sh` eine Zeile), und der
-Doppelklick braucht einen Standardbefehl im Binary (heute druckt `rr` ohne
-Argumente nur die Hilfe).
+Der Starter kann entfallen, sobald das Bundle `riversim` (`crates/game`) statt `rr`
+ausliefert: Es startet ohne Argumente und findet seine Ressourcen selbst.
 
 ## Swift-Brücke
 

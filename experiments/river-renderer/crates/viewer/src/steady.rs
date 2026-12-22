@@ -25,10 +25,10 @@ use std::path::{Path, PathBuf};
 use anyhow::Context;
 use glam::{Vec2, Vec3};
 use renderer::Camera;
+use renderer::orbit::Ground;
 
 use crate::Args;
 use crate::flicker::{cubic, luma};
-use crate::orbit::Ground;
 use crate::path::Fahrt;
 
 const BLOCK: usize = 8;

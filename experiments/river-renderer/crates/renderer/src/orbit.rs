@@ -1,8 +1,8 @@
 //! Orbit-Kamera wie in Godot (`Main._update_camera`): Ziel, Abstand, Gier, Nick.
 
+use crate::Camera;
 use anyhow::Context;
 use glam::{Mat4, Vec2, Vec3};
-use renderer::Camera;
 
 #[derive(Clone, Copy, Debug)]
 pub struct Orbit {
@@ -18,14 +18,14 @@ impl Orbit {
     /// Kamera-Matrix: Blickpunkt auf Meereshöhe, höchstens eine Weltbreite weit.
     pub fn from_manifest(m: &scene::Manifest) -> Orbit {
         let o = &m.camera.orbit;
-        let num = |v: &serde_json::Value| v.as_f64().map(|v| v as f32);
+        let num = |v: Option<f64>| v.map(|v| v as f32);
         if let (Some(x), Some(y), Some(z), Some(dist), Some(yaw), Some(pitch)) = (
-            num(&o["target"][0]),
-            num(&o["target"][1]),
-            num(&o["target"][2]),
-            num(&o["dist"]),
-            num(&o["yaw"]),
-            num(&o["pitch"]),
+            num(o["target"][0].as_f64()),
+            num(o["target"][1].as_f64()),
+            num(o["target"][2].as_f64()),
+            num(o["dist"].as_f64()),
+            num(o["yaw"].as_f64()),
+            num(o["pitch"].as_f64()),
         ) {
             return Orbit { target: Vec3::new(x, y, z), dist, yaw, pitch };
         }
@@ -74,7 +74,7 @@ impl Ground {
         Ok(Ground { y, n: w.n, origin: Vec2::from(w.grid_origin), cell: w.cell, sea })
     }
 
-    #[cfg(test)]
+    /// Ebene auf Höhe `y`, für Tests.
     pub fn flat(y: f32) -> Ground {
         Ground { y: vec![y; 4], n: 2, origin: Vec2::splat(-500.0), cell: 1000.0, sea: y }
     }
@@ -90,6 +90,10 @@ impl Ground {
         let k = base.y as usize * self.n + base.x as usize;
         let row = |k: usize| self.y[k] + (self.y[k + 1] - self.y[k]) * f.x;
         row(k) + (row(k + self.n) - row(k)) * f.y
+    }
+
+    pub fn sea(&self) -> f32 {
+        self.sea
     }
 
     /// Mittel über eine Kreisscheibe.
