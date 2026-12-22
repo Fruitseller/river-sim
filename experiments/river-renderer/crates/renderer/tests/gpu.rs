@@ -366,7 +366,7 @@ fn a_successor_glides_from_the_old_water() {
             "wind_shelter",
         ],
         import: "common/live.wgsl",
-        body: "data[id.x] = vec4<f32>(shown_level(p.xy), shown_channel(p.xy).shore, shown_half(p.xy), 0.0);",
+        body: "data[id.x] = vec4<f32>(shown_level(p.xy), shown_channel(p.xy).shore, shown_channel(p.xy).side, 0.0);",
     };
     // Texelmitten von `past_water` (256²).
     let at = |k: usize| (k as f32 + 0.5) / 256.0 * size;
@@ -2298,6 +2298,23 @@ fn the_canopy_carries_the_wind() {
     assert!(mean < 0.25, "Windschatten über dem Dach im Mittel {mean}");
 }
 
+/// Synth-Szene, deren Höhen sich über die Jahre überall ein wenig bewegen.
+fn stirred_scene(years: f32) -> scene::Scene {
+    let me = (std::process::id(), std::thread::current().id());
+    let dir = std::env::temp_dir().join(format!("rr-gpu-test-gleiten-{years}-{me:?}"));
+    scene::synth::write(&dir, 64).unwrap();
+    let mut scene = scene::Scene::load(&dir).unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    for name in ["heights", "filled"] {
+        let mut h = scene.buffer(name).unwrap().f32s().unwrap();
+        for (k, h) in h.iter_mut().enumerate().filter(|(_, h)| **h > 0.0) {
+            *h += years * 0.03 * ((k % 64) as f32 * 0.9).sin() * ((k / 64) as f32 * 0.7).cos();
+        }
+        scene.buffers.get_mut(name).unwrap().bytes = bytemuck::cast_slice(&h).to_vec();
+    }
+    scene
+}
+
 /// Übernahme als Ausgleiten: Im ersten Bild zeigt das Gelände des neuen Renderers, was der alte
 /// zeigte (Farbe, Normale, Tiefe), am Ende genau das, was er ohne Vorgänger zeigt.
 #[test]
@@ -2305,20 +2322,7 @@ fn the_ground_glides_from_the_old_state_into_the_new() {
     if std::env::var_os("RR_GPU_TESTS").is_none() {
         return;
     }
-    let scene = |years: f32| {
-        let dir = std::env::temp_dir().join(format!("rr-gpu-test-gleiten-{years}-{}", std::process::id()));
-        scene::synth::write(&dir, 64).unwrap();
-        let mut scene = scene::Scene::load(&dir).unwrap();
-        let _ = std::fs::remove_dir_all(&dir);
-        for name in ["heights", "filled"] {
-            let mut h = scene.buffer(name).unwrap().f32s().unwrap();
-            for (k, h) in h.iter_mut().enumerate().filter(|(_, h)| **h > 0.0) {
-                *h += years * 0.03 * ((k % 64) as f32 * 0.9).sin() * ((k / 64) as f32 * 0.7).cos();
-            }
-            scene.buffers.get_mut(name).unwrap().bytes = bytemuck::cast_slice(&h).to_vec();
-        }
-        scene
-    };
+    let scene = stirred_scene;
     let sets = ["vegetation=0", "clouds=0", "water=0", "boulders=0", "surface_gust=0"];
     let now = scene(1.0).buffer("heights").unwrap().f32s().unwrap();
     let views = |t: &mut Rig, dt: f32| {
@@ -2381,6 +2385,65 @@ fn the_ground_glides_from_the_old_state_into_the_new() {
         assert!(start < 0.01 && start < 0.2 * cut.max(0.01), "{what}: das erste Bild springt ({start} von {cut})");
     }
     assert!(apart(&old[1], &expected[1]) > 0.05, "der Test sieht keinen Unterschied der Stände");
+}
+
+/// Dasselbe für das Wasser: Muster, Schaum, Farbe und Brandung hängen an Feldern des Stands und
+/// wechseln trotzdem nicht im Tauschbild. Ohne Strömungssimulation, die trägt sich selbst weiter.
+#[test]
+fn the_water_glides_from_the_old_state_into_the_new() {
+    if std::env::var_os("RR_GPU_TESTS").is_none() {
+        return;
+    }
+    let sets = ["vegetation=0", "clouds=0", "air_mist=0", "boulders=0", "channel_res=512", "water_sim=0"];
+    let frame = |t: &mut Rig, dt: f32| {
+        let camera = t.camera;
+        t.r.render(&t.gpu, &camera, 50.0, dt, &t.off.view);
+        t.off.read(&t.gpu)
+    };
+    let wet = |t: &Rig| -> Vec<bool> {
+        t.r.probe(&t.gpu).iter().map(|p| p[3] as u32 == renderer::passes::probe::FORWARD).collect()
+    };
+    let mut alone = small_rig(stirred_scene(4.0), &sets);
+    frame(&mut alone, 0.0);
+    let (expected, now) = (frame(&mut alone, 0.0), wet(&alone));
+    let mut t = small_rig(stirred_scene(0.0), &sets);
+    // Wie im Spiel teilen sich beide Stände den Texturvorrat.
+    let pool = renderer::pool::Pool::default();
+    let build = |t: &Rig, years: f32, carry| {
+        let (switches, dir) = (t.r.switches.clone(), renderer::resources::shaders());
+        let mut memory = Default::default();
+        pool.scope(|| {
+            let format = Offscreen::FORMAT;
+            Renderer::following(&t.gpu, stirred_scene(years), switches, &dir, format, SIZE, carry, &mut memory)
+        })
+        .unwrap()
+    };
+    t.r = build(&t, 0.0, None);
+    frame(&mut t, 0.0);
+    let (old, before) = (frame(&mut t, 0.0), wet(&t));
+    let mut next = build(&t, 4.0, Some(t.r.carry()));
+    let camera = t.camera;
+    while !next.advance(&t.gpu, &camera, 4.0) {}
+    next.continue_from(&t.r);
+    drop(std::mem::replace(&mut t.r, next));
+    let first = frame(&mut t, 0.0);
+    // Wie im Spiel: Die gezeigten Höhen ziehen auf die des neuen Stands nach.
+    t.r.set_heights(&stirred_scene(4.0).buffer("heights").unwrap().f32s().unwrap());
+    frame(&mut t, 1.0);
+    frame(&mut t, 1.0);
+    let last = frame(&mut t, 1.0);
+    renderer::gpu::check_errors().unwrap();
+    // Anteil der Wasserpixel beider Stände, die sich merklich unterscheiden.
+    let both: Vec<usize> = (0..now.len()).filter(|&k| now[k] && before[k]).collect();
+    let apart = |a: &[u8], b: &[u8]| {
+        both.iter().filter(|&&k| (0..3).any(|c| a[4 * k + c].abs_diff(b[4 * k + c]) > 8)).count() as f32
+            / both.len() as f32
+    };
+    let [cut, start, end] = [apart(&old, &expected), apart(&old, &first), apart(&expected, &last)];
+    println!("Wasser, {} Pixel: harter Schnitt {cut:.4}, erstes Bild {start:.4}, Ende {end:.4}", both.len());
+    assert!(both.len() > 1000 && cut > 0.02, "der Test sieht keinen Unterschied ({cut})");
+    assert!(start < 0.2 * cut, "das erste Bild springt ({start} von {cut})");
+    assert!(end < 0.01, "am Ende nicht der neue Stand ({end})");
 }
 
 /// Blöcke stehen auf dem verschobenen Gelände: Hebt `V` die ganze Welt und die Kamera mit

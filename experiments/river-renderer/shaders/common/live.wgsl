@@ -12,7 +12,7 @@
 // Der Spiegel geht ab B (`frame.time.x`) in `RISE` Sekunden von R nach G (Welt-Y); A Gewicht,
 // negativ, wenn die Wasserfelder schon das Ziel zeigen statt des Anfangs.
 @group(1) @binding(12) var live_field: texture_2d<f32>;
-// Voriger Stand: x Spiegel, y Uferabstand, z Halbbreite, w Riffel.
+// Voriger Stand: x Spiegel, yzw wie gba in `channel_field`.
 @group(1) @binding(14) var past_water: texture_2d<f32>;
 
 const RISE: f32 = 0.7;    // wie in front.rs
@@ -101,18 +101,11 @@ fn shown_channel(xz: vec2<f32>) -> Channel {
     if (gliding()) {
         let past = past_at(xz);
         c.shore = mix(past.y, c.shore, frame.settle.x);
-        c.riffle = mix(past.w, c.riffle, frame.settle.x);
+        c.side = mix(past.z, c.side, frame.settle.x);
+        c.riffle = mix(min(past.w, 1.0), c.riffle, frame.settle.x);
+        c.boil = mix(max(past.w - 1.0, 0.0), c.boil, frame.settle.x);
     }
     return c;
-}
-
-// Halbbreite des Gerinnes.
-fn shown_half(xz: vec2<f32>) -> f32 {
-    let now = flow_at(xz).w;
-    if (!gliding()) {
-        return now;
-    }
-    return mix(past_at(xz).z, now, frame.settle.x);
 }
 
 // Laufrichtung der Front mal Tempo 0…1; null, wo alles zugleich steigt (See).

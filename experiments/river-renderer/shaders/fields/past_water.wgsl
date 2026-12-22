@@ -4,8 +4,7 @@
 
 @group(3) @binding(0) var level_old: texture_2d<f32>;
 @group(3) @binding(1) var channel_old: texture_2d<f32>;
-@group(3) @binding(2) var flow_old: texture_2d<f32>;      // halbe Auflösung wie das Ziel
-@group(3) @binding(3) var dst: texture_storage_2d<rgba32float, write>;
+@group(3) @binding(2) var dst: texture_storage_2d<rgba32float, write>;
 
 const DRY_BELOW: f32 = -50.0;   // wie NO_WATER in common/channel.wgsl
 
@@ -21,7 +20,5 @@ fn cs_past_water(@builtin(global_invocation_id) id: vec3<u32>) {
     let wet = step(vec4<f32>(DRY_BELOW), w);
     let count = dot(wet, vec4<f32>(1.0));
     let level = select(-100.0, dot(w, wet) / max(count, 1.0), count > 0.0);
-    let c = textureSampleLevel(channel_old, samp_linear, uv, 0.0);
-    let half_width = textureSampleLevel(flow_old, samp_linear, uv, 0.0).w;
-    textureStore(dst, id.xy, vec4<f32>(level, c.g, half_width, min(c.a, 1.0)));
+    textureStore(dst, id.xy, vec4<f32>(level, textureSampleLevel(channel_old, samp_linear, uv, 0.0).gba));
 }

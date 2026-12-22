@@ -27,6 +27,12 @@
 @group(3) @binding(10) var sim_share: texture_2d<f32>;     // Anteil der Simulation je Kachel: 0 außer Reichweite oder noch im Einlauf
 @group(3) @binding(11) var sim_index: texture_2d<u32>;     // Kachel der Welt → Atlas, s. sim_atlas.wgsl
 
+// Dieselben Felder, wie der vorige Stand sie hatte; gelten nur, solange `gliding()`.
+@group(3) @binding(12) var past_coast: texture_2d<f32>;
+@group(3) @binding(13) var past_plume: texture_2d<f32>;
+@group(3) @binding(14) var past_quality: texture_2d<f32>;
+@group(3) @binding(15) var past_flow: texture_2d<f32>;
+
 struct Out {
     @location(0) color: vec4<f32>,
     // Für zeitliche Filter: xy Bewegung der Oberfläche (uv), z wie stark sich das
@@ -44,6 +50,20 @@ fn project(p: vec3<f32>) -> vec3<f32> {
     return vec3<f32>(n.x * 0.5 + 0.5, 0.5 - n.y * 0.5, n.z);
 }
 
+// Ein Feld, wie es gerade zu sehen ist: Nach dem Tausch gleitet es vom vorigen Stand ins eigene,
+// zugleich mit Spiegel und Ufer (common/live.wgsl).
+fn shown_field(now: texture_2d<f32>, past: texture_2d<f32>, uv: vec2<f32>, lod: f32) -> vec4<f32> {
+    let v = textureSampleLevel(now, samp_linear, uv, lod);
+    if (!gliding()) {
+        return v;
+    }
+    return mix(textureSampleLevel(past, samp_linear, uv, lod), v, frame.settle.x);
+}
+
+fn shown_flow(xz: vec2<f32>, lod: f32) -> vec4<f32> {
+    return shown_field(flow_velocity_field, past_flow, channel_uv(xz), lod);
+}
+
 // Kubischer B-Spline über vier bilineare Abgriffe: das Küstenfeld liegt auf dem
 // Sim-Raster, bilinear träten dessen Zellen in den Wellenkämmen hervor.
 fn coast_at(xz: vec2<f32>) -> vec2<f32> {
@@ -58,10 +78,10 @@ fn coast_at(xz: vec2<f32>) -> vec2<f32> {
     let g0 = w0 + w1;
     let p0 = (b - 0.5 + w1 / g0) / n;
     let p1 = (b + 1.5 + w3 / (w2 + w3)) / n;
-    let s = textureSampleLevel(coast_field, samp_linear, vec2<f32>(p0.x, p0.y), 0.0).rg * g0.x * g0.y
-        + textureSampleLevel(coast_field, samp_linear, vec2<f32>(p1.x, p0.y), 0.0).rg * (1.0 - g0.x) * g0.y
-        + textureSampleLevel(coast_field, samp_linear, vec2<f32>(p0.x, p1.y), 0.0).rg * g0.x * (1.0 - g0.y)
-        + textureSampleLevel(coast_field, samp_linear, vec2<f32>(p1.x, p1.y), 0.0).rg * (1.0 - g0.x) * (1.0 - g0.y);
+    let s = shown_field(coast_field, past_coast, vec2<f32>(p0.x, p0.y), 0.0).rg * g0.x * g0.y
+        + shown_field(coast_field, past_coast, vec2<f32>(p1.x, p0.y), 0.0).rg * (1.0 - g0.x) * g0.y
+        + shown_field(coast_field, past_coast, vec2<f32>(p0.x, p1.y), 0.0).rg * g0.x * (1.0 - g0.y)
+        + shown_field(coast_field, past_coast, vec2<f32>(p1.x, p1.y), 0.0).rg * (1.0 - g0.x) * (1.0 - g0.y);
     return s;
 }
 
@@ -82,7 +102,7 @@ struct Stream {
 }
 
 fn stream_at(xz: vec2<f32>) -> Stream {
-    let a = flow_at(xz);
+    let a = shown_flow(xz, 0.0);
     if (!sw_on(SW_WATER_SIM)) {
         return Stream(a.xy, 0.0, 0.0);
     }
@@ -328,7 +348,7 @@ fn foam_tails(xz: vec2<f32>, lod: f32) -> f32 {
     var left = 1.0;
     let turn = frame.time.x * 0.45;
     for (var k = 0; k < 14; k++) {
-        let f = flow_at(q);
+        let f = shown_flow(q, 0.0);
         let speed = max(length(f.xy), 1e-3);
         let n = textureSampleLevel(noise_tile, samp_repeat, q / 2.7, lod);
         let m = textureSampleLevel(noise_tile, samp_repeat, q / 3.9 + 0.37, lod - 0.5);
@@ -439,7 +459,7 @@ fn flow_lanes(xz: vec2<f32>, lod: f32) -> f32 {
     var q = xz;
     var s = 0.0;
     for (var k = 0; k < 8; k++) {
-        let f = flow_at(q).xy;
+        let f = shown_flow(q, 0.0).xy;
         s += textureSampleLevel(noise_tile, samp_repeat, q / 2.1, lod).g;
         q -= f / max(length(f), 1e-3) * 0.075;
     }
@@ -616,13 +636,13 @@ fn fs_main(in: FullscreenOut) -> Out {
     // Land abseits des Wassers: höher als jede Welle reicht und breiter vom Ufer weg, als
     // ein Bach in der Totale gezeichnet wird. Durchs Kronendach schimmert er noch, also nur,
     // wo es weit und breit keinen gibt.
-    if (sw_on(SW_WATER_LEAN) && raw_depth > 0.0 && (cls != CLASS_VEGETATION || pixel < 0.006 || flow_at_lod(p.xz, 6.0).w < 1e-4)
+    if (sw_on(SW_WATER_LEAN) && raw_depth > 0.0 && (cls != CLASS_VEGETATION || pixel < 0.006 || shown_flow(p.xz, 6.0).w < 1e-4)
         && p.y > front_at(p.xz).top + 0.5 && shown_channel(p.xz).shore > 0.3 + 6.0 * pixel) {
         discard;
     }
     // Ein Fall steht dem Blick entgegen: sein Muster ist nicht verkürzt wie eine Ebene.
     var facing = -ray.y;
-    if (flow_at_lod(p.xz, 3.0).z > 0.4) {
+    if (shown_flow(p.xz, 3.0).z > 0.4) {
         let h = 0.06;
         let tilt = vec2<f32>(shown_level(p.xz + vec2<f32>(h, 0.0)) - shown_level(p.xz - vec2<f32>(h, 0.0)),
             shown_level(p.xz + vec2<f32>(0.0, h)) - shown_level(p.xz - vec2<f32>(0.0, h))) / (2.0 * h);
@@ -657,7 +677,7 @@ fn fs_main(in: FullscreenOut) -> Out {
         for (var i = 0; i < 3; i++) {
             q += ray * ((q.y - ground_at(q.xz)) / steep);
         }
-        let under = shown_half(q.xz);
+        let under = shown_flow(q.xz, 0.0).w;
         let slim = select(0.0, 1.0 - smoothstep(2.5, 6.0, 2.0 * under / footprint), under > 1e-3);
         if (slim > 0.0 && p.y - q.y < 1.3 && shown_channel(q.xz).shore < 1.5 * footprint) {
             canopy = 0.6 * slim;
@@ -679,7 +699,7 @@ fn fs_main(in: FullscreenOut) -> Out {
     // Offene See, weiter draußen als Kacheln und Gerinne reichen: der Spiegel ist eine Ebene,
     // und keines der Felder am Ufer hat dort etwas zu sagen.
     let on_sea = cam + ray * ((sea_y - cam.y) / min(ray.y, -1e-3));
-    let offing = textureSampleLevel(coast_field, samp_linear, sim_uv(on_sea.xz), 0.0).rg;
+    let offing = shown_field(coast_field, past_coast, sim_uv(on_sea.xz), 0.0).rg;
     let open_sea = sw_on(SW_WATER_LEAN) && ray.y < -0.01 && canopy == 1.0 && abs(level - sea_y) < 1e-3
         && p.y < sea_y - 0.4 && offing.x > 2.6;
     // Den Abstand zur Küste braucht hier nur die Uferlinie und das Gerinne.
@@ -688,7 +708,7 @@ fn fs_main(in: FullscreenOut) -> Out {
     var edge = ch;
     var half_width = 0.0;
     if (!open_sea) {
-        half_width = shown_half(p.xz);
+        half_width = shown_flow(p.xz, 0.0).w;
         if (!sw_on(SW_WATER_LEAN) || abs(level - p.y) < 0.3 || half_width > 1e-3) {
             coast_p = coast_at(p.xz);
         }
@@ -778,7 +798,7 @@ fn fs_main(in: FullscreenOut) -> Out {
     var still = 0.0;
     if (!open_sea) {
         coast = coast_at(e.xz);
-        fe = vec4<f32>(flow_at(e.xz).xyz, shown_half(e.xz));
+        fe = shown_flow(e.xz, 0.0);
         se = stream_at(e.xz);
         carried = atlas_sample(sim_index, sim_tracers, sim_uv(e.xz));
         near_sea = smoothstep(0.12, 0.03, abs(shown_level(e.xz) - sea_y));
@@ -820,7 +840,7 @@ fn fs_main(in: FullscreenOut) -> Out {
     var at_fall = vec2<f32>(0.0);   // Gefälle des Spiegels W
     // Im Sturz, auch auf dessen flachen Absätzen: dort läge sonst grünes Wasser mitten im Fall.
     var plunge = 0.0;
-    if (river > 0.0) { plunge = river * smoothstep(0.5, 0.8, flow_at_lod(e.xz, 3.0).z); }
+    if (river > 0.0) { plunge = river * smoothstep(0.5, 0.8, shown_flow(e.xz, 3.0).z); }
     var blow = wind_at(e.xz, 0.05, frame.time.x);
     // Das Windfeld endet mit der Sim-Fläche; draußen und ein Stück vor der Küste weht es
     // wieder frei, sonst stünde sein Rand als Kante auf dem Meer.
@@ -889,14 +909,14 @@ fn fs_main(in: FullscreenOut) -> Out {
         if (sw_on(SW_WATER_FLOW)) {
             // Transport mit geglätteter Strömung: an Zusammenflüssen und Ufern
             // staucht das volle Gefälle der Geschwindigkeit das Muster zu Riefen.
-            let v = mix(flow_at_lod(e.xz, 2.5).xy, se.v, se.on);
+            let v = mix(shown_flow(e.xz, 2.5).xy, se.v, se.on);
             // Ruhige Strecken sind glatt: dort zeichnet der Wind, nicht der Fluss.
             let ruffle = mix(0.35, 1.5, lane) * mix(0.12, 1.0, smoothstep(0.18, 0.65, speed));
             flow_waves(e.xz, v, 2u, river * ruffle, fp, &w);
             flow_waves(e.xz * 0.45, v * 0.45, 2u, river * ruffle * 0.7, fp, &w);
             // Luftblasen: hinter Schwellen und in schnellen Bahnen streut das
             // Wasser heller.
-            aeration = river * clamp(0.55 * smoothstep(0.05, 0.6, flow_at_lod(e.xz, 3.0).z)
+            aeration = river * clamp(0.55 * smoothstep(0.05, 0.6, shown_flow(e.xz, 3.0).z)
                 + 0.45 * smoothstep(0.55, 1.0, lane) * smoothstep(0.12, 0.4, speed), 0.0, 1.0);
         }
         if (sw_on(SW_WATER_RAPIDS)) {
@@ -1134,10 +1154,10 @@ fn fs_main(in: FullscreenOut) -> Out {
         bed_color *= mix(vec3<f32>(1.0), clamp(ratio, vec3<f32>(0.35), vec3<f32>(3.5)), deep_enough);
         body_sun = mix(sun, soft, deep_enough);
     }
-    let plume = textureSampleLevel(plume_field, samp_linear, sim_uv(e.xz), 0.0).r * inside * at_sea * (1.0 - se.on);
+    let plume = shown_field(plume_field, past_plume, sim_uv(e.xz), 0.0).r * inside * at_sea * (1.0 - se.on);
     var tint = vec3<f32>(0.0);
     if (sw_on(SW_WATER_QUALITY)) {
-        let fixed = textureSampleLevel(quality_field, samp_linear, sim_uv(e.xz), 0.0).rgb * (1.0 - at_sea);
+        let fixed = shown_field(quality_field, past_quality, sim_uv(e.xz), 0.0).rgb * (1.0 - at_sea);
         tint = mix(fixed, carried.yzw, se.on) + vec3<f32>(0.6, 0.1, 0.0) * plume;
     }
     tint.z *= mix(1.0, 0.40, still); // nur ein Hauch Braun vom Laub

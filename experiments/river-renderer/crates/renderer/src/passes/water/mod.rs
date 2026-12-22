@@ -7,7 +7,9 @@
 pub mod sim;
 mod spray;
 
-use crate::fields::Dirty;
+use std::cell::RefCell;
+
+use crate::fields::{Dirty, Field};
 use crate::frame::{self, FrameCtx, PassInit, tex_entry};
 use crate::memory::Tracked;
 use crate::switches::Switch;
@@ -88,9 +90,16 @@ const TILE_SIZE: [f32; LAYERS as usize] = [11.3, 2.7, 0.61];
 const NOISE: u32 = 512;
 
 pub struct WaterPass {
+    device: wgpu::Device,
     pipeline: wgpu::RenderPipeline,
-    /// Je Stand der Farbstoffe (`Sim::carried`) eine Gruppe.
+    layout: wgpu::BindGroupLayout,
+    inputs: Inputs,
+    /// Je Stand der Farbstoffe (`Sim::carried`) eine Gruppe. Statt eines alten Stands steht dort
+    /// noch einmal der eigene.
     groups: [wgpu::BindGroup; 2],
+    /// Solange `frame.settle` läuft: dasselbe mit den Feldern des abgelösten Stands, die nur diese
+    /// Gruppen halten.
+    glide: RefCell<Option<[wgpu::BindGroup; 2]>>,
     sim: Option<sim::Sim>,
     spray: Option<spray::Spray>,
     /// Was die Simulation neu einlaufen lässt.
@@ -128,51 +137,43 @@ impl WaterPass {
             ..Default::default()
         });
         let float = wgpu::TextureSampleType::Float { filterable: true };
-        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("water"),
-            entries: &[
-                array_entry(0),
-                sampler_entry(1),
-                coast.layout_entry(2),
-                plume.layout_entry(3),
-                tex_entry(4, float),
-                storage_buffer_entry(5),
-                tex_entry(6, float),
-                tex_entry(7, float),
-                tex_entry(8, float),
-                tex_entry(10, float),
-                tex_entry(11, wgpu::TextureSampleType::Uint),
-            ],
-        });
+        let shown =
+            Shown([coast.clone(), plume.clone(), init.fields.get("water_quality")?, init.fields.get("flow_velocity")?]);
+        let mut entries = vec![
+            array_entry(0),
+            sampler_entry(1),
+            coast.layout_entry(2),
+            plume.layout_entry(3),
+            tex_entry(4, float),
+            storage_buffer_entry(5),
+            tex_entry(6, float),
+            tex_entry(7, float),
+            tex_entry(8, float),
+            tex_entry(10, float),
+            tex_entry(11, wgpu::TextureSampleType::Uint),
+        ];
+        entries.extend(shown.0.iter().zip(PAST..).map(|(f, binding)| f.layout_entry(binding)));
+        let layout = device
+            .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("water"), entries: &entries });
         let sim = sim::Sim::new(init)?;
-        let quality = init.fields.get("water_quality")?;
         let view = |t: &wgpu::Texture| t.create_view(&Default::default());
         // Ohne Kacheln liest der Shader eine leere Textur (Anteil 0 der Simulation).
         let none = view(&texture(device, "no sim", [1, 1], wgpu::TextureUsages::TEXTURE_BINDING));
         let (wave_view, noise_view) = (view(&tiles), view(&noise));
         let empty = sim::index(init, &[], 1);
         let index = sim.as_ref().map_or(&empty, |s| &s.index);
-        let groups = [0, 1].map(|k| {
-            let (flow, tracers) = sim.as_ref().map_or((&none, &none), |s| (&s.flow, &s.tracers[k]));
-            let bind = |binding, v| wgpu::BindGroupEntry { binding, resource: wgpu::BindingResource::TextureView(v) };
-            device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("water"),
-                layout: &layout,
-                entries: &[
-                    bind(0, &wave_view),
-                    wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&sampler) },
-                    coast.entry(2),
-                    plume.entry(3),
-                    bind(4, &noise_view),
-                    wgpu::BindGroupEntry { binding: 5, resource: sizes.as_entire_binding() },
-                    bind(6, flow),
-                    bind(7, tracers),
-                    quality.entry(8),
-                    bind(10, sim.as_ref().map_or(&none, |s| &s.share)),
-                    bind(11, index),
-                ],
-            })
-        });
+        let inputs = Inputs {
+            waves: wave_view,
+            sampler: sampler.clone(),
+            noise: noise_view.clone(),
+            sizes,
+            flow: sim.as_ref().map_or(&none, |s| &s.flow).clone(),
+            tracers: sim.as_ref().map_or([none.clone(), none.clone()], |s| s.tracers.clone()),
+            share: sim.as_ref().map_or(&none, |s| &s.share).clone(),
+            index: index.clone(),
+            shown,
+        };
+        let groups = inputs.groups(device, &layout, &inputs.shown);
         let stained = sim.as_ref().map_or([&none, &none], |s| [&s.tracers[0], &s.tracers[1]]);
         let spray = spray::Spray::new(init, stained, index, &noise_view, &sampler)?;
         let bed = bed_pass(init, &view(&noise), &sampler, &coast)?;
@@ -206,7 +207,20 @@ impl WaterPass {
         ]
         .concat();
         let surface_out = surface_target(device, init.targets);
-        Ok(WaterPass { pipeline, groups, sim, spray, sim_dirty: Dirty::on(&watched), waves, surface_out, bed })
+        Ok(WaterPass {
+            device: device.clone(),
+            pipeline,
+            layout,
+            inputs,
+            groups,
+            glide: RefCell::default(),
+            sim,
+            spray,
+            sim_dirty: Dirty::on(&watched),
+            waves,
+            surface_out,
+            bed,
+        })
     }
 
     pub fn resize(&mut self, device: &wgpu::Device, targets: &Targets) {
@@ -220,8 +234,10 @@ impl WaterPass {
         &self.surface_out
     }
 
-    /// Die Strömung läuft weiter, wo `old` sie zuletzt hatte.
+    /// Die Strömung läuft weiter, wo `old` sie zuletzt hatte, und was der Shader sonst an Feldern
+    /// liest, gleitet mit `frame.settle` von dessen Stand in den eigenen.
     pub fn continue_from(&self, old: &WaterPass) {
+        *self.glide.borrow_mut() = Some(self.inputs.groups(&self.device, &self.layout, &old.inputs.shown));
         if let (Some(sim), Some(old)) = (&self.sim, &old.sim) {
             sim.continue_from(old);
         }
@@ -289,13 +305,62 @@ impl WaterPass {
         if on {
             ctx.bind_image(&mut pass, &t.read_scene);
             pass.set_pipeline(&self.pipeline);
-            pass.set_bind_group(3, &self.groups[self.sim.as_ref().map_or(0, |s| s.carried())], &[]);
+            let mut glide = self.glide.borrow_mut();
+            if ctx.uniforms.settle.y >= 1.0 {
+                *glide = None;
+            }
+            let groups = glide.as_ref().unwrap_or(&self.groups);
+            pass.set_bind_group(3, &groups[self.sim.as_ref().map_or(0, |s| s.carried())], &[]);
             pass.draw(0..3, 0..1);
         }
         drop(pass);
         if let Some(spray) = self.spray.as_ref().filter(|_| on) {
             spray.draw(&mut ctx.forward(encoder), ctx, self.sim.as_ref().map_or(0, |s| s.carried()));
         }
+    }
+}
+
+/// Felder des Stands, die allein das Wasser über Gruppe 3 liest: `coast`, `plume`,
+/// `water_quality`, `flow_velocity`.
+struct Shown([Field; 4]);
+
+/// Erste Bindung der Felder des vorigen Stands, in der Reihenfolge von `Shown`.
+const PAST: u32 = 12;
+
+/// Was Gruppe 3 bindet, für beide Stände der Farbstoffe.
+struct Inputs {
+    waves: wgpu::TextureView,
+    sampler: wgpu::Sampler,
+    noise: wgpu::TextureView,
+    sizes: wgpu::Buffer,
+    flow: wgpu::TextureView,
+    tracers: [wgpu::TextureView; 2],
+    share: wgpu::TextureView,
+    index: wgpu::TextureView,
+    shown: Shown,
+}
+
+impl Inputs {
+    fn groups(&self, device: &wgpu::Device, layout: &wgpu::BindGroupLayout, past: &Shown) -> [wgpu::BindGroup; 2] {
+        let Shown([coast, plume, quality, ..]) = &self.shown;
+        [0, 1].map(|k| {
+            let bind = |binding, v| wgpu::BindGroupEntry { binding, resource: wgpu::BindingResource::TextureView(v) };
+            let mut entries = vec![
+                bind(0, &self.waves),
+                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&self.sampler) },
+                coast.entry(2),
+                plume.entry(3),
+                bind(4, &self.noise),
+                wgpu::BindGroupEntry { binding: 5, resource: self.sizes.as_entire_binding() },
+                bind(6, &self.flow),
+                bind(7, &self.tracers[k]),
+                quality.entry(8),
+                bind(10, &self.share),
+                bind(11, &self.index),
+            ];
+            entries.extend(past.0.iter().zip(PAST..).map(|(f, binding)| f.entry(binding)));
+            device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("water"), layout, entries: &entries })
+        })
     }
 }
 

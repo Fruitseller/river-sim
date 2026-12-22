@@ -3,7 +3,7 @@
 //! `common/live.wgsl` (Gruppe 1, Bindung 14).
 //!
 //! Textur Rgba32Float, halbe Auflösung der Gerinnefelder: R Spiegel (Welt-Y, ohne Wasser −100) ·
-//! G Abstand zur Uferlinie (Welt) · B Halbbreite (Welt) · A Riffel. Ohne Vorgänger 1×1.
+//! GBA wie in `channel`: Abstand zur Uferlinie, Seite, Riffel und Becken. Ohne Vorgänger 1×1.
 
 use std::cell::RefCell;
 
@@ -14,13 +14,13 @@ use crate::memory::Tracked;
 const PASS: &str = "fields/past_water";
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba32Float;
 
-/// Wasserfelder des gezeigten Stands (`Carry`): `water_level`, `channel`, `flow_velocity`.
+/// Wasserfelder des gezeigten Stands (`Carry`): `water_level`, `channel`.
 #[derive(Clone)]
-pub struct WaterCarry([wgpu::TextureView; 3]);
+pub struct WaterCarry([wgpu::TextureView; 2]);
 
 impl WaterCarry {
     pub fn of(fields: &super::FieldStore) -> anyhow::Result<WaterCarry> {
-        Ok(WaterCarry(super::water::bindings(fields)?.map(|f| f.view)))
+        Ok(WaterCarry([fields.get("water_level")?.view, fields.get("channel")?.view]))
     }
 }
 
@@ -63,8 +63,8 @@ impl PastWater {
         };
         let past = init.fields.get("past_water")?;
         let float = wgpu::TextureSampleType::Float { filterable: true };
-        let mut layout: Vec<_> = (0..3).map(|k| frame::tex_entry(k, float)).collect();
-        layout.push(storage_entry(3, FORMAT));
+        let mut layout: Vec<_> = (0..2).map(|k| frame::tex_entry(k, float)).collect();
+        layout.push(storage_entry(2, FORMAT));
         let layout = init
             .device
             .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some(PASS), entries: &layout });
