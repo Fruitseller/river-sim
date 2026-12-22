@@ -27,6 +27,7 @@ const FIELDS: &[&str] = &[
     "plume",
     "sim_area",
     "sim_receiver",
+    "sim_disturb",
     "sim_barAge",
     "sim_rain",
     "sim_temperature",

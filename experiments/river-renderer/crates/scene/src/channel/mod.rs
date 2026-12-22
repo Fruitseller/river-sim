@@ -67,6 +67,8 @@ pub(crate) struct Input {
     /// D8-Abfluss in Zellen und Empfänger (leer ohne Sim-Felder).
     pub area: Vec<f32>,
     pub receiver: Vec<i32>,
+    /// Störungsgrad 0…1 durch den Pinsel (leer ohne Sim-Feld).
+    pub disturb: Vec<f32>,
 }
 
 impl Input {
@@ -94,6 +96,10 @@ impl Input {
             Some(b) if b.dtype == crate::DType::I32 => bytemuck::pod_collect_to_vec(&b.bytes),
             _ => Vec::new(),
         };
+        let disturb = match scene.buffers.get("sim_disturb") {
+            Some(b) if b.len() == h.len() => b.f32s()?,
+            _ => Vec::new(),
+        };
         let mut input = Input {
             n: w.n,
             cell: w.cell,
@@ -105,6 +111,7 @@ impl Input {
             floodplain: floodplain(scene, w.n, &bar_age)?,
             area,
             receiver,
+            disturb,
         };
         input.drain_plugs();
         Ok(input)

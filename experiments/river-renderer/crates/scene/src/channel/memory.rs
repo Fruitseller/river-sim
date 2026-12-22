@@ -541,6 +541,7 @@ mod tests {
             floodplain: vec![false; 200 * 200],
             area: Vec::new(),
             receiver: Vec::new(),
+            disturb: Vec::new(),
         }
     }
 

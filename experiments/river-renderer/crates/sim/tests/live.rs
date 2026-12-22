@@ -257,7 +257,7 @@ fn full_scene_equals_the_file() {
         assert_eq!(serde_json::to_value(&buffer.shape).unwrap(), entry["shape"], "{name}");
         sim_fields += 1;
     }
-    assert_eq!(sim_fields, 21);
+    assert_eq!(sim_fields, 22);
     // Höhe und Seespiegel des Frames sind Sim-Felder unter anderem Namen.
     for (frame, sim) in [("heights", "sim_h"), ("filled", "sim_waterLevel")] {
         assert!(
