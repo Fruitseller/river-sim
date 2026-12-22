@@ -106,16 +106,25 @@ pub struct Lobes {
     pub rings: usize,
 }
 
-/// `wet`: Zellen im heutigen Gerinne. `width_at`: Kanalbreite (Zellen) nahe einem Ort.
-pub fn lobes(
+/// Umriss der Lappen und ihr geglättetes Alter. Mehr brauchen die Altarme und damit das
+/// Gerinne nicht; `lobes`, der längere Rest, läuft daneben.
+pub struct Outline {
     n: usize,
     cell: f32,
     now: f32,
-    age: &[f32],
-    wet: &[bool],
-    width_at: impl Fn([f32; 2]) -> f32 + Sync,
-) -> Lobes {
-    let res = RES_PER_CELL * n;
+    texels: Vec<Texel>,
+    plane: Vec<Plane>,
+    /// Alter je Zelle, `NAN`, wo sie keines beiträgt.
+    value: Vec<f32>,
+    /// Je Lappen jüngstes und ältestes Alter; Summe der Orte und Zahl seiner Zellen.
+    range: Vec<[f32; 2]>,
+    middle: Vec<[f32; 3]>,
+    dropped: usize,
+    closed: usize,
+}
+
+/// `wet`: Zellen im heutigen Gerinne.
+pub fn outline(n: usize, cell: f32, now: f32, age: &[f32], wet: &[bool]) -> Outline {
     let (bank, area) = close(n, age, wet);
     let calm = calm_log_age(n, age, &bank, &area);
     let (label, own, count) = split(n, &calm);
@@ -129,7 +138,6 @@ pub fn lobes(
 
     let texels = assign(n, &label);
     let mut range = vec![[f32::MAX, f32::MIN]; count];
-    let mut list: Vec<Lobe> = Vec::with_capacity(count);
     let mut middle = vec![[0.0f32; 3]; count];
     for k in (0..n * n).filter(|&k| !value[k].is_nan()) {
         let (r, m) = (&mut range[label[k] as usize], &mut middle[label[k] as usize]);
@@ -139,7 +147,25 @@ pub fn lobes(
     let rough = smooth(n, &label, &value, &texels, &range, None);
     let plane = smooth(n, &label, &value, &texels, &range, Some(&rough));
     let plane = smooth(n, &label, &value, &texels, &range, Some(&plane));
+    let used = (0..n * n).filter(|&k| age[k] >= 0.0 && label[k] != NONE).count();
+    let dropped = age.iter().filter(|a| **a >= 0.0).count() - used;
+    let closed = (0..n * n).filter(|&k| age[k] < 0.0 && label[k] != NONE).count();
+    Outline { n, cell, now, texels, plane, value, range, middle, dropped, closed }
+}
 
+impl Outline {
+    /// Alter der Bank an Texel `t`, `None` ohne Bank.
+    pub fn age_at(&self, t: usize) -> Option<f32> {
+        // Über das Jahr gerechnet wie `Lobes::year`.
+        (self.texels[t].cover > 0.5).then(|| self.now - (self.now - self.plane[t].age))
+    }
+}
+
+/// `width_at`: Kanalbreite (Zellen) nahe einem Ort.
+pub fn lobes(outline: Outline, width_at: impl Fn([f32; 2]) -> f32 + Sync) -> Lobes {
+    let Outline { n, cell, now, texels, plane, value, range, middle, dropped, closed } = outline;
+    let (res, count) = (RES_PER_CELL * n, range.len());
+    let mut list: Vec<Lobe> = Vec::with_capacity(count);
     let map = TexelMap { n };
     let mut members = vec![Vec::new(); count];
     for (k, t) in texels.iter().enumerate().filter(|(_, t)| t.lobe != NONE) {
@@ -228,7 +254,6 @@ pub fn lobes(
             _ => {}
         }
     }
-    let used = (0..n * n).filter(|&k| age[k] >= 0.0 && label[k] != NONE).count();
     Lobes {
         year,
         way,
@@ -241,8 +266,8 @@ pub fn lobes(
         unit: texels.iter().map(|t| if t.cover >= 0.5 { t.lobe } else { NONE }).collect(),
         list,
         table,
-        dropped: age.iter().filter(|a| **a >= 0.0).count() - used,
-        closed: (0..n * n).filter(|&k| age[k] < 0.0 && label[k] != NONE).count(),
+        dropped,
+        closed,
         rings,
     }
 }

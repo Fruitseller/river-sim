@@ -101,7 +101,8 @@ pub(crate) fn fields_from(
     memory: &mut Memory,
 ) -> AueFields {
     let (n, res) = (input.n, RES_PER_CELL * input.n);
-    let Past { year, width, slope, banks, arms, all_arms } = past;
+    let Past { year, width, slope, outline, nodes, arms, all_arms } = past;
+    let banks = lobes::lobes(outline, |p| width_at(&nodes, width, p));
     let (level, far) = nearest_level(input, rivers, width);
     let far: Vec<f32> = far.iter().map(|d| d / width).collect();
     let bows = oxbow::rasterize(input, res, &arms);
@@ -178,8 +179,7 @@ pub(crate) fn fields_from(
     out
 }
 
-/// Was von früheren Läufen übrig ist: Bänke und sichtbare Altarme. Der teuerste Teil,
-/// und auch das Gerinne braucht ihn.
+/// Was das Gerinne von früheren Läufen braucht: die sichtbaren Altarme, und woraus sie folgen.
 pub(crate) struct Past {
     /// Jahr heute.
     year: f32,
@@ -187,7 +187,8 @@ pub(crate) struct Past {
     width: f32,
     /// `form::slope`.
     slope: Vec<[f32; 2]>,
-    banks: lobes::Lobes,
+    outline: lobes::Outline,
+    nodes: Vec<([f32; 2], f32)>,
     pub arms: Vec<Arm>,
     all_arms: Vec<(usize, f32)>,
 }
@@ -195,30 +196,29 @@ pub(crate) struct Past {
 impl Past {
     /// `rivers`: nur Fließendes.
     pub fn new(scene: &Scene, input: &Input, rivers: &[Vec<Station>]) -> Result<Past, SceneError> {
-        let (n, res) = (input.n, RES_PER_CELL * input.n);
+        let n = input.n;
         let year = scene.manifest.world.year as f32;
         let slope = form::slope(input);
         let age = bank_age(scene, n)?;
         let nodes = belt_nodes(scene)?;
         let width = median(nodes.iter().map(|m| m.1).collect()).unwrap_or(5.0);
-        let width_at = |p: [f32; 2]| {
-            let far = |m: &([f32; 2], f32)| (m.0[0] - p[0]).hypot(m.0[1] - p[1]);
-            nodes.iter().min_by(|a, b| far(a).total_cmp(&far(b))).map_or(width, |m| m.1)
-        };
         let cut = rivers.iter().flatten().filter(|s| s.discharge >= CUT_MIN_Q);
         let cut = outside_water(input, n, [0.0], cut.map(|s| (s, 1.0)));
         let wet: Vec<bool> = cut.iter().map(|d| d[0] < 0.5).collect();
-        let banks = lobes::lobes(n, input.cell, year, &age, &wet, width_at);
-        let covered = |k: usize| {
-            let t = RES_PER_CELL * (k / n) * res + RES_PER_CELL * (k % n);
-            (banks.cover[t] > 0.5).then(|| year - banks.year[t])
-        };
+        let outline = lobes::outline(n, input.cell, year, &age, &wet);
+        let covered = |k: usize| outline.age_at(RES_PER_CELL * RES_PER_CELL * n * (k / n) + RES_PER_CELL * (k % n));
         let depth_per_width = DEPTH_PER_WIDTH * scene.manifest.world.height_scale;
         let flowing = river_beds(input, rivers);
         let ground = oxbow::Ground { depth_per_width, slope: &slope, width, flowing: &flowing };
         let (arms, all_arms) = oxbow::arms(scene, input, covered, &nodes, ground)?;
-        Ok(Past { year, width, slope, banks, arms, all_arms })
+        Ok(Past { year, width, slope, outline, nodes, arms, all_arms })
     }
+}
+
+/// Breite des nächsten Knotens der Gürtelflüsse, ohne Knoten `width`.
+fn width_at(nodes: &[([f32; 2], f32)], width: f32, p: [f32; 2]) -> f32 {
+    let far = |m: &([f32; 2], f32)| (m.0[0] - p[0]).hypot(m.0[1] - p[1]);
+    nodes.iter().min_by(|a, b| far(a).total_cmp(&far(b))).map_or(width, |m| m.1)
 }
 
 /// Die sichtbaren Altarme: DIE Auskunft, welcher Bogen Wasser führt (`Arm::fill`:

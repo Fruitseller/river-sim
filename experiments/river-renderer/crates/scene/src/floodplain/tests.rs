@@ -577,7 +577,7 @@ fn mean_form_stays_above_the_river() {
     let input = Input::new(scene).unwrap();
     let age = scene.buffer("sim_barAge").unwrap().f32s().unwrap();
     let nodes = belt_nodes(scene).unwrap();
-    let banks = lobes::lobes(N, CELL, YEAR, &age, &vec![false; N * N], |_| WIDTH);
+    let banks = lobes::lobes(lobes::outline(N, CELL, YEAR, &age, &vec![false; N * N]), |_| WIDTH);
     let flat = vec![[0.0; 2]; N * N];
     let dry = vec![f32::INFINITY; N * N];
     let ground = oxbow::Ground { depth_per_width: 0.0021 * 24.0, slope: &flat, width: WIDTH, flowing: &dry };
