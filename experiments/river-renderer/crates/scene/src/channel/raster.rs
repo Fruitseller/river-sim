@@ -222,13 +222,16 @@ pub(super) fn rasterize(input: &Input, quality: &Quality, rivers: &[Vec<Station>
     };
     let mut simulated = vec![false; res * res];
     let mut flow = vec![[0.0f32; 4]; half * half];
-    for (t, acc) in &parts {
-        let (ti, tj) = (t % tiles, t / tiles);
-        for j in 0..TILE.min(res - tj * TILE) {
-            for i in 0..TILE.min(res - ti * TILE) {
-                let a = &acc[j * TILE + i];
+    // Je Kachelreihe ein eigenes Band jeder Ausgabe.
+    let collect = |tj: usize, b: Bands| {
+        for (ti, (_, acc)) in parts[tj * tiles..(tj + 1) * tiles].iter().enumerate() {
+            for (q, a) in acc.iter().enumerate() {
+                let (i, j) = (q % TILE, q / TILE);
                 let (x, y) = (ti * TILE + i, tj * TILE + j);
-                let k = y * res + x;
+                if x >= res || y >= res {
+                    continue;
+                }
+                let k = j * res + x;
                 let w = a.weight.max(1e-20);
                 // Bezug der Solltiefe ist der Spiegel desselben Texels, auch wo W
                 // jenseits des Ufers abfällt: W − Tiefe ergibt wieder `hi`.
@@ -268,11 +271,11 @@ pub(super) fn rasterize(input: &Input, quality: &Quality, rivers: &[Vec<Station>
                     riffle = lerp(riffle, -0.45, smoothstep(0.02, 0.10, a.shore));
                 }
                 let depth = if hi < 900.0 { level - hi } else { NO_CUT };
-                out.level[k] = [level, lo.min(hi)];
-                out.channel[k] = [depth, shore, a.sum[0] / w, riffle].map(half_bits);
+                b.level[k] = [level, lo.min(hi)];
+                b.channel[k] = [depth, shore, a.sum[0] / w, riffle].map(half_bits);
                 // Simuliert wird, was mindestens fünf Texel breit ist und fließt.
                 let moving = (a.sum[2] / w).hypot(a.sum[3] / w) > 0.01;
-                simulated[k] = a.weight > 0.0 && a.shore < 0.06 && a.sum[5] / w > 0.065 && moving;
+                b.simulated[k] = a.weight > 0.0 && a.shore < 0.06 && a.sum[5] / w > 0.065 && moving;
                 if x % 2 == 0 && y % 2 == 0 && x / 2 < half && y / 2 < half {
                     let p = [corner[0] + (x as f32 + 0.5) * texel, corner[1] + (y as f32 + 0.5) * texel];
                     let c = [(p[0] - input.origin[0]) / input.cell, (p[1] - input.origin[1]) / input.cell];
@@ -285,33 +288,88 @@ pub(super) fn rasterize(input: &Input, quality: &Quality, rivers: &[Vec<Station>
                     if a.pond.is_some() {
                         q[2] = q[2].max(0.6 * (1.0 - near)); // Laub und Algen
                     }
-                    out.quality[y / 2 * half + x / 2] = q.map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u8);
+                    let k = j / 2 * half + x / 2;
+                    b.quality[k] = q.map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u8);
                     let v = [a.sum[2] / w, a.sum[3] / w, (a.sum[4] / w).min(1.0), a.sum[5] / w];
-                    flow[y / 2 * half + x / 2] = v;
+                    b.flow[k] = v;
                 }
             }
         }
-    }
+    };
+    let (row, small) = (res * TILE, half * TILE / 2);
+    let mut level = out.level.chunks_mut(row);
+    let mut channel = out.channel.chunks_mut(row);
+    let mut quality = out.quality.chunks_mut(small);
+    let mut marks = simulated.chunks_mut(row);
+    let mut speeds = flow.chunks_mut(small);
+    let bands = (0..tiles).map(|tj| {
+        let bands = Bands {
+            level: level.next().unwrap_or_default(),
+            channel: channel.next().unwrap_or_default(),
+            quality: quality.next().unwrap_or_default(),
+            simulated: marks.next().unwrap_or_default(),
+            flow: speeds.next().unwrap_or_default(),
+        };
+        (tj, bands)
+    });
+    parallel(bands.collect(), |(tj, b)| collect(tj, b));
     out.sim = tiles::build(res, &simulated, &out.level, |i, j| {
         let p = [(i as f32 + 0.5) * texel / input.cell - 0.5, (j as f32 + 0.5) * texel / input.cell - 0.5];
         out.coast.distance(p[0], p[1])
     });
     let mut size = half;
     loop {
-        out.flow.extend(flow.iter().map(|v| v.map(half_bits)));
+        let from = out.flow.len();
+        out.flow.resize(from + size * size, [0; 4]);
+        by_rows(&mut out.flow[from..], size, |k| flow[k].map(half_bits));
         if size == 1 {
             return out;
         }
         size /= 2;
-        flow = (0..size * size)
-            .map(|k| {
-                let q = (k / size * 2) * (2 * size) + k % size * 2;
-                std::array::from_fn(|c| {
-                    0.25 * (flow[q][c] + flow[q + 1][c] + flow[q + 2 * size][c] + flow[q + 2 * size + 1][c])
-                })
+        let mut coarse = vec![[0.0f32; 4]; size * size];
+        by_rows(&mut coarse, size, |k| {
+            let q = (k / size * 2) * (2 * size) + k % size * 2;
+            std::array::from_fn(|c| {
+                0.25 * (flow[q][c] + flow[q + 1][c] + flow[q + 2 * size][c] + flow[q + 2 * size + 1][c])
             })
-            .collect();
+        });
+        flow = coarse;
     }
+}
+
+/// Eine Kachelreihe jeder Ausgabe von `rasterize`.
+struct Bands<'a> {
+    level: &'a mut [[f32; 2]],
+    channel: &'a mut [[u16; 4]],
+    quality: &'a mut [[u8; 4]],
+    simulated: &'a mut [bool],
+    flow: &'a mut [[f32; 4]],
+}
+
+/// Arbeitet `jobs` auf allen Kernen ab; jeder schreibt nur in das, was er mitbringt.
+fn parallel<J: Send>(jobs: Vec<J>, work: impl Fn(J) + Sync) {
+    let threads = std::thread::available_parallelism().map_or(4, |v| v.get()).min(jobs.len());
+    let queue = std::sync::Mutex::new(jobs.into_iter());
+    std::thread::scope(|scope| {
+        for _ in 0..threads {
+            scope.spawn(|| {
+                loop {
+                    let Some(job) = queue.lock().expect("Schlange").next() else { return };
+                    work(job);
+                }
+            });
+        }
+    });
+}
+
+/// `out[k] = f(k)`, zeilenweise parallel, sobald es sich lohnt.
+fn by_rows<T: Send>(out: &mut [T], width: usize, f: impl Fn(usize) -> T + Sync) {
+    let chunk = width * 32;
+    let fill = |(c, part): (usize, &mut [T])| part.iter_mut().enumerate().for_each(|(i, v)| *v = f(c * chunk + i));
+    if out.len() < 1 << 16 {
+        return out.chunks_mut(chunk).enumerate().for_each(fill);
+    }
+    parallel(out.chunks_mut(chunk).enumerate().collect(), fill);
 }
 
 impl Acc {
