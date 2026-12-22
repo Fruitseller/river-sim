@@ -70,7 +70,7 @@ fn community(xz: vec2<f32>, s: vec4<f32>, moist: f32, shade: f32, water: f32, v:
 }
 
 // Bodenfarbe unter der Pflanze: die Töne von `meadow` und `forest_floor` in
-// passes/terrain/material.wgsl. Büschel gehen am Fuß und in der Ferne darin auf.
+// fields/relief/material.wgsl. Büschel gehen am Fuß und in der Ferne darin auf.
 fn soil_color(xz: vec2<f32>, moist: f32, stature: f32, shade: f32) -> vec3<f32> {
     let wet = clamp(moist * 0.85 + (veg_fbm(xz * 0.9, 167u) - 0.5) * 0.5, 0.0, 1.0);
     var c = meadow_tone(wet);

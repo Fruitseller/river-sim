@@ -82,6 +82,12 @@ fn cloud_shade_trust(world: vec3<f32>) -> f32 {
     return min(steady, 1.0 - min(10.0 * abs(shower_sun(world) - before * shower_strength() - 1.0 + shower_strength()), 0.7));
 }
 
+// Ganzes HDR.a einer Fläche; das TAAU hält den Verlauf entsprechend kürzer.
+fn light_trust(s: Surface) -> f32 {
+    let gusty = s.class_id == CLASS_VEGETATION && (s.flags & FLAG_GUST) != 0u && frame.time.y > 0.0;
+    return cloud_shade_trust(s.world) * select(1.0, 0.5, gusty);
+}
+
 fn sky_pixel(uv: vec2<f32>) -> vec3<f32> {
     let ray = view_ray(uv);
     // Zwischen ferner Schnittebene und wahrem Horizont steht Dunst.
@@ -114,6 +120,7 @@ fn fs_main(in: FullscreenOut) -> @location(0) vec4<f32> {
         case 8u: { return vec4<f32>(terrain_sky_light(s.world, s.normal) * crown_sky_transmit(point), 1.0); }
         case 9u: { return vec4<f32>(terrain_bounce_light(s.world, s.normal) * crown_sky_transmit(point), 1.0); }
         case 11u: {}
+        case 12u: { return vec4<f32>(vec3<f32>(light_trust(s)), 1.0); }
         default: { return vec4<f32>(terrain_sky_light(s.world, s.normal) * crown_sky_transmit(point) / sky_irradiance(s.normal), 1.0); }
     }
     // Erst hinter den Prüfbildern: die zeigen den trockenen G-Buffer.
@@ -170,6 +177,5 @@ fn fs_main(in: FullscreenOut) -> @location(0) vec4<f32> {
     if (sw_on(SW_DEBUG_VIEW)) {
         return vec4<f32>(aue_debug(c, s.world), 1.0);
     }
-    let gusty = s.class_id == CLASS_VEGETATION && (s.flags & FLAG_GUST) != 0u && frame.time.y > 0.0;
-    return vec4<f32>(apply_air(c, s.world), cloud_shade_trust(s.world) * select(1.0, 0.5, gusty));
+    return vec4<f32>(apply_air(c, s.world), light_trust(s));
 }

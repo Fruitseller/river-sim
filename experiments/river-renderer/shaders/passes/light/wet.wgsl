@@ -5,7 +5,7 @@
 #import "common/gbuffer_read.wgsl"
 #import "common/light.wgsl"
 
-// Flags des Geländes (passes/terrain/material.wgsl): 1 Ufer (schon nass), 2 Schnee, 4 Eis.
+// Flags des Geländes (fields/relief/material.wgsl): 1 Ufer (schon nass), 2 Schnee, 4 Eis.
 const WET_ALREADY: u32 = 7u;
 const WET_LOOSE: u32 = 8u;      // Schutt, Kies, Sand
 

@@ -87,7 +87,10 @@ fn river_sight(p: vec3<f32>, height: f32, dist: f32) -> f32 {
     var limit = 1.0;
     for (var i = 0; i < 7; i++) {
         let t = reach * (f32(i) + 0.5) / 7.0;
-        let wide = smoothstep(0.14, 0.28, flow_at_lod(p.xz - eye.xz / flat_len * t, 1.5).w);
+        let q = p.xz - eye.xz / flat_len * t;
+        // Die Halbbreite steht auch weit neben dem Lauf im Feld: erst der Uferabstand sagt,
+        // ob dort Wasser liegt. Sonst schrumpfte der Wald der ganzen Aue.
+        let wide = smoothstep(0.14, 0.28, flow_at_lod(q, 1.5).w) * smoothstep(0.03, -0.03, channel_at(q).shore);
         limit = min(limit, mix(1.0, clamp(t / reach, 0.25, 1.0), wide));
     }
     return mix(1.0, limit, strength);

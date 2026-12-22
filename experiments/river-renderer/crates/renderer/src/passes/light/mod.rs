@@ -14,7 +14,7 @@ pub const SWITCHES: &[Switch] = &[
     Switch {
         name: "debug_view",
         default: 0.0,
-        doc: "0 Bild, 1 Albedo, 2 Normale, 3 Tiefe, 4 Klasse, 5 Rauheit, 6 Bewegung, 7 Sonne, 8 Himmel, 9 Abpraller, 10 Offenheit, 11 Aue",
+        doc: "0 Bild, 1 Albedo, 2 Normale, 3 Tiefe, 4 Klasse, 5 Rauheit, 6 Bewegung, 7 Sonne, 8 Himmel, 9 Abpraller, 10 Offenheit, 11 Aue, 12 Verlässlichkeit",
     },
 ];
 

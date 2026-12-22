@@ -92,7 +92,7 @@ veg_size veg_symbol veg_river_sight veg_thin veg_full veg_budget veg_prune veg_o
 veg_leaf_split veg_wind veg_sheen veg_ao veg_ao_baked veg_debug sun sky_light debug_view
 sun_disk stress taa taa_frames taa_clip dof dof_tilt bloom sharpen exposure tonemap`, Licht und Luft s. u. `debug_view`: 1 Albedo,
 2 Normale, 3 Tiefe, 4 Klasse, 5 Rauheit, 6 Bewegung (|Pixel| / 16), 7 Sonnen-
-Sichtbarkeit, 8 Himmelslicht, 9 Abpraller, 10 Offenheit, 11 Geschichte der Aue (§ Aue). `height_res` und `sun_res`
+Sichtbarkeit, 8 Himmelslicht, 9 Abpraller, 10 Offenheit, 11 Geschichte der Aue (§ Aue), 12 zeitliche Verlässlichkeit (HDR.a). `height_res` und `sun_res`
 gelten ab Start bzw. `R`. Eigene Kamera für shot, bench und path: `--eye x,y,z
 --look x,y,z` (Welt). `rr path` und `rr bench` lassen mit `--sun von:bis` die Sonne
 wandern (Grad Höhe), `rr path --turn grad` begrenzt die Drehung.

@@ -606,6 +606,32 @@ fn wind_moves_plants_and_reports_the_motion() {
     assert_ne!(a, shot(&mut t, &camera, 4.0, 0.02), "andere Zeit, anderes Bild");
 }
 
+/// Laub in der Böe meldet dem TAAU über HDR.a (`debug_view=12`), dass sich seine Farbe
+/// ändert; ohne Blitz (`veg_sheen=0`) und im Standbild tut es das nicht.
+#[test]
+fn gusts_mark_foliage_reactive() {
+    let marked = |sheen: &str, dt: f32| {
+        let mut t = green_rig("boe-laub", &["debug_view=12", "clouds=0", "cloud_banks=0", sheen])?;
+        let camera = close_camera(&mut t);
+        let mut most = 0;
+        // Eine Front braucht knapp 9 s bis zur nächsten: irgendwann steht sie im Bild.
+        for k in 0..18 {
+            t.r.render(&t.gpu, &camera, 0.5 * k as f32, dt, &t.off.view);
+            let px = t.off.read(&t.gpu);
+            // 0,5 linear sind 188 in sRGB. Einzelne Kantenpixel liegen immer dort (gemessen 9 bis 13).
+            most = most.max(px.as_chunks::<4>().0.iter().filter(|p| (180..196).contains(&p[0])).count());
+        }
+        renderer::gpu::check_errors().unwrap();
+        Some(most)
+    };
+    // Achtfacher Blitz: jedes Laub in der Böe zählt, nicht nur das an der Vorderkante, das
+    // gerade zufällig im Bild steht.
+    let Some(gust) = marked("veg_sheen=8", 0.02) else { return };
+    let (calm, still) = (marked("veg_sheen=0", 0.02).unwrap(), marked("veg_sheen=8", 0.0).unwrap());
+    println!("reaktive Pixel: Böe {gust}, ohne Blitz {calm}, Standbild {still}");
+    assert!(gust > 60 && gust > 5 * calm.max(still), "{gust} {calm} {still}");
+}
+
 /// Schräg auf die Mitte des dichtesten Weltquadrats, 3 Einheiten entfernt.
 fn close_camera(t: &mut Rig) -> Camera {
     let camera = t.camera;
