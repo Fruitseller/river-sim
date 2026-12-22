@@ -43,6 +43,8 @@ pub struct GpuTimer {
     current: Cell<Option<usize>>,
     /// Begonnene Bilder.
     count: Cell<u64>,
+    /// Spätestes Ende (Ticks) aller schon gelesenen Bilder.
+    ended: Cell<u64>,
     period_ns: f32,
 }
 
@@ -78,6 +80,7 @@ impl GpuTimer {
             slots: (0..SLOTS).map(|_| slot()).collect(),
             current: Cell::new(None),
             count: Cell::new(0),
+            ended: Cell::new(0),
             period_ns: queue.get_timestamp_period(),
         })
     }
@@ -147,7 +150,10 @@ impl GpuTimer {
     pub fn collect_numbered(&self, device: &wgpu::Device, queue: &wgpu::Queue) -> Vec<(u64, FrameTimes)> {
         let _ = device.poll(wgpu::PollType::Poll);
         let mut out = Vec::new();
-        for slot in &self.slots {
+        // In der Reihenfolge der Bilder: jedes zählt ab dem Ende des vorigen.
+        let mut slots: Vec<&Slot> = self.slots.iter().collect();
+        slots.sort_by_key(|s| s.serial.get());
+        for slot in slots {
             if slot.phase.get() == Phase::Free || !slot.done.borrow().load(Ordering::Acquire) {
                 continue;
             }
@@ -172,32 +178,48 @@ impl GpuTimer {
                 let ticks: Vec<u64> =
                     bytemuck::pod_collect_to_vec(&slot.readback.get_mapped_range(0..bytes).expect("gemappt"));
                 slot.readback.unmap();
-                out.push((slot.serial.get(), self.frame_times(&slot.names.borrow(), &ticks)));
+                let times = frame_times(&slot.names.borrow(), &ticks, self.ended.get(), self.period_ns);
+                self.ended.set(ticks.iter().copied().fold(self.ended.get(), u64::max));
+                out.push((slot.serial.get(), times));
             }
             slot.phase.set(Phase::Free);
         }
         out
     }
+}
 
-    /// Metal lässt die Vertex-Arbeit eines Passes neben den Fragmenten des
-    /// vorigen laufen; Anfang bis Ende zählte diese Zeit doppelt. Ein Pass
-    /// bekommt deshalb nur die Zeit seit dem Ende aller früheren. Letzter
-    /// Eintrag `gesamt`: erster Anfang bis letztes Ende, samt Kopien (die haben
-    /// keine eigenen Stempel, `gesamt` − Summe ist ihr Rest).
-    fn frame_times(&self, names: &[&'static str], ticks: &[u64]) -> FrameTimes {
-        let ms = |a: u64, b: u64| b.saturating_sub(a) as f64 * self.period_ns as f64 * 1e-6;
-        let mut out = FrameTimes::with_capacity(names.len() + 1);
-        let (mut first, mut last) = (u64::MAX, 0);
-        for (name, t) in names.iter().zip(ticks.as_chunks::<2>().0) {
-            let time = ms(t[0].max(last), t[1]);
-            match out.iter_mut().find(|(n, _)| n == name) {
-                Some((_, sum)) => *sum += time,
-                None => out.push((name, time)),
-            }
-            first = first.min(t[0]);
-            last = last.max(t[1]);
+/// Metal lässt die Vertex-Arbeit eines Passes neben den Fragmenten des
+/// vorigen laufen; Anfang bis Ende zählte diese Zeit doppelt. Ein Pass
+/// bekommt deshalb nur die Zeit seit dem Ende aller früheren, auch derer des
+/// vorigen Bilds (`before`): sonst trüge der erste Pass dessen Rest. Letzter
+/// Eintrag `gesamt`: erster Anfang bis letztes Ende, samt Kopien (die haben
+/// keine eigenen Stempel, `gesamt` − Summe ist ihr Rest).
+fn frame_times(names: &[&'static str], ticks: &[u64], before: u64, period_ns: f32) -> FrameTimes {
+    let ms = |a: u64, b: u64| b.saturating_sub(a) as f64 * period_ns as f64 * 1e-6;
+    let mut out = FrameTimes::with_capacity(names.len() + 1);
+    let (mut first, mut last) = (u64::MAX, before);
+    for (name, t) in names.iter().zip(ticks.as_chunks::<2>().0) {
+        let time = ms(t[0].max(last), t[1]);
+        match out.iter_mut().find(|(n, _)| n == name) {
+            Some((_, sum)) => *sum += time,
+            None => out.push((name, time)),
         }
-        out.push(("gesamt", ms(first, last)));
-        out
+        first = first.min(t[0]);
+        last = last.max(t[1]);
+    }
+    out.push(("gesamt", ms(first.max(before), last)));
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_frame_counts_from_the_end_of_the_previous_one() {
+        let ticks = [2_000_000, 6_000_000, 5_000_000, 9_000_000];
+        let times = |before| frame_times(&["a", "b"], &ticks, before, 1.0);
+        assert_eq!(times(0), [("a", 4.0), ("b", 3.0), ("gesamt", 7.0)]);
+        assert_eq!(times(5_000_000), [("a", 1.0), ("b", 3.0), ("gesamt", 4.0)]);
     }
 }
