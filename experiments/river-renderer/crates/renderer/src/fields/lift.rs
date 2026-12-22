@@ -21,6 +21,12 @@ pub struct Lift {
     texture: wgpu::Texture,
     n: usize,
     cell: f32,
+    scale: f32,
+    /// Bezugshöhe: Sim-Höhen, aus denen das Gezeigte gerechnet ist. Wer einen Teil des
+    /// Geländes neu rechnet, zieht sie dort im selben Bild nach.
+    pub base: Vec<f32>,
+    /// Sim-Höhen jetzt.
+    now: Vec<f32>,
     texels: Vec<[f32; 4]>,
     /// Zeilen, deren `G` noch vom Vorbild abweicht.
     moving: std::ops::Range<usize>,
@@ -49,9 +55,22 @@ pub fn register(init: &PassInit) {
 }
 
 impl Lift {
-    pub fn new(fields: &FieldStore, w: &scene::World) -> anyhow::Result<Lift> {
+    pub fn new(fields: &FieldStore, scene: &scene::Scene) -> anyhow::Result<Lift> {
+        let w = &scene.manifest.world;
         let texture = fields.get("lift")?.texture;
-        Ok(Lift { texture, n: w.n, cell: w.cell, texels: vec![[0.0; 4]; w.n * w.n], moving: 0..0, most: 0.0 })
+        let base = scene.buffer("heights")?.f32s()?;
+        let (now, scale) = (base.clone(), w.height_scale);
+        Ok(Lift {
+            texture,
+            n: w.n,
+            cell: w.cell,
+            scale,
+            base,
+            now,
+            texels: vec![[0.0; 4]; w.n * w.n],
+            moving: 0..0,
+            most: 0.0,
+        })
     }
 
     /// Größtes |V|, 0 = nirgends verschoben.
@@ -59,21 +78,28 @@ impl Lift {
         self.most
     }
 
-    /// Setzt `V` für das nächste Bild (n², Welt-Y) und lädt die geänderten Zeilen hoch. Vor
-    /// JEDEM Bild rufen, auch ohne Änderung (`None`): Danach ruht die Fläche wieder.
-    pub fn update(&mut self, queue: &wgpu::Queue, v: Option<&[f32]>) {
+    /// Neue Sim-Höhen (n²); wirken mit dem nächsten `update(…, true)`.
+    pub fn set_heights(&mut self, now: &[f32]) {
+        assert_eq!(now.len(), self.n * self.n, "Höhen auf dem Sim-Raster");
+        self.now.copy_from_slice(now);
+    }
+
+    /// Rechnet `V` für das nächste Bild und lädt die geänderten Zeilen hoch. Vor JEDEM Bild
+    /// rufen; `changed` = Höhen oder Bezugshöhe sind neu. Danach ruht die Fläche wieder.
+    pub fn update(&mut self, queue: &wgpu::Queue, changed: bool) {
         let n = self.n;
         let mut rows = std::mem::take(&mut self.moving);
         for t in &mut self.texels[rows.start * n..rows.end * n] {
             t[1] = t[0];
         }
-        if let Some(v) = v {
-            assert_eq!(v.len(), n * n, "V auf dem Sim-Raster");
+        if changed {
             let mut changed = n..0;
             self.most = 0.0;
-            for (j, (row, texels)) in v.chunks_exact(n).zip(self.texels.chunks_exact_mut(n)).enumerate() {
+            let v = self.now.chunks_exact(n).zip(self.base.chunks_exact(n));
+            for (j, ((now, base), texels)) in v.zip(self.texels.chunks_exact_mut(n)).enumerate() {
                 let mut moved = false;
-                for (&to, t) in row.iter().zip(texels) {
+                for ((now, base), t) in now.iter().zip(base).zip(texels) {
+                    let to = (now - base) * self.scale;
                     let to = if to.abs() < EPS { 0.0 } else { to };
                     moved |= t[0] != to;
                     t[0] = to;

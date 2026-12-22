@@ -13,7 +13,7 @@ use sim::{Command, Dab, Packet, Stamp, Tool, Trigger, WorldSource};
 use crate::brush::Brush;
 use crate::camera::{Drive, GameCamera, PRESETS};
 use crate::journal::Journal;
-use crate::takeover::{Log, Worker};
+use crate::takeover::{Built, Log, Worker};
 
 /// Jahre je Sekunde (`Main.gd` SPEEDS).
 const SPEEDS: [f64; 3] = [10.0, 30.0, 60.0];
@@ -21,6 +21,11 @@ const SPEEDS: [f64; 3] = [10.0, 30.0, 60.0];
 const RADIUS: std::ops::RangeInclusive<f32> = 0.6..=30.0;
 /// Takt der Simulation im Zeitraffer (s): So lange gleitet das Gelände auf den neuen Stand.
 const TICK: f32 = 0.25;
+/// So lange nach einem Strich wartet das volle Detail auf den nächsten.
+const STROKE_PAUSE: Duration = Duration::from_millis(250);
+/// So viele überholte Stände darf das Spiel hintereinander verwerfen. Wer pausenlos malt,
+/// sähe sonst nie Detail.
+const MAX_DROPPED: u32 = 2;
 /// Größter Zeitschritt der Bewegungen (s). Die Strömungssimulation läuft bei Lücken ab
 /// 1 s neu ein; ungekappt zöge ein Ruck damit den nächsten nach sich.
 const MAX_DT: f32 = 0.1;
@@ -34,14 +39,19 @@ struct Pending {
     state: Option<u64>,
 }
 
+/// Ende des letzten Strichs und der Stand der Welt danach, sobald er bekannt ist.
+#[derive(Clone, Copy)]
+struct LastStroke {
+    ended: Instant,
+    state: Option<u64>,
+}
+
 /// Was gerade zu sehen ist.
 struct Shown {
     stamp: Stamp,
     renderer: Renderer,
     /// Gezeigte Fläche samt Verschiebung, für Zeiger, Pinselrand und Kamera.
     ground: Ground,
-    /// Sim-Höhen, aus denen der Renderer gerechnet ist.
-    base: Vec<f32>,
     /// Gezeigte Sim-Höhen, gleiten auf `goal` zu.
     heights: Vec<f32>,
     goal: Arc<[f32]>,
@@ -52,7 +62,7 @@ struct Shown {
 impl Shown {
     /// Schnelles Paket: im Strich sofort, im Zeitraffer über einen Takt gleitend.
     fn aim_at(&mut self, heights: Arc<[f32]>, glide: f32) {
-        if heights.len() == self.base.len() {
+        if heights.len() == self.heights.len() {
             (self.goal, self.glide) = (heights, glide.max(1e-6));
         }
     }
@@ -68,7 +78,7 @@ impl Shown {
             self.glide = if k < 1.0 { self.glide - dt } else { 0.0 };
         }
         let scale = self.renderer.scene().manifest.world.height_scale;
-        self.renderer.set_lift(self.heights.iter().zip(&self.base).map(|(h, b)| (h - b) * scale).collect());
+        self.renderer.set_heights(&self.heights);
         self.ground.set_heights(&self.heights, scale);
     }
 }
@@ -85,6 +95,11 @@ pub struct Game {
     cut: Vec<f32>,
     /// Neuester bekannter Stand der Simulation.
     latest: Option<Stamp>,
+    /// Fertig gebaut, noch nicht gezeigt.
+    ready: Option<Built>,
+    last_stroke: Option<LastStroke>,
+    /// Überholte Bauten hintereinander, s. `outdated`.
+    dropped: u32,
     /// Aufträge beim Worker, dazu ein angefordertes, noch nicht eingetroffenes Paket.
     building: usize,
     requested: bool,
@@ -138,6 +153,9 @@ impl Game {
             shown: None,
             cut: Vec::new(),
             latest: None,
+            ready: None,
+            last_stroke: None,
+            dropped: 0,
             building: 0,
             // Das erste Paket einer Welt kommt von selbst.
             requested: true,
@@ -185,6 +203,11 @@ impl Game {
 
     pub fn set_radius(&mut self, radius: f32) {
         self.radius = radius.clamp(*RADIUS.start(), *RADIUS.end());
+    }
+
+    /// Übernahmen seit dem Start, ohne die erste Welt.
+    pub fn takeovers(&self) -> usize {
+        self.log.takeovers()
     }
 
     pub fn radius(&self) -> f32 {
@@ -241,7 +264,7 @@ impl Game {
     }
 
     fn busy(&self) -> bool {
-        self.requested || self.building > 0
+        self.requested || self.building > 0 || self.ready.is_some()
     }
 
     pub fn set_running(&mut self, on: bool) {
@@ -309,6 +332,7 @@ impl Game {
     pub fn end_stroke(&mut self) {
         if std::mem::take(&mut self.stroke) {
             self.source.send(Command::StrokeEnd);
+            self.last_stroke = Some(LastStroke { ended: Instant::now(), state: None });
             if let Some(w) = &mut self.waiting {
                 w.ended = Some(Instant::now());
             }
@@ -408,7 +432,12 @@ impl Game {
         let timer = s.renderer.timer.as_ref();
         self.journal.rendered(&s.renderer.trace, timer.map(|t| t.serial()));
         if let Some(t) = timer {
-            self.journal.gpu(t.collect_numbered(&self.gpu.device, &self.gpu.queue));
+            let times = t.collect_numbered(&self.gpu.device, &self.gpu.queue);
+            for total in times.iter().filter_map(|(_, t)| t.last()).map(|t| t.1 as f32) {
+                let old = s.renderer.gpu_ms;
+                s.renderer.gpu_ms = if old > 0.0 { old + (total - old) * 0.1 } else { total };
+            }
+            self.journal.gpu(times);
         }
         if let Some(p) = pointer.filter(|_| self.show_rim) {
             self.brush.draw(&self.gpu, view, &camera, self.size, self.scale, &s.ground, p, self.radius);
@@ -423,6 +452,9 @@ impl Game {
             match packet {
                 Packet::Fast { stamp, trigger, heights } => {
                     self.latest = Some(stamp);
+                    if let Some(l) = self.last_stroke.as_mut().filter(|_| trigger == Trigger::Settled) {
+                        l.state.get_or_insert(stamp.state);
+                    }
                     let ended = self.waiting.as_ref().is_some_and(|w| w.ended.is_some() && w.state.is_none());
                     if let Some(s) = self.shown.as_mut().filter(|s| s.stamp.world == stamp.world) {
                         if trigger == Trigger::Stroke || (trigger == Trigger::Settled && ended) {
@@ -443,6 +475,9 @@ impl Game {
                 Packet::Full { stamp, mut scene, .. } => {
                     self.latest = Some(stamp);
                     self.requested = false;
+                    if self.shown.as_ref().is_some_and(|s| s.stamp.world != stamp.world) {
+                        self.last_stroke = None;
+                    }
                     self.building += 1;
                     let same = self.shown.as_ref().filter(|s| s.stamp.world == stamp.world);
                     // Ein volles Paket enthält alle Hiebe der Pakete vor ihm.
@@ -468,21 +503,50 @@ impl Game {
             match built {
                 // Eine neue Welt ist schon unterwegs: das hier ist die alte.
                 Ok(b) if self.latest.is_some_and(|l| l.world != b.stamp.world) => self.worker.retire(b.renderer),
-                Ok(b) => self.install(b),
+                Ok(b) => self.ready = Some(b),
                 Err(e) => {
                     self.fail(format!("{e:#}"));
                     return;
                 }
             }
         }
+        // Während der Pinsel gehalten wird, zeigt `V` die Form. Ein Tausch kostete jetzt eine
+        // Bildpause und zeigte einen Stand, den der Strich schon überholt hat.
+        if !self.stroke
+            && let Some(b) = self.ready.take()
+        {
+            if self.outdated(&b.stamp) && self.dropped < MAX_DROPPED {
+                self.dropped += 1;
+                self.discard(b);
+            } else {
+                self.dropped = 0;
+                self.install(b);
+            }
+        }
+        let resting = !self.stroke && self.last_stroke.is_none_or(|l| l.ended.elapsed() >= STROKE_PAUSE);
         let behind = self.shown.as_ref().is_some_and(|s| Some(s.stamp) != self.latest);
-        if behind && !self.busy() && self.failed.is_none() {
+        if behind && resting && !self.busy() && self.failed.is_none() {
             self.requested = true;
             self.source.send(Command::RequestFull);
         }
     }
 
-    fn install(&mut self, mut b: crate::takeover::Built) {
+    /// Fehlt diesem Stand der letzte Strich?
+    fn outdated(&self, stamp: &Stamp) -> bool {
+        self.last_stroke.is_some_and(|l| l.state.is_none_or(|s| stamp.state < s))
+    }
+
+    /// Überholten Stand verwerfen; sein Abtrag geht an den nächsten.
+    fn discard(&mut self, b: Built) {
+        self.journal.event(format!("Weltstand {}.{} überholt", b.stamp.world, b.stamp.state));
+        if let Some(cut) = b.renderer.scene().buffer("cut").ok().and_then(|c| c.f32s().ok()) {
+            self.cut.resize(cut.len(), 0.0);
+            self.cut.iter_mut().zip(cut).for_each(|(sum, c)| *sum += c);
+        }
+        self.worker.retire(b.renderer);
+    }
+
+    fn install(&mut self, mut b: Built) {
         let started = Instant::now();
         b.renderer.resize(&self.gpu, self.size);
         self.journal.event(format!("Weltstand {}.{} übernommen", b.stamp.world, b.stamp.state));
@@ -498,6 +562,7 @@ impl Game {
         if let Some(old) = self.shown.take() {
             shape = Some((old.stamp.world, old.heights, old.goal, old.glide));
             b.renderer.focus = old.renderer.focus;
+            b.renderer.gpu_ms = old.renderer.gpu_ms;
             self.worker.retire(old.renderer);
         }
         let visible = |w: &mut Pending| w.state.is_some_and(|s| b.stamp.state >= s);
@@ -507,9 +572,9 @@ impl Game {
         // Die Grobform bleibt beim Tausch stehen: Der neue Stand beginnt mit den gezeigten Höhen.
         let base = b.renderer.scene().buffer("heights").and_then(|h| h.f32s()).unwrap_or_default();
         let same = shape.filter(|(world, h, _, _)| *world == b.stamp.world && h.len() == base.len());
-        let fresh = || (b.stamp.world, base.clone(), base.clone().into(), 0.0);
+        let fresh = || (b.stamp.world, base.clone(), base.into(), 0.0);
         let (_, heights, goal, glide) = same.unwrap_or_else(fresh);
-        let mut shown = Shown { stamp: b.stamp, renderer: b.renderer, ground: b.ground, base, heights, goal, glide };
+        let mut shown = Shown { stamp: b.stamp, renderer: b.renderer, ground: b.ground, heights, goal, glide };
         shown.advance(0.0, true);
         self.shown = Some(shown);
         if first {

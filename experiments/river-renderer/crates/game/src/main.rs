@@ -49,6 +49,8 @@ const USAGE: &str =
   --cut x0,z0,x1,z1,s   mit „Absenken“ (Radius 0,6) in s Sekunden vom ersten zum zweiten Ort graben
   --out ordner      Ablauf ohne Fenster, Bilder dorthin; mit --clip auch ein Film (ffmpeg)
   --input           Eingabe-Prüfung im Fenster: Maus, Tasten, Trackpad (nur macOS)
+  --strokes n       Pinsel-Prüfung im Fenster: n Striche. Fehler, wenn ein Bild über 50 ms dauert
+                    oder es mehr Übernahmen als Striche gibt
   --view 1|2|3      nur diese Ansicht prüfen
   --vsync 0         ohne Bildsynchronisation; die Prüfung misst dann nur
   --report-memory   Speicher-Aufstellung nach dem Lauf auch auf stderr
@@ -72,6 +74,7 @@ struct Options {
     /// Nur diese Ansicht prüfen (0–2).
     view: Option<usize>,
     demo: bool,
+    strokes: Option<usize>,
     cut: Option<script::Cut>,
     clip: bool,
     input: bool,
@@ -91,6 +94,7 @@ impl Options {
             check: None,
             view: None,
             demo: false,
+            strokes: None,
             cut: None,
             clip: false,
             input: false,
@@ -112,6 +116,7 @@ impl Options {
                     anyhow::ensure!((1..=3).contains(&k), "--view {k}: bekannt sind 1, 2, 3");
                     o.view = Some(k - 1);
                 }
+                "--strokes" => o.strokes = Some(value().context("--strokes anzahl")?.parse()?),
                 "--input" => o.input = true,
                 "--cut" => o.cut = Some(value().context("--cut x0,z0,x1,z1,sekunden")?.parse()?),
                 "--out" => o.out = Some(value().context("--out ordner")?.into()),
@@ -136,6 +141,9 @@ impl Options {
     }
 
     fn script(&self) -> Option<Script> {
+        if let Some(count) = self.strokes {
+            return Some(Script::strokes(count, self.vsync));
+        }
         if let Some(cut) = self.cut {
             return Some(Script::cut(cut));
         }
@@ -188,7 +196,7 @@ impl Options {
 
 fn main() -> anyhow::Result<()> {
     let options = Options::parse(std::env::args().skip(1))?;
-    if options.check.is_some() {
+    if options.check.is_some() || options.strokes.is_some() {
         measure_alone(options.world.as_deref())?;
     }
     if let Some(out) = options.out.clone() {

@@ -21,7 +21,7 @@ use sim::{Command, Dab, Packet, Stamp, Tool, Trigger, WorldSource};
 const FIELDS: &str = "heights filled bands water color surface cover flow protect forest plume \
     sim_area sim_receiver sim_barAge sim_rain sim_temperature sim_ice sim_veg sim_vegClass \
     sim_flowWeight sim_lithErodeK sim_riparian sim_lithBed sim_lithProvince \
-    sim_meander_cell sim_meander_discharge sim_meander_strip_starts sim_meander_width \
+    sim_meander_cell sim_meander_discharge sim_meander_strip_starts sim_meander_width sim_meander_born \
     sim_oxbow_cell sim_oxbow_strip_starts sim_oxbow_age";
 
 /// Takt, Deckel und Nachzug im Strich wie in `Main.gd`.

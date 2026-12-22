@@ -132,7 +132,9 @@ fn lift_raises_the_ground_at_once() {
     let n = 64;
     t.frame(&camera);
     let flat = t.frame(&camera);
-    t.r.set_lift(vec![0.0; n * n]);
+    let world = t.r.scene().manifest.world.clone();
+    let base = t.r.scene().buffer("heights").unwrap().f32s().unwrap();
+    t.r.set_heights(&base);
     assert_same(&flat, &t.frame(&camera), "V = 0");
     let hill = |raise: f32| -> Vec<f32> {
         (0..n * n)
@@ -144,7 +146,8 @@ fn lift_raises_the_ground_at_once() {
     };
     let changed = |a: &[u8], b: &[u8]| a.iter().zip(b).filter(|(a, b)| a.abs_diff(**b) > 8).count();
     for raise in [4.0, -4.0] {
-        t.r.set_lift(hill(raise));
+        let raised: Vec<f32> = base.iter().zip(hill(raise)).map(|(h, v)| h + v / world.height_scale).collect();
+        t.r.set_heights(&raised);
         let px = t.frame(&camera);
         assert!(changed(&flat, &px) > 3000, "V = {raise}: {} Bytes", changed(&flat, &px));
         // Abgesenkt darf der Grund nicht schwarz werden.

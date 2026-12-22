@@ -89,9 +89,9 @@ pub struct Renderer {
     layouts: Layouts,
     frame: FrameBindings,
     fields: FieldStore,
-    /// Verschiebung des Geländes gegen den gerechneten Stand, s. `set_lift`.
+    /// Verschiebung des Geländes gegen den gerechneten Stand, s. `set_heights`.
     lift: fields::lift::Lift,
-    lift_next: Option<Vec<f32>>,
+    lift_changed: bool,
     targets: Targets,
     passes: passes::Passes,
     output_format: wgpu::TextureFormat,
@@ -107,6 +107,9 @@ pub struct Renderer {
     /// für die Tiefenschärfe. Wer die Kamera führt, führt ihn mit.
     pub focus: f32,
     pub timer: Option<timer::GpuTimer>,
+    /// Geglättete GPU-Zeit je Bild (ms), 0 = unbekannt. Setzt, wer den Timer ausliest; für
+    /// Pässe, die ihre Arbeit danach richten.
+    pub gpu_ms: f32,
     pub trace: trace::Trace,
 }
 
@@ -147,10 +150,10 @@ impl Renderer {
             scene.manifest.camera.orbit["dist"].as_f64().map_or(scene.manifest.world.world_size / 3.0, |d| d as f32);
         let passes =
             build_passes(gpu, &shaders, &layouts, &scene, &fields, &targets, &switches, output_format, carry.as_ref())?;
-        let lift = fields::lift::Lift::new(&fields, &scene.manifest.world)?;
+        let lift = fields::lift::Lift::new(&fields, &scene)?;
         Ok(Renderer {
             lift,
-            lift_next: None,
+            lift_changed: false,
             scene,
             switches,
             shaders,
@@ -167,6 +170,7 @@ impl Renderer {
             accumulated: None,
             focus,
             timer: None,
+            gpu_ms: 0.0,
             trace: Default::default(),
         })
     }
@@ -179,10 +183,11 @@ impl Renderer {
         &self.fields
     }
 
-    /// Verschiebt das gezeichnete Gelände ab dem nächsten Bild um `v` (n², Welt-Y) gegen
-    /// den Stand, aus dem dieser Renderer gerechnet ist. Bleibt, bis ein neuer Wert kommt.
-    pub fn set_lift(&mut self, v: Vec<f32>) {
-        self.lift_next = Some(v);
+    /// Sim-Höhen jetzt (n²): Ab dem nächsten Bild steht das Gelände um den Unterschied zur
+    /// Bezugshöhe (`Lift::base`) verschoben. Bleibt, bis neue kommen.
+    pub fn set_heights(&mut self, now: &[f32]) {
+        self.lift.set_heights(now);
+        self.lift_changed = true;
     }
 
     /// Woraus der Aufbau bestand: Abschnitte (ms) und, darin enthalten, die Uploads (ms).
@@ -476,7 +481,7 @@ impl Renderer {
             },
         );
         fields::light::apply_sun(&mut uniforms, &self.switches);
-        self.lift.update(&gpu.queue, self.lift_next.take().as_deref());
+        self.lift.update(&gpu.queue, std::mem::take(&mut self.lift_changed));
         uniforms.sun_dir.w = if self.switches.on("lift") { self.lift.most() } else { 0.0 };
         uniforms.camera.w = self.focus;
         uniforms.jitter.z = if taa { scale.log2() } else { 0.0 };

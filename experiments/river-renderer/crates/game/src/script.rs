@@ -104,6 +104,11 @@ pub struct Script {
     mark: Option<(Vec2, Vec<f32>)>,
     /// Ansichten statt Urteil: nur messen.
     judge: bool,
+    /// Längstes erlaubtes Bild (ms).
+    longest: f64,
+    /// Striche des Ablaufs; mehr Übernahmen darf es nicht geben. 0 = egal.
+    strokes: usize,
+    taken: usize,
 }
 
 pub enum Step {
@@ -134,6 +139,21 @@ impl Script {
         }
         phases.push(Phase { judged: Some(RECOVERY), ..phase("Hänger", Act::Hang, Until::After(3.0)) });
         Script { judge, ..Script::new(phases) }
+    }
+
+    /// Wie der Eigner am 2026-12-22 spielte: `count` Striche mit Pausen, Kamera in
+    /// Bewegung. Kein Bild über 50 ms, höchstens eine Übernahme je Strich.
+    pub fn strokes(count: usize, judge: bool) -> Script {
+        let mut phases =
+            vec![phase("Laden", Act::Nothing, Until::Ready), phase("Start", Act::View(2), Until::After(2.0))];
+        for k in 1..=count {
+            let judged = |name: String, act, s| Phase { judged: Some(0), ..phase(name, act, Until::After(s)) };
+            // Kurze und lange Striche, mal dicht aufeinander, mal mit Ruhe danach.
+            phases.push(judged(format!("Strich {k}"), Act::Stroke, [0.3, 0.8, 1.6][k % 3]));
+            phases.push(judged(format!("danach {k}"), Act::StrokeEnd, [1.0, 4.0, 5.0][k % 3]));
+        }
+        phases.push(phase("letztes Detail", Act::Nothing, Until::Settled));
+        Script { judge, longest: 50.0, strokes: count, ..Script::new(phases) }
     }
 
     pub fn demo() -> Script {
@@ -193,6 +213,9 @@ impl Script {
             tables: Vec::new(),
             mark: None,
             judge: true,
+            longest: MAX_MS,
+            strokes: 0,
+            taken: 0,
         }
     }
 
@@ -242,6 +265,10 @@ impl Script {
     }
 
     fn leave(&mut self, game: &mut Game) {
+        self.taken = game.takeovers();
+        if self.strokes > 0 && self.taken > self.strokes && self.at + 1 == self.phases.len() {
+            self.failures.push(format!("{} Übernahmen auf {} Striche", self.taken, self.strokes));
+        }
         let p = &self.phases[self.at];
         let v = &mut self.frames;
         let mut verdict = String::new();
@@ -258,7 +285,7 @@ impl Script {
             if v.len() < 10 {
                 self.failures.push(format!("{}: nur {} Bilder, Fenster verdeckt?", p.name, v.len()));
             }
-            if self.judge && (max > MAX_MS || p95 > P95_MS) {
+            if self.judge && (max > self.longest || p95 > P95_MS) {
                 self.failures.push(format!("{}: p95 {p95:.1} ms, längstes Bild {max:.1} ms", p.name));
             }
             verdict = format!(" | geprüft ab Bild {from}");
@@ -384,6 +411,9 @@ impl Script {
     pub fn result(self) -> anyhow::Result<()> {
         if !self.tables.is_empty() {
             eprint!("{}", self.table());
+        }
+        if self.strokes > 0 {
+            eprintln!("{} Übernahmen auf {} Striche", self.taken, self.strokes);
         }
         anyhow::ensure!(self.at >= self.phases.len() || !self.failures.is_empty(), "vorzeitig geschlossen");
         anyhow::ensure!(self.failures.is_empty(), "nicht bestanden: {}", self.failures.join("; "));

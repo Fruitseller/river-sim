@@ -56,20 +56,26 @@ impl Worker {
                 // Vor der ersten Welt steht noch ein Ladebild: deren Felder rechnet er samt GPU
                 // fertig. Später liefe das nur in die Bilder des alten Stands hinein.
                 let mut first = true;
+                // Das Bild zeichnet weiter, während hier gerechnet wird.
+                scene::reserve_cores(3);
+                scene::step_back();
                 let pool = renderer::pool::Pool::default();
+                let mut world = None;
                 for job in todo {
                     let Job::Build { stamp, scene, size, carry, since } = job else {
                         drop(job);
                         renderer::memory::release_free_pages();
                         continue;
                     };
+                    if world.replace(stamp.world) != Some(stamp.world) {
+                        pool.forget();
+                    }
                     let started = Instant::now();
                     let built = Ground::new(&scene).and_then(|ground| {
                         let camera = renderer::Camera::from_scene(&scene.manifest.camera);
                         let (switches, carry) = (switches.clone(), carry.map(|c| *c));
-                        let mut renderer = pool.scope(|| {
-                            Renderer::following(&gpu, *scene, switches, &shaders, format, size, carry)
-                        })?;
+                        let mut renderer =
+                            pool.scope(|| Renderer::following(&gpu, *scene, switches, &shaders, format, size, carry))?;
                         if std::mem::take(&mut first) {
                             renderer.first_frame(&gpu, &camera);
                         }
@@ -228,6 +234,10 @@ impl Log {
         }
         self.first_gpu.extend(w.gpu_ms);
         self.gap.push(w.gap);
+    }
+
+    pub fn takeovers(&self) -> usize {
+        self.worker.len().saturating_sub(1)
     }
 
     /// Median und Maximum über die Sitzung.
