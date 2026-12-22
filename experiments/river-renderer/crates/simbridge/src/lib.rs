@@ -69,6 +69,12 @@ pub enum ElementType {
     U8,
 }
 
+impl ElementType {
+    pub fn size(self) -> usize {
+        if self == ElementType::U8 { 1 } else { 4 }
+    }
+}
+
 mod sealed {
     pub trait Sealed {}
 }
@@ -131,6 +137,10 @@ pub fn fields() -> &'static [Field] {
     &FIELDS
 }
 
+fn lookup(name: &str) -> Result<&'static Field> {
+    fields().iter().find(|f| f.name == name).ok_or_else(|| Error(format!("unbekanntes Feld „{name}“")))
+}
+
 /// Pinsel-Werkzeug, Werte wie `SimCore.BrushTool`.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Tool {
@@ -156,6 +166,14 @@ pub fn height_scale() -> f64 {
 pub fn height_ceiling() -> f64 {
     // SAFETY: nimmt keine Argumente.
     unsafe { ffi::rsb_height_ceiling() }
+}
+
+/// Gitter `n` eines Spielstands, ohne ihn zu laden: [`World::load`] ersetzt auch
+/// das Gitter, wer das nicht will, fragt vorher.
+pub fn saved_grid_size(path: &Path) -> Result<usize> {
+    let path = c_path(path)?;
+    // SAFETY: gültiger null-terminierter Pfad.
+    size(i64::from(unsafe { ffi::rsb_saved_grid_size(path.as_ptr()) }))
 }
 
 /// Eine laufende Welt. `Drop` gibt sie frei und wartet dabei einen rechnenden
@@ -307,19 +325,32 @@ impl World {
         Ok(out)
     }
 
+    /// Rohbytes eines Felds (Little-Endian), gleich welchen Typs.
+    pub fn field_bytes(&self, name: &str) -> Result<Vec<u8>> {
+        let field = lookup(name)?;
+        let mut out = Vec::new();
+        self.read_raw(field, &mut out)?;
+        Ok(out)
+    }
+
     /// Wie [`Self::field`], aber in einen wiederverwendeten Puffer: ohne neue
     /// Allokation, wenn er schon groß genug ist.
     pub fn read_field<T: Element>(&self, name: &str, out: &mut Vec<T>) -> Result<()> {
-        let field =
-            fields().iter().find(|f| f.name == name).ok_or_else(|| Error(format!("unbekanntes Feld „{name}“")))?;
+        let field = lookup(name)?;
         if field.element != T::TYPE {
             return Err(Error(format!("Feld „{name}“ hat {:?}, verlangt ist {:?}", field.element, T::TYPE)));
         }
-        let c_name = CString::new(name).expect("Name steht in der Feldliste");
+        self.read_raw(field, out)
+    }
+
+    /// `T` ist der Elementtyp des Felds oder `u8` für dessen Bytes.
+    fn read_raw<T: Element>(&self, field: &Field, out: &mut Vec<T>) -> Result<()> {
+        let c_name = CString::new(field.name).expect("Name steht in der Feldliste");
         let stride = size_of::<T>();
         // Karten haben eine bekannte Länge: ein Aufruf genügt. Das spart bei
         // nachgerechneten Feldern (Strahler) die zweite Rechnung.
-        let guess = if field.is_grid { self.grid_size().pow(2) * field.components } else { 0 };
+        let guess =
+            if field.is_grid { self.grid_size().pow(2) * field.components * field.element.size() / stride } else { 0 };
         out.resize(guess, T::default());
         loop {
             let capacity = out.len() * stride;

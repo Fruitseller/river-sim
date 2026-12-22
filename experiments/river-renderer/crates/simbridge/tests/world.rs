@@ -1,7 +1,7 @@
 //! Verhalten der Brücke, headless. Kleine Welten (n = 128) bei der Zellgröße
 //! der Produktion; nur der Vergleich mit `simexport` fährt das volle Gitter.
 
-use simbridge::{ElementType, Tool, World, fields, height_scale};
+use simbridge::{Tool, World, fields, height_scale, saved_grid_size};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -17,17 +17,6 @@ fn scratch(name: &str) -> PathBuf {
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     dir
-}
-
-/// Rohbytes eines Felds, gleich welchen Typs.
-fn field_bytes(world: &World, name: &str) -> Vec<u8> {
-    let field = fields().iter().find(|f| f.name == name).unwrap();
-    match field.element {
-        ElementType::F32 => world.field::<f32>(name).unwrap().iter().flat_map(|v| v.to_le_bytes()).collect(),
-        ElementType::I32 => world.field::<i32>(name).unwrap().iter().flat_map(|v| v.to_le_bytes()).collect(),
-        ElementType::U32 => world.field::<u32>(name).unwrap().iter().flat_map(|v| v.to_le_bytes()).collect(),
-        ElementType::U8 => world.field::<u8>(name).unwrap(),
-    }
 }
 
 #[test]
@@ -60,7 +49,7 @@ fn background_step_equals_synchronous_step() {
     sync.prepare_frame().unwrap();
     background.prepare_frame().unwrap();
     for field in fields() {
-        assert!(field_bytes(&sync, field.name) == field_bytes(&background, field.name), "{}", field.name);
+        assert!(sync.field_bytes(field.name).unwrap() == background.field_bytes(field.name).unwrap(), "{}", field.name);
     }
 }
 
@@ -146,6 +135,7 @@ fn save_and_load_keep_the_fingerprint() {
     let bytes = world.save(&path).unwrap();
     assert_eq!(bytes as u64, std::fs::metadata(&path).unwrap().len());
 
+    assert_eq!(saved_grid_size(&path).unwrap(), 128);
     let mut other = World::with_grid(4711, 64, Some(0.0)).unwrap();
     other.load(&path).unwrap();
     assert_eq!((other.grid_size(), other.seed()), (128, SEED));
@@ -248,13 +238,13 @@ fn fields_equal_simexport() {
     for field in fields().iter().filter(|f| f.name.starts_with("sim_") && f.name != "sim_meander_born") {
         // Ein leeres Feld schreibt simexport nicht.
         let expected = exported(field.name).unwrap_or_default();
-        assert!(field_bytes(&world, field.name) == expected, "{} weicht ab", field.name);
+        assert!(world.field_bytes(field.name).unwrap() == expected, "{} weicht ab", field.name);
     }
     let born = exported("sim_meander_born").unwrap();
     assert!(!born.is_empty(), "ohne Mäander-Lauf prüft der Vergleich zu wenig");
-    assert!(field_bytes(&world, "sim_meander_born") != born, "Ausnahme überholt, Kommentar anpassen");
+    assert!(world.field_bytes("sim_meander_born").unwrap() != born, "Ausnahme überholt, Kommentar anpassen");
     world.load(&path).unwrap();
-    assert!(field_bytes(&world, "sim_meander_born") == born);
+    assert!(world.field_bytes("sim_meander_born").unwrap() == born);
 
     assert_eq!(world.grid_size(), 720);
     assert!((world.world_size() / 719.0 - world.cell_size()).abs() < 1e-12);

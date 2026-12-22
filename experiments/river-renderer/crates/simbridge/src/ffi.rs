@@ -25,6 +25,7 @@ unsafe extern "C" {
     pub fn rsb_recompute_flow(world: *mut RsbWorld) -> i32;
     pub fn rsb_save(world: *mut RsbWorld, path: *const c_char) -> i64;
     pub fn rsb_load(world: *mut RsbWorld, path: *const c_char) -> i32;
+    pub fn rsb_saved_grid_size(path: *const c_char) -> i32;
     pub fn rsb_seed(world: *const RsbWorld) -> u32;
     pub fn rsb_year(world: *const RsbWorld) -> f64;
     pub fn rsb_grid_size(world: *const RsbWorld) -> i32;

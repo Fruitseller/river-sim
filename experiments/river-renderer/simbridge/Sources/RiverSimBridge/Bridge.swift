@@ -207,6 +207,16 @@ public func rsbLoad(_ handle: UnsafeMutableRawPointer?, _ path: UnsafePointer<CC
     }
 }
 
+@_cdecl("rsb_saved_grid_size")
+public func rsbSavedGridSize(_ path: UnsafePointer<CChar>?) -> Int32 {
+    guard let path else { return fail(errArgument, "Pfad ist NULL") }
+    do {
+        return Int32(try WorldSnapshot.read(from: String(cString: path)).cfg.n)
+    } catch {
+        return fail(errIO, describe(error))
+    }
+}
+
 // MARK: - Kennzahlen
 
 @_cdecl("rsb_seed")

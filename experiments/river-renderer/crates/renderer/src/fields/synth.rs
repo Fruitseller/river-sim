@@ -161,13 +161,11 @@ impl Synth {
         let w = &init.scene.manifest.world;
         let edge = w.n as f32 * w.cell;
 
-        let prepared = prepared_heights(init.scene, init.switches.get("river_min_q"))?;
-        let sim = upload(init, "synth sim", F::R32Float, bytemuck::cast_slice(&filtered_heights(w, &prepared)));
-        // `cs_base` liest Sim-Höhen (vor `height_scale`).
-        let raw: Vec<f32> = prepared.iter().map(|h| h / w.height_scale).collect();
-        let raw = upload(init, "synth raw", F::R32Float, bytemuck::cast_slice(&raw));
-        let mask = upload(init, "synth mask", F::Rg8Unorm, bytemuck::cast_slice(&masks(init.scene)?));
-        let guide = upload(init, "synth guide", F::Rg8Unorm, bytemuck::cast_slice(&route_guide(init.scene)?));
+        let input = Prepared::new(init.scene, init.switches.get("river_min_q"))?;
+        let sim = upload(init, "synth sim", F::R32Float, bytemuck::cast_slice(&input.sim));
+        let raw = upload(init, "synth raw", F::R32Float, bytemuck::cast_slice(&input.raw));
+        let mask = upload(init, "synth mask", F::Rg8Unorm, bytemuck::cast_slice(&input.mask));
+        let guide = upload(init, "synth guide", F::Rg8Unorm, bytemuck::cast_slice(&input.guide));
         let area = init.fields.get("sim_area")?.view;
         let bed = init.fields.get("sim_lithBed")?.view;
         let province = init.fields.get("sim_lithProvince")?.view;
@@ -316,6 +314,29 @@ fn upload(init: &PassInit, label: &str, format: F, data: &[u8]) -> wgpu::Texture
             data,
         )
         .create_view(&Default::default())
+}
+
+/// Der CPU-Teil der Synthese: ihre vier Eingaben auf dem Sim-Raster.
+pub struct Prepared {
+    /// `filtered_heights`, Welt-Y.
+    pub sim: Vec<f32>,
+    /// `prepared_heights` als Sim-Höhe (vor `height_scale`), so liest sie `cs_base`.
+    pub raw: Vec<f32>,
+    pub mask: Vec<[u8; 2]>,
+    pub guide: Vec<[u8; 2]>,
+}
+
+impl Prepared {
+    pub fn new(scene: &Scene, min_discharge: f32) -> anyhow::Result<Prepared> {
+        let w = &scene.manifest.world;
+        let prepared = prepared_heights(scene, min_discharge)?;
+        Ok(Prepared {
+            sim: filtered_heights(w, &prepared),
+            raw: prepared.iter().map(|h| h / w.height_scale).collect(),
+            mask: masks(scene)?,
+            guide: route_guide(scene)?,
+        })
+    }
 }
 
 /// 3×3-Binomialfilter über ein n×n-Raster; löscht das Schachbrett genau.

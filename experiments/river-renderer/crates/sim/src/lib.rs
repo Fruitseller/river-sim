@@ -1,7 +1,16 @@
 //! Die laufende Welt für das Spiel (`docs/LIVE_PLAN.md` § 1.2, § 2.1): der
 //! Hauptthread schickt [`Command`]s und holt [`Packet`]s ab, gerechnet wird auf
 //! einem eigenen Thread. Ohne Feature hängt die Crate nicht an Swift, das Spiel
-//! kann [`WorldSource`] also auch mit einer Attrappe erfüllen.
+//! kann [`WorldSource`] also auch mit einer Attrappe erfüllen. Mit dem Feature
+//! `bridge` rechnet [`LiveWorld`] die echte Simulation.
+
+#[cfg(feature = "bridge")]
+mod bridge;
+#[cfg(any(feature = "bridge", test))]
+mod engine;
+
+#[cfg(feature = "bridge")]
+pub use bridge::{LiveWorld, build_scene};
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -18,17 +27,17 @@ pub enum Command {
     /// Jahre je Sekunde, 0 = Pause. Takt (0,25 s) und Deckel (240 J. je Schritt)
     /// liegen im Sim-Thread.
     Rate(f64),
-    /// Ab hier beginnt kein Zeitrafferschritt, bis [`Command::StrokeEnd`].
+    /// Ab hier ruhen Zeitraffer und Sprung, bis [`Command::StrokeEnd`].
     StrokeBegin,
+    /// Wirkt nur innerhalb eines Strichs. Neu und Laden beenden ihn: Hiebe, die
+    /// noch der alten Welt galten, verfallen. Wartende Hiebe geben EIN `Fast`.
     Dab(Dab),
     /// Abfluss neu, danach ein `Fast` mit [`Trigger::Settled`].
     StrokeEnd,
     /// Mehrere offene Anforderungen fallen zu EINER zusammen.
     RequestFull,
     /// Neue Welt. Hält Zeitraffer und Sprung an.
-    Generate {
-        seed: u32,
-    },
+    Generate { seed: u32 },
     /// Ersetzt die Welt durch einen Spielstand, hält Zeitraffer und Sprung an.
     /// Bei Fehler (auch: anderes Gitter) bleibt die alte.
     Load(PathBuf),

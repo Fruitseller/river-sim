@@ -5,5 +5,24 @@ edition.workspace = true
 version.workspace = true
 license.workspace = true
 
+[features]
+# Die echte Simulation (`LiveWorld::start`). Braucht Swift, s. crates/simbridge/README.md.
+bridge = ["dep:simbridge"]
+
 [dependencies]
 scene = { path = "../scene" }
+simbridge = { path = "../simbridge", optional = true }
+
+[dev-dependencies]
+serde_json.workspace = true
+# Nur das Messbeispiel `fields`: Synthese-Vorbereitung und Wind.
+renderer = { path = "../renderer" }
+anyhow.workspace = true
+
+[[test]]
+name = "live"
+required-features = ["bridge"]
+
+[[example]]
+name = "fields"
+required-features = ["bridge"]

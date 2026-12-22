@@ -100,6 +100,10 @@ int64_t rsb_save(RSBWorld *world, const char *path);
  * bleibt alles, wie es war. */
 int32_t rsb_load(RSBWorld *world, const char *path);
 
+/* Gitter n eines Spielstands, ohne ihn zu übernehmen. Liest und prüft die ganze
+ * Datei. */
+int32_t rsb_saved_grid_size(const char *path);
+
 /* --- Kennzahlen (NaN bzw. negativ bei NULL-Handle) ------------------------- */
 
 /* Seed der Welt, nach rsb_load der des Spielstands; 0 bei NULL-Handle. */

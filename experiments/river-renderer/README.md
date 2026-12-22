@@ -18,7 +18,7 @@ cargo clippy --release --all-targets   # muss ohne Warnung bleiben; kein zweites
 ```
 
 Die Simulation live statt aus dem Export (Swift nötig, deshalb nur mit `-p simbridge`):
-`crates/simbridge/README.md`.
+`crates/simbridge/README.md`. Der Sim-Thread für das Spiel darüber: `crates/sim`.
 
 Shader liegen in `shaders/` und werden zur LAUFZEIT gelesen: eine Shader-Änderung
 braucht keinen Neubau (`rr view`: Taste `R`). Anderer Ordner: `--shaders <ordner>`

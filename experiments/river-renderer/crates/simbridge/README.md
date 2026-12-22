@@ -45,6 +45,10 @@ abgeschaltetem Feature leer mitgebaut würde.
 - **Lesen wartet.** Während ein Schritt rechnet, blockiert jeder Zugriff außer `step_ready`
   und `step_in_flight`. Felder zwischen `finish_step` und dem nächsten `begin_step`
   kopieren, den Pinsel so lange aussetzen (wie `Main.gd`).
+- **Zwei Sorten Felder.** `sim_*` ist jederzeit lesbar. Farben, Masken und Seespiegel
+  (`heights`, `filled`, `bands`, `water`, `color`, `surface`, `cover`, `flow`, `protect`,
+  `forest`, `plume`) rechnet erst `prepare_frame`; jede Änderung der Welt verwirft sie. So
+  stammen beide Sorten immer aus einem Stand.
 - **Nach Pinselhieben** `recompute_flow`, sonst bleiben Abfluss und Seen auf dem alten Stand.
 - **Unterschied zum Export:** `sim_meander_born` trägt live die echten Geburtsjahre, im
   Export überall −∞, weil sie nicht im Spielstand stehen. Alle anderen Felder sind
@@ -53,7 +57,13 @@ abgeschaltetem Feature leer mitgebaut würde.
   die ersten beiden sind entsprechend teuer.
 
 Ein Programm, das diese Crate einbindet, setzt seinen rpath selbst; `rr` tut das schon
-(`crates/viewer/build.rs`).
+(`crates/viewer/build.rs`). Cargo reicht den Ordner nur an DIREKTE Abhängige weiter: wer
+die Simulation über `sim` mit dem Feature `bridge` nutzt, trägt `simbridge` zusätzlich
+selbst als Abhängigkeit ein.
+
+Für das Spiel gibt es darüber den fertigen Sim-Thread mit Befehlen und Paketen:
+`crates/sim` (`LiveWorld`, `WorldSource`). `cargo test -p sim` prüft seine Regeln ohne
+Swift, `cargo test --release -p sim --features bridge` mit der echten Welt.
 
 ## macOS
 

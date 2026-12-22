@@ -1,0 +1,187 @@
+//! Der Sim-Thread mit der echten Simulation: gleich der Brücke, gleich der Datei.
+//! Kleine Welt (n = 128) bei der Zellgröße der Produktion, nur der Vergleich mit
+//! `simexport` fährt das volle Gitter.
+
+use std::path::{Path, PathBuf};
+use std::process::Command as Process;
+use std::time::{Duration, Instant};
+
+use sim::{Command, Dab, LiveWorld, Packet, Tool, Trigger, WorldSource};
+use simbridge::World;
+
+const SEED: u32 = 1337;
+
+fn small() -> LiveWorld {
+    LiveWorld::with_grid(SEED, 128, Some(400.0))
+}
+
+fn next(world: &mut LiveWorld) -> Packet {
+    let end = Instant::now() + Duration::from_secs(300);
+    while Instant::now() < end {
+        match world.try_recv() {
+            Some(Packet::Error(error)) => panic!("{error}"),
+            Some(packet) => return packet,
+            None => std::thread::sleep(Duration::from_millis(1)),
+        }
+    }
+    panic!("kein Paket");
+}
+
+/// Wartet das nächste volle Paket ab.
+fn full(world: &mut LiveWorld) -> (sim::Stamp, scene::Scene) {
+    loop {
+        if let Packet::Full { stamp, scene, .. } = next(world) {
+            return (stamp, scene);
+        }
+    }
+}
+
+fn scratch(name: &str) -> PathBuf {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+/// Sprung, Strich, Sprung über den Thread ergeben dieselbe Welt wie dieselben Aufrufe
+/// direkt an der Brücke.
+#[test]
+fn thread_equals_the_bridge() {
+    let dab = Dab { tool: Tool::Raise, x: 1.0, z: -2.0, radius: 1.5, strength: 0.7, target: 0.0 };
+    let path = scratch("thread").join("welt.rsworld");
+    let mut live = small();
+    assert_eq!(full(&mut live).0.world, 1);
+    let jump = |live: &mut LiveWorld, years: f64| {
+        live.send(Command::Jump(years));
+        while !matches!(next(live), Packet::Fast { trigger: Trigger::Settled, .. }) {}
+    };
+    jump(&mut live, 300.0);
+    live.send(Command::StrokeBegin);
+    live.send(Command::Dab(dab));
+    live.send(Command::StrokeEnd);
+    while !matches!(next(&mut live), Packet::Fast { trigger: Trigger::Settled, .. }) {}
+    jump(&mut live, 100.0);
+    live.send(Command::Save(path.clone()));
+    let Packet::Saved { bytes, .. } = next(&mut live) else { panic!("nicht gespeichert") };
+    assert_eq!(bytes as u64, std::fs::metadata(&path).unwrap().len());
+
+    let mut direct = World::with_grid(SEED, 128, Some(400.0)).unwrap();
+    direct.step(300.0).unwrap();
+    direct.brush(simbridge::Tool::Raise, 1.0, -2.0, 1.5, f64::from(0.7f32)).unwrap();
+    direct.recompute_flow().unwrap();
+    direct.step(100.0).unwrap();
+    let mut saved = World::with_grid(1, 64, Some(0.0)).unwrap();
+    saved.load(&path).unwrap();
+    assert_eq!(saved.fingerprint().unwrap(), direct.fingerprint().unwrap());
+}
+
+/// Laden bringt die Welt samt Seed und Jahr zurück; ein anderes Gitter wird abgelehnt.
+#[test]
+fn loading_makes_a_new_world_or_an_error() {
+    let dir = scratch("laden");
+    let (good, other) = (dir.join("gut.rsworld"), dir.join("anders.rsworld"));
+    World::with_grid(4711, 64, Some(0.0)).unwrap().save(&other).unwrap();
+    let mut live = small();
+    let (first, before) = full(&mut live);
+    live.send(Command::Save(good.clone()));
+    live.send(Command::Generate { seed: 99 });
+    let (stamp, scene) = full(&mut live);
+    assert_eq!((stamp.world, scene.manifest.world.seed), (2, 99));
+    assert_ne!(scene.buffers["heights"], before.buffers["heights"]);
+    live.send(Command::Load(good));
+    let (stamp, scene) = full(&mut live);
+    assert_eq!((stamp.world, stamp.year, scene.manifest.world.seed), (3, first.year, SEED.into()));
+    assert_eq!(scene.buffers["heights"], before.buffers["heights"]);
+
+    live.send(Command::Load(other));
+    let error = loop {
+        match live.try_recv() {
+            Some(Packet::Error(error)) => break error,
+            Some(_) => panic!("anderes Gitter angenommen"),
+            None => std::thread::yield_now(),
+        }
+    };
+    assert!(error.contains("64×64"), "{error}");
+    live.send(Command::RequestFull);
+    let (after, same) = full(&mut live);
+    assert_eq!((after.world, &same.buffers["heights"]), (3, &scene.buffers["heights"]));
+}
+
+/// Die Welt zu Seed 1337 (Produktionsgitter samt Einlauf) über den Sim-Thread und über
+/// Spielstand und `simexport`: jedes Sim-Feld gleich in Bytes, dtype, Form und Quelle,
+/// ebenso die Weltbeschreibung. Die Szene genügt dem Gerinne und der Aue.
+#[test]
+fn full_scene_equals_the_file() {
+    let dir = scratch("datei");
+    let path = dir.join("welt.rsworld");
+    let mut live = LiveWorld::start(SEED);
+    let (stamp, scene) = full(&mut live);
+    live.send(Command::Save(path.clone()));
+    assert!(matches!(next(&mut live), Packet::Saved { .. }));
+    drop(live);
+
+    simexport(&path, &dir);
+    let text = std::fs::read_to_string(dir.join("manifest.json")).unwrap();
+    let manifest: serde_json::Value = serde_json::from_str(&text).unwrap();
+    let own = serde_json::to_value(&scene.manifest).unwrap();
+    for (key, value) in own["world"].as_object().unwrap() {
+        let file = &manifest["world"][key];
+        // Die Höhengrenzen schreibt nur der Godot-Export.
+        assert!(file.is_null() && key.starts_with("height_") || near(value, file), "world.{key}: {value} ≠ {file}");
+    }
+    assert_eq!(stamp.year, scene.manifest.world.year);
+
+    let mut sim_fields = 0;
+    for (name, buffer) in &scene.buffers {
+        if !name.starts_with("sim_") {
+            assert_eq!(buffer.source, "frame", "{name}");
+            continue;
+        }
+        let entry = &manifest["buffers"][name];
+        let file = std::fs::read(dir.join(entry["file"].as_str().unwrap())).unwrap();
+        assert!(buffer.bytes == file, "{name} weicht ab");
+        assert_eq!((buffer.dtype.name(), buffer.source.as_str()), (entry["dtype"].as_str().unwrap(), "sim"), "{name}");
+        assert_eq!(serde_json::to_value(&buffer.shape).unwrap(), entry["shape"], "{name}");
+        sim_fields += 1;
+    }
+    assert_eq!(sim_fields, 20);
+    // Höhe und Seespiegel des Frames sind Sim-Felder unter anderem Namen.
+    for (frame, sim) in [("heights", "sim_h"), ("filled", "sim_waterLevel")] {
+        assert!(
+            scene.buffers[frame].bytes == std::fs::read(dir.join(format!("buffers/{sim}.bin"))).unwrap(),
+            "{frame}"
+        );
+    }
+
+    let params = scene::channel::Params { res: 1024, ..Default::default() };
+    let (water, aue) = scene::channel::fields_with_floodplain(&scene, &params).unwrap();
+    assert!(!water.sim.is_empty() && !aue.info.lobes.is_empty());
+}
+
+/// Gleich bis auf die Verengung auf f32.
+fn near(a: &serde_json::Value, b: &serde_json::Value) -> bool {
+    match (a.as_array(), b.as_array()) {
+        (Some(a), Some(b)) => a.len() == b.len() && a.iter().zip(b).all(|(a, b)| near(a, b)),
+        _ => a == b || matches!((a.as_f64(), b.as_f64()), (Some(a), Some(b)) if a as f32 == b as f32),
+    }
+}
+
+fn simexport(world: &Path, dir: &Path) {
+    let Some(program) = option_env!("SIMBRIDGE_SWIFT") else {
+        panic!("dieser Test baut simexport und braucht Swift");
+    };
+    let run = |command: &mut Process| {
+        let out = command.output().unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        String::from_utf8(out.stdout).unwrap()
+    };
+    let swift = |last: &[&str]| {
+        let package = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../simexport");
+        let mut command = Process::new(program);
+        command.env("LD_LIBRARY_PATH", option_env!("SIMBRIDGE_SWIFT_LIBS").unwrap_or_default());
+        run(command.args(["build", "-c", "release", "--package-path"]).arg(package).args(last))
+    };
+    swift(&["--product", "simexport"]);
+    let bin = swift(&["--show-bin-path"]);
+    run(Process::new(Path::new(bin.trim()).join("simexport")).arg(world).arg(dir));
+}
