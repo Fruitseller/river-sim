@@ -103,7 +103,10 @@ fn fs_main(in: FullscreenOut) -> @location(0) vec4<f32> {
         let at = vec2<i32>(in.uv * frame.viewport.xy);
         if (depth_at(at) > 0.0) {
             let p = world_at(at);
-            c = wind_debug(c, p.xz, max(p.y - max(surface_height(p.xz), water_level_at(p.xz)), 0.0));
+            // Pflanzen fragen mit der Höhe ihres Dachs, nicht mit der des Pixels.
+            let plant = textureLoad(gb_id, vec2<i32>(in.uv * vec2<f32>(textureDimensions(gb_id))), 0).r >> 28u == CLASS_VEGETATION;
+            let roof = select(0.0, textureSampleLevel(wind_shelter, samp_linear, sim_uv(p.xz), 0.0).b, plant);
+            c = wind_debug(c, p.xz, max(p.y - max(surface_height(p.xz), water_level_at(p.xz)), roof));
         }
     }
     return vec4<f32>(dither(clamp(c, vec3<f32>(0.0), vec3<f32>(1.0)), in.pos.xy), 1.0);

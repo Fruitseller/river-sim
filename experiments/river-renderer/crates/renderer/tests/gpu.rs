@@ -1201,7 +1201,7 @@ fn the_canopy_carries_the_wind() {
     let still: Vec<usize> = (0..ground.len()).filter(|&k| ground[k][2] > 0.6).collect();
     assert!(still.len() > 200, "nur {} windstille Stellen", still.len());
     let mean = still.iter().map(|&k| roof[k][2]).sum::<f32>() / still.len() as f32;
-    assert!(mean < 0.45, "Windschatten über dem Dach im Mittel {mean}");
+    assert!(mean < 0.25, "Windschatten über dem Dach im Mittel {mean}");
 }
 
 /// Echter Export aus `RR_TEST_EXPORT` mit den Vorgaben und `sets`.

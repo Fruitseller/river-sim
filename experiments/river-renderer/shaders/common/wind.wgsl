@@ -21,9 +21,9 @@
 #import "generated/weather.wgsl"
 
 @group(1) @binding(8) var wind_flow: texture_2d<f32>;      // r Tempo, g Vorsprung (Einheiten), b Ablenkung (rad)
-@group(1) @binding(9) var wind_shelter: texture_2d<f32>;   // Windschatten 0…1: r am Boden, g am Kronendach
+@group(1) @binding(9) var wind_shelter: texture_2d<f32>;   // Windschatten 0…1: r am Boden, g in Höhe b (Einheiten)
 
-// Höhe über Grund, ab der wind_shelter.g gilt (im Bestand das Dach selbst).
+// Höhe b ohne Bestand; im Bestand ist es das Kronendach.
 const WIND_CROWN: f32 = 0.25;
 const WIND_RISE: f32 = 0.8;      // Breite der Vorderkante (Einheiten)
 const WIND_TAIL: f32 = 4.0;      // Auslauf der Böe dahinter: nach 2 Einheiten 0,61, nach 5 noch 0,29
@@ -90,8 +90,8 @@ fn wind_axes(xz: vec2<f32>, lead: f32) -> vec2<f32> {
 fn wind_at(xz: vec2<f32>, height: f32, t: f32) -> Wind {
     let uv = sim_uv(xz);
     let flow = textureSampleLevel(wind_flow, samp_linear, uv, 0.0);
-    let lee = textureSampleLevel(wind_shelter, samp_linear, uv, 0.0).rg;
-    let up = height / WIND_CROWN;
+    let lee = textureSampleLevel(wind_shelter, samp_linear, uv, 0.0).rgb;
+    let up = height / max(lee.b, 0.03);
     let shelter = mix(lee.r, lee.g, clamp(up, 0.0, 1.0)) * exp(-0.35 * max(up - 1.0, 0.0));
     let axes = wind_axes(xz, flow.g);
     let q = axes.x - WIND_FRONT_SPEED * t;

@@ -5,7 +5,7 @@
 //! | Feld | Format | Inhalt |
 //! | --- | --- | --- |
 //! | `wind_flow` | Rgba32Float, rund 0,5 Einheiten je Texel | r Tempo relativ zum freien Meer · g Vorsprung der Böenfronten (Einheiten) · b Ablenkung (rad) |
-//! | `wind_shelter` | Rgba8Unorm, 2048² | Windschatten 0…1: r am Boden, g am Kronendach |
+//! | `wind_shelter` | Rgba8Unorm, 2048² | Windschatten 0…1: r am Boden, g in Höhe b (Einheiten): Kronendach, sonst 0,25 |
 //!
 //! `wind_flow` rechnet die CPU einmal je Szene aus den Sim-Höhen: Tempo aus der Form
 //! des Geländes, daraus die Ankunft einer Front, die am Westrand gerade losläuft
