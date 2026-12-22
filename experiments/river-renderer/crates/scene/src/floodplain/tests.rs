@@ -830,8 +830,12 @@ fn shared_past_equals_the_separate_paths() {
     }
     let mut scenes = vec![("synth-aue".to_string(), demo::scene(0.75).unwrap())];
     if let Some(root) = std::env::var_os("RR_EXPORT_ROOT") {
-        for e in std::fs::read_dir(root).unwrap().flatten().filter(|e| e.path().join("manifest.json").is_file()) {
-            scenes.push((e.file_name().to_string_lossy().into_owned(), Scene::load(e.path()).unwrap()));
+        for e in std::fs::read_dir(root).unwrap().flatten() {
+            let name = e.file_name().to_string_lossy().into_owned();
+            // Nur Seed 1337: 2718 ist die zurückgehaltene Abnahme-Welt.
+            if name.starts_with("1337-") && e.path().join("manifest.json").is_file() {
+                scenes.push((name, Scene::load(e.path()).unwrap()));
+            }
         }
     }
     for (name, scene) in scenes {
