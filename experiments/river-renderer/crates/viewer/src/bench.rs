@@ -103,6 +103,8 @@ struct Meter {
     pace: Vec<f64>,
     /// Bildzeiten im Aufwärmen, ab dem zweiten Bild.
     start: Vec<f64>,
+    /// Je Bild der Bildzeit-Messung: vergangene Zeit (s) und was die Strömung davon rechnete.
+    water: Vec<(f64, renderer::passes::water::sim::SimWork)>,
     fields: Series,
     stages: Series,
     /// Im Fenster mit VSync: Bildtakt und geregelte Auflösung wie im Spiel (`dyn_scale`).
@@ -132,6 +134,7 @@ impl Meter {
             recent: VecDeque::new(),
             pace: Vec::new(),
             start: Vec::new(),
+            water: Vec::new(),
             fields: Series::new(),
             stages: Series::new(),
             pacer: None,
@@ -163,8 +166,14 @@ impl Meter {
         self.last = None;
     }
 
-    /// Zeichnet ein Bild mit der Uhr der Messung; Ergebnis: Abstand zum vorigen (ms).
-    fn draw(&mut self, gpu: &Gpu, renderer: &mut Renderer, camera: &Camera, view: &wgpu::TextureView) -> Option<f64> {
+    /// Zeichnet ein Bild mit der Uhr der Messung; Ergebnis: seine Dauer (s) und der Abstand zum vorigen (ms).
+    fn draw(
+        &mut self,
+        gpu: &Gpu,
+        renderer: &mut Renderer,
+        camera: &Camera,
+        view: &wgpu::TextureView,
+    ) -> (f32, Option<f64>) {
         let (time, dt) = match &mut self.wall {
             Some([start, last]) => {
                 let now = Instant::now();
@@ -192,7 +201,7 @@ impl Meter {
                 println!("  LANGSAM {ms:.0} ms, Bilder bis dahin: {}", Vec::from(self.recent.clone()).join(" "));
             }
         }
-        interval
+        (dt, interval)
     }
 
     /// Rendert ein Bild; `true`, wenn die Messung fertig ist.
@@ -222,10 +231,13 @@ impl Meter {
             let _ = renderer.switches.set("sun_elevation", from + (to - from) * t.min(1.0));
         }
         renderer.set_scale(self.pacer.as_ref().and_then(Pace::scale));
-        let interval = self.draw(gpu, renderer, &camera, view);
+        let (dt, interval) = self.draw(gpu, renderer, &camera, view);
         match self.section {
             Section::Warmup => self.start.extend(interval),
-            Section::Pace => self.pace.extend(interval),
+            Section::Pace => {
+                self.pace.extend(interval);
+                self.water.push((dt as f64, renderer.water_sim_work()));
+            }
             Section::Stages => {}
         }
         if let Some(t) = &renderer.timer {
@@ -315,6 +327,19 @@ impl Meter {
             let list: Vec<String> = hitches.iter().take(12).map(|(f, ms)| format!("Bild {f}: {ms:.0} ms")).collect();
             println!("  Hänger (> 3 × Median): {} | {}", hitches.len(), list.join(", "));
         }
+        let of = |f: fn(&renderer::passes::water::sim::SimWork) -> u32| {
+            Stats::of(&self.water.iter().map(|w| f(&w.1) as f64).collect::<Vec<_>>())
+        };
+        let (steps, tiles) = (of(|w| w.steps), of(|w| w.tiles));
+        let passed: f64 = self.water.iter().map(|w| w.0).sum();
+        let done: f64 = self.water.iter().map(|w| w.1.seconds()).sum();
+        println!(
+            "  Strömung           Median {} Schritte × {} Kacheln, höchstens {} Schritte, {:.0} % Echtzeit",
+            steps.median,
+            tiles.median,
+            steps.max,
+            100.0 * done / passed.max(1e-9)
+        );
         for (name, v) in &self.fields {
             println!("  {name:<18} {}  (einmalig, nur bei neuem Stand)", Stats::of(v).line());
         }
@@ -426,6 +451,7 @@ mod window {
             let (gpu, screen) = renderer::Screen::new(window.clone(), window.inner_size().into(), vsync)?;
             let scene = args.scene()?;
             let lens = Camera::from_scene(&scene.manifest.camera);
+            let lens = crate::orbit(args, &scene)?.map_or(lens, |o| o.camera(&lens));
             let mut renderer =
                 Renderer::new(&gpu, scene, args.switches()?, &args.shader_dir(), screen.format(), screen.size())?;
             renderer.first_frame(&gpu, &lens);
@@ -452,7 +478,7 @@ mod window {
                 self.steady += 1;
                 if self.meter.wall.is_some() {
                     let lens = self.meter.lens;
-                    let interval = self.meter.draw(&self.gpu, &mut self.renderer, &lens, &view);
+                    let (_, interval) = self.meter.draw(&self.gpu, &mut self.renderer, &lens, &view);
                     self.meter.start.extend(interval);
                 } else {
                     self.renderer.render(&self.gpu, &self.meter.lens, 0.0, 0.0, &view);
