@@ -31,8 +31,7 @@ fn aue_ground(xz: vec2<f32>, px: f32, y: f32) -> AueGround {
         return o;
     }
     o.on = a.on;
-    // Dieselben Lücken wie im Relief (fields/height.wgsl).
-    o.ridge = a.on * a.ridge * (1.0 - smoothstep(0.62, 0.36, vnoise(xz * 0.75 + 19.0)));
+    o.ridge = a.on * a.ridge;
     let swale = max(-a.ridge, 0.0);
     let crest = max(a.ridge, 0.0);
     // Grenzen fransen in der ZEIT: Hochwasser räumen und bedecken stückweise, aber

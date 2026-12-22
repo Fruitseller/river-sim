@@ -15,11 +15,8 @@ use super::{Field, FieldStore};
 use crate::frame::PassInit;
 use crate::switches::Switch;
 
-pub const SWITCHES: &[Switch] = &[Switch {
-    name: "aue_relief",
-    default: 1.0,
-    doc: "Uferwälle, Altarm-Mulden und Kanten der Aue im Höhenfeld",
-}];
+pub const SWITCHES: &[Switch] =
+    &[Switch { name: "aue_relief", default: 1.0, doc: "Uferwälle, Altarm-Mulden und Kanten der Aue im Höhenfeld" }];
 
 /// Rechnet und registriert die Felder; einmal je Szene, `R` rechnet nicht neu.
 pub fn register(init: &PassInit) -> anyhow::Result<()> {
