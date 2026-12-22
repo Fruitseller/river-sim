@@ -15,6 +15,8 @@ struct Plant {
 
 // Wird in der Ferne von einem Bestands-Körper vertreten.
 const PLANT_COVERED: u32 = 1u << 16u;
+// Gebüsch und sein Körper: niedriger als Wald, der Körper übernimmt deshalb schon näher.
+const PLANT_SCRUB: u32 = 1u << 22u;
 // Ist ein Bestands-Körper (nur Ferne).
 const PLANT_CLUMP: u32 = 1u << 17u;
 // Bodenpflanze: verschmilzt am Fuß mit der Geländefarbe (`tint`).

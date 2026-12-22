@@ -99,8 +99,12 @@ fn river_sight(p: vec3<f32>, height: f32, dist: f32) -> f32 {
 // Anteil, zu dem Bestands-Körper die Einzelbäume vertreten. Maß ist die Höhe eines
 // Waldbaums im Bild, bezogen auf 1410 Zeilen: dieselbe Kamera sieht in jeder
 // Auflösung dieselbe Mischung.
-fn aggregate(dist: f32) -> f32 {
-    let limit = sw(SW_VEG_AGGREGATE);
+// Ein Dickicht ist ein Drittel so hoch wie Wald, seine Büsche wären bei gleicher Schwelle
+// nur noch zwei Pixel groß: dort gilt sie früher (17 bis 32 Einheiten in den Exporten).
+const SCRUB_SOONER: f32 = 4.0;
+
+fn aggregate(dist: f32, scrub: bool) -> f32 {
+    let limit = sw(SW_VEG_AGGREGATE) * select(1.0, SCRUB_SOONER, scrub);
     if (own_view()) {
         return view.params.z;
     }
@@ -117,7 +121,7 @@ fn pick(p: Plant) -> Pick {
     let mesh = plant_mesh(p);
     let hull = hulls[mesh];
     let clump = (p.extra & PLANT_CLUMP) != 0u;
-    let agg = aggregate(dist);
+    let agg = aggregate(dist, (p.extra & PLANT_SCRUB) != 0u);
     var size = p.scale;
     var grown = 1.0;     // Anteil der Kronen, die ein Körper schon zeigt
     if ((p.extra & PLANT_GROUND) == 0u) {

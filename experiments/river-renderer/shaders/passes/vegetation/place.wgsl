@@ -339,7 +339,7 @@ fn cs_under(@builtin(global_invocation_id) id: vec3<u32>) {
     // Dickicht der Aue: ausladend, damit es schließt statt Punkte zu setzen.
     append(Plant(on_ground(xz), size, pack_bits(mesh, r.w, select(1.05, 1.40, aue.on > 0.5 && !fill), t.x),
         0.55 + 0.45 * q.w, toned(tint_of(xz, hash4(c, 350u), g.a, species, s.r), select(vec3<f32>(1.0), floodplain_tone(aue), species != SP_SHRUB)),
-        select(0u, PLANT_COVERED, g.r > THICKET_MIN || (fill && interior(xz)))));
+        select(select(0u, PLANT_COVERED | PLANT_SCRUB, g.r > THICKET_MIN), select(0u, PLANT_COVERED, interior(xz)), fill)));
 }
 
 // Farbe eines Körpers: Laub der Art × Ton des Bestands, Wurzel-kodiert.
@@ -415,9 +415,16 @@ fn cs_thickets(@builtin(global_invocation_id) id: vec3<u32>) {
         species = select(SP_SHRUB, pick_scrub(xz, q.x), aue.stage < 1.5 || aue.rim > 0.5);
     }
     let mesh = MESH_CLUMP + CLUMP_THICKET * CLUMP_VARIANTS + min(u32(q.z * f32(CLUMP_VARIANTS)), CLUMP_VARIANTS - 1u);
-    let scale = 0.34 * sw(SW_VEG_SIZE) * mix(0.7, 1.0, s.a) * (0.8 + 0.4 * q.w);
-    append(Plant(on_ground(xz), scale, pack_bits(mesh, r.w, 0.9 + 0.3 * q.y, q.w), q.w,
-        clump_tint(species, xz, hash4(c, 413u), g.a, select(vec3<f32>(1.0), floodplain_tone(aue), species != SP_SHRUB)), PLANT_CLUMP | pack_lean(surface_normal_lod(xz, surface_level(0.15)))));
+    var scale = 0.34 * sw(SW_VEG_SIZE) * mix(0.7, 1.0, s.a) * (0.8 + 0.4 * q.w);
+    var width = 0.9 + 0.3 * q.y;
+    if (aue.on > 0.5) {
+        // So hoch wie die Büsche, die der Körper vertritt (cs_under), bei gleicher Breite.
+        let tall = TREE_SIZE * sw(SW_VEG_SIZE) * scrub_height(aue) * (0.75 + 0.5 * q.w) / hulls[mesh].top;
+        width = clamp(width * scale / tall, 0.5, 1.5);
+        scale = tall;
+    }
+    append(Plant(on_ground(xz), scale, pack_bits(mesh, r.w, width, q.w), q.w,
+        clump_tint(species, xz, hash4(c, 413u), g.a, select(vec3<f32>(1.0), floodplain_tone(aue), species != SP_SHRUB)), PLANT_CLUMP | PLANT_SCRUB | pack_lean(surface_normal_lod(xz, surface_level(0.15)))));
 }
 
 @compute @workgroup_size(1)

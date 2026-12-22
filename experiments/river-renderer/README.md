@@ -332,6 +332,8 @@ Welt stehen ortsfest in EINEM Puffer; die Kamera wählt nur aus.
   verschiebt nur den Rand und lichtet, wo die Maske selbst licht ist. Wächter:
   `trees_follow_the_forest_mask`. Messen: `rr cover <export> --out bild.png` (Rot
   Baumdichte, Grün gedeckter Anteil, Blau Maske).
+- **Dreiecke:** Ziel im Bild ≤ 7,5 Mio. (`nah`) und ≤ 7 Mio. (`tal`). Dickicht zeichnen ab 17–32
+  Einheiten seine Körper (`PLANT_SCRUB`), Wald erst viel später; Schilf läuft bei 22–32 aus.
 - **Auengeschichte** (`veg_aue`, `succession.wgsl`): Auf Bänken bekannten Alters bestimmt
   `aue_at` Art, Höhe und Farbe in drei Zonen (`age01`, zum Alter der ganzen Bank `set01`
   gezogen): silbriges Weidendickicht, helles Weichholz (Pappel, Erle, Weide), dunkles
