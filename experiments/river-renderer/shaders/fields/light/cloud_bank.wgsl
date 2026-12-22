@@ -55,7 +55,7 @@ fn sun_heated(xz: vec2<f32>) -> f32 {
     let y = surface_height_lod(xz, 5.0) + 0.3;
     let rel = xz - light_info.sun_map.xy;
     let p = vec2<f32>(dot(rel, light_info.sun_axes.xy), dot(rel, light_info.sun_axes.zw));
-    let h = textureSampleLevel(field_sun_h, samp_linear, p * light_info.sun_map.z + 0.5, 4.0);
+    let h = SUN_H_LOW + SUN_H_SPAN * textureSampleLevel(field_sun_h, samp_linear, p * light_info.sun_map.z + 0.5, 4.0);
     return smoothstep(-0.8, 0.8, y - h.y);
 }
 

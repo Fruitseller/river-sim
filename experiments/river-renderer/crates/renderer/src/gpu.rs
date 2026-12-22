@@ -45,6 +45,8 @@ impl Gpu {
             | wgpu::Features::INDIRECT_FIRST_INSTANCE;
         // R32Float-Höhe wird linear gelesen (`surface_height`).
         let required_features = (adapter.features() & optional) | wgpu::Features::FLOAT32_FILTERABLE
+            // Schattenhöhen `sun_h` in 16 Bit (fields/light).
+            | wgpu::Features::TEXTURE_FORMAT_16BIT_NORM
             // Lesen und Schreiben derselben Rgba8-Textur (fields/relief).
             | wgpu::Features::TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES;
         let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {

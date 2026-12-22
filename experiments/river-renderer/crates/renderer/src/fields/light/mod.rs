@@ -4,7 +4,7 @@
 //!
 //! | Feld | Größe | Format | Inhalt |
 //! | --- | --- | --- | --- |
-//! | `sun_h` | 4096² Sonnenraum, 5 Mips | Rgba32Float | Schattenhöhe (Welt-Y) für vier Höhen auf der Sonnenscheibe; je Stand eine eigene, die des vorigen bleibt gebunden |
+//! | `sun_h` | 4096² Sonnenraum, 5 Mips | Rgba16Unorm über `SUN_H` | Schattenhöhe (Welt-Y) für vier Höhen auf der Sonnenscheibe; je Stand eine eigene, die des vorigen bleibt gebunden |
 //! | `horizon` | 2048² | Rgba32Uint | 16 Horizontwinkel à 8 Bit (unabhängig von der Sonne) |
 //! | `irr_sky_*` | 2048² | 3 × Rgba16Float | SH L1 des sichtbaren Himmels je Farbkanal |
 //! | `irr_gi_*` | 1024² | 3 × Rgba16Float | SH L1 der Abstrahlung sichtbarer Hänge |
@@ -134,6 +134,15 @@ const STAGES: &[(&str, &[&str], &[&str])] = &[
     (SHOWER_PASS, &["shower_length", "shower_width", "shower_rain_edge"], &[]),
 ];
 const SUN_PASS: &str = "fields/sun_h";
+/// Kleinste Schattenhöhe (Welt-Y) in `sun_h` und Umfang der Skala: 0,0012 Einheiten je Stufe,
+/// ein Sechzehntel des Abstands, um den das Bild sich über seine Fläche hebt. Das Land liegt
+/// zwischen -8 und 36. Die kleinste heißt „kein Werfer" und geht in die Mittel der Mips ein.
+pub const SUN_H: [f32; 2] = [-40.0, 80.0];
+
+/// `generated/sun_h.wgsl`
+pub fn sun_h_wgsl() -> String {
+    format!("const SUN_H_LOW: f32 = {:?};\nconst SUN_H_SPAN: f32 = {:?};\n", SUN_H[0], SUN_H[1])
+}
 const CLOUD_OD_PASS: &str = "fields/cloud-od";
 const SHOWER_PASS: &str = "fields/shower";
 
@@ -605,7 +614,7 @@ impl LightField {
             mip_level_count: SUN_MIPS,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::Rgba32Float,
+            format: wgpu::TextureFormat::Rgba16Unorm,
             usage: wgpu::TextureUsages::TEXTURE_BINDING
                 | wgpu::TextureUsages::STORAGE_BINDING
                 | wgpu::TextureUsages::COPY_SRC,

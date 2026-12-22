@@ -5,11 +5,11 @@
 #import "common/light_fields.wgsl"
 #import "fields/light/hull.wgsl"
 
-@group(3) @binding(0) var sun_out: texture_storage_2d<rgba32float, write>;
+@group(3) @binding(0) var sun_out: texture_storage_2d<rgba16unorm, write>;
 @group(3) @binding(1) var sun_src: texture_2d<f32>;
 
 const THREADS: u32 = 256u;
-const FLOOR: f32 = -40.0;       // außerhalb des Felds: kein Werfer
+const FLOOR: f32 = SUN_H_LOW;    // außerhalb des Felds: kein Werfer
 
 struct Op {
     a: vec4<f32>,
@@ -65,7 +65,7 @@ fn cs_scan(@builtin(workgroup_id) row: vec3<u32>, @builtin(local_invocation_inde
     }
     for (var i = 0u; i < chunk; i++) {
         let texel = vec2<u32>(base + i, row.y);
-        textureStore(sun_out, texel, max(h, vec4<f32>(FLOOR)));
+        textureStore(sun_out, texel, (max(h, vec4<f32>(FLOOR)) - SUN_H_LOW) / SUN_H_SPAN);
         h = max(vec4<f32>(caster(texel, size)), h) - drop;
     }
 }

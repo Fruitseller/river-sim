@@ -3,6 +3,7 @@
 // Module lesen sie nur über common/light.wgsl und common/sky.wgsl.
 #import "common/surface.wgsl"
 #import "common/atmosphere.wgsl"
+#import "generated/sun_h.wgsl"
 
 // Spiegel von `LightUniforms` in renderer/src/fields/light/mod.rs.
 struct LightInfo {
@@ -28,7 +29,7 @@ struct LightGlobals {
 @group(4) @binding(2) var lut_transmittance: texture_2d<f32>;
 @group(4) @binding(3) var lut_multi: texture_2d<f32>;
 @group(4) @binding(4) var lut_sky: texture_2d<f32>;
-@group(4) @binding(5) var field_sun_h: texture_2d<f32>;       // Schattenhöhen-Klammer, Welt-Y
+@group(4) @binding(5) var field_sun_h: texture_2d<f32>;       // Schattenhöhen-Klammer, Welt-Y = SUN_H_LOW + SUN_H_SPAN · Wert
 @group(4) @binding(6) var field_irr_sky_r: texture_2d<f32>;   // SH L1 der Strahldichte
 @group(4) @binding(7) var field_irr_sky_g: texture_2d<f32>;
 @group(4) @binding(8) var field_irr_sky_b: texture_2d<f32>;

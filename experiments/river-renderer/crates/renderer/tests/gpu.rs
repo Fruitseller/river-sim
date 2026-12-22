@@ -1739,7 +1739,8 @@ fn sun_shadow_heights_follow_the_recursion() {
     t.frame(&camera);
     let tex = t.r.fields().get("sun_h").unwrap().texture;
     let n = tex.width() as usize;
-    let h = read_f32(&t.gpu, &tex, 0, 4);
+    let [low, span] = renderer::fields::light::SUN_H;
+    let h: Vec<f32> = read_unorm16(&t.gpu, &tex).iter().map(|v| low + span * v).collect();
     let m = &t.r.scene().manifest;
     let edge = m.world.n as f32 * m.world.cell;
     let s = Vec3::from(m.light.sun_direction).normalize();
@@ -1756,11 +1757,11 @@ fn sun_shadow_heights_follow_the_recursion() {
             let (now, next) = (at(i), at(i + 1));
             assert!(now[0] >= now[1] && now[1] >= now[2] && now[2] >= now[3], "Klammer ({i}, {row}): {now:?}");
             for k in 0..4 {
-                let falling = (now[k] - drop[k]).max(-40.0);
+                let falling = (now[k] - drop[k]).max(low);
                 assert!(next[k] >= falling - 2e-3, "({i}, {row}, {k}): {} unter {falling}", next[k]);
                 let caster = next[k] + drop[k];
                 assert!(caster <= top + 0.2, "Werfer {caster} über dem höchsten Gipfel {top}");
-                shaded += (next[k] <= falling + 2e-3 && falling > -40.0) as u32;
+                shaded += (next[k] <= falling + 2e-3 && falling > low) as u32;
                 casters += (next[k] > falling + 2e-3) as u32;
             }
         }
@@ -2699,6 +2700,34 @@ fn simulated_flow(t: &Rig, res: usize) -> Vec<[f32; 4]> {
         }
     }
     out
+}
+
+/// Alle Kanäle einer Rgba16Unorm-Textur, Stufe 0, je 0…1.
+fn read_unorm16(gpu: &Gpu, t: &wgpu::Texture) -> Vec<f32> {
+    let row = (t.width() * 8).next_multiple_of(256);
+    let buffer = gpu.device.create_buffer(&wgpu::BufferDescriptor {
+        label: None,
+        size: (row * t.height()) as u64,
+        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+        mapped_at_creation: false,
+    });
+    let mut encoder = gpu.device.create_command_encoder(&Default::default());
+    encoder.copy_texture_to_buffer(
+        t.as_image_copy(),
+        wgpu::TexelCopyBufferInfo {
+            buffer: &buffer,
+            layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(row), rows_per_image: None },
+        },
+        wgpu::Extent3d { width: t.width(), height: t.height(), depth_or_array_layers: 1 },
+    );
+    gpu.queue.submit([encoder.finish()]);
+    buffer.map_async(wgpu::MapMode::Read, .., |r| r.unwrap());
+    gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+    let data = buffer.get_mapped_range(..).unwrap();
+    data.chunks_exact(row as usize)
+        .flat_map(|r| bytemuck::pod_collect_to_vec::<u8, u16>(&r[..(t.width() * 8) as usize]))
+        .map(|v| v as f32 / 65535.0)
+        .collect()
 }
 
 fn read_half(gpu: &Gpu, t: &wgpu::Texture) -> Vec<[f32; 4]> {

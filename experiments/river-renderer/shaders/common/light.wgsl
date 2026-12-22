@@ -55,7 +55,7 @@ fn sun_heights_of(map: texture_2d<f32>, xz: vec2<f32>, lod: f32) -> vec4<f32> {
         return vec4<f32>(-1e3);
     }
     // Hinter der Insel (offenes Meer) fällt der Schatten linear weiter.
-    let h = textureSampleLevel(map, samp_linear, p * light_info.sun_map.z + 0.5, lod);
+    let h = SUN_H_LOW + SUN_H_SPAN * textureSampleLevel(map, samp_linear, p * light_info.sun_map.z + 0.5, lod);
     return h - max(p.x - edge, 0.0) * light_info.sun_tan;
 }
 

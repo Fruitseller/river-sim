@@ -82,6 +82,7 @@ pub fn shader_lib(dir: &Path, switches: &Switches) -> shader::ShaderLib {
     lib.set_virtual("generated/flora.wgsl", passes::vegetation::library::wgsl());
     lib.set_virtual("generated/atmosphere.wgsl", fields::light::atmosphere::wgsl());
     lib.set_virtual("generated/weather.wgsl", fields::light::weather_wgsl(switches));
+    lib.set_virtual("generated/sun_h.wgsl", fields::light::sun_h_wgsl());
     lib
 }
 
