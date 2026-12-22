@@ -6,7 +6,7 @@
 // Je Ausgabepixel:
 // 1. Proben im 3×3 der nächsten internen Pixel: schmaler Kern (Ausgabepixel)
 //    fürs Sammeln, breiter Kern (interne Pixel) als Ersatz ohne Verlauf.
-// 2. Bewegung des nächstgelegenen Nachbarn (Kanten wandern mit dem Vordergrund).
+// 2. Bewegung des vordersten unter den nahen Nachbarn (Kanten wandern mit dem Vordergrund).
 // 3. Verlauf holen; verwerfen nur, wenn der Punkt im Vorbild NACHWEISLICH
 //    verdeckt war (Tiefe + Parallaxe), sonst auf die Farbstreuung klemmen.
 // 4. Gewichtetes Mittel; A trägt das gesammelte Gewicht.
@@ -32,6 +32,10 @@ const MOVING_MEMORY: f32 = 10.0;
 // Verdeckung zählt erst ab dieser Parallaxe (interne Pixel): darunter ist es
 // nur der Jitter auf dünner Geometrie.
 const PARALLAX_MIN: f32 = 0.75;
+// Umkreis (Radius² in internen Pixeln), aus dem der vorderste Nachbar die Bewegung
+// vorgibt. Das ganze 3×3 zog in dichtem Laub zu viel Hintergrund mit; so flimmert die
+// Vegetation gegen die Referenz 21–23 % weniger (`fluss` bei 2, 6 und 12 s).
+const DILATE: f32 = 1.0;
 // Schärfe des Proben-Kerns in Ausgabepixeln: exp(−KERNEL·r²).
 const KERNEL: f32 = 3.0;
 // Dasselbe für den Ersatz ohne Verlauf, in INTERNEN Pixeln.
@@ -152,7 +156,7 @@ fn cs_main(@builtin(global_invocation_id) id: vec3<u32>) {
             m2 += c * c;
             trust = min(trust, raw.a);
             let z = depth_at(q);
-            if (z > near_depth) {
+            if (z > near_depth && r2 < DILATE) {
                 near_depth = z;
                 near_pix = q;
             }
