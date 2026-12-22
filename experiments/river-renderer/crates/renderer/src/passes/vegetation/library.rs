@@ -152,12 +152,21 @@ pub fn wgsl() -> String {
     s
 }
 
+/// Höhe eines Meshes (Baumhöhe 1).
+pub fn top(mesh: usize) -> f32 {
+    data().hulls[mesh].top
+}
+
+fn data() -> &'static Data {
+    static DATA: OnceLock<Data> = OnceLock::new();
+    DATA.get_or_init(build)
+}
+
 impl Library {
     /// Meshes entstehen einmal je Prozess (aus dem Platten-Cache, ~20 ms),
     /// hochgeladen wird je Aufruf.
     pub fn new(device: &wgpu::Device) -> Library {
-        static DATA: OnceLock<Data> = OnceLock::new();
-        let d = DATA.get_or_init(build);
+        let d = data();
         let buffer = |label, contents: &'static [u8], usage| device.buffer_shared(label, usage, contents);
         crate::memory::cpu(
             "Bibliothek flora",

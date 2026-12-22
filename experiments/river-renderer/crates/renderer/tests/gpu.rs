@@ -418,6 +418,136 @@ fn trees_follow_the_forest_mask() {
     assert!(trees[0] > 100 && trees[1] * 20 < trees[0], "{trees:?}");
 }
 
+/// Glattes Rauschen −1…1 über dem Sim-Raster, je Zelle ein Wert, je `salt` ein anderes.
+fn cell_noise(k: usize, n: usize, salt: u32) -> f32 {
+    let at = |i: usize, j: usize| {
+        let mut v = (i as u32).wrapping_mul(0x9e37_79b1) ^ (j as u32).wrapping_mul(0x85eb_ca77) ^ salt.wrapping_mul(0xc2b2_ae3d);
+        v = (v ^ (v >> 15)).wrapping_mul(0x2c1b_3c6d);
+        ((v ^ (v >> 13)) & 0xffff) as f32 / 32767.5 - 1.0
+    };
+    let (i, j) = (k % n, k / n);
+    let (fi, fj) = ((i % 4) as f32 / 4.0, (j % 4) as f32 / 4.0);
+    let row = |j: usize| at(i / 4, j) * (1.0 - fi) + at(i / 4 + 1, j) * fi;
+    row(j / 4) * (1.0 - fj) + row(j / 4 + 1) * fj
+}
+
+/// Kopie der Szene `from` (Verweise) in `to`, deren Sim ein wenig weitergelaufen ist:
+/// Höhe ±0,02 Welt, Regen und Vegetation ±3 %, Bankalter +3 %, Waldrand um eine Zelle.
+fn nudged(from: &std::path::Path, to: &std::path::Path, n: usize, what: &[&str]) {
+    let _ = std::fs::remove_dir_all(to);
+    std::fs::create_dir_all(to.join("buffers")).unwrap();
+    for sub in ["", "buffers"] {
+        for file in std::fs::read_dir(from.join(sub)).unwrap().map(|f| f.unwrap()) {
+            if file.file_type().unwrap().is_file() {
+                std::os::unix::fs::symlink(file.path(), to.join(sub).join(file.file_name())).unwrap();
+            }
+        }
+    }
+    let write = |name: &str, bytes: Vec<u8>| {
+        let path = to.join(format!("buffers/{name}.bin"));
+        let _ = std::fs::remove_file(&path);
+        std::fs::write(path, bytes).unwrap();
+    };
+    let read = |name: &str| std::fs::read(from.join(format!("buffers/{name}.bin"))).unwrap();
+    let floats = |name: &str, f: &dyn Fn(usize, f32) -> f32| {
+        let old = read(name);
+        let cells = old.as_chunks::<4>().0.iter().enumerate();
+        write(name, cells.flat_map(|(k, b)| f(k, f32::from_le_bytes(*b)).to_le_bytes()).collect());
+    };
+    if what.contains(&"höhe") {
+        // 24 Welteinheiten je Sim-Höhe.
+        for name in ["heights", "filled", "sim_h", "sim_hf"] {
+            floats(name, &|k, v| v + cell_noise(k, n, 1) * 0.02 / 24.0);
+        }
+    }
+    if what.contains(&"feuchte") {
+        floats("sim_rain", &|k, v| v * (1.0 + 0.03 * cell_noise(k, n, 2)));
+        floats("sim_veg", &|k, v| (v * (1.0 + 0.03 * cell_noise(k, n, 3))).min(1.0));
+    }
+    if what.contains(&"bankalter") {
+        floats("sim_barAge", &|_, v| if v < 0.0 { v } else { v * 1.03 });
+    }
+    if what.contains(&"waldrand") {
+        let old = read("forest");
+        let moved = (0..n * n).map(|k| {
+            let step = |salt| (cell_noise(k, n, salt) * 1.8).round() as isize;
+            let at = |v: usize, d: isize| (v as isize + d).clamp(0, n as isize - 1) as usize;
+            old[at(k / n, step(5)) * n + at(k % n, step(4))]
+        });
+        write("forest", moved.collect());
+    }
+}
+
+/// Läuft die Sim ein Stück weiter, bleibt der Wald stehen: derselbe Baum am selben Platz,
+/// nur am Rand kommen und gehen welche. Sonst flackerte er im Zeitraffer. Mit
+/// `RR_TEST_EXPORT` an einem Export und je Ursache einzeln, sonst an der Synth-Szene.
+#[test]
+fn small_changes_keep_the_forest() {
+    if std::env::var_os("RR_GPU_TESTS").is_none() {
+        return;
+    }
+    let scratch = std::env::temp_dir().join(format!("rr-gpu-test-ruhe-{}", std::process::id()));
+    let export = std::env::var_os("RR_TEST_EXPORT").map(std::path::PathBuf::from);
+    let source = export.clone().unwrap_or_else(|| {
+        let dir = scratch.join("synth");
+        scene::synth::write(&dir, 64).unwrap();
+        let f32s = |f: &dyn Fn(usize) -> f32| (0..64 * 64).flat_map(|k| f(k).to_le_bytes()).collect::<Vec<u8>>();
+        let fields: [(&str, &dyn Fn(usize) -> f32); 3] = [
+            ("sim_veg", &|_| 0.9),
+            ("sim_rain", &|k| 0.25 + 0.5 * (k % 64) as f32 / 64.0),
+            ("sim_barAge", &|_| -1.0),
+        ];
+        for (name, f) in fields {
+            std::fs::write(dir.join(format!("buffers/{name}.bin")), f32s(f)).unwrap();
+        }
+        // Waldinseln statt einer Fläche: der Rand ist die Probe.
+        let forest = (0..64 * 64).map(|k| if cell_noise(k, 64, 9) > -0.2 { 255 } else { 0 }).collect::<Vec<u8>>();
+        std::fs::write(dir.join("buffers/forest.bin"), forest).unwrap();
+        dir
+    });
+    let gpu = Gpu::headless().unwrap();
+    let plant = |dir: &std::path::Path| {
+        let scene = scene::Scene::load(dir).unwrap();
+        let (camera, n) = (Camera::from_scene(&scene.manifest.camera), scene.manifest.world.n);
+        let mut switches = renderer::default_switches();
+        if export.is_none() {
+            switches.set_from_arg("height_res=256").unwrap();
+        }
+        let dir = renderer::default_shader_dir();
+        let mut r = Renderer::new(&gpu, scene, switches, &dir, Offscreen::FORMAT, SIZE).unwrap();
+        r.render(&gpu, &camera, 0.0, 0.0, &Offscreen::new(&gpu.device, SIZE).view);
+        (r.vegetation_trees(&gpu).into_iter().map(|t| (t.place, t)).collect::<std::collections::HashMap<_, _>>(), n)
+    };
+    let (before, n) = plant(&source);
+    let all = ["höhe", "feuchte", "bankalter", "waldrand"];
+    let mut cases: Vec<Vec<&str>> = vec![vec![], all.to_vec()];
+    if export.is_some() {
+        cases.extend(all.map(|w| vec![w]));
+    }
+    println!("Ruhe des Walds: {} Bäume und Büsche; Anteile in %", before.len());
+    println!("  {:<38}{:>7}{:>7}{:>7}{:>7}{:>9}", "geändert", "weg", "neu", "Art", "Stufe", "Größe>10");
+    for what in cases {
+        let dir = scratch.join("neu");
+        nudged(&source, &dir, n, &what);
+        let (after, _) = plant(&dir);
+        let share = |n: usize| 100.0 * n as f32 / before.len() as f32;
+        let gone = share(before.keys().filter(|k| !after.contains_key(*k)).count());
+        let new = share(after.keys().filter(|k| !before.contains_key(*k)).count());
+        let changed = |f: &dyn Fn(&renderer::passes::vegetation::Tree, &renderer::passes::vegetation::Tree) -> bool| {
+            share(before.iter().filter(|(k, a)| after.get(*k).is_some_and(|b| f(a, b))).count())
+        };
+        let species = changed(&|a, b| a.species != b.species);
+        let stage = changed(&|a, b| a.species == b.species && a.stage != b.stage);
+        let size = changed(&|a, b| (b.height / a.height - 1.0).abs() > 0.10);
+        let name = if what.is_empty() { "nichts".into() } else { what.join(", ") };
+        println!("  {name:<38}{gone:>7.2}{new:>7.2}{species:>7.2}{stage:>7.2}{size:>9.2}");
+        if what.is_empty() {
+            assert_eq!([gone, new, species, stage, size], [0.0; 5], "gleiche Sim, anderer Wald");
+        }
+    }
+    let _ = std::fs::remove_dir_all(&scratch);
+}
+
 /// Pflanzen stehen ortsfest (zweimal gerechnet, andere Kamera: dieselben), auf
 /// dem Land, und das Kronenfeld kennt sie; die Tiefenansicht zeichnet sie auch.
 #[test]

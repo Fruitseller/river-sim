@@ -199,11 +199,41 @@ impl VegetationPass {
 
 impl VegetationPass {
     /// Fuß (xyz) und Skala aller Pflanzen, für Tests.
+    /// Bäume und Büsche samt Mesh (liest zurück, nur für Tests).
+    pub fn read_trees(&self, gpu: &crate::Gpu) -> Vec<Tree> {
+        let n = read_u32(gpu, &self.plants.counter)[0] as usize;
+        let raw = read_u32(gpu, &self.plants.buffer);
+        let trees = raw.as_chunks::<8>().0.iter().take(n).filter(|p| library::group(p[4] as usize & 255) == 0);
+        trees
+            .map(|p| {
+                let mesh = p[4] as usize & 255;
+                let kinds = flora::LIBRARY_AGES.len() * flora::LIBRARY_VARIANTS;
+                Tree {
+                    place: [p[0], p[2]],
+                    species: mesh / kinds,
+                    stage: mesh / flora::LIBRARY_VARIANTS % flora::LIBRARY_AGES.len(),
+                    height: f32::from_bits(p[3]) * library::top(mesh),
+                }
+            })
+            .collect()
+    }
+
     pub fn read_plants(&self, gpu: &crate::Gpu) -> Vec<[f32; 4]> {
         let n = read_u32(gpu, &self.plants.counter)[0] as usize;
         let raw = read_u32(gpu, &self.plants.buffer);
         raw.as_chunks::<8>().0.iter().take(n).map(|p| [p[0], p[1], p[2], p[3]].map(f32::from_bits)).collect()
     }
+}
+
+/// Ein gesetzter Baum oder Busch.
+#[derive(Clone, Copy, Debug)]
+pub struct Tree {
+    /// x und z als Bits: derselbe Platz in zwei Ständen ist bitgleich.
+    pub place: [u32; 2],
+    pub species: usize,
+    pub stage: usize,
+    /// Welteinheiten.
+    pub height: f32,
 }
 
 /// Pflanzen der Welt sowie Instanzen und Dreiecke des Bilds je LOD-Stufe.

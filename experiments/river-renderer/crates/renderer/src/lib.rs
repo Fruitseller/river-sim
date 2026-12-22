@@ -315,6 +315,11 @@ impl Renderer {
         self.passes.vegetation.read_plants(gpu)
     }
 
+    /// Bäume und Büsche samt Art, Altersstufe und Höhe, nach mindestens einem Bild; für Tests.
+    pub fn vegetation_trees(&self, gpu: &Gpu) -> Vec<passes::vegetation::Tree> {
+        self.passes.vegetation.read_trees(gpu)
+    }
+
     /// Vegetation des letzten Bilds (liest zurück, nur für Messungen).
     pub fn vegetation_stats(&self, gpu: &Gpu) -> passes::vegetation::Stats {
         self.passes.vegetation.stats(gpu)
