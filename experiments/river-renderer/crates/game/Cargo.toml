@@ -8,8 +8,17 @@ license.workspace = true
 name = "riversim"
 path = "src/main.rs"
 
+[features]
+# Die echte Simulation. Braucht Swift, s. crates/simbridge/README.md.
+bridge = ["sim/bridge", "dep:simbridge"]
+# Versuch: anderer Allokator, für den Vergleich des Speichers.
+mimalloc = ["dep:mimalloc"]
+
 [dependencies]
 scene = { path = "../scene" }
+sim = { path = "../sim" }
+# Nur, damit build.rs den Ordner der Swift-Bibliothek erfährt.
+simbridge = { path = "../simbridge", optional = true }
 renderer = { path = "../renderer" }
 wgpu.workspace = true
 winit.workspace = true
@@ -17,3 +26,10 @@ glam.workspace = true
 bytemuck.workspace = true
 image.workspace = true
 anyhow.workspace = true
+mimalloc = { version = "0.1", default-features = false, optional = true }
+
+# Nur für `--input` (events.rs), Versionen wie in winit.
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.5.2"
+objc2-app-kit = { version = "0.2.2", features = ["NSApplication", "NSEvent", "NSScreen", "NSGraphicsContext", "NSResponder", "NSView", "NSWindow"] }
+objc2-foundation = { version = "0.2.2", features = ["NSArray", "NSGeometry", "NSString", "NSThread"] }

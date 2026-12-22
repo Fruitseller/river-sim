@@ -1,20 +1,17 @@
-//! Pinselkuppel wie `Main.brush_dome`: Breitenkreise und Meridiane auf der gezeigten
-//! Fläche, angehoben um das Gewicht des Pinsels. Gezeichnet NACH dem Tonemapping in
-//! voller Auflösung, sonst verschmiert das TAA die Linien. Sie liegt damit immer vorn,
-//! auch wo ein Berg davorsteht.
+//! Pinselanzeige: der Rand des Wirkbereichs als dünne Linie auf der gezeigten Fläche,
+//! innen frei, damit man die Stelle sieht. Was hinter einem Berg liegt, ist nur
+//! angedeutet. Gezeichnet NACH dem Tonemapping in voller Auflösung, sonst verschmiert
+//! das TAA die Linie.
 
+use renderer::memory::Tracked;
 use std::f32::consts::TAU;
 
 use glam::{Vec2, Vec3};
 use renderer::orbit::Ground;
 use renderer::{Camera, Gpu};
-use wgpu::util::DeviceExt;
 
-const HEIGHT: f32 = 0.5;
-const LIFT: f32 = 0.08;
-const RINGS: usize = 5;
-const MERIDIANS: usize = 12;
-const SEGMENTS: usize = 96;
+const LIFT: f32 = 0.05;
+const SEGMENTS: usize = 128;
 
 /// Farbe (linear), Kern und Halo je Seite in logischen Pixeln.
 struct Line {
@@ -22,8 +19,9 @@ struct Line {
     core: f32,
     halo: f32,
 }
-const RIM: Line = Line { color: [0.69, 0.93, 1.0, 1.0], core: 3.0, halo: 1.5 };
-const GRID: Line = Line { color: [0.57, 0.87, 1.0, 0.6], core: 1.5, halo: 0.75 };
+const RIM: Line = Line { color: [0.85, 0.97, 1.0, 0.8], core: 1.5, halo: 1.0 };
+const HIDDEN: Line = Line { color: [0.85, 0.97, 1.0, 0.15], core: 1.5, halo: 0.0 };
+const ARC: Line = Line { color: [0.69, 0.93, 1.0, 1.0], core: 3.0, halo: 1.5 };
 
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
@@ -34,15 +32,15 @@ struct Vertex {
     color: [f32; 4],
 }
 
-pub struct Dome {
+pub struct Brush {
     pipeline: wgpu::RenderPipeline,
 }
 
-impl Dome {
-    pub fn new(gpu: &Gpu, format: wgpu::TextureFormat) -> Dome {
+impl Brush {
+    pub fn new(gpu: &Gpu, format: wgpu::TextureFormat) -> Brush {
         let module = gpu.device.create_shader_module(wgpu::include_wgsl!("brush.wgsl"));
         let pipeline = gpu.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("brush dome"),
+            label: Some("brush"),
             layout: None,
             vertex: wgpu::VertexState {
                 module: &module,
@@ -70,7 +68,7 @@ impl Dome {
             multiview_mask: None,
             cache: None,
         });
-        Dome { pipeline }
+        Brush { pipeline }
     }
 
     /// `scale` = Bildschirm-Pixel je logischem Pixel.
@@ -88,7 +86,7 @@ impl Dome {
     ) {
         let project = |p: Vec3| camera.project(p, size).map(|(x, y, _)| Vec2::new(x, y));
         let mut vertices = Vec::new();
-        for (a, b, line) in lines(ground, center, radius) {
+        for (a, b, line) in rim(ground, camera.position(), center, radius) {
             if let (Some(a), Some(b)) = (project(a), project(b)) {
                 band(&mut vertices, a, b, line, size, scale);
             }
@@ -102,7 +100,7 @@ impl Dome {
         let at = |k: usize| middle + Vec2::from_angle(t * 3.0 + k as f32 * 0.1) * 28.0 * scale;
         let mut vertices = Vec::new();
         for k in 0..40 {
-            band(&mut vertices, at(k), at(k + 1), &RIM, size, scale);
+            band(&mut vertices, at(k), at(k + 1), &ARC, size, scale);
         }
         let dark = wgpu::Color { r: 0.01, g: 0.02, b: 0.03, a: 1.0 };
         self.submit(gpu, view, &vertices, wgpu::LoadOp::Clear(dark));
@@ -112,15 +110,15 @@ impl Dome {
         if vertices.is_empty() {
             return;
         }
-        let buffer = gpu.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("brush dome"),
+        let buffer = gpu.device.buffer_with(&wgpu::util::BufferInitDescriptor {
+            label: Some("brush"),
             contents: bytemuck::cast_slice(vertices),
             usage: wgpu::BufferUsages::VERTEX,
         });
         let mut encoder = gpu.device.create_command_encoder(&Default::default());
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("brush dome"),
+                label: Some("brush"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                     view,
                     depth_slice: None,
@@ -137,27 +135,20 @@ impl Dome {
     }
 }
 
-/// Punkt der Kuppel beim Anteil `d` des Radius und Winkel `a`; Gewicht (1 − d²)².
-fn point(ground: &Ground, center: Vec3, radius: f32, d: f32, a: f32) -> Vec3 {
-    let xz = Vec2::new(center.x, center.z) + Vec2::from_angle(a) * d * radius;
-    let w = (1.0 - d * d).max(0.0).powi(2);
-    Vec3::new(xz.x, ground.at(xz) + LIFT + radius * HEIGHT * w, xz.y)
-}
-
-fn lines(ground: &Ground, center: Vec3, radius: f32) -> Vec<(Vec3, Vec3, &'static Line)> {
-    let mut out = Vec::with_capacity(RINGS * SEGMENTS + MERIDIANS * RINGS * 2);
-    let mut chain = |points: Vec<Vec3>, line| out.extend(points.windows(2).map(|p| (p[0], p[1], line)));
-    for k in 1..=RINGS {
-        let d = k as f32 / RINGS as f32;
-        let ring = (0..=SEGMENTS).map(|s| point(ground, center, radius, d, TAU * s as f32 / SEGMENTS as f32));
-        chain(ring.collect(), if k == RINGS { &RIM } else { &GRID });
-    }
-    let steps = RINGS * 2;
-    for m in 0..MERIDIANS {
-        let a = TAU * m as f32 / MERIDIANS as f32;
-        chain((0..=steps).map(|s| point(ground, center, radius, s as f32 / steps as f32, a)).collect(), &GRID);
-    }
-    out
+/// Rand des Pinsels auf der Fläche, geschlossen, je Strecke mit ihrer Sichtbarkeit.
+fn rim(ground: &Ground, eye: Vec3, center: Vec3, radius: f32) -> Vec<(Vec3, Vec3, &'static Line)> {
+    let point = |k: usize| {
+        let xz = Vec2::new(center.x, center.z) + Vec2::from_angle(TAU * k as f32 / SEGMENTS as f32) * radius;
+        Vec3::new(xz.x, ground.at(xz) + LIFT, xz.y)
+    };
+    let points: Vec<_> = (0..=SEGMENTS).map(|k| point(k % SEGMENTS)).collect();
+    let line = |p: Vec3| {
+        let way = p - eye;
+        // Der eigene Boden zählt nicht als Hindernis.
+        let free = ground.trace(eye, way.normalize_or(Vec3::NEG_Y), way.length() - 0.6).is_none();
+        if free { &RIM } else { &HIDDEN }
+    };
+    points.windows(2).map(|p| (p[0], p[1], line((p[0] + p[1]) * 0.5))).collect()
 }
 
 fn band(out: &mut Vec<Vertex>, a: Vec2, b: Vec2, line: &Line, size: [u32; 2], scale: f32) {
@@ -178,11 +169,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn dome_rests_on_the_ground_and_peaks_at_the_pointer() {
-        let g = Ground::flat(2.0);
+    fn the_rim_rests_on_the_ground() {
         let c = Vec3::new(4.0, 2.0, -3.0);
-        assert!((point(&g, c, 10.0, 1.0, 0.3).y - 2.0 - LIFT).abs() < 1e-5);
-        assert!((point(&g, c, 10.0, 0.0, 0.0) - Vec3::new(4.0, 7.0 + LIFT, -3.0)).length() < 1e-5);
-        assert!(lines(&g, c, 10.0).iter().all(|l| l.0.is_finite() && l.1.is_finite()));
+        let line = rim(&Ground::flat(2.0), Vec3::new(0.0, 30.0, 20.0), c, 10.0);
+        assert_eq!((line.len(), line[0].0), (SEGMENTS, line[SEGMENTS - 1].1));
+        for (p, _, style) in line {
+            assert!((p.y - 2.0 - LIFT).abs() < 1e-5 && (p.with_y(c.y).distance(c) - 10.0).abs() < 1e-3);
+            assert_eq!(style.color, RIM.color, "freie Sicht");
+        }
     }
 }

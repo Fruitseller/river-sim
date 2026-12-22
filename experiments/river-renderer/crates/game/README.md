@@ -19,7 +19,7 @@ target/release/riversim …/exports/1337-tal --demo bilder/   # Strich und Zeitr
 | `mock.rs` | Attrappe. Reicht nur die Felder aus § 2 des Plans weiter, damit niemand von mehr abhängt |
 | `takeover.rs` | Feld-Worker und Messung der Übernahmen |
 | `game.rs` | Das Spiel ohne Fenster: gezeigter Stand, Strich, Zeitraffer |
-| `camera.rs`, `brush.rs` | Orbit, Ansichten, freier Flug; Pinselkuppel |
+| `camera.rs`, `brush.rs` | Orbit, Ansichten, freier Flug; Rand des Pinsels |
 | `journal.rs` | Hänger-Protokoll |
 | `script.rs` | `--check` und `--demo` |
 | `main.rs` | Fenster und Eingabe |
@@ -30,9 +30,15 @@ Der Worker baut aus der Szene einen kompletten neuen `Renderer`, der Hauptthread
 ihn ein und fordert erst dann das nächste volle Paket an. Solange steht der alte Stand,
 Kamera und Wasser laufen weiter. Das erste Bild des neuen Stands rechnet Synthese,
 Relief, Bewuchs und den Einlauf des Wassers am Stück: Das ist der Ruck von M1. Zeiger und
-Kuppel liegen auf der Sim-Höhe des GEZEIGTEN Stands, ohne die Feinheiten der Synthese.
+Pinselrand liegen auf der Sim-Höhe des GEZEIGTEN Stands, ohne die Feinheiten der Synthese.
 
 Bewegungen bekommen je Bild höchstens 0,1 s, auch nach einem langen Hänger.
+
+## Unterschiede zu Godot
+
+- Kleinster Pinselradius 0,6 statt 3 Einheiten (rund vier Sim-Zellen), für schmale Durchlässe.
+- Der Pinsel zeigt nur den Rand seines Wirkbereichs statt einer Gitterkuppel.
+- Das Spiel beginnt mit der Ansicht F1.
 
 ## Hänger-Protokoll
 

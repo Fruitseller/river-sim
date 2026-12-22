@@ -8,25 +8,69 @@ use glam::{Vec2, Vec3};
 use renderer::orbit::Ground;
 use renderer::timer::GpuTimer;
 use renderer::{Gpu, Renderer};
+use sim::{Command, Dab, Packet, Stamp, Tool, Trigger, WorldSource};
 
-use crate::brush::Dome;
+use crate::brush::Brush;
 use crate::camera::{Drive, GameCamera, PRESETS};
 use crate::journal::Journal;
-use crate::source::{Command, Dab, Packet, Stamp, Tool, WorldSource};
 use crate::takeover::{Log, Worker};
 
 /// Jahre je Sekunde (`Main.gd` SPEEDS).
 const SPEEDS: [f64; 3] = [10.0, 30.0, 60.0];
-const RADIUS: std::ops::RangeInclusive<f32> = 3.0..=30.0;
+/// Kleinster Radius rund vier Sim-Zellen, anders als in Godot (3).
+const RADIUS: std::ops::RangeInclusive<f32> = 0.6..=30.0;
+/// Takt der Simulation im Zeitraffer (s): So lange gleitet das Gelände auf den neuen Stand.
+const TICK: f32 = 0.25;
 /// Größter Zeitschritt der Bewegungen (s). Die Strömungssimulation läuft bei Lücken ab
 /// 1 s neu ein; ungekappt zöge ein Ruck damit den nächsten nach sich.
 const MAX_DT: f32 = 0.1;
+
+/// Ein Strich, der noch nicht im Bild ist: Beginn, Ende, Stand der Welt danach.
+struct Pending {
+    begun: Instant,
+    ended: Option<Instant>,
+    /// Kam seine erste Höhe schon an (schnelles Paket)?
+    height: bool,
+    state: Option<u64>,
+}
 
 /// Was gerade zu sehen ist.
 struct Shown {
     stamp: Stamp,
     renderer: Renderer,
+    /// Gezeigte Fläche samt Verschiebung, für Zeiger, Pinselrand und Kamera.
     ground: Ground,
+    /// Sim-Höhen, aus denen der Renderer gerechnet ist.
+    base: Vec<f32>,
+    /// Gezeigte Sim-Höhen, gleiten auf `goal` zu.
+    heights: Vec<f32>,
+    goal: Arc<[f32]>,
+    /// Rest des Gleitens (s), 0 = angekommen.
+    glide: f32,
+}
+
+impl Shown {
+    /// Schnelles Paket: im Strich sofort, im Zeitraffer über einen Takt gleitend.
+    fn aim_at(&mut self, heights: Arc<[f32]>, glide: f32) {
+        if heights.len() == self.base.len() {
+            (self.goal, self.glide) = (heights, glide.max(1e-6));
+        }
+    }
+
+    /// Ein Bild weiter; `fresh` = der Renderer kennt die Verschiebung noch nicht.
+    fn advance(&mut self, dt: f32, fresh: bool) {
+        if self.glide <= 0.0 && !fresh {
+            return;
+        }
+        if self.glide > 0.0 {
+            let k = (dt / self.glide).min(1.0);
+            self.heights.iter_mut().zip(self.goal.iter()).for_each(|(h, to)| *h += (to - *h) * k);
+            self.glide = if k < 1.0 { self.glide - dt } else { 0.0 };
+        }
+        let scale = self.renderer.scene().manifest.world.height_scale;
+        self.renderer.set_lift(self.heights.iter().zip(&self.base).map(|(h, b)| (h - b) * scale).collect());
+        self.ground.set_heights(&self.heights, scale);
+    }
 }
 
 pub struct Game {
@@ -35,13 +79,15 @@ pub struct Game {
     worker: Worker,
     log: Log,
     pub journal: Journal,
-    dome: Dome,
+    brush: Brush,
     shown: Option<Shown>,
     /// Neuester bekannter Stand der Simulation.
     latest: Option<Stamp>,
     /// Aufträge beim Worker, dazu ein angefordertes, noch nicht eingetroffenes Paket.
     building: usize,
     requested: bool,
+    /// Letzte Meldung der Simulation, steht einige Sekunden im Titel.
+    notice: Option<(String, Instant)>,
     /// Erste Fehlermeldung.
     failed: Option<String>,
 
@@ -54,9 +100,13 @@ pub struct Game {
 
     /// Mauszeiger (Pixel), `None` außerhalb des Fensters.
     pub cursor: Option<Vec2>,
+    /// Statt des Mauszeigers: dieser Ort der Welt (Abläufe ohne Menschen).
+    pub aim: Option<Vec2>,
     /// Shift: Anheben wird Absenken.
     pub invert: bool,
     stroke: bool,
+    /// Letzter Strich, bis er zu sehen ist.
+    waiting: Option<Pending>,
     radius: f32,
     speed: usize,
     running: bool,
@@ -75,7 +125,7 @@ impl Game {
         journal: Journal,
     ) -> Game {
         Game {
-            dome: Dome::new(&gpu, format),
+            brush: Brush::new(&gpu, format),
             gpu,
             source,
             worker,
@@ -86,6 +136,7 @@ impl Game {
             building: 0,
             // Das erste Paket einer Welt kommt von selbst.
             requested: true,
+            notice: None,
             failed: None,
             camera: GameCamera::new(),
             drive: Drive::default(),
@@ -93,8 +144,10 @@ impl Game {
             scale,
             time: 0.0,
             cursor: None,
+            aim: None,
             invert: false,
             stroke: false,
+            waiting: None,
             radius: 10.0,
             speed: 1,
             running: false,
@@ -118,6 +171,58 @@ impl Game {
 
     pub fn ready(&self) -> bool {
         self.shown.is_some()
+    }
+
+    pub fn size(&self) -> [u32; 2] {
+        self.size
+    }
+
+    pub fn set_radius(&mut self, radius: f32) {
+        self.radius = radius.clamp(*RADIUS.start(), *RADIUS.end());
+    }
+
+    pub fn radius(&self) -> f32 {
+        self.radius
+    }
+
+    pub fn speed(&self) -> f64 {
+        SPEEDS[self.speed]
+    }
+
+    pub fn running(&self) -> bool {
+        self.running
+    }
+
+    /// Jahr der Simulation, nicht des gezeigten Stands.
+    pub fn year(&self) -> f64 {
+        self.latest.map_or(0.0, |l| l.year)
+    }
+
+    /// Nummer der Welt in der Simulation, 0 = noch keine.
+    pub fn world(&self) -> u32 {
+        self.latest.map_or(0, |l| l.world)
+    }
+
+    /// Gezeigte Höhe (Welt-Y).
+    pub fn height_at(&self, xz: Vec2) -> f32 {
+        self.shown.as_ref().map_or(0.0, |s| s.ground.at(xz))
+    }
+
+    /// Gezeigte Höhe aller Zellen (Welt-Y).
+    pub fn heights(&self) -> Vec<f32> {
+        let Some(s) = &self.shown else { return Vec::new() };
+        let w = &s.renderer.scene().manifest.world;
+        let at = |k: usize| Vec2::from(w.grid_origin) + Vec2::new((k % w.n) as f32, (k / w.n) as f32) * w.cell;
+        (0..w.n * w.n).map(|k| s.ground.at(at(k))).collect()
+    }
+
+    /// Kamera des Exports, wenn die Szene eine hat.
+    pub fn export_view(&mut self) {
+        let Some(s) = &self.shown else { return };
+        let manifest = &s.renderer.scene().manifest;
+        if !manifest.camera.orbit.is_null() {
+            self.camera.orbit = renderer::orbit::Orbit::from_manifest(manifest);
+        }
     }
 
     /// Zeigt das Bild den neuesten Stand, und rechnet niemand mehr?
@@ -147,8 +252,19 @@ impl Game {
         self.set_running(self.running);
     }
 
-    pub fn change_radius(&mut self, by: f32) {
-        self.radius = (self.radius + by).clamp(*RADIUS.start(), *RADIUS.end());
+    /// Eine Stufe größer oder kleiner: über 3 in Schritten von 2, darunter von 0,6.
+    pub fn change_radius(&mut self, larger: bool) {
+        let fine = self.radius < 2.9 || (self.radius < 3.1 && !larger);
+        let step = if fine { 0.6 } else { 2.0 };
+        let radius = self.radius + if larger { step } else { -step };
+        self.radius = if radius < 3.0 && !fine { 3.0 } else { radius }.clamp(*RADIUS.start(), *RADIUS.end());
+    }
+
+    /// Speicher-Aufstellung nach stderr und ins Protokoll.
+    pub fn report_memory(&mut self) {
+        let report = renderer::memory::report(&self.gpu.device);
+        eprintln!("{report}");
+        self.journal.write(&report);
     }
 
     pub fn toggle_fly(&mut self) {
@@ -177,6 +293,7 @@ impl Game {
     pub fn begin_stroke(&mut self) {
         if self.shown.is_some() && !self.stroke {
             self.stroke = true;
+            self.waiting.get_or_insert(Pending { begun: Instant::now(), ended: None, height: false, state: None });
             self.source.send(Command::StrokeBegin);
             // Auch ein Klick, der kürzer als ein Bild ist, wirkt.
             self.dab(1.0 / 60.0);
@@ -186,6 +303,9 @@ impl Game {
     pub fn end_stroke(&mut self) {
         if std::mem::take(&mut self.stroke) {
             self.source.send(Command::StrokeEnd);
+            if let Some(w) = &mut self.waiting {
+                w.ended = Some(Instant::now());
+            }
         }
     }
 
@@ -198,6 +318,9 @@ impl Game {
 
     /// Punkt der gezeigten Fläche unter dem Mauszeiger.
     pub fn pointer(&self) -> Option<Vec3> {
+        if let (Some(at), Some(s)) = (self.aim, &self.shown) {
+            return Some(Vec3::new(at.x, s.ground.at(at), at.y));
+        }
         let (s, cursor) = (self.shown.as_ref()?, self.cursor?);
         let camera = self.camera.camera(&s.ground);
         let ray = camera.ray(cursor.into(), self.size);
@@ -215,12 +338,15 @@ impl Game {
                 None => "RiverSim | Welt entsteht …".into(),
             };
         };
+        if let Some((text, _)) = self.notice.as_ref().filter(|n| n.1.elapsed().as_secs() < 8) {
+            return format!("RiverSim | Fehler: {text}");
+        }
         let year = self.latest.map_or(s.stamp.year, |l| l.year);
         let speed = SPEEDS[self.speed];
         let state = if self.running { format!("{speed} J./s") } else { format!("Pause ({speed} J./s)") };
         let behind = if self.busy() { ", neuer Stand entsteht" } else { "" };
         format!(
-            "RiverSim | Jahr {year:.0} (Bild: {:.0}{behind}) | {state} | Pinsel {:.0} | {frame_ms:.1} ms",
+            "RiverSim | Jahr {year:.0} (Bild: {:.0}{behind}) | {state} | Pinsel {:.1} | {frame_ms:.1} ms",
             s.stamp.year, self.radius
         )
     }
@@ -245,10 +371,11 @@ impl Game {
         }
         let Some(s) = &mut self.shown else {
             self.time += dt;
-            self.dome.loading(&self.gpu, view, self.size, self.scale, self.time);
+            self.brush.loading(&self.gpu, view, self.size, self.scale, self.time);
             return;
         };
         self.time += dt;
+        s.advance(dt, false);
         self.camera.step(self.drive, &s.ground, dt);
         let camera = self.camera.camera(&s.ground);
         // Wie Godot: im Zeitraffer nur während des Strichs.
@@ -278,20 +405,42 @@ impl Game {
             self.journal.gpu(t.collect_numbered(&self.gpu.device, &self.gpu.queue));
         }
         if let Some(p) = pointer {
-            self.dome.draw(&self.gpu, view, &camera, self.size, self.scale, &s.ground, p, self.radius);
+            self.brush.draw(&self.gpu, view, &camera, self.size, self.scale, &s.ground, p, self.radius);
         }
     }
 
-    /// Pakete und fertige Stände abholen, nie warten.
-    fn receive(&mut self) {
+    /// Pakete und fertige Stände abholen, nie warten. Auch ohne Bild (Fenster verdeckt)
+    /// aufzurufen: Der Ausgang der Simulation fasst nur einige Pakete. Ein volles Paket
+    /// wird erst angefordert, wenn das vorige da und verarbeitet ist (`busy`).
+    pub fn receive(&mut self) {
         while let Some(packet) = self.source.try_recv() {
             match packet {
-                Packet::Fast { stamp, .. } => self.latest = Some(stamp),
+                Packet::Fast { stamp, trigger, heights } => {
+                    self.latest = Some(stamp);
+                    if let Some(s) = self.shown.as_mut().filter(|s| s.stamp.world == stamp.world) {
+                        s.aim_at(heights, if trigger == Trigger::Timelapse { TICK } else { 0.0 });
+                    }
+                    if let Some(w) = self.waiting.as_mut().filter(|w| !w.height && trigger != Trigger::Timelapse) {
+                        w.height = true;
+                        self.log.touched = Some(w.begun);
+                    }
+                    if let Some(w) = self.waiting.as_mut().filter(|w| w.ended.is_some() && trigger == Trigger::Settled)
+                    {
+                        w.state.get_or_insert(stamp.state);
+                    }
+                }
                 Packet::Full { stamp, scene, .. } => {
                     self.latest = Some(stamp);
                     self.requested = false;
                     self.building += 1;
                     self.worker.build(stamp, scene, self.size);
+                }
+                Packet::Saved { path, .. } => eprintln!("gespeichert: {}", path.display()),
+                // Die Welt läuft weiter; nur ohne jedes Bild ist es das Ende.
+                Packet::Error(e) if self.shown.is_some() => {
+                    eprintln!("Fehler: {e}");
+                    self.journal.write(&format!("FEHLER {e}"));
+                    self.notice = Some((e, Instant::now()));
                 }
                 Packet::Error(e) => self.fail(e),
             }
@@ -327,13 +476,24 @@ impl Game {
             None if std::env::var_os("RR_GPU_TIMES").is_some_and(|v| v == "0") => None,
             None => GpuTimer::new(&self.gpu.device, &self.gpu.queue),
         };
+        let mut shape = None;
         if let Some(old) = self.shown.take() {
+            shape = Some((old.stamp.world, old.heights, old.goal, old.glide));
             b.renderer.focus = old.renderer.focus;
             self.worker.retire(old.renderer);
         }
-        self.log.installed(&b, started.elapsed());
+        let visible = |w: &mut Pending| w.state.is_some_and(|s| b.stamp.state >= s);
+        let stroke = self.waiting.take_if(visible).and_then(|w| Some((w.begun, w.ended?)));
+        self.log.installed(&b, started.elapsed(), stroke);
         self.camera.set_world(b.renderer.scene().manifest.world.world_size);
-        self.shown = Some(Shown { stamp: b.stamp, renderer: b.renderer, ground: b.ground });
+        // Die Grobform bleibt beim Tausch stehen: Der neue Stand beginnt mit den gezeigten Höhen.
+        let base = b.renderer.scene().buffer("heights").and_then(|h| h.f32s()).unwrap_or_default();
+        let same = shape.filter(|(world, h, _, _)| *world == b.stamp.world && h.len() == base.len());
+        let fresh = || (b.stamp.world, base.clone(), base.clone().into(), 0.0);
+        let (_, heights, goal, glide) = same.unwrap_or_else(fresh);
+        let mut shown = Shown { stamp: b.stamp, renderer: b.renderer, ground: b.ground, base, heights, goal, glide };
+        shown.advance(0.0, true);
+        self.shown = Some(shown);
         if first {
             self.water_sim = self.shown.as_ref().map_or(0.0, |s| s.renderer.switches.get("water_sim"));
             self.preset(0, true);
@@ -349,6 +509,8 @@ impl Game {
 
     /// Zusammenfassung der Sitzung nach stderr und ins Protokoll.
     pub fn finish(&mut self) {
+        let report = renderer::memory::report(&self.gpu.device);
+        self.journal.write(&report);
         self.log.summary();
         self.write_log();
         self.journal.close();

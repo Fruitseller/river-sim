@@ -1,9 +1,12 @@
 //! Das Spiel ohne Menschen: `--check` prüft die Bildzeiten im echten Fenster mit
-//! Wanduhr, `--demo` spielt Strich und Zeitraffer vor (Fenster oder Bilder).
+//! Wanduhr, `--demo` spielt Strich und Zeitraffer vor (Fenster oder Bilder), `--input`
+//! schickt dem Fenster Maus- und Tastenereignisse und prüft ihre Wirkung.
 
 use std::time::{Duration, Instant};
 
 use glam::Vec2;
+
+use renderer::timer::FrameTimes;
 
 use crate::game::Game;
 use crate::journal::{describe, ms, quantile};
@@ -15,34 +18,92 @@ const P95_MS: f64 = 33.3;
 const HANG: Duration = Duration::from_millis(1500);
 const RECOVERY: usize = 5;
 
+/// Was am Anfang einer Phase geschieht oder sie durchzieht.
+#[derive(Clone, Copy, PartialEq)]
+enum Act {
+    Nothing,
+    /// Ansicht F1–F3 (0–2), ohne Fahrt dorthin.
+    View(usize),
+    /// Kamera des Exports, falls es sie gibt.
+    ExportView,
+    Drive,
+    Stroke,
+    StrokeEnd,
+    /// Kamera auf den Durchlass, Pinsel auf seinen Anfang.
+    Approach(Cut),
+    /// „Absenken" entlang des Durchlasses, über die Dauer der Phase.
+    Dig(Cut),
+    /// Loslassen und langsam um den Durchlass schwenken.
+    Sweep,
+    Run,
+    Pause,
+    Hang,
+    #[cfg(target_os = "macos")]
+    Input(usize),
+}
+
+/// Schmaler Durchlass vom Fluss (`from`) zum Altarm (`to`), Welt-xz.
+#[derive(Clone, Copy, PartialEq)]
+pub struct Cut {
+    pub from: Vec2,
+    pub to: Vec2,
+    /// Sekunden Pinsel.
+    pub seconds: f32,
+}
+
+impl std::str::FromStr for Cut {
+    type Err = anyhow::Error;
+
+    /// `x0,z0,x1,z1,sekunden`
+    fn from_str(s: &str) -> anyhow::Result<Cut> {
+        let v = s.split(',').map(|p| Ok(p.trim().parse::<f32>()?)).collect::<anyhow::Result<Vec<_>>>()?;
+        let [a, b, c, d, seconds] = v[..] else { anyhow::bail!("{s}: erwartet x0,z0,x1,z1,sekunden") };
+        Ok(Cut { from: Vec2::new(a, b), to: Vec2::new(c, d), seconds })
+    }
+}
+
 enum Until {
     Ready,
     /// Sekunden.
     After(f32),
+    /// So viele Jahre seit Beginn der Phase.
+    Years(f64),
+    /// Diese Welt ist da (steigt bei Neu und Laden).
+    World(u32),
     /// Das Bild zeigt den neuesten Stand.
     Settled,
 }
 
 struct Phase {
-    name: &'static str,
+    name: String,
+    act: Act,
     until: Until,
     /// Zählen die Bilder für das Urteil? Ab dem wievielten?
     judged: Option<usize>,
+    /// Pass-Tabelle dieser Phase am Ende drucken.
+    table: bool,
     /// Am Ende ein Bild speichern (nur ohne Fenster).
     shot: Option<&'static str>,
 }
 
-fn phase(name: &'static str, until: Until) -> Phase {
-    Phase { name, until, judged: None, shot: None }
+fn phase(name: impl Into<String>, act: Act, until: Until) -> Phase {
+    Phase { name: name.into(), act, until, judged: None, table: false, shot: None }
 }
 
 pub struct Script {
     phases: Vec<Phase>,
     at: usize,
     since: Instant,
+    year: f64,
     frames: Vec<f64>,
     last: Option<Instant>,
     failures: Vec<String>,
+    /// Je Phase mit Tabelle: Name, Median (ms), mittlere GPU-Zeit je Pass.
+    tables: Vec<(String, f64, FrameTimes)>,
+    /// Ort des Strichs und die Höhen vor ihm (ganze Welt).
+    mark: Option<(Vec2, Vec<f32>)>,
+    /// Ansichten statt Urteil: nur messen.
+    judge: bool,
 }
 
 pub enum Step {
@@ -53,33 +114,86 @@ pub enum Step {
 }
 
 impl Script {
-    pub fn check(seconds: f32) -> Script {
-        let judged = |name, s, from| Phase { judged: Some(from), ..phase(name, Until::After(s)) };
-        Script::new(vec![
-            phase("Laden", Until::Ready),
-            phase("Start", Until::After(2.0)),
-            judged("Stand", seconds * 0.5, 0),
-            judged("Fahrt", seconds * 0.5, 0),
-            judged("Hänger", 3.0, RECOVERY),
-        ])
+    /// `seconds` verteilen sich auf die Abschnitte. `view` = nur diese Ansicht (0–2),
+    /// `judge` = Grenzen gelten.
+    pub fn check(seconds: f32, view: Option<usize>, judge: bool) -> Script {
+        let views = view.map_or(0..3, |k| k..k + 1);
+        let each = seconds / (2 * views.len()) as f32;
+        let part =
+            |name: String, act, from| Phase { judged: Some(from), table: true, ..phase(name, act, Until::After(each)) };
+        let mut phases =
+            vec![phase("Laden", Act::Nothing, Until::Ready), phase("Start", Act::Nothing, Until::After(2.0))];
+        for k in views {
+            phases.push(phase(format!("nach F{}", k + 1), Act::View(k), Until::After(1.0)));
+            phases.push(part(format!("F{} steht", k + 1), Act::Nothing, 0));
+            phases.push(part(format!("F{} fährt", k + 1), Act::Drive, 0));
+        }
+        if view.is_none() {
+            phases.push(phase("Exportkamera", Act::ExportView, Until::After(1.0)));
+            phases.push(Phase { table: true, ..phase("Export steht", Act::Nothing, Until::After(each)) });
+        }
+        phases.push(Phase { judged: Some(RECOVERY), ..phase("Hänger", Act::Hang, Until::After(3.0)) });
+        Script { judge, ..Script::new(phases) }
     }
 
     pub fn demo() -> Script {
-        let shot = |name, until, file| Phase { shot: Some(file), ..phase(name, until) };
+        let shot = |name: &str, file| Phase { shot: Some(file), ..phase(name, Act::Nothing, Until::After(3.0)) };
         Script::new(vec![
-            phase("Laden", Until::Ready),
-            shot("Start", Until::After(3.0), "01-start"),
-            phase("Strich", Until::After(0.7)),
-            phase("Strich übernehmen", Until::Settled),
-            shot("nach dem Strich", Until::After(3.0), "02-strich"),
-            phase("Zeitraffer", Until::After(15.0)),
-            phase("Zeitraffer übernehmen", Until::Settled),
-            shot("nach dem Zeitraffer", Until::After(3.0), "03-zeitraffer"),
+            phase("Laden", Act::Nothing, Until::Ready),
+            phase("Ansicht", Act::View(2), Until::After(1.0)),
+            shot("Start", "01-start"),
+            phase("Strich", Act::Stroke, Until::After(0.7)),
+            phase("Strich übernehmen", Act::StrokeEnd, Until::Settled),
+            shot("nach dem Strich", "02-strich"),
+            phase("100 Jahre", Act::Run, Until::Years(100.0)),
+            phase("100 Jahre übernehmen", Act::Pause, Until::Settled),
+            shot("nach 100 Jahren", "03-100-jahre"),
+            phase("1.000 Jahre", Act::Run, Until::Years(900.0)),
+            phase("1.000 J. übernehmen", Act::Pause, Until::Settled),
+            shot("nach 1.000 Jahren", "04-1000-jahre"),
         ])
     }
 
+    /// Einen Damm durchstechen und zusehen (Clip, ohne Bedienung im Bild).
+    pub fn cut(cut: Cut) -> Script {
+        Script::new(vec![
+            phase("Laden", Act::Nothing, Until::Ready),
+            // Mit einem Spielstand kommt erst die Welt des Seeds, dann die geladene.
+            phase("Welt laden", Act::Nothing, Until::World(2)),
+            phase("Welt zeigen", Act::Nothing, Until::Settled),
+            phase("Ansicht", Act::Approach(cut), Until::After(3.0)),
+            Phase { shot: Some("01-vorher"), ..phase("vorher", Act::Nothing, Until::After(2.5)) },
+            phase("Durchstich", Act::Dig(cut), Until::After(cut.seconds)),
+            phase("bis sichtbar", Act::Sweep, Until::Settled),
+            Phase { shot: Some("02-offen"), ..phase("offen", Act::Sweep, Until::After(3.0)) },
+            Phase { shot: Some("03-spaeter"), ..phase("später", Act::Sweep, Until::After(8.0)) },
+        ])
+    }
+
+    /// Eingabe-Prüfung, s. `events.rs`.
+    #[cfg(target_os = "macos")]
+    pub fn input() -> Script {
+        let mut phases =
+            vec![phase("Laden", Act::Nothing, Until::Ready), phase("Start", Act::View(2), Until::After(1.0))];
+        for (k, case) in crate::events::CASES.iter().enumerate() {
+            phases.push(phase(case.name, Act::Input(k), Until::After(case.seconds)));
+        }
+        Script::new(phases)
+    }
+
     fn new(phases: Vec<Phase>) -> Script {
-        Script { phases, at: 0, since: Instant::now(), frames: Vec::new(), last: None, failures: Vec::new() }
+        Script {
+            phases,
+            at: 0,
+            since: Instant::now(),
+            year: 0.0,
+            frames: Vec::new(),
+            last: None,
+            failures: Vec::new(),
+            tables: Vec::new(),
+            mark: None,
+            judge: true,
+        }
     }
 
     /// Vor jedem Bild, `now` = sein Beginn.
@@ -93,26 +207,32 @@ impl Script {
         }
         let dt = self.frames.last().map_or(0.0, |t| (t * 1e-3) as f32).min(0.1);
         let Some(p) = self.phases.get(self.at) else { return Step::Done };
-        match p.name {
-            "Fahrt" => {
-                // 0,3 rad/s um den Fluss, dabei hinaus und wieder hinein.
-                let t = self.since.elapsed().as_secs_f32();
-                game.camera.turn(Vec2::new(60.0 * dt, 0.0));
-                game.camera.zoom(12.0 * (t * 0.8).cos() * dt, 1.0);
+        if p.act == Act::Drive {
+            // 0,3 rad/s um den Blickpunkt, dabei hinaus und wieder hinein.
+            let t = self.since.elapsed().as_secs_f32();
+            game.camera.turn(Vec2::new(60.0 * dt, 0.0));
+            game.camera.zoom(12.0 * (t * 0.8).cos() * dt, 1.0);
+        }
+        match p.act {
+            Act::Dig(cut) => {
+                let t = (self.since.elapsed().as_secs_f32() / cut.seconds).min(1.0);
+                game.aim = Some(cut.from.lerp(cut.to, t));
             }
-            "Zeitraffer" => game.camera.turn(Vec2::new(20.0 * dt, 0.0)),
+            Act::Sweep => game.camera.turn(Vec2::new(16.0 * dt, 0.0)),
             _ => {}
         }
         let over = match p.until {
             Until::Ready => game.ready(),
             Until::After(s) => self.since.elapsed().as_secs_f32() >= s,
+            Until::Years(y) => game.year() >= self.year + y,
+            Until::World(w) => game.world() >= w,
             Until::Settled => game.settled(),
         };
         if !over {
             return Step::Go;
         }
         let shot = p.shot;
-        self.leave();
+        self.leave(game);
         self.enter(game, size);
         match shot {
             Some(name) => Step::Shot(name),
@@ -121,56 +241,152 @@ impl Script {
         }
     }
 
-    fn leave(&mut self) {
+    fn leave(&mut self, game: &mut Game) {
         let p = &self.phases[self.at];
         let v = &mut self.frames;
         let mut verdict = String::new();
+        let gpu = game.journal.take_phase();
+        if p.table {
+            self.tables.push((p.name.clone(), quantile(v, 0.5), gpu));
+        }
         if let Some(from) = p.judged {
-            v.drain(..from.min(v.len()));
+            // `quantile` hat sortiert: für Phasen mit Anlauf vorher kürzen.
+            if from > 0 && !p.table {
+                v.drain(..from.min(v.len()));
+            }
             let (p95, max) = (quantile(v, 0.95), quantile(v, 1.0));
             if v.len() < 10 {
                 self.failures.push(format!("{}: nur {} Bilder, Fenster verdeckt?", p.name, v.len()));
             }
-            if max > MAX_MS || p95 > P95_MS {
+            if self.judge && (max > MAX_MS || p95 > P95_MS) {
                 self.failures.push(format!("{}: p95 {p95:.1} ms, längstes Bild {max:.1} ms", p.name));
             }
             verdict = format!(" | geprüft ab Bild {from}");
         }
         eprintln!("{:>22}: {}{verdict}", p.name, describe(v));
         v.clear();
+        #[cfg(target_os = "macos")]
+        if let Act::Input(k) = p.act {
+            match crate::events::CASES[k].check(game) {
+                Ok(seen) => eprintln!("{:>22}  ok: {seen}", ""),
+                Err(e) => {
+                    eprintln!("{:>22}  FEHLT: {e}", "");
+                    self.failures.push(format!("{}: {e}", p.name));
+                }
+            }
+        }
+        if p.shot.is_some()
+            && let Some((at, before)) = &self.mark
+        {
+            let now = game.heights();
+            let (mut moved, mut sum) = (0, 0.0);
+            for (a, b) in before.iter().zip(&now) {
+                moved += ((a - b).abs() > 0.01) as usize;
+                sum += (a - b).abs();
+            }
+            let n = before.len() as f32;
+            let line = format!(
+                "Höhe am Strich {:.2}; Welt gegen vorher: {:.0} % der Zellen verändert, im Mittel {:.3} (Welteinheiten), Jahr {:.0}",
+                game.height_at(*at),
+                100.0 * moved as f32 / n,
+                sum / n,
+                game.year()
+            );
+            eprintln!("{:>22}  {line}", "");
+            game.journal.write(&line);
+        }
         self.at += 1;
         self.since = Instant::now();
+        self.year = game.year();
     }
 
     fn enter(&mut self, game: &mut Game, size: [u32; 2]) {
         let Some(p) = self.phases.get(self.at) else { return };
         game.journal.write(&format!("PHASE {}", p.name));
-        let middle = Vec2::new(size[0] as f32, size[1] as f32) * 0.5;
-        match p.name {
-            // Die Nahsicht ist die teuerste Ansicht.
-            "Start" => {
-                game.preset(2, true);
-                game.cursor = Some(middle);
+        match p.act {
+            Act::View(k) => {
+                game.preset(k, true);
+                game.cursor = Some(Vec2::new(size[0] as f32, size[1] as f32) * 0.5);
             }
-            "Strich" => game.begin_stroke(),
-            "Strich übernehmen" => game.end_stroke(),
-            "Zeitraffer" => {
+            Act::ExportView => game.export_view(),
+            Act::Stroke => {
+                if let Some(at) = game.pointer() {
+                    let at = Vec2::new(at.x, at.z);
+                    eprintln!("{:>22}  Höhe am Strich vorher {:.2}", "", game.height_at(at));
+                    self.mark = Some((at, game.heights()));
+                }
+                game.begin_stroke();
+            }
+            Act::StrokeEnd => game.end_stroke(),
+            Act::Approach(cut) => {
+                let mid = (cut.from + cut.to) * 0.5;
+                // Quer zum Durchlass, damit Fluss und Altarm nebeneinander liegen.
+                let along = cut.to - cut.from;
+                let target = glam::Vec3::new(mid.x, game.height_at(mid), mid.y);
+                let yaw = (-along.y).atan2(along.x);
+                game.camera.orbit = renderer::orbit::Orbit { target, dist: 9.0, yaw, pitch: 0.75 };
+                game.set_radius(0.6);
+                game.aim = Some(cut.from);
+            }
+            Act::Dig(_) => {
+                game.invert = true;
+                game.begin_stroke();
+            }
+            Act::Sweep => {
+                game.end_stroke();
+                game.aim = None;
+                game.cursor = None;
+            }
+            Act::Run => {
                 game.change_speed(1);
                 game.set_running(true);
             }
-            "Zeitraffer übernehmen" => game.set_running(false),
-            "Hänger" => {
+            Act::Pause => game.set_running(false),
+            Act::Hang => {
                 game.journal.event("absichtlicher Hänger");
                 std::thread::sleep(HANG);
             }
-            _ => {}
+            #[cfg(target_os = "macos")]
+            Act::Input(k) => crate::events::CASES[k].start(game),
+            Act::Nothing | Act::Drive => {}
         }
     }
 
+    /// Läuft der Teil, der in den Film gehört?
+    pub fn filming(&self) -> bool {
+        let start = self.phases.iter().position(|p| p.shot.is_some());
+        start.is_some_and(|k| self.at >= k)
+    }
+
+    /// Mittlere GPU-Zeit je Pass (Zeilen) und Phase (Spalten).
+    fn table(&self) -> String {
+        let mut passes: Vec<(&str, f64)> = Vec::new();
+        for (name, t) in self.tables.iter().flat_map(|t| &t.2) {
+            match passes.iter_mut().find(|p| p.0 == *name) {
+                Some(p) => p.1 = p.1.max(*t),
+                None => passes.push((name, *t)),
+            }
+        }
+        passes.retain(|p| p.1 >= 0.05);
+        passes.sort_by(|a, b| b.1.total_cmp(&a.1));
+        let row = |name: &str, cells: Vec<String>| format!("| {name} | {} |\n", cells.join(" | "));
+        let mut s = row("GPU im Mittel (ms)", self.tables.iter().map(|t| t.0.clone()).collect());
+        s += &row("---", vec!["---:".into(); self.tables.len()]);
+        s += &row("Bildzeit, Median", self.tables.iter().map(|t| format!("{:.1}", t.1)).collect());
+        for (pass, _) in passes {
+            let cell = |t: &(_, _, FrameTimes)| t.2.iter().find(|p| p.0 == pass).map_or(0.0, |p| p.1);
+            s += &row(pass, self.tables.iter().map(|t| format!("{:.2}", cell(t))).collect());
+        }
+        s
+    }
+
     pub fn result(self) -> anyhow::Result<()> {
+        if !self.tables.is_empty() {
+            eprint!("{}", self.table());
+        }
         anyhow::ensure!(self.at >= self.phases.len() || !self.failures.is_empty(), "vorzeitig geschlossen");
         anyhow::ensure!(self.failures.is_empty(), "nicht bestanden: {}", self.failures.join("; "));
-        eprintln!("bestanden");
+        eprintln!("{}", if self.judge { "bestanden" } else { "gemessen, ohne Urteil" });
         Ok(())
     }
 }

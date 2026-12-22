@@ -51,6 +51,8 @@ pub struct Journal {
     bundle_since: Instant,
     /// Summe der GPU-Zeiten je Pass und Zahl der gemessenen Bilder im Bündel.
     bundle_gpu: (FrameTimes, u32),
+    /// Dasselbe seit dem letzten `take_phase`.
+    phase_gpu: (FrameTimes, u32),
     /// Ereignisse im Bündel, nach ihrem Text vor der ersten Zahl oder Klammer.
     bundle_events: BTreeMap<String, u32>,
     all: Vec<f64>,
@@ -72,6 +74,7 @@ impl Journal {
             bundle: Vec::new(),
             bundle_since: now,
             bundle_gpu: Default::default(),
+            phase_gpu: Default::default(),
             bundle_events: BTreeMap::new(),
             all: Vec::new(),
         };
@@ -131,12 +134,13 @@ impl Journal {
 
     pub fn gpu(&mut self, times: Vec<(u64, FrameTimes)>) {
         for (serial, t) in times {
-            let (sums, frames) = &mut self.bundle_gpu;
-            *frames += 1;
-            for (name, ms) in &t {
-                match sums.iter_mut().find(|(n, _)| n == name) {
-                    Some((_, sum)) => *sum += ms,
-                    None => sums.push((name, *ms)),
+            for (sums, frames) in [&mut self.bundle_gpu, &mut self.phase_gpu] {
+                *frames += 1;
+                for (name, ms) in &t {
+                    match sums.iter_mut().find(|(n, _)| n == name) {
+                        Some((_, sum)) => *sum += ms,
+                        None => sums.push((name, *ms)),
+                    }
                 }
             }
             if let Some(f) = self.past.iter_mut().find(|f| f.serial == Some(serial)) {
@@ -187,12 +191,10 @@ impl Journal {
         }
         if now - self.bundle_since >= COLLECT {
             let mut line = format!("SAMMEL {}", describe(&mut std::mem::take(&mut self.bundle)));
-            let (mut gpu, frames) = std::mem::take(&mut self.bundle_gpu);
+            let mut gpu = mean(std::mem::take(&mut self.bundle_gpu));
             if let Some((_, total)) = gpu.iter().find(|(n, _)| *n == "gesamt").copied() {
                 gpu.retain(|(n, _)| *n != "gesamt");
-                let mean = 1.0 / frames as f64;
-                gpu.iter_mut().for_each(|(_, sum)| *sum *= mean);
-                line += &format!(" | GPU im Mittel {:.1} ms: {}", total * mean, top(&gpu));
+                line += &format!(" | GPU im Mittel {total:.1} ms: {}", all(&gpu));
             }
             let events = std::mem::take(&mut self.bundle_events);
             if !events.is_empty() {
@@ -202,6 +204,11 @@ impl Journal {
             self.write(&line);
             self.bundle_since = now;
         }
+    }
+
+    /// Mittlere GPU-Zeit je Pass seit dem vorigen Aufruf.
+    pub fn take_phase(&mut self) -> FrameTimes {
+        mean(std::mem::take(&mut self.phase_gpu))
     }
 
     fn report(&mut self, n: u64) {
@@ -225,6 +232,11 @@ impl Journal {
         self.write(&line);
         eprintln!("Bildzeiten: {}\nProtokoll: {}", &line[5..], self.path.display());
     }
+}
+
+fn mean((mut sums, frames): (FrameTimes, u32)) -> FrameTimes {
+    sums.iter_mut().for_each(|(_, sum)| *sum /= frames.max(1) as f64);
+    sums
 }
 
 trait TruncateFront {
@@ -262,6 +274,13 @@ fn slow_line<'a>(frames: impl Iterator<Item = &'a Frame> + Clone) -> String {
         line += " keine";
     }
     line
+}
+
+/// Alle Posten, der größte zuerst.
+fn all(items: &[(&'static str, f64)]) -> String {
+    let mut v = items.to_vec();
+    v.sort_by(|a, b| b.1.total_cmp(&a.1));
+    v.iter().map(|(name, t)| format!("{name} {t:.2}")).collect::<Vec<_>>().join(", ")
 }
 
 /// Die größten sieben Posten ab 0,5 ms.

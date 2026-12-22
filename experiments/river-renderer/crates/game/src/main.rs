@@ -1,17 +1,18 @@
 //! `riversim`: das Spiel (LIVE_PLAN.md § 5, Meilenstein M1). Fenster, Eingabe,
 //! Hauptschleife; alles Übrige steht in `game.rs`.
 //!
-//! Die Welt kommt vorerst aus der Attrappe (`mock.rs`), die einen Szenen-Export
-//! verformt. Der Hauptthread wartet nie auf sie: `Game::frame` holt nur ab, was
+//! Die Welt kommt aus `sim::LiveWorld` (Feature `bridge`) oder aus der Attrappe
+//! (`mock.rs`), die einen Szenen-Export verformt. Der Hauptthread wartet nie auf sie: `Game::frame` holt nur ab, was
 //! fertig ist.
 
 mod brush;
 mod camera;
+#[cfg(target_os = "macos")]
+mod events;
 mod game;
 mod journal;
 mod mock;
 mod script;
-mod source;
 mod takeover;
 
 use std::collections::HashSet;
@@ -33,11 +34,24 @@ use game::Game;
 use journal::Journal;
 use script::{Script, Step};
 
-const USAGE: &str = "riversim [<export>] [--check [sekunden] | --demo [ordner]] [--set name=wert]... [--shaders ordner]
-  <export>          Szenen-Export als Welt der Attrappe, oder ein Ordner mit mehreren Ständen
-                    derselben Welt als Folge; ohne Angabe eine kleine Testszene
-  --check [s]       Echtzeit-Prüfung im Fenster (Vorgabe 20 s): Fehler, wenn ein Bild über 100 ms
-                    dauert oder p95 über 33,3 ms liegt; die ersten 2 s stehen getrennt
+#[cfg(feature = "mimalloc")]
+#[global_allocator]
+static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
+const USAGE: &str =
+    "riversim [<export>] [--check [sekunden] | --demo [ordner] | --input] [--vsync 0] [--seed zahl] [--set name=wert]... [--shaders ordner]
+  ohne <export>     die echte Simulation, Seed 1337 (ohne Feature `bridge`: eine kleine Testszene)
+  <welt.rsworld>    die echte Simulation ab diesem Spielstand (nur mit Feature `bridge`)
+  <export>          Attrappe: ein Szenen-Export oder ein Ordner mit mehreren Ständen derselben Welt
+  --check [s]       Echtzeit-Prüfung im Fenster (Vorgabe 30 s): F1 bis F3 stehend und fahrend, mit
+                    Pass-Tabelle. Fehler, wenn ein Bild über 100 ms dauert oder p95 über 33,3 ms
+                    liegt; die ersten 2 s und 1 s nach jedem Wechsel der Ansicht zählen nicht
+  --cut x0,z0,x1,z1,s   mit „Absenken“ (Radius 0,6) in s Sekunden vom ersten zum zweiten Ort graben
+  --out ordner      Ablauf ohne Fenster, Bilder dorthin; mit --clip auch ein Film (ffmpeg)
+  --input           Eingabe-Prüfung im Fenster: Maus, Tasten, Trackpad (nur macOS)
+  --view 1|2|3      nur diese Ansicht prüfen
+  --vsync 0         ohne Bildsynchronisation; die Prüfung misst dann nur
+  --report-memory   Speicher-Aufstellung nach dem Lauf auch auf stderr
   --demo [ordner]   Strich und Zeitraffer vorspielen; mit Ordner ohne Fenster, Bilder dorthin
 Tasten
   linke Maustaste   Anheben (mit Shift Absenken)      Leertaste  Zeitraffer an/aus
@@ -45,14 +59,24 @@ Tasten
   Mausrad, + -      Abstand                           [ ]        Pinselradius
   W A S D           schwenken                         F1 F2 F3   Diorama, Tal, Nah
   F                 freier Flug (dazu Q E, Shift)     R          Shader neu laden
+  M                 Speicher-Aufstellung
 Protokoll der Bildzeiten: ~/Library/Logs/RiverSim/frames.log (RR_LOG)";
 
 struct Options {
     world: Option<PathBuf>,
+    #[cfg_attr(not(feature = "bridge"), allow(dead_code))]
+    seed: u32,
     switches: renderer::Switches,
     shaders: PathBuf,
     check: Option<f32>,
+    /// Nur diese Ansicht prüfen (0–2).
+    view: Option<usize>,
     demo: bool,
+    cut: Option<script::Cut>,
+    clip: bool,
+    input: bool,
+    vsync: bool,
+    memory: bool,
     /// Bilder der Vorführung hierhin, ohne Fenster.
     out: Option<PathBuf>,
 }
@@ -61,10 +85,17 @@ impl Options {
     fn parse(args: impl Iterator<Item = String>) -> anyhow::Result<Options> {
         let mut o = Options {
             world: None,
+            seed: 1337,
             switches: renderer::default_switches(),
             shaders: renderer::resources::shaders(),
             check: None,
+            view: None,
             demo: false,
+            cut: None,
+            clip: false,
+            input: false,
+            vsync: true,
+            memory: false,
             out: None,
         };
         let mut args = args.peekable();
@@ -74,11 +105,23 @@ impl Options {
                 "--check" => {
                     // Eine Zahl gehört zur Prüfung, alles andere ist die Welt.
                     let seconds = args.next_if(|v| v.parse::<f32>().is_ok()).map(|v| v.parse());
-                    o.check = Some(seconds.transpose()?.unwrap_or(20.0));
+                    o.check = Some(seconds.transpose()?.unwrap_or(30.0));
                 }
+                "--view" => {
+                    let k: usize = value().context("--view 1|2|3")?.parse()?;
+                    anyhow::ensure!((1..=3).contains(&k), "--view {k}: bekannt sind 1, 2, 3");
+                    o.view = Some(k - 1);
+                }
+                "--input" => o.input = true,
+                "--cut" => o.cut = Some(value().context("--cut x0,z0,x1,z1,sekunden")?.parse()?),
+                "--out" => o.out = Some(value().context("--out ordner")?.into()),
+                "--clip" => o.clip = true,
+                "--vsync" => o.vsync = value().context("--vsync 0|1")? != "0",
+                "--report-memory" => o.memory = true,
                 "--demo" => (o.demo, o.out) = (true, value().map(PathBuf::from)),
                 "--set" => o.switches.set_from_arg(&value().context("--set name=wert")?).map_err(anyhow::Error::msg)?,
                 "--shaders" => o.shaders = value().context("--shaders ordner")?.into(),
+                "--seed" => o.seed = value().context("--seed zahl")?.parse()?,
                 "--help" | "-h" => {
                     println!("{USAGE}");
                     std::process::exit(0);
@@ -93,7 +136,39 @@ impl Options {
     }
 
     fn script(&self) -> Option<Script> {
-        self.check.map(Script::check).or_else(|| self.demo.then(Script::demo))
+        if let Some(cut) = self.cut {
+            return Some(Script::cut(cut));
+        }
+        #[cfg(target_os = "macos")]
+        if self.input {
+            return Some(Script::input());
+        }
+        self.check.map(|s| Script::check(s, self.view, self.vsync)).or_else(|| self.demo.then(Script::demo))
+    }
+
+    fn source(&self) -> Box<dyn sim::WorldSource> {
+        #[cfg(feature = "bridge")]
+        if self.world.is_none() {
+            return Box::new(sim::LiveWorld::start(self.seed));
+        }
+        #[cfg(feature = "bridge")]
+        if let Some(file) = self.world.as_ref().filter(|w| w.is_file()) {
+            let mut live = sim::LiveWorld::start(self.seed);
+            sim::WorldSource::send(&mut live, sim::Command::Load(file.clone()));
+            return Box::new(live);
+        }
+        let world = self.world.clone();
+        Box::new(mock::Mock::start(move || {
+            let dir = match world {
+                Some(dir) => dir,
+                None => {
+                    let dir = std::env::temp_dir().join("rr-synth");
+                    scene::synth::write(&dir, 256)?;
+                    dir
+                }
+            };
+            mock::load(&dir)
+        }))
     }
 
     fn game(&self, gpu: Gpu, format: wgpu::TextureFormat, size: [u32; 2], scale: f32) -> Game {
@@ -107,32 +182,26 @@ impl Options {
         ));
         let gpu = Arc::new(gpu);
         let worker = takeover::Worker::start(gpu.clone(), self.switches.clone(), self.shaders.clone(), format);
-        let world = self.world.clone();
-        let source = mock::Mock::start(move || {
-            let dir = match world {
-                Some(dir) => dir,
-                None => {
-                    let dir = std::env::temp_dir().join("rr-synth");
-                    scene::synth::write(&dir, 256)?;
-                    dir
-                }
-            };
-            mock::load(&dir)
-        });
-        Game::new(gpu, Box::new(source), worker, format, size, scale, journal)
+        Game::new(gpu, self.source(), worker, format, size, scale, journal)
     }
 }
 
 fn main() -> anyhow::Result<()> {
     let options = Options::parse(std::env::args().skip(1))?;
+    if options.check.is_some() {
+        measure_alone(options.world.as_deref())?;
+    }
     if let Some(out) = options.out.clone() {
-        demo_offscreen(&options, &out)?;
+        offscreen(&options, &out)?;
     } else {
         let event_loop = EventLoop::new()?;
         event_loop.set_control_flow(ControlFlow::Poll);
         let mut app = App { script: options.script(), options, state: None, error: None };
         event_loop.run_app(&mut app)?;
         if let Some(s) = &mut app.state {
+            if app.options.memory {
+                s.game.report_memory();
+            }
             s.game.finish();
         }
         if let Some(e) = app.error {
@@ -145,15 +214,44 @@ fn main() -> anyhow::Result<()> {
     std::process::exit(0)
 }
 
-/// Vorführung ohne Fenster mit Wanduhr, höchstens 30 Bilder/s, damit sie den Rechner
-/// nicht unnötig heizt.
-fn demo_offscreen(options: &Options, out: &std::path::Path) -> anyhow::Result<()> {
+/// Bildzeiten taugen nur ohne fremde Last: Liegt neben dem Export die Schleuse der
+/// Entwickler (`exports/_abgabe/schwer.sh`, sonst `RR_GATE`), startet die Prüfung sich
+/// durch sie neu und meldet sich als Messung an. `RR_MESSUNG=1` heißt: schon geschehen.
+/// Das Spiel selbst kennt keine Sperre.
+#[cfg(unix)]
+fn measure_alone(world: Option<&std::path::Path>) -> anyhow::Result<()> {
+    use std::os::unix::process::CommandExt;
+    if std::env::var_os("RR_MESSUNG").is_some_and(|v| v == "1") {
+        return Ok(());
+    }
+    let beside = || {
+        let path = std::path::absolute(world?).ok()?;
+        let root = path.ancestors().find(|p| p.file_name().is_some_and(|n| n == "exports"))?;
+        Some(root.join("_abgabe/schwer.sh"))
+    };
+    let gate = std::env::var_os("RR_GATE").map(PathBuf::from).or_else(beside);
+    let Some(gate) = gate.filter(|g| g.is_file()) else { return Ok(()) };
+    let mut job = std::process::Command::new(&gate);
+    job.arg(std::env::current_exe()?).args(std::env::args_os().skip(1)).env("RR_MESSUNG", "1");
+    // Ersetzt diesen Prozess; kehrt nur bei einem Fehler zurück.
+    Err(job.exec()).with_context(|| format!("Schleuse {} nicht startbar", gate.display()))
+}
+
+#[cfg(not(unix))]
+fn measure_alone(_: Option<&std::path::Path>) -> anyhow::Result<()> {
+    Ok(())
+}
+
+/// Ablauf ohne Fenster mit Wanduhr, höchstens 30 Bilder/s, damit er den Rechner nicht
+/// unnötig heizt. Bilder und, mit `--clip`, ein Film in Echtzeit nach `out`.
+fn offscreen(options: &Options, out: &std::path::Path) -> anyhow::Result<()> {
     const SIZE: [u32; 2] = [1728, 1052];
     std::fs::create_dir_all(out)?;
     let gpu = Gpu::headless()?;
     let offscreen = Offscreen::new(&gpu.device, SIZE);
     let mut game = options.game(gpu, Offscreen::FORMAT, SIZE, 1.0);
-    let mut script = Script::demo();
+    let mut script = options.script().unwrap_or_else(Script::demo);
+    let mut film = None;
     loop {
         let now = Instant::now();
         let step = script.step(&mut game, SIZE, now);
@@ -161,6 +259,13 @@ fn demo_offscreen(options: &Options, out: &std::path::Path) -> anyhow::Result<()
             break;
         }
         game.frame(now, Duration::ZERO, &offscreen.view);
+        if options.clip && script.filming() {
+            let film = match &mut film {
+                Some(f) => f,
+                None => film.insert(Film::start(&out.join("clip.mp4"), SIZE)?),
+            };
+            film.push(&offscreen.read(game.gpu()))?;
+        }
         if let Step::Shot(name) = step {
             let file = out.join(format!("{name}.jpg"));
             let image =
@@ -172,8 +277,53 @@ fn demo_offscreen(options: &Options, out: &std::path::Path) -> anyhow::Result<()
         game.gpu().device.poll(wgpu::PollType::wait_indefinitely())?;
         std::thread::sleep(Duration::from_millis(33).saturating_sub(now.elapsed()));
     }
+    if let Some(f) = film {
+        f.finish()?;
+    }
+    if options.memory {
+        game.report_memory();
+    }
     game.finish();
     script.result()
+}
+
+/// Film mit 30 Bildern/s in Echtzeit: Dauert ein Bild länger, steht es im Film so lange.
+struct Film {
+    ffmpeg: std::process::Child,
+    started: Instant,
+    frames: u64,
+}
+
+impl Film {
+    fn start(file: &std::path::Path, size: [u32; 2]) -> anyhow::Result<Film> {
+        let raw = format!("-f rawvideo -pix_fmt rgba -s {}x{} -r 30 -i -", size[0], size[1]);
+        let ffmpeg = std::process::Command::new("ffmpeg")
+            .args(["-y", "-loglevel", "error"])
+            .args(raw.split(' '))
+            .args("-c:v libx264 -crf 20 -pix_fmt yuv420p".split(' '))
+            .arg(file)
+            .stdin(std::process::Stdio::piped())
+            .spawn()
+            .context("ffmpeg startet nicht")?;
+        Ok(Film { ffmpeg, started: Instant::now(), frames: 0 })
+    }
+
+    fn push(&mut self, rgba: &[u8]) -> anyhow::Result<()> {
+        use std::io::Write;
+        let due = (self.started.elapsed().as_secs_f64() * 30.0) as u64 + 1;
+        let pipe = self.ffmpeg.stdin.as_mut().expect("angelegt mit Leitung");
+        while self.frames < due {
+            pipe.write_all(rgba)?;
+            self.frames += 1;
+        }
+        Ok(())
+    }
+
+    fn finish(mut self) -> anyhow::Result<()> {
+        drop(self.ffmpeg.stdin.take());
+        anyhow::ensure!(self.ffmpeg.wait()?.success(), "ffmpeg ist gescheitert");
+        Ok(())
+    }
 }
 
 struct App {
@@ -190,6 +340,8 @@ struct State {
     keys: HashSet<KeyCode>,
     /// Rechte Maustaste gedrückt, letzter Ort des Zeigers.
     turning: bool,
+    /// Verdeckt oder minimiert.
+    hidden: bool,
     /// Bilder und Zeit seit dem letzten Titel.
     titled: (u32, Instant),
 }
@@ -222,12 +374,18 @@ impl ApplicationHandler for App {
                 }
                 s.redraw(now);
             }
-            _ => s.input(event, self.script.is_some(), el),
+            _ => s.input(event, self.script.is_some() && !self.options.input, el),
         }
     }
 
     fn about_to_wait(&mut self, _: &ActiveEventLoop) {
-        if let Some(s) = &self.state {
+        if let Some(s) = &mut self.state {
+            s.game.receive();
+            if s.hidden {
+                // Ohne Bild gibt es keinen Takt der Fläche: nicht im Leerlauf drehen.
+                s.game.suspend();
+                std::thread::sleep(Duration::from_millis(20));
+            }
             s.window.request_redraw();
         }
     }
@@ -237,9 +395,17 @@ impl State {
     fn new(el: &ActiveEventLoop, options: &Options) -> anyhow::Result<State> {
         let attributes = Window::default_attributes().with_title("RiverSim").with_maximized(true);
         let window = Arc::new(el.create_window(attributes)?);
-        let (gpu, screen) = Screen::new(window.clone(), window.inner_size().into(), true)?;
+        let (gpu, screen) = Screen::new(window.clone(), window.inner_size().into(), options.vsync)?;
         let game = options.game(gpu, screen.format(), screen.size(), window.scale_factor() as f32);
-        Ok(State { window, screen, game, keys: HashSet::new(), turning: false, titled: (0, Instant::now()) })
+        Ok(State {
+            window,
+            screen,
+            game,
+            keys: HashSet::new(),
+            turning: false,
+            hidden: false,
+            titled: (0, Instant::now()),
+        })
     }
 
     /// `scripted`: Ein Ablauf spielt, der Mensch darf nur schließen.
@@ -254,6 +420,7 @@ impl State {
             WindowEvent::KeyboardInput { event, .. } if event.physical_key == PhysicalKey::Code(KeyCode::Escape) => {
                 el.exit()
             }
+            WindowEvent::Occluded(hidden) => self.hidden = hidden,
             _ if scripted => {}
             WindowEvent::KeyboardInput { event, .. } => self.key(event),
             WindowEvent::ModifiersChanged(m) => g.invert = m.state().shift_key(),
@@ -302,6 +469,7 @@ impl State {
                 match code {
                     KeyCode::Space => g.toggle_running(),
                     KeyCode::KeyF => g.toggle_fly(),
+                    KeyCode::KeyM => g.report_memory(),
                     KeyCode::KeyR => g.reload_shaders(),
                     KeyCode::F1 => g.preset(0, false),
                     KeyCode::F2 => g.preset(1, false),
@@ -315,8 +483,8 @@ impl State {
             match c.as_str() {
                 "+" | "=" => g.camera.zoom(-12.0, 1.0),
                 "-" => g.camera.zoom(12.0, 1.0),
-                "[" => g.change_radius(-2.0),
-                "]" => g.change_radius(2.0),
+                "[" => g.change_radius(false),
+                "]" => g.change_radius(true),
                 "," => g.change_speed(-1),
                 "." => g.change_speed(1),
                 _ => {}

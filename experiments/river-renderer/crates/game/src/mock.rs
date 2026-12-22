@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, ensure};
 use scene::{Manifest, Scene};
 
-use crate::source::{Command, Dab, Packet, Stamp, Tool, Trigger, WorldSource};
+use sim::{Command, Dab, Packet, Stamp, Tool, Trigger, WorldSource};
 
 /// Genau die Felder des Datenvertrags (LIVE_PLAN.md § 2.2 und § 2.4). Alles andere
 /// aus dem Export fällt weg, damit niemand unbemerkt davon abhängt.
@@ -114,6 +114,8 @@ impl World {
         let first = stands.first().context("keine Welt")?;
         let cells = first.heights.len();
         ensure!(stands.iter().all(|s| s.heights.len() == cells), "Stände mit verschiedenen Gittern");
+        let bytes = |s: &Stand| s.scene.buffers.values().map(|b| b.bytes.len()).sum::<usize>() + cells * 8;
+        renderer::memory::cpu("Welt der Attrappe", stands.iter().map(bytes).sum());
         let start_year = first.scene.manifest.world.year;
         let stamp = Stamp { world: 1, state: 0, year: start_year };
         Ok(World { edit: vec![0.0; cells], start_year, stamp, stands })
@@ -147,6 +149,7 @@ impl World {
                         out.send(self.changed(Trigger::Settled)).ok()?;
                     }
                     Command::RequestFull => wanted = true,
+                    other => out.send(Packet::Error(format!("kann die Attrappe nicht: {other:?}"))).ok()?,
                 }
                 next = commands.try_recv().map_err(|_| RecvTimeoutError::Timeout);
             }

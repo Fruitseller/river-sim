@@ -1,4 +1,4 @@
-// Pinselkuppel: Linien als Bänder in Bildschirm-Pixeln, heller Kern, dunkler Halo.
+// Pinselanzeige: Linien als Bänder in Bildschirm-Pixeln, heller Kern, dunkler Halo.
 
 struct Out {
     @builtin(position) pos: vec4f,

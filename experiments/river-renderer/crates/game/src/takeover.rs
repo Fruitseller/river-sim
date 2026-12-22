@@ -11,12 +11,9 @@ use std::time::{Duration, Instant};
 use renderer::orbit::Ground;
 use renderer::{Gpu, Renderer, Switches};
 
-use crate::journal::{describe, ms, quantile};
-use crate::source::Stamp;
+use sim::Stamp;
 
-/// Einlauf des Wassers (s). Die Vorgabe des Renderers (8 s) kostet die GPU rund 1,8 s
-/// in einem Bild, und das bei jeder Übernahme; hier läuft die Strömung sichtbar an.
-const WARMUP: f32 = 0.0;
+use crate::journal::{describe, ms, quantile};
 
 /// So viele Bilder nach dem Tausch zählen zum Ruck.
 const WATCHED: u32 = 12;
@@ -57,19 +54,24 @@ impl Worker {
                 // Vor der ersten Welt steht noch ein Ladebild: deren Felder rechnet er samt GPU
                 // fertig. Später liefe das nur in die Bilder des alten Stands hinein.
                 let mut first = true;
+                let pool = renderer::pool::Pool::default();
                 for job in todo {
-                    let Job::Build { stamp, scene, size, since } = job else { continue };
+                    let Job::Build { stamp, scene, size, since } = job else {
+                        drop(job);
+                        renderer::memory::release_free_pages();
+                        continue;
+                    };
                     let started = Instant::now();
-                    let mut switches = switches.clone();
-                    let _ = switches.set("water_sim_warmup", WARMUP);
                     let built = Ground::new(&scene).and_then(|ground| {
                         let camera = renderer::Camera::from_scene(&scene.manifest.camera);
-                        let mut renderer = Renderer::new(&gpu, *scene, switches, &shaders, format, size)?;
+                        let mut renderer =
+                            pool.scope(|| Renderer::new(&gpu, *scene, switches.clone(), &shaders, format, size))?;
                         if std::mem::take(&mut first) {
                             renderer.first_frame(&gpu, &camera);
                         }
                         Ok(Built { stamp, renderer, ground, since, worker: started.elapsed() })
                     });
+                    renderer::memory::release_free_pages();
                     if out.send(built).is_err() {
                         return;
                     }
@@ -106,6 +108,10 @@ struct Watch {
     /// Meldet, wann die GPU mit dem ersten Bild fertig war.
     gpu: Receiver<Instant>,
     gpu_ms: Option<f64>,
+    /// Beginn und Ende des Strichs, der mit diesem Stand sichtbar wird.
+    stroke: Option<(Instant, Instant)>,
+    /// Ist das erste Bild eingereicht? Der Tausch kann schon zwischen zwei Bildern geschehen.
+    sent: bool,
     frames: u32,
     gap: f64,
 }
@@ -117,15 +123,23 @@ pub struct Log {
     worker: Vec<f64>,
     first_gpu: Vec<f64>,
     gap: Vec<f64>,
+    /// Loslassen bis sichtbar.
+    stroke: Vec<f64>,
     /// Bildabstände außerhalb der Übernahmen: ohne und mit rechnendem Worker.
     calm: [Vec<f64>; 2],
+    /// Beginn eines Strichs, dessen erste Höhe das nächste Bild zeigt.
+    pub touched: Option<Instant>,
+    touch: Option<(Instant, Receiver<Instant>)>,
+    /// Drücken bis zur ersten sichtbaren Änderung.
+    first_seen: Vec<f64>,
     /// Fertige Zeilen, der Aufrufer schreibt sie weg.
     pub lines: Vec<String>,
 }
 
 impl Log {
-    /// Vor dem ersten Bild des neuen Stands; `swap` = Dauer des Tauschs.
-    pub fn installed(&mut self, b: &Built, swap: Duration) {
+    /// Vor dem ersten Bild des neuen Stands; `swap` = Dauer des Tauschs, `stroke` = Strich,
+    /// den er zeigt.
+    pub fn installed(&mut self, b: &Built, swap: Duration, stroke: Option<(Instant, Instant)>) {
         self.close();
         let (stages, uploads) = b.renderer.build_times();
         let stages: Vec<_> = stages.iter().map(|(name, t)| format!("{name} {t:.0}")).collect();
@@ -141,24 +155,42 @@ impl Log {
             ms(swap),
         );
         let (_, gpu) = channel();
-        self.watch = Some(Watch { line, first: Instant::now(), record: 0.0, gpu, gpu_ms: None, frames: 0, gap: 0.0 });
+        self.watch = Some(Watch {
+            line,
+            first: Instant::now(),
+            record: 0.0,
+            gpu,
+            gpu_ms: None,
+            stroke,
+            sent: false,
+            frames: 0,
+            gap: 0.0,
+        });
     }
 
     /// Nach dem Einreichen jedes Bilds, `started` = Beginn seiner Aufzeichnung.
     pub fn submitted(&mut self, gpu: &Gpu, started: Instant) {
-        let Some(w) = self.watch.as_mut().filter(|w| w.frames == 0) else { return };
+        if let Some(begun) = self.touched.take() {
+            self.touch = Some((begun, finished(gpu)));
+        }
+        let Some(w) = self.watch.as_mut().filter(|w| !w.sent) else { return };
+        w.sent = true;
         w.first = started;
         w.record = ms(started.elapsed());
-        let (done, at) = channel();
-        w.gpu = at;
-        gpu.queue.on_submitted_work_done(move || {
-            let _ = done.send(Instant::now());
-        });
+        w.gpu = finished(gpu);
     }
 
     /// Abstand zum vorigen Bild; `busy` = der Worker rechnet.
     pub fn frame(&mut self, gap: Duration, busy: bool) {
-        let Some(w) = &mut self.watch else {
+        if let Some((begun, at)) = &self.touch
+            && let Ok(done) = at.try_recv()
+        {
+            let seen = ms(done - *begun);
+            self.lines.push(format!("Strich: erste sichtbare Änderung {seen:.0} ms nach dem Drücken"));
+            self.first_seen.push(seen);
+            self.touch = None;
+        }
+        let Some(w) = self.watch.as_mut().filter(|w| w.sent) else {
             let calm = &mut self.calm[busy as usize];
             // Genug für Perzentile, begrenzt für lange Sitzungen.
             if calm.len() < 100_000 {
@@ -181,6 +213,15 @@ impl Log {
             "{} | erstes Bild: Aufzeichnen {:.0} ms, GPU fertig nach {gpu}, längster Bildabstand {:.0} ms",
             w.line, w.record, w.gap
         ));
+        if let (Some((begun, ended)), Some(gpu)) = (w.stroke, w.gpu_ms) {
+            let seen = |from: Instant| ms(w.first - from) + gpu;
+            self.lines.push(format!(
+                "Strich, volles Detail: {:.0} ms nach dem Drücken, {:.0} ms nach dem Loslassen",
+                seen(begun),
+                seen(ended)
+            ));
+            self.stroke.push(seen(ended));
+        }
         self.first_gpu.extend(w.gpu_ms);
         self.gap.push(w.gap);
     }
@@ -189,10 +230,17 @@ impl Log {
     pub fn summary(&mut self) {
         self.close();
         self.lines.push(format!("Übernahmen: {}", self.worker.len()));
+        // Die erste Übernahme geschieht im Ladebild, nicht im laufenden Spiel.
+        let start = (!self.gap.is_empty()).then(|| self.gap.remove(0));
+        if let Some(t) = start {
+            self.lines.push(format!("  Bildpause beim Start: {t:.0} ms"));
+        }
         let rows = [
             ("Worker je Stand", &mut self.worker),
             ("erstes Bild auf der GPU", &mut self.first_gpu),
-            ("längster Bildabstand je Übernahme (Ruck)", &mut self.gap),
+            ("längste Bildpause je Übernahme im Spiel", &mut self.gap),
+            ("Drücken des Pinsels bis zur ersten sichtbaren Änderung", &mut self.first_seen),
+            ("Loslassen des Pinsels bis zum vollen Detail", &mut self.stroke),
         ];
         for (name, v) in rows {
             if !v.is_empty() {
@@ -207,4 +255,13 @@ impl Log {
             }
         }
     }
+}
+
+/// Meldet, wann die GPU mit allem bisher Eingereichten fertig ist.
+fn finished(gpu: &Gpu) -> Receiver<Instant> {
+    let (done, at) = channel();
+    gpu.queue.on_submitted_work_done(move || {
+        let _ = done.send(Instant::now());
+    });
+    at
 }
