@@ -70,10 +70,11 @@ impl BoulderPass {
         };
         let counts = buffer("boulder counts", BUCKETS as u64 * 4, U::STORAGE);
         let visible = buffer("boulder visible", instances.size() / 8, U::STORAGE);
+        let lifts = buffer("boulder lifts", instances.size() / 4, U::STORAGE);
         let args = buffer("boulder draw args", BUCKETS as u64 * 20, U::STORAGE | U::INDIRECT);
 
         let module = init.shaders.module(device, "passes/boulders/cull.wgsl")?;
-        let buffers = [instances, counter, &library.templates, &counts, &visible, &args];
+        let buffers = [instances, counter, &library.templates, &counts, &visible, &args, &lifts];
         let (layout, cull_group) = storage_group(device, "boulder cull", &buffers, 3, Vec::new());
         let layout = init.layouts.world(device, Some(&layout));
         let cull = ["cs_clear", "cs_count", "cs_offsets", "cs_write"]
@@ -83,9 +84,9 @@ impl BoulderPass {
         let (layout, draw_group) = storage_group(
             device,
             "boulders",
-            &[instances, &visible, &library.templates],
-            3,
-            relief.fracture_entries(3),
+            &[instances, &visible, &library.templates, &lifts],
+            4,
+            relief.fracture_entries(4),
         );
         let pipeline = GeometryPipeline {
             label: "boulders",

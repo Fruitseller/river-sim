@@ -9,8 +9,9 @@
 @group(3) @binding(0) var<storage, read> boulders: array<Boulder>;
 @group(3) @binding(1) var<storage, read> visible: array<u32>;
 @group(3) @binding(2) var<storage, read> meshes: array<Mesh>;
-@group(3) @binding(3) var fracture_tile: texture_3d<f32>;
-@group(3) @binding(4) var samp_repeat: sampler;
+@group(3) @binding(3) var<storage, read> lifts: array<vec2<f32>>;
+@group(3) @binding(4) var fracture_tile: texture_3d<f32>;
+@group(3) @binding(5) var samp_repeat: sampler;
 
 struct VsIn {
     @location(0) position_ao: vec4<f32>,
@@ -21,12 +22,13 @@ struct VsIn {
 
 struct VsOut {
     @builtin(position) pos: vec4<f32>,
-    @location(0) world: vec3<f32>,
+    @location(0) world: vec3<f32>,                      // ohne V, wie Gelände und Fels gebacken sind
     @location(1) normal: vec3<f32>,
     @location(2) tone: vec3<f32>,
     @location(3) shade: vec4<f32>,                      // ao, up, edge, Nässe
     @location(4) local: vec3<f32>,
     @location(5) @interpolate(flat) face_scale: vec2<f32>,
+    @location(6) @interpolate(flat) lift: vec2<f32>,    // V jetzt, im Vorbild
 }
 
 fn lithos_octa(e: vec2<f32>) -> vec3<f32> {
@@ -54,10 +56,12 @@ fn vs_main(in: VsIn, @builtin(instance_index) k: u32) -> VsOut {
     o.normal = r * lithos_octa(in.normal);
     let c = in.color_face.rgb;
     o.tone = tone.rgb * tone.rgb * (2.0 * c * c);
-    let wet = 1.0 - smoothstep(0.0, 0.03, o.world.y - b.level);
+    o.lift = lifts[k];
+    let y = o.world.y + o.lift.x;
+    let wet = 1.0 - smoothstep(0.0, 0.03, y - b.level);
     o.shade = vec4<f32>(in.position_ao.w, in.up_edge, wet);
     o.face_scale = vec2<f32>(round(in.color_face.a * 5.0), b.scale);
-    o.pos = frame.view_proj * vec4<f32>(o.world, 1.0);
+    o.pos = frame.view_proj * vec4<f32>(o.world.x, y, o.world.z, 1.0);
     return o;
 }
 
@@ -92,7 +96,8 @@ fn fs_main(in: VsOut) -> GBufferOut {
     let wet = in.shade.w;
     c *= mix(1.0, 0.50, wet);
     rough = mix(rough, 0.28, wet);
-    var s = geo_surface(in.world, n, c, rough, CLASS_ROCK);
+    var s = geo_surface(in.world + vec3<f32>(0.0, in.lift.x, 0.0), n, c, rough, CLASS_ROCK);
+    s.world_prev = in.world + vec3<f32>(0.0, in.lift.y, 0.0);
     s.flags = select(0u, 1u, wet > 0.5);
     s.instance = relief_shade_pack(in.shade.x, 1.0);
     return gbuffer_pack(s);

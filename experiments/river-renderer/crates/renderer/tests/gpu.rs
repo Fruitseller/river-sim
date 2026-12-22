@@ -1715,6 +1715,40 @@ fn the_canopy_carries_the_wind() {
     assert!(mean < 0.25, "Windschatten über dem Dach im Mittel {mean}");
 }
 
+/// Blöcke stehen auf dem verschobenen Gelände: Hebt `V` die ganze Welt und die Kamera mit
+/// ihr, decken sie dieselben Bildpunkte. Braucht die echte Welt, am kleinen Raster liegt keiner.
+#[test]
+fn boulders_ride_on_the_lift() {
+    let sets = ["vegetation=0", "clouds=0", "water=0", "taa=0", "render_scale=1", "dof=0", "bloom=0"];
+    let Some(mut t) = std::env::var_os("RR_GPU_TESTS").and_then(|_| export_rig(&sets)) else { return };
+    let scale = t.r.scene().manifest.world.height_scale;
+    let sim = t.r.scene().buffer("heights").unwrap().f32s().unwrap();
+    let camera = t.camera;
+    t.frame(&camera);
+    let mut covered = |v: f32, eye: f32| -> Vec<bool> {
+        let mut camera = camera;
+        camera.world_from_camera.w_axis.y += eye;
+        t.r.set_heights(&sim.iter().map(|h| h + v / scale).collect::<Vec<_>>());
+        let mut shot = |on: f32| {
+            t.r.switches.set("boulders", on).unwrap();
+            t.frame(&camera);
+            t.frame(&camera)
+        };
+        let (with, without) = (shot(1.0), shot(0.0));
+        let apart = |(a, b): (&[u8; 4], &[u8; 4])| (0..3).any(|c| a[c].abs_diff(b[c]) > 10);
+        with.as_chunks::<4>().0.iter().zip(without.as_chunks::<4>().0).map(apart).collect()
+    };
+    let (rest, raised, left) = (covered(0.0, 0.0), covered(0.8, 0.8), covered(0.0, 0.8));
+    let count = |a: &[bool]| a.iter().filter(|p| **p).count();
+    let shared = |a: &[bool], b: &[bool]| {
+        a.iter().zip(b).filter(|(a, b)| **a && **b).count() as f32 / count(a).max(count(b)).max(1) as f32
+    };
+    println!("Blöcke auf {} Bildpunkten, mit V deckungsgleich {:.2}", count(&rest), shared(&rest, &raised));
+    assert!(count(&rest) > 200, "keine Blöcke im Bild");
+    assert!(shared(&rest, &raised) > 0.8, "Blöcke folgen V nicht: {}", shared(&rest, &raised));
+    assert!(shared(&rest, &left) < 0.5, "die Kamerahöhe allein ändert nichts, der Test sieht V nicht");
+}
+
 /// Echter Export aus `RR_TEST_EXPORT` mit den Vorgaben und `sets`.
 fn export_rig(sets: &[&str]) -> Option<Rig> {
     Some(folder_rig(std::env::var_os("RR_TEST_EXPORT")?, sets))

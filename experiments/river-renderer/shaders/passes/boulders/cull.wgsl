@@ -1,6 +1,7 @@
 // Je Bild: Frustum und LOD aller Blöcke, dicht gepackte Listen je Mesh × Stufe
 // (zählen → Präfixsumme → schreiben), wie passes/vegetation/cull.wgsl.
 #import "passes/boulders/common.wgsl"
+#import "common/lift.wgsl"
 
 struct DrawArgs {
     index_count: u32,
@@ -16,6 +17,8 @@ struct DrawArgs {
 @group(3) @binding(3) var<storage, read_write> counts: array<atomic<u32>>;
 @group(3) @binding(4) var<storage, read_write> visible: array<u32>;
 @group(3) @binding(5) var<storage, read_write> args: array<DrawArgs>;
+// Je Platz in `visible`: V jetzt und im Vorbild. Einmal je Block, er steht starr.
+@group(3) @binding(6) var<storage, read_write> lifts: array<vec2<f32>>;
 
 // Größe in Pixeln, ab der eine Stufe gilt; darunter die nächste. Unter LAST weg.
 const LOD_PX: vec3<f32> = vec3<f32>(70.0, 24.0, 9.0);
@@ -25,7 +28,7 @@ const LAST_PX: f32 = 1.6;
 
 fn bucket(k: u32) -> u32 {
     let b = boulders[k];
-    let center = b.pos + vec3<f32>(0.0, 0.3 * b.scale, 0.0);
+    let center = b.pos + vec3<f32>(0.0, 0.3 * b.scale + lift_at(b.pos.xz).x, 0.0);
     let m = transpose(frame.view_proj);
     let planes = array<vec4<f32>, 5>(m[3] + m[0], m[3] - m[0], m[3] + m[1], m[3] - m[1], m[3]);
     for (var i = 0; i < 5; i++) {
@@ -81,6 +84,7 @@ fn cs_write(@builtin(global_invocation_id) id: vec3<u32>) {
             if (i < arrayLength(&visible)) {
                 // Stufe mitgeben: das Entpacken hängt am Mesh der Stufe.
                 visible[i] = id.x | ((b % LITHOS_LODS) << 28u);
+                lifts[i] = lift_at(boulders[id.x].pos.xz).xy;
             }
         }
     }
