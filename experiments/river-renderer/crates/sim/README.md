@@ -20,25 +20,24 @@ Zeitraffers. Schalter im Kopf von `examples/record.rs`.
 ## Was ein neuer Weltstand auf der CPU kostet
 
 n = 720, Seed 1337, `channel_res` 4096, 5 Läufe mit je neuem Stand, alt und neu im selben
-Lauf. Linux-VM mit 4 Kernen, nur als VERHÄLTNIS zu lesen, der Mac ist nicht gemessen
-(2026-12-22).
+Lauf (2026-12-22). Links M4 Max mit 16 Threads ohne Last, rechts eine Linux-VM mit 4 Kernen.
 
-| Schritt | Median ms | min–max |
-| --- | ---: | ---: |
-| Sim-Schritt, 200 Jahre (Vergleichsmaß) | 213 | 200–270 |
-| schnelles Paket: Höhe kopieren | 0,8 | 0,7–2,0 |
-| Frame-Felder in Swift (`prepare_frame`) | 246 | 205–275 |
-| alle Felder kopieren, `from_parts` | 20 | 20–40 |
-| davon `sim_flowWeight` (rechnet `computeRain` und stellt die Welt zurück) | 4,5 | 3,9–9,9 |
-| Gerinne allein (`channel::fields`) | 4558 | 4224–4689 |
-| Aue allein (`floodplain::fields`) | 2453 | 2395–2710 |
-| beide zusammen, Flüsse und Auengeschichte einmal gerechnet | 5373 | 5158–5891 |
-| Synthese-Vorbereitung (`synth::Prepared`) | 414 | 375–430 |
-| Wind (`wind::flow`) | 26 | 25–40 |
+| Schritt | M4 Max, Median ms | min–max | VM, Median ms | min–max |
+| --- | ---: | ---: | ---: | ---: |
+| Sim-Schritt, 200 Jahre (Vergleichsmaß) | 79 | 78–102 | 213 | 200–270 |
+| schnelles Paket: Höhe kopieren | 0,3 | 0,3–0,5 | 0,8 | 0,7–2,0 |
+| Frame-Felder in Swift (`prepare_frame`) | 76 | 72–77 | 246 | 205–275 |
+| alle Felder kopieren, `from_parts` | 6,7 | 6,5–8,4 | 20 | 20–40 |
+| davon `sim_flowWeight` (rechnet `computeRain` und stellt die Welt zurück) | 1,3 | 1,2–1,4 | 4,5 | 3,9–9,9 |
+| Gerinne allein (`channel::fields`) | 915 | 903–941 | 4558 | 4224–4689 |
+| Aue allein (`floodplain::fields`) | 767 | 750–773 | 2453 | 2395–2710 |
+| beide zusammen, Flüsse und Auengeschichte einmal gerechnet | 1185 | 1167–1194 | 5373 | 5158–5891 |
+| Synthese-Vorbereitung (`synth::Prepared`) | 144 | 143–147 | 414 | 375–430 |
+| Wind (`wind::flow`) | 12 | 11–12 | 26 | 25–40 |
 
 `sim_flowWeight` kostete 94 ms, solange es dafür die ganze Welt kopierte.
 
-Geteilt statt doppelt: 7011 → 5373 ms, 23 % weniger, bitgleich
+Geteilt statt doppelt: 1682 → 1185 ms auf dem Mac (30 % weniger), 7011 → 5373 ms auf der VM, bitgleich
 (`floodplain::tests::shared_past_equals_the_separate_paths`).
 
 ## Beenden
