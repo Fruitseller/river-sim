@@ -84,6 +84,7 @@ enum Ahead {
     Fields,
     Plants,
     Rest,
+    Sun,
     Done,
 }
 
@@ -142,14 +143,18 @@ impl Passes {
     /// Reihenfolge wie in `record`: wer liest, kommt nach dem, der schreibt. `true`: fertig.
     pub fn advance(&self, encoder: &mut wgpu::CommandEncoder, ctx: &FrameCtx, ms: f32) -> bool {
         // Das Licht fehlt hier: Es erbt den Stand des Vorgängers und zieht nach dem Tausch nach.
-        // Nur was der Vorgänger am Boden zeigt, hält die letzte Scheibe fest.
+        // Nur die Schattenhöhen rechnet die letzte Scheibe schon (2,5 ms), sie gehören jedem Stand
+        // selbst.
         let next = match self.ahead.get() {
             Ahead::Fields if self.fields.advance(encoder, ctx, ms) => Ahead::Plants,
             Ahead::Plants if self.vegetation.advance(encoder, ctx) => Ahead::Rest,
             Ahead::Rest => {
                 self.rest.record(encoder, ctx);
                 self.past_water.record(encoder, ctx);
-                self.fields.light().record_then(encoder, ctx);
+                Ahead::Sun
+            }
+            Ahead::Sun => {
+                self.fields.light().advance_sun(encoder, ctx);
                 Ahead::Done
             }
             stage => stage,
@@ -167,6 +172,7 @@ impl Passes {
     /// eigenen minus die des alten Stands (Sim-Raster, Welt-Y).
     pub fn glide_from(&mut self, old: &Passes, step: &[f32]) {
         self.terrain.glide_from(self.fields.relief(), &self.fields.drawn(), &old.fields.drawn(), step);
+        self.fields.light().glide_from(step);
     }
 
     /// Übernimmt, was über Bilder hinweg sammelt, s. `Renderer::continue_from`.
@@ -211,7 +217,6 @@ impl Passes {
         let height = self.fields.record(encoder, ctx);
         self.rest.record(encoder, ctx);
         self.past_water.record(encoder, ctx);
-        self.fields.light().record_then(encoder, ctx);
         ctx.trace.stage("Felder");
         // Vorgerechnet: Höhe und Bewuchs stehen, nur das Licht hat sie noch nicht gesehen.
         let ahead = ctx.world_dirty && self.ahead.get() == Ahead::Done;

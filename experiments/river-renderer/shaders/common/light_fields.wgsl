@@ -14,7 +14,7 @@ struct LightInfo {
     tree_map: mat4x4<f32>,  // Welt → Baum-Schattenkarte (Reverse-Z zur Sonne)
     tree_info: vec4<f32>,   // Texelkante, Tiefenbereich, 1 = gültig, Blende des indirekten Lichts
     shower: vec4<f32>,      // Schauer: Weg des Musters, Querlage, Weg seit dem vorigen Bild, Stärke
-    shower_axes: vec4<f32>, // Bezugshöhe des Musters, Unterkante der Decke (Welt-Y); z 1 = `field_then` gilt
+    shower_axes: vec4<f32>, // Bezugshöhe des Musters, Unterkante der Decke (Welt-Y); z 1 = die Felder `then_*` gelten
 }
 
 struct LightGlobals {
@@ -48,11 +48,14 @@ struct LightGlobals {
 @group(4) @binding(28) var prev_rad: texture_2d<f32>;
 
 @group(4) @binding(29) var fog_pool: texture_2d<f32>;       // Kaltluftseen, s. fog_pool.wgsl
-@group(4) @binding(31) var field_then: texture_2d<f32>;     // Licht des vorigen Stands am Boden, s. then.wgsl
+@group(4) @binding(31) var then_sun_h: texture_2d<f32>;     // `field_sun_h` des vorigen Stands
 @group(4) @binding(32) var field_top: texture_2d<f32>;      // `surface_top`: oberste Fläche samt Fels (Welt-Y)
 
 // Kronenfeld des vorigen Stands, solange der neue ausgleitet; ohne Vorgänger das eigene.
 @group(4) @binding(33) var field_crown_then: texture_2d<f32>;
+@group(4) @binding(34) var then_ground: texture_2d<f32>;    // Höhe und `surface_top` des vorigen Stands
+@group(4) @binding(35) var then_top: texture_2d<f32>;
+@group(4) @binding(36) var then_step: texture_2d<f32>;      // Sim-Höhe dieses Stands minus die des vorigen (Welt-Y)
 
 struct Sh3 {
     r: vec4<f32>,

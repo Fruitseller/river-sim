@@ -430,7 +430,7 @@ impl Renderer {
     pub fn carry(&self) -> Carry {
         let mut carry = Carry::of(&self.scene.manifest.world);
         carry.flora = Some(self.passes.vegetation.carry());
-        carry.ground = fields::rest::GroundCarry::of(&self.fields).ok();
+        carry.ground = fields::rest::GroundCarry::of(&self.fields, self.uniforms.sun_dir.truncate()).ok();
         carry.water = fields::past_water::WaterCarry::of(&self.fields).ok();
         carry.spray = self.fields.list("spray_emitters");
         carry.live = self.live.carry(self.uniforms.time.x);
@@ -656,6 +656,9 @@ impl Renderer {
         output: &wgpu::TextureView,
     ) -> Option<wgpu::SubmissionIndex> {
         self.trace.begin();
+        if self.settled() {
+            self.passes.fields.release_then();
+        }
         self.fit_targets(gpu, self.targets.output);
         if self.fields_state.is_none() {
             self.trace.event("erstes Bild des Stands");

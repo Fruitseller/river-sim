@@ -28,14 +28,23 @@ const PASS: &str = "fields/rest";
 pub struct GroundCarry {
     pub(super) height: wgpu::TextureView,
     heights: wgpu::TextureView,
-    /// Oberste Fläche samt Fels: für den Schatten, den er zeigte (`fields::light`).
+    /// Für den Bergschatten, den er zeigte (`fields::light`): oberste Fläche samt Fels,
+    /// Schattenhöhen und die Sonne, für die sie gelten.
     pub(super) top: wgpu::TextureView,
+    pub(super) sun_h: wgpu::TextureView,
+    pub(super) sun: glam::Vec3,
 }
 
 impl GroundCarry {
-    pub fn of(fields: &super::FieldStore) -> anyhow::Result<GroundCarry> {
+    pub fn of(fields: &super::FieldStore, sun: glam::Vec3) -> anyhow::Result<GroundCarry> {
         let view = |name| fields.get(name).map(|f| f.view);
-        Ok(GroundCarry { height: view("height")?, heights: view("heights")?, top: view("surface_top")? })
+        Ok(GroundCarry {
+            height: view("height")?,
+            heights: view("heights")?,
+            top: view("surface_top")?,
+            sun_h: view("sun_h")?,
+            sun,
+        })
     }
 }
 

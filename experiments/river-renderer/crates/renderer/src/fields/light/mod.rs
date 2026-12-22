@@ -4,7 +4,7 @@
 //!
 //! | Feld | Größe | Format | Inhalt |
 //! | --- | --- | --- | --- |
-//! | `sun_h` | 4096² Sonnenraum, 5 Mips | Rgba32Float | Schattenhöhe (Welt-Y) für vier Höhen auf der Sonnenscheibe |
+//! | `sun_h` | 4096² Sonnenraum, 5 Mips | Rgba32Float | Schattenhöhe (Welt-Y) für vier Höhen auf der Sonnenscheibe; je Stand eine eigene, die des vorigen bleibt gebunden |
 //! | `horizon` | 2048² | Rgba32Uint | 16 Horizontwinkel à 8 Bit (unabhängig von der Sonne) |
 //! | `irr_sky_*` | 2048² | 3 × Rgba16Float | SH L1 des sichtbaren Himmels je Farbkanal |
 //! | `irr_gi_*` | 1024² | 3 × Rgba16Float | SH L1 der Abstrahlung sichtbarer Hänge |
@@ -14,7 +14,6 @@
 //! | `cloud_od` | 640² × 40 | R32Float 3D | optische Tiefe der Kumuli zur Sonne, geschert |
 //! | `cloud_bank` | 512² | Rgba16Float | Hangwolken: Kondensat, Niveau, Feuchte, Gelände |
 //! | `shower_map` | 1024 × 256, 7 Mips | Rgba16Float | Schauer im Windsystem: Sonne, Trocknung, Nachlauf, Regen; nur mit `shower` |
-//! | `then` | 2 × 2048² | R8Unorm | Sonnensicht am Boden im abgelösten Stand, dann ihr Unterschied zur eigenen; ohne Vorgänger 1² |
 //! | `air_scatter`, `air_transmit` | Bild/9 × 128 Scheiben | 2 × Rgba16Float 3D | Luft vor der Kamera, je Bild |
 //!
 //! Gerechnet wird einmal je Weltstand; bei einem Schalter nur, was daran hängt
@@ -28,13 +27,14 @@ mod indirect;
 mod tree_shadow;
 
 use crate::memory::Tracked;
-use std::cell::{Cell, RefCell};
+use std::cell::Cell;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use glam::{Vec2, Vec3, Vec4};
 
 use crate::fields::fade::Fade;
+use crate::fields::rest::GroundCarry;
 use crate::fields::{Dirty, Field, world_rect};
 use crate::frame::{self, ALL, FrameCtx, FrameUniforms, PassInit, storage_entry};
 use crate::switches::{Switch, Switches};
@@ -126,13 +126,14 @@ const STAGES: &[(&str, &[&str], &[&str])] = &[
     ("fields/sky-luts", &["sun_elevation", "sun_azimuth", "air_haze", "camera_kelvin"], &[]),
     ("fields/noise", &[], &[]),
     ("fields/cloud-shape", &[], &[]),
-    ("fields/sun_h", &["sun_elevation", "sun_azimuth", "sun_radius"], &["height"]),
+    (SUN_PASS, &["sun_elevation", "sun_azimuth", "sun_radius"], &["height"]),
     ("fields/fog-pool", &[], &["height"]),
-    ("fields/cloud-bank", &["cloud_base"], &["height", "fields/sun_h"]),
+    ("fields/cloud-bank", &["cloud_base"], &["height", SUN_PASS]),
     (CLOUD_OD_PASS, CLOUD_OD_SWITCHES, &["fields/cloud-shape", "fields/cloud-bank"]),
     // Nur mit `shower` (`LightField::record`).
     (SHOWER_PASS, &["shower_length", "shower_width", "shower_rain_edge"], &[]),
 ];
+const SUN_PASS: &str = "fields/sun_h";
 const CLOUD_OD_PASS: &str = "fields/cloud-od";
 const SHOWER_PASS: &str = "fields/shower";
 
@@ -291,7 +292,7 @@ struct LightUniforms {
     tree_info: Vec4,
     /// S. `shower_uniform`.
     shower: Vec4,
-    /// x Bezugshöhe des Musters, y Unterkante der Decke (Welt-Y); z 1 = `then` gilt.
+    /// x Bezugshöhe des Musters, y Unterkante der Decke (Welt-Y); z 1 = die Felder des vorigen Stands gelten.
     shower_axes: Vec4,
 }
 
@@ -342,14 +343,27 @@ enum Slot {
     /// Ab hier Bindungen hinter den vorigen Ständen (`EXTRA_BINDING`).
     FogPool,
     Shower,
-    Then,
+    /// `sun_h` des vorigen Stands.
+    ThenSunH,
     /// Schreibt das Relief, kein Schritt hier.
     #[allow(dead_code)]
     Top,
     /// Kronenfeld des vorigen Stands (`FloraCarry`), kein Schritt schreibt es.
     #[allow(dead_code)]
     CrownThen,
+    /// Höhe, oberste Fläche und Bezugshöhe des vorigen Stands, s. `light_fields.wgsl`.
+    ThenGround,
+    ThenTop,
+    #[allow(dead_code)]
+    ThenStep,
 }
+const AIR_PASS: &str = "air/volume";
+/// Ziele der Luft, sie liest den Rest der Gruppe 4 wie das Bild.
+const AIR: &[Slot] = &[Slot::AirScatter, Slot::AirTransmit];
+/// Was der vorige Stand liefert, für den Bergschatten.
+const THEN: &[Slot] = &[Slot::ThenSunH, Slot::ThenGround, Slot::ThenTop];
+/// Liest kein Feld-Schritt und bindet es deshalb nicht: sonst hielte er es fest.
+const FOREIGN: &[Slot] = &[Slot::AirScatter, Slot::AirTransmit, Slot::ThenSunH, Slot::ThenGround, Slot::ThenTop];
 /// Zuerst die 2D-Felder, dann die 3D-Texturen, zuletzt der kachelnde Sampler.
 const SLOTS_2D: usize = 13;
 const SLOTS_3D: usize = 5;
@@ -361,7 +375,7 @@ const SETS: usize = 3;
 const PREV_BINDING: u32 = 4 + (SLOTS_2D + SLOTS_3D) as u32;
 /// Weitere 2D-Felder ab `Slot::FogPool`.
 const EXTRA_BINDING: u32 = PREV_BINDING + SET as u32;
-const EXTRAS: usize = 5;
+const EXTRAS: usize = 8;
 /// Eine Froxel-Säule je so viele Pixel, Scheiben in die Tiefe.
 const AIR_TILE: u32 = 9;
 const AIR_SLICES: u32 = 128;
@@ -377,9 +391,6 @@ const SHOWER_DECK: f32 = 22.0;
 /// Große Schritte laufen in so vielen Streifen.
 const STRIPS: u32 = 8;
 const BANK_RES: u32 = 512;
-/// `then`: 0,055 Einheiten je Texel, der Übergang dauert unter einer Sekunde.
-const THEN_RES: u32 = 2048;
-const THEN_PASS: &str = "fields/light-then";
 
 pub fn light_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
     let buffer = |binding, ty| wgpu::BindGroupLayoutEntry {
@@ -524,15 +535,13 @@ pub struct LightField {
     fades: [Fade; LATER.len()],
     /// Gehen die Stufen aus `LATER` diesmal über?
     fading: Cell<bool>,
-    /// Hält das Licht fest, das der Vorgänger zeigt; offen, bis gerechnet, und so lange
-    /// gehören ihm dessen Höhe und V.
-    then: RefCell<Option<Step>>,
-    /// Danach, mit dem neuen `sun_h`: der Unterschied.
-    then_step: RefCell<Option<Step>>,
-    /// Steht das Licht des Vorgängers fest?
-    then_known: Cell<bool>,
-    /// Für welche Sonne `sun_h` gerechnet ist (`sun_mark`), 0 = leer.
-    sun_mark: Arc<AtomicU32>,
+    /// Sonne, für die `sun_h` schon vor dem ersten Bild gerechnet ist.
+    sun_ahead: Cell<Option<Vec3>>,
+    /// Sonne, für die das `sun_h` des Vorgängers gilt.
+    then_sun: Option<Vec3>,
+    /// Seine Bezugshöhe gegen die eigene, geschrieben beim Tausch (`glide_from`).
+    then_step: wgpu::Texture,
+    gliding: Cell<bool>,
     /// Stufen ohne Weltbezug und ob ihr Ziel schon gefüllt ist (vom vorigen Renderer).
     timeless: [(&'static str, Arc<AtomicU32>); 2],
 }
@@ -588,7 +597,21 @@ impl LightField {
         let transmittance = tex("lut transmittance", [256, 64], 1, half);
         let multi = tex("lut multi", [32, 32], 1, half);
         let sky = tex("lut sky", [256, 256], 1, half);
-        let sun_h = tex("sun_h", [sun_res; 2], SUN_MIPS, wgpu::TextureFormat::Rgba32Float);
+        // Nie geteilt: Der Vorgänger zeigt sein Bild noch, während diese schon entsteht, und
+        // geht danach aus seiner in diese über.
+        let sun_h = device.texture_own(&wgpu::TextureDescriptor {
+            label: Some("sun_h"),
+            size: wgpu::Extent3d { width: sun_res, height: sun_res, depth_or_array_layers: 1 },
+            mip_level_count: SUN_MIPS,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba32Float,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING
+                | wgpu::TextureUsages::STORAGE_BINDING
+                | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+            texture_binding_view_dimension: None,
+        });
         // Je Stand: drei Farbkanäle Himmel, drei Abpraller, Abstrahlung.
         let sets: [Vec<wgpu::Texture>; SETS] = std::array::from_fn(|_| {
             let mut set: Vec<_> = (0..3).map(|_| tex("irr_sky", [SKY_RES; 2], 1, half)).collect();
@@ -607,22 +630,18 @@ impl LightField {
         let shower = tex("shower_map", SHOWER, SHOWER_MIPS, half);
         let fog_pool = tex("fog_pool", [BANK_RES; 2], 1, half);
         let cloud_bank = tex("cloud_bank", [BANK_RES; 2], 1, half);
-        // Nie geteilt: ein gebauter Renderer kann ungezeigt verfallen, während der gezeigte
-        // noch aus seiner Karte herübergleitet.
         let ground = init.carry.and_then(|c| c.ground.as_ref());
-        let then_res = if ground.is_some() { THEN_RES } else { 1 };
-        let [then_old, then] = ["light then old", "light then"].map(|label| {
-            device.texture_own(&wgpu::TextureDescriptor {
-                label: Some(label),
-                size: wgpu::Extent3d { width: then_res, height: then_res, depth_or_array_layers: 1 },
-                mip_level_count: 1,
-                sample_count: 1,
-                dimension: wgpu::TextureDimension::D2,
-                format: wgpu::TextureFormat::R8Unorm,
-                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::STORAGE_BINDING,
-                view_formats: &[],
-                texture_binding_view_dimension: None,
-            })
+        let n = if ground.is_some() { init.scene.manifest.world.n as u32 } else { 1 };
+        let then_step = device.texture_own(&wgpu::TextureDescriptor {
+            label: Some("light step"),
+            size: wgpu::Extent3d { width: n, height: n, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: single,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+            texture_binding_view_dimension: None,
         });
         let wrap = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("wrap"),
@@ -645,6 +664,9 @@ impl LightField {
         use wgpu::BufferUsages as U;
         let globals_size = 5 * 16;
         let whole = |t: &wgpu::Texture| t.create_view(&Default::default());
+        let empty = whole(&tex("leer", [1, 1], 1, half));
+        // Ohne Vorgänger liest sie niemand (`shower_axes.z`).
+        let of_then = |view: fn(&GroundCarry) -> &wgpu::TextureView| ground.map_or(&empty, view).clone();
         let bank = Bank {
             device: device.clone(),
             layout: init.layouts.light.clone(),
@@ -677,11 +699,14 @@ impl LightField {
             extra: [
                 whole(&fog_pool),
                 whole(&shower),
-                whole(&then),
+                of_then(|g| &g.sun_h),
                 init.fields.get("surface_top")?.view,
                 crown_then.view.clone(),
+                of_then(|g| &g.height),
+                of_then(|g| &g.top),
+                whole(&then_step),
             ],
-            dummy: [whole(&tex("leer", [1, 1], 1, half)), whole(&volume(device, "leer 3D", [1, 1, 1], half))],
+            dummy: [empty.clone(), whole(&volume(device, "leer 3D", [1, 1, 1], half))],
         };
         let table = buffer("sky table", 16 * 65 * 3 * 16, U::STORAGE);
 
@@ -776,7 +801,7 @@ impl LightField {
                     entries: &entries,
                 }),
                 // Die Luft liest kein Feld-Schritt: so hält auch keiner ein altes Volumen fest.
-                light: bank.group(&[written, &[Slot::AirScatter, Slot::AirTransmit]].concat(), globals, set, set),
+                light: bank.group(&[written, if pass == AIR_PASS { AIR } else { FOREIGN }].concat(), globals, set, set),
                 groups,
             });
         };
@@ -810,11 +835,11 @@ impl LightField {
         // Hüllhöhe des Geländes (shaders/fields/light/hull.wgsl, Bindung 10).
         let hull = init.fields.get("surface_top")?;
         let own = vec![out(&sun_h), Read(10, &hull.view, float)];
-        step(&mut steps, "fields/sun_h", &sun, "cs_scan", own, &[Slot::SunH], [1, sun_res, 1], 0);
+        step(&mut steps, SUN_PASS, &sun, "cs_scan", own, &[Slot::SunH], [1, sun_res, 1], 0);
         for m in 1..SUN_MIPS {
             let src = level(&sun_h, m - 1);
             let own = vec![Write(0, level(&sun_h, m), sun_h.format()), Read(1, &src, float)];
-            step(&mut steps, "fields/sun_h", &sun, "cs_mip", own, &[Slot::SunH], square(sun_res >> m), 0);
+            step(&mut steps, SUN_PASS, &sun, "cs_mip", own, &[Slot::SunH], square(sun_res >> m), 0);
         }
 
         let noise_mod = init.shaders.module(device, "fields/light/noise.wgsl")?;
@@ -897,22 +922,8 @@ impl LightField {
 
         let air_mod = init.shaders.module(device, "fields/light/air.wgsl")?;
         let own = vec![Volume(0, air[0].clone(), half), Volume(1, air[1].clone(), half)];
-        step(&mut steps, "air/volume", &air_mod, "cs_main", own, &[], air_groups(init.targets.size), 0);
+        step(&mut steps, AIR_PASS, &air_mod, "cs_main", own, &[], air_groups(init.targets.size), 0);
         let air = steps.pop().expect("gerade angelegt");
-
-        let height = init.fields.get("height")?;
-        let before = whole(&then_old);
-        let (mut then_first, mut then_step) = (None, None);
-        if let Some(old) = ground {
-            let module = init.shaders.module(device, "fields/light/then.wgsl")?;
-            let own = vec![out(&then_old), Read(1, &old.height, float), Read(2, &old.top, float)];
-            step(&mut steps, THEN_PASS, &module, "cs_old", own, &[Slot::Then], square(THEN_RES), 0);
-            then_first = steps.pop();
-            let own =
-                vec![out(&then), Read(1, &height.view, float), Read(2, &hull.view, float), Read(3, &before, float)];
-            step(&mut steps, THEN_PASS, &module, "cs_step", own, &[Slot::Then], square(THEN_RES), 0);
-            then_step = steps.pop();
-        }
 
         // Das indirekte Licht, je Stand dieselbe Folge: Horizonte → Himmelslicht →
         // je Abpraller Abstrahlung und Einsammeln, zuletzt die Abstrahlung des
@@ -970,7 +981,6 @@ impl LightField {
         }
 
         // `sun_h` liegt im Sonnenraum (`LightUniforms::sun_map`), nicht in `rect`.
-        let sun_mark = crate::pool::filled(&sun_h);
         init.fields.register("sun_h", Field::new(sun_h, rect));
         // Im Windsystem, ebenso (`SHOWER_RECT` in common/shower.wgsl).
         init.fields.register("shower_map", Field::new(shower, rect));
@@ -998,26 +1008,55 @@ impl LightField {
             fades,
             fading: Cell::new(false),
             trees,
-            then: RefCell::new(then_first),
-            then_step: RefCell::new(then_step),
-            then_known: Cell::new(false),
-            sun_mark,
+            sun_ahead: Cell::new(None),
+            then_sun: ground.map(|g| g.sun),
+            then_step,
+            gliding: Cell::new(false),
         })
     }
 
-    /// Hält fest, welches Licht der abzulösende Stand am Boden zeigt (`then`). `sun_h` gehört
-    /// beiden und trägt noch seinen Inhalt: deshalb vor dem ersten eigenen `record`, und einmal.
-    pub fn record_then(&self, encoder: &mut wgpu::CommandEncoder, ctx: &FrameCtx) {
-        let Some(step) = self.then.take() else { return };
+    /// Schattenhöhen eines noch nicht gezeigten Stands, wenn sein Gelände steht: im Tausch-Bild
+    /// wären sie der größte Einzelposten.
+    pub fn advance_sun(&self, encoder: &mut wgpu::CommandEncoder, ctx: &FrameCtx) {
         let sun = ctx.uniforms.sun_dir.truncate();
-        if self.sun_mark.load(Ordering::Relaxed) != sun_mark(sun) {
-            return;
-        }
         // Die Lage des Sonnenraums; alles übrige schreibt `record`.
         let info = LightUniforms::new(sun, sun_radius(ctx.switches), self.rect);
         self.queue.write_buffer(&self.bank.info, 0, bytemuck::bytes_of(&info));
-        run(encoder, ctx, THEN_PASS, &[&step]);
-        self.then_known.set(true);
+        self.run_stage(encoder, ctx, SUN_PASS);
+        self.sun_ahead.set(Some(sun));
+    }
+
+    /// Beim Tausch: Von hier an geht der Bergschatten des Vorgängers in den eigenen über.
+    /// `step`: eigene Bezugshöhe minus seine (Sim-Raster, Welt-Y).
+    pub fn glide_from(&self, step: &[f32]) {
+        let size = self.then_step.size();
+        if step.len() != (size.width * size.height) as usize {
+            return;
+        }
+        self.queue.write_texture(
+            self.then_step.as_image_copy(),
+            bytemuck::cast_slice(step),
+            wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(size.width * 4), rows_per_image: None },
+            size,
+        );
+        self.gliding.set(true);
+    }
+
+    /// Nach dem Übergang liest niemand mehr die Schattenhöhen des vorigen Stands.
+    pub fn release_then(&mut self) {
+        if !self.gliding.replace(false) {
+            return;
+        }
+        for slot in THEN {
+            self.bank.extra[*slot as usize - Slot::FogPool as usize] = self.bank.dummy[0].clone();
+        }
+        self.groups = shown_groups(&self.bank);
+        self.air.light = self.bank.group(AIR, true, 0, 0);
+    }
+
+    fn run_stage(&self, encoder: &mut wgpu::CommandEncoder, ctx: &FrameCtx, name: &'static str) {
+        let steps: Vec<_> = self.steps.iter().filter(|s| s.pass == name).collect();
+        run(encoder, ctx, name, &steps);
     }
 
     pub fn resize(&mut self, device: &wgpu::Device, targets: &crate::targets::Targets) {
@@ -1093,23 +1132,19 @@ impl LightField {
                 continue;
             }
             fresh.push(*name);
-            if *name == "fields/sun_h" {
-                self.sun_mark.store(sun_mark(u.sun_dir.truncate()), Ordering::Relaxed);
+            if *name == SUN_PASS && self.sun_ahead.take().is_some_and(|sun| same_sun(sun, u.sun_dir.truncate())) {
+                continue;
             }
             if *name == CLOUD_OD_PASS {
                 self.od_work.set(Some((0, drift)));
                 od_target = drift;
                 self.advance_cloud_od(encoder, ctx, STRIPS);
             } else {
-                let steps: Vec<_> = self.steps.iter().filter(|s| s.pass == *name).collect();
-                run(encoder, ctx, name, &steps);
+                self.run_stage(encoder, ctx, name);
                 if let Some(k) = LATER.iter().position(|l| l == name) {
                     self.fades[k].stop();
                 }
             }
-        }
-        if let Some(step) = self.then_step.take().filter(|_| self.then_known.get()) {
-            run(encoder, ctx, THEN_PASS, &[&step]);
         }
         // Die Lichtung über der Insel steht, die Wolken ziehen: nachrechnen, bevor es
         // auffällt, ein Streifen je Bild. In kleinen Schritten: der fertige Stand wechselt am
@@ -1167,7 +1202,9 @@ impl LightField {
         info.cloud = Vec4::new(shown.x, shown.y, work.x, work.y);
         info.shower = shower_uniform(ctx.switches, ctx.time, ctx.uniforms.time.y, self.rect[3]);
         info.shower_axes = Vec4::new(ctx.uniforms.grid.w + 1.0, SHOWER_DECK, 0.0, 0.0);
-        if self.then_known.get() && ctx.uniforms.settle.x < 1.0 {
+        // Bei einer anderen Sonne gälte sein Schatten nicht mehr.
+        let same = self.then_sun.is_some_and(|then| same_sun(then, u.sun_dir.truncate()));
+        if self.gliding.get() && same && ctx.uniforms.settle.x < 1.0 {
             info.shower_axes.z = 1.0;
         }
         let cam = ctx.camera;
@@ -1213,10 +1250,8 @@ fn drift_mark(drift: f32) -> u32 {
     drift.to_bits().max(1)
 }
 
-/// Sonnenrichtung als Marke von `sun_h`, auf 1e-4 genau.
-fn sun_mark(sun: Vec3) -> u32 {
-    let part = |v: f32| (v * 1e4).round() as i16 as u16 as u32;
-    (1 << 31) | ((part(sun.x) << 16) & 0x7fff_0000) | part(sun.z)
+fn same_sun(a: Vec3, b: Vec3) -> bool {
+    a.distance(b) < 1e-4
 }
 
 fn sun_radius(switches: &Switches) -> f32 {

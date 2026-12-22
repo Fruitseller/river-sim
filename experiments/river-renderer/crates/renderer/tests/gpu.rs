@@ -80,9 +80,9 @@ fn a_shared_successor_draws_like_a_fresh_renderer() {
     successor(true);
 }
 
-/// Nach der Übernahme eines Weltstands steht erst das geerbte Licht da: das Tausch-Bild
-/// rechnet nur den Sonnenschatten, der Rest folgt in Stücken und endet beim Licht eines
-/// frischen Renderers.
+/// Nach der Übernahme eines Weltstands steht erst das geerbte Licht da: Die Schattenhöhen sind
+/// schon vorher gerechnet, der Rest folgt in Stücken und endet beim Licht eines frischen
+/// Renderers.
 #[test]
 fn light_of_a_successor_follows_in_slices() {
     if std::env::var_os("RR_GPU_TESTS").is_none() {
@@ -132,7 +132,7 @@ fn light_of_a_successor_follows_in_slices() {
     }
     drop(retired);
     let running = |name: &str| (0..passes.len()).filter(|&k| passes[k].contains(&name)).collect::<Vec<_>>();
-    assert_eq!(running("fields/sun_h"), [0], "Schatten passen sofort zu den neuen Höhen");
+    assert!(running("fields/sun_h").is_empty(), "die Schattenhöhen stehen schon vor dem Tausch");
     let mut rest = Vec::new();
     for name in
         ["fields/cloud-bank", "fields/fog-pool", "fields/wind-shelter", "light/horizon", "light/irr_sky", "light/gi"]

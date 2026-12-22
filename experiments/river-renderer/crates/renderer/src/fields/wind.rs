@@ -310,7 +310,7 @@ impl Shelter {
                 self.fade.keep(encoder);
             }
             if !whole {
-                // Das Tausch-Bild gehört dem Sonnenschatten.
+                // Nicht im Tausch-Bild, es ist auch so das längste.
                 return;
             }
         }

@@ -176,11 +176,13 @@ Gruppe 1). Bauplan: `research/design-light.md`.
   Halbschatten wächst mit dem Werferabstand, Kaskaden gibt es nicht. Ein
   (max,+)-Scan je Zeile im Sonnenraum rechnet es exakt.
 - **Übernahme eines Weltstands:** Im Tausch-Bild ändert sich am Licht nichts, danach gleitet es
-  mit dem Gelände (`frame.settle`) in den neuen Stand. Bergschatten: `then`
-  (`fields/light/then.wgsl`) hält alte minus neue Sonnensicht am Boden fest, `then_sun` blendet
-  sie aus. Himmelslicht und Abpraller rechnen in den ersten Bildern in den Reserve-Stand und
-  blenden bis `settle` = 1 hinein (`indirect.rs`). Hangwolken, Kaltluftseen und Windschatten
-  mischt je Bild ein Rechenpass (`fields/fade.rs`), die Wolkentiefe folgt in kleinen Schritten.
+  mit dem Gelände (`frame.settle`) in den neuen Stand. Bergschatten: Jeder Stand hat sein
+  eigenes `sun_h` (340 MB), das des vorigen bleibt gebunden (`then_*` in
+  `common/light_fields.wgsl`), das Bild fragt beide gleich ab und mischt die Sonnensichten.
+  Gerechnet wird es vor dem Tausch. Himmelslicht und Abpraller rechnen in den ersten Bildern
+  in den Reserve-Stand und blenden bis `settle` = 1 hinein (`indirect.rs`). Hangwolken,
+  Kaltluftseen und Windschatten mischt je Bild ein Rechenpass (`fields/fade.rs`), die
+  Wolkentiefe folgt in kleinen Schritten.
 - **Farbe der Sonne** ist kein Regler: weißes Licht durch die Luft (`air_haze` =
   optische Dicke des Dunsts); `frame.sun_color` ist derselbe Wert auf Meereshöhe. Die
   Koeffizienten der Luft sind spektral für sRGB angepasst (`scripts/sky_coefficients.py`):

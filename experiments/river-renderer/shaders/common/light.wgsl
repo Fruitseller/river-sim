@@ -44,6 +44,10 @@ fn shade_point(world: vec3<f32>, normal: vec3<f32>) -> ShadePoint {
 // Rand (höchster Schatten). Unter h.w liegt ein Punkt im Kernschatten, über
 // h.x in voller Sonne.
 fn sun_heights(xz: vec2<f32>, lod: f32) -> vec4<f32> {
+    return sun_heights_of(field_sun_h, xz, lod);
+}
+
+fn sun_heights_of(map: texture_2d<f32>, xz: vec2<f32>, lod: f32) -> vec4<f32> {
     let rel = xz - light_info.sun_map.xy;
     let p = vec2<f32>(dot(rel, light_info.sun_axes.xy), dot(rel, light_info.sun_axes.zw));
     let edge = 0.5 * light_info.sun_map.w;
@@ -51,7 +55,7 @@ fn sun_heights(xz: vec2<f32>, lod: f32) -> vec4<f32> {
         return vec4<f32>(-1e3);
     }
     // Hinter der Insel (offenes Meer) fällt der Schatten linear weiter.
-    let h = textureSampleLevel(field_sun_h, samp_linear, p * light_info.sun_map.z + 0.5, lod);
+    let h = textureSampleLevel(map, samp_linear, p * light_info.sun_map.z + 0.5, lod);
     return h - max(p.x - edge, 0.0) * light_info.sun_tan;
 }
 
@@ -92,19 +96,46 @@ fn sun_query_y(world: vec3<f32>) -> f32 {
 
 // Ein Abgriff, für Luft und grobe Empfänger.
 fn sun_visibility_lod(world: vec3<f32>, lod: f32) -> f32 {
-    return disc_above(sun_horizon(sun_heights(world.xz, lod), sun_query_y(world)));
-}
-
-// Während das Gelände aus dem vorigen Stand herübergleitet, geht auch sein Bergschatten über:
-// `v` Sonnensicht im eigenen Stand, `ground` 1 am Boden … 0 hoch darüber. Der Unterschied zum
-// vorigen steht als Karte bereit (fields/light/then.wgsl).
-fn then_sun(v: f32, xz: vec2<f32>, ground: f32) -> f32 {
-    if (light_info.shower_axes.z == 0.0 || without_lift) {
+    let v = disc_above(sun_horizon(sun_heights(world.xz, lod), sun_query_y(world)));
+    let left = then_left();
+    if (left <= 0.0) {
         return v;
     }
-    let left = (1.0 - frame.settle.x) * ground * light_field_weight(xz);
-    let step = (255.0 * textureSampleLevel(field_then, samp_linear, sim_uv(xz), 0.0).x - 128.0) / 127.0;
-    return clamp(v + left * step, 0.0, 1.0);
+    return mix(v, disc_above(sun_horizon(sun_heights_of(then_sun_h, world.xz, lod), then_query_y(world))), left);
+}
+
+// --- Bergschatten des vorigen Stands. Während sein Gelände in das neue gleitet (`frame.settle`),
+// zeigt das Bild beide Sonnensichten, gemischt: sonst läge der Schatten der neuen Form schon auf
+// der alten, und alles wechselte in einem Bild. Beide Stände werden gleich abgefragt, jeder in
+// seinem Bezugsraum.
+
+// Anteil des vorigen Stands: 1 im Tausch-Bild … 0. Rechenpässe der Felder kennen nur den eigenen.
+fn then_left() -> f32 {
+    if (light_info.shower_axes.z == 0.0 || without_lift) {
+        return 0.0;
+    }
+    return 1.0 - frame.settle.x;
+}
+
+// Wie sun_query_y: gezeigte Höhe ohne die Verschiebung gegen DESSEN Sim-Höhen.
+fn then_query_y(world: vec3<f32>) -> f32 {
+    return world.y - lift_sim(world.xz).x - textureSampleLevel(then_step, samp_linear, sim_uv(world.xz), 0.0).r;
+}
+
+fn then_height(xz: vec2<f32>, lod: f32) -> f32 {
+    return textureSampleLevel(then_ground, samp_linear, sim_uv(xz), lod).r;
+}
+
+fn then_normal(xz: vec2<f32>, lod: f32) -> vec3<f32> {
+    let e = frame.field_rect.w / f32(textureDimensions(then_ground).x) * exp2(lod);
+    let dx = then_height(xz + vec2<f32>(e, 0.0), lod) - then_height(xz - vec2<f32>(e, 0.0), lod);
+    let dz = then_height(xz + vec2<f32>(0.0, e), lod) - then_height(xz - vec2<f32>(0.0, e), lod);
+    return normalize(vec3<f32>(-dx, 2.0 * e, -dz));
+}
+
+// Steht nur noch da, weil ein Aufrufer sie um `sun_visibility_lod` legt; die gleitet jetzt selbst.
+fn then_sun(v: f32, xz: vec2<f32>, ground: f32) -> f32 {
+    return v;
 }
 
 // Gelände-Schatten mit dem Halbschatten der ganzen Scheibe: die Klammer trägt
@@ -112,16 +143,21 @@ fn then_sun(v: f32, xz: vec2<f32>, ground: f32) -> f32 {
 // Streifen liegen am Boden um Werferabstand × Winkel auseinander, der Abstand
 // folgt aus der Breite der Klammer.
 fn terrain_sun_visibility(world: vec3<f32>) -> f32 {
-    return then_sun(baked_sun_visibility(world.xz, sun_query_y(world)), world.xz, 1.0);
+    let v = baked_sun(field_sun_h, world.xz, sun_query_y(world));
+    let left = then_left();
+    if (left <= 0.0) {
+        return v;
+    }
+    return mix(v, baked_sun(then_sun_h, world.xz, then_query_y(world)), left);
 }
 
-// Nur der eigene Stand; `y` in seinem Bezugsraum.
-fn baked_sun_visibility(xz: vec2<f32>, y: f32) -> f32 {
-    let h = sun_heights(xz, 0.0);
+// Nach den Schattenhöhen `map` eines Stands; `y` in seinem Bezugsraum.
+fn baked_sun(map: texture_2d<f32>, xz: vec2<f32>, y: f32) -> f32 {
+    let h = sun_heights_of(map, xz, 0.0);
     if (!sw_on(SW_SUN_PENUMBRA)) {
         return select(0.0, 1.0, y > 0.5 * (h.y + h.z));
     }
-    let near = sun_heights(xz, 3.0);
+    let near = sun_heights_of(map, xz, 3.0);
     let r = light_info.sun_disc.x;
     let dist = max(near.x - near.w, h.x - h.w) * light_info.sun_disc.z / (2.0 * r);
     let side = light_info.sun_axes.zw * dist * r;
@@ -130,7 +166,7 @@ fn baked_sun_visibility(xz: vec2<f32>, y: f32) -> f32 {
     for (var k = -2; k <= 2; k++) {
         let s = f32(k) * 0.4;
         let chord = sqrt(1.0 - s * s);
-        let u = sun_horizon(select(sun_heights(xz + side * s, 0.0), h, k == 0), y);
+        let u = sun_horizon(select(sun_heights_of(map, xz + side * s, 0.0), h, k == 0), y);
         sum += clamp(chord - u, 0.0, 2.0 * chord) * 0.5;
         weight += chord;
     }
@@ -291,33 +327,40 @@ fn wall_offset(n: vec3<f32>) -> vec3<f32> {
 // eigenen Leiste als beschattet.
 fn ground_sun_visibility(world: vec3<f32>, n: vec3<f32>) -> f32 {
     let s = ShadePoint(world, n, vec2<f32>(-1.0), CLASS_TERRAIN, 0u);
-    return then_sun(sun_visibility_lod(world + wall_clearance(s) + n * 0.04, 1.0), world.xz, 1.0);
+    return sun_visibility_lod(world + wall_clearance(s) + n * 0.04, 1.0);
 }
 
-// Höhe eines Punkts des Bilds im Bezugsraum der Schattenhöhen.
-fn shade_height(world: vec3<f32>) -> f32 {
-    let y = sun_query_y(world);
-    let left = 1.0 - frame.settle.x;
-    if (!gliding() || left <= 0.0) {
-        return y;
-    }
-    // Wo sich die Form ändert, steht noch der alte Fels da. Ragt der neue weiter heraus, läge
-    // der Punkt sonst in ihm, also in seinem Schatten.
-    let form = abs(textureSampleLevel(rest_field, samp_linear, sim_uv(world.xz), 0.0).x);
-    let top = textureSampleLevel(field_top, samp_linear, sim_uv(world.xz), 0.0).r;
-    return mix(y, max(y, top), smoothstep(0.02, 0.10, form) * min(4.0 * left, 1.0));
+// Mitten im Übergang steht die Form zwischen beiden Ständen: Ragt der Fels eines Stands weiter
+// heraus als der gezeigte, läge der Punkt in ihm, also in seinem Schatten. `y` rückt deshalb auf
+// die oberste Fläche `top` dieses Stands, wo sich die Form ändert, und umso mehr, je weiter das
+// Bild von ihm weg ist (`away` 0 … 1).
+fn out_of_rock(y: f32, xz: vec2<f32>, top: f32, away: f32) -> f32 {
+    let form = abs(textureSampleLevel(rest_field, samp_linear, sim_uv(xz), 0.0).x);
+    return mix(y, max(y, top), smoothstep(0.02, 0.10, form) * min(4.0 * away, 1.0));
 }
 
 fn sun_visibility(s: ShadePoint) -> f32 {
     // Entlang der Normalen angehoben: die Fläche beschattet sich nicht selbst.
     // Grobe Dreiecke schneiden zudem unter dem Höhenfeld durch, aus dem der
     // Schatten stammt; darunter liegt nie eine sichtbare Fläche.
-    let foot = shade_height(s.world);
-    let q = s.world.xz + wall_clearance(s).xz;
-    var v = baked_sun_visibility(q + s.normal.xz * 0.02, max(foot, surface_height(q)) + s.normal.y * 0.02);
-    // Kronen ragen aus dem Schatten des Bodens, für sie gilt gleich der neue Stand.
-    let above = foot - surface_height_lod(s.world.xz, 1.0);
-    v = then_sun(v, s.world.xz, select(1.0, 1.0 - smoothstep(0.1, 0.5, above), s.class_id == CLASS_VEGETATION));
+    let xz = s.world.xz;
+    let uv = sim_uv(xz);
+    let left = select(0.0, 1.0 - frame.settle.x, gliding());
+    var y = sun_query_y(s.world);
+    if (left > 0.0) {
+        y = out_of_rock(y, xz, textureSampleLevel(field_top, samp_linear, uv, 0.0).r, left);
+    }
+    let q = xz + wall_clearance(s).xz;
+    var v = baked_sun(field_sun_h, q + s.normal.xz * 0.02, max(y, surface_height(q)) + s.normal.y * 0.02);
+    if (then_left() > 0.0) {
+        let there = out_of_rock(then_query_y(s.world), xz, textureSampleLevel(then_top, samp_linear, uv, 0.0).r, 1.0 - left);
+        var r = xz;
+        if (s.class_id == CLASS_TERRAIN || s.class_id == CLASS_ROCK) {
+            r += wall_offset(then_normal(xz, 3.0)).xz;
+        }
+        let before = baked_sun(then_sun_h, r + s.normal.xz * 0.02, max(there, then_height(r, 0.0)) + s.normal.y * 0.02);
+        v = mix(v, before, left);
+    }
     if (v <= 0.0) {
         return 0.0;
     }

@@ -110,6 +110,11 @@ impl FieldStage {
         &self.light
     }
 
+    /// Der Übergang vom vorigen Stand ist zu Ende: gibt frei, was das Licht von ihm hält.
+    pub fn release_then(&mut self) {
+        self.light.release_then();
+    }
+
     /// Neue interne Auflösung: nur das Luft-Volumen hängt am Bild.
     pub fn resize(&mut self, device: &wgpu::Device, targets: &crate::targets::Targets) {
         self.light.resize(device, targets);
