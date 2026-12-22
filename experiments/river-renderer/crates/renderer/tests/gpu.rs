@@ -406,6 +406,51 @@ fn plants_follow_the_lift() {
     assert_eq!(feet(0.0).len(), flat.len(), "zurück auf null");
 }
 
+/// Synth-Szene aus `dir` mit Waldinseln; `shift` = ein anderer, ähnlicher Stand.
+fn islands(dir: &std::path::Path, shift: usize) -> scene::Scene {
+    let mut scene = scene::Scene::load(dir).unwrap();
+    let bytes = |v: f32| std::iter::repeat_n(v.to_le_bytes(), 64 * 64).flatten().collect::<Vec<u8>>();
+    for (name, v) in [("sim_veg", 0.9), ("sim_rain", 0.6), ("sim_barAge", -1.0)] {
+        scene.buffers.get_mut(name).unwrap().bytes = bytes(v);
+    }
+    let island = |k: usize| if cell_noise(k + shift, 64, 9) > -0.2 { 255 } else { 0 };
+    scene.buffers.get_mut("forest").unwrap().bytes = (0..64 * 64).map(island).collect();
+    scene
+}
+
+/// Der Nachfolger lässt seinen Vorgänger los: Zehn Übernahmen brauchen nicht mehr Speicher als drei.
+/// Allein laufen lassen (`RR_TEST_TAKEOVERS=1 cargo test … ten_takeovers`): Der Treiber zählt den
+/// ganzen Prozess, nebenher laufende Tests zählten mit.
+#[test]
+fn ten_takeovers_do_not_grow() {
+    if std::env::var_os("RR_TEST_TAKEOVERS").is_none() {
+        return;
+    }
+    let dir = std::env::temp_dir().join(format!("rr-gpu-test-zehn-{}", std::process::id()));
+    scene::synth::write(&dir, 64).unwrap();
+    let mut t = small_rig(islands(&dir, 0), &["clouds=0"]);
+    let camera = t.camera;
+    t.frame(&camera);
+    let megabytes = |t: &Rig| {
+        t.gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+        renderer::memory::driver_bytes(&t.gpu.device).unwrap_or(0) / 1_000_000
+    };
+    let (mut after, mut peak) = (vec![megabytes(&t)], 0);
+    for k in 1..=10 {
+        let (switches, shaders) = (t.r.switches.clone(), renderer::resources::shaders());
+        let (next, carry) = (islands(&dir, k % 2 * 2), Some(t.r.carry()));
+        let next = Renderer::following(&t.gpu, next, switches, &shaders, Offscreen::FORMAT, SIZE, carry).unwrap();
+        peak = peak.max(megabytes(&t));
+        drop(std::mem::replace(&mut t.r, next));
+        t.frame(&camera);
+        t.frame(&camera);
+        after.push(megabytes(&t));
+    }
+    println!("Speicher nach jeder Übernahme (MB): {after:?}, Spitze beim Bau {peak}");
+    assert!(after[10] <= after[3] + 20, "wächst: {after:?}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// Ausgleiten nach einem neuen Stand: am Anfang steht der alte Bestand, am Ende genau der, der
 /// ohne Übergang dastünde, dazwischen ändert sich jede Pflanze nur in der Größe.
 #[test]
@@ -415,16 +460,7 @@ fn the_stock_glides_into_the_next_state() {
     }
     let dir = std::env::temp_dir().join(format!("rr-gpu-test-ausgleiten-{}", std::process::id()));
     scene::synth::write(&dir, 64).unwrap();
-    let scene = |shift: usize| {
-        let mut scene = scene::Scene::load(&dir).unwrap();
-        let bytes = |v: f32| std::iter::repeat_n(v.to_le_bytes(), 64 * 64).flatten().collect::<Vec<u8>>();
-        for (name, v) in [("sim_veg", 0.9), ("sim_rain", 0.6), ("sim_barAge", -1.0)] {
-            scene.buffers.get_mut(name).unwrap().bytes = bytes(v);
-        }
-        let island = |k: usize| if cell_noise(k + shift, 64, 9) > -0.2 { 255 } else { 0 };
-        scene.buffers.get_mut("forest").unwrap().bytes = (0..64 * 64).map(island).collect();
-        scene
-    };
+    let scene = |shift: usize| islands(&dir, shift);
     type Stock = std::collections::HashMap<[u32; 2], f32>;
     // Ohne die Wiese: sie mischt ihre Felder und hat eigene Größen.
     let sets = ["clouds=0", "veg_meadow=0"];
