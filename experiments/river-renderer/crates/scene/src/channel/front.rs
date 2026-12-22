@@ -88,10 +88,16 @@ pub fn changes(n: usize, cell: f32, before: &State, after: &State) -> Option<Vec
             // Ein Überlauf beginnt erst, wenn der See voll ist.
             let wait = if fills && rising[way[0]] { RISE } else { 0.0 };
             let line = smooth(n, &way);
+            let column = |q: f32| (0.125 * width_cells(q) * cell).clamp(COLUMN[0], COLUMN[1]);
+            // Ein Bach, der im alten Bett weiterfließt, hält es bis zu seinem Spiegel nass.
+            let creek = way.iter().map(|&k| {
+                let near = around(n, at(n, k), at(n, k), 1.0).filter(|&o| other.area[o] >= MIN_FLOW);
+                near.map(|o| other.filled[o] + column(other.area[o])).fold(f32::MIN, f32::max)
+            });
+            let creek: Vec<f32> = creek.collect();
             for i in 1..way.len() {
                 let q = own.area[way[i]];
                 let half = 0.5 * width_cells(q);
-                let column = (0.25 * half * cell).clamp(COLUMN[0], COLUMN[1]);
                 let reach = half + 2.0;
                 for k in around(n, line[i - 1], line[i], reach) {
                     let p = at(n, k);
@@ -102,9 +108,9 @@ pub fn changes(n: usize, cell: f32, before: &State, after: &State) -> Option<Vec
                     }
                     best[k] = d;
                     let mix = |a: f32, b: f32| a + (b - a) * u;
-                    let level = mix(own.filled[way[i - 1]], own.filled[way[i]]) + column;
+                    let level = mix(own.filled[way[i - 1]], own.filled[way[i]]) + column(q);
                     let start = wait + seconds * mix(long[i - 1], long[i]) / long[way.len() - 1];
-                    let (full, empty) = (level, level - EMPTY);
+                    let (full, empty) = (level, mix(creek[i - 1], creek[i]).clamp(level - EMPTY, level));
                     let (from, to) = if fills { (empty, full) } else { (full, empty) };
                     if out[k].weight < 1.0 || out[k].start > 0.0 {
                         out[k] = Change { from, to, start, weight: (reach - d).min(1.0) };
@@ -303,6 +309,21 @@ mod tests {
         // Vor und hinter der Schleife fließt es weiter wie bisher, abseits ist nichts.
         for (i, j) in [(10, 40), (70, 40), (40, 55), (5, 5)] {
             assert_eq!(at(i, j).weight, 0.0, "{i},{j}");
+        }
+    }
+
+    #[test]
+    fn a_creek_keeps_flowing_in_the_drained_loop() {
+        let (before, mut after) = cut_loop();
+        let creek = land(&[[40, 70], [50, 70], [50, 41]]);
+        for k in (0..N * N).filter(|&k| creek.area[k] > 1.0) {
+            (after.area[k], after.receiver[k]) = (900.0, creek.receiver[k]);
+        }
+        let c = changes(N, CELL, &before.state(), &after.state()).unwrap();
+        // Über dem Bach ist das Bett leer, unter seiner Mündung steht noch dessen Wasser.
+        for (i, j, wet) in [(30, 50, false), (35, 70, false), (50, 65, true), (50, 50, true)] {
+            let (c, bed) = (c[j * N + i], after.heights[j * N + i]);
+            assert!(c.weight == 1.0 && c.to < c.from && (c.to > bed) == wet, "{i},{j}: {bed} {c:?}");
         }
     }
 
