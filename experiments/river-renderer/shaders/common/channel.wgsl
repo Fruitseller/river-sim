@@ -22,6 +22,7 @@ struct Channel {
     shore: f32,   // Abstand zur Uferlinie (Welt), negativ im Wasser, ab 4 gekappt
     side: f32,    // −1 Gleithang (Kiesbank) … +1 Prallhang
     riffle: f32,  // 0 Kolk … 1 Riffel
+    boil: f32,    // brodelndes Becken unter einem Fall: 1 am Aufprall … 0 (im Feld Riffel − 1)
 }
 
 fn channel_uv(xz: vec2<f32>) -> vec2<f32> {
@@ -31,7 +32,7 @@ fn channel_uv(xz: vec2<f32>) -> vec2<f32> {
 fn channel_at(xz: vec2<f32>) -> Channel {
     let uv = channel_uv(xz);
     let c = textureSampleLevel(channel_field, samp_linear, uv, 0.0);
-    return Channel(textureSampleLevel(water_level_field, samp_linear, uv, 0.0).r, c.r, c.g, c.b, c.a);
+    return Channel(textureSampleLevel(water_level_field, samp_linear, uv, 0.0).r, c.r, c.g, c.b, min(c.a, 1.0), max(c.a - 1.0, 0.0));
 }
 
 // Lage auf der Bank: 0 an der Uferlinie, 1 an der Kante zur Aue. Breite wie

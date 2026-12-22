@@ -350,10 +350,26 @@ impl Acc {
             * smoothstep(0.10, 0.4, st.half[0] + st.half[1]);
         let against = 0.5 * smoothstep(0.55, 0.95, b.side) * smoothstep(0.15, 0.4, st.speed);
         let foam = (st.foam.max(riffle) * lerp(0.55, 1.0, b.share)).max(against);
+        // Becken unter dem Fall: rund um den Aufprall, das Riffel trägt es als 1…2.
+        let reach = 1.1 * (st.half[0] + st.half[1]).max(0.05);
+        let boil = st.pool[1] * (-(st.pool[0].powi(2) + n * n) / (reach * reach)).exp();
+        let foam = foam.max(boil);
         let level = st.level - section::level_drop(st, b.shore);
         let t = section::tint(st, n);
         let half = 0.5 * (st.half[0] + st.half[1]);
-        let values = [b.side, st.riffle, v[0], v[1], foam, half, level, t[0], t[1], t[2], st.hold];
+        let values = [
+            b.side,
+            if boil > 0.02 { 1.0 + boil } else { st.riffle },
+            v[0],
+            v[1],
+            foam,
+            half,
+            level,
+            t[0],
+            t[1],
+            t[2],
+            st.hold,
+        ];
         for (s, v) in self.sum.iter_mut().zip(values) {
             *s += w * v;
         }
@@ -384,6 +400,7 @@ fn between(a: &Station, b: &Station, t: f32) -> Station {
         trib: l3(a.trib, b.trib),
         veil: [b.veil[0], l(a.veil[1], b.veil[1]), l(a.veil[2], b.veil[2])],
         hold: l(a.hold, b.hold),
+        pool: l2(a.pool, b.pool),
     }
 }
 

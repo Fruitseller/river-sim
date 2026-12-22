@@ -43,6 +43,8 @@ pub struct Station {
     pub veil: [f32; 3],
     /// Wie fest die Strömungssimulation hier dem analytischen Feld folgt (0…1).
     pub hold: f32,
+    /// Becken unter einem Fall: Abstand stromab vom Aufprall (Welt) und Stärke 0…1.
+    pub pool: [f32; 2],
 }
 
 /// Wasserbreite des größten Laufs (Zellen × `WATER_SHARE`), für Verhältnisse.
@@ -447,6 +449,7 @@ fn river(input: &Input, quality: &Quality, line: &Line, rivers: &[Vec<Station>])
             st.depth = lerp(0.012, st.depth, t);
         }
     }
+    plunge_pools(&mut out);
     // Stoffe ändern sich nur über lange Strecken; an der Mündung zählt der Lauf.
     let raw: Vec<Tint> = pts.iter().map(|p| quality.at(input, p[0], p[1])).collect();
     for c in 0..3 {
@@ -459,6 +462,28 @@ fn river(input: &Input, quality: &Quality, line: &Line, rivers: &[Vec<Station>])
     let at_end = out[near_end].tint;
     out[near_end..].iter_mut().for_each(|s| s.tint = at_end);
     Some(out)
+}
+
+/// Wo ein Fall endet, brodelt das Becken. Dieselben Stellen wie der Aufschlag in `spray`.
+fn plunge_pools(river: &mut [Station]) {
+    let mut drop = 0.0;
+    for k in 1..river.len() {
+        let (a, b) = (river[k - 1], river[k]);
+        let width = b.half[0] + b.half[1];
+        if smoothstep(0.35, 1.1, b.slope) * b.open > 0.05 {
+            drop += (a.level - b.level).max(0.0);
+            continue;
+        }
+        if drop > 0.25 && width >= 0.09 {
+            let strength = smoothstep(0.1, 2.5, drop) * (0.3 + 0.7 * (width / 0.6).min(1.0));
+            for s in river.iter_mut().filter(|s| (s.s - b.s).abs() < 4.0 * width) {
+                if strength > s.pool[1] {
+                    s.pool = [s.s - b.s, strength];
+                }
+            }
+        }
+        drop = 0.0;
+    }
 }
 
 /// Kanalbreite der Sim (`MeanderState.beltWidthCells`, an `sim_meander_width`

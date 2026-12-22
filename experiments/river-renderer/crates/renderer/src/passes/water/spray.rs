@@ -9,7 +9,7 @@ use crate::frame::{self, FrameCtx, PassInit, tex_entry};
 use crate::targets::HDR_FORMAT;
 
 /// Partikel je Quelle bei voller Stärke: Fall, Aufschlag, Felsküste.
-const COUNT: [f32; 3] = [120.0, 700.0, 40.0];
+const COUNT: [f32; 3] = [36.0, 520.0, 40.0];
 
 pub struct Spray {
     pipeline: wgpu::RenderPipeline,

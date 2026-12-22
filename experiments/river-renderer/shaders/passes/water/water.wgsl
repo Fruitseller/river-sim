@@ -270,7 +270,7 @@ fn breeze(air: Wind, xz: vec2<f32>, footprint: f32) -> Breeze {
             - textureSampleLevel(noise_tile, samp_repeat, k - vec2<f32>(h, 0.0), lod).g) / h;
         lost += 0.5 * smoothstep(1.0, 4.0, lod);
     }
-    let gain = 0.10 * min(air.mean, 1.0) + 2.2 * paw;
+    let gain = 0.10 * min(air.mean, 1.0) + 1.8 * paw;
     return Breeze(air.dir * steep * gain, paw * paw * (0.032 + 0.018 * lost), paw);
 }
 
@@ -669,6 +669,27 @@ fn fs_main(in: FullscreenOut) -> Out {
         w.slope += b.slope * seen;
         w.variance += b.variance * seen;
         paw = b.paw * min(seen, 1.0);
+    }
+    // Becken unter dem Fall: am Aufprall brodelt es, Ringe laufen aus und tragen Schaum,
+    // den die Strömung stromab zerreißt (Simulation).
+    let here = channel_at(e.xz);
+    if (here.boil > 0.02) {
+        let d = 0.03;
+        let grad = vec2<f32>(channel_at(e.xz + vec2<f32>(d, 0.0)).boil - channel_at(e.xz - vec2<f32>(d, 0.0)).boil,
+            channel_at(e.xz + vec2<f32>(0.0, d)).boil - channel_at(e.xz - vec2<f32>(0.0, d)).boil);
+        // Aus der Glocke zurück zum Abstand vom Aufprall.
+        let r = sqrt(-log(clamp(here.boil, 0.02, 0.999)));
+        let l = tile_lod(footprint, 1.3);
+        let rough = textureSampleLevel(noise_tile, samp_repeat, e.xz / 1.3 + 0.11 * sin(frame.time.x * vec2<f32>(1.3, 1.7)), l).g;
+        let phase = 8.5 * r - 5.0 * frame.time.x + 7.0 * (rough - 0.5);
+        let ring = smoothstep(0.45, 0.95, 0.5 + 0.5 * sin(phase)) * smoothstep(0.02, 0.12, here.boil) * smoothstep(0.25, 0.7, r);
+        let churn = smoothstep(0.55, 0.85, here.boil + 0.5 * (rough - 0.5));
+        let lacework = foam_net(e.xz, se.v, l);
+        w.slope += -grad / max(length(grad), 1e-3) * 0.30 * cos(phase) * smoothstep(0.02, 0.25, here.boil)
+            + churn * 1.1 * (vec2<f32>(rough, textureSampleLevel(noise_tile, samp_repeat, e.xz / 0.7 + 0.13 * sin(frame.time.x * vec2<f32>(2.1, 1.9)), l).b) - 0.5);
+        w.variance += 0.06 * churn;
+        foam = max(foam, max(churn * mix(0.55, 1.0, lacework), ring * smoothstep(0.35, 0.75, lacework) * 0.85));
+        aeration = max(aeration, smoothstep(0.05, 0.6, here.boil));
     }
     if (se.on > 0.0) {
         // Steile Fronten brechen, statt den Strand zu spiegeln: gedämpft, der Rest
