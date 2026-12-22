@@ -1,0 +1,387 @@
+//! Prüfung ohne Bewerter (`research/konzept-auengeschichte.md` §6): Lässt sich der
+//! frühere Lauf aus der HÖHE ablesen? Gemessen wird nur an `Shape`, dem Relief, wie
+//! es im Bild steht, gegen die Rohdaten der Sim (`sim_barAge`, `sim_oxbow_*`), nie
+//! gegen die eigenen Zwischenfelder. Deshalb gilt dasselbe Maß für jede Fassung.
+
+use super::{AueFields, TexelMap, bank_age, belt_nodes, blur, median, par_map, read};
+use crate::channel::Input;
+use crate::channel::network::dist;
+use crate::{Scene, SceneError};
+
+/// Relief der Aue auf einem Raster über dem Weltquadrat.
+pub struct Shape {
+    pub res: usize,
+    /// Kante eines Rasterpunkts und Ecke (Welt).
+    pub step: f32,
+    pub origin: [f32; 2],
+    /// `aue_relief` (Welt-Y).
+    pub relief: Vec<f32>,
+}
+
+impl Shape {
+    /// Zwei Punkte je Texel der Felder.
+    pub fn new(f: &AueFields) -> Shape {
+        let res = 2 * f.res;
+        let step = f.rect[3] / res as f32;
+        let at = |k: usize, c: usize| f.rect[c] + ([k % res, k / res][c] as f32 + 0.5) * step;
+        let relief = par_map(res * res, |k| read::aue_relief(f, [at(k, 0), at(k, 1)]));
+        Shape { res, step, origin: [f.rect[0], f.rect[1]], relief }
+    }
+}
+
+#[derive(Debug)]
+pub struct Report {
+    /// Punkte auf Kamm- und Senkenlinien ab einer Kanalbreite Länge.
+    pub points: usize,
+    /// (a) Anteil davon, der höchstens 20° neben der Richtung gleichen Alters der
+    /// Rohdaten läuft (Zufall 0,22), und Median der Abweichung (Grad, Zufall 45).
+    pub along: f32,
+    pub angle: f32,
+    /// (a) Median von |Δ ln Alter| eine halbe Breite längs der Linie durch das quer
+    /// dazu, aus den rohen Zellen (Zufall 1).
+    pub drift: f32,
+    /// (b) Anteil der Aue (Bänke und Altarme der Sim), der höchstens 0,3 Breiten
+    /// neben einer solchen Linie liegt.
+    pub legible: f32,
+    /// (b) Länge der Linien: Median und Summe (Kanalbreiten).
+    pub length: [f32; 2],
+    /// (c) Abstand zweier Kämme (Kanalbreiten): Quantile 25/50/75.
+    pub spacing: [f32; 3],
+    /// (d) Geschlossene Ringe.
+    pub rings: usize,
+    /// (e) „Welcher von zwei Punkten ist jünger?“ Anteil richtiger Antworten aus der
+    /// Höhe allein über `pairs` Paare mit Altersverhältnis über 3.
+    pub younger: f32,
+    pub pairs: usize,
+    /// (f) Anteil des Reliefs, der neben jeder Bank und jedem Altarm der Sim liegt.
+    pub invented: f32,
+}
+
+/// Ab diesem Hub (Welt-Y) nach beiden Seiten zählt ein Kamm als lesbar.
+const PROMINENCE: f32 = 0.004;
+
+pub fn check(scene: &Scene, shape: &Shape) -> Result<Report, SceneError> {
+    let input = Input::new(scene)?;
+    let n = input.n;
+    let age = bank_age(scene, n)?;
+    let nodes = belt_nodes(scene)?;
+    let width = median(nodes.iter().map(|m| m.1).collect()).unwrap_or(5.0);
+    let b = width * input.cell / shape.step;
+    let map = TexelMap { n: shape.res };
+    let scale = shape.step / input.cell;
+    // Rasterpunkt → Zellkoordinaten.
+    let cell = |p: [f32; 2]| p.map(|v| (v + 0.5) * scale - 0.5);
+    let texel = |k: usize| [(k % shape.res) as f32, (k / shape.res) as f32];
+
+    // Nur Formen bis etwa eine Kanalbreite: Mittelform und Stufen fallen heraus.
+    let fine = blur(&shape.relief, shape.res, 2);
+    let broad = blur(&fine, shape.res, (0.35 * b) as usize);
+    let form: Vec<f32> = fine.iter().zip(&broad).map(|(a, b)| a - b).collect();
+    let crests = lines(&form, shape.res, b, 1.0);
+    let floors = lines(&form, shape.res, b, -1.0);
+
+    // Aue nach den Rohdaten: 0 fern, 1 im Umkreis, 2 Bank oder Bett selbst.
+    let plain = plain(scene, &input, &age, &nodes)?;
+    let bank = |p: [f32; 2]| -> Option<f32> {
+        let c = cell(p).map(|v| v.round().clamp(0.0, n as f32 - 1.0) as i32);
+        let near = [[0, 0], [1, 0], [0, 1], [-1, 0], [0, -1]];
+        let cells = TexelMap { n };
+        let k = c[1] as usize * n + c[0] as usize;
+        near.into_iter().filter_map(|d| cells.at(k, d)).find(|&m| age[m] >= 0.0).map(|m| (age[m] + 200.0).ln())
+    };
+
+    let all: Vec<&Line> = crests.iter().chain(&floors).collect();
+    let points: Vec<([f32; 2], [f32; 2])> = all
+        .iter()
+        .flat_map(|l| l.points.iter().step_by(3))
+        .map(|&(k, normal)| (texel(k), normal))
+        .collect();
+    let mut angles: Vec<f32> = points
+        .iter()
+        .filter_map(|&(p, normal)| {
+            let g = raw_gradient(&age, n, cell(p))?;
+            let cos = (g[0] * normal[0] + g[1] * normal[1]).abs() / g[0].hypot(g[1]);
+            Some(cos.clamp(0.0, 1.0).acos().to_degrees())
+        })
+        .collect();
+    let drift = points
+        .iter()
+        .filter_map(|&(p, m)| {
+            let jump = |d: [f32; 2]| {
+                let at = |s: f32| bank([p[0] + s * 0.5 * b * d[0], p[1] + s * 0.5 * b * d[1]]);
+                Some((at(1.0)? - at(-1.0)?).abs())
+            };
+            let (across, along) = (jump(m)?, jump([-m[1], m[0]])?);
+            (across + along > 0.02).then(|| along / across.max(1e-3))
+        })
+        .collect();
+
+    // Abstand zur nächsten Linie über Dilatation im Quadrat reicht hier.
+    let mut near = vec![false; shape.res * shape.res];
+    let reach = (0.3 * b) as i32;
+    for &(k, _) in all.iter().flat_map(|l| &l.points) {
+        for d in (-reach..=reach).flat_map(|j| (-reach..=reach).map(move |i| [i, j])) {
+            if d[0] * d[0] + d[1] * d[1] <= reach * reach && let Some(m) = map.at(k, d) {
+                near[m] = true;
+            }
+        }
+    }
+    let class = |k: usize| {
+        let c = cell(texel(k)).map(|v| v.round().clamp(0.0, n as f32 - 1.0) as usize);
+        plain[c[1] * n + c[0]]
+    };
+    let (mut area, mut seen, mut volume, mut stray) = (0u32, 0u32, 0.0f64, 0.0f64);
+    for k in 0..shape.res * shape.res {
+        let c = class(k);
+        area += (c == 2) as u32;
+        seen += (c == 2 && near[k]) as u32;
+        volume += shape.relief[k].abs() as f64;
+        stray += if c == 0 { shape.relief[k].abs() as f64 } else { 0.0 };
+    }
+
+    let on_crest: std::collections::HashSet<usize> = crests.iter().flat_map(|l| &l.points).map(|p| p.0).collect();
+    let mut gaps: Vec<f32> = crests
+        .iter()
+        .flat_map(|l| l.points.iter().step_by(5))
+        .flat_map(|&(k, m)| [(k, m), (k, m.map(|v| -v))])
+        .filter_map(|(k, m)| {
+            let hit = |s: usize| {
+                let d = m.map(|v| (v * s as f32).round() as i32);
+                let q = map.at(k, d)?;
+                std::iter::once(q).chain(map.around(q)).any(|q| on_crest.contains(&q)).then_some(s as f32 / b)
+            };
+            ((0.12 * b) as usize..(2.0 * b) as usize).find_map(hit)
+        })
+        .collect();
+    let mut lengths: Vec<f32> = all.iter().map(|l| l.length / b).collect();
+    let (younger, pairs) = younger(&form, &broad, shape.res, b, &age, n, scale);
+    Ok(Report {
+        points: points.len(),
+        along: angles.iter().filter(|a| **a <= 20.0).count() as f32 / angles.len().max(1) as f32,
+        angle: quantile(&mut angles, 0.5),
+        drift: median(drift).unwrap_or(1.0),
+        legible: seen as f32 / area.max(1) as f32,
+        length: [quantile(&mut lengths, 0.5), lengths.iter().sum()],
+        spacing: [0.25, 0.5, 0.75].map(|q| quantile(&mut gaps, q)),
+        rings: rings(&form, shape.res, b),
+        younger,
+        pairs,
+        invented: (stray / volume.max(1e-9)) as f32,
+    })
+}
+
+fn quantile(v: &mut [f32], q: f32) -> f32 {
+    v.sort_by(f32::total_cmp);
+    v.get(((v.len().max(1) - 1) as f32 * q) as usize).copied().unwrap_or(0.0)
+}
+
+/// Eine Kamm- oder Senkenlinie: Rasterpunkte mit ihrer Quernormalen.
+struct Line {
+    points: Vec<(usize, [f32; 2])>,
+    length: f32,
+}
+
+/// Linien, auf denen `sign · form` quer ein Maximum hat und nach beiden Seiten um
+/// `PROMINENCE` fällt, ab einer Kanalbreite `b` Länge.
+fn lines(form: &[f32], n: usize, b: f32, sign: f32) -> Vec<Line> {
+    let map = TexelMap { n };
+    let reach = (0.5 * b) as usize;
+    let sample = |x: f32, y: f32| {
+        let (x, y) = (x.clamp(0.0, n as f32 - 1.001), y.clamp(0.0, n as f32 - 1.001));
+        let (i, j) = (x as usize, y as usize);
+        let (u, v) = (x - i as f32, y - j as f32);
+        let k = j * n + i;
+        sign * ((form[k] * (1.0 - u) + form[k + 1] * u) * (1.0 - v)
+            + (form[k + n] * (1.0 - u) + form[k + n + 1] * u) * v)
+    };
+    let crest = par_map(n * n, |k| {
+        let (i, j) = (k % n, k / n);
+        if i < 2 || j < 2 || i + 2 >= n || j + 2 >= n || sign * form[k] < 0.25 * PROMINENCE {
+            return None;
+        }
+        let h = |a: i32, b: i32| sign * form[(j as i32 + 2 * b) as usize * n + (i as i32 + 2 * a) as usize];
+        let c = h(0, 0);
+        let (xx, yy) = (h(1, 0) + h(-1, 0) - 2.0 * c, h(0, 1) + h(0, -1) - 2.0 * c);
+        let xy = 0.25 * (h(1, 1) + h(-1, -1) - h(1, -1) - h(-1, 1));
+        // Richtung der stärksten Krümmung nach unten.
+        let angle = 0.5 * (2.0 * xy).atan2(xx - yy) + std::f32::consts::FRAC_PI_2;
+        let m = [angle.cos(), angle.sin()];
+        let at = |s: f32| sample(i as f32 + s * m[0], j as f32 + s * m[1]);
+        if at(1.0) > c || at(-1.0) >= c {
+            return None;
+        }
+        let drop = |side: f32| (1..=reach).map(|s| c - at(side * s as f32)).fold(0.0, f32::max);
+        (drop(1.0) >= PROMINENCE && drop(-1.0) >= PROMINENCE).then_some(m)
+    });
+    let mut seen: Vec<bool> = crest.iter().map(Option::is_none).collect();
+    let mut out = Vec::new();
+    for start in 0..n * n {
+        if std::mem::replace(&mut seen[start], true) {
+            continue;
+        }
+        let mut line = vec![start];
+        let mut next = 0;
+        while next < line.len() {
+            for m in map.around(line[next]) {
+                if !std::mem::replace(&mut seen[m], true) {
+                    line.push(m);
+                }
+            }
+            next += 1;
+        }
+        // Eine schräge Linie hat ~√2 weniger Punkte als Länge; der Median reicht hier.
+        let length = 1.15 * line.len() as f32;
+        if length >= b {
+            let points = line.into_iter().map(|k| (k, crest[k].expect("Kamm"))).collect();
+            out.push(Line { points, length });
+        }
+    }
+    out
+}
+
+/// Gefälle von ln(Alter) aus den rohen Bankzellen im 7×7 um `c`, wo sie eine
+/// Richtung hergeben (Ebene erklärt die Hälfte der Streuung).
+fn raw_gradient(age: &[f32], n: usize, c: [f32; 2]) -> Option<[f32; 2]> {
+    let (ci, cj) = (c[0].round() as i32, c[1].round() as i32);
+    let mut v: Vec<[f32; 3]> = Vec::new();
+    for j in (cj - 3).max(0)..=(cj + 3).min(n as i32 - 1) {
+        for i in (ci - 3).max(0)..=(ci + 3).min(n as i32 - 1) {
+            let a = age[j as usize * n + i as usize];
+            if a >= 0.0 {
+                v.push([i as f32 - c[0], j as f32 - c[1], (a + 200.0).ln()]);
+            }
+        }
+    }
+    if v.len() < 14 {
+        return None;
+    }
+    let count = v.len() as f32;
+    let mean = [0, 1, 2].map(|k| v.iter().map(|p| p[k]).sum::<f32>() / count);
+    let cov = |a: usize, b: usize| v.iter().map(|p| (p[a] - mean[a]) * (p[b] - mean[b])).sum::<f32>() / count;
+    let (xx, xy, yy, xz, yz, zz) = (cov(0, 0), cov(0, 1), cov(1, 1), cov(0, 2), cov(1, 2), cov(2, 2));
+    let det = xx * yy - xy * xy;
+    if det < 0.3 || zz < 1e-5 {
+        return None;
+    }
+    let g = [(xz * yy - yz * xy) / det, (yz * xx - xz * xy) / det];
+    (g[0] * xz + g[1] * yz > 0.5 * zz).then_some(g)
+}
+
+/// Aue nach den Rohdaten je Zelle: 2 = Bank oder Bett eines Altarms, 1 = deren
+/// Umkreis (bis dahin darf Relief reichen), 0 = keine Aue.
+fn plain(scene: &Scene, input: &Input, age: &[f32], nodes: &[([f32; 2], f32)]) -> Result<Vec<u8>, SceneError> {
+    let n = input.n;
+    let mut out = vec![0u8; n * n];
+    let mut mark = |p: [f32; 2], r: f32, value: u8| {
+        for [i, j] in super::disc_texels(p, r, n) {
+            if (i as f32 - p[0]).hypot(j as f32 - p[1]) <= r {
+                let v = &mut out[j * n + i];
+                *v = (*v).max(value);
+            }
+        }
+    };
+    for k in (0..n * n).filter(|&k| age[k] >= 0.0) {
+        let p = [(k % n) as f32, (k / n) as f32];
+        mark(p, 3.7, 1);
+        mark(p, 0.5, 2);
+    }
+    if let (Some(cells), Some(starts)) = (scene.buffers.get("sim_oxbow_cell"), scene.buffers.get("sim_oxbow_strip_starts")) {
+        let (cells, starts) = (cells.f32s()?, starts.indices()?);
+        for line in starts.windows(2).filter(|s| s[1] - s[0] >= 20) {
+            for k in line[0] as usize..line[1] as usize {
+                let p = [cells[2 * k], cells[2 * k + 1]];
+                let near = nodes.iter().min_by(|a, b| dist(a.0, p).total_cmp(&dist(b.0, p)));
+                let width = near.map_or(5.0, |m| m.1).clamp(3.0, 10.0);
+                mark(p, 0.76 * width + 1.0, 1);
+                mark(p, 0.4 * width, 2);
+            }
+        }
+    }
+    // Der heutige Fluss gehört nicht dazu.
+    for (p, width) in nodes {
+        for [i, j] in super::disc_texels(*p, 0.5 * width, n) {
+            let v = &mut out[j * n + i];
+            if (i as f32 - p[0]).hypot(j as f32 - p[1]) <= 0.5 * width {
+                *v = (*v).min(1);
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// Senken, die ein Kamm rundum einschließt, bis zwei Quadratbreiten groß.
+fn rings(form: &[f32], n: usize, b: f32) -> usize {
+    let map = TexelMap { n };
+    let low = |k: usize| form[k] < 0.25 * PROMINENCE;
+    let mut seen: Vec<bool> = (0..n * n).map(|k| !low(k)).collect();
+    let mut count = 0;
+    for start in 0..n * n {
+        if std::mem::replace(&mut seen[start], true) {
+            continue;
+        }
+        let (mut stack, mut size, mut deepest) = (vec![start], 0u32, 0.0f32);
+        while let Some(k) = stack.pop() {
+            size += 1;
+            deepest = deepest.min(form[k]);
+            for d in [[1, 0], [-1, 0], [0, 1], [0, -1]] {
+                if let Some(m) = map.at(k, d) && !std::mem::replace(&mut seen[m], true) {
+                    stack.push(m);
+                }
+            }
+        }
+        count += (size as f32 > 0.02 * b * b && (size as f32) < 2.0 * b * b && deepest < -0.5 * PROMINENCE) as usize;
+    }
+    count
+}
+
+/// Paare roher Bankzellen mit Altersverhältnis über 3. Die Antwort kommt nur aus der
+/// Höhe im Umkreis einer halben Kanalbreite: junge Flächen haben schärfere Wälle und
+/// liegen tiefer.
+fn younger(form: &[f32], broad: &[f32], n: usize, b: f32, age: &[f32], cells: usize, scale: f32) -> (f32, usize) {
+    let energy = blur(&form.iter().map(|v| v * v).collect::<Vec<_>>(), n, (0.35 * b) as usize);
+    let banks: Vec<usize> = (0..age.len()).filter(|&k| age[k] >= 0.0).collect();
+    let score = |k: usize| {
+        let at = |c: usize| (((c as f32 + 0.5) / scale) as usize).min(n - 1);
+        let t = at(k / cells) * n + at(k % cells);
+        energy[t].max(0.0).sqrt() - 0.5 * broad[t]
+    };
+    let (mut right, mut count) = (0.0f32, 0);
+    for s in 0..20_000u64 {
+        let pick = |p: u64| banks[(s.wrapping_mul(p) % 1_000_003 % banks.len() as u64) as usize];
+        let (p, q) = (pick(0x9E37_79B1), pick(0x85EB_CA77));
+        let (a, c) = (age[p] + 100.0, age[q] + 100.0);
+        if a.max(c) < 3.0 * a.min(c) {
+            continue;
+        }
+        count += 1;
+        let (x, y) = (score(p), score(q));
+        right += if x == y { 0.5 } else { f32::from((x > y) == (a < c)) };
+    }
+    (right / count.max(1) as f32, count)
+}
+
+impl std::fmt::Display for Report {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        let pct = |v: f32| 100.0 * v;
+        writeln!(f, "Prüfung am Relief gegen die Rohdaten der Sim ({} Linienpunkte)", self.points)?;
+        writeln!(
+            f,
+            "  (a) längs gleichen Alters ±20°: {:.0} % (Zufall 22) · Abweichung Median {:.0}° (45) · Alterssprung längs/quer {:.2} (1)",
+            pct(self.along),
+            self.angle,
+            self.drift
+        )?;
+        writeln!(
+            f,
+            "  (b) Aue mit lesbaren Linien: {:.0} % · Linien Median {:.1} b, zusammen {:.0} b",
+            pct(self.legible),
+            self.length[0],
+            self.length[1]
+        )?;
+        let [lo, mid, hi] = self.spacing;
+        writeln!(f, "  (c) Abstand der Kämme: {mid:.2} b (Viertel {lo:.2}–{hi:.2}; Natur 0,5)")?;
+        writeln!(f, "  (d) geschlossene Ringe: {}", self.rings)?;
+        writeln!(f, "  (e) jünger/älter richtig: {:.0} % von {} Paaren (Zufall 50)", pct(self.younger), self.pairs)?;
+        write!(f, "  (f) Relief neben jeder Bank und jedem Altarm der Sim: {:.2} %", pct(self.invented))
+    }
+}

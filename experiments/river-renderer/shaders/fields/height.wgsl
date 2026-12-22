@@ -2,7 +2,6 @@
 #import "common/surface_coords.wgsl"
 #import "common/channel.wgsl"
 #import "common/aue.wgsl"
-#import "common/noise.wgsl"
 
 @group(3) @binding(0) var src: texture_2d<f32>;
 @group(3) @binding(1) var dst: texture_storage_2d<r32float, write>;
@@ -44,20 +43,12 @@ fn sim_surface(uv: vec2<f32>) -> f32 {
     return clamp(h, lo, hi) * frame.world.x;
 }
 
-// Letzte Schritte jeder Fassung: Rippen, Senken und Altarme der Aue, dann schneidet
-// sich das Gerinne ein. In dieser Reihenfolge hält `channel_carve` jede Rippe am Ufer
+// Letzte Schritte jeder Fassung: Uferwälle, Senken und Altarme der Aue, dann schneidet
+// sich das Gerinne ein. In dieser Reihenfolge hält `channel_carve` jeden Wall am Ufer
 // zwischen Bett und Uferwall.
 fn store(id: vec2<u32>, uv: vec2<f32>, h: f32) {
     let xz = frame.field_rect.xy + uv * frame.field_rect.w;
-    var y = h;
-    if (sw_on(SW_AUE_RELIEF)) {
-        // Rippen setzen stückweise aus: Hochwasser räumen sie, lückenlos läsen sie sich
-        // als Jahresringe. Die Mittelform (Altarme, junge Flächen) bleibt.
-        let a = aue_at(xz, 0.0);
-        let gone = smoothstep(0.62, 0.36, vnoise(xz * 0.75 + 19.0));
-        y += (aue_relief(xz) - 0.5 * a.amp * a.ridge * gone) * sw(SW_AUE_RELIEF);
-    }
-    textureStore(dst, id, vec4<f32>(channel_carve(y, xz), 0.0, 0.0, 0.0));
+    textureStore(dst, id, vec4<f32>(channel_carve(h + aue_relief(xz) * sw(SW_AUE_RELIEF), xz), 0.0, 0.0, 0.0));
 }
 
 fn dst_uv(id: vec2<u32>) -> vec2<f32> {

@@ -1,43 +1,48 @@
 //! Geschichte der Aue als Felder (Issue #344, `research/konzept-auengeschichte.md`),
-//! ohne GPU gerechnet und geprüft. Aus dem Bankalter der Sim werden Linien
-//! gleichen Alters (`iso`), aus `sim_oxbow_*` Altarme mit gemessener Resttiefe
-//! (`oxbow`), aus dem Welt-Seed eine Folge von Hochwassern (`chron`), daraus
-//! die mittlere Geländeform (`form`). Die Rippen selbst entstehen erst beim
-//! Lesen: `shaders/common/aue.wgsl`, in Rust gespiegelt in `read`.
+//! ohne GPU gerechnet und geprüft. Aus dem Bankalter der Sim werden Bankeinheiten mit
+//! ihren früheren Uferlinien (`lobes`), aus `sim_oxbow_*` Altarme in der Reihenfolge,
+//! in der ein Bett das andere gelöscht hat (`oxbow`), daraus die mittlere Geländeform
+//! (`form`). Die Uferwälle selbst entstehen erst beim Lesen:
+//! `shaders/common/aue.wgsl`, in Rust gespiegelt in `read`. `check` misst, ob sich
+//! der frühere Lauf aus der Höhe allein ablesen lässt.
 //!
 //! | Feld | Format | Kanäle |
 //! | --- | --- | --- |
-//! | `aue_time` | Rgba32Float, (2n)² | R Ablagerungsjahr, außerhalb der Bänke fortgesetzt · G Altersgradient (Jahre/Welt) · B Abstand zur Altersdiskordanz (Welt, + ältere Seite, auf ±1 gekappt) · A Spiegel des nächsten Flusses (Welt-Y) |
-//! | `aue_form` | Rgba16Float, (2n)² | R mittlere Höhenform (Welt-Y, addieren) · G Altarm-Lage (0 Achse, 1 Rand, 4 fern) · B Verlandung (0 offen … 1 verlandet, −1 kein Altarm) · A Deckung 0…1 (Bank oder Altarm, im Fluss 0) |
-//! | `aue_chron` | Rgba32Float, 4096×4 | Kanal = Stufe 0…3. Zeile 0 Phase zum Jahr, Zeile 1 Hub-Faktor und Zeile 2 Jahr je Ereignis · Zeile 3, Texel 0: Jahr min, Jahr max, T0, Jahr heute |
+//! | `aue_time` | Rgba32Float, (2n)² | R Ablagerungsjahr (im Altarm das Jahr des Abschnürens), außerhalb fortgesetzt · G Phase der Uferlinien (ganzzahlig = Wall, wächst zur älteren Seite, je Lappen eigener Bereich) · B Abstand zur Grenze gegen einen anderen Lappen (Welt, + ältere Seite, auf ±1 gekappt) · A Spiegel des nächsten Flusses (Welt-Y) |
+//! | `aue_form` | Rgba16Float, (2n)² | R mittlere Höhenform (Welt-Y, addieren) · G Altarm-Lage (0 Achse, 1 Rand, 4 fern) · B Verlandung (0 offen … 1 verlandet, −1 kein Altarm) · A Deckung 0…1 (Bank oder Altarm; im Fluss und am Steilhang 0) |
+//! | `aue_chron` | Rgba32Float, 4096×4 | Zeile 0–2: Höhe des Walls, Kanal = Stufe 0…3, Texel = Nummer des Walls in der Stufe (Zeile für Zeile) · Zeile 3, Texel 0: Jahr min, Jahr max, Zahl der Wälle, Jahr heute |
 //!
-//! Echt sind Lage und Verlauf jeder Rippe, Kante und jedes Altarms. Zahl und
-//! Höhe der Rippen sind gestaltet: die Sim kennt keine Hochwasser.
+//! Echt sind Lage und Verlauf jeder Uferlinie, Grenze und jedes Altarms. Gestaltet
+//! ist, WELCHE der vielen früheren Uferlinien einen Wall trägt (im Mittel jede halbe
+//! Kanalbreite, bevorzugt, wo das Ufer lange stand) und wie hoch er ist.
 
-mod chron;
+pub mod check;
 pub mod demo;
 mod form;
-mod iso;
+mod lobes;
 mod oxbow;
 pub mod read;
 
-pub use chron::Chronicle;
 pub use form::filtered_heights;
+pub use lobes::{Lobe, Shore};
 pub use oxbow::Arm;
 
-use crate::channel::{self, Input, Station, half_bits, lerp, march::march, station::width_cells};
+use crate::channel::{self, Input, Station, half_bits, lerp, march::march, smoothstep, station::width_cells};
 use crate::{Scene, SceneError};
 
 /// Breite und Höhe von `aue_chron`.
 pub const CHRON_SIZE: [usize; 2] = [4096, 4];
+/// Stufen der Uferlinien: Stufe L behält jeden 2^L-ten Wall.
+pub const LEVELS: usize = 4;
+/// Texel der Felder je Zelle der Sim.
+pub(crate) const RES_PER_CELL: usize = 2;
 /// Flüsse mit Mäandergürtel (`SimConfig.meanderBeltMinCells`, Zellen Einzugsgebiet).
 const BELT_MIN_Q: f32 = 2000.0;
+/// Kleinere Bäche schneiden keine Bank in zwei Lappen.
+const CUT_MIN_Q: f32 = 700.0;
 /// Bankfull-Tiefe je Kanalbreite (`SimConfig.meanderBeltDepthPerWidth`, Sim-Höhe
 /// je Welteinheit).
 const DEPTH_PER_WIDTH: f32 = 0.0021;
-/// Größter Sprung im Alter (Jahre je Zelle), der noch als stetig gilt, wo die
-/// Umgebung keinen Gradienten hergibt.
-const MIN_JUMP: f32 = 150.0;
 
 /// Die Felder über dem Weltquadrat der Sim-Raster, wie `channel::WaterFields`.
 pub struct AueFields {
@@ -54,15 +59,17 @@ pub struct AueFields {
 
 /// Kennzahlen für Prüfung und Protokoll, nicht für den Renderer.
 pub struct Info {
-    pub chronicle: Chronicle,
     /// Kanalbreite der Gürtelflüsse (Zellen, Median).
     pub width: f32,
-    /// Median des Altersgradienten junger Bänke (Jahre/Zelle).
-    pub gradient: f32,
+    pub lobes: Vec<Lobe>,
+    /// Uferlinien, Index = Phase; `hub` 0 = Lücke zwischen zwei Lappen.
+    pub shores: Vec<Shore>,
+    /// Bankzellen ohne Lappen (Flecken) und aufgefüllte Lücken in Bänken.
+    pub dropped: usize,
+    pub closed: usize,
+    /// Uferlinien, die im Kreis liefen und deshalb entfallen.
+    pub rings: usize,
     pub arms: Vec<Arm>,
-    /// Bankzellen, die die Bereinigung verwirft (Säume, Flecken), und Zellen mit
-    /// abweichendem Alter, die das Jahr ihrer Umgebung bekommen.
-    pub dropped: [usize; 2],
     /// Knotenzahl und Alter ALLER Altarme des Exports, auch der verworfenen.
     pub all_arms: Vec<(usize, f32)>,
 }
@@ -70,56 +77,85 @@ pub struct Info {
 /// Rechnet die drei Felder; einmal je Szene, nach `channel::fields`.
 pub fn fields(scene: &Scene) -> Result<AueFields, SceneError> {
     let input = Input::new(scene)?;
-    let (n, res) = (input.n, 2 * input.n);
+    let (n, res) = (input.n, RES_PER_CELL * input.n);
     let year = scene.manifest.world.year as f32;
-    let age = match scene.buffers.get("sim_barAge") {
-        Some(b) if b.len() == n * n => b.f32s()?,
-        Some(b) => {
-            return Err(SceneError::Invalid {
-                what: "sim_barAge".into(),
-                why: format!("erwartet {n}×{n} Zellen, gefunden {:?}", b.shape),
-            });
-        }
-        None => vec![-1.0; n * n],
-    };
-    let iso = iso::isochrones(n, input.cell, year, &age);
-
+    let age = bank_age(scene, n)?;
     let nodes = belt_nodes(scene)?;
     let width = median(nodes.iter().map(|m| m.1).collect()).unwrap_or(5.0);
-    let gradient = iso.young_gradient(year).map_or(100.0, |g| g * input.cell);
-    // Stufe 1 (Abstand 2·T0) liegt damit eine halbe Kanalbreite auseinander
-    // (Strick et al. 2018: Mittel über 19 Flüsse).
-    let t0 = 0.25 * width * gradient;
-    let chronicle = Chronicle::new(scene.manifest.world.seed as u64, iso.oldest.min(year - 1000.0), year, t0);
-
-    let (arms, all_arms) =
-        oxbow::arms(scene, &input, &age, &nodes, DEPTH_PER_WIDTH * scene.manifest.world.height_scale)?;
-    let bows = oxbow::rasterize(&input, res, &arms);
+    let width_at = |p: [f32; 2]| {
+        let far = |m: &([f32; 2], f32)| (m.0[0] - p[0]).hypot(m.0[1] - p[1]);
+        nodes.iter().min_by(|a, b| far(a).total_cmp(&far(b))).map_or(width, |m| m.1)
+    };
 
     let rivers = channel::rivers(scene, &channel::Params::default())?;
-    let level = nearest_level(&input, &rivers);
-    let dry = outside_water(&input, res, &rivers);
-    let form = form::mean_form(&input, res, year, &iso, &bows, &level);
+    let (level, far) = nearest_level(&input, &rivers, width);
+    let dry = outside_water(&input, res, &rivers, 0.0);
+    let cut = outside_water(&input, n, &rivers, CUT_MIN_Q);
+    let wet: Vec<bool> = cut.iter().map(|d| *d < 0.5).collect();
+    let banks = lobes::lobes(n, input.cell, year, &age, &wet, width_at);
 
-    let time = (0..res * res).map(|k| [iso.year[k], iso.grad[k], iso.disc[k], sample2(&level, n, k)]).collect();
+    let covered = |k: usize| {
+        let t = RES_PER_CELL * (k / n) * res + RES_PER_CELL * (k % n);
+        (banks.cover[t] > 0.5).then(|| year - banks.year[t])
+    };
+    let (arms, all_arms) =
+        oxbow::arms(scene, &input, covered, &nodes, DEPTH_PER_WIDTH * scene.manifest.world.height_scale)?;
+    let bows = oxbow::rasterize(&input, res, &arms);
+    let surface = form::Surface::new(&input, &banks, &bows, year);
+    let form = form::mean_form(&input, &surface, &bows, [&level, &far], year, width);
+
+    let time =
+        (0..res * res).map(|k| [surface.year[k], banks.phase[k], banks.disc[k], sample2(&level, n, k)]).collect();
     let form = (0..res * res)
-        .map(|k| {
-            let b = &bows[k];
-            let on = iso.cover[k].max(b.cover()) * dry[k];
-            [form[k], b.q, b.fill, on].map(half_bits)
-        })
+        .map(|k| [form[k], bows[k].q, bows[k].fill, surface.on[k] * dry[k]].map(half_bits))
         .collect();
     let edge = n as f32 * input.cell;
     let rect = [input.origin[0] - 0.5 * input.cell, input.origin[1] - 0.5 * input.cell, 1.0 / edge, edge];
-    let chron = chronicle.texels();
     Ok(AueFields {
         res,
         time,
         form,
-        chron,
+        chron: chron(&banks.shores, banks.oldest, year),
         rect,
-        info: Info { chronicle, width, gradient, arms, dropped: iso.dropped, all_arms },
+        info: Info {
+            width,
+            lobes: banks.list,
+            shores: banks.shores,
+            dropped: banks.dropped,
+            closed: banks.closed,
+            rings: banks.rings,
+            arms,
+            all_arms,
+        },
     })
+}
+
+/// `sim_barAge`, −1 = keine Bank; ohne Sim-Felder überall −1.
+pub(crate) fn bank_age(scene: &Scene, n: usize) -> Result<Vec<f32>, SceneError> {
+    match scene.buffers.get("sim_barAge") {
+        Some(b) if b.len() == n * n => b.f32s(),
+        Some(b) => Err(SceneError::Invalid {
+            what: "sim_barAge".into(),
+            why: format!("erwartet {n}×{n} Zellen, gefunden {:?}", b.shape),
+        }),
+        None => Ok(vec![-1.0; n * n]),
+    }
+}
+
+/// Texel von `aue_chron`. Reicht die Tabelle nicht, beginnt sie von vorn: dann
+/// teilen sich Wälle weit entfernter Lappen ihre Höhe.
+fn chron(shores: &[Shore], oldest: f32, now: f32) -> Vec<[f32; 4]> {
+    let [w, h] = CHRON_SIZE;
+    let room = w * (h - 1);
+    let mut out = vec![[0.0f32; 4]; w * h];
+    for level in 0..LEVELS {
+        for (k, s) in shores.iter().step_by(1 << level).enumerate() {
+            // Wo jeder zweite Wall fehlt, darf der Rest höher sein.
+            out[k % room][level] = s.hub * (1.0 + 0.25 * level as f32);
+        }
+    }
+    out[room] = [oldest, now, shores.len() as f32, now];
+    out
 }
 
 /// Mäander-Knoten der Gürtelflüsse: Zellkoordinaten und Kanalbreite (Zellen).
@@ -147,12 +183,11 @@ fn belt_nodes(scene: &Scene) -> Result<Vec<([f32; 2], f32)>, SceneError> {
     Ok(if belt.is_empty() { all(0.0) } else { belt })
 }
 
-/// Spiegel des nächsten Gürtelflusses je Sim-Zelle, ohne Fluss der des Meeres.
-/// Bäche zählen nicht: ihr Spiegel liegt überall knapp unter der Aue, die Höhe
-/// über Wasser sagte dort nichts mehr über Hochwasser.
-fn nearest_level(input: &Input, rivers: &[Vec<Station>]) -> Vec<f32> {
+/// Spiegel des nächsten Gürtelflusses je Sim-Zelle, ohne Fluss der des Meeres, und
+/// der Abstand zu ihm (Zellen). Bäche zählen nicht: ihr Spiegel liegt überall knapp
+/// unter der Aue, die Höhe über Wasser sagte dort nichts mehr über Hochwasser.
+fn nearest_level(input: &Input, rivers: &[Vec<Station>], width: f32) -> (Vec<f32>, Vec<f32>) {
     let n = input.n;
-    let mut level = vec![input.sea; n * n];
     let big = |r: &&Vec<Station>| r.iter().any(|s| s.discharge >= BELT_MIN_Q);
     let any = rivers.iter().any(|r| big(&r));
     let mut at = vec![f32::INFINITY; n * n];
@@ -162,20 +197,45 @@ fn nearest_level(input: &Input, rivers: &[Vec<Station>]) -> Vec<f32> {
         *v = v.min(s.level);
     }
     let seeds: Vec<_> = (0..n * n).filter(|&k| at[k].is_finite()).map(|k| (k, 0.0)).collect();
-    let (_, origin) = march(n, &seeds, |_| 1.0, f32::MAX);
-    for (l, &o) in level.iter_mut().zip(&origin) {
-        if o != u32::MAX {
-            *l = at[o as usize];
-        }
-    }
-    level
+    let (far, origin) = march(n, &seeds, |_| 1.0, f32::MAX);
+    let near: Vec<f32> = origin.iter().map(|&o| if o == u32::MAX { input.sea } else { at[o as usize] }).collect();
+    // Auf halbem Weg zwischen zwei Schlingen springt der nächste Spiegel: abseits
+    // des Ufers gleitend.
+    let calm = blur(&near, n, width as usize);
+    let level = (0..n * n).map(|k| lerp(near[k], calm[k], smoothstep(0.6 * width, 1.5 * width, far[k]))).collect();
+    (level, far)
 }
 
-/// 0 im heutigen Flusswasser, 1 außerhalb, Übergang über ein Texel.
-fn outside_water(input: &Input, res: usize, rivers: &[Vec<Station>]) -> Vec<f32> {
+/// Drei Kastenfilter mit Halbmesser `r`: nahe an einer Glockenkurve.
+fn blur(a: &[f32], n: usize, r: usize) -> Vec<f32> {
+    let pass = |a: &[f32]| -> Vec<f32> {
+        // Zeilen glätten und transponieren: zweimal ergibt beide Achsen.
+        let rows = par_map(n, |j| {
+            let row = &a[j * n..(j + 1) * n];
+            let at = |i: isize| row[i.clamp(0, n as isize - 1) as usize] as f64;
+            let mut sum: f64 = (-(r as isize)..=r as isize).map(at).sum();
+            (0..n as isize)
+                .map(|i| {
+                    let v = sum / (2 * r + 1) as f64;
+                    sum += at(i + r as isize + 1) - at(i - r as isize);
+                    v as f32
+                })
+                .collect::<Vec<f32>>()
+        });
+        par_map(n * n, |k| rows[k % n][k / n])
+    };
+    let mut out = a.to_vec();
+    for _ in 0..3 {
+        out = pass(&pass(&out));
+    }
+    out
+}
+
+/// 0 im heutigen Flusswasser ab `min_q` Abfluss, 1 außerhalb, Übergang über ein Texel.
+fn outside_water(input: &Input, res: usize, rivers: &[Vec<Station>], min_q: f32) -> Vec<f32> {
     let texel = input.n as f32 * input.cell / res as f32;
     let mut out = vec![1.0f32; res * res];
-    for s in rivers.iter().flatten() {
+    for s in rivers.iter().flatten().filter(|s| s.discharge >= min_q) {
         let c = [0, 1].map(|k| (s.pos[k] - input.origin[k] + 0.5 * input.cell) / texel - 0.5);
         let r = 0.5 * (s.half[0] + s.half[1]) / texel;
         for [i, j] in disc_texels(c, r + 1.0, res) {
@@ -203,6 +263,56 @@ fn sample2(a: &[f32], n: usize, k: usize) -> f32 {
     let ((i, i2), (j, j2)) = (axis(k % (2 * n)), axis(k / (2 * n)));
     let row = |j: usize| lerp(a[j * n + i], a[j * n + i2], 0.25);
     lerp(row(j), row(j2), 0.25)
+}
+
+/// Quadratisches Raster mit Kante `n`, Zugriff mit Rand.
+#[derive(Clone, Copy)]
+struct TexelMap {
+    n: usize,
+}
+
+impl TexelMap {
+    fn at(&self, k: usize, d: [i32; 2]) -> Option<usize> {
+        let (i, j) = ((k % self.n) as i32 + d[0], (k / self.n) as i32 + d[1]);
+        let inside = i >= 0 && j >= 0 && i < self.n as i32 && j < self.n as i32;
+        inside.then(|| j as usize * self.n + i as usize)
+    }
+
+    /// Die acht Nachbarn.
+    fn around(self, k: usize) -> impl Iterator<Item = usize> {
+        const DIRS: [[i32; 2]; 8] = [[1, 0], [0, 1], [-1, 0], [0, -1], [1, 1], [-1, 1], [-1, -1], [1, -1]];
+        DIRS.into_iter().filter_map(move |d| self.at(k, d))
+    }
+
+    /// Zelle eines Texels des doppelten Rasters und sein Versatz gegen ihre Mitte (Zellen).
+    fn cell(&self, texel: usize) -> (usize, [f32; 2]) {
+        let c = [texel % (RES_PER_CELL * self.n), texel / (RES_PER_CELL * self.n)];
+        let off = c.map(|t| ((t % RES_PER_CELL) as f32 + 0.5) / RES_PER_CELL as f32 - 0.5);
+        (c[1] / RES_PER_CELL * self.n + c[0] / RES_PER_CELL, off)
+    }
+}
+
+/// Zusammenhängende Gebiete über `near`.
+fn patches(count: usize, on: impl Fn(usize) -> bool, near: impl Fn(usize) -> Vec<usize>) -> Vec<Vec<usize>> {
+    let mut seen: Vec<bool> = (0..count).map(|k| !on(k)).collect();
+    let mut out = Vec::new();
+    for start in 0..count {
+        if std::mem::replace(&mut seen[start], true) {
+            continue;
+        }
+        let mut patch = vec![start];
+        let mut next = 0;
+        while next < patch.len() {
+            for m in near(patch[next]) {
+                if !std::mem::replace(&mut seen[m], true) {
+                    patch.push(m);
+                }
+            }
+            next += 1;
+        }
+        out.push(patch);
+    }
+    out
 }
 
 fn median(mut v: Vec<f32>) -> Option<f32> {

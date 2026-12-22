@@ -1,5 +1,10 @@
 //! Altarme aus `sim_oxbow_*`: Achse, Breite, Resttiefe aus dem Gelände, Grad der
 //! Verlandung. Mulden im Gelände ohne Altarm-Linie bleiben, was sie sind.
+//!
+//! Der Export enthält JEDEN abgeschnürten Bogen seit dem Einlauf, übereinander. In
+//! der Natur löscht jedes jüngere Bett das ältere, das es kreuzt; die Sim führt ihre
+//! Liste darüber nicht nach. `arms` holt das nach: vom heutigen Fluss rückwärts bleibt
+//! von jedem Bogen nur, was kein jüngeres Bett und keine jüngere Bank belegt.
 
 use super::{disc_texels, median, par_map};
 use crate::channel::network::{STEP, dist, resample};
@@ -8,13 +13,19 @@ use crate::{Scene, SceneError};
 
 /// Kürzere Linien sind abgeschnürte Knicke (`WaterRender.oxbowMinimumNodes`).
 const MIN_NODES: usize = 20;
-/// Kürzer als so viele Knoten bleibt kein Rest zwischen überschütteten Stücken.
-const MIN_SECTION: usize = 6;
+/// Ein Rest unter so vielen Kanalbreiten Länge liest nicht mehr als Lauf.
+const MIN_LENGTH: f32 = 2.5;
+/// So weit neben seiner Achse (Kanalbreiten) löscht ein Bett ältere Formen.
+const BED: f32 = 0.7;
 /// Halbbreite des Altarms in Kanalbreiten: das Wasser füllte die Rinne nicht ganz.
 const HALF: f32 = 0.4;
 /// So weit neben der Achse (Halbbreiten) stehen Lage und Verlandung im Feld:
-/// der Baumsaum liest bis 1,5.
+/// der Baumsaum liest bis 1,5, der Uferwall reicht bis 1,8.
 const REACH: f32 = 2.5;
+/// Mulde einer verlandeten Narbe: frisch und nach Jahrtausenden (Welt-Y). Gestaltet:
+/// die Sim ebnet sie ein, in der Natur bleibt der Bogen als feuchte Senke stehen.
+const SCAR: [f32; 2] = [0.045, 0.025];
+const SCAR_YEARS: f32 = 6000.0;
 /// Fläche unter (1 − q²)^1,5 zwischen −1 und 1.
 const SECTION_AREA: f32 = 1.178;
 
@@ -58,24 +69,40 @@ pub struct Bow {
     /// Ufer-Ebene an diesem Punkt und Tiefe des Profils.
     pub rim: f32,
     pub depth: f32,
+    /// Jahre seit dem Abschnüren.
+    pub age: f32,
 }
 
 impl Bow {
-    /// Deckung: das Bett der Sim (bis q = 1,25) samt Ufer, dann auslaufend.
+    /// Deckung: das Bett der Sim (bis q = 1,25) samt Uferwall, dann auslaufend.
     pub fn cover(&self) -> f32 {
-        1.0 - smoothstep(1.3, 1.8, self.q)
+        1.0 - smoothstep(1.4, 1.9, self.q)
+    }
+
+    /// Anteil des Betts selbst: hier zählt das Alter des Altarms, nicht das der Bank.
+    pub fn bed(&self) -> f32 {
+        1.0 - smoothstep(0.9, 1.25, self.q)
+    }
+
+    /// Höhe über der Umgebung ohne die alte Mulde: Rinne und Uferwälle.
+    pub fn profile(&self) -> f32 {
+        let q = self.q;
+        let wall = smoothstep(0.85, 1.25, q) * (1.0 - smoothstep(1.25, 1.9, q));
+        self.depth.min(0.03) * 0.35 * wall - self.depth * (1.0 - q * q).max(0.0).powf(1.5)
     }
 }
 
-const FAR: Bow = Bow { q: 4.0, fill: -1.0, rim: 0.0, depth: 0.0 };
+const FAR: Bow = Bow { q: 4.0, fill: -1.0, rim: 0.0, depth: 0.0, age: 0.0 };
 
 type Census = Vec<(usize, f32)>;
 
-/// `depth_per_width`: Bankfull-Tiefe in Welt-Y je Welteinheit Kanalbreite.
+/// `nodes`: Knoten der heutigen Gürtelflüsse mit Breite. `bank_age`: Alter der Bank
+/// an einer Zelle, `None` ohne Bank. `depth_per_width`: Bankfull-Tiefe in Welt-Y je
+/// Welteinheit Kanalbreite.
 pub fn arms(
     scene: &Scene,
     input: &Input,
-    bar_age: &[f32],
+    bank_age: impl Fn(usize) -> Option<f32>,
     nodes: &[([f32; 2], f32)],
     depth_per_width: f32,
 ) -> Result<(Vec<Arm>, Census), SceneError> {
@@ -93,44 +120,70 @@ pub fn arms(
         });
     }
     let census = (0..ages.len()).map(|a| ((starts[a + 1] - starts[a]) as usize, ages[a])).collect();
+    let mut taken = Taken { n: input.n, bed: vec![false; input.n * input.n] };
+    nodes.iter().for_each(|&(p, width)| taken.mark(p, BED * width));
+
+    let mut order: Vec<usize> = (0..ages.len()).filter(|&k| (starts[k + 1] - starts[k]) as usize >= MIN_NODES).collect();
+    order.sort_by(|&a, &b| ages[a].total_cmp(&ages[b]).then(a.cmp(&b)));
     let mut out = Vec::new();
-    for (index, &age) in ages.iter().enumerate() {
+    for index in order {
+        let age = ages[index];
         let pts: Vec<[f32; 2]> =
             (starts[index] as usize..starts[index + 1] as usize).map(|k| [cells[2 * k], cells[2 * k + 1]]).collect();
-        if pts.len() < MIN_NODES {
-            continue;
-        }
         let near = |p: [f32; 2]| nodes.iter().min_by(|a, b| dist(a.0, p).total_cmp(&dist(b.0, p))).map(|m| m.1);
         let width = median(pts.iter().filter_map(|&p| near(p)).collect()).unwrap_or(5.0).clamp(3.0, 10.0);
-        for run in visible(input.n, bar_age, &pts, age) {
-            out.push(measure(input, index, age, width, &pts[run], depth_per_width));
+        let line = resample(&pts, &vec![0.0; pts.len()], 1).pts;
+        // Eine Avulsion gibt Narbe und Altarm dasselbe Alter, deshalb die Jahre Spielraum.
+        let gone: Vec<bool> = line
+            .iter()
+            .map(|&p| {
+                let k = taken.cell(p);
+                taken.bed[k] || bank_age(k).is_some_and(|b| b < age - 50.0)
+            })
+            .collect();
+        for run in runs(&gone, (MIN_LENGTH * width / STEP) as usize) {
+            out.push(measure(input, index, age, width, &line[run], depth_per_width));
         }
+        // Auch was verdeckt ist, war ein Bett und hat Älteres gelöscht.
+        line.iter().for_each(|&p| taken.mark(p, BED * width));
     }
     // Alte zuerst: beim Rastern überschreibt der jüngere Altarm den älteren.
-    out.sort_by(|a, b| b.age.total_cmp(&a.age));
+    out.reverse();
     Ok((out, census))
 }
 
-/// Stücke, über die keine jüngere Bank gewachsen ist. Eine Avulsion gibt Narbe
-/// und Altarm dasselbe Alter, deshalb die Jahre Spielraum.
-fn visible(n: usize, bar_age: &[f32], pts: &[[f32; 2]], age: f32) -> Vec<std::ops::Range<usize>> {
-    let buried: Vec<bool> = pts
-        .iter()
-        .map(|p| {
-            let c = p.map(|v| v.round().clamp(0.0, n as f32 - 1.0) as usize);
-            let b = bar_age[c[1] * n + c[0]];
-            b >= 0.0 && b < age - 50.0
-        })
-        .collect();
-    // Mehrheit über fünf Knoten: eine einzelne Zelle zerlegt keinen Bogen.
-    let covered = |k: usize| {
-        let near = &buried[k.saturating_sub(2)..(k + 3).min(pts.len())];
+/// Zellen, die ein jüngeres Bett belegt hat.
+struct Taken {
+    n: usize,
+    bed: Vec<bool>,
+}
+
+impl Taken {
+    fn cell(&self, p: [f32; 2]) -> usize {
+        let c = p.map(|v| v.round().clamp(0.0, self.n as f32 - 1.0) as usize);
+        c[1] * self.n + c[0]
+    }
+
+    fn mark(&mut self, p: [f32; 2], r: f32) {
+        for [i, j] in disc_texels(p, r, self.n) {
+            if (i as f32 - p[0]).hypot(j as f32 - p[1]) <= r {
+                self.bed[j * self.n + i] = true;
+            }
+        }
+    }
+}
+
+/// Zusammenhängende sichtbare Stücke ab `min` Punkten. Die Mehrheit über fünf
+/// Punkte entscheidet: eine einzelne Zelle zerlegt keinen Bogen.
+fn runs(gone: &[bool], min: usize) -> Vec<std::ops::Range<usize>> {
+    let hidden = |k: usize| {
+        let near = &gone[k.saturating_sub(2)..(k + 3).min(gone.len())];
         2 * near.iter().filter(|b| **b).count() > near.len()
     };
     let (mut out, mut start) = (Vec::new(), 0);
-    for k in 0..=pts.len() {
-        if k == pts.len() || covered(k) {
-            if k - start >= MIN_SECTION {
+    for k in 0..=gone.len() {
+        if k == gone.len() || hidden(k) {
+            if k - start >= min.max(4) {
                 out.push(start..k);
             }
             start = k + 1;
@@ -139,8 +192,7 @@ fn visible(n: usize, bar_age: &[f32], pts: &[[f32; 2]], age: f32) -> Vec<std::op
     out
 }
 
-fn measure(input: &Input, index: usize, age: f32, width: f32, pts: &[[f32; 2]], depth_per_width: f32) -> Arm {
-    let line = resample(pts, &vec![0.0; pts.len()], 1).pts;
+fn measure(input: &Input, index: usize, age: f32, width: f32, line: &[[f32; 2]], depth_per_width: f32) -> Arm {
     let m = line.len();
     let full = 1.5 * depth_per_width * width * input.cell;
     // Ufer: Mittel der Zone 0,55…0,9 Breiten je Seite, nicht das Maximum, sonst
@@ -193,7 +245,9 @@ fn measure(input: &Input, index: usize, age: f32, width: f32, pts: &[[f32; 2]], 
                 open.push(fill);
             }
             // Gleicher Querschnitt wie die verwischte Mulde der Sim, nur schmaler.
-            let depth = (area / (SECTION_AREA * HALF * width)).min(full) * plug;
+            // Eine Narbe behält eine flache Mulde, zu den Enden läuft sie aus.
+            let scar = lerp(SCAR[1], SCAR[0], (-age / SCAR_YEARS).exp()) * smoothstep(0.0, 1.2 * width, end);
+            let depth = ((area / (SECTION_AREA * HALF * width)).min(full) * plug).max(scar);
             Section { pos: line[k], rim, depth, fill: lerp(1.0, fill, plug) }
         })
         .collect();
@@ -238,7 +292,7 @@ pub fn rasterize(input: &Input, res: usize, arms: &[Arm]) -> Vec<Bow> {
         let bow = |(k, (q, s, u, signed)): (usize, (f32, usize, f32, f32))| {
             let (a, b) = (&arm.sections[s], &arm.sections[s + 1]);
             let rim = lerp(plane(a.rim, signed), plane(b.rim, signed), u);
-            (k, Bow { q, fill: lerp(a.fill, b.fill, u), rim, depth: lerp(a.depth, b.depth, u) })
+            (k, Bow { q, fill: lerp(a.fill, b.fill, u), rim, depth: lerp(a.depth, b.depth, u), age: arm.age })
         };
         best.into_iter().map(bow).collect::<Vec<_>>()
     });

@@ -6,23 +6,21 @@
 use super::{AueFields, CHRON_SIZE};
 use crate::channel::{lerp, smoothstep};
 
-pub const HUB: f32 = 0.014;
-pub const AMP_MAX: f32 = 0.02;
-pub const SLOPE: f32 = 0.12;
-pub const MIN_SPACING: f32 = 0.14;
+pub const HUB: f32 = 0.026;
+pub const AMP_MAX: f32 = 0.038;
+pub const SLOPE: f32 = 0.2;
+pub const MIN_SPACING: f32 = 0.2;
 pub const MIN_PX: f32 = 8.0;
-pub const WIDE_FROM: f32 = 1.2;
-pub const WIDE_TO: f32 = 2.4;
-pub const SWALE_AT: f32 = 0.35;
+pub const SWALE_AT: f32 = 0.62;
 pub const FLAT: f32 = 0.25;
-pub const BURY_FROM: f32 = 9000.0;
-pub const BURY_TO: f32 = 20000.0;
-pub const BURY_KEEP: f32 = 0.35;
+pub const BURY_FROM: f32 = 1500.0;
+pub const BURY_TO: f32 = 15000.0;
+pub const BURY_KEEP: f32 = 0.4;
 pub const SCARP_FROM: f32 = 0.02;
 pub const SCARP_TO: f32 = 0.06;
 
-/// Felder wie im Struct `Aue` der WGSL-Datei, dazu `level` (Stufe der Chronik)
-/// und `spacing` (mittlerer Rippenabstand, Welt).
+/// Felder wie im Struct `Aue` der WGSL-Datei, dazu `level` (Stufe der Uferlinien)
+/// und `spacing` (ihr Abstand hier, Welt).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Aue {
     pub on: f32,
@@ -40,29 +38,23 @@ pub struct Aue {
     pub spacing: f32,
 }
 
-/// Phase φ zum Jahr, Jahr des Ereignisses davor und danach.
-pub fn chron(fields: &AueFields, year: f32, level: usize) -> [f32; 3] {
-    let at = |x: usize, y: usize| fields.chron[y * CHRON_SIZE[0] + x];
-    let info = at(0, 3);
-    let last = CHRON_SIZE[0] - 1;
-    let x = ((year - info[0]) / (info[1] - info[0])).clamp(0.0, 1.0) * last as f32;
-    let lo = (x as usize).min(last - 1);
-    let phi = lerp(at(lo, 0)[level], at(lo + 1, 0)[level], x - lo as f32);
-    [phi, at(phi as usize, 2)[level], at(phi as usize + 1, 2)[level]]
-}
-
 pub fn scroll_profile(p: f32) -> f32 {
     let t = if p < SWALE_AT { p / SWALE_AT } else { (1.0 - p) / (1.0 - SWALE_AT) };
     let c = (std::f32::consts::PI * t).cos();
     c - FLAT * (1.0 - c * c)
 }
 
-fn ridge_level(fields: &AueFields, year: f32, level: usize) -> [f32; 2] {
-    let phi = chron(fields, year, level)[0];
+/// Höhe des Walls `k` der Stufe `level` gegenüber dem Mittel.
+fn wall_hub(fields: &AueFields, k: usize, level: usize) -> f32 {
+    fields.chron[k % (CHRON_SIZE[0] * (CHRON_SIZE[1] - 1))][level]
+}
+
+fn ridge_level(fields: &AueFields, phase: f32, level: usize) -> [f32; 2] {
+    let phi = phase.max(0.0) / (1 << level) as f32;
     let k = phi as usize;
     let p = phi - k as f32;
-    let hub = |k: usize| fields.chron[CHRON_SIZE[0] + k][level];
-    [scroll_profile(p), lerp(hub(k), hub(k + 1), smoothstep(0.2, 0.8, p))]
+    let (a, b) = (wall_hub(fields, k, level), wall_hub(fields, k + 1, level));
+    [scroll_profile(p), lerp(a, b, smoothstep(0.2, 0.8, p))]
 }
 
 /// Die vier Texel um `uv` und ihre bilinearen Anteile, am Rand geklemmt.
@@ -88,42 +80,45 @@ pub fn aue_at(fields: &AueFields, xz: [f32; 2], px: f32) -> Aue {
     let time =
         |uv: [f32; 2], c: usize| corners(fields.res, uv).iter().map(|&(k, w)| w * fields.time[k][c]).sum::<f32>();
     let form = |c: usize| near.iter().map(|&(k, w)| w * from_half(fields.form[k][c])).sum::<f32>();
-    let [year, grad, disc, w_near] = [0, 1, 2, 3].map(|c| time(uv, c));
-    let info = fields.chron[3 * CHRON_SIZE[0]];
+    let [year, phase, disc, w_near] = [0, 1, 2, 3].map(|c| time(uv, c));
+    let now = fields.chron[(CHRON_SIZE[1] - 1) * CHRON_SIZE[0]][3];
     let step_uv = 1.0 / fields.res as f32;
     let texel = fields.rect[3] * step_uv;
-    let (on, age, fill) = (form(3), (info[3] - year).max(0.0), form(2));
+    let (on, age, fill) = (form(3), (now - year).max(0.0), form(2));
     let oxq = if fill >= 0.0 { form(1) } else { 4.0 };
     let oxbow = 1.0 - oxq.clamp(0.0, 1.0);
 
     let e = 1.5 * step_uv;
-    let gy = [
-        time([uv[0] + e, uv[1]], 0) - time([uv[0] - e, uv[1]], 0),
-        time([uv[0], uv[1] + e], 0) - time([uv[0], uv[1] - e], 0),
+    let slope = [
+        time([uv[0] + e, uv[1]], 1) - time([uv[0] - e, uv[1]], 1),
+        time([uv[0], uv[1] + e], 1) - time([uv[0], uv[1] - e], 1),
     ];
-    let len = gy[0].hypot(gy[1]);
-    let young_dir = if len > 1.0 { gy.map(|g| g / len) } else { [0.0; 2] };
+    let len = slope[0].hypot(slope[1]) / (3.0 * texel);
+    let known = len > 0.1 && len < 12.0;
+    let young_dir = if known { slope.map(|g| -g / (3.0 * texel * len)) } else { [0.0; 2] };
 
     let d4 = near.map(|(k, _)| fields.time[k][2]);
     let closest = d4.iter().fold(f32::MAX, |m, d| m.min(d.abs()));
     let flips = d4.iter().copied().fold(f32::MAX, f32::min) * d4.iter().copied().fold(f32::MIN, f32::max) < 0.0;
     let apart = if flips && closest > texel { closest } else { disc.abs() };
-    let solid = on * smoothstep(1.0, 1.5, oxq);
+    let solid = on * smoothstep(0.75, 1.15, oxq);
     let disc = if disc >= 0.0 { apart } else { -apart };
     let scarp = disc.signum() * (1.0 - smoothstep(SCARP_FROM, SCARP_TO, apart)) * solid;
 
-    let spacing0 = info[2] / grad.max(1e-3);
+    let spacing0 = 1.0 / len.max(1e-3);
     let need = MIN_SPACING.max(MIN_PX * px);
     let level = (need / spacing0).log2().clamp(0.0, 3.0);
     let l0 = level as usize;
-    let (a, b) = (ridge_level(fields, year, l0), ridge_level(fields, year, (l0 + 1).min(3)));
+    let (a, b) = (ridge_level(fields, phase, l0), ridge_level(fields, phase, (l0 + 1).min(3)));
     let t = smoothstep(0.0, 1.0, level - l0 as f32);
     let spacing = spacing0 * level.exp2();
     let amp = (HUB * lerp(a[1], b[1], t)).min(AMP_MAX).min(SLOPE * spacing / std::f32::consts::PI);
-    let resolved = smoothstep(0.7, 1.0, spacing / need) * (1.0 - smoothstep(WIDE_FROM, WIDE_TO, spacing0));
-    let whole = smoothstep(1.2 * texel, 2.2 * texel, apart);
+    let resolved = smoothstep(0.7, 1.0, spacing / need);
+    let whole = smoothstep(1.4 * texel, 3.4 * texel, apart);
     let alive = lerp(1.0, BURY_KEEP, smoothstep(BURY_FROM, BURY_TO, age));
-    let ridge = lerp(a[0], b[0], t) * resolved * whole * alive * solid;
+    // Ein Wall ohne Höhe (Lage unbekannt) ist auch für Material und Bewuchs keiner.
+    let sure = smoothstep(0.0, 0.6, lerp(a[1], b[1], t));
+    let ridge = lerp(a[0], b[0], t) * sure * resolved * whole * alive * solid;
     Aue { on, age, ridge, amp, young_dir, disc, scarp, oxq, oxbow, fill: fill.clamp(0.0, 1.0), w_near, level, spacing }
 }
 
