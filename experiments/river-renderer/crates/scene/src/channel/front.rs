@@ -33,6 +33,8 @@ const BED_DEPTH: [f32; 2] = [0.08, 0.30];
 const BED_HALF: f32 = 1.0;
 const BANK: f32 = 6.0;
 const BANK_RISE: [f32; 2] = [1.2, 2.0];
+/// So tief unter dem Spiegel zählt eine Zelle ganz zum Fluss (Welt).
+const SHALLOW: f32 = 0.05;
 /// So lange (s) vor dem Wasser beginnt es sich einzugraben.
 const AHEAD: f32 = 0.35;
 
@@ -102,17 +104,34 @@ pub fn changes(n: usize, cell: f32, before: &State, after: &State) -> Option<(Ve
     let near = grown(n, &near);
     let rising = grown(n, &rising);
 
-    let mut best = vec![f32::MAX; n * n];
+    // Neuer und verlassener Lauf getrennt: Wo sie sich decken, sinkt oder steigt das Wasser vom einen
+    // Spiegel zum anderen.
+    let mut courses = [true, false].map(|_| vec![(f32::MAX, Change::default()); n * n]);
     let mut beds = vec![(f32::MAX, 0.0); n * n];
-    for (own, other, fills) in [(after, before, true), (before, after, false)] {
-        // Wo der Strich den Boden unter einem bleibenden Fluss verschob, geht sein Spiegel mit.
-        let shifted = |k: usize| fills && near[k] && (own.filled[k] - other.filled[k]).abs() > MOVED;
-        for way in ways(n, own, other, &near, shifted) {
-            let long = length(n, &way);
+    // Wo der Strich den Boden unter einem bleibenden Fluss verschob, geht sein Spiegel mit.
+    let shifted = |k: usize| near[k] && (after.filled[k] - before.filled[k]).abs() > MOVED;
+    let passes = [(after, before, true), (before, after, false)]
+        .map(|(own, other, fills)| (own, other, fills, ways(n, own, other, &near, |k| fills && shifted(k))));
+    // Ohne die Enden, dort fließt es weiter wie bisher.
+    let changing = [1, 0].map(|p| {
+        let mut on = vec![false; n * n];
+        passes[p].3.iter().flat_map(|way| &way[1..way.len() - 1]).for_each(|&k| on[k] = true);
+        on
+    });
+    for ((own, other, fills, ways), leaves) in passes.iter().zip(&changing) {
+        let (own, other, fills) = (*own, *other, *fills);
+        let shifted = |k: usize| fills && shifted(k);
+        for way in ways {
+            // Wasser des anderen Stands näher als `reach`, das nicht selbst gerade kommt oder geht.
+            let stays = |k: usize, reach: f32, flow: f32| {
+                let p = at(n, k);
+                around(n, p, p, reach).any(|o| other.area[o] >= flow && !leaves[o] && dist(at(n, o), p) <= reach)
+            };
+            let long = length(n, way);
             let seconds = (long.last().unwrap() * cell / SPEED).clamp(SECONDS[0], SECONDS[1]);
             // Ein Überlauf beginnt erst, wenn der See voll ist.
             let spill = way.iter().position(|&k| fills && rising[k]).unwrap_or(way.len());
-            let line = smooth(n, &way);
+            let line = smooth(n, way);
             let column = |q: f32| (0.125 * width_cells(q) * cell).clamp(COLUMN[0], COLUMN[1]);
             // Ein Bach, der im alten Bett weiterfließt, hält es bis zu seinem Spiegel nass.
             let creek = way.iter().map(|&k| {
@@ -136,7 +155,7 @@ pub fn changes(n: usize, cell: f32, before: &State, after: &State) -> Option<(Ve
                 let q = own.area[way[i]];
                 let half = 0.5 * width_cells(q);
                 let reach = half + 2.0;
-                let own_bed = shifted(way[i - 1]) || shifted(way[i]);
+                let own_bed = [way[i - 1], way[i]].into_iter().any(|k| shifted(k) && stays(k, 1.5, SHARE * q));
                 let wait = if i > spill { RISE } else { 0.0 };
                 let start = |u: f32| wait + seconds * (long[i - 1] + (long[i] - long[i - 1]) * u) / long[way.len() - 1];
                 if fills && !lasting(n, other, way[i], 1.5, SHARE * q) {
@@ -157,20 +176,48 @@ pub fn changes(n: usize, cell: f32, before: &State, after: &State) -> Option<(Ve
                 for k in around(n, line[i - 1], line[i], reach) {
                     let p = at(n, k);
                     let (d, u) = to_segment(p, line[i - 1], line[i]);
+                    let best = &mut courses[usize::from(!fills)][k];
                     // Näher an Wasser, das bleibt, gehört die Zelle dem.
-                    if lake_here[k] || d >= reach || d >= best[k] || (!own_bed && lasting(n, other, k, d, SHARE * q)) {
+                    if d >= reach || d >= best.0 || (!own_bed && stays(k, d, SHARE * q)) {
                         continue;
                     }
                     let mix = |a: f32, b: f32| a + (b - a) * u;
-                    let level = mix(own.filled[way[i - 1]], own.filled[way[i]]) + column(q);
-                    let (full, empty) = (level, level + mix(rest[i - 1], rest[i]));
+                    let (mut full, rest) =
+                        (mix(own.filled[way[i - 1]], own.filled[way[i]]) + column(q), mix(rest[i - 1], rest[i]));
+                    let mut empty = full + rest;
+                    if fills && !own_bed {
+                        // Fällt der Hang neben dem Lauf ab, fließt es an ihm hinab statt darüber zu
+                        // stehen, und es taucht aus dem Boden auf, auch aus dem einer Grube.
+                        full = full.min(own.heights[k] + column(q));
+                        empty = (full + rest).min(own.heights[k] - MOVED);
+                    }
                     let (from, to) = if fills { (empty, full) } else { (full, empty) };
                     if (from - to).abs() > MOVED {
-                        best[k] = d;
-                        out[k] = Change { from, to, start: start(u), weight: (reach - d).min(1.0) };
+                        let start = start(u) - if from > to { wait } else { 0.0 };
+                        *best = (d, Change { from, to, start, weight: (reach - d).min(1.0) });
                     }
                 }
             }
+        }
+    }
+    let [new, old] = courses;
+    for (k, o) in out.iter_mut().enumerate() {
+        let (new, mut old) = (new[k].1, old[k].1);
+        let mix = |a: f32, b: f32, t: f32| a + (b - a) * t;
+        // Stand hier eben noch Land über dem alten Fluss, ist die Grube erst einmal leer.
+        let bare = old.from.min(after.heights[k] - MOVED);
+        old.from = mix(bare, old.from, ((old.from - before.heights[k]) / SHALLOW).clamp(0.0, 1.0));
+        if lake_here[k] {
+            // Der neue See steht, wo eben noch der Fluss lief.
+            if !wet(before, k) {
+                o.from = mix(o.from, old.from, old.weight);
+            }
+        } else if new.weight > 0.0 && old.weight > 0.0 {
+            let (from, to) = (mix(new.from, old.from, old.weight), mix(old.to, new.to, new.weight));
+            let start = mix(new.start, old.start, old.weight);
+            *o = Change { from, to, start, weight: new.weight.max(old.weight) };
+        } else if new.weight + old.weight > 0.0 {
+            *o = if new.weight > 0.0 { new } else { old };
         }
     }
     // Ringsum dieselben Werte ohne Gewicht: Die Textur wird zwischen den Zellen gemittelt.
@@ -400,7 +447,7 @@ mod tests {
     #[test]
     fn the_level_of_the_river_follows_the_pit_at_the_inlet() {
         let (before, mut after) = cut_loop();
-        for k in [27, 28, 29, 30].map(|i| 40 * N + i).into_iter().chain([42, 43].map(|j| j * N + 30)) {
+        for k in [27, 28, 29, 30].map(|i| 40 * N + i).into_iter().chain([42, 43, 46].map(|j| j * N + 30)) {
             after.heights[k] -= 0.3;
             after.filled[k] = after.heights[k];
         }
@@ -412,8 +459,40 @@ mod tests {
             assert!((c.from - before.filled[k] - depth).abs() < 0.01, "{i}: {c:?}");
         }
         assert_eq!(c[40 * N + 20].weight, 0.0);
-        // Auch im verlassenen Bett hängt nichts über dem Aushub.
-        assert!(c[43 * N + 30].to < after.heights[43 * N + 30], "{:?}", c[43 * N + 30]);
+        // Auch im verlassenen Bett hängt nichts über dem Aushub: gleich neben dem Fluss steht es mit
+        // dessen Spiegel, weiter weg ist es leer.
+        assert!(c[43 * N + 30].to < c[40 * N + 30].to + 0.01, "{:?}", c[43 * N + 30]);
+        assert!(c[46 * N + 30].to < after.heights[46 * N + 30], "{:?}", c[46 * N + 30]);
+    }
+
+    /// Neuer und verlassener Lauf dicht nebeneinander: Der Spiegel geht in jeder Zelle vom alten zum
+    /// neuen, statt zwischen beiden Läufen von Zelle zu Zelle zu wechseln.
+    #[test]
+    fn a_course_beside_the_old_one_takes_its_level_over() {
+        let mut before = land(&[[2, 40], [78, 40]]);
+        (41 * N..43 * N).for_each(|k| (before.heights[k], before.filled[k]) = (0.7, 0.7));
+        let mut after = land(&[[2, 40], [20, 40], [20, 43], [60, 43], [60, 40], [78, 40]]);
+        // Der Graben daneben ist 0,5 tiefer, das alte Bett steht noch.
+        for k in 0..N * N {
+            if after.area[k] > 1.0 && k / N != 40 {
+                after.heights[k] = before.heights[40 * N + k % N] - 0.5;
+            } else {
+                after.heights[k] = before.heights[k];
+            }
+            after.filled[k] = after.heights[k];
+        }
+        let (c, _) = changes(N, CELL, &before.state(), &after.state()).unwrap();
+        for i in 28..52 {
+            let at = |j: usize| c[j * N + i];
+            // Zwischen beiden hängt nichts: von einer Zelle zur nächsten fällt der Spiegel nicht im Zickzack.
+            let across: Vec<f32> = (39..=44).map(|j| at(j).to).collect();
+            let turns = across.windows(3).filter(|w| (w[1] - w[0]) * (w[2] - w[1]) < -0.02).count();
+            assert!(turns <= 1, "{i}: {across:?}");
+            assert!(at(43).to > after.heights[43 * N + i] && at(40).to < after.heights[40 * N + i], "{i}");
+            // Im Ufer zwischen beiden stand der alte Fluss, die Rinne daneben war Land.
+            assert!((at(42).from - at(40).from).abs() < 0.01 && at(42).to < 0.7, "{i}: {:?}", at(42));
+            assert!(at(43).from < after.heights[43 * N + i], "{i}: {:?}", at(43));
+        }
     }
 
     #[test]
