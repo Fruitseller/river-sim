@@ -8,6 +8,8 @@
 //!
 //! `--window 1` misst im maximierten Fenster mit Präsentation (`--vsync 1` für
 //! den VSync-Fall), sonst offscreen. `--path name` fährt eine Kamerafahrt ab.
+//! `--wall 1` gibt dem Renderer die Wanduhr wie `rr view` statt fester 1/60 s je Bild:
+//! nur so zeigen sich Hänger, die ein langes Bild selbst auslöst.
 //! `--json datei` schreibt alles maschinenlesbar.
 //!
 //! Läuft nebenher ein Godot oder ein zweites `rr`, trägt die Ausgabe den Zusatz
@@ -75,6 +77,8 @@ struct Meter {
     fahrt: Option<Fahrt>,
     /// `--sun von:bis`: die Sonne wandert je Abschnitt einmal, die Lichtfelder rechnen mit.
     sun: Option<[f32; 2]>,
+    /// `--wall 1`: Start und letztes Bild der Wanduhr.
+    wall: Option<[Instant; 2]>,
     warmup: u32,
     seconds: f64,
     section: Section,
@@ -96,6 +100,7 @@ impl Meter {
             lens,
             fahrt: None,
             sun: None,
+            wall: None,
             warmup: 120,
             seconds: 10.0,
             section: Section::Warmup,
@@ -115,7 +120,8 @@ impl Meter {
         let fahrt = args.opt("path").map(|_| Fahrt::load(args, renderer.scene())).transpose()?;
         // Eine Fahrt wird je Abschnitt einmal ganz abgefahren (Bildzahl fest).
         let seconds = args.num("seconds", 10.0)?;
-        Ok(Meter { fahrt, sun: args.sun_path()?, warmup: args.num("warmup", 120)?, seconds, ..Meter::idle(lens) })
+        let wall = (args.num("wall", 0)? != 0).then(|| [Instant::now(); 2]);
+        Ok(Meter { fahrt, sun: args.sun_path()?, wall, warmup: args.num("warmup", 120)?, seconds, ..Meter::idle(lens) })
     }
 
     fn done(&self) -> bool {
@@ -138,6 +144,9 @@ impl Meter {
             // Die Feld-Stufen laufen nur im ersten Bild: gleich mitmessen.
             renderer.timer = renderer::timer::GpuTimer::new(&gpu.device, &gpu.queue);
             renderer.mark_fields_dirty();
+            if let Some(wall) = &mut self.wall {
+                *wall = [Instant::now(); 2];
+            }
         }
         let orbit: Option<Orbit> = self.fahrt.as_ref().map(|f| match self.section {
             Section::Warmup => f.frames[0],
@@ -155,7 +164,14 @@ impl Meter {
             };
             let _ = renderer.switches.set("sun_elevation", from + (to - from) * t.min(1.0));
         }
-        let submission = renderer.render(gpu, &camera, self.frame as f32 / 60.0, 1.0 / 60.0, view);
+        let (time, dt) = match &mut self.wall {
+            Some([start, last]) => {
+                let now = Instant::now();
+                ((now - *start).as_secs_f32(), (now - std::mem::replace(last, now)).as_secs_f32())
+            }
+            None => (self.frame as f32 / 60.0, 1.0 / 60.0),
+        };
+        let submission = renderer.render(gpu, &camera, time, dt, view);
         self.in_flight.extend(submission);
         if self.in_flight.len() >= IN_FLIGHT {
             let oldest = self.in_flight.pop_front();
@@ -274,7 +290,10 @@ impl Stats {
     }
 
     fn line(&self) -> String {
-        format!("Mittel {:7.3} ms  Median {:7.3}  p95 {:7.3}  p99 {:7.3}", self.mean, self.median, self.p95, self.p99)
+        format!(
+            "Mittel {:7.3} ms  Median {:7.3}  p95 {:7.3}  p99 {:7.3}  max {:7.3}",
+            self.mean, self.median, self.p95, self.p99, self.max
+        )
     }
 
     fn json(&self) -> serde_json::Value {

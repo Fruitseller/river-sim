@@ -65,8 +65,9 @@ scripts/motion.sh $E ausgabe/ [rr-Argumente…]     # Clips mit/ohne TAAU, Flimm
   zu Bild ohne Zeitstempel und damit die Zahl der Abnahme (Mittel, Median, p95,
   p99); darunter in einem zweiten Abschnitt die GPU-Zeit je Pass, `Rest` =
   Kopien und Lücken, Feld-Stufen einmalig. `--window 1` misst im maximierten
-  Fenster mit Präsentation (`--vsync 1` mit VSync), `--path name` über eine
-  Kamerafahrt, `--json datei` schreibt alles samt Auflösungen, Schaltern und
+  Fenster mit Präsentation (`--vsync 1` mit VSync), `--wall 1` mit laufender Wanduhr
+  wie `view` (sonst 1/60 s je Bild; nur so zeigen sich Hänger, die ein langes Bild
+  selbst auslöst, s. `max`), `--path name` über eine Kamerafahrt, `--json datei` schreibt alles samt Auflösungen, Schaltern und
   VSync-Zustand. Im Fenster gibt macOS auch ohne VSync höchstens die
   Schirmrate ab (120 Hz ≙ 8,33 ms), und die GPU taktet darunter herunter: auch
   `gesamt` und die Pass-Zeiten sind dann gestreckt. Kosten unter 8,33 ms misst
