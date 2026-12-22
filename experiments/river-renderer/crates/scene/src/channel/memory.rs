@@ -26,6 +26,8 @@ const BURIED: f32 = 0.4;
 /// Kürzer verlassen (Stützpunkte) und davor wie dahinter vom selben Lauf gedeckt: Zittern
 /// der Mittellinie.
 const JITTER: usize = 8;
+/// So tief (Welt) unter dem Gelände beginnt der Spiegel eines neuen Arms.
+const RILL: f32 = 0.008;
 /// Kürzer gedeckt versiegt ein Lauf durchgehend, sonst zerfiele er in Stücke.
 const TOUCH: usize = 16;
 /// Weniger Stützpunkte zeichnen keinen Lauf.
@@ -233,16 +235,19 @@ fn grow(
                 let near = fresh.iter().filter(|b| dist(b.0, at) < 2.5);
                 let since = near.min_by(|a, b| dist(a.0, at).total_cmp(&dist(b.0, at))).map_or(before, |b| b.1);
                 let full = size(s);
-                let none =
+                let mut none =
                     Lag { off: std::array::from_fn(|k| if k < LEVEL { -full[k] } else { 0.0 }), ..Lag::default() };
+                // Er rinnt erst auf dem Gelände und schneidet sich ein, während er breiter wird. Gleich
+                // auf ganzer Tiefe wäre er ein dunkler Graben, dessen Faden Wasser niemand sieht.
+                none.off[LEVEL] = (input.sample(&input.h, at[0], at[1]) - RILL - s.level).max(0.0);
                 none.after((year - since.min(year)) as f32, false)
             }
         })
         .collect();
     // Ein neues Stück schließt mit seinem Spiegel an den alten Lauf an.
     let known: Vec<_> = each.iter().zip(&was).map(|(l, was)| was.map(|_| l.off[LEVEL])).collect();
-    for (l, v) in each.iter_mut().zip(bridge(&known, LEAN)) {
-        l.off[LEVEL] = v;
+    for ((l, v), known) in each.iter_mut().zip(bridge(&known, LEAN)).zip(&known) {
+        l.off[LEVEL] = known.unwrap_or(v.max(l.off[LEVEL]));
     }
     // Um Nähte über ein paar Punkte gemittelt: kein Absatz, wo neuer und alter Lauf oder zwei
     // alte aneinanderstoßen. Sonst gilt der Rückstand genau, gemittelt käme alles Feine des
@@ -268,6 +273,10 @@ fn grow(
         // Unter 0 heißt stehend: das ist nur ein Altarm oder was gerade noch einer war.
         let least = s.riffle.min(was.map_or(0.0, |(o, _)| o.riffle)).min(0.0);
         shown[RIFFLE] = (pattern(s, shown[0] + shown[1]) + l.off[RIFFLE]).max(least);
+        // Auch ein Faden fließt schon; als stehendes Wasser bekäme er das Ufer eines Tümpels.
+        if s.speed > 0.0 {
+            shown[7] = shown[7].max(0.01);
+        }
         resize(s, shown);
     }
     let pos: Vec<[f32; 2]> = river.iter().map(|s| s.pos).collect();
@@ -578,6 +587,23 @@ mod tests {
         // Ein weiter Sprung lässt nichts übrig.
         let far = after(&memory, 25_000.0, 100.0);
         assert!(far.len() == 1 && (far[0][60].half[0] - 0.3).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_new_arm_cuts_in_as_it_grows() {
+        let mut memory = Memory::default();
+        let mut world = input();
+        world.h.fill(0.25);
+        memory.step(&world, 0.0, &[], &mut vec![run(60.0, 0.3)]);
+        let level = |year| {
+            let mut rivers = vec![run(100.0, 0.3)];
+            memory.clone().step(&world, year, &[], &mut rivers);
+            assert!(rivers[0][60].speed > 0.0);
+            rivers[0][60].level
+        };
+        assert!(level(5.0) > 0.23, "{}", level(5.0));
+        assert!((0.05..0.15).contains(&level(60.0)), "{}", level(60.0));
+        assert!(level(400.0) < 0.001);
     }
 
     #[test]
