@@ -210,7 +210,7 @@ fn a_successor_glides_from_the_old_ground_to_its_own() {
     next.continue_from(&t.r);
     next.set_heights(&now);
     t.r = next;
-    let mut draw = |t: &mut Rig, dt: f32| {
+    let draw = |t: &mut Rig, dt: f32| {
         t.r.render(&t.gpu, &camera, 0.0, dt, &t.off.view);
         renderer::gpu::check_errors().unwrap();
         ground(t)

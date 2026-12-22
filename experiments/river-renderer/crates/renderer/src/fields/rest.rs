@@ -1,7 +1,9 @@
 //! Rest `rest`: worin sich die feine Form des vorigen Stands von der des neuen unterscheidet,
 //! ohne die Sim-Höhe selbst (die gleicht `V` aus, `lift.rs`):
 //!
-//!     rest = (Höhe_alt − Bezug_alt) − (Höhe_neu − Bezug_neu)
+//! ```text
+//! rest = (Höhe_alt − Bezug_alt) − (Höhe_neu − Bezug_neu)
+//! ```
 //!
 //! Damit beginnt der neue Stand mit der alten Form und gleitet in seine eigene, s.
 //! `Renderer::continue_from`. Die Höhe jetzt kommt nicht vor: Gerechnet wird vor dem Tausch,
