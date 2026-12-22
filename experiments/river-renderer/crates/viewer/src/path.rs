@@ -398,13 +398,13 @@ const CLIP_WIDTH: u32 = 1728;
 const FRAMES_MAX_GB: f64 = 1.0;
 
 /// Bildfolge als H.264 über ffmpeg; Bilder gehen roh in die Pipe.
-struct Mp4 {
+pub struct Mp4 {
     child: std::process::Child,
     file: PathBuf,
 }
 
 impl Mp4 {
-    fn start(file: &Path, size: [u32; 2], fps: u32, width: u32, crf: u32) -> anyhow::Result<Mp4> {
+    pub fn start(file: &Path, size: [u32; 2], fps: u32, width: u32, crf: u32) -> anyhow::Result<Mp4> {
         if let Some(dir) = file.parent().filter(|d| !d.as_os_str().is_empty()) {
             std::fs::create_dir_all(dir)?;
         }
@@ -423,12 +423,12 @@ impl Mp4 {
         Ok(Mp4 { child, file: file.into() })
     }
 
-    fn push(&mut self, rgba: &[u8]) -> anyhow::Result<()> {
+    pub fn push(&mut self, rgba: &[u8]) -> anyhow::Result<()> {
         use std::io::Write;
         self.child.stdin.as_mut().expect("Pipe").write_all(rgba).context("ffmpeg bricht ab")
     }
 
-    fn finish(mut self) -> anyhow::Result<()> {
+    pub fn finish(mut self) -> anyhow::Result<()> {
         drop(self.child.stdin.take());
         anyhow::ensure!(self.child.wait()?.success(), "ffmpeg: Fehler beim Schreiben von {}", self.file.display());
         println!("{}", self.file.display());

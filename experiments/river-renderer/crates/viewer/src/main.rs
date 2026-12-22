@@ -11,6 +11,7 @@
 //! rr flicker <export> [--path name] [--reference N] [--frames ordner] [--json datei] [--map bild.png]
 //! rr swap    <folge> [--orbit …] [--json datei] [--maps ordner]   (was beim Wechsel des Weltstands springt)
 //! rr sweep   <export> --out ordner [--frames N] [--arc grad] [--zoom faktor] [--ramp schalter=a:b] [--orbit …]
+//! rr glide   <Stand> --to <Stand>[,<Stand>…] [--gap 2.5] [--mp4 datei] [--curve datei.csv]   Zeitraffer als Film und Kurve
 //! rr cover   <export> [--out deckung.png] [--aggregate 0..1]  Kronendeckung von oben
 //! rr steady  <export> --path name godot=<ordner|mp4> rust=<ordner|mp4> [--sections 0,5,9]
 //! rr locked  <befehl…>
@@ -25,6 +26,7 @@ mod bench;
 mod compare;
 mod cover;
 mod flicker;
+mod glide;
 mod lock;
 mod path;
 mod steady;
@@ -153,6 +155,7 @@ rr foreign [pid]                        (Zahl laufender fremder Renderer, ohne V
     Fahrten (paths/*.json, `kamera` = stehende Kamera, auch mit --orbit): [--fps N] [--from s] [--to s]; path auch [--sun von:bis]
 rr swap    <folge> [--orbit ...] [--size BxH] [--max N] [--twin 1] [--cold 1] [--json datei] [--maps ordner]
 rr sweep   <export> --out ordner [--frames N] [--arc grad] [--zoom faktor] [--ramp schalter=a:b] [--orbit ...]
+rr glide   <Stand> --to <Stand>[,<Stand>...] [--gap S] [--fps N] [--mp4 datei] [--curve datei.csv] [--orbit ...]
 rr cover   <export> [--out deckung.png]
 rr compare <godot.png> <rust.png> --out ordner [--name nah] [--markers <export>]
 rr side    <links.png> <rechts.png> --out bild.jpg [--width 1600]
@@ -179,6 +182,7 @@ fn main() -> anyhow::Result<()> {
         "bench" => bench::run(&args),
         "swap" => swap::run(&args),
         "sweep" => sweep::run(&args),
+        "glide" => glide::run(&args),
         "cover" => cover::run(&args),
         "compare" => compare::run(&args),
         "side" => compare::side(&args),
