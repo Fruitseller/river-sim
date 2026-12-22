@@ -100,7 +100,8 @@ fn scan_in_space(layer: i32, tile: f32, p: vec3<f32>, dx: vec3<f32>, dy: vec3<f3
     let f = vec2<f32>(1.0, -1.0) / tile;
     let a = abs(n);
     // Wände: xy oder zy; flache Stellen: xz. Die schwächste Achse entfällt.
-    var w = pow(a, vec3<f32>(6.0));
+    // Die Aufsicht gewinnt bis 55°: seitlich projiziert zögen sich die Lagen des Scans über die Flanke.
+    var w = pow(a * vec3<f32>(1.0, 1.45, 1.0), vec3<f32>(6.0));
     w = max(w - min(w.x, min(w.y, w.z)), vec3<f32>(0.0));
     w /= w.x + w.y + w.z;
     w *= step(vec3<f32>(0.03), w);
@@ -146,7 +147,7 @@ fn fs_main(in: VsOut) -> GBufferOut {
     var stretch = 1.0;
     if (sw_on(SW_SURFACE_SPACE)) {
         stretch = clamp(length(cross(dx, dy)) / max(abs(ax.x * ay.y - ax.y * ay.x), 1e-12), 1.0, 16.0);
-        lost = smoothstep(2.0, 6.0, relief_texel(c) * stretch / px);
+        lost = smoothstep(1.4, 3.5, relief_texel(c) * stretch / px);
         c = relief_coord(in.xz, relief_texel(c) * mix(1.0, clamp(0.4 * stretch, 1.0, 4.0), lost));
     }
 
@@ -166,7 +167,9 @@ fn fs_main(in: VsOut) -> GBufferOut {
         // Bänke, soweit das Relief sie in der Höhe nicht auflöst: Neigung aus der
         // Differenz über einen Bildpunkt, nur an Wänden (auf Absätzen gibt es keine).
         let steep = 1.0 / max(abs(n.y), 0.1);
-        let wall = smoothstep(0.80, 0.45, abs(n.y));
+        // Erst ab 50° Neigung: auf flacheren Flanken laufen die Lagen als Höhenlinien, von oben
+        // gesehen steht dort Holzmaserung.
+        let wall = smoothstep(0.64, 0.38, abs(n.y));
         let soft_y = 1.3 * px;
         if (wall > 0.0 && soft_y < 0.12) {
             let at = rock_frame(in.world, site);
@@ -201,7 +204,14 @@ fn fs_main(in: VsOut) -> GBufferOut {
                 sky *= 1.0 - 0.45 * shade;
             }
         }
-        let g = scan_in_space(SCAN_CLIFF, 0.95, in.world, dx * sharper, dy * sharper, n);
+        var g = scan_in_space(SCAN_CLIFF, 0.95, in.world, dx * sharper, dy * sharper, n);
+        // Zweiter Maßstab in Flecken: eine Kachel allein wiederholt sich auf jedem Rücken sichtbar.
+        let other = smoothstep(0.38, 0.62, vnoise(in.world.xz * 1.1 + in.world.y * 0.7 + 5.0));
+        if (other > 0.02) {
+            let b = scan_in_space(SCAN_CLIFF, 1.53, in.world.zyx + 0.61, dx.zyx * sharper, dy.zyx * sharper, n.zyx);
+            g.albedo = mix(g.albedo, b.albedo, other);
+            g.bump = mix(g.bump, b.bump.zyx, other);
+        }
         // Bruchflächen: aus dem Würfel, in der Qualitätsstufe (2) im Raum gerechnet.
         // Bruch und Korn nur, solange eine Bruchfläche gut zwanzig Bildpunkte misst. Darunter
         // läse sich das Muster als Knitter; fern tragen Pfeiler, Stufen und die großen Platten.

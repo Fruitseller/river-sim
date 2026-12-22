@@ -17,7 +17,7 @@ const FRACTURE_TILE: f32 = 1.44;
 // `fine` 0…1: Anteil der vier kleinen Oktaven; die Platten berührt er nicht.
 fn fracture_at(tile: texture_3d<f32>, samp: sampler, p_in: vec3<f32>, px: f32, massive: f32, coarse: f32, fine: f32) -> vec4<f32> {
     const TURN: mat2x2<f32> = mat2x2<f32>(0.80, 0.60, -0.60, 0.80);
-    let tall = select(1.5, 0.75, massive > 0.5);
+    let tall = select(1.15, 0.75, massive > 0.5);
     let p = vec3<f32>(p_in.x, p_in.y * tall, p_in.z);
     let broken = mix(0.40, 1.15, smoothstep(0.34, 0.66, vnoise(vec2<f32>(p_in.x + p_in.z, p_in.y * 0.8 - p_in.z) * 0.9 + 13.0)));
     let xz = TURN * p.xz;
