@@ -225,7 +225,7 @@ impl VegetationPass {
         let args = read_u32(gpu, &self.camera.args);
         let mut s = Stats { plants: read_u32(gpu, &self.plants.counter)[0], ..Default::default() };
         for (b, a) in args.as_chunks::<5>().0.iter().enumerate() {
-            let (mesh, lod) = (b / library::STEPS, b % library::STEPS / 2);
+            let (mesh, lod) = (b / library::STEPS, b % library::STEPS / library::PER_LOD);
             let k = library::group(mesh);
             s.instances[k][lod] += a[1] as u64;
             s.triangles[k][lod] += a[1] as u64 * a[0] as u64 / 3;

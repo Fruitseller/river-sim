@@ -4,7 +4,7 @@
 //
 // Detail: Jede Pflanze bekommt ein Dreiecks-Budget nach ihrer FLÄCHE im Bild
 // (`veg_budget` Dreiecke je Pixel). Innerhalb einer Stufe dünnt der Laub-Anteil f
-// das Mesh stetig aus (library.rs), unter FMIN wechselt die Stufe; in der schmalen
+// das Mesh stetig aus (library.rs), unter `fmin` wechselt die Stufe; in der schmalen
 // Übergangszone steht die Pflanze in zwei Listen mit Gewicht w und 1 − w.
 #import "passes/vegetation/veg_view.wgsl"
 #import "passes/vegetation/wind.wgsl"
@@ -23,6 +23,13 @@
 // Weniger Laub-Anteil hieße Karten über 1,3-fach vergrößert: das las sich als Baum aus
 // ein paar Ahornblättern.
 const FMIN: f32 = 0.6;
+// Die letzte Stufe mit Laub steht unter ~20 Pixeln: dort sieht man keine einzelne Karte mehr,
+// und der Sprung auf die glatten Hüllen darunter (Faktor 6) wird kleiner.
+const FMIN_FAR: f32 = 0.4;
+
+fn fmin(lod: u32) -> f32 {
+    return select(FMIN, FMIN_FAR, lod == LODS - 2u);
+}
 const FADE: f32 = 1.3;
 const NO_STEP: u32 = 15u;
 
@@ -214,20 +221,20 @@ fn pick(p: Plant) -> Pick {
     var budget = max(sw(SW_VEG_BUDGET) * select(1.0, 5.0, sw_on(SW_VEG_FULL)), 0.01) * area
         // Je größer die Krone im Bild, desto mehr liest das Auge Laub statt Masse. Der
         // Schattenkarte genügt der Umriss.
-        * select(mix(1.0, 2.2, smoothstep(14.0, 32.0, up)) + 0.8 * smoothstep(55.0, 120.0, up), 1.0, own_view());
+        * select(mix(1.0, 1.5, smoothstep(14.0, 32.0, up)) + 0.7 * smoothstep(70.0, 140.0, up), 1.0, own_view());
     if (!own_view() && !clump && !ground) {
-        // Die gröbste Stufe sind glatte Hüllen: ab ~10 Pixeln Breite sähe man Kugeln.
-        budget = max(budget, 1.35 * FMIN * hull.triangles[LODS - 2u] * min(sw(SW_VEG_BUDGET) / 0.45, 1.0)
-            * smoothstep(8.0, 10.5, across));
+        // Die gröbste Stufe sind glatte Hüllen: ab ~15 Pixeln Breite sähe man Kugeln.
+        budget = max(budget, 1.35 * FMIN_FAR * hull.triangles[LODS - 2u] * min(sw(SW_VEG_BUDGET) / 0.45, 1.0)
+            * smoothstep(12.0, 17.0, across));
     }
     if ((p.extra & (PLANT_COVERED | PLANT_CLUMP | PLANT_GROUND)) == 0u) {
         // Frei stehend zählt der Umriss: ein Busch von 10 Pixeln darf kein Sechseck
         // sein, einer von 30 kein Haufen Karten.
-        budget = max(budget, 120.0 * smoothstep(6.0, 14.0, across) + 580.0 * smoothstep(14.0, 30.0, across));
+        budget = max(budget, 90.0 * smoothstep(7.0, 14.0, across) + 400.0 * smoothstep(16.0, 34.0, across));
     }
     let prune = sw_on(SW_VEG_PRUNE) && !clump;
 
-    // Feinste Stufe, die das Budget noch mit f ≥ FMIN trägt.
+    // Feinste Stufe, die das Budget noch mit f ≥ `fmin` trägt.
     var l = 0u;
     var next = LODS;
     loop {
@@ -236,28 +243,30 @@ fn pick(p: Plant) -> Pick {
         for (var j = l + 1u; j < LODS; j++) {
             if (hull.triangles[j] > 0.0) { next = j; break; }
         }
-        if (next == LODS || budget >= hull.triangles[l] * FMIN) { break; }
+        if (next == LODS || budget >= hull.triangles[l] * fmin(l)) { break; }
         l = next;
     }
     var f = 1.0;
     if (prune && l < LODS - 1u) {
-        f = clamp(budget / hull.triangles[l], FMIN, 1.0);
+        f = clamp(budget / hull.triangles[l], fmin(l), 1.0);
     }
     if (clump) {
         f = grown;
     }
-    let edge = hull.triangles[l] * FMIN;
+    let edge = hull.triangles[l] * fmin(l);
     var w = 1.0;
     var second = NO_STEP;
     if (next < LODS && budget < edge * FADE) {
         if (sw_on(SW_VEG_FADE)) {
             w = clamp((budget - edge) / (edge * (FADE - 1.0)), 0.0, 1.0);
-            second = next * 2u;
+            second = next * PER_LOD;
         }
     }
     // Das Anfangsstück genügt, sobald alle Elemente dahinter auf 0 geschrumpft sind.
-    let part = l < LODS - 1u && f * 1.08 < PREFIX;
-    let first = l * 2u + select(0u, 1u, part);
+    var first = l * PER_LOD;
+    if (l < LODS - 1u) {
+        first += select(0u, 1u, f * 1.08 < PREFIXES[0]) + select(0u, 1u, f * 1.08 < PREFIXES[1]);
+    }
     // Nahe Bäume: LOD0 hat zu wenige, zu große Blätter. N gedrehte Kopien des Laubs mit
     // 1/√N großen Blättern halten die Blattfläche und verfeinern sie stetig.
     var split = 1.0;

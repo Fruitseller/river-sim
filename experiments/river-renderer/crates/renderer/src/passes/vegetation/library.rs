@@ -25,10 +25,11 @@ use super::clumps;
 
 /// Fester Seed: die Meshes hängen nicht an der Welt.
 const SEED: u64 = 344;
-/// Zeichen-Schritte je Mesh: jede Stufe ganz und als Anfangsstück (`PREFIX`), die gröbste nur ganz.
-pub const STEPS: usize = 2 * LODS - 1;
-/// Laub-Anteil des Anfangsstücks.
-const PREFIX: f32 = 0.8;
+/// Zeichen-Schritte je Mesh: jede Stufe ganz und als Anfangsstücke (`PREFIXES`), die gröbste nur ganz.
+pub const STEPS: usize = PER_LOD * (LODS - 1) + 1;
+pub const PER_LOD: usize = PREFIXES.len() + 1;
+/// Laub-Anteile der Anfangsstücke: was dahinter liegt, wäre auf 0 geschrumpft und kostete trotzdem.
+const PREFIXES: [f32; 2] = [0.78, 0.55];
 
 /// 20 Byte je Vertex, Gegenstück `VsIn` in `tree.wgsl`. Wie `flora::pack`, aber mit
 /// Anker und Rang; Positionen relativ zur Hülle ALLER Stufen eines Meshes.
@@ -144,11 +145,12 @@ pub fn wgsl() -> String {
         ("MESH_COUNT", count()),
         ("LODS", LODS),
         ("STEPS", STEPS),
+        ("PER_LOD", PER_LOD),
         ("BUCKETS", buckets()),
     ] {
         let _ = writeln!(s, "const {name}: u32 = {value}u;");
     }
-    let _ = writeln!(s, "const PREFIX: f32 = {PREFIX:?};");
+    let _ = writeln!(s, "const PREFIXES = array<f32, {}>({:?}, {:?});", PREFIXES.len(), PREFIXES[0], PREFIXES[1]);
     s
 }
 
@@ -273,12 +275,12 @@ fn build() -> Data {
             hull.triangles[lod] = m.triangles() as f32;
             let base_vertex = d.vertices.len() as i32;
             let first_index = d.indices.len() as u32;
-            let part = order(m, e.rooted, center, extent, &mut d);
+            let parts = order(m, e.rooted, center, extent, &mut d);
             let count = m.indices.len() as u32;
             let whole = Template { index_count: count, first_index, base_vertex, pad: 0 };
             d.templates.push(whole);
             if lod + 1 < LODS {
-                d.templates.push(Template { index_count: part, ..whole });
+                d.templates.extend(parts.map(|index_count| Template { index_count, ..whole }));
             }
         }
         d.hulls.push(hull);
@@ -287,13 +289,13 @@ fn build() -> Data {
 }
 
 /// Hängt ein Mesh an: Holz zuerst, dann Laub-Elemente nach Rang, Vertices in
-/// Reihenfolge der ersten Benutzung. Liefert die Indexzahl des Anfangsstücks `PREFIX`.
-fn order(m: &flora::Mesh, rooted: bool, center: Vec3, extent: Vec3, d: &mut Data) -> u32 {
+/// Reihenfolge der ersten Benutzung. Liefert die Indexzahlen der Anfangsstücke (`PREFIXES`).
+fn order(m: &flora::Mesh, rooted: bool, center: Vec3, extent: Vec3, d: &mut Data) -> [u32; PREFIXES.len()] {
     let elements = elements(m);
     let rank = |k: u32| if m.vertices[k as usize].leaf > 0.5 { elements[k as usize].1 } else { -1.0 };
     let mut triangles: Vec<&[u32; 3]> = m.indices.as_chunks::<3>().0.iter().collect();
     triangles.sort_by(|a, b| rank(a[0]).total_cmp(&rank(b[0])).then(a[0].cmp(&b[0])));
-    let part = triangles.iter().filter(|t| rank(t[0]) < PREFIX).count() as u32 * 3;
+    let parts = PREFIXES.map(|p| triangles.iter().filter(|t| rank(t[0]) < p).count() as u32 * 3);
     let start = d.vertices.len();
     let mut seen = vec![u16::MAX; m.vertices.len()];
     for &k in triangles.into_iter().flatten() {
@@ -310,7 +312,7 @@ fn order(m: &flora::Mesh, rooted: bool, center: Vec3, extent: Vec3, d: &mut Data
         }
         d.indices.push(*slot);
     }
-    part
+    parts
 }
 
 /// Je Vertex: Schwerpunkt seines zusammenhängenden Elements und dessen Rang.
@@ -378,12 +380,14 @@ mod tests {
         let tree = flora::generate(Species::Birch, 0.72, 1);
         let mut d = Data { vertices: Vec::new(), indices: Vec::new(), hulls: Vec::new(), templates: Vec::new() };
         let m = &tree.lods[1];
-        let part = order(m, false, Vec3::ZERO, Vec3::splat(2.0), &mut d) as usize;
+        let parts = order(m, false, Vec3::ZERO, Vec3::splat(2.0), &mut d);
         assert_eq!(d.indices.len(), m.indices.len());
         let rank = |k: usize| d.vertices[d.indices[k] as usize].anchor_rank[3];
         assert!(rank(0) < 0, "Holz zuerst");
-        assert!((0..part).all(|k| rank(k) as f32 / 127.0 < PREFIX + 0.01));
-        assert!((part..d.indices.len()).all(|k| rank(k) as f32 / 127.0 > PREFIX - 0.01));
+        for (part, share) in parts.map(|p| p as usize).into_iter().zip(PREFIXES) {
+            assert!((0..part).all(|k| rank(k) as f32 / 127.0 < share + 0.01));
+            assert!((part..d.indices.len()).all(|k| rank(k) as f32 / 127.0 > share - 0.01));
+        }
         // Ein Dreieck gehört ganz zu EINEM Element: gleicher Anker, gleicher Rang.
         for t in d.indices.as_chunks::<3>().0 {
             let [a, b, c] = t.map(|k| d.vertices[k as usize].anchor_rank);
