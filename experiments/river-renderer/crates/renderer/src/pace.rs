@@ -24,10 +24,11 @@ const FIRST: usize = 4;
 /// Abstand der Bilder (ms), den die schnelle und die langsame Stufe mindestens hat.
 const FAST_MS: f64 = 16.0;
 /// So weit unter der Stufe soll die GPU bleiben, und ab hier wird sie zu langsam.
-const SPARE_MS: f64 = 2.2;
-const TIGHT_MS: f64 = 1.2;
-/// Anteil der GPU-Zeit, der nicht an der internen Auflösung hängt.
-const FIXED: f64 = 0.45;
+const SPARE_MS: f64 = 1.5;
+const TIGHT_MS: f64 = 0.7;
+/// Anteil der GPU-Zeit, der nicht an der internen Auflösung hängt (gemessen in F3:
+/// 17,2 ms bei 0,67, 14,9 ms bei 0,54).
+const FIXED: f64 = 0.6;
 /// Glättung der GPU-Zeit (s).
 const SMOOTH: f64 = 0.25;
 /// So lange muss es zu langsam bzw. schnell genug sein, bevor sich etwas ändert (s).
@@ -522,9 +523,9 @@ mod tests {
         changes
     }
 
-    /// GPU-Zeit mit festem Anteil 45 %, `at` ms bei 0,67.
+    /// GPU-Zeit mit festem Anteil 60 %, `at` ms bei 0,67.
     fn gpu(at: f64) -> impl Fn(f64, f64) -> f64 {
-        move |_, s| at * (0.45 + 0.55 * (s / 0.67).powi(2))
+        move |_, s| at * (0.6 + 0.4 * (s / 0.67).powi(2))
     }
 
     #[test]
