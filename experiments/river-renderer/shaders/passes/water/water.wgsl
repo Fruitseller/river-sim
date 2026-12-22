@@ -238,7 +238,7 @@ fn foam_net(xz: vec2<f32>, v: vec2<f32>, lod: f32) -> f32 {
 // --- Wind -------------------------------------------------------------------
 
 // Der Wind zeichnet das Wasser unabhängig von der Strömung: Kräuselung quer zu ihm,
-// in Katzenpfoten, die mit der Böenfront übers Wasser laufen. Schaum, Stromstriche
+// in weichen Katzenpfoten, die entstehen, wandern und vergehen. Schaum, Stromstriche
 // und stehende Wellen gehören dem Fluss und wissen nichts davon.
 struct Breeze {
     slope: vec2<f32>,
@@ -250,28 +250,28 @@ fn breeze(air: Wind, xz: vec2<f32>, footprint: f32) -> Breeze {
     let t = frame.time.x;
     let side = vec2<f32>(-WIND_DIR.y, WIND_DIR.x);
     let at = vec2<f32>(dot(xz, WIND_DIR), dot(xz, side));
-    // Das Muster zieht mit den Fronten, längs gestreckt.
-    let p = vec2<f32>(at.x - WIND_FRONT_SPEED * t, at.y);
-    let patches = 0.6 * textureSampleLevel(noise_tile, samp_repeat, p / vec2<f32>(9.0, 4.2), tile_lod(footprint, 4.2)).r
-        + 0.4 * textureSampleLevel(noise_tile, samp_repeat, p / vec2<f32>(2.6, 1.2) + 0.3, tile_lod(footprint, 1.2)).g;
-    // An der Vorderkante sitzt die stärkste Kräuselung. Windschatten und die groben
-    // Lücken stecken schon in Böe und Grundwind, hier kommt nur die feine Körnung dazu.
-    let force = 0.14 * air.mean + 0.95 * air.gust + 0.35 * wind_edge(air);
-    let paw = smoothstep(0.24, 0.58, force + 0.5 * (patches - 0.5));
+    // Zwei Muster ziehen verschieden schnell mit dem Wind: wo sie sich treffen, entsteht
+    // eine Pfote, wandert ein Stück und vergeht. Keine Kante läuft als Strich mit.
+    let slow = textureSampleLevel(noise_tile, samp_repeat, vec2<f32>(at.x - 0.7 * t, at.y) / vec2<f32>(6.1, 3.7), tile_lod(footprint, 3.7)).r;
+    let quick = textureSampleLevel(noise_tile, samp_repeat, vec2<f32>(at.x - 1.9 * t, at.y) / vec2<f32>(3.3, 1.9) + 0.3, tile_lod(footprint, 1.9)).g;
+    let patches = smoothstep(0.30, 0.75, 0.5 * (slow + quick));
+    // Wie stark es weht, sagt allein das Windfeld (`wind_gust` ist der eine Regler).
+    let paw = smoothstep(0.05, 0.95, (0.12 * air.mean + air.gust) * mix(0.35, 1.25, patches));
     // Kapillarwellen: Kämme quer zum Wind, langsam mit ihm.
     var steep = 0.0;
     var lost = 0.0;
     for (var i = 0; i < 2; i++) {
         let len = select(0.30, 0.62, i == 0);
-        let k = vec2<f32>(at.x - select(0.16, 0.24, i == 0) * t, at.y) / vec2<f32>(len, 3.2 * len);
+        let k = vec2<f32>(at.x - select(0.16, 0.24, i == 0) * t, at.y) / vec2<f32>(len, 2.1 * len);
         let lod = tile_lod(footprint, len);
         let h = 0.012;
         steep += 0.015 * (textureSampleLevel(noise_tile, samp_repeat, k + vec2<f32>(h, 0.0), lod).g
             - textureSampleLevel(noise_tile, samp_repeat, k - vec2<f32>(h, 0.0), lod).g) / h;
         lost += 0.5 * smoothstep(1.0, 4.0, lod);
     }
-    let gain = 0.10 * min(air.mean, 1.0) + 1.8 * paw;
-    return Breeze(air.dir * steep * gain, paw * paw * (0.032 + 0.018 * lost), paw);
+    // Der Spiegel wird vor allem matt; die einzelnen Kämme bleiben beiläufig.
+    let gain = 0.10 * min(air.mean, 1.0) + 0.85 * paw;
+    return Breeze(air.dir * steep * gain, paw * (0.020 + 0.012 * lost), paw);
 }
 
 // Strähnen im fallenden Wasser: langes, schnelles Rauschen längs der Falllinie.
@@ -572,7 +572,7 @@ fn fs_main(in: FullscreenOut) -> Out {
         // Böen: Felder rauen und glatten Wassers, viel größer als die Wellen.
         let field = (e.xz - WIND_DIR * 0.55 * frame.time.x) / 137.0;
         let rough = textureSampleLevel(noise_tile, samp_repeat, field, tile_lod(footprint, 137.0)).r;
-        let wind = mix(0.45, 1.25, smoothstep(0.35, 0.65, rough)) * mix(0.45, 1.0, min(blow.mean, 1.0)) + 0.30 * blow.gust * sw(SW_WATER_WIND);
+        let wind = mix(0.45, 1.25, smoothstep(0.35, 0.65, rough)) * mix(0.45, 1.0, min(blow.mean, 1.0)) + 0.20 * blow.gust;
         wave_layer(e.xz, 0u, at_sea * calm * mix(0.8, 1.25, wind - 0.45), fp, &w);
         wave_layer(e.xz, 1u, at_sea * calm * wind, fp, &w);
         // Schaumkronen: wo Böen über hohe Kämme gehen, in Fetzen mit dem Wind.
@@ -668,7 +668,7 @@ fn fs_main(in: FullscreenOut) -> Out {
     var paw = 0.0;
     if (sw_on(SW_WATER_WIND) && inside > 0.0) {
         let b = breeze(blow, e.xz, footprint);
-        let seen = sw(SW_WATER_WIND) * inside * (1.0 - smoothstep(0.3, 0.8, foam)) * (1.0 - plunge) * mix(1.0, 0.6, at_sea);
+        let seen = inside * (1.0 - smoothstep(0.3, 0.8, foam)) * (1.0 - plunge) * mix(1.0, 0.6, at_sea);
         w.slope += b.slope * seen;
         w.variance += b.variance * seen;
         paw = b.paw * min(seen, 1.0);

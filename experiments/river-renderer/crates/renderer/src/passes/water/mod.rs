@@ -32,7 +32,7 @@ pub const SWITCHES: &[Switch] = &[
     Switch { name: "water_waves", default: 1.0, doc: "Wellen auf See und Meer" },
     Switch { name: "water_flow", default: 1.0, doc: "Strömung: transportierte Kräuselung und Fäden" },
     Switch {
-        name: "water_wind", default: 1.0, doc: "Kräuselung durch Böen, unabhängig von der Strömung (Stärke)"
+        name: "water_wind", default: 1.0, doc: "Kräuselung durch Böen (an/aus; die Stärke regelt wind_gust)"
     },
     Switch { name: "water_rapids", default: 1.0, doc: "stehende Wellen und Weißwasser an Riffeln" },
     Switch { name: "water_foam", default: 1.0, doc: "Schaumstärke" },
