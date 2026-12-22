@@ -7,9 +7,13 @@
 // - Rest: feine Form des vorigen Stands minus die neue (fields/rest.rs). Er klingt nach dem
 //   Tausch mit der Uhr `frame.settle` ab, von 0 (alter Stand) nach 1 (kein Übergang).
 #import "common/surface.wgsl"
+#import "generated/opening.wgsl"
 
 @group(1) @binding(11) var lift_field: texture_2d<f32>;
 @group(1) @binding(13) var rest_field: texture_2d<f32>;   // x Rest, yz Gefälle
+// Wie sich neue Flussbetten öffnen (scene/src/channel/opening.rs): x Beginn, y Dauer in Anteilen
+// von `frame.settle.x`; (0, 1) = im Takt aller, so auch das eine Texel ohne neues Bett.
+@group(1) @binding(15) var opening_field: texture_2d<f32>;
 
 // Wie lift_at, aber nur V: für das Gelände, wenn es beide Stände selbst mischt.
 fn lift_sim(xz: vec2<f32>) -> vec4<f32> {
@@ -27,12 +31,25 @@ fn gliding() -> bool {
 // y im vorigen Bild: 0 alter, 1 neuer Stand, nie später fertig als `frame.settle`. z Uhr minus Ankunft
 // des Wassers (negativ: es kommt noch), w Anteil neues Flussbett (0: z gilt nicht).
 fn settle_at(xz: vec2<f32>) -> vec4<f32> {
-    return vec4<f32>(frame.settle.xy, 1.0, 0.0);
+    if (!gliding()) {
+        return vec4<f32>(1.0, 1.0, 1.0, 0.0);
+    }
+    let o = textureSampleLevel(opening_field, samp_linear, sim_uv(xz), 0.0).xy;
+    let share = (1.0 - o.y) / (1.0 - OPENING_DURATION);
+    // Durch den Rest geteilt, nicht durch die gerundete Dauer: am Ende steht genau 1.
+    let p = clamp((frame.settle.xy - o.x) / min(o.y, 1.0 - o.x), vec2<f32>(0.0), vec2<f32>(1.0));
+    // Das Bett setzt weich ein und aus, ringsum bleibt der Gang der Uhr.
+    return vec4<f32>(p + share * (p * p * (3.0 - 2.0 * p) - p), frame.settle.x - o.x - 0.5 * o.y, share);
 }
 
 // Gefälle von `settle_at(xz).x`: gehört, mal Höhenunterschied der Stände, zur Normalen. Null, wo w = 0.
 fn settle_slope(xz: vec2<f32>) -> vec2<f32> {
-    return vec2<f32>(0.0);
+    if (settle_at(xz).w == 0.0) {
+        return vec2<f32>(0.0);
+    }
+    let e = frame.field_rect.w / f32(textureDimensions(opening_field).x);
+    return vec2<f32>(settle_at(xz + vec2<f32>(e, 0.0)).x - settle_at(xz - vec2<f32>(e, 0.0)).x,
+        settle_at(xz + vec2<f32>(0.0, e)).x - settle_at(xz - vec2<f32>(0.0, e)).x) / (2.0 * e);
 }
 
 // x Verschiebung jetzt, y im vorigen Bild (Welt-Y), zw Gefälle d/dx, d/dz. Alles null,
@@ -46,8 +63,8 @@ fn lift_at(xz: vec2<f32>) -> vec4<f32> {
         return v;
     }
     let r = textureSampleLevel(rest_field, samp_linear, sim_uv(xz), 0.0).xyz;
-    let left = 1.0 - frame.settle.xy;
-    return v + vec4<f32>(left * r.x, left.x * r.yz);
+    let left = 1.0 - settle_at(xz).xy;
+    return v + vec4<f32>(left * r.x, left.x * r.yz - r.x * settle_slope(xz));
 }
 
 // Geländehöhe, wie sie gerade zu sehen ist.

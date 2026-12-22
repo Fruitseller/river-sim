@@ -153,6 +153,11 @@ fn pattern(s: &Station, shown: f32) -> f32 {
 }
 
 impl Memory {
+    /// Die zuletzt gezeigten Läufe, wenn der Stand `year` ihnen folgt.
+    pub(super) fn shown(&self, year: f64) -> Option<impl Iterator<Item = &[Station]>> {
+        self.year.filter(|&y| y <= year).map(|_| self.shown.iter().map(|r| &r.stations[..]))
+    }
+
     /// Aus `rivers`, den ausgewachsenen Läufen des Stands `year`, wird, was zu zeigen ist;
     /// dahinter kommen die versiegenden. `born`: Knoten der Sim (Zelle) und das Jahr, in dem
     /// die Kopplung sie eingesetzt hat, −∞ = schon immer da. Ergebnis: Stützpunkte, an denen

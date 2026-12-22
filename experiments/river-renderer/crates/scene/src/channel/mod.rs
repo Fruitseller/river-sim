@@ -13,6 +13,7 @@ pub mod front;
 pub(crate) mod march;
 mod memory;
 pub(crate) mod network;
+pub mod opening;
 mod oxbow;
 mod quality;
 mod raster;
@@ -251,12 +252,14 @@ pub fn fields_with_floodplain(
         });
         // `add_arms` nimmt dem Stillwasser Flächen weg, die die Aue daneben noch liest.
         add_arms(&mut water, &quality, &mut shown, &arms);
+        let wet = memory.shown(year).map(|runs| opening::Wet::new(&water, runs));
         // Wer sich zurückzieht und was einwächst, wissen beide Seiten von hier.
         let opened = memory.step(&water, year, &born, &mut shown);
         send.send(shown.clone()).expect("Aue");
         let silt = cut.map_or(Vec::new(), |cut| silt::source(&water, &cut, &opened));
+        let opening = wet.map_or_else(Default::default, |wet| opening::field(&water, &wet, &shown));
         let ground = ground.join().expect("Grund");
-        let water = WaterFields { silt, ..raster::rasterize(&water, &quality, &shown, params, ground) };
+        let water = WaterFields { silt, opening, ..raster::rasterize(&water, &quality, &shown, params, ground) };
         Ok((water, aue.join().expect("Aue")))
     })
 }

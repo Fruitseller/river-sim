@@ -22,7 +22,7 @@ fn scenes() -> Vec<(String, Scene)> {
     out
 }
 
-fn from_half(b: u16) -> f32 {
+pub(super) fn from_half(b: u16) -> f32 {
     let (s, e, m) = (if b >> 15 == 1 { -1.0 } else { 1.0 }, (b >> 10) & 31, (b & 1023) as f32);
     s * if e == 0 { m * 2f32.powi(-24) } else { (1.0 + m / 1024.0) * 2f32.powi(e as i32 - 15) }
 }

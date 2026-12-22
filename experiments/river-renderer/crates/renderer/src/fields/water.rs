@@ -7,6 +7,7 @@
 //! | `channel` | Rgba16Float, `channel_res`² | R Bett-Solltiefe unter W (negativ = Obergrenze des Geländes über W) · G Abstand zur Uferlinie (Welt, negativ im Wasser, gekappt bei 4) · B Seite −1 Gleithang … +1 Prallhang (im Altarm −1 Luv-Ende … +1 Lee-Ende) · A Riffel (0 Kolk … 1; negativ = Altarm, −0,05 offen … −1 verlandet: Schilf) |
 //! | `flow_velocity` | Rgba16Float, halbe Auflösung, Mips | RG Oberflächengeschwindigkeit xz (Welt/s) · B Weißwasser 0…1 · A Halbbreite des Gerinnes (Welt) |
 //! | `water_quality` | Rgba8Unorm, halbe Auflösung | R Fracht · G Gletschermilch · B Huminstoffe · A Bindung der Simulation |
+//! | `opening` | Rg16Float, (2n)² | R Beginn · G Dauer, mit denen sich ein neues Bett im Übergang der Stände öffnet (Anteile, `common/lift.wgsl`) |
 //! | `coast` | Rg32Float, n² | R Abstand zur Küstenlinie (Welt, + im Meer) · G Laufzeit der Wellen zur Küste (s) |
 //!
 //! `flow_velocity` heißt nicht `flow`, weil der Export schon einen Puffer `flow` hat.
@@ -29,6 +30,11 @@ pub const SWITCHES: &[Switch] = &[
     Switch { name: "river_boulders", default: 1.0, doc: "Felsblöcke in Schnellen, wirkt beim Start" },
     Switch { name: "channel_carve", default: 1.0, doc: "Bett und Ufer ins Gelände schneiden" },
 ];
+
+/// `generated/opening.wgsl`
+pub fn wgsl() -> String {
+    format!("const OPENING_DURATION: f32 = {:?};\n", scene::channel::opening::DURATION)
+}
 
 /// Rechnet und registriert die Felder samt denen der Aue (`aue`): beide teilen den
 /// teuersten Teil der Rechnung. Einmal je Szene, `R` rechnet nicht neu.
@@ -57,6 +63,10 @@ pub fn register(init: &PassInit) -> anyhow::Result<()> {
     init.fields.register_list("spray_emitters", &f.spray);
     let silt = if f.silt.is_empty() { (1, &[0u8][..]) } else { (f.coast.n, &f.silt[..]) };
     upload("silt", silt.0, 1, F::R8Unorm, silt.1);
+    // Ohne neues Bett überall der gewöhnliche Gang: Beginn 0, Dauer 1 (halbe Genauigkeit).
+    let (size, texels) = f.opening;
+    let opening = if size == 0 { (1, vec![[0, 0x3c00]]) } else { (size, texels) };
+    upload("opening", opening.0, 1, F::Rg16Float, bytemuck::cast_slice(&opening.1));
     upload("coast", f.coast.n, 1, F::Rg32Float, bytemuck::cast_slice(&f.coast.data));
     upload("water_level", f.res, 1, F::Rg32Float, bytemuck::cast_slice(&f.level));
     Ok(())

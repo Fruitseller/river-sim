@@ -52,6 +52,10 @@ fn project(p: vec3<f32>) -> vec3<f32> {
     return vec3<f32>(n.x * 0.5 + 0.5, 0.5 - n.y * 0.5, n.z);
 }
 
+// Fortschritt vom vorigen Stand für alles, was ein Bildpunkt an Feldern liest; `fs_main` setzt ihn
+// am Ort des Bildpunkts, seine Schleifen gehen nur ein kleines Stück davon weg.
+var<private> settled: f32 = 1.0;
+
 // Ein Feld, wie es gerade zu sehen ist: Nach dem Tausch gleitet es vom vorigen Stand ins eigene,
 // zugleich mit Spiegel und Ufer (common/live.wgsl).
 fn shown_field(now: texture_2d<f32>, past: texture_2d<f32>, uv: vec2<f32>, lod: f32) -> vec4<f32> {
@@ -59,7 +63,7 @@ fn shown_field(now: texture_2d<f32>, past: texture_2d<f32>, uv: vec2<f32>, lod: 
     if (!gliding()) {
         return v;
     }
-    return mix(textureSampleLevel(past, samp_linear, uv, lod), v, frame.settle.x);
+    return mix(textureSampleLevel(past, samp_linear, uv, lod), v, settled);
 }
 
 fn shown_flow(xz: vec2<f32>, lod: f32) -> vec4<f32> {
@@ -275,9 +279,9 @@ fn fish_ring(xz: vec2<f32>) -> vec2<f32> {
 // Stands, der Anteil folgt der Uhr: ein Strahl wie sonst, das TAAU mittelt die beiden.
 var<private> mirrors_past: bool = false;
 
-fn mirror_world(pix: vec2<f32>, xz: vec2<f32>) {
+fn mirror_world(pix: vec2<f32>) {
     let dither = fract(52.9829189 * fract(dot(pix, vec2<f32>(0.06711056, 0.00583715))) + noise_phase());
-    mirrors_past = gliding() && dither >= settle_at(xz).x;
+    mirrors_past = gliding() && dither >= settled;
 }
 
 fn mirror_ray(origin: vec3<f32>, dir: vec3<f32>, spread: f32) -> vec3<f32> {
@@ -659,6 +663,7 @@ fn fs_main(in: FullscreenOut) -> Out {
         if (t > frame.camera.x) { discard; }
         p = cam + ray * (t + SEA_FLOOR / -ray.y);
     }
+    settled = settle_at(p.xz).x;
     var dist = distance(cam, p);
     let pixel = 2.0 * tan(0.5 * frame.camera.y) * frame.viewport.w * dist;
     let steep = max(-ray.y, 0.08);
@@ -1221,7 +1226,7 @@ fn fs_main(in: FullscreenOut) -> Out {
     }
 
     // Spiegelung und Glanz.
-    mirror_world(in.pos.xy, e.xz);
+    mirror_world(in.pos.xy);
     // Neigungsvarianz der Wellen unter einem Pixel, dazu feinste Kräuselung; auf dem
     // Meer ziehen Böen und Lee als rauere und glattere Streifen darüber.
     var slope2 = 0.0015 + min(w.variance, 0.2);

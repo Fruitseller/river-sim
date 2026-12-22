@@ -4,8 +4,8 @@
 // - Nach einem Pinselstrich läuft es den neuen Weg entlang ein und den alten leer, bis und
 //   während der volle Stand übernimmt (renderer/src/fields/live.rs, Weg und Zeiten in
 //   scene/src/channel/front.rs). `frame.settle.w` ist null, solange nichts läuft.
-// - Nach dem Tausch gleitet es wie das Gelände mit `frame.settle` vom Wasser des vorigen Stands
-//   ins eigene (renderer/src/fields/past_water.rs).
+// - Nach dem Tausch gleitet es wie das Gelände (`settle_at`) vom Wasser des vorigen Stands ins
+//   eigene (renderer/src/fields/past_water.rs).
 #import "common/channel.wgsl"
 #import "common/lift.wgsl"
 
@@ -39,7 +39,9 @@ fn front_at(xz: vec2<f32>) -> Front {
     }
     // Der vorige Stand kannte die Änderung noch nicht, er zeigte ihren Anfang.
     let past = front_of(past_at(xz).x, c, false);
-    let s = frame.settle.x;
+    let here = settle_at(xz);
+    // Im neuen Bett steht das Wasser, wenn es halb offen ist: erst der schmale Strom, dann die Ufer.
+    let s = min(here.x * (1.0 + here.w), 1.0);
     f.level = glide(past.level, f.level, s);
     f.top = glide(past.top, f.top, s);
     f.fine = mix(past.fine, f.fine, s);
@@ -107,10 +109,11 @@ fn shown_channel(xz: vec2<f32>) -> Channel {
     var c = channel_at(xz);
     if (gliding()) {
         let past = past_at(xz);
-        c.shore = mix(past.y, c.shore, frame.settle.x);
-        c.side = mix(past.z, c.side, frame.settle.x);
-        c.riffle = mix(min(past.w, 1.0), c.riffle, frame.settle.x);
-        c.boil = mix(max(past.w - 1.0, 0.0), c.boil, frame.settle.x);
+        let s = settle_at(xz).x;
+        c.shore = mix(past.y, c.shore, s);
+        c.side = mix(past.z, c.side, s);
+        c.riffle = mix(min(past.w, 1.0), c.riffle, s);
+        c.boil = mix(max(past.w - 1.0, 0.0), c.boil, s);
     }
     return c;
 }

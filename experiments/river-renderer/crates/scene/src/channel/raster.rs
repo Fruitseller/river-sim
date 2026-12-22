@@ -39,6 +39,8 @@ pub struct WaterFields {
     pub spray: Vec<Emitter>,
     /// Quelle des Schwebstoffstoßes je Zelle (n², 0…255), leer ohne; s. `silt.rs`.
     pub silt: Vec<u8>,
+    /// Kantenlänge und Texel des Felds, mit dem sich neue Betten öffnen, 0 ohne; s. `opening.rs`.
+    pub opening: (usize, Vec<[u16; 2]>),
 }
 
 /// Küste auf dem Sim-Raster.
@@ -248,6 +250,7 @@ pub(super) fn rasterize(
         sim: Vec::new(),
         spray: spray::emitters(input, rivers),
         silt: Vec::new(),
+        opening: Default::default(),
     };
     let mut simulated = vec![false; res * res];
     let mut flow = vec![[0.0f32; 4]; half * half];

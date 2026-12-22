@@ -2143,7 +2143,7 @@ fn cs_main(@builtin(global_invocation_id) id: vec3<u32>) {{
     bindings.update(&t.gpu.queue, &uniforms, &renderer::default_switches());
     let fields: Vec<_> = probe.fields.iter().map(|n| t.r.fields().get(n).unwrap()).collect();
     let mut entries: Vec<_> = fields.iter().zip(if whole { 0.. } else { 2.. }).map(|(f, b)| f.entry(b)).collect();
-    let moving = ["lift", "live", "rest", "past_water"].map(|name| t.r.fields().get(name).unwrap());
+    let moving = ["lift", "live", "rest", "past_water", "opening"].map(|name| t.r.fields().get(name).unwrap());
     if whole {
         entries.extend(moving.iter().zip(11..).map(|(f, b)| f.entry(b)));
     }
