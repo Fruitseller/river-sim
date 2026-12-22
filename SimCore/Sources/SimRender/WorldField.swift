@@ -47,7 +47,7 @@ public struct WorldField: Sendable {
             .u32(counts.reduce(into: [0]) { $0.append($0.last! + UInt32($1)) })
         }
         switch name {
-        case "underIce": return .bool(terrain.ice.map { $0 > cfg.iceMinThickness })
+        case "underIce": return .bool(terrain.iceMask)
         case "flowWeight": return .f64(terrain.nextFlowWeight())
         case "strahler": return .i32(terrain.strahlerOrders(minCells: cfg.renderMinCells))
         case "meander_cell":

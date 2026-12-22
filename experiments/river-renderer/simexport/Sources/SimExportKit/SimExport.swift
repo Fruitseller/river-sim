@@ -112,9 +112,8 @@ public enum SimExport {
         }
 
         // 2. Nachgerechnet, ohne den Zustand fortzuschreiben (kein `step`).
-        if !terrain.ice.isEmpty {
-            let mask = terrain.ice.map { UInt8($0 > cfg.iceMinThickness ? 1 : 0) }
-            try emit("underIce", bytes(mask), dtype: "u8", shape: [n, n],
+        if !terrain.iceMask.isEmpty {
+            try emit("underIce", bytes(terrain.iceMask), dtype: "u8", shape: [n, n],
                      desc: "Vergletscherungsmaske 1 = ice > iceMinThickness (\(cfg.iceMinThickness)), "
                         + "Gate des fluvialen Abtrags [nachgerechnet aus ice]")
             derivedNames.append("underIce")

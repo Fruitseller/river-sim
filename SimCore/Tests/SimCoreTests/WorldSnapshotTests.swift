@@ -193,6 +193,7 @@ final class WorldSnapshotTests: XCTestCase {
         let loaded = try WorldSnapshot.decode(WorldSnapshot.encode(t))
         XCTAssertEqual(loaded.underIce, t.underIce)
         for w in [t, loaded] {
+            XCTAssertEqual(w.iceMask, w.ice.map { $0 > w.cfg.iceMinThickness })
             w.sculpt(gx: Double(k % w.cfg.n), gz: Double(k / w.cfg.n),
                      radiusWorld: 6 * w.cfg.cellSize, dir: 1)
         }
