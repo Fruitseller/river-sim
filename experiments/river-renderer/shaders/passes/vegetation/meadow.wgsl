@@ -73,7 +73,7 @@ fn community(xz: vec2<f32>, s: vec4<f32>, moist: f32, shade: f32, water: f32, v:
 // Aue: Krautbänder nach Wall und Senke. Die Halmhöhe verstärkt das Relief: hohe dunkle
 // Seggen unten, kurzer trockener Rasen mit Blüten oben, Hochstauden auf junger Bank.
 fn floodplain_community(xz: vec2<f32>, f: Floodplain, other: vec2<f32>, shade: f32, v: vec4<f32>) -> vec2<f32> {
-    let wet = max(clamp(-f.wall * 1.3 - 0.5 * f.lift, 0.0, 1.0), f.bed);
+    let wet = max(clamp(-f.wall * 1.3 - 0.5 * f.lift, 0.0, 1.0), max(f.bed, f.rim * (1.0 - f.steep)));
     if (v.x < wet * 0.92) {
         return vec2<f32>(f32(select(GK_SEDGE, GK_TALLHERB, v.y > 0.94)), 1.25);
     }

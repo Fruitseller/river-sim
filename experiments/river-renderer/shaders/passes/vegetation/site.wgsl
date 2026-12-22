@@ -130,10 +130,11 @@ fn cs_site(@builtin(global_invocation_id) id: vec3<u32>) {
     pot -= glade * thin * 0.9 + alpine * 0.55 + raw * 0.8 + talus * 0.3;
     pot -= smoothstep(0.45, 0.85, flow) * smoothstep(0.7, 1.1, slope) * 0.5;  // Lawinen- und Rutschbahn
     pot += clamp(-ridge, 0.0, 1.0) * 0.15 - max(ridge, 0.0) * 0.20 + big * 0.35 + mid * 0.45 + fine * 0.25;
-    // Aue: im Wald der Sim reißen die Senken streckenweise Gassen, im Bett des Altarms
-    // steht nichts Hohes.
-    let gaps = smoothstep(-0.54, -0.44, aue.lift);
-    pot = mix(pot, smoothstep(0.42, 0.62, forest) * gaps * (1.0 - 0.9 * aue.bed * smoothstep(0.95, 0.80, aue.fill)), aue.on);
+    // Aue: im Wald der Sim reißen die Senken streckenweise Gassen. Die jüngste Bank trägt
+    // Dickicht statt Bäumen, das Bett eines Altarms bleibt als Sichel offen.
+    let stand = smoothstep(0.42, 0.62, forest);
+    let ripe = smoothstep(1.45, 1.55, aue.stage);
+    pot = mix(pot, stand * smoothstep(-0.40, -0.34, aue.lift) * max(ripe, aue.rim) * (1.0 - aue.bed), aue.on);
     let edge_line = smoothstep(0.47, 0.53, pot);
     // Offenland: kleine, in sich geschlossene Haine und seltene Einzelbäume.
     let grove = smoothstep(0.685, 0.70, veg_fbm(xz * 1.9, 53u)) * smoothstep(0.30, 0.50, veg) * smoothstep(0.05, 0.25, forest) * (1.0 - aue.on);
@@ -197,14 +198,13 @@ fn cs_site(@builtin(global_invocation_id) id: vec3<u32>) {
     shrubs *= (1.0 - smoothstep(0.35, 0.75, surf.g)) * (1.0 - smoothstep(0.10, 0.35, surf.b)) * (1.0 - bare)
         * (1.0 - smoothstep(1.2, 1.9, slope));
     shrubs = max(shrubs, max(pioneer * ridges * 0.7, willows * 0.55 * (1.0 - aue.on)));
-    // Aue außerhalb des Walds: Gebüsch in geschlossenen Stücken auf den Wällen, auf der
-    // jungen Bank breiter; dazu die alten Ufer der Altarme und ihre Narben.
-    let young_bank = smoothstep(0.75, 1.0, aue.stage) * (1.0 - smoothstep(1.35, 1.55, aue.stage));
-    let scrub = 0.9 * young_bank * smoothstep(0.24, 0.34, aue.lift);
-    let hedge = 0.9 * smoothstep(1.35, 1.55, aue.stage) * smoothstep(0.52, 0.62, aue.lift);
-    let bank = 0.60 * aue.rim * smoothstep(0.42, 0.52, veg_fbm(xz * 1.7, 197u));
-    let scar = 0.30 * aue.bed * smoothstep(0.70, 0.90, aue.fill) * smoothstep(0.54, 0.62, veg_fbm(xz * 2.1, 199u));
-    let on_aue = max(max(scrub, hedge) * (1.0 - aue.bed), max(bank, scar)) * (1.0 - edge_line) * (1.0 - smoothstep(0.35, 0.75, surf.g));
+    // Aue: geschlossenes Dickicht mit harter Kante zur Senke. Auf der jungen Bank füllt es
+    // den Wald der Sim ganz, daneben nur die Wälle; am alten Prallufer säumt es den Altarm.
+    let young_bank = smoothstep(0.80, 0.90, aue.stage) * (1.0 - ripe);
+    let scrub = young_bank * smoothstep(-0.02, 0.02, aue.lift - mix(0.38, -0.28, stand));
+    let hedge = ripe * smoothstep(0.54, 0.58, aue.lift);
+    let bank = aue.rim * mix(0.10, 1.0, aue.steep) * smoothstep(0.24, 0.28, veg_fbm(xz * 1.7, 197u));
+    let on_aue = 0.80 * max(max(scrub, hedge) * (1.0 - aue.bed), bank) * (1.0 - edge_line) * (1.0 - smoothstep(0.35, 0.75, surf.g));
     shrubs = mix(shrubs, on_aue, aue.on);
     shrubs *= clear_of_rock * smoothstep(0.02, 0.06, min(water.r, water.g)) * (1.0 - beach) * smoothstep(0.0, 0.02, water.b);
 
@@ -215,7 +215,11 @@ fn cs_site(@builtin(global_invocation_id) id: vec3<u32>) {
     // Röhricht in den nassesten Senken junger Bänke und in halb verlandeten Altarmen.
     let swale = smoothstep(0.35, 0.75, -aue.wall) * smoothstep(0.05, 0.35, -aue.lift) * smoothstep(0.5, 0.9, aue.stage)
         * (1.0 - smoothstep(2.0, 2.6, aue.stage)) * 0.45;
-    let mire = aue.bed * smoothstep(0.15, 0.35, aue.fill) * (1.0 - 0.75 * smoothstep(0.80, 0.95, aue.fill)) * 0.7;
+    // Altarm: offen nur ein Gürtel, breit am flachen Ufer; mit der Verlandung wächst er zu.
+    // Die Narbe behält Röhricht in Flecken, dazwischen Seggen (meadow.wgsl).
+    let belt = smoothstep(0.0, 0.12, min(aue.q, 1.0) - mix(mix(0.30, 0.55, aue.steep), -0.2, smoothstep(0.20, 0.45, aue.fill)));
+    let patchy = mix(1.0, 0.45 + 0.55 * smoothstep(0.46, 0.52, veg_fbm(xz * 1.9, 199u)), smoothstep(0.78, 0.90, aue.fill));
+    let mire = max(0.85 * aue.bed * belt * patchy, 0.25 * aue.rim * (1.0 - aue.steep));
     let reed = max(max(calm * smoothstep(0.34, 0.46, veg_fbm(xz * 1.7, 91u)), slack * (1.0 - aue.on)), max(swale, mire) * (1.0 - edge_line)) * flat
         * (1.0 - smoothstep(0.25, 0.6, sand)) * (1.0 - alpine);
 

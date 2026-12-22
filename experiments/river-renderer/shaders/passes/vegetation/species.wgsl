@@ -99,7 +99,9 @@ fn tint_of(xz: vec2<f32>, r: vec4<f32>, moist: f32, species: u32, density: f32) 
     // Der Fleck trägt einen eigenen Ton, das Rauschen spielt darin.
     let stand = (veg_fbm(xz * 0.8, 103u) - 0.5) * 0.6 + (stand_patch(xz).z - 0.5) * 0.45;
     let value = 0.60 + (r.x - 0.5) * 0.56 + stand * 0.45;
-    let warm = (r.y - 0.5) * 0.22 + stand * 0.34 + (0.5 - moist) * 0.22;
+    // Nadelbäume streuen stärker, sonst gleicht im Bestand einer dem anderen.
+    let own = select(0.22, 0.46, species <= SP_PINE);
+    let warm = (r.y - 0.5) * own + stand * 0.34 + (0.5 - moist) * 0.22;
     var c = vec3<f32>(0.84 + warm, 0.76 + warm * 0.25, 1.50 - warm * 0.7) * value;
     // Vereinzelt früher Herbst bei Laubholz, gehäuft auf trockenem Grund.
     let broad = species == SP_BIRCH || species == SP_MAPLE || species == SP_BEECH;

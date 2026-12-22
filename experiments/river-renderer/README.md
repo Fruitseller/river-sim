@@ -333,10 +333,13 @@ Welt stehen ortsfest in EINEM Puffer; die Kamera wählt nur aus.
   `trees_follow_the_forest_mask`. Messen: `rr cover <export> --out bild.png` (Rot
   Baumdichte, Grün gedeckter Anteil, Blau Maske).
 - **Auengeschichte** (`veg_aue`, `succession.wgsl`): Auf Bänken bekannten Alters bestimmt
-  `aue_at` Art, Höhe und Farbe: Weidengebüsch → Weichholz (Weide, Pappel, Erle) → Hartholz
-  (Eiche, Esche). Wall und Senke verschieben nur die Schwellen, zusammen mit Rauschen: so
-  entstehen Stücke und Gassen statt Reihen. Altarme tragen Röhricht, am alten Ufer Weiden.
-  Bäume stehen auch hier nur in der Waldmaske; daneben zeichnen Gebüsch und Kraut.
+  `aue_at` Art, Höhe und Farbe in drei Zonen (`age01`, zum Alter der ganzen Bank `set01`
+  gezogen): silbriges Weidendickicht, helles Weichholz (Pappel, Erle, Weide), dunkles
+  Hartholz (Eiche, Esche). Senken schneiden Gassen hinein; der Wall führt, Rauschen reißt
+  nur auf. Altarme: Bett ohne Bäume, darin strohfarbenes Röhricht, am Prallufer (`oxbank`)
+  Weiden, am Gleitufer Seggen; Bäume daneben bleiben niedrig (`arm_cap`), damit man die
+  Sichel sieht. Bäume stehen auch hier nur in der Waldmaske; daneben zeichnen Gebüsch,
+  Röhricht und Kraut.
 - **Baumgröße** (`veg_size` 0,7: reifer Baum ~36 m): Größere Bäume verdecken im Schrägblick
   die Wiesen hinter sich. Im sichtbaren Tiefland von `1337-tal` (Maske 42 %) nahm die
   Vegetation mit 52 m und Kartensymbol 1,7 61 % der Bildpunkte ein, so 52 %.
