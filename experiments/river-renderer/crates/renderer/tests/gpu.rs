@@ -106,14 +106,26 @@ fn successor(ahead: bool) {
     let old = t.frame(&camera);
     let mut next = build(&t, 0.4);
     let mut during = t.frame(&camera);
+    // Gegenprobe Bild für Bild: Auch ohne Nachfolger ändert sich ein stehendes Bild noch.
+    let mut alone = small_rig(scene(0.0), &sets);
+    alone.frame(&camera);
+    alone.frame(&camera);
+    let mut slices = 0;
     while ahead && !next.advance(&t.gpu, &camera, 1.0) {
+        slices += 1;
         during = t.frame(&camera);
-        assert_same(&before[1], &during, "der alte zeichnet zwischen den Scheiben weiter");
+        let expected = alone.frame(&camera);
+        let moved = before[1].iter().zip(&expected).filter(|(a, b)| a != b).count();
+        eprintln!("Scheibe {slices}: ohne Nachfolger {moved} Bytes anders als Bild 2");
+        assert_same(&expected, &during, &format!("der alte zeichnet nach Scheibe {slices} weiter"));
     }
-    if ahead {
+    let steady = if ahead {
         during = t.frame(&camera);
-    }
-    assert_same(&before[1], &during, "der alte zeichnet beim Bau weiter");
+        alone.frame(&camera)
+    } else {
+        before[1].clone()
+    };
+    assert_same(&steady, &during, "der alte zeichnet beim Bau weiter");
     let retired = std::mem::replace(&mut t.r, next);
     let drawn = [t.frame(&camera), t.frame(&camera)];
     drop(retired);
@@ -129,7 +141,7 @@ fn successor(ahead: bool) {
             a.iter().zip(b).enumerate().map(d).collect()
         };
         save("alter-waehrend-des-baus.png", during.clone());
-        save("alter-differenz.png", apart(&before[1], &during));
+        save("alter-differenz.png", apart(&steady, &during));
         save("neuer-geteilt.png", drawn[0].clone());
         save("neuer-differenz.png", apart(&expected[0], &drawn[0]));
     }
