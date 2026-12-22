@@ -29,7 +29,7 @@ struct VsOut {
     @location(0) world: vec3<f32>,
     @location(1) normal: vec3<f32>,
     @location(2) color_ao: vec4<f32>,
-    @location(3) sway: vec3<f32>,                    // Weg seit dem Vorbild
+    @location(3) sway: vec3<f32>,                    // Weg seit dem Vorbild, Wind und Boden
     @location(4) @interpolate(flat) id: u32,         // 0–7 Nummer, 8–15 Mesh, 24–27 Flags
 }
 
@@ -45,11 +45,12 @@ fn vs_main(in: VsIn, @builtin(instance_index) index: u32) -> VsOut {
     var own = h.center.xyz + in.position_ao.xyz * h.extent.xyz;
     var anchor = h.center.xyz + in.anchor_rank.xyz * h.extent.xyz;
     var m = octa_decode(in.normal_wind.xy);
-    if (leaf && inst.copy > 0u) {
+    let copy = inst.copy & 255u;
+    if (leaf && copy > 0u) {
         // Kopie: jedes Blatt sitzt ein Stück neben seinem Vorbild und um sich selbst
         // gedreht, je Kopie anders, über die Zeit fest.
         let id = vec4<i32>(round(in.anchor_rank * 127.0)) + 128;
-        let r = hash4(id.xy, u32(id.z) * 2048u + u32(id.w) * 8u + inst.copy);
+        let r = hash4(id.xy, u32(id.z) * 2048u + u32(id.w) * 8u + copy);
         let cr = vec2<f32>(cos(3.0 * (r.w - 0.5)), sin(3.0 * (r.w - 0.5)));
         let d = own - anchor;
         anchor += (r.xyz - 0.5) * vec3<f32>(0.30, 0.22, 0.30) * h.radius;
@@ -200,7 +201,7 @@ fn vs_main(in: VsIn, @builtin(instance_index) index: u32) -> VsOut {
     ao = mix(1.0, ao, sw(SW_VEG_AO));
     // Himmelslicht dämpft der Licht-Pass (`surface_ao`); in die Albedo nur zum Vergleich.
     o.color_ao = vec4<f32>(albedo * select(1.0, ao, sw_on(SW_VEG_AO_BAKED)), ao);
-    o.sway = moved - moved_before;
+    o.sway = moved - moved_before + vec3<f32>(0.0, unpack2x16snorm(inst.copy).y, 0.0);
     o.id = (inst.extra >> 24u) | (mesh << 8u) | select(0u, 1u << 24u, leaf) | select(0u, 2u << 24u, ground)
         | select(0u, 4u << 24u, sheen > select(0.08, 0.30, ground));
     return o;

@@ -4,6 +4,7 @@
 //
 // Ringe mit doppeltem Abstand und größeren, lockereren Flecken. An den Grenzen
 // schrumpfen sie auf 0; der äußerste geht in die Bodenfarbe über (tree.wgsl).
+#import "common/lift.wgsl"
 #import "passes/vegetation/species.wgsl"
 #import "common/meadow_tone.wgsl"
 #import "passes/vegetation/succession.wgsl"
@@ -120,11 +121,13 @@ fn cs_scatter(@builtin(global_invocation_id) id: vec3<u32>, @builtin(num_workgro
         return;
     }
     let p = vec3<f32>(xz.x, textureSampleLevel(surface_top, samp_linear, uv, 0.0).r, xz.y);
-    if (p.y < frame.grid.w || !in_view(p, cell * 3.0)) {
+    // Gesetzt wird im Bezugsraum des Stands, `on_lift` (cull.wgsl) hebt an.
+    let seen = p + vec3<f32>(0.0, lift_at(xz).x, 0.0);
+    if (seen.y < frame.grid.w || p.y < frame.grid.w || !in_view(seen, cell * 3.0)) {
         return;
     }
     // Ring der Stufe: außen ausblenden, innen übernimmt die feinere.
-    let d = distance(p, frame.camera_pos.xyz);
+    let d = distance(seen, frame.camera_pos.xyz);
     var fade = 1.0 - smoothstep(range * 0.72, range, d + (r.w - 0.5) * range * 0.14);
     if (level > 0u) {
         fade *= smoothstep(range * 0.34, range * 0.50, d);

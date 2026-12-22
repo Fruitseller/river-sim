@@ -247,6 +247,13 @@ impl VegetationPass {
             .collect()
     }
 
+    /// Fuß (xyz) aller gezeichneten Instanzen des letzten Bilds, für Tests.
+    pub fn read_visible(&self, gpu: &crate::Gpu) -> Vec<[f32; 3]> {
+        let n: u32 = read_u32(gpu, &self.camera.args).as_chunks::<5>().0.iter().map(|a| a[1]).sum();
+        let raw = read_u32(gpu, &self.camera.visible);
+        raw.as_chunks::<12>().0.iter().take(n as usize).map(|p| [p[0], p[1], p[2]].map(f32::from_bits)).collect()
+    }
+
     pub fn read_plants(&self, gpu: &crate::Gpu) -> Vec<[f32; 4]> {
         let n = read_u32(gpu, &self.plants.counter)[0] as usize;
         let raw = read_u32(gpu, &self.plants.buffer);

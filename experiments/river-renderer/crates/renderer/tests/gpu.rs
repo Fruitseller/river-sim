@@ -263,6 +263,30 @@ fn lift_raises_the_ground_at_once() {
     assert!(changed(&flat, &off) < 200, "lift=0: {} Bytes", changed(&flat, &off));
 }
 
+/// Bäume und Wiese gehen im selben Bild mit dem Boden mit; unter Wasser steht nichts.
+#[test]
+fn plants_follow_the_lift() {
+    let Some(mut t) = green_rig("mitgehen", &["clouds=0"]) else { return };
+    let camera = t.camera;
+    let world = t.r.scene().manifest.world.clone();
+    let base = t.r.scene().buffer("heights").unwrap().f32s().unwrap();
+    let mut feet = |raise: f32| -> std::collections::HashMap<[u32; 2], f32> {
+        let raised: Vec<f32> = base.iter().map(|h| h + raise / world.height_scale).collect();
+        t.r.set_heights(&raised);
+        t.frame(&camera);
+        t.r.vegetation_visible(&t.gpu).into_iter().map(|p| ([p[0].to_bits(), p[2].to_bits()], p[1])).collect()
+    };
+    let flat = feet(0.0);
+    assert!(flat.len() > 200, "nur {} Pflanzen im Bild", flat.len());
+    let up = feet(0.5);
+    let both: Vec<f32> = up.iter().filter_map(|(k, y)| Some(y - flat.get(k)?)).collect();
+    assert!(both.len() * 2 > flat.len(), "{} von {} Pflanzen wiedergefunden", both.len(), flat.len());
+    let worst = both.iter().map(|d| (d - 0.5).abs()).fold(0.0, f32::max);
+    assert!(worst < 1e-3, "V = 0,5: bis {worst} daneben");
+    assert_eq!(feet(-100.0).len(), 0, "Pflanzen unter dem Meer");
+    assert_eq!(feet(0.0).len(), flat.len(), "zurück auf null");
+}
+
 #[test]
 fn synth_scene_renders() {
     let Some(mut t) = rig("bild", &[]) else { return };

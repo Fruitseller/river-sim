@@ -9,6 +9,7 @@
 #import "passes/vegetation/veg_view.wgsl"
 #import "passes/vegetation/wind.wgsl"
 #import "common/channel.wgsl"
+#import "common/lift.wgsl"
 
 @group(3) @binding(0) var<storage, read> plants: array<Plant>;
 @group(3) @binding(1) var<storage, read> hulls: array<Hull>;
@@ -48,6 +49,34 @@ fn outside(center: vec3<f32>, radius: f32) -> bool {
     return false;
 }
 
+// Die Pflanze auf dem verschobenen Boden (common/lift.wgsl), grob, bis der neue Stand sie
+// setzt: Sie geht mit dem Boden mit und neigt sich mit ihm, Kraut und Körper folgen dem Hang.
+// Wo der Aushub unter den Wasserspiegel reicht oder eine Wand entstand, steht nichts. Die
+// Schattenkarte liegt wie alles Gebackene im Bezugsraum des Stands, dort verschwindet sie nur.
+fn on_lift(q: Plant) -> Plant {
+    var p = q;
+    if (frame.sun_dir.w == 0.0) {
+        return p;
+    }
+    let v = lift_at(q.pos.xz);
+    p.scale *= 1.0 - smoothstep(1.2, 2.0, length(v.zw));
+    if (v.x < -0.03) {
+        p.scale *= smoothstep(0.0, 0.05, q.pos.y + v.x - max(water_level_at(q.pos.xz), frame.grid.w));
+    }
+    if (!own_view()) {
+        p.pos.y += v.x;
+        rise = v.x - v.y;
+        if ((q.extra & (PLANT_CLUMP | PLANT_GROUND)) != 0u) {
+            let lean = clamp((unpack_lean(q.extra) + v.zw) * 0.5, vec2<f32>(-1.0), vec2<f32>(1.0));
+            p.extra = (q.extra & 0xffff0000u) | (pack4x8snorm(vec4<f32>(lean, 0.0, 0.0)) & 0xffffu);
+        }
+    }
+    return p;
+}
+
+// Hub des Bodens seit dem Vorbild, für die Bewegungsvektoren; setzt `on_lift`.
+var<private> rise: f32 = 0.0;
+
 // Liegt das Gelände vor `top`? Punktproben auf dem Sehstrahl, von der Pflanze weg
 // mit wachsendem Schritt: jede Probe über dem Strahl beweist die Verdeckung, eine
 // verpasste kostet nur Zeit.
@@ -61,7 +90,7 @@ fn behind_terrain(top: vec3<f32>, start: f32) -> bool {
         if (q.y > sky_floor) {
             return false;
         }
-        if (surface_height_lod(q.xz, surface_level(t * 0.03)) > q.y) {
+        if (surface_height_lod(q.xz, surface_level(t * 0.03)) + lift_at(q.xz).x > q.y) {
             return true;
         }
         t *= 1.22;
@@ -248,8 +277,8 @@ fn cs_count(@builtin(global_invocation_id) id: vec3<u32>) {
     if (id.x >= plant_count[1]) {
         return;
     }
-    sky_floor = textureLoad(height_minmax, vec2<i32>(0), i32(textureNumLevels(height_minmax)) - 1).y;
-    let p = plants[id.x];
+    sky_floor = textureLoad(height_minmax, vec2<i32>(0), i32(textureNumLevels(height_minmax)) - 1).y + frame.sun_dir.w;
+    let p = on_lift(plants[id.x]);
     let c = pick(p);
     picks[id.x] = c;
     for (var k = 0u; k < 2u; k++) {
@@ -281,7 +310,8 @@ fn cs_write(@builtin(global_invocation_id) id: vec3<u32>) {
     if ((c.bits & 15u) == NO_STEP) {
         return;
     }
-    let p = plants[id.x];
+    let p = on_lift(plants[id.x]);
+    let raised = pack2x16snorm(vec2<f32>(0.0, rise));
     let mesh = plant_mesh(p);
     let yaw = plant_yaw(p);
     let rot = pack2x16snorm(vec2<f32>(cos(yaw), sin(yaw)) * plant_width(p) * 0.5);
@@ -312,7 +342,7 @@ fn cs_write(@builtin(global_invocation_id) id: vec3<u32>) {
                 // Stamm, lägen die Blätter auf Ringen.
                 let share = u32(round(clamp(split - f32(j), 0.0, 1.0) / split * 255.0));
                 visible[i] = Instance(p.pos, c.size, rot, mesh | (255u << 8u) | (share << 16u) | (p.bits & 0xff000000u),
-                    p.tint, (p.extra & 0xffffffu) | PLANT_SPLIT | select(PLANT_LEAF_COPY, 0u, j == 0u) | (id.x << 24u), stir.lean, stir.air, j);
+                    p.tint, (p.extra & 0xffffffu) | PLANT_SPLIT | select(PLANT_LEAF_COPY, 0u, j == 0u) | (id.x << 24u), stir.lean, stir.air, raised | j);
             }
             continue;
         }
@@ -322,7 +352,7 @@ fn cs_write(@builtin(global_invocation_id) id: vec3<u32>) {
             let f = select((c.bits >> 8u) & 255u, 255u, k == 1u);
             let weight = select(w, 255u - w, k == 1u);
             visible[i] = Instance(p.pos, c.size, rot, mesh | (f << 8u) | (weight << 16u) | (p.bits & 0xff000000u),
-                p.tint, (p.extra & 0xffffffu) | (id.x << 24u), stir.lean, stir.air, 0u);
+                p.tint, (p.extra & 0xffffffu) | (id.x << 24u), stir.lean, stir.air, raised);
         }
     }
 }
