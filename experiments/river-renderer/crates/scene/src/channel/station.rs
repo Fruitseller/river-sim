@@ -314,8 +314,13 @@ fn river(input: &Input, quality: &Quality, line: &Line, rivers: &[Vec<Station>])
     let total = s;
     if let Some(j) = &joint {
         let reach = j.half[0].max(j.half[1]) + 0.1;
+        // In der Ebene ein langer Übergang: auf kurzer Strecke wäre schon ein kleiner
+        // Unterschied der Spiegel eine Schnelle. Ein steiler Seitenbach behält seine Stufe.
+        let up = (0..m).rev().find(|&i| total - out[i].s > reach + 2.0).map_or(j.level, |i| level[i]);
+        let drop = (up - j.level).max(0.0);
+        let ramp = lerp((9.0 * drop).clamp(0.8, 4.5), 0.8, smoothstep(0.4, 0.9, drop));
         for i in 0..m {
-            let t = smoothstep(reach, reach + 0.8, total - out[i].s);
+            let t = smoothstep(reach, reach + ramp, total - out[i].s);
             level[i] = lerp(j.level, level[i].max(j.level), t);
         }
     }

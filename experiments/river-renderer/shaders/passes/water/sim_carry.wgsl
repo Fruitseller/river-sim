@@ -91,7 +91,9 @@ fn cs_carry(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_i
     let p = uv * frame.field_rect.w;
     let t = clock[0];
     let burst = 0.6 * bursts(vec3<f32>(p / 0.11, t * 3.5)) + 0.4 * bursts(vec3<f32>(p / 0.055 + 7.0, t * 6.0));
-    let source = (max(here.w - 1.0, 0.0) + 0.16 * g.foam * g.foam * (1.0 - g.sea))
+    // Wo das Gerinne selbst ruhig ist, kräuselt ein Zusammenfluss das Wasser nur.
+    let lively = max(mix(0.30, 1.0, smoothstep(0.04, 0.30, g.foam)), g.sea);
+    let source = (max(here.w - 1.0, 0.0) * lively + 0.16 * g.foam * g.foam * (1.0 - g.sea))
         * mix(3.4 * smoothstep(0.42, 0.72, burst), 1.0, 0.5 * g.sea)
         // Einzelne Flocken treiben auf jedem fließenden Wasser: der Tracer, an dem
         // man auch im glatten Lauf Richtung und Tempo sieht.
