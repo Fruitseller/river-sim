@@ -47,6 +47,11 @@ use targets::Targets;
 /// Alle Schalter mit Vorgaben.
 pub fn default_switches() -> Switches {
     const FRAME: &[&[switches::Switch]] = &[&[
+        switches::Switch {
+            name: "pause_rollout",
+            default: 1.0,
+            doc: "Spiel: nach dem Anhalten bis zum Jahr der Simulation ausrollen, 0 = sofort stehen, der erste Strich holt nach",
+        },
         switches::Switch { name: "jitter", default: 0.0, doc: "Sub-Pixel-Jitter auch ohne TAA (mit TAA immer an)" },
         switches::Switch {
             name: "render_scale",

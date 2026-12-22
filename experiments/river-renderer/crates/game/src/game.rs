@@ -152,6 +152,8 @@ pub struct Game {
     radius: f32,
     speed: usize,
     running: bool,
+    /// Wann und in welchem gezeigten Jahr angehalten wurde, bis das Bild ruht.
+    paused: Option<(Instant, f64)>,
     /// Zuletzt bestelltes Tempo der Simulation (J./s).
     sim_rate: f64,
     /// Schalterwert der Strömungssimulation bei stehender Welt.
@@ -207,6 +209,7 @@ impl Game {
             radius: 10.0,
             speed: 1,
             running: false,
+            paused: None,
             sim_rate: 0.0,
             water_sim: 0.0,
         }
@@ -296,13 +299,19 @@ impl Game {
         self.failed.as_deref()
     }
 
-    /// Fehlt dem Bild etwas? Im Zeitraffer immer der nächste Stand. In der Pause bleibt der
-    /// gezeigte stehen, auch wenn die Simulation im Vorlauf schon weiter ist, bis ein Strich
-    /// ihn ändert.
+    /// Fehlt dem Bild etwas? Immer der nächste Stand, auch in der Pause: Dort rollt das Bild
+    /// bis zum Jahr der Simulation aus. Mit `pause_rollout=0` bleibt der gezeigte stehen, bis
+    /// ein Strich ihn ändert.
     fn behind(&self) -> bool {
         self.shown.as_ref().is_some_and(|s| {
-            Some(s.stamp) != self.latest && (self.running || s.clock.beyond() || self.outdated(&s.stamp))
+            Some(s.stamp) != self.latest
+                && (self.running || s.clock.roll || s.clock.beyond() || self.outdated(&s.stamp))
         })
+    }
+
+    /// Läuft die Welt im Bild, im Zeitraffer oder beim Ausrollen nach dem Anhalten?
+    fn rolling(&self) -> bool {
+        self.shown.as_ref().map_or(self.running, |s| s.clock.rolling(self.running))
     }
 
     fn busy(&self) -> bool {
@@ -310,6 +319,11 @@ impl Game {
     }
 
     pub fn set_running(&mut self, on: bool) {
+        if self.running && !on {
+            self.paused = Some((Instant::now(), self.shown_year()));
+        } else if on {
+            self.paused = None;
+        }
         self.running = on;
         self.feed();
     }
@@ -457,8 +471,12 @@ impl Game {
             return format!("RiverSim | Fehler: {text}");
         }
         let speed = SPEEDS[self.speed];
-        let state = if self.running { format!("{speed} J./s") } else { format!("Pause ({speed} J./s)") };
-        let behind = if !self.running && self.behind() { " | neuer Stand entsteht" } else { "" };
+        let state = match (self.running, self.rolling()) {
+            (true, _) => format!("{speed} J./s"),
+            (_, true) => format!("Pause, läuft aus ({speed} J./s)"),
+            _ => format!("Pause ({speed} J./s)"),
+        };
+        let behind = if !self.rolling() && self.behind() { " | neuer Stand entsteht" } else { "" };
         let (year, radius) = (s.clock.now(), self.radius);
         format!("RiverSim | Jahr {year:.0} | {state}{behind} | Pinsel {radius:.1} | {frame_ms:.1} ms")
     }
@@ -483,6 +501,11 @@ impl Game {
         if self.stroke {
             self.dab(gap.as_secs_f32());
         }
+        if let Some((at, year)) = self.paused.filter(|_| self.settled()) {
+            self.paused = None;
+            let (now, s) = (self.shown_year(), at.elapsed().as_secs_f64());
+            self.journal.write(&format!("Pause: ausgerollt in {s:.1} s, Jahr {year:.0} bis {now:.0}"));
+        }
         let Some(s) = &mut self.shown else {
             self.time += dt;
             self.brush.loading(&self.gpu, view, self.size, self.scale, self.time);
@@ -491,7 +514,8 @@ impl Game {
         self.time += dt;
         s.clock.step(dt.into(), self.running, SPEEDS[self.speed]);
         s.follow(false);
-        let late = self.running && s.clock.settled() && !self.prepared;
+        let rolling = s.clock.rolling(self.running);
+        let late = rolling && s.clock.settled() && !self.prepared;
         if late && !std::mem::replace(&mut self.late, late) {
             self.journal.event("Anzeigezeit ohne nächsten Stand");
         }
@@ -513,7 +537,7 @@ impl Game {
 
         // Im Zeitraffer fließt das Wasser analytisch. Sonst läuft die Strömungssimulation auch
         // im Strich weiter: Der nächste Stand übernimmt ihre Strömung (`Renderer::continue_from`).
-        let still = !self.running;
+        let still = !rolling;
         let _ = s.renderer.switches.set("water_sim", if still { self.water_sim } else { 0.0 });
 
         let started = Instant::now();
@@ -659,7 +683,7 @@ impl Game {
         }
         // Im Zeitraffer trägt die Grobform den Strich, bis ein Stand ihn enthält: Verworfene
         // Stände ließen das Bild dort stehen.
-        if !self.running && self.outdated(&b.stamp) && self.dropped < MAX_DROPPED {
+        if !self.rolling() && self.outdated(&b.stamp) && self.dropped < MAX_DROPPED {
             self.dropped += 1;
             self.discard(b);
             return;
@@ -670,7 +694,7 @@ impl Game {
             self.journal.stage("Scheibe", since.elapsed());
             self.slices += 1;
             self.journal.event(format!("Scheibe {}", self.slices));
-            if let Some(s) = self.shown.as_mut().filter(|_| self.prepared && self.running) {
+            if let Some(s) = self.shown.as_mut().filter(|s| self.prepared && s.clock.rolling(self.running)) {
                 s.clock.took(self.ordered.elapsed().as_secs_f64());
             }
         }
@@ -725,7 +749,8 @@ impl Game {
         self.log.installed(&b, started.elapsed(), stroke);
         self.camera.set_world(b.renderer.scene().manifest.world.world_size);
         // Die Grobform bleibt beim Tausch stehen: Das gezeigte Jahr läuft einfach weiter.
-        let clock = match clock {
+        let roll = b.renderer.switches.get("pause_rollout") > 0.0;
+        let mut clock = match clock {
             Some(mut c) => {
                 c.show(b.stamp.year, self.running);
                 c
@@ -735,6 +760,7 @@ impl Game {
                 Clock::new(b.stamp.year, base.into())
             }
         };
+        clock.roll = roll;
         let mut shown = Shown { stamp: b.stamp, renderer: b.renderer, ground: b.ground, clock, heights: Vec::new() };
         shown.follow(true);
         // Fehlt dem neuen Stand der letzte Strich, bekommt er dessen Wasserlauf noch einmal.

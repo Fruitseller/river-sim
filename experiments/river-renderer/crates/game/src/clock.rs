@@ -8,6 +8,9 @@
 //! Anzeigezeit hält deshalb gut zwei Umläufe Abstand zur Simulation. Am Anfang des Zeitraffers
 //! läuft sie langsamer und die Simulation schneller, bis er da ist.
 //!
+//! In der Pause hält die Simulation sofort, die Anzeigezeit rollt im gewählten Tempo bis zu ihr
+//! aus, über die ausstehenden Stände. Danach ist die gezeigte Welt die, die der Pinsel trifft.
+//!
 //! Bestellt wird in gleichen Abständen von einem halben Vorlauf (`due`). Bestellte man sofort
 //! nach jedem Tausch, ergäben je zwei Abstände zusammen den Vorlauf, und ein ungleiches Paar
 //! bliebe für immer ungleich: kurz, lang, kurz, lang.
@@ -55,6 +58,9 @@ pub struct Clock {
     cycle: f64,
     /// Jahr des zuletzt bestellten Stands.
     ordered: f64,
+    /// In der Pause bis zur Simulation ausrollen? Sonst endet sie beim gezeigten Stand, und der
+    /// erste Strich holt den Vorlauf nach.
+    pub roll: bool,
     /// Fehlt Vorlauf?
     hungry: bool,
     changed: bool,
@@ -74,6 +80,7 @@ impl Clock {
             soft: false,
             cycle: 3.0,
             ordered: year,
+            roll: true,
             hungry: false,
             changed: true,
         }
@@ -88,6 +95,11 @@ impl Clock {
 
     pub fn now(&self) -> f64 {
         self.now
+    }
+
+    /// Läuft die Anzeigezeit noch, im Zeitraffer oder beim Ausrollen?
+    pub fn rolling(&self, running: bool) -> bool {
+        running || (self.roll && self.now < self.last_year())
     }
 
     /// Ist im Zeitraffer der nächste Stand zu bestellen? Etwas früher als nach dem halben
@@ -133,8 +145,8 @@ impl Clock {
         self.forget();
     }
 
-    /// Ein Bild weiter. `rate`: gewähltes Tempo (Jahre/s); läuft der Zeitraffer nicht, kommt die
-    /// Anzeigezeit beim Jahr des gezeigten Stands zur Ruhe: Dort steht er ohne Mischung.
+    /// Ein Bild weiter. `rate`: gewähltes Tempo (Jahre/s); läuft der Zeitraffer nicht, rollt
+    /// die Anzeigezeit aus (`roll`) und steht dann ohne Mischung auf dem letzten Stand.
     pub fn step(&mut self, dt: f64, running: bool, rate: f64) {
         let lead = self.last_year() - self.now;
         let left = self.state - self.now;
@@ -142,6 +154,8 @@ impl Clock {
             let want = LEAD * rate * self.cycle;
             let off = ((lead - want) / want.max(1e-9)).clamp(-1.0, 1.0);
             (rate * (1.0 + if off < 0.0 { 0.6 * off } else { off }), lead)
+        } else if self.roll {
+            (rate, lead)
         } else {
             // Nach einem Strich in der Pause liegt sein Stand etwas in der Zukunft.
             let rate = rate.max(left / self.least);
@@ -152,13 +166,17 @@ impl Clock {
         let moved = (self.speed * dt).clamp(0.0, most.max(0.0));
         if moved > 0.0 {
             self.now += moved;
+            // Am Ziel ohne Rundungsrest: Danach zählt nur noch, ob es erreicht ist.
+            if self.last_year() - self.now < 1e-6 {
+                self.now = self.last_year();
+            }
             self.changed = true;
             self.forget();
         } else if most <= 0.0 {
             self.speed = 0.0;
         }
         let by_time = dt / self.least;
-        let by_year = if left > 0.0 { (1.0 - self.progress) * moved / left } else { by_time };
+        let by_year = if left > 0.0 && lead > 0.0 { (1.0 - self.progress) * moved / left } else { by_time };
         self.progress = (self.progress + by_year.min(by_time)).min(1.0);
         if 1.0 - self.progress < 1e-6 {
             self.progress = 1.0;
@@ -175,13 +193,14 @@ impl Clock {
 
     /// Ein neuer Stand ist zu sehen, sein Jahr liegt im Zeitraffer in der Zukunft.
     pub fn show(&mut self, year: f64, running: bool) {
+        let rolling = self.rolling(running);
         self.state = year;
         self.progress = 0.0;
-        self.soft = !running;
+        self.soft = !rolling;
         // Der neue Renderer kennt die Höhen noch nicht.
         self.changed = true;
         // Kam er zu spät, gleitet er trotzdem nicht hastig herein.
-        self.least = if running { 0.6 * self.cycle } else { 1.0 };
+        self.least = if rolling { 0.6 * self.cycle } else { 1.0 };
     }
 
     /// Wie lange (s) der letzte Stand von der Bestellung bis fertig brauchte.
@@ -236,41 +255,47 @@ mod tests {
 
     const DT: f64 = 1.0 / 60.0;
 
+    /// Ein Bild: Jahr, Fortschritt, Höhe, Jahr des gezeigten Stands und das des vorigen.
+    type Shown = (f64, f32, f32, f64, f64);
+
     /// Simulation und Spiel im Kleinen: Höhe = Jahr / 1000, Takt 0,25 s, ein Stand braucht
-    /// `cycle` Sekunden. Liefert je Bild Jahr, Fortschritt und Höhe, dazu die Zeiten der Tausche.
-    fn play(cycle: f64, rate: f64, seconds: f64) -> (Vec<(f64, f32, f32)>, Vec<f64>) {
+    /// `cycle` Sekunden. Nach `pause` Sekunden hält die Simulation. Liefert die Bilder, die
+    /// Zeiten der Tausche und das Jahr der Simulation.
+    fn play(cycle: f64, rate: f64, seconds: f64, pause: f64) -> (Vec<Shown>, Vec<f64>, f64) {
         let mut c = Clock::new(0.0, flat(0.0));
         let (mut sim, mut tick, mut since, mut order, mut out) = (0.0, 0.0, 0.0, Some(0.0), Vec::new());
-        let (mut path, mut shown) = (Vec::new(), Vec::new());
+        let (mut path, mut shown, mut old) = (Vec::new(), Vec::new(), 0.0);
         for k in 0..(seconds / DT) as usize {
             (tick, since) = (tick + DT, since + DT);
-            if tick >= 0.25 {
+            let running = k as f64 * DT < pause;
+            if tick >= 0.25 && running {
                 (sim, tick) = (sim + c.sim_rate(rate) * tick, 0.0);
                 c.push(sim, flat((sim / 1000.0) as f32));
             }
-            c.step(DT, true, rate);
+            c.step(DT, running, rate);
             // Der dritte braucht länger: So entsteht ein ungleiches Paar.
             let takes = if shown.len() == 2 { 2.0 * cycle } else { cycle };
             if order.is_some() && since >= takes && c.settled() {
-                c.show(order.take().unwrap(), true);
+                old = c.state;
+                c.show(order.take().unwrap(), running);
                 shown.push(k as f64 * DT);
             }
-            if order.is_none() && c.due(rate) {
+            if order.is_none() && if running { c.due(rate) } else { c.state < sim } {
                 c.order();
                 c.took(cycle);
                 (since, order) = (0.0, Some(sim));
             }
             c.heights(&mut out);
-            path.push((c.now(), c.settle(), out[0]));
+            path.push((c.now(), c.settle(), out[0], c.state, old));
         }
-        (path, shown)
+        (path, shown, sim)
     }
 
     /// Die Anzeigezeit springt nie und ruht nie, und die Höhe folgt ihr.
     #[test]
     fn the_shown_year_grows_every_frame() {
         for (cycle, rate) in [(2.6, 60.0), (4.0, 60.0), (2.6, 30.0)] {
-            let (path, _) = play(cycle, rate, 60.0);
+            let (path, _, _) = play(cycle, rate, 60.0, 60.0);
             for w in path[60..].windows(2) {
                 let step = w[1].0 - w[0].0;
                 assert!(step > 0.2 * rate * DT && step < 2.1 * rate * DT, "{step} bei {}", w[0].0);
@@ -285,7 +310,7 @@ mod tests {
     /// Eingeschwungen gleitet jeder Stand fast die ganze Strecke bis zum nächsten.
     #[test]
     fn a_state_glides_until_the_next_one() {
-        let (path, shown) = play(2.6, 60.0, 90.0);
+        let (path, shown, _) = play(2.6, 60.0, 90.0, 90.0);
         // In gleichen Abständen, nicht kurz, lang, kurz, lang.
         for w in shown[shown.len() - 9..].windows(2) {
             assert!((2.85..3.0).contains(&(w[1] - w[0])), "{shown:?}");
@@ -318,10 +343,58 @@ mod tests {
         assert!(c.layers.is_empty());
     }
 
-    /// In der Pause läuft sie beim gezeigten Stand aus und bleibt dort stehen.
+    /// In der Pause rollt sie bis zur Simulation aus, über alle Stände, die noch kommen, und
+    /// kein Bild ändert sich dabei stärker als im laufenden Zeitraffer.
     #[test]
-    fn a_pause_ends_on_the_shown_state() {
+    fn a_pause_rolls_out_to_the_simulation() {
+        // Zu verschiedenen Zeiten zwischen zwei Tauschen angehalten.
+        for pause in [40.0, 40.7, 41.4, 42.1, 42.8] {
+            for (cycle, rate) in [(2.6, 60.0), (4.0, 60.0), (2.6, 30.0)] {
+                let (path, _, sim) = play(cycle, rate, pause + 25.0, pause);
+                let at = (pause / DT) as usize;
+                let most = |p: &[Shown], f: fn(&Shown, &Shown) -> f64| {
+                    p.windows(2).map(|w| f(&w[0], &w[1])).fold(0.0, f64::max)
+                };
+                let years = |a: &Shown, b: &Shown| b.0 - a.0;
+                // Ein Stand, der nur wenige Jahre bringt, darf schneller gleiten.
+                let glide = |a: &Shown, b: &Shown| (b.1 - a.1) as f64 * (b.3 - b.4);
+                let (before, after) = (&path[at - 1200..at], &path[at..]);
+                assert!(most(after, years) <= 1.05 * most(before, years), "{pause}: Jahre");
+                assert!(most(after, glide) <= 1.25 * most(before, glide), "{pause}: {}", most(after, glide));
+                assert!(after.windows(2).all(|w| w[1].0 >= w[0].0));
+                let end = path.last().unwrap();
+                assert!(end.0 == sim && end.3 == sim && end.1 == 1.0, "{pause}: {end:?} statt {sim}");
+                assert!((end.2 - (sim / 1000.0) as f32).abs() < 1e-6);
+                let rolled = after.iter().position(|p| p.0 == sim).unwrap() as f64 * DT;
+                assert!(rolled < 3.5 * cycle, "{pause}: {rolled} s");
+            }
+        }
+    }
+
+    /// Ein Strich beim Ausrollen liegt sofort auf dem Bild und treibt die Zeit nicht an.
+    #[test]
+    fn a_stroke_while_rolling_out_does_not_hurry_the_world() {
+        let mut c = Clock::new(0.0, flat(1.0));
+        let mut out = Vec::new();
+        (1..=20).for_each(|k| c.push(k as f64 * 15.0, flat(1.0)));
+        (0..60).for_each(|_| c.step(DT, false, 60.0));
+        let before = c.now();
+        c.push(300.0, flat(2.0));
+        assert!(c.heights(&mut out) && (out[0] - 2.0).abs() < 1e-6 && c.now() == before);
+        for _ in 0..600 {
+            let last = c.now();
+            c.step(DT, false, 60.0);
+            c.heights(&mut out);
+            assert!(c.now() - last <= 1.01 * 60.0 * DT && (out[0] - 2.0).abs() < 1e-5);
+        }
+        assert!(c.now() == 300.0 && !c.rolling(false));
+    }
+
+    /// Ohne Ausrollen läuft sie beim gezeigten Stand aus und bleibt dort stehen.
+    #[test]
+    fn without_rollout_a_pause_ends_on_the_shown_state() {
         let mut c = Clock::new(0.0, flat(0.0));
+        c.roll = false;
         (1..=40).for_each(|k| c.push(k as f64 * 15.0, flat(k as f32)));
         c.show(200.0, true);
         (0..60).for_each(|_| c.step(DT, true, 60.0));
