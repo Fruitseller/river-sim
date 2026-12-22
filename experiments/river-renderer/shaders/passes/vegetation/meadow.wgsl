@@ -11,6 +11,7 @@
 @group(3) @binding(0) var site_tex: texture_2d<f32>;
 @group(3) @binding(1) var ground_tex: texture_2d<f32>;
 @group(3) @binding(2) var crown_tex: texture_2d<f32>;
+@group(3) @binding(3) var surface_top: texture_2d<f32>;
 @group(3) @binding(4) var shore: texture_2d<f32>;
 @group(3) @binding(5) var<storage, read_write> plants: array<Plant>;
 @group(3) @binding(6) var<storage, read_write> counter: array<atomic<u32>>;   // s. place.wgsl
@@ -118,7 +119,7 @@ fn cs_scatter(@builtin(global_invocation_id) id: vec3<u32>, @builtin(num_workgro
     if (r.z > smoothstep(0.18, 0.62, g.b)) {
         return;
     }
-    let p = vec3<f32>(xz.x, surface_height(xz), xz.y);
+    let p = vec3<f32>(xz.x, textureSampleLevel(surface_top, samp_linear, uv, 0.0).r, xz.y);
     if (p.y < frame.grid.w || !in_view(p, cell * 3.0)) {
         return;
     }

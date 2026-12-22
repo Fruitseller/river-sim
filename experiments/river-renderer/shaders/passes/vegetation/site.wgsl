@@ -29,6 +29,13 @@ struct Bands {
 
 @group(3) @binding(13) var field_forest: texture_2d<f32>;
 
+@group(3) @binding(14) var surface_top: texture_2d<f32>;      // sichtbare Fläche samt Fels (Welt-Y)
+@group(3) @binding(15) var relief_weights: texture_2d<f32>;   // r Fels, g lose Steine, b nass
+
+fn top_at(xz: vec2<f32>) -> f32 {
+    return textureSampleLevel(surface_top, samp_linear, sim_uv(xz), 0.0).r;
+}
+
 fn forest_at(xz: vec2<f32>) -> f32 {
     return textureSampleLevel(field_forest, samp_linear, sim_uv(xz), 0.0).r;
 }
@@ -90,15 +97,18 @@ fn cs_site(@builtin(global_invocation_id) id: vec3<u32>) {
     let soil = (1.0 - smoothstep(0.22, 0.62, surf.g + fine * 0.35))
         * (1.0 - smoothstep(0.06, 0.25, surf.b))
         * (1.0 - smoothstep(1.10, 1.70, slope + max(ridge, 0.0) * 0.35 + mid * 0.5));
-    // Der Fels tritt bis 0,42 E vor die Fläche `height` (passes/terrain): an Wänden
-    // und an ihrem Fuß steht nichts, bis es ein Feld der verschobenen Hüllhöhe gibt.
-    var wall = 0.0;
-    for (var k = 0u; k < 8u; k++) {
-        let a = f32(k) * 0.785398;
-        let m = surface_normal_lod(xz + vec2<f32>(cos(a), sin(a)) * 0.24, surface_level(0.16));
-        wall = max(wall, length(m.xz) / max(m.y, 0.05));
-    }
-    let clear_of_rock = 1.0 - smoothstep(1.50, 2.00, wall);
+    // Was sichtbar daliegt, sagt das Relief: Neigung der Fläche samt vorstehendem Fels, dazu
+    // Fels und lose Steine. Bänke und Köpfe tragen lichten Bewuchs, Wände und ihr Überhang nicht.
+    let e = 0.12;      // Standfläche eines Baums, nicht der einzelne Bruch
+    let rise = vec2<f32>(top_at(xz + vec2<f32>(e, 0.0)) - top_at(xz - vec2<f32>(e, 0.0)),
+        top_at(xz + vec2<f32>(0.0, e)) - top_at(xz - vec2<f32>(0.0, e))) / (2.0 * e);
+    let lies = textureSampleLevel(relief_weights, samp_linear, sim_uv(xz), 1.0).rg;
+    let naked = smoothstep(0.45, 0.75, lies.r);
+    let stones = smoothstep(0.45, 0.75, lies.g);
+    // Wo die Sim Wald führt, hält er sich auch auf steinigem Hang; nur die Wand bleibt kahl.
+    let held = smoothstep(0.25, 0.55, forest_at(xz));
+    let clear_of_rock = (1.0 - smoothstep(mix(1.30, 1.80, held), mix(1.90, 2.50, held), length(rise)))
+        * (1.0 - mix(0.58, 0.20, held) * naked) * (1.0 - mix(0.50, 0.20, held) * stones);
     let raw = smoothstep(0.1, 0.5, cover.b);
     let talus = smoothstep(0.10, 0.45, cover.r);
 
@@ -225,7 +235,7 @@ fn cs_site(@builtin(global_invocation_id) id: vec3<u32>) {
 
     let grass = clamp(0.35 + veg * 0.8, 0.0, 1.0) * (1.0 - smoothstep(0.25, 0.6, surf.g + fine * 0.3))
         * (1.0 - smoothstep(0.08, 0.3, surf.b)) * (1.0 - bare) * (1.0 - beach) * (1.0 - raw)
-        * (1.0 - smoothstep(1.1, 1.7, slope)) * clear_of_rock * smoothstep(0.0, 0.03, min(min(water.r, water.g), water.b));
+        * (1.0 - smoothstep(1.1, 1.7, slope)) * clear_of_rock * (1.0 - naked) * (1.0 - stones) * smoothstep(0.0, 0.03, min(min(water.r, water.g), water.b));
 
     textureStore(site_out, id.xy, vec4<f32>(trees, conifer, age, stature));
     textureStore(ground_out, id.xy, vec4<f32>(clamp(shrubs, 0.0, 1.0), reed, grass, moist));

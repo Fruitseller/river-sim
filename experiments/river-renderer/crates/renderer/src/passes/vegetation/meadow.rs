@@ -18,10 +18,10 @@ impl Meadow {
     /// Braucht `veg_*` und `crown` im Register.
     pub fn new(init: &PassInit, plants: &Plants) -> anyhow::Result<Meadow> {
         let device = init.device;
-        let fields = ["veg_site", "veg_ground", "crown", "veg_shore"].map(|n| init.fields.get(n));
+        let fields = ["veg_site", "veg_ground", "crown", "surface_top", "veg_shore"].map(|n| init.fields.get(n));
         let fields = fields.into_iter().collect::<anyhow::Result<Vec<_>>>()?;
         let module = init.shaders.module(device, "passes/vegetation/meadow.wgsl")?;
-        let mut slots: Vec<_> = fields.iter().zip([0, 1, 2, 4]).map(|(f, k)| (k, Slot::Field(f))).collect();
+        let mut slots: Vec<_> = fields.iter().zip([0, 1, 2, 3, 4]).map(|(f, k)| (k, Slot::Field(f))).collect();
         slots.extend([(5, Slot::Write(&plants.buffer)), (6, Slot::Write(&plants.counter))]);
         let (layout, group) = group(device, "meadow", &slots);
         let layout = init.layouts.world(device, Some(&layout));

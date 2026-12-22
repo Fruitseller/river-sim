@@ -34,6 +34,8 @@ struct Candidate {
 // [0] Pflanzen der Welt, [1] samt Bodenbewuchs dieses Bilds; [4..7] Dispatch der Auswahl; [8..12] Zeichnen des Kronenfelds.
 @group(3) @binding(7) var<storage, read_write> counter: array<atomic<u32>>;
 
+@group(3) @binding(8) var surface_top: texture_2d<f32>;
+
 const TREE_CELL: f32 = 0.075;
 const UNDER_CELL: f32 = 0.042;
 const CLUMP_CELL: f32 = 0.30;
@@ -183,7 +185,8 @@ fn interior(xz: vec2<f32>) -> bool {
 }
 
 fn on_ground(xz: vec2<f32>) -> vec3<f32> {
-    return vec3<f32>(xz.x, surface_height(xz), xz.y);
+    // Der Fuß steht auf der sichtbaren Fläche, nicht im Fels.
+    return vec3<f32>(xz.x, textureSampleLevel(surface_top, samp_linear, sim_uv(xz), 0.0).r, xz.y);
 }
 
 fn append(p: Plant) {

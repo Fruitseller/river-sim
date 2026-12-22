@@ -340,6 +340,9 @@ Welt stehen ortsfest in EINEM Puffer; die Kamera wählt nur aus.
   Weiden, am Gleitufer Seggen; Bäume daneben bleiben niedrig (`arm_cap`), damit man die
   Sichel sieht. Bäume stehen auch hier nur in der Waldmaske; daneben zeichnen Gebüsch,
   Röhricht und Kraut.
+- **Fels:** Pflanzen stehen auf `surface_top`, der sichtbaren Fläche samt vorstehendem Fels. Ihre
+  Neigung und `relief_weights` (Fels, lose Steine) entscheiden, wo etwas wächst. Wo die Sim Wald
+  führt, hält er sich auch auf steinigem Hang; kahl bleiben Wände, Überhänge und offener Schutt.
 - **Baumgröße** (`veg_size` 0,7: reifer Baum ~36 m): Größere Bäume verdecken im Schrägblick
   die Wiesen hinter sich. Im sichtbaren Tiefland von `1337-tal` (Maske 42 %) nahm die
   Vegetation mit 52 m und Kartensymbol 1,7 61 % der Bildpunkte ein, so 52 %.

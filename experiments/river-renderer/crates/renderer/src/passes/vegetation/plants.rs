@@ -100,6 +100,9 @@ impl Plants {
         let mut slots = vec![(0, Slot::Uniform(&bands)), (1, Slot::Field(&shore))];
         let forest = get("forest")?;
         slots.push((13, Slot::Field(&forest)));
+        // Sichtbare Fläche und was daliegt (fields/relief), vor dem Bewuchs gerechnet.
+        let (top, weights) = (get("surface_top")?, get("relief_weights")?);
+        slots.extend([(14, Slot::Field(&top)), (15, Slot::Field(&weights))]);
         slots.extend(inputs.iter().enumerate().map(|(k, f)| (k as u32 + 2, Slot::Field(f))));
         slots.extend([(10, Slot::Out(&site.view)), (11, Slot::Out(&ground.view))]);
         step("passes/vegetation/site.wgsl", "cs_site", texels, 1, &slots)?;
@@ -109,7 +112,7 @@ impl Plants {
         let grid = |cell| cells(cell).div_ceil(8);
         let (hulls, cand) = ((3, Slot::Read(&library.hulls)), (4, Slot::Write(&candidates)));
         let (st, out, cnt) = ((5, Slot::Write(&state)), (6, Slot::Write(&buffer)), (7, Slot::Write(&counter)));
-        let slots = [fs, fg, fw, hulls, cand, st, out, cnt];
+        let slots = [fs, fg, fw, hulls, cand, st, out, cnt, (8, Slot::Field(&top))];
         step(PLACE, "cs_candidates", grid(TREE_CELL), 1, &slots)?;
         step(PLACE, "cs_compete", grid(TREE_CELL), COMPETE_ROUNDS, &slots)?;
         step(PLACE, "cs_emit", grid(TREE_CELL), 1, &slots)?;
