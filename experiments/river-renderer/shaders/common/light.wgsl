@@ -234,6 +234,14 @@ fn wall_clearance(s: ShadePoint) -> vec3<f32> {
     return vec3<f32>(n.x, 0.0, n.z) * (WALL_CLEARANCE * smoothstep(0.55, 1.5, slope) / max(across, 1e-3));
 }
 
+// Bergschatten auf dem Gelände selbst, ein Abgriff: für Felder und grobe Fragen (Abpraller,
+// Belichtung, Trocknung). Mit demselben Vorhalt, sonst gälte jede Wand unter ihrer
+// eigenen Leiste als beschattet.
+fn ground_sun_visibility(world: vec3<f32>, n: vec3<f32>) -> f32 {
+    let s = ShadePoint(world, n, vec2<f32>(-1.0), CLASS_TERRAIN, 0u);
+    return sun_visibility_lod(world + wall_clearance(s) + n * 0.04, 1.0);
+}
+
 fn sun_visibility(s: ShadePoint) -> f32 {
     // Entlang der Normalen angehoben: die Fläche beschattet sich nicht selbst.
     // Grobe Dreiecke schneiden zudem unter dem Höhenfeld durch, aus dem der
@@ -379,7 +387,7 @@ fn wet_at(world: vec3<f32>, n: vec3<f32>, minutes: f32) -> Wet {
         return Wet(0.0, 0.0);
     }
     let dose = shower_at(world, sun_lean(), light_info.shower.x, 0.0).g;
-    let sun = max(dot(n, frame.sun_dir.xyz), 0.0) * sun_visibility_lod(world + n * 0.04, 1.0);
+    let sun = max(dot(n, frame.sun_dir.xyz), 0.0) * ground_sun_visibility(world, n);
     // Eine Einheit Weg sind 100 m, bei 10 m/s also 1/6 Minute.
     return Wet(k * exp(-dose * (0.15 + 0.85 * sun) / (6.0 * minutes)), rain_at(world));
 }

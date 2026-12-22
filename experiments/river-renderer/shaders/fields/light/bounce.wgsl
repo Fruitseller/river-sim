@@ -48,7 +48,7 @@ fn radiosity(id: vec2<u32>, with_bounce: bool) {
     // Boden (die Makrofarbe meint den Bewuchs): ohne Verdeckung durch Kronen.
     var e = terrain_sky_light(p, n);
     if (sw_on(SW_SUN)) {
-        let v = sun_visibility_lod(p + n * 0.04, 1.0) * cloud_sun_transmit(p);
+        let v = ground_sun_visibility(p, n) * cloud_sun_transmit(p);
         e += sun_light(y) * max(dot(n, frame.sun_dir.xyz), 0.0) * v;
     }
     if (with_bounce) {

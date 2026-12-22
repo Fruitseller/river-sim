@@ -206,11 +206,12 @@ Gruppe 1). Bauplan: `research/design-light.md`.
   kommt noch) und `shelter` (0…1); Lee steckt in `mean` und `gust` schon drin. Böen sind
   Fronten, keine Rauschflecken: sie ziehen mit 3 Einheiten/s, im Mittel alle 26 Einheiten
   eine, das Gelände lässt sie voraneilen und auffächern (`wind_flow`). `wind_shelter` ist
-  der Windschatten hinter Böschung, Bank und Baumreihe, bis acht Hindernishöhen weit.
-  Kronen fragen mit der Höhe ihres Dachs, nicht mit 0: darunter ist es still. Gruppe 1, also
-  in jeder Stufe lesbar; zwei Zugriffe und rund 150 Rechenschritte je
-  Aufruf, Bewuchs deshalb je Pflanze, nicht je Vertex. `wind_drift` verschiebt, was
-  mitgetragen wird. `wind_debug=1` zeigt alles in Falschfarben.
+  der Windschatten, abgestuft: still nur im dichten Bestand und auf Wasser dicht hinter
+  Böschung oder Bank, sonst bremst er. `wind_edge(w)` ist die Vorderkante der Böe, die
+  eine Kurve für alles, was kurz aufblitzt. Kronen fragen mit der Höhe ihres Dachs, nicht
+  mit 0: darunter ist es still. Gruppe 1, also in jeder Stufe lesbar; zwei Zugriffe und
+  rund 150 Rechenschritte je Aufruf, Bewuchs deshalb je Pflanze, nicht je Vertex.
+  `wind_drift` verschiebt, was mitgetragen wird. `wind_debug=1` zeigt alles in Falschfarben.
 - **Schauer** (`--mood schauer`, `common/shower.wgsl`, Konzept `research/konzept-schauer.md`):
   Decke, Sonnenfenster und Regen sind EIN Muster (`shower_map`), das mit dem Westwind
   zieht. `shower_t` 0…1 schiebt es über die Insel, ohne den Schalter läuft es mit der

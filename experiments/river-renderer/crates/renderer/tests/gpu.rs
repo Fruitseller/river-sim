@@ -1008,6 +1008,13 @@ const WIND_PROBE: Probe = Probe {
     body: "let w = wind_at(p.xy, p.z, p.w); data[id.x] = vec4<f32>(w.front, w.gust, w.shelter, w.mean);",
 };
 
+/// Dasselbe für die Vorderkante: Front, Böe, `wind_edge`.
+const EDGE_PROBE: Probe = Probe {
+    fields: WIND_PROBE.fields,
+    import: WIND_PROBE.import,
+    body: "let w = wind_at(p.xy, p.z, p.w); data[id.x] = vec4<f32>(w.front, w.gust, wind_edge(w), 0.0);",
+};
+
 /// Ein Stück WGSL je Punkt `p`, das sein Ergebnis nach `data[id.x]` schreibt.
 struct Probe {
     fields: &'static [&'static str],
@@ -1091,14 +1098,11 @@ fn gust_fronts_move_with_the_wind() {
     let Some(mut t) = rig("boe", &[]) else { return };
     let camera = t.camera;
     t.frame(&camera);
-    let at = |step: f32, time: f32| -> Vec<[f32; 4]> {
-        let points: Vec<[f32; 4]> = (0..40 * 40)
-            .map(|k| {
-                [(k % 40) as f32 * 2.0 - 40.0 + step * DIR[0], (k / 40) as f32 * 2.0 - 40.0 + step * DIR[1], 0.0, time]
-            })
-            .collect();
-        run_points(&t, WIND_PROBE, &points)
+    let points = |step: f32, time: f32| -> Vec<[f32; 4]> {
+        let place = |k: usize, a: usize| k as f32 * 2.0 - 40.0 + step * DIR[a];
+        (0..40 * 40).map(|k| [place(k % 40, 0), place(k / 40, 1), 0.0, time]).collect()
     };
+    let at = |step: f32, time: f32| run_points(&t, WIND_PROBE, &points(step, time));
     let (now, later, ahead) = (at(0.0, 10.0), at(0.0, 10.4), at(1.0, 10.0));
     renderer::gpu::check_errors().unwrap();
     let near: Vec<usize> = (0..now.len()).filter(|&k| now[k][0].abs() < 1.5).collect();
@@ -1117,6 +1121,14 @@ fn gust_fronts_move_with_the_wind() {
     };
     let (behind, before) = (mean(&|f| (0.0..2.0).contains(&f)), mean(&|f| (-4.0..-1.3).contains(&f)));
     assert!(behind > 3.0 * before, "Böe {behind} hinter der Front, {before} davor");
+    // Die Böe ist ein Feld von einigen Einheiten Tiefe und nach hinten vorbei …
+    let (body, tail) = (mean(&|f| (2.0..4.0).contains(&f)), mean(&|f| (8.0..11.0).contains(&f)));
+    assert!(body > 0.2 * behind && tail < 0.5 * body, "Tiefe: vorn {behind}, 2–4 {body}, 8–11 {tail}");
+    // … ihre Vorderkante blitzt nur dahinter auf, nie davor.
+    let edge = run_points(&t, EDGE_PROBE, &points(0.0, 10.0));
+    assert!(edge.iter().all(|w| w[0] > -1.3 || w[2] == 0.0), "Blitz vor der Front");
+    assert!(edge.iter().all(|w| !(0.0..0.3).contains(&w[0]) || w[2] > 0.8 * w[1]), "Blitz an der Front");
+    assert!(edge.iter().all(|w| w[0] < 5.0 || w[2] <= 0.05 * w[1] + 1e-6), "Blitz weit dahinter");
     // Und das Standbild steht: dieselbe Zeit gibt dasselbe Feld.
     assert_eq!(now, at(0.0, 10.0));
 }
@@ -1146,9 +1158,10 @@ fn lee(name: &str, height: impl Fn(f32) -> f32, xs: [f32; 3]) -> Option<[[f32; 2
 #[test]
 fn a_bar_shelters_its_lee() {
     let bar = |x: f32| 2.4 + 0.4 * (1.0 - ((x.abs() - 0.25) / 0.25).clamp(0.0, 1.0));
-    let Some([before, behind, far]) = lee("riegel", bar, [-6.0, 1.0, 6.0]) else { return };
+    let Some([before, behind, far]) = lee("riegel", bar, [-6.0, 0.85, 4.0]) else { return };
     assert!(before[0] < 0.05 && far[0] < 0.05, "davor {before:?}, weit dahinter {far:?}");
-    assert!(behind[0] > 0.4 && behind[1] < 0.75 * far[1], "im Lee {behind:?} gegen {far:?}");
+    // Auf Land bleibt dahinter ein Wirbel: gebremst, nicht still.
+    assert!((0.2..0.5).contains(&behind[0]) && behind[1] < 0.9 * far[1], "im Lee {behind:?} gegen {far:?}");
 }
 
 /// An einem Hang, der mit dem Wind fällt, liegt die Strömung an: Böen laufen ihn hinab.
@@ -1170,7 +1183,7 @@ fn the_canopy_carries_the_wind() {
         run_points(&t, WIND_PROBE, &points)
     };
     let (ground, roof) = (grid(0.0), grid(0.4));
-    let still: Vec<usize> = (0..ground.len()).filter(|&k| ground[k][2] > 0.7).collect();
+    let still: Vec<usize> = (0..ground.len()).filter(|&k| ground[k][2] > 0.6).collect();
     assert!(still.len() > 200, "nur {} windstille Stellen", still.len());
     let mean = still.iter().map(|&k| roof[k][2]).sum::<f32>() / still.len() as f32;
     assert!(mean < 0.45, "Windschatten über dem Dach im Mittel {mean}");
