@@ -1,8 +1,6 @@
 //! Gerinne, Seen und Küste in Raster schreiben. Kacheln laufen parallel über
 //! disjunkte Bereiche, das Ergebnis hängt nicht von der Aufteilung ab.
 
-use std::sync::atomic::{AtomicUsize, Ordering};
-
 use super::march::{contour_seeds, march, signed_distance};
 use super::quality::Quality;
 use super::section::{self, bounds};
@@ -112,22 +110,20 @@ pub(super) fn rasterize(input: &Input, quality: &Quality, rivers: &[Vec<Station>
         }
     }
 
-    let next = AtomicUsize::new(0);
-    let threads = crate::threads();
-    let tile = |t: usize| {
+    // `acc` und `best` sind Arbeitspuffer eines Fadens, ein Eintrag je Texel der Kachel.
+    let tile = |t: usize, acc: &mut Vec<Acc>, best: &mut Vec<(f32, u32, f32)>| {
         let (ti, tj) = (t % tiles, t / tiles);
         let at = |i: usize, j: usize| [corner[0] + (i as f32 + 0.5) * texel, corner[1] + (j as f32 + 0.5) * texel];
-        let mut acc: Vec<Acc> = (0..TILE * TILE)
-            .map(|q| {
-                let p = at(ti * TILE + q % TILE, tj * TILE + q / TILE);
-                let s = still.at(input, p);
-                let c = [(p[0] - input.origin[0]) / input.cell, (p[1] - input.origin[1]) / input.cell];
-                let highest = s.pond.map_or(s.level, |p| s.level.max(p.level));
-                let standing = highest > input.sample(&input.h, c[0], c[1]) + 0.006;
-                Acc { level: s.level, standing, pond: s.pond, ..EMPTY }
-            })
-            .collect();
-        let mut best = vec![(f32::MAX, 0u32, 0.0f32); TILE * TILE];
+        acc.clear();
+        acc.extend((0..TILE * TILE).map(|q| {
+            let p = at(ti * TILE + q % TILE, tj * TILE + q / TILE);
+            let s = still.at(input, p);
+            let c = [(p[0] - input.origin[0]) / input.cell, (p[1] - input.origin[1]) / input.cell];
+            let highest = s.pond.map_or(s.level, |p| s.level.max(p.level));
+            let standing = highest > input.sample(&input.h, c[0], c[1]) + 0.006;
+            Acc { level: s.level, standing, pond: s.pond, ..EMPTY }
+        }));
+        best.resize(TILE * TILE, (f32::MAX, 0, 0.0));
         for run in bins[t].chunk_by(|a, b| a.0 == b.0) {
             let river = &rivers[run[0].0 as usize];
             best.fill((f32::MAX, 0, 0.0));
@@ -188,28 +184,7 @@ pub(super) fn rasterize(input: &Input, quality: &Quality, rivers: &[Vec<Station>
                 a.lo = a.lo.max(rock.min(a.hi));
             }
         }
-        acc
     };
-    // Kacheln einsammeln, dann in die Raster kopieren.
-    let mut parts: Vec<(usize, Vec<Acc>)> = std::thread::scope(|scope| {
-        let work: Vec<_> = (0..threads)
-            .map(|_| {
-                scope.spawn(|| {
-                    crate::step_back();
-                    let mut out = Vec::new();
-                    loop {
-                        let t = next.fetch_add(1, Ordering::Relaxed);
-                        if t >= tiles * tiles {
-                            return out;
-                        }
-                        out.push((t, tile(t)));
-                    }
-                })
-            })
-            .collect();
-        work.into_iter().flat_map(|w| w.join().expect("Kachel")).collect()
-    });
-    parts.sort_by_key(|p| p.0);
 
     let half = res / 2;
     let mut out = WaterFields {
@@ -224,97 +199,97 @@ pub(super) fn rasterize(input: &Input, quality: &Quality, rivers: &[Vec<Station>
     };
     let mut simulated = vec![false; res * res];
     let mut flow = vec![[0.0f32; 4]; half * half];
-    // Je Kachelreihe ein eigenes Band jeder Ausgabe.
-    let collect = |tj: usize, b: Bands| {
-        for (ti, (_, acc)) in parts[tj * tiles..(tj + 1) * tiles].iter().enumerate() {
-            for (q, a) in acc.iter().enumerate() {
-                let (i, j) = (q % TILE, q / TILE);
-                let (x, y) = (ti * TILE + i, tj * TILE + j);
-                if x >= res || y >= res {
-                    continue;
+    // Jeder Texel wird sofort zu seiner Ausgabe: alle `Acc` zusammen wären 1,6 GB.
+    let write = |t: usize, acc: &[Acc], b: &mut Part| {
+        let (ti, tj) = (t % tiles, t / tiles);
+        for (q, a) in acc.iter().enumerate() {
+            let (i, j) = (q % TILE, q / TILE);
+            let (x, y) = (ti * TILE + i, tj * TILE + j);
+            if x >= res || y >= res {
+                continue;
+            }
+            let w = a.weight.max(1e-20);
+            // Bezug der Solltiefe ist der Spiegel desselben Texels, auch wo W
+            // jenseits des Ufers abfällt: W − Tiefe ergibt wieder `hi`.
+            // Ein Tümpel endet, wo das Ufer eines tieferen Gerinnes ihn anschneidet.
+            let pond = a.pond.filter(|_| a.shore > 0.0);
+            let mut still = pond.map_or(a.level, |p| a.level.max(p.level.min(a.hi - 0.003)));
+            let mut level = still;
+            if a.weight > 0.0 {
+                let river = a.sum[6] / w;
+                // Hat sich ein Lauf tiefer eingeschnitten als der See daneben
+                // (Klamm), gilt in ihm sein Spiegel und der See endet am Ufer.
+                let cut = if a.shore > 0.0 { still.min(a.hi - 0.003) } else { still.min(river) };
+                still = lerp(still, cut, smoothstep(0.03, 0.10, a.level - river));
+                level = still.max(river);
+            }
+            // Liegt das Bett eines tieferen Nachbarn darunter, fällt das Wasser
+            // zu ihm hinab: fließend steht nirgends mehr als `COLUMN_MAX`.
+            if a.weight > 0.0 {
+                level = level.min(a.hi + COLUMN_MAX).max(still);
+            }
+            // In See und Meer gilt neben der Rinne deren Spiegel.
+            if a.standing && a.shore > 0.0 {
+                level = lerp(level, still, smoothstep(0.0, 0.05, a.shore));
+            }
+            // Schneidet ein tieferer Nachbar das Ufer an, endet das Wasser dort.
+            if a.weight > 0.0 && a.shore > 0.0 && level > still {
+                level = level.min(a.hi - 0.003).max(still);
+            }
+            let (mut lo, mut hi, mut shore, mut riffle) = (a.lo, a.hi, a.shore, a.sum[1] / w);
+            // Tümpel: Grund und Ufer aus der Mulde der Sim. Im Gerinne gilt dessen Bett.
+            if let Some(p) = pond.filter(|p| a.shore > 0.02 && a.hi > p.level) {
+                let (top, floor) = p.bounds(a.hi - p.level);
+                hi = hi.min(level.max(p.level) + top);
+                lo = if p.depth > 0.0 { p.level + floor } else { lo.max(p.level + floor) };
+                // Für Ufermaterial und Bewuchs ein Altwasser: Schlick und Schilf.
+                shore = shore.min(if p.depth > 0.0 { -0.5 * p.depth } else { p.shore });
+                riffle = lerp(riffle, -0.45, smoothstep(0.02, 0.10, a.shore));
+            }
+            let depth = if hi < 900.0 { level - hi } else { NO_CUT };
+            b.level[j][i] = [level, lo.min(hi)];
+            b.channel[j][i] = [depth, shore, a.sum[0] / w, riffle].map(half_bits);
+            // Simuliert wird, was mindestens fünf Texel breit ist und fließt.
+            let moving = (a.sum[2] / w).hypot(a.sum[3] / w) > 0.01;
+            b.simulated[j][i] = a.weight > 0.0 && a.shore < 0.06 && a.sum[5] / w > 0.065 && moving;
+            if x % 2 == 0 && y % 2 == 0 && x / 2 < half && y / 2 < half {
+                let p = [corner[0] + (x as f32 + 0.5) * texel, corner[1] + (y as f32 + 0.5) * texel];
+                let c = [(p[0] - input.origin[0]) / input.cell, (p[1] - input.origin[1]) / input.cell];
+                // Abseits der Läufe (Seen) gilt das Feld der Zellen.
+                let near = smoothstep(0.25, 0.0, a.shore);
+                let cells = quality.at(input, c[0], c[1]);
+                let mut q: [f32; 4] =
+                    std::array::from_fn(|i| if i < 3 { lerp(cells[i], a.sum[7 + i] / w, near) } else { 0.0 });
+                q[3] = a.sum[10] / w * near;
+                if a.pond.is_some() {
+                    q[2] = q[2].max(0.6 * (1.0 - near)); // Laub und Algen
                 }
-                let k = j * res + x;
-                let w = a.weight.max(1e-20);
-                // Bezug der Solltiefe ist der Spiegel desselben Texels, auch wo W
-                // jenseits des Ufers abfällt: W − Tiefe ergibt wieder `hi`.
-                // Ein Tümpel endet, wo das Ufer eines tieferen Gerinnes ihn anschneidet.
-                let pond = a.pond.filter(|_| a.shore > 0.0);
-                let mut still = pond.map_or(a.level, |p| a.level.max(p.level.min(a.hi - 0.003)));
-                let mut level = still;
-                if a.weight > 0.0 {
-                    let river = a.sum[6] / w;
-                    // Hat sich ein Lauf tiefer eingeschnitten als der See daneben
-                    // (Klamm), gilt in ihm sein Spiegel und der See endet am Ufer.
-                    let cut = if a.shore > 0.0 { still.min(a.hi - 0.003) } else { still.min(river) };
-                    still = lerp(still, cut, smoothstep(0.03, 0.10, a.level - river));
-                    level = still.max(river);
-                }
-                // Liegt das Bett eines tieferen Nachbarn darunter, fällt das Wasser
-                // zu ihm hinab: fließend steht nirgends mehr als `COLUMN_MAX`.
-                if a.weight > 0.0 {
-                    level = level.min(a.hi + COLUMN_MAX).max(still);
-                }
-                // In See und Meer gilt neben der Rinne deren Spiegel.
-                if a.standing && a.shore > 0.0 {
-                    level = lerp(level, still, smoothstep(0.0, 0.05, a.shore));
-                }
-                // Schneidet ein tieferer Nachbar das Ufer an, endet das Wasser dort.
-                if a.weight > 0.0 && a.shore > 0.0 && level > still {
-                    level = level.min(a.hi - 0.003).max(still);
-                }
-                let (mut lo, mut hi, mut shore, mut riffle) = (a.lo, a.hi, a.shore, a.sum[1] / w);
-                // Tümpel: Grund und Ufer aus der Mulde der Sim. Im Gerinne gilt dessen Bett.
-                if let Some(p) = pond.filter(|p| a.shore > 0.02 && a.hi > p.level) {
-                    let (top, floor) = p.bounds(a.hi - p.level);
-                    hi = hi.min(level.max(p.level) + top);
-                    lo = if p.depth > 0.0 { p.level + floor } else { lo.max(p.level + floor) };
-                    // Für Ufermaterial und Bewuchs ein Altwasser: Schlick und Schilf.
-                    shore = shore.min(if p.depth > 0.0 { -0.5 * p.depth } else { p.shore });
-                    riffle = lerp(riffle, -0.45, smoothstep(0.02, 0.10, a.shore));
-                }
-                let depth = if hi < 900.0 { level - hi } else { NO_CUT };
-                b.level[k] = [level, lo.min(hi)];
-                b.channel[k] = [depth, shore, a.sum[0] / w, riffle].map(half_bits);
-                // Simuliert wird, was mindestens fünf Texel breit ist und fließt.
-                let moving = (a.sum[2] / w).hypot(a.sum[3] / w) > 0.01;
-                b.simulated[k] = a.weight > 0.0 && a.shore < 0.06 && a.sum[5] / w > 0.065 && moving;
-                if x % 2 == 0 && y % 2 == 0 && x / 2 < half && y / 2 < half {
-                    let p = [corner[0] + (x as f32 + 0.5) * texel, corner[1] + (y as f32 + 0.5) * texel];
-                    let c = [(p[0] - input.origin[0]) / input.cell, (p[1] - input.origin[1]) / input.cell];
-                    // Abseits der Läufe (Seen) gilt das Feld der Zellen.
-                    let near = smoothstep(0.25, 0.0, a.shore);
-                    let cells = quality.at(input, c[0], c[1]);
-                    let mut q: [f32; 4] =
-                        std::array::from_fn(|i| if i < 3 { lerp(cells[i], a.sum[7 + i] / w, near) } else { 0.0 });
-                    q[3] = a.sum[10] / w * near;
-                    if a.pond.is_some() {
-                        q[2] = q[2].max(0.6 * (1.0 - near)); // Laub und Algen
-                    }
-                    let k = j / 2 * half + x / 2;
-                    b.quality[k] = q.map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u8);
-                    let v = [a.sum[2] / w, a.sum[3] / w, (a.sum[4] / w).min(1.0), a.sum[5] / w];
-                    b.flow[k] = v;
-                }
+                b.quality[j / 2][i / 2] = q.map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u8);
+                let v = [a.sum[2] / w, a.sum[3] / w, (a.sum[4] / w).min(1.0), a.sum[5] / w];
+                b.flow[j / 2][i / 2] = v;
             }
         }
     };
-    let (row, small) = (res * TILE, half * TILE / 2);
-    let mut level = out.level.chunks_mut(row);
-    let mut channel = out.channel.chunks_mut(row);
-    let mut quality = out.quality.chunks_mut(small);
-    let mut marks = simulated.chunks_mut(row);
-    let mut speeds = flow.chunks_mut(small);
-    let bands = (0..tiles).map(|tj| {
-        let bands = Bands {
+    let mut level = split(&mut out.level, res, TILE).into_iter();
+    let mut channel = split(&mut out.channel, res, TILE).into_iter();
+    let mut quality = split(&mut out.quality, half, TILE / 2).into_iter();
+    let mut marks = split(&mut simulated, res, TILE).into_iter();
+    let mut speeds = split(&mut flow, half, TILE / 2).into_iter();
+    let jobs = (0..tiles * tiles).map(|t| {
+        let part = Part {
             level: level.next().unwrap_or_default(),
             channel: channel.next().unwrap_or_default(),
             quality: quality.next().unwrap_or_default(),
             simulated: marks.next().unwrap_or_default(),
             flow: speeds.next().unwrap_or_default(),
         };
-        (tj, bands)
+        (t, part)
     });
-    parallel(bands.collect(), |(tj, b)| collect(tj, b));
+    let buffers = || (Vec::new(), Vec::new());
+    parallel(jobs.collect(), buffers, |(acc, best), (t, mut part)| {
+        tile(t, acc, best);
+        write(t, acc, &mut part);
+    });
     out.sim = tiles::build(res, &simulated, &out.level, |i, j| {
         let p = [(i as f32 + 0.5) * texel / input.cell - 0.5, (j as f32 + 0.5) * texel / input.cell - 0.5];
         out.coast.distance(p[0], p[1])
@@ -339,25 +314,40 @@ pub(super) fn rasterize(input: &Input, quality: &Quality, rivers: &[Vec<Station>
     }
 }
 
-/// Eine Kachelreihe jeder Ausgabe von `rasterize`.
-struct Bands<'a> {
-    level: &'a mut [[f32; 2]],
-    channel: &'a mut [[u16; 4]],
-    quality: &'a mut [[u8; 4]],
-    simulated: &'a mut [bool],
-    flow: &'a mut [[f32; 4]],
+/// Eine Kachel jeder Ausgabe von `rasterize`, je Zeile ein Stück.
+struct Part<'a> {
+    level: Vec<&'a mut [[f32; 2]]>,
+    channel: Vec<&'a mut [[u16; 4]]>,
+    quality: Vec<&'a mut [[u8; 4]]>,
+    simulated: Vec<&'a mut [bool]>,
+    flow: Vec<&'a mut [[f32; 4]]>,
+}
+
+/// Zerlegt ein quadratisches Raster in Kacheln, zeilenweise geordnet.
+fn split<T>(out: &mut [T], width: usize, tile: usize) -> Vec<Vec<&mut [T]>> {
+    let tiles = width.div_ceil(tile);
+    let mut parts: Vec<Vec<&mut [T]>> = (0..tiles * tiles).map(|_| Vec::with_capacity(tile)).collect();
+    for (y, row) in out.chunks_mut(width).enumerate() {
+        for (i, piece) in row.chunks_mut(tile).enumerate() {
+            parts[y / tile * tiles + i].push(piece);
+        }
+    }
+    parts
 }
 
 /// Arbeitet `jobs` auf allen Kernen ab; jeder schreibt nur in das, was er mitbringt.
-fn parallel<J: Send>(jobs: Vec<J>, work: impl Fn(J) + Sync) {
-    let threads = std::thread::available_parallelism().map_or(4, |v| v.get()).min(jobs.len());
+/// `buffers` legt je Faden an, was er von Auftrag zu Auftrag wiederverwendet.
+fn parallel<J: Send, B>(jobs: Vec<J>, buffers: impl Fn() -> B + Sync, work: impl Fn(&mut B, J) + Sync) {
+    let threads = crate::threads().min(jobs.len());
     let queue = std::sync::Mutex::new(jobs.into_iter());
     std::thread::scope(|scope| {
         for _ in 0..threads {
             scope.spawn(|| {
+                crate::step_back();
+                let mut own = buffers();
                 loop {
                     let Some(job) = queue.lock().expect("Schlange").next() else { return };
-                    work(job);
+                    work(&mut own, job);
                 }
             });
         }
@@ -371,7 +361,7 @@ fn by_rows<T: Send>(out: &mut [T], width: usize, f: impl Fn(usize) -> T + Sync) 
     if out.len() < 1 << 16 {
         return out.chunks_mut(chunk).enumerate().for_each(fill);
     }
-    parallel(out.chunks_mut(chunk).enumerate().collect(), fill);
+    parallel(out.chunks_mut(chunk).enumerate().collect(), || (), |_, job| fill(job));
 }
 
 impl Acc {
