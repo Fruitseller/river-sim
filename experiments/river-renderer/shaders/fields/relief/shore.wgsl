@@ -11,15 +11,20 @@ struct Shore {
     cut: f32,      // frisch angerissene Erde am Prallhang 0…1
 }
 
-// Sandzufuhr um xz, über drei Zellen gemittelt (A-Kanal der Makrofarbe).
+// Sandzufuhr um xz, über drei Zellen gemittelt (A-Kanal der Makrofarbe). Nur über Land: das
+// Meer trägt dort 0, zum Wasser hin sänke das Mittel ab, und zwischen Sand und Brandung
+// stünden Keile aus Gras.
 fn beach_supply(xz: vec2<f32>) -> f32 {
     var s = 0.0;
+    var land = 0.0;
     for (var k = 0; k < 8; k++) {
         let a = f32(k) * 0.7853982;
         let r = select(0.55, 0.28, (k & 1) == 1);
-        s += field(f_color, sim_uv(xz + vec2<f32>(cos(a), sin(a)) * r)).a;
+        let q = xz + vec2<f32>(cos(a), sin(a)) * r;
+        s += field(f_color, sim_uv(q)).a;
+        land += smoothstep(-0.01, 0.01, surface_height_lod(q, 1.0) - frame.grid.w);
     }
-    return s / 8.0;
+    return clamp(s / max(land, 1.6), 0.0, 1.0);
 }
 
 // `sand` = A-Kanal der Makrofarbe (Strand bzw. frische Gleithang-Bank).
