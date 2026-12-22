@@ -1,6 +1,6 @@
 # Vom Prototyp zum Spiel: Live-Anbindung des Rust-Renderers
 
-Status: Plan, nichts davon ist gebaut. Stand der Belege: Commit `62dcfa19`.
+Status: Plan, nur M0 (Messen) ist erledigt. Stand der Belege: Commit `62dcfa19`.
 
 Ziel: Der Renderer unter `experiments/river-renderer` zeigt eine laufende Welt statt eines
 Exports, hat die Bedienung der Godot-Fassung und erscheint als Mac-App in einem von Hand
@@ -29,8 +29,9 @@ Linux-VM mit 4 Kernen gemessen (Anhang A). VM-Zeiten zeigen Verhältnisse, keine
    35 bis 64 % aller Kacheln betroffen, je nach Schwelle zwischen 0,02 und 0,002 Welteinheiten
    (gemessen, Anhang A).
 4. Der größte unbekannte Posten ist CPU-Arbeit, die heute beim Laden läuft: `channel` und
-   `floodplain` brauchen auf der VM zusammen 8,5 bis 10 s je Weltstand. Das muss vor allem
-   anderen auf dem M4 Max gemessen werden.
+   `floodplain` brauchen auf der VM zusammen 8,5 bis 10 s je Weltstand, auf dem M4 Max 2,2 s
+   (M0, Anhang A). Ohne das doppelte `past` wären es rechnerisch 1,5 s: Das Gerinne kann auf
+   der CPU bleiben.
 5. Der erste spielbare Schnitt (M1) rechnet jeden Weltstand noch ganz neu. Er zeigt früh, ob
    die Kette trägt. Flüssig wird sie erst mit M2 und M3.
 
@@ -374,10 +375,10 @@ Kosten GPU M4 Max aus dem Auftrag, CPU von der VM (Anhang A).
 
 | Subsystem | Bei neuem Stand nötig | Kosten heute | Weg |
 | --- | --- | --- | --- |
-| Gerinne `scene::channel` | alles, die Zentrumslinien wandern | CPU VM 5,3–6,7 s. Davon Aue-Vorarbeit `past` rund 1,8 s, Raster 2,0 s, Einsammeln und Mips rund 1 s, seriell | Worker. `past` nur einmal rechnen, `lobes` parallelisieren, Einsammeln parallel, Kacheln ohne Wasser überspringen |
-| Aue `scene::floodplain` | alles | CPU VM 3,2–3,9 s, davon 1,7–1,9 s dasselbe `past` noch einmal | Worker. Ergebnis von `past` aus dem Gerinneschritt übernehmen |
-| Synthese-Vorbereitung (`synth.rs:164–170`) | alles | CPU, ein Thread, **ungemessen** | Worker |
-| Hochladen | rund 380 MiB aus Gerinne und Aue | ungemessen | Staging im Worker, 16 MiB je Bild **[Annahme]** = 24 Bilder. Nur Kacheln mit Inhalt senken das |
+| Gerinne `scene::channel` | alles, die Zentrumslinien wandern | **M4 Max 1,15 s**, VM 5,3–6,7 s. Auf der VM davon Aue-Vorarbeit `past` rund 1,8 s, Raster 2,0 s, Einsammeln und Mips rund 1 s, seriell | Worker. `past` nur einmal rechnen, `lobes` parallelisieren, Einsammeln parallel, Kacheln ohne Wasser überspringen |
+| Aue `scene::floodplain` | alles | **M4 Max 1,01 s**, davon 0,67 s dasselbe `past` noch einmal. VM 3,2–3,9 s, davon 1,7–1,9 s | Worker. Ergebnis von `past` aus dem Gerinneschritt übernehmen |
+| Synthese-Vorbereitung (`synth.rs:164–170`) | alles | CPU, ein Thread, M4 Max 0,13 s | Worker |
+| Hochladen | rund 380 MiB aus Gerinne und Aue | M4 Max 41 ms am Stück | Staging im Worker, 16 MiB je Bild **[Annahme]** = 24 Bilder. Nur Kacheln mit Inhalt senken das |
 | Höhen-Synthese | ganz | GPU rund 190 ms | Scheiben nach `synth_budget`: 24 Mio. Texelschritte je Bild, rund 37 Bilder zu 5 ms |
 | Relief | Weltstufe und alle Fenster | GPU rund 53 ms | in B backen, Budget auch bei neuem Stand. Heute hebt `fresh` das Budget auf |
 | Pflanzen | alle setzen | GPU rund 7 ms | in B setzen, im Blendfenster die alten schrumpfen und neue wachsen lassen. Der Ort hängt am Hash der Position, die meisten Pflanzen bleiben also stehen |
@@ -437,9 +438,9 @@ zeigen einen Ladezustand und rechnen am Stück.
 
 ### 3.8 Härteste Brocken
 
-1. **Gerinne und Aue auf der CPU.** Auf der VM 8,5 bis 10 s. Selbst wenn der M4 Max viermal schneller
-   ist **[Annahme]**, bleiben über 2 s. `past` läuft doppelt und seriell, das ist der erste
-   Gewinn. Reicht das nicht, muss die Rasterung auf die GPU.
+1. **Gerinne und Aue auf der CPU.** Auf dem M4 Max 2,2 s (M0, Anhang A), auf der VM 8,5 bis 10 s.
+   `past` läuft doppelt und seriell und kostet je 0,67 s; einmal gerechnet bleiben rechnerisch
+   1,5 s. Die Rasterung muss nicht auf die GPU, ihre Kacheln brauchen nur 0,14 s.
 2. **Wasser ohne Einlauf.** Kein Vorbild im Code, Stabilität ungewiss.
 3. **Fluss wechselt sein Bett.** Eine Überblendung zeigt für 0,5 s zwei halbe Flüsse. Godot blendet
    seine Bänder über 1,0 s (`Main.gd:95`) und lässt Arme in Sim-Jahren einwachsen. Hier fehlt das.
@@ -633,7 +634,7 @@ Messungen, wo nicht anders gesagt, auf dem M4 Max, maximiertes Fenster, Seed 133
 
 | | Inhalt | Abnahme | Hängt an |
 | --- | --- | --- | --- |
-| **M0** Messen | Zeiten von `channel`, `floodplain`, Synthese-Vorbereitung, Wind und Upload auf dem M4 Max. Start ohne Cache | Tabelle in `LIVE_PLAN.md` ergänzt, je 5 Läufe, Median. Entscheidung, ob Gerinne auf der CPU bleibt | – |
+| **M0** Messen | Zeiten von `channel`, `floodplain`, Synthese-Vorbereitung, Wind und Upload auf dem M4 Max. Start ohne Cache | Tabelle in `LIVE_PLAN.md` ergänzt, je 5 Läufe, Median. Entscheidung, ob Gerinne auf der CPU bleibt. **Erledigt 2026-12-22** (Anhang A): es bleibt, sobald `past` nur einmal läuft | – |
 | **M1** Spielbarer Schnitt | `simbridge`, `crates/sim`, `crates/game`. Welt aus Seed ohne Export, Orbit, Anheben, Zeitraffer 60 J./s, volle Neuberechnung je Stand | siehe unten | – |
 | **M2** Flüssige Grobform | Verschiebung `V`, zwei Sätze Weltfelder, Feld-Worker, `past` nur einmal, TAA bleibt | Zeitraffer 60 J./s über 60 s: Bild Median ≤ 25 ms, p95 ≤ 33,3 ms, kein Bild > 100 ms. Pinsel im nächsten Bild sichtbar | M0, M1 |
 | **M3** Flüssiges Detail | Relief, Pflanzen und Wasser im zweiten Satz, Überblenden, Wasser ohne Einlauf | Detailstand höchstens 4 s alt, Bildzeiten wie M2, kein sichtbarer Sprung im Video nach Urteil des Eigners | M2 |
@@ -676,7 +677,7 @@ Abnahme M1:
 
 | Risiko | Folge | Gegenmittel |
 | --- | --- | --- |
-| Gerinne auf der CPU bleibt > 2 s | Detail hinkt weit nach | M0 zuerst. `past` teilen, parallelisieren, sonst Raster auf die GPU |
+| Gerinne auf der CPU bleibt > 2 s | Detail hinkt weit nach | M0: 2,2 s, ohne doppeltes `past` rechnerisch 1,5 s. `past` teilen, dann `lobes` parallelisieren |
 | `V` sieht an wandernden Flüssen falsch aus | M2 verfehlt den Zweck | früher Versuch mit zwei Exporten derselben Welt, vor dem Umbau der Pässe |
 | Warmstart des Wassers instabil | Schwappen bei jedem Stand | Rückfall aus § 3.6 |
 | Zweiter Satz verdoppelt Speicher | kleine Macs lagern aus | Qualitätsstufe mit `channel_res` 2048, Speicher in der Diagnose zeigen |
@@ -792,5 +793,49 @@ Zerlegung in einem Lauf mit Zeitmarken: `lobes::lobes` in `floodplain/mod.rs` (`
 1,6 s, und zwar einmal in jedem der beiden Aufrufe. Die Kachelrasterung in `channel/raster.rs`
 rund 2,0 s auf 4 Threads, danach rund 1 s seriell.
 
-**Nicht gemessen**: alles auf der GPU, alles auf dem Mac, `Synth::new`, `wind_flow`, Upload,
-Erzeugung des Pflanzen- und Steincaches.
+**Auf der VM nicht gemessen**: alles auf der GPU, `Synth::new`, `wind_flow`, Upload, Erzeugung
+des Pflanzen- und Steincaches.
+
+### M0 auf dem M4 Max
+
+2026-12-22, Commit `402d6786`, Release, 16 Threads, Netzteil, kein anderer schwerer Job. Export
+`1337-nah` (Seed 1337, Jahr 20.000, n = 720), Vorgabe-Parameter. Je 5 Läufe hintereinander in einem
+Prozess, Median. Die Zeitmarken waren ein Patch nur für die Messung und sind nicht eingecheckt.
+
+| Je Weltstand | Median (ms) | Läufe (ms) |
+| --- | ---: | --- |
+| `channel::fields` | 1155 | 1168, 1154, 1157, 1135, 1145 |
+| `floodplain::fields` | 1006 | 1011, 1004, 1006, 1000, 1010 |
+| Synthese-Vorbereitung (CPU-Teil von `Synth::new`) | 130 | 130, 130, 130, 129, 129 |
+| `wind_flow` | 11 | 11, 11, 11, 11, 11 |
+| Hochladen Gerinne | 34 | 35, 33, 37, 34, 33 |
+| Hochladen Aue | 7 | 8, 7, 6, 7, 6 |
+| Hochladen der 17 Rohfelder des Exports | 14 | 26, 14, 15, 14, 14 |
+
+Hochladen heißt: Texturen anlegen, füllen und warten, bis die GPU fertig ist.
+
+| Anteil | Median (ms) | |
+| --- | ---: | --- |
+| `channel`: Netz und Stationen | 50 | seriell |
+| `channel`: Altarme (`visible_arms`, darin `past`) | 673 | seriell |
+| `channel`: Raster, Kacheln | 144 | parallel |
+| `channel`: Raster, Einsammeln, Küste, Mips | 235 | seriell |
+| `floodplain`: `past` | 667 | seriell, dieselbe Rechnung noch einmal |
+| in jedem `past`: `lobes::lobes` | 488 | seriell |
+
+Zusammen sind das 2,30 s CPU und rund 55 ms Hochladen je Weltstand. In frischen Prozessen (5 Starts)
+lagen `channel` bei 1224 und `floodplain` bei 1043 ms.
+
+**Folgerung.** Das Ziel unter 2 s ist heute knapp verfehlt. Fällt das zweite `past` weg, bleiben
+rechnerisch 1,63 s, das Gerinne bleibt also auf der CPU. Danach lohnt `lobes` (488 ms, seriell) mehr
+als die Rasterung. Gemessen ist das ohne Last: Neben Sim-Thread und laufendem Bild wird es länger.
+
+**Start** (`rr shot`, 1728 × 1052, bis zum fertigen Bild, 5 Läufe, Median):
+
+| | mit Cache | ohne Cache |
+| --- | ---: | ---: |
+| ganzer Prozess | 6,6 s | 9,4 s |
+| Baum-Bibliothek `flora` | 16 ms | 296 ms |
+| Fels-Bibliothek `lithos` | 4 ms | 2538 ms |
+
+Shader- und Pipeline-Caches von macOS waren in beiden Fällen warm.
