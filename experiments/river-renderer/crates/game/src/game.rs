@@ -466,7 +466,10 @@ impl Game {
                 p.begun(t.serial());
                 if p.measured(t.take_ends()) {
                     let g = p.governor();
-                    self.journal.event(format!("Auflösung {}, Takt {:.1} ms", g.scale(), g.interval()));
+                    let what = format!("Auflösung {}, Takt {:.1} ms", g.scale(), g.interval());
+                    // Selten, und nur mit Zeitpunkt neben einem langen Bild zu gebrauchen.
+                    self.journal.write(&format!("{what} (GPU im Mittel {:.1} ms)", g.mean().unwrap_or(0.0)));
+                    self.journal.event(what);
                 }
                 let [w, h] = [s.renderer.internal_size()[1], s.renderer.size()[1]];
                 self.journal.paced(&p.take_shown(), p.period(), w as f32 / h as f32);

@@ -746,7 +746,6 @@ fn a_successor_continues_the_picture() {
     assert!(kept < 2.0 * calm + 0.3 && kept < 0.2 * lost, "{kept} (ruhig {calm}, ohne Verlauf {lost})");
 }
 
-/// Bloom verteilt Licht um, fügt aber keins hinzu.
 /// Nach einem langen Bild (Hänger, Zeitsprung) steht das neue Licht schneller im Bild
 /// als mit demselben Verlauf nach einem kurzen: nichts zieht nach. Maß ist die mittlere
 /// Helligkeit; der RMSE wäre vor allem das Rauschen des kurzen Verlaufs.
@@ -779,6 +778,7 @@ fn taau_forgets_after_a_long_frame() {
     assert!(long < 0.5 * short, "langes Bild {long}, kurzes {short}");
 }
 
+/// Bloom verteilt Licht um, fügt aber keins hinzu.
 #[test]
 fn bloom_keeps_energy() {
     // Ohne Tonemapping und dunkel genug, dass nichts abgeschnitten wird.

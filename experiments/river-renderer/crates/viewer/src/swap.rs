@@ -267,7 +267,7 @@ pub fn run(args: &Args) -> anyhow::Result<()> {
         switches.describe()
     );
     for (n, state) in states.iter().enumerate() {
-        let scene = scene::Scene::load(&dir.join(&state.ordner)).with_context(|| state.ordner.clone())?;
+        let scene = scene::Scene::load(dir.join(&state.ordner)).with_context(|| state.ordner.clone())?;
         // Die Kamera des ersten Stands für alle: `--orbit` stünde sonst auf dessen Gelände.
         if camera.is_none() {
             camera = Some(crate::camera(args, &scene)?);

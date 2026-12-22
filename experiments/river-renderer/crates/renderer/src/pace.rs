@@ -27,17 +27,19 @@ const FAST_MS: f64 = 16.0;
 const SPARE_MS: f64 = 1.5;
 const TIGHT_MS: f64 = 0.7;
 /// Anteil der GPU-Zeit, der nicht an der internen Auflösung hängt (gemessen in F3:
-/// 17,2 ms bei 0,67, 14,9 ms bei 0,54).
-const FIXED: f64 = 0.6;
+/// 17,2 ms bei 0,67, 14,9 ms bei 0,54; im Spiel in F1 19,0 gegen 15,0 bei 0,5).
+const FIXED: f64 = 0.55;
 /// Glättung der GPU-Zeit (s).
 const SMOOTH: f64 = 0.25;
 /// So lange muss es zu langsam bzw. schnell genug sein, bevor sich etwas ändert (s).
 const DOWN_AFTER: f64 = 0.3;
 const SLOWER_AFTER: f64 = 1.0;
 const UP_AFTER: f64 = 2.0;
-const FASTER_AFTER: f64 = 4.0;
+const FASTER_AFTER: f64 = 3.0;
 /// Bilder nach einem Wechsel, deren Zeit noch zur alten Auflösung gehört.
 const BLIND: u32 = 6;
+/// So viele Ausreißer in Folge zählen nicht.
+const ODD: u32 = 3;
 /// Fertig vor dem Bildwechsel, als Anteil eines Takts des Schirms.
 const MARGIN: f64 = 0.35;
 
@@ -53,10 +55,13 @@ pub struct Governor {
     /// Seit wann es zu langsam ist, und seit wann eine bessere Wahl passte (s).
     slow: Option<f64>,
     roomy: Option<f64>,
-    /// Zeitpunkt der letzten Verbesserung und wie viel Geduld die nächste braucht: Wer kurz
-    /// danach zurück muss, versucht es erst nach der doppelten Zeit wieder.
-    raised: f64,
-    patience: f64,
+    /// Je Art der Verbesserung (Auflösung, Stufe): Zeitpunkt der letzten und wie viel Geduld
+    /// die nächste braucht. Wer kurz danach zurück muss, versucht es erst nach der doppelten
+    /// Zeit wieder. Getrennt, sonst wartet die schnelle Stufe, weil die Auflösung pendelte.
+    raised: [f64; 2],
+    patience: [f64; 2],
+    /// Ausreißer in Folge.
+    odd: u32,
     /// GPU-Zeit je Bild, die neben dem Bild anfällt (ms), und die Wahl davor.
     background: f64,
     before: Option<(usize, usize)>,
@@ -74,8 +79,9 @@ impl Governor {
             blind: 0,
             slow: None,
             roomy: None,
-            raised: f64::MIN,
-            patience: 1.0,
+            raised: [f64::MIN; 2],
+            patience: [1.0; 2],
+            odd: 0,
             background: 0.0,
             before: None,
         }
@@ -143,8 +149,10 @@ impl Governor {
             self.blind -= 1;
             return false;
         }
-        // Einzelne Riesen (neuer Weltstand) sagen nichts über das nächste Bild.
-        if ms > 3.0 * self.interval() {
+        // Einzelne Riesen (neuer Weltstand) sagen nichts über das nächste Bild; bleibt es
+        // dabei, ist die Ansicht so teuer.
+        self.odd = if self.mean.is_some_and(|m| ms > 2.0 * m) { self.odd + 1 } else { 0 };
+        if (1..=ODD).contains(&self.odd) || ms > 3.0 * self.interval() {
             return false;
         }
         let k = (self.interval() * 1e-3 / SMOOTH).min(1.0);
@@ -175,25 +183,26 @@ impl Governor {
             return false;
         }
         // Zurück auf die schnelle Stufe mit Luft, sonst eine Auflösung höher.
-        let faster = self.stage == 1 && self.predict(mean, 0) <= self.room(0) - 1.0;
+        let faster = self.stage == 1 && self.predict(mean, 0) <= self.room(0) - 0.3;
         let sharper = self.scale + 1 < SCALES.len() && self.predict(mean, self.scale + 1) <= self.room(self.stage);
         let roomy = since(&mut self.roomy, faster || sharper);
-        if faster && roomy >= FASTER_AFTER * self.patience {
+        if faster && roomy >= FASTER_AFTER * self.patience[1] {
             return self.change(0, self.best(mean, 0), mean, now, true);
         }
-        if sharper && !faster && roomy >= UP_AFTER * self.patience {
+        if sharper && !faster && roomy >= UP_AFTER * self.patience[0] {
             return self.change(self.stage, self.scale + 1, mean, now, true);
         }
         false
     }
 
     fn change(&mut self, stage: usize, scale: usize, mean: f64, now: f64, better: bool) -> bool {
+        let kind = (stage != self.stage) as usize;
         if better {
-            self.raised = now;
-        } else if now - self.raised < 8.0 {
-            self.patience = (self.patience * 2.0).min(8.0);
+            self.raised[kind] = now;
         } else {
-            self.patience = (self.patience * 0.5).max(1.0);
+            let hasty = now - self.raised[kind] < 8.0;
+            let patience = &mut self.patience[kind];
+            *patience = if hasty { (*patience * 2.0).min(8.0) } else { (*patience * 0.5).max(1.0) };
         }
         self.mean = Some(self.predict(mean, scale));
         (self.stage, self.scale) = (stage, scale);
@@ -562,7 +571,23 @@ mod tests {
         assert!(changes.iter().filter(|c| c.0 > 30.0).count() <= 4, "{changes:?}");
         let (scale, interval) = (g.scale(), g.interval());
         assert!(!g.measured(390.0, 121.0));
-        assert_eq!((g.scale(), g.interval()), (scale, interval));
+        // 65 ms wie nach einem Hänger: zieht auch das Mittel nicht mit.
+        let mean = g.mean();
+        assert!(!g.measured(65.0, 121.1));
+        assert_eq!((g.scale(), g.interval(), g.mean()), (scale, interval, mean));
+    }
+
+    /// Pendelt auf der langsamen Stufe nur die Auflösung, kommt die schnelle trotzdem sofort
+    /// zurück, sobald die Ansicht leicht ist (Exportkamera nach F3).
+    #[test]
+    fn the_fast_stage_returns_at_once_when_the_view_gets_light() {
+        let mut g = Governor::new(HZ120);
+        run(&mut g, 60.0, |t, s| gpu(if t % 6.0 < 3.0 { 21.5 } else { 25.5 })(t, s));
+        assert!((g.interval() - 3.0 * HZ120).abs() < 1e-9);
+        // `run` beginnt die Zeit von vorn, die Marken im Regler gehören zur alten.
+        (g.raised, g.roomy, g.slow) = ([f64::MIN; 2], None, None);
+        let changes = run(&mut g, 5.0, gpu(17.5));
+        assert!(changes.iter().any(|c| c.0 < 4.0 && c.2 < 17.0), "{changes:?}");
     }
 
     #[test]
