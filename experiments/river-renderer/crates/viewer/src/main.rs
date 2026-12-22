@@ -9,6 +9,7 @@
 //! rr bench   <export> [--seconds N] [--size BxH] [--path name] [--window 1 [--vsync 1]] [--json datei]
 //! rr path    <export> [--path name|datei.json] [--out ordner] [--mp4 datei] [--resolved datei.json]
 //! rr flicker <export> [--path name] [--reference N] [--frames ordner] [--json datei] [--map bild.png]
+//! rr swap    <folge> [--orbit …] [--json datei] [--maps ordner]   (was beim Wechsel des Weltstands springt)
 //! rr sweep   <export> --out ordner [--frames N] [--arc grad] [--zoom faktor] [--ramp schalter=a:b] [--orbit …]
 //! rr cover   <export> [--out deckung.png] [--aggregate 0..1]  Kronendeckung von oben
 //! rr steady  <export> --path name godot=<ordner|mp4> rust=<ordner|mp4> [--sections 0,5,9]
@@ -27,6 +28,7 @@ mod flicker;
 mod lock;
 mod path;
 mod steady;
+mod swap;
 mod sweep;
 mod view;
 
@@ -149,6 +151,7 @@ rr steady  <export> --path name godot=<ordner|mp4> rust=<ordner|mp4> [--sections
 rr locked  <befehl…>                    (fremden Befehl unter der gemeinsamen Sperre /tmp/rr-schwer.lock ausführen)
 rr foreign [pid]                        (Zahl laufender fremder Renderer, ohne Verwandte von pid)
     Fahrten (paths/*.json, `kamera` = stehende Kamera, auch mit --orbit): [--fps N] [--from s] [--to s]; path auch [--sun von:bis]
+rr swap    <folge> [--orbit ...] [--size BxH] [--max N] [--json datei] [--maps ordner]
 rr sweep   <export> --out ordner [--frames N] [--arc grad] [--zoom faktor] [--ramp schalter=a:b] [--orbit ...]
 rr cover   <export> [--out deckung.png]
 rr compare <godot.png> <rust.png> --out ordner [--name nah] [--markers <export>]
@@ -174,6 +177,7 @@ fn main() -> anyhow::Result<()> {
         "steady" => steady::run(&args),
         "view" => view::run(&args),
         "bench" => bench::run(&args),
+        "swap" => swap::run(&args),
         "sweep" => sweep::run(&args),
         "cover" => cover::run(&args),
         "compare" => compare::run(&args),
@@ -203,19 +207,9 @@ fn look_at(eye: glam::Vec3, target: glam::Vec3) -> glam::Mat4 {
 fn offscreen_renderer(args: &Args) -> anyhow::Result<(Gpu, Renderer, Offscreen, Camera)> {
     let scene = args.scene()?;
     let size = args.size(scene.manifest.camera.viewport)?;
-    let mut camera = Camera::from_scene(&scene.manifest.camera);
-    if let Some(own) = orbit(args, &scene)? {
-        camera = own.camera(&camera);
-    }
-    if let Some(eye) = args.vec3("eye")? {
-        camera.world_from_camera = look_at(eye, args.vec3("look")?.context("--eye braucht --look x,y,z")?);
-    }
+    let camera = camera(args, &scene)?;
     let gpu = Gpu::headless()?;
-    let mut switches = args.switches()?;
-    // Standbild und Film haben keine Uhr im Nacken: die Strömung läuft ganz ein.
-    if !args.sets.iter().any(|s| s.starts_with("water_sim_budget")) {
-        switches.set("water_sim_budget", 0.0).map_err(anyhow::Error::msg)?;
-    }
+    let switches = still_switches(args)?;
     let mut older = None;
     for dir in args.opt("after").iter().flat_map(|v| v.split(',')) {
         let scene = scene::Scene::load(Path::new(dir)).with_context(|| format!("--after {dir}"))?;
@@ -229,6 +223,27 @@ fn offscreen_renderer(args: &Args) -> anyhow::Result<(Gpu, Renderer, Offscreen, 
     brush(args, &mut renderer)?;
     let offscreen = Offscreen::new(&gpu.device, size);
     Ok((gpu, renderer, offscreen, camera))
+}
+
+/// Schalter für Standbild und Film: Sie haben keine Uhr im Nacken, die Strömung läuft ganz ein.
+fn still_switches(args: &Args) -> anyhow::Result<Switches> {
+    let mut switches = args.switches()?;
+    if !args.sets.iter().any(|s| s.starts_with("water_sim_budget")) {
+        switches.set("water_sim_budget", 0.0).map_err(anyhow::Error::msg)?;
+    }
+    Ok(switches)
+}
+
+/// Kamera des Exports, `--orbit` oder `--eye` mit `--look`.
+fn camera(args: &Args, scene: &scene::Scene) -> anyhow::Result<Camera> {
+    let mut camera = Camera::from_scene(&scene.manifest.camera);
+    if let Some(own) = orbit(args, scene)? {
+        camera = own.camera(&camera);
+    }
+    if let Some(eye) = args.vec3("eye")? {
+        camera.world_from_camera = look_at(eye, args.vec3("look")?.context("--eye braucht --look x,y,z")?);
+    }
+    Ok(camera)
 }
 
 /// `--orbit x,z,abstand,yaw,pitch`: eigene Kamera um einen Geländepunkt, Winkel

@@ -29,7 +29,7 @@ use crate::path::Fahrt;
 
 const GROUPS: usize = FORWARD as usize + 1;
 /// Ab hier (von 255) fällt ein Sprung im Bewegtbild auf.
-const VISIBLE: f32 = 8.0;
+pub const VISIBLE: f32 = 8.0;
 
 /// Bild als Luminanz 0…255 samt Prüfwerten.
 struct Frame {
