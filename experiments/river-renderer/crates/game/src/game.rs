@@ -506,11 +506,6 @@ impl Game {
         if self.stroke {
             self.dab(gap.as_secs_f32());
         }
-        if let Some((at, year)) = self.paused.filter(|_| self.settled()) {
-            self.paused = None;
-            let (now, s) = (self.shown_year(), at.elapsed().as_secs_f64());
-            self.journal.write(&format!("Pause: ausgerollt in {s:.1} s, Jahr {year:.0} bis {now:.0}"));
-        }
         let Some(s) = &mut self.shown else {
             self.time += dt;
             self.brush.loading(&self.gpu, view, self.size, self.scale, self.time);
@@ -584,6 +579,12 @@ impl Game {
         }
         self.since_swap = self.since_swap.saturating_add(1);
         self.advance_next(&camera);
+        // Am Ende des Bilds: Ein Ablauf hört auf, sobald es ruht.
+        if let Some((at, year)) = self.paused.filter(|_| self.settled()) {
+            self.paused = None;
+            let (now, s) = (self.shown_year(), at.elapsed().as_secs_f64());
+            self.journal.write(&format!("Pause: ausgerollt in {s:.1} s, Jahr {year:.0} bis {now:.0}"));
+        }
     }
 
     /// Pakete und fertige Stände abholen, nie warten. Auch ohne Bild (Fenster verdeckt)
