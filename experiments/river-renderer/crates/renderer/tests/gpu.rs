@@ -1304,7 +1304,11 @@ fn the_canopy_carries_the_wind() {
 
 /// Echter Export aus `RR_TEST_EXPORT` mit den Vorgaben und `sets`.
 fn export_rig(sets: &[&str]) -> Option<Rig> {
-    let scene = scene::Scene::load(std::env::var_os("RR_TEST_EXPORT")?).unwrap();
+    Some(folder_rig(std::env::var_os("RR_TEST_EXPORT")?, sets))
+}
+
+fn folder_rig(dir: impl AsRef<std::path::Path>, sets: &[&str]) -> Rig {
+    let scene = scene::Scene::load(dir.as_ref()).unwrap();
     let camera = Camera::from_scene(&scene.manifest.camera);
     let gpu = Gpu::headless().unwrap();
     let dir = renderer::resources::shaders();
@@ -1314,7 +1318,7 @@ fn export_rig(sets: &[&str]) -> Option<Rig> {
     }
     let r = Renderer::new(&gpu, scene, switches, &dir, Offscreen::FORMAT, SIZE).unwrap();
     let off = Offscreen::new(&gpu.device, SIZE);
-    Some(Rig { gpu, r, off, camera })
+    Rig { gpu, r, off, camera }
 }
 
 /// Strömungssimulation: Ruhe bleibt Ruhe (Meer ohne Dünung über unebenem Grund),
@@ -1480,4 +1484,89 @@ fn read_f32(gpu: &Gpu, t: &wgpu::Texture, mip: u32, comps: u32) -> Vec<f32> {
     data.chunks_exact(row as usize)
         .flat_map(|r| bytemuck::pod_collect_to_vec::<u8, f32>(&r[..(size * comps * 4) as usize]))
         .collect()
+}
+
+/// Messung, kein Wächter: wie weit springt das Detail, wenn die Welt ein paar Jahre weiter
+/// ist? Gezeigt wird bis zum nächsten Detailstand B die alte Fläche A plus die Änderung der
+/// Sim-Höhe (docs/LIVE_PLAN.md § 3.3); was beim Übergang noch fehlt, ist der Sprung.
+/// `RR_TEST_NEXT`: Ordner der späteren Stände, mit Doppelpunkt getrennt.
+#[test]
+fn detail_jump_between_world_states() {
+    let Some(next) = std::env::var_os("RR_TEST_NEXT") else { return };
+    struct State {
+        detail: Vec<f32>,
+        maps: Vec<[u8; 4]>,
+        steep: Vec<u8>,
+    }
+    let state = |dir: &std::ffi::OsStr, sets: &[&str]| {
+        let mut t = folder_rig(dir, sets);
+        let camera = t.camera;
+        t.frame(&camera);
+        let get = |name: &str| t.r.fields().get(name).unwrap().texture;
+        let field = get("height");
+        let (res, h) = (field.width() as usize, read_f32(&t.gpu, &field, 0, 1));
+        let maps = read_f32(&t.gpu, &get("terrain_maps"), 0, 1).iter().map(|v| v.to_bits().to_le_bytes()).collect();
+        let w = &t.r.scene().manifest.world;
+        let sim = t.r.scene().buffer("heights").unwrap().f32s().unwrap();
+        let cell = |i: usize, j: usize| sim[j.min(w.n - 1) * w.n + i.min(w.n - 1)] * w.height_scale;
+        let sea = w.sea_level * w.height_scale;
+        let (mut detail, mut steep) = (vec![0.0; res * res], vec![0u8; res * res]);
+        for y in 0..res {
+            for x in 0..res {
+                let c = |v: usize| ((v as f32 + 0.5) / res as f32 * w.n as f32 - 0.5).max(0.0);
+                let (p, q) = (c(x), c(y));
+                let (i, j, fx, fy) = (p as usize, q as usize, p.fract(), q.fract());
+                let (a, b, d, e) = (cell(i, j), cell(i + 1, j), cell(i, j + 1), cell(i + 1, j + 1));
+                let base = (a * (1.0 - fx) + b * fx) * (1.0 - fy) + (d * (1.0 - fx) + e * fx) * fy;
+                let slope = ((b - a + e - d) / 2.0).hypot((d - a + e - b) / 2.0) / w.cell;
+                detail[y * res + x] = h[y * res + x] - base;
+                steep[y * res + x] = if base < sea + 0.1 { 0 } else { 1 + (slope > 0.8) as u8 };
+            }
+        }
+        State { detail, maps, steep }
+    };
+    let base = std::env::var_os("RR_TEST_EXPORT").unwrap();
+    let plain = ["channel_carve=0", "aue_relief=0"];
+    for (label, extra) in
+        [("Vorgabe", vec![]), ("ohne Leitnetz", vec!["surface_route=0"]), ("ohne Kegel", vec!["surface_talus=0"])]
+    {
+        let sets: Vec<&str> = plain.iter().chain(&extra).copied().collect();
+        let a = state(&base, &sets);
+        for dir in std::env::split_paths(&next) {
+            let b = state(dir.as_os_str(), &sets);
+            for (kind, name) in [(1, "flach"), (2, "Hang")] {
+                let at: Vec<usize> =
+                    (0..a.detail.len()).filter(|&k| a.steep[k] == kind && b.steep[k] == kind).collect();
+                let mean = |f: &dyn Fn(usize) -> f64| at.iter().map(|&k| f(k)).sum::<f64>() / at.len() as f64;
+                let (ma, mb) = (mean(&|k| a.detail[k] as f64), mean(&|k| b.detail[k] as f64));
+                let va = mean(&|k| (a.detail[k] as f64 - ma).powi(2));
+                let vb = mean(&|k| (b.detail[k] as f64 - mb).powi(2));
+                let cov = mean(&|k| (a.detail[k] as f64 - ma) * (b.detail[k] as f64 - mb));
+                let mut jump: Vec<f32> = at.iter().map(|&k| (b.detail[k] - a.detail[k]).abs()).collect();
+                jump.sort_by(f32::total_cmp);
+                let q = |p: f64| jump[((jump.len() - 1) as f64 * p) as usize];
+                let same = |f: &dyn Fn([u8; 4]) -> bool| {
+                    let (mut both, mut any) = (0.0, 0.0);
+                    for &k in &at {
+                        let (x, y) = (f(a.maps[k]), f(b.maps[k]));
+                        both += (x && y) as u32 as f64;
+                        any += (x || y) as u32 as f64;
+                    }
+                    both / f64::max(any, 1.0)
+                };
+                println!(
+                    "{label}, {} J., {name}: Detail σ {:.3}, Korrelation {:.3}, Sprung p50 {:.4} p95 {:.4} p99 {:.4}, über 0,05 {:.1} %, Rinnen deckungsgleich {:.0} %, Schutt {:.0} %",
+                    dir.file_name().unwrap().to_string_lossy(),
+                    va.sqrt(),
+                    cov / (va * vb).sqrt(),
+                    q(0.5),
+                    q(0.95),
+                    q(0.99),
+                    100.0 * jump.iter().filter(|v| **v > 0.05).count() as f64 / jump.len() as f64,
+                    100.0 * same(&|m| m[0] > 95 && m[2] < 105),
+                    100.0 * same(&|m| m[1] > 128),
+                );
+            }
+        }
+    }
 }
