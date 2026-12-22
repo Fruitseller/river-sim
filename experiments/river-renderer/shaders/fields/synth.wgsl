@@ -474,18 +474,38 @@ fn cs_excess(@builtin(global_invocation_id) id: vec3<u32>) {
     textureStore(o_rgba16, id.xy, vec4<f32>(s / f32(k * k), 0.0, 0.0));
 }
 
+// Wo die Sim Land über einem See oder dem Meer zeigt, bleibt Land: eine Rinne unter dem
+// Spiegel stünde als nasser Graben im Ufer.
+fn above_water(h: f32, base: f32, uv: vec2<f32>) -> f32 {
+    let level = water_level_at(frame.field_rect.xy + uv * frame.field_rect.w);
+    return select(h, max(h, level + min(base - level, 0.015)), base > level);
+}
+
 // t0 = Höhe, t1 = geglätteter Überschuss, t2 = fest, t3 = base. par.a.x = kleinste Nachgiebigkeit.
 @compute @workgroup_size(8, 8)
 fn cs_settle(@builtin(global_invocation_id) id: vec3<u32>) {
     let uv = (vec2<f32>(id.xy) + 0.5) / vec2<f32>(textureDimensions(t0));
     let e = textureSampleLevel(t1, samp_linear, uv, 0.0).rg;
-    var h = textureLoad(t0, id.xy, 0).r - yields(textureLoad(t2, id.xy, 0)) * e.r / max(e.g, par.a.x);
-    // Wo die Sim Land über einem See oder dem Meer zeigt, bleibt Land: eine Rinne
-    // unter dem Spiegel stünde als nasser Graben im Ufer.
-    let level = water_level_at(frame.field_rect.xy + uv * frame.field_rect.w);
-    let base = textureLoad(t3, id.xy, 0).r;
-    if (base > level) {
-        h = max(h, level + min(base - level, 0.015));
+    let h = textureLoad(t0, id.xy, 0).r - yields(textureLoad(t2, id.xy, 0)) * e.r / max(e.g, par.a.x);
+    textureStore(o_rg32, id.xy, vec4<f32>(above_water(h, textureLoad(t3, id.xy, 0).r, uv), 0.0, 0.0, 0.0));
+}
+
+// --- Beharrung ----------------------------------------------------------------
+// Wo die Sim seit dem vorigen Stand stillstand, bleibt dessen Form stehen (synth.rs, `renew`).
+// t0 = Höhe, t1 = base, t2 = Detail des vorigen Stands, t3 = Karten, t4 = dessen Karten,
+// t5 = Anteil neu; par.a.x = 0: kein Vorgänger. Ziele: Höhe, Karten, Detail (Höhe über base).
+@compute @workgroup_size(8, 8)
+fn cs_keep(@builtin(global_invocation_id) id: vec3<u32>) {
+    let uv = (vec2<f32>(id.xy) + 0.5) / vec2<f32>(textureDimensions(t0));
+    let base = textureLoad(t1, id.xy, 0).r;
+    var detail = textureLoad(t0, id.xy, 0).r - base;
+    var maps = textureLoad(t3, id.xy, 0);
+    let fresh = textureSampleLevel(t5, samp_linear, uv, 0.0).r;
+    if (par.a.x > 0.0 && fresh < 1.0) {
+        detail = mix(textureLoad(t2, id.xy, 0).r, detail, fresh);
+        maps = mix(textureLoad(t4, id.xy, 0), maps, fresh);
     }
-    textureStore(o_rg32, id.xy, vec4<f32>(h, 0.0, 0.0, 0.0));
+    textureStore(o_r32, id.xy, vec4<f32>(detail, 0.0, 0.0, 0.0));
+    textureStore(o_rgba8, id.xy, maps);
+    textureStore(o_rg32, id.xy, vec4<f32>(above_water(base + detail, base, uv), 0.0, 0.0, 0.0));
 }

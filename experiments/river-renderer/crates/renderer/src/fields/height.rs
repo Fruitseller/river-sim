@@ -206,6 +206,10 @@ impl HeightField {
         Ok(HeightField { surface, height, channel, synth, copy, base, steps, pending: Cell::default() })
     }
 
+    pub fn shape(&self) -> super::synth::ShapeCarry {
+        self.synth.carry()
+    }
+
     /// Läuft jedes Bild. `dirty`: Eingang neu, die Synthese beginnt von vorn. Beim
     /// ersten Bild eines Stands und im Referenzbild rechnet sie am Stück, sonst in
     /// Scheiben von `texels` (`FieldStage::advance`) bzw. `synth_budget`. Liefert, ob

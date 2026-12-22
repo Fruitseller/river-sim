@@ -2335,6 +2335,39 @@ fn stirred_scene(years: f32) -> scene::Scene {
     scene
 }
 
+/// Beharrung (`surface_keep`): Hebt und senkt sich die Sim nur um Millimeter, behält das Gelände
+/// seine Rinnen und Grate. Ohne sie formt jeder Stand den Fels neu.
+#[test]
+fn a_still_sim_keeps_the_form_of_the_ground() {
+    if std::env::var_os("RR_GPU_TESTS").is_none() {
+        return;
+    }
+    let sets = ["vegetation=0", "clouds=0", "water=0", "channel_carve=0", "aue_relief=0"];
+    let mut old = small_rig(stirred_scene(0.0), &sets);
+    let camera = old.camera;
+    let height = |t: &mut Rig| {
+        t.frame(&camera);
+        read_f32(&t.gpu, &t.r.fields().get("height").unwrap().texture, 0, 1)
+    };
+    let before = height(&mut old);
+    let years = 0.04;
+    let most = years * 0.03 * old.r.scene().manifest.world.height_scale;
+    let apart = |now: &[f32]| before.iter().zip(now).map(|(a, b)| (a - b).abs()).fold(0.0, f32::max);
+    let [kept, anew] = [1.0, 0.0].map(|keep| {
+        let (mut switches, dir) = (old.r.switches.clone(), renderer::resources::shaders());
+        switches.set("surface_keep", keep).unwrap();
+        let (carry, memory) = (Some(old.r.carry()), &mut Default::default());
+        let format = Offscreen::FORMAT;
+        let next = Renderer::following(&old.gpu, stirred_scene(years), switches, &dir, format, SIZE, carry, memory);
+        let shown = std::mem::replace(&mut old.r, next.unwrap());
+        let now = height(&mut old);
+        old.r = shown;
+        apart(&now)
+    });
+    println!("Die Sim bewegt sich um höchstens {most:.3}, die Form um {kept:.3}, ohne Beharrung um {anew:.3}");
+    assert!(kept < 1.1 * most + 1e-3 && anew > 2.0 * most, "{kept} bzw. {anew} bei {most}");
+}
+
 /// Übernahme als Ausgleiten: Im ersten Bild zeigt das Gelände des neuen Renderers, was der alte
 /// zeigte (Farbe, Normale, Tiefe), am Ende genau das, was er ohne Vorgänger zeigt.
 #[test]
@@ -2343,7 +2376,7 @@ fn the_ground_glides_from_the_old_state_into_the_new() {
         return;
     }
     let scene = stirred_scene;
-    let sets = ["vegetation=0", "clouds=0", "water=0", "boulders=0", "surface_gust=0"];
+    let sets = ["vegetation=0", "clouds=0", "water=0", "boulders=0", "surface_gust=0", "surface_keep=0"];
     let now = scene(1.0).buffer("heights").unwrap().f32s().unwrap();
     let views = |t: &mut Rig, dt: f32| {
         let camera = t.camera;

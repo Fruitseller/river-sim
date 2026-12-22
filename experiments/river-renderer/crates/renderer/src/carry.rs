@@ -7,6 +7,7 @@
 
 use crate::fields::past_water::WaterCarry;
 use crate::fields::rest::GroundCarry;
+use crate::fields::synth::ShapeCarry;
 use crate::passes::vegetation::FloraCarry;
 
 #[derive(Clone)]
@@ -22,11 +23,21 @@ pub struct Carry {
     pub spray: Vec<scene::channel::Emitter>,
     /// Wasser, das nach einem Strich noch unterwegs ist.
     pub live: Option<crate::fields::live::Changes>,
+    /// Rinnen und Grate: Sie bleiben, wo die Sim stillstand.
+    pub shape: Option<ShapeCarry>,
 }
 
 impl Carry {
     pub(crate) fn of(world: &scene::World) -> Carry {
-        Carry { world: world.clone(), flora: None, ground: None, water: None, spray: Vec::new(), live: None }
+        Carry {
+            world: world.clone(),
+            flora: None,
+            ground: None,
+            water: None,
+            spray: Vec::new(),
+            live: None,
+            shape: None,
+        }
     }
 
     /// Derselbe Ausschnitt, nicht früher. Ob es dieselbe Welt ist (Neu, Laden), weiß nur der Aufrufer.

@@ -105,6 +105,11 @@ impl FieldStage {
         &self.relief
     }
 
+    /// Rinnen und Grate, für den nächsten Stand.
+    pub fn shape(&self) -> synth::ShapeCarry {
+        self.height.shape()
+    }
+
     /// Gruppe 4 (`common/light_fields.wgsl`).
     pub fn light(&self) -> &light::LightField {
         &self.light

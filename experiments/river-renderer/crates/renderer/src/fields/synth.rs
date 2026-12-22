@@ -5,6 +5,7 @@
 
 use std::cell::RefCell;
 use std::collections::VecDeque;
+use std::sync::Arc;
 
 use scene::Scene;
 use wgpu::TextureFormat as F;
@@ -27,6 +28,12 @@ pub const SWITCHES: &[Switch] = &[
     },
     Switch { name: "surface_talus", default: 1.0, doc: "Schuttkegel am Wandfuß, Höhe" },
     Switch {
+        name: "surface_keep",
+        default: 1.0,
+        doc: "Rinnen und Grate bleiben über Weltstände stehen, wo die Sim stillstand (0 = jeder Stand formt sie neu), \
+              wirkt ab dem nächsten Stand",
+    },
+    Switch {
         name: "synth_budget",
         default: 24.0,
         doc: "Synthese in Scheiben: Mio. Texel je Bild bei geändertem Stand (0 = alles in einem Bild)",
@@ -47,6 +54,10 @@ const SETTLE: [[f32; 2]; 2] = [[0.6, 0.25], [1.5, 0.08]];
 const RISE: f32 = 0.45;
 /// Kegel: halbe Feldauflösung, größte Reichweite in Texeln (Zweierpotenz).
 const TALUS_REACH: u32 = 64;
+/// Ab diesem Weg der Sim-Fläche (Welteinheiten, senkrecht zu ihr) formt sich eine Stelle neu.
+const MOVED: f32 = 0.06;
+/// Ganz neu bis zu diesem Abstand (Sim-Zellen) von so einer Stelle, ganz alt ab dem zweiten.
+const FEATHER: [f32; 2] = [1.0, 4.0];
 /// Kosten nach `PASSES` je Millisekunde GPU (M4 Max: 1,59 Mrd. in 183 ms).
 pub const TEXELS_PER_MS: f32 = 8.7e6;
 /// Welt-Gefälle, mit dem Schutt liegt (sechsfach überhöhte Welt).
@@ -68,6 +79,7 @@ const PASSES: &[(&str, u32, &[F], u64)] = &[
     ("cs_final", 5, &[F::Rg32Float, F::Rgba8Unorm], 5),
     ("cs_excess", 3, &[F::Rgba16Float], 1),
     ("cs_settle", 4, &[F::Rg32Float], 2),
+    ("cs_keep", 6, &[F::Rg32Float, F::Rgba8Unorm, F::R32Float], 3),
 ];
 
 /// Bindung eines Ausgangs in `synth.wgsl`; die Parameter liegen an 14.
@@ -115,8 +127,30 @@ pub struct Synth {
     cover: wgpu::TextureView,
     surface: wgpu::TextureView,
     maps: wgpu::Texture,
+    /// Höhe des Ergebnisses über der Sim-Fläche, bleibt für den nächsten Stand.
+    detail: wgpu::TextureView,
+    formed: Arc<Formed>,
+    /// Anteil neue Form (`renew`) und die Texturen des Vorgängers, bis der Auftrag sie bindet.
+    renewed: wgpu::TextureView,
+    old: RefCell<Option<ShapeCarry>>,
     pipelines: Vec<Pipeline>,
     job: RefCell<Option<Job>>,
+}
+
+/// Die Form des gezeigten Stands (`Carry`).
+#[derive(Clone)]
+pub struct ShapeCarry {
+    detail: wgpu::TextureView,
+    maps: wgpu::TextureView,
+    formed: Arc<Formed>,
+}
+
+/// Aus welchen Eingängen (`Prepared`) die Form einer Sim-Zelle stammt.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Formed {
+    pub sim: Vec<f32>,
+    /// `Prepared::mask`, G: Küste und Seen.
+    pub exact: Vec<u8>,
 }
 
 /// Eine laufende Rechnung. Jede Stufe legt ihre Texturen erst an, wenn sie dran ist, und jeder
@@ -146,6 +180,16 @@ impl Synth {
         let module = init.shaders.module(device, "fields/synth.wgsl")?;
         let w = &init.scene.manifest.world;
         let input = Prepared::new(init.scene, init.switches.get("river_min_q"))?;
+        let old = init.carry.and_then(|c| c.shape.clone()).filter(|old| {
+            init.switches.on("surface_keep")
+                && old.detail.texture().width() == res
+                && old.formed.sim.len() == input.sim.len()
+        });
+        let now = Formed { sim: input.sim.clone(), exact: input.mask.iter().map(|m| m[1]).collect() };
+        let (renewed, formed) = match &old {
+            Some(old) => renew(w.n, w.cell, &old.formed, now),
+            None => (vec![255; w.n * w.n], now),
+        };
         let pipelines = PASSES
             .iter()
             .map(|&(entry, inputs, outputs, cost)| {
@@ -186,9 +230,21 @@ impl Synth {
             cover: init.fields.get("cover")?.view,
             surface: init.fields.get("surface")?.view,
             maps,
+            detail: texture(device, "synth detail", res, F::R32Float).create_view(&Default::default()),
+            formed: formed.into(),
+            renewed: upload(init, "synth renewed", F::R8Unorm, &renewed),
+            old: old.into(),
             pipelines,
             job: RefCell::default(),
         })
+    }
+
+    pub fn carry(&self) -> ShapeCarry {
+        ShapeCarry {
+            detail: self.detail.clone(),
+            maps: self.maps.create_view(&Default::default()),
+            formed: self.formed.clone(),
+        }
     }
 
     /// Beginnt von vorn.
@@ -351,7 +407,7 @@ impl Synth {
             std::mem::swap(&mut cone, &mut other);
             jump /= 2;
         }
-        let maps = self.maps.create_view(&Default::default());
+        let maps = self.view("synth maps", self.res, F::Rgba8Unorm);
         let params = [0.0, TALUS_SLOPE, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0];
         self.run(job, "cs_final", &[&height, &flow, &cone, &base, &self.mask], &[&spare, &maps], params);
         // Ab hier ist die Höhe der letzten Stufe verbraucht, ihr Platz nimmt das Ergebnis auf.
@@ -361,7 +417,16 @@ impl Synth {
             let params = [least, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0];
             self.run(job, "cs_settle", &[from, &bind[0], &fixed, &base], &[to], params);
         }
-        job.out = Some(spare);
+        let kept = self.maps.create_view(&Default::default());
+        // Ohne Vorgänger (auch wenn ein Schalter die Rechnung wiederholt) ist alles neu.
+        let (was, was_maps, renewed) = match self.old.take() {
+            Some(old) => (old.detail, old.maps, self.renewed.clone()),
+            None => (base.clone(), maps.clone(), base.clone()),
+        };
+        let params = [f32::from(was != base), 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0];
+        let inputs = [&spare, &base, &was, &maps, &was_maps, &renewed];
+        self.run(job, "cs_keep", &inputs, &[&height, &kept, &self.detail], params);
+        job.out = Some(height);
     }
 }
 
@@ -428,6 +493,49 @@ impl Prepared {
             guide: route_guide(scene)?,
         })
     }
+}
+
+/// Welche Sim-Zellen sich neu formen (0…255) und woher danach ihre Form stammt.
+///
+/// Die Synthese verteilt Wasser: Ein Hang, der sich um Millimeter hebt, lenkt eine Rinne um, und
+/// der Fels daneben sieht anders aus. Im Zeitraffer baute sich so jede Wand alle paar Sekunden um.
+/// Deshalb behält eine Stelle ihre Form, bis die Sim-Fläche sich seit deren Entstehen um `MOVED`
+/// bewegt hat oder Küste und Seeufer kamen oder gingen. Die Sim-Höhe selbst folgt immer. Bäche und
+/// Pfützen zählen nicht: Sie flackern von Stand zu Stand, und ihr Bett schneidet `channel_carve`.
+pub fn renew(n: usize, cell: f32, old: &Formed, now: Formed) -> (Vec<u8>, Formed) {
+    let slope = slope(&now.sim, n, cell);
+    let moved = |k: usize| {
+        (now.sim[k] - old.sim[k]).abs() > MOVED * slope[k].hypot(1.0) || now.exact[k].abs_diff(old.exact[k]) > 64
+    };
+    let mut far: Vec<f32> = (0..n * n).map(|k| if moved(k) { 0.0 } else { f32::MAX }).collect();
+    // Abstand in zwei Durchgängen (Chamfer).
+    let diagonal = std::f32::consts::SQRT_2;
+    for k in 0..n * n {
+        let (i, j) = (k % n, k / n);
+        let from = |ok: bool, back: usize, d: f32| if ok { far[k - back] + d } else { f32::MAX };
+        far[k] = far[k]
+            .min(from(i > 0, 1, 1.0))
+            .min(from(j > 0, n, 1.0))
+            .min(from(i > 0 && j > 0, n + 1, diagonal))
+            .min(from(i + 1 < n && j > 0, n - 1, diagonal));
+    }
+    for k in (0..n * n).rev() {
+        let (i, j) = (k % n, k / n);
+        let from = |ok: bool, on: usize, d: f32| if ok { far[k + on] + d } else { f32::MAX };
+        far[k] = far[k]
+            .min(from(i + 1 < n, 1, 1.0))
+            .min(from(j + 1 < n, n, 1.0))
+            .min(from(i + 1 < n && j + 1 < n, n + 1, diagonal))
+            .min(from(i > 0 && j + 1 < n, n - 1, diagonal));
+    }
+    let share: Vec<u8> =
+        far.iter().map(|&d| (255.0 * (1.0 - smoothstep(FEATHER[0], FEATHER[1], d))).round() as u8).collect();
+    let mix = |a: f32, b: f32, k: usize| a + (b - a) * f32::from(share[k]) / 255.0;
+    let formed = Formed {
+        sim: (0..n * n).map(|k| mix(old.sim[k], now.sim[k], k)).collect(),
+        exact: (0..n * n).map(|k| mix(old.exact[k].into(), now.exact[k].into(), k).round() as u8).collect(),
+    };
+    (share, formed)
 }
 
 /// 3×3-Binomialfilter über ein n×n-Raster; löscht das Schachbrett genau.
@@ -654,4 +762,40 @@ fn slope(h: &[f32], n: usize, cell: f32) -> Vec<f32> {
 fn smoothstep(a: f32, b: f32, x: f32) -> f32 {
     let t = ((x - a) / (b - a)).clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn form_stays_until_the_sim_moved() {
+        let n = 32;
+        let still = Formed { sim: vec![5.0; n * n], exact: vec![0; n * n] };
+        let (share, formed) = renew(n, 1.0, &still, still.clone());
+        assert!(share.iter().all(|&s| s == 0) && formed == still);
+
+        // Langsames Heben: Lange bleibt alles, dann wechselt die Stelle samt Saum auf einmal.
+        let at = 16 * n + 16;
+        let (mut formed, mut changes) = (still.clone(), Vec::new());
+        for step in 1..=10 {
+            let mut now = still.clone();
+            now.sim[at] += 0.35 * MOVED * step as f32;
+            let (share, next) = renew(n, 1.0, &formed, now.clone());
+            if share[at] > 0 {
+                assert_eq!((share[at], share[at + 1], share[at + 4], share[0]), (255, 255, 0, 0));
+                assert!((1..255).contains(&share[at + 2]) && next.sim[at] == now.sim[at]);
+                changes.push(step);
+            } else {
+                assert!(next == formed);
+            }
+            formed = next;
+        }
+        assert_eq!(changes, [3, 6, 9]);
+
+        // Ein See steigt bis hierher: neu, auch ohne Höhe.
+        let mut now = still.clone();
+        now.exact[at] = 255;
+        assert_eq!(renew(n, 1.0, &still, now).0[at], 255);
+    }
 }

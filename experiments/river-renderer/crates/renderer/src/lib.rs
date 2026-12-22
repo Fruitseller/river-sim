@@ -445,6 +445,7 @@ impl Renderer {
         carry.water = fields::past_water::WaterCarry::of(&self.fields).ok();
         carry.spray = self.fields.list("spray_emitters");
         carry.live = self.live.carry(self.uniforms.time.x);
+        carry.shape = Some(self.passes.fields.shape());
         carry
     }
 
