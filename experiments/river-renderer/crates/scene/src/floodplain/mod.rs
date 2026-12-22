@@ -87,7 +87,9 @@ pub fn fields(scene: &Scene) -> Result<AueFields, SceneError> {
         nodes.iter().min_by(|a, b| far(a).total_cmp(&far(b))).map_or(width, |m| m.1)
     };
 
-    let rivers = channel::rivers(scene, &channel::Params::default())?;
+    let mut rivers = channel::rivers(scene, &channel::Params::default())?;
+    // Altarme mit Wasser führt das Gerinne als Läufe ohne Strömung: hier sind sie Aue.
+    rivers.retain(|r| r.iter().any(|s| s.speed > 0.0));
     let (level, far) = nearest_level(&input, &rivers, width);
     let dry = outside_water(&input, res, &rivers, 0.0);
     let cut = outside_water(&input, n, &rivers, CUT_MIN_Q);
