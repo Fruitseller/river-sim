@@ -6,9 +6,9 @@
 use super::{AueFields, CHRON_SIZE};
 use crate::channel::{lerp, smoothstep};
 
-pub const HUB: f32 = 0.026;
-pub const AMP_MAX: f32 = 0.038;
-pub const SLOPE: f32 = 0.2;
+pub const HUB: f32 = 0.03;
+pub const AMP_MAX: f32 = 0.044;
+pub const SLOPE: f32 = 0.22;
 pub const MIN_SPACING: f32 = 0.2;
 pub const MIN_PX: f32 = 8.0;
 pub const SWALE_AT: f32 = 0.62;
@@ -16,6 +16,8 @@ pub const FLAT: f32 = 0.25;
 pub const BURY_FROM: f32 = 1500.0;
 pub const BURY_TO: f32 = 15000.0;
 pub const BURY_KEEP: f32 = 0.4;
+pub const ARM_FROM: f32 = 1.0;
+pub const ARM_TO: f32 = 1.9;
 pub const SCARP_FROM: f32 = 0.02;
 pub const SCARP_TO: f32 = 0.06;
 
@@ -101,7 +103,8 @@ pub fn aue_at(fields: &AueFields, xz: [f32; 2], px: f32) -> Aue {
     let closest = d4.iter().fold(f32::MAX, |m, d| m.min(d.abs()));
     let flips = d4.iter().copied().fold(f32::MAX, f32::min) * d4.iter().copied().fold(f32::MIN, f32::max) < 0.0;
     let apart = if flips && closest > texel { closest } else { disc.abs() };
-    let solid = on * smoothstep(0.75, 1.15, oxq);
+    let arm = 1.0 - smoothstep(ARM_FROM, ARM_TO, oxq);
+    let solid = ((on - arm) / (1.01 - arm)).clamp(0.0, 1.0) * smoothstep(0.9, 1.3, oxq);
     let disc = if disc >= 0.0 { apart } else { -apart };
     let scarp = disc.signum() * (1.0 - smoothstep(SCARP_FROM, SCARP_TO, apart)) * solid;
 

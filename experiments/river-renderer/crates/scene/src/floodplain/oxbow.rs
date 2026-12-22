@@ -6,7 +6,7 @@
 //! Liste darüber nicht nach. `arms` holt das nach: vom heutigen Fluss rückwärts bleibt
 //! von jedem Bogen nur, was kein jüngeres Bett und keine jüngere Bank belegt.
 
-use super::{disc_texels, median, par_map};
+use super::{disc_texels, median, par_map, read};
 use crate::channel::network::{STEP, dist, resample};
 use crate::channel::{Input, lerp, smoothstep};
 use crate::{Scene, SceneError};
@@ -24,7 +24,7 @@ const HALF: f32 = 0.4;
 const REACH: f32 = 2.5;
 /// Mulde einer verlandeten Narbe: frisch und nach Jahrtausenden (Welt-Y). Gestaltet:
 /// die Sim ebnet sie ein, in der Natur bleibt der Bogen als feuchte Senke stehen.
-const SCAR: [f32; 2] = [0.045, 0.025];
+const SCAR: [f32; 2] = [0.06, 0.035];
 const SCAR_YEARS: f32 = 6000.0;
 /// Fläche unter (1 − q²)^1,5 zwischen −1 und 1.
 const SECTION_AREA: f32 = 1.178;
@@ -74,9 +74,9 @@ pub struct Bow {
 }
 
 impl Bow {
-    /// Deckung: das Bett der Sim (bis q = 1,25) samt Uferwall, dann auslaufend.
+    /// Deckung: das Bett, über den Uferwall auslaufend.
     pub fn cover(&self) -> f32 {
-        1.0 - smoothstep(1.4, 1.9, self.q)
+        1.0 - smoothstep(read::ARM_FROM, read::ARM_TO, self.q)
     }
 
     /// Anteil des Betts selbst: hier zählt das Alter des Altarms, nicht das der Bank.

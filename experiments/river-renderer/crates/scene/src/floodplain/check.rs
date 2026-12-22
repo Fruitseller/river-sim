@@ -40,15 +40,16 @@ pub struct Report {
     /// (a) Median von |Δ ln Alter| eine halbe Breite längs der Linie durch das quer
     /// dazu, aus den rohen Zellen (Zufall 1).
     pub drift: f32,
-    /// (b) Anteil der Aue (Bänke und Altarme der Sim), der höchstens 0,3 Breiten
-    /// neben einer solchen Linie liegt.
-    pub legible: f32,
+    /// (b) Anteil der Aue, der höchstens 0,4 Breiten neben einer solchen Linie liegt:
+    /// Bänke der Sim allein, und samt den Betten ALLER Altarme (auch derer, die ein
+    /// jüngeres Bett gelöscht hat).
+    pub legible: [f32; 2],
     /// (b) Länge der Linien: Median und Summe (Kanalbreiten).
     pub length: [f32; 2],
     /// (c) Abstand zweier Kämme (Kanalbreiten): Quantile 25/50/75.
     pub spacing: [f32; 3],
-    /// (d) Geschlossene Ringe.
-    pub rings: usize,
+    /// (d) Geschlossene Ringe, ihre Mitten (Welt).
+    pub rings: Vec<[f32; 2]>,
     /// (e) „Welcher von zwei Punkten ist jünger?“ Anteil richtiger Antworten aus der
     /// Höhe allein über `pairs` Paare mit Altersverhältnis über 3.
     pub younger: f32,
@@ -80,7 +81,7 @@ pub fn check(scene: &Scene, shape: &Shape) -> Result<Report, SceneError> {
     let crests = lines(&form, shape.res, b, 1.0);
     let floors = lines(&form, shape.res, b, -1.0);
 
-    // Aue nach den Rohdaten: 0 fern, 1 im Umkreis, 2 Bank oder Bett selbst.
+    // Aue nach den Rohdaten, s. `plain`.
     let plain = plain(scene, &input, &age, &nodes)?;
     let bank = |p: [f32; 2]| -> Option<f32> {
         let c = cell(p).map(|v| v.round().clamp(0.0, n as f32 - 1.0) as i32);
@@ -116,25 +117,30 @@ pub fn check(scene: &Scene, shape: &Shape) -> Result<Report, SceneError> {
         })
         .collect();
 
-    // Abstand zur nächsten Linie über Dilatation im Quadrat reicht hier.
-    let mut near = vec![false; shape.res * shape.res];
-    let reach = (0.3 * b) as i32;
-    for &(k, _) in all.iter().flat_map(|l| &l.points) {
-        for d in (-reach..=reach).flat_map(|j| (-reach..=reach).map(move |i| [i, j])) {
-            if d[0] * d[0] + d[1] * d[1] <= reach * reach && let Some(m) = map.at(k, d) {
-                near[m] = true;
+    let around = |lines: &[&Line], reach: i32| {
+        let mut near = vec![false; shape.res * shape.res];
+        for &(k, _) in lines.iter().flat_map(|l| &l.points) {
+            for d in (-reach..=reach).flat_map(|j| (-reach..=reach).map(move |i| [i, j])) {
+                if d[0] * d[0] + d[1] * d[1] <= reach * reach && let Some(m) = map.at(k, d) {
+                    near[m] = true;
+                }
             }
         }
-    }
+        near
+    };
+    let near = around(&all, (0.4 * b) as i32);
+    let walls = around(&crests.iter().collect::<Vec<_>>(), (0.25 * b) as i32);
     let class = |k: usize| {
         let c = cell(texel(k)).map(|v| v.round().clamp(0.0, n as f32 - 1.0) as usize);
         plain[c[1] * n + c[0]]
     };
-    let (mut area, mut seen, mut volume, mut stray) = (0u32, 0u32, 0.0f64, 0.0f64);
+    let (mut area, mut seen, mut volume, mut stray) = ([0u32; 2], [0u32; 2], 0.0f64, 0.0f64);
     for k in 0..shape.res * shape.res {
         let c = class(k);
-        area += (c == 2) as u32;
-        seen += (c == 2 && near[k]) as u32;
+        for (s, min) in [3, 2].into_iter().enumerate() {
+            area[s] += (c >= min) as u32;
+            seen[s] += (c >= min && near[k]) as u32;
+        }
         volume += shape.relief[k].abs() as f64;
         stray += if c == 0 { shape.relief[k].abs() as f64 } else { 0.0 };
     }
@@ -150,7 +156,7 @@ pub fn check(scene: &Scene, shape: &Shape) -> Result<Report, SceneError> {
                 let q = map.at(k, d)?;
                 std::iter::once(q).chain(map.around(q)).any(|q| on_crest.contains(&q)).then_some(s as f32 / b)
             };
-            ((0.12 * b) as usize..(2.0 * b) as usize).find_map(hit)
+            ((0.2 * b) as usize..(2.0 * b) as usize).find_map(hit)
         })
         .collect();
     let mut lengths: Vec<f32> = all.iter().map(|l| l.length / b).collect();
@@ -160,10 +166,10 @@ pub fn check(scene: &Scene, shape: &Shape) -> Result<Report, SceneError> {
         along: angles.iter().filter(|a| **a <= 20.0).count() as f32 / angles.len().max(1) as f32,
         angle: quantile(&mut angles, 0.5),
         drift: median(drift).unwrap_or(1.0),
-        legible: seen as f32 / area.max(1) as f32,
+        legible: [0, 1].map(|s| seen[s] as f32 / area[s].max(1) as f32),
         length: [quantile(&mut lengths, 0.5), lengths.iter().sum()],
         spacing: [0.25, 0.5, 0.75].map(|q| quantile(&mut gaps, q)),
-        rings: rings(&form, shape.res, b),
+        rings: rings(&form, &walls, shape.res, b).into_iter().map(|c| [0, 1].map(|k| shape.origin[k] + (c[k] + 0.5) * shape.step)).collect(),
         younger,
         pairs,
         invented: (stray / volume.max(1e-9)) as f32,
@@ -267,7 +273,7 @@ fn raw_gradient(age: &[f32], n: usize, c: [f32; 2]) -> Option<[f32; 2]> {
     (g[0] * xz + g[1] * yz > 0.5 * zz).then_some(g)
 }
 
-/// Aue nach den Rohdaten je Zelle: 2 = Bank oder Bett eines Altarms, 1 = deren
+/// Aue nach den Rohdaten je Zelle: 3 = Bank, 2 = Bett eines Altarms, 1 = deren
 /// Umkreis (bis dahin darf Relief reichen), 0 = keine Aue.
 fn plain(scene: &Scene, input: &Input, age: &[f32], nodes: &[([f32; 2], f32)]) -> Result<Vec<u8>, SceneError> {
     let n = input.n;
@@ -283,7 +289,7 @@ fn plain(scene: &Scene, input: &Input, age: &[f32], nodes: &[([f32; 2], f32)]) -
     for k in (0..n * n).filter(|&k| age[k] >= 0.0) {
         let p = [(k % n) as f32, (k / n) as f32];
         mark(p, 3.7, 1);
-        mark(p, 0.5, 2);
+        mark(p, 0.5, 3);
     }
     if let (Some(cells), Some(starts)) = (scene.buffers.get("sim_oxbow_cell"), scene.buffers.get("sim_oxbow_strip_starts")) {
         let (cells, starts) = (cells.f32s()?, starts.indices()?);
@@ -309,29 +315,52 @@ fn plain(scene: &Scene, input: &Input, age: &[f32], nodes: &[([f32; 2], f32)]) -
     Ok(out)
 }
 
-/// Senken, die ein Kamm rundum einschließt, bis zwei Quadratbreiten groß.
-fn rings(form: &[f32], n: usize, b: f32) -> usize {
+/// Baumscheiben: rundliche Senken bis zwei Quadratbreiten, um die ein Kamm (`walls`:
+/// Umkreis der Kammlinien) zu mindestens vier Fünfteln läuft. Eine lange, spitz auslaufende Senke zwischen zwei Wällen, die
+/// sich am Bogenende treffen, ist keine.
+fn rings(form: &[f32], walls: &[bool], n: usize, b: f32) -> Vec<[f32; 2]> {
     let map = TexelMap { n };
-    let low = |k: usize| form[k] < 0.25 * PROMINENCE;
-    let mut seen: Vec<bool> = (0..n * n).map(|k| !low(k)).collect();
-    let mut count = 0;
+    let mut seen: Vec<bool> = form.iter().map(|&v| v >= 0.25 * PROMINENCE).collect();
+    let mut out = Vec::new();
     for start in 0..n * n {
         if std::mem::replace(&mut seen[start], true) {
             continue;
         }
-        let (mut stack, mut size, mut deepest) = (vec![start], 0u32, 0.0f32);
-        while let Some(k) = stack.pop() {
-            size += 1;
-            deepest = deepest.min(form[k]);
+        let mut patch = vec![start];
+        let mut next = 0;
+        while next < patch.len() {
             for d in [[1, 0], [-1, 0], [0, 1], [0, -1]] {
-                if let Some(m) = map.at(k, d) && !std::mem::replace(&mut seen[m], true) {
-                    stack.push(m);
+                if let Some(m) = map.at(patch[next], d) && !std::mem::replace(&mut seen[m], true) {
+                    patch.push(m);
                 }
             }
+            next += 1;
         }
-        count += (size as f32 > 0.02 * b * b && (size as f32) < 2.0 * b * b && deepest < -0.5 * PROMINENCE) as usize;
+        let size = patch.len() as f32;
+        let deepest = patch.iter().map(|&k| form[k]).fold(0.0, f32::min);
+        if size < 0.05 * b * b || size > 2.0 * b * b || deepest > -0.5 * PROMINENCE {
+            continue;
+        }
+        let mut own = patch.clone();
+        own.sort_unstable();
+        let edge: Vec<usize> =
+            patch.iter().copied().filter(|&k| map.around(k).any(|m| own.binary_search(&m).is_err())).collect();
+        if (edge.iter().filter(|&&k| walls[k]).count() as f32) < 0.8 * edge.len() as f32 {
+            continue;
+        }
+        let mean = |f: &dyn Fn(f32, f32) -> f32| {
+            patch.iter().map(|&k| f((k % n) as f32, (k / n) as f32)).sum::<f32>() / size
+        };
+        let c = [mean(&|x, _| x), mean(&|_, y| y)];
+        let (xx, yy) = (mean(&|x, _| (x - c[0]).powi(2)), mean(&|_, y| (y - c[1]).powi(2)));
+        let xy = mean(&|x, y| (x - c[0]) * (y - c[1]));
+        let (half, root) = (0.5 * (xx + yy), (0.25 * (xx - yy).powi(2) + xy * xy).sqrt());
+        // Halbachsen im Verhältnis unter 2,5.
+        if half + root < 6.25 * (half - root) {
+            out.push(c);
+        }
     }
-    count
+    out
 }
 
 /// Paare roher Bankzellen mit Altersverhältnis über 3. Die Antwort kommt nur aus der
@@ -373,14 +402,15 @@ impl std::fmt::Display for Report {
         )?;
         writeln!(
             f,
-            "  (b) Aue mit lesbaren Linien: {:.0} % · Linien Median {:.1} b, zusammen {:.0} b",
-            pct(self.legible),
+            "  (b) mit lesbaren Linien: {:.0} % der Bänke, {:.0} % der Aue samt allen Betten · Linien Median {:.1} b, zusammen {:.0} b",
+            pct(self.legible[0]),
+            pct(self.legible[1]),
             self.length[0],
             self.length[1]
         )?;
         let [lo, mid, hi] = self.spacing;
         writeln!(f, "  (c) Abstand der Kämme: {mid:.2} b (Viertel {lo:.2}–{hi:.2}; Natur 0,5)")?;
-        writeln!(f, "  (d) geschlossene Ringe: {}", self.rings)?;
+        writeln!(f, "  (d) geschlossene Ringe: {} {:.0?}", self.rings.len(), self.rings)?;
         writeln!(f, "  (e) jünger/älter richtig: {:.0} % von {} Paaren (Zufall 50)", pct(self.younger), self.pairs)?;
         write!(f, "  (f) Relief neben jeder Bank und jedem Altarm der Sim: {:.2} %", pct(self.invented))
     }

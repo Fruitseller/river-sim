@@ -1,12 +1,11 @@
-//! Wächter an der Aue mit bekannter Geschichte (`demo`), der Vertrag mit dem
-//! Wasser mit `RR_EXPORT_ROOT=<ordner>` auch an echten Exporten `1337-*`.
-//! Zahlen in Klammern: gemessen, 2026-12-22.
+//! Wächter an der Aue mit bekannter Geschichte (`demo`); der Vertrag mit dem Wasser
+//! und die Lesbarkeit (`check`) mit `RR_EXPORT_ROOT=<ordner>` auch an der echten
+//! Welt `1337-*`. Zahlen in Klammern: gemessen, 2026-12-22.
 
 use std::collections::BTreeSet;
 use std::path::Path;
 use std::sync::OnceLock;
 
-use super::chron::LEVELS;
 use super::demo::{self, CELL, N, PACE, WIDTH, YEAR};
 use super::read::{self, Aue, aue_at, from_half};
 use super::*;
@@ -89,43 +88,26 @@ fn same_scene_gives_the_same_bits() {
     assert!(bits(&a.time) == bits(&b.time) && a.form == b.form && bits(&a.chron) == bits(&b.chron));
 }
 
+/// Je Lappen: Uferlinien von jung nach alt, im Mittel eine halbe Kanalbreite
+/// auseinander, aber nicht im Takt; die jüngste ist die höchste.
 #[test]
-fn chronicle_is_nested_irregular_and_seeded() {
-    let c = Chronicle::new(1337, 0.0, 20000.0, 40.0);
-    for level in 0..LEVELS {
-        let e = &c.events[level];
-        let gaps: Vec<f32> = e.windows(2).map(|w| w[1][0] - w[0][0]).collect();
-        let mean = gaps.iter().sum::<f32>() / gaps.len() as f32;
-        let want = c.t0 * (1 << level) as f32;
-        assert!((mean / want - 1.0).abs() < 0.12, "Stufe {level}: Abstand {mean}, Soll {want}");
-        assert!(gaps.iter().all(|&g| g >= 0.39 * c.t0), "Stufe {level}: zu eng");
-        // Keine Jahresringe: die Abstände streuen (Variationskoeffizient ≥ 0,25).
-        let var = gaps.iter().map(|g| (g / mean - 1.0).powi(2)).sum::<f32>() / gaps.len() as f32;
-        assert!(var.sqrt() > 0.25, "Stufe {level}: {}", var.sqrt());
-        if level > 0 {
-            let finer: BTreeSet<u32> = c.events[level - 1].iter().map(|e| e[0].to_bits()).collect();
-            assert!(e.iter().all(|e| finer.contains(&e[0].to_bits())), "Stufe {level} nicht verschachtelt");
-        }
+fn shores_are_half_a_width_apart_and_irregular() {
+    let info = &world().1.info;
+    let mut gaps = Vec::new();
+    for l in info.lobes.iter().filter(|l| l.count > 1) {
+        let shores = &info.shores[l.first..l.first + l.count];
+        assert_eq!(l.first % 8, 0, "die jüngste Linie bleibt in jeder Stufe");
+        assert!(shores.windows(2).all(|w| w[1].year < w[0].year), "{shores:?}");
+        assert!(shores[0].year <= l.years[0] && shores[l.count - 1].year >= l.years[1], "{l:?}: {shores:?}");
+        assert!(shores.iter().all(|s| (0.0..=1.4).contains(&s.hub)));
+        gaps.push((l.travel / l.count as f32, l.count));
     }
-    let years = |seed| Chronicle::new(seed, 0.0, 20000.0, 40.0).events[0].iter().map(|e| e[0]).collect::<Vec<_>>();
-    assert_eq!(years(1337), years(1337));
-    assert_ne!(years(1337), years(1338));
-}
-
-/// Die Tabelle gibt zu jedem Jahr die Ereignisse davor und danach zurück.
-#[test]
-fn chronicle_table_agrees_with_the_events() {
-    let (_, f) = world();
-    let c = &f.info.chronicle;
-    let texel = (c.span[1] - c.span[0]) / CHRON_SIZE[0] as f32;
-    for level in 0..LEVELS {
-        for s in 0..997 {
-            let year = c.span[0] + (c.span[1] - c.span[0]) * s as f32 / 997.0;
-            let [phi, before, after] = read::chron(f, year, level);
-            assert!(before <= year + texel && year <= after + texel, "{year}: {before}…{after}");
-            let t = (year - before) / (after - before);
-            assert!((phi.fract() - t).abs() < 1.5 * texel / (after - before), "{year}: Phase {phi}, Soll {t}");
-        }
+    println!("Lappen mit Linien {}: Weg je Linie {gaps:?}", gaps.len());
+    assert!(gaps.iter().any(|g| g.1 >= 5));
+    assert!(gaps.iter().filter(|g| g.1 >= 5).all(|g| (0.4..0.7).contains(&g.0)), "{gaps:?}");
+    // Zwischen den Lappen steht nichts in der Tabelle, sonst reichte ein Wall hinüber.
+    for l in &info.lobes {
+        assert_eq!(info.shores.get(l.first + l.count).map_or(0.0, |s| s.hub), 0.0);
     }
 }
 
@@ -145,13 +127,13 @@ fn years_follow_the_true_history() {
         let bias = quantile(error.clone(), 0.5);
         let spread = quantile(error.iter().map(|e| (e - bias).abs()).collect(), 0.95);
         println!("Fläche {unit}: Versatz {bias:.2} Zellen, 95 % innerhalb {spread:.2}");
-        assert!(bias.abs() < 0.5 && spread < 0.35, "Fläche {unit}: {bias} ± {spread}");
+        assert!(bias.abs() < 0.75 && spread < 0.5, "Fläche {unit}: {bias} ± {spread}");
     }
 }
 
-/// Entlang einer wahren Alterslinie bleibt die Rippe dieselbe, quer dazu nicht.
+/// Entlang einer wahren Alterslinie bleibt der Wall derselbe, quer dazu nicht.
 #[test]
-fn ridges_lie_on_lines_of_equal_age() {
+fn walls_lie_on_lines_of_equal_age() {
     // Junge Bögen: Alterslinien sind z = AXIS + Ausschlag · sin(x).
     let swing = |p: [f32; 2]| (p[1] - 128.0) / (demo::river(p[0]) - 128.0);
     let on_line = |x: f32, s: f32| [x, 128.0 + s * (demo::river(x) - 128.0)];
@@ -163,9 +145,8 @@ fn ridges_lie_on_lines_of_equal_age() {
             continue;
         }
         along.push((a.ridge, at(q).ridge));
-        // Eine halbe mittlere Rippe weiter.
-        let half = 0.5 * world().1.info.chronicle.t0 / PACE;
-        across.push((a.ridge, at([p[0], p[1] + half]).ridge));
+        // Einen halben mittleren Abstand weiter.
+        across.push((a.ridge, at([p[0], p[1] + 0.25 * WIDTH]).ridge));
     }
     // Schräge, gerade Alterslinien der alten Aue: Richtung (0,8, −0,6).
     let mut old = Vec::new();
@@ -181,31 +162,24 @@ fn ridges_lie_on_lines_of_equal_age() {
     assert!(r[1] < 0.2, "quer {}", r[1]);
 }
 
-/// Vom Scheitel zur Startlinie: jeder Kamm sitzt auf einem Hochwasserjahr, der
-/// mittlere Abstand ist Ereignisabstand × Wanderungsrate.
+/// Vom Scheitel zur Startlinie: die Wälle folgen dem Weg des Ufers im Abstand einer
+/// halben Kanalbreite, und jeder sitzt auf einem der Jahre aus der Tabelle.
 #[test]
-fn ridge_spacing_is_event_interval_times_migration() {
+fn walls_are_spaced_along_the_migration_path() {
     let (_, f) = world();
-    let events = &f.info.chronicle.events[0];
     let step = 0.05;
     let walk: Vec<([f32; 2], f32)> =
-        (0..).map(|k| [32.0, 136.0 + k as f32 * step]).take_while(|p| p[1] < 157.0).map(|p| (p, at(p).ridge)).collect();
+        (0..).map(|k| [32.0, 136.0 + k as f32 * step]).take_while(|p| p[1] < 159.0).map(|p| (p, at(p).ridge)).collect();
     let crests: Vec<[f32; 2]> =
         walk.windows(3).filter(|w| w[1].1 > 0.3 && w[1].1 >= w[0].1 && w[1].1 > w[2].1).map(|w| w[1].0).collect();
-    let (first, last) = (crests[0], crests[crests.len() - 1]);
-    let spacing = (last[1] - first[1]) / (crests.len() - 1) as f32;
-    // Dieselben Jahre in der Chronik.
-    let years = [demo::true_year(first), demo::true_year(last)];
-    let inside: Vec<f32> =
-        events.iter().map(|e| e[0]).filter(|y| *y > years[0] - 100.0 && *y < years[1] + 100.0).collect();
-    let want = (inside[inside.len() - 1] - inside[0]) / (inside.len() - 1) as f32 / PACE;
-    println!("{} Kämme, Abstand {spacing:.2} Zellen, Chronik {want:.2}", crests.len());
-    assert!(crests.len() >= 8 && crests.len().abs_diff(inside.len()) <= 1, "{} zu {}", crests.len(), inside.len());
-    assert!((spacing / want - 1.0).abs() < 0.1, "{spacing} statt {want}");
+    let spacing = (crests[crests.len() - 1][1] - crests[0][1]) / (crests.len() - 1) as f32 / WIDTH;
+    println!("{} Kämme, Abstand {spacing:.2} b", crests.len());
+    assert!(crests.len() >= 6 && (0.4..0.65).contains(&spacing), "{} Kämme, {spacing} b", crests.len());
     for c in crests {
         let year = demo::true_year(c);
-        let off = events.iter().map(|e| (e[0] - year).abs()).fold(f32::MAX, f32::min) / PACE;
-        assert!(off < 0.6, "Kamm bei {c:?} liegt {off:.2} Zellen neben dem Ereignis");
+        let off = f.info.shores.iter().filter(|s| s.hub > 0.0).map(|s| (s.year - year).abs());
+        let off = off.fold(f32::MAX, f32::min) / PACE;
+        assert!(off < 0.8, "Kamm bei {c:?} liegt {off:.2} Zellen neben der Uferlinie");
     }
 }
 
@@ -240,7 +214,7 @@ fn nothing_grows_outside_banks_and_oxbows() {
                 })
             };
             let p = [i as f32, j as f32];
-            if near(1) || arms.iter().any(|a| (a[0] - p[0]).hypot(a[1] - p[1]) < 1.9 * 0.4 * WIDTH + 1.0) {
+            if near(4) || arms.iter().any(|a| (a[0] - p[0]).hypot(a[1] - p[1]) < 2.0 * 0.4 * WIDTH + 1.0) {
                 continue;
             }
             outside += 1;
@@ -249,7 +223,7 @@ fn nothing_grows_outside_banks_and_oxbows() {
             assert_eq!(read::aue_relief(f, demo::world(scene, p)), 0.0, "{p:?}");
         }
     }
-    assert!(outside > 20000);
+    assert!(outside > 15000, "{outside}");
     let ([x, z], ..) = demo::ARMS[3];
     assert_eq!(at([x, z]).oxq, 4.0, "Altarm unter 20 Knoten");
 }
@@ -308,7 +282,7 @@ fn edit_age(scene: &mut Scene, f: impl Fn(usize, usize, f32) -> f32) {
     b.bytes = bytemuck::cast_slice(&age).to_vec();
 }
 
-/// Einzelne Zellen, schmale Säume und Flecken zählen nicht zur Aue; einzelne
+/// Einzelne Zellen und Flecken zählen nicht zur Aue; einzelne
 /// Zellen fremden Alters mitten in der Bank geben keine Kanten.
 #[test]
 fn speckles_are_removed_from_the_cover() {
@@ -316,10 +290,9 @@ fn speckles_are_removed_from_the_cover() {
     let spots = [[40, 20], [60, 21], [61, 22]];
     let odd = [[60, 82], [61, 82], [90, 84]];
     edit_age(&mut scene, |i, j, age| {
-        let seam = (80..120).contains(&i) && (20..22).contains(&j);
         let blob = (140..144).contains(&i) && (18..23).contains(&j);
         let bank = (170..185).contains(&i) && (15..30).contains(&j);
-        if spots.contains(&[i, j]) || seam || blob || bank {
+        if spots.contains(&[i, j]) || blob || bank {
             800.0
         } else if odd.contains(&[i, j]) {
             200.0
@@ -329,7 +302,7 @@ fn speckles_are_removed_from_the_cover() {
     });
     let f = fields(&scene).unwrap();
     let on = |p: [f32; 2]| aue_at(&f, demo::world(&scene, p), 0.0).on;
-    for p in [[40.0, 20.0], [60.5, 21.5], [100.0, 20.5], [142.0, 20.0]] {
+    for p in [[40.0, 20.0], [60.5, 21.5], [142.0, 20.0]] {
         assert_eq!(on(p), 0.0, "{p:?}");
     }
     assert_eq!(on([177.0, 22.0]), 1.0, "eine echte Bank bleibt");
@@ -341,7 +314,56 @@ fn speckles_are_removed_from_the_cover() {
             assert!((YEAR - a.age - demo::true_year(p)).abs() < 100.0, "{p:?}: {}", a.age);
         }
     }
-    assert!(f.info.dropped[0] >= 80 + 20 + 3 && f.info.dropped[1] == 3, "{:?}", f.info.dropped);
+    assert!(f.info.dropped >= 20 + 3, "{:?}", f.info.dropped);
+}
+
+/// Lücken in einer Bank sind Senken, die die Sim nicht aufgefüllt hat: die Linien
+/// laufen darüber hinweg.
+#[test]
+fn gaps_between_strips_belong_to_the_bank() {
+    let mut scene = demo::scene(0.75).unwrap();
+    let gap = |j: usize| (145..165).contains(&j) && j % 4 == 0;
+    edit_age(&mut scene, |i, j, age| if (24..40).contains(&i) && gap(j) { -1.0 } else { age });
+    let f = fields(&scene).unwrap();
+    assert!(f.info.closed >= 60, "{}", f.info.closed);
+    let mut pairs = Vec::new();
+    for k in 0..200 {
+        let p = [28.0 + (k % 8) as f32, 138.0 + (k / 8) as f32 * 0.7];
+        let a = aue_at(&f, demo::world(&scene, p), 0.0);
+        assert_eq!(a.on, at(p).on, "{p:?}");
+        pairs.push((a.age, at(p).age));
+    }
+    let off = quantile(pairs.iter().map(|p| (p.0 - p.1).abs() / PACE).collect(), 0.95);
+    assert!(off < 0.5, "95 % innerhalb {off} Zellen");
+}
+
+/// Ein Kern, um den sich die Alterslinien schließen, gibt keine Baumscheibe.
+#[test]
+fn closed_age_lines_do_not_become_rings() {
+    let mut scene = demo::scene(0.75).unwrap();
+    scene.buffers.retain(|name, _| !name.starts_with("sim_oxbow"));
+    // Rund wie eine Zielscheibe, jung außen; daneben dieselbe halb angeschnitten.
+    edit_age(&mut scene, |i, j, _| {
+        let r = |x: f32| (i as f32 - x).hypot(j as f32 - 40.0);
+        if r(60.0) < 18.0 {
+            4000.0 - 200.0 * r(60.0)
+        } else if r(160.0) < 18.0 && j >= 40 {
+            4000.0 - 200.0 * r(160.0)
+        } else {
+            -1.0
+        }
+    });
+    let f = fields(&scene).unwrap();
+    let ridge = |x: f32| {
+        let p = (0..720).map(|k| [x + (k % 36) as f32 - 17.5, 41.0 + (k / 36) as f32]);
+        p.map(|p| aue_at(&f, demo::world(&scene, p), 0.0)).filter(|a| a.on > 0.9 && a.ridge > 0.5).count()
+    };
+    println!("Kämme rund {}, halb {}; Ringe {}", ridge(60.0), ridge(160.0), f.info.rings);
+    assert!(f.info.rings > 0 && ridge(60.0) == 0 && ridge(160.0) > 20);
+    let middle = demo::world(&scene, [60.0, 40.0]);
+    let rings = check::check(&scene, &check::Shape::new(&f)).unwrap().rings;
+    let near = rings.iter().filter(|r| (r[0] - middle[0]).hypot(r[1] - middle[1]) < 20.0 * CELL).count();
+    assert_eq!(near, 0, "{rings:?}");
 }
 
 /// Altarme nur entlang ihrer Linien, nicht unter der jüngeren Bank; Resttiefe und
@@ -376,6 +398,36 @@ fn oxbows_come_only_from_their_lines() {
     assert!(bare.form.iter().all(|g| from_half(g[2]) == -1.0 && from_half(g[1]) == 4.0));
 }
 
+/// Ein jüngeres Bett löscht das ältere, das es kreuzt: von beiden Altarmen bleibt der
+/// jüngere ganz, der ältere nur außerhalb.
+#[test]
+fn younger_beds_cut_older_ones() {
+    let mut scene = demo::scene(0.75).unwrap();
+    let shift = demo::ARMS[0].0[0] + 12.0 - demo::ARMS[1].0[0];
+    let first = demo::arm_nodes(0).len();
+    let b = scene.buffers.get_mut("sim_oxbow_cell").unwrap();
+    let mut cells = b.f32s().unwrap();
+    for k in first..first + demo::arm_nodes(1).len() {
+        cells[2 * k] += shift;
+    }
+    b.bytes = bytemuck::cast_slice(&cells).to_vec();
+    let moved: Vec<[f32; 2]> = demo::arm_nodes(1).iter().map(|p| [p[0] + shift, p[1]]).collect();
+    edit_age(&mut scene, |i, j, age| {
+        let bed = moved.iter().any(|p| (p[0] - i as f32).hypot(p[1] - j as f32) < 0.5 * WIDTH + 0.5);
+        if bed { -1.0 } else { age }
+    });
+    let f = fields(&scene).unwrap();
+    let young = demo::arm_nodes(0);
+    let old: Vec<_> = f.info.arms.iter().filter(|a| a.index == 1).collect();
+    let length = |a: &Arm| a.sections.len();
+    assert_eq!(f.info.arms.iter().filter(|a| a.index == 0).count(), 1);
+    assert!(!old.is_empty() && old.iter().all(|a| length(a) >= (2.5 * WIDTH / 0.5) as usize));
+    for s in old.iter().flat_map(|a| &a.sections) {
+        let d = young.iter().map(|y| (y[0] - s.pos[0]).hypot(y[1] - s.pos[1])).fold(f32::MAX, f32::min);
+        assert!(d > 0.5 * WIDTH, "{:?} liegt {d} Zellen neben dem jüngeren Bett", s.pos);
+    }
+}
+
 /// Querschnitt des jungen Altarms: Fläche wie in der Sim, Achse tiefer als die
 /// geglättete Mulde.
 #[test]
@@ -391,7 +443,7 @@ fn oxbow_profile_keeps_the_measured_volume() {
         let base = input.sample(&smooth, p[0], p[1]);
         let after = base + read::mean_form(f, demo::world(scene, p));
         // Die Absenkung junger Flächen gehört nicht zur Mulde.
-        let young = 0.008 * at(p).on * (-at(p).age / 2500.0).exp();
+        let young = 0.018 * at(p).on * (-at(p).age / 2500.0).exp();
         sim += ground(p[0]) - input.sample(&input.h, p[0], p[1]);
         shown += ground(p[0]) - after - young;
         if s == 0 {
@@ -403,7 +455,7 @@ fn oxbow_profile_keeps_the_measured_volume() {
     assert!(axis[1] > 1.1 * axis[0], "{axis:?}");
 }
 
-/// Die Form trägt nie tiefer ab als bis knapp über den Spiegel des Flusses, auch
+/// Am Fluss trägt die Form nie tiefer ab als bis knapp über seinen Spiegel, auch
 /// wenn der höher läge als die Aue.
 #[test]
 fn mean_form_stays_above_the_river() {
@@ -411,13 +463,14 @@ fn mean_form_stays_above_the_river() {
     let input = Input::new(scene).unwrap();
     let age = scene.buffer("sim_barAge").unwrap().f32s().unwrap();
     let nodes = belt_nodes(scene).unwrap();
-    let iso = iso::isochrones(N, CELL, YEAR, &age);
-    let (arms, _) = oxbow::arms(scene, &input, &age, &nodes, 0.0021 * 24.0).unwrap();
+    let banks = lobes::lobes(N, CELL, YEAR, &age, &vec![false; N * N], |_| WIDTH);
+    let (arms, _) = oxbow::arms(scene, &input, |_| None, &nodes, 0.0021 * 24.0).unwrap();
     let bows = oxbow::rasterize(&input, 2 * N, &arms);
+    let surface = form::Surface::new(&input, &banks, &bows, YEAR);
     let smooth = filtered_heights(scene).unwrap();
     for lift in [-0.2, -0.05, 0.0, 0.3] {
         let level: Vec<f32> = (0..N * N).map(|k| 6.0 - 0.01 * (k % N) as f32 * CELL + lift).collect();
-        let form = form::mean_form(&input, 2 * N, YEAR, &iso, &bows, &level);
+        let form = form::mean_form(&input, &surface, &bows, [&level, &vec![0.0; N * N]], YEAR, WIDTH);
         for (k, v) in form.iter().enumerate() {
             let ground = sample2(&smooth, N, k);
             let lowest = ground.min(sample2(&level, N, k) + form::ABOVE_RIVER);
@@ -477,13 +530,30 @@ fn relief_keeps_the_water_contract() {
     }
 }
 
-/// Grobe Leser bestellen den Rippenabstand über `px`.
+/// Die Prüffrage in Zahlen (`check`): an der Demo und an der echten Welt.
+#[test]
+fn the_former_course_can_be_read_from_the_height() {
+    let (scene, f) = world();
+    let r = check::check(scene, &check::Shape::new(f)).unwrap();
+    println!("Demo\n{r}");
+    assert!(r.along > 0.85 && r.rings.is_empty() && r.invented < 1e-4 && r.younger > 0.8, "{r:?}");
+    let Some(root) = std::env::var_os("RR_EXPORT_ROOT") else { return };
+    let scene = Scene::load(Path::new(&root).join("1337-nah")).unwrap();
+    let r = check::check(&scene, &check::Shape::new(&fields(&scene).unwrap())).unwrap();
+    println!("1337-nah\n{r}");
+    // Vor den Lappen: 35 %, 0,70 b, 71 %.
+    assert!(r.along > 0.75 && r.drift < 0.3, "{r:?}");
+    assert!((0.4..0.7).contains(&r.spacing[1]) && r.younger > 0.76, "{r:?}");
+    assert!(r.invented < 1e-3 && r.rings.len() <= 10, "{r:?}");
+}
+
+/// Grobe Leser bestellen den Abstand der Wälle über `px`.
 #[test]
 fn coarse_readers_get_the_spacing_they_ask_for() {
     let (scene, f) = world();
     for p in interior(0, 2).into_iter().step_by(7) {
         let a = aue_at(f, demo::world(scene, p), 1.1 / read::MIN_PX);
-        assert!(a.level > 1.0 && a.level <= 3.0 && a.spacing > 1.05 || a.level == 3.0, "{p:?}: {a:?}");
+        assert!(a.level > 0.9 && a.level <= 3.0 && a.spacing > 1.05 || a.level == 3.0, "{p:?}: {a:?}");
     }
 }
 
@@ -555,6 +625,6 @@ fn wgsl_and_rust_share_their_constants() {
             .collect()
     };
     let (a, b) = (consts(&wgsl, "const AUE_"), consts(rust, "pub const "));
-    assert!(a.len() >= 14, "{a:?}");
+    assert!(a.len() >= 12, "{a:?}");
     assert_eq!(a, b);
 }

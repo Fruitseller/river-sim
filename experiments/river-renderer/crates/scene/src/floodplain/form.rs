@@ -19,7 +19,7 @@ const MIN_POND: usize = 8;
 /// Größte Änderung in beide Richtungen.
 const LIMIT: f32 = 0.3;
 /// Gefälle, ab dem ein Hang keine Aue mehr ist (Altarme an der Felswand).
-const STEEP: [f32; 2] = [0.2, 0.4];
+const STEEP: [f32; 2] = [0.35, 0.65];
 
 /// Was an einem Texel liegt, Bank und Altarm zusammengeführt.
 pub struct Surface {

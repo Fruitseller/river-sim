@@ -103,9 +103,12 @@ fn statistics(scene: &Scene, f: &AueFields) -> Result<(), Any> {
         share(walls, aue)
     );
     let cells = scene.buffer("sim_barAge").and_then(|b| b.f32s()).unwrap_or_default();
+    let banks: Vec<usize> = (0..cells.len()).filter(|&k| cells[k] >= 0.0).collect();
+    let covered = |k: &&usize| read::from_half(f.form[2 * (**k / w.n) * f.res + 2 * (**k % w.n)][3]) > 0.5;
     println!(
-        "Bankzellen im Export {} · ohne Lappen {} · aufgefüllte Lücken {}",
-        cells.iter().filter(|a| **a >= 0.0).count(),
+        "Bankzellen im Export {}, davon {:.0} % in der Deckung (Rest: heutiger Fluss, Steilhang, Flecken) · ohne Lappen {} · aufgefüllte Lücken {}",
+        banks.len(),
+        share(banks.iter().filter(covered).count() as u32, banks.len() as u32),
         info.dropped,
         info.closed
     );
@@ -136,8 +139,39 @@ fn statistics(scene: &Scene, f: &AueFields) -> Result<(), Any> {
         class(0.6, 0.85),
         class(0.85, 2.0)
     );
+    grounds(f);
     println!("{}", check::check(scene, &Shape::new(f))?);
     Ok(())
+}
+
+/// Warum ein Stück Bank keine Wälle trägt, je Texel der erste zutreffende Grund.
+fn grounds(f: &AueFields) {
+    let texel = f.rect[3] / f.res as f32;
+    let info = &f.info;
+    let mut count = [0u32; 7];
+    for k in (0..f.res * f.res).filter(|&k| read::from_half(f.form[k][3]) > 0.5) {
+        let xz = [0, 1].map(|c| f.rect[c] + ([k % f.res, k / f.res][c] as f32 + 0.5) * texel);
+        let a = read::aue_at(f, xz, 0.0);
+        let phase = f.time[k][1];
+        let lobe = info.lobes.partition_point(|l| l.first as f32 <= phase + 2.0).saturating_sub(1);
+        let lobe = &info.lobes[lobe];
+        let hub = info.shores.get(phase.round().max(0.0) as usize).map_or(0.0, |s| s.hub);
+        let why = match () {
+            _ if a.oxq < 1.3 => 0,
+            _ if lobe.count == 0 && lobe.years[0] - lobe.years[1] < 300.0 => 1,
+            _ if lobe.count == 0 => 2,
+            _ if a.young_dir == [0.0; 2] => 3,
+            _ if hub < 0.4 => 4,
+            _ if a.amp * a.ridge.abs() < 0.002 && a.disc.abs() < 3.4 * texel => 5,
+            _ => 6,
+        };
+        count[why] += 1;
+    }
+    let all = count.iter().sum::<u32>().max(1) as f32;
+    let names =
+        ["Altarm", "einheitliches Alter", "Weg unter 0,4 b", "ebener Kern", "Lage unsicher", "an der Grenze", "Wälle"];
+    let text: Vec<_> = names.iter().zip(count).map(|(n, c)| format!("{n} {:.0} %", 100.0 * c as f32 / all)).collect();
+    println!("Aue nach Grund: {}", text.join(" · "));
 }
 
 fn quantiles(v: &mut [f32]) -> String {

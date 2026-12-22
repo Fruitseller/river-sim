@@ -21,9 +21,9 @@
 @group(1) @binding(6) var aue_form: texture_2d<f32>;
 @group(1) @binding(7) var aue_chron: texture_2d<f32>;
 
-const AUE_HUB: f32 = 0.026;          // Kamm bis Senke: 12–25 % der Uferhöhe 0,10–0,22 (Natur ~12 %, Mason & Mohrig 2019)
-const AUE_AMP_MAX: f32 = 0.038;      // Vertrag mit dem Wasser: form.rs hält den halben Hub über W frei
-const AUE_SLOPE: f32 = 0.2;          // steilste Flanke (mittlere), begrenzt den Hub enger Wälle
+const AUE_HUB: f32 = 0.03;           // Kamm bis Senke: 14–30 % der Uferhöhe 0,10–0,22 (Natur ~12 %, Mason & Mohrig 2019)
+const AUE_AMP_MAX: f32 = 0.044;      // Vertrag mit dem Wasser: form.rs hält den halben Hub über W frei
+const AUE_SLOPE: f32 = 0.22;         // steilste Flanke (mittlere), begrenzt den Hub enger Wälle
 const AUE_MIN_SPACING: f32 = 0.2;    // Welt, sieben Texel des Höhenfelds 4096²
 const AUE_MIN_PX: f32 = 8.0;         // Bildpunkte je Wall, gegen Flimmern
 const AUE_SWALE_AT: f32 = 0.62;      // Senke näher am älteren Wall: steile Seite zum Lauf (nicht belegt)
@@ -31,6 +31,8 @@ const AUE_FLAT: f32 = 0.25;          // flacher Senkenboden, schmaler Kamm
 const AUE_BURY_FROM: f32 = 1500.0;   // Hochflutlehm verflacht alte Wälle
 const AUE_BURY_TO: f32 = 15000.0;
 const AUE_BURY_KEEP: f32 = 0.4;
+const AUE_ARM_FROM: f32 = 1.0;        // Deckung eines Altarms über seine Lage q
+const AUE_ARM_TO: f32 = 1.9;
 const AUE_SCARP_FROM: f32 = 0.02;    // Breite einer alten Uferkante (Welt)
 const AUE_SCARP_TO: f32 = 0.06;
 
@@ -102,8 +104,10 @@ fn aue_at(xz: vec2<f32>, px: f32) -> Aue {
     let near = min(min(abs(d4.x), abs(d4.y)), min(abs(d4.z), abs(d4.w)));
     let flips = min(min(d4.x, d4.y), min(d4.z, d4.w)) * max(max(d4.x, d4.y), max(d4.z, d4.w)) < 0.0;
     let disc = select(abs(t.b), near, flips && near > texel);
-    // Im Bett eines Altarms ist keine Bank gewachsen: dort weder Wall noch Kante.
-    let solid = a.on * smoothstep(0.75, 1.15, a.oxq);
+    // Wälle und Kanten nur auf der Bank selbst: im Bett eines Altarms ist keine
+    // gewachsen, und wo nur sein Ufer die Deckung gibt, ist die Phase fortgesetzt.
+    let arm = 1.0 - smoothstep(AUE_ARM_FROM, AUE_ARM_TO, a.oxq);
+    let solid = clamp((a.on - arm) / (1.01 - arm), 0.0, 1.0) * smoothstep(0.9, 1.3, a.oxq);
     a.disc = select(-disc, disc, t.b >= 0.0);
     a.scarp = sign(a.disc) * (1.0 - smoothstep(AUE_SCARP_FROM, AUE_SCARP_TO, disc)) * solid;
 
