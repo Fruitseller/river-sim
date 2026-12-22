@@ -102,10 +102,20 @@ pub(crate) fn fields_from(
 ) -> AueFields {
     let (n, res) = (input.n, RES_PER_CELL * input.n);
     let Past { year, width, slope, outline, nodes, arms, all_arms } = past;
-    let banks = lobes::lobes(outline, |p| width_at(&nodes, width, p));
-    let (level, far) = nearest_level(input, rivers, width);
-    let far: Vec<f32> = far.iter().map(|d| d / width).collect();
-    let bows = oxbow::rasterize(input, res, &arms);
+    // Fluss und Altarme wissen nichts von den Wällen.
+    let (banks, (level, far), bows) = std::thread::scope(|scope| {
+        let river = scope.spawn(|| {
+            crate::step_back();
+            let (level, far) = nearest_level(input, rivers, width);
+            (level, far.iter().map(|d| d / width).collect::<Vec<f32>>())
+        });
+        let bows = scope.spawn(|| {
+            crate::step_back();
+            oxbow::rasterize(input, res, &arms)
+        });
+        let banks = lobes::lobes(outline, |p| width_at(&nodes, width, p));
+        (banks, river.join().expect("Fluss"), bows.join().expect("Altarme"))
+    });
     let surface = form::Surface::new(input, &banks, &bows, &slope, &far, year);
     let mut time = par_map(res * res, |k| [surface.year[k], banks.way[k], banks.disc[k], sample2(&level, n, k)]);
     let shown = shown();

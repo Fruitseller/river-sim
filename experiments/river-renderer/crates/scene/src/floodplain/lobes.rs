@@ -29,7 +29,9 @@ const SOFT: f32 = 200.0;
 const ROUND: f32 = 6.0;
 const ACROSS: f32 = 3.8;
 const ALONG: f32 = 9.0;
-/// Weiter als so viele Texel wird nichts fortgesetzt.
+/// Weiter als so viele Texel wird nichts fortgesetzt: gelesen wird bis zum Rand der Deckung,
+/// Weiter als so viele Texel wird nichts fortgesetzt. Auch neben den Bänken wird das gelesen: im
+/// Bett eines Altarms und an seinem Ufer.
 const EXTEND: f32 = 48.0;
 /// Unter so vielen Jahren je Zelle ist keine Wanderung bekannt (fester Lauf,
 /// Narbe): dort entsteht kein Ufer.

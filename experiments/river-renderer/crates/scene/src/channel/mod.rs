@@ -161,39 +161,39 @@ fn floodplain(scene: &Scene, n: usize, bar_age: &[f32]) -> Result<Vec<bool>, Sce
 /// Alle Gerinne einer Szene als Stützpunkt-Listen: Flüsse mit großem Abfluss
 /// zuerst, dahinter die Altarme mit Wasser (`speed` 0).
 pub fn rivers(scene: &Scene, params: &Params) -> Result<Vec<Vec<Station>>, SceneError> {
-    let mut input = Input::new(scene)?;
-    let quality = quality::Quality::new(scene, &input);
-    build(scene, &mut input, &quality, params)
+    Ok(build(scene, &mut Input::new(scene)?, params)?.1)
 }
 
 /// Nur was fließt: Grundlage der Auengeschichte, die ihrerseits die Altarme bestimmt.
 pub(crate) fn flowing(scene: &Scene, input: &Input) -> Result<Vec<Vec<Station>>, SceneError> {
-    running(scene, input, &quality::Quality::new(scene, input), &Params::default())
+    Ok(running(scene, input, &Params::default())?.1)
 }
 
-fn running(
-    scene: &Scene,
-    input: &Input,
-    quality: &quality::Quality,
-    params: &Params,
-) -> Result<Vec<Vec<Station>>, SceneError> {
-    let lines = network::lines(scene, input, params)?;
-    let mut rivers = station::build(input, quality, &lines);
+/// Die Flüsse und, was ihr Wasser färbt.
+fn running(scene: &Scene, input: &Input, params: &Params) -> Result<(quality::Quality, Vec<Vec<Station>>), SceneError> {
+    let (quality, lines) = std::thread::scope(|scope| {
+        let quality = scope.spawn(|| {
+            crate::step_back();
+            quality::Quality::new(scene, input)
+        });
+        let lines = network::lines(scene, input, params);
+        (quality.join().expect("Wassergüte"), lines)
+    });
+    let mut rivers = station::build(input, &quality, &lines?);
     station::mix_confluences(input, &mut rivers);
-    Ok(rivers)
+    Ok((quality, rivers))
 }
 
 /// Fließendes und Altarme. Nimmt `input` das Stillwasser der Sim, wo ein Altarm liegt.
 fn build(
     scene: &Scene,
     input: &mut Input,
-    quality: &quality::Quality,
     params: &Params,
-) -> Result<Vec<Vec<Station>>, SceneError> {
-    let mut rivers = running(scene, input, quality, params)?;
+) -> Result<(quality::Quality, Vec<Vec<Station>>), SceneError> {
+    let (quality, mut rivers) = running(scene, input, params)?;
     let arms = crate::floodplain::visible_arms(scene, input, &rivers)?;
-    add_arms(input, quality, &mut rivers, &arms);
-    Ok(rivers)
+    add_arms(input, &quality, &mut rivers, &arms);
+    Ok((quality, rivers))
 }
 
 fn add_arms(input: &mut Input, quality: &quality::Quality, rivers: &mut Vec<Vec<Station>>, arms: &[Arm]) {
@@ -204,8 +204,7 @@ fn add_arms(input: &mut Input, quality: &quality::Quality, rivers: &mut Vec<Vec<
 /// Alle Wasserfelder (`WaterFields`).
 pub fn fields(scene: &Scene, params: &Params) -> Result<WaterFields, SceneError> {
     let mut input = Input::new(scene)?;
-    let quality = quality::Quality::new(scene, &input);
-    let rivers = build(scene, &mut input, &quality, params)?;
+    let (quality, rivers) = build(scene, &mut input, params)?;
     Ok(raster::rasterize(&input, &quality, &rivers, params, raster::Ground::new(&input)))
 }
 
@@ -238,8 +237,7 @@ pub fn fields_with_floodplain(
             crate::step_back();
             raster::Ground::new(input)
         });
-        let quality = quality::Quality::new(scene, input);
-        let rivers = running(scene, input, &quality, params)?;
+        let (quality, rivers) = running(scene, input, params)?;
         let past = Past::new(scene, input, &rivers)?;
         let (year, born) = (scene.manifest.world.year, born(scene)?);
         let cut = scene.buffers.get("cut").filter(|b| b.len() == input.n * input.n).map(|b| b.f32s()).transpose()?;

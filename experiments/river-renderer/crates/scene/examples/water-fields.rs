@@ -48,5 +48,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     sum("time", bytemuck::cast_slice(&aue.time));
     sum("form", bytemuck::cast_slice(&aue.form));
     sum("chron", bytemuck::cast_slice(&aue.chron));
+    // Nur, was mit Deckung in der Nähe überhaupt gelesen wird.
+    let (res, half) = (aue.res, aue.res * aue.res);
+    let on = |k: usize| aue.form[k][3] != 0;
+    let near = |k: usize| {
+        let (i, j) = (k % res, k / res);
+        (j.saturating_sub(2)..(j + 3).min(res))
+            .any(|b| (i.saturating_sub(2)..(i + 3).min(res)).any(|a| on(b * res + a)))
+    };
+    let seen: Vec<usize> = (0..half).filter(|&k| near(k)).collect();
+    let time: Vec<[f32; 4]> = seen.iter().map(|&k| aue.time[k]).collect();
+    let form: Vec<[u16; 4]> = seen.iter().flat_map(|&k| [aue.form[k], aue.form[half + k]]).collect();
+    sum("sichtbar", [bytemuck::cast_slice::<_, u8>(&time), bytemuck::cast_slice(&form)].concat().as_slice());
     Ok(())
 }

@@ -70,6 +70,18 @@ impl StillWater {
         })
     }
 
+    /// Der Spiegel, wenn er in all diesen Zellen (Spalten, Zeilen) derselbe ist: offenes Meer oder
+    /// Land weit weg von jedem Wasser. `at` liefert dort überall genau das.
+    pub fn everywhere(&self, input: &Input, [columns, rows]: [std::ops::Range<usize>; 2]) -> Option<f32> {
+        let first = self.sea[rows.start * input.n + columns.start];
+        if first != 0.0 && first != f32::INFINITY {
+            return None;
+        }
+        let same = |k: usize| self.sea[k] == first && self.lake.1[k] <= NO_WATER && self.pond.1[k] <= NO_WATER;
+        let all = rows.into_iter().all(|j| columns.clone().all(|i| same(j * input.n + i)));
+        all.then_some(if first == 0.0 { input.sea } else { NO_WATER })
+    }
+
     pub fn at(&self, input: &Input, p: [f32; 2]) -> Still {
         let c = [(p[0] - input.origin[0]) / input.cell, (p[1] - input.origin[1]) / input.cell];
         let drop = |d: f32| {

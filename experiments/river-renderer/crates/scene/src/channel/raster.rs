@@ -155,6 +155,17 @@ pub(super) fn rasterize(
         let (ti, tj) = (t % tiles, t / tiles);
         let at = |i: usize, j: usize| [corner[0] + (i as f32 + 0.5) * texel, corner[1] + (j as f32 + 0.5) * texel];
         acc.clear();
+        if bins[t].is_empty() {
+            let cells = |c: usize, i: usize| {
+                let cell = |t: usize| (corner[c] + (t as f32 + 0.5) * texel - input.origin[c]) / input.cell;
+                let (a, b) = (cell(i * TILE).floor() - 1.0, cell((i + 1) * TILE).ceil() + 2.0);
+                (a.max(0.0) as usize)..(b as usize).min(input.n)
+            };
+            if let Some(level) = still.everywhere(input, [cells(0, ti), cells(1, tj)]) {
+                acc.resize(TILE * TILE, Acc { level, ..EMPTY });
+                return;
+            }
+        }
         acc.extend((0..TILE * TILE).map(|q| {
             let p = at(ti * TILE + q % TILE, tj * TILE + q / TILE);
             let s = still.at(input, p);
