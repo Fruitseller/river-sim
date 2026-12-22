@@ -1,4 +1,4 @@
-// Gedächtnis des Walds: Folgt ein Weltstand auf einen anderen (`Renderer::inherit`), wächst
+// Gedächtnis des Walds: Folgt ein Weltstand auf einen anderen (`Renderer::following`), wächst
 // der Wald weiter, statt neu gesetzt zu werden. Was die Sim nicht ändert, erneuert sich nur
 // langsam: je Jahr der 1/RENEWAL-te Teil, auf jungen Bänken mehr. Wo ihre Waldmaske oder das
 // Gelände wechselt, gilt sofort der neue Standort. Ohne Vorgänger ist die Rate überall 1.

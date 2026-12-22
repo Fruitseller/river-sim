@@ -444,12 +444,14 @@ impl Game {
                     self.latest = Some(stamp);
                     self.requested = false;
                     self.building += 1;
+                    let same = self.shown.as_ref().filter(|s| s.stamp.world == stamp.world);
                     // Ein volles Paket enthält alle Hiebe der Pakete vor ihm.
                     let cut = std::mem::take(&mut self.cut);
-                    if self.shown.as_ref().is_some_and(|s| s.stamp.world == stamp.world) {
+                    if same.is_some() {
                         attach_cut(&mut scene, &cut);
                     }
-                    self.worker.build(stamp, scene, self.size);
+                    let carry = same.map(|s| s.renderer.carry());
+                    self.worker.build(stamp, scene, self.size, carry);
                 }
                 Packet::Saved { path, .. } => eprintln!("gespeichert: {}", path.display()),
                 // Die Welt läuft weiter; nur ohne jedes Bild ist es das Ende.
@@ -496,9 +498,6 @@ impl Game {
         if let Some(old) = self.shown.take() {
             shape = Some((old.stamp.world, old.heights, old.goal, old.glide));
             b.renderer.focus = old.renderer.focus;
-            if old.stamp.world == b.stamp.world {
-                b.renderer.inherit(&self.gpu, &old.renderer);
-            }
             self.worker.retire(old.renderer);
         }
         let visible = |w: &mut Pending| w.state.is_some_and(|s| b.stamp.state >= s);

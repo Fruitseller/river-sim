@@ -578,7 +578,7 @@ fn small_changes_keep_the_forest() {
         dir
     };
     let gpu = Gpu::headless().unwrap();
-    let plant = |dir: &std::path::Path, old: Option<&Renderer>| {
+    let plant = |dir: &std::path::Path, carry: Option<renderer::Carry>| {
         let scene = scene::Scene::load(dir).unwrap();
         let (camera, n) = (Camera::from_scene(&scene.manifest.camera), scene.manifest.world.n);
         let forest = scene.buffer("forest").unwrap().u8s().unwrap().to_vec();
@@ -586,11 +586,8 @@ fn small_changes_keep_the_forest() {
         if sequence.is_none() {
             switches.set_from_arg("height_res=256").unwrap();
         }
-        let mut r =
-            Renderer::new(&gpu, scene, switches, &renderer::resources::shaders(), Offscreen::FORMAT, SIZE).unwrap();
-        if let Some(old) = old {
-            r.inherit(&gpu, old);
-        }
+        let shaders = renderer::resources::shaders();
+        let mut r = Renderer::following(&gpu, scene, switches, &shaders, Offscreen::FORMAT, SIZE, carry).unwrap();
         // Mehrere Bilder: das erste darf nicht das einzige mit dem übernommenen Wald sein.
         for k in 0..3 {
             r.render(&gpu, &camera, k as f32 * 0.1, 0.1, &Offscreen::new(&gpu.device, SIZE).view);
@@ -632,7 +629,7 @@ fn small_changes_keep_the_forest() {
             let (mut before, mut old, _) = plant(&dirs[0], None);
             for (from, to) in dirs.iter().zip(&dirs[1..]) {
                 let name = |d: &std::path::PathBuf| d.file_name().unwrap().to_string_lossy().into_owned();
-                let (after, r, _) = plant(to, memory.then_some(&old));
+                let (after, r, _) = plant(to, memory.then(|| old.carry()));
                 compare(&format!("{} → {}", name(from), name(to)), &before, &after);
                 (before, old) = (after, r);
             }
@@ -643,7 +640,7 @@ fn small_changes_keep_the_forest() {
                 let dir = scratch.join("neu");
                 nudged(&source, &dir, n, &what);
                 let name = if what.is_empty() { "nichts" } else { "alles ein wenig" };
-                let row = compare(name, &before, &plant(&dir, memory.then_some(&old)).0);
+                let row = compare(name, &before, &plant(&dir, memory.then(|| old.carry())).0);
                 if what.is_empty() {
                     assert_eq!(row, [0.0; 8], "gleiche Sim, anderer Wald");
                 } else if memory {

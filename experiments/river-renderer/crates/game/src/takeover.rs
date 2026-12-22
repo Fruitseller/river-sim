@@ -9,7 +9,7 @@ use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
 use std::time::{Duration, Instant};
 
 use renderer::orbit::Ground;
-use renderer::{Gpu, Renderer, Switches};
+use renderer::{Carry, Gpu, Renderer, Switches};
 
 use sim::Stamp;
 
@@ -33,6 +33,8 @@ enum Job {
         stamp: Stamp,
         scene: Box<scene::Scene>,
         size: [u32; 2],
+        /// GPU-Zustand des gezeigten Stands, wenn es dieselbe Welt ist.
+        carry: Option<Carry>,
         since: Instant,
     },
     /// Abgelöster Renderer: seine Texturen freigeben kostet auch Zeit.
@@ -56,7 +58,7 @@ impl Worker {
                 let mut first = true;
                 let pool = renderer::pool::Pool::default();
                 for job in todo {
-                    let Job::Build { stamp, scene, size, since } = job else {
+                    let Job::Build { stamp, scene, size, carry, since } = job else {
                         drop(job);
                         renderer::memory::release_free_pages();
                         continue;
@@ -64,8 +66,10 @@ impl Worker {
                     let started = Instant::now();
                     let built = Ground::new(&scene).and_then(|ground| {
                         let camera = renderer::Camera::from_scene(&scene.manifest.camera);
-                        let mut renderer =
-                            pool.scope(|| Renderer::new(&gpu, *scene, switches.clone(), &shaders, format, size))?;
+                        let switches = switches.clone();
+                        let mut renderer = pool.scope(|| {
+                            Renderer::following(&gpu, *scene, switches, &shaders, format, size, carry)
+                        })?;
                         if std::mem::take(&mut first) {
                             renderer.first_frame(&gpu, &camera);
                         }
@@ -81,8 +85,8 @@ impl Worker {
         Worker { jobs, done }
     }
 
-    pub fn build(&self, stamp: Stamp, scene: scene::Scene, size: [u32; 2]) {
-        let job = Job::Build { stamp, scene: Box::new(scene), size, since: Instant::now() };
+    pub fn build(&self, stamp: Stamp, scene: scene::Scene, size: [u32; 2], carry: Option<Carry>) {
+        let job = Job::Build { stamp, scene: Box::new(scene), size, carry, since: Instant::now() };
         self.jobs.send(job).expect("Feld-Faden läuft");
     }
 

@@ -26,6 +26,7 @@ use crate::fields::Dirty;
 use crate::frame::{self, FrameCtx, GeometryPipeline, PassInit};
 use crate::switches::Switch;
 use library::Library;
+pub use plants::FloraCarry;
 
 pub const SWITCHES: &[Switch] = &[
     Switch { name: "vegetation", default: 1.0, doc: "Bäume, Büsche, Schilf zeichnen (samt Kronenfeld)" },
@@ -134,9 +135,9 @@ impl VegetationPass {
         })
     }
 
-    /// s. `Renderer::inherit`.
-    pub fn inherit(&self, device: &wgpu::Device, old: &VegetationPass, years: f32, salt: u32) {
-        self.plants.inherit(device, &old.plants, years, salt);
+    /// Der Bestand für den nächsten Weltstand.
+    pub fn carry(&self) -> FloraCarry {
+        self.plants.carry()
     }
 
     /// Nach den Feldern, vor `geometry`.

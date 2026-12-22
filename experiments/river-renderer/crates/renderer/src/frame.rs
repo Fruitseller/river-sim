@@ -321,6 +321,8 @@ pub struct PassInit<'a> {
     pub switches: &'a Switches,
     /// Format des Ausgabeziels (nur der letzte Pass schreibt dorthin).
     pub output_format: wgpu::TextureFormat,
+    /// GPU-Zustand des vorigen Stands derselben Welt; ohne ihn beginnt alles von vorn.
+    pub carry: Option<&'a crate::Carry>,
 }
 
 /// Was ein Modul beim Aufzeichnen eines Bilds sieht.

@@ -5,12 +5,14 @@
 //! - `fields`: Register der Weltfelder und ihre Erzeuger.
 //! - `memory`: Aufstellung aller Texturen und Puffer.
 //! - `passes`: je Pass ein Modul, feste Reihenfolge in `Passes::record`.
+//! - `carry`: GPU-Zustand, der von Weltstand zu Weltstand reist.
 //! - `resources`: Ordner der Shader, Scans, Fahrten und des Caches.
 //! - `shader`: WGSL von der Platte mit `#import`, Fehler mit Datei/Zeile.
 //! - `trace`: CPU-Zeiten und Ereignisse des letzten Bilds.
 //! - `switches`: Feature-Schalter (`--set name=wert`).
 
 pub mod camera;
+pub mod carry;
 pub mod fields;
 pub mod frame;
 pub mod gpu;
@@ -31,6 +33,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 pub use camera::Camera;
+pub use carry::Carry;
 pub use gpu::Gpu;
 pub use screen::Screen;
 pub use switches::Switches;
@@ -117,6 +120,21 @@ impl Renderer {
         output_format: wgpu::TextureFormat,
         size: [u32; 2],
     ) -> anyhow::Result<Renderer> {
+        Renderer::following(gpu, scene, switches, shader_dir, output_format, size, None)
+    }
+
+    /// Wie `new`, aber als Fortsetzung eines früheren Stands derselben Welt: der Wald wächst
+    /// weiter, statt neu gesetzt zu werden. Ohne `carry` dasselbe wie `new`.
+    pub fn following(
+        gpu: &Gpu,
+        scene: scene::Scene,
+        switches: Switches,
+        shader_dir: &Path,
+        output_format: wgpu::TextureFormat,
+        size: [u32; 2],
+        carry: Option<Carry>,
+    ) -> anyhow::Result<Renderer> {
+        let carry = carry.filter(|c| c.fits(&scene.manifest.world));
         anyhow::ensure!(output_format.has_srgb_suffix(), "Ausgabeformat {output_format:?} ist kein sRGB-Format");
         let device = &gpu.device;
         let scene = Arc::new(scene);
@@ -127,7 +145,8 @@ impl Renderer {
         let targets = Targets::new(device, &layouts, internal_size(size, switches.get("render_scale")), size);
         let focus =
             scene.manifest.camera.orbit["dist"].as_f64().map_or(scene.manifest.world.world_size / 3.0, |d| d as f32);
-        let passes = build_passes(gpu, &shaders, &layouts, &scene, &fields, &targets, &switches, output_format)?;
+        let passes =
+            build_passes(gpu, &shaders, &layouts, &scene, &fields, &targets, &switches, output_format, carry.as_ref())?;
         let lift = fields::lift::Lift::new(&fields, &scene.manifest.world)?;
         Ok(Renderer {
             lift,
@@ -316,14 +335,11 @@ impl Renderer {
         self.passes.vegetation.read_plants(gpu)
     }
 
-    /// Der Wald von `old` wächst hier weiter, statt neu gesetzt zu werden; vor dem ersten
-    /// Bild, und nur, wenn beide Stände zur selben Welt gehören.
-    pub fn inherit(&self, gpu: &Gpu, old: &Renderer) {
-        let [now, then] = [self, old].map(|r| &r.scene.manifest.world);
-        if now.n == then.n && now.world_size == then.world_size && now.year >= then.year {
-            let years = (now.year - then.year) as f32;
-            self.passes.vegetation.inherit(&gpu.device, &old.passes.vegetation, years, now.year as u32);
-        }
+    /// Für den Renderer des nächsten Stands derselben Welt, s. `carry.rs`.
+    pub fn carry(&self) -> Carry {
+        let mut carry = Carry::of(&self.scene.manifest.world);
+        carry.flora = Some(self.passes.vegetation.carry());
+        carry
     }
 
     /// Bäume und Büsche samt Art, Altersstufe und Höhe, nach mindestens einem Bild; für Tests.
@@ -377,6 +393,7 @@ impl Renderer {
             &self.targets,
             &self.switches,
             self.output_format,
+            None,
         )?;
         self.mark_fields_dirty();
         self.prev_view_proj = None;
@@ -513,6 +530,7 @@ fn build_passes(
     targets: &Targets,
     switches: &Switches,
     output_format: wgpu::TextureFormat,
+    carry: Option<&Carry>,
 ) -> anyhow::Result<passes::Passes> {
     gpu.validated(|| {
         passes::Passes::new(&PassInit {
@@ -525,6 +543,7 @@ fn build_passes(
             targets,
             switches,
             output_format,
+            carry,
         })
     })
 }

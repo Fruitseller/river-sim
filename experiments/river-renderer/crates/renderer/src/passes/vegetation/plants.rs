@@ -2,7 +2,9 @@
 //! Wasserabstand (`veg_shore`) → Standort-Felder (`veg_site`, `veg_ground`) →
 //! Pflanzen-Puffer für die ganze Welt.
 
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::memory::Tracked;
 use wgpu::BufferUsages as U;
@@ -41,12 +43,22 @@ struct Memory {
     spare: u32,
 }
 
-/// Der Bestand des Vorgängers, bis ihn das erste Setzen übernommen hat.
-struct Legacy {
+/// Der Bestand eines Stands, wie ihn der nächste weiterführt (memory.wgsl).
+#[derive(Clone)]
+pub struct FloraCarry {
     candidates: wgpu::Buffer,
     state: wgpu::Buffer,
-    /// Je Rezept die Gruppe 3 mit den Feldern des Vorgängers.
-    groups: Vec<wgpu::BindGroup>,
+    /// Waldmaske, Sim-Höhe, Standort und Boden.
+    fields: [Field; 4],
+    /// Der Bestand steht: ein Stand, der nie ein Bild zeigte, hat keinen.
+    placed: Arc<AtomicBool>,
+}
+
+/// Der Vorgänger, bis das erste Setzen ihn übernommen hat.
+struct Legacy {
+    from: FloraCarry,
+    /// Statt der eigenen Gruppe 3: Schritt und Gruppe mit den Feldern des Vorgängers.
+    groups: Vec<(usize, wgpu::BindGroup)>,
 }
 
 struct Step {
@@ -62,15 +74,8 @@ pub struct Plants {
     /// Zähler und indirekte Argumente, s. `cs_finish`.
     pub counter: wgpu::Buffer,
     steps: Vec<Step>,
-    candidates: wgpu::Buffer,
-    state: wgpu::Buffer,
-    /// Waldmaske, Sim-Höhe, Standort und Boden: das braucht der Nachfolger.
-    past: [Field; 4],
-    /// Schritte, die den Vorgänger lesen.
-    recipes: Vec<(usize, Recipe)>,
+    own: FloraCarry,
     legacy: RefCell<Option<Legacy>>,
-    /// Der Bestand steht (mindestens einmal gesetzt).
-    placed: Cell<bool>,
 }
 
 impl Plants {
@@ -113,12 +118,15 @@ impl Plants {
             usage: U::UNIFORM,
         });
 
-        // Ohne Vorgänger: `on` = 0, die alten Felder sind die neuen und werden nicht gelesen.
-        let memory = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("veg memory"),
-            contents: bytemuck::bytes_of(&Memory { years: 0.0, on: 0.0, salt: 0, spare: 0 }),
-            usage: U::UNIFORM,
-        });
+        let memory = |m: Memory| {
+            device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("veg memory"),
+                contents: bytemuck::bytes_of(&m),
+                usage: U::UNIFORM,
+            })
+        };
+        // Ohne Vorgänger: `on` = 0, seine Felder werden nicht gelesen.
+        let none = memory(Memory { years: 0.0, on: 0.0, salt: 0, spare: 0 });
         let forest = init.fields.get("forest")?;
         let heights = init.fields.get("heights")?;
         let blank = Field::new(world_texture(device, "veg blank", 1, 1, F::Rgba8Unorm, T::empty()), rect);
@@ -127,7 +135,7 @@ impl Plants {
             (17, Slot::Field(&forest)),
             (18, Slot::Field(&heights)),
             (19, Slot::Field(&heights)),
-            (MEMORY, Slot::Uniform(&memory)),
+            (MEMORY, Slot::Uniform(&none)),
         ];
 
         let mut recipes = Vec::new();
@@ -174,55 +182,42 @@ impl Plants {
         step(PLACE, "cs_thickets", grid(THICKET_CELL), 1, &slots)?;
         step(PLACE, "cs_finish", 1, 1, &slots)?;
 
-        let past = [forest.clone(), heights.clone(), site.clone(), ground.clone()];
+        let own = FloraCarry {
+            fields: [forest.clone(), heights.clone(), site.clone(), ground.clone()],
+            candidates,
+            state,
+            placed: Default::default(),
+        };
         for (name, f) in [("veg_shore", shore), ("veg_site", site), ("veg_ground", ground)] {
             init.fields.register(name, f);
         }
-        Ok(Plants {
-            buffer,
-            counter,
-            steps,
-            candidates,
-            state,
-            past,
-            recipes,
-            legacy: RefCell::new(None),
-            placed: Cell::new(false),
-        })
+        let world = &init.scene.manifest.world;
+        let legacy = init.carry.and_then(|c| Some((c.years(world), c.flora.clone()?))).map(|(years, from)| {
+            let memory = memory(Memory { years, on: 1.0, salt: world.year as u32, spare: 0 });
+            let [forest, heights, site, ground] = from.fields.each_ref().map(|f| Kept::View(f.view.clone()));
+            let then = [(17, forest), (19, heights), (MEMORY, Kept::Buffer(memory)), (21, site), (22, ground)];
+            Legacy { from, groups: recipes.iter().map(|(step, r)| (*step, r.with(device, &then))).collect() }
+        });
+        Ok(Plants { buffer, counter, steps, own, legacy: RefCell::new(legacy) })
     }
 
-    /// Das nächste Setzen führt den Bestand von `old` weiter, der `years` Jahre älter ist
-    /// (memory.wgsl). Beide Stände gehören zur selben Welt.
-    pub fn inherit(&self, device: &wgpu::Device, old: &Plants, years: f32, salt: u32) {
-        if !old.placed.get() || old.state.size() != self.state.size() {
-            return;
-        }
-        let memory = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("veg memory"),
-            contents: bytemuck::bytes_of(&Memory { years, on: 1.0, salt, spare: 0 }),
-            usage: U::UNIFORM,
-        });
-        let [forest, heights, site, ground] = old.past.each_ref().map(|f| Kept::View(f.view.clone()));
-        let then = [(17, forest), (19, heights), (MEMORY, Kept::Buffer(memory)), (21, site), (22, ground)];
-        *self.legacy.borrow_mut() = Some(Legacy {
-            candidates: old.candidates.clone(),
-            state: old.state.clone(),
-            groups: self.recipes.iter().map(|(_, r)| r.with(device, &then)).collect(),
-        });
+    pub fn carry(&self) -> FloraCarry {
+        self.own.clone()
     }
 
     pub fn record(&self, encoder: &mut wgpu::CommandEncoder, ctx: &FrameCtx) {
         encoder.clear_buffer(&self.counter, 0, None);
-        let legacy = self.legacy.take();
-        if let Some(old) = &legacy {
-            encoder.copy_buffer_to_buffer(&old.candidates, 0, &self.candidates, 0, None);
-            encoder.copy_buffer_to_buffer(&old.state, 0, &self.state, 0, None);
+        let legacy = self.legacy.take().filter(|old| old.from.placed.load(Ordering::Relaxed));
+        if let Some(Legacy { from, .. }) = &legacy {
+            for (from, to) in [(&from.candidates, &self.own.candidates), (&from.state, &self.own.state)] {
+                encoder.copy_buffer_to_buffer(from, 0, to, 0, None);
+            }
         }
-        self.placed.set(true);
+        self.own.placed.store(true, Ordering::Relaxed);
         let mut pass = ctx.compute(encoder, "fields/veg_plants");
         for (k, s) in self.steps.iter().enumerate() {
-            let recipe = self.recipes.iter().position(|(step, _)| *step == k);
-            let group = legacy.as_ref().zip(recipe).map_or(&s.group, |(old, r)| &old.groups[r]);
+            let old = legacy.iter().flat_map(|old| &old.groups).find(|(step, _)| *step == k);
+            let group = old.map_or(&s.group, |(_, group)| group);
             pass.set_pipeline(&s.pipeline);
             pass.set_bind_group(3, group, &[]);
             for _ in 0..s.rounds {
