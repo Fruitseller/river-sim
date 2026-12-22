@@ -14,8 +14,8 @@
 // Gemessen 0,21–0,27, ohne Ordnung nach Art oder Dichte, also EIN Wert.
 const BELLY_SKY: f32 = 0.25;
 
-// Blattunterseite: matt, silbrig, fast ohne Grün (Reflexion 0,25–0,35).
-const UNDERSIDE: vec3<f32> = vec3<f32>(0.27, 0.30, 0.24);
+// Blattunterseite gegenüber der Oberseite desselben Blatts: heller, matter, kühler.
+const UNDERSIDE: vec3<f32> = vec3<f32>(2.50, 2.60, 2.75);
 
 struct VsIn {
     @location(0) position_ao: vec4<f32>,
@@ -172,23 +172,29 @@ fn vs_main(in: VsIn, @builtin(instance_index) index: u32) -> VsOut {
     // Nadelholz kaum. Welche Blätter drehen, bleibt gleich, sonst flimmerte es.
     var sheen = 0.0;
     if (leaf) {
-        let turned = mix(1.0, 0.45 + 1.1 * fract(in.anchor_rank.w * 5.17 + 0.3), smoothstep(16.0, 40.0, px));
         if (ground) {
-            // Dieselbe Farbe wie die ferne Wiese, sonst springt die Übergabe. `meadow_laid` rechnet
-            // das mittlere Silber der Halme selbst ein; hier steckt es je Halm schon in `sheen`.
-            sheen = clamp(air.x * h.center.w * turned * (0.5 + 0.5 * clamp(in.normal_wind.z, 0.0, 1.0)), 0.0, 1.0);
-            albedo = meadow_laid(albedo, sheen / MEADOW_SILVER);
+            // Dieselbe Aufhellung wie auf der Wiese dahinter, sonst springt die Übergabe. Über
+            // die Halmhöhe verteilt, im Mittel gleich viel.
+            if (h.center.w > 0.0) {
+                sheen = air.x * (0.6 + 0.8 * clamp(in.normal_wind.z, 0.0, 1.0));
+                albedo = meadow_laid(albedo, sheen);
+            }
         } else {
-            // Unterseite als eigene Farbe statt als Faktor: auch dunkles Laub schlägt um.
-            sheen = clamp(air.x * h.center.w * turned, 0.0, 1.0);
-            albedo = mix(albedo, UNDERSIDE, 0.85 * sheen);
-            ao = mix(ao, 1.0, 0.4 * sheen);
+            // Blattweise und maßvoll: im Mittel wird eine Weide oder Pappel in der Böe rund ein
+            // Viertel heller und etwas kühler, eine Eiche halb so viel, Nadelholz kaum.
+            let axis = vec2<f32>(anchor.x * cs.x + anchor.z * cs.y, anchor.z * cs.x - anchor.x * cs.y)
+                / max(h.radius * length(cs), 1e-3);
+            let up = clamp((anchor.y - h.base) / max(h.top - h.base, 1e-3), 0.0, 1.0);
+            sheen = h.center.w * clamp(leaf_turn(air.x, axis, up, in.anchor_rank.w, h.wind.w, phase,
+                smoothstep(16.0, 45.0, px)), 0.0, 1.0);
+            let light = dot(albedo, vec3<f32>(0.2126, 0.7152, 0.0722));
+            albedo = mix(albedo, UNDERSIDE * light, sheen);
         }
     }
 
     var o: VsOut;
     o.normal = normalize(normalize(vec3<f32>(m.x * cs.x + m.z * cs.y, m.y * length(cs), m.z * cs.x - m.x * cs.y))
-        + vec3<f32>(WIND_DIR.x, 0.0, WIND_DIR.y) * sheen * 0.8);
+        + vec3<f32>(WIND_DIR.x, 0.0, WIND_DIR.y) * sheen * select(0.35, 0.0, ground));
     o.world = world;
     o.pos = veg_view_proj() * vec4<f32>(world, 1.0);
     ao = mix(1.0, ao, sw(SW_VEG_AO));
@@ -196,7 +202,7 @@ fn vs_main(in: VsIn, @builtin(instance_index) index: u32) -> VsOut {
     o.color_ao = vec4<f32>(albedo * select(1.0, ao, sw_on(SW_VEG_AO_BAKED)), ao);
     o.sway = moved - moved_before;
     o.id = (inst.extra >> 24u) | (mesh << 8u) | select(0u, 1u << 24u, leaf) | select(0u, 2u << 24u, ground)
-        | select(0u, 4u << 24u, sheen > 0.05);
+        | select(0u, 4u << 24u, sheen > select(0.08, 0.30, ground));
     return o;
 }
 

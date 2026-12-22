@@ -1,20 +1,13 @@
-// Wind auf der Wiese: `meadow_shimmer` für den Boden (passes/terrain/terrain.wgsl),
-// `meadow_flash` für Gras und Schilf davor (passes/vegetation/wind.wgsl). Beide fragen `wind_at`
-// zur selben Zeit, die Böe kommt also am selben Ort an.
+// Wind auf der Wiese: DIE Quelle für den Boden (passes/terrain/terrain.wgsl) und für Gras und
+// Schilf davor (passes/vegetation/wind.wgsl). Beide fragen `wind_at` in derselben Höhe zur
+// selben Zeit: an der Übergabe bei rund 21 Einheiten springt nichts.
 #import "common/wind.wgsl"
 #import "common/noise.wgsl"
 
 // Höhe über Grund, in der die Wiese den Wind liest.
 const MEADOW_WIND_HEIGHT: f32 = 0.02;
-// Silber der Halme (0,5, `center.w` in passes/vegetation/library.rs) mal dem Mittel über ihre Höhe (0,75).
-const MEADOW_SILVER: f32 = 0.375;
 
-// Blitz 0…1: die Vorderkante leuchtet auf und klingt ab, ein Rest bleibt, solange die Böe weht.
-fn meadow_flash(w: Wind) -> f32 {
-    return 0.20 * w.gust + 0.80 * wind_edge(w);
-}
-
-// Schimmern der fernen Wiese, 0…1: Halme legen sich in Bahnen, feine Striche in
+// Schimmern der Wiese, 0…1: Halme legen sich in Bahnen, feine Striche in
 // Windrichtung, in Flecken, die an- und abschwellen und mit der Luft ziehen. Die Böe hebt es an,
 // der Grundwind lässt es nie ganz ruhen. Bewusst ohne eigenen Stärke-Faktor: wie viel
 // Böe, sagt allein `wind_at` (Schalter `wind_gust`). `px` Bildpunkt in Welt.

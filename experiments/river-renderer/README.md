@@ -385,14 +385,15 @@ Welt stehen ortsfest in EINEM Puffer; die Kamera wählt nur aus.
 - **Eigenverschattung (ao):** dämpft im Licht-Pass Himmel und Abpraller, nicht die Sonne;
   für Bäume zählt die stärkere von `surface_ao(s)` und `crown_sky_transmit`, nicht das Produkt.
   `veg_ao_baked=1` legt sie zum Vergleich zusätzlich in die Albedo.
-- **Wind:** Die Auswahl fragt `wind_at` einmal je Pflanze (`plant_stir` in `wind.wgsl`) und
-  legt Neigung jetzt und im Vorbild, Unruhe und Blitz in die Instanz; der Vertex-Shader
-  biegt mit der Biegelinie der Art (`Tree::wind`). Trifft die Front, schießt die Krone über
-  und federt zurück. An der Front drehen sich Blätter auf ihre helle Unterseite
-  (`veg_sheen`, Stärke je Art: `silver` in `library.rs`); solche Pixel tragen `FLAG_GUST`,
-  die Licht-Stufe meldet sie dem TAAU als reaktiv. `world_prev` trägt dieselbe Verschiebung
-  zur Zeit des Vorbilds. Nicht enthalten: Größenänderung durch Kartensymbol und
-  Stufenwechsel bei bewegter Kamera.
+- **Wind:** Die Auswahl fragt `wind_at` ein- bis dreimal je Pflanze (`plant_stir` in `wind.wgsl`) und
+  legt Neigung jetzt und im Vorbild, Unruhe des Laubs und Flirren in die Instanz. Die Krone
+  antwortet als gedämpfter Schwinger mit dem Takt ihrer Art (`Tree::wind`) auf den Verlauf
+  der Böe, `front` braucht sie nicht. Verzögerung, Anteil, Takt und Phase streuen je
+  Baum, auch ohne Böe bleibt Grundunruhe. In der Böe drehen sich einzelne Blätter auf ihre
+  hellere Unterseite, Luv und Wipfel zuerst (`leaf_turn`; Stärke je Art: `silver` in
+  `library.rs`, gesamt `veg_sheen`); solche Pixel tragen `FLAG_GUST`, die Licht-Stufe meldet
+  sie dem TAAU als reaktiv. `world_prev` trägt die Verschiebung zur Zeit des Vorbilds. Nicht
+  enthalten: Größenänderung durch Kartensymbol und Stufenwechsel bei bewegter Kamera.
 - **Zweite Ansicht** (Schattenkarte): `cull_depth(encoder, ctx, view_proj, px)` vor,
   `draw_depth_only(pass, ctx)` im Tiefenpass; Muster `Renderer::vegetation_depth`.
 
@@ -429,8 +430,8 @@ magenta. `rr sweep … --arc 0 --zoom 1 --ramp veg_budget=0.45:0.3` zeigt nur LO
   Wo es gestreckt oder zu grob ist, liest das Bild nur die grobe Form und holt das Feine je Bildpunkt aus
   dem Raum (`surface_space`; 0 zeigt die Schlieren).
 - **Wind auf der Wiese:** `common/meadow_wind.wgsl`. Die ferne Wiese schimmert in Strichen und Flecken
-  (`meadow_shimmer`, höchstens ein Viertel heller, `surface_gust`), das echte Gras nimmt `meadow_flash`
-  (`veg_sheen`). Beide lesen `wind_at`; die Stärke der Böe regelt allein `wind_gust`.
+  (`meadow_shimmer`, höchstens ein Viertel heller, `surface_gust`), das echte Gras davor nimmt dieselbe
+  Funktion.
 - **Wiesenton:** `common/meadow_tone.wgsl` für Boden und Büschel, abgeglichen auf Rot ≈ Grün im
   besonnten Bild (Zielbilder d/e/f).
 - **Boden für den Bewuchs** (`fields::Ground` entsteht VOR `VegetationPass::new`, die Felder sind dort bindbar):
