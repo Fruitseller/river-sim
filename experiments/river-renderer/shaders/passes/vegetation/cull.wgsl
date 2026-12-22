@@ -20,6 +20,10 @@
 @group(3) @binding(6) var<storage, read_write> args: array<DrawArgs>;
 @group(3) @binding(8) var<storage, read_write> picks: array<Pick>;
 
+// Strömung und Gerinne des vorigen Stands, solange der neue ausgleitet.
+@group(3) @binding(9) var flow_then: texture_2d<f32>;
+@group(3) @binding(10) var channel_then: texture_2d<f32>;
+
 // Weniger Laub-Anteil hieße Karten über 1,3-fach vergrößert: das las sich als Baum aus
 // ein paar Ahornblättern.
 const FMIN: f32 = 0.6;
@@ -62,8 +66,10 @@ fn outside(center: vec3<f32>, radius: f32) -> bool {
 // Schattenkarte liegt wie alles Gebackene im Bezugsraum des Stands, dort verschwindet sie nur.
 fn placed(q: Plant) -> Plant {
     var p = q;
-    // Ausgleiten nach einem neuen Stand: wachsen, schrumpfen. Die Schattenkarte zeigt das Ziel.
-    let s = select(veg_settle(), vec2<f32>(1.0), own_view());
+    p.extra &= ~PLANT_WAS_COVERED;
+    // Ausgleiten nach einem neuen Stand: wachsen, schrumpfen, im Bild wie in der Schattenkarte.
+    let s = veg_settle(q.pos.xz);
+    covered = mix(select(0.0, 1.0, (q.extra & PLANT_WAS_COVERED) != 0u), select(0.0, 1.0, (q.extra & PLANT_COVERED) != 0u), s.x);
     let grown = settle_scale(q.extra, s.x);
     p.scale *= grown;
     before = settle_scale(q.extra, s.y) / max(grown, 1e-4);
@@ -88,6 +94,8 @@ fn placed(q: Plant) -> Plant {
 var<private> rise: f32 = 0.0;
 // Größe im Vorbild durch Größe jetzt.
 var<private> before: f32 = 1.0;
+// Anteil, zu dem ein Bestands-Körper sie in der Ferne vertritt.
+var<private> covered: f32 = 0.0;
 
 // Liegt das Gelände vor `top`? Punktproben auf dem Sehstrahl, von der Pflanze weg
 // mit wachsendem Schritt: jede Probe über dem Strahl beweist die Verdeckung, eine
@@ -128,16 +136,24 @@ fn river_sight(p: vec3<f32>, height: f32, dist: f32) -> f32 {
     if (strength <= 0.0 || reach < 0.15) {
         return 1.0;
     }
-    var limit = 1.0;
+    var limit = vec2<f32>(1.0);     // jetziger Stand, voriger
+    let s = veg_settle(p.xz).x;
     for (var i = 0; i < 7; i++) {
         let t = reach * (f32(i) + 0.5) / 7.0;
         let q = p.xz - eye.xz / flat_len * t;
         // Die Halbbreite steht auch weit neben dem Lauf im Feld: erst der Uferabstand sagt,
         // ob dort Wasser liegt. Sonst schrumpfte der Wald der ganzen Aue.
         let wide = smoothstep(0.14, 0.28, flow_at_lod(q, 1.5).w) * smoothstep(0.03, -0.03, channel_at(q).shore);
-        limit = min(limit, mix(1.0, clamp(t / reach, 0.25, 1.0), wide));
+        let cap = clamp(t / reach, 0.25, 1.0);
+        limit.x = min(limit.x, mix(1.0, cap, wide));
+        if (s < 1.0) {
+            let uv = channel_uv(q);
+            let was = smoothstep(0.14, 0.28, textureSampleLevel(flow_then, samp_linear, uv, 1.5).w)
+                * smoothstep(0.03, -0.03, textureSampleLevel(channel_then, samp_linear, uv, 0.0).g);
+            limit.y = min(limit.y, mix(1.0, cap, was));
+        }
     }
-    return mix(1.0, limit, strength);
+    return mix(1.0, mix(limit.y, limit.x, s), strength);
 }
 
 // Anteil, zu dem Bestands-Körper die Einzelbäume vertreten. Maß ist die Höhe eines
@@ -173,9 +189,9 @@ fn pick(p: Plant) -> Pick {
     }
     if (clump) {
         grown = agg;
-    } else if ((p.extra & PLANT_COVERED) != 0u) {
+    } else if (covered > 0.0) {
         // Gestaffelt nach Rang; die ersten bleiben als Überhälter über dem Dach.
-        size *= 1.0 - smoothstep(0.0, 0.3, agg - 0.12 - p.rank * 0.58) * smoothstep(0.05, 0.12, p.rank);
+        size *= 1.0 - covered * smoothstep(0.0, 0.3, agg - 0.12 - p.rank * 0.58) * smoothstep(0.05, 0.12, p.rank);
     }
     if (size <= 0.0 || grown <= 0.02) {
         return none;

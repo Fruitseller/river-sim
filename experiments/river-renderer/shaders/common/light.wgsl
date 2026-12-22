@@ -154,14 +154,25 @@ fn crown_left(xz: vec2<f32>) -> f32 {
 // Ferne, wo Bäume kleiner als ein paar Pixel sind, und alles außerhalb der
 // Schattenkarte. Laub steht in Büscheln und streut weiter, das mildert die
 // Extinktion; im Laub selbst stärker, denn das Feld enthält auch die eigene Krone.
+//
+// Beim Ausgleiten nach einem neuen Stand mischen sich beide Durchlässe wie die Kronenflächen
+// (`settle_scale` in passes/vegetation/veg.wgsl).
 fn crown_field_transmit(s: ShadePoint) -> f32 {
+    let now = crown_through(field_crown, s);
+    if (frame.settle.x >= 1.0) {
+        return now;
+    }
+    return mix(crown_through(field_crown_then, s), now, frame.settle.x);
+}
+
+fn crown_through(field: texture_2d<f32>, s: ShadePoint) -> f32 {
     let foliage = (s.flags & FLAG_FOLIAGE) != 0u;
     let sun = frame.sun_dir.xyz;
     var start = s.world + s.normal * select(0.004, 0.03, foliage) + sun * 0.01;
     // Das Feld misst über dem gerechneten Gelände.
     start.y -= lift_at(start.xz).x;
     // Nicht höher suchen als die höchsten Kronen der Umgebung.
-    let around = textureSampleLevel(field_crown, samp_linear, sim_uv(start.xz + sun.xz * 0.5), 5.0);
+    let around = textureSampleLevel(field, samp_linear, sim_uv(start.xz + sun.xz * 0.5), 5.0);
     let top = select(CROWN_TOP, min(1.8 * around.g + 0.12, CROWN_TOP), around.a > 0.002);
     let over = surface_height_lod(start.xz, 1.0) + top - start.y;
     if (over <= 0.0 || around.a <= 0.0) {
@@ -169,14 +180,14 @@ fn crown_field_transmit(s: ShadePoint) -> f32 {
     }
     // Mip-Stufe nach der Pixelgröße: fern zählt der Bestand, nicht der Baum.
     let pixel = distance(frame.camera_pos.xyz, s.world) * 2.0 / (frame.proj[1][1] * frame.viewport.y);
-    let texel = frame.field_rect.w / f32(textureDimensions(field_crown).x);
+    let texel = frame.field_rect.w / f32(textureDimensions(field).x);
     let lod = clamp(log2(max(pixel / texel, 1e-3)) + lod_bias(), 0.0, 3.0);
     let dt = over / max(sun.y, 0.12) / f32(CROWN_STEPS);
     let soft = max(0.02, 0.6 * dt * sun.y);
     var tau = 0.0;
     for (var k = 0; k < CROWN_STEPS && tau < 0.35; k++) {
         let p = start + sun * (dt * (f32(k) + 0.5));
-        let c = textureSampleLevel(field_crown, samp_linear, sim_uv(p.xz), lod);
+        let c = textureSampleLevel(field, samp_linear, sim_uv(p.xz), lod);
         if (c.a > 0.01) {
             let y = p.y - surface_height_lod(p.xz, 1.0);
             tau += dt * c.b * c.a * crown_left(p.xz) * smoothstep(c.r - soft, c.r + soft, y)
@@ -335,17 +346,25 @@ fn light_field_weight(xz: vec2<f32>) -> f32 {
     return 1.0 - smoothstep(0.47, 0.5, max(d.x, d.y));
 }
 
+// Wie weit ein Punkt `y` über dem Boden unter dem Kronendach steckt, mal dessen Deckung.
+fn crown_over(field: texture_2d<f32>, xz: vec2<f32>, y: f32) -> f32 {
+    let c = textureSampleLevel(field, samp_linear, sim_uv(xz), 2.5);
+    return c.a * clamp((c.g - y) / max(c.g, 0.05), 0.0, 1.0);
+}
+
 // Was von Himmel und Hängen durch das Kronendach kommt, weich über einen
 // Kronendurchmesser. Nie 0: Laub streut Licht nach unten.
 fn crown_sky_transmit(s: ShadePoint) -> f32 {
     if (!sw_on(SW_CROWN_SHADOW)) {
         return 1.0;
     }
-    let c = textureSampleLevel(field_crown, samp_linear, sim_uv(s.world.xz), 2.5);
     let y = s.world.y - lift_at(s.world.xz).x - surface_height_lod(s.world.xz, 1.0);
-    let above = clamp((c.g - y) / max(c.g, 0.05), 0.0, 1.0);
+    var stand = crown_over(field_crown, s.world.xz, y);
+    if (frame.settle.x < 1.0) {
+        stand = mix(crown_over(field_crown_then, s.world.xz, y), stand, frame.settle.x);
+    }
     let least = select(0.20, 0.34, (s.flags & FLAG_FOLIAGE) != 0u);
-    return mix(1.0, least, c.a * above * crown_left(s.world.xz) * min(sw(SW_CROWN_SHADOW), 1.0));
+    return mix(1.0, least, stand * crown_left(s.world.xz) * min(sw(SW_CROWN_SHADOW), 1.0));
 }
 
 // Zenit der geschlossenen Schauerdecke (Leuchtdichte): unter ihr bleibt ein knappes

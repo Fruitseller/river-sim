@@ -154,7 +154,9 @@ impl VegetationPass {
 
     /// Der Bestand für den nächsten Weltstand.
     pub fn carry(&self) -> FloraCarry {
-        self.plants.carry()
+        let mut carry = self.plants.carry();
+        carry.crown = Some(self.crown.field.clone());
+        carry
     }
 
     /// Bestand eines noch nicht gezeigten Stands, ein Schritt je Aufruf, wenn Höhe und Fels

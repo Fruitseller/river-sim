@@ -20,13 +20,16 @@
 @group(3) @binding(7) var site_then: texture_2d<f32>;
 @group(3) @binding(8) var ground_then: texture_2d<f32>;
 
-fn settled(now: texture_2d<f32>, then: texture_2d<f32>, uv: vec2<f32>) -> vec4<f32> {
-    let v = textureSampleLevel(now, samp_linear, uv, 0.0);
-    let s = veg_settle().x;
+@group(3) @binding(9) var shore_then: texture_2d<f32>;
+@group(3) @binding(10) var crown_then: texture_2d<f32>;
+
+fn settled(now: texture_2d<f32>, then: texture_2d<f32>, uv: vec2<f32>, lod: f32) -> vec4<f32> {
+    let v = textureSampleLevel(now, samp_linear, uv, lod);
+    let s = veg_settle(frame.field_rect.xy + uv * frame.field_rect.w).x;
     if (s >= 1.0 || textureDimensions(then).x == 1u) {
         return v;
     }
-    return mix(textureSampleLevel(then, samp_linear, uv, 0.0), v, s);
+    return mix(textureSampleLevel(then, samp_linear, uv, lod), v, s);
 }
 
 const CELL0: f32 = 0.0175;
@@ -128,7 +131,7 @@ fn cs_scatter(@builtin(global_invocation_id) id: vec3<u32>, @builtin(num_workgro
     if (any(uv <= vec2<f32>(0.0)) || any(uv >= vec2<f32>(1.0))) {
         return;
     }
-    let g = settled(ground_tex, ground_then, uv);
+    let g = settled(ground_tex, ground_then, uv, 0.0);
     if (r.z > smoothstep(0.18, 0.62, g.b)) {
         return;
     }
@@ -147,9 +150,9 @@ fn cs_scatter(@builtin(global_invocation_id) id: vec3<u32>, @builtin(num_workgro
     if (fade <= 0.05) {
         return;
     }
-    let s = settled(site_tex, site_then, uv);
-    let w = textureSampleLevel(shore, samp_linear, uv, 0.0);
-    let shade = textureSampleLevel(crown_tex, samp_linear, uv, 2.0).a;
+    let s = settled(site_tex, site_then, uv, 0.0);
+    let w = settled(shore, shore_then, uv, 0.0);
+    let shade = settled(crown_tex, crown_then, uv, 2.0).a;
     let q = hash4(c, salt + 1u);
     var kind = community(xz, s, g.a, shade, min(w.r, w.g) + (1.0 - smoothstep(0.1, 0.3, w.a)), q);
     let aue = floodplain_at(xz, 0.0);

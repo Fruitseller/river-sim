@@ -51,6 +51,9 @@ struct LightGlobals {
 @group(4) @binding(31) var field_then: texture_2d<f32>;     // Licht des vorigen Stands am Boden, s. then.wgsl
 @group(4) @binding(32) var field_top: texture_2d<f32>;      // `surface_top`: oberste Fläche samt Fels (Welt-Y)
 
+// Kronenfeld des vorigen Stands, solange der neue ausgleitet; ohne Vorgänger das eigene.
+@group(4) @binding(33) var field_crown_then: texture_2d<f32>;
+
 struct Sh3 {
     r: vec4<f32>,
     g: vec4<f32>,

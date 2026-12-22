@@ -17,6 +17,7 @@ const RES: u32 = 4096;
 const MIPS: u32 = 7;
 
 pub struct Crown {
+    pub field: Field,
     pipeline: wgpu::RenderPipeline,
     group: wgpu::BindGroup,
     target: wgpu::TextureView,
@@ -100,8 +101,9 @@ impl Crown {
         });
         let mip_pipeline = frame::compute_pipeline(device, &module, &mip_pipeline_layout, "cs_mip");
         let target = level(0);
-        init.fields.register("crown", Field::new(texture, world_rect(&init.scene.manifest.world)));
-        Ok(Crown { pipeline, group, target, depth, mip_pipeline, mips })
+        let field = Field::new(texture, world_rect(&init.scene.manifest.world));
+        init.fields.register("crown", field.clone());
+        Ok(Crown { field, pipeline, group, target, depth, mip_pipeline, mips })
     }
 
     pub fn record(&self, encoder: &mut wgpu::CommandEncoder, ctx: &FrameCtx, plants: &Plants) {

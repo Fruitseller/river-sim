@@ -31,12 +31,13 @@ impl Meadow {
         let mut slots: Vec<_> = fields.iter().zip([0, 1, 2, 3, 4]).map(|(f, k)| (k, Slot::Field(f))).collect();
         slots.extend([(5, Slot::Write(&plants.buffer)), (6, Slot::Write(&plants.counter))]);
         let blank = Field::new(world_texture(device, "meadow blank", 1, 1, F::Rgba8Unorm, T::empty()), fields[0].rect);
-        slots.extend([(7, Slot::Field(&blank)), (8, Slot::Field(&blank))]);
+        slots.extend([7, 8, 9, 10].map(|k| (k, Slot::Field(&blank))));
         let (layout, group) = group(device, "meadow", &slots);
         let old = init.carry.and_then(|c| c.flora.as_ref());
         let then = old.map(|old| {
             let [_, _, site, ground] = old.fields.each_ref().map(|f| Kept::View(f.view.clone()));
-            Recipe::new(layout.clone(), &slots).with(device, &[(7, site), (8, ground)])
+            let [shore, crown] = [&old.shore, old.crown.as_ref().unwrap_or(&blank)].map(|f| Kept::View(f.view.clone()));
+            Recipe::new(layout.clone(), &slots).with(device, &[(7, site), (8, ground), (9, shore), (10, crown)])
         });
         let layout = init.layouts.world(device, Some(&layout));
         let pipelines =

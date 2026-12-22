@@ -1,6 +1,6 @@
 // Gemeinsames der Vegetation: Pflanzen-Datensatz, Hüllen, Hash, Rauschen,
 // Kartensymbol. Ohne Bindungen. Bauplan: README § Vegetation.
-#import "common/surface.wgsl"
+#import "common/lift.wgsl"
 #import "generated/flora.wgsl"
 
 // Eine Pflanze, ortsfest für die ganze Welt (32 Byte).
@@ -26,6 +26,8 @@ const PLANT_OWN_COLOR: u32 = 1u << 19u;
 // Nur in `Instance.extra`: Baum mit geteiltem Laub bzw. dessen Kopie ohne Holz.
 const PLANT_SPLIT: u32 = 1u << 20u;
 const PLANT_LEAF_COPY: u32 = 1u << 21u;
+// Nur in `Plant.extra`: PLANT_COVERED des vorigen Stands (match.wgsl).
+const PLANT_WAS_COVERED: u32 = 1u << 23u;
 
 // `Plant.extra` 24–31: Rolle beim Ausgleiten nach einem neuen Stand (match.wgsl). 0 bleibt, wie
 // sie ist; ab 3 bleibt sie, war aber anders groß (log2 des Verhältnisses −2 … +2).
@@ -43,9 +45,9 @@ fn settle_resized(ratio: f32) -> u32 {
     return select(3u + u32(round((e + 2.0) * 63.0)), SETTLE_STAYS, abs(e) < 0.01);
 }
 
-// Faktor auf die Größe, `s` = Stand der Uhr (0 alter Stand … 1 neuer). Wurzel, damit die
-// Kronenflächen von Neuen und Wegfallenden zusammen gleich bleiben: linear stünde der Wald auf
-// halbem Weg halb so dicht da. Die Uhr läuft an beiden Enden weich, die Steilheit fällt nicht auf.
+// Faktor auf die Größe, `s` = Stand der Uhr (0 alter Stand … 1 neuer). Wurzel: Die Kronenfläche
+// folgt der Uhr linear. Im Zeitraffer ändert sich so in jedem Bild gleich viel Wald, über den
+// Tausch hinweg, und Neue und Wegfallende decken zusammen immer gleich viel Boden.
 fn settle_scale(extra: u32, s: f32) -> f32 {
     let role = settle_role(extra);
     switch (role) {
@@ -63,9 +65,9 @@ fn dug_scale(y: f32, v: vec4<f32>, level: f32) -> f32 {
     return wall * select(1.0, smoothstep(0.0, 0.05, y + v.x - max(level, frame.grid.w)), v.x < -0.03);
 }
 
-// Uhr des Ausgleitens: x jetzt, y im vorigen Bild; ohne Schalter `veg_settle` gleich am Ziel.
-fn veg_settle() -> vec2<f32> {
-    return select(vec2<f32>(1.0), frame.settle.xy, sw_on(SW_VEG_SETTLE));
+// Uhr des Ausgleitens am Fuß `xz`: x jetzt, y im vorigen Bild; ohne Schalter `veg_settle` gleich am Ziel.
+fn veg_settle(xz: vec2<f32>) -> vec2<f32> {
+    return select(vec2<f32>(1.0), settle_at(xz).xy, sw_on(SW_VEG_SETTLE));
 }
 
 // Kronen-Hülle eines Meshes (Drehkörper), Einheiten des Meshes.

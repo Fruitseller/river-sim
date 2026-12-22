@@ -86,6 +86,16 @@ fn cs_old(@builtin(global_invocation_id) id: vec3<u32>) {
     }
 }
 
+// Farbe, zum Anteil `fresh` erneuert; gewürfelt gerundet, sonst ginge ein kleiner Schritt in
+// 8 Bit verloren.
+fn slow_tint(old: u32, now: u32, fresh: f32, index: u32) -> u32 {
+    if (fresh >= 1.0) {
+        return now;
+    }
+    let dice = 0.99 * (hash4(vec2<i32>(i32(index), 0), 311u ^ memory.salt) - 0.5) / 255.0;
+    return pack4x8unorm(mix(unpack4x8unorm(old), unpack4x8unorm(now), fresh) + dice);
+}
+
 @compute @workgroup_size(256)
 fn cs_new(@builtin(global_invocation_id) id: vec3<u32>) {
     if (id.x >= counted[0]) {
@@ -94,6 +104,7 @@ fn cs_new(@builtin(global_invocation_id) id: vec3<u32>) {
     var p = plants[id.x];
     let slot = find(p.pos.xz);
     var role = SETTLE_NEW;
+    var was_covered = false;
     if (slot != ~0u) {
         let old = old_plants[(atomicLoad(&table[slot]) & ~FOUND) - 1u];
         // Anderes Mesh (Art, Alter): das alte schrumpft, das neue wächst.
@@ -101,13 +112,24 @@ fn cs_new(@builtin(global_invocation_id) id: vec3<u32>) {
             atomicOr(&table[slot], FOUND);
             // Auch die Größe ändert sich nur so schnell, wie der Bestand sich erneuert: Alter der
             // Bank, Wälle und Uferabstand schwanken von Stand zu Stand, ein Busch nicht.
-            p.scale = mix(old.scale, p.scale, renewal(p.pos.xz));
+            let fresh = renewal(p.pos.xz);
+            p.scale = mix(old.scale, p.scale, fresh);
+            p.tint = slow_tint(old.tint, p.tint, fresh, id.x);
+            was_covered = (old.extra & PLANT_COVERED) != 0u;
             let ratio = shown_scale(old) / max(p.scale, 1e-6);
             role = select(settle_resized(ratio), SETTLE_NEW, ratio < 0.05);
         }
     }
+    // Wer keinen Vorgänger hat, war auch nicht anders vertreten.
+    var flags = p.extra & 0x7fffffu;
+    if (role != SETTLE_NEW) {
+        flags |= select(0u, PLANT_WAS_COVERED, was_covered);
+    } else {
+        flags |= select(0u, PLANT_WAS_COVERED, (p.extra & PLANT_COVERED) != 0u);
+    }
     plants[id.x].scale = p.scale;
-    plants[id.x].extra = (p.extra & 0xffffffu) | (role << 24u);
+    plants[id.x].tint = p.tint;
+    plants[id.x].extra = flags | (role << 24u);
 }
 
 @compute @workgroup_size(256)
@@ -126,7 +148,7 @@ fn cs_gone(@builtin(global_invocation_id) id: vec3<u32>) {
         return;
     }
     p.pos.y = textureSampleLevel(surface_top, samp_linear, sim_uv(p.pos.xz), 0.0).r;
-    p.extra = (p.extra & 0xffffffu) | (SETTLE_GONE << 24u);
+    p.extra = (p.extra & 0x7fffffu) | select(0u, PLANT_WAS_COVERED, (p.extra & PLANT_COVERED) != 0u) | (SETTLE_GONE << 24u);
     let i = atomicAdd(&counter[0], 1u);
     if (i < arrayLength(&plants)) {
         plants[i] = p;

@@ -346,6 +346,9 @@ enum Slot {
     /// Schreibt das Relief, kein Schritt hier.
     #[allow(dead_code)]
     Top,
+    /// Kronenfeld des vorigen Stands (`FloraCarry`), kein Schritt schreibt es.
+    #[allow(dead_code)]
+    CrownThen,
 }
 /// Zuerst die 2D-Felder, dann die 3D-Texturen, zuletzt der kachelnde Sampler.
 const SLOTS_2D: usize = 13;
@@ -358,7 +361,7 @@ const SETS: usize = 3;
 const PREV_BINDING: u32 = 4 + (SLOTS_2D + SLOTS_3D) as u32;
 /// Weitere 2D-Felder ab `Slot::FogPool`.
 const EXTRA_BINDING: u32 = PREV_BINDING + SET as u32;
-const EXTRAS: usize = 4;
+const EXTRAS: usize = 5;
 /// Eine Froxel-Säule je so viele Pixel, Scheiben in die Tiefe.
 const AIR_TILE: u32 = 9;
 const AIR_SLICES: u32 = 128;
@@ -632,6 +635,7 @@ impl LightField {
         });
         // Trägt die Vegetation vorher ein.
         let crown = init.fields.get("crown")?;
+        let crown_then = init.carry.and_then(|c| c.flora.as_ref()).and_then(|f| f.crown.as_ref()).unwrap_or(&crown);
 
         let trees = tree_shadow::TreeShadow::new(init, rect)?;
 
@@ -670,7 +674,13 @@ impl LightField {
             sets: std::array::from_fn(|k| sets[k].iter().map(whole).collect()),
             wrap,
             tree_map: trees.view.clone(),
-            extra: [whole(&fog_pool), whole(&shower), whole(&then), init.fields.get("surface_top")?.view],
+            extra: [
+                whole(&fog_pool),
+                whole(&shower),
+                whole(&then),
+                init.fields.get("surface_top")?.view,
+                crown_then.view.clone(),
+            ],
             dummy: [whole(&tex("leer", [1, 1], 1, half)), whole(&volume(device, "leer 3D", [1, 1, 1], half))],
         };
         let table = buffer("sky table", 16 * 65 * 3 * 16, U::STORAGE);

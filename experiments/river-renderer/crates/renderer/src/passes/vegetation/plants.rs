@@ -57,8 +57,13 @@ pub struct FloraCarry {
     state: wgpu::Buffer,
     /// Waldmaske, Sim-Höhe, Standort und Boden.
     pub(super) fields: [Field; 4],
+    /// Strömung und Gerinne: welche Bäume den Blick auf einen Lauf freigeben (`river_sight`).
+    pub(super) river: [Field; 2],
     /// Verschiebung V und Wasserspiegel: was ein Strich schon geräumt hat.
     pub(super) dug: [Field; 2],
+    /// Wasserabstand und Kronenfeld: Wiese und Licht mischen sie mit den neuen.
+    pub shore: Field,
+    pub crown: Option<Field>,
     /// Der Bestand steht: ein Stand, der nie ein Bild zeigte, hat keinen.
     placed: Arc<AtomicBool>,
 }
@@ -200,6 +205,9 @@ impl Plants {
         step(PLACE, "cs_finish", 1, 1, &slots)?;
 
         let own = FloraCarry {
+            shore: shore.clone(),
+            crown: None,
+            river: [get("flow_velocity")?, get("channel")?],
             dug: [get("lift")?, get("water_level")?],
             plants: buffer.clone(),
             counter: counter.clone(),

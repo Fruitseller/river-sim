@@ -157,9 +157,10 @@ impl TreeShadow {
         let changed = self.dirty.check(ctx, height)
             // Die Kartensymbole wachsen mit dem Abstand der Kamera.
             || self.drawn.get().is_none_or(|d| d.view_proj != fit.view_proj || d.eye.distance(eye) > 0.02 * fit.focus);
-        let swayed = on
-            && ctx.switches.on("veg_wind")
-            && self.drawn.get().is_some_and(|d| (ctx.time - d.time).abs() >= WIND_STEP);
+        let due = self.drawn.get().is_some_and(|d| (ctx.time - d.time).abs() >= WIND_STEP);
+        // Beim Ausgleiten wachsen und schrumpfen Bäume, dann reicht Neuzeichnen nicht.
+        let changed = changed || due && ctx.uniforms.settle.y < 1.0;
+        let swayed = on && due && ctx.switches.on("veg_wind");
         if !changed && !swayed {
             return;
         }

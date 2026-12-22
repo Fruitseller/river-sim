@@ -47,6 +47,12 @@ impl View {
         let visible = buffer("veg visible", MAX_VISIBLE * INSTANCE_BYTES, U::STORAGE | U::COPY_SRC);
         let picks = buffer("veg picks", plants::MAX_PLANTS * 8, U::STORAGE);
         let args = buffer("veg draw args", buckets * 20, U::STORAGE | U::INDIRECT | U::COPY_SRC);
+        // Ohne Vorgänger die eigenen: Dann steht die Uhr auf 1, und niemand liest sie.
+        let old = init.carry.and_then(|c| c.flora.as_ref()).map(|f| f.river.clone());
+        let river = match old {
+            Some(river) => river,
+            None => [init.fields.get("flow_velocity")?, init.fields.get("channel")?],
+        };
         let module = init.shaders.module(device, "passes/vegetation/cull.wgsl")?;
         let slots = [
             (0, Slot::Read(&world.buffer)),
@@ -58,6 +64,8 @@ impl View {
             (6, Slot::Write(&args)),
             (7, Slot::Uniform(&uniform)),
             (8, Slot::Write(&picks)),
+            (9, Slot::Field(&river[0])),
+            (10, Slot::Field(&river[1])),
         ];
         let (layout, cull_group) = group(device, "veg cull", &slots);
         let layout = init.layouts.world(device, Some(&layout));
