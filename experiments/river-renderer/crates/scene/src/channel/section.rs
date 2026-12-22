@@ -73,6 +73,14 @@ pub fn bounds(st: &Station, n: f32) -> Bounds {
         let rough = detail * lerp(0.10, 0.32, st.riffle.max(0.0)) * streak * shape.min(1.0 - 0.5 * shape) * 2.0;
         share = shape;
         hi = -st.depth * (shape + rough).max(0.06 * smoothstep(0.0, 0.03, -shore));
+    } else if st.speed <= 0.0 {
+        // Altwasser: kein Lauf, der ein Ufer unterschneidet. Ringsum flach ansteigend, auch
+        // wo die Sim daneben einen Hang hat, sonst stünde der Tümpel in einem Krater.
+        // Weiter weg gibt die Grenze den Hang frei, bevor das Profil endet.
+        let y = (shore - bar).max(0.0);
+        let free = (y - 0.5).max(0.0);
+        hi = 0.004 * smoothstep(0.0, 0.02, shore) + 0.10 * shore.min(bar) + 0.45 * y + 0.45 * y * y + 6.0 * free * free;
+        share = 0.0;
     } else if x > 0.0 {
         // Prallhang: fast senkrecht; auf gerader Strecke ein schmaler Kiessaum.
         let ledge = bar_o * (1.0 - b);

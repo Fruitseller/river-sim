@@ -26,7 +26,7 @@ mod shores;
 
 pub use form::filtered_heights;
 pub use lobes::Lobe;
-pub use oxbow::{Arm, relict};
+pub use oxbow::{Arm, Pool, relict};
 pub use shores::Shore;
 
 use crate::channel::{self, Input, Station, half_bits, lerp, march::march, smoothstep, station::width_cells};
@@ -170,7 +170,8 @@ impl Past {
             (banks.cover[t] > 0.5).then(|| year - banks.year[t])
         };
         let depth_per_width = DEPTH_PER_WIDTH * scene.manifest.world.height_scale;
-        let ground = oxbow::Ground { depth_per_width, slope: &slope, width };
+        let flowing = river_beds(input, rivers);
+        let ground = oxbow::Ground { depth_per_width, slope: &slope, width, flowing: &flowing };
         let (arms, all_arms) = oxbow::arms(scene, input, covered, &nodes, ground)?;
         Ok(Past { year, width, slope, banks, arms, all_arms })
     }
@@ -263,6 +264,24 @@ fn blur(a: &[f32], n: usize, r: usize) -> Vec<f32> {
     let mut out = a.to_vec();
     for _ in 0..3 {
         out = pass(&pass(&out));
+    }
+    out
+}
+
+/// Spiegel des Gürtelflusses je Zelle seines Betts, sonst unendlich. Kleinere zählen
+/// nicht: sie münden in den Altarm und fließen aus ihm wieder ab.
+fn river_beds(input: &Input, rivers: &[Vec<Station>]) -> Vec<f32> {
+    let mut out = vec![f32::INFINITY; input.n * input.n];
+    for s in rivers.iter().flatten().filter(|s| s.discharge >= BELT_MIN_Q) {
+        let c = [0, 1].map(|k| (s.pos[k] - input.origin[k]) / input.cell);
+        // Eine Zelle Damm.
+        let r = s.half[0].max(s.half[1]) / input.cell + 1.0;
+        for [i, j] in disc_texels(c, r, input.n) {
+            if (i as f32 - c[0]).hypot(j as f32 - c[1]) <= r {
+                let v = &mut out[j * input.n + i];
+                *v = v.min(s.level);
+            }
+        }
     }
     out
 }

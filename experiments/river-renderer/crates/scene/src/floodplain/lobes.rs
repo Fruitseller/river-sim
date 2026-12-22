@@ -40,9 +40,9 @@ const DOUBT: [f32; 2] = [0.15, 0.3];
 /// Kein Ufer liegt auf den Zentimeter fest: so weit (Kanalbreiten, weniger als der
 /// Lagefehler der Sim) schwankt der Weg entlang der Linie, damit Nachbarn einander
 /// näher kommen und wieder auseinanderlaufen.
-const DRIFT: f32 = 0.1;
+const DRIFT: f32 = 0.15;
 /// Länge (Kanalbreiten), über die ein Wall anschwillt und ausläuft.
-const RUN: f32 = 2.2;
+const RUN: f32 = 1.8;
 /// Ein Kamm, dessen Linie höchstens zu diesem Anteil am Rand des Lappens endet,
 /// liefe im Kreis.
 const OPEN_ENDS: f32 = 0.25;
@@ -432,8 +432,9 @@ fn doubt(walls: &mut Walls, members: &[usize], way: &[f32], plane: &[Plane], raw
 /// seinem Mittel ist: schwache brechen ab und setzen neu an, starke laufen durch.
 fn run(wall: &Shore, lobe: usize, k: usize, x: f32, z: f32) -> f32 {
     let seed = (lobe as u32).wrapping_mul(977) ^ (k as u32) << 16;
-    let swell = 1.15 * smoothstep(-0.45, 0.3, noise(x / RUN, z / RUN, seed));
-    lerp(swell, 1.0, 0.75 * smoothstep(0.9, 1.5, wall.hub))
+    let strong = smoothstep(0.5, 1.5, wall.hub);
+    let from = lerp(-0.1, -1.1, strong);
+    1.15 * smoothstep(from, from + lerp(0.35, 1.1, strong), noise(x / RUN, z / RUN, seed))
 }
 
 /// Texel → Platz in der Liste eines Lappens, über das Rechteck, das er einnimmt.
@@ -666,6 +667,15 @@ fn borders(res: usize, texel: f32, texels: &[Texel], plane: &[Plane]) -> (Vec<f3
         });
         (out, cut) = next.into_iter().unzip();
     }
+    // Hinter dem Ende einer Kante springt das Vorzeichen, ohne dass der Abstand gegen 0
+    // ginge: zu solchen Rissen hin läuft sie aus, sonst stünde dort eine Treppe.
+    let torn = |k: usize| {
+        let far = |m: usize| (1.5..8.0).contains(&out[m].abs());
+        cut[k] > 0.02 && far(k) && map.around(k).any(|m| far(m) && out[m] * out[k] < 0.0)
+    };
+    let tears: Vec<_> = (0..res * res).filter(|&k| torn(k)).map(|k| (k, 0.0)).collect();
+    let (away, _) = march(res, &tears, |_| 1.0, 6.0);
+    cut.iter_mut().zip(away).for_each(|(c, a)| *c *= smoothstep(0.5, 5.0, a.min(6.0)));
     (out.iter().map(|d| d * texel).collect(), cut)
 }
 

@@ -22,11 +22,11 @@
 @group(1) @binding(7) var aue_chron: texture_2d<f32>;
 
 const AUE_HUB: f32 = 0.055;          // Kamm bis Senke eines mittleren, frischen Walls (Natur ~12 % der Uferhöhe)
-const AUE_AMP_MAX: f32 = 0.085;      // Deckel für den höchsten
+const AUE_AMP_MAX: f32 = 0.115;      // Deckel für den höchsten
 const AUE_SLOPE: f32 = 0.45;         // steilste Flanke, begrenzt den Hub enger Wälle
 const AUE_LAND: f32 = 0.38;          // Breite eines Walls (Kanalbreiten): flache Seite zum Land,
 const AUE_RIVER: f32 = 0.28;          // steile zum Lauf (nicht belegt)
-const AUE_FLOOR: f32 = 0.55;         // ab diesem Abstand liegt zwischen zwei Wällen eine Ebene
+const AUE_FLOOR: f32 = 0.55;         // ab diesem Abstand liegt zwischen zwei Wällen ein breiter Boden
 const AUE_SPACING: f32 = 0.5;        // mittlerer Abstand (Kanalbreiten, Strick et al. 2018)
 const AUE_MIN_SPACING: f32 = 0.2;    // Welt, sieben Texel des Höhenfelds 4096²
 const AUE_MIN_PX: f32 = 8.0;         // Bildpunkte je Wall, gegen Flimmern
@@ -36,7 +36,7 @@ const AUE_AGE_SPAN: f32 = 3.54;
 const AUE_OLD_KEEP: f32 = 0.22;       // Auelehm: alte Wälle sind niedriger,
 const AUE_OLD_WIDEN: f32 = 0.9;      // breiter
 const AUE_OLD_LEVELS: f32 = 1.2;     // und die schwachen verschüttet
-const AUE_EDGE: f32 = 0.06;         // Höhe einer frischen Schnittkante
+const AUE_EDGE: f32 = 0.085;        // Höhe einer frischen Schnittkante
 const AUE_ARM_FROM: f32 = 1.0;       // Deckung eines Altarms über seine Lage q
 const AUE_ARM_TO: f32 = 1.9;
 const AUE_SCARP_FROM: f32 = 0.02;    // Breite einer alten Uferkante (Welt)
@@ -88,7 +88,7 @@ fn wall_value(row: i32, k: i32, level: u32) -> f32 {
 }
 
 fn wall_girth(hub: vec2<f32>) -> vec2<f32> {
-    return clamp(sqrt(hub), vec2<f32>(0.75), vec2<f32>(1.35));
+    return clamp(sqrt(hub), vec2<f32>(0.7), vec2<f32>(1.6));
 }
 
 // Profil −1…1 und Höhe gegenüber dem Mittel. Beides hängt nur am Weg: jeder Wall liegt
@@ -105,7 +105,7 @@ fn wall_level(phase: f32, level: u32, old: f32) -> vec2<f32> {
     let land = min(AUE_LAND * soft.x, AUE_SWALE_AT * gap);
     let river = min(AUE_RIVER * soft.y, (1.0 - AUE_SWALE_AT) * gap);
     let wall = max(wall_bump(p * gap / land, old), wall_bump((1.0 - p) * gap / river, old));
-    return vec2<f32>(mix(-AUE_FLOOR / max(gap, AUE_FLOOR), 1.0, wall),
+    return vec2<f32>(mix(-sqrt(AUE_FLOOR / max(gap, AUE_FLOOR)), 1.0, wall),
                      mix(hub.x, hub.y, smoothstep(0.2, 0.8, p)));
 }
 
@@ -175,7 +175,7 @@ fn aue_at(xz: vec2<f32>, px: f32) -> Aue {
     let widest = AUE_RIVER * (1.0 + AUE_OLD_WIDEN * a.age01) * wall_girth(r.yy).x / max(len, 1e-3);
     a.amp = min(min(AUE_HUB * hub, AUE_AMP_MAX), 2.0 * AUE_SLOPE * widest / 3.14159265);
     let resolved = smoothstep(0.7, 1.0, spacing0 * exp2(lf) / need);
-    let whole = smoothstep(0.8 * texel, 1.8 * texel, disc);
+    let whole = smoothstep(1.1 * texel, 2.2 * texel, disc);
     // Ein Wall ohne Höhe (Lage unbekannt, ausgelaufen) ist auch für Material und Bewuchs keiner.
     let sure = smoothstep(0.0, 0.5, hub);
     a.line = r.x * sure * resolved * whole * solid;

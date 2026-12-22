@@ -194,7 +194,10 @@ fn only_open_arms_hold_water() {
         // Meer liegt, zählt sie nicht mit.
         let wet = |a: usize| {
             let (mut wet, mut all) = (0, 0);
-            for s in &arms[a].sections {
+            // Ein offener Bogen führt nur in seinen Tümpeln Wasser, nicht auf den Schwellen.
+            let pools = &arms[a].pools;
+            let inside = |k: usize| pools.is_empty() || pools.iter().any(|p| p.sections.contains(&k));
+            for s in arms[a].sections.iter().enumerate().filter(|(k, _)| inside(*k)).map(|(_, s)| s) {
                 let younger = arms[a + 1..].iter().any(|b| {
                     b.sections.iter().any(|q| super::network::dist(q.pos, s.pos) < 0.6 * (b.width + arms[a].width))
                 });
@@ -232,13 +235,12 @@ fn only_open_arms_hold_water() {
         let relict: Vec<_> = arms.iter().filter(|a| a.relict > 0.5).map(|a| a.index).collect();
         println!("{name}: Sumpf- und offene Bögen, davon Zeugen {relict:?}");
         assert!(leaks.is_empty(), "{name}: Narben mit Wasser (Nummer, Verlandung, nass, Punkte): {leaks:.2?}");
-        // Ein Zeuge der Auengeschichte hat ein Bett und einen Spiegel, also auch Wasser. Die
-        // übrigen offenen fallen teils so stark, dass keines darin stehen kann.
+        // Jeder Tümpel hat ein Bett und einen Spiegel, also auch Wasser.
         let empty: Vec<_> = (0..arms.len())
-            .filter(|&k| arms[k].relict > 0.5 && arms[k].level > input.sea + 0.005)
+            .filter(|&k| !arms[k].pools.is_empty())
             .map(|k| (arms[k].index, wet(k)))
             .filter(|(_, (w, all))| *all > 8 && 3 * w < *all)
             .collect();
-        assert!(empty.is_empty(), "{name}: Zeugen ohne Wasser (Nummer, (nass, Punkte)): {empty:?}");
+        assert!(empty.is_empty(), "{name}: Tümpel ohne Wasser (Nummer, (nass, Punkte)): {empty:?}");
     }
 }

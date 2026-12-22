@@ -146,9 +146,10 @@ pub(super) fn rasterize(input: &Input, quality: &Quality, rivers: &[Vec<Station>
                         let p = at(ti * TILE + i, tj * TILE + j);
                         let v = [p[0] - a.pos[0], p[1] - a.pos[1]];
                         let u = (v[0] * d[0] + v[1] * d[1]) / len2;
-                        // Vor der Quelle und hinter dem Ende hört das Gerinne auf,
-                        // eine runde Kappe schnitte Dellen in den Hang.
-                        if (k == 0 && u < 0.0) || (k as usize + 2 == river.len() && u > 1.0) {
+                        // Vor der Quelle und hinter dem Ende hört ein Gerinne auf, eine
+                        // runde Kappe schnitte Dellen in den Hang. Altwasser endet rund.
+                        let beyond = (k == 0 && u < 0.0) || (k as usize + 2 == river.len() && u > 1.0);
+                        if beyond && a.speed > 0.0 {
                             continue;
                         }
                         let u = u.clamp(0.0, 1.0);
@@ -378,7 +379,10 @@ impl Acc {
     /// an größeren Flüssen wird sie aufgefüllt.
     fn add(&mut self, st: &Station, n: f32, closed: f32) {
         let b = bounds(st, n);
-        self.hi = self.hi.min(st.level + b.hi);
+        // Altwasser kommt nach den Flüssen dran und lässt ihre Dämme stehen: trüge sein flaches
+        // Ufer einen ab, stünde dort das Wasser des Nachbarn frei.
+        let still = st.speed <= 0.0 && b.shore > 0.0;
+        self.hi = self.hi.min(if still { (st.level + b.hi).max(self.lo) } else { st.level + b.hi });
         // Wo schon ein See oder das Meer auf gleicher Höhe steht, gibt es kein Ufer.
         let bank = if self.standing { 0.0 } else { smoothstep(0.02, 0.05, st.level - self.level) };
         self.lo = self.lo.max(st.level + b.lo - 6.0 * (1.0 - bank));

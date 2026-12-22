@@ -20,10 +20,10 @@ pub struct Shore {
 }
 
 /// Grundabstand zweier Wälle bei mittlerem Tempo (Kanalbreiten); mit der Streuung liegt
-/// das Mittel bei einer guten halben Breite (Strick et al. 2018).
-const SPACING: f32 = 0.42;
+/// das Mittel bei gut einer halben Breite (Strick et al. 2018).
+const SPACING: f32 = 0.4;
 /// Kleinster und größter Abstand.
-const GAPS: [f32; 2] = [0.22, 2.0];
+const GAPS: [f32; 2] = [0.24, 2.4];
 /// Der jüngste Wall steht gleich hinter dem letzten Ufer.
 const FIRST: f32 = 0.12;
 /// Kürzer als so viele Kanalbreiten ist kein Weg, auf dem Wälle stehen könnten.
@@ -31,7 +31,12 @@ const MIN_TRAVEL: f32 = 0.4;
 /// Wirkung des Tempos auf Abstand und Höhe, Streuung der Hochwasser auf beide (jeweils
 /// im Logarithmus).
 const BY_PACE: [f32; 2] = [0.6, 0.8];
-const BY_FLOOD: [f32; 2] = [0.5, 0.65];
+const BY_FLOOD: [f32; 2] = [0.75, 0.85];
+/// Neben einem hohen Wall liegt eine breite Senke: Wirkung seiner Stärke auf die Abstände
+/// zu beiden Seiten.
+const BY_WALL: f32 = 0.2;
+/// So hoch ist der höchste Wall eines Satzes mindestens.
+const LEADER: f32 = 1.6;
 /// Schrittweite auf dem Weg (Kanalbreiten).
 const STEP: f32 = 0.02;
 /// So weit über beide Enden des Wegs reicht die Tabelle.
@@ -91,10 +96,12 @@ impl Walls {
             .collect();
         let mean = stay.iter().sum::<f32>() / count as f32;
         let still = |s: f32| (stay[((s / STEP) as usize).min(count - 1)] - mean).clamp(-1.2, 1.2);
+        let strength = |k: u32| normal(seed, 2 * k + 1);
         let mut ways = vec![FIRST];
         loop {
             let at = ways[ways.len() - 1];
-            let flood = BY_FLOOD[0] * normal(seed, 2 * ways.len() as u32);
+            let k = ways.len() as u32;
+            let flood = BY_FLOOD[0] * normal(seed, 2 * k) + BY_WALL * (strength(k - 1) + strength(k));
             let want = (SPACING * (flood - BY_PACE[0] * still(at + 0.3)).exp()).clamp(GAPS[0], GAPS[1]);
             let (lo, hi) = (at + 0.75 * want, (at + 1.3 * want).min(self.travel));
             if lo > self.travel - 0.08 {
@@ -109,8 +116,8 @@ impl Walls {
         let gap = |k: usize| if k == 0 { f32::MAX } else { ways[k] - ways[k - 1] };
         self.at = (0..ways.len())
             .map(|k| {
-                let flood = BY_FLOOD[1] * normal(seed, 2 * k as u32 + 1);
-                let hub = (BY_PACE[1] * still(ways[k]) + flood - 0.1).exp().clamp(0.15, 2.0);
+                let flood = BY_FLOOD[1] * strength(k as u32);
+                let hub = (BY_PACE[1] * still(ways[k]) + flood - 0.2).exp().clamp(0.12, 2.2);
                 // Dicht hintereinander ist kein Platz für zwei hohe.
                 let room = gap(k).min(if k + 1 < ways.len() { gap(k + 1) } else { f32::MAX });
                 Shore { year: self.age_at(ways[k]), way: ways[k], hub: hub * (room / 0.4).min(1.0) }
@@ -118,6 +125,10 @@ impl Walls {
             .collect();
         // Das letzte Ufer vor dem Verlassen trägt die Form des früheren Laufs.
         self.at[0].hub = self.at[0].hub.max(1.2);
+        // Ein Hochwasser überragt die anderen: an diesem Wall hält sich das Auge fest.
+        if let Some(leader) = self.at.iter_mut().skip(1).max_by(|a, b| a.hub.total_cmp(&b.hub)) {
+            leader.hub = leader.hub.max(LEADER);
+        }
         let spread = ways.iter().map(|&s| still(s).powi(2)).sum::<f32>() / ways.len() as f32;
         self.known = BY_PACE.map(|e| e * spread.sqrt());
     }

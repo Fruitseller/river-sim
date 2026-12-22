@@ -20,7 +20,7 @@ const MIN_POOL: usize = 4;
 /// Kleinere Sim-Seen (Zellen) zeichnet auch das Wasser nicht: ihre Mulde wäre ein Loch.
 const MIN_POND: usize = 8;
 /// Größte Änderung in beide Richtungen.
-const LIMIT: f32 = 0.3;
+const LIMIT: f32 = 0.4;
 /// Gefälle, ab dem ein Hang keine Aue mehr ist (Altarme an der Felswand).
 const STEEP: [f32; 2] = [0.35, 0.65];
 /// Gefälle QUER zu den Uferlinien, ab dem Wälle ausbleiben: steigt der Grund steiler an
@@ -131,19 +131,17 @@ pub fn mean_form(
         })
         .fold(f32::MIN, f32::max)
     });
-    let form = par_map(res * res, |k| {
-        let on = surface.on[k];
-        if on <= 0.0 {
-            return 0.0;
-        }
-        let (bow, ground) = (&bows[k], surface.ground[k]);
-        // Offene Mulde: die verwischte der Sim bis zum Ufer auffüllen und das
-        // Profil hineinschneiden. Was über das Ufer ragt (Talhang) oder tiefer
-        // liegt als die Mulde selbst (Bachtal), bleibt. Eine Narbe hat keine Mulde
-        // mehr und liegt auf der Bank.
-        let carved = bow.cover() * (bow.open * (bow.rim - ground).clamp(0.0, bow.depth) + bow.profile());
-        on * (young[k] + (1.0 - bow.cover()) * sample2(&pond, n, k) + carved)
+    // Offene Mulde: die verwischte der Sim bis zum Ufer auffüllen und das Profil
+    // hineinschneiden. Was über das Ufer ragt (Talhang) oder tiefer liegt als die Mulde
+    // selbst (Bachtal), bleibt. Eine Narbe hat keine Mulde mehr und liegt auf der Bank.
+    let carved = par_map(res * res, |k| {
+        let (b, ground) = (&bows[k], surface.ground[k]);
+        b.cover() * (b.open * (b.rim - ground).clamp(0.0, b.depth) + b.profile())
     });
+    // Eine Glättung gegen Sägezähne an den Ufern, die schräg im Raster liegen.
+    let carved = binomial(&carved, res);
+    let form =
+        par_map(res * res, |k| surface.on[k] * (young[k] + (1.0 - bows[k].cover()) * sample2(&pond, n, k) + carved[k]));
     // Mulden der Sim und die Betten der Altarme sind ausgenommen: sie sollen tiefer liegen.
     let added = par_map(res * res, |k| surface.on[k] * young[k] + detail[k]);
     let broad = blur(&added, res, RES_PER_CELL * width as usize);
@@ -158,7 +156,8 @@ pub fn mean_form(
         let lowest = sample2(river[0], n, k) + ABOVE_RIVER - free;
         // Im Bett eines Altarms darf Wasser stehen, sonst nicht neben dem der Sim.
         let dry = standing[map.cell(k).0] as u8 as f32 + bows[k].bed();
-        let lowest = lowest.max(shore[k] - 4.0 * dry);
+        // Ein Tümpel hat seinen eigenen Spiegel: sein Bett darf unter den des Flusses.
+        let lowest = lowest.max(shore[k] - 4.0 * dry) - 4.0 * bows[k].pool();
         let lowest = (lowest - surface.ground[k]).min(0.0);
         (form[k] - on * broad[k]).max(lowest - detail[k]).clamp(-LIMIT, LIMIT)
     })

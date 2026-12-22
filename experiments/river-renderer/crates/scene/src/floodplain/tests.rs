@@ -80,7 +80,7 @@ fn buffers_have_the_documented_size_and_range() {
     for (t, g) in f.time.iter().zip(&f.form) {
         assert!(t.iter().all(|v| v.is_finite()) && t[0] <= YEAR && t[1] >= 0.0 && t[2].abs() <= 1.0, "{t:?}");
         let [form, q, fill, on] = g.map(from_half);
-        assert!(form.abs() <= 0.3 && (0.0..=4.0).contains(&q) && (0.0..=1.0).contains(&on), "{g:?}");
+        assert!(form.abs() <= 0.4 && (0.0..=4.0).contains(&q) && (0.0..=1.0).contains(&on), "{g:?}");
         assert!(fill == -1.0 || (0.0..=1.0).contains(&fill), "{fill}");
     }
 }
@@ -510,8 +510,52 @@ fn relicts_keep_an_open_bed_between_two_plugs() {
     assert!(depth(old, old.sections.len() / 2) < depth(young, young.sections.len() / 2));
 }
 
+/// Fällt der alte Lauf, steht das Wasser als Kette von Tümpeln darin. In jedem
+/// Querschnitt reicht das Bett unter den Spiegel, und das Ufer hält ihn.
+#[test]
+fn falling_oxbows_hold_a_chain_of_pools() {
+    let mut scene = demo::scene(0.75).unwrap();
+    for name in ["heights", "filled"] {
+        let b = scene.buffers.get_mut(name).unwrap();
+        let h: Vec<f32> = b.f32s().unwrap();
+        let h: Vec<f32> = h.iter().enumerate().map(|(k, h)| h + 0.06 * (k % N) as f32 * CELL / 24.0).collect();
+        b.bytes = bytemuck::cast_slice(&h).to_vec();
+    }
+    let check = |scene: &Scene| {
+        let input = Input::new(scene).unwrap();
+        let sea = input.sea;
+        let f = fields(scene).unwrap();
+        for a in &f.info.arms {
+            assert_eq!(a.fill < 0.6, !a.pools.is_empty(), "{}: {}", a.index, a.fill);
+            assert!(a.pools.windows(2).all(|p| p[0].sections.end < p[1].sections.start), "{:?}", a.pools);
+            for p in &a.pools {
+                assert!(p.level > sea && p.fill < 0.75, "{}: {p:?}", a.index);
+                let line = &a.sections[p.sections.clone()];
+                for (k, s) in line.iter().enumerate() {
+                    // Kein Krater: keine Wand über dem Spiegel, auch nicht am Hang gegenüber.
+                    let (b, c) = (line[k.saturating_sub(2)].pos, line[(k + 2).min(line.len() - 1)].pos);
+                    let len = (c[0] - b[0]).hypot(c[1] - b[1]);
+                    let across = [-(c[1] - b[1]) / len, (c[0] - b[0]) / len].map(|v| 0.75 * a.width * v);
+                    let at =
+                        |sign: f32| input.sample(&input.h, s.pos[0] + sign * across[0], s.pos[1] + sign * across[1]);
+                    assert!(at(1.0).max(at(-1.0)) < p.level + 0.75, "{}: Wand über {p:?}", a.index);
+                    let floor = 0.5 * (s.rim[0] + s.rim[1]) - s.depth;
+                    assert!(floor <= p.level - oxbow::POOL_LEAST + 1e-4, "{}: Boden {floor}, {p:?}", a.index);
+                    assert!(s.rim[0].min(s.rim[1]) >= p.level - oxbow::POOL_BANK - 1e-4, "{}: {s:?} {p:?}", a.index);
+                }
+            }
+        }
+        f.info.arms.iter().map(|a| a.pools.len()).collect::<Vec<_>>()
+    };
+    let chain = check(&scene);
+    println!("Tümpel je Bogen {chain:?}");
+    assert!(chain.iter().any(|&n| n > 1));
+    let Some(root) = std::env::var_os("RR_EXPORT_ROOT") else { return };
+    println!("1337-nah {:?}", check(&Scene::load(Path::new(&root).join("1337-nah")).unwrap()));
+}
+
 /// Am Fluss trägt die Form nie tiefer ab als bis knapp über seinen Spiegel, auch
-/// wenn der höher läge als die Aue.
+/// wenn der höher läge als die Aue. Ausgenommen sind Tümpel: sie haben ihren eigenen.
 #[test]
 fn mean_form_stays_above_the_river() {
     let scene = &world().0;
@@ -520,7 +564,8 @@ fn mean_form_stays_above_the_river() {
     let nodes = belt_nodes(scene).unwrap();
     let banks = lobes::lobes(N, CELL, YEAR, &age, &vec![false; N * N], |_| WIDTH);
     let flat = vec![[0.0; 2]; N * N];
-    let ground = oxbow::Ground { depth_per_width: 0.0021 * 24.0, slope: &flat, width: WIDTH };
+    let dry = vec![f32::INFINITY; N * N];
+    let ground = oxbow::Ground { depth_per_width: 0.0021 * 24.0, slope: &flat, width: WIDTH, flowing: &dry };
     let (arms, _) = oxbow::arms(scene, &input, |_| None, &nodes, ground).unwrap();
     let bows = oxbow::rasterize(&input, 2 * N, &arms);
     let surface = form::Surface::new(&input, &banks, &bows, &vec![[0.0; 2]; N * N], &vec![0.0; N * N], YEAR);
@@ -529,7 +574,7 @@ fn mean_form_stays_above_the_river() {
         let level: Vec<f32> = (0..N * N).map(|k| 6.0 - 0.01 * (k % N) as f32 * CELL + lift).collect();
         let form =
             form::mean_form(&input, &surface, &bows, [&level, &vec![0.0; N * N]], &vec![0.0; 4 * N * N], YEAR, WIDTH);
-        for (k, v) in form.iter().enumerate() {
+        for (k, v) in form.iter().enumerate().filter(|(k, _)| bows[*k].pool() == 0.0) {
             let ground = sample2(&smooth, N, k);
             let lowest = ground.min(sample2(&level, N, k) + form::ABOVE_RIVER);
             assert!(ground + v >= lowest - 1e-5, "Spiegel {lift}, Texel {k}: {} unter {lowest}", ground + v);
@@ -560,7 +605,8 @@ fn relief_is_neutral_on_average() {
         means.sort_by(f32::total_cmp);
         let q = |p: f32| means[((means.len() - 1) as f32 * p) as usize];
         println!("{name}: Fenstermittel p90 {:.4} p99 {:.4} max {:.4}", q(0.9), q(0.99), q(1.0));
-        assert!(q(0.99) < 0.04 && q(1.0) < 0.1, "{name}");
+        // Das Größte sind die Betten der Altarme: dort soll die Aue tiefer liegen.
+        assert!(q(0.99) < 0.05 && q(1.0) < 0.12, "{name}");
     }
 }
 

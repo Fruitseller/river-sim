@@ -161,14 +161,25 @@ fn statistics(scene: &Scene, f: &AueFields) -> Result<(), Any> {
         class(0.6, 0.85),
         class(0.85, 2.0)
     );
-    println!("  Zeugen (offenes Bett in voller Breite): Nr. · Alter · Länge (b) · Mitte xz · Spiegel · Stärke");
-    for a in info.arms.iter().filter(|a| a.relict > 0.3) {
+    println!(
+        "  Mit Wasser: Nr. · Alter · Breite, Länge (b) · Mitte xz · Zeuge · Tümpel (Länge in b, Spiegel, Verlandung)"
+    );
+    for a in info.arms.iter().filter(|a| !a.pools.is_empty()) {
         let mid = a.sections[a.sections.len() / 2].pos.map(|v| v * w.cell);
         let xz = [0, 1].map(|c| w.grid_origin[c] + mid[c]);
-        let length = 0.5 * a.sections.len() as f32 / a.width;
+        let widths = |sections: usize| 0.5 * sections as f32 / a.width;
+        let length = widths(a.sections.len());
+        let pools: Vec<String> =
+            a.pools.iter().map(|p| format!("{:.1} {:.2} {:.2}", widths(p.sections.len()), p.level, p.fill)).collect();
         println!(
-            "    {:3} · {:5.0} · {length:.1} · ({:.1}, {:.1}) · {:.2} · {:.1}",
-            a.index, a.age, xz[0], xz[1], a.level, a.relict
+            "    {:3} · {:5.0} · {:.2} × {length:.1} · ({:.1}, {:.1}) · {:.1} · {}",
+            a.index,
+            a.age,
+            a.width / info.width,
+            xz[0],
+            xz[1],
+            a.relict,
+            pools.join(" | ")
         );
     }
     println!("{}", check::check(scene, &Shape::new(f), f)?);

@@ -7,7 +7,7 @@ use super::{AueFields, CHRON_SIZE};
 use crate::channel::{lerp, smoothstep};
 
 pub const HUB: f32 = 0.055;
-pub const AMP_MAX: f32 = 0.085;
+pub const AMP_MAX: f32 = 0.115;
 pub const SLOPE: f32 = 0.45;
 pub const LAND: f32 = 0.38;
 pub const RIVER: f32 = 0.28;
@@ -21,7 +21,7 @@ pub const AGE_SPAN: f32 = 3.54;
 pub const OLD_KEEP: f32 = 0.22;
 pub const OLD_WIDEN: f32 = 0.9;
 pub const OLD_LEVELS: f32 = 1.2;
-pub const EDGE: f32 = 0.06;
+pub const EDGE: f32 = 0.085;
 pub const ARM_FROM: f32 = 1.0;
 pub const ARM_TO: f32 = 1.9;
 pub const SCARP_FROM: f32 = 0.02;
@@ -62,9 +62,10 @@ pub fn age01(age: f32) -> f32 {
 }
 
 /// Boden zwischen zwei Wällen im Abstand `gap` (Kanalbreiten): dicht stehende trennt
-/// eine tiefe Senke, weite eine flache Ebene.
+/// eine tiefe Senke, weite ein breiter, flacherer Boden. Flacher als für ein Mittel von
+/// 0 nötig: das gleicht `form::mean_form` über zwei Kanalbreiten aus.
 pub fn floor(gap: f32) -> f32 {
-    -(FLOOR / gap.max(FLOOR))
+    -(FLOOR / gap.max(FLOOR)).sqrt()
 }
 
 fn wall_bump(t: f32, old: f32) -> f32 {
@@ -72,7 +73,7 @@ fn wall_bump(t: f32, old: f32) -> f32 {
 }
 
 fn wall_girth(hub: f32) -> f32 {
-    hub.sqrt().clamp(0.75, 1.35)
+    hub.sqrt().clamp(0.7, 1.6)
 }
 
 /// Profil −1…1 und Höhe gegenüber dem Mittel zu einer Phase der Stufe `level`.
@@ -172,7 +173,7 @@ pub fn aue_at(fields: &AueFields, xz: [f32; 2], px: f32) -> Aue {
     let amp = (HUB * hub).min(AMP_MAX).min(2.0 * SLOPE * widest / std::f32::consts::PI);
     let spacing = spacing0 * level.exp2();
     let resolved = smoothstep(0.7, 1.0, spacing / need);
-    let whole = smoothstep(0.8 * texel, 1.8 * texel, apart);
+    let whole = smoothstep(1.1 * texel, 2.2 * texel, apart);
     let sure = smoothstep(0.0, 0.5, hub);
     let line = lerp(a[0], b[0], t) * sure * resolved * whole * solid;
     let ridge = line * lerp(1.0, OLD_KEEP, old);

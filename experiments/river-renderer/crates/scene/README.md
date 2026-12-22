@@ -43,8 +43,10 @@ dasselbe in Rust.
    geteilt durch die Länge der Linie: die Strecke, um die das Ufer wanderte. Jahre je
    Strecke sind sein Tempo. Wo es schnell ging, stehen die Wälle weit auseinander und
    bleiben flach; wo das Ufer stand, wuchs ein hoher. Dazu streut jedes Hochwasser um
-   sich selbst. Abstand 0,2–2 Kanalbreiten, Mittel gut eine halbe (Strick et al. 2018).
-4. *Auslaufen und Gabeln.* Der Weg schwankt entlang der Linie um 0,1 Breiten (weniger
+   sich selbst. Abstand 0,24–2,4 Kanalbreiten, Mittel gut eine halbe (Strick et al.
+   2018). In jedem Satz überragt ein Wall die anderen; neben hohen Wällen liegen breite
+   Senken.
+4. *Auslaufen und Gabeln.* Der Weg schwankt entlang der Linie um 0,15 Breiten (weniger
    als der Lagefehler der Sim): Nachbarn laufen zusammen und auseinander. Schwache Wälle
    brechen ab und setzen neu an, starke laufen durch.
 5. *Keine Ringe.* Schließt sich eine Linie im Lappen, entfällt der Wall, und die
@@ -58,10 +60,18 @@ dasselbe in Rust.
 8. *Alter.* Alte Wälle sind niedriger, breiter und weniger: die schwachen liegen unter
    dem Auelehm.
 9. *Altarme* (`oxbow.rs`). Vom heutigen Fluss rückwärts löscht jedes Bett, was älter
-   ist und unter ihm liegt. Übrig bleiben Bögen ab 2,5 Kanalbreiten Länge, mit steilem
-   Prallufer außen und flachem Gleithang innen. Bögen des Hauptflusses bis 9000 Jahre auf
-   ebenem Grund bleiben als *Zeugen* offen (`relict`): Bett in voller Breite unter EINEM
-   Spiegel (`Arm::level`), beide Enden verlandet.
+   ist und unter ihm liegt; überschüttete Lücken bis eine Breite zerteilen einen Lauf
+   nicht. Übrig bleiben Bögen ab 2,5 Kanalbreiten Länge, mit steilem Prallufer außen und
+   flachem Gleithang innen. Bögen des Hauptflusses bis 9000 Jahre, die nicht quer am Hang
+   liegen, bleiben als *Zeugen* offen (`relict`), im Wasser so breit wie der heutige Fluss.
+   Offene Bögen tragen Tümpel (`Arm::pools`), jeder unter EINEM Spiegel: ein ebener Bogen
+   einen, ein fallender eine Kette mit Schwellen dazwischen; wo der Bogen einen Hang quert,
+   steht keiner, sonst schnitte das Wasser dort eine Wand. Auch im Bett eines heutigen
+   Flusses steht keiner; ein Tümpel daneben hat Anschluss und nimmt dessen Spiegel an. Zugesichert: die Bereiche
+   sind sortiert und überlappen nicht, der Boden liegt überall mindestens 0,05 unter dem
+   Spiegel, das niedrigere Ufer höchstens 0,05 darunter, kein Spiegel auf Meereshöhe.
+   `fill` < 0,6 heißt genau: es gibt mindestens einen Tümpel. Narben über 14 000 Jahre, die auch
+   die Sim eingeebnet hat, liegen unter Auelehm und fehlen.
 10. *Mittelneutral.* Über gut zwei Kanalbreiten gemittelt heben und senken die Bänke
     nichts. Am Fluss und an stehendem Wasser bleibt das Trockene über dessen Spiegel.
 
