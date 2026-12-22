@@ -33,6 +33,11 @@ struct Frame {
     /// Nummer im GPU-Timer.
     serial: Option<u64>,
     gpu: Option<FrameTimes>,
+    /// Rechenzeit des Hauptfadens. Weit unter `gap` minus Warten: Er stand still, gerechnet
+    /// hat jemand anders.
+    ran: f64,
+    /// Baut der Worker gerade einen Stand?
+    building: bool,
 }
 
 pub struct Journal {
@@ -42,6 +47,8 @@ pub struct Journal {
     started: Instant,
     /// Beginn des laufenden Bilds.
     begun: Option<Instant>,
+    /// Rechenzeit des Hauptfadens bis dahin.
+    ran: Duration,
     current: Frame,
     count: u64,
     past: VecDeque<Frame>,
@@ -67,6 +74,7 @@ impl Journal {
             path,
             started: now,
             begun: None,
+            ran: Duration::ZERO,
             current: Frame::default(),
             count: 0,
             past: VecDeque::new(),
@@ -119,6 +127,11 @@ impl Journal {
         self.current.events.push(what.into());
     }
 
+    /// Rechnet der Worker während des laufenden Bilds?
+    pub fn building(&mut self, building: bool) {
+        self.current.building = building;
+    }
+
     /// CPU-Abschnitt des laufenden Bilds.
     pub fn stage(&mut self, name: &'static str, took: Duration) {
         self.current.cpu.push((name, ms(took)));
@@ -152,6 +165,8 @@ impl Journal {
     /// Beginn eines Bilds. Liefert die Dauer des vorigen.
     pub fn begin(&mut self, now: Instant) -> Option<Duration> {
         let gap = self.begun.replace(now).map(|t| now - t);
+        let ran = thread_time();
+        self.current.ran = ms(ran.saturating_sub(std::mem::replace(&mut self.ran, ran)));
         if let Some(gap) = gap {
             self.finish(ms(gap), now);
         }
@@ -253,7 +268,10 @@ fn slow_line<'a>(frames: impl Iterator<Item = &'a Frame> + Clone) -> String {
     let last = frames.clone().last().expect("mindestens das Bild selbst");
     let known: f64 = last.cpu.iter().map(|c| c.1).sum();
     let mut line = format!("LANGSAM Bild {}: {:.0} ms | CPU {}", last.number, last.gap, top(&last.cpu));
-    line += &format!(", außerhalb {:.0}", (last.gap - known).max(0.0));
+    line += &format!(", außerhalb {:.0}, davon gerechnet {:.1}", (last.gap - known).max(0.0), last.ran);
+    if last.building {
+        line += ", Worker rechnet";
+    }
     line += " | GPU";
     for f in frames.clone() {
         let Some(gpu) = &f.gpu else {
@@ -306,6 +324,21 @@ pub fn describe(v: &mut [f64]) -> String {
 pub fn quantile(v: &mut [f64], q: f64) -> f64 {
     v.sort_by(f64::total_cmp);
     v.get((v.len().saturating_sub(1) as f64 * q).round() as usize).copied().unwrap_or(0.0)
+}
+
+/// Rechenzeit des rufenden Fadens, ohne Warten und Verdrängung.
+fn thread_time() -> Duration {
+    #[cfg(target_os = "macos")]
+    {
+        unsafe extern "C" {
+            fn clock_gettime_nsec_np(clock: u32) -> u64;
+        }
+        const THREAD_CPUTIME: u32 = 16;
+        // Kennt keine Zeiger, liefert bei unbekannter Uhr 0.
+        Duration::from_nanos(unsafe { clock_gettime_nsec_np(THREAD_CPUTIME) })
+    }
+    #[cfg(not(target_os = "macos"))]
+    Duration::ZERO
 }
 
 pub fn ms(d: Duration) -> f64 {

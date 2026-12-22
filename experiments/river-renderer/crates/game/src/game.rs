@@ -398,6 +398,7 @@ impl Game {
         let gap = self.journal.begin(now).unwrap_or(Duration::from_millis(16));
         self.journal.stage("Warten auf die Bildfläche", waited);
         self.log.frame(gap, self.building > 0);
+        self.journal.building(self.building > 0);
         let since = Instant::now();
         self.receive();
         self.journal.stage("Pakete und Tausch", since.elapsed());
