@@ -73,8 +73,10 @@ fn terrain_point(q: vec2<f32>) -> TerrainPoint {
     let old = vec3<f32>(xz.x, textureSampleLevel(old_height, samp_linear, sim_uv(xz), lod).r, xz.y)
         + relief_read(old_world_disp, old_clip_disp, xz, relief_coord(xz, 0.7 * spacing, true)).xyz;
     let up = textureSampleLevel(old_step, samp_linear, sim_uv(xz), 0.0).xyz;
-    let left = 1.0 - frame.settle.xy;
-    return TerrainPoint(mix(now, old, left.x), xz, v.xzw + left.x * up,
+    let left = 1.0 - settle_at(xz).xy;
+    // Wo ein Ort weiter ist als sein Nachbar, neigt sich die Fläche dazwischen.
+    let tilt = vec3<f32>(0.0, (now.y - old.y - up.x) * settle_slope(xz));
+    return TerrainPoint(mix(now, old, left.x), xz, v.xzw + left.x * up + tilt,
         mix(now, old, left.y) + vec3<f32>(0.0, v.y + left.y * up.x, 0.0));
 }
 
@@ -158,7 +160,16 @@ fn fs_main(in: VsOut) -> GBufferOut {
     // Schärfer, wie das TAAU auflöst (`lod_bias`).
     let sharper = exp2(lod_bias());
     let foot = max(sqrt(abs(ax.x * ay.y - ax.y * ay.x)), major / 3.0) * sharper;
+    let left = 1.0 - settle_at(in.xz).x;
     var c = relief_coord(in.xz, 0.9 * foot, false);
+    // Der vorige Stand hat eigene Fenster. Wie fein das Relief hier steht, gleitet mit, sonst
+    // schaltete der Tausch die Schärfe um, wenn die Kamera inzwischen weiter ist.
+    var c_old = c;
+    var texel = relief_texel(c);
+    if (left > 0.0) {
+        c_old = relief_coord(in.xz, 0.9 * foot, true);
+        texel = mix(texel, relief_texel(c_old), left);
+    }
     let px = distance(frame.camera_pos.xyz, in.world) * pixel_angle() * sharper;
     // Das Relief liegt in der Aufsicht: an einer Wand deckt ein Texel `stretch`-mal so
     // viel Höhe wie Breite, sein feines Muster stünde als senkrechte Schliere. Dort
@@ -168,19 +179,23 @@ fn fs_main(in: VsOut) -> GBufferOut {
     var stretch = 1.0;
     if (sw_on(SW_SURFACE_SPACE)) {
         stretch = clamp(length(cross(dx, dy)) / max(abs(ax.x * ay.y - ax.y * ay.x), 1e-12), 1.0, 16.0);
-        lost = smoothstep(1.4, 3.5, relief_texel(c) * stretch / px);
-        c = relief_coord(in.xz, relief_texel(c) * mix(1.0, clamp(0.4 * stretch, 1.0, 4.0), lost), false);
+        lost = smoothstep(1.4, 3.5, texel * stretch / px);
+        let coarser = mix(1.0, clamp(0.4 * stretch, 1.0, 4.0), lost);
+        c = relief_coord(in.xz, relief_texel(c) * coarser, false);
+        texel = relief_texel(c);
+        if (left > 0.0) {
+            c_old = relief_coord(in.xz, relief_texel(c_old) * coarser, true);
+            texel = mix(texel, relief_texel(c_old), left);
+        }
     }
 
     var light = relief_read(world_light, clip_light, in.xz, c);
     var alb = relief_read(world_albedo, clip_albedo, in.xz, c);
     var w = relief_read(world_weights, clip_weights, in.xz, c);
-    let left = 1.0 - frame.settle.x;
     if (left > 0.0) {
-        let at = relief_coord(in.xz, relief_texel(c), true);
-        light = mix(light, relief_read(old_world_light, old_clip_light, in.xz, at), left);
-        alb = mix(alb, relief_read(old_world_albedo, old_clip_albedo, in.xz, at), left);
-        w = mix(w, relief_read(old_world_weights, old_clip_weights, in.xz, at), left);
+        light = mix(light, relief_read(old_world_light, old_clip_light, in.xz, c_old), left);
+        alb = mix(alb, relief_read(old_world_albedo, old_clip_albedo, in.xz, c_old), left);
+        w = mix(w, relief_read(old_world_weights, old_clip_weights, in.xz, c_old), left);
     }
     var n = normalize(light.xyz);
     var albedo = alb.rgb * alb.rgb;
@@ -212,7 +227,7 @@ fn fs_main(in: VsOut) -> GBufferOut {
             let ds = step_ / strata_period();
             let beds = bed_forms(vec2<f32>(at.s + ds, at.s - ds), in.world.xz, massive, soft_y);
             let thick = beds.thick.x;
-            let k = w.r * wall * (1.0 - beds_baked(thick, 3.0 * relief_texel(c) * steep)) * resolves(thick, soft_y);
+            let k = w.r * wall * (1.0 - beds_baked(thick, 3.0 * texel * steep)) * resolves(thick, soft_y);
             let tilt = clamp((beds.d.x - beds.d.y) / (2.0 * step_), -1.2, 1.2);
             n = normalize(n - vec3<f32>(0.0, tilt * k, 0.0));
             // Unter einem Vorsprung liegt Schatten, die Fuge ist dunkel.
@@ -227,7 +242,7 @@ fn fs_main(in: VsOut) -> GBufferOut {
                 cut = mix(cut, gully_cut(textureSampleLevel(old_maps, samp_linear, uv, 0.0)), left);
             }
             let rest = w.r * wall * ledge.live * (1.0 - smoothstep(0.10, 0.50, cut))
-                * (1.0 - 0.8 * resolves(0.30, 3.0 * relief_texel(c) * steep));
+                * (1.0 - 0.8 * resolves(0.30, 3.0 * texel * steep));
             if (rest > 0.02) {
                 let rise = LEDGE * (ledge_profile(ledge.s + ds, ledge.foot, soft_y) - ledge_profile(ledge.s - ds, ledge.foot, soft_y)) / (2.0 * step_);
                 n = normalize(n - vec3<f32>(0.0, clamp(rise, -1.0, 1.0) * rest, 0.0));
