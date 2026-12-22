@@ -40,6 +40,7 @@ struct Aue {
     on: f32,              // Deckung 0…1 (Bank oder Altarm; im heutigen Fluss und am Steilhang 0)
     age: f32,             // Jahre seit der Ablagerung, im Altarm-Bett seit dem Abschnüren
     ridge: f32,           // −1 Senke … +1 Kamm, nach Auflösung, Bruch und Alter geblendet
+    line: f32,            // wie ridge, aber ohne das Verflachen mit dem Alter: für Material und Bewuchs
     amp: f32,             // Hub Kamm–Senke (Welt-Y), ungeblendet
     young_dir: vec2<f32>, // zur jüngeren Seite (dort lag der Lauf); 0, wo alles gleich alt ist
     disc: f32,            // Abstand zur Grenze gegen einen anderen Lappen (Welt): + ältere Seite, − jüngere, ab ±1 gekappt
@@ -124,7 +125,8 @@ fn aue_at(xz: vec2<f32>, px: f32) -> Aue {
     let alive = mix(1.0, AUE_BURY_KEEP, smoothstep(AUE_BURY_FROM, AUE_BURY_TO, a.age));
     // Ein Wall ohne Höhe (Lage unbekannt) ist auch für Material und Bewuchs keiner.
     let sure = smoothstep(0.0, 0.6, r.y);
-    a.ridge = r.x * sure * resolved * whole * alive * solid;
+    a.line = r.x * sure * resolved * whole * solid;
+    a.ridge = a.line * alive;
     return a;
 }
 

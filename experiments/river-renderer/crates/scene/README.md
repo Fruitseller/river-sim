@@ -22,10 +22,11 @@ Gelesen wird nur über `shaders/common/aue.wgsl` (Gruppe 1, Bindungen 5–7):
 ```wgsl
 fn aue_at(xz: vec2<f32>, px: f32) -> Aue   // px = Bildpunkt in Welt, 0 = Auflösung des Höhenfelds
 fn aue_relief(xz: vec2<f32>) -> f32        // Welt-Y, vor channel_carve addieren
-struct Aue { on, age, ridge, amp, young_dir, disc, scarp, oxq, oxbow, fill, w_near }
+struct Aue { on, age, ridge, line, amp, young_dir, disc, scarp, oxq, oxbow, fill, w_near }
 ```
 
-Die Datei fragt keine Schalter ab, das tut der Aufrufer. `src/floodplain/read.rs`
+`ridge` verflacht mit dem Alter (nach 12.000 Jahren auf 0,35), `line` nicht: das Relief
+nimmt `ridge`, Material und Bewuchs nehmen `line`. Die Datei fragt keine Schalter ab, das tut der Aufrufer. `src/floodplain/read.rs`
 rechnet dasselbe in Rust.
 
 **Wie aus dem Alter Uferlinien werden** (`src/floodplain/lobes.rs`):

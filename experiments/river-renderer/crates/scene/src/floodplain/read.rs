@@ -28,6 +28,7 @@ pub struct Aue {
     pub on: f32,
     pub age: f32,
     pub ridge: f32,
+    pub line: f32,
     pub amp: f32,
     pub young_dir: [f32; 2],
     pub disc: f32,
@@ -121,8 +122,24 @@ pub fn aue_at(fields: &AueFields, xz: [f32; 2], px: f32) -> Aue {
     let alive = lerp(1.0, BURY_KEEP, smoothstep(BURY_FROM, BURY_TO, age));
     // Ein Wall ohne Höhe (Lage unbekannt) ist auch für Material und Bewuchs keiner.
     let sure = smoothstep(0.0, 0.6, lerp(a[1], b[1], t));
-    let ridge = lerp(a[0], b[0], t) * sure * resolved * whole * alive * solid;
-    Aue { on, age, ridge, amp, young_dir, disc, scarp, oxq, oxbow, fill: fill.clamp(0.0, 1.0), w_near, level, spacing }
+    let line = lerp(a[0], b[0], t) * sure * resolved * whole * solid;
+    let ridge = line * alive;
+    Aue {
+        on,
+        age,
+        ridge,
+        line,
+        amp,
+        young_dir,
+        disc,
+        scarp,
+        oxq,
+        oxbow,
+        fill: fill.clamp(0.0, 1.0),
+        w_near,
+        level,
+        spacing,
+    }
 }
 
 /// Höhenbeitrag (Welt-Y), vor `channel_carve` zu addieren.
