@@ -514,10 +514,12 @@ fn ten_takeovers_do_not_grow() {
         renderer::memory::driver_bytes(&t.gpu.device).unwrap_or(0) / 1_000_000
     };
     let (mut after, mut peak) = (vec![megabytes(&t)], 0);
+    let mut memory = scene::Memory::default();
     for k in 1..=10 {
         let (switches, shaders) = (t.r.switches.clone(), renderer::resources::shaders());
         let (next, carry) = (islands(&dir, k % 2 * 2), Some(t.r.carry()));
-        let next = Renderer::following(&t.gpu, next, switches, &shaders, Offscreen::FORMAT, SIZE, carry).unwrap();
+        let next =
+            Renderer::following(&t.gpu, next, switches, &shaders, Offscreen::FORMAT, SIZE, carry, &mut memory).unwrap();
         peak = peak.max(megabytes(&t));
         drop(std::mem::replace(&mut t.r, next));
         t.frame(&camera);
