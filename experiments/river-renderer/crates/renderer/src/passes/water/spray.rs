@@ -15,7 +15,8 @@ pub struct Spray {
     pipeline: wgpu::RenderPipeline,
     /// Je Stand der Farbstoffe (`Sim::carried`) eine Gruppe.
     groups: [wgpu::BindGroup; 2],
-    count: u32,
+    /// Teilchen dieses Stands, und samt denen des vorigen dahinter.
+    count: [u32; 2],
 }
 
 impl Spray {
@@ -27,12 +28,16 @@ impl Spray {
         sampler: &wgpu::Sampler,
     ) -> anyhow::Result<Option<Spray>> {
         let device = init.device;
-        let emitters: Vec<Emitter> = init.fields.list("spray_emitters");
+        let mut emitters: Vec<Emitter> = init.fields.list("spray_emitters");
+        let own = emitters.len();
+        // Die Quellen des vorigen Stands klingen beim Übergang aus: negative Stärke.
+        let past = init.carry.iter().flat_map(|c| &c.spray);
+        emitters.extend(past.map(|e| Emitter { strength: -e.strength, ..*e }));
         let particles: Vec<[u32; 2]> = emitters
             .iter()
             .enumerate()
             .flat_map(|(k, e)| {
-                let n = (COUNT[e.kind as usize] * e.strength).ceil() as u32;
+                let n = (COUNT[e.kind as usize] * e.strength.abs()).ceil() as u32;
                 (0..n).map(move |i| [k as u32, i])
             })
             .collect();
@@ -47,7 +52,7 @@ impl Spray {
             })
         };
         let emitters = storage("spray emitters", bytemuck::cast_slice(&emitters));
-        let count = particles.len() as u32;
+        let count = [particles.iter().filter(|p| p[0] < own as u32).count(), particles.len()].map(|n| n as u32);
         let particles = storage("spray particles", bytemuck::cast_slice(&particles));
         let buffer = |binding| wgpu::BindGroupLayoutEntry {
             binding,
@@ -126,7 +131,7 @@ impl Spray {
         if ctx.switches.on("water_spray") {
             pass.set_pipeline(&self.pipeline);
             pass.set_bind_group(3, &self.groups[carried], &[]);
-            pass.draw(0..4, 0..self.count);
+            pass.draw(0..4, 0..self.count[(ctx.uniforms.settle.y < 1.0) as usize]);
         }
     }
 }

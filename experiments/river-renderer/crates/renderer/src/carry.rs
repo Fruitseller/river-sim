@@ -18,13 +18,15 @@ pub struct Carry {
     pub ground: Option<GroundCarry>,
     /// Spiegel und Ufer, s. `fields::past_water`.
     pub water: Option<WaterCarry>,
+    /// Quellen der Gischt; sie klingen beim Übergang aus.
+    pub spray: Vec<scene::channel::Emitter>,
     /// Wasser, das nach einem Strich noch unterwegs ist.
     pub live: Option<crate::fields::live::Changes>,
 }
 
 impl Carry {
     pub(crate) fn of(world: &scene::World) -> Carry {
-        Carry { world: world.clone(), flora: None, ground: None, water: None, live: None }
+        Carry { world: world.clone(), flora: None, ground: None, water: None, spray: Vec::new(), live: None }
     }
 
     /// Derselbe Ausschnitt, nicht früher. Ob es dieselbe Welt ist (Neu, Laden), weiß nur der Aufrufer.

@@ -14,7 +14,7 @@ struct Emitter {
     kind: f32,        // 0 Fall, 1 Aufschlag, 2 Felsküste
     dir: vec2<f32>,
     width: f32,
-    strength: f32,
+    strength: f32,    // negativ: Quelle des vorigen Stands
 }
 
 @group(3) @binding(0) var<storage, read> emitters: array<Emitter>;
@@ -60,8 +60,14 @@ fn running(e: Emitter) -> f32 {
     if (e.kind == 2.0) {
         return 1.0;
     }
-    let there = select(1.0, frame.settle.x, gliding() && past_at(e.pos.xz).x <= NO_WATER);
-    return there * front_at(e.pos.xz).fine;
+    return front_at(e.pos.xz).fine;
+}
+
+// Beim Übergang klingen die alten Quellen aus, während die neuen einsetzen. Dieselbe Quelle in
+// beiden Ständen hat dieselbe Startzahl: ihre Teilchen liegen übereinander, zu sehen ist nichts.
+fn share_of(old: bool, xz: vec2<f32>) -> f32 {
+    let s = settle_at(xz).x;
+    return select(s, 1.0 - s, old);
 }
 
 // Luftbewegung an einem Punkt der Schwade (Welt/s). In der Schlucht kanalisiert: unter
@@ -88,7 +94,12 @@ fn vs_main(@builtin(vertex_index) corner: u32, @builtin(instance_index) k: u32) 
     var o: VsOut;
     o.pos = vec4<f32>(0.0, 0.0, -1.0, 1.0);
     let p = particles[k];
-    let e = emitters[p.x];
+    var e = emitters[p.x];
+    let share = share_of(e.strength < 0.0, e.pos.xz);
+    e.strength = abs(e.strength);
+    if (share <= 0.0) {
+        return o;
+    }
     // Weit außerhalb des Bilds lohnt keine Bahn.
     let origin = frame.view_proj * vec4<f32>(e.pos, 1.0);
     if (origin.w < -4.0 || any(abs(origin.xy) > vec2<f32>(1.3 * abs(origin.w) + 6.0))) {
@@ -168,7 +179,7 @@ fn vs_main(@builtin(vertex_index) corner: u32, @builtin(instance_index) k: u32) 
         radius = mix(0.006, 0.020, s.y * s.y);
         alpha = select(0.16, 0.24, plunge) * smoothstep(0.0, 0.05, t) * (1.0 - smoothstep(0.85, 1.0, t));
     }
-    alpha *= smoothstep(0.0, 0.25, strength) * select(step(s.w, 0.25 + 0.75 * strength), 1.0, mist) * sw(SW_WATER_SPRAY);
+    alpha *= smoothstep(0.0, 0.25, strength) * select(step(s.w, 0.25 + 0.75 * strength), 1.0, mist) * share * sw(SW_WATER_SPRAY);
     let clip = frame.view_proj * vec4<f32>(at, 1.0);
     if (alpha < 0.002 || clip.w < frame.camera_pos.w) {
         return o;
