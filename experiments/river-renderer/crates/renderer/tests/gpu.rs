@@ -1124,6 +1124,16 @@ fn gust_fronts_move_with_the_wind() {
     // Die Böe ist ein Feld von einigen Einheiten Tiefe und nach hinten vorbei …
     let (body, tail) = (mean(&|f| (2.0..4.0).contains(&f)), mean(&|f| (8.0..11.0).contains(&f)));
     assert!(body > 0.2 * behind && tail < 0.5 * body, "Tiefe: vorn {behind}, 2–4 {body}, 8–11 {tail}");
+    // Nirgends eine Naht: auf Linien längs des Winds, alle 0,02 Einheiten, springt nichts.
+    let line = |k: usize| {
+        let (along, across) = ((k % 4000) as f32 * 0.02 - 40.0, (k / 4000) as f32 * 7.0 - 24.0);
+        [along * DIR[0] - across * DIR[1], along * DIR[1] + across * DIR[0], 0.0, 10.0]
+    };
+    let lines = run_points(&t, WIND_PROBE, &(0..8 * 4000).map(line).collect::<Vec<_>>());
+    let calm = |w: &[f32; 4]| w[2] < 0.02 && w[0].abs() > 1.0;
+    let steps = lines.chunks(4000).flat_map(|l| l.windows(2)).filter(|p| calm(&p[0]) && calm(&p[1]));
+    let jump = steps.map(|p| (p[1][1] - p[0][1]).abs()).fold(0.0, f32::max);
+    assert!(jump < 0.1, "Naht im Böenfeld: Sprung {jump}");
     // … ihre Vorderkante blitzt nur dahinter auf, nie davor.
     let edge = run_points(&t, EDGE_PROBE, &points(0.0, 10.0));
     assert!(edge.iter().all(|w| w[0] > -1.3 || w[2] == 0.0), "Blitz vor der Front");

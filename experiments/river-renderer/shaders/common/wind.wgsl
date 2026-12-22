@@ -27,6 +27,7 @@
 const WIND_CROWN: f32 = 0.25;
 const WIND_RISE: f32 = 0.8;      // Breite der Vorderkante (Einheiten)
 const WIND_TAIL: f32 = 4.0;      // Auslauf der Böe dahinter: nach 2 Einheiten 0,61, nach 5 noch 0,29
+const WIND_END: f32 = 12.0;      // dahinter weht nur noch der Grundwind
 const WIND_FLASH: f32 = 1.6;     // Auslauf der Vorderkante (`wind_edge`)
 
 struct Wind {
@@ -97,17 +98,18 @@ fn wind_at(xz: vec2<f32>, height: f32, t: f32) -> Wind {
     let cell = i32(floor(q / WIND_FRONT_GAP));
     var gust = 0.0;
     var front = 1e3;
-    var nearest = cell;
     for (var k = cell - 1; k <= cell + 2; k++) {
         let f = wind_front(k, axes.y);
         let behind = f.at - q;
-        gust = max(gust, f.strength * smoothstep(-WIND_RISE, 0.0, behind) * exp(-max(behind, 0.0) / WIND_TAIL));
-        if (abs(behind) < abs(front)) {
-            front = behind;
-            nearest = k;
+        if (behind > -WIND_RISE && behind < WIND_END) {
+            // Jede Front bringt ihre eigenen Flecken mit: gemeinsam gemalt stünde auf halbem
+            // Weg zwischen zweien eine gerade Naht.
+            let body = smoothstep(-WIND_RISE, 0.0, behind) * exp(-max(behind, 0.0) / WIND_TAIL)
+                * smoothstep(WIND_END, 0.6 * WIND_END, behind);
+            gust = max(gust, f.strength * body * wind_paws(behind, axes.y, k));
         }
+        front = select(front, behind, abs(behind) < abs(front));
     }
-    gust *= wind_paws(max(front, 0.0), axes.y, nearest);
     let turn = vec2<f32>(cos(flow.b), sin(flow.b));
     var w: Wind;
     w.dir = vec2<f32>(WIND_DIR.x * turn.x - WIND_DIR.y * turn.y, WIND_DIR.x * turn.y + WIND_DIR.y * turn.x);
