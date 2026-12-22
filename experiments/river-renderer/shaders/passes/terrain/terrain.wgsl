@@ -224,14 +224,15 @@ fn fs_main(in: VsOut) -> GBufferOut {
     }
 
     let snow = min(albedo.r, albedo.g) > 0.42;
-    // Böe auf der Wiese, auch wo kein Halm mehr steht. Grün genug heißt Wiese: Rohboden,
-    // Schlick und Sand legen sich nicht.
+    // Böe auf der Wiese, auch wo kein Halm mehr steht. Grün genug und flach heißt Wiese: Rohboden,
+    // Schlick und Sand legen sich nicht, dünner Rasen auf einer Felskuppe auch nicht.
     var rough = alb.a;
     var gusty = false;
-    let turf = (1.0 - w.r) * (1.0 - w.g) * smoothstep(0.78, 0.90, albedo.g / max(albedo.r, 1e-4)) * select(1.0, 0.0, snow);
+    let turf = (1.0 - smoothstep(0.05, 0.35, w.r)) * (1.0 - w.g) * smoothstep(0.82, 0.94, albedo.g / max(albedo.r, 1e-4))
+        * smoothstep(0.86, 0.95, normalize(light.xyz).y) * select(1.0, 0.0, snow);
     if (turf > 0.05 && sw_on(SW_SURFACE_GUST)) {
         let wind = wind_at(in.world.xz, MEADOW_WIND_HEIGHT, frame.time.x);
-        let flash = sw(SW_SURFACE_GUST) * turf * meadow_flash(wind);
+        let flash = sw(SW_SURFACE_GUST) * turf * meadow_flash(wind) * meadow_far(px);
         if (flash > 0.01) {
             albedo = meadow_laid(albedo, flash * meadow_silk(in.world.xz, wind.dir, px));
             rough = mix(rough, 0.6, 0.6 * flash);

@@ -20,10 +20,16 @@ fn meadow_silk(xz: vec2<f32>, dir: vec2<f32>, px: f32) -> f32 {
     return mix(0.6 + 0.8 * vnoise(q), 1.0, smoothstep(0.05, 0.20, px));
 }
 
-// Liegende Halme zeigen ihre glatte Seite: blasser und heller, wie das Laub in
-// passes/vegetation/tree.wgsl.
+// Zuschlag der Ferne: dort ist jeder Halm liegen geblieben, den die Nähe einzeln zeigt, und der
+// Streifen muss gegen das Muster einer ganzen Landschaft bestehen. Vorn steht echtes Gras: 1.
+fn meadow_far(px: f32) -> f32 {
+    return mix(1.0, 3.4, smoothstep(0.011, 0.024, px));
+}
+
+// Liegende Halme zeigen ihre glatte Seite: heller und silbriger, je stärker die Böe. Der Ton
+// bleibt grün, sonst läge ein Schleier darüber.
 fn meadow_laid(albedo: vec3<f32>, flash: f32) -> vec3<f32> {
-    let sheen = clamp(MEADOW_SILVER * flash, 0.0, 1.0);
+    let sheen = clamp(MEADOW_SILVER * flash, 0.0, 0.6);
     let light = dot(albedo, vec3<f32>(0.2126, 0.7152, 0.0722));
-    return mix(albedo, light * vec3<f32>(1.02, 1.06, 0.96), 0.8 * sheen) * (1.0 + 2.6 * sheen);
+    return mix(albedo, light * vec3<f32>(1.02, 1.06, 0.96), 0.9 * sheen) * (1.0 + 2.6 * sheen);
 }
