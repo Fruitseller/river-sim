@@ -9,13 +9,6 @@ const MEADOW_WIND_HEIGHT: f32 = 0.02;
 // Silber der Halme (0,5, `center.w` in passes/vegetation/library.rs) mal dem Mittel über ihre Höhe (0,75).
 const MEADOW_SILVER: f32 = 0.375;
 
-// Vorderkante einer Böe 0…1, `gust` enthalten. PLATZHALTER: zieht nach common/wind.wgsl um,
-// diese Fassung beim Zusammenführen löschen.
-const WIND_FLASH: f32 = 1.6;
-fn wind_edge(w: Wind) -> f32 {
-    return w.gust * smoothstep(-WIND_RISE, 0.0, w.front) * exp(-max(w.front, 0.0) / WIND_FLASH);
-}
-
 // Blitz 0…1: die Vorderkante leuchtet auf und klingt ab, ein Rest bleibt, solange die Böe weht.
 fn meadow_flash(w: Wind) -> f32 {
     return 0.20 * w.gust + 0.80 * wind_edge(w);

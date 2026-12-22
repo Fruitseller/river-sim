@@ -1,7 +1,7 @@
 // Antwort der Pflanzen auf den Wind. Was je Pflanze gleich ist (Neigung, Böe, Blitz),
 // rechnet die Auswahl (cull.wgsl) einmal; der Vertex-Shader biegt und flirrt damit.
 #import "common/frame.wgsl"
-#import "common/wind.wgsl"
+#import "common/meadow_wind.wgsl"
 #import "passes/vegetation/veg.wgsl"
 
 // Neigung in Vielfachen des Ausschlags `Hull::wind.x`, etwa −0,4…1,6. Zustandslos:
@@ -12,14 +12,6 @@ fn plant_lean(root: vec2<f32>, height: f32, hz: f32, time: f32) -> vec2<f32> {
     let before = wind_at(root, height, time - 0.25 / max(hz, 0.1));
     let ring = 0.15 * sin(TAU * hz * time + dot(root, vec2<f32>(3.1, 2.3)));
     return w.dir * ((0.25 * w.mean + w.gust * (0.8 + ring) + 0.5 * (w.gust - before.gust)));
-}
-
-// Blitz 0…1, für Kronen, Gras und den fernen Wiesenton dieselbe Kurve: die Vorderkante
-// leuchtet auf und klingt ab, ein Rest bleibt, solange die Böe weht. Zieht nach
-// common/meadow_wind.wgsl um, sobald die Datei da ist.
-fn meadow_flash(w: Wind) -> f32 {
-    let edge = smoothstep(-WIND_RISE, 0.0, w.front) * exp(-max(w.front, 0.0) / 1.6);
-    return w.gust * (0.20 + 0.80 * edge);
 }
 
 struct Stir {
