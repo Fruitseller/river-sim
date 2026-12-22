@@ -8,6 +8,26 @@ Nachbearbeitung und Bewegung (je ein Abschnitt unten).
 
 Alle Befehle aus diesem Ordner (`experiments/river-renderer/`).
 
+## Bilder
+
+Dieselbe Welt, dieselbe Kamera: links Godot, rechts dieser Renderer.
+[Auch in der Nahsicht](docs/bilder/godot-rust-nah.jpg).
+
+![Tal: links Godot, rechts Rust](docs/bilder/godot-rust-tal.jpg)
+
+| Diorama (F1) | Tal (F2) | Nah (F3) |
+| --- | --- | --- |
+| ![Diorama](docs/bilder/rust-diorama.jpg) | ![Tal](docs/bilder/rust-tal.jpg) | ![Nah](docs/bilder/rust-nah.jpg) |
+
+Zeitraffer im Spiel, 60 Jahre je Sekunde: [zeitraffer.mp4](docs/bilder/zeitraffer.mp4) (12 s,
+Bildschirmaufnahme).
+
+Standbilder: Welt 1337 im Jahr 20.000, gerendert in 3456×2104, verkleinert auf 1920 bzw.
+2 × 1200 Pixel Breite. Die Rust-Bilder zeigen den Stand `e43d5050`, der Clip einen Stand
+kurz davor. Die Godot-Bilder (Godot 4.7.2) entstanden am 21.12.2026 beim Szenen-Export und
+zeigen das Spiel bis `8988ca3b`; die neue Wiese, die weicheren Schaumkronen und die
+Kantenglättung SMAA kamen in Godot erst danach dazu.
+
 ## Bauen und testen
 
 ```sh
