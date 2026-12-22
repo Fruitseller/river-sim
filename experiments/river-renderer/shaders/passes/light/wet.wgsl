@@ -49,7 +49,7 @@ fn wet_surface(s: ptr<function, Surface>) {
             // In den tiefsten Senken und Altarmen steht es und versickert zuletzt.
             if (moist > 0.03) {
                 let a = aue_at((*s).world.xz, 0.02);
-                let low = a.on * max(smoothstep(0.45, 0.80, -a.line) * (1.0 - 0.5 * smoothstep(6000.0, 14000.0, a.age)), smoothstep(0.35, 0.70, a.oxbow));
+                let low = a.on * max(smoothstep(0.12, 0.42, -a.line) * (1.0 - 0.5 * smoothstep(6000.0, 14000.0, a.age)), smoothstep(0.35, 0.70, a.oxbow));
                 stand = smoothstep(0.25, 0.60, low * wet_at((*s).world, vec3<f32>(0.0, 1.0, 0.0), 180.0).film);
             }
         }
