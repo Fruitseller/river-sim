@@ -439,7 +439,7 @@ zeigen einen Ladezustand und rechnen am Stück.
 ### 3.8 Härteste Brocken
 
 1. **Gerinne und Aue auf der CPU.** Auf dem M4 Max 2,2 s (M0, Anhang A), auf der VM 8,5 bis 10 s.
-   `past` läuft doppelt und seriell und kostet je 0,67 s; einmal gerechnet bleiben rechnerisch
+   `past` läuft doppelt und kostet je 0,67 s; einmal gerechnet bleiben rechnerisch
    1,5 s. Die Rasterung muss nicht auf die GPU, ihre Kacheln brauchen nur 0,14 s.
 2. **Wasser ohne Einlauf.** Kein Vorbild im Code, Stabilität ungewiss.
 3. **Fluss wechselt sein Bett.** Eine Überblendung zeigt für 0,5 s zwei halbe Flüsse. Godot blendet
@@ -677,7 +677,7 @@ Abnahme M1:
 
 | Risiko | Folge | Gegenmittel |
 | --- | --- | --- |
-| Gerinne auf der CPU bleibt > 2 s | Detail hinkt weit nach | M0: 2,2 s, ohne doppeltes `past` rechnerisch 1,5 s. `past` teilen, dann `lobes` parallelisieren |
+| Gerinne auf der CPU bleibt > 2 s | Detail hinkt weit nach | M0: 2,2 s, ohne doppeltes `past` rechnerisch 1,5 s. `past` teilen, dann `lobes` weiter parallelisieren |
 | `V` sieht an wandernden Flüssen falsch aus | M2 verfehlt den Zweck | früher Versuch mit zwei Exporten derselben Welt, vor dem Umbau der Pässe |
 | Warmstart des Wassers instabil | Schwappen bei jedem Stand | Rückfall aus § 3.6 |
 | Zweiter Satz verdoppelt Speicher | kleine Macs lagern aus | Qualitätsstufe mit `channel_res` 2048, Speicher in der Diagnose zeigen |
@@ -816,19 +816,19 @@ Hochladen heißt: Texturen anlegen, füllen und warten, bis die GPU fertig ist.
 
 | Anteil | Median (ms) | |
 | --- | ---: | --- |
-| `channel`: Netz und Stationen | 50 | seriell |
-| `channel`: Altarme (`visible_arms`, darin `past`) | 673 | seriell |
+| `channel`: Netz und Stationen | 50 | ein Thread |
+| `channel`: Altarme (`visible_arms`, darin `past`) | 673 | teils parallel |
 | `channel`: Raster, Kacheln | 144 | parallel |
-| `channel`: Raster, Einsammeln, Küste, Mips | 235 | seriell |
-| `floodplain`: `past` | 667 | seriell, dieselbe Rechnung noch einmal |
-| in jedem `past`: `lobes::lobes` | 488 | seriell |
+| `channel`: Raster, Einsammeln, Küste, Mips | 235 | ein Thread |
+| `floodplain`: `past` | 667 | teils parallel, dieselbe Rechnung noch einmal |
+| in jedem `past`: `lobes::lobes` | 488 | nutzt schon `par_map`, der Rest läuft auf einem Thread |
 
 Zusammen sind das 2,30 s CPU und rund 55 ms Hochladen je Weltstand. In frischen Prozessen (5 Starts)
 lagen `channel` bei 1224 und `floodplain` bei 1043 ms.
 
 **Folgerung.** Das Ziel unter 2 s ist heute knapp verfehlt. Fällt das zweite `past` weg, bleiben
-rechnerisch 1,63 s, das Gerinne bleibt also auf der CPU. Danach lohnt `lobes` (488 ms, seriell) mehr
-als die Rasterung. Gemessen ist das ohne Last: Neben Sim-Thread und laufendem Bild wird es länger.
+rechnerisch 1,63 s, das Gerinne bleibt also auf der CPU. Danach lohnen `lobes` (488 ms)
+und das Einsammeln (235 ms) mehr als die Kacheln der Rasterung. Gemessen ist das ohne Last: Neben Sim-Thread und laufendem Bild wird es länger.
 
 **Start** (`rr shot`, 1728 × 1052, bis zum fertigen Bild, 5 Läufe, Median):
 
