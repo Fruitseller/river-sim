@@ -45,7 +45,7 @@ pub const SWITCHES: &[Switch] = &[
     Switch {
         name: "veg_full", default: 0.0, doc: "Qualitätsstufe: fünffaches Dreiecks-Budget, keine Bestands-Körper"
     },
-    Switch { name: "veg_budget", default: 0.45, doc: "Dreiecke je Pixel Pflanzenfläche (LOD-Wahl)" },
+    Switch { name: "veg_budget", default: 0.35, doc: "Dreiecke je Pixel Pflanzenfläche (LOD-Wahl)" },
     Switch { name: "veg_prune", default: 1.0, doc: "Laub innerhalb einer LOD-Stufe stetig ausdünnen" },
     Switch { name: "veg_occlude", default: 1.0, doc: "Pflanzen hinter dem Gelände auslassen" },
     Switch {
