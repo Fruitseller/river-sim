@@ -39,9 +39,9 @@ fn wet_surface(s: ptr<function, Surface>) {
         }
         case CLASS_VEGETATION: {
             minutes = 40.0;
-            if ((flags & 1u) != 0u) {           // Laub
-                dark = 0.92;
-                gloss = 0.45;
+            if ((flags & 1u) != 0u) {           // Laub: dunkler und satter, nicht glänzender
+                dark = 0.72;
+                gloss = 0.70;
             } else if ((flags & 2u) == 0u) {    // Holz
                 dark = 0.55;
             }
@@ -49,6 +49,11 @@ fn wet_surface(s: ptr<function, Surface>) {
         default: { return; }
     }
     let film = wet_at((*s).world, (*s).normal, minutes).film;
+    if ((*s).class_id == CLASS_VEGETATION && (flags & 1u) != 0u) {
+        // Der Wasserfilm nimmt der Oberfläche den grauen Streuglanz, die Blattfarbe bleibt.
+        let grey = dot((*s).albedo, vec3<f32>(0.2126, 0.7152, 0.0722));
+        (*s).albedo = max(mix(vec3<f32>(grey), (*s).albedo, 1.0 + 0.35 * film), vec3<f32>(0.0));
+    }
     (*s).albedo *= mix(1.0, dark, film);
     (*s).roughness = mix((*s).roughness, min((*s).roughness, gloss), 0.85 * film);
 }

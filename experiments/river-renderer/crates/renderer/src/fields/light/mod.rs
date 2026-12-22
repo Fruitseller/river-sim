@@ -220,8 +220,8 @@ pub const MOODS: &[(&str, &[(&str, f32)])] = &[
             ("clouds", 0.0),
             ("cloud_banks", 1.4),
             ("exposure", 2.25),
-            ("agx_toe", 0.5),
-            ("agx_saturation", 1.75),
+            ("agx_toe", 0.45),
+            ("agx_saturation", 1.6),
         ],
     ),
 ];

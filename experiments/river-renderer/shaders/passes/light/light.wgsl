@@ -136,7 +136,7 @@ fn fs_main(in: FullscreenOut) -> @location(0) vec4<f32> {
             if (ndl > 0.0) {
                 // Laub glänzt nur Blatt für Blatt: als glatte Hülle stünden Kronen gegen
                 // die Sonne weiß da.
-                let gloss = select(1.0, 0.3, foliage);
+                let gloss = select(1.0, 0.15, foliage);
                 c += e * ndl * (albedo + gloss * PI * ggx(s.normal, v, sun_dir, s.roughness, f0));
             }
             if (foliage) {
