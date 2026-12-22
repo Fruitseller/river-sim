@@ -141,7 +141,13 @@ fn rim(ground: &Ground, eye: Vec3, center: Vec3, radius: f32) -> Vec<(Vec3, Vec3
         let xz = Vec2::new(center.x, center.z) + Vec2::from_angle(TAU * k as f32 / SEGMENTS as f32) * radius;
         Vec3::new(xz.x, ground.at(xz) + LIFT, xz.y)
     };
-    let points: Vec<_> = (0..=SEGMENTS).map(|k| point(k % SEGMENTS)).collect();
+    let raw: Vec<_> = (0..SEGMENTS).map(point).collect();
+    // Über fünf Punkte gemittelt: An einer Kante stünde sonst eine Spitze wie ein Pfeil.
+    let smooth = |k: usize| {
+        let y = (0..5).map(|d| raw[(k + SEGMENTS + d - 2) % SEGMENTS].y).sum::<f32>() / 5.0;
+        raw[k % SEGMENTS].with_y(y)
+    };
+    let points: Vec<_> = (0..=SEGMENTS).map(smooth).collect();
     let line = |p: Vec3| {
         let way = p - eye;
         // Der eigene Boden zählt nicht als Hindernis.

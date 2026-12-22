@@ -81,6 +81,8 @@ pub struct Game {
     pub journal: Journal,
     brush: Brush,
     shown: Option<Shown>,
+    /// Abtrag durch Striche seit dem letzten vollen Paket (Welteinheiten), leer = keiner.
+    cut: Vec<f32>,
     /// Neuester bekannter Stand der Simulation.
     latest: Option<Stamp>,
     /// Aufträge beim Worker, dazu ein angefordertes, noch nicht eingetroffenes Paket.
@@ -100,6 +102,8 @@ pub struct Game {
 
     /// Mauszeiger (Pixel), `None` außerhalb des Fensters.
     pub cursor: Option<Vec2>,
+    /// Pinselrand zeichnen (aus für Clips).
+    pub show_rim: bool,
     /// Statt des Mauszeigers: dieser Ort der Welt (Abläufe ohne Menschen).
     pub aim: Option<Vec2>,
     /// Shift: Anheben wird Absenken.
@@ -132,6 +136,7 @@ impl Game {
             log: Log::default(),
             journal,
             shown: None,
+            cut: Vec::new(),
             latest: None,
             building: 0,
             // Das erste Paket einer Welt kommt von selbst.
@@ -144,6 +149,7 @@ impl Game {
             scale,
             time: 0.0,
             cursor: None,
+            show_rim: true,
             aim: None,
             invert: false,
             stroke: false,
@@ -404,7 +410,7 @@ impl Game {
         if let Some(t) = timer {
             self.journal.gpu(t.collect_numbered(&self.gpu.device, &self.gpu.queue));
         }
-        if let Some(p) = pointer {
+        if let Some(p) = pointer.filter(|_| self.show_rim) {
             self.brush.draw(&self.gpu, view, &camera, self.size, self.scale, &s.ground, p, self.radius);
         }
     }
@@ -417,7 +423,12 @@ impl Game {
             match packet {
                 Packet::Fast { stamp, trigger, heights } => {
                     self.latest = Some(stamp);
+                    let ended = self.waiting.as_ref().is_some_and(|w| w.ended.is_some() && w.state.is_none());
                     if let Some(s) = self.shown.as_mut().filter(|s| s.stamp.world == stamp.world) {
+                        if trigger == Trigger::Stroke || (trigger == Trigger::Settled && ended) {
+                            let scale = s.renderer.scene().manifest.world.height_scale;
+                            add_cut(&mut self.cut, &s.goal, &heights, scale);
+                        }
                         s.aim_at(heights, if trigger == Trigger::Timelapse { TICK } else { 0.0 });
                     }
                     if let Some(w) = self.waiting.as_mut().filter(|w| !w.height && trigger != Trigger::Timelapse) {
@@ -429,10 +440,15 @@ impl Game {
                         w.state.get_or_insert(stamp.state);
                     }
                 }
-                Packet::Full { stamp, scene, .. } => {
+                Packet::Full { stamp, mut scene, .. } => {
                     self.latest = Some(stamp);
                     self.requested = false;
                     self.building += 1;
+                    // Ein volles Paket enthält alle Hiebe der Pakete vor ihm.
+                    let cut = std::mem::take(&mut self.cut);
+                    if self.shown.as_ref().is_some_and(|s| s.stamp.world == stamp.world) {
+                        attach_cut(&mut scene, &cut);
+                    }
                     self.worker.build(stamp, scene, self.size);
                 }
                 Packet::Saved { path, .. } => eprintln!("gespeichert: {}", path.display()),
@@ -521,5 +537,61 @@ impl Game {
         eprintln!("Fehler: {e}");
         self.journal.write(&format!("FEHLER {e}"));
         self.failed.get_or_insert(e);
+    }
+}
+
+/// Zählt zu `cut`, was zwischen zwei Höhenständen (Sim-Einheiten) abgetragen wurde.
+fn add_cut(cut: &mut Vec<f32>, before: &[f32], after: &[f32], scale: f32) {
+    if before.len() != after.len() {
+        return;
+    }
+    cut.resize(after.len(), 0.0);
+    for (c, (a, b)) in cut.iter_mut().zip(before.iter().zip(after)) {
+        *c += (a - b).max(0.0) * scale;
+    }
+}
+
+/// Legt den Abtrag als Puffer `cut` in die Szene; ohne Abtrag fehlt er.
+fn attach_cut(scene: &mut scene::Scene, cut: &[f32]) {
+    let n = scene.manifest.world.n;
+    if cut.len() != n * n || cut.iter().all(|c| *c == 0.0) {
+        return;
+    }
+    let buffer = scene::Buffer {
+        name: "cut".into(),
+        dtype: scene::DType::F32,
+        shape: vec![n, n],
+        bytes: bytemuck::cast_slice(cut).to_vec(),
+        source: "frame".into(),
+        desc: "Abtrag durch Pinselstriche seit dem vorigen Stand (Welteinheiten)".into(),
+    };
+    scene.buffers.insert("cut".into(), buffer);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Nur Absenken zählt, über mehrere Pakete summiert; ohne Abtrag fehlt der Puffer.
+    #[test]
+    fn the_cut_sums_what_strokes_removed() {
+        let dir = std::env::temp_dir().join(format!("riversim-cut-{}", std::process::id()));
+        scene::synth::write(&dir, 16).unwrap();
+        let mut scene = scene::Scene::load(&dir).unwrap();
+        std::fs::remove_dir_all(dir).unwrap();
+        let mut cut = Vec::new();
+        let level = |h: f32| {
+            let mut v = vec![0.5; 256];
+            v[7] = h;
+            v
+        };
+        add_cut(&mut cut, &level(0.5), &level(0.6), 24.0);
+        attach_cut(&mut scene, &cut);
+        assert!(!scene.buffers.contains_key("cut"));
+        add_cut(&mut cut, &level(0.6), &level(0.5), 24.0);
+        add_cut(&mut cut, &level(0.5), &level(0.4), 24.0);
+        attach_cut(&mut scene, &cut);
+        let got = scene.buffer("cut").unwrap().f32s().unwrap();
+        assert!((got[7] - 4.8).abs() < 1e-4 && got.iter().sum::<f32>() == got[7], "{}", got[7]);
     }
 }

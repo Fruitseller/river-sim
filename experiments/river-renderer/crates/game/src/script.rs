@@ -166,7 +166,7 @@ impl Script {
             phase("Durchstich", Act::Dig(cut), Until::After(cut.seconds)),
             phase("bis sichtbar", Act::Sweep, Until::Settled),
             Phase { shot: Some("02-offen"), ..phase("offen", Act::Sweep, Until::After(3.0)) },
-            Phase { shot: Some("03-spaeter"), ..phase("später", Act::Sweep, Until::After(8.0)) },
+            Phase { shot: Some("03-spaeter"), ..phase("später", Act::Sweep, Until::After(35.0)) },
         ])
     }
 
@@ -326,6 +326,7 @@ impl Script {
                 let yaw = (-along.y).atan2(along.x);
                 game.camera.orbit = renderer::orbit::Orbit { target, dist: 9.0, yaw, pitch: 0.75 };
                 game.set_radius(0.6);
+                game.show_rim = false;
                 game.aim = Some(cut.from);
             }
             Act::Dig(_) => {
