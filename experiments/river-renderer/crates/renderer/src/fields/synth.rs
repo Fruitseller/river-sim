@@ -4,13 +4,14 @@
 //! `height`) und das Feld `terrain_maps` (RGBA8: Abfluss, Schutt, Abtrag, Korn).
 
 use std::cell::RefCell;
+use std::collections::VecDeque;
 
-use crate::memory::Tracked;
 use scene::Scene;
 use wgpu::TextureFormat as F;
 
 use crate::fields::{Field, world_rect};
 use crate::frame::{self, PassInit, storage_entry, tex_entry};
+use crate::memory::Tracked;
 use crate::switches::Switch;
 
 pub const SWITCHES: &[Switch] = &[
@@ -51,28 +52,56 @@ pub const TEXELS_PER_MS: f32 = 5.9e6;
 /// Welt-Gefälle, mit dem Schutt liegt (sechsfach überhöhte Welt).
 const TALUS_SLOPE: f32 = 0.78;
 
+/// Pässe von `synth.wgsl`: Zahl der Eingänge (Bindungen ab 0) und Formate der Ausgänge.
+const PASSES: &[(&str, u32, &[F])] = &[
+    ("cs_base", 3, &[F::R32Float]),
+    ("cs_static", 3, &[F::Rgba16Float]),
+    ("cs_ingest", 4, &[F::Rg32Float, F::Rgba16Float]),
+    ("cs_refine", 6, &[F::Rg32Float, F::Rgba16Float]),
+    ("cs_step", 5, &[F::Rg32Float, F::Rgba16Float]),
+    ("cs_offset", 2, &[F::Rgba16Float]),
+    ("cs_blur", 1, &[F::Rgba16Float]),
+    ("cs_bind", 4, &[F::Rg32Float]),
+    ("cs_talus_seed", 6, &[F::Rgba32Float]),
+    ("cs_talus_flood", 2, &[F::Rgba32Float]),
+    ("cs_final", 5, &[F::Rg32Float, F::Rgba8Unorm]),
+    ("cs_excess", 3, &[F::Rgba16Float]),
+    ("cs_settle", 4, &[F::Rg32Float]),
+];
+
+/// Bindung eines Ausgangs in `synth.wgsl`; die Parameter liegen an 14.
+fn slot(format: F) -> u32 {
+    match format {
+        F::Rg32Float => 9,
+        F::Rgba16Float => 10,
+        F::Rgba32Float => 12,
+        F::Rgba8Unorm => 13,
+        _ => 8,
+    }
+}
+
+struct Pipeline {
+    entry: &'static str,
+    pipeline: wgpu::ComputePipeline,
+    layout: wgpu::BindGroupLayout,
+}
+
 struct Dispatch {
     pipeline: wgpu::ComputePipeline,
     group: wgpu::BindGroup,
-    size: u32,
+    size: [u32; 2],
 }
 
 impl Dispatch {
     fn texels(&self) -> u64 {
-        u64::from(self.size).pow(2)
+        u64::from(self.size[0]) * u64::from(self.size[1])
     }
 }
 
-/// Was über einen Weltstand hinaus bleibt: Eingänge im Raster der Sim, Pipelines und
-/// `terrain_maps`. Die Zwischenstufen gehören dem Plan und leben nur, solange er läuft.
+/// Dauerhaft: Eingänge im Raster der Sim, Pipelines und `terrain_maps`. Die Zwischenstufen
+/// gehören dem laufenden Auftrag.
 pub struct Synth {
     device: wgpu::Device,
-    inputs: Inputs,
-    pipelines: Vec<Pipeline>,
-    plan: RefCell<Option<Plan>>,
-}
-
-struct Inputs {
     res: u32,
     /// Weltkante.
     edge: f32,
@@ -87,27 +116,244 @@ struct Inputs {
     cover: wgpu::TextureView,
     surface: wgpu::TextureView,
     maps: wgpu::Texture,
-}
-
-/// Schritte über die Zwischenstufen; bei 4096² halten sie rund 1,3 GB.
-struct Plan {
-    out: wgpu::TextureView,
-    steps: Vec<Dispatch>,
-}
-
-type Pipeline = (String, wgpu::ComputePipeline, wgpu::BindGroupLayout);
-
-/// Baut Dispatches: Eingänge an 0…, Ausgänge an festen Plätzen je Format, Parameter an 14.
-struct Builder<'a> {
-    device: &'a wgpu::Device,
-    /// Nur beim ersten Plan: danach gibt es jede Pipeline schon.
-    make: Option<(&'a PassInit<'a>, wgpu::ShaderModule)>,
     pipelines: Vec<Pipeline>,
-    steps: Vec<Dispatch>,
+    job: RefCell<Option<Job>>,
 }
 
-fn texture_desc(label: &str, size: u32, format: F) -> wgpu::TextureDescriptor<'_> {
-    wgpu::TextureDescriptor {
+/// Eine laufende Rechnung. Jede Stufe legt ihre Texturen erst an, wenn sie dran ist, und jeder
+/// Schritt gibt seine frei, sobald er aufgezeichnet ist: die Stufen liegen nie alle
+/// gleichzeitig da (bei 4096² rund 0,8 statt 1,3 GB, danach nichts).
+#[derive(Default)]
+struct Job {
+    steps: VecDeque<Dispatch>,
+    /// Nächste Stufe; nach der letzten folgen Halden und Massenbilanz.
+    level: u32,
+    prev: Option<Level>,
+    out: Option<wgpu::TextureView>,
+}
+
+/// Ergebnis einer Stufe. `spare`: die andere Höhentextur, ihr Inhalt ist verbraucht.
+struct Level {
+    height: wgpu::TextureView,
+    spare: wgpu::TextureView,
+    flow: wgpu::TextureView,
+    base: wgpu::TextureView,
+    fixed: wgpu::TextureView,
+}
+
+impl Synth {
+    pub fn new(init: &PassInit, res: u32) -> anyhow::Result<Synth> {
+        let device = init.device;
+        let module = init.shaders.module(device, "fields/synth.wgsl")?;
+        let w = &init.scene.manifest.world;
+        let input = Prepared::new(init.scene, init.switches.get("river_min_q"))?;
+        let pipelines = PASSES
+            .iter()
+            .map(|&(entry, inputs, outputs)| {
+                let float = wgpu::TextureSampleType::Float { filterable: true };
+                let mut entries: Vec<_> = (0..inputs).map(|k| tex_entry(k, float)).collect();
+                entries.extend(outputs.iter().map(|&f| storage_entry(slot(f), f)));
+                entries.push(wgpu::BindGroupLayoutEntry {
+                    binding: 14,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                });
+                let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                    label: Some(entry),
+                    entries: &entries,
+                });
+                let shared = init.layouts.height_producer(device, &layout);
+                Pipeline { entry, pipeline: frame::compute_pipeline(device, &module, &shared, entry), layout }
+            })
+            .collect();
+        let maps = texture(device, "terrain_maps", res, F::Rgba8Unorm);
+        init.fields.register("terrain_maps", Field::new(maps.clone(), world_rect(w)));
+        Ok(Synth {
+            device: device.clone(),
+            res,
+            edge: w.n as f32 * w.cell,
+            sim: upload(init, "synth sim", F::R32Float, bytemuck::cast_slice(&input.sim)),
+            raw: upload(init, "synth raw", F::R32Float, bytemuck::cast_slice(&input.raw)),
+            mask: upload(init, "synth mask", F::Rg8Unorm, bytemuck::cast_slice(&input.mask)),
+            guide: upload(init, "synth guide", F::Rg8Unorm, bytemuck::cast_slice(&input.guide)),
+            area: init.fields.get("sim_area")?.view,
+            bed: init.fields.get("sim_lithBed")?.view,
+            province: init.fields.get("sim_lithProvince")?.view,
+            cover: init.fields.get("cover")?.view,
+            surface: init.fields.get("surface")?.view,
+            maps,
+            pipelines,
+            job: RefCell::default(),
+        })
+    }
+
+    /// Beginnt von vorn.
+    pub fn start(&self) {
+        *self.job.borrow_mut() = Some(Job::default());
+    }
+
+    /// Rechnet am Auftrag weiter, bis `texels` verbraucht sind, mindestens einen Schritt.
+    /// `true`: fertig, das Ergebnis steht in `out`.
+    pub fn record(&self, pass: &mut wgpu::ComputePass<'_>, texels: u64) -> bool {
+        let mut held = self.job.borrow_mut();
+        let job = held.get_or_insert_default();
+        let mut spent = 0;
+        loop {
+            while job.steps.is_empty() {
+                if job.out.is_some() {
+                    return true;
+                }
+                self.stage(job);
+            }
+            let next = job.steps[0].texels();
+            if spent > 0 && spent + next > texels {
+                return false;
+            }
+            spent += next;
+            let s = job.steps.pop_front().expect("eben gezählt");
+            pass.set_pipeline(&s.pipeline);
+            pass.set_bind_group(3, &s.group, &[]);
+            pass.dispatch_workgroups(s.size[0].div_ceil(8), s.size[1].div_ceil(8), 1);
+        }
+    }
+
+    /// Höhe (r) des fertigen Auftrags; er endet damit, seine Texturen gehören dem Aufrufer.
+    pub fn take(&self) -> wgpu::TextureView {
+        self.job.take().and_then(|j| j.out).expect("nach dem letzten Schritt")
+    }
+
+    /// Gröbste Stufe und Zahl der Stufen.
+    fn levels(&self) -> (u32, u32) {
+        let count = (self.res / COARSE.min(self.res)).ilog2() + 1;
+        (self.res >> (count - 1), count)
+    }
+
+    fn run(
+        &self,
+        job: &mut Job,
+        entry: &str,
+        inputs: &[&wgpu::TextureView],
+        outputs: &[&wgpu::TextureView],
+        params: [f32; 8],
+    ) {
+        let p = self.pipelines.iter().find(|p| p.entry == entry).expect("in PASSES");
+        let buffer = self.device.buffer_with(&wgpu::util::BufferInitDescriptor {
+            label: Some(entry),
+            contents: bytemuck::cast_slice(&params),
+            usage: wgpu::BufferUsages::UNIFORM,
+        });
+        let view = |binding, v| wgpu::BindGroupEntry { binding, resource: wgpu::BindingResource::TextureView(v) };
+        let mut entries: Vec<_> = inputs.iter().zip(0..).map(|(v, k)| view(k, *v)).collect();
+        entries.extend(outputs.iter().map(|v| view(slot(v.texture().format()), *v)));
+        entries.push(wgpu::BindGroupEntry { binding: 14, resource: buffer.as_entire_binding() });
+        let group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some(entry),
+            layout: &p.layout,
+            entries: &entries,
+        });
+        let size = outputs[0].texture().size();
+        job.steps.push_back(Dispatch { pipeline: p.pipeline.clone(), group, size: [size.width, size.height] });
+    }
+
+    fn view(&self, label: &str, size: u32, format: F) -> wgpu::TextureView {
+        texture(&self.device, label, size, format).create_view(&Default::default())
+    }
+
+    /// Weichzeichner über `bind[0]`, `sigma` in Welteinheiten.
+    fn blur(&self, job: &mut Job, bind: &[wgpu::TextureView; 2], sigma: f32) {
+        let sigma = sigma / (self.edge / BIND_RES.min(self.levels().0) as f32);
+        self.run(job, "cs_blur", &[&bind[0]], &[&bind[1]], [1.0, 0.0, sigma, 0.0, 0.0, 0.0, 0.0, 0.0]);
+        self.run(job, "cs_blur", &[&bind[1]], &[&bind[0]], [0.0, 1.0, sigma, 0.0, 0.0, 0.0, 0.0, 0.0]);
+    }
+
+    /// Reiht die Schritte der nächsten Stufe ein.
+    fn stage(&self, job: &mut Job) {
+        let none = [0.0f32; 8];
+        let (first, levels) = self.levels();
+        let bind = [0, 1].map(|_| self.view("synth bind", BIND_RES.min(first), F::Rgba16Float));
+        let level = job.level;
+        job.level += 1;
+        if level == levels {
+            let last = job.prev.take().expect("mindestens eine Stufe");
+            return self.finish(job, last, &bind);
+        }
+        let size = first << level;
+        let base = self.view("synth base", size, F::R32Float);
+        let fixed = self.view("synth fixed", size, F::Rgba16Float);
+        self.run(job, "cs_base", &[&self.sim, &self.raw, &self.mask], &[&base], none);
+        self.run(job, "cs_static", &[&base, &self.mask, &self.surface], &[&fixed], none);
+        let [mut h, mut h2] = [0, 1].map(|_| self.view("synth height", size, F::Rg32Float));
+        let [mut f, mut f2] = [0, 1].map(|_| self.view("synth flow", size, F::Rgba16Float));
+        // Abfluss-Deckel: Hauptflüsse schneidet nicht die Synthese ein.
+        let cap = 3.0f32;
+        match job.prev.take() {
+            None => {
+                let params = [0.0, 0.0, 0.0, cap, 0.0, 0.0, 0.0, 0.0];
+                self.run(job, "cs_ingest", &[&base, &self.area, &fixed, &self.guide], &[&h, &f], params);
+            }
+            Some(p) => {
+                let inputs = [&p.height, &p.flow, &p.base, &base, &fixed, &self.guide];
+                self.run(job, "cs_refine", &inputs, &[&h, &f], none);
+            }
+        }
+        let texel = self.edge / size as f32;
+        // Abtrag je Schritt ∝ Texelweite: jede Stufe schneidet Formen ihrer Größe.
+        let rate = 0.020 * texel / 0.11;
+        let creep = (0.006 * 0.11 / texel).min(0.3);
+        for _ in 0..BLOCKS[(level as usize).min(BLOCKS.len() - 1)] {
+            for _ in 0..BLOCK {
+                let params = [rate, 0.5, 1.3, cap, creep, 1.35, 1.6, 0.9];
+                self.run(job, "cs_step", &[&h, &f, &fixed, &self.bed, &self.province], &[&h2, &f2], params);
+                std::mem::swap(&mut h, &mut h2);
+                std::mem::swap(&mut f, &mut f2);
+            }
+            self.run(job, "cs_offset", &[&h, &base], &[&bind[0]], none);
+            self.blur(job, &bind, BIND_SIGMA);
+            let params = [RISE, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0];
+            self.run(job, "cs_bind", &[&h, &bind[0], &base, &fixed], &[&h2], params);
+            std::mem::swap(&mut h, &mut h2);
+        }
+        job.prev = Some(Level { height: h, spare: h2, flow: f, base, fixed });
+    }
+
+    /// Halden am Wandfuß, Karten, Massenbilanz.
+    fn finish(&self, job: &mut Job, last: Level, bind: &[wgpu::TextureView; 2]) {
+        let none = [0.0f32; 8];
+        let Level { height, spare, flow, base, fixed } = last;
+        let half = self.res / 2;
+        let [mut cone, mut other] = [0, 1].map(|_| self.view("synth talus", half, F::Rgba32Float));
+        let params = [1.35, 0.95, 1.05, 0.0, 0.0, 0.0, 0.0, 0.0];
+        self.run(job, "cs_talus_seed", &[&height, &base, &flow, &self.cover, &fixed, &self.mask], &[&cone], params);
+        let mut jump = TALUS_REACH * half / 2048;
+        while jump > 0 {
+            let params = [jump as f32, TALUS_SLOPE, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0];
+            self.run(job, "cs_talus_flood", &[&cone, &height], &[&other], params);
+            std::mem::swap(&mut cone, &mut other);
+            jump /= 2;
+        }
+        let maps = self.maps.create_view(&Default::default());
+        let params = [0.0, TALUS_SLOPE, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0];
+        self.run(job, "cs_final", &[&height, &flow, &cone, &base, &self.mask], &[&spare, &maps], params);
+        // Ab hier ist die Höhe der letzten Stufe verbraucht, ihr Platz nimmt das Ergebnis auf.
+        for ([sigma, least], (from, to)) in SETTLE.into_iter().zip([(&spare, &height), (&height, &spare)]) {
+            self.run(job, "cs_excess", &[from, &base, &fixed], &[&bind[0]], none);
+            self.blur(job, bind, sigma);
+            let params = [least, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0];
+            self.run(job, "cs_settle", &[from, &bind[0], &fixed, &base], &[to], params);
+        }
+        job.out = Some(spare);
+    }
+}
+
+/// Nie geteilt: der gezeigte Renderer zeichnet noch, während der nächste vorausrechnet
+/// (`Renderer::advance`), und ein Vorrat hielte die Zwischenstufen für immer.
+fn texture(device: &wgpu::Device, label: &str, size: u32, format: F) -> wgpu::Texture {
+    device.texture_own(&wgpu::TextureDescriptor {
         label: Some(label),
         size: wgpu::Extent3d { width: size, height: size, depth_or_array_layers: 1 },
         mip_level_count: 1,
@@ -119,238 +365,7 @@ fn texture_desc(label: &str, size: u32, format: F) -> wgpu::TextureDescriptor<'_
             | wgpu::TextureUsages::COPY_SRC,
         view_formats: &[],
         texture_binding_view_dimension: None,
-    }
-}
-
-impl Builder<'_> {
-    /// Eigene Textur: Was sich zwei Renderer teilen (`crate::pool`), gäbe `Synth::release` nie frei.
-    fn texture(&self, label: &str, size: u32, format: F) -> wgpu::Texture {
-        self.device.texture_own(&texture_desc(label, size, format))
-    }
-
-    fn run(&mut self, entry: &str, inputs: &[&wgpu::TextureView], outputs: &[&wgpu::Texture], params: [f32; 8]) {
-        let device = self.device;
-        let out_views: Vec<_> = outputs.iter().map(|t| crate::fields::height::level(t, 0)).collect();
-        let slots: Vec<u32> = outputs
-            .iter()
-            .enumerate()
-            .map(|(k, t)| match t.format() {
-                F::R32Float => 8,
-                F::Rg32Float => 9,
-                F::Rgba16Float => 10 + (k > 0 && outputs[0].format() == F::Rgba16Float) as u32,
-                F::Rgba32Float => 12,
-                F::Rgba8Unorm => 13,
-                f => unreachable!("{f:?}"),
-            })
-            .collect();
-        if !self.pipelines.iter().any(|(n, ..)| n == entry) {
-            let (init, module) = self.make.as_ref().expect("der erste Plan legt jede Pipeline an");
-            let float = wgpu::TextureSampleType::Float { filterable: true };
-            let mut entries: Vec<_> = (0..inputs.len()).map(|k| tex_entry(k as u32, float)).collect();
-            entries.extend(outputs.iter().zip(&slots).map(|(t, s)| storage_entry(*s, t.format())));
-            entries.push(wgpu::BindGroupLayoutEntry {
-                binding: 14,
-                visibility: wgpu::ShaderStages::COMPUTE,
-                ty: wgpu::BindingType::Buffer {
-                    ty: wgpu::BufferBindingType::Uniform,
-                    has_dynamic_offset: false,
-                    min_binding_size: None,
-                },
-                count: None,
-            });
-            let layout = device
-                .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some(entry), entries: &entries });
-            let pipeline =
-                frame::compute_pipeline(device, module, &init.layouts.height_producer(device, &layout), entry);
-            self.pipelines.push((entry.into(), pipeline, layout));
-        }
-        let (_, pipeline, layout) = self.pipelines.iter().find(|(n, ..)| n == entry).expect("eben angelegt");
-        let buffer = device.buffer_with(&wgpu::util::BufferInitDescriptor {
-            label: Some(entry),
-            contents: bytemuck::cast_slice(&params),
-            usage: wgpu::BufferUsages::UNIFORM,
-        });
-        let mut entries: Vec<_> = inputs
-            .iter()
-            .enumerate()
-            .map(|(k, v)| wgpu::BindGroupEntry { binding: k as u32, resource: wgpu::BindingResource::TextureView(v) })
-            .collect();
-        entries.extend(
-            out_views
-                .iter()
-                .zip(&slots)
-                .map(|(v, s)| wgpu::BindGroupEntry { binding: *s, resource: wgpu::BindingResource::TextureView(v) }),
-        );
-        entries.push(wgpu::BindGroupEntry { binding: 14, resource: buffer.as_entire_binding() });
-        let group =
-            device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some(entry), layout, entries: &entries });
-        self.steps.push(Dispatch { pipeline: pipeline.clone(), group, size: outputs[0].width() });
-    }
-}
-
-impl Synth {
-    pub fn new(init: &PassInit, res: u32) -> anyhow::Result<Synth> {
-        let module = init.shaders.module(init.device, "fields/synth.wgsl")?;
-        let w = &init.scene.manifest.world;
-        let input = Prepared::new(init.scene, init.switches.get("river_min_q"))?;
-        let sim = upload(init, "synth sim", F::R32Float, bytemuck::cast_slice(&input.sim));
-        let raw = upload(init, "synth raw", F::R32Float, bytemuck::cast_slice(&input.raw));
-        let mask = upload(init, "synth mask", F::Rg8Unorm, bytemuck::cast_slice(&input.mask));
-        let guide = upload(init, "synth guide", F::Rg8Unorm, bytemuck::cast_slice(&input.guide));
-        let maps = init.device.texture(&texture_desc("terrain_maps", res, F::Rgba8Unorm));
-        init.fields.register("terrain_maps", Field::new(maps.clone(), world_rect(w)));
-        let inputs = Inputs {
-            res,
-            edge: w.n as f32 * w.cell,
-            sim,
-            raw,
-            mask,
-            guide,
-            area: init.fields.get("sim_area")?.view,
-            bed: init.fields.get("sim_lithBed")?.view,
-            province: init.fields.get("sim_lithProvince")?.view,
-            cover: init.fields.get("cover")?.view,
-            surface: init.fields.get("surface")?.view,
-            maps,
-        };
-        let b = Builder { device: init.device, make: Some((init, module)), pipelines: Vec::new(), steps: Vec::new() };
-        let (plan, pipelines) = plan(b, &inputs);
-        Ok(Synth { device: init.device.clone(), inputs, pipelines, plan: RefCell::new(Some(plan)) })
-    }
-
-    /// Rechnet ab Schritt `from`, bis `texels` verbraucht sind (mindestens einen
-    /// Schritt), und liefert den nächsten; `None` = fertig, das Ergebnis steht in `out`.
-    pub fn record(&self, pass: &mut wgpu::ComputePass<'_>, from: usize, texels: u64) -> Option<usize> {
-        let mut held = self.plan.borrow_mut();
-        let plan = held.get_or_insert_with(|| {
-            let b = Builder { device: &self.device, make: None, pipelines: self.pipelines.clone(), steps: Vec::new() };
-            plan(b, &self.inputs).0
-        });
-        let mut spent = 0;
-        for (k, s) in plan.steps.iter().enumerate().skip(from) {
-            if spent > 0 && spent + s.texels() > texels {
-                return Some(k);
-            }
-            spent += s.texels();
-            pass.set_pipeline(&s.pipeline);
-            pass.set_bind_group(3, &s.group, &[]);
-            pass.dispatch_workgroups(s.size.div_ceil(8), s.size.div_ceil(8), 1);
-        }
-        None
-    }
-
-    /// Ergebnis des fertigen Plans, bis `release`.
-    pub fn out(&self) -> wgpu::TextureView {
-        self.plan.borrow().as_ref().expect("nach dem letzten Schritt").out.clone()
-    }
-
-    /// Gibt die Zwischenstufen frei. Die GPU hält sie, bis das Bild gerechnet ist; der
-    /// nächste Weltstand legt sie neu an.
-    pub fn release(&self) {
-        *self.plan.borrow_mut() = None;
-    }
-}
-
-fn plan(mut b: Builder, i: &Inputs) -> (Plan, Vec<Pipeline>) {
-    let view = |t: &wgpu::Texture| t.create_view(&Default::default());
-    let none = [0.0f32; 8];
-    let Inputs { res, edge, .. } = *i;
-    let Inputs { sim, raw, mask, guide, area, bed, province, cover, surface, maps, .. } = i;
-    let levels = (res / COARSE.min(res)).ilog2() + 1;
-    let first = res >> (levels - 1);
-    let bind = [0, 1].map(|_| view(&b.texture("synth bind", BIND_RES.min(first), F::Rgba16Float)));
-    let mut prev: Option<(wgpu::TextureView, wgpu::TextureView, wgpu::TextureView)> = None;
-    let mut fixed_view = None;
-    for level in 0..levels {
-        let size = first << level;
-        let base = b.texture("synth base", size, F::R32Float);
-        let fixed = b.texture("synth fixed", size, F::Rgba16Float);
-        b.run("cs_base", &[sim, raw, mask], &[&base], none);
-        b.run("cs_static", &[&view(&base), mask, surface], &[&fixed], none);
-        let h = [0, 1].map(|_| b.texture("synth height", size, F::Rg32Float));
-        let f = [0, 1].map(|_| b.texture("synth flow", size, F::Rgba16Float));
-        // Abfluss-Deckel: Hauptflüsse schneidet nicht die Synthese ein.
-        let cap = 3.0f32;
-        match &prev {
-            None => b.run(
-                "cs_ingest",
-                &[&view(&base), area, &view(&fixed), guide],
-                &[&h[0], &f[0]],
-                [0.0, 0.0, 0.0, cap, 0.0, 0.0, 0.0, 0.0],
-            ),
-            Some((ph, pf, pb)) => {
-                b.run("cs_refine", &[ph, pf, pb, &view(&base), &view(&fixed), guide], &[&h[0], &f[0]], none);
-            }
-        }
-        // Lese-Seite von Höhe und Fluss (die Bindung schreibt nur die Höhe).
-        let (mut a, mut c) = (0, 0);
-        let texel = edge / size as f32;
-        // Abtrag je Schritt ∝ Texelweite: jede Stufe schneidet Formen ihrer Größe.
-        let rate = 0.020 * texel / 0.11;
-        let creep = (0.006 * 0.11 / texel).min(0.3);
-        for _ in 0..BLOCKS[(level as usize).min(BLOCKS.len() - 1)] {
-            for _ in 0..BLOCK {
-                b.run(
-                    "cs_step",
-                    &[&view(&h[a]), &view(&f[c]), &view(&fixed), bed, province],
-                    &[&h[1 - a], &f[1 - c]],
-                    [rate, 0.5, 1.3, cap, creep, 1.35, 1.6, 0.9],
-                );
-                (a, c) = (1 - a, 1 - c);
-            }
-            let sigma = BIND_SIGMA / (edge / BIND_RES.min(first) as f32);
-            b.run("cs_offset", &[&view(&h[a]), &view(&base)], &[bind[0].texture()], none);
-            b.run("cs_blur", &[&bind[0]], &[bind[1].texture()], [1.0, 0.0, sigma, 0.0, 0.0, 0.0, 0.0, 0.0]);
-            b.run("cs_blur", &[&bind[1]], &[bind[0].texture()], [0.0, 1.0, sigma, 0.0, 0.0, 0.0, 0.0, 0.0]);
-            b.run(
-                "cs_bind",
-                &[&view(&h[a]), &bind[0], &view(&base), &view(&fixed)],
-                &[&h[1 - a]],
-                [RISE, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
-            );
-            a = 1 - a;
-        }
-        prev = Some((view(&h[a]), view(&f[c]), view(&base)));
-        fixed_view = Some(view(&fixed));
-    }
-    let (h, f, base) = prev.expect("mindestens eine Stufe");
-    let fixed = fixed_view.expect("mindestens eine Stufe");
-
-    let half = res / 2;
-    let cone = [0, 1].map(|_| b.texture("synth talus", half, F::Rgba32Float));
-    b.run(
-        "cs_talus_seed",
-        &[&h, &base, &f, cover, &fixed, mask],
-        &[&cone[0]],
-        [1.35, 0.95, 1.05, 0.0, 0.0, 0.0, 0.0, 0.0],
-    );
-    let (mut cur, mut jump) = (0, TALUS_REACH * half / 2048);
-    while jump > 0 {
-        b.run(
-            "cs_talus_flood",
-            &[&view(&cone[cur]), &h],
-            &[&cone[1 - cur]],
-            [jump as f32, TALUS_SLOPE, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
-        );
-        cur = 1 - cur;
-        jump /= 2;
-    }
-    let out = b.texture("synth out", res, F::R32Float);
-    let heaped = [0, 1].map(|_| b.texture("synth heaped", res, F::R32Float));
-    b.run(
-        "cs_final",
-        &[&h, &f, &view(&cone[cur]), &base, mask],
-        &[&heaped[0], maps],
-        [0.0, TALUS_SLOPE, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
-    );
-    for ([sigma, least], (from, to)) in SETTLE.into_iter().zip([(&heaped[0], &heaped[1]), (&heaped[1], &out)]) {
-        let sigma = sigma / (edge / BIND_RES.min(first) as f32);
-        b.run("cs_excess", &[&view(from), &base, &fixed], &[bind[0].texture()], none);
-        b.run("cs_blur", &[&bind[0]], &[bind[1].texture()], [1.0, 0.0, sigma, 0.0, 0.0, 0.0, 0.0, 0.0]);
-        b.run("cs_blur", &[&bind[1]], &[bind[0].texture()], [0.0, 1.0, sigma, 0.0, 0.0, 0.0, 0.0, 0.0]);
-        b.run("cs_settle", &[&view(from), &bind[0], &fixed, &base], &[to], [least, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]);
-    }
-    (Plan { out: view(&out), steps: b.steps }, b.pipelines)
+    })
 }
 
 fn upload(init: &PassInit, label: &str, format: F, data: &[u8]) -> wgpu::TextureView {

@@ -386,7 +386,7 @@ fn cs_talus_flood(@builtin(global_invocation_id) id: vec3<u32>) {
 }
 
 // Ergebnis. t0 = Höhe, t1 = Fluss, t2 = Schuttquellen, t3 = base, t4 = Masken.
-// Ziele: Höhe (r32) und Karten (rgba8, register `terrain_maps`):
+// Ziele: Höhe (rg32, r) und Karten (rgba8, register `terrain_maps`):
 //   R Abfluss (log), G Schutt, B Abtrag/Rinne 0,5 ± , A Korn des Schutts (0 oben … 1 unten)
 @compute @workgroup_size(8, 8)
 fn cs_final(@builtin(global_invocation_id) id: vec3<u32>) {
@@ -441,7 +441,7 @@ fn cs_final(@builtin(global_invocation_id) id: vec3<u32>) {
         h += crest * sw(SW_SURFACE_SYNTH) * (0.62 * big.v.w + 0.24 * small.v.w);
     }
 
-    textureStore(o_r32, id.xy, vec4<f32>(h, 0.0, 0.0, 0.0));
+    textureStore(o_rg32, id.xy, vec4<f32>(h, 0.0, 0.0, 0.0));
     textureStore(o_rgba8, id.xy, vec4<f32>(
         clamp((log2(max(flow, 1e-4)) + 11.0) / 13.0, 0.0, 1.0),
         scree,
@@ -487,5 +487,5 @@ fn cs_settle(@builtin(global_invocation_id) id: vec3<u32>) {
     if (base > level) {
         h = max(h, level + min(base - level, 0.015));
     }
-    textureStore(o_r32, id.xy, vec4<f32>(h, 0.0, 0.0, 0.0));
+    textureStore(o_rg32, id.xy, vec4<f32>(h, 0.0, 0.0, 0.0));
 }

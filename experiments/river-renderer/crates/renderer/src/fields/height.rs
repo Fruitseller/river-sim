@@ -49,12 +49,18 @@ pub struct HeightField {
     base: [Option<Dispatch>; 2],
     /// Mips und Min/Max.
     steps: Vec<Dispatch>,
-    /// Nächster Schritt einer laufenden Synthese.
-    pending: Cell<Option<usize>>,
+    pending: Cell<Pending>,
 }
 
-/// `pending`, wenn nach der Synthese nur noch ihr Ergebnis nach `height` muss.
-const COPY: usize = usize::MAX;
+/// Was an einem neuen Stand noch fehlt.
+#[derive(Clone, Copy, PartialEq, Default)]
+enum Pending {
+    #[default]
+    Nothing,
+    Synth,
+    /// Die Synthese steht, ihr Ergebnis muss noch nach `height`.
+    Copy,
+}
 
 struct FromSynth {
     device: wgpu::Device,
@@ -86,7 +92,8 @@ impl HeightField {
         let device = init.device;
         let res = (init.switches.get("height_res").clamp(256.0, 8192.0) as u32).next_power_of_two();
         let texture = |label, size: u32, format| {
-            device.texture(&wgpu::TextureDescriptor {
+            // Nie geteilt, s. `Renderer::advance`.
+            device.texture_own(&wgpu::TextureDescriptor {
                 label: Some(label),
                 size: wgpu::Extent3d { width: size, height: size, depth_or_array_layers: 1 },
                 mip_level_count: size.ilog2() + 1,
@@ -191,48 +198,53 @@ impl HeightField {
         }
         init.fields.register("height", height);
         init.fields.register("height_minmax", minmax);
-        Ok(HeightField { surface, channel, synth, copy, base, steps, pending: Cell::new(None) })
+        Ok(HeightField { surface, channel, synth, copy, base, steps, pending: Cell::default() })
     }
 
     /// Läuft jedes Bild. `dirty`: Eingang neu, die Synthese beginnt von vorn. Beim
     /// ersten Bild eines Stands und im Referenzbild rechnet sie am Stück, sonst in
-    /// Scheiben: `texels` (`FieldStage::advance`) oder `synth_budget`. Liefert, ob `height`
-    /// in diesem Bild neu wurde.
+    /// Scheiben von `texels` (`FieldStage::advance`) bzw. `synth_budget`. Liefert, ob
+    /// `height` in diesem Bild neu wurde.
     pub fn record(&self, encoder: &mut wgpu::CommandEncoder, ctx: &FrameCtx, dirty: bool, texels: Option<u64>) -> bool {
         if dirty {
-            self.pending.set(Some(0));
+            self.pending.set(Pending::Synth);
+            self.synth.start();
         }
-        let Some(from) = self.pending.take() else { return false };
+        let pending = self.pending.take();
+        if pending == Pending::Nothing {
+            return false;
+        }
         let source = match (ctx.switches.on("surface_godot"), ctx.switches.on("surface_synth")) {
             (true, _) if self.base[1].is_some() => Some(1),
             (_, true) => None,
             _ => Some(0),
         };
-        if source.is_none() {
-            let mut pass = ctx.compute(encoder, PASS_SYNTH);
-            pass.set_bind_group(1, &self.channel, &[]);
+        if source.is_none() && pending == Pending::Synth {
             let budget = ctx.switches.get("synth_budget").max(0.0) as f64 * 1e6;
             let whole = texels.is_none() && (ctx.world_dirty || ctx.accumulate || budget == 0.0);
-            let budget = texels.unwrap_or(budget as u64);
-            let next = self.synth.record(&mut pass, from, if whole { u64::MAX } else { budget });
-            // Kopie, Mips und Schranken kosten selbst rund 2 ms: in Scheiben ein Bild für sich.
-            let next = next.or((!whole && from != COPY).then_some(COPY));
-            if next.is_some() {
+            let budget = if whole { u64::MAX } else { texels.unwrap_or(budget as u64) };
+            let mut pass = ctx.compute(encoder, PASS_SYNTH);
+            pass.set_bind_group(1, &self.channel, &[]);
+            let done = self.synth.record(&mut pass, budget);
+            if !whole {
+                // Kopie, Mips und Schranken kosten selbst rund 2 ms: ein Bild für sich.
                 ctx.trace.event("Synthese-Scheibe");
-                self.pending.set(next);
+                self.pending.set(if done { Pending::Copy } else { Pending::Synth });
                 return false;
             }
         }
         ctx.trace.event("Höhe fertig");
         let copied;
         let base = match source {
-            Some(k) => self.base[k].as_ref(),
+            Some(k) => {
+                self.synth.start(); // falls ein Schalter sie mittendrin abgelöst hat
+                self.base[k].as_ref()
+            }
             None => {
-                copied = self.copy.step(&self.synth.out());
+                copied = self.copy.step(&self.synth.take());
                 Some(&copied)
             }
         };
-        self.synth.release();
         let mut pass = ctx.compute(encoder, PASS);
         pass.set_bind_group(1, &self.channel, &[]);
         for (pipeline, group, size) in base.into_iter().chain(&self.steps) {

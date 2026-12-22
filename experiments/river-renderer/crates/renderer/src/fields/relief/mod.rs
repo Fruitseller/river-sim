@@ -206,8 +206,9 @@ struct Top {
     mips: Vec<MipStep>,
 }
 
+/// Nie geteilt, s. `Renderer::advance`.
 fn texture(device: &wgpu::Device, label: &str, size: u32, layers: u32, mips: u32, format: F) -> wgpu::Texture {
-    device.texture(&wgpu::TextureDescriptor {
+    device.texture_own(&wgpu::TextureDescriptor {
         label: Some(label),
         size: wgpu::Extent3d { width: size, height: size, depth_or_array_layers: layers },
         mip_level_count: mips,
@@ -749,7 +750,7 @@ impl Top {
         let mips = size.ilog2() + 1;
         let extent = wgpu::Extent3d { width: size, height: size, depth_or_array_layers: 1 };
         let target = |label, format, mips, extra| {
-            device.texture(&wgpu::TextureDescriptor {
+            device.texture_own(&wgpu::TextureDescriptor {
                 label: Some(label),
                 size: extent,
                 mip_level_count: mips,
