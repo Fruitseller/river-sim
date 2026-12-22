@@ -16,8 +16,10 @@ const TURN: f32 = 0.005;
 /// Schwenk je Sekunde relativ zum Abstand.
 const PAN: f32 = 0.4;
 const PRESET_SECONDS: f32 = 0.6;
-/// Der Blickpunkt folgt der Geländehöhe (s), sonst springt das Bild an Kanten.
+/// Der Blickpunkt folgt der Geländehöhe (s), sonst springt das Bild an Kanten. Nur beim
+/// Schwenken und so lange danach: Ändert sich die Welt unter ihm, steht die Kamera still.
 const FOLLOW: f32 = 0.25;
+const FOLLOW_ON: f32 = 1.0;
 /// Luft zwischen Auge und Gelände.
 const CLEARANCE: f32 = 0.6;
 
@@ -67,13 +69,15 @@ pub struct GameCamera {
     /// Laufende Fahrt zu einer Ansicht: Start, Ziel, Zeit.
     drive: Option<(Orbit, Orbit, f32)>,
     fly: Option<Fly>,
+    /// So lange (s) folgt der Blickpunkt dem Gelände noch.
+    follow: f32,
     world: f32,
 }
 
 impl GameCamera {
     pub fn new() -> GameCamera {
         let orbit = Orbit { target: Vec3::ZERO, dist: 135.0, yaw: 0.7, pitch: 0.85 };
-        GameCamera { orbit, drive: None, fly: None, world: 112.0 }
+        GameCamera { orbit, drive: None, fly: None, follow: 0.0, world: 112.0 }
     }
 
     pub fn set_world(&mut self, size: f32) {
@@ -151,7 +155,9 @@ impl GameCamera {
         let edge = self.world * 0.5 * 0.92;
         let xz = o.target.with_y(0.0) + Vec3::new(v.x, 0.0, v.y) * o.dist * PAN * dt;
         let xz = Vec2::new(xz.x.clamp(-edge, edge), xz.z.clamp(-edge, edge));
-        let y = o.target.y + (ground.at(xz) - o.target.y) * (1.0 - (-dt / FOLLOW).exp());
+        self.follow = if v != Vec2::ZERO { FOLLOW_ON } else { self.follow - dt };
+        let near = if self.follow > 0.0 { 1.0 - (-dt / FOLLOW).exp() } else { 0.0 };
+        let y = o.target.y + (ground.at(xz) - o.target.y) * near;
         o.target = Vec3::new(xz.x, y, xz.y);
     }
 
@@ -167,6 +173,15 @@ impl GameCamera {
         };
         while o.pitch < *PITCH.end() && inside(&o) {
             o.pitch += 0.01;
+        }
+        // Genau bis dahin: In festen Schritten ruckte das Bild, wenn sich das Gelände hebt.
+        if o.pitch > self.orbit.pitch {
+            let (mut low, mut high) = (o.pitch - 0.01, o.pitch);
+            for _ in 0..12 {
+                o.pitch = 0.5 * (low + high);
+                *(if inside(&o) { &mut low } else { &mut high }) = o.pitch;
+            }
+            o.pitch = high;
         }
         o.camera(&LENS)
     }
@@ -368,6 +383,38 @@ mod tests {
         }
         // Gier 0 blickt nach −Z; 0,4 × Abstand je Sekunde.
         assert!((cam.orbit.target - Vec3::new(0.0, 3.0, -20.0)).length() < 0.1, "{}", cam.orbit.target);
+    }
+
+    /// Im Zeitraffer hebt und senkt sich das Land unter dem Blickpunkt: Das Bild steht.
+    #[test]
+    fn the_changing_world_does_not_move_the_camera() {
+        let mut cam = GameCamera::new();
+        cam.orbit = Orbit { target: Vec3::ZERO, dist: 50.0, yaw: 0.0, pitch: 0.6 };
+        let (still, dt) = (Drive::default(), 1.0 / 60.0);
+        cam.step(Drive { forward: 1.0, ..still }, &Ground::flat(3.0), dt);
+        for _ in 0..90 {
+            cam.step(still, &Ground::flat(3.0), dt);
+        }
+        // Nach dem Loslassen kommt der Blickpunkt noch am Boden an, dann steht er.
+        assert!((cam.orbit.target.y - 3.0).abs() < 0.1, "{}", cam.orbit.target);
+        let before = cam.camera(&Ground::flat(3.0)).world_from_camera;
+        for k in 0..120 {
+            let g = Ground::flat(3.0 + 0.02 * k as f32);
+            cam.step(still, &g, dt);
+            assert_eq!(cam.camera(&g).world_from_camera, before);
+        }
+    }
+
+    /// Hebt sich das Land bis ans Auge, weicht die Kamera stetig aus, nicht in Rucken.
+    #[test]
+    fn the_eye_rises_smoothly_with_the_ground() {
+        let mut cam = GameCamera::new();
+        cam.orbit = Orbit { target: Vec3::ZERO, dist: 20.0, yaw: 0.0, pitch: 0.3 };
+        let height = |k: usize| cam.camera(&Ground::flat(5.0 + 0.005 * k as f32)).position().y;
+        for k in 0..400 {
+            let step = height(k + 1) - height(k);
+            assert!((-1e-3..0.01).contains(&step), "{k}: {step}");
+        }
     }
 
     #[test]
