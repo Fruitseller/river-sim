@@ -154,10 +154,16 @@ impl Passes {
         self.rest.followed()
     }
 
-    /// Der nächste Stand löst `old` ab, s. `Renderer::continue_from`. `step`: Bezugshöhe des
+    /// Der nächste Stand löst `old` ab, Gelände. `step`: Bezugshöhe des
     /// eigenen minus die des alten Stands (Sim-Raster, Welt-Y).
-    pub fn continue_from(&mut self, old: &Passes, step: &[f32]) {
+    pub fn glide_from(&mut self, old: &Passes, step: &[f32]) {
         self.terrain.glide_from(self.fields.relief(), &self.fields.drawn(), &old.fields.drawn(), step);
+    }
+
+    /// Übernimmt, was über Bilder hinweg sammelt, s. `Renderer::continue_from`.
+    pub fn continue_from(&mut self, old: &Passes) {
+        self.taa.continue_from(&old.taa);
+        self.clouds.continue_from(&old.clouds);
     }
 
     /// Neue Auflösung: nur Module mit eigenen bildgroßen Texturen legen diese

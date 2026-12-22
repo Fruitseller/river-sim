@@ -151,7 +151,7 @@ rr steady  <export> --path name godot=<ordner|mp4> rust=<ordner|mp4> [--sections
 rr locked  <befehl…>                    (fremden Befehl unter der gemeinsamen Sperre /tmp/rr-schwer.lock ausführen)
 rr foreign [pid]                        (Zahl laufender fremder Renderer, ohne Verwandte von pid)
     Fahrten (paths/*.json, `kamera` = stehende Kamera, auch mit --orbit): [--fps N] [--from s] [--to s]; path auch [--sun von:bis]
-rr swap    <folge> [--orbit ...] [--size BxH] [--max N] [--json datei] [--maps ordner]
+rr swap    <folge> [--orbit ...] [--size BxH] [--max N] [--twin 1] [--cold 1] [--json datei] [--maps ordner]
 rr sweep   <export> --out ordner [--frames N] [--arc grad] [--zoom faktor] [--ramp schalter=a:b] [--orbit ...]
 rr cover   <export> [--out deckung.png]
 rr compare <godot.png> <rust.png> --out ordner [--name nah] [--markers <export>]

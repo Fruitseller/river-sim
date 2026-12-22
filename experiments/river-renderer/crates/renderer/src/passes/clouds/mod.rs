@@ -32,6 +32,7 @@ struct Step {
 }
 
 pub struct CloudPass {
+    device: wgpu::Device,
     march: Step,
     resolve: Step,
     /// Legt die Farbe auf, dann (`motion`) die Bewegung der Wolke.
@@ -177,6 +178,7 @@ impl CloudPass {
         let scale = if init.switches.on("cloud_quality") { 1 } else { 2 };
         let sized = Sized::new(device, init.targets.size, scale, [&march.layout, &resolve.layout, &shown]);
         Ok(CloudPass {
+            device: device.clone(),
             march,
             resolve,
             composite,
@@ -192,12 +194,19 @@ impl CloudPass {
     pub fn resize(&mut self, device: &wgpu::Device, targets: &Targets, keep: bool) {
         let layouts = [&self.march.layout, &self.resolve.layout, &self.shown];
         let old = std::mem::replace(&mut self.sized, Sized::new(device, targets.size, self.scale, layouts));
-        let (last, next) = (self.flip.get(), 1 - self.flip.get());
-        let carry = || {
-            let new = &self.sized;
-            resolve_group(device, &self.resolve.layout, &new.now, &old.history[last], &new.history[next])
-        };
-        self.carry = RefCell::new(keep.then(carry));
+        self.carry = RefCell::new(keep.then(|| self.carry_from(&old.history[self.flip.get()])));
+    }
+
+    /// Verlauf eines anderen Renderers, auch in anderer interner Auflösung.
+    pub fn continue_from(&mut self, old: &CloudPass) {
+        self.flip = old.flip.clone();
+        self.carry = RefCell::new(Some(self.carry_from(&old.sized.history[old.flip.get()])));
+    }
+
+    /// Gruppe fürs nächste Bild mit fremdem Vorbild.
+    fn carry_from(&self, before: &[wgpu::TextureView; 2]) -> wgpu::BindGroup {
+        let new = &self.sized;
+        resolve_group(&self.device, &self.resolve.layout, &new.now, before, &new.history[1 - self.flip.get()])
     }
 
     /// `surface` ist `WaterPass::surface_out`: wo eine Wolke deckt, gilt fürs TAAU

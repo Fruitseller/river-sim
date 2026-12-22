@@ -56,7 +56,8 @@ pub struct FrameUniforms {
     /// view_proj ohne Jitter (Bewegungsvektoren).
     pub view_proj_stable: Mat4,
     /// xy Jitter dieses Bilds in Pixeln (x rechts, y unten), z Mip-Versatz bei
-    /// Hochskalierung (log2 `render_scale`, sonst 0), w 1 = Vorbild gültig.
+    /// Hochskalierung (log2 `render_scale`, sonst 0), w 1 = Vorbild
+    /// gültig, 2 = gültig, zeigt aber einen anderen Weltstand.
     pub jitter: Vec4,
     /// rgb Umgebungslicht (Farbe × Energie aus `light.ambient`), w frei.
     pub ambient: Vec4,

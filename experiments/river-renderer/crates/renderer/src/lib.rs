@@ -85,9 +85,10 @@ fn jitter_phases(scale: f32) -> u32 {
     ((8.0 / (scale * scale)).ceil() as u32).max(16)
 }
 
-/// Schalter, die stetig wandern dürfen (`--sun`), ohne dass der Verlauf des TAAU
-/// verfällt.
-const SUN_PATH: &[&str] = &["sun_elevation", "sun_azimuth"];
+/// Schalter, die sich ändern dürfen, ohne dass der Verlauf des TAAU verfällt: Die Sonne
+/// wandert stetig (`--sun`), und das Spiel schaltet bei jedem Strich zwischen gerechneter und
+/// analytischer Strömung um, das Wasser ist ohnehin reaktiv.
+const CONTINUOUS: &[&str] = &["sun_elevation", "sun_azimuth", "water_sim"];
 
 pub struct Renderer {
     scene: Arc<scene::Scene>,
@@ -112,6 +113,10 @@ pub struct Renderer {
     frame_index: u32,
     /// Schalterstand, mit dem die Weltfelder gerechnet sind (None = neu rechnen).
     fields_state: Option<Vec<f32>>,
+    /// Schalterstand des letzten gezeigten Bilds, dessen Verlauf noch gilt (None = keiner).
+    seen: Option<Vec<f32>>,
+    /// Das nächste Bild ist das erste nach `continue_from`.
+    continued: bool,
     /// Geregelte interne Auflösung statt `render_scale`, s. `set_scale`.
     scale: Option<f32>,
     /// Gemittelte Bilder seit `start_accumulation`.
@@ -182,6 +187,8 @@ impl Renderer {
             uniforms: bytemuck::Zeroable::zeroed(),
             frame_index: 0,
             fields_state: None,
+            seen: None,
+            continued: false,
             scale: None,
             accumulated: None,
             focus,
@@ -204,19 +211,6 @@ impl Renderer {
     pub fn set_heights(&mut self, now: &[f32]) {
         self.lift.set_heights(now);
         self.lift_changed = true;
-    }
-
-    /// Löst `old` ab, einen Stand derselben Welt, unmittelbar vor dem ersten eigenen `render`:
-    /// Das Gelände beginnt mit der Form, die `old` zeigte, und gleitet in `settle_seconds` in
-    /// die eigene. Dafür muss der Stand mit `carry` von `old` gebaut sein, sonst wechselt die Form
-    /// hart. `old` rechnet danach nichts mehr.
-    pub fn continue_from(&mut self, old: &Renderer) {
-        if self.settle_seconds > 0.0 && self.passes.can_glide() {
-            self.passes.continue_from(&old.passes, &self.lift.step_from(&old.lift));
-            self.lift.continue_from(&old.lift);
-            self.lift_changed = true;
-            self.settle = [0.0; 2];
-        }
     }
 
     /// Ist der Übergang vom vorigen Stand zu Ende? Vorher darf der nächste nicht ablösen.
@@ -414,6 +408,38 @@ impl Renderer {
         }
     }
 
+    /// Löst `old` ab, einen Stand derselben Welt, unmittelbar vor dem ersten eigenen `render`.
+    /// `old` rechnet danach nichts mehr.
+    ///
+    /// - Das Gelände beginnt mit der Form, die `old` zeigte, und gleitet in `settle_seconds` in
+    ///   die eigene. Dafür muss der Stand mit `carry` von `old` gebaut sein, sonst wechselt die
+    ///   Form hart.
+    /// - Verlauf von TAAU und Wolken, Kamera, Bildzähler und Auflösung laufen weiter. Wo die Welt
+    ///   gleich blieb, steht das Bild, wo sie sich änderte, verwirft das TAAU sein Vorbild
+    ///   (`taa.wgsl`, `world_changed`).
+    pub fn continue_from(&mut self, old: &Renderer) {
+        if self.settle_seconds > 0.0 && self.passes.can_glide() {
+            self.passes.glide_from(&old.passes, &self.lift.step_from(&old.lift));
+            self.lift.continue_from(&old.lift);
+            self.lift_changed = true;
+            self.settle = [0.0; 2];
+        }
+        if old.targets.output != self.targets.output || old.seen.is_none() {
+            return;
+        }
+        self.passes.continue_from(&old.passes);
+        self.prev_view_proj = old.prev_view_proj;
+        self.frame_index = old.frame_index;
+        self.seen = old.seen.clone();
+        self.scale = old.scale;
+        self.continued = true;
+    }
+
+    /// Das nächste Bild beginnt ohne Verlauf, die Weltfelder bleiben.
+    pub fn mark_history_lost(&mut self) {
+        self.seen = None;
+    }
+
     /// Interne Auflösung ab dem nächsten Bild (`pace::Pace::scale`), `None` = `render_scale`.
     /// Der Verlauf des TAAU und der Wolken überlebt den Wechsel, Weltfelder und Detailstufen
     /// hängen nicht daran.
@@ -468,6 +494,7 @@ impl Renderer {
     /// Weltfelder im nächsten Bild neu rechnen.
     pub fn mark_fields_dirty(&mut self) {
         self.fields_state = None;
+        self.seen = None;
     }
 
     /// Ab jetzt gejitterte Bilder mitteln (Referenzbild), ab dem nächsten von vorn.
@@ -599,8 +626,12 @@ impl Renderer {
         uniforms.sun_color.w = if self.scale.is_some() { 1.0 / nominal[1] as f32 } else { uniforms.viewport.w };
         uniforms.jitter.z = if taa { scale.log2() } else { 0.0 };
         // Neuer Stand (Schalter, Shader): das gesammelte Vorbild zeigt etwas anderes.
-        let same = self.fields_state.as_deref().is_some_and(|old| self.switches.same_except(old, SUN_PATH));
-        uniforms.jitter.w = (self.prev_view_proj.is_some() && same) as u32 as f32;
+        let same = self.seen.as_deref().is_some_and(|old| self.switches.same_except(old, CONTINUOUS));
+        uniforms.jitter.w = match (self.prev_view_proj.is_some() && same, std::mem::take(&mut self.continued)) {
+            (false, _) => 0.0,
+            (true, false) => 1.0,
+            (true, true) => 2.0,
+        };
         self.frame.update(&gpu.queue, &uniforms, &self.switches);
         if let Some(t) = &self.timer {
             t.begin();
@@ -630,6 +661,7 @@ impl Renderer {
             t.submitted(&gpu.queue);
         }
         self.fields_state = Some(self.switches.values().to_vec());
+        self.seen = self.fields_state.clone();
         self.prev_view_proj = Some(uniforms.view_proj_stable);
         self.uniforms = uniforms;
         self.settle = [(self.settle[0] + dt / self.settle_seconds.max(1e-3)).min(1.0), settle];

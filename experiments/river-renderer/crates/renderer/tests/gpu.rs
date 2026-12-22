@@ -715,6 +715,37 @@ fn a_new_internal_size_keeps_history_and_fields() {
     assert!(kept < 0.35 * lost, "{kept} gegen {lost}");
 }
 
+/// Übernimmt ein neuer Renderer denselben Weltstand, steht das Bild; ohne `continue_from`
+/// begänne es mit dem rohen Einzelbild.
+#[test]
+fn a_successor_continues_the_picture() {
+    let sets = ["taa=1", "render_scale=0.67", "stress=1", "sharpen=0", "cloud_grow=4"];
+    let Some(mut a) = rig("vorgaenger", &sets) else { return };
+    let camera = a.camera;
+    let before = (0..64).map(|_| a.frame(&camera)).last().unwrap();
+    let next = a.frame(&camera);
+    // Derselbe Stand noch einmal, auf demselben Gerät.
+    let dir = std::env::temp_dir().join(format!("rr-gpu-test-nachfolger-{}", std::process::id()));
+    scene::synth::write(&dir, 64).unwrap();
+    let scene = scene::Scene::load(&dir).unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    let shaders = renderer::resources::shaders();
+    let mut b = Renderer::new(&a.gpu, scene, a.r.switches.clone(), &shaders, Offscreen::FORMAT, SIZE).unwrap();
+    b.first_frame(&a.gpu, &camera);
+    b.continue_from(&a.r);
+    let draw = |r: &mut Renderer| {
+        r.render(&a.gpu, &camera, 0.0, 0.0, &a.off.view);
+        a.off.read(&a.gpu)
+    };
+    let kept = rmse(&draw(&mut b), &next);
+    let calm = rmse(&next, &before);
+    b.mark_history_lost();
+    let lost = rmse(&draw(&mut b), &next);
+    renderer::gpu::check_errors().unwrap();
+    eprintln!("Tausch {kept:.2}, Bild zu Bild {calm:.2}, ohne Verlauf {lost:.2}");
+    assert!(kept < 2.0 * calm + 0.3 && kept < 0.2 * lost, "{kept} (ruhig {calm}, ohne Verlauf {lost})");
+}
+
 /// Bloom verteilt Licht um, fügt aber keins hinzu.
 /// Nach einem langen Bild (Hänger, Zeitsprung) steht das neue Licht schneller im Bild
 /// als mit demselben Verlauf nach einem kurzen: nichts zieht nach. Maß ist die mittlere

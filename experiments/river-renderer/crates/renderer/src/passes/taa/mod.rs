@@ -40,6 +40,7 @@ pub struct TaaPass {
     latest: Cell<usize>,
 }
 
+#[derive(Clone)]
 struct Sized {
     /// Verlauf im Wechsel: RGB linear, A gesammeltes Probengewicht.
     history: [wgpu::TextureView; 2],
@@ -97,6 +98,12 @@ impl TaaPass {
 
     pub fn resize(&mut self, device: &wgpu::Device, targets: &Targets) {
         self.sized = Sized::new(device, targets);
+    }
+
+    /// Verlauf und Tiefe eines anderen Renderers gleicher Ausgabegröße.
+    pub fn continue_from(&mut self, old: &TaaPass) {
+        self.sized = old.sized.clone();
+        self.latest = old.latest.clone();
     }
 
     /// Das aufgelöste Bild in Ausgabegröße, `None` ohne TAA.

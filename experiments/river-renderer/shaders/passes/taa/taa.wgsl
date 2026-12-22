@@ -99,6 +99,23 @@ fn history_at(uv: vec2<f32>) -> vec4<f32> {
     return vec4<f32>(max((a + b + m * w12.x * w12.y + d + e).rgb / w, vec3<f32>(0.0)), m.a);
 }
 
+// Hat sich die Welt an dieser Stelle geändert? Nur im ersten Bild eines neuen Weltstands
+// gefragt: Tiefe und Bewegung verraten eine Wiese, die zu Kies wird, nicht. Verglichen wird das
+// Mittel der 3×3 rohen Proben mit dem des Verlaufs auf derselben Fläche; bei gleicher Welt
+// weicht es nur um das Rauschen eines Mittels ab (Streuung / 3).
+fn world_changed(mean: vec3<f32>, sigma: vec3<f32>, prev_uv: vec2<f32>) -> f32 {
+    let e = frame.viewport.zw;
+    var before = vec3<f32>(0.0);
+    for (var y = -1; y <= 1; y++) {
+        for (var x = -1; x <= 1; x++) {
+            let at = prev_uv + vec2<f32>(f32(x), f32(y)) * e;
+            before += to_ycocg(squash(textureSampleLevel(history, samp_linear, at, 0.0).rgb)) / 9.0;
+        }
+    }
+    let off = abs(before - mean) / (sigma + 0.02 + 0.05 * mean.x);
+    return smoothstep(0.9, 1.6, max(off.x, max(off.y, off.z)));
+}
+
 struct Past {
     hidden: bool,   // im Vorbild sicher verdeckt: Verlauf verwerfen
     doubt: f32,     // Anteil der alten Tiefen, die zu etwas anderem gehören
@@ -200,6 +217,11 @@ fn cs_main(@builtin(global_invocation_id) id: vec3<u32>) {
     // Wo am alten Ort fremde Flächen lagen (nahes Laub mit viel Parallaxe),
     // zählt der Verlauf so wenig wie bei reaktiven Pixeln.
     trust *= 1.0 - min(DOUBT * past.doubt, 1.0);
+    var changed = 0.0;
+    if (frame.jitter.w > 1.0) {
+        changed = world_changed(mean, sigma, prev_uv);
+        trust *= 1.0 - changed;
+    }
     let old = history_at(prev_uv);
     var h = to_ycocg(squash(old.rgb));
     if (sw(SW_TAA_CLIP) > 0.0) {
@@ -214,7 +236,7 @@ fn cs_main(@builtin(global_invocation_id) id: vec3<u32>) {
     let frames = min(sw(SW_TAA_FRAMES), mix(sw(SW_TAA_FRAMES), MOVING_MEMORY, smoothstep(0.0, 8.0, speed)));
     let memory = frames * mix(REACTIVE_MEMORY, 1.0, trust * trust) / (ratio * ratio);
     let recent = min(LONG_FRAME / max(frame.time.y, 1e-4), 1.0);
-    let kept = min(old.a, memory) * recent * recent;
+    let kept = min(old.a, memory) * recent * recent * (1.0 - changed);
     let young = 1.0 - smoothstep(0.5, 3.0, kept);
     // Reaktive Pixel vergessen schnell: mit ortsabhängigem Gewicht bliebe das
     // Raster der Proben stehen. Dort zählt der breite Kern, überall gleich viel.
