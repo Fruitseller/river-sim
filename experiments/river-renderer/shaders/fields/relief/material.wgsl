@@ -456,7 +456,10 @@ fn ground_material(g_in: GroundPoint) -> Material {
         let shady = -(-dot(fall, normalize(frame.sun_dir.xz)) / (0.45 + lean));
         let crest = max(maps.b - 0.5, 0.0) * 2.2 + smoothstep(0.35, 1.0, lie_at(xz).rocky - lean) * 0.55;
         let steep = 1.0 - smoothstep(0.42, 0.80, g.n.y);
-        let hold = 1.35 * supply + 1.6 * max(0.5 - maps.b, 0.0) + 0.55 * gully + 0.30 * shady - crest - 1.6 * steep
+        // An der Kante zur Wand reißt die Decke ab: darunter hält nur der Couloir. Ohne das
+        // hinge ein zweiter Saum in der Wand, in der Aufsicht zu Zähnen gezogen.
+        let wall = smoothstep(1.15, 1.70, g.slope) * (1.0 - 0.7 * smoothstep(0.45, 0.62, maps.r));
+        let hold = 1.35 * supply + 1.6 * max(0.5 - maps.b, 0.0) + 0.55 * gully + 0.30 * shady - crest - 1.6 * steep - 1.5 * wall
             + 0.7 * (cloud(xz * 2.6, 2.6) - 0.5) + 0.35 * (cloud(xz * 9.0 + 4.0, 9.0) - 0.5) - 0.30 * g.rock * (g.facet - 0.2);
         white = smoothstep(0.30, 0.44, hold) * smoothstep(0.02, 0.16, supply);
     }
