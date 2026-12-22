@@ -31,6 +31,7 @@ struct Slot {
     resolve: wgpu::Buffer,
     readback: wgpu::Buffer,
     names: RefCell<Vec<&'static str>>,
+    serial: Cell<u64>,
     phase: Cell<Phase>,
     done: RefCell<Arc<AtomicBool>>,
 }
@@ -39,6 +40,8 @@ pub struct GpuTimer {
     slots: Vec<Slot>,
     /// Platz des Bilds, das gerade aufgezeichnet wird.
     current: Cell<Option<usize>>,
+    /// Begonnene Bilder.
+    count: Cell<u64>,
     period_ns: f32,
 }
 
@@ -66,12 +69,14 @@ impl GpuTimer {
             resolve: buffer("timestamp resolve", U::QUERY_RESOLVE | U::COPY_SRC),
             readback: buffer("timestamp readback", U::MAP_READ | U::COPY_DST),
             names: Default::default(),
+            serial: Default::default(),
             phase: Cell::new(Phase::Free),
             done: Default::default(),
         };
         Some(GpuTimer {
             slots: (0..SLOTS).map(|_| slot()).collect(),
             current: Cell::new(None),
+            count: Cell::new(0),
             period_ns: queue.get_timestamp_period(),
         })
     }
@@ -79,8 +84,10 @@ impl GpuTimer {
     /// Vor dem Aufzeichnen eines Bilds. Ohne freien Platz bleibt es ungemessen.
     pub(crate) fn begin(&self) {
         let free = self.slots.iter().position(|s| s.phase.get() == Phase::Free);
+        self.count.set(self.count.get() + 1);
         if let Some(k) = free {
             self.slots[k].names.borrow_mut().clear();
+            self.slots[k].serial.set(self.count.get());
         }
         self.current.set(free);
     }
@@ -124,9 +131,19 @@ impl GpuTimer {
         })
     }
 
+    /// Nummer des zuletzt gezeichneten Bilds, s. `collect_numbered`.
+    pub fn serial(&self) -> u64 {
+        self.count.get()
+    }
+
     /// Bringt fertige Bilder voran und liefert die inzwischen lesbaren Zeiten.
     /// Blockiert nie.
     pub fn collect(&self, device: &wgpu::Device, queue: &wgpu::Queue) -> Vec<FrameTimes> {
+        self.collect_numbered(device, queue).into_iter().map(|(_, times)| times).collect()
+    }
+
+    /// Wie `collect`, mit der Nummer des Bilds (`serial`).
+    pub fn collect_numbered(&self, device: &wgpu::Device, queue: &wgpu::Queue) -> Vec<(u64, FrameTimes)> {
         let _ = device.poll(wgpu::PollType::Poll);
         let mut out = Vec::new();
         for slot in &self.slots {
@@ -154,7 +171,7 @@ impl GpuTimer {
                 let ticks: Vec<u64> =
                     bytemuck::pod_collect_to_vec(&slot.readback.get_mapped_range(0..bytes).expect("gemappt"));
                 slot.readback.unmap();
-                out.push(self.frame_times(&slot.names.borrow(), &ticks));
+                out.push((slot.serial.get(), self.frame_times(&slot.names.borrow(), &ticks)));
             }
             slot.phase.set(Phase::Free);
         }

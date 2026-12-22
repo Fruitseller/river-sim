@@ -6,6 +6,7 @@
 //! - `passes`: je Pass ein Modul, feste Reihenfolge in `Passes::record`.
 //! - `resources`: Ordner der Shader, Scans, Fahrten und des Caches.
 //! - `shader`: WGSL von der Platte mit `#import`, Fehler mit Datei/Zeile.
+//! - `trace`: CPU-Zeiten und Ereignisse des letzten Bilds.
 //! - `switches`: Feature-Schalter (`--set name=wert`).
 
 pub mod camera;
@@ -20,6 +21,7 @@ pub mod shader;
 pub mod switches;
 pub mod targets;
 pub mod timer;
+pub mod trace;
 
 use std::path::Path;
 use std::sync::Arc;
@@ -95,6 +97,7 @@ pub struct Renderer {
     /// für die Tiefenschärfe. Wer die Kamera führt, führt ihn mit.
     pub focus: f32,
     pub timer: Option<timer::GpuTimer>,
+    pub trace: trace::Trace,
 }
 
 impl Renderer {
@@ -135,6 +138,7 @@ impl Renderer {
             accumulated: None,
             focus,
             timer: None,
+            trace: Default::default(),
         })
     }
 
@@ -144,6 +148,11 @@ impl Renderer {
 
     pub fn fields(&self) -> &FieldStore {
         &self.fields
+    }
+
+    /// Woraus der Aufbau bestand: Abschnitte (ms) und, darin enthalten, die Uploads (ms).
+    pub fn build_times(&self) -> (&[(&'static str, f64)], f64) {
+        (&self.passes.build, self.fields.upload_ms())
     }
 
     /// Ausgabegröße (intern: `internal_size`).
@@ -194,6 +203,7 @@ impl Renderer {
             accumulate: false,
             queue: &gpu.queue,
             uniforms: &self.uniforms,
+            trace: &self.trace,
         };
         let mut encoder = gpu.device.create_command_encoder(&Default::default());
         self.passes.vegetation.cull_depth(&mut encoder, &ctx, view_proj, pixels_per_unit, aggregate);
@@ -313,6 +323,7 @@ impl Renderer {
         if size == self.targets.size && output == self.targets.output {
             return;
         }
+        self.trace.event(format!("Bildgröße {}×{}, intern {}×{}", output[0], output[1], size[0], size[1]));
         self.targets = Targets::new(&gpu.device, &self.layouts, size, output);
         self.passes.resize(&gpu.device, &self.targets);
         self.prev_view_proj = None;
@@ -371,7 +382,11 @@ impl Renderer {
         dt: f32,
         output: &wgpu::TextureView,
     ) -> Option<wgpu::SubmissionIndex> {
+        self.trace.begin();
         self.fit_targets(gpu, self.targets.output);
+        if self.fields_state.is_none() {
+            self.trace.event("erstes Bild des Stands");
+        }
         let taa = passes::taa::active(&self.switches, self.accumulated.is_some());
         let scale = self.targets.size[1] as f32 / self.targets.output[1] as f32;
         let jitter = match self.accumulated {
@@ -417,9 +432,12 @@ impl Renderer {
             accumulate: self.accumulated.is_some(),
             queue: &gpu.queue,
             uniforms: &uniforms,
+            trace: &self.trace,
         };
+        self.trace.stage("Vorbereiten");
         self.passes.record(&mut encoder, &ctx);
         let submission = gpu.queue.submit([encoder.finish()]);
+        self.trace.stage("Einreichen");
         if let Some(t) = &self.timer {
             t.submitted(&gpu.queue);
         }

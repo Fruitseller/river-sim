@@ -587,6 +587,9 @@ impl Relief {
         }
 
         if !slots.is_empty() {
+            let texels: u64 = slots.iter().map(|p| p.size[0] as u64 * p.size[1] as u64).sum();
+            let levels: Vec<_> = runs.iter().map(|r| r.0.to_string()).collect();
+            ctx.trace.event(format!("Relief Stufe {} ({:.1} Mio. Texel)", levels.join("+"), texels as f64 * 1e-6));
             let mut bytes = vec![0u8; slots.len() * STRIDE as usize];
             for (k, p) in slots.iter().enumerate() {
                 let at = k * STRIDE as usize;

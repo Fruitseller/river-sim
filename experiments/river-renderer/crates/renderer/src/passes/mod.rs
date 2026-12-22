@@ -68,20 +68,31 @@ pub struct Passes {
     tonemap: tonemap::TonemapPass,
     /// Nicht in der Kette, s. `Renderer::probe`.
     probe: probe::ProbePass,
+    /// Dauer der Abschnitte von `new` (ms), für die Übernahme neuer Stände im Spiel.
+    pub build: Vec<(&'static str, f64)>,
 }
 
 impl Passes {
     pub fn new(init: &PassInit) -> anyhow::Result<Passes> {
+        let mut build = Vec::new();
+        let mut since = std::time::Instant::now();
+        let mut lap = |name| build.push((name, std::mem::replace(&mut since, std::time::Instant::now()).elapsed()));
         // Zuerst Wasser und Aue: Bett-Einschnitt, Bewuchs und Licht lesen dessen Felder.
         crate::fields::water::register(init)?;
+        lap("Gerinne");
         crate::fields::aue::register(init)?;
+        lap("Aue");
         crate::fields::wind::register(init)?;
+        lap("Wind");
         let ground = crate::fields::Ground::new(init)?;
+        lap("Boden");
         // Vor dem Licht: trägt `crown` (liest das Licht), `veg_site`, `veg_ground`, `veg_shore` ein.
         let vegetation = vegetation::VegetationPass::new(init)?;
         // Vor den übrigen: trägt die abgeleiteten Felder ein, die die Pässe binden.
+        lap("Bewuchs");
         let fields = FieldStage::new(init, ground)?;
-        Ok(Passes {
+        lap("Licht");
+        let mut passes = Passes {
             terrain: terrain::TerrainPass::new(init, fields.relief())?,
             boulders: boulders::BoulderPass::new(init, fields.relief())?,
             fields,
@@ -97,7 +108,11 @@ impl Passes {
             compose: compose::ComposePass::new(init)?,
             tonemap: tonemap::TonemapPass::new(init)?,
             probe: probe::ProbePass::new(init)?,
-        })
+            build: Vec::new(),
+        };
+        lap("Bildkette");
+        passes.build = build.into_iter().map(|(name, t)| (name, t.as_secs_f64() * 1e3)).collect();
+        Ok(passes)
     }
 
     /// Neue Auflösung: nur Module mit eigenen bildgroßen Texturen legen diese
@@ -130,9 +145,12 @@ impl Passes {
         // fields: Weltfelder (Compute), nur bei neuem Stand.
         // Das Licht zuletzt: es liest das Kronenfeld der Vegetation.
         let height = self.fields.record(encoder, ctx);
+        ctx.trace.stage("Felder");
         self.vegetation.prepare(encoder, ctx, height);
         self.boulders.prepare(encoder, ctx);
+        ctx.trace.stage("Bewuchs");
         self.fields.record_light(encoder, ctx, height, &self.vegetation);
+        ctx.trace.stage("Lichtfelder");
 
         // geometry: EIN Pass in G-Buffer und Tiefe, alle opaken Flächen.
         {
@@ -142,6 +160,7 @@ impl Passes {
             self.vegetation.draw(&mut pass, ctx);
             self.stress.draw(&mut pass, ctx);
         }
+        ctx.trace.stage("Geometrie");
 
         // Ufer- und Bettmaterial auf das gezeichnete Gelände.
         self.water.record_bed(encoder, ctx);
@@ -153,6 +172,7 @@ impl Passes {
         // Kopien für Brechung: scene_color, scene_depth.
         ctx.targets.copy_color(encoder);
         ctx.targets.copy_depth(encoder);
+        ctx.trace.stage("Licht");
 
         // forward: liest die Kopien, schreibt HDR und Tiefe. Das Wasser hat einen
         // eigenen Pass (zweites Ziel mit der Bewegung der Oberfläche); weitere
@@ -160,11 +180,13 @@ impl Passes {
         if !debug {
             self.water.record(encoder, ctx);
         }
+        ctx.trace.stage("Wasser");
 
         // air: Wolken; mischen in HDR, lesen die fertige Tiefe.
         if !debug {
             self.clouds.record(encoder, ctx, self.water.surface_out());
         }
+        ctx.trace.stage("Wolken");
 
         // post: HDR intern → (Referenzbild: Mittel | sonst TAAU) → Unschärfe- und
         // Bloom-Ebenen → `compose` nach `post` in Ausgabegröße → Tonemapping.
@@ -178,5 +200,6 @@ impl Passes {
         let bloom = self.bloom.record(encoder, ctx, source);
         self.compose.record(encoder, ctx, compose::Inputs { source, resolved: resolved.is_some(), blur, bloom });
         self.tonemap.record(encoder, ctx);
+        ctx.trace.stage("Nachbearbeitung");
     }
 }

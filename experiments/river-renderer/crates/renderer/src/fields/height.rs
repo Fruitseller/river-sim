@@ -167,10 +167,12 @@ impl HeightField {
             let whole = ctx.world_dirty || ctx.accumulate || budget == 0.0;
             let next = self.synth.record(&mut pass, from, if whole { u64::MAX } else { budget as u64 });
             if next.is_some() {
+                ctx.trace.event("Synthese-Scheibe");
                 self.pending.set(next);
                 return false;
             }
         }
+        ctx.trace.event("Höhe fertig");
         let mut pass = ctx.compute(encoder, PASS);
         pass.set_bind_group(1, &self.channel, &[]);
         for (pipeline, group, size) in self.base[source].iter().chain(&self.steps) {

@@ -16,7 +16,7 @@ pub mod synth;
 pub mod water;
 pub mod wind;
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -170,6 +170,8 @@ pub struct FieldStore {
     fields: RefCell<BTreeMap<String, Field>>,
     /// Listen, die kein Raster sind (z. B. `sim_tiles`), als Rohbytes.
     lists: RefCell<BTreeMap<String, Arc<[u8]>>>,
+    /// Zeit in `create_texture_with_data` (s), s. `upload_ms`.
+    uploading: Cell<f64>,
 }
 
 impl FieldStore {
@@ -180,7 +182,22 @@ impl FieldStore {
             scene,
             fields: Default::default(),
             lists: Default::default(),
+            uploading: Default::default(),
         }
+    }
+
+    /// Dauer aller Uploads bisher (ms, CPU-Seite).
+    pub fn upload_ms(&self) -> f64 {
+        self.uploading.get() * 1e3
+    }
+
+    /// Textur anlegen und füllen, `bytes` Mip für Mip.
+    fn texture(&self, desc: &wgpu::TextureDescriptor, bytes: &[u8]) -> wgpu::Texture {
+        let since = std::time::Instant::now();
+        let order = wgpu::util::TextureDataOrder::LayerMajor;
+        let texture = self.device.create_texture_with_data(&self.queue, desc, order, bytes);
+        self.uploading.set(self.uploading.get() + since.elapsed().as_secs_f64());
+        texture
     }
 
     /// Abgeleitetes Feld eintragen (ersetzt ein gleichnamiges).
@@ -190,8 +207,7 @@ impl FieldStore {
 
     /// Fertig gerechnete Texel hochladen und eintragen; `bytes` Mip für Mip.
     pub fn create(&self, name: &str, size: [usize; 2], mips: u32, format: F, bytes: &[u8], rect: [f32; 4]) {
-        let texture = self.device.create_texture_with_data(
-            &self.queue,
+        let texture = self.texture(
             &wgpu::TextureDescriptor {
                 label: Some(name),
                 size: wgpu::Extent3d { width: size[0] as u32, height: size[1] as u32, depth_or_array_layers: 1 },
@@ -205,7 +221,6 @@ impl FieldStore {
                 view_formats: &[],
                 texture_binding_view_dimension: None,
             },
-            wgpu::util::TextureDataOrder::LayerMajor,
             bytes,
         );
         self.register(name, Field::new(texture, rect));
@@ -235,8 +250,7 @@ impl FieldStore {
         ensure!(b.shape.len() >= 2 && b.shape.len() <= 3, "Form {:?} ist kein Raster", b.shape);
         let comps = b.shape.get(2).copied().unwrap_or(1);
         let format = format_of(b.dtype, comps, &b.source)?;
-        let texture = self.device.create_texture_with_data(
-            &self.queue,
+        let texture = self.texture(
             &wgpu::TextureDescriptor {
                 label: Some(name),
                 size: wgpu::Extent3d { width: b.shape[1] as u32, height: b.shape[0] as u32, depth_or_array_layers: 1 },
@@ -248,7 +262,6 @@ impl FieldStore {
                 view_formats: &[],
                 texture_binding_view_dimension: None,
             },
-            wgpu::util::TextureDataOrder::LayerMajor,
             &b.bytes,
         );
         Ok(Field::new(texture, world_rect(&self.scene.manifest.world)))

@@ -137,6 +137,7 @@ impl VegetationPass {
     /// `height` = das Gelände ist eben neu gerechnet.
     pub fn prepare(&self, encoder: &mut wgpu::CommandEncoder, ctx: &FrameCtx, height: bool) {
         if self.dirty.check(ctx, height) {
+            ctx.trace.event("Pflanzen gesetzt");
             self.plants.record(encoder, ctx);
             self.crown.record(encoder, ctx, &self.plants);
         }

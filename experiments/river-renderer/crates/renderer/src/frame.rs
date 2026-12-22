@@ -345,6 +345,8 @@ pub struct FrameCtx<'a> {
     pub queue: &'a wgpu::Queue,
     /// Uniforms dieses Bilds (Kamera auf der CPU).
     pub uniforms: &'a FrameUniforms,
+    /// Hier melden Module, was nicht in jedem Bild geschieht (`trace.event`).
+    pub trace: &'a crate::trace::Trace,
 }
 
 impl<'a> FrameCtx<'a> {

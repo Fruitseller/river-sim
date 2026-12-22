@@ -266,6 +266,7 @@ impl Sim {
         ctx.queue.write_buffer(&self.active, 0, bytemuck::cast_slice(&active));
         let tiles = active.len() as u32;
         if restart {
+            ctx.trace.event(format!("Strömung neu gestartet ({} Kacheln)", active.len()));
             let warmup = if budget > 0 { 0.0 } else { ctx.switches.get("water_sim_warmup").clamp(0.0, 30.0) as f64 };
             ctx.queue.write_buffer(&self.carry_dt, 0, bytemuck::cast_slice(&[(DT * STEPS_PER_CARRY as f64) as f32; 4]));
             let mut pass = ctx.compute(encoder, "water/sim_start");
@@ -281,6 +282,10 @@ impl Sim {
         let (start, steps) = plan(s.time.unwrap_or(now), now, tiles, budget);
         // Die Uhr der GPU zählt in f32: jedes Bild neu gestellt, läuft sie nicht davon.
         ctx.queue.write_buffer(&self.clock, 0, bytemuck::cast_slice(&[start as f32; 4]));
+        // Ein flüssiges Bild braucht höchstens sechs (30 Bilder/s).
+        if steps > 6 {
+            ctx.trace.event(format!("Strömung {steps} Schritte"));
+        }
         let mut pass = ctx.compute(encoder, "water/sim");
         for _ in 0..steps {
             pass.set_bind_group(3, &self.core, &[]);
