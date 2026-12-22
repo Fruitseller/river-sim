@@ -46,7 +46,8 @@ fn main() {
 /// Ein kurzer Strich, heben oder senken, bevorzugt an Flüssen: Dort ändert er Läufe.
 fn stroke(world: &mut World, roll: &mut impl FnMut() -> f64) {
     let (area, n) = (world.field::<f32>("sim_area").unwrap(), world.grid_size());
-    let wet: Vec<usize> = (0..n * n).filter(|&k| area[k] > 800.0).collect();
+    let most = area.iter().copied().fold(0.0, f32::max);
+    let wet: Vec<usize> = (0..n * n).filter(|&k| area[k] > 0.02 * most).collect();
     let k = wet[(roll() * (wet.len() - 1) as f64) as usize];
     let at = |i: usize| i as f64 * world.cell_size() - 0.5 * world.world_size();
     let (x, z) = (at(k % n), at(k / n));
