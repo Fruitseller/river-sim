@@ -392,25 +392,36 @@ Studie ist seitdem Mess- und Referenzbühne, kein Produktionsweg (Status:
 
 ## CI
 
-`.github/workflows/ci.yml`, zwei Jobs auf `ubuntu-22.04`, bei jedem Push auf
-`main` und jedem PR. Sie laufen **parallel**; die Laufzeit eines CI-Laufs ist die
-des langsameren Jobs, nicht die Summe:
+Drei Jobs auf `ubuntu-22.04`: `test` und `godot-contract`
+(`.github/workflows/ci.yml`) bei jedem Push auf `main` und jedem PR, `rust-sim`
+(`.github/workflows/rust-sim.yml`) nur, wenn sich `SimCore/**` oder
+`experiments/river-renderer/**` ändert (oder der Workflow bzw. die
+Toolchain-Action selbst). Sie laufen **parallel**; die Laufzeit eines CI-Laufs ist
+die des langsamsten Jobs, nicht die Summe:
 
 | Job | Prüft | Lokal reproduzieren |
 | --- | --- | --- |
 | `test` | Sim-Kern: die SimCore-Pflichtsuite (ohne `RS_MEASURE`); vorab die Auswertung des visuellen Hill-Climbers (#341) | `swift test -c release --package-path SimCore …`, `python3 -m unittest discover -s scripts/look/tests` |
 | `godot-contract` | Godot-Vertrag: GDExtension-Build (release), Projekt-Import, Build-Stempel-Parität, `smoke.gd`, `water_geometry.gd`, `river_ribbons.gd`, `river_spray.gd`, `water_uniforms.gd`, `graphics_study.gd`, `lighting.gd`, `relief.gd`, `canopy.gd`, `ui_layout.gd`, `terrain_tiles.gd`, `amplify.gd` und `sun_bake.gd` (dort ohne GPU-Teil), `water_gpu_tail.gd` (mit Renderer über xvfb + llvmpipe) (alle über `scripts/godot-test.sh`, s. o.) | `scripts/build.sh release` + die `"$GODOT" --headless`-Zeilen oben |
+| `rust-sim` | Swift-Brücke für Rust: `simbridge` (C-ABI), `sim` (Sim-Thread) und `scene`, auch gegen `simexport`; ohne GPU, ohne Renderer | in `experiments/river-renderer`: `cargo test --release -p simbridge -p sim -p scene --features sim/bridge` |
 
-Beide Jobs richten die Toolchain über dieselbe lokale Composite-Action ein
+**`rust-sim` darf kein Pflicht-Check im Branch-Schutz werden:** trifft ein PR den
+Pfadfilter nicht, meldet GitHub den Check nie, und der PR bliebe für immer blockiert.
+Deshalb liegt der Job auch in einer eigenen Datei, ein Pfadfilter in `ci.yml` träfe die
+beiden Pflicht-Checks mit.
+
+Alle drei Jobs richten die Swift-Toolchain über dieselbe lokale Composite-Action ein
 (`.github/actions/swift-toolchain`). Die Einrichtung ist nicht generisch (feste
 Version, swift.org-Direktdownload, ncurses-Shim), und zweimal dieselbe Fassung zu
 pflegen war die absehbare Fehlerquelle. Ein „Doppel-Build" ist das trotzdem nicht:
 `SimCore/.build` und `Extension/.build` sind verschiedene Paketgraphen mit
-verschiedenen Scratch-Pfaden, jeder mit eigenem `actions/cache`-Eintrag.
+verschiedenen Scratch-Pfaden, jeder mit eigenem `actions/cache`-Eintrag; `rust-sim`
+hat einen dritten für cargo und seine beiden Swift-Pakete.
 
 **Laufzeit-Budget, Messwerte und was bei Überschreitung zu tun ist:**
 `docs/ci-measurements.md`. Kurzfassung: Pflichtsuite ≤ 15 min (lokal gemessen
-7 min), Godot-Vertrag ≤ 15 min bei warmem Cache, Kaltbau der Extension ~30 min.
+7 min), Godot-Vertrag ≤ 15 min bei warmem Cache, Kaltbau der Extension ~30 min,
+`rust-sim` ≤ 15 min (auf dem Runner noch nicht gemessen).
 Wer einen langen Testlauf hinzufügt, prüft die Zahlen dort mit.
 
 Bis Issue #52 lief in CI nur der Sim-Kern; der Godot-Vertrag war eine Zusage im
@@ -773,7 +784,7 @@ Dirty-Snapshots), liest das Terrain und ändert es nie:
   Rust-Brücke `experiments/river-renderer/simbridge` (C-ABI über
   `WorldSession<Void>`, Schritt ohne Frame) liest damit dieselben Felder wie
   `simexport`; ein neues Inventarfeld ist automatisch dabei (Wächter:
-  `experiments/river-renderer/crates/simbridge/tests/world.rs`, NICHT in CI).
+  `experiments/river-renderer/crates/simbridge/tests/world.rs`, in CI im Job `rust-sim`).
 - `BackgroundJob`: höchstens EIN Hintergrund-Job mit einem Ergebnis-Platz,
   die ganze Nebenläufigkeit des Zeitraffers (`WorldSession.beginStep`). Ein
   Besitzer-Thread; `isReady` blockiert nie, `wait`/`take` zählen ihre

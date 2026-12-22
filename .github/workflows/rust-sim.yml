@@ -1,0 +1,83 @@
+name: Rust-Sim
+
+# Die Swift-Brücke von der Rust-Seite her: baut SimCore als Bibliothek und prüft
+# `simbridge` (C-ABI), `sim` (Sim-Thread) und `scene` (Weltstand), auch gegen
+# `simexport`. Ohne GPU, der Renderer selbst läuft hier nicht.
+#
+# Eigene Datei statt dritter Job in `ci.yml`: ein `paths`-Filter gilt für den ganzen
+# Workflow, dort hielte er auch `test` und `godot-contract` an.
+#
+# NICHT als Pflicht-Check in den Branch-Schutz aufnehmen: trifft ein PR den Filter
+# nicht, meldet GitHub diesen Check nie, und ein verlangter Check bliebe ewig offen.
+#
+# Laufzeit und Cache: docs/ci-measurements.md.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "SimCore/**"
+      - "experiments/river-renderer/**"
+      - ".github/workflows/rust-sim.yml"
+      - ".github/actions/swift-toolchain/**"
+  pull_request:
+    paths:
+      - "SimCore/**"
+      - "experiments/river-renderer/**"
+      - ".github/workflows/rust-sim.yml"
+      - ".github/actions/swift-toolchain/**"
+
+concurrency:
+  group: rust-sim-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  # Wie in ci.yml, nur zusammen und in beiden Dateien anheben.
+  SWIFT_VERSION: "6.3.3"
+  SWIFT_SHA256: "2c3ad7ad74ab7249d42f172ee3b40bc8a729893010b4a3384ba26f3c61e35008"
+  RUST_VERSION: "1.100.1"
+
+jobs:
+  rust-sim:
+    runs-on: ubuntu-22.04
+    # Fängt den Hänger ab, nicht das langsame Wachstum (docs/ci-measurements.md).
+    timeout-minutes: 45
+    steps:
+      # Commit-SHA statt Tag wie in ci.yml; Updates via Dependabot.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: ./.github/actions/swift-toolchain
+        with:
+          swift-version: ${{ env.SWIFT_VERSION }}
+          swift-sha256: ${{ env.SWIFT_SHA256 }}
+
+      # rustup ist auf dem Runner vorinstalliert; keine Fremd-Action nötig.
+      - name: Rust-Toolchain
+        run: |
+          rustup toolchain install "$RUST_VERSION" --profile minimal
+          rustup default "$RUST_VERSION"
+          cargo --version
+
+      # Teuer sind die Abhängigkeiten und SimCore. Die eigenen Crates baut cargo nach
+      # jedem Checkout neu (neue Zeitstempel), sie stehen deshalb nicht im Key.
+      - name: Build-Cache (cargo und SwiftPM)
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            experiments/river-renderer/target
+            experiments/river-renderer/simbridge/.build
+            experiments/river-renderer/simexport/.build
+          key: rust-sim-${{ runner.os }}-${{ env.SWIFT_VERSION }}-${{ env.RUST_VERSION }}-${{ hashFiles('experiments/river-renderer/Cargo.lock', 'SimCore/Package.swift', 'SimCore/Sources/**', 'experiments/river-renderer/simbridge/**', 'experiments/river-renderer/simexport/**') }}
+          restore-keys: |
+            rust-sim-${{ runner.os }}-${{ env.SWIFT_VERSION }}-${{ env.RUST_VERSION }}-
+
+      # build.rs von `simbridge` baut die Swift-Bibliothek mit (RS_SWIFT_BIN aus der
+      # Action oben).
+      - name: Tests von simbridge, sim und scene
+        working-directory: experiments/river-renderer
+        run: cargo test --release --locked -p simbridge -p sim -p scene --features sim/bridge

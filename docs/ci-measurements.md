@@ -1,7 +1,8 @@
 # CI-Laufzeiten und Laufzeit-Budget (Issue #52)
 
 Was in CI läuft, was es kostet und was zu tun ist, wenn es zu lang wird.
-Aufbau der Jobs: `AGENTS.md` §CI, Definition: `.github/workflows/ci.yml`.
+Aufbau der Jobs: `AGENTS.md` §CI, Definition: `.github/workflows/ci.yml`,
+für `rust-sim` `.github/workflows/rust-sim.yml`.
 
 ## Warum das hier steht
 
@@ -23,6 +24,7 @@ raus.
 | Pflichtsuite (`test`) | **15 min** | `timeout-minutes: 40` bricht ab |
 | Godot-Vertrag (`godot-contract`), warmer Cache | **15 min** | `timeout-minutes: 75` bricht ab |
 | Godot-Vertrag, Kaltbau | ~30 min Build + Vertrag | — |
+| Swift-Brücke für Rust (`rust-sim`), nur bei Treffer im Pfadfilter | **15 min**, auch kalt | `timeout-minutes: 45` bricht ab |
 
 Der Deckel für die Pflichtsuite liegt gut doppelt über dem lokal gemessenen Wert
 (6:58), weil der GitHub-Runner langsamer ist als der Messhost und der
@@ -32,8 +34,8 @@ Die `timeout-minutes` liegen bewusst über dem Budget: sie fangen den *Hänger* 
 nicht das langsame Wachstum. Das Wachstum fängt dieses Dokument — wer einen
 langen Testlauf hinzufügt, misst nach und zieht die Zahlen unten mit.
 
-Beide Jobs laufen parallel und ohne `needs:`. Ein CI-Lauf kostet also die Zeit
-des langsameren Jobs, nicht die Summe.
+Alle Jobs laufen parallel und ohne `needs:`. Ein CI-Lauf kostet also die Zeit
+des langsamsten Jobs, nicht die Summe.
 
 ## Gemessen
 
@@ -235,22 +237,43 @@ Versuch beschränkt — die Wiederholung deckt ihn, ohne den Vertrag zu lockern.
 Job-Laufzeit dieses Laufs: **29 min 8 s** bei leerem Extension-Cache (Deckel
 `timeout-minutes: 75`).
 
+### Swift-Brücke für Rust (Job `rust-sim`)
+
+Lokal gemessen (Linux-VM, 4 Kerne, Swift 6.3.3, Rust 1.100.1, 2026-12-22, frischer
+Worktree ohne `target/` und `.build`, Crates schon heruntergeladen, anfangs mit
+Fremdlast). **Auf dem Runner noch nicht gemessen**, den Wert trägt der erste Lauf nach;
+dort kommen Toolchain und Cache-Restore dazu.
+
+| Schritt | Laufzeit |
+| --- | --- |
+| Kaltbau (SimCore, Brücke, alle Tests) | 2 min 36 s |
+| Tests zusammen (80, danach `target` 873 MB) | 2 min 38 s |
+| davon `sim/live` (echte Welt im Sim-Thread) | 84 s |
+| davon `simbridge/world` (samt Bau von `simexport`) | 29 s |
+| davon `scene` | 17 s |
+| davon `simbridge/memory` | 14 s |
+
+Kommen die Prüfungen aus `t3/sim-bridge` dazu (`check_thread`, `check_ffi`,
+`check_state`), wächst der Testlauf um gut zwei Minuten (`check_thread` allein lokal
+rund 125 s).
+
 ## Cache-Strategie
 
-Vier `actions/cache`-Einträge, jeder mit einem anderen Verfallsgrund:
+Fünf `actions/cache`-Einträge, jeder mit einem anderen Verfallsgrund:
 
 | Cache | Key hängt an | Warum getrennt |
 | --- | --- | --- |
 | `/opt/swift` | Toolchain-Version | Mehrere GB Download; ändert sich fast nie |
 | `SimCore/.build` | `Package.swift` + Sources + Tests | Verfällt bei jeder Sim-Änderung, ist aber billig neu zu bauen |
 | `Extension/.build` | `Package.resolved` + Sources | Der teure; `restore-keys` holt den letzten Stand desselben Toolchain-Stands, aus dem SwiftPM inkrementell weiterbaut |
+| `rust-sim`: cargo-Registry, `target`, `.build` von `simbridge` und `simexport` | `Cargo.lock` + SimCore- und Brücken-Quellen, Swift- und Rust-Version | Verfällt mit der Sim; `restore-keys` rettet die übersetzten Rust-Abhängigkeiten |
 | `.tools/godot-<version>` | Version aus `scripts/fetch-godot.sh` | ~76 MB Download, wechselt nur mit dem Godot-Pin |
 
 Die beiden **Fremd-Downloads** (Swift-Toolchain, Godot-Binärdatei) hängen an einer
 gepinnten sha256, nicht nur an HTTPS. Beim Godot-Cache wird die Prüfsumme auch beim
 **Cache-Hit** gezogen (~0,1 s) — sonst hinge der Vertragstest an einem Cache-Key,
 der nur den Versions-Tag nennt. Version und Prüfsumme werden immer zusammen
-ausgetauscht: `SWIFT_VERSION`/`SWIFT_SHA256` in `ci.yml`, `GODOT_VERSION`/
+ausgetauscht: `SWIFT_VERSION`/`SWIFT_SHA256` in `ci.yml` UND `rust-sim.yml`, `GODOT_VERSION`/
 `GODOT_SHA256`/`GODOT_BIN_SHA256` in `scripts/fetch-godot.sh`.
 
 `SimCore/.build` und `Extension/.build` sind **kein** Doppel-Build derselben
