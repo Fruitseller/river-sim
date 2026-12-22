@@ -24,8 +24,10 @@ fn cs_adopt(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_i
     let p = old_ground[old * CELLS + cell];
     // Anderes Wasser an derselben Stelle beginnt beim analytischen Feld.
     // Auf Land, das aus dem Wasser gehoben wurde, läge von jeder Welle ein Film am Hang.
-    let same = (1.0 - smoothstep(0.03, 0.10, abs(g.level - p.level)))
-        * (1.0 - smoothstep(0.05, 0.20, distance(g.flow, p.flow)))
+    // Weit gefasst: Wandert ein Lauf in 60 Jahren ein Stück, ist es dasselbe Wasser, und jede
+    // Stelle, die neu beginnt, springt im Tauschbild.
+    let same = (1.0 - smoothstep(0.15, 0.50, abs(g.level - p.level)))
+        * (1.0 - smoothstep(0.30, 1.00, distance(g.flow, p.flow)))
         * (1.0 - smoothstep(0.0, 0.05, g.bed - max(g.level, p.bed)));
     // Die Abweichung vom Spiegel zieht um, nicht die Tiefe: das Bett kann sich verschoben haben.
     let u = state_a[k];
