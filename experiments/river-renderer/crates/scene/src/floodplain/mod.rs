@@ -35,7 +35,7 @@ pub use shores::Shore;
 use crate::channel::{self, Input, Station, half_bits, lerp, march::march, smoothstep, station::width_cells};
 use crate::{Scene, SceneError};
 
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Mutex;
 
 /// Breite und Höhe von `aue_chron`.
 pub const CHRON_SIZE: [usize; 2] = [4096, read::WAY_ROWS + 2 * read::WALL_ROWS + 1];
@@ -96,14 +96,15 @@ pub fn fields(scene: &Scene) -> Result<AueFields, SceneError> {
 pub(crate) fn fields_from(
     input: &Input,
     rivers: &[Vec<Station>],
-    shown: impl FnOnce() -> Vec<Vec<Station>>,
+    shown: impl FnOnce() -> Vec<Vec<Station>> + Send,
     past: Past,
     memory: &mut Memory,
 ) -> AueFields {
     let (n, res) = (input.n, RES_PER_CELL * input.n);
-    let Past { year, width, slope, outline, nodes, arms, all_arms } = past;
-    // Fluss und Altarme wissen nichts von den Wällen.
-    let (banks, (level, far), bows) = std::thread::scope(|scope| {
+    let Past { year, width, smooth, slope, outline, ahead, nodes, arms, all_arms } = past;
+    let lobes::Ahead { origin, hole } = ahead;
+    // Fluss, Altarme und Schnittkanten wissen nichts von den Wällen.
+    let (banks, (level, far), bows, edges, dry, mut surface, base) = std::thread::scope(|scope| {
         let river = scope.spawn(|| {
             crate::step_back();
             let (level, far) = nearest_level(input, rivers, width);
@@ -113,21 +114,30 @@ pub(crate) fn fields_from(
             crate::step_back();
             oxbow::rasterize(input, res, &arms)
         });
-        let banks = lobes::lobes(outline, |p| width_at(&nodes, width, p));
-        (banks, river.join().expect("Fluss"), bows.join().expect("Altarme"))
+        let edges = scope.spawn(|| {
+            crate::step_back();
+            lobes::borders(&outline, hole)
+        });
+        let dry = scope.spawn(|| {
+            crate::step_back();
+            // Was versiegt oder zum Altarm wird, gibt sein Bett mit dem Tempo frei.
+            let flows = |r: usize, s: &Station| if r < rivers.len() { 1.0 } else { smoothstep(0.0, 0.2, s.speed) };
+            let shown = shown();
+            let stations = shown.iter().enumerate().flat_map(|(r, run)| run.iter().map(move |s| (s, flows(r, s))));
+            outside_water(input, res, [0.0, memory::SHORE], stations)
+        });
+        let banks = lobes::lobes(&outline, origin, |p| width_at(&nodes, width, p));
+        let bows = bows.join().expect("Altarme");
+        let surface = form::Surface::new(n, &smooth, &slope, &banks, &bows, year);
+        let base = form::Base::new(input, &smooth, &surface, &bows, year);
+        let (river, edges) = (river.join().expect("Fluss"), edges.join().expect("Kanten"));
+        (banks, river, bows, edges, dry.join().expect("Ufer"), surface, base)
     });
-    let surface = form::Surface::new(input, &banks, &bows, &slope, &far, year);
-    let mut time = par_map(res * res, |k| [surface.year[k], banks.way[k], banks.disc[k], sample2(&level, n, k)]);
-    let shown = shown();
-    let dry = {
-        // Was versiegt oder zum Altarm wird, gibt sein Bett mit dem Tempo frei.
-        let flows = |r: usize, s: &Station| if r < rivers.len() { 1.0 } else { smoothstep(0.0, 0.2, s.speed) };
-        let stations = shown.iter().enumerate().flat_map(|(r, run)| run.iter().map(move |s| (s, flows(r, s))));
-        outside_water(input, res, [0.0, memory::SHORE], stations)
-    };
+    surface.cut_by(input, &edges, &bows, &slope, &far);
+    let mut time = par_map(res * res, |k| [surface.year[k], banks.way[k], edges.disc[k], sample2(&level, n, k)]);
     let target = |k: usize, had: bool| {
         let (on, cut, b) = (surface.on[k], surface.cut[k], &bows[k]);
-        let edge = cut > 0.0 && banks.disc[k].abs() < 0.5;
+        let edge = cut > 0.0 && edges.disc[k].abs() < 0.5;
         if !(had || on > 0.0 || edge || dry[k][1] < 1.0) {
             return None;
         }
@@ -177,10 +187,20 @@ pub(crate) fn fields_from(
     };
     // Erst mit den Wällen zusammen steht fest, wie weit die Mittelform tragen darf.
     let texel = edge / res as f32;
+    // Ohne Deckung und Kante ringsum legt der Leser nichts dazu.
+    let bare = |k: usize| {
+        let (i, j) = (k % res, k / res);
+        let columns = i.saturating_sub(1)..(i + 2).min(res);
+        let empty = |t: usize| (out.form[t][3] | out.form[res * res + t][3]) & 0x7fff == 0;
+        (j.saturating_sub(1)..(j + 2).min(res)).all(|j| columns.clone().all(|i| empty(j * res + i)))
+    };
     let detail = par_map(res * res, |k| {
+        if bare(k) {
+            return 0.0;
+        }
         read::aue_relief(&out, [0, 1].map(|c| rect[c] + ([k % res, k / res][c] as f32 + 0.5) * texel))
     });
-    let mut form = form::mean_form(input, &surface, &bows, [&level, &far], &detail, year, width);
+    let mut form = form::mean_form(input, &base, &surface, &bows, [&level, &far], &detail, width);
     let heights: Vec<_> = memory.heights(passed, |k| form[k] + detail[k]).collect();
     for (k, height) in heights.into_iter().filter(|_| passed.is_some()) {
         form[k] = height - detail[k];
@@ -195,9 +215,11 @@ pub(crate) struct Past {
     year: f32,
     /// Kanalbreite der Gürtelflüsse (Zellen, Median).
     width: f32,
-    /// `form::slope`.
+    /// Geglättete Geländefläche und ihre Steigung (`form`).
+    smooth: Vec<f32>,
     slope: Vec<[f32; 2]>,
     outline: lobes::Outline,
+    ahead: lobes::Ahead,
     nodes: Vec<([f32; 2], f32)>,
     pub arms: Vec<Arm>,
     all_arms: Vec<(usize, f32)>,
@@ -208,20 +230,21 @@ impl Past {
     pub fn new(scene: &Scene, input: &Input, rivers: &[Vec<Station>]) -> Result<Past, SceneError> {
         let n = input.n;
         let year = scene.manifest.world.year as f32;
-        let slope = form::slope(input);
+        let smooth = form::smooth(input);
+        let slope = form::slope(input, &smooth);
         let age = bank_age(scene, n)?;
         let nodes = belt_nodes(scene)?;
         let width = median(nodes.iter().map(|m| m.1).collect()).unwrap_or(5.0);
         let cut = rivers.iter().flatten().filter(|s| s.discharge >= CUT_MIN_Q);
         let cut = outside_water(input, n, [0.0], cut.map(|s| (s, 1.0)));
         let wet: Vec<bool> = cut.iter().map(|d| d[0] < 0.5).collect();
-        let outline = lobes::outline(n, input.cell, year, &age, &wet);
+        let (outline, ahead) = lobes::outline(n, input.cell, year, &age, &wet);
         let covered = |k: usize| outline.age_at(RES_PER_CELL * RES_PER_CELL * n * (k / n) + RES_PER_CELL * (k % n));
         let depth_per_width = DEPTH_PER_WIDTH * scene.manifest.world.height_scale;
         let flowing = river_beds(input, rivers);
         let ground = oxbow::Ground { depth_per_width, slope: &slope, width, flowing: &flowing };
         let (arms, all_arms) = oxbow::arms(scene, input, covered, &nodes, ground)?;
-        Ok(Past { year, width, slope, outline, nodes, arms, all_arms })
+        Ok(Past { year, width, smooth, slope, outline, ahead, nodes, arms, all_arms })
     }
 }
 
@@ -313,7 +336,18 @@ fn blur(a: &[f32], n: usize, r: usize) -> Vec<f32> {
                 })
                 .collect::<Vec<f32>>()
         });
-        par_map(n * n, |k| rows[k % n][k / n])
+        // In Streifen: quer durch alle Zeilen läge jeder Wert woanders im Speicher.
+        const STRIP: usize = 16;
+        let strips = par_map(n.div_ceil(STRIP), |s| {
+            let from = s * STRIP;
+            let count = STRIP.min(n - from);
+            let mut out = vec![0.0; count * n];
+            for (i, row) in rows.iter().enumerate() {
+                (0..count).for_each(|j| out[j * n + i] = row[from + j]);
+            }
+            out
+        });
+        strips.concat()
     };
     let mut out = a.to_vec();
     for _ in 0..3 {
@@ -445,25 +479,27 @@ fn median(mut v: Vec<f32>) -> Option<f32> {
 fn par_map<T: Send>(count: usize, f: impl Fn(usize) -> T + Sync) -> Vec<T> {
     let threads = crate::threads();
     let block = count.div_ceil(16 * threads).max(1);
-    let next = AtomicUsize::new(0);
+    let mut out: Vec<T> = Vec::with_capacity(count);
+    // Jeder schreibt gleich an seinen Platz: aus Stücken zusammengesetzt kostete das Kopieren auf
+    // einem Kern so viel wie manche Rechnung.
+    let blocks = Mutex::new(out.spare_capacity_mut()[..count].chunks_mut(block).enumerate());
     let work = || {
         crate::step_back();
-        let mut out = Vec::new();
         loop {
-            let start = next.fetch_add(block, Ordering::Relaxed);
-            if start >= count {
-                return out;
-            }
-            out.push((start, (start..(start + block).min(count)).map(&f).collect::<Vec<T>>()));
+            let Some((b, slots)) = blocks.lock().expect("Blöcke").next() else { return };
+            slots.iter_mut().enumerate().for_each(|(i, slot)| {
+                slot.write(f(b * block + i));
+            });
         }
     };
-    let mut parts: Vec<(usize, Vec<T>)> = std::thread::scope(|scope| {
-        let work: Vec<_> = (0..threads.min(count.div_ceil(block))).map(|_| scope.spawn(work)).collect();
-        work.into_iter().flat_map(|w| w.join().expect("Aue-Zeilen")).collect()
+    std::thread::scope(|scope| {
+        (0..threads.min(count.div_ceil(block))).for_each(|_| {
+            scope.spawn(work);
+        });
     });
-    parts.sort_unstable_by_key(|p| p.0);
-    let mut out = Vec::with_capacity(count);
-    parts.iter_mut().for_each(|(_, part)| out.append(part));
+    // SAFETY: Alle Blöcke sind vergeben und ganz beschrieben; bricht ein Faden ab, endet schon
+    // `scope` mit dessen Fehler.
+    unsafe { out.set_len(count) };
     out
 }
 

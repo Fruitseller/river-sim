@@ -7,6 +7,8 @@
 //! (3 Zellen) zeigten deshalb vor allem diesen Fehler. Darum gleicht `fit` über den
 //! ganzen Lappen aus, längs der Linie viel weiter als quer.
 
+use std::thread::JoinHandle;
+
 use super::shores::{Shore, Table, Walls, walls};
 use super::{RES_PER_CELL, TexelMap, median, par_map, patches, read};
 use crate::channel::march::march;
@@ -91,10 +93,6 @@ pub struct Lobes {
     pub across: Vec<[f32; 2]>,
     /// `Lobe::age01` des Lappens.
     pub set: Vec<f32>,
-    /// Abstand zur nächsten Schnittkante (Welt), + ältere Seite, ±1 gekappt.
-    pub disc: Vec<f32>,
-    /// Stärke dieser Kante 0…1.
-    pub cut: Vec<f32>,
     /// Deckung 0…1.
     pub cover: Vec<f32>,
     /// Nummer des Lappens, `NONE` neben jeder Bank.
@@ -106,6 +104,14 @@ pub struct Lobes {
     pub closed: usize,
     /// Entfernte Kämme, die im Kreis liefen.
     pub rings: usize,
+}
+
+/// Schnittkanten auf demselben Raster.
+pub struct Edges {
+    /// Abstand zur nächsten (Welt), + ältere Seite, ±1 gekappt.
+    pub disc: Vec<f32>,
+    /// Ihre Stärke 0…1.
+    pub cut: Vec<f32>,
 }
 
 /// Umriss der Lappen und ihr geglättetes Alter. Mehr brauchen die Altarme und damit das
@@ -125,8 +131,16 @@ pub struct Outline {
     closed: usize,
 }
 
+/// Schon unterwegs, lang und auf je einem Kern.
+pub struct Ahead {
+    /// Zu jedem Texel das nächste in einem Lappen.
+    pub origin: JoinHandle<Vec<u32>>,
+    /// Texel in kleinen Löchern mitten in der Bank.
+    pub hole: JoinHandle<Vec<bool>>,
+}
+
 /// `wet`: Zellen im heutigen Gerinne.
-pub fn outline(n: usize, cell: f32, now: f32, age: &[f32], wet: &[bool]) -> Outline {
+pub fn outline(n: usize, cell: f32, now: f32, age: &[f32], wet: &[bool]) -> (Outline, Ahead) {
     let (bank, area) = close(n, age, wet);
     let calm = calm_log_age(n, age, &bank, &area);
     let (label, own, count) = split(n, &calm);
@@ -139,6 +153,17 @@ pub fn outline(n: usize, cell: f32, now: f32, age: &[f32], wet: &[bool]) -> Outl
         .collect();
 
     let texels = assign(n, &label);
+    let (res, bank) = (RES_PER_CELL * n, |t: &Texel| t.lobe != NONE);
+    let seeds: Vec<_> = (0..res * res).filter(|&k| bank(&texels[k])).map(|k| (k, 0.0)).collect();
+    let origin = std::thread::spawn(move || {
+        crate::step_back();
+        march(res, &seeds, |_| 1.0, EXTEND).1
+    });
+    let inside: Vec<bool> = texels.iter().map(|t| bank(t) && t.cover >= 0.5).collect();
+    let hole = std::thread::spawn(move || {
+        crate::step_back();
+        small_gaps(TexelMap { n: res }, |k| inside[k], HOLE)
+    });
     let mut range = vec![[f32::MAX, f32::MIN]; count];
     let mut middle = vec![[0.0f32; 3]; count];
     for k in (0..n * n).filter(|&k| !value[k].is_nan()) {
@@ -152,7 +177,7 @@ pub fn outline(n: usize, cell: f32, now: f32, age: &[f32], wet: &[bool]) -> Outl
     let used = (0..n * n).filter(|&k| age[k] >= 0.0 && label[k] != NONE).count();
     let dropped = age.iter().filter(|a| **a >= 0.0).count() - used;
     let closed = (0..n * n).filter(|&k| age[k] < 0.0 && label[k] != NONE).count();
-    Outline { n, cell, now, texels, plane, value, range, middle, dropped, closed }
+    (Outline { n, cell, now, texels, plane, value, range, middle, dropped, closed }, Ahead { origin, hole })
 }
 
 impl Outline {
@@ -163,9 +188,10 @@ impl Outline {
     }
 }
 
-/// `width_at`: Kanalbreite (Zellen) nahe einem Ort.
-pub fn lobes(outline: Outline, width_at: impl Fn([f32; 2]) -> f32 + Sync) -> Lobes {
-    let Outline { n, cell, now, texels, plane, value, range, middle, dropped, closed } = outline;
+/// `origin`: `Ahead`. `width_at`: Kanalbreite (Zellen) nahe einem Ort.
+pub fn lobes(outline: &Outline, origin: JoinHandle<Vec<u32>>, width_at: impl Fn([f32; 2]) -> f32 + Sync) -> Lobes {
+    let Outline { texels, plane, value, range, middle, .. } = outline;
+    let (n, now) = (outline.n, outline.now);
     let (res, count) = (RES_PER_CELL * n, range.len());
     let mut list: Vec<Lobe> = Vec::with_capacity(count);
     let map = TexelMap { n };
@@ -185,7 +211,7 @@ pub fn lobes(outline: Outline, width_at: impl Fn([f32; 2]) -> f32 + Sync) -> Lob
         if !walls.at.is_empty() {
             let at = |k: usize| [k % res, k / res].map(|c| c as f32 / (RES_PER_CELL as f32 * PATCH));
             let mut way: Vec<f32> = members[l].iter().map(|&k| walls.way_at(plane[k].age)).collect();
-            doubt(&mut walls, &members[l], &way, &plane, |t| value[map.cell(t).0], width);
+            doubt(&mut walls, &members[l], &way, plane, |t| value[map.cell(t).0], width);
             for (w, &k) in way.iter_mut().zip(&members[l]) {
                 let ([x, z], layer) = (at(k), (now - plane[k].age) / DRIFT_YEARS);
                 let level = |d: i32| noise(x / 2.5, z / 2.5, (layer.floor() as i32 + d) as u32);
@@ -233,18 +259,15 @@ pub fn lobes(outline: Outline, width_at: impl Fn([f32; 2]) -> f32 + Sync) -> Lob
     let mut across: Vec<[f32; 2]> = plane
         .iter()
         .map(|p| {
-            let len = p.slope[0].hypot(p.slope[1]);
+            // Das meiste ist keine Bank.
+            let len = if p.slope == [0.0; 2] { 0.0 } else { p.slope[0].hypot(p.slope[1]) };
             if len < MIN_PACE { [0.0; 2] } else { p.slope.map(|s| s / len) }
         })
         .collect();
     let mut year: Vec<f32> = plane.iter().map(|p| now - p.age).collect();
     // Neben den Bänken das nächste Bank-Texel fortsetzen: bilineares Lesen am
     // Rand trifft damit auf keine erfundenen Werte.
-    let seeds: Vec<_> = (0..res * res).filter(|&k| texels[k].lobe != NONE).map(|k| (k, 0.0)).collect();
-    let ((_, origin), (disc, cut)) = std::thread::scope(|scope| {
-        let borders = scope.spawn(|| borders(res, cell / RES_PER_CELL as f32, &texels, &plane));
-        (march(res, &seeds, |_| 1.0, EXTEND), borders.join().expect("Kanten"))
-    });
+    let origin = origin.join().expect("Bänke");
     for k in 0..res * res {
         match origin[k] {
             u32::MAX => year[k] = oldest,
@@ -262,14 +285,12 @@ pub fn lobes(outline: Outline, width_at: impl Fn([f32; 2]) -> f32 + Sync) -> Lob
         run: run_at,
         across,
         set,
-        disc,
-        cut,
         cover: texels.iter().map(|t| t.cover).collect(),
         unit: texels.iter().map(|t| if t.cover >= 0.5 { t.lobe } else { NONE }).collect(),
         list,
         table,
-        dropped,
-        closed,
+        dropped: outline.dropped,
+        closed: outline.closed,
         rings,
     }
 }
@@ -416,9 +437,18 @@ fn smooth(
         let base = limits[0];
         let (mut s, mut sx, mut sz, mut sy) = (0.0f64, 0.0f64, 0.0f64, 0.0f64);
         let (mut xx, mut xz, mut zz, mut xy, mut zy) = (0.0f64, 0.0f64, 0.0f64, 0.0f64, 0.0f64);
+        // Das Fenster ist eine schräge Ellipse: je Zeile nur die Spalten, die sie schneidet.
+        let (xx0, xz0, zz0) = (ax * ax + cx * cx, ax * az + cx * cz, az * az + cz * cz);
         for b in -r..=r {
-            for a in -r..=r {
-                let (x, z) = (a as f32 - off[0], b as f32 - off[1]);
+            let z = b as f32 - off[1];
+            let inside = (xz0 * z).powi(2) - xx0 * (zz0 * z * z - 1.001);
+            if inside < 0.0 {
+                continue;
+            }
+            let (middle, half) = (off[0] - xz0 * z / xx0, inside.sqrt() / xx0);
+            let columns = ((middle - half).floor() as i32).max(-r)..=((middle + half).ceil() as i32).min(r);
+            for a in columns {
+                let x = a as f32 - off[0];
                 let (p, q) = (ax * x + az * z, cx * x + cz * z);
                 let w = 1.0 - p * p - q * q;
                 if w <= 0.0 {
@@ -579,12 +609,15 @@ fn soften(index: &Index, members: &[usize], way: &mut [f32]) {
 /// Rand enden, hat ihn ein späteres Bett gekappt, das selbst keine Bank hinterließ.
 /// Läuft der Rand dagegen längs der Linien, ist er das jüngste oder das erste Ufer,
 /// keine Kante.
-fn borders(res: usize, texel: f32, texels: &[Texel], plane: &[Plane]) -> (Vec<f32>, Vec<f32>) {
+/// `hole`: `Ahead`.
+pub fn borders(outline: &Outline, hole: JoinHandle<Vec<bool>>) -> Edges {
+    let Outline { texels, plane, .. } = outline;
+    let (res, texel) = (RES_PER_CELL * outline.n, outline.cell / RES_PER_CELL as f32);
     let map = TexelMap { n: res };
     let inside = |k: usize| texels[k].lobe != NONE && texels[k].cover >= 0.5;
     // Ein kleines Loch mitten in der Bank hat kein Lauf gerissen: rundum eine Kante gäbe
     // einen Krater.
-    let hole = small_gaps(map, inside, HOLE);
+    let hole = hole.join().expect("Löcher");
     let fresh = |age: f32| lerp(1.0, 0.45, read::age01(age));
     let truncated = |k: usize| {
         let at = |d: [i32; 2]| map.at(k, d).map_or(0.0, |m| texels[m].cover);
@@ -685,19 +718,20 @@ fn borders(res: usize, texel: f32, texels: &[Texel], plane: &[Plane]) -> (Vec<f3
         })
         .collect();
     // Die Kante längs glätten. Nachbarn, die um mehr als zwei Texel abweichen,
-    // liegen an einer anderen.
+    // liegen an einer anderen. Weiter als sieben ändert sich nichts mehr.
+    let close: Vec<usize> = (0..res * res).filter(|&k| out[k].abs() <= 7.0).collect();
     for _ in 0..6 {
-        let (old, before) = (out, cut);
-        let next = par_map(res * res, |k| {
-            if old[k].abs() > 7.0 {
-                return (old[k], before[k]);
+        let next = par_map(close.len(), |i| {
+            let k = close[i];
+            if out[k].abs() > 7.0 {
+                return (out[k], cut[k]);
             }
-            let near = map.around(k).filter(|&m| (old[m] - old[k]).abs() < 2.0);
+            let near = map.around(k).filter(|&m| (out[m] - out[k]).abs() < 2.0);
             let (d, c, w) =
-                near.fold((2.0 * old[k], 2.0 * before[k], 2.0), |(d, c, w), m| (d + old[m], c + before[m], w + 1.0));
+                near.fold((2.0 * out[k], 2.0 * cut[k], 2.0), |(d, c, w), m| (d + out[m], c + cut[m], w + 1.0));
             (d / w, c / w)
         });
-        (out, cut) = next.into_iter().unzip();
+        close.iter().zip(next).for_each(|(&k, v)| (out[k], cut[k]) = v);
     }
     // Hinter dem Ende einer Kante springt das Vorzeichen, ohne dass der Abstand gegen 0
     // ginge: zu solchen Rissen hin läuft sie aus, sonst stünde dort eine Treppe.
@@ -707,8 +741,10 @@ fn borders(res: usize, texel: f32, texels: &[Texel], plane: &[Plane]) -> (Vec<f3
     };
     let tears: Vec<_> = (0..res * res).filter(|&k| torn(k)).map(|k| (k, 0.0)).collect();
     let (away, _) = march(res, &tears, |_| 1.0, 6.0);
-    cut.iter_mut().zip(away).for_each(|(c, a)| *c *= smoothstep(0.5, 5.0, a.min(6.0)));
-    (out.iter().map(|d| d * texel).collect(), cut)
+    let fading = cut.iter_mut().zip(away).filter(|(_, a)| *a < 6.0);
+    fading.for_each(|(c, a)| *c *= smoothstep(0.5, 5.0, a));
+    out.iter_mut().for_each(|d| *d *= texel);
+    Edges { disc: out, cut }
 }
 
 /// Texel in Lücken aus weniger als `limit` Texeln. Sucht nur von den Rändern aus und

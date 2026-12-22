@@ -577,18 +577,20 @@ fn mean_form_stays_above_the_river() {
     let input = Input::new(scene).unwrap();
     let age = scene.buffer("sim_barAge").unwrap().f32s().unwrap();
     let nodes = belt_nodes(scene).unwrap();
-    let banks = lobes::lobes(lobes::outline(N, CELL, YEAR, &age, &vec![false; N * N]), |_| WIDTH);
+    let (outline, ahead) = lobes::outline(N, CELL, YEAR, &age, &vec![false; N * N]);
+    let banks = lobes::lobes(&outline, ahead.origin, |_| WIDTH);
     let flat = vec![[0.0; 2]; N * N];
     let dry = vec![f32::INFINITY; N * N];
     let ground = oxbow::Ground { depth_per_width: 0.0021 * 24.0, slope: &flat, width: WIDTH, flowing: &dry };
     let (arms, _) = oxbow::arms(scene, &input, |_| None, &nodes, ground).unwrap();
     let bows = oxbow::rasterize(&input, 2 * N, &arms);
-    let surface = form::Surface::new(&input, &banks, &bows, &vec![[0.0; 2]; N * N], &vec![0.0; N * N], YEAR);
     let smooth = filtered_heights(scene).unwrap();
+    let surface = form::Surface::new(N, &smooth, &vec![[0.0; 2]; N * N], &banks, &bows, YEAR);
+    let base = form::Base::new(&input, &smooth, &surface, &bows, YEAR);
     for lift in [-0.2, -0.05, 0.0, 0.3] {
         let level: Vec<f32> = (0..N * N).map(|k| 6.0 - 0.01 * (k % N) as f32 * CELL + lift).collect();
         let form =
-            form::mean_form(&input, &surface, &bows, [&level, &vec![0.0; N * N]], &vec![0.0; 4 * N * N], YEAR, WIDTH);
+            form::mean_form(&input, &base, &surface, &bows, [&level, &vec![0.0; N * N]], &vec![0.0; 4 * N * N], WIDTH);
         for (k, v) in form.iter().enumerate().filter(|(k, _)| bows[*k].pool() == 0.0) {
             let ground = sample2(&smooth, N, k);
             let lowest = ground.min(sample2(&level, N, k) + form::ABOVE_RIVER);

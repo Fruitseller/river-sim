@@ -530,7 +530,7 @@ fn plane(rim: [f32; 2], q: f32) -> f32 {
 pub fn rasterize(input: &Input, res: usize, arms: &[Arm]) -> Vec<Bow> {
     let scale = res as f32 / input.n as f32;
     let to_texel = |p: [f32; 2]| p.map(|v| (v + 0.5) * scale - 0.5);
-    let mut out = vec![FAR; res * res];
+    let mut out = par_map(res * res, |_| FAR);
     // Je Altarm Texel → nächster Punkt, dann der Reihe nach übereinander.
     let layers = par_map(arms.len(), |a| {
         let arm = &arms[a];
