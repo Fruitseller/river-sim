@@ -32,14 +32,12 @@ const TERRACE: [f32; 2] = [0.12, 0.3];
 /// Steigung der geglätteten Geländefläche je Zelle, über ±2 Zellen.
 pub fn slope(input: &Input) -> Vec<[f32; 2]> {
     let (n, ground) = (input.n, filtered(&input.h, input.n, input.cell));
-    (0..n * n)
-        .map(|k| {
-            let (i, j) = (k % n, k / n);
-            let dx = ground[j * n + (i + 2).min(n - 1)] - ground[j * n + i.saturating_sub(2)];
-            let dz = ground[(j + 2).min(n - 1) * n + i] - ground[j.saturating_sub(2) * n + i];
-            [dx, dz].map(|d| d / (4.0 * input.cell))
-        })
-        .collect()
+    par_map(n * n, |k| {
+        let (i, j) = (k % n, k / n);
+        let dx = ground[j * n + (i + 2).min(n - 1)] - ground[j * n + i.saturating_sub(2)];
+        let dz = ground[(j + 2).min(n - 1) * n + i] - ground[j.saturating_sub(2) * n + i];
+        [dx, dz].map(|d| d / (4.0 * input.cell))
+    })
 }
 
 /// Was an einem Texel liegt, Bank und Altarm zusammengeführt.
@@ -174,14 +172,12 @@ pub fn filtered_heights(scene: &Scene) -> Result<Vec<f32>, SceneError> {
 fn filtered(raw: &[f32], n: usize, cell: f32) -> Vec<f32> {
     let once = binomial(raw, n);
     let flat = binomial(&binomial(&once, n), n);
-    (0..n * n)
-        .map(|k| {
-            let (i, j) = (k % n, k / n);
-            let dx = flat[j * n + (i + 1).min(n - 1)] - flat[j * n + i.saturating_sub(1)];
-            let dz = flat[(j + 1).min(n - 1) * n + i] - flat[j.saturating_sub(1) * n + i];
-            flat[k] + (once[k] - flat[k]) * smoothstep(0.35, 0.9, dx.hypot(dz) / (2.0 * cell))
-        })
-        .collect()
+    par_map(n * n, |k| {
+        let (i, j) = (k % n, k / n);
+        let dx = flat[j * n + (i + 1).min(n - 1)] - flat[j * n + i.saturating_sub(1)];
+        let dz = flat[(j + 1).min(n - 1) * n + i] - flat[j.saturating_sub(1) * n + i];
+        flat[k] + (once[k] - flat[k]) * smoothstep(0.35, 0.9, dx.hypot(dz) / (2.0 * cell))
+    })
 }
 
 fn binomial(a: &[f32], n: usize) -> Vec<f32> {

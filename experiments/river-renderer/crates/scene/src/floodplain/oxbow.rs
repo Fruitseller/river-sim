@@ -241,14 +241,22 @@ pub fn arms(
     let mut order: Vec<usize> =
         (0..ages.len()).filter(|&k| (starts[k + 1] - starts[k]) as usize >= MIN_NODES).collect();
     order.sort_by(|&a, &b| ages[a].total_cmp(&ages[b]).then(a.cmp(&b)));
-    let mut out = Vec::new();
-    for index in order {
-        let age = ages[index];
+    // Breite des nächsten Flussknotens.
+    let near = |p: [f32; 2]| {
+        let closest = nodes.iter().map(|m| (dist(m.0, p), m.1)).min_by(|a, b| a.0.total_cmp(&b.0));
+        closest.map(|m| m.1)
+    };
+    let lines = par_map(order.len(), |o| {
+        let index = order[o];
         let pts: Vec<[f32; 2]> =
             (starts[index] as usize..starts[index + 1] as usize).map(|k| [cells[2 * k], cells[2 * k + 1]]).collect();
-        let near = |p: [f32; 2]| nodes.iter().min_by(|a, b| dist(a.0, p).total_cmp(&dist(b.0, p))).map(|m| m.1);
         let width = median(pts.iter().filter_map(|&p| near(p)).collect()).unwrap_or(5.0).clamp(3.0, 10.0);
-        let line = resample(&pts, &vec![0.0; pts.len()], 1).pts;
+        (width, resample(&pts, &vec![0.0; pts.len()], 1).pts)
+    });
+    // Der Reihe nach, jung vor alt: jedes Bett löscht, was älter ist. Übrig bleiben Stücke.
+    let mut left = Vec::new();
+    for (&index, (width, line)) in order.iter().zip(&lines) {
+        let (age, width) = (ages[index], *width);
         // Eine Avulsion gibt Narbe und Altarm dasselbe Alter, deshalb die Jahre Spielraum.
         let gone: Vec<Gone> = line
             .iter()
@@ -264,20 +272,20 @@ pub fn arms(
             })
             .collect();
         for run in runs(&gone, (MIN_LENGTH * width / STEP) as usize, (BRIDGE * width / STEP) as usize) {
-            if radius(&line[run.clone()], width) < MIN_RADIUS {
-                continue;
-            }
-            let arm = measure(input, index, age, width, &line[run], ground);
-            if age < BURIED_YEARS || arm.fill < BURIED_FILL {
-                out.push(arm);
-            }
+            left.push((index, age, width, &line[run]));
         }
         // Auch was verdeckt ist, war ein Bett und hat Älteres gelöscht.
         line.iter().for_each(|&p| taken.mark(p, BED * width));
     }
+    let arms = par_map(left.len(), |k| {
+        let (index, age, width, line) = left[k];
+        if radius(line, width) < MIN_RADIUS {
+            return None;
+        }
+        Some(measure(input, index, age, width, line, ground)).filter(|a| age < BURIED_YEARS || a.fill < BURIED_FILL)
+    });
     // Alte zuerst: beim Rastern überschreibt der jüngere Altarm den älteren.
-    out.reverse();
-    Ok((out, census))
+    Ok((arms.into_iter().rev().flatten().collect(), census))
 }
 
 /// Zellen, die ein jüngeres Bett belegt hat.
