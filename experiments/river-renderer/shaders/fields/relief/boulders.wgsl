@@ -1,7 +1,7 @@
 // Blöcke setzen: einmal je neuem Stand, ortsfest, für die ganze Welt. Wo sie
 // liegen, folgt aus Vorgängen, die die Sim kennt:
 //   Halde    Schuttfeld der Synthese; unten grob, weil große Blöcke am weitesten rollen
-//   Wandfuß  Steilwand ein Stück hangauf: Einzelblöcke, auch in der Wiese
+//   Sturz    Haufen am Wandfuß unter Rinnen (`rockfall`, dasselbe Feld wie der Schutt)
 //   Bach     Riffel und Weißwasser im Bett, Blockwerk in steilen Läufen, gerundet
 //   Küste    Brandungssaum unter Felsküste
 //   Haufen   fertige Gruppen, nach Wasser und Hang ausgerichtet: Blockstufe in der
@@ -27,9 +27,10 @@ struct Boulder {
 @group(3) @binding(41) var<storage, read_write> boulder_count: array<atomic<u32>, 8>;
 
 // Raster der Kandidaten je Größenklasse (Welteinheiten) und Größe der Blöcke.
-const CELLS: array<f32, 3> = array<f32, 3>(0.30, 0.13, 0.062);
-const SIZE_LO: array<f32, 3> = array<f32, 3>(0.13, 0.060, 0.026);
-const SIZE_HI: array<f32, 3> = array<f32, 3>(0.26, 0.120, 0.056);
+// Die Zahl fällt etwa mit dem Quadrat der Größe: wenige große, viele kleine.
+const CELLS: array<f32, 4> = array<f32, 4>(0.70, 0.30, 0.13, 0.060);
+const SIZE_LO: array<f32, 4> = array<f32, 4>(0.22, 0.10, 0.050, 0.022);
+const SIZE_HI: array<f32, 4> = array<f32, 4>(0.55, 0.22, 0.100, 0.050);
 
 @compute @workgroup_size(1)
 fn cs_clear() {
@@ -84,12 +85,15 @@ fn place(cell: vec2<u32>, class_: i32) {
     let in_bed = flow.w > 1e-3 && c.shore < 0.05;
 
     // Halde.
-    let coarse = select(smoothstep(0.35, 0.9, maps.a), smoothstep(0.9, 0.2, maps.a), class_ == 2);
-    var chance = maps.g * mix(0.05, 0.60, coarse) * select(1.0, 0.55, class_ == 0);
-    // Wandfuß: steile Felsfläche hangauf, hier flacher.
+    let coarse = select(smoothstep(0.35, 0.9, maps.a), smoothstep(0.9, 0.2, maps.a), class_ >= 3);
+    var share = array<f32, 4>(0.22, 0.42, 0.65, 0.85);
+    var chance = maps.g * mix(0.04, 0.35, coarse) * share[class_];
+    // Sturzhaufen: große nur in der Mitte, kleine streuen darüber hinaus.
+    let fallen = rockfall(xz, grad, maps.g);
+    chance = max(chance, share[class_] * pow(fallen, select(1.0, 2.0, class_ < 2)));
+    // Steilwand ein Stück hangauf.
     let up = xz + grad / max(slope, 0.05) * 0.45;
     let above = textureSampleLevel(i_disp, samp_linear, sim_uv(up), 2.0).w * smoothstep(0.9, 2.0, length(smooth_grad(up)));
-    chance = max(chance, above * (1.0 - disp.w) * (0.10 + 0.30 * cloud(xz * 1.3 + 7.0, 1.3)));
     // Hochlage: verstreuter Frostschutt am Rand des Schnees, nicht auf ihm.
     let white = field(f_surface, uv).b;
     chance *= 1.0 - 0.85 * smoothstep(0.25, 0.55, white);
@@ -98,7 +102,7 @@ fn place(cell: vec2<u32>, class_: i32) {
     if (in_bed) {
         // Im Bett nur, was die Strömung nicht wegträgt: Riffel, Schnellen, steile Bäche.
         let rapid = max(smoothstep(0.15, 0.6, flow.z), 0.5 * smoothstep(0.6, 0.95, c.riffle));
-        chance = rapid * select(0.45, 0.20, class_ == 0) * step(SIZE_LO[class_], 1.4 * flow.w + 0.02);
+        chance = rapid * select(0.45, 0.20, class_ < 2) * step(SIZE_LO[class_], 1.4 * flow.w + 0.02);
         round_ = 1.0;
     } else if (flow.w > 1e-3 && c.shore < 0.05 + 0.9 * flow.w * smoothstep(0.1, -0.5, c.side)) {
         // Ufer: Steine in Nestern, am Prallhang als Saum aus dem Anriss, auf der
@@ -107,52 +111,63 @@ fn place(cell: vec2<u32>, class_: i32) {
         let outer = smoothstep(0.1, 0.5, c.side);
         let head = 0.35 + 0.65 * c.riffle;
         chance = nest * mix(0.30 * head * exp(-c.shore / max(0.5 * flow.w, 0.02)), 0.50, outer);
-        chance *= select(1.0, 0.25, class_ == 0) * step(SIZE_LO[class_], 0.9 * flow.w + 0.02);
+        chance *= select(1.0, 0.25, class_ < 2) * step(SIZE_LO[class_], 0.9 * flow.w + 0.02);
         round_ = mix(1.0, 0.6, outer);
     } else if (over_sea < 0.14) {
         // Felsküste: Fels in Reichweite, kein Sandstrand.
         let rocky = max(above, field(f_surface, uv).g) * (1.0 - smoothstep(0.02, 0.15, beach_supply(xz)));
-        chance = rocky * 0.75;
+        chance = rocky * min(1.6 * share[class_], 0.75);
         round_ = 0.6;
     }
     if (h.z >= chance) {
         return;
     }
 
-    let rank = u.x * u.x;
+    let rank = u.x * u.x * u.x;
     let size = mix(SIZE_LO[class_], SIZE_HI[class_], rank);
     // Gesteinsart → Form; Rundung aus dem Weg, den der Block genommen hat.
-    let variant = u32(u.y * 2.999);
+    let variant = u32(u.y * (f32(LITHOS_VARIANTS) - 0.001));
     var mesh = LITHOS_TALUS + variant;
     if (round_ > 0.8) {
         mesh = LITHOS_RIVER + variant;
     } else if (round_ > 0.3) {
         mesh = LITHOS_WORN + variant;
-    } else if (u.z < 0.65) {
-        mesh = select(select(LITHOS_SLATE, LITHOS_BEDDED, site.province > -0.45), LITHOS_GRANITE, massive > 0.5) + variant;
+    } else if (u.z < 0.30 && massive < 0.5) {
+        // Nur wenige Stücke zeigen noch die Bank, aus der sie kommen.
+        mesh = select(LITHOS_SLATE, LITHOS_BEDDED, site.province > -0.45) + variant;
     }
-    var n = normalize(vec3<f32>(-grad.x, 1.0, -grad.y));
-    n = normalize(mix(n, vec3<f32>(0.0, 1.0, 0.0), 0.35) + (hash23(vec2<i32>(cell), 77).xyz - 0.5) * 0.35);
-    let sink = 0.10 + 0.12 * u.z;
-    let pos = vec3<f32>(xz.x, y, xz.y) + disp.xyz - n * (sink * size);
+    // Lage: Sturzblöcke bleiben liegen, wie sie fallen, gekippt um die eigene
+    // Mitte und bis zur Hälfte im Boden; Gerundetes liegt flach.
+    let lie_n = normalize(vec3<f32>(-grad.x, 1.0, -grad.y));
+    let tumble = select(1.5, 0.35, round_ > 0.3 || u.z < 0.30);
+    var n = normalize(mix(lie_n, vec3<f32>(0.0, 1.0, 0.0), 0.35) + (hash23(vec2<i32>(cell), 77).xyz - 0.5) * tumble);
+    n = normalize(vec3<f32>(n.x, max(n.y, 0.15), n.z));
+    const HALF_HEIGHT: f32 = 0.28;
+    let sink = select(mix(0.08, 0.30, h.x), 0.10 + 0.12 * u.z, round_ > 0.3);
+    let pos = vec3<f32>(xz.x, y, xz.y) + disp.xyz + (lie_n * (HALF_HEIGHT - sink) - n * HALF_HEIGHT) * size;
     var tone = rock_tone(pos, site, 0.35 + 0.5 * h.y) * mix(0.66, 0.92, u.z);
     let level = select(DRY, max(c.level, frame.grid.w), c.shore < 0.08 || over_sea < 0.14);
     put(Boulder(pos, size, pack2x16snorm(octa_encode(n)), mesh | (u32(h.x * 7919.0 * 65535.0) << 16u), pack_tone(tone), level));
 }
 
 @compute @workgroup_size(8, 8)
-fn cs_place_large(@builtin(global_invocation_id) id: vec3<u32>) {
+fn cs_place_huge(@builtin(global_invocation_id) id: vec3<u32>) {
     place(id.xy, 0);
 }
 
 @compute @workgroup_size(8, 8)
-fn cs_place_medium(@builtin(global_invocation_id) id: vec3<u32>) {
+fn cs_place_large(@builtin(global_invocation_id) id: vec3<u32>) {
     place(id.xy, 1);
 }
 
 @compute @workgroup_size(8, 8)
-fn cs_place_small(@builtin(global_invocation_id) id: vec3<u32>) {
+fn cs_place_medium(@builtin(global_invocation_id) id: vec3<u32>) {
     place(id.xy, 2);
+}
+
+@compute @workgroup_size(8, 8)
+fn cs_place_small(@builtin(global_invocation_id) id: vec3<u32>) {
+    place(id.xy, 3);
 }
 
 const PILE_CELL: f32 = 0.42;

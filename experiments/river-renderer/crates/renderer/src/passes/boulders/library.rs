@@ -13,8 +13,9 @@ use crate::passes::vegetation::library::cache_dir;
 
 /// Fester Seed: die Meshes hängen nicht an der Welt.
 const SEED: u64 = 344;
-/// Varianten je Zeile (Gegenstück `variant` in boulders.wgsl).
-const VARIANTS: usize = 3;
+/// Varianten je Zeile, einzelne Steine und Haufen (Gegenstück `variant` in boulders.wgsl).
+const VARIANTS: usize = lithos::LIBRARY_VARIANTS;
+const PILE_VARIANTS: usize = 3;
 /// Einzelne Steine: Name in WGSL (`LITHOS_<NAME>`), Art, Rundung (Stufe in
 /// `lithos::LIBRARY_ROUNDING`: 0, 0,3, 0,65, 1).
 const ROWS: [(&str, RockKind, usize); 6] = [
@@ -34,7 +35,7 @@ const PILES: [(&str, AggregateKind); 6] = [
     ("SHINGLE", AggregateKind::ShingleBeach),
     ("FAN", AggregateKind::FanTongue),
 ];
-pub const BUCKETS: usize = (ROWS.len() + PILES.len()) * VARIANTS * LODS;
+pub const BUCKETS: usize = (ROWS.len() * VARIANTS + PILES.len() * PILE_VARIANTS) * LODS;
 
 pub const VERTEX_LAYOUT: wgpu::VertexBufferLayout<'static> = wgpu::VertexBufferLayout {
     array_stride: size_of::<PackedVertex>() as u64,
@@ -57,10 +58,12 @@ struct Template {
 /// Inhalt von `generated/lithos.wgsl`.
 pub fn wgsl() -> String {
     let mut s = String::from("// generiert aus passes/boulders/library.rs, nicht editieren\n");
-    let names = ROWS.iter().map(|r| r.0).chain(PILES.iter().map(|p| p.0));
-    for (k, name) in names.enumerate() {
-        let _ = writeln!(s, "const LITHOS_{name}: u32 = {}u;", k * VARIANTS);
+    let rocks = ROWS.iter().enumerate().map(|(k, r)| (r.0, k * VARIANTS));
+    let piles = PILES.iter().enumerate().map(|(k, p)| (p.0, ROWS.len() * VARIANTS + k * PILE_VARIANTS));
+    for (name, first) in rocks.chain(piles) {
+        let _ = writeln!(s, "const LITHOS_{name}: u32 = {first}u;");
     }
+    let _ = writeln!(s, "const LITHOS_VARIANTS: u32 = {VARIANTS}u;");
     let _ = writeln!(s, "const LITHOS_PILES: u32 = {}u;", ROWS.len() * VARIANTS);
     let _ = writeln!(s, "const LITHOS_LODS: u32 = {LODS}u;");
     let _ = writeln!(s, "const LITHOS_BUCKETS: u32 = {BUCKETS}u;");
@@ -76,7 +79,7 @@ struct Data {
 fn build() -> Data {
     let library = lithos::library_cached(SEED, cache_dir());
     let rocks = ROWS.iter().flat_map(|&(_, kind, stage)| (0..VARIANTS).map(move |v| library_index(kind, stage, v)));
-    let piles = PILES.iter().flat_map(|&(_, kind)| (0..VARIANTS).map(move |v| aggregate_index(kind, v)));
+    let piles = PILES.iter().flat_map(|&(_, kind)| (0..PILE_VARIANTS).map(move |v| aggregate_index(kind, v)));
     let chains = rocks.map(|k| &library.rocks[k].lods).chain(piles.map(|k| &library.aggregates[k].lods));
     let mut d = Data { vertices: Vec::new(), indices: Vec::new(), templates: Vec::new() };
     for lods in chains {
@@ -146,7 +149,7 @@ mod tests {
             let range = t.first_index as usize..(t.first_index + t.index_count) as usize;
             assert!(d.indices[range].iter().all(|&i| t.base_vertex as usize + (i as usize) < end), "Mesh {k}");
         }
-        assert!(wgsl().contains("const LITHOS_RIVER: u32 = 15u;"));
-        assert!(wgsl().contains("const LITHOS_PILES: u32 = 18u;") && wgsl().contains("const LITHOS_STEP: u32 = 18u;"));
+        assert!(wgsl().contains("const LITHOS_RIVER: u32 = 30u;"));
+        assert!(wgsl().contains("const LITHOS_PILES: u32 = 36u;") && wgsl().contains("const LITHOS_STEP: u32 = 36u;"));
     }
 }

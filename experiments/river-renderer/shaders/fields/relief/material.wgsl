@@ -396,19 +396,27 @@ fn ground_material(g_in: GroundPoint) -> Material {
 
     // Erst alle Gewichte, dann nur die Schichten, die am Ende zu sehen sind.
     let loose_at = max(maps.g, smoothstep(0.35, 0.9, cov.r) * smoothstep(2.4, 1.2, g.slope));
-    // Der Fuß der Halde wächst zu.
-    let grown = cloud(xz * 2.1 + 21.0, 2.1) + 0.45 * maps.a + 0.25 * surf.r;
-    let talus = loose_at * (1.0 - smoothstep(0.62, 0.95, grown));
-    // Rasen hält bis etwa 40°, gemessen an der FEINEN Form: Absätze tragen ihn,
-    // Kanten und Flanken sind blank. Die Grenze liegt damit auf Kanten, und auf
-    // steilen Texeln, die die Aufsicht gestreckt abbildet, liegt kein Rasen.
+    // Unten wächst die Halde zu, oben und unter Rinnen kommt laufend Neues nach.
+    let grown = cloud(xz * 2.1 + 21.0, 2.1) + 0.50 * maps.a + 0.10 * surf.r - 0.45 * smoothstep(0.30, 0.55, maps.r);
+    let fallen = rockfall(xz, smooth_grad(xz), maps.g);
+    let talus = max(loose_at * (1.0 - smoothstep(0.66, 0.92, grown)),
+                    smoothstep(0.15, 0.55, fallen + 0.5 * (cloud(xz * 5.0 + 3.0, 5.0) - 0.5)));
+    // Rasen hält, solange die FEINE Form flach genug ist; weiche Lagen tragen ihn
+    // steiler als harte, Rippen verlieren ihn zuerst. So reißt er an Bankkanten ab und
+    // läuft als Band weiter, und auf steilen Texeln, die die Aufsicht gestreckt
+    // abbildet, liegt keiner.
     var bare_rock = g.rock;
-    if (g.slope > 0.5) {
+    let rill = smoothstep(0.42, 0.62, maps.r) * smoothstep(0.45, 0.80, g.slope) * smoothstep(1.9, 1.3, g.slope)
+        * smoothstep(0.30, 0.55, cloud(xz * 2.4 + 37.0, 2.4));
+    if (g.slope > 0.4) {
         let warm = 1.0 - smoothstep(0.42, 0.62, g.base.y / frame.world.x);
-        let hold = g.n.y + 0.14 * (cloud(xz * 9.0 + g.base.y * 2.0, 9.0) - 0.5) + 0.06 * (g.facet - 0.5);
-        let ledge = smoothstep(0.72, 0.80, hold) * warm * smoothstep(0.42, 0.58, cloud(xz * 5.0 + g.base.y, 5.0) + 0.12);
-        let face = (1.0 - smoothstep(0.58, 0.68, hold)) * smoothstep(0.7, 1.2, g.slope) * (1.0 - shore.cut) * step(frame.grid.w, g.world.y);
-        bare_rock = max(bare_rock * (1.0 - 0.95 * ledge), face);
+        let fray = cloud(xz * 9.0 + g.base.y * 2.0, 9.0) - 0.5;
+        let band = bank_hardness(xz, g.base.y, g.site);
+        let strip = 0.8 * (g.slope - 0.98) + 0.32 * band * smoothstep(0.50, 0.85, g.slope) + 1.4 * (0.70 - g.n.y)
+            + 0.5 * (maps.b - 0.5) + 0.22 * fray + 0.09 * (g.facet - 0.5);
+        let ledge = smoothstep(0.0, -0.08, strip) * warm;
+        let face = smoothstep(0.0, 0.06, strip) * smoothstep(0.45, 0.65, g.slope) * (1.0 - shore.cut) * step(frame.grid.w, g.world.y);
+        bare_rock = max(bare_rock * (1.0 - 0.95 * ledge), face) * (1.0 - 0.85 * rill);
     }
     // Schnee. Die Sim sagt, WO Schnee fällt und bleibt (Zellmaß); wie er liegt,
     // folgt aus Form und Exposition: Wind räumt Grate und Kuppen, er sammelt sich in
@@ -439,7 +447,7 @@ fn ground_material(g_in: GroundPoint) -> Material {
     }
     // Frostschutt: um den Schnee herum hält sich kein Rasen.
     let frost = smoothstep(0.02, 0.16, cover_) * smoothstep(0.25, 0.55, cloud(xz * 2.6 + 90.0, 2.6) + 0.6 * cover_);
-    let loose = max(talus, frost);
+    let loose = max(max(talus, frost), rill);
 
     const HIDDEN: f32 = 0.97;
     let over_rock = max(shore.gravel, white);

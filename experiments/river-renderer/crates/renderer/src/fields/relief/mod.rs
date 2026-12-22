@@ -145,8 +145,13 @@ pub struct Relief {
 /// Platz für Blöcke (32 Byte je Stück) und Raster der Kandidaten je Größenklasse
 /// (Gegenstück `CELLS` und `PILE_CELL` in boulders.wgsl).
 const MAX_BOULDERS: u64 = 1 << 20;
-const BOULDER_CELLS: [(&str, f32); 4] =
-    [("cs_place_large", 0.30), ("cs_place_medium", 0.13), ("cs_place_small", 0.062), ("cs_place_piles", 0.42)];
+const BOULDER_CELLS: [(&str, f32); 5] = [
+    ("cs_place_huge", 0.70),
+    ("cs_place_large", 0.30),
+    ("cs_place_medium", 0.13),
+    ("cs_place_small", 0.060),
+    ("cs_place_piles", 0.42),
+];
 
 /// Setzt die Blöcke der ganzen Welt, einmal je neuem Stand.
 struct Boulders {
@@ -407,6 +412,8 @@ impl Relief {
 
         // Mittlere Albedo der Fläche (√-kodiert, Mips): die Quelle für den Abpraller.
         init.fields.register("relief_albedo", Field::new(whole[2].clone(), rect));
+        // R Fels, G lose Steine, B nass: für den Bewuchs (Vertrag: README § Oberfläche).
+        init.fields.register("relief_weights", Field::new(whole[3].clone(), rect));
         let mut views = Vec::new();
         for t in &whole {
             views.push(t.create_view(&Default::default()));
@@ -470,6 +477,14 @@ impl Relief {
         e.push(wgpu::BindGroupEntry { binding: 12, resource: self.means.as_entire_binding() });
         e.extend([self.province.entry(13), self.bed.entry(14), view_entry(15, &self.fracture)]);
         e
+    }
+
+    /// Bruch-Würfel und umlaufender Sampler ab Bindung `first` (common/fracture.wgsl).
+    pub fn fracture_entries(&self, first: u32) -> Vec<(wgpu::BindGroupLayoutEntry, wgpu::BindingResource<'_>)> {
+        vec![
+            (fracture::layout_entry(first), wgpu::BindingResource::TextureView(&self.fracture)),
+            (sampler_entry(first + 1), wgpu::BindingResource::Sampler(&self.sampler)),
+        ]
     }
 
     /// Gesetzte Blöcke und ihr Zähler (s. fields/relief/boulders.wgsl).

@@ -41,15 +41,25 @@ pub struct FieldStage {
     light: light::LightField,
 }
 
+/// Der fertige Boden: trägt `height`, `surface_top` und die `relief_*`-Felder ein. Vor
+/// dem Bewuchs, der darauf steht, und vor dem Licht.
+pub struct Ground {
+    height: height::HeightField,
+    relief: relief::Relief,
+}
+
+impl Ground {
+    pub fn new(init: &PassInit) -> anyhow::Result<Ground> {
+        Ok(Ground { height: height::HeightField::new(init)?, relief: relief::Relief::new(init)? })
+    }
+}
+
 impl FieldStage {
-    pub fn new(init: &PassInit) -> anyhow::Result<FieldStage> {
-        let height = height::HeightField::new(init)?;
-        // Vor dem Licht: dessen Werfer lesen `surface_top`.
-        let relief = relief::Relief::new(init)?;
+    pub fn new(init: &PassInit, ground: Ground) -> anyhow::Result<FieldStage> {
         Ok(FieldStage {
-            height,
+            height: ground.height,
             height_dirty: Dirty::on(height::DEPENDS),
-            relief,
+            relief: ground.relief,
             light: light::LightField::new(init)?,
         })
     }

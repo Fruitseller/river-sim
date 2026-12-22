@@ -1,7 +1,7 @@
 // Gesteinsform im Raum: Wandstufen, Bänke, Klüfte, Bruchflächen. Reine Funktionen
 // eines Raumpunkts. `rock_form` backt die Formen, die ein Relief-Texel auflöst
 // (fields/relief/bake.wgsl); die feineren Bruch-Oktaven ergänzt das Bild
-// (passes/terrain/terrain.wgsl): als Kachel oder im Raum mit `rock_fracture`.
+// (passes/terrain/terrain.wgsl): aus dem Würfel (common/fracture.wgsl) oder im Raum mit `rock_fracture`.
 //
 // Geologie statt Mauerwerk:
 //  - Wandstufen folgen der Härtewelle der SIM (`common/strata.wgsl`): harte

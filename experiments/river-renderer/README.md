@@ -85,7 +85,7 @@ scripts/motion.sh $E ausgabe/ [rr-Argumente…]     # Clips mit/ohne TAAU, Flimm
   Merkmalsbilder mit.
 
 Schalter (`--set name=wert`, im Viewer per Taste; Liste druckt jeder Lauf):
-`jitter render_scale channel_res river_min_q channel_carve aue_relief height_res surface_godot surface_synth surface_talus terrain terrain_px terrain_morph
+`jitter render_scale channel_res river_min_q channel_carve aue_relief height_res surface_godot surface_synth surface_talus surface_route terrain terrain_px terrain_morph
 synth_budget surface_rock surface_material surface_micro surface_top relief_res relief_levels relief_budget
 surface_detail surface_shade surface_debug aue_ground boulders water water_* vegetation veg_meadow
 veg_size veg_symbol veg_thin veg_full veg_budget veg_prune veg_occlude veg_aggregate veg_fade
@@ -355,7 +355,7 @@ magenta. `rr sweep … --arc 0 --zoom 1 --ramp veg_budget=0.45:0.3` zeigt nur LO
 | Baustein | Ort | Schalter |
 | --- | --- | --- |
 | Geometrie-LOD: Halbierung der längsten Kante mit räumlichem, gesättigtem Maß (rissfrei, Morph) | `passes/terrain/lod.rs` | `terrain_px` (längste Kante in Pixeln), `terrain_morph` |
-| Höhen-Synthese 512² → 4096²: Abfluss ab `sim_area`, Abtrag ab Mindest-Einzugsgebiet, Härte aus der Schichtfolge, Mittel an die Sim gebunden | `fields/synth.{rs,wgsl}` | `surface_synth` (Stärke), `surface_talus` (Schuttkegel); Vergleich `surface_godot` |
+| Höhen-Synthese 512² → 4096²: Abfluss ab `sim_area`, Abtrag ab Mindest-Einzugsgebiet, Härte aus der Schichtfolge, Mittel an die Sim gebunden | `fields/synth.{rs,wgsl}` | `surface_synth` (Stärke), `surface_talus` (Schuttkegel), `surface_route` (Rinnen laufen zusammen); Vergleich `surface_godot` |
 | Fels als räumliche Verschiebung: Wandstufen (Härtewelle der Sim), Bänke, Pfeiler, Klüfte, Bruchflächen | `common/{strata,geology}.wgsl` | `surface_rock` |
 | Material Makro → Meso → Mikro, Scans mit Hex-Tiling, durch ihr Mittel geteilt | `shaders/fields/relief/{material,shore,fields}.wgsl` | `surface_material`, `surface_micro`, `surface_debug` 1–7 |
 | **Relief-Clipmap:** Form, Normale, Verdeckung und Material gebacken; Weltstufe 2048² mit Mips, bis 5 Fenster um die Kamera (5,5 → 0,17 m·100 je Texel) | `fields/relief/`, `shaders/fields/relief/bake.wgsl` | `relief_res`, `relief_levels`, `relief_budget` |
@@ -376,11 +376,17 @@ magenta. `rr sweep … --arc 0 --zoom 1 --ramp veg_budget=0.45:0.3` zeigt nur LO
   Zerlegen: `surface_detail=0|1|2`, `boulders=0`, `terrain=0`, `vegetation=0`, `relief_res`, `relief_levels`.
 - **Wiesenton:** `common/meadow_tone.wgsl` für Boden und Büschel, abgeglichen auf Rot ≈ Grün im
   besonnten Bild (Zielbilder d/e/f).
+- **Boden für den Bewuchs** (`fields::Ground` entsteht VOR `VegetationPass::new`, die Felder sind dort bindbar):
+  `surface_top` (R32F, Raster und Mips wie `height`) ist die sichtbare Fläche samt Fels, der Fuß einer
+  Pflanze steht auf `surface_top(xz)`. `relief_weights` (Rgba8, 2048², Mips) sagt, was dort liegt: R Fels,
+  G lose Steine, B nass. `surface_top − height > 0,03` heißt: der Fels steht vor, hier wächst nichts.
+  Beide gelten für den aktuellen Stand, wenn `prepare(…, height = true)` läuft.
 - **Mittlere Albedo** des Geländes: Feld `relief_albedo` (√-kodiert, Mips), daraus der Abpraller.
 - **Muster im Gestein:** ein Zellmaß (Kluftabstand) muss je Körper fest sein. Hängt es stetig an Ort
   oder Höhe, zieht es fern vom Ursprung das ganze Muster durch und zackt im Raster.
 - **Zeitraffer:** `height` entsteht in Scheiben (`synth_budget`, Mio. Texel je Bild), bis zum letzten
   Schritt gilt der alte Stand. Erstes Bild eines Stands und Referenzbild rechnen am Stück.
+  Nur geänderte Gebiete zu rechnen ist entworfen, nicht gebaut: `research/entwurf-inkrementelle-synthese.md`.
 - **Abweichung vom Entwurf:** kein CDLOD. Dessen Stufe hängt am waagrechten Abstand,
   an Wänden (dem Fels) stünden die Vertices bis viermal zu weit; Begründung im Kopf von `lod.rs`.
 - **Farbraum:** `color` kommt als Unorm an. Godots `color_tex` trägt kein `source_color`,

@@ -58,7 +58,8 @@ fn shore_at(world: vec3<f32>, xz: vec2<f32>, sand: f32) -> Shore {
     s.grain = mix(0.55 + 0.25 * c.riffle, 0.25, on_bar) - 0.2 * smoothstep(50.0, 400.0, age);
     s.grain = mix(s.grain, 0.06, beach * smoothstep(0.02, 0.2, sand + select(1.0, 0.0, half_width > 1e-3)));
     // Kapillarsaum und alles darunter; an steilem Ufer reichen Spritzer höher.
-    let splash = 0.03 + 0.10 * smoothstep(0.05, 0.6, c.side) * step(1e-3, half_width);
+    // Am Prallhang steht der Fuß dauernd im Spritzwasser: ein dunkler Sockel.
+    let splash = 0.03 + 0.19 * smoothstep(0.05, 0.6, c.side) * smoothstep(0.03, 0.15, half_width);
     s.wet = 1.0 - smoothstep(0.002, splash, above + 0.6 * splash * ragged);
     return s;
 }

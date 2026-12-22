@@ -3,11 +3,14 @@
 #import "passes/boulders/common.wgsl"
 #import "common/gbuffer_write.wgsl"
 #import "common/relief_shade.wgsl"
-#import "common/geology.wgsl"
+#import "common/surface.wgsl"
+#import "common/fracture.wgsl"
 
 @group(3) @binding(0) var<storage, read> boulders: array<Boulder>;
 @group(3) @binding(1) var<storage, read> visible: array<u32>;
 @group(3) @binding(2) var<storage, read> meshes: array<Mesh>;
+@group(3) @binding(3) var fracture_tile: texture_3d<f32>;
+@group(3) @binding(4) var samp_repeat: sampler;
 
 struct VsIn {
     @location(0) position_ao: vec4<f32>,
@@ -64,9 +67,9 @@ fn fs_main(in: VsOut) -> GBufferOut {
     var n = normalize(in.normal);
     var c = in.tone;
     var rough = 0.85;
-    let f = rock_fracture(in.world, max(1.3 * px, 0.028), 0.5);
-    c *= (1.0 + 0.45 * f.tone) * (1.0 - 0.25 * f.edge);
-    n = normalize(n - (f.slope - n * dot(f.slope, n)) * 0.45);
+    let f = fracture_at(fracture_tile, samp_repeat, in.world, 1.3 * px, 0.0);
+    c *= f.w;
+    n = normalize(n - (f.xyz - n * dot(f.xyz, n)) * 0.6);
     // Kanten hell gescheuert, Fugen dunkel.
     c *= mix(0.72, 1.18, in.shade.z);
     let face = in.face_scale.x;
@@ -81,6 +84,11 @@ fn fs_main(in: VsOut) -> GBufferOut {
         // Feinmaterial zwischen den Steinen: Erde und Sand vom Ufer.
         c = mix(c, vec3<f32>(0.190, 0.155, 0.112), 0.75);
     }
+    // Am Fuß Erde und Moos, ausgefranst: der Stein steckt im Boden.
+    let above = in.world.y - surface_height(in.world.xz);
+    let ragged = vnoise(in.world.xz * 26.0) + 0.5 * vnoise(in.world.xz * 71.0) - 0.75;
+    let foot = 1.0 - smoothstep(0.0, 0.05 * min(in.face_scale.y * 5.0, 1.0) + 1e-3, above + 0.03 * ragged * min(in.face_scale.y * 5.0, 1.0));
+    c = mix(c, mix(vec3<f32>(0.105, 0.085, 0.056), vec3<f32>(0.085, 0.088, 0.032), step(0.0, ragged)), 0.75 * foot * (1.0 - in.shade.w));
     let wet = in.shade.w;
     c *= mix(1.0, 0.50, wet);
     rough = mix(rough, 0.28, wet);

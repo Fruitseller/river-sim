@@ -14,7 +14,7 @@ use super::clouds::hash;
 
 /// 0,0075 Welt je Texel: gröber werden die Kanten weich und der Fels rundlich.
 const SIZE: usize = 192;
-/// Kante des Würfels in Welt (Gegenstück `FRACTURE_TILE` in passes/terrain/terrain.wgsl).
+/// Kante des Würfels in Welt (Gegenstück `FRACTURE_TILE` in common/fracture.wgsl).
 const TILE: f32 = 1.44;
 /// Zellen je Kante: 0,24 und 0,096 Welt wie `FRACTURE_SIZE`, `FRACTURE_STEP`. Die
 /// nächsten zwei Oktaven liest das Bild aus demselben Würfel, 6,25-fach verkleinert.

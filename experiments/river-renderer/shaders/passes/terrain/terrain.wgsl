@@ -6,6 +6,7 @@
 #import "common/gbuffer_write.wgsl"
 #import "common/relief_shade.wgsl"
 #import "common/geology.wgsl"
+#import "common/fracture.wgsl"
 #import "passes/terrain/relief.wgsl"
 
 // Ganzzahl-Einheiten je Weltkante (lod::UNITS).
@@ -74,36 +75,6 @@ fn vs_main(@location(0) ab: vec2<f32>, @location(1) v0: vec2<f32>, @location(2) 
     o.leaf = leaf;
     o.pos = frame.view_proj * vec4<f32>(o.world, 1.0);
     return o;
-}
-
-// Kante des Bruch-Würfels in Welt (Gegenstück `TILE` in fields/relief/fracture.rs).
-const FRACTURE_TILE: f32 = 1.44;
-
-// Bruchflächen bei der Bildpunktgröße `px`: xyz Ableitung des Versatzes, w
-// Albedo-Faktor. Zwei Abgriffe tragen vier Oktaven; der Würfel liegt schräg zu den
-// Weltachsen, damit er sich entlang einer Wand nicht wiederholt.
-fn fracture_at(p: vec3<f32>, px: f32) -> vec4<f32> {
-    const TURN: mat2x2<f32> = mat2x2<f32>(0.80, 0.60, -0.60, 0.80);
-    let xz = TURN * p.xz;
-    let texel = FRACTURE_TILE / f32(textureDimensions(fracture_tile).x);
-    var slope = vec3<f32>(0.0);
-    var tone = 1.0;
-    var scale = 1.0;
-    var amount = 1.0;
-    for (var k = 0; k < 2; k++) {
-        let lod = log2(max(px * scale / texel, 1.0));
-        if (lod > 4.5) {
-            break;
-        }
-        let q = vec3<f32>(xz.x, p.y, xz.y) * scale / FRACTURE_TILE + f32(k) * 0.37;
-        let t = textureSampleLevel(fracture_tile, samp_repeat, q, lod);
-        slope += amount * (t.xyz - 0.5) * 4.0;
-        tone *= mix(1.0, 2.0 * t.w, amount);
-        scale *= 6.25;
-        amount *= 0.72;
-    }
-    let back = slope.xz * TURN;
-    return vec4<f32>(back.x, slope.y, back.y, tone);
 }
 
 struct RockScan {
@@ -191,7 +162,7 @@ fn fs_main(in: VsOut) -> GBufferOut {
         // Bruchflächen: aus dem Würfel, in der Qualitätsstufe (2) im Raum gerechnet.
         var broken: vec4<f32>;
         if (sw(SW_SURFACE_DETAIL) < 1.5) {
-            broken = fracture_at(in.world, 1.3 * px);
+            broken = fracture_at(fracture_tile, samp_repeat, in.world, 1.3 * px, massive);
         } else {
             let f = rock_fracture(in.world, 1.3 * px, massive);
             broken = vec4<f32>(f.slope, 1.15 * (1.0 + 0.50 * f.tone) * (1.0 - 0.35 * f.edge) * (1.0 + 0.30 * f.depth));

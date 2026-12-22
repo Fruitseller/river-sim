@@ -25,14 +25,15 @@ pub struct BoulderPass {
     draw_group: wgpu::BindGroup,
 }
 
-/// Gruppe 3 nur aus Speicher-Puffern, Bindung = Platz; `writable` ab diesem Platz.
+/// Gruppe 3 aus Speicher-Puffern, Bindung = Platz; `writable` ab diesem Platz. Dahinter `more`.
 fn storage_group(
     device: &wgpu::Device,
     label: &str,
     buffers: &[&wgpu::Buffer],
     writable: usize,
+    more: Vec<(wgpu::BindGroupLayoutEntry, wgpu::BindingResource)>,
 ) -> (wgpu::BindGroupLayout, wgpu::BindGroup) {
-    let layout: Vec<_> = (0..buffers.len())
+    let mut layout: Vec<_> = (0..buffers.len())
         .map(|k| wgpu::BindGroupLayoutEntry {
             binding: k as u32,
             visibility: if k < writable { frame::ALL } else { wgpu::ShaderStages::COMPUTE },
@@ -44,13 +45,15 @@ fn storage_group(
             count: None,
         })
         .collect();
+    layout.extend(more.iter().map(|m| m.0));
     let layout =
         device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some(label), entries: &layout });
-    let entries: Vec<_> = buffers
+    let mut entries: Vec<_> = buffers
         .iter()
         .enumerate()
         .map(|(k, b)| wgpu::BindGroupEntry { binding: k as u32, resource: b.as_entire_binding() })
         .collect();
+    entries.extend(more.into_iter().map(|(l, resource)| wgpu::BindGroupEntry { binding: l.binding, resource }));
     let group =
         device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some(label), layout: &layout, entries: &entries });
     (layout, group)
@@ -70,13 +73,19 @@ impl BoulderPass {
 
         let module = init.shaders.module(device, "passes/boulders/cull.wgsl")?;
         let buffers = [instances, counter, &library.templates, &counts, &visible, &args];
-        let (layout, cull_group) = storage_group(device, "boulder cull", &buffers, 3);
+        let (layout, cull_group) = storage_group(device, "boulder cull", &buffers, 3, Vec::new());
         let layout = init.layouts.world(device, Some(&layout));
         let cull = ["cs_clear", "cs_count", "cs_offsets", "cs_write"]
             .map(|entry| frame::compute_pipeline(device, &module, &layout, entry));
 
         let module = init.shaders.module(device, "passes/boulders/boulders.wgsl")?;
-        let (layout, draw_group) = storage_group(device, "boulders", &[instances, &visible, &library.templates], 3);
+        let (layout, draw_group) = storage_group(
+            device,
+            "boulders",
+            &[instances, &visible, &library.templates],
+            3,
+            relief.fracture_entries(3),
+        );
         let pipeline = GeometryPipeline {
             label: "boulders",
             module: &module,

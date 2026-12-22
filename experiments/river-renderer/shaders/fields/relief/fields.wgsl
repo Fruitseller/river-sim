@@ -80,13 +80,20 @@ fn lie_at(xz: vec2<f32>) -> Lie {
     return l;
 }
 
+// Härte der Bank, die auf der Höhe y ansteht (−1…1), leicht gewellt.
+fn bank_hardness(xz: vec2<f32>, y: f32, site: RockSite) -> f32 {
+    return strata_hardness(strata_layer(y + 0.35 * (cloud(xz * 1.4 + 81.0, 1.4) - 0.5), site.bed), site.province);
+}
+
 // Wo Fels ansteht, 0…1: die Felsmaske der Sim, dazu Köpfe harter Bänke, die
 // aus steilem Grashang herausstechen. `slope` = `Lie.rocky`, `y` Höhe.
 fn rock_amount(xz: vec2<f32>, y: f32, slope: f32, site: RockSite) -> f32 {
     let s = field(f_surface, sim_uv(xz));
-    let hard = strata_hardness(strata_layer(y, site.bed), site.province);
+    let hard = bank_hardness(xz, y, site);
+    // Harte Bänke stehen schon im Grashang als Stufe an, weiche tragen Rasen, bis
+    // es zu steil wird: Bänder statt einer geschlossenen Decke.
     let patchy = cloud(xz * 1.7 + 5.1, 1.7) - 0.5;
-    let outcrop = 0.68 * smoothstep(0.65, 1.8, slope) + 0.30 * hard * smoothstep(0.5, 1.1, slope) + 0.9 * patchy;
+    let outcrop = 0.68 * smoothstep(0.65, 1.7, slope) + 0.42 * hard * smoothstep(0.55, 0.95, slope) + 0.7 * patchy;
     // Unter Wasser liegt Sand auf dem Hang.
     let dry = smoothstep(frame.grid.w - 0.5, frame.grid.w - 0.05, y);
     return smoothstep(0.38, 0.62, s.g * 1.1 + outcrop) * smoothstep(0.35, 0.8, slope) * dry;
@@ -100,6 +107,25 @@ fn rock_edge(xz: vec2<f32>, soft: f32, facet: f32) -> f32 {
     // An den Enden bleibt es, wie es war.
     let t = soft + 1.6 * fray * soft * (1.0 - soft) * 2.0;
     return smoothstep(0.42, 0.56, t);
+}
+
+// Sturzgebiet, 0…1: am Wandfuß in Haufen, am dichtesten unter Rinnen, dazwischen
+// leer. Blöcke (boulders.wgsl) und ihr Schuttsaum (material.wgsl) lesen dasselbe.
+fn rockfall(xz: vec2<f32>, grad: vec2<f32>, scree: f32) -> f32 {
+    let slope = length(grad);
+    if (slope > 1.3 || (slope < 0.08 && scree < 0.02)) {
+        return 0.0;
+    }
+    let up = grad / max(slope, 0.05);
+    var wall = 0.0;
+    var chute = 0.0;
+    for (var k = 1; k <= 3; k++) {
+        let q = xz + up * 0.32 * f32(k);
+        wall = max(wall, smoothstep(1.1, 2.2, length(smooth_grad(q))) * (1.0 - 0.2 * f32(k - 1)));
+        chute = max(chute, smoothstep(0.34, 0.58, textureSampleLevel(f_maps, samp_linear, sim_uv(q), 1.0).r));
+    }
+    let heap = cloud(xz * 1.15 + 7.0, 1.15) + 0.30 * chute;
+    return max(wall, 0.8 * scree) * smoothstep(0.42, 0.62, heap) * smoothstep(1.3, 0.95, slope);
 }
 
 // Am Wasser tritt der Fels zurück: die Verschiebung schöbe den Wandfuß sonst
