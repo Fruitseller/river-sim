@@ -4,8 +4,14 @@
 //! lange wie die Arbeit am nächsten. Wandert die Sonne oder wächst das Gelände
 //! im Zeitraffer, läuft das Licht damit stetig mit, ohne Bildzeitspitzen.
 //! Sonnenschatten und Himmel rechnet jedes Bild selbst (`STAGES`).
+//!
+//! Bei der Übernahme eines Weltstands erbt der neue Renderer die Texturen des alten samt
+//! Inhalt (`crate::pool`). Er zeigt dessen Licht weiter und rechnet seins danach in
+//! Stücken: `mark` sagt ihm, welcher der drei Stände der gezeigte war.
 
 use std::cell::Cell;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering};
 
 use super::{SETS, Step, run};
 use crate::frame::FrameCtx;
@@ -40,10 +46,12 @@ pub(super) struct Indirect {
     /// Bilder, die der laufende Durchgang schon braucht.
     frames: Cell<u32>,
     slow: Cell<bool>,
+    /// Gezeigter Stand + 1, 0 = noch keiner gerechnet. Überlebt den Renderer.
+    mark: Arc<AtomicU32>,
 }
 
 impl Indirect {
-    pub fn new(jobs: [Vec<Job>; SETS]) -> Indirect {
+    pub fn new(jobs: [Vec<Job>; SETS], mark: Arc<AtomicU32>) -> Indirect {
         Indirect {
             jobs,
             shown: Cell::new(0),
@@ -56,7 +64,15 @@ impl Indirect {
             blend_step: Cell::new(1.0),
             frames: Cell::new(0),
             slow: Cell::new(false),
+            mark,
         }
+    }
+
+    /// Im ersten Bild eines Nachfolgers: den geerbten Stand zeigen. false = es gibt keinen.
+    pub fn inherit(&self) -> bool {
+        let Some(set) = self.mark.load(Ordering::Relaxed).checked_sub(1) else { return false };
+        self.shown.set(set as usize % SETS);
+        true
     }
 
     /// Stand, der ab diesem Bild gezeigt wird (nach `advance`).
@@ -80,8 +96,8 @@ impl Indirect {
     pub fn advance(&self, encoder: &mut wgpu::CommandEncoder, ctx: &FrameCtx) {
         self.blend.set(self.blend.get() + self.blend_step.get());
         let budget = ctx.switches.get("light_budget");
-        // Erstes Bild, Referenzbild und Budget 0: vollständig, ohne Blende.
-        let at_once = ctx.world_dirty || ctx.accumulate || budget <= 0.0;
+        // Erstes Bild, Referenzbild, Budget 0 oder noch gar kein Licht: vollständig, ohne Blende.
+        let at_once = ctx.world_dirty || ctx.accumulate || budget <= 0.0 || self.mark.load(Ordering::Relaxed) == 0;
         if self.next.get().is_none() && !self.ready.get() && self.wanted.get() {
             self.wanted.set(false);
             self.working_horizon.set(self.horizon.replace(false));
@@ -115,6 +131,7 @@ impl Indirect {
         if self.ready.get() && (at_once || self.blend.get() >= 1.0) {
             self.ready.set(false);
             self.shown.set((self.shown.get() + 1) % SETS);
+            self.mark.store(self.shown.get() as u32 + 1, Ordering::Relaxed);
             self.blend.set(if at_once { 1.0 } else { 0.0 });
             self.blend_step.set(1.0 / self.frames.get().max(MIN_BLEND) as f32);
         }

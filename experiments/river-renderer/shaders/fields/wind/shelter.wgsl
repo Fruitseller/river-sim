@@ -12,6 +12,7 @@
 
 @group(3) @binding(0) var shelter_out: texture_storage_2d<rgba8unorm, write>;
 @group(3) @binding(1) var crown: texture_2d<f32>;       // g Kronendach über Grund, a Deckung
+@group(3) @binding(2) var<uniform> strip: vec4<u32>;    // x = erste Zeile dieses Streifens
 
 const TREE_WAKE = vec2<f32>(1.5, 6.0);      // voll, zu Ende (in Hindernishöhen)
 const GROUND_WAKE = vec2<f32>(1.0, 3.5);
@@ -42,7 +43,8 @@ fn wake(s: f32, over: vec2<f32>, reach: vec2<f32>, least: vec2<f32>) -> vec2<f32
 }
 
 @compute @workgroup_size(8, 8)
-fn cs_main(@builtin(global_invocation_id) id: vec3<u32>) {
+fn cs_main(@builtin(global_invocation_id) invocation: vec3<u32>) {
+    let id = invocation + vec3<u32>(0u, strip.x, 0u);
     let size = vec2<f32>(textureDimensions(shelter_out));
     let xz = frame.field_rect.xy + (vec2<f32>(id.xy) + 0.5) / size * frame.field_rect.w;
     let turn = textureSampleLevel(wind_flow, samp_linear, sim_uv(xz), 0.0).b;

@@ -134,6 +134,10 @@ const STAGES: &[(&str, &[&str], &[&str])] = &[
 const CLOUD_OD_PASS: &str = "fields/cloud-od";
 const SHOWER_PASS: &str = "fields/shower";
 
+/// Stufen, die nach der Übernahme eines Weltstands (`LightField::record`) einzeln in den
+/// Bildern danach laufen: bis dahin steht der geerbte Inhalt da, der kaum anders ist.
+const LATER: &[&str] = &["fields/cloud-bank", "fields/fog-pool"];
+
 /// Das indirekte Licht (Horizonte, Himmel, Abpraller) als ein Vorgang über
 /// mehrere Bilder (`light_budget`): Schalter und Stufen, die einen neuen
 /// Durchgang auslösen. Gezeigt wird nur ein fertiger Stand, überblendet aus
@@ -493,8 +497,14 @@ pub struct LightField {
     /// `cloud_od[0]` und wird erst ganz fertig nach `[1]` (gezeigt) kopiert.
     od_work: Cell<Option<(u32, f32)>>,
     cloud_od: [wgpu::Texture; 2],
-    /// Dasselbe für den Abpraller.
+    /// Wolkenzug von `cloud_od` für den Nachfolger (`drift_mark`), 0 = leer.
+    od_mark: Arc<AtomicU32>,
+    /// Dasselbe wie `od_drift` für den Abpraller.
     gi_drift: Cell<f32>,
+    /// Hat dieser Renderer schon gezeichnet?
+    begun: Cell<bool>,
+    /// Nächste Stufe aus `LATER`; an deren Ende beginnt das indirekte Licht.
+    later: Cell<usize>,
     trees: tree_shadow::TreeShadow,
     /// Stufen ohne Weltbezug und ob ihr Ziel schon gefüllt ist (vom vorigen Renderer).
     timeless: [(&'static str, Arc<AtomicU32>); 2],
@@ -893,7 +903,7 @@ impl LightField {
             timeless,
             groups: shown_groups(&bank),
             bank,
-            indirect: Indirect::new(jobs),
+            indirect: Indirect::new(jobs, crate::pool::filled(&sets[0][0])),
             rect,
             sun: Vec3::from(m.sun_direction).normalize_or(Vec3::Y),
             steps,
@@ -902,8 +912,11 @@ impl LightField {
             air,
             od_drift: Cell::new(f32::NAN),
             od_work: Cell::new(None),
+            od_mark: crate::pool::filled(&cloud_od[1]),
             cloud_od,
             gi_drift: Cell::new(0.0),
+            begun: Cell::new(false),
+            later: Cell::new(LATER.len()),
             trees,
         })
     }
@@ -946,6 +959,23 @@ impl LightField {
         let radius = ctx.switches.get("sun_radius").clamp(0.05, 3.0).to_radians();
         let mut info = LightUniforms::new(u.sun_dir.truncate(), radius, self.rect);
 
+        // Übernahme eines Weltstands: Schatten müssen sofort zu den neuen Höhen passen, das
+        // übrige Licht des Vorgängers steht noch in den Texturen und wird danach in Stücken
+        // ersetzt. Erst hier, nicht in `new`: ein gebauter Renderer kann ungezeigt verfallen.
+        let first = !self.begun.replace(true);
+        let od_mark = self.od_mark.load(Ordering::Relaxed);
+        let heir = first
+            && !ctx.world_dirty
+            && !ctx.accumulate
+            && ctx.switches.get("light_budget") > 0.0
+            && od_mark != 0
+            && self.indirect.inherit();
+        if heir {
+            self.od_drift.set(f32::from_bits(od_mark));
+            self.gi_drift.set(self.od_drift.get());
+            self.later.set(0);
+        }
+
         let mut fresh = Vec::new();
         let mut od_target = self.od_drift.get();
         let drift = ctx.time * ctx.switches.get("cloud_wind") + ctx.switches.get("cloud_shift");
@@ -956,7 +986,7 @@ impl LightField {
             // Ein Zeitsprung: die Lichtung über der Insel läge sichtbar falsch.
             let jump = *name == CLOUD_OD_PASS && ctx.switches.on("clouds") && (drift - self.od_drift.get()).abs() > 3.0;
             let upstream = jump || reads.iter().any(|r| fresh.contains(r) || (*r == "height" && height));
-            if !dirty.check(ctx, upstream) {
+            if !dirty.check(ctx, upstream) || heir && !jump && (LATER.contains(name) || *name == CLOUD_OD_PASS) {
                 continue;
             }
             if let Some((_, filled)) = self.timeless.iter().find(|t| t.0 == *name)
@@ -992,7 +1022,24 @@ impl LightField {
             self.indirect.request(false, true);
             self.gi_drift.set(self.od_drift.get());
         }
-        self.indirect.advance(encoder, ctx);
+        match LATER.get(self.later.get()) {
+            // Das Tausch-Bild trägt schon den Sonnenschatten.
+            _ if heir => {}
+            Some(name) => {
+                let steps: Vec<_> = self.steps.iter().filter(|s| s.pass == *name).collect();
+                run(encoder, ctx, name, &steps);
+                self.later.set(self.later.get() + 1);
+                if self.later.get() == LATER.len() {
+                    // Die Wolkentiefe liest die Hangwolken, der Abpraller danach die
+                    // Wolkentiefe: ganz (0,4 ms), sonst mischte er alten und neuen Schatten.
+                    self.od_work.set(Some((0, drift)));
+                    od_target = drift;
+                    self.advance_cloud_od(encoder, ctx, STRIPS);
+                    self.gi_drift.set(drift);
+                }
+            }
+            None => self.indirect.advance(encoder, ctx),
+        }
         let [shown, work] = [self.od_drift.get(), od_target].map(cloud_drift);
         info.cloud = Vec4::new(shown.x, shown.y, work.x, work.y);
         info.shower = shower_uniform(ctx.switches, ctx.time, ctx.uniforms.time.y, self.rect[3]);
@@ -1031,8 +1078,14 @@ impl LightField {
         let [work, shown] = &self.cloud_od;
         encoder.copy_texture_to_texture(work.as_image_copy(), shown.as_image_copy(), shown.size());
         self.od_drift.set(drift);
+        self.od_mark.store(drift_mark(drift), Ordering::Relaxed);
         self.od_work.set(None);
     }
+}
+
+/// Wolkenzug als Marke: die Bits der Zahl, 0 heißt leer (die kleinste Zahl steht für 0,0).
+fn drift_mark(drift: f32) -> u32 {
+    drift.to_bits().max(1)
 }
 
 /// Zugrichtung wie `cloud_drift` in `common/clouds.wgsl`.

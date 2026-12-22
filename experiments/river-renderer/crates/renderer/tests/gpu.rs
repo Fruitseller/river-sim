@@ -72,6 +72,94 @@ fn a_shared_successor_draws_like_a_fresh_renderer() {
     successor(true);
 }
 
+/// Nach der Übernahme eines Weltstands steht erst das geerbte Licht da: das Tausch-Bild
+/// rechnet nur den Sonnenschatten, der Rest folgt in Stücken und endet beim Licht eines
+/// frischen Renderers.
+#[test]
+fn light_of_a_successor_follows_in_slices() {
+    if std::env::var_os("RR_GPU_TESTS").is_none() {
+        return;
+    }
+    let scene = |raise: f32| {
+        let dir = std::env::temp_dir().join(format!("rr-gpu-test-erbe-{raise}-{}", std::process::id()));
+        scene::synth::write(&dir, 64).unwrap();
+        let mut scene = scene::Scene::load(&dir).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        for name in ["heights", "filled"] {
+            let mut h = scene.buffer(name).unwrap().f32s().unwrap();
+            h.iter_mut().filter(|h| **h > 0.0).for_each(|h| *h *= 1.0 + raise);
+            scene.buffers.get_mut(name).unwrap().bytes = bytemuck::cast_slice(&h).to_vec();
+        }
+        scene
+    };
+    let still = ["water_sim_budget=0", "wind_gust=0", "veg_wind=0"];
+    // Auch ein stehendes Bild ändert sich von Bild zu Bild noch ein wenig: der frische
+    // Renderer zeichnet mit, verglichen wird dasselbe Bild der Folge.
+    let mut fresh = small_rig(scene(0.3), &[&still[..], &["light_budget=0"]].concat());
+    let camera = fresh.camera;
+    let expected: Vec<_> = (0..60).map(|_| fresh.frame(&camera)).collect();
+
+    let mut t = small_rig(scene(0.0), &still);
+    let pool = renderer::pool::Pool::default();
+    let build = |t: &Rig, raise| {
+        let (switches, dir) = (t.r.switches.clone(), renderer::resources::shaders());
+        pool.scope(|| Renderer::new(&t.gpu, scene(raise), switches, &dir, Offscreen::FORMAT, SIZE)).unwrap()
+    };
+    t.r = build(&t, 0.0);
+    t.frame(&camera);
+    let mut next = build(&t, 0.3);
+    while !next.advance(&t.gpu, &camera, 4.0) {}
+    let retired = std::mem::replace(&mut t.r, next);
+    t.r.timer = renderer::timer::GpuTimer::new(&t.gpu.device, &t.gpu.queue);
+    if t.r.timer.is_none() {
+        return;
+    }
+    let (mut frames, mut passes) = (Vec::new(), vec![Vec::new(); 60]);
+    for _ in 0..60 {
+        frames.push(t.frame(&camera));
+        // Die Zeiten kommen ein, zwei Bilder später an, mit der Nummer ihres Bilds ab 1.
+        for (n, times) in t.r.timer.as_ref().unwrap().collect_numbered(&t.gpu.device, &t.gpu.queue) {
+            passes[n as usize - 1] = times.into_iter().map(|(name, _)| name).collect::<Vec<_>>();
+        }
+    }
+    drop(retired);
+    let running = |name: &str| (0..passes.len()).filter(|&k| passes[k].contains(&name)).collect::<Vec<_>>();
+    assert_eq!(running("fields/sun_h"), [0], "Schatten passen sofort zu den neuen Höhen");
+    let mut rest = Vec::new();
+    for name in
+        ["fields/cloud-bank", "fields/fog-pool", "fields/wind-shelter", "light/horizon", "light/irr_sky", "light/gi"]
+    {
+        let at = running(name);
+        println!("{name}: Bilder {at:?}");
+        assert!(!at.is_empty() && at[0] > 0, "{name} in Bild {at:?}");
+        rest.push(at);
+    }
+    assert_eq!(rest[2].len(), 4, "Windschatten in vier Streifen");
+    assert!(rest[5].len() > 4, "Abpraller über mehrere Bilder");
+    let last = rest.iter().flatten().max().unwrap();
+    assert!(*last < 25, "Licht erst in Bild {last} fertig");
+    // Kein Aufblitzen: jedes Bild liegt zwischen dem geerbten und dem fertigen Licht.
+    let mean = |px: &[u8]| px.iter().map(|&v| v as f64).sum::<f64>() / px.len() as f64;
+    let (lo, hi) = (mean(&frames[0]).min(mean(&expected[59])), mean(&frames[0]).max(mean(&expected[59])));
+    for (k, px) in frames.iter().enumerate() {
+        assert!((lo - 0.5..hi + 0.5).contains(&mean(px)), "Bild {k}: {} statt {lo} bis {hi}", mean(px));
+    }
+    let apart = |k: usize| {
+        let sum = expected[k].iter().zip(&frames[k]).map(|(a, b)| a.abs_diff(*b) as f64).sum::<f64>();
+        sum / frames[k].len() as f64
+    };
+    println!("neben dem frischen Renderer: Bild 0 {}, 15 {}, 59 {}", apart(0), apart(15), apart(59));
+    assert!(apart(59) < 0.02, "am Ende {} neben dem frischen Renderer", apart(59));
+    let lee = |t: &Rig| t.r.read_field(&t.gpu, "wind_shelter").unwrap();
+    let (sliced, whole) = (lee(&t), lee(&fresh));
+    // Nicht bitgleich: das Kronenfeld darunter entsteht in wechselnder Reihenfolge (gemessen
+    // 29 von 16,8 Mio. Bytes, um 1, je Lauf andere).
+    let off = sliced.iter().zip(&whole).map(|(a, b)| a.abs_diff(*b)).filter(|d| *d > 0);
+    let (many, most) = (off.clone().count(), off.max().unwrap_or(0));
+    assert!(many < 1000 && most <= 1, "Windschatten in Streifen: {many} Bytes anders, höchstens um {most}");
+    renderer::gpu::check_errors().unwrap();
+}
+
 fn successor(ahead: bool) {
     if std::env::var_os("RR_GPU_TESTS").is_none() {
         return;

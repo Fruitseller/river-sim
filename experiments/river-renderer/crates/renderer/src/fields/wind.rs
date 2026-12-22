@@ -13,6 +13,10 @@
 //! hinter Engen auf, ohne eigene Regeln. `wind_shelter` rechnet die GPU bei neuem
 //! Gelände oder Bestand (`fields/wind/shelter.wgsl`).
 
+use std::cell::Cell;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering};
+
 use crate::memory::Tracked;
 use wgpu::TextureFormat as F;
 
@@ -42,6 +46,9 @@ pub const FRONT_SPEED: f32 = 2.4;
 pub const FRONT_GAP: f32 = 26.0;
 
 const SHELTER_RES: u32 = 2048;
+/// Bei der Übernahme eines Weltstands rechnet der Windschatten in so vielen Bildern (je
+/// rund 0,75 ms), bis dahin gilt der geerbte.
+const SHELTER_STRIPS: u32 = 4;
 /// Größter Vorsprung oder Rückstand einer Front gegen die gerade Linie.
 const MAX_LEAD: f32 = 14.0;
 
@@ -219,10 +226,15 @@ pub fn bindings(fields: &super::FieldStore) -> anyhow::Result<[Field; 2]> {
 /// und wird als Ganzes hineinkopiert.
 pub struct Shelter {
     pipeline: wgpu::ComputePipeline,
-    own: wgpu::BindGroup,
+    /// Je Streifen eine, sie unterscheiden sich in der ersten Zeile.
+    own: Vec<wgpu::BindGroup>,
     work: wgpu::Texture,
     shown: wgpu::Texture,
     dirty: Dirty,
+    /// Nächster Streifen in Arbeit, `SHELTER_STRIPS` = fertig.
+    next: Cell<u32>,
+    /// Trägt `shown` schon einen Inhalt, auch vom Vorgänger (`crate::pool`)?
+    mark: Arc<AtomicU32>,
 }
 
 impl Shelter {
@@ -232,38 +244,78 @@ impl Shelter {
         let work = shelter_texture(device, "wind_shelter (in Arbeit)", usage);
         let crown = init.fields.get("crown")?;
         let float = wgpu::TextureSampleType::Float { filterable: true };
+        let strip = wgpu::BindGroupLayoutEntry {
+            binding: 2,
+            visibility: wgpu::ShaderStages::COMPUTE,
+            ty: wgpu::BindingType::Buffer {
+                ty: wgpu::BufferBindingType::Uniform,
+                has_dynamic_offset: false,
+                min_binding_size: None,
+            },
+            count: None,
+        };
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("wind shelter"),
-            entries: &[storage_entry(0, F::Rgba8Unorm), tex_entry(1, float)],
+            entries: &[storage_entry(0, F::Rgba8Unorm), tex_entry(1, float), strip],
         });
         let view = work.create_view(&Default::default());
-        let own = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("wind shelter"),
-            layout: &layout,
-            entries: &[
-                wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&view) },
-                crown.entry(1),
-            ],
+        let own = (0..SHELTER_STRIPS).map(|k| {
+            let row = device.buffer_with(&wgpu::util::BufferInitDescriptor {
+                label: Some("wind shelter strip"),
+                contents: bytemuck::bytes_of(&[k * SHELTER_RES / SHELTER_STRIPS, 0, 0, 0]),
+                usage: wgpu::BufferUsages::UNIFORM,
+            });
+            device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("wind shelter"),
+                layout: &layout,
+                entries: &[
+                    wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&view) },
+                    crown.entry(1),
+                    wgpu::BindGroupEntry { binding: 2, resource: row.as_entire_binding() },
+                ],
+            })
         });
+        let own = own.collect();
         let module = init.shaders.module(device, "fields/wind/shelter.wgsl")?;
         let pipeline = frame::compute_pipeline(device, &module, &init.layouts.world(device, Some(&layout)), "cs_main");
         let shown = init.fields.get("wind_shelter")?.texture;
         // Dieselben Schalter, die den Bestand neu setzen (`passes/vegetation`).
-        Ok(Shelter { pipeline, own, work, shown, dirty: Dirty::on(&["vegetation", "veg_size", "veg_aue"]) })
+        let dirty = Dirty::on(&["vegetation", "veg_size", "veg_aue"]);
+        let mark = crate::pool::filled(&shown);
+        Ok(Shelter { pipeline, own, work, shown, dirty, next: Cell::new(SHELTER_STRIPS), mark })
     }
 
     /// Nach dem Kronenfeld der Vegetation; `height` = das Gelände ist eben neu gerechnet.
     pub fn record(&self, encoder: &mut wgpu::CommandEncoder, ctx: &FrameCtx, height: bool) {
-        if !self.dirty.check(ctx, height) {
+        let whole = ctx.world_dirty
+            || ctx.accumulate
+            || ctx.switches.get("light_budget") <= 0.0
+            || self.mark.load(Ordering::Relaxed) == 0;
+        if self.dirty.check(ctx, height) {
+            self.next.set(0);
+            if !whole {
+                // Das Tausch-Bild gehört dem Sonnenschatten.
+                return;
+            }
+        }
+        let first = self.next.get();
+        if first == SHELTER_STRIPS {
             return;
         }
+        let end = if whole { SHELTER_STRIPS } else { first + 1 };
         {
             let mut pass = ctx.compute(encoder, "fields/wind-shelter");
             pass.set_pipeline(&self.pipeline);
-            pass.set_bind_group(3, &self.own, &[]);
-            pass.dispatch_workgroups(SHELTER_RES.div_ceil(8), SHELTER_RES.div_ceil(8), 1);
+            for own in &self.own[first as usize..end as usize] {
+                pass.set_bind_group(3, own, &[]);
+                pass.dispatch_workgroups(SHELTER_RES.div_ceil(8), (SHELTER_RES / SHELTER_STRIPS).div_ceil(8), 1);
+            }
         }
-        encoder.copy_texture_to_texture(self.work.as_image_copy(), self.shown.as_image_copy(), self.shown.size());
+        self.next.set(end);
+        if end == SHELTER_STRIPS {
+            encoder.copy_texture_to_texture(self.work.as_image_copy(), self.shown.as_image_copy(), self.shown.size());
+            self.mark.store(1, Ordering::Relaxed);
+        }
     }
 }
 
