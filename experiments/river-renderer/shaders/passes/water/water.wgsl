@@ -830,6 +830,8 @@ fn fs_main(in: FullscreenOut) -> Out {
         river = max(river, share * inside * (1.0 - near_sea));
         still *= 1.0 - share;
     }
+    // Was im leerlaufenden Bett steht, hat keinen Zufluss mehr: es wird langsam und schäumt nicht.
+    let fed = mix(0.1, 1.0, arrival.fine);
     se.v *= mix(0.3, 1.0, arrival.fine);
     let at_sea = near_sea * (1.0 - river) * (1.0 - still);
     let lake = 1.0 - at_sea - river;
@@ -1041,7 +1043,8 @@ fn fs_main(in: FullscreenOut) -> Out {
         let shape = (crest * 1.6 - 0.25) * smoothstep(1.2, 0.1, bed) * (0.3 + 0.7 * b.y);
         w.slope += at_sea * (1.0 - se.on) * 0.05 * shape * g;
     }
-    foam = max(foam, max(surf, caps));
+    foam = max(foam * fed, max(surf, caps));
+    aeration *= fed;
     if (surge > 0.01) {
         let net = foam_net(e.xz, se.v, tile_lod(footprint, 2.7));
         foam = max(foam, smoothstep(0.14, 0.95, 1.5 * surge * mix(0.22, 1.4, net) - 0.10 * (1.0 - net)));
@@ -1052,7 +1055,7 @@ fn fs_main(in: FullscreenOut) -> Out {
     // deren Mittel. Sonst bliebe nur ein dunkler Faden.
     if (is_channel) {
         let far = 1.0 - smoothstep(2.5, 6.0, 2.0 * half_width / footprint);
-        foam = max(foam, far * river * (0.10 + 0.35 * smoothstep(0.1, 0.5, fe.z)) * smoothstep(0.08, 0.3, speed));
+        foam = max(foam, fed * far * river * (0.10 + 0.35 * smoothstep(0.1, 0.5, fe.z)) * smoothstep(0.08, 0.3, speed));
     }
 
     let n = normalize(vec3<f32>(-w.slope.x, 1.0, -w.slope.y));
