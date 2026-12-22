@@ -24,12 +24,15 @@ fn aue_ground(xz: vec2<f32>, px: f32, y: f32) -> AueGround {
     if (!sw_on(SW_AUE_GROUND)) {
         return o;
     }
-    let a = aue_at(xz, px);
+    // Verwackelt gelesen: wo das Alter springt, stünde sonst die Zellkante im Boden.
+    let wobble = (vec2<f32>(cloud(xz * 3.1 + 7.0, 3.1), cloud(xz * 3.1 + 53.0, 3.1)) - 0.5) * 0.30;
+    let a = aue_at(xz + wobble, px);
     if (a.on < 0.01) {
         return o;
     }
     o.on = a.on;
-    o.ridge = a.on * a.ridge;
+    // Dieselben Lücken wie im Relief (fields/height.wgsl).
+    o.ridge = a.on * a.ridge * (1.0 - smoothstep(0.62, 0.36, vnoise(xz * 0.75 + 19.0)));
     let swale = max(-a.ridge, 0.0);
     let crest = max(a.ridge, 0.0);
     // Grenzen fransen in der ZEIT: Hochwasser räumen und bedecken stückweise, aber

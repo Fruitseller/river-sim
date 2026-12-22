@@ -2,6 +2,7 @@
 #import "common/surface_coords.wgsl"
 #import "common/channel.wgsl"
 #import "common/aue.wgsl"
+#import "common/noise.wgsl"
 
 @group(3) @binding(0) var src: texture_2d<f32>;
 @group(3) @binding(1) var dst: texture_storage_2d<r32float, write>;
@@ -50,7 +51,11 @@ fn store(id: vec2<u32>, uv: vec2<f32>, h: f32) {
     let xz = frame.field_rect.xy + uv * frame.field_rect.w;
     var y = h;
     if (sw_on(SW_AUE_RELIEF)) {
-        y += aue_relief(xz) * sw(SW_AUE_RELIEF);
+        // Rippen setzen stückweise aus: Hochwasser räumen sie, lückenlos läsen sie sich
+        // als Jahresringe. Die Mittelform (Altarme, junge Flächen) bleibt.
+        let a = aue_at(xz, 0.0);
+        let gone = smoothstep(0.62, 0.36, vnoise(xz * 0.75 + 19.0));
+        y += (aue_relief(xz) - 0.5 * a.amp * a.ridge * gone) * sw(SW_AUE_RELIEF);
     }
     textureStore(dst, id, vec4<f32>(channel_carve(y, xz), 0.0, 0.0, 0.0));
 }

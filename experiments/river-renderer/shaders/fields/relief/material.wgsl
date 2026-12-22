@@ -248,13 +248,13 @@ fn rock_tone(p: vec3<f32>, site: RockSite, bed_id: f32) -> vec3<f32> {
     let bend = cloud(p.xz * 0.45 + p.y * 0.35, 0.45) - 0.5;
     let prov = site.province + 0.9 * bend;
     let marl = mix(vec3<f32>(0.088, 0.079, 0.072), vec3<f32>(0.150, 0.130, 0.110), bed_id);
-    let lime = mix(vec3<f32>(0.148, 0.130, 0.106), vec3<f32>(0.245, 0.222, 0.186), bed_id);
-    let granite = mix(vec3<f32>(0.138, 0.135, 0.135), vec3<f32>(0.210, 0.202, 0.195), bed_id);
+    let lime = mix(vec3<f32>(0.120, 0.107, 0.090), vec3<f32>(0.205, 0.187, 0.160), bed_id);
+    let granite = mix(vec3<f32>(0.118, 0.116, 0.116), vec3<f32>(0.182, 0.176, 0.171), bed_id);
     var c = mix(marl, lime, smoothstep(-0.52, -0.34, prov));
     c = mix(c, granite, smoothstep(0.16, 0.34, prov));
     // Eisen an wenigen Stellen, Verwitterungsrinde bläulich-grau.
     let stain = cloud(vec2<f32>(p.x + p.z * 0.4, p.y * 1.3 + p.z * 0.7) * 0.75, 0.75);
-    return c * mix(vec3<f32>(0.90, 0.97, 1.06), vec3<f32>(1.16, 0.98, 0.76), smoothstep(0.50, 0.74, stain));
+    return c * mix(vec3<f32>(0.90, 0.97, 1.06), vec3<f32>(1.08, 0.96, 0.82), smoothstep(0.54, 0.80, stain));
 }
 
 // Anstehender Fels: Ton je Bank, Provinz, Block und Bruchfläche; Fugen dunkel,
