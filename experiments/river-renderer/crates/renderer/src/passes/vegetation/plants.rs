@@ -214,8 +214,15 @@ impl Plants {
         let world = &init.scene.manifest.world;
         let legacy = init.carry.and_then(|c| Some((c.years(world), c.flora.clone()?)));
         let legacy = legacy.map(|(years, from)| {
-            let matching = Matching::new(init, &from, &buffer, &counter, &top)?;
             let memory = memory(Memory { years, on: 1.0, salt: world.year as u32, spare: 0 });
+            let changes = [
+                (16, Slot::Field(&forest)),
+                (17, Slot::Field(&from.fields[0])),
+                (18, Slot::Field(&heights)),
+                (19, Slot::Field(&from.fields[1])),
+                (MEMORY, Slot::Uniform(&memory)),
+            ];
+            let matching = Matching::new(init, &from, &buffer, &counter, &top, &changes)?;
             let [forest, heights, site, ground] = from.fields.each_ref().map(|f| Kept::View(f.view.clone()));
             let then = [(17, forest), (19, heights), (MEMORY, Kept::Buffer(memory)), (21, site), (22, ground)];
             let groups = recipes.iter().map(|(step, r)| (*step, r.with(device, &then))).collect();

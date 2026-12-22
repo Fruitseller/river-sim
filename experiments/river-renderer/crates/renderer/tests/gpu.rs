@@ -704,7 +704,17 @@ fn the_stock_glides_into_the_next_state() {
     let (exact, larger) = (grown.iter().filter(exact).count(), grown.iter().filter(larger).count());
     assert!(larger == 0 && exact * 2 > grown.len(), "{larger} zu groß, {exact} von {} genau", grown.len());
     old.r.switches.set("settle_hold", 1.0).unwrap();
-    assert_eq!(apart(&after, &stock(&mut old)), (0, 0.0), "Uhr 1: der neue Bestand");
+    // Die Größe erneuert sich nur langsam (match.wgsl): Sie liegt zwischen altem und neuem Stand.
+    let end = stock(&mut old);
+    // Knapp an der Zeichengrenze entscheidet die Größe, ob eine Pflanze im Bild ist.
+    let lone = apart(&after, &end).0;
+    assert!(lone * 50 < changed, "Uhr 1: {lone} Pflanzen anders als im neuen Bestand");
+    let between = |(k, v): (&[u32; 2], &f32)| {
+        let Some(b) = after.get(k) else { return true };
+        let a = before.get(k).unwrap_or(b);
+        *v > a.min(*b) * 0.99 && *v < a.max(*b) * 1.01
+    };
+    assert!(end.iter().all(between), "Uhr 1: Größe außerhalb beider Stände");
 
     // Was ein Strich unter Wasser gesetzt hat, ist schon weg und taucht beim Tausch nicht auf.
     let mut old = small_rig(scene(0), &sets);

@@ -9,6 +9,7 @@
 // 3. cs_gone: alte, die niemand fand, hinten an den neuen Bestand anhängen.
 // Danach noch einmal cs_finish (place.wgsl): die Zähler sind gewachsen.
 #import "passes/vegetation/veg.wgsl"
+#import "passes/vegetation/memory.wgsl"
 
 @group(3) @binding(0) var<storage, read_write> plants: array<Plant>;
 @group(3) @binding(1) var<storage, read_write> counter: array<atomic<u32>>;
@@ -90,7 +91,7 @@ fn cs_new(@builtin(global_invocation_id) id: vec3<u32>) {
     if (id.x >= counted[0]) {
         return;
     }
-    let p = plants[id.x];
+    var p = plants[id.x];
     let slot = find(p.pos.xz);
     var role = SETTLE_NEW;
     if (slot != ~0u) {
@@ -98,10 +99,14 @@ fn cs_new(@builtin(global_invocation_id) id: vec3<u32>) {
         // Anderes Mesh (Art, Alter): das alte schrumpft, das neue wächst.
         if (plant_mesh(old) == plant_mesh(p)) {
             atomicOr(&table[slot], FOUND);
+            // Auch die Größe ändert sich nur so schnell, wie der Bestand sich erneuert: Alter der
+            // Bank, Wälle und Uferabstand schwanken von Stand zu Stand, ein Busch nicht.
+            p.scale = mix(old.scale, p.scale, renewal(p.pos.xz));
             let ratio = shown_scale(old) / max(p.scale, 1e-6);
             role = select(settle_resized(ratio), SETTLE_NEW, ratio < 0.05);
         }
     }
+    plants[id.x].scale = p.scale;
     plants[id.x].extra = (p.extra & 0xffffffu) | (role << 24u);
 }
 

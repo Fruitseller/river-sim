@@ -21,13 +21,14 @@ pub struct Matching {
 }
 
 impl Matching {
-    /// `plants` und `counter`: der neue Bestand.
+    /// `plants` und `counter`: der neue Bestand; `memory`: Slots zu memory.wgsl.
     pub fn new(
         init: &PassInit,
         old: &FloraCarry,
         plants: &wgpu::Buffer,
         counter: &wgpu::Buffer,
         top: &Field,
+        memory: &[(u32, Slot)],
     ) -> anyhow::Result<Matching> {
         let device = init.device;
         let table = device.buffer(&wgpu::BufferDescriptor {
@@ -49,7 +50,7 @@ impl Matching {
         let (lift, level) = ((7, Slot::Field(lift)), (8, Slot::Field(level)));
         let steps = [
             step("cs_old", &[was, was_count, slots], &old.counter),
-            step("cs_new", &[new, was, slots, counted, lift, level], counter),
+            step("cs_new", &[&[new, was, slots, counted, lift, level], memory].concat(), counter),
             step("cs_gone", &[new, count, was, was_count, slots, (6, Slot::Field(top)), lift, level], &old.counter),
         ];
         Ok(Matching { table, steps })
