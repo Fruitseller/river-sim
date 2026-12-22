@@ -629,7 +629,11 @@ fn fs_main(in: FullscreenOut) -> Out {
 
     var level = water_level_at(p.xz);
     if (level < NO_WATER) { discard; }
-    let coast_p = coast_at(p.xz);
+    // Den Abstand zur Küste braucht hier nur die Uferlinie und das Gerinne.
+    var coast_p = vec2<f32>(9.0, 0.0);
+    if (!sw_on(SW_WATER_LEAN) || abs(level - p.y) < 0.3 || flow_at(p.xz).w > 1e-3) {
+        coast_p = coast_at(p.xz);
+    }
     let at_p = stream_at(p.xz);
     level += mix(swash(coast_p, p.xz, level), at_p.lift, at_p.on);
 
@@ -1042,10 +1046,10 @@ fn fs_main(in: FullscreenOut) -> Out {
             if (wide > 0.0) {
                 // In der Brandung spiegelt das Wasser kein Bild, nur einen Ton: sonst stünde
                 // der Strand als sandfarbener Fleck in jeder Wellenfront.
-                // Steil von oben spiegelt das Meer kaum ein Zehntel: dort genügt der Himmel,
+                // Steil von oben spiegelt das Meer kaum ein Siebtel: dort genügt der Himmel,
                 // Berge und Wolken im Spiegel sähe man nicht.
                 let spread = max(wavy.spread, 0.45 * at_sea * se.on);
-                let worth = select(1.0, 1.0 - at_sea * smoothstep(0.12, 0.07, f), sw_on(SW_WATER_LEAN));
+                let worth = select(1.0, 1.0 - at_sea * smoothstep(0.17, 0.10, f), sw_on(SW_WATER_LEAN));
                 if (worth < 1.0) {
                     mirror = shower_sky(e, r, sky_radiance(r), spread) * (1.0 - worth);
                 }

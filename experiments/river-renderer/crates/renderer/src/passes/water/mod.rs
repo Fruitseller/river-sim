@@ -54,7 +54,7 @@ pub const SWITCHES: &[Switch] = &[
     },
     Switch {
         name: "water_sim_px",
-        default: 0.85,
+        default: 1.0,
         doc: "Reichweite der Simulation: kleinste Zelle im Bild (Ausgabepixel), 0 = alles im Bild",
     },
     Switch {
