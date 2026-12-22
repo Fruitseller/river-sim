@@ -5,6 +5,11 @@
 //!
 //! Textur `lift`, Rgba32Float, n²: R V (Welt-Y) · G V im vorigen Bild (Bewegungsvektoren) ·
 //! BA Gefälle dV/dx, dV/dz. Gelesen über `common/lift.wgsl` (Gruppe 1, Bindung 11).
+//!
+//! Dazu das grobe Bett eines neuen Laufs (`dig`): Es gräbt sich mit der Front ein und weicht nach
+//! dem Tausch dem feinen, das der neue Stand mitbringt.
+
+use scene::channel::front::{Bed, RISE};
 
 use super::{Field, FieldStore, world_rect};
 use crate::frame::PassInit;
@@ -33,6 +38,14 @@ pub struct Lift {
     pub base: Vec<f32>,
     /// Sim-Höhen jetzt.
     now: Vec<f32>,
+    /// Betten neuer Läufe, `start` auf der Uhr des Bilds. Die ersten `inherited` hat der vorige
+    /// Stand gegraben, dieser bringt sie fertig mit.
+    beds: Vec<Bed>,
+    inherited: usize,
+    /// Um so viel ist der Boden darin gerade tiefer (Welt-Y, ≤ 0), je Zelle; leer ohne Betten.
+    dug: Vec<f32>,
+    /// Uhr des letzten Bilds.
+    clock: f32,
     texels: Vec<[f32; 4]>,
     /// Zeilen, deren `G` noch vom Vorbild abweicht.
     moving: std::ops::Range<usize>,
@@ -73,6 +86,10 @@ impl Lift {
             scale,
             base,
             now,
+            beds: Vec::new(),
+            inherited: 0,
+            dug: Vec::new(),
+            clock: 0.0,
             texels: vec![[0.0; 4]; w.n * w.n],
             moving: 0..0,
             most: 0.0,
@@ -90,17 +107,38 @@ impl Lift {
         self.now.copy_from_slice(now);
     }
 
+    /// Betten eines Strichs zur Zeit `time`; sie bleiben bis zur Übernahme.
+    pub fn dig(&mut self, time: f32, beds: Vec<Bed>) {
+        self.beds.extend(beds.into_iter().map(|b| Bed { start: time + b.start, ..b }));
+        self.clock = time;
+    }
+
     /// Rechnet `V` für das nächste Bild und lädt die geänderten Zeilen hoch. Vor JEDEM Bild
     /// rufen; `changed` = Höhen oder Bezugshöhe sind neu. Danach ruht die Fläche wieder.
-    pub fn update(&mut self, queue: &wgpu::Queue, changed: bool) {
+    /// `left` = Anteil, zu dem die Betten des vorigen Stands noch gelten.
+    pub fn update(&mut self, queue: &wgpu::Queue, changed: bool, time: f32, left: f32) {
         let n = self.n;
         let mut rows = std::mem::take(&mut self.moving);
         for t in &mut self.texels[rows.start * n..rows.end * n] {
             t[1] = t[0];
         }
-        if changed && let Some((changed, wide)) = self.raise() {
-            self.moving = changed;
-            rows = if rows.is_empty() { wide } else { rows.start.min(wide.start)..rows.end.max(wide.end) };
+        // Nur am Bett bewegt sich etwas, solange die Höhen stehen; weicht es ganz, zählt alles.
+        let digging = self.inherited > 0 || self.beds.iter().any(|b| self.clock < b.start + RISE);
+        self.clock = time;
+        if changed || digging {
+            let gone = self.inherited > 0 && left <= 0.0;
+            let dug = self.deepen(left);
+            if gone {
+                self.beds.drain(..std::mem::take(&mut self.inherited));
+            }
+            if self.beds.is_empty() {
+                self.dug = Vec::new();
+            }
+            let part = if changed || gone { 0..n } else { dug };
+            if let Some((changed, wide)) = self.raise(part) {
+                self.moving = changed;
+                rows = if rows.is_empty() { wide } else { rows.start.min(wide.start)..rows.end.max(wide.end) };
+            }
         }
         if rows.is_empty() {
             return;
@@ -123,7 +161,9 @@ impl Lift {
     pub fn continue_from(&mut self, old: &Lift) {
         if old.now.len() == self.now.len() {
             self.now.copy_from_slice(&old.now);
-            if let Some((_, wide)) = self.raise() {
+            (self.beds, self.inherited, self.clock) = (old.beds.clone(), old.beds.len(), old.clock);
+            self.deepen(1.0);
+            if let Some((_, wide)) = self.raise(0..self.n) {
                 self.moving = wide;
             }
         }
@@ -134,16 +174,39 @@ impl Lift {
         self.base.iter().zip(&old.base).map(|(new, old)| (new - old) * self.scale).collect()
     }
 
-    /// `V` und Gefälle aus den Höhen; geänderte Zeilen, ohne und mit Rand fürs Gefälle.
-    fn raise(&mut self) -> Option<(std::ops::Range<usize>, std::ops::Range<usize>)> {
+    /// Wie tief die Betten jetzt sind; ihre Zeilen. `left` wie bei `update`.
+    fn deepen(&mut self, left: f32) -> std::ops::Range<usize> {
+        self.dug.clear();
+        if self.beds.is_empty() {
+            return 0..0;
+        }
+        self.dug.resize(self.n * self.n, 0.0);
+        let mut rows = self.n..0;
+        for (i, b) in self.beds.iter().enumerate() {
+            let t = ((self.clock - b.start) / RISE).clamp(0.0, 1.0);
+            let share = if i < self.inherited { left } else { 1.0 };
+            let deep = (b.ground - self.now[b.cell] * self.scale).min(0.0) * t * t * (3.0 - 2.0 * t) * share;
+            self.dug[b.cell] = self.dug[b.cell].min(deep);
+            rows = rows.start.min(b.cell / self.n)..rows.end.max(b.cell / self.n + 1);
+        }
+        rows
+    }
+
+    /// `V` und Gefälle der Zeilen `part` aus Höhen und Betten; geänderte Zeilen, ohne und mit Rand
+    /// fürs Gefälle.
+    fn raise(&mut self, part: std::ops::Range<usize>) -> Option<(std::ops::Range<usize>, std::ops::Range<usize>)> {
         let n = self.n;
         let mut changed = n..0;
-        self.most = 0.0;
-        let v = self.now.chunks_exact(n).zip(self.base.chunks_exact(n));
-        for (j, ((now, base), texels)) in v.zip(self.texels.chunks_exact_mut(n)).enumerate() {
+        if part.len() == n {
+            self.most = 0.0;
+        }
+        for j in part {
+            let row = j * n..(j + 1) * n;
+            let dug = self.dug.get(row.clone());
+            let v = self.now[row.clone()].iter().zip(&self.base[row.clone()]).zip(&mut self.texels[row]);
             let mut moved = false;
-            for ((now, base), t) in now.iter().zip(base).zip(texels) {
-                let to = (now - base) * self.scale;
+            for (i, ((now, base), t)) in v.enumerate() {
+                let to = (now - base) * self.scale + dug.map_or(0.0, |d| d[i]);
                 let to = if to.abs() < EPS { 0.0 } else { to };
                 moved |= t[0] != to;
                 t[0] = to;

@@ -104,7 +104,7 @@ impl Live {
     }
 
     /// Stand nach einem Strich, `time` = Uhr des Bilds. Höhen und Spiegel in Sim-Einheiten.
-    /// `runs` = false: alles ändert sich zugleich (Vergleich).
+    /// `runs` = false: alles ändert sich zugleich (Vergleich). Liefert, wo sich ein Bett gräbt.
     pub fn set(
         &mut self,
         time: f32,
@@ -112,12 +112,12 @@ impl Live {
         filled: &[f32],
         fields: &[scene::Buffer],
         runs: bool,
-    ) -> anyhow::Result<()> {
-        let Some(before) = &self.net else { return Ok(()) };
+    ) -> anyhow::Result<Vec<front::Bed>> {
+        let Some(before) = &self.net else { return Ok(Vec::new()) };
         let after = Net::new(&self.world, heights, filled, &fields.iter().collect::<Vec<_>>())?;
         let found = front::changes(self.world.n, self.world.cell, &before.state(), &after.state());
         self.net = Some(after);
-        let Some(mut found) = found else { return Ok(()) };
+        let Some((mut found, beds)) = found else { return Ok(Vec::new()) };
         if !runs {
             found.iter_mut().for_each(|c| c.start = 0.0);
         }
@@ -141,7 +141,7 @@ impl Live {
             .collect();
         self.changes = Some(Changes { cells, until, known: false });
         self.fresh = true;
-        Ok(())
+        Ok(beds)
     }
 
     /// Vor jedem Bild: lädt hoch, was neu ist.

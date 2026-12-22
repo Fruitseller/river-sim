@@ -26,6 +26,15 @@ const COLUMN: [f32; 2] = [0.04, 0.18];
 const EMPTY: f32 = 0.35;
 /// Um so viel je Zelle fällt der Spiegel oberhalb einer Bachmündung ins leere Bett ab.
 const BACKWATER: f32 = 0.03;
+/// Grobes Bett eines neuen Laufs: Tiefe je Breite (wie `station.rs`) und in welchen Grenzen (Welt),
+/// kleinste halbe Breite und Reichweite der Böschung (Zellen), deren Gefälle und Krümmung.
+const BED: f32 = 0.29;
+const BED_DEPTH: [f32; 2] = [0.08, 0.30];
+const BED_HALF: f32 = 1.0;
+const BANK: f32 = 6.0;
+const BANK_RISE: [f32; 2] = [1.2, 2.0];
+/// So lange (s) vor dem Wasser beginnt es sich einzugraben.
+const AHEAD: f32 = 0.35;
 
 /// Ein Stand der Sim auf ihrem Raster: Höhe und Seespiegel (Welt), Empfänger (−1 = Senke, Meer),
 /// Einzugsgebiet (Zellen).
@@ -47,8 +56,19 @@ pub struct Change {
     pub weight: f32,
 }
 
-/// Was sich zwischen `before` und `after` am Wasser ändert (n²), `None` = nichts.
-pub fn changes(n: usize, cell: f32, before: &State, after: &State) -> Option<Vec<Change>> {
+/// Bett eines neuen Laufs in einer Zelle: Ab `start` (s nach dem Strich) sinkt der Boden in `RISE`
+/// Sekunden auf `ground` (Welt), falls er darüber liegt.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Bed {
+    pub cell: usize,
+    pub ground: f32,
+    pub start: f32,
+}
+
+/// Was sich zwischen `before` und `after` am Wasser ändert (n²) und wo es sich ein Bett gräbt,
+/// `None` = nichts. Die Sim lässt neues Wasser über den unberührten Boden laufen, das Bett entsteht
+/// erst mit dem nächsten Stand: bis dahin läge der Lauf unter Hangform und Wald begraben.
+pub fn changes(n: usize, cell: f32, before: &State, after: &State) -> Option<(Vec<Change>, Vec<Bed>)> {
     let mut near: Vec<bool> = before.heights.iter().zip(after.heights).map(|(a, b)| (a - b).abs() > MOVED).collect();
     if !near.contains(&true) {
         return None;
@@ -83,6 +103,7 @@ pub fn changes(n: usize, cell: f32, before: &State, after: &State) -> Option<Vec
     let rising = grown(n, &rising);
 
     let mut best = vec![f32::MAX; n * n];
+    let mut beds = vec![(f32::MAX, 0.0); n * n];
     for (own, other, fills) in [(after, before, true), (before, after, false)] {
         // Wo der Strich den Boden unter einem bleibenden Fluss verschob, geht sein Spiegel mit.
         let shifted = |k: usize| fills && near[k] && (own.filled[k] - other.filled[k]).abs() > MOVED;
@@ -116,6 +137,23 @@ pub fn changes(n: usize, cell: f32, before: &State, after: &State) -> Option<Vec
                 let half = 0.5 * width_cells(q);
                 let reach = half + 2.0;
                 let own_bed = shifted(way[i - 1]) || shifted(way[i]);
+                let wait = if i > spill { RISE } else { 0.0 };
+                let start = |u: f32| wait + seconds * (long[i - 1] + (long[i] - long[i - 1]) * u) / long[way.len() - 1];
+                if fills && !lasting(n, other, way[i], 1.5, SHARE * q) {
+                    let depth = (BED * 2.0 * half * cell).clamp(BED_DEPTH[0], BED_DEPTH[1]);
+                    let half = half.max(BED_HALF);
+                    for k in around(n, line[i - 1], line[i], half + BANK) {
+                        let (d, u) = to_segment(at(n, k), line[i - 1], line[i]);
+                        let level = own.filled[way[i - 1]] * (1.0 - u) + own.filled[way[i]] * u + column(q);
+                        let bank = (d - half).max(0.0) * cell;
+                        let ground = level - depth * (1.0 - (d / half).powi(2)).max(0.0)
+                            + BANK_RISE[0] * bank
+                            + BANK_RISE[1] * bank * bank;
+                        if d < half + BANK && ground < beds[k].0 {
+                            beds[k] = (ground, (start(u) - AHEAD).max(0.0));
+                        }
+                    }
+                }
                 for k in around(n, line[i - 1], line[i], reach) {
                     let p = at(n, k);
                     let (d, u) = to_segment(p, line[i - 1], line[i]);
@@ -125,13 +163,11 @@ pub fn changes(n: usize, cell: f32, before: &State, after: &State) -> Option<Vec
                     }
                     let mix = |a: f32, b: f32| a + (b - a) * u;
                     let level = mix(own.filled[way[i - 1]], own.filled[way[i]]) + column(q);
-                    let wait = if i > spill { RISE } else { 0.0 };
-                    let start = wait + seconds * mix(long[i - 1], long[i]) / long[way.len() - 1];
                     let (full, empty) = (level, level + mix(rest[i - 1], rest[i]));
                     let (from, to) = if fills { (empty, full) } else { (full, empty) };
                     if (from - to).abs() > MOVED {
                         best[k] = d;
-                        out[k] = Change { from, to, start, weight: (reach - d).min(1.0) };
+                        out[k] = Change { from, to, start: start(u), weight: (reach - d).min(1.0) };
                     }
                 }
             }
@@ -145,7 +181,9 @@ pub fn changes(n: usize, cell: f32, before: &State, after: &State) -> Option<Vec
             *o = Change { weight: 0.0, ..c };
         }
     }
-    inner.iter().any(|c| c.weight > 0.0).then_some(out)
+    let beds = beds.into_iter().enumerate().filter(|(k, bed)| bed.0 < after.heights[*k] - MOVED);
+    let beds = beds.map(|(cell, (ground, start))| Bed { cell, ground, start }).collect();
+    inner.iter().any(|c| c.weight > 0.0).then_some((out, beds))
 }
 
 /// Wege in `own`, die in `other` kein oder viel weniger Wasser führten oder `shifted` sind und an
@@ -317,7 +355,7 @@ mod tests {
     #[test]
     fn a_cut_neck_fills_from_the_inlet_and_the_loop_drains_from_there() {
         let (before, after) = cut_loop();
-        let c = changes(N, CELL, &before.state(), &after.state()).unwrap();
+        let (c, _) = changes(N, CELL, &before.state(), &after.state()).unwrap();
         let at = |i: usize, j: usize| c[j * N + i];
         // Durch den Hals steigt das Wasser nacheinander von links nach rechts.
         let neck: Vec<Change> = (33..48).map(|i| at(i, 40)).collect();
@@ -335,6 +373,28 @@ mod tests {
         }
     }
 
+    /// Der neue Lauf gräbt sich ein: knapp vor dem Wasser, unter dessen Spiegel, mit Böschungen bis
+    /// an den Hang. Im bleibenden Fluss und in der verlassenen Schleife bewegt sich kein Boden.
+    #[test]
+    fn a_new_course_digs_its_bed_just_ahead_of_the_water() {
+        let (before, mut after) = cut_loop();
+        // Der Hals liegt in einem Rücken, dessen Rinne eine Zelle breit ist.
+        for k in (0..N * N).filter(|k| (32..49).contains(&(k % N)) && k / N != 40 && k / N < 60) {
+            after.heights[k] = 1.4;
+        }
+        let (c, beds) = changes(N, CELL, &before.state(), &after.state()).unwrap();
+        let at = |i: usize, j: usize| beds.iter().find(|b| b.cell == j * N + i);
+        for i in 34..47 {
+            let (water, bed) = (c[40 * N + i], at(i, 40).unwrap());
+            assert!(bed.ground < water.to - 0.05 && bed.start <= water.start, "{i}: {bed:?} {water:?}");
+            let across: Vec<f32> = (40..=43).map(|j| at(i, j).unwrap().ground).collect();
+            assert!(across.windows(2).all(|w| w[0] < w[1]) && across[3] < 1.4, "{i}: {across:?}");
+        }
+        for (i, j) in [(10, 40), (70, 40), (30, 60), (40, 70), (40, 52)] {
+            assert_eq!(at(i, j), None, "{i},{j}");
+        }
+    }
+
     /// Reicht der Aushub in den Fluss, sinkt dessen Spiegel dort sofort mit, statt über der Grube
     /// stehen zu bleiben; davor bleibt er.
     #[test]
@@ -344,7 +404,7 @@ mod tests {
             after.heights[k] -= 0.3;
             after.filled[k] = after.heights[k];
         }
-        let c = changes(N, CELL, &before.state(), &after.state()).unwrap();
+        let (c, _) = changes(N, CELL, &before.state(), &after.state()).unwrap();
         for i in [28, 29, 30] {
             let (c, k) = (c[40 * N + i], 40 * N + i);
             let depth = c.to - after.filled[k];
@@ -363,7 +423,7 @@ mod tests {
         for k in (0..N * N).filter(|&k| creek.area[k] > 1.0) {
             (after.area[k], after.receiver[k]) = (900.0, creek.receiver[k]);
         }
-        let c = changes(N, CELL, &before.state(), &after.state()).unwrap();
+        let (c, _) = changes(N, CELL, &before.state(), &after.state()).unwrap();
         // Über dem Bach ist das Bett leer, unter seiner Mündung steht noch dessen Wasser.
         for (i, j, wet) in [(30, 50, false), (35, 70, false), (50, 65, true), (50, 50, true)] {
             let (c, bed) = (c[j * N + i], after.heights[j * N + i]);
@@ -398,7 +458,7 @@ mod tests {
         for i in 25..40 {
             after.filled[40 * N + i] = 0.95;
         }
-        let c = changes(N, CELL, &before.state(), &after.state()).unwrap();
+        let (c, _) = changes(N, CELL, &before.state(), &after.state()).unwrap();
         let at = |i: usize, j: usize| c[j * N + i];
         let lake = at(30, 40);
         assert!(lake.start == 0.0 && lake.to == 0.95 && lake.from < 0.8, "{lake:?}");

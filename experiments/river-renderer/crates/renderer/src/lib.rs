@@ -258,7 +258,17 @@ impl Renderer {
         filled: &[f32],
         fields: &[scene::Buffer],
     ) -> anyhow::Result<()> {
-        self.live.set(time, heights, filled, fields, self.switches.on("water_front"))
+        let runs = self.switches.on("water_front");
+        let beds = self.live.set(time, heights, filled, fields, runs)?;
+        if runs {
+            self.dig(time, beds);
+        }
+        Ok(())
+    }
+
+    /// Gräbt ab `time` grobe Betten neuer Läufe ins Gelände, bis der volle Stand sie fein mitbringt.
+    pub fn dig(&mut self, time: f32, beds: Vec<scene::channel::front::Bed>) {
+        self.lift.dig(time, beds);
     }
 
     /// Woraus der Aufbau bestand: Abschnitte (ms) und, darin enthalten, die Uploads (ms).
@@ -666,8 +676,6 @@ impl Renderer {
             },
         );
         fields::light::apply_sun(&mut uniforms, &self.switches);
-        self.lift.update(&gpu.queue, std::mem::take(&mut self.lift_changed));
-        self.live.update(&gpu.queue);
         // Weich an beiden Enden.
         let settle = match self.settle_at {
             Some(x) if self.settle != [1.0; 2] => x.clamp(self.settle[1].min(1.0), 1.0),
@@ -675,6 +683,8 @@ impl Renderer {
         };
         let hold = self.switches.get("settle_hold");
         let [now, before] = if hold < 1.0 { [hold; 2] } else { [settle, self.settle[1]] };
+        self.lift.update(&gpu.queue, std::mem::take(&mut self.lift_changed), time, 1.0 - now);
+        self.live.update(&gpu.queue);
         let most = if self.switches.on("lift") { self.lift.most() } else { 0.0 };
         uniforms.settle = glam::Vec4::new(now, before, most, self.live.running(time) as u32 as f32);
         // Das Vorbild zählt mit: Im letzten Bild ist die Form fertig, die Bewegung noch nicht.
