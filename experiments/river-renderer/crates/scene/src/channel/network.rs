@@ -183,10 +183,7 @@ fn captured(input: &Input, mut runs: Vec<Line>) -> Vec<Line> {
             let (ahead, joins) = way(input, &runs, k);
             if let Some((_, i)) = joins.filter(|&(run, _)| run == rest_at) {
                 // Davor bringt höchstens ein Zubringer noch Wasser, sonst ist es ein Stummel.
-                let old = &mut runs[rest_at];
-                let pts = old.pts.split_off(i.min(old.pts.len() - 1));
-                let q = old.q.split_off(old.pts.len());
-                runs.push(Line { pts, q });
+                split(&mut runs, rest_at, i);
             }
             lead_on(&mut runs[k], ahead);
         }
@@ -202,6 +199,17 @@ fn captured(input: &Input, mut runs: Vec<Line>) -> Vec<Line> {
     }
     runs.retain(|l| length(&l.pts) >= MIN_LENGTH);
     runs
+}
+
+/// Teilt den Lauf `at` vor Punkt `i`, der hintere Teil kommt ans Ende. Vor dem ersten Punkt gibt
+/// es nichts zu teilen: Ein Lauf ohne Punkte bliebe übrig, an dem jeder scheitert, der sein Ende sucht.
+fn split(runs: &mut Vec<Line>, at: usize, i: usize) {
+    let old = &mut runs[at];
+    let i = i.min(old.pts.len() - 1);
+    if i > 0 {
+        let (pts, q) = (old.pts.split_off(i), old.q.split_off(i));
+        runs.push(Line { pts, q });
+    }
 }
 
 /// Hängt den Weg `ahead` an einen Lauf. Dessen letztes Stück biegt mit ein, je breiter er ist,
@@ -405,6 +413,19 @@ mod tests {
             receiver,
         };
         (input, line)
+    }
+
+    /// Mündet ein Durchstich genau am ersten Punkt des alten Laufs, bleibt der ganz. Im Spiel
+    /// stürzte daran der Feld-Faden ab, nach einem Strich im Zeitraffer.
+    #[test]
+    fn splitting_never_leaves_an_empty_run() {
+        let line = || Line { pts: (0..5).map(|k| [k as f32, 0.0]).collect(), q: vec![1.0; 5] };
+        for (i, parts) in [(0, &[5][..]), (1, &[1, 4]), (4, &[4, 1]), (9, &[4, 1])] {
+            let mut runs = vec![line()];
+            split(&mut runs, 0, i);
+            assert_eq!(runs.iter().map(|l| l.pts.len()).collect::<Vec<_>>(), parts, "vor Punkt {i}");
+            assert!(runs.iter().all(|l| l.pts.len() == l.q.len()));
+        }
     }
 
     /// Wie nah (Zellen) ein Lauf an `p` vorbeikommt.
