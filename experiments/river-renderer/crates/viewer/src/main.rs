@@ -4,6 +4,7 @@
 //! rr shot    <export> --out bild.png [--size BxH] [--set name=wert]… [--accumulate N] [--timings]
 //!            [--time sekunden] [--eye x,y,z --look x,y,z | --orbit x,z,abstand,yaw,pitch]   (eigene Kamera, auch bench, path, sweep)
 //!            [--after <export>[,<export>…]]   frühere Stände derselben Welt: ihr Wald wächst weiter
+//!            [--brush x,z,radius,höhe[/…]]    Pinselstriche, die der Stand noch nicht kennt (auch bench, path)
 //! rr view    <export> [--set name=wert]…
 //! rr bench   <export> [--seconds N] [--size BxH] [--path name] [--window 1 [--vsync 1]] [--json datei]
 //! rr path    <export> [--path name|datei.json] [--out ordner] [--mp4 datei] [--resolved datei.json]
@@ -224,7 +225,8 @@ fn offscreen_renderer(args: &Args) -> anyhow::Result<(Gpu, Renderer, Offscreen, 
         r.render(&gpu, &camera, 0.0, 0.0, &Offscreen::new(&gpu.device, small).view);
         older = Some(r.carry());
     }
-    let renderer = Renderer::following(&gpu, scene, switches, &args.shader_dir(), Offscreen::FORMAT, size, older)?;
+    let mut renderer = Renderer::following(&gpu, scene, switches, &args.shader_dir(), Offscreen::FORMAT, size, older)?;
+    brush(args, &mut renderer)?;
     let offscreen = Offscreen::new(&gpu.device, size);
     Ok((gpu, renderer, offscreen, camera))
 }
@@ -241,6 +243,25 @@ fn orbit(args: &Args, scene: &scene::Scene) -> anyhow::Result<Option<renderer::o
     let k = cell(z, w.grid_origin[1]) * w.n + cell(x, w.grid_origin[0]);
     let y = scene.buffer("heights")?.f32s()?[k].max(w.sea_level) * w.height_scale;
     Ok(Some(renderer::orbit::Orbit { target: glam::Vec3::new(x, y, z), dist, yaw, pitch }))
+}
+
+/// `--brush x,z,radius,höhe[/…]`: runde Pinselstriche (Welt), die der gezeigte Stand noch nicht
+/// kennt: das Gelände zeigt sie als Verschiebung `V`.
+fn brush(args: &Args, renderer: &mut Renderer) -> anyhow::Result<()> {
+    let Some(text) = args.opt("brush") else { return Ok(()) };
+    let w = renderer.scene().manifest.world.clone();
+    let mut heights = renderer.scene().buffer("heights")?.f32s()?;
+    for stroke in text.split('/') {
+        let v: Vec<f32> = stroke.split(',').map(str::parse).collect::<Result<_, _>>().context("--brush")?;
+        let [x, z, radius, height] = v[..] else { bail!("--brush {stroke}: erwartet x,z,radius,höhe") };
+        for (k, h) in heights.iter_mut().enumerate() {
+            let at = [w.grid_origin[0] + (k % w.n) as f32 * w.cell, w.grid_origin[1] + (k / w.n) as f32 * w.cell];
+            let d = (at[0] - x).hypot(at[1] - z) / radius;
+            *h += height / w.height_scale * (1.0 - d * d).max(0.0).powi(2);
+        }
+    }
+    renderer.set_heights(&heights);
+    Ok(())
 }
 
 fn save_png(path: &Path, size: [u32; 2], rgba: Vec<u8>) -> anyhow::Result<()> {
