@@ -403,6 +403,19 @@ fn world_fields_rest_once_the_world_stands() {
     println!("letztes Bild je Stufe: {last:?}");
     assert!(fields.len() > 5 && fields.iter().all(|(_, k)| **k < 50), "{fields:?}");
     assert!(last["geometry"] > 55);
+
+    // Eine wandernde Sonne rechnet Licht und Verdeckung neu, aber weder Pflanzen noch Blöcke.
+    let (camera, mut again) = (t.camera, std::collections::BTreeSet::new());
+    for k in 0..8 {
+        t.r.switches.set("sun_elevation", 20.0 + k as f32).unwrap();
+        t.frame(&camera);
+        let times = t.r.timer.as_ref().unwrap().collect(&t.gpu.device, &t.gpu.queue);
+        again.extend(times.into_iter().flatten().map(|(name, _)| name));
+    }
+    assert!(again.contains("fields/sun_h"), "{again:?}");
+    for still in ["fields/veg_plants", "fields/crown", "fields/boulders", "fields/height"] {
+        assert!(!again.contains(still), "{still} bei jeder Sonne: {again:?}");
+    }
 }
 
 /// Das verteilte indirekte Licht kommt beim selben Bild an wie das in einem

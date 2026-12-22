@@ -51,16 +51,10 @@ pub const SWITCHES: &[Switch] = &[
 ];
 
 /// Schalter, die das Gebackene ändern (`surface_debug` malt teils beim Backen).
-const DEPENDS: &[&str] = &[
-    "surface_rock",
-    "surface_material",
-    "surface_micro",
-    "surface_debug",
-    "surface_top",
-    "aue_ground",
-    "sun_elevation",
-    "sun_azimuth",
-];
+const DEPENDS: &[&str] =
+    &["surface_rock", "surface_material", "surface_micro", "surface_debug", "surface_top", "aue_ground"];
+/// Dazu für die gebackene Verdeckung: mit der Sonne ändert sie sich, die Form nicht.
+const SHADE_DEPENDS: &[&str] = &["sun_elevation", "sun_azimuth"];
 
 /// Fenster-Stufen über der Weltstufe (Speicher wird für alle angelegt).
 const LEVELS: usize = 5;
@@ -145,6 +139,7 @@ pub struct Relief {
     cells: usize,
     windows: RefCell<[Window; LEVELS + 1]>,
     dirty: Dirty,
+    shade_dirty: Dirty,
 }
 
 /// Platz für Blöcke (32 Byte je Stück) und Raster der Kandidaten je Größenklasse
@@ -462,6 +457,7 @@ impl Relief {
             cells: world.n,
             windows: Default::default(),
             dirty: Dirty::on(DEPENDS),
+            shade_dirty: Dirty::on(SHADE_DEPENDS),
         })
     }
 
@@ -504,7 +500,9 @@ impl Relief {
     /// Nach `height`, vor allen Lesern. `upstream`: Gelände neu. Liefert, ob
     /// `surface_top` neu ist.
     pub fn record(&self, encoder: &mut wgpu::CommandEncoder, ctx: &FrameCtx, upstream: bool) -> bool {
-        let fresh = self.dirty.check(ctx, upstream);
+        // Nur eine andere Sonne: neu gebacken wird, Bestand und Blöcke bleiben stehen.
+        let moved = self.dirty.check(ctx, upstream);
+        let fresh = self.shade_dirty.check(ctx, moved);
         let mut windows = self.windows.borrow_mut();
         let n = self.n;
         let mut slots: Vec<Params> = Vec::new();
@@ -583,7 +581,7 @@ impl Relief {
                 }
             }
         }
-        if fresh {
+        if moved {
             self.top.record(encoder, ctx);
             let mut pass = ctx.compute(encoder, "fields/boulders");
             pass.set_bind_group(3, &self.boulders.group, &[0]);
@@ -607,7 +605,7 @@ impl Relief {
             }
         }
         self.queue.write_buffer(&self.info, 0, bytemuck::bytes_of(&info));
-        fresh
+        moved
     }
 }
 
