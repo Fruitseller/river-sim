@@ -37,7 +37,8 @@ enum {
     RSB_OK = 0,
     RSB_ERR_ARGUMENT = -1, /* ungültiges Argument, auch NULL-Handle */
     RSB_ERR_STEP = -2,     /* Schritt schon unterwegs bzw. keiner unterwegs */
-    RSB_ERR_IO = -3        /* Speichern oder Laden gescheitert */
+    RSB_ERR_IO = -3,       /* Speichern oder Laden gescheitert */
+    RSB_ERR_FRAME = -4     /* Frame-Feld ohne gültiges rsb_prepare_frame */
 };
 
 /* Elementtypen der Felder */
@@ -101,17 +102,31 @@ int32_t rsb_load(RSBWorld *world, const char *path);
 
 /* --- Kennzahlen (NaN bzw. negativ bei NULL-Handle) ------------------------- */
 
+/* Seed der Welt, nach rsb_load der des Spielstands; 0 bei NULL-Handle. */
+uint32_t rsb_seed(const RSBWorld *world);
 double rsb_year(const RSBWorld *world);
 int32_t rsb_grid_size(const RSBWorld *world);
 double rsb_world_size(const RSBWorld *world);
 double rsb_cell_size(const RSBWorld *world);
 double rsb_sea_level(const RSBWorld *world);
+/* Grenzen, in denen Sim und Werkzeuge die Höhe halten. */
+double rsb_height_floor(const RSBWorld *world);
+double rsb_height_ceiling(void);
 double rsb_height_scale(void);
 /* Fingerabdruck des kompletten Zustands, nur auf derselben Maschine
  * vergleichbar. */
 int32_t rsb_fingerprint(const RSBWorld *world, uint64_t *out);
 
 /* --- Felder --------------------------------------------------------------- */
+
+/* Zwei Sorten. Felder mit Vorsatz sim_ liest rsb_read_field jederzeit aus der
+ * Welt. Die übrigen (heights, filled, bands, water, color, surface, cover, flow,
+ * protect, forest, plume) sind Render-Aufbereitung und kommen aus dem Frame, den
+ * rsb_prepare_frame rechnet. Jede Änderung der Welt (generate, step, begin_step,
+ * brush, recompute_flow, load) verwirft ihn. Wer rsb_prepare_frame ruft und dann
+ * beide Sorten liest, hat also immer EINEN Weltstand. Nach Pinselhieben vorher
+ * rsb_recompute_flow, sonst ist der Abfluss alt. Mehrfach rufen kostet nichts. */
+int32_t rsb_prepare_frame(RSBWorld *world);
 
 /* Zahl der Felder; Liste und Namen sind je Bibliothek fest. */
 int32_t rsb_field_count(void);

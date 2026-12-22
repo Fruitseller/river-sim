@@ -382,7 +382,8 @@ public final class Terrain {
     public private(set) var meander = MeanderState()
 
     public private(set) var years: Double = 0
-    private var seed: UInt32
+    /// Nach dem Laden der des Spielstands.
+    public private(set) var seed: UInt32
     private var flowStepCount: UInt32 = 0
     /// Laufende Nummer des nächsten Tropfens im fortlaufenden Tropfen-Strom
     /// (Issue #2). Jeder Tropfen zieht seinen Startpunkt aus einem eigenen, aus

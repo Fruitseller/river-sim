@@ -25,13 +25,17 @@ unsafe extern "C" {
     pub fn rsb_recompute_flow(world: *mut RsbWorld) -> i32;
     pub fn rsb_save(world: *mut RsbWorld, path: *const c_char) -> i64;
     pub fn rsb_load(world: *mut RsbWorld, path: *const c_char) -> i32;
+    pub fn rsb_seed(world: *const RsbWorld) -> u32;
     pub fn rsb_year(world: *const RsbWorld) -> f64;
     pub fn rsb_grid_size(world: *const RsbWorld) -> i32;
     pub fn rsb_world_size(world: *const RsbWorld) -> f64;
     pub fn rsb_cell_size(world: *const RsbWorld) -> f64;
     pub fn rsb_sea_level(world: *const RsbWorld) -> f64;
+    pub fn rsb_height_floor(world: *const RsbWorld) -> f64;
+    pub fn rsb_height_ceiling() -> f64;
     pub fn rsb_height_scale() -> f64;
     pub fn rsb_fingerprint(world: *const RsbWorld, out: *mut u64) -> i32;
+    pub fn rsb_prepare_frame(world: *mut RsbWorld) -> i32;
     pub fn rsb_field_count() -> i32;
     pub fn rsb_field_info(
         index: i32,

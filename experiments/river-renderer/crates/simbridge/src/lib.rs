@@ -86,8 +86,8 @@ macro_rules! element {
 }
 element!(f32 => F32, i32 => I32, u32 => U32, u8 => U8);
 
-/// Beschreibung eines Felds; Namen wie die `sim_*`-Puffer in
-/// `docs/EXPORT_FORMAT.md`.
+/// Beschreibung eines Felds; Namen wie die Puffer in `docs/EXPORT_FORMAT.md`.
+/// Ohne Vorsatz `sim_`: nur nach [`World::prepare_frame`] lesbar.
 #[derive(Debug, Clone)]
 pub struct Field {
     pub name: &'static str,
@@ -150,6 +150,12 @@ pub enum Tool {
 pub fn height_scale() -> f64 {
     // SAFETY: nimmt keine Argumente.
     unsafe { ffi::rsb_height_scale() }
+}
+
+/// Obergrenze der Sim-Höhe, die Werkzeuge erreichen.
+pub fn height_ceiling() -> f64 {
+    // SAFETY: nimmt keine Argumente.
+    unsafe { ffi::rsb_height_ceiling() }
 }
 
 /// Eine laufende Welt. `Drop` gibt sie frei und wartet dabei einen rechnenden
@@ -246,6 +252,11 @@ impl World {
         check(unsafe { ffi::rsb_load(self.ptr(), path.as_ptr()) })
     }
 
+    /// Seed der Welt, nach [`Self::load`] der des Spielstands.
+    pub fn seed(&self) -> u32 {
+        unsafe { ffi::rsb_seed(self.ptr()) }
+    }
+
     pub fn year(&self) -> f64 {
         unsafe { ffi::rsb_year(self.ptr()) }
     }
@@ -269,12 +280,24 @@ impl World {
         unsafe { ffi::rsb_sea_level(self.ptr()) }
     }
 
+    /// Untergrenze der Sim-Höhe.
+    pub fn height_floor(&self) -> f64 {
+        unsafe { ffi::rsb_height_floor(self.ptr()) }
+    }
+
     /// Fingerabdruck des kompletten Zustands, nur auf derselben Maschine
     /// vergleichbar.
     pub fn fingerprint(&self) -> Result<u64> {
         let mut out = 0;
         check(unsafe { ffi::rsb_fingerprint(self.ptr(), &mut out) })?;
         Ok(out)
+    }
+
+    /// Rechnet die Felder ohne Vorsatz `sim_` (Farben, Masken, Seespiegel, …)
+    /// aus dem jetzigen Weltstand. Sie sind lesbar bis zur nächsten Änderung der
+    /// Welt. Nach Pinselhieben vorher [`Self::recompute_flow`].
+    pub fn prepare_frame(&mut self) -> Result<()> {
+        check(unsafe { ffi::rsb_prepare_frame(self.ptr()) })
     }
 
     /// Kopie eines Felds. Leer, wenn die zugehörige Physik aus ist.

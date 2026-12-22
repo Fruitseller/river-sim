@@ -81,6 +81,10 @@ fn main() -> Result<(), Box<dyn Error>> {
     world.recompute_flow()?;
     println!("Nachzug (recompute_flow): {:.1} ms", ms(start.elapsed()));
 
+    let start = Instant::now();
+    world.prepare_frame()?;
+    println!("Frame-Felder rechnen (prepare_frame): {:.1} ms", ms(start.elapsed()));
+
     println!("\n{:<26}{:>5}{:>12}{:>10}", "Feld", "Typ", "Bytes", "ms");
     let mut total = (0, 0.0);
     for field in fields() {

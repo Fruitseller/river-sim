@@ -57,6 +57,8 @@ fn background_step_equals_synchronous_step() {
         assert_eq!(sync.year(), background.year());
         assert_eq!(sync.fingerprint().unwrap(), background.fingerprint().unwrap());
     }
+    sync.prepare_frame().unwrap();
+    background.prepare_frame().unwrap();
     for field in fields() {
         assert!(field_bytes(&sync, field.name) == field_bytes(&background, field.name), "{}", field.name);
     }
@@ -146,7 +148,7 @@ fn save_and_load_keep_the_fingerprint() {
 
     let mut other = World::with_grid(4711, 64, Some(0.0)).unwrap();
     other.load(&path).unwrap();
-    assert_eq!(other.grid_size(), 128);
+    assert_eq!((other.grid_size(), other.seed()), (128, SEED));
     assert_eq!(other.fingerprint().unwrap(), world.fingerprint().unwrap());
     world.step(100.0).unwrap();
     other.step(100.0).unwrap();
@@ -170,6 +172,37 @@ fn invalid_arguments_are_errors_with_a_message() {
     assert!(world.brush(Tool::Raise, f64::NAN, 0.0, 1.0, 1.0).is_err());
     assert!(world.field::<f32>("sim_nix").is_err());
     assert!(world.field::<u8>("sim_h").is_err());
+}
+
+/// Frame-Felder gibt es nur zum Stand, aus dem sie gerechnet sind.
+#[test]
+fn frame_fields_belong_to_one_state() {
+    let mut world = small();
+    let read = |world: &World| world.field::<f32>("heights");
+    assert!(read(&world).unwrap_err().to_string().contains("prepare_frame"));
+    let changes: [fn(&mut World); 4] = [
+        |w| w.step(50.0).unwrap(),
+        |w| {
+            w.begin_step(50.0).unwrap();
+            w.finish_step().unwrap();
+        },
+        |w| w.brush(Tool::Raise, 0.0, 0.0, 2.0, 1.0).unwrap(),
+        |w| w.recompute_flow().unwrap(),
+    ];
+    for change in changes {
+        world.prepare_frame().unwrap();
+        assert_eq!(read(&world).unwrap(), world.field::<f32>("sim_h").unwrap());
+        assert_eq!(world.field::<f32>("filled").unwrap(), world.field::<f32>("sim_waterLevel").unwrap());
+        change(&mut world);
+        assert!(read(&world).is_err(), "Frame hat eine Änderung überlebt");
+    }
+    // Overlays kommen auch beim zweiten Mal sofort (keine 0,3-s-Drossel).
+    world.prepare_frame().unwrap();
+    let cells = world.grid_size().pow(2);
+    for (name, bytes) in [("water", 4), ("color", 4), ("surface", 4), ("cover", 4), ("flow", 1), ("forest", 1)] {
+        assert_eq!(world.field::<u8>(name).unwrap().len(), cells * bytes, "{name}");
+    }
+    assert_eq!(world.field::<f32>("bands").unwrap().len(), 8);
 }
 
 /// Die Felder der laufenden Welt gegen die Puffer, die `simexport` aus ihrem
@@ -212,7 +245,7 @@ fn fields_equal_simexport() {
         let name = file.strip_suffix(".bin").unwrap();
         assert!(fields().iter().any(|f| f.name == name), "{name} fehlt in der Brücke");
     }
-    for field in fields().iter().filter(|f| f.name != "sim_meander_born") {
+    for field in fields().iter().filter(|f| f.name.starts_with("sim_") && f.name != "sim_meander_born") {
         // Ein leeres Feld schreibt simexport nicht.
         let expected = exported(field.name).unwrap_or_default();
         assert!(field_bytes(&world, field.name) == expected, "{} weicht ab", field.name);

@@ -229,6 +229,7 @@ public final class WorldSession<Packed> {
     // MARK: - Lesen
 
     public var config: SimConfig { world.cfg }
+    public var seed: UInt32 { world.seed }
     public var year: Double { world.years }
     public var heights: [Double] { world.h }
     /// Der ratenbegrenzte SEESPIEGEL, nicht `hf` (s. `Terrain.waterLevel`).
