@@ -174,13 +174,14 @@ fn bed_thickness(s: f32) -> f32 {
     return strata_period() / (BEDS_HARD + (BEDS - BEDS_HARD) * (1.0 - cos(6.2831853 * s)));
 }
 
-struct Bed {
-    id: i32,       // Fuge unter dem Punkt
-    ledge: f32,    // Vorsprung, etwa −0,6 … 0,6
-    tone: f32,     // Ton 0…1
-    gap: f32,      // Abstand zur nächsten offenen Fuge (Bankmaß)
-    seam: i32,     // diese Fuge
-    live: f32,     // wie weit sie hier ausgebildet ist 0…1
+// Bankung an zwei Stellen zugleich, je Komponente eine.
+struct Beds {
+    id: vec2<i32>,       // Fuge unter dem Punkt
+    ledge: vec2<f32>,    // Vorsprung, etwa −0,6 … 0,6
+    tone: vec2<f32>,     // Ton 0…1
+    gap: vec2<f32>,      // Abstand zur nächsten offenen Fuge (Bankmaß)
+    seam: vec2<i32>,     // diese Fuge
+    live: vec2<f32>,     // wie weit sie hier ausgebildet ist 0…1
 }
 
 // Bankung an zwei Koordinaten b derselben Stelle: jede offene Fuge trägt EIN
@@ -188,10 +189,11 @@ struct Bed {
 // hin zurück. Eine Summe hängt nicht an der Reihenfolge der Fugen und springt
 // nirgends, auch nicht, wo zwei sich kreuzen: Kanten zacken sonst im Raster des
 // Reliefs. `sealed`: Anteil verheilter Fugen, `soft`: halbe Breite des Übergangs
-// (Bankmaß). Zwei auf einmal, weil fast alles nur an der Fuge hängt.
-fn bed_pair(b: vec2<f32>, xz: vec2<f32>, sealed: f32, soft: vec2<f32>) -> array<Bed, 2> {
+// (Bankmaß). Zwei auf einmal, weil fast alles nur an der Fuge hängt, und als Vektoren: mit
+// einem Feld aus zwei Bänken und laufendem Index war das Bild 0,1 bis 0,25 ms je Bild langsamer.
+fn bed_pair(b: vec2<f32>, xz: vec2<f32>, sealed: f32, soft: vec2<f32>) -> Beds {
     const REACH: f32 = 3.4;
-    var r = array<Bed, 2>(Bed(0, 0.0, 0.5, 9.0, 0, 0.0), Bed(0, 0.0, 0.5, 9.0, 0, 0.0));
+    var r = Beds(vec2<i32>(0), vec2<f32>(0.0), vec2<f32>(0.5), vec2<f32>(9.0), vec2<i32>(0), vec2<f32>(0.0));
     var below = vec2<f32>(-1e5);
     // Jede Fuge wandert seitlich für sich, zwei Rauschwerte genügen allen.
     let wander = 1.5 * (vec2<f32>(vnoise(xz * 0.42), vnoise(xz * 0.42 + 23.7)) - 0.5);
@@ -207,27 +209,21 @@ fn bed_pair(b: vec2<f32>, xz: vec2<f32>, sealed: f32, soft: vec2<f32>) -> array<
         let live = smoothstep(-0.06, 0.20, dot(fade, vec2<f32>(cos(f32(k) * 4.1), sin(f32(k) * 4.1))));
         let step_ = 1.25 * hash11(k, 5) - 0.45;
         let tone = hash11(k, 23) - 0.5;
-        for (var i = 0; i < 2; i++) {
-            let t = b[i] - y;
-            let fall = max(1.0 - max(t, 0.0) / REACH, 0.0);
-            let w = smoothstep(-soft[i], soft[i], t) * fall * fall * live;
-            r[i].ledge += w * step_;
-            r[i].tone += w * tone;
-            if (abs(t) < r[i].gap) {
-                r[i].gap = abs(t);
-                r[i].seam = k;
-                r[i].live = live;
-            }
-            if (t >= 0.0 && y > below[i]) {
-                below[i] = y;
-                r[i].id = k;
-            }
-        }
+        let t = b - y;
+        let fall = max(1.0 - max(t, vec2<f32>(0.0)) / REACH, vec2<f32>(0.0));
+        let w = smoothstep(-soft, soft, t) * fall * fall * live;
+        r.ledge += w * step_;
+        r.tone += w * tone;
+        let near = abs(t) < r.gap;
+        r.gap = select(r.gap, abs(t), near);
+        r.seam = select(r.seam, vec2<i32>(k), near);
+        r.live = select(r.live, vec2<f32>(live), near);
+        let under = (t >= vec2<f32>(0.0)) & (vec2<f32>(y) > below);
+        below = select(below, vec2<f32>(y), under);
+        r.id = select(r.id, vec2<i32>(k), under);
     }
-    for (var i = 0; i < 2; i++) {
-        r[i].ledge = clamp(r[i].ledge, -0.6, 0.8);
-        r[i].tone = clamp(r[i].tone, 0.0, 1.0);
-    }
+    r.ledge = clamp(r.ledge, vec2<f32>(-0.6), vec2<f32>(0.8));
+    r.tone = clamp(r.tone, vec2<f32>(0.0), vec2<f32>(1.0));
     return r;
 }
 
@@ -260,40 +256,33 @@ fn rock_frame(p: vec3<f32>, site: RockSite) -> RockFrame {
     return r;
 }
 
-struct BedForm {
-    d: f32,       // Vorsprung, ungewichtet
-    tone: f32,
-    throat: f32,  // offene Fuge 0…1
-    inside: f32,  // 0 an der Fuge … 1 im Innern: Bankeigenes läuft zur Grenze aus
-    id: i32,
-    thick: f32,   // Mächtigkeit (Welt-Y)
+// Zwei Stellen zugleich wie `Beds`.
+struct BedForms {
+    d: vec2<f32>,       // Vorsprung, ungewichtet
+    tone: vec2<f32>,
+    throat: vec2<f32>,  // offene Fuge 0…1
+    inside: vec2<f32>,  // 0 an der Fuge … 1 im Innern: Bankeigenes läuft zur Grenze aus
+    id: vec2<i32>,
+    thick: vec2<f32>,   // Mächtigkeit (Welt-Y)
 }
 
 // Bankung an zwei Schichtkoordinaten s, in der Höhe über `soft_y` gemittelt.
-fn bed_forms(s: vec2<f32>, xz: vec2<f32>, massive: f32, soft_y: f32) -> array<BedForm, 2> {
+fn bed_forms(s: vec2<f32>, xz: vec2<f32>, massive: f32, soft_y: f32) -> BedForms {
     let thick = vec2<f32>(bed_thickness(s.x), bed_thickness(s.y));
     let beds = bed_pair(vec2<f32>(bed_coord(s.x), bed_coord(s.y)), xz, mix(0.52, 0.90, massive),
                         max(vec2<f32>(0.10), 1.1 * soft_y / thick));
-    var out: array<BedForm, 2>;
-    for (var i = 0; i < 2; i++) {
-        let bed = beds[i];
-        var r: BedForm;
-        r.thick = thick[i];
-        r.id = bed.id;
-        r.tone = bed.tone;
-        r.inside = smoothstep(0.0, max(0.12, 1.6 * soft_y / r.thick), bed.gap);
-        // Fuge: schmale Kehle, nur stückweise offen.
-        let open = smoothstep(0.52, 0.80, vnoise(xz * 1.5 + f32(bed.seam) * 5.7)) * resolves(0.075, soft_y);
-        r.throat = open * bed.live * exp(-pow(bed.gap * r.thick / max(0.022, 0.6 * soft_y), 2.0));
-        r.d = 2.0 * clamp(0.42 * r.thick, 0.02, 0.13) * mix(1.0, 0.45, massive) * bed.ledge - 0.030 * r.throat;
-        out[i] = r;
-    }
-    return out;
-}
-
-fn bed_form(s: f32, xz: vec2<f32>, massive: f32, soft_y: f32) -> BedForm {
-    let r = bed_forms(vec2<f32>(s), xz, massive, soft_y);
-    return r[0];
+    var r: BedForms;
+    r.thick = thick;
+    r.id = beds.id;
+    r.tone = beds.tone;
+    r.inside = smoothstep(vec2<f32>(0.0), max(vec2<f32>(0.12), 1.6 * soft_y / thick), beds.gap);
+    // Fuge: schmale Kehle, nur stückweise offen.
+    let at = vec2<f32>(vnoise(xz * 1.5 + f32(beds.seam.x) * 5.7), vnoise(xz * 1.5 + f32(beds.seam.y) * 5.7));
+    let open = smoothstep(vec2<f32>(0.52), vec2<f32>(0.80), at) * resolves(0.075, soft_y);
+    r.throat = open * beds.live * exp(-pow(beds.gap * thick / max(0.022, 0.6 * soft_y), vec2<f32>(2.0)));
+    r.d = 2.0 * clamp(0.42 * thick, vec2<f32>(0.02), vec2<f32>(0.13)) * mix(1.0, 0.45, massive) * beds.ledge
+        - 0.030 * r.throat;
+    return r;
 }
 
 // Anteil der Bankung, den das Backen mit der Höhen-Abtastung `soft_y` trägt; den
@@ -366,10 +355,10 @@ fn rock_form(p: vec3<f32>, site: RockSite, soft: f32, soft_y: f32, cut: f32) -> 
     let cleft = pillar_open * (1.0 - smoothstep(0.0, 0.16 + 0.8 * soft / PILLAR_CELL, f.pillar.x));
 
     let sim_hard = strata_hardness(f.s, site.province);
-    let beds = bed_form(f.s, p.xz, massive, soft_y);
-    let baked = beds_baked(beds.thick, soft_y);
-    let thick = beds.thick;
-    let id = beds.id;
+    let beds = bed_forms(vec2<f32>(f.s), p.xz, massive, soft_y);
+    let thick = beds.thick.x;
+    let baked = beds_baked(thick, soft_y);
+    let id = beds.id.x;
 
     // Klüfte der Bank, Abstand ∝ Mächtigkeit, von Bank zu Bank versetzt.
     let block_cell = bed_joint_spacing(id);
@@ -391,7 +380,7 @@ fn rock_form(p: vec3<f32>, site: RockSite, soft: f32, soft_y: f32, cut: f32) -> 
     d += mix(0.16, 0.26, mid) * (f.pillar.y - 0.5) * pillar_open - mix(0.15, 0.24, mid) * cleft;
     let ledge = ledge_at(f, p.xz);
     d += LEDGE * (ledge.live * ledge_profile(ledge.s, ledge.foot, soft_y) - 0.2 * mid);
-    d += baked * (beds.d + beds.inside * (0.045 * (bj.y - 0.5) * block_seen - 0.045 * slit));
+    d += baked * (beds.d.x + beds.inside.x * (0.045 * (bj.y - 0.5) * block_seen - 0.045 * slit));
     d += facets * (0.17 * f1.v.w * resolves(1.15, soft3) + 0.10 * f2.v.w * resolves(0.5, soft3));
 
     // Nur nach außen: das Höhenfeld bleibt der feste Kern. Alles, was gegen `height`
@@ -399,9 +388,9 @@ fn rock_form(p: vec3<f32>, site: RockSite, soft: f32, soft_y: f32, cut: f32) -> 
     // für verdeckt.
     r.d = clamp(d + 0.16, 0.0, ROCK_REACH) * (1.0 - 0.8 * cut);
     r.hard = sim_hard * 0.5 + 0.5;
-    r.tone = beds.tone;
+    r.tone = beds.tone.x;
     r.facet = clamp(0.5 + 0.55 * (f1.id - 0.5) + 0.6 * (f2.id - 0.5), 0.0, 1.0);
-    r.crack = clamp(0.9 * cleft + 0.7 * baked * beds.throat + 0.7 * baked * beds.inside * slit, 0.0, 1.0);
+    r.crack = clamp(0.9 * cleft + 0.7 * baked * beds.throat.x + 0.7 * baked * beds.inside.x * slit, 0.0, 1.0);
     return r;
 }
 

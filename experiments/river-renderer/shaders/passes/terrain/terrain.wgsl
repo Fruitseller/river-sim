@@ -211,14 +211,13 @@ fn fs_main(in: VsOut) -> GBufferOut {
             let step_ = max(soft_y, 0.012);
             let ds = step_ / strata_period();
             let beds = bed_forms(vec2<f32>(at.s + ds, at.s - ds), in.world.xz, massive, soft_y);
-            let hi = beds[0];
-            let lo = beds[1];
-            let k = w.r * wall * (1.0 - beds_baked(hi.thick, 3.0 * relief_texel(c) * steep)) * resolves(hi.thick, soft_y);
-            let tilt = clamp((hi.d - lo.d) / (2.0 * step_), -1.2, 1.2);
+            let thick = beds.thick.x;
+            let k = w.r * wall * (1.0 - beds_baked(thick, 3.0 * relief_texel(c) * steep)) * resolves(thick, soft_y);
+            let tilt = clamp((beds.d.x - beds.d.y) / (2.0 * step_), -1.2, 1.2);
             n = normalize(n - vec3<f32>(0.0, tilt * k, 0.0));
             // Unter einem Vorsprung liegt Schatten, die Fuge ist dunkel.
-            albedo *= 1.0 - k * (0.35 * max(hi.throat, lo.throat) + 0.20 * clamp(tilt, 0.0, 1.0));
-            albedo *= 1.0 + 0.30 * k * (0.5 * (hi.tone + lo.tone) - 0.5);
+            albedo *= 1.0 - k * (0.35 * max(beds.throat.x, beds.throat.y) + 0.20 * clamp(tilt, 0.0, 1.0));
+            albedo *= 1.0 + 0.30 * k * (0.5 * (beds.tone.x + beds.tone.y) - 0.5);
             // Schichtstufe: was das Relief von ihrer Kante verschleift, dazu der Schatten, den
             // sie unter sich wirft. Er wandert mit der Sonne.
             let ledge = ledge_at(at, in.world.xz);
