@@ -32,6 +32,9 @@ const MAX_FAILED: u32 = 5;
 const STILL: f32 = 0.3;
 /// GPU-Zeit je Bild für den nächsten Stand (ms).
 const SLICE_MS: f32 = 6.0;
+/// Davon für den gezeigten Stand, solange seine Relief-Fenster der Kamera nachlaufen: sonst
+/// stünden Scheibe und Relief im selben Bild.
+const CATCH_UP_MS: f32 = 2.0;
 /// So viele Bilder nach einem Tausch gehören dem Licht, das den neuen Stand nachzieht:
 /// 14 bei der Vorgabe 4 von `light_budget` (ms je Bild), mehr bei kleinerem Budget.
 fn light_frames(budget: f32) -> u32 {
@@ -564,6 +567,10 @@ impl Game {
             self.journal.write(&format!("Auflösung {}, Takt {:.1} ms ({what})", g.scale(), g.interval()));
         }
         let s = self.shown.as_mut().expect("eben geprüft");
+        // Scheibe, Nachzug des Lichts und Relief-Fenster teilen sich die Zeit eines Bilds.
+        let sliced = self.ready.is_some() && !self.prepared && !self.stroke;
+        let lighting = self.since_swap <= light_frames(s.renderer.switches.get("light_budget"));
+        s.renderer.field_ms = if sliced || lighting { CATCH_UP_MS } else { f32::INFINITY };
         let started = Instant::now();
         s.renderer.set_scale(self.pace.as_ref().and_then(Pace::scale));
         s.renderer.render(&self.gpu, &camera, self.time, dt, view);
@@ -729,7 +736,9 @@ impl Game {
         }
         if !self.prepared {
             let since = Instant::now();
-            self.prepared = b.renderer.advance(&self.gpu, camera, SLICE_MS);
+            let behind = self.shown.as_ref().is_some_and(|s| s.renderer.catching_up());
+            let budget = if behind { SLICE_MS - CATCH_UP_MS } else { SLICE_MS };
+            self.prepared = b.renderer.advance(&self.gpu, camera, budget);
             self.journal.stage("Scheibe", since.elapsed());
             self.slices += 1;
             self.journal.event(format!("Scheibe {}", self.slices));
