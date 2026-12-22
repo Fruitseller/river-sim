@@ -721,20 +721,21 @@ fn a_new_internal_size_keeps_history_and_fields() {
 #[test]
 fn a_successor_continues_the_picture() {
     let sets = ["taa=1", "render_scale=0.67", "stress=1", "sharpen=0", "cloud_grow=4"];
-    let Some(mut a) = rig("vorgaenger", &sets) else { return };
-    let camera = a.camera;
-    let before = (0..64).map(|_| a.frame(&camera)).last().unwrap();
-    let next = a.frame(&camera);
     // Derselbe Stand noch einmal, auf demselben Gerät.
     let dir = std::env::temp_dir().join(format!("rr-gpu-test-nachfolger-{}", std::process::id()));
     scene::synth::write(&dir, 64).unwrap();
     let shaders = renderer::resources::shaders();
-    let calm = rmse(&next, &before);
-    let draw = |r: &mut Renderer| {
-        r.render(&a.gpu, &camera, 0.0, 0.0, &a.off.view);
-        a.off.read(&a.gpu)
-    };
     for sliced in [false, true] {
+        // Je Lauf ein eigener Vorgänger: Der Nachfolger schreibt in dessen Verläufen weiter.
+        let Some(mut a) = rig("vorgaenger", &sets) else { return };
+        let camera = a.camera;
+        let before = (0..64).map(|_| a.frame(&camera)).last().unwrap();
+        let next = a.frame(&camera);
+        let calm = rmse(&next, &before);
+        let draw = |r: &mut Renderer| {
+            r.render(&a.gpu, &camera, 0.0, 0.0, &a.off.view);
+            a.off.read(&a.gpu)
+        };
         let scene = scene::Scene::load(&dir).unwrap();
         let set = a.r.switches.clone();
         let format = Offscreen::FORMAT;
