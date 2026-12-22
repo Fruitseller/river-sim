@@ -129,7 +129,8 @@ impl Live {
         }
         let cells = (found.iter().enumerate())
             .map(|(k, c)| {
-                let old = old.as_ref().map(|o| o.cells[k]).filter(|o| o[3] != 0.0);
+                // Was die Wasserfelder schon zeigen und angekommen ist, ist vorbei.
+                let old = old.as_ref().map(|o| o.cells[k]).filter(|o| running(*o, time));
                 match old {
                     Some(old) if c.weight == 0.0 => old,
                     // Noch unterwegs: von dort weiter, wo der Spiegel gerade steht.
@@ -163,8 +164,17 @@ impl Live {
 
     /// Was zur Zeit `time` noch läuft, für den Nachfolger.
     pub fn carry(&self, time: f32) -> Option<Changes> {
-        self.changes.clone().filter(|_| self.running(time))
+        let mut changes = self.changes.clone().filter(|_| self.running(time))?;
+        for c in changes.cells.iter_mut().filter(|c| !running(**c, time)) {
+            c[3] = 0.0;
+        }
+        Some(changes)
     }
+}
+
+/// Ob eine Zelle noch zählt: was die Wasserfelder schon zeigen und angekommen ist, ist vorbei.
+fn running([_, _, start, weight]: [f32; 4], time: f32) -> bool {
+    weight > 0.0 || weight < 0.0 && time < start + RISE
 }
 
 /// Spiegel zur Zeit `time`, Gegenstück `live_at` in live.wgsl.

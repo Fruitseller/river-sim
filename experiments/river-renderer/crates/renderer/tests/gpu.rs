@@ -325,6 +325,75 @@ fn a_successor_glides_from_the_old_ground_to_its_own() {
     assert_eq!(apart(&last, &last, [0, 2]), 0.0, "am Ende die eigene Form");
 }
 
+/// Beim Tausch steht das Wasser noch, wo der vorige Stand es zeigte, am Ende des Übergangs, wo
+/// der neue es hat: Spiegel, Uferabstand und Breite.
+#[test]
+fn a_successor_glides_from_the_old_water() {
+    let sets = ["height_res=512", "channel_res=512"];
+    let Some(mut t) = rig("wasserglide", &sets) else { return };
+    let camera = t.camera;
+    t.frame(&camera);
+    // Derselbe Fluss auf anderer Höhe.
+    let dir = std::env::temp_dir().join(format!("rr-gpu-test-wasserglide-next-{}", std::process::id()));
+    scene::synth::write(&dir, 64).unwrap();
+    let mut scene = scene::Scene::load(&dir).unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    for name in ["heights", "filled"] {
+        let mut h = scene.buffer(name).unwrap().f32s().unwrap();
+        h.iter_mut().filter(|h| **h > 0.0).for_each(|h| *h *= 1.3);
+        scene.buffers.get_mut(name).unwrap().bytes = bytemuck::cast_slice(&h).to_vec();
+    }
+    let [x, z, _, size] = renderer::fields::world_rect(&scene.manifest.world);
+    let probe = || Probe {
+        fields: &[
+            "height",
+            "height_minmax",
+            "water_level",
+            "channel",
+            "flow_velocity",
+            "aue_time",
+            "aue_form",
+            "aue_chron",
+            "wind_flow",
+            "wind_shelter",
+        ],
+        import: "common/live.wgsl",
+        body: "data[id.x] = vec4<f32>(shown_level(p.xy), shown_channel(p.xy).shore, shown_half(p.xy), 0.0);",
+    };
+    // Texelmitten von `past_water` (256²).
+    let at = |k: usize| (k as f32 + 0.5) / 256.0 * size;
+    let points: Vec<[f32; 4]> = (0..256 * 256).map(|k| [x + at(k % 256), z + at(k / 256), 0.0, 0.0]).collect();
+    let water = |t: &Rig| run_points_in(t, probe(), &points, *t.r.frame_uniforms());
+    let old = water(&t);
+    let shaders = renderer::resources::shaders();
+    let carry = Some(t.r.carry());
+    let switches = t.r.switches.clone();
+    let memory = &mut Default::default();
+    let mut next =
+        Renderer::following(&t.gpu, scene, switches, &shaders, Offscreen::FORMAT, SIZE, carry, memory).unwrap();
+    next.continue_from(&t.r);
+    t.r = next;
+    let draw = |t: &mut Rig, dt: f32| {
+        t.r.render(&t.gpu, &camera, 0.0, dt, &t.off.view);
+        renderer::gpu::check_errors().unwrap();
+        water(t)
+    };
+    let steps = [draw(&mut t, 0.5), draw(&mut t, 0.5), draw(&mut t, 0.0), draw(&mut t, 0.0)];
+    assert!(t.r.settled());
+    let [first, half, _, last] = &steps;
+    // Nur wo der Lauf in beiden Ständen steht; am Rand des Spiegels mitteln die Texel anders.
+    let river: Vec<usize> = (0..points.len()).filter(|&k| old[k][1] < -0.05 && last[k][1] < -0.05).collect();
+    let most =
+        |a: &[[f32; 4]], b: &[[f32; 4]], c: usize| river.iter().map(|&k| (a[k][c] - b[k][c]).abs()).fold(0.0, f32::max);
+    println!("{} Texel, Spiegel um bis zu {} verschoben", river.len(), most(&old, last, 0));
+    assert!(river.len() > 50 && most(&old, last, 0) > 0.1);
+    for c in 0..3 {
+        assert!(most(&old, first, c) < 0.02, "Kanal {c} beim Tausch: {}", most(&old, first, c));
+    }
+    let between = |&k: &usize| (half[k][0] - 0.5 * (old[k][0] + last[k][0])).abs() < 0.02;
+    assert!(river.iter().all(between), "auf halbem Weg in der Mitte");
+}
+
 /// Große Uploads laufen über einen eigenen Puffer: jede Schicht und Stufe kommt an, auch mit
 /// Zeilen, die nicht auf 256 Bytes aufgehen.
 #[test]
@@ -1960,10 +2029,9 @@ fn cs_main(@builtin(global_invocation_id) id: vec3<u32>) {{
     bindings.update(&t.gpu.queue, &uniforms, &renderer::default_switches());
     let fields: Vec<_> = probe.fields.iter().map(|n| t.r.fields().get(n).unwrap()).collect();
     let mut entries: Vec<_> = fields.iter().zip(if whole { 0.. } else { 2.. }).map(|(f, b)| f.entry(b)).collect();
-    let [lift, rest] = ["lift", "rest"].map(|name| t.r.fields().get(name).unwrap());
+    let moving = ["lift", "live", "rest", "past_water"].map(|name| t.r.fields().get(name).unwrap());
     if whole {
-        entries.push(lift.entry(11));
-        entries.push(rest.entry(13));
+        entries.extend(moving.iter().zip(11..).map(|(f, b)| f.entry(b)));
     }
     let group = |layout, entries: &[wgpu::BindGroupEntry]| {
         device.create_bind_group(&wgpu::BindGroupDescriptor { label: None, layout, entries })
@@ -2386,6 +2454,56 @@ fn time_jump(t: &mut Rig) {
     };
     let ((work, busy), (_, still)) = (run(0.1), run(0.0));
     println!("{work:?}: {busy:.2} ms am Deckel, {still:.2} ms im Stand");
+}
+
+/// Der Nachfolger führt das Wasser weiter: sein erstes Bild gleicht dem nächsten des Vorgängers
+/// in Strömung und Aussehen. Ohne Übernahme begänne es beim analytischen Feld.
+#[test]
+fn a_successor_continues_the_water() {
+    let sets = ["height_res=512", "channel_res=512", "water_sim_px=0", "clouds=0", "air_mist=0"];
+    let Some(mut t) = rig("warmstart", &sets) else { return };
+    let build = |t: &Rig| {
+        let dir = std::env::temp_dir().join(format!("rr-gpu-test-warm-{}", std::process::id()));
+        scene::synth::write(&dir, 64).unwrap();
+        let scene = scene::Scene::load(&dir).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        let (switches, shaders) = (t.r.switches.clone(), renderer::resources::shaders());
+        Renderer::new(&t.gpu, scene, switches, &shaders, Offscreen::FORMAT, SIZE).unwrap()
+    };
+    let camera = t.camera;
+    let frame = |t: &mut Rig, time: f32| {
+        t.r.render(&t.gpu, &camera, time, 1.0 / 60.0, &t.off.view);
+        let px = t.off.read(&t.gpu);
+        renderer::gpu::check_errors().unwrap();
+        (px, simulated_flow(t, 512))
+    };
+    let mut now = 100.0;
+    for _ in 0..240 {
+        frame(&mut t, now);
+        now += 1.0 / 60.0;
+    }
+    let (mut warm, cold) = (build(&t), build(&t));
+    warm.continue_from(&t.r);
+    let expected = frame(&mut t, now);
+    let mut apart = |next: Renderer| {
+        t.r = next;
+        let (px, flow) = frame(&mut t, now);
+        // In Blöcken gemittelt und erst ab einer Sechstelstufe je Wert: das Rauschmuster hängt
+        // an der Bildnummer.
+        let mut blocks = vec![[0i32; 2]; (SIZE[0].div_ceil(8) * SIZE[1].div_ceil(8)) as usize];
+        for (k, (a, b)) in px.iter().zip(&expected.0).enumerate() {
+            let (x, y) = (k as u32 / 4 % SIZE[0], k as u32 / 4 / SIZE[0]);
+            let block = &mut blocks[(y / 8 * SIZE[0].div_ceil(8) + x / 8) as usize];
+            *block = [block[0] + *a as i32, block[1] + *b as i32];
+        }
+        let image: i32 = blocks.iter().map(|[a, b]| ((a - b).abs() - 32).max(0)).sum();
+        let wet = flow.iter().zip(&expected.1).filter(|(_, b)| b[3] >= 1.0);
+        let water: f64 = wet.map(|(a, b)| ((a[0] - b[0]).hypot(a[1] - b[1]) + (a[2] - b[2]).abs()) as f64).sum();
+        (image as f64, water)
+    };
+    let (warm, cold) = (apart(warm), apart(cold));
+    println!("Bild und Strömung daneben: {warm:?} mit Übernahme, {cold:?} ohne");
+    assert!(warm.0 < 0.2 * cold.0 && warm.1 < 0.2 * cold.1, "{warm:?} gegen {cold:?}");
 }
 
 /// `sim_flow` aus dem Kachelatlas über das Raster der ganzen Welt, `res`².

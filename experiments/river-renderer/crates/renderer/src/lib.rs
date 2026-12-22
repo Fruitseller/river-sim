@@ -413,6 +413,7 @@ impl Renderer {
         let mut carry = Carry::of(&self.scene.manifest.world);
         carry.flora = Some(self.passes.vegetation.carry());
         carry.ground = fields::rest::GroundCarry::of(&self.fields).ok();
+        carry.water = fields::past_water::WaterCarry::of(&self.fields).ok();
         carry.live = self.live.carry(self.uniforms.time.x);
         carry
     }
@@ -453,10 +454,12 @@ impl Renderer {
     /// - Das Gelände beginnt mit der Form, die `old` zeigte, und gleitet in `settle_seconds` in
     ///   die eigene. Dafür muss der Stand mit `carry` von `old` gebaut sein, sonst wechselt die
     ///   Form hart.
+    /// - Das Wasser strömt weiter, wo es zuletzt zu sehen war, statt neu anzulaufen.
     /// - Verlauf von TAAU und Wolken, Kamera, Bildzähler und Auflösung laufen weiter. Wo die Welt
     ///   gleich blieb, steht das Bild, wo sie sich änderte, verwirft das TAAU sein Vorbild
     ///   (`taa.wgsl`, `world_changed`).
     pub fn continue_from(&mut self, old: &Renderer) {
+        self.passes.water.continue_from(&old.passes.water);
         if self.settle_seconds > 0.0 && self.passes.can_glide() {
             self.passes.glide_from(&old.passes, &self.lift.step_from(&old.lift));
             self.lift.continue_from(&old.lift);

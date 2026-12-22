@@ -5,6 +5,7 @@
 //!
 //! CPU-Zustand gehört nicht hierher, der reist im Worker mit der Szene.
 
+use crate::fields::past_water::WaterCarry;
 use crate::fields::rest::GroundCarry;
 use crate::passes::vegetation::FloraCarry;
 
@@ -15,13 +16,15 @@ pub struct Carry {
     pub flora: Option<FloraCarry>,
     /// Für den Übergang der Form, s. `fields::rest`.
     pub ground: Option<GroundCarry>,
+    /// Spiegel und Ufer, s. `fields::past_water`.
+    pub water: Option<WaterCarry>,
     /// Wasser, das nach einem Strich noch unterwegs ist.
     pub live: Option<crate::fields::live::Changes>,
 }
 
 impl Carry {
     pub(crate) fn of(world: &scene::World) -> Carry {
-        Carry { world: world.clone(), flora: None, ground: None, live: None }
+        Carry { world: world.clone(), flora: None, ground: None, water: None, live: None }
     }
 
     /// Derselbe Ausschnitt, nicht früher. Ob es dieselbe Welt ist (Neu, Laden), weiß nur der Aufrufer.

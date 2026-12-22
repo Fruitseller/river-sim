@@ -218,6 +218,13 @@ impl WaterPass {
         &self.surface_out
     }
 
+    /// Die Strömung läuft weiter, wo `old` sie zuletzt hatte.
+    pub fn continue_from(&self, old: &WaterPass) {
+        if let (Some(sim), Some(old)) = (&self.sim, &old.sim) {
+            sim.continue_from(old);
+        }
+    }
+
     /// Was die Strömungssimulation im letzten Bild gerechnet hat.
     pub fn sim_work(&self) -> sim::SimWork {
         self.sim.as_ref().map(|s| s.work()).unwrap_or_default()

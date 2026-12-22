@@ -23,6 +23,7 @@ pub mod water;
 use std::cell::Cell;
 
 use crate::fields::FieldStage;
+use crate::fields::past_water::PastWater;
 use crate::fields::rest::Rest;
 use crate::frame::{FrameCtx, PassInit};
 use crate::switches::Switch;
@@ -71,6 +72,7 @@ pub struct Passes {
     /// Nicht in der Kette, s. `Renderer::probe`.
     probe: probe::ProbePass,
     rest: Rest,
+    past_water: PastWater,
     /// Wie weit `advance` ist.
     ahead: Cell<Ahead>,
     /// Dauer der Abschnitte von `new` (ms), für die Übernahme neuer Stände im Spiel.
@@ -99,9 +101,11 @@ impl Passes {
         crate::fields::lift::register(init);
         crate::fields::rest::register(init);
         crate::fields::live::register(init);
+        crate::fields::past_water::register(init)?;
         lap("Wind");
         let ground = crate::fields::Ground::new(init)?;
         let rest = Rest::new(init)?;
+        let past_water = PastWater::new(init)?;
         lap("Boden");
         // Vor dem Licht: trägt `crown` (liest das Licht), `veg_site`, `veg_ground`, `veg_shore` ein.
         let vegetation = vegetation::VegetationPass::new(init)?;
@@ -125,6 +129,7 @@ impl Passes {
             tonemap: tonemap::TonemapPass::new(init)?,
             probe: probe::ProbePass::new(init)?,
             rest,
+            past_water,
             ahead: Cell::new(Ahead::Fields),
             build: Vec::new(),
         };
@@ -142,6 +147,7 @@ impl Passes {
             Ahead::Plants if self.vegetation.advance(encoder, ctx) => Ahead::Rest,
             Ahead::Rest => {
                 self.rest.record(encoder, ctx);
+                self.past_water.record(encoder, ctx);
                 Ahead::Done
             }
             stage => stage,
@@ -202,6 +208,7 @@ impl Passes {
         // Das Licht zuletzt: es liest das Kronenfeld der Vegetation.
         let height = self.fields.record(encoder, ctx);
         self.rest.record(encoder, ctx);
+        self.past_water.record(encoder, ctx);
         ctx.trace.stage("Felder");
         // Vorgerechnet: Höhe und Bewuchs stehen, nur das Licht hat sie noch nicht gesehen.
         let ahead = ctx.world_dirty && self.ahead.get() == Ahead::Done;

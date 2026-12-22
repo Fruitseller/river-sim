@@ -77,7 +77,8 @@ fn cs_carry(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_i
     let at = atlas_corner(tile) + vec2<i32>(l.xy);
     let uv = (vec2<f32>(texel) + 0.5) / size;
     let g = ground[tile * CELLS + l.y * TILE + l.x];
-    let q = textureSampleLevel(quality_field, samp_linear, uv, 0.0);
+    // Das Feld reicht zwei Zellen weit vom Land ins Meer, dort gilt es nicht.
+    let q = textureSampleLevel(quality_field, samp_linear, uv, 0.0) * (1.0 - g.sea);
     let dt = carry[0];
     let inv = size / frame.field_rect.w;
     let here = textureLoad(flow, at, 0);
@@ -137,5 +138,6 @@ fn cs_seed(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_id
     let tile = active_tiles[group.x];
     let texel = vec2<u32>(tiles[tile].x, tiles[tile].z) * TILE + l.xy;
     let uv = (vec2<f32>(texel) + 0.5) / f32(textureDimensions(sim_index).x * TILE);
-    put(tile, l.xy, vec4<f32>(0.0, textureSampleLevel(quality_field, samp_linear, uv, 0.0).rgb));
+    let sea = ground[tile * CELLS + l.y * TILE + l.x].sea;
+    put(tile, l.xy, vec4<f32>(0.0, textureSampleLevel(quality_field, samp_linear, uv, 0.0).rgb * (1.0 - sea)));
 }

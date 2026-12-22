@@ -223,7 +223,7 @@ fn open_reach(xz: vec2<f32>, wind: vec2<f32>) -> f32 {
     var d = 0.15;
     var clear = 0.0;
     for (var i = 0; i < 5; i++) {
-        if (channel_at(xz - wind * d).shore > 0.0) { break; }
+        if (shown_channel(xz - wind * d).shore > 0.0) { break; }
         clear = d;
         d *= 2.1;
     }
@@ -617,7 +617,7 @@ fn fs_main(in: FullscreenOut) -> Out {
     // ein Bach in der Totale gezeichnet wird. Durchs Kronendach schimmert er noch, also nur,
     // wo es weit und breit keinen gibt.
     if (sw_on(SW_WATER_LEAN) && raw_depth > 0.0 && (cls != CLASS_VEGETATION || pixel < 0.006 || flow_at_lod(p.xz, 6.0).w < 1e-4)
-        && p.y > front_at(p.xz).top + 0.5 && channel_at(p.xz).shore > 0.3 + 6.0 * pixel) {
+        && p.y > front_at(p.xz).top + 0.5 && shown_channel(p.xz).shore > 0.3 + 6.0 * pixel) {
         discard;
     }
     // Ein Fall steht dem Blick entgegen: sein Muster ist nicht verkürzt wie eine Ebene.
@@ -657,9 +657,9 @@ fn fs_main(in: FullscreenOut) -> Out {
         for (var i = 0; i < 3; i++) {
             q += ray * ((q.y - ground_at(q.xz)) / steep);
         }
-        let under = flow_at(q.xz).w;
+        let under = shown_half(q.xz);
         let slim = select(0.0, 1.0 - smoothstep(2.5, 6.0, 2.0 * under / footprint), under > 1e-3);
-        if (slim > 0.0 && p.y - q.y < 1.3 && channel_at(q.xz).shore < 1.5 * footprint) {
+        if (slim > 0.0 && p.y - q.y < 1.3 && shown_channel(q.xz).shore < 1.5 * footprint) {
             canopy = 0.6 * slim;
             p = q;
             dist = distance(cam, p);
@@ -688,13 +688,13 @@ fn fs_main(in: FullscreenOut) -> Out {
     var edge = ch;
     var half_width = 0.0;
     if (!open_sea) {
-        half_width = flow_at(p.xz).w;
+        half_width = shown_half(p.xz);
         if (!sw_on(SW_WATER_LEAN) || abs(level - p.y) < 0.3 || half_width > 1e-3) {
             coast_p = coast_at(p.xz);
         }
         let at_p = stream_at(p.xz);
         level += mix(swash(coast_p, p.xz, level), at_p.lift, at_p.on) * front.fine;
-        ch = channel_at(p.xz);
+        ch = shown_channel(p.xz);
     }
 
     // Deckung: nah der Schnitt mit dem Bett, fern (Lauf unter wenigen Pixeln)
@@ -704,7 +704,7 @@ fn fs_main(in: FullscreenOut) -> Out {
     // Wasser. Dort zählt der (glatte) Uferabstand an der Stelle, wo der Strahl
     // die Spiegelebene trifft; davor liegendes Gelände verdeckt weiter.
     let plane = cam + ray * ((level - cam.y) / min(ray.y, -1e-3));
-    if (!open_sea) { edge = channel_at(plane.xz); }
+    if (!open_sea) { edge = shown_channel(plane.xz); }
     // Ebenso Bäche von zwei, drei Texeln Breite: ihr Bett kennt das Raster nur als
     // Perlenschnur, der Uferabstand ist dagegen linear und bleibt eine Linie.
     let narrow = select(0.0, 1.0 - smoothstep(0.06, 0.11, half_width), half_width > 1e-3);
@@ -778,11 +778,11 @@ fn fs_main(in: FullscreenOut) -> Out {
     var still = 0.0;
     if (!open_sea) {
         coast = coast_at(e.xz);
-        fe = flow_at(e.xz);
+        fe = vec4<f32>(flow_at(e.xz).xyz, shown_half(e.xz));
         se = stream_at(e.xz);
         carried = atlas_sample(sim_index, sim_tracers, sim_uv(e.xz));
         near_sea = smoothstep(0.12, 0.03, abs(shown_level(e.xz) - sea_y));
-        let bank = channel_at(e.xz);
+        let bank = shown_channel(e.xz);
         river = select(0.0, 1.0 - smoothstep(-0.02, 0.3, bank.shore), fe.w > 1e-3) * inside
             * (1.0 - near_sea * smoothstep(-0.25, 0.12, coast.x));
         still = select(0.0, smoothstep(0.0, -0.04, bank.riffle), fe.w > 1e-3) * (1.0 - near_sea);
@@ -874,7 +874,7 @@ fn fs_main(in: FullscreenOut) -> Out {
         wave_layer(e.xz, 2u, lake * 0.28 * blown, fp, &w);
     }
     if (river > 0.0) {
-        let che = channel_at(e.xz);
+        let che = shown_channel(e.xz);
         // Gefälle des Spiegels selbst: Rutschen und Stufen kippen die Fläche.
         let h = 0.03;
         let tilt = vec2<f32>(shown_level(e.xz + vec2<f32>(h, 0.0)) - shown_level(e.xz - vec2<f32>(h, 0.0)),
@@ -951,11 +951,11 @@ fn fs_main(in: FullscreenOut) -> Out {
     // Becken unter dem Fall: am Aufprall brodelt es, Ringe laufen aus und tragen Schaum,
     // den die Strömung stromab zerreißt (Simulation).
     var here = Channel(level, 0.0, 4.0, 0.0, 0.0, 0.0);
-    if (river > 0.0) { here = channel_at(e.xz); }
+    if (river > 0.0) { here = shown_channel(e.xz); }
     if (here.boil > 0.02) {
         let d = 0.03;
-        let grad = vec2<f32>(channel_at(e.xz + vec2<f32>(d, 0.0)).boil - channel_at(e.xz - vec2<f32>(d, 0.0)).boil,
-            channel_at(e.xz + vec2<f32>(0.0, d)).boil - channel_at(e.xz - vec2<f32>(0.0, d)).boil);
+        let grad = vec2<f32>(shown_channel(e.xz + vec2<f32>(d, 0.0)).boil - shown_channel(e.xz - vec2<f32>(d, 0.0)).boil,
+            shown_channel(e.xz + vec2<f32>(0.0, d)).boil - shown_channel(e.xz - vec2<f32>(0.0, d)).boil);
         // Aus der Glocke zurück zum Abstand vom Aufprall.
         let r = sqrt(-log(clamp(here.boil, 0.02, 0.999)));
         let l = tile_lod(footprint, 1.3);
@@ -1205,7 +1205,7 @@ fn fs_main(in: FullscreenOut) -> Out {
     // Wasserlinsen: ein matter grüner Teppich, vom Wind ans Lee-Ende und an die Ufer
     // getrieben, mit der Verlandung dichter.
     if (still > 0.0) {
-        let c = channel_at(e.xz);
+        let c = shown_channel(e.xz);
         let l = tile_lod(footprint, 1.1);
         let clump = 0.65 * textureSampleLevel(noise_tile, samp_repeat, e.xz / 1.9 + 0.2, l).r
             + 0.35 * textureSampleLevel(noise_tile, samp_repeat, e.xz / 0.55, l + 1.0).g;

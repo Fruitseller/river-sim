@@ -1,14 +1,22 @@
-// Grobes Wasser nach einem Pinselstrich: Es läuft den neuen Weg entlang ein und den alten leer,
-// bis und während der volle Stand übernimmt (renderer/src/fields/live.rs, Weg und Zeiten in
-// scene/src/channel/front.rs). `frame.settle.w` ist null, solange nichts läuft.
+// Wasser, wie es gerade zu sehen ist. Wer es zeichnet, liest Spiegel, Ufer und Breite hier statt
+// in common/channel.wgsl; Rechenpässe der Felder nie. Zwei Übergänge:
+//
+// - Nach einem Pinselstrich läuft es den neuen Weg entlang ein und den alten leer, bis und
+//   während der volle Stand übernimmt (renderer/src/fields/live.rs, Weg und Zeiten in
+//   scene/src/channel/front.rs). `frame.settle.w` ist null, solange nichts läuft.
+// - Nach dem Tausch gleitet es wie das Gelände mit `frame.settle` vom Wasser des vorigen Stands
+//   ins eigene (renderer/src/fields/past_water.rs).
 #import "common/channel.wgsl"
-#import "common/surface_coords.wgsl"
+#import "common/lift.wgsl"
 
 // Der Spiegel geht ab B (`frame.time.x`) in `RISE` Sekunden von R nach G (Welt-Y); A Gewicht,
 // negativ, wenn die Wasserfelder schon das Ziel zeigen statt des Anfangs.
 @group(1) @binding(12) var live_field: texture_2d<f32>;
+// Voriger Stand: x Spiegel, y Uferabstand, z Halbbreite, w Riffel.
+@group(1) @binding(14) var past_water: texture_2d<f32>;
 
-const RISE: f32 = 0.7;   // wie in front.rs
+const RISE: f32 = 0.7;    // wie in front.rs
+const EMPTY: f32 = 0.35;  // so tief unter dem vollen Spiegel steht ein leerer Lauf, wie in front.rs
 
 struct Front {
     level: f32,   // gezeigter Spiegel (Welt-Y), unter NO_WATER wo keiner ist
@@ -21,18 +29,43 @@ struct Front {
 }
 
 fn front_at(xz: vec2<f32>) -> Front {
-    let fine = water_level_at(xz);
-    var f = Front(fine, fine, 1.0, 0.0, 0.0, 0.0, 0.0);
-    if (frame.settle.w == 0.0) {
+    var c = vec4<f32>(0.0);
+    if (frame.settle.w > 0.0) {
+        c = textureSampleLevel(live_field, samp_linear, sim_uv(xz), 0.0);
+    }
+    var f = front_of(water_level_at(xz), c, c.w < 0.0);
+    if (!gliding()) {
         return f;
     }
-    let c = textureSampleLevel(live_field, samp_linear, sim_uv(xz), 0.0);
+    // Der vorige Stand kannte die Änderung noch nicht, er zeigte ihren Anfang.
+    let past = front_of(past_at(xz).x, c, false);
+    let s = frame.settle.x;
+    f.level = glide(past.level, f.level, s);
+    f.top = glide(past.top, f.top, s);
+    f.fine = mix(past.fine, f.fine, s);
+    f.fresh = mix(past.fresh, f.fresh, s);
+    return f;
+}
+
+// Von Spiegel zu Spiegel; wo nur ein Stand Wasser hat, taucht es aus dem Boden auf oder ab.
+fn glide(past: f32, now: f32, s: f32) -> f32 {
+    let start = select(now - EMPTY, past, past > NO_WATER);
+    let end = select(past - EMPTY, now, now > NO_WATER);
+    return select(now, mix(start, end, s), max(past, now) > NO_WATER);
+}
+
+fn past_at(xz: vec2<f32>) -> vec4<f32> {
+    return textureSampleLevel(past_water, samp_linear, sim_uv(xz), 0.0);
+}
+
+// `fine`: Spiegel eines Stands, `c`: Änderung hier, `later`: der Stand zeigt schon ihr Ziel.
+fn front_of(fine: f32, c: vec4<f32>, later: bool) -> Front {
+    var f = Front(fine, fine, 1.0, 0.0, 0.0, 0.0, 0.0);
     let on = abs(c.w);
     if (on < 0.004) {
         return f;
     }
     let known = fine > NO_WATER;
-    let later = c.w < 0.0;
     let fills = c.y > c.x;
     f.age = frame.time.x - c.z;
     let t = smoothstep(0.0, RISE, f.age);
@@ -60,6 +93,26 @@ fn front_at(xz: vec2<f32>) -> Front {
 
 fn shown_level(xz: vec2<f32>) -> f32 {
     return front_at(xz).level;
+}
+
+// Ohne den Spiegel, den liefert `front_at`.
+fn shown_channel(xz: vec2<f32>) -> Channel {
+    var c = channel_at(xz);
+    if (gliding()) {
+        let past = past_at(xz);
+        c.shore = mix(past.y, c.shore, frame.settle.x);
+        c.riffle = mix(past.w, c.riffle, frame.settle.x);
+    }
+    return c;
+}
+
+// Halbbreite des Gerinnes.
+fn shown_half(xz: vec2<f32>) -> f32 {
+    let now = flow_at(xz).w;
+    if (!gliding()) {
+        return now;
+    }
+    return mix(past_at(xz).z, now, frame.settle.x);
 }
 
 // Laufrichtung der Front mal Tempo 0…1; null, wo alles zugleich steigt (See).

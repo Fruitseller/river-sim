@@ -44,9 +44,11 @@ const CELLS: u64 = 256;
 const GROUND_BYTES: u64 = 32;
 
 pub struct Sim {
+    device: wgpu::Device,
     tiles: Vec<SimTile>,
     rect: [f32; 4],
     res: u32,
+    tile_buffer: wgpu::Buffer,
     /// Nummern der Kacheln, die dieses Bild rechnet.
     active: wgpu::Buffer,
     core: wgpu::BindGroup,
@@ -72,6 +74,18 @@ pub struct Sim {
     pub tracers: [wgpu::TextureView; 2],
     state: Cell<State>,
     work: Cell<SimWork>,
+    /// Boden und Wasser der Kacheln, für den Nachfolger.
+    cells: [wgpu::Buffer; 3],
+    adopt: (wgpu::ComputePipeline, wgpu::BindGroupLayout),
+    /// Was der erste Schritt vom Vorgänger übernimmt.
+    past: RefCell<Option<Past>>,
+}
+
+/// Der Vorgänger, bis das erste Bild ihn übernommen hat.
+struct Past {
+    group: wgpu::BindGroup,
+    time: f64,
+    age: Vec<f32>,
 }
 
 /// Was die Simulation im letzten Bild gerechnet hat.
@@ -270,7 +284,15 @@ impl Sim {
         let pipeline_layout = init.layouts.world(device, Some(&carry_layout));
         let carry_pipeline = |entry| frame::compute_pipeline(device, &module, &pipeline_layout, entry);
         let carry_groups = [carry_group(0, 1), carry_group(1, 0)];
+        let adopt = layout(
+            "sim adopt",
+            &[ro(0), ro(1), rw(2), rw(3), storage_entry(4, HDR_FORMAT), ro(5), ro(6), ro(7), tex_entry(8, float)],
+        );
+        let module = init.shaders.module(device, "passes/water/sim_adopt.wgsl")?;
+        let pipeline = frame::compute_pipeline(device, &module, &init.layouts.world(device, Some(&adopt)), "cs_adopt");
+        let [state_a, state_b] = states;
         Ok(Some(Sim {
+            device: device.clone(),
             tiles: list,
             rect: level.rect,
             res,
@@ -293,7 +315,53 @@ impl Sim {
             tracers,
             state: Default::default(),
             work: Default::default(),
+            cells: [ground, state_a, state_b],
+            adopt: (pipeline, adopt),
+            past: Default::default(),
+            tile_buffer: tiles,
         }))
+    }
+
+    /// Das Wasser läuft weiter, wo `old` es zuletzt hatte, statt neu zu beginnen: Wellen, Schaum
+    /// und Einlauf der Kacheln, die es dort schon gab. Vor dem ersten Bild aufzurufen.
+    pub fn continue_from(&self, old: &Sim) {
+        let device = &self.device;
+        let last = old.state.get();
+        let Some(time) = last.time.filter(|_| old.rect == self.rect && old.res == self.res) else { return };
+        let known: std::collections::HashMap<_, _> =
+            old.tiles.iter().zip(0u32..).map(|(t, k)| ((t.x, t.z), k)).collect();
+        let from: Vec<u32> = self.tiles.iter().map(|t| known.get(&(t.x, t.z)).copied().unwrap_or(u32::MAX)).collect();
+        let ages = &old.shares.borrow().age;
+        let age = from.iter().map(|&k| ages.get(k as usize).copied().unwrap_or(0.0)).collect();
+        let from = device.buffer_with(&wgpu::util::BufferInitDescriptor {
+            label: Some("sim old tiles"),
+            contents: bytemuck::cast_slice(&from),
+            usage: wgpu::BufferUsages::STORAGE,
+        });
+        let tex = wgpu::BindingResource::TextureView;
+        let resources = [
+            self.tile_buffer.as_entire_binding(),
+            self.cells[0].as_entire_binding(),
+            self.cells[1].as_entire_binding(),
+            self.cells[2].as_entire_binding(),
+            // `cs_seed` schreibt nach 1, von dort geht es weiter.
+            tex(&self.tracers[1]),
+            from.as_entire_binding(),
+            old.cells[0].as_entire_binding(),
+            old.cells[1].as_entire_binding(),
+            tex(&old.tracers[last.carried]),
+        ];
+        let entries: Vec<_> = resources
+            .into_iter()
+            .zip(0..)
+            .map(|(resource, binding)| wgpu::BindGroupEntry { binding, resource })
+            .collect();
+        let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("sim adopt"),
+            layout: &self.adopt.1,
+            entries: &entries,
+        });
+        *self.past.borrow_mut() = Some(Past { group, time, age });
     }
 
     pub fn work(&self) -> SimWork {
@@ -347,9 +415,16 @@ impl Sim {
             pass.set_pipeline(&self.seed);
             pass.set_bind_group(3, &self.carry_groups[0], &[]);
             pass.dispatch_workgroups(tiles, 1, 1);
-            drop(pass);
             s = State { time: Some(now - warmup), steps: 0, carried: 1 };
-            self.shares.borrow_mut().age.fill(0.0);
+            let age = &mut self.shares.borrow_mut().age;
+            age.fill(0.0);
+            if let Some(past) = self.past.take() {
+                pass.set_pipeline(&self.adopt.0);
+                pass.set_bind_group(3, &past.group, &[]);
+                pass.dispatch_workgroups(tiles, 1, 1);
+                s.time = Some(past.time.min(now));
+                *age = past.age;
+            }
         }
         let (start, steps) = plan(s.time.unwrap_or(now), now, tiles, budget);
         // Die Uhr der GPU zählt in f32: jedes Bild neu gestellt, läuft sie nicht davon.

@@ -203,7 +203,7 @@ impl Layouts {
                 ],
             ),
             // 10 ist dem Strandfeld versprochen (common/strand.wgsl).
-            surface: bgl("surface", &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 12, 13].map(|b| tex_entry(b, float))),
+            surface: bgl("surface", &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 12, 13, 14].map(|b| tex_entry(b, float))),
             channel: bgl("channel", &[2, 3, 4, 5, 6, 7].map(|b| tex_entry(b, float))),
             image: bgl(
                 "image",
