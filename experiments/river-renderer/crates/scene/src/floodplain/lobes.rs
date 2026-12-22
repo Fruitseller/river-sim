@@ -191,7 +191,8 @@ fn close(n: usize, age: &[f32], wet: &[bool]) -> (Vec<bool>, Vec<bool>) {
     let map = TexelMap { n };
     let disc = disc(CLOSE);
     let mut bank: Vec<bool> = age.iter().map(|&a| a >= 0.0).collect();
-    let grow = |on: &[bool]| -> Vec<bool> { par_map(n * n, |k| disc.iter().any(|d| map.at(k, *d).is_some_and(|m| on[m]))) };
+    let grow =
+        |on: &[bool]| -> Vec<bool> { par_map(n * n, |k| disc.iter().any(|d| map.at(k, *d).is_some_and(|m| on[m]))) };
     let wide = grow(&bank);
     for patch in patches(n * n, |k| wide[k], |k| map.around(k).collect()) {
         if patch.iter().filter(|&&k| bank[k]).count() < MIN_BANK {
@@ -469,14 +470,7 @@ impl Walls {
 impl Walls {
     /// Wo die rohen Alter weiter um die geglättete Linie streuen als die Wälle
     /// auseinanderstehen, ist die Lage des Ufers nicht bekannt: der Wall verflacht.
-    fn doubt(
-        &mut self,
-        members: &[usize],
-        phase: &[f32],
-        plane: &[Plane],
-        raw: impl Fn(usize) -> f32,
-        width: f32,
-    ) {
+    fn doubt(&mut self, members: &[usize], phase: &[f32], plane: &[Plane], raw: impl Fn(usize) -> f32, width: f32) {
         let mut off = vec![Vec::new(); self.at.len()];
         for (&k, p) in members.iter().zip(phase) {
             let slope = plane[k].slope[0].hypot(plane[k].slope[1]);

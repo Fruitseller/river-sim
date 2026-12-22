@@ -106,9 +106,8 @@ pub fn fields(scene: &Scene) -> Result<AueFields, SceneError> {
 
     let time =
         (0..res * res).map(|k| [surface.year[k], banks.phase[k], banks.disc[k], sample2(&level, n, k)]).collect();
-    let form = (0..res * res)
-        .map(|k| [form[k], bows[k].q, bows[k].fill, surface.on[k] * dry[k]].map(half_bits))
-        .collect();
+    let form =
+        (0..res * res).map(|k| [form[k], bows[k].q, bows[k].fill, surface.on[k] * dry[k]].map(half_bits)).collect();
     let edge = n as f32 * input.cell;
     let rect = [input.origin[0] - 0.5 * input.cell, input.origin[1] - 0.5 * input.cell, 1.0 / edge, edge];
     Ok(AueFields {
@@ -142,17 +141,17 @@ pub(crate) fn bank_age(scene: &Scene, n: usize) -> Result<Vec<f32>, SceneError> 
     }
 }
 
-/// Texel von `aue_chron`. Reicht die Tabelle nicht, beginnt sie von vorn: dann
-/// teilen sich Wälle weit entfernter Lappen ihre Höhe.
+/// Texel von `aue_chron`. Der Leser zählt über das Ende der Tabelle hinaus von vorn
+/// weiter: hat eine Welt mehr Wälle, borgen sich die letzten Lappen Höhen der ersten.
 fn chron(shores: &[Shore], oldest: f32, now: f32) -> Vec<[f32; 4]> {
     let [w, h] = CHRON_SIZE;
     let room = w * (h - 1);
     let mut out = vec![[0.0f32; 4]; w * h];
-    for level in 0..LEVELS {
-        for (k, s) in shores.iter().step_by(1 << level).enumerate() {
-            // Wo jeder zweite Wall fehlt, darf der Rest höher sein.
-            out[k % room][level] = s.hub * (1.0 + 0.25 * level as f32);
-        }
+    for (k, texel) in out[..room].iter_mut().enumerate() {
+        // Stufe L behält jeden 2^L-ten Wall; wo jeder zweite fehlt, darf der Rest
+        // höher sein.
+        *texel =
+            std::array::from_fn(|level| shores.get(k << level).map_or(0.0, |s| s.hub * (1.0 + 0.25 * level as f32)));
     }
     out[room] = [oldest, now, shores.len() as f32, now];
     out

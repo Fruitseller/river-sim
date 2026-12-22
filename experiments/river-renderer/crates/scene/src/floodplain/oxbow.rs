@@ -24,7 +24,7 @@ const HALF: f32 = 0.4;
 const REACH: f32 = 2.5;
 /// Mulde einer verlandeten Narbe: frisch und nach Jahrtausenden (Welt-Y). Gestaltet:
 /// die Sim ebnet sie ein, in der Natur bleibt der Bogen als feuchte Senke stehen.
-const SCAR: [f32; 2] = [0.06, 0.035];
+const SCAR: [f32; 2] = [0.07, 0.035];
 const SCAR_YEARS: f32 = 6000.0;
 /// Fläche unter (1 − q²)^1,5 zwischen −1 und 1.
 const SECTION_AREA: f32 = 1.178;
@@ -71,6 +71,9 @@ pub struct Bow {
     pub depth: f32,
     /// Jahre seit dem Abschnüren.
     pub age: f32,
+    /// 1 = Wasser oder Sumpf in einer echten Mulde, 0 = verlandete Narbe; ein Wert für
+    /// den ganzen Bogen.
+    pub open: f32,
 }
 
 impl Bow {
@@ -88,11 +91,15 @@ impl Bow {
     pub fn profile(&self) -> f32 {
         let q = self.q;
         let wall = smoothstep(0.85, 1.25, q) * (1.0 - smoothstep(1.25, 1.9, q));
-        self.depth.min(0.03) * 0.35 * wall - self.depth * (1.0 - q * q).max(0.0).powf(1.5)
+        // Offen eine Schüssel mit der Fläche der Sim-Rinne, verlandet ein ebener Boden
+        // zwischen zwei Uferböschungen.
+        let bowl = (1.0 - q * q).max(0.0).powf(1.5);
+        let floor = 1.0 - smoothstep(0.35, 1.05, q);
+        self.depth.min(0.04) * 0.3 * wall - self.depth * lerp(floor, bowl, self.open)
     }
 }
 
-const FAR: Bow = Bow { q: 4.0, fill: -1.0, rim: 0.0, depth: 0.0, age: 0.0 };
+const FAR: Bow = Bow { q: 4.0, fill: -1.0, rim: 0.0, depth: 0.0, age: 0.0, open: 0.0 };
 
 type Census = Vec<(usize, f32)>;
 
@@ -123,7 +130,8 @@ pub fn arms(
     let mut taken = Taken { n: input.n, bed: vec![false; input.n * input.n] };
     nodes.iter().for_each(|&(p, width)| taken.mark(p, BED * width));
 
-    let mut order: Vec<usize> = (0..ages.len()).filter(|&k| (starts[k + 1] - starts[k]) as usize >= MIN_NODES).collect();
+    let mut order: Vec<usize> =
+        (0..ages.len()).filter(|&k| (starts[k + 1] - starts[k]) as usize >= MIN_NODES).collect();
     order.sort_by(|&a, &b| ages[a].total_cmp(&ages[b]).then(a.cmp(&b)));
     let mut out = Vec::new();
     for index in order {
@@ -234,9 +242,9 @@ fn measure(input: &Input, index: usize, age: f32, width: f32, line: &[[f32; 2]],
     let mut open = Vec::new();
     let sections = (0..m)
         .map(|k| {
-            let rim = [0, 1].map(|s| mean(k, 6, &|i| raw[i].0[s]));
-            let rest = mean(k, 6, &|i| raw[i].1);
-            let area = mean(k, 6, &|i| raw[i].2);
+            let rim = [0, 1].map(|s| mean(k, 12, &|i| raw[i].0[s]));
+            let rest = mean(k, 12, &|i| raw[i].1);
+            let area = mean(k, 12, &|i| raw[i].2);
             // Beide Enden verschließt ein Pfropfen (Holbrook 2011).
             let end = (k as f32 * STEP).min(total - k as f32 * STEP);
             let plug = smoothstep(0.5 * width, 1.5 * width, end);
@@ -245,7 +253,8 @@ fn measure(input: &Input, index: usize, age: f32, width: f32, line: &[[f32; 2]],
                 open.push(fill);
             }
             // Gleicher Querschnitt wie die verwischte Mulde der Sim, nur schmaler.
-            // Eine Narbe behält eine flache Mulde, zu den Enden läuft sie aus.
+            // Mindestens eine flache Mulde, zu den Enden läuft sie aus: der Bogen bleibt
+            // ein durchgehender Lauf, auch wo die Sim ihn stellenweise eingeebnet hat.
             let scar = lerp(SCAR[1], SCAR[0], (-age / SCAR_YEARS).exp()) * smoothstep(0.0, 1.2 * width, end);
             let depth = ((area / (SECTION_AREA * HALF * width)).min(full) * plug).max(scar);
             Section { pos: line[k], rim, depth, fill: lerp(1.0, fill, plug) }
@@ -292,7 +301,8 @@ pub fn rasterize(input: &Input, res: usize, arms: &[Arm]) -> Vec<Bow> {
         let bow = |(k, (q, s, u, signed)): (usize, (f32, usize, f32, f32))| {
             let (a, b) = (&arm.sections[s], &arm.sections[s + 1]);
             let rim = lerp(plane(a.rim, signed), plane(b.rim, signed), u);
-            (k, Bow { q, fill: lerp(a.fill, b.fill, u), rim, depth: lerp(a.depth, b.depth, u), age: arm.age })
+            let (fill, depth) = (lerp(a.fill, b.fill, u), lerp(a.depth, b.depth, u));
+            (k, Bow { q, fill, rim, depth, age: arm.age, open: 1.0 - smoothstep(0.7, 0.9, arm.fill) })
         };
         best.into_iter().map(bow).collect::<Vec<_>>()
     });

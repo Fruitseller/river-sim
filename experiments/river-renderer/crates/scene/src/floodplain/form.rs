@@ -54,14 +54,7 @@ impl Surface {
 
 /// `river`: Spiegel des nächsten Flusses (Welt-Y) und Abstand zu ihm (Zellen), je
 /// Zelle; `width`: Kanalbreite (Zellen).
-pub fn mean_form(
-    input: &Input,
-    surface: &Surface,
-    bows: &[Bow],
-    river: [&[f32]; 2],
-    now: f32,
-    width: f32,
-) -> Vec<f32> {
+pub fn mean_form(input: &Input, surface: &Surface, bows: &[Bow], river: [&[f32]; 2], now: f32, width: f32) -> Vec<f32> {
     let n = input.n;
     let res = RES_PER_CELL * n;
     let smooth = filtered(&input.h, n, input.cell);
@@ -73,8 +66,7 @@ pub fn mean_form(
         lake.into_iter().for_each(|k| pond[k] = (input.h[k] - smooth[k]).min(0.0));
     }
     // Junge gegen alte Fläche: der Sprung im Alter wird zur Böschung.
-    let mut young: Vec<f32> =
-        surface.year.iter().map(|y| -YOUNG_DEPTH * (-(now - y) / YOUNG_YEARS).exp()).collect();
+    let mut young: Vec<f32> = surface.year.iter().map(|y| -YOUNG_DEPTH * (-(now - y) / YOUNG_YEARS).exp()).collect();
     for _ in 0..3 {
         young = binomial(&young, res);
     }
@@ -86,14 +78,10 @@ pub fn mean_form(
             }
             let (bow, ground) = (&bows[k], surface.ground[k]);
             // Offene Mulde: die verwischte der Sim bis zum Ufer auffüllen und das
-            // Profil hineinschneiden. Was über das Ufer ragt (Talhang), bleibt. Eine
-            // Narbe hat keine Mulde mehr und liegt auf der Bank.
-            let open = 1.0 - smoothstep(0.7, 0.9, bow.fill);
-            let carved = if bow.fill >= 0.0 {
-                bow.cover() * (open * (bow.rim - ground).max(0.0) + bow.profile())
-            } else {
-                0.0
-            };
+            // Profil hineinschneiden. Was über das Ufer ragt (Talhang) oder tiefer
+            // liegt als die Mulde selbst (Bachtal), bleibt. Eine Narbe hat keine Mulde
+            // mehr und liegt auf der Bank.
+            let carved = bow.cover() * (bow.open * (bow.rim - ground).clamp(0.0, bow.depth) + bow.profile());
             let form = on * (young[k] + (1.0 - bow.cover()) * sample2(&pond, n, k) + carved);
             // Nur am Fluss: weiter weg liegt sein Spiegel oft über der Aue, ohne dass
             // dort Wasser stünde.

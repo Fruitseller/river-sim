@@ -13,6 +13,17 @@ gelesen über **`common/aue.wgsl`** von allen drei Subsystemen. Scharfe Formen
 (Rippen, Kanten, Altarm-Querschnitt) entstehen erst beim Lesen aus glatten
 Größen, wie das Ufer im Gerinnefeld.
 
+> **Stand der Umsetzung.** An der echten Welt trug §3.1 nicht: Rippen auf den Jahren
+> einer weltweiten Chronik standen im Median 0,16 Kanalbreiten auseinander, enger als
+> der Lagefehler von `barAge` (etwa eine Zelle), und zeichneten deshalb das Rauschen
+> als Höhenlinien und Ringe. 43 % der Aue verschwanden unter Altarmen, die jüngere
+> Betten längst gelöscht hatten. Gebaut ist stattdessen: Bankeinheiten („Lappen"),
+> über die das Alter ausgeglichen wird, und in jeder Uferwälle alle halbe Kanalbreite
+> auf dem WEG, den das Ufer zurückgelegt hat, bevorzugt an seinen Stillständen; die
+> Altarme in der Reihenfolge, in der ein Bett das andere löscht. Beschreibung, Felder
+> und Prüfung: `crates/scene/README.md` § Aue-Felder. Die Abschnitte 1, 2, 4 und 5
+> gelten weiter, §3.1–3.3 nur im Grundsatz, §6 misst `floodplain::check`.
+
 ---
 
 ## 1. Was die Sim wirklich weiß

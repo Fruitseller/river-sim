@@ -92,11 +92,8 @@ pub fn check(scene: &Scene, shape: &Shape) -> Result<Report, SceneError> {
     };
 
     let all: Vec<&Line> = crests.iter().chain(&floors).collect();
-    let points: Vec<([f32; 2], [f32; 2])> = all
-        .iter()
-        .flat_map(|l| l.points.iter().step_by(3))
-        .map(|&(k, normal)| (texel(k), normal))
-        .collect();
+    let points: Vec<([f32; 2], [f32; 2])> =
+        all.iter().flat_map(|l| l.points.iter().step_by(3)).map(|&(k, normal)| (texel(k), normal)).collect();
     let mut angles: Vec<f32> = points
         .iter()
         .filter_map(|&(p, normal)| {
@@ -121,7 +118,9 @@ pub fn check(scene: &Scene, shape: &Shape) -> Result<Report, SceneError> {
         let mut near = vec![false; shape.res * shape.res];
         for &(k, _) in lines.iter().flat_map(|l| &l.points) {
             for d in (-reach..=reach).flat_map(|j| (-reach..=reach).map(move |i| [i, j])) {
-                if d[0] * d[0] + d[1] * d[1] <= reach * reach && let Some(m) = map.at(k, d) {
+                if d[0] * d[0] + d[1] * d[1] <= reach * reach
+                    && let Some(m) = map.at(k, d)
+                {
                     near[m] = true;
                 }
             }
@@ -169,7 +168,10 @@ pub fn check(scene: &Scene, shape: &Shape) -> Result<Report, SceneError> {
         legible: [0, 1].map(|s| seen[s] as f32 / area[s].max(1) as f32),
         length: [quantile(&mut lengths, 0.5), lengths.iter().sum()],
         spacing: [0.25, 0.5, 0.75].map(|q| quantile(&mut gaps, q)),
-        rings: rings(&form, &walls, shape.res, b).into_iter().map(|c| [0, 1].map(|k| shape.origin[k] + (c[k] + 0.5) * shape.step)).collect(),
+        rings: rings(&form, &walls, shape.res, b)
+            .into_iter()
+            .map(|c| [0, 1].map(|k| shape.origin[k] + (c[k] + 0.5) * shape.step))
+            .collect(),
         younger,
         pairs,
         invented: (stray / volume.max(1e-9)) as f32,
@@ -291,7 +293,9 @@ fn plain(scene: &Scene, input: &Input, age: &[f32], nodes: &[([f32; 2], f32)]) -
         mark(p, 3.7, 1);
         mark(p, 0.5, 3);
     }
-    if let (Some(cells), Some(starts)) = (scene.buffers.get("sim_oxbow_cell"), scene.buffers.get("sim_oxbow_strip_starts")) {
+    if let (Some(cells), Some(starts)) =
+        (scene.buffers.get("sim_oxbow_cell"), scene.buffers.get("sim_oxbow_strip_starts"))
+    {
         let (cells, starts) = (cells.f32s()?, starts.indices()?);
         for line in starts.windows(2).filter(|s| s[1] - s[0] >= 20) {
             for k in line[0] as usize..line[1] as usize {
@@ -330,7 +334,9 @@ fn rings(form: &[f32], walls: &[bool], n: usize, b: f32) -> Vec<[f32; 2]> {
         let mut next = 0;
         while next < patch.len() {
             for d in [[1, 0], [-1, 0], [0, 1], [0, -1]] {
-                if let Some(m) = map.at(patch[next], d) && !std::mem::replace(&mut seen[m], true) {
+                if let Some(m) = map.at(patch[next], d)
+                    && !std::mem::replace(&mut seen[m], true)
+                {
                     patch.push(m);
                 }
             }
@@ -348,9 +354,8 @@ fn rings(form: &[f32], walls: &[bool], n: usize, b: f32) -> Vec<[f32; 2]> {
         if (edge.iter().filter(|&&k| walls[k]).count() as f32) < 0.8 * edge.len() as f32 {
             continue;
         }
-        let mean = |f: &dyn Fn(f32, f32) -> f32| {
-            patch.iter().map(|&k| f((k % n) as f32, (k / n) as f32)).sum::<f32>() / size
-        };
+        let mean =
+            |f: &dyn Fn(f32, f32) -> f32| patch.iter().map(|&k| f((k % n) as f32, (k / n) as f32)).sum::<f32>() / size;
         let c = [mean(&|x, _| x), mean(&|_, y| y)];
         let (xx, yy) = (mean(&|x, _| (x - c[0]).powi(2)), mean(&|_, y| (y - c[1]).powi(2)));
         let xy = mean(&|x, y| (x - c[0]) * (y - c[1]));

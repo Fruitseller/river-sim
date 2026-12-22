@@ -322,7 +322,7 @@ fn speckles_are_removed_from_the_cover() {
 #[test]
 fn gaps_between_strips_belong_to_the_bank() {
     let mut scene = demo::scene(0.75).unwrap();
-    let gap = |j: usize| (145..165).contains(&j) && j % 4 == 0;
+    let gap = |j: usize| (145..165).contains(&j) && j.is_multiple_of(4);
     edit_age(&mut scene, |i, j, age| if (24..40).contains(&i) && gap(j) { -1.0 } else { age });
     let f = fields(&scene).unwrap();
     assert!(f.info.closed >= 60, "{}", f.info.closed);
@@ -541,7 +541,8 @@ fn the_former_course_can_be_read_from_the_height() {
     let scene = Scene::load(Path::new(&root).join("1337-nah")).unwrap();
     let r = check::check(&scene, &check::Shape::new(&fields(&scene).unwrap())).unwrap();
     println!("1337-nah\n{r}");
-    // Vor den Lappen: 35 %, 0,70 b, 71 %.
+    // Vor den Lappen: 35 %, Alterssprung 0,62, jünger/älter 71 %. Der eine Ring (82 %,
+    // 0,17, 81 %) ist ein Sim-See.
     assert!(r.along > 0.75 && r.drift < 0.3, "{r:?}");
     assert!((0.4..0.7).contains(&r.spacing[1]) && r.younger > 0.76, "{r:?}");
     assert!(r.invented < 1e-3 && r.rings.len() <= 10, "{r:?}");
