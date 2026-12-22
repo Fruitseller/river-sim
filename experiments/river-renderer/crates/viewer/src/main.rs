@@ -207,7 +207,12 @@ fn offscreen_renderer(args: &Args) -> anyhow::Result<(Gpu, Renderer, Offscreen, 
         camera.world_from_camera = look_at(eye, args.vec3("look")?.context("--eye braucht --look x,y,z")?);
     }
     let gpu = Gpu::headless()?;
-    let renderer = Renderer::new(&gpu, scene, args.switches()?, &args.shader_dir(), Offscreen::FORMAT, size)?;
+    let mut switches = args.switches()?;
+    // Standbild und Film haben keine Uhr im Nacken: die Strömung läuft ganz ein.
+    if !args.sets.iter().any(|s| s.starts_with("water_sim_budget")) {
+        switches.set("water_sim_budget", 0.0).map_err(anyhow::Error::msg)?;
+    }
+    let renderer = Renderer::new(&gpu, scene, switches, &args.shader_dir(), Offscreen::FORMAT, size)?;
     let offscreen = Offscreen::new(&gpu.device, size);
     Ok((gpu, renderer, offscreen, camera))
 }
@@ -268,6 +273,8 @@ fn shot(args: &Args) -> anyhow::Result<()> {
         renderer.switches.describe()
     );
     if args.timings {
+        // Die Messung zeigt den Betrieb: ohne die Ausnahmen fürs Standbild.
+        renderer.switches = args.switches()?;
         bench::after_shot(&gpu, &mut renderer, &offscreen, camera)?;
     }
     Ok(())

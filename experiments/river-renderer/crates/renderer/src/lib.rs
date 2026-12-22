@@ -296,6 +296,11 @@ impl Renderer {
         self.passes.vegetation.stats(gpu)
     }
 
+    /// Schritte und Kacheln der Strömungssimulation im letzten Bild.
+    pub fn water_sim_work(&self) -> passes::water::sim::SimWork {
+        self.passes.water.sim_work()
+    }
+
     /// Neue Ausgabegröße: legt nur die bildgroßen Texturen neu an.
     pub fn resize(&mut self, gpu: &Gpu, size: [u32; 2]) {
         if size[0] > 0 && size[1] > 0 {

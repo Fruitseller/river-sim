@@ -192,7 +192,7 @@ pub fn run(args: &Args) -> anyhow::Result<()> {
 
     // Zweiter Renderer: gleiche Schalter, aber nativ, ohne TAAU und Optik.
     let mut plain = args.switches()?;
-    for s in ["taa=0", "render_scale=1", "jitter=0"] {
+    for s in ["taa=0", "render_scale=1", "jitter=0", "water_sim_budget=0"] {
         plain.set_from_arg(s).map_err(anyhow::Error::msg)?;
     }
     let mut truth = Renderer::new(&gpu, args.scene()?, plain, &args.shader_dir(), Offscreen::FORMAT, size)?;

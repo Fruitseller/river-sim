@@ -1223,7 +1223,7 @@ fn export_rig(sets: &[&str]) -> Option<Rig> {
 /// der Fluss läuft im Mittel wie das analytische Feld, nichts läuft davon.
 #[test]
 fn simulated_water_is_balanced_and_flows_downstream() {
-    let sets = ["height_res=512", "channel_res=512", "water_swell=0", "water_sim_warmup=6"];
+    let sets = ["height_res=512", "channel_res=512", "water_swell=0", "water_sim_budget=0", "water_sim_warmup=6"];
     let Some(mut t) = rig("stroemung", &sets) else { return };
     let camera = t.camera;
     t.frame(&camera);
@@ -1251,6 +1251,79 @@ fn simulated_water_is_balanced_and_flows_downstream() {
     }
     println!("Meer {sea} Texel; Strömung entlang des analytischen Felds: {:.2}", agree / river);
     assert!(sea > 50 && river > 0.0 && (0.4..1.8).contains(&(agree / river)), "{sea} {agree} {river}");
+}
+
+/// Kein Bild rechnet Arbeit im Verhältnis zur Lücke davor: nicht das erste, nicht das nach
+/// einem Hänger, nicht das nach einem Schalterwechsel. Der Zustand bleibt über den Hänger,
+/// danach läuft die Simulation weiter.
+#[test]
+fn a_time_jump_does_not_flood_the_simulation() {
+    let sets = ["height_res=512", "channel_res=512"];
+    let Some(mut t) = rig("zeitsprung", &sets) else { return };
+    time_jump(&mut t, 18_000);
+    // Echte Welt: hier zählt auch die Zeit.
+    let Some(mut t) = export_rig(&[]) else { return };
+    time_jump(&mut t, 18_000);
+}
+
+fn time_jump(t: &mut Rig, budget: u32) {
+    let camera = t.camera;
+    let frame = |t: &mut Rig, time: f32, dt: f32| {
+        let started = std::time::Instant::now();
+        t.r.render(&t.gpu, &camera, time, dt, &t.off.view);
+        t.gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+        renderer::gpu::check_errors().unwrap();
+        let work = t.r.water_sim_work();
+        assert!(work.steps * work.tiles <= budget.max(work.tiles), "{work:?}");
+        (work, started.elapsed().as_secs_f64() * 1e3)
+    };
+    let flow = |t: &Rig| read_half(&t.gpu, &t.r.fields().get("sim_flow").unwrap().texture);
+    // Das erste Bild belegt alle Kacheln und rechnet keinen Schritt.
+    let (first, _) = frame(t, 100.0, 1.0 / 60.0);
+    assert!(first.tiles > 0 && first.steps == 0, "{first:?}");
+    let mut now = 100.0;
+    for _ in 0..60 {
+        now += 1.0 / 60.0;
+        assert!(frame(t, now, 1.0 / 60.0).0.steps > 0);
+    }
+    let before = flow(t);
+    // Fünf Sekunden Hänger: Arbeit wie sonst, und das Wasser steht noch, wo es war.
+    now += 5.0;
+    let (jump, _) = frame(t, now, 5.0);
+    assert!(jump.steps > 0 && jump.steps <= 18, "{jump:?}");
+    let after = flow(t);
+    let wet = before.iter().zip(&after).filter(|(b, _)| b[3] >= 1.0);
+    let (moved, count) =
+        wet.fold((0.0f64, 0u32), |(sum, n), (b, a)| (sum + (a[0] - b[0]).hypot(a[1] - b[1]) as f64, n + 1));
+    println!("nach dem Hänger im Mittel {:.4} Welt/s anders ({count} Texel)", moved / count as f64);
+    assert!(count > 0 && moved / (count as f64) < 0.05, "{moved} auf {count}");
+    // Danach im Takt weiter, ohne nachzuholen.
+    let mut steps = 0;
+    for _ in 0..30 {
+        now += 1.0 / 60.0;
+        steps += frame(t, now, 1.0 / 60.0).0.steps;
+    }
+    assert!((30..=108).contains(&steps), "{steps} Schritte in einer halben Sekunde");
+    // Ein Schalter, der neu belegt, kostet auch nur ein Bild ohne Schritte.
+    t.r.switches.set("water_foam_life", 3.0).unwrap();
+    assert_eq!(frame(t, now, 1.0 / 60.0).0.steps, 0);
+    // Zeit je Bild am Deckel gegen Stillstand, für das Protokoll.
+    let median = |mut v: Vec<f64>| {
+        v.sort_by(f64::total_cmp);
+        v[v.len() / 2]
+    };
+    let mut run = |step: f32| {
+        let frames: Vec<_> = (0..60)
+            .map(|_| {
+                now += step;
+                frame(t, now, step)
+            })
+            .skip(20)
+            .collect();
+        (frames[frames.len() - 1].0, median(frames.iter().map(|f| f.1).collect()))
+    };
+    let ((work, busy), (_, still)) = (run(0.1), run(0.0));
+    println!("{work:?}: {busy:.2} ms am Deckel, {still:.2} ms im Stand");
 }
 
 fn read_half(gpu: &Gpu, t: &wgpu::Texture) -> Vec<[f32; 4]> {

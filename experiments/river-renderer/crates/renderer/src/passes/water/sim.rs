@@ -5,9 +5,13 @@
 //! ist die Strömung frei; Reibung und eine schwache Bindung (`water_sim_bind`)
 //! halten Abfluss und Spiegel der Sim.
 //!
-//! Zeit: feste Schritte `DT` bis zur Zeit des Bilds. Springt sie (Start, Schalter,
-//! Einzelbild), läuft die Simulation `water_sim_warmup` Sekunden ein; ein Standbild
-//! hängt damit nur von seiner Zeit ab.
+//! Zeit: feste Schritte `DT` bis zur Zeit des Bilds, höchstens so viele, wie
+//! `water_sim_budget` erlaubt. Was darüber liegt, verfällt: die Uhr springt vor, der
+//! Zustand bleibt. Arbeit im Verhältnis zur Lücke dauerte länger als die Lücke und
+//! löste die nächste aus. Neues Bett und Start beginnen beim analytischen Feld und
+//! laufen von dort in Echtzeit. Ohne Deckel (0: Standbild, Film) läuft die Simulation
+//! dabei `water_sim_warmup` Sekunden im ersten Bild ein, und ein Bild hängt nur von
+//! seiner Zeit ab.
 
 use std::cell::Cell;
 
@@ -21,6 +25,8 @@ use crate::targets::HDR_FORMAT;
 
 /// Gegenstück `DT` in sim_common.wgsl.
 const DT: f64 = 1.0 / 180.0;
+/// Rückstand (s), den die Simulation höchstens aufholt.
+const MAX_LAG: f64 = 0.1;
 /// Schritte je Transport von Schaum und Farbe (1/60 s).
 const STEPS_PER_CARRY: u32 = 3;
 /// Zellen je Kachel und Größe von `struct Ground`.
@@ -48,6 +54,15 @@ pub struct Sim {
     /// Schaum und Farbstoffe; `carried` sagt, welche der beiden gilt.
     pub tracers: [wgpu::TextureView; 2],
     state: Cell<State>,
+    work: Cell<SimWork>,
+}
+
+/// Was die Simulation im letzten Bild gerechnet hat.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct SimWork {
+    pub steps: u32,
+    /// Kacheln je Schritt.
+    pub tiles: u32,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -221,7 +236,12 @@ impl Sim {
             flow,
             tracers,
             state: Default::default(),
+            work: Default::default(),
         }))
+    }
+
+    pub fn work(&self) -> SimWork {
+        self.work.get()
     }
 
     /// Welche der beiden `tracers` den aktuellen Stand hat.
@@ -233,10 +253,11 @@ impl Sim {
     pub fn record(&self, encoder: &mut wgpu::CommandEncoder, ctx: &FrameCtx, changed: bool) {
         let now = ctx.uniforms.time.x as f64;
         let mut s = self.state.get();
-        let gap = s.time.map(|t| now - t);
-        // Einlaufen läuft überall, danach nur, was zu sehen ist; der Rest steht
-        // und rechnet weiter, sobald er ins Bild kommt.
-        let restart = changed || !gap.is_some_and(|g| (-DT..1.0).contains(&g));
+        self.work.set(Default::default());
+        let budget = ctx.switches.get("water_sim_budget").max(0.0) as u32;
+        // Belegen und Einlaufen läuft überall, danach nur, was zu sehen ist; der Rest
+        // steht und rechnet weiter, sobald er ins Bild kommt.
+        let restart = changed || s.time.is_none_or(|t| now < t - DT);
         let active: Vec<u32> =
             (0..self.tiles.len() as u32).filter(|&k| restart || self.visible(&self.tiles[k as usize], ctx)).collect();
         if active.is_empty() {
@@ -245,9 +266,7 @@ impl Sim {
         ctx.queue.write_buffer(&self.active, 0, bytemuck::cast_slice(&active));
         let tiles = active.len() as u32;
         if restart {
-            let warmup = ctx.switches.get("water_sim_warmup").clamp(0.0, 30.0) as f64;
-            let start = now - warmup;
-            ctx.queue.write_buffer(&self.clock, 0, bytemuck::cast_slice(&[start as f32; 4]));
+            let warmup = if budget > 0 { 0.0 } else { ctx.switches.get("water_sim_warmup").clamp(0.0, 30.0) as f64 };
             ctx.queue.write_buffer(&self.carry_dt, 0, bytemuck::cast_slice(&[(DT * STEPS_PER_CARRY as f64) as f32; 4]));
             let mut pass = ctx.compute(encoder, "water/sim_start");
             pass.set_pipeline(&self.ground);
@@ -257,11 +276,13 @@ impl Sim {
             pass.set_bind_group(3, &self.carry_groups[0], &[]);
             pass.dispatch_workgroups(tiles, 1, 1);
             drop(pass);
-            s = State { time: Some(start), steps: 0, carried: 1 };
+            s = State { time: Some(now - warmup), steps: 0, carried: 1 };
         }
-        let mut time = s.time.unwrap_or(now);
+        let (start, steps) = plan(s.time.unwrap_or(now), now, tiles, budget);
+        // Die Uhr der GPU zählt in f32: jedes Bild neu gestellt, läuft sie nicht davon.
+        ctx.queue.write_buffer(&self.clock, 0, bytemuck::cast_slice(&[start as f32; 4]));
         let mut pass = ctx.compute(encoder, "water/sim");
-        while time + 0.5 * DT < now {
+        for _ in 0..steps {
             pass.set_bind_group(3, &self.core, &[]);
             for stage in &self.stages {
                 pass.set_pipeline(stage);
@@ -269,7 +290,6 @@ impl Sim {
             }
             pass.set_pipeline(&self.tick);
             pass.dispatch_workgroups(1, 1, 1);
-            time += DT;
             s.steps += 1;
             if s.steps.is_multiple_of(STEPS_PER_CARRY as u64) {
                 self.publish(&mut pass, tiles);
@@ -280,8 +300,9 @@ impl Sim {
             }
         }
         self.publish(&mut pass, tiles);
-        s.time = Some(time);
+        s.time = Some(start + steps as f64 * DT);
         self.state.set(s);
+        self.work.set(SimWork { steps, tiles });
     }
 
     fn publish(&self, pass: &mut wgpu::ComputePass<'_>, tiles: u32) {
@@ -301,6 +322,16 @@ impl Sim {
     }
 }
 
+/// Arbeit eines Bilds: Zeit, auf der es beginnt, und Zahl der Schritte. Schritte mal
+/// `tiles` bleiben unter `budget` (0 = ohne Deckel), einer ist es immer.
+fn plan(time: f64, now: f64, tiles: u32, budget: u32) -> (f64, u32) {
+    let (start, most) = match budget {
+        0 => (time, u32::MAX),
+        _ => (time.max(now - MAX_LAG), (budget / tiles.max(1)).max(1)),
+    };
+    (start, (((now - start) / DT).round().max(0.0) as u32).min(most))
+}
+
 fn storage(binding: u32, read_only: bool) -> wgpu::BindGroupLayoutEntry {
     wgpu::BindGroupLayoutEntry {
         binding,
@@ -311,5 +342,39 @@ fn storage(binding: u32, read_only: bool) -> wgpu::BindGroupLayoutEntry {
             min_binding_size: None,
         },
         count: None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Fährt Bilder der Länge `frame` ab; Ergebnis: höchste Arbeit je Bild und Rückstand.
+    fn run(frame: f64, tiles: u32, budget: u32) -> (u32, f64) {
+        let (mut time, mut now, mut most) = (0.0, 0.0, 0);
+        for _ in 0..200 {
+            now += frame;
+            let (start, steps) = plan(time, now, tiles, budget);
+            assert!(start >= time && steps >= 1, "die Uhr läuft vorwärts");
+            time = start + steps as f64 * DT;
+            most = most.max(steps * tiles);
+        }
+        (most, now - time)
+    }
+
+    #[test]
+    fn work_per_frame_is_bounded_however_long_the_gap() {
+        // Schnelle Bilder: jeder Schritt wird gerechnet.
+        let (work, lag) = run(1.0 / 60.0, 1000, 18_000);
+        assert!(work == 3000 && lag.abs() < DT, "{work} {lag}");
+        // Lange Bilder und volle Welt: gleiche Arbeit, der Rückstand wächst nicht.
+        for (frame, tiles) in [(0.05, 6000), (0.9, 100), (1.5, 6000), (30.0, 6000), (0.05, 12_000)] {
+            let (work, lag) = run(frame, tiles, 18_000);
+            assert!(work <= 18_000 && lag <= MAX_LAG + 1e-9, "{frame} s, {tiles} Kacheln: {work} {lag}");
+        }
+        // Ein Schritt bleibt auch, wo er den Deckel sprengt: sonst stünde das Wasser.
+        assert_eq!(plan(0.0, 1.0, 50_000, 18_000).1, 1);
+        // Ohne Deckel (Standbild, Film) läuft alles nach.
+        assert_eq!(plan(-8.0, 0.0, 12_000, 0), (-8.0, 1440));
     }
 }

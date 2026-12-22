@@ -37,6 +37,8 @@ pub fn run(args: &Args) -> anyhow::Result<()> {
         return window::run(args);
     }
     let (gpu, mut renderer, offscreen, lens) = crate::offscreen_renderer(args)?;
+    // Gemessen wird der Betrieb, also mit den Deckeln, die das Standbild weglässt.
+    renderer.switches = args.switches()?;
     let mut meter = Meter::new(args, &renderer, lens)?;
     while !meter.frame(&gpu, &mut renderer, &offscreen.view) {}
     meter.report(&gpu, &renderer, "offscreen, kein VSync", args.opt("json"))

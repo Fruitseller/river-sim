@@ -56,7 +56,7 @@ pub struct Passes {
     // light
     light: light::LightPass,
     // forward
-    water: water::WaterPass,
+    pub water: water::WaterPass,
     // air
     clouds: clouds::CloudPass,
     // post

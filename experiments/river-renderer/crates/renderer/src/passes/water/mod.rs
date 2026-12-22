@@ -4,7 +4,7 @@
 //! Oberfläche und `surface_out` für zeitliche Filter. Davor rechnet ein kleiner
 //! Rechen-Pass die Wellenkacheln des Bilds.
 
-mod sim;
+pub mod sim;
 mod spray;
 
 use wgpu::util::DeviceExt;
@@ -48,7 +48,16 @@ pub const SWITCHES: &[Switch] = &[
         doc: "Strömungssimulation (Flachwasser) statt nur analytischer Strömung",
     },
     Switch { name: "water_sim_bind", default: 0.10, doc: "Bindung der freien Strömung an das analytische Feld (1/s)" },
-    Switch { name: "water_sim_warmup", default: 8.0, doc: "Einlauf der Simulation vor dem ersten Bild (s)" },
+    Switch {
+        name: "water_sim_budget",
+        default: 18_000.0,
+        doc: "Deckel der Simulation: Schritte × Kacheln je Bild (rund 2 ms auf dem M4 Max), 0 = ohne",
+    },
+    Switch {
+        name: "water_sim_warmup",
+        default: 8.0,
+        doc: "Einlauf vor dem ersten Bild (s), nur ohne Deckel (Standbild, Film)",
+    },
     Switch { name: "water_spray", default: 1.0, doc: "Gischt an Fällen, Aufschlägen und Felsküsten (Stärke)" },
     Switch { name: "water_foam_life", default: 2.6, doc: "Lebensdauer des Schaums im Fluss (s)" },
     Switch { name: "water_swell", default: 1.0, doc: "Höhe der Dünung vor der Küste" },
@@ -176,7 +185,7 @@ impl WaterPass {
         // Bett und eigene Regler; alles andere lässt den Zustand weiterlaufen.
         let watched = [
             crate::fields::height::DEPENDS,
-            &["water_sim", "water_sim_bind", "water_sim_warmup", "water_foam_life", "water_swell"],
+            &["water_sim", "water_sim_bind", "water_sim_budget", "water_sim_warmup", "water_foam_life", "water_swell"],
         ]
         .concat();
         let surface_out = surface_target(device, init.targets);
@@ -192,6 +201,11 @@ impl WaterPass {
     /// z reaktiv 0…1, w Deckung (0 = kein Wasser, dann gilt `gb_motion`).
     pub fn surface_out(&self) -> &wgpu::TextureView {
         &self.surface_out
+    }
+
+    /// Was die Strömungssimulation im letzten Bild gerechnet hat.
+    pub fn sim_work(&self) -> sim::SimWork {
+        self.sim.as_ref().map(|s| s.work()).unwrap_or_default()
     }
 
     /// Zwischen `geometry` und `light`: malt Kies, Sand und Nässe in `gb_albedo`.
