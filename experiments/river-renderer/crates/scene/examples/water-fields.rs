@@ -1,7 +1,7 @@
 //! Zeiten und Prüfsummen von Gerinne und Aue: ein Umbau, der nichts ändern soll, lässt
 //! alle Summen stehen. Sie gelten je Maschine.
 //!
-//! `cargo run --release -p scene --example fields -- <export> [läufe]`
+//! `cargo run --release -p scene --example water-fields -- <export> [läufe]`
 
 use std::hash::{DefaultHasher, Hasher};
 use std::time::Instant;
@@ -10,7 +10,7 @@ use scene::channel::Params;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut args = std::env::args().skip(1);
-    let scene = scene::Scene::load(args.next().ok_or("Aufruf: fields <export> [läufe]")?)?;
+    let scene = scene::Scene::load(args.next().ok_or("Aufruf: water-fields <export> [läufe]")?)?;
     let runs: usize = args.next().map_or(Ok(5), |v| v.parse())?;
     let mut times = Vec::new();
     let mut result = None;
