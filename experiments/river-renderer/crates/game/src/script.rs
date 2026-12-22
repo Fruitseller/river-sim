@@ -33,8 +33,8 @@ enum Act {
     Approach(Cut),
     /// „Absenken" entlang des Durchlasses, über die Dauer der Phase.
     Dig(Cut),
-    /// Loslassen und langsam um den Durchlass schwenken.
-    Sweep,
+    /// Loslassen und zusehen.
+    Watch,
     Run,
     /// Zeitraffer mit diesem Tempo (J./s), Pinselkuppel aus.
     RunAt(f64),
@@ -227,9 +227,9 @@ impl Script {
             phase("Ansicht", Act::Approach(cut), Until::After(3.0)),
             Phase { shot: Some("01-vorher"), ..phase("vorher", Act::Nothing, Until::After(2.5)) },
             phase("Durchstich", Act::Dig(cut), Until::After(cut.seconds)),
-            phase("bis sichtbar", Act::Sweep, Until::Settled),
-            Phase { shot: Some("02-offen"), ..phase("offen", Act::Sweep, Until::After(3.0)) },
-            Phase { shot: Some("03-spaeter"), ..phase("später", Act::Sweep, Until::After(35.0)) },
+            phase("bis sichtbar", Act::Watch, Until::Settled),
+            Phase { shot: Some("02-offen"), ..phase("offen", Act::Watch, Until::After(3.0)) },
+            Phase { shot: Some("03-spaeter"), ..phase("später", Act::Watch, Until::After(20.0)) },
         ])
     }
 
@@ -279,13 +279,9 @@ impl Script {
             game.camera.turn(Vec2::new(60.0 * dt, 0.0));
             game.camera.zoom(12.0 * (t * 0.8).cos() * dt, 1.0);
         }
-        match p.act {
-            Act::Dig(cut) => {
-                let t = (self.since.elapsed().as_secs_f32() / cut.seconds).min(1.0);
-                game.aim = Some(cut.from.lerp(cut.to, t));
-            }
-            Act::Sweep => game.camera.turn(Vec2::new(16.0 * dt, 0.0)),
-            _ => {}
+        if let Act::Dig(cut) = p.act {
+            let t = (self.since.elapsed().as_secs_f32() / cut.seconds).min(1.0);
+            game.aim = Some(cut.from.lerp(cut.to, t));
         }
         let over = match p.until {
             Until::Ready => game.ready(),
@@ -404,7 +400,7 @@ impl Script {
                 game.invert = true;
                 game.begin_stroke();
             }
-            Act::Sweep => {
+            Act::Watch => {
                 game.end_stroke();
                 game.aim = None;
                 game.cursor = None;
