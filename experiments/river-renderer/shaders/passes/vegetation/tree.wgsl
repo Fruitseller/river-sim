@@ -24,13 +24,13 @@ struct VsIn {
     @location(3) normal_wind: vec4<f32>,
 }
 
+// Knapp halten: Millionen kleiner Dreiecke, jeder Wert mehr kostet messbar (README § Vegetation).
 struct VsOut {
     @builtin(position) pos: vec4<f32>,
-    @location(0) world: vec3<f32>,
-    @location(1) normal: vec3<f32>,
-    @location(2) color_ao: vec4<f32>,
-    @location(3) sway: vec3<f32>,                    // Weg seit dem Vorbild: Wind, Boden, Wachsen
-    @location(4) @interpolate(flat) id: u32,         // 0–7 Nummer, 8–15 Mesh, 24–27 Flags
+    @location(0) normal: vec3<f32>,
+    @location(1) color_ao: vec4<f32>,
+    @location(2) @interpolate(linear) motion: vec2<f32>,
+    @location(3) @interpolate(flat) id: u32,         // 0–7 Nummer, 8–15 Mesh, 24–27 Flags
 }
 
 @vertex
@@ -196,13 +196,14 @@ fn vs_main(in: VsIn, @builtin(instance_index) index: u32) -> VsOut {
     var o: VsOut;
     o.normal = normalize(normalize(vec3<f32>(m.x * cs.x + m.z * cs.y, m.y * length(cs), m.z * cs.x - m.x * cs.y))
         + vec3<f32>(WIND_DIR.x, 0.0, WIND_DIR.y) * sheen * select(0.35, 0.0, ground));
-    o.world = world;
     o.pos = veg_view_proj() * vec4<f32>(world, 1.0);
     ao = mix(1.0, ao, sw(SW_VEG_AO));
     // Himmelslicht dämpft der Licht-Pass (`surface_ao`); in die Albedo nur zum Vergleich.
     o.color_ao = vec4<f32>(albedo * select(1.0, ao, sw_on(SW_VEG_AO_BAKED)), ao);
+    // Weg seit dem Vorbild: Wind, Boden, Wachsen.
     let shift = unpack_moved(inst.copy);
-    o.sway = moved - moved_before + vec3<f32>(0.0, shift.x, 0.0) + inst.size * (1.0 - shift.y) * offset;
+    let way = moved - moved_before + vec3<f32>(0.0, shift.x, 0.0) + inst.size * (1.0 - shift.y) * offset;
+    o.motion = motion_between(world, world - way);
     o.id = (inst.extra >> 24u) | (mesh << 8u) | select(0u, 1u << 24u, leaf) | select(0u, 2u << 24u, ground)
         | select(0u, 4u << 24u, sheen > select(0.08, 0.30, ground));
     return o;
@@ -211,14 +212,15 @@ fn vs_main(in: VsIn, @builtin(instance_index) index: u32) -> VsOut {
 @fragment
 fn fs_main(in: VsOut) -> GBufferOut {
     let albedo = clamp(in.color_ao.rgb, vec3<f32>(0.0), vec3<f32>(1.0));
-    var s = geo_surface(in.world, in.normal, albedo, 0.75, CLASS_VEGETATION);
-    s.world_prev = in.world - in.sway;
+    var s = geo_surface(vec3<f32>(0.0), in.normal, albedo, 0.75, CLASS_VEGETATION);
     s.flags = in.id >> 24u;
     s.instance = (u32(round(clamp(in.color_ao.a, 0.0, 1.0) * 255.0)) << 16u) | (in.id & 255u);
     if (sw_on(SW_VEG_DEBUG)) {
         s.albedo = debug_color((in.id >> 8u) & 255u);
     }
-    return gbuffer_pack(s);
+    var o = gbuffer_pack(s);
+    o.motion = in.motion;
+    return o;
 }
 
 // Falschfarben: 1 Art, 2 Alter (Stufe); Bestands-Körper magenta.
