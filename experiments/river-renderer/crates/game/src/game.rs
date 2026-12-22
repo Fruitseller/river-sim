@@ -26,6 +26,8 @@ const STROKE_PAUSE: Duration = Duration::from_millis(250);
 /// So viele überholte Stände darf das Spiel hintereinander verwerfen. Wer pausenlos malt,
 /// sähe sonst nie Detail.
 const MAX_DROPPED: u32 = 2;
+/// So lange (s) muss die Kamera stehen, bis das Bild als ruhend gilt.
+const STILL: f32 = 0.3;
 /// GPU-Zeit je Bild für den nächsten Stand (ms).
 const SLICE_MS: f32 = 6.0;
 /// So viele Bilder nach einem Tausch gehören dem Licht, das den neuen Stand nachzieht:
@@ -154,6 +156,8 @@ pub struct Game {
     running: bool,
     /// Wann und in welchem gezeigten Jahr angehalten wurde, bis das Bild ruht.
     paused: Option<(Instant, f64)>,
+    /// Blick des letzten Bilds, und seit wann (s) er steht.
+    view: (glam::Mat4, f32),
     /// Zuletzt bestelltes Tempo der Simulation (J./s).
     sim_rate: f64,
     /// Schalterwert der Strömungssimulation bei stehender Welt.
@@ -210,6 +214,7 @@ impl Game {
             speed: 1,
             running: false,
             paused: None,
+            view: (glam::Mat4::ZERO, 0.0),
             sim_rate: 0.0,
             water_sim: 0.0,
         }
@@ -540,6 +545,18 @@ impl Game {
         let still = !rolling;
         let _ = s.renderer.switches.set("water_sim", if still { self.water_sim } else { 0.0 });
 
+        let view_now = camera.world_from_camera;
+        self.view = if view_now == self.view.0 { (view_now, self.view.1 + dt) } else { (view_now, 0.0) };
+        // Was steht, soll scharf sein; im Zeitraffer, in der Fahrt und im Strich zählt der Takt.
+        let still = !rolling && self.view.1 > STILL && self.settled();
+        if let Some(p) = &mut self.pace
+            && p.rest(still)
+        {
+            let g = p.governor();
+            let what = if still { "Ruhe" } else { "Bewegung" };
+            self.journal.write(&format!("Auflösung {}, Takt {:.1} ms ({what})", g.scale(), g.interval()));
+        }
+        let s = self.shown.as_mut().expect("eben geprüft");
         let started = Instant::now();
         s.renderer.set_scale(self.pace.as_ref().and_then(Pace::scale));
         s.renderer.render(&self.gpu, &camera, self.time, dt, view);
