@@ -39,3 +39,7 @@ required-features = ["bridge"]
 [[example]]
 name = "record"
 required-features = ["bridge"]
+
+[[example]]
+name = "dauer"
+required-features = ["bridge"]
