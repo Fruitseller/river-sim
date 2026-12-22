@@ -7,6 +7,7 @@
 
 mod brush;
 mod camera;
+mod clock;
 #[cfg(target_os = "macos")]
 mod events;
 mod game;
@@ -302,7 +303,7 @@ fn offscreen(options: &Options, out: &std::path::Path) -> anyhow::Result<()> {
                 Some(t) => t,
                 None => tick.insert(tick::Tick::start(out, SIZE[0], game.classes())?),
             };
-            tick.push(&offscreen.read(game.gpu()), game.year(), state, game.stroking(), game.glided())?;
+            tick.push(&offscreen.read(game.gpu()), game.shown_year(), state, game.stroking(), game.glided())?;
         }
         if options.clip && script.filming() {
             let film = match &mut film {

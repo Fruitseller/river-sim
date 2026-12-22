@@ -1,0 +1,314 @@
+//! Anzeigezeit: das Jahr, das zu sehen ist. Es wächst mit jedem Bild und springt nie, die
+//! Simulation läuft ihm voraus. Aus ihm folgen die gezeigten Höhen (zwischen zwei Takten der
+//! Simulation gemischt) und wie weit der gezeigte Weltstand aus dem vorigen hervorgegangen ist
+//! (`frame.settle`). So verteilt sich eine Übernahme über die ganze Strecke bis zur nächsten.
+//!
+//! Vorlauf: Ein Stand wird bestellt, sobald der vorige zu sehen ist, und braucht einen Umlauf
+//! (`cycle`) bis er fertig ist. Danach soll er noch einen Umlauf lang hervorgleiten. Die
+//! Anzeigezeit hält deshalb gut zwei Umläufe Abstand zur Simulation. Am Anfang des Zeitraffers
+//! läuft sie langsamer und die Simulation schneller, bis er da ist.
+//!
+//! Ein Pinselstrich wirkt in der Simulation, also in der Zukunft des Bilds. Sein Unterschied
+//! liegt sofort auf allen gepufferten Höhen und fällt weg, wo sie ihn selbst enthalten.
+
+use std::collections::VecDeque;
+use std::sync::Arc;
+
+/// Vorlauf der Simulation in Umläufen.
+const LEAD: f64 = 2.2;
+/// So träge (s) folgt die Anzeigezeit einem neuen Tempo.
+const EASE: f64 = 0.3;
+/// Auslaufen: Restweg durch diese Zeit (s) ist das Tempo.
+const BRAKE: f64 = 0.4;
+
+struct Frame {
+    year: f64,
+    heights: Arc<[f32]>,
+}
+
+/// Unterschied durch Striche, fehlt allen Höhen vor der Nummer `until`.
+struct Layer {
+    until: u64,
+    delta: Vec<f32>,
+}
+
+pub struct Clock {
+    now: f64,
+    /// Jahre je Sekunde, gerade jetzt.
+    speed: f64,
+    /// Höhen der Simulation, nach Jahr aufsteigend; die ersten beiden umfassen `now`.
+    frames: VecDeque<Frame>,
+    /// Nummer von `frames[0]`.
+    first: u64,
+    layers: Vec<Layer>,
+    /// Gezeigter Weltstand: sein Jahr, wie weit er hervorgekommen ist (0…1), wie lange (s) das
+    /// mindestens dauert, und ob mit weichen Enden.
+    state: f64,
+    progress: f64,
+    least: f64,
+    soft: bool,
+    /// So lange (s) braucht ein Stand von der Bestellung, bis er fertig ist.
+    cycle: f64,
+    /// Fehlt Vorlauf?
+    hungry: bool,
+    changed: bool,
+}
+
+impl Clock {
+    pub fn new(year: f64, heights: Arc<[f32]>) -> Clock {
+        Clock {
+            now: year,
+            speed: 0.0,
+            frames: VecDeque::from([Frame { year, heights }]),
+            first: 0,
+            layers: Vec::new(),
+            state: year,
+            progress: 1.0,
+            least: 1.0,
+            soft: false,
+            cycle: 3.0,
+            hungry: false,
+            changed: true,
+        }
+    }
+
+    /// Womit die Simulation laufen soll, wenn `rate` gewählt ist.
+    pub fn sim_rate(&mut self, rate: f64) -> f64 {
+        let lead = (self.last_year() - self.now) / (LEAD * rate * self.cycle);
+        self.hungry = if self.hungry { lead < 1.0 } else { lead < 0.6 };
+        if self.hungry { 2.0 * rate } else { rate }
+    }
+
+    pub fn now(&self) -> f64 {
+        self.now
+    }
+
+    /// Letzte Höhen der Simulation.
+    pub fn last(&self) -> &Arc<[f32]> {
+        &self.frames.back().expect("nie leer").heights
+    }
+
+    fn last_year(&self) -> f64 {
+        self.frames.back().expect("nie leer").year
+    }
+
+    /// Neue Höhen der Simulation. Zum selben Jahr hat sie ein Strich geändert.
+    pub fn push(&mut self, year: f64, heights: Arc<[f32]>) {
+        let number = self.first + self.frames.len() as u64;
+        let last = self.frames.back_mut().expect("nie leer");
+        if heights.len() != last.heights.len() {
+            return;
+        }
+        if year > last.year {
+            self.frames.push_back(Frame { year, heights });
+            return;
+        }
+        if self.layers.last().is_none_or(|l| l.until != number - 1) {
+            self.layers.push(Layer { until: number - 1, delta: vec![0.0; heights.len()] });
+        }
+        let delta = &mut self.layers.last_mut().expect("eben angelegt").delta;
+        for (d, (a, b)) in delta.iter_mut().zip(heights.iter().zip(last.heights.iter())) {
+            *d += a - b;
+        }
+        last.heights = heights;
+        self.changed = true;
+        self.forget();
+    }
+
+    /// Ein Bild weiter. `rate`: gewähltes Tempo (Jahre/s); läuft der Zeitraffer nicht, kommt die
+    /// Anzeigezeit beim Jahr des gezeigten Stands zur Ruhe: Dort steht er ohne Mischung.
+    pub fn step(&mut self, dt: f64, running: bool, rate: f64) {
+        let lead = self.last_year() - self.now;
+        let left = self.state - self.now;
+        let (target, most) = if running {
+            let want = LEAD * rate * self.cycle;
+            let off = ((lead - want) / want.max(1e-9)).clamp(-1.0, 1.0);
+            (rate * (1.0 + if off < 0.0 { 0.6 * off } else { off }), lead)
+        } else {
+            // Nach einem Strich in der Pause liegt sein Stand etwas in der Zukunft.
+            let rate = rate.max(left / self.least);
+            (rate, left.min(lead))
+        };
+        let target = target.min(most / BRAKE).max(if running || most <= 0.0 { 0.0 } else { 0.08 * rate });
+        self.speed += (target - self.speed) * (1.0 - (-dt / EASE).exp());
+        let moved = (self.speed * dt).clamp(0.0, most.max(0.0));
+        if moved > 0.0 {
+            self.now += moved;
+            self.changed = true;
+            self.forget();
+        } else if most <= 0.0 {
+            self.speed = 0.0;
+        }
+        let by_time = dt / self.least;
+        let by_year = if left > 0.0 { (1.0 - self.progress) * moved / left } else { by_time };
+        self.progress = (self.progress + by_year.min(by_time)).min(1.0);
+        if 1.0 - self.progress < 1e-6 {
+            self.progress = 1.0;
+        }
+    }
+
+    fn forget(&mut self) {
+        while self.frames.len() > 1 && self.frames[1].year <= self.now {
+            self.frames.pop_front();
+            self.first += 1;
+        }
+        self.layers.retain(|l| l.until > self.first);
+    }
+
+    /// Ein neuer Stand ist zu sehen, sein Jahr liegt im Zeitraffer in der Zukunft.
+    pub fn show(&mut self, year: f64, running: bool) {
+        self.state = year;
+        self.progress = 0.0;
+        self.soft = !running;
+        // Der neue Renderer kennt die Höhen noch nicht.
+        self.changed = true;
+        // Kam er zu spät, gleitet er trotzdem nicht hastig herein.
+        self.least = if running { 0.6 * self.cycle } else { 1.0 };
+    }
+
+    /// Wie lange (s) der letzte Stand von der Bestellung bis fertig brauchte.
+    pub fn took(&mut self, seconds: f64) {
+        self.cycle += 0.5 * (seconds.clamp(0.5, 12.0) - self.cycle);
+    }
+
+    /// `frame.settle`: 0 = noch der vorige Stand, 1 = ganz der gezeigte.
+    pub fn settle(&self) -> f32 {
+        let x = self.progress as f32;
+        if self.soft { x * x * (3.0 - 2.0 * x) } else { x }
+    }
+
+    pub fn settled(&self) -> bool {
+        self.progress >= 1.0
+    }
+
+    /// Ist die Anzeigezeit am gezeigten Stand vorbei? Dann trägt ihn nur noch die Grobform.
+    pub fn beyond(&self) -> bool {
+        self.now > self.state + 1e-6
+    }
+
+    /// Schreibt die gezeigten Höhen nach `out`, wenn sie sich geändert haben.
+    pub fn heights(&mut self, out: &mut Vec<f32>) -> bool {
+        if !std::mem::take(&mut self.changed) {
+            return false;
+        }
+        let a = &self.frames[0];
+        out.clear();
+        match self.frames.get(1) {
+            Some(b) => {
+                let s = ((self.now - a.year) / (b.year - a.year)).clamp(0.0, 1.0) as f32;
+                out.extend(a.heights.iter().zip(b.heights.iter()).map(|(a, b)| a + (b - a) * s));
+                for l in &self.layers {
+                    let share = if l.until > self.first + 1 { 1.0 } else { 1.0 - s };
+                    out.iter_mut().zip(&l.delta).for_each(|(h, d)| *h += d * share);
+                }
+            }
+            None => out.extend_from_slice(&a.heights),
+        }
+        true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn flat(h: f32) -> Arc<[f32]> {
+        vec![h; 4].into()
+    }
+
+    const DT: f64 = 1.0 / 60.0;
+
+    /// Simulation und Spiel im Kleinen: Höhe = Jahr / 1000, Takt 0,25 s, ein Stand braucht
+    /// `cycle` Sekunden. Liefert je Bild Jahr, Fortschritt und Höhe.
+    fn play(cycle: f64, rate: f64, seconds: f64) -> Vec<(f64, f32, f32)> {
+        let mut c = Clock::new(0.0, flat(0.0));
+        let (mut sim, mut tick, mut since, mut order, mut out) = (0.0, 0.0, 0.0, 0.0, Vec::new());
+        let mut path = Vec::new();
+        for _ in 0..(seconds / DT) as usize {
+            (tick, since) = (tick + DT, since + DT);
+            if tick >= 0.25 {
+                (sim, tick) = (sim + c.sim_rate(rate) * tick, 0.0);
+                c.push(sim, flat((sim / 1000.0) as f32));
+            }
+            c.step(DT, true, rate);
+            if since >= cycle && c.settled() {
+                c.show(order, true);
+                (since, order) = (0.0, sim);
+            } else if since < DT * 1.5 {
+                c.took(cycle);
+            }
+            c.heights(&mut out);
+            path.push((c.now(), c.settle(), out[0]));
+        }
+        path
+    }
+
+    /// Die Anzeigezeit springt nie und ruht nie, und die Höhe folgt ihr.
+    #[test]
+    fn the_shown_year_grows_every_frame() {
+        for (cycle, rate) in [(2.6, 60.0), (4.0, 60.0), (2.6, 30.0)] {
+            let path = play(cycle, rate, 60.0);
+            for w in path[60..].windows(2) {
+                let step = w[1].0 - w[0].0;
+                assert!(step > 0.2 * rate * DT && step < 2.1 * rate * DT, "{step} bei {}", w[0].0);
+                assert!((w[1].2 - (w[1].0 / 1000.0) as f32).abs() < 1e-4);
+            }
+            let late = &path[path.len() - 600..];
+            let mean = (late[599].0 - late[0].0) / (599.0 * DT);
+            assert!((mean / rate - 1.0).abs() < 0.1, "Tempo {mean} statt {rate}");
+        }
+    }
+
+    /// Eingeschwungen gleitet jeder Stand fast die ganze Strecke bis zum nächsten.
+    #[test]
+    fn a_state_glides_until_the_next_one() {
+        let path = play(2.6, 60.0, 90.0);
+        let late = &path[path.len() - 1800..];
+        let resting = late.iter().filter(|p| p.1 >= 1.0).count();
+        assert!(resting < 1800 / 20, "{resting} von 1800 Bildern ohne Bewegung");
+        let most = late.windows(2).map(|w| w[1].1 - w[0].1).fold(0.0, f32::max);
+        assert!(most < 2.5 * DT as f32 / 2.6, "größter Schritt {most}");
+    }
+
+    /// Ein Strich liegt sofort auf dem Bild, auch wenn die Simulation weit voraus ist, und
+    /// bleibt stehen, während die Anzeigezeit an ihm vorbeizieht.
+    #[test]
+    fn a_stroke_shows_at_once_and_stays() {
+        let mut c = Clock::new(0.0, flat(1.0));
+        let mut out = Vec::new();
+        (1..=20).for_each(|k| c.push(k as f64 * 15.0, flat(1.0)));
+        (0..60).for_each(|_| c.step(DT, true, 60.0));
+        assert!(c.heights(&mut out) && out[0] == 1.0);
+        c.push(300.0, flat(1.5));
+        c.push(300.0, flat(2.0));
+        assert!(c.heights(&mut out) && (out[0] - 2.0).abs() < 1e-6, "{}", out[0]);
+        (21..=60).for_each(|k| c.push(k as f64 * 15.0, flat(2.0)));
+        while c.now() < 400.0 {
+            c.step(DT, true, 60.0);
+            c.heights(&mut out);
+            assert!((out[0] - 2.0).abs() < 1e-5, "{} im Jahr {}", out[0], c.now());
+        }
+        assert!(c.layers.is_empty());
+    }
+
+    /// In der Pause läuft sie beim gezeigten Stand aus und bleibt dort stehen.
+    #[test]
+    fn a_pause_ends_on_the_shown_state() {
+        let mut c = Clock::new(0.0, flat(0.0));
+        (1..=40).for_each(|k| c.push(k as f64 * 15.0, flat(k as f32)));
+        c.show(200.0, true);
+        (0..60).for_each(|_| c.step(DT, true, 60.0));
+        let mut last = c.now();
+        for _ in 0..600 {
+            c.step(DT, false, 60.0);
+            assert!(c.now() >= last && c.now() <= 200.0);
+            last = c.now();
+        }
+        assert!(c.settled() && !c.beyond() && (c.now() - 200.0).abs() < 1e-6, "{}", c.now());
+        // Ein Strich in der Pause: Sein Stand liegt am Ende des Vorlaufs, hier 400 Jahre, und
+        // kommt in rund 3 s.
+        c.show(600.0, false);
+        (0..200).for_each(|_| c.step(DT, false, 60.0));
+        assert!(c.settled() && (c.now() - 600.0).abs() < 1e-3, "{} {}", c.now(), c.settle());
+    }
+}

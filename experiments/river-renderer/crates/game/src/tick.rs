@@ -37,17 +37,27 @@ impl Tick {
         let file = |name| anyhow::Ok(std::io::BufWriter::new(std::fs::File::create(out.join(name))?));
         let mut csv = file("kurve.csv")?;
         writeln!(csv, "sekunde,jahr,stand,strich,settle,land3,land8,land_mittel,wasser3,wasser8,wasser_mittel,land18")?;
-        let mask = image::GrayImage::from_raw(width, classes.len() as u32 / width, classes.iter().map(|c| c * 100).collect());
+        let mask =
+            image::GrayImage::from_raw(width, classes.len() as u32 / width, classes.iter().map(|c| c * 100).collect());
         mask.expect("Bildgröße").save(out.join("klassen.png"))?;
         let blocks = file("bloecke.u16")?;
-        Ok(Tick { csv, blocks, width: width as usize, classes, last: Vec::new(), coarse: Vec::new(), started: Instant::now() })
+        Ok(Tick {
+            csv,
+            blocks,
+            width: width as usize,
+            classes,
+            last: Vec::new(),
+            coarse: Vec::new(),
+            started: Instant::now(),
+        })
     }
 
     /// Ein fertiges Bild. `state` zählt die Übernahmen vor ihm: Steigt er, ist es ein Tausch-Bild.
     pub fn push(&mut self, rgba: &[u8], year: f64, state: usize, stroke: bool, settle: f32) -> anyhow::Result<()> {
         let luma = |p: &[u8]| 0.2126 * p[0] as f32 + 0.7152 * p[1] as f32 + 0.0722 * p[2] as f32;
         let now: Vec<f32> = rgba.chunks_exact(4).map(luma).collect();
-        let mut line = format!("{:.4},{year:.2},{state},{},{settle:.4}", self.started.elapsed().as_secs_f64(), stroke as u8);
+        let mut line =
+            format!("{:.4},{year:.2},{state},{},{settle:.4}", self.started.elapsed().as_secs_f64(), stroke as u8);
         for class in [LAND, WATER] {
             let (mut n, mut over, mut sum) = (0u32, [0u32; 2], 0.0f64);
             for ((a, b), _) in now.iter().zip(&self.last).zip(&self.classes).filter(|(_, c)| **c == class) {

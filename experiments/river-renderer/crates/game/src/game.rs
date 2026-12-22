@@ -13,6 +13,7 @@ use sim::{Command, Dab, Packet, Stamp, Tool, Trigger, WorldSource};
 
 use crate::brush::Brush;
 use crate::camera::{Drive, GameCamera, PRESETS};
+use crate::clock::Clock;
 use crate::journal::Journal;
 use crate::takeover::{Built, Log, Worker};
 
@@ -20,8 +21,6 @@ use crate::takeover::{Built, Log, Worker};
 const SPEEDS: [f64; 3] = [10.0, 30.0, 60.0];
 /// Kleinster Radius rund vier Sim-Zellen, anders als in Godot (3).
 const RADIUS: std::ops::RangeInclusive<f32> = 0.6..=30.0;
-/// Takt der Simulation im Zeitraffer (s): So lange gleitet das Gelände auf den neuen Stand.
-const TICK: f32 = 0.25;
 /// So lange nach einem Strich wartet das volle Detail auf den nächsten.
 const STROKE_PAUSE: Duration = Duration::from_millis(250);
 /// So viele überholte Stände darf das Spiel hintereinander verwerfen. Wer pausenlos malt,
@@ -29,8 +28,6 @@ const STROKE_PAUSE: Duration = Duration::from_millis(250);
 const MAX_DROPPED: u32 = 2;
 /// GPU-Zeit je Bild für den nächsten Stand (ms).
 const SLICE_MS: f32 = 6.0;
-/// So lange (s) gleitet ein neuer Stand nach einem Strich aus dem alten hervor.
-const SETTLE: f32 = 1.0;
 /// So viele Bilder nach einem Tausch gehören dem Licht, das den neuen Stand nachzieht:
 /// 14 bei der Vorgabe 4 von `light_budget` (ms je Bild), mehr bei kleinerem Budget.
 fn light_frames(budget: f32) -> u32 {
@@ -62,34 +59,20 @@ struct Shown {
     renderer: Renderer,
     /// Gezeigte Fläche samt Verschiebung, für Zeiger, Pinselrand und Kamera.
     ground: Ground,
-    /// Gezeigte Sim-Höhen, gleiten auf `goal` zu.
+    /// Gezeigtes Jahr; daraus folgen `heights` (Sim-Höhen) und der Übergang des Stands.
+    clock: Clock,
     heights: Vec<f32>,
-    goal: Arc<[f32]>,
-    /// Rest des Gleitens (s), 0 = angekommen.
-    glide: f32,
 }
 
 impl Shown {
-    /// Schnelles Paket: im Strich sofort, im Zeitraffer über einen Takt gleitend.
-    fn aim_at(&mut self, heights: Arc<[f32]>, glide: f32) {
-        if heights.len() == self.heights.len() {
-            (self.goal, self.glide) = (heights, glide.max(1e-6));
+    /// Bringt Renderer und Fläche auf das gezeigte Jahr; `fresh` = der Renderer ist neu.
+    fn follow(&mut self, fresh: bool) {
+        self.renderer.settle_at = Some(self.clock.settle());
+        if self.clock.heights(&mut self.heights) || fresh {
+            let scale = self.renderer.scene().manifest.world.height_scale;
+            self.renderer.set_heights(&self.heights);
+            self.ground.set_heights(&self.heights, scale);
         }
-    }
-
-    /// Ein Bild weiter; `fresh` = der Renderer kennt die Verschiebung noch nicht.
-    fn advance(&mut self, dt: f32, fresh: bool) {
-        if self.glide <= 0.0 && !fresh {
-            return;
-        }
-        if self.glide > 0.0 {
-            let k = (dt / self.glide).min(1.0);
-            self.heights.iter_mut().zip(self.goal.iter()).for_each(|(h, to)| *h += (to - *h) * k);
-            self.glide = if k < 1.0 { self.glide - dt } else { 0.0 };
-        }
-        let scale = self.renderer.scene().manifest.world.height_scale;
-        self.renderer.set_heights(&self.heights);
-        self.ground.set_heights(&self.heights, scale);
     }
 }
 
@@ -130,11 +113,12 @@ pub struct Game {
     prepared: bool,
     /// Scheiben, die er schon hatte.
     slices: u32,
-    /// Wann der gezeigte Stand kam und wie lange (s) im Zeitraffer der nächste danach brauchte.
+    /// Wann der gezeigte Stand kam.
     swapped: Instant,
-    cycle: f32,
     /// Bilder seit dem letzten Tausch.
     since_swap: u32,
+    /// Der gezeigte Stand ist ganz da, der nächste noch nicht fertig.
+    late: bool,
     last_stroke: Option<LastStroke>,
     water: Option<StrokeWater>,
     /// Überholte Bauten hintereinander, s. `outdated`.
@@ -168,6 +152,8 @@ pub struct Game {
     radius: f32,
     speed: usize,
     running: bool,
+    /// Zuletzt bestelltes Tempo der Simulation (J./s).
+    sim_rate: f64,
     /// Schalterwert der Strömungssimulation bei stehender Welt.
     water_sim: f32,
 }
@@ -197,8 +183,8 @@ impl Game {
             prepared: false,
             slices: 0,
             swapped: Instant::now(),
-            cycle: SETTLE,
             since_swap: 0,
+            late: false,
             last_stroke: None,
             water: None,
             dropped: 0,
@@ -221,6 +207,7 @@ impl Game {
             radius: 10.0,
             speed: 1,
             running: false,
+            sim_rate: 0.0,
             water_sim: 0.0,
         }
     }
@@ -273,6 +260,11 @@ impl Game {
         self.latest.map_or(0.0, |l| l.year)
     }
 
+    /// Gezeigtes Jahr, im Zeitraffer hinter der Simulation.
+    pub fn shown_year(&self) -> f64 {
+        self.shown.as_ref().map_or(0.0, |s| s.clock.now())
+    }
+
     /// Nummer der Welt in der Simulation, 0 = noch keine.
     pub fn world(&self) -> u32 {
         self.latest.map_or(0, |l| l.world)
@@ -302,11 +294,20 @@ impl Game {
 
     /// Zeigt das Bild den neuesten Stand, und rechnet niemand mehr?
     pub fn settled(&self) -> bool {
-        !self.busy() && self.shown.as_ref().map(|s| s.stamp) == self.latest
+        !self.stroke && self.shown.as_ref().is_some_and(|s| s.clock.settled()) && !self.behind()
     }
 
     pub fn failure(&self) -> Option<&str> {
         self.failed.as_deref()
+    }
+
+    /// Fehlt dem Bild etwas? Im Zeitraffer immer der nächste Stand. In der Pause bleibt der
+    /// gezeigte stehen, auch wenn die Simulation im Vorlauf schon weiter ist, bis ein Strich
+    /// ihn ändert.
+    fn behind(&self) -> bool {
+        self.shown.as_ref().is_some_and(|s| {
+            Some(s.stamp) != self.latest && (self.running || s.clock.beyond() || self.outdated(&s.stamp))
+        })
     }
 
     fn busy(&self) -> bool {
@@ -315,7 +316,17 @@ impl Game {
 
     pub fn set_running(&mut self, on: bool) {
         self.running = on;
-        self.source.send(Command::Rate(if on { SPEEDS[self.speed] } else { 0.0 }));
+        self.feed();
+    }
+
+    /// Hält die Simulation im Vorlauf der Anzeigezeit.
+    fn feed(&mut self) {
+        let rate = SPEEDS[self.speed];
+        let ahead = self.shown.as_mut().map_or(rate, |s| s.clock.sim_rate(rate));
+        let rate = if self.running { ahead } else { 0.0 };
+        if std::mem::replace(&mut self.sim_rate, rate) != rate {
+            self.source.send(Command::Rate(rate));
+        }
     }
 
     /// Tempo aus `SPEEDS`, das `rate` am nächsten liegt.
@@ -449,14 +460,11 @@ impl Game {
         if let Some((text, _)) = self.notice.as_ref().filter(|n| n.1.elapsed().as_secs() < 8) {
             return format!("RiverSim | Fehler: {text}");
         }
-        let year = self.latest.map_or(s.stamp.year, |l| l.year);
         let speed = SPEEDS[self.speed];
         let state = if self.running { format!("{speed} J./s") } else { format!("Pause ({speed} J./s)") };
-        let behind = if self.busy() { ", neuer Stand entsteht" } else { "" };
-        format!(
-            "RiverSim | Jahr {year:.0} (Bild: {:.0}{behind}) | {state} | Pinsel {:.1} | {frame_ms:.1} ms",
-            s.stamp.year, self.radius
-        )
+        let behind = if !self.running && self.behind() { " | neuer Stand entsteht" } else { "" };
+        let (year, radius) = (s.clock.now(), self.radius);
+        format!("RiverSim | Jahr {year:.0} | {state}{behind} | Pinsel {radius:.1} | {frame_ms:.1} ms")
     }
 
     /// Das Fenster ist verdeckt, es gibt kein Bild.
@@ -473,6 +481,7 @@ impl Game {
         let since = Instant::now();
         self.receive();
         self.journal.stage("Pakete und Tausch", since.elapsed());
+        self.feed();
         self.write_log();
         let dt = gap.as_secs_f32().min(MAX_DT);
         if self.stroke {
@@ -484,7 +493,13 @@ impl Game {
             return;
         };
         self.time += dt;
-        s.advance(dt, false);
+        s.clock.step(dt.into(), self.running, SPEEDS[self.speed]);
+        s.follow(false);
+        let late = self.running && s.clock.settled() && !self.prepared;
+        if late && !std::mem::replace(&mut self.late, late) {
+            self.journal.event("Anzeigezeit ohne nächsten Stand");
+        }
+        self.late = late;
         self.camera.step(self.drive, &s.ground, dt);
         let camera = self.camera.camera(&s.ground);
         // Wie Godot: im Zeitraffer nur während des Strichs.
@@ -549,10 +564,10 @@ impl Game {
                     if let Some(s) = self.shown.as_mut().filter(|s| s.stamp.world == stamp.world) {
                         if trigger == Trigger::Stroke || (trigger == Trigger::Settled && ended) {
                             let scale = s.renderer.scene().manifest.world.height_scale;
-                            add_cut(&mut self.cut, &s.goal, &heights, scale);
+                            add_cut(&mut self.cut, s.clock.last(), &heights, scale);
                         }
                         let shape = heights.clone();
-                        s.aim_at(heights, if trigger == Trigger::Timelapse { TICK } else { 0.0 });
+                        s.clock.push(stamp.year, heights);
                         if let Some(filled) = filled {
                             let water = StrokeWater { stamp, heights: shape, filled, fields };
                             water.show(&mut s.renderer, self.time);
@@ -621,8 +636,7 @@ impl Game {
             self.install(b);
         }
         let resting = !self.stroke && self.last_stroke.is_none_or(|l| l.ended.elapsed() >= STROKE_PAUSE);
-        let behind = self.shown.as_ref().is_some_and(|s| Some(s.stamp) != self.latest);
-        if behind && resting && !self.busy() && self.failed.is_none() {
+        if self.behind() && resting && !self.busy() && self.failed.is_none() {
             self.requested = true;
             self.source.send(Command::RequestFull);
         }
@@ -642,7 +656,9 @@ impl Game {
             self.worker.retire(b.renderer);
             return;
         }
-        if self.outdated(&b.stamp) && self.dropped < MAX_DROPPED {
+        // Im Zeitraffer trägt die Grobform den Strich, bis ein Stand ihn enthält: Verworfene
+        // Stände ließen das Bild dort stehen.
+        if !self.running && self.outdated(&b.stamp) && self.dropped < MAX_DROPPED {
             self.dropped += 1;
             self.discard(b);
             return;
@@ -653,12 +669,13 @@ impl Game {
             self.journal.stage("Scheibe", since.elapsed());
             self.slices += 1;
             self.journal.event(format!("Scheibe {}", self.slices));
-            if self.prepared && self.running {
-                self.cycle = self.swapped.elapsed().as_secs_f32();
+            if let Some(s) = self.shown.as_mut().filter(|_| self.prepared && self.running) {
+                s.clock.took(self.swapped.elapsed().as_secs_f64());
             }
         }
         // Nie zwei Übergänge zugleich.
-        if self.prepared && self.shown.as_ref().is_none_or(|s| s.renderer.settled()) {
+        let due = self.behind() && self.shown.as_ref().is_none_or(|s| s.renderer.settled());
+        if self.prepared && due {
             self.install(b);
         } else {
             self.ready = Some(b);
@@ -694,13 +711,11 @@ impl Game {
             None if std::env::var_os("RR_GPU_TIMES").is_some_and(|v| v == "0") => None,
             None => GpuTimer::new(&self.gpu.device, &self.gpu.queue),
         };
-        let mut shape = None;
+        let mut clock = None;
         if let Some(old) = self.shown.take() {
-            shape = Some((old.stamp.world, old.heights, old.goal, old.glide));
             if old.stamp.world == b.stamp.world {
-                // Im Zeitraffer gleitet es fast durchgehend, aber kein Stand wartet darauf.
-                b.renderer.settle_seconds = if self.running { (0.9 * self.cycle).clamp(0.3, 4.0) } else { SETTLE };
                 b.renderer.continue_from(&old.renderer);
+                clock = Some(old.clock);
             }
             b.renderer.focus = old.renderer.focus;
             self.worker.retire(old.renderer);
@@ -709,13 +724,19 @@ impl Game {
         let stroke = self.waiting.take_if(visible).and_then(|w| Some((w.begun, w.ended?)));
         self.log.installed(&b, started.elapsed(), stroke);
         self.camera.set_world(b.renderer.scene().manifest.world.world_size);
-        // Die Grobform bleibt beim Tausch stehen: Der neue Stand beginnt mit den gezeigten Höhen.
-        let base = b.renderer.scene().buffer("heights").and_then(|h| h.f32s()).unwrap_or_default();
-        let same = shape.filter(|(world, h, _, _)| *world == b.stamp.world && h.len() == base.len());
-        let fresh = || (b.stamp.world, base.clone(), base.into(), 0.0);
-        let (_, heights, goal, glide) = same.unwrap_or_else(fresh);
-        let mut shown = Shown { stamp: b.stamp, renderer: b.renderer, ground: b.ground, heights, goal, glide };
-        shown.advance(0.0, true);
+        // Die Grobform bleibt beim Tausch stehen: Das gezeigte Jahr läuft einfach weiter.
+        let clock = match clock {
+            Some(mut c) => {
+                c.show(b.stamp.year, self.running);
+                c
+            }
+            None => {
+                let base = b.renderer.scene().buffer("heights").and_then(|h| h.f32s()).unwrap_or_default();
+                Clock::new(b.stamp.year, base.into())
+            }
+        };
+        let mut shown = Shown { stamp: b.stamp, renderer: b.renderer, ground: b.ground, clock, heights: Vec::new() };
+        shown.follow(true);
         // Fehlt dem neuen Stand der letzte Strich, bekommt er dessen Wasserlauf noch einmal.
         self.water =
             self.water.take().filter(|w| w.stamp.world == shown.stamp.world && w.stamp.state > shown.stamp.state);

@@ -111,6 +111,8 @@ pub struct Renderer {
     /// Dauer des Übergangs (s), 0 = harter Wechsel.
     pub settle_seconds: f32,
     live: fields::live::Live,
+    /// Fortschritt des Übergangs (0…1), wenn das Spiel ihn führt; `None` = nach `settle_seconds`.
+    pub settle_at: Option<f32>,
     targets: Targets,
     passes: passes::Passes,
     output_format: wgpu::TextureFormat,
@@ -197,6 +199,7 @@ impl Renderer {
             settle: [1.0; 2],
             settle_seconds: 1.0,
             live,
+            settle_at: None,
             scene,
             switches,
             shaders,
@@ -666,7 +669,10 @@ impl Renderer {
         self.lift.update(&gpu.queue, std::mem::take(&mut self.lift_changed));
         self.live.update(&gpu.queue);
         // Weich an beiden Enden.
-        let settle = self.settle[0] * self.settle[0] * (3.0 - 2.0 * self.settle[0]);
+        let settle = match self.settle_at {
+            Some(x) if self.settle != [1.0; 2] => x.clamp(self.settle[1].min(1.0), 1.0),
+            _ => self.settle[0] * self.settle[0] * (3.0 - 2.0 * self.settle[0]),
+        };
         let hold = self.switches.get("settle_hold");
         let [now, before] = if hold < 1.0 { [hold; 2] } else { [settle, self.settle[1]] };
         let most = if self.switches.on("lift") { self.lift.most() } else { 0.0 };
@@ -718,7 +724,8 @@ impl Renderer {
         self.seen = self.fields_state.clone();
         self.prev_view_proj = Some(uniforms.view_proj_stable);
         self.uniforms = uniforms;
-        self.settle = [(self.settle[0] + dt / self.settle_seconds.max(1e-3)).min(1.0), settle];
+        let next = (self.settle[0] + dt / self.settle_seconds.max(1e-3)).min(1.0);
+        self.settle = [if self.settle_at.is_some() { settle } else { next }, settle];
         self.frame_index = self.frame_index.wrapping_add(1);
         self.accumulated = self.accumulated.map(|k| k + 1);
         submission
