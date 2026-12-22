@@ -58,6 +58,11 @@ fields → geometry → light → Kopie scene_color/scene_depth → forward → 
 Alles bis `air` läuft in interner Auflösung (`render_scale`, Vorgabe 0,67 je
 Achse), `post` rechnet in Ausgabegröße (README § Bild über die Zeit).
 
+Im Spiel (und im Viewer-Fenster mit VSync) regelt `renderer/src/pace.rs` diese Auflösung nach
+der GPU-Zeit und hält den Abstand der Bilder fest: 60 Bilder/s, wo die GPU das schafft, sonst
+ruhig 40. `dyn_scale=0` schaltet das ab, `dyn_min` ist die kleinste Auflösung. Ein Wechsel
+behält den Verlauf von TAAU und Wolken und lässt die Detailstufen stehen.
+
 | Ziel | Format | Inhalt |
 | --- | --- | --- |
 | Tiefe | Depth32Float, Reverse-Z | gelöscht 0 = fern |

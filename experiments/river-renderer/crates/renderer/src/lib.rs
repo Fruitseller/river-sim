@@ -57,6 +57,11 @@ pub fn default_switches() -> Switches {
             default: 1.0,
             doc: "im Fenster mit VSync: Auflösung und Bildtakt nach der GPU-Zeit regeln (pace.rs), 0 = fest",
         },
+        switches::Switch {
+            name: "dyn_min",
+            default: 0.5,
+            doc: "kleinste geregelte Auflösung je Achse, wirkt beim Start (0,58 = schärfer, dafür eher 40 Bilder/s)",
+        },
     ]];
     Switches::new(&[FRAME, fields::SWITCHES, passes::SWITCHES].concat())
 }
@@ -405,7 +410,10 @@ impl Renderer {
     }
 
     /// Löst `old` ab, einen Stand derselben Welt, unmittelbar vor dem ersten eigenen `render`.
-    /// `old` rechnet danach nichts mehr.
+    /// `old` rechnet danach nichts mehr und wird nur EINMAL abgelöst: Der Nachfolger schreibt in
+    /// den Verläufen von `old` weiter, ein zweiter erbte, was der erste dort hinterließ.
+    /// Nachfolger baut man in `pool::Pool::scope`, sonst fehlt ihnen das Licht von `old`, und das
+    /// erste Bild rechnet es am Stück.
     ///
     /// - Das Gelände beginnt mit der Form, die `old` zeigte, und gleitet in `settle_seconds` in
     ///   die eigene. Dafür muss der Stand mit `carry` von `old` gebaut sein, sonst wechselt die

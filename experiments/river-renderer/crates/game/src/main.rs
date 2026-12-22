@@ -435,7 +435,8 @@ impl State {
             let id = monitor.map(|m| winit::platform::macos::MonitorHandleExtMacOS::native_id(&m));
             #[cfg(not(target_os = "macos"))]
             let id = None;
-            game.pace = Some(renderer::pace::Pace::new(id, hertz, options.switches.on("dyn_scale")));
+            let set = &options.switches;
+            game.pace = Some(renderer::pace::Pace::new(id, hertz, set.on("dyn_scale"), set.get("dyn_min")));
         }
         Ok(State {
             window,

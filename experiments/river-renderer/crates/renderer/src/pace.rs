@@ -50,6 +50,8 @@ pub struct Governor {
     stages: [f64; 2],
     stage: usize,
     scale: usize,
+    /// Kleinste erlaubte Auflösung, Stelle in `SCALES`.
+    least: usize,
     mean: Option<f64>,
     blind: u32,
     /// Seit wann es zu langsam ist, und seit wann eine bessere Wahl passte (s).
@@ -68,13 +70,16 @@ pub struct Governor {
 }
 
 impl Governor {
-    /// `period` = Takt des Schirms (ms).
-    pub fn new(period: f64) -> Governor {
+    /// `period` = Takt des Schirms (ms), `least` = kleinste Auflösung je Achse (`dyn_min`); es
+    /// gilt die nächste Stufe darüber.
+    pub fn new(period: f64, least: f32) -> Governor {
+        let least = SCALES.iter().position(|s| *s >= least - 1e-3).unwrap_or(SCALES.len() - 1);
         let fast = (FAST_MS / period).ceil().max(1.0);
         Governor {
             stages: [fast * period, (fast + 1.0) * period],
             stage: 0,
-            scale: FIRST,
+            scale: FIRST.max(least),
+            least,
             mean: None,
             blind: 0,
             slow: None,
@@ -102,7 +107,7 @@ impl Governor {
             Some(before) if ms <= 0.0 => before,
             _ => {
                 self.before = Some((self.stage, self.scale));
-                let fits = |stage: usize| self.predict(mean, 0) <= self.room(stage);
+                let fits = |stage: usize| self.predict(mean, self.least) <= self.room(stage);
                 let stage = if self.stage == 0 && fits(0) { 0 } else { 1 };
                 (stage, self.best(mean, stage).min(self.scale))
             }
@@ -140,7 +145,7 @@ impl Governor {
     /// Größte Auflösung, die in die Stufe passt.
     fn best(&self, mean: f64, stage: usize) -> usize {
         let room = self.room(stage);
-        (0..SCALES.len()).rev().find(|&k| self.predict(mean, k) <= room).unwrap_or(0)
+        (self.least..SCALES.len()).rev().find(|&k| self.predict(mean, k) <= room).unwrap_or(self.least)
     }
 
     /// GPU-Zeit eines Bilds (ms), gemessen bei `now` (s). `true` = Auflösung oder Stufe neu.
@@ -167,12 +172,12 @@ impl Governor {
         let tight = since(&mut self.slow, mean > limit);
         if tight > 0.0 {
             self.roomy = None;
-            if self.scale > 0 && tight >= DOWN_AFTER {
+            if self.scale > self.least && tight >= DOWN_AFTER {
                 let to = self.best(mean, self.stage).min(self.scale - 1);
                 return self.change(self.stage, to, mean, now, false);
             }
             // Auch die kleinste Auflösung reicht nicht: lieber fest langsamer als wechselnd.
-            if self.stage == 0 && self.scale == 0 && tight >= SLOWER_AFTER {
+            if self.stage == 0 && self.scale == self.least && tight >= SLOWER_AFTER {
                 let to = self.best(mean, 1);
                 return self.change(1, to, mean, now, false);
             }
@@ -183,7 +188,7 @@ impl Governor {
             return false;
         }
         // Zurück auf die schnelle Stufe mit Luft, sonst eine Auflösung höher.
-        let faster = self.stage == 1 && self.predict(mean, 0) <= self.room(0) - 0.3;
+        let faster = self.stage == 1 && self.predict(mean, self.least) <= self.room(0) - 0.3;
         let sharper = self.scale + 1 < SCALES.len() && self.predict(mean, self.scale + 1) <= self.room(self.stage);
         let roomy = since(&mut self.roomy, faster || sharper);
         if faster && roomy >= FASTER_AFTER * self.patience[1] {
@@ -235,12 +240,12 @@ pub struct Pace {
 
 impl Pace {
     /// `display`: Kennung des Schirms (`CGDirectDisplayID`), `hertz` seine Bildrate. `on` =
-    /// Schalter `dyn_scale`; ausgeschaltet zählt `Pace` nur mit.
-    pub fn new(display: Option<u32>, hertz: f64, on: bool) -> Pace {
+    /// Schalter `dyn_scale`; ausgeschaltet zählt `Pace` nur mit. `least` = `dyn_min`.
+    pub fn new(display: Option<u32>, hertz: f64, on: bool, least: f32) -> Pace {
         let clock = clock::Clock::start(display);
         let period = 1e9 / hertz.clamp(24.0, 500.0);
         Pace {
-            governor: Governor::new(period * 1e-6),
+            governor: Governor::new(period * 1e-6, least),
             clock,
             period,
             on,
@@ -541,7 +546,7 @@ mod tests {
 
     #[test]
     fn settles_below_the_stage_and_stays() {
-        let mut g = Governor::new(HZ120);
+        let mut g = Governor::new(HZ120, 0.5);
         let changes = run(&mut g, 60.0, gpu(18.0));
         assert!((g.interval() - 2.0 * HZ120).abs() < 1e-9, "60 Bilder/s");
         let ms = gpu(18.0)(0.0, g.scale() as f64);
@@ -552,7 +557,7 @@ mod tests {
 
     #[test]
     fn a_hopeless_load_takes_the_slow_stage_for_good() {
-        let mut g = Governor::new(HZ120);
+        let mut g = Governor::new(HZ120, 0.5);
         let changes = run(&mut g, 60.0, gpu(24.0));
         assert!((g.interval() - 3.0 * HZ120).abs() < 1e-9, "40 Bilder/s");
         assert!(changes.iter().all(|c| c.0 < 12.0), "wechselt weiter: {changes:?}");
@@ -566,7 +571,7 @@ mod tests {
     /// mitnehmen; ein einzelnes Riesenbild (neuer Weltstand) ändert gar nichts.
     #[test]
     fn breathing_load_and_single_spikes_do_not_pump() {
-        let mut g = Governor::new(HZ120);
+        let mut g = Governor::new(HZ120, 0.5);
         let changes = run(&mut g, 120.0, |t, s| gpu(17.0 + 1.5 * (std::f64::consts::PI * t).sin())(t, s));
         assert!(changes.iter().filter(|c| c.0 > 30.0).count() <= 4, "{changes:?}");
         let (scale, interval) = (g.scale(), g.interval());
@@ -581,7 +586,7 @@ mod tests {
     /// zurück, sobald die Ansicht leicht ist (Exportkamera nach F3).
     #[test]
     fn the_fast_stage_returns_at_once_when_the_view_gets_light() {
-        let mut g = Governor::new(HZ120);
+        let mut g = Governor::new(HZ120, 0.5);
         run(&mut g, 60.0, |t, s| gpu(if t % 6.0 < 3.0 { 21.5 } else { 25.5 })(t, s));
         assert!((g.interval() - 3.0 * HZ120).abs() < 1e-9);
         // `run` beginnt die Zeit von vorn, die Marken im Regler gehören zur alten.
@@ -592,7 +597,7 @@ mod tests {
 
     #[test]
     fn work_beside_the_frame_makes_room_at_once_and_gives_it_back() {
-        let mut g = Governor::new(HZ120);
+        let mut g = Governor::new(HZ120, 0.5);
         run(&mut g, 20.0, gpu(18.0));
         let calm = (g.scale(), g.interval());
         g.background(6.0);
@@ -604,9 +609,22 @@ mod tests {
         assert_eq!((g.scale(), g.interval()), calm);
     }
 
+    /// Mit höherer Untergrenze wird das Bild nie weicher als sie: Was bei 0,5 noch in die
+    /// schnelle Stufe passt, läuft dann ruhig auf der langsamen.
+    #[test]
+    fn the_least_scale_holds() {
+        let mut g = Governor::new(HZ120, 0.58);
+        let changes = run(&mut g, 60.0, gpu(18.8));
+        assert!(changes.iter().all(|c| c.1 >= 0.58), "{changes:?}");
+        assert!((g.interval() - 3.0 * HZ120).abs() < 1e-9);
+        let mut g = Governor::new(HZ120, 0.5);
+        run(&mut g, 60.0, gpu(18.8));
+        assert!((g.interval() - 2.0 * HZ120).abs() < 1e-9 && g.scale() < 0.58);
+    }
+
     #[test]
     fn a_60_hz_screen_has_whole_frames() {
-        let g = Governor::new(1000.0 / 60.0);
+        let g = Governor::new(1000.0 / 60.0, 0.5);
         assert!((g.interval() - 1000.0 / 60.0).abs() < 1e-9);
     }
 }

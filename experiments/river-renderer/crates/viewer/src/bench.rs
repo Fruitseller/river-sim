@@ -432,7 +432,8 @@ mod window {
             let mut meter = Meter::new(args, &renderer, lens)?;
             if vsync {
                 let (display, hertz) = crate::view::display(&window);
-                meter.pacer = Some(Pace::new(display, hertz, renderer.switches.on("dyn_scale")));
+                let set = &renderer.switches;
+                meter.pacer = Some(Pace::new(display, hertz, set.on("dyn_scale"), set.get("dyn_min")));
             }
             Ok(State { window, screen, gpu, renderer, meter, steady: 0, missed: 0 })
         }
