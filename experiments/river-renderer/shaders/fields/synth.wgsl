@@ -160,6 +160,16 @@ fn cs_refine(@builtin(global_invocation_id) id: vec3<u32>) {
     textureStore(o_rgba16, id.xy, vec4<f32>(s.r * 0.5, 0.0, s.b * 0.5, 0.0));
 }
 
+// Potenzial, nach dem sich das Wasser verteilt, zusätzlich zur Höhe: es zieht zu
+// mürbem Gestein und Kluftzonen (B von `fest`). Auf gleichmäßigen Hängen liefe es
+// sonst parallel, und die Rinnen stünden wie ein Kamm. Buckel in der Höhe (`cs_ingest`)
+// genügen nicht: die Bindung an die Sim nimmt sie nach wenigen Schritten zurück.
+const ROUTE_PULL: f32 = 1.3;
+
+fn route(st: vec4<f32>) -> f32 {
+    return -ROUTE_PULL * sw(SW_SURFACE_ROUTE) * (st.b - 0.5) * min(st.g, 1.3) * st.r;
+}
+
 // Mindest-Einzugsgebiet je Breite, ab dem eine Rinne beginnt (Welteinheiten).
 const CHANNEL_ONSET: f32 = 0.55;
 
@@ -191,6 +201,7 @@ fn cs_step(@builtin(global_invocation_id) id: vec3<u32>) {
     // Grenzgefälle: Gestein hält steiler als weiche Lagen, und nie flacher
     // als die Sim-Fläche selbst (sonst zerflössen ihre Wände).
     let limit = max(par.b.y + par.b.z * max(hard, 0.0), st.g * 1.25);
+    let here = route(st);
     for (var k = 0; k < 8; k++) {
         let q = c + NB[k];
         if (any(q < vec2<i32>(0)) || any(q >= size)) {
@@ -199,11 +210,13 @@ fn cs_step(@builtin(global_invocation_id) id: vec3<u32>) {
         let d = texel * select(1.0, 1.41421356, (k & 1) == 1);
         let hq = textureLoad(t0, q, 0).rg;
         let fq = textureLoad(t1, q, 0);
+        let sq = textureLoad(t2, q, 0);
+        let pull = route(sq) - here;
         around += hq.x;
         count += 1.0;
         // Zufluss nach den Höhen des Vorschritts, zu denen die Norm des
         // Nachbarn gehört: die Anteile summieren zu eins.
-        let before = (hq.y - hc.y) / d;
+        let before = (hq.y - hc.y + pull) / d;
         if (before > 0.0) {
             let w = pow(before, par.a.z) * fq.g;
             stream += w * fq.r;
@@ -211,15 +224,15 @@ fn cs_step(@builtin(global_invocation_id) id: vec3<u32>) {
         }
         let s = (hq.x - h) / d;
         // Rutschen, je Paar dasselbe Grenzgefälle (erhaltend).
-        let pair_limit = max(limit, max(par.b.y, textureLoad(t2, q, 0).g * 1.25));
+        let pair_limit = max(limit, max(par.b.y, sq.g * 1.25));
         if (s > 0.0) {
             slide += max(s - pair_limit, 0.0) * d;
         } else if (s < 0.0) {
-            out_sum += pow(-s, par.a.z);
             steepest = max(steepest, -s);
             lowest = min(lowest, hq.x);
             slide -= max(-s - pair_limit, 0.0) * d;
         }
+        out_sum += pow(max(-s - pull / d, 0.0), par.a.z);
     }
     if (fc.g == 0.0) {
         stream = max(stream, fc.r);  // erster Schritt der Stufe, Mulde
@@ -317,7 +330,7 @@ fn cs_talus_seed(@builtin(global_invocation_id) id: vec3<u32>) {
     let flow = textureSampleLevel(t2, samp_linear, uv, 0.0).r;
     let scree = textureSampleLevel(t3, samp_linear, uv, 0.0).r;
     let couloir = smoothstep(0.01, 0.35, flow);
-    let supply = (0.12 + 0.88 * couloir) * (0.35 + 0.65 * smoothstep(0.1, 0.6, scree)) * mix(0.1, 1.3, vnoise(xz * 0.7));
+    let supply = (0.30 + 0.70 * couloir) * (0.35 + 0.65 * smoothstep(0.1, 0.6, scree)) * mix(0.1, 1.3, vnoise(xz * 0.7));
     let ground = textureSampleLevel(t5, samp_linear, foot_uv, 0.0).r;
     let ok = slope > par.a.x && foot_slope < par.a.y && foot > sea + 0.05 && ground > 0.4;
     if (ok) {
@@ -331,9 +344,12 @@ fn cs_talus_seed(@builtin(global_invocation_id) id: vec3<u32>) {
 // Kegelhöhe an einem Ort im Abstand d der Quelle s, Gelände dort `ground`. Liegt der
 // Kegel höher über Grund, als er selbst hoch ist (er hinge von einem Absatz über
 // die Klippe darunter hinaus), sinkt er STETIG auf den Grund: eine harte
-// Abweisung hinterließ Stufen im Flutraster.
+// Abweisung hinterließ Stufen im Flutraster. Die Spitze ist rund: Halden lehnen
+// sich breit an die Wand, ein Zuckerhut entsteht nur im Modell.
+const CONE_ROUND: f32 = 0.30;
+
 fn cone_at(s: vec4<f32>, d: f32, slope: f32, ground: f32) -> f32 {
-    let e = s.x - slope * d;
+    let e = s.x - slope * (sqrt(d * d + CONE_ROUND * CONE_ROUND) - CONE_ROUND);
     return e - 1.6 * max(e - ground - 0.7 * s.w, 0.0);
 }
 

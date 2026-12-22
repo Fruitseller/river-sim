@@ -17,6 +17,11 @@ pub const SWITCHES: &[Switch] = &[
         default: 1.0,
         doc: "Höhen-Synthese (0 = Sim-Fläche bikubisch), Stärke des Abtrags",
     },
+    Switch {
+        name: "surface_route",
+        default: 1.0,
+        doc: "Wasser zieht zu mürbem Gestein: Rinnen laufen zusammen statt parallel, Stärke",
+    },
     Switch { name: "surface_talus", default: 1.0, doc: "Schuttkegel am Wandfuß, Höhe" },
     Switch {
         name: "synth_budget",
