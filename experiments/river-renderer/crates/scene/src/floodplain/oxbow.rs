@@ -17,17 +17,28 @@ const MIN_NODES: usize = 20;
 const MIN_LENGTH: f32 = 2.5;
 /// So weit neben seiner Achse (Kanalbreiten) löscht ein Bett ältere Formen.
 const BED: f32 = 0.7;
-/// Halbbreite des Altarms in Kanalbreiten: das Wasser füllte die Rinne nicht ganz.
-const HALF: f32 = 0.4;
+/// Halbbreite des Altarms in Kanalbreiten: das ganze Bett.
+pub const HALF: f32 = 0.5;
 /// So weit neben der Achse (Halbbreiten) stehen Lage und Verlandung im Feld:
 /// der Baumsaum liest bis 1,5, der Uferwall reicht bis 1,8.
 const REACH: f32 = 2.5;
 /// Mulde einer verlandeten Narbe: frisch und nach Jahrtausenden (Welt-Y). Gestaltet:
 /// die Sim ebnet sie ein, in der Natur bleibt der Bogen als feuchte Senke stehen.
-const SCAR: [f32; 2] = [0.07, 0.035];
+const SCAR: [f32; 2] = [0.09, 0.05];
 const SCAR_YEARS: f32 = 6000.0;
-/// Fläche unter (1 − q²)^1,5 zwischen −1 und 1.
-const SECTION_AREA: f32 = 1.178;
+/// Zeugen: an diesen Bögen erkennt man den früheren Lauf (`relict`).
+const RELICT_YEARS: [f32; 2] = [9000.0, 13000.0];
+const RELICT_FLAT: [f32; 2] = [0.14, 0.3];
+const RELICT_LENGTH: f32 = 3.0;
+/// Ihr Spiegel liegt so tief unter dem niedrigsten Ufer, ihr Boden so tief darunter
+/// (Welt-Y); größte Tiefe unter dem Ufer am Ort.
+const RELICT_RIM: f32 = 0.035;
+const RELICT_BED: f32 = 0.085;
+const RELICT_DEPTH: f32 = 0.2;
+/// Verlandung eines Zeugen: Röhricht am Rand, offenes Wasser in der Mitte.
+const RELICT_FILL: f32 = 0.25;
+/// Fläche des Querschnitts `Bow::bed_shape` in Halbbreiten: gerade und in der Kurve.
+const SECTION_AREA: [f32; 2] = [1.4, 1.48];
 
 /// Querschnitt an einem Punkt der Achse. Höhen in Welt-Y.
 #[derive(Clone, Copy, Debug)]
@@ -40,6 +51,8 @@ pub struct Section {
     pub depth: f32,
     /// 0 offen … 1 verlandet.
     pub fill: f32,
+    /// Bogen: Betrag 0 gerade … 1 enge Kurve, positiv = Prallufer rechts der Achse.
+    pub turn: f32,
 }
 
 /// Ein sichtbares Stück eines Altarms.
@@ -54,6 +67,10 @@ pub struct Arm {
     pub sections: Vec<Section>,
     /// Median der Verlandung ohne die Pfropfen an den Enden, gemessen am Gelände.
     pub fill: f32,
+    /// 1 = Zeuge: das Bett bleibt offen, `level` ist der Spiegel, der darin stehen kann
+    /// (Welt-Y).
+    pub relict: f32,
+    pub level: f32,
     /// Was die Verlandungszeit der Sim (τ = 5500 Jahre) erwarten ließe; nur zum
     /// Vergleich.
     pub expected_fill: f32,
@@ -74,6 +91,10 @@ pub struct Bow {
     /// 1 = Wasser oder Sumpf in einer echten Mulde, 0 = verlandete Narbe; ein Wert für
     /// den ganzen Bogen.
     pub open: f32,
+    /// Lage quer zur Achse mit Vorzeichen, + zum Prallufer, und wie eng der Bogen ist
+    /// (0 gerade: beide Ufer gleich).
+    pub side: f32,
+    pub bend: f32,
 }
 
 impl Bow {
@@ -87,31 +108,51 @@ impl Bow {
         1.0 - smoothstep(0.9, 1.25, self.q)
     }
 
-    /// Höhe über der Umgebung ohne die alte Mulde: Rinne und Uferwälle.
+    /// 1 am Boden des Betts … 0 am Ufer. In der Kurve liegt die tiefste Stelle außen
+    /// unter einem steilen Prallufer, innen steigt der Gleithang flach an.
+    fn bed_shape(&self) -> f32 {
+        let a = self.bend;
+        let outer = smoothstep(lerp(0.35, 0.55, a), lerp(1.05, 1.15, a), self.side);
+        let inner = smoothstep(lerp(0.35, 0.0, a), lerp(1.05, 1.25, a), -self.side);
+        1.0 - outer.max(inner)
+    }
+
+    /// Höhe über der Umgebung ohne die alte Mulde: Bett und Uferwälle, der äußere höher.
     pub fn profile(&self) -> f32 {
-        let q = self.q;
-        let wall = smoothstep(0.85, 1.25, q) * (1.0 - smoothstep(1.25, 1.9, q));
-        // Offen eine Schüssel mit der Fläche der Sim-Rinne, verlandet ein ebener Boden
-        // zwischen zwei Uferböschungen.
-        let bowl = (1.0 - q * q).max(0.0).powf(1.5);
-        let floor = 1.0 - smoothstep(0.35, 1.05, q);
-        self.depth.min(0.04) * 0.3 * wall - self.depth * lerp(floor, bowl, self.open)
+        let wall = smoothstep(0.9, 1.25, self.q) * (1.0 - smoothstep(1.25, 1.9, self.q));
+        let height = lerp(0.3, if self.side > 0.0 { 0.55 } else { 0.12 }, self.bend);
+        self.depth.min(0.06) * height * wall - self.depth * self.bed_shape()
+    }
+
+    /// Für Leser: +1 Prallufer … −1 Gleitufer, 0 an der Achse und auf gerader Strecke.
+    pub fn bank(&self) -> f32 {
+        self.bend * (1.5 * self.side).clamp(-1.0, 1.0)
     }
 }
 
-const FAR: Bow = Bow { q: 4.0, fill: -1.0, rim: 0.0, depth: 0.0, age: 0.0, open: 0.0 };
+const FAR: Bow = Bow { q: 4.0, fill: -1.0, rim: 0.0, depth: 0.0, age: 0.0, open: 0.0, side: 4.0, bend: 0.0 };
 
 type Census = Vec<(usize, f32)>;
 
+/// Was die Umgebung über einen Altarm sagt.
+#[derive(Clone, Copy)]
+pub struct Ground<'a> {
+    /// Bankfull-Tiefe in Welt-Y je Welteinheit Kanalbreite.
+    pub depth_per_width: f32,
+    /// Steigung des Geländes je Zelle.
+    pub slope: &'a [[f32; 2]],
+    /// Kanalbreite der Gürtelflüsse (Zellen, Median).
+    pub width: f32,
+}
+
 /// `nodes`: Knoten der heutigen Gürtelflüsse mit Breite. `bank_age`: Alter der Bank
-/// an einer Zelle, `None` ohne Bank. `depth_per_width`: Bankfull-Tiefe in Welt-Y je
-/// Welteinheit Kanalbreite.
+/// an einer Zelle, `None` ohne Bank.
 pub fn arms(
     scene: &Scene,
     input: &Input,
     bank_age: impl Fn(usize) -> Option<f32>,
     nodes: &[([f32; 2], f32)],
-    depth_per_width: f32,
+    ground: Ground,
 ) -> Result<(Vec<Arm>, Census), SceneError> {
     let get = |name: &str| scene.buffers.get(name);
     let (Some(cells), Some(starts), Some(ages)) =
@@ -150,7 +191,7 @@ pub fn arms(
             })
             .collect();
         for run in runs(&gone, (MIN_LENGTH * width / STEP) as usize) {
-            out.push(measure(input, index, age, width, &line[run], depth_per_width));
+            out.push(measure(input, index, age, width, &line[run], ground));
         }
         // Auch was verdeckt ist, war ein Bett und hat Älteres gelöscht.
         line.iter().for_each(|&p| taken.mark(p, BED * width));
@@ -200,9 +241,9 @@ fn runs(gone: &[bool], min: usize) -> Vec<std::ops::Range<usize>> {
     out
 }
 
-fn measure(input: &Input, index: usize, age: f32, width: f32, line: &[[f32; 2]], depth_per_width: f32) -> Arm {
+fn measure(input: &Input, index: usize, age: f32, width: f32, line: &[[f32; 2]], ground: Ground) -> Arm {
     let m = line.len();
-    let full = 1.5 * depth_per_width * width * input.cell;
+    let full = 1.5 * ground.depth_per_width * width * input.cell;
     // Ufer: Mittel der Zone 0,55…0,9 Breiten je Seite, nicht das Maximum, sonst
     // mäße jede geneigte Aue eine Mulde. Die Rinne der Sim reicht bis 0,5.
     let zone = [0.55 * width, 0.9 * width];
@@ -238,9 +279,28 @@ fn measure(input: &Input, index: usize, age: f32, width: f32, line: &[[f32; 2]],
         let range = k.saturating_sub(r)..(k + r + 1).min(m);
         range.clone().map(f).sum::<f32>() / range.len() as f32
     };
+    // Richtungsänderung über anderthalb Breiten beiderseits: die Kurve, nicht der Knick.
+    let span = (1.5 * width / STEP) as usize;
+    let turn: Vec<f32> = (0..m)
+        .map(|k| {
+            let (a, b, c) = (line[k.saturating_sub(span)], line[k], line[(k + span).min(m - 1)]);
+            let (p, q) = ([b[0] - a[0], b[1] - a[1]], [c[0] - b[0], c[1] - b[1]]);
+            let sin = (p[0] * q[1] - p[1] * q[0]) / (p[0].hypot(p[1]) * q[0].hypot(q[1])).max(1e-6);
+            (-sin / 0.5).clamp(-1.0, 1.0)
+        })
+        .collect();
     let total = (m - 1) as f32 * STEP;
+    let cell = |k: usize| {
+        let c = line[k].map(|v| v.round().clamp(0.0, input.n as f32 - 1.0) as usize);
+        c[1] * input.n + c[0]
+    };
+    let flat = median((0..m).map(|k| ground.slope[cell(k)]).map(|s| s[0].hypot(s[1])).collect()).unwrap_or(1.0);
+    let relict = relict(age, width / ground.width, total / width, flat);
+    let mut rims: Vec<f32> = raw.iter().map(|r| 0.5 * (r.0[0] + r.0[1])).collect();
+    rims.sort_by(f32::total_cmp);
+    let level = rims[m / 5] - RELICT_RIM;
     let mut open = Vec::new();
-    let sections = (0..m)
+    let sections: Vec<([f32; 2], Section)> = (0..m)
         .map(|k| {
             let rim = [0, 1].map(|s| mean(k, 12, &|i| raw[i].0[s]));
             let rest = mean(k, 12, &|i| raw[i].1);
@@ -248,7 +308,7 @@ fn measure(input: &Input, index: usize, age: f32, width: f32, line: &[[f32; 2]],
             // Beide Enden verschließt ein Pfropfen (Holbrook 2011).
             let end = (k as f32 * STEP).min(total - k as f32 * STEP);
             let plug = smoothstep(0.5 * width, 1.5 * width, end);
-            let fill = 1.0 - (rest / full).clamp(0.0, 1.0);
+            let fill = lerp(1.0 - (rest / full).clamp(0.0, 1.0), RELICT_FILL, relict);
             if plug > 0.99 {
                 open.push(fill);
             }
@@ -256,12 +316,31 @@ fn measure(input: &Input, index: usize, age: f32, width: f32, line: &[[f32; 2]],
             // Mindestens eine flache Mulde, zu den Enden läuft sie aus: der Bogen bleibt
             // ein durchgehender Lauf, auch wo die Sim ihn stellenweise eingeebnet hat.
             let scar = lerp(SCAR[1], SCAR[0], (-age / SCAR_YEARS).exp()) * smoothstep(0.0, 1.2 * width, end);
-            let depth = ((area / (SECTION_AREA * HALF * width)).min(full) * plug).max(scar);
-            Section { pos: line[k], rim, depth, fill: lerp(1.0, fill, plug) }
+            // Beim Zeugen liegt der Boden unter EINEM Spiegel, bis an die Pfropfen.
+            let bed = (0.5 * (rim[0] + rim[1]) - level + RELICT_BED).clamp(RELICT_BED, RELICT_DEPTH);
+            let scar = lerp(scar, scar.max(bed * smoothstep(0.3 * width, 0.9 * width, end)), relict);
+            let turn = mean(k, 12, &|i| turn[i]);
+            let section = lerp(SECTION_AREA[0], SECTION_AREA[1], turn.abs());
+            let depth = [(area / (section * HALF * width)).min(full) * plug, scar];
+            (depth, Section { pos: line[k], rim, depth: 0.0, fill: lerp(1.0, fill, plug), turn })
         })
         .collect();
+    let fill = median(open).unwrap_or(1.0);
+    // Wo die Sim noch eine Mulde hat, zählt vor allem deren Maß.
+    let least = lerp(1.0, 0.5, (1.0 - smoothstep(0.7, 0.9, fill)) * (1.0 - relict));
+    let sections = sections.into_iter().map(|([sim, scar], s)| Section { depth: sim.max(scar * least), ..s }).collect();
     let expected_fill = 1.0 - (-age / 5500.0).exp();
-    Arm { index, age, width, sections, fill: median(open).unwrap_or(1.0), expected_fill }
+    Arm { index, age, width, sections, fill, relict, level, expected_fill }
+}
+
+/// Wie weit ein Altarm als Zeuge stehen bleibt, 0…1: ein Bogen des Hauptflusses
+/// (`width` in Breiten des Gürtelflusses), lang genug (`length` in eigenen Breiten),
+/// nicht uralt und auf ebenem Grund (`slope`: Gefälle, Median entlang der Achse).
+/// Gestaltet: in der Sim sind auch diese Bögen fast verlandet.
+pub fn relict(age: f32, width: f32, length: f32, slope: f32) -> f32 {
+    (1.0 - smoothstep(RELICT_YEARS[0], RELICT_YEARS[1], age))
+        * (1.0 - smoothstep(RELICT_FLAT[0], RELICT_FLAT[1], slope))
+        * f32::from(width > 0.85 && length > RELICT_LENGTH)
 }
 
 /// Ufer-Ebene bei der Lage `q` (Halbbreiten, rechts positiv): die Ufer sind in
@@ -301,8 +380,12 @@ pub fn rasterize(input: &Input, res: usize, arms: &[Arm]) -> Vec<Bow> {
         let bow = |(k, (q, s, u, signed)): (usize, (f32, usize, f32, f32))| {
             let (a, b) = (&arm.sections[s], &arm.sections[s + 1]);
             let rim = lerp(plane(a.rim, signed), plane(b.rim, signed), u);
-            let (fill, depth) = (lerp(a.fill, b.fill, u), lerp(a.depth, b.depth, u));
-            (k, Bow { q, fill, rim, depth, age: arm.age, open: 1.0 - smoothstep(0.7, 0.9, arm.fill) })
+            let fill = lerp(a.fill, b.fill, u);
+            let open = 1.0 - smoothstep(0.7, 0.9, arm.fill);
+            let depth = lerp(a.depth, b.depth, u);
+            let turn = lerp(a.turn, b.turn, u);
+            let side = if turn < 0.0 { -signed } else { signed };
+            (k, Bow { q, fill, rim, depth, age: arm.age, open, side, bend: turn.abs() })
         };
         best.into_iter().map(bow).collect::<Vec<_>>()
     });

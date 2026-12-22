@@ -5,8 +5,8 @@
 //! | Feld | Format |
 //! | --- | --- |
 //! | `aue_time` | Rgba32Float, (2n)² |
-//! | `aue_form` | Rgba16Float, (2n)² |
-//! | `aue_chron` | Rgba32Float, 4096×4, nur `textureLoad` |
+//! | `aue_form` | Rgba16Float, 2n × 4n: zwei Hälften über demselben Weltquadrat |
+//! | `aue_chron` | Rgba32Float, 4096×13, nur `textureLoad` |
 
 use anyhow::Context;
 use wgpu::TextureFormat as F;
@@ -25,7 +25,7 @@ pub fn register(init: &PassInit) -> anyhow::Result<()> {
     }
     let f = scene::floodplain::fields(init.scene).context("Aue-Felder")?;
     let size = [f.res, f.res];
-    init.fields.create("aue_form", size, 1, F::Rgba16Float, bytemuck::cast_slice(&f.form), f.rect);
+    init.fields.create("aue_form", [f.res, 2 * f.res], 1, F::Rgba16Float, bytemuck::cast_slice(&f.form), f.rect);
     init.fields.create(
         "aue_chron",
         scene::floodplain::CHRON_SIZE,

@@ -23,6 +23,10 @@ Größen, wie das Ufer im Gerinnefeld.
 > Altarme in der Reihenfolge, in der ein Bett das andere löscht. Beschreibung, Felder
 > und Prüfung: `crates/scene/README.md` § Aue-Felder. Die Abschnitte 1, 2, 4 und 5
 > gelten weiter, §3.1–3.3 nur im Grundsatz, §6 misst `floodplain::check`.
+>
+> Der erste Blindtest (2026-12-22) fiel durch: gleich hohe Wälle in gleichem Abstand lasen
+> als Terrassen. Ursache war der Grund, nicht nur der Takt: gut die Hälfte der Bänke steigt
+> quer zu den Uferlinien steiler an als ein Wall, dort wurde aus jeder Welle eine Stufe.
 
 ---
 

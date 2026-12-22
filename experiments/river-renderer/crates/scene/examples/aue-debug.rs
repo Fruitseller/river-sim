@@ -72,7 +72,7 @@ fn main() -> Result<(), Any> {
     if let Some(path) = &args.measure {
         let bytes = std::fs::read(path)?;
         let relief = bytes.as_chunks::<4>().0.iter().map(|b| f32::from_le_bytes(*b)).collect();
-        println!("{}", check::check(&scene, &Shape { relief, ..Shape::new(&f) })?);
+        println!("{}", check::check(&scene, &Shape { relief, ..Shape::new(&f) }, &f)?);
         return Ok(());
     }
     statistics(&scene, &f)?;
@@ -119,15 +119,29 @@ fn statistics(scene: &Scene, f: &AueFields) -> Result<(), Any> {
         info.dropped,
         info.closed
     );
-    let with = info.lobes.iter().filter(|l| l.count > 0).count();
-    let shores: usize = info.lobes.iter().map(|l| l.count).sum();
+    let with: Vec<_> = info.lobes.iter().filter(|l| !l.shores.is_empty()).collect();
     println!(
-        "Lappen {} · mit Uferlinien {with} · Uferlinien {shores} (Tabelle bis {}) · {} liefen im Kreis",
+        "Lappen {} · mit Uferlinien {} · Uferlinien {} · {} liefen im Kreis",
         info.lobes.len(),
-        info.shores.len(),
+        with.len(),
+        with.iter().map(|l| l.shores.len()).sum::<usize>(),
         info.rings
     );
-    println!("Weg der Bögen (b)   {}", quantiles(&mut info.lobes.iter().map(|l| l.travel).collect::<Vec<_>>()));
+    let class = |lo: f32, hi: f32| info.lobes.iter().filter(|l| l.age01 >= lo && l.age01 < hi).count();
+    println!(
+        "  jung {} · mittel {} · alt {}",
+        class(0.0, 1.0 / 3.0),
+        class(1.0 / 3.0, 2.0 / 3.0),
+        class(2.0 / 3.0, 2.0)
+    );
+    println!(
+        "  Weg der Bögen (b)            {}",
+        quantiles(&mut info.lobes.iter().map(|l| l.travel).collect::<Vec<_>>())
+    );
+    for (k, name) in ["Abstand", "Höhe   "].into_iter().enumerate() {
+        let mut v: Vec<f32> = with.iter().map(|l| l.known[k]).collect();
+        println!("  Streuung {name} aus dem Tempo {}", quantiles(&mut v));
+    }
     println!("Alter der Bänke (J.) {}", quantiles(&mut ages));
     println!("Hub der Wälle (Welt) {}", quantiles(&mut hub));
     let bows: Vec<usize> =
@@ -147,39 +161,18 @@ fn statistics(scene: &Scene, f: &AueFields) -> Result<(), Any> {
         class(0.6, 0.85),
         class(0.85, 2.0)
     );
-    grounds(f);
-    println!("{}", check::check(scene, &Shape::new(f))?);
-    Ok(())
-}
-
-/// Warum ein Stück Bank keine Wälle trägt, je Texel der erste zutreffende Grund.
-fn grounds(f: &AueFields) {
-    let texel = f.rect[3] / f.res as f32;
-    let info = &f.info;
-    let mut count = [0u32; 7];
-    for k in (0..f.res * f.res).filter(|&k| read::from_half(f.form[k][3]) > 0.5) {
-        let xz = [0, 1].map(|c| f.rect[c] + ([k % f.res, k / f.res][c] as f32 + 0.5) * texel);
-        let a = read::aue_at(f, xz, 0.0);
-        let phase = f.time[k][1];
-        let lobe = info.lobes.partition_point(|l| l.first as f32 <= phase + 2.0).saturating_sub(1);
-        let lobe = &info.lobes[lobe];
-        let hub = info.shores.get(phase.round().max(0.0) as usize).map_or(0.0, |s| s.hub);
-        let why = match () {
-            _ if a.oxq < 1.3 => 0,
-            _ if lobe.count == 0 && lobe.years[0] - lobe.years[1] < 300.0 => 1,
-            _ if lobe.count == 0 => 2,
-            _ if a.young_dir == [0.0; 2] => 3,
-            _ if hub < 0.4 => 4,
-            _ if a.amp * a.ridge.abs() < 0.002 && a.disc.abs() < 3.4 * texel => 5,
-            _ => 6,
-        };
-        count[why] += 1;
+    println!("  Zeugen (offenes Bett in voller Breite): Nr. · Alter · Länge (b) · Mitte xz · Spiegel · Stärke");
+    for a in info.arms.iter().filter(|a| a.relict > 0.3) {
+        let mid = a.sections[a.sections.len() / 2].pos.map(|v| v * w.cell);
+        let xz = [0, 1].map(|c| w.grid_origin[c] + mid[c]);
+        let length = 0.5 * a.sections.len() as f32 / a.width;
+        println!(
+            "    {:3} · {:5.0} · {length:.1} · ({:.1}, {:.1}) · {:.2} · {:.1}",
+            a.index, a.age, xz[0], xz[1], a.level, a.relict
+        );
     }
-    let all = count.iter().sum::<u32>().max(1) as f32;
-    let names =
-        ["Altarm", "einheitliches Alter", "Weg unter 0,4 b", "ebener Kern", "Lage unsicher", "an der Grenze", "Wälle"];
-    let text: Vec<_> = names.iter().zip(count).map(|(n, c)| format!("{n} {:.0} %", 100.0 * c as f32 / all)).collect();
-    println!("Aue nach Grund: {}", text.join(" · "));
+    println!("{}", check::check(scene, &Shape::new(f), f)?);
+    Ok(())
 }
 
 fn quantiles(v: &mut [f32]) -> String {
@@ -224,13 +217,13 @@ fn maps(scene: &Scene, f: &AueFields, args: &Args) -> Result<(), Any> {
     let on = |p, a: read::Aue, c: Rgb| mix(back(p), c, a.on);
     let maps: [(&str, Map); 7] = [
         // Farbton: Ablagerungsjahr, Umlauf je 2000 Jahre. Hell jung, dunkel alt.
-        // Weiß: Altersdiskordanz.
+        // Weiß: Schnittkanten.
         ("alter", &|p, a| {
             let c = hue((now - a.age) / 2000.0).map(|v| v * (0.35 + 0.65 * (-a.age / 6000.0).exp()));
-            on(p, a, mix(c, [1.0; 3], a.scarp.abs()))
+            mix(on(p, a, c), [1.0; 3], 3.0 * a.cut * (1.0 - ((a.disc.abs() - 0.03) / 0.04).clamp(0.0, 1.0)))
         }),
         // Orange Kamm, blau Senke, grau keine Rippe.
-        ("rippen", &|p, a| on(p, a, diverging(a.ridge))),
+        ("rippen", &|p, a| on(p, a, diverging(a.line))),
         // Mittelform: rot höher, blau tiefer, volle Farbe bei ±0,04 Welt.
         ("form", &|p, a| on(p, a, diverging(read::mean_form(f, p) / 0.04))),
         // Achse gelb, Rand grün, bis zum Saum q = 2,5 auslaufend.
@@ -243,7 +236,7 @@ fn maps(scene: &Scene, f: &AueFields, args: &Args) -> Result<(), Any> {
             let c = mix([0.1, 0.35, 0.9], [0.55, 0.42, 0.2], a.fill);
             if a.oxq < 1.2 { c } else { on(p, a, [0.4, 0.4, 0.36]) }
         }),
-        ("deckung", &|p, a| mix(back(p), mix([0.2, 0.55, 0.35], [0.9, 0.2, 0.2], a.scarp.abs()), a.on)),
+        ("deckung", &|p, a| mix(back(p), mix([0.75, 0.8, 0.45], [0.25, 0.2, 0.4], a.set01), a.on)),
         // Nur das Relief der Aue auf ebenem Grund, Höhe zweifach, Sonne aus
         // Nordwest, 26° hoch wie im Export. Der heutige Fluss blau.
         ("relief", &|p, a| {

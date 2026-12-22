@@ -13,21 +13,23 @@ decken das Weltquadrat `frame.field_rect` ab, Texelmitte (k + ½)/res.
 
 | Feld | Format, Größe | Kanäle |
 | --- | --- | --- |
-| `aue_time` | Rgba32Float, (2n)² | R Ablagerungsjahr, im Altarm-Bett das Jahr des Abschnürens, daneben fortgesetzt · G Phase der früheren Uferlinien: ganzzahlig = Uferwall, wächst zur älteren Seite, je Lappen ein eigener Bereich · B Abstand zur Grenze gegen einen anderen Lappen (Welt, + ältere Seite, − jüngere, auf ±1 gekappt) · A Spiegel des nächsten Gürtelflusses (Welt-Y) |
-| `aue_form` | Rgba16Float, (2n)² | R mittlere Höhenform (Welt-Y, addieren) · G Altarm-Lage (0 Achse, 1 Rand, bis 2,5 geführt, 4 fern) · B Verlandung (0 offen … 1 verlandet, −1 kein Altarm) · A Deckung 0…1 (Bank oder Altarm, im heutigen Fluss und am Steilhang 0) |
-| `aue_chron` | Rgba32Float, 4096×4 | Zeile 0–2: Höhe des Walls gegenüber dem Mittel, Kanal = Stufe 0…3, Texel = Nummer des Walls in der Stufe · Zeile 3, Texel 0: Jahr min, Jahr max, Zahl der Wälle, Jahr heute |
+| `aue_time` | Rgba32Float, (2n)² | R Ablagerungsjahr, im Altarm-Bett das Jahr des Abschnürens, daneben fortgesetzt · G Weg des Ufers als Schritt in `aue_chron`, wächst zur älteren Seite, je Lappen ein eigener Bereich · B Abstand zur nächsten Schnittkante (Welt, + ältere Seite, − jüngere, auf ±1 gekappt) · A Spiegel des nächsten Gürtelflusses (Welt-Y) |
+| `aue_form` | Rgba16Float, 2n × 4n | Obere Hälfte: R mittlere Höhenform (Welt-Y, addieren) · G Altarm-Lage (0 Achse, 1 Rand, bis 2,5 geführt, 4 fern) · B Verlandung (0 offen … 1 verlandet, −1 kein Altarm) · A Deckung 0…1. Untere Hälfte, gleiches Weltquadrat: R Höhe des nächsten Walls gegen sein Mittel · G Alterslage des Lappens · B Altarm-Ufer (+1 Prallufer … −1 Gleitufer) · A Stärke der Schnittkante |
+| `aue_chron` | Rgba32Float, 4096×13 | Kanal = Stufe 0…3. Zeile 0–7 Weg → Phase (ganzzahlig = Wall) · Zeile 8–9 Höhe, 10–11 Weg jedes Walls (Kanalbreiten) · Zeile 12, Texel 0: ältestes Jahr, Kanalbreiten je Schritt, Zahl der Wälle, Jahr heute |
 
 Gelesen wird nur über `shaders/common/aue.wgsl` (Gruppe 1, Bindungen 5–7):
 
 ```wgsl
 fn aue_at(xz: vec2<f32>, px: f32) -> Aue   // px = Bildpunkt in Welt, 0 = Auflösung des Höhenfelds
 fn aue_relief(xz: vec2<f32>) -> f32        // Welt-Y, vor channel_carve addieren
-struct Aue { on, age, ridge, line, amp, young_dir, disc, scarp, oxq, oxbow, fill, w_near }
+struct Aue { on, age, age01, set01, ridge, line, amp, young_dir, disc, scarp, cut, oxq, oxbow, oxbank, fill, w_near }
 ```
 
-`ridge` verflacht mit dem Alter (nach 12.000 Jahren auf 0,35), `line` nicht: das Relief
-nimmt `ridge`, Material und Bewuchs nehmen `line`. Die Datei fragt keine Schalter ab, das tut der Aufrufer. `src/floodplain/read.rs`
-rechnet dasselbe in Rust.
+`ridge` verflacht mit dem Alter, `line` nicht: das Relief nimmt `ridge`, Material und
+Bewuchs nehmen `line` und das Alter aus `age01` (je Punkt) oder `set01` (je Lappen):
+unter 1/3 jung (bis 1600 Jahre), über 2/3 alt (ab 5900), je ein Drittel der Bankfläche.
+Die Datei fragt keine Schalter ab, das tut der Aufrufer. `src/floodplain/read.rs` rechnet
+dasselbe in Rust.
 
 **Wie aus dem Alter Uferlinien werden** (`src/floodplain/lobes.rs`):
 
@@ -37,19 +39,35 @@ rechnet dasselbe in Rust.
 2. *Glätten.* Das Alter der Sim irrt je Zelle um etwa eine Zelle Uferlage. Eine
    Ausgleichsebene über den Lappen, längs der Alterslinie bis neun Zellen weit, quer
    knapp vier, macht aus dem Rauschen durchgehende Bögen.
-3. *Weg statt Jahre.* Zwischen zwei Altern liegt die Fläche dazwischen geteilt durch
-   die Länge der Linie: die Strecke, um die das Ufer wanderte. Alle halbe Kanalbreite
-   (Strick et al. 2018) steht ein Wall, bevorzugt, wo das Ufer lange stand; je länger,
-   desto höher. Am höchsten ist das jüngste Ufer eines Lappens.
-4. *Keine Ringe.* Schließt sich eine Linie im Lappen, entfällt der Wall, und die
-   Fläche dahinter bleibt eben. Streuen die rohen Alter um eine Linie weiter als ein
-   Drittel des Wallabstands, verblasst sie.
-5. *Altarme* (`oxbow.rs`). Vom heutigen Fluss rückwärts löscht jedes Bett, was älter
-   ist und unter ihm liegt. Übrig bleiben Bögen ab 2,5 Kanalbreiten Länge.
+3. *Weg und Tempo* (`shores.rs`). Zwischen zwei Altern liegt die Fläche dazwischen
+   geteilt durch die Länge der Linie: die Strecke, um die das Ufer wanderte. Jahre je
+   Strecke sind sein Tempo. Wo es schnell ging, stehen die Wälle weit auseinander und
+   bleiben flach; wo das Ufer stand, wuchs ein hoher. Dazu streut jedes Hochwasser um
+   sich selbst. Abstand 0,2–2 Kanalbreiten, Mittel gut eine halbe (Strick et al. 2018).
+4. *Auslaufen und Gabeln.* Der Weg schwankt entlang der Linie um 0,1 Breiten (weniger
+   als der Lagefehler der Sim): Nachbarn laufen zusammen und auseinander. Schwache Wälle
+   brechen ab und setzen neu an, starke laufen durch.
+5. *Keine Ringe.* Schließt sich eine Linie im Lappen, entfällt der Wall, und die
+   Fläche dahinter bleibt eben. Streuen die rohen Alter weit um eine Linie, verblasst sie.
+6. *Keine Treppen.* Steigt der Grund QUER zu den Uferlinien steiler an als ein Wall
+   (ab 7 %, ganz ab 15 %), bliebe von Kamm und Senke nur eine Stufe: dort steht keiner.
+   Das trifft gut die Hälfte der Bänke, die Aue der Sim ist oft geneigt.
+7. *Schnittkanten.* Wo ein jüngerer Lappen an einen älteren stößt oder die Linien eines
+   Lappens schräg an seinem Rand enden, hat ein späterer Bogen ihn gekappt: Böschung,
+   oben ein Uferwall, am Fuß eine Senke.
+8. *Alter.* Alte Wälle sind niedriger, breiter und weniger: die schwachen liegen unter
+   dem Auelehm.
+9. *Altarme* (`oxbow.rs`). Vom heutigen Fluss rückwärts löscht jedes Bett, was älter
+   ist und unter ihm liegt. Übrig bleiben Bögen ab 2,5 Kanalbreiten Länge, mit steilem
+   Prallufer außen und flachem Gleithang innen. Bögen des Hauptflusses bis 9000 Jahre auf
+   ebenem Grund bleiben als *Zeugen* offen (`relict`): Bett in voller Breite unter EINEM
+   Spiegel (`Arm::level`), beide Enden verlandet.
+10. *Mittelneutral.* Über gut zwei Kanalbreiten gemittelt heben und senken die Bänke
+    nichts. Am Fluss und an stehendem Wasser bleibt das Trockene über dessen Spiegel.
 
-**Abstand bestellen.** Stufe L behält jeden 2^L-ten Wall. `aue_at(xz, abstand /
-AUE_MIN_PX)` nimmt die feinste Stufe mit mindestens diesem Abstand und blendet zur
-nächsten: Baumreihen im Abstand 0,9–1,3 lesen `aue_at(xz, 1.0 / AUE_MIN_PX)`. Jeder
+**Abstand bestellen.** Jede Stufe behält nur die höchsten Wälle der vorigen, im
+doppelten Mindestabstand. `aue_at(xz, abstand / AUE_MIN_PX)` nimmt die feinste Stufe mit
+mindestens diesem Abstand und blendet zur nächsten: Baumreihen im Abstand 0,9–1,3 lesen `aue_at(xz, 1.0 / AUE_MIN_PX)`. Jeder
 Kamm einer groben Stufe ist auch ein Kamm aller feineren.
 
 **Was die Felder zusichern** (Wächter in `src/floodplain/tests.rs`):
@@ -61,8 +79,10 @@ Kamm einer groben Stufe ist auch ein Kamm aller feineren.
 - Am Fluss trägt die Form nie tiefer ab als bis 0,03 über `w_near`. `channel_carve`
   klemmt danach wie immer.
 
-Lage und Verlauf stammen aus der Sim. Gestaltet ist, welche der vielen früheren
-Uferlinien einen Wall trägt, wie hoch er ist und wie tief die Mulde einer Narbe bleibt.
+Lage und Verlauf jeder Linie, jeder Schnittkante und jedes Altarms stammen aus der Sim,
+ebenso das Tempo des Ufers. Gestaltet ist, was sie nicht kennt: die Stärke einzelner
+Hochwasser, wo ein Wall abbricht, wie tief die Mulde einer Narbe bleibt und dass Zeugen
+noch offen sind (in der Sim sind auch sie fast verlandet).
 
 ### Prüfen
 
@@ -75,4 +95,5 @@ RR_EXPORT_ROOT=exports cargo test --release -p scene floodplain -- --nocapture  
 `aue-debug` schreibt `aue-alter|rippen|form|altarm|verlandung|deckung|relief.png` und
 druckt Lappen, Uferlinien, Altarme und die Prüfung `floodplain::check`. Die liest nur
 die HÖHE und vergleicht sie mit den Rohdaten der Sim: Richtung gleichen Alters,
-lesbare Fläche, Abstand, Ringe, „welcher Punkt ist jünger?“, Relief ohne Beleg.
+lesbare Fläche, Abstand und Streuung der Kämme, Ringe, „welcher Punkt ist jünger?“,
+Schnittkanten, Relief ohne Beleg. `--dump`/`--measure` messen zwei Fassungen am selben Maß.

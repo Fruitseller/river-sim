@@ -8,13 +8,13 @@
 //!
 //! | Feld | Format | Kanäle |
 //! | --- | --- | --- |
-//! | `aue_time` | Rgba32Float, (2n)² | R Ablagerungsjahr (im Altarm das Jahr des Abschnürens), außerhalb fortgesetzt · G Phase der Uferlinien (ganzzahlig = Wall, wächst zur älteren Seite, je Lappen eigener Bereich) · B Abstand zur Grenze gegen einen anderen Lappen (Welt, + ältere Seite, auf ±1 gekappt) · A Spiegel des nächsten Flusses (Welt-Y) |
-//! | `aue_form` | Rgba16Float, (2n)² | R mittlere Höhenform (Welt-Y, addieren) · G Altarm-Lage (0 Achse, 1 Rand, 4 fern) · B Verlandung (0 offen … 1 verlandet, −1 kein Altarm) · A Deckung 0…1 (Bank oder Altarm; im Fluss und am Steilhang 0) |
-//! | `aue_chron` | Rgba32Float, 4096×4 | Zeile 0–2: Höhe des Walls, Kanal = Stufe 0…3, Texel = Nummer des Walls in der Stufe (Zeile für Zeile) · Zeile 3, Texel 0: Jahr min, Jahr max, Zahl der Wälle, Jahr heute |
+//! | `aue_time` | Rgba32Float, (2n)² | R Ablagerungsjahr (im Altarm das Jahr des Abschnürens), außerhalb fortgesetzt · G Weg des Ufers als Schritt in `aue_chron`, wächst zur älteren Seite, je Lappen eigener Bereich · B Abstand zur nächsten Schnittkante (Welt, + ältere Seite, auf ±1 gekappt) · A Spiegel des nächsten Flusses (Welt-Y) |
+//! | `aue_form` | Rgba16Float, 2n × 4n | Obere Hälfte: R mittlere Höhenform (Welt-Y, addieren) · G Altarm-Lage (0 Achse, 1 Rand, 4 fern) · B Verlandung (0 offen … 1 verlandet, −1 kein Altarm) · A Deckung 0…1 (Bank oder Altarm; im Fluss und am Steilhang 0). Untere Hälfte, gleiches Weltquadrat: R Höhe des nächsten Walls gegen sein Mittel · G Alterslage des Lappens 0…1 · B Altarm-Ufer (+1 Prallufer … −1 Gleitufer) · A Stärke der Schnittkante 0…1 |
+//! | `aue_chron` | Rgba32Float, 4096×13 | Kanal = Stufe 0…3. Zeile 0–7: Weg → Phase (ganzzahlig = Wall) · Zeile 8–9 Höhe und 10–11 Weg (Kanalbreiten) jedes Walls · Zeile 12, Texel 0: ältestes Jahr, Kanalbreiten je Schritt, Zahl der Wälle, Jahr heute |
 //!
-//! Echt sind Lage und Verlauf jeder Uferlinie, Grenze und jedes Altarms. Gestaltet
-//! ist, WELCHE der vielen früheren Uferlinien einen Wall trägt (im Mittel jede halbe
-//! Kanalbreite, bevorzugt, wo das Ufer lange stand) und wie hoch er ist.
+//! Echt sind Lage und Verlauf jeder Uferlinie, jeder Schnittkante und jedes Altarms, dazu
+//! das Tempo, mit dem das Ufer wanderte. Gestaltet ist, WELCHE der vielen früheren
+//! Uferlinien einen Wall trägt, wie hoch ein Hochwasser ihn aufwarf und wo er abbricht.
 
 pub mod check;
 pub mod demo;
@@ -22,17 +22,19 @@ mod form;
 mod lobes;
 mod oxbow;
 pub mod read;
+mod shores;
 
 pub use form::filtered_heights;
-pub use lobes::{Lobe, Shore};
-pub use oxbow::Arm;
+pub use lobes::Lobe;
+pub use oxbow::{Arm, relict};
+pub use shores::Shore;
 
 use crate::channel::{self, Input, Station, half_bits, lerp, march::march, smoothstep, station::width_cells};
 use crate::{Scene, SceneError};
 
 /// Breite und Höhe von `aue_chron`.
-pub const CHRON_SIZE: [usize; 2] = [4096, 4];
-/// Stufen der Uferlinien: Stufe L behält jeden 2^L-ten Wall.
+pub const CHRON_SIZE: [usize; 2] = [4096, read::WAY_ROWS + 2 * read::WALL_ROWS + 1];
+/// Stufen der Uferlinien: jede behält nur die höchsten der vorigen.
 pub const LEVELS: usize = 4;
 /// Texel der Felder je Zelle der Sim.
 pub(crate) const RES_PER_CELL: usize = 2;
@@ -48,7 +50,7 @@ const DEPTH_PER_WIDTH: f32 = 0.0021;
 pub struct AueFields {
     pub res: usize,
     pub time: Vec<[f32; 4]>,
-    /// Halbfloat-Bits.
+    /// Halbfloat-Bits, zwei Hälften zu je (2n)² übereinander.
     pub form: Vec<[u16; 4]>,
     /// `CHRON_SIZE`, Zeile für Zeile.
     pub chron: Vec<[f32; 4]>,
@@ -62,8 +64,8 @@ pub struct Info {
     /// Kanalbreite der Gürtelflüsse (Zellen, Median).
     pub width: f32,
     pub lobes: Vec<Lobe>,
-    /// Uferlinien, Index = Phase; `hub` 0 = Lücke zwischen zwei Lappen.
-    pub shores: Vec<Shore>,
+    /// Lappen je Texel, `u32::MAX` neben jeder Bank.
+    pub unit: Vec<u32>,
     /// Bankzellen ohne Lappen (Flecken) und aufgefüllte Lücken in Bänken.
     pub dropped: usize,
     pub closed: usize,
@@ -79,6 +81,63 @@ pub fn fields(scene: &Scene) -> Result<AueFields, SceneError> {
     let input = Input::new(scene)?;
     let (n, res) = (input.n, RES_PER_CELL * input.n);
     let year = scene.manifest.world.year as f32;
+    let mut rivers = channel::rivers(scene, &channel::Params::default())?;
+    // Altarme mit Wasser führt das Gerinne als Läufe ohne Strömung: hier sind sie Aue.
+    rivers.retain(|r| r.iter().any(|s| s.speed > 0.0));
+    let slope = form::slope(&input);
+    let Past { width, banks, arms, all_arms } = past(scene, &input, &rivers, &slope)?;
+    let (level, far) = nearest_level(&input, &rivers, width);
+    let far: Vec<f32> = far.iter().map(|d| d / width).collect();
+    let dry = outside_water(&input, res, &rivers, 0.0);
+    let bows = oxbow::rasterize(&input, res, &arms);
+    let surface = form::Surface::new(&input, &banks, &bows, &slope, &far, year);
+    let time = (0..res * res).map(|k| [surface.year[k], banks.way[k], banks.disc[k], sample2(&level, n, k)]).collect();
+    let upper = (0..res * res).map(|k| [0.0, bows[k].q, bows[k].fill, surface.on[k] * dry[k]]);
+    let lower = (0..res * res)
+        .map(|k| [banks.run[k] * surface.walls[k], banks.set[k], bows[k].bank(), surface.cut[k] * dry[k]]);
+    let form = upper.chain(lower).map(|t| t.map(half_bits)).collect();
+    let edge = n as f32 * input.cell;
+    let rect = [input.origin[0] - 0.5 * input.cell, input.origin[1] - 0.5 * input.cell, 1.0 / edge, edge];
+    let mut out = AueFields {
+        res,
+        time,
+        form,
+        chron: banks.table.texels,
+        rect,
+        info: Info {
+            width,
+            lobes: banks.list,
+            unit: banks.unit,
+            dropped: banks.dropped,
+            closed: banks.closed,
+            rings: banks.rings,
+            arms,
+            all_arms,
+        },
+    };
+    // Erst mit den Wällen zusammen steht fest, wie weit die Mittelform tragen darf.
+    let texel = edge / res as f32;
+    let detail = par_map(res * res, |k| {
+        read::aue_relief(&out, [0, 1].map(|c| rect[c] + ([k % res, k / res][c] as f32 + 0.5) * texel))
+    });
+    let form = form::mean_form(&input, &surface, &bows, [&level, &far], &detail, year, width);
+    out.form.iter_mut().zip(form).for_each(|(t, v)| t[0] = half_bits(v));
+    Ok(out)
+}
+
+/// Was von früheren Läufen übrig ist: Bänke und sichtbare Altarme.
+struct Past {
+    /// Kanalbreite der Gürtelflüsse (Zellen, Median).
+    width: f32,
+    banks: lobes::Lobes,
+    arms: Vec<Arm>,
+    all_arms: Vec<(usize, f32)>,
+}
+
+/// `rivers`: nur Fließendes. `slope`: `form::slope`.
+fn past(scene: &Scene, input: &Input, rivers: &[Vec<Station>], slope: &[[f32; 2]]) -> Result<Past, SceneError> {
+    let (n, res) = (input.n, RES_PER_CELL * input.n);
+    let year = scene.manifest.world.year as f32;
     let age = bank_age(scene, n)?;
     let nodes = belt_nodes(scene)?;
     let width = median(nodes.iter().map(|m| m.1).collect()).unwrap_or(5.0);
@@ -86,49 +145,23 @@ pub fn fields(scene: &Scene) -> Result<AueFields, SceneError> {
         let far = |m: &([f32; 2], f32)| (m.0[0] - p[0]).hypot(m.0[1] - p[1]);
         nodes.iter().min_by(|a, b| far(a).total_cmp(&far(b))).map_or(width, |m| m.1)
     };
-
-    let mut rivers = channel::rivers(scene, &channel::Params::default())?;
-    // Altarme mit Wasser führt das Gerinne als Läufe ohne Strömung: hier sind sie Aue.
-    rivers.retain(|r| r.iter().any(|s| s.speed > 0.0));
-    let (level, far) = nearest_level(&input, &rivers, width);
-    let dry = outside_water(&input, res, &rivers, 0.0);
-    let cut = outside_water(&input, n, &rivers, CUT_MIN_Q);
+    let cut = outside_water(input, n, rivers, CUT_MIN_Q);
     let wet: Vec<bool> = cut.iter().map(|d| *d < 0.5).collect();
     let banks = lobes::lobes(n, input.cell, year, &age, &wet, width_at);
-
     let covered = |k: usize| {
         let t = RES_PER_CELL * (k / n) * res + RES_PER_CELL * (k % n);
         (banks.cover[t] > 0.5).then(|| year - banks.year[t])
     };
-    let (arms, all_arms) =
-        oxbow::arms(scene, &input, covered, &nodes, DEPTH_PER_WIDTH * scene.manifest.world.height_scale)?;
-    let bows = oxbow::rasterize(&input, res, &arms);
-    let surface = form::Surface::new(&input, &banks, &bows, year);
-    let form = form::mean_form(&input, &surface, &bows, [&level, &far], year, width);
+    let depth_per_width = DEPTH_PER_WIDTH * scene.manifest.world.height_scale;
+    let (arms, all_arms) = oxbow::arms(scene, input, covered, &nodes, oxbow::Ground { depth_per_width, slope, width })?;
+    Ok(Past { width, banks, arms, all_arms })
+}
 
-    let time =
-        (0..res * res).map(|k| [surface.year[k], banks.phase[k], banks.disc[k], sample2(&level, n, k)]).collect();
-    let form =
-        (0..res * res).map(|k| [form[k], bows[k].q, bows[k].fill, surface.on[k] * dry[k]].map(half_bits)).collect();
-    let edge = n as f32 * input.cell;
-    let rect = [input.origin[0] - 0.5 * input.cell, input.origin[1] - 0.5 * input.cell, 1.0 / edge, edge];
-    Ok(AueFields {
-        res,
-        time,
-        form,
-        chron: chron(&banks.shores, banks.oldest, year),
-        rect,
-        info: Info {
-            width,
-            lobes: banks.list,
-            shores: banks.shores,
-            dropped: banks.dropped,
-            closed: banks.closed,
-            rings: banks.rings,
-            arms,
-            all_arms,
-        },
-    })
+/// Die sichtbaren Altarme: DIE Auskunft, welcher Bogen Wasser führt (`Arm::fill`:
+/// offen unter 0,3, Sumpf bis 0,6).
+#[allow(dead_code)] // Leser ist das Stillwasser in `channel::oxbow`.
+pub(crate) fn visible_arms(scene: &Scene, input: &Input, rivers: &[Vec<Station>]) -> Result<Vec<Arm>, SceneError> {
+    Ok(past(scene, input, rivers, &form::slope(input))?.arms)
 }
 
 /// `sim_barAge`, −1 = keine Bank; ohne Sim-Felder überall −1.
@@ -141,22 +174,6 @@ pub(crate) fn bank_age(scene: &Scene, n: usize) -> Result<Vec<f32>, SceneError> 
         }),
         None => Ok(vec![-1.0; n * n]),
     }
-}
-
-/// Texel von `aue_chron`. Der Leser zählt über das Ende der Tabelle hinaus von vorn
-/// weiter: hat eine Welt mehr Wälle, borgen sich die letzten Lappen Höhen der ersten.
-fn chron(shores: &[Shore], oldest: f32, now: f32) -> Vec<[f32; 4]> {
-    let [w, h] = CHRON_SIZE;
-    let room = w * (h - 1);
-    let mut out = vec![[0.0f32; 4]; w * h];
-    for (k, texel) in out[..room].iter_mut().enumerate() {
-        // Stufe L behält jeden 2^L-ten Wall; wo jeder zweite fehlt, darf der Rest
-        // höher sein.
-        *texel =
-            std::array::from_fn(|level| shores.get(k << level).map_or(0.0, |s| s.hub * (1.0 + 0.25 * level as f32)));
-    }
-    out[room] = [oldest, now, shores.len() as f32, now];
-    out
 }
 
 /// Mäander-Knoten der Gürtelflüsse: Zellkoordinaten und Kanalbreite (Zellen).

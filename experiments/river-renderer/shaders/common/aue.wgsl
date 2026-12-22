@@ -6,13 +6,13 @@
 //   aue_at(xz, px) -> Aue     alles; px = Bildpunkt in Welt, 0 = Auflösung des Höhenfelds
 //   aue_relief(xz) -> f32     Höhenbeitrag (Welt-Y), VOR channel_carve addieren
 //
-// Uferwälle: `aue_time.G` ist die Phase der früheren Uferlinien eines Lappens,
-// ganzzahlig auf jedem Wall, im Mittel alle halbe Kanalbreite (Hauptlauf: Breite ≈
-// 1 Welt). Stufe L behält jeden 2^L-ten Wall. aue_at nimmt die feinste Stufe mit
-// Abstand ≥ max(AUE_MIN_SPACING, AUE_MIN_PX · px) und blendet dazwischen; wo die Linien
-// zum Bogenende zusammenlaufen, werden es so weniger statt engere. Grobe Leser
-// bestellen den Abstand über px = Abstand / 8: Baumkronen mit Reihen im Abstand
-// 0,9–1,3 lesen aue_at(xz, 1.1 / AUE_MIN_PX).
+// Uferwälle: `aue_time.G` ist der WEG, den das Ufer eines Lappens gewandert ist,
+// `aue_chron` sagt, wo darauf ein Wall steht und wie hoch. Stufe 0 enthält alle (Abstand
+// 0,2–2 Kanalbreiten, Hauptlauf: Breite ≈ 1 Welt), jede weitere nur die höchsten im
+// doppelten Mindestabstand. aue_at nimmt die Stufe, deren Wälle ≥ max(AUE_MIN_SPACING,
+// AUE_MIN_PX · px) auseinanderstehen, auf alten Flächen eine gröbere. Grobe Leser
+// bestellen den Abstand über px = Abstand / 8: Baumkronen mit Reihen im Abstand 0,9–1,3
+// lesen aue_at(xz, 1.0 / AUE_MIN_PX).
 //
 // Schalter fragt der Aufrufer ab, damit diese Datei keinen voraussetzt.
 #import "common/channel.wgsl"
@@ -21,82 +21,129 @@
 @group(1) @binding(6) var aue_form: texture_2d<f32>;
 @group(1) @binding(7) var aue_chron: texture_2d<f32>;
 
-const AUE_HUB: f32 = 0.03;           // Kamm bis Senke: 14–30 % der Uferhöhe 0,10–0,22 (Natur ~12 %, Mason & Mohrig 2019)
-const AUE_AMP_MAX: f32 = 0.044;      // Vertrag mit dem Wasser: form.rs hält den halben Hub über W frei
-const AUE_SLOPE: f32 = 0.22;         // steilste Flanke (mittlere), begrenzt den Hub enger Wälle
+const AUE_HUB: f32 = 0.055;          // Kamm bis Senke eines mittleren, frischen Walls (Natur ~12 % der Uferhöhe)
+const AUE_AMP_MAX: f32 = 0.085;      // Deckel für den höchsten
+const AUE_SLOPE: f32 = 0.45;         // steilste Flanke, begrenzt den Hub enger Wälle
+const AUE_LAND: f32 = 0.38;          // Breite eines Walls (Kanalbreiten): flache Seite zum Land,
+const AUE_RIVER: f32 = 0.28;          // steile zum Lauf (nicht belegt)
+const AUE_FLOOR: f32 = 0.55;         // ab diesem Abstand liegt zwischen zwei Wällen eine Ebene
+const AUE_SPACING: f32 = 0.5;        // mittlerer Abstand (Kanalbreiten, Strick et al. 2018)
 const AUE_MIN_SPACING: f32 = 0.2;    // Welt, sieben Texel des Höhenfelds 4096²
 const AUE_MIN_PX: f32 = 8.0;         // Bildpunkte je Wall, gegen Flimmern
-const AUE_SWALE_AT: f32 = 0.62;      // Senke näher am älteren Wall: steile Seite zum Lauf (nicht belegt)
-const AUE_FLAT: f32 = 0.25;          // flacher Senkenboden, schmaler Kamm
-const AUE_BURY_FROM: f32 = 1500.0;   // Hochflutlehm verflacht alte Wälle
-const AUE_BURY_TO: f32 = 12000.0;
-const AUE_BURY_KEEP: f32 = 0.35;
-const AUE_ARM_FROM: f32 = 1.0;        // Deckung eines Altarms über seine Lage q
+const AUE_SWALE_AT: f32 = 0.58;      // Senke zwischen zwei nahen Wällen: näher am älteren
+const AUE_AGE_FROM: f32 = 6.37;      // Altersskala: ln(Alter + 300), 284 … 19.800 Jahre
+const AUE_AGE_SPAN: f32 = 3.54;
+const AUE_OLD_KEEP: f32 = 0.22;       // Auelehm: alte Wälle sind niedriger,
+const AUE_OLD_WIDEN: f32 = 0.9;      // breiter
+const AUE_OLD_LEVELS: f32 = 1.2;     // und die schwachen verschüttet
+const AUE_EDGE: f32 = 0.06;         // Höhe einer frischen Schnittkante
+const AUE_ARM_FROM: f32 = 1.0;       // Deckung eines Altarms über seine Lage q
 const AUE_ARM_TO: f32 = 1.9;
 const AUE_SCARP_FROM: f32 = 0.02;    // Breite einer alten Uferkante (Welt)
 const AUE_SCARP_TO: f32 = 0.06;
+const AUE_WAY_ROWS: i32 = 8;         // Zeilen von aue_chron: Weg → Phase, dann Höhe und Weg der Wälle
+const AUE_WALL_ROWS: i32 = 2;
 
 struct Aue {
     on: f32,              // Deckung 0…1 (Bank oder Altarm; im heutigen Fluss und am Steilhang 0)
     age: f32,             // Jahre seit der Ablagerung, im Altarm-Bett seit dem Abschnüren
+    age01: f32,           // dasselbe auf einer Skala: 0 frisch … 1 sehr alt; 1/3 = 1600, 2/3 = 5900 Jahre
+    set01: f32,           // Alter des ganzen Lappens auf dieser Skala: < 1/3 jung, > 2/3 alt
     ridge: f32,           // −1 Senke … +1 Kamm, nach Auflösung, Bruch und Alter geblendet
     line: f32,            // wie ridge, aber ohne das Verflachen mit dem Alter: für Material und Bewuchs
     amp: f32,             // Hub Kamm–Senke (Welt-Y), ungeblendet
     young_dir: vec2<f32>, // zur jüngeren Seite (dort lag der Lauf); 0, wo alles gleich alt ist
-    disc: f32,            // Abstand zur Grenze gegen einen anderen Lappen (Welt): + ältere Seite, − jüngere, ab ±1 gekappt
-    scarp: f32,           // Kante selbst (±0,06 Welt um disc = 0): + ältere Seite, − Fuß
+    disc: f32,            // Abstand zur nächsten Schnittkante (Welt): + ältere Seite, − jüngere, ab ±1 gekappt
+    scarp: f32,           // Kante selbst (±0,06 Welt um disc = 0) mal Stärke: + ältere Seite, − Fuß
+    cut: f32,             // Stärke der nächsten Schnittkante 0…1, nur mit disc zusammen lesen
     oxq: f32,             // Altarm-Lage: 0 Achse, 1 Rand, 4 fern
     oxbow: f32,           // 1 Achse … 0 Rand und außerhalb
+    oxbank: f32,          // +1 steiles Prallufer … −1 flacher Gleithang, 0 Achse oder gerade Strecke
     fill: f32,            // 0 offen … 1 verlandet
     w_near: f32,          // Spiegel des nächsten Flusses; Höhe über Wasser = Gelände − w_near
 }
 
-// Höhe des Walls `k` der Stufe `level` gegenüber dem Mittel.
-fn wall_hub(k: i32, level: u32) -> f32 {
-    let size = vec2<i32>(textureDimensions(aue_chron));
-    let at = k % (size.x * (size.y - 1));
-    return textureLoad(aue_chron, vec2<i32>(at % size.x, at / size.x), 0)[level];
+fn aue_age01(age: f32) -> f32 {
+    return clamp((log(age + 300.0) - AUE_AGE_FROM) / AUE_AGE_SPAN, 0.0, 1.0);
 }
 
-// Kamm bei p = 0 und 1, Senke bei AUE_SWALE_AT.
-fn scroll_profile(p: f32) -> f32 {
-    let t = select((1.0 - p) / (1.0 - AUE_SWALE_AT), p / AUE_SWALE_AT, p < AUE_SWALE_AT);
-    let c = cos(3.14159265 * t);
-    return c - AUE_FLAT * (1.0 - c * c);
+// Letzte Zeile der Tabelle: ältestes Jahr, Kanalbreiten je Schritt, Zahl der Wälle, heute.
+fn aue_info() -> vec4<f32> {
+    return textureLoad(aue_chron, vec2<i32>(0, i32(textureDimensions(aue_chron).y) - 1), 0);
 }
 
-// Profil und Hub-Faktor. Beides hängt nur an der Phase: jeder Wall liegt auf einer
-// Linie gleichen Alters.
-fn ridge_level(phase: f32, level: u32) -> vec2<f32> {
-    let phi = max(phase, 0.0) / f32(1u << level);
-    let k = i32(phi);
-    let p = phi - f32(k);
-    return vec2<f32>(scroll_profile(p), mix(wall_hub(k, level), wall_hub(k + 1, level), smoothstep(0.2, 0.8, p)));
+// Obere (0) oder untere (1) Hälfte von aue_form.
+fn aue_form_at(uv: vec2<f32>, part: f32) -> vec4<f32> {
+    let edge = 0.5 / f32(textureDimensions(aue_form).x);
+    return textureSampleLevel(aue_form, samp_linear, vec2<f32>(uv.x, 0.5 * (clamp(uv.y, edge, 1.0 - edge) + part)), 0.0);
+}
+
+fn wall_bump(t: f32, old: f32) -> f32 {
+    return pow(max(0.5 + 0.5 * cos(3.14159265 * min(t, 1.0)), 0.0), mix(1.2, 1.0, old));
+}
+
+fn wall_value(row: i32, k: i32, level: u32) -> f32 {
+    let w = i32(textureDimensions(aue_chron).x);
+    return textureLoad(aue_chron, vec2<i32>(k % w, row + k / w), 0)[level];
+}
+
+fn wall_girth(hub: vec2<f32>) -> vec2<f32> {
+    return clamp(sqrt(hub), vec2<f32>(0.75), vec2<f32>(1.35));
+}
+
+// Profil −1…1 und Höhe gegenüber dem Mittel. Beides hängt nur am Weg: jeder Wall liegt
+// auf einer Linie gleichen Alters.
+fn wall_level(phase: f32, level: u32, old: f32) -> vec2<f32> {
+    let k = i32(phase);
+    let p = phase - f32(k);
+    if (k + 1 >= i32(textureDimensions(aue_chron).x) * AUE_WALL_ROWS) { return vec2<f32>(0.0); }
+    let row = AUE_WAY_ROWS + AUE_WALL_ROWS;
+    let gap = wall_value(row, k + 1, level) - wall_value(row, k, level);
+    let hub = vec2<f32>(wall_value(AUE_WAY_ROWS, k, level), wall_value(AUE_WAY_ROWS, k + 1, level));
+    // Ein hoher Wall ist auch breiter.
+    let soft = (1.0 + AUE_OLD_WIDEN * old) * wall_girth(hub);
+    let land = min(AUE_LAND * soft.x, AUE_SWALE_AT * gap);
+    let river = min(AUE_RIVER * soft.y, (1.0 - AUE_SWALE_AT) * gap);
+    let wall = max(wall_bump(p * gap / land, old), wall_bump((1.0 - p) * gap / river, old));
+    return vec2<f32>(mix(-AUE_FLOOR / max(gap, AUE_FLOOR), 1.0, wall),
+                     mix(hub.x, hub.y, smoothstep(0.2, 0.8, p)));
+}
+
+// Höhe an einer Schnittkante im Abstand d (Welt, + ältere Seite): oben ein Uferwall,
+// eine Böschung, am Fuß eine Senke.
+fn edge_profile(d: f32) -> f32 {
+    let top = 0.45 * (1.0 - smoothstep(0.06, 0.40, d));
+    let foot = -0.55 * (1.0 - smoothstep(0.10, 0.48, -d));
+    return mix(foot, top, smoothstep(-0.10, 0.07, d));
 }
 
 fn aue_at(xz: vec2<f32>, px: f32) -> Aue {
     var a: Aue;
     let uv = channel_uv(xz);
     let t = textureSampleLevel(aue_time, samp_linear, uv, 0.0);
-    let f = textureSampleLevel(aue_form, samp_linear, uv, 0.0);
-    let now = textureLoad(aue_chron, vec2<i32>(0, 3), 0).w;
+    let f = aue_form_at(uv, 0.0);
+    let more = aue_form_at(uv, 1.0);
+    let info = aue_info();
     let step_uv = 1.0 / f32(textureDimensions(aue_time).x);
     let texel = frame.field_rect.w * step_uv;
     a.on = f.a;
-    a.age = max(now - t.r, 0.0);
+    a.age = max(info.w - t.r, 0.0);
+    a.age01 = aue_age01(a.age);
+    a.set01 = more.g;
     a.w_near = t.a;
     a.oxq = select(4.0, f.g, f.b >= 0.0);
     a.oxbow = 1.0 - clamp(a.oxq, 0.0, 1.0);
+    a.oxbank = more.b;
     a.fill = clamp(f.b, 0.0, 1.0);
 
+    // Kanalbreiten Weg je Welteinheit; an der Grenze zweier Lappen springt er.
     let e = 1.5 * step_uv;
     let slope = vec2<f32>(textureSampleLevel(aue_time, samp_linear, uv + vec2<f32>(e, 0.0), 0.0).g
                         - textureSampleLevel(aue_time, samp_linear, uv - vec2<f32>(e, 0.0), 0.0).g,
                           textureSampleLevel(aue_time, samp_linear, uv + vec2<f32>(0.0, e), 0.0).g
-                        - textureSampleLevel(aue_time, samp_linear, uv - vec2<f32>(0.0, e), 0.0).g) / (3.0 * texel);
-    // Wälle je Welteinheit; an der Grenze zweier Lappen springt die Phase.
+                        - textureSampleLevel(aue_time, samp_linear, uv - vec2<f32>(0.0, e), 0.0).g) * info.y / (3.0 * texel);
     let len = length(slope);
-    a.young_dir = select(vec2<f32>(0.0), -slope / max(len, 1e-6), len > 0.1 && len < 12.0);
+    a.young_dir = select(vec2<f32>(0.0), -slope / max(len, 1e-6), len > 0.05 && len < 6.0);
 
     // Zwischen zwei Kanten springt das Vorzeichen von B auch auf halbem Weg,
     // bilinear gelesen läge dort eine dritte. Eine echte Kante hat ein Texel, das
@@ -105,32 +152,38 @@ fn aue_at(xz: vec2<f32>, px: f32) -> Aue {
     let near = min(min(abs(d4.x), abs(d4.y)), min(abs(d4.z), abs(d4.w)));
     let flips = min(min(d4.x, d4.y), min(d4.z, d4.w)) * max(max(d4.x, d4.y), max(d4.z, d4.w)) < 0.0;
     let disc = select(abs(t.b), near, flips && near > texel);
-    // Wälle und Kanten nur auf der Bank selbst: im Bett eines Altarms ist keine
-    // gewachsen, und wo nur sein Ufer die Deckung gibt, ist die Phase fortgesetzt.
+    a.disc = select(-disc, disc, t.b >= 0.0);
+    a.cut = more.a;
+    a.scarp = sign(a.disc) * (1.0 - smoothstep(AUE_SCARP_FROM, AUE_SCARP_TO, disc)) * a.cut;
+    // Wälle nur auf der Bank selbst: im Bett eines Altarms ist keine gewachsen, und wo
+    // nur sein Ufer die Deckung gibt, ist der Weg fortgesetzt.
     let arm = 1.0 - smoothstep(AUE_ARM_FROM, AUE_ARM_TO, a.oxq);
     let solid = clamp((a.on - arm) / (1.01 - arm), 0.0, 1.0) * smoothstep(0.9, 1.3, a.oxq);
-    a.disc = select(-disc, disc, t.b >= 0.0);
-    a.scarp = sign(a.disc) * (1.0 - smoothstep(AUE_SCARP_FROM, AUE_SCARP_TO, disc)) * solid;
 
-    // Die feinste Stufe, deren Wälle noch aufgelöst werden.
-    let spacing0 = 1.0 / max(len, 1e-3);
+    let spacing0 = AUE_SPACING / max(len, 1e-3);
     let need = max(AUE_MIN_SPACING, AUE_MIN_PX * px);
-    let lf = clamp(log2(need / spacing0), 0.0, 3.0);
+    let lf = min(max(log2(need / spacing0), 0.0) + AUE_OLD_LEVELS * a.age01, 3.0);
     let l0 = u32(lf);
-    let r = mix(ridge_level(t.g, l0), ridge_level(t.g, min(l0 + 1u, 3u)), smoothstep(0.0, 1.0, lf - f32(l0)));
-    let spacing = spacing0 * exp2(lf);
-    a.amp = min(min(AUE_HUB * r.y, AUE_AMP_MAX), AUE_SLOPE * spacing / 3.14159265);
-    let resolved = smoothstep(0.7, 1.0, spacing / need);
-    let whole = smoothstep(1.4 * texel, 3.4 * texel, disc);
-    let alive = mix(1.0, AUE_BURY_KEEP, smoothstep(AUE_BURY_FROM, AUE_BURY_TO, a.age));
-    // Ein Wall ohne Höhe (Lage unbekannt) ist auch für Material und Bewuchs keiner.
-    let sure = smoothstep(0.0, 0.6, r.y);
+    let l1 = min(l0 + 1u, 3u);
+    let wide = i32(textureDimensions(aue_chron).x);
+    let way = max(t.g, 0.0);
+    let i = min(i32(way), wide * AUE_WAY_ROWS - 2);
+    let phases = mix(textureLoad(aue_chron, vec2<i32>(i % wide, i / wide), 0),
+                     textureLoad(aue_chron, vec2<i32>((i + 1) % wide, (i + 1) / wide), 0), way - f32(i));
+    let r = mix(wall_level(phases[l0], l0, a.age01), wall_level(phases[l1], l1, a.age01), smoothstep(0.0, 1.0, lf - f32(l0)));
+    let hub = r.y * more.r;
+    let widest = AUE_RIVER * (1.0 + AUE_OLD_WIDEN * a.age01) * wall_girth(r.yy).x / max(len, 1e-3);
+    a.amp = min(min(AUE_HUB * hub, AUE_AMP_MAX), 2.0 * AUE_SLOPE * widest / 3.14159265);
+    let resolved = smoothstep(0.7, 1.0, spacing0 * exp2(lf) / need);
+    let whole = smoothstep(0.8 * texel, 1.8 * texel, disc);
+    // Ein Wall ohne Höhe (Lage unbekannt, ausgelaufen) ist auch für Material und Bewuchs keiner.
+    let sure = smoothstep(0.0, 0.5, hub);
     a.line = r.x * sure * resolved * whole * solid;
-    a.ridge = a.line * alive;
+    a.ridge = a.line * mix(1.0, AUE_OLD_KEEP, a.age01);
     return a;
 }
 
 fn aue_relief(xz: vec2<f32>) -> f32 {
     let a = aue_at(xz, 0.0);
-    return textureSampleLevel(aue_form, samp_linear, channel_uv(xz), 0.0).r + 0.5 * a.amp * a.ridge;
+    return aue_form_at(channel_uv(xz), 0.0).r + 0.5 * a.amp * a.ridge + AUE_EDGE * a.cut * edge_profile(a.disc);
 }

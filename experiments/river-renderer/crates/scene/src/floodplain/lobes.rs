@@ -7,11 +7,12 @@
 //! (3 Zellen) zeigten deshalb vor allem diesen Fehler. Darum gleicht `fit` über den
 //! ganzen Lappen aus, längs der Linie viel weiter als quer.
 
+use super::shores::{Shore, Table, Walls, walls};
 use super::{RES_PER_CELL, TexelMap, median, par_map, patches, read};
 use crate::channel::march::march;
-use crate::channel::smoothstep;
+use crate::channel::{lerp, noise, smoothstep};
 
-const NONE: u32 = u32::MAX;
+pub const NONE: u32 = u32::MAX;
 /// Kleinster Fleck, der als Bank zählt (Zellen der Sim).
 const MIN_BANK: usize = 30;
 /// Kleinster eigener Lappen; kleinere fallen ihrem größten Nachbarn zu.
@@ -32,23 +33,25 @@ const ALONG: f32 = 9.0;
 const EXTEND: f32 = 48.0;
 /// Unter so vielen Jahren je Zelle ist keine Wanderung bekannt (fester Lauf,
 /// Narbe): dort entsteht kein Ufer.
-const MIN_PACE: f32 = 2.0;
-/// Streuung der rohen Alter um eine Uferlinie (Wall-Abstände, Median), ab der sie
+pub const MIN_PACE: f32 = 2.0;
+/// Streuung der rohen Alter um eine Uferlinie (Kanalbreiten, Median), ab der sie
 /// verblasst und verschwindet.
-const DOUBT: [f32; 2] = [0.3, 0.6];
+const DOUBT: [f32; 2] = [0.15, 0.3];
+/// Kein Ufer liegt auf den Zentimeter fest: so weit (Kanalbreiten, weniger als der
+/// Lagefehler der Sim) schwankt der Weg entlang der Linie, damit Nachbarn einander
+/// näher kommen und wieder auseinanderlaufen.
+const DRIFT: f32 = 0.1;
+/// Länge (Kanalbreiten), über die ein Wall anschwillt und ausläuft.
+const RUN: f32 = 2.2;
 /// Ein Kamm, dessen Linie höchstens zu diesem Anteil am Rand des Lappens endet,
 /// liefe im Kreis.
 const OPEN_ENDS: f32 = 0.25;
+/// Kleinere Lücken (Texel, vier Quadratbreiten) sind Löcher, keine Betten.
+const HOLE: usize = 650;
+/// Kürzeste Schnittkante (Texel, 0,8 Kanalbreiten).
+const MIN_EDGE: usize = 10;
 /// Kleinere (Texel) zählen in der Statistik nicht als Ring.
 const RING: usize = 40;
-
-/// Frühere Uferlinie eines Lappens. Der Index ist zugleich die Phase des Kamms.
-#[derive(Clone, Copy, Debug)]
-pub struct Shore {
-    pub year: f32,
-    /// Höhe des Walls gegenüber dem Mittel: lange gehaltene Ufer sind höher.
-    pub hub: f32,
-}
 
 #[derive(Clone, Debug)]
 pub struct Lobe {
@@ -60,30 +63,42 @@ pub struct Lobe {
     pub years: [f32; 2],
     /// Strecke, um die der Bogen gewandert ist (Kanalbreiten).
     pub travel: f32,
-    /// Phase der jüngsten Uferlinie und Zahl der Linien.
-    pub first: usize,
-    pub count: usize,
+    /// Mittleres Alter seiner Fläche (Median) und dessen Lage auf der Altersskala.
+    pub age: f32,
+    pub age01: f32,
+    /// Uferlinien von jung nach alt.
+    pub shores: Vec<Shore>,
+    /// Streuung von Abstand und Höhe (ln), die allein aus dem Tempo der Sim folgt.
+    pub known: [f32; 2],
 }
 
 /// Felder auf dem doppelten Sim-Raster.
 pub struct Lobes {
     /// Ablagerungsjahr; neben den Bänken das des nächsten Bank-Texels.
     pub year: Vec<f32>,
-    /// Phase der Uferlinien: ganzzahlig auf jedem Kamm, wächst zur älteren Seite.
-    pub phase: Vec<f32>,
-    /// Abstand zur Grenze gegen einen anderen Lappen (Welt), + ältere Seite, ±1 gekappt.
+    /// Weg des Ufers im Lappen als Schritt in `table`, wächst zur älteren Seite.
+    pub way: Vec<f32>,
+    /// Höhe des nächsten Walls gegenüber seinem Mittel: er schwillt an und läuft aus.
+    pub run: Vec<f32>,
+    /// Quer zur Alterslinie, zur älteren Seite (Einheit; 0 ohne Richtung).
+    pub across: Vec<[f32; 2]>,
+    /// `Lobe::age01` des Lappens.
+    pub set: Vec<f32>,
+    /// Abstand zur nächsten Schnittkante (Welt), + ältere Seite, ±1 gekappt.
     pub disc: Vec<f32>,
+    /// Stärke dieser Kante 0…1.
+    pub cut: Vec<f32>,
     /// Deckung 0…1.
     pub cover: Vec<f32>,
+    /// Nummer des Lappens, `NONE` neben jeder Bank.
+    pub unit: Vec<u32>,
     pub list: Vec<Lobe>,
-    /// Alle Uferlinien, Index = Phase; zwischen den Lappen leer.
-    pub shores: Vec<Shore>,
+    pub table: Table,
     /// Bankzellen der Sim ohne Lappen (Flecken) und aufgefüllte Lücken.
     pub dropped: usize,
     pub closed: usize,
     /// Entfernte Kämme, die im Kreis liefen.
     pub rings: usize,
-    pub oldest: f32,
 }
 
 /// `wet`: Zellen im heutigen Gerinne. `width_at`: Kanalbreite (Zellen) nahe einem Ort.
@@ -121,52 +136,86 @@ pub fn lobes(
     let plane = smooth(n, &label, &value, &texels, &range, Some(&plane));
 
     let map = TexelMap { n };
-    let mut phase = vec![0.0f32; res * res];
-    let mut shores = Vec::new();
-    let mut rings = 0;
     let mut members = vec![Vec::new(); count];
     for (k, t) in texels.iter().enumerate().filter(|(_, t)| t.lobe != NONE) {
         members[t.lobe as usize].push(k);
     }
-    let lines = par_map(count, |l| {
-        let m = middle[l];
-        let width = width_at([m[0] / m[2].max(1.0), m[1] / m[2].max(1.0)]);
-        let mut walls = walls(&plane, &members[l], &texels, width, l as u32);
-        let mut own: Vec<f32> = members[l].iter().map(|&k| walls.phase(plane[k].age)).collect();
-        walls.doubt(&members[l], &own, &plane, |t| value[map.cell(t).0], width);
-        let found = open_rings(res, &members[l], &mut own);
-        soften(res, &members[l], &mut own);
-        (width, walls, own, found)
+    let per_cell = (RES_PER_CELL * RES_PER_CELL) as f32;
+    let sets = par_map(count, |l| {
+        let m = middle[l].map(|v| v / middle[l][2].max(1.0));
+        let width = width_at([m[0], m[1]]);
+        let covered = || members[l].iter().filter(|&&k| texels[k].cover > 0.5);
+        let samples = covered().map(|&k| [plane[k].age, plane[k].slope[0].hypot(plane[k].slope[1])]).collect();
+        let mut walls = walls(samples, per_cell, width, l as u32);
+        let mut own = vec![[0.0f32, 1.0]; members[l].len()];
+        let mut rings = 0;
+        if !walls.at.is_empty() {
+            let at = |k: usize| [k % res, k / res].map(|c| c as f32 / (RES_PER_CELL as f32 * width));
+            let mut way: Vec<f32> = members[l].iter().map(|&k| walls.way_at(plane[k].age)).collect();
+            doubt(&mut walls, &members[l], &way, &plane, |t| value[map.cell(t).0], width);
+            for (w, &k) in way.iter_mut().zip(&members[l]) {
+                let ([x, z], layer) = (at(k), *w / 0.7);
+                let level = |d: f32| noise(x / 2.5, z / 2.5, (l as u32) << 8 | (layer + d) as u32);
+                *w += DRIFT * lerp(level(0.0), level(1.0), smoothstep(0.0, 1.0, layer.fract()));
+            }
+            rings = open_rings(res, &members[l], &walls, &mut way);
+            soften(res, &members[l], &mut way);
+            for ((o, w), &k) in own.iter_mut().zip(way).zip(&members[l]) {
+                let [x, z] = at(k);
+                *o = [w, walls.between(w).into_iter().map(|(i, p)| p * run(&walls.at[i], l, i, x, z)).sum()];
+            }
+        }
+        let age = median(covered().map(|&k| plane[k].age).collect()).unwrap_or(0.0);
+        (width, walls, own, rings, age)
     });
-    for (l, (width, walls, own, found)) in lines.into_iter().enumerate() {
-        // Durch acht teilbar: die jüngste Uferlinie bleibt in jeder groben Stufe.
-        let first = (shores.len() + 2).next_multiple_of(8);
-        shores.resize(first, Shore { year: now, hub: 0.0 });
-        shores.extend(walls.at.iter().map(|s| Shore { year: now - s.year, hub: s.hub }));
-        members[l].iter().zip(own).for_each(|(&k, p)| phase[k] = first as f32 + p);
+    let oldest = range.iter().map(|r| now - r[1]).fold(now, f32::min);
+    let (mut way, mut run_at) = (vec![0.0f32; res * res], vec![0.0f32; res * res]);
+    let mut set = vec![0.0f32; res * res];
+    let mut rings = 0;
+    let mut all = Vec::with_capacity(count);
+    let mut paths = Vec::with_capacity(count);
+    for (l, (width, walls, own, found, age)) in sets.into_iter().enumerate() {
         rings += found;
         list.push(Lobe {
             cells: middle[l][2] as usize,
             width,
             years: [now - range[l][0], now - range[l][1]],
             travel: walls.travel,
-            first,
-            count: walls.at.len(),
+            age,
+            age01: read::age01(age),
+            shores: walls.at.iter().map(|s| Shore { year: now - s.year, ..*s }).collect(),
+            known: walls.known,
         });
+        all.push(walls);
+        paths.push(own);
+    }
+    let table = Table::new(&all, oldest, now);
+    for (l, own) in paths.into_iter().enumerate() {
+        for (&k, [w, r]) in members[l].iter().zip(own) {
+            (way[k], run_at[k], set[k]) = (table.coordinate(l, w), r, list[l].age01);
+        }
     }
 
+    let mut across: Vec<[f32; 2]> = plane
+        .iter()
+        .map(|p| {
+            let len = p.slope[0].hypot(p.slope[1]);
+            if len < MIN_PACE { [0.0; 2] } else { p.slope.map(|s| s / len) }
+        })
+        .collect();
     let mut year: Vec<f32> = plane.iter().map(|p| now - p.age).collect();
-    let disc = borders(res, cell / RES_PER_CELL as f32, &texels, &year);
+    let (disc, cut) = borders(res, cell / RES_PER_CELL as f32, &texels, &plane);
     // Neben den Bänken das nächste Bank-Texel fortsetzen: bilineares Lesen am
     // Rand trifft damit auf keine erfundenen Werte.
-    let oldest = list.iter().map(|l| l.years[1]).fold(now, f32::min);
     let seeds: Vec<_> = (0..res * res).filter(|&k| texels[k].lobe != NONE).map(|k| (k, 0.0)).collect();
     let (_, origin) = march(res, &seeds, |_| 1.0, EXTEND);
     for k in 0..res * res {
         match origin[k] {
             u32::MAX => year[k] = oldest,
             o if o as usize != k => {
-                (year[k], phase[k]) = (year[o as usize], phase[o as usize]);
+                let o = o as usize;
+                (year[k], way[k], run_at[k], set[k]) = (year[o], way[o], run_at[o], set[o]);
+                across[k] = across[o];
             }
             _ => {}
         }
@@ -174,15 +223,19 @@ pub fn lobes(
     let used = (0..n * n).filter(|&k| age[k] >= 0.0 && label[k] != NONE).count();
     Lobes {
         year,
-        phase,
+        way,
+        run: run_at,
+        across,
+        set,
         disc,
+        cut,
         cover: texels.iter().map(|t| t.cover).collect(),
+        unit: texels.iter().map(|t| if t.cover >= 0.5 { t.lobe } else { NONE }).collect(),
         list,
-        shores,
+        table,
         dropped: age.iter().filter(|a| **a >= 0.0).count() - used,
         closed: (0..n * n).filter(|&k| age[k] < 0.0 && label[k] != NONE).count(),
         rings,
-        oldest,
     }
 }
 
@@ -357,169 +410,53 @@ fn smooth(
     })
 }
 
-/// Uferlinien eines Lappens über seinem Alter.
-struct Walls {
-    /// Alter statt Jahr, aufsteigend.
-    at: Vec<Shore>,
-    /// Stützpunkte Alter → Weg des Ufers seit der jüngsten Bank (Kanalbreiten).
-    path: Vec<[f32; 2]>,
-    /// Wegmarken der Linien.
-    marks: Vec<f32>,
-    travel: f32,
-}
-
-/// Mittlerer Abstand zweier Uferwälle (Kanalbreiten, Strick et al. 2018).
-pub const SPACING: f32 = 0.5;
-/// Der jüngste Wall steht gleich hinter dem letzten Ufer.
-const FIRST: f32 = 0.12;
-/// Schrittweite auf dem Weg (Kanalbreiten).
-const STEP: f32 = 0.02;
-
-/// Setzt die Wälle auf den Weg, den der Bogen zurückgelegt hat. Zwischen zwei
-/// Altern ist das die Fläche dazwischen durch die Länge der Linie, also der
-/// Kehrwert des mittleren Gradienten auf ihr. Ein Wall steht bevorzugt, wo das
-/// Ufer lange verharrte (viele Jahre auf wenig Weg): das weiß die Sim.
-fn walls(plane: &[Plane], members: &[usize], texels: &[Texel], width: f32, seed: u32) -> Walls {
-    let mut t: Vec<[f32; 2]> = members
-        .iter()
-        .filter(|&&k| texels[k].cover > 0.5)
-        .map(|&k| [plane[k].age, plane[k].slope[0].hypot(plane[k].slope[1])])
-        .collect();
-    t.sort_by(|a, b| a[0].total_cmp(&b[0]).then(a[1].total_cmp(&b[1])));
-    let mut out = Walls { at: Vec::new(), path: vec![[0.0, 0.0]], marks: Vec::new(), travel: 0.0 };
-    let Some(first) = t.first() else { return out };
-    out.path[0][0] = first[0];
-    let bins = (t.len() / 60).clamp(3, 64).min(t.len());
-    for b in 0..bins {
-        let part = &t[b * t.len() / bins..(b + 1) * t.len() / bins];
-        let years = part[part.len() - 1][0].max(t[((b + 1) * t.len() / bins).min(t.len() - 1)][0]) - part[0][0];
-        let mut pace: Vec<f32> = part.iter().map(|p| p[1]).collect();
-        pace.sort_by(f32::total_cmp);
-        // Unteres Drittel: der Abstand gilt am Scheitel, zu den Enden laufen die
-        // Linien zusammen.
-        let pace = pace[pace.len() * 35 / 100];
-        let area = part.len() as f32 / (RES_PER_CELL * RES_PER_CELL) as f32;
-        let step = if pace < MIN_PACE { 0.0 } else { (years / pace).min(area / (0.7 * width)) };
-        let [age, way] = out.path[out.path.len() - 1];
-        out.path.push([age + years.max(1e-3), way + step / width]);
+/// Wo die rohen Alter weit um die geglättete Linie streuen, ist die Lage des Ufers
+/// nicht bekannt: der Wall verflacht.
+fn doubt(walls: &mut Walls, members: &[usize], way: &[f32], plane: &[Plane], raw: impl Fn(usize) -> f32, width: f32) {
+    let mut off = vec![Vec::new(); walls.at.len()];
+    for (&k, &w) in members.iter().zip(way).filter(|(k, _)| !raw(**k).is_nan()) {
+        let slope = plane[k].slope[0].hypot(plane[k].slope[1]);
+        let nearest = walls.between(w).into_iter().max_by(|a, b| a.1.total_cmp(&b.1)).map_or(0, |b| b.0);
+        off[nearest].push((raw(k) - plane[k].age).abs() / (slope.max(MIN_PACE) * width));
     }
-    out.travel = out.path[out.path.len() - 1][1];
-    if out.travel < 0.4 {
-        return out;
-    }
-    // Jahre je Kanalbreite entlang des Wegs, über 0,14 Breiten gemittelt.
-    let count = (out.travel / STEP) as usize + 1;
-    let raw: Vec<f32> = (0..count).map(|k| age_at(&out.path, k as f32 * STEP)).collect();
-    let stay: Vec<f32> = (0..count)
-        .map(|k| {
-            let (a, b) = (k.saturating_sub(4), (k + 4).min(count - 1));
-            ((raw[b] - raw[a]) / ((b - a).max(1) as f32 * STEP)).max(1.0).ln()
-        })
-        .collect();
-    let mean = stay.iter().sum::<f32>() / count as f32;
-    let hub = |s: f32| (0.35 * (stay[((s / STEP) as usize).min(count - 1)] - mean)).exp().clamp(0.75, 1.3);
-    let mut at = FIRST;
-    out.marks.push(at);
-    loop {
-        let (lo, hi) = (at + 0.68 * SPACING, at + 1.45 * SPACING);
-        if hi > out.travel {
-            break;
-        }
-        let near = &stay[(lo / STEP) as usize..=((hi / STEP) as usize).min(count - 1)];
-        let level = near.iter().sum::<f32>() / near.len() as f32;
-        let want = SPACING * (0.85 + 0.4 * chance(seed, out.marks.len() as u32));
-        let score = |k: usize| {
-            let off = (lo - at + k as f32 * STEP - want) / (0.35 * SPACING);
-            near[k] - level - 0.8 * off * off
-        };
-        let best = (0..near.len()).max_by(|&a, &b| score(a).total_cmp(&score(b))).unwrap_or(0);
-        at = lo + best as f32 * STEP;
-        out.marks.push(at);
-    }
-    out.at = out.marks.iter().map(|&s| Shore { year: age_at(&out.path, s), hub: hub(s) }).collect();
-    // Das letzte Ufer vor dem Verlassen trägt die Form des früheren Laufs.
-    out.at[0].hub = 1.4;
-    out
-}
-
-/// Umkehrung von Alter → Weg.
-fn age_at(path: &[[f32; 2]], way: f32) -> f32 {
-    let k = path.partition_point(|p| p[1] < way).clamp(1, path.len() - 1);
-    let (a, b) = (path[k - 1], path[k]);
-    a[0] + (b[0] - a[0]) * ((way - a[1]) / (b[1] - a[1]).max(1e-6)).clamp(0.0, 1.0)
-}
-
-impl Walls {
-    fn phase(&self, age: f32) -> f32 {
-        if self.marks.is_empty() {
-            return 0.0;
-        }
-        let k = self.path.partition_point(|p| p[0] < age).clamp(1, self.path.len() - 1);
-        let (a, b) = (self.path[k - 1], self.path[k]);
-        let way = a[1] + (b[1] - a[1]) * ((age - a[0]) / (b[0] - a[0])).clamp(0.0, 1.0);
-        let last = self.marks.len() - 1;
-        let k = self.marks.partition_point(|m| *m <= way);
-        match k {
-            0 => (way - self.marks[0]) / SPACING,
-            _ if k > last => last as f32 + (way - self.marks[last]) / SPACING,
-            _ => (k - 1) as f32 + (way - self.marks[k - 1]) / (self.marks[k] - self.marks[k - 1]),
-        }
+    for (s, off) in walls.at.iter_mut().zip(off) {
+        s.hub *= 1.0 - smoothstep(DOUBT[0], DOUBT[1], median(off).unwrap_or(1.0));
     }
 }
 
-impl Walls {
-    /// Wo die rohen Alter weiter um die geglättete Linie streuen als die Wälle
-    /// auseinanderstehen, ist die Lage des Ufers nicht bekannt: der Wall verflacht.
-    fn doubt(&mut self, members: &[usize], phase: &[f32], plane: &[Plane], raw: impl Fn(usize) -> f32, width: f32) {
-        let mut off = vec![Vec::new(); self.at.len()];
-        for (&k, p) in members.iter().zip(phase) {
-            let slope = plane[k].slope[0].hypot(plane[k].slope[1]);
-            if let Some(v) = off.get_mut(p.round().max(0.0) as usize).filter(|_| !raw(k).is_nan()) {
-                v.push((raw(k) - plane[k].age).abs() / slope.max(MIN_PACE));
-            }
-        }
-        for (s, off) in self.at.iter_mut().zip(off) {
-            let off = median(off).map_or(1.0, |m| m / (SPACING * width));
-            s.hub *= 1.0 - smoothstep(DOUBT[0], DOUBT[1], off);
-        }
-    }
+/// Wie hoch der Wall `k` des Lappens an diesem Ort (Kanalbreiten) im Vergleich zu
+/// seinem Mittel ist: schwache brechen ab und setzen neu an, starke laufen durch.
+fn run(wall: &Shore, lobe: usize, k: usize, x: f32, z: f32) -> f32 {
+    let seed = (lobe as u32).wrapping_mul(977) ^ (k as u32) << 16;
+    let swell = 1.15 * smoothstep(-0.45, 0.3, noise(x / RUN, z / RUN, seed));
+    lerp(swell, 1.0, 0.75 * smoothstep(0.9, 1.5, wall.hub))
 }
-
-/// 0…1, nur aus Lappen und Nummer.
-fn chance(a: u32, b: u32) -> f32 {
-    let mut h = a.wrapping_mul(0x9E37_79B1) ^ b.wrapping_mul(0x85EB_CA77);
-    h = (h ^ (h >> 15)).wrapping_mul(0x2C1B_3C6D);
-    ((h ^ (h >> 13)) & 0xFFFF) as f32 / 65535.0
-}
-
-/// Phase nach einem Wall, bei der das Profil die Mitte zwischen Kamm und Senke
-/// kreuzt: auf dem Weg zur älteren Senke und zurück zum nächsten Wall.
-const LEVEL: [f32; 2] = [0.424 * read::SWALE_AT, 1.0 - 0.424 * (1.0 - read::SWALE_AT)];
 
 /// Wo eine Alterslinie im Lappen im Kreis liefe (ältester Kern, spät
 /// nachgefüllter Fleck), endet die Folge der Wälle auf einer ebenen Fläche.
-fn open_rings(res: usize, members: &[usize], phase: &mut [f32]) -> usize {
+fn open_rings(res: usize, members: &[usize], walls: &Walls, way: &mut [f32]) -> usize {
     let index: std::collections::HashMap<usize, usize> = members.iter().enumerate().map(|(i, &k)| (k, i)).collect();
     let near: Vec<[Option<usize>; 4]> = members
         .iter()
         .map(|&k| [k.wrapping_sub(1), k + 1, k.wrapping_sub(res), k + res].map(|m| index.get(&m).copied()))
         .collect();
     let rim: Vec<bool> = near.iter().map(|n| n.iter().any(Option::is_none)).collect();
-    let bounds = phase.iter().fold([f32::MAX, f32::MIN], |b, &p| [b[0].min(p), b[1].max(p)]);
     let mut count = 0;
     for older in [true, false] {
-        // `beyond`: jenseits des Kamms k, vom Rand des Lappens gesehen.
-        let beyond = |p: f32, k: f32| if older { p > k } else { p < k };
-        let mut levels: Vec<f32> = (bounds[0].floor() as i32..=bounds[1].ceil() as i32).map(|k| k as f32).collect();
+        // `beyond`: jenseits des Kamms, vom Rand des Lappens gesehen.
+        let beyond = |w: f32, crest: f32| if older { w > crest } else { w < crest };
+        let mut order: Vec<usize> = (0..walls.at.len()).collect();
         if !older {
-            levels.reverse();
+            order.reverse();
         }
-        for k in levels {
-            let foot = if older { k - 1.0 + LEVEL[0] } else { k + LEVEL[1] };
+        for k in order {
+            let crest = walls.at[k].way;
+            let outer = if older { k.checked_sub(1) } else { Some(k + 1) };
+            let foot = walls.level_beside(outer, older);
             let all = |f: &dyn Fn(usize) -> bool| {
                 patches(members.len(), f, |i| near[i].iter().flatten().copied().filter(|&m| f(m)).collect())
             };
-            let inside = |i: usize| beyond(phase[i], k);
+            let inside = |i: usize| beyond(way[i], crest);
             let mut closed = vec![false; members.len()];
             let mut found = false;
             for patch in all(&inside) {
@@ -535,22 +472,22 @@ fn open_rings(res: usize, members: &[usize], phase: &mut [f32]) -> usize {
                 continue;
             }
             // Samt dem Hang vor dem Kamm, soweit er zu ihm gehört.
-            let flat: Vec<usize> = all(&|i| closed[i] || (beyond(phase[i], foot) && !inside(i)))
+            let flat: Vec<usize> = all(&|i| closed[i] || (beyond(way[i], foot) && !inside(i)))
                 .into_iter()
                 .filter(|p| p.iter().any(|&i| closed[i]))
                 .flatten()
                 .collect();
-            flat.iter().for_each(|&i| phase[i] = if older { phase[i].min(foot) } else { phase[i].max(foot) });
+            flat.iter().for_each(|&i| way[i] = if older { way[i].min(foot) } else { way[i].max(foot) });
         }
     }
     count
 }
 
 /// Fünf Runden Binomialglättung im Lappen: nimmt den Kappungen die Knicke.
-fn soften(res: usize, members: &[usize], phase: &mut [f32]) {
+fn soften(res: usize, members: &[usize], way: &mut [f32]) {
     let index: std::collections::HashMap<usize, usize> = members.iter().enumerate().map(|(i, &k)| (k, i)).collect();
     for _ in 0..5 {
-        let old = phase.to_vec();
+        let old = way.to_vec();
         for (i, &k) in members.iter().enumerate() {
             // Paarweise gegenüber: ein fehlender Nachbar am Rand verzieht nichts.
             let pairs = [[k.wrapping_sub(1), k + 1], [k.wrapping_sub(res), k + res]];
@@ -560,37 +497,101 @@ fn soften(res: usize, members: &[usize], phase: &mut [f32]) {
                     (sum, weight) = (sum + old[*a] + old[*b], weight + 2.0);
                 }
             }
-            phase[i] = sum / weight;
+            way[i] = sum / weight;
         }
     }
 }
 
-/// Vorzeichenbehafteter Abstand zur nächsten Grenze zwischen zwei Lappen. Der Rand
-/// gegen Fluss, Altarm oder Talhang ist keine: dort ist unbekannt, wie alt die
-/// andere Seite ist.
-fn borders(res: usize, texel: f32, texels: &[Texel], year: &[f32]) -> Vec<f32> {
+/// Schnittkanten: vorzeichenbehafteter Abstand (Welt, + ältere Seite) und Stärke 0…1.
+///
+/// Zwei Arten. Zwischen zwei Lappen springt das Alter: ein jüngerer Bogen hat den
+/// älteren Satz angeschnitten. Und wo die Alterslinien eines Lappens schräg an seinem
+/// Rand enden, hat ihn ein späteres Bett gekappt, das selbst keine Bank hinterließ.
+/// Läuft der Rand dagegen längs der Linien, ist er das jüngste oder das erste Ufer,
+/// keine Kante.
+fn borders(res: usize, texel: f32, texels: &[Texel], plane: &[Plane]) -> (Vec<f32>, Vec<f32>) {
     let map = TexelMap { n: res };
-    // Saaten je Seite: [jünger, älter].
+    let inside = |k: usize| texels[k].lobe != NONE && texels[k].cover >= 0.5;
+    // Ein kleines Loch mitten in der Bank hat kein Lauf gerissen: rundum eine Kante gäbe
+    // einen Krater.
+    let mut hole = vec![false; res * res];
+    for gap in patches(res * res, |k| !inside(k), |k| map.around(k).filter(|&m| !inside(m)).collect()) {
+        if gap.len() < HOLE {
+            gap.into_iter().for_each(|k| hole[k] = true);
+        }
+    }
+    let fresh = |age: f32| lerp(1.0, 0.45, read::age01(age));
+    let truncated = |k: usize| {
+        let at = |d: [i32; 2]| map.at(k, d).map_or(0.0, |m| texels[m].cover);
+        // Verlauf des Rands über gut zwei Zellen, nicht die einzelne Zacke.
+        let mut out = [0.0f32; 2];
+        for b in -4..=4i32 {
+            for a in -4..=4i32 {
+                let c = at([a, b]);
+                out = [out[0] - a as f32 * c, out[1] - b as f32 * c];
+            }
+        }
+        let slope = plane[k].slope;
+        let (a, b) = (out[0].hypot(out[1]), slope[0].hypot(slope[1]));
+        if a < 1.0 || b < MIN_PACE {
+            return 0.0;
+        }
+        let along = ((out[0] * slope[0] + out[1] * slope[1]) / (a * b)).abs();
+        0.85 * (1.0 - smoothstep(0.7, 0.92, along)) * fresh(plane[k].age)
+    };
+    // Saaten je Seite: [jünger, älter]; dazu die Stärke.
     let mut seeds = [Vec::new(), Vec::new()];
-    for k in (0..res * res).filter(|&k| texels[k].lobe != NONE) {
-        let (mut inverse, mut jump) = (0.0f32, 0.0f32);
+    let mut force = vec![0.0f32; res * res];
+    for k in (0..res * res).filter(|&k| texels[k].cover > 0.02) {
+        let (mut inverse, mut jump, mut strength) = (0.0f32, 0.0f32, 0.0f32);
         for axis in [[[-1, 0], [1, 0]], [[0, -1], [0, 1]]] {
             let mut near = f32::INFINITY;
             for m in axis.into_iter().filter_map(|d| map.at(k, d)) {
-                if texels[m].lobe == NONE || texels[m].lobe == texels[k].lobe {
-                    continue;
-                }
-                let (a, b) = (texels[k].lead, texels[m].lead);
-                near = near.min((a / (a + b).max(1e-6)).clamp(0.02, 0.98));
-                let d = year[m] - year[k];
-                if d.abs() > jump.abs() {
-                    jump = d;
+                let two = texels[m].lobe != NONE && texels[k].lobe != NONE && texels[m].lobe != texels[k].lobe;
+                if two && texels[k].cover >= 0.5 {
+                    let (a, b) = (texels[k].lead, texels[m].lead);
+                    near = near.min((a / (a + b).max(1e-6)).clamp(0.02, 0.98));
+                    let (p, q) = ((plane[k].age + SOFT).ln(), (plane[m].age + SOFT).ln());
+                    if (p - q).abs() > jump.abs() {
+                        jump = p - q;
+                    }
+                    let young = plane[k].age.min(plane[m].age);
+                    strength = strength.max(smoothstep(0.1, 0.5, (p - q).abs()) * fresh(young));
+                } else if !two && inside(k) != inside(m) {
+                    let (bank, gap) = if inside(k) { (k, m) } else { (m, k) };
+                    let edge = if hole[gap] { 0.0 } else { truncated(bank) };
+                    if edge > 0.05 {
+                        let (a, b) = ((texels[k].cover - 0.5).abs(), (texels[m].cover - 0.5).abs());
+                        near = near.min((a / (a + b).max(1e-6)).clamp(0.02, 0.98));
+                        jump = if inside(k) { f32::MAX } else { f32::MIN };
+                        strength = strength.max(edge);
+                    }
                 }
             }
             inverse += 1.0 / (near * near);
         }
         if inverse > 0.0 {
             seeds[usize::from(jump > 0.0)].push((k, inverse.sqrt().recip()));
+            force[k] = strength;
+        }
+    }
+    // Kurze Stücke sind Zacken des Rands. Die Stärke gleitet längs der Kante.
+    for seeds in &mut seeds {
+        let mut on = vec![false; res * res];
+        seeds.iter().for_each(|s: &(usize, f32)| on[s.0] = true);
+        for line in patches(res * res, |k| on[k], |k| map.around(k).filter(|&m| on[m]).collect()) {
+            if line.len() < MIN_EDGE {
+                line.into_iter().for_each(|k| on[k] = false);
+            }
+        }
+        seeds.retain(|s| on[s.0]);
+        for _ in 0..8 {
+            let old = force.clone();
+            for &(k, _) in seeds.iter() {
+                let (sum, count) =
+                    map.around(k).filter(|&m| on[m]).fold((old[k], 1.0), |(s, c), m| (s + old[m], c + 1.0));
+                force[k] = sum / count;
+            }
         }
     }
     // Jede Seite für sich, die Saaten der anderen sperren: sonst läuft eine Front
@@ -599,25 +600,33 @@ fn borders(res: usize, texel: f32, texels: &[Texel], year: &[f32]) -> Vec<f32> {
     let side = |own: usize| {
         let mut wall = vec![false; res * res];
         seeds[1 - own].iter().for_each(|s| wall[s.0] = true);
-        march(res, &seeds[own], |k| if wall[k] { f32::INFINITY } else { 1.0 }, reach).0
+        march(res, &seeds[own], |k| if wall[k] { f32::INFINITY } else { 1.0 }, reach)
     };
-    let (young, old) = (side(0), side(1));
+    let ((young, from), (old, back)) = (side(0), side(1));
     let mut out: Vec<f32> =
         young.iter().zip(&old).map(|(&y, &o)| if y < o { -y.min(reach) } else { o.min(reach) }).collect();
-    // Die Grenze längs glätten. Nachbarn, die um mehr als zwei Texel abweichen,
+    let mut cut: Vec<f32> = (0..res * res)
+        .map(|k| match if young[k] < old[k] { from[k] } else { back[k] } {
+            u32::MAX => 0.0,
+            o => force[o as usize],
+        })
+        .collect();
+    // Die Kante längs glätten. Nachbarn, die um mehr als zwei Texel abweichen,
     // liegen an einer anderen.
     for _ in 0..6 {
-        let old = out;
-        out = par_map(res * res, |k| {
-            if old[k].abs() > 5.0 {
-                return old[k];
+        let (old, before) = (out, cut);
+        let next = par_map(res * res, |k| {
+            if old[k].abs() > 7.0 {
+                return (old[k], before[k]);
             }
             let near = map.around(k).filter(|&m| (old[m] - old[k]).abs() < 2.0);
-            let (sum, weight) = near.fold((2.0 * old[k], 2.0), |(s, w), m| (s + old[m], w + 1.0));
-            sum / weight
+            let (d, c, w) =
+                near.fold((2.0 * old[k], 2.0 * before[k], 2.0), |(d, c, w), m| (d + old[m], c + before[m], w + 1.0));
+            (d / w, c / w)
         });
+        (out, cut) = next.into_iter().unzip();
     }
-    out.iter().map(|d| d * texel).collect()
+    (out.iter().map(|d| d * texel).collect(), cut)
 }
 
 /// Versätze im Kreis mit Radius `r`.
