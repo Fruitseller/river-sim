@@ -28,6 +28,8 @@ enum Act {
     ExportView,
     Drive,
     Stroke,
+    /// Strich an dieser Stelle des Bilds (Anteile), `invert` = absenken.
+    StrokeAt(Vec2, bool),
     StrokeEnd,
     /// Kamera auf den Durchlass, Pinsel auf seinen Anfang.
     Approach(Cut),
@@ -179,7 +181,8 @@ impl Script {
     }
 
     /// Zusehen, wie sich die Welt verändert: Zeitraffer bei stehender Kamera, für die
-    /// Tick-Kurve (`tick.rs`). `brush`: alle sechs Sekunden ein Strich in der Bildmitte.
+    /// Tick-Kurve (`tick.rs`). `brush`: alle sechs Sekunden ein Strich, reihum an drei Stellen,
+    /// erst heben, dann senken. Immer an derselben wüchse ein Turm aus dem Bild.
     pub fn watch(seconds: f32, view: usize, rate: f64, brush: bool) -> Script {
         let mut phases = vec![
             phase("Laden", Act::Nothing, Until::Ready),
@@ -187,8 +190,9 @@ impl Script {
             phase("Anlauf", Act::RunAt(rate), Until::After(6.0)),
         ];
         let first = phases.len();
-        for _ in 0..if brush { (seconds / 6.0).ceil() as usize } else { 0 } {
-            phases.push(phase("Strich", Act::Stroke, Until::After(0.8)));
+        for k in 0..if brush { (seconds / 6.0).ceil() as usize } else { 0 } {
+            let at = [Vec2::new(0.5, 0.5), Vec2::new(0.3, 0.45), Vec2::new(0.66, 0.6)][k % 3];
+            phases.push(phase("Strich", Act::StrokeAt(at, k / 3 % 2 == 1), Until::After(0.8)));
             phases.push(phase("danach", Act::StrokeEnd, Until::After(5.2)));
         }
         if !brush {
@@ -382,6 +386,11 @@ impl Script {
                     eprintln!("{:>22}  Höhe am Strich vorher {:.2}", "", game.height_at(at));
                     self.mark = Some((at, game.heights()));
                 }
+                game.begin_stroke();
+            }
+            Act::StrokeAt(at, invert) => {
+                game.cursor = Some(at * Vec2::new(size[0] as f32, size[1] as f32));
+                game.invert = invert;
                 game.begin_stroke();
             }
             Act::StrokeEnd => game.end_stroke(),
