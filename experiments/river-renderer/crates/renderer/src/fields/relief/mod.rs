@@ -43,7 +43,7 @@ pub const SWITCHES: &[Switch] = &[
     Switch {
         name: "aue_ground",
         default: 1.0,
-        doc: "Boden der Aue nach Bankalter: Kies, Schluff, Rohboden, nasse Senken",
+        doc: "Boden der Aue: Kies auf jungen Wällen, Auelehm in Senken, Torf in Altarmen, nach Alter",
     },
     Switch { name: "relief_res", default: 2048.0, doc: "Fensterkante der Relief-Stufen in Texeln, wirkt nach R" },
     Switch { name: "relief_levels", default: 5.0, doc: "Relief-Stufen um die Kamera über der Weltstufe (0…5)" },

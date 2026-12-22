@@ -187,9 +187,12 @@ fn meadow(g: GroundPoint, maps: vec4<f32>, surf: vec4<f32>, cov: vec4<f32>, aue:
     let hollow = clamp((0.5 - maps.b) * 1.2, -0.5, 0.5);
     let wet = clamp(0.16 + 0.30 * smoothstep(0.2, 1.1, rain) + 0.55 * maps.r + hollow - 0.42 * sunny
                     + 0.7 * (broad - 0.5) + 0.45 * (patchy - 0.5)
-                    + 0.45 * aue.wet - 0.50 * aue.ridge, 0.0, 1.0);
+                    + 0.55 * aue.wet - 0.45 * aue.dry, 0.0, 1.0);
     let alpine = smoothstep(0.32, 0.55, high);
     var c = meadow_tone(wet);
+    // Junger Boden: dünner Rasen, heller Lehm scheint durch. Alter: tief und dunkel.
+    c = mix(c, vec3<f32>(0.184, 0.164, 0.092), 0.50 * aue.young);
+    c *= mix(vec3<f32>(1.0), vec3<f32>(0.76, 0.82, 0.78), aue.old);
     c = mix(c, vec3<f32>(0.118, 0.120, 0.056), 0.6 * alpine);
     // Lawinenstriche: helle Grasbahnen in steilen Runsen unter Fels.
     let chute = smoothstep(0.38, 0.60, maps.r) * smoothstep(0.55, 1.0, g.slope) * smoothstep(0.16, 0.30, high);
@@ -398,6 +401,9 @@ fn ground_material(g_in: GroundPoint) -> Material {
     var shore = shore_at(g.world, xz, col.a * (1.0 - aue.on));
     shore.gravel = max(shore.gravel * (1.0 - aue.grown), aue.gravel) * (1.0 - aue.mud);
     shore.grain = mix(shore.grain, aue.grain, aue.gravel);
+    // In der Aue läuft der Kies in die Wiese aus, statt an einer Kante zu enden.
+    let fray = 0.6 * cloud(xz * 8.0 + 11.0, 8.0) + 0.4 * cloud(xz * 23.0 + 3.0, 23.0) - 0.5;
+    shore.gravel = clamp(shore.gravel + 3.0 * aue.on * fray * shore.gravel * (1.0 - shore.gravel), 0.0, 1.0);
     // Auf einem Steilhang bleibt kein Kies liegen: Bäche laufen dort über Fels. Der Meeresgrund
     // bleibt sandig, sonst läge dort Wiese.
     shore.gravel *= 1.0 - smoothstep(0.55, 1.1, g.slope) * smoothstep(-0.02, 0.03, g.world.y - frame.grid.w);
@@ -469,14 +475,14 @@ fn ground_material(g_in: GroundPoint) -> Material {
             l = over(l, forest_floor(g, l), 0.85 * smoothstep(0.0, 1.0, wood + 0.7 * (cloud(xz * 3.0, 3.0) - 0.5)), 1.0);
         }
         if (aue.on > 0.01) {
-            // Schluff, noch offen, dann Rohboden auf den Kämmen, Schlick am Stillwasser.
-            let silt = Layer(vec3<f32>(0.215, 0.178, 0.124), l.bump * 0.4, 0.88, 0.42);
-            l = over(l, silt, aue.silt, 2.0);
+            // Sand und Schluff, noch lückig; Torf im Altarm; Schlick am Stillwasser.
+            l = over(l, Layer(vec3<f32>(0.235, 0.198, 0.140), l.bump * 0.4, 0.88, 0.42), 0.85 * aue.loam, 2.0);
+            l = over(l, Layer(vec3<f32>(0.072, 0.062, 0.036), l.bump * 0.6, 0.70, 0.40), 0.75 * aue.peat, 2.0);
             l = over(l, Layer(vec3<f32>(0.080, 0.070, 0.050), l.bump * 0.3, 0.35, 0.35), aue.mud, 2.0);
             l.albedo *= 1.0 - 0.35 * aue.dark;
         }
         // Rohboden, auch am Anbruch des Prallhangs.
-        let raw_soil = max(max(cov.b * (1.0 - aue.on), aue.raw), shore.cut);
+        let raw_soil = max(cov.b * (1.0 - aue.on), shore.cut);
         if (raw_soil > 0.02) {
             l = over(l, Layer(vec3<f32>(0.165, 0.118, 0.075), l.bump, 0.95, 0.4), raw_soil, 2.0);
         }
@@ -488,7 +494,7 @@ fn ground_material(g_in: GroundPoint) -> Material {
         l = over(l, rock(g, maps), bare_rock, 3.5);
     }
     if (shore.gravel > 0.01 && white < HIDDEN) {
-        l = over(l, gravel(g, shore.grain), shore.gravel, 2.5);
+        l = over(l, gravel(g, shore.grain), shore.gravel, mix(2.5, 1.2, aue.on));
     }
     if (white > 0.0) {
         l = over(l, snow(g, cov.g, field(f_ice, uv).r * frame.world.x, 1.0 - smoothstep(0.55, 0.95, white)), white, 3.0);
@@ -498,7 +504,7 @@ fn ground_material(g_in: GroundPoint) -> Material {
 
     // Nässe (Lagarde): poröses dunkelt stark, wird glatt.
     let porous = clamp((l.rough - 0.4) * 1.6, 0.0, 1.0);
-    let wet = max(shore.wet, 0.55 * aue.wet * (1.0 - over_rock));
+    let wet = max(shore.wet, 0.70 * aue.wet * (1.0 - over_rock));
     l.albedo *= mix(1.0, mix(0.75, 0.42, porous), wet);
     l.rough = mix(l.rough, mix(0.35, 0.20, l.height), wet * 0.85);
     m.wet = wet;
