@@ -23,6 +23,14 @@ anyhow.workspace = true
 name = "live"
 required-features = ["bridge"]
 
+[[test]]
+name = "check_thread"
+required-features = ["bridge"]
+
+[[example]]
+name = "soak"
+required-features = ["bridge"]
+
 [[example]]
 name = "fields"
 required-features = ["bridge"]
