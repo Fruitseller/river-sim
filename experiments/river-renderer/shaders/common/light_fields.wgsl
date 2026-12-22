@@ -10,9 +10,11 @@ struct LightInfo {
     sun_map: vec4<f32>,     // Mitte xz, 1/Kante, Kante des Sonnenraums
     sun_tan: vec4<f32>,     // tan der vier Sonnenhöhen der Klammer
     sun_disc: vec4<f32>,    // Winkelradius (rad), tan θ, cos² θ, sin θ
-    cloud: vec4<f32>,       // xy Wolkenzug, mit dem `cloud_od` gerechnet ist
+    cloud: vec4<f32>,       // Wolkenzug: xy des gezeigten `cloud_od`, zw des Stands in Arbeit
     tree_map: mat4x4<f32>,  // Welt → Baum-Schattenkarte (Reverse-Z zur Sonne)
     tree_info: vec4<f32>,   // Texelkante, Tiefenbereich, 1 = gültig, Blende des indirekten Lichts
+    shower: vec4<f32>,      // Schauer: Weg des Musters, Querlage, Weg seit dem vorigen Bild, Stärke
+    shower_axes: vec4<f32>, // Bezugshöhe des Musters, Unterkante der Decke (Welt-Y)
 }
 
 struct LightGlobals {

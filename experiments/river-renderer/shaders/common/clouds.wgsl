@@ -11,6 +11,7 @@
 // Hangwolken: `cloud_bank` (fields/light/cloud_bank.wgsl), aus Westwind, Feuchte
 // und Anstieg des Geländes.
 #import "common/light_fields.wgsl"
+#import "common/shower.wgsl"
 
 @group(4) @binding(14) var cloud_bank: texture_2d<f32>;       // s. cloud_bank.wgsl
 @group(4) @binding(17) var cloud_shape: texture_3d<f32>;      // Abstand zur Wolke (Welteinheiten), z = Höhe
@@ -45,9 +46,13 @@ fn cloud_clearing(xz: vec2<f32>) -> f32 {
 
 // Abstand zur groben Form: < 0 innen.
 fn cloud_distance(p: vec3<f32>) -> f32 {
+    return cloud_distance_at(p, cloud_drift());
+}
+
+fn cloud_distance_at(p: vec3<f32>, drift: vec2<f32>) -> f32 {
     let y = p.y - cloud_base();
     let n = f32(textureDimensions(cloud_shape).z);
-    let uvw = vec3<f32>((p.xz - cloud_drift()) / CLOUD_TILE, (clamp(y / CLOUD_THICK, 0.0, 1.0) * (n - 1.0) + 0.5) / n);
+    let uvw = vec3<f32>((p.xz - drift) / CLOUD_TILE, (clamp(y / CLOUD_THICK, 0.0, 1.0) * (n - 1.0) + 0.5) / n);
     let d = textureSampleLevel(cloud_shape, samp_wrap, uvw, 0.0).r + cloud_clearing(p.xz) - sw(SW_CLOUD_GROW);
     // Die Basis bleibt auf dem Kondensationsniveau, wie sehr die Wolke auch wächst.
     return max(d, 0.7 - y);
@@ -101,11 +106,16 @@ fn cloud_sun_depth(p: vec3<f32>) -> f32 {
 }
 
 // Sonne nach den Kumuli für Flächen und Luft: ein Rest kommt gestreut durch.
-fn cloud_sun_transmit(p: vec3<f32>) -> f32 {
+fn cumulus_sun_transmit(p: vec3<f32>) -> f32 {
     if (!sw_on(SW_CLOUD_SHADOW) || !sw_on(SW_CLOUDS)) {
         return 1.0;
     }
     return mix(1.0, mix(0.1, 1.0, exp(-cloud_sun_depth(p))), sw(SW_CLOUD_SHADOW));
+}
+
+// Sonne nach allem, was am Himmel steht: Kumuli und die Decke des Schauers.
+fn cloud_sun_transmit(p: vec3<f32>) -> f32 {
+    return cumulus_sun_transmit(p) * shower_sun(p);
 }
 
 // Sonnenlicht im Wolkeninneren bei optischer Tiefe `depth` zur Sonne. Einfach

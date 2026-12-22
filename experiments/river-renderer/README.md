@@ -136,6 +136,7 @@ Gruppe 1). Bauplan: `research/design-light.md`.
 | `scene_radiance(p, richtung, öffnung)` | Spiegelstrahl: Abstrahlung des getroffenen Geländes, sonst Kumuli, sonst Himmel; `öffnung` (rad) verwischt |
 | `water_mirror(n, v, slope2)`, `sea_slope2(xz)` | Spiegelrichtung, Fresnel und Öffnung bewegten Wassers; Neigungsvarianz des Meers |
 | `sun_glint(welt, n, v, slope2)` | Sonnenglanz auf bewegtem Wasser samt Schatten, `slope2` = Neigungsvarianz der Wellen unter einem Pixel |
+| `wet_at(welt, n, minuten)` | Nässe nach dem Schauer: `film` 0…1 (trocknet in so vielen Minuten Sonne), `rain` 0…1; ohne Schauer 0 und kostenlos |
 | `sky_radiance(richtung)`, `sun_disk(richtung)` | Himmel ohne bzw. nur Sonnenscheibe |
 | `apply_air(farbe, welt)`, `air_between(welt)` | Dunst und Nebel davor (Durchlass, Streulicht) |
 
@@ -154,8 +155,8 @@ Gruppe 1). Bauplan: `research/design-light.md`.
   Felses hinein).
 - **Kumuli** (`common/clouds.wgsl`): eine einmal gerechnete Kachel als Abstandsfeld
   (`cloud_shape`, 38 km Periode), alle mit flacher Basis auf EINEM Kondensationsniveau
-  (`cloud_base`). Wo sie stehen, sagt `cloud_bank` (a): über der Insel halten sich nur große,
-  am ehesten über besonnten Hängen und im Lee, Gipfel und Tal stehen frei (`cloud_clear`
+  (`cloud_base`). Wo sie stehen, sagt `cloud_bank` (a): über der Insel und im Ring um sie halten
+  sich nur große, am ehesten über besonnten Hängen und im Lee, Gipfel stehen frei (`cloud_clear`
   skaliert, 0 = gleichmäßig verteilt). Das Feld muss sanft bleiben: ein steiler Verlauf
   schneidet Wolken wie mit dem Messer und zeichnet Kringel.
 - **Hangwolken** (`cloud_bank` r, g): wo der Westwind der Simulation feuchte Luft
@@ -186,17 +187,31 @@ Gruppe 1). Bauplan: `research/design-light.md`.
   Dicke hinter der ersten Fläche. `crown_shadow` steuert Schatten auf anderen Flächen,
   `crown_self` die Selbstverschattung. Unter dem Dach dämpft `crown_sky_transmit` den
   Himmel, Laub (`FLAG_FOLIAGE`) scheint durch.
+- **Nur bei Bedarf:** die Baum-Schattenkarte wählt neu aus, wenn sich Ausschnitt oder
+  Bestand ändern, und zeichnet im Takt des Winds (0,06 s); `cloud_od` entsteht streifenweise
+  über acht Bilder in einer zweiten Textur und wird am Stück ausgetauscht.
 - **Verteilt gerechnet:** Horizonte, Himmelslicht und Abpraller laufen in Stücken über
   mehrere Bilder (`light_budget`, rund ms je Bild; 0 = alles sofort). Gezeigt wird nur ein
   fertiger Stand, überblendet aus dem vorigen (`indirect.rs`). Sonnenschatten, Himmel und
   Wolkentiefe rechnet jedes Bild, in dem sich die Sonne ändert. Was welcher Schalter neu
   auslöst: `STAGES` in `fields/light/mod.rs`, `fields::Dirty` für andere Erzeuger.
-- **Stimmungen:** `--mood abend|gegenlicht|morgendunst` (shot, bench, path, view) sind
+- **Schauer** (`--mood schauer`, `common/shower.wgsl`, Konzept `research/konzept-schauer.md`):
+  Decke, Sonnenfenster und Regen sind EIN Muster (`shower_map`), das mit dem Westwind
+  zieht. `shower_t` 0…1 schiebt es über die Insel, ohne den Schalter läuft es mit der
+  Bildzeit (`shower_start`, `shower_seconds`). Kein Zustand: wie viel Sonne ein Ort seit dem
+  Regen hatte, steht als Summe in der Karte, daraus folgt die Nässe. Wer nass aussehen
+  soll, fragt `wet_at`; im Licht-Pass tut das `passes/light/wet.wgsl` für alle Flächen des
+  G-Buffers, der selbst trocken bleibt. Der Abpraller rechnet ohne Wetter
+  (`without_weather`), sonst fröre er den Stand seines Durchgangs ein, und wird beim Lesen
+  gedämpft (`shower_ground`). Mit `shower=0` steht er gar nicht in den Pipelines
+  (`generated/weather.wgsl`) und kostet nichts; Einschalten wirkt nach R.
+  Glitzern und Lichtschächte gibt es nur gegen die Sonne: `--orbit 17,10,20,2.27,0.45`.
+- **Stimmungen:** `--mood abend|gegenlicht|morgendunst|schauer` (shot, bench, path, view) sind
   Schaltersätze über den Vorgaben; ohne gilt die Export-Sonne. `scripts/shots.sh`
   rendert sie mit.
 - Schalter: `sun sun_elevation sun_azimuth sun_radius sun_penumbra sun_contact sun_res`,
   `sky_light sky_sh sky_contrast gi_bounce gi_gain gi_glint light_budget`, `air_haze
-  air_ap air_shafts air_mist air_mist_lie air_layer air_layer_top`, `clouds cloud_* sea_rough`, `crown_shadow crown_self
+  air_ap air_shafts air_mist air_mist_lie air_layer air_layer_top`, `clouds cloud_* sea_rough`, `shower shower_*`, `crown_shadow crown_self
   tree_shadow tree_shadow_res`, `exposure exposure_adapt camera_kelvin local_shadows
   tonemap agx_contrast agx_toe agx_hue agx_saturation agx_lights`. `white_world=0.12` zeigt nur das Licht.
 - Kosten von Stufe 2, seither nicht neu gemessen (M4 Max, 3456×2104, 2026-12-21, zeitweise **unter Fremdlast** durch andere

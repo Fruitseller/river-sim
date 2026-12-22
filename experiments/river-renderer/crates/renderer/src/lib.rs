@@ -55,6 +55,7 @@ pub fn shader_lib(dir: &Path, switches: &Switches) -> shader::ShaderLib {
     lib.set_virtual("generated/classes.wgsl", targets::classes_wgsl());
     lib.set_virtual("generated/flora.wgsl", passes::vegetation::library::wgsl());
     lib.set_virtual("generated/atmosphere.wgsl", fields::light::atmosphere::wgsl());
+    lib.set_virtual("generated/weather.wgsl", fields::light::weather_wgsl(switches));
     lib
 }
 
@@ -319,6 +320,7 @@ impl Renderer {
     }
 
     fn rebuild(&mut self, gpu: &Gpu) -> anyhow::Result<()> {
+        self.shaders.set_virtual("generated/weather.wgsl", fields::light::weather_wgsl(&self.switches));
         self.passes = build_passes(
             gpu,
             &self.shaders,

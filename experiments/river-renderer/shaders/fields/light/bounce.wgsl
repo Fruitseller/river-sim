@@ -38,6 +38,7 @@ fn land_albedo(xz: vec2<f32>, n: vec3<f32>) -> vec3<f32> {
 }
 
 fn radiosity(id: vec2<u32>, with_bounce: bool) {
+    without_weather = true;
     let xz = xz_of(id, f32(textureDimensions(rad_out).x));
     let h = surface_height_lod(xz, 1.0);
     let level = water_level_at(xz);

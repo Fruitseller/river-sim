@@ -20,24 +20,64 @@ fn air_at(p: vec3<f32>, mu: f32, footprint: f32, blur: f32) -> Sample {
     let sun = sun_light(p.y) * PI;
     let texel = light_info.sun_map.w / f32(textureDimensions(field_sun_h).x);
     var v = 1.0;
+    var ridge = 1.0;    // nur der Berg: Kaltluft liegt, wo er die Sonne nimmt, nicht unter Wolken
     if (sw_on(SW_AIR_SHAFTS)) {
-        v = sun_visibility_lod(p, clamp(log2(footprint / texel), 0.0, 4.0)) * cloud_sun_transmit(p);
+        ridge = sun_visibility_lod(p, clamp(log2(footprint / texel), 0.0, 4.0));
+        v = ridge * cloud_sun_transmit(p);
     }
     let single = m.scatter_r * phase_rayleigh(mu) + m.scatter_m * phase_mie(mu, ATM_HAZE_G);
-    let multi = (m.scatter_r + m.scatter_m) * atm_multi(h, light_info.sun_disc.w) * ATM_SUN_E * PI;
+    // Unter der Decke des Schauers fehlt auch der Luft das meiste Licht von oben.
+    let multi = (m.scatter_r + m.scatter_m) * atm_multi(h, light_info.sun_disc.w) * ATM_SUN_E * PI * mix(0.45, 1.0, sky_open(p));
     var s = Sample((sun * v * single + multi) * k, m.extinction * k);
     // Tröpfchen und Dunst: hell, kräftig nach vorn gestreut; dazu Himmelslicht.
-    let fog = select(0.0, mist_at(p, v, blur) * sw(SW_AIR_MIST), sw_on(SW_AIR_MIST));
+    let fog = select(0.0, mist_at(p, ridge, blur) * sw(SW_AIR_MIST), sw_on(SW_AIR_MIST));
     let layer = select(0.0, layer_at(p), sw_on(SW_AIR_LAYER));
     if (fog + layer > 0.0) {
-        let sky = sky_average();
+        let sky = weather_average(p);
         s.source += fog * (sun * v * (0.75 * phase_mie(mu, 0.6) + 0.25 / (4.0 * PI)) + sky)
             // Nach vorn streuen die groben Teilchen, farbneutral (weißer Hof der
             // Sonne), rundum die feinen, bläulich.
             + layer * (sun * v * phase_mie(mu, 0.74) + 0.55 * sky * ATM_FINE_TINT);
         s.extinction += fog + layer * ATM_FINE_TINT;
     }
+    if (shower_strength() > 0.0) {
+        let sky = weather_average(p);
+        let rain = rain_veil(p) * sw(SW_SHOWER_RAIN);
+        let steam = steam_at(p) * sw(SW_SHOWER_STEAM);
+        s.source += rain * (sun * v * phase_mie(mu, 0.75) + sky) + steam * (sun * v * phase_mie(mu, 0.6) + sky);
+        s.extinction += rain + steam;
+    }
     return s;
+}
+
+// Regenschleier: Fallstreifen im Muster, sie ziehen mit dem Regen und fallen nicht. Die
+// Extinktion gilt für 1 bis 4 mm/h (Atlas 1953); überall 4 löschte das Bild.
+fn rain_veil(p: vec3<f32>) -> f32 {
+    let rate = rain_at(p);
+    if (rate <= 0.0) {
+        return 0.0;
+    }
+    let g = p.xz - RAIN_LEAN * p.y - SHOWER_WIND * light_info.shower.x;
+    let n = textureSampleLevel(noise_volume, samp_wrap, vec3<f32>(g.x / 13.0, p.y / 60.0, g.y / 13.0), 0.0).a;
+    return rate * (0.006 + 0.045 * smoothstep(0.50, 0.70, n));
+}
+
+// Dampf über nassem Boden, den die Sonne eben trifft. Der Nachlauf in der Karte lässt
+// Fetzen hinter dem Licht stehen.
+fn steam_at(p: vec3<f32>) -> f32 {
+    let above = p.y - surface_height_lod(p.xz, 3.0);
+    if (above > 1.5) {
+        return 0.0;
+    }
+    let late = shower_at(p, sun_lean(), light_info.shower.x, 0.0).b;
+    if (late < 0.15) {
+        return 0.0;
+    }
+    let lit = sun_visibility_lod(vec3<f32>(p.x, p.y - above + 0.1, p.z), 2.0);
+    let wind = vec3<f32>(0.03, 0.0, 0.02) * frame.time.x;
+    let n = textureSampleLevel(noise_volume, samp_wrap, (p - wind) / 9.0, 0.0).a;
+    return 0.9 * shower_strength() * exp(-max(above, 0.0) / 0.3) * smoothstep(0.15, 0.6, late) * lit
+        * smoothstep(0.50, 0.72, n) * light_field_weight(p.xz);
 }
 
 // Talnebel aus dem Kaltluftsee (fog_pool.wgsl): eine Bank mit gewellter Oberkante,
@@ -68,7 +108,9 @@ fn mist_at(p: vec3<f32>, v: f32, blur: f32) -> f32 {
     let thin = min((top + 0.3) / (2.0 * soft), 1.0);
     let bank = smoothstep(soft, -soft, above - top) * mix(1.0, thin, clamp(blur, 0.0, 1.0));
     let torn = 1.0 - 0.9 * pool.b * smoothstep(0.75, 0.35, fine.a + 0.25 * (broad.a - 0.5));
-    let body = bank * torn * mix(0.35, 1.0, pool.a) * smoothstep(0.30, 0.52, broad.a + 0.35 * lie);
+    let body = bank * torn * mix(0.35, 1.0, pool.a) 
+        // Am Tag bleiben Schwaden, kein Schleier über der ganzen Aue.
+        * smoothstep(mix(0.50, 0.30, min(2.0 * lie, 1.0)), mix(0.62, 0.52, min(2.0 * lie, 1.0)), broad.a + 0.35 * lie);
     return body * mix(1.0 - v, 1.0, max(lie, 0.08)) * (0.45 + 0.75 * fine.g) * light_field_weight(p.xz);
 }
 

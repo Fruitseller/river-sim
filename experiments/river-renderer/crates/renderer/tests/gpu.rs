@@ -443,6 +443,63 @@ fn local_exposure_opens_shadows_only() {
     assert!((bright - bright_off).abs() < 4.0, "Licht {bright} gegen {bright_off}");
 }
 
+/// Der Schauer ist reines Licht: der G-Buffer bleibt über den ganzen Durchzug gleich,
+/// unter der Decke kommt keine Sonne an, und abgeschaltet ändert sein Stand nichts.
+#[test]
+fn shower_changes_the_light_and_nothing_else() {
+    let Some(mut t) = rig("schauer", &["shower=1", "clouds=0", "cloud_banks=0", "shower_t=0", "light_budget=0"]) else {
+        return;
+    };
+    let camera = t.camera;
+    let mut shot = |sets: &[&str]| {
+        sets.iter().for_each(|s| t.r.switches.set_from_arg(s).unwrap());
+        t.frame(&camera)
+    };
+    let clear = shot(&["shower=0"]);
+    assert_eq!(clear, shot(&["shower_t=0.6"]), "ohne Schauer zählt sein Stand nicht");
+    // Sichtbare Sonne je Pixel (`debug_view=7`), Mittel des Rotkanals.
+    let mut sun = |sets: &[&str]| {
+        let px = shot(&[&["debug_view=7"], sets].concat());
+        px.as_chunks::<4>().0.iter().map(|p| p[0] as f64).sum::<f64>() * 4.0 / px.len() as f64
+    };
+    let (free, deck) = (sun(&["shower=0"]), sun(&["shower=1", "shower_t=0"]));
+    assert!(free > 10.0 && deck < 0.1 * free, "Decke {deck} gegen freie Sonne {free}");
+    for view in ["debug_view=1", "debug_view=2", "debug_view=5"] {
+        assert_eq!(shot(&[view, "shower_t=0"]), shot(&[view, "shower_t=1"]), "{view}");
+    }
+}
+
+/// Die Trocknung ist eine geschlossene Formel: der g-Kanal der Karte muss die Sonne sein,
+/// die beim Durchzug an einem Ort nach dem Regen vorbeikommt.
+#[test]
+fn shower_drying_is_the_sun_that_passed() {
+    let Some(mut t) = rig("trocknung", &["shower=1"]) else { return };
+    let camera = t.camera;
+    t.frame(&camera);
+    let map = t.r.fields().get("shower_map").unwrap().texture;
+    let raw = read_f32(&t.gpu, &map, 0, 2);
+    let half = |v: u32| {
+        let (exp, frac) = ((v >> 10) & 31, (v & 1023) as f32);
+        if exp == 0 { frac * 2f32.powi(-24) } else { (1.0 + frac / 1024.0) * 2f32.powi(exp as i32 - 15) }
+    };
+    let (w, texel) = (map.width() as usize, 256.0 / map.width() as f32);
+    let (mut open, mut shut) = (0, 0);
+    for row in (0..map.height() as usize).step_by(17) {
+        let mut dose = 0.0;
+        for i in (0..w).rev() {
+            let at = &raw[(row * w + i) * 2..][..2];
+            let [sun, g] = [at[0].to_bits() & 0xffff, at[0].to_bits() >> 16].map(half);
+            let rain = half(at[1].to_bits() >> 16);
+            let x = ((rain - 0.02) / 0.18).clamp(0.0, 1.0);
+            dose += sun * (1.0 - x * x * (3.0 - 2.0 * x)) * texel;
+            assert!((dose - g).abs() < 0.02 * dose + 0.1, "({i}, {row}): {g} statt {dose}");
+            open += (sun > 0.9) as u32;
+            shut += (sun < 0.01) as u32;
+        }
+    }
+    assert!(open > 200 && shut > 2000, "{open} Texel offen, {shut} geschlossen");
+}
+
 /// Wolken nehmen dem Boden Sonne; ohne Schalter `cloud_shadow` nicht.
 #[test]
 fn clouds_shade_the_ground() {
@@ -808,11 +865,11 @@ fn export_rig() -> Option<Rig> {
 }
 
 fn read_f32(gpu: &Gpu, t: &wgpu::Texture, mip: u32, comps: u32) -> Vec<f32> {
-    let size = (t.width() >> mip).max(1);
+    let [size, height] = [t.width(), t.height()].map(|s| (s >> mip).max(1));
     let row = (size * comps * 4).next_multiple_of(256);
     let buffer = gpu.device.create_buffer(&wgpu::BufferDescriptor {
         label: None,
-        size: (row * size) as u64,
+        size: (row * height) as u64,
         usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
         mapped_at_creation: false,
     });
@@ -823,7 +880,7 @@ fn read_f32(gpu: &Gpu, t: &wgpu::Texture, mip: u32, comps: u32) -> Vec<f32> {
             buffer: &buffer,
             layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(row), rows_per_image: None },
         },
-        wgpu::Extent3d { width: size, height: size, depth_or_array_layers: 1 },
+        wgpu::Extent3d { width: size, height, depth_or_array_layers: 1 },
     );
     gpu.queue.submit([encoder.finish()]);
     buffer.map_async(wgpu::MapMode::Read, .., |r| r.unwrap());

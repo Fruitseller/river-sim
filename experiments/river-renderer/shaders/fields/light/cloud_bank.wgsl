@@ -75,6 +75,8 @@ fn cs_main(@builtin(global_invocation_id) id: vec3<u32>) {
         let m = moisture(sim_uv(q));
         water += (max(rise, 0.0) * m * 0.55 - max(-rise, 0.0) * 0.5) * exp(-s / 6.0);
     }
+    // Ein einzelner Kegel hebt zu wenig Luft: ohne das säße auf jeder Spitze ein Ball.
+    water *= 1.0 - 0.9 * smoothstep(0.9, 1.7, surface_height_lod(xz, 5.0) - surface_height_lod(xz, 8.0));
     let m = moisture(uv);
     // Kondensationsniveau: feuchte Luft kondensiert tiefer.
     let level = frame.grid.w + mix(8.5, 4.2, m);
@@ -82,8 +84,9 @@ fn cs_main(@builtin(global_invocation_id) id: vec3<u32>) {
     // Kumuli: +1 löst mittlere Wolken auf, −1 lässt sie wachsen.
     let heat = smoothstep(0.55, 1.15, thermal(xz));
     let near_land = land_at(xz, 8.0);
-    // Über der Insel hält sich nur, was groß ist: Fetzen lägen als Watte vor dem Tal.
-    var shrink = mix(0.25, mix(1.8, 1.0, heat), near_land);
+    // Über der Insel und im Ring um sie hält sich nur, was groß ist: Fetzen lägen als
+    // Watte vor dem Tal, denn von oben gesehen stehen Wolken vor der Küste über dem Land.
+    var shrink = mix(1.5, mix(1.8, 1.0, heat), near_land);
     // Freie Gipfel, über einen Umkreis von sechs Einheiten gemittelt: ein steiles Feld
     // schnitte die Wolken wie mit dem Messer ab. Ihre Ränder umspielen den Berg.
     var summit = 0.0;

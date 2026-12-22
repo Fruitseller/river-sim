@@ -11,6 +11,7 @@
 //   water_mirror(n, v, slope2)           Spiegelrichtung, Fresnel, Öffnung bewegten Wassers
 //   sun_glint(welt, n, v, slope2)        Sonnenglanz auf bewegtem Wasser, samt Schatten
 //   sea_slope2(xz)                       Neigungsvarianz des offenen Meers aus dem Wind
+//   wet_at(welt, n, minuten)             Nässe nach dem Schauer: Wasserfilm und Regen
 #import "common/sky.wgsl"
 #import "common/clouds.wgsl"
 
@@ -252,20 +253,51 @@ fn crown_sky_transmit(s: ShadePoint) -> f32 {
     return mix(1.0, least, c.a * above * min(sw(SW_CROWN_SHADOW), 1.0));
 }
 
+// Zenit der geschlossenen Schauerdecke (Leuchtdichte): unter ihr bleibt ein knappes
+// Drittel der Globalstrahlung (dichte Bewölkung: ein Viertel, Kasten und Czeplak 1980; am
+// Rand eines Schauers ist sie dünner), grau statt blau.
+fn overcast_zenith(y: f32) -> vec3<f32> {
+    let clear = sun_light(y) * frame.sun_dir.y + sky_irradiance(vec3<f32>(0.0, 1.0, 0.0));
+    return 0.41 * dot(clear, vec3<f32>(0.2126, 0.7152, 0.0722)) * vec3<f32>(0.97, 1.0, 1.05);
+}
+
+// Himmelslicht ohne Verdeckung, unter der Decke der bedeckte Normhimmel
+// L = Lz · (1 + 2 sin γ) / 3 (CIE): seine Bestrahlung ist fast linear in n.y.
+fn free_sky_light(world: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
+    let clear = sky_irradiance(n);
+    if (shower_strength() <= 0.0) {
+        return clear;
+    }
+    return mix(overcast_zenith(world.y) * max(0.308 + 0.470 * n.y, 0.0), clear, sky_open(world));
+}
+
+// Mittlere Leuchtdichte ringsum, für Nebel und Wolken.
+fn weather_average(p: vec3<f32>) -> vec3<f32> {
+    if (shower_strength() <= 0.0) {
+        return sky_average();
+    }
+    return mix(0.4 * overcast_zenith(p.y), sky_average(), sky_open(p));
+}
+
 // Himmelslicht nach Verdeckung durch das Gelände, ohne Kronen.
 fn terrain_sky_light(world: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
-    let free = sky_irradiance(n);
     let w = light_field_weight(world.xz);
     if (w <= 0.0 || !sw_on(SW_SKY_SH)) {
-        return free;
+        return free_sky_light(world, n);
     }
+    let free = sky_irradiance(n);
     let uv = sim_uv(world.xz);
     let sh = irr_sky_at(uv);
     let e = vec3<f32>(sh_irradiance(sh.r, n), sh_irradiance(sh.g, n), sh_irradiance(sh.b, n));
     // Kosinusgewichtet nimmt selbst eine Schlucht ihrem Boden nur ein Fünftel
     // des Himmels; der Exponent hebt den Unterschied Tal gegen Grat an.
     let open = clamp(e.g / max(free.g, 1e-5), 0.0, 1.0);
-    return mix(free, e * pow(open, sw(SW_SKY_CONTRAST) - 1.0), w);
+    let clear = mix(free, e * pow(open, sw(SW_SKY_CONTRAST) - 1.0), w);
+    if (shower_strength() <= 0.0) {
+        return clear;
+    }
+    let overcast = overcast_zenith(world.y) * max(0.308 + 0.470 * n.y, 0.0) * mix(1.0, open, w);
+    return mix(overcast, clear, sky_open(world));
 }
 
 // Abpraller der Hänge, ohne Kronen.
@@ -276,7 +308,7 @@ fn terrain_bounce_light(world: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
     }
     let uv = sim_uv(world.xz);
     let sh = irr_gi_at(uv);
-    return w * sw(SW_GI_GAIN) * vec3<f32>(sh_irradiance(sh.r, n), sh_irradiance(sh.g, n), sh_irradiance(sh.b, n));
+    return w * sw(SW_GI_GAIN) * shower_ground(world) * vec3<f32>(sh_irradiance(sh.r, n), sh_irradiance(sh.g, n), sh_irradiance(sh.b, n));
 }
 
 fn sky_light(world: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
@@ -302,7 +334,49 @@ fn irradiance(world: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
     return e;
 }
 
+// ----------------------------------------------------------------- Nässe
+
+struct Wet {
+    film: f32,      // Wasser auf der Fläche, 0 trocken … 1 nass
+    rain: f32,      // Regen, der hier gerade fällt, 0…1
+}
+
+// Die EINE Auskunft über Nässe, für Gelände, Laub und Wasser. `minutes`: so lange
+// braucht die Fläche in voller Sonne zum Trocknen (Fels 4, Kies 6, Wiese 30, Laub 40,
+// Lehm und Senken 200). Ohne Schauer kostet der Aufruf nichts und liefert 0.
+fn wet_at(world: vec3<f32>, n: vec3<f32>, minutes: f32) -> Wet {
+    let k = shower_strength();
+    if (k <= 0.0) {
+        return Wet(0.0, 0.0);
+    }
+    let dose = shower_at(world, sun_lean(), light_info.shower.x, 0.0).g;
+    let sun = max(dot(n, frame.sun_dir.xyz), 0.0) * sun_visibility_lod(world + n * 0.04, 1.0);
+    // Eine Einheit Weg sind 100 m, bei 10 m/s also 1/6 Minute.
+    return Wet(k * exp(-dose * (0.15 + 0.85 * sun) / (6.0 * minutes)), rain_at(world));
+}
+
 // ------------------------------------------------------------ Spiegelung
+
+// Der Himmel über p in Richtung `dir`, davor die Decke des Schauers. `spread` = Öffnung
+// des Strahls (rad), `clear` = derselbe Himmel ohne Wetter.
+fn shower_sky(p: vec3<f32>, dir: vec3<f32>, clear: vec3<f32>, spread: f32) -> vec3<f32> {
+    let k = shower_strength();
+    let deck = light_info.shower_axes.y;
+    if (k <= 0.0 || p.y >= deck) {
+        return clear;
+    }
+    let up = max(dir.y, 0.02);
+    let t = (deck - p.y) / up;
+    let hit = vec3<f32>(p.x + dir.x * t, deck, p.z + dir.z * t);
+    let lod = log2(max(t * spread * 4.0, 1.0));
+    let open = shower_at(hit, sun_lean(), light_info.shower.x, lod).r;
+    // Die Unterseite der Decke hat Wülste; im rauen Spiegel und in der Ferne verwischen sie.
+    let wave = textureSampleLevel(noise_volume, samp_wrap, vec3<f32>((hit.xz - SHOWER_WIND * light_info.shower.x) / 90.0, 0.7), 0.0).a - 0.5;
+    let grey = overcast_zenith(p.y) * (1.0 + 2.0 * up) / 3.0 * (1.0 + 1.6 * wave * exp(-10.0 * spread - t / 900.0));
+    // Dünne Ränder streuen die Sonne nach vorn: der helle Saum um das Fenster.
+    let rim = 4.0 * open * (1.0 - open) * 0.3 * PI * phase_mie(dot(dir, frame.sun_dir.xyz), 0.6) * sun_light(deck);
+    return mix(clear, mix(grey, clear, open) + rim, k);
+}
 
 fn fresnel_water(cos_v: f32) -> f32 {
     return 0.02 + 0.98 * pow(1.0 - clamp(cos_v, 0.0, 1.0), 5.0);
@@ -440,7 +514,7 @@ fn scene_radiance(origin: vec3<f32>, dir: vec3<f32>, spread: f32) -> vec3<f32> {
 }
 
 fn scene_ray(origin: vec3<f32>, dir: vec3<f32>, spread: f32) -> vec3<f32> {
-    let sky = sky_radiance(vec3<f32>(dir.x, max(dir.y, 0.004), dir.z));
+    let sky = shower_sky(origin, dir, sky_radiance(vec3<f32>(dir.x, max(dir.y, 0.004), dir.z)), spread);
     let t = trace_surface(origin, dir, 160.0);
     if (t < 0.0) {
         return cloud_mirror(origin, dir, spread, sky);
@@ -448,7 +522,7 @@ fn scene_ray(origin: vec3<f32>, dir: vec3<f32>, spread: f32) -> vec3<f32> {
     let hit = origin.xz + dir.xz * t;
     let texel = frame.field_rect.w / f32(textureDimensions(field_rad).x);
     let lod = log2(max(t * spread / texel, 1.0));
-    return rad_at(sim_uv(hit), lod).rgb;
+    return rad_at(sim_uv(hit), lod).rgb * shower_ground(origin + dir * t);
 }
 
 // Strecke bis zum Gelände, −1 = verfehlt.

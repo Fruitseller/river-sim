@@ -21,7 +21,7 @@ struct Layer {
 fn ground_glow(xz: vec2<f32>) -> vec3<f32> {
     let sea = vec3<f32>(0.03, 0.05, 0.07) * sky_irradiance(vec3<f32>(0.0, 1.0, 0.0)) + 0.06 * sky_average();
     // Die Unterseite sieht einen Kreis so weit wie ihre Höhe: gröbste Stufen.
-    return mix(sea, rad_at(sim_uv(xz), 7.5).rgb, light_field_weight(xz));
+    return mix(sea, rad_at(sim_uv(xz), 7.5).rgb, light_field_weight(xz)) * shower_ground(vec3<f32>(xz.x, frame.grid.w, xz.y));
 }
 
 // Außennormale der Wolkenoberfläche samt Quellkuppen.
@@ -181,7 +181,6 @@ fn banks(origin: vec3<f32>, dir: vec3<f32>, limit: f32, offset: f32) -> Layer {
         return out;
     }
     let mu = dot(dir, frame.sun_dir.xyz);
-    let sky = sky_average();
     let s = frame.sun_dir.xyz;
     var t = enter;
     var seen = 0.0;
@@ -204,7 +203,7 @@ fn banks(origin: vec3<f32>, dir: vec3<f32>, limit: f32, offset: f32) -> Layer {
             // Selbstschatten grob, dazu Berge und Kumuli.
             let shade = (bank_density(q + s * 0.4, false) * 0.8 + bank_density(q + s * 1.2, false) * 1.2);
             let v = sun_visibility_lod(q, 2.0) * cloud_sun_transmit(q);
-            let source = sun_light(q.y) * PI * v * scatter_sun(shade, mu, 1.0) * sw(SW_CLOUD_LIGHT) * 0.75 + sky * 0.7
+            let source = sun_light(q.y) * PI * v * scatter_sun(shade, mu, 1.0) * sw(SW_CLOUD_LIGHT) * 0.75 + weather_average(q) * 0.7
                 + ground_glow(q.xz) * 0.4;
             let through = exp(-density * dt);
             let w = out.transmit * (1.0 - through);

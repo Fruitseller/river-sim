@@ -13,6 +13,7 @@
 //! | `cloud_shape` | 768² × 40 | R32Float 3D | Kachel Kumuli als Abstandsfeld (384² × 7 Einheiten) |
 //! | `cloud_od` | 640² × 40 | R32Float 3D | optische Tiefe der Kumuli zur Sonne, geschert |
 //! | `cloud_bank` | 512² | Rgba16Float | Hangwolken: Kondensat, Niveau, Feuchte, Gelände |
+//! | `shower_map` | 1024 × 256, 7 Mips | Rgba16Float | Schauer im Windsystem: Sonne, Trocknung, Nachlauf, Regen; nur mit `shower` |
 //! | `air_scatter`, `air_transmit` | Bild/9 × 128 Scheiben | 2 × Rgba16Float 3D | Luft vor der Kamera, je Bild |
 //!
 //! Gerechnet wird einmal je Weltstand; bei einem Schalter nur, was daran hängt
@@ -75,6 +76,21 @@ pub const SWITCHES: &[Switch] = &[
     },
     Switch { name: "cloud_wind", default: 0.35, doc: "Zug der Wolken, Einheiten je Sekunde" },
     Switch { name: "cloud_shift", default: 0.0, doc: "Wolkenzug vorspulen (Welteinheiten)" },
+    Switch {
+        name: "shower",
+        default: 0.0,
+        doc: "Abziehender Schauer mit Sonnenfenster (Stärke), 0 = aus; Einschalten wirkt nach R",
+    },
+    Switch { name: "shower_t", default: -1.0, doc: "Stand des Schauers 0…1, -1 = aus der Bildzeit" },
+    Switch { name: "shower_start", default: 0.0, doc: "Bildzeit, zu der der Schauer bei 0 steht (s)" },
+    Switch { name: "shower_seconds", default: 30.0, doc: "Dauer des Durchzugs (s), 30 = Zeitraffer × 40" },
+    Switch { name: "shower_cross", default: -3.0, doc: "Querlage des Fensters zum Wind (Einheiten)" },
+    Switch { name: "shower_length", default: 18.0, doc: "Sonnenfenster längs des Winds (Einheiten)" },
+    Switch { name: "shower_width", default: 36.0, doc: "Sonnenfenster quer zum Wind (Einheiten)" },
+    Switch { name: "shower_rain_edge", default: 3.0, doc: "Beginn des Regens vor der Fenstermitte (Einheiten)" },
+    Switch { name: "shower_rain", default: 1.0, doc: "Regenschleier (Dichte), 0 = aus" },
+    Switch { name: "shower_wet", default: 1.0, doc: "Nasse Flächen, 0 = aus" },
+    Switch { name: "shower_steam", default: 1.0, doc: "Dampf über besonntem nassem Boden (Dichte), 0 = aus" },
     Switch { name: "sky_sh", default: 1.0, doc: "Himmelslicht nach Verdeckung, 0 = freier Himmel überall" },
     Switch { name: "sky_contrast", default: 1.0, doc: "Exponent auf die Himmelssicht (1 = physikalisch)" },
     Switch { name: "gi_bounce", default: 3.0, doc: "Abpraller im Höhenfeld (Durchgänge), 0 = aus" },
@@ -108,8 +124,12 @@ const STAGES: &[(&str, &[&str], &[&str])] = &[
     ("fields/sun_h", &["sun_elevation", "sun_azimuth", "sun_radius"], &["height"]),
     ("fields/fog-pool", &[], &["height"]),
     ("fields/cloud-bank", &["cloud_base"], &["height", "fields/sun_h"]),
-    ("fields/cloud-od", CLOUD_OD_SWITCHES, &["fields/cloud-shape", "fields/cloud-bank"]),
+    (CLOUD_OD_PASS, CLOUD_OD_SWITCHES, &["fields/cloud-shape", "fields/cloud-bank"]),
+    // Nur mit `shower` (`LightField::record`).
+    (SHOWER_PASS, &["shower_length", "shower_width", "shower_rain_edge"], &[]),
 ];
+const CLOUD_OD_PASS: &str = "fields/cloud-od";
+const SHOWER_PASS: &str = "fields/shower";
 
 /// Das indirekte Licht (Horizonte, Himmel, Abpraller) als ein Vorgang über
 /// mehrere Bilder (`light_budget`): Schalter und Stufen, die einen neuen
@@ -162,11 +182,12 @@ pub const MOODS: &[(&str, &[(&str, f32)])] = &[
             ("sun_elevation", 9.0),
             ("sun_azimuth", 160.0),
             ("air_haze", 0.18),
-            ("air_ap", 0.08),
-            ("air_layer", 0.009),
-            ("camera_kelvin", 6100.0),
-            ("exposure", 1.0),
-            ("local_shadows", 0.0),
+            ("air_ap", 0.05),
+            ("air_layer", 0.007),
+            ("exposure", 1.2),
+            ("local_shadows", 0.35),
+            ("agx_toe", 0.3),
+            ("agx_saturation", 1.8),
             ("agx_lights", 0.0),
         ],
     ),
@@ -174,17 +195,33 @@ pub const MOODS: &[(&str, &[(&str, f32)])] = &[
         "morgendunst",
         &[
             ("sun_elevation", 11.0),
-            ("sun_azimuth", 110.0),
+            ("sun_azimuth", 75.0),
             ("air_haze", 0.2),
-            ("air_ap", 0.19),
-            ("air_layer", 0.008),
+            ("air_ap", 0.06),
+            ("air_layer", 0.004),
             ("air_mist", 1.6),
             ("air_mist_lie", 0.85),
             ("cloud_banks", 1.6),
-            ("camera_kelvin", 6500.0),
+            ("camera_kelvin", 6200.0),
             ("exposure", 1.3),
-            ("local_shadows", 0.1),
+            ("local_shadows", 0.3),
+            ("agx_toe", 0.2),
+            ("agx_saturation", 1.8),
             ("agx_lights", 0.2),
+        ],
+    ),
+    // Der Durchzug in der Zeit: `shower_t`, `shower_start`, `shower_seconds`.
+    // Kräftige Schatten: unter der Decke trägt der Kontrast von Stein, Wald und Wasser.
+    (
+        "schauer",
+        &[
+            ("shower", 1.0),
+            ("shower_rain", 0.4),
+            ("clouds", 0.0),
+            ("cloud_banks", 1.4),
+            ("exposure", 2.25),
+            ("agx_toe", 0.5),
+            ("agx_saturation", 1.75),
         ],
     ),
 ];
@@ -204,6 +241,29 @@ pub fn apply_sun(u: &mut FrameUniforms, switches: &Switches) {
     u.sun_color = (t * atmosphere::SUN_E).extend(0.0);
 }
 
+/// `generated/weather.wgsl`: ohne Schauer steht er gar nicht erst in den Pipelines. Je
+/// Pixel abgefragt kostete er auch abgeschaltet einige Hundertstel ms im Licht-Pass.
+pub fn weather_wgsl(switches: &Switches) -> String {
+    format!("const SHOWER_BUILT: bool = {};\n", switches.on("shower"))
+}
+
+/// Stand des Schauers 0…1. Bei einer Fahrt aus der Bildzeit, nie als Schalter je Bild:
+/// ein geänderter Schalter verwirft den Verlauf des TAAU.
+fn shower_t(switches: &Switches, time: f32) -> f32 {
+    match switches.get("shower_t") {
+        fixed if fixed >= 0.0 => fixed.min(1.0),
+        _ => ((time - switches.get("shower_start")) / switches.get("shower_seconds").max(0.1)).clamp(0.0, 1.0),
+    }
+}
+
+/// `LightInfo::shower`: Weg des Musters mit dem Wind, Querlage, Weg seit dem vorigen
+/// Bild (Standbild 0), Stärke. `world` = Kante des Felds.
+fn shower_uniform(switches: &Switches, time: f32, dt: f32, world: f32) -> Vec4 {
+    let way = |time| world * (-0.515 + 1.065 * shower_t(switches, time));
+    let strength = switches.get("shower").clamp(0.0, 1.0);
+    Vec4::new(way(time), switches.get("shower_cross"), way(time) - way(time - dt), strength)
+}
+
 /// Spiegel von `LightInfo` in `common/light_fields.wgsl`.
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
@@ -212,13 +272,17 @@ struct LightUniforms {
     sun_map: Vec4,
     sun_tan: Vec4,
     sun_disc: Vec4,
-    /// xy Wolkenzug, mit dem `cloud_od` gerechnet ist.
+    /// Wolkenzug: xy des gezeigten `cloud_od`, zw des Stands in Arbeit.
     cloud: Vec4,
     /// Welt → Baum-Schattenkarte (`tree_shadow.rs`).
     tree_map: glam::Mat4,
     /// x Texelkante in Welteinheiten, y Tiefenbereich, z 1 = Karte gültig,
     /// w Blende des indirekten Lichts (1 = nur der neue Stand).
     tree_info: Vec4,
+    /// S. `shower_uniform`.
+    shower: Vec4,
+    /// x Bezugshöhe des Musters, y Unterkante der Decke (Welt-Y).
+    shower_axes: Vec4,
 }
 
 impl LightUniforms {
@@ -236,6 +300,8 @@ impl LightUniforms {
             cloud: Vec4::ZERO,
             tree_map: glam::Mat4::IDENTITY,
             tree_info: Vec4::ZERO,
+            shower: Vec4::ZERO,
+            shower_axes: Vec4::ZERO,
         }
     }
 }
@@ -263,8 +329,9 @@ enum Slot {
     CloudShape,
     CloudOd,
     Noise,
-    /// Bindung hinter den vorigen Ständen (`PREV_BINDING + SET`).
+    /// Ab hier Bindungen hinter den vorigen Ständen (`EXTRA_BINDING`).
     FogPool,
+    Shower,
 }
 /// Zuerst die 2D-Felder, dann die 3D-Texturen, zuletzt der kachelnde Sampler.
 const SLOTS_2D: usize = 13;
@@ -275,6 +342,9 @@ const SET: usize = 7;
 const SETS: usize = 3;
 /// Bindungen des vorigen Stands.
 const PREV_BINDING: u32 = 4 + (SLOTS_2D + SLOTS_3D) as u32;
+/// Weitere 2D-Felder ab `Slot::FogPool`.
+const EXTRA_BINDING: u32 = PREV_BINDING + SET as u32;
+const EXTRAS: usize = 2;
 /// Eine Froxel-Säule je so viele Pixel, Scheiben in die Tiefe.
 const AIR_TILE: u32 = 9;
 const AIR_SLICES: u32 = 128;
@@ -282,6 +352,13 @@ const NOISE_RES: u32 = 128;
 /// Kachel der Kumuli (384 × 384 × 7 Einheiten): Abstandsfeld, Tiefe zur Sonne.
 const CLOUD_SHAPE: [u32; 3] = [768, 768, 40];
 const CLOUD_OD: [u32; 3] = [640, 640, 40];
+/// Schauer: Texel längs und quer zum Wind, Stufen bis 16 Einheiten je Texel.
+const SHOWER: [u32; 2] = [1024, 256];
+const SHOWER_MIPS: u32 = 7;
+/// Unterkante der Schauerdecke (Welt-Y).
+const SHOWER_DECK: f32 = 22.0;
+/// Große Schritte laufen in so vielen Streifen.
+const STRIPS: u32 = 8;
 const BANK_RES: u32 = 512;
 
 pub fn light_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
@@ -312,7 +389,7 @@ pub fn light_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
         count: None,
     });
     entries.push(frame::tex_entry(3 + (SLOTS_2D + SLOTS_3D) as u32, wgpu::TextureSampleType::Depth));
-    entries.extend((0..=SET as u32).map(|k| frame::tex_entry(PREV_BINDING + k, float)));
+    entries.extend((0..(SET + EXTRAS) as u32).map(|k| frame::tex_entry(PREV_BINDING + k, float)));
     device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("light"), entries: &entries })
 }
 
@@ -331,7 +408,8 @@ struct Bank {
     dummy: [wgpu::TextureView; 2],
     wrap: wgpu::Sampler,
     tree_map: wgpu::TextureView,
-    fog_pool: wgpu::TextureView,
+    /// Reihenfolge wie `Slot` ab `FogPool`.
+    extra: [wgpu::TextureView; EXTRAS],
 }
 
 impl Bank {
@@ -370,14 +448,13 @@ impl Bank {
                 resource: wgpu::BindingResource::TextureView(view),
             });
         }
-        entries.push(wgpu::BindGroupEntry {
-            binding: PREV_BINDING + SET as u32,
-            resource: wgpu::BindingResource::TextureView(if masked(Slot::FogPool as usize) {
-                &self.dummy[0]
-            } else {
-                &self.fog_pool
-            }),
-        });
+        for (k, view) in self.extra.iter().enumerate() {
+            let view = if masked(Slot::FogPool as usize + k) { &self.dummy[0] } else { view };
+            entries.push(wgpu::BindGroupEntry {
+                binding: EXTRA_BINDING + k as u32,
+                resource: wgpu::BindingResource::TextureView(view),
+            });
+        }
         self.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("light"),
             layout: &self.layout,
@@ -409,6 +486,10 @@ pub struct LightField {
     air: Step,
     /// Wolkenzug (Welteinheiten) des Stands in `cloud_od`.
     od_drift: Cell<f32>,
+    /// Der nächste Stand in Arbeit: fertige Streifen und sein Zug. Er entsteht in
+    /// `cloud_od[0]` und wird erst ganz fertig nach `[1]` (gezeigt) kopiert.
+    od_work: Cell<Option<(u32, f32)>>,
+    cloud_od: [wgpu::Texture; 2],
     /// Dasselbe für den Abpraller.
     gi_drift: Cell<f32>,
     trees: tree_shadow::TreeShadow,
@@ -425,7 +506,10 @@ fn volume(device: &wgpu::Device, label: &str, size: [u32; 3], format: wgpu::Text
         sample_count: 1,
         dimension: wgpu::TextureDimension::D3,
         format,
-        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::STORAGE_BINDING,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING
+            | wgpu::TextureUsages::STORAGE_BINDING
+            | wgpu::TextureUsages::COPY_SRC
+            | wgpu::TextureUsages::COPY_DST,
         view_formats: &[],
         texture_binding_view_dimension: None,
     })
@@ -475,7 +559,8 @@ impl LightField {
         let noise = volume(device, "noise", [NOISE_RES; 3], wgpu::TextureFormat::Rgba8Unorm);
         let single = wgpu::TextureFormat::R32Float;
         let cloud_shape = volume(device, "cloud_shape", CLOUD_SHAPE, single);
-        let cloud_od = volume(device, "cloud_od", CLOUD_OD, single);
+        let cloud_od = ["cloud_od (in Arbeit)", "cloud_od"].map(|l| volume(device, l, CLOUD_OD, single));
+        let shower = tex("shower_map", SHOWER, SHOWER_MIPS, half);
         let fog_pool = tex("fog_pool", [BANK_RES; 2], 1, half);
         let cloud_bank = tex("cloud_bank", [BANK_RES; 2], 1, half);
         let wrap = device.create_sampler(&wgpu::SamplerDescriptor {
@@ -521,13 +606,13 @@ impl LightField {
                 air[0].clone(),
                 air[1].clone(),
                 whole(&cloud_shape),
-                whole(&cloud_od),
+                whole(&cloud_od[1]),
                 whole(&noise),
             ],
             sets: std::array::from_fn(|k| sets[k].iter().map(whole).collect()),
             wrap,
             tree_map: trees.view.clone(),
-            fog_pool: whole(&fog_pool),
+            extra: [whole(&fog_pool), whole(&shower)],
             dummy: [whole(&tex("leer", [1, 1], 1, half)), whole(&volume(device, "leer 3D", [1, 1, 1], half))],
         };
         let table = buffer("sky table", 16 * 65 * 3 * 16, U::STORAGE);
@@ -696,25 +781,12 @@ impl LightField {
         ];
         step(&mut steps, "fields/fog-pool", &pool_mod, "cs_main", own, &[Slot::FogPool], square(BANK_RES), 0);
 
-        let od_mod = init.shaders.module(device, "fields/light/cloud_od.wgsl")?;
-        let own = vec![Volume(0, whole(&cloud_od), single)];
-        step(&mut steps, "fields/cloud-od", &od_mod, "cs_main", own, &[Slot::CloudOd], square(CLOUD_OD[0]), 0);
-
-        let air_mod = init.shaders.module(device, "fields/light/air.wgsl")?;
-        let own = vec![Volume(0, air[0].clone(), half), Volume(1, air[1].clone(), half)];
-        step(&mut steps, "air/volume", &air_mod, "cs_main", own, &[], air_groups(init.targets.size), 0);
-        let air = steps.pop().expect("gerade angelegt");
-
-        // Das indirekte Licht, je Stand dieselbe Folge: Horizonte → Himmelslicht →
-        // je Abpraller Abstrahlung und Einsammeln, zuletzt die Abstrahlung des
-        // fertigen Lichts (Spiegelungen). Große Schritte in Streifen.
-        const STRIPS: u32 = 8;
+        // Erste Zeilen der Streifen: je Kantenlänge eine Tabelle, Versätze auf 256 Byte.
         let strip = |k: u32, res: u32| k * res / STRIPS;
-        let rows: Vec<u32> = [SKY_RES, GI_RES, RAD_RES]
+        let rows: Vec<u32> = [SKY_RES, GI_RES, RAD_RES, CLOUD_OD[1]]
             .iter()
             .flat_map(|&res| (0..STRIPS).flat_map(move |k| [strip(k, res), 0, 0, 0]).collect::<Vec<_>>())
             .collect();
-        // Uniform-Versätze liegen auf 256 Byte.
         let mut padded = vec![0u32; rows.len() / 4 * 64];
         for (k, r) in rows.as_chunks::<4>().0.iter().enumerate() {
             padded[k * 64..k * 64 + 4].copy_from_slice(r);
@@ -724,6 +796,31 @@ impl LightField {
         let row = |table: u32, k: u32| Chunk(9, &row_buffer, ((table * STRIPS + k) * 256) as u64);
         let strip_groups = |res: u32| [res.div_ceil(8), (res / STRIPS).div_ceil(8), 1];
 
+        let od_mod = init.shaders.module(device, "fields/light/cloud_od.wgsl")?;
+        for k in 0..STRIPS {
+            let own = vec![Volume(0, whole(&cloud_od[0]), single), row(3, k)];
+            step(&mut steps, CLOUD_OD_PASS, &od_mod, "cs_main", own, &[Slot::CloudOd], strip_groups(CLOUD_OD[0]), 0);
+        }
+
+        let shower_mod = init.shaders.module(device, "fields/light/shower.wgsl")?;
+        let own = vec![out(&shower)];
+        let groups = [1, SHOWER[1].div_ceil(8), 1];
+        step(&mut steps, SHOWER_PASS, &shower_mod, "cs_main", own, &[Slot::Shower], groups, 0);
+        for m in 1..SHOWER_MIPS {
+            let src = level(&shower, m - 1);
+            let own = vec![Write(0, level(&shower, m), half), Read(1, &src, float)];
+            let groups = [(SHOWER[0] >> m).div_ceil(8), (SHOWER[1] >> m).div_ceil(8), 1];
+            step(&mut steps, SHOWER_PASS, &shower_mod, "cs_mip", own, &[Slot::Shower], groups, 0);
+        }
+
+        let air_mod = init.shaders.module(device, "fields/light/air.wgsl")?;
+        let own = vec![Volume(0, air[0].clone(), half), Volume(1, air[1].clone(), half)];
+        step(&mut steps, "air/volume", &air_mod, "cs_main", own, &[], air_groups(init.targets.size), 0);
+        let air = steps.pop().expect("gerade angelegt");
+
+        // Das indirekte Licht, je Stand dieselbe Folge: Horizonte → Himmelslicht →
+        // je Abpraller Abstrahlung und Einsammeln, zuletzt die Abstrahlung des
+        // fertigen Lichts (Spiegelungen). Große Schritte in Streifen.
         let color = init.fields.get("color")?;
         let surface = init.fields.get("surface")?;
         let horizon_view = whole(&horizon);
@@ -779,6 +876,8 @@ impl LightField {
 
         // `sun_h` liegt im Sonnenraum (`LightUniforms::sun_map`), nicht in `rect`.
         init.fields.register("sun_h", Field::new(sun_h, rect));
+        // Im Windsystem, ebenso (`SHOWER_RECT` in common/shower.wgsl).
+        init.fields.register("shower_map", Field::new(shower, rect));
         let m = &init.scene.manifest.light;
         Ok(LightField {
             queue: init.queue.clone(),
@@ -792,6 +891,8 @@ impl LightField {
             indirect_dirty: Dirty::on(INDIRECT_SWITCHES),
             air,
             od_drift: Cell::new(f32::NAN),
+            od_work: Cell::new(None),
+            cloud_od,
             gi_drift: Cell::new(0.0),
             trees,
         })
@@ -836,20 +937,36 @@ impl LightField {
         let mut info = LightUniforms::new(u.sun_dir.truncate(), radius, self.rect);
 
         let mut fresh = Vec::new();
+        let mut od_target = self.od_drift.get();
+        let drift = ctx.time * ctx.switches.get("cloud_wind") + ctx.switches.get("cloud_shift");
         for ((name, _, reads), dirty) in STAGES.iter().zip(&self.dirty) {
-            // Die Lichtung über der Insel steht, die Wolken ziehen: nachrechnen, bevor es auffällt.
-            let drift = ctx.time * ctx.switches.get("cloud_wind") + ctx.switches.get("cloud_shift");
-            let moved = *name == "fields/cloud-od" && (drift - self.od_drift.get()).abs() > 1.0;
-            let upstream = moved || reads.iter().any(|r| fresh.contains(r) || (*r == "height" && height));
+            if *name == SHOWER_PASS && !ctx.switches.on("shower") {
+                continue;
+            }
+            // Ein Zeitsprung: die Lichtung über der Insel läge sichtbar falsch.
+            let jump = *name == CLOUD_OD_PASS && ctx.switches.on("clouds") && (drift - self.od_drift.get()).abs() > 3.0;
+            let upstream = jump || reads.iter().any(|r| fresh.contains(r) || (*r == "height" && height));
             if !dirty.check(ctx, upstream) {
                 continue;
             }
             fresh.push(*name);
-            if *name == "fields/cloud-od" {
-                self.od_drift.set(drift);
+            if *name == CLOUD_OD_PASS {
+                self.od_work.set(Some((0, drift)));
+                od_target = drift;
+                self.advance_cloud_od(encoder, ctx, STRIPS);
+            } else {
+                let steps: Vec<_> = self.steps.iter().filter(|s| s.pass == *name).collect();
+                run(encoder, ctx, name, &steps);
             }
-            let steps: Vec<_> = self.steps.iter().filter(|s| s.pass == *name).collect();
-            run(encoder, ctx, name, &steps);
+        }
+        // Die Lichtung über der Insel steht, die Wolken ziehen: nachrechnen, bevor es
+        // auffällt, ein Streifen je Bild.
+        if ctx.switches.on("clouds") && !fresh.contains(&CLOUD_OD_PASS) {
+            if self.od_work.get().is_none() && (drift - self.od_drift.get()).abs() > 1.0 {
+                self.od_work.set(Some((0, drift)));
+            }
+            od_target = self.od_work.get().map_or(od_target, |(_, d)| d);
+            self.advance_cloud_od(encoder, ctx, 1);
         }
         let upstream = height || INDIRECT_READS.iter().any(|r| fresh.contains(r));
         if self.indirect_dirty.check(ctx, upstream) {
@@ -861,7 +978,10 @@ impl LightField {
             self.gi_drift.set(self.od_drift.get());
         }
         self.indirect.advance(encoder, ctx);
-        info.cloud = (cloud_drift(self.od_drift.get())).extend(0.0).extend(0.0);
+        let [shown, work] = [self.od_drift.get(), od_target].map(cloud_drift);
+        info.cloud = Vec4::new(shown.x, shown.y, work.x, work.y);
+        info.shower = shower_uniform(ctx.switches, ctx.time, ctx.uniforms.time.y, self.rect[3]);
+        info.shower_axes = Vec4::new(ctx.uniforms.grid.w + 1.0, SHOWER_DECK, 0.0, 0.0);
         let [w, h] = ctx.targets.size;
         let cam = ctx.camera;
         let fit = self.trees.fit(cam.world_from_camera, cam.fov_y, w as f32 / h as f32, u.sun_dir.truncate());
@@ -874,10 +994,29 @@ impl LightField {
             self.indirect.blend(),
         );
         self.queue.write_buffer(&self.bank.info, 0, bytemuck::bytes_of(&info));
-        self.trees.draw(encoder, ctx, trees, &fit);
+        self.trees.draw(encoder, ctx, trees, &fit, height);
         if ctx.switches.on("air_ap") {
             run(encoder, ctx, self.air.pass, &[&self.air]);
         }
+    }
+}
+
+impl LightField {
+    /// Rechnet die nächsten `count` Streifen des Stands in Arbeit; ist er fertig, wird er
+    /// als Ganzes gezeigt. Alle Streifen lesen denselben Zug (`LightInfo::cloud.zw`).
+    fn advance_cloud_od(&self, encoder: &mut wgpu::CommandEncoder, ctx: &FrameCtx, count: u32) {
+        let Some((done, drift)) = self.od_work.get() else { return };
+        let end = (done + count).min(STRIPS);
+        let strips: Vec<_> = self.steps.iter().filter(|s| s.pass == CLOUD_OD_PASS).collect();
+        run(encoder, ctx, CLOUD_OD_PASS, &strips[done as usize..end as usize]);
+        if end < STRIPS {
+            self.od_work.set(Some((end, drift)));
+            return;
+        }
+        let [work, shown] = &self.cloud_od;
+        encoder.copy_texture_to_texture(work.as_image_copy(), shown.as_image_copy(), shown.size());
+        self.od_drift.set(drift);
+        self.od_work.set(None);
     }
 }
 
@@ -922,6 +1061,21 @@ fn level(t: &wgpu::Texture, mip: u32) -> wgpu::TextureView {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Eine Fahrt zieht den Schauer stetig, ein Standbild meldet keine Bewegung.
+    #[test]
+    fn shower_moves_with_time_or_stands_still() {
+        let mut s = crate::default_switches();
+        for a in ["shower=1", "shower_start=2", "shower_seconds=10"] {
+            s.set_from_arg(a).unwrap();
+        }
+        let at = |s: &Switches, t: f32| shower_uniform(s, t, 0.1, 100.0);
+        assert_eq!(at(&s, 0.0).x, -51.5);
+        assert!((at(&s, 12.0).x - 55.0).abs() < 1e-3 && at(&s, 99.0).x == at(&s, 12.0).x);
+        assert!((at(&s, 7.0).z - 0.01 * 106.5).abs() < 1e-3, "{}", at(&s, 7.0));
+        s.set_from_arg("shower_t=0.5").unwrap();
+        assert_eq!((at(&s, 3.0).x, at(&s, 3.0).z), (at(&s, 8.0).x, 0.0));
+    }
 
     /// Das Quadrat des Sonnenraums enthält jede Ecke des Felds, und die
     /// Klammer steigt mit der Lage auf der Scheibe.

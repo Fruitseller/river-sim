@@ -49,7 +49,9 @@ pub const SWITCHES: &[Switch] = &[
         default: 7.0,
         doc: "Nahe Bäume: Laub in bis zu so viele feinere Kopien teilen, 1 aus",
     },
-    Switch { name: "veg_belt", default: 1.0, doc: "Offener Wiesengürtel an großen Flüssen, Breite nach Flussgröße" },
+    Switch {
+        name: "veg_belt", default: 1.0, doc: "Offener Wiesengürtel an großen Flüssen, Breite nach Flussgröße"
+    },
     Switch { name: "veg_sheen", default: 1.0, doc: "Lichtwelle der Böen über Laub und Gras" },
     Switch { name: "veg_wind", default: 1.0, doc: "Wind" },
     Switch { name: "veg_ao", default: 0.9, doc: "Stärke der Kronen-Eigenverschattung (ao, reist in gb_id)" },

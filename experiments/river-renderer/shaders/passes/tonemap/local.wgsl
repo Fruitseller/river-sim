@@ -29,7 +29,8 @@ fn missing_light(uv: vec2<f32>) -> f32 {
     let p = world_at(pix) + 0.15 * up;
     let sun = sun_light(p.y) * frame.sun_dir.y;
     let here = sun * sun_visibility_lod(p, 1.0) + terrain_sky_light(p, up) + terrain_bounce_light(p, up);
-    return min(log2(max(dot(here, LUMA), 1e-4) / dot(sun + sky_irradiance(up), LUMA)), 0.0);
+    // Unter der Decke eines Schauers nimmt nicht der Berg das Licht.
+    return min(log2(max(dot(here, LUMA), 1e-4) / dot(sun + sky_irradiance(up), LUMA)), 0.0) * shower_sun(p);
 }
 
 @compute @workgroup_size(8, 8)

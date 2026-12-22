@@ -7,6 +7,7 @@
 #import "common/light.wgsl"
 #import "common/air.wgsl"
 #import "passes/light/aue_debug.wgsl"
+#import "passes/light/wet.wgsl"
 
 fn ggx(n: vec3<f32>, v: vec3<f32>, l: vec3<f32>, roughness: f32, f0: f32) -> f32 {
     let h = normalize(v + l);
@@ -67,16 +68,23 @@ fn contact_visibility(s: Surface, pix: vec2<i32>) -> f32 {
 // HDR.a (zeitliche Verlässlichkeit): im Halbschatten einer ziehenden Wolke
 // ändert sich die Farbe, ohne dass sich etwas bewegt.
 fn cloud_shade_trust(world: vec3<f32>) -> f32 {
-    let t = cloud_sun_transmit(world);
-    return 1.0 - 1.6 * t * (1.0 - t) * step(1e-6, frame.time.y * sw(SW_CLOUD_WIND));
+    let t = cumulus_sun_transmit(world);
+    let steady = 1.0 - 1.6 * t * (1.0 - t) * step(1e-6, frame.time.y * sw(SW_CLOUD_WIND));
+    if (shower_strength() <= 0.0 || light_info.shower.z == 0.0) {
+        return steady;
+    }
+    // Der Rand des Sonnenfensters: gemeldet wird, was sich wirklich geändert hat.
+    let before = shower_at(world, sun_lean(), light_info.shower.x - light_info.shower.z, 0.0).r;
+    return min(steady, 1.0 - min(10.0 * abs(shower_sun(world) - before * shower_strength() - 1.0 + shower_strength()), 0.7));
 }
 
 fn sky_pixel(uv: vec2<f32>) -> vec3<f32> {
     let ray = view_ray(uv);
     // Zwischen ferner Schnittebene und wahrem Horizont steht Dunst.
-    var c = sky_radiance(normalize(vec3<f32>(ray.x, max(ray.y, 0.003), ray.z)));
+    let cam = frame.camera_pos.xyz;
+    var c = shower_sky(cam, ray, sky_radiance(normalize(vec3<f32>(ray.x, max(ray.y, 0.003), ray.z))), 0.0);
     if (sw_on(SW_SUN_DISK)) {
-        c += sun_disk(ray);
+        c += sun_disk(ray) * shower_sun(cam);
     }
     return apply_air(c, frame.camera_pos.xyz + ray * AIR_FAR);
 }
@@ -84,7 +92,7 @@ fn sky_pixel(uv: vec2<f32>) -> vec3<f32> {
 @fragment
 fn fs_main(in: FullscreenOut) -> @location(0) vec4<f32> {
     let pix = vec2<i32>(in.pos.xy);
-    let s = gbuffer_load(pix);
+    var s = gbuffer_load(pix);
     if (s.class_id == CLASS_NONE) {
         return vec4<f32>(select(sky_pixel(in.uv), vec3<f32>(0.0), sw_on(SW_DEBUG_VIEW)), 1.0);
     }
@@ -104,6 +112,8 @@ fn fs_main(in: FullscreenOut) -> @location(0) vec4<f32> {
         case 11u: {}
         default: { return vec4<f32>(terrain_sky_light(s.world, s.normal) * crown_sky_transmit(point) / sky_irradiance(s.normal), 1.0); }
     }
+    // Erst hinter den Prüfbildern: die zeigen den trockenen G-Buffer.
+    wet_surface(&s);
     let v = normalize(frame.camera_pos.xyz - s.world);
     let albedo = surface_albedo(s.albedo);
     var c = vec3<f32>(0.0);
@@ -119,7 +129,10 @@ fn fs_main(in: FullscreenOut) -> @location(0) vec4<f32> {
             }
             let e = sun_light(s.world.y) * lit;
             if (ndl > 0.0) {
-                c += e * ndl * (albedo + PI * ggx(s.normal, v, sun_dir, s.roughness, f0));
+                // Laub glänzt nur Blatt für Blatt: als glatte Hülle stünden Kronen gegen
+                // die Sonne weiß da.
+                let gloss = select(1.0, 0.3, foliage);
+                c += e * ndl * (albedo + gloss * PI * ggx(s.normal, v, sun_dir, s.roughness, f0));
             }
             if (foliage) {
                 // Durchscheinendes Laub, am stärksten gegen die Sonne gesehen.
@@ -136,9 +149,9 @@ fn fs_main(in: FullscreenOut) -> @location(0) vec4<f32> {
         // Himmelsglanz rauer Flächen: Himmel in Spiegelrichtung, so weit
         // verdeckt wie das diffuse Himmelslicht.
         let r = normalize(mix(reflect(-v, s.normal), s.normal, s.roughness * s.roughness));
-        let open = clamp(sky.g / max(sky_irradiance(s.normal).g, 1e-4), 0.0, 1.0);
+        let open = clamp(sky.g / max(free_sky_light(s.world, s.normal).g, 1e-4), 0.0, 1.0);
         c += env_brdf(f0, s.roughness, max(dot(s.normal, v), 0.0)) * open
-            * mix(sky_radiance(vec3<f32>(r.x, max(r.y, 0.02), r.z)), sky_irradiance(r), s.roughness);
+            * mix(shower_sky(s.world, r, sky_radiance(vec3<f32>(r.x, max(r.y, 0.02), r.z)), s.roughness), free_sky_light(s.world, r), s.roughness);
     }
     if (sw_on(SW_DEBUG_VIEW)) {
         return vec4<f32>(aue_debug(c, s.world), 1.0);
