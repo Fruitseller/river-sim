@@ -16,8 +16,8 @@ override LOD_SEG: f32 = 16.0;
 
 // Unterarten in den 4 Flag-Bits des G-Buffers (für Licht und Bewuchs).
 const GROUND_WET: u32 = 1u;
-const GROUND_SNOW: u32 = 2u;
-const GROUND_ICE: u32 = 4u;
+const GROUND_SNOW: u32 = 2u;    // auch blankes Eis
+const GROUND_GUST: u32 = 4u;    // = FLAG_GUST (common/light.wgsl): die Böe ändert gerade die Farbe
 const GROUND_LOOSE: u32 = 8u;   // Schutt, Kies, Sand
 
 @group(3) @binding(10) var scan_albedo: texture_2d_array<f32>;
@@ -209,6 +209,7 @@ fn fs_main(in: VsOut) -> GBufferOut {
     // Böe auf der Wiese, auch wo kein Halm mehr steht. Grün genug heißt Wiese: Rohboden,
     // Schlick und Sand legen sich nicht.
     var rough = alb.a;
+    var gusty = false;
     let turf = (1.0 - w.r) * (1.0 - w.g) * smoothstep(0.78, 0.90, albedo.g / max(albedo.r, 1e-4)) * select(1.0, 0.0, snow);
     if (turf > 0.05 && sw_on(SW_SURFACE_GUST)) {
         let wind = wind_at(in.world.xz, MEADOW_WIND_HEIGHT, frame.time.x);
@@ -216,12 +217,13 @@ fn fs_main(in: VsOut) -> GBufferOut {
         if (flash > 0.01) {
             albedo = meadow_laid(albedo, flash * meadow_silk(in.world.xz, wind.dir, px));
             rough = mix(rough, 0.6, 0.6 * flash);
+            gusty = flash > 0.05;
         }
     }
 
     var s = geo_surface(in.world, n, albedo, rough, select(CLASS_TERRAIN, CLASS_ROCK, w.r > 0.5));
     s.flags = select(0u, GROUND_WET, w.b > 0.5) | select(0u, GROUND_LOOSE, w.g > 0.5)
-        | select(0u, select(GROUND_SNOW, GROUND_ICE, alb.a < 0.4), snow);
+        | select(0u, GROUND_SNOW, snow) | select(0u, GROUND_GUST, gusty);
     if (sw_on(SW_SURFACE_SHADE)) {
         s.instance = relief_shade_pack(light.w, w.w);
     }

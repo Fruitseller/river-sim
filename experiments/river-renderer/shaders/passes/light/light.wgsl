@@ -84,7 +84,8 @@ fn cloud_shade_trust(world: vec3<f32>) -> f32 {
 
 // Ganzes HDR.a einer Fläche; das TAAU hält den Verlauf entsprechend kürzer.
 fn light_trust(s: Surface) -> f32 {
-    let gusty = s.class_id == CLASS_VEGETATION && (s.flags & FLAG_GUST) != 0u && frame.time.y > 0.0;
+    let gusty = (s.class_id == CLASS_VEGETATION || s.class_id == CLASS_TERRAIN) && (s.flags & FLAG_GUST) != 0u
+        && frame.time.y > 0.0;
     return cloud_shade_trust(s.world) * select(1.0, 0.5, gusty);
 }
 

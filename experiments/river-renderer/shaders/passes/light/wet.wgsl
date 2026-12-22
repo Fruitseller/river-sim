@@ -5,8 +5,9 @@
 #import "common/gbuffer_read.wgsl"
 #import "common/light.wgsl"
 
-// Flags des Geländes (fields/relief/material.wgsl): 1 Ufer (schon nass), 2 Schnee, 4 Eis.
-const WET_ALREADY: u32 = 7u;
+// Flags des Geländes (passes/terrain/terrain.wgsl): 1 Ufer (schon nass), 2 Schnee und Eis. 4 ist
+// die Böe und zählt nicht: sonst bliebe die Wiese trocken, solange sie weht.
+const WET_ALREADY: u32 = 3u;
 const WET_LOOSE: u32 = 8u;      // Schutt, Kies, Sand
 
 fn wet_surface(s: ptr<function, Surface>) {

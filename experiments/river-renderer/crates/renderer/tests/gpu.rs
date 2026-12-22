@@ -606,12 +606,12 @@ fn wind_moves_plants_and_reports_the_motion() {
     assert_ne!(a, shot(&mut t, &camera, 4.0, 0.02), "andere Zeit, anderes Bild");
 }
 
-/// Laub in der Böe meldet dem TAAU über HDR.a (`debug_view=12`), dass sich seine Farbe
-/// ändert; ohne Blitz (`veg_sheen=0`) und im Standbild tut es das nicht.
+/// Laub und Wiese in der Böe melden dem TAAU über HDR.a (`debug_view=12`), dass sich ihre
+/// Farbe ändert; ohne Blitz (`veg_sheen=0`, `surface_gust=0`) und im Standbild nicht.
 #[test]
-fn gusts_mark_foliage_reactive() {
-    let marked = |sheen: &str, dt: f32| {
-        let mut t = green_rig("boe-laub", &["debug_view=12", "clouds=0", "cloud_banks=0", sheen])?;
+fn gusts_mark_foliage_and_meadow_reactive() {
+    let marked = |sets: [&str; 2], dt: f32| {
+        let mut t = green_rig("boe-laub", &[&["debug_view=12", "clouds=0", "cloud_banks=0"], &sets[..]].concat())?;
         let camera = close_camera(&mut t);
         let mut most = 0;
         // Eine Front braucht knapp 9 s bis zur nächsten: irgendwann steht sie im Bild.
@@ -625,11 +625,16 @@ fn gusts_mark_foliage_reactive() {
         Some(most)
     };
     // Achtfacher Blitz: jedes Laub in der Böe zählt, nicht nur das an der Vorderkante, das
-    // gerade zufällig im Bild steht.
-    let Some(gust) = marked("veg_sheen=8", 0.02) else { return };
-    let (calm, still) = (marked("veg_sheen=0", 0.02).unwrap(), marked("veg_sheen=8", 0.0).unwrap());
-    println!("reaktive Pixel: Böe {gust}, ohne Blitz {calm}, Standbild {still}");
-    assert!(gust > 60 && gust > 5 * calm.max(still), "{gust} {calm} {still}");
+    // gerade zufällig im Bild steht. Laub und Wiese je für sich, das andere bleibt aus.
+    for (what, on, off) in [
+        ("Laub", ["surface_gust=0", "veg_sheen=8"], ["surface_gust=0", "veg_sheen=0"]),
+        ("Wiese", ["vegetation=0", "surface_gust=8"], ["vegetation=0", "surface_gust=0"]),
+    ] {
+        let Some(gust) = marked(on, 0.02) else { return };
+        let (calm, still) = (marked(off, 0.02).unwrap(), marked(on, 0.0).unwrap());
+        println!("{what}, reaktive Pixel: Böe {gust}, ohne Blitz {calm}, Standbild {still}");
+        assert!(gust > 60 && gust > 5 * calm.max(still), "{what}: {gust} {calm} {still}");
+    }
 }
 
 /// Schräg auf die Mitte des dichtesten Weltquadrats, 3 Einheiten entfernt.
