@@ -4,9 +4,9 @@
 //! GPU; dieser Ruck wird hier gemessen.
 
 use std::path::PathBuf;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use renderer::orbit::Ground;
@@ -42,10 +42,14 @@ enum Job {
     Drop(#[allow(dead_code, reason = "nur zum Freigeben")] Box<Renderer>),
 }
 
+/// Meldung der letzten Panik, mit Ort.
+static LAST_PANIC: Mutex<String> = Mutex::new(String::new());
+
 pub struct Worker {
     jobs: Sender<Job>,
     done: Receiver<anyhow::Result<Built>>,
     freed: Arc<AtomicBool>,
+    thread: std::thread::JoinHandle<()>,
 }
 
 impl Worker {
@@ -54,7 +58,13 @@ impl Worker {
         let (out, done) = channel();
         let freed = Arc::new(AtomicBool::new(false));
         let mark = freed.clone();
-        std::thread::Builder::new()
+        // Aus dem Bundle gestartet liest niemand stderr: Die Meldung samt Ort muss ins Protokoll.
+        let print = std::panic::take_hook();
+        std::panic::set_hook(Box::new(move |info| {
+            *LAST_PANIC.lock().unwrap() = info.to_string().replace('\n', " ");
+            print(info);
+        }));
+        let thread = std::thread::Builder::new()
             .name("felder".into())
             .spawn(move || {
                 // Vor der ersten Welt steht noch ein Ladebild: deren Felder rechnet er samt GPU
@@ -79,18 +89,30 @@ impl Worker {
                         memory = Default::default();
                     }
                     let started = Instant::now();
-                    let built = Ground::new(&scene).and_then(|ground| {
-                        let camera = renderer::Camera::from_scene(&scene.manifest.camera);
-                        let (switches, carry) = (switches.clone(), carry.map(|c| *c));
-                        let memory = &mut memory;
-                        let mut renderer = pool.scope(|| {
-                            Renderer::following(&gpu, *scene, switches, &shaders, format, size, carry, memory)
-                        })?;
-                        if std::mem::take(&mut first) {
-                            renderer.first_frame(&gpu, &camera);
-                        }
-                        Ok(Built { stamp, renderer, ground, since, worker: started.elapsed() })
+                    let build = || {
+                        Ground::new(&scene).and_then(|ground| {
+                            let camera = renderer::Camera::from_scene(&scene.manifest.camera);
+                            let (switches, carry) = (switches.clone(), carry.map(|c| *c));
+                            let memory = &mut memory;
+                            let mut renderer = pool.scope(|| {
+                                Renderer::following(&gpu, *scene, switches, &shaders, format, size, carry, memory)
+                            })?;
+                            if std::mem::take(&mut first) {
+                                renderer.first_frame(&gpu, &camera);
+                            }
+                            Ok(Built { stamp, renderer, ground, since, worker: started.elapsed() })
+                        })
+                    };
+                    // Scheitert EIN Stand an seiner Welt, geht das Spiel mit dem nächsten weiter.
+                    let built = std::panic::catch_unwind(std::panic::AssertUnwindSafe(build)).unwrap_or_else(|_| {
+                        let (Stamp { world, state, year }, what) = (stamp, LAST_PANIC.lock().unwrap());
+                        Err(anyhow::anyhow!("Weltstand {world}.{state} (Jahr {year:.0}) ausgefallen: {what}"))
                     });
+                    if built.is_err() {
+                        // Was halb gerechnet ist, erbt niemand.
+                        memory = Default::default();
+                        pool.forget();
+                    }
                     renderer::memory::release_free_pages();
                     if out.send(built).is_err() {
                         return;
@@ -98,7 +120,7 @@ impl Worker {
                 }
             })
             .expect("Feld-Faden");
-        Worker { jobs, done, freed }
+        Worker { jobs, done, freed, thread }
     }
 
     pub fn build(&self, stamp: Stamp, scene: scene::Scene, size: [u32; 2], carry: Option<Carry>) {
@@ -113,6 +135,11 @@ impl Worker {
     /// Hat er seit der letzten Frage einen abgelösten Renderer freigegeben?
     pub fn freed(&self) -> bool {
         self.freed.swap(false, Ordering::Relaxed)
+    }
+
+    /// Läuft der Faden noch?
+    pub fn alive(&self) -> bool {
+        !self.thread.is_finished()
     }
 
     pub fn try_recv(&self) -> Option<anyhow::Result<Built>> {

@@ -26,6 +26,8 @@ const STROKE_PAUSE: Duration = Duration::from_millis(250);
 /// So viele überholte Stände darf das Spiel hintereinander verwerfen. Wer pausenlos malt,
 /// sähe sonst nie Detail.
 const MAX_DROPPED: u32 = 2;
+/// So viele Weltstände in Folge dürfen ausfallen, bevor das Spiel aufgibt.
+const MAX_FAILED: u32 = 5;
 /// So lange (s) muss die Kamera stehen, bis das Bild als ruhend gilt.
 const STILL: f32 = 0.3;
 /// GPU-Zeit je Bild für den nächsten Stand (ms).
@@ -130,6 +132,9 @@ pub struct Game {
     ordered: Instant,
     /// Letzte Meldung der Simulation, steht einige Sekunden im Titel.
     notice: Option<(String, Instant)>,
+    /// Weltstände, deren Bau scheiterte: in Folge, und in der ganzen Sitzung.
+    failed_builds: u32,
+    faults: u32,
     /// Erste Fehlermeldung.
     failed: Option<String>,
 
@@ -198,6 +203,8 @@ impl Game {
             requested: true,
             ordered: Instant::now(),
             notice: None,
+            failed_builds: 0,
+            faults: 0,
             failed: None,
             camera: GameCamera::new(),
             drive: Drive::default(),
@@ -298,6 +305,11 @@ impl Game {
     /// Zeigt das Bild den neuesten Stand, und rechnet niemand mehr?
     pub fn settled(&self) -> bool {
         !self.stroke && self.shown.as_ref().is_some_and(|s| s.clock.settled()) && !self.behind()
+    }
+
+    /// So viele Weltstände sind in der Sitzung ausgefallen; eine Prüfung ist damit rot.
+    pub fn faults(&self) -> u32 {
+        self.faults
     }
 
     pub fn failure(&self) -> Option<&str> {
@@ -653,11 +665,20 @@ impl Game {
                 // Eine neue Welt ist schon unterwegs: das hier ist die alte.
                 Ok(b) if self.latest.is_some_and(|l| l.world != b.stamp.world) => self.worker.retire(b.renderer),
                 Ok(b) => {
+                    self.failed_builds = 0;
                     self.journal.event("Bau fertig");
                     (self.prepared, self.slices) = (false, 0);
                     if let Some(old) = self.ready.replace(b) {
                         self.worker.retire(old.renderer);
                     }
+                }
+                // Der gezeigte Stand trägt die Welt weiter, der nächste wird gleich bestellt.
+                Err(e) if self.shown.is_some() && self.worker.alive() && self.failed_builds < MAX_FAILED => {
+                    self.failed_builds += 1;
+                    self.faults += 1;
+                    eprintln!("Fehler: {e:#}");
+                    self.journal.write(&format!("FEHLER {e:#}"));
+                    self.notice = Some((format!("{e:#}"), Instant::now()));
                 }
                 Err(e) => {
                     self.fail(format!("{e:#}"));

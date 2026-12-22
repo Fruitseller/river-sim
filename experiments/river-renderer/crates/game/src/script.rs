@@ -107,6 +107,8 @@ pub struct Script {
     tables: Vec<(String, f64, FrameTimes)>,
     /// Ort des Strichs und die Höhen vor ihm (ganze Welt).
     mark: Option<(Vec2, Vec<f32>)>,
+    /// Ausgefallene Weltstände (`Game::faults`).
+    faults: u32,
     /// Orte der Striche an festen Bildstellen (`Act::StrokeAt`).
     spots: Vec<(Vec2, Vec2)>,
     /// Ansichten statt Urteil: nur messen.
@@ -262,6 +264,7 @@ impl Script {
             failures: Vec::new(),
             tables: Vec::new(),
             mark: None,
+            faults: 0,
             spots: Vec::new(),
             judge: true,
             longest: MAX_MS,
@@ -275,6 +278,7 @@ impl Script {
         if let Some(t) = self.last.replace(now) {
             self.frames.push(ms(now - t));
         }
+        self.faults = game.faults();
         if let Some(e) = game.failure() {
             self.failures.push(e.to_owned());
             return Step::Done;
@@ -481,6 +485,7 @@ impl Script {
             eprintln!("{} Übernahmen auf {} Striche", self.taken, self.strokes);
         }
         anyhow::ensure!(self.at >= self.phases.len() || !self.failures.is_empty(), "vorzeitig geschlossen");
+        anyhow::ensure!(self.faults == 0, "nicht bestanden: {} Weltstände ausgefallen", self.faults);
         anyhow::ensure!(self.failures.is_empty(), "nicht bestanden: {}", self.failures.join("; "));
         eprintln!("{}", if self.judge { "bestanden" } else { "gemessen, ohne Urteil" });
         Ok(())
