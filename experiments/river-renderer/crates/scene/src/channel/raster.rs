@@ -10,8 +10,7 @@ use super::spray::{self, Emitter};
 use super::station::Station;
 use super::still::{Pond, StillWater};
 use super::tiles::{self, SimTile};
-use super::{Input, Params, lerp, smoothstep};
-use crate::Scene;
+use super::{Input, Params, lerp, noise, smoothstep};
 
 /// Kein Wasser: weit unter jedem Gelände.
 pub const NO_WATER: f32 = -100.0;
@@ -87,17 +86,10 @@ const TILE: usize = 128;
 /// Tiefste fließende Wassersäule (Kolk im engen Bogen).
 const COLUMN_MAX: f32 = 0.34;
 
-pub(super) fn rasterize(
-    scene: &Scene,
-    input: &Input,
-    quality: &Quality,
-    rivers: &[Vec<Station>],
-    params: &Params,
-) -> WaterFields {
+pub(super) fn rasterize(input: &Input, quality: &Quality, rivers: &[Vec<Station>], params: &Params) -> WaterFields {
     let res = params.res;
     let still = StillWater::new(input);
     let closed = closed_ground(input);
-    let sprays = spray_points(scene);
     let edge = input.n as f32 * input.cell;
     let texel = edge / res as f32;
     let corner = [input.origin[0] - 0.5 * input.cell, input.origin[1] - 0.5 * input.cell];
@@ -185,12 +177,6 @@ pub(super) fn rasterize(
         }
         for (q, a) in acc.iter_mut().enumerate() {
             let p = at(ti * TILE + q % TILE, tj * TILE + q / TILE);
-            for s in &sprays {
-                let d = (p[0] - s[0]).hypot(p[1] - s[1]) / (0.5 * s[2]).max(0.05);
-                if d < 2.5 && a.weight > 0.0 {
-                    a.sum[4] += a.weight * 0.9 * (-1.5 * d * d).exp();
-                }
-            }
             // Blöcke in Schnellen: Hindernisse für Wasser und Auge zugleich.
             if a.weight > 0.0 && a.shore < 0.04 && a.sum[5] / a.weight > 0.13 && params.boulders > 0.0 {
                 // Nicht im Prallhang: dort steht die Wand selbst.
@@ -352,7 +338,11 @@ impl Acc {
         let v = [st.tan[0] * u - st.tan[1] * out, st.tan[1] * u + st.tan[0] * out];
         // Weißwasser: Schießen (Froude), Schwellen unter schnellem Wasser und der
         // Anprall am Prallhang.
-        let riffle = 0.85
+        // Riffel brechen in Bändern quer zum Lauf, die über die Breite zerreißen;
+        // die Fahnen stromab zieht die Simulation daraus.
+        let torn = noise(st.s / 0.17 + 0.5 * n, n / 0.42, 81) * 0.65 + noise(st.s / 0.12, n / 0.20, 82) * 0.35;
+        let riffle = 0.95
+            * lerp(0.10, 1.0, smoothstep(-0.05, 0.40, torn))
             * st.riffle.max(0.0)
             * smoothstep(0.10, 0.36, st.speed)
             * smoothstep(0.10, 0.4, st.half[0] + st.half[1]);
@@ -440,16 +430,6 @@ fn closed_ground(input: &Input) -> Vec<f32> {
         }
     }
     out
-}
-
-/// Gischt-Quellen des Exports: x, z, Breite.
-fn spray_points(scene: &Scene) -> Vec<[f32; 3]> {
-    let Some(b) = scene.buffers.get("spray") else { return Vec::new() };
-    let c = b.components();
-    if c < 9 {
-        return Vec::new();
-    }
-    b.f32s().map(|v| v.chunks_exact(c).map(|e| [e[0], e[2], e[6]]).collect()).unwrap_or_default()
 }
 
 /// Abstand zur Küste und Laufzeit der Wellen: im Flachen läuft die Welle

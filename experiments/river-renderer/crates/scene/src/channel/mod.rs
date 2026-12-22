@@ -164,7 +164,7 @@ pub fn fields(scene: &Scene, params: &Params) -> Result<WaterFields, SceneError>
     let input = Input::new(scene)?;
     let quality = quality::Quality::new(scene, &input);
     let rivers = build(scene, &input, &quality, params)?;
-    Ok(raster::rasterize(scene, &input, &quality, &rivers, params))
+    Ok(raster::rasterize(&input, &quality, &rivers, params))
 }
 
 pub(crate) fn smoothstep(a: f32, b: f32, x: f32) -> f32 {
