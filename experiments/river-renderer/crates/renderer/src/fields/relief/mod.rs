@@ -5,7 +5,7 @@
 //!   gerechnet bei neuem Stand.
 //! - Darüber `LEVELS` Fenster um die Kamera, jede Stufe doppelt so fein
 //!   (`clip.rs`). Bewegt sich die Kamera, werden nur die neuen Streifen gebacken,
-//!   höchstens `relief_budget` Mio. Texel je Bild; was fehlt, zeichnet die gröbere
+//!   höchstens `relief_budget` ms GPU je Bild (`Effort`); was fehlt, zeichnet die gröbere
 //!   Stufe. Ein frischer Stand rechnet ohne Deckel (Standbilder sind vollständig).
 //! - `surface_top` (R32F, Mips = Mittel): höchste Fläche über jedem Ort NACH der
 //!   Fels-Verschiebung, dasselbe Raster wie `height`. DAS Feld für Schattenwerfer.
@@ -57,7 +57,11 @@ pub const SWITCHES: &[Switch] = &[
     },
     Switch { name: "relief_res", default: 2048.0, doc: "Fensterkante der Relief-Stufen in Texeln, wirkt nach R" },
     Switch { name: "relief_levels", default: 4.0, doc: "Relief-Stufen um die Kamera über der Weltstufe (0…4)" },
-    Switch { name: "relief_budget", default: 1.5, doc: "Neu gebackene Relief-Texel je Bild (Mio.) bei Kamerafahrt" },
+    Switch {
+        name: "relief_budget",
+        default: 4.0,
+        doc: "GPU-Zeit je Bild für neues Relief bei Kamerafahrt (ms, geschätzt)",
+    },
 ];
 
 /// Schalter, die das Gebackene ändern (`surface_debug` malt teils beim Backen).
@@ -78,9 +82,9 @@ const SHADE_DEPENDS: &[&str] = &["sun_elevation", "sun_azimuth"];
 const LEVELS: usize = 4;
 /// Gewünschte Texel je Bildpunkt, bis zu der eine Stufe gebraucht wird.
 const TEXEL_PER_PIXEL: f32 = 0.9;
-/// Texel Form (samt ihrer Schattierung) je Millisekunde GPU. Bei 6 ms Vorgabe dauert eine Scheibe
-/// auf dem M4 Max rund 8: kleinere hießen mehr Bilder bis zum neuen Stand.
-const FORM_TEXELS_PER_MS: f32 = 0.38e6;
+/// GPU-Zeit je Mio. Texel (Form und Schattierung) für flaches Land und Fels. Auf dem M4 Max allein
+/// gemessen 2,3 und 3,7 (`relief_cost_by_ground`), hier mit einem Drittel Reserve für volle Bilder.
+const MS_PER_MILLION: [f32; 2] = [3.0, 5.0];
 /// Bildweite von `surface_top`, wie `height`.
 const TOP_FORMAT: F = F::R32Float;
 
@@ -160,6 +164,9 @@ pub struct Relief {
     /// Sim-Höhen (Welt-Y) für den Abstand der Kamera zum Boden.
     ground: Vec<f32>,
     cells: usize,
+    effort: Effort,
+    /// Den Fenstern um die Kamera fehlt noch etwas.
+    behind: Cell<bool>,
     windows: RefCell<[Window; LEVELS + 1]>,
     dirty: Dirty,
     shade_dirty: Dirty,
@@ -214,6 +221,49 @@ impl Drawn {
     /// Gleiche Auflösung: nur dann treffen dieselben Stufen dieselbe Texelgröße.
     pub fn matches(&self, other: &Drawn) -> bool {
         self.size == other.size
+    }
+}
+
+/// Schätzt, was ein Rechteck des Reliefs kostet: Fels rechnet Bänke, Klüfte und Platten, Land
+/// kaum etwas. Summentafel über die Felsnähe der Sim-Zellen, eine Abfrage kostet nichts.
+struct Effort {
+    sums: Vec<u32>,
+    n: usize,
+}
+
+impl Effort {
+    /// `heights`: Welt-Y, n×n.
+    fn new(heights: &[f32], n: usize, cell: f32) -> Effort {
+        let mut sums = vec![0u32; (n + 1) * (n + 1)];
+        for j in 0..n {
+            let mut row = 0;
+            for i in 0..n {
+                let at = |i: usize, j: usize| heights[j.min(n - 1) * n + i.min(n - 1)];
+                let slope = (at(i + 1, j) - at(i.saturating_sub(1), j))
+                    .hypot(at(i, j + 1) - at(i, j.saturating_sub(1)))
+                    / (2.0 * cell);
+                row += (255.0 * ((slope - 0.3) / 0.5).clamp(0.0, 1.0)) as u32;
+                sums[(j + 1) * (n + 1) + i + 1] = sums[j * (n + 1) + i + 1] + row;
+            }
+        }
+        Effort { sums, n }
+    }
+
+    /// Anteil Fels in `r`, einem Rechteck auf dem Gitter mit `side` Texeln je Weltkante.
+    fn rock(&self, r: &Rect, side: i32) -> f32 {
+        let cell = |v: i32, up: i64| ((v as i64 * self.n as i64 + up) / side as i64).clamp(0, self.n as i64) as usize;
+        let lo = r.min.map(|v| cell(v, 0));
+        let hi = [0, 1].map(|a| cell(r.max[a], side as i64 - 1).max(lo[a] + 1).min(self.n));
+        let at = |x: usize, z: usize| self.sums[z * (self.n + 1) + x] as i64;
+        let sum = at(hi[0], hi[1]) - at(lo[0], hi[1]) - at(hi[0], lo[1]) + at(lo[0], lo[1]);
+        let cells = (hi[0] - lo[0]) * (hi[1] - lo[1]);
+        sum as f32 / (255 * cells.max(1)) as f32
+    }
+
+    /// GPU-Zeit (ms).
+    fn ms(&self, r: &Rect, side: i32) -> f32 {
+        let [land, rock] = MS_PER_MILLION;
+        r.area() as f32 * 1e-6 * (land + (rock - land) * self.rock(r, side))
     }
 }
 
@@ -499,7 +549,8 @@ impl Relief {
         ]);
         let fracture = fracture::texture(device, init.queue);
 
-        let heights = init.scene.buffer("heights")?.f32s()?;
+        let ground: Vec<f32> =
+            init.scene.buffer("heights")?.f32s()?.into_iter().map(|h| h * world.height_scale).collect();
         Ok(Relief {
             queue: init.queue.clone(),
             n: n as i32,
@@ -527,7 +578,9 @@ impl Relief {
             bed,
             maps,
             fracture,
-            ground: heights.into_iter().map(|h| h * world.height_scale).collect(),
+            effort: Effort::new(&ground, world.n, world.cell),
+            behind: Cell::new(false),
+            ground,
             cells: world.n,
             windows: Default::default(),
             dirty: Dirty::on(DEPENDS),
@@ -565,6 +618,11 @@ impl Relief {
         ]
     }
 
+    /// Laufen die Fenster der Kamera noch nach?
+    pub fn behind(&self) -> bool {
+        self.behind.get()
+    }
+
     /// Gesetzte Blöcke und ihr Zähler (s. fields/relief/boulders.wgsl).
     pub fn boulders(&self) -> (&wgpu::Buffer, &wgpu::Buffer) {
         (&self.boulders.instances, &self.boulders.counter)
@@ -596,7 +654,7 @@ impl Relief {
         // Nur eine andere Sonne: neu gebacken wird, Bestand und Blöcke bleiben stehen.
         let moved = self.dirty.check(ctx, upstream);
         let fresh = self.shade_dirty.check(ctx, moved);
-        let budget = if fresh { i64::MAX / 4 } else { (ctx.switches.get("relief_budget") as f64 * 1e6) as i64 };
+        let budget = if fresh { f32::INFINITY } else { ctx.switches.get("relief_budget").min(ctx.field_ms) };
         self.bake(encoder, ctx, fresh, budget);
         if moved {
             self.top.draw(encoder, ctx);
@@ -614,8 +672,7 @@ impl Relief {
                 // Die Schalter gelten ab jetzt als gesehen, sonst backte das erste Bild noch einmal.
                 self.dirty.check(ctx, true);
                 self.shade_dirty.check(ctx, true);
-                let budget = (ms * FORM_TEXELS_PER_MS) as i64;
-                if self.bake(encoder, ctx, stage == Ahead::Start, budget) { Ahead::Top } else { Ahead::Bake }
+                if self.bake(encoder, ctx, stage == Ahead::Start, ms) { Ahead::Top } else { Ahead::Bake }
             }
             Ahead::Top => {
                 self.top.draw(encoder, ctx);
@@ -640,9 +697,9 @@ impl Relief {
         }
     }
 
-    /// Backt, was der Weltstufe und den Fenstern um die Kamera fehlt, höchstens `budget` Texel
-    /// Form (`fresh`: alles verwerfen und neu). `true`: nichts fehlt mehr.
-    fn bake(&self, encoder: &mut wgpu::CommandEncoder, ctx: &FrameCtx, fresh: bool, mut budget: i64) -> bool {
+    /// Backt, was der Weltstufe und den Fenstern um die Kamera fehlt, höchstens `budget` ms GPU
+    /// (`fresh`: alles verwerfen und neu). `true`: nichts fehlt mehr.
+    fn bake(&self, encoder: &mut wgpu::CommandEncoder, ctx: &FrameCtx, fresh: bool, mut budget: f32) -> bool {
         let mut windows = self.windows.borrow_mut();
         let n = self.n;
         let mut slots: Vec<Params> = Vec::new();
@@ -669,9 +726,9 @@ impl Relief {
         let mut done = true;
         // In Scheiben beginnen die Fenster erst im Bild nach der Weltstufe: ihre Texturen zum
         // ersten Mal zu benutzen kostet selbst einige Millisekunden.
-        let sliced = budget < i64::MAX / 8 && windows[0].shade != all;
+        let sliced = budget.is_finite() && windows[0].shade != all;
         if windows[0].shade != all {
-            let jobs = windows[0].advance(all, all, n, 0, &mut budget);
+            let jobs = windows[0].advance(all, all, n, 0, &mut budget, |r| self.effort.ms(r, n));
             let form = push(&mut slots, 0, &jobs.form);
             let shade = push(&mut slots, 0, &jobs.shade);
             runs.push((0, form, shade));
@@ -698,7 +755,9 @@ impl Relief {
                 [(eye.x - self.rect[0]) / texel + ahead.x * half, (eye.z - self.rect[1]) / texel + ahead.y * half];
             let target = clip::window(center, n, level as u32);
             let parent = windows[level - 1].shade;
-            let jobs = windows[level].advance(target, parent, n, level as u32, &mut budget);
+            let side = n << level;
+            let jobs =
+                windows[level].advance(target, parent, n, level as u32, &mut budget, |r| self.effort.ms(r, side));
             if slots.len() + jobs.form.len() + jobs.shade.len() > SLOTS as usize {
                 done = false;
                 break;
@@ -711,8 +770,17 @@ impl Relief {
 
         if !slots.is_empty() {
             let texels: u64 = slots.iter().map(|p| p.size[0] as u64 * p.size[1] as u64).sum();
-            let levels: Vec<_> = runs.iter().map(|r| r.0.to_string()).collect();
-            ctx.trace.event(format!("Relief Stufe {} ({:.1} Mio. Texel)", levels.join("+"), texels as f64 * 1e-6));
+            let runs_with = |r: &&(usize, std::ops::Range<usize>, std::ops::Range<usize>)| !r.1.is_empty();
+            let levels: Vec<_> = runs.iter().filter(runs_with).map(|r| r.0.to_string()).collect();
+            let ms: f32 = (runs.iter())
+                .flat_map(|(level, form, _)| slots[form.clone()].iter().map(move |p| (n << level, p)))
+                .map(|(side, p)| {
+                    let max = [0, 1].map(|a| p.base[a] + p.size[a] as i32);
+                    self.effort.ms(&Rect::new(p.base, max), side)
+                })
+                .sum();
+            let texels = texels as f64 * 1e-6;
+            ctx.trace.event(format!("Relief Stufe {} ({texels:.2} Mio. Texel, {ms:.1} ms)", levels.join("+")));
             let mut bytes = vec![0u8; slots.len() * STRIDE as usize];
             for (k, p) in slots.iter().enumerate() {
                 let at = k * STRIDE as usize;
@@ -749,6 +817,7 @@ impl Relief {
             }
         }
         self.queue.write_buffer(&self.info, 0, bytemuck::bytes_of(&info));
+        self.behind.set(!done);
         done
     }
 }
@@ -907,5 +976,26 @@ impl Top {
     fn reduce(&self, encoder: &mut wgpu::CommandEncoder, ctx: &FrameCtx) {
         let mut pass = ctx.compute(encoder, "fields/top_mips");
         dispatch_mips(&mut pass, &self.mips);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Links Land, rechts ein Hang: Fels kostet, wo er steht, in jeder Auflösung gleich viel.
+    #[test]
+    fn effort_follows_the_rock() {
+        let n = 64;
+        let heights: Vec<f32> = (0..n * n).map(|k| ((k % n) as f32 - 32.0).max(0.0) * 2.0).collect();
+        let e = Effort::new(&heights, n, 1.0);
+        for side in [64, 256, 2048] {
+            let half = side / 2;
+            let at = |x0, x1| e.rock(&Rect::new([x0, 0], [x1, side]), side);
+            assert!(at(0, half - side / 32) == 0.0 && at(half + side / 32, side) > 0.99, "Kante {side}");
+            assert!((at(0, side) - 0.5).abs() < 0.03, "ganze Welt: {}", at(0, side));
+            let small = Rect::new([side - 1, 5], [side, 6]);
+            assert!(e.rock(&small, side) > 0.99 && e.ms(&small, side) > 0.0);
+        }
     }
 }

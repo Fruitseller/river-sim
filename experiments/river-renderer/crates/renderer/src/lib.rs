@@ -140,6 +140,9 @@ pub struct Renderer {
     /// für die Tiefenschärfe. Wer die Kamera führt, führt ihn mit.
     pub focus: f32,
     pub timer: Option<timer::GpuTimer>,
+    /// Höchstens so viel GPU-Zeit (ms) je Bild für Felder, die der Kamera nachlaufen. Wer im selben
+    /// Bild am nächsten Stand rechnet (`advance`), senkt sie; `catching_up` sagt, ob es darauf ankommt.
+    pub field_ms: f32,
     pub trace: trace::Trace,
 }
 
@@ -225,6 +228,7 @@ impl Renderer {
             accumulated: None,
             focus,
             timer: None,
+            field_ms: f32::INFINITY,
             trace: Default::default(),
         })
     }
@@ -275,6 +279,11 @@ impl Renderer {
     /// Gräbt ab `time` grobe Betten neuer Läufe ins Gelände, bis der volle Stand sie fein mitbringt.
     pub fn dig(&mut self, time: f32, beds: Vec<scene::channel::front::Bed>) {
         self.lift.dig(time, beds);
+    }
+
+    /// Rechnen Felder noch der Kamera hinterher?
+    pub fn catching_up(&self) -> bool {
+        self.passes.fields.relief().behind()
     }
 
     /// Woraus der Aufbau bestand: Abschnitte (ms) und, darin enthalten, die Uploads (ms).
@@ -328,6 +337,7 @@ impl Renderer {
             timer: None,
             world_dirty: false,
             accumulate: false,
+            field_ms: self.field_ms,
             queue: &gpu.queue,
             uniforms: &self.uniforms,
             trace: &self.trace,
@@ -638,6 +648,7 @@ impl Renderer {
             timer: None,
             world_dirty: false,
             accumulate: false,
+            field_ms: self.field_ms,
             queue: &gpu.queue,
             uniforms: &uniforms,
             trace: &self.trace,
@@ -729,6 +740,7 @@ impl Renderer {
             timer: self.timer.as_ref(),
             world_dirty: self.fields_state.is_none(),
             accumulate: self.accumulated.is_some(),
+            field_ms: self.field_ms,
             queue: &gpu.queue,
             uniforms: &uniforms,
             trace: &self.trace,

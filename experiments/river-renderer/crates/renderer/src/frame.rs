@@ -354,6 +354,9 @@ pub struct FrameCtx<'a> {
     pub world_dirty: bool,
     /// Referenzbild: Bilder werden gemittelt, zeitliche Filter (TAA) bleiben aus.
     pub accumulate: bool,
+    /// Was der gezeigte Stand in diesem Bild an Feldern nachrechnen darf (ms GPU), s.
+    /// `Renderer::field_ms`.
+    pub field_ms: f32,
     /// Für Puffer, die ein Modul je Bild auf der CPU füllt (LOD-Auswahl).
     pub queue: &'a wgpu::Queue,
     /// Uniforms dieses Bilds (Kamera auf der CPU).

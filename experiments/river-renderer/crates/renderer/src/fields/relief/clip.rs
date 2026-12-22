@@ -80,8 +80,9 @@ pub struct Window {
 
 /// Größte Reichweite von Normale und Verdeckung in Texeln (Gegenstück `REACH` in bake.wgsl).
 pub const BORDER: i32 = 8;
-/// Breite eines Wachstums-Schritts.
+/// Breite eines Wachstums-Schritts und die kleinste, auf die ein knappes Budget ihn drückt.
 const STEP: i32 = 256;
+const LEAST: i32 = 32;
 
 /// Ein Rechen-Auftrag einer Stufe: erst alle Formen, dann alle Schattierungen.
 #[derive(Default, Debug)]
@@ -99,23 +100,33 @@ pub fn window(center: [f32; 2], n: i32, level: u32) -> Rect {
 
 impl Window {
     /// Ein Schritt auf `target` zu. `parent`: gültige Schattierung der gröberen
-    /// Stufe (die Verdeckung baut darauf auf). `budget` in Texeln, wird verbraucht.
-    pub fn advance(&mut self, target: Rect, parent: Rect, n: i32, level: u32, budget: &mut i64) -> Jobs {
+    /// Stufe (die Verdeckung baut darauf auf). `cost` schätzt ein Rechteck, `budget` in
+    /// derselben Einheit wird verbraucht und höchstens um einen schmalsten Streifen überzogen.
+    pub fn advance(
+        &mut self,
+        target: Rect,
+        parent: Rect,
+        n: i32,
+        level: u32,
+        budget: &mut f32,
+        cost: impl Fn(&Rect) -> f32,
+    ) -> Jobs {
         let world = Rect::new([0, 0], [n << level; 2]);
         let target = target.intersect(&parent.finer());
         let mut jobs = Jobs::default();
         let mut cur = self.form.intersect(&target);
-        if cur.is_empty() && !target.is_empty() && *budget > 0 {
-            cur = if *budget >= target.area() {
-                target
-            } else {
-                let c = [0, 1].map(|a| (target.min[a] + target.max[a]) / 2);
-                Rect::new(c.map(|v| v - STEP / 2), c.map(|v| v + STEP / 2)).intersect(&target)
-            };
-            *budget -= cur.area();
+        if cur.is_empty() && !target.is_empty() && *budget > 0.0 {
+            cur = target;
+            let c = [0, 1].map(|a| (target.min[a] + target.max[a]) / 2);
+            let mut half = STEP / 2;
+            while cost(&cur) > *budget && half >= LEAST {
+                cur = Rect::new(c.map(|v| v - half), c.map(|v| v + half)).intersect(&target);
+                half /= 2;
+            }
+            *budget -= cost(&cur);
             jobs.form.push(cur);
         }
-        while cur != target && *budget > 0 && !cur.is_empty() {
+        while cur != target && *budget > 0.0 && !cur.is_empty() {
             // Seite mit der größten Lücke zuerst.
             let gaps = [
                 cur.min[0] - target.min[0],
@@ -124,19 +135,28 @@ impl Window {
                 target.max[1] - cur.max[1],
             ];
             let side = (0..4).max_by_key(|&k| gaps[k]).expect("vier Seiten");
-            let step = gaps[side].min(STEP);
             let axis = side / 2;
-            let mut strip = cur;
-            if side % 2 == 0 {
-                strip.max[axis] = cur.min[axis];
-                strip.min[axis] = cur.min[axis] - step;
-                cur.min[axis] -= step;
-            } else {
-                strip.min[axis] = cur.max[axis];
-                strip.max[axis] = cur.max[axis] + step;
-                cur.max[axis] += step;
+            let strip = |step: i32| {
+                let mut s = cur;
+                if side % 2 == 0 {
+                    s.max[axis] = cur.min[axis];
+                    s.min[axis] = cur.min[axis] - step;
+                } else {
+                    s.min[axis] = cur.max[axis];
+                    s.max[axis] = cur.max[axis] + step;
+                }
+                s
+            };
+            let mut step = gaps[side].min(STEP);
+            while step > LEAST && cost(&strip(step)) > *budget {
+                step = (step / 2).max(LEAST);
             }
-            *budget -= strip.area();
+            let strip = strip(step);
+            for a in 0..2 {
+                cur.min[a] = cur.min[a].min(strip.min[a]);
+                cur.max[a] = cur.max[a].max(strip.max[a]);
+            }
+            *budget -= cost(&strip);
             jobs.form.push(strip);
         }
         self.form = cur;
@@ -166,10 +186,11 @@ mod tests {
         let (mut form, mut shade) = (HashMap::new(), HashMap::new());
         let slot = |i: i32, j: i32| (i.rem_euclid(N), j.rem_euclid(N));
         let step = 37;
-        for (k, budget) in [(0, 200_000i64), (1, 600_000), (2, 5_000_000), (3, 100_000), (9, 90_000), (10, 9_000_000)] {
+        for (k, budget) in [(0, 200_000f32), (1, 600_000.0), (2, 5e6), (3, 100_000.0), (9, 90_000.0), (10, 9e6)] {
             let c = [1500.0 + 130.0 * k as f32, 1800.0 - 90.0 * k as f32];
             let mut b = budget;
-            let jobs = w.advance(window(c, N, level), parent, N, level, &mut b);
+            let jobs = w.advance(window(c, N, level), parent, N, level, &mut b, |r| r.area() as f32);
+            assert!(b >= -(LEAST as f32 * N as f32), "überzogen um {}", -b);
             // Stichprobe auf einem festen Gitter genügt und bleibt schnell.
             let points = |r: &Rect| {
                 let r = *r;

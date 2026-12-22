@@ -2931,3 +2931,66 @@ fn advancing_in_slices_equals_the_first_frame() {
         );
     }
 }
+
+/// Messung, kein Wächter (`RR_MEASURE=1`, `RR_TEST_EXPORT`): Was neue Relief-Fenster kosten, nach
+/// einem Sprung der Kamera über Fels und über Land. Daraus stammt `MS_PER_MILLION`.
+#[test]
+fn relief_cost_by_ground() {
+    if std::env::var_os("RR_MEASURE").is_none() {
+        return;
+    }
+    let sets = ["vegetation=0", "clouds=0", "water=0", "taa=0", "bloom=0", "shower=0"];
+    let Some(mut t) = export_rig(&sets) else { return };
+    let w = t.r.scene().manifest.world.clone();
+    let h = t.r.scene().buffer("heights").unwrap().f32s().unwrap();
+    let (n, land) = (w.n, |k: usize| (h[k] - w.sea_level) * w.height_scale > 0.3);
+    let slope = |i: usize, j: usize| {
+        let at = |i: usize, j: usize| h[j * n + i] * w.height_scale;
+        (at(i + 1, j) - at(i - 1, j)).hypot(at(i, j + 1) - at(i, j - 1)) / (2.0 * w.cell)
+    };
+    // Mittlere Steigung über gut sechs Welteinheiten, nur wo ringsum Land ist.
+    let mut spots = Vec::new();
+    for j in (24..n - 24).step_by(12) {
+        for i in (24..n - 24).step_by(12) {
+            let cells: Vec<_> = (0..400).map(|k| (i + 2 * (k % 20) - 20, j + 2 * (k / 20) - 20)).collect();
+            if cells.iter().all(|&(i, j)| land(j * n + i)) {
+                spots.push((cells.iter().map(|&(i, j)| slope(i, j)).sum::<f32>() / 400.0, i, j));
+            }
+        }
+    }
+    spots.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let look = |t: &Rig, i: usize, j: usize| {
+        let at = Vec3::new(
+            w.grid_origin[0] + i as f32 * w.cell,
+            h[j * n + i] * w.height_scale,
+            w.grid_origin[1] + j as f32 * w.cell,
+        );
+        let view = glam::camera::rh::view::look_at_mat4(at + Vec3::new(0.5, 3.0, 2.0), at, Vec3::Y);
+        Camera { world_from_camera: view.inverse(), ..t.camera }
+    };
+    let frame = |t: &mut Rig, camera: &Camera| {
+        let start = std::time::Instant::now();
+        t.r.render(&t.gpu, camera, 0.0, 0.0, &t.off.view);
+        t.gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+        let ms = start.elapsed().as_secs_f64() * 1e3;
+        let event = t.r.trace.take().1.into_iter().find(|e| e.contains("Relief"));
+        (ms, event)
+    };
+    let picks = [0, spots.len() - 1, spots.len() / 4, spots.len() * 3 / 4, spots.len() / 2, spots.len() - 5];
+    for (slope, i, j) in picks.map(|k| spots[k]) {
+        let camera = look(&t, i, j);
+        let mut seen = Vec::new();
+        loop {
+            let (ms, event) = frame(&mut t, &camera);
+            let Some(event) = event else { break };
+            seen.push((ms, event));
+            assert!(seen.len() < 400, "kommt nicht zur Ruhe");
+        }
+        let mut quiet: Vec<f64> = (0..9).map(|_| frame(&mut t, &camera).0).collect();
+        quiet.sort_by(f64::total_cmp);
+        println!("Steigung {slope:.2} bei {i},{j}: {} Bilder, ruhend {:.1} ms", seen.len(), quiet[4]);
+        for (ms, event) in seen {
+            println!("  Relief {:.1} ms: {event}", ms - quiet[4]);
+        }
+    }
+}
