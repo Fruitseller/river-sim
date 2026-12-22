@@ -162,11 +162,15 @@ impl Passes {
 
     /// Neue Auflösung: nur Module mit eigenen bildgroßen Texturen legen diese
     /// neu an, Pipelines und Weltfelder bleiben. Wer solche Texturen hält,
-    /// bekommt hier eine Zeile.
-    pub fn resize(&mut self, device: &wgpu::Device, targets: &Targets) {
+    /// bekommt hier eine Zeile. `keep`: Nur die interne Auflösung ist anders, gesammelte
+    /// Verläufe bleiben, und was an der Ausgabegröße hängt, passt noch.
+    pub fn resize(&mut self, device: &wgpu::Device, targets: &Targets, keep: bool) {
         self.fields.resize(device, targets);
         self.water.resize(device, targets);
-        self.clouds.resize(device, targets);
+        self.clouds.resize(device, targets, keep);
+        if keep {
+            return;
+        }
         self.accumulate.resize();
         self.taa.resize(device, targets);
         self.dof.resize();

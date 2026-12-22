@@ -1,0 +1,584 @@
+//! Gleichmäßiger Bildtakt: dynamische Renderauflösung und fester Abstand der Bilder.
+//!
+//! Zwei Teile, beide nötig. `Governor` regelt die interne Auflösung nach der gemessenen
+//! GPU-Zeit so, dass sie sicher unter der Stufe bleibt (16,7 ms, sonst fest 25 ms). `Pace`
+//! hält den Abstand der Bilder darauf: Ein Schirm mit 120 Hz zeigt ein Bild, das 12 ms
+//! braucht, sonst abwechselnd 8,3 und 16,7 ms, und das ruckelt trotz schneller GPU.
+//!
+//! Die Bilder beginnen so, dass die GPU `MARGIN` vor dem gewünschten Bildwechsel fertig
+//! ist. Dafür kennt `Pace` unter macOS die Lage der Bildwechsel (`CVDisplayLink`) und das
+//! Ende jedes Bilds auf der GPU, beides auf derselben Uhr. Ohne diese Uhr bleibt ein fester
+//! Abstand der Bildanfänge.
+//!
+//! Aufruf je Bild: `wait` (vor dem Holen der Fläche) → `Renderer::set_scale(scale())` →
+//! zeichnen → `begun` → `measured` mit dem, was der `GpuTimer` inzwischen weiß.
+
+use std::collections::VecDeque;
+use std::time::Duration;
+
+/// Stufen der internen Auflösung je Achse. Grob genug, dass ein Wechsel selten ist, fein
+/// genug, dass man ihn nicht sieht (rund 15 % der Pixel je Schritt).
+pub const SCALES: [f32; 7] = [0.5, 0.54, 0.58, 0.625, 0.67, 0.71, 0.75];
+/// Auflösung am Start, wie `render_scale`.
+const FIRST: usize = 4;
+/// Abstand der Bilder (ms), den die schnelle und die langsame Stufe mindestens hat.
+const FAST_MS: f64 = 16.0;
+/// So weit unter der Stufe soll die GPU bleiben, und ab hier wird sie zu langsam.
+const SPARE_MS: f64 = 2.2;
+const TIGHT_MS: f64 = 1.2;
+/// Anteil der GPU-Zeit, der nicht an der internen Auflösung hängt.
+const FIXED: f64 = 0.45;
+/// Glättung der GPU-Zeit (s).
+const SMOOTH: f64 = 0.25;
+/// So lange muss es zu langsam bzw. schnell genug sein, bevor sich etwas ändert (s).
+const DOWN_AFTER: f64 = 0.3;
+const SLOWER_AFTER: f64 = 1.0;
+const UP_AFTER: f64 = 2.0;
+const FASTER_AFTER: f64 = 4.0;
+/// Bilder nach einem Wechsel, deren Zeit noch zur alten Auflösung gehört.
+const BLIND: u32 = 6;
+/// Fertig vor dem Bildwechsel, als Anteil eines Takts des Schirms.
+const MARGIN: f64 = 0.35;
+
+/// Wählt Stufe und Auflösung aus der GPU-Zeit. Rein: Zeiten kommen von außen.
+#[derive(Clone, Debug)]
+pub struct Governor {
+    /// Abstand der Bilder je Stufe (ms): schnell, langsam.
+    stages: [f64; 2],
+    stage: usize,
+    scale: usize,
+    mean: Option<f64>,
+    blind: u32,
+    /// Seit wann es zu langsam ist, und seit wann eine bessere Wahl passte (s).
+    slow: Option<f64>,
+    roomy: Option<f64>,
+    /// Zeitpunkt der letzten Verbesserung und wie viel Geduld die nächste braucht: Wer kurz
+    /// danach zurück muss, versucht es erst nach der doppelten Zeit wieder.
+    raised: f64,
+    patience: f64,
+    /// GPU-Zeit je Bild, die neben dem Bild anfällt (ms), und die Wahl davor.
+    background: f64,
+    before: Option<(usize, usize)>,
+}
+
+impl Governor {
+    /// `period` = Takt des Schirms (ms).
+    pub fn new(period: f64) -> Governor {
+        let fast = (FAST_MS / period).ceil().max(1.0);
+        Governor {
+            stages: [fast * period, (fast + 1.0) * period],
+            stage: 0,
+            scale: FIRST,
+            mean: None,
+            blind: 0,
+            slow: None,
+            roomy: None,
+            raised: f64::MIN,
+            patience: 1.0,
+            background: 0.0,
+            before: None,
+        }
+    }
+
+    /// Ab dem nächsten Bild rechnet die GPU je Bild `ms` nebenher (Felder des nächsten
+    /// Weltstands in Scheiben), 0 = nichts mehr. Macht sofort Platz, statt der Messung
+    /// hinterherzulaufen: erst über die Auflösung, sonst fest auf der langsamen Stufe. Danach
+    /// gilt wieder die Wahl von vorher.
+    pub fn background(&mut self, ms: f64) {
+        if (ms > 0.0) == (self.background > 0.0) {
+            self.background = ms;
+            return;
+        }
+        self.background = ms;
+        let Some(mean) = self.mean else { return };
+        let to = match self.before.take() {
+            Some(before) if ms <= 0.0 => before,
+            _ => {
+                self.before = Some((self.stage, self.scale));
+                let fits = |stage: usize| self.predict(mean, 0) <= self.room(stage);
+                let stage = if self.stage == 0 && fits(0) { 0 } else { 1 };
+                (stage, self.best(mean, stage).min(self.scale))
+            }
+        };
+        self.mean = Some(self.predict(mean, to.1));
+        (self.stage, self.scale) = to;
+        (self.slow, self.roomy, self.blind) = (None, None, BLIND);
+    }
+
+    pub fn scale(&self) -> f32 {
+        SCALES[self.scale]
+    }
+
+    /// Abstand der Bilder (ms).
+    pub fn interval(&self) -> f64 {
+        self.stages[self.stage]
+    }
+
+    /// Geglättete GPU-Zeit (ms).
+    pub fn mean(&self) -> Option<f64> {
+        self.mean
+    }
+
+    /// Erwartete GPU-Zeit bei einer anderen Auflösung.
+    fn predict(&self, mean: f64, scale: usize) -> f64 {
+        let ratio = (SCALES[scale] / SCALES[self.scale]).powi(2) as f64;
+        mean * (FIXED + (1.0 - FIXED) * ratio)
+    }
+
+    /// GPU-Zeit, die ein Bild in einer Stufe haben darf (ms).
+    fn room(&self, stage: usize) -> f64 {
+        self.stages[stage] - SPARE_MS - self.background
+    }
+
+    /// Größte Auflösung, die in die Stufe passt.
+    fn best(&self, mean: f64, stage: usize) -> usize {
+        let room = self.room(stage);
+        (0..SCALES.len()).rev().find(|&k| self.predict(mean, k) <= room).unwrap_or(0)
+    }
+
+    /// GPU-Zeit eines Bilds (ms), gemessen bei `now` (s). `true` = Auflösung oder Stufe neu.
+    pub fn measured(&mut self, ms: f64, now: f64) -> bool {
+        if self.blind > 0 {
+            self.blind -= 1;
+            return false;
+        }
+        // Einzelne Riesen (neuer Weltstand) sagen nichts über das nächste Bild.
+        if ms > 3.0 * self.interval() {
+            return false;
+        }
+        let k = (self.interval() * 1e-3 / SMOOTH).min(1.0);
+        let mean = self.mean.map_or(ms, |m| m + (ms - m) * k);
+        self.mean = Some(mean);
+
+        let since = |mark: &mut Option<f64>, holds: bool| {
+            *mark = holds.then(|| mark.unwrap_or(now));
+            mark.map_or(0.0, |t| now - t)
+        };
+        let limit = self.interval() - TIGHT_MS - self.background;
+        let tight = since(&mut self.slow, mean > limit);
+        if tight > 0.0 {
+            self.roomy = None;
+            if self.scale > 0 && tight >= DOWN_AFTER {
+                let to = self.best(mean, self.stage).min(self.scale - 1);
+                return self.change(self.stage, to, mean, now, false);
+            }
+            // Auch die kleinste Auflösung reicht nicht: lieber fest langsamer als wechselnd.
+            if self.stage == 0 && self.scale == 0 && tight >= SLOWER_AFTER {
+                let to = self.best(mean, 1);
+                return self.change(1, to, mean, now, false);
+            }
+            return false;
+        }
+        // Solange nebenher gerechnet wird, bleibt es bei der Wahl: Das dauert keine Sekunde.
+        if self.background > 0.0 {
+            return false;
+        }
+        // Zurück auf die schnelle Stufe mit Luft, sonst eine Auflösung höher.
+        let faster = self.stage == 1 && self.predict(mean, 0) <= self.room(0) - 1.0;
+        let sharper = self.scale + 1 < SCALES.len() && self.predict(mean, self.scale + 1) <= self.room(self.stage);
+        let roomy = since(&mut self.roomy, faster || sharper);
+        if faster && roomy >= FASTER_AFTER * self.patience {
+            return self.change(0, self.best(mean, 0), mean, now, true);
+        }
+        if sharper && !faster && roomy >= UP_AFTER * self.patience {
+            return self.change(self.stage, self.scale + 1, mean, now, true);
+        }
+        false
+    }
+
+    fn change(&mut self, stage: usize, scale: usize, mean: f64, now: f64, better: bool) -> bool {
+        if better {
+            self.raised = now;
+        } else if now - self.raised < 8.0 {
+            self.patience = (self.patience * 2.0).min(8.0);
+        } else {
+            self.patience = (self.patience * 0.5).max(1.0);
+        }
+        self.mean = Some(self.predict(mean, scale));
+        (self.stage, self.scale) = (stage, scale);
+        (self.slow, self.roomy, self.blind) = (None, None, BLIND);
+        true
+    }
+}
+
+/// Bilder je gezeigter Dauer, in Takten des Schirms (Stelle 0 = ein Takt).
+pub type Shown = [u32; 6];
+
+pub struct Pace {
+    governor: Governor,
+    clock: clock::Clock,
+    /// Takt des Schirms (ns).
+    period: f64,
+    on: bool,
+    /// Bildwechsel, für den das laufende Bild gedacht ist (ns).
+    goal: f64,
+    /// Beginn des laufenden Bilds (ns).
+    start: f64,
+    /// Bilder unterwegs: Nummer im `GpuTimer`, Beginn.
+    sent: VecDeque<(u64, f64)>,
+    /// Beginn bis Ende auf der GPU, geglättet (ns).
+    lead: f64,
+    /// Bildwechsel, zu dem das letzte fertige Bild erscheint, als Nummer des Takts.
+    last_shown: Option<i64>,
+    shown: Shown,
+}
+
+impl Pace {
+    /// `display`: Kennung des Schirms (`CGDirectDisplayID`), `hertz` seine Bildrate. `on` =
+    /// Schalter `dyn_scale`; ausgeschaltet zählt `Pace` nur mit.
+    pub fn new(display: Option<u32>, hertz: f64, on: bool) -> Pace {
+        let clock = clock::Clock::start(display);
+        let period = 1e9 / hertz.clamp(24.0, 500.0);
+        Pace {
+            governor: Governor::new(period * 1e-6),
+            clock,
+            period,
+            on,
+            goal: 0.0,
+            start: 0.0,
+            sent: VecDeque::new(),
+            lead: 0.0,
+            last_shown: None,
+            shown: Default::default(),
+        }
+    }
+
+    /// Interne Auflösung fürs nächste Bild, `None` = Schalter `render_scale` gilt.
+    pub fn scale(&self) -> Option<f32> {
+        self.on.then(|| self.governor.scale())
+    }
+
+    pub fn governor(&self) -> &Governor {
+        &self.governor
+    }
+
+    /// S. `Governor::background`.
+    pub fn background(&mut self, ms: f64) {
+        self.governor.background(ms);
+    }
+
+    /// Wartet auf den Beginn des nächsten Bilds.
+    pub fn wait(&mut self) {
+        let now = clock::now();
+        self.start = now;
+        if !self.on {
+            return;
+        }
+        let interval = self.governor.interval() * 1e6;
+        let before = self.lead + MARGIN * self.period;
+        self.goal += interval;
+        // Zu spät dran oder noch kein Takt: auf den nächsten erreichbaren Bildwechsel.
+        if self.goal - before < now - 0.25 * self.period || self.goal - before > now + 2.0 * interval {
+            self.goal = now + before;
+        }
+        if let Some(phase) = self.clock.last() {
+            self.goal = phase + ((self.goal - phase) / self.period - 0.25).ceil() * self.period;
+        }
+        clock::sleep_until(self.goal - before);
+        self.start = clock::now();
+    }
+
+    /// Das Bild `serial` (Nummer im `GpuTimer`) ist eingereicht.
+    pub fn begun(&mut self, serial: u64) {
+        self.sent.push_back((serial, self.start));
+        if self.sent.len() > 16 {
+            self.sent.pop_front();
+        }
+    }
+
+    /// Gemessene Bilder: Nummer, GPU-Zeit (ms), Ende auf der GPU (ns). `true` = neue Auflösung.
+    pub fn measured(&mut self, frames: impl IntoIterator<Item = (u64, f64, f64)>) -> bool {
+        let mut changed = false;
+        for (serial, ms, end) in frames {
+            while self.sent.front().is_some_and(|s| s.0 < serial) {
+                self.sent.pop_front();
+            }
+            if let Some(&(_, start)) = self.sent.front().filter(|s| s.0 == serial) {
+                let lead = end - start;
+                // Steigt schnell, fällt langsam: Zu spät fertig kostet einen ganzen Takt.
+                let k = if lead > self.lead { 0.25 } else { 0.03 };
+                if (0.0..10.0 * self.period).contains(&lead) {
+                    self.lead += (lead - self.lead) * if self.lead == 0.0 { 1.0 } else { k };
+                }
+            }
+            if let Some(phase) = self.clock.last() {
+                let mut at = ((end - phase) / self.period).ceil() as i64 + (phase / self.period).round() as i64;
+                if let Some(last) = self.last_shown {
+                    at = at.max(last + 1);
+                    let gap = (at - last).clamp(1, self.shown.len() as i64);
+                    self.shown[gap as usize - 1] += 1;
+                }
+                self.last_shown = Some(at);
+            }
+            if self.on {
+                changed |= self.governor.measured(ms, end * 1e-9);
+            }
+        }
+        changed
+    }
+
+    /// Wie lange die Bilder seit dem letzten Aufruf zu sehen waren (leer ohne Uhr des Schirms).
+    pub fn take_shown(&mut self) -> Shown {
+        std::mem::take(&mut self.shown)
+    }
+
+    /// Beginnt die Zählung von `take_shown` neu.
+    pub fn restart(&mut self) {
+        self.shown = Default::default();
+    }
+
+    /// Takt des Schirms (ms).
+    pub fn period(&self) -> f64 {
+        self.period * 1e-6
+    }
+
+    /// Eine Zeile fürs Protokoll.
+    pub fn describe(&mut self) -> String {
+        let shown = self.take_shown();
+        let all = shown.iter().sum::<u32>().max(1) as f64;
+        let share: Vec<_> = (1..)
+            .zip(shown)
+            .filter(|(_, n)| *n > 0)
+            .map(|(k, n)| format!("{:.1} ms {:.1} %", k as f64 * self.period(), 100.0 * n as f64 / all))
+            .collect();
+        let scale = self.scale().map_or("fest".into(), |s| format!("{s}"));
+        format!("gezeigt {} | Auflösung {scale}, Takt {:.1} ms", share.join(", "), self.governor.interval())
+    }
+}
+
+/// Wartet nicht genau genug: Der Rest wird gedreht.
+const SPIN: Duration = Duration::from_micros(1200);
+
+#[cfg(target_os = "macos")]
+mod clock {
+    use std::ffi::c_void;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    #[repr(C)]
+    struct TimeStamp {
+        version: u32,
+        time_scale: i32,
+        video_time: i64,
+        host_time: u64,
+        rate: f64,
+        refresh_period: i64,
+        smpte: [u8; 24],
+        flags: u64,
+        reserved: u64,
+    }
+
+    type Callback = extern "C" fn(*mut c_void, *const TimeStamp, *const TimeStamp, u64, *mut u64, *mut c_void) -> i32;
+
+    #[link(name = "CoreVideo", kind = "framework")]
+    unsafe extern "C" {
+        fn CVDisplayLinkCreateWithCGDisplay(display: u32, link: *mut *mut c_void) -> i32;
+        fn CVDisplayLinkSetOutputCallback(link: *mut c_void, callback: Callback, user: *mut c_void) -> i32;
+        fn CVDisplayLinkStart(link: *mut c_void) -> i32;
+        fn CVDisplayLinkStop(link: *mut c_void) -> i32;
+        fn CVDisplayLinkRelease(link: *mut c_void);
+    }
+
+    unsafe extern "C" {
+        fn mach_absolute_time() -> u64;
+        fn mach_timebase_info(info: *mut [u32; 2]) -> i32;
+    }
+
+    fn ns_per_tick() -> f64 {
+        static RATIO: std::sync::OnceLock<f64> = std::sync::OnceLock::new();
+        *RATIO.get_or_init(|| {
+            let mut info = [1u32; 2];
+            // SAFETY: schreibt zwei u32 (numer, denom) in das Feld.
+            unsafe { mach_timebase_info(&mut info) };
+            info[0] as f64 / info[1] as f64
+        })
+    }
+
+    /// Jetzt (ns), dieselbe Uhr wie die Zeitstempel der GPU.
+    pub fn now() -> f64 {
+        // SAFETY: liest nur die Systemuhr.
+        unsafe { mach_absolute_time() as f64 * ns_per_tick() }
+    }
+
+    /// Bildwechsel des Schirms, je Takt vom System gemeldet.
+    pub struct Clock {
+        link: *mut c_void,
+        /// Letzter gemeldeter Bildwechsel (Takte der Systemuhr), 0 = noch keiner.
+        last: Box<AtomicU64>,
+    }
+
+    extern "C" fn tick(
+        _: *mut c_void,
+        _: *const TimeStamp,
+        output: *const TimeStamp,
+        _: u64,
+        _: *mut u64,
+        user: *mut c_void,
+    ) -> i32 {
+        // SAFETY: `user` ist `Clock::last`, das bis nach `CVDisplayLinkStop` lebt; `output` gilt
+        // für die Dauer des Rufs.
+        unsafe { (*(user as *const AtomicU64)).store((*output).host_time, Ordering::Relaxed) };
+        0
+    }
+
+    impl Clock {
+        pub fn start(display: Option<u32>) -> Clock {
+            let mut clock = Clock { link: std::ptr::null_mut(), last: Box::new(AtomicU64::new(0)) };
+            let Some(display) = display else { return clock };
+            // SAFETY: `link` wird nur bei Erfolg benutzt und in `drop` freigegeben.
+            unsafe {
+                let mut link = std::ptr::null_mut();
+                if CVDisplayLinkCreateWithCGDisplay(display, &mut link) == 0 && !link.is_null() {
+                    let user = &raw const *clock.last as *mut c_void;
+                    CVDisplayLinkSetOutputCallback(link, tick, user);
+                    CVDisplayLinkStart(link);
+                    clock.link = link;
+                }
+            }
+            clock
+        }
+
+        /// Zeitpunkt eines Bildwechsels (ns), die übrigen liegen ganze Takte daneben.
+        pub fn last(&self) -> Option<f64> {
+            let t = self.last.load(Ordering::Relaxed);
+            (t > 0).then(|| t as f64 * ns_per_tick())
+        }
+    }
+
+    impl Drop for Clock {
+        fn drop(&mut self) {
+            if !self.link.is_null() {
+                // SAFETY: Stop wartet auf einen laufenden Ruf, danach fasst niemand `last` an.
+                unsafe {
+                    CVDisplayLinkStop(self.link);
+                    CVDisplayLinkRelease(self.link);
+                }
+            }
+        }
+    }
+
+    pub fn sleep_until(at: f64) {
+        super::sleep(|| at - now());
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+mod clock {
+    use std::sync::OnceLock;
+    use std::time::Instant;
+
+    pub fn now() -> f64 {
+        static START: OnceLock<Instant> = OnceLock::new();
+        START.get_or_init(Instant::now).elapsed().as_nanos() as f64 + 1.0
+    }
+
+    /// Hier unbekannt: Es bleibt beim festen Abstand der Bildanfänge.
+    pub struct Clock;
+
+    impl Clock {
+        pub fn start(_: Option<u32>) -> Clock {
+            Clock
+        }
+
+        pub fn last(&self) -> Option<f64> {
+            None
+        }
+    }
+
+    pub fn sleep_until(at: f64) {
+        super::sleep(|| at - now());
+    }
+}
+
+/// `left` = Rest in ns.
+fn sleep(left: impl Fn() -> f64) {
+    let rest = Duration::from_nanos(left().max(0.0) as u64);
+    if rest > SPIN {
+        std::thread::sleep(rest - SPIN);
+    }
+    while left() > 0.0 {
+        std::hint::spin_loop();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const HZ120: f64 = 1000.0 / 120.0;
+
+    /// Regler gegen eine gedachte GPU: `cost(t, s)` = ms zur Zeit t bei Auflösung s.
+    /// Ergebnis: Wechsel (Zeit, Auflösung, Stufe).
+    fn run(g: &mut Governor, seconds: f64, cost: impl Fn(f64, f64) -> f64) -> Vec<(f64, f32, f64)> {
+        let (mut t, mut changes) = (0.0, Vec::new());
+        let mut noise = 0u32;
+        while t < seconds {
+            noise = noise.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            let ms = cost(t, g.scale() as f64) + (noise >> 24) as f64 / 255.0 - 0.5;
+            t += g.interval() * 1e-3;
+            if g.measured(ms, t) {
+                changes.push((t, g.scale(), g.interval()));
+            }
+        }
+        changes
+    }
+
+    /// GPU-Zeit mit festem Anteil 45 %, `at` ms bei 0,67.
+    fn gpu(at: f64) -> impl Fn(f64, f64) -> f64 {
+        move |_, s| at * (0.45 + 0.55 * (s / 0.67).powi(2))
+    }
+
+    #[test]
+    fn settles_below_the_stage_and_stays() {
+        let mut g = Governor::new(HZ120);
+        let changes = run(&mut g, 60.0, gpu(18.0));
+        assert!((g.interval() - 2.0 * HZ120).abs() < 1e-9, "60 Bilder/s");
+        let ms = gpu(18.0)(0.0, g.scale() as f64);
+        assert!((12.0..=15.6).contains(&ms), "{ms} ms bei {}", g.scale());
+        assert!(changes.len() <= 3, "pumpt: {changes:?}");
+        assert!(changes.iter().all(|c| c.0 < 10.0), "{changes:?}");
+    }
+
+    #[test]
+    fn a_hopeless_load_takes_the_slow_stage_for_good() {
+        let mut g = Governor::new(HZ120);
+        let changes = run(&mut g, 60.0, gpu(24.0));
+        assert!((g.interval() - 3.0 * HZ120).abs() < 1e-9, "40 Bilder/s");
+        assert!(changes.iter().all(|c| c.0 < 12.0), "wechselt weiter: {changes:?}");
+        // Wird es leicht, kommt die schnelle Stufe zurück.
+        run(&mut g, 30.0, gpu(12.0));
+        assert!((g.interval() - 2.0 * HZ120).abs() < 1e-9);
+        assert_eq!(g.scale(), 0.75);
+    }
+
+    /// Eine Last, die alle zwei Sekunden um die Grenze pendelt, darf die Auflösung nicht
+    /// mitnehmen; ein einzelnes Riesenbild (neuer Weltstand) ändert gar nichts.
+    #[test]
+    fn breathing_load_and_single_spikes_do_not_pump() {
+        let mut g = Governor::new(HZ120);
+        let changes = run(&mut g, 120.0, |t, s| gpu(17.0 + 1.5 * (std::f64::consts::PI * t).sin())(t, s));
+        assert!(changes.iter().filter(|c| c.0 > 30.0).count() <= 4, "{changes:?}");
+        let (scale, interval) = (g.scale(), g.interval());
+        assert!(!g.measured(390.0, 121.0));
+        assert_eq!((g.scale(), g.interval()), (scale, interval));
+    }
+
+    #[test]
+    fn work_beside_the_frame_makes_room_at_once_and_gives_it_back() {
+        let mut g = Governor::new(HZ120);
+        run(&mut g, 20.0, gpu(18.0));
+        let calm = (g.scale(), g.interval());
+        g.background(6.0);
+        let ms = gpu(18.0)(0.0, g.scale() as f64) + 6.0;
+        assert!(ms < g.interval() - 0.5, "{ms} ms bei Takt {}", g.interval());
+        assert!(run(&mut g, 0.8, gpu(18.0)).is_empty(), "ruhig, solange es läuft");
+        g.background(6.0);
+        g.background(0.0);
+        assert_eq!((g.scale(), g.interval()), calm);
+    }
+
+    #[test]
+    fn a_60_hz_screen_has_whole_frames() {
+        let g = Governor::new(1000.0 / 60.0);
+        assert!((g.interval() - 1000.0 / 60.0).abs() < 1e-9);
+    }
+}

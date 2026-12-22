@@ -71,6 +71,9 @@ pub struct FrameUniforms {
 pub struct FrameInput<'a> {
     pub camera: &'a Camera,
     pub size: [u32; 2],
+    /// Ausgabegröße, für das Seitenverhältnis: Das der internen Größe ist gerundet und änderte
+    /// sich mit der geregelten Auflösung.
+    pub output: [u32; 2],
     pub time: f32,
     pub dt: f32,
     pub frame_index: u32,
@@ -104,7 +107,7 @@ pub fn jittered(proj: Mat4, jitter: Vec2, size: [u32; 2]) -> Mat4 {
 impl FrameUniforms {
     pub fn new(scene: &scene::Manifest, input: &FrameInput) -> FrameUniforms {
         let [w, h] = input.size;
-        let aspect = w as f32 / h as f32;
+        let aspect = input.output[0] as f32 / input.output[1] as f32;
         let cam = input.camera;
         let view = cam.view();
         let view_proj_stable = cam.proj(aspect) * view;

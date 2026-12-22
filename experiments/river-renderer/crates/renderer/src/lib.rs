@@ -18,6 +18,7 @@ pub mod frame;
 pub mod gpu;
 pub mod memory;
 pub mod orbit;
+pub mod pace;
 pub mod passes;
 pub mod pool;
 pub mod resources;
@@ -50,6 +51,11 @@ pub fn default_switches() -> Switches {
             name: "render_scale",
             default: 0.67,
             doc: "interne Auflösung je Achse, 1 = nativ (Referenzbild immer nativ)",
+        },
+        switches::Switch {
+            name: "dyn_scale",
+            default: 1.0,
+            doc: "im Fenster mit VSync: Auflösung und Bildtakt nach der GPU-Zeit regeln (pace.rs), 0 = fest",
         },
     ]];
     Switches::new(&[FRAME, fields::SWITCHES, passes::SWITCHES].concat())
@@ -106,6 +112,8 @@ pub struct Renderer {
     frame_index: u32,
     /// Schalterstand, mit dem die Weltfelder gerechnet sind (None = neu rechnen).
     fields_state: Option<Vec<f32>>,
+    /// Geregelte interne Auflösung statt `render_scale`, s. `set_scale`.
+    scale: Option<f32>,
     /// Gemittelte Bilder seit `start_accumulation`.
     accumulated: Option<u32>,
     /// Abstand Kamera → Fokuspunkt (Orbit-Ziel) entlang der Blickrichtung,
@@ -174,6 +182,7 @@ impl Renderer {
             uniforms: bytemuck::Zeroable::zeroed(),
             frame_index: 0,
             fields_state: None,
+            scale: None,
             accumulated: None,
             focus,
             timer: None,
@@ -405,17 +414,30 @@ impl Renderer {
         }
     }
 
-    /// Legt die Ziele neu an, wenn Ausgabegröße oder `render_scale` nicht mehr passen.
+    /// Interne Auflösung ab dem nächsten Bild (`pace::Pace::scale`), `None` = `render_scale`.
+    /// Der Verlauf des TAAU und der Wolken überlebt den Wechsel, Weltfelder und Detailstufen
+    /// hängen nicht daran.
+    pub fn set_scale(&mut self, scale: Option<f32>) {
+        self.scale = scale;
+    }
+
+    /// Legt die Ziele neu an, wenn Ausgabegröße oder interne Auflösung nicht mehr passen.
     fn fit_targets(&mut self, gpu: &Gpu, output: [u32; 2]) {
-        let scale = if self.accumulated.is_some() { 1.0 } else { self.switches.get("render_scale") };
+        let free = self.accumulated.is_none();
+        let scale = if free { self.scale.unwrap_or(self.switches.get("render_scale")) } else { 1.0 };
         let size = internal_size(output, scale);
         if size == self.targets.size && output == self.targets.output {
             return;
         }
         self.trace.event(format!("Bildgröße {}×{}, intern {}×{}", output[0], output[1], size[0], size[1]));
+        // Nur die interne Auflösung ist anders: Was über Bilder hinweg sammelt, liest sein
+        // Vorbild einmal in der alten Größe.
+        let keep = free && self.scale.is_some() && output == self.targets.output;
         self.targets = Targets::new(&gpu.device, &self.layouts, size, output);
-        self.passes.resize(&gpu.device, &self.targets);
-        self.prev_view_proj = None;
+        self.passes.resize(&gpu.device, &self.targets, keep);
+        if !keep {
+            self.prev_view_proj = None;
+        }
     }
 
     /// Liest alle Shader neu und baut die Pässe; bei Fehler bleibt der alte Stand.
@@ -551,6 +573,7 @@ impl Renderer {
             &FrameInput {
                 camera,
                 size: self.targets.size,
+                output: self.targets.output,
                 time,
                 dt,
                 frame_index: self.frame_index,
@@ -570,6 +593,10 @@ impl Renderer {
         // Das Vorbild zählt mit: Im letzten Bild ist die Form fertig, die Bewegung noch nicht.
         uniforms.sun_dir.w = most + if before < 1.0 { fields::rest::MOST } else { 0.0 };
         uniforms.camera.w = self.focus;
+        // Detailstufen nach der gewählten, nicht nach der geregelten Auflösung: Sonst
+        // wechselte mit ihr auch die Geometrie.
+        let nominal = internal_size(self.targets.output, self.switches.get("render_scale"));
+        uniforms.sun_color.w = if self.scale.is_some() { 1.0 / nominal[1] as f32 } else { uniforms.viewport.w };
         uniforms.jitter.z = if taa { scale.log2() } else { 0.0 };
         // Neuer Stand (Schalter, Shader): das gesammelte Vorbild zeigt etwas anderes.
         let same = self.fields_state.as_deref().is_some_and(|old| self.switches.same_except(old, SUN_PATH));

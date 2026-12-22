@@ -11,7 +11,7 @@
 //!   Gischt, ziehende Wolken); reaktive Pixel vergessen schneller.
 
 use crate::memory::Tracked;
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 
 use crate::frame::{FrameCtx, ImageCompute, PassInit, post_texture, storage_entry, tex_entry};
 use crate::switches::{Switch, Switches};
@@ -34,6 +34,7 @@ pub fn water_entry(binding: u32) -> wgpu::BindGroupLayoutEntry {
 }
 
 pub struct TaaPass {
+    device: wgpu::Device,
     resolve: ImageCompute,
     sized: Sized,
     latest: Cell<usize>,
@@ -42,27 +43,31 @@ pub struct TaaPass {
 struct Sized {
     /// Verlauf im Wechsel: RGB linear, A gesammeltes Probengewicht.
     history: [wgpu::TextureView; 2],
-    prev_depth: wgpu::TextureView,
+    /// In interner Auflösung; nach einem Wechsel einmal noch in der alten.
+    prev_depth: RefCell<wgpu::TextureView>,
+}
+
+fn depth_copy(device: &wgpu::Device, size: wgpu::Extent3d) -> wgpu::TextureView {
+    let texture = device.texture(&wgpu::TextureDescriptor {
+        label: Some("taa prev depth"),
+        size,
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: DEPTH_FORMAT,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        view_formats: &[],
+        texture_binding_view_dimension: None,
+    });
+    texture.create_view(&Default::default())
 }
 
 impl Sized {
     fn new(device: &wgpu::Device, targets: &Targets) -> Sized {
-        let [w, h] = targets.size;
-        let prev_depth = device.texture(&wgpu::TextureDescriptor {
-            label: Some("taa prev depth"),
-            size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: DEPTH_FORMAT,
-            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-            view_formats: &[],
-            texture_binding_view_dimension: None,
-        });
         Sized {
             history: ["taa history 0", "taa history 1"]
                 .map(|l| post_texture(device, l, targets.output, 1).create_view(&Default::default())),
-            prev_depth: prev_depth.create_view(&Default::default()),
+            prev_depth: RefCell::new(depth_copy(device, targets.depth.texture().size())),
         }
     }
 }
@@ -82,7 +87,12 @@ impl TaaPass {
                 water_entry(4),
             ],
         )?;
-        Ok(TaaPass { resolve, sized: Sized::new(init.device, init.targets), latest: Cell::new(0) })
+        Ok(TaaPass {
+            device: init.device.clone(),
+            resolve,
+            sized: Sized::new(init.device, init.targets),
+            latest: Cell::new(0),
+        })
     }
 
     pub fn resize(&mut self, device: &wgpu::Device, targets: &Targets) {
@@ -102,10 +112,18 @@ impl TaaPass {
         let t = ctx.targets;
         let (from, to) = (self.latest.get(), 1 - self.latest.get());
         let Sized { history, prev_depth } = &self.sized;
-        let views = [&history[from], prev_depth, &t.scene_depth, &history[to], water];
+        let before = prev_depth.borrow().clone();
+        let views = [&history[from], &before, &t.scene_depth, &history[to], water];
         self.resolve.run(encoder, ctx, &t.read_hdr, &views, t.output);
-        let (depth, prev) = (t.depth.texture(), prev_depth.texture());
-        encoder.copy_texture_to_texture(depth.as_image_copy(), prev.as_image_copy(), depth.size());
+        let depth = t.depth.texture();
+        if before.texture().size() != depth.size() {
+            prev_depth.replace(depth_copy(&self.device, depth.size()));
+        }
+        encoder.copy_texture_to_texture(
+            depth.as_image_copy(),
+            prev_depth.borrow().texture().as_image_copy(),
+            depth.size(),
+        );
         self.latest.set(to);
         Some(&history[to])
     }

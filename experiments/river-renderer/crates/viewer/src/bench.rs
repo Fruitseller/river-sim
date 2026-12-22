@@ -22,6 +22,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use renderer::orbit::Orbit;
+use renderer::pace::Pace;
 use renderer::{Camera, Gpu, Offscreen, Renderer};
 use winit::application::ApplicationHandler;
 use winit::event::WindowEvent;
@@ -104,6 +105,10 @@ struct Meter {
     start: Vec<f64>,
     fields: Series,
     stages: Series,
+    /// Im Fenster mit VSync: Bildtakt und geregelte Auflösung wie im Spiel (`dyn_scale`).
+    pacer: Option<Pace>,
+    /// Wie lange die Bilder des Abschnitts `takt` zu sehen waren.
+    shown: Option<String>,
     busy: bool,
     /// Strom zu Beginn; bei leerem Akku taugt keine Zahl.
     power: crate::lock::Power,
@@ -129,6 +134,8 @@ impl Meter {
             start: Vec::new(),
             fields: Series::new(),
             stages: Series::new(),
+            pacer: None,
+            shown: None,
             busy: foreign_load(),
             power: crate::lock::Power::now(),
         }
@@ -214,6 +221,7 @@ impl Meter {
             };
             let _ = renderer.switches.set("sun_elevation", from + (to - from) * t.min(1.0));
         }
+        renderer.set_scale(self.pacer.as_ref().and_then(Pace::scale));
         let interval = self.draw(gpu, renderer, &camera, view);
         match self.section {
             Section::Warmup => self.start.extend(interval),
@@ -229,17 +237,35 @@ impl Meter {
                 }
             }
         }
+        if let (Some(p), Some(t)) = (&mut self.pacer, &renderer.timer) {
+            p.begun(t.serial());
+            if p.measured(t.take_ends()) {
+                println!(
+                    "  {:6.2} s: Auflösung {}, Takt {:.1} ms (GPU {:.1} ms)",
+                    self.started.elapsed().as_secs_f64(),
+                    p.governor().scale(),
+                    p.governor().interval(),
+                    p.governor().mean().unwrap_or(0.0)
+                );
+            }
+        }
         self.frame += 1;
         match self.section {
             Section::Warmup
                 if self.frame >= self.warmup.max(10)
                     && self.wall.is_none_or(|[start, _]| start.elapsed().as_secs_f64() >= WALL_WARMUP) =>
             {
-                renderer.timer = None;
+                match &mut self.pacer {
+                    Some(p) => p.restart(),
+                    None => renderer.timer = None,
+                }
                 self.enter(Section::Pace);
             }
             Section::Pace if self.done() => {
-                renderer.timer = renderer::timer::GpuTimer::new(&gpu.device, &gpu.queue);
+                match &mut self.pacer {
+                    Some(p) => self.shown = Some(p.describe()),
+                    None => renderer.timer = renderer::timer::GpuTimer::new(&gpu.device, &gpu.queue),
+                }
                 self.busy |= foreign_load();
                 self.enter(Section::Stages);
             }
@@ -281,6 +307,9 @@ impl Meter {
         if self.wall.is_some() {
             println!("  {:<18} {}  ({} Bilder)", "Anlauf", Stats::of(&self.start).line(), self.start.len());
         }
+        if let Some(shown) = &self.shown {
+            println!("  Bildtakt: {shown}");
+        }
         let hitches = hitches(&self.pace, pace.median);
         if !hitches.is_empty() {
             let list: Vec<String> = hitches.iter().take(12).map(|(f, ms)| format!("Bild {f}: {ms:.0} ms")).collect();
@@ -310,7 +339,7 @@ impl Meter {
                 "renderer": "rr", "adapter": gpu.describe(), "mode": mode,
                 "output": [w, h], "internal": [iw, ih], "render_scale": iw as f64 / w as f64, "upscaler": upscaler,
                 "path": self.fahrt.as_ref().map(|f| &f.name), "foreign_load": self.busy, "power": self.power.json(), "warmup_frames": self.warmup,
-                "frame_ms": pace.json(), "hitches": hitches, "start_ms": Stats::of(&self.start).json(), "gpu_ms": series(&self.stages), "fields_once_ms": series(&self.fields),
+                "frame_ms": pace.json(), "hitches": hitches, "shown": self.shown, "start_ms": Stats::of(&self.start).json(), "gpu_ms": series(&self.stages), "fields_once_ms": series(&self.fields),
                 "switches": crate::switch_json(&renderer.switches),
             });
             std::fs::write(file, serde_json::to_string_pretty(&doc)?)?;
@@ -400,12 +429,19 @@ mod window {
             let mut renderer =
                 Renderer::new(&gpu, scene, args.switches()?, &args.shader_dir(), screen.format(), screen.size())?;
             renderer.first_frame(&gpu, &lens);
-            let meter = Meter::new(args, &renderer, lens)?;
+            let mut meter = Meter::new(args, &renderer, lens)?;
+            if vsync {
+                let (display, hertz) = crate::view::display(&window);
+                meter.pacer = Some(Pace::new(display, hertz, renderer.switches.on("dyn_scale")));
+            }
             Ok(State { window, screen, gpu, renderer, meter, steady: 0, missed: 0 })
         }
 
         /// `true`, wenn fertig.
         fn redraw(&mut self) -> bool {
+            if let Some(p) = self.meter.pacer.as_mut().filter(|_| self.steady >= STEADY) {
+                p.wait();
+            }
             let Some((frame, view)) = self.screen.acquire(&self.gpu) else {
                 self.missed += 1;
                 return false;

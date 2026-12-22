@@ -71,7 +71,7 @@ fn cs_main(@builtin(global_invocation_id) id: vec3<u32>) {
         let world = frame.camera_pos.xyz + view_ray(pixel_uv(pix)) * cloud;
         let clip = frame.prev_view_proj * vec4<f32>(world, 1.0);
         let uv = clip.xy / clip.w * vec2<f32>(0.5, -0.5) + 0.5;
-        let before = textureLoad(history_dist, vec2<i32>(clamp(uv, vec2<f32>(0.0), vec2<f32>(0.9999)) * frame.viewport.xy), 0).r;
+        let before = textureLoad(history_dist, vec2<i32>(clamp(uv, vec2<f32>(0.0), vec2<f32>(0.9999)) * vec2<f32>(textureDimensions(history_dist))), 0).r;
         let known = clip.w > 0.0 && all(uv > vec2<f32>(0.0)) && all(uv < vec2<f32>(1.0)) && before > 0.0
             && abs(before - dist) < 0.1 * dist + 0.5;
         if (known) {

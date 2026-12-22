@@ -13,7 +13,7 @@ struct Frame {
     camera_pos: vec4<f32>,   // xyz Position, w near
     camera: vec4<f32>,       // x far, y fov_y, z Seitenverhältnis, w Fokusabstand
     sun_dir: vec4<f32>,      // xyz zur Sonne, w Schranke der Verschiebung (common/lift.wgsl)
-    sun_color: vec4<f32>,    // rgb Farbe × Energie
+    sun_color: vec4<f32>,    // rgb Farbe × Energie, w 1 / Bildhöhe für Detailstufen (`lod_texel`)
     viewport: vec4<f32>,     // B, H, 1/B, 1/H
     time: vec4<f32>,         // Sekunden, dt, Bildnummer, gemittelte Bilder
     world: vec4<f32>,        // height_scale, sea_level (Sim), cell, n
@@ -43,6 +43,12 @@ fn sw_on(i: u32) -> bool {
 // als ein internes Pixel zeigt (≤ 0).
 fn lod_bias() -> f32 {
     return frame.jitter.z;
+}
+
+// 1 / Bildhöhe, nach der Geometrie ihre Detailstufe wählt: die gewählte interne Auflösung,
+// auch während `pace.rs` die wirkliche regelt.
+fn lod_texel() -> f32 {
+    return frame.sun_color.w;
 }
 
 // Versatz für Bildrauschen (auf fract addieren): das TAAU und das Referenzbild

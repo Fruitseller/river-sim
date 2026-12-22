@@ -46,6 +46,7 @@ pub struct GpuTimer {
     /// Spätestes Ende (Ticks) aller schon gelesenen Bilder.
     ended: Cell<u64>,
     period_ns: f32,
+    ends: RefCell<Vec<(u64, f64, f64)>>,
 }
 
 impl GpuTimer {
@@ -82,6 +83,7 @@ impl GpuTimer {
             count: Cell::new(0),
             ended: Cell::new(0),
             period_ns: queue.get_timestamp_period(),
+            ends: Default::default(),
         })
     }
 
@@ -146,6 +148,14 @@ impl GpuTimer {
         self.collect_numbered(device, queue).into_iter().map(|(_, times)| times).collect()
     }
 
+    /// Ende der inzwischen ausgelesenen Bilder auf der GPU: Nummer, `gesamt` (ms), Zeitpunkt
+    /// (ns; auf dem Mac die Systemuhr `mach_absolute_time`). Leert die Liste.
+    pub fn take_ends(&self) -> Vec<(u64, f64, f64)> {
+        let mut ends = std::mem::take(&mut *self.ends.borrow_mut());
+        ends.sort_by_key(|e| e.0);
+        ends
+    }
+
     /// Wie `collect`, mit der Nummer des Bilds (`serial`).
     pub fn collect_numbered(&self, device: &wgpu::Device, queue: &wgpu::Queue) -> Vec<(u64, FrameTimes)> {
         let _ = device.poll(wgpu::PollType::Poll);
@@ -180,6 +190,14 @@ impl GpuTimer {
                 slot.readback.unmap();
                 let times = frame_times(&slot.names.borrow(), &ticks, self.ended.get(), self.period_ns);
                 self.ended.set(ticks.iter().copied().fold(self.ended.get(), u64::max));
+                let total = times.last().map_or(0.0, |t| t.1);
+                let end = ticks.iter().max().copied().unwrap_or(0) as f64 * self.period_ns as f64;
+                let mut ends = self.ends.borrow_mut();
+                ends.push((slot.serial.get(), total, end));
+                // Ohne Abnehmer (`rr bench`) nicht wachsen.
+                if ends.len() > 64 {
+                    ends.remove(0);
+                }
                 out.push((slot.serial.get(), times));
             }
             slot.phase.set(Phase::Free);

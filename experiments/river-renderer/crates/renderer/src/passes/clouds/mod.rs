@@ -4,7 +4,7 @@
 //! Schatten liest die Sonne aus `cloud_od` (`fields::light`), nicht von hier.
 
 use crate::memory::Tracked;
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 
 use wgpu::TextureFormat as F;
 
@@ -41,11 +41,16 @@ pub struct CloudPass {
     scale: u32,
     sized: Sized,
     flip: Cell<usize>,
+    /// Statt `Sized::resolve` fürs erste Bild nach einem Wechsel der internen Auflösung:
+    /// liest den Verlauf noch in der alten Größe.
+    carry: RefCell<Option<wgpu::BindGroup>>,
 }
 
 /// Was an der internen Bildgröße hängt; die Gruppen mit Verlauf im Wechsel.
 struct Sized {
     size: [u32; 2],
+    now: [wgpu::TextureView; 2],
+    history: [[wgpu::TextureView; 2]; 2],
     march: wgpu::BindGroup,
     resolve: [wgpu::BindGroup; 2],
     shown: [wgpu::BindGroup; 2],
@@ -93,18 +98,30 @@ impl Sized {
         };
         let color = texture("clouds", size, HDR_FORMAT);
         let dist = texture("cloud_dist", size, F::Rg32Float);
-        let history = [0, 1].map(|_| texture("cloud_history", full, HDR_FORMAT));
-        let history_dist = [0, 1].map(|_| texture("cloud_history_dist", full, F::Rg32Float));
+        // Je Seite Farbe und Entfernung.
+        let history = [0, 1]
+            .map(|_| [texture("cloud_history", full, HDR_FORMAT), texture("cloud_history_dist", full, F::Rg32Float)]);
+        let now = [color, dist];
         Sized {
             size,
-            march: group(device, march, &[&color, &dist]),
-            resolve: [0, 1].map(|k: usize| {
-                let read = [&color, &dist, &history[1 - k], &history_dist[1 - k]];
-                group(device, resolve, &[&read[..], &[&history[k], &history_dist[k]]].concat())
-            }),
-            shown: [0, 1].map(|k: usize| group(device, shown, &[&history[k], &history_dist[k]])),
+            march: group(device, march, &[&now[0], &now[1]]),
+            resolve: [0, 1].map(|k| resolve_group(device, resolve, &now, &history[1 - k], &history[k])),
+            shown: [0, 1].map(|k: usize| group(device, shown, &[&history[k][0], &history[k][1]])),
+            now,
+            history,
         }
     }
+}
+
+/// Neues Bild und Vorbild → nächster Verlauf.
+fn resolve_group(
+    device: &wgpu::Device,
+    layout: &wgpu::BindGroupLayout,
+    now: &[wgpu::TextureView; 2],
+    before: &[wgpu::TextureView; 2],
+    after: &[wgpu::TextureView; 2],
+) -> wgpu::BindGroup {
+    group(device, layout, &[&now[0], &now[1], &before[0], &before[1], &after[0], &after[1]])
 }
 
 impl CloudPass {
@@ -159,12 +176,28 @@ impl CloudPass {
         let motion = pipeline("fs_motion", None, [none, all]);
         let scale = if init.switches.on("cloud_quality") { 1 } else { 2 };
         let sized = Sized::new(device, init.targets.size, scale, [&march.layout, &resolve.layout, &shown]);
-        Ok(CloudPass { march, resolve, composite, motion, shown, scale, sized, flip: Cell::new(0) })
+        Ok(CloudPass {
+            march,
+            resolve,
+            composite,
+            motion,
+            shown,
+            scale,
+            sized,
+            flip: Cell::new(0),
+            carry: RefCell::new(None),
+        })
     }
 
-    pub fn resize(&mut self, device: &wgpu::Device, targets: &Targets) {
+    pub fn resize(&mut self, device: &wgpu::Device, targets: &Targets, keep: bool) {
         let layouts = [&self.march.layout, &self.resolve.layout, &self.shown];
-        self.sized = Sized::new(device, targets.size, self.scale, layouts);
+        let old = std::mem::replace(&mut self.sized, Sized::new(device, targets.size, self.scale, layouts));
+        let (last, next) = (self.flip.get(), 1 - self.flip.get());
+        let carry = || {
+            let new = &self.sized;
+            resolve_group(device, &self.resolve.layout, &new.now, &old.history[last], &new.history[next])
+        };
+        self.carry = RefCell::new(keep.then(carry));
     }
 
     /// `surface` ist `WaterPass::surface_out`: wo eine Wolke deckt, gilt fürs TAAU
@@ -175,9 +208,10 @@ impl CloudPass {
         }
         let k = 1 - self.flip.get();
         self.flip.set(k);
+        let carry = self.carry.take();
         for (name, step, group, [w, h]) in [
             ("air/clouds", &self.march, &self.sized.march, self.sized.size),
-            ("air/cloud-resolve", &self.resolve, &self.sized.resolve[k], ctx.targets.size),
+            ("air/cloud-resolve", &self.resolve, carry.as_ref().unwrap_or(&self.sized.resolve[k]), ctx.targets.size),
         ] {
             let mut pass = ctx.compute(encoder, name);
             pass.set_pipeline(&step.pipeline);

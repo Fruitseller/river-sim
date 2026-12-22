@@ -689,6 +689,32 @@ fn taau_converges_to_reference_and_holds_still() {
     assert!(calm < 0.25 * raw, "{calm} gegen {raw}");
 }
 
+/// Regelt `pace` die interne Auflösung, bleibt das Bild stehen: Der Verlauf überlebt den
+/// Wechsel, und kein Weltfeld rechnet neu.
+#[test]
+fn a_new_internal_size_keeps_history_and_fields() {
+    let Some(mut t) = rig("aufloesung", &["taa=1", "stress=1", "sharpen=0", "cloud_grow=4"]) else { return };
+    let camera = t.camera;
+    let settle = |t: &mut Rig, n: u32| (0..n).map(|_| t.frame(&camera)).last().unwrap();
+    t.r.set_scale(Some(0.67));
+    let before = settle(&mut t, 64);
+    let _ = t.r.trace.take();
+    t.r.set_scale(Some(0.5));
+    let changed = t.frame(&camera);
+    assert_eq!(t.r.internal_size(), [160, 90]);
+    let (_, events) = t.r.trace.take();
+    assert_eq!(events.len(), 1, "nur die neue Bildgröße: {events:?}");
+    // Zum Vergleich dieselbe Auflösung ohne Verlauf: das rohe Einzelbild.
+    t.r.set_scale(None);
+    t.r.switches.set("render_scale", 0.5).unwrap();
+    t.r.resize(&t.gpu, [SIZE[0] + 2, SIZE[1]]);
+    t.r.resize(&t.gpu, SIZE);
+    let fresh = t.frame(&camera);
+    let (kept, lost) = (rmse(&changed, &before), rmse(&fresh, &before));
+    eprintln!("Wechsel 0,67 → 0,5: {kept:.2}, ohne Verlauf {lost:.2}");
+    assert!(kept < 0.35 * lost, "{kept} gegen {lost}");
+}
+
 /// Bloom verteilt Licht um, fügt aber keins hinzu.
 /// Nach einem langen Bild (Hänger, Zeitsprung) steht das neue Licht schneller im Bild
 /// als mit demselben Verlauf nach einem kurzen: nichts zieht nach. Maß ist die mittlere

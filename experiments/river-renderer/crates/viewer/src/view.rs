@@ -19,6 +19,17 @@ use winit::window::{Window, WindowId};
 
 use crate::Args;
 
+/// Kennung und Bildrate des Schirms, auf dem das Fenster liegt, für `renderer::pace`.
+pub fn display(window: &Window) -> (Option<u32>, f64) {
+    let monitor = window.current_monitor();
+    let hertz = monitor.as_ref().and_then(|m| m.refresh_rate_millihertz()).map_or(60.0, |h| h as f64 / 1e3);
+    #[cfg(target_os = "macos")]
+    let id = monitor.map(|m| winit::platform::macos::MonitorHandleExtMacOS::native_id(&m));
+    #[cfg(not(target_os = "macos"))]
+    let id = None;
+    (id, hertz)
+}
+
 pub fn run(args: &Args) -> anyhow::Result<()> {
     let scene = args.scene()?;
     let switches = args.switches()?;

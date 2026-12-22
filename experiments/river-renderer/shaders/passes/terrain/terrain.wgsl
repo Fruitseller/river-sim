@@ -62,7 +62,7 @@ fn terrain_point(q: vec2<f32>) -> TerrainPoint {
     let xz = frame.grid.xy + q * ((frame.world.w - 1.0) * frame.world.z / LOD_UNITS);
     let h0 = surface_height_lod(xz, 2.0);
     let dist = distance(frame.camera_pos.xyz, vec3<f32>(xz.x, h0, xz.y));
-    let spacing = dist * pixel_angle() * sw(SW_TERRAIN_PX) * 0.7;
+    let spacing = dist * 2.0 * tan(frame.camera.y * 0.5) * lod_texel() * sw(SW_TERRAIN_PX) * 0.7;
     let lod = surface_level(spacing) - 0.5;
     let v = lift_sim(xz);
     let now = vec3<f32>(xz.x, surface_height_lod(xz, lod), xz.y)

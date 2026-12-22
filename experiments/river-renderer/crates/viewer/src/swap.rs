@@ -256,8 +256,7 @@ pub fn run(args: &Args) -> anyhow::Result<()> {
         }
         let camera = camera.expect("gerade gesetzt");
         let ground = Ground::new(&scene)?;
-        let mut renderer =
-            Renderer::new(&gpu, scene, switches.clone(), &args.shader_dir(), Offscreen::FORMAT, size)?;
+        let mut renderer = Renderer::new(&gpu, scene, switches.clone(), &args.shader_dir(), Offscreen::FORMAT, size)?;
         let start = n as u32 * HOLD * FPS;
         crate::settle(&gpu, &mut renderer, &camera, start as f32 * dt, &target);
         renderer.render(&gpu, &camera, start as f32 * dt, dt, &target.view);

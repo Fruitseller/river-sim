@@ -194,7 +194,7 @@ impl TerrainPass {
             *glide = None;
         }
         let (group, reach) = glide.as_ref().map_or((&self.settled, 0.0), |g| (&g.group, g.reach));
-        let px_angle = 2.0 * (u.camera.y * 0.5).tan() * u.viewport.w;
+        let px_angle = 2.0 * (u.camera.y * 0.5).tan() * u.sun_color.w;
         let px = ctx.switches.get("terrain_px").max(0.5);
         let leaves =
             self.lod.select(u.camera_pos.truncate(), u.view_proj_stable, px, px_angle, MARGIN + u.sun_dir.w + reach);

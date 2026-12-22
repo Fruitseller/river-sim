@@ -1044,9 +1044,8 @@ impl LightField {
         info.cloud = Vec4::new(shown.x, shown.y, work.x, work.y);
         info.shower = shower_uniform(ctx.switches, ctx.time, ctx.uniforms.time.y, self.rect[3]);
         info.shower_axes = Vec4::new(ctx.uniforms.grid.w + 1.0, SHOWER_DECK, 0.0, 0.0);
-        let [w, h] = ctx.targets.size;
         let cam = ctx.camera;
-        let fit = self.trees.fit(cam.world_from_camera, cam.fov_y, w as f32 / h as f32, u.sun_dir.truncate());
+        let fit = self.trees.fit(cam.world_from_camera, cam.fov_y, u.camera.z, u.sun_dir.truncate());
         info.tree_map = fit.view_proj;
         let texel = 2.0 * fit.half / self.trees.view.texture().width() as f32;
         info.tree_info = Vec4::new(

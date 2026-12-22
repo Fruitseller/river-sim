@@ -36,7 +36,7 @@ fn bucket(k: u32) -> u32 {
             return LITHOS_BUCKETS;
         }
     }
-    let px = b.scale * frame.viewport.y / (2.0 * tan(frame.camera.y * 0.5) * distance(frame.camera_pos.xyz, center));
+    let px = b.scale / lod_texel() / (2.0 * tan(frame.camera.y * 0.5) * distance(frame.camera_pos.xyz, center));
     if (px < LAST_PX) {
         return LITHOS_BUCKETS;
     }
