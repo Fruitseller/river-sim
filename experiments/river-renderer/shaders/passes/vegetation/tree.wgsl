@@ -160,10 +160,10 @@ fn vs_main(in: VsIn, @builtin(instance_index) index: u32) -> VsOut {
     if (leaf) {
         let turned = mix(1.0, 0.45 + 1.1 * fract(in.anchor_rank.w * 5.17 + 0.3), smoothstep(16.0, 40.0, px));
         if (ground) {
-            // Wie `meadow_laid` (common/meadow_wind.wgsl), sonst springt die Übergabe.
+            // Dieselbe Farbe wie die ferne Wiese, sonst springt die Übergabe. `meadow_laid` rechnet
+            // das mittlere Silber der Halme selbst ein; hier steckt es je Halm schon in `sheen`.
             sheen = clamp(air.x * h.center.w * turned * (0.5 + 0.5 * clamp(in.normal_wind.z, 0.0, 1.0)), 0.0, 1.0);
-            let light = dot(albedo, vec3<f32>(0.2126, 0.7152, 0.0722));
-            albedo = mix(albedo, vec3<f32>(light) * vec3<f32>(1.02, 1.06, 0.96), sheen * 0.8) * (1.0 + 2.6 * sheen);
+            albedo = meadow_laid(albedo, sheen / MEADOW_SILVER);
         } else {
             // Unterseite als eigene Farbe statt als Faktor: auch dunkles Laub schlägt um.
             sheen = clamp(air.x * h.center.w * turned, 0.0, 1.0);
