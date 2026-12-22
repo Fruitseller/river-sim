@@ -657,15 +657,17 @@ extension Terrain {
     }
 
     /// Abfluss-Gewicht, das der NÄCHSTE Schritt zu Beginn sähe: `computeRain`
-    /// auf einer Kopie, die Welt selbst bleibt unberührt. Dieselbe Bedeutung
+    /// hier gerechnet, danach kommen dessen drei Felder zurück; die Welt bleibt
+    /// Bit für Bit, wie sie war. Eine Kopie der ganzen Welt kostete ein
+    /// Vielfaches (`experiments/river-renderer/crates/sim/README.md`). Ändert die
+    /// Welt vorübergehend, also nur für ihren Besitzer. Dieselbe Bedeutung
     /// wie `sim_flowWeight` aus `simexport`; `flowWeight` der laufenden Welt
     /// ist dagegen das Gewicht des LETZTEN Schritts.
     package func nextFlowWeight() -> [Double] {
-        let s = state
-        let copy = Terrain(allocating: cfg, seed: s.seed)
-        copy.restore(s)
-        copy.computeRain()
-        return copy.flowWeight
+        let before = (rain, rainWeight, runoffWeight)
+        defer { (rain, rainWeight, runoffWeight) = before }
+        computeRain()
+        return flowWeight
     }
 }
 

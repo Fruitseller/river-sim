@@ -76,14 +76,14 @@ public final class Terrain {
     public private(set) var rock: [Double]   // hartes Grundgestein
     public private(set) var sed: [Double]    // lockeres Sediment
     public private(set) var upliftBase: [Double] // tektonisches Feld (±, fix je Terrain)
-    public private(set) var rain: [Double]   // Luftfeuchte/Niederschlag
+    public internal(set) var rain: [Double]   // Luftfeuchte/Niederschlag
     /// Abfluss-GEWICHT je Zelle (Issue #10) — `rain`, normiert auf sein LANDMITTEL,
     /// über See auf den neutralen Wert 1.0 gesetzt. Leer, solange
     /// `cfg.rainWeightedFlow` aus ist (dann laufen alle Pfade bit-identisch zum
     /// Stand vor Issue #9). Gefüllt am Ende von `computeRain`, verbraucht von
     /// D8- und MFD-Akkumulation und den Tropfen-Startpunkten
     /// (`Hydraulic.spawnPosition`). Herleitung: `SimConfig.rainWeightedFlow`.
-    public private(set) var rainWeight: [Double] = []
+    public internal(set) var rainWeight: [Double] = []
     /// Abfluss-GEWICHT INKLUSIVE SCHMELZWASSER (Issue #36) — dieselbe Bauform wie
     /// `rainWeight` (Landmittel 1, über See neutral 1.0), nur speist zusätzlich die
     /// Ablation der Schneedecke ein. Gefüllt am Ende von `computeRain`
@@ -99,7 +99,7 @@ public final class Terrain {
     /// **Nicht im Zustands-Inventar** (`TerrainState`) — abgeleitet; die
     /// Begründung steht mit allen anderen an der Einordnung
     /// (`SimCoreTests/StateInventoryTests.classification`, Issue #98).
-    public private(set) var runoffWeight: [Double] = []
+    public internal(set) var runoffWeight: [Double] = []
     /// **Die EINE Quelle der Abfluss-Gewichtung** (Issue #36): Schmelz-Gewicht,
     /// wenn es eines gibt, sonst das Regen-Gewicht. Alle drei Konsumenten lesen
     /// dieses Feld und keins der beiden Rohfelder: D8 `area`, MFD `areaMFD`
