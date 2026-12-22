@@ -10,13 +10,13 @@
 #import "common/lift.wgsl"
 
 // Der Spiegel geht ab B (`frame.time.x`) in `RISE` Sekunden von R nach G (Welt-Y); A Gewicht,
-// negativ, wenn die Wasserfelder schon das Ziel zeigen statt des Anfangs.
+// negativ, wenn die Wasserfelder schon das Ziel zeigen statt des Anfangs. R > G: hier läuft es leer.
 @group(1) @binding(12) var live_field: texture_2d<f32>;
 // Voriger Stand: x Spiegel, yzw wie gba in `channel_field`.
 @group(1) @binding(14) var past_water: texture_2d<f32>;
 
 const RISE: f32 = 0.7;    // wie in front.rs
-const EMPTY: f32 = 0.35;  // so tief unter dem vollen Spiegel steht ein leerer Lauf, wie in front.rs
+const EMPTY: f32 = 0.35;  // so tief unter dem vollen Spiegel steht ein leerer Lauf
 
 struct Front {
     level: f32,   // gezeigter Spiegel (Welt-Y), unter NO_WATER wo keiner ist
@@ -74,13 +74,15 @@ fn front_of(fine: f32, c: vec4<f32>, later: bool) -> Front {
     let fills = c.y > c.x;
     f.age = frame.time.x - c.z;
     let t = smoothstep(0.0, RISE, f.age);
-    // Ein Ende der Änderung zeigen die Wasserfelder genauer; ein leeres liegt so tief unter dem
-    // vollen wie im groben Stand.
+    // Das Ende, das die Wasserfelder kennen, zeigen sie genauer. Wo kein Wasser war, kommt es aus
+    // dem Boden, auch wenn der Strich dort eine Grube neben dem alten Lauf hinterließ.
     var ends = c.xy;
     if (known && later) {
-        ends = vec2<f32>(select(c.x, fine - (c.y - c.x), fills), fine);
+        ends.y = fine;
     } else if (known) {
-        ends = vec2<f32>(fine, select(fine - (c.x - c.y), c.y, fills));
+        ends.x = fine;
+    } else if (!later) {
+        ends.x = min(c.x, c.y);
     }
     let level = mix(ends.x, ends.y, t);
     // Wo es kein feines Wasser gibt, taucht der Rand unter das Gelände.

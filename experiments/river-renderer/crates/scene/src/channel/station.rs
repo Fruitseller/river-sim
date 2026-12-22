@@ -49,13 +49,13 @@ pub struct Station {
 }
 
 /// Wasserbreite des größten Laufs (Zellen × `WATER_SHARE`), für Verhältnisse.
-const WIDTH_CAP_CELLS: f32 = 6.4;
+pub(super) const WIDTH_CAP_CELLS: f32 = 6.4;
 /// Anteil der Sim-Kanalbreite, den das Wasser füllt; der Rest ist Bank. Godots
 /// Uferlinie liegt bei 0,65, dort verdeckt aber keine Uferkante das Wasser.
 const WATER_SHARE: f32 = 0.74;
 const DEPTH_MAX: f32 = 0.2;
 /// Der Spiegel liegt so weit unter der Rinnensohle der Sim (klein, groß).
-const INCISION: [f32; 2] = [0.015, 0.09];
+pub(super) const INCISION: [f32; 2] = [0.015, 0.09];
 
 /// Kürzere Stücke (Stützpunkte) sind kein eigener Lauf.
 const SHORTEST: usize = 12;

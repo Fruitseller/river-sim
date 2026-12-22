@@ -130,13 +130,7 @@ impl Live {
         let cells = (found.iter().enumerate())
             .map(|(k, c)| {
                 // Was die Wasserfelder schon zeigen und angekommen ist, ist vorbei.
-                let old = old.as_ref().map(|o| o.cells[k]).filter(|o| running(*o, time));
-                match old {
-                    Some(old) if c.weight == 0.0 => old,
-                    // Noch unterwegs: von dort weiter, wo der Spiegel gerade steht.
-                    Some(old) => [level(old, time), c.to, time + c.start, c.weight],
-                    None => [c.from, c.to, time + c.start, c.weight],
-                }
+                joined(old.as_ref().map(|o| o.cells[k]).filter(|o| running(*o, time)), c, time)
             })
             .collect();
         self.changes = Some(Changes { cells, until, known: false });
@@ -177,8 +171,37 @@ fn running([_, _, start, weight]: [f32; 4], time: f32) -> bool {
     weight > 0.0 || weight < 0.0 && time < start + RISE
 }
 
+/// Die Änderung `c` ab `time`, wo `old` schon unterwegs ist. Ein Strich schickt viele Stände
+/// nacheinander: Was schon läuft, behält seine Zeit und bekommt nur das neue Ziel, sonst finge das
+/// Wasser mit jedem Stand von vorn an und käme nirgends an.
+fn joined(old: Option<[f32; 4]>, c: &front::Change, time: f32) -> [f32; 4] {
+    match old {
+        Some(old) if c.weight == 0.0 => old,
+        Some(old) if old[3] > 0.0 && (old[0] < old[1]) == (c.from < c.to) => [c.from, c.to, old[2], c.weight],
+        Some(old) => [level(old, time), c.to, time + c.start, c.weight],
+        None => [c.from, c.to, time + c.start, c.weight],
+    }
+}
+
 /// Spiegel zur Zeit `time`, Gegenstück `live_at` in live.wgsl.
 fn level([from, to, start, _]: [f32; 4], time: f32) -> f32 {
     let t = ((time - start) / RISE).clamp(0.0, 1.0);
     from + (to - from) * t * t * (3.0 - 2.0 * t)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn water_on_its_way_keeps_its_time_when_the_stroke_goes_on() {
+        let c = |from, to, start| front::Change { from, to, start, weight: 1.0 };
+        let first = joined(None, &c(1.0, 2.0, 0.5), 10.0);
+        assert_eq!(first, [1.0, 2.0, 10.5, 1.0]);
+        // Der nächste Stand gräbt tiefer: neues Ziel, dieselbe Ankunft.
+        assert_eq!(joined(Some(first), &c(0.9, 1.9, 0.5), 10.4), [0.9, 1.9, 10.5, 1.0]);
+        assert_eq!(joined(Some(first), &front::Change::default(), 10.4), first);
+        // Kehrt sich die Richtung um, geht es vom gezeigten Spiegel aus zurück.
+        assert_eq!(joined(Some(first), &c(2.0, 1.0, 0.0), 12.0), [2.0, 1.0, 12.0, 1.0]);
+    }
 }
