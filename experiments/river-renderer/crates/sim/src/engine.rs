@@ -35,6 +35,8 @@ pub trait Backend {
     fn recompute_flow(&mut self) -> Result<()>;
     fn year(&self) -> f64;
     fn heights(&self) -> Result<Arc<[f32]>>;
+    /// Seespiegel, nach Hieben erst mit `recompute_flow` gültig.
+    fn filled(&self) -> Result<Arc<[f32]>>;
     /// Alles aus dem jetzigen Stand, ohne ihn zu ändern.
     fn scene(&mut self) -> Result<scene::Scene>;
 }
@@ -320,7 +322,9 @@ impl<B: Backend> Engine<B> {
                 self.stroking = false;
                 self.rest();
                 self.fresh_flow()?;
-                self.changed(Trigger::Settled)?;
+                let filled = if self.stale { None } else { Some(self.backend.filled()) };
+                let filled = self.check(filled.transpose())?.flatten();
+                self.changed_with(Trigger::Settled, filled)?;
             }
             Command::StrokeEnd => {}
             Command::RequestFull => self.want_full = true,
@@ -398,9 +402,9 @@ impl<B: Backend> Engine<B> {
 
     /// Zieht Abfluss, Seen und Höhenbänder nach Hieben nach.
     fn fresh_flow(&mut self) -> Sent {
-        if std::mem::take(&mut self.stale) {
+        if self.stale {
             let done = self.backend.recompute_flow();
-            self.check(done)?;
+            self.stale = self.check(done)?.is_none();
             self.state += 1;
         }
         Ok(())
@@ -425,12 +429,16 @@ impl<B: Backend> Engine<B> {
 
     /// Neuer Stand: schnelles Paket.
     fn changed(&mut self, trigger: Trigger) -> Sent {
+        self.changed_with(trigger, None)
+    }
+
+    fn changed_with(&mut self, trigger: Trigger, filled: Option<Arc<[f32]>>) -> Sent {
         self.state += 1;
         self.last = trigger;
         self.unsent = false;
         let heights = self.backend.heights();
         match self.check(heights)? {
-            Some(heights) => self.send(Packet::Fast { stamp: self.stamp(), trigger, heights }),
+            Some(heights) => self.send(Packet::Fast { stamp: self.stamp(), trigger, heights, filled }),
             None => Ok(()),
         }
     }

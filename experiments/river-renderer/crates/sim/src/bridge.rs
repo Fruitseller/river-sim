@@ -144,6 +144,11 @@ impl Backend for Bridge {
         self.world.field("sim_h").map(Arc::from).map_err(text)
     }
 
+    fn filled(&self) -> Result<Arc<[f32]>> {
+        // Quelle von `filled`, aber ohne `prepare_frame` lesbar.
+        self.world.field("sim_waterLevel").map(Arc::from).map_err(text)
+    }
+
     fn scene(&mut self) -> Result<Scene> {
         build_scene(&mut self.world)
     }

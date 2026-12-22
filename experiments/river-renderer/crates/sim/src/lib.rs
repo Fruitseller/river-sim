@@ -40,7 +40,8 @@ pub enum Command {
     /// Wirkt nur innerhalb eines Strichs. Neu und Laden beenden ihn: Hiebe, die
     /// noch der alten Welt galten, verfallen. Wartende Hiebe geben EIN `Fast`.
     Dab(Dab),
-    /// Abfluss neu (im Strich bleibt er alt), danach ein `Fast` mit [`Trigger::Settled`].
+    /// Abfluss neu (im Strich bleibt er alt), danach ein `Fast` mit [`Trigger::Settled`]
+    /// und dem neuen Seespiegel.
     StrokeEnd,
     /// Mehrere offene Anforderungen fallen zu EINER zusammen. Im Strich wartet sie
     /// auf dessen Ende.
@@ -119,8 +120,10 @@ pub enum Trigger {
 #[allow(clippy::large_enum_variant)]
 #[derive(Debug)]
 pub enum Packet {
-    /// Je Takt und je Pinsel-Nachzug. n×n, row-major, Sim-Höhe.
-    Fast { stamp: Stamp, trigger: Trigger, heights: Arc<[f32]> },
+    /// Je Takt und je Pinsel-Nachzug. n×n, row-major, Sim-Höhe. `filled` ist der
+    /// Seespiegel desselben Stands, bitgleich dem Feld `filled` im `Full`. Es kommt nur
+    /// mit dem `Fast` auf [`Command::StrokeEnd`], sonst `None`.
+    Fast { stamp: Stamp, trigger: Trigger, heights: Arc<[f32]>, filled: Option<Arc<[f32]>> },
     /// Alles aus EINEM Weltstand, auf [`Command::RequestFull`]. Außerdem ohne
     /// Anforderung das ERSTE Paket jeder Welt (Start, Neu, Laden).
     Full { stamp: Stamp, trigger: Trigger, scene: scene::Scene },

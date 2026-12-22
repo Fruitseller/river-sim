@@ -39,6 +39,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         "Laden (nur load)",
         "saved_grid_size (vor jedem Laden)",
         "recompute_flow",
+        "Seespiegel kopieren (Strichende)",
     ];
     let mut times: Vec<Vec<f64>> = vec![Vec::new(); names.len()];
     macro_rules! time {
@@ -60,6 +61,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         time!(0, world.step(years)?);
         std::hint::black_box(time!(1, world.field::<f32>("sim_h")?));
+        std::hint::black_box(time!(9, world.field::<f32>("sim_waterLevel")?));
         if tick % 5 == 0 && parts.contains('v') {
             // build_scene ruft prepare_frame selbst; der zweite Ruf kostet dann nichts.
             let whole = Instant::now();

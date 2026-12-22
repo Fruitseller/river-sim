@@ -61,6 +61,9 @@ impl Backend for Fake {
     fn heights(&self) -> Result<Arc<[f32]>> {
         Ok([self.height; 4].into())
     }
+    fn filled(&self) -> Result<Arc<[f32]>> {
+        Ok([self.height; 4].into())
+    }
     fn scene(&mut self) -> Result<Scene> {
         self.note("scene");
         let world = World {
@@ -158,8 +161,10 @@ fn a_stroke_only_sends_heights_until_it_ends() {
     (0..50).for_each(|_| worker.send(Command::Dab(DAB)));
     drop(gate);
     assert_eq!(short(&next(&mut worker)), "full Settled 0");
-    let Packet::Fast { trigger: Trigger::Stroke, heights, .. } = next(&mut worker) else { panic!("kein Strich") };
-    assert_eq!(heights[0], 50.0);
+    let Packet::Fast { trigger: Trigger::Stroke, heights, filled, .. } = next(&mut worker) else {
+        panic!("kein Strich")
+    };
+    assert_eq!((heights[0], filled), (50.0, None));
     // Kein Abfluss und kein volles Paket hält den Strich auf.
     worker.send(Command::RequestFull);
     quiet(&mut worker);

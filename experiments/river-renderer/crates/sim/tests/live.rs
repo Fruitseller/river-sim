@@ -119,6 +119,43 @@ fn full_packets_carry_the_birth_years_of_new_arms() {
     assert!(born.iter().all(|b| [f32::NEG_INFINITY, 0.0, 2000.0].contains(b)));
 }
 
+/// Ein Graben aus einem See den Abfluss hinab: das `Fast` am Strichende trägt den
+/// gesunkenen Spiegel, bitgleich dem vollen Paket danach und mit demselben Stempel.
+#[test]
+fn the_end_of_a_stroke_carries_the_new_water_level() {
+    let mut live = small();
+    let before = full(&mut live).1;
+    let at = &before.manifest.world;
+    let (old_h, old_filled) = (before.buffers["heights"].f32s().unwrap(), before.buffers["filled"].f32s().unwrap());
+    let depth = |k: usize| if old_filled[k] > at.sea_level + 0.01 { old_filled[k] - old_h[k] } else { 0.0 };
+    let lake = (0..old_h.len()).max_by(|a, b| depth(*a).total_cmp(&depth(*b))).unwrap();
+    assert!(depth(lake) > 0.01, "kein See in der Testwelt");
+
+    let receiver = before.buffers["sim_receiver"].bytes.as_chunks::<4>().0;
+    let trench = std::iter::successors(Some(lake), |k| usize::try_from(i32::from_le_bytes(receiver[*k])).ok());
+    live.send(Command::StrokeBegin);
+    for k in trench.take_while(|k| old_filled[*k] > at.sea_level) {
+        let world = |cell: usize, origin: f32| origin + cell as f32 * at.cell;
+        let (x, z) = (world(k % at.n, at.grid_origin[0]), world(k / at.n, at.grid_origin[1]));
+        let target = old_h[lake];
+        live.send(Command::Dab(Dab { tool: Tool::Flatten, x, z, radius: 2.0 * at.cell, strength: 50.0, target }));
+    }
+    live.send(Command::StrokeEnd);
+    live.send(Command::RequestFull);
+    let (stamp, filled) = loop {
+        match next(&mut live) {
+            Packet::Fast { stamp, trigger: Trigger::Settled, filled, .. } => break (stamp, filled.expect("Spiegel")),
+            Packet::Fast { filled, .. } => assert!(filled.is_none(), "Spiegel im Strich"),
+            other => panic!("{other:?}"),
+        }
+    };
+    let (after, scene) = full(&mut live);
+    assert_eq!(stamp, after);
+    let bytes: Vec<u8> = filled.iter().flat_map(|v| v.to_le_bytes()).collect();
+    assert!(bytes == scene.buffers["filled"].bytes, "Spiegel weicht vom vollen Paket ab");
+    assert!(filled[lake] < old_filled[lake] - 0.5 * depth(lake), "{} → {}", old_filled[lake], filled[lake]);
+}
+
 /// Laden bringt die Welt samt Seed und Jahr zurück; ein anderes Gitter wird abgelehnt.
 #[test]
 fn loading_makes_a_new_world_or_an_error() {

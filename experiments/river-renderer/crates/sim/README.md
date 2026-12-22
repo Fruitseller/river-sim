@@ -18,6 +18,36 @@ Fingerabdruck) und `deltas.md` (Unterschiede je Feld). Gerechnet im Takt des
 Zeitraffers. `water`, `protect` und `forest` hängen an der Vorgeschichte der Frames
 (`crates/simbridge/README.md`): dieselbe Folge entsteht nur mit denselben Schaltern. Schalter im Kopf von `examples/record.rs`.
 
+## Strichende: Höhe und Seespiegel
+
+Nach `Command::StrokeEnd` rechnet der Thread den Abfluss neu und schickt sofort, vor jedem
+vollen Paket:
+
+```rust
+Packet::Fast { stamp, trigger: Trigger::Settled, heights, filled: Some(filled) }
+```
+
+- `filled`: `Arc<[f32]>`, n×n, row-major, Sim-Höhe wie `heights`. Bitgleich dem Feld
+  `filled` im vollen Paket desselben Stands (gleicher `stamp.state`). Trocken heißt
+  `filled == heights` (in flachen Senken bis 0,0001 darüber), sonst ist die Differenz
+  die Wassertiefe. Unter dem Gelände liegt er hier nie, im vollen Paket des Zeitraffers
+  schon.
+- `None` in jedem anderen `Fast` (Strich, Zeitraffer, Sprung), auch in anderen mit
+  `Settled`. Im Strich ist der Spiegel veraltet, dort bleibt es bei der Näherung.
+  `None` am Strichende heißt: Der Nachzug ist gescheitert, davor kam ein `Packet::Error`.
+- **Das Fenster nicht aus `filled ≠ alt` bilden.** Im Zeitraffer hinkt der Spiegel dem
+  Gelände nach, der Nachzug holt ihn auf der GANZEN Karte ein. Gemessen (n = 720, Seed
+  1337, nach 600 und 1200 Jahren zu 15): 95 % der Zellen ändern sich, 3 % um mehr als
+  0,001, rund 500 bis 700 Zellen um mehr als 0,01, auch ganz ohne Hieb. Ohne Zeitraffer davor
+  nur die Zellen am Pinsel. Also: Fenster um die geänderten HÖHEN, erweitert um den See,
+  der daran hängt; den Rest bringt das volle Paket.
+- Das volle Paket kommt wie bisher nur auf `RequestFull`.
+- Wer nur die Höhe liest, schreibt `Packet::Fast { stamp, trigger, heights, .. }`. Wer
+  selbst welche baut (Attrappe), setzt `filled: None` bzw. am Strichende `Some`.
+
+Kosten: 0,8 ms für das zusätzliche Kopieren (VM, Median aus 101, p95 1,1), 2,1 MB. Auf dem
+Mac nicht gemessen; die gleich große Höhe kostet dort 0,3 ms.
+
 ## Der Sprung alle 1000 Jahre
 
 Der Mäandergürtel koppelt alle 1000 Jahre in EINEM Schritt neu ans Flussnetz
@@ -63,6 +93,12 @@ Godot lässt neue Arme über 180 Sim-Jahre einwachsen und verlassene über 150 v
 Nach dem Laden eines Stands läuft der Takt weiter, der Übertrag steht im Spielstand. Ein
 Pinselstrich, der einen Lauf zerstört, zieht die nächste Kopplung auf den nächsten Schritt
 vor.
+
+## Offen
+
+Sobald dieser Zweig `main` ab `e4eadd7d` enthält (Eis-Fix, PR #346): `#[ignore]` von
+`brushing_after_load_equals_brushing_without_load` in `crates/simbridge/tests/check_state.rs`
+entfernen und diesen Abschnitt löschen.
 
 ## Was ein neuer Weltstand auf der CPU kostet
 
