@@ -479,16 +479,14 @@ fn swap_frames(scene: &dyn Fn(f32) -> scene::Scene, sets: &[&str], what: &str, f
         }
         if k == 0 {
             println!("{what}, Tausch-Bild: {moved} von {change} Punkten springen");
-            // Der Rest liegt an steilen Kanten der neuen Form, wo Karte und Bild den Fels
-            // verschieden fein sehen (gemessen 22 % statt 100 % ohne das Gleiten).
-            assert!(moved * 3 < change, "{what}: im Tausch-Bild springen {moved} von {change} Punkten");
+            assert!(moved * 20 < change, "{what}: im Tausch-Bild springen {moved} von {change} Punkten");
         }
         most = most.max((moved, k));
         last = now;
     }
     drop(retired);
     println!("{what}, danach höchstens {} in Bild {}; am Ende {} neben dem eigenen", most.0, most.1, jump(&last, &own));
-    assert!(most.0 * 3 < change, "{what}: in Bild {} springen {} von {change} Punkten", most.1, most.0);
+    assert!(most.0 * 6 < change, "{what}: in Bild {} springen {} von {change} Punkten", most.1, most.0);
     assert!(jump(&last, &own) * 20 < change, "{what}: am Ende {} Punkte neben dem eigenen Stand", jump(&last, &own));
 }
 
