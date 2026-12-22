@@ -17,6 +17,34 @@ use std::path::{Path, PathBuf};
 pub use error::SceneError;
 pub use manifest::{Camera, Light, Manifest, MeshDesc, World};
 
+static RESERVED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// So viele Kerne lassen die Rechnungen dieser Crate ab jetzt frei. Das Spiel baut neue
+/// Stände, während es zeichnet; auf allen Kernen stockte dabei das Bild.
+pub fn reserve_cores(count: usize) {
+    RESERVED.store(count, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Stuft den eigenen Faden zurück (macOS: QoS „utility"), wenn nebenher gezeichnet wird. Jeder
+/// Faden einer Rechnung ruft das selbst: Die Stufe vererbt sich nicht verlässlich.
+pub fn step_back() {
+    #[cfg(target_os = "macos")]
+    if RESERVED.load(std::sync::atomic::Ordering::Relaxed) > 0 {
+        unsafe extern "C" {
+            fn pthread_set_qos_class_self_np(class: u32, relative: i32) -> i32;
+        }
+        const UTILITY: u32 = 0x11;
+        // SAFETY: betrifft nur den eigenen Faden; ein Fehler lässt ihn, wie er ist.
+        unsafe { pthread_set_qos_class_self_np(UTILITY, 0) };
+    }
+}
+
+/// Fäden für eine parallele Rechnung.
+pub(crate) fn threads() -> usize {
+    let all = std::thread::available_parallelism().map_or(4, |n| n.get());
+    all.saturating_sub(RESERVED.load(std::sync::atomic::Ordering::Relaxed)).max(1)
+}
+
 /// Die einzige Formatversion, die dieser Loader kennt.
 pub const FORMAT: &str = "river-sim-scene";
 pub const VERSION: u32 = 1;

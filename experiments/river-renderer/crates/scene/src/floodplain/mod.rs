@@ -381,10 +381,11 @@ fn median(mut v: Vec<f32>) -> Option<f32> {
 /// Aufteilung ab. Wer fertig ist, holt sich den nächsten Block: Bänke füllen nur einen
 /// kleinen Teil des Rasters, feste Anteile ließen die meisten Kerne warten.
 fn par_map<T: Send>(count: usize, f: impl Fn(usize) -> T + Sync) -> Vec<T> {
-    let threads = std::thread::available_parallelism().map_or(4, |v| v.get());
+    let threads = crate::threads();
     let block = count.div_ceil(16 * threads).max(1);
     let next = AtomicUsize::new(0);
     let work = || {
+        crate::step_back();
         let mut out = Vec::new();
         loop {
             let start = next.fetch_add(block, Ordering::Relaxed);

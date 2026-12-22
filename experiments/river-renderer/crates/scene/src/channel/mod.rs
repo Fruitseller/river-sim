@@ -218,7 +218,10 @@ pub fn fields_with_floodplain(scene: &Scene, params: &Params) -> Result<(WaterFi
     let past = Past::new(scene, &input, &rivers)?;
     let arms = past.arms.clone();
     Ok(std::thread::scope(|scope| {
-        let aue = scope.spawn(|| crate::floodplain::fields_from(&input, &rivers, past));
+        let aue = scope.spawn(|| {
+            crate::step_back();
+            crate::floodplain::fields_from(&input, &rivers, past)
+        });
         // `add_arms` nimmt dem Stillwasser Flächen weg, die die Aue daneben noch liest.
         let (mut input, mut rivers) = (input.clone(), rivers.clone());
         add_arms(&mut input, &quality, &mut rivers, &arms);

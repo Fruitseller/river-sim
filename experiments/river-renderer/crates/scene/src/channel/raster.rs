@@ -113,7 +113,7 @@ pub(super) fn rasterize(input: &Input, quality: &Quality, rivers: &[Vec<Station>
     }
 
     let next = AtomicUsize::new(0);
-    let threads = std::thread::available_parallelism().map_or(4, |v| v.get());
+    let threads = crate::threads();
     let tile = |t: usize| {
         let (ti, tj) = (t % tiles, t / tiles);
         let at = |i: usize, j: usize| [corner[0] + (i as f32 + 0.5) * texel, corner[1] + (j as f32 + 0.5) * texel];
@@ -195,6 +195,7 @@ pub(super) fn rasterize(input: &Input, quality: &Quality, rivers: &[Vec<Station>
         let work: Vec<_> = (0..threads)
             .map(|_| {
                 scope.spawn(|| {
+                    crate::step_back();
                     let mut out = Vec::new();
                     loop {
                         let t = next.fetch_add(1, Ordering::Relaxed);
