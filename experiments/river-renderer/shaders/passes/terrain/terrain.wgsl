@@ -182,11 +182,14 @@ fn fs_main(in: VsOut) -> GBufferOut {
             let f = rock_fracture(in.world, 1.3 * px, massive);
             broken = vec4<f32>(f.slope, 1.15 * (1.0 + 0.50 * f.tone) * (1.0 - 0.35 * f.edge) * (1.0 + 0.30 * f.depth));
         }
-        albedo *= mix(vec3<f32>(1.0), g.albedo, 0.85 * w.r);
-        albedo *= mix(1.0, broken.w, w.r);
+        // Bruch und Korn nur, solange eine Bruchfläche gut zwanzig Bildpunkte misst. Darunter
+        // läse sich das Muster als Knitter; fern tragen Pfeiler und Bänke die Wand.
+        let fine = w.r * mix(0.35, 1.0, 1.0 - smoothstep(0.010, 0.030, px));
+        albedo *= mix(vec3<f32>(1.0), g.albedo, 0.85 * fine);
+        albedo *= mix(1.0, broken.w, fine);
         // Versatz nach außen: die Normale kippt gegen die Ableitung.
         let tilt = g.bump - broken.xyz;
-        n = normalize(n + (tilt - n * dot(tilt, n)) * w.r);
+        n = normalize(n + (tilt - n * dot(tilt, n)) * fine);
     }
 
     // Rasen und Schutt ebenso, wo das Relief zu grob oder gestreckt ist. Kies und Sand
