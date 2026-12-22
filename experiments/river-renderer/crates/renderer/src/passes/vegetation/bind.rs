@@ -115,7 +115,17 @@ pub fn world_texture(
     format: wgpu::TextureFormat,
     usage: wgpu::TextureUsages,
 ) -> wgpu::Texture {
-    device.texture(&wgpu::TextureDescriptor {
+    device.texture(&world_texture_desc(label, size, mips, format, usage))
+}
+
+pub fn world_texture_desc(
+    label: &str,
+    size: u32,
+    mips: u32,
+    format: wgpu::TextureFormat,
+    usage: wgpu::TextureUsages,
+) -> wgpu::TextureDescriptor<'_> {
+    wgpu::TextureDescriptor {
         label: Some(label),
         size: wgpu::Extent3d { width: size, height: size, depth_or_array_layers: 1 },
         mip_level_count: mips,
@@ -125,5 +135,5 @@ pub fn world_texture(
         usage: usage | wgpu::TextureUsages::TEXTURE_BINDING,
         view_formats: &[],
         texture_binding_view_dimension: None,
-    })
+    }
 }

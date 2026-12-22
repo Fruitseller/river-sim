@@ -11,7 +11,7 @@ use wgpu::BufferUsages as U;
 use wgpu::TextureFormat as F;
 use wgpu::TextureUsages as T;
 
-use super::bind::{Kept, Recipe, Slot, group, world_texture};
+use super::bind::{Kept, Recipe, Slot, group, world_texture, world_texture_desc};
 use super::library::Library;
 use crate::fields::{Field, world_rect};
 use crate::frame::{self, FrameCtx, PassInit};
@@ -87,8 +87,12 @@ impl Plants {
             |label: &str, format, usage| Field::new(world_texture(device, label, SITE_RES, 1, format, usage), rect);
         let shore = field("veg_shore", F::Rgba16Float, T::STORAGE_BINDING);
         let shore_tmp = field("veg shore tmp", F::Rgba16Float, T::STORAGE_BINDING);
-        let site = field("veg_site", F::Rgba8Unorm, T::STORAGE_BINDING | T::COPY_SRC);
-        let ground = field("veg_ground", F::Rgba8Unorm, T::STORAGE_BINDING | T::COPY_SRC);
+        // Eigene: Der nächste Stand liest sie, während er seine schreibt (`FloraCarry`).
+        let kept = |label: &str| {
+            let desc = world_texture_desc(label, SITE_RES, 1, F::Rgba8Unorm, T::STORAGE_BINDING | T::COPY_SRC);
+            Field::new(device.texture_own(&desc), rect)
+        };
+        let (site, ground) = (kept("veg_site"), kept("veg_ground"));
 
         let storage = |label, size, extra| {
             device.buffer(&wgpu::BufferDescriptor {
@@ -119,7 +123,7 @@ impl Plants {
         });
 
         let memory = |m: Memory| {
-            device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            device.buffer_with(&wgpu::util::BufferInitDescriptor {
                 label: Some("veg memory"),
                 contents: bytemuck::bytes_of(&m),
                 usage: U::UNIFORM,
