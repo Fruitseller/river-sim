@@ -6,7 +6,7 @@
 //! nachläuft, liegt die Ursache eines Hängers oft im Bild DAVOR: Die Zeile nennt
 //! deshalb GPU-Zeiten und Ereignisse der letzten drei Bilder.
 
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 use std::fs::File;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -49,6 +49,10 @@ pub struct Journal {
     slow: VecDeque<u64>,
     bundle: Vec<f64>,
     bundle_since: Instant,
+    /// Summe der GPU-Zeiten je Pass und Zahl der gemessenen Bilder im Bündel.
+    bundle_gpu: (FrameTimes, u32),
+    /// Ereignisse im Bündel, nach ihrem Text vor der ersten Zahl oder Klammer.
+    bundle_events: BTreeMap<String, u32>,
     all: Vec<f64>,
 }
 
@@ -67,6 +71,8 @@ impl Journal {
             slow: VecDeque::new(),
             bundle: Vec::new(),
             bundle_since: now,
+            bundle_gpu: Default::default(),
+            bundle_events: BTreeMap::new(),
             all: Vec::new(),
         };
         if let Err(e) = j.reopen() {
@@ -125,6 +131,14 @@ impl Journal {
 
     pub fn gpu(&mut self, times: Vec<(u64, FrameTimes)>) {
         for (serial, t) in times {
+            let (sums, frames) = &mut self.bundle_gpu;
+            *frames += 1;
+            for (name, ms) in &t {
+                match sums.iter_mut().find(|(n, _)| n == name) {
+                    Some((_, sum)) => *sum += ms,
+                    None => sums.push((name, *ms)),
+                }
+            }
             if let Some(f) = self.past.iter_mut().find(|f| f.serial == Some(serial)) {
                 f.gpu = Some(t);
             }
@@ -149,6 +163,10 @@ impl Journal {
     fn finish(&mut self, gap: f64, now: Instant) {
         self.count += 1;
         let frame = Frame { number: self.count, gap, ..std::mem::take(&mut self.current) };
+        for e in &frame.events {
+            let kind = e.split(|c: char| c.is_ascii_digit() || c == '(').next().unwrap_or(e).trim_end();
+            *self.bundle_events.entry(kind.into()).or_default() += 1;
+        }
         self.past.push_back(frame);
         self.past.truncate_front(PATIENCE + BEFORE + 2);
         self.bundle.push(gap);
@@ -168,7 +186,19 @@ impl Journal {
             self.report(n);
         }
         if now - self.bundle_since >= COLLECT {
-            let line = format!("SAMMEL {}", describe(&mut std::mem::take(&mut self.bundle)));
+            let mut line = format!("SAMMEL {}", describe(&mut std::mem::take(&mut self.bundle)));
+            let (mut gpu, frames) = std::mem::take(&mut self.bundle_gpu);
+            if let Some((_, total)) = gpu.iter().find(|(n, _)| *n == "gesamt").copied() {
+                gpu.retain(|(n, _)| *n != "gesamt");
+                let mean = 1.0 / frames as f64;
+                gpu.iter_mut().for_each(|(_, sum)| *sum *= mean);
+                line += &format!(" | GPU im Mittel {:.1} ms: {}", total * mean, top(&gpu));
+            }
+            let events = std::mem::take(&mut self.bundle_events);
+            if !events.is_empty() {
+                let events: Vec<_> = events.iter().map(|(name, n)| format!("{n}× {name}")).collect();
+                line += &format!(" | Ereignisse {}", events.join(", "));
+            }
             self.write(&line);
             self.bundle_since = now;
         }
@@ -234,11 +264,11 @@ fn slow_line<'a>(frames: impl Iterator<Item = &'a Frame> + Clone) -> String {
     line
 }
 
-/// Die größten fünf Posten ab 0,5 ms.
+/// Die größten sieben Posten ab 0,5 ms.
 fn top(items: &[(&'static str, f64)]) -> String {
     let mut v: Vec<_> = items.iter().filter(|i| i.1 >= 0.5).collect();
     v.sort_by(|a, b| b.1.total_cmp(&a.1));
-    v.iter().take(5).map(|(name, t)| format!("{name} {t:.0}")).collect::<Vec<_>>().join(", ")
+    v.iter().take(7).map(|(name, t)| format!("{name} {t:.1}")).collect::<Vec<_>>().join(", ")
 }
 
 /// Anzahl, Median, p95, Maximum, Bilder über 33 und 50 ms.
@@ -317,7 +347,9 @@ mod tests {
         std::fs::remove_file(path).unwrap();
         let slow: Vec<_> = text.lines().filter(|l| l.contains("LANGSAM")).collect();
         assert_eq!(slow.len(), 1, "{text}");
-        for part in ["Bild 2: 1804 ms", "Warten 1800", "[1: 1800 ms: water/sim 1790]", "[1: Strömung neu gestartet]"] {
+        for part in
+            ["Bild 2: 1804 ms", "Warten 1800.0", "[1: 1800 ms: water/sim 1790.0]", "[1: Strömung neu gestartet]"]
+        {
             assert!(slow[0].contains(part), "{part} fehlt in {}", slow[0]);
         }
         assert!(text.contains("ENDE 3 Bilder"));

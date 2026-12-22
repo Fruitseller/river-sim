@@ -42,7 +42,8 @@ die vorige bleibt als `frames.1.log`. Zeilen:
 - `LANGSAM`: jedes Bild über 50 ms mit CPU-Abschnitten, GPU-Pässen und Ereignissen. GPU und
   Ereignisse auch der zwei Bilder davor, weil die GPU nachläuft: Wer lange auf die
   Bildfläche wartet, wartet auf ein früheres Bild.
-- `SAMMEL`: alle 5 s Median, p95, Maximum und die Zahl langer Bilder.
+- `SAMMEL`: alle 5 s Median, p95, Maximum, die Zahl langer Bilder, die mittlere GPU-Zeit je Pass
+  und wie oft welches Ereignis vorkam.
 - `Übernahme`: Dauer im Worker je Abschnitt, Tausch, erstes Bild.
 - `START`, `PHASE`, `FEHLER`, `ENDE`.
 
