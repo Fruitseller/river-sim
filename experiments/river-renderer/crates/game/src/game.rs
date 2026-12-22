@@ -30,8 +30,11 @@ const MAX_DROPPED: u32 = 2;
 const SLICE_MS: f32 = 6.0;
 /// So lange (s) gleitet ein neuer Stand nach einem Strich aus dem alten hervor.
 const SETTLE: f32 = 1.0;
-/// So viele Bilder nach einem Tausch gehören dem Licht, das den neuen Stand nachzieht.
-const LIGHT_FRAMES: u32 = 14;
+/// So viele Bilder nach einem Tausch gehören dem Licht, das den neuen Stand nachzieht:
+/// 14 bei der Vorgabe 4 von `light_budget` (ms je Bild), mehr bei kleinerem Budget.
+fn light_frames(budget: f32) -> u32 {
+    2 + (48.0 / budget.max(1.0)).ceil() as u32
+}
 /// Größter Zeitschritt der Bewegungen (s). Die Strömungssimulation läuft bei Lücken ab
 /// 1 s neu ein; ungekappt zöge ein Ruck damit den nächsten nach sich.
 const MAX_DT: f32 = 0.1;
@@ -559,7 +562,8 @@ impl Game {
     /// Während der Pinsel gehalten wird, zeigt `V` die Form; was jetzt entsteht, hat der
     /// Strich schon überholt.
     fn advance_next(&mut self, camera: &renderer::Camera) {
-        if self.stroke || self.since_swap <= LIGHT_FRAMES {
+        let budget = self.shown.as_ref().map_or(0.0, |s| s.renderer.switches.get("light_budget"));
+        if self.stroke || self.since_swap <= light_frames(budget) {
             return;
         }
         let Some(mut b) = self.ready.take() else { return };
