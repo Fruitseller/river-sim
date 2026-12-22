@@ -1103,7 +1103,7 @@ fn fs_main(in: FullscreenOut) -> Out {
         sun *= mix(1.0, min(sea_cumulus_sun(e) / max(cumulus_sun_transmit(e), 0.05), 6.0), at_sea);
     }
     if (falling > 0.0 && sw_on(SW_SUN)) {
-        let soft = 0.5 * (sun_visibility_lod(e, 3.5) + sun_visibility_lod(e, 5.0)) * cloud_sun_transmit(e);
+        let soft = then_sun(0.5 * (sun_visibility_lod(e, 3.5) + sun_visibility_lod(e, 5.0)), e.xz, 1.0) * cloud_sun_transmit(e);
         sun = mix(sun, soft, falling);
     }
     var body_sun = sun;
@@ -1191,7 +1191,7 @@ fn fs_main(in: FullscreenOut) -> Out {
         // Wasser streut seitlich: Schatten der Berge haben auf dem Schelf keine
         // Kante. Der Grund im Bild ist hart beleuchtet, das Verhältnis der weichen
         // zur harten Beleuchtung gleicht das aus.
-        let soft = 0.5 * (sun_visibility_lod(e, 5.0) + sun_visibility_lod(e, 6.5)) * sea_cumulus_sun(e) * shower_sun(e);
+        let soft = then_sun(0.5 * (sun_visibility_lod(e, 5.0) + sun_visibility_lod(e, 6.5)), e.xz, 1.0) * sea_cumulus_sun(e) * shower_sun(e);
         let flat_up = vec3<f32>(0.0, 1.0, 0.0);
         let ratio = water_light(e, flat_up, soft) / max(water_light(e, flat_up, sun), vec3<f32>(1e-4));
         let deep_enough = at_sea * smoothstep(0.02, 0.35, column) * select(0.0, 1.0, sw_on(SW_SUN));
