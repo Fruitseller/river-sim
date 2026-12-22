@@ -194,6 +194,26 @@ impl Taken {
     }
 }
 
+/// Strecke, auf der ein Lauf vor seiner Einmündung um `drop` auf deren Spiegel fällt. `above`: je
+/// Punkt Abstand zur Einmündung und Höhe des eigenen Spiegels über ihrem.
+fn ramp(drop: f32, above: impl Iterator<Item = (f32, f32)> + Clone, discharge: f32) -> f32 {
+    const SHORT: f32 = 0.8;
+    // In der Ebene ein langer Übergang: auf kurzer Strecke wäre schon ein kleiner
+    // Unterschied der Spiegel eine Schnelle. Ein steiler Seitenbach behält seine Stufe.
+    let mut ramp = lerp((9.0 * drop).clamp(SHORT, 4.5), SHORT, smoothstep(0.4, 0.9, drop));
+    // Liegt das Land bis kurz vor die Einmündung hoch, etwa am Hals einer durchgebrochenen
+    // Schleife, bleibt ein Fluss oben und fällt erst dort: Sonst läge er im Graben, vom nahen
+    // Ufer verdeckt.
+    let cut = |ramp: f32| {
+        let far = above.clone().filter(|v| v.0 > SHORT);
+        far.map(|(left, high)| high * (1.0 - smoothstep(0.0, ramp, left))).fold(0.0, f32::max)
+    };
+    while discharge > 5000.0 && ramp > SHORT && cut(ramp) > 0.1 {
+        ramp = (0.9 * ramp).max(SHORT);
+    }
+    ramp
+}
+
 /// Spiegel stromab nicht steigend (Pool Adjacent Violators): Buckel der Sohle
 /// werden zu ebenem Wasser vor einer Stufe, echte Stufen bleiben.
 pub fn monotone_downstream(h: &[f32]) -> Vec<f32> {
@@ -353,11 +373,9 @@ fn river(input: &Input, quality: &Quality, line: &Line, rivers: &[Vec<Station>])
     let total = s;
     if let Some(j) = &joint {
         let reach = j.half[0].max(j.half[1]) + 0.1;
-        // In der Ebene ein langer Übergang: auf kurzer Strecke wäre schon ein kleiner
-        // Unterschied der Spiegel eine Schnelle. Ein steiler Seitenbach behält seine Stufe.
         let up = (0..m).rev().find(|&i| total - out[i].s > reach + 2.0).map_or(j.level, |i| level[i]);
-        let drop = (up - j.level).max(0.0);
-        let ramp = lerp((9.0 * drop).clamp(0.8, 4.5), 0.8, smoothstep(0.4, 0.9, drop));
+        let above = (0..m).map(|i| (total - out[i].s - reach, level[i] - j.level));
+        let ramp = ramp((up - j.level).max(0.0), above, q[m - 1]);
         for i in 0..m {
             let t = smoothstep(reach, reach + ramp, total - out[i].s);
             level[i] = lerp(j.level, level[i].max(j.level), t);
@@ -527,4 +545,18 @@ fn plunge_pools(river: &mut [Station]) {
 /// geprüft): ∝ √Q nach Leopold/Maddock, gedeckelt.
 pub fn width_cells(q: f32) -> f32 {
     (0.0894 * q.max(0.0).sqrt()).min(WIDTH_CAP_CELLS)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ramp;
+
+    #[test]
+    fn a_river_stays_up_on_the_neck_of_a_loop_and_falls_at_its_end() {
+        let points = |high: fn(f32) -> f32| (0..60).map(move |i| (0.1 * i as f32, high(0.1 * i as f32)));
+        let long = 9.0 * 0.35;
+        assert!(ramp(0.35, points(|_| 0.35), 15000.0) < 1.4, "Graben durch den Hals");
+        assert_eq!(ramp(0.35, points(|left| 0.05 * left), 15000.0), long, "fällt mit dem Land");
+        assert_eq!(ramp(0.35, points(|_| 0.35), 1200.0), long, "Bäche wie bisher");
+    }
 }
