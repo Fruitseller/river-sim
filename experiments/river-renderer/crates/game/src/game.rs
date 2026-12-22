@@ -255,11 +255,6 @@ impl Game {
         self.running
     }
 
-    /// Jahr der Simulation, nicht des gezeigten Stands.
-    pub fn year(&self) -> f64 {
-        self.latest.map_or(0.0, |l| l.year)
-    }
-
     /// Gezeigtes Jahr, im Zeitraffer hinter der Simulation.
     pub fn shown_year(&self) -> f64 {
         self.shown.as_ref().map_or(0.0, |s| s.clock.now())

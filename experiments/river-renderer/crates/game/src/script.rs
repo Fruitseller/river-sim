@@ -70,7 +70,7 @@ enum Until {
     Ready,
     /// Sekunden.
     After(f32),
-    /// So viele Jahre seit Beginn der Phase.
+    /// So viele gezeigte Jahre seit Beginn der Phase; die Simulation ist weiter.
     Years(f64),
     /// Diese Welt ist da (steigt bei Neu und Laden).
     World(u32),
@@ -290,7 +290,7 @@ impl Script {
         let over = match p.until {
             Until::Ready => game.ready(),
             Until::After(s) => self.since.elapsed().as_secs_f32() >= s,
-            Until::Years(y) => game.year() >= self.year + y,
+            Until::Years(y) => game.shown_year() >= self.year + y,
             Until::World(w) => game.world() >= w,
             Until::Settled => game.settled(),
         };
@@ -361,14 +361,14 @@ impl Script {
                 game.height_at(*at),
                 100.0 * moved as f32 / n,
                 sum / n,
-                game.year()
+                game.shown_year()
             );
             eprintln!("{:>22}  {line}", "");
             game.journal.write(&line);
         }
         self.at += 1;
         self.since = Instant::now();
-        self.year = game.year();
+        self.year = game.shown_year();
     }
 
     fn enter(&mut self, game: &mut Game, size: [u32; 2]) {

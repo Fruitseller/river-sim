@@ -192,13 +192,13 @@ pub const CASES: &[Case] = &[
         name: "Leertaste an",
         seconds: 1.5,
         send: |i| i.key(49, " "),
-        check: |g, _| verdict(g.running(), format!("Zeitraffer {}, Jahr {:.0}", g.running(), g.year())),
+        check: |g, _| verdict(g.running(), format!("Zeitraffer {}, Jahr {:.0}", g.running(), g.shown_year())),
     },
     Case {
         name: "Leertaste aus",
         seconds: 0.5,
         send: |i| i.key(49, " "),
-        check: |g, _| verdict(!g.running(), format!("Zeitraffer {}, Jahr {:.0}", g.running(), g.year())),
+        check: |g, _| verdict(!g.running(), format!("Zeitraffer {}, Jahr {:.0}", g.running(), g.shown_year())),
     },
 ];
 
