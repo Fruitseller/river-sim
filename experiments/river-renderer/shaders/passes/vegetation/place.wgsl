@@ -137,7 +137,7 @@ fn cs_candidates(@builtin(global_invocation_id) id: vec3<u32>) {
     let tier = mix(mix(0.76, 1.10, smoothstep(0.36, 0.90, s.b)), floodplain_height(aue) / max(hull.top, 0.2), aue.on);
     let spread = select(0.74 + 0.52 * t.z, 0.62 + 0.70 * t.z, species <= SP_PINE || plain);
     let grown = TREE_SIZE * sw(SW_VEG_SIZE) * s.a * tier * low_bank * mix(0.88, 1.10, g.a) * spread;
-    let scale = min(grown, min(river_cap(xz), arm_cap(aue)) / max(hull.top, 0.3));
+    let scale = min(grown, min(river_cap(xz), arm_cap(aue, t.z)) / max(hull.top, 0.3));
     // Breite Kronen: aus der Ferne zählt das Dach, nicht der Stamm.
     let broad = species == SP_BEECH || species == SP_MAPLE || species == SP_OAK;
     var width = select(1.06, 1.12, broad) * (0.80 + 0.4 * t.w);
@@ -355,7 +355,7 @@ fn cs_under(@builtin(global_invocation_id) id: vec3<u32>) {
         scale = 0.30;
     }
     let mesh = flora_mesh(species, stage, min(u32(t.y * f32(FLORA_VARIANTS)), FLORA_VARIANTS - 1u));
-    let size = min(scale * sw(SW_VEG_SIZE) * mix(0.6, 1.0, s.a) * (0.65 + 0.7 * t.z), min(river_cap(xz), arm_cap(aue)) / max(hulls[mesh].top, 0.2));
+    let size = min(scale * sw(SW_VEG_SIZE) * mix(0.6, 1.0, s.a) * (0.65 + 0.7 * t.z), min(river_cap(xz), arm_cap(aue, t.w)) / max(hulls[mesh].top, 0.2));
     // Dickicht der Aue: ausladend, damit es schließt statt Punkte zu setzen.
     append(Plant(on_ground(xz), size, pack_bits(mesh, r.w, select(select(1.05, 1.40, aue.on > 0.5), 1.15, fill), t.x),
         0.55 + 0.45 * q.w, toned(tint_of(xz, hash4(c, 350u), g.a, species, s.r), select(vec3<f32>(1.0), floodplain_tone(aue), species != SP_SHRUB)),
@@ -439,7 +439,7 @@ fn cs_thickets(@builtin(global_invocation_id) id: vec3<u32>) {
     var width = 0.9 + 0.3 * q.y;
     if (aue.on > 0.5) {
         // So hoch wie die Büsche, die der Körper vertritt (cs_under), bei gleicher Breite.
-        let tall = TREE_SIZE * sw(SW_VEG_SIZE) * scrub_height(aue) * (0.75 + 0.5 * q.w) / hulls[mesh].top;
+        let tall = min(TREE_SIZE * sw(SW_VEG_SIZE) * scrub_height(aue) * (0.75 + 0.5 * q.w), arm_cap(aue, q.w)) / hulls[mesh].top;
         width = clamp(width * scale / tall, 0.5, 1.5);
         scale = tall;
     }

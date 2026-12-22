@@ -61,7 +61,7 @@ fn floodplain_at(xz: vec2<f32>, spacing: f32) -> Floodplain {
     f.lift = lead * a.line + 0.8 * broad + 0.35 * small;
     f.bed = a.on * smoothstep(0.0, 0.2, a.oxbow);
     f.q = a.oxq;
-    f.rim = a.on * smoothstep(0.92, 1.05, a.oxq) * (1.0 - smoothstep(1.55, 1.85, a.oxq));
+    f.rim = a.on * smoothstep(0.92, 1.05, a.oxq) * (1.0 - smoothstep(1.34, 1.60, a.oxq));
     f.steep = smoothstep(-0.25, 0.25, a.oxbank);
     f.fill = a.fill;
     return f;
@@ -104,8 +104,9 @@ fn scrub_height(f: Floodplain) -> f32 {
 
 // Höchste Pflanze am Altarm (Welt), wie `river_cap` am Fluss: höhere Bäume deckten das Bett
 // im Schrägblick zu, und gerade die Sichel soll man sehen. Eine halbe Breite ist ~0,5 Welt.
-fn arm_cap(f: Floodplain) -> f32 {
-    return mix(9.0, 0.13 + 0.22 * max(f.q - 1.0, 0.0), f.on * smoothstep(2.5, 2.2, f.q));
+// `v` je Pflanze: bei gleichem Deckel für alle stünde der Saum als glatt geschorene Fläche da.
+fn arm_cap(f: Floodplain, v: f32) -> f32 {
+    return mix(9.0, (0.13 + 0.22 * max(f.q - 1.0, 0.0)) * (0.60 + 0.65 * v), f.on * smoothstep(2.5, 2.2, f.q));
 }
 
 // Farbe über die Art hinaus. Weiden silbergrau und entsättigt, Weichholz frisch und hell,

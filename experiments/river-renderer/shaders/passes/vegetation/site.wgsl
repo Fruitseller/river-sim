@@ -218,7 +218,8 @@ fn cs_site(@builtin(global_invocation_id) id: vec3<u32>) {
     let young_bank = max(smoothstep(0.80, 0.90, aue.stage), stand) * (1.0 - ripe);
     let scrub = young_bank * smoothstep(-0.02, 0.02, aue.lift - mix(0.45, -0.46, stand));
     let hedge = ripe * smoothstep(0.54, 0.58, aue.lift);
-    let bank = aue.rim * mix(0.10, 1.0, aue.steep) * smoothstep(0.24, 0.28, veg_fbm(xz * 1.7, 197u));
+    // Der Saum ist lückig: Gruppen von wenigen Weiden, dazwischen Kraut und Blick aufs Wasser.
+    let bank = aue.rim * mix(0.10, 1.0, aue.steep) * smoothstep(0.46, 0.54, veg_fbm(xz * 2.4, 197u));
     let on_aue = 0.80 * max(max(scrub, hedge) * (1.0 - aue.bed), bank) * (1.0 - edge_line) * (1.0 - smoothstep(0.35, 0.75, surf.g));
     shrubs = mix(shrubs, on_aue, aue.on);
     shrubs *= clear_of_rock * smoothstep(0.02, 0.06, min(water.r, water.g)) * (1.0 - beach) * smoothstep(0.0, 0.02, water.b);
