@@ -318,6 +318,38 @@ impl Game {
         self.source.send(Command::Rate(if on { SPEEDS[self.speed] } else { 0.0 }));
     }
 
+    /// Tempo aus `SPEEDS`, das `rate` am nächsten liegt.
+    pub fn set_speed(&mut self, rate: f64) {
+        let off = |k: &usize| (SPEEDS[*k] - rate).abs();
+        self.speed = (0..SPEEDS.len()).min_by(|a, b| off(a).total_cmp(&off(b))).unwrap_or(0);
+        self.set_running(self.running);
+    }
+
+    /// Wie weit das letzte Bild vom vorigen Stand zum gezeigten geglitten ist (`frame.settle.x`).
+    pub fn glided(&self) -> f32 {
+        self.shown.as_ref().map_or(1.0, |s| s.renderer.frame_uniforms().settle.x)
+    }
+
+    /// Wird gerade gepinselt?
+    pub fn stroking(&self) -> bool {
+        self.stroke
+    }
+
+    /// Himmel, Land oder Wasser je Ausgabe-Pixel des letzten Bilds (`tick.rs`). Wartet auf die GPU.
+    pub fn classes(&self) -> Vec<u8> {
+        let Some(s) = &self.shown else { return vec![crate::tick::SKY; (self.size[0] * self.size[1]) as usize] };
+        let ([w, h], [iw, ih]) = (self.size, s.renderer.internal_size());
+        let probe = s.renderer.probe(&self.gpu);
+        let water = renderer::targets::class_id("water");
+        let class = |id: u32| match id {
+            0 => crate::tick::SKY,
+            id if id == water => crate::tick::WATER,
+            _ => crate::tick::LAND,
+        };
+        let at = |x: u32, y: u32| probe[(y * ih / h * iw + x * iw / w) as usize][3] as u32;
+        (0..h).flat_map(|y| (0..w).map(move |x| (x, y))).map(|(x, y)| class(at(x, y))).collect()
+    }
+
     pub fn toggle_running(&mut self) {
         self.set_running(!self.running);
     }

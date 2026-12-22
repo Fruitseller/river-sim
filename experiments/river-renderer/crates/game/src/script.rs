@@ -36,6 +36,8 @@ enum Act {
     /// Loslassen und langsam um den Durchlass schwenken.
     Sweep,
     Run,
+    /// Zeitraffer mit diesem Tempo (J./s), Pinselkuppel aus.
+    RunAt(f64),
     Pause,
     Hang,
     #[cfg(target_os = "macos")]
@@ -174,6 +176,27 @@ impl Script {
             phase("letztes Detail", Act::Pause, Until::Settled),
         ];
         Script { judge, longest: 50.0, ..Script::new(phases) }
+    }
+
+    /// Zusehen, wie sich die Welt verändert: Zeitraffer bei stehender Kamera, für die
+    /// Tick-Kurve (`tick.rs`). `brush`: alle sechs Sekunden ein Strich in der Bildmitte.
+    pub fn watch(seconds: f32, view: usize, rate: f64, brush: bool) -> Script {
+        let mut phases = vec![
+            phase("Laden", Act::Nothing, Until::Ready),
+            phase("Start", Act::View(view), Until::After(2.0)),
+            phase("Anlauf", Act::RunAt(rate), Until::After(6.0)),
+        ];
+        let first = phases.len();
+        for _ in 0..if brush { (seconds / 6.0).ceil() as usize } else { 0 } {
+            phases.push(phase("Strich", Act::Stroke, Until::After(0.8)));
+            phases.push(phase("danach", Act::StrokeEnd, Until::After(5.2)));
+        }
+        if !brush {
+            phases.push(phase("Zeitraffer", Act::Nothing, Until::After(seconds)));
+        }
+        phases[first].shot = Some("anfang");
+        phases.last_mut().expect("eben gefüllt").shot = Some("ende");
+        Script { judge: false, ..Script::new(phases) }
     }
 
     pub fn demo() -> Script {
@@ -388,6 +411,11 @@ impl Script {
             }
             Act::Run => {
                 game.change_speed(1);
+                game.set_running(true);
+            }
+            Act::RunAt(rate) => {
+                game.set_speed(rate);
+                game.show_rim = false;
                 game.set_running(true);
             }
             Act::Pause => game.set_running(false),

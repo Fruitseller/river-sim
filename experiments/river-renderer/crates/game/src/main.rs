@@ -14,6 +14,7 @@ mod journal;
 mod mock;
 mod script;
 mod takeover;
+mod tick;
 
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -51,6 +52,8 @@ const USAGE: &str =
   --input           Eingabe-Prüfung im Fenster: Maus, Tasten, Trackpad (nur macOS)
   --strokes n       Pinsel-Prüfung im Fenster: n Striche. Fehler, wenn ein Bild über 50 ms dauert
                     oder es mehr Übernahmen als Striche gibt
+  --rate 10|30|60   mit --lapse und --out: Kamera steht (--view), Tick-Kurve nach kurve.csv
+                    (Auswertung: scripts/tick.py); --brush pinselt dabei alle sechs Sekunden
   --lapse [s]       Zeitraffer-Prüfung im Fenster: 60 J./s (Vorgabe 40 s), stehend und fahrend. Fehler,
                     wenn ein Bild über 50 ms dauert
   --view 1|2|3      nur diese Ansicht prüfen
@@ -78,6 +81,9 @@ struct Options {
     demo: bool,
     strokes: Option<usize>,
     lapse: Option<f32>,
+    /// Zeitraffer mit stehender Kamera und Tick-Kurve, J./s.
+    rate: Option<f64>,
+    brush: bool,
     cut: Option<script::Cut>,
     clip: bool,
     input: bool,
@@ -99,6 +105,8 @@ impl Options {
             demo: false,
             strokes: None,
             lapse: None,
+            rate: None,
+            brush: false,
             cut: None,
             clip: false,
             input: false,
@@ -122,6 +130,8 @@ impl Options {
                 }
                 "--strokes" => o.strokes = Some(value().context("--strokes anzahl")?.parse()?),
                 "--lapse" => o.lapse = Some(value().map_or(Ok(40.0), |v| v.parse())?),
+                "--rate" => o.rate = Some(value().context("--rate 10|30|60")?.parse()?),
+                "--brush" => o.brush = true,
                 "--input" => o.input = true,
                 "--cut" => o.cut = Some(value().context("--cut x0,z0,x1,z1,sekunden")?.parse()?),
                 "--out" => o.out = Some(value().context("--out ordner")?.into()),
@@ -148,6 +158,9 @@ impl Options {
     fn script(&self) -> Option<Script> {
         if let Some(count) = self.strokes {
             return Some(Script::strokes(count, self.vsync));
+        }
+        if let (Some(seconds), Some(rate)) = (self.lapse, self.rate) {
+            return Some(Script::watch(seconds, self.view.unwrap_or(1), rate, self.brush));
         }
         if let Some(seconds) = self.lapse {
             return Some(Script::lapse(seconds, self.vsync));
@@ -275,14 +288,22 @@ fn offscreen(options: &Options, out: &std::path::Path) -> anyhow::Result<()> {
     let offscreen = Offscreen::new(&gpu.device, SIZE);
     let mut game = options.game(source, gpu, Offscreen::FORMAT, SIZE, 1.0);
     let mut script = options.script().unwrap_or_else(Script::demo);
-    let mut film = None;
+    let (mut film, mut tick) = (None, None);
     loop {
         let now = Instant::now();
         let step = script.step(&mut game, SIZE, now);
         if let Step::Done = step {
             break;
         }
+        let state = game.takeovers();
         game.frame(now, Duration::ZERO, &offscreen.view);
+        if options.rate.is_some() && script.filming() {
+            let tick = match &mut tick {
+                Some(t) => t,
+                None => tick.insert(tick::Tick::start(out, SIZE[0], game.classes())?),
+            };
+            tick.push(&offscreen.read(game.gpu()), game.year(), state, game.stroking(), game.glided())?;
+        }
         if options.clip && script.filming() {
             let film = match &mut film {
                 Some(f) => f,
