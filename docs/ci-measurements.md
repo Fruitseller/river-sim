@@ -239,10 +239,21 @@ Job-Laufzeit dieses Laufs: **29 min 8 s** bei leerem Extension-Cache (Deckel
 
 ### Swift-Brücke für Rust (Job `rust-sim`)
 
+Auf dem Runner gemessen (PR #347, 2026-12-22, je ein Lauf):
+
+| | leerer Cache | gefüllter Cache |
+| --- | --- | --- |
+| Job gesamt | 7 min 52 s | 6 min 15 s |
+| davon Bau (SimCore, Brücke, alle Tests) | 2 min 21 s | 1 min 17 s |
+| davon Toolchains und Cache holen | 50 s | 49 s |
+
+Der Cache ist 421 MB groß. Mit ihm bleiben die übersetzten Abhängigkeiten, die eigenen
+Crates baut cargo nach jedem Checkout neu. Der Rest ist Rechenzeit der Tests, den
+größten Teil davon brauchen `check_thread` (rund 2 min) und `live` (rund 1 min).
+
 Lokal gemessen (Linux-VM, 4 Kerne, Swift 6.3.3, Rust 1.100.1, 2026-12-22, frischer
 Worktree ohne `target/` und `.build`, Crates schon heruntergeladen, anfangs mit
-Fremdlast). **Auf dem Runner noch nicht gemessen**, den Wert trägt der erste Lauf nach;
-dort kommen Toolchain und Cache-Restore dazu.
+Fremdlast):
 
 | Schritt | Laufzeit |
 | --- | --- |

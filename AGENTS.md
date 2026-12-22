@@ -421,7 +421,7 @@ hat einen dritten für cargo und seine beiden Swift-Pakete.
 **Laufzeit-Budget, Messwerte und was bei Überschreitung zu tun ist:**
 `docs/ci-measurements.md`. Kurzfassung: Pflichtsuite ≤ 15 min (lokal gemessen
 7 min), Godot-Vertrag ≤ 15 min bei warmem Cache, Kaltbau der Extension ~30 min,
-`rust-sim` ≤ 15 min (auf dem Runner noch nicht gemessen).
+`rust-sim` ≤ 15 min (auf dem Runner 6 bis 8 min).
 Wer einen langen Testlauf hinzufügt, prüft die Zahlen dort mit.
 
 Bis Issue #52 lief in CI nur der Sim-Kern; der Godot-Vertrag war eine Zusage im
