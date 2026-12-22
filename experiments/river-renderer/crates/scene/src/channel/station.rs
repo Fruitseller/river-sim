@@ -39,7 +39,8 @@ pub struct Station {
     pub tint: Tint,
     /// Dieselben Stoffe des letzten Zuflusses, solange er am Ufer entlang zieht.
     pub trib: Tint,
-    /// Dessen Seite (−1 links, +1 rechts), Anteil am Querschnitt, Durchmischung 0…1.
+    /// Dessen Seite (−1 links, +1 rechts), Anteil am Querschnitt, Durchmischung 0…1. Im
+    /// Altarm ist das erste die Lage im Wind: −1 Luv-Ende … +1 Lee-Ende.
     pub veil: [f32; 3],
     /// Wie fest die Strömungssimulation hier dem analytischen Feld folgt (0…1).
     pub hold: f32,
@@ -56,7 +57,7 @@ const DEPTH_MAX: f32 = 0.2;
 /// Der Spiegel liegt so weit unter der Rinnensohle der Sim (klein, groß).
 const INCISION: [f32; 2] = [0.015, 0.09];
 
-pub(super) fn build(input: &Input, quality: &Quality, lines: &[Line]) -> (Vec<Vec<Station>>, Taken) {
+pub(super) fn build(input: &Input, quality: &Quality, lines: &[Line]) -> Vec<Vec<Station>> {
     let mut out: Vec<Vec<Station>> = Vec::with_capacity(lines.len());
     let mut taken = Taken { n: input.n * 4, mask: vec![false; input.n * input.n * 16] };
     for l in lines {
@@ -66,7 +67,7 @@ pub(super) fn build(input: &Input, quality: &Quality, lines: &[Line]) -> (Vec<Ve
             out.push(r);
         }
     }
-    (out, taken)
+    out
 }
 
 /// An jedem Zusammenfluss zieht das Wasser des Zuflusses erst als eigenes Band am
@@ -111,7 +112,7 @@ pub(super) fn mix_confluences(input: &Input, rivers: &mut [Vec<Station>]) {
 /// Wo schon das Wasser eines größeren Gerinnes steht (Viertelzellen). Läufe, die
 /// darin weiterlaufen, sind keine eigenen: zwei Spiegel im selben Bett ergäben
 /// Kanten in der Wasserfläche.
-pub(super) struct Taken {
+struct Taken {
     n: usize,
     mask: Vec<bool>,
 }
@@ -122,15 +123,7 @@ impl Taken {
         self.mask[c(p[1]) * self.n + c(p[0])]
     }
 
-    /// Fremdes Wasser im Umkreis `r` (Zellen)?
-    pub fn near(&self, p: [f32; 2], r: f32) -> bool {
-        (0..8).any(|k| {
-            let a = k as f32 * std::f32::consts::FRAC_PI_4;
-            self.at([p[0] + r * a.cos(), p[1] + r * a.sin()])
-        }) || self.at(p)
-    }
-
-    pub fn mark(&mut self, input: &Input, river: &[Station]) {
+    fn mark(&mut self, input: &Input, river: &[Station]) {
         for s in river.iter().filter(|s| s.half[0] > 0.6 * input.cell) {
             let c = [0, 1].map(|k| ((s.pos[k] - input.origin[k]) / input.cell + 0.5) * 4.0);
             let r = 0.9 * s.half[0].min(s.half[1]) / input.cell * 4.0;

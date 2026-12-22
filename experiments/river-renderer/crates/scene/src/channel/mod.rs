@@ -55,8 +55,6 @@ pub(crate) struct Input {
     pub filled: Vec<f32>,
     /// Eisdicke über `h` (Welt-Y). Unter Eis zeigt sich kein Wasser.
     pub ice: Vec<f32>,
-    /// Alter der Gleithang-Bank (Jahre), −1 = keine.
-    pub bar_age: Vec<f32>,
     /// Aue: Bankzellen und Altarme samt Nachbarzellen.
     pub floodplain: Vec<bool>,
     /// D8-Abfluss in Zellen und Empfänger (leer ohne Sim-Felder).
@@ -98,7 +96,6 @@ impl Input {
             filled,
             ice,
             floodplain: floodplain(scene, w.n, &bar_age)?,
-            bar_age,
             area,
             receiver,
         };
@@ -131,12 +128,6 @@ impl Input {
         self.filled[k] - self.h[k] - self.ice[k]
     }
 
-    /// Index der Zelle an Zellkoordinaten.
-    pub fn cell_at(&self, p: [f32; 2]) -> usize {
-        let c = |v: f32| v.round().clamp(0.0, self.n as f32 - 1.0) as usize;
-        c(p[1]) * self.n + c(p[0])
-    }
-
     /// Bilinear an Zellkoordinaten.
     pub fn sample(&self, a: &[f32], x: f32, z: f32) -> f32 {
         let m = self.n as f32 - 1.001;
@@ -162,30 +153,49 @@ fn floodplain(scene: &Scene, n: usize, bar_age: &[f32]) -> Result<Vec<bool>, Sce
 }
 
 /// Alle Gerinne einer Szene als Stützpunkt-Listen: Flüsse mit großem Abfluss
-/// zuerst, dahinter die Altarme (`speed` 0).
+/// zuerst, dahinter die Altarme mit Wasser (`speed` 0).
 pub fn rivers(scene: &Scene, params: &Params) -> Result<Vec<Vec<Station>>, SceneError> {
-    let input = Input::new(scene)?;
-    build(scene, &input, &quality::Quality::new(scene, &input), params)
+    let mut input = Input::new(scene)?;
+    let quality = quality::Quality::new(scene, &input);
+    build(scene, &mut input, &quality, params)
 }
 
-fn build(
+/// Nur was fließt: Grundlage der Auengeschichte, die ihrerseits die Altarme bestimmt.
+pub(crate) fn flowing(scene: &Scene, input: &Input) -> Result<Vec<Vec<Station>>, SceneError> {
+    running(scene, input, &quality::Quality::new(scene, input), &Params::default())
+}
+
+fn running(
     scene: &Scene,
     input: &Input,
     quality: &quality::Quality,
     params: &Params,
 ) -> Result<Vec<Vec<Station>>, SceneError> {
     let lines = network::lines(scene, input, params)?;
-    let (mut rivers, mut taken) = station::build(input, quality, &lines);
+    let mut rivers = station::build(input, quality, &lines);
     station::mix_confluences(input, &mut rivers);
-    rivers.extend(oxbow::build(scene, input, quality, &mut taken)?);
+    Ok(rivers)
+}
+
+/// Fließendes und Altarme. Nimmt `input` das Stillwasser der Sim, wo ein Altarm liegt.
+fn build(
+    scene: &Scene,
+    input: &mut Input,
+    quality: &quality::Quality,
+    params: &Params,
+) -> Result<Vec<Vec<Station>>, SceneError> {
+    let mut rivers = running(scene, input, quality, params)?;
+    let arms = crate::floodplain::visible_arms(scene, input, &rivers)?;
+    rivers.extend(oxbow::build(input, quality, &arms));
+    oxbow::drain(input, &arms);
     Ok(rivers)
 }
 
 /// Alle Wasserfelder (`WaterFields`).
 pub fn fields(scene: &Scene, params: &Params) -> Result<WaterFields, SceneError> {
-    let input = Input::new(scene)?;
+    let mut input = Input::new(scene)?;
     let quality = quality::Quality::new(scene, &input);
-    let rivers = build(scene, &input, &quality, params)?;
+    let rivers = build(scene, &mut input, &quality, params)?;
     Ok(raster::rasterize(&input, &quality, &rivers, params))
 }
 

@@ -81,9 +81,7 @@ pub fn fields(scene: &Scene) -> Result<AueFields, SceneError> {
     let input = Input::new(scene)?;
     let (n, res) = (input.n, RES_PER_CELL * input.n);
     let year = scene.manifest.world.year as f32;
-    let mut rivers = channel::rivers(scene, &channel::Params::default())?;
-    // Altarme mit Wasser führt das Gerinne als Läufe ohne Strömung: hier sind sie Aue.
-    rivers.retain(|r| r.iter().any(|s| s.speed > 0.0));
+    let rivers = channel::flowing(scene, &input)?;
     let slope = form::slope(&input);
     let Past { width, banks, arms, all_arms } = past(scene, &input, &rivers, &slope)?;
     let (level, far) = nearest_level(&input, &rivers, width);
@@ -159,7 +157,6 @@ fn past(scene: &Scene, input: &Input, rivers: &[Vec<Station>], slope: &[[f32; 2]
 
 /// Die sichtbaren Altarme: DIE Auskunft, welcher Bogen Wasser führt (`Arm::fill`:
 /// offen unter 0,3, Sumpf bis 0,6).
-#[allow(dead_code)] // Leser ist das Stillwasser in `channel::oxbow`.
 pub(crate) fn visible_arms(scene: &Scene, input: &Input, rivers: &[Vec<Station>]) -> Result<Vec<Arm>, SceneError> {
     Ok(past(scene, input, rivers, &form::slope(input))?.arms)
 }

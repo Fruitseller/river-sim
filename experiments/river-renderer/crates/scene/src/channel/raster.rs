@@ -357,8 +357,10 @@ impl Acc {
         let level = st.level - section::level_drop(st, b.shore);
         let t = section::tint(st, n);
         let half = 0.5 * (st.half[0] + st.half[1]);
+        // Stehendes Wasser hat keinen Prallhang: dort trägt die Seite die Lage im Wind.
+        let side = if st.speed > 0.0 { b.side } else { st.veil[0] };
         let values = [
-            b.side,
+            side,
             if boil > 0.02 { 1.0 + boil } else { st.riffle },
             v[0],
             v[1],

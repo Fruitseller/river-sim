@@ -1,158 +1,123 @@
-//! Altarme: abgeschnürte Schlingen mit stehendem Wasser. Wasser steht nur, wo die
-//! Sim die Mulde wirklich noch hat: maßgeblich ist die GEMESSENE Resttiefe quer zur
-//! alten Mittellinie, nicht das Alter. Was verlandet oder von einer jüngeren Bank
-//! überschüttet ist, bleibt trocken; seine Spur zeichnet die Auengeschichte.
+//! Stehendes Wasser in Altarmen. WELCHER Bogen Wasser führt, entscheidet allein die
+//! Auengeschichte (`floodplain::visible_arms`): offen unter `OPEN`, Sumpf bis `MARSH`,
+//! darüber ist er verlandet und bleibt trocken, auch wenn die Sim dort eine Pfütze hat.
 
-use super::network::dist;
+use super::network::{STEP, dist};
 use super::quality::Quality;
-use super::station::{Station, Taken};
+use super::station::Station;
 use super::{Input, lerp, smoothstep};
-use crate::{Scene, SceneError};
+use crate::floodplain::Arm;
 
-/// Kleinste Resttiefe (Welt-Y), in der Wasser steht.
-const REST_MIN: f32 = 0.035;
-/// Resttiefe eines frischen Altarms; das Verhältnis dazu ist die Verlandung.
-const REST_FRESH: f32 = 0.14;
-/// Der Spiegel bleibt so weit unter dem niedrigeren Rand der Mulde.
-const RIM: f32 = 0.008;
-/// Länge einer Sichel (Punkte im Abstand einer halben Zelle).
-const POINTS: std::ops::RangeInclusive<usize> = 16..=120;
+/// Verlandung, bis zu der ein Bogen offenes Wasser bzw. Sumpf ist.
+pub const OPEN: f32 = 0.3;
+pub const MARSH: f32 = 0.6;
+/// Halbbreite des Wassers in Kanalbreiten: das Bett der Auengeschichte reicht bis 0,5, sein
+/// Rand steht über dem Spiegel.
+const HALF: f32 = 0.41;
+/// Ein Bogen hat EINEN Spiegel. Fällt das Ufer entlang der Achse weiter als das, füllt
+/// er nur das längste Stück.
+const FALL: f32 = 0.10;
+/// Bei gegebenem Spiegel darf ein Ufer so viel tiefer liegen: der Damm am Wasser schließt es.
+const LOW_BANK: f32 = 0.05;
+/// So weit bleibt der Spiegel unter dem niedrigsten Ufer: offen, Sumpf.
+const FREEBOARD: [f32; 2] = [0.012, 0.022];
+/// Wohin der Wind weht, Gegenstück `fields::wind::DIR` im Renderer.
+const WIND: [f32; 2] = [0.976_645, 0.214_862];
 
-/// Querschnitt der alten Rinne an einem Punkt.
-#[derive(Clone, Copy)]
-struct Trough {
-    pos: [f32; 2],
-    sole: f32,
-    rim: f32,
-    /// Breite des Laufs, zu dem die Schlinge gehörte (Zellen).
-    width: f32,
+/// Läufe ohne Strömung (`speed` 0) für die Bögen mit Wasser.
+pub fn build(input: &Input, quality: &Quality, arms: &[Arm]) -> Vec<Vec<Station>> {
+    arms.iter().filter(|a| a.fill < MARSH).filter_map(|a| water(input, quality, a)).collect()
 }
 
-pub fn build(
-    scene: &Scene,
-    input: &Input,
-    quality: &Quality,
-    taken: &mut Taken,
-) -> Result<Vec<Vec<Station>>, SceneError> {
-    let get = |name: &str| scene.buffers.get(name);
-    let (Some(cells), Some(starts), Some(age)) =
-        (get("sim_oxbow_cell"), get("sim_oxbow_strip_starts"), get("sim_oxbow_age"))
-    else {
-        return Ok(Vec::new());
-    };
-    let (cells, starts, age) = (cells.f32s()?, starts.indices()?, age.f32s()?);
-    if starts.len() != age.len() + 1 || !starts.is_sorted() || starts[age.len()] as usize * 2 != cells.len() {
-        return Err(SceneError::Invalid {
-            what: "sim_oxbow_*".into(),
-            why: "Anfänge, Alter und Knoten passen nicht".into(),
-        });
-    }
-    let runs = match (get("sim_meander_cell"), get("sim_meander_width")) {
-        (Some(c), Some(w)) => c.f32s()?.as_chunks::<2>().0.iter().copied().zip(w.f32s()?).collect(),
-        _ => Vec::new(),
-    };
-    let mut order: Vec<usize> = (0..age.len()).collect();
-    order.sort_by(|&a, &b| age[a].total_cmp(&age[b]).then(a.cmp(&b)));
-    let mut out = Vec::new();
-    for a in order {
-        let pts: Vec<[f32; 2]> =
-            (starts[a] as usize..starts[a + 1] as usize).map(|k| [cells[2 * k], cells[2 * k + 1]]).collect();
-        // Unter 20 Knoten sind es abgeschnürte Knicke, keine Bögen (`WaterRender.oxbowMinimumNodes`).
-        if pts.len() < 20 {
-            continue;
-        }
-        let line = super::network::resample(&pts, &vec![1.0; pts.len()], 2).pts;
-        let troughs: Vec<Trough> = (0..line.len()).map(|i| trough(input, &line, i, &runs)).collect();
-        let open: Vec<bool> = troughs
-            .iter()
-            .map(|t| {
-                let k = input.cell_at(t.pos);
-                let buried = input.bar_age[k] >= 0.0 && input.bar_age[k] < age[a];
-                t.rim - t.sole > REST_MIN && t.sole > input.sea + 0.01 && !buried && !taken.near(t.pos, 1.6)
-            })
-            .collect();
-        // Längstes Stück, das EIN Spiegel füllt: über jeder Sohle, unter jedem Rand.
-        // Einzelne zu flache Querschnitte (bis drei) trennen es nicht.
-        let mut best = (0..0, 0.0);
-        for start in (0..line.len()).filter(|&i| open[i]) {
-            let (mut sole, mut rim, mut gap, mut last) = (f32::MIN, f32::MAX, 0, start);
-            for end in start..line.len().min(start + POINTS.end()) {
-                if !open[end] {
-                    gap += 1;
-                    if gap > 3 {
-                        break;
+/// Entzieht der Aue das Stillwasser der Sim, wo ein Altarm liegt: der offene bekommt
+/// seines aus `build`, der verlandete keines.
+pub fn drain(input: &mut Input, arms: &[Arm]) {
+    for arm in arms {
+        let r = 0.55 * arm.width;
+        for s in &arm.sections {
+            let range = |c: usize| {
+                let last = input.n as f32 - 1.0;
+                ((s.pos[c] - r).ceil().clamp(0.0, last) as usize)..=((s.pos[c] + r).floor().clamp(0.0, last) as usize)
+            };
+            for j in range(1) {
+                for i in range(0) {
+                    if dist([i as f32, j as f32], s.pos) <= r {
+                        input.filled[j * input.n + i] = input.h[j * input.n + i];
                     }
-                    continue;
                 }
-                let (s, r) = (sole.max(troughs[end].sole), rim.min(troughs[end].rim));
-                if s + 0.012 > r - RIM {
-                    break;
-                }
-                (sole, rim, gap, last) = (s, r, 0, end);
             }
-            if last + 1 - start > best.0.len() {
-                best = (start..last + 1, (rim - RIM).min(sole + 0.07));
-            }
-        }
-        let (range, level) = best;
-        if POINTS.contains(&range.len()) {
-            let r = sickle(input, quality, &troughs[range], level);
-            taken.mark(input, &r);
-            out.push(r);
         }
     }
-    Ok(out)
 }
 
-fn trough(input: &Input, line: &[[f32; 2]], i: usize, runs: &[([f32; 2], f32)]) -> Trough {
-    let (a, b) = (line[i.saturating_sub(3)], line[(i + 3).min(line.len() - 1)]);
-    let d = dist(a, b).max(1e-6);
-    let side = [-(b[1] - a[1]) / d, (b[0] - a[0]) / d];
-    let pos = line[i];
-    let near = runs.iter().min_by(|x, y| dist(x.0, pos).total_cmp(&dist(y.0, pos)));
-    let width = near.map_or(4.0, |n| n.1.clamp(3.0, 10.0));
-    let at = |q: f32| input.sample(&input.h, pos[0] + side[0] * q * width, pos[1] + side[1] * q * width);
-    let range = |a: i32, b: i32| (a..=b).map(|k| at(k as f32 / 8.0));
-    let rim = range(-8, -1).fold(f32::MIN, f32::max).min(range(1, 8).fold(f32::MIN, f32::max));
-    Trough { pos, sole: range(-4, 4).fold(f32::MAX, f32::min), rim, width }
-}
-
-fn sickle(input: &Input, quality: &Quality, troughs: &[Trough], level: f32) -> Vec<Station> {
-    let m = troughs.len();
-    let mid = troughs[m / 2].pos;
+fn water(input: &Input, quality: &Quality, arm: &Arm) -> Option<Vec<Station>> {
+    let rim: Vec<f32> = arm.sections.iter().map(|s| s.rim[0].min(s.rim[1])).collect();
+    // Bei einem Zeugen steht der Spiegel fest, das Bett liegt passend darunter. Sonst
+    // bestimmt ihn das Ufer, und nur so weit, wie es nicht zu stark fällt.
+    let given = (arm.relict > 0.5).then_some(arm.level);
+    let mut best = 0..0;
+    for start in 0..rim.len() {
+        let (mut lo, mut hi, mut end) = (f32::MAX, f32::MIN, start);
+        for (k, &r) in rim.iter().enumerate().skip(start) {
+            (lo, hi) = (lo.min(r), hi.max(r));
+            if given.map_or(hi - lo > FALL, |level| r < level - LOW_BANK) {
+                break;
+            }
+            end = k + 1;
+        }
+        if end - start > best.len() {
+            best = start..end;
+        }
+    }
+    let line = &arm.sections[best.clone()];
+    let m = line.len();
+    if (m as f32) * STEP < 2.0 * arm.width {
+        return None;
+    }
+    let marsh = smoothstep(0.8 * OPEN, 1.2 * OPEN, arm.fill);
+    let lowest = rim[best].iter().copied().fold(f32::MAX, f32::min);
+    let level = given.unwrap_or(lowest - lerp(FREEBOARD[0], FREEBOARD[1], marsh));
+    if level < input.sea + 0.005 {
+        return None;
+    }
+    // Lage entlang des Winds: ans Lee-Ende treiben Wasserlinsen.
+    let along: Vec<f32> = line.iter().map(|s| s.pos[0] * WIND[0] + s.pos[1] * WIND[1]).collect();
+    let (near, far) = along.iter().fold((f32::MAX, f32::MIN), |(a, b), &v| (a.min(v), b.max(v)));
+    let mid = line[m / 2].pos;
     let tint = quality.at(input, mid[0], mid[1]);
     let mut s = 0.0;
-    (0..m)
+    let stations = (0..m)
         .map(|i| {
             if i > 0 {
-                s += dist(troughs[i - 1].pos, troughs[i].pos) * input.cell;
+                s += dist(line[i - 1].pos, line[i].pos) * input.cell;
             }
-            let (a, b) = (troughs[i.saturating_sub(3)].pos, troughs[(i + 3).min(m - 1)].pos);
+            let (a, b) = (line[i.saturating_sub(3)].pos, line[(i + 3).min(m - 1)].pos);
             let d = dist(a, b).max(1e-6);
-            let t = troughs[i];
-            let silted = 1.0 - ((t.rim - t.sole) / REST_FRESH).clamp(0.0, 1.0);
-            // An den Enden sitzt der Pfropfen: dort läuft das Wasser spitz aus.
-            let taper = smoothstep(0.0, 7.0, i.min(m - 1 - i) as f32 + 0.5);
-            let half = 0.40 * t.width * input.cell * lerp(1.0, 0.45, silted) * taper + 0.01;
-            let turn = (t.pos[0] - a[0]) * (b[1] - t.pos[1]) - (t.pos[1] - a[1]) * (b[0] - t.pos[0]);
+            // Zu den Enden schließt der Pfropfen das Wasser spitz ab.
+            let end = i.min(m - 1 - i) as f32 * STEP / arm.width;
+            let taper = smoothstep(-0.1, 1.6, end);
+            let sole = 0.5 * (line[i].rim[0] + line[i].rim[1]) - line[i].depth;
+            let half = HALF * arm.width * input.cell * lerp(1.0, 0.72, marsh) * taper + 0.006;
             Station {
-                pos: [input.origin[0] + t.pos[0] * input.cell, input.origin[1] + t.pos[1] * input.cell],
+                pos: [input.origin[0] + line[i].pos[0] * input.cell, input.origin[1] + line[i].pos[1] * input.cell],
                 tan: [(b[0] - a[0]) / d, (b[1] - a[1]) / d],
                 s,
                 discharge: 60.0,
                 level,
                 half: [half; 2],
-                bend: (-0.35 * turn).clamp(-0.6, 0.6),
                 // Stehend: −0,05 offen … −1 verlandet (Schilf).
-                riffle: -lerp(0.05, 1.0, silted.max(1.0 - taper)),
-                depth: (level - t.sole).max(0.012) * lerp(0.4, 1.15, taper),
-                bar: [0.10 * half; 2],
-                // Stilles Wasser wird braun von Laub und Algen.
-                tint: [0.0, 0.3 * tint[1], tint[2].max(0.65)],
+                riffle: -lerp(0.05, 1.0, (0.75 * marsh).max(0.8 * (1.0 - taper))),
+                // Mindestens knietief: eine flachere Mulde wird ausgeräumt.
+                depth: (level - sole).clamp(lerp(0.045, 0.014, marsh), 0.12) * lerp(0.35, 1.0, taper),
+                bar: [0.15 * half; 2],
+                // Klar, aber braun von Laub: dunkel, sobald es knietief ist.
+                tint: [0.0, 0.0, tint[2].max(0.8)],
+                veil: [2.0 * (along[i] - near) / (far - near).max(1.0) - 1.0, 0.0, 0.0],
                 open: 1.0,
                 hold: 1.0,
                 ..Station::default()
             }
         })
-        .collect()
+        .collect();
+    Some(stations)
 }

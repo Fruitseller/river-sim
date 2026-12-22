@@ -581,7 +581,8 @@ fn relief_keeps_the_water_contract() {
     for (name, scene) in scenes {
         let input = Input::new(&scene).unwrap();
         let smooth = filtered_heights(&scene).unwrap();
-        let params = channel::Params { res: 2048, ..Default::default() };
+        // Ohne Blöcke: die ragen mit Absicht aus dem Wasser und zählten als Fehlstellen.
+        let params = channel::Params { res: 2048, boulders: 0.0, ..Default::default() };
         let water = channel::fields(&scene, &params).unwrap();
         let f = fields(&scene).unwrap();
         let scale = input.n as f32 / params.res as f32;

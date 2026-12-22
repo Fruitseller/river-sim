@@ -546,9 +546,12 @@ fn fs_main(in: FullscreenOut) -> Out {
     let se = stream_at(e.xz);
     let carried = textureSampleLevel(sim_tracers, samp_linear, sim_uv(e.xz), 0.0);
     let near_sea = smoothstep(0.12, 0.03, abs(water_level_at(e.xz) - sea_y));
-    let river = select(0.0, 1.0 - smoothstep(-0.02, 0.3, channel_at(e.xz).shore), fe.w > 1e-3) * inside
+    var river = select(0.0, 1.0 - smoothstep(-0.02, 0.3, channel_at(e.xz).shore), fe.w > 1e-3) * inside
         * (1.0 - near_sea * smoothstep(-0.25, 0.12, coast.x));
-    let at_sea = near_sea * (1.0 - river);
+    // Altarm: Wasser ohne Strömung in einem Bett mit negativem Riffel.
+    let still = select(0.0, smoothstep(0.0, -0.04, channel_at(e.xz).riffle), fe.w > 1e-3) * (1.0 - near_sea);
+    river *= 1.0 - still;
+    let at_sea = near_sea * (1.0 - river) * (1.0 - still);
     let lake = 1.0 - at_sea - river;
     let speed = length(se.v);
     let dir = se.v / max(speed, 1e-4);
@@ -816,7 +819,11 @@ fn fs_main(in: FullscreenOut) -> Out {
         let fixed = textureSampleLevel(quality_field, samp_linear, sim_uv(e.xz), 0.0).rgb * (1.0 - at_sea);
         tint = mix(fixed, carried.yzw, se.on) + vec3<f32>(0.6, 0.1, 0.0) * plume;
     }
-    let body = water_body(tint, at_sea, lake, aeration);
+    var body = water_body(tint, at_sea, lake, aeration);
+    // Altwasser über Faulschlamm: der flache Grund schimmert nicht durch, das Bild macht der
+    // Spiegel.
+    body.extinction *= mix(1.0, 3.2, still);
+    body.scatter *= mix(1.0, 0.40, still);
     let up = vec3<f32>(0.0, 1.0, 0.0);
     let light = water_light(e, up, body_sun);
     // `own` leuchtet ab der Oberfläche und bekommt gleich die Luft davor; der Grund
@@ -858,6 +865,20 @@ fn fs_main(in: FullscreenOut) -> Out {
         }
         own = own * (1.0 - f) + mirror * f + sun_glint_lit(e, n, v, slope2, sun);
         ground *= 1.0 - f;
+    }
+
+    // Wasserlinsen: ein matter grüner Teppich, vom Wind ans Lee-Ende und an die Ufer
+    // getrieben, mit der Verlandung dichter.
+    if (still > 0.0) {
+        let c = channel_at(e.xz);
+        let l = tile_lod(footprint, 1.1);
+        let clump = 0.65 * textureSampleLevel(noise_tile, samp_repeat, e.xz / 1.9 + 0.2, l).r
+            + 0.35 * textureSampleLevel(noise_tile, samp_repeat, e.xz / 0.55, l + 1.0).g;
+        let pushed = 0.26 * smoothstep(0.2, 0.95, c.side) + 0.09 * smoothstep(-0.07, 0.0, c.shore) + 0.16 * smoothstep(-0.2, -0.8, c.riffle);
+        let weed = still * smoothstep(0.66, 0.76, clump + pushed);
+        let leaf = mix(vec3<f32>(0.034, 0.052, 0.016), vec3<f32>(0.070, 0.096, 0.028), clump);
+        own = mix(own, leaf * water_light(e, up, sun), 0.92 * weed);
+        ground *= 1.0 - 0.92 * weed;
     }
 
     foam = clamp(foam, 0.0, 1.0) * sw(SW_WATER_FOAM);

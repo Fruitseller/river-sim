@@ -481,9 +481,9 @@ nichts, die Verfeinerung darunter ist beliebig.
 | Läufe, Bäche (pendeln auf flachem Grund, beginnen am Eisrand), Zusammenflüsse | `scene/src/channel/{network,station}.rs` |
 | Querprofil, Blöcke in Schnellen, Farbgrenze hinter Zusammenflüssen | `section.rs` |
 | Fracht, Gletschermilch, Huminstoffe: Quelle je Zelle, stromab über den D8-Baum summiert, Seen klären | `quality.rs` |
-| Altarme aus `sim_oxbow_*`: Sicheln mit einem Spiegel, nass nur, wo die Sim noch **gemessene Resttiefe** hat und keine jüngere Bank sie überdeckt; der Rest ist verlandet und bleibt Gelände | `oxbow.rs` |
+| Altarme: WELCHER Bogen Wasser führt, sagt allein `floodplain::visible_arms` (offen unter 0,3, Sumpf bis 0,6, darüber trocken). Zeugen bringen Spiegel und Bett mit. Ein Spiegel je Bogen, keine Strömung, Wasserlinsen am Lee-Ende; dem Stillwasser der Sim ist die Fläche entzogen | `oxbow.rs` |
 | Stillwasser aus `filled` > `heights`: Seen (tief genug, ≥ 8 Zellen), in der Aue auch flache Tümpel (≥ 4 Zellen) mit Bett und Ufer aus der Mulde der Sim. Staupfützen, die für ihren Durchfluss viel zu klein sind (enge Schluchten), laufen vorher aus (`Input::drain_plugs`) | `still.rs`, `mod.rs` |
-| Gischt-Quellen (Fall, Aufschlag, Felsküste) | `spray.rs` |
+| Gischt-Quellen (Fall, Aufschlag, Felsküste) und Becken unter Fällen (`Station::pool`, im Feld `channel` Riffel 1…2, gelesen als `Channel::boil`) | `spray.rs`, `station.rs` |
 
 **Strömungssimulation** (`passes/water/sim.rs`, `sim*.wgsl`): Flachwassergleichungen
 (HLLC, hydrostatische Rekonstruktion, zweite Ordnung) auf dem GEZEICHNETEN Bett, nur
@@ -514,7 +514,7 @@ gemeinsamen Helfern des Lichts. Kies und Nässe malt das Gelände (`fields/relie
 | `channel_carve` · `channel_res` · `river_min_q` · `river_boulders` | Einschnitt · Rasterkante · kleinster Bach · Blöcke (die letzten drei beim Start) |
 | `water` · `water_bed` | Wasserfläche · Ufermaterial als Abziehbild (Vergleich, Vorgabe aus) |
 | `water_refraction` `water_absorb` `water_reflect` `water_terrain_reflection` `water_caustics` `water_quality` | Optik, Farbe aus den mitgeführten Stoffen |
-| `water_waves` `water_flow` `water_rapids` `water_foam` `water_foam_life` `water_surf` `water_spray` | Bewegung, Schaum, Gischt |
+| `water_waves` `water_wind` `water_flow` `water_rapids` `water_foam` `water_foam_life` `water_surf` `water_spray` | Bewegung, Schaum, Gischt |
 | `water_sim` `water_sim_bind` `water_sim_warmup` `water_swell` | Simulation, Bindung ans analytische Feld, Einlauf, Dünung |
 | `water_min_px` | Mindestbreite eines Laufs in der Totale |
 | `water_debug` | 1 W − Bett, 2 Strömung, 3 Normale, 4 Schaum, 5 Farbstoffe, 6 Spiegel − W |

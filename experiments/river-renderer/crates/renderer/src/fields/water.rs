@@ -4,7 +4,7 @@
 //! | Feld | Format | Kanäle |
 //! | --- | --- | --- |
 //! | `water_level` | Rg32Float, `channel_res`² | R Wasserspiegel W (Welt-Y; ohne Wasser −100, jenseits des Ufers stetig unter das Gelände fallend) · G Untergrenze des Geländes (Welt-Y) |
-//! | `channel` | Rgba16Float, `channel_res`² | R Bett-Solltiefe unter W (negativ = Obergrenze des Geländes über W) · G Abstand zur Uferlinie (Welt, negativ im Wasser, gekappt bei 4) · B Seite −1 Gleithang … +1 Prallhang · A Riffel (0 Kolk … 1; negativ = Altarm, −0,05 offen … −1 verlandet: Schilf) |
+//! | `channel` | Rgba16Float, `channel_res`² | R Bett-Solltiefe unter W (negativ = Obergrenze des Geländes über W) · G Abstand zur Uferlinie (Welt, negativ im Wasser, gekappt bei 4) · B Seite −1 Gleithang … +1 Prallhang (im Altarm −1 Luv-Ende … +1 Lee-Ende) · A Riffel (0 Kolk … 1; negativ = Altarm, −0,05 offen … −1 verlandet: Schilf) |
 //! | `flow_velocity` | Rgba16Float, halbe Auflösung, Mips | RG Oberflächengeschwindigkeit xz (Welt/s) · B Weißwasser 0…1 · A Halbbreite des Gerinnes (Welt) |
 //! | `water_quality` | Rgba8Unorm, halbe Auflösung | R Fracht · G Gletschermilch · B Huminstoffe · A Bindung der Simulation |
 //! | `coast` | Rg32Float, n² | R Abstand zur Küstenlinie (Welt, + im Meer) · G Laufzeit der Wellen zur Küste (s) |

@@ -179,3 +179,66 @@ fn spray_sources_follow_falls_and_cliffs() {
         assert!(name == "synth" || count(0.0) > 50, "{name}");
     }
 }
+
+/// Welcher Altarm Wasser führt, sagt allein die Auengeschichte: jeder offene hat welches,
+/// in einer Narbe steht keines, auch nicht über die Pfützen der Sim.
+#[test]
+fn only_open_arms_hold_water() {
+    for (name, scene) in scenes() {
+        let input = Input::new(&scene).unwrap();
+        let arms = crate::floodplain::visible_arms(&scene, &input, &flowing(&scene, &input).unwrap()).unwrap();
+        let params = Params { res: 2048, boulders: 0.0, ..Params::default() };
+        let f = fields(&scene, &params).unwrap();
+        let scale = params.res as f32 / input.n as f32;
+        // Anteil der Achse unter Wasser; wo heute ein Fluss, ein jüngerer Bogen oder das
+        // Meer liegt, zählt sie nicht mit.
+        let wet = |a: usize| {
+            let (mut wet, mut all) = (0, 0);
+            for s in &arms[a].sections {
+                let younger = arms[a + 1..].iter().any(|b| {
+                    b.sections.iter().any(|q| super::network::dist(q.pos, s.pos) < 0.6 * (b.width + arms[a].width))
+                });
+                let c = s.pos.map(|v| (((v + 0.5) * scale) as usize).min(params.res - 1));
+                let k = c[1] * params.res + c[0];
+                let q = f.flow[c[1] / 2 * (params.res / 2) + c[0] / 2].map(from_half);
+                let [depth, shore, _, _] = f.channel[k].map(from_half);
+                let sea = input.sample(&input.h, s.pos[0], s.pos[1]) < input.sea + 0.03;
+                if younger || sea || (shore < 0.6 && q[0].hypot(q[1]) > 0.0) {
+                    continue;
+                }
+                let [level, lo] = f.level[k];
+                let ground = input.sample(&input.h, s.pos[0], s.pos[1]).max(lo).min(level - depth);
+                all += 1;
+                wet += (ground < level - 0.002) as u32;
+            }
+            (wet, all)
+        };
+        let (mut open, mut marsh, mut scars, mut leaks) = (Vec::new(), Vec::new(), 0, Vec::new());
+        for (k, a) in arms.iter().enumerate() {
+            let (w, all) = wet(k);
+            if a.fill >= oxbow::MARSH {
+                scars += 1;
+                if w > 0 {
+                    leaks.push((a.index, a.fill, w, all));
+                }
+            } else {
+                let mid = a.sections[a.sections.len() / 2].pos;
+                let at = [0, 1].map(|c| input.origin[c] + mid[c] * input.cell);
+                let list = if a.fill < oxbow::OPEN { &mut open } else { &mut marsh };
+                list.push((a.index, a.fill, at, w, all));
+            }
+        }
+        println!("{name}: offen {open:.2?}\n{name}: Sumpf {marsh:.2?}\n{name}: {scars} Narben, nass: {leaks:.2?}");
+        let relict: Vec<_> = arms.iter().filter(|a| a.relict > 0.5).map(|a| a.index).collect();
+        println!("{name}: Sumpf- und offene Bögen, davon Zeugen {relict:?}");
+        assert!(leaks.is_empty(), "{name}: Narben mit Wasser (Nummer, Verlandung, nass, Punkte): {leaks:.2?}");
+        // Ein Zeuge der Auengeschichte hat ein Bett und einen Spiegel, also auch Wasser. Die
+        // übrigen offenen fallen teils so stark, dass keines darin stehen kann.
+        let empty: Vec<_> = (0..arms.len())
+            .filter(|&k| arms[k].relict > 0.5 && arms[k].level > input.sea + 0.005)
+            .map(|k| (arms[k].index, wet(k)))
+            .filter(|(_, (w, all))| *all > 8 && 3 * w < *all)
+            .collect();
+        assert!(empty.is_empty(), "{name}: Zeugen ohne Wasser (Nummer, (nass, Punkte)): {empty:?}");
+    }
+}

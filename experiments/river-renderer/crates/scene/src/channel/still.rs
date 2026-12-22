@@ -82,12 +82,16 @@ impl StillWater {
         if self.pond.1[near] > NO_WATER {
             let w = self.pond.1[near];
             let away = input.sample_far(&self.pond.0, c);
-            // Am Auslass liegt das Gelände tiefer als der Spiegel: dort schließt
-            // der Abstand das Ufer, sonst liefe der Tümpel aus.
-            let depth = w - input.sample(&input.h, c[0], c[1]) - 0.05 * (away - 0.5).max(0.0);
+            // Talseits liegt das Gelände tiefer als der Spiegel, ohne dass dort Wasser
+            // stünde: außerhalb der nassen Zellen zählt nur der Abstand. Sonst grübe der
+            // Tümpel sich den Hang hinab einen Graben.
+            let inside = 1.0 - smoothstep(0.55, 1.05, away);
+            let depth = lerp(-0.03, w - input.sample(&input.h, c[0], c[1]), inside);
             if away < 2.5 {
                 let shore = if depth > 0.0 { 0.0 } else { away * input.cell };
-                pond = Some(Pond { level: w - drop(away + 0.6), depth, shore });
+                // Jenseits des Ufers fällt der Spiegel schneller als jeder Hang.
+                let level = w - drop(away + 0.6) - 3.0 * input.cell * (away - 1.0).max(0.0);
+                pond = Some(Pond { level, depth, shore });
             }
         }
         Still { level: level.max(NO_WATER), pond }
@@ -102,7 +106,10 @@ impl Pond {
         let bed = (-1.35 * self.depth.max(0.0) - 0.004 * smoothstep(0.0, 0.01, self.depth)).max(-room);
         let bank = 0.006 * smoothstep(0.0, 0.01, -self.depth);
         let open = smoothstep(0.10, 0.34, self.shore);
-        (lerp(bed.max(-0.2) + bank, 3.0, open), if self.depth > 0.0 { bed } else { bank - 6.0 * open })
+        (
+            lerp(bed.max(-0.2) + bank, 3.0, open),
+            if self.depth > 0.0 { bed } else { bank - 6.0 * smoothstep(0.02, 0.20, self.shore) },
+        )
     }
 }
 
