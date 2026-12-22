@@ -118,7 +118,7 @@ impl VegetationPass {
             library,
             plants,
             // `vegetation`: ohne Pflanzen ist auch das Kronenfeld leer.
-            dirty: Dirty::on(&["vegetation", "veg_size"]),
+            dirty: Dirty::on(&["vegetation", "veg_size", "veg_belt"]),
             crown,
             meadow,
             camera,
