@@ -72,7 +72,10 @@ def judge(c, name="land3"):
 def draw(runs, file):
     from PIL import Image, ImageDraw, ImageFont
 
-    font = ImageFont.load_default(size=22)
+    try:
+        font = ImageFont.truetype("/System/Library/Fonts/Helvetica.ttc", 22)
+    except OSError:
+        font = ImageFont.load_default(size=22)
     w, h = 1800, 220
     image = Image.new("RGB", (w, h * len(runs)), "white")
     d = ImageDraw.Draw(image)
