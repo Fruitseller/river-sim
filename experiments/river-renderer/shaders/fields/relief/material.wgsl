@@ -212,11 +212,12 @@ fn meadow(g: GroundPoint, maps: vec4<f32>, surf: vec4<f32>, cov: vec4<f32>, aue:
     if (sw_on(SW_SURFACE_MICRO)) {
         let a = scan_wall(SCAN_MEADOW, g, 0.40, 6.28);
         let b = scan_wall(SCAN_HILLSIDE, g, 1.3, 6.28);
-        l.albedo *= tame(a.albedo, 0.25, 0.70) * tame(b.albedo, 0.25, 0.50 * smoothstep(0.15, 0.8, g.slope) + 0.12);
+        l.albedo *= tame(a.albedo, 0.25, 0.95) * tame(b.albedo, 0.25, 0.50 * smoothstep(0.15, 0.8, g.slope) + 0.12);
         l.bump = a.bump * 0.45 + b.bump * 0.5 * smoothstep(0.1, 0.7, g.slope);
         l.height = clamp(0.55 * a.height + 0.45 * b.height, 0.0, 1.0);
         // Büschel und Stauden in zwei Größen (≈ 7 und 2,5 m): jedes mit
-        // eigenem Ton, dazwischen dunkler Grund.
+        // eigenem Ton, dazwischen dunkler Grund. Ganz ohne steht keine Wiese, sonst wirkt sie
+        // aus der Nähe verwischt.
         for (var k = 0; k < 2; k++) {
             let size = select(0.072, 0.026, k == 1);
             let fade = 1.0 - smoothstep(0.12, 0.45, g.px / size);
@@ -225,9 +226,9 @@ fn meadow(g: GroundPoint, maps: vec4<f32>, surf: vec4<f32>, cov: vec4<f32>, aue:
             }
             let q = xz + (vec2<f32>(cloud(xz / size * 0.9, 0.0), cloud(xz / size * 0.9 + 9.1, 0.0)) - 0.5) * size * 0.9;
             let t = tussocks(ROT2 * q / size + f32(k) * 5.3, 400 + k);
-            let cover_ = fade * smoothstep(1.3, 0.8, g.slope) * smoothstep(0.25, 0.65, patchy + 0.25 * (veg - 0.5));
+            let cover_ = fade * smoothstep(1.3, 0.8, g.slope) * mix(0.40, 1.0, smoothstep(0.25, 0.65, patchy + 0.25 * (veg - 0.5)));
             let tone = mix(vec3<f32>(0.78, 0.86, 0.70), vec3<f32>(1.32, 1.20, 1.02), t.w);
-            l.albedo *= mix(vec3<f32>(1.0), tone * mix(0.60, 1.15, sqrt(t.z)), cover_ * 0.7);
+            l.albedo *= mix(vec3<f32>(1.0), tone * mix(0.72, 1.12, sqrt(t.z)), cover_ * 0.7);
             l.bump += vec3<f32>(t.x, 0.0, t.y) * -0.10 * cover_;
             l.height = clamp(l.height + 0.2 * (t.z - 0.5) * cover_, 0.0, 1.0);
         }
