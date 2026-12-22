@@ -30,9 +30,9 @@ struct Floodplain {
 }
 
 // Stufen auf Dritteln der Altersskala (rund 1600 und 5900 Jahre), Pioniere ab etwa 400.
-// Kurze Übergänge: die Kante zweier Baumhöhen IST eine alte Uferlinie.
+// Die Kante zweier Baumhöhen ist eine alte Uferlinie, aber einige Kronen breit.
 fn aue_stage(age01: f32) -> f32 {
-    return smoothstep(0.02, 0.08, age01) + smoothstep(0.31, 0.36, age01) + smoothstep(0.64, 0.69, age01);
+    return smoothstep(0.02, 0.09, age01) + smoothstep(0.29, 0.38, age01) + smoothstep(0.61, 0.71, age01);
 }
 
 fn floodplain_at(xz: vec2<f32>, spacing: f32) -> Floodplain {
@@ -48,10 +48,14 @@ fn floodplain_at(xz: vec2<f32>, spacing: f32) -> Floodplain {
     let small = veg_fbm(xz * 2.6, 191u) - 0.5;
     f.on = a.on;
     // Zum Alter des ganzen Lappens gezogen: breitere Zonen, die man auch von fern trennt.
-    f.stage = aue_stage(mix(a.age01, a.set01, 0.35) + 0.10 * broad + 0.05 * small);
+    // Feines Rauschen verzahnt die Zonen: ihre Grenze ist ein Saum, keine Linie.
+    let fine = veg_fbm(xz * 6.5, 241u) - 0.5;
+    f.stage = aue_stage(mix(a.age01, a.set01, 0.35) + 0.10 * broad + 0.05 * small + 0.07 * fine);
     f.wall = a.line;
-    // Der Wall führt, das Rauschen reißt nur auf: sonst gehen die Bögen im Bestand unter.
-    f.lift = 0.85 * a.line + 1.0 * broad + 0.5 * small;
+    // Der Wall führt, aber nicht überall gleich stark: Streifen brechen ab, verschmelzen und
+    // werden breiter. Mit festem Gewicht liefen sie durch wie Rebzeilen.
+    let lead = mix(0.25, 1.15, smoothstep(0.38, 0.60, veg_fbm(xz * 0.62, 223u)));
+    f.lift = lead * a.line + 1.0 * broad + 0.8 * small;
     f.bed = a.on * smoothstep(0.0, 0.2, a.oxbow);
     f.q = a.oxq;
     f.rim = a.on * smoothstep(0.92, 1.05, a.oxq) * (1.0 - smoothstep(1.55, 1.85, a.oxq));
@@ -71,6 +75,11 @@ fn pick_floodplain(f: Floodplain, u: f32, v: f32) -> u32 {
         return select(SP_ALDER, SP_WILLOW, w < 0.74);
     }
     return select(SP_OAK, SP_ASH, u * 0.6 + v * 0.4 > 0.62);
+}
+
+// Strauch im Dickicht: Weiden, fleckenweise Erlen.
+fn pick_scrub(xz: vec2<f32>, v: f32) -> u32 {
+    return select(SP_WILLOW, SP_ALDER, v > mix(0.98, 0.45, smoothstep(0.52, 0.64, veg_fbm(xz * 1.4, 227u))));
 }
 
 // Bestandsalter wie `veg_site.b`.

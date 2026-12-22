@@ -336,7 +336,8 @@ Welt stehen ortsfest in EINEM Puffer; die Kamera wählt nur aus.
   `aue_at` Art, Höhe und Farbe in drei Zonen (`age01`, zum Alter der ganzen Bank `set01`
   gezogen): silbriges Weidendickicht, helles Weichholz (Pappel, Erle, Weide), dunkles
   Hartholz (Eiche, Esche). Senken schneiden Gassen hinein; der Wall führt, Rauschen reißt
-  nur auf. Altarme: Bett ohne Bäume, darin strohfarbenes Röhricht, am Prallufer (`oxbank`)
+  nur auf. Altarme: Bett ohne Bäume, entlang der Uferlinie ein Saum Röhricht mit Buchten
+  (Oliv, ab ~20 Einheiten im Wiesenton; die Mitte bleibt frei), am Prallufer (`oxbank`)
   Weiden, am Gleitufer Seggen; Bäume daneben bleiben niedrig (`arm_cap`), damit man die
   Sichel sieht. Bäume stehen auch hier nur in der Waldmaske; daneben zeichnen Gebüsch,
   Röhricht und Kraut.

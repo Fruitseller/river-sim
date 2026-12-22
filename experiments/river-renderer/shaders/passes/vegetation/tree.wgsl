@@ -3,6 +3,7 @@
 // Instanz (24 Bit): 16–23 Himmelslicht der eigenen Krone (`surface_ao`), 0–7 Nummer.
 #import "passes/vegetation/veg_view.wgsl"
 #import "passes/vegetation/wind.wgsl"
+#import "common/meadow_tone.wgsl"
 #import "common/gbuffer_write.wgsl"
 
 @group(3) @binding(1) var<storage, read> visible: array<Instance>;
@@ -122,7 +123,17 @@ fn vs_main(in: VsIn, @builtin(instance_index) index: u32) -> VsOut {
         // liegen die Büschel als dunkles Konfetti auf der Wiese.
         let far = 1.0 - smoothstep(5.0, 24.0, px);
         if ((inst.extra & PLANT_OWN_COLOR) != 0u) {
-            albedo *= tint.rgb * 2.0;
+            if (h.wind.x <= 0.0) {
+                albedo *= tint.rgb * 2.0;
+            } else {
+                // Schilf: vom Mesh nur Hell und Dunkel, sonst färben seine rötlichen Rispen fern
+                // die ganze Fläche. Fuß grün, ab etwa 20 Einheiten der Ton der Wiese.
+                let luma = vec3<f32>(0.2126, 0.7152, 0.0722);
+                let shade = clamp(dot(albedo, luma) / max(dot(h.albedo.rgb, luma), 1e-3), 0.55, 1.45);
+                let tip = tint.rgb * tint.rgb;
+                albedo = mix(tip * vec3<f32>(0.42, 0.62, 0.42), tip, smoothstep(0.1, 0.8, in.normal_wind.z)) * shade;
+                albedo = mix(albedo, meadow_tone(0.55), smoothstep(0.35, 0.95, far));
+            }
         } else {
             // Am Fuß und mit der Entfernung geht der Bewuchs in die Bodenfarbe über.
             // Laub der Bibliothek ist gelber und heller als der Boden der Insel; Blüten bleiben.

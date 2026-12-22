@@ -149,6 +149,9 @@ fn cs_site(@builtin(global_invocation_id) id: vec3<u32>) {
     // Offenland: kleine, in sich geschlossene Haine und seltene Einzelbäume.
     let grove = smoothstep(0.685, 0.70, veg_fbm(xz * 1.9, 53u)) * smoothstep(0.30, 0.50, veg) * smoothstep(0.05, 0.25, forest) * (1.0 - aue.on);
     var trees = max(edge_line, max(grove, 0.008 * smoothstep(0.12, 0.40, veg)) * (1.0 - alpine));
+    // Einzelne hohe Bäume durchstoßen das junge Dickicht (place.wgsl macht sie zu Weichholz),
+    // zur nächsten Zone hin immer mehr.
+    trees = max(trees, mix(0.02, 0.18, smoothstep(1.05, 1.45, aue.stage)) * aue.on * stand * (1.0 - ripe) * (1.0 - aue.bed) * smoothstep(0.80, 0.90, aue.stage));
     let site_ok = soil * clear_of_rock * (1.0 - bare * (1.0 - forest_at(xz))) * (1.0 - beach) * smoothstep(0.07, 0.13, shore_gap)
         * smoothstep(0.0, 0.03, water.b);
     trees *= smoothstep(0.30, 0.55, site_ok);
@@ -225,11 +228,17 @@ fn cs_site(@builtin(global_invocation_id) id: vec3<u32>) {
     // Röhricht in den nassesten Senken junger Bänke und in halb verlandeten Altarmen.
     let swale = smoothstep(0.35, 0.75, -aue.wall) * smoothstep(0.05, 0.35, -aue.lift) * smoothstep(0.5, 0.9, aue.stage)
         * (1.0 - smoothstep(2.0, 2.6, aue.stage)) * 0.45;
-    // Altarm: offen nur ein Gürtel, breit am flachen Ufer; mit der Verlandung wächst er zu.
-    // Die Narbe behält Röhricht in Flecken, dazwischen Seggen (meadow.wgsl).
-    let belt = smoothstep(0.0, 0.12, min(aue.q, 1.0) - mix(mix(0.30, 0.55, aue.steep), -0.2, smoothstep(0.20, 0.45, aue.fill)));
-    let patchy = mix(1.0, 0.45 + 0.55 * smoothstep(0.46, 0.52, veg_fbm(xz * 1.9, 199u)), smoothstep(0.78, 0.90, aue.fill));
-    let mire = max(0.85 * aue.bed * belt * patchy, 0.25 * aue.rim * (1.0 - aue.steep));
+    // Altarm: ein Saum entlang der Uferlinie, breit am flachen Ufer, die Mitte bleibt frei
+    // (Wasser oder Seggen, meadow.wgsl). Verwackelt gelesen und in Buchten zerlegt: das Feld
+    // endet an geraden Kanten, und eine volle Fläche läse sich als Acker.
+    let bay = vec2<f32>(veg_fbm(xz * 1.9, 229u), veg_fbm(xz * 1.9, 233u)) - 0.5;
+    let arm = floodplain_at(xz + 0.55 * bay, AUE_CROWN_SPACING);
+    let ragged = veg_fbm(xz * 2.7, 199u) - 0.5;
+    let inner = mix(0.62, 0.84, arm.steep) + 0.9 * ragged;
+    let outer = 1.12 + 0.7 * ragged;
+    let belt = smoothstep(inner - 0.10, inner + 0.10, arm.q) * (1.0 - smoothstep(outer - 0.12, outer + 0.12, arm.q));
+    let gaps_ = smoothstep(0.40, 0.48, veg_fbm(xz * 1.15, 239u));
+    let mire = arm.on * belt * gaps_ * mix(0.8, 0.3, smoothstep(0.70, 0.90, arm.fill));
     let reed = max(max(calm * smoothstep(0.34, 0.46, veg_fbm(xz * 1.7, 91u)), slack * (1.0 - aue.on)), max(swale, mire) * (1.0 - edge_line)) * flat
         * (1.0 - smoothstep(0.25, 0.6, sand)) * (1.0 - alpine);
 

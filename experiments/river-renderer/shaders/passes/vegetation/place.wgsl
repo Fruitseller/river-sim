@@ -92,10 +92,15 @@ fn cs_candidates(@builtin(global_invocation_id) id: vec3<u32>) {
         * smoothstep(0.15, 0.35, w.a) * smoothstep(0.55, 0.8, s.a);
 
     // Alter streut im Bestand: Überhälter und Nachwuchs.
-    let aue = floodplain_at(xz, AUE_CROWN_SPACING);
+    // Je Baum versetzt gelesen: am Zonenrand mischen sich die Nachbarn.
+    var aue = floodplain_at(xz + 0.45 * (vec2<f32>(q.x * 13.0 % 1.0, q.w * 17.0 % 1.0) - 0.5), AUE_CROWN_SPACING);
     let plain = aue.on > 0.5;
+    // Überhälter im jungen Dickicht: hohe Pappeln und Weiden aus dem Weichholz.
+    let above = plain && aue.stage < 1.45 && aue.rim < 0.5;
+    if (above) { aue.stage = 2.0; }
     // In der Aue zeigt die Höhe das Alter der Bank: dort streut es kaum.
     var age = clamp(s.b + (q.y - 0.5) * select(0.24, 0.08, plain), 0.02, 1.0);
+    if (above) { age = 0.50 + 0.20 * q.y; }
     if (q.z > 0.93 && !plain) { age = min(age * 1.5 + 0.1, 1.0); }
     var species = pick_tree(s.g, g.a, wet, age, s.a, u, q.w);
     if (plain) { species = pick_floodplain(aue, u, q.w); }
@@ -110,12 +115,12 @@ fn cs_candidates(@builtin(global_invocation_id) id: vec3<u32>) {
     let low_bank = mix(0.42, 1.0, smoothstep(0.12, 0.62, min(min(w.r, w.g), w.b)));
     // Höhenstufen der Bestände: Dickung, Stangenholz, Altholz (s.b), nicht je Baum.
     let tier = mix(mix(0.76, 1.10, smoothstep(0.36, 0.90, s.b)), floodplain_height(aue) / max(hull.top, 0.2), aue.on);
-    let spread = select(0.80 + 0.42 * t.z, 0.62 + 0.70 * t.z, species <= SP_PINE || plain);
+    let spread = select(0.74 + 0.52 * t.z, 0.62 + 0.70 * t.z, species <= SP_PINE || plain);
     let grown = TREE_SIZE * sw(SW_VEG_SIZE) * s.a * tier * low_bank * mix(0.88, 1.10, g.a) * spread;
     let scale = min(grown, min(river_cap(xz), arm_cap(aue)) / max(hull.top, 0.3));
     // Breite Kronen: aus der Ferne zählt das Dach, nicht der Stamm.
     let broad = species == SP_BEECH || species == SP_MAPLE || species == SP_OAK;
-    var width = select(1.06, 1.12, broad) * (0.90 + 0.2 * t.w);
+    var width = select(1.06, 1.12, broad) * (0.80 + 0.4 * t.w);
     let needles = species <= SP_PINE;
     if (needles) {
         // Nadelholz: schlanke Überhälter neben breiten, niedrigen Nachbarn.
@@ -254,13 +259,13 @@ fn cs_under(@builtin(global_invocation_id) id: vec3<u32>) {
     let g = textureSampleLevel(ground_tex, samp_linear, uv, 0.0);
     let q = hash4(c, 348u);
     if (q.x < g.g) {
-        // Schilfgürtel; Maßstab über dem der Bäume, sonst verschwände er am Ufer.
-        let v = 0.42 + 0.16 * q.w;
-        // Im Altarm höher und fahl (die Halme der Bibliothek sind kräftig gelb): die Sichel soll sich von Wiese und Gebüsch abheben.
-        let arm = floodplain_at(xz, AUE_CROWN_SPACING).bed;
-        let straw = mix(vec3<f32>(0.92, 1.0, 0.9), vec3<f32>(1.16, 0.95, 1.88), arm) * v;
-        append(Plant(on_ground(xz), mix(0.58, 1.05, arm) * (0.75 + 0.5 * q.z), pack_bits(ground_mesh(GK_REED, q.y), r.w, 1.1 + 0.3 * arm, q.z), 0.0,
-            pack4x8unorm(vec4<f32>(straw, 0.0)), PLANT_GROUND | PLANT_OWN_COLOR));
+        // Schilfgürtel; Maßstab über dem der Bäume, sonst verschwände er am Ufer. `tint` ist der
+        // Ton der Spitzen, Wurzel-kodiert (tree.wgsl): helles, graues Oliv.
+        let aue = floodplain_at(xz, AUE_CROWN_SPACING);
+        let arm = max(aue.bed, aue.rim);
+        let tone = vec3<f32>(0.142, 0.158, 0.078) * (0.80 + 0.40 * q.w);
+        append(Plant(on_ground(xz), mix(0.58, 0.95, arm) * (0.65 + 0.7 * q.z), pack_bits(ground_mesh(GK_REED, q.y), r.w, 1.1 + 0.3 * arm, q.z), 0.0,
+            pack4x8unorm(vec4<f32>(sqrt(tone), 0.0)), PLANT_GROUND | PLANT_OWN_COLOR));
         return;
     }
     let s = textureSampleLevel(site_tex, samp_linear, uv, 0.0);
@@ -298,7 +303,7 @@ fn cs_under(@builtin(global_invocation_id) id: vec3<u32>) {
     if (aue.on > 0.5) {
         // Gebüsch der Aue: Weiden, solange die Bank jung oder nass ist, sonst Weißdorn und Co.
         let young = aue.stage < 1.5 || aue.rim > 0.5 || aue.bed > 0.5;
-        species = select(select(SP_SHRUB, SP_ALDER, q.w > 0.85), select(SP_WILLOW, SP_ALDER, q.w > 0.94), young);
+        species = select(select(SP_SHRUB, SP_ALDER, q.w > 0.85), pick_scrub(xz, q.w), young);
         stage = 1u;
         if (fill) {
             species = pick_floodplain(aue, horst(xz, q.w), q.w);
@@ -407,7 +412,7 @@ fn cs_thickets(@builtin(global_invocation_id) id: vec3<u32>) {
     }
     let aue = floodplain_at(xz, AUE_CROWN_SPACING);
     if (aue.on > 0.5) {
-        species = select(SP_SHRUB, SP_WILLOW, aue.stage < 1.5 || aue.rim > 0.5);
+        species = select(SP_SHRUB, pick_scrub(xz, q.x), aue.stage < 1.5 || aue.rim > 0.5);
     }
     let mesh = MESH_CLUMP + CLUMP_THICKET * CLUMP_VARIANTS + min(u32(q.z * f32(CLUMP_VARIANTS)), CLUMP_VARIANTS - 1u);
     let scale = 0.34 * sw(SW_VEG_SIZE) * mix(0.7, 1.0, s.a) * (0.8 + 0.4 * q.w);

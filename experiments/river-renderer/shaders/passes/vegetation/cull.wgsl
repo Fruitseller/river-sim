@@ -151,6 +151,10 @@ fn pick(p: Plant) -> Pick {
         let rigid = ground && hull.wind.x <= 0.0;
         let bush = select(select(0.0, 1.0, rigid), 1.0 - smoothstep(0.10, 0.20, hull.top * p.scale), lone);
         size *= smoothstep(mix(1.2, 4.5, bush), mix(4.0, 10.0, bush), small);
+        if (ground && !rigid && (p.extra & PLANT_OWN_COLOR) != 0u) {
+            // Schilf hat dort schon den Ton der Wiese (tree.wgsl), die Halme sieht niemand mehr.
+            size *= 1.0 - smoothstep(22.0, 32.0, dist);
+        }
     }
     let unit = size * veg_pixels(dist);
     let across = 2.0 * hull.radius * width * unit;
