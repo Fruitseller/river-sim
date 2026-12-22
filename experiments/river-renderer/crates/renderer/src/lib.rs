@@ -287,6 +287,7 @@ impl Renderer {
     pub fn read_field(&self, gpu: &Gpu, name: &str) -> anyhow::Result<Vec<u8>> {
         let t = self.fields.get(name)?.texture;
         anyhow::ensure!(t.format() == wgpu::TextureFormat::Rgba8Unorm, "`{name}` ist {:?}", t.format());
+        anyhow::ensure!(t.usage().contains(wgpu::TextureUsages::COPY_SRC), "`{name}` ohne COPY_SRC: läse still Nullen");
         let row = (t.width() * 4).next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
         let buffer = gpu.device.buffer(&wgpu::BufferDescriptor {
             label: Some("read field"),

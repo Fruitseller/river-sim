@@ -51,7 +51,7 @@ impl Plants {
         let shore = field("veg_shore", F::Rgba16Float, T::STORAGE_BINDING);
         let shore_tmp = field("veg shore tmp", F::Rgba16Float, T::STORAGE_BINDING);
         let site = field("veg_site", F::Rgba8Unorm, T::STORAGE_BINDING | T::COPY_SRC);
-        let ground = field("veg_ground", F::Rgba8Unorm, T::STORAGE_BINDING);
+        let ground = field("veg_ground", F::Rgba8Unorm, T::STORAGE_BINDING | T::COPY_SRC);
 
         let storage = |label, size, extra| {
             device.buffer(&wgpu::BufferDescriptor {
