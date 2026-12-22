@@ -546,16 +546,22 @@ impl Stand {
 }
 
 /// Läuft die Sim ein Stück weiter, bleibt der Wald stehen: derselbe Baum am selben Platz,
-/// nur am Rand kommen und gehen welche. Sonst flackerte er im Zeitraffer. Mit
-/// `RR_TEST_EXPORT` an einem Export und je Ursache einzeln, sonst an der Synth-Szene.
+/// nur wo sich die Waldmaske der Sim ändert, kommen und gehen welche. Sonst flackerte er im
+/// Zeitraffer. Mit `RR_TEST_SEQUENCE=<ordner>` an aufeinanderfolgenden Weltständen
+/// (Unterordner in Namensfolge), sonst an der Synth-Szene mit erfundenen Änderungen.
 #[test]
 fn small_changes_keep_the_forest() {
     if std::env::var_os("RR_GPU_TESTS").is_none() {
         return;
     }
     let scratch = std::env::temp_dir().join(format!("rr-gpu-test-ruhe-{}", std::process::id()));
-    let export = std::env::var_os("RR_TEST_EXPORT").map(std::path::PathBuf::from);
-    let source = export.clone().unwrap_or_else(|| {
+    let sequence = std::env::var_os("RR_TEST_SEQUENCE").map(|dir| {
+        let dirs = std::fs::read_dir(dir).unwrap().map(|d| d.unwrap().path()).filter(|d| d.is_dir());
+        let mut dirs: Vec<_> = dirs.collect();
+        dirs.sort();
+        dirs
+    });
+    let synth = || {
         let dir = scratch.join("synth");
         scene::synth::write(&dir, 64).unwrap();
         let f32s = |f: &dyn Fn(usize) -> f32| (0..64 * 64).flat_map(|k| f(k).to_le_bytes()).collect::<Vec<u8>>();
@@ -571,14 +577,14 @@ fn small_changes_keep_the_forest() {
         let forest = (0..64 * 64).map(|k| if cell_noise(k, 64, 9) > -0.2 { 255 } else { 0 }).collect::<Vec<u8>>();
         std::fs::write(dir.join("buffers/forest.bin"), forest).unwrap();
         dir
-    });
+    };
     let gpu = Gpu::headless().unwrap();
     let plant = |dir: &std::path::Path, shaders: &std::path::Path| {
         let scene = scene::Scene::load(dir).unwrap();
         let (camera, n) = (Camera::from_scene(&scene.manifest.camera), scene.manifest.world.n);
         let forest = scene.buffer("forest").unwrap().u8s().unwrap().to_vec();
         let mut switches = renderer::default_switches();
-        if export.is_none() {
+        if sequence.is_none() {
             switches.set_from_arg("height_res=256").unwrap();
         }
         let mut r = Renderer::new(&gpu, scene, switches, shaders, Offscreen::FORMAT, SIZE).unwrap();
@@ -588,46 +594,50 @@ fn small_changes_keep_the_forest() {
         let rect = r.fields().get("veg_site").unwrap().rect;
         (Stand { trees, site: field("veg_site"), ground: field("veg_ground"), forest, rect }, n)
     };
-    let shaders = renderer::default_shader_dir();
-    let (before, n) = plant(&source, &shaders);
-    let all = ["höhe", "feuchte", "bankalter", "waldrand"];
-    let mut cases: Vec<Vec<&str>> = vec![vec![], all.to_vec()];
-    if export.is_some() {
-        cases.extend(all.map(|w| vec![w]));
-    }
-    let count = before.trees.len();
-    println!("Ruhe des Walds: {count} Bäume und Büsche; Anteile in %");
-    println!("  weg = Maske der Sim hat sich dort geändert + Standort trägt nicht mehr + Nachbar verdrängt");
-    let head = ["weg", "Maske", "Standort", "Nachbar", "neu", "Art", "Stufe", "Größe>10"];
+    let shaders = renderer::resources::shaders();
+    let head = ["Bäume", "weg", "neu", "weg", "Standort", "Nachbar", "neu", "Art", "Größe>10"];
+    println!("Ruhe des Walds, Anteile in %. Ab der vierten Spalte nur, wo die Waldmaske der Sim gleich blieb;");
+    println!("  Standort = trägt dort keinen mehr, Nachbar = ein anderer hat ihn verdrängt");
     println!("  {:<34}{}", "geändert", head.map(|h| format!("{h:>9}")).concat());
-    for what in cases {
-        let dir = scratch.join("neu");
-        nudged(&source, &dir, n, &what);
-        let (after, _) = plant(&dir, &shaders);
-        let share = |n: usize| 100.0 * n as f32 / count as f32;
-        let mut gone = [0usize; 3];
-        for place in before.trees.keys().filter(|k| !after.trees.contains_key(*k)) {
-            let place = place.map(f32::from_bits);
-            let uv = before.uv(place);
-            let why = match layer(place, [before.rect[0], before.rect[1]]) {
-                _ if before.mask_moved(&after, uv) => 0,
-                Some((layer, roll)) if after.carries(uv, layer, roll) => 2,
-                _ => 1,
-            };
-            gone[why] += 1;
-        }
-        let new = after.trees.keys().filter(|k| !before.trees.contains_key(*k)).count();
+    let compare = |name: &str, before: &Stand, after: &Stand| {
+        let calm = |place: [f32; 2]| !before.mask_moved(after, before.uv(place));
+        let gone: Vec<_> = before.trees.keys().filter(|k| !after.trees.contains_key(*k)).collect();
+        let new: Vec<_> = after.trees.keys().filter(|k| !before.trees.contains_key(*k)).collect();
+        let quiet: Vec<_> = gone.iter().map(|k| k.map(f32::from_bits)).filter(|p| calm(*p)).collect();
+        let pushed = quiet.iter().filter(|p| {
+            layer(**p, [before.rect[0], before.rect[1]]).is_some_and(|(l, roll)| after.carries(before.uv(**p), l, roll))
+        });
+        let pushed = pushed.count();
+        let fresh = new.iter().filter(|k| calm(k.map(f32::from_bits))).count();
         let changed = |f: &dyn Fn(&renderer::passes::vegetation::Tree, &renderer::passes::vegetation::Tree) -> bool| {
-            before.trees.iter().filter(|(k, a)| after.trees.get(*k).is_some_and(|b| f(a, b))).count()
+            let both = before.trees.iter().filter(|(k, _)| calm(k.map(f32::from_bits)));
+            both.filter(|(k, a)| after.trees.get(*k).is_some_and(|b| f(a, b))).count()
         };
         let species = changed(&|a, b| a.species != b.species);
-        let stage = changed(&|a, b| a.species == b.species && a.stage != b.stage);
         let size = changed(&|a, b| (b.height / a.height - 1.0).abs() > 0.10);
-        let row = [gone.iter().sum(), gone[0], gone[1], gone[2], new, species, stage, size];
-        let name = if what.is_empty() { "nichts".into() } else { what.join(", ") };
-        println!("  {name:<34}{}", row.map(|v: usize| format!("{:>9.2}", share(v))).concat());
-        if what.is_empty() {
-            assert_eq!(row, [0; 8], "gleiche Sim, anderer Wald");
+        let share = |n: usize| 100.0 * n as f32 / before.trees.len() as f32;
+        let row = [gone.len(), new.len(), quiet.len(), quiet.len() - pushed, pushed, fresh, species, size].map(share);
+        println!("  {name:<34}{:>9}{}", before.trees.len(), row.map(|v| format!("{v:>9.2}")).concat());
+        row
+    };
+    if let Some(dirs) = &sequence {
+        let mut before = plant(&dirs[0], &shaders).0;
+        for (from, to) in dirs.iter().zip(&dirs[1..]) {
+            let name = |d: &std::path::PathBuf| d.file_name().unwrap().to_string_lossy().into_owned();
+            let after = plant(to, &shaders).0;
+            compare(&format!("{} → {}", name(from), name(to)), &before, &after);
+            before = after;
+        }
+    } else {
+        let source = synth();
+        let (before, n) = plant(&source, &shaders);
+        for what in [vec![], vec!["höhe", "feuchte", "bankalter", "waldrand"]] {
+            let dir = scratch.join("neu");
+            nudged(&source, &dir, n, &what);
+            let row = compare(if what.is_empty() { "nichts" } else { "alles ein wenig" }, &before, &plant(&dir, &shaders).0);
+            if what.is_empty() {
+                assert_eq!(row, [0.0; 8], "gleiche Sim, anderer Wald");
+            }
         }
     }
     let _ = std::fs::remove_dir_all(&scratch);
