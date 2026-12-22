@@ -64,9 +64,15 @@ fn at(px: &[u8], x: usize, y: usize) -> [u8; 3] {
 
 /// Übernahme eines Stands: Der neue Renderer teilt sich Texturen mit dem alten
 /// (`renderer::pool`). Sein Bild gleicht dem eines Renderers, der allein entstand, auch
-/// wenn der alte während des Baus und danach noch ein Bild zeichnet.
+/// wenn der alte während des Baus und danach noch ein Bild zeichnet, und auch, wenn der neue
+/// währenddessen in Scheiben vorausrechnet.
 #[test]
 fn a_shared_successor_draws_like_a_fresh_renderer() {
+    successor(false);
+    successor(true);
+}
+
+fn successor(ahead: bool) {
     if std::env::var_os("RR_GPU_TESTS").is_none() {
         return;
     }
@@ -82,7 +88,8 @@ fn a_shared_successor_draws_like_a_fresh_renderer() {
         }
         scene
     };
-    let sets = ["water_sim_budget=0"];
+    // Ohne Budget zieht das Licht gleich im ersten Bild nach statt über viele.
+    let sets = ["water_sim_budget=0", "light_budget=0"];
     let fresh = |raise| {
         let mut t = small_rig(scene(raise), &sets);
         let camera = t.camera;
@@ -97,8 +104,15 @@ fn a_shared_successor_draws_like_a_fresh_renderer() {
     };
     t.r = build(&t, 0.0);
     let old = t.frame(&camera);
-    let next = build(&t, 0.4);
-    let during = t.frame(&camera);
+    let mut next = build(&t, 0.4);
+    let mut during = t.frame(&camera);
+    while ahead && !next.advance(&t.gpu, &camera, 1.0) {
+        during = t.frame(&camera);
+        assert_same(&before[1], &during, "der alte zeichnet zwischen den Scheiben weiter");
+    }
+    if ahead {
+        during = t.frame(&camera);
+    }
     assert_same(&before[1], &during, "der alte zeichnet beim Bau weiter");
     let retired = std::mem::replace(&mut t.r, next);
     let drawn = [t.frame(&camera), t.frame(&camera)];

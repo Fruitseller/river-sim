@@ -20,6 +20,8 @@ pub mod tonemap;
 pub mod vegetation;
 pub mod water;
 
+use std::cell::Cell;
+
 use crate::fields::FieldStage;
 use crate::frame::{FrameCtx, PassInit};
 use crate::switches::Switch;
@@ -67,8 +69,17 @@ pub struct Passes {
     tonemap: tonemap::TonemapPass,
     /// Nicht in der Kette, s. `Renderer::probe`.
     probe: probe::ProbePass,
+    /// Wie weit `advance` ist.
+    ahead: Cell<Ahead>,
     /// Dauer der Abschnitte von `new` (ms), für die Übernahme neuer Stände im Spiel.
     pub build: Vec<(&'static str, f64)>,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Ahead {
+    Fields,
+    Plants,
+    Done,
 }
 
 impl Passes {
@@ -107,6 +118,7 @@ impl Passes {
             bloom: bloom::BloomPass::new(init)?,
             tonemap: tonemap::TonemapPass::new(init)?,
             probe: probe::ProbePass::new(init)?,
+            ahead: Cell::new(Ahead::Fields),
             build: Vec::new(),
         };
         lap("Bildkette");
@@ -117,8 +129,14 @@ impl Passes {
     /// Weltfelder eines noch nicht gezeigten Stands, eine Scheibe je Aufruf (`Renderer::advance`).
     /// Reihenfolge wie in `record`: wer liest, kommt nach dem, der schreibt. `true`: fertig.
     pub fn advance(&self, encoder: &mut wgpu::CommandEncoder, ctx: &FrameCtx, ms: f32) -> bool {
-        // Bewuchs und Licht hängen sich hier an; bis dahin rechnen sie im ersten Bild.
-        self.fields.advance(encoder, ctx, ms)
+        // Das Licht fehlt hier: Es erbt den Stand des Vorgängers und zieht nach dem Tausch nach.
+        let next = match self.ahead.get() {
+            Ahead::Fields if self.fields.advance(encoder, ctx, ms) => Ahead::Plants,
+            Ahead::Plants if self.vegetation.advance(encoder, ctx) => Ahead::Done,
+            stage => stage,
+        };
+        self.ahead.set(next);
+        next == Ahead::Done
     }
 
     /// Neue Auflösung: nur Module mit eigenen bildgroßen Texturen legen diese
@@ -152,10 +170,14 @@ impl Passes {
         // Das Licht zuletzt: es liest das Kronenfeld der Vegetation.
         let height = self.fields.record(encoder, ctx);
         ctx.trace.stage("Felder");
-        self.vegetation.prepare(encoder, ctx, height);
+        // Vorgerechnet: Höhe und Bewuchs stehen, nur das Licht hat sie noch nicht gesehen.
+        let ahead = ctx.world_dirty && self.ahead.get() == Ahead::Done;
+        let quiet = FrameCtx { world_dirty: false, ..*ctx };
+        let world = if ahead { &quiet } else { ctx };
+        self.vegetation.prepare(encoder, world, height && !ahead);
         self.boulders.prepare(encoder, ctx);
         ctx.trace.stage("Bewuchs");
-        self.fields.record_light(encoder, ctx, height, &self.vegetation);
+        self.fields.record_light(encoder, world, height, &self.vegetation);
         ctx.trace.stage("Lichtfelder");
 
         // geometry: EIN Pass in G-Buffer und Tiefe, alle opaken Flächen.

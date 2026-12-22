@@ -3,6 +3,7 @@
 //! Pflanzen-Puffer für die ganze Welt.
 
 use std::cell::RefCell;
+use std::ops::Range;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -11,13 +12,15 @@ use wgpu::BufferUsages as U;
 use wgpu::TextureFormat as F;
 use wgpu::TextureUsages as T;
 
-use super::bind::{Kept, Recipe, Slot, group, world_texture, world_texture_desc};
+use super::bind::{Kept, Recipe, Slot, group, world_texture};
 use super::library::Library;
 use crate::fields::{Field, world_rect};
 use crate::frame::{self, FrameCtx, PassInit};
 
 /// Kantenlänge der Standort-Felder (~5,5 m je Texel).
 const SITE_RES: u32 = 2048;
+/// Die ersten Schritte rechnen Karten (`cs_seed` … `cs_site`), die übrigen Pflanzen.
+const SITE_STEPS: usize = 4;
 /// Platz im Pflanzen-Puffer (Welt + Bodenbewuchs eines Bilds).
 pub const MAX_PLANTS: u64 = 1 << 21;
 const PLANT_BYTES: u64 = 32;
@@ -61,6 +64,12 @@ struct Legacy {
     groups: Vec<(usize, wgpu::BindGroup)>,
 }
 
+impl Legacy {
+    fn stands(&self) -> bool {
+        self.from.placed.load(Ordering::Relaxed)
+    }
+}
+
 struct Step {
     pipeline: wgpu::ComputePipeline,
     group: wgpu::BindGroup,
@@ -87,11 +96,8 @@ impl Plants {
             |label: &str, format, usage| Field::new(world_texture(device, label, SITE_RES, 1, format, usage), rect);
         let shore = field("veg_shore", F::Rgba16Float, T::STORAGE_BINDING);
         let shore_tmp = field("veg shore tmp", F::Rgba16Float, T::STORAGE_BINDING);
-        // Eigene: Der nächste Stand liest sie, während er seine schreibt (`FloraCarry`).
-        let kept = |label: &str| {
-            let desc = world_texture_desc(label, SITE_RES, 1, F::Rgba8Unorm, T::STORAGE_BINDING | T::COPY_SRC);
-            Field::new(device.texture_own(&desc), rect)
-        };
+        // Diese liest auch der nächste Stand (`FloraCarry`).
+        let kept = |label: &str| field(label, F::Rgba8Unorm, T::STORAGE_BINDING | T::COPY_SRC);
         let (site, ground) = (kept("veg_site"), kept("veg_ground"));
 
         let storage = |label, size, extra| {
@@ -209,21 +215,31 @@ impl Plants {
         self.own.clone()
     }
 
-    pub fn record(&self, encoder: &mut wgpu::CommandEncoder, ctx: &FrameCtx) {
+    /// Ufer, Standort und Boden; danach setzt `place` die Pflanzen darauf.
+    pub fn sites(&self, encoder: &mut wgpu::CommandEncoder, ctx: &FrameCtx) {
+        self.run(encoder, ctx, 0..SITE_STEPS, self.legacy.borrow().as_ref());
+    }
+
+    pub fn place(&self, encoder: &mut wgpu::CommandEncoder, ctx: &FrameCtx) {
         encoder.clear_buffer(&self.counter, 0, None);
-        let legacy = self.legacy.take().filter(|old| old.from.placed.load(Ordering::Relaxed));
-        if let Some(Legacy { from, .. }) = &legacy {
+        let legacy = self.legacy.take();
+        if let Some(Legacy { from, .. }) = legacy.as_ref().filter(|old| old.stands()) {
             for (from, to) in [(&from.candidates, &self.own.candidates), (&from.state, &self.own.state)] {
                 encoder.copy_buffer_to_buffer(from, 0, to, 0, None);
             }
         }
         self.own.placed.store(true, Ordering::Relaxed);
+        self.run(encoder, ctx, SITE_STEPS..self.steps.len(), legacy.as_ref());
+    }
+
+    fn run(&self, encoder: &mut wgpu::CommandEncoder, ctx: &FrameCtx, steps: Range<usize>, legacy: Option<&Legacy>) {
+        let legacy = legacy.filter(|old| old.stands());
         let mut pass = ctx.compute(encoder, "fields/veg_plants");
-        for (k, s) in self.steps.iter().enumerate() {
+        for k in steps {
+            let s = &self.steps[k];
             let old = legacy.iter().flat_map(|old| &old.groups).find(|(step, _)| *step == k);
-            let group = old.map_or(&s.group, |(_, group)| group);
             pass.set_pipeline(&s.pipeline);
-            pass.set_bind_group(3, group, &[]);
+            pass.set_bind_group(3, old.map_or(&s.group, |(_, group)| group), &[]);
             for _ in 0..s.rounds {
                 pass.dispatch_workgroups(s.groups, s.groups, 1);
             }

@@ -22,6 +22,8 @@ mod view;
 use crate::memory::Tracked;
 use wgpu::BufferUsages as U;
 
+use std::cell::Cell;
+
 use crate::fields::Dirty;
 use crate::frame::{self, FrameCtx, GeometryPipeline, PassInit};
 use crate::switches::Switch;
@@ -74,6 +76,8 @@ pub struct VegetationPass {
     plants: plants::Plants,
     /// Schalter, von denen der Bestand abhängt.
     dirty: Dirty,
+    /// Fertige Schritte von `advance`.
+    ahead: Cell<u32>,
     crown: crown::Crown,
     meadow: meadow::Meadow,
     camera: view::View,
@@ -126,6 +130,7 @@ impl VegetationPass {
             plants,
             // `vegetation`: ohne Pflanzen ist auch das Kronenfeld leer.
             dirty: Dirty::on(&["vegetation", "veg_size", "veg_aue"]),
+            ahead: Cell::new(0),
             crown,
             meadow,
             camera,
@@ -140,12 +145,30 @@ impl VegetationPass {
         self.plants.carry()
     }
 
+    /// Bestand eines noch nicht gezeigten Stands, ein Schritt je Aufruf, wenn Höhe und Fels
+    /// stehen. `true`: fertig, `prepare` holt nichts nach.
+    pub fn advance(&self, encoder: &mut wgpu::CommandEncoder, ctx: &FrameCtx) -> bool {
+        let step = self.ahead.get();
+        match step {
+            0 => {
+                self.dirty.check(ctx, false);
+                self.plants.sites(encoder, ctx);
+            }
+            1 => self.plants.place(encoder, ctx),
+            2 => self.crown.record(encoder, ctx, &self.plants),
+            _ => return true,
+        }
+        self.ahead.set(step + 1);
+        step == 2
+    }
+
     /// Nach den Feldern, vor `geometry`.
     /// `height` = das Gelände ist eben neu gerechnet.
     pub fn prepare(&self, encoder: &mut wgpu::CommandEncoder, ctx: &FrameCtx, height: bool) {
         if self.dirty.check(ctx, height) {
             ctx.trace.event("Pflanzen gesetzt");
-            self.plants.record(encoder, ctx);
+            self.plants.sites(encoder, ctx);
+            self.plants.place(encoder, ctx);
             self.crown.record(encoder, ctx, &self.plants);
         }
         if !ctx.switches.on("vegetation") {

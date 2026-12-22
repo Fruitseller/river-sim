@@ -26,6 +26,10 @@ const STROKE_PAUSE: Duration = Duration::from_millis(250);
 /// So viele überholte Stände darf das Spiel hintereinander verwerfen. Wer pausenlos malt,
 /// sähe sonst nie Detail.
 const MAX_DROPPED: u32 = 2;
+/// GPU-Zeit je Bild für den nächsten Stand (ms).
+const SLICE_MS: f32 = 6.0;
+/// So viele Bilder nach einem Tausch gehören dem Licht, das den neuen Stand nachzieht.
+const LIGHT_FRAMES: u32 = 14;
 /// Größter Zeitschritt der Bewegungen (s). Die Strömungssimulation läuft bei Lücken ab
 /// 1 s neu ein; ungekappt zöge ein Ruck damit den nächsten nach sich.
 const MAX_DT: f32 = 0.1;
@@ -95,8 +99,10 @@ pub struct Game {
     cut: Vec<f32>,
     /// Neuester bekannter Stand der Simulation.
     latest: Option<Stamp>,
-    /// Fertig gebaut, noch nicht gezeigt.
+    /// Gebaut, noch nicht gezeigt: Seine Felder rechnen in Scheiben neben dem Bild her.
     ready: Option<Built>,
+    /// Bilder seit dem letzten Tausch.
+    since_swap: u32,
     last_stroke: Option<LastStroke>,
     /// Überholte Bauten hintereinander, s. `outdated`.
     dropped: u32,
@@ -154,6 +160,7 @@ impl Game {
             cut: Vec::new(),
             latest: None,
             ready: None,
+            since_swap: 0,
             last_stroke: None,
             dropped: 0,
             building: 0,
@@ -442,6 +449,8 @@ impl Game {
         if let Some(p) = pointer.filter(|_| self.show_rim) {
             self.brush.draw(&self.gpu, view, &camera, self.size, self.scale, &s.ground, p, self.radius);
         }
+        self.since_swap = self.since_swap.saturating_add(1);
+        self.advance_next(&camera);
     }
 
     /// Pakete und fertige Stände abholen, nie warten. Auch ohne Bild (Fenster verdeckt)
@@ -503,31 +512,54 @@ impl Game {
             match built {
                 // Eine neue Welt ist schon unterwegs: das hier ist die alte.
                 Ok(b) if self.latest.is_some_and(|l| l.world != b.stamp.world) => self.worker.retire(b.renderer),
-                Ok(b) => self.ready = Some(b),
+                Ok(b) => {
+                    if let Some(old) = self.ready.replace(b) {
+                        self.worker.retire(old.renderer);
+                    }
+                }
                 Err(e) => {
                     self.fail(format!("{e:#}"));
                     return;
                 }
             }
         }
-        // Während der Pinsel gehalten wird, zeigt `V` die Form. Ein Tausch kostete jetzt eine
-        // Bildpause und zeigte einen Stand, den der Strich schon überholt hat.
-        if !self.stroke
-            && let Some(b) = self.ready.take()
-        {
-            if self.outdated(&b.stamp) && self.dropped < MAX_DROPPED {
-                self.dropped += 1;
-                self.discard(b);
-            } else {
-                self.dropped = 0;
-                self.install(b);
-            }
+        // Eine andere Welt erbt nichts und wird am Stück gerechnet, wie beim Start.
+        let other = |b: &mut Built| self.shown.as_ref().is_none_or(|s| s.stamp.world != b.stamp.world);
+        if let Some(b) = self.ready.take_if(other) {
+            self.install(b);
         }
         let resting = !self.stroke && self.last_stroke.is_none_or(|l| l.ended.elapsed() >= STROKE_PAUSE);
         let behind = self.shown.as_ref().is_some_and(|s| Some(s.stamp) != self.latest);
         if behind && resting && !self.busy() && self.failed.is_none() {
             self.requested = true;
             self.source.send(Command::RequestFull);
+        }
+    }
+
+    /// Nach dem Bild: eine Scheibe des nächsten Stands, und ist er fertig, der Tausch.
+    /// Während der Pinsel gehalten wird, zeigt `V` die Form; was jetzt entsteht, hat der
+    /// Strich schon überholt.
+    fn advance_next(&mut self, camera: &renderer::Camera) {
+        if self.stroke || self.since_swap <= LIGHT_FRAMES {
+            return;
+        }
+        let Some(mut b) = self.ready.take() else { return };
+        if self.latest.is_some_and(|l| l.world != b.stamp.world) {
+            self.worker.retire(b.renderer);
+            return;
+        }
+        if self.outdated(&b.stamp) && self.dropped < MAX_DROPPED {
+            self.dropped += 1;
+            self.discard(b);
+            return;
+        }
+        let since = Instant::now();
+        let done = b.renderer.advance(&self.gpu, camera, SLICE_MS);
+        self.journal.stage("Scheibe", since.elapsed());
+        if done {
+            self.install(b);
+        } else {
+            self.ready = Some(b);
         }
     }
 
@@ -548,6 +580,7 @@ impl Game {
 
     fn install(&mut self, mut b: Built) {
         let started = Instant::now();
+        (self.dropped, self.since_swap) = (0, 0);
         b.renderer.resize(&self.gpu, self.size);
         self.journal.event(format!("Weltstand {}.{} übernommen", b.stamp.world, b.stamp.state));
         let first = self.shown.is_none();
