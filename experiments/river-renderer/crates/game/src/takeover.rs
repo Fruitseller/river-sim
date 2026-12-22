@@ -5,6 +5,7 @@
 
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
 use std::time::{Duration, Instant};
 
@@ -44,12 +45,15 @@ enum Job {
 pub struct Worker {
     jobs: Sender<Job>,
     done: Receiver<anyhow::Result<Built>>,
+    freed: Arc<AtomicBool>,
 }
 
 impl Worker {
     pub fn start(gpu: Arc<Gpu>, switches: Switches, shaders: PathBuf, format: wgpu::TextureFormat) -> Worker {
         let (jobs, todo) = channel();
         let (out, done) = channel();
+        let freed = Arc::new(AtomicBool::new(false));
+        let mark = freed.clone();
         std::thread::Builder::new()
             .name("felder".into())
             .spawn(move || {
@@ -65,6 +69,7 @@ impl Worker {
                     let Job::Build { stamp, scene, size, carry, since } = job else {
                         drop(job);
                         renderer::memory::release_free_pages();
+                        mark.store(true, Ordering::Relaxed);
                         continue;
                     };
                     if world.replace(stamp.world) != Some(stamp.world) {
@@ -88,7 +93,7 @@ impl Worker {
                 }
             })
             .expect("Feld-Faden");
-        Worker { jobs, done }
+        Worker { jobs, done, freed }
     }
 
     pub fn build(&self, stamp: Stamp, scene: scene::Scene, size: [u32; 2], carry: Option<Carry>) {
@@ -98,6 +103,11 @@ impl Worker {
 
     pub fn retire(&self, old: Renderer) {
         let _ = self.jobs.send(Job::Drop(Box::new(old)));
+    }
+
+    /// Hat er seit der letzten Frage einen abgelösten Renderer freigegeben?
+    pub fn freed(&self) -> bool {
+        self.freed.swap(false, Ordering::Relaxed)
     }
 
     pub fn try_recv(&self) -> Option<anyhow::Result<Built>> {

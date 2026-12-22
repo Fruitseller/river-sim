@@ -105,6 +105,8 @@ pub struct Game {
     ready: Option<Built>,
     /// Seine Felder stehen; er wartet, bis der gezeigte Stand ausgeglitten ist.
     prepared: bool,
+    /// Scheiben, die er schon hatte.
+    slices: u32,
     /// Wann der gezeigte Stand kam und wie lange (s) im Zeitraffer der nächste danach brauchte.
     swapped: Instant,
     cycle: f32,
@@ -168,6 +170,7 @@ impl Game {
             latest: None,
             ready: None,
             prepared: false,
+            slices: 0,
             swapped: Instant::now(),
             cycle: SETTLE,
             since_swap: 0,
@@ -524,7 +527,8 @@ impl Game {
                 // Eine neue Welt ist schon unterwegs: das hier ist die alte.
                 Ok(b) if self.latest.is_some_and(|l| l.world != b.stamp.world) => self.worker.retire(b.renderer),
                 Ok(b) => {
-                    self.prepared = false;
+                    self.journal.event("Bau fertig");
+                    (self.prepared, self.slices) = (false, 0);
                     if let Some(old) = self.ready.replace(b) {
                         self.worker.retire(old.renderer);
                     }
@@ -534,6 +538,9 @@ impl Game {
                     return;
                 }
             }
+        }
+        if self.worker.freed() {
+            self.journal.event("alter Stand freigegeben");
         }
         // Eine andere Welt erbt nichts und wird am Stück gerechnet, wie beim Start.
         let other = |b: &mut Built| self.shown.as_ref().is_none_or(|s| s.stamp.world != b.stamp.world);
@@ -569,6 +576,8 @@ impl Game {
             let since = Instant::now();
             self.prepared = b.renderer.advance(&self.gpu, camera, SLICE_MS);
             self.journal.stage("Scheibe", since.elapsed());
+            self.slices += 1;
+            self.journal.event(format!("Scheibe {}", self.slices));
             if self.prepared && self.running {
                 self.cycle = self.swapped.elapsed().as_secs_f32();
             }
