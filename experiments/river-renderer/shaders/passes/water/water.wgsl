@@ -66,6 +66,14 @@ fn shown_field(now: texture_2d<f32>, past: texture_2d<f32>, uv: vec2<f32>, lod: 
     return mix(textureSampleLevel(past, samp_linear, uv, lod), v, settled);
 }
 
+fn front_here(xz: vec2<f32>) -> Front {
+    return front_on_ground(xz, past_height);
+}
+
+fn level_here(xz: vec2<f32>) -> f32 {
+    return front_here(xz).level;
+}
+
 fn shown_flow(xz: vec2<f32>, lod: f32) -> vec4<f32> {
     return shown_field(flow_velocity_field, past_flow, channel_uv(xz), lod);
 }
@@ -128,7 +136,7 @@ fn stream_at(xz: vec2<f32>) -> Stream {
 
 // Spiegel samt Wellen der Simulation; `stream_at` ohne die Strömung.
 fn water_surface_level(xz: vec2<f32>) -> f32 {
-    let front = front_at(xz);
+    let front = front_here(xz);
     let level = front.level;
     if (!sw_on(SW_WATER_SIM)) {
         return level;
@@ -671,15 +679,15 @@ fn fs_main(in: FullscreenOut) -> Out {
     // ein Bach in der Totale gezeichnet wird. Durchs Kronendach schimmert er noch, also nur,
     // wo es weit und breit keinen gibt.
     if (sw_on(SW_WATER_LEAN) && raw_depth > 0.0 && (cls != CLASS_VEGETATION || pixel < 0.006 || shown_flow(p.xz, 6.0).w < 1e-4)
-        && p.y > front_at(p.xz).top + 0.5 && shown_channel(p.xz).shore > 0.3 + 6.0 * pixel) {
+        && p.y > front_here(p.xz).top + 0.5 && shown_channel(p.xz).shore > 0.3 + 6.0 * pixel) {
         discard;
     }
     // Ein Fall steht dem Blick entgegen: sein Muster ist nicht verkürzt wie eine Ebene.
     var facing = -ray.y;
     if (shown_flow(p.xz, 3.0).z > 0.4) {
         let h = 0.06;
-        let tilt = vec2<f32>(shown_level(p.xz + vec2<f32>(h, 0.0)) - shown_level(p.xz - vec2<f32>(h, 0.0)),
-            shown_level(p.xz + vec2<f32>(0.0, h)) - shown_level(p.xz - vec2<f32>(0.0, h))) / (2.0 * h);
+        let tilt = vec2<f32>(level_here(p.xz + vec2<f32>(h, 0.0)) - level_here(p.xz - vec2<f32>(h, 0.0)),
+            level_here(p.xz + vec2<f32>(0.0, h)) - level_here(p.xz - vec2<f32>(0.0, h))) / (2.0 * h);
         facing = max(facing, dot(-ray, normalize(vec3<f32>(-tilt.x, 1.0, -tilt.y))));
     }
     let footprint = pixel / sqrt(max(facing, 0.08));
@@ -689,7 +697,7 @@ fn fs_main(in: FullscreenOut) -> Out {
     // Uferlinie vom Höhenfeld statt vom Geländegitter: ein paar Schritte
     // entlang des Strahls auf die feinste Fläche.
     // Tief unter dem Spiegel liegt keine Uferlinie.
-    if (on_ground && footprint < 0.06 && (!sw_on(SW_WATER_LEAN) || p.y > shown_level(p.xz) - 0.3)) {
+    if (on_ground && footprint < 0.06 && (!sw_on(SW_WATER_LEAN) || p.y > level_here(p.xz) - 0.3)) {
         var t = 0.0;
         for (var i = 0; i < 3; i++) {
             let q = p + ray * t;
@@ -720,7 +728,7 @@ fn fs_main(in: FullscreenOut) -> Out {
         }
     }
 
-    let front = front_at(p.xz);
+    let front = front_here(p.xz);
     var level = front.level;
     // Nasser Kies: kurz bevor das Wasser kommt und noch eine Weile, nachdem es gegangen ist.
     let damp = (front.fills * smoothstep(-0.5, -0.1, front.age) + front.drains * (1.0 - smoothstep(1.0, 7.0, front.age)))
@@ -840,7 +848,7 @@ fn fs_main(in: FullscreenOut) -> Out {
         fe = shown_flow(e.xz, 0.0);
         se = stream_at(e.xz);
         carried = atlas_sample(sim_index, sim_tracers, sim_uv(e.xz));
-        near_sea = smoothstep(0.12, 0.03, abs(shown_level(e.xz) - sea_y));
+        near_sea = smoothstep(0.12, 0.03, abs(level_here(e.xz) - sea_y));
         let bank = shown_channel(e.xz);
         river = select(0.0, 1.0 - smoothstep(-0.02, 0.3, bank.shore), fe.w > 1e-3) * inside
             * (1.0 - near_sea * smoothstep(-0.25, 0.12, coast.x));
@@ -848,7 +856,7 @@ fn fs_main(in: FullscreenOut) -> Out {
         river *= 1.0 - still;
     }
     // Im neuen Bett weiß noch kein Feld von der Strömung, sie folgt der Front.
-    let arrival = front_at(e.xz);
+    let arrival = front_here(e.xz);
     var surge = 0.0;
     if (arrival.fills > 0.0 && arrival.age < 4.0) {
         let run = front_flow(e.xz);
@@ -938,8 +946,8 @@ fn fs_main(in: FullscreenOut) -> Out {
         let che = shown_channel(e.xz);
         // Gefälle des Spiegels selbst: Rutschen und Stufen kippen die Fläche.
         let h = 0.03;
-        let tilt = vec2<f32>(shown_level(e.xz + vec2<f32>(h, 0.0)) - shown_level(e.xz - vec2<f32>(h, 0.0)),
-            shown_level(e.xz + vec2<f32>(0.0, h)) - shown_level(e.xz - vec2<f32>(0.0, h))) / (2.0 * h);
+        let tilt = vec2<f32>(level_here(e.xz + vec2<f32>(h, 0.0)) - level_here(e.xz - vec2<f32>(h, 0.0)),
+            level_here(e.xz + vec2<f32>(0.0, h)) - level_here(e.xz - vec2<f32>(0.0, h))) / (2.0 * h);
         // Das neue Bett hat noch keine Uferlinie.
         let bed = max(step(che.shore, -h), smoothstep(0.5, 1.0, arrival.fresh));
         let fall = length(tilt) * bed;

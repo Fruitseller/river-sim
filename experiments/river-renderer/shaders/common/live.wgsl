@@ -28,24 +28,75 @@ struct Front {
     fresh: f32,   // Gewicht, wo die Wasserfelder das neue Bett noch nicht kennen
 }
 
+// Wie weit der Spiegel aus dem vorigen Stand im neuen ist.
+fn front_settle(xz: vec2<f32>) -> f32 {
+    let here = settle_at(xz);
+    // Im neuen Bett steht das Wasser, wenn es halb offen ist: erst der schmale Strom, dann die Ufer.
+    return min(here.x * (1.0 + here.w), 1.0);
+}
+
 fn front_at(xz: vec2<f32>) -> Front {
     var c = vec4<f32>(0.0);
     if (frame.settle.w > 0.0) {
         c = textureSampleLevel(live_field, samp_linear, sim_uv(xz), 0.0);
     }
-    var f = front_of(water_level_at(xz), c, c.w < 0.0);
     if (!gliding()) {
-        return f;
+        return front_of(held(xz, water_level_at(xz)), c, c.w < 0.0);
     }
+    var f = front_of(water_level_at(xz), c, c.w < 0.0);
     // Der vorige Stand kannte die Änderung noch nicht, er zeigte ihren Anfang.
     let past = front_of(past_at(xz).x, c, false);
-    let here = settle_at(xz);
-    // Im neuen Bett steht das Wasser, wenn es halb offen ist: erst der schmale Strom, dann die Ufer.
-    let s = min(here.x * (1.0 + here.w), 1.0);
+    let s = front_settle(xz);
     f.level = glide(past.level, f.level, s);
     f.top = glide(past.top, f.top, s);
     f.fine = mix(past.fine, f.fine, s);
     f.fresh = mix(past.fresh, f.fresh, s);
+    return f;
+}
+
+// Die Wasserfelder kennen nur den Boden ihres Stands. Hat ihn seither ein Strich gesenkt, sinkt
+// der Fluss mit ihm, sonst hinge der Spiegel als Lappen über dem Hang; ein See behält seinen, und
+// was dabei unter das Meer gerät, läuft voll. Gehobenes Land taucht von selbst auf.
+fn held(xz: vec2<f32>, level: f32) -> f32 {
+    let v = lift_sim(xz).x;
+    if (v >= 0.0) {
+        return level;
+    }
+    let own = surface_height(xz);
+    return tied(level, own + v, select(-EMPTY, level - own, level > NO_WATER), channel_at(xz).shore,
+        own >= frame.grid.w || level > frame.grid.w - 1e-3);
+}
+
+// Spiegel `level`, aber höchstens `depth` über dem gezeigten `ground`. Seen (kein Ufer eines
+// Gerinnes in der Nähe) und das Meer sind waagerecht und bleiben. `coastal`: darf Meer werden.
+fn tied(level: f32, ground: f32, depth: f32, shore: f32, coastal: bool) -> f32 {
+    let sea = frame.grid.w;
+    var out = level;
+    if (level > NO_WATER) {
+        // Nass etwas Spielraum: Tiefe und Boden des vorigen Stands sind an anderen Stellen gemessen.
+        let most = ground + depth + 0.02 * smoothstep(-0.05, 0.02, depth)
+            + 10.0 * smoothstep(1.0, 2.0, shore) * smoothstep(0.0, 0.15, depth);
+        out = mix(level, min(level, most), smoothstep(0.0, 0.05, level - sea));
+    }
+    return select(out, max(out, sea), coastal && ground < sea);
+}
+
+// `front_at` beim Gleiten auch dort, wo der Boden in derselben Zeit um mehr als `EMPTY` steigt
+// oder fällt: Zwischen den Ständen gleitet dann die Tiefe über dem Boden statt des Spiegels.
+// Braucht das Höhenfeld des vorigen Stands.
+fn front_on_ground(xz: vec2<f32>, past_height: texture_2d<f32>) -> Front {
+    var f = front_at(xz);
+    let sea = frame.grid.w;
+    if (!gliding() || f.fills + f.drains > 0.0 || abs(f.level - sea) < 1e-3) {
+        return f;
+    }
+    let now = water_level_at(xz);
+    let past = past_at(xz);
+    let own = surface_height(xz);
+    let old = textureSampleLevel(past_height, samp_linear, sim_uv(xz), 0.0).r;
+    let depth = mix(select(-EMPTY, past.x - old, past.x > NO_WATER), select(-EMPTY, now - own, now > NO_WATER), front_settle(xz));
+    f.level = tied(f.level, own + lift_at(xz).x, depth, past.y, own >= sea || max(now, past.x) > sea - 1e-3);
+    f.top = f.level;
     return f;
 }
 

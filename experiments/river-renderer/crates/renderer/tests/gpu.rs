@@ -2499,6 +2499,79 @@ fn the_water_glides_from_the_old_state_into_the_new() {
     assert!(end < 0.01, "am Ende nicht der neue Stand ({end})");
 }
 
+/// Hebt sich der Boden zwischen zwei Ständen schneller, als neues Wasser aus ihm auftaucht (Schutt
+/// am Fuß einer Kuppe aus dem Pinsel), steht es unterwegs nicht als Lappen über Land, das im alten
+/// wie im neuen Stand trocken ist.
+#[test]
+fn rising_ground_stays_dry_beside_new_water() {
+    if std::env::var_os("RR_GPU_TESTS").is_none() {
+        return;
+    }
+    // Auf einer Hochfläche, die um 6 Einheiten wächst, entsteht ein kleiner See.
+    let (middle, rise) = ([44.0f32, 34.0], 0.5);
+    let world = |later: bool| {
+        let mut scene = stirred_scene(0.0);
+        let mut heights = scene.buffer("heights").unwrap().f32s().unwrap();
+        let mut filled = scene.buffer("filled").unwrap().f32s().unwrap();
+        let base = heights[34 * 64 + 44];
+        for k in 0..64 * 64 {
+            let d = ((k % 64) as f32 - middle[0]).hypot((k / 64) as f32 - middle[1]);
+            let flat = 1.0 - ((d - 7.0) / 3.0).clamp(0.0, 1.0);
+            heights[k] += (base - heights[k]) * flat + if later { rise * flat } else { 0.0 };
+            filled[k] = filled[k].max(heights[k]);
+            if later && d < 2.5 {
+                heights[k] -= 0.05;
+            }
+        }
+        for (name, v) in [("heights", heights), ("filled", filled)] {
+            scene.buffers.get_mut(name).unwrap().bytes = bytemuck::cast_slice(&v).to_vec();
+        }
+        scene
+    };
+    let sets = ["vegetation=0", "clouds=0", "boulders=0", "channel_res=512", "water_sim=0"];
+    let look = glam::camera::rh::view::look_at_mat4(Vec3::new(19.8, 60.0, 30.0), Vec3::new(19.8, 6.0, 4.0), Vec3::Y);
+    let camera = Camera { world_from_camera: look.inverse(), ..Camera::from_scene(&world(false).manifest.camera) };
+    let wet = |t: &mut Rig| -> Vec<bool> {
+        t.r.render(&t.gpu, &camera, 50.0, 0.0, &t.off.view);
+        t.r.probe(&t.gpu).iter().map(|p| p[3] as u32 == renderer::passes::probe::FORWARD).collect()
+    };
+    let mut alone = small_rig(world(true), &sets);
+    let new = wet(&mut alone);
+    let mut t = small_rig(world(false), &sets);
+    let old = wet(&mut t);
+    let mut next = Renderer::following(
+        &t.gpu,
+        world(true),
+        t.r.switches.clone(),
+        &renderer::resources::shaders(),
+        Offscreen::FORMAT,
+        SIZE,
+        Some(t.r.carry()),
+        &mut Default::default(),
+    )
+    .unwrap();
+    next.continue_from(&t.r);
+    drop(std::mem::replace(&mut t.r, next));
+    let [from, to] = [false, true].map(|later| world(later).buffer("heights").unwrap().f32s().unwrap());
+    let dry: Vec<usize> = (0..new.len()).filter(|&k| !old[k] && !new[k]).collect();
+    let mut most = 0;
+    // Wie im Spiel wächst der Boden mit der Anzeigezeit.
+    for k in 0..=8 {
+        let settle = k as f32 / 8.0;
+        let shown: Vec<f32> = from.iter().zip(&to).map(|(a, b)| a + (b - a) * settle).collect();
+        t.r.set_heights(&shown);
+        t.r.settle_at = Some(settle);
+        let now = wet(&mut t);
+        let false_wet = dry.iter().filter(|&&k| now[k]).count();
+        println!("Übergang {settle:.2}: {false_wet} von {} trockenen Punkten nass", dry.len());
+        most = most.max(false_wet);
+    }
+    renderer::gpu::check_errors().unwrap();
+    let lake = (0..new.len()).filter(|&k| new[k] && !old[k]).count();
+    assert!(lake > 100, "der neue See fehlt ({lake})");
+    assert!(most < lake / 10, "{most} trockene Punkte werden unterwegs nass, der See hat {lake}");
+}
+
 /// Blöcke stehen auf dem verschobenen Gelände: Hebt `V` die ganze Welt und die Kamera mit
 /// ihr, decken sie dieselben Bildpunkte. In der Albedo, ohne Licht. Braucht die echte Welt, am
 /// kleinen Raster liegt keiner.
