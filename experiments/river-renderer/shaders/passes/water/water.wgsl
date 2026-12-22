@@ -748,7 +748,10 @@ fn fs_main(in: FullscreenOut) -> Out {
         let far_cover = clamp((max(half_width, min_half) - r) / footprint + 0.5, 0.0, 1.0)
             // Verbreitert, aber nur wenig blasser: der Lauf soll lesbar bleiben.
             * pow(min(half_width / min_half, 1.0), 0.35) * front.fine;
-        cover = mix(max(far_cover, cover * step(0.05, ch.shore)), cover, near);
+        // Neben dem schmalen Lauf zählt das Bett im Raster nicht, außer es steht dort das Meer oder ein
+        // See: sonst läge um seine Mündung der Grund als helle Schlaufe frei.
+        let open_water = max(smoothstep(-0.15, 0.05, coast_p.x), smoothstep(0.05, 0.10, depth_p));
+        cover = mix(max(far_cover, cover * max(step(0.05, ch.shore), open_water)), cover, near);
     }
     cover *= canopy;
     if (cover < 0.004) {
