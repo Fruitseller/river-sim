@@ -51,11 +51,12 @@ struct Run {
 }
 
 /// Größen, die sich angleichen: Halbbreiten, Tiefe, Bänke, Abfluss, Schaum, Tempo; ab `LEVEL`,
-/// was kein Lauf verliert: Spiegel, Riffel, drei Stoffe; zuletzt der Versatz (Welt).
-type Size = [f32; 15];
+/// was kein Lauf verliert: Spiegel, Riffel, drei Stoffe, Bogen; zuletzt der Versatz (Welt).
+type Size = [f32; 16];
 const LEVEL: usize = 8;
 const RIFFLE: usize = 9;
-const OFFSET: usize = 13;
+const BEND: usize = 13;
+const OFFSET: usize = 14;
 
 /// Was einem Stützpunkt zu seinem Ziel fehlt, und wie schnell es sich ändert (je Jahr).
 #[derive(Clone, Copy, Default)]
@@ -73,6 +74,7 @@ impl Lag {
         for v in [&mut self.off, &mut self.rate].into_iter().filter(|_| turned) {
             v.swap(0, 1);
             v.swap(3, 4);
+            v[BEND] = -v[BEND];
         }
         for k in 0..self.off.len() {
             let (d, v) = (self.off[k], self.rate[k]);
@@ -94,7 +96,7 @@ impl Lag {
 fn size(s: &Station) -> Size {
     let [silt, milk, humus] = s.tint;
     let size = [s.half[0], s.half[1], s.depth, s.bar[0], s.bar[1], s.discharge, s.foam, s.speed];
-    let kept = [s.level, s.riffle, silt, milk, humus, 0.0, 0.0];
+    let kept = [s.level, s.riffle, silt, milk, humus, s.bend, 0.0, 0.0];
     std::array::from_fn(|k| if k < LEVEL { size[k] } else { kept[k - LEVEL] })
 }
 
@@ -109,6 +111,7 @@ fn resize(s: &mut Station, v: Size) {
     s.level = v[LEVEL];
     s.riffle = v[RIFFLE].clamp(-1.0, 1.0);
     s.tint = [v[10], v[11], v[12]].map(|t| t.clamp(0.0, 1.0));
+    s.bend = v[BEND].clamp(-1.0, 1.0);
     s.pos = [s.pos[0] + v[OFFSET], s.pos[1] + v[OFFSET + 1]];
 }
 
@@ -221,6 +224,7 @@ fn grow(
                         had[k] - full[if turned && k < pair.len() { pair[k] } else { k }]
                     });
                     lag.off[RIFFLE] = had[RIFFLE] - pattern(s, wide(o));
+                    lag.off[BEND] = had[BEND] - if turned { -s.bend } else { s.bend };
                     (lag.off[OFFSET], lag.off[OFFSET + 1]) = (-s.tan[1] * across, s.tan[0] * across);
                 }
                 lag.after(passed, along < 0.0)
@@ -665,6 +669,33 @@ mod tests {
             shown[0].windows(2).map(|w| (w[0].riffle - w[1].riffle).abs()).fold(0.0, f32::max)
         };
         assert!(steps(15.0) < 0.05 && steps(1000.0) > 0.5, "{} {}", steps(15.0), steps(1000.0));
+    }
+
+    /// Und liegt auch die breite Kiesbank noch da, bleibt sie die Innenseite des Bogens: die
+    /// engen Windungen des Rinnsals schnitten sonst Kerben in ihren Rand.
+    #[test]
+    fn a_shrinking_river_keeps_its_bend_as_long_as_its_bed() {
+        let bent = |half: f32, bend: &dyn Fn(usize) -> f32| {
+            let mut r = run(60.0, half);
+            r.iter_mut().enumerate().for_each(|(i, s)| s.bend = bend(i));
+            r
+        };
+        let winding = |i: usize| if (i / 8).is_multiple_of(2) { 0.3 } else { -0.3 };
+        let mut memory = Memory::default();
+        memory.step(&input(), 0.0, &[], &mut vec![bent(0.3, &|_| -0.8)]);
+        let most = |year, turned: bool| {
+            let mut creek = bent(0.05, &winding);
+            if turned {
+                creek.reverse();
+                creek.iter_mut().for_each(|s| (s.tan, s.bend) = (s.tan.map(|t| -t), -s.bend));
+            }
+            let mut shown = vec![creek];
+            memory.clone().step(&input(), year, &[], &mut shown);
+            shown[0].iter().map(|s| if turned { -s.bend } else { s.bend }).fold(-1.0, f32::max)
+        };
+        for turned in [false, true] {
+            assert!(most(10.0, turned) < -0.6 && most(1000.0, turned) > 0.29, "{} {}", most(10.0, turned), turned);
+        }
     }
 
     /// Ein Riffelwert unter 0 heißt stehendes Wasser. Auch wo der Rückstand um
