@@ -33,6 +33,12 @@ pub use plants::FloraCarry;
 
 pub const SWITCHES: &[Switch] = &[
     Switch { name: "vegetation", default: 1.0, doc: "Bäume, Büsche, Schilf zeichnen (samt Kronenfeld)" },
+    // Alle Dreiecke eines Passes liegen im Kachel-Puffer des Treibers. Mit dem ganzen Bewuchs
+    // waren das rund 2 GiB; legt der Treiber ihn neu an, steht das Bild. In vier Teilen sind es
+    // 0,6 GiB bei gleicher GPU-Zeit, die Hänger sind kürzer und seltener, aber nicht weg.
+    Switch {
+        name: "veg_passes", default: 4.0, doc: "Bewuchs in so vielen eigenen Render-Passes, 0 = mit dem Gelände"
+    },
     Switch { name: "veg_meadow", default: 1.0, doc: "Bodenbewuchs in der Nähe: Gras, Kraut, Blüten" },
     Switch { name: "veg_size", default: 0.7, doc: "Baumgröße: 1 = reifer Baum 52 m, 0,7 = 36 m" },
     Switch { name: "veg_symbol", default: 1.4, doc: "Kartensymbol: größter Faktor ferner Bäume (1 = aus)" },
@@ -208,16 +214,17 @@ impl VegetationPass {
     pub fn draw_depth_only(&self, pass: &mut wgpu::RenderPass<'_>, ctx: &FrameCtx) {
         if ctx.switches.on("vegetation") {
             pass.set_pipeline(&self.depth_pipeline);
-            self.depth_view.draw(pass, &self.library);
+            self.depth_view.draw(pass, &self.library, (0, 1));
         }
     }
 
-    pub fn draw(&self, pass: &mut wgpu::RenderPass<'_>, ctx: &FrameCtx) {
+    /// `part`: der wievielte von wie vielen Teilen.
+    pub fn draw(&self, pass: &mut wgpu::RenderPass<'_>, ctx: &FrameCtx, part: (usize, usize)) {
         if !ctx.switches.on("vegetation") {
             return;
         }
         pass.set_pipeline(&self.pipeline);
-        self.camera.draw(pass, &self.library);
+        self.camera.draw(pass, &self.library, part);
     }
 
     /// Zählt das letzte Bild aus den indirekten Argumenten.

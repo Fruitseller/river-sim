@@ -89,10 +89,18 @@ impl View {
     }
 
     /// Ein indirekter Aufruf je Mesh × Zeichen-Schritt (Instanzzahl 0 = leer).
-    pub fn draw(&self, pass: &mut wgpu::RenderPass<'_>, library: &Library) {
+    /// `part`: der wievielte von wie vielen Teilen. Mesh und Zeichen-Schritt zählen zusammen,
+    /// so verteilt sich beides bei jeder Teilezahl gleichmäßig.
+    pub fn draw(&self, pass: &mut wgpu::RenderPass<'_>, library: &Library, (part, parts): (usize, usize)) {
         pass.set_bind_group(3, &self.draw_group, &[]);
         pass.set_vertex_buffer(0, library.vertices.slice(..));
         pass.set_index_buffer(library.indices.slice(..), wgpu::IndexFormat::Uint16);
-        pass.multi_draw_indexed_indirect(&self.args, 0, library::buckets() as u32);
+        if parts == 1 {
+            return pass.multi_draw_indexed_indirect(&self.args, 0, library::buckets() as u32);
+        }
+        let turn = |k: usize| (k / library::STEPS + k % library::STEPS) % parts;
+        for k in (0..library::buckets()).filter(|&k| turn(k) == part) {
+            pass.draw_indexed_indirect(&self.args, 20 * k as u64);
+        }
     }
 }

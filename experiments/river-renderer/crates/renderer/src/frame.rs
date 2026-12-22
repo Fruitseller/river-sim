@@ -381,12 +381,28 @@ impl<'a> FrameCtx<'a> {
 
     /// DER Geometrie-Pass: löscht und füllt G-Buffer und Tiefe. Gruppen 0 und 1 gebunden.
     pub fn geometry<'e>(&self, encoder: &'e mut wgpu::CommandEncoder) -> wgpu::RenderPass<'e> {
+        self.geometry_pass(encoder, "geometry", true)
+    }
+
+    /// Zeichnet in G-Buffer und Tiefe von `geometry` weiter. Der Treiber sammelt die Dreiecke
+    /// eines Passes in einem Puffer; auf mehrere verteilt braucht jeder nur einen Teil.
+    pub fn more_geometry<'e>(&self, encoder: &'e mut wgpu::CommandEncoder) -> wgpu::RenderPass<'e> {
+        self.geometry_pass(encoder, "geometry/flora", false)
+    }
+
+    fn geometry_pass<'e>(
+        &self,
+        encoder: &'e mut wgpu::CommandEncoder,
+        name: &'static str,
+        clear: bool,
+    ) -> wgpu::RenderPass<'e> {
         let t = self.targets;
+        let depth = if clear { wgpu::LoadOp::Clear(0.0) } else { wgpu::LoadOp::Load };
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-            label: Some("geometry"),
-            color_attachments: &[&t.albedo, &t.normal, &t.id, &t.motion].map(|v| color_attachment(v, true)),
-            depth_stencil_attachment: Some(depth_attachment(&t.depth, wgpu::LoadOp::Clear(0.0))),
-            timestamp_writes: self.timestamps("geometry"),
+            label: Some(name),
+            color_attachments: &[&t.albedo, &t.normal, &t.id, &t.motion].map(|v| color_attachment(v, clear)),
+            depth_stencil_attachment: Some(depth_attachment(&t.depth, depth)),
+            timestamp_writes: self.timestamps(name),
             ..Default::default()
         });
         pass.set_bind_group(0, self.frame, &[]);

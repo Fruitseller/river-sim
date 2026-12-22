@@ -202,13 +202,20 @@ impl Passes {
         self.fields.record_light(encoder, world, height, &self.vegetation);
         ctx.trace.stage("Lichtfelder");
 
-        // geometry: EIN Pass in G-Buffer und Tiefe, alle opaken Flächen.
+        // geometry: EIN Pass in G-Buffer und Tiefe, alle opaken Flächen; der Bewuchs auf Wunsch
+        // in eigenen dahinter (`veg_passes`).
+        let parts = ctx.switches.get("veg_passes") as usize;
         {
             let mut pass = ctx.geometry(encoder);
             self.terrain.draw(&mut pass, ctx);
             self.boulders.draw(&mut pass, ctx);
-            self.vegetation.draw(&mut pass, ctx);
+            if parts == 0 {
+                self.vegetation.draw(&mut pass, ctx, (0, 1));
+            }
             self.stress.draw(&mut pass, ctx);
+        }
+        for part in 0..parts {
+            self.vegetation.draw(&mut ctx.more_geometry(encoder), ctx, (part, parts));
         }
         ctx.trace.stage("Geometrie");
 

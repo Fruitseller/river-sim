@@ -868,6 +868,34 @@ fn trees_follow_the_forest_mask() {
     assert!(trees[0] > 100 && trees[1] * 20 < trees[0], "{trees:?}");
 }
 
+/// Auf mehrere Render-Passes verteilt zeichnet der Bewuchs dasselbe Bild. Ein stehendes Bild
+/// ändert sich von Bild zu Bild noch etwas: Maß ist, was zwei Bilder ohne Wechsel trennt.
+#[test]
+fn foliage_passes_do_not_change_the_picture() {
+    let still =
+        ["veg_wind=0", "wind_gust=0", "clouds=0", "water_sim_budget=0", "light_budget=0", "taa=0", "veg_passes=0"];
+    let Some(mut t) = forest_rig("teile", &still, vec![255; 64 * 64]) else { return };
+    let camera = t.camera;
+    (0..8).for_each(|_| drop(t.frame(&camera)));
+    let mut last = t.frame(&camera);
+    let mut step = |t: &mut Rig, parts: f32| {
+        t.r.switches.set("veg_passes", parts).unwrap();
+        let now = t.frame(&camera);
+        let far = now.iter().zip(&last).filter(|(a, b)| a.abs_diff(**b) > 6).count();
+        let off = (rmse(&now, &last), far);
+        last = now;
+        off
+    };
+    let calm = [0.0; 4].map(|p| step(&mut t, p));
+    let turns = [1.0, 0.0, 4.0, 5.0].map(|p| step(&mut t, p));
+    eprintln!("ohne Wechsel {calm:?}, Wechsel 0-1-0-4-5 {turns:?}");
+    let most = |s: [(f64, usize); 4]| s.into_iter().fold((0.0, 0), |m, s| (f64::max(m.0, s.0), m.1.max(s.1)));
+    let ((calm, few), (turn, far)) = (most(calm), most(turns));
+    assert!(turn < 1.5 * calm + 0.05 && far <= 2 * few + 24, "{turn} und {far} Bytes, ruhig {calm} und {few}");
+    t.r.switches.set("vegetation", 0.0).unwrap();
+    assert!(rmse(&t.frame(&camera), &last) > 5.0, "ohne Bewuchs muss es anders aussehen");
+}
+
 /// Glattes Rauschen −1…1 über dem Sim-Raster, je Zelle ein Wert, je `salt` ein anderes.
 fn cell_noise(k: usize, n: usize, salt: u32) -> f32 {
     let at = |i: usize, j: usize| {
