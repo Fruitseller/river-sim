@@ -89,7 +89,7 @@ Schalter (`--set name=wert`, im Viewer per Taste; Liste druckt jeder Lauf):
 synth_budget surface_rock surface_material surface_micro surface_top relief_res relief_levels relief_budget
 surface_detail surface_space surface_shade surface_debug aue_ground boulders water water_* vegetation veg_meadow
 veg_size veg_symbol veg_thin veg_full veg_budget veg_prune veg_occlude veg_aggregate veg_fade
-veg_leaf_split veg_belt veg_wind veg_sheen veg_ao veg_ao_baked veg_debug sun sky_light debug_view
+veg_leaf_split veg_wind veg_sheen veg_ao veg_ao_baked veg_debug sun sky_light debug_view
 sun_disk stress taa taa_frames taa_clip dof dof_tilt bloom sharpen exposure tonemap`, Licht und Luft s. u. `debug_view`: 1 Albedo,
 2 Normale, 3 Tiefe, 4 Klasse, 5 Rauheit, 6 Bewegung (|Pixel| / 16), 7 Sonnen-
 Sichtbarkeit, 8 Himmelslicht, 9 Abpraller, 10 Offenheit, 11 Geschichte der Aue (§ Aue). `height_res` und `sun_res`
@@ -325,9 +325,15 @@ Welt stehen ortsfest in EINEM Puffer; die Kamera wählt nur aus.
   Hauptbaumart und eine von drei Alters- und Höhenstufen; am Wasser bleibt eine Schneise
   mit niedrigem Saum. `rr cover <export>` misst die Deckung von oben aus den
   Meshes (`--aggregate 1`: mit den Bestands-Körpern der Ferne).
-- **Auengürtel** (`veg_belt`): An großen Flüssen bleibt ein Wiesenstreifen offen, breit am
-  Gleithang, schmal am Prallhang, Breite nach Halbbreite des Flusses; darin nur
-  Galeriewald-Gruppen. Er hält den Lauf in der Totalen lesbar.
+- **Bestand und Sim:** WO Wald steht, sagt allein `forest`, die Waldmaske des Exports
+  (`SimRender.ForestCanopyMask`; Galeriewald, Ufersaum und Lichtungen stecken schon darin).
+  `sim_vegClass` taugt dafür nicht: sie führt im Tiefland fast überall Wald. Rauschen
+  verschiebt nur den Rand und lichtet, wo die Maske selbst licht ist. Wächter:
+  `trees_follow_the_forest_mask`. Messen: `rr cover <export> --out bild.png` (Rot
+  Baumdichte, Grün gedeckter Anteil, Blau Maske).
+- **Baumgröße** (`veg_size` 0,7: reifer Baum ~36 m): Größere Bäume verdecken im Schrägblick
+  die Wiesen hinter sich. Im sichtbaren Tiefland von `1337-tal` (Maske 42 %) nahm die
+  Vegetation mit 52 m und Kartensymbol 1,7 61 % der Bildpunkte ein, so 52 %.
 - **Meshes** kommen nur aus `library.rs` (`flora::library`, `flora::ground_library`,
   `clumps.rs`). 20 Byte je Vertex wie `flora::pack`, aber mit Ankerpunkt und Rang je
   Laub-Element, die der Übergang braucht; Indizes 16 Bit. Gerechnete

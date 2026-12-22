@@ -20,9 +20,9 @@ const PLANT_BYTES: u64 = 32;
 const CANDIDATE_BYTES: u64 = 32;
 /// Gegenstücke in place.wgsl.
 const TREE_CELL: f32 = 0.075;
-const UNDER_CELL: f32 = 0.055;
-const CLUMP_CELL: f32 = 0.40;
-const THICKET_CELL: f32 = 0.24;
+const UNDER_CELL: f32 = 0.042;
+const CLUMP_CELL: f32 = 0.30;
+const THICKET_CELL: f32 = 0.18;
 /// Runden der Kronen-Konkurrenz; nach ~8 ist nichts mehr offen.
 const COMPETE_ROUNDS: u32 = 14;
 

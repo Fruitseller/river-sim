@@ -275,6 +275,10 @@ fn height_field_interpolates_and_minmax_bounds() {
 
 /// Synth-Szene, deren Bewuchs-Felder auf „feucht und bewachsen" stehen.
 fn green_rig(name: &str, sets: &[&str]) -> Option<Rig> {
+    forest_rig(name, sets, vec![255u8; 64 * 64])
+}
+
+fn forest_rig(name: &str, sets: &[&str], forest: Vec<u8>) -> Option<Rig> {
     std::env::var_os("RR_GPU_TESTS")?;
     let dir = std::env::temp_dir().join(format!("rr-gpu-test-{name}-{}", std::process::id()));
     scene::synth::write(&dir, 64).unwrap();
@@ -284,7 +288,7 @@ fn green_rig(name: &str, sets: &[&str]) -> Option<Rig> {
         std::fs::write(dir.join(format!("buffers/{field}.bin")), bytes).unwrap();
     }
     // Wald steht nur, wo die Sim ihn führt.
-    std::fs::write(dir.join("buffers/forest.bin"), vec![255u8; 64 * 64]).unwrap();
+    std::fs::write(dir.join("buffers/forest.bin"), forest).unwrap();
     let scene = scene::Scene::load(&dir).unwrap();
     let _ = std::fs::remove_dir_all(&dir);
     let camera = Camera::from_scene(&scene.manifest.camera);
@@ -296,6 +300,28 @@ fn green_rig(name: &str, sets: &[&str]) -> Option<Rig> {
     let r = Renderer::new(&gpu, scene, switches, &renderer::default_shader_dir(), Offscreen::FORMAT, SIZE).unwrap();
     let off = Offscreen::new(&gpu.device, SIZE);
     Some(Rig { gpu, r, off, camera })
+}
+
+/// Wald steht nur, wo die Maske der Sim ihn führt, auch wenn alles andere (Feuchte,
+/// Vegetationsdichte, Ufer) dafür spräche.
+#[test]
+fn trees_follow_the_forest_mask() {
+    let half: Vec<u8> = (0..64 * 64).map(|k| if k % 64 < 32 { 255 } else { 0 }).collect();
+    let Some(mut t) = forest_rig("maske", &["veg_wind=0"], half) else { return };
+    let camera = t.camera;
+    t.frame(&camera);
+    let w = t.r.scene().manifest.world.clone();
+    // Größer als jeder Busch.
+    let mut trees = [0usize; 2];
+    for p in t.r.vegetation_plants(&t.gpu).iter().filter(|p| p[3] > 0.33) {
+        let i = (p[0] - w.grid_origin[0]) / w.cell;
+        // Zwei Zellen Saum um die Grenze zählen nicht.
+        if (i - 31.5).abs() > 2.0 {
+            trees[(i > 31.5) as usize] += 1;
+        }
+    }
+    eprintln!("Bäume im Wald {}, auf der Wiese {}", trees[0], trees[1]);
+    assert!(trees[0] > 100 && trees[1] * 20 < trees[0], "{trees:?}");
 }
 
 /// Pflanzen stehen ortsfest (zweimal gerechnet, andere Kamera: dieselben), auf
@@ -540,7 +566,7 @@ fn clouds_shade_the_ground() {
 #[test]
 fn crowns_shade_the_sun() {
     let mean = |sets: &[&str]| {
-        let mut t = green_rig("kronen", &[&["debug_view=7", "veg_meadow=0"], sets].concat())?;
+        let mut t = green_rig("kronen", &[&["debug_view=7", "veg_meadow=0", "veg_size=1"], sets].concat())?;
         let camera = t.camera;
         let px = t.frame(&camera);
         Some(px.iter().map(|&b| b as f64).sum::<f64>() / px.len() as f64)

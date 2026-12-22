@@ -29,8 +29,8 @@ use library::Library;
 pub const SWITCHES: &[Switch] = &[
     Switch { name: "vegetation", default: 1.0, doc: "Bäume, Büsche, Schilf zeichnen (samt Kronenfeld)" },
     Switch { name: "veg_meadow", default: 1.0, doc: "Bodenbewuchs in der Nähe: Gras, Kraut, Blüten" },
-    Switch { name: "veg_size", default: 1.0, doc: "Baumgröße, Faktor auf die Weltgröße" },
-    Switch { name: "veg_symbol", default: 1.7, doc: "Kartensymbol: größter Faktor ferner Bäume (1 = aus)" },
+    Switch { name: "veg_size", default: 0.7, doc: "Baumgröße: 1 = reifer Baum 52 m, 0,7 = 36 m" },
+    Switch { name: "veg_symbol", default: 1.4, doc: "Kartensymbol: größter Faktor ferner Bäume (1 = aus)" },
     Switch { name: "veg_thin", default: 0.6, doc: "Ausdünnung mit dem Kartensymbol, Exponent (2 = Fläche bleibt)" },
     Switch {
         name: "veg_full", default: 0.0, doc: "Qualitätsstufe: fünffaches Dreiecks-Budget, keine Bestands-Körper"
@@ -48,9 +48,6 @@ pub const SWITCHES: &[Switch] = &[
         name: "veg_leaf_split",
         default: 7.0,
         doc: "Nahe Bäume: Laub in bis zu so viele feinere Kopien teilen, 1 aus",
-    },
-    Switch {
-        name: "veg_belt", default: 1.0, doc: "Offener Wiesengürtel an großen Flüssen, Breite nach Flussgröße"
     },
     Switch { name: "veg_sheen", default: 1.0, doc: "Lichtwelle der Böen über Laub und Gras" },
     Switch { name: "veg_wind", default: 1.0, doc: "Wind" },

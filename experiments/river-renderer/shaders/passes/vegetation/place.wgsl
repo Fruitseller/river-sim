@@ -34,12 +34,13 @@ struct Candidate {
 @group(3) @binding(7) var<storage, read_write> counter: array<atomic<u32>>;
 
 const TREE_CELL: f32 = 0.075;
-const UNDER_CELL: f32 = 0.055;
-const CLUMP_CELL: f32 = 0.40;
-const THICKET_CELL: f32 = 0.24;
+const UNDER_CELL: f32 = 0.042;
+const CLUMP_CELL: f32 = 0.30;
+const THICKET_CELL: f32 = 0.18;
 // Gebüsch-Dichte, ab der Dickichte die Einzelbüsche vertreten.
 const THICKET_MIN: f32 = 0.12;
-// Reifer Baum (Mesh-Höhe 1) in Welteinheiten: Kartensymbol, ~52 m.
+// Reifer Baum (Mesh-Höhe 1) in Welteinheiten, mal `veg_size`: ~36 m. Größer verdeckt
+// er im Schrägblick die Wiesen dahinter (README § Vegetation, Bestand und Sim).
 const TREE_SIZE: f32 = 0.52;
 
 const NONE: u32 = 0u;
@@ -259,7 +260,7 @@ fn cs_under(@builtin(global_invocation_id) id: vec3<u32>) {
         }
     }
     // Lücken im Bestand füllt die zweite Schicht: Jungbäume, bis das Dach schließt.
-    let fill = s.r > 0.6 && r.z < 0.75;
+    let fill = s.r > 0.6 && r.z < 0.85;
     if (!fill && r.z >= g.r) {
         return;
     }

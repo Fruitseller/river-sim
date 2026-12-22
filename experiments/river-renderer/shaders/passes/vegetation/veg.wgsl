@@ -108,7 +108,7 @@ fn veg_fbm(q: vec2<f32>, salt: u32) -> f32 {
 // --- Kartensymbol: ferne Bäume wachsen maßvoll, dafür stehen weniger ---
 
 fn symbol_scale(dist: f32) -> f32 {
-    return clamp(pow(dist / 18.0, 0.5), 1.0, max(sw(SW_VEG_SYMBOL), 1.0));
+    return clamp(pow(dist / 40.0, 0.5), 1.0, max(sw(SW_VEG_SYMBOL), 1.0));
 }
 
 // Größe 1…k, sinkt für überzählige Bäume stetig auf 0 (kein Aufspringen).

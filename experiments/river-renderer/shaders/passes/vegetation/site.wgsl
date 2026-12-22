@@ -110,34 +110,25 @@ fn cs_site(@builtin(global_invocation_id) id: vec3<u32>) {
     // Wald steht, wo die Sim ihn führt (`forest`), und dort schließt das Dach: die
     // Dichte ist 1 oder 0. Rauschen verschiebt die Grenze und schneidet Lichtungen
     // hinein, es entscheidet nicht, WO Wald ist.
-    var pot = forest_at(xz + wob * 0.34);
-    // Die Maske hält Abstand vom Wasser; Auwald fasst in Gruppen bis ans Ufer Fuß.
+    // Galeriewald, Ufersaum und Lichtungen stecken schon in der Maske der Sim
+    // (ForestCanopyMask): was hier noch einmal dazukäme, stünde auf ihren Wiesen.
+    let forest = forest_at(xz + wob * 0.34);
+    var pot = forest;
     let shore_gap = min(water.r, water.g);
-    let bank_groups = smoothstep(0.44, 0.56, veg_fbm(xz * 1.05, 109u));
-    pot = max(pot, gallery * smoothstep(0.30, 0.55, veg) * bank_groups * 0.95);
-    pot = max(pot, select(0.0, smoothstep(0.18, 0.40, bar_t) * smoothstep(0.35, 0.6, veg) * bank_groups * 0.9, on_bar));
-    // Auengürtel: an großen Flüssen bleibt ein Streifen Wiese offen, breit am
-    // Gleithang, schmal am Prallhang. Erst er macht den Lauf in der Totalen lesbar;
-    // darin stehen nur einzelne Galeriewald-Gruppen. An Bächen und Hängen keiner.
     let c = channel_at(xz);
     let half_width = flow_at(xz).w;
-    // Die Flussgröße steckt in der BREITE: halb eingemischt risse der Wald nie auf.
-    let belt_width = clamp(half_width * smoothstep(0.06, 0.20, half_width) * mix(4.0, 1.9, smoothstep(-0.15, 0.55, c.side))
-        * (0.55 + 0.95 * veg_fbm(xz * 0.7, 167u)), 0.02, 0.9);
-    let belt = sw(SW_VEG_BELT) * smoothstep(0.06, 0.08, half_width) * (1.0 - smoothstep(0.72, 1.0, c.shore / belt_width))
-        * (1.0 - smoothstep(0.35, 0.70, slope));
-    let belt_groves = smoothstep(0.65, 0.67, veg_fbm(xz * 2.3, 173u));   // schmaler als der Gürtel, sonst stopfen sie ihn
-    pot = mix(pot, belt_groves * 0.75, clamp(belt, 0.0, 1.0));
     // Lichtungen (~200 m) und offene Fluren (~500 m), bevorzugt auf trockenem Rücken
     // und auf der Talboden-Wiese der Sim.
     let open = 0.03 * max(ridge, 0.0) + 0.05 * cover.a * (1.0 - gallery) + 0.10 * (0.6 - moist);
     let glade = max(smoothstep(0.350, 0.315, veg_fbm(xz * 0.50, 107u) - open), smoothstep(0.370, 0.345, veg_fbm(xz * 0.23, 111u) - open));
-    pot -= glade * 0.9 + alpine * 0.55 + raw * 0.8 + talus * 0.3;
+    // Nur wo der Bestand der Sim selbst licht ist.
+    let thin = 1.0 - smoothstep(0.55, 0.95, forest);
+    pot -= glade * thin * 0.9 + alpine * 0.55 + raw * 0.8 + talus * 0.3;
     pot -= smoothstep(0.45, 0.85, flow) * smoothstep(0.7, 1.1, slope) * 0.5;  // Lawinen- und Rutschbahn
     pot += clamp(-ridge, 0.0, 1.0) * 0.15 - max(ridge, 0.0) * 0.20 + big * 0.35 + mid * 0.45 + fine * 0.25;
     let edge_line = smoothstep(0.47, 0.53, pot);
     // Offenland: kleine, in sich geschlossene Haine und seltene Einzelbäume.
-    let grove = smoothstep(0.685, 0.70, veg_fbm(xz * 1.9, 53u)) * smoothstep(0.30, 0.50, veg);
+    let grove = smoothstep(0.685, 0.70, veg_fbm(xz * 1.9, 53u)) * smoothstep(0.30, 0.50, veg) * smoothstep(0.05, 0.25, forest);
     var trees = max(edge_line, max(grove, 0.008 * smoothstep(0.12, 0.40, veg)) * (1.0 - alpine));
     let site_ok = soil * clear_of_rock * (1.0 - bare * (1.0 - forest_at(xz))) * (1.0 - beach) * smoothstep(0.07, 0.13, shore_gap)
         * smoothstep(0.0, 0.03, water.b);
@@ -175,7 +166,7 @@ fn cs_site(@builtin(global_invocation_id) id: vec3<u32>) {
     // --- Gebüsch: Mantel am Waldrand, Pioniere, Schutt, über der Waldgrenze ---
     // Saum: schmaler Gürtel aus Büschen und Jungwuchs vor der Baumlinie.
     // Außen folgt er der Waldmaske, an Lichtungen dem Streifen knapp unter der Schwelle.
-    let rim = max(fringe * (1.0 - glade) * (1.0 - belt), smoothstep(0.37, 0.46, pot));
+    let rim = max(fringe * (1.0 - glade * thin), smoothstep(0.37, 0.46, pot));
     let saum = rim * (1.0 - edge_line) * smoothstep(0.30, 0.50, veg_fbm(xz * 3.0, 89u));
     let pioneer = select(0.0, smoothstep(0.02, 0.10, bar_t + fine * 0.06) * (1.0 - smoothstep(0.22, 0.50, bar_t + fine * 0.2)), on_bar);
     // Kante der Kiesbank zur Aue: der Streifen, in dem Weiden Fuß fassen.
@@ -188,7 +179,7 @@ fn cs_site(@builtin(global_invocation_id) id: vec3<u32>) {
     var shrubs = saum * 0.75;
     shrubs = max(shrubs, talus * 0.35);
     shrubs = max(shrubs, dwarf * (0.35 + 0.65 * smoothstep(-0.05, 0.15, mid)) * 0.8);
-    shrubs = max(shrubs, smoothstep(0.68, 0.74, veg_fbm(xz * 2.6, 59u)) * 0.22 * smoothstep(0.15, 0.4, veg));
+    shrubs = max(shrubs, smoothstep(0.68, 0.74, veg_fbm(xz * 2.6, 59u)) * 0.12 * smoothstep(0.15, 0.4, veg));
     // Horste statt gleichmäßig gestreuter Punkte.
     shrubs *= smoothstep(0.42, 0.60, veg_fbm(xz * 4.3, 73u)) * 1.7;
     shrubs = max(shrubs, 0.0015 * smoothstep(0.1, 0.3, veg));

@@ -61,9 +61,10 @@ pub fn run(args: &Args) -> anyhow::Result<()> {
                 seen[2][covered] += stand as u64;
                 seen[3][covered] += (!sim && !stand) as u64;
                 let at = (z / 4 * (total / 4) + x / 4) * 3;
-                picture[at] = if stand { 90 } else { 0 };
-                picture[at + 1] = picture[at + 1].max(covered as u8 * 255);
-                picture[at + 2] = if sim { 160 } else { 40 };
+                // Rot Baumdichte, Grün gedeckter Anteil, Blau Waldmaske des Exports.
+                picture[at] = site[(z * site_n / total * site_n + x * site_n / total) * 4];
+                picture[at + 1] = picture[at + 1].saturating_add(covered as u8 * 16);
+                picture[at + 2] = forest[cell];
             }
         }
     }
@@ -76,6 +77,7 @@ pub fn run(args: &Args) -> anyhow::Result<()> {
             crown as f64 / all * 100.0
         );
     }
+    println!("{}", renderer.vegetation_stats(&gpu).describe());
     if let Some(out) = args.opt("out") {
         let side = (total / 4) as u32;
         image::RgbImage::from_raw(side, side, picture).expect("Größe passt").save(PathBuf::from(out))?;
