@@ -9,6 +9,11 @@
 //! Die Kurve nennt je Bild, wie viel sich gegen das vorige ändert: mittlere Differenz (0…255) und
 //! Anteil der Pixel über 8. Ein Tick ist eine Spitze am Tausch (Spalte `swap`), Stillstand ein
 //! Wert nahe null dazwischen.
+//!
+//! `rr glide <Stand 1> --to <Stand 2> --stills ordner` schreibt stattdessen Standbilder: `alt.png` ist
+//! das letzte Bild des alten Stands, `000.png` … `100.png` der neue bei diesem Anteil (Prozent) des
+//! Übergangs. Springt am Tausch nichts, sind `alt.png` und `000.png` gleich; `alt2.png` ist
+//! `alt.png` noch einmal, also das Rauschen der Aufnahme.
 
 use std::fmt::Write;
 use std::path::Path;
@@ -59,6 +64,9 @@ pub fn run(args: &Args) -> anyhow::Result<()> {
         ensure!(goal.len() == heights.len(), "{dir}: anderes Raster");
         let mut next = build(scene, Some(shown.carry()))?;
         while !next.advance(&gpu, &camera, 1e3) {}
+        if let Some(dir) = args.opt("stills") {
+            return stills(&gpu, &camera, &target, [shown, next], [&heights, &goal], Path::new(dir));
+        }
         next.continue_from(&shown);
         shown = next;
         for k in 0..frames {
@@ -95,4 +103,30 @@ pub fn run(args: &Args) -> anyhow::Result<()> {
         std::fs::write(file, curve).with_context(|| format!("{file} nicht schreibbar"))?;
     }
     film.map_or(Ok(()), Mp4::finish)
+}
+
+fn stills(
+    gpu: &Gpu,
+    camera: &Camera,
+    target: &Offscreen,
+    [mut shown, mut next]: [Renderer; 2],
+    [from, to]: [&[f32]; 2],
+    dir: &Path,
+) -> anyhow::Result<()> {
+    const TIME: f32 = 5.0;
+    let save = |r: &mut Renderer, name: &str| {
+        crate::settle(gpu, r, camera, TIME, target);
+        crate::save_png(&dir.join(format!("{name}.png")), r.size(), target.read(gpu))
+    };
+    save(&mut shown, "alt2")?;
+    save(&mut shown, "alt")?;
+    next.continue_from(&shown);
+    drop(shown);
+    for part in [0, 25, 50, 75, 100] {
+        let s = part as f32 / 100.0;
+        next.settle_at = Some(s);
+        next.set_heights(&from.iter().zip(to).map(|(a, b)| a + (b - a) * s).collect::<Vec<_>>());
+        save(&mut next, &format!("{part:03}"))?;
+    }
+    Ok(())
 }
