@@ -376,13 +376,16 @@ final class WorldSnapshotTests: XCTestCase {
             return try WorldSnapshot.encode(t)
         }
         XCTAssertNoThrow(try WorldSnapshot.decode(file { _ in }))
+        // Die Grenze folgt den Klassen, die `Terrain` kennt: die letzte lädt noch.
+        let classes = UInt8(Terrain.vegClassCount)
+        XCTAssertNoThrow(try WorldSnapshot.decode(file { $0.vegClass[9] = classes - 1 }))
         var cases: [(mentions: String, data: Data)] = [
             ("„h“, Eintrag 9", try file { $0.h[9] = 1e300 }),
             ("„ice“", try file { $0.ice[9] = .infinity }),
             ("Zelle 9216", try file { $0.receiver[9] = 9216 }),
             ("Zelle -2", try file { $0.floodParent[9] = -2 }),
             ("Zelle -1", try file { $0.order[9] = -1 }),
-            ("„vegClass“", try file { $0.vegClass[9] = 4 }),
+            ("„vegClass“", try file { $0.vegClass[9] = classes }),
             ("Jahr", try file { $0.years = -1 }),
             ("Tropfen-Übertrag", try file { $0.dropCarry = 1e15 }),
             ("Kopplungstakt", try file { $0.beltCouplingCarry = .nan }),

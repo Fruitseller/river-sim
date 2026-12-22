@@ -214,7 +214,15 @@ public final class Terrain {
     private var vegScratch: [Double]
     /// Zwischenstufe des separablen Samen-Druck-Maximums (s. `updateVegetation`).
     private var vegScratchRow: [Double] = []
-    /// Erosionsschutz-Faktoren je Klasse ([kahl, Gras, Wald, Auwald], aus cfg):
+    /// Erosionsschutz-Faktor je Vegetationsklasse, Index = `vegClass`: kahl,
+    /// Gras, Wald, Auwald. EINZIGE Quelle, welche Klassen es gibt.
+    private static let vegTypeFactors: [@Sendable (SimConfig) -> Double] = [
+        { _ in 1 }, { _ in 1 }, { $0.vegTypeFactorForest }, { $0.vegTypeFactorRiparian },
+    ]
+    /// Zahl der Vegetationsklassen; `vegClass` liegt darunter. Die Lade-Grenze
+    /// (`WorldSnapshot.validateValues`) liest sie, eine neue Klasse gilt dort also sofort.
+    static var vegClassCount: Int { vegTypeFactors.count }
+    /// `vegTypeFactors` für diese Config:
     /// Schutz = 1 − 0.6·Faktor·veg — die 0.6-Basiskalibrierung bleibt fix.
     private let vegTypeFactor: [Double]
     /// **Höhenbänder** (Issue #4): Vegetations-, Fels- und Schneegrenzen als
@@ -441,7 +449,7 @@ public final class Terrain {
         regenPending = .init(repeating: 0, count: c)
         riparian = .init(repeating: 0, count: c)
         vegScratch = .init(repeating: 0, count: c)
-        vegTypeFactor = [1, 1, config.vegTypeFactorForest, config.vegTypeFactorRiparian]
+        vegTypeFactor = Self.vegTypeFactors.map { $0(config) }
         // Vorbelegung, bis `generate` das erste Höhenfeld gelegt hat; danach
         // leitet updateHeightBands() die Bänder aus den echten Landhöhen ab.
         heightBands = config.heightBandsOverride ?? .legacyAbsolute

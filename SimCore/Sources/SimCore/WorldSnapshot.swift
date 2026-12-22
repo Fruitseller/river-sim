@@ -470,8 +470,8 @@ public enum WorldSnapshot {
                     reason: "Feld „\(f.name)“, Eintrag \(k): Zelle \(values[k]) gibt es nicht")
             }
         }
-        // Indiziert `Terrain.vegTypeFactor`: Gras, Busch, Wald, Auwald.
-        if let k = s.vegClass.firstIndex(where: { $0 > 3 }) {
+        // Indiziert die Faktoren je Klasse (`Terrain.vegTypeFactors`).
+        if let k = s.vegClass.firstIndex(where: { $0 >= Terrain.vegClassCount }) {
             throw SnapshotError.invalidState(
                 reason: "Feld „vegClass“, Eintrag \(k): Klasse \(s.vegClass[k]) gibt es nicht")
         }
