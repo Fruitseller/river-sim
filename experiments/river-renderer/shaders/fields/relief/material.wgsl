@@ -458,7 +458,7 @@ fn ground_material(g_in: GroundPoint) -> Material {
         let steep = 1.0 - smoothstep(0.42, 0.80, g.n.y);
         // An der Kante zur Wand reißt die Decke ab: darunter hält nur der Couloir. Ohne das
         // hinge ein zweiter Saum in der Wand, in der Aufsicht zu Zähnen gezogen.
-        let wall = smoothstep(1.15, 1.70, g.slope) * (1.0 - 0.7 * smoothstep(0.45, 0.62, maps.r));
+        let wall = smoothstep(1.00, 1.45, g.slope) * (1.0 - 0.7 * smoothstep(0.62, 0.78, maps.r));
         let hold = 1.35 * supply + 1.6 * max(0.5 - maps.b, 0.0) + 0.55 * gully + 0.30 * shady - crest - 1.6 * steep - 1.5 * wall
             + 0.7 * (cloud(xz * 2.6, 2.6) - 0.5) + 0.35 * (cloud(xz * 9.0 + 4.0, 9.0) - 0.5) - 0.30 * g.rock * (g.facet - 0.2);
         white = smoothstep(0.30, 0.44, hold) * smoothstep(0.02, 0.16, supply);
