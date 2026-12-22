@@ -28,6 +28,8 @@ const STROKE_PAUSE: Duration = Duration::from_millis(250);
 const MAX_DROPPED: u32 = 2;
 /// GPU-Zeit je Bild für den nächsten Stand (ms).
 const SLICE_MS: f32 = 6.0;
+/// So lange (s) gleitet ein neuer Stand nach einem Strich aus dem alten hervor.
+const SETTLE: f32 = 1.0;
 /// So viele Bilder nach einem Tausch gehören dem Licht, das den neuen Stand nachzieht.
 const LIGHT_FRAMES: u32 = 14;
 /// Größter Zeitschritt der Bewegungen (s). Die Strömungssimulation läuft bei Lücken ab
@@ -101,6 +103,11 @@ pub struct Game {
     latest: Option<Stamp>,
     /// Gebaut, noch nicht gezeigt: Seine Felder rechnen in Scheiben neben dem Bild her.
     ready: Option<Built>,
+    /// Seine Felder stehen; er wartet, bis der gezeigte Stand ausgeglitten ist.
+    prepared: bool,
+    /// Wann der gezeigte Stand kam und wie lange (s) im Zeitraffer der nächste danach brauchte.
+    swapped: Instant,
+    cycle: f32,
     /// Bilder seit dem letzten Tausch.
     since_swap: u32,
     last_stroke: Option<LastStroke>,
@@ -160,6 +167,9 @@ impl Game {
             cut: Vec::new(),
             latest: None,
             ready: None,
+            prepared: false,
+            swapped: Instant::now(),
+            cycle: SETTLE,
             since_swap: 0,
             last_stroke: None,
             dropped: 0,
@@ -514,6 +524,7 @@ impl Game {
                 // Eine neue Welt ist schon unterwegs: das hier ist die alte.
                 Ok(b) if self.latest.is_some_and(|l| l.world != b.stamp.world) => self.worker.retire(b.renderer),
                 Ok(b) => {
+                    self.prepared = false;
                     if let Some(old) = self.ready.replace(b) {
                         self.worker.retire(old.renderer);
                     }
@@ -554,10 +565,16 @@ impl Game {
             self.discard(b);
             return;
         }
-        let since = Instant::now();
-        let done = b.renderer.advance(&self.gpu, camera, SLICE_MS);
-        self.journal.stage("Scheibe", since.elapsed());
-        if done {
+        if !self.prepared {
+            let since = Instant::now();
+            self.prepared = b.renderer.advance(&self.gpu, camera, SLICE_MS);
+            self.journal.stage("Scheibe", since.elapsed());
+            if self.prepared && self.running {
+                self.cycle = self.swapped.elapsed().as_secs_f32();
+            }
+        }
+        // Nie zwei Übergänge zugleich.
+        if self.prepared && self.shown.as_ref().is_none_or(|s| s.renderer.settled()) {
             self.install(b);
         } else {
             self.ready = Some(b);
@@ -581,7 +598,8 @@ impl Game {
 
     fn install(&mut self, mut b: Built) {
         let started = Instant::now();
-        (self.dropped, self.since_swap) = (0, 0);
+        (self.dropped, self.since_swap, self.prepared) = (0, 0, false);
+        self.swapped = started;
         b.renderer.resize(&self.gpu, self.size);
         self.journal.event(format!("Weltstand {}.{} übernommen", b.stamp.world, b.stamp.state));
         let first = self.shown.is_none();
@@ -595,6 +613,11 @@ impl Game {
         let mut shape = None;
         if let Some(old) = self.shown.take() {
             shape = Some((old.stamp.world, old.heights, old.goal, old.glide));
+            if old.stamp.world == b.stamp.world {
+                // Im Zeitraffer gleitet es fast durchgehend, aber kein Stand wartet darauf.
+                b.renderer.settle_seconds = if self.running { (0.9 * self.cycle).clamp(0.3, 4.0) } else { SETTLE };
+                b.renderer.continue_from(&old.renderer);
+            }
             b.renderer.focus = old.renderer.focus;
             b.renderer.gpu_ms = old.renderer.gpu_ms;
             self.worker.retire(old.renderer);

@@ -150,6 +150,84 @@ fn successor(ahead: bool) {
     }
 }
 
+/// Der neue Stand beginnt mit der Form des alten und endet bei seiner eigenen, auch wenn die
+/// Sim seit seinem Bau weiter ist.
+#[test]
+fn a_successor_glides_from_the_old_ground_to_its_own() {
+    let Some(mut t) = rig("glide", &["vegetation=0", "clouds=0"]) else { return };
+    let camera = t.camera;
+    t.frame(&camera);
+    let world = t.r.scene().manifest.world.clone();
+    let n = world.n;
+    // Eine Grube auf Land, in der Szene des neuen Stands; die Sim ist schon etwas tiefer.
+    let base = t.r.scene().buffer("heights").unwrap().f32s().unwrap();
+    let dug = |depth: f32| -> Vec<f32> {
+        let pit = |k: usize| (1.0 - ((k % n) as f32 - 32.0).hypot((k / n) as f32 - 30.0) / 8.0).clamp(0.0, 1.0);
+        base.iter().enumerate().map(|(k, h)| h - depth * pit(k) / world.height_scale).collect()
+    };
+    let dir = std::env::temp_dir().join(format!("rr-gpu-test-glide-next-{}", std::process::id()));
+    scene::synth::write(&dir, 64).unwrap();
+    let mut scene = scene::Scene::load(&dir).unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    scene.buffers.get_mut("heights").unwrap().bytes = bytemuck::cast_slice(&dug(2.0)).to_vec();
+    let now = dug(2.5);
+    t.r.set_heights(&now);
+    t.frame(&camera);
+    let probe = || Probe {
+        fields: &[
+            "height",
+            "height_minmax",
+            "water_level",
+            "channel",
+            "flow_velocity",
+            "aue_time",
+            "aue_form",
+            "aue_chron",
+            "wind_flow",
+            "wind_shelter",
+        ],
+        import: "common/lift.wgsl",
+        // Stufe 1: So fein ist `rest`.
+        body: "data[id.x] = vec4<f32>(surface_height_lod(p.xy, 1.0) + lift_at(p.xy).x, \
+               surface_height_lod(p.xy, 1.0) + lift_at(p.xy).y, surface_height_lod(p.xy, 1.0) + lift_sim(p.xy).x, 0.0);",
+    };
+    // Texelmitten von `rest` (128²).
+    let points: Vec<[f32; 4]> = (0..64 * 64)
+        .map(|k| {
+            let at = |i: usize, o: f32| o - 0.5 * world.cell + (2.0 * i as f32 + 0.5) / 128.0 * n as f32 * world.cell;
+            [at(k % 64, world.grid_origin[0]), at(k / 64, world.grid_origin[1]), 0.0, 0.0]
+        })
+        .collect();
+    let ground = |t: &Rig| run_points_in(t, probe(), &points, *t.r.frame_uniforms());
+    let apart = |a: &[[f32; 4]], b: &[[f32; 4]], [i, j]: [usize; 2]| {
+        a.iter().zip(b).map(|(a, b)| (a[i] - b[j]).abs()).fold(0.0, f32::max)
+    };
+    let old = ground(&t);
+    let (carry, dir) = (t.r.carry(), renderer::resources::shaders());
+    let mut next =
+        Renderer::following(&t.gpu, scene, t.r.switches.clone(), &dir, Offscreen::FORMAT, SIZE, Some(carry)).unwrap();
+    while !next.advance(&t.gpu, &camera, 6.0) {}
+    next.continue_from(&t.r);
+    next.set_heights(&now);
+    t.r = next;
+    let mut draw = |t: &mut Rig, dt: f32| {
+        t.r.render(&t.gpu, &camera, 0.0, dt, &t.off.view);
+        renderer::gpu::check_errors().unwrap();
+        ground(t)
+    };
+    let first = draw(&mut t, 0.5);
+    assert!(apart(&old, &first, [0, 0]) < 0.02, "beim Tausch: {}", apart(&old, &first, [0, 0]));
+    assert!(apart(&old, &first, [0, 1]) < 0.02, "Vorbild beim Tausch: {}", apart(&old, &first, [0, 1]));
+    assert!(apart(&first, &first, [0, 2]) > 0.05, "die Stände unterscheiden sich in der feinen Form");
+    let half = draw(&mut t, 0.5);
+    assert!(apart(&first, &half, [0, 1]) < 1e-3, "Vorbild auf halbem Weg");
+    assert!(apart(&half, &half, [0, 2]) > 0.02 && !t.r.settled(), "auf halbem Weg");
+    draw(&mut t, 0.0);
+    let last = draw(&mut t, 0.0);
+    assert!(t.r.settled());
+    assert_eq!(apart(&last, &last, [0, 2]), 0.0, "am Ende die eigene Form");
+}
+
 /// V = 0 ändert kein Bild, ein Hügel aus V ist zu sehen, und `lift=0` schaltet ihn ab.
 #[test]
 fn lift_raises_the_ground_at_once() {
@@ -1418,6 +1496,16 @@ struct Probe {
 }
 
 fn run_points(t: &Rig, probe: Probe, points: &[[f32; 4]]) -> Vec<[f32; 4]> {
+    let field_rect = renderer::fields::world_rect(&t.r.scene().manifest.world).into();
+    run_points_in(t, probe, points, renderer::frame::FrameUniforms { field_rect, ..bytemuck::Zeroable::zeroed() })
+}
+
+fn run_points_in(
+    t: &Rig,
+    probe: Probe,
+    points: &[[f32; 4]],
+    uniforms: renderer::frame::FrameUniforms,
+) -> Vec<[f32; 4]> {
     use renderer::frame;
     use wgpu::util::DeviceExt;
     let device = &t.gpu.device;
@@ -1448,15 +1536,13 @@ fn cs_main(@builtin(global_invocation_id) id: vec3<u32>) {{
     let layout = if whole { layouts.world(device, Some(&own)) } else { layouts.height_producer(device, &own) };
     let pipeline = frame::compute_pipeline(device, &module, &layout, "cs_main");
     let bindings = frame::FrameBindings::new(device, &layouts);
-    let w = &t.r.scene().manifest.world;
-    let uniforms =
-        frame::FrameUniforms { field_rect: renderer::fields::world_rect(w).into(), ..bytemuck::Zeroable::zeroed() };
     bindings.update(&t.gpu.queue, &uniforms, &renderer::default_switches());
     let fields: Vec<_> = probe.fields.iter().map(|n| t.r.fields().get(n).unwrap()).collect();
     let mut entries: Vec<_> = fields.iter().zip(if whole { 0.. } else { 2.. }).map(|(f, b)| f.entry(b)).collect();
-    let lift = t.r.fields().get("lift").unwrap();
+    let [lift, rest] = ["lift", "rest"].map(|name| t.r.fields().get(name).unwrap());
     if whole {
         entries.push(lift.entry(11));
+        entries.push(rest.entry(13));
     }
     let group = |layout, entries: &[wgpu::BindGroupEntry]| {
         device.create_bind_group(&wgpu::BindGroupDescriptor { label: None, layout, entries })

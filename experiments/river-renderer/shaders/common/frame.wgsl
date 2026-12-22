@@ -12,7 +12,7 @@ struct Frame {
     prev_view_proj: mat4x4<f32>,   // Vorbild, ohne Jitter
     camera_pos: vec4<f32>,   // xyz Position, w near
     camera: vec4<f32>,       // x far, y fov_y, z Seitenverhältnis, w Fokusabstand
-    sun_dir: vec4<f32>,      // xyz zur Sonne, w größte Verschiebung |V| (common/lift.wgsl)
+    sun_dir: vec4<f32>,      // xyz zur Sonne, w Schranke der Verschiebung (common/lift.wgsl)
     sun_color: vec4<f32>,    // rgb Farbe × Energie
     viewport: vec4<f32>,     // B, H, 1/B, 1/H
     time: vec4<f32>,         // Sekunden, dt, Bildnummer, gemittelte Bilder
@@ -22,6 +22,7 @@ struct Frame {
     jitter: vec4<f32>,       // xy Pixel (rechts, unten), z Mip-Versatz, w Vorbild gültig
     ambient: vec4<f32>,      // rgb Umgebungslicht
     field_rect: vec4<f32>,   // Sim-Raster-Felder: Ecke xz, 1/Kante, Kante (s. surface.wgsl)
+    settle: vec4<f32>,       // Übergang vom vorigen Stand: x jetzt, y im Vorbild (0 alt … 1 keiner), z größtes |V|
 }
 
 @group(0) @binding(0) var<uniform> frame: Frame;

@@ -23,6 +23,7 @@ pub mod water;
 use std::cell::Cell;
 
 use crate::fields::FieldStage;
+use crate::fields::rest::Rest;
 use crate::frame::{FrameCtx, PassInit};
 use crate::switches::Switch;
 use crate::targets::Targets;
@@ -69,6 +70,7 @@ pub struct Passes {
     tonemap: tonemap::TonemapPass,
     /// Nicht in der Kette, s. `Renderer::probe`.
     probe: probe::ProbePass,
+    rest: Rest,
     /// Wie weit `advance` ist.
     ahead: Cell<Ahead>,
     /// Dauer der Abschnitte von `new` (ms), für die Übernahme neuer Stände im Spiel.
@@ -79,6 +81,7 @@ pub struct Passes {
 enum Ahead {
     Fields,
     Plants,
+    Rest,
     Done,
 }
 
@@ -94,8 +97,10 @@ impl Passes {
         lap("Aue");
         crate::fields::wind::register(init)?;
         crate::fields::lift::register(init);
+        crate::fields::rest::register(init);
         lap("Wind");
         let ground = crate::fields::Ground::new(init)?;
+        let rest = Rest::new(init)?;
         lap("Boden");
         // Vor dem Licht: trägt `crown` (liest das Licht), `veg_site`, `veg_ground`, `veg_shore` ein.
         let vegetation = vegetation::VegetationPass::new(init)?;
@@ -118,6 +123,7 @@ impl Passes {
             bloom: bloom::BloomPass::new(init)?,
             tonemap: tonemap::TonemapPass::new(init)?,
             probe: probe::ProbePass::new(init)?,
+            rest,
             ahead: Cell::new(Ahead::Fields),
             build: Vec::new(),
         };
@@ -132,11 +138,20 @@ impl Passes {
         // Das Licht fehlt hier: Es erbt den Stand des Vorgängers und zieht nach dem Tausch nach.
         let next = match self.ahead.get() {
             Ahead::Fields if self.fields.advance(encoder, ctx, ms) => Ahead::Plants,
-            Ahead::Plants if self.vegetation.advance(encoder, ctx) => Ahead::Done,
+            Ahead::Plants if self.vegetation.advance(encoder, ctx) => Ahead::Rest,
+            Ahead::Rest => {
+                self.rest.record(encoder, ctx);
+                Ahead::Done
+            }
             stage => stage,
         };
         self.ahead.set(next);
         next == Ahead::Done
+    }
+
+    /// Kann der Stand mit der Form seines Vorgängers beginnen?
+    pub fn can_glide(&self) -> bool {
+        self.rest.ready()
     }
 
     /// Neue Auflösung: nur Module mit eigenen bildgroßen Texturen legen diese
@@ -169,6 +184,7 @@ impl Passes {
         // fields: Weltfelder (Compute), nur bei neuem Stand.
         // Das Licht zuletzt: es liest das Kronenfeld der Vegetation.
         let height = self.fields.record(encoder, ctx);
+        self.rest.record(encoder, ctx);
         ctx.trace.stage("Felder");
         // Vorgerechnet: Höhe und Bewuchs stehen, nur das Licht hat sie noch nicht gesehen.
         let ahead = ctx.world_dirty && self.ahead.get() == Ahead::Done;

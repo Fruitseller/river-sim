@@ -13,6 +13,7 @@ pub mod height;
 pub mod lift;
 pub mod light;
 pub mod relief;
+pub mod rest;
 pub mod synth;
 pub mod water;
 pub mod wind;

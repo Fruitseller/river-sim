@@ -1,18 +1,46 @@
-// Verschiebung V des gezeigten Stands (renderer/src/fields/lift.rs). Wer Geometrie des
-// Geländes ausgibt, addiert V; wer mit einem Punkt des Bilds ein gebackenes Feld liest,
-// zieht V vorher ab. Rechenpässe der Felder rufen `lift_at` NIE: V stünde sonst nach dem
-// nächsten Stand doppelt im Gelände.
-#import "common/surface_coords.wgsl"
+// Verschiebung des gezeigten Stands gegen das Gebackene. Wer Geometrie des Geländes
+// ausgibt, addiert sie; wer mit einem Punkt des Bilds ein gebackenes Feld liest, zieht sie
+// vorher ab. Rechenpässe der Felder rufen das hier NIE: Die Verschiebung stünde sonst nach
+// dem nächsten Stand doppelt im Gelände.
+//
+// - V: Sim-Höhe jetzt minus die, aus der der Stand gerechnet ist (renderer/src/fields/lift.rs).
+// - Rest: feine Form des vorigen Stands minus die neue (fields/rest.rs). Er klingt nach dem
+//   Tausch mit der Uhr `frame.settle` ab, von 0 (alter Stand) nach 1 (kein Übergang).
+#import "common/surface.wgsl"
 
 @group(1) @binding(11) var lift_field: texture_2d<f32>;
+@group(1) @binding(13) var rest_field: texture_2d<f32>;   // x Rest, yz Gefälle
 
-// x V jetzt, y V im vorigen Bild (Welt-Y), zw Gefälle dV/dx, dV/dz. Alles null, solange
-// nichts verschoben ist (`frame.sun_dir.w` = größtes |V|).
+// Wie lift_at, aber nur V: für das Gelände, wenn es beide Stände selbst mischt.
+fn lift_sim(xz: vec2<f32>) -> vec4<f32> {
+    if (frame.settle.z == 0.0) {
+        return vec4<f32>(0.0);
+    }
+    return textureSampleLevel(lift_field, samp_linear, sim_uv(xz), 0.0);
+}
+
+fn gliding() -> bool {
+    return frame.settle.y < 1.0;
+}
+
+// x Verschiebung jetzt, y im vorigen Bild (Welt-Y), zw Gefälle d/dx, d/dz. Alles null,
+// solange nichts verschoben ist (`frame.sun_dir.w` = Schranke des Betrags).
 fn lift_at(xz: vec2<f32>) -> vec4<f32> {
     if (frame.sun_dir.w == 0.0) {
         return vec4<f32>(0.0);
     }
-    return textureSampleLevel(lift_field, samp_linear, sim_uv(xz), 0.0);
+    let v = lift_sim(xz);
+    if (!gliding()) {
+        return v;
+    }
+    let r = textureSampleLevel(rest_field, samp_linear, sim_uv(xz), 0.0).xyz;
+    let left = 1.0 - frame.settle.xy;
+    return v + vec4<f32>(left * r.x, left.x * r.yz);
+}
+
+// Geländehöhe, wie sie gerade zu sehen ist.
+fn ground_at(xz: vec2<f32>) -> f32 {
+    return surface_height(xz) + lift_at(xz).x;
 }
 
 // Normale einer Fläche, die zusätzlich mit `slope` ansteigt.

@@ -38,7 +38,7 @@ pub const DEPENDS: &[&str] =
     &["surface_synth", "surface_talus", "surface_route", "surface_godot", "channel_carve", "aue_relief"];
 
 pub struct HeightField {
-    /// Gruppe 1: `height`, `height_minmax`, Wasser-, Aue- und Windfelder, `lift`.
+    /// Gruppe 1: `height`, `height_minmax`, Wasser-, Aue- und Windfelder, `lift`, `rest`.
     pub surface: wgpu::BindGroup,
     /// Gruppe 1 im eigenen Pass: nur Wasser- und Aue-Felder.
     channel: wgpu::BindGroup,
@@ -129,6 +129,7 @@ impl HeightField {
                 wind_flow.entry(8),
                 wind_shelter.entry(9),
                 init.fields.get("lift")?.entry(11),
+                init.fields.get("rest")?.entry(13),
             ],
         });
         let channel = device.create_bind_group(&wgpu::BindGroupDescriptor {

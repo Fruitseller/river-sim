@@ -41,7 +41,7 @@ pub struct FrameUniforms {
     pub camera_pos: Vec4,
     /// x far, y fov_y (rad), z Seitenverhältnis, w Fokusabstand (`Renderer::focus`).
     pub camera: Vec4,
-    /// xyz Richtung ZUR Sonne (normiert), w größte Verschiebung |V| des Geländes.
+    /// xyz Richtung ZUR Sonne (normiert), w Schranke der Verschiebung des Geländes (`common/lift.wgsl`).
     pub sun_dir: Vec4,
     /// rgb Farbe × Energie, w frei.
     pub sun_color: Vec4,
@@ -62,6 +62,9 @@ pub struct FrameUniforms {
     pub ambient: Vec4,
     /// Weltabdeckung aller Sim-Raster-Felder und von `height`: xy Ecke (xz), z 1/Kante, w Kante.
     pub field_rect: Vec4,
+    /// Übergang vom vorigen Stand (`Renderer::continue_from`): x jetzt, y im Vorbild,
+    /// 0 = Form des alten, 1 = kein Übergang; z größtes |V| (`fields::lift`).
+    pub settle: Vec4,
 }
 
 /// Was zur Laufzeit je Bild in die Uniforms geht.
@@ -130,6 +133,7 @@ impl FrameUniforms {
             jitter: input.jitter.extend(0.0).extend(0.0),
             ambient: glam::Vec3::from(l.ambient_rgb()).extend(0.0),
             field_rect: Vec4::from(crate::fields::world_rect(wld)),
+            settle: Vec4::new(1.0, 1.0, 0.0, 0.0),
         }
     }
 }
@@ -194,8 +198,8 @@ impl Layouts {
                     sampler_entry(3, wgpu::SamplerBindingType::NonFiltering),
                 ],
             ),
-            // 10 ist dem Strandfeld versprochen (common/strand.wgsl).
-            surface: bgl("surface", &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 11].map(|b| tex_entry(b, float))),
+            // 10 ist dem Strandfeld versprochen (common/strand.wgsl), 12 dem Wasserspiegel jetzt.
+            surface: bgl("surface", &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 13].map(|b| tex_entry(b, float))),
             channel: bgl("channel", &[2, 3, 4, 5, 6, 7].map(|b| tex_entry(b, float))),
             image: bgl(
                 "image",

@@ -11,8 +11,14 @@ use crate::frame::PassInit;
 use crate::memory::Tracked;
 use crate::switches::Switch;
 
-pub const SWITCHES: &[Switch] =
-    &[Switch { name: "lift", default: 1.0, doc: "Strich und Zeitraffer sofort als Verschiebung des Geländes zeigen" }];
+pub const SWITCHES: &[Switch] = &[
+    Switch { name: "lift", default: 1.0, doc: "Strich und Zeitraffer sofort als Verschiebung des Geländes zeigen" },
+    Switch {
+        name: "settle_hold",
+        default: 1.0,
+        doc: "Messung: hält den Übergang bei diesem Fortschritt fest (< 1), der eigene Stand steht für beide",
+    },
+];
 
 /// Darunter gilt eine Zelle als unbewegt (Welteinheiten).
 const EPS: f32 = 1e-4;
@@ -92,30 +98,9 @@ impl Lift {
         for t in &mut self.texels[rows.start * n..rows.end * n] {
             t[1] = t[0];
         }
-        if changed {
-            let mut changed = n..0;
-            self.most = 0.0;
-            let v = self.now.chunks_exact(n).zip(self.base.chunks_exact(n));
-            for (j, ((now, base), texels)) in v.zip(self.texels.chunks_exact_mut(n)).enumerate() {
-                let mut moved = false;
-                for ((now, base), t) in now.iter().zip(base).zip(texels) {
-                    let to = (now - base) * self.scale;
-                    let to = if to.abs() < EPS { 0.0 } else { to };
-                    moved |= t[0] != to;
-                    t[0] = to;
-                    self.most = self.most.max(to.abs());
-                }
-                if moved {
-                    changed = changed.start.min(j)..j + 1;
-                }
-            }
-            if changed.start < changed.end {
-                self.moving = changed.clone();
-                // Das Gefälle reicht eine Zeile weiter.
-                let wide = changed.start.saturating_sub(1)..(changed.end + 1).min(n);
-                self.slopes(wide.clone());
-                rows = if rows.is_empty() { wide } else { rows.start.min(wide.start)..rows.end.max(wide.end) };
-            }
+        if changed && let Some((changed, wide)) = self.raise() {
+            self.moving = changed;
+            rows = if rows.is_empty() { wide } else { rows.start.min(wide.start)..rows.end.max(wide.end) };
         }
         if rows.is_empty() {
             return;
@@ -131,6 +116,45 @@ impl Lift {
             wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(n as u32 * 16), rows_per_image: None },
             wgpu::Extent3d { width: n as u32, height: rows.len() as u32, depth_or_array_layers: 1 },
         );
+    }
+
+    /// Übernimmt die Höhe, die der abgelöste Stand zeigte, als Vorbild: Beim Tausch hat sich
+    /// nichts bewegt. Vor dem ersten `update`.
+    pub fn continue_from(&mut self, old: &Lift) {
+        if old.now.len() == self.now.len() {
+            self.now.copy_from_slice(&old.now);
+            if let Some((_, wide)) = self.raise() {
+                self.moving = wide;
+            }
+        }
+    }
+
+    /// `V` und Gefälle aus den Höhen; geänderte Zeilen, ohne und mit Rand fürs Gefälle.
+    fn raise(&mut self) -> Option<(std::ops::Range<usize>, std::ops::Range<usize>)> {
+        let n = self.n;
+        let mut changed = n..0;
+        self.most = 0.0;
+        let v = self.now.chunks_exact(n).zip(self.base.chunks_exact(n));
+        for (j, ((now, base), texels)) in v.zip(self.texels.chunks_exact_mut(n)).enumerate() {
+            let mut moved = false;
+            for ((now, base), t) in now.iter().zip(base).zip(texels) {
+                let to = (now - base) * self.scale;
+                let to = if to.abs() < EPS { 0.0 } else { to };
+                moved |= t[0] != to;
+                t[0] = to;
+                self.most = self.most.max(to.abs());
+            }
+            if moved {
+                changed = changed.start.min(j)..j + 1;
+            }
+        }
+        if changed.start >= changed.end {
+            return None;
+        }
+        // Das Gefälle reicht eine Zeile weiter.
+        let wide = changed.start.saturating_sub(1)..(changed.end + 1).min(n);
+        self.slopes(wide.clone());
+        Some((changed, wide))
     }
 
     /// Zentrale Differenzen, am Rand einseitig halbiert.

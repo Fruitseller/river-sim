@@ -60,6 +60,7 @@ pub fn shader_lib(dir: &Path, switches: &Switches) -> shader::ShaderLib {
     let mut lib = shader::ShaderLib::new(dir);
     lib.set_virtual("generated/switches.wgsl", switches.wgsl());
     lib.set_virtual("generated/classes.wgsl", targets::classes_wgsl());
+    lib.set_virtual("generated/rest.wgsl", fields::rest::wgsl());
     lib.set_virtual("generated/lithos.wgsl", passes::boulders::library::wgsl());
     lib.set_virtual("generated/flora.wgsl", passes::vegetation::library::wgsl());
     lib.set_virtual("generated/atmosphere.wgsl", fields::light::atmosphere::wgsl());
@@ -92,6 +93,10 @@ pub struct Renderer {
     /// Verschiebung des Geländes gegen den gerechneten Stand, s. `set_heights`.
     lift: fields::lift::Lift,
     lift_changed: bool,
+    /// Uhr des Übergangs vom vorigen Stand, 0…1 gleichmäßig, und ihr weicher Wert im Vorbild.
+    settle: [f32; 2],
+    /// Dauer des Übergangs (s), 0 = harter Wechsel.
+    pub settle_seconds: f32,
     targets: Targets,
     passes: passes::Passes,
     output_format: wgpu::TextureFormat,
@@ -154,6 +159,8 @@ impl Renderer {
         Ok(Renderer {
             lift,
             lift_changed: false,
+            settle: [1.0; 2],
+            settle_seconds: 1.0,
             scene,
             switches,
             shaders,
@@ -188,6 +195,28 @@ impl Renderer {
     pub fn set_heights(&mut self, now: &[f32]) {
         self.lift.set_heights(now);
         self.lift_changed = true;
+    }
+
+    /// Löst `old` ab, einen Stand derselben Welt, unmittelbar vor dem ersten eigenen `render`:
+    /// Das Gelände beginnt mit der Form, die `old` zeigte, und gleitet in `settle_seconds` in
+    /// die eigene. Dafür muss der Stand mit `carry` von `old` gebaut sein und seine Felder
+    /// müssen stehen (`advance`), sonst wechselt die Form hart. `old` rechnet danach nichts mehr.
+    pub fn continue_from(&mut self, old: &Renderer) {
+        if self.settle_seconds > 0.0 && self.passes.can_glide() {
+            self.lift.continue_from(&old.lift);
+            self.lift_changed = true;
+            self.settle = [0.0; 2];
+        }
+    }
+
+    /// Ist der Übergang vom vorigen Stand zu Ende? Vorher darf der nächste nicht ablösen.
+    pub fn settled(&self) -> bool {
+        self.settle == [1.0; 2]
+    }
+
+    /// Uniforms des letzten Bilds, für Tests.
+    pub fn frame_uniforms(&self) -> &FrameUniforms {
+        &self.uniforms
     }
 
     /// Woraus der Aufbau bestand: Abschnitte (ms) und, darin enthalten, die Uploads (ms).
@@ -344,6 +373,7 @@ impl Renderer {
     pub fn carry(&self) -> Carry {
         let mut carry = Carry::of(&self.scene.manifest.world);
         carry.flora = Some(self.passes.vegetation.carry());
+        carry.ground = fields::rest::GroundCarry::of(&self.fields).ok();
         carry
     }
 
@@ -525,7 +555,14 @@ impl Renderer {
         );
         fields::light::apply_sun(&mut uniforms, &self.switches);
         self.lift.update(&gpu.queue, std::mem::take(&mut self.lift_changed));
-        uniforms.sun_dir.w = if self.switches.on("lift") { self.lift.most() } else { 0.0 };
+        // Weich an beiden Enden.
+        let settle = self.settle[0] * self.settle[0] * (3.0 - 2.0 * self.settle[0]);
+        let hold = self.switches.get("settle_hold");
+        let [now, before] = if hold < 1.0 { [hold; 2] } else { [settle, self.settle[1]] };
+        let most = if self.switches.on("lift") { self.lift.most() } else { 0.0 };
+        uniforms.settle = glam::Vec4::new(now, before, most, 0.0);
+        // Das Vorbild zählt mit: Im letzten Bild ist die Form fertig, die Bewegung noch nicht.
+        uniforms.sun_dir.w = most + if before < 1.0 { fields::rest::MOST } else { 0.0 };
         uniforms.camera.w = self.focus;
         uniforms.jitter.z = if taa { scale.log2() } else { 0.0 };
         // Neuer Stand (Schalter, Shader): das gesammelte Vorbild zeigt etwas anderes.
@@ -562,6 +599,7 @@ impl Renderer {
         self.fields_state = Some(self.switches.values().to_vec());
         self.prev_view_proj = Some(uniforms.view_proj_stable);
         self.uniforms = uniforms;
+        self.settle = [(self.settle[0] + dt / self.settle_seconds.max(1e-3)).min(1.0), settle];
         self.frame_index = self.frame_index.wrapping_add(1);
         self.accumulated = self.accumulated.map(|k| k + 1);
         submission

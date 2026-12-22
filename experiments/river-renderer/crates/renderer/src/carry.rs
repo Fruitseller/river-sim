@@ -5,6 +5,7 @@
 //!
 //! CPU-Zustand gehört nicht hierher, der reist im Worker mit der Szene.
 
+use crate::fields::rest::GroundCarry;
 use crate::passes::vegetation::FloraCarry;
 
 #[derive(Clone)]
@@ -12,11 +13,13 @@ pub struct Carry {
     /// Welt des Vorgängers; passt sie nicht (`fits`), beginnt der neue Renderer von vorn.
     world: scene::World,
     pub flora: Option<FloraCarry>,
+    /// Für den Übergang der Form, s. `fields::rest`.
+    pub ground: Option<GroundCarry>,
 }
 
 impl Carry {
     pub(crate) fn of(world: &scene::World) -> Carry {
-        Carry { world: world.clone(), flora: None }
+        Carry { world: world.clone(), flora: None, ground: None }
     }
 
     /// Derselbe Ausschnitt, nicht früher. Ob es dieselbe Welt ist (Neu, Laden), weiß nur der Aufrufer.
