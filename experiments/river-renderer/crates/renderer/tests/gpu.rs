@@ -513,6 +513,19 @@ fn green_rig(name: &str, sets: &[&str]) -> Option<Rig> {
 
 fn forest_rig(name: &str, sets: &[&str], forest: Vec<u8>) -> Option<Rig> {
     std::env::var_os("RR_GPU_TESTS")?;
+    let scene = forest_scene(name, forest);
+    let camera = Camera::from_scene(&scene.manifest.camera);
+    let gpu = Gpu::headless().unwrap();
+    let mut switches = renderer::default_switches();
+    for s in ["height_res=256"].iter().chain(sets) {
+        switches.set_from_arg(s).unwrap();
+    }
+    let r = Renderer::new(&gpu, scene, switches, &renderer::resources::shaders(), Offscreen::FORMAT, SIZE).unwrap();
+    let off = Offscreen::new(&gpu.device, SIZE);
+    Some(Rig { gpu, r, off, camera })
+}
+
+fn forest_scene(name: &str, forest: Vec<u8>) -> scene::Scene {
     let dir = std::env::temp_dir().join(format!("rr-gpu-test-{name}-{}", std::process::id()));
     scene::synth::write(&dir, 64).unwrap();
     for field in ["sim_veg", "sim_rain", "sim_barAge"] {
@@ -524,15 +537,35 @@ fn forest_rig(name: &str, sets: &[&str], forest: Vec<u8>) -> Option<Rig> {
     std::fs::write(dir.join("buffers/forest.bin"), forest).unwrap();
     let scene = scene::Scene::load(&dir).unwrap();
     let _ = std::fs::remove_dir_all(&dir);
-    let camera = Camera::from_scene(&scene.manifest.camera);
-    let gpu = Gpu::headless().unwrap();
-    let mut switches = renderer::default_switches();
-    for s in ["height_res=256"].iter().chain(sets) {
-        switches.set_from_arg(s).unwrap();
-    }
-    let r = Renderer::new(&gpu, scene, switches, &renderer::resources::shaders(), Offscreen::FORMAT, SIZE).unwrap();
-    let off = Offscreen::new(&gpu.device, SIZE);
-    Some(Rig { gpu, r, off, camera })
+    scene
+}
+
+/// In Scheiben vorausgerechnet steht derselbe Bestand wie am Stück. Setzte ihn das erste Bild
+/// noch einmal, liefe das ohne den Vorgänger und würfe den Wald um.
+#[test]
+fn plants_set_ahead_are_the_plants_set_at_once() {
+    let island = |salt: u32| (0..64 * 64).map(|k| if cell_noise(k, 64, salt) > -0.2 { 255 } else { 0 }).collect();
+    let Some(mut t) = forest_rig("vorab-wald", &[], island(9)) else { return };
+    let camera = t.camera;
+    t.frame(&camera);
+    let plants = |ahead: bool, carry: Option<renderer::Carry>| {
+        let scene = forest_scene("vorab-wald-neu", island(10));
+        let (switches, dir) = (t.r.switches.clone(), renderer::resources::shaders());
+        let mut r = Renderer::following(&t.gpu, scene, switches, &dir, Offscreen::FORMAT, SIZE, carry).unwrap();
+        while ahead && !r.advance(&t.gpu, &camera, 1.0) {}
+        for _ in 0..2 {
+            r.render(&t.gpu, &camera, 0.0, 0.0, &t.off.view);
+        }
+        renderer::gpu::check_errors().unwrap();
+        let mut plants: Vec<_> = r.vegetation_plants(&t.gpu).iter().map(|p| p.map(f32::to_bits)).collect();
+        plants.sort();
+        plants
+    };
+    let carry = t.r.carry();
+    let whole = plants(false, Some(carry.clone()));
+    assert!(whole.len() > 100, "nur {} Pflanzen", whole.len());
+    assert!(whole == plants(true, Some(carry)), "in Scheiben steht ein anderer Bestand");
+    assert!(whole != plants(true, None), "der Test sieht das Gedächtnis nicht");
 }
 
 /// Wald steht nur, wo die Maske der Sim ihn führt, auch wenn alles andere (Feuchte,
