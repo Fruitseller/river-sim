@@ -57,17 +57,56 @@ const DEPTH_MAX: f32 = 0.2;
 /// Der Spiegel liegt so weit unter der Rinnensohle der Sim (klein, groß).
 const INCISION: [f32; 2] = [0.015, 0.09];
 
+/// Kürzere Stücke (Stützpunkte) sind kein eigener Lauf.
+const SHORTEST: usize = 12;
+
 pub(super) fn build(input: &Input, quality: &Quality, lines: &[Line]) -> Vec<Vec<Station>> {
     let mut out: Vec<Vec<Station>> = Vec::with_capacity(lines.len());
     let mut taken = Taken { n: input.n * 4, mask: vec![false; input.n * input.n * 16] };
     for l in lines {
-        let Some(l) = taken.free_part(l) else { continue };
-        if let Some(r) = river(input, quality, &l, &out) {
-            taken.mark(input, &r);
-            out.push(r);
+        for l in taken.free_part(l).map_or(Vec::new(), |l| unburied(input, l)) {
+            if let Some(r) = river(input, quality, &l, &out) {
+                taken.mark(input, &r);
+                out.push(r);
+            }
         }
     }
     out
+}
+
+/// Schneidet ein Lauf durch einen Rücken, der so hoch über seinem Spiegel aufragt (Welt), dann hat
+/// der Pinsel dort Land auf ihn geworfen. Von selbst ragt in `1337` nichts höher als 0,83 auf.
+const BURIED: f32 = 1.2;
+
+/// Stücke eines Laufs vor und hinter dem Land, das ihn verschüttet: seine Mittellinie folgt dem
+/// neuen Gelände erst mit der nächsten Kopplung der Sim. Durchgeschnitten stünde im Berg ein Schacht.
+fn unburied(input: &Input, line: Line) -> Vec<Line> {
+    // Vom Fuß an: sonst bliebe am Rand des Bergs eine Kerbe.
+    const FOOT: f32 = 0.3;
+    let mut lowest = f32::MAX;
+    let over = line.pts.iter().map(|p| {
+        let h = input.sample(&input.h, p[0], p[1]);
+        lowest = lowest.min(h.max(input.sample(&input.filled, p[0], p[1])).max(input.sea));
+        h - lowest
+    });
+    let over: Vec<f32> = over.collect();
+    let (mut parts, mut start, mut free) = (Vec::new(), 0, 0..0);
+    for part in over.chunk_by(|a, b| (*a > FOOT) == (*b > FOOT)) {
+        let end = start + part.len();
+        if part.iter().any(|&o| o > BURIED) {
+            parts.push(free);
+            free = end..end;
+        } else {
+            free.end = end;
+        }
+        start = end;
+    }
+    parts.push(free);
+    if let [_] = parts[..] {
+        return vec![line];
+    }
+    let long = parts.into_iter().filter(|r| r.len() >= SHORTEST);
+    long.map(|r| Line { pts: line.pts[r.clone()].to_vec(), q: line.q[r].to_vec() }).collect()
 }
 
 /// An jedem Zusammenfluss zieht das Wasser des Zuflusses erst als eigenes Band am
@@ -151,7 +190,7 @@ impl Taken {
             }
         }
         let range = best.start.saturating_sub(1)..(best.end + 1).min(l.pts.len());
-        (best.len() >= 12).then(|| Line { pts: l.pts[range.clone()].to_vec(), q: l.q[range].to_vec() })
+        (best.len() >= SHORTEST).then(|| Line { pts: l.pts[range.clone()].to_vec(), q: l.q[range].to_vec() })
     }
 }
 

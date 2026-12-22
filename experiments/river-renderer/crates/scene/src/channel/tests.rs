@@ -47,6 +47,43 @@ fn half_floats_match_reference_values() {
     }
 }
 
+/// Ein Berg, den der Pinsel auf einen Lauf wirft, bleibt heil: der Fluss endet davor und beginnt
+/// dahinter neu. Ohne Pinsel wird kein Lauf zerteilt.
+#[test]
+fn a_mountain_dropped_on_a_river_is_not_cut_through() {
+    for (name, scene) in scenes() {
+        let mut input = Input::new(&scene).unwrap();
+        let quality = quality::Quality::new(&scene, &input);
+        let lines = network::lines(&scene, &input, &Params::default()).unwrap();
+        let before = station::build(&input, &quality, &lines);
+        // So viel ragt das Gelände auf der Mittellinie höchstens über den Spiegel.
+        let shaft = |input: &Input, rivers: &[Vec<Station>]| {
+            let over = |s: &Station| {
+                let c = [0, 1].map(|k| (s.pos[k] - input.origin[k]) / input.cell);
+                input.sample(&input.h, c[0], c[1]) - s.level
+            };
+            rivers.iter().flatten().map(over).fold(0.0, f32::max)
+        };
+        assert!(shaft(&input, &before) < 1.3, "{name}: {}", shaft(&input, &before));
+        let at = before[0][before[0].len() / 2];
+        for j in 0..input.n {
+            for i in 0..input.n {
+                let p = [i, j].map(|c| c as f32 * input.cell);
+                let d = (p[0] + input.origin[0] - at.pos[0]).hypot(p[1] + input.origin[1] - at.pos[1]);
+                let k = j * input.n + i;
+                input.h[k] += 4.0 * smoothstep(12.0 * input.cell, 0.0, d);
+                input.filled[k] = input.filled[k].max(input.h[k]);
+            }
+        }
+        let after = station::build(&input, &quality, &lines);
+        assert!(shaft(&input, &after) < 1.3, "{name}: {}", shaft(&input, &after));
+        let near = |s: &Station, reach: f32| (s.pos[0] - at.pos[0]).hypot(s.pos[1] - at.pos[1]) < reach * input.cell;
+        assert!(!after.iter().flatten().any(|s| near(s, 4.0)), "{name}: noch Wasser im Berg");
+        let ends = |s: Option<&Station>| s.is_some_and(|s| near(s, 16.0) && s.discharge >= 0.5 * at.discharge);
+        assert!(after.iter().any(|r| ends(r.last())) && after.iter().any(|r| ends(r.first())), "{name}");
+    }
+}
+
 /// Spiegel jedes Gerinnes stromab nicht steigend und nie unter dem Meer; Tiefe,
 /// Breite und Geschwindigkeit überall positiv.
 #[test]
