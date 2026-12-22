@@ -9,7 +9,8 @@
 //! `--window 1` misst im maximierten Fenster mit Präsentation (`--vsync 1` für
 //! den VSync-Fall), sonst offscreen. `--path name` fährt eine Kamerafahrt ab.
 //! `--wall 1` gibt dem Renderer die Wanduhr wie `rr view` statt fester 1/60 s je Bild:
-//! nur so zeigen sich Hänger, die ein langes Bild selbst auslöst.
+//! nur so zeigen sich Hänger, die ein langes Bild selbst auslöst. Das Aufwärmen dauert dann
+//! mindestens `WALL_WARMUP` und steht als eigene Zeile da.
 //! `--json datei` schreibt alles maschinenlesbar.
 //!
 //! Läuft nebenher ein Godot oder ein zweites `rr`, trägt die Ausgabe den Zusatz
@@ -30,6 +31,8 @@ use crate::orbit::Orbit;
 use crate::path::Fahrt;
 
 const IN_FLIGHT: usize = 2;
+/// Kürzestes Aufwärmen mit Wanduhr (s).
+const WALL_WARMUP: f64 = 2.0;
 
 pub fn run(args: &Args) -> anyhow::Result<()> {
     let _lock = crate::lock::heavy()?;
@@ -89,6 +92,8 @@ struct Meter {
     last: Option<Instant>,
     in_flight: VecDeque<wgpu::SubmissionIndex>,
     pace: Vec<f64>,
+    /// Bildzeiten im Aufwärmen, ab dem zweiten Bild.
+    start: Vec<f64>,
     fields: Series,
     stages: Series,
     busy: bool,
@@ -111,6 +116,7 @@ impl Meter {
             last: None,
             in_flight: VecDeque::new(),
             pace: Vec::new(),
+            start: Vec::new(),
             fields: Series::new(),
             stages: Series::new(),
             busy: foreign_load(),
@@ -181,8 +187,10 @@ impl Meter {
         }
         let now = Instant::now();
         let interval = self.last.replace(now).map(|t| (now - t).as_secs_f64() * 1e3);
-        if self.section == Section::Pace {
-            self.pace.extend(interval);
+        match self.section {
+            Section::Warmup => self.start.extend(interval),
+            Section::Pace => self.pace.extend(interval),
+            Section::Stages => {}
         }
         if let Some(t) = &renderer.timer {
             for (name, ms) in t.collect(&gpu.device, &gpu.queue).into_iter().flatten() {
@@ -195,7 +203,10 @@ impl Meter {
         }
         self.frame += 1;
         match self.section {
-            Section::Warmup if self.frame >= self.warmup.max(10) => {
+            Section::Warmup
+                if self.frame >= self.warmup.max(10)
+                    && self.wall.is_none_or(|[start, _]| start.elapsed().as_secs_f64() >= WALL_WARMUP) =>
+            {
                 renderer.timer = None;
                 self.enter(Section::Pace);
             }
@@ -239,6 +250,9 @@ impl Meter {
             self.pace.len(),
             self.warmup
         );
+        if self.wall.is_some() {
+            println!("  {:<18} {}  ({} Bilder)", "Anlauf", Stats::of(&self.start).line(), self.start.len());
+        }
         for (name, v) in &self.fields {
             println!("  {name:<18} {}  (einmalig, nur bei neuem Stand)", Stats::of(v).line());
         }
@@ -263,7 +277,7 @@ impl Meter {
                 "renderer": "rr", "adapter": gpu.describe(), "mode": mode,
                 "output": [w, h], "internal": [iw, ih], "render_scale": iw as f64 / w as f64, "upscaler": upscaler,
                 "path": self.fahrt.as_ref().map(|f| &f.name), "foreign_load": self.busy, "power": self.power.json(), "warmup_frames": self.warmup,
-                "frame_ms": pace.json(), "gpu_ms": series(&self.stages), "fields_once_ms": series(&self.fields),
+                "frame_ms": pace.json(), "start_ms": Stats::of(&self.start).json(), "gpu_ms": series(&self.stages), "fields_once_ms": series(&self.fields),
                 "switches": crate::switch_json(&renderer.switches),
             });
             std::fs::write(file, serde_json::to_string_pretty(&doc)?)?;
