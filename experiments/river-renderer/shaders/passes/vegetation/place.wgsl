@@ -12,6 +12,7 @@
 #import "passes/vegetation/veg.wgsl"
 #import "passes/vegetation/species.wgsl"
 #import "passes/vegetation/succession.wgsl"
+#import "passes/vegetation/memory.wgsl"
 #import "common/channel.wgsl"
 
 struct Candidate {
@@ -50,6 +51,9 @@ const THICKET_MIN: f32 = 0.12;
 // er im Schrägblick die Wiesen dahinter (README § Vegetation, Bestand und Sim).
 const TREE_SIZE: f32 = 0.52;
 
+// Vorrang übernommener Bäume, über jeder Größe.
+const STANDING: f32 = 100.0;
+
 const NONE: u32 = 0u;
 const OPEN: u32 = 1u;
 const ALIVE: u32 = 2u;
@@ -75,6 +79,7 @@ fn cs_candidates(@builtin(global_invocation_id) id: vec3<u32>) {
         return;
     }
     let k = u32(c.y * n + c.x);
+    let before = atomicLoad(&state[k]);
     atomicStore(&state[k], NONE);
     let r = hash4(c, 236u);
     let xz = frame.field_rect.xy + (vec2<f32>(c) + r.xy) * TREE_CELL;
@@ -83,11 +88,22 @@ fn cs_candidates(@builtin(global_invocation_id) id: vec3<u32>) {
         return;
     }
     let s = textureSampleLevel(site_tex, samp_linear, uv, 0.0);
+    let w = textureSampleLevel(shore, samp_linear, uv, 0.0);
+    // Der Bestand des Vorgängers liegt noch in `state` und `candidates`: Baum bleibt Baum,
+    // Lücke bleibt Lücke, bis der Platz an der Reihe ist.
+    if (hash4(c, 277u ^ memory.salt).x >= renewal(xz)) {
+        if (before == ALIVE && min(w.r, w.g) > 0.07 && w.b > 0.0) {
+            // Wer steht, hat den Platz: kein Neuer verdrängt ihn.
+            candidates[k].prio = max(candidates[k].prio, r.w * 1e-3 + STANDING);
+            candidates[k].extra = select(0u, PLANT_COVERED, interior(xz));
+            atomicStore(&state[k], ALIVE);
+        }
+        return;
+    }
     if (r.z >= s.r) {
         return;
     }
     let g = textureSampleLevel(ground_tex, samp_linear, uv, 0.0);
-    let w = textureSampleLevel(shore, samp_linear, uv, 0.0);
     let q = hash4(c, 237u);
     let t = hash4(c, 238u);
     let u = horst(xz, q.x);

@@ -134,6 +134,11 @@ impl VegetationPass {
         })
     }
 
+    /// s. `Renderer::inherit`.
+    pub fn inherit(&self, device: &wgpu::Device, old: &VegetationPass, years: f32, salt: u32) {
+        self.plants.inherit(device, &old.plants, years, salt);
+    }
+
     /// Nach den Feldern, vor `geometry`.
     /// `height` = das Gelände ist eben neu gerechnet.
     pub fn prepare(&self, encoder: &mut wgpu::CommandEncoder, ctx: &FrameCtx, height: bool) {

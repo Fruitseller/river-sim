@@ -316,6 +316,16 @@ impl Renderer {
         self.passes.vegetation.read_plants(gpu)
     }
 
+    /// Der Wald von `old` wächst hier weiter, statt neu gesetzt zu werden; vor dem ersten
+    /// Bild, und nur, wenn beide Stände zur selben Welt gehören.
+    pub fn inherit(&self, gpu: &Gpu, old: &Renderer) {
+        let [now, then] = [self, old].map(|r| &r.scene.manifest.world);
+        if now.n == then.n && now.world_size == then.world_size && now.year >= then.year {
+            let years = (now.year - then.year) as f32;
+            self.passes.vegetation.inherit(&gpu.device, &old.passes.vegetation, years, now.year as u32);
+        }
+    }
+
     /// Bäume und Büsche samt Art, Altersstufe und Höhe, nach mindestens einem Bild; für Tests.
     pub fn vegetation_trees(&self, gpu: &Gpu) -> Vec<passes::vegetation::Tree> {
         self.passes.vegetation.read_trees(gpu)

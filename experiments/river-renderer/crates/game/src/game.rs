@@ -496,6 +496,9 @@ impl Game {
         if let Some(old) = self.shown.take() {
             shape = Some((old.stamp.world, old.heights, old.goal, old.glide));
             b.renderer.focus = old.renderer.focus;
+            if old.stamp.world == b.stamp.world {
+                b.renderer.inherit(&self.gpu, &old.renderer);
+            }
             self.worker.retire(old.renderer);
         }
         let visible = |w: &mut Pending| w.state.is_some_and(|s| b.stamp.state >= s);

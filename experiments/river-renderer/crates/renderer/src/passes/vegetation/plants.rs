@@ -2,12 +2,14 @@
 //! Wasserabstand (`veg_shore`) → Standort-Felder (`veg_site`, `veg_ground`) →
 //! Pflanzen-Puffer für die ganze Welt.
 
+use std::cell::{Cell, RefCell};
+
 use crate::memory::Tracked;
 use wgpu::BufferUsages as U;
 use wgpu::TextureFormat as F;
 use wgpu::TextureUsages as T;
 
-use super::bind::{Slot, group, world_texture};
+use super::bind::{Kept, Recipe, Slot, group, world_texture};
 use super::library::Library;
 use crate::fields::{Field, world_rect};
 use crate::frame::{self, FrameCtx, PassInit};
@@ -18,6 +20,8 @@ const SITE_RES: u32 = 2048;
 pub const MAX_PLANTS: u64 = 1 << 21;
 const PLANT_BYTES: u64 = 32;
 const CANDIDATE_BYTES: u64 = 32;
+/// Bindung des Uniforms in memory.wgsl.
+const MEMORY: u32 = 20;
 /// Gegenstücke in place.wgsl.
 const TREE_CELL: f32 = 0.075;
 const UNDER_CELL: f32 = 0.042;
@@ -25,6 +29,25 @@ const CLUMP_CELL: f32 = 0.30;
 const THICKET_CELL: f32 = 0.18;
 /// Runden der Kronen-Konkurrenz; nach ~8 ist nichts mehr offen.
 const COMPETE_ROUNDS: u32 = 14;
+
+/// Uniform in memory.wgsl.
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+struct Memory {
+    /// Jahre seit dem Vorgänger.
+    years: f32,
+    on: f32,
+    salt: u32,
+    spare: u32,
+}
+
+/// Der Bestand des Vorgängers, bis ihn das erste Setzen übernommen hat.
+struct Legacy {
+    candidates: wgpu::Buffer,
+    state: wgpu::Buffer,
+    /// Je Rezept die Gruppe 3 mit den Feldern des Vorgängers.
+    groups: Vec<wgpu::BindGroup>,
+}
 
 struct Step {
     pipeline: wgpu::ComputePipeline,
@@ -39,6 +62,15 @@ pub struct Plants {
     /// Zähler und indirekte Argumente, s. `cs_finish`.
     pub counter: wgpu::Buffer,
     steps: Vec<Step>,
+    candidates: wgpu::Buffer,
+    state: wgpu::Buffer,
+    /// Waldmaske, Sim-Höhe, Standort und Boden: das braucht der Nachfolger.
+    past: [Field; 4],
+    /// Schritte, die den Vorgänger lesen.
+    recipes: Vec<(usize, Recipe)>,
+    legacy: RefCell<Option<Legacy>>,
+    /// Der Bestand steht (mindestens einmal gesetzt).
+    placed: Cell<bool>,
 }
 
 impl Plants {
@@ -81,11 +113,32 @@ impl Plants {
             usage: U::UNIFORM,
         });
 
+        // Ohne Vorgänger: `on` = 0, die alten Felder sind die neuen und werden nicht gelesen.
+        let memory = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("veg memory"),
+            contents: bytemuck::bytes_of(&Memory { years: 0.0, on: 0.0, salt: 0, spare: 0 }),
+            usage: U::UNIFORM,
+        });
+        let forest = init.fields.get("forest")?;
+        let heights = init.fields.get("heights")?;
+        let blank = Field::new(world_texture(device, "veg blank", 1, 1, F::Rgba8Unorm, T::empty()), rect);
+        let past = [
+            (16, Slot::Field(&forest)),
+            (17, Slot::Field(&forest)),
+            (18, Slot::Field(&heights)),
+            (19, Slot::Field(&heights)),
+            (MEMORY, Slot::Uniform(&memory)),
+        ];
+
+        let mut recipes = Vec::new();
         let mut steps = Vec::new();
         let mut step = |file: &str, entry: &str, groups: u32, rounds: u32, slots: &[(u32, Slot)]| {
             let module = init.shaders.module(device, file)?;
             let (layout, group) = group(device, entry, slots);
             let pipeline = frame::compute_pipeline(device, &module, &init.layouts.world(device, Some(&layout)), entry);
+            if slots.iter().any(|(k, _)| *k == MEMORY) {
+                recipes.push((steps.len(), Recipe::new(layout, slots)));
+            }
             steps.push(Step { pipeline, group, groups, rounds });
             anyhow::Ok(())
         };
@@ -98,13 +151,13 @@ impl Plants {
         let inputs = ["sim_veg", "sim_riparian", "sim_barAge", "sim_rain", "surface", "cover", "color", "flow"];
         let inputs = inputs.map(get).into_iter().collect::<anyhow::Result<Vec<_>>>()?;
         let mut slots = vec![(0, Slot::Uniform(&bands)), (1, Slot::Field(&shore))];
-        let forest = get("forest")?;
-        slots.push((13, Slot::Field(&forest)));
         // Sichtbare Fläche und was daliegt (fields/relief), vor dem Bewuchs gerechnet.
         let (top, weights) = (get("surface_top")?, get("relief_weights")?);
         slots.extend([(14, Slot::Field(&top)), (15, Slot::Field(&weights))]);
         slots.extend(inputs.iter().enumerate().map(|(k, f)| (k as u32 + 2, Slot::Field(f))));
         slots.extend([(10, Slot::Out(&site.view)), (11, Slot::Out(&ground.view))]);
+        slots.extend(past);
+        slots.extend([(21, Slot::Field(&blank)), (22, Slot::Field(&blank))]);
         step("passes/vegetation/site.wgsl", "cs_site", texels, 1, &slots)?;
 
         const PLACE: &str = "passes/vegetation/place.wgsl";
@@ -113,7 +166,7 @@ impl Plants {
         let (hulls, cand) = ((3, Slot::Read(&library.hulls)), (4, Slot::Write(&candidates)));
         let (st, out, cnt) = ((5, Slot::Write(&state)), (6, Slot::Write(&buffer)), (7, Slot::Write(&counter)));
         let slots = [fs, fg, fw, hulls, cand, st, out, cnt, (8, Slot::Field(&top))];
-        step(PLACE, "cs_candidates", grid(TREE_CELL), 1, &slots)?;
+        step(PLACE, "cs_candidates", grid(TREE_CELL), 1, &[&slots[..], &past[..]].concat())?;
         step(PLACE, "cs_compete", grid(TREE_CELL), COMPETE_ROUNDS, &slots)?;
         step(PLACE, "cs_emit", grid(TREE_CELL), 1, &slots)?;
         step(PLACE, "cs_under", grid(UNDER_CELL), 1, &slots)?;
@@ -121,18 +174,57 @@ impl Plants {
         step(PLACE, "cs_thickets", grid(THICKET_CELL), 1, &slots)?;
         step(PLACE, "cs_finish", 1, 1, &slots)?;
 
+        let past = [forest.clone(), heights.clone(), site.clone(), ground.clone()];
         for (name, f) in [("veg_shore", shore), ("veg_site", site), ("veg_ground", ground)] {
             init.fields.register(name, f);
         }
-        Ok(Plants { buffer, counter, steps })
+        Ok(Plants {
+            buffer,
+            counter,
+            steps,
+            candidates,
+            state,
+            past,
+            recipes,
+            legacy: RefCell::new(None),
+            placed: Cell::new(false),
+        })
+    }
+
+    /// Das nächste Setzen führt den Bestand von `old` weiter, der `years` Jahre älter ist
+    /// (memory.wgsl). Beide Stände gehören zur selben Welt.
+    pub fn inherit(&self, device: &wgpu::Device, old: &Plants, years: f32, salt: u32) {
+        if !old.placed.get() || old.state.size() != self.state.size() {
+            return;
+        }
+        let memory = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("veg memory"),
+            contents: bytemuck::bytes_of(&Memory { years, on: 1.0, salt, spare: 0 }),
+            usage: U::UNIFORM,
+        });
+        let [forest, heights, site, ground] = old.past.each_ref().map(|f| Kept::View(f.view.clone()));
+        let then = [(17, forest), (19, heights), (MEMORY, Kept::Buffer(memory)), (21, site), (22, ground)];
+        *self.legacy.borrow_mut() = Some(Legacy {
+            candidates: old.candidates.clone(),
+            state: old.state.clone(),
+            groups: self.recipes.iter().map(|(_, r)| r.with(device, &then)).collect(),
+        });
     }
 
     pub fn record(&self, encoder: &mut wgpu::CommandEncoder, ctx: &FrameCtx) {
         encoder.clear_buffer(&self.counter, 0, None);
+        let legacy = self.legacy.take();
+        if let Some(old) = &legacy {
+            encoder.copy_buffer_to_buffer(&old.candidates, 0, &self.candidates, 0, None);
+            encoder.copy_buffer_to_buffer(&old.state, 0, &self.state, 0, None);
+        }
+        self.placed.set(true);
         let mut pass = ctx.compute(encoder, "fields/veg_plants");
-        for s in &self.steps {
+        for (k, s) in self.steps.iter().enumerate() {
+            let recipe = self.recipes.iter().position(|(step, _)| *step == k);
+            let group = legacy.as_ref().zip(recipe).map_or(&s.group, |(old, r)| &old.groups[r]);
             pass.set_pipeline(&s.pipeline);
-            pass.set_bind_group(3, &s.group, &[]);
+            pass.set_bind_group(3, group, &[]);
             for _ in 0..s.rounds {
                 pass.dispatch_workgroups(s.groups, s.groups, 1);
             }

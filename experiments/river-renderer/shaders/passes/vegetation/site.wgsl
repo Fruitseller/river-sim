@@ -6,6 +6,7 @@
 #import "passes/vegetation/species.wgsl"
 #import "common/channel.wgsl"
 #import "passes/vegetation/succession.wgsl"
+#import "passes/vegetation/memory.wgsl"
 
 struct Bands {
     // Höhenbänder des Exports, Welt-Y: vegFull, vegNone, rockStart, rockFull
@@ -27,17 +28,17 @@ struct Bands {
 @group(3) @binding(10) var site_out: texture_storage_2d<rgba8unorm, write>;
 @group(3) @binding(11) var ground_out: texture_storage_2d<rgba8unorm, write>;
 
-@group(3) @binding(13) var field_forest: texture_2d<f32>;
-
 @group(3) @binding(14) var surface_top: texture_2d<f32>;      // sichtbare Fläche samt Fels (Welt-Y)
 @group(3) @binding(15) var relief_weights: texture_2d<f32>;   // r Fels, g lose Steine, b nass
+@group(3) @binding(21) var site_then: texture_2d<f32>;        // Standort des Vorgängers (memory.wgsl)
+@group(3) @binding(22) var ground_then: texture_2d<f32>;
 
 fn top_at(xz: vec2<f32>) -> f32 {
     return textureSampleLevel(surface_top, samp_linear, sim_uv(xz), 0.0).r;
 }
 
 fn forest_at(xz: vec2<f32>) -> f32 {
-    return textureSampleLevel(field_forest, samp_linear, sim_uv(xz), 0.0).r;
+    return textureSampleLevel(forest_now, samp_linear, sim_uv(xz), 0.0).r;
 }
 
 @compute @workgroup_size(8, 8)
@@ -61,8 +62,8 @@ fn cs_site(@builtin(global_invocation_id) id: vec3<u32>) {
 
     // Die Sim-Zelle (156 m) ist gröber als ein Waldrand: verwackelt gelesen
     // folgen die Grenzen dem Gelände statt dem Raster.
-    let wob = vec2<f32>(veg_fbm(xz * 3.1, 11u), veg_fbm(xz * 3.1, 23u)) - 0.5;
-    let uv = sim_uv(xz + wob * 0.34);
+    let wob = forest_wobble(xz);
+    let uv = sim_uv(xz + wob);
     let veg = textureSampleLevel(field_veg, samp_linear, uv, 0.0).r;
     let rain = textureSampleLevel(field_rain, samp_linear, uv, 0.0).r;
     let rip = textureSampleLevel(field_riparian, samp_linear, uv, 0.0).r;
@@ -70,7 +71,7 @@ fn cs_site(@builtin(global_invocation_id) id: vec3<u32>) {
     let cover = textureSampleLevel(field_cover, samp_linear, uv, 0.0);
     let sand = textureSampleLevel(field_color, samp_linear, uv, 0.0).a;
     let flow = textureSampleLevel(field_flow, samp_linear, uv, 0.0).r;
-    let bar = textureLoad(field_bar_age, sim_cell(xz + wob * 0.34), 0).r;
+    let bar = textureLoad(field_bar_age, sim_cell(xz + wob), 0).r;
 
     // Geländeform: Steigung im Baummaßstab und Lage (Rinne < 0 < Rippe).
     let n = surface_normal_lod(xz, surface_level(0.11));
@@ -126,7 +127,7 @@ fn cs_site(@builtin(global_invocation_id) id: vec3<u32>) {
     // hinein, es entscheidet nicht, WO Wald ist.
     // Galeriewald, Ufersaum und Lichtungen stecken schon in der Maske der Sim
     // (ForestCanopyMask): was hier noch einmal dazukäme, stünde auf ihren Wiesen.
-    let forest = forest_at(xz + wob * 0.34);
+    let forest = forest_at(xz + wob);
     var pot = forest;
     let shore_gap = min(water.r, water.g);
     let c = channel_at(xz);
@@ -163,7 +164,7 @@ fn cs_site(@builtin(global_invocation_id) id: vec3<u32>) {
         let a = f32(k) * 0.785398 + 0.3;
         let d = vec2<f32>(cos(a), sin(a));
         core += smoothstep(0.35, 0.65, forest_at(xz + d * 0.55)) * 0.125;
-        fringe = max(fringe, smoothstep(0.35, 0.65, forest_at(xz + wob * 0.34 + d * 0.16)));
+        fringe = max(fringe, smoothstep(0.35, 0.65, forest_at(xz + wob + d * 0.16)));
     }
     core = smoothstep(0.35, 0.95, core) * edge_line;
 
@@ -246,6 +247,18 @@ fn cs_site(@builtin(global_invocation_id) id: vec3<u32>) {
         * (1.0 - smoothstep(0.08, 0.3, surf.b)) * (1.0 - bare) * (1.0 - beach) * (1.0 - raw)
         * (1.0 - smoothstep(1.1, 1.7, slope)) * clear_of_rock * (1.0 - naked) * (1.0 - stones) * smoothstep(0.0, 0.03, min(min(water.r, water.g), water.b));
 
-    textureStore(site_out, id.xy, vec4<f32>(trees, conifer, age, stature));
-    textureStore(ground_out, id.xy, vec4<f32>(clamp(shrubs, 0.0, 1.0), reed, grass, moist));
+    var site = vec4<f32>(trees, conifer, age, stature);
+    var ground = vec4<f32>(clamp(shrubs, 0.0, 1.0), reed, grass, moist);
+    let fresh = renewal(xz);
+    if (fresh < 1.0) {
+        // Gewürfelt gerundet: kleine Schritte gingen in 8 Bit sonst verloren.
+        let dice = 0.99 * (hash4(vec2<i32>(id.xy), 271u ^ memory.salt) - 0.5) / 255.0;
+        site = mix(textureLoad(site_then, id.xy, 0), site, fresh) + dice;
+        ground = mix(textureLoad(ground_then, id.xy, 0), ground, fresh) + dice.wzyx;
+        // Das Ufer wartet nicht.
+        site.r = min(site.r, smoothstep(0.07, 0.13, shore_gap) * smoothstep(0.0, 0.03, water.b));
+        ground.r = min(ground.r, smoothstep(0.02, 0.06, shore_gap) * smoothstep(0.0, 0.02, water.b));
+    }
+    textureStore(site_out, id.xy, site);
+    textureStore(ground_out, id.xy, ground);
 }
