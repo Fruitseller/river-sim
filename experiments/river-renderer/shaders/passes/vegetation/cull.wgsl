@@ -59,9 +59,11 @@ fn on_lift(q: Plant) -> Plant {
         return p;
     }
     let v = lift_at(q.pos.xz);
-    p.scale *= 1.0 - smoothstep(1.2, 2.0, length(v.zw));
-    if (v.x < -0.03) {
-        p.scale *= smoothstep(0.0, 0.05, q.pos.y + v.x - max(water_level_at(q.pos.xz), frame.grid.w));
+    // Nur Strich und Sim räumen: Den Rest eines Übergangs kennt der gesetzte Bestand schon.
+    let dug = lift_sim(q.pos.xz);
+    p.scale *= 1.0 - smoothstep(1.2, 2.0, length(dug.zw));
+    if (dug.x < -0.03) {
+        p.scale *= smoothstep(0.0, 0.05, q.pos.y + dug.x - max(water_level_at(q.pos.xz), frame.grid.w));
     }
     if (!own_view()) {
         p.pos.y += v.x;
