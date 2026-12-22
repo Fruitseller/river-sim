@@ -108,24 +108,40 @@ fn shown_channel(xz: vec2<f32>) -> Channel {
     return c;
 }
 
-// Laufrichtung der Front mal Tempo 0…1; null, wo alles zugleich steigt (See).
+// Laufrichtung der Front mal Tempo 0…1; null, wo alles zugleich steigt (See). Je Zelle nur
+// gegen Nachbarn desselben Laufs: Zwischen See und Überlauf oder neuem und versiegendem Lauf
+// springen die Zeiten, das ist keine Front.
 fn front_flow(xz: vec2<f32>) -> vec2<f32> {
     if (frame.settle.w <= 0.0) { // die Textur behält, was zuletzt lief
         return vec2<f32>(0.0);
     }
-    let d = frame.world.z;
-    var uv = array<vec2<f32>, 4>(sim_uv(xz + vec2<f32>(d, 0.0)), sim_uv(xz - vec2<f32>(d, 0.0)),
-        sim_uv(xz + vec2<f32>(0.0, d)), sim_uv(xz - vec2<f32>(0.0, d)));
-    let here = textureSampleLevel(live_field, samp_linear, sim_uv(xz), 0.0).z;
-    var s = vec4<f32>(0.0);
-    for (var i = 0; i < 4; i++) {
-        let c = textureSampleLevel(live_field, samp_linear, uv[i], 0.0);
-        // Wo sich nichts ändert, steht keine Zeit: dort zählt die der Stelle selbst.
-        s[i] = select(here, c.z, c.x != c.y);
+    let last = vec2<i32>(textureDimensions(live_field)) - 1;
+    let at = sim_uv(xz) * vec2<f32>(last + 1) - 0.5;
+    let base = vec2<i32>(floor(at));
+    let f = at - floor(at);
+    var t: array<f32, 16>;
+    for (var k = 0; k < 16; k++) {
+        let c = textureLoad(live_field, clamp(base + vec2<i32>(k & 3, k >> 2u) - 1, vec2<i32>(0), last), 0);
+        t[k] = select(NEVER, c.z, c.y > c.x && c.w != 0.0);
     }
-    let g = vec2<f32>(s.x - s.y, s.z - s.w) / (2.0 * d);
-    let steep = length(g);
-    // Die Front braucht rund 0,4 s je Einheit. Ein Sprung der Zeiten ist keine schnelle Front,
-    // sondern der Rand eines Sees, der erst später überläuft.
-    return g / max(steep, 1e-4) * smoothstep(0.02, 0.15, steep) * (1.0 - smoothstep(0.8, 1.6, steep));
+    var flow = vec2<f32>(0.0);
+    for (var k = 0; k < 4; k++) {
+        let i = 5 + (k & 1) + 4 * (k >> 1u);
+        let g = vec2<f32>(later(t[i - 1], t[i], t[i + 1]), later(t[i - 4], t[i], t[i + 4])) / frame.world.z;
+        let steep = length(g);
+        let w = select(1.0 - f, f, vec2<bool>((k & 1) == 1, k > 1));
+        // Die Front braucht rund 0,4 s je Einheit.
+        flow += w.x * w.y * g / max(steep, 1e-4) * smoothstep(0.02, 0.15, steep);
+    }
+    return flow;
+}
+
+const NEVER: f32 = -1e9;
+const LEAP: f32 = 0.4;   // so weit (s) liegen Nachbarzellen eines Laufs höchstens auseinander
+
+// Um wie viel später die Front je Zelle kommt, von `a` über `b` nach `c`.
+fn later(a: f32, b: f32, c: f32) -> f32 {
+    let d = vec2<f32>(b - a, c - b);
+    let same = select(vec2<f32>(0.0), vec2<f32>(1.0), abs(d) < vec2<f32>(LEAP));
+    return select(dot(d, same) / max(same.x + same.y, 1.0), 0.0, b == NEVER);
 }

@@ -901,8 +901,10 @@ fn fs_main(in: FullscreenOut) -> Out {
         let h = 0.03;
         let tilt = vec2<f32>(shown_level(e.xz + vec2<f32>(h, 0.0)) - shown_level(e.xz - vec2<f32>(h, 0.0)),
             shown_level(e.xz + vec2<f32>(0.0, h)) - shown_level(e.xz - vec2<f32>(0.0, h))) / (2.0 * h);
-        let fall = length(tilt) * step(che.shore, -h);
-        at_fall = tilt * step(che.shore, -h);
+        // Das neue Bett hat noch keine Uferlinie.
+        let bed = max(step(che.shore, -h), smoothstep(0.5, 1.0, arrival.fresh));
+        let fall = length(tilt) * bed;
+        at_fall = tilt * bed;
         // Kleine Spiegelunterschiede (Zusammenflüsse) bleiben unsichtbar.
         w.slope += river * clamp(tilt, vec2<f32>(-3.0), vec2<f32>(3.0)) * smoothstep(0.15, 0.6, fall);
 
