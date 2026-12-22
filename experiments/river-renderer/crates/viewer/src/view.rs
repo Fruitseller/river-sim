@@ -222,7 +222,8 @@ impl State {
         let now = Instant::now();
         let dt = (now - self.last).as_secs_f32();
         self.last = now;
-        self.fly_step(dt);
+        // Nach einem langen Bild nicht den ganzen Weg nachholen: die Kamera spränge.
+        self.fly_step(dt.min(0.1));
 
         let Some((frame, view)) = self.screen.acquire(&self.gpu) else { return };
         let t = (now - self.start).as_secs_f32();

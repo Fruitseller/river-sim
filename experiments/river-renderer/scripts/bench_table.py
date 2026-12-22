@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Tabelle aus den Läufen von scripts/bench-ab.sh: bench_table.py <ordner>.
 
-Mittel und Median je Fall und Seite sind Mediane über die Runden, p95 der
-SCHLECHTESTE Wert über die Runden (die Grenze der Abnahme muss jede halten).
+Mittel und Median je Fall und Seite sind Mediane über die Runden, p95 und
+längstes Bild der SCHLECHTESTE Wert über die Runden (die Grenze der Abnahme muss jede halten).
 """
 import glob
 import json
@@ -43,8 +43,8 @@ def main(folder):
         sys.exit("keine Läufe")
     cases = list(dict.fromkeys(case for case, _ in runs))
     names = {"godot": "Godot, Fenster", "fenster": "rr, Fenster", "offscreen": "rr, offscreen"}
-    print("| Fall | Seite | Runden | Mittel ms | Median ms | p95 ms | p95 ≤ 33,3 | Hinweis |")
-    print("| --- | --- | ---: | ---: | ---: | ---: | --- | --- |")
+    print("| Fall | Seite | Runden | Mittel ms | Median ms | p95 ms | längstes ms | p95 ≤ 33,3 | Hinweis |")
+    print("| --- | --- | ---: | ---: | ---: | ---: | ---: | --- | --- |")
     for case in cases:
         for side in SIDES:
             group = runs.get((case, side))
@@ -52,13 +52,13 @@ def main(folder):
                 continue
             stat = lambda key, pick: pick([r["frame_ms"][key] for r in group])
             mean, median = stat("mean", statistics.median), stat("median", statistics.median)
-            p95 = stat("p95", max)
+            p95, longest = stat("p95", max), stat("max", max)
             notes = []
             if side != "offscreen" and median < 1000.0 / 120.0 * 1.04:
                 notes.append("am Schirmtakt gedeckelt, kein Kostenmaß")
             if any(r.get("foreign_load") for r in group):
                 notes.append("fremde Last gemeldet")
-            print(f"| {case} | {names[side]} | {len(group)} | {mean:.2f} | {median:.2f} | {p95:.2f} | "
+            print(f"| {case} | {names[side]} | {len(group)} | {mean:.2f} | {median:.2f} | {p95:.2f} | {longest:.1f} | "
                   f"{'ja' if p95 <= LIMIT else 'NEIN'} | {'; '.join(notes)} |")
     power(folder)
     print("\nRandbedingungen (erster Lauf je Seite):\n")

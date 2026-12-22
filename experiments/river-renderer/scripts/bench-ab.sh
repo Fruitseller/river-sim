@@ -10,7 +10,9 @@
 #   fenster    rr bench --window 1, maximiertes Fenster, ohne VSync
 #   offscreen  rr bench ohne Fenster
 # in wechselnder Reihenfolge. Beide Seiten: Ausgabe in Viewportgröße, intern 0,67,
-# stehende Simulation, laufende Wasser- und Wolkenzeit, keine Bedienung.
+# stehende Simulation, laufende Wasser- und Wolkenzeit nach der WANDUHR (`--wall 1`,
+# wie `rr view`: mit fester Bildzeit blieb eine Endlosschleife der Strömungssimulation
+# mit 1,9 s je Bild unbemerkt), keine Bedienung.
 #
 # Verglichen wird der BILDABSTAND (Wanduhr von Bild zu Bild bei überlappenden
 # Bildern): das Einzige, was beide Seiten gleich messen können, Godots GPU-
@@ -58,8 +60,8 @@ one() { # seite fall ziel
     [ "$2" = fluss ] && dir=$exports/$world-nah && path=(--path fluss)
     case $side in
     godot) RS_PATH_SECONDS=$secs "$root/scripts/godot-path.sh" timing "$dir" "$out/orbits-$2.json" "$result" ;;
-    fenster) caffeinate -d "$rr" bench "$dir" --window 1 --seconds "$secs" ${path[@]+"${path[@]}"} --json "$result" ${args[@]+"${args[@]}"} ;;
-    offscreen) "$rr" bench "$dir" --seconds "$secs" ${path[@]+"${path[@]}"} --json "$result" ${args[@]+"${args[@]}"} ;;
+    fenster) caffeinate -d "$rr" bench "$dir" --window 1 --wall 1 --seconds "$secs" ${path[@]+"${path[@]}"} --json "$result" ${args[@]+"${args[@]}"} ;;
+    offscreen) "$rr" bench "$dir" --wall 1 --seconds "$secs" ${path[@]+"${path[@]}"} --json "$result" ${args[@]+"${args[@]}"} ;;
     esac
 }
 
