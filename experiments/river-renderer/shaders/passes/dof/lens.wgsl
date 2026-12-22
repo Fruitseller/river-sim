@@ -12,7 +12,7 @@
 
 const COC_MAX: f32 = 0.018;      // größter Radius in Bildhöhen
 const LENS_NEAR: f32 = 0.006;    // Linse als Anteil des Fokusabstands: Nahsicht …
-const LENS_FAR: f32 = 0.03;      // … Totale (Modell auf dem Tisch)
+const LENS_FAR: f32 = 0.03;      // … Totale (Modell auf dem Tisch), mal `dof_far`. Größer = unschärfer.
 
 // Tiefe (Reverse-Z) an einer Ausgabestelle, Jitter herausgerechnet.
 fn lens_depth(uv: vec2<f32>) -> f32 {
@@ -36,6 +36,6 @@ fn lens_coc(uv: vec2<f32>, depth: f32) -> f32 {
     let inv_z = (depth * (far - near) + near) / (near * far);
     let pitch = asin(clamp(frame.inv_view[2].y, -0.95, 0.95));
     let inv_focus = max(1.0 + tan(pitch * sw(SW_DOF_TILT)) * (1.0 - 2.0 * uv.y) * half_fov, 0.0) / focus;
-    let lens = sw(SW_DOF) * focus * mix(LENS_NEAR, LENS_FAR, smoothstep(10.0, 80.0, focus));
+    let lens = sw(SW_DOF) * focus * mix(LENS_NEAR, LENS_FAR * sw(SW_DOF_FAR), smoothstep(10.0, 80.0, focus));
     return clamp(0.25 * lens / half_fov * (inv_focus - inv_z), -COC_MAX, COC_MAX);
 }

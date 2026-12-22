@@ -13,10 +13,12 @@ pub const SWITCHES: &[Switch] = &[Switch { name: "sharpen", default: 0.4, doc: "
 pub const LOOKS: &[(&str, &[(&str, f32)])] = &[
     // Zum Beurteilen von Details und für Flimmer-Vergleiche.
     ("klar", &[("dof", 0.0), ("bloom", 0.02), ("sharpen", 0.4)]),
-    // Leichte Tiefe, Glanz auf Wasser und Schnee; hält jedes Detail lesbar.
-    ("natur", &[("dof", 0.35), ("bloom", 0.05), ("sharpen", 0.4)]),
+    // Leichte Tiefe, Glanz auf Wasser und Schnee; hält jedes Detail lesbar. Rund 1 Pixel
+    // Zerstreuungsradius vorn und hinten in jedem Kameraabstand (3456 breit): mit
+    // voller Öffnung (`dof_far` 1) wurden in der Totalen die Gipfel weich.
+    ("natur", &[("dof", 0.2), ("dof_far", 0.3), ("bloom", 0.05), ("sharpen", 0.4)]),
     // Modell auf dem Tisch: scharfes Querband durch das Ziel.
-    ("diorama", &[("dof", 1.0), ("bloom", 0.06), ("sharpen", 0.5)]),
+    ("diorama", &[("dof", 1.0), ("dof_far", 1.0), ("bloom", 0.06), ("sharpen", 0.5)]),
 ];
 
 pub struct ComposePass {
