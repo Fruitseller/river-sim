@@ -578,7 +578,7 @@ impl Game {
         let budget = self.shown.as_ref().map_or(0.0, |s| s.renderer.switches.get("light_budget"));
         let work = !self.stroke && self.since_swap > light_frames(budget) && self.ready.is_some();
         if let Some(p) = &mut self.pace {
-            p.background(if work { SLICE_MS as f64 } else { 0.0 });
+            p.background(if work && !self.prepared { SLICE_MS as f64 } else { 0.0 });
         }
         let Some(mut b) = self.ready.take_if(|_| work) else { return };
         if self.latest.is_some_and(|l| l.world != b.stamp.world) {

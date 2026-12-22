@@ -716,7 +716,8 @@ fn a_new_internal_size_keeps_history_and_fields() {
 }
 
 /// Übernimmt ein neuer Renderer denselben Weltstand, steht das Bild; ohne `continue_from`
-/// begänne es mit dem rohen Einzelbild.
+/// begänne es mit dem rohen Einzelbild. Beides, ob seine Felder am Stück entstehen oder in
+/// Scheiben neben den Bildern des Vorgängers.
 #[test]
 fn a_successor_continues_the_picture() {
     let sets = ["taa=1", "render_scale=0.67", "stress=1", "sharpen=0", "cloud_grow=4"];
@@ -727,23 +728,32 @@ fn a_successor_continues_the_picture() {
     // Derselbe Stand noch einmal, auf demselben Gerät.
     let dir = std::env::temp_dir().join(format!("rr-gpu-test-nachfolger-{}", std::process::id()));
     scene::synth::write(&dir, 64).unwrap();
-    let scene = scene::Scene::load(&dir).unwrap();
-    let _ = std::fs::remove_dir_all(&dir);
     let shaders = renderer::resources::shaders();
-    let mut b = Renderer::new(&a.gpu, scene, a.r.switches.clone(), &shaders, Offscreen::FORMAT, SIZE).unwrap();
-    b.first_frame(&a.gpu, &camera);
-    b.continue_from(&a.r);
+    let calm = rmse(&next, &before);
     let draw = |r: &mut Renderer| {
         r.render(&a.gpu, &camera, 0.0, 0.0, &a.off.view);
         a.off.read(&a.gpu)
     };
-    let kept = rmse(&draw(&mut b), &next);
-    let calm = rmse(&next, &before);
-    b.mark_history_lost();
-    let lost = rmse(&draw(&mut b), &next);
-    renderer::gpu::check_errors().unwrap();
-    eprintln!("Tausch {kept:.2}, Bild zu Bild {calm:.2}, ohne Verlauf {lost:.2}");
-    assert!(kept < 2.0 * calm + 0.3 && kept < 0.2 * lost, "{kept} (ruhig {calm}, ohne Verlauf {lost})");
+    for sliced in [false, true] {
+        let scene = scene::Scene::load(&dir).unwrap();
+        let set = a.r.switches.clone();
+        let format = Offscreen::FORMAT;
+        let carry = Some(a.r.carry());
+        let mut b = Renderer::following(&a.gpu, scene, set, &shaders, format, SIZE, carry).unwrap();
+        if sliced {
+            assert!((0..2000).any(|_| b.advance(&a.gpu, &camera, 2.0)), "`advance` wird nicht fertig");
+        } else {
+            b.first_frame(&a.gpu, &camera);
+        }
+        b.continue_from(&a.r);
+        let kept = rmse(&draw(&mut b), &next);
+        b.mark_history_lost();
+        let lost = rmse(&draw(&mut b), &next);
+        renderer::gpu::check_errors().unwrap();
+        eprintln!("Tausch {kept:.2} (Scheiben: {sliced}), Bild zu Bild {calm:.2}, ohne Verlauf {lost:.2}");
+        assert!(kept < 2.0 * calm + 0.3 && kept < 0.2 * lost, "{kept} (ruhig {calm}, ohne Verlauf {lost})");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// Nach einem langen Bild (Hänger, Zeitsprung) steht das neue Licht schneller im Bild
