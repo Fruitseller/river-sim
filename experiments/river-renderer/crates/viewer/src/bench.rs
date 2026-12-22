@@ -276,6 +276,11 @@ impl Meter {
         if self.wall.is_some() {
             println!("  {:<18} {}  ({} Bilder)", "Anlauf", Stats::of(&self.start).line(), self.start.len());
         }
+        let hitches = hitches(&self.pace, pace.median);
+        if !hitches.is_empty() {
+            let list: Vec<String> = hitches.iter().take(12).map(|(f, ms)| format!("Bild {f}: {ms:.0} ms")).collect();
+            println!("  Hänger (> 3 × Median): {} | {}", hitches.len(), list.join(", "));
+        }
         for (name, v) in &self.fields {
             println!("  {name:<18} {}  (einmalig, nur bei neuem Stand)", Stats::of(v).line());
         }
@@ -300,7 +305,7 @@ impl Meter {
                 "renderer": "rr", "adapter": gpu.describe(), "mode": mode,
                 "output": [w, h], "internal": [iw, ih], "render_scale": iw as f64 / w as f64, "upscaler": upscaler,
                 "path": self.fahrt.as_ref().map(|f| &f.name), "foreign_load": self.busy, "power": self.power.json(), "warmup_frames": self.warmup,
-                "frame_ms": pace.json(), "start_ms": Stats::of(&self.start).json(), "gpu_ms": series(&self.stages), "fields_once_ms": series(&self.fields),
+                "frame_ms": pace.json(), "hitches": hitches, "start_ms": Stats::of(&self.start).json(), "gpu_ms": series(&self.stages), "fields_once_ms": series(&self.fields),
                 "switches": crate::switch_json(&renderer.switches),
             });
             std::fs::write(file, serde_json::to_string_pretty(&doc)?)?;
@@ -308,6 +313,11 @@ impl Meter {
         }
         Ok(())
     }
+}
+
+/// Einzelne lange Bilder: (Bildnummer im Abschnitt, ms). Mittel und p95 verstecken sie.
+fn hitches(pace: &[f64], median: f64) -> Vec<(usize, f64)> {
+    pace.iter().enumerate().filter(|(_, ms)| **ms > 3.0 * median).map(|(k, ms)| (k + 1, *ms)).collect()
 }
 
 struct Stats {

@@ -42,7 +42,7 @@ pair() { # <links> <text> <rechts> <text> <clip>
     echo "$5"
 }
 clip() { # <rr> <datei> <export> [rr-Argumente…]
-    heavy 0.3 "$1" path "$3" --mp4 "$2" --crf 16 "${@:4}" ${args[@]+"${args[@]}"}
+    heavy 0.3 "$1" path "$3" --mp4 "$2" --crf "${RR_CRF:-16}" "${@:4}" ${args[@]+"${args[@]}"}
 }
 head=$(git -C "$root" rev-parse --short HEAD)
 case $1 in
@@ -59,8 +59,14 @@ schauer)
     echo "$3"
     ;;
 fluss)
-    clip "$rr" "$work/b.mp4" "$2" --path fluss --look natur
-    pair "$4" "Godot, mit Tiefenschärfe" "$work/b.mp4" "Rust-Renderer ($head), mit Tiefenschärfe" "$3"
+    # Der Rust-Clip bleibt daneben liegen; mit RR_RESUME=1 wird er nicht neu gerendert.
+    single=${3%.mp4}-rust.mp4
+    if ! have "$single"; then
+        clip "$rr" "$work/b.mp4" "$2" --path fluss --look natur
+        mkdir -p "$(dirname "$single")"
+        mv "$work/b.mp4" "$single"
+    fi
+    pair "$4" "${LEFT_LABEL:-Godot, mit Tiefenschärfe}" "$single" "${RIGHT_LABEL:-Rust ($head), mit Tiefenschärfe}" "$3"
     ;;
 paar) pair "$2" "$3" "$4" "$5" "$6" ;;
 *) echo "boe, schauer, fluss oder paar, nicht $1" >&2; exit 2 ;;
