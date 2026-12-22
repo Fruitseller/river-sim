@@ -26,7 +26,10 @@ fn aue_ground(xz: vec2<f32>, px: f32, y: f32) -> AueGround {
     }
     // Verwackelt gelesen: wo das Alter springt, stünde sonst die Zellkante im Boden.
     let wobble = (vec2<f32>(cloud(xz * 3.1 + 7.0, 3.1), cloud(xz * 3.1 + 53.0, 3.1)) - 0.5) * 0.30;
-    let a = aue_at(xz + wobble, px);
+    var a = aue_at(xz + wobble, px);
+    // Unter dem Meer ist keine Aue mehr: ein ertrunkener Altarm stünde als dunkler Fleck im
+    // hellen Schelf.
+    a.on *= smoothstep(-0.02, 0.06, y - frame.grid.w);
     if (a.on < 0.01) {
         return o;
     }

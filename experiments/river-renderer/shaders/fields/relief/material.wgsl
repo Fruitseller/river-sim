@@ -391,8 +391,9 @@ fn ground_material(g_in: GroundPoint) -> Material {
     var shore = shore_at(g.world, xz, col.a * (1.0 - aue.on));
     shore.gravel = max(shore.gravel * (1.0 - aue.grown), aue.gravel) * (1.0 - aue.mud);
     shore.grain = mix(shore.grain, aue.grain, aue.gravel);
-    // Auf einem Steilhang bleibt kein Kies liegen: Bäche laufen dort über Fels.
-    shore.gravel *= 1.0 - smoothstep(0.55, 1.1, g.slope);
+    // Auf einem Steilhang bleibt kein Kies liegen: Bäche laufen dort über Fels. Der Meeresgrund
+    // bleibt sandig, sonst läge dort Wiese.
+    shore.gravel *= 1.0 - smoothstep(0.55, 1.1, g.slope) * smoothstep(-0.02, 0.03, g.world.y - frame.grid.w);
 
     // Erst alle Gewichte, dann nur die Schichten, die am Ende zu sehen sind.
     let loose_at = max(maps.g, smoothstep(0.35, 0.9, cov.r) * smoothstep(2.4, 1.2, g.slope));
