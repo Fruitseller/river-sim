@@ -207,15 +207,20 @@ Gruppe 1). Bauplan: `research/design-light.md`.
   auslöst: `STAGES` in `fields/light/mod.rs`, `fields::Dirty` für andere Erzeuger.
 - **Wind** (`common/wind.wgsl`, Felder `src/fields/wind.rs`): EINE Richtung (`WIND_DIR`) für
   Wolken, Schauer, Nebel, Bewuchs und Wasser. `wind_at(xz, höhe, t)` liefert `dir`, `mean`
-  (0…1,7 des freien Winds), `gust` (0…1), `front` (Abstand zur nächsten Böenfront, < 0 sie
-  kommt noch) und `shelter` (0…1); Lee steckt in `mean` und `gust` schon drin. Böen sind
-  Fronten, keine Rauschflecken: sie ziehen mit 3 Einheiten/s, im Mittel alle 26 Einheiten
-  eine, das Gelände lässt sie voraneilen und auffächern (`wind_flow`). `wind_shelter` ist
-  der Windschatten, abgestuft: still nur im dichten Bestand und auf Wasser dicht hinter
-  Böschung oder Bank, sonst bremst er. `wind_edge(w)` ist die Vorderkante der Böe, die
-  eine Kurve für alles, was kurz aufblitzt. Kronen fragen mit der Höhe ihres Dachs, nicht
-  mit 0: darunter ist es still. Gruppe 1, also in jeder Stufe lesbar; zwei Zugriffe und
-  rund 150 Rechenschritte je Aufruf, Bewuchs deshalb je Pflanze, nicht je Vertex.
+  (0…2,3 des freien Winds, kleinräumig unruhig), `gust` (0…1), `front` und `shelter` (0…1);
+  Lee steckt in `mean` und `gust` schon drin. Böen sind Zellen, keine Fronten: Flecken von
+  einigen Einheiten, die entstehen, mit rund 2,4 Einheiten/s ein Stück wandern, sich verformen
+  und nach wenigen Sekunden vergehen, die meisten schwach, in losen Schwärmen mit Ruhe
+  dazwischen. Das Gelände lässt sie voraneilen und auffächern (`wind_flow`). `front` gehört
+  zu der Zelle, aus der `gust` hier stammt: `front / WIND_FRONT_SPEED` sind die Sekunden, seit
+  sie an diesem Ort ankam, gleich wie schnell sie zieht (99 = keine). `wind_gust` 0…1,5 regelt
+  die Stärke für alle Verbraucher zugleich; eigene Faktoren auf die Böe braucht keiner.
+  `wind_shelter` ist der Windschatten, abgestuft: still nur im dichten Bestand und auf Wasser
+  dicht hinter Böschung oder Bank, sonst bremst er; `wind_free_gust(w)` ist die Böe ohne ihn.
+  `wind_edge(w)` ist die vordere Hälfte der Böe, die eine Kurve für alles, was kurz aufblitzt.
+  Kronen fragen mit der Höhe ihres Dachs, nicht mit 0: darunter ist es still. Gruppe 1, also
+  in jeder Stufe lesbar; zwei Zugriffe und rund 500 Rechenschritte je Aufruf, Bewuchs deshalb
+  je Pflanze, nicht je Vertex.
   `wind_drift` verschiebt, was mitgetragen wird. `wind_debug=1` zeigt alles in Falschfarben.
 - **Schauer** (`--mood schauer`, `common/shower.wgsl`, Konzept `research/konzept-schauer.md`):
   Decke, Sonnenfenster und Regen sind EIN Muster (`shower_map`), das mit dem Westwind

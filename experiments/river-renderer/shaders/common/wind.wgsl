@@ -1,22 +1,28 @@
-// DAS Windfeld: eine Richtung und eine Folge von Böen für Bewuchs, Wasser, Nebel,
-// Wolken und Schauer. Gruppe 1 (Bindungen 8, 9), also in jeder Stufe lesbar, auch im
-// Vertex-Shader. Erzeuger: renderer/src/fields/wind.rs, dort stehen auch die Zahlen.
+// DAS Windfeld: eine Richtung und Böen für Bewuchs, Wasser, Nebel, Wolken und Schauer.
+// Gruppe 1 (Bindungen 8, 9), also in jeder Stufe lesbar, auch im Vertex-Shader.
+// Erzeuger: renderer/src/fields/wind.rs, dort stehen auch Richtung und Tempo.
 //
 //   wind_at(xz, höhe, t) -> Wind    Wind an einem Punkt, `höhe` über Boden bzw. Wasser
-//   wind_edge(wind) -> f32          Vorderkante der Böe 0…1, für alles, was kurz aufblitzt
+//   wind_edge(wind) -> f32          vordere Hälfte der Böe 0…1, für alles, was kurz aufblitzt
+//   wind_free_gust(wind) -> f32     dieselbe Böe ohne Windschatten
 //   wind_drift(xz, t, carry)        Weg der Luft bis t: verschiebt Nebel- und Dampfrauschen
 //
 // Zustandslos: dasselbe t gibt dasselbe Bild, das Vorbild ist `t − frame.time.y`.
-// Kosten je Aufruf: zwei Texturzugriffe und rund 150 Rechenschritte. Bewuchs ruft ihn
+// Kosten je Aufruf: zwei Texturzugriffe und rund 500 Rechenschritte. Bewuchs ruft ihn
 // deshalb je PFLANZE auf (cull), nicht je Vertex.
 //
-// Böen sind FRONTEN, kein Rauschen: gekrümmte Bänder quer zum Wind. Vorn eine unruhige,
-// scharfe Kante, dahinter ein Feld von 2 bis 5 Einheiten Tiefe, das nach hinten in
-// längliche Flecken zerfasert (Katzenpfoten) und seitlich Lücken hat. Sie ziehen mit
-// WIND_FRONT_SPEED (Einheiten/s) in Richtung WIND_DIR, im Mittel eine alle
-// WIND_FRONT_GAP Einheiten, unregelmäßig in Abstand und Stärke. Das Gelände lenkt sie
-// (`wind_flow`): im Tal und über Kuppen eilen sie voraus, hinter Engen fächern sie auf,
-// vor Wänden bleiben sie zurück.
+// Böen sind ZELLEN: Flecken von einigen Einheiten, die entstehen, ein Stück wandern, sich
+// verformen und nach wenigen Sekunden vergehen, die meisten schwach. Jede hat Größe, Stärke,
+// Tempo (±25 %) und Richtung (±11°) für sich. Sie treten in losen Schwärmen auf, dazwischen
+// weht nur der unruhige Grundwind. Nie eine Kante quer durchs Tal: durchgehende Fronten sahen
+// im Clip aus wie ein Scanner (Urteil des Eigners). Das Gelände lenkt sie (`wind_flow`): im
+// Tal und über Kuppen eilen sie voraus, vor Wänden bleiben sie zurück.
+//
+// `front` gehört immer zu DER Zelle, aus der `gust` hier stammt, und wächst an einem festen
+// Ort genau mit WIND_FRONT_SPEED, gleich wie schnell sie zieht: `front / WIND_FRONT_SPEED`
+// sind die Sekunden, seit sie ankam. Löst eine Zelle die andere ab, SPRINGT `front`: nie über
+// die Zeit aufsummieren oder mitteln. Stetig sind `gust` und `wind_edge`, denn in diesem
+// Moment sind beide 0 (`wind_cells`). Trägheit deshalb aus dem Verlauf von `gust` rechnen.
 #import "common/surface_coords.wgsl"
 #import "generated/weather.wgsl"
 
@@ -25,60 +31,96 @@
 
 // Höhe b ohne Bestand; im Bestand ist es das Kronendach.
 const WIND_CROWN: f32 = 0.25;
-const WIND_RISE: f32 = 0.8;      // Breite der Vorderkante (Einheiten)
-const WIND_TAIL: f32 = 4.0;      // Auslauf der Böe dahinter: nach 2 Einheiten 0,61, nach 5 noch 0,29
-const WIND_END: f32 = 12.0;      // dahinter weht nur noch der Grundwind
-const WIND_FLASH: f32 = 1.6;     // Auslauf der Vorderkante (`wind_edge`)
+const WIND_LEE: f32 = 0.85;      // so viel nimmt voller Windschatten der Böe
+const WIND_RISE: f32 = 2.8;      // Anstieg der Böe hinter ihrer Vorderkante (Einheiten)
+const WIND_FLASH: f32 = 2.0;     // Auslauf der vorderen Hälfte danach (`wind_edge`)
+const WIND_LIFE: f32 = 9.0;      // Lebensdauer einer Zelle (Sekunden), davon stark etwa die Hälfte
+// Eine Zelle je Kachel des mitziehenden Systems. Gelesen werden zwei mal zwei Kacheln: größer
+// als in `wind_cells` darf keine Zelle werden, sonst reißt sie an der Kachelgrenze ab.
+const WIND_CELL = vec2<f32>(16.0, 14.0);
 
 struct Wind {
     dir: vec2<f32>,     // Richtung, in die er weht (xz, Länge 1), vom Gelände abgelenkt
-    mean: f32,          // Grundwind relativ zum freien Meer, 0…1,7 (1 ≙ 7 m/s), Lee schon drin
-    gust: f32,          // momentane Böe 0…1, Lee schon drin; Spitze an der Vorderkante
-    front: f32,         // Abstand zur nächsten Front (Einheiten): < 0 sie kommt noch, > 0 sie ist durch
+    mean: f32,          // Grundwind relativ zum freien Meer, 0…2,3 (1 ≙ 7 m/s), unruhig, Lee schon drin
+    gust: f32,          // momentane Böe 0…1, Lee und Regler `wind_gust` schon drin
+    front: f32,         // so weit ist ihre Vorderkante schon vorbei (Einheiten, ≥ 0); 99 = keine Böe
     shelter: f32,       // Windschatten 0 frei … 1 windstill
 }
 
-fn wind_hash(cell: i32, salt: i32) -> f32 {
-    var v = u32(cell + 65536) * 1664525u + u32(salt) * 2654435761u + 1013904223u;
-    v = (v ^ (v >> 15u)) * 2246822519u;
-    v = (v ^ (v >> 13u)) * 3266489917u;
-    return f32(v >> 8u) / 16777215.0;
+// Drei Zufallszahlen 0…1 je Gitterpunkt (pcg3d, Jarzynski und Olano 2020).
+fn wind_hash(c: vec3<i32>) -> vec3<f32> {
+    var v = bitcast<vec3<u32>>(c) * 1664525u + 1013904223u;
+    v.x += v.y * v.z;
+    v.y += v.z * v.x;
+    v.z += v.x * v.y;
+    v ^= v >> vec3<u32>(16u);
+    v.x += v.y * v.z;
+    v.y += v.z * v.x;
+    v.z += v.x * v.y;
+    return vec3<f32>(v >> vec3<u32>(8u)) / 16777215.0;
 }
 
-// Glattes Rauschen −1…1 entlang einer Achse, je Front ein anderes.
-fn wind_wobble(x: f32, front: i32, salt: i32) -> f32 {
-    let i = floor(x);
-    let f = x - i;
-    let a = wind_hash(i32(i), front * 7 + salt);
-    let b = wind_hash(i32(i) + 1, front * 7 + salt);
-    return mix(a, b, f * f * (3.0 - 2.0 * f)) * 2.0 - 1.0;
-}
-
-struct WindFront {
-    at: f32,            // Lage im mitziehenden System
-    strength: f32,
-}
-
-// Front `k` an der Querlage `across`: gekrümmt, und quer in Finger und Lücken zerfallen.
-fn wind_front(k: i32, across: f32) -> WindFront {
-    let jitter = 0.55 * (wind_hash(k, 1) - 0.5);
-    let bend = 3.2 * wind_wobble(across / 17.0, k, 2) + 1.0 * wind_wobble(across / 5.3, k, 3)
-        + 0.35 * wind_wobble(across / 1.9, k, 6);
-    let patch_ = smoothstep(-0.65, 0.25, wind_wobble(across / 12.0, k, 4));
-    return WindFront((f32(k) + 0.5 + jitter) * WIND_FRONT_GAP + bend, mix(0.7, 1.0, wind_hash(k, 5)) * mix(0.3, 1.0, patch_));
-}
-
-// Flecken im Feld hinter der Front, 0…1: längs zum Wind doppelt so lang wie breit, fest im
-// mitziehenden System. An der Vorderkante geschlossen, nach hinten immer lückiger.
-fn wind_paws(behind: f32, across: f32, front: i32) -> f32 {
-    let p = vec2<f32>(behind / 1.7, across / 0.85);
-    let i = floor(p);
-    let f = p - i;
+// Drei unabhängige glatte Rauschen 0…1.
+fn wind_noise(p: vec2<f32>, salt: i32) -> vec3<f32> {
+    let i = vec2<i32>(floor(p));
+    let f = p - floor(p);
     let u = f * f * (3.0 - 2.0 * f);
-    let salt = front * 131 + i32(i.x) * 17;
-    let a = mix(wind_hash(i32(i.y), salt), wind_hash(i32(i.y) + 1, salt), u.y);
-    let b = mix(wind_hash(i32(i.y), salt + 17), wind_hash(i32(i.y) + 1, salt + 17), u.y);
-    return mix(1.0, smoothstep(0.35, 0.65, mix(a, b, u.x)), smoothstep(0.3, 2.5, behind));
+    return mix(mix(wind_hash(vec3<i32>(i, salt)), wind_hash(vec3<i32>(i + vec2<i32>(1, 0), salt)), u.x),
+        mix(wind_hash(vec3<i32>(i + vec2<i32>(0, 1), salt)), wind_hash(vec3<i32>(i + vec2<i32>(1, 1), salt)), u.x), u.y);
+}
+
+struct WindCell {
+    gust: f32,
+    front: f32,
+    side: f32,          // Ablenkung ihrer Zugrichtung (rad)
+}
+
+// Die Böe an einem Punkt des Windsystems (längs, quer).
+fn wind_cells(axes: vec2<f32>, t: f32) -> WindCell {
+    let q = vec2<f32>(axes.x - WIND_FRONT_SPEED * t, axes.y);
+    // Fest am Boden: beim Ziehen verformt sich die Zelle, und `front` bleibt gleichmäßig.
+    let warp = wind_noise(axes / vec2<f32>(5.2, 3.6), 5).xy - 0.5;
+    let p = q + warp * vec2<f32>(5.0, 4.0);
+    let base = vec2<i32>(floor(p / WIND_CELL - 0.5));
+    var best = WindCell(0.0, 99.0, 0.0);
+    var second = 0.0;
+    for (var k = 0; k < 4; k++) {
+        let c = base + vec2<i32>(k & 1, k >> 1u);
+        // Jede Kachel ist in einem anderen Alter, nach jedem Leben kommt eine neue Zelle.
+        let clock = t / WIND_LIFE + fract(f32(c.x) * 0.754878 + f32(c.y) * 0.569840);
+        let life = i32(floor(clock));
+        let age = clock - floor(clock);
+        let r = wind_hash(vec3<i32>(c, 2 * life));
+        let s = wind_hash(vec3<i32>(c, 2 * life + 1));
+        let fast = 0.5 * (s.x - 0.5);
+        let side = 0.4 * (s.y - 0.5);
+        let home = (vec2<f32>(c) + 0.5 + 0.34 * (r.xy - 0.5)) * WIND_CELL;
+        let at = home + vec2<f32>(fast, side) * ((age - 0.5) * WIND_LIFE * WIND_FRONT_SPEED);
+        let y = (p.y - at.y) / ((3.2 + 5.0 * s.z) * (0.85 + 0.3 * age));
+        if (abs(y) >= 1.0) {
+            continue;
+        }
+        // Sichel: die Flanken hängen zurück. Gemessen an der Heimat der Zelle, nicht an ihrer
+        // Mitte: zöge die Form seitlich mit, liefe `front` nicht mehr gleichmäßig.
+        let bow = (p.y - home.y) / (3.2 + 5.0 * s.z);
+        let behind = at.x + 4.6 - p.x - 2.2 * min(bow * bow, 1.0);
+        let flank = (1.0 - y * y) * (1.0 - y * y);
+        let body = smoothstep(0.0, WIND_RISE, behind)
+            * (1.0 - smoothstep(0.8 * WIND_RISE, WIND_RISE + 3.6 + 6.6 * r.y, behind)) * flank;
+        let gust = body * smoothstep(0.0, 0.25, age) * (1.0 - smoothstep(0.55, 1.0, age))
+            * (0.25 + 0.75 * pow(r.z, 1.6));
+        if (gust > best.gust) {
+            second = best.gust;
+            best = WindCell(gust, behind / (1.0 + fast), side);
+        } else {
+            second = max(second, gust);
+        }
+    }
+    // Wo zwei Zellen gleich stark sind, ist es still: dort wechselt `front`.
+    let crowd = mix(0.12, 1.0, smoothstep(0.28, 0.55, wind_noise(q / vec2<f32>(21.0, 27.0), 7).x));
+    let streaks = 0.5 + wind_noise(vec2<f32>(q.x / 3.2 + 0.46 * q.y, q.y / 1.3), 6).x;
+    best.gust = clamp((best.gust - second) * crowd * streaks, 0.0, 1.0);
+    return best;
 }
 
 // Längs- und Querlage im System des Winds; ein Vorsprung lässt die Front früher ankommen,
@@ -93,56 +135,47 @@ fn wind_at(xz: vec2<f32>, height: f32, t: f32) -> Wind {
     let lee = textureSampleLevel(wind_shelter, samp_linear, uv, 0.0).rgb;
     let up = height / max(lee.b, 0.03);
     let shelter = mix(lee.r, lee.g, clamp(up, 0.0, 1.0)) * exp(-0.35 * max(up - 1.0, 0.0));
-    let axes = wind_axes(xz, flow.g);
-    let q = axes.x - WIND_FRONT_SPEED * t;
-    let cell = i32(floor(q / WIND_FRONT_GAP));
-    var gust = 0.0;
-    var front = 1e3;
-    for (var k = cell - 1; k <= cell + 2; k++) {
-        let f = wind_front(k, axes.y);
-        let behind = f.at - q;
-        if (behind > -WIND_RISE && behind < WIND_END) {
-            // Jede Front bringt ihre eigenen Flecken mit: gemeinsam gemalt stünde auf halbem
-            // Weg zwischen zweien eine gerade Naht.
-            let body = smoothstep(-WIND_RISE, 0.0, behind) * exp(-max(behind, 0.0) / WIND_TAIL)
-                * smoothstep(WIND_END, 0.6 * WIND_END, behind);
-            gust = max(gust, f.strength * body * wind_paws(behind, axes.y, k));
-        }
-        front = select(front, behind, abs(behind) < abs(front));
+    var cell = WindCell(0.0, 99.0, 0.0);
+    if (sw_on(SW_WIND_GUST)) {
+        cell = wind_cells(wind_axes(xz, flow.g), t);
     }
-    let turn = vec2<f32>(cos(flow.b), sin(flow.b));
+    // Grundunruhe: kleinräumig, mal hierhin, mal dorthin, zieht langsamer als die Böen.
+    let stir = 2.0 * wind_noise((xz - WIND_DIR * (0.8 * t)) / 2.1, 9).xy - 1.0;
+    let turn = flow.b + 0.35 * stir.y * (1.0 - cell.gust) + cell.side * cell.gust;
+    let c = cos(turn);
+    let s = sin(turn);
     var w: Wind;
-    w.dir = vec2<f32>(WIND_DIR.x * turn.x - WIND_DIR.y * turn.y, WIND_DIR.x * turn.y + WIND_DIR.y * turn.x);
-    w.mean = flow.r * (1.0 - 0.8 * shelter);
-    w.gust = clamp(gust * sqrt(flow.r) * (1.0 - 0.85 * shelter), 0.0, 1.0) * sw(SW_WIND_GUST);
-    w.front = front;
+    w.dir = vec2<f32>(WIND_DIR.x * c - WIND_DIR.y * s, WIND_DIR.x * s + WIND_DIR.y * c);
+    w.mean = flow.r * (1.0 - 0.8 * shelter) * (1.0 + 0.35 * stir.x);
+    w.gust = clamp(cell.gust * sqrt(flow.r) * (1.0 - WIND_LEE * shelter) * sw(SW_WIND_GUST), 0.0, 1.0);
+    w.front = cell.front;
     w.shelter = shelter;
     return w;
 }
 
-// Vorderkante einer Böe, 0…1: was beim Durchgang kurz aufblitzt (Blattunterseiten, Gras,
-// Kräuselung). DIE eine Definition für alle: vor der Front 0, Anstieg über WIND_RISE bis
-// zu ihr, dahinter klingt sie über WIND_FLASH ab. `gust` steckt drin, also auch Stärke,
-// Lücken und Windschatten.
+// Vordere Hälfte einer Böe, 0…1: was beim Durchgang kurz aufblitzt (Blattunterseiten, Gras,
+// Kräuselung). DIE eine Definition für alle: steigt mit der Böe über WIND_RISE an und klingt
+// danach über WIND_FLASH ab. `gust` steckt drin, also auch Stärke und Windschatten, und
+// deshalb bleibt sie stetig, wenn `front` beim Wechsel der Zelle springt.
 fn wind_edge(w: Wind) -> f32 {
-    return w.gust * smoothstep(-WIND_RISE, 0.0, w.front) * exp(-max(w.front, 0.0) / WIND_FLASH);
+    return w.gust * exp(-max(w.front - WIND_RISE, 0.0) / WIND_FLASH);
 }
 
-// Weg der Luft (Einheiten) bis t: ein ruhiger Zug, dazu trägt jede Böe sie beim
-// Durchgang um `carry` weiter. Läuft nur vorwärts; relativ zu einem beliebigen Nullpunkt.
+// Dieselbe Böe ohne Windschatten: was darüber weht und in eine Schlucht hineingreift.
+fn wind_free_gust(w: Wind) -> f32 {
+    return clamp(w.gust / (1.0 - WIND_LEE * w.shelter), 0.0, 1.0);
+}
+
+// Weg der Luft (Einheiten) bis t: ein ruhiger Zug, dazu im Mittel alle WIND_FRONT_GAP
+// Einheiten ein Schub um `carry`. Läuft nur vorwärts; relativ zu einem beliebigen Nullpunkt.
 fn wind_drift(xz: vec2<f32>, t: f32, carry: f32) -> vec2<f32> {
     let axes = wind_axes(xz, textureSampleLevel(wind_flow, samp_linear, sim_uv(xz), 0.0).g);
-    let q = axes.x - WIND_FRONT_SPEED * t;
-    let cell = i32(floor(q / WIND_FRONT_GAP));
-    // Fronten jenseits von cell + 2 sind ganz durch und zählen voll.
-    var passed = -f32(cell);
-    for (var k = cell; k <= cell + 2; k++) {
-        passed += 1.0 - exp(-max(wind_front(k, axes.y).at - q, 0.0) / WIND_TAIL);
-    }
+    let phase = (WIND_FRONT_SPEED * t - axes.x + 3.0 * sin(axes.y / 7.0)) / WIND_FRONT_GAP;
+    let passed = phase + 0.13 * sin(6.2831853 * phase);
     return WIND_DIR * (0.05 * t + carry * passed * sw(SW_WIND_GUST));
 }
 
-// Falschfarben über dem fertigen Bild (`wind_debug`): Böe orange, Vorderkante weiß,
+// Falschfarben über dem fertigen Bild (`wind_debug`): Böe orange, ihre vordere Hälfte weiß,
 // Windschatten blau, feine Linien entlang der Windrichtung.
 fn wind_debug(color: vec3<f32>, xz: vec2<f32>, height: f32) -> vec3<f32> {
     let w = wind_at(xz, height, frame.time.x);
@@ -151,5 +184,5 @@ fn wind_debug(color: vec3<f32>, xz: vec2<f32>, height: f32) -> vec3<f32> {
     c = mix(c, vec3<f32>(1.0, 0.42, 0.04), 0.85 * w.gust);
     let line = abs(fract(dot(xz, vec2<f32>(-w.dir.y, w.dir.x)) * 0.7) - 0.5);
     c *= 1.0 - 0.35 * smoothstep(0.06, 0.02, line);
-    return mix(c, vec3<f32>(1.0), 0.9 * smoothstep(0.35, 0.12, abs(w.front)));
+    return mix(c, vec3<f32>(1.0), 0.6 * wind_edge(w));
 }

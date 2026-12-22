@@ -708,8 +708,8 @@ fn gusts_mark_foliage_and_meadow_reactive() {
         let mut t = green_rig("boe-laub", &[&["debug_view=12", "clouds=0", "cloud_banks=0"], &sets[..]].concat())?;
         let camera = close_camera(&mut t);
         let mut most = 0;
-        // Eine Front braucht knapp 9 s bis zur nächsten: irgendwann steht sie im Bild.
-        for k in 0..18 {
+        // Eine Böe trifft das Bild alle paar Sekunden: in 30 s kommt sicher eine kräftige vorbei.
+        for k in 0..60 {
             t.r.render(&t.gpu, &camera, 0.5 * k as f32, dt, &t.off.view);
             let px = t.off.read(&t.gpu);
             // 0,5 linear sind 188 in sRGB. Einzelne Kantenpixel liegen immer dort (gemessen 9 bis 13).
@@ -1194,54 +1194,85 @@ fn cs_main(@builtin(global_invocation_id) id: vec3<u32>) {{
     bytemuck::pod_collect_to_vec(&back.get_mapped_range(..).unwrap())
 }
 
-/// Böenfronten ziehen in Windrichtung, mit der Geschwindigkeit, die der Vertrag nennt.
+/// Böen sind Zellen: Flecken, die mit dem Wind ziehen und vergehen, keine Kante quer durchs
+/// Tal. `front` zählt an jedem Ort die Zeit seit der Ankunft der Zelle, die dort weht.
 #[test]
-fn gust_fronts_move_with_the_wind() {
+fn gust_cells_drift_and_fade() {
     use renderer::fields::wind::{DIR, FRONT_SPEED};
     let Some(mut t) = rig("boe", &[]) else { return };
     let camera = t.camera;
     t.frame(&camera);
+    // Raster von 1 Einheit im Windsystem: Zeile = quer zum Wind.
+    const N: usize = 80;
     let points = |step: f32, time: f32| -> Vec<[f32; 4]> {
-        let place = |k: usize, a: usize| k as f32 * 2.0 - 40.0 + step * DIR[a];
-        (0..40 * 40).map(|k| [place(k % 40, 0), place(k / 40, 1), 0.0, time]).collect()
+        let place = |k: usize| k as f32 - 0.5 * N as f32;
+        let point = |k: usize| {
+            let (along, across) = (place(k / N) + step, place(k % N));
+            [along * DIR[0] - across * DIR[1], along * DIR[1] + across * DIR[0], 0.2, time]
+        };
+        (0..N * N).map(point).collect()
     };
     let at = |step: f32, time: f32| run_points(&t, WIND_PROBE, &points(step, time));
-    let (now, later, ahead) = (at(0.0, 10.0), at(0.0, 10.4), at(1.0, 10.0));
+    let (now, later) = (at(0.0, 10.0), at(0.0, 10.2));
     renderer::gpu::check_errors().unwrap();
-    let near: Vec<usize> = (0..now.len()).filter(|&k| now[k][0].abs() < 1.5).collect();
-    assert!(near.len() > 60, "nur {} Punkte an einer Front", near.len());
-    let share = |test: &dyn Fn(usize) -> bool| near.iter().filter(|&&k| test(k)).count() as f32 / near.len() as f32;
-    // Nach 0,4 s ist jede Front um 0,4 · Tempo weiter durch.
-    let moved = share(&|k| (later[k][0] - now[k][0] - 0.4 * FRONT_SPEED).abs() < 0.02);
-    assert!(moved > 0.95, "Tempo stimmt an {moved}");
-    // Eine Einheit weiter im Wind kommt sie später an.
-    let onward = share(&|k| (0.3..2.0).contains(&(now[k][0] - ahead[k][0])));
-    assert!(onward > 0.9, "Richtung stimmt an {onward}");
-    // Die Vorderkante trägt die Böe, davor ist es ruhig.
-    let mean = |pick: &dyn Fn(f32) -> bool| {
-        let g: Vec<f32> = now.iter().filter(|w| pick(w[0]) && w[2] < 0.1).map(|w| w[1]).collect();
-        g.iter().sum::<f32>() / g.len() as f32
+    // Wo es weht, ist die Front vorbei und läuft mit dem Tempo des Vertrags weiter.
+    assert!(now.iter().all(|w| w[1] == 0.0 || w[0] >= 0.0), "Böe vor ihrer Front");
+    let both: Vec<usize> = (0..now.len()).filter(|&k| now[k][1].min(later[k][1]) > 0.04).collect();
+    let even = both.iter().filter(|&&k| (later[k][0] - now[k][0] - 0.2 * FRONT_SPEED).abs() < 0.02).count();
+    assert!(both.len() > 100 && even as f32 > 0.97 * both.len() as f32, "Tempo stimmt an {even} von {}", both.len());
+    // Die meiste Fläche ist ruhig, die meisten Böen sind schwach; über eine Minute gemittelt.
+    let minute: Vec<[f32; 4]> = (0..12).flat_map(|k| at(0.0, 5.0 * k as f32)).collect();
+    let share = |level: f32| minute.iter().filter(|w| w[1] > level).count() as f32 / minute.len() as f32;
+    let (felt, strong) = (share(0.1), share(0.4));
+    println!("Böe über 0,1 auf {felt}, über 0,4 auf {strong} der Fläche");
+    assert!((0.02..0.2).contains(&felt) && strong < 0.35 * felt, "spürbar {felt}, stark {strong}");
+    // Keine Kante quer durchs Tal: längste zusammenhängende Böe quer zum Wind.
+    let run = |row: &[[f32; 4]]| row.split(|w| w[1] <= 0.1).map(<[_]>::len).max().unwrap();
+    let widest = minute.chunks(N).map(run).max().unwrap();
+    assert!(widest < 24, "Böe über {widest} Einheiten quer zum Wind");
+    // Sie zieht mit: nach 1 s ist das Muster eine Sekunde Weg weiter. Und sie vergeht: nach
+    // 9 s ist mitgezogen nichts mehr davon da.
+    let likeness = |a: &[[f32; 4]], b: &[[f32; 4]]| {
+        let dot = |a: &[[f32; 4]], b: &[[f32; 4]]| a.iter().zip(b).map(|(x, y)| x[1] * y[1]).sum::<f32>();
+        dot(a, b) / (dot(a, a) * dot(b, b)).sqrt()
     };
-    let (behind, before) = (mean(&|f| (0.0..2.0).contains(&f)), mean(&|f| (-4.0..-1.3).contains(&f)));
-    assert!(behind > 3.0 * before, "Böe {behind} hinter der Front, {before} davor");
-    // Die Böe ist ein Feld von einigen Einheiten Tiefe und nach hinten vorbei …
-    let (body, tail) = (mean(&|f| (2.0..4.0).contains(&f)), mean(&|f| (8.0..11.0).contains(&f)));
-    assert!(body > 0.2 * behind && tail < 0.5 * body, "Tiefe: vorn {behind}, 2–4 {body}, 8–11 {tail}");
+    let moved = |time: f32| likeness(&now, &at(time * FRONT_SPEED, 10.0 + time));
+    let (soon, stays, gone) = (moved(1.0), likeness(&now, &at(0.0, 11.0)), moved(9.0));
+    println!("mitgezogen nach 1 s {soon}, am Ort {stays}, mitgezogen nach 9 s {gone}");
+    assert!(soon > 0.75 && soon > stays + 0.1 && gone < 0.5 * soon, "{soon} {stays} {gone}");
     // Nirgends eine Naht: auf Linien längs des Winds, alle 0,02 Einheiten, springt nichts.
     let line = |k: usize| {
         let (along, across) = ((k % 4000) as f32 * 0.02 - 40.0, (k / 4000) as f32 * 7.0 - 24.0);
-        [along * DIR[0] - across * DIR[1], along * DIR[1] + across * DIR[0], 0.0, 10.0]
+        [along * DIR[0] - across * DIR[1], along * DIR[1] + across * DIR[0], 0.2, 10.0]
     };
     let lines = run_points(&t, WIND_PROBE, &(0..8 * 4000).map(line).collect::<Vec<_>>());
-    let calm = |w: &[f32; 4]| w[2] < 0.02 && w[0].abs() > 1.0;
-    let steps = lines.chunks(4000).flat_map(|l| l.windows(2)).filter(|p| calm(&p[0]) && calm(&p[1]));
+    let steps = lines.chunks(4000).flat_map(|l| l.windows(2)).filter(|p| p[0][2].max(p[1][2]) < 0.02);
     let jump = steps.map(|p| (p[1][1] - p[0][1]).abs()).fold(0.0, f32::max);
-    assert!(jump < 0.1, "Naht im Böenfeld: Sprung {jump}");
-    // … ihre Vorderkante blitzt nur dahinter auf, nie davor.
+    assert!(jump < 0.03, "Naht im Böenfeld: Sprung {jump}");
+    // Und nirgends ein Ruck: an festen Orten über zwei Zell-Leben, alle 0,01 s. Löst eine
+    // Zelle die andere ab, springt `front`, Böe und Blitz sind in dem Moment 0.
+    const T: usize = 1800;
+    let watch = |k: usize| {
+        let (place, time) = (k / T, 20.0 + (k % T) as f32 * 0.01);
+        [(place % 6) as f32 * 11.0 - 28.0, (place / 6) as f32 * 9.0 - 36.0, 0.2, time]
+    };
+    let tracks = run_points(&t, EDGE_PROBE, &(0..48 * T).map(watch).collect::<Vec<_>>());
+    let ticks = || tracks.chunks(T).flat_map(|place| place.windows(2));
+    let jerk = |c: usize| ticks().map(|p| (p[1][c] - p[0][c]).abs()).fold(0.0, f32::max);
+    println!("größter Schritt in 0,01 s: Böe {}, Blitz {}", jerk(1), jerk(2));
+    assert!(jerk(1) < 0.04 && jerk(2) < 0.04, "Ruck: Böe {}, Blitz {}", jerk(1), jerk(2));
+    let swaps = ticks().filter(|p| p[1][0] < p[0][0] - 0.1 && p[1][0] < 90.0 && p[0][0] < 90.0);
+    let loudest = swaps.clone().map(|p| p[0][1].max(p[1][1])).fold(0.0, f32::max);
+    println!("{} Wechsel von Zelle zu Zelle, Böe dabei höchstens {loudest}", swaps.count());
+    assert!(loudest < 0.04, "Böe {loudest} beim Wechsel der Zelle");
+    // Zwischen den Böen ist der Wind unruhig, nicht still.
+    let calm: Vec<f32> = now.iter().filter(|w| w[1] < 0.01 && w[2] < 0.02).map(|w| w[3]).collect();
+    let mean = calm.iter().sum::<f32>() / calm.len() as f32;
+    let spread = (calm.iter().map(|m| (m - mean).powi(2)).sum::<f32>() / calm.len() as f32).sqrt();
+    assert!(calm.len() > 500 && spread > 0.05 * mean, "Grundwind {mean} ± {spread}");
+    // Aufblitzen ist die vordere Hälfte der Böe.
     let edge = run_points(&t, EDGE_PROBE, &points(0.0, 10.0));
-    assert!(edge.iter().all(|w| w[0] > -1.3 || w[2] == 0.0), "Blitz vor der Front");
-    assert!(edge.iter().all(|w| !(0.0..0.3).contains(&w[0]) || w[2] > 0.8 * w[1]), "Blitz an der Front");
-    assert!(edge.iter().all(|w| w[0] < 5.0 || w[2] <= 0.05 * w[1] + 1e-6), "Blitz weit dahinter");
+    assert!(edge.iter().all(|w| w[2] <= w[1] && (w[0] < 9.0 || w[2] <= 0.05 * w[1])), "Blitz weit dahinter");
     // Und das Standbild steht: dieselbe Zeit gibt dasselbe Feld.
     assert_eq!(now, at(0.0, 10.0));
 }

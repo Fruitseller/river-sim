@@ -4,7 +4,7 @@
 //!
 //! | Feld | Format | Inhalt |
 //! | --- | --- | --- |
-//! | `wind_flow` | Rgba32Float, rund 0,5 Einheiten je Texel | r Tempo relativ zum freien Meer · g Vorsprung der Böenfronten (Einheiten) · b Ablenkung (rad) |
+//! | `wind_flow` | Rgba32Float, rund 0,5 Einheiten je Texel | r Tempo relativ zum freien Meer · g Vorsprung der Böen (Einheiten) · b Ablenkung (rad) |
 //! | `wind_shelter` | Rgba8Unorm, 2048² | Windschatten 0…1: r am Boden, g in Höhe b (Einheiten): Kronendach, sonst 0,25 |
 //!
 //! `wind_flow` rechnet die CPU einmal je Szene aus den Sim-Höhen: Tempo aus der Form
@@ -21,16 +21,24 @@ use crate::frame::{self, FrameCtx, PassInit, storage_entry, tex_entry};
 use crate::switches::Switch;
 
 pub const SWITCHES: &[Switch] = &[
-    Switch { name: "wind_gust", default: 1.0, doc: "Stärke der Böen, 0 = gleichmäßiger Wind" },
-    Switch { name: "wind_debug", default: 0.0, doc: "Falschfarben: Böe orange, Front weiß, Windschatten blau" },
+    Switch {
+        name: "wind_gust",
+        default: 1.0,
+        doc: "Stärke der Böen für alle Verbraucher, 0…1,5; 0 = nur unruhiger Grundwind",
+    },
+    Switch {
+        name: "wind_debug",
+        default: 0.0,
+        doc: "Falschfarben: Böe orange, vordere Hälfte weiß, Windschatten blau",
+    },
 ];
 
 /// Wohin der Wind weht (xz): der Westwind der Simulation, leicht nach Süden gedreht.
 pub const DIR: [f32; 2] = [0.976_645, 0.214_862];
-/// Zug der Böenfronten, Einheiten je Sekunde. Echte 10 m/s wären 0,1: gerafft wie der
-/// Zug der Wolken, damit eine Front in 5 bis 10 s sichtbar durchs Tal läuft.
-pub const FRONT_SPEED: f32 = 3.0;
-/// Mittlerer Abstand der Fronten (Einheiten).
+/// Mittlerer Zug der Böen, Einheiten je Sekunde, einzelne ±25 %. Echte 10 m/s wären 0,1:
+/// gerafft wie der Zug der Wolken, damit man die Zugrichtung lesen kann.
+pub const FRONT_SPEED: f32 = 2.4;
+/// Mittlerer Abstand der Schübe, die Nebel und Dampf weitertragen (Einheiten).
 pub const FRONT_GAP: f32 = 26.0;
 
 const SHELTER_RES: u32 = 2048;
