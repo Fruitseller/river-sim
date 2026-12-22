@@ -26,7 +26,7 @@ pub use spray::Emitter;
 pub use station::Station;
 pub use tiles::{SimTile, TILE as SIM_TILE};
 
-use crate::floodplain::{Arm, AueFields};
+use crate::floodplain::{Arm, AueFields, Past};
 use crate::{Scene, SceneError};
 
 /// Stellgrößen, die der Renderer als Schalter reicht.
@@ -47,6 +47,7 @@ impl Default for Params {
 }
 
 /// Eingaben aus dem Export, einmal typisiert. Höhen in Welt-Y.
+#[derive(Clone)]
 pub(crate) struct Input {
     pub n: usize,
     pub cell: f32,
@@ -205,19 +206,24 @@ pub fn fields(scene: &Scene, params: &Params) -> Result<WaterFields, SceneError>
 }
 
 /// `fields` und `floodplain::fields` zusammen, bitgleich. Beide brauchen dieselben
-/// Flüsse und dieselbe Auengeschichte; hier entstehen sie einmal.
+/// Flüsse und dieselbe Auengeschichte; hier entstehen sie einmal, der Rest läuft nebeneinander.
 pub fn fields_with_floodplain(scene: &Scene, params: &Params) -> Result<(WaterFields, AueFields), SceneError> {
     // Die Aue rechnet immer mit den Flüssen der Vorgabe.
     if params.min_discharge != Params::default().min_discharge {
         return Ok((fields(scene, params)?, crate::floodplain::fields(scene)?));
     }
-    let mut input = Input::new(scene)?;
+    let input = Input::new(scene)?;
     let quality = quality::Quality::new(scene, &input);
-    let mut rivers = running(scene, &input, &quality, params)?;
-    // Zuerst die Aue: `add_arms` nimmt `input` danach Wasser weg.
-    let aue = crate::floodplain::fields_from(scene, &input, &rivers)?;
-    add_arms(&mut input, &quality, &mut rivers, &aue.info.arms);
-    Ok((raster::rasterize(&input, &quality, &rivers, params), aue))
+    let rivers = running(scene, &input, &quality, params)?;
+    let past = Past::new(scene, &input, &rivers)?;
+    let arms = past.arms.clone();
+    Ok(std::thread::scope(|scope| {
+        let aue = scope.spawn(|| crate::floodplain::fields_from(&input, &rivers, past));
+        // `add_arms` nimmt dem Stillwasser Flächen weg, die die Aue daneben noch liest.
+        let (mut input, mut rivers) = (input.clone(), rivers.clone());
+        add_arms(&mut input, &quality, &mut rivers, &arms);
+        (raster::rasterize(&input, &quality, &rivers, params), aue.join().expect("Aue"))
+    }))
 }
 
 pub(crate) fn smoothstep(a: f32, b: f32, x: f32) -> f32 {

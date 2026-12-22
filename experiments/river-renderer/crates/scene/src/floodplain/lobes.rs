@@ -158,8 +158,9 @@ pub fn lobes(
                 let level = |d: f32| noise(x / 2.5, z / 2.5, (l as u32) << 8 | (layer + d) as u32);
                 *w += DRIFT * lerp(level(0.0), level(1.0), smoothstep(0.0, 1.0, layer.fract()));
             }
-            rings = open_rings(res, &members[l], &walls, &mut way);
-            soften(res, &members[l], &mut way);
+            let index = Index::new(res, &members[l]);
+            rings = open_rings(&index, &members[l], &walls, &mut way);
+            soften(&index, &members[l], &mut way);
             for ((o, w), &k) in own.iter_mut().zip(way).zip(&members[l]) {
                 let [x, z] = at(k);
                 *o = [w, walls.between(w).into_iter().map(|(i, p)| p * run(&walls.at[i], l, i, x, z)).sum()];
@@ -204,11 +205,13 @@ pub fn lobes(
         })
         .collect();
     let mut year: Vec<f32> = plane.iter().map(|p| now - p.age).collect();
-    let (disc, cut) = borders(res, cell / RES_PER_CELL as f32, &texels, &plane);
     // Neben den Bänken das nächste Bank-Texel fortsetzen: bilineares Lesen am
     // Rand trifft damit auf keine erfundenen Werte.
     let seeds: Vec<_> = (0..res * res).filter(|&k| texels[k].lobe != NONE).map(|k| (k, 0.0)).collect();
-    let (_, origin) = march(res, &seeds, |_| 1.0, EXTEND);
+    let ((_, origin), (disc, cut)) = std::thread::scope(|scope| {
+        let borders = scope.spawn(|| borders(res, cell / RES_PER_CELL as f32, &texels, &plane));
+        (march(res, &seeds, |_| 1.0, EXTEND), borders.join().expect("Kanten"))
+    });
     for k in 0..res * res {
         match origin[k] {
             u32::MAX => year[k] = oldest,
@@ -247,7 +250,7 @@ fn close(n: usize, age: &[f32], wet: &[bool]) -> (Vec<bool>, Vec<bool>) {
     let grow =
         |on: &[bool]| -> Vec<bool> { par_map(n * n, |k| disc.iter().any(|d| map.at(k, *d).is_some_and(|m| on[m]))) };
     let wide = grow(&bank);
-    for patch in patches(n * n, |k| wide[k], |k| map.around(k).collect()) {
+    for patch in patches(n * n, |k| wide[k], |k, out| out.extend(map.around(k))) {
         if patch.iter().filter(|&&k| bank[k]).count() < MIN_BANK {
             patch.iter().for_each(|&k| bank[k] = false);
         }
@@ -278,7 +281,8 @@ fn split(n: usize, calm: &[f32]) -> (Vec<u32>, Vec<bool>, usize) {
     let map = TexelMap { n };
     let mut label = vec![NONE; n * n];
     let mut size = Vec::new();
-    let linked = |k: usize| map.around(k).filter(|&m| (calm[m] - calm[k]).abs() < JUMP).collect();
+    let linked =
+        |k: usize, out: &mut Vec<usize>| out.extend(map.around(k).filter(|&m| (calm[m] - calm[k]).abs() < JUMP));
     let mut rest = Vec::new();
     for patch in patches(n * n, |k| !calm[k].is_nan(), linked) {
         if patch.len() < MIN_LOBE {
@@ -432,14 +436,47 @@ fn run(wall: &Shore, lobe: usize, k: usize, x: f32, z: f32) -> f32 {
     lerp(swell, 1.0, 0.75 * smoothstep(0.9, 1.5, wall.hub))
 }
 
+/// Texel → Platz in der Liste eines Lappens, über das Rechteck, das er einnimmt.
+struct Index {
+    res: usize,
+    corner: [usize; 2],
+    size: [usize; 2],
+    place: Vec<u32>,
+}
+
+impl Index {
+    fn new(res: usize, members: &[usize]) -> Index {
+        let at = |k: usize| [k % res, k / res];
+        let (mut low, mut high) = ([usize::MAX; 2], [0; 2]);
+        for p in members.iter().map(|&k| at(k)) {
+            (low, high) = ([low[0].min(p[0]), low[1].min(p[1])], [high[0].max(p[0]), high[1].max(p[1])]);
+        }
+        let corner = low.map(|v| v.min(res));
+        let size = [0, 1].map(|c| (high[c] + 1).saturating_sub(corner[c]));
+        let mut place = vec![NONE; size[0] * size[1]];
+        for (i, p) in members.iter().map(|&k| at(k)).enumerate() {
+            place[(p[1] - corner[1]) * size[0] + p[0] - corner[0]] = i as u32;
+        }
+        Index { res, corner, size, place }
+    }
+
+    fn get(&self, k: usize) -> Option<usize> {
+        let x = (k % self.res).wrapping_sub(self.corner[0]);
+        let z = (k / self.res).wrapping_sub(self.corner[1]);
+        let i = if x < self.size[0] && z < self.size[1] { self.place[z * self.size[0] + x] } else { NONE };
+        (i != NONE).then_some(i as usize)
+    }
+
+    /// Links und rechts, darüber und darunter.
+    fn around(&self, k: usize) -> [Option<usize>; 4] {
+        [k.wrapping_sub(1), k + 1, k.wrapping_sub(self.res), k + self.res].map(|m| self.get(m))
+    }
+}
+
 /// Wo eine Alterslinie im Lappen im Kreis liefe (ältester Kern, spät
 /// nachgefüllter Fleck), endet die Folge der Wälle auf einer ebenen Fläche.
-fn open_rings(res: usize, members: &[usize], walls: &Walls, way: &mut [f32]) -> usize {
-    let index: std::collections::HashMap<usize, usize> = members.iter().enumerate().map(|(i, &k)| (k, i)).collect();
-    let near: Vec<[Option<usize>; 4]> = members
-        .iter()
-        .map(|&k| [k.wrapping_sub(1), k + 1, k.wrapping_sub(res), k + res].map(|m| index.get(&m).copied()))
-        .collect();
+fn open_rings(index: &Index, members: &[usize], walls: &Walls, way: &mut [f32]) -> usize {
+    let near: Vec<[Option<usize>; 4]> = members.iter().map(|&k| index.around(k)).collect();
     let rim: Vec<bool> = near.iter().map(|n| n.iter().any(Option::is_none)).collect();
     let mut count = 0;
     for older in [true, false] {
@@ -454,7 +491,7 @@ fn open_rings(res: usize, members: &[usize], walls: &Walls, way: &mut [f32]) -> 
             let outer = if older { k.checked_sub(1) } else { Some(k + 1) };
             let foot = walls.level_beside(outer, older);
             let all = |f: &dyn Fn(usize) -> bool| {
-                patches(members.len(), f, |i| near[i].iter().flatten().copied().filter(|&m| f(m)).collect())
+                patches(members.len(), f, |i, out| out.extend(near[i].iter().flatten().copied().filter(|&m| f(m))))
             };
             let inside = |i: usize| beyond(way[i], crest);
             let mut closed = vec![false; members.len()];
@@ -484,17 +521,17 @@ fn open_rings(res: usize, members: &[usize], walls: &Walls, way: &mut [f32]) -> 
 }
 
 /// Fünf Runden Binomialglättung im Lappen: nimmt den Kappungen die Knicke.
-fn soften(res: usize, members: &[usize], way: &mut [f32]) {
-    let index: std::collections::HashMap<usize, usize> = members.iter().enumerate().map(|(i, &k)| (k, i)).collect();
+fn soften(index: &Index, members: &[usize], way: &mut [f32]) {
+    let near: Vec<[Option<usize>; 4]> = members.iter().map(|&k| index.around(k)).collect();
     for _ in 0..5 {
         let old = way.to_vec();
-        for (i, &k) in members.iter().enumerate() {
+        for (i, near) in near.iter().enumerate() {
             // Paarweise gegenüber: ein fehlender Nachbar am Rand verzieht nichts.
-            let pairs = [[k.wrapping_sub(1), k + 1], [k.wrapping_sub(res), k + res]];
+            let [left, right, up, down] = *near;
             let (mut sum, mut weight) = (2.0 * old[i], 2.0);
-            for pair in pairs {
-                if let [Some(a), Some(b)] = pair.map(|m| index.get(&m)) {
-                    (sum, weight) = (sum + old[*a] + old[*b], weight + 2.0);
+            for pair in [[left, right], [up, down]] {
+                if let [Some(a), Some(b)] = pair {
+                    (sum, weight) = (sum + old[a] + old[b], weight + 2.0);
                 }
             }
             way[i] = sum / weight;
@@ -514,12 +551,7 @@ fn borders(res: usize, texel: f32, texels: &[Texel], plane: &[Plane]) -> (Vec<f3
     let inside = |k: usize| texels[k].lobe != NONE && texels[k].cover >= 0.5;
     // Ein kleines Loch mitten in der Bank hat kein Lauf gerissen: rundum eine Kante gäbe
     // einen Krater.
-    let mut hole = vec![false; res * res];
-    for gap in patches(res * res, |k| !inside(k), |k| map.around(k).filter(|&m| !inside(m)).collect()) {
-        if gap.len() < HOLE {
-            gap.into_iter().for_each(|k| hole[k] = true);
-        }
-    }
+    let hole = small_gaps(map, inside, HOLE);
     let fresh = |age: f32| lerp(1.0, 0.45, read::age01(age));
     let truncated = |k: usize| {
         let at = |d: [i32; 2]| map.at(k, d).map_or(0.0, |m| texels[m].cover);
@@ -542,7 +574,10 @@ fn borders(res: usize, texel: f32, texels: &[Texel], plane: &[Plane]) -> (Vec<f3
     // Saaten je Seite: [jünger, älter]; dazu die Stärke.
     let mut seeds = [Vec::new(), Vec::new()];
     let mut force = vec![0.0f32; res * res];
-    for k in (0..res * res).filter(|&k| texels[k].cover > 0.02) {
+    let found = par_map(res * res, |k| {
+        if texels[k].cover <= 0.02 {
+            return None;
+        }
         let (mut inverse, mut jump, mut strength) = (0.0f32, 0.0f32, 0.0f32);
         for axis in [[[-1, 0], [1, 0]], [[0, -1], [0, 1]]] {
             let mut near = f32::INFINITY;
@@ -570,28 +605,30 @@ fn borders(res: usize, texel: f32, texels: &[Texel], plane: &[Plane]) -> (Vec<f3
             }
             inverse += 1.0 / (near * near);
         }
-        if inverse > 0.0 {
-            seeds[usize::from(jump > 0.0)].push((k, inverse.sqrt().recip()));
-            force[k] = strength;
-        }
+        (inverse > 0.0).then(|| (usize::from(jump > 0.0), inverse.sqrt().recip(), strength))
+    });
+    for (k, (side, distance, strength)) in found.into_iter().enumerate().filter_map(|(k, f)| Some((k, f?))) {
+        seeds[side].push((k, distance));
+        force[k] = strength;
     }
     // Kurze Stücke sind Zacken des Rands. Die Stärke gleitet längs der Kante.
     for seeds in &mut seeds {
         let mut on = vec![false; res * res];
         seeds.iter().for_each(|s: &(usize, f32)| on[s.0] = true);
-        for line in patches(res * res, |k| on[k], |k| map.around(k).filter(|&m| on[m]).collect()) {
+        for line in patches(res * res, |k| on[k], |k, out| out.extend(map.around(k).filter(|&m| on[m]))) {
             if line.len() < MIN_EDGE {
                 line.into_iter().for_each(|k| on[k] = false);
             }
         }
         seeds.retain(|s| on[s.0]);
         for _ in 0..8 {
-            let old = force.clone();
-            for &(k, _) in seeds.iter() {
-                let (sum, count) =
-                    map.around(k).filter(|&m| on[m]).fold((old[k], 1.0), |(s, c), m| (s + old[m], c + 1.0));
-                force[k] = sum / count;
-            }
+            let mean = |&(k, _): &(usize, f32)| {
+                let near = map.around(k).filter(|&m| on[m]);
+                let (sum, count) = near.fold((force[k], 1.0), |(s, c), m| (s + force[m], c + 1.0));
+                sum / count
+            };
+            let next: Vec<f32> = seeds.iter().map(mean).collect();
+            seeds.iter().zip(next).for_each(|(s, v)| force[s.0] = v);
         }
     }
     // Jede Seite für sich, die Saaten der anderen sperren: sonst läuft eine Front
@@ -602,7 +639,10 @@ fn borders(res: usize, texel: f32, texels: &[Texel], plane: &[Plane]) -> (Vec<f3
         seeds[1 - own].iter().for_each(|s| wall[s.0] = true);
         march(res, &seeds[own], |k| if wall[k] { f32::INFINITY } else { 1.0 }, reach)
     };
-    let ((young, from), (old, back)) = (side(0), side(1));
+    let ((young, from), (old, back)) = std::thread::scope(|scope| {
+        let old = scope.spawn(|| side(1));
+        (side(0), old.join().expect("Kanten"))
+    });
     let mut out: Vec<f32> =
         young.iter().zip(&old).map(|(&y, &o)| if y < o { -y.min(reach) } else { o.min(reach) }).collect();
     let mut cut: Vec<f32> = (0..res * res)
@@ -627,6 +667,45 @@ fn borders(res: usize, texel: f32, texels: &[Texel], plane: &[Plane]) -> (Vec<f3
         (out, cut) = next.into_iter().unzip();
     }
     (out.iter().map(|d| d * texel).collect(), cut)
+}
+
+/// Texel in Lücken aus weniger als `limit` Texeln. Sucht nur von den Rändern aus und
+/// bricht ab, sobald eine Lücke groß ist: fast das ganze Raster ist EINE.
+fn small_gaps(map: TexelMap, inside: impl Fn(usize) -> bool, limit: usize) -> Vec<bool> {
+    #[derive(Clone, Copy, PartialEq)]
+    enum Gap {
+        New,
+        Small,
+        Large,
+    }
+    let count = map.n * map.n;
+    let mut gap = vec![Gap::New; count];
+    let mut seen = vec![false; count];
+    for start in (0..count).filter(|&k| inside(k)) {
+        for start in map.around(start).filter(|&m| !inside(m)) {
+            if seen[start] {
+                continue;
+            }
+            seen[start] = true;
+            let (mut patch, mut next, mut kind) = (vec![start], 0, Gap::Small);
+            while next < patch.len() {
+                for m in map.around(patch[next]).filter(|&m| !inside(m)) {
+                    if gap[m] == Gap::Large {
+                        kind = Gap::Large;
+                    } else if !std::mem::replace(&mut seen[m], true) {
+                        patch.push(m);
+                    }
+                }
+                if kind == Gap::Large || patch.len() >= limit {
+                    kind = Gap::Large;
+                    break;
+                }
+                next += 1;
+            }
+            patch.into_iter().for_each(|k| gap[k] = kind);
+        }
+    }
+    gap.into_iter().map(|g| g == Gap::Small).collect()
 }
 
 /// Versätze im Kreis mit Radius `r`.

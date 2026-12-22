@@ -71,21 +71,17 @@ impl Surface {
         };
         let count = bows.len();
         Surface {
-            on: (0..count).map(|k| banks.cover[k].max(bows[k].cover()) * below(STEEP, total(k))).collect(),
-            year: (0..count).map(|k| lerp(banks.year[k], now - bows[k].age, bows[k].bed()).min(now)).collect(),
-            cut: (0..count)
-                .map(|k| {
-                    let open = smoothstep(0.7, 1.2, sample2(far, n, k).min(1e6));
-                    banks.cut[k] * below(TERRACE, total(k)) * (1.0 - bows[k].cover()) * open
-                })
-                .collect(),
-            walls: (0..count)
-                .map(|k| {
-                    let (s, d) = (steep(k), banks.across[k]);
-                    below(STAIRS, (s[0] * d[0] + s[1] * d[1]).abs())
-                })
-                .collect(),
-            ground: (0..count).map(|k| sample2(&ground, n, k)).collect(),
+            on: par_map(count, |k| banks.cover[k].max(bows[k].cover()) * below(STEEP, total(k))),
+            year: par_map(count, |k| lerp(banks.year[k], now - bows[k].age, bows[k].bed()).min(now)),
+            cut: par_map(count, |k| {
+                let open = smoothstep(0.7, 1.2, sample2(far, n, k).min(1e6));
+                banks.cut[k] * below(TERRACE, total(k)) * (1.0 - bows[k].cover()) * open
+            }),
+            walls: par_map(count, |k| {
+                let (s, d) = (steep(k), banks.across[k]);
+                below(STAIRS, (s[0] * d[0] + s[1] * d[1]).abs())
+            }),
+            ground: par_map(count, |k| sample2(&ground, n, k)),
         }
     }
 }
@@ -110,17 +106,17 @@ pub fn mean_form(
     let wet = |k: usize| input.filled[k] - input.h[k] > 0.01 && input.filled[k] > input.sea + 1e-3;
     let mut pond = vec![0.0f32; n * n];
     let map = TexelMap { n };
-    for lake in patches(n * n, wet, |k| map.around(k).collect()).into_iter().filter(|l| l.len() >= MIN_POND) {
+    for lake in patches(n * n, wet, |k, out| out.extend(map.around(k))).into_iter().filter(|l| l.len() >= MIN_POND) {
         lake.into_iter().for_each(|k| pond[k] = (input.h[k] - smooth[k]).min(0.0));
     }
     // Junge gegen alte Fläche: der Sprung im Alter wird zur Böschung.
-    let mut young: Vec<f32> = surface.year.iter().map(|y| -YOUNG_DEPTH * (-(now - y) / YOUNG_YEARS).exp()).collect();
+    let mut young = par_map(res * res, |k| -YOUNG_DEPTH * (-(now - surface.year[k]) / YOUNG_YEARS).exp());
     for _ in 0..3 {
         young = binomial(&young, res);
     }
     // Stehendes Wasser der Sim: ihr Ufer hält Abstand zum Spiegel, nach außen auslaufend.
     let mut standing = vec![false; n * n];
-    for pool in patches(n * n, |k| input.standing(k) > 0.004, |k| map.around(k).collect()) {
+    for pool in patches(n * n, |k| input.standing(k) > 0.004, |k, out| out.extend(map.around(k))) {
         if pool.len() >= MIN_POOL {
             pool.into_iter().for_each(|k| standing[k] = true);
         }
@@ -135,41 +131,37 @@ pub fn mean_form(
         })
         .fold(f32::MIN, f32::max)
     });
-    let form: Vec<f32> = (0..res * res)
-        .map(|k| {
-            let on = surface.on[k];
-            if on <= 0.0 {
-                return 0.0;
-            }
-            let (bow, ground) = (&bows[k], surface.ground[k]);
-            // Offene Mulde: die verwischte der Sim bis zum Ufer auffüllen und das
-            // Profil hineinschneiden. Was über das Ufer ragt (Talhang) oder tiefer
-            // liegt als die Mulde selbst (Bachtal), bleibt. Eine Narbe hat keine Mulde
-            // mehr und liegt auf der Bank.
-            let carved = bow.cover() * (bow.open * (bow.rim - ground).clamp(0.0, bow.depth) + bow.profile());
-            on * (young[k] + (1.0 - bow.cover()) * sample2(&pond, n, k) + carved)
-        })
-        .collect();
+    let form = par_map(res * res, |k| {
+        let on = surface.on[k];
+        if on <= 0.0 {
+            return 0.0;
+        }
+        let (bow, ground) = (&bows[k], surface.ground[k]);
+        // Offene Mulde: die verwischte der Sim bis zum Ufer auffüllen und das
+        // Profil hineinschneiden. Was über das Ufer ragt (Talhang) oder tiefer
+        // liegt als die Mulde selbst (Bachtal), bleibt. Eine Narbe hat keine Mulde
+        // mehr und liegt auf der Bank.
+        let carved = bow.cover() * (bow.open * (bow.rim - ground).clamp(0.0, bow.depth) + bow.profile());
+        on * (young[k] + (1.0 - bow.cover()) * sample2(&pond, n, k) + carved)
+    });
     // Mulden der Sim und die Betten der Altarme sind ausgenommen: sie sollen tiefer liegen.
-    let added: Vec<f32> = (0..res * res).map(|k| surface.on[k] * young[k] + detail[k]).collect();
+    let added = par_map(res * res, |k| surface.on[k] * young[k] + detail[k]);
     let broad = blur(&added, res, RES_PER_CELL * width as usize);
-    (0..res * res)
-        .map(|k| {
-            let on = surface.on[k];
-            if on <= 0.0 {
-                return 0.0;
-            }
-            // Nur am Fluss: weiter weg liegt sein Spiegel oft über der Aue, ohne dass
-            // dort Wasser stünde.
-            let free = smoothstep(0.9, 1.8, sample2(river[1], n, k).min(1e6));
-            let lowest = sample2(river[0], n, k) + ABOVE_RIVER - free;
-            // Im Bett eines Altarms darf Wasser stehen, sonst nicht neben dem der Sim.
-            let dry = standing[map.cell(k).0] as u8 as f32 + bows[k].bed();
-            let lowest = lowest.max(shore[k] - 4.0 * dry);
-            let lowest = (lowest - surface.ground[k]).min(0.0);
-            (form[k] - on * broad[k]).max(lowest - detail[k]).clamp(-LIMIT, LIMIT)
-        })
-        .collect()
+    par_map(res * res, |k| {
+        let on = surface.on[k];
+        if on <= 0.0 {
+            return 0.0;
+        }
+        // Nur am Fluss: weiter weg liegt sein Spiegel oft über der Aue, ohne dass
+        // dort Wasser stünde.
+        let free = smoothstep(0.9, 1.8, sample2(river[1], n, k).min(1e6));
+        let lowest = sample2(river[0], n, k) + ABOVE_RIVER - free;
+        // Im Bett eines Altarms darf Wasser stehen, sonst nicht neben dem der Sim.
+        let dry = standing[map.cell(k).0] as u8 as f32 + bows[k].bed();
+        let lowest = lowest.max(shore[k] - 4.0 * dry);
+        let lowest = (lowest - surface.ground[k]).min(0.0);
+        (form[k] - on * broad[k]).max(lowest - detail[k]).clamp(-LIMIT, LIMIT)
+    })
 }
 
 /// Die Fläche, auf der die Gelände-Synthese aufbaut, in Welt-Y. Abschrift von
@@ -195,11 +187,9 @@ fn filtered(raw: &[f32], n: usize, cell: f32) -> Vec<f32> {
 
 fn binomial(a: &[f32], n: usize) -> Vec<f32> {
     let at = |i: isize, j: isize| a[j.clamp(0, n as isize - 1) as usize * n + i.clamp(0, n as isize - 1) as usize];
-    (0..n * n)
-        .map(|k| {
-            let (i, j) = ((k % n) as isize, (k / n) as isize);
-            let row = |j: isize| 0.25 * at(i - 1, j) + 0.5 * at(i, j) + 0.25 * at(i + 1, j);
-            0.25 * row(j - 1) + 0.5 * row(j) + 0.25 * row(j + 1)
-        })
-        .collect()
+    par_map(n * n, |k| {
+        let (i, j) = ((k % n) as isize, (k / n) as isize);
+        let row = |j: isize| 0.25 * at(i - 1, j) + 0.5 * at(i, j) + 0.25 * at(i + 1, j);
+        0.25 * row(j - 1) + 0.5 * row(j) + 0.25 * row(j + 1)
+    })
 }

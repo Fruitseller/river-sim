@@ -288,7 +288,7 @@ fn edges(shape: &Shape, f: &AueFields, b: f32) -> (usize, f32, f32) {
     let at = |k: usize| f.time[k][2];
     let on =
         |k: usize| read::from_half(f.form[f.res * f.res + k][3]) > 0.2 && at(k).abs() < 0.6 * texel && at(k) >= 0.0;
-    let lines = super::patches(f.res * f.res, on, |k| map.around(k).filter(|&m| on(m)).collect());
+    let lines = super::patches(f.res * f.res, on, |k, out| out.extend(map.around(k).filter(|&m| on(m))));
     let per_width = b * shape.step / texel;
     let lines: Vec<_> = lines.into_iter().filter(|l| l.len() as f32 >= 0.5 * per_width).collect();
     let height = |k: usize| {

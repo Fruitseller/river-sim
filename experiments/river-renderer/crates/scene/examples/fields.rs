@@ -1,0 +1,46 @@
+//! Zeiten und Prüfsummen von Gerinne und Aue: ein Umbau, der nichts ändern soll, lässt
+//! alle Summen stehen. Sie gelten je Maschine.
+//!
+//! `cargo run --release -p scene --example fields -- <export> [läufe]`
+
+use std::hash::{DefaultHasher, Hasher};
+use std::time::Instant;
+
+use scene::channel::Params;
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let mut args = std::env::args().skip(1);
+    let scene = scene::Scene::load(args.next().ok_or("Aufruf: fields <export> [läufe]")?)?;
+    let runs: usize = args.next().map_or(Ok(5), |v| v.parse())?;
+    let mut times = Vec::new();
+    let mut result = None;
+    for _ in 0..runs.max(1) {
+        let start = Instant::now();
+        result = Some(scene::channel::fields_with_floodplain(&scene, &Params::default())?);
+        times.push(start.elapsed().as_secs_f64() * 1e3);
+    }
+    times.sort_by(f64::total_cmp);
+    println!(
+        "fields_with_floodplain: Median {:.0} ms, kleinste {:.0}, größte {:.0}",
+        times[times.len() / 2],
+        times[0],
+        times[times.len() - 1]
+    );
+    let (water, aue) = result.expect("mindestens ein Lauf");
+    let sum = |name: &str, bytes: &[u8]| {
+        let mut h = DefaultHasher::new();
+        h.write(bytes);
+        println!("{name:8} {:016x}", h.finish());
+    };
+    sum("level", bytemuck::cast_slice(&water.level));
+    sum("channel", bytemuck::cast_slice(&water.channel));
+    sum("flow", bytemuck::cast_slice(&water.flow));
+    sum("quality", bytemuck::cast_slice(&water.quality));
+    sum("coast", bytemuck::cast_slice(&water.coast.data));
+    sum("sim", bytemuck::cast_slice(&water.sim));
+    sum("spray", bytemuck::cast_slice(&water.spray));
+    sum("time", bytemuck::cast_slice(&aue.time));
+    sum("form", bytemuck::cast_slice(&aue.form));
+    sum("chron", bytemuck::cast_slice(&aue.chron));
+    Ok(())
+}
