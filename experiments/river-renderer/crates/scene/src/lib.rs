@@ -46,6 +46,18 @@ impl DType {
         })
     }
 
+    /// Name im Manifest, Umkehrung von `parse`.
+    pub fn name(self) -> &'static str {
+        match self {
+            DType::F32 => "f32",
+            DType::F16 => "f16",
+            DType::U8 => "u8",
+            DType::U16 => "u16",
+            DType::I32 => "i32",
+            DType::U32 => "u32",
+        }
+    }
+
     pub fn size(self) -> usize {
         match self {
             DType::U8 => 1,
@@ -58,7 +70,7 @@ impl DType {
 /// Ein geladener Puffer: Rohbytes plus Form. Zugriff typisiert über
 /// `f32s`/`u32s`/…, die kopieren (Ausrichtung der Rohbytes ist nicht
 /// garantiert, und geladen wird einmal je Szene).
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Buffer {
     pub name: String,
     pub dtype: DType,
@@ -149,7 +161,7 @@ impl Scene {
         let dir = dir.as_ref().to_path_buf();
         let manifest = Manifest::read(&dir.join("manifest.json"))?;
 
-        let mut buffers = BTreeMap::new();
+        let mut buffers = Vec::new();
         for (name, desc) in &manifest.buffers {
             let dtype = DType::parse(&desc.dtype)
                 .ok_or_else(|| SceneError::UnknownDtype { buffer: name.clone(), dtype: desc.dtype.clone() })?;
@@ -159,29 +171,61 @@ impl Scene {
                 path: path.clone(),
                 reason: e.to_string(),
             })?;
-            let expected = desc.shape.iter().product::<usize>() * dtype.size();
-            if bytes.len() != expected {
+            buffers.push(Buffer {
+                name: name.clone(),
+                dtype,
+                shape: desc.shape.clone(),
+                bytes,
+                source: desc.source.clone(),
+                desc: desc.desc.clone(),
+            });
+        }
+        Scene::checked(dir, manifest, buffers)
+    }
+
+    /// Szene aus Puffern im Speicher statt aus einem Ordner, mit denselben Prüfungen
+    /// wie `load`. `dir` und die Dateinamen im Manifest bleiben leer, Meshes gibt es
+    /// keine. Rechnet nichts, kopiert keinen Puffer.
+    pub fn from_parts(world: World, camera: Camera, light: Light, buffers: Vec<Buffer>) -> Result<Scene, SceneError> {
+        let desc = |b: &Buffer| manifest::BufferDesc {
+            file: String::new(),
+            dtype: b.dtype.name().into(),
+            shape: b.shape.clone(),
+            source: b.source.clone(),
+            desc: b.desc.clone(),
+        };
+        let manifest = Manifest {
+            format: FORMAT.into(),
+            version: VERSION,
+            source: serde_json::json!({ "live": true }),
+            world,
+            camera,
+            light,
+            calibration: serde_json::Value::Null,
+            buffers: buffers.iter().map(|b| (b.name.clone(), desc(b))).collect(),
+            meshes: BTreeMap::new(),
+        };
+        Scene::checked(PathBuf::new(), manifest, buffers)
+    }
+
+    /// Alle Prüfungen, gleich woher die Puffer kommen.
+    fn checked(dir: PathBuf, manifest: Manifest, parts: Vec<Buffer>) -> Result<Scene, SceneError> {
+        let mut buffers = BTreeMap::new();
+        for b in parts {
+            let expected = b.len() * b.dtype.size();
+            if b.bytes.len() != expected {
                 return Err(SceneError::SizeMismatch {
-                    buffer: name.clone(),
-                    shape: desc.shape.clone(),
-                    dtype: desc.dtype.clone(),
+                    buffer: b.name,
+                    shape: b.shape,
+                    dtype: b.dtype.name().into(),
                     expected,
-                    found: bytes.len(),
+                    found: b.bytes.len(),
                 });
             }
-            buffers.insert(
-                name.clone(),
-                Buffer {
-                    name: name.clone(),
-                    dtype,
-                    shape: desc.shape.clone(),
-                    bytes,
-                    source: desc.source.clone(),
-                    desc: desc.desc.clone(),
-                },
-            );
+            if let Some(twice) = buffers.insert(b.name.clone(), b) {
+                return Err(SceneError::Invalid { what: twice.name, why: "Puffer doppelt".into() });
+            }
         }
-
         let scene = Scene { dir, manifest, buffers };
         scene.check_grid()?;
         for (name, mesh) in &scene.manifest.meshes {

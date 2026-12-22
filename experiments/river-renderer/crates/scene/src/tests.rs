@@ -4,7 +4,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use crate::{Scene, SceneError, synth};
+use crate::{Camera, Light, Scene, SceneError, synth};
 
 /// Frisches Verzeichnis mit Synth-Szene; wird beim Drop gelöscht.
 struct TempScene(PathBuf);
@@ -53,6 +53,57 @@ fn synth_scene_loads() {
     assert_eq!(scene.buffer("heights").unwrap().f32s().unwrap().len(), 32 * 32);
     let (pos, idx) = scene.mesh("ribbon").unwrap();
     assert!(!pos.is_empty() && idx.len() % 3 == 0);
+}
+
+/// Aus Speicher-Puffern entsteht dieselbe Szene wie aus dem Ordner, nur ohne Meshes.
+#[test]
+fn parts_make_the_same_scene_as_files() {
+    let t = TempScene::new();
+    let disk = Scene::load(t.path()).unwrap();
+    let m = &disk.manifest;
+    let parts = || disk.buffers.values().cloned().collect::<Vec<_>>();
+    let build = |parts| Scene::from_parts(m.world.clone(), m.camera.clone(), m.light.clone(), parts);
+    let live = build(parts()).unwrap();
+    assert_eq!(live.buffers, disk.buffers);
+    let fields = |s: &Scene| crate::channel::fields(s, &crate::channel::Params { res: 256, ..Default::default() });
+    assert_eq!(fields(&live).unwrap().level, fields(&disk).unwrap().level);
+    for (name, desc) in &live.manifest.buffers {
+        let file = &m.buffers[name];
+        assert_eq!((&desc.dtype, &desc.shape, &desc.source), (&file.dtype, &file.shape, &file.source), "{name}");
+    }
+
+    let broken = |change: &dyn Fn(&mut Vec<crate::Buffer>)| {
+        let mut p = parts();
+        change(&mut p);
+        build(p).expect_err("hätte abgelehnt werden müssen")
+    };
+    let heights = |p: &mut Vec<crate::Buffer>| p.iter().position(|b| b.name == "heights").unwrap();
+    let e = broken(&|p| p.retain(|b| b.name != "heights"));
+    assert!(matches!(e, SceneError::MissingBuffer { .. }), "{e}");
+    let e = broken(&|p| {
+        let k = heights(p);
+        p[k].bytes.truncate(8)
+    });
+    assert!(matches!(e, SceneError::SizeMismatch { found: 8, .. }), "{e}");
+    let e = broken(&|p| {
+        let k = heights(p);
+        p[k].shape = vec![16, 64];
+    });
+    assert!(matches!(e, SceneError::Invalid { .. }), "{e}");
+    let e = broken(&|p| p.push(p[0].clone()));
+    assert!(e.to_string().contains("doppelt"), "{e}");
+}
+
+/// Dieselbe Sonne wie der Export (`sun_direction_lighting_gd`), Kamera über der Welt.
+#[test]
+fn live_light_and_camera_are_usable() {
+    let d = Light::godot().sun_direction;
+    assert!((d.iter().map(|v| v * v).sum::<f32>() - 1.0).abs() < 1e-6);
+    assert!((d[1] - 26f32.to_radians().sin()).abs() < 1e-6 && d[0] < 0.0 && d[2] > 0.0, "{d:?}");
+    let t = TempScene::new();
+    let world = Scene::load(t.path()).unwrap().manifest.world;
+    let m = Camera::overview(&world, 3.0).world_from_camera;
+    assert!(m.iter().all(|v| v.is_finite()) && m[13] > 3.0 && m[9] > 0.0, "{m:?}");
 }
 
 #[test]

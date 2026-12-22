@@ -196,7 +196,7 @@ const EMPTY_FIELDS: &[(&str, &str, &[usize])] = &[
 
 /// Kamera → Welt (spaltenweise 4×4) für eine Kamera in `eye`, die auf
 /// `target` blickt; Godot-Konvention: Blick entlang −Z, +Y oben.
-fn look_at(eye: [f32; 3], target: [f32; 3]) -> [f32; 16] {
+pub(crate) fn look_at(eye: [f32; 3], target: [f32; 3]) -> [f32; 16] {
     let sub = |a: [f32; 3], b: [f32; 3]| [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
     let norm = |a: [f32; 3]| {
         let l = (a[0] * a[0] + a[1] * a[1] + a[2] * a[2]).sqrt();

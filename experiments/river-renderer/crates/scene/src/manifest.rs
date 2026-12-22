@@ -95,6 +95,39 @@ impl Light {
     }
 }
 
+impl Light {
+    /// Die feste Welt-Sonne aus `game/scripts/Lighting.gd` (`SUN_*`). Der Renderer
+    /// liest davon nur die Richtung, Farbe und Energie rechnet seine Atmosphäre.
+    pub fn godot() -> Light {
+        let (azimuth, elevation) = ((-50.0f32).to_radians(), 26.0f32.to_radians());
+        Light {
+            sun_direction: [elevation.cos() * azimuth.sin(), elevation.sin(), elevation.cos() * azimuth.cos()],
+            sun_color: vec![1.0, 0.79, 0.56],
+            sun_energy: 2.7,
+            ambient: serde_json::Value::Null,
+        }
+    }
+}
+
+impl Camera {
+    /// Blick von Süden auf die ganze Welt, für Szenen ohne Kamera (live setzt sie das
+    /// Spiel). `ground`: Welt-Y, auf die sie zielt.
+    pub fn overview(world: &World, ground: f32) -> Camera {
+        let d = world.world_size;
+        Camera {
+            world_from_camera: crate::synth::look_at([0.0, ground + 0.55 * d, 0.75 * d], [0.0, ground, 0.0]),
+            fov_y_deg: 50.0,
+            projection: None,
+            near: 0.05,
+            far: 10.0 * d,
+            viewport: [1920, 1080],
+            render_scale: 1.0,
+            quality: String::new(),
+            orbit: serde_json::Value::Null,
+        }
+    }
+}
+
 impl Default for Light {
     fn default() -> Self {
         Light {

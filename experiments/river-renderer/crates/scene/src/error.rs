@@ -36,7 +36,7 @@ impl fmt::Display for SceneError {
                 write!(f, "Puffer {buffer}: unbekannter dtype \"{dtype}\" (f32|f16|u8|u16|i32|u32)")
             }
             SizeMismatch { buffer, shape, dtype, expected, found } => {
-                write!(f, "Puffer {buffer}: Form {shape:?} × {dtype} erwartet {expected} Bytes, Datei hat {found}")
+                write!(f, "Puffer {buffer}: Form {shape:?} × {dtype} erwartet {expected} Bytes, gefunden {found}")
             }
             MissingBuffer { context, buffer } => write!(f, "{context}: Puffer {buffer} fehlt"),
             IndexOutOfRange { mesh, at, index, vertices } => {
