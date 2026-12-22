@@ -19,7 +19,7 @@ struct Instance {
     extra: u32,      // 0–23 wie Plant, 24–31 Nummer
     lean: vec2<u32>, // wind.wgsl: `Stir`
     air: u32,
-    pad: u32,
+    copy: u32,       // Nummer der Laub-Kopie (PLANT_SPLIT)
 }
 
 fn own_view() -> bool {

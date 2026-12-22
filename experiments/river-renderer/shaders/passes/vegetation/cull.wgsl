@@ -293,13 +293,11 @@ fn cs_write(@builtin(global_invocation_id) id: vec3<u32>) {
             for (var j = 0u; j < n; j++) {
                 let i = atomicAdd(&counts[mesh * STEPS + step], 1u);
                 if (i >= arrayLength(&visible)) { break; }
-                // Kleine Drehung abwechselnd nach beiden Seiten: das Laub bleibt an seinen
-                // Ästen. Im goldenen Winkel gedreht stünden sie kahl.
-                let turn = yaw + f32((j + 1u) / 2u) * select(-0.15, 0.15, j % 2u == 1u);
-                let r = pack2x16snorm(vec2<f32>(cos(turn), sin(turn)) * plant_width(p) * 0.5);
+                // Versetzt wird je Blatt im Vertex-Shader: drehte sich die ganze Kopie um den
+                // Stamm, lägen die Blätter auf Ringen.
                 let share = u32(round(clamp(split - f32(j), 0.0, 1.0) / split * 255.0));
-                visible[i] = Instance(p.pos, c.size, r, mesh | (255u << 8u) | (share << 16u) | (p.bits & 0xff000000u),
-                    p.tint, (p.extra & 0xffffffu) | PLANT_SPLIT | select(PLANT_LEAF_COPY, 0u, j == 0u) | (id.x << 24u), stir.lean, stir.air, 0u);
+                visible[i] = Instance(p.pos, c.size, rot, mesh | (255u << 8u) | (share << 16u) | (p.bits & 0xff000000u),
+                    p.tint, (p.extra & 0xffffffu) | PLANT_SPLIT | select(PLANT_LEAF_COPY, 0u, j == 0u) | (id.x << 24u), stir.lean, stir.air, j);
             }
             continue;
         }

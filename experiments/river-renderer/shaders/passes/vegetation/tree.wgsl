@@ -38,8 +38,20 @@ fn vs_main(in: VsIn, @builtin(instance_index) index: u32) -> VsOut {
     let weight = f32((inst.mesh >> 16u) & 255u) / 255.0;
     let leaf = in.color_leaf.a > 0.5;
     let clump = (inst.extra & PLANT_CLUMP) != 0u;
-    let own = h.center.xyz + in.position_ao.xyz * h.extent.xyz;
-    let anchor = h.center.xyz + in.anchor_rank.xyz * h.extent.xyz;
+    var own = h.center.xyz + in.position_ao.xyz * h.extent.xyz;
+    var anchor = h.center.xyz + in.anchor_rank.xyz * h.extent.xyz;
+    var m = octa_decode(in.normal_wind.xy);
+    if (leaf && inst.copy > 0u) {
+        // Kopie: jedes Blatt sitzt ein Stück neben seinem Vorbild und um sich selbst
+        // gedreht, je Kopie anders, über die Zeit fest.
+        let id = vec4<i32>(round(in.anchor_rank * 127.0)) + 128;
+        let r = hash4(id.xy, u32(id.z) * 2048u + u32(id.w) * 8u + inst.copy);
+        let cr = vec2<f32>(cos(3.0 * (r.w - 0.5)), sin(3.0 * (r.w - 0.5)));
+        let d = own - anchor;
+        anchor += (r.xyz - 0.5) * vec3<f32>(0.30, 0.22, 0.30) * h.radius;
+        own = anchor + vec3<f32>(d.x * cr.x + d.z * cr.y, d.y, d.z * cr.x - d.x * cr.y);
+        m = vec3<f32>(m.x * cr.x + m.z * cr.y, m.y, m.z * cr.x - m.x * cr.y);
+    }
 
     // Element: unter dem Laub-Anteil f volle Größe (Fläche ausgeglichen), darüber 0,
     // dazwischen stetig; beim Stufenwechsel zusätzlich nach Gewicht.
@@ -73,7 +85,6 @@ fn vs_main(in: VsIn, @builtin(instance_index) index: u32) -> VsOut {
     let moved_before = sway(inst.lean.y, air.y, bend, phase, reach, frame.time.x - frame.time.y);
     world += moved;
 
-    var m = octa_decode(in.normal_wind.xy);
     var albedo = in.color_leaf.rgb * in.color_leaf.rgb;
     var ao = in.position_ao.w;
     let px = inst.size * h.top * veg_pixels(distance(frame.camera_pos.xyz, inst.pos));
