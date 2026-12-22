@@ -23,12 +23,15 @@
 # durch die Schleuse (`gate.sh`: RR_GATE, RR_WER):
 # Freigabe, Akku, Netzteil, Platz, EIN schwerer Job. Sagt sie „jetzt nicht“ (75),
 # endet das Skript; derselbe Aufruf setzt später fort, fertige Läufe bleiben.
-# FRESH=1 beginnt von vorn. MAX_BLOCKS begrenzt einen Aufruf.
+# FRESH=1 beginnt von vorn. MAX_BLOCKS begrenzt einen Aufruf (1 = zerlegte Reihe,
+# ein Block je Aufruf). Der gemessene Commit steht in `stand.txt`: ein Aufruf mit
+# anderem Stand bricht ab, statt zwei Fassungen in eine Tabelle zu mischen.
 #
 # Vor und nach jedem Block stehen Akku, Netzteil, Energiemodus und freier Platz
-# in `strom.tsv`. Fällt der Akku während eines Blocks oder fehlt das Netzteil,
-# bricht die Messung ab und der Block zählt nicht. Ein Lauf, neben dem ein
-# fremdes Godot/rr/rc lief, wird einmal wiederholt und sonst verworfen.
+# in `strom.tsv`, die letzte Spalte sagt, ob der Block zählt. Fällt der Akku
+# während eines Blocks (schwaches Netzteil), wird nur dieser Block verworfen, der
+# nächste Aufruf holt ihn nach; ohne Netzteil endet der Aufruf. Ein Lauf, neben
+# dem ein fremdes Godot/rr/rc lief, wird einmal wiederholt und sonst verworfen.
 #
 # Umgebung: RR_WER (Name für die Schleuse), GODOT (Pflicht), RR, ROUNDS (3), SECONDS_EACH (6), MAX_BLOCKS (99),
 # CASES ("nah tal diorama fluss"), SIDES ("godot fenster offscreen"), WORLD (1337).
@@ -93,8 +96,11 @@ if [ "$1" = --block ]; then # intern: --block runde fall exports out args…
     round=$2 case=$3 exports=$4 out=$5
     shift 5
     args=("$@")
+    before=$(power) # erst hier: das Warten in der Schleuse gehört nicht zum Block
     block "$round" "$case"
-    exit $?
+    code=$?
+    printf '%s\n%s\n' "$before" "$(power)" >"$out/strom.neu"
+    exit $code
 fi
 
 exports=$(cd "$1" && pwd)
@@ -104,39 +110,47 @@ shift 2
 args=("$@")
 . "$root/scripts/gate.sh"
 if [ "${FRESH:-0}" = 1 ]; then rm -f "$out"/lauf-*.json "$out/strom.tsv"; fi
+state="$(git -C "$root" rev-parse --short HEAD)$(git -C "$root" diff --quiet HEAD -- "$root" || echo +) ${args[*]-}"
+if ls "$out"/lauf-*.json >/dev/null 2>&1 && [ "$(cat "$out/stand.txt" 2>/dev/null)" != "$state" ]; then
+    echo "Andere Fassung als bisher in $out ($(cat "$out/stand.txt" 2>/dev/null) gegen $state): FRESH=1 oder neuer Ordner." >&2
+    exit 1
+fi
+echo "$state" >"$out/stand.txt"
 [ -f "$out/strom.tsv" ] ||
-    printf 'block\takku_vor\tnetz_vor\tmodus_vor\tfrei_vor\takku_nach\tnetz_nach\tmodus_nach\tfrei_nach\n' >"$out/strom.tsv"
+    printf 'block\takku_vor\tnetz_vor\tmodus_vor\tfrei_vor\takku_nach\tnetz_nach\tmodus_nach\tfrei_nach\tgilt\n' >"$out/strom.tsv"
 for case in "${cases[@]}"; do # nur Rechnen auf der CPU, Bruchteile einer Sekunde
     if [ "$case" = fluss ]; then set -- "$exports/$world-nah" --path fluss; else set -- "$exports/$world-$case" --path kamera; fi
     "$rr" path "$@" --resolved "$out/orbits-$case.json" || exit 1
 done
 
-# Es bleiben nur Lauf-JSON, strom.tsv und tabelle.md.
-trap 'rm -f "$out"/orbits-*.json "$out"/lauf-*.neu "$out"/lauf-*.log "$out/letzter-lauf.log"' EXIT
-open=0 blocks=0
+# Es bleiben nur Lauf-JSON, stand.txt, strom.tsv und tabelle.md.
+trap 'rm -f "$out"/orbits-*.json "$out"/lauf-*.neu "$out"/lauf-*.log "$out/letzter-lauf.log" "$out/strom.neu"' EXIT
+open=0 closed=0 blocks=0
 for round in $(seq 1 "${ROUNDS:-3}"); do
     for case in "${cases[@]}"; do
         missing=0
         for side in ${SIDES:-godot fenster offscreen}; do [ -s "$out/lauf-$round-$case-$side.json" ] || missing=1; done
         [ $missing = 1 ] || continue
-        if [ $open = 1 ] || [ $blocks -ge "${MAX_BLOCKS:-99}" ]; then open=1; continue; fi
-        before=$(power)
+        if [ $closed = 1 ] || [ $blocks -ge "${MAX_BLOCKS:-99}" ]; then open=1; continue; fi
         RR_MAX_SECONDS=${RR_MAX_SECONDS:-420} heavy 0.1 bash "$root/scripts/bench-ab.sh" --block "$round" "$case" "$exports" "$out" ${args[@]+"${args[@]}"}
         code=$?
-        after=$(power)
         if [ $code = 75 ]; then
             echo "Schleuse zu: später mit demselben Aufruf fortsetzen."
-            open=1
+            open=1 closed=1
             continue
         fi
         [ $code = 0 ] || { echo "Block $round $case: Fehler $code" >&2; exit 1; }
-        printf '%s\t%s\t%s\n' "$round-$case" "$before" "$after" >>"$out/strom.tsv"
+        { IFS= read -r before; IFS= read -r after; } <"$out/strom.neu"
         blocks=$((blocks + 1))
+        valid=ja
         if [ "${after%%$'\t'*}" -lt "${before%%$'\t'*}" ] || [[ $after != *$'\t'ja$'\t'* ]]; then
-            echo "Akku fällt oder kein Netzteil ($before → $after): Block verworfen, Abbruch." >&2
+            valid=nein
+            open=1
             rm -f "$out/lauf-$round-$case-"*.json
-            exit 1
+            echo "Block $round $case verworfen, Akku fällt oder kein Netzteil ($before → $after)." >&2
         fi
+        printf '%s\t%s\t%s\t%s\n' "$round-$case" "$before" "$after" $valid >>"$out/strom.tsv"
+        [[ $after = *$'\t'ja$'\t'* ]] || exit 1
     done
 done
 [ $open = 1 ] && echo "UNVOLLSTÄNDIG, Zwischenstand:"

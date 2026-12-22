@@ -23,11 +23,12 @@ def power(folder):
         rows = [line.rstrip("\n").split("\t") for line in f][1:]
     if not rows:
         return
+    dropped = sum(r[-1] == "nein" for r in rows)
     charge = [int(r[k]) for r in rows for k in (1, 5) if r[k]]
     mains = all(r[2] == "ja" and r[6] == "ja" for r in rows)
     names = {"0": "automatisch", "1": "STROMSPAREND", "2": "hohe Leistung"}
     modes = sorted({names.get(r[k], "unbekannt") for r in rows for k in (3, 7)})
-    print(f"\nStrom über {len(rows)} Blöcke: Akku {min(charge)}–{max(charge)} %, "
+    print(f"\nStrom über {len(rows)} Blöcke, davon {dropped} verworfen: Akku {min(charge)}–{max(charge)} %, "
           f"Netzteil {'durchgehend' if mains else 'NICHT durchgehend'}, "
           f"Energiemodus {', '.join(modes)}.")
 
