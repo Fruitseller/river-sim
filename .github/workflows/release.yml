@@ -35,6 +35,8 @@ permissions:
 env:
   TAG: ${{ github.event.release.tag_name || inputs.tag }}
   CARGO_TERM_COLOR: always
+  # Wie in rust-sim.yml, nur zusammen und in beiden Dateien anheben.
+  RUST_VERSION: "1.100.1"
 
 jobs:
   macos-arm64:
@@ -54,13 +56,13 @@ jobs:
         with:
           ref: ${{ env.TAG }}
 
-      # Rust: der Workspace hat keine rust-toolchain-Datei; Edition 2024 und
-      # `rust-version` (lithos: 1.88) verlangen ein aktuelles stabiles Rust.
+      # Feste Version statt `stable`: zwei Läufe für denselben Tag sollen mit demselben
+      # Compiler bauen, und zwar mit dem, den `rust-sim` prüft.
       # rustup ist auf dem Runner vorinstalliert; keine Fremd-Action nötig.
-      - name: Rust-Toolchain (stable, aarch64-apple-darwin)
+      - name: Rust-Toolchain (aarch64-apple-darwin)
         run: |
-          rustup toolchain install stable --profile minimal
-          rustup default stable
+          rustup toolchain install "$RUST_VERSION" --profile minimal
+          rustup default "$RUST_VERSION"
           rustc --version
           cargo --version
           test "$(rustc -vV | sed -n 's/^host: //p')" = aarch64-apple-darwin

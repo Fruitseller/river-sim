@@ -38,6 +38,7 @@ env:
   # Wie in ci.yml, nur zusammen und in beiden Dateien anheben.
   SWIFT_VERSION: "6.3.3"
   SWIFT_SHA256: "2c3ad7ad74ab7249d42f172ee3b40bc8a729893010b4a3384ba26f3c61e35008"
+  # Wie in release.yml, nur zusammen und in beiden Dateien anheben.
   RUST_VERSION: "1.100.1"
 
 jobs:
