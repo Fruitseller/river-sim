@@ -159,14 +159,18 @@ impl Script {
     /// Zeitraffer mit 60 J./s über `seconds`: Stände entstehen und gleiten fast durchgehend.
     /// Alle 1000 Jahre springen dazu die Flussläufe der Sim.
     pub fn lapse(seconds: f32, judge: bool) -> Script {
-        let part =
-            |name: &str, act| Phase { judged: Some(0), table: true, ..phase(name, act, Until::After(0.5 * seconds)) };
+        let part = |name: &str, act, shot| Phase {
+            judged: Some(0),
+            table: true,
+            shot: Some(shot),
+            ..phase(name, act, Until::After(0.5 * seconds))
+        };
         let phases = vec![
             phase("Laden", Act::Nothing, Until::Ready),
             phase("Start", Act::View(1), Until::After(2.0)),
             phase("Anlauf", Act::Run, Until::After(3.0)),
-            part("Zeitraffer steht", Act::Nothing),
-            part("Zeitraffer fährt", Act::Drive),
+            part("Zeitraffer steht", Act::Nothing, "01-steht"),
+            part("Zeitraffer fährt", Act::Drive, "02-faehrt"),
             phase("letztes Detail", Act::Pause, Until::Settled),
         ];
         Script { judge, longest: 50.0, ..Script::new(phases) }
