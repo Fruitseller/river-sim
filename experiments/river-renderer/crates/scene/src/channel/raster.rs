@@ -1,6 +1,8 @@
 //! Gerinne, Seen und Küste in Raster schreiben. Kacheln laufen parallel über
 //! disjunkte Bereiche, das Ergebnis hängt nicht von der Aufteilung ab.
 
+use std::ops::Range;
+
 use super::march::{contour_seeds, march, signed_distance};
 use super::quality::Quality;
 use super::section::{self, bounds};
@@ -8,7 +10,7 @@ use super::spray::{self, Emitter};
 use super::station::Station;
 use super::still::{Pond, StillWater};
 use super::tiles::{self, SimTile};
-use super::{Input, Params, lerp, noise, smoothstep};
+use super::{Input, Params, lerp, smoothstep};
 
 /// Kein Wasser: weit unter jedem Gelände.
 pub const NO_WATER: f32 = -100.0;
@@ -96,6 +98,8 @@ const EMPTY: Acc = Acc {
 };
 
 const TILE: usize = 128;
+/// Kante der Blöcke einer Kachel, die auf Stillwasser geprüft werden (Texel).
+const BLOCK: usize = 16;
 /// Tiefste fließende Wassersäule (Kolk im engen Bogen).
 const COLUMN_MAX: f32 = 0.34;
 
@@ -119,17 +123,17 @@ impl Ground {
     }
 }
 
-/// `ground` gehört zu den Höhen von `input`.
+/// `ground` gehört zu den Höhen von `input`, `still` zu seinem Wasser.
 pub(super) fn rasterize(
     input: &Input,
     quality: &Quality,
     rivers: &[Vec<Station>],
     params: &Params,
     ground: Ground,
+    still: StillWater,
 ) -> WaterFields {
     let res = params.res;
     let Ground { closed, coast } = ground;
-    let still = StillWater::new(input);
     let edge = input.n as f32 * input.cell;
     let texel = edge / res as f32;
     let corner = [input.origin[0] - 0.5 * input.cell, input.origin[1] - 0.5 * input.cell];
@@ -152,86 +156,79 @@ pub(super) fn rasterize(
         }
     }
 
-    // `acc` und `best` sind Arbeitspuffer eines Fadens, ein Eintrag je Texel der Kachel.
-    let tile = |t: usize, acc: &mut Vec<Acc>, best: &mut Vec<(f32, u32, f32)>| {
-        let (ti, tj) = (t % tiles, t / tiles);
-        let at = |i: usize, j: usize| [corner[0] + (i as f32 + 0.5) * texel, corner[1] + (j as f32 + 0.5) * texel];
+    let centre = |c: usize, i: usize| corner[c] + (i as f32 + 0.5) * texel;
+    // Zellen, aus denen `still` die Texel ab `from` liest.
+    let cells = |c: usize, from: usize, count: usize| {
+        let cell = |i: usize| (centre(c, i) - input.origin[c]) / input.cell;
+        let (a, b) = (cell(from).floor() - 1.0, cell(from + count).ceil() + 2.0);
+        (a.max(0.0) as usize)..(b as usize).min(input.n)
+    };
+    // Spiegel einer Kachel ohne Lauf, auf der er überall derselbe ist: Dann ist sie schon fertig.
+    let plain = |t: usize| {
+        let around = || [cells(0, t % tiles * TILE, TILE), cells(1, t / tiles * TILE, TILE)];
+        bins[t].is_empty().then(|| still.everywhere(input, around())).flatten()
+    };
+    let tile = |t: usize, Scratch { acc, near }: &mut Scratch| {
+        let first = [t % tiles * TILE, t / tiles * TILE];
+        let [xs, ys]: [[f32; TILE]; 2] = [0, 1].map(|c| std::array::from_fn(|i| centre(c, first[c] + i)));
+        let at = |q: usize| [xs[q % TILE], ys[q / TILE]];
+        let cell = |p: [f32; 2]| [0, 1].map(|c| (p[c] - input.origin[c]) / input.cell);
         acc.clear();
-        if bins[t].is_empty() {
-            let cells = |c: usize, i: usize| {
-                let cell = |t: usize| (corner[c] + (t as f32 + 0.5) * texel - input.origin[c]) / input.cell;
-                let (a, b) = (cell(i * TILE).floor() - 1.0, cell((i + 1) * TILE).ceil() + 2.0);
-                (a.max(0.0) as usize)..(b as usize).min(input.n)
-            };
-            if let Some(level) = still.everywhere(input, [cells(0, ti), cells(1, tj)]) {
-                acc.resize(TILE * TILE, Acc { level, ..EMPTY });
-                return;
+        acc.resize(TILE * TILE, EMPTY);
+        for block in 0..(TILE / BLOCK).pow(2) {
+            let from = [block % (TILE / BLOCK) * BLOCK, block / (TILE / BLOCK) * BLOCK];
+            let around = [0, 1].map(|c| cells(c, first[c] + from[c], BLOCK));
+            if still.everywhere(input, around) == Some(NO_WATER) {
+                continue;
+            }
+            for q in (0..BLOCK * BLOCK).map(|b| (from[1] + b / BLOCK) * TILE + from[0] + b % BLOCK) {
+                let (s, c) = (still.at(input, at(q)), cell(at(q)));
+                let highest = s.pond.map_or(s.level, |p| s.level.max(p.level));
+                let standing = highest > input.sample(&input.h, c[0], c[1]) + 0.006;
+                acc[q] = Acc { level: s.level, standing, pond: s.pond, ..EMPTY };
             }
         }
-        acc.extend((0..TILE * TILE).map(|q| {
-            let p = at(ti * TILE + q % TILE, tj * TILE + q / TILE);
-            let s = still.at(input, p);
-            let c = [(p[0] - input.origin[0]) / input.cell, (p[1] - input.origin[1]) / input.cell];
-            let highest = s.pond.map_or(s.level, |p| s.level.max(p.level));
-            let standing = highest > input.sample(&input.h, c[0], c[1]) + 0.006;
-            Acc { level: s.level, standing, pond: s.pond, ..EMPTY }
-        }));
-        best.resize(TILE * TILE, (f32::MAX, 0, 0.0));
         for run in bins[t].chunk_by(|a, b| a.0 == b.0) {
             let river = &rivers[run[0].0 as usize];
-            best.fill((f32::MAX, 0, 0.0));
+            let pair = |k: u32| [&river[k as usize], &river[k as usize + 1]];
+            near.clear();
+            // Weiter weg prägt kein Abschnitt dieses Laufs noch etwas.
+            let widest = run.iter().map(|&(_, k)| section::reach_within(pair(k))).fold(0.0, f32::max);
             for &(_, k) in run {
-                let (a, b) = (&river[k as usize], &river[k as usize + 1]);
+                let [a, b] = pair(k);
                 let far = section::reach(a).max(section::reach(b));
-                let d = [b.pos[0] - a.pos[0], b.pos[1] - a.pos[1]];
-                let len2 = (d[0] * d[0] + d[1] * d[1]).max(1e-12);
-                let range = |c: usize, tile: usize| {
-                    let lo = (a.pos[c].min(b.pos[c]) - far - corner[c]) / texel - (tile * TILE) as f32;
-                    let hi = (a.pos[c].max(b.pos[c]) + far - corner[c]) / texel - (tile * TILE) as f32;
+                let range = |c: usize| {
+                    let texel = |p: f32| (p - corner[c]) / texel - first[c] as f32;
+                    let (lo, hi) = (texel(a.pos[c].min(b.pos[c]) - far), texel(a.pos[c].max(b.pos[c]) + far));
                     (lo.max(0.0) as usize)..(hi.max(0.0).ceil() as usize).min(TILE)
                 };
-                for j in range(1, tj) {
-                    for i in range(0, ti) {
-                        let p = at(ti * TILE + i, tj * TILE + j);
-                        let v = [p[0] - a.pos[0], p[1] - a.pos[1]];
-                        let u = (v[0] * d[0] + v[1] * d[1]) / len2;
-                        // Vor der Quelle und hinter dem Ende hört ein Gerinne auf, eine
-                        // runde Kappe schnitte Dellen in den Hang. Altwasser endet rund.
-                        let beyond = (k == 0 && u < 0.0) || (k as usize + 2 == river.len() && u > 1.0);
-                        if beyond && a.speed > 0.0 {
-                            continue;
-                        }
-                        let u = u.clamp(0.0, 1.0);
-                        let e = [v[0] - u * d[0], v[1] - u * d[1]];
-                        let dd = e[0] * e[0] + e[1] * e[1];
-                        let slot = &mut best[j * TILE + i];
-                        if dd < slot.0 {
-                            *slot = (dd, k, u);
-                        }
-                    }
-                }
+                // Vor der Quelle und hinter dem Ende hört ein Gerinne auf, eine runde Kappe
+                // schnitte Dellen in den Hang. Altwasser endet rund.
+                let ends = [k == 0, k as usize + 2 == river.len()].map(|end| end && a.speed > 0.0);
+                near.segment(k, [a.pos, b.pos], ends, [range(0), range(1)], [&xs, &ys], widest);
             }
-            for (q, &(dd, k, u)) in best.iter().enumerate() {
+            for q in near.found() {
+                let (dd, k, u) = (near.dd[q], near.k[q], near.u[q]);
                 if dd == f32::MAX {
                     continue;
                 }
-                let st = between(&river[k as usize], &river[k as usize + 1], u);
-                let p = at(ti * TILE + q % TILE, tj * TILE + q / TILE);
+                let [a, b] = pair(k);
+                let (st, p) = (between(a, b, u), at(q));
                 let e = [p[0] - st.pos[0], p[1] - st.pos[1]];
                 let n = dd.sqrt() * (-st.tan[1] * e[0] + st.tan[0] * e[1]).signum();
-                if n.abs() < section::reach(&st) {
-                    let c = [(p[0] - input.origin[0]) / input.cell, (p[1] - input.origin[1]) / input.cell];
-                    acc[q].add(&st, n, input.sample(&closed, c[0], c[1]));
+                let levee = section::levee_reach(&st);
+                if n.abs() < section::reach_beside(&st, levee) {
+                    let c = cell(p);
+                    acc[q].add(&st, n, levee, input.sample(&closed, c[0], c[1]));
                 }
             }
         }
         for (q, a) in acc.iter_mut().enumerate() {
-            let p = at(ti * TILE + q % TILE, tj * TILE + q / TILE);
             // Blöcke in Schnellen: Hindernisse für Wasser und Auge zugleich.
             if a.weight > 0.0 && a.shore < 0.04 && a.sum[5] / a.weight > 0.13 && params.boulders > 0.0 {
                 // Nicht im Prallhang: dort steht die Wand selbst.
                 let clear = 1.0 - smoothstep(0.25, 0.5, a.sum[0] / a.weight);
-                let top = section::boulder(p, params.boulders * clear * (a.sum[4] / a.weight).min(1.0));
+                let top = section::boulder(at(q), params.boulders * clear * (a.sum[4] / a.weight).min(1.0));
                 let rock = a.sum[6] / a.weight + top - 2.0 * a.shore.max(0.0);
                 a.hi = a.hi.max(rock);
                 a.lo = a.lo.max(rock.min(a.hi));
@@ -254,6 +251,27 @@ pub(super) fn rasterize(
     };
     let mut simulated = vec![false; res * res];
     let mut flow = vec![[0.0f32; 4]; half * half];
+    // Wo kein Lauf hinreicht: kein Einschnitt, das Ufer fern.
+    let nothing = [NO_CUT, EMPTY.shore, 0.0, 0.0].map(half_bits);
+    let calm = [0.0, 0.0, 0.0, EMPTY.half()];
+    // Fracht, Gletschermilch und Huminstoffe der Zellen an einem Texel.
+    let stuff = |x: usize, y: usize| {
+        let c = [centre(0, x), centre(1, y)];
+        quality.at(input, (c[0] - input.origin[0]) / input.cell, (c[1] - input.origin[1]) / input.cell)
+    };
+    let byte = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
+    let write_plain = |t: usize, level: f32, b: &mut Part| {
+        b.level.iter_mut().for_each(|row| row.fill([level, EMPTY.lo]));
+        b.channel.iter_mut().for_each(|row| row.fill(nothing));
+        b.flow.iter_mut().for_each(|row| row.fill(calm));
+        b.flow_bits.iter_mut().for_each(|row| row.fill(calm.map(half_bits)));
+        for (j, row) in b.quality.iter_mut().enumerate() {
+            for (i, out) in row.iter_mut().enumerate() {
+                let [silt, milk, humus] = stuff(t % tiles * TILE + 2 * i, t / tiles * TILE + 2 * j).map(byte);
+                *out = [silt, milk, humus, 0];
+            }
+        }
+    };
     // Jeder Texel wird sofort zu seiner Ausgabe: alle `Acc` zusammen wären 1,6 GB.
     let write = |t: usize, acc: &[Acc], b: &mut Part| {
         let (ti, tj) = (t % tiles, t / tiles);
@@ -261,6 +279,17 @@ pub(super) fn rasterize(
             let (i, j) = (q % TILE, q / TILE);
             let (x, y) = (ti * TILE + i, tj * TILE + j);
             if x >= res || y >= res {
+                continue;
+            }
+            if a.weight == 0.0 && a.pond.is_none() {
+                b.level[j][i] = [a.level, EMPTY.lo];
+                b.channel[j][i] = nothing;
+                if x % 2 == 0 && y % 2 == 0 {
+                    let [silt, milk, humus] = stuff(x, y).map(byte);
+                    b.quality[j / 2][i / 2] = [silt, milk, humus, 0];
+                    b.flow[j / 2][i / 2] = calm;
+                    b.flow_bits[j / 2][i / 2] = calm.map(half_bits);
+                }
                 continue;
             }
             let w = a.weight.max(1e-20);
@@ -313,20 +342,19 @@ pub(super) fn rasterize(
             let moving = (a.sum[2] / w).hypot(a.sum[3] / w) > 0.01;
             b.simulated[j][i] = a.weight > 0.0 && a.shore < 0.06 && a.sum[5] / w > 0.065 && moving;
             if x % 2 == 0 && y % 2 == 0 && x / 2 < half && y / 2 < half {
-                let p = [corner[0] + (x as f32 + 0.5) * texel, corner[1] + (y as f32 + 0.5) * texel];
-                let c = [(p[0] - input.origin[0]) / input.cell, (p[1] - input.origin[1]) / input.cell];
                 // Abseits der Läufe (Seen) gilt das Feld der Zellen.
                 let near = smoothstep(0.25, 0.0, a.shore);
-                let cells = quality.at(input, c[0], c[1]);
+                let cells = stuff(x, y);
                 let mut q: [f32; 4] =
                     std::array::from_fn(|i| if i < 3 { lerp(cells[i], a.sum[7 + i] / w, near) } else { 0.0 });
                 q[3] = a.sum[10] / w * near;
                 if a.pond.is_some() {
                     q[2] = q[2].max(0.6 * (1.0 - near)); // Laub und Algen
                 }
-                b.quality[j / 2][i / 2] = q.map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u8);
+                b.quality[j / 2][i / 2] = q.map(byte);
                 let v = [a.sum[2] / w, a.sum[3] / w, (a.sum[4] / w).min(1.0), a.half()];
                 b.flow[j / 2][i / 2] = v;
+                b.flow_bits[j / 2][i / 2] = v.map(half_bits);
             }
         }
     };
@@ -335,6 +363,9 @@ pub(super) fn rasterize(
     let mut quality = split(&mut out.quality, half, TILE / 2).into_iter();
     let mut marks = split(&mut simulated, res, TILE).into_iter();
     let mut speeds = split(&mut flow, half, TILE / 2).into_iter();
+    // Die feinste Stufe entsteht mit den Kacheln, die gröberen danach.
+    out.flow.resize(half * half, [0; 4]);
+    let mut bits = split(&mut out.flow, half, TILE / 2).into_iter();
     let jobs = (0..tiles * tiles).map(|t| {
         let part = Part {
             level: level.next().unwrap_or_default(),
@@ -342,26 +373,26 @@ pub(super) fn rasterize(
             quality: quality.next().unwrap_or_default(),
             simulated: marks.next().unwrap_or_default(),
             flow: speeds.next().unwrap_or_default(),
+            flow_bits: bits.next().unwrap_or_default(),
         };
         (t, part)
     });
-    let buffers = || (Vec::new(), Vec::new());
-    parallel(jobs.collect(), buffers, |(acc, best), (t, mut part)| {
-        tile(t, acc, best);
-        write(t, acc, &mut part);
+    // Die längsten zuerst, sonst wartet am Ende alles auf eine.
+    let mut jobs: Vec<_> = jobs.collect();
+    jobs.sort_by_key(|(t, _)| std::cmp::Reverse(bins[*t].len()));
+    parallel(jobs, Scratch::default, |scratch, (t, mut part)| match plain(t) {
+        Some(level) => write_plain(t, level, &mut part),
+        None => {
+            tile(t, scratch);
+            write(t, &scratch.acc, &mut part);
+        }
     });
     out.sim = tiles::build(res, &simulated, &out.level, |i, j| {
         let p = [(i as f32 + 0.5) * texel / input.cell - 0.5, (j as f32 + 0.5) * texel / input.cell - 0.5];
         out.coast.distance(p[0], p[1])
     });
     let mut size = half;
-    loop {
-        let from = out.flow.len();
-        out.flow.resize(from + size * size, [0; 4]);
-        by_rows(&mut out.flow[from..], size, |k| flow[k].map(half_bits));
-        if size == 1 {
-            return out;
-        }
+    while size > 1 {
         size /= 2;
         let mut coarse = vec![[0.0f32; 4]; size * size];
         by_rows(&mut coarse, size, |k| {
@@ -371,6 +402,114 @@ pub(super) fn rasterize(
             })
         });
         flow = coarse;
+        let from = out.flow.len();
+        out.flow.resize(from + size * size, [0; 4]);
+        by_rows(&mut out.flow[from..], size, |k| flow[k].map(half_bits));
+    }
+    out
+}
+
+/// Arbeitspuffer eines Fadens, ein Eintrag je Texel der Kachel.
+#[derive(Default)]
+struct Scratch {
+    acc: Vec<Acc>,
+    near: Near,
+}
+
+/// So viele Texel rechnet die Suche auf einmal.
+const LANES: usize = 8;
+
+/// Der nächste Abschnitt eines Laufs je Texel. Drei Felder statt eines Tupels und innen Schleifen
+/// fester Länge ohne Sprünge: Nur so bündelt der Übersetzer die Texel (halbe Zeit je Texel).
+#[derive(Default)]
+struct Near {
+    /// Abstand im Quadrat (Welt), `MAX` wo keiner hinreicht.
+    dd: Vec<f32>,
+    /// Nummer des Abschnitts und Lage darin 0…1.
+    k: Vec<u32>,
+    u: Vec<f32>,
+    /// Texel, an denen etwas stehen kann, von und bis: Spalten, Zeilen.
+    range: [[usize; 2]; 2],
+}
+
+impl Near {
+    fn clear(&mut self) {
+        self.dd.clear();
+        self.dd.resize(TILE * TILE, f32::MAX);
+        self.k.resize(TILE * TILE, 0);
+        self.u.resize(TILE * TILE, 0.0);
+        self.range = [[TILE, 0]; 2];
+    }
+
+    /// Prüft den Abschnitt `k` von `a` nach `b` an den Texeln `columns` × `rows`, soweit sie nicht
+    /// weiter als `widest` von ihm liegen. `ends`: Er hört an diesem Ende auf.
+    fn segment(
+        &mut self,
+        k: u32,
+        [a, b]: [[f32; 2]; 2],
+        ends: [bool; 2],
+        [columns, rows]: [Range<usize>; 2],
+        [xs, ys]: [&[f32; TILE]; 2],
+        widest: f32,
+    ) {
+        if columns.is_empty() || rows.is_empty() {
+            return;
+        }
+        for (own, new) in self.range.iter_mut().zip([&columns, &rows]) {
+            *own = [own[0].min(new.start), own[1].max(new.end)];
+        }
+        let d = [b[0] - a[0], b[1] - a[1]];
+        let len2 = (d[0] * d[0] + d[1] * d[1]).max(1e-12);
+        let from = if ends[0] { 0.0 } else { f32::MIN };
+        let to = if ends[1] { 1.0 } else { f32::MAX };
+        let texel = xs[1] - xs[0];
+        for j in rows {
+            let y = ys[j];
+            // Spalten, die in dieser Zeile nahe genug sind, einen Texel zu viel je Seite.
+            let beside = (a[1].min(b[1]) - y).max(y - a[1].max(b[1])).max(0.0);
+            let across = (widest * widest - beside * beside).max(0.0).sqrt();
+            let column = |x: f32| (x - xs[0]) / texel;
+            let first = ((column(a[0].min(b[0]) - across) - 1.0).max(0.0) as usize).max(columns.start);
+            let last = ((column(a[0].max(b[0]) + across) + 2.0).max(0.0) as usize).min(columns.end);
+            if beside > widest || first >= last {
+                continue;
+            }
+            let row = j * TILE..(j + 1) * TILE;
+            let xs = xs.as_chunks::<LANES>().0;
+            let dds = self.dd[row.clone()].as_chunks_mut::<LANES>().0;
+            let ks = self.k[row.clone()].as_chunks_mut::<LANES>().0;
+            let us = self.u[row].as_chunks_mut::<LANES>().0;
+            for c in first / LANES..last.div_ceil(LANES) {
+                let (x, dd, near, along) = (&xs[c], &mut dds[c], &mut ks[c], &mut us[c]);
+                let (mut far, mut at) = ([0.0f32; LANES], [0.0f32; LANES]);
+                for l in 0..LANES {
+                    let v = [x[l] - a[0], y - a[1]];
+                    let u = (v[0] * d[0] + v[1] * d[1]) / len2;
+                    let t = if u < 0.0 { 0.0 } else { u };
+                    let t = if t > 1.0 { 1.0 } else { t };
+                    let e = [v[0] - t * d[0], v[1] - t * d[1]];
+                    let square = e[0] * e[0] + e[1] * e[1];
+                    let square = if u < from { f32::MAX } else { square };
+                    far[l] = if u > to { f32::MAX } else { square };
+                    at[l] = t;
+                }
+                let within = |i: usize| i.saturating_sub(c * LANES).min(LANES);
+                far[..within(first)].fill(f32::MAX);
+                far[within(last)..].fill(f32::MAX);
+                for l in 0..LANES {
+                    let closer = far[l] < dd[l];
+                    near[l] = if closer { k } else { near[l] };
+                    along[l] = if closer { at[l] } else { along[l] };
+                    dd[l] = if closer { far[l] } else { dd[l] };
+                }
+            }
+        }
+    }
+
+    /// Texel, an denen ein Abschnitt gefunden sein kann.
+    fn found(&self) -> impl Iterator<Item = usize> + use<> {
+        let [columns, rows] = self.range.map(|[from, to]| from..to);
+        rows.flat_map(move |j| columns.clone().map(move |i| j * TILE + i))
     }
 }
 
@@ -381,6 +520,7 @@ struct Part<'a> {
     quality: Vec<&'a mut [[u8; 4]]>,
     simulated: Vec<&'a mut [bool]>,
     flow: Vec<&'a mut [[f32; 4]]>,
+    flow_bits: Vec<&'a mut [[u16; 4]]>,
 }
 
 /// Zerlegt ein quadratisches Raster in Kacheln, zeilenweise geordnet.
@@ -449,8 +589,9 @@ impl Acc {
     /// `closed`: Aue ohne schmale Gräben. Die Rinne der Sim liegt oft ein, zwei
     /// Zellen neben der Mittellinie und bliebe als trockener Doppelgraben stehen;
     /// an größeren Flüssen wird sie aufgefüllt.
-    fn add(&mut self, st: &Station, n: f32, closed: f32) {
-        let b = bounds(st, n);
+    /// `levee`: `section::levee_reach(st)`.
+    fn add(&mut self, st: &Station, n: f32, levee: f32, closed: f32) {
+        let b = bounds(st, n, levee);
         // Altwasser kommt nach den Flüssen dran und lässt ihre Dämme stehen: trüge sein flaches
         // Ufer einen ab, stünde dort das Wasser des Nachbarn frei.
         // Dasselbe gilt für ein Bett ohne Wasser: seine Rinne wäre schmaler als ein Texel und stünde
@@ -473,35 +614,39 @@ impl Acc {
             // groben Raster der Sim ist die alte Rinne nur eine Kette tiefer Zellen.
             let bed = (st.bar[0].max(st.bar[1]) - 4.0 * width).max(0.0);
             let size = smoothstep(0.03, 0.09, width + bed) * (1.0 - smoothstep(0.35, 0.8, st.slope));
-            let past = (b.shore - section::levee_reach(st) - bed).max(0.0);
+            let past = (b.shore - levee - bed).max(0.0);
             self.lo = self.lo.max(closed - 0.01 - 1.5 * past * past - 4.0 * (1.0 - size * bank));
         }
         self.shore = self.shore.min(b.shore);
         let w = (-b.shore.max(-0.3) / 0.04).max(-60.0).exp() * st.discharge.sqrt();
         // Stromstrich über dem Thalweg (Manning: u ∝ h^(2/3)), im Bogen an der
         // Oberfläche nach außen; am Ufer bleibt das Wasser fast stehen.
-        let u = st.speed * lerp(0.22, 1.0, b.share.max(0.0).powf(2.0 / 3.0));
+        let deep = if b.share > 0.0 { b.share.powf(2.0 / 3.0) } else { 0.0 };
+        let u = st.speed * lerp(0.22, 1.0, deep);
         let out = 0.14 * st.bend * u;
         let v = [st.tan[0] * u - st.tan[1] * out, st.tan[1] * u + st.tan[0] * out];
         // Weißwasser: Schießen (Froude), Schwellen unter schnellem Wasser und der
         // Anprall am Prallhang.
         // Riffel brechen in Bändern quer zum Lauf, die über die Breite zerreißen;
         // die Fahnen stromab zieht die Simulation daraus.
-        let torn = noise(st.s / 0.17 + 0.5 * n, n / 0.42, 81) * 0.65 + noise(st.s / 0.12, n / 0.20, 82) * 0.35;
-        let riffle = 0.95
-            * lerp(0.10, 1.0, smoothstep(-0.05, 0.40, torn))
-            * st.riffle.max(0.0)
+        let (fast, broad) = (smoothstep(0.10, 0.36, st.speed), smoothstep(0.10, 0.4, st.half[0] + st.half[1]));
+        let riffle = if st.riffle > 0.0 && fast > 0.0 && broad > 0.0 {
+            let [a, b] = section::noises([st.s / 0.17 + 0.5 * n, st.s / 0.12], [n / 0.42, n / 0.20], [81, 82]);
+            let torn = a * 0.65 + b * 0.35;
             // Im Tiefland kräuselt eine Schwelle das Wasser nur, weiß wird sie erst im Gefälle.
-            * lerp(0.30, 1.0, smoothstep(0.05, 0.18, st.slope))
-            * smoothstep(0.10, 0.36, st.speed)
-            * smoothstep(0.10, 0.4, st.half[0] + st.half[1]);
+            let steep = lerp(0.30, 1.0, smoothstep(0.05, 0.18, st.slope));
+            0.95 * lerp(0.10, 1.0, smoothstep(-0.05, 0.40, torn)) * st.riffle * steep * fast * broad
+        } else {
+            0.0
+        };
         let against = 0.5 * smoothstep(0.55, 0.95, b.side) * smoothstep(0.15, 0.4, st.speed);
         let foam = (st.foam.max(riffle) * lerp(0.55, 1.0, b.share)).max(against);
         // Becken unter dem Fall: rund um den Aufprall, das Riffel trägt es als 1…2.
         let reach = 1.1 * (st.half[0] + st.half[1]).max(0.05);
-        let boil = st.pool[1] * (-(st.pool[0].powi(2) + n * n) / (reach * reach)).exp();
+        let boil =
+            if st.pool[1] > 0.0 { st.pool[1] * (-(st.pool[0].powi(2) + n * n) / (reach * reach)).exp() } else { 0.0 };
         let foam = foam.max(boil);
-        let level = st.level - section::level_drop(st, b.shore);
+        let level = st.level - section::level_drop(levee, b.shore);
         let t = section::tint(st, n);
         let half = 0.5 * (st.half[0] + st.half[1]);
         // Stehendes Wasser hat keinen Prallhang: dort trägt die Seite die Lage im Wind.
@@ -676,8 +821,8 @@ mod tests {
         let (creek, bed) = (run(0.06, 0.02, 0.4, 900.0, 0.90), run(0.006, 0.36, 0.0, 1.0, 0.85));
         let cut = |z: f32| {
             let mut a = EMPTY;
-            a.add(&creek, z, 1.0);
-            a.add(&bed, z - 0.2, 1.0);
+            a.add(&creek, z, section::levee_reach(&creek), 1.0);
+            a.add(&bed, z - 0.2, section::levee_reach(&bed), 1.0);
             a
         };
         for shift in 0..5 {
@@ -709,8 +854,8 @@ mod tests {
         let (river, bed) = (run(0.35, 0.1, 0.8, 4000.0), run(0.006, 0.6, 0.0, 1.0));
         let at = |z: f32| {
             let mut a = EMPTY;
-            a.add(&river, z, 1.0);
-            a.add(&bed, z - 1.25, 1.0);
+            a.add(&river, z, section::levee_reach(&river), 1.0);
+            a.add(&bed, z - 1.25, section::levee_reach(&bed), 1.0);
             (a.shore, a.side(), a.half(), a.bed)
         };
         // Mitten zwischen zwei Texeln; die Breite liegt in halber Auflösung.

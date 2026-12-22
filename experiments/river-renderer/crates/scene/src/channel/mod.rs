@@ -213,7 +213,8 @@ fn add_arms(input: &mut Input, quality: &quality::Quality, rivers: &mut Vec<Vec<
 pub fn fields(scene: &Scene, params: &Params) -> Result<WaterFields, SceneError> {
     let mut input = Input::new(scene)?;
     let (quality, rivers) = build(scene, &mut input, params)?;
-    Ok(raster::rasterize(&input, &quality, &rivers, params, raster::Ground::new(&input)))
+    let (ground, still) = (raster::Ground::new(&input), still::StillWater::new(&input));
+    Ok(raster::rasterize(&input, &quality, &rivers, params, ground, still))
 }
 
 /// Knoten der Mäander-Läufe (Zelle) mit dem Jahr, in dem die Kopplung sie eingesetzt hat.
@@ -254,19 +255,33 @@ pub fn fields_with_floodplain(
         let crate::Memory { channel: memory, floodplain } = memory;
         let aue = scope.spawn(move || {
             crate::step_back();
-            let shown = || receive.recv().expect("gezeigte Läufe");
+            let shown = move || receive.recv().expect("gezeigte Läufe");
             crate::floodplain::fields_from(input, &rivers, shown, past, floodplain)
         });
         // `add_arms` nimmt dem Stillwasser Flächen weg, die die Aue daneben noch liest.
         add_arms(&mut water, &quality, &mut shown, &arms);
         let wet = memory.shown(year).map(|runs| opening::Wet::new(&water, runs));
-        // Wer sich zurückzieht und was einwächst, wissen beide Seiten von hier.
-        let opened = memory.step(&water, year, &born, &mut shown);
-        send.send(shown.clone()).expect("Aue");
-        let silt = cut.map_or(Vec::new(), |cut| silt::source(&water, &cut, &opened));
-        let opening = wet.map_or_else(Default::default, |wet| opening::field(&water, &wet, &shown));
+        let (still, opened) = std::thread::scope(|scope| {
+            let still = scope.spawn(|| {
+                crate::step_back();
+                still::StillWater::new(&water)
+            });
+            // Wer sich zurückzieht und was einwächst, wissen beide Seiten von hier.
+            let opened = memory.step(&water, year, &born, &mut shown);
+            send.send(shown.clone()).expect("Aue");
+            (still.join().expect("Stillwasser"), opened)
+        });
         let ground = ground.join().expect("Grund");
-        let water = WaterFields { silt, opening, ..raster::rasterize(&water, &quality, &shown, params, ground) };
+        let water = std::thread::scope(|scope| {
+            let extra = scope.spawn(|| {
+                crate::step_back();
+                let silt = cut.map_or(Vec::new(), |cut| silt::source(&water, &cut, &opened));
+                (silt, wet.map_or_else(Default::default, |wet| opening::field(&water, &wet, &shown)))
+            });
+            let fields = raster::rasterize(&water, &quality, &shown, params, ground, still);
+            let (silt, opening) = extra.join().expect("Öffnung");
+            WaterFields { silt, opening, ..fields }
+        });
         Ok((water, aue.join().expect("Aue")))
     })
 }
@@ -290,7 +305,9 @@ pub(crate) fn hash(i: i32, j: i32, seed: u32) -> f32 {
     h as f32 / u32::MAX as f32
 }
 
-/// Wertrauschen in −1…1 mit stetiger Ableitung, deterministisch.
+/// Wertrauschen in −1…1 mit stetiger Ableitung, deterministisch. Immer an Ort und Stelle
+/// übersetzt, sonst bündelt `section::noises` nichts.
+#[inline(always)]
 pub(crate) fn noise(x: f32, y: f32, seed: u32) -> f32 {
     let hash = |i: i32, j: i32| hash(i, j, seed) * 2.0 - 1.0;
     let (i, j) = (x.floor(), y.floor());

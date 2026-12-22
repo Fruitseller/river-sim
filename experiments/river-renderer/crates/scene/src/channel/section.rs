@@ -31,11 +31,36 @@ pub fn levee_reach(st: &Station) -> f32 {
 
 /// Größter Abstand von der Mittellinie, den das Profil noch prägt.
 pub fn reach(st: &Station) -> f32 {
-    let side = |k: usize| st.half[k] * 1.12 + st.bar[k].max(levee_reach(st)) + 1.0;
+    reach_beside(st, levee_reach(st))
+}
+
+/// Dasselbe, wenn `levee_reach(st)` schon bekannt ist.
+pub fn reach_beside(st: &Station, levee: f32) -> f32 {
+    let side = |k: usize| st.half[k] * 1.12 + st.bar[k].max(levee) + 1.0;
     side(0).max(side(1))
 }
 
-pub fn bounds(st: &Station, n: f32) -> Bounds {
+/// Obere Schranke von `reach` zwischen zwei Stützpunkten.
+pub fn reach_within([a, b]: [&Station; 2]) -> f32 {
+    let half = [0, 1].map(|k| a.half[k].max(b.half[k]));
+    let bar = [0, 1].map(|k| a.bar[k].max(b.bar[k]));
+    // Der Damm wächst mit der Breite und schrumpft mit dem Gefälle.
+    let widest = Station { half, bar, slope: a.slope.min(b.slope), ..*a };
+    1.0001 * reach(&widest)
+}
+
+/// `N` Werte von `noise` auf einmal, Bit für Bit dieselben: So bündelt sie der Übersetzer, vier
+/// kosten kaum mehr als zwei einzelne.
+pub fn noises<const N: usize>(x: [f32; N], y: [f32; N], seed: [u32; N]) -> [f32; N] {
+    let mut out = [0.0; N];
+    for l in 0..N {
+        out[l] = noise(x[l], y[l], seed[l]);
+    }
+    out
+}
+
+/// `levee`: `levee_reach(st)`.
+pub fn bounds(st: &Station, n: f32, levee: f32) -> Bounds {
     let outer = if st.bend >= 0.0 { 1.0 } else { -1.0 };
     let b = st.bend.abs();
     // Details brauchen Platz: an Bächen von wenigen Texeln entfallen sie.
@@ -46,16 +71,26 @@ pub fn bounds(st: &Station, n: f32) -> Bounds {
     let bar_o = if outer > 0.0 { st.bar[1] } else { st.bar[0] };
     // Im Bogen rückt das Wasser an den Prallhang.
     // Die Uferlinie schlängelt: Buchten am Prallhang, Zungen an der Bank.
-    let wobble = |seed: u32| noise(st.s / 0.55, 0.5, seed) * 0.6 + noise(st.s / 0.19, 0.5, seed + 1) * 0.4;
+    // Rauschen ist hier das Teuerste: gerechnet wird es nur, wo sein Faktor nicht null ist.
     let (seed_o, seed_i) = if outer > 0.0 { (21, 31) } else { (31, 21) };
-    let edge_o = half_o * (1.0 + 0.10 * b + 0.13 * detail * wobble(seed_o));
-    let edge_i = half_i * (1.0 - 0.30 * b + 0.20 * detail * wobble(seed_i));
+    let [wobble_o, wobble_i] = if detail > 0.0 {
+        let (wide, fine) = (st.s / 0.55, st.s / 0.19);
+        let [a, b, c, d] = noises([wide, fine, wide, fine], [0.5; 4], [seed_o, seed_o + 1, seed_i, seed_i + 1]);
+        [a * 0.6 + b * 0.4, c * 0.6 + d * 0.4]
+    } else {
+        [0.0; 2]
+    };
+    let edge_o = half_o * (1.0 + 0.10 * b + 0.13 * detail * wobble_o);
+    let edge_i = half_i * (1.0 - 0.30 * b + 0.20 * detail * wobble_i);
     let thalweg = 0.6 * b * edge_o;
     let width = edge_o + edge_i;
     let side = (x / (0.5 * width).max(1e-4)).clamp(-1.0, 1.0) * b;
 
     // Rauschen in Gerinne-Koordinaten: Rippen und Rinnen längs der Strömung.
-    let streak = noise(st.s / 0.42, n / 0.10, 3) * 0.6 + noise(st.s / 0.15, n / 0.055, 5) * 0.4;
+    let streak = || {
+        let [a, b] = noises([st.s / 0.42, st.s / 0.15], [n / 0.10, n / 0.055], [3, 5]);
+        a * 0.6 + b * 0.4
+    };
     let shore = (x - edge_o).max(-x - edge_i);
     // Hinter der Kante der Bank ist Aue: ohne Seite endet dort auch ihr Kies. Sonst
     // läge er auf Wiesen, deren nächster Punkt zufällig ein enger Bogen ist.
@@ -70,7 +105,11 @@ pub fn bounds(st: &Station, n: f32) -> Bounds {
             // Gleithang: seichter Schelf, der flach ausläuft.
             lerp(1.0 - q * q, (1.0 - q).powf(2.1), b)
         };
-        let rough = detail * lerp(0.10, 0.32, st.riffle.max(0.0)) * streak * shape.min(1.0 - 0.5 * shape) * 2.0;
+        let rough = if detail > 0.0 {
+            detail * lerp(0.10, 0.32, st.riffle.max(0.0)) * streak() * shape.min(1.0 - 0.5 * shape) * 2.0
+        } else {
+            0.0
+        };
         share = shape;
         hi = -st.depth * (shape + rough).max(0.06 * smoothstep(0.0, 0.03, -shore));
     } else if st.speed <= 0.0 {
@@ -86,7 +125,7 @@ pub fn bounds(st: &Station, n: f32) -> Bounds {
         let ledge = bar_o * (1.0 - b);
         let y = (shore - ledge).max(0.0);
         // Abbrüche: die Wand springt längs vor und zurück.
-        let slump = 1.0 + 0.45 * detail * noise(st.s / 0.12, 0.5, 51);
+        let slump = if detail > 0.0 { 1.0 + 0.45 * detail * noise(st.s / 0.12, 0.5, 51) } else { 1.0 };
         // Nie steiler als etwa zwei Texel je Wand, sonst sägt das Raster.
         hi = 0.06 * shore.min(ledge) + y * lerp(0.9, 2.1, b) * slump + lerp(3.0, 6.0, b) * y * y + 9.0 * y * y * y;
         share = 0.0;
@@ -94,15 +133,19 @@ pub fn bounds(st: &Station, n: f32) -> Bounds {
         // Kiesbank knapp über dem Spiegel, dahinter die Kante der Aue.
         let y = (shore - bar).max(0.0);
         let on = shore.min(bar);
-        let relief = 0.012 * streak * smoothstep(0.0, 0.10, on) * (1.0 - smoothstep(0.7 * bar, bar + 1e-3, shore));
+        let (rise, fall) = (smoothstep(0.0, 0.10, on), 1.0 - smoothstep(0.7 * bar, bar + 1e-3, shore));
+        let relief = if rise > 0.0 && fall > 0.0 { 0.012 * streak() * rise * fall } else { 0.0 };
         // Hochwasserrinne hinter der Bank, im engen Bogen zeitweise nass.
         let back = (shore - 0.68 * bar) / (0.16 * bar + 1e-3);
-        let chute = 0.055
-            * smoothstep(0.55, 0.95, b)
-            * (-back * back).exp()
-            * smoothstep(-0.2, 0.5, noise(st.s / 0.9, 0.5, 41));
+        let tight = smoothstep(0.55, 0.95, b);
+        let chute = if tight > 0.0 {
+            0.055 * tight * (-back * back).exp() * smoothstep(-0.2, 0.5, noise(st.s / 0.9, 0.5, 41))
+        } else {
+            0.0
+        };
+        let edge = if y > 0.0 { lerp(0.12, 0.45, 0.5 + 0.5 * noise(st.s / 0.8, 0.5, 61)) } else { 0.0 };
         hi = 0.004 * smoothstep(0.0, 0.02, shore) + 0.075 * on + relief - chute
-            + lerp(0.12, 0.45, 0.5 + 0.5 * noise(st.s / 0.8, 0.5, 61)) * y
+            + edge * y
             + 0.4 * y * y
             + 5.0 * y * y * y;
         share = 0.0;
@@ -113,7 +156,7 @@ pub fn bounds(st: &Station, n: f32) -> Bounds {
         // Der Damm ist kaum höher als nötig und läuft flach in die Aue aus: eine
         // Kante an seinem Außenrand zeichnete im Streiflicht eine dunkle Linie in
         // festem Abstand zum Fluss auf jede flache Wiese.
-        let r = levee_reach(st);
+        let r = levee;
         let past = (shore - r).max(0.0);
         let fill =
             FREEBOARD * smoothstep(0.0, 0.02, shore) + 0.012 * (shore / r).min(1.0) - 0.03 * past - 0.9 * past * past;
@@ -171,7 +214,22 @@ pub fn boulder(p: [f32; 2], rapid: f32) -> f32 {
 }
 
 /// Absenkung des Spiegel-Felds jenseits des Ufers: schneller als `lo` fällt.
-pub fn level_drop(st: &Station, shore: f32) -> f32 {
-    let y = (shore - 0.8 * levee_reach(st)).max(0.0);
+pub fn level_drop(levee: f32, shore: f32) -> f32 {
+    let y = (shore - 0.8 * levee).max(0.0);
     4.0 * y + 20.0 * y * y
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bundled_noise_has_the_same_bits() {
+        for k in 0..2000 {
+            let (x, y) = (k as f32 * 0.37 - 300.0, k as f32 * 0.053 - 50.0);
+            let all = noises([x, y, 3.0 * x, y], [y, x, 0.5, 5.0 * x], [1, 2, 31, 99]);
+            let each = [noise(x, y, 1), noise(y, x, 2), noise(3.0 * x, 0.5, 31), noise(y, 5.0 * x, 99)];
+            assert_eq!(all.map(f32::to_bits), each.map(f32::to_bits));
+        }
+    }
 }
