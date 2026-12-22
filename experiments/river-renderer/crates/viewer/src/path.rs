@@ -309,9 +309,12 @@ impl Fahrt {
     pub fn load(args: &Args, scene: &scene::Scene) -> anyhow::Result<Fahrt> {
         let name = args.opt("path").unwrap_or("fluss");
         if name == "kamera" {
-            // Die Export-Kamera als Tabelle mit einer Zeile, für Standmessungen in Godot.
-            let own = Orbit::from_manifest(&scene.manifest);
-            return Ok(Fahrt { name: name.into(), fps: 60, frames: vec![own] });
+            // Stehende Kamera (Export oder `--orbit`): `--to` Sekunden lang, sonst ein
+            // Bild, als Tabelle für Standmessungen in Godot.
+            let own = crate::orbit(args, scene)?.unwrap_or_else(|| Orbit::from_manifest(&scene.manifest));
+            let fps: u32 = args.num("fps", 60)?;
+            let count = (args.num("to", 0.0f32)? * fps as f32).round().max(1.0) as usize;
+            return Ok(Fahrt { name: name.into(), fps, frames: vec![own; count] });
         }
         let file = if name.ends_with(".json") {
             PathBuf::from(name)

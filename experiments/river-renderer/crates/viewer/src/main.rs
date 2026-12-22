@@ -147,7 +147,7 @@ rr flicker <export> [--path name] [--reference N] [--max N] [--frames ordner] [-
 rr steady  <export> --path name godot=<ordner|mp4> rust=<ordner|mp4> [--sections 0,5,9] [--every N] [--json datei]
 rr locked  <befehl…>                    (fremden Befehl unter der gemeinsamen Sperre /tmp/rr-schwer.lock ausführen)
 rr foreign [pid]                        (Zahl laufender fremder Renderer, ohne Verwandte von pid)
-    Fahrten (paths/*.json): [--fps N] [--from s] [--to s]; path auch [--sun von:bis]
+    Fahrten (paths/*.json, `kamera` = stehende Kamera, auch mit --orbit): [--fps N] [--from s] [--to s]; path auch [--sun von:bis]
 rr sweep   <export> --out ordner [--frames N] [--arc grad] [--zoom faktor] [--ramp schalter=a:b] [--orbit ...]
 rr cover   <export> [--out deckung.png]
 rr compare <godot.png> <rust.png> --out ordner [--name nah] [--markers <export>]
@@ -202,7 +202,10 @@ fn look_at(eye: glam::Vec3, target: glam::Vec3) -> glam::Mat4 {
 fn offscreen_renderer(args: &Args) -> anyhow::Result<(Gpu, Renderer, Offscreen, Camera)> {
     let scene = args.scene()?;
     let size = args.size(scene.manifest.camera.viewport)?;
-    let mut camera = orbit(args, &scene, Camera::from_scene(&scene.manifest.camera))?;
+    let mut camera = Camera::from_scene(&scene.manifest.camera);
+    if let Some(own) = orbit(args, &scene)? {
+        camera = own.camera(&camera);
+    }
     if let Some(eye) = args.vec3("eye")? {
         camera.world_from_camera = look_at(eye, args.vec3("look")?.context("--eye braucht --look x,y,z")?);
     }
@@ -227,9 +230,9 @@ fn offscreen_renderer(args: &Args) -> anyhow::Result<(Gpu, Renderer, Offscreen, 
 }
 
 /// `--orbit x,z,abstand,yaw,pitch`: eigene Kamera um einen Geländepunkt, Winkel
-/// (rad) wie `camera.orbit` im Manifest; sonst die Export-Kamera.
-fn orbit(args: &Args, scene: &scene::Scene, camera: Camera) -> anyhow::Result<Camera> {
-    let Some(text) = args.opt("orbit") else { return Ok(camera) };
+/// (rad) wie `camera.orbit` im Manifest.
+fn orbit(args: &Args, scene: &scene::Scene) -> anyhow::Result<Option<orbit::Orbit>> {
+    let Some(text) = args.opt("orbit") else { return Ok(None) };
     let v: Vec<f32> =
         text.split(',').map(str::parse).collect::<Result<_, _>>().context("--orbit x,z,abstand,yaw,pitch")?;
     let [x, z, dist, yaw, pitch] = v[..] else { bail!("--orbit {text}: erwartet x,z,abstand,yaw,pitch") };
@@ -237,11 +240,7 @@ fn orbit(args: &Args, scene: &scene::Scene, camera: Camera) -> anyhow::Result<Ca
     let cell = |p: f32, o: f32| (((p - o) / w.cell).round().max(0.0) as usize).min(w.n - 1);
     let k = cell(z, w.grid_origin[1]) * w.n + cell(x, w.grid_origin[0]);
     let y = scene.buffer("heights")?.f32s()?[k].max(w.sea_level) * w.height_scale;
-    let rot = glam::Mat4::from_rotation_y(yaw) * glam::Mat4::from_rotation_x(-pitch);
-    let world_from_camera = glam::Mat4::from_translation(glam::Vec3::new(x, y, z))
-        * rot
-        * glam::Mat4::from_translation(glam::Vec3::Z * dist);
-    Ok(Camera { world_from_camera, ..camera })
+    Ok(Some(orbit::Orbit { target: glam::Vec3::new(x, y, z), dist, yaw, pitch }))
 }
 
 fn save_png(path: &Path, size: [u32; 2], rgba: Vec<u8>) -> anyhow::Result<()> {
