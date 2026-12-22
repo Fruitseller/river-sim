@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 
 use glam::{Vec2, Vec3};
 use renderer::orbit::Ground;
+use renderer::pace::Pace;
 use renderer::timer::GpuTimer;
 use renderer::{Gpu, Renderer};
 use sim::{Command, Dab, Packet, Stamp, Tool, Trigger, WorldSource};
@@ -93,6 +94,8 @@ impl Shown {
 }
 
 pub struct Game {
+    /// Bildtakt und geregelte Auflösung; ohne VSync oder Fenster keine.
+    pub pace: Option<Pace>,
     gpu: Arc<Gpu>,
     source: Box<dyn WorldSource>,
     worker: Worker,
@@ -162,6 +165,7 @@ impl Game {
         journal: Journal,
     ) -> Game {
         Game {
+            pace: None,
             brush: Brush::new(&gpu, format),
             gpu,
             source,
@@ -451,15 +455,21 @@ impl Game {
         let _ = s.renderer.switches.set("water_sim", if still { self.water_sim } else { 0.0 });
 
         let started = Instant::now();
+        s.renderer.set_scale(self.pace.as_ref().and_then(Pace::scale));
         s.renderer.render(&self.gpu, &camera, self.time, dt, view);
         self.log.submitted(&self.gpu, started);
         let timer = s.renderer.timer.as_ref();
         self.journal.rendered(&s.renderer.trace, timer.map(|t| t.serial()));
         if let Some(t) = timer {
             let times = t.collect_numbered(&self.gpu.device, &self.gpu.queue);
-            for total in times.iter().filter_map(|(_, t)| t.last()).map(|t| t.1 as f32) {
-                let old = s.renderer.gpu_ms;
-                s.renderer.gpu_ms = if old > 0.0 { old + (total - old) * 0.1 } else { total };
+            if let Some(p) = &mut self.pace {
+                p.begun(t.serial());
+                if p.measured(t.take_ends()) {
+                    let g = p.governor();
+                    self.journal.event(format!("Auflösung {}, Takt {:.1} ms", g.scale(), g.interval()));
+                }
+                let [w, h] = [s.renderer.internal_size()[1], s.renderer.size()[1]];
+                self.journal.paced(&p.take_shown(), p.period(), w as f32 / h as f32);
             }
             self.journal.gpu(times);
         }
@@ -563,10 +573,11 @@ impl Game {
     /// Strich schon überholt.
     fn advance_next(&mut self, camera: &renderer::Camera) {
         let budget = self.shown.as_ref().map_or(0.0, |s| s.renderer.switches.get("light_budget"));
-        if self.stroke || self.since_swap <= light_frames(budget) {
-            return;
+        let work = !self.stroke && self.since_swap > light_frames(budget) && self.ready.is_some();
+        if let Some(p) = &mut self.pace {
+            p.background(if work { SLICE_MS as f64 } else { 0.0 });
         }
-        let Some(mut b) = self.ready.take() else { return };
+        let Some(mut b) = self.ready.take_if(|_| work) else { return };
         if self.latest.is_some_and(|l| l.world != b.stamp.world) {
             self.worker.retire(b.renderer);
             return;
@@ -632,7 +643,6 @@ impl Game {
                 b.renderer.continue_from(&old.renderer);
             }
             b.renderer.focus = old.renderer.focus;
-            b.renderer.gpu_ms = old.renderer.gpu_ms;
             self.worker.retire(old.renderer);
         }
         let visible = |w: &mut Pending| w.state.is_some_and(|s| b.stamp.state >= s);

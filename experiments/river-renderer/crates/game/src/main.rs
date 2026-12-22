@@ -389,6 +389,12 @@ impl ApplicationHandler for App {
         match event {
             WindowEvent::CloseRequested => el.exit(),
             WindowEvent::RedrawRequested => {
+                // Vor allem anderen: Was danach kommt, gehört zum nächsten Bild.
+                if let Some(pace) = &mut s.game.pace {
+                    let since = Instant::now();
+                    pace.wait();
+                    s.game.journal.stage("Takt", since.elapsed());
+                }
                 let now = Instant::now();
                 if let Some(script) = &mut self.script
                     && let Step::Done = script.step(&mut s.game, s.screen.size(), now)
@@ -421,7 +427,16 @@ impl State {
         let attributes = Window::default_attributes().with_title("RiverSim").with_maximized(true);
         let window = Arc::new(el.create_window(attributes)?);
         let (gpu, screen) = Screen::new(window.clone(), window.inner_size().into(), options.vsync)?;
-        let game = options.game(source, gpu, screen.format(), screen.size(), window.scale_factor() as f32);
+        let mut game = options.game(source, gpu, screen.format(), screen.size(), window.scale_factor() as f32);
+        if options.vsync {
+            let monitor = window.current_monitor();
+            let hertz = monitor.as_ref().and_then(|m| m.refresh_rate_millihertz()).map_or(60.0, |h| h as f64 / 1e3);
+            #[cfg(target_os = "macos")]
+            let id = monitor.map(|m| winit::platform::macos::MonitorHandleExtMacOS::native_id(&m));
+            #[cfg(not(target_os = "macos"))]
+            let id = None;
+            game.pace = Some(renderer::pace::Pace::new(id, hertz, options.switches.on("dyn_scale")));
+        }
         Ok(State {
             window,
             screen,

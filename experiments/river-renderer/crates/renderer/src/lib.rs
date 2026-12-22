@@ -125,9 +125,6 @@ pub struct Renderer {
     /// für die Tiefenschärfe. Wer die Kamera führt, führt ihn mit.
     pub focus: f32,
     pub timer: Option<timer::GpuTimer>,
-    /// Geglättete GPU-Zeit je Bild (ms), 0 = unbekannt. Setzt, wer den Timer ausliest; für
-    /// Pässe, die ihre Arbeit danach richten.
-    pub gpu_ms: f32,
     pub trace: trace::Trace,
 }
 
@@ -193,7 +190,6 @@ impl Renderer {
             accumulated: None,
             focus,
             timer: None,
-            gpu_ms: 0.0,
             trace: Default::default(),
         })
     }

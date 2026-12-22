@@ -12,6 +12,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use renderer::pace::{Shown, shares};
 use renderer::timer::FrameTimes;
 
 const SLOW_MS: f64 = 50.0;
@@ -22,6 +23,39 @@ const MAX_BYTES: u64 = 1 << 20;
 const BEFORE: usize = 2;
 /// So viele Bilder wartet eine Zeile auf ihre GPU-Zeiten.
 const PATIENCE: usize = 12;
+
+/// Was `renderer::pace` über eine Reihe von Bildern erreicht hat.
+#[derive(Clone, Copy, Default)]
+pub struct Paced {
+    shown: Shown,
+    /// Takt des Schirms (ms).
+    period: f64,
+    /// Summe der Auflösungen je Achse und Zahl der Bilder.
+    scale: f64,
+    frames: u32,
+    changes: u32,
+    last: Option<f32>,
+}
+
+impl Paced {
+    fn add(&mut self, shown: &Shown, period: f64, scale: f32) {
+        self.shown.iter_mut().zip(shown).for_each(|(a, b)| *a += b);
+        self.period = period;
+        self.scale += scale as f64;
+        self.frames += 1;
+        self.changes += self.last.replace(scale).is_some_and(|l| l != scale) as u32;
+    }
+
+    /// Leer ohne Bilder mit Takt.
+    pub fn describe(&self) -> String {
+        if self.frames == 0 {
+            return String::new();
+        }
+        let mean = self.scale / self.frames as f64;
+        let shown = shares(&self.shown, self.period);
+        format!(" | gezeigt {shown}, Auflösung im Mittel {mean:.2}, {} Wechsel", self.changes)
+    }
+}
 
 #[derive(Default)]
 struct Frame {
@@ -60,6 +94,9 @@ pub struct Journal {
     bundle_gpu: (FrameTimes, u32),
     /// Dasselbe seit dem letzten `take_phase`.
     phase_gpu: (FrameTimes, u32),
+    /// Bildtakt im Bündel und seit dem letzten `take_paced`.
+    bundle_pace: Paced,
+    phase_pace: Paced,
     /// Ereignisse im Bündel, nach ihrem Text vor der ersten Zahl oder Klammer.
     bundle_events: BTreeMap<String, u32>,
     all: Vec<f64>,
@@ -83,6 +120,8 @@ impl Journal {
             bundle_since: now,
             bundle_gpu: Default::default(),
             phase_gpu: Default::default(),
+            bundle_pace: Default::default(),
+            phase_pace: Default::default(),
             bundle_events: BTreeMap::new(),
             all: Vec::new(),
         };
@@ -211,6 +250,7 @@ impl Journal {
                 gpu.retain(|(n, _)| *n != "gesamt");
                 line += &format!(" | GPU im Mittel {total:.1} ms: {}", all(&gpu));
             }
+            line += &std::mem::take(&mut self.bundle_pace).describe();
             let events = std::mem::take(&mut self.bundle_events);
             if !events.is_empty() {
                 let events: Vec<_> = events.iter().map(|(name, n)| format!("{n}× {name}")).collect();
@@ -219,6 +259,18 @@ impl Journal {
             self.write(&line);
             self.bundle_since = now;
         }
+    }
+
+    /// Seit dem vorigen Bild gezeigte Dauern, Takt des Schirms (ms), Auflösung dieses Bilds.
+    pub fn paced(&mut self, shown: &Shown, period: f64, scale: f32) {
+        for sum in [&mut self.bundle_pace, &mut self.phase_pace] {
+            sum.add(shown, period, scale);
+        }
+    }
+
+    /// Bildtakt seit dem vorigen Aufruf.
+    pub fn take_paced(&mut self) -> Paced {
+        std::mem::take(&mut self.phase_pace)
     }
 
     /// Mittlere GPU-Zeit je Pass seit dem vorigen Aufruf.

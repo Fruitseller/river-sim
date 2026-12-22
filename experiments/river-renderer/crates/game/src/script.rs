@@ -293,6 +293,7 @@ impl Script {
         let v = &mut self.frames;
         let mut verdict = String::new();
         let gpu = game.journal.take_phase();
+        let paced = game.journal.take_paced().describe();
         if p.table {
             self.tables.push((p.name.clone(), quantile(v, 0.5), gpu));
         }
@@ -310,7 +311,7 @@ impl Script {
             }
             verdict = format!(" | geprüft ab Bild {from}");
         }
-        eprintln!("{:>22}: {}{verdict}", p.name, describe(v));
+        eprintln!("{:>22}: {}{verdict}{paced}", p.name, describe(v));
         v.clear();
         #[cfg(target_os = "macos")]
         if let Act::Input(k) = p.act {

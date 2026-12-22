@@ -335,16 +335,18 @@ impl Pace {
 
     /// Eine Zeile fürs Protokoll.
     pub fn describe(&mut self) -> String {
-        let shown = self.take_shown();
-        let all = shown.iter().sum::<u32>().max(1) as f64;
-        let share: Vec<_> = (1..)
-            .zip(shown)
-            .filter(|(_, n)| *n > 0)
-            .map(|(k, n)| format!("{:.1} ms {:.1} %", k as f64 * self.period(), 100.0 * n as f64 / all))
-            .collect();
+        let shares = shares(&self.take_shown(), self.period());
         let scale = self.scale().map_or("fest".into(), |s| format!("{s}"));
-        format!("gezeigt {} | Auflösung {scale}, Takt {:.1} ms", share.join(", "), self.governor.interval())
+        format!("gezeigt {shares} | Auflösung {scale}, Takt {:.1} ms", self.governor.interval())
     }
+}
+
+/// Anteile der Bilder je gezeigter Dauer: `16.7 ms 99.6 %, 25.0 ms 0.4 %`.
+pub fn shares(shown: &Shown, period: f64) -> String {
+    let all = shown.iter().sum::<u32>().max(1) as f64;
+    let share = |(k, n): (usize, &u32)| format!("{:.1} ms {:.1} %", k as f64 * period, 100.0 * *n as f64 / all);
+    let parts: Vec<_> = (1..).zip(shown).filter(|(_, n)| **n > 0).map(share).collect();
+    if parts.is_empty() { "unbekannt".into() } else { parts.join(", ") }
 }
 
 /// Wartet nicht genau genug: Der Rest wird gedreht.
