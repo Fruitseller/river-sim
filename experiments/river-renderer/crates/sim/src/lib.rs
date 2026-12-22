@@ -15,11 +15,18 @@ pub use bridge::{LiveWorld, build_scene, build_scene_with};
 use std::path::PathBuf;
 use std::sync::Arc;
 
-/// Einziger Weg vom Hauptthread zur Welt. Beide Aufrufe kehren sofort zurück.
+/// Einziger Weg vom Hauptthread zur Welt. `send` und `try_recv` kehren sofort zurück.
 pub trait WorldSource {
     fn send(&mut self, command: Command);
     /// Pakete kommen in der Reihenfolge der Weltstände an.
     fn try_recv(&mut self) -> Option<Packet>;
+    /// Vor dem Beenden: schreibt jeden noch unbeantworteten [`Command::Save`] zu Ende,
+    /// ein laufender Sprung bricht dafür ab. Wartet nur, wenn es einen gibt. Rückgabe:
+    /// Klartext jedes gescheiterten. Danach ist die Welt tot. Wer es nicht ruft, bekommt
+    /// dasselbe beim `Drop`, Fehler dann nur auf stderr.
+    fn quit(&mut self) -> Vec<String> {
+        Vec::new()
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -45,8 +52,8 @@ pub enum Command {
     /// Bei Fehler (auch: anderes Gitter, laufender Sprung) bleibt die alte. Die
     /// nächste Insel folgt weiter aus dem Seed der Sitzung, nicht dem geladenen.
     Load(PathBuf),
-    /// Schreibt den Spielstand, Antwort: [`Packet::Saved`]. Im Sprung ein Fehler;
-    /// wer beim Beenden sichern will, schickt vorher [`Command::CancelJump`].
+    /// Schreibt den Spielstand, Antwort: [`Packet::Saved`] oder [`Packet::Error`].
+    /// Im Sprung ein Fehler, außer beim Beenden, s. [`WorldSource::quit`].
     Save(PathBuf),
     /// So viele Jahre so schnell wie möglich, in Stücken zu 2.000. Jedes Stück
     /// meldet ein `Fast` mit [`Trigger::JumpChunk`], das letzte `Settled`.

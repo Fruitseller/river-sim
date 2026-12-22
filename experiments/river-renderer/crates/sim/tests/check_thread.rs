@@ -1,5 +1,4 @@
-//! Unabhängige Prüfung des Sim-Threads mit der echten Welt. Tests mit
-//! `#[ignore = "Befund …"]` verlangen das SOLL und scheitern heute.
+//! Unabhängige Prüfung des Sim-Threads mit der echten Welt.
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -248,10 +247,10 @@ fn a_second_jump_leaves_no_trace() {
     assert_eq!(run("sprung-a", 0), run("sprung-b", 3));
 }
 
-/// Beenden mitten im Sprung: `CancelJump`, `Save`, `Drop` sichert den Stand; `Save` allein
-/// nicht, und niemand erfährt davon, weil `Drop` die Pakete verwirft.
+/// Beenden mitten im Sprung sichert den Stand, mit und ohne eigenes `CancelJump`, und
+/// meldet, was nicht zu schreiben war.
 #[test]
-fn quitting_in_a_jump_saves_only_after_cancel() {
+fn quitting_in_a_jump_saves() {
     for cancel in [true, false] {
         let path = scratch(&format!("beenden-{cancel}")).join("welt");
         let mut world = live(64);
@@ -261,18 +260,19 @@ fn quitting_in_a_jump_saves_only_after_cancel() {
             world.send(Command::CancelJump);
         }
         world.send(Command::Save(path.clone()));
-        drop(world);
-        assert_eq!(path.exists(), cancel);
+        world.send(Command::Save("/proc/welt".into()));
+        let failed = world.quit();
+        assert_eq!(failed.len(), 1, "{failed:?}");
+        assert!(failed[0].contains("/proc/welt"), "{failed:?}");
+        assert!(path.exists());
     }
 }
 
 /// Verlangt das Spiel in jedem Bild ein volles Paket (laut `Command::RequestFull` erlaubt:
 /// „fallen zu EINER zusammen"), muss der Zeitraffer trotzdem laufen.
-/// Der Schritt kommt nur dran, wenn der Eingang nach einem vollen Paket leer ist: Dauert
-/// ein (wiederholtes) Paket länger als ein Bild, steht die Zeit. Bild: `CHECK_FRAME_MS`
+/// Bild: `CHECK_FRAME_MS`
 /// (4), Gitter: `CHECK_N` (0 = Produktion).
 #[test]
-#[ignore = "Befund: schnell wiederholtes RequestFull hält Zeitraffer und Sprung an"]
 fn requesting_full_every_frame_does_not_stop_time() {
     let number = |key: &str, default: i32| std::env::var(key).map_or(default, |v| v.parse().unwrap());
     let (n, frame) = (number("CHECK_N", 0), number("CHECK_FRAME_MS", 4) as u64);
@@ -306,7 +306,6 @@ fn requesting_full_every_frame_does_not_stop_time() {
 
 /// Verdecktes Fenster: niemand holt ab. Ein Speicherbefehl (Autosave) soll trotzdem wirken.
 #[test]
-#[ignore = "Befund: bei vollem Ausgang bleibt auch Speichern liegen, bis jemand abholt"]
 fn saving_works_while_nobody_reads() {
     let path = scratch("verdeckt").join("welt");
     let mut world = live(64);
@@ -347,7 +346,6 @@ fn dropping_never_hangs() {
 
 /// Gleiches Gitter, andere Weltgröße: Main.gd lehnt ab (`_world_geometry_mismatch`).
 #[test]
-#[ignore = "Befund: geprüft wird nur n, nicht die Weltgröße"]
 fn a_file_with_another_world_size_is_refused() {
     let dir = scratch("weltgroesse");
     let (good, other) = (dir.join("gut"), dir.join("anders"));

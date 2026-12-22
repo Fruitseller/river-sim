@@ -5,7 +5,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, SyncSender, TryRecvError};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, TryRecvError};
 use std::time::{Duration, Instant};
 
 use crate::{Command, Dab, Packet, Stamp, Trigger, WorldSource};
@@ -16,8 +16,11 @@ const MAX_STEP_YEARS: f64 = 240.0;
 /// Stück eines Sprungs, dazwischen kommen Befehle an die Reihe.
 const JUMP_CHUNK_YEARS: f64 = 2000.0;
 /// Holt das Spiel nichts ab (verdecktes Fenster), wartet die Sim nach so vielen Paketen,
-/// statt je Takt 2 MB aufzustauen.
+/// statt je Takt 2 MB aufzustauen. Befehle führt sie weiter aus, und deren Antworten
+/// gehen auch dann hinaus: es sind höchstens so viele, wie das Spiel Befehle schickt.
 const OUTBOX: usize = 16;
+/// So oft sieht ein voller Ausgang nach, ob wieder Platz ist.
+const FULL_POLL: Duration = Duration::from_millis(20);
 
 pub type Result<T> = std::result::Result<T, String>;
 
@@ -36,33 +39,50 @@ pub trait Backend {
     fn scene(&mut self) -> Result<scene::Scene>;
 }
 
-/// Verbindung des Hauptthreads zum Sim-Thread. `Drop` wartet NICHT auf ihn, denn
-/// Schritt und Erzeugung lassen sich nicht abbrechen: der Thread endet nach dem
-/// laufenden Aufruf von selbst, oder mit dem Prozess. Einzige Ausnahme ist ein offenes
-/// `Save`, das führt er noch zu Ende.
+/// Paket samt dem, was das Beenden über ein `Save` wissen muss.
+struct Reply {
+    packet: Packet,
+    answer: Answer,
+}
+
+enum Answer {
+    /// Gehört zu keinem `Save`.
+    Other,
+    /// Geschrieben oder daran gescheitert.
+    Save,
+    /// Nicht versucht, weil ein Sprung lief.
+    Refused(PathBuf),
+}
+
+/// Verbindung des Hauptthreads zum Sim-Thread. Beenden ([`WorldSource::quit`] oder
+/// `Drop`) wartet NICHT auf ihn, denn Schritt und Erzeugung lassen sich nicht abbrechen:
+/// der Thread endet nach dem laufenden Aufruf von selbst, oder mit dem Prozess. Einzige
+/// Ausnahme ist ein unbeantwortetes `Save`.
 pub struct Worker {
     commands: Option<Sender<Command>>,
-    packets: Receiver<Packet>,
-    /// Geschickte, noch nicht ausgeführte `Save`.
-    saves: Arc<AtomicUsize>,
+    packets: Receiver<Reply>,
+    /// Pakete im Ausgang.
+    waiting: Arc<AtomicUsize>,
+    /// Geschickte `Save`, deren Antwort noch nicht abgeholt ist.
+    saves: usize,
 }
 
 impl Worker {
     /// `make` läuft auf dem neuen Thread, denn eine Welt zu erzeugen dauert Sekunden.
     pub fn spawn<B: Backend>(make: impl FnOnce() -> Result<B> + Send + 'static) -> Worker {
         let (commands, inbox) = mpsc::channel();
-        let (outbox, packets) = mpsc::sync_channel(OUTBOX);
-        let saves = Arc::new(AtomicUsize::new(0));
-        let open_saves = saves.clone();
+        let (outbox, packets) = mpsc::channel();
+        let waiting = Arc::new(AtomicUsize::new(0));
+        let outbox = Outbox { packets: outbox, waiting: waiting.clone() };
         let run = move || {
             raise_priority();
             match make() {
-                Ok(backend) => Engine::new(backend, outbox, open_saves).run(&inbox),
-                Err(error) => drop(outbox.send(Packet::Error(error))),
+                Ok(backend) => Engine::new(backend, outbox).run(&inbox),
+                Err(error) => drop(outbox.send(Packet::Error(error), Answer::Other)),
             }
         };
         std::thread::Builder::new().name("river-sim".into()).spawn(run).expect("Thread startet");
-        Worker { commands: Some(commands), packets, saves }
+        Worker { commands: Some(commands), packets, waiting, saves: 0 }
     }
 }
 
@@ -70,16 +90,18 @@ impl WorldSource for Worker {
     fn send(&mut self, command: Command) {
         // Scheitert nur, wenn der Thread tot ist; das meldet `try_recv`.
         if let Some(commands) = &self.commands {
-            if matches!(command, Command::Save(_)) {
-                self.saves.fetch_add(1, Ordering::Relaxed);
-            }
+            self.saves += usize::from(matches!(command, Command::Save(_)));
             let _ = commands.send(command);
         }
     }
 
     fn try_recv(&mut self) -> Option<Packet> {
         match self.packets.try_recv() {
-            Ok(packet) => Some(packet),
+            Ok(reply) => {
+                self.waiting.fetch_sub(1, Ordering::Relaxed);
+                self.saves -= usize::from(!matches!(reply.answer, Answer::Other));
+                Some(reply.packet)
+            }
             Err(TryRecvError::Empty) => None,
             // Der Thread endet von selbst nur nach einem Fehler: einmal melden.
             Err(TryRecvError::Disconnected) => {
@@ -88,24 +110,71 @@ impl WorldSource for Worker {
             }
         }
     }
+
+    fn quit(&mut self) -> Vec<String> {
+        let mut failed = Vec::new();
+        let Some(commands) = self.commands.take() else { return failed };
+        if self.saves > 0 {
+            // Ein Sprung sperrt das Speichern und liefe noch Minuten.
+            let _ = commands.send(Command::CancelJump);
+        }
+        while self.saves > 0 {
+            let Ok(reply) = self.packets.recv() else {
+                failed.push(format!("Der Sim-Thread ist beendet, {} Spielstände nicht geschrieben", self.saves));
+                break;
+            };
+            match (reply.answer, reply.packet) {
+                (Answer::Other, _) => {}
+                // Kam vor dem Abbruch an die Reihe; jetzt noch einmal.
+                (Answer::Refused(path), _) => drop(commands.send(Command::Save(path))),
+                (Answer::Save, packet) => {
+                    self.saves -= 1;
+                    if let Packet::Error(error) = packet {
+                        failed.push(error);
+                    }
+                }
+            }
+        }
+        failed
+    }
 }
 
 impl Drop for Worker {
     fn drop(&mut self) {
-        self.commands = None;
-        // Der Thread zählt herunter, BEVOR er antwortet. Stirbt er, scheitert `recv`.
-        while self.saves.load(Ordering::Relaxed) > 0 && self.packets.recv().is_ok() {}
+        // Wer das Ergebnis anzeigen will, ruft `quit` selbst.
+        for error in self.quit() {
+            eprintln!("Speichern beim Beenden gescheitert: {error}");
+        }
+    }
+}
+
+/// Ausgang des Threads. Das Zählen ist nur eine Bremse, keine Synchronisation.
+struct Outbox {
+    packets: Sender<Reply>,
+    waiting: Arc<AtomicUsize>,
+}
+
+impl Outbox {
+    fn send(&self, packet: Packet, answer: Answer) -> Sent {
+        self.waiting.fetch_add(1, Ordering::Relaxed);
+        self.packets.send(Reply { packet, answer }).map_err(|_| Gone)
+    }
+
+    fn is_full(&self) -> bool {
+        self.waiting.load(Ordering::Relaxed) >= OUTBOX
     }
 }
 
 struct Engine<B> {
     backend: B,
-    packets: SyncSender<Packet>,
+    outbox: Outbox,
     world: u32,
     state: u64,
     /// Auslöser der letzten Änderung, für `Full`.
     last: Trigger,
     want_full: bool,
+    /// Seit dem letzten vollen Paket kein Schritt: ein fälliger geht jetzt vor.
+    full_last: bool,
     /// Jahre je Sekunde; `due`: seit `since` aufgelaufene, noch nicht gerechnete Jahre
     /// kommen zu ihnen hinzu.
     rate: f64,
@@ -118,7 +187,6 @@ struct Engine<B> {
     /// Hiebe seit dem letzten Paket bzw. seit dem letzten Abfluss-Nachzug.
     unsent: bool,
     stale: bool,
-    saves: Arc<AtomicUsize>,
 }
 
 /// Der Empfänger ist weg: aufhören.
@@ -126,15 +194,16 @@ struct Gone;
 type Sent = std::result::Result<(), Gone>;
 
 impl<B: Backend> Engine<B> {
-    fn new(backend: B, packets: SyncSender<Packet>, saves: Arc<AtomicUsize>) -> Self {
+    fn new(backend: B, outbox: Outbox) -> Self {
         let now = Instant::now();
         Engine {
             backend,
-            packets,
+            outbox,
             world: 0,
             state: 0,
             last: Trigger::Settled,
             want_full: false,
+            full_last: false,
             rate: 0.0,
             due: 0.0,
             since: now,
@@ -143,7 +212,6 @@ impl<B: Backend> Engine<B> {
             stroking: false,
             unsent: false,
             stale: false,
-            saves,
         }
     }
 
@@ -155,13 +223,18 @@ impl<B: Backend> Engine<B> {
         }
     }
 
-    /// Alle wartenden Befehle, dann das angeforderte Paket, dann ein Schritt.
+    /// Alle wartenden Befehle, dann das angeforderte Paket ODER ein Schritt. Ist beides
+    /// fällig, wechseln sie sich ab: wer in jedem Bild ein volles Paket verlangt, hielte
+    /// sonst die Zeit an.
     fn round(&mut self, inbox: &Receiver<Command>) -> Sent {
         let first = match self.idle() {
             None => inbox.recv().map_err(|_| Gone)?,
             Some(wait) => match inbox.recv_timeout(wait) {
                 Ok(command) => command,
-                Err(RecvTimeoutError::Timeout) => return self.work(),
+                Err(RecvTimeoutError::Timeout) => {
+                    self.flush_dabs()?;
+                    return self.work();
+                }
                 Err(RecvTimeoutError::Disconnected) => return Err(Gone),
             },
         };
@@ -175,9 +248,16 @@ impl<B: Backend> Engine<B> {
 
     /// Wie lange höchstens auf Befehle zu warten ist; `None` = bis einer kommt.
     fn idle(&self) -> Option<Duration> {
+        let next =
+            if self.unsent || (self.want_full && !self.stroking) { Some(Duration::ZERO) } else { self.step_in() };
+        if self.outbox.is_full() { next.map(|wait| wait.max(FULL_POLL)) } else { next }
+    }
+
+    /// Bis zum nächsten Schritt; `None` = es läuft keine Zeit.
+    fn step_in(&self) -> Option<Duration> {
         if self.stroking {
             None
-        } else if self.want_full || self.jump > 0.0 {
+        } else if self.jump > 0.0 {
             Some(Duration::ZERO)
         } else if self.rate > 0.0 {
             Some(TICK.saturating_sub(self.tick.elapsed()))
@@ -187,14 +267,19 @@ impl<B: Backend> Engine<B> {
     }
 
     fn work(&mut self) -> Sent {
-        if self.idle() != Some(Duration::ZERO) {
+        if self.stroking || self.outbox.is_full() {
             return Ok(());
         }
-        if self.want_full {
-            self.want_full = false;
+        let due = self.step_in() == Some(Duration::ZERO);
+        if self.want_full && !(due && self.full_last) {
+            (self.want_full, self.full_last) = (false, true);
             self.fresh_flow()?;
             return self.send_full();
         }
+        if !due {
+            return Ok(());
+        }
+        self.full_last = false;
         if self.jump > 0.0 {
             let years = self.jump.min(JUMP_CHUNK_YEARS);
             self.jump -= years;
@@ -283,17 +368,16 @@ impl<B: Backend> Engine<B> {
     }
 
     fn save(&mut self, path: PathBuf) -> Sent {
-        let done = if self.jump > 0.0 {
-            Err("Zeitsprung läuft, später speichern".into())
-        } else {
-            self.fresh_flow()?;
-            self.backend.save(&path)
-        };
-        self.saves.fetch_sub(1, Ordering::Relaxed);
-        match self.check(done)? {
-            Some(bytes) => self.send(Packet::Saved { path, bytes }),
-            None => Ok(()),
+        if self.jump > 0.0 {
+            let error = Packet::Error("Zeitsprung läuft, später speichern".into());
+            return self.outbox.send(error, Answer::Refused(path));
         }
+        self.fresh_flow()?;
+        let packet = match self.backend.save(&path) {
+            Ok(bytes) => Packet::Saved { path, bytes },
+            Err(error) => Packet::Error(error),
+        };
+        self.outbox.send(packet, Answer::Save)
     }
 
     fn step(&mut self, years: f64, trigger: Trigger) -> Sent {
@@ -309,7 +393,7 @@ impl<B: Backend> Engine<B> {
     }
 
     fn flush_dabs(&mut self) -> Sent {
-        if self.unsent { self.changed(Trigger::Stroke) } else { Ok(()) }
+        if self.unsent && !self.outbox.is_full() { self.changed(Trigger::Stroke) } else { Ok(()) }
     }
 
     /// Zieht Abfluss, Seen und Höhenbänder nach Hieben nach.
@@ -372,7 +456,7 @@ impl<B: Backend> Engine<B> {
     }
 
     fn send(&mut self, packet: Packet) -> Sent {
-        self.packets.send(packet).map_err(|_| Gone)
+        self.outbox.send(packet, Answer::Other)
     }
 }
 

@@ -180,6 +180,7 @@ Weitere kontrollierte Ablehnungen, alle mit deutscher Meldung für den Dialog:
 | Feld umbenannt/vertauscht | `fieldNameMismatch` / `fieldCountMismatch` |
 | Feldlänge passt nicht zu `n` | `fieldLengthMismatch` |
 | Gitter ungültig (`n < 2`, Weltgröße nicht endlich/positiv, Zellgröße unterläuft auf 0), Mäander-Knoten nicht endlich oder auf keine Gitterzelle rundend (außerhalb (−0,5, n − 0,5)), Abfluss nicht endlich | `invalidState` |
+| Zahlenfeld nicht endlich oder jenseits der Rechengrenzen (Höhen, Schnee, Eis ±100, sonst ±1e12), Zellindex oder Vegetationsklasse, die es nicht gibt, Altarm-Knoten außerhalb des Gitters, unmögliche Zähler (Jahr, Tropfen-Übertrag, Kopplungstakt) | `invalidState` |
 
 `invalidState` (Issue #270) ist die Lade-Grenze der Welt-Invariante
 (`SimConfig.gridViolation`, `WorldSnapshot.validateChannel`); `Terrain(config:)`

@@ -15,7 +15,8 @@ cargo run --release -p sim --features bridge --example record -- target/record
 `record` schreibt sechs Weltstände (Seed 1337, Jahr 20.000, dann +15, +60, +120, +240,
 +480) als Ordner für `Scene::load`, zusammen rund 490 MB, dazu `folge.json` (Seed, Jahr,
 Fingerabdruck) und `deltas.md` (Unterschiede je Feld). Gerechnet im Takt des
-Zeitraffers. Schalter im Kopf von `examples/record.rs`.
+Zeitraffers. `water`, `protect` und `forest` hängen an der Vorgeschichte der Frames
+(`crates/simbridge/README.md`): dieselbe Folge entsteht nur mit denselben Schaltern. Schalter im Kopf von `examples/record.rs`.
 
 ## Was ein neuer Weltstand auf der CPU kostet
 
@@ -42,6 +43,20 @@ Geteilt statt doppelt: 1682 → 1185 ms auf dem Mac (30 % weniger), 7011 → 537
 
 ## Beenden
 
-`Drop` wartet nur auf ein offenes Speichern. Ein laufender Schritt oder eine laufende
-Erzeugung bricht mit dem Prozess ab (`tests/live.rs`:
-`quitting_during_generation_is_immediate`).
+`WorldSource::quit` (oder `Drop`) wartet nur auf ein unbeantwortetes `Save`, ein Sprung
+bricht dafür ab. `quit` gibt zurück, was nicht zu schreiben war; beim bloßen `Drop` steht
+es auf stderr. Ein laufender Schritt oder eine laufende Erzeugung bricht mit dem Prozess
+ab (`tests/live.rs`: `quitting_during_generation_is_immediate`).
+
+## Abweichungen von `Main.gd`
+
+Mit Absicht, der Rest der Regeln folgt Godot:
+
+- „Neue Insel" beendet einen laufenden Zeitsprung. Godot setzt ihn auf der neuen Insel
+  fort.
+- „Neue Insel" und Laden beenden einen gehaltenen Pinselstrich; die restlichen Hiebe
+  galten der alten Welt und verfallen.
+- Der Zeitraffer ruht, solange ein Sprung läuft.
+- Im Strich kommt der Abfluss erst am Ende nach, nicht alle 150 ms.
+- Holt niemand Pakete ab (verdecktes Fenster), steht die Zeit nach 16 Paketen. Befehle,
+  auch `Save`, wirken weiter.

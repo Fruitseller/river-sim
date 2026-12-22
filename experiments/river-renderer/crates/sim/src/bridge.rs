@@ -76,6 +76,10 @@ impl WorldSource for LiveWorld {
     fn try_recv(&mut self) -> Option<Packet> {
         self.0.try_recv()
     }
+
+    fn quit(&mut self) -> Vec<String> {
+        self.0.quit()
+    }
 }
 
 struct Bridge {
@@ -97,6 +101,11 @@ impl Backend for Bridge {
         let (n, own) = (simbridge::saved_grid_size(path).map_err(text)?, self.world.grid_size());
         if n != own {
             return Err(format!("Der Spielstand hat ein Gitter von {n}×{n} Zellen, das Spiel rechnet {own}×{own}"));
+        }
+        // Wie `Main.gd::_world_geometry_mismatch`, mit der Toleranz von `is_equal_approx`.
+        let (size, own) = (simbridge::saved_world_size(path).map_err(text)?, self.world.world_size());
+        if (size - own).abs() > 1e-5 * own {
+            return Err(format!("Der Spielstand ist {size:.3} Welteinheiten groß, das Spiel rechnet {own:.3}"));
         }
         self.world.load(path).map_err(text)
     }

@@ -33,9 +33,9 @@ impl Backend for Fake {
         self.note("load");
         if path == Path::new("fehlt") { Err("nicht lesbar".into()) } else { Ok(()) }
     }
-    fn save(&mut self, _: &Path) -> Result<usize> {
+    fn save(&mut self, path: &Path) -> Result<usize> {
         self.note("save");
-        Ok(7)
+        if path == Path::new("voll") { Err("Platte voll".into()) } else { Ok(7) }
     }
     fn step(&mut self, years: f64) -> Result<()> {
         self.note(format!("step {years:.0}"));
@@ -374,6 +374,75 @@ fn drop_only_waits_for_an_open_save() {
     worker.send(Command::Save("welt".into()));
     drop(worker);
     assert_eq!(log.lock().unwrap().last().unwrap(), "save");
+}
+
+/// Die Attrappe rechnet einen Schritt in 0 s: ohne Abwechslung stünde das Jahr still.
+#[test]
+fn full_packets_and_steps_take_turns() {
+    let (mut worker, log, gate) = start(Duration::ZERO);
+    worker.send(Command::Jump(6000.0));
+    drop(gate);
+    for _ in 0..200 {
+        worker.send(Command::RequestFull);
+        while worker.try_recv().is_some() {}
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    let log = log.lock().unwrap();
+    let at = |k: usize| log.iter().enumerate().filter(|l| l.1.starts_with("step")).nth(k).unwrap().0;
+    assert!(at(2) - at(0) <= 4, "mehr als ein volles Paket zwischen zwei Schritten: {log:?}");
+}
+
+#[test]
+fn saves_and_strokes_work_while_nobody_reads() {
+    let (mut worker, log, gate) = start(Duration::ZERO);
+    worker.send(Command::Jump(1e9));
+    drop(gate);
+    std::thread::sleep(Duration::from_millis(200));
+    for command in [Command::CancelJump, Command::Save("welt".into()), Command::StrokeBegin] {
+        worker.send(command);
+    }
+    for _ in 0..50 {
+        worker.send(Command::Dab(DAB));
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    std::thread::sleep(Duration::from_millis(100));
+    assert_eq!(log.lock().unwrap().iter().filter(|l| *l == "save" || *l == "dab").count(), 51);
+    // Der Strich staut keine Pakete; die letzte Höhe kommt an, sobald wieder Platz ist.
+    let mut last = None;
+    let mut count = 0;
+    let end = Instant::now() + Duration::from_millis(400);
+    while Instant::now() < end {
+        if let Some(packet) = worker.try_recv() {
+            count += 1;
+            if let Packet::Fast { trigger: Trigger::Stroke, heights, .. } = packet {
+                last = Some(heights[0]);
+            }
+        }
+    }
+    assert!(count <= OUTBOX + 4, "{count} Pakete gestaut");
+    assert_eq!(last, Some(50.0));
+}
+
+#[test]
+fn quitting_cancels_a_jump_and_reports_failed_saves() {
+    for early in [true, false] {
+        let (mut worker, log, gate) = start(Duration::from_millis(5));
+        worker.send(Command::Jump(1e9));
+        worker.send(Command::Save("welt".into()));
+        worker.send(Command::Save("voll".into()));
+        drop(gate);
+        // Spät: die Absage liegt schon ungelesen im Ausgang.
+        if !early {
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        assert_eq!(worker.quit(), ["Platte voll"]);
+        assert_eq!(log.lock().unwrap().iter().filter(|l| *l == "save").count(), 2);
+        assert!(worker.try_recv().is_none() && worker.quit().is_empty());
+    }
+    let mut dead = Worker::spawn(|| Err::<Fake, _>("keine Welt".into()));
+    dead.send(Command::Save("welt".into()));
+    // Je nach Zeitpunkt nahm der Kanal den Befehl noch an; gemeldet wird er immer.
+    assert_eq!(dead.quit().len(), 1);
 }
 
 #[test]
