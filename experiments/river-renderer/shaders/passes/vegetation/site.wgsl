@@ -113,12 +113,15 @@ fn cs_site(@builtin(global_invocation_id) id: vec3<u32>) {
     let raw = smoothstep(0.1, 0.5, cover.b);
     let talus = smoothstep(0.10, 0.45, cover.r);
 
+    let forest = forest_at(xz + wob);
+    let stand = smoothstep(0.42, 0.62, forest);
+
     // --- Bank-Sukzession: Kies → Weidengebüsch → Erlen/Pappeln → Bestand ---
     // Scroll-Bars: Bewuchs in Bögen entlang der Isolinien des Bankalters.
     let on_bar = bar >= 0.0 && aue.on < 0.5;
     let bar_t = select(1.0, clamp(bar / 5000.0, 0.0, 1.0), on_bar);
     let bare = mix(select(smoothstep(0.25, 0.6, sand), 1.0 - smoothstep(0.03, 0.16, bar_t + fine * 0.10), on_bar),
-        1.0 - smoothstep(0.15, 0.6, aue.stage), aue.on);
+        (1.0 - smoothstep(0.15, 0.6, aue.stage)) * (1.0 - stand), aue.on);
     let beach = smoothstep(0.55, 0.15, water.a) * smoothstep(0.10, 0.35, sand);
 
     // --- Bestand ---
@@ -127,7 +130,6 @@ fn cs_site(@builtin(global_invocation_id) id: vec3<u32>) {
     // hinein, es entscheidet nicht, WO Wald ist.
     // Galeriewald, Ufersaum und Lichtungen stecken schon in der Maske der Sim
     // (ForestCanopyMask): was hier noch einmal dazukäme, stünde auf ihren Wiesen.
-    let forest = forest_at(xz + wob);
     var pot = forest;
     let shore_gap = min(water.r, water.g);
     let c = channel_at(xz);
@@ -143,7 +145,6 @@ fn cs_site(@builtin(global_invocation_id) id: vec3<u32>) {
     pot += clamp(-ridge, 0.0, 1.0) * 0.15 - max(ridge, 0.0) * 0.20 + big * 0.35 + mid * 0.45 + fine * 0.25;
     // Aue: im Wald der Sim reißen die Senken streckenweise Gassen. Die jüngste Bank trägt
     // Dickicht statt Bäumen, das Bett eines Altarms bleibt als Sichel offen.
-    let stand = smoothstep(0.42, 0.62, forest);
     let ripe = smoothstep(1.45, 1.55, aue.stage);
     pot = mix(pot, stand * smoothstep(-0.56, -0.50, aue.lift) * max(ripe, aue.rim) * (1.0 - aue.bed), aue.on);
     let edge_line = smoothstep(0.47, 0.53, pot);
@@ -213,8 +214,8 @@ fn cs_site(@builtin(global_invocation_id) id: vec3<u32>) {
         * (1.0 - smoothstep(1.2, 1.9, slope));
     shrubs = max(shrubs, max(pioneer * ridges * 0.7, willows * 0.55 * (1.0 - aue.on)));
     // Aue: geschlossenes Dickicht mit harter Kante zur Senke. Auf der jungen Bank füllt es
-    // den Wald der Sim ganz, daneben nur die Wälle; am alten Prallufer säumt es den Altarm.
-    let young_bank = smoothstep(0.80, 0.90, aue.stage) * (1.0 - ripe);
+    // den Wald der Sim ganz, auch wo sie für Bewuchs noch zu frisch wäre, daneben nur die Wälle; am alten Prallufer säumt es den Altarm.
+    let young_bank = max(smoothstep(0.80, 0.90, aue.stage), stand) * (1.0 - ripe);
     let scrub = young_bank * smoothstep(-0.02, 0.02, aue.lift - mix(0.45, -0.46, stand));
     let hedge = ripe * smoothstep(0.54, 0.58, aue.lift);
     let bank = aue.rim * mix(0.10, 1.0, aue.steep) * smoothstep(0.24, 0.28, veg_fbm(xz * 1.7, 197u));
