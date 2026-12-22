@@ -41,7 +41,7 @@ pub enum Command {
     /// noch der alten Welt galten, verfallen. Wartende Hiebe geben EIN `Fast`.
     Dab(Dab),
     /// Abfluss neu (im Strich bleibt er alt), danach ein `Fast` mit [`Trigger::Settled`]
-    /// und dem neuen Seespiegel.
+    /// samt neuem Seespiegel und Fließweg.
     StrokeEnd,
     /// Mehrere offene Anforderungen fallen zu EINER zusammen. Im Strich wartet sie
     /// auf dessen Ende.
@@ -122,8 +122,10 @@ pub enum Trigger {
 pub enum Packet {
     /// Je Takt und je Pinsel-Nachzug. n×n, row-major, Sim-Höhe. `filled` ist der
     /// Seespiegel desselben Stands, bitgleich dem Feld `filled` im `Full`. Es kommt nur
-    /// mit dem `Fast` auf [`Command::StrokeEnd`], sonst `None`.
-    Fast { stamp: Stamp, trigger: Trigger, heights: Arc<[f32]>, filled: Option<Arc<[f32]>> },
+    /// mit dem `Fast` auf [`Command::StrokeEnd`], sonst `None`. Ebenso `fields`, sonst
+    /// leer: weitere Felder des Stands, dieselben Puffer wie im `Full` (`sim_receiver`,
+    /// `sim_area`; Liste: `STROKE_FIELDS` in `bridge.rs`).
+    Fast { stamp: Stamp, trigger: Trigger, heights: Arc<[f32]>, filled: Option<Arc<[f32]>>, fields: Vec<scene::Buffer> },
     /// Alles aus EINEM Weltstand, auf [`Command::RequestFull`]. Außerdem ohne
     /// Anforderung das ERSTE Paket jeder Welt (Start, Neu, Laden).
     Full { stamp: Stamp, trigger: Trigger, scene: scene::Scene },

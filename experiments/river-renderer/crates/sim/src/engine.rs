@@ -35,10 +35,17 @@ pub trait Backend {
     fn recompute_flow(&mut self) -> Result<()>;
     fn year(&self) -> f64;
     fn heights(&self) -> Result<Arc<[f32]>>;
-    /// Seespiegel, nach Hieben erst mit `recompute_flow` gültig.
-    fn filled(&self) -> Result<Arc<[f32]>>;
+    /// Nach Hieben erst mit `recompute_flow` gültig.
+    fn water(&self) -> Result<Water>;
     /// Alles aus dem jetzigen Stand, ohne ihn zu ändern.
     fn scene(&mut self) -> Result<scene::Scene>;
+}
+
+/// Was das `Fast` am Ende eines Strichs zusätzlich trägt, s. [`Packet::Fast`].
+#[derive(Default)]
+pub struct Water {
+    pub filled: Option<Arc<[f32]>>,
+    pub fields: Vec<scene::Buffer>,
 }
 
 /// Paket samt dem, was das Beenden über ein `Save` wissen muss.
@@ -322,9 +329,9 @@ impl<B: Backend> Engine<B> {
                 self.stroking = false;
                 self.rest();
                 self.fresh_flow()?;
-                let filled = if self.stale { None } else { Some(self.backend.filled()) };
-                let filled = self.check(filled.transpose())?.flatten();
-                self.changed_with(Trigger::Settled, filled)?;
+                let water = if self.stale { Ok(Water::default()) } else { self.backend.water() };
+                let water = self.check(water)?.unwrap_or_default();
+                self.changed_with(Trigger::Settled, water)?;
             }
             Command::StrokeEnd => {}
             Command::RequestFull => self.want_full = true,
@@ -429,16 +436,19 @@ impl<B: Backend> Engine<B> {
 
     /// Neuer Stand: schnelles Paket.
     fn changed(&mut self, trigger: Trigger) -> Sent {
-        self.changed_with(trigger, None)
+        self.changed_with(trigger, Water::default())
     }
 
-    fn changed_with(&mut self, trigger: Trigger, filled: Option<Arc<[f32]>>) -> Sent {
+    fn changed_with(&mut self, trigger: Trigger, water: Water) -> Sent {
         self.state += 1;
         self.last = trigger;
         self.unsent = false;
         let heights = self.backend.heights();
         match self.check(heights)? {
-            Some(heights) => self.send(Packet::Fast { stamp: self.stamp(), trigger, heights, filled }),
+            Some(heights) => {
+                let Water { filled, fields } = water;
+                self.send(Packet::Fast { stamp: self.stamp(), trigger, heights, filled, fields })
+            }
             None => Ok(()),
         }
     }

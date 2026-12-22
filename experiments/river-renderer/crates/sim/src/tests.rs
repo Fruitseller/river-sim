@@ -61,8 +61,8 @@ impl Backend for Fake {
     fn heights(&self) -> Result<Arc<[f32]>> {
         Ok([self.height; 4].into())
     }
-    fn filled(&self) -> Result<Arc<[f32]>> {
-        Ok([self.height; 4].into())
+    fn water(&self) -> Result<Water> {
+        Ok(Water { filled: Some([self.height; 4].into()), fields: Vec::new() })
     }
     fn scene(&mut self) -> Result<Scene> {
         self.note("scene");

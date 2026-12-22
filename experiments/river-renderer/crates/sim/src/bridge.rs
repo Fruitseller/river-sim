@@ -7,7 +7,7 @@ use std::sync::Arc;
 use scene::{Buffer, Camera, DType, Light, Scene};
 use simbridge::{ElementType, World};
 
-use crate::engine::{Backend, Result, Worker};
+use crate::engine::{Backend, Result, Water, Worker};
 use crate::{Command, Dab, Packet, Tool, WorldSource};
 
 /// Felder des vollen Pakets: alles, was `renderer` und `scene` lesen
@@ -47,6 +47,10 @@ const FIELDS: &[&str] = &[
     "sim_oxbow_strip_starts",
     "sim_oxbow_age",
 ];
+
+/// `fields` im `Fast` am Ende eines Strichs. Nur Namen mit `sim_`: die anderen brauchen
+/// `prepare_frame`, das kostet so viel wie ein volles Paket.
+const STROKE_FIELDS: &[&str] = &["sim_receiver", "sim_area"];
 
 /// Die echte Simulation hinter [`WorldSource`]. `Drop` wartet nur ein offenes
 /// Speichern ab, das Spiel kann also jederzeit enden, auch während der Erzeugung.
@@ -144,9 +148,12 @@ impl Backend for Bridge {
         self.world.field("sim_h").map(Arc::from).map_err(text)
     }
 
-    fn filled(&self) -> Result<Arc<[f32]>> {
-        // Quelle von `filled`, aber ohne `prepare_frame` lesbar.
-        self.world.field("sim_waterLevel").map(Arc::from).map_err(text)
+    fn water(&self) -> Result<Water> {
+        Ok(Water {
+            // Quelle von `filled`, aber ohne `prepare_frame` lesbar.
+            filled: Some(self.world.field("sim_waterLevel").map(Arc::from).map_err(text)?),
+            fields: STROKE_FIELDS.iter().map(|name| buffer(&self.world, name)).collect::<Result<_>>()?,
+        })
     }
 
     fn scene(&mut self) -> Result<Scene> {
@@ -166,33 +173,9 @@ pub fn build_scene_with(world: &mut World, names: &[&str]) -> Result<Scene> {
     world.prepare_frame().map_err(text)?;
     let n = world.grid_size();
     let mut buffers = Vec::with_capacity(names.len());
-    for &name in names {
-        let field =
-            simbridge::fields().iter().find(|f| f.name == name).ok_or(format!("die Brücke kennt {name} nicht"))?;
-        let bytes = world.field_bytes(name).map_err(text)?;
+    for name in names {
         // Leer heißt: Physik aus oder kein Lauf da. Der Export lässt den Puffer weg.
-        if bytes.is_empty() {
-            continue;
-        }
-        let mut shape =
-            if field.is_grid { vec![n, n] } else { vec![bytes.len() / field.element.size() / field.components] };
-        if field.components > 1 {
-            shape.push(field.components);
-        }
-        buffers.push(Buffer {
-            name: name.into(),
-            dtype: match field.element {
-                ElementType::F32 => DType::F32,
-                ElementType::I32 => DType::I32,
-                ElementType::U32 => DType::U32,
-                ElementType::U8 => DType::U8,
-            },
-            shape,
-            bytes,
-            // Entscheidet im Renderer über das Texturformat (`format_of`).
-            source: if name.starts_with("sim_") { "sim" } else { "frame" }.into(),
-            desc: String::new(),
-        });
+        buffers.extend(Some(buffer(world, name)?).filter(|b| !b.bytes.is_empty()));
     }
     let edge = world.world_size();
     let description = scene::World {
@@ -210,4 +193,30 @@ pub fn build_scene_with(world: &mut World, names: &[&str]) -> Result<Scene> {
     };
     let camera = Camera::overview(&description, description.sea_level * description.height_scale);
     Scene::from_parts(description, camera, Light::godot(), buffers).map_err(text)
+}
+
+/// Ein Feld der Brücke als Puffer der Szene.
+fn buffer(world: &World, name: &str) -> Result<Buffer> {
+    let n = world.grid_size();
+    let field = simbridge::fields().iter().find(|f| f.name == name).ok_or(format!("die Brücke kennt {name} nicht"))?;
+    let bytes = world.field_bytes(name).map_err(text)?;
+    let mut shape =
+        if field.is_grid { vec![n, n] } else { vec![bytes.len() / field.element.size() / field.components] };
+    if field.components > 1 {
+        shape.push(field.components);
+    }
+    Ok(Buffer {
+        name: name.into(),
+        dtype: match field.element {
+            ElementType::F32 => DType::F32,
+            ElementType::I32 => DType::I32,
+            ElementType::U32 => DType::U32,
+            ElementType::U8 => DType::U8,
+        },
+        shape,
+        bytes,
+        // Entscheidet im Renderer über das Texturformat (`format_of`).
+        source: if name.starts_with("sim_") { "sim" } else { "frame" }.into(),
+        desc: String::new(),
+    })
 }

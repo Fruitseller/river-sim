@@ -18,13 +18,13 @@ Fingerabdruck) und `deltas.md` (Unterschiede je Feld). Gerechnet im Takt des
 Zeitraffers. `water`, `protect` und `forest` hängen an der Vorgeschichte der Frames
 (`crates/simbridge/README.md`): dieselbe Folge entsteht nur mit denselben Schaltern. Schalter im Kopf von `examples/record.rs`.
 
-## Strichende: Höhe und Seespiegel
+## Strichende: Höhe, Seespiegel und Fließweg
 
 Nach `Command::StrokeEnd` rechnet der Thread den Abfluss neu und schickt sofort, vor jedem
 vollen Paket:
 
 ```rust
-Packet::Fast { stamp, trigger: Trigger::Settled, heights, filled: Some(filled) }
+Packet::Fast { stamp, trigger: Trigger::Settled, heights, filled: Some(filled), fields }
 ```
 
 - `filled`: `Arc<[f32]>`, n×n, row-major, Sim-Höhe wie `heights`. Bitgleich dem Feld
@@ -32,7 +32,14 @@ Packet::Fast { stamp, trigger: Trigger::Settled, heights, filled: Some(filled) }
   `filled == heights` (in flachen Senken bis 0,0001 darüber), sonst ist die Differenz
   die Wassertiefe. Unter dem Gelände liegt er hier nie, im vollen Paket des Zeitraffers
   schon.
-- `None` in jedem anderen `Fast` (Strich, Zeitraffer, Sprung), auch in anderen mit
+- `fields`: `Vec<scene::Buffer>` mit `sim_receiver` (i32, Zellindex `j*n + i` des
+  D8-Empfängers, −1 = Senke oder Meer) und `sim_area` (f32, Einzugsgebiet in
+  Welteinheiten², gewichtet mit Regen und Schmelze, durch `cell²` in Zellen). Dieselben Puffer wie im vollen Paket desselben
+  Stands, also `fields.iter().find(|b| b.name == "sim_area")`, dann `f32s()`.
+  `sim_receiver` über die Bytes lesen: `indices()` lehnt −1 ab. Auch sie ändern sich nach
+  Zeitraffer weit weg vom Pinsel. Ein weiteres Feld ist ein Name mehr in `STROKE_FIELDS`
+  (`src/bridge.rs`), die Signatur bleibt.
+- `None` bzw. leer in jedem anderen `Fast` (Strich, Zeitraffer, Sprung), auch in anderen mit
   `Settled`. Im Strich ist der Spiegel veraltet, dort bleibt es bei der Näherung.
   `None` am Strichende heißt: Der Nachzug ist gescheitert, davor kam ein `Packet::Error`.
 - **Das Fenster nicht aus `filled ≠ alt` bilden.** Im Zeitraffer hinkt der Spiegel dem
@@ -43,10 +50,12 @@ Packet::Fast { stamp, trigger: Trigger::Settled, heights, filled: Some(filled) }
   der daran hängt; den Rest bringt das volle Paket.
 - Das volle Paket kommt wie bisher nur auf `RequestFull`.
 - Wer nur die Höhe liest, schreibt `Packet::Fast { stamp, trigger, heights, .. }`. Wer
-  selbst welche baut (Attrappe), setzt `filled: None` bzw. am Strichende `Some`.
+  selbst welche baut (Attrappe), setzt `filled: None` bzw. am Strichende `Some`, dazu
+  `fields: Vec::new()` bzw. die Puffer.
 
-Kosten: 0,8 ms für das zusätzliche Kopieren (VM, Median aus 101, p95 1,1), 2,1 MB. Auf dem
-Mac nicht gemessen; die gleich große Höhe kostet dort 0,3 ms.
+Kosten des zusätzlichen Kopierens (VM, Median aus 101): `filled` 0,8 ms, `sim_receiver` und
+`sim_area` zusammen 1,6 ms, je Feld 2,1 MB. Auf dem Mac nicht gemessen; die gleich große
+Höhe kostet dort 0,3 ms.
 
 ## Der Sprung alle 1000 Jahre
 

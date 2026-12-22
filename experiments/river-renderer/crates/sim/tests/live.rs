@@ -120,7 +120,8 @@ fn full_packets_carry_the_birth_years_of_new_arms() {
 }
 
 /// Ein Graben aus einem See den Abfluss hinab: das `Fast` am Strichende trägt den
-/// gesunkenen Spiegel, bitgleich dem vollen Paket danach und mit demselben Stempel.
+/// gesunkenen Spiegel und den neuen Fließweg, bitgleich dem vollen Paket danach und mit
+/// demselben Stempel.
 #[test]
 fn the_end_of_a_stroke_carries_the_new_water_level() {
     let mut live = small();
@@ -142,10 +143,14 @@ fn the_end_of_a_stroke_carries_the_new_water_level() {
     }
     live.send(Command::StrokeEnd);
     live.send(Command::RequestFull);
-    let (stamp, filled) = loop {
+    let (stamp, filled, fields) = loop {
         match next(&mut live) {
-            Packet::Fast { stamp, trigger: Trigger::Settled, filled, .. } => break (stamp, filled.expect("Spiegel")),
-            Packet::Fast { filled, .. } => assert!(filled.is_none(), "Spiegel im Strich"),
+            Packet::Fast { stamp, trigger: Trigger::Settled, filled, fields, .. } => {
+                break (stamp, filled.expect("Spiegel"), fields);
+            }
+            Packet::Fast { filled, fields, .. } => {
+                assert!(filled.is_none() && fields.is_empty(), "Wasser im Strich")
+            }
             other => panic!("{other:?}"),
         }
     };
@@ -153,6 +158,11 @@ fn the_end_of_a_stroke_carries_the_new_water_level() {
     assert_eq!(stamp, after);
     let bytes: Vec<u8> = filled.iter().flat_map(|v| v.to_le_bytes()).collect();
     assert!(bytes == scene.buffers["filled"].bytes, "Spiegel weicht vom vollen Paket ab");
+    assert_eq!(fields.iter().map(|b| b.name.as_str()).collect::<Vec<_>>(), ["sim_receiver", "sim_area"]);
+    for field in &fields {
+        assert!(*field == scene.buffers[&field.name], "{} weicht vom vollen Paket ab", field.name);
+        assert!(*field != before.buffers[&field.name], "{} ist alt", field.name);
+    }
     assert!(filled[lake] < old_filled[lake] - 0.5 * depth(lake), "{} → {}", old_filled[lake], filled[lake]);
 }
 

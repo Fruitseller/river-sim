@@ -40,6 +40,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         "saved_grid_size (vor jedem Laden)",
         "recompute_flow",
         "Seespiegel kopieren (Strichende)",
+        "sim_receiver und sim_area kopieren (Strichende)",
     ];
     let mut times: Vec<Vec<f64>> = vec![Vec::new(); names.len()];
     macro_rules! time {
@@ -62,6 +63,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         time!(0, world.step(years)?);
         std::hint::black_box(time!(1, world.field::<f32>("sim_h")?));
         std::hint::black_box(time!(9, world.field::<f32>("sim_waterLevel")?));
+        std::hint::black_box(time!(10, (world.field_bytes("sim_receiver")?, world.field_bytes("sim_area")?)));
         if tick % 5 == 0 && parts.contains('v') {
             // build_scene ruft prepare_frame selbst; der zweite Ruf kostet dann nichts.
             let whole = Instant::now();
@@ -83,12 +85,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         println!("Spielstand: {:.1} MB", std::fs::metadata(&path)?.len() as f64 / 1048576.0);
         std::fs::remove_file(&path)?;
     }
-    println!("{:<42}{:>9}{:>9}{:>9}{:>7}", "ms", "Median", "p95", "max", "Läufe");
+    println!("{:<50}{:>9}{:>9}{:>9}{:>7}", "ms", "Median", "p95", "max", "Läufe");
     for (name, times) in names.iter().zip(&mut times) {
         times.sort_by(f64::total_cmp);
         let Some(max) = times.last() else { continue };
         let at = |q: f64| times[((times.len() - 1) as f64 * q) as usize];
-        println!("{name:<42}{:>9.1}{:>9.1}{max:>9.1}{:>7}", at(0.5), at(0.95), times.len());
+        println!("{name:<50}{:>9.1}{:>9.1}{max:>9.1}{:>7}", at(0.5), at(0.95), times.len());
     }
     Ok(())
 }
