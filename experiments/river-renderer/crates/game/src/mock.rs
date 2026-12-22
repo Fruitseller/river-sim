@@ -204,7 +204,7 @@ impl World {
 
     fn changed(&mut self, trigger: Trigger) -> Packet {
         self.stamp.state += 1;
-        Packet::Fast { stamp: self.stamp, trigger, heights: self.now().0.into() }
+        Packet::Fast { stamp: self.stamp, trigger, heights: self.now().0.into(), filled: None, fields: Vec::new() }
     }
 
     fn full(&self, trigger: Trigger) -> Packet {
@@ -280,7 +280,7 @@ mod tests {
         // Ein langsamer Rechner darf vorher noch einen Nachzug im Strich schicken.
         let (settled, heights) = loop {
             match next(&mut m) {
-                Packet::Fast { stamp, trigger: Trigger::Settled, heights } => break (stamp, heights),
+                Packet::Fast { stamp, trigger: Trigger::Settled, heights, .. } => break (stamp, heights),
                 Packet::Fast { trigger: Trigger::Stroke, .. } => {}
                 _ => panic!("Strichende"),
             }

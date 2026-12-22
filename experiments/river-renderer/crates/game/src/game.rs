@@ -470,7 +470,7 @@ impl Game {
     pub fn receive(&mut self) {
         while let Some(packet) = self.source.try_recv() {
             match packet {
-                Packet::Fast { stamp, trigger, heights } => {
+                Packet::Fast { stamp, trigger, heights, .. } => {
                     self.latest = Some(stamp);
                     if let Some(l) = self.last_stroke.as_mut().filter(|_| trigger == Trigger::Settled) {
                         l.state.get_or_insert(stamp.state);
