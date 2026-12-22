@@ -100,8 +100,8 @@ fn river_sight(p: vec3<f32>, height: f32, dist: f32) -> f32 {
 // Waldbaums im Bild, bezogen auf 1410 Zeilen: dieselbe Kamera sieht in jeder
 // Auflösung dieselbe Mischung.
 // Ein Dickicht ist ein Drittel so hoch wie Wald, seine Büsche wären bei gleicher Schwelle
-// nur noch zwei Pixel groß: dort gilt sie früher (17 bis 32 Einheiten in den Exporten).
-const SCRUB_SOONER: f32 = 4.0;
+// nur noch zwei Pixel groß: dort gilt sie früher (12 bis 24 Einheiten in den Exporten).
+const SCRUB_SOONER: f32 = 5.5;
 
 fn aggregate(dist: f32, scrub: bool) -> f32 {
     let limit = sw(SW_VEG_AGGREGATE) * select(1.0, SCRUB_SOONER, scrub);
@@ -180,7 +180,7 @@ fn pick(p: Plant) -> Pick {
     if (!own_view() && !clump && !ground) {
         // Die gröbste Stufe sind glatte Hüllen: ab ~10 Pixeln Breite sähe man Kugeln.
         budget = max(budget, 1.35 * FMIN * hull.triangles[LODS - 2u] * min(sw(SW_VEG_BUDGET) / 0.45, 1.0)
-            * smoothstep(7.0, 9.0, across));
+            * smoothstep(8.0, 10.5, across));
     }
     if ((p.extra & (PLANT_COVERED | PLANT_CLUMP | PLANT_GROUND)) == 0u) {
         // Frei stehend zählt der Umriss: ein Busch von 10 Pixeln darf kein Sechseck

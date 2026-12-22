@@ -36,6 +36,10 @@ struct Candidate {
 
 @group(3) @binding(8) var surface_top: texture_2d<f32>;
 
+// Kronen im Bestand sind so viel breiter gezeichnet, als sie Platz beanspruchen: das Dach
+// schließt, ohne dass ein Baum dazukommt.
+const CLOSED: f32 = 1.10;
+
 const TREE_CELL: f32 = 0.075;
 const UNDER_CELL: f32 = 0.042;
 const CLUMP_CELL: f32 = 0.30;
@@ -130,7 +134,7 @@ fn cs_candidates(@builtin(global_invocation_id) id: vec3<u32>) {
     // gleicher Abstand überall läse sich als Pflanzung.
     let crowd = select(1.0, mix(0.55, 1.45, smoothstep(0.35, 0.65, veg_fbm(xz * 2.4, 211u))), plain);
     candidates[k] = Candidate(xz, hull.radius * scale * width * crowd, hull.radius * scale * (0.75 + 0.5 * r.w) + r.w * 1e-3,
-        scale, pack_bits(mesh, q.x * 7.0 % 1.0, width, r.w), toned(tint_of(xz, hash4(c, 239u), g.a, species, s.r), floodplain_tone(aue)),
+        scale, pack_bits(mesh, q.x * 7.0 % 1.0, width * CLOSED, r.w), toned(tint_of(xz, hash4(c, 239u), g.a, species, s.r), floodplain_tone(aue)),
         select(0u, PLANT_COVERED, interior(xz)));
     atomicStore(&state[k], OPEN);
 }
@@ -337,7 +341,7 @@ fn cs_under(@builtin(global_invocation_id) id: vec3<u32>) {
     let mesh = flora_mesh(species, stage, min(u32(t.y * f32(FLORA_VARIANTS)), FLORA_VARIANTS - 1u));
     let size = min(scale * sw(SW_VEG_SIZE) * mix(0.6, 1.0, s.a) * (0.65 + 0.7 * t.z), min(river_cap(xz), arm_cap(aue)) / max(hulls[mesh].top, 0.2));
     // Dickicht der Aue: ausladend, damit es schließt statt Punkte zu setzen.
-    append(Plant(on_ground(xz), size, pack_bits(mesh, r.w, select(1.05, 1.40, aue.on > 0.5 && !fill), t.x),
+    append(Plant(on_ground(xz), size, pack_bits(mesh, r.w, select(select(1.05, 1.40, aue.on > 0.5), 1.15, fill), t.x),
         0.55 + 0.45 * q.w, toned(tint_of(xz, hash4(c, 350u), g.a, species, s.r), select(vec3<f32>(1.0), floodplain_tone(aue), species != SP_SHRUB)),
         select(select(0u, PLANT_COVERED | PLANT_SCRUB, g.r > THICKET_MIN), select(0u, PLANT_COVERED, interior(xz)), fill)));
 }
