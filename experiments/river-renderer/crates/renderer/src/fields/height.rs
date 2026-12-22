@@ -102,7 +102,8 @@ impl HeightField {
                 format,
                 usage: wgpu::TextureUsages::TEXTURE_BINDING
                     | wgpu::TextureUsages::STORAGE_BINDING
-                    | wgpu::TextureUsages::COPY_SRC,
+                    | wgpu::TextureUsages::COPY_SRC
+                    | wgpu::TextureUsages::RENDER_ATTACHMENT, // zum Nullen, s. synth.rs
                 view_formats: &[],
                 texture_binding_view_dimension: None,
             })

@@ -1925,6 +1925,9 @@ fn advancing_in_slices_equals_the_first_frame() {
             let done = t.r.advance(&t.gpu, &camera, budget);
             t.gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
             times.push(start.elapsed().as_secs_f64() * 1e3);
+            if times[times.len() - 1] > 1.5 * f64::from(budget).max(5.0) {
+                println!("  Scheibe {} dauert {:.1} ms: {:?}", times.len(), times[times.len() - 1], t.r.trace.take().1);
+            }
             peak = peak.max(megabytes(&t));
             if done {
                 break;

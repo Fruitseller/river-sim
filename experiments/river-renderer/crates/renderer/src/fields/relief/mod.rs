@@ -208,6 +208,7 @@ struct Top {
 
 /// Nie geteilt, s. `Renderer::advance`.
 fn texture(device: &wgpu::Device, label: &str, size: u32, layers: u32, mips: u32, format: F) -> wgpu::Texture {
+    use wgpu::TextureUsages as U;
     device.texture_own(&wgpu::TextureDescriptor {
         label: Some(label),
         size: wgpu::Extent3d { width: size, height: size, depth_or_array_layers: layers },
@@ -217,7 +218,9 @@ fn texture(device: &wgpu::Device, label: &str, size: u32, layers: u32, mips: u32
         format,
         usage: wgpu::TextureUsages::TEXTURE_BINDING
             | wgpu::TextureUsages::STORAGE_BINDING
-            | wgpu::TextureUsages::COPY_SRC, // Tests lesen zurück
+            | wgpu::TextureUsages::COPY_SRC // Tests lesen zurück
+            // Zum Nullen, s. synth.rs; Snorm kann kein Bildziel sein.
+            | if format == F::Rgba8Snorm { U::empty() } else { U::RENDER_ATTACHMENT },
         view_formats: &[],
         texture_binding_view_dimension: None,
     })

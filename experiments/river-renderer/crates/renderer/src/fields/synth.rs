@@ -86,6 +86,7 @@ struct Pipeline {
     layout: wgpu::BindGroupLayout,
 }
 
+#[derive(Clone)]
 struct Dispatch {
     pipeline: wgpu::ComputePipeline,
     group: wgpu::BindGroup,
@@ -302,10 +303,14 @@ impl Synth {
             }
         }
         let texel = self.edge / size as f32;
+        let head = std::mem::take(&mut job.steps);
         // Abtrag je Schritt ∝ Texelweite: jede Stufe schneidet Formen ihrer Größe.
         let rate = 0.020 * texel / 0.11;
         let creep = (0.006 * 0.11 / texel).min(0.3);
-        for _ in 0..BLOCKS[(level as usize).min(BLOCKS.len() - 1)] {
+        // Ein Block lässt die Höhe in der anderen Textur zurück, den Fluss in derselben: nach
+        // zweien wiederholt sich alles, auch die Bindungen.
+        let mut pair = Vec::new();
+        for _ in 0..2 {
             for _ in 0..BLOCK {
                 let params = [rate, 0.5, 1.3, cap, creep, 1.35, 1.6, 0.9];
                 self.run(job, "cs_step", &[&h, &f, &fixed, &self.bed, &self.province], &[&h2, &f2], params);
@@ -316,6 +321,15 @@ impl Synth {
             self.blur(job, &bind, BIND_SIGMA);
             let params = [RISE, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0];
             self.run(job, "cs_bind", &[&h, &bind[0], &base, &fixed], &[&h2], params);
+            std::mem::swap(&mut h, &mut h2);
+            pair.push(std::mem::take(&mut job.steps));
+        }
+        job.steps = head;
+        let blocks = BLOCKS[(level as usize).min(BLOCKS.len() - 1)];
+        for block in 0..blocks {
+            job.steps.extend(pair[block as usize % 2].iter().cloned());
+        }
+        if blocks % 2 == 1 {
             std::mem::swap(&mut h, &mut h2);
         }
         job.prev = Some(Level { height: h, spare: h2, flow: f, base, fixed });
@@ -362,7 +376,10 @@ fn texture(device: &wgpu::Device, label: &str, size: u32, format: F) -> wgpu::Te
         format,
         usage: wgpu::TextureUsages::TEXTURE_BINDING
             | wgpu::TextureUsages::STORAGE_BINDING
-            | wgpu::TextureUsages::COPY_SRC,
+            | wgpu::TextureUsages::COPY_SRC
+            // wgpu nullt jede neue Textur vor dem ersten Schreiben: ein Bildziel im
+            // Render-Pass, alles andere über Kopien aus einem kleinen Puffer.
+            | wgpu::TextureUsages::RENDER_ATTACHMENT,
         view_formats: &[],
         texture_binding_view_dimension: None,
     })
