@@ -42,11 +42,20 @@ public final class WorldSession<Packed> {
                   render: RenderState())
     }
 
+    /// Beginnt mit einem Spielstand, ohne vorher eine Welt zu erzeugen.
+    public convenience init(from path: String) throws {
+        self.init(world: try WorldSnapshot.read(from: path), render: RenderState())
+    }
+
     /// Mit injiziertem Render-Zustand — `internal` für die headless Wächter
     /// (`@testable`), die beide `geometryMode`-Pfade fahren.
-    init(config: SimConfig, seed: UInt32, settleYears: Double = 0,
-         render: RenderState) {
-        storedWorld = Terrain(config: config, seed: seed, settleYears: settleYears)
+    convenience init(config: SimConfig, seed: UInt32, settleYears: Double = 0,
+                     render: RenderState) {
+        self.init(world: Terrain(config: config, seed: seed, settleYears: settleYears), render: render)
+    }
+
+    private init(world: Terrain, render: RenderState) {
+        storedWorld = world
         storedRender = render
         job = BackgroundJob(label: "river-sim.step")
     }

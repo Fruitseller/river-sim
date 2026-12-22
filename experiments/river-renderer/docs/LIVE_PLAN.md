@@ -137,7 +137,7 @@ Stand auf `t3/sim-bridge`, alle Namen mit Vorsatz `rsb_`:
 | Lebenszyklus | `create(seed, n, settle_years)`, `destroy`, `generate`, `last_error` |
 | Zeit | `step`; `begin_step`, `step_ready`, `step_in_flight`, `finish_step` (der Sim-Thread braucht nur `step`) |
 | Eingriffe | `brush(world, tool, x, z, radius, strength, target)`, `recompute_flow` |
-| Spielstand | `save`, `load`, `saved_grid_size` |
+| Spielstand | `open`, `save`, `load`, `saved_grid_size` |
 | Kennwerte | `seed`, `year`, `grid_size`, `world_size`, `cell_size`, `sea_level`, `height_floor`, `height_ceiling`, `height_scale`, `fingerprint` |
 | Felder | `prepare_frame`, `field_count`, `field_info`, `read_field` |
 
@@ -164,7 +164,7 @@ Was Brücke und `crates/sim` noch fehlt:
 | --- | --- |
 | Bibliothek passt nicht zum Programm | Versionsnummer beim Start prüfen, Abbruch mit Klartext |
 | Laden scheitert | `Packet::Error`. Die Welt bleibt unverändert (`testFailedLoadLeavesTheWorldUntouched`, `WorldSessionTests.swift:91`) |
-| Spielstand hat anderes Gitter | `rsb_saved_grid_size` vor dem Laden prüfen und ablehnen, wie `Main.gd:1783` |
+| Spielstand hat anderes Gitter | `rsb_saved_grid_size` vor dem Laden prüfen und ablehnen, wie `Main.gd:1783`. Beim Start mit einer Datei gibt es noch kein Gitter, dort gilt das der Datei |
 | Speichern scheitert, Platte voll | `Packet::Error`. Der alte Spielstand bleibt, weil `WorldSnapshot` atomar schreibt (`Sim/WorldSnapshot.swift:155`) |
 | Swift-Trap (`precondition`, Überlauf) | Prozess endet, nicht abfangbar. Autosave alle 5 min in eine eigene Datei (M5) |
 | **Beenden** | Das Fenster schließt sofort. Steht kein Speichern aus, endet der Prozess ohne den Sim-Thread abzuwarten. Heute wartet `Drop` von `Worker` den laufenden Schritt ab, während `generate` also bis zu 25 s (VM). Steht ein `Save` aus, wartet das Spiel auf `Packet::Saved` oder `Error` und zeigt das an |

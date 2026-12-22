@@ -223,6 +223,16 @@ impl World {
         NonNull::new(handle).map(Self).ok_or_else(last_error)
     }
 
+    /// Welt aus einem Spielstand, ohne vorher eine zu erzeugen; Gitter und Config
+    /// aus der Datei.
+    pub fn open(path: &Path) -> Result<Self> {
+        check_abi()?;
+        let path = c_path(path)?;
+        // SAFETY: gültiger null-terminierter Pfad; NULL heißt Fehler.
+        let handle = unsafe { ffi::rsb_open(path.as_ptr()) };
+        NonNull::new(handle).map(Self).ok_or_else(last_error)
+    }
+
     fn ptr(&self) -> *mut ffi::RsbWorld {
         self.0.as_ptr()
     }

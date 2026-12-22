@@ -162,19 +162,19 @@ impl Options {
         self.check.map(|s| Script::check(s, self.view, self.vsync)).or_else(|| self.demo.then(Script::demo))
     }
 
-    fn source(&self) -> Box<dyn sim::WorldSource> {
+    /// Vor Fenster und GPU rufen: Ein Spielstand, der nicht lädt, beendet das Programm.
+    fn source(&self) -> anyhow::Result<Box<dyn sim::WorldSource>> {
         #[cfg(feature = "bridge")]
-        if self.world.is_none() {
-            return Box::new(sim::LiveWorld::start(self.seed));
-        }
-        #[cfg(feature = "bridge")]
-        if let Some(file) = self.world.as_ref().filter(|w| w.is_file()) {
-            let mut live = sim::LiveWorld::start(self.seed);
-            sim::WorldSource::send(&mut live, sim::Command::Load(file.clone()));
-            return Box::new(live);
+        match &self.world {
+            None => return Ok(Box::new(sim::LiveWorld::start(self.seed))),
+            Some(file) if file.is_file() || file.extension().is_some_and(|e| e == "rsworld") => {
+                let live = sim::LiveWorld::load(file).map_err(anyhow::Error::msg);
+                return Ok(Box::new(live.with_context(|| format!("Spielstand {} lädt nicht", file.display()))?));
+            }
+            Some(_) => {}
         }
         let world = self.world.clone();
-        Box::new(mock::Mock::start(move || {
+        Ok(Box::new(mock::Mock::start(move || {
             let dir = match world {
                 Some(dir) => dir,
                 None => {
@@ -184,10 +184,17 @@ impl Options {
                 }
             };
             mock::load(&dir)
-        }))
+        })))
     }
 
-    fn game(&self, gpu: Gpu, format: wgpu::TextureFormat, size: [u32; 2], scale: f32) -> Game {
+    fn game(
+        &self,
+        source: Box<dyn sim::WorldSource>,
+        gpu: Gpu,
+        format: wgpu::TextureFormat,
+        size: [u32; 2],
+        scale: f32,
+    ) -> Game {
         let mut journal = Journal::open(renderer::resources::log_file());
         journal.write(&format!(
             "START {} | Fenster {}×{} | {}",
@@ -198,7 +205,7 @@ impl Options {
         ));
         let gpu = Arc::new(gpu);
         let worker = takeover::Worker::start(gpu.clone(), self.switches.clone(), self.shaders.clone(), format);
-        Game::new(gpu, self.source(), worker, format, size, scale, journal)
+        Game::new(gpu, source, worker, format, size, scale, journal)
     }
 }
 
@@ -262,10 +269,11 @@ fn measure_alone(_: Option<&std::path::Path>) -> anyhow::Result<()> {
 /// unnötig heizt. Bilder und, mit `--clip`, ein Film in Echtzeit nach `out`.
 fn offscreen(options: &Options, out: &std::path::Path) -> anyhow::Result<()> {
     const SIZE: [u32; 2] = [1728, 1052];
+    let source = options.source()?;
     std::fs::create_dir_all(out)?;
     let gpu = Gpu::headless()?;
     let offscreen = Offscreen::new(&gpu.device, SIZE);
-    let mut game = options.game(gpu, Offscreen::FORMAT, SIZE, 1.0);
+    let mut game = options.game(source, gpu, Offscreen::FORMAT, SIZE, 1.0);
     let mut script = options.script().unwrap_or_else(Script::demo);
     let mut film = None;
     loop {
@@ -409,10 +417,11 @@ impl ApplicationHandler for App {
 
 impl State {
     fn new(el: &ActiveEventLoop, options: &Options) -> anyhow::Result<State> {
+        let source = options.source()?;
         let attributes = Window::default_attributes().with_title("RiverSim").with_maximized(true);
         let window = Arc::new(el.create_window(attributes)?);
         let (gpu, screen) = Screen::new(window.clone(), window.inner_size().into(), options.vsync)?;
-        let game = options.game(gpu, screen.format(), screen.size(), window.scale_factor() as f32);
+        let game = options.game(source, gpu, screen.format(), screen.size(), window.scale_factor() as f32);
         Ok(State {
             window,
             screen,

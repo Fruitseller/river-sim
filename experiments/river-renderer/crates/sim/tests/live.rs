@@ -198,6 +198,28 @@ fn loading_makes_a_new_world_or_an_error() {
     assert_eq!((after.world, &same.buffers["heights"]), (3, &scene.buffers["heights"]));
 }
 
+/// Start mit Spielstand: Schon die erste Welt ist die der Datei, samt Gitter. Eine
+/// Datei, die nicht lädt, gibt gar keine Welt.
+#[test]
+fn a_saved_world_is_the_first_one_or_none() {
+    let path = scratch("start").join("welt.rsworld");
+    let mut saved = World::with_grid(4711, 64, Some(200.0)).unwrap();
+    saved.save(&path).unwrap();
+    let mut live = LiveWorld::load(&path).unwrap();
+    let Packet::Full { stamp, scene, .. } = next(&mut live) else { panic!("das erste Paket ist kein volles") };
+    assert_eq!((stamp.world, stamp.year), (1, saved.year()));
+    assert_eq!((scene.manifest.world.seed, scene.manifest.world.n), (4711, 64));
+    saved.prepare_frame().unwrap();
+    assert_eq!(scene.buffer("heights").unwrap().f32s().unwrap()[..], saved.field::<f32>("heights").unwrap()[..]);
+
+    let mut broken = std::fs::read(&path).unwrap();
+    let middle = broken.len() / 2;
+    broken[middle] ^= 1;
+    std::fs::write(&path, broken).unwrap();
+    assert!(LiveWorld::load(&path).err().unwrap().contains("Prüfsumme"));
+    assert!(LiveWorld::load(&path.with_file_name("fehlt.rsworld")).is_err());
+}
+
 /// Die Welt zu Seed 1337 (Produktionsgitter samt Einlauf) über den Sim-Thread und über
 /// Spielstand und `simexport`: jedes Sim-Feld gleich in Bytes, dtype, Form und Quelle,
 /// ebenso die Weltbeschreibung. Die Szene genügt dem Gerinne und der Aue.

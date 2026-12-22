@@ -16,6 +16,7 @@ unsafe extern "C" {
     pub fn rsb_abi_version() -> i32;
     pub fn rsb_last_error(buffer: *mut c_char, capacity: i64) -> i64;
     pub fn rsb_create(seed: u32, n: i32, settle_years: f64) -> *mut RsbWorld;
+    pub fn rsb_open(path: *const c_char) -> *mut RsbWorld;
     pub fn rsb_destroy(world: *mut RsbWorld);
     pub fn rsb_generate(world: *mut RsbWorld, seed: u32, settle_years: f64) -> i32;
     pub fn rsb_step(world: *mut RsbWorld, years: f64) -> i32;

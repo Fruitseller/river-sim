@@ -73,6 +73,9 @@ int64_t rsb_last_error(char *buffer, int64_t capacity);
  * (kleinere Welt, für Tests). settle_years < 0: Einlauf der Produktion.
  * NULL bei Fehler. */
 RSBWorld *rsb_create(uint32_t seed, int32_t n, double settle_years);
+/* Beginnt mit einem Spielstand, erzeugt also keine Welt; Gitter und Config aus
+ * der Datei, Prüfungen wie rsb_load. NULL bei Fehler. */
+RSBWorld *rsb_open(const char *path);
 /* Gibt das Handle frei, wartet einen rechnenden Schritt ab. NULL ist erlaubt. */
 void rsb_destroy(RSBWorld *world);
 /* Neue Welt im selben Handle, Gitter und Config bleiben. */

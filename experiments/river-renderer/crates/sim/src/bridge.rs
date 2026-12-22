@@ -72,6 +72,14 @@ impl LiveWorld {
             Ok(Bridge { world, settle_years })
         }))
     }
+
+    /// Beginnt mit einem Spielstand; das Gitter bestimmt die Datei. Liest sie gleich
+    /// hier (Zehntelsekunden, die Welt entsteht nicht neu): Ein Fehler kommt an, bevor
+    /// es ein Fenster gibt, und es läuft keine fremde Welt an.
+    pub fn load(path: &Path) -> Result<LiveWorld> {
+        let world = World::open(path).map_err(text)?;
+        Ok(LiveWorld(Worker::spawn(move || Ok(Bridge { world, settle_years: None }))))
+    }
 }
 
 impl WorldSource for LiveWorld {

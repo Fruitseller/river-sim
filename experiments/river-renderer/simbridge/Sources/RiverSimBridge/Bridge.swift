@@ -117,6 +117,23 @@ public func rsbCreate(_ seed: UInt32, _ n: Int32, _ settleYears: Double) -> Unsa
     }
 }
 
+@_cdecl("rsb_open")
+public func rsbOpen(_ path: UnsafePointer<CChar>?) -> UnsafeMutableRawPointer? {
+    pooled {
+        guard let path else {
+            _ = fail(errArgument, "Pfad ist NULL")
+            return nil
+        }
+        do {
+            let session = try Session(from: String(cString: path))
+            return Unmanaged.passRetained(Handle(session)).toOpaque()
+        } catch {
+            _ = fail(errIO, describe(error))
+            return nil
+        }
+    }
+}
+
 @_cdecl("rsb_destroy")
 public func rsbDestroy(_ handle: UnsafeMutableRawPointer?) {
     pooled {
