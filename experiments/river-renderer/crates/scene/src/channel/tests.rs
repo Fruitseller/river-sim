@@ -59,11 +59,18 @@ fn every_river_runs_downhill_to_the_sea() {
             for w in r.windows(2) {
                 assert!(w[1].level <= w[0].level + 1e-4, "{name}, Lauf {k} bei s = {}", w[1].s);
             }
+            let still = r[0].speed == 0.0;
             for s in r {
                 assert!(
-                    s.level >= sea - 1e-4 && s.depth > 0.0 && s.half[0] > 0.0 && s.half[1] > 0.0 && s.speed > 0.0,
+                    s.level >= sea - 1e-4 && s.depth > 0.0 && s.half[0] > 0.0 && s.half[1] > 0.0,
                     "{name} {k}: {s:?}"
                 );
+                // Altarme: ein Spiegel, keine Strömung, Verlandung als negatives Riffel.
+                assert!(
+                    if still { s.level == r[0].level && s.riffle < 0.0 } else { s.speed > 0.0 },
+                    "{name} {k}: {s:?}"
+                );
+                assert!(s.tint.iter().chain(&s.trib).all(|t| (0.0..=1.0).contains(t)), "{name} {k}: {s:?}");
             }
         }
     }
@@ -75,7 +82,8 @@ fn every_river_runs_downhill_to_the_sea() {
 fn bed_lies_below_the_water_and_banks_above() {
     for (name, scene) in scenes() {
         let input = Input::new(&scene).unwrap();
-        let params = Params { res: 2048, ..Params::default() };
+        // Ohne Blöcke: die ragen mit Absicht aus dem Wasser.
+        let params = Params { res: 2048, boulders: 0.0, ..Params::default() };
         let f = fields(&scene, &params).unwrap();
         let texel = input.n as f32 / params.res as f32;
         for rough in [0.0f32, 0.35] {
@@ -120,5 +128,54 @@ fn bed_lies_below_the_water_and_banks_above() {
             assert!(share(poking, wet) < 0.005, "{name}: {poking} von {wet}");
             assert!(share(flooded, dry) < 0.001, "{name}: {flooded} von {dry}");
         }
+    }
+}
+
+/// Blöcke liegen nur in Schnellen und lassen das Wasser durch; Kacheln decken
+/// jeden breiten Fluss, und ihre Nachbarschaft stimmt in beide Richtungen.
+#[test]
+fn boulders_and_simulation_tiles_are_consistent() {
+    for (name, scene) in scenes() {
+        let bare = fields(&scene, &Params { boulders: 0.0, ..Params::default() }).unwrap();
+        let f = fields(&scene, &Params::default()).unwrap();
+        let (mut wet, mut rock) = (0u32, 0u32);
+        for k in 0..f.level.len() {
+            let [_, shore, ..] = f.channel[k].map(from_half);
+            if shore < -0.03 {
+                wet += 1;
+                rock += (from_half(f.channel[k][0]) < 0.0 && from_half(bare.channel[k][0]) >= 0.0) as u32;
+            }
+        }
+        assert!((rock as f32) < 0.04 * wet as f32, "{name}: {rock} von {wet}");
+        let count = |bit: u32| f.sim.iter().filter(|t| t.kind & bit != 0).count();
+        println!(
+            "{name}: {rock} Blocktexel von {wet} nassen; {} Kacheln ({} Fluss, {} Küste)",
+            f.sim.len(),
+            count(1),
+            count(2)
+        );
+        let grid = f.res / SIM_TILE;
+        for (k, t) in f.sim.iter().enumerate() {
+            assert!((t.x as usize) < grid && (t.z as usize) < grid);
+            for (side, back) in [(0, 1), (1, 0), (2, 3), (3, 2)] {
+                if t.near[side] != u32::MAX {
+                    assert_eq!(f.sim[t.near[side] as usize].near[back], k as u32, "{name}");
+                }
+            }
+        }
+        let all = rivers(&scene, &Params::default()).unwrap();
+        let still = all.iter().filter(|r| r[0].speed == 0.0).count();
+        println!("{name}: {} Läufe, {still} Altarme", all.len() - still);
+    }
+}
+
+#[test]
+fn spray_sources_follow_falls_and_cliffs() {
+    for (name, scene) in scenes() {
+        let f = fields(&scene, &Params { res: 512, ..Params::default() }).unwrap();
+        let count = |kind: f32| f.spray.iter().filter(|e| e.kind == kind).count();
+        println!("{name}: {} Fall, {} Aufschlag, {} Fels", count(0.0), count(1.0), count(2.0));
+        assert!(f.spray.iter().all(|e| (0.0..=1.0).contains(&e.strength) && e.pos.iter().all(|v| v.is_finite())));
+        assert!(name == "synth" || count(0.0) > 50, "{name}");
     }
 }

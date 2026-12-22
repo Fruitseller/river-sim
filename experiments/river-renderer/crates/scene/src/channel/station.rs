@@ -3,6 +3,7 @@
 //! Fließgeschwindigkeit. Alle Längen in Welteinheiten.
 
 use super::network::{Line, STEP, dist};
+use super::quality::{Quality, Tint};
 use super::{Input, lerp, smoothstep};
 
 /// Ein Querschnitt. Quer: `n` > 0 liegt RECHTS der Fließrichtung.
@@ -20,7 +21,7 @@ pub struct Station {
     pub half: [f32; 2],
     /// Bogen −1…1, positiv = Prallhang rechts.
     pub bend: f32,
-    /// 0 Kolk … 1 Riffel.
+    /// 0 Kolk … 1 Riffel; negativ = Altarm (−0,05 offen … −1 verlandet).
     pub riffle: f32,
     /// Wassertiefe im Stromstrich.
     pub depth: f32,
@@ -34,33 +35,81 @@ pub struct Station {
     pub foam: f32,
     /// 1 Fluss auf Land, 0 in See oder Meer (dort keine Ufer).
     pub open: f32,
+    /// Fracht, Gletschermilch, Huminstoffe (0…1), quer durchmischt.
+    pub tint: Tint,
+    /// Dieselben Stoffe des letzten Zuflusses, solange er am Ufer entlang zieht.
+    pub trib: Tint,
+    /// Dessen Seite (−1 links, +1 rechts), Anteil am Querschnitt, Durchmischung 0…1.
+    pub veil: [f32; 3],
+    /// Wie fest die Strömungssimulation hier dem analytischen Feld folgt (0…1).
+    pub hold: f32,
 }
 
 /// Wasserbreite des größten Laufs (Zellen × `WATER_SHARE`), für Verhältnisse.
 const WIDTH_CAP_CELLS: f32 = 6.4;
-/// Anteil der Sim-Kanalbreite, den das Wasser füllt; der Rest ist Bank.
-const WATER_SHARE: f32 = 0.62;
+/// Anteil der Sim-Kanalbreite, den das Wasser füllt; der Rest ist Bank. Godots
+/// Uferlinie liegt bei 0,65, dort verdeckt aber keine Uferkante das Wasser.
+const WATER_SHARE: f32 = 0.74;
 const DEPTH_MAX: f32 = 0.2;
 /// Der Spiegel liegt so weit unter der Rinnensohle der Sim (klein, groß).
 const INCISION: [f32; 2] = [0.015, 0.09];
 
-pub(super) fn build(input: &Input, lines: &[Line]) -> Vec<Vec<Station>> {
+pub(super) fn build(input: &Input, quality: &Quality, lines: &[Line]) -> (Vec<Vec<Station>>, Taken) {
     let mut out: Vec<Vec<Station>> = Vec::with_capacity(lines.len());
     let mut taken = Taken { n: input.n * 4, mask: vec![false; input.n * input.n * 16] };
     for l in lines {
         let Some(l) = taken.free_part(l) else { continue };
-        if let Some(r) = river(input, &l, &out) {
+        if let Some(r) = river(input, quality, &l, &out) {
             taken.mark(input, &r);
             out.push(r);
         }
     }
-    out
+    (out, taken)
+}
+
+/// An jedem Zusammenfluss zieht das Wasser des Zuflusses erst als eigenes Band am
+/// Ufer entlang und mischt sich über rund zwanzig Flussbreiten ein.
+pub(super) fn mix_confluences(input: &Input, rivers: &mut [Vec<Station>]) {
+    for r in 0..rivers.len() {
+        let m = rivers[r].len();
+        let (end, before) = (rivers[r][m - 1], rivers[r][m.saturating_sub(12)]);
+        // Nächster Punkt eines größeren Laufs, an dem dieser endet.
+        let mut best = (0.6 * input.cell, 0, 0);
+        for (k, other) in rivers.iter().enumerate().filter(|(k, o)| *k != r && o[0].speed > 0.0) {
+            for (i, s) in other.iter().enumerate().filter(|(_, s)| s.discharge > end.discharge) {
+                let d = dist(s.pos, end.pos);
+                if d < best.0 {
+                    best = (d, k, i);
+                }
+            }
+        }
+        let (d, k, at) = best;
+        if d >= 0.6 * input.cell {
+            continue;
+        }
+        let p = rivers[k][at];
+        let from = [before.pos[0] - p.pos[0], before.pos[1] - p.pos[1]];
+        let side = if -p.tan[1] * from[0] + p.tan[0] * from[1] >= 0.0 { 1.0 } else { -1.0 };
+        let share = (end.discharge / p.discharge).clamp(0.04, 0.6);
+        let trib = rivers[r][m.saturating_sub(8)].tint;
+        let length = 22.0 * (p.half[0] + p.half[1]);
+        for s in rivers[k][at..].iter_mut() {
+            let t = (s.s - p.s) / length;
+            if t >= 1.0 {
+                break;
+            }
+            // Mehrere Zuflüsse: der stärkere, frischere zählt.
+            if share * (1.0 - t) > s.veil[1] * (1.0 - s.veil[2]) {
+                (s.trib, s.veil) = (trib, [side, share, t]);
+            }
+        }
+    }
 }
 
 /// Wo schon das Wasser eines größeren Gerinnes steht (Viertelzellen). Läufe, die
 /// darin weiterlaufen, sind keine eigenen: zwei Spiegel im selben Bett ergäben
 /// Kanten in der Wasserfläche.
-struct Taken {
+pub(super) struct Taken {
     n: usize,
     mask: Vec<bool>,
 }
@@ -71,7 +120,15 @@ impl Taken {
         self.mask[c(p[1]) * self.n + c(p[0])]
     }
 
-    fn mark(&mut self, input: &Input, river: &[Station]) {
+    /// Fremdes Wasser im Umkreis `r` (Zellen)?
+    pub fn near(&self, p: [f32; 2], r: f32) -> bool {
+        (0..8).any(|k| {
+            let a = k as f32 * std::f32::consts::FRAC_PI_4;
+            self.at([p[0] + r * a.cos(), p[1] + r * a.sin()])
+        }) || self.at(p)
+    }
+
+    pub fn mark(&mut self, input: &Input, river: &[Station]) {
         for s in river.iter().filter(|s| s.half[0] > 0.6 * input.cell) {
             let c = [0, 1].map(|k| ((s.pos[k] - input.origin[k]) / input.cell + 0.5) * 4.0);
             let r = 0.9 * s.half[0].min(s.half[1]) / input.cell * 4.0;
@@ -148,7 +205,7 @@ fn parent<'a>(input: &Input, p: [f32; 2], within: f32, rivers: &'a [Vec<Station>
     rivers.iter().flatten().filter(|s| near(s) < within * input.cell).min_by(|a, b| near(a).total_cmp(&near(b)))
 }
 
-fn river(input: &Input, line: &Line, rivers: &[Vec<Station>]) -> Option<Vec<Station>> {
+fn river(input: &Input, quality: &Quality, line: &Line, rivers: &[Vec<Station>]) -> Option<Vec<Station>> {
     let cell = input.cell;
     let (mut pts, mut q) = (line.pts.clone(), line.q.clone());
     let to_cell = |s: &Station| [(s.pos[0] - input.origin[0]) / cell, (s.pos[1] - input.origin[1]) / cell];
@@ -215,9 +272,10 @@ fn river(input: &Input, line: &Line, rivers: &[Vec<Station>]) -> Option<Vec<Stat
     let ds = STEP * cell;
     let width: Vec<f32> = (0..m)
         .map(|i| {
-            let w = width_cells(q[i]) * cell * lerp(0.32, WATER_SHARE, smoothstep(200.0, 2000.0, q[i]));
-            // Ohne Quellgewässer beginnt der Bach als Faden.
-            let grow = if head.is_some() { 1.0 } else { ((i as f32 + 1.0) / 40.0).min(1.0).sqrt() };
+            let w = width_cells(q[i]) * cell * lerp(0.42, WATER_SHARE, smoothstep(200.0, 2000.0, q[i]));
+            // Ohne Quellgewässer beginnt der Bach als Faden, am Gletschertor gleich breit.
+            let full = smoothstep(400.0, 1500.0, q[0]);
+            let grow = if head.is_some() { 1.0 } else { ((i as f32 + 1.0) / 40.0).min(1.0).sqrt().max(full) };
             w * grow
         })
         .collect();
@@ -233,7 +291,27 @@ fn river(input: &Input, line: &Line, rivers: &[Vec<Station>]) -> Option<Vec<Stat
         })
         .collect();
     let open = smooth(&min_filter(&open, 1), |_| 3);
-    let mut level = smooth(&monotone_downstream(&raw), |_| 4);
+    // Rücken quer zum Lauf schneidet der Fluss durch, statt sich davor aufzustauen:
+    // höchstens `POND` über dem tiefsten Punkt stromauf.
+    const POND: f32 = 0.05;
+    let mut lowest = f32::MAX;
+    let through: Vec<f32> = monotone_downstream(&raw)
+        .iter()
+        .zip(&raw)
+        .map(|(&even, &h)| {
+            lowest = lowest.min(h);
+            even.min(lowest + POND)
+        })
+        .collect();
+    // Ausgleichsgefälle: ein großer Fluss hat seine Schwellen abgeschliffen, sonst
+    // stünde er als Stau vor einer Kante und schösse dahinter hinab.
+    const GRADE: f32 = 0.12;
+    let span = |_| (1.3 / ds) as usize;
+    let graded = smooth(&smooth(&through, span), span);
+    let through: Vec<f32> = (0..m)
+        .map(|i| through[i] - (through[i] - graded[i]).clamp(0.0, GRADE) * open[i] * smoothstep(0.4, 0.9, size(i)))
+        .collect();
+    let mut level = smooth(&through, |_| 4);
     for i in 0..m {
         level[i] = (level[i] - lerp(INCISION[0], INCISION[1], size(i)) * open[i]).max(input.sea);
     }
@@ -268,10 +346,22 @@ fn river(input: &Input, line: &Line, rivers: &[Vec<Station>]) -> Option<Vec<Stat
     }
     let span = |i: usize| (1.3 * width[i] / ds).ceil() as usize + 2;
     let kappa = smooth(&smooth(&kappa, span), span);
+    // Zur Mündung hin laufen Prallhang und Schwellen aus: der Strand hat keine Wand.
+    let inland: Vec<f32> = (0..m)
+        .map(|i| if mouth { smoothstep(2.0, 7.0, (total - out[i].s) / width[m - 1].max(0.08)) } else { 1.0 })
+        .collect();
     let bend: Vec<f32> = (0..m)
-        .map(|i| (4.2 * kappa[i.saturating_sub((0.7 * width[i] / ds) as usize)] * width[i]).tanh() * open[i])
+        .map(|i| {
+            (4.2 * kappa[i.saturating_sub((0.7 * width[i] / ds) as usize)] * width[i]).tanh() * open[i] * inland[i]
+        })
         .collect();
 
+    let slope: Vec<f32> = (0..m)
+        .map(|i| {
+            let (a, b) = (i.saturating_sub(5), (i + 5).min(m - 1));
+            (level[a] - level[b]) / (out[b].s - out[a].s).max(1e-6)
+        })
+        .collect();
     // Talboden je Seite: Abstand bis zur Wand. Er begrenzt Wasser und Bank.
     let mut half = [vec![0.0; m], vec![0.0; m]];
     let mut bar = [vec![0.0; m], vec![0.0; m]];
@@ -290,20 +380,22 @@ fn river(input: &Input, line: &Line, rivers: &[Vec<Station>]) -> Option<Vec<Stat
         let floor = smooth(&min_filter(&floor, 2), |_| 5);
         for i in 0..m {
             let hw = 0.5 * width[i];
-            half[side][i] = hw.min(floor[i] + 0.3 * cell).max(0.45 * hw);
+            // Bäche zwängen sich durch Engstellen, ein großer Fluss hat sie geweitet.
+            half[side][i] = hw.min(floor[i] + 0.3 * cell).max(lerp(0.45, 0.85, size(i)) * hw);
             let inner = (-sign * bend[i]).max(0.0);
             let want = width[i] * (0.18 + 1.25 * inner * inner);
             bar[side][i] = want.min((floor[i] - half[side][i]).max(0.0)) * open[i];
         }
         bar[side] = smooth(&bar[side], |_| 4);
+        // Im Fall schießt das Wasser gebündelt, Weitungen der Schlucht bleiben Fels.
+        let steep: Vec<f32> = slope.iter().map(|&s| smoothstep(0.35, 0.8, s)).collect();
+        for i in 0..m {
+            half[side][i] = lerp(half[side][i], half[side][i].min(0.33 * width[i]), steep[i]);
+            bar[side][i] *= 1.0 - steep[i];
+        }
+        half[side] = smooth(&half[side], |_| 3);
     }
 
-    let slope: Vec<f32> = (0..m)
-        .map(|i| {
-            let (a, b) = (i.saturating_sub(5), (i + 5).min(m - 1));
-            (level[a] - level[b]) / (out[b].s - out[a].s).max(1e-6)
-        })
-        .collect();
     for i in 0..m {
         let st = &mut out[i];
         let b = bend[i].abs();
@@ -314,7 +406,9 @@ fn river(input: &Input, line: &Line, rivers: &[Vec<Station>]) -> Option<Vec<Stat
                 * (std::f32::consts::TAU * st.s / (5.5 * width[i].max(0.05)) + 2.0 * super::noise(st.s * 0.7, 0.5, 11))
                     .cos();
         let crossing = 1.0 - smoothstep(0.12, 0.55, b);
-        let riffle = (crossing * lerp(0.25, 1.0, beat)).max(smoothstep(0.12, 0.45, slope[i])) * open[i];
+        let riffle = (crossing * lerp(0.25, 1.0, beat)).max(smoothstep(0.12, 0.45, slope[i]))
+            * open[i]
+            * lerp(0.3, 1.0, inland[i]);
         let w = half[0][i] + half[1][i];
         // Eingeengt fließt derselbe Abfluss tiefer.
         let squeeze = (width[i] / w.max(1e-4)).sqrt();
@@ -322,7 +416,8 @@ fn river(input: &Input, line: &Line, rivers: &[Vec<Station>]) -> Option<Vec<Stat
             * squeeze
             * (1.0 - 0.6 * riffle)
             * (1.0 + 0.35 * b * (1.0 - riffle));
-        let speed = 0.36 * (depth / 0.19).powf(2.0 / 3.0) * (slope[i].max(0.004) / 0.06).sqrt() * squeeze;
+        let speed =
+            0.36 * (depth / 0.19).powf(2.0 / 3.0) * (slope[i].max(lerp(0.004, 0.018, size(i))) / 0.06).sqrt() * squeeze;
         let froude = speed / (2.2 * depth.max(0.01)).sqrt();
         st.level = level[i];
         st.half = [half[0][i], half[1][i]];
@@ -343,12 +438,26 @@ fn river(input: &Input, line: &Line, rivers: &[Vec<Station>]) -> Option<Vec<Stat
         let inside =
             |p: &Option<Station>, d: f32| p.map_or(1.0, |p| smoothstep(0.3, 1.2, d / p.half[0].max(p.half[1])));
         st.depth *= lerp(0.25, 1.0, inside(&joint, total - st.s) * inside(&head, st.s));
+        // Quellen geben der Simulation den Zufluss vor, See und Meer den Spiegel.
+        let source = if head.is_some() { 0.25 } else { 1.0 - smoothstep(4.0, 12.0, st.s / width[i].max(0.05)) };
+        st.hold = source.max(0.7 * (1.0 - open[i]));
         if mouth {
             // Ins Meer hinaus läuft die Rinne aus.
             let t = smoothstep(0.3, 1.0, (total - st.s) / ((2.5 + 2.0 * width_cells(st.discharge)) * cell));
             st.depth = lerp(0.012, st.depth, t);
         }
     }
+    // Stoffe ändern sich nur über lange Strecken; an der Mündung zählt der Lauf.
+    let raw: Vec<Tint> = pts.iter().map(|p| quality.at(input, p[0], p[1])).collect();
+    for c in 0..3 {
+        let v: Vec<f32> = raw.iter().map(|t| t[c]).collect();
+        for (st, t) in out.iter_mut().zip(smooth(&smooth(&v, |_| 12), |_| 12)) {
+            st.tint[c] = t;
+        }
+    }
+    let near_end = m.saturating_sub((2.0 * out[m - 1].half[0] / ds) as usize + 6);
+    let at_end = out[near_end].tint;
+    out[near_end..].iter_mut().for_each(|s| s.tint = at_end);
     Some(out)
 }
 

@@ -2,7 +2,7 @@
 //! wo der D8-Abfluss einen Lauf verlässt oder gar keinen hat, Ketten aus dem
 //! Empfänger-Baum. Punkte in Zellkoordinaten, Quelle → Mündung.
 
-use super::{Input, Params};
+use super::{Input, Params, noise, smoothstep};
 use crate::{Scene, SceneError};
 
 pub struct Line {
@@ -23,8 +23,9 @@ pub const STEP: f32 = 0.5;
 const MIN_LENGTH: f32 = 7.0;
 /// D8-Ketten erst ab diesem Abfluss: darunter hat jeder Hang eine Rinne.
 const BRANCH_MIN_Q: f32 = 900.0;
-/// Ein Seitenarm, der einen Lauf verlässt, führt diesen Anteil des Abflusses.
-const BRANCH_SHARE: f32 = 0.3;
+/// Ein Seitenarm, der einen Lauf verlässt, führt diesen Anteil des Abflusses: im
+/// D8-Netz der Sim fließt dort alles, im Mäander-Lauf ebenso.
+const BRANCH_SHARE: f32 = 0.6;
 /// So weit (Zellen) neben einem Lauf gilt der D8-Abfluss als dessen Wasser: die
 /// Rinne der Sim liegt oft ein bis zwei Zellen neben der Mittellinie, in Schluchten auch weiter.
 const COVER: f32 = 4.5;
@@ -72,13 +73,19 @@ fn meanders(scene: &Scene, input: &Input, params: &Params) -> Result<Vec<Line>, 
         if mid[mid.len() / 2] < params.min_discharge || length(&pts) < MIN_LENGTH {
             continue;
         }
+        // Unter dem Gletscher fließt es verborgen: der Bach beginnt am Eisrand.
+        let ice = |p: &[f32; 2]| input.sample(&input.ice, p[0], p[1]) > 0.05;
+        let start = pts.iter().rposition(ice).map_or(0, |i| i + 1);
+        let (pts, mut q) = (pts[start..].to_vec(), q.split_off(start));
         // Ein Lauf im Meer ist keiner: am ersten Meerespunkt enden.
         let end = pts.iter().position(|p| input.sample(&input.h, p[0], p[1]) < input.sea).map_or(pts.len(), |e| e + 1);
         if end < 4 {
             continue;
         }
         q.truncate(end);
-        out.push(resample(&pts[..end], &q, 3));
+        let mut line = resample(&pts[..end], &q, 3);
+        loosen(input, &mut line);
+        out.push(line);
     }
     Ok(out)
 }
@@ -119,6 +126,31 @@ pub fn resample(p: &[[f32; 2]], q: &[f32], rounds: usize) -> Line {
     Line { pts, q: qs }
 }
 
+/// Bäche folgen dem Achtwege-Raster der Sim in schnurgeraden Stücken. Auf
+/// flachem Grund pendeln sie hier um diese Linie, an steilen Hängen bleiben sie
+/// in ihrer Rinne; Enden bleiben fest.
+fn loosen(input: &Input, line: &mut Line) {
+    let m = line.pts.len();
+    let old = line.pts.clone();
+    let seed = (old[0][0] * 8.0) as u32 ^ ((old[0][1] * 8.0) as u32) << 12;
+    for i in 1..m - 1 {
+        let (a, b) = (old[i.saturating_sub(4)], old[(i + 4).min(m - 1)]);
+        let d = dist(a, b).max(1e-6);
+        let side = [-(b[1] - a[1]) / d, (b[0] - a[0]) / d];
+        // Quergefälle: im eingeschnittenen Tal bleibt kein Platz zum Pendeln.
+        let at = |n: f32| input.sample(&input.h, old[i][0] + side[0] * n, old[i][1] + side[1] * n);
+        let wall = (at(2.5) - at(0.0)).max(at(-2.5) - at(0.0)).max(0.0);
+        let room = 1.0 - smoothstep(0.10, 0.45, wall);
+        let small = 1.0 - smoothstep(1500.0, 5000.0, line.q[i]);
+        let ends = smoothstep(0.0, 14.0, i.min(m - 1 - i) as f32);
+        let s = i as f32 * STEP;
+        let sway = 1.5 * noise(s / 6.5, 0.5, seed) + 0.6 * noise(s / 2.6, 0.5, seed + 1);
+        for c in 0..2 {
+            line.pts[i][c] += side[c] * sway * room * small * ends;
+        }
+    }
+}
+
 /// D8-Ketten, die kein Lauf erklärt: Durchstiche am Mäanderhals, Flüsse ohne
 /// Mäander-Lauf. Beide Enden reichen bis in das Gewässer, an dem sie hängen.
 fn branches(input: &Input, runs: &[Line]) -> Vec<Line> {
@@ -140,7 +172,8 @@ fn branches(input: &Input, runs: &[Line]) -> Vec<Line> {
         }
     }
     let land = |k: usize| input.h[k] > input.sea;
-    let free = |k: usize| land(k) && input.area[k] >= BRANCH_MIN_Q && cover[k] < 0.25 * input.area[k];
+    let free =
+        |k: usize| land(k) && input.ice[k] < 0.05 && input.area[k] >= BRANCH_MIN_Q && cover[k] < 0.25 * input.area[k];
     let mut donor = vec![usize::MAX; n * n]; // stärkster Zufluss je Zelle
     let mut free_donors = vec![0u8; n * n];
     for k in 0..n * n {
@@ -187,7 +220,9 @@ fn branches(input: &Input, runs: &[Line]) -> Vec<Line> {
         let pts: Vec<[f32; 2]> = chain.iter().map(|&k| [(k % n) as f32, (k / n) as f32]).collect();
         let share = if departs { BRANCH_SHARE } else { 1.0 };
         let q: Vec<f32> = chain.iter().map(|&k| input.area[k] * share).collect();
-        out.push(resample(&pts, &q, 10));
+        let mut line = resample(&pts, &q, 10);
+        loosen(input, &mut line);
+        out.push(line);
     }
     out
 }

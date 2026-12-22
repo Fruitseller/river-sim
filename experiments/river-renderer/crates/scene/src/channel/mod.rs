@@ -11,13 +11,20 @@
 
 pub(crate) mod march;
 pub(crate) mod network;
+mod oxbow;
+mod quality;
 mod raster;
 mod section;
+mod spray;
 pub(crate) mod station;
+mod still;
+mod tiles;
 
 pub(crate) use raster::half_bits;
 pub use raster::{Coast, WaterFields};
+pub use spray::Emitter;
 pub use station::Station;
+pub use tiles::{SimTile, TILE as SIM_TILE};
 
 use crate::{Scene, SceneError};
 
@@ -28,11 +35,13 @@ pub struct Params {
     pub res: usize,
     /// Kleinster gezeichneter Abfluss (Zellen Einzugsgebiet).
     pub min_discharge: f32,
+    /// Felsblöcke in Schnellen, 0 = keine, 1 = Vorgabe.
+    pub boulders: f32,
 }
 
 impl Default for Params {
     fn default() -> Params {
-        Params { res: 4096, min_discharge: 160.0 }
+        Params { res: 4096, min_discharge: 160.0, boulders: 1.0 }
     }
 }
 
@@ -44,6 +53,12 @@ pub(crate) struct Input {
     pub sea: f32,
     pub h: Vec<f32>,
     pub filled: Vec<f32>,
+    /// Eisdicke über `h` (Welt-Y). Unter Eis zeigt sich kein Wasser.
+    pub ice: Vec<f32>,
+    /// Alter der Gleithang-Bank (Jahre), −1 = keine.
+    pub bar_age: Vec<f32>,
+    /// Aue: Bankzellen und Altarme samt Nachbarzellen.
+    pub floodplain: Vec<bool>,
     /// D8-Abfluss in Zellen und Empfänger (leer ohne Sim-Felder).
     pub area: Vec<f32>,
     pub receiver: Vec<i32>,
@@ -57,6 +72,14 @@ impl Input {
         let filled = match scene.buffers.get("filled") {
             Some(b) => world(b.f32s()?),
             None => h.clone(),
+        };
+        let ice = match scene.buffers.get("sim_ice") {
+            Some(b) if b.len() == h.len() => world(b.f32s()?),
+            _ => vec![0.0; h.len()],
+        };
+        let bar_age = match scene.buffers.get("sim_barAge") {
+            Some(b) if b.len() == h.len() => b.f32s()?,
+            _ => vec![-1.0; h.len()],
         };
         let area = match scene.buffers.get("sim_area") {
             Some(b) => b.f32s()?.into_iter().map(|a| a / (w.cell * w.cell)).collect(),
@@ -73,9 +96,23 @@ impl Input {
             sea: w.sea_level * w.height_scale,
             h,
             filled,
+            ice,
+            floodplain: floodplain(scene, w.n, &bar_age)?,
+            bar_age,
             area,
             receiver,
         })
+    }
+
+    /// Tiefe stehenden Wassers in Zelle k, unter 0 = keines (oder Eis).
+    pub fn standing(&self, k: usize) -> f32 {
+        self.filled[k] - self.h[k] - self.ice[k]
+    }
+
+    /// Index der Zelle an Zellkoordinaten.
+    pub fn cell_at(&self, p: [f32; 2]) -> usize {
+        let c = |v: f32| v.round().clamp(0.0, self.n as f32 - 1.0) as usize;
+        c(p[1]) * self.n + c(p[0])
     }
 
     /// Bilinear an Zellkoordinaten.
@@ -89,19 +126,45 @@ impl Input {
     }
 }
 
-/// Alle Gerinne einer Szene als Stützpunkt-Listen, großer Abfluss zuerst.
-pub fn rivers(scene: &Scene, params: &Params) -> Result<Vec<Vec<Station>>, SceneError> {
-    let input = Input::new(scene)?;
-    let lines = network::lines(scene, &input, params)?;
-    Ok(station::build(&input, &lines))
+fn floodplain(scene: &Scene, n: usize, bar_age: &[f32]) -> Result<Vec<bool>, SceneError> {
+    let mut out: Vec<bool> = bar_age.iter().map(|&a| a >= 0.0).collect();
+    if let Some(b) = scene.buffers.get("sim_oxbow_cell") {
+        for p in b.f32s()?.as_chunks::<2>().0 {
+            let c = p.map(|v| v.round().clamp(1.0, n as f32 - 2.0) as usize);
+            for j in c[1] - 1..=c[1] + 1 {
+                out[j * n + c[0] - 1..=j * n + c[0] + 1].fill(true);
+            }
+        }
+    }
+    Ok(out)
 }
 
-/// Die Felder `water_level`, `channel`, `flow` und `coast`.
+/// Alle Gerinne einer Szene als Stützpunkt-Listen: Flüsse mit großem Abfluss
+/// zuerst, dahinter die Altarme (`speed` 0).
+pub fn rivers(scene: &Scene, params: &Params) -> Result<Vec<Vec<Station>>, SceneError> {
+    let input = Input::new(scene)?;
+    build(scene, &input, &quality::Quality::new(scene, &input), params)
+}
+
+fn build(
+    scene: &Scene,
+    input: &Input,
+    quality: &quality::Quality,
+    params: &Params,
+) -> Result<Vec<Vec<Station>>, SceneError> {
+    let lines = network::lines(scene, input, params)?;
+    let (mut rivers, mut taken) = station::build(input, quality, &lines);
+    station::mix_confluences(input, &mut rivers);
+    rivers.extend(oxbow::build(scene, input, quality, &mut taken)?);
+    Ok(rivers)
+}
+
+/// Alle Wasserfelder (`WaterFields`).
 pub fn fields(scene: &Scene, params: &Params) -> Result<WaterFields, SceneError> {
     let input = Input::new(scene)?;
-    let lines = network::lines(scene, &input, params)?;
-    let rivers = station::build(&input, &lines);
-    Ok(raster::rasterize(scene, &input, &rivers, params))
+    let quality = quality::Quality::new(scene, &input);
+    let rivers = build(scene, &input, &quality, params)?;
+    Ok(raster::rasterize(scene, &input, &quality, &rivers, params))
 }
 
 pub(crate) fn smoothstep(a: f32, b: f32, x: f32) -> f32 {
@@ -113,17 +176,19 @@ pub(crate) fn lerp(a: f32, b: f32, t: f32) -> f32 {
     a + (b - a) * t
 }
 
+/// Zufall 0…1 je Gitterpunkt.
+pub(crate) fn hash(i: i32, j: i32, seed: u32) -> f32 {
+    let mut h =
+        (i as u32).wrapping_mul(0x9E37_79B1) ^ (j as u32).wrapping_mul(0x85EB_CA77) ^ seed.wrapping_mul(0xC2B2_AE3D);
+    h = (h ^ (h >> 15)).wrapping_mul(0x2C1B_3C6D);
+    h = (h ^ (h >> 12)).wrapping_mul(0x297A_2D39);
+    h ^= h >> 15;
+    h as f32 / u32::MAX as f32
+}
+
 /// Wertrauschen in −1…1 mit stetiger Ableitung, deterministisch.
 pub(crate) fn noise(x: f32, y: f32, seed: u32) -> f32 {
-    let hash = |i: i32, j: i32| -> f32 {
-        let mut h = (i as u32).wrapping_mul(0x9E37_79B1)
-            ^ (j as u32).wrapping_mul(0x85EB_CA77)
-            ^ seed.wrapping_mul(0xC2B2_AE3D);
-        h = (h ^ (h >> 15)).wrapping_mul(0x2C1B_3C6D);
-        h = (h ^ (h >> 12)).wrapping_mul(0x297A_2D39);
-        h ^= h >> 15;
-        h as f32 / u32::MAX as f32 * 2.0 - 1.0
-    };
+    let hash = |i: i32, j: i32| hash(i, j, seed) * 2.0 - 1.0;
     let (i, j) = (x.floor(), y.floor());
     let (u, v) = (x - i, y - j);
     let (su, sv) = (u * u * u * (u * (u * 6.0 - 15.0) + 10.0), v * v * v * (v * (v * 6.0 - 15.0) + 10.0));

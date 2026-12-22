@@ -4,8 +4,12 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use super::march::{contour_seeds, march, signed_distance};
+use super::quality::Quality;
 use super::section::{self, bounds};
+use super::spray::{self, Emitter};
 use super::station::Station;
+use super::still::{Pond, StillWater};
+use super::tiles::{self, SimTile};
 use super::{Input, Params, lerp, smoothstep};
 use crate::Scene;
 
@@ -28,7 +32,14 @@ pub struct WaterFields {
     /// Halbe Auflösung, alle Mip-Stufen hintereinander: xy Geschwindigkeit
     /// (Welt/s), z Weißwasser, w Halbbreite.
     pub flow: Vec<[u16; 4]>,
+    /// Halbe Auflösung: Fracht, Gletschermilch, Huminstoffe, Bindung der
+    /// Strömungssimulation (`Station::hold`), je 0…255.
+    pub quality: Vec<[u8; 4]>,
     pub coast: Coast,
+    /// Kacheln der Strömungssimulation (Flüsse und Küstenstreifen).
+    pub sim: Vec<SimTile>,
+    /// Quellen der Gischt.
+    pub spray: Vec<Emitter>,
 }
 
 /// Küste auf dem Sim-Raster.
@@ -38,6 +49,18 @@ pub struct Coast {
     pub data: Vec<[f32; 2]>,
 }
 
+impl Coast {
+    /// Abstand zur Küstenlinie (Welt, + im Meer), bilinear an Zellkoordinaten.
+    pub fn distance(&self, x: f32, z: f32) -> f32 {
+        let m = self.n as f32 - 1.001;
+        let (x, z) = (x.clamp(0.0, m), z.clamp(0.0, m));
+        let (i, j) = (x as usize, z as usize);
+        let at = |a: usize, b: usize| self.data[b * self.n + a][0];
+        let (u, v) = (x - i as f32, z - j as f32);
+        lerp(lerp(at(i, j), at(i + 1, j), u), lerp(at(i, j + 1), at(i + 1, j + 1), u), v)
+    }
+}
+
 /// Summen eines Texels über alle Gerinne.
 #[derive(Clone, Copy)]
 struct Acc {
@@ -45,22 +68,34 @@ struct Acc {
     lo: f32,
     /// Spiegel stehenden Wassers; der der Gerinne steht in `sum`.
     level: f32,
+    /// Hier steht See oder Meer: Gerinne ziehen ihre Rinne, aber keine Dämme.
+    standing: bool,
+    /// Tümpel der Aue an dieser Stelle oder in Ufernähe.
+    pond: Option<Pond>,
     shore: f32,
-    /// Seite, Riffel, vx, vz, Schaum, Halbbreite, Spiegel, gewichtet mit der Nähe
-    /// zum Wasser: an Zusammenflüssen geht alles stetig ineinander über.
-    sum: [f32; 7],
+    /// Seite, Riffel, vx, vz, Schaum, Halbbreite, Spiegel, drei Stoffe, Bindung,
+    /// gewichtet mit der Nähe zum Wasser: an Zusammenflüssen geht alles stetig
+    /// ineinander über.
+    sum: [f32; 11],
     weight: f32,
 }
 
-const EMPTY: Acc = Acc { hi: 1e3, lo: -1e3, level: NO_WATER, shore: 4.0, sum: [0.0; 7], weight: 0.0 };
+const EMPTY: Acc =
+    Acc { hi: 1e3, lo: -1e3, level: NO_WATER, standing: false, pond: None, shore: 4.0, sum: [0.0; 11], weight: 0.0 };
 
 const TILE: usize = 128;
 /// Tiefste fließende Wassersäule (Kolk im engen Bogen).
 const COLUMN_MAX: f32 = 0.34;
 
-pub(super) fn rasterize(scene: &Scene, input: &Input, rivers: &[Vec<Station>], params: &Params) -> WaterFields {
+pub(super) fn rasterize(
+    scene: &Scene,
+    input: &Input,
+    quality: &Quality,
+    rivers: &[Vec<Station>],
+    params: &Params,
+) -> WaterFields {
     let res = params.res;
-    let lakes = Lakes::new(input);
+    let still = StillWater::new(input);
     let closed = closed_ground(input);
     let sprays = spray_points(scene);
     let edge = input.n as f32 * input.cell;
@@ -91,7 +126,14 @@ pub(super) fn rasterize(scene: &Scene, input: &Input, rivers: &[Vec<Station>], p
         let (ti, tj) = (t % tiles, t / tiles);
         let at = |i: usize, j: usize| [corner[0] + (i as f32 + 0.5) * texel, corner[1] + (j as f32 + 0.5) * texel];
         let mut acc: Vec<Acc> = (0..TILE * TILE)
-            .map(|q| Acc { level: lakes.level(input, at(ti * TILE + q % TILE, tj * TILE + q / TILE)), ..EMPTY })
+            .map(|q| {
+                let p = at(ti * TILE + q % TILE, tj * TILE + q / TILE);
+                let s = still.at(input, p);
+                let c = [(p[0] - input.origin[0]) / input.cell, (p[1] - input.origin[1]) / input.cell];
+                let highest = s.pond.map_or(s.level, |p| s.level.max(p.level));
+                let standing = highest > input.sample(&input.h, c[0], c[1]) + 0.006;
+                Acc { level: s.level, standing, pond: s.pond, ..EMPTY }
+            })
             .collect();
         let mut best = vec![(f32::MAX, 0u32, 0.0f32); TILE * TILE];
         for run in bins[t].chunk_by(|a, b| a.0 == b.0) {
@@ -149,6 +191,15 @@ pub(super) fn rasterize(scene: &Scene, input: &Input, rivers: &[Vec<Station>], p
                     a.sum[4] += a.weight * 0.9 * (-1.5 * d * d).exp();
                 }
             }
+            // Blöcke in Schnellen: Hindernisse für Wasser und Auge zugleich.
+            if a.weight > 0.0 && a.shore < 0.04 && a.sum[5] / a.weight > 0.13 && params.boulders > 0.0 {
+                // Nicht im Prallhang: dort steht die Wand selbst.
+                let clear = 1.0 - smoothstep(0.25, 0.5, a.sum[0] / a.weight);
+                let top = section::boulder(p, params.boulders * clear * (a.sum[4] / a.weight).min(1.0));
+                let rock = a.sum[6] / a.weight + top - 2.0 * a.shore.max(0.0);
+                a.hi = a.hi.max(rock);
+                a.lo = a.lo.max(rock.min(a.hi));
+            }
         }
         acc
     };
@@ -178,8 +229,12 @@ pub(super) fn rasterize(scene: &Scene, input: &Input, rivers: &[Vec<Station>], p
         level: vec![[NO_WATER, -1e3]; res * res],
         channel: vec![[0; 4]; res * res],
         flow: Vec::new(),
+        quality: vec![[0; 4]; half * half],
         coast: coast(input),
+        sim: Vec::new(),
+        spray: spray::emitters(input, rivers),
     };
+    let mut simulated = vec![false; res * res];
     let mut flow = vec![[0.0f32; 4]; half * half];
     for (t, acc) in &parts {
         let (ti, tj) = (t % tiles, t / tiles);
@@ -191,26 +246,70 @@ pub(super) fn rasterize(scene: &Scene, input: &Input, rivers: &[Vec<Station>], p
                 let w = a.weight.max(1e-20);
                 // Bezug der Solltiefe ist der Spiegel desselben Texels, auch wo W
                 // jenseits des Ufers abfällt: W − Tiefe ergibt wieder `hi`.
-                let mut level = if a.weight > 0.0 { a.level.max(a.sum[6] / w) } else { a.level };
+                // Ein Tümpel endet, wo das Ufer eines tieferen Gerinnes ihn anschneidet.
+                let pond = a.pond.filter(|_| a.shore > 0.0);
+                let mut still = pond.map_or(a.level, |p| a.level.max(p.level.min(a.hi - 0.003)));
+                let mut level = still;
+                if a.weight > 0.0 {
+                    let river = a.sum[6] / w;
+                    // Hat sich ein Lauf tiefer eingeschnitten als der See daneben
+                    // (Klamm), gilt in ihm sein Spiegel und der See endet am Ufer.
+                    let cut = if a.shore > 0.0 { still.min(a.hi - 0.003) } else { still.min(river) };
+                    still = lerp(still, cut, smoothstep(0.03, 0.10, a.level - river));
+                    level = still.max(river);
+                }
                 // Liegt das Bett eines tieferen Nachbarn darunter, fällt das Wasser
                 // zu ihm hinab: fließend steht nirgends mehr als `COLUMN_MAX`.
                 if a.weight > 0.0 {
-                    level = level.min(a.hi + COLUMN_MAX).max(a.level);
+                    level = level.min(a.hi + COLUMN_MAX).max(still);
+                }
+                // In See und Meer gilt neben der Rinne deren Spiegel.
+                if a.standing && a.shore > 0.0 {
+                    level = lerp(level, still, smoothstep(0.0, 0.05, a.shore));
                 }
                 // Schneidet ein tieferer Nachbar das Ufer an, endet das Wasser dort.
-                if a.weight > 0.0 && a.shore > 0.0 && level > a.level {
-                    level = level.min(a.hi - 0.003).max(a.level);
+                if a.weight > 0.0 && a.shore > 0.0 && level > still {
+                    level = level.min(a.hi - 0.003).max(still);
                 }
-                let depth = if a.weight > 0.0 { level - a.hi } else { NO_CUT };
-                out.level[k] = [level, a.lo.min(a.hi)];
-                out.channel[k] = [depth, a.shore, a.sum[0] / w, a.sum[1] / w].map(half_bits);
+                let (mut lo, mut hi, mut shore, mut riffle) = (a.lo, a.hi, a.shore, a.sum[1] / w);
+                // Tümpel: Grund und Ufer aus der Mulde der Sim. Im Gerinne gilt dessen Bett.
+                if let Some(p) = pond.filter(|p| a.shore > 0.02 && a.hi > p.level) {
+                    let (top, floor) = p.bounds(a.hi - p.level);
+                    hi = hi.min(level.max(p.level) + top);
+                    lo = if p.depth > 0.0 { p.level + floor } else { lo.max(p.level + floor) };
+                    // Für Ufermaterial und Bewuchs ein Altwasser: Schlick und Schilf.
+                    shore = shore.min(if p.depth > 0.0 { -0.5 * p.depth } else { p.shore });
+                    riffle = lerp(riffle, -0.45, smoothstep(0.02, 0.10, a.shore));
+                }
+                let depth = if hi < 900.0 { level - hi } else { NO_CUT };
+                out.level[k] = [level, lo.min(hi)];
+                out.channel[k] = [depth, shore, a.sum[0] / w, riffle].map(half_bits);
+                // Simuliert wird, was mindestens fünf Texel breit ist und fließt.
+                let moving = (a.sum[2] / w).hypot(a.sum[3] / w) > 0.01;
+                simulated[k] = a.weight > 0.0 && a.shore < 0.06 && a.sum[5] / w > 0.065 && moving;
                 if x % 2 == 0 && y % 2 == 0 && x / 2 < half && y / 2 < half {
+                    let p = [corner[0] + (x as f32 + 0.5) * texel, corner[1] + (y as f32 + 0.5) * texel];
+                    let c = [(p[0] - input.origin[0]) / input.cell, (p[1] - input.origin[1]) / input.cell];
+                    // Abseits der Läufe (Seen) gilt das Feld der Zellen.
+                    let near = smoothstep(0.25, 0.0, a.shore);
+                    let cells = quality.at(input, c[0], c[1]);
+                    let mut q: [f32; 4] =
+                        std::array::from_fn(|i| if i < 3 { lerp(cells[i], a.sum[7 + i] / w, near) } else { 0.0 });
+                    q[3] = a.sum[10] / w * near;
+                    if a.pond.is_some() {
+                        q[2] = q[2].max(0.6 * (1.0 - near)); // Laub und Algen
+                    }
+                    out.quality[y / 2 * half + x / 2] = q.map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u8);
                     let v = [a.sum[2] / w, a.sum[3] / w, (a.sum[4] / w).min(1.0), a.sum[5] / w];
                     flow[y / 2 * half + x / 2] = v;
                 }
             }
         }
     }
+    out.sim = tiles::build(res, &simulated, &out.level, |i, j| {
+        let p = [(i as f32 + 0.5) * texel / input.cell - 0.5, (j as f32 + 0.5) * texel / input.cell - 0.5];
+        out.coast.distance(p[0], p[1])
+    });
     let mut size = half;
     loop {
         out.flow.extend(flow.iter().map(|v| v.map(half_bits)));
@@ -237,10 +336,10 @@ impl Acc {
         let b = bounds(st, n);
         self.hi = self.hi.min(st.level + b.hi);
         // Wo schon ein See oder das Meer auf gleicher Höhe steht, gibt es kein Ufer.
-        let bank = smoothstep(0.02, 0.05, st.level - self.level);
+        let bank = if self.standing { 0.0 } else { smoothstep(0.02, 0.05, st.level - self.level) };
         self.lo = self.lo.max(st.level + b.lo - 6.0 * (1.0 - bank));
         if b.shore > 0.0 {
-            let size = smoothstep(0.12, 0.35, st.half[0] + st.half[1]);
+            let size = smoothstep(0.03, 0.09, st.half[0] + st.half[1]) * (1.0 - smoothstep(0.35, 0.8, st.slope));
             let past = (b.shore - section::levee_reach(st)).max(0.0);
             self.lo = self.lo.max(closed - 0.01 - 1.5 * past * past - 4.0 * (1.0 - size * bank));
         }
@@ -253,14 +352,17 @@ impl Acc {
         let v = [st.tan[0] * u - st.tan[1] * out, st.tan[1] * u + st.tan[0] * out];
         // Weißwasser: Schießen (Froude), Schwellen unter schnellem Wasser und der
         // Anprall am Prallhang.
-        let riffle =
-            0.85 * st.riffle * smoothstep(0.10, 0.36, st.speed) * smoothstep(0.10, 0.4, st.half[0] + st.half[1]);
+        let riffle = 0.85
+            * st.riffle.max(0.0)
+            * smoothstep(0.10, 0.36, st.speed)
+            * smoothstep(0.10, 0.4, st.half[0] + st.half[1]);
         let against = 0.5 * smoothstep(0.55, 0.95, b.side) * smoothstep(0.15, 0.4, st.speed);
         let foam = (st.foam.max(riffle) * lerp(0.55, 1.0, b.share)).max(against);
         let level = st.level - section::level_drop(st, b.shore);
-        for (s, v) in
-            self.sum.iter_mut().zip([b.side, st.riffle, v[0], v[1], foam, 0.5 * (st.half[0] + st.half[1]), level])
-        {
+        let t = section::tint(st, n);
+        let half = 0.5 * (st.half[0] + st.half[1]);
+        let values = [b.side, st.riffle, v[0], v[1], foam, half, level, t[0], t[1], t[2], st.hold];
+        for (s, v) in self.sum.iter_mut().zip(values) {
             *s += w * v;
         }
         self.weight += w;
@@ -270,6 +372,7 @@ impl Acc {
 fn between(a: &Station, b: &Station, t: f32) -> Station {
     let l = |x: f32, y: f32| lerp(x, y, t);
     let l2 = |x: [f32; 2], y: [f32; 2]| [l(x[0], y[0]), l(x[1], y[1])];
+    let l3 = |x: [f32; 3], y: [f32; 3]| std::array::from_fn(|c| l(x[c], y[c]));
     Station {
         pos: l2(a.pos, b.pos),
         tan: l2(a.tan, b.tan),
@@ -285,90 +388,16 @@ fn between(a: &Station, b: &Station, t: f32) -> Station {
         speed: l(a.speed, b.speed),
         foam: l(a.foam, b.foam),
         open: l(a.open, b.open),
-    }
-}
-
-/// Seen (`filled` über `heights`) und das Meer: waagerechte Spiegel, die ein
-/// Stück ins Ufer reichen und dann unter das Gelände fallen.
-struct Lakes {
-    /// Abstand zum nächsten Seepunkt (Zellen) und dessen Spiegel.
-    dist: Vec<f32>,
-    level: Vec<f32>,
-    sea: Vec<f32>,
-}
-
-impl Lakes {
-    fn new(input: &Input) -> Lakes {
-        let n = input.n;
-        // Zusammenhängende Flächen mit nennenswerter Tiefe; dünne Filme sind
-        // nasse Wiesen, keine Seen.
-        let wet = |k: usize| input.filled[k] - input.h[k] > 0.01 && input.filled[k] > input.sea + 1e-3;
-        let mut seen = vec![false; n * n];
-        let mut seeds = Vec::new();
-        for start in 0..n * n {
-            if seen[start] || !wet(start) {
-                continue;
-            }
-            seen[start] = true;
-            let (mut stack, mut cells, mut deepest) = (vec![start], Vec::new(), 0.0f32);
-            while let Some(k) = stack.pop() {
-                cells.push(k);
-                deepest = deepest.max(input.filled[k] - input.h[k]);
-                let (i, j) = (k % n, k / n);
-                let near =
-                    [(i > 0, k.wrapping_sub(1)), (i + 1 < n, k + 1), (j > 0, k.wrapping_sub(n)), (j + 1 < n, k + n)];
-                for (_, m) in near.into_iter().filter(|x| x.0) {
-                    if !seen[m] && wet(m) {
-                        seen[m] = true;
-                        stack.push(m);
-                    }
-                }
-            }
-            if cells.len() >= 8 && deepest > 0.1 {
-                seeds.extend(cells.iter().map(|&k| (k, 0.0f32)));
-            }
-        }
-        let (dist, origin) = march(n, &seeds, |_| 1.0, 6.0);
-        let level = origin.iter().map(|&o| if o == u32::MAX { NO_WATER } else { input.filled[o as usize] }).collect();
-        // Meer: vom Rand her zusammenhängend unter dem Meeresspiegel.
-        let mut wet = vec![false; n * n];
-        let mut stack: Vec<usize> = (0..n).flat_map(|k| [k, (n - 1) * n + k, k * n, k * n + n - 1]).collect();
-        while let Some(k) = stack.pop() {
-            if wet[k] || input.h[k] >= input.sea {
-                continue;
-            }
-            wet[k] = true;
-            let (i, j) = (k % n, k / n);
-            let near = [(i > 0, k.wrapping_sub(1)), (i + 1 < n, k + 1), (j > 0, k.wrapping_sub(n)), (j + 1 < n, k + n)];
-            stack.extend(near.into_iter().filter(|x| x.0).map(|x| x.1));
-        }
-        let seeds: Vec<_> = (0..n * n).filter(|&k| wet[k]).map(|k| (k, 0.0)).collect();
-        let (sea, _) = march(n, &seeds, |_| 1.0, 6.0);
-        Lakes { dist, level, sea }
-    }
-
-    /// Spiegel stehenden Wassers an einem Weltpunkt.
-    fn level(&self, input: &Input, p: [f32; 2]) -> f32 {
-        let c = [(p[0] - input.origin[0]) / input.cell, (p[1] - input.origin[1]) / input.cell];
-        let drop = |d: f32| {
-            let y = (d.min(1e3) - 1.6).max(0.0);
-            y * y * 1.5 + y * 0.3
-        };
-        let sea = input.sea - drop(input.sample_far(&self.sea, c));
-        let near = (c[1].round().clamp(0.0, input.n as f32 - 1.0) as usize) * input.n
-            + c[0].round().clamp(0.0, input.n as f32 - 1.0) as usize;
-        let lake = if self.level[near] > NO_WATER {
-            self.level[near] - drop(input.sample_far(&self.dist, c))
-        } else {
-            NO_WATER
-        };
-        sea.max(lake).max(NO_WATER)
+        tint: l3(a.tint, b.tint),
+        trib: l3(a.trib, b.trib),
+        veil: [b.veil[0], l(a.veil[1], b.veil[1]), l(a.veil[2], b.veil[2])],
+        hold: l(a.hold, b.hold),
     }
 }
 
 impl Input {
     /// Bilinear, unendliche Abstände auf einen großen Wert gekappt.
-    fn sample_far(&self, a: &[f32], c: [f32; 2]) -> f32 {
+    pub(super) fn sample_far(&self, a: &[f32], c: [f32; 2]) -> f32 {
         let m = self.n as f32 - 1.001;
         let (x, z) = (c[0].clamp(0.0, m), c[1].clamp(0.0, m));
         let (i, j) = (x as usize, z as usize);
@@ -429,7 +458,8 @@ fn coast(input: &Input) -> Coast {
     let n = input.n;
     let f: Vec<f32> = input.h.iter().map(|h| input.sea - h).collect();
     let dist = signed_distance(n, &f, 200.0);
-    let speed = |k: usize| (0.9 * f[k].max(0.02)).sqrt().min(1.1);
+    // Schwerewelle im Flachen, wie die Strömungssimulation (GRAVITY, SEA_DEPTH_CAP).
+    let speed = |k: usize| (2.2 * f[k].clamp(0.02, 0.55)).sqrt();
     let seeds: Vec<_> = contour_seeds(n, &f).into_iter().map(|(k, d)| (k, d * input.cell / speed(k))).collect();
     let (time, _) = march(n, &seeds, |k| if f[k] > 0.0 { input.cell / speed(k) } else { f32::INFINITY }, 120.0);
     let data = (0..n * n)

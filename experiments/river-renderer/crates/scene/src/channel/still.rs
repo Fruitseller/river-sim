@@ -1,0 +1,138 @@
+//! Stillwasser: Seen, Tümpel in der Aue und das Meer als Spiegelfeld. Nichts
+//! davon ist gesetzt: nass ist, wo die Sim Wasser über dem Gelände hält
+//! (`filled` > `heights`, ohne Eis). Seen brauchen Tiefe; in der Aue (Bankzellen,
+//! Altarme) zählen auch flache Senken, dort steht das Wasser wirklich flach.
+
+use super::march::march;
+use super::raster::NO_WATER;
+use super::{Input, lerp, smoothstep};
+
+/// Flachste Senke der Aue, die als Tümpel gilt (Welt-Y), und kleinste Fläche.
+const POND_DEPTH: f32 = 0.008;
+const POND_CELLS: usize = 4;
+
+/// Stehendes Wasser an einem Weltpunkt.
+#[derive(Clone, Copy, Debug)]
+pub struct Still {
+    /// Spiegel von See und Meer (Welt-Y), jenseits des Ufers unter das Gelände
+    /// fallend.
+    pub level: f32,
+    /// Tümpel der Aue: Grenzen fürs Gelände relativ zum Spiegel. Die Synthese
+    /// glättet Mulden dieser Größe weg, deshalb kommt ihr Grund aus der Sim.
+    pub pond: Option<Pond>,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Pond {
+    /// Spiegel (Welt-Y), fällt wie der eines Sees ab.
+    pub level: f32,
+    /// Tiefe der Mulde unter dem Spiegel, negativ am Ufer.
+    pub depth: f32,
+    /// Abstand zum Wasser (Welt), 0 darin.
+    pub shore: f32,
+}
+
+pub struct StillWater {
+    /// Abstand zum nächsten Seepunkt (Zellen) und dessen Spiegel.
+    lake: (Vec<f32>, Vec<f32>),
+    pond: (Vec<f32>, Vec<f32>),
+    sea: Vec<f32>,
+}
+
+impl StillWater {
+    pub fn new(input: &Input) -> StillWater {
+        let n = input.n;
+        let field = |seeds: &[usize], reach: f32| {
+            let seeds: Vec<_> = seeds.iter().map(|&k| (k, 0.0f32)).collect();
+            let (dist, origin) = march(n, &seeds, |_| 1.0, reach);
+            let level = origin.iter().map(|&o| if o == u32::MAX { NO_WATER } else { input.filled[o as usize] });
+            (dist, level.collect::<Vec<_>>())
+        };
+        let above_sea = |k: usize| input.filled[k] > input.sea + 1e-3;
+        // Außerhalb der Aue sind dünne Filme nasse Wiesen, keine Seen.
+        let mut lakes = areas(n, |k| above_sea(k) && input.standing(k) > 0.01);
+        lakes.retain(|a| a.len() >= 8 && a.iter().any(|&k| input.standing(k) > 0.1));
+        let lakes: Vec<usize> = lakes.concat();
+        let mut in_lake = vec![false; n * n];
+        lakes.iter().for_each(|&k| in_lake[k] = true);
+        let mut ponds =
+            areas(n, |k| input.floodplain[k] && !in_lake[k] && above_sea(k) && input.standing(k) > POND_DEPTH);
+        ponds.retain(|a| a.len() >= POND_CELLS);
+        let ponds = ponds.concat();
+        // Meer: vom Rand her zusammenhängend unter dem Meeresspiegel.
+        let edge = (0..n).flat_map(|k| [k, (n - 1) * n + k, k * n, k * n + n - 1]);
+        let sea = flood(n, edge, |k| input.h[k] < input.sea);
+        let sea: Vec<_> = sea.iter().map(|&k| (k, 0.0)).collect();
+        StillWater { lake: field(&lakes, 6.0), pond: field(&ponds, 4.0), sea: march(n, &sea, |_| 1.0, 6.0).0 }
+    }
+
+    pub fn at(&self, input: &Input, p: [f32; 2]) -> Still {
+        let c = [(p[0] - input.origin[0]) / input.cell, (p[1] - input.origin[1]) / input.cell];
+        let drop = |d: f32| {
+            let y = (d.min(1e3) - 1.6).max(0.0);
+            y * y * 1.5 + y * 0.3
+        };
+        let cell = |v: f32| v.round().clamp(0.0, input.n as f32 - 1.0) as usize;
+        let near = cell(c[1]) * input.n + cell(c[0]);
+        let mut level = input.sea - drop(input.sample_far(&self.sea, c));
+        if self.lake.1[near] > NO_WATER {
+            level = level.max(self.lake.1[near] - drop(input.sample_far(&self.lake.0, c)));
+        }
+        let mut pond = None;
+        if self.pond.1[near] > NO_WATER {
+            let w = self.pond.1[near];
+            let away = input.sample_far(&self.pond.0, c);
+            // Am Auslass liegt das Gelände tiefer als der Spiegel: dort schließt
+            // der Abstand das Ufer, sonst liefe der Tümpel aus.
+            let depth = w - input.sample(&input.h, c[0], c[1]) - 0.05 * (away - 0.5).max(0.0);
+            if away < 2.5 {
+                let shore = if depth > 0.0 { 0.0 } else { away * input.cell };
+                pond = Some(Pond { level: w - drop(away + 0.6), depth, shore });
+            }
+        }
+        Still { level: level.max(NO_WATER), pond }
+    }
+}
+
+impl Pond {
+    /// Höchste und niedrigste Geländehöhe über dem Spiegel. `room`: Höhe des
+    /// Gerinne-Ufers darüber; zu einem tieferen Fluss hin läuft der Grund aus.
+    pub fn bounds(&self, room: f32) -> (f32, f32) {
+        // Die Mitte etwas tiefer als im groben Raster, das Ufer knapp darüber.
+        let bed = (-1.35 * self.depth.max(0.0) - 0.004 * smoothstep(0.0, 0.01, self.depth)).max(-room);
+        let bank = 0.006 * smoothstep(0.0, 0.01, -self.depth);
+        let open = smoothstep(0.10, 0.34, self.shore);
+        (lerp(bed.max(-0.2) + bank, 3.0, open), if self.depth > 0.0 { bed } else { bank - 6.0 * open })
+    }
+}
+
+/// Zusammenhängende Flächen (4 Nachbarn) der Zellen mit `wet`.
+fn areas(n: usize, wet: impl Fn(usize) -> bool) -> Vec<Vec<usize>> {
+    let mut seen = vec![false; n * n];
+    let mut out = Vec::new();
+    for start in 0..n * n {
+        if !seen[start] && wet(start) {
+            let area = flood(n, [start], |k| !seen[k] && wet(k));
+            area.iter().for_each(|&k| seen[k] = true);
+            out.push(area);
+        }
+    }
+    out
+}
+
+/// Alle Zellen, die von `start` aus über Zellen mit `wet` erreichbar sind.
+fn flood(n: usize, start: impl IntoIterator<Item = usize>, wet: impl Fn(usize) -> bool) -> Vec<usize> {
+    let mut seen = std::collections::HashSet::new();
+    let mut stack: Vec<usize> = start.into_iter().filter(|&k| wet(k)).collect();
+    let mut out = Vec::new();
+    while let Some(k) = stack.pop() {
+        if !seen.insert(k) {
+            continue;
+        }
+        out.push(k);
+        let (i, j) = (k % n, k / n);
+        let near = [(i > 0, k.wrapping_sub(1)), (i + 1 < n, k + 1), (j > 0, k.wrapping_sub(n)), (j + 1 < n, k + n)];
+        stack.extend(near.into_iter().filter(|x| x.0 && wet(x.1)).map(|x| x.1));
+    }
+    out
+}
