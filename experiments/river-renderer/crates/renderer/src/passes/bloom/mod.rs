@@ -1,6 +1,7 @@
 //! Bloom (Stufe `post`): Abwärts- und Aufwärtskette nach Jimenez 2014 (13er-
 //! und 9er-Kern), ohne Schwelle. Jede Stufe mischt statt zu addieren, die
-//! Energie bleibt also erhalten; `compose` mischt das Ergebnis ins Bild.
+//! Energie bleibt also erhalten. Den letzten Aufwärtsschritt (halbe Größe) rechnet
+//! `compose.wgsl` beim Einmischen, er braucht keine eigene Textur.
 
 use crate::frame::{FrameCtx, ImageCompute, PassInit, post_texture, storage_entry, tex_entry};
 use crate::switches::Switch;
@@ -21,6 +22,7 @@ pub struct BloomPass {
 struct Chain {
     sizes: Vec<[u32; 2]>,
     downs: Vec<wgpu::TextureView>,
+    /// Stelle k gehört zu `sizes[k + 1]`.
     ups: Vec<wgpu::TextureView>,
 }
 
@@ -33,7 +35,8 @@ impl Chain {
         let views = |label: &str, sizes: &[[u32; 2]]| {
             sizes.iter().map(|&s| post_texture(device, label, s, 1).create_view(&Default::default())).collect()
         };
-        Chain { downs: views("bloom down", &sizes), ups: views("bloom up", &sizes[..sizes.len() - 1]), sizes }
+        let ups = views("bloom up", sizes.get(1..sizes.len() - 1).unwrap_or(&[]));
+        Chain { downs: views("bloom down", &sizes), ups, sizes }
     }
 }
 
@@ -49,13 +52,13 @@ impl BloomPass {
         self.chain = Chain::new(device, targets);
     }
 
-    /// Gestreutes Licht in halber Ausgabegröße, `None` ohne Bloom.
+    /// Feinste Stufe (halbe Ausgabegröße) und die Mischung aller gröberen, `None` ohne Bloom.
     pub fn record(
         &self,
         encoder: &mut wgpu::CommandEncoder,
         ctx: &FrameCtx,
         source: &wgpu::TextureView,
-    ) -> Option<&wgpu::TextureView> {
+    ) -> Option<[&wgpu::TextureView; 2]> {
         if !ctx.switches.on("bloom") || ctx.switches.on("debug_view") {
             return None;
         }
@@ -67,9 +70,9 @@ impl BloomPass {
         }
         let mut from = downs.last()?;
         for k in (0..ups.len()).rev() {
-            self.up.run(encoder, ctx, read, &[from, &downs[k], &ups[k]], sizes[k]);
+            self.up.run(encoder, ctx, read, &[from, &downs[k + 1], &ups[k]], sizes[k + 1]);
             from = &ups[k];
         }
-        Some(from)
+        Some([&downs[0], from])
     }
 }

@@ -1,5 +1,5 @@
-//! Belichtung und Tonemapping (Stufe `post`, letzter Pass): HDR → Ausgabeziel. Das
-//! Ziel ist immer ein sRGB-Format, die Kodierung macht die Hardware.
+//! Belichtung und Tonemapping (Stufe `post`, letzter Pass): HDR → Ausgabeziel, samt
+//! Schärfung, Tiefenschärfe und Bloom (`passes/compose`) in einem Vollbild. Das Ziel ist immer ein sRGB-Format, die Kodierung macht die Hardware.
 //!
 //! Belichtet wird zweimal: global nach dem einfallenden Licht (Graukarte) und lokal,
 //! wo der Berg die Sonne nimmt (`local.wgsl`). Maß ist das Licht, nicht die
@@ -7,8 +7,9 @@
 //! und bleiben dunkel, Himmel und Lichter rührt nichts an. So darf die Kurve
 //! kräftig sein, ohne dass Schattenhänge absaufen.
 
-use crate::frame::{self, FrameCtx, ImageCompute, PassInit, storage_entry, tex_entry};
+use crate::frame::{self, FrameCtx, ImageCompute, PassInit, post_texture, storage_entry, tex_entry};
 use crate::memory::Tracked;
+use crate::passes::compose::Inputs;
 use crate::switches::Switch;
 use crate::targets::Targets;
 
@@ -30,11 +31,15 @@ pub const SWITCHES: &[Switch] = &[
 
 const BASE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba32Float;
 /// Verkleinerung der lokalen Belichtung gegen die Ausgabe.
-const BASE_SCALE: u32 = 8;
+const BASE_SCALE: u32 = 10;
 
 pub struct TonemapPass {
-    pipeline: wgpu::RenderPipeline,
+    device: wgpu::Device,
+    /// Quelle intern (hochgezogen) und vom TAA (geschärft).
+    pipelines: [wgpu::RenderPipeline; 2],
     layout: wgpu::BindGroupLayout,
+    /// Platzhalter für Ebenen, die ein Bild nicht hat.
+    black: wgpu::TextureView,
     /// Verkleinern, waagerecht mitteln, Koeffizienten, waagerecht, senkrecht.
     steps: [ImageCompute; 4],
     base: Base,
@@ -43,11 +48,10 @@ pub struct TonemapPass {
 struct Base {
     size: [u32; 2],
     views: [wgpu::TextureView; 2],
-    group: wgpu::BindGroup,
 }
 
 impl Base {
-    fn new(device: &wgpu::Device, layout: &wgpu::BindGroupLayout, targets: &Targets) -> Base {
+    fn new(device: &wgpu::Device, targets: &Targets) -> Base {
         let size = targets.output.map(|v| v.div_ceil(BASE_SCALE));
         let views = [0, 1].map(|_| {
             device
@@ -64,12 +68,7 @@ impl Base {
                 })
                 .create_view(&Default::default())
         });
-        let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("tonemap"),
-            layout,
-            entries: &[wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&views[0]) }],
-        });
-        Base { size, views, group }
+        Base { size, views }
     }
 }
 
@@ -81,43 +80,59 @@ impl TonemapPass {
         let step = |entry| ImageCompute::new(init, "post/local-exposure", "passes/tonemap/local.wgsl", entry, &types);
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("tonemap"),
-            entries: &[tex_entry(0, float)],
+            entries: &[0, 1, 2, 3, 4, 5].map(|k| tex_entry(k, float)),
         });
         let module = init.shaders.module(device, "passes/tonemap/tonemap.wgsl")?;
         let full = init.layouts.image(device, Some(&layout));
         Ok(TonemapPass {
-            pipeline: frame::fullscreen_pipeline(device, "tonemap", &module, &full, init.output_format, None),
+            pipelines: ["fs_plain", "fs_resolved"].map(|entry| {
+                frame::fullscreen_pipeline_at(device, "tonemap", &module, &full, init.output_format, None, entry)
+            }),
             steps: [step("cs_down")?, step("cs_blur_x")?, step("cs_coefficients")?, step("cs_blur_y")?],
-            base: Base::new(device, &layout, init.targets),
+            base: Base::new(device, init.targets),
             layout,
+            black: post_texture(device, "black", [1, 1], 1).create_view(&Default::default()),
+            device: device.clone(),
         })
     }
 
     pub fn resize(&mut self, device: &wgpu::Device, targets: &Targets) {
-        self.base = Base::new(device, &self.layout, targets);
+        self.base = Base::new(device, targets);
     }
 
-    pub fn record(&self, encoder: &mut wgpu::CommandEncoder, ctx: &FrameCtx) {
+    pub fn record(&self, encoder: &mut wgpu::CommandEncoder, ctx: &FrameCtx, input: Inputs) {
+        let read = &ctx.targets.read_hdr;
         if ctx.switches.on("local_shadows") && ctx.switches.on("tonemap") && !ctx.switches.on("debug_view") {
             let [down, blur_x, coefficients, blur_y] = &self.steps;
             let [a, b] = &self.base.views;
-            // `post` ist gebunden als Quelle, also Gruppe 2 ohne `post`.
-            let read = &ctx.targets.read_hdr;
             for (step, from, to) in
-                [(down, &ctx.targets.post, a), (blur_x, a, b), (coefficients, b, a), (blur_x, a, b), (blur_y, b, a)]
+                [(down, input.source, a), (blur_x, a, b), (coefficients, b, a), (blur_x, a, b), (blur_y, b, a)]
             {
                 step.run(encoder, ctx, read, &[from, to], self.base.size);
             }
         }
+        let [far, near] = input.blur.unwrap_or([&self.black; 2]);
+        let [fine, coarse] = input.bloom.unwrap_or([&self.black; 2]);
+        let views = [&self.base.views[0], input.source, far, near, fine, coarse];
+        let mut binding = 0..;
+        let entries = views.map(|v| wgpu::BindGroupEntry {
+            binding: binding.next().expect("endlos"),
+            resource: wgpu::BindingResource::TextureView(v),
+        });
+        let group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("tonemap"),
+            layout: &self.layout,
+            entries: &entries,
+        });
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("tonemap"),
             color_attachments: &[frame::color_attachment(ctx.output, true)],
             timestamp_writes: ctx.timestamps("post/tonemap"),
             ..Default::default()
         });
-        pass.set_pipeline(&self.pipeline);
-        ctx.bind_image(&mut pass, &ctx.targets.read_post);
-        pass.set_bind_group(3, &self.base.group, &[]);
+        pass.set_pipeline(&self.pipelines[input.resolved as usize]);
+        ctx.bind_image(&mut pass, read);
+        pass.set_bind_group(3, &group, &[]);
         pass.draw(0..3, 0..1);
     }
 }

@@ -1,13 +1,11 @@
 // Bloom-Kette (Jimenez 2014, „Next Generation Post Processing in Call of Duty:
 // Advanced Warfare“). Alle Kerne summieren zu 1.
 #import "common/frame.wgsl"
+#import "passes/bloom/spread.wgsl"
 
 @group(3) @binding(0) var source: texture_2d<f32>;
 @group(3) @binding(1) var same: texture_2d<f32>;       // Abwärtsstufe gleicher Größe
 @group(3) @binding(2) var target_mip: texture_storage_2d<rgba16float, write>;
-
-// Anteil der gröberen Stufen je Aufwärtsschritt: höher = breiterer Schein.
-const SPREAD: f32 = 0.72;
 
 fn tap(uv: vec2<f32>) -> vec3<f32> {
     return textureSampleLevel(source, samp_linear, uv, 0.0).rgb;
@@ -48,5 +46,5 @@ fn cs_up(@builtin(global_invocation_id) id: vec3<u32>) {
         }
     }
     let fine = textureLoad(same, id.xy, 0).rgb;
-    textureStore(target_mip, id.xy, vec4<f32>(mix(fine, c, SPREAD), 1.0));
+    textureStore(target_mip, id.xy, vec4<f32>(mix(fine, c, BLOOM_SPREAD), 1.0));
 }

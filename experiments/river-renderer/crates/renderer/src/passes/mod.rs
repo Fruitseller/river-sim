@@ -64,7 +64,6 @@ pub struct Passes {
     taa: taa::TaaPass,
     dof: dof::DofPass,
     bloom: bloom::BloomPass,
-    compose: compose::ComposePass,
     tonemap: tonemap::TonemapPass,
     /// Nicht in der Kette, s. `Renderer::probe`.
     probe: probe::ProbePass,
@@ -106,7 +105,6 @@ impl Passes {
             taa: taa::TaaPass::new(init)?,
             dof: dof::DofPass::new(init)?,
             bloom: bloom::BloomPass::new(init)?,
-            compose: compose::ComposePass::new(init)?,
             tonemap: tonemap::TonemapPass::new(init)?,
             probe: probe::ProbePass::new(init)?,
             build: Vec::new(),
@@ -125,7 +123,7 @@ impl Passes {
         self.clouds.resize(device, targets);
         self.accumulate.resize();
         self.taa.resize(device, targets);
-        self.dof.resize(device, targets);
+        self.dof.resize();
         self.bloom.resize(device, targets);
         self.tonemap.resize(device, targets);
     }
@@ -190,7 +188,7 @@ impl Passes {
         ctx.trace.stage("Wolken");
 
         // post: HDR intern → (Referenzbild: Mittel | sonst TAAU) → Unschärfe- und
-        // Bloom-Ebenen → `compose` nach `post` in Ausgabegröße → Tonemapping.
+        // Bloom-Ebenen → Schärfen, Zusammensetzen und Tonemapping in einem Vollbild.
         let resolved = self.taa.record(encoder, ctx, self.water.surface_out());
         let source = match resolved {
             Some(history) => history,
@@ -199,8 +197,7 @@ impl Passes {
         };
         let blur = self.dof.record(encoder, ctx, source);
         let bloom = self.bloom.record(encoder, ctx, source);
-        self.compose.record(encoder, ctx, compose::Inputs { source, resolved: resolved.is_some(), blur, bloom });
-        self.tonemap.record(encoder, ctx);
+        self.tonemap.record(encoder, ctx, compose::Inputs { source, resolved: resolved.is_some(), blur, bloom });
         ctx.trace.stage("Nachbearbeitung");
     }
 }

@@ -1,7 +1,7 @@
 // Wie viel Licht der Fläche im Bergschatten fehlt, in Blenden (≤ 0), für die lokale
 // Belichtung: grob aus den Lichtfeldern gerechnet und mit einem Führungsfilter (He,
 // Sun, Tang 2010) an die Kanten des Bilds gelegt. Geführt wird nach log2 der
-// Leuchtdichte, in 1/8 der Auflösung: an Schattengrenzen und Bergkanten bleiben
+// Leuchtdichte, in 1/10 der Auflösung: an Schattengrenzen und Bergkanten bleiben
 // keine hellen Säume. Ablauf: Verkleinern → Mittel → Koeffizienten a, b → Mitteln.
 #import "common/gbuffer_read.wgsl"
 #import "common/light.wgsl"

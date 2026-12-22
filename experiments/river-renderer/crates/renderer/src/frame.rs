@@ -497,6 +497,19 @@ pub fn fullscreen_pipeline(
     format: wgpu::TextureFormat,
     depth: Option<wgpu::DepthStencilState>,
 ) -> wgpu::RenderPipeline {
+    fullscreen_pipeline_at(device, label, module, layout, format, depth, "fs_main")
+}
+
+/// Dasselbe mit anderem Einstieg als `fs_main`.
+pub fn fullscreen_pipeline_at(
+    device: &wgpu::Device,
+    label: &str,
+    module: &wgpu::ShaderModule,
+    layout: &wgpu::PipelineLayout,
+    format: wgpu::TextureFormat,
+    depth: Option<wgpu::DepthStencilState>,
+    entry: &str,
+) -> wgpu::RenderPipeline {
     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some(label),
         layout: Some(layout),
@@ -511,7 +524,7 @@ pub fn fullscreen_pipeline(
         multisample: Default::default(),
         fragment: Some(wgpu::FragmentState {
             module,
-            entry_point: Some("fs_main"),
+            entry_point: Some(entry),
             compilation_options: Default::default(),
             targets: &[Some(wgpu::ColorTargetState { format, blend: None, write_mask: wgpu::ColorWrites::ALL })],
         }),

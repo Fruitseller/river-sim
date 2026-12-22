@@ -1,7 +1,10 @@
 //! Tilt-Shift-Tiefenschärfe (Stufe `post`, nach dem TAAU): dünne Linse mit
 //! gekippter Schärfeebene durch das Orbit-Ziel (`Renderer::focus`), s.
-//! `shaders/passes/dof/lens.wgsl`. Liefert Hinter- und Vordergrund getrennt in
-//! halber Ausgabegröße, `compose` legt sie über das scharfe Bild.
+//! `shaders/passes/dof/lens.wgsl`. Bis `LIGHT` genügen acht Proben je Pixel im
+//! Vollbild-Pass (`compose.wgsl`, `blur_light`). Darüber liefert dieser Pass Hinter- und
+//! Vordergrund getrennt in halber Ausgabegröße, `compose.wgsl` legt sie übers Bild.
+
+use std::cell::OnceCell;
 
 use crate::frame::{FrameCtx, ImageCompute, PassInit, post_texture, storage_entry, tex_entry};
 use crate::switches::Switch;
@@ -18,12 +21,16 @@ pub const SWITCHES: &[Switch] = &[
 ];
 
 const TILE: u32 = 16;
+/// Bis zu dieser Stärke (`dof`) bleiben die Radien bei zwei Pixeln, eigene Ebenen lohnen nicht.
+const LIGHT: f32 = 0.25;
 
 pub struct DofPass {
     prepare: ImageCompute,
     tiles: ImageCompute,
     gather: ImageCompute,
-    planes: Planes,
+    device: wgpu::Device,
+    /// Erst beim ersten Gebrauch angelegt (44 MB bei 3456×2104).
+    planes: OnceCell<Planes>,
 }
 
 struct Planes {
@@ -59,12 +66,13 @@ impl DofPass {
             prepare: pass("cs_prepare")?,
             tiles: pass("cs_tiles")?,
             gather: pass("cs_gather")?,
-            planes: Planes::new(init.device, init.targets),
+            device: init.device.clone(),
+            planes: OnceCell::new(),
         })
     }
 
-    pub fn resize(&mut self, device: &wgpu::Device, targets: &Targets) {
-        self.planes = Planes::new(device, targets);
+    pub fn resize(&mut self) {
+        self.planes = OnceCell::new();
     }
 
     pub fn record(
@@ -73,11 +81,12 @@ impl DofPass {
         ctx: &FrameCtx,
         source: &wgpu::TextureView,
     ) -> Option<[&wgpu::TextureView; 2]> {
-        if !ctx.switches.on("dof") || ctx.switches.on("debug_view") {
+        if ctx.switches.get("dof") <= LIGHT || ctx.switches.on("debug_view") {
             return None;
         }
         let read = &ctx.targets.read_hdr;
-        let Planes { size, half, tile_max, layers: [far, near], unused: [none, sink] } = &self.planes;
+        let Planes { size, half, tile_max, layers: [far, near], unused: [none, sink] } =
+            self.planes.get_or_init(|| Planes::new(&self.device, ctx.targets));
         self.prepare.run(encoder, ctx, read, &[source, none, half, sink], *size);
         self.tiles.run(encoder, ctx, read, &[half, none, tile_max, sink], size.map(|v| v.div_ceil(TILE)));
         self.gather.run(encoder, ctx, read, &[half, tile_max, far, near], *size);

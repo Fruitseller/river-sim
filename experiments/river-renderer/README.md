@@ -286,8 +286,8 @@ shaders/fields, shaders/passes/<name>   WGSL je Feld-Erzeuger bzw. Pass
    | `light` | `record(&mut CommandEncoder, &FrameCtx)` | G-Buffer (`read_opaque`) | HDR |
    | `forward` | `draw(…)`, gemeinsamer Pass | Kopien `scene_color`/`scene_depth` | HDR, Tiefe |
    | `air` | `record(…)` | fertige Tiefe (`read_opaque`) | HDR (mischen) |
-   | `post` vor `compose` | `record(…)` | HDR, Tiefe, intern (`read_hdr`) | eigene Ziele |
-   | `post` Tonemapping | `record(…)` | fertiges HDR in Ausgabegröße (`read_post`) | Ausgabe |
+   | `post` | `record(…)` | HDR, Tiefe, intern (`read_hdr`) | eigene Ziele |
+   | `post` Tonemapping | `record(…)` | die Ziele davor | Ausgabe |
 
 2. **Modul anlegen**: `src/passes/<name>/mod.rs` (Felder: `src/fields/<name>.rs`) mit
    `SWITCHES` und `new(&PassInit)`, dann je eine Zeile bei `mod`, `SWITCHES`, Struct,
@@ -570,11 +570,12 @@ let dy = aue_relief(xz);         // Welt-Y, vor channel_carve addieren
 ## Bild über die Zeit
 
 **Kette** (`post`): HDR intern → `taa` (Verlauf in AUSGABEGRÖSSE) → `dof` und `bloom`
-rechnen ihre Ebenen in halber Ausgabegröße → `compose` schärft, legt die Ebenen
-darüber und schreibt `Targets::post` → `tonemap`. Optik nach der Hochskalierung,
-weil Tiefenschärfe und Bloom sonst das Flimmern des Einzelbilds breit streuten;
-halbe Größe genügt, beide sind weich. Es bleibt bei EINEM Pass in voller Größe
-vor dem Tonemapping.
+rechnen ihre Ebenen in halber Ausgabegröße → `tonemap` schärft, legt die Ebenen
+darüber (`compose.wgsl`) und belichtet, alles in EINEM Vollbild-Pass ohne
+Zwischenbild. Optik nach der Hochskalierung, weil Tiefenschärfe und Bloom sonst das
+Flimmern des Einzelbilds breit streuten; halbe Größe genügt, beide sind weich. Leichte
+Tiefenschärfe (`dof` ≤ 0,25, so `natur`) kommt ohne Ebenen aus, erst `diorama` legt sie
+an (44 MB bei 3456×2104).
 
 **Optik:** `--look klar|natur|diorama` setzt Tiefenschärfe, Bloom und Schärfung
 zusammen (`LOOKS` in `passes/compose/mod.rs`); ohne gilt `dof=0`.

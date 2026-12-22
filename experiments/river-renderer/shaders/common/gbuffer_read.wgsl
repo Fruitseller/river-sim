@@ -2,8 +2,7 @@
 // Farbe liegt, hängt an der Stufe (`Targets::read_*`):
 //   light, air  Tiefe des Bilds,          scene_color
 //   forward     Kopie ohne Forward-Wasser, scene_color (beleuchtet, ohne Wasser)
-//   post        Tiefe des Bilds,          HDR intern (`read_hdr`) bzw. fertiges HDR in
-//                                         AUSGABEGRÖSSE (`read_post`, Tonemapping)
+//   post        Tiefe des Bilds,          HDR intern (`read_hdr`)
 #import "common/frame.wgsl"
 #import "common/octa.wgsl"
 #import "generated/classes.wgsl"

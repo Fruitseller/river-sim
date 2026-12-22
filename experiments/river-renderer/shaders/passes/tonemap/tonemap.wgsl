@@ -1,10 +1,11 @@
-// HDR → Ausgabe. Ausgabeziel ist sRGB, also hier linear schreiben.
+// Fertiges HDR (compose.wgsl) → Ausgabe. Ausgabeziel ist sRGB, also hier linear schreiben.
 #import "common/fullscreen.wgsl"
 #import "common/gbuffer_read.wgsl"
 #import "common/light_fields.wgsl"
 #import "common/wind.wgsl"
 #import "common/surface.wgsl"
 #import "common/channel.wgsl"
+#import "passes/compose/compose.wgsl"
 
 @group(3) @binding(0) var local_base: texture_2d<f32>;    // a, b (s. local.wgsl)
 
@@ -85,8 +86,18 @@ fn dither(c: vec3<f32>, pix: vec2<f32>) -> vec3<f32> {
 }
 
 @fragment
-fn fs_main(in: FullscreenOut) -> @location(0) vec4<f32> {
-    var c = color_at(vec2<i32>(in.pos.xy));
+fn fs_resolved(in: FullscreenOut) -> @location(0) vec4<f32> {
+    return shown(in, true);
+}
+
+@fragment
+fn fs_plain(in: FullscreenOut) -> @location(0) vec4<f32> {
+    return shown(in, false);
+}
+
+fn shown(in: FullscreenOut, resolved: bool) -> vec4<f32> {
+    // Ausgabegröße aus der Lage im Bild: die Quelle hat sie nur mit TAAU.
+    var c = composed(vec2<i32>(in.pos.xy), in.uv, in.pos.xy / in.uv, resolved);
     if (sw_on(SW_DEBUG_VIEW)) {
         return vec4<f32>(c, 1.0);
     }
