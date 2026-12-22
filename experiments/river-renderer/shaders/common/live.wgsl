@@ -54,8 +54,13 @@ fn glide(past: f32, now: f32, s: f32) -> f32 {
     return select(now, mix(start, end, s), max(past, now) > NO_WATER);
 }
 
+// Außerhalb der Sim-Fläche ist Meer, wie in `water_level_at`: Der Randtexel stünde sonst bis zum
+// Horizont, wo Land an den Rand grenzt ohne Wasser.
 fn past_at(xz: vec2<f32>) -> vec4<f32> {
-    return textureSampleLevel(past_water, samp_linear, sim_uv(xz), 0.0);
+    let uv = sim_uv(xz);
+    var past = textureSampleLevel(past_water, samp_linear, uv, 0.0);
+    past.x = select(past.x, frame.grid.w, any(uv < vec2<f32>(0.0)) || any(uv > vec2<f32>(1.0)));
+    return past;
 }
 
 // `fine`: Spiegel eines Stands, `c`: Änderung hier, `later`: der Stand zeigt schon ihr Ziel.
