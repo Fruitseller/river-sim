@@ -500,9 +500,9 @@ impl Game {
         };
         s.renderer.focus += (focus - s.renderer.focus) * (1.0 - (-dt / 0.15).exp());
 
-        // Ändert sich die Welt, fließt das Wasser analytisch: Die Strömungssimulation
-        // müsste nach jeder Übernahme neu beginnen (LIVE_PLAN.md § 3.6).
-        let still = !self.running && !self.stroke && Some(s.stamp) == self.latest;
+        // Im Zeitraffer fließt das Wasser analytisch. Sonst läuft die Strömungssimulation auch
+        // im Strich weiter: Der nächste Stand übernimmt ihre Strömung (`Renderer::continue_from`).
+        let still = !self.running;
         let _ = s.renderer.switches.set("water_sim", if still { self.water_sim } else { 0.0 });
 
         let started = Instant::now();
