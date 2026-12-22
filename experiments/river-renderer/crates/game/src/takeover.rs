@@ -34,7 +34,7 @@ enum Job {
         scene: Box<scene::Scene>,
         size: [u32; 2],
         /// GPU-Zustand des gezeigten Stands, wenn es dieselbe Welt ist.
-        carry: Option<Carry>,
+        carry: Option<Box<Carry>>,
         since: Instant,
     },
     /// Abgelöster Renderer: seine Texturen freigeben kostet auch Zeit.
@@ -66,7 +66,7 @@ impl Worker {
                     let started = Instant::now();
                     let built = Ground::new(&scene).and_then(|ground| {
                         let camera = renderer::Camera::from_scene(&scene.manifest.camera);
-                        let switches = switches.clone();
+                        let (switches, carry) = (switches.clone(), carry.map(|c| *c));
                         let mut renderer = pool.scope(|| {
                             Renderer::following(&gpu, *scene, switches, &shaders, format, size, carry)
                         })?;
@@ -86,7 +86,7 @@ impl Worker {
     }
 
     pub fn build(&self, stamp: Stamp, scene: scene::Scene, size: [u32; 2], carry: Option<Carry>) {
-        let job = Job::Build { stamp, scene: Box::new(scene), size, carry, since: Instant::now() };
+        let job = Job::Build { stamp, scene: Box::new(scene), size, carry: carry.map(Box::new), since: Instant::now() };
         self.jobs.send(job).expect("Feld-Faden läuft");
     }
 

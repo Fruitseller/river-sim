@@ -556,7 +556,7 @@ fn small_changes_keep_the_forest() {
     if std::env::var_os("RR_GPU_TESTS").is_none() {
         return;
     }
-    let scratch = std::env::temp_dir().join(format!("rr-gpu-test-ruhe-{}", std::process::id()));
+    let scratch = std::env::temp_dir().join(format!("rr-gpu-test-waldruhe-{}", std::process::id()));
     let sequence = std::env::var_os("RR_TEST_SEQUENCE").map(|dir| {
         let dirs = std::fs::read_dir(dir).unwrap().map(|d| d.unwrap().path()).filter(|d| d.is_dir());
         let mut dirs: Vec<_> = dirs.collect();
