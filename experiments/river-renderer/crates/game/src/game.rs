@@ -93,6 +93,23 @@ impl Shown {
     }
 }
 
+/// Wasserlauf aus dem Paket am Strichende. Bleibt, bis ein gezeigter Stand ihn enthält.
+struct StrokeWater {
+    stamp: Stamp,
+    heights: Arc<[f32]>,
+    filled: Arc<[f32]>,
+    fields: Vec<scene::Buffer>,
+}
+
+impl StrokeWater {
+    /// `time`: dieselbe Uhr wie bei `Renderer::render`.
+    fn show(&self, renderer: &mut Renderer, time: f32) {
+        if let Err(e) = renderer.set_water(time, &self.heights, &self.filled, &self.fields) {
+            eprintln!("Wasser nach dem Strich: {e:#}");
+        }
+    }
+}
+
 pub struct Game {
     /// Bildtakt und geregelte Auflösung; ohne VSync oder Fenster keine.
     pub pace: Option<Pace>,
@@ -119,6 +136,7 @@ pub struct Game {
     /// Bilder seit dem letzten Tausch.
     since_swap: u32,
     last_stroke: Option<LastStroke>,
+    water: Option<StrokeWater>,
     /// Überholte Bauten hintereinander, s. `outdated`.
     dropped: u32,
     /// Aufträge beim Worker, dazu ein angefordertes, noch nicht eingetroffenes Paket.
@@ -182,6 +200,7 @@ impl Game {
             cycle: SETTLE,
             since_swap: 0,
             last_stroke: None,
+            water: None,
             dropped: 0,
             building: 0,
             // Das erste Paket einer Welt kommt von selbst.
@@ -489,7 +508,7 @@ impl Game {
     pub fn receive(&mut self) {
         while let Some(packet) = self.source.try_recv() {
             match packet {
-                Packet::Fast { stamp, trigger, heights, .. } => {
+                Packet::Fast { stamp, trigger, heights, filled, fields } => {
                     self.latest = Some(stamp);
                     if let Some(l) = self.last_stroke.as_mut().filter(|_| trigger == Trigger::Settled) {
                         l.state.get_or_insert(stamp.state);
@@ -500,7 +519,13 @@ impl Game {
                             let scale = s.renderer.scene().manifest.world.height_scale;
                             add_cut(&mut self.cut, &s.goal, &heights, scale);
                         }
+                        let shape = heights.clone();
                         s.aim_at(heights, if trigger == Trigger::Timelapse { TICK } else { 0.0 });
+                        if let Some(filled) = filled {
+                            let water = StrokeWater { stamp, heights: shape, filled, fields };
+                            water.show(&mut s.renderer, self.time);
+                            self.water = Some(water);
+                        }
                     }
                     if let Some(w) = self.waiting.as_mut().filter(|w| !w.height && trigger != Trigger::Timelapse) {
                         w.height = true;
@@ -659,6 +684,12 @@ impl Game {
         let (_, heights, goal, glide) = same.unwrap_or_else(fresh);
         let mut shown = Shown { stamp: b.stamp, renderer: b.renderer, ground: b.ground, heights, goal, glide };
         shown.advance(0.0, true);
+        // Fehlt dem neuen Stand der letzte Strich, bekommt er dessen Wasserlauf noch einmal.
+        self.water =
+            self.water.take().filter(|w| w.stamp.world == shown.stamp.world && w.stamp.state > shown.stamp.state);
+        if let Some(w) = &self.water {
+            w.show(&mut shown.renderer, self.time);
+        }
         self.shown = Some(shown);
         if first {
             self.water_sim = self.shown.as_ref().map_or(0.0, |s| s.renderer.switches.get("water_sim"));
