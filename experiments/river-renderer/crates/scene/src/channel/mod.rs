@@ -206,7 +206,7 @@ pub fn fields(scene: &Scene, params: &Params) -> Result<WaterFields, SceneError>
     let mut input = Input::new(scene)?;
     let quality = quality::Quality::new(scene, &input);
     let rivers = build(scene, &mut input, &quality, params)?;
-    Ok(raster::rasterize(&input, &quality, &rivers, params))
+    Ok(raster::rasterize(&input, &quality, &rivers, params, raster::Ground::new(&input)))
 }
 
 /// Knoten der Mäander-Läufe (Zelle) mit dem Jahr, in dem die Kopplung sie eingesetzt hat.
@@ -232,32 +232,35 @@ pub fn fields_with_floodplain(
         *memory = Default::default();
         return Ok((fields(scene, params)?, crate::floodplain::fields(scene)?));
     }
-    let input = Input::new(scene)?;
-    let quality = quality::Quality::new(scene, &input);
-    let rivers = running(scene, &input, &quality, params)?;
-    let past = Past::new(scene, &input, &rivers)?;
-    let (year, born) = (scene.manifest.world.year, born(scene)?);
-    let cut = scene.buffers.get("cut").filter(|b| b.len() == input.n * input.n).map(|b| b.f32s()).transpose()?;
-    let arms = past.arms.clone();
-    let (send, receive) = std::sync::mpsc::channel();
-    let crate::Memory { channel: memory, floodplain } = memory;
-    Ok(std::thread::scope(|scope| {
-        let (input, rivers) = (&input, &rivers);
+    let input = &Input::new(scene)?;
+    std::thread::scope(|scope| {
+        let ground = scope.spawn(|| {
+            crate::step_back();
+            raster::Ground::new(input)
+        });
+        let quality = quality::Quality::new(scene, input);
+        let rivers = running(scene, input, &quality, params)?;
+        let past = Past::new(scene, input, &rivers)?;
+        let (year, born) = (scene.manifest.world.year, born(scene)?);
+        let cut = scene.buffers.get("cut").filter(|b| b.len() == input.n * input.n).map(|b| b.f32s()).transpose()?;
+        let (arms, mut water, mut shown) = (past.arms.clone(), input.clone(), rivers.clone());
+        let (send, receive) = std::sync::mpsc::channel();
+        let crate::Memory { channel: memory, floodplain } = memory;
         let aue = scope.spawn(move || {
             crate::step_back();
             let shown = || receive.recv().expect("gezeigte Läufe");
-            crate::floodplain::fields_from(input, rivers, shown, past, floodplain)
+            crate::floodplain::fields_from(input, &rivers, shown, past, floodplain)
         });
         // `add_arms` nimmt dem Stillwasser Flächen weg, die die Aue daneben noch liest.
-        let (mut water, mut shown) = (input.clone(), rivers.clone());
         add_arms(&mut water, &quality, &mut shown, &arms);
         // Wer sich zurückzieht und was einwächst, wissen beide Seiten von hier.
         let opened = memory.step(&water, year, &born, &mut shown);
         send.send(shown.clone()).expect("Aue");
         let silt = cut.map_or(Vec::new(), |cut| silt::source(&water, &cut, &opened));
-        let water = WaterFields { silt, ..raster::rasterize(&water, &quality, &shown, params) };
-        (water, aue.join().expect("Aue"))
-    }))
+        let ground = ground.join().expect("Grund");
+        let water = WaterFields { silt, ..raster::rasterize(&water, &quality, &shown, params, ground) };
+        Ok((water, aue.join().expect("Aue")))
+    })
 }
 
 pub(crate) fn smoothstep(a: f32, b: f32, x: f32) -> f32 {

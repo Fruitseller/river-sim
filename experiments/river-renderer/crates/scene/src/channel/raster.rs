@@ -97,10 +97,37 @@ const TILE: usize = 128;
 /// Tiefste fließende Wassersäule (Kolk im engen Bogen).
 const COLUMN_MAX: f32 = 0.34;
 
-pub(super) fn rasterize(input: &Input, quality: &Quality, rivers: &[Vec<Station>], params: &Params) -> WaterFields {
+/// Was allein an der Höhe hängt. Rechnet lange auf wenigen Kernen: wer kann, fängt damit an,
+/// bevor die Läufe feststehen.
+pub(super) struct Ground {
+    closed: Vec<f32>,
+    coast: Coast,
+}
+
+impl Ground {
+    pub fn new(input: &Input) -> Ground {
+        std::thread::scope(|scope| {
+            let closed = scope.spawn(|| {
+                crate::step_back();
+                closed_ground(input)
+            });
+            let coast = coast(input);
+            Ground { closed: closed.join().expect("Grund"), coast }
+        })
+    }
+}
+
+/// `ground` gehört zu den Höhen von `input`.
+pub(super) fn rasterize(
+    input: &Input,
+    quality: &Quality,
+    rivers: &[Vec<Station>],
+    params: &Params,
+    ground: Ground,
+) -> WaterFields {
     let res = params.res;
+    let Ground { closed, coast } = ground;
     let still = StillWater::new(input);
-    let closed = closed_ground(input);
     let edge = input.n as f32 * input.cell;
     let texel = edge / res as f32;
     let corner = [input.origin[0] - 0.5 * input.cell, input.origin[1] - 0.5 * input.cell];
@@ -202,11 +229,11 @@ pub(super) fn rasterize(input: &Input, quality: &Quality, rivers: &[Vec<Station>
     let half = res / 2;
     let mut out = WaterFields {
         res,
-        level: vec![[NO_WATER, -1e3]; res * res],
+        level: vec![[0.0; 2]; res * res],
         channel: vec![[0; 4]; res * res],
         flow: Vec::new(),
         quality: vec![[0; 4]; half * half],
-        coast: coast(input),
+        coast,
         sim: Vec::new(),
         spray: spray::emitters(input, rivers),
         silt: Vec::new(),
@@ -571,11 +598,18 @@ fn closed_ground(input: &Input) -> Vec<f32> {
 fn coast(input: &Input) -> Coast {
     let n = input.n;
     let f: Vec<f32> = input.h.iter().map(|h| input.sea - h).collect();
-    let dist = signed_distance(n, &f, 200.0);
     // Schwerewelle im Flachen, wie die Strömungssimulation (GRAVITY, SEA_DEPTH_CAP).
     let speed = |k: usize| (2.2 * f[k].clamp(0.02, 0.55)).sqrt();
     let seeds: Vec<_> = contour_seeds(n, &f).into_iter().map(|(k, d)| (k, d * input.cell / speed(k))).collect();
-    let (time, _) = march(n, &seeds, |k| if f[k] > 0.0 { input.cell / speed(k) } else { f32::INFINITY }, 120.0);
+    let (dist, time) = std::thread::scope(|scope| {
+        let dist = scope.spawn(|| {
+            crate::step_back();
+            signed_distance(n, &f, 200.0)
+        });
+        let cost = |k: usize| if f[k] > 0.0 { input.cell / speed(k) } else { f32::INFINITY };
+        let time = march(n, &seeds, cost, 120.0).0;
+        (dist.join().expect("Abstand"), time)
+    });
     let data = (0..n * n)
         .map(|k| {
             let d = dist[k] * input.cell;

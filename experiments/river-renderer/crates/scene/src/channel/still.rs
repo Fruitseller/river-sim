@@ -3,7 +3,7 @@
 //! (`filled` > `heights`, ohne Eis). Seen brauchen Tiefe; in der Aue (Bankzellen,
 //! Altarme) zählen auch flache Senken, dort steht das Wasser wirklich flach.
 
-use super::march::march;
+use super::march::{distance_to, march};
 use super::raster::NO_WATER;
 use super::{Input, lerp, smoothstep};
 
@@ -61,9 +61,13 @@ impl StillWater {
         let ponds = broad(n, &ponds.concat());
         // Meer: vom Rand her zusammenhängend unter dem Meeresspiegel.
         let edge = (0..n).flat_map(|k| [k, (n - 1) * n + k, k * n, k * n + n - 1]);
-        let sea = flood(n, edge, |k| input.h[k] < input.sea);
-        let sea: Vec<_> = sea.iter().map(|&k| (k, 0.0)).collect();
-        StillWater { lake: field(&lakes, 6.0), pond: field(&ponds, 4.0), sea: march(n, &sea, |_| 1.0, 6.0).0 }
+        std::thread::scope(|scope| {
+            let sea = scope.spawn(|| {
+                crate::step_back();
+                distance_to(n, &flood(n, edge, &mut vec![false; n * n], |k| input.h[k] < input.sea), 6.0)
+            });
+            StillWater { lake: field(&lakes, 6.0), pond: field(&ponds, 4.0), sea: sea.join().expect("Meer") }
+        })
     }
 
     pub fn at(&self, input: &Input, p: [f32; 2]) -> Still {
@@ -129,27 +133,30 @@ pub(super) fn areas(n: usize, wet: impl Fn(usize) -> bool) -> Vec<Vec<usize>> {
     let mut out = Vec::new();
     for start in 0..n * n {
         if !seen[start] && wet(start) {
-            let area = flood(n, [start], |k| !seen[k] && wet(k));
-            area.iter().for_each(|&k| seen[k] = true);
-            out.push(area);
+            out.push(flood(n, [start], &mut seen, &wet));
         }
     }
     out
 }
 
-/// Alle Zellen, die von `start` aus über Zellen mit `wet` erreichbar sind.
-fn flood(n: usize, start: impl IntoIterator<Item = usize>, wet: impl Fn(usize) -> bool) -> Vec<usize> {
-    let mut seen = std::collections::HashSet::new();
+/// Alle Zellen, die von `start` aus über Zellen mit `wet` erreichbar sind, ohne die schon
+/// besuchten (`seen`, wird ergänzt).
+fn flood(
+    n: usize,
+    start: impl IntoIterator<Item = usize>,
+    seen: &mut [bool],
+    wet: impl Fn(usize) -> bool,
+) -> Vec<usize> {
     let mut stack: Vec<usize> = start.into_iter().filter(|&k| wet(k)).collect();
     let mut out = Vec::new();
     while let Some(k) = stack.pop() {
-        if !seen.insert(k) {
+        if std::mem::replace(&mut seen[k], true) {
             continue;
         }
         out.push(k);
         let (i, j) = (k % n, k / n);
         let near = [(i > 0, k.wrapping_sub(1)), (i + 1 < n, k + 1), (j > 0, k.wrapping_sub(n)), (j + 1 < n, k + n)];
-        stack.extend(near.into_iter().filter(|x| x.0 && wet(x.1)).map(|x| x.1));
+        stack.extend(near.into_iter().filter(|x| x.0 && !seen[x.1] && wet(x.1)).map(|x| x.1));
     }
     out
 }

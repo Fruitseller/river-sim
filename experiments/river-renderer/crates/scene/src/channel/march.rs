@@ -67,6 +67,22 @@ pub fn march(n: usize, seeds: &[(usize, f32)], cost: impl Fn(usize) -> f32, max:
     (t, origin)
 }
 
+/// Abstand (Zellen) zur Fläche `cells`, wie `march` mit all ihren Zellen als Start. Nur ihr Rand
+/// geht durch die Warteschlange, das Innere (das halbe Raster ist Meer) wäre dort nur Last.
+pub fn distance_to(n: usize, cells: &[usize], max: f32) -> Vec<f32> {
+    let mut inside = vec![false; n * n];
+    cells.iter().for_each(|&k| inside[k] = true);
+    let rim = |k: &usize| {
+        let (i, j) = (k % n, k / n);
+        let near = [(i > 0, k.wrapping_sub(1)), (i + 1 < n, k + 1), (j > 0, k.wrapping_sub(n)), (j + 1 < n, k + n)];
+        near.into_iter().any(|(there, m)| there && !inside[m])
+    };
+    let seeds: Vec<_> = cells.iter().copied().filter(rim).map(|k| (k, 0.0)).collect();
+    let (mut t, _) = march(n, &seeds, |k| if inside[k] { f32::INFINITY } else { 1.0 }, max);
+    cells.iter().for_each(|&k| t[k] = 0.0);
+    t
+}
+
 /// Startwerte an der Nulllinie von `f` (in Zellen) für die Seite `side(f) > 0`:
 /// Abstand zur linear interpolierten Kontur statt ganzer Zellen.
 pub fn contour_seeds(n: usize, f: &[f32]) -> Vec<(usize, f32)> {
@@ -97,7 +113,30 @@ pub fn contour_seeds(n: usize, f: &[f32]) -> Vec<(usize, f32)> {
 /// Vorzeichenbehafteter Abstand zur Nulllinie von `f` in Zellen, positiv wo f > 0.
 pub fn signed_distance(n: usize, f: &[f32], max: f32) -> Vec<f32> {
     let neg: Vec<f32> = f.iter().map(|v| -v).collect();
-    let (a, _) = march(n, &contour_seeds(n, f), |k| if f[k] > 0.0 { 1.0 } else { f32::INFINITY }, max);
-    let (b, _) = march(n, &contour_seeds(n, &neg), |k| if f[k] <= 0.0 { 1.0 } else { f32::INFINITY }, max);
+    let (a, b) = std::thread::scope(|scope| {
+        let b = scope.spawn(|| {
+            crate::step_back();
+            march(n, &contour_seeds(n, &neg), |k| if f[k] <= 0.0 { 1.0 } else { f32::INFINITY }, max).0
+        });
+        let a = march(n, &contour_seeds(n, f), |k| if f[k] > 0.0 { 1.0 } else { f32::INFINITY }, max).0;
+        (a, b.join().expect("Abstand"))
+    });
     (0..n * n).map(|k| if f[k] > 0.0 { a[k].min(max) } else { -b[k].min(max) }).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_rim_of_an_area_gives_the_same_distances() {
+        let n = 60;
+        let cells: Vec<usize> = (0..n * n)
+            .filter(|k: &usize| (k % n).pow(2) + (k / n).pow(2) < 900 || (k % 17 == 3 && k / n > 40))
+            .collect();
+        let seeds: Vec<_> = cells.iter().map(|&k| (k, 0.0)).collect();
+        for max in [6.0, 100.0] {
+            assert_eq!(distance_to(n, &cells, max), march(n, &seeds, |_| 1.0, max).0);
+        }
+    }
 }
