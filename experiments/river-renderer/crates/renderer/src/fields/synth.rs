@@ -20,7 +20,7 @@ pub const SWITCHES: &[Switch] = &[
     Switch {
         name: "surface_route",
         default: 1.0,
-        doc: "Wasser zieht zu mürbem Gestein: Rinnen laufen zusammen statt parallel, Stärke",
+        doc: "Rinnen folgen dem D8-Netz der Sim und mürbem Gestein, statt parallel zu laufen, Stärke",
     },
     Switch { name: "surface_talus", default: 1.0, doc: "Schuttkegel am Wandfuß, Höhe" },
     Switch {
@@ -37,6 +37,9 @@ const BLOCKS: [u32; 4] = [12, 10, 7, 4];
 /// Auflösung und Weite (σ in Welteinheiten) der Mittel-Bindung.
 const BIND_RES: u32 = 512;
 const BIND_SIGMA: f32 = 1.1;
+/// Zwei Runden, in denen Hänge die Masse von Halden und Zacken hergeben: Weite (σ, Welt)
+/// und kleinste Nachgiebigkeit. Erst aus der Nähe, den Rest aus der weiteren Umgebung.
+const SETTLE: [[f32; 2]; 2] = [[0.6, 0.25], [1.5, 0.08]];
 /// Wie weit ein Grat höchstens über die Sim-Fläche wächst (Welt-Y).
 const RISE: f32 = 0.45;
 /// Kegel: halbe Feldauflösung, größte Reichweite in Texeln (Zweierpotenz).
@@ -164,6 +167,7 @@ impl Synth {
         let raw: Vec<f32> = prepared.iter().map(|h| h / w.height_scale).collect();
         let raw = upload(init, "synth raw", F::R32Float, bytemuck::cast_slice(&raw));
         let mask = upload(init, "synth mask", F::Rg8Unorm, bytemuck::cast_slice(&masks(init.scene)?));
+        let guide = upload(init, "synth guide", F::Rg8Unorm, bytemuck::cast_slice(&route_guide(init.scene)?));
         let area = init.fields.get("sim_area")?.view;
         let bed = init.fields.get("sim_lithBed")?.view;
         let province = init.fields.get("sim_lithProvince")?.view;
@@ -188,12 +192,12 @@ impl Synth {
             match &prev {
                 None => b.run(
                     "cs_ingest",
-                    &[&view(&base), &area, &view(&fixed)],
+                    &[&view(&base), &area, &view(&fixed), &guide],
                     &[&h[0], &f[0]],
                     [0.0, 0.0, 0.0, cap, 0.0, 0.0, 0.0, 0.0],
                 ),
                 Some((ph, pf, pb)) => {
-                    b.run("cs_refine", &[ph, pf, pb, &view(&base)], &[&h[0], &f[0]], none);
+                    b.run("cs_refine", &[ph, pf, pb, &view(&base), &view(&fixed), &guide], &[&h[0], &f[0]], none);
                 }
             }
             // Lese-Seite von Höhe und Fluss (die Bindung schreibt nur die Höhe).
@@ -251,12 +255,25 @@ impl Synth {
         }
         let out = b.texture("synth out", res, F::R32Float, 1);
         let maps = b.texture("terrain_maps", res, F::Rgba8Unorm, 1);
+        let heaped = [0, 1].map(|_| b.texture("synth heaped", res, F::R32Float, 1));
         b.run(
             "cs_final",
             &[&h, &f, &view(&cone[cur]), &base, &mask],
-            &[&out, &maps],
+            &[&heaped[0], &maps],
             [0.0, TALUS_SLOPE, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
         );
+        for ([sigma, least], (from, to)) in SETTLE.into_iter().zip([(&heaped[0], &heaped[1]), (&heaped[1], &out)]) {
+            let sigma = sigma / (edge / BIND_RES.min(first) as f32);
+            b.run("cs_excess", &[&view(from), &base, &fixed], &[bind[0].texture()], none);
+            b.run("cs_blur", &[&bind[0]], &[bind[1].texture()], [1.0, 0.0, sigma, 0.0, 0.0, 0.0, 0.0, 0.0]);
+            b.run("cs_blur", &[&bind[1]], &[bind[0].texture()], [0.0, 1.0, sigma, 0.0, 0.0, 0.0, 0.0, 0.0]);
+            b.run(
+                "cs_settle",
+                &[&view(from), &bind[0], &fixed, &base],
+                &[to],
+                [least, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+            );
+        }
         init.fields.register("terrain_maps", Field::new(maps, world_rect(w)));
         Ok(Synth { out, steps: b.steps })
     }
@@ -435,6 +452,79 @@ fn masks(scene: &Scene) -> anyhow::Result<Vec<[u8; 2]>> {
     let (free, exact) = (binomial(&free, n), binomial(&exact, n));
     let byte = |v: f32| (v * 255.0).round() as u8;
     Ok((0..n * n).map(|k| [byte(free[k]), byte(smoothstep(0.0, 0.8, exact[k]))]).collect())
+}
+
+/// Ab so vielen Zellen Einzugsgebiet zählt ein D8-Weg der Sim als Rinne.
+pub const STREAM_CELLS: f32 = 48.0;
+/// Zelle ohne Rinne: Meer, Senke ohne Abfluss.
+pub const NO_LINK: u32 = u32::MAX;
+
+/// Einzugsgebiete der Sim: je Zelle die Rinne, in die ihr D8-Weg mündet, benannt nach
+/// deren letzter Zelle vor dem nächsten Zusammenfluss.
+pub fn catchments(scene: &Scene) -> anyhow::Result<Vec<u32>> {
+    let w = &scene.manifest.world;
+    let receiver = scene.buffer("sim_receiver")?;
+    anyhow::ensure!(receiver.dtype == scene::DType::I32, "sim_receiver: erwartet i32");
+    let receiver: Vec<i32> = bytemuck::pod_collect_to_vec(&receiver.bytes);
+    let area = scene.buffer("sim_area")?.f32s()?;
+    let next = |k: usize| usize::try_from(receiver[k]).ok().filter(|&r| r != k);
+    let stream = |k: usize| area[k] >= STREAM_CELLS * w.cell * w.cell;
+    let mut joins = vec![0u8; area.len()];
+    for r in (0..area.len()).filter(|&k| stream(k)).filter_map(next) {
+        joins[r] = joins[r].saturating_add(1);
+    }
+    const UNKNOWN: u32 = u32::MAX - 1;
+    let mut link = vec![UNKNOWN; area.len()];
+    let mut path = Vec::new();
+    for start in 0..area.len() {
+        let mut k = start;
+        let id = loop {
+            if link[k] != UNKNOWN {
+                break link[k];
+            }
+            link[k] = NO_LINK; // Kreise enden hier
+            path.push(k);
+            match next(k) {
+                Some(r) if !stream(k) || (stream(r) && joins[r] < 2) => k = r,
+                _ if stream(k) => break k as u32,
+                _ => break NO_LINK,
+            }
+        };
+        path.drain(..).for_each(|p| link[p] = id);
+    }
+    Ok(link)
+}
+
+/// Leitfeld für `route` (synth.wgsl) aus dem Entwässerungsnetz der Sim: R 0 auf ihren
+/// Wasserscheiden … 1 ab drei Zellen Abstand, G ihr D8-Weg.
+fn route_guide(scene: &Scene) -> anyhow::Result<Vec<[u8; 2]>> {
+    let w = &scene.manifest.world;
+    let n = w.n;
+    let link = catchments(scene)?;
+    let area = scene.buffer("sim_area")?.f32s()?;
+    let near = |k: usize| {
+        let (i, j) = (k % n, k / n);
+        [(i > 0, k.wrapping_sub(1)), (i + 1 < n, k + 1), (j > 0, k.wrapping_sub(n)), (j + 1 < n, k + n)]
+            .into_iter()
+            .filter(|q| q.0)
+            .map(|q| q.1)
+    };
+    let flow: Vec<f32> = area.iter().map(|a| a / (STREAM_CELLS * w.cell * w.cell)).collect();
+    // Wo zwei Rinnen zusammenfließen, wechselt der Name auch IM Lauf: keine Scheide.
+    let mut from: Vec<f32> = (0..n * n)
+        .map(|k| {
+            let divide = flow[k] < 1.0 && near(k).any(|q| flow[q] < 1.0 && link[q] != link[k]);
+            if divide || link[k] == NO_LINK { 0.0 } else { 3.0 }
+        })
+        .collect();
+    for _ in 0..3 {
+        from = (0..n * n).map(|k| near(k).map(|q| from[q] + 1.0).fold(from[k], f32::min)).collect();
+    }
+    let free: Vec<f32> = from.iter().map(|d| smoothstep(0.0, 3.0, *d)).collect();
+    let net: Vec<f32> = flow.iter().map(|&q| smoothstep(0.25, 1.0, q)).collect();
+    let (free, net) = (binomial(&free, n), binomial(&net, n));
+    let byte = |v: f32| (v * 255.0).round() as u8;
+    Ok((0..n * n).map(|k| [byte(free[k]), byte(net[k])]).collect())
 }
 
 fn slope(h: &[f32], n: usize, cell: f32) -> Vec<f32> {

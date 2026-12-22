@@ -695,6 +695,7 @@ fn synthesis_stays_bound_to_the_sim() {
     let Some(small) = rig("synthese", &["channel_carve=0"]) else { return };
     let mut rigs = vec![small];
     rigs.extend(export_rig(&["channel_carve=0"]));
+    let mut moved = Vec::new();
     for t in &mut rigs {
         let camera = t.camera;
         t.frame(&camera);
@@ -755,10 +756,86 @@ fn synthesis_stays_bound_to_the_sim() {
             q(&a, 0.5),
             q(&a, 0.99)
         );
-        assert!(mean.abs() < 0.05, "Mittel verschoben: {mean}");
-        assert!(q(&windows, 0.99) < 0.45, "Fenster verschoben: {}", q(&windows, 0.99));
+        let part = |land: bool| {
+            let sum = (0..d.len()).filter(|&k| (sim[k] * w.height_scale > sea) == land).map(|k| d[k]).sum::<f32>();
+            sum / d.len() as f32
+        };
+        println!("n={}: Anteil am Mittel Land {:+.4}, Meeresgrund {:+.4}", w.n, part(true), part(false));
+        moved.push((w.n, mean, q(&windows, 1.0)));
         assert!(flipped * 500 <= d.len(), "{flipped} Zellen wechseln zwischen Land und Meer");
     }
+    // Fest: Pinsel, Wasser und Bewuchs rechnen mit den Sim-Höhen. Formen dürfen
+    // umschichten, aber nicht heben oder senken (eine Zelle ist 0,156 breit).
+    for (n, mean, window) in moved {
+        assert!(mean.abs() <= 0.01, "n={n}: Mittel verschoben: {mean}");
+        assert!(window <= 0.15, "n={n}: 16×16-Fenster verschoben: {window}");
+    }
+}
+
+/// Rinnen erfinden keine Einzugsgebiete: Wasser, das auf der gezeichneten Fläche dem
+/// steilsten Gefälle folgt, erreicht dieselbe Rinne wie der D8-Weg der Sim, mit
+/// `surface_route` mindestens so oft wie ohne. Nur gegen einen echten Export.
+#[test]
+fn gullies_keep_the_catchments_of_the_sim() {
+    use renderer::fields::synth::{NO_LINK, STREAM_CELLS, catchments};
+    let share = |set: &str| {
+        let mut t = export_rig(&["channel_carve=0", "surface_talus=0", "aue_relief=0", set])?;
+        let camera = t.camera;
+        t.frame(&camera);
+        let field = t.r.fields().get("height").unwrap().texture;
+        let (res, h) = (field.width() as usize, read_f32(&t.gpu, &field, 0, 1));
+        let scene = t.r.scene();
+        let w = &scene.manifest.world;
+        let (n, link) = (w.n, catchments(scene).unwrap());
+        let area = scene.buffer("sim_area").unwrap().f32s().unwrap();
+        let cell = |q: usize| (q / res * n / res) * n + q % res * n / res;
+        let (mut same, mut other) = (0u32, 0u32);
+        for start in (0..n * n).step_by(7) {
+            let at = |v: usize| (2 * v + 1) * res / (2 * n);
+            let mut q = at(start / n) * res + at(start % n);
+            let steep = |k: usize| {
+                let up = |a: usize, b: usize| (h[at(a / n) * res + at(a % n)] - h[at(b / n) * res + at(b % n)]).abs();
+                !k.is_multiple_of(n)
+                    && k % n + 1 < n
+                    && k / n > 0
+                    && k / n + 1 < n
+                    && up(k - 1, k + 1).hypot(up(k - n, k + n)) / (2.0 * w.cell) > 0.4
+            };
+            if link[start] == NO_LINK || area[start] >= STREAM_CELLS * w.cell * w.cell || !steep(start) {
+                continue;
+            }
+            for _ in 0..4000 {
+                // Kleine Mulden überspringen: erst der nächste Ring, dann weitere.
+                let (x, y) = (q % res, q / res);
+                let lower = (1..=6usize).find_map(|r| {
+                    let (x0, y0) = (x.checked_sub(r)?, y.checked_sub(r)?);
+                    if x + r >= res || y + r >= res {
+                        return None;
+                    }
+                    let ring = (0..=2 * r).flat_map(|a| [(x0 + a, y0), (x0 + a, y + r), (x0, y0 + a), (x + r, y0 + a)]);
+                    let best = ring.map(|(a, b)| b * res + a).min_by(|a, b| h[*a].total_cmp(&h[*b]))?;
+                    (h[best] < h[q]).then_some(best)
+                });
+                let Some(p) = lower else { break };
+                q = p;
+                let k = cell(q);
+                if area[k] >= STREAM_CELLS * w.cell * w.cell {
+                    if link[k] == link[start] {
+                        same += 1
+                    } else {
+                        other += 1
+                    }
+                    break;
+                }
+            }
+        }
+        println!("{set}: {same} Wege wie in der Sim, {other} in ein anderes Einzugsgebiet");
+        assert!(same + other > 5000, "zu wenige Wege: {}", same + other);
+        Some(other as f64 / (same + other) as f64)
+    };
+    let Some(old) = share("surface_route=0") else { return };
+    let new = share("surface_route=1").unwrap();
+    assert!(new <= old + 0.005, "Rinnen verlassen ihr Einzugsgebiet: {new:.3} gegen {old:.3}");
 }
 
 /// Der gezeichnete Grund (`height`, samt `channel_carve`) hält die Grenzen der

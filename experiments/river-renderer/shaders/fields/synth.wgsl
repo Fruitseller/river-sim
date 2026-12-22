@@ -16,7 +16,7 @@
 //
 // Höhe (RG32F): r Welt-Y, g Höhe einen Schritt davor.
 // Fluss (RGBA16F): r Abfluss durch das Texel (Welteinheit², gedeckelt),
-//   g Kehrwert der Verteil-Norm zu den Höhen in g, b Sediment, a frei.
+//   g Kehrwert der Verteil-Norm zu den Höhen in g, b Sediment, a Leitpotenzial (`route`).
 // Fest je Stufe (RGBA16F): r Abtrag erlaubt 0…1, g Gefälle der Sim-Fläche,
 //   b Rauschen der Erodierbarkeit, a Bodenkriechen 0…1. Dazu `base`: Sim-Fläche (R32F).
 #import "common/surface_coords.wgsl"
@@ -117,7 +117,20 @@ fn cs_static(@builtin(global_invocation_id) id: vec3<u32>) {
     textureStore(o_rgba16, id.xy, vec4<f32>(free * cut, slope, n, soil));
 }
 
-// Anfang der gröbsten Stufe: t0 = base, t1 = sim_area, t2 = fest.
+// Leitpotenzial, nach dem sich das Wasser zusätzlich zur Höhe verteilt. Auf
+// gleichmäßigen Hängen liefe es sonst parallel, und die Rinnen stünden wie ein Kamm.
+// Das Netz bleibt das der SIM (`guide`: synth.rs, `route_guide`): am stärksten zieht
+// ihr D8-Weg (y), dazwischen mürbes Gestein. Auf ihren Wasserscheiden (x = 0) ist
+// das Potenzial null und überall sonst negativ: es drückt von beiden Seiten weg,
+// kein Tropfen wechselt seinetwegen das Einzugsgebiet.
+const ROUTE_ROCK: f32 = 1.6;
+const ROUTE_NET: f32 = 1.0;
+
+fn route(st: vec4<f32>, guide: vec2<f32>) -> f32 {
+    return -sw(SW_SURFACE_ROUTE) * (ROUTE_ROCK * st.b * guide.x + ROUTE_NET * guide.y) * min(st.g, 1.3) * st.r;
+}
+
+// Anfang der gröbsten Stufe: t0 = base, t1 = sim_area, t2 = fest, t3 = guide.
 @compute @workgroup_size(8, 8)
 fn cs_ingest(@builtin(global_invocation_id) id: vec3<u32>) {
     let size = vec2<f32>(textureDimensions(t0));
@@ -128,14 +141,16 @@ fn cs_ingest(@builtin(global_invocation_id) id: vec3<u32>) {
     // Kamm. Flache Buckel lenken das Wasser zusammen: ungleiche Abstände, Äste.
     let xz = frame.field_rect.xy + uv * frame.field_rect.w;
     let st = textureLoad(t2, id.xy, 0);
-    let bumps = (fbm(xz * 0.8 + 51.0, 3) - 0.5) * 0.85 * min(st.g, 1.2) * st.r;
+    let guide = textureSampleLevel(t3, samp_linear, uv, 0.0).rg;
+    let bumps = (fbm(xz * 0.8 + 51.0, 3) - 0.5) * 0.85 * min(st.g, 1.2) * st.r * mix(1.0, guide.x, min(sw(SW_SURFACE_ROUTE), 1.0));
     // Einzugsgebiet je Zelle → Durchfluss je Texel (Breite des Texels statt der Zelle).
     let a = textureSampleLevel(t1, samp_linear, uv, 0.0).r * texel / frame.world.z;
     textureStore(o_rg32, id.xy, vec4<f32>(h + bumps, h + bumps, 0.0, 0.0));
-    textureStore(o_rgba16, id.xy, vec4<f32>(clamp(a, texel * texel, par.a.w), 0.0, 0.0, 0.0));
+    textureStore(o_rgba16, id.xy, vec4<f32>(clamp(a, texel * texel, par.a.w), 0.0, 0.0, route(st, guide)));
 }
 
-// Nächste Stufe: t0 = Höhe, t1 = Fluss der gröberen, t2/t3 = base grob/fein.
+// Nächste Stufe: t0 = Höhe, t1 = Fluss der gröberen, t2/t3 = base grob/fein,
+// t4 = fest (fein), t5 = guide.
 // Verfeinert wird die ABWEICHUNG von der Sim-Fläche, die Sim-Fläche kommt frisch.
 @compute @workgroup_size(8, 8)
 fn cs_refine(@builtin(global_invocation_id) id: vec3<u32>) {
@@ -157,17 +172,8 @@ fn cs_refine(@builtin(global_invocation_id) id: vec3<u32>) {
     let s = textureSampleLevel(t1, samp_linear, uv, 0.0);
     textureStore(o_rg32, id.xy, vec4<f32>(h, h, 0.0, 0.0));
     // Durchfluss, keine Fläche: halber Querschnitt je feinem Texel.
-    textureStore(o_rgba16, id.xy, vec4<f32>(s.r * 0.5, 0.0, s.b * 0.5, 0.0));
-}
-
-// Potenzial, nach dem sich das Wasser verteilt, zusätzlich zur Höhe: es zieht zu
-// mürbem Gestein und Kluftzonen (B von `fest`). Auf gleichmäßigen Hängen liefe es
-// sonst parallel, und die Rinnen stünden wie ein Kamm. Buckel in der Höhe (`cs_ingest`)
-// genügen nicht: die Bindung an die Sim nimmt sie nach wenigen Schritten zurück.
-const ROUTE_PULL: f32 = 1.3;
-
-fn route(st: vec4<f32>) -> f32 {
-    return -ROUTE_PULL * sw(SW_SURFACE_ROUTE) * (st.b - 0.5) * min(st.g, 1.3) * st.r;
+    let lead = route(textureLoad(t4, id.xy, 0), textureSampleLevel(t5, samp_linear, uv, 0.0).rg);
+    textureStore(o_rgba16, id.xy, vec4<f32>(s.r * 0.5, 0.0, s.b * 0.5, lead));
 }
 
 // Mindest-Einzugsgebiet je Breite, ab dem eine Rinne beginnt (Welteinheiten).
@@ -201,7 +207,6 @@ fn cs_step(@builtin(global_invocation_id) id: vec3<u32>) {
     // Grenzgefälle: Gestein hält steiler als weiche Lagen, und nie flacher
     // als die Sim-Fläche selbst (sonst zerflössen ihre Wände).
     let limit = max(par.b.y + par.b.z * max(hard, 0.0), st.g * 1.25);
-    let here = route(st);
     for (var k = 0; k < 8; k++) {
         let q = c + NB[k];
         if (any(q < vec2<i32>(0)) || any(q >= size)) {
@@ -211,7 +216,7 @@ fn cs_step(@builtin(global_invocation_id) id: vec3<u32>) {
         let hq = textureLoad(t0, q, 0).rg;
         let fq = textureLoad(t1, q, 0);
         let sq = textureLoad(t2, q, 0);
-        let pull = route(sq) - here;
+        let pull = fq.a - fc.a;
         around += hq.x;
         count += 1.0;
         // Zufluss nach den Höhen des Vorschritts, zu denen die Norm des
@@ -256,7 +261,7 @@ fn cs_step(@builtin(global_invocation_id) id: vec3<u32>) {
     let creep = par.b.x * st.w * smoothstep(0.0, 0.3, st.r) * (around / max(count, 1.0) - h);
     let hn = h - cut + drop_sed + creep + 0.08 * slide * smoothstep(0.0, 0.05, st.r);
     textureStore(o_rg32, c, vec4<f32>(hn, h, 0.0, 0.0));
-    textureStore(o_rgba16, c, vec4<f32>(stream, inv, min(sed - drop_sed, 100.0), 0.0));
+    textureStore(o_rgba16, c, vec4<f32>(stream, inv, min(sed - drop_sed, 100.0), fc.a));
 }
 
 // Mittel der Abweichung von der Sim-Fläche je grobem Texel. t0 = Höhe, t1 = base.
@@ -436,17 +441,51 @@ fn cs_final(@builtin(global_invocation_id) id: vec3<u32>) {
         h += crest * sw(SW_SURFACE_SYNTH) * (0.62 * big.v.w + 0.24 * small.v.w);
     }
 
-    // Wo die Sim Land über einem See oder dem Meer zeigt, bleibt Land: eine Rinne
-    // unter dem Spiegel stünde als nasser Graben im Ufer.
-    let level = water_level_at(xz);
-    if (base > level) {
-        h = max(h, level + min(base - level, 0.015));
-    }
-
     textureStore(o_r32, id.xy, vec4<f32>(h, 0.0, 0.0, 0.0));
     textureStore(o_rgba8, id.xy, vec4<f32>(
         clamp((log2(max(flow, 1e-4)) + 11.0) / 13.0, 0.0, 1.0),
         scree,
         clamp(0.5 + (h - base) * 1.6, 0.0, 1.0),
         clamp(run / 0.9, 0.0, 1.0)));
+}
+
+// --- Massenbilanz -----------------------------------------------------------
+// Halden und Zackengrate fügen Masse hinzu, die `cs_bind` nicht mehr sieht. Sie kommt
+// von den Hängen ringsum: deren Fläche gibt so viel her, bis das örtliche Mittel
+// wieder auf der Sim liegt. Pinsel, Wasser und Bewuchs rechnen mit den Sim-Höhen.
+
+// Wie viel ein Texel hergeben darf: Hang ja, Aue, Ufer und Wasser nein. st = `fest`.
+fn yields(st: vec4<f32>) -> f32 {
+    return smoothstep(0.0, 0.25, st.r);
+}
+
+// Überschuss (r) und Nachgiebigkeit (g) je grobem Texel. t0 = Höhe, t1 = base, t2 = fest.
+@compute @workgroup_size(8, 8)
+fn cs_excess(@builtin(global_invocation_id) id: vec3<u32>) {
+    let k = i32(textureDimensions(t0).x / textureDimensions(o_rgba16).x);
+    let c = vec2<i32>(id.xy) * k;
+    var s = vec2<f32>(0.0);
+    for (var j = 0; j < k; j++) {
+        for (var i = 0; i < k; i++) {
+            let q = c + vec2<i32>(i, j);
+            s += vec2<f32>(textureLoad(t0, q, 0).r - textureLoad(t1, q, 0).r, yields(textureLoad(t2, q, 0)));
+        }
+    }
+    textureStore(o_rgba16, id.xy, vec4<f32>(s / f32(k * k), 0.0, 0.0));
+}
+
+// t0 = Höhe, t1 = geglätteter Überschuss, t2 = fest, t3 = base. par.a.x = kleinste Nachgiebigkeit.
+@compute @workgroup_size(8, 8)
+fn cs_settle(@builtin(global_invocation_id) id: vec3<u32>) {
+    let uv = (vec2<f32>(id.xy) + 0.5) / vec2<f32>(textureDimensions(t0));
+    let e = textureSampleLevel(t1, samp_linear, uv, 0.0).rg;
+    var h = textureLoad(t0, id.xy, 0).r - yields(textureLoad(t2, id.xy, 0)) * e.r / max(e.g, par.a.x);
+    // Wo die Sim Land über einem See oder dem Meer zeigt, bleibt Land: eine Rinne
+    // unter dem Spiegel stünde als nasser Graben im Ufer.
+    let level = water_level_at(frame.field_rect.xy + uv * frame.field_rect.w);
+    let base = textureLoad(t3, id.xy, 0).r;
+    if (base > level) {
+        h = max(h, level + min(base - level, 0.015));
+    }
+    textureStore(o_r32, id.xy, vec4<f32>(h, 0.0, 0.0, 0.0));
 }

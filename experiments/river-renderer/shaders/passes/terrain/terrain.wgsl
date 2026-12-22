@@ -77,41 +77,45 @@ fn vs_main(@location(0) ab: vec2<f32>, @location(1) v0: vec2<f32>, @location(2) 
     return o;
 }
 
-struct RockScan {
+struct SpaceScan {
     albedo: vec3<f32>,   // Struktur um 1
     bump: vec3<f32>,
 }
 
-// Felswand-Scan in zwei Projektionen (Quilez, „Biplanar Mapping"), aufrecht; in
-// der Ferne läuft er über die Mips in sein Mittel, also in den gebackenen Ton.
-fn rock_scan(p: vec3<f32>, dx: vec3<f32>, dy: vec3<f32>, n: vec3<f32>) -> RockScan {
-    const LAYER: i32 = 8;
-    let f = vec2<f32>(1.0, -1.0) / 0.95;
+const SCAN_SCREE: i32 = 2;
+const SCAN_MEADOW: i32 = 7;
+const SCAN_CLIFF: i32 = 8;
+
+// Scan am Punkt der VERSCHOBENEN Fläche, in zwei Projektionen nach deren Normale (Quilez,
+// „Biplanar Mapping"), aufrecht; in der Ferne läuft er über die Mips in sein
+// Mittel, also in den gebackenen Ton. `tile` Kachel in Welt.
+fn scan_in_space(layer: i32, tile: f32, p: vec3<f32>, dx: vec3<f32>, dy: vec3<f32>, n: vec3<f32>) -> SpaceScan {
+    let f = vec2<f32>(1.0, -1.0) / tile;
     let a = abs(n);
     // Wände: xy oder zy; flache Stellen: xz. Die schwächste Achse entfällt.
     var w = pow(a, vec3<f32>(6.0));
     w = max(w - min(w.x, min(w.y, w.z)), vec3<f32>(0.0));
     w /= w.x + w.y + w.z;
+    w *= step(vec3<f32>(0.03), w);
     var alb = vec3<f32>(0.0);
     var bump = vec3<f32>(0.0);
-    if (w.x > 0.03) {
+    if (w.x > 0.0) {
         let uv = p.zy * f + 0.37;
-        let t = textureSampleGrad(scan_normal, samp_repeat, uv, LAYER, dx.zy * f, dy.zy * f).rg * 2.0 - 1.0;
-        alb += w.x * textureSampleGrad(scan_albedo, samp_repeat, uv, LAYER, dx.zy * f, dy.zy * f).rgb;
+        let t = textureSampleGrad(scan_normal, samp_repeat, uv, layer, dx.zy * f, dy.zy * f).rg * 2.0 - 1.0;
+        alb += w.x * textureSampleGrad(scan_albedo, samp_repeat, uv, layer, dx.zy * f, dy.zy * f).rgb;
         bump += w.x * vec3<f32>(0.0, t.y, t.x);
     }
-    if (w.y > 0.03) {
-        let t = textureSampleGrad(scan_normal, samp_repeat, p.xz * f, LAYER, dx.xz * f, dy.xz * f).rg * 2.0 - 1.0;
-        alb += w.y * textureSampleGrad(scan_albedo, samp_repeat, p.xz * f, LAYER, dx.xz * f, dy.xz * f).rgb;
+    if (w.y > 0.0) {
+        let t = textureSampleGrad(scan_normal, samp_repeat, p.xz * f, layer, dx.xz * f, dy.xz * f).rg * 2.0 - 1.0;
+        alb += w.y * textureSampleGrad(scan_albedo, samp_repeat, p.xz * f, layer, dx.xz * f, dy.xz * f).rgb;
         bump += w.y * vec3<f32>(t.x, 0.0, t.y);
     }
-    if (w.z > 0.03) {
-        let t = textureSampleGrad(scan_normal, samp_repeat, p.xy * f, LAYER, dx.xy * f, dy.xy * f).rg * 2.0 - 1.0;
-        alb += w.z * textureSampleGrad(scan_albedo, samp_repeat, p.xy * f, LAYER, dx.xy * f, dy.xy * f).rgb;
+    if (w.z > 0.0) {
+        let t = textureSampleGrad(scan_normal, samp_repeat, p.xy * f, layer, dx.xy * f, dy.xy * f).rg * 2.0 - 1.0;
+        alb += w.z * textureSampleGrad(scan_albedo, samp_repeat, p.xy * f, layer, dx.xy * f, dy.xy * f).rgb;
         bump += w.z * vec3<f32>(t.x, t.y, 0.0);
     }
-    let sum = w.x * step(0.03, w.x) + w.y * step(0.03, w.y) + w.z * step(0.03, w.z);
-    return RockScan(alb / sum / scan_mean[LAYER].rgb, bump * 0.9);
+    return SpaceScan(alb / (w.x + w.y + w.z) / scan_mean[layer].rgb, bump * 0.9);
 }
 
 @fragment
@@ -125,7 +129,19 @@ fn fs_main(in: VsOut) -> GBufferOut {
     // Schärfer, wie das TAAU auflöst (`lod_bias`).
     let sharper = exp2(lod_bias());
     let foot = max(sqrt(abs(ax.x * ay.y - ax.y * ay.x)), major / 3.0) * sharper;
-    let c = relief_coord(in.xz, 0.9 * foot);
+    var c = relief_coord(in.xz, 0.9 * foot);
+    let px = distance(frame.camera_pos.xyz, in.world) * pixel_angle() * sharper;
+    // Das Relief liegt in der Aufsicht: an einer Wand deckt ein Texel `stretch`-mal so
+    // viel Höhe wie Breite, sein feines Muster stünde als senkrechte Schliere. Dort
+    // zählt nur die grobe Form, das Feine kommt je Bildpunkt aus dem Raum. `lost`: wie viel
+    // das Relief hier schuldig bleibt, auch wo die Kamera näher ist als seine feinste Stufe.
+    var lost = 0.0;
+    var stretch = 1.0;
+    if (sw_on(SW_SURFACE_SPACE)) {
+        stretch = clamp(length(cross(dx, dy)) / max(abs(ax.x * ay.y - ax.y * ay.x), 1e-12), 1.0, 16.0);
+        lost = smoothstep(2.0, 6.0, relief_texel(c) * stretch / px);
+        c = relief_coord(in.xz, relief_texel(c) * mix(1.0, clamp(0.4 * stretch, 1.0, 4.0), lost));
+    }
 
     let light = relief_read(world_light, clip_light, in.xz, c);
     let alb = relief_read(world_albedo, clip_albedo, in.xz, c);
@@ -133,7 +149,6 @@ fn fs_main(in: VsOut) -> GBufferOut {
     var n = normalize(light.xyz);
     var albedo = alb.rgb * alb.rgb;
 
-    let px = distance(frame.camera_pos.xyz, in.world) * pixel_angle() * sharper;
     // Fels: Bruch und Scan-Struktur je Bildpunkt im Raum, an Wänden unverzerrt.
     if (w.r > 0.05 && sw_on(SW_SURFACE_DETAIL)) {
         let uv = sim_uv(in.xz);
@@ -158,11 +173,11 @@ fn fs_main(in: VsOut) -> GBufferOut {
             albedo *= 1.0 - k * (0.35 * max(hi.throat, lo.throat) + 0.20 * clamp(tilt, 0.0, 1.0));
             albedo *= 1.0 + 0.30 * k * (0.5 * (hi.tone + lo.tone) - 0.5);
         }
-        let g = rock_scan(in.world, dx * sharper, dy * sharper, n);
+        let g = scan_in_space(SCAN_CLIFF, 0.95, in.world, dx * sharper, dy * sharper, n);
         // Bruchflächen: aus dem Würfel, in der Qualitätsstufe (2) im Raum gerechnet.
         var broken: vec4<f32>;
         if (sw(SW_SURFACE_DETAIL) < 1.5) {
-            broken = fracture_at(fracture_tile, samp_repeat, in.world, 1.3 * px, massive);
+            broken = fracture_at(fracture_tile, samp_repeat, in.world, 1.3 * px, massive, lost * smoothstep(1.5, 3.0, stretch));
         } else {
             let f = rock_fracture(in.world, 1.3 * px, massive);
             broken = vec4<f32>(f.slope, 1.15 * (1.0 + 0.50 * f.tone) * (1.0 - 0.35 * f.edge) * (1.0 + 0.30 * f.depth));
@@ -172,6 +187,18 @@ fn fs_main(in: VsOut) -> GBufferOut {
         // Versatz nach außen: die Normale kippt gegen die Ableitung.
         let tilt = g.bump - broken.xyz;
         n = normalize(n + (tilt - n * dot(tilt, n)) * w.r);
+    }
+
+    // Rasen und Schutt ebenso, wo das Relief zu grob oder gestreckt ist. Kies und Sand
+    // liegen flach und bleiben beim Gebackenen, Schnee hat kein Korn.
+    let loose = w.g > 0.5;
+    let soft = (1.0 - w.r) * lost * select(1.0, smoothstep(1.15, 1.5, stretch), loose)
+        * (1.0 - smoothstep(0.30, 0.42, min(albedo.r, albedo.g)));
+    if (soft > 0.03 && sw_on(SW_SURFACE_DETAIL)) {
+        let g = scan_in_space(select(SCAN_MEADOW, SCAN_SCREE, loose), 0.40, in.world, dx * sharper, dy * sharper, n);
+        let grey = dot(g.albedo, vec3<f32>(0.2126, 0.7152, 0.0722));
+        albedo *= mix(vec3<f32>(1.0), mix(vec3<f32>(grey), g.albedo, 0.25), 0.8 * soft);
+        n = normalize(n + (g.bump - n * dot(g.bump, n)) * (0.6 * soft));
     }
 
     var s = geo_surface(in.world, n, albedo, alb.a, select(CLASS_TERRAIN, CLASS_ROCK, w.r > 0.5));

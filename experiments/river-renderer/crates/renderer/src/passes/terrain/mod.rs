@@ -21,6 +21,11 @@ pub const SWITCHES: &[Switch] = &[
         default: 1.0,
         doc: "Feinstruktur je Bildpunkt an Wänden: 0 aus, 1 Bruch aus dem Würfel, 2 Bruch im Raum gerechnet (teuer)",
     },
+    Switch {
+        name: "surface_space",
+        default: 1.0,
+        doc: "Wo die Aufsicht gestreckt oder zu grob ist, Feines je Bildpunkt aus dem Raum (0 = gebacken, mit Schlieren)",
+    },
     Switch { name: "surface_shade", default: 1.0, doc: "Verdeckung durch das eigene Relief an das Licht geben" },
     Switch {
         name: "surface_debug",

@@ -87,7 +87,7 @@ scripts/motion.sh $E ausgabe/ [rr-Argumente…]     # Clips mit/ohne TAAU, Flimm
 Schalter (`--set name=wert`, im Viewer per Taste; Liste druckt jeder Lauf):
 `jitter render_scale channel_res river_min_q channel_carve aue_relief height_res surface_godot surface_synth surface_talus surface_route terrain terrain_px terrain_morph
 synth_budget surface_rock surface_material surface_micro surface_top relief_res relief_levels relief_budget
-surface_detail surface_shade surface_debug aue_ground boulders water water_* vegetation veg_meadow
+surface_detail surface_space surface_shade surface_debug aue_ground boulders water water_* vegetation veg_meadow
 veg_size veg_symbol veg_thin veg_full veg_budget veg_prune veg_occlude veg_aggregate veg_fade
 veg_leaf_split veg_belt veg_wind veg_sheen veg_ao veg_ao_baked veg_debug sun sky_light debug_view
 sun_disk stress taa taa_frames taa_clip dof dof_tilt bloom sharpen exposure tonemap`, Licht und Luft s. u. `debug_view`: 1 Albedo,
@@ -374,6 +374,9 @@ magenta. `rr sweep … --arc 0 --zoom 1 --ramp veg_budget=0.45:0.3` zeigt nur LO
   keine Materialschicht wird im Bild gemischt. Fels kostet dazu höchstens drei Projektionen
   (je Scan-Farbe und -Normale), zwei Abgriffe in den Bruch-Würfel und an Wänden die Bankung, bis 0,12 Welt je Bildpunkt.
   Zerlegen: `surface_detail=0|1|2`, `boulders=0`, `terrain=0`, `vegetation=0`, `relief_res`, `relief_levels`.
+- **Wände:** Das Relief liegt in der Aufsicht, an Wänden wird sein feines Muster zu senkrechten Schlieren.
+  Wo es gestreckt oder zu grob ist, liest das Bild nur die grobe Form und holt das Feine je Bildpunkt aus
+  dem Raum (`surface_space`; 0 zeigt die Schlieren).
 - **Wiesenton:** `common/meadow_tone.wgsl` für Boden und Büschel, abgeglichen auf Rot ≈ Grün im
   besonnten Bild (Zielbilder d/e/f).
 - **Boden für den Bewuchs** (`fields::Ground` entsteht VOR `VegetationPass::new`, die Felder sind dort bindbar):
@@ -399,8 +402,10 @@ magenta. `rr sweep … --arc 0 --zoom 1 --ramp veg_budget=0.45:0.3` zeigt nur LO
 - **Fels am Wasser:** `dry_foot` nimmt die Verschiebung am Wandfuß zurück, sonst stäche sie über
   die Uferlinie.
 - **Flags im G-Buffer** (Gelände, Klassen `terrain`/`rock`): 1 nass, 2 Schnee, 4 blankes Eis, 8 locker.
-- **Bindung an die Sim** prüft `RR_GPU_TESTS=1 cargo test --release --test gpu synthesis`, mit
-  `RR_TEST_EXPORT=<ordner>` auch gegen einen Export (druckt die Abweichungen).
+- **Bindung an die Sim** hat Vorrang vor der Form: Was Halden und Zacken aufschütten, geben die Hänge
+  ringsum her (`cs_settle`). Feste Schranken: Mittel über 16×16 Zellen ≤ 0,15 Welt, Gesamtmittel ≤ 0,01
+  (`RR_GPU_TESTS=1 cargo test --release --test gpu synthesis`, mit `RR_TEST_EXPORT=<ordner>` auch gegen
+  einen Export). Rinnen bleiben im Einzugsgebiet der Sim (`surface_route`, Test `gullies_keep_…`).
 - Scans: `game/assets/materials/` (CC0, MANIFEST dort), anderer Ordner über `RR_MATERIALS`.
 - Schichtdicke und Provinz-Anteil der Lithologie stehen als Konstanten in `strata.wgsl`
   (Produktionswerte aus `sim.config`); der Loader reicht sie noch nicht durch.

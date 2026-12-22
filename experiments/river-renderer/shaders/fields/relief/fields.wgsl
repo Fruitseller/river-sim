@@ -109,23 +109,35 @@ fn rock_edge(xz: vec2<f32>, soft: f32, facet: f32) -> f32 {
     return smoothstep(0.42, 0.56, t);
 }
 
-// Sturzgebiet, 0…1: am Wandfuß in Haufen, am dichtesten unter Rinnen, dazwischen
-// leer. Blöcke (boulders.wgsl) und ihr Schuttsaum (material.wgsl) lesen dasselbe.
+// Sturzgebiet, 0…1: am Wandfuß. Wie viel dort liegt, bestimmen die Rinnen darüber:
+// unter jeder ein dichter Haufen, unter geschlossener Wand nur einzelne Stücke. Blöcke
+// (boulders.wgsl) und ihr Schuttsaum (material.wgsl) lesen dasselbe.
 fn rockfall(xz: vec2<f32>, grad: vec2<f32>, scree: f32) -> f32 {
     let slope = length(grad);
     if (slope > 1.3 || (slope < 0.08 && scree < 0.02)) {
         return 0.0;
     }
     let up = grad / max(slope, 0.05);
+    let side = vec2<f32>(-up.y, up.x);
     var wall = 0.0;
-    var chute = 0.0;
-    for (var k = 1; k <= 3; k++) {
-        let q = xz + up * 0.32 * f32(k);
-        wall = max(wall, smoothstep(1.1, 2.2, length(smooth_grad(q))) * (1.0 - 0.2 * f32(k - 1)));
-        chute = max(chute, smoothstep(0.34, 0.58, textureSampleLevel(f_maps, samp_linear, sim_uv(q), 1.0).r));
+    for (var k = 1; k <= 4; k++) {
+        wall = max(wall, smoothstep(1.0, 2.0, length(smooth_grad(xz + up * 0.30 * f32(k)))) * (1.0 - 0.15 * f32(k - 1)));
     }
-    let heap = cloud(xz * 1.15 + 7.0, 1.15) + 0.30 * chute;
-    return max(wall, 0.8 * scree) * smoothstep(0.42, 0.62, heap) * smoothstep(1.3, 0.95, slope);
+    let source = max(wall, 0.8 * scree) * smoothstep(1.3, 0.95, slope);
+    if (source < 0.02) {
+        return 0.0;
+    }
+    // Rinnen sind wenige Texel breit: ein Fächer hangauf statt einzelner Punkte.
+    var chute = 0.0;
+    for (var k = 1; k <= 5; k++) {
+        for (var j = -2; j <= 2; j++) {
+            let q = xz + up * 0.28 * f32(k) + side * f32(j) * (0.05 + 0.03 * f32(k));
+            let flow = textureSampleLevel(f_maps, samp_linear, sim_uv(q), 0.0).r;
+            chute = max(chute, smoothstep(0.30, 0.52, flow) * (1.0 - 0.18 * f32(abs(j))));
+        }
+    }
+    let heap = cloud(xz * 1.15 + 7.0, 1.15);
+    return source * mix(0.18, 1.0, chute) * smoothstep(0.30, 0.52, heap + 0.30 * chute);
 }
 
 // Am Wasser tritt der Fels zurück: die Verschiebung schöbe den Wandfuß sonst

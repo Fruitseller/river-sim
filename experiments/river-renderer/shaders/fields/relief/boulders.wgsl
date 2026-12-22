@@ -86,7 +86,7 @@ fn place(cell: vec2<u32>, class_: i32) {
 
     // Halde.
     let coarse = select(smoothstep(0.35, 0.9, maps.a), smoothstep(0.9, 0.2, maps.a), class_ >= 3);
-    var share = array<f32, 4>(0.22, 0.42, 0.65, 0.85);
+    var share = array<f32, 4>(0.35, 0.60, 0.80, 0.95);
     var chance = maps.g * mix(0.04, 0.35, coarse) * share[class_];
     // Sturzhaufen: große nur in der Mitte, kleine streuen darüber hinaus.
     let fallen = rockfall(xz, grad, maps.g);
@@ -94,10 +94,14 @@ fn place(cell: vec2<u32>, class_: i32) {
     // Steilwand ein Stück hangauf.
     let up = xz + grad / max(slope, 0.05) * 0.45;
     let above = textureSampleLevel(i_disp, samp_linear, sim_uv(up), 2.0).w * smoothstep(0.9, 2.0, length(smooth_grad(up)));
+    // Die größten nur unter einer Wand, nie auf einer Kuppe.
+    if (class_ == 0) {
+        chance *= smoothstep(0.2, 0.5, above);
+    }
     // Hochlage: verstreuter Frostschutt am Rand des Schnees, nicht auf ihm.
     let white = field(f_surface, uv).b;
     chance *= 1.0 - 0.85 * smoothstep(0.25, 0.55, white);
-    chance = max(chance, 0.10 * smoothstep(0.02, 0.12, white) * smoothstep(0.45, 0.20, white) * smoothstep(0.55, 0.75, cloud(xz * 0.9 + 3.0, 0.9)));
+    chance = max(chance, select(0.10, 0.0, class_ == 0) * smoothstep(0.02, 0.12, white) * smoothstep(0.45, 0.20, white) * smoothstep(0.55, 0.75, cloud(xz * 0.9 + 3.0, 0.9)));
     var round_ = 0.0;
     if (in_bed) {
         // Im Bett nur, was die Strömung nicht wegträgt: Riffel, Schnellen, steile Bäche.
