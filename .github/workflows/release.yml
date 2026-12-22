@@ -1,6 +1,6 @@
 name: Release
 
-# Baut das Spiel (River Renderer `rr`, experiments/river-renderer/) für macOS auf
+# Baut das Spiel (`riversim`, experiments/river-renderer/) für macOS auf
 # Apple Silicon im Release-Profil und hängt ZIP + SHA-256 an ein GitHub-Release.
 # Ablauf für den Eigner, Inhalt des ZIP, Gatekeeper: experiments/river-renderer/docs/RELEASE.md.
 #
@@ -91,45 +91,33 @@ jobs:
           echo "SIMBRIDGE_LIB_DIR=$PWD/simbridge/.build/release" >> "$GITHUB_ENV"
 
       # Release-Profil, Lockfile verbindlich, nur das Spiel-Binary.
-      - name: rr bauen (release, --locked)
-        run: cargo build --release --locked -p viewer --bin rr
+      - name: Spiel bauen (release, --locked)
+        run: cargo build --release --locked -p game --features bridge
 
       - name: App-Bundle, Ad-hoc-Signatur, ZIP, SHA-256
         run: scripts/package-macos.sh --version "$TAG" --out dist
 
-      # Rauchtest ohne Fenster, Teil 1 (blockierend): Binary startet, Bundle ist
-      # in sich stimmig, der Starter findet rr. `rr` ohne Befehl druckt die
-      # Hilfe und endet mit Exit 1 (es gibt kein --version/--help).
-      - name: Rauchtest (Start, Hilfe, Synth-Szene ohne GPU)
+      # Rauchtest ohne Fenster, Teil 1 (blockierend): Das Programm startet samt
+      # Swift-Bibliothek aus dem Bundle, die Signatur stimmt.
+      - name: Rauchtest (Start, Hilfe)
         run: |
           app=dist/RiverSim.app
           codesign --verify --deep --strict --verbose=2 "$app"
-          rc=0
-          "$app/Contents/MacOS/rr" > help.txt 2>&1 || rc=$?
-          cat help.txt
-          test "$rc" -ne 0
-          grep -q 'rr shot' help.txt
-          "$app/Contents/MacOS/RiverSim" synth "$RUNNER_TEMP/synth" --n 64
-          test -f "$RUNNER_TEMP/synth/manifest.json"
+          "$app/Contents/MacOS/RiverSim" --help | tee help.txt
+          grep -q 'Leertaste' help.txt
 
-      # Rauchtest Teil 2 (NICHT blockierend): ein Offscreen-Bild der Testszene
-      # über den Starter, also mit Shadern und Material-Scans AUS DEM BUNDLE.
-      # Die Apple-Silicon-Runner sind VMs; ob wgpu dort ein Metal-Gerät bekommt,
-      # ist nicht zugesagt. Rot hier heißt "auf dem Runner nicht prüfbar", nicht
+      # Rauchtest Teil 2 (NICHT blockierend): Welt erzeugen, pinseln, Zeitraffer,
+      # Bilder ohne Fenster, mit Shadern und Scans AUS DEM BUNDLE. Die
+      # Apple-Silicon-Runner sind VMs; ob wgpu dort ein Metal-Gerät bekommt, ist
+      # nicht zugesagt. Rot hier heißt "auf dem Runner nicht prüfbar", nicht
       # "Release kaputt"; das Ergebnis steht in der Zusammenfassung.
-      - name: Rauchtest Offscreen-Bild (nicht blockierend)
+      - name: Rauchtest Vorführung (nicht blockierend)
         id: shot
         continue-on-error: true
         timeout-minutes: 15
-        env:
-          # Leer = keine Schleuse (crates/viewer/src/lock.rs); es bleibt nur die
-          # Sperre /tmp/rr-schwer.lock. Meldet pmset "Battery Power", wartet rr
-          # auf das Netzteil; dann greift das timeout-minutes oben.
-          RR_GATE: ""
         run: |
-          pmset -g batt || true
-          dist/RiverSim.app/Contents/MacOS/RiverSim shot synth --out "$RUNNER_TEMP/synth.png" --size 480x270
-          test -s "$RUNNER_TEMP/synth.png"
+          dist/RiverSim.app/Contents/MacOS/RiverSim --demo "$RUNNER_TEMP/demo"
+          test -s "$RUNNER_TEMP/demo/04-1000-jahre.jpg"
 
       - name: Zusammenfassung
         if: always()
@@ -153,7 +141,7 @@ jobs:
           path: |
             experiments/river-renderer/dist/*.zip
             experiments/river-renderer/dist/*.sha256
-            ${{ runner.temp }}/synth.png
+            ${{ runner.temp }}/demo/*.jpg
           if-no-files-found: error
           retention-days: 14
 

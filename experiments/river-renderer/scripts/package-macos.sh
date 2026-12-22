@@ -1,18 +1,18 @@
 #!/usr/bin/env bash
-# Baut aus dem Release-Binary `rr` ein App-Bundle `RiverSim.app`, signiert es
+# Baut aus dem Spiel `riversim` (crates/game) ein App-Bundle `RiverSim.app`, signiert es
 # ad hoc, packt es als ZIP und schreibt die SHA-256-Prüfsumme daneben.
 # Ablauf und Hintergrund: docs/RELEASE.md.
 #
 # Aufruf (aus beliebigem Ordner, Pfade relativ zu experiments/river-renderer/):
 #
-#   scripts/package-macos.sh --version v0.3.0 [--out dist] [--binary target/release/rr]
+#   scripts/package-macos.sh --version v0.3.0 [--out dist] [--binary target/release/riversim]
 #                            [--dylib pfad/libX.dylib]… [--layout-only]
 #
 #   --version      Tag oder Version; `v0.3.0-rc1` → CFBundleShortVersionString 0.3.0,
 #                  der volle Tag steht zusätzlich unter `RRReleaseTag` in der Info.plist.
 #   --out          Zielordner (Vorgabe: dist/). Bundle, ZIP und .sha256 darin werden
 #                  bei jedem Lauf ERSETZT (idempotent), sonst wird nichts angefasst.
-#   --binary       das gebaute `rr` (Vorgabe: target/release/rr).
+#   --binary       das gebaute Spiel (Vorgabe: target/release/riversim).
 #   --dylib        mitzuliefernde Bibliothek (mehrfach). Ohne Angabe werden die
 #                  Dylibs der Swift-Brücke aus simbridge/.build/release/ genommen,
 #                  falls es sie gibt.
@@ -33,7 +33,7 @@ repo_root="$(cd "$rr_root/../.." && pwd)"      # Repo-Wurzel
 
 version=""
 out="$rr_root/dist"
-binary="$rr_root/target/release/rr"
+binary="$rr_root/target/release/riversim"
 dylibs=()
 layout_only=0
 
@@ -66,7 +66,7 @@ fi
 file_tag="$(printf '%s' "$tag" | tr -c 'A-Za-z0-9._-' '-')"
 
 # --- Eingaben prüfen ----------------------------------------------------------
-[ -f "$binary" ] || fail "Binary fehlt: $binary (erst: cargo build --release --locked -p viewer --bin rr)"
+[ -f "$binary" ] || fail "Binary fehlt: $binary (erst: cargo build --release --locked -p game --features bridge)"
 [ -x "$binary" ] || fail "Binary nicht ausführbar: $binary"
 shaders="$rr_root/shaders"
 materials="$repo_root/game/assets/materials"
@@ -99,8 +99,11 @@ rm -rf "$app" "$zip" "$zip.sha256"
 contents="$app/Contents"
 mkdir -p "$contents/MacOS" "$contents/Resources" "$contents/Frameworks"
 
-cp "$binary" "$contents/MacOS/rr"
-chmod 755 "$contents/MacOS/rr"
+# Das Spiel ist selbst das Programm des Bundles: Es findet seine Ressourcen neben sich
+# (crates/renderer/src/resources.rs) und startet ohne Argumente die Simulation.
+game="$contents/MacOS/RiverSim"
+cp "$binary" "$game"
+chmod 755 "$game"
 
 # Ressourcen. Shader und Fahrten als ganze Ordner (der Präprozessor löst
 # #include relativ zur Shader-Wurzel auf), von den Material-Scans nur die
@@ -113,27 +116,6 @@ if [ -d "$paths_dir" ]; then
     cp -R "$paths_dir" "$contents/Resources/paths"
 fi
 cp "$repo_root/LICENSE" "$repo_root/NOTICE" "$contents/Resources/"
-
-# Starter: setzt die Umgebungsvariablen, die der Renderer HEUTE schon kennt
-# (RR_SHADERS, RR_MATERIALS), auf die Ressourcen im Bundle, falls der Aufrufer
-# sie nicht selbst gesetzt hat. Ohne Argumente (Doppelklick im Finder) öffnet
-# er das Fenster mit der eingebauten Testszene. Grenzen: docs/RELEASE.md.
-cat > "$contents/MacOS/RiverSim" <<'STARTER'
-#!/bin/sh
-# Starter von RiverSim.app (erzeugt von scripts/package-macos.sh).
-here="$(cd "$(dirname "$0")" && pwd)"
-res="$here/../Resources"
-: "${RR_SHADERS:=$res/shaders}"
-: "${RR_MATERIALS:=$res/materials}"
-export RR_SHADERS RR_MATERIALS
-# Ältere macOS-Versionen hängen beim Start aus dem Finder -psn_… an.
-case "${1:-}" in -psn_*) shift ;; esac
-if [ $# -eq 0 ]; then
-    set -- view synth
-fi
-exec "$here/rr" "$@"
-STARTER
-chmod 755 "$contents/MacOS/RiverSim"
 
 cat > "$contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -188,22 +170,26 @@ if ! plutil -lint "$contents/Info.plist" >/dev/null; then
     fail "Info.plist ungültig"
 fi
 
-file "$contents/MacOS/rr" | grep -q 'arm64' || fail "rr ist kein arm64-Binary: $(file "$contents/MacOS/rr")"
+[[ "$(file "$game")" == *arm64* ]] || fail "das Spiel ist kein arm64-Binary: $(file "$game")"
 
 rpath="@executable_path/../Frameworks"
 if [ -d "$contents/Frameworks" ]; then
     for lib in "$contents/Frameworks"/*.dylib; do
         name="$(basename "$lib")"
         install_name_tool -id "@rpath/$name" "$lib"
-        # Verweise von rr auf die Bibliothek, egal mit welchem Pfad gelinkt
+        # Verweise des Spiels auf die Bibliothek, egal mit welchem Pfad gelinkt
         # (absoluter Build-Pfad oder schon @rpath), auf @rpath/<name> biegen.
-        old="$(otool -L "$contents/MacOS/rr" | awk 'NR>1 {print $1}' | grep -E "/$name\$" | head -n1 || true)"
+        old="$(otool -L "$game" | awk 'NR>1 {print $1}' | grep -E "/$name\$" | head -n1 || true)"
         if [ -n "$old" ] && [ "$old" != "@rpath/$name" ]; then
-            install_name_tool -change "$old" "@rpath/$name" "$contents/MacOS/rr"
+            install_name_tool -change "$old" "@rpath/$name" "$game"
         fi
     done
-    if ! otool -l "$contents/MacOS/rr" | grep -A2 LC_RPATH | grep -q "path $rpath "; then
-        install_name_tool -add_rpath "$rpath" "$contents/MacOS/rr"
+    # Suchpfade vom Arbeitsplatz (Bau-Ordner der Brücke) haben im Bundle nichts verloren.
+    while IFS= read -r path; do
+        [ "$path" = "$rpath" ] || install_name_tool -delete_rpath "$path" "$game"
+    done < <(otool -l "$game" | awk '/LC_RPATH/ {f=1} f && $1 == "path" {print $2; f=0}')
+    if [[ "$(otool -l "$game")" != *"path $rpath "* ]]; then
+        install_name_tool -add_rpath "$rpath" "$game"
     fi
 fi
 
@@ -223,7 +209,7 @@ check_deps() {
         esac
     done < <(otool -L "$bin" | awk 'NR>1 {print $1}')
 }
-check_deps "$contents/MacOS/rr"
+check_deps "$game"
 if [ -d "$contents/Frameworks" ]; then
     for lib in "$contents/Frameworks"/*.dylib; do check_deps "$lib"; done
 fi
@@ -234,13 +220,12 @@ fi
 if [ -d "$contents/Frameworks" ]; then
     for lib in "$contents/Frameworks"/*.dylib; do codesign --force --sign - "$lib"; done
 fi
-codesign --force --sign - "$contents/MacOS/rr"
+codesign --force --sign - "$game"
 codesign --force --deep --sign - "$app"
 codesign --verify --deep --strict "$app" || fail "Signatur des Bundles ungültig"
 
 # --- ZIP und Prüfsumme --------------------------------------------------------
-# ditto statt zip: behält Rechte, Symlinks und die erweiterten Attribute, in
-# denen die Signatur des Starter-Skripts steht.
+# ditto statt zip: behält Rechte, Symlinks und die erweiterten Attribute.
 ditto -c -k --sequesterRsrc --keepParent "$app" "$zip"
 (cd "$out" && shasum -a 256 "$(basename "$zip")" > "$(basename "$zip").sha256")
 

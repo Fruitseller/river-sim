@@ -39,9 +39,8 @@ RiverSim.app/
   Contents/
     Info.plist            Version aus dem Tag, Bundle-ID io.github.fruitseller.riversim, ab macOS 13
     MacOS/
-      RiverSim            Starter (sh): setzt RR_SHADERS/RR_MATERIALS, startet rr
-      rr                  das Spiel-Binary (cargo build --release --locked -p viewer --bin rr)
-    Frameworks/           nur mit Swift-Brücke: lib*.dylib aus simbridge/, @rpath-verdrahtet
+      RiverSim            das Spiel (cargo build --release --locked -p game --features bridge)
+    Frameworks/           libRiverSimBridge.dylib, die Simulation (Swift), @rpath-verdrahtet
     Resources/
       shaders/            Kopie von experiments/river-renderer/shaders/
       materials/          scan_albedo.png, scan_normal.png, MANIFEST.md (CC0, Herkunft dort)
@@ -56,12 +55,11 @@ Prüfsumme prüft man nach dem Herunterladen mit:
 shasum -a 256 -c RiverSim-v0.3.0-macos-arm64.zip.sha256
 ```
 
-Bedienung: **Doppelklick** öffnet das Fenster mit der eingebauten Testszene
-(`rr view synth`). Aus dem Terminal nimmt der Starter alle `rr`-Befehle:
+Bedienung: **Doppelklick** erzeugt die Insel zu Seed 1337 (rund 10 s Ladebild) und
+startet das Spiel. Tasten und weitere Aufrufe:
 
 ```sh
-RiverSim.app/Contents/MacOS/RiverSim view /pfad/zum/export
-RiverSim.app/Contents/MacOS/RiverSim shot synth --out bild.png
+RiverSim.app/Contents/MacOS/RiverSim --help
 ```
 
 Lizenzhinweise der eingebundenen Rust-Crates (wgpu, winit, image, …) liegen
@@ -168,9 +166,6 @@ Nur Tests und Entwickler-Werkzeuge, bleiben am Quellbaum (kein Handlungsbedarf):
 `crates/lithos/src/bin/lithos-preview.rs:958`, `crates/*/build.rs` (Quellen-Hash zur
 Bauzeit, nicht zur Laufzeit).
 
-Der Starter kann entfallen, sobald das Bundle `riversim` (`crates/game`) statt `rr`
-ausliefert: Es startet ohne Argumente und findet seine Ressourcen selbst.
-
 ## Swift-Brücke
 
 Liegt `experiments/river-renderer/simbridge/Package.swift` im gebauten Stand,
@@ -192,7 +187,7 @@ Bibliothek weitere SwiftPM-Dylibs nachzieht (die Prüfung oben meldet das).
 
 ```sh
 cd experiments/river-renderer
-cargo build --release --locked -p viewer --bin rr
+cargo build --release --locked -p game --features bridge
 scripts/package-macos.sh --version v0.0.0-lokal     # → dist/
 ```
 
