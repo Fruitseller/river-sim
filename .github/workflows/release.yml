@@ -1,0 +1,169 @@
+name: Release
+
+# Baut das Spiel (River Renderer `rr`, experiments/river-renderer/) für macOS auf
+# Apple Silicon im Release-Profil und hängt ZIP + SHA-256 an ein GitHub-Release.
+# Ablauf für den Eigner, Inhalt des ZIP, Gatekeeper: experiments/river-renderer/docs/RELEASE.md.
+#
+# Auslöser bewusst NUR von Hand:
+#   - release/published: der Eigner veröffentlicht auf GitHub eine Version
+#     (auch ein Vorab-Release löst aus; ein Entwurf NICHT).
+#   - workflow_dispatch: Nachbau für einen Tag/Ref. Gibt es zu `tag` ein Release,
+#     wird hochgeladen, sonst bleibt das ZIP nur als Workflow-Artefakt liegen
+#     (gefahrloser Probelauf, docs/RELEASE.md § Erster Probelauf).
+# Kein push-Auslöser: ein Release-Build pro Push verbrennt macOS-Minuten
+# (Faktor 10 gegenüber Linux) für nichts.
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag (oder Branch) zum Bauen; mit passendem Release wird hochgeladen"
+        required: true
+        type: string
+
+# Zwei Läufe für denselben Tag würden sich beim Hochladen überschreiben.
+concurrency:
+  group: release-${{ github.event.release.tag_name || inputs.tag }}
+  cancel-in-progress: false
+
+# Least-Privilege: nur `contents: write`, das braucht `gh release upload`.
+permissions:
+  contents: write
+
+env:
+  TAG: ${{ github.event.release.tag_name || inputs.tag }}
+  CARGO_TERM_COLOR: always
+
+jobs:
+  macos-arm64:
+    # macos-26 = Apple Silicon (arm64), seit Feb. 2026 allgemein verfügbar.
+    # Bewusst NICHT macos-latest: das Label wandert, und ein Release soll nicht
+    # still auf einem anderen Image entstehen. Wechsel nur bewusst hier.
+    runs-on: macos-26
+    # Kaltbau des Workspace (wgpu, image, …) auf dem 3-Kern-Runner geschätzt
+    # 10–20 min (nicht gemessen); der Deckel fängt Hänger ab.
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: experiments/river-renderer
+    steps:
+      # Commit-SHA statt Tag wie in ci.yml (Supply-Chain-Härtung); Updates via Dependabot.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.TAG }}
+
+      # Rust: der Workspace hat keine rust-toolchain-Datei; Edition 2024 und
+      # `rust-version` (lithos: 1.88) verlangen ein aktuelles stabiles Rust.
+      # rustup ist auf dem Runner vorinstalliert; keine Fremd-Action nötig.
+      - name: Rust-Toolchain (stable, aarch64-apple-darwin)
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          rustc --version
+          cargo --version
+          test "$(rustc -vV | sed -n 's/^host: //p')" = aarch64-apple-darwin
+
+      - name: Cargo-Cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            experiments/river-renderer/target
+          key: rr-release-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('experiments/river-renderer/Cargo.lock') }}
+          restore-keys: |
+            rr-release-${{ runner.os }}-${{ runner.arch }}-
+
+      # BEDINGT: die Swift-Brücke (SimCore als Dylib mit C-ABI) entsteht parallel
+      # unter simbridge/. Solange es sie im gebauten Stand nicht gibt, wird dieser
+      # Schritt übersprungen. Sie wird VOR cargo gebaut, weil crates/simbridge
+      # gegen sie linken wird. Swift kommt aus dem Xcode des Runners.
+      # Wie crates/simbridge die Bibliothek findet, legt die Brücke fest; hier
+      # steht ihr Ordner als SIMBRIDGE_LIB_DIR in der Umgebung (ggf. angleichen).
+      - name: Swift-Brücke bauen (nur wenn simbridge/Package.swift existiert)
+        if: hashFiles('experiments/river-renderer/simbridge/Package.swift') != ''
+        run: |
+          swift --version
+          swift build -c release --package-path simbridge
+          echo "SIMBRIDGE_LIB_DIR=$PWD/simbridge/.build/release" >> "$GITHUB_ENV"
+
+      # Release-Profil, Lockfile verbindlich, nur das Spiel-Binary.
+      - name: rr bauen (release, --locked)
+        run: cargo build --release --locked -p viewer --bin rr
+
+      - name: App-Bundle, Ad-hoc-Signatur, ZIP, SHA-256
+        run: scripts/package-macos.sh --version "$TAG" --out dist
+
+      # Rauchtest ohne Fenster, Teil 1 (blockierend): Binary startet, Bundle ist
+      # in sich stimmig, der Starter findet rr. `rr` ohne Befehl druckt die
+      # Hilfe und endet mit Exit 1 (es gibt kein --version/--help).
+      - name: Rauchtest (Start, Hilfe, Synth-Szene ohne GPU)
+        run: |
+          app=dist/RiverSim.app
+          codesign --verify --deep --strict --verbose=2 "$app"
+          rc=0
+          "$app/Contents/MacOS/rr" > help.txt 2>&1 || rc=$?
+          cat help.txt
+          test "$rc" -ne 0
+          grep -q 'rr shot' help.txt
+          "$app/Contents/MacOS/RiverSim" synth "$RUNNER_TEMP/synth" --n 64
+          test -f "$RUNNER_TEMP/synth/manifest.json"
+
+      # Rauchtest Teil 2 (NICHT blockierend): ein Offscreen-Bild der Testszene
+      # über den Starter, also mit Shadern und Material-Scans AUS DEM BUNDLE.
+      # Die Apple-Silicon-Runner sind VMs; ob wgpu dort ein Metal-Gerät bekommt,
+      # ist nicht zugesagt. Rot hier heißt "auf dem Runner nicht prüfbar", nicht
+      # "Release kaputt"; das Ergebnis steht in der Zusammenfassung.
+      - name: Rauchtest Offscreen-Bild (nicht blockierend)
+        id: shot
+        continue-on-error: true
+        timeout-minutes: 15
+        env:
+          # Leer = keine Schleuse (crates/viewer/src/lock.rs); es bleibt nur die
+          # Sperre /tmp/rr-schwer.lock. Meldet pmset "Battery Power", wartet rr
+          # auf das Netzteil; dann greift das timeout-minutes oben.
+          RR_GATE: ""
+        run: |
+          pmset -g batt || true
+          dist/RiverSim.app/Contents/MacOS/RiverSim shot synth --out "$RUNNER_TEMP/synth.png" --size 480x270
+          test -s "$RUNNER_TEMP/synth.png"
+
+      - name: Zusammenfassung
+        if: always()
+        run: |
+          {
+            echo "### RiverSim $TAG (macOS arm64)"
+            echo
+            echo '```'
+            cat dist/*.sha256 2>/dev/null || echo "kein ZIP"
+            echo '```'
+            echo
+            echo "Offscreen-Bild auf dem Runner: ${{ steps.shot.outcome }}"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      # Immer auch als Workflow-Artefakt: so liefert ein Probelauf ohne Release
+      # dasselbe ZIP zum Ausprobieren (14 Tage).
+      - name: Artefakt ablegen
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: RiverSim-macos-arm64
+          path: |
+            experiments/river-renderer/dist/*.zip
+            experiments/river-renderer/dist/*.sha256
+            ${{ runner.temp }}/synth.png
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: An das Release hängen
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if ! gh release view "$TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            echo "::notice::Kein Release zu '$TAG': nur Workflow-Artefakt, nichts hochgeladen."
+            exit 0
+          fi
+          # --clobber: ein erneuter Lauf für denselben Tag ersetzt die Dateien.
+          gh release upload "$TAG" dist/*.zip dist/*.sha256 --repo "$GITHUB_REPOSITORY" --clobber
