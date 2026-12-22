@@ -121,6 +121,10 @@ Regeln:
 
 ## Sim-Felder (`simexport`)
 
+Dieselben Felder liefert `crates/simbridge` live aus der laufenden Welt. Wer hier ein
+Feld ergänzt, das nicht im Spielstand-Inventar steht, zieht `SimRender.WorldField` nach
+(Wächter: `crates/simbridge/tests/world.rs`).
+
 Werkzeug: `experiments/river-renderer/simexport/` (eigenes Swift-Paket, hängt
 per Pfad an `SimCore`, ändert `SimCore/Sources` nicht, der Build-Stempel der
 Godot-Extension bleibt damit gültig).

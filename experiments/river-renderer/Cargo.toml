@@ -1,6 +1,10 @@
 [workspace]
 resolver = "3"
-members = ["crates/columns", "crates/flora", "crates/lithos", "crates/scene", "crates/renderer", "crates/viewer"]
+members = ["crates/columns", "crates/flora", "crates/lithos", "crates/scene", "crates/renderer", "crates/simbridge", "crates/viewer"]
+# Alles außer `simbridge`: das braucht eine Swift-Toolchain (build.rs baut
+# SimCore), der Renderer nicht. `cargo build|test|clippy` ohne `-p` bleibt damit
+# Swift-frei; die Brücke wird mit `-p simbridge` verlangt.
+default-members = ["crates/columns", "crates/flora", "crates/lithos", "crates/scene", "crates/renderer", "crates/viewer"]
 
 [workspace.package]
 edition = "2024"

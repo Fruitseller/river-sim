@@ -17,6 +17,9 @@ RR_GPU_TESTS=1 cargo test --release    # zusätzlich GPU-Rauchtest (Synth-Szene 
 cargo clippy --release --all-targets   # muss ohne Warnung bleiben; kein zweites target/debug (2–4 GB)
 ```
 
+Die Simulation live statt aus dem Export (Swift nötig, deshalb nur mit `-p simbridge`):
+`crates/simbridge/README.md`.
+
 Shader liegen in `shaders/` und werden zur LAUFZEIT gelesen: eine Shader-Änderung
 braucht keinen Neubau (`rr view`: Taste `R`). Anderer Ordner: `--shaders <ordner>`
 oder `RR_SHADERS`.

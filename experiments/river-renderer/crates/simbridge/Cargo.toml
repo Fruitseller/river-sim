@@ -1,0 +1,9 @@
+[package]
+name = "simbridge"
+description = "Treibt die Swift-Simulation live aus Rust: C-ABI der Bibliothek RiverSimBridge plus sichere Hülle"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+# Reicht den Ordner der Bibliothek als DEP_RIVERSIMBRIDGE_LIB_DIR an die
+# build.rs abhängiger Crates weiter (für deren rpath, s. crates/viewer/build.rs).
+links = "RiverSimBridge"
