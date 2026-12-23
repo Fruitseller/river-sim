@@ -684,15 +684,16 @@ fn rock_stands_on_raised_ground_at_once() {
     assert!(flank > 1000 && share[0] < 0.2 && share[1] > 0.4, "Fels an der Flanke vorher, nachher: {share:.2?}");
 }
 
-/// Hiebe an entfernten Stellen lassen das Gelände dazwischen in Ruhe, auch als ein Strich: Dort wird
-/// kein Texel neu gebacken.
+/// Hiebe an entfernten Stellen lassen das Gelände dazwischen in Ruhe, auch als ein Strich: Dort
+/// ändert sich kein Texel, und das knappe Budget geht nicht dafür drauf (15 Bilder statt 2).
 #[test]
 fn strokes_far_apart_leave_the_ground_between() {
     let Some(mut t) = rig("entfernt", &["vegetation=0", "clouds=0", "relief_res=512"]) else { return };
     let camera = t.camera;
-    let rest = |t: &mut Rig| while t.frame(&camera).is_empty() || t.r.catching_up() {};
+    let rest = |t: &mut Rig| (1..).find(|_| !t.frame(&camera).is_empty() && !t.r.catching_up()).unwrap();
+    t.r.switches.set("relief_budget", 0.2).unwrap();
     rest(&mut t);
-    let before = t.r.read_field(&t.gpu, "relief_albedo").unwrap();
+    let before = t.r.read_field(&t.gpu, "relief_weights").unwrap();
     let base = t.r.scene().buffer("heights").unwrap().f32s().unwrap();
     let dab = |x: usize, z: usize| Stroke { min: [x, z], max: [x + 5, z + 5], by: vec![0.4; 25] };
     let both = dab(6, 6).and(&dab(52, 52));
@@ -702,8 +703,8 @@ fn strokes_far_apart_leave_the_ground_between() {
     }
     t.r.set_heights(&raised);
     t.r.strike(&both, false);
-    rest(&mut t);
-    let after = t.r.read_field(&t.gpu, "relief_albedo").unwrap();
+    let frames = rest(&mut t);
+    let after = t.r.read_field(&t.gpu, "relief_weights").unwrap();
     // Acht Texel je Zelle; zwei Zellen und neun Texel weit reicht ein Hieb.
     let near = |c: usize, at: usize| (at * 8 - 27..(at + 5) * 8 + 27).contains(&c);
     let (mut struck, mut between) = (0, 0);
@@ -712,6 +713,7 @@ fn strokes_far_apart_leave_the_ground_between() {
         *if [6, 52].iter().any(|a| near(x, *a) && near(z, *a)) { &mut struck } else { &mut between } += 1;
     }
     assert!(struck > 1000 && between == 0, "geändert: {struck} Texel an den Hieben, {between} dazwischen");
+    assert!(frames < 6, "{frames} Bilder für zwei Hiebe");
 }
 
 /// Ein Strich, den ein knappes Budget nur in Scheiben nacharbeitet, endet im selben Bild wie einer in
