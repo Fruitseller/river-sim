@@ -43,6 +43,12 @@ pub const TOOLS: [Spec; 6] = [
 
 pub const RAISE: usize = 0;
 
+/// Ab dieser Dicke des Eises wirkt kein Werkzeug, `SimConfig.iceMinThickness`.
+pub const ICE: f32 = 0.002;
+
+/// So lange (s) hält der Ausblick das Einebnen gedrückt.
+pub const HOLD: f32 = 1.0;
+
 /// Das wirksame Werkzeug: Shift tauscht Anheben und Absenken.
 pub fn effective(tool: usize, shift: bool) -> usize {
     TOOLS[tool].shift.filter(|_| shift).unwrap_or(tool)
@@ -52,6 +58,22 @@ impl Spec {
     /// Gewicht im Abstand `d` (Anteil am Radius), wie in `Terrain.forEachBrushCell`.
     pub fn weight(&self, d: f32) -> f32 {
         (1.0 - d * d).max(0.0).powi(self.falloff)
+    }
+
+    /// Höhe `y`, nachdem das Werkzeug hier gewirkt hat, für den Ausblick: „Einebnen" nach
+    /// [`HOLD`] Sekunden, „Spitzhacke" nach einem Hieb, wie `Terrain.flatten` und
+    /// `Terrain.pickaxe`. `None`: kein Ausblick für dieses Werkzeug. `strength` = eingestellte
+    /// Stärke, `level` = Zielhöhe, `scale` = Welteinheiten je Sim-Einheit wie bei `y`.
+    pub fn after(&self, y: f32, level: f32, strength: f32, d: f32, scale: f32) -> Option<f32> {
+        let (w, strength) = (self.weight(d), strength * self.strength);
+        match self.tool {
+            Tool::Flatten => {
+                let left = 1.0 - (0.18 * strength).clamp(0.0, 1.0) * w;
+                Some(level + (y - level) * left.powf(60.0 * HOLD))
+            }
+            Tool::Pickaxe => Some(y - 0.02 * scale * strength * w),
+            _ => None,
+        }
     }
 
     /// So breit wirkt der Pinsel wirklich (Welteinheiten).
@@ -166,6 +188,8 @@ mod tests {
         let terrain = std::fs::read_to_string(root.join("SimCore/Sources/SimCore/Terrain.swift")).unwrap();
         let cap = terrain.split("pickaxeMaxCells = ").nth(1).unwrap().lines().next().unwrap();
         assert_eq!(cap.trim().parse().ok(), TOOLS[5].max_cells);
+        let config = std::fs::read_to_string(root.join("SimCore/Sources/SimCore/Config.swift")).unwrap();
+        assert!(config.contains(&format!("var iceMinThickness: Double = {ICE}\n")), "Eisgrenze");
     }
 
     #[test]
@@ -216,6 +240,50 @@ mod tests {
         s.touched = Some((0.42, 10.0));
         for x in 0..5 {
             assert_eq!(s.dabs(set(3), Vec2::splat(x as f32), CELL, 0.016)[0].target, 0.42);
+        }
+    }
+
+    /// Der Ausblick verspricht, was die Simulation tut: „Einebnen", so lange gedrückt wie
+    /// [`HOLD`], und ein Hieb der Spitzhacke, beides am steilsten Hang einer echten Insel.
+    #[cfg(feature = "bridge")]
+    #[test]
+    fn the_outlook_is_what_the_simulation_does() {
+        let mut world = simbridge::World::with_grid(1337, 128, Some(0.0)).unwrap();
+        let (n, cell) = (world.grid_size(), world.cell_size() as f32);
+        let read = |w: &mut simbridge::World| {
+            w.prepare_frame().unwrap();
+            w.field::<f32>("heights").unwrap()
+        };
+        let steep = |h: &[f32]| {
+            let inner = (20..n - 20).flat_map(|j| (20..n - 20).map(move |i| j * n + i));
+            let rise = |k: usize| (h[k + 3] - h[k - 3]).abs() + (h[k + 3 * n] - h[k - 3 * n]).abs();
+            inner.filter(|&k| h[k] > 0.45).max_by(|&a, &b| rise(a).total_cmp(&rise(b))).unwrap()
+        };
+        for (tool, radius) in [(3, 1.5), (5, 10.0)] {
+            let before = read(&mut world);
+            let k = steep(&before);
+            let place = |k: usize| (Vec2::new((k % n) as f32, (k / n) as f32) - (n - 1) as f32 * 0.5) * cell;
+            let (at, spec) = (place(k), &TOOLS[tool]);
+            let set = Setting { tool, radius, strength: 0.8 };
+            let mut stroke = Stroke::new();
+            stroke.touched = Some((before[k], 0.0));
+            for _ in 0..(60.0 * HOLD) as usize {
+                for d in stroke.dabs(set, at, cell, 1.0 / 60.0) {
+                    let how = match d.tool {
+                        Tool::Flatten => simbridge::Tool::Flatten { target: d.target.into() },
+                        _ => simbridge::Tool::Pickaxe,
+                    };
+                    world.brush(how, d.x.into(), d.z.into(), d.radius.into(), d.strength.into()).unwrap();
+                }
+            }
+            let (after, mut moved) = (read(&mut world), 0.0f32);
+            for c in 0..n * n {
+                let d = place(c).distance(at) / spec.radius(radius, cell);
+                let hoped = if d > 1.0 { before[c] } else { spec.after(before[c], before[k], 0.8, d, 1.0).unwrap() };
+                assert!((after[c] - hoped).abs() < 2e-4, "{}: {} statt {hoped}", spec.name, after[c]);
+                moved = moved.max((after[c] - before[c]).abs());
+            }
+            assert!(moved > 0.01, "{}: nichts bewegt ({moved})", spec.name);
         }
     }
 

@@ -14,6 +14,7 @@ mod game;
 mod journal;
 mod machine;
 mod mock;
+mod outlook;
 mod presence;
 mod refill;
 mod saves;

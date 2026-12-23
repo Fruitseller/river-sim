@@ -1,4 +1,5 @@
-// Pinselanzeige: Linien als Bänder in Bildschirm-Pixeln, heller Kern, dunkler Halo.
+// Pinselanzeige: Linien als Bänder in Bildschirm-Pixeln, heller Kern, dunkler Halo. Die Farbe
+// des Ausblicks kommt als Fläche ohne Rand dazu.
 
 struct Out {
     @builtin(position) pos: vec4f,
@@ -6,7 +7,7 @@ struct Out {
     @location(0) across: f32,
     // Halbe Breite des Kerns, Breite des Halos (Pixel).
     @location(1) @interpolate(flat) width: vec2f,
-    @location(2) @interpolate(flat) color: vec4f,
+    @location(2) color: vec4f,
 }
 
 @vertex

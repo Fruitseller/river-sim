@@ -1,6 +1,7 @@
 //! Pinselanzeige: der Rand des Wirkbereichs als dünne Linie auf der gezeigten Fläche,
 //! innen fast frei, damit man die Stelle sieht. Was hinter einem Berg liegt, ist nur
-//! angedeutet. Wenige feine Linien sagen dazu, was das Werkzeug tut (`mark`). Gezeichnet
+//! angedeutet. Wenige feine Linien sagen dazu, was das Werkzeug tut (`mark`), und Farbe
+//! zeigt vorab, was Einebnen und Spitzhacke bewegen (`outlook`). Gezeichnet
 //! NACH dem Tonemapping in voller Auflösung, sonst verschmiert das TAA die Linie.
 
 use std::f32::consts::TAU;
@@ -10,6 +11,7 @@ use renderer::orbit::Ground;
 use renderer::{Camera, Gpu};
 use sim::Tool;
 
+use crate::outlook;
 use crate::refill::Refill;
 use crate::tools::TOOLS;
 
@@ -26,6 +28,10 @@ const RIM: Line = Line { color: [0.85, 0.97, 1.0, 0.8], core: 1.5, halo: 1.0 };
 const HIDDEN: Line = Line { color: [0.85, 0.97, 1.0, 0.15], core: 1.5, halo: 0.0 };
 /// Zeichen des Werkzeugs im Rand.
 const MARK: Line = Line { color: [0.85, 0.97, 1.0, 0.55], core: 1.25, halo: 0.75 };
+/// Zeichen, das im Berg liegt.
+const BURIED: Line = Line { color: [0.85, 0.97, 1.0, 0.28], core: 1.25, halo: 0.0 };
+/// Deckkraft des Ausblicks, wo sich am meisten bewegt.
+const TINT: f32 = 0.6;
 const ARC: Line = Line { color: [0.69, 0.93, 1.0, 1.0], core: 3.0, halo: 1.5 };
 
 #[repr(C)]
@@ -43,9 +49,14 @@ pub struct Brush {
 }
 
 /// Was der Pinsel gerade täte.
-pub struct Preview {
+pub struct Preview<'a> {
     /// Wirksames Werkzeug (Platz in [`TOOLS`]).
     pub tool: usize,
+    pub strength: f32,
+    /// Welteinheiten je Sim-Höhe.
+    pub height_scale: f32,
+    /// Hier wirkt kein Werkzeug.
+    pub still: &'a dyn Fn(Vec2) -> bool,
     /// Punkt der gezeigten Fläche unter dem Zeiger.
     pub center: Vec3,
     /// Wirksamer Radius.
@@ -108,6 +119,12 @@ impl Brush {
         // So groß (Welteinheiten) ist ein logischer Pixel am Pinsel.
         let far = (look.center - camera.position()).dot(camera.forward()).max(0.1);
         let pixel = 2.0 * far * (0.5 * camera.fov_y).tan() / size[1] as f32 * scale;
+        let effect = (look.level, look.strength, look.height_scale);
+        let place = (Vec2::new(look.center.x, look.center.z), look.radius);
+        let outlook = outlook::triangles(ground, camera.position(), place, &TOOLS[look.tool], effect, look.still);
+        for t in outlook.iter().flatten().filter(|t| t.iter().any(|p| p.cover > 0.0)) {
+            tint(&mut vertices, t.map(|p| (project(p.at), p)), size);
+        }
         let lines = rim(ground, camera.position(), look.center, look.radius);
         for (a, b, line) in lines.into_iter().chain(mark(ground, look, pixel)) {
             if let (Some(a), Some(b)) = (project(a), project(b)) {
@@ -167,19 +184,14 @@ fn rim(ground: &Ground, eye: Vec3, center: Vec3, radius: f32) -> Vec<Stroke> {
         raw[k % SEGMENTS].with_y(y)
     };
     let points: Vec<_> = (0..=SEGMENTS).map(smooth).collect();
-    let line = |p: Vec3| {
-        let way = p - eye;
-        // Der eigene Boden zählt nicht als Hindernis.
-        let free = ground.trace(eye, way.normalize_or(Vec3::NEG_Y), way.length() - 0.6).is_none();
-        if free { &RIM } else { &HIDDEN }
-    };
+    let line = |p: Vec3| if outlook::open(ground, p, eye) { &RIM } else { &HIDDEN };
     points.windows(2).map(|p| (p[0], p[1], line((p[0] + p[1]) * 0.5))).collect()
 }
 
 /// Zeichen je Werkzeug: Anheben und Absenken zeigen ihre Kuppel als zwei gekreuzte Bögen nach
 /// oben bzw. unten, Glätten einen zweiten Ring, Einebnen die Zielhöhe als waagerechten Ring mit
 /// Stützen, Aufrauen einen gezackten Ring, die Spitzhacke ihre Kerbe und einen Stiel, damit man
-/// sie auch aus der Ferne findet. `pixel` = Welteinheiten je logischem Pixel.
+/// sie auch aus der Ferne findet. Was im Berg läge, ist blasser. `pixel` = Welteinheiten je logischem Pixel.
 fn mark(ground: &Ground, look: &Preview, pixel: f32) -> Vec<Stroke> {
     let (spec, c, r) = (&TOOLS[look.tool], look.center, look.radius);
     // Punkt der Fläche im Abstand `d` (Anteil am Radius) in Richtung `turn` (Umläufe).
@@ -206,19 +218,37 @@ fn mark(ground: &Ground, look: &Preview, pixel: f32) -> Vec<Stroke> {
         Tool::Smooth => ring(&|t| on(t, 0.55), 64),
         Tool::Flatten => {
             let level = |t: f32| on(t, 1.0).with_y(look.level + LIFT);
-            let posts = (0..12).map(|k| k as f32 / 12.0).map(|t| (on(t, 1.0), level(t), &MARK));
-            ring(&level, 64).into_iter().chain(posts).collect()
+            let style = |p: Vec3| if ground.at(Vec2::new(p.x, p.z)) > p.y { &BURIED } else { &MARK };
+            let posts = (0..12).map(|k| k as f32 / 12.0).map(|t| (on(t, 1.0), level(t), style(level(t))));
+            let ring = ring(&level, 64).into_iter().map(|(a, b, _)| (a, b, style(a)));
+            ring.chain(posts).collect()
         }
         Tool::Roughen => {
             let tooth = |t: f32| on(t, if (t * 48.0).round() as i32 % 2 == 0 { 0.62 } else { 0.72 });
             ring(&tooth, 48)
         }
         Tool::Pickaxe => {
-            let tip = c - Vec3::Y * r;
+            // Die Kerbe so tief, wie sie der Hieb schlägt.
+            let deep = |p: Vec3, d: f32| {
+                let y = spec.after(p.y, look.level, look.strength, d, look.height_scale).unwrap_or(p.y);
+                p.with_y(y.max(ground.sea()))
+            };
+            let side = |turn: f32| chain((0..=8).map(|k| k as f32 / 8.0).map(|d| deep(on(turn, d), d)).collect());
             let handle = (c + Vec3::Y * LIFT, c + Vec3::Y * (26.0 * pixel).max(2.0 * r), &RIM);
-            (0..4).map(|k| (on(k as f32 / 4.0, 1.0), tip, &MARK)).chain([handle]).collect()
+            (0..4).flat_map(|k| side(k as f32 / 4.0)).chain([handle]).collect()
         }
     }
+}
+
+/// Farbige Fläche ohne Rand.
+fn tint(out: &mut Vec<Vertex>, corners: [(Option<Vec2>, outlook::Point); 3], size: [u32; 2]) {
+    let [(Some(a), p), (Some(b), q), (Some(c), r)] = corners else { return };
+    let size = Vec2::new(size[0] as f32, size[1] as f32);
+    out.extend([(a, p), (b, q), (c, r)].map(|(at, p)| {
+        let ndc = at / size * Vec2::new(2.0, -2.0) + Vec2::new(-1.0, 1.0);
+        let color = if p.by < 0.0 { outlook::CUT } else { outlook::FILL };
+        Vertex { ndc: ndc.into(), across: 0.0, width: [1.0, 0.0], color: color.extend(TINT * p.cover).into() }
+    }));
 }
 
 fn band(out: &mut Vec<Vertex>, a: Vec2, b: Vec2, line: &Line, size: [u32; 2], scale: f32) {
@@ -254,7 +284,9 @@ mod tests {
     fn every_tool_has_its_own_mark() {
         let ground = Ground::flat(2.0);
         let lines = |tool: usize, radius: f32, level: f32| {
-            mark(&ground, &Preview { tool, center: Vec3::new(4.0, 2.0, -3.0), radius, level }, 0.05)
+            let center = Vec3::new(4.0, 2.0, -3.0);
+            let look = Preview { tool, strength: 1.0, height_scale: 24.0, still: &|_| false, center, radius, level };
+            mark(&ground, &look, 0.05)
         };
         let heights = |tool: usize| {
             let ys: Vec<f32> = lines(tool, 5.0, 3.5).iter().flat_map(|l| [l.0.y - 2.0, l.1.y - 2.0]).collect();

@@ -7,10 +7,13 @@ use egui::{
     Response, Sense, Shadow, Stroke, StrokeKind, Ui, Vec2, pos2, vec2,
 };
 
+use sim::Tool;
+
 use super::format::{decimal, radius, years};
 use super::icons::{self, Icon};
 use super::{Menu, NOWHERE, Request, State, id};
 use crate::game::{Action, Hud, JUMPS, RADIUS, SPEEDS, STRENGTH};
+use crate::outlook;
 use crate::tools::TOOLS;
 
 /// Abstand der Panels zum Fensterrand und voneinander.
@@ -295,6 +298,17 @@ fn tools(ctx: &Context, hud: &Hud, state: &mut State, out: &mut Vec<Request>) {
             None => String::new(),
         };
         text(&p, pos2(rect.right(), line), Align2::RIGHT_CENTER, hint, plain(11.5), DIM);
+        // Was die Farben des Ausblicks heißen.
+        let legend: &[_] = match spec.tool {
+            Tool::Flatten => &[("Auffüllen", outlook::FILL), ("Abtragen", outlook::CUT)],
+            Tool::Pickaxe => &[("Abtragen", outlook::CUT)],
+            _ => &[],
+        };
+        let mut right = rect.right();
+        for (what, c) in legend {
+            let color = egui::Rgba::from_rgb(c.x, c.y, c.z).into();
+            right = text(&p, pos2(right, line), Align2::RIGHT_CENTER, what, plain(11.5), color).left() - 10.0;
+        }
 
         let slot = |k: f32| {
             let y = rect.bottom() - 24.0 * k;

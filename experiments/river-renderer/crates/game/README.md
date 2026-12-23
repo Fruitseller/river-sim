@@ -62,7 +62,7 @@ und Wolken.
 | `refill.rs` | Puffer, den Pinsel und Oberfläche je Bild neu füllen, statt einen neuen anzulegen |
 | `mock.rs` | Attrappe |
 | `takeover.rs` | Feld-Worker und Messung der Übernahmen |
-| `camera.rs`, `brush.rs` | Orbit, Ansichten, freier Flug; Vorschau des Pinsels |
+| `camera.rs`, `brush.rs`, `outlook.rs` | Orbit, Ansichten, freier Flug; Rand und Zeichen des Pinsels; Ausblick auf Abtrag und Auftrag |
 | `journal.rs` | Hänger-Protokoll |
 | `presence.rs` | Sieht jemand zu? Tätigkeit bei macOS anmelden, unbesehen anhalten |
 | `script.rs`, `events.rs` | `--check`, `--demo`, `--strokes`, `--lapse`; `--input` |
@@ -102,7 +102,9 @@ Bewegungen bekommen je Bild höchstens 0,1 s, auch nach einem langen Hänger.
 
 - Kleinster Pinselradius 0,6 statt 3 Einheiten (rund vier Sim-Zellen), für schmale Durchlässe.
 - Statt der Gitterkuppel zeigt der Pinsel den Rand seines Wirkbereichs und darin je Werkzeug ein
-  eigenes Zeichen, beim Einebnen einen Ring auf der Zielhöhe.
+  eigenes Zeichen. Einebnen und Spitzhacke färben vor dem Klick, was sie bewegen (`outlook.rs`):
+  Orange wird abgetragen, Blau aufgefüllt, gerechnet für eine Sekunde Einebnen bzw. einen Hieb.
+  Wo Gletscher liegt, bleibt die Farbe weg, dort wirkt kein Werkzeug.
 - Im Zeitraffer läuft die Zeit beim Malen weiter, in Godot hält sie an.
 - Zeitsprünge haben Fortschritt und Abbruch.
 - Das Spiel beginnt mit der Ansicht F1.

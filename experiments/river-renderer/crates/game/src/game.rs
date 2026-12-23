@@ -901,13 +901,29 @@ impl Game {
             self.journal.gpu(times);
         }
         if let Some(p) = pointer.filter(|_| self.show_rim) {
-            let cell = s.renderer.scene().manifest.world.cell;
+            let scene = s.renderer.scene();
+            let w = &scene.manifest.world;
             let tool = tools::effective(self.tool, self.invert);
+            let grid = |at: Vec2| (at - Vec2::from(w.grid_origin)) / w.cell;
+            // Unter dem Gletscher bewegt kein Werkzeug das Bett (`Terrain.underIce`).
+            let ice = scene.buffers.get("sim_ice").map_or(&[][..], |b| &b.bytes);
+            let still = |at: Vec2| {
+                let c = grid(at).round().clamp(Vec2::ZERO, Vec2::splat((w.n - 1) as f32));
+                let k = 4 * (c.y as usize * w.n + c.x as usize);
+                ice.get(k..k + 4).is_some_and(|i| bytemuck::pod_read_unaligned::<f32>(i) > tools::ICE)
+            };
+            let touched = self.stroke.as_ref().and_then(|s| s.touched);
+            let (sim, y) =
+                touched.unwrap_or_else(|| (tools::sample(s.clock.last(), w.n, grid(Vec2::new(p.x, p.z))), p.y));
             let look = Preview {
                 tool,
+                strength: self.strength,
+                height_scale: w.height_scale,
+                still: &still,
                 center: p,
-                radius: TOOLS[tool].radius(self.radius, cell),
-                level: self.stroke.as_ref().and_then(|s| s.touched).map_or(p.y, |t| t.1),
+                radius: TOOLS[tool].radius(self.radius, w.cell),
+                // Auf dem Meer zählt der Grund, nicht der Wasserspiegel im Bild.
+                level: if y > s.ground.sea() { y } else { sim * w.height_scale },
             };
             self.brush.draw(&self.gpu, view, &camera, self.size, self.scale, &s.ground, &look);
         }
