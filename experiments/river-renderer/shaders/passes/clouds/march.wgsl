@@ -188,7 +188,7 @@ fn banks(origin: vec3<f32>, dir: vec3<f32>, limit: f32, offset: f32) -> Layer {
     for (var k = 0; k < 140 && t < leave; k++) {
         let p = origin + dir * t;
         // Weit über dem Boden liegt nichts: große Schritte.
-        let above = p.y - surface_height_lod(p.xz, 6.0);
+        let above = p.y - air_ground(p.xz, 6.0);
         let bank = textureSampleLevel(cloud_bank, samp_linear, sim_uv(p.xz), 2.0);
         var dt = clamp(0.35 * (above - 3.5), max(0.15, 0.0036 * t), 6.0);
         // Kein Kondensat in der Nähe oder unter bzw. über dem Wolkenniveau.

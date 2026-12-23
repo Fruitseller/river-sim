@@ -441,11 +441,13 @@ fn shadows_glide_into_the_next_state() {
     // Erst nur die Sonnensicht (0 im Schatten, 255 in voller Sonne), dann das ganze Bild.
     for (name, view, far) in [("Sonne", "debug_view=7", 64), ("Bild", "debug_view=0", 24)] {
         let sets = ["vegetation=0", "water=0", "boulders=0", "sun_elevation=20", "sun_azimuth=90", view];
-        swap_frames(&scene, &sets, name, far);
+        swap_frames(&scene, &sets, name, far, 20);
     }
 }
 
-fn swap_frames(scene: &dyn Fn(f32) -> scene::Scene, sets: &[&str], what: &str, far: u8) {
+/// Im Tausch-Bild darf höchstens der `share`-te Teil der Punkte springen, die sich zwischen den Ständen
+/// um mehr als `far` von 255 ändern.
+fn swap_frames(scene: &dyn Fn(f32) -> scene::Scene, sets: &[&str], what: &str, far: u8, share: usize) {
     let mut t = small_rig(scene(0.0), sets);
     let (camera, pool) = (t.camera, renderer::pool::Pool::default());
     let build = |t: &Rig, raise, carry| {
@@ -486,7 +488,7 @@ fn swap_frames(scene: &dyn Fn(f32) -> scene::Scene, sets: &[&str], what: &str, f
         }
         if k == 0 {
             println!("{what}, Tausch-Bild: {moved} von {change} Punkten springen");
-            assert!(moved * 20 < change, "{what}: im Tausch-Bild springen {moved} von {change} Punkten");
+            assert!(moved * share < change, "{what}: im Tausch-Bild springen {moved} von {change} Punkten");
         }
         most = most.max((moved, k));
         last = px;
@@ -495,6 +497,41 @@ fn swap_frames(scene: &dyn Fn(f32) -> scene::Scene, sets: &[&str], what: &str, f
     println!("{what}, danach höchstens {} in Bild {}; am Ende {} neben dem eigenen", most.0, most.1, jump(&last, &own));
     assert!(most.0 * 6 < change, "{what}: in Bild {} springen {} von {change} Punkten", most.1, most.0);
     assert!(jump(&last, &own) * 20 < change, "{what}: am Ende {} Punkte neben dem eigenen Stand", jump(&last, &own));
+}
+
+/// Die Wolkenbank am Hang liegt auf dem Boden, und der wechselt beim Tausch nicht: Hebt ein
+/// Strich einen Berg in ihr Niveau, entsteht sie Bild für Bild, und versinkt ebenso.
+#[test]
+fn cloud_banks_glide_into_the_next_state() {
+    if std::env::var_os("RR_GPU_TESTS").is_none() {
+        return;
+    }
+    let n = 64;
+    let scene = |raise: f32| {
+        let dir = std::env::temp_dir().join(format!("rr-gpu-test-wolkenbank-{raise}-{}", std::process::id()));
+        scene::synth::write(&dir, n).unwrap();
+        let mut scene = scene::Scene::load(&dir).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        let scale = scene.manifest.world.height_scale;
+        for name in ["heights", "filled"] {
+            let mut h = scene.buffer(name).unwrap().f32s().unwrap();
+            for (k, h) in h.iter_mut().enumerate() {
+                let d = ((k % n) as f32 - 36.0).hypot((k / n) as f32 - 40.0) / 10.0;
+                *h += raise * 7.0 * (1.0 - d * d).max(0.0).powi(2) / scale;
+            }
+            scene.buffers.get_mut(name).unwrap().bytes = bytemuck::cast_slice(&h).to_vec();
+        }
+        // Feuchte Luft: ohne sie kondensiert nichts.
+        scene.buffers.get_mut("sim_rain").unwrap().bytes = bytemuck::cast_slice(&vec![1.0f32; n * n]).to_vec();
+        scene
+    };
+    // Dicht, damit im kleinen Bild die Bank zählt und nicht der Berg.
+    let sets =
+        ["height_res=2048", "vegetation=0", "water=0", "boulders=0", "clouds=0", "cloud_banks=8", "cloud_shift=140"];
+    // Enger als beim Schatten, denn die meisten geänderten Punkte gehören dem Berg. Auf dem Boden
+    // des neuen Stands sprangen 3,1 und 3,8 %, auf dem gleitenden 0,3 und 0,5 %.
+    swap_frames(&scene, &sets, "Wolkenbank", 12, 100);
+    swap_frames(&|raise| scene(1.0 - raise), &sets, "Wolkenbank abgetragen", 12, 100);
 }
 
 /// Große Uploads laufen über einen eigenen Puffer: jede Schicht und Stufe kommt an, auch mit

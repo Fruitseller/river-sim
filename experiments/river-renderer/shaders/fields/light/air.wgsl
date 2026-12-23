@@ -69,7 +69,7 @@ fn rain_veil(p: vec3<f32>) -> f32 {
 // Breit und dünn: feinere Fetzen löst das Volumen (9 Pixel je Säule) nicht auf, sie
 // stünden als Wattebäusche da.
 fn steam_at(p: vec3<f32>) -> f32 {
-    let above = p.y - surface_height_lod(p.xz, 3.0);
+    let above = p.y - air_ground(p.xz, 3.0);
     if (above > 1.8) {
         return 0.0;
     }

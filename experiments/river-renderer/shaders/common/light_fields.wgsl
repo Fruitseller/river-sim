@@ -58,6 +58,18 @@ struct LightGlobals {
 @group(4) @binding(35) var then_top: texture_2d<f32>;
 @group(4) @binding(36) var then_step: texture_2d<f32>;      // Sim-Höhe dieses Stands minus die des vorigen (Welt-Y)
 
+// Boden, an den sich Wolkenbank und Dampf schmiegen. Während das Gelände aus dem vorigen Stand
+// herübergleitet (`frame.settle`), geht auch er über: sonst stünde die Bank im Tausch-Bild schon
+// auf einem Berg, den der letzte Strich gehoben hat, oder steckte in ihm.
+fn air_ground(xz: vec2<f32>, lod: f32) -> f32 {
+    let now = surface_height_lod(xz, lod);
+    let left = 1.0 - frame.settle.x;
+    if (light_info.shower_axes.z == 0.0 || left <= 0.0) {
+        return now;
+    }
+    return mix(now, textureSampleLevel(then_ground, samp_linear, sim_uv(xz), lod).r, left);
+}
+
 struct Sh3 {
     r: vec4<f32>,
     g: vec4<f32>,

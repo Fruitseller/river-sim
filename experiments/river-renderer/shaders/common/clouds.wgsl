@@ -145,7 +145,7 @@ fn bank_density(p: vec3<f32>, fine: bool) -> f32 {
     if (bank.r < 0.02) {
         return 0.0;
     }
-    let above = p.y - surface_height_lod(p.xz, 3.0);
+    let above = p.y - air_ground(p.xz, 3.0);
     let thick = 1.4 + 2.6 * bank.r;
     let level = p.y - bank.g;
     let band = smoothstep(-0.9, 0.2, level) * (1.0 - smoothstep(0.35 * thick, thick, level));

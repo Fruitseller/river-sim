@@ -182,7 +182,8 @@ Gruppe 1). Bauplan: `research/design-light.md`.
   Gerechnet wird es vor dem Tausch. Himmelslicht und Abpraller rechnen in den ersten Bildern
   in den Reserve-Stand und blenden bis `settle` = 1 hinein (`indirect.rs`). Hangwolken,
   Kaltluftseen und Windschatten mischt je Bild ein Rechenpass (`fields/fade.rs`), die
-  Wolkentiefe folgt in kleinen Schritten.
+  Wolkentiefe folgt in kleinen Schritten. Den Boden, an den sich Wolkenbank und Dampf
+  schmiegen, liest die Luft nur über `air_ground`: er geht ebenso über.
 - **Farbe der Sonne** ist kein Regler: weißes Licht durch die Luft (`air_haze` =
   optische Dicke des Dunsts); `frame.sun_color` ist derselbe Wert auf Meereshöhe. Die
   Koeffizienten der Luft sind spektral für sRGB angepasst (`scripts/sky_coefficients.py`):
