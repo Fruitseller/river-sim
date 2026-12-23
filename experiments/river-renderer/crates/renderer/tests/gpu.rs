@@ -626,7 +626,8 @@ fn rock_stands_on_raised_ground_at_once() {
     let (min, max) = ([20usize, 18usize], [44usize, 42usize]);
     t.r.set_heights(&base);
     let area = (max[0] - min[0]) * (max[1] - min[1]);
-    t.r.strike(&Stroke { min, max, by: vec![0.0; area] }, false);
+    let nothing = |cells: usize| vec![f32::MIN_POSITIVE; cells];
+    t.r.strike(&Stroke { min, max, by: nothing(area) }, false);
     settle(&mut t);
     // Die Normale nimmt hier einen Umweg, gerundet wird auf acht Bit.
     let off = |a: &[u8], b: &[u8]| a.iter().zip(b).map(|(a, b)| a.abs_diff(*b)).max().unwrap();
@@ -675,12 +676,42 @@ fn rock_stands_on_raised_ground_at_once() {
     // Läuft der Zeitraffer, bewegt die Sim den Boden überall. Das ist kein Strich und ändert hier nichts.
     let drift = |k: usize| 0.5 * world.cell * ((k % n) as f32 * 0.4).sin() / world.height_scale;
     t.r.set_heights(&raised.iter().enumerate().map(|(k, h)| h + drift(k)).collect::<Vec<_>>());
-    t.r.strike(&Stroke { by: vec![0.0; stroke.by.len()], ..stroke }, false);
+    t.r.strike(&Stroke { by: nothing(stroke.by.len()), ..stroke }, false);
     settle(&mut t);
     let drifted = fields(&t);
     let most = [0, 1].map(|f| off(&drifted[f], &after[f]));
     assert!(most.iter().all(|m| *m <= 2), "das Relief unter dem Strich hängt an der Drift der Sim: {most:?} von 255");
     assert!(flank > 1000 && share[0] < 0.2 && share[1] > 0.4, "Fels an der Flanke vorher, nachher: {share:.2?}");
+}
+
+/// Hiebe an entfernten Stellen lassen das Gelände dazwischen in Ruhe, auch als ein Strich: Dort wird
+/// kein Texel neu gebacken.
+#[test]
+fn strokes_far_apart_leave_the_ground_between() {
+    let Some(mut t) = rig("entfernt", &["vegetation=0", "clouds=0", "relief_res=512"]) else { return };
+    let camera = t.camera;
+    let rest = |t: &mut Rig| while t.frame(&camera).is_empty() || t.r.catching_up() {};
+    rest(&mut t);
+    let before = t.r.read_field(&t.gpu, "relief_albedo").unwrap();
+    let base = t.r.scene().buffer("heights").unwrap().f32s().unwrap();
+    let dab = |x: usize, z: usize| Stroke { min: [x, z], max: [x + 5, z + 5], by: vec![0.4; 25] };
+    let both = dab(6, 6).and(&dab(52, 52));
+    let mut raised = base.clone();
+    for (k, by) in both.by.iter().enumerate() {
+        raised[(k / 51 + 6) * 64 + k % 51 + 6] += by;
+    }
+    t.r.set_heights(&raised);
+    t.r.strike(&both, false);
+    rest(&mut t);
+    let after = t.r.read_field(&t.gpu, "relief_albedo").unwrap();
+    // Acht Texel je Zelle; zwei Zellen und neun Texel weit reicht ein Hieb.
+    let near = |c: usize, at: usize| (at * 8 - 27..(at + 5) * 8 + 27).contains(&c);
+    let (mut struck, mut between) = (0, 0);
+    for k in (0..512 * 512).filter(|k| before[k * 4..k * 4 + 4] != after[k * 4..k * 4 + 4]) {
+        let (x, z) = (k % 512, k / 512);
+        *if [6, 52].iter().any(|a| near(x, *a) && near(z, *a)) { &mut struck } else { &mut between } += 1;
+    }
+    assert!(struck > 1000 && between == 0, "geändert: {struck} Texel an den Hieben, {between} dazwischen");
 }
 
 /// Ein Strich, den ein knappes Budget nur in Scheiben nacharbeitet, endet im selben Bild wie einer in

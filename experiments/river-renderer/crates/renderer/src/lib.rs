@@ -720,8 +720,8 @@ impl Renderer {
         let hold = self.switches.get("settle_hold");
         let [now, before] = if hold < 1.0 { [hold; 2] } else { [settle, self.settle[1]] };
         self.lift.update(&gpu.queue, std::mem::take(&mut self.lift_changed), time, 1.0 - now);
-        if let Some((min, max)) = self.lift.upload_strokes(&gpu.queue) {
-            self.passes.fields.relief().raise(min, max);
+        for area in self.lift.upload_strokes(&gpu.queue) {
+            self.passes.fields.relief().raise(area);
         }
         self.live.update(&gpu.queue);
         let most = if self.switches.on("lift") { self.lift.most() } else { 0.0 };

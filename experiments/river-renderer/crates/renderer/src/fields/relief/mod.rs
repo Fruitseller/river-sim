@@ -25,7 +25,9 @@ use wgpu::TextureFormat as F;
 use crate::fields::{Dirty, Field, world_rect};
 use crate::frame::{self, FrameCtx, PassInit, storage_entry, tex_entry};
 use crate::switches::Switch;
-use clip::{Rect, Window};
+pub(crate) use clip::{Rect, gather};
+
+use clip::Window;
 
 pub const SWITCHES: &[Switch] = &[
     Switch {
@@ -240,8 +242,12 @@ impl Drawn {
 #[derive(Default)]
 struct Raised {
     /// Alle Zellen mit Strichen, die dem Stand fehlen.
-    all: Cell<Rect>,
-    /// Je Stufe, was noch den Boden vor dem Strich zeigt (Texel der Stufe). Die Weltstufe
+    all: RefCell<Vec<Rect>>,
+    /// Das Gebiet in Arbeit (Zellen), und was weit davon weg liegt. Dort steht noch das Relief vor
+    /// dem Strich, auch in den Fenstern: Es ist nach wenigen Bildern dran.
+    area: Cell<Rect>,
+    waiting: RefCell<Vec<Rect>>,
+    /// Je Stufe, was vom Gebiet noch den Boden vor dem Strich zeigt (Texel der Stufe). Die Weltstufe
     /// zeichnet auch das, die Fenster darüber lassen es aus.
     stale: Cell<[Rect; LEVELS + 1]>,
     /// Angesparte GPU-Zeit (ms) für die Weltstufe: Sie backt das ganze Gebiet auf einmal.
@@ -717,20 +723,31 @@ impl Relief {
         (best - cell).max(0.2)
     }
 
-    /// Ein Strich hat den Boden in diesen Sim-Zellen (x, z; halboffen) verschoben, `raised` kennt ihn
-    /// schon: `record` backt dort den Fels, der auf dem jetzigen Boden ansteht, so wie ihn auch der
-    /// nächste Weltstand zeigt. Erst die Weltstufe, dann nach und nach die Fenster um die Kamera.
-    pub fn raise(&self, min: [usize; 2], max: [usize; 2]) {
-        let cells = Rect::new(min.map(|v| v as i32), max.map(|v| v as i32));
-        self.raised.all.set(self.raised.all.get().union(&cells));
+    /// Ein Strich hat den Boden in diesen Sim-Zellen (x, z) verschoben, `raised` kennt ihn schon:
+    /// `record` backt dort den Fels, der auf dem jetzigen Boden ansteht, so wie ihn auch der nächste
+    /// Weltstand zeigt. Erst die Weltstufe, dann nach und nach die Fenster um die Kamera.
+    pub(crate) fn raise(&self, cells: Rect) {
+        gather(&mut self.raised.all.borrow_mut(), cells);
+        let area = self.raised.area.get();
+        if area.is_empty() || area.near(&cells) {
+            self.begin(&cells);
+        } else {
+            gather(&mut self.raised.waiting.borrow_mut(), cells);
+        }
+    }
+
+    /// Nimmt Zellen in das Gebiet auf, das `rework` gerade nacharbeitet.
+    fn begin(&self, cells: &Rect) {
+        self.raised.area.set(self.raised.area.get().union(cells));
         let mut stale = self.raised.stale.get();
         for (level, stale) in stale.iter_mut().enumerate() {
-            *stale = stale.union(&self.texels(&cells, level));
+            *stale = stale.union(&self.texels(cells, level));
         }
         self.raised.stale.set(stale);
     }
 
-    /// Sim-Zellen als Texel der Stufe, samt dem Umkreis, in dem Fels nach der Form seiner Nachbarn fragt.
+    /// Sim-Zellen als Texel der Stufe, samt dem Umkreis, in dem Fels nach der Form seiner Nachbarn und
+    /// die Verdeckung nach ihrer Höhe fragt.
     fn texels(&self, cells: &Rect, level: usize) -> Rect {
         let side = (self.n as i64) << level;
         let n = self.cells as i64;
@@ -738,13 +755,18 @@ impl Relief {
             cells.min.map(|v| (v as i64 * side / n) as i32),
             cells.max.map(|v| (v as i64 * side).div_euclid(n) as i32 + 1),
         );
-        r.grown(((0.35 / self.texel) as i32) << level).intersect(&Rect::new([0, 0], [side as i32; 2]))
+        let rim = ((0.35 / self.texel).ceil() as i32).max(clip::BORDER) + 1;
+        r.grown(rim << level).intersect(&Rect::new([0, 0], [side as i32; 2]))
     }
 
     /// Was ein Strich überholt hat, von grob nach fein, soweit `budget` (ms) reicht: Stufe, Form und
     /// Schattierung. Eine Stufe baut auf der gröberen auf, deshalb endet es bei der ersten, die nicht
     /// fertig wird.
     fn rework(&self, windows: &[Window; LEVELS + 1], budget: &mut f32) -> Vec<(usize, Rect, Rect)> {
+        if self.raised.area.get().is_empty() {
+            let Some(next) = self.raised.waiting.borrow_mut().pop() else { return Vec::new() };
+            self.begin(&next);
+        }
         let mut stale = self.raised.stale.get();
         let mut jobs = Vec::new();
         for (level, window) in windows.iter().enumerate() {
@@ -778,6 +800,9 @@ impl Relief {
             stale[level] = Rect::default();
         }
         self.raised.stale.set(stale);
+        if stale.iter().all(Rect::is_empty) {
+            self.raised.area.take();
+        }
         jobs
     }
 
@@ -840,8 +865,8 @@ impl Relief {
         let mut slots: Vec<Params> = Vec::new();
         // Aufträge je Stufe: Bereiche in `slots` für Form und Schattierung.
         let mut runs: Vec<(usize, std::ops::Range<usize>, std::ops::Range<usize>)> = Vec::new();
-        let all = self.raised.all.get();
-        let raised = |level: usize| if all.is_empty() { all } else { self.texels(&all, level) };
+        let struck = self.raised.all.borrow();
+        let raised = |r: &Rect, level| struck.iter().any(|a| !r.intersect(&self.texels(a, level)).is_empty());
         let push = |slots: &mut Vec<Params>, level: usize, rects: &[Rect]| {
             let from = slots.len();
             for r in rects {
@@ -852,7 +877,7 @@ impl Relief {
                     n,
                     level: level as i32,
                     side: n << level,
-                    raised: !r.intersect(&raised(level)).is_empty() as u32,
+                    raised: raised(r, level) as u32,
                     pad: [0; 3],
                 });
             }
@@ -876,15 +901,17 @@ impl Relief {
 
         if fresh {
             self.raised.stale.take();
-        } else if done {
-            for (level, form, shade) in self.rework(&windows, &mut budget) {
-                let form = push(&mut slots, level, &[form]);
-                let shade = push(&mut slots, level, &[shade]);
-                runs.push((level, form, shade));
-            }
+            self.raised.area.take();
+            self.raised.waiting.take();
         }
-        let stale = self.raised.stale.get();
-        done &= stale.iter().all(Rect::is_empty);
+        // Die Fenster folgen der Kamera auch, solange ein Strich nachgearbeitet wird: Ein Drittel gehört
+        // ihnen, der Rest und was sie nicht brauchen dem Strich.
+        let pending = !self.raised.area.get().is_empty() || !self.raised.waiting.borrow().is_empty();
+        let whole = done;
+        if pending {
+            budget /= 3.0;
+        }
+        let third = budget;
 
         // Fenster-Stufen: so viele, wie der nächste Bodenpunkt verlangt.
         let u = ctx.uniforms;
@@ -918,6 +945,16 @@ impl Relief {
             let shade = push(&mut slots, level, &jobs.shade);
             runs.push((level, form, shade));
         }
+        // Danach: Was die Fenster eben im Gebiet des Strichs gebacken haben, wird mit überholt.
+        if pending && whole {
+            for (level, form, shade) in self.rework(&windows, &mut (2.0 * third + budget.max(0.0))) {
+                let form = push(&mut slots, level, &[form]);
+                let shade = push(&mut slots, level, &[shade]);
+                runs.push((level, form, shade));
+            }
+        }
+        done &= self.raised.area.get().is_empty() && self.raised.waiting.borrow().is_empty();
+        let stale = self.raised.stale.get();
 
         if !slots.is_empty() {
             let texels: u64 = slots.iter().map(|p| p.size[0] as u64 * p.size[1] as u64).sum();

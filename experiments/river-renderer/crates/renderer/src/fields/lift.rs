@@ -11,6 +11,7 @@
 
 use scene::channel::front::{Bed, RISE};
 
+use super::relief::{Rect, gather};
 use super::{Field, FieldStore, world_rect};
 use crate::frame::PassInit;
 use crate::memory::Tracked;
@@ -71,10 +72,26 @@ impl Stroke {
         }
         Stroke { min, max, by }
     }
+
+    /// Wo er etwas bewegt hat (x, z). Sein Rechteck umspannt auch Hiebe an entfernten Stellen.
+    fn areas(&self) -> Vec<Rect> {
+        const TILE: usize = 32;
+        let wide = self.max[0] - self.min[0];
+        let mut tiles = vec![Rect::default(); wide.div_ceil(TILE) * self.by.len().div_ceil(wide * TILE)];
+        for (k, _) in self.by.iter().enumerate().filter(|(_, by)| **by != 0.0) {
+            let (i, j) = (k % wide, k / wide);
+            let at = [i + self.min[0], j + self.min[1]].map(|v| v as i32);
+            let tile = &mut tiles[j / TILE * wide.div_ceil(TILE) + i / TILE];
+            *tile = tile.union(&Rect::new(at, at.map(|v| v + 1)));
+        }
+        let mut areas = Vec::new();
+        tiles.into_iter().filter(|t| !t.is_empty()).for_each(|t| gather(&mut areas, t));
+        areas
+    }
 }
 
-/// Was Striche am Boden bewegt haben, je Zelle summiert (Welt-Y), und das Rechteck, das noch
-/// hochzuladen ist. Nur die Striche, nicht ganz `V`: Darin steckt im Zeitraffer auch, was die Sim
+/// Was Striche am Boden bewegt haben, je Zelle summiert (Welt-Y), und die Gebiete, die noch
+/// hochzuladen sind. Nur die Striche, nicht ganz `V`: Darin steckt im Zeitraffer auch, was die Sim
 /// seit dem Stand überall sonst bewegt hat, am Rand des Rechtecks bräche es ab.
 struct Struck {
     raised: wgpu::Texture,
@@ -84,7 +101,7 @@ struct Struck {
     by: Vec<f32>,
     all: Vec<f32>,
     since: Vec<f32>,
-    open: Option<([usize; 2], [usize; 2])>,
+    open: Vec<Rect>,
 }
 
 pub struct Lift {
@@ -169,7 +186,7 @@ impl Lift {
                 by: Vec::new(),
                 all: Vec::new(),
                 since: Vec::new(),
-                open: None,
+                open: Vec::new(),
             },
         })
     }
@@ -208,17 +225,20 @@ impl Lift {
             }
         }
         // Eine Zelle Rand: So weit reicht das Gefälle.
-        let min = stroke.min.map(|v| v.saturating_sub(1));
-        let max = stroke.max.map(|v| (v + 1).min(self.n));
-        s.open = Some(
-            s.open.map_or((min, max), |(a, b)| ([0, 1].map(|c| a[c].min(min[c])), [0, 1].map(|c| b[c].max(max[c])))),
-        );
+        let world = Rect::new([0, 0], [self.n as i32; 2]);
+        stroke.areas().iter().for_each(|r| gather(&mut s.open, r.grown(1).intersect(&world)));
     }
 
-    /// Lädt den Boden unter neuen Strichen hoch. Liefert ihre Zellen (x, z; halboffen).
-    pub fn upload_strokes(&mut self, queue: &wgpu::Queue) -> Option<([usize; 2], [usize; 2])> {
-        let (min, max) = self.struck.open.take()?;
+    /// Lädt den Boden unter neuen Strichen hoch. Liefert ihre Zellen (x, z).
+    pub(crate) fn upload_strokes(&mut self, queue: &wgpu::Queue) -> Vec<Rect> {
+        let open = std::mem::take(&mut self.struck.open);
+        open.iter().for_each(|r| self.upload_struck(queue, r));
+        open
+    }
+
+    fn upload_struck(&self, queue: &wgpu::Queue, area: &Rect) {
         let (n, s) = (self.n, &self.struck);
+        let [min, max] = [area.min, area.max].map(|c| c.map(|v| v as usize));
         let cells = || (min[1]..max[1]).flat_map(move |j| (min[0]..max[0]).map(move |i| j * n + i));
         let steep = 0.5 / self.cell;
         let raised: Vec<[f32; 4]> = cells()
@@ -230,7 +250,7 @@ impl Lift {
             })
             .collect();
         let since: Vec<f32> = cells().map(|k| s.since[k]).collect();
-        let [width, height] = [0, 1].map(|c| (max[c] - min[c]) as u32);
+        let [width, height] = area.size().map(|v| v as u32);
         for (texture, bytes, size) in
             [(&s.raised, bytemuck::cast_slice::<_, u8>(&raised), 16), (&s.stroke, bytemuck::cast_slice(&since), 4)]
         {
@@ -246,7 +266,6 @@ impl Lift {
                 wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
             );
         }
-        Some((min, max))
     }
 
     /// Betten eines Strichs zur Zeit `time`; sie bleiben bis zur Übernahme.

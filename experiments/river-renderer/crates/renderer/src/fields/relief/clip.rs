@@ -45,6 +45,11 @@ impl Rect {
         }
     }
 
+    /// Lohnt es, beide als ein Gebiet zu backen? Das gemeinsame Rechteck ist höchstens doppelt so groß.
+    pub fn near(&self, o: &Rect) -> bool {
+        self.union(o).area() <= 2 * (self.area() + o.area())
+    }
+
     /// Je Seite um `by` größer.
     pub fn grown(&self, by: i32) -> Rect {
         Rect::new(self.min.map(|v| v - by), self.max.map(|v| v + by))
@@ -82,6 +87,21 @@ impl Rect {
         .filter(|r| !r.is_empty())
         .collect()
     }
+}
+
+/// So viele getrennte Gebiete hält eine Liste höchstens.
+const APART: usize = 6;
+
+/// Nimmt `r` in eine Liste getrennter Gebiete auf. Vereint wird, was nah beieinander liegt; ist die
+/// Liste voll, was am wenigsten Fläche dazwischen mitnimmt.
+pub fn gather(list: &mut Vec<Rect>, mut r: Rect) {
+    while let Some(k) = (0..list.len()).min_by_key(|k| list[*k].union(&r).area() - list[*k].area() - r.area()) {
+        if !list[k].near(&r) && list.len() < APART {
+            break;
+        }
+        r = r.union(&list.swap_remove(k));
+    }
+    list.push(r);
 }
 
 /// Was von einer Stufe gerechnet ist. `form` (Verschiebung) reicht `BORDER`
@@ -277,6 +297,21 @@ mod tests {
         assert_eq!(w.with_rim(&Rect::new([20, 30], [40, 50])), Rect::new([20, 30], [40, 50]));
         // Am Rand des Fensters liegt außerhalb der Schattierung nur, was noch auf sie wartet.
         assert_eq!(w.with_rim(&Rect::new([8, 0], [92, 50])), Rect::new([0, 0], [100, 50]));
+    }
+
+    #[test]
+    fn strokes_far_apart_stay_apart() {
+        let dab = |x: i32, z: i32| Rect::new([x, z], [x + 20, z + 20]);
+        let mut list = Vec::new();
+        // Ein Strich schräg über die Karte ist ein Gebiet, einer weit weg ein zweites.
+        (0..10).for_each(|k| gather(&mut list, dab(5 * k, 5 * k)));
+        assert_eq!(list, [Rect::new([0, 0], [65, 65])]);
+        gather(&mut list, dab(600, 600));
+        assert_eq!(list.len(), 2);
+        (0..40).for_each(|k| gather(&mut list, dab(97 * k % 700, 211 * k % 700)));
+        assert!(list.len() <= APART);
+        let kept = |r: Rect| list.iter().any(|l| l.intersect(&r) == r);
+        assert!((0..40).all(|k| kept(dab(97 * k % 700, 211 * k % 700))) && kept(dab(600, 600)));
     }
 
     #[test]
