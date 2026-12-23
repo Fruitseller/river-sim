@@ -456,6 +456,7 @@ impl Game {
             Action::Jump(years) => self.jump(years),
             Action::CancelJump => self.cancel_jump(),
             Action::Leave => {
+                self.end_stroke();
                 self.tasks.leave();
                 self.cancel_jump();
             }
@@ -710,9 +711,14 @@ impl Game {
         }
     }
 
+    /// Nimmt das Gelände Hiebe an? Sonst verfallen sie: auf eine Welt, die gerade getauscht wird, und
+    /// nach „Speichern und beenden“.
+    fn takes_strokes(&self) -> bool {
+        self.tasks.closed().is_none() && !self.tasks.leaving()
+    }
+
     pub fn begin_stroke(&mut self) {
-        // Hiebe auf eine Welt, die gerade getauscht wird, verfallen.
-        if self.shown.is_some() && self.tasks.closed().is_none() && self.stroke.is_none() {
+        if self.shown.is_some() && self.takes_strokes() && self.stroke.is_none() {
             self.stroke = Some(tools::Stroke::new());
             self.waiting.get_or_insert(Pending { begun: Instant::now(), ended: None, height: false, state: None });
             self.source.send(Command::StrokeBegin);
@@ -762,7 +768,7 @@ impl Game {
 
     /// Zeigt das Bild den Pinsel? Wer zuschaut, sieht ihn nur, solange er zielt oder malt.
     fn aiming(&self) -> bool {
-        self.tasks.closed().is_none() && (self.stroke.is_some() || !self.watching || self.moved.elapsed() < AIMING)
+        self.takes_strokes() && (self.stroke.is_some() || !self.watching || self.moved.elapsed() < AIMING)
     }
 
     /// Vergeht gerade Zeit, im Zeitraffer oder im Zeitsprung?
@@ -1335,6 +1341,19 @@ mod tests {
         }
     }
 
+    /// Dieselbe, die dazu ihre Befehle festhält.
+    struct Noted(Fed, Arc<std::sync::Mutex<Vec<Command>>>);
+
+    impl WorldSource for Noted {
+        fn send(&mut self, command: Command) {
+            self.1.lock().unwrap().push(command);
+        }
+
+        fn try_recv(&mut self) -> Option<Packet> {
+            self.0.try_recv()
+        }
+    }
+
     /// Simulation, die nur festhält, welches Tempo sie fahren soll.
     #[derive(Default, Clone)]
     struct Rates(Arc<std::sync::Mutex<Vec<f64>>>);
@@ -1438,6 +1457,55 @@ mod tests {
         // Über der Oberfläche gibt es keinen, auch beim Eingreifen nicht.
         (game.watching, game.covered) = (false, true);
         assert!(game.pointer().is_none());
+        let _ = std::fs::remove_file(log);
+    }
+
+    /// „Speichern und beenden“ mitten im Zeitsprung: Der laufende Strich endet, bis zur Antwort aufs
+    /// Speichern formt nichts mehr, und kein Pinsel verspricht es. Scheitert das Speichern, wirkt der
+    /// nächste Druck wieder, ein verfallener nicht nachträglich.
+    #[test]
+    fn nothing_is_shaped_while_leaving() {
+        if std::env::var_os("RR_GPU_TESTS").is_none() {
+            eprintln!("übersprungen: RR_GPU_TESTS=1 setzen, um GPU-Tests zu fahren");
+            return;
+        }
+        let (mut game, _, log) = playing(island("beenden"), "beenden");
+        let (packets, from) = std::sync::mpsc::channel();
+        let sent = Arc::new(std::sync::Mutex::new(Vec::new()));
+        game.source = Box::new(Noted(Fed(from), sent.clone()));
+        game.saves = std::env::temp_dir().join("riversim-beenden.rsworld");
+        game.cursor = Some(Vec2::new(32.0, 18.0));
+        game.act(Action::Jump(1000.0));
+        game.begin_stroke();
+        assert!(game.stroking() && game.aiming(), "neben dem Zeitsprung lässt sich malen");
+
+        game.act(Action::Leave);
+        assert!(!game.stroking(), "der laufende Strich geht weiter");
+        let press = |game: &mut Game, when: &str| {
+            game.begin_stroke();
+            assert!(!game.stroking() && !game.aiming(), "{when}: das Gelände nimmt noch etwas an");
+        };
+        press(&mut game, "im letzten Stück des Sprungs");
+        assert!(!game.leave());
+        packets.send(Packet::Error(Failed::Jump, "Sprung zu Ende".into())).unwrap();
+        game.receive();
+        press(&mut game, "vor dem Speichern");
+        assert!(!game.leave());
+        press(&mut game, "beim Speichern");
+        packets.send(Packet::Error(Failed::Save, "Platte voll".into())).unwrap();
+        game.receive();
+        assert!(!game.leave());
+
+        // Die Taste ist seit dem letzten Druck unten. Auch das nächste Bild macht daraus keinen Strich.
+        let view = renderer::Offscreen::new(&game.gpu.device, [64, 36]);
+        game.frame(Instant::now(), Duration::ZERO, &view.view, &|_| false);
+        assert!(!game.stroking() && game.aiming(), "bleibt gesperrt oder holt den Druck nach");
+        let mut after: Vec<Command> = sent.lock().unwrap().clone();
+        after.drain(..after.iter().position(|c| *c == Command::StrokeEnd).expect("der Strich endet nicht"));
+        after.retain(|c| !matches!(c, Command::Rate(_) | Command::RequestFull));
+        assert_eq!(after, [Command::StrokeEnd, Command::CancelJump, Command::Save(game.saves.clone())]);
+        game.begin_stroke();
+        assert!(game.stroking(), "der nächste Druck wirkt nicht");
         let _ = std::fs::remove_file(log);
     }
 

@@ -150,6 +150,12 @@ impl Tasks {
         self.leaving = Leaving::Waiting;
     }
 
+    /// „Speichern und beenden“ ist bestätigt und noch nicht gescheitert: Ein Hieb käme jetzt ungewollt
+    /// in den Spielstand. Nicht Teil von [`Tasks::closed`], das hielte auch dieses Speichern auf.
+    pub fn leaving(&self) -> bool {
+        self.leaving != Leaving::No
+    }
+
     /// Das Speichern kam gar nicht erst in Gang.
     pub fn stay(&mut self) {
         self.leaving = Leaving::No;
@@ -234,6 +240,33 @@ mod tests {
         t.begin_save();
         t.lost(Failed::Save);
         assert_eq!((t.exit(), t.exit()), (Exit::Stay, Exit::Stay));
+    }
+
+    /// Das Beenden sperrt von der Bestätigung bis zur Antwort aufs Speichern, nach einem Fehler nicht
+    /// mehr. Sein eigenes Speichern hält es nicht auf.
+    #[test]
+    fn leaving_locks_until_the_save_is_answered() {
+        let mut t = Tasks::default();
+        assert!(!t.leaving());
+        t.begin_jump(0.0, 1000.0);
+        t.leave();
+        t.cancel_jump();
+        assert_eq!(t.exit(), Exit::Stay);
+        assert!(t.leaving() && t.closed().is_none());
+        t.end_jump();
+        assert!(t.leaving() && t.obstacle().is_none(), "steht dem eigenen Speichern im Weg");
+        assert_eq!(t.exit(), Exit::Save);
+        t.begin_save();
+        assert_eq!(t.exit(), Exit::Stay);
+        assert!(t.leaving(), "frei, bevor die Antwort da ist");
+        t.lost(Failed::Save);
+        assert_eq!(t.exit(), Exit::Stay);
+        assert!(!t.leaving(), "bleibt nach einem Fehler gesperrt");
+        // Es kam gar nicht in Gang, etwa ohne Ordner.
+        t.leave();
+        assert_eq!(t.exit(), Exit::Save);
+        t.stay();
+        assert!(!t.leaving());
     }
 
     /// Es zählt das Speichern vom Beenden, nicht ein F5 kurz davor.
