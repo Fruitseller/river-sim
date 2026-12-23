@@ -625,7 +625,11 @@ impl Game {
                         }
                         let shape = heights.clone();
                         s.clock.push(stamp.year, heights);
-                        if let Some(filled) = filled {
+                        // Solange die Anzeigezeit läuft, liegt das Wasser der Simulation in der Zukunft des
+                        // Bilds: Gegen den gezeigten Stand gehalten, spränge es in der ganzen Welt voraus und
+                        // läge auf Boden, den es noch nicht gibt. Den Strich trägt dann allein das Gelände,
+                        // sein Wasser gleitet mit dem Stand herein, der ihn enthält.
+                        if let Some(filled) = filled.filter(|_| !s.clock.rolling(self.running)) {
                             let water = StrokeWater { stamp, heights: shape, filled, fields };
                             water.show(&mut s.renderer, self.time);
                             self.water = Some(water);
@@ -901,5 +905,78 @@ mod tests {
         attach_cut(&mut scene, &cut);
         let got = scene.buffer("cut").unwrap().f32s().unwrap();
         assert!((got[7] - 4.8).abs() < 1e-4 && got.iter().sum::<f32>() == got[7], "{}", got[7]);
+    }
+
+    /// Simulation, deren Pakete der Test selbst schickt.
+    struct Fed(std::sync::mpsc::Receiver<Packet>);
+
+    impl WorldSource for Fed {
+        fn send(&mut self, _: Command) {}
+
+        fn try_recv(&mut self) -> Option<Packet> {
+            self.0.try_recv().ok()
+        }
+    }
+
+    /// Im Zeitraffer ist das Paket am Strichende dem Bild um Hunderte Jahre voraus. Sein Wasser
+    /// gegen den gezeigten Stand gehalten, verschöbe jeden Fluss der Welt und stünde als Lappen auf
+    /// dem gehobenen Land. Erst wenn die Anzeigezeit die Simulation eingeholt hat, zählt es.
+    #[test]
+    fn stroke_water_waits_until_the_picture_has_caught_up() {
+        if std::env::var_os("RR_GPU_TESTS").is_none() {
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("riversim-strichwasser-{}", std::process::id()));
+        scene::synth::write(&dir, 64).unwrap();
+        let scene = scene::Scene::load(&dir).unwrap();
+        std::fs::remove_dir_all(dir).unwrap();
+        let sea = scene.manifest.world.sea_level;
+        let fields = ["sim_receiver", "sim_area"].map(|f| scene.buffer(f).unwrap().clone());
+        let heights = scene.buffer("heights").unwrap().f32s().unwrap();
+        // Ein Strich hebt eine Stelle im Meer.
+        let raised: Vec<f32> = heights.iter().map(|&h| if h < sea { h + 0.5 } else { h }).collect();
+        let after = |state: u64, year: f64| Packet::Fast {
+            stamp: Stamp { world: 1, state, year },
+            trigger: Trigger::Settled,
+            heights: raised.clone().into(),
+            filled: Some(raised.iter().map(|h| h.max(sea)).collect()),
+            fields: fields.to_vec(),
+        };
+
+        const SIZE: [u32; 2] = [64, 36];
+        let format = renderer::Offscreen::FORMAT;
+        let gpu = Arc::new(Gpu::headless().unwrap());
+        let mut switches = renderer::default_switches();
+        for s in ["height_res=256", "channel_res=256", "vegetation=0", "clouds=0"] {
+            switches.set_from_arg(s).unwrap();
+        }
+        let view = renderer::Offscreen::new(&gpu.device, SIZE);
+        let worker = Worker::start(gpu.clone(), switches, renderer::resources::shaders(), format);
+        let (packets, from) = std::sync::mpsc::channel();
+        let log = std::env::temp_dir().join(format!("riversim-strichwasser-{}.log", std::process::id()));
+        let mut game = Game::new(gpu, Box::new(Fed(from)), worker, format, SIZE, 1.0, Journal::open(log.clone()));
+        let stamp = Stamp { world: 1, state: 0, year: 0.0 };
+        packets.send(Packet::Full { stamp, trigger: Trigger::Settled, scene }).unwrap();
+        let end = Instant::now() + Duration::from_secs(60);
+        while !game.ready() {
+            assert!(Instant::now() < end && game.failed.is_none(), "keine Welt: {:?}", game.failed);
+            game.frame(Instant::now(), Duration::ZERO, &view.view);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+
+        game.set_running(true);
+        packets.send(after(1, 400.0)).unwrap();
+        game.receive();
+        assert!(game.rolling() && game.water.is_none(), "Wasser aus der Zukunft liegt im Bild");
+        // Steht die Welt, wirkt derselbe Strich sofort.
+        game.set_running(false);
+        let clock = &mut game.shown.as_mut().unwrap().clock;
+        while clock.rolling(false) {
+            clock.step(0.1, false, 60.0);
+        }
+        packets.send(after(2, 400.0)).unwrap();
+        game.receive();
+        assert!(game.water.is_some(), "in der Pause fehlt das Wasser des Strichs");
+        let _ = std::fs::remove_file(log);
     }
 }
