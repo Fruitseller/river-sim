@@ -53,22 +53,22 @@ impl StillWater {
         // Je Zelle, wie weit ihr Spiegel unter dem der Sim liegt.
         let mut low = vec![0.0f32; n * n];
         let above_sea = |k: usize| input.filled[k] > input.sea + 1e-3;
-        let mut lakes = Vec::new();
+        let (mut lakes, mut in_lake) = (Vec::new(), vec![false; n * n]);
         for area in areas(n, |k| above_sea(k) && input.standing(k) > 0.01) {
             let deep = area.iter().map(|&k| input.standing(k)).fold(0.0, f32::max);
             let sinks = deep * (1.0 - smoothstep(SHALLOW[0], SHALLOW[1], deep));
-            if area.len() >= LAKE_CELLS {
-                area.iter().for_each(|&k| low[k] = sinks);
+            // Liegt ein sinkender See meist in der Aue, tragen ihn die Tümpel, auf vollem Spiegel. Sonst
+            // gehört auch sein Rand zu ihm: Als Tümpel stünde er höher als der See daneben.
+            let in_aue = 2 * area.iter().filter(|&&k| input.floodplain[k]).count() >= area.len();
+            if area.len() >= LAKE_CELLS && deep > SHALLOW[0] && (sinks == 0.0 || !in_aue) {
+                area.iter().for_each(|&k| (low[k], in_lake[k]) = (sinks, true));
                 lakes.extend(area.into_iter().filter(|&k| input.standing(k) - sinks > 0.01));
             }
         }
-        let mut in_lake = vec![false; n * n];
-        lakes.iter().for_each(|&k| in_lake[k] = true);
         let mut ponds =
             areas(n, |k| input.floodplain[k] && !in_lake[k] && above_sea(k) && input.standing(k) > POND_DEPTH);
         ponds.retain(|a| a.len() >= POND_CELLS);
         let ponds = broad(n, &ponds.concat());
-        ponds.iter().for_each(|&k| low[k] = 0.0);
         let field = |seeds: &[usize], reach: f32| {
             let seeds: Vec<_> = seeds.iter().map(|&k| (k, 0.0f32)).collect();
             let (dist, origin) = march(n, &seeds, |_| 1.0, reach);
@@ -318,25 +318,30 @@ mod tests {
         assert_eq!([filled[5 * N + 5], filled[5 * N + 6]], [sea, sea]);
     }
 
+    /// Runde Mulde, in der Wasser `deep` tief steht; `aue` sagt je Spalte, ob sie zur Aue gehört.
+    fn bowl(deep: f32, aue: impl Fn(usize) -> bool) -> Input {
+        let slope = |k: usize| ((k % N) as f32 - 12.0).hypot((k / N) as f32 - 12.0) * 0.012;
+        let h: Vec<f32> = (0..N * N).map(|k| 10.0 + slope(k)).collect();
+        Input {
+            n: N,
+            cell: 0.16,
+            origin: [0.0; 2],
+            sea: -1.0,
+            filled: h.iter().map(|h| h.max(10.0 + deep)).collect(),
+            h,
+            ice: vec![0.0; N * N],
+            floodplain: (0..N * N).map(|k| aue(k % N)).collect(),
+            area: Vec::new(),
+            receiver: Vec::new(),
+            disturb: Vec::new(),
+        }
+    }
+
     /// Wird ein See flacher, schrumpft er zur Wiese, statt auf einmal zu verschwinden.
     #[test]
     fn a_lake_growing_shallow_shrinks_into_a_meadow() {
         let lake = |deep: f32| {
-            let bowl = |k: usize| ((k % N) as f32 - 12.0).hypot((k / N) as f32 - 12.0) * 0.012;
-            let h: Vec<f32> = (0..N * N).map(|k| 10.0 + bowl(k)).collect();
-            let input = Input {
-                n: N,
-                cell: 0.16,
-                origin: [0.0; 2],
-                sea: -1.0,
-                filled: h.iter().map(|h| h.max(10.0 + deep)).collect(),
-                h,
-                ice: vec![0.0; N * N],
-                floodplain: vec![false; N * N],
-                area: Vec::new(),
-                receiver: Vec::new(),
-                disturb: Vec::new(),
-            };
+            let input = bowl(deep, |_| false);
             let still = StillWater::new(&input);
             let level = still.at(&input, [12.0 * 0.16, 12.0 * 0.16]).level;
             (still.lake.0.iter().filter(|d| **d == 0.0).count(), level - 10.0)
@@ -346,6 +351,28 @@ mod tests {
         assert_eq!(steps[30].0, 0, "nasse Wiese");
         for w in steps.windows(2) {
             assert!(w[1].0 <= w[0].0 && w[0].0 - w[1].0 < 40, "auf einmal {} statt {} Zellen", w[1].0, w[0].0);
+        }
+    }
+
+    /// Reicht ein sinkender See in die Aue, steht kein Tümpel höher als er daneben. Liegt er ganz darin,
+    /// bleibt er stehen, wie er ist, als Tümpel.
+    #[test]
+    fn a_sinking_lake_leaves_no_ring_of_ponds() {
+        let levels = |deep: f32, from: usize| {
+            let still = StillWater::new(&bowl(deep, |column| column >= from));
+            let of = |(dist, level): &(Vec<f32>, Vec<f32>)| -> Vec<f32> {
+                dist.iter().zip(level).filter(|(d, _)| **d == 0.0).map(|(_, l)| l - 10.0).collect()
+            };
+            (of(&still.lake), of(&still.pond))
+        };
+        for deep in [0.06, 0.07, 0.08, 0.09, 0.12] {
+            for from in [0, 6, 12, 15, 18] {
+                let (lake, pond) = levels(deep, from);
+                let all = lake.iter().chain(&pond);
+                let (least, most) = all.fold((f32::MAX, f32::MIN), |(a, b), v| (a.min(*v), b.max(*v)));
+                assert!(most - least < 1e-3, "Tiefe {deep}, Aue ab {from}: Spiegel {least} bis {most}");
+            }
+            assert!(levels(deep, 0).1.len() + levels(deep, 0).0.len() > 40, "in der Aue bleibt das Wasser stehen");
         }
     }
 
