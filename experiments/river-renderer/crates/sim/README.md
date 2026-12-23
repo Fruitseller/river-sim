@@ -21,7 +21,8 @@ Zeitraffers. `water`, `protect` und `forest` hängen an der Vorgeschichte der Fr
 ## Strichende: Höhe, Seespiegel und Fließweg
 
 Nach `Command::StrokeEnd` rechnet der Thread den Abfluss neu und schickt sofort, vor jedem
-vollen Paket:
+vollen Paket (im laufenden Zeitraffer ohne Abfluss, `filled` und `fields`: Der nächste Schritt
+rechnet ihn, und das Bild liegt ohnehin Hunderte Jahre zurück):
 
 ```rust
 Packet::Fast { stamp, trigger: Trigger::Settled, heights, filled: Some(filled), fields }
@@ -143,6 +144,9 @@ Mit Absicht, der Rest der Regeln folgt Godot:
   galten der alten Welt und verfallen.
 - Der Zeitraffer ruht, solange ein Sprung läuft.
 - Im Strich kommt der Abfluss erst am Ende nach, nicht alle 150 ms.
+- Der Zeitraffer läuft im Strich weiter; Godot hält ihn an. Hier liegt das Bild gut zwei
+  Umläufe hinter der Simulation. Ruhte sie im Strich, zehrte er diesen Vorlauf auf, und das
+  Bild stünde. Hiebe wirken vor dem nächsten Schritt. Ein Sprung ruht im Strich weiterhin.
 - Holt niemand Pakete ab (verdecktes Fenster), steht die Zeit nach 16 Paketen. Befehle,
   auch `Save`, wirken weiter.
 - `Packet::Full` trägt das Wasserfeld des Stands unvermischt. Godot blendet es im

@@ -257,14 +257,24 @@ impl<B: Backend> Engine<B> {
 
     /// Wie lange höchstens auf Befehle zu warten ist; `None` = bis einer kommt.
     fn idle(&self) -> Option<Duration> {
-        let next =
-            if self.unsent || (self.want_full && !self.stroking) { Some(Duration::ZERO) } else { self.step_in() };
+        let next = if self.unsent || (self.want_full && !self.held()) { Some(Duration::ZERO) } else { self.step_in() };
         if self.outbox.is_full() { next.map(|wait| wait.max(FULL_POLL)) } else { next }
+    }
+
+    /// Läuft der Zeitraffer? Ein Sprung geht ihm vor.
+    fn lapsing(&self) -> bool {
+        self.rate > 0.0 && self.jump <= 0.0
+    }
+
+    /// Hält ein Strich die Welt an? Den Zeitraffer nicht: Er liefe sonst bei jedem Strich auf
+    /// das Ende seines Vorlaufs zu, und das Bild bliebe stehen.
+    fn held(&self) -> bool {
+        self.stroking && !self.lapsing()
     }
 
     /// Bis zum nächsten Schritt; `None` = es läuft keine Zeit.
     fn step_in(&self) -> Option<Duration> {
-        if self.stroking {
+        if self.held() {
             None
         } else if self.jump > 0.0 {
             Some(Duration::ZERO)
@@ -276,7 +286,9 @@ impl<B: Backend> Engine<B> {
     }
 
     fn work(&mut self) -> Sent {
-        if self.stroking || self.outbox.is_full() {
+        // Hiebe gehen erst für sich hinaus (`Trigger::Stroke`), auch wenn der Ausgang eben noch
+        // voll war und jetzt nicht mehr.
+        if self.held() || self.unsent || self.outbox.is_full() {
             return Ok(());
         }
         let due = self.step_in() == Some(Duration::ZERO);
@@ -327,7 +339,10 @@ impl<B: Backend> Engine<B> {
             Command::Dab(_) => {}
             Command::StrokeEnd if self.stroking => {
                 self.stroking = false;
-                self.rest();
+                if self.lapsing() {
+                    // Der nächste Schritt rechnet den Abfluss ohnehin, höchstens einen Takt später.
+                    return self.changed(Trigger::Settled);
+                }
                 self.fresh_flow()?;
                 let water = if self.stale { Ok(Water::default()) } else { self.backend.water() };
                 let water = self.check(water)?.unwrap_or_default();
@@ -359,6 +374,9 @@ impl<B: Backend> Engine<B> {
             Command::CancelJump => {
                 if std::mem::take(&mut self.jump) > 0.0 {
                     self.rest();
+                    if self.unsent {
+                        self.changed(Trigger::Stroke)?;
+                    }
                     self.changed(Trigger::Settled)?;
                 }
             }
@@ -424,7 +442,7 @@ impl<B: Backend> Engine<B> {
         self.since = now;
     }
 
-    /// Der Zeitraffer holt Pausen, Striche und Sprünge nicht nach.
+    /// Der Zeitraffer holt Pausen und Sprünge nicht nach.
     fn rest(&mut self) {
         let now = Instant::now();
         (self.due, self.since, self.tick) = (0.0, now, now);

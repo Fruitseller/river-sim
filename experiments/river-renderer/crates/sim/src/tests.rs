@@ -197,7 +197,7 @@ fn requests_for_full_packets_collapse() {
 }
 
 #[test]
-fn timelapse_ticks_and_rests_during_a_stroke() {
+fn timelapse_ticks_and_does_not_catch_up_on_pauses() {
     let (mut worker, log, gate) = start(Duration::ZERO);
     worker.send(Command::Rate(100.0));
     // Mehr Jahre, als seither vergangen sind, darf kein Schritt rechnen.
@@ -207,17 +207,20 @@ fn timelapse_ticks_and_rests_during_a_stroke() {
     next(&mut worker);
     let Packet::Fast { stamp, trigger: Trigger::Timelapse, .. } = next(&mut worker) else { panic!() };
     assert!((24.0..=most(start)).contains(&stamp.year), "ein Takt ergab {} Jahre", stamp.year);
-    worker.send(Command::StrokeBegin);
+    worker.send(Command::Rate(0.0));
     std::thread::sleep(Duration::from_millis(100));
-    while worker.try_recv().is_some() {}
+    let mut last = stamp.year;
+    let year = |p| if let Packet::Fast { stamp, .. } = p { stamp.year } else { panic!() };
+    while let Some(p) = worker.try_recv() {
+        last = year(p);
+    }
     let before = steps(&log);
     quiet(&mut worker);
     assert_eq!(steps(&log), before);
     let end = Instant::now();
-    worker.send(Command::StrokeEnd);
-    let year = |p| if let Packet::Fast { stamp, .. } = p { stamp.year } else { panic!() };
-    let (settled, after) = (year(next(&mut worker)), year(next(&mut worker)));
-    assert!(after > settled && after - settled <= most(end), "die Strichzeit wurde nachgeholt: {settled} → {after}");
+    worker.send(Command::Rate(100.0));
+    let after = year(next(&mut worker));
+    assert!(after > last && after - last <= most(end), "die Pause wurde nachgeholt: {last} → {after}");
     // Deckel je Schritt.
     worker.send(Command::Rate(1e6));
     let (a, b) = (year(next(&mut worker)), year(next(&mut worker)));
@@ -226,6 +229,142 @@ fn timelapse_ticks_and_rests_during_a_stroke() {
     std::thread::sleep(Duration::from_millis(100));
     while worker.try_recv().is_some() {}
     quiet(&mut worker);
+}
+
+/// Malen im Zeitraffer: Die Jahre laufen im gewählten Tempo weiter, jeder Hieb wirkt vor dem
+/// nächsten Schritt, volle Pakete kommen auch im Strich, und sein Ende kostet keinen Takt.
+#[test]
+fn the_timelapse_flows_through_a_stroke() {
+    let (mut worker, log, gate) = start(Duration::from_millis(20));
+    worker.send(Command::Rate(60.0));
+    drop(gate);
+    next(&mut worker);
+    worker.send(Command::StrokeBegin);
+    let begun = Instant::now();
+    let (mut dabs, mut years, mut strokes, mut fulls) = (0, Vec::new(), 0, 0);
+    while begun.elapsed() < Duration::from_millis(2100) {
+        worker.send(Command::Dab(DAB));
+        dabs += 1;
+        if dabs == 30 {
+            worker.send(Command::RequestFull);
+        }
+        std::thread::sleep(Duration::from_millis(16));
+        while let Some(packet) = worker.try_recv() {
+            match packet {
+                Packet::Fast { stamp, trigger: Trigger::Timelapse, .. } => years.push(stamp.year),
+                Packet::Fast { trigger: Trigger::Stroke, filled: None, .. } => strokes += 1,
+                Packet::Full { .. } => fulls += 1,
+                other => panic!("{}", short(&other)),
+            }
+        }
+    }
+    assert!((7..=9).contains(&years.len()) && fulls == 1 && strokes > 50, "{years:?}, {fulls} voll, {strokes} Hiebe");
+    // Kein Takt fehlt und keiner holt nach.
+    assert!(years.windows(2).all(|w| (12.0..19.0).contains(&(w[1] - w[0]))), "{years:?}");
+    worker.send(Command::StrokeEnd);
+    let settled = loop {
+        if let Packet::Fast { stamp, trigger: Trigger::Settled, heights, filled, .. } = next(&mut worker) {
+            assert_eq!((heights[0], filled), (dabs as f32, None));
+            break stamp.year;
+        }
+    };
+    let Packet::Fast { stamp, trigger: Trigger::Timelapse, .. } = next(&mut worker) else { panic!("kein Takt") };
+    assert!(stamp.year - settled < 19.0, "{settled} → {}", stamp.year);
+    // Den Abfluss rechnet nur das volle Paket neu, sonst der Schritt.
+    assert!(log.lock().unwrap().iter().filter(|l| *l == "flow").count() <= 1);
+
+    // In der Pause hält der Strich die Welt an wie zuvor.
+    worker.send(Command::StrokeBegin);
+    worker.send(Command::Rate(0.0));
+    worker.send(Command::Dab(DAB));
+    std::thread::sleep(Duration::from_millis(100));
+    while worker.try_recv().is_some() {}
+    worker.send(Command::RequestFull);
+    quiet(&mut worker);
+    worker.send(Command::StrokeEnd);
+    assert!(matches!(next(&mut worker), Packet::Fast { trigger: Trigger::Settled, filled: Some(_), .. }));
+    assert!(matches!(next(&mut worker), Packet::Full { .. }));
+}
+
+/// Der Unterschied eines `Stroke`-Pakets zum vorigen ist reine Handarbeit, der eines Schritts
+/// enthält keine: Daraus liest das Spiel, wo Fels freiliegt.
+#[test]
+fn a_packet_holds_either_dabs_or_years() {
+    let (mut worker, _, gate) = start(Duration::from_millis(3));
+    worker.send(Command::Rate(60.0));
+    drop(gate);
+    next(&mut worker);
+    worker.send(Command::StrokeBegin);
+    let (mut before, mut seen) = ((0.0, 0.0), (0, 0));
+    let begun = Instant::now();
+    while begun.elapsed() < Duration::from_millis(1500) {
+        worker.send(Command::Dab(DAB));
+        worker.send(Command::RequestFull);
+        // Ab und zu holt das Spiel lange nichts ab.
+        std::thread::sleep(Duration::from_millis(if seen.0 % 40 == 39 { 300 } else { 4 }));
+        while let Some(packet) = worker.try_recv() {
+            let (stamp, height, dabs) = match &packet {
+                Packet::Fast { stamp, trigger, heights, .. } => (stamp, heights[0], *trigger == Trigger::Stroke),
+                Packet::Full { stamp, scene, .. } => {
+                    (stamp, scene.buffer("heights").unwrap().f32s().unwrap()[0], false)
+                }
+                other => panic!("{}", short(other)),
+            };
+            let now = (stamp.year, height);
+            assert!(
+                if dabs { now.0 == before.0 } else { now.1 == before.1 },
+                "{}: {before:?} → {now:?}",
+                short(&packet)
+            );
+            seen = (seen.0 + dabs as u32, seen.1 + !dabs as u32);
+            before = now;
+        }
+    }
+    assert!(seen.0 > 20 && seen.1 > 4, "{seen:?}");
+}
+
+/// Dasselbe, wenn das Spiel genau zwischen den Hieben und dem Schritt Platz schafft.
+#[test]
+fn dabs_leave_before_the_step_when_the_outbox_clears() {
+    let (packets, out) = mpsc::channel();
+    let waiting = Arc::new(AtomicUsize::new(OUTBOX));
+    let log = Log::default();
+    let fake = Fake { log: log.clone(), year: 0.0, height: 0.0, step_time: Duration::ZERO };
+    let mut engine = Engine::new(fake, Outbox { packets, waiting: waiting.clone() });
+    for command in [Command::Rate(60.0), Command::StrokeBegin, Command::Dab(DAB), Command::RequestFull] {
+        assert!(engine.apply(command).is_ok());
+    }
+    engine.tick = Instant::now().checked_sub(TICK).unwrap();
+    assert!(engine.flush_dabs().is_ok());
+    waiting.store(0, Ordering::Relaxed);
+    assert!(engine.work().is_ok() && out.try_recv().is_err() && steps(&log) == 0);
+    for _ in 0..2 {
+        assert!(engine.flush_dabs().is_ok() && engine.work().is_ok());
+    }
+    let sent: Vec<String> = out.try_iter().map(|r| short(&r.packet)).collect();
+    assert!(sent[0] == "fast Stroke 0" && sent.len() == 3, "{sent:?}");
+
+    // Auch der Abbruch eines Sprungs mitten im Strich nimmt keine Hiebe mit.
+    for command in [Command::Jump(4000.0), Command::Dab(DAB), Command::CancelJump] {
+        assert!(engine.apply(command).is_ok());
+    }
+    let sent: Vec<bool> = out.try_iter().map(|r| short(&r.packet).starts_with("fast Stroke")).collect();
+    assert_eq!(sent, [true, false]);
+}
+
+/// Ein Sprung ruht im Strich, auch wenn darunter der Zeitraffer läuft.
+#[test]
+fn a_jump_waits_for_the_end_of_a_stroke() {
+    let (mut worker, log, gate) = start(Duration::from_millis(5));
+    for command in [Command::Rate(60.0), Command::StrokeBegin, Command::Jump(4000.0)] {
+        worker.send(command);
+    }
+    drop(gate);
+    next(&mut worker);
+    quiet(&mut worker);
+    assert_eq!(steps(&log), 0);
+    worker.send(Command::StrokeEnd);
+    assert_eq!(take(&mut worker, 3), ["fast Settled 0", "fast JumpChunk 2000", "fast Settled 4000"]);
 }
 
 #[test]

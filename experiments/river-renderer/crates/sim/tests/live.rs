@@ -166,6 +166,121 @@ fn the_end_of_a_stroke_carries_the_new_water_level() {
     assert!(filled[lake] < old_filled[lake] - 0.5 * depth(lake), "{} → {}", old_filled[lake], filled[lake]);
 }
 
+/// Land um den höchsten Punkt, der nicht am Rand liegt und kein Eis trägt: Platz der Zelle
+/// und ihr Ort in Welteinheiten.
+fn dry_ground(scene: &scene::Scene) -> (usize, f32, f32) {
+    let w = &scene.manifest.world;
+    let field = |name: &str| scene.buffers[name].f32s().unwrap();
+    let (h, ice) = (field("heights"), field("sim_ice"));
+    let inside = |k: &usize| (12..w.n - 12).contains(&(k % w.n)) && (12..w.n - 12).contains(&(k / w.n));
+    let free = |k: &usize| ice.get(*k).is_none_or(|i| *i <= 0.0);
+    let k = (0..h.len()).filter(inside).filter(free).max_by(|a, b| h[*a].total_cmp(&h[*b])).unwrap();
+    (k, w.grid_origin[0] + (k % w.n) as f32 * w.cell, w.grid_origin[1] + (k / w.n) as f32 * w.cell)
+}
+
+/// Alle sechs Werkzeuge ändern über Befehl, Thread, Brücke und `BrushTool` das echte Gelände so,
+/// wie sie heißen, und nur dort, wo der Pinsel war.
+#[test]
+fn every_tool_shapes_the_real_world() {
+    let mut live = small();
+    let scene = full(&mut live).1;
+    let w = &scene.manifest.world;
+    let (peak, x, z) = dry_ground(&scene);
+    let mut before = scene.buffers["heights"].f32s().unwrap().to_vec();
+    let radius = 6.0 * w.cell;
+    let off = |k: usize| {
+        let d = |a: usize, b: usize| a as f32 - b as f32;
+        d(k % w.n, peak % w.n).hypot(d(k / w.n, peak / w.n))
+    };
+    // Rauheit: mittlere Abweichung vom Mittel der vier Nachbarn, im Kern des Pinsels.
+    let rough = |h: &[f32]| {
+        let core: Vec<usize> = (0..h.len()).filter(|k| off(*k) < 4.0).collect();
+        let bend = |k: &usize| (h[*k] - 0.25 * (h[k - 1] + h[k + 1] + h[k - w.n] + h[k + w.n])).abs();
+        core.iter().map(bend).sum::<f32>() / core.len() as f32
+    };
+    let target = before[peak] - 0.03;
+    for tool in [Tool::Raise, Tool::Lower, Tool::Roughen, Tool::Smooth, Tool::Flatten, Tool::Pickaxe] {
+        live.send(Command::StrokeBegin);
+        for _ in 0..if tool == Tool::Pickaxe { 1 } else { 12 } {
+            live.send(Command::Dab(Dab { tool, x, z, radius, strength: 1.5, target }));
+        }
+        live.send(Command::StrokeEnd);
+        let after = loop {
+            if let Packet::Fast { trigger: Trigger::Settled, heights, .. } = next(&mut live) {
+                break heights;
+            }
+        };
+        let change = after[peak] - before[peak];
+        let far = (0..after.len()).filter(|k| off(*k) > 6.01).all(|k| after[k] == before[k]);
+        assert!(far, "{tool:?} wirkt neben dem Pinsel");
+        let ok = match tool {
+            Tool::Raise => (change - 12.0 * 0.009).abs() < 1e-3,
+            Tool::Lower => (change + 12.0 * 0.009).abs() < 1e-3,
+            Tool::Roughen => rough(&after) > rough(&before),
+            Tool::Smooth => rough(&after) < 0.7 * rough(&before),
+            Tool::Flatten => (after[peak] - target).abs() < 0.05 * (before[peak] - target).abs(),
+            // Schmal, gleich wie groß der Radius ist.
+            Tool::Pickaxe => {
+                let narrow = (0..after.len()).filter(|k| off(*k) > 3.01).all(|k| after[k] == before[k]);
+                (change + 0.03).abs() < 1e-3 && narrow
+            }
+        };
+        assert!(ok, "{tool:?}: {change:+.4}, Rauheit {:.5} → {:.5}", rough(&before), rough(&after));
+        before = after.to_vec();
+    }
+}
+
+/// Malen im laufenden Zeitraffer der echten Simulation: Die Jahre laufen im Tempo weiter, kein
+/// Stand springt zurück, und was der Pinsel hebt, ist gleich im nächsten Paket.
+#[test]
+fn the_real_timelapse_flows_through_a_stroke() {
+    let mut live = small();
+    let scene = full(&mut live).1;
+    let (peak, x, z) = dry_ground(&scene);
+    let radius = 6.0 * scene.manifest.world.cell;
+    let start = scene.buffers["heights"].f32s().unwrap()[peak];
+    for rate in [30.0, 60.0] {
+        live.send(Command::Rate(rate));
+        let mut last = loop {
+            if let Packet::Fast { stamp, trigger: Trigger::Timelapse, heights, .. } = next(&mut live) {
+                break (stamp, heights[peak]);
+            }
+        };
+        let (first, begun) = (last, Instant::now());
+        let (mut ticks, mut hits) = (0, 0);
+        live.send(Command::StrokeBegin);
+        while begun.elapsed() < Duration::from_secs(3) {
+            live.send(Command::Dab(Dab { tool: Tool::Raise, x, z, radius, strength: 0.2, target: 0.0 }));
+            std::thread::sleep(Duration::from_millis(16));
+            while let Some(packet) = live.try_recv() {
+                let Packet::Fast { stamp, trigger, heights, .. } = packet else { panic!("{packet:?}") };
+                assert!(stamp.year >= last.0.year && stamp.state > last.0.state, "Rücksprung bei {rate}");
+                match trigger {
+                    Trigger::Timelapse => ticks += 1,
+                    Trigger::Stroke => {
+                        hits += 1;
+                        assert!(heights[peak] > last.1, "der Hieb fehlt im Paket");
+                    }
+                    other => panic!("{other:?}"),
+                }
+                last = (stamp, heights[peak]);
+            }
+        }
+        live.send(Command::StrokeEnd);
+        let years = last.0.year - first.0.year;
+        assert!((0.75..1.1).contains(&(years / (3.0 * rate))), "{years} Jahre in 3 s bei {rate}");
+        assert!(ticks >= 9 && hits >= 9, "{ticks} Schritte, {hits} Hiebe");
+        assert!(last.1 > first.1 + 0.05, "{} → {}", first.1, last.1);
+    }
+    assert!(live_height(&mut live, peak) > start + 0.1);
+}
+
+fn live_height(live: &mut LiveWorld, cell: usize) -> f32 {
+    live.send(Command::Rate(0.0));
+    live.send(Command::RequestFull);
+    full(live).1.buffers["heights"].f32s().unwrap()[cell]
+}
+
 /// Laden bringt die Welt samt Seed und Jahr zurück; ein anderes Gitter wird abgelehnt.
 #[test]
 fn loading_makes_a_new_world_or_an_error() {

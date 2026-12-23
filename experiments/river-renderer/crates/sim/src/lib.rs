@@ -34,17 +34,20 @@ pub enum Command {
     /// Jahre je Sekunde, 0 = Pause. Takt (0,25 s) und Deckel (240 J. je Schritt)
     /// liegen im Sim-Thread.
     Rate(f64),
-    /// Ab hier ruhen Zeitraffer, Sprung und volle Pakete, bis
-    /// [`Command::StrokeEnd`]: der Thread rechnet nur Hiebe, die Höhe fließt.
+    /// Beginn eines Strichs. In der Pause und im Sprung ruht bis [`Command::StrokeEnd`]
+    /// alles andere, auch volle Pakete: der Thread rechnet nur Hiebe, die Höhe fließt. Der
+    /// Zeitraffer läuft weiter. Wartende Hiebe wirken vor seinem nächsten Schritt und gehen davor
+    /// als eigenes `Fast` hinaus, s. [`Trigger::Stroke`].
     StrokeBegin,
     /// Wirkt nur innerhalb eines Strichs. Neu und Laden beenden ihn: Hiebe, die
     /// noch der alten Welt galten, verfallen. Wartende Hiebe geben EIN `Fast`.
     Dab(Dab),
     /// Abfluss neu (im Strich bleibt er alt), danach ein `Fast` mit [`Trigger::Settled`]
-    /// samt neuem Seespiegel und Fließweg.
+    /// samt neuem Seespiegel und Fließweg. Im Zeitraffer ohne beide: dort rechnet sie der
+    /// nächste Schritt.
     StrokeEnd,
-    /// Mehrere offene Anforderungen fallen zu EINER zusammen. Im Strich wartet sie
-    /// auf dessen Ende.
+    /// Mehrere offene Anforderungen fallen zu EINER zusammen. Hält ein Strich die Welt an,
+    /// wartet sie auf dessen Ende.
     RequestFull,
     /// Neue Welt. Der Zeitraffer läuft in seinem Tempo weiter, ein Sprung endet
     /// (Godot führte ihn auf der neuen Insel fort). Seed: [`next_seed`].
@@ -110,9 +113,12 @@ pub struct Stamp {
 /// Was den Stand ausgelöst hat, Werte wie `SimRender.FrameTrigger`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Trigger {
+    /// Ende von Strich, Sprung oder Abbruch. Nach einem Strich enthält es seine letzten Hiebe.
     Settled = 0,
     JumpChunk = 1,
     Timelapse = 2,
+    /// Nur Hiebe, keine Jahre. Umgekehrt trägt kein Schritt und kein volles Paket Hiebe, die nicht
+    /// schon in einem `Fast` davor steckten: Der Unterschied zum vorigen Paket ist Handarbeit.
     Stroke = 3,
 }
 
@@ -122,7 +128,7 @@ pub enum Trigger {
 pub enum Packet {
     /// Je Takt und je Pinsel-Nachzug. n×n, row-major, Sim-Höhe. `filled` ist der
     /// Seespiegel desselben Stands, bitgleich dem Feld `filled` im `Full`. Es kommt nur
-    /// mit dem `Fast` auf [`Command::StrokeEnd`], sonst `None`. Ebenso `fields`, sonst
+    /// mit dem `Fast` auf [`Command::StrokeEnd`] außerhalb des Zeitraffers, sonst `None`. Ebenso `fields`, sonst
     /// leer: weitere Felder des Stands, dieselben Puffer wie im `Full` (`sim_receiver`,
     /// `sim_area`; Liste: `STROKE_FIELDS` in `bridge.rs`).
     Fast { stamp: Stamp, trigger: Trigger, heights: Arc<[f32]>, filled: Option<Arc<[f32]>>, fields: Vec<scene::Buffer> },
