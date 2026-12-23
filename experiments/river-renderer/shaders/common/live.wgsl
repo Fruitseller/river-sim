@@ -121,8 +121,11 @@ fn front_on_ground(xz: vec2<f32>, past_height: texture_2d<f32>) -> Front {
     let ground = own + lift_at(xz).x;
     let old = textureSampleLevel(past_height, samp_linear, sim_uv(xz), 0.0).r;
     let coastal = may_flood(own, now) && may_flood(old, past.x);
-    let flood = mix(flooded(old, ground), flooded(own, ground), settle_at(xz).x);
-    f = at_sea_level(f, ground, flood, coastal, lift_sim(xz).x < 0.0);
+    let s = settle_at(xz).x;
+    let flood = mix(flooded(old, ground), flooded(own, ground), s);
+    // Ein Strich steckt nach der Übernahme im neuen Boden, nicht mehr in `V`: Gesenkt ist, was
+    // unter dem liegt, was beide Stände ohne ihre Verschiebung zeigten.
+    f = at_sea_level(f, ground, flood, coastal, ground < mix(old, own, s) - 0.01);
     if (f.fills + f.drains > 0.0 || abs(f.level - sea) < 1e-3) {
         return f;
     }
