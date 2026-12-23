@@ -59,7 +59,8 @@ pub struct FrameUniforms {
     /// Hochskalierung (log2 `render_scale`, sonst 0), w 1 = Vorbild
     /// gültig, 2 = gültig, zeigt aber einen anderen Weltstand.
     pub jitter: Vec4,
-    /// rgb Umgebungslicht (Farbe × Energie aus `light.ambient`), w frei.
+    /// rgb Umgebungslicht (Farbe × Energie aus `light.ambient`), w 1 = Striche seit der Übernahme
+    /// (`fields::lift`), sonst 0.
     pub ambient: Vec4,
     /// Weltabdeckung aller Sim-Raster-Felder und von `height`: xy Ecke (xz), z 1/Kante, w Kante.
     pub field_rect: Vec4,

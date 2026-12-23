@@ -2547,7 +2547,12 @@ fn the_rim_of_a_stroke_tilts_with_its_height() {
     let points: Vec<_> =
         (0..n * 20).map(|k| [rect.x + (k as f32 + 0.5) * step, rect.y + 0.4 * rect.w, 0.0, 0.0]).collect();
     let settle = glam::Vec4::new(0.3, 0.3, 1.0, 0.0);
-    let uniforms = renderer::frame::FrameUniforms { field_rect: rect, settle, ..bytemuck::Zeroable::zeroed() };
+    let uniforms = renderer::frame::FrameUniforms {
+        field_rect: rect,
+        settle,
+        ambient: glam::Vec4::W,
+        ..bytemuck::Zeroable::zeroed()
+    };
     let seen = run_points_in(&t, SETTLE_PROBE, &points, uniforms);
     let (mut most, mut off) = (0.0f32, 0.0f32);
     // Über dieselbe Strecke gemessen wie im Shader: eine Zelle nach beiden Seiten.

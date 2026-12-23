@@ -31,7 +31,7 @@ fn gliding() -> bool {
 
 // Anteil, mit dem unter dem Pinsel sofort der eigene Stand gilt: Den Fels des neuen Bodens backt nur er.
 fn struck_at(xz: vec2<f32>) -> f32 {
-    if (frame.settle.z <= 0.0) {
+    if (frame.ambient.w == 0.0) {
         return 0.0;
     }
     return smoothstep(0.05, 0.60, textureSampleLevel(stroke_field, samp_linear, sim_uv(xz), 0.0).r);

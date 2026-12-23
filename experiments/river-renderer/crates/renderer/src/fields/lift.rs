@@ -101,6 +101,8 @@ struct Struck {
     by: Vec<f32>,
     all: Vec<f32>,
     since: Vec<f32>,
+    /// Steht in `since` etwas?
+    fresh: bool,
     open: Vec<Rect>,
 }
 
@@ -186,6 +188,7 @@ impl Lift {
                 by: Vec::new(),
                 all: Vec::new(),
                 since: Vec::new(),
+                fresh: false,
                 open: Vec::new(),
             },
         })
@@ -207,6 +210,11 @@ impl Lift {
         self.now.copy_from_slice(now);
     }
 
+    /// Gab es seit der Übernahme dieses Stands einen Strich? Sonst liest kein Shader `stroke`.
+    pub fn struck_since(&self) -> bool {
+        self.struck.fresh
+    }
+
     /// Merkt einen Strich vor, den `set_heights` schon kennt. `inherited`: Er war schon vor der
     /// Übernahme dieses Stands zu sehen, fehlt ihm aber.
     pub fn strike(&mut self, stroke: &Stroke, inherited: bool) {
@@ -214,6 +222,7 @@ impl Lift {
         s.by.resize(self.n * self.n, 0.0);
         s.all.resize(self.n * self.n, 0.0);
         s.since.resize(self.n * self.n, 0.0);
+        s.fresh |= !inherited;
         let cells = (stroke.min[1]..stroke.max[1]).flat_map(|j| (stroke.min[0]..stroke.max[0]).map(move |i| (i, j)));
         for ((i, j), by) in cells.zip(&stroke.by) {
             let k = j * self.n + i;

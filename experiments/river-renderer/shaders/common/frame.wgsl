@@ -20,7 +20,7 @@ struct Frame {
     grid: vec4<f32>,         // origin.x, origin.z, world_size, Meeresspiegel Welt-Y
     view_proj_stable: mat4x4<f32>, // ohne Jitter
     jitter: vec4<f32>,       // xy Pixel (rechts, unten), z Mip-Versatz, w Vorbild gültig
-    ambient: vec4<f32>,      // rgb Umgebungslicht
+    ambient: vec4<f32>,      // rgb Umgebungslicht, w 1 = Striche seit der Übernahme (common/lift.wgsl)
     field_rect: vec4<f32>,   // Sim-Raster-Felder: Ecke xz, 1/Kante, Kante (s. surface.wgsl)
     settle: vec4<f32>,       // Übergang vom vorigen Stand: x jetzt, y im Vorbild (0 alt … 1 keiner), z größtes |V|, w Wasser unterwegs (common/live.wgsl)
 }
