@@ -125,8 +125,10 @@ pub enum Trigger {
 /// Was mit einem [`Packet::Error`] endet. Alles andere läuft weiter.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Failed {
-    /// Nur ein Hieb, ein Abfluss, ein Paket oder ein unsinniger Befehl fiel aus.
+    /// Nur ein Hieb, ein Abfluss, ein `Fast` oder ein unsinniger Befehl fiel aus.
     Part,
+    /// Ein volles Paket. Wer es noch braucht, fordert es neu an.
+    Full,
     /// Ein Schritt: Zeitraffer und Sprung stehen.
     Step,
     /// Neu oder Laden, die alte Welt bleibt.

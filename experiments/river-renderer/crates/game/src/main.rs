@@ -18,6 +18,7 @@ mod refill;
 mod saves;
 mod script;
 mod takeover;
+mod tasks;
 mod tick;
 mod tools;
 mod ui;

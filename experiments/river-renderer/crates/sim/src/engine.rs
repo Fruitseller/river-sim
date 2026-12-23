@@ -295,7 +295,7 @@ impl<B: Backend> Engine<B> {
         if self.want_full && !(due && self.full_last) {
             (self.want_full, self.full_last) = (false, true);
             self.fresh_flow()?;
-            return self.send_full(Failed::Part);
+            return self.send_full().map(|_| ());
         }
         if !due {
             return Ok(());
@@ -393,7 +393,11 @@ impl<B: Backend> Engine<B> {
         self.jump = 0.0;
         self.rest();
         (self.stroking, self.unsent, self.stale) = (false, false, false);
-        self.send_full(Failed::World)
+        if self.send_full()? {
+            return Ok(());
+        }
+        // Die alte Welt ist weg: Das Spiel erfährt von der neuen und fordert ihren Stand an.
+        self.changed(Trigger::Settled)
     }
 
     fn save(&mut self, path: PathBuf) -> Sent {
@@ -471,13 +475,11 @@ impl<B: Backend> Engine<B> {
         }
     }
 
-    /// `what` endet, wenn es scheitert.
-    fn send_full(&mut self, what: Failed) -> Sent {
+    /// `false`: gescheitert und gemeldet.
+    fn send_full(&mut self) -> std::result::Result<bool, Gone> {
         let scene = self.backend.scene();
-        match self.check(what, scene)? {
-            Some(scene) => self.send(Packet::Full { stamp: self.stamp(), trigger: self.last, scene }),
-            None => Ok(()),
-        }
+        let Some(scene) = self.check(Failed::Full, scene)? else { return Ok(false) };
+        self.send(Packet::Full { stamp: self.stamp(), trigger: self.last, scene }).map(|()| true)
     }
 
     /// Fehler gehen als Paket hinaus, die Welt läuft weiter.

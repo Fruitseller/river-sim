@@ -12,12 +12,17 @@ type Log = Arc<Mutex<Vec<String>>>;
 /// Darüber scheitert jeder Schritt.
 const LAST_YEAR: f64 = 1e6;
 
+/// Seed einer Welt, deren erstes volles Paket scheitert.
+const BLIND_SEED: u32 = 13;
+
 /// Schreibt jeden Aufruf mit. Die Höhe zählt die Hiebe.
+#[derive(Default)]
 struct Fake {
     log: Log,
     year: f64,
     height: f32,
     step_time: Duration,
+    blind: bool,
 }
 
 impl Fake {
@@ -29,7 +34,7 @@ impl Fake {
 impl Backend for Fake {
     fn generate(&mut self, seed: u32) -> Result<()> {
         self.note(format!("generate {seed}"));
-        (self.year, self.height) = (0.0, 0.0);
+        (self.year, self.height, self.blind) = (0.0, 0.0, seed == BLIND_SEED);
         Ok(())
     }
     fn load(&mut self, path: &Path) -> Result<()> {
@@ -72,6 +77,9 @@ impl Backend for Fake {
     }
     fn scene(&mut self) -> Result<Scene> {
         self.note("scene");
+        if std::mem::take(&mut self.blind) {
+            return Err("Paket".into());
+        }
         let world = World {
             seed: 0,
             year: self.year,
@@ -105,7 +113,7 @@ const DAB: Dab = Dab { tool: Tool::Raise, x: 0.0, z: 0.0, radius: 1.0, strength:
 fn start(step_time: Duration) -> (Worker, Log, Sender<()>) {
     let log = Log::default();
     let (gate, wait) = mpsc::channel();
-    let fake = Fake { log: log.clone(), year: 0.0, height: 0.0, step_time };
+    let fake = Fake { log: log.clone(), step_time, ..Fake::default() };
     let worker = Worker::spawn(move || {
         let _ = wait.recv();
         Ok(fake)
@@ -343,7 +351,7 @@ fn dabs_leave_before_the_step_when_the_outbox_clears() {
     let (packets, out) = mpsc::channel();
     let waiting = Arc::new(AtomicUsize::new(OUTBOX));
     let log = Log::default();
-    let fake = Fake { log: log.clone(), year: 0.0, height: 0.0, step_time: Duration::ZERO };
+    let fake = Fake { log: log.clone(), step_time: Duration::ZERO, ..Fake::default() };
     let mut engine = Engine::new(fake, Outbox { packets, waiting: waiting.clone() });
     for command in [Command::Rate(60.0), Command::StrokeBegin, Command::Dab(DAB), Command::RequestFull] {
         assert!(engine.apply(command).is_ok());
@@ -507,7 +515,7 @@ fn bad_values_are_errors_and_the_world_goes_on() {
 #[test]
 fn an_error_says_what_it_ended() {
     let log = Log::default();
-    let fake = Fake { log, year: LAST_YEAR - 5000.0, height: 0.0, step_time: Duration::ZERO };
+    let fake = Fake { log, year: LAST_YEAR - 5000.0, ..Fake::default() };
     let mut worker = Worker::spawn(move || Ok(fake));
     next(&mut worker);
     let bad = Command::Dab(Dab { x: f32::NAN, ..DAB });
@@ -518,6 +526,22 @@ fn an_error_says_what_it_ended() {
         take(&mut worker, 5).iter().map(|s| s.split(' ').take(2).collect::<Vec<_>>().join(" ")).collect();
     assert_eq!(seen, ["error Part", "fast Settled", "fast JumpChunk", "fast JumpChunk", "error Step"]);
     quiet(&mut worker);
+}
+
+/// Scheitert nur das volle Paket einer neuen Welt, ist die alte trotzdem weg. Das Spiel erfährt es
+/// durch ein `Fast` und fordert den Stand selbst an.
+#[test]
+fn a_world_without_its_full_packet_is_still_announced() {
+    let (mut worker, _, gate) = start(Duration::ZERO);
+    drop(gate);
+    next(&mut worker);
+    worker.send(Command::Generate { seed: BLIND_SEED });
+    assert_eq!(take(&mut worker, 1), ["error Full Paket"]);
+    let Packet::Fast { stamp, trigger: Trigger::Settled, .. } = next(&mut worker) else { panic!("kein Fast") };
+    assert_eq!(stamp.world, 2);
+    worker.send(Command::RequestFull);
+    let Packet::Full { stamp, .. } = next(&mut worker) else { panic!("kein volles Paket") };
+    assert_eq!(stamp.world, 2);
 }
 
 /// Beenden wartet weder Schritt noch Erzeugung ab, ein offenes Speichern aber schon,

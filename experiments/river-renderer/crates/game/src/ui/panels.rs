@@ -360,8 +360,13 @@ fn menu(
     });
 }
 
+/// Lässt sich die Welt gerade speichern, tauschen, überspringen?
+fn free(hud: &Hud) -> bool {
+    hud.jump.is_none() && hud.change.is_none() && !hud.gone
+}
+
 fn jump_menu(ctx: &Context, hud: &Hud, state: &mut State, out: &mut Vec<Request>) {
-    let free = hud.jump.is_none() && hud.change.is_none();
+    let free = free(hud);
     let foot = "So schnell der Rechner kann. Esc bricht ab, was bis dahin geschah, bleibt.";
     menu(ctx, "menü sprung", "Die Insel altern lassen", foot, JUMPS.len(), |ui, place| {
         for (k, jump) in JUMPS.iter().enumerate() {
@@ -375,7 +380,7 @@ fn jump_menu(ctx: &Context, hud: &Hud, state: &mut State, out: &mut Vec<Request>
 
 fn world_menu(ctx: &Context, hud: &Hud, state: &mut State, out: &mut Vec<Request>) {
     let head = hud.seed.map_or("Geladener Spielstand".into(), |s| format!("Insel {s}"));
-    let free = hud.jump.is_none() && hud.change.is_none();
+    let free = free(hud);
     let foot = "Es gibt einen Spielstand; Speichern ersetzt ihn.";
     menu(ctx, "menü welt", &head, foot, 4, |ui, place| {
         let entries =
@@ -518,6 +523,7 @@ fn leave(ctx: &Context, hud: &Hud, state: &mut State, out: &mut Vec<Request>) {
         let p = ui.painter().clone();
         text(&p, rect.min, Align2::LEFT_TOP, "Spiel beenden?", bold(17.0), TEXT);
         let what = match (hud.change, hud.jump) {
+            _ if hud.gone => "Die Simulation ist ausgefallen. Was seit dem letzten Speichern geschah, ist verloren.",
             (Some(_), _) => "Speichern geht erst wieder, wenn die andere Welt da ist.",
             (_, Some(_)) => "Speichern bricht den Zeitsprung ab. Sonst geht alles seit dem letzten Speichern verloren.",
             _ => "Was seit dem letzten Speichern geschah, geht sonst verloren.",
@@ -529,7 +535,7 @@ fn leave(ctx: &Context, hud: &Hud, state: &mut State, out: &mut Vec<Request>) {
         for (k, (name, width, main)) in buttons.into_iter().enumerate() {
             let place = Rect::from_min_max(pos2(x - width, rect.bottom() - 32.0), pos2(x, rect.bottom()));
             x -= width + GAP;
-            let free = !main || hud.change.is_none();
+            let free = !main || (hud.change.is_none() && !hud.gone);
             let r = press(ui, place, name, free);
             let (fill, ink) = match (main, free) {
                 (true, true) => (ACCENT, Color32::from_rgb(14, 22, 30)),

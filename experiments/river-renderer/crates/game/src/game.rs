@@ -17,6 +17,7 @@ use crate::camera::{Drive, GameCamera, PRESETS};
 use crate::clock::Clock;
 use crate::journal::Journal;
 use crate::takeover::{Built, Log, Worker};
+use crate::tasks::{Change, Exit, Jump, Tasks};
 use crate::tools::{self, Setting, TOOLS};
 
 /// Jahre je Sekunde (`Main.gd` SPEEDS).
@@ -93,36 +94,11 @@ pub enum Action {
     Fly,
 }
 
-/// „Speichern und beenden“.
-#[derive(Clone, Copy, Debug, PartialEq)]
-enum Leaving {
-    No,
-    /// Ein Zeitsprung oder Weltwechsel endet noch, vorher geht kein Speichern.
-    Waiting,
-    Saving,
-}
-
 /// Meldung für den Menschen.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Notice {
     pub text: String,
     pub error: bool,
-}
-
-/// Laufender Zeitsprung.
-struct Jump {
-    from: f64,
-    years: f64,
-    cancelled: bool,
-}
-
-/// Die Welt wird gerade ausgetauscht.
-#[derive(Clone, Copy, PartialEq)]
-enum Change {
-    /// Neue Insel mit diesem Seed.
-    Island(u32),
-    /// Spielstand; lief davor der Zeitraffer?
-    Load { running: bool },
 }
 
 /// Laufender Zeitsprung in der Anzeige.
@@ -160,6 +136,8 @@ pub struct Hud {
     /// Seed der gezeigten Insel, `None` = Spielstand.
     pub seed: Option<u32>,
     pub notice: Option<Notice>,
+    /// Der Sim-Thread ist tot, es lässt sich auch nicht mehr speichern.
+    pub gone: bool,
     /// Damit endet das Spiel: keine Welt, kein neuer Stand mehr.
     pub failed: Option<String>,
 }
@@ -273,16 +251,12 @@ pub struct Game {
     strength: f32,
     speed: usize,
     running: bool,
-    jump: Option<Jump>,
-    change: Option<Change>,
+    tasks: Tasks,
     /// Seed der Sitzung; daraus folgt die nächste Insel. Laden ändert ihn nicht.
     seed: u32,
     /// Ist die gezeigte Welt ein Spielstand?
     from_file: bool,
     saves: PathBuf,
-    /// Ausgang des letzten Speicherns, `None` = noch keiner.
-    saved: Option<bool>,
-    leaving: Leaving,
     /// Wann und in welchem gezeigten Jahr angehalten wurde, bis das Bild ruht.
     paused: Option<(Instant, f64)>,
     /// Blick des letzten Bilds, und seit wann (s) er steht.
@@ -349,13 +323,10 @@ impl Game {
             strength: 1.0,
             speed: 1,
             running: false,
-            jump: None,
-            change: None,
+            tasks: Tasks::default(),
             seed: 0,
             from_file: false,
             saves: crate::saves::file(),
-            saved: None,
-            leaving: Leaving::No,
             paused: None,
             view: (glam::Mat4::ZERO, 0.0),
             sim_rate: 0.0,
@@ -410,7 +381,7 @@ impl Game {
         let spec = &TOOLS[self.effective()];
         let real = spec.radius(self.radius, self.cell());
         let fresh = |n: &&(Notice, Instant)| n.1.elapsed() < if n.0.error { NOTICE_ERROR } else { NOTICE };
-        let progress = |j: &Jump| {
+        let progress = |j: Jump| {
             let done = (self.latest.map_or(j.from, |l| l.year) - j.from) / j.years;
             Leap { years: j.years, share: done.clamp(0.0, 1.0) as f32, ending: j.cancelled }
         };
@@ -418,7 +389,7 @@ impl Game {
             ready: self.shown.is_some(),
             year: self.shown_year(),
             running: self.running,
-            settling: !self.running && self.jump.is_none() && self.rolling(),
+            settling: !self.running && self.tasks.jump().is_none() && self.rolling(),
             speed: self.speed,
             tool: self.tool,
             effective: self.effective(),
@@ -427,13 +398,14 @@ impl Game {
             strength: self.strength,
             stroking: self.stroke.is_some(),
             flying: self.camera.flying(),
-            jump: self.jump.as_ref().map(progress),
-            change: self.change.map(|c| match c {
+            jump: self.tasks.jump().map(progress),
+            change: self.tasks.change().map(|c| match c {
                 Change::Island(_) => "Neue Insel entsteht",
                 Change::Load { .. } => "Spielstand lädt",
             }),
             seed: (!self.from_file).then_some(self.seed),
             notice: self.notice.as_ref().filter(fresh).map(|n| n.0.clone()),
+            gone: self.tasks.gone(),
             failed: self.failed.clone(),
         }
     }
@@ -451,7 +423,7 @@ impl Game {
             Action::Jump(years) => self.jump(years),
             Action::CancelJump => self.cancel_jump(),
             Action::Leave => {
-                self.leaving = Leaving::Waiting;
+                self.tasks.leave();
                 self.cancel_jump();
             }
             Action::NewIsland => self.new_island(),
@@ -459,23 +431,6 @@ impl Game {
             Action::Load => self.load(),
             Action::View(k) => self.preset(k, false),
             Action::Fly => self.toggle_fly(),
-        }
-    }
-
-    /// In der Simulation ist etwas gescheitert: Hier endet genau das, was dort endete.
-    fn lost(&mut self, what: Failed) {
-        if matches!(what, Failed::Save | Failed::Thread) {
-            self.saved = Some(false);
-        }
-        if matches!(what, Failed::Step | Failed::Thread) {
-            self.jump = None;
-            self.set_running(false);
-        }
-        if matches!(what, Failed::World | Failed::Thread) {
-            let change = self.change.take();
-            if what == Failed::World && change == Some(Change::Load { running: true }) {
-                self.set_running(true);
-            }
         }
     }
 
@@ -487,12 +442,7 @@ impl Game {
 
     /// Läuft etwas, neben dem die Welt nicht getauscht, gespeichert oder übersprungen werden kann?
     fn engaged(&mut self) -> bool {
-        let what = match (&self.jump, &self.change) {
-            (Some(_), _) => "Der Zeitsprung läuft noch",
-            (_, Some(Change::Island(_))) => "Die neue Insel entsteht noch",
-            (_, Some(_)) => "Der Spielstand lädt noch",
-            _ => return self.shown.is_none(),
-        };
+        let Some(what) = self.tasks.obstacle() else { return self.shown.is_none() };
         self.tell(what, false);
         true
     }
@@ -500,14 +450,13 @@ impl Game {
     fn jump(&mut self, years: f64) {
         if let (false, Some(l)) = (self.engaged(), self.latest) {
             self.end_stroke();
-            self.jump = Some(Jump { from: l.year, years, cancelled: false });
+            self.tasks.begin_jump(l.year, years);
             self.source.send(Command::Jump(years));
         }
     }
 
     fn cancel_jump(&mut self) {
-        if let Some(j) = &mut self.jump {
-            j.cancelled = true;
+        if self.tasks.cancel_jump() {
             self.source.send(Command::CancelJump);
         }
     }
@@ -515,39 +464,32 @@ impl Game {
     /// Nach [`Action::Leave`] in jedem Bild zu fragen: Ist gespeichert, darf das Fenster zu?
     /// Scheitert das Speichern, bleibt das Spiel offen.
     pub fn leave(&mut self) -> bool {
-        match (self.leaving, self.saved) {
-            (Leaving::Waiting, _) if self.jump.is_none() && self.change.is_none() => {
-                self.leaving = Leaving::Saving;
-                self.save();
-                false
-            }
-            (Leaving::Saving, Some(done)) => {
-                self.leaving = Leaving::No;
-                done
-            }
-            _ => false,
+        let exit = self.tasks.exit();
+        if exit == Exit::Save {
+            self.save();
         }
+        exit == Exit::Quit
     }
 
     fn new_island(&mut self) {
         // Ein Zeitsprung endet mit seiner Welt.
-        if self.jump.is_none() && self.engaged() {
+        if self.tasks.jump().is_none() && self.engaged() {
             return;
         }
         self.end_stroke();
         let seed = sim::next_seed(self.seed);
-        (self.jump, self.change) = (None, Some(Change::Island(seed)));
+        self.tasks.begin_change(Change::Island(seed));
         self.source.send(Command::Generate { seed });
     }
 
     fn save(&mut self) {
-        self.saved = Some(false);
+        self.tasks.end_save(false);
         if self.engaged() {
             return;
         }
         match crate::saves::prepare(&self.saves) {
             Ok(()) => {
-                self.saved = None;
+                self.tasks.begin_save();
                 self.source.send(Command::Save(self.saves.clone()));
             }
             Err(e) => self.tell(e, true),
@@ -564,7 +506,7 @@ impl Game {
         }
         self.end_stroke();
         // Die geladene Welt steht. Scheitert das Laden, läuft die alte weiter.
-        self.change = Some(Change::Load { running: self.running });
+        self.tasks.begin_change(Change::Load { running: self.running });
         self.set_running(false);
         self.source.send(Command::Load(self.saves.clone()));
     }
@@ -608,7 +550,7 @@ impl Game {
 
     /// Zeigt das Bild den neuesten Stand, und rechnet niemand mehr?
     pub fn settled(&self) -> bool {
-        let calm = self.stroke.is_none() && self.jump.is_none() && self.change.is_none();
+        let calm = self.stroke.is_none() && self.tasks.free();
         calm && self.shown.as_ref().is_some_and(|s| s.clock.settled()) && !self.behind()
     }
 
@@ -627,7 +569,7 @@ impl Game {
     fn behind(&self) -> bool {
         self.shown.as_ref().is_some_and(|s| {
             Some(s.stamp) != self.latest
-                && (self.running || s.clock.roll || s.clock.beyond() || self.outdated(&s.stamp))
+                && (self.running || s.clock.roll || s.clock.beyond() || self.outdated(&s.stamp) || self.replaced(s))
         })
     }
 
@@ -742,7 +684,7 @@ impl Game {
 
     pub fn begin_stroke(&mut self) {
         // Hiebe auf eine Welt, die gerade getauscht wird, verfallen.
-        if self.shown.is_some() && self.change.is_none() && self.stroke.is_none() {
+        if self.shown.is_some() && self.tasks.change().is_none() && self.stroke.is_none() {
             self.stroke = Some(tools::Stroke::new());
             self.waiting.get_or_insert(Pending { begun: Instant::now(), ended: None, height: false, state: None });
             self.source.send(Command::StrokeBegin);
@@ -785,8 +727,8 @@ impl Game {
 
     /// Zeigt das Bild den Pinsel? Im Zeitraffer nur, solange jemand zielt oder malt.
     fn aiming(&self) -> bool {
-        let still = !self.running && self.jump.is_none();
-        self.change.is_none() && (self.stroke.is_some() || still || self.moved.elapsed() < AIMING)
+        let still = !self.running && self.tasks.jump().is_none();
+        self.tasks.change().is_none() && (self.stroke.is_some() || still || self.moved.elapsed() < AIMING)
     }
 
     /// Hält ein Strich den nächsten Weltstand zurück? In der Pause ja, dort hat ihn der Strich
@@ -949,7 +891,7 @@ impl Game {
                         }
                         let shape = heights.clone();
                         s.clock.push(stamp.year, heights);
-                        if self.jump.is_some() && stamp.year > s.clock.now() {
+                        if self.tasks.jump().is_some() && stamp.year > s.clock.now() {
                             s.clock.leap();
                         }
                         // Solange die Anzeigezeit läuft, liegt das Wasser der Simulation in der Zukunft des
@@ -962,9 +904,7 @@ impl Game {
                             self.water = Some(water);
                         }
                     }
-                    // Fertig, abgebrochen, oder nur ein Strich zwischen zwei Stücken?
-                    let over = |j: &mut Jump| j.cancelled || stamp.year >= j.from + j.years - 1e-3;
-                    if trigger == Trigger::Settled && self.jump.take_if(over).is_some() {
+                    if trigger == Trigger::Settled && self.tasks.settled(stamp.year) {
                         let year = crate::ui::format::years(stamp.year);
                         self.tell(format!("Zeitsprung zu Ende: Jahr {year}"), false);
                     }
@@ -982,7 +922,8 @@ impl Game {
                     self.requested = false;
                     if self.shown.as_ref().is_some_and(|s| s.stamp.world != stamp.world) {
                         // Ein Strich und ein Sprung enden mit ihrer Welt.
-                        (self.last_stroke, self.stroke, self.waiting, self.jump) = (None, None, None, None);
+                        (self.last_stroke, self.stroke, self.waiting) = (None, None, None);
+                        self.tasks.other_world();
                     }
                     self.building += 1;
                     let same = self.shown.as_ref().filter(|s| s.stamp.world == stamp.world);
@@ -996,16 +937,28 @@ impl Game {
                 }
                 Packet::Saved { path, bytes } => {
                     eprintln!("gespeichert: {}", path.display());
-                    self.saved = Some(true);
+                    self.tasks.end_save(true);
                     let year = crate::ui::format::years(self.latest.map_or(0.0, |l| l.year));
                     self.tell(format!("Gespeichert: Jahr {year}, {} MB", bytes.div_ceil(1 << 20)), false);
                 }
                 // Die Welt läuft weiter; nur ohne jedes Bild ist es das Ende.
                 Packet::Error(what, e) if self.shown.is_some() => {
                     eprintln!("Fehler: {e}");
-                    self.lost(what);
-                    // Ohne Sim-Thread kommt nie wieder ein Stand, das bleibt im Bild stehen.
-                    if what == Failed::Thread { self.fail(e) } else { self.tell(e, true) }
+                    if let Some(on) = self.tasks.lost(what) {
+                        self.set_running(on);
+                    }
+                    if what == Failed::Full {
+                        // Wie ein gescheiterter Bau: Der nächste wird gleich bestellt.
+                        self.requested = false;
+                        self.failed_builds += 1;
+                        self.faults += 1;
+                    }
+                    // Kommt nie wieder ein Stand, bleibt das im Bild stehen.
+                    if what == Failed::Thread || self.failed_builds > MAX_FAILED {
+                        self.fail(e);
+                    } else {
+                        self.tell(e, true);
+                    }
                 }
                 Packet::Error(_, e) => self.fail(e),
             }
@@ -1098,6 +1051,11 @@ impl Game {
         }
     }
 
+    /// Gibt es diese Welt in der Simulation nicht mehr?
+    fn replaced(&self, s: &Shown) -> bool {
+        self.latest.is_some_and(|l| l.world != s.stamp.world)
+    }
+
     /// Fehlt diesem Stand der letzte Strich?
     fn outdated(&self, stamp: &Stamp) -> bool {
         self.last_stroke.is_some_and(|l| l.state.is_none_or(|s| stamp.state < s))
@@ -1162,7 +1120,7 @@ impl Game {
             w.show(&mut shown.renderer, self.time);
         }
         self.shown = Some(shown);
-        if other && let Some(change) = self.change.take() {
+        if other && let Some(change) = self.tasks.end_change() {
             let year = crate::ui::format::years(self.shown_year());
             match change {
                 Change::Island(seed) => {
@@ -1207,6 +1165,7 @@ impl Game {
         eprintln!("Fehler: {e}");
         self.journal.write(&format!("FEHLER {e}"));
         self.failed.get_or_insert(e);
+        self.tasks.end_change();
     }
 }
 
@@ -1276,73 +1235,13 @@ mod tests {
         }
     }
 
-    /// Ein Fehler beendet nur, was in der Simulation wirklich endete.
-    #[test]
-    fn an_error_ends_only_what_failed() {
-        if std::env::var_os("RR_GPU_TESTS").is_none() {
-            return;
-        }
-        let format = renderer::Offscreen::FORMAT;
-        let gpu = Arc::new(Gpu::headless().unwrap());
-        let worker = Worker::start(gpu.clone(), renderer::default_switches(), renderer::resources::shaders(), format);
-        let log = std::env::temp_dir().join(format!("riversim-fehler-{}.log", std::process::id()));
-        let source = Box::new(Fed(std::sync::mpsc::channel().1));
-        let mut game = Game::new(gpu, source, worker, format, [64, 36], 1.0, Journal::open(log.clone()));
-        let load = Change::Load { running: true };
-        // Danach: Sprung da, Zeitraffer an, Tausch da, Ausgang des Speicherns.
-        for (what, change, after) in [
-            (Failed::Part, load, (true, true, true, None)),
-            (Failed::Step, load, (false, false, true, None)),
-            (Failed::World, load, (true, true, false, None)),
-            (Failed::World, Change::Island(3), (true, false, false, None)),
-            (Failed::Save, load, (true, true, true, Some(false))),
-            (Failed::Thread, load, (false, false, false, Some(false))),
-        ] {
-            game.jump = Some(Jump { from: 0.0, years: 1000.0, cancelled: false });
-            (game.change, game.saved) = (Some(change), None);
-            // Laden hält an, scheitert es, läuft die alte Welt weiter.
-            game.set_running(what != Failed::World);
-            game.lost(what);
-            let now = (game.jump.is_some(), game.running, game.change.is_some(), game.saved);
-            assert_eq!(now, after, "{what:?}");
-        }
-        let _ = std::fs::remove_file(log);
-    }
-
-    /// „Speichern und beenden“ mitten im Zeitsprung bricht ihn ab und wartet sein Ende ab.
-    #[test]
-    fn leaving_waits_for_the_end_of_a_jump() {
-        if std::env::var_os("RR_GPU_TESTS").is_none() {
-            return;
-        }
-        let format = renderer::Offscreen::FORMAT;
-        let gpu = Arc::new(Gpu::headless().unwrap());
-        let worker = Worker::start(gpu.clone(), renderer::default_switches(), renderer::resources::shaders(), format);
-        let log = std::env::temp_dir().join(format!("riversim-ende-{}.log", std::process::id()));
-        let source = Box::new(Fed(std::sync::mpsc::channel().1));
-        let mut game = Game::new(gpu, source, worker, format, [64, 36], 1.0, Journal::open(log.clone()));
-        assert!(!game.leave());
-        game.jump = Some(Jump { from: 0.0, years: 1000.0, cancelled: false });
-        game.act(Action::Leave);
-        assert!(game.jump.as_ref().is_some_and(|j| j.cancelled));
-        assert!(!game.leave() && game.leaving == Leaving::Waiting && game.saved.is_none());
-        game.jump = None;
-        // Ohne Welt scheitert das Speichern sofort: Das Spiel bleibt offen.
-        assert!(!game.leave() && game.leaving == Leaving::Saving && game.saved == Some(false));
-        assert!(!game.leave() && game.leaving == Leaving::No);
-        (game.leaving, game.saved) = (Leaving::Saving, None);
-        assert!(!game.leave());
-        game.saved = Some(true);
-        assert!(game.leave() && !game.leave());
-        let _ = std::fs::remove_file(log);
-    }
-
     /// Im Zeitraffer ist das Paket am Strichende dem Bild um Hunderte Jahre voraus. Sein Wasser
     /// gegen den gezeigten Stand gehalten, verschöbe jeden Fluss der Welt und stünde als Lappen auf
     /// dem gehobenen Land. Erst wenn die Anzeigezeit die Simulation eingeholt hat, zählt es.
     #[test]
     fn stroke_water_waits_until_the_picture_has_caught_up() {
         if std::env::var_os("RR_GPU_TESTS").is_none() {
+            eprintln!("übersprungen: RR_GPU_TESTS=1 setzen, um GPU-Tests zu fahren");
             return;
         }
         let dir = std::env::temp_dir().join(format!("riversim-strichwasser-{}", std::process::id()));

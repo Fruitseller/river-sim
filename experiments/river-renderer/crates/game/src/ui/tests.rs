@@ -38,6 +38,7 @@ fn hud() -> Hud {
         change: None,
         seed: Some(1337),
         notice: None,
+        gone: false,
         failed: None,
     }
 }
@@ -310,6 +311,12 @@ fn escape_leads_back_step_by_step() {
     assert!(b.ui.asking());
     assert_eq!(b.click("Beenden"), [Request::Quit]);
     b.hud.change = None;
+    b.hud.gone = true;
+    b.ui.escape(&b.hud);
+    b.settle();
+    assert_eq!(b.click("Speichern und beenden"), []);
+    assert_eq!(b.click("Beenden"), [Request::Quit]);
+    b.hud.gone = false;
     // Ohne Welt gibt es nichts zu verlieren.
     b.hud.ready = false;
     assert_eq!(b.ui.escape(&b.hud), Some(Request::Quit));

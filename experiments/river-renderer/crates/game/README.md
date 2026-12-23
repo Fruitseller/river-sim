@@ -55,6 +55,7 @@ und Wolken.
 | `tools.rs` | Tabelle der sechs Werkzeuge und die Regel, welche Hiebe ein Strich schickt. Ein neues Werkzeug ist eine Zeile |
 | `ui/` | Oberfläche. `mod.rs` entscheidet, wem ein Klick gehört, `panels.rs` malt, `paint.rs` ist der wgpu-Pass für egui |
 | `game.rs` | Das Spiel ohne Fenster: gezeigter Stand, Strich, Zeitraffer, Weltwechsel. `Action` ändert es, `Hud` beschreibt es |
+| `tasks.rs` | Regeln, was Zeitsprung, Weltwechsel, Speichern und Beenden sperren und wann sie enden. Ohne GPU prüfbar |
 | `main.rs` | Fenster und Eingabe |
 | `clock.rs` | Anzeigezeit |
 | `saves.rs` | Ort des Spielstands |
