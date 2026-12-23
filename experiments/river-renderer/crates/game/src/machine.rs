@@ -61,6 +61,11 @@ impl Meter {
         self.at(ticks()?)
     }
 
+    /// Was davor war, zählt nicht mehr, auch nicht als alte Last.
+    pub fn restart(&mut self) {
+        (self.last, self.load) = (ticks(), None);
+    }
+
     /// Der Kern zählt in Hundertstelsekunden und gibt bei dichten Fragen bis zu rund 1 s denselben
     /// Stand aus. Bis er weiterzählt, gilt die Last von davor, mit ihrem Alter, und die Zeit läuft
     /// zur nächsten mit.
@@ -187,6 +192,8 @@ mod tests {
         // Zählt er weiter, gehört die Zeit dazwischen zur neuen Last.
         let next = meter.at(ticks(2000, 80, 120)).unwrap();
         assert_eq!((next.total, next.span, next.age), (0.2, Duration::from_secs(1), Duration::ZERO));
+        meter.restart();
+        assert_eq!(meter.load, None);
     }
 
     #[test]

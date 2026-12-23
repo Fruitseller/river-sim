@@ -79,6 +79,9 @@ struct Frame {
     load: Option<Load>,
 }
 
+/// Zeile, die später kommt, mit ihrem Zeitpunkt (s seit dem Start).
+type Late = (f64, String);
+
 pub struct Journal {
     path: PathBuf,
     file: Option<File>,
@@ -108,8 +111,9 @@ pub struct Journal {
     /// Abgelesen je Sammelzeile und je langsamem Bild, nie in den übrigen.
     meter: Meter,
     mains: Option<bool>,
-    /// Zeilen zur Stromquelle, die ein eigener Faden nachreicht.
-    power: (Sender<String>, Receiver<String>),
+    /// Zeilen zur Stromquelle, die ein eigener Faden nachreicht, und wie viele noch fehlen.
+    power: (Sender<Late>, Receiver<Late>),
+    asked: u32,
 }
 
 impl Journal {
@@ -137,6 +141,7 @@ impl Journal {
             meter: Meter::new(),
             mains: machine::on_mains(),
             power: channel(),
+            asked: 0,
         };
         if let Err(e) = j.reopen() {
             eprintln!("Protokoll {} nicht schreibbar: {e}", j.path.display());
@@ -227,7 +232,7 @@ impl Journal {
         match gap {
             Some(gap) => self.finish(ms(gap), now),
             // Die Last des nächsten langsamen Bilds reicht nicht in die Pause zurück.
-            None => _ = self.meter.read(),
+            None => self.meter.restart(),
         }
         self.current.at = (now - self.started).as_secs_f64();
         gap
@@ -288,12 +293,21 @@ impl Journal {
     /// Eine eigene Zeile, wenn das Netzteil kam oder ging. Der Energiemodus kostet einen Prozess,
     /// und der darf kein Bild aufhalten: Die Zeile kommt mit einem der nächsten Aufrufe.
     fn plugged(&mut self, mains: Option<bool>) {
-        while let Ok(line) = self.power.1.try_recv() {
-            self.write(&line);
-        }
+        self.powered(Duration::ZERO);
         if std::mem::replace(&mut self.mains, mains) != mains {
-            let out = self.power.0.clone();
-            std::thread::spawn(move || out.send(machine::power(mains)));
+            let (out, at) = (self.power.0.clone(), self.started.elapsed().as_secs_f64());
+            std::thread::spawn(move || out.send((at, machine::power(mains))));
+            self.asked += 1;
+        }
+    }
+
+    /// Schreibt die nachgereichten Zeilen, wartet auf jede höchstens `patience`.
+    fn powered(&mut self, patience: Duration) {
+        while self.asked > 0
+            && let Ok((at, line)) = self.power.1.recv_timeout(patience)
+        {
+            self.asked -= 1;
+            self.write_at(at, &line);
         }
     }
 
@@ -328,6 +342,8 @@ impl Journal {
         while let Some(&n) = self.slow.front() {
             self.report(n);
         }
+        self.plugged(machine::on_mains());
+        self.powered(Duration::from_millis(200));
         if self.all.is_empty() {
             return;
         }
@@ -474,11 +490,11 @@ mod tests {
         let path = std::env::temp_dir().join(format!("riversim-journal-{}.log", std::process::id()));
         let _ = std::fs::remove_file(&path);
         let mut j = Journal::open(path.clone());
-        #[cfg(target_os = "macos")]
-        j.meter.wait();
         let t = Instant::now();
         let at = |ms: u64| t + Duration::from_millis(ms);
         j.begin(at(0));
+        #[cfg(target_os = "macos")]
+        j.meter.wait();
         j.event("Strömung neu gestartet");
         j.current.serial = Some(1);
         j.begin(at(16));
@@ -508,14 +524,11 @@ mod tests {
         let _ = std::fs::remove_file(&path);
         let mut j = Journal::open(path.clone());
         j.mains = Some(true);
-        for (mains, changed) in [(true, false), (false, true), (false, false), (true, true)] {
+        for (mains, changed) in [(true, 0), (false, 1), (false, 0), (true, 1)] {
             j.plugged(Some(mains));
-            if changed {
-                let line = j.power.1.recv_timeout(Duration::from_secs(10)).unwrap();
-                j.write(&line);
-            }
+            assert_eq!(j.asked, changed);
+            j.powered(Duration::from_secs(10));
         }
-        assert!(j.power.1.recv_timeout(Duration::from_millis(200)).is_err());
         let text = std::fs::read_to_string(&path).unwrap();
         std::fs::remove_file(path).unwrap();
         let lines: Vec<_> = text.lines().filter_map(|l| l.split_once(" s ")).map(|l| &l.1[..11]).collect();

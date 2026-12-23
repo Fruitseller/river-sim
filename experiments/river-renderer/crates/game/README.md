@@ -56,7 +56,8 @@ die vorige bleibt als `frames.1.log`. Zeilen:
   und wie oft welches Ereignis vorkam.
 - `Übernahme`: Dauer im Worker je Abschnitt, Tausch, erstes Bild.
 - `START`: Gerät, Fenster, Netz oder Akku, Energiemodus, alle Schalter.
-- `Strom`: Das Netzteil kam oder ging (bemerkt binnen rund 5 s, geschrieben rund 5 s später).
+- `Strom`: Das Netzteil kam oder ging (bemerkt binnen rund 5 s; die Zeile steht rund 5 s später im
+  Protokoll, mit dem Zeitpunkt, zu dem es auffiel).
 - `PHASE`, `FEHLER`, `ENDE`.
 
 `RR_GPU_TIMES=0` schaltet die GPU-Zeitstempel ab. Ein Modul meldet ein Ereignis mit
