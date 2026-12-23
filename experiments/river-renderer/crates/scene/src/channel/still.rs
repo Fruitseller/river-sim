@@ -55,18 +55,33 @@ impl StillWater {
         let above_sea = |k: usize| input.filled[k] > input.sea + 1e-3;
         let (mut lakes, mut in_lake) = (Vec::new(), vec![false; n * n]);
         for area in areas(n, |k| above_sea(k) && input.standing(k) > 0.01) {
+            if area.len() < LAKE_CELLS {
+                continue;
+            }
             let deep = area.iter().map(|&k| input.standing(k)).fold(0.0, f32::max);
-            let sinks = deep * (1.0 - smoothstep(SHALLOW[0], SHALLOW[1], deep));
-            // Liegt ein sinkender See meist in der Aue, tragen ihn die Tümpel, auf vollem Spiegel. Sonst
-            // gehört auch sein Rand zu ihm: Als Tümpel stünde er höher als der See daneben.
-            let in_aue = 2 * area.iter().filter(|&&k| input.floodplain[k]).count() >= area.len();
-            if area.len() >= LAKE_CELLS && deep > SHALLOW[0] && (sinks == 0.0 || !in_aue) {
-                area.iter().for_each(|&k| (low[k], in_lake[k]) = (sinks, true));
-                lakes.extend(area.into_iter().filter(|&k| input.standing(k) - sinks > 0.01));
+            // In der Aue bleibt flaches Wasser stehen, als Tümpel. Reicht eine Fläche nur hinein, sinkt sie
+            // um den Anteil draußen, Tümpel und See gleich weit: Sonst stünde einer höher als der andere.
+            let outside = area.iter().filter(|&&k| !input.floodplain[k]).count() as f32 / area.len() as f32;
+            let sinks = outside * deep * (1.0 - smoothstep(SHALLOW[0], SHALLOW[1], deep));
+            for k in area {
+                low[k] = sinks;
+                // Der dünne Film am Rand zählt nur als Tümpel. Er sinkt mit, sonst bliebe er als Ring stehen.
+                let (i, j) = (k % n, k / n);
+                for b in j.saturating_sub(1)..(j + 2).min(n) {
+                    for a in i.saturating_sub(1)..(i + 2).min(n) {
+                        if input.standing(b * n + a) <= 0.01 {
+                            low[b * n + a] = low[b * n + a].max(sinks);
+                        }
+                    }
+                }
+                in_lake[k] = (deep >= SHALLOW[1] || !input.floodplain[k]) && input.standing(k) - sinks > 0.01;
+                if in_lake[k] {
+                    lakes.push(k);
+                }
             }
         }
-        let mut ponds =
-            areas(n, |k| input.floodplain[k] && !in_lake[k] && above_sea(k) && input.standing(k) > POND_DEPTH);
+        let pond = |k: usize| input.floodplain[k] && !in_lake[k] && above_sea(k);
+        let mut ponds = areas(n, |k| pond(k) && input.standing(k) - low[k] > POND_DEPTH);
         ponds.retain(|a| a.len() >= POND_CELLS);
         let ponds = broad(n, &ponds.concat());
         let field = |seeds: &[usize], reach: f32| {
@@ -373,6 +388,17 @@ mod tests {
                 assert!(most - least < 1e-3, "Tiefe {deep}, Aue ab {from}: Spiegel {least} bis {most}");
             }
             assert!(levels(deep, 0).1.len() + levels(deep, 0).0.len() > 40, "in der Aue bleibt das Wasser stehen");
+        }
+        // Und keiner verliert auf einmal einen Teil seiner Fläche, gleich wie weit er in die Aue reicht.
+        for from in [0, 6, 12, 15, 18, N] {
+            let wet = |deep: f32| {
+                let (lake, pond) = levels(deep, from);
+                (lake.len() + pond.len()) as i32
+            };
+            for i in 0..35 {
+                let (a, b) = (wet(0.13 - 0.003 * i as f32), wet(0.127 - 0.003 * i as f32));
+                assert!((a - b).abs() < 45, "Aue ab {from}, Tiefe {}: {a} auf {b} Zellen", 0.13 - 0.003 * i as f32);
+            }
         }
     }
 
