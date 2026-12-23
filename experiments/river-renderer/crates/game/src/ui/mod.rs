@@ -63,9 +63,15 @@ struct State {
     frame_ms: f32,
 }
 
+/// Menü, Hilfe, „Beenden?", ausgeblendet.
+type Open = (Option<Menu>, bool, bool, bool);
+
 pub struct Ui {
     ctx: Context,
     events: Vec<Event>,
+    /// Was im letzten Bild offen war, und ob es sich darin geändert hat.
+    built: Open,
+    fresh: bool,
     started: Instant,
     /// Logische Pixel.
     cursor: Option<Pos2>,
@@ -89,6 +95,8 @@ impl Ui {
         Ui {
             ctx,
             events: Vec::new(),
+            built: Open::default(),
+            fresh: false,
             started: Instant::now(),
             cursor: None,
             held: Held::Nobody,
@@ -106,9 +114,10 @@ impl Ui {
         self.scale = scale;
         // egui sucht den Knopf dort, wo der Zeiger am Ende des Bilds steht. Was nach einem Druck
         // oder Loslassen kommt, wartet deshalb aufs nächste: Ein schneller Zug fasste sonst den
-        // Regler daneben.
+        // Regler daneben. Steht ein Panel noch nicht, wartet auch der Knopf selbst.
         let button = self.events.iter().position(|e| matches!(e, Event::PointerButton { .. }));
-        let events = self.events.drain(..button.map_or(self.events.len(), |k| k + 1)).collect();
+        let own = usize::from(self.steady());
+        let events = self.events.drain(..button.map_or(self.events.len(), |k| k + own)).collect();
         let screen = egui::vec2(size[0] as f32, size[1] as f32) / scale;
         let mut input = RawInput {
             screen_rect: Some(Rect::from_min_size(Pos2::ZERO, screen)),
@@ -125,7 +134,18 @@ impl Ui {
         self.textures.append(output.textures_delta);
         self.parts = self.ctx.tessellate(output.shapes, output.pixels_per_point);
         self.state.used |= !wanted.is_empty();
+        let open = self.open();
+        self.fresh = std::mem::replace(&mut self.built, open) != open;
         wanted
+    }
+
+    fn open(&self) -> Open {
+        (self.state.menu, self.state.help, self.state.leaving, self.hidden)
+    }
+
+    /// Steht alles, was offen ist, an seinem Platz? Neue Panels tun das ab dem zweiten Bild.
+    fn steady(&self) -> bool {
+        !self.fresh && self.built == self.open()
     }
 
     pub fn draw(&mut self, paint: &mut Paint, gpu: &Gpu, view: &wgpu::TextureView, size: [u32; 2]) {
@@ -172,8 +192,11 @@ impl Ui {
     }
 
     /// Linke Maustaste gedrückt. `true`: Die Oberfläche nimmt sie, das Gelände darf nichts merken.
+    /// Ist der Klick davor noch nicht verarbeitet, weiß niemand, was gleich unter dem Zeiger liegt:
+    /// Dann gehört auch dieser der Oberfläche.
     pub fn press(&mut self, at: Vec2) -> bool {
-        if self.over(at) {
+        let early = !self.steady() || self.events.iter().any(|e| matches!(e, Event::PointerButton { .. }));
+        if early || self.over(at) {
             self.pointer(Some(at));
             self.button(self.logical(at), true);
             self.held = Held::Panel;

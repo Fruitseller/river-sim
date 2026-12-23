@@ -285,6 +285,35 @@ fn menus_open_act_and_close() {
     assert_eq!(b.ui.state.menu, Some(Menu::Camera));
 }
 
+/// Nach einem langen Bild kommen beide Klicks, bevor das Menü steht. Der zweite wartet auf seinen
+/// Eintrag, statt als Strich ins Gelände zu gehen oder das Menü zu schließen.
+#[test]
+fn a_click_ahead_of_its_menu_waits_for_it() {
+    let mut open = Bench::usual();
+    open.click("Zeitsprung");
+    open.settle();
+    let entry = open.pixel(open.place("+10.000 Jahre").center());
+    for frames in 0..3 {
+        let mut b = Bench::usual();
+        let menu = b.pixel(b.place("Zeitsprung").center());
+        b.ui.pointer(Some(menu));
+        assert!(b.ui.press(menu) && b.ui.release(Some(menu)));
+        for _ in 0..frames {
+            assert_eq!(b.frame(), []);
+        }
+        b.ui.pointer(Some(entry));
+        assert!(b.ui.press(entry), "nach {frames} Bildern formt der Klick das Gelände");
+        b.ui.release(Some(entry));
+        let all: Vec<Request> = (0..6).flat_map(|_| b.frame()).collect();
+        assert_eq!(all, act(Action::Jump(10_000.0)), "nach {frames} Bildern");
+    }
+    // Steht alles, gehört das Gelände wieder sofort dem Strich.
+    let mut b = Bench::usual();
+    b.click("lauf");
+    let middle = b.pixel(b.middle());
+    assert!(!b.ui.press(middle));
+}
+
 /// Der Klick neben ein offenes Menü schließt es und formt nichts, erst der nächste.
 #[test]
 fn a_click_beside_a_menu_only_closes_it() {
