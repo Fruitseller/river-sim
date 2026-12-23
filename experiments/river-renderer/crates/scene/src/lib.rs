@@ -189,6 +189,8 @@ pub struct Scene {
 }
 
 impl Scene {
+    /// Liest und prüft einen Export. Sein `filled` kann danach vom Puffer auf der Platte abweichen:
+    /// Wasser, das der Boden nicht hält, ist abgelassen (`hold_water`). `save` schreibt den neuen Stand.
     pub fn load(dir: impl AsRef<Path>) -> Result<Scene, SceneError> {
         let dir = dir.as_ref().to_path_buf();
         let manifest = Manifest::read(&dir.join("manifest.json"))?;
@@ -212,7 +214,7 @@ impl Scene {
                 desc: desc.desc.clone(),
             });
         }
-        Scene::checked(dir, manifest, buffers)
+        Scene::checked(dir, manifest, buffers)?.hold_water()
     }
 
     /// Szene aus Puffern im Speicher statt aus einem Ordner, mit denselben Prüfungen
@@ -238,7 +240,7 @@ impl Scene {
             buffers: buffers.iter().map(|b| (b.name.clone(), desc(b))).collect(),
             meshes: BTreeMap::new(),
         };
-        Scene::checked(PathBuf::new(), manifest, buffers)
+        Scene::checked(PathBuf::new(), manifest, buffers)?.hold_water()
     }
 
     /// Schreibt die Szene als Ordner, den `load` wieder liest.
@@ -272,22 +274,21 @@ impl Scene {
                 return Err(SceneError::Invalid { what: twice.name, why: "Puffer doppelt".into() });
             }
         }
-        let mut scene = Scene { dir, manifest, buffers };
+        let scene = Scene { dir, manifest, buffers };
         scene.check_grid()?;
         for (name, mesh) in &scene.manifest.meshes {
             scene.check_mesh(name, mesh)?;
         }
-        scene.hold_water()?;
         Ok(scene)
     }
 
     /// Bringt `filled` auf den Stand von `heights`: Die Sim misst ihren Seespiegel am Anfang eines
-    /// Schritts, die Höhen sind sein Ende (`channel::held`). Hier, damit alle Leser dasselbe Wasser
-    /// sehen. Was der Boden hält, bleibt Bit für Bit.
-    fn hold_water(&mut self) -> Result<(), SceneError> {
+    /// Schritts, die Höhen sind sein Ende (`channel::held`). Beim Anlegen jeder Szene, damit alle
+    /// Leser dasselbe Wasser sehen. Was der Boden hält, bleibt Bit für Bit.
+    fn hold_water(mut self) -> Result<Scene, SceneError> {
         let w = &self.manifest.world;
         let (n, scale, sea) = (w.n, w.height_scale, w.sea_level * w.height_scale);
-        let Some(filled) = self.buffers.get("filled") else { return Ok(()) };
+        let Some(filled) = self.buffers.get("filled") else { return Ok(self) };
         let world = |b: &Buffer| Ok::<Vec<f32>, SceneError>(b.f32s()?.into_iter().map(|v| v * scale).collect());
         let (ground, old) = (world(self.buffer("heights")?)?, world(filled)?);
         let mut new = old.clone();
@@ -298,7 +299,7 @@ impl Scene {
                 *cell = (new / scale).to_le_bytes();
             }
         }
-        Ok(())
+        Ok(self)
     }
 
     pub fn buffer(&self, name: &str) -> Result<&Buffer, SceneError> {
