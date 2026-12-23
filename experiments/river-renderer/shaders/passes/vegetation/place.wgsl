@@ -59,12 +59,10 @@ const OPEN: u32 = 1u;
 const ALIVE: u32 = 2u;
 const DEAD: u32 = 3u;
 
-// Höchste Pflanze an großen Flüssen: steigt vom Ufer mit ~23° an. Unter diesem Winkel
-// schaut man von einem Hang auf die Aue; höhere Bäume deckten das Wasser zu. Zugleich
-// das Bild der Natur: Weiden am Ufer, dahinter Weichholz, dann Hochwald.
+// Höchste Pflanze an diesem Ort, solange er in keinem Übergang steckt.
 fn river_cap(xz: vec2<f32>) -> f32 {
     let big = smoothstep(0.10, 0.26, flow_at(xz).w);
-    return mix(9.0, 0.13 + 0.42 * max(channel_at(xz).shore, 0.0), big);
+    return mix(9.0, river_room(channel_at(xz).shore), big);
 }
 
 fn grid_n(cell: f32) -> i32 {

@@ -97,6 +97,21 @@ fn settle_scale(extra: u32, s: f32) -> f32 {
     }
 }
 
+// Höchste Pflanze so weit (Welt) neben einem großen Fluss: steigt vom Ufer mit ~23° an. Unter diesem Winkel
+// schaut man von einem Hang auf die Aue; höhere Bäume deckten das Wasser zu. Zugleich
+// das Bild der Natur: Weiden am Ufer, dahinter Weichholz, dann Hochwald.
+fn river_room(shore: f32) -> f32 {
+    return 0.13 + 0.42 * max(shore, 0.0);
+}
+
+// Kommt das Ufer im Übergang einer Pflanze der Größe `size` näher, gilt `river_room` weiter: 0…1 beim
+// Fortschritt `s`. Sonst stünde sie groß an der Kante, bis die unter ihr abbricht. Null Weg, null Wirkung: Beide
+// Stände halten die Regel schon ein.
+fn river_nears(g: Glide, size: f32, s: f32) -> f32 {
+    let room = river_room(g.front - s * g.far) / min(max(size, 1e-3), river_room(g.front));
+    return mix(1.0, min(room, 1.0), smoothstep(0.1, 0.5, g.far));
+}
+
 // Was Strich und Sim an einem Platz noch stehen lassen, 0…1: nichts, wo der Aushub unter den
 // Wasserspiegel `level` reicht oder eine Wand entstand. `foot` gezeigte Höhe des Fußes, `v` aus
 // `without_glide`.

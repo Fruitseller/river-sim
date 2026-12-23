@@ -75,9 +75,17 @@ fn placed(q: Plant) -> Plant {
     let g = glide_at(q.pos.xz);
     let s = select(vec2<f32>(1.0), g.clock, sw_on(SW_VEG_SETTLE));
     covered = mix(select(0.0, 1.0, (q.extra & PLANT_WAS_COVERED) != 0u), select(0.0, 1.0, (q.extra & PLANT_COVERED) != 0u), s.x);
-    let grown = settle_scale(q.extra, s.x);
+    // Wer geht, ist fort, ehe der Boden unter ihm nachgibt: Vor einem wandernden Ufer kippt der erst spät.
+    let goes = settle_role(q.extra) == SETTLE_GONE && sw_on(SW_VEG_SETTLE);
+    let at = select(s, max(s, frame.settle.xy), goes);
+    let grown = settle_scale(q.extra, at.x);
     p.scale *= grown;
-    before = settle_scale(q.extra, s.y) / max(grown, 1e-4);
+    before = settle_scale(q.extra, at.y) / max(grown, 1e-4);
+    if (goes || g.front >= g.far) {
+        let room = river_nears(g, q.scale, frame.settle.x);
+        p.scale *= room;
+        before *= river_nears(g, q.scale, frame.settle.y) / max(room, 1e-4);
+    }
     let spared = ashore(q.pos.xz, g.shift, s.x);
     p.scale *= spared;
     before *= ashore(q.pos.xz, g.shift, s.y) / max(spared, 1e-4);
@@ -136,7 +144,7 @@ fn behind_terrain(top: vec3<f32>, start: f32) -> bool {
         // Die Verschiebung zählt nur gegen eine Verdeckung: abgesenkter Grund gibt den Blick frei,
         // angehobener kostet höchstens ein paar verdeckte Bäume.
         let ground = surface_height_lod(q.xz, surface_level(t * 0.03));
-        if (ground > q.y && ground + lift_at(q.xz).x > q.y) {
+        if (ground > q.y && ground + lift_now(q.xz) > q.y) {
             return true;
         }
         t *= 1.22;
