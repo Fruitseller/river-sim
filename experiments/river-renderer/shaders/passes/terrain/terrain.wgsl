@@ -88,7 +88,8 @@ fn terrain_point(q: vec2<f32>) -> TerrainPoint {
         lift = vec2<f32>(extra_of(xz, g, t.x, v.x), extra_of(xz, g, t.y, v.y)) + left * (up.x + sim_of(at.xy).z);
     }
     var slope = v.zw + left.x * up.yz;
-    if (!in_step(g) || g.struck > 0.0) {
+    // Wo ein Lauf kaum rückt, reicht das Gefälle beider Stände.
+    if (g.bed > 0.0 || g.far > 0.1 || g.struck > 0.0) {
         slope = settle_tilt(xz, g, now_rock.y - old_rock.y, spacing);
     }
     // Der Boden eines wandernden Laufs kam in diesem Bild ein Stück von der Seite.

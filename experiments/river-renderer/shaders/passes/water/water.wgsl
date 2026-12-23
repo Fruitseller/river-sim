@@ -58,6 +58,8 @@ var<private> settled: f32 = 1.0;
 // Versatz des wandernden Laufs dort, in Welt und in Texturkoordinaten.
 var<private> shift: vec2<f32> = vec2<f32>(0.0);
 var<private> adrift: vec2<f32> = vec2<f32>(0.0);
+// Anteil, zu dem hier ein Bett auf- oder zugeht (`Glide.bed`).
+var<private> own_bed: f32 = 0.0;
 
 // Ein Feld, wie es gerade zu sehen ist: Nach dem Tausch gleitet es vom vorigen Stand ins eigene,
 // zugleich mit Spiegel und Ufer (common/live.wgsl).
@@ -746,6 +748,7 @@ fn fs_main(in: FullscreenOut) -> Out {
     }
     let glides = glide_at(p.xz);
     settled = glides.clock.x;
+    own_bed = glides.bed;
     shift = glides.shift;
     adrift = shift * frame.field_rect.z;
     var dist = distance(cam, p);
@@ -957,7 +960,7 @@ fn fs_main(in: FullscreenOut) -> Out {
     // Was im leerlaufenden Bett steht, hat keinen Zufluss mehr: es wird langsam und schäumt nicht.
     // Ein verlassener Arm steht erst still und dunkel da, dann sinkt er.
     // Im Meer nicht: Bis dorthin reicht das Feld eines Laufs über seine Mündung hinaus.
-    let quiet = leaving_at(e.xz) * smoothstep(0.0, 0.3, settled) * (1.0 - near_sea);
+    let quiet = leaving_at(e.xz) * cut_from_flow(own_bed, settled) * (1.0 - near_sea);
     let fed = mix(0.1, 1.0, arrival.fine) * (1.0 - quiet);
     se.v *= mix(0.3, 1.0, arrival.fine) * (1.0 - 0.95 * quiet);
     se.on *= 1.0 - quiet;

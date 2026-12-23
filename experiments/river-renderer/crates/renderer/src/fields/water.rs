@@ -34,7 +34,8 @@ pub const SWITCHES: &[Switch] = &[
 
 /// `generated/opening.wgsl`
 pub fn wgsl() -> String {
-    format!("const OPENING_DURATION: f32 = {:?};\n", scene::channel::opening::DURATION)
+    use scene::channel::opening::{CLOSES, DURATION};
+    format!("const OPENING_DURATION: f32 = {DURATION:?};\nconst OPENING_CLOSES: f32 = {CLOSES:?};\n")
 }
 
 /// Rechnet und registriert die Felder samt denen der Aue (`aue`): beide teilen den

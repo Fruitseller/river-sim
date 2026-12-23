@@ -2627,9 +2627,9 @@ fn the_rim_of_a_stroke_tilts_with_its_height() {
     };
     let seen = run_points_in(&t, SETTLE_PROBE, &points, uniforms);
     let (mut most, mut off) = (0.0f32, 0.0f32);
-    // Über dieselbe Strecke gemessen wie im Shader: eine Zelle nach beiden Seiten.
+    // Über dieselbe Strecke gemessen wie im Shader: eine Zelle voraus.
     for k in 20..seen.len() - 20 {
-        let rise = (seen[k + 20][0] - seen[k - 20][0]) / (2.0 * world.cell);
+        let rise = (seen[k + 20][0] - seen[k][0]) / world.cell;
         most = most.max(rise);
         off = off.max((rise - seen[k][1]).abs());
     }
@@ -2674,10 +2674,10 @@ fn the_bank_of_a_wandering_river_tilts_with_its_height() {
         import: "common/lift.wgsl",
         // Gezeigter Boden, seine Neigung längs x, die der gemischten Normalen allein, die mit `settle_tilt`.
         body: "let g = glide_at(p.xy); let e = vec2<f32>(frame.field_rect.w / 128.0, 0.0); let s = g.clock.x; \
-               let a = drifted(p.xy + e, g.shift, s); let b = drifted(p.xy - e, g.shift, s); \
+               let a = drifted(p.xy + e, g.shift, s); let b = drifted(p.xy, g.shift, s); \
                let old = surface_height(a.xy) + rest_of(a.xy).w - surface_height(b.xy) - rest_of(b.xy).w; \
-               let mixed = mix(old, surface_height(a.zw) - surface_height(b.zw), s) / (2.0 * e.x); \
-               data[id.x] = vec4<f32>(ground_at(p.xy), (ground_at(p.xy + e) - ground_at(p.xy - e)) / (2.0 * e.x), \
+               let mixed = mix(old, surface_height(a.zw) - surface_height(b.zw), s) / e.x; \
+               data[id.x] = vec4<f32>(ground_at(p.xy), (ground_at(p.xy + e) - ground_at(p.xy)) / e.x, \
                    mixed, mixed + settle_tilt(p.xy, g, 0.0, 0.0).x);",
     };
     for clock in [0.3, 0.6, 0.85] {
@@ -2695,8 +2695,8 @@ fn the_bank_of_a_wandering_river_tilts_with_its_height() {
             off(2),
             off(3)
         );
-        assert!(off(2) > 0.3 * most, "der Test sieht kein Ufer");
-        assert!(off(3) < 0.15 * most, "Uhr {clock}: Neigung bis {most}, daneben um bis zu {}", off(3));
+        assert!(off(2) > 0.15, "der Test sieht kein Ufer");
+        assert!(off(3) < 0.02, "Uhr {clock}: Neigung bis {most}, daneben um bis zu {}", off(3));
     }
 }
 

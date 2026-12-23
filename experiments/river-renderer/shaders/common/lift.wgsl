@@ -75,6 +75,13 @@ fn settle_of(bed: vec2<f32>, drift: vec4<f32>, at: vec2<f32>) -> vec2<f32> {
     return mix(moved, opened, max(smoothstep(0.0, 0.45, share), 1.0 - smoothstep(0.1, 0.5, far)));
 }
 
+// Wie weit ein altes Bett keinen Zufluss mehr hat, 0…1: Der neue Weg nimmt ihm das Wasser, ehe es verlandet. `bed`
+// und `clock` wie in `Glide`; ohne eigene Uhr geht beides zusammen.
+fn cut_from_flow(bed: f32, clock: f32) -> f32 {
+    let t = smoothstep(OPENING_CLOSES - 0.15, OPENING_CLOSES + 0.10, frame.settle.x);
+    return max(smoothstep(0.0, 0.3, clock), select(0.0, t, bed > 0.0));
+}
+
 // Übergang vom vorigen in diesen Stand der Sim an einem Ort, für alles, was beide mischt. Wer mehr
 // als eines davon braucht, holt es einmal: Der Wasserpass fragt je Bildpunkt an vielen Orten.
 struct Glide {
@@ -91,8 +98,12 @@ fn glide_at(xz: vec2<f32>) -> Glide {
     if (!gliding()) {
         return Glide(vec2<f32>(1.0), 1.0, 0.0, vec2<f32>(0.0), 0.0, 0.0, 0.0);
     }
-    let bed = textureSampleLevel(opening_field, samp_linear, sim_uv(xz), 0.0).xy;
     let drift = textureSampleLevel(drift_field, samp_linear, sim_uv(xz), 0.0);
+    // Fast überall: weder Bett noch wandernder Lauf.
+    if (all(drift == vec4<f32>(0.0))) {
+        return Glide(frame.settle.xy, frame.settle.x - 0.5, 0.0, vec2<f32>(0.0), struck_at(xz), 0.0, 0.0);
+    }
+    let bed = textureSampleLevel(opening_field, samp_linear, sim_uv(xz), 0.0).xy;
     var g = Glide(settle_of(bed, drift, frame.settle.xy), frame.settle.x - bed.x - 0.5 * bed.y, bed_share(bed),
         vec2<f32>(0.0), struck_at(xz), 0.0, 0.0);
     let far = length(drift.xy);
@@ -161,15 +172,14 @@ fn ground_of(xz: vec2<f32>, g: Glide, s: f32, t: f32, v: f32) -> f32 {
 fn settle_tilt(xz: vec2<f32>, g: Glide, relief: f32, reach: f32) -> vec2<f32> {
     // Ohne neues Bett ist `opening` ein einziges Texel, das Raster der Striche steht immer.
     let e = max(reach, frame.field_rect.w / f32(max(textureDimensions(opening_field).x, textureDimensions(stroke_field).x)));
-    let x = vec2<f32>(e, 0.0);
-    let z = vec2<f32>(0.0, e);
-    return vec2<f32>(settle_beside(xz + x, g, relief) - settle_beside(xz - x, g, relief),
-        settle_beside(xz + z, g, relief) - settle_beside(xz - z, g, relief)) / (2.0 * e);
+    let x = xz + vec2<f32>(e, 0.0);
+    let z = xz + vec2<f32>(0.0, e);
+    return (vec2<f32>(settle_beside(x, glide_at(x), g, relief), settle_beside(z, glide_at(z), g, relief))
+        - settle_beside(xz, g, g, relief)) / e;
 }
 
-// Gezeigter Boden an `xz` über dem, dessen Normale der Nachbar `g` dort läse.
-fn settle_beside(xz: vec2<f32>, g: Glide, relief: f32) -> f32 {
-    let own = glide_at(xz);
+// Gezeigter Boden an `xz` (`own`) über dem, dessen Normale der Nachbar `g` dort läse.
+fn settle_beside(xz: vec2<f32>, own: Glide, g: Glide, relief: f32) -> f32 {
     let rock = rock_clock(g).x;
     let at = drifted(xz, (1.0 - g.struck) * g.shift, rock);
     let read = mix(surface_height(at.xy) + rest_of(at.xy).w, surface_height(at.zw), rock);
@@ -211,12 +221,10 @@ fn lift_at(xz: vec2<f32>) -> vec4<f32> {
         return v + vec4<f32>((1.0 - g.clock) * r.x, (1.0 - g.clock.x) * r.yz);
     }
     let here = surface_height(xz);
+    let now = ground_of(xz, g, g.clock.x, frame.settle.x, v.x) - here;
     let e = 2.0 * surface_texel();
-    let x = vec2<f32>(e, 0.0);
-    let z = vec2<f32>(0.0, e);
-    let slope = vec2<f32>(lift_now(xz + x) - lift_now(xz - x), lift_now(xz + z) - lift_now(xz - z)) / (2.0 * e);
-    return vec4<f32>(ground_of(xz, g, g.clock.x, frame.settle.x, v.x) - here,
-        ground_of(xz, g, g.clock.y, frame.settle.y, v.y) - here, slope);
+    let slope = (vec2<f32>(lift_now(xz + vec2<f32>(e, 0.0)), lift_now(xz + vec2<f32>(0.0, e))) - now) / e;
+    return vec4<f32>(now, ground_of(xz, g, g.clock.y, frame.settle.y, v.y) - here, slope);
 }
 
 // Nur `lift_at(xz).x`, für Abfragen je Bildpunkt.

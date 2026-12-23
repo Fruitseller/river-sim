@@ -66,8 +66,9 @@ fn running(e: Emitter) -> f32 {
 // Beim Übergang klingen die alten Quellen aus, während die neuen einsetzen. Dieselbe Quelle in
 // beiden Ständen hat dieselbe Startzahl: ihre Teilchen liegen übereinander, zu sehen ist nichts.
 fn share_of(old: bool, xz: vec2<f32>) -> f32 {
-    let s = settle_at(xz).x;
-    return select(s, 1.0 - s, old);
+    let g = settle_at(xz);
+    // Eine Quelle in einem Bett, das zugeht, versiegt mit dessen Zufluss.
+    return select(g.x, 1.0 - select(g.x, max(g.x, cut_from_flow(g.w, g.x)), g.w > 0.0), old);
 }
 
 // Luftbewegung an einem Punkt der Schwade (Welt/s). In der Schlucht kanalisiert: unter
