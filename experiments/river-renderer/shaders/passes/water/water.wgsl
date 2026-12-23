@@ -1306,7 +1306,8 @@ fn fs_main(in: FullscreenOut) -> Out {
         let fixed = shown_field(quality_field, past_quality, sim_uv(e.xz), 0.0).rgb * (1.0 - at_sea);
         tint = mix(fixed, carried.yzw, se.on) + vec3<f32>(0.6, 0.1, 0.0) * plume;
     }
-    tint.z *= mix(1.0, 0.40, still); // nur ein Hauch Braun vom Laub
+    // Nur ein Hauch Braun vom Laub, auch im See: Eine moorige Ecke stünde sonst als rostroter Fleck da.
+    tint.z *= mix(1.0, 0.40, max(still, lake));
     var body = water_body(tint, at_sea, lake, aeration);
     // Altwasser: klar und dunkel, im Flachen scheint der Grund durch. Schwarz ist es nicht,
     // seine Farbe macht der Spiegel.
