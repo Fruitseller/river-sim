@@ -108,6 +108,8 @@ fn a_scene_holds_no_water_its_ground_cannot() {
     let field = |s: &Scene, name: &str| s.buffer(name).unwrap().f32s().unwrap();
     let (before, lake) = (field(&scene, "heights"), field(&scene, "filled"));
     assert!(lake.iter().zip(&before).any(|(f, h)| f > h), "die Synth-Szene hat einen See");
+    let file = std::fs::read(t.path().join("buffers/filled.bin")).unwrap();
+    assert!(scene.buffer("filled").unwrap().bytes == file, "der See der Synth-Szene hat sich beim Laden verändert");
     // Der Schritt trägt überall gleich viel ab: Ringsum läuft alles ins Meer, kein Zentimeter bleibt.
     let mut parts: Vec<_> = scene.buffers.values().cloned().collect();
     let worn: Vec<f32> = before.iter().map(|h| h - 0.02).collect();

@@ -219,8 +219,8 @@ impl Scene {
 
     /// Szene aus Puffern im Speicher statt aus einem Ordner, mit denselben Prüfungen
     /// wie `load`. `dir` und die Dateinamen im Manifest bleiben leer, Meshes gibt es
-    /// keine. Kopiert keinen Puffer und rechnet nur den Seespiegel nach (`hold_water`): im
-    /// Zeitraffer einige Millisekunden je Stand (crates/sim/README.md).
+    /// keine. Kopiert keinen Puffer und rechnet nur den Seespiegel nach (`hold_water`). Was
+    /// das kostet, wächst mit der Schrittweite der Sim (gemessen in crates/sim/README.md).
     pub fn from_parts(world: World, camera: Camera, light: Light, buffers: Vec<Buffer>) -> Result<Scene, SceneError> {
         let desc = |b: &Buffer| manifest::BufferDesc {
             file: String::new(),
@@ -284,7 +284,11 @@ impl Scene {
 
     /// Bringt `filled` auf den Stand von `heights`: Die Sim misst ihren Seespiegel am Anfang eines
     /// Schritts, die Höhen sind sein Ende (`channel::held`). Beim Anlegen jeder Szene, damit alle
-    /// Leser dasselbe Wasser sehen. Was der Boden hält, bleibt Bit für Bit.
+    /// Leser von `filled` dasselbe Wasser sehen. Was der Boden hält, bleibt Bit für Bit.
+    ///
+    /// `water` und `protect` malt die Sim aus dem alten Spiegel, sie bleiben, wie sie sind: Ihnen ist
+    /// nicht anzusehen, ob eine Zelle zu einem See oder zu einem Fluss gehört. Wo sie einen See
+    /// führten, den der Boden nicht hält, lässt die Synthese den Hang in diesem Stand glatt.
     fn hold_water(mut self) -> Result<Scene, SceneError> {
         let w = &self.manifest.world;
         let (n, scale, sea) = (w.n, w.height_scale, w.sea_level * w.height_scale);
