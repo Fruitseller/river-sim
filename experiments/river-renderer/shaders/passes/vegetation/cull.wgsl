@@ -72,12 +72,13 @@ fn placed(q: Plant) -> Plant {
     var p = q;
     p.extra &= ~PLANT_WAS_COVERED;
     // Ausgleiten nach einem neuen Stand: wachsen, schrumpfen, im Bild wie in der Schattenkarte.
-    let s = veg_settle(q.pos.xz);
+    let g = glide_at(q.pos.xz);
+    let s = select(vec2<f32>(1.0), g.clock, sw_on(SW_VEG_SETTLE));
     covered = mix(select(0.0, 1.0, (q.extra & PLANT_WAS_COVERED) != 0u), select(0.0, 1.0, (q.extra & PLANT_COVERED) != 0u), s.x);
     let grown = settle_scale(q.extra, s.x);
     p.scale *= grown;
     before = settle_scale(q.extra, s.y) / max(grown, 1e-4);
-    p.scale *= ashore(q.pos.xz, s.x);
+    p.scale *= ashore(q.pos.xz, g.shift, s.x);
     if (frame.sun_dir.w == 0.0) {
         return p;
     }
@@ -99,8 +100,7 @@ fn placed(q: Plant) -> Plant {
 
 // Ein wandernder Lauf reißt mit, was an seinem Ufer steht, und gibt die Bank erst frei, wenn er
 // weitergezogen ist: 0, wo er beim Fortschritt `s` über den Fuß läuft.
-fn ashore(xz: vec2<f32>, s: f32) -> f32 {
-    let d = drift_at(xz);
+fn ashore(xz: vec2<f32>, d: vec2<f32>, s: f32) -> f32 {
     if (dot(d, d) < 0.01) {
         return 1.0;
     }

@@ -4,21 +4,24 @@
 //! Sim-Höhe läuft dabei stetig mit.
 //!
 //! `rr glide <Stand 1> --to <Stand 2>[,<Stand 3>…] [--gap 2.5] [--fps 60] [--mp4 datei]
-//! [--curve datei.csv] [--orbit …]`
+//! [--curve datei.csv] [--timings] [--orbit …]`
 //!
 //! Die Kurve nennt je Bild, wie viel sich gegen das vorige ändert: mittlere Differenz (0…255) und
 //! Anteil der Pixel über 8. Ein Tick ist eine Spitze am Tausch (Spalte `swap`), Stillstand ein
-//! Wert nahe null dazwischen.
+//! Wert nahe null dazwischen. `--timings` nennt dazu die GPU-Zeit je Pass (Median der Bilder im
+//! Übergang).
 //!
 //! `rr glide <Stand 1> --to <Stand 2> --stills ordner` schreibt stattdessen Standbilder: `alt.png` ist
 //! das letzte Bild des alten Stands, `000.png` … `100.png` der neue bei diesem Anteil (Prozent) des
 //! Übergangs. Springt am Tausch nichts, sind `alt.png` und `000.png` gleich; `alt2.png` ist
 //! `alt.png` noch einmal, also das Rauschen der Aufnahme.
 
+use std::collections::BTreeMap;
 use std::fmt::Write;
 use std::path::Path;
 
 use anyhow::{Context, ensure};
+use renderer::timer::GpuTimer;
 use renderer::{Camera, Gpu, Offscreen, Renderer};
 
 use crate::Args;
@@ -58,6 +61,7 @@ pub fn run(args: &Args) -> anyhow::Result<()> {
     let mut last = target.read(&gpu);
     let mut curve = String::from("frame,seconds,swap,mean,changed_percent\n");
     let (mut frame, mut swaps, mut rest) = (0u32, Vec::new(), Vec::new());
+    let mut passes = BTreeMap::<&'static str, Vec<f64>>::new();
     for dir in to.split(',') {
         let scene = scene::Scene::load(Path::new(dir)).with_context(|| format!("--to {dir}"))?;
         let goal = scene.buffer("heights")?.f32s()?;
@@ -69,6 +73,9 @@ pub fn run(args: &Args) -> anyhow::Result<()> {
         }
         next.continue_from(&shown);
         shown = next;
+        if args.timings {
+            shown.timer = GpuTimer::new(&gpu.device, &gpu.queue);
+        }
         for k in 0..frames {
             let s = k as f32 / frames as f32;
             shown.settle_at = Some(s);
@@ -77,6 +84,9 @@ pub fn run(args: &Args) -> anyhow::Result<()> {
             frame += 1;
             shown.render(&gpu, &camera, frame as f32 * dt, dt, &target.view);
             let px = target.read(&gpu);
+            for (name, ms) in shown.timer.iter().flat_map(|t| t.collect(&gpu.device, &gpu.queue)).flatten() {
+                passes.entry(name).or_default().push(ms);
+            }
             let far = |(a, b): (&[u8; 4], &[u8; 4])| (0..3).map(|c| a[c].abs_diff(b[c])).max().unwrap_or(0);
             let (now, then) = (px.as_chunks::<4>().0, last.as_chunks::<4>().0);
             let (sum, changed) =
@@ -99,6 +109,15 @@ pub fn run(args: &Args) -> anyhow::Result<()> {
         of(0.5),
         of(0.95)
     );
+    let median = |v: &mut Vec<f64>| {
+        v.sort_by(f64::total_cmp);
+        v[v.len() / 2]
+    };
+    let mut passes: Vec<_> = passes.iter_mut().map(|(name, v)| (*name, median(v))).collect();
+    passes.sort_by(|a, b| b.1.total_cmp(&a.1));
+    for (name, ms) in passes {
+        println!("  {name:<28} {ms:6.2} ms");
+    }
     if let Some(file) = args.opt("curve") {
         std::fs::write(file, curve).with_context(|| format!("{file} nicht schreibbar"))?;
     }

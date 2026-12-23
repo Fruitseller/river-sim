@@ -59,18 +59,34 @@ fn settle_of(field: vec4<f32>, at: vec2<f32>) -> vec2<f32> {
     return mix(clock, land, unspoilt(field, clock.x) * smoothstep(0.1, 0.5, far));
 }
 
-// Fortschritt vom vorigen in diesen Stand der Sim an einem Ort, für alles, was beide mischt. x jetzt,
-// y im vorigen Bild: 0 alter, 1 neuer Stand, nie später fertig als `frame.settle`. z Uhr minus Ankunft
-// des Wassers (negativ: es kommt noch), w Anteil neues Flussbett (0: z gilt nicht).
-fn settle_at(xz: vec2<f32>) -> vec4<f32> {
+// Übergang vom vorigen in diesen Stand der Sim an einem Ort, für alles, was beide mischt. Wer mehr
+// als eines davon braucht, holt es einmal: Der Wasserpass fragt je Bildpunkt an vielen Orten.
+struct Glide {
+    clock: vec2<f32>, // x jetzt, y im vorigen Bild: 0 alter, 1 neuer Stand, nie später fertig als `frame.settle`
+    age: f32,         // Uhr minus Ankunft des Wassers (negativ: es kommt noch), gilt nur mit `bed`
+    bed: f32,         // Anteil neues Flussbett
+    shift: vec2<f32>, // Versatz eines wandernden Laufs (Welt, xz), null fern davon
+}
+
+fn glide_at(xz: vec2<f32>) -> Glide {
     if (!gliding()) {
-        return vec4<f32>(1.0, 1.0, 1.0, 0.0);
+        return Glide(vec2<f32>(1.0), 1.0, 0.0, vec2<f32>(0.0));
     }
     let field = textureSampleLevel(opening_field, samp_linear, sim_uv(xz), 0.0);
-    let clock = settle_of(field, frame.settle.xy);
     let share = 1.0 - min(field.y, 1.0);
-    return vec4<f32>(mix(clock, vec2<f32>(1.0), struck_at(xz)), frame.settle.x - field.x - 0.5 * (1.0 - share),
-        min(share / (1.0 - OPENING_DURATION), 1.0));
+    var g = Glide(mix(settle_of(field, frame.settle.xy), vec2<f32>(1.0), struck_at(xz)),
+        frame.settle.x - field.x - 0.5 * (1.0 - share), min(share / (1.0 - OPENING_DURATION), 1.0), vec2<f32>(0.0));
+    let far = length(field.zw);
+    if (far > 0.0 && sw_on(SW_SETTLE_DRIFT)) {
+        g.shift = field.zw * (1.0 - unspoilt(field, frame.settle.x) * smoothstep(0.1, 0.5, far));
+    }
+    return g;
+}
+
+// `glide_at` ohne den Versatz: xy Uhr, z `age`, w `bed`.
+fn settle_at(xz: vec2<f32>) -> vec4<f32> {
+    let g = glide_at(xz);
+    return vec4<f32>(g.clock, g.age, g.bed);
 }
 
 // Gefälle von `settle_at(xz).x`: gehört, mal Höhenunterschied der Stände, zur Normalen. Null, wo weder ein
@@ -92,20 +108,10 @@ fn unspoilt(field: vec4<f32>, s: f32) -> f32 {
     return smoothstep(-0.2 * edge, edge, field.y - 1.0 - s);
 }
 
-// Versatz eines wandernden Laufs an diesem Ort, null fern davon und wo nichts gleitet.
-fn drift_at(xz: vec2<f32>) -> vec2<f32> {
-    if (!gliding() || !sw_on(SW_SETTLE_DRIFT)) {
-        return vec2<f32>(0.0);
-    }
-    let field = textureSampleLevel(opening_field, samp_linear, sim_uv(xz), 0.0);
-    return field.zw * (1.0 - unspoilt(field, frame.settle.x) * smoothstep(0.1, 0.5, length(field.zw)));
-}
-
-// Was beim Fortschritt `s` an xz zu sehen ist, lag im vorigen Stand bei xy und liegt im eigenen bei
-// zw: Wer Felder beider Stände liest, liest sie dort. Ohne Versatz ist beides xz.
-fn drifted(xz: vec2<f32>, s: f32) -> vec4<f32> {
-    let d = drift_at(xz);
-    return vec4<f32>(xz - s * d, xz + (1.0 - s) * d);
+// Was beim Fortschritt `s` und Versatz `shift` an xz zu sehen ist, lag im vorigen Stand bei xy und
+// liegt im eigenen bei zw: Wer Felder beider Stände liest, liest sie dort. Ohne Versatz ist beides xz.
+fn drifted(xz: vec2<f32>, shift: vec2<f32>, s: f32) -> vec4<f32> {
+    return vec4<f32>(xz - s * shift, xz + (1.0 - s) * shift);
 }
 
 // Gezeigter Boden ohne `V`, wo ein Lauf wandert.
@@ -125,9 +131,10 @@ fn lift_at(xz: vec2<f32>) -> vec4<f32> {
     if (!gliding()) {
         return v;
     }
-    let d = drift_at(xz);
+    let g = glide_at(xz);
+    let d = g.shift;
     if (dot(d, d) > 1e-6) {
-        let s = settle_at(xz).xy;
+        let s = g.clock;
         let here = surface_height(xz);
         let e = 2.0 * surface_texel();
         let x = vec2<f32>(e, 0.0);
@@ -138,13 +145,27 @@ fn lift_at(xz: vec2<f32>) -> vec4<f32> {
         return v + vec4<f32>(drifting_ground(xz, d, s.x) - here, drifting_ground(xz, d, s.y) - here, slope);
     }
     let r = textureSampleLevel(rest_field, samp_linear, sim_uv(xz), 0.0).xyz;
-    let left = 1.0 - settle_at(xz).xy;
+    let left = 1.0 - g.clock;
     return v + vec4<f32>(left * r.x, left.x * r.yz - r.x * settle_slope(xz));
 }
 
-// Geländehöhe, wie sie gerade zu sehen ist.
+// Geländehöhe, wie sie gerade zu sehen ist: wie `lift_at`, ohne das Gefälle zu rechnen.
 fn ground_at(xz: vec2<f32>) -> f32 {
-    return surface_height(xz) + lift_at(xz).x;
+    if (!gliding()) {
+        return surface_height(xz) + lift_sim(xz).x;
+    }
+    return ground_in(xz, glide_at(xz));
+}
+
+fn ground_in(xz: vec2<f32>, g: Glide) -> f32 {
+    let v = lift_sim(xz).x;
+    if (frame.sun_dir.w == 0.0) {
+        return surface_height(xz);
+    }
+    if (dot(g.shift, g.shift) > 1e-6) {
+        return v + drifting_ground(xz, g.shift, g.clock.x);
+    }
+    return surface_height(xz) + v + (1.0 - g.clock.x) * textureSampleLevel(rest_field, samp_linear, sim_uv(xz), 0.0).x;
 }
 
 // Normale einer Fläche, die zusätzlich mit `slope` ansteigt.

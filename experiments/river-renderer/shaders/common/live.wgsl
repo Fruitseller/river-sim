@@ -32,35 +32,60 @@ struct Front {
 }
 
 // Wie weit der Spiegel aus dem vorigen Stand im neuen ist.
-fn front_settle(xz: vec2<f32>) -> f32 {
-    let here = settle_at(xz);
+fn front_settle(g: Glide) -> f32 {
     // Im neuen Bett steht das Wasser, wenn es halb offen ist: erst der schmale Strom, dann die Ufer.
-    return min(here.x * (1.0 + here.w), 1.0);
+    return min(g.clock.x * (1.0 + g.bed), 1.0);
+}
+
+// Beide Stände des Übergangs an einem Ort, einmal gelesen: Der vorige kostet vier Griffe.
+struct Between {
+    g: Glide,
+    at: vec4<f32>,   // s. `drifted`
+    now: f32,        // eigener Spiegel
+    past: vec4<f32>, // s. `past_at`
+}
+
+fn between_at(xz: vec2<f32>) -> Between {
+    let g = glide_at(xz);
+    let at = drifted(xz, g.shift, g.clock.x);
+    return Between(g, at, water_level_at(at.zw), past_at(at.xy));
 }
 
 fn front_at(xz: vec2<f32>) -> Front {
+    if (!gliding()) {
+        return front_still(xz);
+    }
+    return front_in(xz, between_at(xz));
+}
+
+// Ohne Übergang.
+fn front_still(xz: vec2<f32>) -> Front {
     var c = vec4<f32>(0.0);
     if (frame.settle.w > 0.0) {
         c = textureSampleLevel(live_field, samp_linear, sim_uv(xz), 0.0);
     }
-    if (!gliding()) {
-        let v = lift_sim(xz).x;
-        let level = water_level_at(xz);
-        if (v >= 0.0 && c.w == 0.0) {
-            return front_of(level, c, false);
-        }
-        let own = surface_height(xz);
-        let coastal = may_flood(own, level);
-        // Hat ein Strich den Boden seither gesenkt, sinkt der Fluss mit ihm.
-        let depth = select(-EMPTY, level - own, level > NO_WATER);
-        let here = front_of(tied(level, own + v, depth, channel_at(xz).shore, coastal), c, c.w < 0.0);
-        return at_sea_level(here, own + v, vec2<f32>(flooded(own, own + v)), coastal, v < 0.0);
+    let v = lift_sim(xz).x;
+    let level = water_level_at(xz);
+    if (v >= 0.0 && c.w == 0.0) {
+        return front_of(level, c, false);
     }
-    let at = drifted(xz, settle_at(xz).x);
-    var f = front_of(water_level_at(at.zw), c, c.w < 0.0);
+    let own = surface_height(xz);
+    let coastal = may_flood(own, level);
+    // Hat ein Strich den Boden seither gesenkt, sinkt der Fluss mit ihm.
+    let depth = select(-EMPTY, level - own, level > NO_WATER);
+    let here = front_of(tied(level, own + v, depth, channel_at(xz).shore, coastal), c, c.w < 0.0);
+    return at_sea_level(here, own + v, vec2<f32>(flooded(own, own + v)), coastal, v < 0.0);
+}
+
+fn front_in(xz: vec2<f32>, b: Between) -> Front {
+    var c = vec4<f32>(0.0);
+    if (frame.settle.w > 0.0) {
+        c = textureSampleLevel(live_field, samp_linear, sim_uv(xz), 0.0);
+    }
+    var f = front_of(b.now, c, c.w < 0.0);
     // Der vorige Stand kannte die Änderung noch nicht, er zeigte ihren Anfang.
-    let past = front_of(past_at(at.xy).x, c, false);
-    let s = front_settle(xz);
+    let past = front_of(b.past.x, c, false);
+    let s = front_settle(b.g);
     f.level = glide(past.level, f.level, s);
     f.top = glide(past.top, f.top, s);
     f.fine = mix(past.fine, f.fine, s);
@@ -112,24 +137,28 @@ fn at_sea_level(front: Front, ground: f32, flood: vec2<f32>, coastal: bool, lowe
 // oder fällt: Zwischen den Ständen gleitet dann die Tiefe über dem Boden statt des Spiegels.
 // Braucht das Höhenfeld des vorigen Stands.
 fn front_on_ground(xz: vec2<f32>, past_height: texture_2d<f32>) -> Front {
-    var f = front_at(xz);
-    let sea = frame.grid.w;
     if (!gliding()) {
-        return f;
+        return front_still(xz);
     }
-    let at = drifted(xz, settle_at(xz).x);
-    let own = surface_height(at.zw);
+    return front_between(xz, past_height, between_at(xz));
+}
+
+fn front_between(xz: vec2<f32>, past_height: texture_2d<f32>, b: Between) -> Front {
+    var f = front_in(xz, b);
+    let sea = frame.grid.w;
+    let g = b.g;
+    let s = g.clock.x;
+    let own = surface_height(b.at.zw);
     // Offenes Meer. Land des vorigen Stands nicht: Es ist überflutet, das Küstenfeld kennt dort noch
     // seinen Strand, auch wo sein Spiegel schon auf Meereshöhe stand.
-    let old = textureSampleLevel(past_height, samp_linear, sim_uv(at.xy), 0.0).r;
+    let old = textureSampleLevel(past_height, samp_linear, sim_uv(b.at.xy), 0.0).r;
     if (max(own, old) < sea && abs(f.level - sea) < 1e-3) {
         return f;
     }
-    let now = water_level_at(at.zw);
-    let past = past_at(at.xy);
-    let ground = ground_at(xz);
+    let now = b.now;
+    let past = b.past;
+    let ground = ground_in(xz, g);
     let coastal = may_flood(own, now) && may_flood(old, past.x);
-    let s = settle_at(xz).x;
     let flood = vec2<f32>(flooded(old, ground), flooded(own, ground));
     // Ein Strich steckt nach der Übernahme im neuen Boden, nicht mehr in `V`: Gesenkt ist, was
     // unter dem liegt, was beide Stände ohne ihre Verschiebung zeigten.
@@ -142,7 +171,7 @@ fn front_on_ground(xz: vec2<f32>, past_height: texture_2d<f32>) -> Front {
     if (max(past.x, now) > NO_WATER) {
         let start = max(past.x, min(now, old) - EMPTY);
         let end = max(now, min(past.x, own) - EMPTY);
-        let t = front_settle(xz);
+        let t = front_settle(g);
         f.level = tied(mix(start, end, t), ground, mix(start - old, end - own, t), past.y, coastal);
     }
     f.top = f.level;
@@ -229,10 +258,14 @@ fn shown_channel(xz: vec2<f32>) -> Channel {
     if (!gliding()) {
         return channel_at(xz);
     }
-    let s = settle_at(xz).x;
-    let at = drifted(xz, s);
+    let g = glide_at(xz);
+    let at = drifted(xz, g.shift, g.clock.x);
+    return channel_between(g, at, past_at(at.xy));
+}
+
+fn channel_between(g: Glide, at: vec4<f32>, past: vec4<f32>) -> Channel {
+    let s = g.clock.x;
     var c = channel_at(at.zw);
-    let past = past_at(at.xy);
     c.shore = mix(past.y, c.shore, s);
     c.side = mix(past.z, c.side, s);
     c.riffle = mix(min(past.w, 1.0), c.riffle, s);

@@ -68,8 +68,9 @@ fn terrain_point(q: vec2<f32>) -> TerrainPoint {
     var at = vec4<f32>(xz, xz);
     var fade = vec2<f32>(0.0);
     if (settling()) {
-        fade = 1.0 - settle_at(xz).xy;
-        at = drifted(xz, 1.0 - fade.x);
+        let g = glide_at(xz);
+        fade = 1.0 - g.clock;
+        at = drifted(xz, g.shift, g.clock.x);
     }
     let now = vec3<f32>(xz.x, surface_height_lod(at.zw, lod), xz.y)
         + relief_read(world_disp, clip_disp, at.zw, relief_coord(at.zw, 0.7 * spacing, false)).xyz;
@@ -168,7 +169,8 @@ fn fs_main(in: VsOut) -> GBufferOut {
     // Schärfer, wie das TAAU auflöst (`lod_bias`).
     let sharper = exp2(lod_bias());
     let foot = max(sqrt(abs(ax.x * ay.y - ax.y * ay.x)), major / 3.0) * sharper;
-    let left = 1.0 - settle_at(in.xz).x;
+    let glides = glide_at(in.xz);
+    let left = 1.0 - glides.clock.x;
     var c = relief_coord(in.xz, 0.9 * foot, false);
     // Der vorige Stand hat eigene Fenster. Wie fein das Relief hier steht, gleitet mit, sonst
     // schaltete der Tausch die Schärfe um, wenn die Kamera inzwischen weiter ist.
@@ -198,7 +200,7 @@ fn fs_main(in: VsOut) -> GBufferOut {
     }
 
     // Wo ein Lauf wandert, kommt der Boden beider Stände von der Seite.
-    let at = drifted(in.xz, 1.0 - left);
+    let at = drifted(in.xz, glides.shift, glides.clock.x);
     var light = relief_read(world_light, clip_light, at.zw, c);
     var alb = relief_read(world_albedo, clip_albedo, at.zw, c);
     var w = relief_read(world_weights, clip_weights, at.zw, c);

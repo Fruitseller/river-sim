@@ -55,7 +55,8 @@ fn project(p: vec3<f32>) -> vec3<f32> {
 // Fortschritt vom vorigen Stand für alles, was ein Bildpunkt an Feldern liest; `fs_main` setzt ihn
 // am Ort des Bildpunkts, seine Schleifen gehen nur ein kleines Stück davon weg.
 var<private> settled: f32 = 1.0;
-// Versatz des wandernden Laufs dort, in Texturkoordinaten.
+// Versatz des wandernden Laufs dort, in Welt und in Texturkoordinaten.
+var<private> shift: vec2<f32> = vec2<f32>(0.0);
 var<private> adrift: vec2<f32> = vec2<f32>(0.0);
 
 // Ein Feld, wie es gerade zu sehen ist: Nach dem Tausch gleitet es vom vorigen Stand ins eigene,
@@ -91,7 +92,7 @@ fn leaving_at(xz: vec2<f32>) -> f32 {
     if (!gliding()) {
         return 0.0;
     }
-    let at = drifted(xz, settled);
+    let at = drifted(xz, shift, settled);
     let was = smoothstep(0.01, 0.04, textureSampleLevel(past_flow, samp_linear, channel_uv(at.xy), 0.0).w)
         * smoothstep(-0.04, 0.0, past_at(at.xy).w);
     let runs = smoothstep(0.01, 0.04, textureSampleLevel(flow_velocity_field, samp_linear, channel_uv(at.zw), 0.0).w)
@@ -111,7 +112,7 @@ fn level_tilt(xz: vec2<f32>, h: f32) -> vec2<f32> {
     let x = vec2<f32>(h, 0.0);
     let z = vec2<f32>(0.0, h);
     if (gliding() && sw_on(SW_WATER_LEAVE)) {
-        let at = drifted(xz, settled);
+        let at = drifted(xz, shift, settled);
         let q = at.zw;
         let p = at.xy;
         let now = tilt_of(vec4<f32>(water_level_at(q + x), water_level_at(q - x), water_level_at(q + z), water_level_at(q - z)), h);
@@ -732,8 +733,10 @@ fn fs_main(in: FullscreenOut) -> Out {
         if (t > frame.camera.x) { discard; }
         p = cam + ray * (t + SEA_FLOOR / -ray.y);
     }
-    settled = settle_at(p.xz).x;
-    adrift = drift_at(p.xz) * frame.field_rect.z;
+    let glides = glide_at(p.xz);
+    settled = glides.clock.x;
+    shift = glides.shift;
+    adrift = shift * frame.field_rect.z;
     var dist = distance(cam, p);
     let pixel = 2.0 * tan(0.5 * frame.camera.y) * frame.viewport.w * dist;
     let steep = max(-ray.y, 0.08);
@@ -797,7 +800,7 @@ fn fs_main(in: FullscreenOut) -> Out {
     // Ein verlassenes Bett fällt nass trocken und ist am Ende des Übergangs so trocken wie im neuen Stand.
     if (on_ground && gliding()) {
         let wet = smoothstep(0.02, 0.15, settled) * (1.0 - smoothstep(0.5, 1.0, settled));
-        damp = max(damp, wet * leaving_at(p.xz) * (1.0 - smoothstep(0.0, 0.03, p.y - past_at(drifted(p.xz, settled).xy).x)));
+        damp = max(damp, wet * leaving_at(p.xz) * (1.0 - smoothstep(0.0, 0.03, p.y - past_at(drifted(p.xz, shift, settled).xy).x)));
     }
     let new_bed = front.fresh * smoothstep(-0.5, -0.1, front.age);
     if (level < NO_WATER) {
@@ -902,6 +905,7 @@ fn fs_main(in: FullscreenOut) -> Out {
     // Was für ein Wasser ist das?
     let inside = inside_world(e.xz);
     let arrival = front_here(e.xz);
+    var bank = Channel();
     var coast = offing;
     var fe = vec4<f32>(0.0);
     var se = Stream(vec2<f32>(0.0), 0.0, 0.0);
@@ -916,8 +920,8 @@ fn fs_main(in: FullscreenOut) -> Out {
         se = stream_at(e.xz);
         se.on *= 1.0 - mix(arrival.flood.x, arrival.flood.y, settled);
         carried = atlas_sample(sim_index, sim_tracers, sim_here(e.xz));
-        near_sea = smoothstep(0.12, 0.03, abs(level_here(e.xz) - sea_y));
-        let bank = shown_channel(e.xz);
+        near_sea = smoothstep(0.12, 0.03, abs(arrival.level - sea_y));
+        bank = shown_channel(e.xz);
         river = select(0.0, 1.0 - smoothstep(-0.02, 0.3, bank.shore), fe.w > 1e-3) * inside
             * (1.0 - near_sea * smoothstep(-0.25, 0.12, coast.x));
         still = select(0.0, smoothstep(0.0, -0.04, bank.riffle), fe.w > 1e-3) * (1.0 - near_sea);
@@ -1016,7 +1020,7 @@ fn fs_main(in: FullscreenOut) -> Out {
         wave_layer(e.xz, 2u, lake * 0.28 * blown, fp, &w);
     }
     if (river > 0.0) {
-        let che = shown_channel(e.xz);
+        let che = bank;
         // Gefälle des Spiegels selbst: Rutschen und Stufen kippen die Fläche.
         let h = 0.03;
         var tilt = level_tilt(e.xz, h);
@@ -1101,7 +1105,7 @@ fn fs_main(in: FullscreenOut) -> Out {
     // Becken unter dem Fall: am Aufprall brodelt es, Ringe laufen aus und tragen Schaum,
     // den die Strömung stromab zerreißt (Simulation).
     var here = Channel(level, 0.0, 4.0, 0.0, 0.0, 0.0);
-    if (river > 0.0) { here = shown_channel(e.xz); }
+    if (river > 0.0) { here = bank; }
     if (here.boil > 0.02) {
         let d = 0.03;
         let grad = vec2<f32>(shown_channel(e.xz + vec2<f32>(d, 0.0)).boil - shown_channel(e.xz - vec2<f32>(d, 0.0)).boil,
@@ -1357,7 +1361,7 @@ fn fs_main(in: FullscreenOut) -> Out {
     // Wasserlinsen: ein matter grüner Teppich, vom Wind ans Lee-Ende und an die Ufer
     // getrieben, mit der Verlandung dichter.
     if (still > 0.0) {
-        let c = shown_channel(e.xz);
+        let c = bank;
         let l = tile_lod(footprint, 1.1);
         let clump = 0.65 * textureSampleLevel(noise_tile, samp_repeat, e.xz / 1.9 + 0.2, l).r
             + 0.35 * textureSampleLevel(noise_tile, samp_repeat, e.xz / 0.55, l + 1.0).g;
