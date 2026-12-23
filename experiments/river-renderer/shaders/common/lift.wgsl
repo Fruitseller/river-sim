@@ -12,7 +12,9 @@
 @group(1) @binding(11) var lift_field: texture_2d<f32>;
 @group(1) @binding(13) var rest_field: texture_2d<f32>;   // x Rest, yz Gefälle
 // Wie sich neue Flussbetten öffnen (scene/src/channel/opening.rs): x Beginn, y Dauer in Anteilen
-// von `frame.settle.x`; (0, 1) = im Takt aller, so auch das eine Texel ohne neues Bett.
+// von `frame.settle.x`; (0, 1) = im Takt aller, so auch das eine Texel ohne neues Bett. zw: so weit
+// (Welt, xz) ist ein Lauf vom vorigen in diesen Stand gewandert (scene/src/channel/drift.rs). Über 1
+// zählt y dort weiter, wann sein vorderes Ufer ankommt (Anteil des Wegs, ab 1 nie).
 @group(1) @binding(15) var opening_field: texture_2d<f32>;
 // So weit haben Striche den Boden seit der Übernahme dieses Stands bewegt (Welt-Y, Betrag).
 @group(1) @binding(16) var stroke_field: texture_2d<f32>;
@@ -44,12 +46,19 @@ fn settle_at(xz: vec2<f32>) -> vec4<f32> {
     if (!gliding()) {
         return vec4<f32>(1.0, 1.0, 1.0, 0.0);
     }
-    let o = textureSampleLevel(opening_field, samp_linear, sim_uv(xz), 0.0).xy;
+    let field = textureSampleLevel(opening_field, samp_linear, sim_uv(xz), 0.0);
+    let o = vec2<f32>(field.x, min(field.y, 1.0));
     let share = (1.0 - o.y) / (1.0 - OPENING_DURATION);
     // Durch den Rest geteilt, nicht durch die gerundete Dauer: am Ende steht genau 1.
     let p = clamp((frame.settle.xy - o.x) / min(o.y, 1.0 - o.x), vec2<f32>(0.0), vec2<f32>(1.0));
     // Das Bett setzt weich ein und aus, ringsum bleibt der Gang der Uhr.
-    let clock = p + share * (p * p * (3.0 - 2.0 * p) - p);
+    var clock = p + share * (p * p * (3.0 - 2.0 * p) - p);
+    // Vor einem wandernden Ufer steht das alte Land still, bis es abbricht.
+    let far = length(field.zw);
+    if (far > 0.05 && sw_on(SW_SETTLE_DRIFT)) {
+        let land = clock * smoothstep(1.0, 1.7, field.y - 1.0);
+        clock = mix(clock, land, unspoilt(field, clock.x) * smoothstep(0.1, 0.5, far));
+    }
     return vec4<f32>(mix(clock, vec2<f32>(1.0), struck_at(xz)), frame.settle.x - o.x - 0.5 * o.y, share);
 }
 
@@ -65,6 +74,36 @@ fn settle_slope(xz: vec2<f32>) -> vec2<f32> {
         settle_at(xz + vec2<f32>(0.0, e)).x - settle_at(xz - vec2<f32>(0.0, e)).x) / (2.0 * e);
 }
 
+// Land vor dem Ufer eines wandernden Laufs, das beim Fortschritt `s` noch unberührt ist, 0…1. Der
+// Abbruch dazwischen ist eine Böschung breit.
+fn unspoilt(field: vec4<f32>, s: f32) -> f32 {
+    let edge = 0.14 / max(length(field.zw), 0.1);
+    return smoothstep(-0.2 * edge, edge, field.y - 1.0 - s);
+}
+
+// Versatz eines wandernden Laufs an diesem Ort, null fern davon und wo nichts gleitet.
+fn drift_at(xz: vec2<f32>) -> vec2<f32> {
+    if (!gliding() || !sw_on(SW_SETTLE_DRIFT)) {
+        return vec2<f32>(0.0);
+    }
+    let field = textureSampleLevel(opening_field, samp_linear, sim_uv(xz), 0.0);
+    return field.zw * (1.0 - unspoilt(field, frame.settle.x) * smoothstep(0.1, 0.5, length(field.zw)));
+}
+
+// Was beim Fortschritt `s` an xz zu sehen ist, lag im vorigen Stand bei xy und liegt im eigenen bei
+// zw: Wer Felder beider Stände liest, liest sie dort. Ohne Versatz ist beides xz.
+fn drifted(xz: vec2<f32>, s: f32) -> vec4<f32> {
+    let d = drift_at(xz);
+    return vec4<f32>(xz - s * d, xz + (1.0 - s) * d);
+}
+
+// Gezeigter Boden ohne `V`, wo ein Lauf wandert.
+fn drifting_ground(xz: vec2<f32>, d: vec2<f32>, s: f32) -> f32 {
+    let was = xz - s * d;
+    let old = surface_height(was) + textureSampleLevel(rest_field, samp_linear, sim_uv(was), 0.0).x;
+    return mix(old, surface_height(xz + (1.0 - s) * d), s);
+}
+
 // x Verschiebung jetzt, y im vorigen Bild (Welt-Y), zw Gefälle d/dx, d/dz. Alles null,
 // solange nichts verschoben ist (`frame.sun_dir.w` = Schranke des Betrags).
 fn lift_at(xz: vec2<f32>) -> vec4<f32> {
@@ -74,6 +113,18 @@ fn lift_at(xz: vec2<f32>) -> vec4<f32> {
     let v = lift_sim(xz);
     if (!gliding()) {
         return v;
+    }
+    let d = drift_at(xz);
+    if (dot(d, d) > 1e-6) {
+        let s = settle_at(xz).xy;
+        let here = surface_height(xz);
+        let e = 2.0 * surface_texel();
+        let x = vec2<f32>(e, 0.0);
+        let z = vec2<f32>(0.0, e);
+        let slope = vec2<f32>(
+            drifting_ground(xz + x, d, s.x) - surface_height(xz + x) - drifting_ground(xz - x, d, s.x) + surface_height(xz - x),
+            drifting_ground(xz + z, d, s.x) - surface_height(xz + z) - drifting_ground(xz - z, d, s.x) + surface_height(xz - z)) / (2.0 * e);
+        return v + vec4<f32>(drifting_ground(xz, d, s.x) - here, drifting_ground(xz, d, s.y) - here, slope);
     }
     let r = textureSampleLevel(rest_field, samp_linear, sim_uv(xz), 0.0).xyz;
     let left = 1.0 - settle_at(xz).xy;

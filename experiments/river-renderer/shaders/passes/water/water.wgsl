@@ -55,15 +55,17 @@ fn project(p: vec3<f32>) -> vec3<f32> {
 // Fortschritt vom vorigen Stand für alles, was ein Bildpunkt an Feldern liest; `fs_main` setzt ihn
 // am Ort des Bildpunkts, seine Schleifen gehen nur ein kleines Stück davon weg.
 var<private> settled: f32 = 1.0;
+// Versatz des wandernden Laufs dort, in Texturkoordinaten.
+var<private> adrift: vec2<f32> = vec2<f32>(0.0);
 
 // Ein Feld, wie es gerade zu sehen ist: Nach dem Tausch gleitet es vom vorigen Stand ins eigene,
 // zugleich mit Spiegel und Ufer (common/live.wgsl).
 fn shown_field(now: texture_2d<f32>, past: texture_2d<f32>, uv: vec2<f32>, lod: f32) -> vec4<f32> {
-    let v = textureSampleLevel(now, samp_linear, uv, lod);
     if (!gliding()) {
-        return v;
+        return textureSampleLevel(now, samp_linear, uv, lod);
     }
-    return mix(textureSampleLevel(past, samp_linear, uv, lod), v, settled);
+    return mix(textureSampleLevel(past, samp_linear, uv - settled * adrift, lod),
+        textureSampleLevel(now, samp_linear, uv + (1.0 - settled) * adrift, lod), settled);
 }
 
 fn front_here(xz: vec2<f32>) -> Front {
@@ -89,11 +91,11 @@ fn leaving_at(xz: vec2<f32>) -> f32 {
     if (!gliding()) {
         return 0.0;
     }
-    let uv = channel_uv(xz);
-    let was = smoothstep(0.01, 0.04, textureSampleLevel(past_flow, samp_linear, uv, 0.0).w)
-        * smoothstep(-0.04, 0.0, past_at(xz).w);
-    let runs = smoothstep(0.01, 0.04, textureSampleLevel(flow_velocity_field, samp_linear, uv, 0.0).w)
-        * smoothstep(-0.04, 0.0, channel_at(xz).riffle);
+    let at = drifted(xz, settled);
+    let was = smoothstep(0.01, 0.04, textureSampleLevel(past_flow, samp_linear, channel_uv(at.xy), 0.0).w)
+        * smoothstep(-0.04, 0.0, past_at(at.xy).w);
+    let runs = smoothstep(0.01, 0.04, textureSampleLevel(flow_velocity_field, samp_linear, channel_uv(at.zw), 0.0).w)
+        * smoothstep(-0.04, 0.0, channel_at(at.zw).riffle);
     return was * (1.0 - runs) * sw(SW_WATER_LEAVE);
 }
 
@@ -109,10 +111,13 @@ fn level_tilt(xz: vec2<f32>, h: f32) -> vec2<f32> {
     let x = vec2<f32>(h, 0.0);
     let z = vec2<f32>(0.0, h);
     if (gliding() && sw_on(SW_WATER_LEAVE)) {
-        let now = tilt_of(vec4<f32>(water_level_at(xz + x), water_level_at(xz - x), water_level_at(xz + z), water_level_at(xz - z)), h);
-        let past = tilt_of(vec4<f32>(past_at(xz + x).x, past_at(xz - x).x, past_at(xz + z).x, past_at(xz - z).x), h);
+        let at = drifted(xz, settled);
+        let q = at.zw;
+        let p = at.xy;
+        let now = tilt_of(vec4<f32>(water_level_at(q + x), water_level_at(q - x), water_level_at(q + z), water_level_at(q - z)), h);
+        let past = tilt_of(vec4<f32>(past_at(p + x).x, past_at(p - x).x, past_at(p + z).x, past_at(p - z).x), h);
         // Außerhalb des eigenen Betts springt das Spiegelfeld eines Stands von Lauf zu Lauf.
-        return mix(past * step(past_at(xz).y, -h), now * step(channel_at(xz).shore, -h), settled);
+        return mix(past * step(past_at(p).y, -h), now * step(channel_at(q).shore, -h), settled);
     }
     return vec2<f32>(level_here(xz + x) - level_here(xz - x), level_here(xz + z) - level_here(xz - z)) / (2.0 * h);
 }
@@ -157,6 +162,12 @@ fn washed(color: vec3<f32>, xz: vec2<f32>, footprint: f32, share: f32) -> vec3<f
     return mix(color, light * vec3<f32>(0.24, 0.215, 0.18) * (0.55 + 0.5 * grain), share);
 }
 
+// Ort in den Feldern der Strömungssimulation. Sie kennt nur den eigenen Stand: Ein wandernder Lauf
+// liegt dort schon am Ziel.
+fn sim_here(xz: vec2<f32>) -> vec2<f32> {
+    return sim_uv(xz) + (1.0 - settled) * adrift;
+}
+
 // Strömung am Ort: simuliert, wo es Kacheln gibt, sonst das analytische Feld.
 struct Stream {
     v: vec2<f32>,
@@ -169,11 +180,11 @@ fn stream_at(xz: vec2<f32>) -> Stream {
     if (!sw_on(SW_WATER_SIM)) {
         return Stream(a.xy, 0.0, 0.0);
     }
-    let share = textureSampleLevel(sim_share, samp_linear, sim_uv(xz), 0.0).r;
+    let share = textureSampleLevel(sim_share, samp_linear, sim_here(xz), 0.0).r;
     if (share <= 0.0) {
         return Stream(a.xy, 0.0, 0.0);
     }
-    let s = atlas_sample(sim_index, sim_flow, sim_uv(xz));
+    let s = atlas_sample(sim_index, sim_flow, sim_here(xz));
     let on = smoothstep(0.5, 0.95, s.w) * share;
     return Stream(mix(a.xy, s.xy, on), s.z * on, on);
 }
@@ -185,18 +196,18 @@ fn water_surface_level(xz: vec2<f32>) -> f32 {
     if (!sw_on(SW_WATER_SIM)) {
         return level;
     }
-    let share = textureSampleLevel(sim_share, samp_linear, sim_uv(xz), 0.0).r;
+    let share = textureSampleLevel(sim_share, samp_linear, sim_here(xz), 0.0).r;
     if (share <= 0.0) {
         return level;
     }
-    let s = atlas_sample(sim_index, sim_flow, sim_uv(xz));
+    let s = atlas_sample(sim_index, sim_flow, sim_here(xz));
     return level + s.z * smoothstep(0.5, 0.95, s.w) * share * front.fine;
 }
 
 // Neigung der simulierten Wellen (Stau vor Blöcken, Sprünge, Brandung).
 fn lift_slope(xz: vec2<f32>) -> vec2<f32> {
     let e = surface_texel();
-    let uv = sim_uv(xz);
+    let uv = sim_here(xz);
     let d = e * frame.field_rect.z;
     let x = atlas_sample(sim_index, sim_flow, uv + vec2<f32>(d, 0.0)).z - atlas_sample(sim_index, sim_flow, uv - vec2<f32>(d, 0.0)).z;
     let z = atlas_sample(sim_index, sim_flow, uv + vec2<f32>(0.0, d)).z - atlas_sample(sim_index, sim_flow, uv - vec2<f32>(0.0, d)).z;
@@ -722,6 +733,7 @@ fn fs_main(in: FullscreenOut) -> Out {
         p = cam + ray * (t + SEA_FLOOR / -ray.y);
     }
     settled = settle_at(p.xz).x;
+    adrift = drift_at(p.xz) * frame.field_rect.z;
     var dist = distance(cam, p);
     let pixel = 2.0 * tan(0.5 * frame.camera.y) * frame.viewport.w * dist;
     let steep = max(-ray.y, 0.08);
@@ -785,7 +797,7 @@ fn fs_main(in: FullscreenOut) -> Out {
     // Ein verlassenes Bett fällt nass trocken und ist am Ende des Übergangs so trocken wie im neuen Stand.
     if (on_ground && gliding()) {
         let wet = smoothstep(0.02, 0.15, settled) * (1.0 - smoothstep(0.5, 1.0, settled));
-        damp = max(damp, wet * leaving_at(p.xz) * (1.0 - smoothstep(0.0, 0.03, p.y - past_at(p.xz).x)));
+        damp = max(damp, wet * leaving_at(p.xz) * (1.0 - smoothstep(0.0, 0.03, p.y - past_at(drifted(p.xz, settled).xy).x)));
     }
     let new_bed = front.fresh * smoothstep(-0.5, -0.1, front.age);
     if (level < NO_WATER) {
@@ -903,7 +915,7 @@ fn fs_main(in: FullscreenOut) -> Out {
         fe = shown_flow(e.xz, 0.0);
         se = stream_at(e.xz);
         se.on *= 1.0 - mix(arrival.flood.x, arrival.flood.y, settled);
-        carried = atlas_sample(sim_index, sim_tracers, sim_uv(e.xz));
+        carried = atlas_sample(sim_index, sim_tracers, sim_here(e.xz));
         near_sea = smoothstep(0.12, 0.03, abs(level_here(e.xz) - sea_y));
         let bank = shown_channel(e.xz);
         river = select(0.0, 1.0 - smoothstep(-0.02, 0.3, bank.shore), fe.w > 1e-3) * inside

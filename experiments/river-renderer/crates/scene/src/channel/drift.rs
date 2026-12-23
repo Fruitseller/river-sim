@@ -1,0 +1,316 @@
+//! Wandernde Läufe: Wohin ist der Fluss zwischen zwei Weltständen gerückt? Ein Lauf, der seine
+//! eigene Breite weit zur Seite wandert, ist weder ein neues Bett noch ein verlassenes. Blendete
+//! das Bild beide Stände nur ineinander, stünde auf halbem Weg Wiese im Fluss.
+//!
+//! Das Feld nennt je Zelle den Versatz (Welt, xz) vom vorigen in den neuen Stand, null fern der
+//! Läufe. Gelände, Boden und Wasser lesen damit den alten Stand dort, woher ein Ort kommt, und den
+//! neuen dort, wohin er geht (`common/lift.wgsl::drifted`): Bett, Ufer und Kiesbank rücken als
+//! Ganzes. An beiden Enden des Übergangs steht genau der jeweilige Stand.
+
+use super::station::Station;
+use super::{Input, smoothstep};
+
+/// Weiter (Welt) gilt ein Lauf nicht mehr als derselbe.
+const FAR: f32 = 2.5;
+/// Kleinere Läufe (Zellen Einzugsgebiet) wandern nicht sichtbar.
+const FLOW: f32 = 300.0;
+/// Weniger Versatz (Welt) sieht niemand.
+const LEAST: f32 = 0.02;
+/// Über so viele Stützpunkte je Seite ist der Versatz gemittelt, und so läuft er an einem Ende aus.
+const SMOOTH: usize = 10;
+/// So viele Stützpunkte ohne Vorgänger überbrückt der Versatz, und so weit (Welt) darf er springen.
+const GAP: usize = 24;
+const JUMP: f32 = 1.2;
+/// Neben dem Ufer reicht der Versatz so weit (Welt), mindestens aber `SLACK`-mal so weit, wie er
+/// groß ist: Das Land daneben wird gestaucht und gedehnt und darf sich nicht überschlagen.
+const BESIDE: f32 = 1.0;
+const SLACK: f32 = 2.6;
+/// Ankunft, die nie kommt.
+const NEVER: f32 = 3.0;
+
+/// Versatz und Gewicht 0…1 eines Stützpunkts; ohne Gewicht gibt es im alten Stand keinen Lauf dazu.
+pub(super) type Move = ([f32; 2], f32);
+
+/// Die Läufe des vorigen Stands, nach Ort.
+pub(super) struct Before {
+    origin: [f32; 2],
+    side: i32,
+    bins: Vec<Vec<Station>>,
+}
+
+impl Before {
+    pub fn new<'a>(input: &Input, runs: impl Iterator<Item = &'a [Station]>) -> Before {
+        let side = (input.n as f32 * input.cell / FAR).ceil() as i32 + 1;
+        let mut before = Before { origin: input.origin, side, bins: vec![Vec::new(); (side * side) as usize] };
+        for s in runs.flatten().filter(|s| flows(s)) {
+            let [i, j] = before.bin(s.pos);
+            before.bins[(j * side + i) as usize].push(*s);
+        }
+        before
+    }
+
+    fn bin(&self, p: [f32; 2]) -> [i32; 2] {
+        [0, 1].map(|c| (((p[c] - self.origin[c]) / FAR) as i32).clamp(0, self.side - 1))
+    }
+
+    /// Nächster alter Stützpunkt derselben Richtung und ähnlicher Breite.
+    fn find(&self, s: &Station) -> Option<&Station> {
+        let [i, j] = self.bin(s.pos);
+        let mut best: Option<(f32, &Station)> = None;
+        for j in (j - 1).max(0)..=(j + 1).min(self.side - 1) {
+            for i in (i - 1).max(0)..=(i + 1).min(self.side - 1) {
+                for o in &self.bins[(j * self.side + i) as usize] {
+                    let d = (o.pos[0] - s.pos[0]).hypot(o.pos[1] - s.pos[1]);
+                    let along = o.tan[0] * s.tan[0] + o.tan[1] * s.tan[1];
+                    let like = (wide(o) / wide(s)).clamp(0.01, 100.0);
+                    if d < FAR.min(best.map_or(FAR, |b| b.0)) && along > 0.5 && (0.4..2.5).contains(&like) {
+                        best = Some((d, o));
+                    }
+                }
+            }
+        }
+        best.map(|b| b.1)
+    }
+}
+
+fn flows(s: &Station) -> bool {
+    s.speed > 0.0 && s.discharge >= FLOW
+}
+
+fn wide(s: &Station) -> f32 {
+    s.half[0] + s.half[1]
+}
+
+/// Je Lauf und Stützpunkt, woher er kommt.
+pub(super) fn moves(before: &Before, now: &[Vec<Station>]) -> Vec<Vec<Move>> {
+    now.iter()
+        .map(|run| {
+            let mut was: Vec<_> = run
+                .iter()
+                .map(|s| before.find(s).filter(|_| flows(s)).map(|o| [0, 1].map(|c| s.pos[c] - o.pos[c])))
+                .collect();
+            bridge(&mut was);
+            let mut out = vec![([0.0; 2], 0.0); run.len()];
+            let mut from = 0;
+            for piece in was.chunk_by(|a, b| joined(*a, *b)) {
+                let to = from + piece.len();
+                let raw: Vec<[f32; 2]> = piece.iter().flatten().copied().collect();
+                if raw.len() > 2 * SMOOTH {
+                    for i in 0..raw.len() {
+                        let part = &raw[i.saturating_sub(SMOOTH)..(i + SMOOTH + 1).min(raw.len())];
+                        let mean = [0, 1].map(|c| part.iter().map(|d| d[c]).sum::<f32>() / part.len() as f32);
+                        let end = |open: bool, k: usize| {
+                            if open { smoothstep(0.0, 2.0 * SMOOTH as f32, k as f32) } else { 1.0 }
+                        };
+                        out[from + i] = (mean, end(from > 0, i) * end(to < run.len(), raw.len() - 1 - i));
+                    }
+                }
+                from = to;
+            }
+            out
+        })
+        .collect()
+}
+
+/// Kurze Lücken, etwa an einer Mündung, füllt der Versatz ihrer beiden Seiten.
+fn bridge(was: &mut [Option<[f32; 2]>]) {
+    let mut last: Option<usize> = None;
+    for i in 0..was.len() {
+        let Some(b) = was[i] else { continue };
+        if let Some((l, a)) = last.and_then(|l| Some((l, was[l]?))).filter(|(l, _)| (2..=GAP).contains(&(i - l))) {
+            for (k, gap) in was[l..i].iter_mut().enumerate().skip(1) {
+                let t = k as f32 / (i - l) as f32;
+                *gap = Some([0, 1].map(|c| a[c] + t * (b[c] - a[c])));
+            }
+        }
+        last = Some(i);
+    }
+}
+
+/// Gehören zwei Nachbarn zum selben alten Lauf? In einem Bogen und an einer Mündung springt der
+/// nächste alte Punkt ein Stück, ohne dass dort ein anderer Fluss läge.
+fn joined(a: Option<[f32; 2]>, b: Option<[f32; 2]>) -> bool {
+    match (a, b) {
+        (Some(a), Some(b)) => (a[0] - b[0]).hypot(a[1] - b[1]) < JUMP,
+        (None, None) => true,
+        _ => false,
+    }
+}
+
+/// Je Sim-Zelle Versatz (Welt, xz) und wann das vordere Ufer ankommt, in Anteilen des Wegs. 0: Es war
+/// schon da, `NEVER`: Es kommt nicht hin. Davor steht das alte Land still und bricht erst ab, wenn das
+/// Ufer es erreicht, statt vor dem Fluss herzuwandern. Leer, wenn nichts gewandert ist.
+pub(super) fn field(input: &Input, now: &[Vec<Station>], moves: &[Vec<Move>]) -> Vec<[f32; 3]> {
+    let far = |m: &Move| m.0[0].hypot(m.0[1]);
+    if !moves.iter().flatten().any(|m| m.1 > 0.0 && far(m) > LEAST) {
+        return Vec::new();
+    }
+    let (n, cell) = (input.n, input.cell);
+    // Gewichtete Summe des Versatzes, Summe der Gewichte, größte Hülle, gewichtete Ankunft.
+    let mut sum = vec![[0.0f32; 5]; n * n];
+    for (run, moves) in now.iter().zip(moves) {
+        for (s, m) in run.iter().zip(moves).step_by(4).filter(|(_, m)| m.1 > 0.0) {
+            let (d, half) = (far(m), 0.5 * wide(s));
+            let reach = BESIDE.max(SLACK * d);
+            let long = d.max(LEAST);
+            // Der ganze Weg vom alten zum neuen Ort rückt, nicht nur seine Enden.
+            for k in 0..if d > LEAST { 3 } else { 1 } {
+                let back = 0.5 * k as f32;
+                let c = [0, 1].map(|a| (s.pos[a] - back * m.0[a] - input.origin[a]) / cell);
+                let r = (half + reach) / cell;
+                let range = |v: f32| (v - r).ceil().max(0.0) as usize..=((v + r).max(0.0) as usize).min(n - 1);
+                for j in range(c[1]) {
+                    for i in range(c[0]) {
+                        let at = [i as f32 - c[0], j as f32 - c[1]].map(|v| v * cell);
+                        let hull = m.1 * (1.0 - smoothstep(0.05 * reach, reach, at[0].hypot(at[1]) - half));
+                        let w = hull * hull;
+                        // Wie weit der Ort vor der Mitte des alten Laufs liegt.
+                        let ahead = (at[0] * m.0[0] + at[1] * m.0[1]) / long + (1.0 - back) * d;
+                        let arrives = ((ahead - half) / long).clamp(0.0, NEVER);
+                        let t = &mut sum[j * n + i];
+                        *t = [t[0] + w * m.0[0], t[1] + w * m.0[1], t[2] + w, t[3].max(hull), t[4] + w * arrives];
+                    }
+                }
+            }
+        }
+    }
+    let mut field: Vec<[f32; 3]> = sum
+        .into_iter()
+        .map(|t| if t[2] > 0.0 { [t[0] / t[2] * t[3], t[1] / t[2] * t[3], t[4] / t[2]] } else { [0.0; 3] })
+        .collect();
+    blur(&mut field, n, 1);
+    blur(&mut field, n, n);
+    field
+}
+
+/// `field` an einem Ort (Zellen), bilinear.
+pub(super) fn sample(field: &[[f32; 3]], n: usize, x: f32, z: f32) -> [f32; 3] {
+    if field.is_empty() {
+        return [0.0; 3];
+    }
+    let [(i, u), (j, v)] = [x, z].map(|a| {
+        let a = a.clamp(0.0, n as f32 - 1.001);
+        (a as usize, a.fract())
+    });
+    let k = j * n + i;
+    let four = [field[k], field[k + 1], field[k + n], field[k + n + 1]];
+    if four == [[0.0; 3]; 4] {
+        return [0.0; 3];
+    }
+    [0, 1, 2].map(|c| {
+        let row = |a: usize| four[a][c] + u * (four[a + 1][c] - four[a][c]);
+        row(0) + v * (row(2) - row(0))
+    })
+}
+
+/// Kern 1 4 6 4 1 längs einer Achse, `stride` 1 oder `size`: Knicke zwischen zwei Läufen mit
+/// verschiedenem Versatz falteten das Land dazwischen.
+fn blur(field: &mut Vec<[f32; 3]>, size: usize, stride: usize) {
+    let from = std::mem::take(field);
+    let at = |k: usize, off: isize| {
+        let i = if stride == 1 { k % size } else { k / size } as isize;
+        from[(k as isize + ((i + off).clamp(0, size as isize - 1) - i) * stride as isize) as usize]
+    };
+    field.extend((0..from.len()).map(|k| {
+        // Weit weg von jedem Lauf ist nichts zu tun.
+        if from[k] == [0.0; 3] && at(k, -2) == [0.0; 3] && at(k, 2) == [0.0; 3] {
+            return [0.0; 3];
+        }
+        [0, 1, 2]
+            .map(|c| (at(k, -2)[c] + 4.0 * at(k, -1)[c] + 6.0 * from[k][c] + 4.0 * at(k, 1)[c] + at(k, 2)[c]) / 16.0)
+    }));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn input() -> Input {
+        let flat = vec![0.0; 128 * 128];
+        Input {
+            n: 128,
+            cell: 0.16,
+            origin: [0.0; 2],
+            sea: -1.0,
+            h: flat.clone(),
+            filled: flat.clone(),
+            ice: flat,
+            floodplain: vec![false; 128 * 128],
+            area: Vec::new(),
+            receiver: Vec::new(),
+            disturb: Vec::new(),
+        }
+    }
+
+    /// Lauf entlang x bei z = 10, in der Mitte um `off` (Welt) ausgebuchtet.
+    fn run(off: f32) -> Vec<Station> {
+        (0..200)
+            .map(|i| {
+                let x = 2.0 + 0.08 * i as f32;
+                let bend = smoothstep(5.0, 9.0, x) * (1.0 - smoothstep(11.0, 15.0, x));
+                Station {
+                    pos: [x, 10.0 + off * bend],
+                    tan: [1.0, 0.0],
+                    s: i as f32 * 0.08,
+                    discharge: 5000.0,
+                    half: [0.3; 2],
+                    speed: 0.4,
+                    open: 1.0,
+                    ..Station::default()
+                }
+            })
+            .collect()
+    }
+
+    fn drift(old: &[Station], new: &[Station]) -> Vec<[f32; 3]> {
+        let input = input();
+        let before = Before::new(&input, [old].into_iter());
+        let now = [new.to_vec()];
+        field(&input, &now, &moves(&before, &now))
+    }
+
+    #[test]
+    fn a_wandering_river_takes_its_banks_along() {
+        let field = drift(&run(0.0), &run(1.5));
+        let at = |x: f32, z: f32| sample(&field, 128, x / 0.16, z / 0.16);
+        // Auf dem ganzen Weg vom alten zum neuen Ort rückt alles gleich weit.
+        for z in [10.0, 10.75, 11.5] {
+            assert!((at(10.0, z)[1] - 1.5).abs() < 0.2, "bei z = {z}: {:?}", at(10.0, z));
+        }
+        // Das vordere Ufer (0,3 vor der Mitte) kommt der Reihe nach an, hinter ihm war es schon.
+        let when = [9.5, 10.3, 11.05, 11.8, 12.6].map(|z| at(10.0, z)[2]);
+        assert!(when[0] < 0.05 && when[1] < 0.15 && (0.35..0.65).contains(&when[2]), "{when:?}");
+        assert!((0.8..1.2).contains(&when[3]) && when[4] > 1.3, "{when:?}");
+        assert!(at(10.0, 17.0) == [0.0; 3] && at(3.0, 10.0)[1].abs() < 0.05, "fern des Bogens rückt nichts");
+        // Das Land daneben wird gestaucht, aber nie umgestülpt: Der Versatz ändert sich langsamer als der Ort.
+        for z in 1..128 {
+            let d = field[z * 128 + 62][1] - field[(z - 1) * 128 + 62][1];
+            assert!(d.abs() < 0.9 * 0.16, "Zeile {z}: {d}");
+        }
+    }
+
+    #[test]
+    fn a_confluence_does_not_tear_the_drift_apart() {
+        // An der Mündung fehlt dem alten Lauf ein Stück, dahinter geht er mit einem Sprung weiter.
+        let old: Vec<_> = (run(0.0).into_iter().enumerate())
+            .filter(|(i, _)| !(98..108).contains(i))
+            .map(|(i, s)| Station { pos: [s.pos[0], s.pos[1] + if i < 98 { 0.0 } else { 0.4 }], ..s })
+            .collect();
+        let field = drift(&old, &run(1.5));
+        // Bis Spalte 69 buchtet der neue Lauf voll aus.
+        for x in 55..69 {
+            let d = field[(10.6 / 0.16) as usize * 128 + x][1];
+            assert!((1.0..1.6).contains(&d), "Spalte {x}: {d}");
+        }
+    }
+
+    #[test]
+    fn a_river_without_a_past_does_not_wander() {
+        // Zu weit weg, quer dazu oder viel schmaler: ein anderer Lauf.
+        assert!(drift(&run(0.0), &run(0.0)).is_empty());
+        let far: Vec<_> = run(0.0).into_iter().map(|s| Station { pos: [s.pos[0], s.pos[1] + 5.0], ..s }).collect();
+        assert!(drift(&far, &run(0.0)).is_empty());
+        let thin: Vec<_> = run(0.0).into_iter().map(|s| Station { half: [0.05; 2], ..s }).collect();
+        assert!(drift(&thin, &run(1.0)).is_empty());
+    }
+}

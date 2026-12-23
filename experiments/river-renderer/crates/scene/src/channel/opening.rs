@@ -5,8 +5,10 @@
 //!
 //! Je Texel Beginn und Dauer in Anteilen des ganzen Übergangs. (0, 1) = der gewöhnliche Gang,
 //! dahin läuft das Feld am Rand stetig aus. Beginn + Dauer ≤ 1: Am Ende steht überall genau der
-//! neue Stand.
+//! neue Stand. Wo ein Lauf wandert (`drift.rs`), folgen sein Versatz und, als Dauer über 1, wann
+//! sein Ufer ankommt.
 
+use super::drift::{self, Move};
 use super::raster::half_bits;
 use super::station::Station;
 use super::{Input, smoothstep};
@@ -31,6 +33,8 @@ const FLOW: [f32; 2] = [300.0, 900.0];
 
 /// Kantenlänge des Felds je Sim-Zelle.
 const FINE: usize = 2;
+/// Bis zu diesem Anteil neues Bett gilt vor einem wandernden Ufer noch die Wanderung.
+const BOTH: f32 = 0.3;
 
 /// Stützpunkt einer neuen Strecke.
 struct Fresh {
@@ -42,13 +46,16 @@ struct Fresh {
 }
 
 /// Beginn und Dauer je Texel (Halbfloat-Bits) auf `size`² über dem Sim-Raster; leer, wenn sich
-/// zwischen den gezeigten Läufen `before` und `now` kein neues Bett öffnet.
-pub(super) fn field(input: &Input, before: &Wet, now: &[Vec<Station>]) -> (usize, Vec<[u16; 2]>) {
-    let fresh: Vec<Fresh> = now.iter().flat_map(|run| stretches(input, before, run)).collect();
-    if fresh.is_empty() {
+/// zwischen den gezeigten Läufen `before` und `now` weder ein neues Bett öffnet noch ein Lauf
+/// wandert. Dahinter der Versatz wandernder Läufe (`drift.rs`): Sie öffnen kein Bett.
+pub(super) fn field(input: &Input, before: &Wet, now: &[Vec<Station>], moves: &[Vec<Move>]) -> (usize, Vec<[u16; 4]>) {
+    let fresh: Vec<Fresh> =
+        now.iter().zip(moves).flat_map(|(run, moves)| stretches(input, before, run, moves)).collect();
+    let size = input.n * FINE;
+    let drift = drift::field(input, now, moves);
+    if fresh.is_empty() && drift.is_empty() {
         return (0, Vec::new());
     }
-    let size = input.n * FINE;
     // Beginn und Gewicht; ohne Gewicht zählt der Beginn nicht.
     let mut at = vec![[1.0 - DURATION, 0.0f32]; size * size];
     for f in &fresh {
@@ -63,15 +70,33 @@ pub(super) fn field(input: &Input, before: &Wet, now: &[Vec<Station>]) -> (usize
             at[k][1] = at[k][1].max(f.weight * (1.0 - smoothstep(FADE, REACH, beside)));
         }
     }
-    let bits = |[start, w]: [f32; 2]| [half_bits(w * start), half_bits(1.0 - w * (1.0 - DURATION))];
-    (size, at.into_iter().map(bits).collect())
+    let calm = [0.0, 1.0, 0.0, 0.0].map(half_bits);
+    let bits = |(k, [start, w]): (usize, [f32; 2])| {
+        let [i, j] = [k % size, k / size].map(|t| (t as f32 + 0.5) / FINE as f32 - 0.5);
+        let [x, z, arrives] = drift::sample(&drift, input.n, i, j);
+        if w == 0.0 && [x, z] == [0.0; 2] {
+            return calm;
+        }
+        // Eine Uhr je Ort: Wohin ein Lauf wandert, zöge das neue Bett eines Zubringers ihn sonst
+        // auseinander. Vor dessen neuem Ufer öffnet es sich wie jedes andere.
+        let moved = smoothstep(0.0, 0.25, x.hypot(z));
+        let w = w * (1.0 - moved * (1.0 - smoothstep(1.0, 1.4, arrives)));
+        // Über 1 steht in der Dauer die Ankunft des Ufers. Dazwischen klingt erst der Versatz aus, dann
+        // die Ankunft, dann setzt das neue Bett ein: Ein Sprung im Feld risse einen Schlitz ins Land.
+        let ends = |from: f32| 1.0 - smoothstep(from, from + 0.5 * BOTH, w);
+        let (shift, arrives) = (ends(0.0), ends(0.5 * BOTH) * moved * arrives);
+        let opens = (w - BOTH * moved).max(0.0) / (1.0 - BOTH * moved);
+        [opens * start, 1.0 + arrives - opens * (1.0 - DURATION), x * shift, z * shift].map(half_bits)
+    };
+    (size, at.into_iter().enumerate().map(bits).collect())
 }
 
 /// Neue Strecken eines Laufs, je Stützpunkt mit Beginn ab ihrem Einlauf.
-fn stretches(input: &Input, before: &Wet, run: &[Station]) -> Vec<Fresh> {
+fn stretches(input: &Input, before: &Wet, run: &[Station], moves: &[Move]) -> Vec<Fresh> {
     let cells = |s: &Station| [0, 1].map(|c| (s.pos[c] - input.origin[c]) / input.cell);
-    let apart: Vec<f32> =
-        run.iter().map(|s| if s.speed > 0.0 { before.distance(cells(s)) * s.open } else { 0.0 }).collect();
+    let apart: Vec<f32> = (run.iter().zip(moves))
+        .map(|(s, m)| if s.speed > 0.0 { before.distance(cells(s)) * s.open * (1.0 - m.1) } else { 0.0 })
+        .collect();
     let mut out = Vec::new();
     let mut from = 0;
     for part in apart.chunk_by(|a, b| (*a > 0.0) == (*b > 0.0)) {
@@ -183,10 +208,15 @@ mod tests {
             .collect()
     }
 
+    /// Ein Lauf aus `run`, der im alten Stand keinen Vorgänger hat.
+    fn still() -> Vec<Move> {
+        vec![([0.0; 2], 0.0); 200]
+    }
+
     /// Fortschritt nach `clock` an einer Zelle, wie `settle_at` ihn rechnet.
-    fn progress((size, field): &(usize, Vec<[u16; 2]>), x: f32, z: f32, clock: f32) -> f32 {
+    fn progress((size, field): &(usize, Vec<[u16; 4]>), x: f32, z: f32, clock: f32) -> f32 {
         let t = |v: f32| ((v + 0.5) * FINE as f32) as usize;
-        let [start, duration] = field[t(z) * size + t(x)].map(from_half);
+        let [start, duration, ..] = field[t(z) * size + t(x)].map(from_half);
         ((clock - start) / duration.min(1.0 - start)).clamp(0.0, 1.0)
     }
 
@@ -194,7 +224,7 @@ mod tests {
     fn a_new_bed_opens_from_its_inlet_and_from_the_middle() {
         let input = input();
         let old = run(0.0);
-        let field = field(&input, &Wet::new(&input, [&old[..]].into_iter()), &[run(20.0)]);
+        let field = field(&input, &Wet::new(&input, [&old[..]].into_iter()), &[run(20.0)], &[still()]);
         let at = |x, z, clock| progress(&field, x, z, clock);
         // Stromab später, zu den Ufern hin später.
         assert!(at(62.0, 60.0, 0.4) > at(75.0, 60.0, 0.4) + 0.1, "{} {}", at(62.0, 60.0, 0.4), at(75.0, 60.0, 0.4));
@@ -212,20 +242,48 @@ mod tests {
     fn the_field_has_no_steps() {
         let input = input();
         let old = run(0.0);
-        let (size, field) = field(&input, &Wet::new(&input, [&old[..]].into_iter()), &[run(20.0)]);
-        let v: Vec<[f32; 2]> = field.iter().map(|t| t.map(from_half)).collect();
+        let (size, field) = field(&input, &Wet::new(&input, [&old[..]].into_iter()), &[run(20.0)], &[still()]);
+        let v: Vec<[f32; 4]> = field.iter().map(|t| t.map(from_half)).collect();
         let most = (0..size * (size - 1)).filter(|k| k % size + 1 < size).fold(0.0f32, |m, k| {
             let step = |a: usize| (0..2).map(|c| (v[k][c] - v[a][c]).abs()).fold(0.0, f32::max);
             m.max(step(k + 1)).max(step(k + size))
         });
         assert!(most < 0.12, "Sprung von {most} zwischen zwei Texeln");
-        assert!(v.iter().all(|[s, d]| *s >= 0.0 && s + d <= 1.0 + 1e-3));
+        assert!(v.iter().all(|[s, d, ..]| *s >= 0.0 && s + d <= 1.0 + 1e-3));
+    }
+
+    #[test]
+    fn a_wandering_river_keeps_its_clock_where_a_new_tributary_joins() {
+        let input = input();
+        let old = run(0.0);
+        // Der Fluss rückt um 10 Zellen nach z = 50, von dort zweigt ein neues Bett nach z = 70 ab.
+        let now: Vec<_> = old.iter().map(|s| Station { pos: [s.pos[0], s.pos[1] + 1.6], ..*s }).collect();
+        let tributary: Vec<_> = (old[..80].iter().enumerate())
+            .map(|(i, s)| Station { pos: [75.0 * 0.16, (75.0 - 0.32 * i as f32) * 0.16], tan: [0.0, -1.0], ..*s })
+            .collect();
+        let moves = [vec![([0.0, 1.6], 1.0); 200], still()[..80].to_vec()];
+        let (size, field) = field(&input, &Wet::new(&input, [&old[..]].into_iter()), &[now, tributary], &moves);
+        let at = |z: f32| field[((z + 0.5) * FINE as f32) as usize * size + 151].map(from_half);
+        for z in [40.0, 45.0, 50.0] {
+            assert!(at(z)[1] >= 1.0 && at(z)[3] > 1.4, "auf dem Weg des Flusses, z = {z}: {:?}", at(z));
+        }
+        for z in [58.0, 65.0] {
+            assert!(at(z)[1] < 0.9 && at(z)[3].abs() < 0.3, "im neuen Bett, z = {z}: {:?}", at(z));
+        }
+        // Vor seinem neuen Ufer (z = 52) rückt kurz vor Schluss nichts, sonst klaffte dort ein Schlitz:
+        // Versatz, wie `lift.wgsl::drift_at` ihn beim Fortschritt 0,9 liest.
+        for z in (104..140).map(|t| 0.5 * t as f32) {
+            let [_, y, _, d] = at(z);
+            let edge = 0.14 / d.max(0.1);
+            let shift = d * (1.0 - smoothstep(-0.2 * edge, edge, y - 1.9) * smoothstep(0.1, 0.5, d));
+            assert!(shift < 0.2, "z = {z}: {shift} aus {:?}", at(z));
+        }
     }
 
     #[test]
     fn a_river_that_only_wanders_opens_nothing() {
         let input = input();
         let old = run(0.0);
-        assert_eq!(field(&input, &Wet::new(&input, [&old[..]].into_iter()), &[run(1.5)]).0, 0);
+        assert_eq!(field(&input, &Wet::new(&input, [&old[..]].into_iter()), &[run(1.5)], &[still()]).0, 0);
     }
 }

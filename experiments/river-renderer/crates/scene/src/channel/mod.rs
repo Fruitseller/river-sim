@@ -9,6 +9,7 @@
 //! Tiefe), am Ufer liegt die Untergrenze über dem Spiegel. Welche Verfeinerung
 //! das Gelände darunter hat, spielt damit keine Rolle.
 
+mod drift;
 pub mod front;
 pub(crate) mod march;
 mod memory;
@@ -262,6 +263,7 @@ pub fn fields_with_floodplain(
         // `add_arms` nimmt dem Stillwasser Flächen weg, die die Aue daneben noch liest.
         add_arms(&mut water, &quality, &mut shown, &arms);
         let wet = memory.shown(year).map(|runs| opening::Wet::new(&water, runs));
+        let was = memory.shown(year).map(|runs| drift::Before::new(&water, runs));
         let (still, opened) = std::thread::scope(|scope| {
             let still = scope.spawn(|| {
                 crate::step_back();
@@ -277,7 +279,11 @@ pub fn fields_with_floodplain(
             let extra = scope.spawn(|| {
                 crate::step_back();
                 let silt = cut.map_or(Vec::new(), |cut| silt::source(&water, &cut, &opened));
-                (silt, wet.map_or_else(Default::default, |wet| opening::field(&water, &wet, &shown)))
+                let opening = wet.zip(was).map(|(wet, was)| {
+                    let moves = drift::moves(&was, &shown);
+                    opening::field(&water, &wet, &shown, &moves)
+                });
+                (silt, opening.unwrap_or_default())
             });
             let fields = raster::rasterize(&water, &quality, &shown, params, ground, still);
             let (silt, opening) = extra.join().expect("Öffnung");

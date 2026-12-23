@@ -20,6 +20,11 @@ use crate::switches::Switch;
 pub const SWITCHES: &[Switch] = &[
     Switch { name: "lift", default: 1.0, doc: "Strich und Zeitraffer sofort als Verschiebung des Geländes zeigen" },
     Switch {
+        name: "settle_drift",
+        default: 1.0,
+        doc: "ein wandernder Lauf rückt samt Bett, Ufer und Bank zur Seite, statt überzublenden",
+    },
+    Switch {
         name: "settle_hold",
         default: 1.0,
         doc: "Messung: hält den Übergang bei diesem Fortschritt fest (< 1), der eigene Stand steht für beide",

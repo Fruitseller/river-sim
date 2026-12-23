@@ -56,9 +56,10 @@ fn front_at(xz: vec2<f32>) -> Front {
         let here = front_of(tied(level, own + v, depth, channel_at(xz).shore, coastal), c, c.w < 0.0);
         return at_sea_level(here, own + v, vec2<f32>(flooded(own, own + v)), coastal, v < 0.0);
     }
-    var f = front_of(water_level_at(xz), c, c.w < 0.0);
+    let at = drifted(xz, settle_at(xz).x);
+    var f = front_of(water_level_at(at.zw), c, c.w < 0.0);
     // Der vorige Stand kannte die Änderung noch nicht, er zeigte ihren Anfang.
-    let past = front_of(past_at(xz).x, c, false);
+    let past = front_of(past_at(at.xy).x, c, false);
     let s = front_settle(xz);
     f.level = glide(past.level, f.level, s);
     f.top = glide(past.top, f.top, s);
@@ -113,19 +114,20 @@ fn at_sea_level(front: Front, ground: f32, flood: vec2<f32>, coastal: bool, lowe
 fn front_on_ground(xz: vec2<f32>, past_height: texture_2d<f32>) -> Front {
     var f = front_at(xz);
     let sea = frame.grid.w;
-    let own = surface_height(xz);
     if (!gliding()) {
         return f;
     }
+    let at = drifted(xz, settle_at(xz).x);
+    let own = surface_height(at.zw);
     // Offenes Meer. Land des vorigen Stands nicht: Es ist überflutet, das Küstenfeld kennt dort noch
     // seinen Strand, auch wo sein Spiegel schon auf Meereshöhe stand.
-    let old = textureSampleLevel(past_height, samp_linear, sim_uv(xz), 0.0).r;
+    let old = textureSampleLevel(past_height, samp_linear, sim_uv(at.xy), 0.0).r;
     if (max(own, old) < sea && abs(f.level - sea) < 1e-3) {
         return f;
     }
-    let now = water_level_at(xz);
-    let past = past_at(xz);
-    let ground = own + lift_at(xz).x;
+    let now = water_level_at(at.zw);
+    let past = past_at(at.xy);
+    let ground = ground_at(xz);
     let coastal = may_flood(own, now) && may_flood(old, past.x);
     let s = settle_at(xz).x;
     let flood = vec2<f32>(flooded(old, ground), flooded(own, ground));
@@ -218,15 +220,17 @@ fn shown_level(xz: vec2<f32>) -> f32 {
 
 // Ohne den Spiegel, den liefert `front_at`.
 fn shown_channel(xz: vec2<f32>) -> Channel {
-    var c = channel_at(xz);
-    if (gliding()) {
-        let past = past_at(xz);
-        let s = settle_at(xz).x;
-        c.shore = mix(past.y, c.shore, s);
-        c.side = mix(past.z, c.side, s);
-        c.riffle = mix(min(past.w, 1.0), c.riffle, s);
-        c.boil = mix(max(past.w - 1.0, 0.0), c.boil, s);
+    if (!gliding()) {
+        return channel_at(xz);
     }
+    let s = settle_at(xz).x;
+    let at = drifted(xz, s);
+    var c = channel_at(at.zw);
+    let past = past_at(at.xy);
+    c.shore = mix(past.y, c.shore, s);
+    c.side = mix(past.z, c.side, s);
+    c.riffle = mix(min(past.w, 1.0), c.riffle, s);
+    c.boil = mix(max(past.w - 1.0, 0.0), c.boil, s);
     return c;
 }
 

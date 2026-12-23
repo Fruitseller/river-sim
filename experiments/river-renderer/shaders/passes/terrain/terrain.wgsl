@@ -65,19 +65,27 @@ fn terrain_point(q: vec2<f32>) -> TerrainPoint {
     let spacing = dist * 2.0 * tan(frame.camera.y * 0.5) * lod_texel() * sw(SW_TERRAIN_PX) * 0.7;
     let lod = surface_level(spacing) - 0.5;
     let v = lift_sim(xz);
-    let now = vec3<f32>(xz.x, surface_height_lod(xz, lod), xz.y)
-        + relief_read(world_disp, clip_disp, xz, relief_coord(xz, 0.7 * spacing, false)).xyz;
+    var at = vec4<f32>(xz, xz);
+    var fade = vec2<f32>(0.0);
+    if (settling()) {
+        fade = 1.0 - settle_at(xz).xy;
+        at = drifted(xz, 1.0 - fade.x);
+    }
+    let now = vec3<f32>(xz.x, surface_height_lod(at.zw, lod), xz.y)
+        + relief_read(world_disp, clip_disp, at.zw, relief_coord(at.zw, 0.7 * spacing, false)).xyz;
     if (!settling()) {
         return TerrainPoint(now, xz, v.xzw, now + vec3<f32>(0.0, v.y, 0.0));
     }
-    let old = vec3<f32>(xz.x, textureSampleLevel(old_height, samp_linear, sim_uv(xz), lod).r, xz.y)
-        + relief_read(old_world_disp, old_clip_disp, xz, relief_coord(xz, 0.7 * spacing, true)).xyz;
-    let up = textureSampleLevel(old_step, samp_linear, sim_uv(xz), 0.0).xyz;
-    let left = 1.0 - settle_at(xz).xy;
+    let old = vec3<f32>(xz.x, textureSampleLevel(old_height, samp_linear, sim_uv(at.xy), lod).r, xz.y)
+        + relief_read(old_world_disp, old_clip_disp, at.xy, relief_coord(at.xy, 0.7 * spacing, true)).xyz;
+    let up = textureSampleLevel(old_step, samp_linear, sim_uv(at.xy), 0.0).xyz;
+    let left = fade;
+    // Der Boden eines wandernden Laufs kam in diesem Bild ein Stück von der Seite.
+    let aside = (left.y - left.x) * (at.zw - at.xy);
     // Wo ein Ort weiter ist als sein Nachbar, neigt sich die Fläche dazwischen.
     let tilt = vec3<f32>(0.0, (now.y - old.y - up.x) * settle_slope(xz));
     return TerrainPoint(mix(now, old, left.x), xz, v.xzw + left.x * up + tilt,
-        mix(now, old, left.y) + vec3<f32>(0.0, v.y + left.y * up.x, 0.0));
+        mix(now, old, left.y) + vec3<f32>(-aside.x, v.y + left.y * up.x, -aside.y));
 }
 
 // `morph`: x Fortschritt, y Schenkel der Elter-Nachbarn (lod.rs `Leaf::morph`).
@@ -189,13 +197,15 @@ fn fs_main(in: VsOut) -> GBufferOut {
         }
     }
 
-    var light = relief_read(world_light, clip_light, in.xz, c);
-    var alb = relief_read(world_albedo, clip_albedo, in.xz, c);
-    var w = relief_read(world_weights, clip_weights, in.xz, c);
+    // Wo ein Lauf wandert, kommt der Boden beider Stände von der Seite.
+    let at = drifted(in.xz, 1.0 - left);
+    var light = relief_read(world_light, clip_light, at.zw, c);
+    var alb = relief_read(world_albedo, clip_albedo, at.zw, c);
+    var w = relief_read(world_weights, clip_weights, at.zw, c);
     if (left > 0.0) {
-        light = mix(light, relief_read(old_world_light, old_clip_light, in.xz, c_old), left);
-        alb = mix(alb, relief_read(old_world_albedo, old_clip_albedo, in.xz, c_old), left);
-        w = mix(w, relief_read(old_world_weights, old_clip_weights, in.xz, c_old), left);
+        light = mix(light, relief_read(old_world_light, old_clip_light, at.xy, c_old), left);
+        alb = mix(alb, relief_read(old_world_albedo, old_clip_albedo, at.xy, c_old), left);
+        w = mix(w, relief_read(old_world_weights, old_clip_weights, at.xy, c_old), left);
     }
     var n = normalize(light.xyz);
     var albedo = alb.rgb * alb.rgb;
