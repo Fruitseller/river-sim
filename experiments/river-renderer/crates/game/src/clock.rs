@@ -17,6 +17,9 @@
 //!
 //! Ein Pinselstrich wirkt in der Simulation, also in der Zukunft des Bilds. Sein Unterschied
 //! liegt sofort auf allen gepufferten Höhen und fällt weg, wo sie ihn selbst enthalten.
+//!
+//! Ein Zeitsprung legt Tausende Jahre auf einmal in die Zukunft. Bis zu seinem Ende eilt die
+//! Anzeigezeit (`leap`), sonst rollte sie minutenlang aus.
 
 use std::collections::VecDeque;
 use std::sync::Arc;
@@ -27,16 +30,39 @@ const LEAD: f64 = 2.2;
 const EASE: f64 = 0.3;
 /// Auslaufen: Restweg durch diese Zeit (s) ist das Tempo.
 const BRAKE: f64 = 0.4;
+/// Dasselbe für den Rest eines Zeitsprungs.
+const LEAP: f64 = 0.8;
 
 struct Frame {
     year: f64,
     heights: Arc<[f32]>,
 }
 
-/// Unterschied durch Striche, fehlt allen Höhen vor der Nummer `until`.
+/// Unterschied durch Striche, fehlt allen Höhen vor der Nummer `until`. Nur der Streifen der
+/// Zellen ab `from`, den sie änderten: Wer im Zeitraffer malt, legt je Takt eine Lage an, und
+/// jedes Bild zählt alle zusammen.
 struct Layer {
     until: u64,
+    from: usize,
     delta: Vec<f32>,
+}
+
+impl Layer {
+    /// Zählt `after − before` dazu.
+    fn add(&mut self, before: &[f32], after: &[f32]) {
+        let Some(first) = before.iter().zip(after).position(|(a, b)| a != b) else { return };
+        let last = before.iter().zip(after).rposition(|(a, b)| a != b).expect("eben gefunden");
+        if self.delta.is_empty() {
+            self.from = first;
+        }
+        let (from, to) = (self.from.min(first), (self.from + self.delta.len()).max(last + 1));
+        self.delta.splice(0..0, std::iter::repeat_n(0.0, self.from - from));
+        self.delta.resize(to - from, 0.0);
+        self.from = from;
+        for (d, k) in self.delta[first - from..=last - from].iter_mut().zip(first..) {
+            *d += after[k] - before[k];
+        }
+    }
 }
 
 pub struct Clock {
@@ -58,6 +84,8 @@ pub struct Clock {
     cycle: f64,
     /// Jahr des zuletzt bestellten Stands.
     ordered: f64,
+    /// Ende des letzten Zeitsprungs (Jahr).
+    leap: f64,
     /// In der Pause bis zur Simulation ausrollen? Sonst endet sie beim gezeigten Stand, und der
     /// erste Strich holt den Vorlauf nach.
     pub roll: bool,
@@ -80,6 +108,7 @@ impl Clock {
             soft: false,
             cycle: 3.0,
             ordered: year,
+            leap: year,
             roll: true,
             hungry: false,
             changed: true,
@@ -134,15 +163,17 @@ impl Clock {
             return;
         }
         if self.layers.last().is_none_or(|l| l.until != number - 1) {
-            self.layers.push(Layer { until: number - 1, delta: vec![0.0; heights.len()] });
+            self.layers.push(Layer { until: number - 1, from: 0, delta: Vec::new() });
         }
-        let delta = &mut self.layers.last_mut().expect("eben angelegt").delta;
-        for (d, (a, b)) in delta.iter_mut().zip(heights.iter().zip(last.heights.iter())) {
-            *d += a - b;
-        }
+        self.layers.last_mut().expect("eben angelegt").add(&last.heights, &heights);
         last.heights = heights;
         self.changed = true;
         self.forget();
+    }
+
+    /// Die letzten Höhen gehören zu einem Zeitsprung: dorthin eilen.
+    pub fn leap(&mut self) {
+        self.leap = self.last_year();
     }
 
     /// Ein Bild weiter. `rate`: gewähltes Tempo (Jahre/s); läuft der Zeitraffer nicht, rollt
@@ -161,6 +192,7 @@ impl Clock {
             let rate = rate.max(left / self.least);
             (rate, left.min(lead))
         };
+        let target = target.max((self.leap - self.now) / LEAP);
         let target = target.min(most / BRAKE).max(if running || most <= 0.0 { 0.0 } else { 0.08 * rate });
         self.speed += (target - self.speed) * (1.0 - (-dt / EASE).exp());
         let moved = (self.speed * dt).clamp(0.0, most.max(0.0));
@@ -236,7 +268,7 @@ impl Clock {
                 out.extend(a.heights.iter().zip(b.heights.iter()).map(|(a, b)| a + (b - a) * s));
                 for l in &self.layers {
                     let share = if l.until > self.first + 1 { 1.0 } else { 1.0 - s };
-                    out.iter_mut().zip(&l.delta).for_each(|(h, d)| *h += d * share);
+                    out[l.from..].iter_mut().zip(&l.delta).for_each(|(h, d)| *h += d * share);
                 }
             }
             None => out.extend_from_slice(&a.heights),
@@ -341,6 +373,65 @@ mod tests {
             assert!((out[0] - 2.0).abs() < 1e-5, "{} im Jahr {}", out[0], c.now());
         }
         assert!(c.layers.is_empty());
+    }
+
+    /// Malen im laufenden Zeitraffer: Zwischen zwei Takten kommen Hiebe an wechselnden Orten. Das
+    /// Bild zeigt jeden sofort und verliert keinen, während die Anzeigezeit an ihnen vorbeizieht.
+    #[test]
+    fn strokes_between_ticks_never_step_back() {
+        const N: usize = 40;
+        let mut c = Clock::new(0.0, vec![0.0; N].into());
+        // Die Welt hebt sich um 0,001 je Jahr, dazu die Hiebe.
+        let mut painted = vec![0.0f32; N];
+        let world =
+            |year: f64, painted: &[f32]| -> Arc<[f32]> { painted.iter().map(|p| p + (year / 1000.0) as f32).collect() };
+        let (mut out, mut before, mut sim) = (Vec::new(), vec![0.0f32; N], 0.0);
+        for k in 0..1800 {
+            if k % 15 == 0 {
+                sim += 15.0;
+                c.push(sim, world(sim, &painted));
+            }
+            let stroking = k > 500 && k < 1100;
+            if stroking {
+                painted[k / 20 % N] += 0.01;
+                c.push(sim, world(sim, &painted));
+            }
+            c.step(DT, true, 60.0);
+            c.heights(&mut out);
+            for (cell, (now, old)) in out.iter().zip(&before).enumerate() {
+                assert!(now - old > -1e-5, "Bild {k}, Zelle {cell}: {old} → {now}");
+                let want = painted[cell] + (c.now() / 1000.0) as f32;
+                assert!((now - want).abs() < 1e-4, "Bild {k}, Zelle {cell}: {now} statt {want}");
+            }
+            assert!(out.iter().zip(&before).all(|(a, b)| a - b < 0.012));
+            before.clone_from(&out);
+        }
+        assert!(c.layers.is_empty() && c.now() > 1300.0);
+    }
+
+    /// Ein Zeitsprung ist nach Sekunden im Bild, nicht nach Minuten, und danach läuft die Zeit
+    /// wieder im gewählten Tempo.
+    #[test]
+    fn a_leap_is_shown_in_seconds() {
+        for running in [false, true] {
+            let mut c = Clock::new(0.0, flat(0.0));
+            for k in 1..=5 {
+                c.push(k as f64 * 2000.0, flat(k as f32));
+                c.leap();
+            }
+            let (mut frames, mut last) = (0, 0.0);
+            while c.now() < 9999.0 {
+                c.step(DT, running, 30.0);
+                assert!(c.now() >= last && frames < 600, "{} nach {frames} Bildern", c.now());
+                (frames, last) = (frames + 1, c.now());
+            }
+            // Mit Vorlauf dahinter wie im laufenden Zeitraffer.
+            (1..=40).for_each(|k| c.push(10_000.0 + k as f64 * 7.5, flat(5.0)));
+            (0..120).for_each(|_| c.step(DT, running, 30.0));
+            let from = c.now();
+            (0..60).for_each(|_| c.step(DT, running, 30.0));
+            assert!((c.now() - from) < 2.1 * 30.0, "{running}: {} Jahre je Sekunde", c.now() - from);
+        }
     }
 
     /// In der Pause rollt sie bis zur Simulation aus, über alle Stände, die noch kommen, und
