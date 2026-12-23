@@ -114,7 +114,7 @@ pub fn show(ctx: &Context, hud: &Hud, state: &mut State, hidden: bool, out: &mut
     }
     messages(ctx, hud, state, hidden, out);
     if state.leaving {
-        leave(ctx, state, out);
+        leave(ctx, hud, state, out);
     }
 }
 
@@ -511,13 +511,17 @@ fn loading(ctx: &Context, hud: &Hud) {
     }
 }
 
-fn leave(ctx: &Context, state: &mut State, out: &mut Vec<Request>) {
+fn leave(ctx: &Context, hud: &Hud, state: &mut State, out: &mut Vec<Request>) {
     let frame = glass().inner_margin(18.0);
     egui::Modal::new(id("beenden")).frame(frame).backdrop_color(Color32::from_black_alpha(90)).show(ctx, |ui| {
         let (rect, _) = ui.allocate_exact_size(vec2(330.0, 104.0), Sense::hover());
         let p = ui.painter().clone();
         text(&p, rect.min, Align2::LEFT_TOP, "Spiel beenden?", bold(17.0), TEXT);
-        let what = "Was seit dem letzten Speichern geschah, geht sonst verloren.";
+        let what = match (hud.change, hud.jump) {
+            (Some(_), _) => "Speichern geht erst wieder, wenn die andere Welt da ist.",
+            (_, Some(_)) => "Speichern bricht den Zeitsprung ab. Sonst geht alles seit dem letzten Speichern verloren.",
+            _ => "Was seit dem letzten Speichern geschah, geht sonst verloren.",
+        };
         let galley = p.layout(what.into(), plain(13.0), DIM, rect.width());
         p.galley(rect.min + vec2(0.0, 28.0), galley, DIM);
         let mut x = rect.right();
@@ -525,17 +529,22 @@ fn leave(ctx: &Context, state: &mut State, out: &mut Vec<Request>) {
         for (k, (name, width, main)) in buttons.into_iter().enumerate() {
             let place = Rect::from_min_max(pos2(x - width, rect.bottom() - 32.0), pos2(x, rect.bottom()));
             x -= width + GAP;
-            let r = press(ui, place, name, true);
-            let (fill, ink) = if main { (ACCENT, Color32::from_rgb(14, 22, 30)) } else { (HOVER, TEXT) };
+            let free = !main || hud.change.is_none();
+            let r = press(ui, place, name, free);
+            let (fill, ink) = match (main, free) {
+                (true, true) => (ACCENT, Color32::from_rgb(14, 22, 30)),
+                (true, false) => (HOVER, DIM),
+                _ => (HOVER, TEXT),
+            };
             p.rect_filled(
                 place,
                 7,
-                if r.hovered() { fill.gamma_multiply(if main { 0.85 } else { 1.8 }) } else { fill },
+                if r.hovered() && free { fill.gamma_multiply(if main { 0.85 } else { 1.8 }) } else { fill },
             );
             text(&p, place.center(), Align2::CENTER_CENTER, name, plain(13.0), ink);
             if r.clicked() {
                 state.leaving = false;
-                out.extend([Some(Request::SaveAndQuit), Some(Request::Quit), None][k]);
+                out.extend([Some(Request::Act(Action::Leave)), Some(Request::Quit), None][k]);
             }
         }
     });

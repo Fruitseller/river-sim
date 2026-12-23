@@ -297,11 +297,19 @@ fn escape_leads_back_step_by_step() {
     }
     assert_eq!(b.click("Zurück"), []);
     assert!(!b.ui.asking());
-    for (name, wanted) in [("Beenden", Request::Quit), ("Speichern und beenden", Request::SaveAndQuit)] {
+    for (name, wanted) in [("Beenden", Request::Quit), ("Speichern und beenden", Request::Act(Action::Leave))] {
         b.ui.escape(&b.hud);
         b.settle();
         assert_eq!(b.click(name), [wanted]);
     }
+    // Während die Welt getauscht wird, lässt sie sich nicht speichern.
+    b.hud.change = Some("Neue Insel entsteht");
+    b.ui.escape(&b.hud);
+    b.settle();
+    assert_eq!(b.click("Speichern und beenden"), []);
+    assert!(b.ui.asking());
+    assert_eq!(b.click("Beenden"), [Request::Quit]);
+    b.hud.change = None;
     // Ohne Welt gibt es nichts zu verlieren.
     b.hud.ready = false;
     assert_eq!(b.ui.escape(&b.hud), Some(Request::Quit));

@@ -188,11 +188,16 @@ impl World {
             }
             if let Some(left) = leap {
                 std::thread::sleep(CHUNK_TIME);
-                self.advance(left.min(CHUNK));
+                let whole = self.advance(left.min(CHUNK));
                 jump = Some(left - CHUNK).filter(|l| *l > 0.0);
                 (pending, last) = (0.0, Instant::now());
-                let trigger = if jump.is_some() { Trigger::JumpChunk } else { Trigger::Settled };
+                let trigger = if jump.is_some() || !whole { Trigger::JumpChunk } else { Trigger::Settled };
                 out.send(self.changed(trigger)).ok()?;
+                if !whole {
+                    jump = None;
+                    let e = format!("Die Aufzeichnung endet im Jahr {:.0}", self.stamp.year);
+                    out.send(Packet::Error(Failed::Step, e)).ok()?;
+                }
             } else if due {
                 tick = now;
                 self.advance(f64::min(pending, MAX_YEARS));
@@ -205,11 +210,12 @@ impl World {
         }
     }
 
-    fn advance(&mut self, years: f64) {
-        self.stamp.year += years;
-        if let [_, .., last] = &self.stands[..] {
-            self.stamp.year = self.stamp.year.min(last.scene.manifest.world.year);
-        }
+    /// `false`: Eine Aufzeichnung ist vorher zu Ende.
+    fn advance(&mut self, years: f64) -> bool {
+        let to = self.stamp.year + years;
+        let end = if let [_, .., last] = &self.stands[..] { last.scene.manifest.world.year } else { f64::INFINITY };
+        self.stamp.year = to.min(end);
+        to <= end
     }
 
     /// Wirkt der Einsatz? Kern (1 − d²)² wie `Terrain.forEachBrushCell`, Formeln wie dort.
@@ -363,6 +369,32 @@ mod tests {
         assert_ne!(w.now().0[0], 0.9);
         w.stamp.year = 160.0;
         assert_eq!(w.now().0[0], 0.9);
+    }
+
+    /// Reicht ein Sprung über die Aufzeichnung hinaus, erfährt das Spiel, dass er zu Ende ist.
+    #[test]
+    fn a_jump_beyond_the_recording_ends_with_an_error() {
+        let dir = std::env::temp_dir().join(format!("riversim-folgenende-{}", std::process::id()));
+        let from = dir.clone();
+        let mut m = Mock::start(move || {
+            ["a", "b"].iter().try_for_each(|d| scene::synth::write(&from.join(d), 32))?;
+            let mut scenes = load(&from)?;
+            scenes[0].manifest.world.year = 0.0;
+            scenes[1].manifest.world.year = 3000.0;
+            Ok(scenes)
+        });
+        next(&mut m);
+        m.send(Command::Jump(100_000.0));
+        let mut years = Vec::new();
+        let error = loop {
+            match next(&mut m) {
+                Packet::Fast { stamp, trigger: Trigger::JumpChunk, .. } => years.push(stamp.year),
+                Packet::Error(what, e) => break (what, e),
+                other => panic!("{other:?}"),
+            }
+        };
+        assert_eq!((years, error.0), (vec![2000.0, 3000.0], Failed::Step), "{}", error.1);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// Wie die Simulation: Die Zeit läuft im Strich weiter, der Strich wirkt dabei. Ein Paket trägt

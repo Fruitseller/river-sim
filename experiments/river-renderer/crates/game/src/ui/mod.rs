@@ -27,7 +27,6 @@ pub use panels::{radius_place, tool_place};
 pub enum Request {
     Act(Action),
     Quit,
-    SaveAndQuit,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]

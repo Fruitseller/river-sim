@@ -417,8 +417,7 @@ struct State {
     hidden: bool,
     /// Bilder und Zeit seit der letzten Anzeige der Bildzeit.
     counted: (u32, Instant),
-    /// Nach dem Speichern beenden, und: jetzt beenden.
-    leaving: bool,
+    /// Jetzt beenden.
     quit: bool,
 }
 
@@ -508,7 +507,6 @@ impl State {
             turning: false,
             hidden: false,
             counted: (0, Instant::now()),
-            leaving: false,
             quit: false,
         })
     }
@@ -611,10 +609,6 @@ impl State {
         match what {
             Request::Act(action) => self.game.act(action),
             Request::Quit => self.quit = true,
-            Request::SaveAndQuit => {
-                self.leaving = true;
-                self.game.act(Action::Save);
-            }
         }
     }
 
@@ -692,9 +686,7 @@ impl State {
         self.hover();
         self.game.sizing = self.ui.sizing();
         let built = since.elapsed();
-        if let (true, Some(done)) = (self.leaving, self.game.saved) {
-            (self.leaving, self.quit) = (false, done);
-        }
+        self.quit |= self.game.leave();
         let Some((frame, view)) = self.screen.acquire(self.game.gpu()) else {
             // Verdeckt: nicht im Leerlauf drehen.
             self.game.suspend();

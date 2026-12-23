@@ -86,9 +86,20 @@ pub enum Action {
     NewIsland,
     Save,
     Load,
+    /// Speichern und beenden, s. [`Game::leave`].
+    Leave,
     /// Ansicht F1–F3 (0–2).
     View(usize),
     Fly,
+}
+
+/// „Speichern und beenden“.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Leaving {
+    No,
+    /// Ein Zeitsprung oder Weltwechsel endet noch, vorher geht kein Speichern.
+    Waiting,
+    Saving,
 }
 
 /// Meldung für den Menschen.
@@ -270,7 +281,8 @@ pub struct Game {
     from_file: bool,
     saves: PathBuf,
     /// Ausgang des letzten Speicherns, `None` = noch keiner.
-    pub saved: Option<bool>,
+    saved: Option<bool>,
+    leaving: Leaving,
     /// Wann und in welchem gezeigten Jahr angehalten wurde, bis das Bild ruht.
     paused: Option<(Instant, f64)>,
     /// Blick des letzten Bilds, und seit wann (s) er steht.
@@ -343,6 +355,7 @@ impl Game {
             from_file: false,
             saves: crate::saves::file(),
             saved: None,
+            leaving: Leaving::No,
             paused: None,
             view: (glam::Mat4::ZERO, 0.0),
             sim_rate: 0.0,
@@ -380,6 +393,7 @@ impl Game {
 
     pub fn set_radius(&mut self, radius: f32) {
         self.radius = radius.clamp(*RADIUS.start(), *RADIUS.end());
+        self.moved = Instant::now();
     }
 
     /// Übernahmen seit dem Start, ohne die erste Welt.
@@ -427,10 +441,7 @@ impl Game {
     pub fn act(&mut self, action: Action) {
         match action {
             Action::Tool(k) => (self.tool, self.moved) = (k.min(TOOLS.len() - 1), Instant::now()),
-            Action::Radius(r) => {
-                self.set_radius(r);
-                self.moved = Instant::now();
-            }
+            Action::Radius(r) => self.set_radius(r),
             Action::Strength(s) => self.strength = s.clamp(*STRENGTH.start(), *STRENGTH.end()),
             Action::Run(on) => self.set_running(on),
             Action::Speed(k) => {
@@ -438,11 +449,10 @@ impl Game {
                 self.feed();
             }
             Action::Jump(years) => self.jump(years),
-            Action::CancelJump => {
-                if let Some(j) = &mut self.jump {
-                    j.cancelled = true;
-                    self.source.send(Command::CancelJump);
-                }
+            Action::CancelJump => self.cancel_jump(),
+            Action::Leave => {
+                self.leaving = Leaving::Waiting;
+                self.cancel_jump();
             }
             Action::NewIsland => self.new_island(),
             Action::Save => self.save(),
@@ -492,6 +502,30 @@ impl Game {
             self.end_stroke();
             self.jump = Some(Jump { from: l.year, years, cancelled: false });
             self.source.send(Command::Jump(years));
+        }
+    }
+
+    fn cancel_jump(&mut self) {
+        if let Some(j) = &mut self.jump {
+            j.cancelled = true;
+            self.source.send(Command::CancelJump);
+        }
+    }
+
+    /// Nach [`Action::Leave`] in jedem Bild zu fragen: Ist gespeichert, darf das Fenster zu?
+    /// Scheitert das Speichern, bleibt das Spiel offen.
+    pub fn leave(&mut self) -> bool {
+        match (self.leaving, self.saved) {
+            (Leaving::Waiting, _) if self.jump.is_none() && self.change.is_none() => {
+                self.leaving = Leaving::Saving;
+                self.save();
+                false
+            }
+            (Leaving::Saving, Some(done)) => {
+                self.leaving = Leaving::No;
+                done
+            }
+            _ => false,
         }
     }
 
@@ -673,7 +707,7 @@ impl Game {
         let fine = self.radius < 2.9 || (self.radius < 3.1 && !larger);
         let step = if fine { 0.6 } else { 2.0 };
         let radius = self.radius + if larger { step } else { -step };
-        self.radius = if radius < 3.0 && !fine { 3.0 } else { radius }.clamp(*RADIUS.start(), *RADIUS.end());
+        self.set_radius(if radius < 3.0 && !fine { 3.0 } else { radius });
     }
 
     /// Speicher-Aufstellung nach stderr und ins Protokoll.
@@ -970,7 +1004,8 @@ impl Game {
                 Packet::Error(what, e) if self.shown.is_some() => {
                     eprintln!("Fehler: {e}");
                     self.lost(what);
-                    self.tell(e, true);
+                    // Ohne Sim-Thread kommt nie wieder ein Stand, das bleibt im Bild stehen.
+                    if what == Failed::Thread { self.fail(e) } else { self.tell(e, true) }
                 }
                 Packet::Error(_, e) => self.fail(e),
             }
@@ -1271,6 +1306,34 @@ mod tests {
             let now = (game.jump.is_some(), game.running, game.change.is_some(), game.saved);
             assert_eq!(now, after, "{what:?}");
         }
+        let _ = std::fs::remove_file(log);
+    }
+
+    /// „Speichern und beenden“ mitten im Zeitsprung bricht ihn ab und wartet sein Ende ab.
+    #[test]
+    fn leaving_waits_for_the_end_of_a_jump() {
+        if std::env::var_os("RR_GPU_TESTS").is_none() {
+            return;
+        }
+        let format = renderer::Offscreen::FORMAT;
+        let gpu = Arc::new(Gpu::headless().unwrap());
+        let worker = Worker::start(gpu.clone(), renderer::default_switches(), renderer::resources::shaders(), format);
+        let log = std::env::temp_dir().join(format!("riversim-ende-{}.log", std::process::id()));
+        let source = Box::new(Fed(std::sync::mpsc::channel().1));
+        let mut game = Game::new(gpu, source, worker, format, [64, 36], 1.0, Journal::open(log.clone()));
+        assert!(!game.leave());
+        game.jump = Some(Jump { from: 0.0, years: 1000.0, cancelled: false });
+        game.act(Action::Leave);
+        assert!(game.jump.as_ref().is_some_and(|j| j.cancelled));
+        assert!(!game.leave() && game.leaving == Leaving::Waiting && game.saved.is_none());
+        game.jump = None;
+        // Ohne Welt scheitert das Speichern sofort: Das Spiel bleibt offen.
+        assert!(!game.leave() && game.leaving == Leaving::Saving && game.saved == Some(false));
+        assert!(!game.leave() && game.leaving == Leaving::No);
+        (game.leaving, game.saved) = (Leaving::Saving, None);
+        assert!(!game.leave());
+        game.saved = Some(true);
+        assert!(game.leave() && !game.leave());
         let _ = std::fs::remove_file(log);
     }
 
