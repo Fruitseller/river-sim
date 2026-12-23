@@ -120,10 +120,27 @@ pub fn show(ctx: &Context, hud: &Hud, state: &mut State, hidden: bool, out: &mut
 
 // --- Bausteine -------------------------------------------------------------------------
 
+/// Hier sammelt ein Aufbau, welche Panels er zeigt ([`super::Panels`]).
+pub fn shown() -> egui::Id {
+    id("gezeigt")
+}
+
+/// Zeigt ein Panel, das Klicks nimmt.
+fn show_panel(ctx: &Context, area: Area, content: impl FnOnce(&mut Ui)) {
+    let panel = area.show(ctx, |ui| {
+        content(ui);
+        ui.is_sizing_pass()
+    });
+    ctx.data_mut(|d| {
+        let panels = d.get_temp_mut_or_default::<super::Panels>(shown());
+        if panel.inner { panels.placing = true } else { panels.places.push(panel.response.rect) }
+    });
+}
+
 /// Glaskarte fester Größe, an einer Ecke verankert. `content` malt in das Rechteck.
 fn card(ctx: &Context, name: &str, anchor: Align2, offset: Vec2, size: Vec2, content: impl FnOnce(&mut Ui, Rect)) {
     let order = if name.starts_with("menü") { Order::Foreground } else { Order::Middle };
-    Area::new(id(name)).order(order).anchor(anchor, offset).show(ctx, |ui| {
+    show_panel(ctx, Area::new(id(name)).order(order).anchor(anchor, offset), |ui| {
         glass().show(ui, |ui| {
             let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
             content(ui, rect);
@@ -318,7 +335,7 @@ fn bar(ctx: &Context, state: &mut State) {
         entries.map(|(name, _)| ctx.fonts_mut(|f| f.layout_no_wrap(name.into(), plain(13.0), TEXT).size().x) + 22.0);
     let width = widths.iter().sum::<f32>() + 4.0 * (entries.len() - 1) as f32;
     let area = Area::new(id("leiste")).order(Order::Middle).anchor(Align2::RIGHT_TOP, vec2(-EDGE, EDGE));
-    area.show(ctx, |ui| {
+    show_panel(ctx, area, |ui| {
         glass().inner_margin(5.0).show(ui, |ui| {
             let (rect, _) = ui.allocate_exact_size(vec2(width, BAR_HEIGHT), Sense::hover());
             let mut x = rect.left();

@@ -58,9 +58,39 @@ impl Bench {
         Bench::new([1280.0, 720.0], 1.0)
     }
 
-    fn frame(&mut self) -> Vec<Request> {
+    /// Aufbau ohne Bild.
+    fn build(&mut self) -> Vec<Request> {
         let size = self.size.map(|s| (s * self.scale) as u32);
         self.ui.run(&self.hud, size, self.scale)
+    }
+
+    fn frame(&mut self) -> Vec<Request> {
+        let wanted = self.build();
+        self.ui.picture();
+        wanted
+    }
+
+    /// Drücken wie im Fenster (`State::settle`): Erst holt die Oberfläche alles nach. Liefert, was
+    /// sie dabei verlangt, und ob sie den Druck nimmt.
+    fn press(&mut self, at: Vec2) -> (Vec<Request>, bool) {
+        let mut wanted = Vec::new();
+        for left in (0..16).rev() {
+            if self.ui.settled() {
+                break;
+            }
+            wanted.extend(self.build());
+            assert!(left > 0, "kommt nicht zur Ruhe");
+        }
+        (wanted, self.ui.press(at))
+    }
+
+    /// Kurzer Klick zwischen zwei Bildern: was die Klicks davor verlangt haben, und ob dieser das
+    /// Gelände formt.
+    fn tap(&mut self, at: Vec2) -> (Vec<Request>, bool) {
+        self.ui.pointer(Some(at));
+        let (wanted, taken) = self.press(at);
+        assert_eq!(self.ui.release(Some(at)), taken);
+        (wanted, !taken)
     }
 
     /// Neue Panels stehen ab dem zweiten Bild an ihrem Platz.
@@ -91,8 +121,8 @@ impl Bench {
         let p = self.pixel(at);
         self.ui.pointer(Some(p));
         assert_eq!(self.frame(), []);
-        let taken = self.ui.press(p);
-        let mut all = self.frame();
+        let (mut all, taken) = self.press(p);
+        all.extend(self.frame());
         assert_eq!(self.ui.release(Some(p)), taken, "Drücken und Loslassen gehen an denselben Besitzer");
         all.extend(self.frame());
         all.extend(self.frame());
@@ -309,7 +339,7 @@ fn menus_open_act_and_close() {
     assert_eq!(b.ui.state.menu, Some(Menu::Camera));
 }
 
-/// Nach einem langen Bild kommen beide Klicks, bevor das Menü steht. Der zweite wartet auf seinen
+/// Nach einem langen Bild kommen beide Klicks, bevor das Menü steht. Der zweite trifft seinen
 /// Eintrag, statt als Strich ins Gelände zu gehen oder das Menü zu schließen.
 #[test]
 fn a_click_ahead_of_its_menu_waits_for_it() {
@@ -321,13 +351,11 @@ fn a_click_ahead_of_its_menu_waits_for_it() {
         let mut b = Bench::usual();
         let menu = b.pixel(b.place("Zeitsprung").center());
         b.ui.pointer(Some(menu));
-        assert!(b.ui.press(menu) && b.ui.release(Some(menu)));
+        assert_eq!(b.tap(menu), (vec![], false));
         for _ in 0..frames {
             assert_eq!(b.frame(), []);
         }
-        b.ui.pointer(Some(entry));
-        assert!(b.ui.press(entry), "nach {frames} Bildern formt der Klick das Gelände");
-        b.ui.release(Some(entry));
+        assert_eq!(b.tap(entry), (vec![], false), "nach {frames} Bildern formt der Klick das Gelände");
         let all: Vec<Request> = (0..6).flat_map(|_| b.frame()).collect();
         assert_eq!(all, act(Action::Jump(10_000.0)), "nach {frames} Bildern");
     }
@@ -336,6 +364,105 @@ fn a_click_ahead_of_its_menu_waits_for_it() {
     b.click("lauf");
     let middle = b.pixel(b.middle());
     assert!(!b.ui.press(middle));
+}
+
+/// Kein Strich geht verloren, nur weil die Oberfläche sich eben geändert hat oder die Bilder langsam
+/// sind: Neben den Panels wirkt der erste Klick, gleich nach Tab, nach einem Menüeintrag, nach dem
+/// Schließen der Hilfe und bei jeder Folge von Klicks.
+#[test]
+fn a_click_on_free_ground_always_counts() {
+    for (size, scale) in WINDOWS {
+        for frames in 0..4 {
+            let ready = |prepare: &dyn Fn(&mut Bench)| {
+                let mut b = Bench::new(size, scale);
+                prepare(&mut b);
+                (0..frames).for_each(|_| drop(b.frame()));
+                b
+            };
+            let mut b = ready(&|b| b.ui.toggle_hidden());
+            // Unten links steht nie etwas.
+            let ground = b.pixel(Pos2::new(30.0, size[1] - 20.0));
+            assert_eq!(b.tap(ground), (vec![], true), "{frames} Bilder nach Tab");
+            let mut b = ready(&|b| (0..2).for_each(|_| b.ui.toggle_hidden()));
+            assert_eq!(b.tap(ground), (vec![], true), "{frames} Bilder nach Tab, Tab");
+
+            for (menu, entry, action) in
+                [("Kamera", "Tal", Action::View(1)), ("Zeitsprung", "+100 Jahre", Action::Jump(100.0))]
+            {
+                let mut b = Bench::new(size, scale);
+                b.click(menu);
+                b.settle();
+                let entry = b.pixel(b.place(entry).center());
+                assert_eq!(b.tap(entry), (vec![], false));
+                let mut wanted: Vec<Request> = (0..frames).flat_map(|_| b.frame()).collect();
+                let (late, ground) = b.tap(ground);
+                wanted.extend(late);
+                assert!(ground, "{frames} Bilder nach dem Eintrag");
+                wanted.extend((0..4).flat_map(|_| b.frame()));
+                assert_eq!(wanted, act(action), "der Eintrag wirkt genau einmal");
+            }
+
+            let mut b = ready(&|b| {
+                b.click("Hilfe");
+                b.settle();
+                let close = b.pixel(b.place("hilfe zu").center());
+                b.tap(close);
+            });
+            assert_eq!(b.tap(ground), (vec![], true), "{frames} Bilder nach der Hilfe");
+
+            // Klicks im Takt der Bilder, auch mehrere je Bild, halten sich nicht gegenseitig auf.
+            let mut b = ready(&|b| b.ui.toggle_hidden());
+            for _ in 0..20 {
+                assert_eq!(b.tap(ground), (vec![], true), "Klicks alle {frames} Bilder");
+                (0..frames).for_each(|_| assert_eq!(b.frame(), []));
+            }
+            assert!(b.ui.settled());
+        }
+    }
+}
+
+/// Die Gegenprobe: Was im Bild noch oder in Wahrheit schon ein Panel ist, bleibt der Oberfläche.
+/// Sobald das Bild dort Gelände zeigt, gehört es dem Strich.
+#[test]
+fn no_click_falls_through_a_panel() {
+    for (size, scale) in WINDOWS {
+        // Tab blendet aus: Bis zum nächsten Bild steht die Karte noch da.
+        let mut b = Bench::new(size, scale);
+        let tool = b.pixel(tool_place(2));
+        b.ui.toggle_hidden();
+        assert_eq!(b.tap(tool), (vec![], false), "das Bild zeigt den Knopf noch");
+        assert_eq!(b.frame(), [], "und er drückt sich nicht mehr");
+        assert_eq!(b.tap(tool), (vec![], true), "das Bild zeigt Gelände");
+        // Tab blendet ein: Das Panel gilt sofort.
+        b.ui.toggle_hidden();
+        assert_eq!(b.tap(tool), (vec![], false));
+        assert_eq!((0..3).flat_map(|_| b.frame()).collect::<Vec<_>>(), act(Action::Tool(2)));
+
+        // Doppelklick auf einen Eintrag, der sein Menü schließt.
+        let mut b = Bench::new(size, scale);
+        b.click("Kamera");
+        b.settle();
+        let entry = b.pixel(b.place("Tal").center());
+        assert_eq!(b.tap(entry), (vec![], false));
+        assert_eq!(b.tap(entry), (act(Action::View(1)), false), "der zweite Klick geht durch das Menü");
+        assert_eq!((0..4).flat_map(|_| b.frame()).collect::<Vec<_>>(), [], "der Eintrag wirkt nur einmal");
+        assert_eq!(b.tap(entry), (vec![], true));
+
+        // Der Zeitsprung bringt sein eigenes Panel mit: Der Klick gilt schon ihm.
+        let mut b = Bench::new(size, scale);
+        b.hud.jump = Some(leap(0.4, 100.0));
+        b.settle();
+        let cancel = b.pixel(b.place("Abbrechen").center());
+        let mut b = Bench::new(size, scale);
+        b.click("Zeitsprung");
+        b.settle();
+        let entry = b.pixel(b.place("+100 Jahre").center());
+        b.tap(entry);
+        while b.build().is_empty() {}
+        b.hud.jump = Some(leap(0.0, 100.0));
+        assert_eq!(b.tap(cancel), (vec![], false));
+        assert_eq!((0..3).flat_map(|_| b.frame()).collect::<Vec<_>>(), act(Action::CancelJump));
+    }
 }
 
 /// Der Klick neben ein offenes Menü schließt es und formt nichts, erst der nächste.

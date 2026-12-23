@@ -587,6 +587,10 @@ impl State {
                 self.hover();
             }
             WindowEvent::MouseInput { state, button: MouseButton::Left, .. } => {
+                if state == ElementState::Pressed {
+                    self.settle();
+                }
+                let g = &mut self.game;
                 match state {
                     ElementState::Pressed if !self.ui.press(g.cursor.unwrap_or_default()) => g.begin_stroke(),
                     ElementState::Released if !self.ui.release(g.cursor) => g.end_stroke(),
@@ -606,6 +610,28 @@ impl State {
                 self.turning = false;
             }
             _ => {}
+        }
+    }
+
+    /// Baut die Oberfläche und tut, was sie verlangt.
+    fn build(&mut self) {
+        for wanted in self.ui.run(&self.game.hud(), self.screen.size(), self.game.scale) {
+            self.request(wanted);
+        }
+        // Panels kommen und gehen auch unter einem ruhenden Zeiger.
+        self.hover();
+    }
+
+    /// Holt vor einem Druck nach, was die Oberfläche seit dem letzten Bild nicht verarbeitet hat,
+    /// ohne eines zu zeichnen. Bei langsamen Bildern träfe er sonst den Stand von davor.
+    fn settle(&mut self) {
+        // Drücken, Loslassen und ein neues Panel brauchen je einen Aufbau, mehr als eine Handvoll
+        // sind es nie.
+        for _ in 0..16 {
+            if self.ui.settled() {
+                break;
+            }
+            self.build();
         }
     }
 
@@ -716,11 +742,7 @@ impl State {
             fast: self.game.invert,
         };
         let since = Instant::now();
-        for wanted in self.ui.run(&self.game.hud(), self.screen.size(), self.game.scale) {
-            self.request(wanted);
-        }
-        // Panels kommen und gehen auch unter einem ruhenden Zeiger.
-        self.hover();
+        self.build();
         self.game.sizing = self.ui.sizing();
         let built = since.elapsed();
         self.quit |= self.game.leave();

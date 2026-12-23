@@ -75,7 +75,10 @@ es nur Zeiger und linke Maustaste. Tastatur bekommt egui nicht, es gibt kein Tex
 
 `Ui::press` entscheidet beim Drücken, wem die linke Maustaste gehört, und dabei bleibt es bis zum
 Loslassen. Ein Zug vom Regler ins Gelände formt also nichts. Läuft ein Strich unter ein Panel, setzt
-er dort aus. Ein Klick neben ein offenes Menü schließt es nur.
+er dort aus. Ein Klick neben ein offenes Menü schließt es nur. Bei langsamen Bildern baut das
+Fenster die Oberfläche vor jedem Druck ohne Bild fertig. So trifft der Klick, was nach allem davor
+an seinem Ort liegt, und auf freiem Gelände wirkt schon der erste. Zeigt das letzte Bild dort noch
+ein Panel, verfällt er.
 
 Gemalt wird nach dem Renderer in voller Auflösung, ohne Eingriff in `crates/renderer`.
 

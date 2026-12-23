@@ -2,7 +2,8 @@
 //! Meldungen; die Mitte gehört der Landschaft. Die Panels sind eine Funktion des [`Hud`] und
 //! liefern [`Request`]s, sie ändern das Spiel nie selbst. Wem ein Mausklick gehört,
 //! entscheidet allein [`Ui::press`]: entweder der Oberfläche oder dem Gelände, bis die Taste
-//! wieder losgelassen ist.
+//! wieder losgelassen ist. Auch bei langsamen Bildern gilt der Klick dem, was nach allem davor an
+//! seinem Ort liegt: Das Fenster baut die Oberfläche vorher ohne Bild fertig ([`Ui::settled`]).
 
 pub mod format;
 mod icons;
@@ -45,7 +46,7 @@ const NOWHERE: Pos2 = Pos2::new(-1e6, -1e6);
 enum Held {
     Nobody,
     Panel,
-    /// Dieser Klick hat nur ein Menü geschlossen.
+    /// Dieser Klick formt nichts und drückt keinen Knopf.
     Nothing,
 }
 
@@ -66,12 +67,24 @@ struct State {
 /// Menü, Hilfe, „Beenden?", ausgeblendet.
 type Open = (Option<Menu>, bool, bool, bool);
 
+/// Die Panels eines Aufbaus, die Klicks nehmen (logische Pixel).
+#[derive(Clone, Default)]
+struct Panels {
+    places: Vec<Rect>,
+    /// Eines erscheint zum ersten Mal: Es misst sich erst und steht ab dem nächsten Aufbau.
+    placing: bool,
+}
+
 pub struct Ui {
     ctx: Context,
     events: Vec<Event>,
-    /// Was im letzten Bild offen war, und ob es sich darin geändert hat.
+    /// Was im letzten Aufbau offen war, ob sich das darin geändert hat und ob er etwas verlangt hat.
     built: Open,
-    fresh: bool,
+    changed: bool,
+    asked: bool,
+    /// Die Panels des letzten Aufbaus und ihre Orte im letzten gezeichneten Bild.
+    panels: Panels,
+    pictured: Vec<Rect>,
     started: Instant,
     /// Logische Pixel.
     cursor: Option<Pos2>,
@@ -96,7 +109,10 @@ impl Ui {
             ctx,
             events: Vec::new(),
             built: Open::default(),
-            fresh: false,
+            changed: false,
+            asked: false,
+            panels: Panels::default(),
+            pictured: Vec::new(),
             started: Instant::now(),
             cursor: None,
             held: Held::Nobody,
@@ -135,7 +151,9 @@ impl Ui {
         self.parts = self.ctx.tessellate(output.shapes, output.pixels_per_point);
         self.state.used |= !wanted.is_empty();
         let open = self.open();
-        self.fresh = std::mem::replace(&mut self.built, open) != open;
+        self.changed = std::mem::replace(&mut self.built, open) != open;
+        self.asked = !wanted.is_empty();
+        self.panels = self.ctx.data_mut(|d| d.remove_temp(panels::shown())).unwrap_or_default();
         wanted
     }
 
@@ -143,14 +161,30 @@ impl Ui {
         (self.state.menu, self.state.help, self.state.leaving, self.hidden)
     }
 
-    /// Steht alles, was offen ist, an seinem Platz? Neue Panels tun das ab dem zweiten Bild.
+    /// Steht alles, was offen ist, an seinem Platz?
     fn steady(&self) -> bool {
-        !self.fresh && self.built == self.open()
+        !self.changed && !self.panels.placing && self.built == self.open()
+    }
+
+    /// Ist jeder Klick verarbeitet, und zeigen die Panels, was daraus folgt? Vor einem Druck baut
+    /// das Fenster die Oberfläche, bis es so ist, sonst ginge er ins Leere.
+    pub fn settled(&self) -> bool {
+        self.steady() && !self.asked && !self.events.iter().any(|e| matches!(e, Event::PointerButton { .. }))
     }
 
     pub fn draw(&mut self, paint: &mut Paint, gpu: &Gpu, view: &wgpu::TextureView, size: [u32; 2]) {
+        self.picture();
         paint.update(gpu, &mut self.textures);
         paint.draw(gpu, view, size, self.scale, &self.parts);
+    }
+
+    /// Der letzte Aufbau kommt ins Bild.
+    fn picture(&mut self) {
+        self.pictured.clone_from(&self.panels.places);
+        if self.built.2 {
+            // „Beenden?" verdunkelt alles.
+            self.pictured.push(Rect::EVERYTHING);
+        }
     }
 
     pub fn frame_time(&mut self, ms: f32) {
@@ -165,7 +199,11 @@ impl Ui {
     /// Liegt dieser Ort (Bildschirm-Pixel) auf der Oberfläche?
     pub fn over(&self, at: Vec2) -> bool {
         // „Beenden?" liegt über allem.
-        self.state.leaving || self.ctx.layer_id_at(self.logical(at)).is_some_and(|l| l.order != egui::Order::Background)
+        self.state.leaving || self.on(&self.panels.places, at)
+    }
+
+    fn on(&self, places: &[Rect], at: Vec2) -> bool {
+        places.iter().any(|r| r.contains(self.logical(at)))
     }
 
     /// Berührt der Weg des Zeigers (Bildschirm-Pixel) die Oberfläche oder den Bereich außerhalb
@@ -205,17 +243,17 @@ impl Ui {
         }
     }
 
-    /// Linke Maustaste gedrückt. `true`: Die Oberfläche nimmt sie, das Gelände darf nichts merken.
-    /// Ist der Klick davor noch nicht verarbeitet, weiß niemand, was gleich unter dem Zeiger liegt:
-    /// Dann gehört auch dieser der Oberfläche.
+    /// Linke Maustaste gedrückt, die Oberfläche ist [`Ui::settled`]. `true`: Sie nimmt den Druck, das
+    /// Gelände darf nichts merken.
     pub fn press(&mut self, at: Vec2) -> bool {
-        let early = !self.steady() || self.events.iter().any(|e| matches!(e, Event::PointerButton { .. }));
-        if early || self.over(at) {
+        debug_assert!(self.settled());
+        if self.over(at) {
             self.pointer(Some(at));
             self.button(self.logical(at), true);
             self.held = Held::Panel;
-        } else if self.state.menu.take().is_some() {
-            // Der Klick neben ein Menü schließt es und formt nichts.
+        } else if self.state.menu.take().is_some() || self.on(&self.pictured, at) {
+            // Der Klick neben ein Menü schließt es und formt nichts. Und wer auf ein Panel zielt, das
+            // nur noch im Bild steht, meint nicht das Gelände darunter.
             self.held = Held::Nothing;
         } else {
             self.state.used = true;
