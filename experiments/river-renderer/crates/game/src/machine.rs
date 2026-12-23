@@ -123,6 +123,31 @@ fn ticks() -> Option<Ticks> {
     None
 }
 
+/// Priorität, mit der macOS den rufenden Faden gerade einplant: der Hauptfaden einer App liegt um 47,
+/// eine gedrosselte App bei 4. `None`, wo wir es nicht wissen.
+pub fn priority() -> Option<i32> {
+    #[cfg(target_os = "macos")]
+    {
+        unsafe extern "C" {
+            fn pthread_mach_thread_np(thread: *mut std::ffi::c_void) -> u32;
+            fn pthread_self() -> *mut std::ffi::c_void;
+            fn thread_info(thread: u32, flavor: u32, info: *mut i32, count: *mut u32) -> i32;
+        }
+        const THREAD_EXTENDED_INFO: u32 = 5;
+        // struct thread_extended_info: zwei u64 Rechenzeit, sieben i32, davon die fünfte
+        // `pth_curpri`, dann 64 Byte Name.
+        const CURRENT: usize = 4 + 5;
+        let (mut info, mut count) = ([0i32; 28], 28);
+        // SAFETY: `info` fasst die 28 Worte, die `count` ansagt.
+        let code = unsafe {
+            thread_info(pthread_mach_thread_np(pthread_self()), THREAD_EXTENDED_INFO, info.as_mut_ptr(), &mut count)
+        };
+        (code == 0).then_some(info[CURRENT])
+    }
+    #[cfg(not(target_os = "macos"))]
+    None
+}
+
 /// Hängt der Rechner am Netz? `None`, wo wir es nicht wissen.
 pub fn on_mains() -> Option<bool> {
     #[cfg(target_os = "macos")]
@@ -212,5 +237,7 @@ mod tests {
         let load = meter.wait();
         assert!((0.0..=1.0).contains(&load.total) && load.own > 0.0, "{load:?}");
         assert!(power(on_mains()).starts_with("Strom: "));
+        let priority = priority().unwrap();
+        assert!((1..=97).contains(&priority), "{priority}");
     }
 }

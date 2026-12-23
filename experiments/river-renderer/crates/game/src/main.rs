@@ -14,6 +14,7 @@ mod game;
 mod journal;
 mod machine;
 mod mock;
+mod presence;
 mod refill;
 mod saves;
 mod script;
@@ -81,6 +82,10 @@ Bedienung (im Spiel: H)
   R                 Shader neu laden                  M          Speicher-Aufstellung
 Spielstand: ein Platz im Datenordner des Systems (RR_SAVES = anderer Ordner)
 Protokoll der Bildzeiten: ~/Library/Logs/RiverSim/frames.log (RR_LOG)";
+
+/// Ein Prüfablauf gibt auf, wenn ihn so lange niemand sehen kann: Was macOS dann misst, ist
+/// gedrosselt.
+const UNSEEN: Duration = Duration::from_secs(10);
 
 struct Options {
     world: Option<PathBuf>,
@@ -414,8 +419,9 @@ struct State {
     wiped: f32,
     /// Rechte Maustaste gedrückt, letzter Ort des Zeigers.
     turning: bool,
-    /// Verdeckt oder minimiert.
-    hidden: bool,
+    presence: presence::Presence,
+    /// Seit wann niemand das Fenster sieht.
+    hidden: Option<Instant>,
     /// Bilder und Zeit seit der letzten Anzeige der Bildzeit.
     counted: (u32, Instant),
     /// Jetzt beenden.
@@ -463,15 +469,37 @@ impl ApplicationHandler for App {
         }
     }
 
-    fn about_to_wait(&mut self, _: &ActiveEventLoop) {
+    fn about_to_wait(&mut self, el: &ActiveEventLoop) {
         if let Some(s) = &mut self.state {
             s.game.receive();
-            if s.hidden {
-                // Ohne Bild gibt es keinen Takt der Fläche: nicht im Leerlauf drehen.
-                s.game.suspend();
-                std::thread::sleep(Duration::from_millis(20));
+            let seen = s.presence.seen();
+            if s.presence.watch(seen && s.game.active()) {
+                s.game.journal.event("Tätigkeit an- oder abgemeldet");
             }
-            s.window.request_redraw();
+            if seen {
+                if s.hidden.take().is_some() {
+                    s.game.hide(false);
+                }
+                s.window.request_redraw();
+            } else {
+                // Nicht im Leerlauf drehen; ein Ereignis weckt sofort.
+                s.game.hide(true);
+                let since = *s.hidden.get_or_insert_with(Instant::now);
+                if self.script.is_some() && since.elapsed() > UNSEEN {
+                    self.error = Some(anyhow::anyhow!(
+                        "ungültig: Das Fenster ist nicht zu sehen (verdeckt, Schirm aus oder gesperrt)"
+                    ));
+                    el.exit();
+                }
+                // Ohne Bild fragt sonst niemand, ob „Speichern und beenden“ gespeichert hat.
+                s.quit |= s.game.leave();
+                if s.quit {
+                    el.exit();
+                }
+                el.set_control_flow(ControlFlow::WaitUntil(Instant::now() + Duration::from_millis(100)));
+                return;
+            }
+            el.set_control_flow(ControlFlow::Poll);
         }
     }
 }
@@ -497,6 +525,7 @@ impl State {
             game.pace = Some(renderer::pace::Pace::new(id, hertz, set.on("dyn_scale"), set.get("dyn_min")));
         }
         Ok(State {
+            presence: presence::Presence::new(&window),
             paint: ui::Paint::new(game.gpu(), screen.format()),
             ui: Ui::new(),
             window,
@@ -506,7 +535,7 @@ impl State {
             modifiers: ModifiersState::empty(),
             wiped: 0.0,
             turning: false,
-            hidden: false,
+            hidden: None,
             counted: (0, Instant::now()),
             quit: false,
         })
@@ -521,7 +550,7 @@ impl State {
                 g.resize(size.into());
             }
             WindowEvent::ScaleFactorChanged { scale_factor, .. } => g.scale = scale_factor as f32,
-            WindowEvent::Occluded(hidden) => self.hidden = hidden,
+            WindowEvent::Occluded(hidden) => self.presence.covered(hidden),
             WindowEvent::KeyboardInput { event, .. } if event.physical_key == PhysicalKey::Code(KeyCode::Escape) => {
                 if event.state == ElementState::Pressed && !event.repeat {
                     let wanted = if scripted { Some(Request::Quit) } else { self.ui.escape(&g.hud()) };

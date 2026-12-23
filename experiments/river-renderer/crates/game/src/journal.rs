@@ -24,6 +24,8 @@ const COLLECT: Duration = Duration::from_secs(5);
 const MAX_BYTES: u64 = 1 << 20;
 /// Bilder vor dem Hänger, die die Zeile mit erklärt.
 const BEFORE: usize = 2;
+/// Unter dieser Priorität läuft kein Hauptfaden einer App, der jemand zusieht.
+const THROTTLED: i32 = 20;
 /// So viele Bilder wartet eine Zeile auf ihre GPU-Zeiten.
 const PATIENCE: usize = 12;
 
@@ -114,6 +116,8 @@ pub struct Journal {
     /// Zeilen zur Stromquelle, die ein eigener Faden nachreicht, und wie viele noch fehlen.
     power: (Sender<Late>, Receiver<Late>),
     asked: u32,
+    /// Hat macOS das Spiel gedrosselt (`machine::priority`)?
+    throttled: bool,
 }
 
 impl Journal {
@@ -142,6 +146,7 @@ impl Journal {
             mains: machine::on_mains(),
             power: channel(),
             asked: 0,
+            throttled: false,
         };
         if let Err(e) = j.reopen() {
             eprintln!("Protokoll {} nicht schreibbar: {e}", j.path.display());
@@ -260,6 +265,7 @@ impl Journal {
         }
         if gap > SLOW_MS {
             self.slow.push_back(self.count);
+            self.prioritized(machine::priority());
         }
         while let Some(&n) = self.slow.front() {
             let known = |f: &Frame| f.gpu.is_some() || f.serial.is_none();
@@ -287,6 +293,18 @@ impl Journal {
             // Ab hier zählt die Last des nächsten langsamen Bilds.
             self.meter.read();
             self.plugged(machine::on_mains());
+            self.prioritized(machine::priority());
+        }
+    }
+
+    /// Eine eigene Zeile, wenn macOS das Spiel zu drosseln beginnt oder damit aufhört. Messungen
+    /// dazwischen sagen nichts über das Spiel.
+    fn prioritized(&mut self, priority: Option<i32>) {
+        let Some(priority) = priority else { return };
+        let throttled = priority < THROTTLED;
+        if std::mem::replace(&mut self.throttled, throttled) != throttled {
+            let what = if throttled { "GEDROSSELT von macOS" } else { "nicht mehr gedrosselt" };
+            self.write(&format!("{what}: Hauptfaden mit Priorität {priority}"));
         }
     }
 
@@ -533,5 +551,22 @@ mod tests {
         std::fs::remove_file(path).unwrap();
         let lines: Vec<_> = text.lines().filter_map(|l| l.split_once(" s ")).map(|l| &l.1[..11]).collect();
         assert_eq!(lines, ["Strom: Akku", "Strom: Netz"], "{text}");
+    }
+
+    #[test]
+    fn a_line_when_the_system_throttles_the_game() {
+        let path = std::env::temp_dir().join(format!("riversim-drossel-{}.log", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let mut j = Journal::open(path.clone());
+        for priority in [Some(47), Some(4), None, Some(4), Some(54)] {
+            j.prioritized(priority);
+        }
+        let text = std::fs::read_to_string(&path).unwrap();
+        std::fs::remove_file(path).unwrap();
+        let lines: Vec<_> = text.lines().filter_map(|l| l.split_once(" s ")).map(|l| l.1).collect();
+        assert_eq!(
+            lines,
+            ["GEDROSSELT von macOS: Hauptfaden mit Priorität 4", "nicht mehr gedrosselt: Hauptfaden mit Priorität 54"]
+        );
     }
 }

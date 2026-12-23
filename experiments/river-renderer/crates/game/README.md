@@ -64,6 +64,7 @@ und Wolken.
 | `takeover.rs` | Feld-Worker und Messung der Übernahmen |
 | `camera.rs`, `brush.rs` | Orbit, Ansichten, freier Flug; Vorschau des Pinsels |
 | `journal.rs` | Hänger-Protokoll |
+| `presence.rs` | Sieht jemand zu? Tätigkeit bei macOS anmelden, unbesehen anhalten |
 | `script.rs`, `events.rs` | `--check`, `--demo`, `--strokes`, `--lapse`; `--input` |
 
 ## Oberfläche
@@ -106,6 +107,18 @@ Bewegungen bekommen je Bild höchstens 0,1 s, auch nach einem langen Hänger.
   Wahl der Qualitätsstufe (die Auflösung regelt sich nach der GPU-Zeit) und der Weichzeichner
   hinter den Panels.
 
+## Unbesehen
+
+Ist das Fenster ganz verdeckt, minimiert oder der Schirm aus, zeichnet das Spiel nicht und hält die
+Simulation an; der Zeitraffer läuft weiter, sobald wieder etwas zu sehen ist. Prüfabläufe geben nach
+10 s ohne Sicht mit „ungültig“ auf.
+
+Solange sich im sichtbaren Fenster etwas bewegt, meldet `presence.rs` macOS eine Tätigkeit des
+Nutzers. Ohne sie setzte App Nap das Spiel bei dunklem Schirm nach 30 s auf Priorität 4: 248 Bilder
+über 50 ms in 40 s, ein Weltstand bis 10,9 s. Mit ihr: 1 Bild, höchstens 2,0 s (Welt 1337, 60 J./s,
+am Netz, 23.12.2026). `RR_ACTIVITY=0` schaltet sie zum Vergleich ab. Den Ruhezustand des Rechners
+hält sie nicht auf.
+
 ## Hänger-Protokoll
 
 `~/Library/Logs/RiverSim/frames.log` (`RR_LOG` = andere Datei), ab 1 MiB beginnt eine neue,
@@ -124,6 +137,9 @@ die vorige bleibt als `frames.1.log`. Zeilen:
 - `START`: Gerät, Fenster, Netz oder Akku, Energiemodus, alle Schalter.
 - `Strom`: Das Netzteil kam oder ging (bemerkt binnen rund 5 s; die Zeile steht rund 5 s später im
   Protokoll, mit dem Zeitpunkt, zu dem es auffiel).
+- `GEDROSSELT`, `nicht mehr gedrosselt`: macOS hat den Hauptfaden zurückgestuft (App Nap). Zeiten
+  dazwischen sagen nichts über das Spiel.
+- `Fenster nicht zu sehen`, `Fenster zu sehen`: s. § Unbesehen.
 - `PHASE`, `FEHLER`, `ENDE`.
 
 `RR_GPU_TIMES=0` schaltet die GPU-Zeitstempel ab. Ein Modul meldet ein Ereignis mit

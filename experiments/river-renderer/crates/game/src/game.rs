@@ -263,6 +263,8 @@ pub struct Game {
     /// Ist die gezeigte Welt ein Spielstand?
     from_file: bool,
     saves: PathBuf,
+    /// Niemand sieht das Bild: Die Simulation wartet, s. `hide`.
+    hidden: bool,
     /// Wann und in welchem gezeigten Jahr angehalten wurde, bis das Bild ruht.
     paused: Option<(Instant, f64)>,
     /// Blick des letzten Bilds, und seit wann (s) er steht.
@@ -335,6 +337,7 @@ impl Game {
             seed: 0,
             from_file: false,
             saves: crate::saves::file(),
+            hidden: false,
             paused: None,
             view: (glam::Mat4::ZERO, 0.0),
             sim_rate: 0.0,
@@ -602,7 +605,7 @@ impl Game {
     fn feed(&mut self) {
         let rate = SPEEDS[self.speed];
         let ahead = self.shown.as_mut().map_or(rate, |s| s.clock.sim_rate(rate));
-        let rate = if self.running { ahead } else { 0.0 };
+        let rate = if self.running && !self.hidden { ahead } else { 0.0 };
         if std::mem::replace(&mut self.sim_rate, rate) != rate {
             self.source.send(Command::Rate(rate));
         }
@@ -763,9 +766,26 @@ impl Game {
         (p.x.abs() <= edge && p.z.abs() <= edge).then_some(p)
     }
 
-    /// Das Fenster ist verdeckt, es gibt kein Bild.
+    /// Es gibt gerade kein Bild.
     pub fn suspend(&mut self) {
         self.journal.suspend();
+    }
+
+    /// Niemand sieht das Bild, oder wieder jemand. Ohne Bild steht die Anzeigezeit: Liefe die
+    /// Simulation weiter, staute sie je Takt 2 MB Höhen auf (in zehn Minuten 5 GB), und das Bild
+    /// jagte ihr danach mit doppeltem Tempo hinterher.
+    pub fn hide(&mut self, hidden: bool) {
+        self.suspend();
+        if std::mem::replace(&mut self.hidden, hidden) != hidden {
+            self.journal.write(if hidden { "Fenster nicht zu sehen, die Welt wartet" } else { "Fenster zu sehen" });
+            self.feed();
+        }
+    }
+
+    /// Bewegt sich gerade etwas, das jemand sehen will: Zeitraffer, Strich, Zeitsprung oder eine neue
+    /// Welt?
+    pub fn active(&self) -> bool {
+        self.rolling() || self.stroke.is_some() || !self.tasks.free() || !self.settled()
     }
 
     /// Ein Bild, begonnen bei `now`; davon ging `waited` für die Fensterfläche drauf.
@@ -1260,6 +1280,46 @@ mod tests {
         fn try_recv(&mut self) -> Option<Packet> {
             self.0.try_recv().ok()
         }
+    }
+
+    /// Simulation, die nur festhält, welches Tempo sie fahren soll.
+    #[derive(Default, Clone)]
+    struct Rates(Arc<std::sync::Mutex<Vec<f64>>>);
+
+    impl WorldSource for Rates {
+        fn send(&mut self, command: Command) {
+            if let Command::Rate(rate) = command {
+                self.0.lock().unwrap().push(rate);
+            }
+        }
+
+        fn try_recv(&mut self) -> Option<Packet> {
+            None
+        }
+    }
+
+    /// Ohne Bild steht die Anzeigezeit, also muss auch die Simulation warten.
+    #[test]
+    fn the_world_waits_while_nobody_sees_the_window() {
+        if std::env::var_os("RR_GPU_TESTS").is_none() {
+            return;
+        }
+        let format = renderer::Offscreen::FORMAT;
+        let gpu = Arc::new(Gpu::headless().unwrap());
+        let worker = Worker::start(gpu.clone(), renderer::default_switches(), renderer::resources::shaders(), format);
+        let log = std::env::temp_dir().join(format!("riversim-verdeckt-{}.log", std::process::id()));
+        let rates = Rates::default();
+        let source = Box::new(rates.clone());
+        let mut game = Game::new(gpu, source, worker, format, [64, 36], 1.0, Journal::open(log.clone()));
+        game.set_running(true);
+        for hidden in [true, true, false] {
+            game.hide(hidden);
+        }
+        game.hide(true);
+        game.set_running(false);
+        game.hide(false);
+        assert_eq!(*rates.0.lock().unwrap(), [30.0, 0.0, 30.0, 0.0], "läuft unbesehen oder läuft nicht weiter");
+        let _ = std::fs::remove_file(log);
     }
 
     /// Im Zeitraffer ist das Paket am Strichende dem Bild um Hunderte Jahre voraus. Sein Wasser
