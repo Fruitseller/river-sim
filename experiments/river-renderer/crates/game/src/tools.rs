@@ -1,0 +1,229 @@
+//! Die sechs Werkzeuge: eine Tabelle wie `TOOLS` in `Main.gd` und die Regel, welche Hiebe ein
+//! Strich an die Simulation schickt. Was ein Hieb bewirkt, steht allein in `SimCore.BrushTool`.
+
+use glam::Vec2;
+use sim::{Dab, Tool};
+
+pub struct Spec {
+    pub name: &'static str,
+    /// Ein Satz für den Hinweis am Knopf.
+    pub about: &'static str,
+    pub tool: Tool,
+    /// Darauf schaltet Shift um (Platz in [`TOOLS`]).
+    pub shift: Option<usize>,
+    /// Einzelhiebe in diesem Abstand (Sim-Zellen) statt Dauerwirkung: Stillhalten gräbt nicht.
+    pub spacing: Option<f32>,
+    /// Faktor auf die eingestellte Stärke.
+    pub strength: f32,
+    /// Größter wirksamer Radius (Sim-Zellen), `Terrain.pickaxeMaxCells`.
+    pub max_cells: Option<f32>,
+    /// Exponent p des Gewichts (1 − d²)^p, für die Vorschau.
+    pub falloff: i32,
+}
+
+const fn spec(name: &'static str, tool: Tool, about: &'static str) -> Spec {
+    Spec { name, about, tool, shift: None, spacing: None, strength: 1.0, max_cells: None, falloff: 2 }
+}
+
+/// Reihenfolge wie in Godot; die Taste ist der Platz (1 bis 6).
+pub const TOOLS: [Spec; 6] = [
+    Spec { shift: Some(1), ..spec("Anheben", Tool::Raise, "Hebt das Gelände, solange du drückst.") },
+    Spec { shift: Some(0), ..spec("Absenken", Tool::Lower, "Senkt das Gelände, solange du drückst.") },
+    spec("Glätten", Tool::Smooth, "Gleicht Kanten und Buckel aus."),
+    spec("Einebnen", Tool::Flatten, "Zieht alles auf die Höhe, bei der der Strich beginnt."),
+    spec("Aufrauen", Tool::Roughen, "Gibt glatten Flächen Rinnen und Kuppen."),
+    Spec {
+        spacing: Some(1.5),
+        strength: 1.5,
+        max_cells: Some(3.0),
+        falloff: 4,
+        ..spec("Spitzhacke", Tool::Pickaxe, "Schlägt eine schmale Kerbe entlang des Strichs.")
+    },
+];
+
+pub const RAISE: usize = 0;
+
+/// Das wirksame Werkzeug: Shift tauscht Anheben und Absenken.
+pub fn effective(tool: usize, shift: bool) -> usize {
+    TOOLS[tool].shift.filter(|_| shift).unwrap_or(tool)
+}
+
+impl Spec {
+    /// Gewicht im Abstand `d` (Anteil am Radius), wie in `Terrain.forEachBrushCell`.
+    pub fn weight(&self, d: f32) -> f32 {
+        (1.0 - d * d).max(0.0).powi(self.falloff)
+    }
+
+    /// So breit wirkt der Pinsel wirklich (Welteinheiten).
+    pub fn radius(&self, radius: f32, cell: f32) -> f32 {
+        self.max_cells.map_or(radius, |c| radius.min(c * cell))
+    }
+}
+
+/// Einstellung des Pinsels in einem Bild.
+#[derive(Clone, Copy)]
+pub struct Setting {
+    pub tool: usize,
+    pub radius: f32,
+    pub strength: f32,
+}
+
+/// Ein laufender Strich.
+pub struct Stroke {
+    /// Höhe, wo er das Gelände zuerst berührt, für „Einebnen": in der Simulation (Sim-Einheiten)
+    /// und im Bild (Welt-Y).
+    pub touched: Option<(f32, f32)>,
+    /// Ort des letzten Einzelhiebs.
+    last: Option<Vec2>,
+}
+
+impl Stroke {
+    pub fn new() -> Stroke {
+        Stroke { touched: None, last: None }
+    }
+
+    /// Der Zeiger ist nicht auf dem Gelände: Die Spitzhacke füllt die Lücke danach nicht auf.
+    pub fn lift(&mut self) {
+        self.last = None;
+    }
+
+    /// Hiebe eines Bilds von `dt` Sekunden mit dem Zeiger bei `at`; `cell` = Sim-Zelle in
+    /// Welteinheiten.
+    pub fn dabs(&mut self, set: Setting, at: Vec2, cell: f32, dt: f32) -> Vec<Dab> {
+        let spec = &TOOLS[set.tool];
+        let dab = |p: Vec2, strength: f32| Dab {
+            tool: spec.tool,
+            x: p.x,
+            z: p.y,
+            radius: set.radius,
+            strength: strength * spec.strength,
+            target: self.touched.map_or(0.0, |t| t.0),
+        };
+        let Some(spacing) = spec.spacing.map(|s| s * cell) else {
+            self.last = None;
+            // Wirkung nach Zeit, nicht nach Bildern; nach einem Ruck kein Riesenhieb.
+            return vec![dab(at, set.strength * dt.min(0.05) * 60.0)];
+        };
+        let Some(mut p) = self.last else {
+            self.last = Some(at);
+            return vec![dab(at, set.strength)];
+        };
+        let mut out = Vec::new();
+        while p.distance(at) >= spacing {
+            p += (at - p).normalize() * spacing;
+            out.push(dab(p, set.strength));
+        }
+        self.last = Some(p);
+        out
+    }
+}
+
+/// Höhe zwischen den Zellen eines n×n-Felds, bilinear; am Rand geklemmt.
+pub fn sample(field: &[f32], n: usize, at: Vec2) -> f32 {
+    let p = at.clamp(Vec2::ZERO, Vec2::splat((n - 1) as f32));
+    let base = p.floor().min(Vec2::splat(n.saturating_sub(2) as f32));
+    let f = p - base;
+    let k = base.y as usize * n + base.x as usize;
+    let row = |k: usize| field[k] + (field[k + 1] - field[k]) * f.x;
+    row(k) + (row(k + n) - row(k)) * f.y
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const CELL: f32 = 0.15;
+
+    fn set(tool: usize) -> Setting {
+        Setting { tool, radius: 10.0, strength: 2.0 }
+    }
+
+    /// Godot ist die Vorlage: gleiche Reihenfolge, Namen und Sonderregeln wie `TOOLS` in
+    /// `Main.gd`, und derselbe Deckel wie in `Terrain.swift`.
+    #[test]
+    fn the_table_matches_godot() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../..");
+        let Ok(main) = std::fs::read_to_string(root.join("game/scripts/Main.gd")) else {
+            return; // nur der Rust-Ordner ausgecheckt
+        };
+        let table = main.split("\nconst TOOLS := [").nth(1).unwrap().split("\n]").next().unwrap();
+        let rows: Vec<&str> = table.split("{\"icon\"").skip(1).collect();
+        assert_eq!(rows.len(), TOOLS.len());
+        let field = |row: &str, key: &str| -> Option<String> {
+            let rest = row.split(&format!("\"{key}\": ")).nth(1)?;
+            Some(rest.split([',', '}']).next()?.trim_matches('"').to_owned())
+        };
+        let number = |row: &str, key: &str| field(row, key).map(|v| v.parse::<f32>().unwrap());
+        for (k, (row, spec)) in rows.iter().zip(&TOOLS).enumerate() {
+            assert_eq!(field(row, "name").unwrap(), spec.name);
+            assert_eq!((number(row, "mode"), spec.tool as usize), (Some(k as f32), k));
+            assert_eq!(number(row, "shift"), spec.shift.map(|s| s as f32), "{}", spec.name);
+            assert_eq!(number(row, "stroke_spacing"), spec.spacing, "{}", spec.name);
+            assert_eq!(number(row, "strength_factor").unwrap_or(1.0), spec.strength, "{}", spec.name);
+            assert_eq!(number(row, "falloff_power").unwrap_or(2.0), spec.falloff as f32, "{}", spec.name);
+            assert_eq!(field(row, "radius_capped").is_some(), spec.max_cells.is_some(), "{}", spec.name);
+        }
+        let terrain = std::fs::read_to_string(root.join("SimCore/Sources/SimCore/Terrain.swift")).unwrap();
+        let cap = terrain.split("pickaxeMaxCells = ").nth(1).unwrap().lines().next().unwrap();
+        assert_eq!(cap.trim().parse().ok(), TOOLS[5].max_cells);
+    }
+
+    #[test]
+    fn shift_swaps_raise_and_lower_only() {
+        assert_eq!((0..6).map(|t| effective(t, true)).collect::<Vec<_>>(), [1, 0, 2, 3, 4, 5]);
+        assert!((0..6).all(|t| effective(t, false) == t));
+    }
+
+    /// Eine Sekunde wirkt bei jeder Bildrate gleich, ein Ruck höchstens wie 0,05 s.
+    #[test]
+    fn a_held_brush_works_by_time_not_by_frames() {
+        for fps in [30, 60, 144] {
+            let mut s = Stroke::new();
+            let sum: f32 =
+                (0..fps).flat_map(|_| s.dabs(set(RAISE), Vec2::ONE, CELL, 1.0 / fps as f32)).map(|d| d.strength).sum();
+            assert!((sum - 120.0).abs() < 1e-2, "{fps}: {sum}");
+        }
+        let long = Stroke::new().dabs(set(RAISE), Vec2::ONE, CELL, 2.0);
+        assert_eq!((long.len(), long[0].strength), (1, 6.0));
+    }
+
+    /// Die Spitzhacke schlägt beim Drücken einmal, gräbt im Stillstand nicht weiter und füllt
+    /// einen schnellen Strich lückenlos auf.
+    #[test]
+    fn the_pickaxe_strikes_along_the_way() {
+        let mut s = Stroke::new();
+        let first = s.dabs(set(5), Vec2::ZERO, CELL, 0.016);
+        assert_eq!((first.len(), first[0].strength, first[0].tool), (1, 3.0, Tool::Pickaxe));
+        assert!((0..100).all(|_| s.dabs(set(5), Vec2::ZERO, CELL, 0.016).is_empty()));
+        let way = s.dabs(set(5), Vec2::new(3.0, 0.0), CELL, 0.016);
+        assert_eq!(way.len(), 13);
+        for (k, d) in way.iter().enumerate() {
+            assert!((d.x - (k + 1) as f32 * 1.5 * CELL).abs() < 1e-4 && d.z == 0.0);
+        }
+        // Kleine Bewegungen sammeln sich, statt zu verfallen.
+        let mut s = Stroke::new();
+        let hits: usize = (0..=300).map(|k| s.dabs(set(5), Vec2::new(k as f32 * 0.01, 0.0), CELL, 0.016).len()).sum();
+        assert_eq!(hits, 14);
+        // Nach dem Abheben beginnt eine neue Kerbe, ohne Linie dorthin.
+        s.lift();
+        assert_eq!(s.dabs(set(5), Vec2::new(9.0, 0.0), CELL, 0.016).len(), 1);
+        assert!((TOOLS[5].radius(10.0, CELL) - 0.45).abs() < 1e-6 && TOOLS[0].radius(10.0, CELL) == 10.0);
+    }
+
+    #[test]
+    fn flatten_keeps_the_height_of_the_first_touch() {
+        let mut s = Stroke::new();
+        s.touched = Some((0.42, 10.0));
+        for x in 0..5 {
+            assert_eq!(s.dabs(set(3), Vec2::splat(x as f32), CELL, 0.016)[0].target, 0.42);
+        }
+    }
+
+    #[test]
+    fn samples_lie_between_the_cells() {
+        let field = [0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0];
+        assert_eq!(sample(&field, 3, Vec2::new(0.5, 0.5)), 2.0);
+        assert_eq!(sample(&field, 3, Vec2::new(2.0, 2.0)), 8.0);
+        assert_eq!(sample(&field, 3, Vec2::new(-4.0, 9.0)), 6.0);
+    }
+}

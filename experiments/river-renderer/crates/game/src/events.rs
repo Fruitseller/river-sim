@@ -12,7 +12,9 @@ use objc2::{ClassType, class, msg_send, msg_send_id};
 use objc2_app_kit::{NSApplication, NSEvent, NSEventModifierFlags as Flags, NSEventType as T, NSWindow};
 use objc2_foundation::{MainThreadMarker, NSPoint, NSString};
 
-use crate::game::Game;
+use crate::game::{Game, SPEEDS};
+use crate::tools::TOOLS;
+use crate::ui;
 
 #[link(name = "CoreFoundation", kind = "framework")]
 unsafe extern "C" {
@@ -32,9 +34,18 @@ pub struct Case {
 struct Before {
     orbit: renderer::orbit::Orbit,
     radius: f32,
-    speed: f64,
+    /// Platz in `SPEEDS`.
+    speed: usize,
     height: f32,
     at: Vec2,
+    heights: Vec<f32>,
+}
+
+impl Before {
+    /// Größte Höhenänderung irgendwo in der Welt seither.
+    fn shaped(&self, game: &Game) -> f32 {
+        self.heights.iter().zip(game.heights()).map(|(a, b)| (a - b).abs()).fold(0.0, f32::max)
+    }
 }
 
 thread_local! {
@@ -48,10 +59,11 @@ impl Case {
         let at = game.pointer().map_or(Vec2::ZERO, |p| Vec2::new(p.x, p.z));
         let before = Before {
             orbit: game.camera.orbit,
-            radius: game.radius(),
-            speed: game.speed(),
+            radius: game.hud().radius,
+            speed: game.hud().speed,
             height: game.height_at(at),
             at,
+            heights: game.heights(),
         };
         BEFORE.with_borrow_mut(|b| *b = Some(before));
         match Input::new() {
@@ -115,19 +127,21 @@ pub const CASES: &[Case] = &[
         name: "Taste ]",
         seconds: 0.3,
         send: |i| i.key(30, "]"),
-        check: |g, b| verdict(g.radius() == b.radius + 2.0, format!("Radius {} → {}", b.radius, g.radius())),
+        check: |g, b| verdict(g.hud().radius == b.radius + 2.0, format!("Radius {} → {}", b.radius, g.hud().radius)),
     },
     Case {
         name: "Taste [",
         seconds: 0.3,
         send: |i| i.key(33, "["),
-        check: |g, b| verdict(g.radius() == b.radius - 2.0, format!("Radius {} → {}", b.radius, g.radius())),
+        check: |g, b| verdict(g.hud().radius == b.radius - 2.0, format!("Radius {} → {}", b.radius, g.hud().radius)),
     },
     Case {
         name: "Taste .",
         seconds: 0.3,
         send: |i| i.key(47, "."),
-        check: |g, b| verdict(g.speed() > b.speed, format!("Tempo {} → {}", b.speed, g.speed())),
+        check: |g, b| {
+            verdict(g.hud().speed > b.speed, format!("Tempo {} → {}", SPEEDS[b.speed], SPEEDS[g.hud().speed]))
+        },
     },
     Case {
         name: "Taste D halten",
@@ -192,15 +206,59 @@ pub const CASES: &[Case] = &[
         name: "Leertaste an",
         seconds: 1.5,
         send: |i| i.key(49, " "),
-        check: |g, _| verdict(g.running(), format!("Zeitraffer {}, Jahr {:.0}", g.running(), g.shown_year())),
+        check: |g, _| verdict(g.hud().running, format!("Zeitraffer {}, Jahr {:.0}", g.hud().running, g.shown_year())),
     },
     Case {
         name: "Leertaste aus",
         seconds: 0.5,
         send: |i| i.key(49, " "),
-        check: |g, _| verdict(!g.running(), format!("Zeitraffer {}, Jahr {:.0}", g.running(), g.shown_year())),
+        check: |g, _| verdict(!g.hud().running, format!("Zeitraffer {}, Jahr {:.0}", g.hud().running, g.shown_year())),
     },
+    Case {
+        name: "Bild ausrollen",
+        seconds: 9.0,
+        send: |_| (),
+        check: |g, _| verdict(g.settled(), format!("ruht: {}", g.settled())),
+    },
+    Case { name: "Taste 4", seconds: 0.3, send: |i| i.key(21, "4"), check: |g, _| tool_is(g, 3) },
+    Case {
+        name: "Maus auf Spitzhacke",
+        seconds: 0.5,
+        send: |i| i.move_onto(ui::tool_place(5)),
+        check: |g, _| {
+            let ok = g.covered && g.pointer().is_none();
+            verdict(ok, format!("auf der Oberfläche {}, Pinsel {:?}", g.covered, g.pointer()))
+        },
+    },
+    Case {
+        name: "Spitzhacke klicken",
+        seconds: 2.0,
+        send: |i| i.click(),
+        check: |g, b| {
+            let d = b.shaped(g);
+            tool_is(g, 5).and_then(|seen| verdict(d == 0.0, format!("{seen}, Gelände {d:+.4}")))
+        },
+    },
+    Case {
+        name: "Regler ins Gelände",
+        seconds: 2.0,
+        send: |i| {
+            i.move_onto(ui::radius_place());
+            i.drag_left((420.0, -160.0));
+        },
+        check: |g, b| {
+            let d = b.shaped(g);
+            let ok = g.hud().radius == 30.0 && d == 0.0;
+            verdict(ok, format!("Radius {} → {}, Gelände {d:+.4}", b.radius, g.hud().radius))
+        },
+    },
+    Case { name: "Taste 1", seconds: 0.3, send: |i| i.key(18, "1"), check: |g, _| tool_is(g, 0) },
 ];
+
+fn tool_is(game: &Game, k: usize) -> Result<String, String> {
+    let tool = game.hud().tool;
+    verdict(tool == k, format!("Werkzeug {}", TOOLS[tool].name))
+}
 
 struct Input {
     app: Retained<NSApplication>,
@@ -241,6 +299,23 @@ impl Input {
     fn move_to(&self, x: f64, y: f64) {
         let size = self.window.contentView().map(|v| v.frame().size).unwrap_or_default();
         self.mouse(T::MouseMoved, size.width * x, size.height * y);
+    }
+
+    /// Ort auf der Oberfläche: logische Pixel, y nach unten.
+    fn move_onto(&self, at: egui::Pos2) {
+        let height = self.window.contentView().map_or(0.0, |v| v.frame().size.height);
+        self.mouse(T::MouseMoved, at.x.into(), height - f64::from(at.y));
+    }
+
+    /// Links drücken, in zehn Schritten ziehen (Punkte, y nach oben), loslassen.
+    fn drag_left(&self, by: (f64, f64)) {
+        let (x, y) = AT.get();
+        self.mouse(T::LeftMouseDown, x, y);
+        for k in 1..=10 {
+            let t = k as f64 / 10.0;
+            self.mouse(T::LeftMouseDragged, x + by.0 * t, y + by.1 * t);
+        }
+        self.mouse(T::LeftMouseUp, x + by.0, y + by.1);
     }
 
     fn click(&self) {

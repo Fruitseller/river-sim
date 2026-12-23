@@ -1,14 +1,17 @@
 //! Pinselanzeige: der Rand des Wirkbereichs als dünne Linie auf der gezeigten Fläche,
-//! innen frei, damit man die Stelle sieht. Was hinter einem Berg liegt, ist nur
-//! angedeutet. Gezeichnet NACH dem Tonemapping in voller Auflösung, sonst verschmiert
-//! das TAA die Linie.
+//! innen fast frei, damit man die Stelle sieht. Was hinter einem Berg liegt, ist nur
+//! angedeutet. Wenige feine Linien sagen dazu, was das Werkzeug tut (`mark`). Gezeichnet
+//! NACH dem Tonemapping in voller Auflösung, sonst verschmiert das TAA die Linie.
 
-use renderer::memory::Tracked;
 use std::f32::consts::TAU;
 
 use glam::{Vec2, Vec3};
 use renderer::orbit::Ground;
 use renderer::{Camera, Gpu};
+use sim::Tool;
+
+use crate::refill::Refill;
+use crate::tools::TOOLS;
 
 const LIFT: f32 = 0.05;
 const SEGMENTS: usize = 128;
@@ -21,6 +24,8 @@ struct Line {
 }
 const RIM: Line = Line { color: [0.85, 0.97, 1.0, 0.8], core: 1.5, halo: 1.0 };
 const HIDDEN: Line = Line { color: [0.85, 0.97, 1.0, 0.15], core: 1.5, halo: 0.0 };
+/// Zeichen des Werkzeugs im Rand.
+const MARK: Line = Line { color: [0.85, 0.97, 1.0, 0.55], core: 1.25, halo: 0.75 };
 const ARC: Line = Line { color: [0.69, 0.93, 1.0, 1.0], core: 3.0, halo: 1.5 };
 
 #[repr(C)]
@@ -34,7 +39,22 @@ struct Vertex {
 
 pub struct Brush {
     pipeline: wgpu::RenderPipeline,
+    vertices: Refill,
 }
+
+/// Was der Pinsel gerade täte.
+pub struct Preview {
+    /// Wirksames Werkzeug (Platz in [`TOOLS`]).
+    pub tool: usize,
+    /// Punkt der gezeigten Fläche unter dem Zeiger.
+    pub center: Vec3,
+    /// Wirksamer Radius.
+    pub radius: f32,
+    /// Darauf zieht „Einebnen" (Welt-Y).
+    pub level: f32,
+}
+
+type Stroke = (Vec3, Vec3, &'static Line);
 
 impl Brush {
     pub fn new(gpu: &Gpu, format: wgpu::TextureFormat) -> Brush {
@@ -68,25 +88,28 @@ impl Brush {
             multiview_mask: None,
             cache: None,
         });
-        Brush { pipeline }
+        Brush { pipeline, vertices: Refill::new("brush", wgpu::BufferUsages::VERTEX) }
     }
 
     /// `scale` = Bildschirm-Pixel je logischem Pixel.
     #[allow(clippy::too_many_arguments)]
     pub fn draw(
-        &self,
+        &mut self,
         gpu: &Gpu,
         view: &wgpu::TextureView,
         camera: &Camera,
         size: [u32; 2],
         scale: f32,
         ground: &Ground,
-        center: Vec3,
-        radius: f32,
+        look: &Preview,
     ) {
         let project = |p: Vec3| camera.project(p, size).map(|(x, y, _)| Vec2::new(x, y));
         let mut vertices = Vec::new();
-        for (a, b, line) in rim(ground, camera.position(), center, radius) {
+        // So groß (Welteinheiten) ist ein logischer Pixel am Pinsel.
+        let far = (look.center - camera.position()).dot(camera.forward()).max(0.1);
+        let pixel = 2.0 * far * (0.5 * camera.fov_y).tan() / size[1] as f32 * scale;
+        let lines = rim(ground, camera.position(), look.center, look.radius);
+        for (a, b, line) in lines.into_iter().chain(mark(ground, look, pixel)) {
             if let (Some(a), Some(b)) = (project(a), project(b)) {
                 band(&mut vertices, a, b, line, size, scale);
             }
@@ -95,7 +118,7 @@ impl Brush {
     }
 
     /// Ladezustand: dunkle Fläche mit einem umlaufenden Bogen, `t` in Sekunden.
-    pub fn loading(&self, gpu: &Gpu, view: &wgpu::TextureView, size: [u32; 2], scale: f32, t: f32) {
+    pub fn loading(&mut self, gpu: &Gpu, view: &wgpu::TextureView, size: [u32; 2], scale: f32, t: f32) {
         let middle = Vec2::new(size[0] as f32, size[1] as f32) * 0.5;
         let at = |k: usize| middle + Vec2::from_angle(t * 3.0 + k as f32 * 0.1) * 28.0 * scale;
         let mut vertices = Vec::new();
@@ -106,15 +129,11 @@ impl Brush {
         self.submit(gpu, view, &vertices, wgpu::LoadOp::Clear(dark));
     }
 
-    fn submit(&self, gpu: &Gpu, view: &wgpu::TextureView, vertices: &[Vertex], load: wgpu::LoadOp<wgpu::Color>) {
+    fn submit(&mut self, gpu: &Gpu, view: &wgpu::TextureView, vertices: &[Vertex], load: wgpu::LoadOp<wgpu::Color>) {
         if vertices.is_empty() {
             return;
         }
-        let buffer = gpu.device.buffer_with(&wgpu::util::BufferInitDescriptor {
-            label: Some("brush"),
-            contents: bytemuck::cast_slice(vertices),
-            usage: wgpu::BufferUsages::VERTEX,
-        });
+        let buffer = self.vertices.fill(gpu, bytemuck::cast_slice(vertices));
         let mut encoder = gpu.device.create_command_encoder(&Default::default());
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -136,7 +155,7 @@ impl Brush {
 }
 
 /// Rand des Pinsels auf der Fläche, geschlossen, je Strecke mit ihrer Sichtbarkeit.
-fn rim(ground: &Ground, eye: Vec3, center: Vec3, radius: f32) -> Vec<(Vec3, Vec3, &'static Line)> {
+fn rim(ground: &Ground, eye: Vec3, center: Vec3, radius: f32) -> Vec<Stroke> {
     let point = |k: usize| {
         let xz = Vec2::new(center.x, center.z) + Vec2::from_angle(TAU * k as f32 / SEGMENTS as f32) * radius;
         Vec3::new(xz.x, ground.at(xz) + LIFT, xz.y)
@@ -155,6 +174,51 @@ fn rim(ground: &Ground, eye: Vec3, center: Vec3, radius: f32) -> Vec<(Vec3, Vec3
         if free { &RIM } else { &HIDDEN }
     };
     points.windows(2).map(|p| (p[0], p[1], line((p[0] + p[1]) * 0.5))).collect()
+}
+
+/// Zeichen je Werkzeug: Anheben und Absenken zeigen ihre Kuppel als zwei gekreuzte Bögen nach
+/// oben bzw. unten, Glätten einen zweiten Ring, Einebnen die Zielhöhe als waagerechten Ring mit
+/// Stützen, Aufrauen einen gezackten Ring, die Spitzhacke ihre Kerbe und einen Stiel, damit man
+/// sie auch aus der Ferne findet. `pixel` = Welteinheiten je logischem Pixel.
+fn mark(ground: &Ground, look: &Preview, pixel: f32) -> Vec<Stroke> {
+    let (spec, c, r) = (&TOOLS[look.tool], look.center, look.radius);
+    // Punkt der Fläche im Abstand `d` (Anteil am Radius) in Richtung `turn` (Umläufe).
+    let on = |turn: f32, d: f32| {
+        let xz = Vec2::new(c.x, c.z) + Vec2::from_angle(TAU * turn) * r * d;
+        Vec3::new(xz.x, ground.at(xz) + LIFT, xz.y)
+    };
+    let chain = |points: Vec<Vec3>| points.windows(2).map(|p| (p[0], p[1], &MARK)).collect::<Vec<Stroke>>();
+    let ring = |at: &dyn Fn(f32) -> Vec3, count: usize| {
+        chain((0..=count).map(|k| at((k % count) as f32 / count as f32)).collect())
+    };
+    // Schnitte durch den Pinsel, die Wirkung ist `height` hoch. Ein breiter Pinsel überdeckt
+    // sonst als Kuppel, was er formt.
+    let arcs = |height: f32| {
+        let arc = |turn: f32| {
+            let at = |k: i32| k as f32 / 16.0;
+            chain((-16..=16).map(|k| on(turn, at(k)) + Vec3::Y * height * spec.weight(at(k))).collect())
+        };
+        [arc(0.125), arc(0.375)].concat()
+    };
+    match spec.tool {
+        Tool::Raise => arcs((0.5 * r).min(4.0)),
+        Tool::Lower => arcs(-(0.5 * r).min(4.0)),
+        Tool::Smooth => ring(&|t| on(t, 0.55), 64),
+        Tool::Flatten => {
+            let level = |t: f32| on(t, 1.0).with_y(look.level + LIFT);
+            let posts = (0..12).map(|k| k as f32 / 12.0).map(|t| (on(t, 1.0), level(t), &MARK));
+            ring(&level, 64).into_iter().chain(posts).collect()
+        }
+        Tool::Roughen => {
+            let tooth = |t: f32| on(t, if (t * 48.0).round() as i32 % 2 == 0 { 0.62 } else { 0.72 });
+            ring(&tooth, 48)
+        }
+        Tool::Pickaxe => {
+            let tip = c - Vec3::Y * r;
+            let handle = (c + Vec3::Y * LIFT, c + Vec3::Y * (26.0 * pixel).max(2.0 * r), &RIM);
+            (0..4).map(|k| (on(k as f32 / 4.0, 1.0), tip, &MARK)).chain([handle]).collect()
+        }
+    }
 }
 
 fn band(out: &mut Vec<Vertex>, a: Vec2, b: Vec2, line: &Line, size: [u32; 2], scale: f32) {
@@ -183,5 +247,34 @@ mod tests {
             assert!((p.y - 2.0 - LIFT).abs() < 1e-5 && (p.with_y(c.y).distance(c) - 10.0).abs() < 1e-3);
             assert_eq!(style.color, RIM.color, "freie Sicht");
         }
+    }
+
+    /// Jedes Werkzeug sieht anders aus, und seine Zeichen bleiben im Pinsel.
+    #[test]
+    fn every_tool_has_its_own_mark() {
+        let ground = Ground::flat(2.0);
+        let lines = |tool: usize, radius: f32, level: f32| {
+            mark(&ground, &Preview { tool, center: Vec3::new(4.0, 2.0, -3.0), radius, level }, 0.05)
+        };
+        let heights = |tool: usize| {
+            let ys: Vec<f32> = lines(tool, 5.0, 3.5).iter().flat_map(|l| [l.0.y - 2.0, l.1.y - 2.0]).collect();
+            (ys.iter().copied().fold(f32::MAX, f32::min), ys.iter().copied().fold(f32::MIN, f32::max))
+        };
+        let near = |a: (f32, f32), b: (f32, f32)| (a.0 - b.0).abs() < 1e-3 && (a.1 - b.1).abs() < 1e-3;
+        assert!(near(heights(0), (LIFT, 2.5 + LIFT)), "Anheben zeigt nach oben: {:?}", heights(0));
+        assert!(near(heights(1), (LIFT - 2.5, LIFT)), "Absenken zeigt nach unten: {:?}", heights(1));
+        assert!(near(heights(3), (LIFT, 1.5 + LIFT)), "Einebnen zeigt die Zielhöhe: {:?}", heights(3));
+        for tool in 0..TOOLS.len() {
+            for (a, b, _) in lines(tool, 5.0, 2.0) {
+                for p in [a, b] {
+                    assert!(p.is_finite() && Vec2::new(p.x - 4.0, p.z + 3.0).length() < 5.001, "{tool}: {p}");
+                }
+            }
+        }
+        let counts: Vec<usize> = [2, 4].map(|t| lines(t, 5.0, 2.0).len()).into();
+        assert_eq!(counts, [64, 48]);
+        // Der Stiel der Spitzhacke ist auch bei kleinem Radius zu sehen.
+        let handle = lines(5, 0.4, 2.0).pop().unwrap();
+        assert!((handle.1.y - handle.0.y) > 1.2);
     }
 }

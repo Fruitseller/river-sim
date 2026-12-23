@@ -1,0 +1,400 @@
+//! Die Oberfläche ohne Fenster und GPU: Sie bekommt dieselben Aufrufe wie im Spiel.
+
+use super::*;
+use crate::game::{Leap, Notice};
+use crate::tools::TOOLS;
+
+/// Fenster in logischen Pixeln (das kleinste, ein Notebook, ein großer Schirm) und Skalierung.
+const WINDOWS: [([f32; 2], f32); 5] = [
+    ([760.0, 520.0], 1.0),
+    ([1280.0, 720.0], 1.0),
+    ([1280.0, 720.0], 1.5),
+    ([3008.0, 1630.0], 2.0),
+    ([760.0, 520.0], 2.0),
+];
+
+struct Bench {
+    ui: Ui,
+    hud: Hud,
+    size: [f32; 2],
+    scale: f32,
+}
+
+fn hud() -> Hud {
+    Hud {
+        ready: true,
+        year: 23_456.0,
+        running: false,
+        settling: false,
+        speed: 1,
+        tool: 0,
+        effective: 0,
+        radius: 10.0,
+        capped: None,
+        strength: 1.0,
+        stroking: false,
+        flying: false,
+        jump: None,
+        change: None,
+        seed: Some(1337),
+        notice: None,
+        failed: None,
+    }
+}
+
+fn leap(share: f32, years: f64) -> Leap {
+    Leap { years, share, ending: false }
+}
+
+impl Bench {
+    fn new(size: [f32; 2], scale: f32) -> Bench {
+        let mut b = Bench { ui: Ui::new(), hud: hud(), size, scale };
+        b.settle();
+        b
+    }
+
+    fn usual() -> Bench {
+        Bench::new([1280.0, 720.0], 1.0)
+    }
+
+    fn frame(&mut self) -> Vec<Request> {
+        let size = self.size.map(|s| (s * self.scale) as u32);
+        self.ui.run(&self.hud, size, self.scale)
+    }
+
+    /// Neue Panels stehen ab dem zweiten Bild an ihrem Platz.
+    fn settle(&mut self) {
+        for _ in 0..3 {
+            assert_eq!(self.frame(), []);
+        }
+    }
+
+    fn pixel(&self, at: Pos2) -> Vec2 {
+        Vec2::new(at.x, at.y) * self.scale
+    }
+
+    fn place(&self, name: &str) -> Rect {
+        self.ui.ctx.read_response(id(name)).unwrap_or_else(|| panic!("kein Knopf {name}")).rect
+    }
+
+    /// Fläche eines Panels samt Rand.
+    fn panel(&self, name: &str) -> Option<Rect> {
+        let id = id(name);
+        let shown = self.ui.ctx.memory(|m| m.areas().visible_layer_ids().iter().any(|l| l.id == id));
+        self.ui.ctx.memory(|m| m.area_rect(id)).filter(|_| shown)
+    }
+
+    /// Drücken und loslassen wie im Fenster, mit einem Bild dazwischen. `None`: Der Klick gehört
+    /// dem Gelände.
+    fn click_at(&mut self, at: Pos2) -> Option<Vec<Request>> {
+        let p = self.pixel(at);
+        self.ui.pointer(Some(p));
+        assert_eq!(self.frame(), []);
+        let taken = self.ui.press(p);
+        let mut all = self.frame();
+        assert_eq!(self.ui.release(Some(p)), taken, "Drücken und Loslassen gehen an denselben Besitzer");
+        all.extend(self.frame());
+        all.extend(self.frame());
+        taken.then_some(all)
+    }
+
+    fn click(&mut self, name: &str) -> Vec<Request> {
+        let at = self.place(name).center();
+        self.click_at(at).unwrap_or_else(|| panic!("{name} liegt nicht auf der Oberfläche"))
+    }
+
+    fn middle(&self) -> Pos2 {
+        Pos2::new(self.size[0], self.size[1]) * 0.5
+    }
+}
+
+fn act(a: Action) -> Vec<Request> {
+    vec![Request::Act(a)]
+}
+
+/// Der Ort, den `events.rs` anklickt, ist der echte; jeder Knopf wählt sein Werkzeug.
+#[test]
+fn every_tool_has_its_button_at_every_scale() {
+    for (size, scale) in WINDOWS {
+        let mut b = Bench::new(size, scale);
+        for (k, spec) in TOOLS.iter().enumerate() {
+            assert!(b.place(spec.name).center().distance(tool_place(k)) < 1.0, "{} bei {scale}", spec.name);
+            assert_eq!(b.click_at(tool_place(k)), Some(act(Action::Tool(k))), "{}", spec.name);
+        }
+        assert!(b.place("Radius").center().distance(radius_place()) < 1.0);
+    }
+}
+
+/// Was auf einem Panel beginnt, kommt nie im Gelände an, auch nicht gezogen; und umgekehrt.
+#[test]
+fn clicks_and_drags_stay_with_their_owner() {
+    for (size, scale) in WINDOWS {
+        let mut b = Bench::new(size, scale);
+        for name in ["zeit", "werkzeuge", "leiste"] {
+            let r = b.panel(name).unwrap().shrink(1.0);
+            // Auch zwischen den Knöpfen und in den Ecken.
+            for at in [r.center(), r.left_top(), r.right_bottom(), r.left_center(), r.right_top(), r.left_bottom()] {
+                assert!(b.click_at(at).is_some(), "{name} bei {at} lässt durch");
+            }
+            b.ui.state.menu = None;
+            b.ui.state.help = false;
+        }
+        b.settle();
+        let middle = b.middle() + egui::vec2(60.0, 90.0);
+        assert_eq!(b.click_at(middle), None, "die Mitte gehört der Landschaft");
+
+        // Vom Regler ins Gelände.
+        let (from, to) = (b.pixel(b.place("Radius").center()), b.pixel(middle));
+        assert!(b.ui.press(from));
+        b.frame();
+        b.ui.pointer(Some(to));
+        b.frame();
+        assert!(b.ui.holds() && !b.ui.over(to));
+        assert!(b.ui.release(Some(to)));
+        assert!(!b.ui.holds());
+        b.frame();
+
+        // Vom Gelände auf ein Panel: Der Strich endet dort, der Knopf merkt nichts.
+        assert!(!b.ui.press(to));
+        b.ui.pointer(None);
+        b.frame();
+        let tool = b.pixel(tool_place(3));
+        assert!(b.ui.over(tool) && !b.ui.holds());
+        assert!(!b.ui.release(Some(tool)));
+        assert_eq!(b.frame(), []);
+    }
+}
+
+#[test]
+fn sliders_follow_the_mouse_beyond_their_ends() {
+    let mut b = Bench::usual();
+    for (name, low, high) in [
+        ("Radius", Action::Radius(0.6), Action::Radius(30.0)),
+        ("Stärke", Action::Strength(0.25), Action::Strength(3.0)),
+    ] {
+        let at = b.pixel(b.place(name).center());
+        assert!(b.ui.press(at));
+        b.frame();
+        assert_eq!(b.ui.sizing(), name == "Radius");
+        b.ui.pointer(Some(at - Vec2::new(400.0, 0.0)));
+        assert_eq!(b.frame(), act(low));
+        b.ui.pointer(Some(at + Vec2::new(700.0, 200.0)));
+        assert_eq!(b.frame(), act(high));
+        b.ui.release(Some(at + Vec2::new(700.0, 200.0)));
+        b.frame();
+        b.frame();
+        b.settle();
+        assert!(!b.ui.sizing());
+    }
+    // Jede Stelle des Reglers liefert einen Wert im erlaubten Bereich, der Griff steht still.
+    for radius in [0.6, 1.2, 3.0, 10.0, 17.0, 30.0] {
+        b.hud.radius = radius;
+        b.frame();
+        let r = b.place("Radius").shrink2(egui::vec2(9.0, 0.0));
+        let t = ((radius - 0.6) / 29.4f32).sqrt();
+        let at = b.pixel(Pos2::new(r.left() + t * r.width(), r.center().y));
+        assert!(b.ui.press(at));
+        assert_eq!(b.frame(), [], "Anfassen bei {radius} verstellt nichts");
+        b.ui.release(Some(at));
+        b.frame();
+    }
+}
+
+/// Ein ganzer Zug in einem einzigen langen Bild gilt trotzdem dem Regler, auf dem er begann.
+#[test]
+fn a_fast_drag_keeps_its_slider() {
+    let mut b = Bench::usual();
+    let (from, to) = (b.pixel(b.place("Radius").center()), b.pixel(b.place("Stärke").right_center()));
+    b.ui.pointer(Some(from));
+    assert!(b.ui.press(from));
+    b.ui.pointer(Some(to));
+    b.ui.release(Some(to));
+    b.ui.pointer(Some(Vec2::splat(400.0)));
+    let all: Vec<Request> = (0..4).flat_map(|_| b.frame()).collect();
+    assert!(!all.is_empty() && all.iter().all(|r| matches!(r, Request::Act(Action::Radius(_)))), "{all:?}");
+}
+
+#[test]
+fn time_controls_ask_for_what_they_show() {
+    let mut b = Bench::usual();
+    assert_eq!(b.click("lauf"), act(Action::Run(true)));
+    b.hud.running = true;
+    assert_eq!(b.click("lauf"), act(Action::Run(false)));
+    for (k, speed) in ["tempo 10", "tempo 30", "tempo 60"].into_iter().enumerate() {
+        assert_eq!(b.click(speed), act(Action::Speed(k)));
+    }
+}
+
+#[test]
+fn menus_open_act_and_close() {
+    let cases = [
+        ("Zeitsprung", "+10.000 Jahre", Action::Jump(10_000.0)),
+        ("Welt", "Speichern", Action::Save),
+        ("Welt", "Laden", Action::Load),
+        ("Welt", "Neue Insel", Action::NewIsland),
+        ("Kamera", "Tal", Action::View(1)),
+    ];
+    for (menu, entry, action) in cases {
+        let mut b = Bench::usual();
+        assert_eq!(b.click(menu), []);
+        b.settle();
+        assert_eq!(b.click(entry), act(action), "{entry}");
+        assert!(b.ui.state.menu.is_none(), "{menu} bleibt offen");
+    }
+    // Der freie Flug lässt sein Menü offen: Darin steht, wie er geht.
+    let mut b = Bench::usual();
+    b.click("Kamera");
+    b.settle();
+    assert_eq!(b.click("Freier Flug"), act(Action::Fly));
+    assert_eq!(b.ui.state.menu, Some(Menu::Camera));
+}
+
+/// Der Klick neben ein offenes Menü schließt es und formt nichts, erst der nächste.
+#[test]
+fn a_click_beside_a_menu_only_closes_it() {
+    let mut b = Bench::usual();
+    b.click("Welt");
+    b.settle();
+    let middle = b.middle();
+    assert_eq!(b.click_at(middle), Some(vec![]));
+    assert!(b.ui.state.menu.is_none());
+    assert_eq!(b.click_at(middle), None);
+}
+
+#[test]
+fn nothing_else_starts_during_a_jump() {
+    let mut b = Bench::usual();
+    b.hud.jump = Some(leap(0.4, 10_000.0));
+    b.settle();
+    b.click("Zeitsprung");
+    b.settle();
+    assert_eq!(b.click("+100 Jahre"), []);
+    b.click("Welt");
+    b.settle();
+    assert_eq!(b.click("Neue Insel"), []);
+    assert_eq!(b.click("Abbrechen"), act(Action::CancelJump));
+    b.hud.jump = Some(Leap { ending: true, ..leap(0.4, 10_000.0) });
+    assert_eq!(b.click("Abbrechen"), []);
+}
+
+#[test]
+fn escape_leads_back_step_by_step() {
+    let mut b = Bench::usual();
+    b.click("Hilfe");
+    assert!(b.ui.state.help);
+    b.hud.jump = Some(leap(0.4, 100.0));
+    assert_eq!(b.ui.escape(&b.hud), None);
+    assert!(!b.ui.state.help);
+    assert_eq!(b.ui.escape(&b.hud), Some(Request::Act(Action::CancelJump)));
+    b.hud.jump = None;
+    assert_eq!(b.ui.escape(&b.hud), None);
+    assert!(b.ui.asking());
+    b.settle();
+    // Die Frage hält jeden Klick auf, auch den daneben.
+    for at in [Pos2::new(700.0, 650.0), tool_place(2)] {
+        assert_eq!(b.click_at(at), Some(vec![]));
+        assert!(b.ui.asking());
+    }
+    assert_eq!(b.click("Zurück"), []);
+    assert!(!b.ui.asking());
+    for (name, wanted) in [("Beenden", Request::Quit), ("Speichern und beenden", Request::SaveAndQuit)] {
+        b.ui.escape(&b.hud);
+        b.settle();
+        assert_eq!(b.click(name), [wanted]);
+    }
+    // Ohne Welt gibt es nichts zu verlieren.
+    b.hud.ready = false;
+    assert_eq!(b.ui.escape(&b.hud), Some(Request::Quit));
+}
+
+/// Tab räumt das Bild leer; Fehler und laufende Vorgänge bleiben stehen.
+#[test]
+fn hidden_means_the_whole_picture_is_ground() {
+    let mut b = Bench::usual();
+    b.ui.toggle_hidden();
+    b.hud.notice = Some(Notice { text: "Gespeichert".into(), error: false });
+    b.settle();
+    assert_eq!(b.click_at(tool_place(0)), None);
+    assert!(["zeit", "werkzeuge", "leiste", "meldung"].iter().all(|p| b.panel(p).is_none()));
+    b.hud.notice = Some(Notice { text: "Platte voll".into(), error: true });
+    b.settle();
+    assert!(b.panel("meldung").is_some());
+    // H holt die Oberfläche zurück.
+    b.ui.toggle_help();
+    b.settle();
+    assert!(b.ui.state.help && b.panel("werkzeuge").is_some());
+}
+
+/// Nichts ragt aus dem Fenster, nichts verdeckt etwas anderes.
+#[test]
+fn panels_fit_side_by_side() {
+    for (size, scale) in WINDOWS {
+        for open in [None, Some(Menu::Jump), Some(Menu::World), Some(Menu::Camera)] {
+            let mut b = Bench::new(size, scale);
+            b.hud.year = 1_234_567.0;
+            b.hud.jump = Some(leap(0.5, 100_000.0));
+            b.hud.flying = true;
+            (b.ui.state.menu, b.ui.state.help) = (open, open.is_none());
+            b.settle();
+            let screen = Rect::from_min_size(Pos2::ZERO, egui::vec2(size[0], size[1]));
+            let names = ["zeit", "werkzeuge", "leiste", "menü sprung", "menü welt", "menü kamera", "hilfe", "sprung"];
+            let all: Vec<(&str, Rect)> = names.iter().filter_map(|n| Some((*n, b.panel(n)?))).collect();
+            assert_eq!(all.len(), 5, "{size:?} {open:?}: {all:?}");
+            for (k, (name, r)) in all.iter().enumerate() {
+                assert!(screen.contains_rect(*r), "{name} ragt hinaus: {r} in {screen}");
+                for (other, o) in &all[k + 1..] {
+                    assert!(!r.intersects(*o), "{size:?}: {name} {r} verdeckt {other} {o}");
+                }
+            }
+        }
+    }
+}
+
+fn collect(shape: &egui::Shape, out: &mut String) {
+    match shape {
+        egui::Shape::Text(t) => out.push_str(t.galley.text()),
+        egui::Shape::Vec(all) => all.iter().for_each(|s| collect(s, out)),
+        _ => {}
+    }
+}
+
+/// Die eingebettete Schrift ist gekürzt: Was sie nicht kennt, stünde als Kästchen da.
+#[test]
+fn the_font_knows_every_letter() {
+    let ctx = Context::default();
+    panels::style(&ctx);
+    let mut seen = String::new();
+    for (k, menu) in [None, Some(Menu::Jump), Some(Menu::World), Some(Menu::Camera)].into_iter().enumerate() {
+        let leaving = k == 0;
+        let mut state = State { menu, help: k == 0, leaving, sizing: false, used: k == 1, frame_ms: 16.7 };
+        let mut hud = hud();
+        (hud.flying, hud.running, hud.settling) = (true, k == 0, k == 1);
+        hud.jump = (k > 1).then(|| Leap { ending: k == 3, ..leap(0.5, 100_000.0) });
+        hud.capped = (k == 1).then_some(0.5);
+        hud.change = (k == 1).then_some("Neue Insel entsteht");
+        hud.failed = (k == 2).then(|| "Größe 64×64 … „Übernahme“ −5 °C".into());
+        (hud.tool, hud.effective) = (k, k);
+        for _ in 0..3 {
+            let mut output = ctx.run_ui(RawInput::default(), |ui| {
+                panels::show(ui.ctx(), &hud, &mut state, false, &mut Vec::new());
+            });
+            output.shapes.iter().for_each(|s| collect(&s.shape, &mut seen));
+            output.textures_delta.clear();
+        }
+    }
+    seen.extend(TOOLS.iter().map(|t| t.about));
+    assert!(["Anheben", "Zeitsprung", "Spiel beenden?", "bricht ab"].iter().all(|w| seen.contains(w)));
+    let font = egui::FontId::proportional(13.0);
+    let missing: std::collections::BTreeSet<char> =
+        ctx.fonts_mut(|f| seen.chars().filter(|c| *c != '\n' && !f.has_glyph(&font, *c)).collect());
+    assert!(missing.is_empty(), "fehlt in der Schrift: {missing:?}");
+}
+
+/// Die Panels lassen das Bild frei.
+#[test]
+fn the_landscape_keeps_most_of_the_window() {
+    let b = Bench::new([1440.0, 860.0], 2.0);
+    let covered: f32 = ["zeit", "werkzeuge", "leiste"].iter().map(|n| b.panel(n).unwrap().area()).sum();
+    let share = covered / (1440.0 * 860.0);
+    assert!(share < 0.08, "{:.1} % verdeckt", share * 100.0);
+}

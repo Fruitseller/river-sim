@@ -14,9 +14,13 @@ mod game;
 mod journal;
 mod machine;
 mod mock;
+mod refill;
+mod saves;
 mod script;
 mod takeover;
 mod tick;
+mod tools;
+mod ui;
 
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -27,15 +31,16 @@ use anyhow::{Context, bail};
 use glam::Vec2;
 use renderer::{Gpu, Offscreen, Screen};
 use winit::application::ApplicationHandler;
-use winit::dpi::PhysicalPosition;
+use winit::dpi::{LogicalSize, PhysicalPosition};
 use winit::event::{ElementState, KeyEvent, MouseButton, MouseScrollDelta, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
-use winit::keyboard::{Key, KeyCode, PhysicalKey};
+use winit::keyboard::{Key, KeyCode, ModifiersState, PhysicalKey};
 use winit::window::{Window, WindowId};
 
-use game::Game;
+use game::{Action, Game};
 use journal::Journal;
 use script::{Script, Step};
+use ui::{Request, Ui};
 
 #[cfg(feature = "mimalloc")]
 #[global_allocator]
@@ -56,19 +61,24 @@ const USAGE: &str =
                     oder es mehr Übernahmen als Striche gibt
   --rate 10|30|60   mit --lapse: Tempo; dazu mit --out: Kamera steht (--view), Tick-Kurve nach kurve.csv
                     (Auswertung: scripts/tick.py); --brush pinselt dabei alle sechs Sekunden
+  --ui              mit --out: die Oberfläche steht mit im Bild
   --lapse [s]       Zeitraffer-Prüfung im Fenster (Vorgabe 40 s mit 60 J./s), stehend und fahrend. Fehler,
                     wenn ein Bild über 50 ms dauert
   --view 1|2|3      nur diese Ansicht prüfen; bei --lapse die Ansicht (Vorgabe 2)
   --vsync 0         ohne Bildsynchronisation; die Prüfung misst dann nur
   --report-memory   Speicher-Aufstellung nach dem Lauf auch auf stderr
   --demo [ordner]   Strich und Zeitraffer vorspielen; mit Ordner ohne Fenster, Bilder dorthin
-Tasten
-  linke Maustaste   Anheben (mit Shift Absenken)      Leertaste  Zeitraffer an/aus
+Bedienung (im Spiel: H)
+  linke Maustaste   formen                            1 bis 6    Anheben, Absenken, Glätten,
+  Shift             Anheben <-> Absenken                         Einebnen, Aufrauen, Spitzhacke
+  [ ] Alt+Mausrad   Pinselradius                      Leertaste  Zeitraffer an/aus
   rechte Maustaste  drehen und neigen                 , .        langsamer / schneller
-  Mausrad, + -      Abstand                           [ ]        Pinselradius
-  W A S D           schwenken                         F1 F2 F3   Diorama, Tal, Nah
-  F                 freier Flug (dazu Q E, Shift)     R          Shader neu laden
-  M                 Speicher-Aufstellung
+  Mausrad, + -      Abstand                           F1 F2 F3   Diorama, Tal, Nah
+  W A S D           schwenken                         F          freier Flug (dazu Q E, Shift)
+  F5 F9             speichern, laden (auch Cmd/Strg   Tab        Oberfläche aus/ein
+                    mit S und O)                      Esc        zurück, abbrechen, beenden
+  R                 Shader neu laden                  M          Speicher-Aufstellung
+Spielstand: ein Platz im Datenordner des Systems (RR_SAVES = anderer Ordner)
 Protokoll der Bildzeiten: ~/Library/Logs/RiverSim/frames.log (RR_LOG)";
 
 struct Options {
@@ -88,6 +98,7 @@ struct Options {
     brush: bool,
     cut: Option<script::Cut>,
     clip: bool,
+    ui: bool,
     input: bool,
     vsync: bool,
     memory: bool,
@@ -111,6 +122,7 @@ impl Options {
             brush: false,
             cut: None,
             clip: false,
+            ui: false,
             input: false,
             vsync: true,
             memory: false,
@@ -138,6 +150,7 @@ impl Options {
                 "--cut" => o.cut = Some(value().context("--cut x0,z0,x1,z1,sekunden")?.parse()?),
                 "--out" => o.out = Some(value().context("--out ordner")?.into()),
                 "--clip" => o.clip = true,
+                "--ui" => o.ui = true,
                 "--vsync" => o.vsync = value().context("--vsync 0|1")? != "0",
                 "--report-memory" => o.memory = true,
                 "--demo" => (o.demo, o.out) = (true, value().map(PathBuf::from)),
@@ -221,7 +234,9 @@ impl Options {
         ));
         let gpu = Arc::new(gpu);
         let worker = takeover::Worker::start(gpu.clone(), self.switches.clone(), self.shaders.clone(), format);
-        Game::new(gpu, source, worker, format, size, scale, journal)
+        let mut game = Game::new(gpu, source, worker, format, size, scale, journal);
+        game.begin_with(self.seed, self.world.is_some());
+        game
     }
 }
 
@@ -292,6 +307,7 @@ fn offscreen(options: &Options, out: &std::path::Path) -> anyhow::Result<()> {
     let mut game = options.game(source, gpu, Offscreen::FORMAT, SIZE, 1.0);
     let mut script = options.script().unwrap_or_else(Script::demo);
     let (mut film, mut tick) = (None, None);
+    let mut shell = options.ui.then(|| (Ui::new(), ui::Paint::new(game.gpu(), Offscreen::FORMAT)));
     loop {
         let now = Instant::now();
         let step = script.step(&mut game, SIZE, now);
@@ -300,6 +316,10 @@ fn offscreen(options: &Options, out: &std::path::Path) -> anyhow::Result<()> {
         }
         let state = game.takeovers();
         game.frame(now, Duration::ZERO, &offscreen.view);
+        if let Some((ui, paint)) = &mut shell {
+            ui.run(&game.hud(), SIZE, 1.0);
+            ui.draw(paint, game.gpu(), &offscreen.view, SIZE);
+        }
         if options.rate.is_some() && script.filming() {
             let tick = match &mut tick {
                 Some(t) => t,
@@ -385,13 +405,21 @@ struct State {
     window: Arc<Window>,
     screen: Screen,
     game: Game,
+    ui: Ui,
+    paint: ui::Paint,
     keys: HashSet<KeyCode>,
+    modifiers: ModifiersState,
+    /// Gewischte Strecke mit Alt, die noch keine Stufe des Radius ergab (logische Pixel).
+    wiped: f32,
     /// Rechte Maustaste gedrückt, letzter Ort des Zeigers.
     turning: bool,
     /// Verdeckt oder minimiert.
     hidden: bool,
-    /// Bilder und Zeit seit dem letzten Titel.
-    titled: (u32, Instant),
+    /// Bilder und Zeit seit der letzten Anzeige der Bildzeit.
+    counted: (u32, Instant),
+    /// Nach dem Speichern beenden, und: jetzt beenden.
+    leaving: bool,
+    quit: bool,
 }
 
 impl ApplicationHandler for App {
@@ -428,7 +456,10 @@ impl ApplicationHandler for App {
                 }
                 s.redraw(now);
             }
-            _ => s.input(event, self.script.is_some() && !self.options.input, el),
+            _ => s.input(event, self.script.is_some() && !self.options.input),
+        }
+        if s.quit {
+            el.exit();
         }
     }
 
@@ -448,7 +479,10 @@ impl ApplicationHandler for App {
 impl State {
     fn new(el: &ActiveEventLoop, options: &Options) -> anyhow::Result<State> {
         let source = options.source()?;
-        let attributes = Window::default_attributes().with_title("RiverSim").with_maximized(true);
+        let attributes = Window::default_attributes()
+            .with_title("RiverSim")
+            .with_maximized(true)
+            .with_min_inner_size(LogicalSize::new(760, 520));
         let window = Arc::new(el.create_window(attributes)?);
         let (gpu, screen) = Screen::new(window.clone(), window.inner_size().into(), options.vsync)?;
         let mut game = options.game(source, gpu, screen.format(), screen.size(), window.scale_factor() as f32);
@@ -463,18 +497,24 @@ impl State {
             game.pace = Some(renderer::pace::Pace::new(id, hertz, set.on("dyn_scale"), set.get("dyn_min")));
         }
         Ok(State {
+            paint: ui::Paint::new(game.gpu(), screen.format()),
+            ui: Ui::new(),
             window,
             screen,
             game,
             keys: HashSet::new(),
+            modifiers: ModifiersState::empty(),
+            wiped: 0.0,
             turning: false,
             hidden: false,
-            titled: (0, Instant::now()),
+            counted: (0, Instant::now()),
+            leaving: false,
+            quit: false,
         })
     }
 
     /// `scripted`: Ein Ablauf spielt, der Mensch darf nur schließen.
-    fn input(&mut self, event: WindowEvent, scripted: bool, el: &ActiveEventLoop) {
+    fn input(&mut self, event: WindowEvent, scripted: bool) {
         let g = &mut self.game;
         match event {
             WindowEvent::Resized(size) => {
@@ -482,38 +522,53 @@ impl State {
                 g.resize(size.into());
             }
             WindowEvent::ScaleFactorChanged { scale_factor, .. } => g.scale = scale_factor as f32,
-            WindowEvent::KeyboardInput { event, .. } if event.physical_key == PhysicalKey::Code(KeyCode::Escape) => {
-                el.exit()
-            }
             WindowEvent::Occluded(hidden) => self.hidden = hidden,
+            WindowEvent::KeyboardInput { event, .. } if event.physical_key == PhysicalKey::Code(KeyCode::Escape) => {
+                if event.state == ElementState::Pressed && !event.repeat {
+                    let wanted = if scripted { Some(Request::Quit) } else { self.ui.escape(&g.hud()) };
+                    wanted.into_iter().for_each(|w| self.request(w));
+                }
+            }
             _ if scripted => {}
             WindowEvent::KeyboardInput { event, .. } => self.key(event),
-            WindowEvent::ModifiersChanged(m) => g.invert = m.state().shift_key(),
+            WindowEvent::ModifiersChanged(m) => {
+                self.modifiers = m.state();
+                g.invert = self.modifiers.shift_key();
+                self.ui.shift(g.invert);
+            }
             WindowEvent::CursorMoved { position: PhysicalPosition { x, y }, .. } => {
                 let to = Vec2::new(x as f32, y as f32);
                 if let Some(from) = g.cursor.replace(to).filter(|_| self.turning) {
                     g.camera.turn((to - from) / g.scale);
                 }
+                g.moved = Instant::now();
+                self.hover();
             }
-            WindowEvent::CursorLeft { .. } if !self.turning => g.cursor = None,
+            WindowEvent::CursorLeft { .. } if !self.turning => {
+                g.cursor = None;
+                self.hover();
+            }
             WindowEvent::MouseInput { state, button: MouseButton::Right, .. } => {
-                self.turning = state == ElementState::Pressed
+                let free = g.cursor.is_none_or(|c| !self.ui.over(c));
+                self.turning = state == ElementState::Pressed && free;
+                self.hover();
             }
-            WindowEvent::MouseInput { state, button: MouseButton::Left, .. } => match state {
-                ElementState::Pressed => g.begin_stroke(),
-                ElementState::Released => g.end_stroke(),
-            },
-            // Schrittweiten wie Main.gd: Raste 8, Wischen 6 je Einheit von Godot (0,03 je Punkt).
-            WindowEvent::MouseWheel { delta: MouseScrollDelta::LineDelta(_, y), .. } => g.camera.zoom(-8.0 * y, 1.0),
-            WindowEvent::MouseWheel { delta: MouseScrollDelta::PixelDelta(d), .. } => {
-                g.camera.zoom(-0.18 * d.y as f32 / g.scale, 1.0)
+            WindowEvent::MouseInput { state, button: MouseButton::Left, .. } => {
+                match state {
+                    ElementState::Pressed if !self.ui.press(g.cursor.unwrap_or_default()) => g.begin_stroke(),
+                    ElementState::Released if !self.ui.release(g.cursor) => g.end_stroke(),
+                    _ => {}
+                }
+                self.hover();
             }
+            WindowEvent::MouseWheel { delta, .. } => self.wheel(delta),
             WindowEvent::PinchGesture { delta, .. } if delta.is_finite() => {
                 g.camera.zoom(0.0, 1.0 / (1.0 + delta as f32).max(0.1))
             }
             WindowEvent::Focused(false) => {
                 // Loslassen außerhalb des Fensters kommt hier nicht an.
                 g.end_stroke();
+                self.ui.release(None);
                 self.keys.clear();
                 self.turning = false;
             }
@@ -521,39 +576,103 @@ impl State {
         }
     }
 
+    /// Liegt der Zeiger auf der Oberfläche oder hält sie ihn, ruht der Pinsel. Umgekehrt sieht
+    /// sie den Zeiger nicht, solange er malt oder dreht.
+    fn hover(&mut self) {
+        let g = &mut self.game;
+        let busy = self.turning || g.stroking();
+        g.covered = !self.turning && (self.ui.holds() || g.cursor.is_some_and(|c| self.ui.over(c)));
+        self.ui.pointer(g.cursor.filter(|_| !busy));
+    }
+
+    /// Schrittweiten wie Main.gd: Raste 8, Wischen 6 je Einheit von Godot (0,03 je Punkt). Mit
+    /// Alt ändert das Rad den Radius.
+    fn wheel(&mut self, delta: MouseScrollDelta) {
+        let g = &mut self.game;
+        if g.cursor.is_some_and(|c| self.ui.over(c)) {
+            return;
+        }
+        let (rasters, points) = match delta {
+            MouseScrollDelta::LineDelta(_, y) => (y, 0.0),
+            MouseScrollDelta::PixelDelta(d) => (0.0, d.y as f32 / g.scale),
+        };
+        if !self.modifiers.alt_key() {
+            return g.camera.zoom(-8.0 * rasters - 0.18 * points, 1.0);
+        }
+        const STEP: f32 = 30.0;
+        self.wiped += rasters * STEP + points;
+        while self.wiped.abs() >= STEP {
+            g.change_radius(self.wiped > 0.0);
+            self.wiped -= STEP * self.wiped.signum();
+        }
+    }
+
+    fn request(&mut self, what: Request) {
+        match what {
+            Request::Act(action) => self.game.act(action),
+            Request::Quit => self.quit = true,
+            Request::SaveAndQuit => {
+                self.leaving = true;
+                self.game.act(Action::Save);
+            }
+        }
+    }
+
     fn key(&mut self, event: KeyEvent) {
         let g = &mut self.game;
         let pressed = event.state == ElementState::Pressed;
+        // Cmd (macOS) oder Strg: Befehle. Das Loslassen eines Buchstabens kommt mit Cmd nicht an,
+        // er bliebe als gehaltene Richtung liegen.
+        let command = self.modifiers.super_key() || self.modifiers.control_key();
         if let PhysicalKey::Code(code) = event.physical_key {
-            if pressed {
+            if pressed && !command {
                 self.keys.insert(code)
             } else {
                 self.keys.remove(&code)
             };
-            if pressed && !event.repeat {
-                match code {
-                    KeyCode::Space => g.toggle_running(),
-                    KeyCode::KeyF => g.toggle_fly(),
-                    KeyCode::KeyM => g.report_memory(),
-                    KeyCode::KeyR => g.reload_shaders(),
-                    KeyCode::F1 => g.preset(0, false),
-                    KeyCode::F2 => g.preset(1, false),
-                    KeyCode::F3 => g.preset(2, false),
-                    _ => {}
-                }
-            }
         }
-        // Zeichen statt Lage: `[`, `+` und `,` liegen je Tastatur woanders.
-        if let (true, Key::Character(c)) = (pressed, &event.logical_key) {
+        if !pressed || self.ui.asking() {
+            return;
+        }
+        // Zeichen statt Lage: `[`, `+` und `,` liegen je Tastatur woanders. Auf der deutschen am
+        // Mac sind `[` und `]` Option mit 5 und 6: Das wählt kein Werkzeug.
+        if let Key::Character(c) = &event.logical_key {
             match c.as_str() {
-                "+" | "=" => g.camera.zoom(-12.0, 1.0),
-                "-" => g.camera.zoom(12.0, 1.0),
-                "[" => g.change_radius(false),
-                "]" => g.change_radius(true),
-                "," => g.change_speed(-1),
-                "." => g.change_speed(1),
+                "+" | "=" => return g.camera.zoom(-12.0, 1.0),
+                "-" => return g.camera.zoom(12.0, 1.0),
+                "[" => return g.change_radius(false),
+                "]" => return g.change_radius(true),
+                "," if !event.repeat => return g.change_speed(-1),
+                "." if !event.repeat => return g.change_speed(1),
                 _ => {}
             }
+        }
+        let PhysicalKey::Code(code) = event.physical_key else { return };
+        if event.repeat {
+            return;
+        }
+        match code {
+            KeyCode::KeyS if command => g.act(Action::Save),
+            KeyCode::KeyO if command => g.act(Action::Load),
+            _ if command => {}
+            KeyCode::Digit1 | KeyCode::Numpad1 => g.act(Action::Tool(0)),
+            KeyCode::Digit2 | KeyCode::Numpad2 => g.act(Action::Tool(1)),
+            KeyCode::Digit3 | KeyCode::Numpad3 => g.act(Action::Tool(2)),
+            KeyCode::Digit4 | KeyCode::Numpad4 => g.act(Action::Tool(3)),
+            KeyCode::Digit5 | KeyCode::Numpad5 => g.act(Action::Tool(4)),
+            KeyCode::Digit6 | KeyCode::Numpad6 => g.act(Action::Tool(5)),
+            KeyCode::Space => g.toggle_running(),
+            KeyCode::KeyF => g.act(Action::Fly),
+            KeyCode::KeyM => g.report_memory(),
+            KeyCode::KeyR => g.reload_shaders(),
+            KeyCode::F1 => g.act(Action::View(0)),
+            KeyCode::F2 => g.act(Action::View(1)),
+            KeyCode::F3 => g.act(Action::View(2)),
+            KeyCode::F5 => g.act(Action::Save),
+            KeyCode::F9 => g.act(Action::Load),
+            KeyCode::KeyH => self.ui.toggle_help(),
+            KeyCode::Tab if !self.modifiers.alt_key() => self.ui.toggle_hidden(),
+            _ => {}
         }
     }
 
@@ -565,22 +684,36 @@ impl State {
             up: axis(KeyCode::KeyE, KeyCode::KeyQ),
             fast: self.game.invert,
         };
+        let since = Instant::now();
+        for wanted in self.ui.run(&self.game.hud(), self.screen.size(), self.game.scale) {
+            self.request(wanted);
+        }
+        // Panels kommen und gehen auch unter einem ruhenden Zeiger.
+        self.hover();
+        self.game.sizing = self.ui.sizing();
+        let built = since.elapsed();
+        if let (true, Some(done)) = (self.leaving, self.game.saved) {
+            (self.leaving, self.quit) = (false, done);
+        }
         let Some((frame, view)) = self.screen.acquire(self.game.gpu()) else {
             // Verdeckt: nicht im Leerlauf drehen.
             self.game.suspend();
             std::thread::sleep(Duration::from_millis(20));
             return;
         };
-        self.game.frame(now, now.elapsed(), &view);
+        self.game.frame(now, now.elapsed() - built, &view);
+        let since = Instant::now();
+        self.ui.draw(&mut self.paint, self.game.gpu(), &view, self.screen.size());
+        self.game.journal.stage("Oberfläche", built + since.elapsed());
         let since = Instant::now();
         self.game.gpu().queue.present(frame);
         self.game.journal.stage("Zeigen", since.elapsed());
 
-        self.titled.0 += 1;
-        let since = self.titled.1.elapsed().as_secs_f32();
+        self.counted.0 += 1;
+        let since = self.counted.1.elapsed().as_secs_f32();
         if since > 0.5 {
-            self.window.set_title(&self.game.title(since * 1e3 / self.titled.0 as f32));
-            self.titled = (0, now);
+            self.ui.frame_time(since * 1e3 / self.counted.0 as f32);
+            self.counted = (0, now);
         }
     }
 }

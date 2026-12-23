@@ -1,0 +1,542 @@
+//! Die Panels. Feste Maße in logischen Pixeln; gezeichnet wird von Hand, damit die
+//! Bedienung überall gleich aussieht.
+
+use egui::text::{FontData, FontDefinitions};
+use egui::{
+    Align2, Area, Color32, Context, CornerRadius, FontFamily, FontId, Frame, Margin, Order, Painter, Pos2, Rect,
+    Response, Sense, Shadow, Stroke, StrokeKind, Ui, Vec2, pos2, vec2,
+};
+
+use super::format::{decimal, radius, years};
+use super::icons::{self, Icon};
+use super::{Menu, Request, State, id};
+use crate::game::{Action, Hud, JUMPS, RADIUS, SPEEDS, STRENGTH};
+use crate::tools::TOOLS;
+
+/// Abstand der Panels zum Fensterrand und voneinander.
+const EDGE: f32 = 14.0;
+const GAP: f32 = 8.0;
+const PAD: f32 = 12.0;
+/// Inhalt der linken Karten.
+const WIDTH: f32 = 258.0;
+const TIME_HEIGHT: f32 = 84.0;
+const TOOLS_HEIGHT: f32 = 128.0;
+const TOOL: Vec2 = vec2(38.0, 44.0);
+const TOOL_GAP: f32 = 6.0;
+const BAR_HEIGHT: f32 = 28.0;
+const MENU_WIDTH: f32 = 226.0;
+const ROW: f32 = 32.0;
+
+const TEXT: Color32 = Color32::from_rgb(236, 242, 247);
+const DIM: Color32 = Color32::from_rgb(152, 166, 180);
+const ACCENT: Color32 = Color32::from_rgb(199, 237, 255);
+const WARM: Color32 = Color32::from_rgb(255, 206, 130);
+const ALARM: Color32 = Color32::from_rgb(255, 150, 130);
+/// Vormultipliziert: (13, 18, 25) mit 86 % Deckkraft.
+const GLASS: Color32 = Color32::from_rgba_premultiplied(11, 15, 21, 219);
+const RIM: Color32 = Color32::from_rgba_premultiplied(26, 26, 26, 26);
+const HOVER: Color32 = Color32::from_rgba_premultiplied(22, 22, 22, 22);
+const TRACK: Color32 = Color32::from_rgba_premultiplied(40, 40, 40, 40);
+/// Gewählt: (140, 204, 255) mit 24 %.
+const CHOSEN: Color32 = Color32::from_rgba_premultiplied(34, 49, 61, 61);
+
+fn strong() -> FontFamily {
+    FontFamily::Name("stark".into())
+}
+
+fn plain(size: f32) -> FontId {
+    FontId::new(size, FontFamily::Proportional)
+}
+
+fn bold(size: f32) -> FontId {
+    FontId::new(size, strong())
+}
+
+/// Schrift und Aussehen der Teile, die egui selbst zeichnet (Hinweise an Knöpfen).
+pub fn style(ctx: &Context) {
+    let mut fonts = FontDefinitions::empty();
+    let medium: &[u8] = include_bytes!("../../assets/Inter-Medium.otf");
+    let semi: &[u8] = include_bytes!("../../assets/Inter-SemiBold.otf");
+    for (name, data) in [("Inter Medium", medium), ("Inter SemiBold", semi)] {
+        fonts.font_data.insert(name.into(), FontData::from_static(data).into());
+    }
+    for family in [FontFamily::Proportional, FontFamily::Monospace] {
+        fonts.families.insert(family, vec!["Inter Medium".into()]);
+    }
+    fonts.families.insert(strong(), vec!["Inter SemiBold".into(), "Inter Medium".into()]);
+    ctx.set_fonts(fonts);
+    ctx.set_theme(egui::Theme::Dark);
+    ctx.all_styles_mut(|s| {
+        s.text_styles.values_mut().for_each(|f| *f = plain(12.5));
+        s.visuals.override_text_color = Some(TEXT);
+        s.visuals.window_fill = GLASS;
+        s.visuals.window_stroke = Stroke::new(1.0, RIM);
+        s.visuals.menu_corner_radius = CornerRadius::same(8);
+        s.visuals.popup_shadow = Shadow::NONE;
+        s.spacing.menu_margin = Margin::symmetric(9, 6);
+        s.interaction.tooltip_delay = 0.35;
+        s.interaction.selectable_labels = false;
+    });
+}
+
+/// Mitte des Knopfs für Werkzeug `k`, für Prüfungen von außen.
+#[cfg(any(test, target_os = "macos"))]
+pub fn tool_place(k: usize) -> Pos2 {
+    let top = EDGE + 2.0 * PAD + TIME_HEIGHT + GAP + PAD;
+    pos2(EDGE + PAD + k as f32 * (TOOL.x + TOOL_GAP), top) + 0.5 * TOOL
+}
+
+/// Mitte des Reglers für den Radius.
+#[cfg(any(test, target_os = "macos"))]
+pub fn radius_place() -> Pos2 {
+    let bottom = EDGE + 3.0 * PAD + TIME_HEIGHT + GAP + TOOLS_HEIGHT;
+    pos2(EDGE + PAD + 0.5 * (60.0 + WIDTH - 64.0), bottom - 24.0 - 11.0)
+}
+
+pub fn show(ctx: &Context, hud: &Hud, state: &mut State, hidden: bool, out: &mut Vec<Request>) {
+    if !hud.ready {
+        loading(ctx, hud);
+        return;
+    }
+    if !hidden {
+        time(ctx, hud, out);
+        tools(ctx, hud, state, out);
+        bar(ctx, state);
+        match state.menu {
+            Some(Menu::Jump) => jump_menu(ctx, hud, state, out),
+            Some(Menu::World) => world_menu(ctx, hud, state, out),
+            Some(Menu::Camera) => camera_menu(ctx, hud, state, out),
+            None => {}
+        }
+        if state.help {
+            help(ctx, state);
+        }
+    }
+    messages(ctx, hud, state, hidden, out);
+    if state.leaving {
+        leave(ctx, state, out);
+    }
+}
+
+// --- Bausteine -------------------------------------------------------------------------
+
+/// Glaskarte fester Größe, an einer Ecke verankert. `content` malt in das Rechteck.
+fn card(ctx: &Context, name: &str, anchor: Align2, offset: Vec2, size: Vec2, content: impl FnOnce(&mut Ui, Rect)) {
+    let order = if name.starts_with("menü") { Order::Foreground } else { Order::Middle };
+    Area::new(id(name)).order(order).anchor(anchor, offset).show(ctx, |ui| {
+        glass().show(ui, |ui| {
+            let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+            content(ui, rect);
+        });
+    });
+}
+
+fn glass() -> Frame {
+    let shadow = Shadow { offset: [0, 3], blur: 14, spread: 0, color: Color32::from_black_alpha(70) };
+    Frame::new().fill(GLASS).stroke(Stroke::new(1.0, RIM)).corner_radius(12).inner_margin(PAD - 1.0).shadow(shadow)
+}
+
+fn text(p: &Painter, at: Pos2, align: Align2, what: impl ToString, font: FontId, color: Color32) -> Rect {
+    p.text(at, align, what, font, color)
+}
+
+/// Fläche eines Knopfs, hell unter dem Zeiger, `chosen` = gewählt.
+fn plate(ui: &Ui, rect: Rect, r: &Response, chosen: bool) {
+    let p = ui.painter();
+    if chosen {
+        p.rect(rect, 7, CHOSEN, Stroke::new(1.25, ACCENT.gamma_multiply(0.75)), StrokeKind::Inside);
+    } else if r.hovered() && r.enabled() {
+        p.rect_filled(rect, 7, if r.is_pointer_button_down_on() { TRACK } else { HOVER });
+    }
+}
+
+fn press(ui: &Ui, rect: Rect, name: &str, enabled: bool) -> Response {
+    ui.interact(rect, id(name), if enabled { Sense::click() } else { Sense::hover() })
+}
+
+/// Zeile eines Menüs: links der Name, rechts die Taste.
+fn row(ui: &Ui, rect: Rect, name: &str, key: &str, enabled: bool, chosen: bool) -> bool {
+    let r = press(ui, rect, name, enabled);
+    if enabled {
+        plate(ui, rect, &r, chosen);
+    }
+    let color = if enabled { TEXT } else { DIM.gamma_multiply(0.6) };
+    text(ui.painter(), rect.left_center() + vec2(10.0, 0.0), Align2::LEFT_CENTER, name, plain(13.0), color);
+    text(ui.painter(), rect.right_center() - vec2(10.0, 0.0), Align2::RIGHT_CENTER, key, plain(11.5), DIM);
+    r.clicked()
+}
+
+/// Regler über `t` von 0 bis 1; liefert den neuen Wert, solange er gefasst ist.
+fn slider(ui: &Ui, rect: Rect, name: &str, t: f32, value: &str) -> Option<f32> {
+    let p = ui.painter();
+    text(p, rect.left_center(), Align2::LEFT_CENTER, name, plain(12.5), DIM);
+    text(p, rect.right_center(), Align2::RIGHT_CENTER, value, bold(13.0), TEXT);
+    let track = Rect::from_x_y_ranges(rect.left() + 60.0..=rect.right() - 64.0, rect.center().y..=rect.center().y);
+    let r = ui.interact(track.expand2(vec2(9.0, 0.5 * rect.height())), id(name), Sense::click_and_drag());
+    let grabbed = r.is_pointer_button_down_on();
+    let moved = r.interact_pointer_pos().filter(|_| grabbed);
+    let t = moved.map_or(t, |at| ((at.x - track.left()) / track.width()).clamp(0.0, 1.0));
+    let knob = pos2(track.left() + t * track.width(), track.center().y);
+    let bar = |from: f32, to: f32| Rect::from_min_max(pos2(from, knob.y - 2.0), pos2(to, knob.y + 2.0));
+    p.rect_filled(bar(track.left(), track.right()), 2, TRACK);
+    p.rect_filled(bar(track.left(), knob.x), 2, ACCENT.gamma_multiply(0.75));
+    p.circle_filled(knob, if grabbed || r.hovered() { 7.5 } else { 6.5 }, if grabbed { ACCENT } else { TEXT });
+    moved.map(|_| t)
+}
+
+// --- Links: Zeit und Werkzeuge ---------------------------------------------------------
+
+fn time(ctx: &Context, hud: &Hud, out: &mut Vec<Request>) {
+    card(ctx, "zeit", Align2::LEFT_TOP, vec2(EDGE, EDGE), vec2(WIDTH, TIME_HEIGHT), |ui, rect| {
+        let p = ui.painter().clone();
+        let (state, color) = match (&hud.jump, hud.running, hud.settling) {
+            (Some(_), _, _) => ("Zeitsprung", ACCENT),
+            (_, true, _) => ("Zeitraffer", ACCENT),
+            (_, _, true) => ("läuft aus", WARM),
+            _ => ("angehalten", WARM),
+        };
+        let caption = text(&p, rect.min, Align2::LEFT_TOP, "Jahr", plain(12.0), DIM);
+        let dot = caption.right_center() + vec2(10.0, 0.5);
+        p.circle_filled(dot, 3.0, color);
+        text(&p, dot + vec2(8.0, -0.5), Align2::LEFT_CENTER, state, plain(12.0), color);
+        text(&p, rect.min + vec2(-1.0, 14.0), Align2::LEFT_TOP, years(hud.year), bold(27.0), TEXT);
+
+        let knob = Rect::from_min_size(rect.right_top() + vec2(-46.0, 0.0), vec2(46.0, 46.0));
+        let r = press(ui, knob, "lauf", hud.change.is_none());
+        let fill = if hud.running { CHOSEN } else { ACCENT };
+        p.circle_filled(knob.center(), 22.0, if r.hovered() { fill.gamma_multiply(0.85) } else { fill });
+        let (icon, color) =
+            if hud.running { (Icon::Pause, ACCENT) } else { (Icon::Play, Color32::from_rgb(14, 22, 30)) };
+        icons::draw(&p, knob.shrink(12.0), icon, color);
+        if r.clicked() {
+            out.push(Request::Act(Action::Run(!hud.running)));
+        }
+        r.on_hover_text(if hud.running { "Anhalten (Leertaste)" } else { "Zeitraffer starten (Leertaste)" });
+
+        let each = (WIDTH - 2.0 * TOOL_GAP) / SPEEDS.len() as f32;
+        for (k, speed) in SPEEDS.iter().enumerate() {
+            let at = rect.left_bottom() + vec2(k as f32 * (each + TOOL_GAP), -BAR_HEIGHT);
+            let place = Rect::from_min_size(at, vec2(each, BAR_HEIGHT));
+            let r = press(ui, place, &format!("tempo {speed}"), true);
+            let chosen = k == hud.speed;
+            plate(ui, place, &r, chosen);
+            let color = if chosen { ACCENT } else { DIM };
+            text(&p, place.center(), Align2::CENTER_CENTER, format!("{speed} J./s"), plain(12.5), color);
+            if r.clicked() {
+                out.push(Request::Act(Action::Speed(k)));
+            }
+            r.on_hover_text(format!("{speed} Jahre je Sekunde (, langsamer · . schneller)"));
+        }
+    });
+}
+
+/// Regler ↔ Radius: unten fein, denn dort zählt jeder Schritt.
+fn radius_at(t: f32) -> f32 {
+    let r = RADIUS.start() + (RADIUS.end() - RADIUS.start()) * t * t;
+    if r < 2.95 { (r * 10.0).round() / 10.0 } else { r.round() }
+}
+
+fn radius_t(r: f32) -> f32 {
+    ((r - RADIUS.start()) / (RADIUS.end() - RADIUS.start())).max(0.0).sqrt()
+}
+
+fn tools(ctx: &Context, hud: &Hud, state: &mut State, out: &mut Vec<Request>) {
+    let offset = vec2(EDGE, EDGE + TIME_HEIGHT + 2.0 * PAD + GAP);
+    card(ctx, "werkzeuge", Align2::LEFT_TOP, offset, vec2(WIDTH, TOOLS_HEIGHT), |ui, rect| {
+        let p = ui.painter().clone();
+        for (k, spec) in TOOLS.iter().enumerate() {
+            let place = Rect::from_min_size(rect.min + vec2(k as f32 * (TOOL.x + TOOL_GAP), 0.0), TOOL);
+            let r = press(ui, place, spec.name, true);
+            // Shift zeigt gleich das Werkzeug, das jetzt wirkt.
+            let chosen = k == hud.effective;
+            plate(ui, place, &r, chosen);
+            let color = if chosen { ACCENT } else { TEXT.gamma_multiply(0.82) };
+            icons::draw(
+                &p,
+                Rect::from_center_size(place.center_top() + vec2(0.0, 17.0), Vec2::splat(22.0)),
+                Icon::Tool(spec.tool),
+                color,
+            );
+            let key = place.center_bottom() - vec2(0.0, 7.5);
+            text(&p, key, Align2::CENTER_CENTER, k + 1, plain(9.5), if chosen { ACCENT } else { DIM });
+            if r.clicked() {
+                out.push(Request::Act(Action::Tool(k)));
+            }
+            r.on_hover_ui(|ui| {
+                ui.set_max_width(230.0);
+                ui.label(egui::RichText::new(format!("{} ({})", spec.name, k + 1)).font(bold(12.5)));
+                ui.label(egui::RichText::new(spec.about).color(DIM));
+            });
+        }
+        let spec = &TOOLS[hud.effective];
+        let line = rect.top() + TOOL.y + 16.0;
+        text(&p, pos2(rect.left(), line), Align2::LEFT_CENTER, spec.name, bold(14.0), TEXT);
+        let hint = match spec.shift {
+            Some(_) if hud.effective != hud.tool => "Shift gedrückt".into(),
+            Some(other) => format!("Shift: {}", TOOLS[other].name),
+            None => String::new(),
+        };
+        text(&p, pos2(rect.right(), line), Align2::RIGHT_CENTER, hint, plain(11.5), DIM);
+
+        let slot = |k: f32| {
+            let y = rect.bottom() - 24.0 * k;
+            Rect::from_min_max(pos2(rect.left(), y - 22.0), pos2(rect.right(), y))
+        };
+        let shown = match hud.capped {
+            // Die Spitzhacke schlägt schmaler, als der Regler sagt.
+            Some(real) => format!("max. {}", decimal(real, 1)),
+            None => radius(hud.radius),
+        };
+        if let Some(t) = slider(ui, slot(1.0), "Radius", radius_t(hud.radius), &shown) {
+            state.sizing = true;
+            if radius_at(t) != hud.radius {
+                out.push(Request::Act(Action::Radius(radius_at(t))));
+            }
+        }
+        let (low, high) = (*STRENGTH.start(), *STRENGTH.end());
+        let t = (hud.strength - low) / (high - low);
+        if let Some(t) = slider(ui, slot(0.0), "Stärke", t, &decimal(hud.strength, 2)) {
+            let strength = ((low + t * (high - low)) * 20.0).round() / 20.0;
+            if strength != hud.strength {
+                out.push(Request::Act(Action::Strength(strength)));
+            }
+        }
+    });
+}
+
+// --- Rechts: Menüs ---------------------------------------------------------------------
+
+fn bar(ctx: &Context, state: &mut State) {
+    let entries = [
+        ("Zeitsprung", Some(Menu::Jump)),
+        ("Welt", Some(Menu::World)),
+        ("Kamera", Some(Menu::Camera)),
+        ("Hilfe", None),
+    ];
+    let widths =
+        entries.map(|(name, _)| ctx.fonts_mut(|f| f.layout_no_wrap(name.into(), plain(13.0), TEXT).size().x) + 22.0);
+    let width = widths.iter().sum::<f32>() + 4.0 * (entries.len() - 1) as f32;
+    let area = Area::new(id("leiste")).order(Order::Middle).anchor(Align2::RIGHT_TOP, vec2(-EDGE, EDGE));
+    area.show(ctx, |ui| {
+        glass().inner_margin(5.0).show(ui, |ui| {
+            let (rect, _) = ui.allocate_exact_size(vec2(width, BAR_HEIGHT), Sense::hover());
+            let mut x = rect.left();
+            for ((name, menu), width) in entries.into_iter().zip(widths) {
+                let place = Rect::from_min_size(pos2(x, rect.top()), vec2(width, BAR_HEIGHT));
+                x += width + 4.0;
+                let r = press(ui, place, name, true);
+                let open = if menu.is_some() { state.menu == menu } else { state.help };
+                plate(ui, place, &r, open);
+                let color = if open { ACCENT } else { TEXT };
+                text(ui.painter(), place.center(), Align2::CENTER_CENTER, name, plain(13.0), color);
+                if r.clicked() {
+                    match menu {
+                        Some(_) => (state.menu, state.help) = (menu.filter(|_| !open), false),
+                        None => (state.menu, state.help) = (None, !open),
+                    }
+                }
+            }
+        });
+    });
+}
+
+/// Aufgeklapptes Menü mit `rows` Zeilen; `head` und `foot` stehen darüber und darunter.
+fn menu(
+    ctx: &Context,
+    name: &str,
+    head: &str,
+    foot: &str,
+    rows: usize,
+    content: impl FnOnce(&Ui, &dyn Fn(usize) -> Rect),
+) {
+    let note = ctx.fonts_mut(|f| f.layout(foot.into(), plain(11.5), DIM, MENU_WIDTH - 20.0));
+    let below = if foot.is_empty() { 0.0 } else { note.size().y + 12.0 };
+    let size = vec2(MENU_WIDTH, 26.0 + rows as f32 * ROW + below);
+    let offset = vec2(-EDGE, EDGE + BAR_HEIGHT + 10.0 + GAP);
+    card(ctx, name, Align2::RIGHT_TOP, offset, size, |ui, rect| {
+        text(ui.painter(), rect.min + vec2(10.0, 2.0), Align2::LEFT_TOP, head, plain(11.5), DIM);
+        content(ui, &|k| Rect::from_min_size(rect.min + vec2(0.0, 24.0 + k as f32 * ROW), vec2(MENU_WIDTH, ROW - 2.0)));
+        ui.painter().galley(rect.left_bottom() + vec2(10.0, -note.size().y - 1.0), note, DIM);
+    });
+}
+
+fn jump_menu(ctx: &Context, hud: &Hud, state: &mut State, out: &mut Vec<Request>) {
+    let free = hud.jump.is_none() && hud.change.is_none();
+    let foot = "So schnell der Rechner kann. Esc bricht ab, was bis dahin geschah, bleibt.";
+    menu(ctx, "menü sprung", "Die Insel altern lassen", foot, JUMPS.len(), |ui, place| {
+        for (k, jump) in JUMPS.iter().enumerate() {
+            if row(ui, place(k), &format!("+{} Jahre", years(*jump)), "", free, false) {
+                out.push(Request::Act(Action::Jump(*jump)));
+                state.menu = None;
+            }
+        }
+    });
+}
+
+fn world_menu(ctx: &Context, hud: &Hud, state: &mut State, out: &mut Vec<Request>) {
+    let head = hud.seed.map_or("Geladener Spielstand".into(), |s| format!("Insel {s}"));
+    let free = hud.jump.is_none() && hud.change.is_none();
+    let foot = "Es gibt einen Spielstand; Speichern ersetzt ihn.";
+    menu(ctx, "menü welt", &head, foot, 4, |ui, place| {
+        let entries =
+            [("Speichern", "F5", Action::Save), ("Laden", "F9", Action::Load), ("Neue Insel", "", Action::NewIsland)];
+        for (k, (name, key, action)) in entries.into_iter().enumerate() {
+            if row(ui, place(k), name, key, free, false) {
+                out.push(Request::Act(action));
+                state.menu = None;
+            }
+        }
+        if row(ui, place(3), "Spiel beenden", "Esc", true, false) {
+            (state.menu, state.leaving) = (None, true);
+        }
+    });
+}
+
+fn camera_menu(ctx: &Context, hud: &Hud, state: &mut State, out: &mut Vec<Request>) {
+    let foot = if hud.flying { "W A S D fliegen, Q E tiefer und höher, Shift schnell." } else { "" };
+    menu(ctx, "menü kamera", "Ansichten", foot, 4, |ui, place| {
+        for (k, name) in ["Diorama", "Tal", "Nah"].into_iter().enumerate() {
+            if row(ui, place(k), name, &format!("F{}", k + 1), true, false) {
+                out.push(Request::Act(Action::View(k)));
+                state.menu = None;
+            }
+        }
+        if row(ui, place(3), "Freier Flug", "F", true, hud.flying) {
+            out.push(Request::Act(Action::Fly));
+        }
+    });
+}
+
+const KEYS: [(&str, &str); 15] = [
+    ("Linke Maustaste", "formen"),
+    ("Shift", "Anheben wird Absenken"),
+    ("1 bis 6", "Werkzeug"),
+    ("[  ]  Alt+Mausrad", "Radius"),
+    ("Leertaste", "Zeitraffer an, aus"),
+    (",  .", "langsamer, schneller"),
+    ("Rechte Maustaste", "drehen und neigen"),
+    ("Mausrad  +  −", "Abstand"),
+    ("W A S D", "bewegen"),
+    ("F1  F2  F3", "Diorama, Tal, Nah"),
+    ("F", "freier Flug (Q E Höhe)"),
+    ("F5  F9", "speichern, laden"),
+    ("Tab", "Oberfläche aus, ein"),
+    ("H", "diese Hilfe"),
+    ("Esc", "zurück, abbrechen, beenden"),
+];
+
+fn help(ctx: &Context, state: &mut State) {
+    let size = vec2(330.0, 30.0 + KEYS.len() as f32 * 21.0 + 22.0);
+    let offset = vec2(-EDGE, EDGE + BAR_HEIGHT + 10.0 + GAP);
+    card(ctx, "hilfe", Align2::RIGHT_TOP, offset, size, |ui, rect| {
+        let p = ui.painter().clone();
+        text(&p, rect.min, Align2::LEFT_TOP, "Bedienung", bold(14.0), TEXT);
+        let close = Rect::from_min_size(rect.right_top() + vec2(-24.0, -4.0), Vec2::splat(24.0));
+        let r = press(ui, close, "hilfe zu", true);
+        plate(ui, close, &r, false);
+        text(&p, close.center(), Align2::CENTER_CENTER, "×", plain(17.0), DIM);
+        state.help = !r.clicked();
+        for (k, (key, what)) in KEYS.iter().enumerate() {
+            let y = rect.top() + 38.0 + k as f32 * 21.0;
+            text(&p, pos2(rect.left(), y), Align2::LEFT_CENTER, key, plain(12.5), ACCENT);
+            text(&p, pos2(rect.left() + 142.0, y), Align2::LEFT_CENTER, what, plain(12.5), TEXT);
+        }
+        let ms = format!("{} ms je Bild", decimal(state.frame_ms, 1));
+        text(&p, rect.left_bottom(), Align2::LEFT_BOTTOM, ms, plain(11.0), DIM);
+    });
+}
+
+// --- Unten: Meldungen ------------------------------------------------------------------
+
+/// Text in einer flachen Karte unten in der Mitte, `rise` über dem Rand. Fängt keine Maus.
+fn banner(ctx: &Context, name: &str, rise: f32, what: &str, color: Color32) {
+    let galley = ctx.fonts_mut(|f| f.layout(what.into(), plain(13.0), color, 520.0));
+    let area = Area::new(id(name)).order(Order::Middle).interactable(false);
+    area.anchor(Align2::CENTER_BOTTOM, vec2(0.0, -rise)).show(ctx, |ui| {
+        glass().inner_margin(Margin::symmetric(14, 8)).show(ui, |ui| {
+            let (rect, _) = ui.allocate_exact_size(galley.size(), Sense::hover());
+            ui.painter().galley(rect.min, galley, color);
+        });
+    });
+}
+
+fn messages(ctx: &Context, hud: &Hud, state: &State, hidden: bool, out: &mut Vec<Request>) {
+    let mut rise = EDGE;
+    if let Some(jump) = hud.jump {
+        card(ctx, "sprung", Align2::CENTER_BOTTOM, vec2(0.0, -rise), vec2(390.0, 28.0), |ui, rect| {
+            let p = ui.painter().clone();
+            let what = format!("+{} Jahre", years(jump.years));
+            text(&p, rect.left_center(), Align2::LEFT_CENTER, what, bold(13.0), TEXT);
+            let y = rect.center().y;
+            let (from, to) = (rect.left() + 118.0, rect.right() - 142.0);
+            let bar = |to: f32| Rect::from_min_max(pos2(from, y - 2.5), pos2(to, y + 2.5));
+            p.rect_filled(bar(to), 2, TRACK);
+            p.rect_filled(bar(from + jump.share * (to - from)), 2, ACCENT);
+            let percent = format!("{:.0} %", jump.share * 100.0);
+            text(&p, pos2(to + 44.0, y), Align2::RIGHT_CENTER, percent, plain(12.5), DIM);
+            let stop = Rect::from_min_max(pos2(rect.right() - 90.0, rect.top()), rect.max);
+            let r = press(ui, stop, "Abbrechen", !jump.ending);
+            let (what, color) = if jump.ending { ("bricht ab …", DIM) } else { ("Abbrechen", TEXT) };
+            p.rect_filled(stop, 7, if r.hovered() && !jump.ending { TRACK } else { HOVER });
+            text(&p, stop.center(), Align2::CENTER_CENTER, what, plain(12.5), color);
+            if r.clicked() {
+                out.push(Request::Act(Action::CancelJump));
+            }
+        });
+        rise += 28.0 + 2.0 * PAD + GAP;
+    }
+    if let Some(what) = hud.change {
+        banner(ctx, "tausch", rise, &format!("{what} …"), ACCENT);
+        rise += 33.0 + GAP;
+    }
+    if let Some(e) = &hud.failed {
+        banner(ctx, "ausfall", rise, &format!("Es entsteht kein neuer Stand mehr: {e}"), ALARM);
+    } else if let Some(n) = hud.notice.as_ref().filter(|n| n.error || !hidden) {
+        banner(ctx, "meldung", rise, &n.text, if n.error { ALARM } else { TEXT });
+    } else if !state.used && !hidden && hud.change.is_none() && hud.jump.is_none() {
+        let hint = "Links formen · rechts drehen · Leertaste Zeitraffer · H Hilfe";
+        banner(ctx, "hinweis", rise, hint, DIM);
+    }
+}
+
+fn loading(ctx: &Context, hud: &Hud) {
+    let p = ctx.layer_painter(egui::LayerId::background());
+    let at = ctx.content_rect().center() + vec2(0.0, 56.0);
+    match &hud.failed {
+        None => _ = text(&p, at, Align2::CENTER_TOP, "Die Insel entsteht …", plain(14.0), DIM),
+        Some(e) => {
+            let galley = p.layout(format!("Fehler: {e}\n\nEsc beendet das Spiel."), plain(14.0), ALARM, 560.0);
+            p.galley(at - vec2(0.5 * galley.size().x, 0.0), galley, ALARM);
+        }
+    }
+}
+
+fn leave(ctx: &Context, state: &mut State, out: &mut Vec<Request>) {
+    let frame = glass().inner_margin(18.0);
+    egui::Modal::new(id("beenden")).frame(frame).backdrop_color(Color32::from_black_alpha(90)).show(ctx, |ui| {
+        let (rect, _) = ui.allocate_exact_size(vec2(330.0, 104.0), Sense::hover());
+        let p = ui.painter().clone();
+        text(&p, rect.min, Align2::LEFT_TOP, "Spiel beenden?", bold(17.0), TEXT);
+        let what = "Was seit dem letzten Speichern geschah, geht sonst verloren.";
+        let galley = p.layout(what.into(), plain(13.0), DIM, rect.width());
+        p.galley(rect.min + vec2(0.0, 28.0), galley, DIM);
+        let mut x = rect.right();
+        let buttons = [("Speichern und beenden", 164.0, true), ("Beenden", 78.0, false), ("Zurück", 72.0, false)];
+        for (k, (name, width, main)) in buttons.into_iter().enumerate() {
+            let place = Rect::from_min_max(pos2(x - width, rect.bottom() - 32.0), pos2(x, rect.bottom()));
+            x -= width + GAP;
+            let r = press(ui, place, name, true);
+            let (fill, ink) = if main { (ACCENT, Color32::from_rgb(14, 22, 30)) } else { (HOVER, TEXT) };
+            p.rect_filled(
+                place,
+                7,
+                if r.hovered() { fill.gamma_multiply(if main { 0.85 } else { 1.8 }) } else { fill },
+            );
+            text(&p, place.center(), Align2::CENTER_CENTER, name, plain(13.0), ink);
+            if r.clicked() {
+                state.leaving = false;
+                out.extend([Some(Request::SaveAndQuit), Some(Request::Quit), None][k]);
+            }
+        }
+    });
+}

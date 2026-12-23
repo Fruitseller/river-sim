@@ -5,7 +5,8 @@
 //! - Eine aufgezeichnete Folge (Ordner mit Exporten derselben Welt): Der Zeitraffer
 //!   spielt die Stände nach ihrem Jahr ab und hält beim letzten.
 //!
-//! Der Pinsel wirkt wie `Terrain.sculpt` und liegt auf allen Ständen.
+//! Der Pinsel wirkt wie `BrushTool.swift` (ohne Gestein, Eis und Tektonik) und liegt auf allen
+//! Ständen. Neue Insel, Speichern und Laden kann nur die echte Simulation.
 
 use std::path::Path;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
@@ -30,6 +31,9 @@ const MAX_YEARS: f64 = 240.0;
 const STROKE_REFRESH: f64 = 0.15;
 /// Höhenänderung je Pinseleinsatz der Stärke 1 (`Terrain.sculpt`).
 const SCULPT: f32 = 0.006;
+/// Stück eines Zeitsprungs (Jahre) und die vorgetäuschte Rechenzeit dafür.
+const CHUNK: f64 = 2000.0;
+const CHUNK_TIME: Duration = Duration::from_millis(100);
 /// Vorgetäuschter Zeitraffer: Jahre bis zur vollen Hebung, ihr größter Anteil.
 const SWELL_YEARS: f64 = 1000.0;
 const SWELL: f32 = 0.35;
@@ -132,24 +136,36 @@ impl World {
         out.send(self.full(Trigger::Settled)).ok()?;
         let (mut rate, mut pending) = (0.0, 0.0);
         let (mut stroke, mut touched, mut wanted) = (false, false, false);
-        let (mut last, mut tick) = (Instant::now(), Instant::now());
+        let mut jump: Option<f64> = None;
+        let (mut last, mut tick, mut refresh) = (Instant::now(), Instant::now(), Instant::now());
         loop {
-            let running = rate > 0.0 && !stroke;
-            let wait = if running || touched { Duration::from_millis(5) } else { Duration::from_secs(3600) };
+            let running = rate > 0.0;
+            let busy = running || touched || (jump.is_some() && !stroke);
+            let wait = if busy { Duration::from_millis(5) } else { Duration::from_secs(3600) };
             let mut next = commands.recv_timeout(wait);
             // Erst alle wartenden Befehle, dann höchstens ein Schritt.
             while let Ok(command) = next {
                 match command {
                     Command::Rate(r) => rate = r,
                     Command::StrokeBegin => stroke = true,
-                    Command::Dab(d) => touched |= self.dab(&d),
+                    Command::Dab(d) => touched |= stroke && self.dab(&d),
                     Command::StrokeEnd => {
-                        stroke = false;
-                        touched = false;
+                        (stroke, touched) = (false, false);
                         out.send(self.changed(Trigger::Settled)).ok()?;
                     }
                     Command::RequestFull => wanted = true,
-                    other => out.send(Packet::Error(format!("kann die Attrappe nicht: {other:?}"))).ok()?,
+                    Command::Jump(years) => jump = jump.or(Some(years)),
+                    Command::CancelJump if jump.take().is_some() => {
+                        if std::mem::take(&mut touched) {
+                            out.send(self.changed(Trigger::Stroke)).ok()?;
+                        }
+                        out.send(self.changed(Trigger::Settled)).ok()?;
+                    }
+                    Command::CancelJump => {}
+                    Command::Generate { .. } | Command::Load(_) | Command::Save(_) => {
+                        let e = "Die Attrappe hat nur ihre eine Welt: keine neue Insel, kein Spielstand";
+                        out.send(Packet::Error(e.into())).ok()?;
+                    }
                 }
                 next = commands.try_recv().map_err(|_| RecvTimeoutError::Timeout);
             }
@@ -161,15 +177,24 @@ impl World {
                 pending += rate * (now - last).as_secs_f64();
             }
             last = now;
-            if touched && (now - tick).as_secs_f64() >= STROKE_REFRESH {
-                (tick, touched) = (now, false);
+            let leap = jump.filter(|_| !stroke);
+            let due = running && (now - tick).as_secs_f64() >= TICK;
+            // Hiebe gehen für sich hinaus, nie in einem Schritt oder einem vollen Paket.
+            let refreshed = (now - refresh).as_secs_f64() >= STROKE_REFRESH;
+            if touched && (leap.is_some() || due || wanted || refreshed) {
+                (refresh, touched) = (now, false);
                 out.send(self.changed(Trigger::Stroke)).ok()?;
-            } else if running && (now - tick).as_secs_f64() >= TICK {
+            }
+            if let Some(left) = leap {
+                std::thread::sleep(CHUNK_TIME);
+                self.advance(left.min(CHUNK));
+                jump = Some(left - CHUNK).filter(|l| *l > 0.0);
+                (pending, last) = (0.0, Instant::now());
+                let trigger = if jump.is_some() { Trigger::JumpChunk } else { Trigger::Settled };
+                out.send(self.changed(trigger)).ok()?;
+            } else if due {
                 tick = now;
-                self.stamp.year += f64::min(pending, MAX_YEARS);
-                if let [_, .., last] = &self.stands[..] {
-                    self.stamp.year = self.stamp.year.min(last.scene.manifest.world.year);
-                }
+                self.advance(f64::min(pending, MAX_YEARS));
                 pending = 0.0;
                 out.send(self.changed(Trigger::Timelapse)).ok()?;
             }
@@ -179,24 +204,50 @@ impl World {
         }
     }
 
-    /// Wirkt der Einsatz? Kern (1 − d²)² wie `Terrain.forEachBrushCell`.
+    fn advance(&mut self, years: f64) {
+        self.stamp.year += years;
+        if let [_, .., last] = &self.stands[..] {
+            self.stamp.year = self.stamp.year.min(last.scene.manifest.world.year);
+        }
+    }
+
+    /// Wirkt der Einsatz? Kern (1 − d²)² wie `Terrain.forEachBrushCell`, Formeln wie dort.
     fn dab(&mut self, d: &Dab) -> bool {
-        let sign = match d.tool {
-            Tool::Raise => 1.0,
-            Tool::Lower => -1.0,
-            _ => return false,
-        };
         let w = &self.stands[0].scene.manifest.world;
+        let n = w.n;
         let r = d.radius / w.cell;
+        let r = if d.tool == Tool::Pickaxe { r.min(3.0) } else { r };
         let (gx, gz) = ((d.x - w.grid_origin[0]) / w.cell, (d.z - w.grid_origin[1]) / w.cell);
         if !(gx.is_finite() && gz.is_finite() && d.strength.is_finite() && r > 0.0) {
             return false;
         }
-        let range = |c: f32| (c - r).ceil().max(0.0) as usize..((c + r).floor() + 1.0).clamp(0.0, w.n as f32) as usize;
+        let relative = matches!(d.tool, Tool::Smooth | Tool::Flatten);
+        let h = if relative { self.now().0 } else { Vec::new() };
+        let mean = |i: usize, j: usize| {
+            let near = |c: usize| c.saturating_sub(1)..=(c + 1).min(n - 1);
+            let (sum, count) = near(j)
+                .flat_map(|y| near(i).map(move |x| (x, y)))
+                .fold((0.0, 0.0), |s, (x, y)| (s.0 + h[y * n + x], s.1 + 1.0));
+            sum / count
+        };
+        let range = |c: f32| (c - r).ceil().max(0.0) as usize..((c + r).floor() + 1.0).clamp(0.0, n as f32) as usize;
         for j in range(gz) {
             for i in range(gx) {
-                let q = ((i as f32 - gx).powi(2) + (j as f32 - gz).powi(2)) / (r * r);
-                self.edit[j * w.n + i] += sign * SCULPT * d.strength * (1.0 - q).max(0.0).powi(2);
+                let (k, x, z) = (j * n + i, i as f32, j as f32);
+                let q = ((x - gx).powi(2) + (z - gz).powi(2)) / (r * r);
+                let weight = (1.0 - q).max(0.0).powi(2);
+                self.edit[k] += match d.tool {
+                    Tool::Raise => SCULPT * d.strength * weight,
+                    Tool::Lower => -SCULPT * d.strength * weight,
+                    Tool::Smooth => (mean(i, j) - h[k]) * (0.30 * d.strength).clamp(0.0, 1.0) * weight,
+                    Tool::Flatten => (d.target - h[k]) * (0.18 * d.strength).clamp(0.0, 1.0) * weight,
+                    // Statt des Rauschens der Welt drei schräge Wellen.
+                    Tool::Roughen => {
+                        let wave = (x * 0.9 + z * 0.4).sin() + (z * 1.1 - x * 0.5).sin() + ((x + z) * 0.31).sin();
+                        wave / 3.0 * 0.005 * d.strength * weight
+                    }
+                    Tool::Pickaxe => -0.02 * d.strength * weight * weight,
+                };
             }
         }
         true
@@ -313,18 +364,86 @@ mod tests {
         assert_eq!(w.now().0[0], 0.9);
     }
 
+    /// Wie die Simulation: Die Zeit läuft im Strich weiter, der Strich wirkt dabei. Ein Paket trägt
+    /// entweder Hiebe oder Jahre.
     #[test]
-    fn the_timelapse_pauses_during_a_stroke() {
+    fn the_timelapse_flows_through_a_stroke() {
         let (mut m, dir) = mock("takt");
-        next(&mut m);
+        let Packet::Full { scene, .. } = next(&mut m) else { panic!("erst der volle Stand") };
+        let w = &scene.manifest.world;
+        // Meeresboden hebt der Zeitraffer der Attrappe nicht.
+        let h = scene.buffer("heights").unwrap().f32s().unwrap();
+        let k = h.iter().position(|h| *h < w.sea_level).unwrap();
+        let (x, z) = (w.grid_origin[0] + (k % w.n) as f32 * w.cell, w.grid_origin[1] + (k / w.n) as f32 * w.cell);
         m.send(Command::Rate(60.0));
         let Packet::Fast { stamp, trigger: Trigger::Timelapse, .. } = next(&mut m) else { panic!("Takt") };
         assert!(stamp.year > 0.0 && stamp.year < 60.0, "{}", stamp.year);
         m.send(Command::StrokeBegin);
-        std::thread::sleep(Duration::from_millis(50));
-        while m.try_recv().is_some() {}
-        std::thread::sleep(Duration::from_millis(600));
-        assert!(m.try_recv().is_none(), "Schritt während des Strichs");
+        let end = Instant::now() + Duration::from_millis(900);
+        let (mut ticks, mut strokes, mut before) = (0, 0, (stamp.year, h[k]));
+        while Instant::now() < end {
+            m.send(Command::Dab(Dab { tool: Tool::Raise, x, z, radius: 5.0, strength: 0.01, target: 0.0 }));
+            std::thread::sleep(Duration::from_millis(10));
+            while let Some(p) = m.try_recv() {
+                let Packet::Fast { stamp, trigger, heights, .. } = p else { panic!("niemand bat darum") };
+                let now = (stamp.year, heights[k]);
+                let painted = trigger == Trigger::Stroke;
+                assert!(
+                    if painted { now.0 == before.0 } else { now.1 == before.1 },
+                    "{trigger:?}: {before:?} → {now:?}"
+                );
+                (ticks, strokes, before) = (ticks + !painted as u32, strokes + painted as u32, now);
+            }
+        }
+        assert!(ticks >= 2 && strokes >= 4, "{ticks} Schritte und {strokes} Nachzüge im Strich");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// Jedes Werkzeug tut, was sein Name sagt.
+    #[test]
+    fn every_tool_shapes_the_ground() {
+        let dir = std::env::temp_dir().join(format!("riversim-werkzeuge-{}", std::process::id()));
+        scene::synth::write(&dir, 64).unwrap();
+        let scenes = load(&dir).unwrap();
+        std::fs::remove_dir_all(dir).unwrap();
+        let mut w = World::new(scenes).unwrap();
+        // Ein Buckel über dem Meer, neben der Mitte.
+        let peak = 32 * 64 + 32;
+        w.stands[0].heights.fill(0.5);
+        w.stands[0].heights[peak] = 0.6;
+        let cell = w.stands[0].scene.manifest.world.cell;
+        let origin = w.stands[0].scene.manifest.world.grid_origin;
+        let mut after = |tool: Tool| {
+            w.edit.fill(0.0);
+            let (x, z) = (origin[0] + 32.0 * cell, origin[1] + 32.0 * cell);
+            assert!(w.dab(&Dab { tool, x, z, radius: 6.0 * cell, strength: 1.0, target: 0.4 }));
+            w.now().0
+        };
+        assert!((after(Tool::Raise)[peak] - 0.606).abs() < 1e-5);
+        assert!((after(Tool::Lower)[peak] - 0.594).abs() < 1e-5);
+        let smooth = after(Tool::Smooth);
+        assert!(smooth[peak] < 0.6 && smooth[peak + 1] > 0.5);
+        let flat = after(Tool::Flatten);
+        assert!((flat[peak] - 0.564).abs() < 1e-5 && flat[peak + 2] < 0.5);
+        let rough = after(Tool::Roughen);
+        let shares: Vec<f32> = (1..5).map(|k| rough[peak + k] - 0.5).collect();
+        assert!(shares.windows(2).any(|s| s[0] * s[1] < 0.0) || shares[0] != shares[1]);
+        let notch = after(Tool::Pickaxe);
+        assert!((notch[peak] - 0.58).abs() < 1e-5 && notch[peak + 3] == 0.5);
+    }
+
+    #[test]
+    fn a_jump_ends_where_it_should() {
+        let (mut m, dir) = mock("sprung");
+        next(&mut m);
+        m.send(Command::Jump(5000.0));
+        let mut seen = Vec::new();
+        while seen.last().is_none_or(|(t, _)| *t != Trigger::Settled) {
+            let Packet::Fast { stamp, trigger, .. } = next(&mut m) else { panic!("Stück") };
+            seen.push((trigger, stamp.year));
+        }
+        let years: Vec<f64> = seen.iter().map(|s| s.1 - seen[0].1 + 2000.0).collect();
+        assert_eq!(years, [2000.0, 4000.0, 5000.0]);
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

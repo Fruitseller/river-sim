@@ -1,6 +1,7 @@
 //! Das Spiel ohne Fenster: gezeigter Stand, Kamera, Werkzeug, Zeitraffer. `frame`
 //! zeichnet ein Bild und wartet dabei nie auf Simulation oder Feldarbeit.
 
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -9,18 +10,27 @@ use renderer::orbit::Ground;
 use renderer::pace::Pace;
 use renderer::timer::GpuTimer;
 use renderer::{Gpu, Renderer};
-use sim::{Command, Dab, Packet, Stamp, Tool, Trigger, WorldSource};
+use sim::{Command, Packet, Stamp, Trigger, WorldSource};
 
-use crate::brush::Brush;
+use crate::brush::{Brush, Preview};
 use crate::camera::{Drive, GameCamera, PRESETS};
 use crate::clock::Clock;
 use crate::journal::Journal;
 use crate::takeover::{Built, Log, Worker};
+use crate::tools::{self, Setting, TOOLS};
 
 /// Jahre je Sekunde (`Main.gd` SPEEDS).
-const SPEEDS: [f64; 3] = [10.0, 30.0, 60.0];
+pub const SPEEDS: [f64; 3] = [10.0, 30.0, 60.0];
+/// Zeitsprünge in Jahren (`Main.gd` JUMPS).
+pub const JUMPS: [f64; 4] = [100.0, 1_000.0, 10_000.0, 100_000.0];
 /// Kleinster Radius rund vier Sim-Zellen, anders als in Godot (3).
-const RADIUS: std::ops::RangeInclusive<f32> = 0.6..=30.0;
+pub const RADIUS: std::ops::RangeInclusive<f32> = 0.6..=30.0;
+pub const STRENGTH: std::ops::RangeInclusive<f32> = 0.25..=3.0;
+/// So lange nach der letzten Bewegung der Maus zeigt der laufende Zeitraffer den Pinsel noch.
+const AIMING: Duration = Duration::from_secs(2);
+/// So lange steht eine Meldung im Bild, ein Fehler länger.
+const NOTICE: Duration = Duration::from_secs(4);
+const NOTICE_ERROR: Duration = Duration::from_secs(12);
 /// So lange nach einem Strich wartet das volle Detail auf den nächsten.
 const STROKE_PAUSE: Duration = Duration::from_millis(250);
 /// So viele überholte Stände darf das Spiel hintereinander verwerfen. Wer pausenlos malt,
@@ -58,6 +68,89 @@ struct Pending {
 struct LastStroke {
     ended: Instant,
     state: Option<u64>,
+}
+
+/// Alles, was Tasten und Oberfläche am Spiel ändern.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Action {
+    /// Platz in [`TOOLS`].
+    Tool(usize),
+    Radius(f32),
+    Strength(f32),
+    Run(bool),
+    /// Platz in [`SPEEDS`].
+    Speed(usize),
+    /// Jahre.
+    Jump(f64),
+    CancelJump,
+    NewIsland,
+    Save,
+    Load,
+    /// Ansicht F1–F3 (0–2).
+    View(usize),
+    Fly,
+}
+
+/// Meldung für den Menschen.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Notice {
+    pub text: String,
+    pub error: bool,
+}
+
+/// Laufender Zeitsprung.
+struct Jump {
+    from: f64,
+    years: f64,
+    cancelled: bool,
+}
+
+/// Die Welt wird gerade ausgetauscht.
+#[derive(Clone, Copy, PartialEq)]
+enum Change {
+    /// Neue Insel mit diesem Seed.
+    Island(u32),
+    /// Spielstand; lief davor der Zeitraffer?
+    Load { running: bool },
+}
+
+/// Laufender Zeitsprung in der Anzeige.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Leap {
+    pub years: f64,
+    /// Gerechneter Anteil.
+    pub share: f32,
+    /// Abgebrochen; das laufende Stück rechnet noch zu Ende.
+    pub ending: bool,
+}
+
+/// Was die Oberfläche zeigt.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Hud {
+    /// Ist eine Welt da?
+    pub ready: bool,
+    pub year: f64,
+    pub running: bool,
+    /// Angehalten oder übersprungen, das Bild holt die Simulation noch ein.
+    pub settling: bool,
+    pub speed: usize,
+    /// Gewähltes Werkzeug, und das wirksame, solange Shift gedrückt ist.
+    pub tool: usize,
+    pub effective: usize,
+    pub radius: f32,
+    /// Wirksamer Radius, wenn das Werkzeug ihn deckelt.
+    pub capped: Option<f32>,
+    pub strength: f32,
+    pub stroking: bool,
+    pub flying: bool,
+    pub jump: Option<Leap>,
+    /// „Neue Insel entsteht" oder „Spielstand lädt".
+    pub change: Option<&'static str>,
+    /// Seed der gezeigten Insel, `None` = Spielstand.
+    pub seed: Option<u32>,
+    pub notice: Option<Notice>,
+    /// Damit endet das Spiel: keine Welt, kein neuer Stand mehr.
+    pub failed: Option<String>,
 }
 
 /// Was gerade zu sehen ist.
@@ -133,8 +226,7 @@ pub struct Game {
     requested: bool,
     /// Wann der nächste Stand bestellt wurde.
     ordered: Instant,
-    /// Letzte Meldung der Simulation, steht einige Sekunden im Titel.
-    notice: Option<(String, Instant)>,
+    notice: Option<(Notice, Instant)>,
     /// Weltstände, deren Bau scheiterte: in Folge, und in der ganzen Sitzung.
     failed_builds: u32,
     faults: u32,
@@ -150,18 +242,35 @@ pub struct Game {
 
     /// Mauszeiger (Pixel), `None` außerhalb des Fensters.
     pub cursor: Option<Vec2>,
+    /// Der Zeiger liegt auf der Oberfläche: Dort gibt es keinen Pinsel, und ein Strich setzt aus.
+    pub covered: bool,
+    /// Letzte Bewegung der Maus oder Wahl am Pinsel.
+    pub moved: Instant,
+    /// Jemand zieht am Regler für den Radius: Der Pinsel zeigt sich in der Bildmitte.
+    pub sizing: bool,
     /// Pinselrand zeichnen (aus für Clips).
     pub show_rim: bool,
     /// Statt des Mauszeigers: dieser Ort der Welt (Abläufe ohne Menschen).
     pub aim: Option<Vec2>,
-    /// Shift: Anheben wird Absenken.
+    /// Shift: Anheben wird Absenken und umgekehrt.
     pub invert: bool,
-    stroke: bool,
+    stroke: Option<tools::Stroke>,
     /// Letzter Strich, bis er zu sehen ist.
     waiting: Option<Pending>,
+    tool: usize,
     radius: f32,
+    strength: f32,
     speed: usize,
     running: bool,
+    jump: Option<Jump>,
+    change: Option<Change>,
+    /// Seed der Sitzung; daraus folgt die nächste Insel. Laden ändert ihn nicht.
+    seed: u32,
+    /// Ist die gezeigte Welt ein Spielstand?
+    from_file: bool,
+    saves: PathBuf,
+    /// Ausgang des letzten Speicherns, `None` = noch keiner.
+    pub saved: Option<bool>,
     /// Wann und in welchem gezeigten Jahr angehalten wurde, bis das Bild ruht.
     paused: Option<(Instant, f64)>,
     /// Blick des letzten Bilds, und seit wann (s) er steht.
@@ -215,14 +324,25 @@ impl Game {
             scale,
             time: 0.0,
             cursor: None,
+            covered: false,
+            moved: Instant::now(),
+            sizing: false,
             show_rim: true,
             aim: None,
             invert: false,
-            stroke: false,
+            stroke: None,
             waiting: None,
+            tool: tools::RAISE,
             radius: 10.0,
+            strength: 1.0,
             speed: 1,
             running: false,
+            jump: None,
+            change: None,
+            seed: 0,
+            from_file: false,
+            saves: crate::saves::file(),
+            saved: None,
             paused: None,
             view: (glam::Mat4::ZERO, 0.0),
             sim_rate: 0.0,
@@ -240,6 +360,11 @@ impl Game {
         }
     }
 
+    /// Womit die Sitzung beginnt: Seed der ersten Insel, `from_file` = stattdessen ein Spielstand.
+    pub fn begin_with(&mut self, seed: u32, from_file: bool) {
+        (self.seed, self.from_file) = (seed, from_file);
+    }
+
     pub fn gpu(&self) -> &Gpu {
         &self.gpu
     }
@@ -248,6 +373,7 @@ impl Game {
         self.shown.is_some()
     }
 
+    #[cfg(target_os = "macos")]
     pub fn size(&self) -> [u32; 2] {
         self.size
     }
@@ -261,16 +387,140 @@ impl Game {
         self.log.takeovers()
     }
 
-    pub fn radius(&self) -> f32 {
-        self.radius
+    /// Wirksames Werkzeug (Platz in [`TOOLS`]).
+    pub fn effective(&self) -> usize {
+        tools::effective(self.tool, self.invert)
     }
 
-    pub fn speed(&self) -> f64 {
-        SPEEDS[self.speed]
+    pub fn hud(&self) -> Hud {
+        let spec = &TOOLS[self.effective()];
+        let real = spec.radius(self.radius, self.cell());
+        let fresh = |n: &&(Notice, Instant)| n.1.elapsed() < if n.0.error { NOTICE_ERROR } else { NOTICE };
+        let progress = |j: &Jump| {
+            let done = (self.latest.map_or(j.from, |l| l.year) - j.from) / j.years;
+            Leap { years: j.years, share: done.clamp(0.0, 1.0) as f32, ending: j.cancelled }
+        };
+        Hud {
+            ready: self.shown.is_some(),
+            year: self.shown_year(),
+            running: self.running,
+            settling: !self.running && self.jump.is_none() && self.rolling(),
+            speed: self.speed,
+            tool: self.tool,
+            effective: self.effective(),
+            radius: self.radius,
+            capped: (real < self.radius).then_some(real),
+            strength: self.strength,
+            stroking: self.stroke.is_some(),
+            flying: self.camera.flying(),
+            jump: self.jump.as_ref().map(progress),
+            change: self.change.map(|c| match c {
+                Change::Island(_) => "Neue Insel entsteht",
+                Change::Load { .. } => "Spielstand lädt",
+            }),
+            seed: (!self.from_file).then_some(self.seed),
+            notice: self.notice.as_ref().filter(fresh).map(|n| n.0.clone()),
+            failed: self.failed.clone(),
+        }
     }
 
-    pub fn running(&self) -> bool {
-        self.running
+    pub fn act(&mut self, action: Action) {
+        match action {
+            Action::Tool(k) => (self.tool, self.moved) = (k.min(TOOLS.len() - 1), Instant::now()),
+            Action::Radius(r) => {
+                self.set_radius(r);
+                self.moved = Instant::now();
+            }
+            Action::Strength(s) => self.strength = s.clamp(*STRENGTH.start(), *STRENGTH.end()),
+            Action::Run(on) => self.set_running(on),
+            Action::Speed(k) => {
+                self.speed = k.min(SPEEDS.len() - 1);
+                self.feed();
+            }
+            Action::Jump(years) => self.jump(years),
+            Action::CancelJump => {
+                if let Some(j) = &mut self.jump {
+                    j.cancelled = true;
+                    self.source.send(Command::CancelJump);
+                }
+            }
+            Action::NewIsland => self.new_island(),
+            Action::Save => self.save(),
+            Action::Load => self.load(),
+            Action::View(k) => self.preset(k, false),
+            Action::Fly => self.toggle_fly(),
+        }
+    }
+
+    fn tell(&mut self, text: impl Into<String>, error: bool) {
+        let text = text.into();
+        self.journal.write(&format!("{} {text}", if error { "FEHLER" } else { "MELDUNG" }));
+        self.notice = Some((Notice { text, error }, Instant::now()));
+    }
+
+    /// Läuft etwas, neben dem die Welt nicht getauscht, gespeichert oder übersprungen werden kann?
+    fn engaged(&mut self) -> bool {
+        let what = match (&self.jump, &self.change) {
+            (Some(_), _) => "Der Zeitsprung läuft noch",
+            (_, Some(Change::Island(_))) => "Die neue Insel entsteht noch",
+            (_, Some(_)) => "Der Spielstand lädt noch",
+            _ => return self.shown.is_none(),
+        };
+        self.tell(what, false);
+        true
+    }
+
+    fn jump(&mut self, years: f64) {
+        if let (false, Some(l)) = (self.engaged(), self.latest) {
+            self.end_stroke();
+            self.jump = Some(Jump { from: l.year, years, cancelled: false });
+            self.source.send(Command::Jump(years));
+        }
+    }
+
+    fn new_island(&mut self) {
+        // Ein Zeitsprung endet mit seiner Welt.
+        if self.jump.is_none() && self.engaged() {
+            return;
+        }
+        self.end_stroke();
+        let seed = sim::next_seed(self.seed);
+        (self.jump, self.change) = (None, Some(Change::Island(seed)));
+        self.source.send(Command::Generate { seed });
+    }
+
+    fn save(&mut self) {
+        self.saved = Some(false);
+        if self.engaged() {
+            return;
+        }
+        match crate::saves::prepare(&self.saves) {
+            Ok(()) => {
+                self.saved = None;
+                self.source.send(Command::Save(self.saves.clone()));
+            }
+            Err(e) => self.tell(e, true),
+        }
+    }
+
+    fn load(&mut self) {
+        if self.engaged() {
+            return;
+        }
+        if !self.saves.is_file() {
+            self.tell("Noch kein Spielstand. Erst speichern (F5)", false);
+            return;
+        }
+        self.end_stroke();
+        // Die geladene Welt steht. Scheitert das Laden, läuft die alte weiter.
+        self.change = Some(Change::Load { running: self.running });
+        self.set_running(false);
+        self.source.send(Command::Load(self.saves.clone()));
+    }
+
+    /// Sim-Zelle in Welteinheiten.
+    fn cell(&self) -> f32 {
+        self.shown.as_ref().map_or(1.0, |s| s.renderer.scene().manifest.world.cell)
     }
 
     /// Gezeigtes Jahr, im Zeitraffer hinter der Simulation.
@@ -307,7 +557,8 @@ impl Game {
 
     /// Zeigt das Bild den neuesten Stand, und rechnet niemand mehr?
     pub fn settled(&self) -> bool {
-        !self.stroke && self.shown.as_ref().is_some_and(|s| s.clock.settled()) && !self.behind()
+        let calm = self.stroke.is_none() && self.jump.is_none() && self.change.is_none();
+        calm && self.shown.as_ref().is_some_and(|s| s.clock.settled()) && !self.behind()
     }
 
     /// So viele Weltstände sind in der Sitzung ausgefallen; eine Prüfung ist damit rot.
@@ -372,7 +623,7 @@ impl Game {
 
     /// Wird gerade gepinselt?
     pub fn stroking(&self) -> bool {
-        self.stroke
+        self.stroke.is_some()
     }
 
     /// Himmel, Land oder Wasser je Ausgabe-Pixel des letzten Bilds (`tick.rs`). Wartet auf die GPU.
@@ -439,8 +690,9 @@ impl Game {
     }
 
     pub fn begin_stroke(&mut self) {
-        if self.shown.is_some() && !self.stroke {
-            self.stroke = true;
+        // Hiebe auf eine Welt, die gerade getauscht wird, verfallen.
+        if self.shown.is_some() && self.change.is_none() && self.stroke.is_none() {
+            self.stroke = Some(tools::Stroke::new());
             self.waiting.get_or_insert(Pending { begun: Instant::now(), ended: None, height: false, state: None });
             self.source.send(Command::StrokeBegin);
             // Auch ein Klick, der kürzer als ein Bild ist, wirkt.
@@ -449,7 +701,7 @@ impl Game {
     }
 
     pub fn end_stroke(&mut self) {
-        if std::mem::take(&mut self.stroke) {
+        if self.stroke.take().is_some() {
             self.source.send(Command::StrokeEnd);
             self.last_stroke = Some(LastStroke { ended: Instant::now(), state: None });
             if let Some(w) = &mut self.waiting {
@@ -459,18 +711,50 @@ impl Game {
     }
 
     fn dab(&mut self, dt: f32) {
-        let Some(p) = self.pointer() else { return };
-        let tool = if self.invert { Tool::Lower } else { Tool::Raise };
-        let strength = dt.min(0.05) * 60.0;
-        self.source.send(Command::Dab(Dab { tool, x: p.x, z: p.z, radius: self.radius, strength, target: 0.0 }));
+        let (at, below, cell) = (self.pointer(), self.height_below(), self.cell());
+        let set = Setting { tool: self.effective(), radius: self.radius, strength: self.strength };
+        let Some(stroke) = &mut self.stroke else { return };
+        let Some(p) = at else { return stroke.lift() };
+        stroke.touched = stroke.touched.or(below);
+        for dab in stroke.dabs(set, Vec2::new(p.x, p.z), cell, dt) {
+            self.source.send(Command::Dab(dab));
+        }
     }
 
-    /// Punkt der gezeigten Fläche unter dem Mauszeiger.
+    /// Höhe unter dem Zeiger in der Simulation (Sim-Einheiten) und im Bild (Welt-Y), `None` =
+    /// kein Gelände. Für die Simulation zählt ihr neuester Stand, nicht der gezeigte: Sie ist im
+    /// Zeitraffer voraus, und „Einebnen" auf die ältere Höhe risse dort ein Loch, wo sich das
+    /// Land inzwischen gehoben hat.
+    fn height_below(&self) -> Option<(f32, f32)> {
+        let (p, s) = (self.pointer()?, self.shown.as_ref()?);
+        let w = &s.renderer.scene().manifest.world;
+        let at = (Vec2::new(p.x, p.z) - Vec2::from(w.grid_origin)) / w.cell;
+        Some((tools::sample(s.clock.last(), w.n, at), p.y))
+    }
+
+    /// Zeigt das Bild den Pinsel? Im Zeitraffer nur, solange jemand zielt oder malt.
+    fn aiming(&self) -> bool {
+        let still = !self.running && self.jump.is_none();
+        self.change.is_none() && (self.stroke.is_some() || still || self.moved.elapsed() < AIMING)
+    }
+
+    /// Hält ein Strich den nächsten Weltstand zurück? In der Pause ja, dort hat ihn der Strich
+    /// schon überholt. Läuft die Zeit, fehlte dem Bild sonst nach langem Malen der Nachschub.
+    fn held(&self) -> bool {
+        self.stroke.is_some() && !self.rolling()
+    }
+
+    /// Punkt der gezeigten Fläche unter dem Mauszeiger, `None` auch über der Oberfläche.
     pub fn pointer(&self) -> Option<Vec3> {
         if let (Some(at), Some(s)) = (self.aim, &self.shown) {
             return Some(Vec3::new(at.x, s.ground.at(at), at.y));
         }
-        let (s, cursor) = (self.shown.as_ref()?, self.cursor?);
+        self.point_at(self.cursor.filter(|_| !self.covered)?)
+    }
+
+    /// Punkt der gezeigten Fläche an diesem Ort des Bilds (Pixel).
+    fn point_at(&self, cursor: Vec2) -> Option<Vec3> {
+        let s = self.shown.as_ref()?;
         let camera = self.camera.camera(&s.ground);
         let ray = camera.ray(cursor.into(), self.size);
         let world = &s.renderer.scene().manifest.world;
@@ -478,27 +762,6 @@ impl Game {
         // Neben dem Gitter liegt nur Meer.
         let edge = world.world_size * 0.5;
         (p.x.abs() <= edge && p.z.abs() <= edge).then_some(p)
-    }
-
-    pub fn title(&self, frame_ms: f32) -> String {
-        let Some(s) = &self.shown else {
-            return match &self.failed {
-                Some(e) => format!("RiverSim | Fehler: {e}"),
-                None => "RiverSim | Welt entsteht …".into(),
-            };
-        };
-        if let Some((text, _)) = self.notice.as_ref().filter(|n| n.1.elapsed().as_secs() < 8) {
-            return format!("RiverSim | Fehler: {text}");
-        }
-        let speed = SPEEDS[self.speed];
-        let state = match (self.running, self.rolling()) {
-            (true, _) => format!("{speed} J./s"),
-            (_, true) => format!("Pause, läuft aus ({speed} J./s)"),
-            _ => format!("Pause ({speed} J./s)"),
-        };
-        let behind = if !self.rolling() && self.behind() { " | neuer Stand entsteht" } else { "" };
-        let (year, radius) = (s.clock.now(), self.radius);
-        format!("RiverSim | Jahr {year:.0} | {state}{behind} | Pinsel {radius:.1} | {frame_ms:.1} ms")
     }
 
     /// Das Fenster ist verdeckt, es gibt kein Bild.
@@ -518,9 +781,10 @@ impl Game {
         self.feed();
         self.write_log();
         let dt = gap.as_secs_f32().min(MAX_DT);
-        if self.stroke {
+        if self.stroke.is_some() {
             self.dab(gap.as_secs_f32());
         }
+        let aiming = self.aiming();
         let Some(s) = &mut self.shown else {
             self.time += dt;
             self.brush.loading(&self.gpu, view, self.size, self.scale, self.time);
@@ -537,9 +801,10 @@ impl Game {
         self.late = late;
         self.camera.step(self.drive, &s.ground, dt);
         let camera = self.camera.camera(&s.ground);
-        // Wie Godot: im Zeitraffer nur während des Strichs.
-        let show = self.stroke || !self.running;
-        let pointer = if show { self.pointer() } else { None };
+        let middle = Vec2::new(self.size[0] as f32, self.size[1] as f32) * 0.5;
+        let sized = if self.sizing { self.point_at(middle) } else { None };
+        let pointer = sized.or(if aiming { self.pointer() } else { None });
+        let held = self.held();
         let s = self.shown.as_mut().expect("eben geprüft");
 
         // Scharf ist der Pinsel, sonst die Bildmitte; geglättet wie in Atmosphere.gd.
@@ -568,7 +833,7 @@ impl Game {
         }
         let s = self.shown.as_mut().expect("eben geprüft");
         // Scheibe, Nachzug des Lichts und Relief-Fenster teilen sich die Zeit eines Bilds.
-        let sliced = self.ready.is_some() && !self.prepared && !self.stroke;
+        let sliced = self.ready.is_some() && !self.prepared && !held;
         let lighting = self.since_swap <= light_frames(s.renderer.switches.get("light_budget"));
         s.renderer.field_ms = if sliced || lighting { CATCH_UP_MS } else { f32::INFINITY };
         let started = Instant::now();
@@ -594,7 +859,15 @@ impl Game {
             self.journal.gpu(times);
         }
         if let Some(p) = pointer.filter(|_| self.show_rim) {
-            self.brush.draw(&self.gpu, view, &camera, self.size, self.scale, &s.ground, p, self.radius);
+            let cell = s.renderer.scene().manifest.world.cell;
+            let tool = tools::effective(self.tool, self.invert);
+            let look = Preview {
+                tool,
+                center: p,
+                radius: TOOLS[tool].radius(self.radius, cell),
+                level: self.stroke.as_ref().and_then(|s| s.touched).map_or(p.y, |t| t.1),
+            };
+            self.brush.draw(&self.gpu, view, &camera, self.size, self.scale, &s.ground, &look);
         }
         self.since_swap = self.since_swap.saturating_add(1);
         self.advance_next(&camera);
@@ -625,6 +898,9 @@ impl Game {
                         }
                         let shape = heights.clone();
                         s.clock.push(stamp.year, heights);
+                        if self.jump.is_some() && stamp.year > s.clock.now() {
+                            s.clock.leap();
+                        }
                         // Solange die Anzeigezeit läuft, liegt das Wasser der Simulation in der Zukunft des
                         // Bilds: Gegen den gezeigten Stand gehalten, spränge es in der ganzen Welt voraus und
                         // läge auf Boden, den es noch nicht gibt. Den Strich trägt dann allein das Gelände,
@@ -634,6 +910,12 @@ impl Game {
                             water.show(&mut s.renderer, self.time);
                             self.water = Some(water);
                         }
+                    }
+                    // Fertig, abgebrochen, oder nur ein Strich zwischen zwei Stücken?
+                    let over = |j: &mut Jump| j.cancelled || stamp.year >= j.from + j.years - 1e-3;
+                    if trigger == Trigger::Settled && self.jump.take_if(over).is_some() {
+                        let year = crate::ui::format::years(stamp.year);
+                        self.tell(format!("Zeitsprung zu Ende: Jahr {year}"), false);
                     }
                     if let Some(w) = self.waiting.as_mut().filter(|w| !w.height && trigger != Trigger::Timelapse) {
                         w.height = true;
@@ -648,7 +930,8 @@ impl Game {
                     self.latest = Some(stamp);
                     self.requested = false;
                     if self.shown.as_ref().is_some_and(|s| s.stamp.world != stamp.world) {
-                        self.last_stroke = None;
+                        // Ein Strich und ein Sprung enden mit ihrer Welt.
+                        (self.last_stroke, self.stroke, self.waiting, self.jump) = (None, None, None, None);
                     }
                     self.building += 1;
                     let same = self.shown.as_ref().filter(|s| s.stamp.world == stamp.world);
@@ -660,12 +943,22 @@ impl Game {
                     let carry = same.map(|s| s.renderer.carry());
                     self.worker.build(stamp, scene, self.size, carry);
                 }
-                Packet::Saved { path, .. } => eprintln!("gespeichert: {}", path.display()),
+                Packet::Saved { path, bytes } => {
+                    eprintln!("gespeichert: {}", path.display());
+                    self.saved = Some(true);
+                    let year = crate::ui::format::years(self.latest.map_or(0.0, |l| l.year));
+                    self.tell(format!("Gespeichert: Jahr {year}, {} MB", bytes.div_ceil(1 << 20)), false);
+                }
                 // Die Welt läuft weiter; nur ohne jedes Bild ist es das Ende.
                 Packet::Error(e) if self.shown.is_some() => {
                     eprintln!("Fehler: {e}");
-                    self.journal.write(&format!("FEHLER {e}"));
-                    self.notice = Some((e, Instant::now()));
+                    self.saved.get_or_insert(false);
+                    // Ein Schritt, der scheitert, beendet in der Simulation auch den Sprung.
+                    self.jump = None;
+                    if let Some(Change::Load { running: true }) = self.change.take() {
+                        self.set_running(true);
+                    }
+                    self.tell(e, true);
                 }
                 Packet::Error(e) => self.fail(e),
             }
@@ -688,8 +981,7 @@ impl Game {
                     self.failed_builds += 1;
                     self.faults += 1;
                     eprintln!("Fehler: {e:#}");
-                    self.journal.write(&format!("FEHLER {e:#}"));
-                    self.notice = Some((format!("{e:#}"), Instant::now()));
+                    self.tell(format!("{e:#}"), true);
                 }
                 Err(e) => {
                     self.fail(format!("{e:#}"));
@@ -705,7 +997,8 @@ impl Game {
         if let Some(b) = self.ready.take_if(other) {
             self.install(b);
         }
-        let resting = !self.stroke && self.last_stroke.is_none_or(|l| l.ended.elapsed() >= STROKE_PAUSE);
+        let calm = self.last_stroke.is_none_or(|l| l.ended.elapsed() >= STROKE_PAUSE);
+        let resting = self.rolling() || (self.stroke.is_none() && calm);
         // Im Zeitraffer in gleichen Abständen, sonst sofort.
         let due = !self.running || self.shown.as_ref().is_none_or(|s| s.clock.due(SPEEDS[self.speed]));
         if self.behind() && due && resting && !self.busy() && self.failed.is_none() {
@@ -718,11 +1011,10 @@ impl Game {
     }
 
     /// Nach dem Bild: eine Scheibe des nächsten Stands, und ist er fertig, der Tausch.
-    /// Während der Pinsel gehalten wird, zeigt `V` die Form; was jetzt entsteht, hat der
-    /// Strich schon überholt.
+    /// Während der Pinsel die Welt hält (`held`), zeigt `V` die Form.
     fn advance_next(&mut self, camera: &renderer::Camera) {
         let budget = self.shown.as_ref().map_or(0.0, |s| s.renderer.switches.get("light_budget"));
-        let work = !self.stroke && self.since_swap > light_frames(budget) && self.ready.is_some();
+        let work = !self.held() && self.since_swap > light_frames(budget) && self.ready.is_some();
         if let Some(p) = &mut self.pace {
             p.background(if work && !self.prepared { SLICE_MS as f64 } else { 0.0 });
         }
@@ -780,6 +1072,7 @@ impl Game {
         b.renderer.resize(&self.gpu, self.size);
         self.journal.event(format!("Weltstand {}.{} übernommen", b.stamp.world, b.stamp.state));
         let first = self.shown.is_none();
+        let other = self.shown.as_ref().is_some_and(|s| s.stamp.world != b.stamp.world);
         // Der Timer zieht um, seine Bildnummern laufen über die Übernahmen weiter.
         b.renderer.timer = match &mut self.shown {
             Some(old) => old.renderer.timer.take(),
@@ -822,6 +1115,19 @@ impl Game {
             w.show(&mut shown.renderer, self.time);
         }
         self.shown = Some(shown);
+        if other && let Some(change) = self.change.take() {
+            let year = crate::ui::format::years(self.shown_year());
+            match change {
+                Change::Island(seed) => {
+                    (self.seed, self.from_file) = (seed, false);
+                    self.tell(format!("Neue Insel {seed}"), false);
+                }
+                Change::Load { .. } => {
+                    self.from_file = true;
+                    self.tell(format!("Geladen: Jahr {year}, angehalten"), false);
+                }
+            }
+        }
         if first {
             self.water_sim = self.shown.as_ref().map_or(0.0, |s| s.renderer.switches.get("water_sim"));
             self.preset(0, true);
@@ -837,6 +1143,11 @@ impl Game {
 
     /// Zusammenfassung der Sitzung nach stderr und ins Protokoll.
     pub fn finish(&mut self) {
+        // Ein eben gedrücktes F5 schreibt noch zu Ende.
+        for e in self.source.quit() {
+            eprintln!("Fehler: {e}");
+            self.journal.write(&format!("FEHLER {e}"));
+        }
         let report = renderer::memory::report(&self.gpu.device);
         self.journal.write(&report);
         self.log.summary();
