@@ -114,7 +114,7 @@ fn bank_hardness(xz: vec2<f32>, y: f32, site: RockSite) -> f32 {
     return strata_hardness(strata_layer(y + 0.35 * (cloud(xz * 1.4 + 81.0, 1.4) - 0.5), site.bed), site.province);
 }
 
-// Werte aus `SimCore.MaterialRender`, gleich gehalten von `the_rock_rule_is_the_one_of_the_sim`.
+// Werte aus `SimCore.MaterialRender`, gleich gehalten von `scene/tests/rock_rule.rs`.
 const ROCK_SLOPE_LO: f32 = 1.50;
 const ROCK_SLOPE_HI: f32 = 2.60;
 const CONVEX_REF: f32 = 0.12;

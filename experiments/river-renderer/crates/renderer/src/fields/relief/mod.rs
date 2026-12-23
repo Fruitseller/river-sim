@@ -1176,32 +1176,6 @@ impl Top {
 
 #[cfg(test)]
 mod tests {
-    /// Unter einem Strich steht Fels nach derselben Regel an wie im nächsten Stand der Sim.
-    #[test]
-    fn the_rock_rule_is_the_one_of_the_sim() {
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-        let read = |p: &str| std::fs::read_to_string(root.join(p)).unwrap();
-        let swift = read("../../../../SimCore/Sources/SimCore/MaterialRender.swift");
-        let shader = read("../../shaders/fields/relief/fields.wgsl");
-        let value = |text: &str, start: &str| -> f32 {
-            let line =
-                text.lines().find_map(|l| l.trim().strip_prefix(start)).unwrap_or_else(|| panic!("{start} fehlt"));
-            line.trim_start_matches(": f32").trim_matches([' ', '=', ';']).parse().unwrap()
-        };
-        for (sim, here) in [
-            ("rockSlopeLo", "ROCK_SLOPE_LO"),
-            ("rockSlopeHi", "ROCK_SLOPE_HI"),
-            ("convexRef", "CONVEX_REF"),
-            ("convexSlopeShift", "CONVEX_SLOPE_SHIFT"),
-        ] {
-            assert_eq!(
-                value(&swift, &format!("public static let {sim}")),
-                value(&shader, &format!("const {here}")),
-                "{sim}"
-            );
-        }
-    }
-
     use super::*;
 
     /// Links Land, rechts ein Hang: Fels kostet, wo er steht, in jeder Auflösung gleich viel.
