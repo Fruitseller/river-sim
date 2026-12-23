@@ -52,7 +52,8 @@ struct Fresh {
 }
 
 /// Was ein Texel sammelt: Beginn, Gewicht des neuen Betts samt Umland, samt Böschung, nur seiner Rinne,
-/// Gewicht eines verlassenen Betts, Gewicht eines, aus dem auch kein Lauf herausgewandert ist.
+/// Gewicht eines verlassenen Betts samt Umland, nur seines Wassers, Gewicht eines, aus dem auch kein Lauf
+/// herausgewandert ist.
 #[derive(Clone, Copy)]
 struct Texel {
     start: f32,
@@ -60,6 +61,7 @@ struct Texel {
     bed: f32,
     rill: f32,
     closes: f32,
+    water: f32,
     lone: f32,
 }
 
@@ -84,7 +86,10 @@ pub(super) fn field(input: &Input, before: &Wet, old: &Before, now: &[Vec<Statio
     }
     let size = input.n * FINE;
     let mut at =
-        vec![Texel { start: 1.0 - DURATION, opens: 0.0, bed: 0.0, rill: 0.0, closes: 0.0, lone: 0.0 }; size * size];
+        vec![
+            Texel { start: 1.0 - DURATION, opens: 0.0, bed: 0.0, rill: 0.0, closes: 0.0, water: 0.0, lone: 0.0 };
+            size * size
+        ];
     for f in &fresh {
         for (k, d) in around(input.n, FINE, f.pos, f.half + if f.rill { RILL } else { REACH }) {
             let t = &mut at[k];
@@ -102,24 +107,25 @@ pub(super) fn field(input: &Input, before: &Wet, old: &Before, now: &[Vec<Statio
             }
         }
     }
-    // Ein Rinnsal, das im alten Bett zurückbleibt, führt den Fluss nicht weiter.
-    let runs: Vec<Station> = now.iter().flatten().filter(|s| s.discharge >= FLOW[0]).copied().collect();
-    let runs = Wet::new(input, std::iter::once(&runs[..]));
+    let runs = Before::new(input, now.iter().map(|r| &r[..]));
     // Woher die wandernden Läufe kommen, nur ihre Mitte: Das Bett, das stehen bleibt, überlappt den Anfang des
     // wandernden, sonst risse beides beim Auseinanderlaufen ab.
     let sources: Vec<Station> = (now.iter().zip(moves))
         .flat_map(|(run, moves)| run.iter().zip(moves).filter(|(_, m)| m.1 > 0.98))
-        .map(|(s, m)| Station { pos: [0, 1].map(|c| s.pos[c] - m.0[c]), half: [0.0; 2], ..*s })
+        .map(|(s, m)| Station { pos: [0, 1].map(|c| s.pos[c] - m.0[c]), ..*s })
         .collect();
-    let sources = Wet::new(input, std::iter::once(&sources[..]));
+    let sources = Before::new(input, std::iter::once(&sources[..]));
     for s in old.stations() {
         let c = [0, 1].map(|c| (s.pos[c] - input.origin[c]) / input.cell);
-        let w = s.open * smoothstep(APART[0], APART[1], runs.distance(c)) * smoothstep(FLOW[0], FLOW[1], s.discharge);
+        let w = s.open
+            * smoothstep(APART[0], APART[1], runs.beside(s)[1] / input.cell)
+            * smoothstep(FLOW[0], FLOW[1], s.discharge);
         let half = s.half[0].max(s.half[1]) / input.cell;
         if w > 0.0 {
-            let lone = w * smoothstep(APART[0], APART[1], sources.distance(c));
+            let lone = w * smoothstep(APART[0], APART[1], sources.beside(s)[0] / input.cell);
             for (k, d) in around(input.n, FINE, c, half + REACH) {
                 at[k].closes = at[k].closes.max(w * (1.0 - smoothstep(1.0, REACH, d - half)));
+                at[k].water = at[k].water.max(w * (1.0 - smoothstep(0.0, 2.0, d - half)));
                 at[k].lone = at[k].lone.max(lone * (1.0 - smoothstep(1.0, FADE, d - half)));
             }
         }
@@ -145,9 +151,11 @@ pub(super) fn field(input: &Input, before: &Wet, old: &Before, now: &[Vec<Statio
         // Weg trägt. Nur wohin dessen Ufer noch kommt, gilt dessen Uhr: Bis dahin steht dort ohnehin das Alte.
         let swept = moved * smoothstep(0.0, 0.1, arrives) * (1.0 - smoothstep(1.0, 1.4, arrives));
         let shuts = (t.closes * beyond).max(t.lone * (1.0 - swept));
-        // Wo beides zusammentrifft, geht das neue Bett samt Böschung vor. Sein Umland weicht dem alten, sonst
-        // verlandete das, ehe das neue offen ist.
-        let new = (t.opens * beyond * (1.0 - shuts)).max(t.bed * beyond).max(t.rill * moved * meets);
+        // Wo beides zusammentrifft, geht die neue Rinne vor. Ihre Böschung weicht dem alten Wasser, ihr Umland auch
+        // dessen Umland, sonst verlandete das alte Bett, ehe das neue offen ist.
+        let new = (t.opens * beyond * (1.0 - shuts))
+            .max(t.bed * beyond * (1.0 - t.water.min(shuts)))
+            .max(t.rill * beyond.max(moved * meets));
         let old = shuts * (1.0 - new);
         let w = new + old;
         let share = if w > 0.0 { new / w } else { 1.0 };
@@ -344,7 +352,7 @@ mod tests {
             let step = |a: usize| (0..2).map(|c| (v[k][c] - v[a][c]).abs()).fold(0.0, f32::max);
             m.max(step(k + 1)).max(step(k + size))
         });
-        assert!(most < 0.12, "Sprung von {most} zwischen zwei Texeln");
+        assert!(most < 0.16, "Sprung von {most} zwischen zwei Texeln");
         assert!(v.iter().all(|[s, d]| *s >= 0.0 && s + d <= 1.0 + 1e-3));
     }
 

@@ -38,7 +38,7 @@ const NEVER: f32 = 3.0;
 /// Versatz und Gewicht 0…1 eines Stützpunkts; ohne Gewicht gibt es im alten Stand keinen Lauf dazu.
 pub(super) type Move = ([f32; 2], f32);
 
-/// Die Läufe des vorigen Stands, nach Ort.
+/// Die Läufe eines Stands, nach Ort.
 pub(super) struct Before {
     origin: [f32; 2],
     side: i32,
@@ -63,6 +63,19 @@ impl Before {
 
     fn bin(&self, p: [f32; 2]) -> [i32; 2] {
         [0, 1].map(|c| (((p[c] - self.origin[c]) / FAR) as i32).clamp(0, self.side - 1))
+    }
+
+    /// Abstand (Welt) von `s` zum nächsten Lauf, der fast so breit ist wie er, bis `FAR`: zur Mitte und zum Wasser.
+    /// Ein Rinnsal, das in seinem Bett zurückbleibt, führt ihn nicht weiter.
+    pub fn beside(&self, s: &Station) -> [f32; 2] {
+        let [i, j] = self.bin(s.pos);
+        (j - 1..=j + 1)
+            .flat_map(|j| (i - 1..=i + 1).map(move |i| [i, j]))
+            .filter(|b| b.iter().all(|c| (0..self.side).contains(c)))
+            .flat_map(|[i, j]| &self.bins[(j * self.side + i) as usize])
+            .filter(|o| wide(o) > 0.7 * wide(s))
+            .map(|o| ((o.pos[0] - s.pos[0]).hypot(o.pos[1] - s.pos[1]), o.half[0].max(o.half[1])))
+            .fold([FAR; 2], |[mid, edge], (d, half)| [mid.min(d), edge.min((d - half).max(0.0))])
     }
 
     /// Nächster alter Stützpunkt derselben Richtung und ähnlicher Breite.
@@ -278,7 +291,7 @@ fn blur(field: &mut Vec<[f32; 5]>, size: usize, stride: usize) {
     };
     field.extend((0..from.len()).map(|k| {
         // Weit weg von jedem Lauf ist nichts zu tun.
-        if from[k] == [0.0; 5] && at(k, -2) == [0.0; 5] && at(k, 2) == [0.0; 5] {
+        if (-2..=2).all(|off| at(k, off) == [0.0; 5]) {
             return [0.0; 5];
         }
         [0, 1, 2, 3, 4]
@@ -348,6 +361,18 @@ mod tests {
             for (s, (d, w)) in new.iter().zip(moves) {
                 assert!(*w == 0.0 || d[0].hypot(d[1]) < 0.4, "{what}: bei {:?} um {d:?} mit {w}", s.pos);
             }
+        }
+    }
+
+    /// Auch ein einzelner Wert reicht nach beiden Seiten zwei Zellen weit, ohne Loch neben sich.
+    #[test]
+    fn the_blur_reaches_the_direct_neighbours() {
+        for (stride, step) in [(1, 1), (16, 16)] {
+            let mut field = vec![[0.0; 5]; 256];
+            field[8 * 16 + 8] = [16.0; 5];
+            blur(&mut field, 16, stride);
+            let along: Vec<f32> = (0..7).map(|k| field[8 * 16 + 8 + k * step - 3 * step][0]).collect();
+            assert_eq!(along, [0.0, 1.0, 4.0, 6.0, 4.0, 1.0, 0.0], "Schrittweite {stride}");
         }
     }
 
