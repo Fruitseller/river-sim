@@ -28,6 +28,37 @@ kurz davor. Die Godot-Bilder (Godot 4.7.2) entstanden am 21.12.2026 beim Szenen-
 zeigen das Spiel bis `8988ca3b`; die neue Wiese, die weicheren Schaumkronen und die
 Kantenglättung SMAA kamen in Godot erst danach dazu.
 
+### Zeitraffer ohne Takt
+
+Im Zeitraffer rechnet die Simulation voraus, und das Bild gleitet auf einer eigenen
+Anzeigezeit von Weltstand zu Weltstand. Im Bild der Übernahme ändert sich dabei nichts
+mehr auf einen Schlag. Die Kurven zeigen den Anteil der Landpixel, die sich von Bild zu
+Bild um mehr als 3 von 255 ändern, rot ist jede Übernahme; `release2` ist der Stand
+`v0.0.1-pre`, `k` der Stand `ed8d79aa`:
+
+![Geänderte Landpixel je Bild, Release gegen den neuen Stand](docs/bilder/zeitraffer-kurven.png)
+
+| Welt 1337, je 30 s | am Tausch, vorher | am Tausch, jetzt | zwischen den Ständen, jetzt |
+| --- | --- | --- | --- |
+| Tal (F2), 60 Jahre je Sekunde | 63,6 % | 3,7 % | 3,5 % |
+| Tal (F2), 30 Jahre je Sekunde | 61,5 % | 3,0 % | 2,8 % |
+| Nah (F3), 60 Jahre je Sekunde | 64,4 % | 3,8 % | 3,5 % |
+| Nah (F3), 30 Jahre je Sekunde | 60,5 % | 3,1 % | 2,8 % |
+| Tal (F2), 60 Jahre je Sekunde, mit Pinsel | 65 % | 4,3 % | 4,3 % |
+| Nah (F3), 60 Jahre je Sekunde, mit Pinsel | 66 % | 4,9 % | 4,5 % |
+
+Gemessen am 23.12.2026 mit `riversim --lapse 30 --rate <Jahre je Sekunde> --view <2|3>`
+(`--brush` für den Pinsel) und `scripts/tick.py`, ohne Fenster, allein auf dem Rechner.
+
+Pinsel im laufenden Zeitraffer: oben `v0.0.1-pre`, unten `ed8d79aa`, je der Strich, eine
+Sekunde später und die ersten zwei Übernahmen danach. Die neue Form bleibt zuerst glatter
+Sand, Fels und Bewuchs gleiten mit dem nächsten Weltstand hinein.
+
+![Hebestrich im Zeitraffer, Release oben, neuer Stand unten](docs/bilder/zeitraffer-pinsel.jpg)
+
+Land unter den Meeresspiegel senken, im laufenden Zeitraffer: links vor den Korrekturen
+dieser Runde, rechts danach. [Bildreihe](docs/bilder/zeitraffer-absenken.jpg).
+
 ## Bauen und testen
 
 ```sh
