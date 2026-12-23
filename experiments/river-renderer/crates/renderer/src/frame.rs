@@ -365,6 +365,8 @@ pub struct FrameCtx<'a> {
     pub queue: &'a wgpu::Queue,
     /// Uniforms dieses Bilds (Kamera auf der CPU).
     pub uniforms: &'a FrameUniforms,
+    /// `Lift::revision`: Ein anderer Wert heißt, der Boden hat sich bewegt.
+    pub lifted: u32,
     /// Hier melden Module, was nicht in jedem Bild geschieht (`trace.event`).
     pub trace: &'a crate::trace::Trace,
 }

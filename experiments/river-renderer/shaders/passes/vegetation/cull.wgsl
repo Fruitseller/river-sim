@@ -62,8 +62,9 @@ fn outside(center: vec3<f32>, radius: f32) -> bool {
 
 // Die Pflanze, wie sie jetzt dasteht: auf dem verschobenen Boden (common/lift.wgsl), grob, bis der neue Stand sie
 // setzt: Sie geht mit dem Boden mit und neigt sich mit ihm, Kraut und Körper folgen dem Hang.
-// Wo der Aushub unter den Wasserspiegel reicht oder eine Wand entstand, steht nichts. Die
-// Schattenkarte liegt wie alles Gebackene im Bezugsraum des Stands, dort verschwindet sie nur.
+// Wo der Aushub unter den Wasserspiegel reicht oder eine Wand entstand, steht nichts. In der
+// Schattenkarte steht sie genauso: Gefragt wird die von den gezeigten Flächen, sonst rückten
+// beim Tausch und unter einem Strich die Schatten neben ihre Bäume.
 fn placed(q: Plant) -> Plant {
     var p = q;
     p.extra &= ~PLANT_WAS_COVERED;
@@ -79,13 +80,11 @@ fn placed(q: Plant) -> Plant {
     let v = lift_at(q.pos.xz);
     // Nur Strich und Sim räumen: Den Rest eines Übergangs kennt der gesetzte Bestand schon.
     p.scale *= dug_scale(q.pos.y, lift_sim(q.pos.xz), water_level_at(q.pos.xz));
-    if (!own_view()) {
-        p.pos.y += v.x;
-        rise = v.x - v.y;
-        if ((q.extra & (PLANT_CLUMP | PLANT_GROUND)) != 0u) {
-            let lean = clamp((unpack_lean(q.extra) + v.zw) * 0.5, vec2<f32>(-1.0), vec2<f32>(1.0));
-            p.extra = (q.extra & 0xffff0000u) | (pack4x8snorm(vec4<f32>(lean, 0.0, 0.0)) & 0xffffu);
-        }
+    p.pos.y += v.x;
+    rise = v.x - v.y;
+    if ((q.extra & (PLANT_CLUMP | PLANT_GROUND)) != 0u) {
+        let lean = clamp((unpack_lean(q.extra) + v.zw) * 0.5, vec2<f32>(-1.0), vec2<f32>(1.0));
+        p.extra = (q.extra & 0xffff0000u) | (pack4x8snorm(vec4<f32>(lean, 0.0, 0.0)) & 0xffffu);
     }
     return p;
 }

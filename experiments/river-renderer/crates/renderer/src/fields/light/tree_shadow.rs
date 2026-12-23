@@ -5,7 +5,7 @@
 //! genau den Bäumen des Bilds, samt Stämmen und Wind.
 //!
 //! Neu ausgewählt wird nur, wenn sich Ausschnitt, Bestand oder Abstand geändert haben,
-//! beim Ausgleiten im Takt von `GROW_STEP`, neu gezeichnet dazu im Takt des Winds
+//! beim Ausgleiten und auf bewegtem Boden im Takt von `GROW_STEP`, neu gezeichnet dazu im Takt des Winds
 //! (`WIND_STEP`), nicht je Bild.
 
 use crate::memory::Tracked;
@@ -24,7 +24,8 @@ const DEPTH_RANGE: f32 = 260.0;
 /// um Bruchteile eines Texels.
 const WIND_STEP: f32 = 0.06;
 /// So lange (s) gilt die Auswahl, während ein neuer Stand ausgleitet und Bäume wachsen und
-/// schrumpfen: Sie ist der teure Teil, und in dieser Zeit ändert sich ein Baum um wenige Prozent.
+/// schrumpfen oder der Boden unter ihnen steigt: Sie ist der teure Teil, und in dieser Zeit
+/// ändert sich ein Baum um wenige Prozent.
 const GROW_STEP: f32 = 0.15;
 /// Der Ausschnitt bleibt liegen, bis sein Mittelpunkt um diesen Teil der halben Kante
 /// gewandert ist; der Zuschlag in `need` deckt das ab.
@@ -64,6 +65,8 @@ struct Drawn {
     /// Zeit der letzten Auswahl, und ob dabei alle Bäume ausgewachsen waren.
     picked: f32,
     grown: bool,
+    /// `FrameCtx::lifted` bei der letzten Auswahl.
+    lifted: u32,
 }
 
 impl TreeShadow {
@@ -172,13 +175,16 @@ impl TreeShadow {
         let due = self.drawn.get().is_some_and(|d| (ctx.time - d.time).abs() >= WIND_STEP);
         // Beim Ausgleiten wachsen und schrumpfen Bäume, dann reicht Neuzeichnen nicht.
         let still = ctx.uniforms.settle.x >= 1.0;
-        let growing = |d: Drawn| !d.grown && (still || (ctx.time - d.picked).abs() >= GROW_STEP);
+        let growing = |d: Drawn| {
+            (!d.grown && still) || ((!d.grown || d.lifted != ctx.lifted) && (ctx.time - d.picked).abs() >= GROW_STEP)
+        };
         let changed = changed || self.drawn.get().is_some_and(growing);
         let swayed = on && due && ctx.switches.on("veg_wind");
         if !changed && !swayed {
             return;
         }
-        let picked = Drawn { view_proj: fit.view_proj, eye, time: ctx.time, picked: ctx.time, grown: still };
+        let (time, lifted) = (ctx.time, ctx.lifted);
+        let picked = Drawn { view_proj: fit.view_proj, eye, time, picked: time, grown: still, lifted };
         let picked = self.drawn.get().filter(|_| !changed).unwrap_or(picked);
         self.drawn.set(Some(Drawn { view_proj: fit.view_proj, time: ctx.time, ..picked }));
         if on && changed {

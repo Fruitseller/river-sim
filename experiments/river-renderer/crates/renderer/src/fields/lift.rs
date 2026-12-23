@@ -50,6 +50,7 @@ pub struct Lift {
     /// Zeilen, deren `G` noch vom Vorbild abweicht.
     moving: std::ops::Range<usize>,
     most: f32,
+    revision: u32,
 }
 
 /// Legt die Textur an (null) und trägt sie ein; einmal je Szene.
@@ -93,12 +94,18 @@ impl Lift {
             texels: vec![[0.0; 4]; w.n * w.n],
             moving: 0..0,
             most: 0.0,
+            revision: 0,
         })
     }
 
     /// Größtes |V|, 0 = nirgends verschoben.
     pub fn most(&self) -> f32 {
         self.most
+    }
+
+    /// Zählt mit, sooft sich `V` ändert.
+    pub fn revision(&self) -> u32 {
+        self.revision
     }
 
     /// Neue Sim-Höhen (n²); wirken mit dem nächsten `update(…, true)`.
@@ -219,6 +226,7 @@ impl Lift {
         if changed.start >= changed.end {
             return None;
         }
+        self.revision = self.revision.wrapping_add(1);
         // Das Gefälle reicht eine Zeile weiter.
         let wide = changed.start.saturating_sub(1)..(changed.end + 1).min(n);
         self.slopes(wide.clone());

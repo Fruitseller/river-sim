@@ -624,6 +624,36 @@ fn plants_follow_the_lift() {
     assert_eq!(feet(0.0).len(), flat.len(), "zurück auf null");
 }
 
+/// Hebt sich der Boden, gehen die Baumschatten mit ihm, sobald die Karte neu ausgewählt ist
+/// (`GROW_STEP`): Eine ebenso gehobene Kamera sieht dieselben.
+#[test]
+fn tree_shadows_follow_the_lift() {
+    let sets = ["clouds=0", "water=0", "taa=0", "render_scale=1", "debug_view=7", "veg_wind=0", "veg_meadow=0"];
+    let Some(mut t) = green_rig("schattenmit", &sets) else { return };
+    let camera = close_camera(&mut t);
+    let scale = t.r.scene().manifest.world.height_scale;
+    let base = t.r.scene().buffer("heights").unwrap().f32s().unwrap();
+    let mut clock = 0.0;
+    let mut raised = |by: f32, crowns: f32| {
+        t.r.switches.set("crown_shadow", crowns).unwrap();
+        t.r.set_heights(&base.iter().map(|h| h + by / scale).collect::<Vec<_>>());
+        let mut above = camera;
+        above.world_from_camera.w_axis.y += by;
+        // Die Uhr läuft, der Wind ist aus.
+        clock += 1.0;
+        t.r.render(&t.gpu, &above, clock, 0.0, &t.off.view);
+        let px = t.off.read(&t.gpu);
+        renderer::gpu::check_errors().unwrap();
+        px
+    };
+    let far = |a: &[u8], b: &[u8]| (0..a.len()).step_by(4).filter(|&k| a[k].abs_diff(b[k]) > 64).count();
+    let (flat, up, bare) = (raised(0.0, 1.0), raised(0.3, 1.0), raised(0.0, 0.0));
+    let (moved, shaded) = (far(&flat, &up), far(&flat, &bare));
+    println!("{moved} Punkte anders beschattet, {shaded} liegen im Baumschatten");
+    assert!(shaded > 2000, "nur {shaded} Punkte im Baumschatten");
+    assert!(moved * 20 < shaded, "{moved} von {shaded} Punkten im Baumschatten wechseln");
+}
+
 /// Synth-Szene aus `dir` mit Waldinseln; `shift` = ein anderer, ähnlicher Stand.
 fn islands(dir: &std::path::Path, shift: usize) -> scene::Scene {
     let mut scene = scene::Scene::load(dir).unwrap();

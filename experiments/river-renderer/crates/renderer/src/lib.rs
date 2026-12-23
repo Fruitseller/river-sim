@@ -341,6 +341,7 @@ impl Renderer {
             field_ms: self.field_ms,
             queue: &gpu.queue,
             uniforms: &self.uniforms,
+            lifted: self.lift.revision(),
             trace: &self.trace,
         };
         let mut encoder = gpu.device.create_command_encoder(&Default::default());
@@ -655,6 +656,7 @@ impl Renderer {
             field_ms: self.field_ms,
             queue: &gpu.queue,
             uniforms: &uniforms,
+            lifted: self.lift.revision(),
             trace: &self.trace,
         };
         let done = self.passes.advance(&mut encoder, &ctx, budget_ms);
@@ -747,6 +749,7 @@ impl Renderer {
             field_ms: self.field_ms,
             queue: &gpu.queue,
             uniforms: &uniforms,
+            lifted: self.lift.revision(),
             trace: &self.trace,
         };
         self.trace.stage("Vorbereiten");
