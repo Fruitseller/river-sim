@@ -390,6 +390,50 @@ fn every_place_arrives_by_the_end_of_the_glide() {
     }
 }
 
+/// Schaum folgt dem Gefälle des Wassers. Eine weiterlaufende Schnelle behält es über den ganzen Übergang,
+/// auch wenn der gezeigte Spiegel mit dem Boden sinkt; sonst springt ihr Schaum an Anfang und Ende. Ein
+/// trockenfallender Arm wird nur flacher: Sein abtauchender Rand ist kein Wasserfall.
+#[test]
+fn foam_follows_the_river_through_a_glide() {
+    let Some(mut t) = rig("schaum", &["height_res=512", "channel_res=512"]) else { return };
+    let camera = t.camera;
+    t.frame(&camera);
+    // Gefälle beider Stände 0,30 und 0,34, des gezeigten Spiegels 0,46, seines Rands beim Abtauchen 5.
+    let probe = |body| Probe {
+        fields: &[
+            "height",
+            "height_minmax",
+            "water_level",
+            "channel",
+            "flow_velocity",
+            "aue_time",
+            "aue_form",
+            "aue_chron",
+            "wind_flow",
+            "wind_shelter",
+        ],
+        import: "common/live.wgsl",
+        body,
+    };
+    let steps: Vec<[f32; 4]> = (0..=20).map(|k| [k as f32 / 20.0, 0.0, 0.0, 0.0]).collect();
+    let tilt = |body| -> Vec<f32> {
+        run_points_in(&t, probe(body), &steps, *t.r.frame_uniforms()).iter().map(|v| v[0]).collect()
+    };
+    let rapid = tilt(
+        "data[id.x] = vec4<f32>(tilt_between(vec2<f32>(1.0, 1.0), vec2<f32>(0.30, 0.0), vec2<f32>(0.34, 0.0), vec2<f32>(0.46, 0.0), p.x).x, 0.0, 0.0, 0.0);",
+    );
+    assert!(rapid.iter().all(|v| (v - 0.46).abs() < 1e-6), "weiterlaufende Schnelle: {rapid:?}");
+    let arm = tilt(
+        "data[id.x] = vec4<f32>(tilt_between(vec2<f32>(1.0, 0.0), vec2<f32>(0.30, 0.0), vec2<f32>(9.0, 0.0), vec2<f32>(5.0, 0.0), p.x).x, 0.0, 0.0, 0.0);",
+    );
+    assert!((arm[0] - 0.30).abs() < 1e-6 && arm[20].abs() < 1e-6, "trockenfallender Arm: {arm:?}");
+    assert!(arm.windows(2).all(|w| w[1] < w[0] && w[0] - w[1] < 0.02), "trockenfallender Arm: {arm:?}");
+    let opens = tilt(
+        "data[id.x] = vec4<f32>(tilt_between(vec2<f32>(0.0, 1.0), vec2<f32>(9.0, 0.0), vec2<f32>(0.34, 0.0), vec2<f32>(5.0, 0.0), p.x).x, 0.0, 0.0, 0.0);",
+    );
+    assert!(opens[0].abs() < 1e-6 && (opens[20] - 0.34).abs() < 1e-6, "neuer Arm: {opens:?}");
+}
+
 /// Beim Tausch steht das Wasser noch, wo der vorige Stand es zeigte, am Ende des Übergangs, wo
 /// der neue es hat: Spiegel, Uferabstand und Breite.
 #[test]

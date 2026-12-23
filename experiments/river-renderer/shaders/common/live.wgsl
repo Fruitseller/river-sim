@@ -249,6 +249,21 @@ fn front_of(fine: f32, c: vec4<f32>, later: bool) -> Front {
     return f;
 }
 
+// Führt das Bett im vorigen (x) und im eigenen Stand (y) Wasser? Dann läuft der Fluss einfach weiter.
+fn flows_on(runs: vec2<f32>) -> bool {
+    return runs.x * runs.y > 0.0;
+}
+
+// Gefälle des Wassers im Übergang. Läuft der Fluss weiter, gilt das des gezeigten Spiegels `shown`, sonst
+// spränge sein Schaum an Anfang und Ende. Hat nur ein Stand Wasser, gilt dessen eigenes: Der gezeigte
+// Spiegel taucht dort ab, und sein Rand läse sich als Wasserfall.
+fn tilt_between(runs: vec2<f32>, past: vec2<f32>, now: vec2<f32>, shown: vec2<f32>, s: f32) -> vec2<f32> {
+    if (flows_on(runs)) {
+        return shown;
+    }
+    return mix(past * runs.x, now * runs.y, s);
+}
+
 fn shown_level(xz: vec2<f32>) -> f32 {
     return front_at(xz).level;
 }

@@ -118,12 +118,12 @@ fn level_tilt(xz: vec2<f32>, h: f32) -> vec2<f32> {
         let p = at.xy;
         // Außerhalb des eigenen Betts springt das Spiegelfeld eines Stands von Lauf zu Lauf.
         let runs = vec2<f32>(step(past_at(p).y, -h), step(channel_at(q).shore, -h));
-        if (runs.x * runs.y > 0.0) {
+        if (flows_on(runs)) {
             return shown_tilt(xz, h);
         }
         let now = tilt_of(vec4<f32>(water_level_at(q + x), water_level_at(q - x), water_level_at(q + z), water_level_at(q - z)), h);
         let past = tilt_of(vec4<f32>(past_at(p + x).x, past_at(p - x).x, past_at(p + z).x, past_at(p - z).x), h);
-        return mix(past * runs.x, now * runs.y, settled);
+        return tilt_between(runs, past, now, vec2<f32>(0.0), settled);
     }
     return shown_tilt(xz, h);
 }
