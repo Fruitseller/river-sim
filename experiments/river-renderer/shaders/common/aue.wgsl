@@ -16,6 +16,7 @@
 //
 // Schalter fragt der Aufrufer ab, damit diese Datei keinen voraussetzt.
 #import "common/channel.wgsl"
+#import "common/noise.wgsl"
 
 @group(1) @binding(5) var aue_time: texture_2d<f32>;
 @group(1) @binding(6) var aue_form: texture_2d<f32>;
@@ -65,6 +66,15 @@ struct Aue {
 
 fn aue_age01(age: f32) -> f32 {
     return clamp((log(age + 300.0) - AUE_AGE_FROM) / AUE_AGE_SPAN, 0.0, 1.0);
+}
+
+// Jahre, nach denen eine junge Bank hier AUSSIEHT: Boden und Bewuchs lesen dieselben. Wo das Hochwasser
+// Feines liegen lässt, wächst sie sofort bis ans Wasser zu, anderswo fegt es sie lange kahl. Nach dem
+// Alter allein läge um jeden Bogen ein überall gleich breites Kiesband. Ein Vorsprung in Jahren, kein
+// Faktor: Am Wasser ist der Boden noch keine hundert alt.
+fn aue_ripe(xz: vec2<f32>, age: f32) -> f32 {
+    let spot = 0.65 * vnoise(xz * 0.70 + 17.3) + 0.35 * vnoise(xz * 2.1 + 61.9);
+    return age * mix(0.55, 1.6, smoothstep(0.25, 0.45, spot)) + 1400.0 * smoothstep(0.43, 0.58, spot);
 }
 
 // Letzte Zeile der Tabelle: ältestes Jahr, Kanalbreiten je Schritt, Zahl der Wälle, heute.

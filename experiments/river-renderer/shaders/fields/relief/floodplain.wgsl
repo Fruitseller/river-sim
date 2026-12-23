@@ -53,7 +53,7 @@ fn aue_ground(xz: vec2<f32>, px: f32, y: f32) -> AueGround {
     // die alten Ufer von weitem als Reisterrassen, auch ohne jedes Relief.
     let trace = mix(0.20, 1.0, smoothstep(0.40, 0.62, cloud(xz * 0.55 + 11.0, 0.55) + 0.25 * ragged)) * (1.0 - 0.65 * faded);
     // Grenzen fransen in der ZEIT: so bleiben sie auf früheren Ufern.
-    let age = a.age * exp2(1.4 * ragged);
+    let age = aue_ripe(xz, a.age) * exp2(1.4 * ragged);
 
     // Kahl bleibt, was jedes Hochwasser überströmt, aber nie, wo die Sim schon Bewuchs führt.
     // Nur auf Wällen liegt der grobe Kies länger offen: in Stücken, nie als durchgehende Linie.

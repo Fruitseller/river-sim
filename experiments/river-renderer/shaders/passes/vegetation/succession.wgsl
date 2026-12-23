@@ -31,8 +31,9 @@ struct Floodplain {
 
 // Stufen auf Dritteln der Altersskala (rund 1600 und 5900 Jahre), Pioniere ab etwa 400.
 // Die Kante zweier Baumhöhen ist eine alte Uferlinie, aber einige Kronen breit.
-fn aue_stage(age01: f32) -> f32 {
-    return smoothstep(0.02, 0.09, age01) + smoothstep(0.29, 0.38, age01) + smoothstep(0.61, 0.71, age01);
+// `ripe` Vorsprung der Pioniere an dieser Stelle.
+fn aue_stage(age01: f32, ripe: f32) -> f32 {
+    return smoothstep(0.02, 0.09, age01 + ripe) + smoothstep(0.29, 0.38, age01) + smoothstep(0.61, 0.71, age01);
 }
 
 fn floodplain_at(xz: vec2<f32>, spacing: f32) -> Floodplain {
@@ -53,7 +54,7 @@ fn floodplain_at(xz: vec2<f32>, spacing: f32) -> Floodplain {
     let fine = veg_fbm(xz * 6.5, 241u) - 0.5;
     // Kahl ist nur, was wirklich frisch liegt: nach unten zählt höchstens das wahre Alter.
     let spread = max(a.set01 + 1.5 * (a.age01 - a.set01), min(a.age01, 0.14));
-    f.stage = aue_stage(spread + 0.06 * broad + 0.04 * small + 0.06 * fine);
+    f.stage = aue_stage(spread + 0.06 * broad + 0.04 * small + 0.06 * fine, aue_age01(aue_ripe(xz, a.age)) - a.age01);
     f.wall = a.line;
     // Der Wall führt: Säume laufen dem alten Ufer entlang und brechen nur hier und da ab. Mit
     // festem Gewicht stünden sie wie Rebzeilen, mit mehr Rauschen läse man keinen Bogen.
