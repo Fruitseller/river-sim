@@ -46,7 +46,7 @@ fn plant_lift(p: Plant) -> vec4<f32> {
     var v = lift_at(p.pos.xz);
     if (gliding() && has_foot(p)) {
         let rest = textureSampleLevel(rest_field, samp_linear, sim_uv(p.pos.xz), 0.0).x;
-        let left = 1.0 - settle_at(p.pos.xz).xy;
+        let left = 1.0 - rock_clock(glide_at(p.pos.xz));
         v = vec4<f32>(v.xy + left * (foot_of(p) - rest), v.zw);
     }
     return v;

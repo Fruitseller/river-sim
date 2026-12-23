@@ -65,30 +65,38 @@ fn terrain_point(q: vec2<f32>) -> TerrainPoint {
     let spacing = dist * 2.0 * tan(frame.camera.y * 0.5) * lod_texel() * sw(SW_TERRAIN_PX) * 0.7;
     let lod = surface_level(spacing) - 0.5;
     let v = lift_sim(xz);
-    var at = vec4<f32>(xz, xz);
-    var fade = vec2<f32>(0.0);
-    var g: Glide;
-    if (settling()) {
-        g = glide_at(xz);
-        fade = 1.0 - g.clock;
-        at = drifted(xz, g.shift, g.clock.x);
-    }
-    let now = vec3<f32>(xz.x, surface_height_lod(at.zw, lod), xz.y)
-        + relief_read(world_disp, clip_disp, at.zw, relief_coord(at.zw, 0.7 * spacing, false)).xyz;
     if (!settling()) {
+        let now = vec3<f32>(xz.x, surface_height_lod(xz, lod), xz.y)
+            + relief_read(world_disp, clip_disp, xz, relief_coord(xz, 0.7 * spacing, false)).xyz;
         return TerrainPoint(now, xz, v.xzw, now + vec3<f32>(0.0, v.y, 0.0));
     }
-    let old = vec3<f32>(xz.x, textureSampleLevel(old_height, samp_linear, sim_uv(at.xy), lod).r, xz.y)
-        + relief_read(old_world_disp, old_clip_disp, at.xy, relief_coord(at.xy, 0.7 * spacing, true)).xyz;
-    // Beide Höhen enthalten ihre Sim-Höhe: Was V davon noch trägt, geht ab.
-    let up = textureSampleLevel(old_step, samp_linear, sim_uv(xz), 0.0).xyz;
-    let left = fade;
+    let g = glide_at(xz);
+    let at = drifted(xz, g.shift, g.clock.x);
+    let left = 1.0 - g.clock;
+    let now = surface_height_lod(at.zw, lod);
+    let old = textureSampleLevel(old_height, samp_linear, sim_uv(at.xy), lod).r;
+    // Unter einem Strich gilt sofort der Fels des eigenen Stands.
+    let rock = 1.0 - rock_clock(g);
+    let on = drifted(xz, (1.0 - g.struck) * g.shift, 1.0 - rock.x);
+    let now_rock = relief_read(world_disp, clip_disp, on.zw, relief_coord(on.zw, 0.7 * spacing, false)).xyz;
+    let old_rock = relief_read(old_world_disp, old_clip_disp, on.xy, relief_coord(on.xy, 0.7 * spacing, true)).xyz;
+    // Bezugshöhe dieses Stands minus die des vorigen.
+    let up = textureSampleLevel(old_step, samp_linear, sim_uv(at.xy), 0.0).xyz;
+    var lift = v.xy + left * up.x;
+    if (!in_step(g)) {
+        let t = frame.settle.xy;
+        lift = vec2<f32>(extra_of(xz, g, t.x, v.x), extra_of(xz, g, t.y, v.y)) + left * (up.x + sim_of(at.xy).z);
+    }
+    var slope = v.zw + left.x * up.yz;
+    if (!in_step(g) || g.struck > 0.0) {
+        slope = settle_tilt(xz, g, now_rock.y - old_rock.y, spacing);
+    }
     // Der Boden eines wandernden Laufs kam in diesem Bild ein Stück von der Seite.
     let aside = (left.y - left.x) * (at.zw - at.xy);
-    // Wo ein Ort weiter ist als sein Nachbar, neigt sich die Fläche dazwischen.
-    let tilt = vec3<f32>(0.0, settle_tilt(xz, g, now.y - old.y, up.x, spacing));
-    return TerrainPoint(mix(now, old, left.x), xz, v.xzw + g.left.x * up + tilt,
-        mix(now, old, left.y) + vec3<f32>(-aside.x, v.y + g.left.y * up.x, -aside.y));
+    let flat = vec3<f32>(xz.x, 0.0, xz.y);
+    return TerrainPoint(flat + vec3<f32>(0.0, mix(now, old, left.x), 0.0) + mix(now_rock, old_rock, rock.x), xz,
+        vec3<f32>(lift.x, slope),
+        flat + vec3<f32>(-aside.x, mix(now, old, left.y) + lift.y, -aside.y) + mix(now_rock, old_rock, rock.y));
 }
 
 // `morph`: x Fortschritt, y Schenkel der Elter-Nachbarn (lod.rs `Leaf::morph`).
@@ -175,7 +183,8 @@ fn fs_main(in: VsOut) -> GBufferOut {
     let sharper = exp2(lod_bias());
     let foot = max(sqrt(abs(ax.x * ay.y - ax.y * ay.x)), major / 3.0) * sharper;
     let glides = glide_at(in.xz);
-    let left = 1.0 - glides.clock.x;
+    let rock = rock_clock(glides).x;
+    let left = 1.0 - rock;
     var c = relief_coord(in.xz, 0.9 * foot, false);
     // Der vorige Stand hat eigene Fenster. Wie fein das Relief hier steht, gleitet mit, sonst
     // schaltete der Tausch die Schärfe um, wenn die Kamera inzwischen weiter ist.
@@ -205,7 +214,7 @@ fn fs_main(in: VsOut) -> GBufferOut {
     }
 
     // Wo ein Lauf wandert, kommt der Boden beider Stände von der Seite.
-    let at = drifted(in.xz, glides.shift, glides.clock.x);
+    let at = drifted(in.xz, (1.0 - glides.struck) * glides.shift, rock);
     var light = relief_read(world_light, clip_light, at.zw, c);
     var alb = relief_read(world_albedo, clip_albedo, at.zw, c);
     var w = relief_read(world_weights, clip_weights, at.zw, c);

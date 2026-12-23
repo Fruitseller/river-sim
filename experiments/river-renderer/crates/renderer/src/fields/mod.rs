@@ -14,6 +14,7 @@ pub mod height;
 pub mod lift;
 pub mod light;
 pub mod live;
+pub mod local;
 pub mod past_water;
 pub mod relief;
 pub mod rest;
@@ -232,6 +233,8 @@ pub struct FieldStore {
     fields: RefCell<BTreeMap<String, Field>>,
     /// Listen, die kein Raster sind (z. B. `sim_tiles`), als Rohbytes.
     lists: RefCell<BTreeMap<String, Arc<[u8]>>>,
+    /// Dasselbe wie die Texturen `opening` und `drift`, für die CPU; `None`, wo im Übergang nichts wandert.
+    opening: RefCell<Option<local::Opening>>,
     /// Zeit in `create_texture_with_data` (s), s. `upload_ms`.
     uploading: Cell<f64>,
 }
@@ -245,6 +248,7 @@ impl FieldStore {
             scene,
             fields: Default::default(),
             lists: Default::default(),
+            opening: Default::default(),
             uploading: Default::default(),
         }
     }
@@ -286,6 +290,14 @@ impl FieldStore {
             bytes,
         );
         self.register(name, Field::new(texture, rect));
+    }
+
+    pub fn set_opening(&self, opening: Option<local::Opening>) {
+        self.opening.replace(opening);
+    }
+
+    pub fn opening(&self) -> Option<local::Opening> {
+        self.opening.borrow().clone()
     }
 
     /// Liste eintragen bzw. holen (leer, wenn es sie nicht gibt).

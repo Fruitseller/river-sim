@@ -6,9 +6,10 @@
 // - V: Sim-Höhe jetzt minus die, aus der der Stand gerechnet ist (renderer/src/fields/lift.rs).
 // - Rest: feine Form des vorigen Stands minus die neue (fields/rest.rs). Er klingt nach dem
 //   Tausch mit der Uhr `frame.settle` ab, von 0 (alter Stand) nach 1 (kein Übergang).
-// - V gleitet dabei überall im Takt dieser Uhr vom alten zum neuen Stand. Orte mit eigener Uhr
-//   (`glide_at`) rechnen diesen Teil heraus und mischen beide Höhen ganz, sonst sänke das Land vor
-//   einem wandernden Ufer schon ab, ehe der Fluss da ist.
+// - V folgt dabei überall den Jahren der Sim vom alten zum neuen Stand. Orte mit eigener Uhr
+//   (`glide_at`) mischen stattdessen den Boden, den der vorige Stand zuletzt zeigte, mit dem neuen
+//   und legen nur die Striche darauf. Sonst sänke das Land vor einem wandernden Ufer, ehe der Fluss da ist.
+//   Zeiger und Pinsel rechnen dasselbe auf der CPU nach (fields/local.rs).
 #import "common/surface.wgsl"
 #import "generated/opening.wgsl"
 
@@ -21,7 +22,8 @@
 // (Welt, xz), z wann sein vorderes Ufer ankommt (Anteil des Wegs, ab 1 nie), w wann das hintere
 // abzieht (unter 0: Es war nie hier).
 @group(1) @binding(17) var drift_field: texture_2d<f32>;
-// So weit haben Striche den Boden seit der Übernahme dieses Stands bewegt (Welt-Y, Betrag).
+// Welt-Y: x so weit haben Striche den Boden seit der Übernahme dieses Stands bewegt (Betrag), y Striche, die ihm
+// fehlen (samt Vorzeichen), z V beim Tausch ohne sie.
 @group(1) @binding(16) var stroke_field: texture_2d<f32>;
 
 // Wie lift_at, aber nur V: für das Gelände, wenn es beide Stände selbst mischt.
@@ -36,7 +38,8 @@ fn gliding() -> bool {
     return frame.settle.y < 1.0;
 }
 
-// Anteil, mit dem unter dem Pinsel sofort der eigene Stand gilt: Den Fels des neuen Bodens backt nur er.
+// Anteil, mit dem unter dem Pinsel für Fels und Farbe sofort der eigene Stand gilt: Die des neuen Bodens backt nur
+// er. Die Höhe bleibt im Übergang, sonst spränge der Boden beim ersten Hieb.
 fn struck_at(xz: vec2<f32>) -> f32 {
     if (frame.ambient.w == 0.0) {
         return 0.0;
@@ -79,20 +82,19 @@ struct Glide {
     age: f32,         // Uhr minus Ankunft des Wassers (negativ: es kommt noch), gilt nur mit `bed`
     bed: f32,         // Anteil neues Flussbett
     shift: vec2<f32>, // Versatz eines wandernden Laufs (Welt, xz), null fern davon
-    left: vec2<f32>,  // was vom gemeinsamen Gang noch in V steckt (wie `clock`, 1…0), null unter einem Strich
+    struck: f32,      // s. `struck_at`
     far: f32,         // dessen ganzer Weg an diesem Ort
     front: f32,       // Weg seines vorderen Ufers bis hierher zu Beginn (Welt), 0: Es war schon da
 }
 
 fn glide_at(xz: vec2<f32>) -> Glide {
     if (!gliding()) {
-        return Glide(vec2<f32>(1.0), 1.0, 0.0, vec2<f32>(0.0), vec2<f32>(0.0), 0.0, 0.0);
+        return Glide(vec2<f32>(1.0), 1.0, 0.0, vec2<f32>(0.0), 0.0, 0.0, 0.0);
     }
     let bed = textureSampleLevel(opening_field, samp_linear, sim_uv(xz), 0.0).xy;
     let drift = textureSampleLevel(drift_field, samp_linear, sim_uv(xz), 0.0);
-    let struck = struck_at(xz);
-    var g = Glide(mix(settle_of(bed, drift, frame.settle.xy), vec2<f32>(1.0), struck),
-        frame.settle.x - bed.x - 0.5 * bed.y, bed_share(bed), vec2<f32>(0.0), (1.0 - struck) * (1.0 - frame.settle.xy), 0.0, 0.0);
+    var g = Glide(settle_of(bed, drift, frame.settle.xy), frame.settle.x - bed.x - 0.5 * bed.y, bed_share(bed),
+        vec2<f32>(0.0), struck_at(xz), 0.0, 0.0);
     let far = length(drift.xy);
     if (far > 0.0 && sw_on(SW_SETTLE_DRIFT)) {
         g.far = far;
@@ -109,42 +111,69 @@ fn settle_at(xz: vec2<f32>) -> vec4<f32> {
     return vec4<f32>(g.clock, g.age, g.bed);
 }
 
-// Geht der Ort im Takt aller, ohne neues Bett, wandernden Lauf und Strich?
-fn in_step(g: Glide) -> bool {
-    return g.bed == 0.0 && g.far < 0.02 && all(g.left == 1.0 - frame.settle.xy);
+// Uhr für Fels und Farbe.
+fn rock_clock(g: Glide) -> vec2<f32> {
+    return mix(g.clock, vec2<f32>(1.0), g.struck);
 }
 
-// Gefälle, das zur Mischung beider Stände hinzukommt, weil Nachbarn eine andere Uhr und einen anderen Versatz
-// haben als xz. `rise`: neuer minus alter Boden hier, `sim`: ebenso nur die Sim-Höhe; `reach`: Abstand der
-// Nachbarn, mindestens ein Texel.
-fn settle_tilt(xz: vec2<f32>, g: Glide, rise: f32, sim: f32, reach: f32) -> vec2<f32> {
-    if (in_step(g)) {
-        return vec2<f32>(0.0);
+// Geht der Ort im Takt aller, ohne neues Bett und wandernden Lauf?
+fn in_step(g: Glide) -> bool {
+    return g.bed == 0.0 && g.far < 0.02;
+}
+
+// Anteil, zu dem ein Ort beide Böden selbst mischt, statt V zu folgen. Zuletzt überall null: V hört nicht genau dann
+// auf, wenn der Übergang endet.
+fn own_share(g: Glide, t: f32) -> f32 {
+    return max(smoothstep(0.0, 0.15, g.bed), smoothstep(0.02, 0.2, g.far)) * (1.0 - smoothstep(0.85, 1.0, t));
+}
+
+fn sim_of(xz: vec2<f32>) -> vec4<f32> {
+    return textureSampleLevel(stroke_field, samp_linear, sim_uv(xz), 0.0);
+}
+
+fn rest_of(xz: vec2<f32>) -> vec4<f32> {
+    return textureSampleLevel(rest_field, samp_linear, sim_uv(xz), 0.0);
+}
+
+// Was zu beiden Böden noch dazukommt, bei der Uhr `t` aller: Striche und, wo der Ort V folgt, dessen Rest.
+fn extra_of(xz: vec2<f32>, g: Glide, t: f32, v: f32) -> f32 {
+    let sim = sim_of(xz);
+    return mix(v - (1.0 - t) * sim.z, sim.y, own_share(g, t));
+}
+
+// Boden aus beiden Ständen an den Orten `at` (`drifted`), der vorige so, wie er zuletzt zu sehen war.
+fn ground_between(at: vec4<f32>, s: f32) -> f32 {
+    return mix(surface_height(at.xy) + rest_of(at.xy).x + sim_of(at.xy).z, surface_height(at.zw), s);
+}
+
+// Gezeigter Boden bei der örtlichen Uhr `s` und der `t` aller; `v` = V dazu.
+fn ground_of(xz: vec2<f32>, g: Glide, s: f32, t: f32, v: f32) -> f32 {
+    let extra = extra_of(xz, g, t, v);
+    if (dot(g.shift, g.shift) > 1e-6) {
+        return extra + ground_between(drifted(xz, g.shift, s), s);
     }
-    // Wo ein Lauf wandert, liest der Nachbar ganz woanders: Dort zählen die Höhen selbst, von `rise` nur, was
-    // sie nicht kennen (Relief).
-    var over = rise;
-    if (g.far >= 0.02) {
-        let at = drifted(xz, g.shift, g.clock.x);
-        over -= ground_between(at, 1.0) - ground_between(at, 0.0);
-    }
+    return extra + surface_height(xz) + (1.0 - s) * (rest_of(xz).x + sim_of(xz).z);
+}
+
+// Gefälle, das zur Mischung der gebackenen Normalen hinzukommt. `relief`: das des eigenen Stands minus das des
+// vorigen, `reach`: Abstand der Nachbarn, mindestens ein Texel. Nachbarn haben eine andere Uhr und einen anderen
+// Versatz, deshalb zählen die gezeigten Höhen selbst.
+fn settle_tilt(xz: vec2<f32>, g: Glide, relief: f32, reach: f32) -> vec2<f32> {
     // Ohne neues Bett ist `opening` ein einziges Texel, das Raster der Striche steht immer.
     let e = max(reach, frame.field_rect.w / f32(max(textureDimensions(opening_field).x, textureDimensions(stroke_field).x)));
     let x = vec2<f32>(e, 0.0);
     let z = vec2<f32>(0.0, e);
-    return vec2<f32>(settle_beside(xz + x, g, over, sim) - settle_beside(xz - x, g, over, sim),
-        settle_beside(xz + z, g, over, sim) - settle_beside(xz - z, g, over, sim)) / (2.0 * e);
+    return vec2<f32>(settle_beside(xz + x, g, relief) - settle_beside(xz - x, g, relief),
+        settle_beside(xz + z, g, relief) - settle_beside(xz - z, g, relief)) / (2.0 * e);
 }
 
-// So viel höher steht `xz` durch seine eigene Uhr und seinen Versatz als mit denen seines Nachbarn `g`.
-fn settle_beside(xz: vec2<f32>, g: Glide, over: f32, sim: f32) -> f32 {
+// Gezeigter Boden an `xz` über dem, dessen Normale der Nachbar `g` dort läse.
+fn settle_beside(xz: vec2<f32>, g: Glide, relief: f32) -> f32 {
     let own = glide_at(xz);
-    let sooner = (own.clock.x - g.clock.x) * over + (own.left.x - g.left.x) * sim;
-    if (g.far < 0.02) {
-        return sooner;
-    }
-    return sooner + ground_between(drifted(xz, own.shift, own.clock.x), own.clock.x)
-        - ground_between(drifted(xz, g.shift, g.clock.x), g.clock.x);
+    let rock = rock_clock(g).x;
+    let at = drifted(xz, (1.0 - g.struck) * g.shift, rock);
+    let read = mix(surface_height(at.xy) + rest_of(at.xy).w, surface_height(at.zw), rock);
+    return ground_of(xz, own, own.clock.x, frame.settle.x, lift_sim(xz).x) - read + (rock_clock(own).x - rock) * relief;
 }
 
 // Land vor dem Ufer eines wandernden Laufs, das beim Fortschritt `s` noch unberührt ist, 0…1. Der
@@ -166,25 +195,6 @@ fn drifted(xz: vec2<f32>, shift: vec2<f32>, s: f32) -> vec4<f32> {
     return vec4<f32>(xz - s * shift, xz + (1.0 - s) * shift);
 }
 
-fn rest_of(xz: vec2<f32>) -> vec4<f32> {
-    return textureSampleLevel(rest_field, samp_linear, sim_uv(xz), 0.0);
-}
-
-// Boden aus beiden Ständen, jeder samt seiner Sim-Höhe, an den Orten `at` (`drifted`).
-fn ground_between(at: vec4<f32>, s: f32) -> f32 {
-    return mix(surface_height(at.xy) + rest_of(at.xy).w, surface_height(at.zw), s);
-}
-
-// Gezeigter Boden ohne V bei der Uhr `s`; `left` wie in `Glide`.
-fn ground_of(xz: vec2<f32>, shift: vec2<f32>, s: f32, left: f32) -> f32 {
-    let r = rest_of(xz);
-    let sim = left * (r.x - r.w);
-    if (dot(shift, shift) > 1e-6) {
-        return ground_between(drifted(xz, shift, s), s) + sim;
-    }
-    return surface_height(xz) + (1.0 - s) * r.w + sim;
-}
-
 // x Verschiebung jetzt, y im vorigen Bild (Welt-Y), zw Gefälle d/dx, d/dz. Alles null,
 // solange nichts verschoben ist (`frame.sun_dir.w` = Schranke des Betrags).
 fn lift_at(xz: vec2<f32>) -> vec4<f32> {
@@ -198,24 +208,15 @@ fn lift_at(xz: vec2<f32>) -> vec4<f32> {
     let g = glide_at(xz);
     if (in_step(g)) {
         let r = rest_of(xz);
-        return v + vec4<f32>(g.left * r.x, g.left.x * r.yz);
+        return v + vec4<f32>((1.0 - g.clock) * r.x, (1.0 - g.clock.x) * r.yz);
     }
     let here = surface_height(xz);
     let e = 2.0 * surface_texel();
     let x = vec2<f32>(e, 0.0);
     let z = vec2<f32>(0.0, e);
-    let slope = vec2<f32>(settle_lift(xz + x) - settle_lift(xz - x), settle_lift(xz + z) - settle_lift(xz - z)) / (2.0 * e);
-    return v + vec4<f32>(ground_of(xz, g.shift, g.clock.x, g.left.x) - here, ground_of(xz, g.shift, g.clock.y, g.left.y) - here, slope);
-}
-
-// Gezeigter Boden ohne V über dem eigenen.
-fn settle_lift(xz: vec2<f32>) -> f32 {
-    let g = glide_at(xz);
-    if (dot(g.shift, g.shift) > 1e-6) {
-        return ground_of(xz, g.shift, g.clock.x, g.left.x) - surface_height(xz);
-    }
-    let r = rest_of(xz);
-    return (1.0 - g.clock.x) * r.w + g.left.x * (r.x - r.w);
+    let slope = vec2<f32>(lift_now(xz + x) - lift_now(xz - x), lift_now(xz + z) - lift_now(xz - z)) / (2.0 * e);
+    return vec4<f32>(ground_of(xz, g, g.clock.x, frame.settle.x, v.x) - here,
+        ground_of(xz, g, g.clock.y, frame.settle.y, v.y) - here, slope);
 }
 
 // Nur `lift_at(xz).x`, für Abfragen je Bildpunkt.
@@ -227,7 +228,11 @@ fn lift_now(xz: vec2<f32>) -> f32 {
     if (!gliding()) {
         return v;
     }
-    return v + settle_lift(xz);
+    let g = glide_at(xz);
+    if (in_step(g)) {
+        return v + (1.0 - g.clock.x) * rest_of(xz).x;
+    }
+    return ground_of(xz, g, g.clock.x, frame.settle.x, v) - surface_height(xz);
 }
 
 // Geländehöhe, wie sie gerade zu sehen ist: wie `lift_at`, ohne das Gefälle zu rechnen.
@@ -242,7 +247,11 @@ fn ground_in(xz: vec2<f32>, g: Glide) -> f32 {
     if (frame.sun_dir.w == 0.0) {
         return surface_height(xz);
     }
-    return lift_sim(xz).x + ground_of(xz, g.shift, g.clock.x, g.left.x);
+    let v = lift_sim(xz).x;
+    if (in_step(g)) {
+        return surface_height(xz) + v + (1.0 - g.clock.x) * rest_of(xz).x;
+    }
+    return ground_of(xz, g, g.clock.x, frame.settle.x, v);
 }
 
 // Normale einer Fläche, die zusätzlich mit `slope` ansteigt.

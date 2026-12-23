@@ -163,6 +163,7 @@ impl Shown {
             self.renderer.set_heights(&self.heights);
             self.ground.set_heights(&self.heights, scale);
         }
+        self.ground.local = self.renderer.local_ground(self.clock.settle());
     }
 }
 

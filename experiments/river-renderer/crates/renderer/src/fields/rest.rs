@@ -9,9 +9,7 @@
 //! `Renderer::continue_from`. Die Höhe jetzt kommt nicht vor: Gerechnet wird vor dem Tausch,
 //! gültig bleibt er danach.
 //!
-//! `V` gleitet überall im selben Takt. Wo ein Ort seinen eigenen hat (wanderndes Ufer, neues Bett), bliebe
-//! nur die feine Form stehen, während die Sim-Höhe darunter schon sinkt. Deshalb steht daneben die ganze
-//! Differenz `Höhe_alt − Höhe_neu`: Mit ihr rechnet `lift.wgsl` den Übergang von `V` dort heraus.
+//! Daneben steht die ganze Differenz `Höhe_alt − Höhe_neu`, für Abfragen im Bezugsraum des vorigen Stands.
 //!
 //! Textur Rgba16Float, halbe Auflösung der Höhe: R rest (Welt-Y, begrenzt auf ±`MOST`) ·
 //! GB Gefälle · A ganze Differenz. Gelesen über `common/lift.wgsl` (Gruppe 1, Bindung 13).

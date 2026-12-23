@@ -71,6 +71,7 @@ pub fn register(init: &PassInit) -> anyhow::Result<()> {
         if o.size == 0 { (1, vec![[0, 0x3c00]], vec![[0; 4]]) } else { (o.size, o.beds, o.drift) };
     upload("opening", size, 1, F::Rg16Float, bytemuck::cast_slice(&beds));
     upload("drift", size, 1, F::Rgba16Float, bytemuck::cast_slice(&drift));
+    init.fields.set_opening((size > 1).then(|| super::local::Opening { size, beds: beds.into(), drift: drift.into() }));
     upload("coast", f.coast.n, 1, F::Rg32Float, bytemuck::cast_slice(&f.coast.data));
     upload("water_level", f.res, 1, F::Rg32Float, bytemuck::cast_slice(&f.level));
     Ok(())

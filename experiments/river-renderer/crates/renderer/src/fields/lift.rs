@@ -9,6 +9,8 @@
 //! Dazu das grobe Bett eines neuen Laufs (`dig`): Es gräbt sich mit der Front ein und weicht nach
 //! dem Tausch dem feinen, das der neue Stand mitbringt.
 
+use std::sync::Arc;
+
 use scene::channel::front::{Bed, RISE};
 
 use super::relief::{Rect, gather};
@@ -103,11 +105,15 @@ struct Struck {
     stroke: wgpu::Texture,
     /// Alle Striche, die dem Stand fehlen: mit Vorzeichen und als Betrag. Dazu der Betrag derer
     /// seit seiner Übernahme.
-    by: Vec<f32>,
+    by: Arc<Vec<f32>>,
     all: Vec<f32>,
     since: Vec<f32>,
     /// Steht in `since` etwas?
     fresh: bool,
+    /// V beim Tausch ohne die Striche in `by`: So stand der Boden über dem dieses Stands. Leer ohne Vorgänger.
+    swap: Arc<Vec<f32>>,
+    /// Ist `stroke` ganz neu hochzuladen?
+    swapped: bool,
     open: Vec<Rect>,
 }
 
@@ -115,10 +121,13 @@ pub struct Lift {
     texture: wgpu::Texture,
     n: usize,
     cell: f32,
+    origin: glam::Vec2,
     scale: f32,
     /// Bezugshöhe: Sim-Höhen, aus denen das Gezeigte gerechnet ist. Wer einen Teil des
     /// Geländes neu rechnet, zieht sie dort im selben Bild nach.
     pub base: Vec<f32>,
+    /// Dieselbe in Welt-Y, erst ab dem Tausch und nur für `local`.
+    ground: Arc<Vec<f32>>,
     /// Sim-Höhen jetzt.
     now: Vec<f32>,
     /// Betten neuer Läufe, `start` auf der Uhr des Bilds. Die ersten `inherited` hat der vorige
@@ -162,8 +171,9 @@ pub fn register(init: &PassInit) {
     // Striche, die dem Stand fehlen, für das Relief (fields/relief/fields.wgsl): R Summe (Welt-Y) ·
     // G Summe der Beträge · BA Gefälle von R. Null, wo es keine gab.
     field("raised", wgpu::TextureFormat::Rgba32Float);
-    // Betrag der Striche seit der Übernahme (Gruppe 1, Bindung 16).
-    field("stroke", wgpu::TextureFormat::R32Float);
+    // Gruppe 1, Bindung 16: R Betrag der Striche seit der Übernahme · G alle, die dem Stand fehlen ·
+    // B V beim Tausch ohne sie.
+    field("stroke", wgpu::TextureFormat::Rgba32Float);
 }
 
 impl Lift {
@@ -176,8 +186,10 @@ impl Lift {
             texture,
             n: w.n,
             cell: w.cell,
+            origin: w.grid_origin.into(),
             scale,
             base,
+            ground: Default::default(),
             now,
             beds: Vec::new(),
             inherited: 0,
@@ -190,10 +202,12 @@ impl Lift {
             struck: Struck {
                 raised: fields.get("raised")?.texture,
                 stroke: fields.get("stroke")?.texture,
-                by: Vec::new(),
+                by: Default::default(),
                 all: Vec::new(),
                 since: Vec::new(),
                 fresh: false,
+                swap: Default::default(),
+                swapped: false,
                 open: Vec::new(),
             },
         })
@@ -224,14 +238,20 @@ impl Lift {
     /// Übernahme dieses Stands zu sehen, fehlt ihm aber.
     pub fn strike(&mut self, stroke: &Stroke, inherited: bool) {
         let s = &mut self.struck;
-        s.by.resize(self.n * self.n, 0.0);
+        let sum = Arc::make_mut(&mut s.by);
+        sum.resize(self.n * self.n, 0.0);
         s.all.resize(self.n * self.n, 0.0);
         s.since.resize(self.n * self.n, 0.0);
         s.fresh |= !inherited;
+        // Er steckt in V beim Tausch schon drin.
+        let mut swap = inherited.then(|| Arc::make_mut(&mut s.swap));
         let cells = (stroke.min[1]..stroke.max[1]).flat_map(|j| (stroke.min[0]..stroke.max[0]).map(move |i| (i, j)));
         for ((i, j), by) in cells.zip(&stroke.by) {
             let k = j * self.n + i;
-            s.by[k] += by * self.scale;
+            sum[k] += by * self.scale;
+            if let Some(v) = swap.as_mut().and_then(|s| s.get_mut(k)) {
+                *v -= by * self.scale;
+            }
             let by = by.abs() * self.scale;
             s.all[k] += by;
             if !inherited {
@@ -259,6 +279,9 @@ impl Lift {
 
     /// Lädt den Boden unter neuen Strichen hoch. Liefert ihre Zellen (x, z).
     pub(crate) fn upload_strokes(&mut self, queue: &wgpu::Queue) -> Vec<Rect> {
+        if std::mem::take(&mut self.struck.swapped) {
+            self.upload_stroke(queue, &Rect::new([0, 0], [self.n as i32; 2]));
+        }
         let open = std::mem::take(&mut self.struck.open);
         open.iter().for_each(|r| self.upload_struck(queue, r));
         open
@@ -277,23 +300,19 @@ impl Lift {
                 [s.by[k], s.all[k], x * steep, z * steep]
             })
             .collect();
-        let since: Vec<f32> = cells().map(|k| s.since[k]).collect();
-        let [width, height] = area.size().map(|v| v as u32);
-        for (texture, bytes, size) in
-            [(&s.raised, bytemuck::cast_slice::<_, u8>(&raised), 16), (&s.stroke, bytemuck::cast_slice(&since), 4)]
-        {
-            queue.write_texture(
-                wgpu::TexelCopyTextureInfo {
-                    texture,
-                    mip_level: 0,
-                    origin: wgpu::Origin3d { x: min[0] as u32, y: min[1] as u32, z: 0 },
-                    aspect: wgpu::TextureAspect::All,
-                },
-                bytes,
-                wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(width * size), rows_per_image: None },
-                wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
-            );
-        }
+        write(queue, &s.raised, area, &raised);
+        self.upload_stroke(queue, area);
+    }
+
+    fn upload_stroke(&self, queue: &wgpu::Queue, area: &Rect) {
+        let (n, s) = (self.n, &self.struck);
+        let [min, max] = [area.min, area.max].map(|c| c.map(|v| v as usize));
+        let of = |f: &[f32], k: usize| f.get(k).copied().unwrap_or(0.0);
+        let texels: Vec<[f32; 4]> = (min[1]..max[1])
+            .flat_map(|j| (min[0]..max[0]).map(move |i| j * n + i))
+            .map(|k| [of(&s.since, k), of(&s.by, k), of(&s.swap, k), 0.0])
+            .collect();
+        write(queue, &s.stroke, area, &texels);
     }
 
     /// Betten eines Strichs zur Zeit `time`; sie bleiben bis zur Übernahme.
@@ -355,7 +374,32 @@ impl Lift {
             if let Some((_, wide)) = self.raise(0..self.n) {
                 self.moving = wide;
             }
+            self.struck.swap = Arc::new(self.texels.iter().map(|t| t[0]).collect());
+            self.struck.swapped = true;
+            self.ground = Arc::new(self.base.iter().map(|h| h * self.scale).collect());
         }
+    }
+
+    /// Boden im Übergang bei der Uhr `t`, für Zeiger und Pinsel; `None` ohne Vorgänger.
+    pub fn local(&self, opening: super::local::Opening, t: f32) -> Option<super::local::Local> {
+        if self.struck.swap.is_empty() || self.ground.is_empty() {
+            return None;
+        }
+        Some(super::local::Local {
+            n: self.n,
+            cell: self.cell,
+            origin: self.origin,
+            base: self.ground.clone(),
+            swap: self.struck.swap.clone(),
+            strokes: self.struck.by.clone(),
+            opening,
+            t,
+        })
+    }
+
+    /// Größter Abstand des Bodens beim Tausch zu diesem Stand (Welt-Y).
+    pub fn swap_most(&self) -> f32 {
+        self.struck.swap.iter().fold(0.0, |most, v| v.abs().max(most))
     }
 
     /// Bezugshöhe dieses Stands minus die von `old` (Welt-Y): `V_alt` = `V` + dieser Sprung.
@@ -429,6 +473,21 @@ impl Lift {
             }
         }
     }
+}
+
+fn write(queue: &wgpu::Queue, texture: &wgpu::Texture, area: &Rect, texels: &[[f32; 4]]) {
+    let [width, height] = area.size().map(|v| v as u32);
+    queue.write_texture(
+        wgpu::TexelCopyTextureInfo {
+            texture,
+            mip_level: 0,
+            origin: wgpu::Origin3d { x: area.min[0] as u32, y: area.min[1] as u32, z: 0 },
+            aspect: wgpu::TextureAspect::All,
+        },
+        bytemuck::cast_slice(texels),
+        wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(width * 16), rows_per_image: None },
+        wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
+    );
 }
 
 #[cfg(test)]

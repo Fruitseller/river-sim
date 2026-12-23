@@ -58,11 +58,14 @@ impl Orbit {
 
 /// Sichtbare Höhe (Gelände bzw. Meeresspiegel) in Welt-Y, bilinear.
 pub struct Ground {
+    /// Sim-Höhe, auch unter dem Meer.
     y: Vec<f32>,
     n: usize,
     origin: Vec2,
     cell: f32,
     sea: f32,
+    /// Im Übergang steht der Boden stellenweise anders (`Renderer::local_ground`).
+    pub local: Option<crate::fields::local::Local>,
 }
 
 impl Ground {
@@ -70,21 +73,21 @@ impl Ground {
         let w = &scene.manifest.world;
         let sea = w.sea_level * w.height_scale;
         let y = scene.buffer("heights").context("Puffer heights")?.f32s()?;
-        let y = y.into_iter().map(|h| (h * w.height_scale).max(sea)).collect();
-        Ok(Ground { y, n: w.n, origin: Vec2::from(w.grid_origin), cell: w.cell, sea })
+        let y = y.into_iter().map(|h| h * w.height_scale).collect();
+        Ok(Ground { y, n: w.n, origin: Vec2::from(w.grid_origin), cell: w.cell, sea, local: None })
     }
 
     /// Neue Sim-Höhen auf demselben Raster (schnelles Paket).
     pub fn set_heights(&mut self, heights: &[f32], height_scale: f32) {
         assert_eq!(heights.len(), self.y.len(), "gleiches Raster");
         for (y, h) in self.y.iter_mut().zip(heights) {
-            *y = (h * height_scale).max(self.sea);
+            *y = h * height_scale;
         }
     }
 
     /// Ebene auf Höhe `y`, für Tests.
     pub fn flat(y: f32) -> Ground {
-        Ground { y: vec![y; 4], n: 2, origin: Vec2::splat(-500.0), cell: 1000.0, sea: y }
+        Ground { y: vec![y; 4], n: 2, origin: Vec2::splat(-500.0), cell: 1000.0, sea: y, local: None }
     }
 
     pub fn at(&self, xz: Vec2) -> f32 {
@@ -97,7 +100,8 @@ impl Ground {
         let f = p - base;
         let k = base.y as usize * self.n + base.x as usize;
         let row = |k: usize| self.y[k] + (self.y[k + 1] - self.y[k]) * f.x;
-        row(k) + (row(k + self.n) - row(k)) * f.y
+        let y = row(k) + (row(k + self.n) - row(k)) * f.y;
+        self.local.as_ref().map_or(y, |local| local.ground(xz, y)).max(self.sea)
     }
 
     pub fn sea(&self) -> f32 {

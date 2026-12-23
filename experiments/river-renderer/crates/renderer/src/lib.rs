@@ -120,8 +120,8 @@ pub struct Renderer {
     live: fields::live::Live,
     /// Fortschritt des Übergangs (0…1), wenn das Spiel ihn führt; `None` = nach `settle_seconds`.
     pub settle_at: Option<f32>,
-    /// Größter Schritt der Sim-Höhe vom vorigen Stand hierher (Welt-Y).
-    step_most: f32,
+    /// So weit lag der Boden beim Tausch höchstens neben dem dieses Stands (Welt-Y).
+    swap_most: f32,
     targets: Targets,
     passes: passes::Passes,
     output_format: wgpu::TextureFormat,
@@ -212,7 +212,7 @@ impl Renderer {
             settle_seconds: 1.0,
             live,
             settle_at: None,
-            step_most: 0.0,
+            swap_most: 0.0,
             scene,
             switches,
             shaders,
@@ -256,9 +256,17 @@ impl Renderer {
     /// Bild steht auf dem neuen Boden sein Fels, statt erst mit dem nächsten Stand. `inherited`: Der
     /// Strich war schon vor der Übernahme zu sehen.
     pub fn strike(&mut self, stroke: &fields::lift::Stroke, inherited: bool) {
-        if self.switches.on("lift") && self.switches.on("surface_raise") {
+        if self.switches.on("lift") {
             self.lift.strike(stroke, inherited);
         }
+    }
+
+    /// Der gezeigte Boden bei der Uhr `t` des Übergangs, wo er anders steht als die Sim-Höhe des Jahrs; `None`,
+    /// wo nichts gleitet. Für [`orbit::Ground::local`].
+    pub fn local_ground(&self, t: f32) -> Option<fields::local::Local> {
+        let opening = self.fields.opening()?;
+        (t < 1.0 && self.switches.on("lift") && self.switches.on("settle_drift"))
+            .then(|| self.lift.local(opening, t))?
     }
 
     /// Ist der Übergang vom vorigen Stand zu Ende? Vorher darf der nächste nicht ablösen.
@@ -508,10 +516,9 @@ impl Renderer {
     pub fn continue_from(&mut self, old: &Renderer) {
         self.passes.water.continue_from(&old.passes.water);
         if self.settle_seconds > 0.0 && self.passes.can_glide() {
-            let step = self.lift.step_from(&old.lift);
-            self.step_most = step.iter().fold(0.0, |most, s| s.abs().max(most));
-            self.passes.glide_from(&old.passes, &step);
+            self.passes.glide_from(&old.passes, &self.lift.step_from(&old.lift));
             self.lift.continue_from(&old.lift);
+            self.swap_most = self.lift.swap_most();
             self.lift_changed = true;
             self.settle = [0.0; 2];
         }
@@ -727,15 +734,17 @@ impl Renderer {
         let [now, before] = if hold < 1.0 { [hold; 2] } else { [settle, self.settle[1]] };
         self.lift.update(&gpu.queue, std::mem::take(&mut self.lift_changed), time, 1.0 - now);
         for area in self.lift.upload_strokes(&gpu.queue) {
-            self.passes.fields.relief().raise(area);
+            if self.switches.on("surface_raise") {
+                self.passes.fields.relief().raise(area);
+            }
         }
         self.live.update(&gpu.queue);
         let most = if self.switches.on("lift") { self.lift.most() } else { 0.0 };
         uniforms.ambient.w = self.lift.struck_since() as u32 as f32;
         uniforms.settle = glam::Vec4::new(now, before, most, self.live.running(time) as u32 as f32);
         // Das Vorbild zählt mit: Im letzten Bild ist die Form fertig, die Bewegung noch nicht.
-        // Und wo der alte Boden noch steht, liegt er um das daneben, was V vom Schritt der Sim schon hinter sich hat.
-        uniforms.sun_dir.w = most + if before < 1.0 { fields::rest::MOST + now * self.step_most } else { 0.0 };
+        // Und wo der alte Boden noch steht, liegt er so weit daneben wie beim Tausch.
+        uniforms.sun_dir.w = most + if before < 1.0 { fields::rest::MOST + self.swap_most } else { 0.0 };
         uniforms.camera.w = self.focus;
         uniforms.sun_color.w = self.lod_texel();
         uniforms.jitter.z = if taa { scale.log2() } else { 0.0 };

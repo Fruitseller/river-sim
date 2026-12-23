@@ -2596,11 +2596,11 @@ const WIND_PROBE: Probe = Probe {
     body: "let w = wind_at(p.xy, p.z, p.w); data[id.x] = vec4<f32>(w.front, w.gust, w.shelter, w.mean);",
 };
 
-/// Übergang der Stände am Punkt: Fortschritt und sein Gefälle.
+/// Übergang der Stände am Punkt: Uhr für Fels und Farbe und die Neigung, die 1 Welt Unterschied im Relief macht.
 const SETTLE_PROBE: Probe = Probe {
     fields: WIND_PROBE.fields,
     import: "common/lift.wgsl",
-    body: "let g = glide_at(p.xy); data[id.x] = vec4<f32>(g.clock.x, settle_tilt(p.xy, g, 1.0, 0.0, 0.0), 0.0);",
+    body: "let g = glide_at(p.xy); data[id.x] = vec4<f32>(rock_clock(g).x, settle_tilt(p.xy, g, 1.0, 0.0), 0.0);",
 };
 
 /// Am Saum eines Strichs, der in einen Übergang fällt, ist der Ort weiter als sein Nachbar. Die Normale
@@ -2659,28 +2659,26 @@ fn the_bank_of_a_wandering_river_tilts_with_its_height() {
             [far * (1.0 - ramp(1.5, 3.0, ahead)), 0.0, ahead.clamp(0.0, 3.0), (ahead + 0.5).clamp(-1.0, 1.0)]
         })
         .collect();
-    let rest: Vec<[f32; 4]> = (0..FINE * FINE)
-        .map(|k| {
-            // Die Hälfte davon kennt schon die Sim.
-            let old = 0.8 * ramp(0.0, 0.4, x(k) - start) * (1.0 - ramp(1.8, 2.2, x(k) - start));
-            [0.5 * old, 0.0, 0.0, old]
-        })
-        .collect();
+    let old = |k: usize| 0.8 * ramp(0.0, 0.4, x(k) - start) * (1.0 - ramp(1.8, 2.2, x(k) - start));
+    // Die Hälfte davon kennt schon die Sim.
+    let rest: Vec<[f32; 4]> = (0..FINE * FINE).map(|k| [0.5 * old(k), 0.0, 0.0, old(k)]).collect();
+    let swap: Vec<[f32; 4]> = (0..FINE * FINE).map(|k| [0.0, 0.0, 0.5 * old(k), 0.0]).collect();
     use wgpu::TextureFormat as F;
-    t.r.fields().create("drift", [FINE; 2], 1, F::Rgba32Float, bytemuck::cast_slice(&drift), rect);
-    t.r.fields().create("rest", [FINE; 2], 1, F::Rgba32Float, bytemuck::cast_slice(&rest), rect);
+    for (name, texels) in [("drift", &drift), ("rest", &rest), ("stroke", &swap)] {
+        t.r.fields().create(name, [FINE; 2], 1, F::Rgba32Float, bytemuck::cast_slice(texels), rect);
+    }
     let points: Vec<[f32; 4]> =
         (0..600).map(|k| [start - 1.0 + 0.01 * k as f32, rect[1] + 0.4 * rect[3], 0.0, 0.0]).collect();
     let probe = || Probe {
         fields: LIVE_FIELDS,
         import: "common/lift.wgsl",
-        // Gezeigter Boden, seine Neigung längs x, die der Mischung allein, die mit `settle_tilt`.
-        body: "let g = glide_at(p.xy); let e = vec2<f32>(frame.field_rect.w / 64.0, 0.0); \
-               let at = drifted(p.xy, g.shift, g.clock.x); let s = g.clock.x; \
-               let mixed = (ground_of(p.xy + e, g.shift, s, g.left.x) - ground_of(p.xy - e, g.shift, s, g.left.x)) / (2.0 * e.x); \
-               let rise = ground_between(at, 1.0) - ground_between(at, 0.0); let sim = rest_of(p.xy).x - rest_of(p.xy).w; \
+        // Gezeigter Boden, seine Neigung längs x, die der gemischten Normalen allein, die mit `settle_tilt`.
+        body: "let g = glide_at(p.xy); let e = vec2<f32>(frame.field_rect.w / 128.0, 0.0); let s = g.clock.x; \
+               let a = drifted(p.xy + e, g.shift, s); let b = drifted(p.xy - e, g.shift, s); \
+               let old = surface_height(a.xy) + rest_of(a.xy).w - surface_height(b.xy) - rest_of(b.xy).w; \
+               let mixed = mix(old, surface_height(a.zw) - surface_height(b.zw), s) / (2.0 * e.x); \
                data[id.x] = vec4<f32>(ground_at(p.xy), (ground_at(p.xy + e) - ground_at(p.xy - e)) / (2.0 * e.x), \
-                   mixed, mixed + settle_tilt(p.xy, g, rise, sim, 0.0).x);",
+                   mixed, mixed + settle_tilt(p.xy, g, 0.0, 0.0).x);",
     };
     for clock in [0.3, 0.6, 0.85] {
         let uniforms = renderer::frame::FrameUniforms {
@@ -2699,6 +2697,141 @@ fn the_bank_of_a_wandering_river_tilts_with_its_height() {
         );
         assert!(off(2) > 0.3 * most, "der Test sieht kein Ufer");
         assert!(off(3) < 0.15 * most, "Uhr {clock}: Neigung bis {most}, daneben um bis zu {}", off(3));
+    }
+}
+
+/// Vor einem wandernden Ufer steht der Boden still, wie er beim Tausch zu sehen war, auch wenn die Sim dort auf
+/// ihrem eigenen Weg schon fällt und ein Strich dem neuen Stand fehlt. Der Zeiger (`Ground`) rechnet denselben
+/// Boden, und ein Strich bewegt ihn überall nur um seine eigene Tiefe.
+#[test]
+fn the_pointer_finds_the_ground_before_a_wandering_bank() {
+    let Some(mut t) = rig("zeiger", &["vegetation=0", "clouds=0", "water=0"]) else { return };
+    let camera = t.camera;
+    t.frame(&camera);
+    let world = t.r.scene().manifest.world.clone();
+    let (n, scale) = (world.n, world.height_scale);
+    let base = t.r.scene().buffer("heights").unwrap().f32s().unwrap();
+    let disc = |h: &[f32], at: [f32; 2], wide: f32, by: f32| -> Vec<f32> {
+        let share = |k: usize| (1.0 - ((k % n) as f32 - at[0]).hypot((k / n) as f32 - at[1]) / wide).clamp(0.0, 0.5);
+        h.iter().enumerate().map(|(k, h)| h + 2.0 * by * share(k) / scale).collect()
+    };
+    let bed = |h: &[f32]| disc(h, [32.0, 30.0], 16.0, -1.0);
+    // Ein Strich, den der alte Stand zeigt und der neue nicht kennt.
+    let before = disc(&base, [36.0, 30.0], 6.0, -0.5);
+    let known = Stroke::between(n, &base, &before).unwrap();
+    t.r.set_heights(&before);
+    t.r.strike(&known, false);
+    t.frame(&camera);
+    let probe = || Probe {
+        fields: LIVE_FIELDS,
+        import: "common/lift.wgsl",
+        body: "data[id.x] = vec4<f32>(ground_at(p.xy), glide_at(p.xy).shift.x, 0.0, 0.0);",
+    };
+    let points: Vec<[f32; 4]> = (0..48 * 48)
+        .map(|k| {
+            let at = |i: usize, o: f32| o + (8.0 + i as f32) * world.cell;
+            [at(k % 48, world.grid_origin[0]), at(k / 48, world.grid_origin[1]), 0.0, 0.0]
+        })
+        .collect();
+    let seen = |t: &Rig| run_points_in(t, probe(), &points, *t.r.frame_uniforms());
+    let old = seen(&t);
+
+    let dir = std::env::temp_dir().join(format!("rr-gpu-test-zeiger-next-{}", std::process::id()));
+    scene::synth::write(&dir, 64).unwrap();
+    let mut scene = scene::Scene::load(&dir).unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    scene.buffers.get_mut("heights").unwrap().bytes = bytemuck::cast_slice(&bed(&base)).to_vec();
+    let mut pointer = renderer::orbit::Ground::new(&scene).unwrap();
+    let (carry, shaders) = (t.r.carry(), renderer::resources::shaders());
+    let (format, switches) = (Offscreen::FORMAT, t.r.switches.clone());
+    let mut next =
+        Renderer::following(&t.gpu, scene, switches, &shaders, format, SIZE, Some(carry), &mut Default::default())
+            .unwrap();
+    while !next.advance(&t.gpu, &camera, 6.0) {}
+    next.continue_from(&t.r);
+    next.strike(&known, true);
+    // Der Lauf rückt um 2 Welt nach +x. Sein Ufer erreicht das neue Bett erst nach und nach.
+    let (far, start, size) = (2.0, world.grid_origin[0] + 24.0 * world.cell, 2 * n);
+    let arrives = |x: f32| (x - start) / far;
+    let drift: Vec<[f32; 4]> = (0..size * size)
+        .map(|k| {
+            let ahead = arrives(world.grid_origin[0] + (0.5 * ((k % size) as f32 + 0.5) - 0.5) * world.cell);
+            [far, 0.0, ahead.clamp(0.0, 3.0), (ahead + 0.5).clamp(-0.5, 1.0)]
+        })
+        .collect();
+    let half = |v: f32| -> u16 {
+        // Normale Zahlen und null genügen hier.
+        let bits = v.to_bits();
+        if v == 0.0 {
+            0
+        } else {
+            ((bits >> 16) & 0x8000 | (((bits >> 23 & 255) - 112) << 10) | (bits >> 13 & 1023)) as u16
+        }
+    };
+    let bits: Vec<[u16; 4]> = drift.iter().map(|d| d.map(half)).collect();
+    let rect = renderer::fields::world_rect(&world);
+    next.fields().create("drift", [size; 2], 1, wgpu::TextureFormat::Rgba16Float, bytemuck::cast_slice(&bits), rect);
+    next.fields().set_opening(Some(renderer::fields::local::Opening {
+        size,
+        beds: vec![[0, half(1.0)]; size * size].into(),
+        drift: bits.into(),
+    }));
+    t.r = next;
+    let mut show = |t: &mut Rig, clock: f32, heights: &[f32]| {
+        t.r.settle_at = Some(clock);
+        t.r.set_heights(heights);
+        t.r.render(&t.gpu, &camera, 0.0, 0.0, &t.off.view);
+        renderer::gpu::check_errors().unwrap();
+        pointer.set_heights(heights, scale);
+        pointer.local = t.r.local_ground(clock);
+        let cpu: Vec<f32> = points.iter().map(|p| pointer.at(glam::Vec2::new(p[0], p[1]))).collect();
+        (seen(t), cpu)
+    };
+    let (at_swap, cpu_at_swap) = show(&mut t, 0.0, &before);
+    let sea = world.sea_level * scale + 0.1;
+    let land: Vec<usize> = (0..points.len()).filter(|&k| cpu_at_swap[k] > sea && old[k][0] > sea).collect();
+    let jump = land.iter().map(|&k| (at_swap[k][0] - old[k][0]).abs()).sum::<f32>() / land.len() as f32;
+    assert!(jump < 0.05, "im Tausch-Bild steht der Boden im Mittel um {jump} daneben");
+    let after = disc(&bed(&base), [36.0, 30.0], 6.0, -0.5);
+    let fine = land.iter().map(|&k| (at_swap[k][0] - cpu_at_swap[k]).abs()).fold(0.0, f32::max);
+    for (clock, sim) in [(0.37, &before), (0.5, &after), (0.62, &after)] {
+        let (gpu, cpu) = show(&mut t, clock, sim);
+        let (mut stands, mut beside, mut most, mut count) = (0.0f32, 0.0f32, 0.0f32, 0);
+        for &k in &land {
+            let p = points[k];
+            let apart = (gpu[k][0] - cpu[k]).abs();
+            most = most.max(apart);
+            // Noch nicht erreicht, aber im Bett, das kommt.
+            if (clock + 0.2..0.8).contains(&arrives(p[0])) {
+                stands = stands.max((gpu[k][0] - at_swap[k][0]).abs());
+                beside = beside.max((apart - (at_swap[k][0] - cpu_at_swap[k]).abs()).abs());
+                count += 1;
+            }
+        }
+        println!(
+            "Uhr {clock}: Boden davor bis {stands:.3} bewegt, Zeiger bis {beside:.3} daneben, überall {most:.3} (Form {fine:.3})"
+        );
+        assert!(count > 0 || clock > 0.6, "der Test sieht kein Land davor");
+        assert!(stands < 0.02, "Uhr {clock}: Der Boden vor dem Ufer bewegt sich um {stands}");
+        assert!(beside < 0.02 && most < 2.0 * fine + 0.05, "Uhr {clock}: Zeiger um {beside} / {most} daneben");
+        // Ein Hieb quer über das Ufer.
+        let struck = disc(sim, [33.0, 34.0], 10.0, -0.6);
+        let blow = Stroke::between(n, sim, &struck).unwrap();
+        if clock == 0.62 {
+            t.r.strike(&blow, false);
+            let (after, below) = show(&mut t, clock, &struck);
+            let depth = |k: usize| {
+                let cell = |c: usize, o: f32| ((points[k][c] - o) / world.cell).round() as usize;
+                let k = cell(1, world.grid_origin[1]) * n + cell(0, world.grid_origin[0]);
+                (struck[k] - sim[k]) * scale
+            };
+            // Unter dem Meeresspiegel liegt der Zeiger auf dem Wasser.
+            let off = (land.iter().filter(|&&k| below[k] > sea))
+                .map(|&k| ((after[k][0] - gpu[k][0] - depth(k)).abs(), (below[k] - cpu[k] - depth(k)).abs()))
+                .fold((0.0f32, 0.0f32), |m, o| (m.0.max(o.0), m.1.max(o.1)));
+            println!("Hieb: Bild bis {:.3}, Zeiger bis {:.3} neben seiner Tiefe", off.0, off.1);
+            assert!(off.0 < 0.02 && off.1 < 0.02, "der Boden springt beim Hieb: {off:?}");
+        }
     }
 }
 
