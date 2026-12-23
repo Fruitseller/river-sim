@@ -115,7 +115,7 @@ Lauf (2026-12-22). Links M4 Max mit 16 Threads ohne Last, rechts eine Linux-VM m
 | Sim-Schritt, 200 Jahre (Vergleichsmaß) | 79 | 78–102 | 213 | 200–270 |
 | schnelles Paket: Höhe kopieren | 0,3 | 0,3–0,5 | 0,8 | 0,7–2,0 |
 | Frame-Felder in Swift (`prepare_frame`) | 76 | 72–77 | 246 | 205–275 |
-| alle Felder kopieren, `from_parts` mit Seespiegel (VM: noch ohne) | 22,7 | 22,3–26,0 | 20 | 20–40 |
+| alle Felder kopieren, `from_parts` mit Seespiegel | 22,7 | 22,3–26,0 | – | – |
 | davon `sim_flowWeight` (rechnet `computeRain` und stellt die Welt zurück) | 1,3 | 1,2–1,4 | 4,5 | 3,9–9,9 |
 | Gerinne allein (`channel::fields`) | 915 | 903–941 | 4558 | 4224–4689 |
 | Aue allein (`floodplain::fields`) | 767 | 750–773 | 2453 | 2395–2710 |
@@ -126,7 +126,8 @@ Lauf (2026-12-22). Links M4 Max mit 16 Threads ohne Last, rechts eine Linux-VM m
 Der Seespiegel (`Scene::hold_water`) kam später dazu: alt und neu im Wechsel, je drei Prozesse zu 7 Läufen (M4 Max,
 2026-12-23), `from_parts` 7,2 → 22,7 ms nach 200 Jahren, in jedem der drei Paare gleich. Die Zeit
 wächst mit dem überschwemmten Gebiet, also mit der Schrittweite: 3 bis 4 ms nach 15 Jahren, knapp 7
-nach 60. Neben dem Gerinne sind das 1 bis 2 %.
+nach 60. Neben dem Gerinne sind das auf dem Mac 1 bis 2 %. Auf der VM ist nur der Stand
+davor gemessen (20 ms, 20–40).
 
 `sim_flowWeight` kostete 94 ms, solange es dafür die ganze Welt kopierte.
 

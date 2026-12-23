@@ -33,8 +33,6 @@ fn a_step_leaves_no_water_on_raised_slopes() {
     }
     world.recompute_flow().unwrap();
 
-    let deep =
-        |level: &[f32], h: &[f32]| level.iter().zip(h).filter(|(f, h)| **f > sea + SHORE && *f - *h > LAKE).count();
     let (mut before, mut after) = (0, 0);
     for _ in 0..6 {
         world.step(30.0).unwrap();
@@ -48,10 +46,11 @@ fn a_step_leaves_no_water_on_raised_slopes() {
         let ghost =
             |level: &[f32]| (0..n * n).filter(|&k| level[k] > sea + SHORE && level[k] - exact[k] > LAKE).count();
         (before, after) = (before + ghost(&stale), after + ghost(&held));
-        // Echte Seen bleiben: höchstens, was der alte Spiegel nicht schon hatte, fehlt.
-        let should: Vec<f32> = stale.iter().zip(&exact).map(|(a, b)| a.min(*b)).collect();
-        let (had, kept) = (deep(&should, &h), deep(&held, &h));
-        assert!(kept * 100 >= had * 97, "{kept} von {had} Seezellen übrig");
+        // Echte Seen bleiben: Was der alte Spiegel und der neue der Sim beide als See führen, fehlt nie.
+        let lake = |level: f32, k: usize| level > sea + SHORE && level - h[k] > LAKE;
+        let real: Vec<usize> = (0..n * n).filter(|&k| lake(stale[k].min(exact[k]), k)).collect();
+        let lost = real.iter().filter(|&&k| !lake(held[k], k)).count();
+        assert!(real.len() > 100 && lost == 0, "{lost} von {} Seezellen verloren", real.len());
     }
     assert!(before > 50, "ohne Ausgleich nur {before} Zellen: der Test prüft nichts");
     assert_eq!(after, 0, "Wasser, das der Boden nicht hält (vorher {before} Zellen)");
