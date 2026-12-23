@@ -741,7 +741,12 @@ impl Relief {
 
     /// Nimmt Zellen in das Gebiet auf, das `rework` gerade nacharbeitet.
     fn begin(&self, cells: &Rect) {
-        self.raised.area.set(self.raised.area.get().union(cells));
+        let area = self.raised.area.get();
+        if area.is_empty() {
+            // Angespart wird je Gebiet, was vom vorigen übrig ist, verfällt.
+            self.raised.saved.set(0.0);
+        }
+        self.raised.area.set(area.union(cells));
         let mut stale = self.raised.stale.get();
         for (level, stale) in stale.iter_mut().enumerate() {
             *stale = stale.union(&self.texels(cells, level));
