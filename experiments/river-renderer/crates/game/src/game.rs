@@ -183,6 +183,16 @@ impl StrokeWater {
     }
 }
 
+/// S. [`Game::drawn`].
+#[derive(Clone, Copy, Default)]
+pub struct Drawn {
+    /// Übernahmen davor.
+    pub state: usize,
+    /// Fortschritt des Übergangs, 1 = fertig.
+    pub settle: f32,
+    pub year: f64,
+}
+
 pub struct Game {
     /// Bildtakt und geregelte Auflösung; ohne VSync oder Fenster keine.
     pub pace: Option<Pace>,
@@ -190,6 +200,7 @@ pub struct Game {
     source: Box<dyn WorldSource>,
     worker: Worker,
     log: Log,
+    drawn: Drawn,
     pub journal: Journal,
     brush: Brush,
     shown: Option<Shown>,
@@ -292,6 +303,7 @@ impl Game {
             source,
             worker,
             log: Log::default(),
+            drawn: Drawn::default(),
             journal,
             shown: None,
             cut: Vec::new(),
@@ -618,9 +630,10 @@ impl Game {
         self.set_running(self.running);
     }
 
-    /// Wie weit das letzte Bild vom vorigen Stand zum gezeigten geglitten ist (`frame.settle.x`).
-    pub fn glided(&self) -> f32 {
-        self.shown.as_ref().map_or(1.0, |s| s.renderer.frame_uniforms().settle.x)
+    /// Weltstand, Fortschritt und Jahr des zuletzt GEZEICHNETEN Bilds. Nach dem Zeichnen kann im selben
+    /// Bild schon der nächste Stand übernehmen, einzeln abgefragt passten sie nicht zusammen.
+    pub fn drawn(&self) -> Drawn {
+        self.drawn
     }
 
     /// Wird gerade gepinselt?
@@ -865,6 +878,8 @@ impl Game {
         let started = Instant::now();
         s.renderer.set_scale(self.pace.as_ref().and_then(Pace::scale));
         s.renderer.render(&self.gpu, &camera, self.time, dt, view);
+        self.drawn =
+            Drawn { state: self.log.takeovers(), settle: s.renderer.frame_uniforms().settle.x, year: s.clock.now() };
         self.log.submitted(&self.gpu, started);
         let timer = s.renderer.timer.as_ref();
         self.journal.rendered(&s.renderer.trace, timer.map(|t| t.serial()));

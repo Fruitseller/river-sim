@@ -63,6 +63,7 @@ const USAGE: &str =
                     oder es mehr Übernahmen als Striche gibt
   --rate 10|30|60   mit --lapse: Tempo; dazu mit --out: Kamera steht (--view), Tick-Kurve nach kurve.csv
                     (Auswertung: scripts/tick.py); --brush pinselt dabei alle sechs Sekunden
+                    --from-start: ab dem Druck auf Start statt nach sechs Sekunden Anlauf
   --ui              mit --out: die Oberfläche steht mit im Bild
   --lapse [s]       Zeitraffer-Prüfung im Fenster (Vorgabe 40 s mit 60 J./s), stehend und fahrend. Fehler,
                     wenn ein Bild über 50 ms dauert
@@ -105,6 +106,7 @@ struct Options {
     /// Zeitraffer mit stehender Kamera und Tick-Kurve, J./s.
     rate: Option<f64>,
     brush: bool,
+    whole: bool,
     cut: Option<script::Cut>,
     clip: bool,
     ui: bool,
@@ -130,6 +132,7 @@ impl Options {
             lapse: None,
             rate: None,
             brush: false,
+            whole: false,
             cut: None,
             clip: false,
             ui: false,
@@ -162,6 +165,7 @@ impl Options {
                 "--lapse" => o.lapse = Some(value().map_or(Ok(40.0), |v| v.parse())?),
                 "--rate" => o.rate = Some(value().context("--rate 10|30|60")?.parse()?),
                 "--brush" => o.brush = true,
+                "--from-start" => o.whole = true,
                 "--input" => o.input = true,
                 "--cut" => o.cut = Some(value().context("--cut x0,z0,x1,z1,sekunden")?.parse()?),
                 "--out" => o.out = Some(value().context("--out ordner")?.into()),
@@ -191,7 +195,7 @@ impl Options {
             return Some(Script::strokes(count, self.vsync));
         }
         if let (Some(seconds), Some(rate), Some(_)) = (self.lapse, self.rate, &self.out) {
-            return Some(Script::watch(seconds, self.view.unwrap_or(1), self.orbit, rate, self.brush));
+            return Some(Script::watch(seconds, self.view.unwrap_or(1), self.orbit, rate, self.brush, self.whole));
         }
         if let Some(seconds) = self.lapse {
             return Some(Script::lapse(seconds, self.view, self.rate.unwrap_or(60.0), self.vsync));
@@ -330,7 +334,6 @@ fn offscreen(options: &Options, out: &std::path::Path) -> anyhow::Result<()> {
         if let Step::Done = step {
             break;
         }
-        let state = game.takeovers();
         game.frame(now, Duration::ZERO, &offscreen.view);
         if let Some((ui, paint)) = &mut shell {
             ui.run(&game.hud(), SIZE, 1.0);
@@ -341,7 +344,8 @@ fn offscreen(options: &Options, out: &std::path::Path) -> anyhow::Result<()> {
                 Some(t) => t,
                 None => tick.insert(tick::Tick::start(out, SIZE[0], game.classes())?),
             };
-            tick.push(&offscreen.read(game.gpu()), game.shown_year(), state, game.stroking(), game.glided())?;
+            let drawn = game.drawn();
+            tick.push(&offscreen.read(game.gpu()), drawn.year, drawn.state, game.stroking(), drawn.settle)?;
         }
         if options.clip && script.filming() {
             let film = match &mut film {

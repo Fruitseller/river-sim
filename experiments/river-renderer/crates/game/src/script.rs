@@ -188,8 +188,9 @@ impl Script {
 
     /// Zusehen, wie sich die Welt verändert: Zeitraffer bei stehender Kamera, für die
     /// Tick-Kurve (`tick.rs`). `brush`: alle sechs Sekunden ein Strich, reihum an drei Stellen,
-    /// erst heben, dann senken. Immer an derselben wüchse ein Turm aus dem Bild.
-    pub fn watch(seconds: f32, view: usize, orbit: Option<[f32; 5]>, rate: f64, brush: bool) -> Script {
+    /// erst heben, dann senken. Immer an derselben wüchse ein Turm aus dem Bild. `whole`: ab dem Druck
+    /// auf Start, sonst ohne die ersten sechs Sekunden, in denen der erste Übergang anläuft.
+    pub fn watch(seconds: f32, view: usize, orbit: Option<[f32; 5]>, rate: f64, brush: bool, whole: bool) -> Script {
         let start = orbit.map_or(Act::View(view), Act::Orbit);
         let mut phases = vec![
             phase("Laden", Act::Nothing, Until::Ready),
@@ -205,7 +206,7 @@ impl Script {
         if !brush {
             phases.push(phase("Zeitraffer", Act::Nothing, Until::After(seconds)));
         }
-        phases[first].shot = Some("anfang");
+        phases[first - usize::from(whole)].shot = Some("anfang");
         phases.last_mut().expect("eben gefüllt").shot = Some("ende");
         Script { judge: false, ..Script::new(phases) }
     }
