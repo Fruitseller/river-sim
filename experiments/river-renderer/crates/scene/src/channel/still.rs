@@ -9,6 +9,12 @@ use super::march::{Item, distance_to, march};
 use super::raster::NO_WATER;
 use super::{Input, lerp, smoothstep};
 
+/// Außerhalb der Aue ist stehendes Wasser, das nirgends tiefer ist als der erste Wert (Welt-Y), nasse
+/// Wiese, ab dem zweiten ein See. Dazwischen sinkt der Spiegel stetig bis auf den Grund: An einer
+/// harten Grenze würde ein ganzer See zur Wiese, weil er um einen Zentimeter flacher wird.
+const SHALLOW: [f32; 2] = [0.05, 0.10];
+/// Kleinster See (Zellen).
+const LAKE_CELLS: usize = 8;
 /// Flachste Senke der Aue, die als Tümpel gilt (Welt-Y), und kleinste Fläche.
 const POND_DEPTH: f32 = 0.008;
 const POND_CELLS: usize = 4;
@@ -44,23 +50,31 @@ pub struct StillWater {
 impl StillWater {
     pub fn new(input: &Input) -> StillWater {
         let n = input.n;
-        let field = |seeds: &[usize], reach: f32| {
-            let seeds: Vec<_> = seeds.iter().map(|&k| (k, 0.0f32)).collect();
-            let (dist, origin) = march(n, &seeds, |_| 1.0, reach);
-            let level = origin.iter().map(|&o| if o == u32::MAX { NO_WATER } else { input.filled[o as usize] });
-            (dist, level.collect::<Vec<_>>())
-        };
+        // Je Zelle, wie weit ihr Spiegel unter dem der Sim liegt.
+        let mut low = vec![0.0f32; n * n];
         let above_sea = |k: usize| input.filled[k] > input.sea + 1e-3;
-        // Außerhalb der Aue sind dünne Filme nasse Wiesen, keine Seen.
-        let mut lakes = areas(n, |k| above_sea(k) && input.standing(k) > 0.01);
-        lakes.retain(|a| a.len() >= 8 && a.iter().any(|&k| input.standing(k) > 0.1));
-        let lakes: Vec<usize> = lakes.concat();
+        let mut lakes = Vec::new();
+        for area in areas(n, |k| above_sea(k) && input.standing(k) > 0.01) {
+            let deep = area.iter().map(|&k| input.standing(k)).fold(0.0, f32::max);
+            let sinks = deep * (1.0 - smoothstep(SHALLOW[0], SHALLOW[1], deep));
+            if area.len() >= LAKE_CELLS {
+                area.iter().for_each(|&k| low[k] = sinks);
+                lakes.extend(area.into_iter().filter(|&k| input.standing(k) - sinks > 0.01));
+            }
+        }
         let mut in_lake = vec![false; n * n];
         lakes.iter().for_each(|&k| in_lake[k] = true);
         let mut ponds =
             areas(n, |k| input.floodplain[k] && !in_lake[k] && above_sea(k) && input.standing(k) > POND_DEPTH);
         ponds.retain(|a| a.len() >= POND_CELLS);
         let ponds = broad(n, &ponds.concat());
+        ponds.iter().for_each(|&k| low[k] = 0.0);
+        let field = |seeds: &[usize], reach: f32| {
+            let seeds: Vec<_> = seeds.iter().map(|&k| (k, 0.0f32)).collect();
+            let (dist, origin) = march(n, &seeds, |_| 1.0, reach);
+            let level = |&o: &u32| if o == u32::MAX { NO_WATER } else { input.filled[o as usize] - low[o as usize] };
+            (dist, origin.iter().map(level).collect::<Vec<_>>())
+        };
         // Meer: vom Rand her zusammenhängend unter dem Meeresspiegel.
         let edge = (0..n).flat_map(|k| [k, (n - 1) * n + k, k * n, k * n + n - 1]);
         std::thread::scope(|scope| {
@@ -302,6 +316,37 @@ mod tests {
         (0..6).for_each(|j| open[j * N + 5] = 7.0);
         held(N, &open, &mut filled, sea);
         assert_eq!([filled[5 * N + 5], filled[5 * N + 6]], [sea, sea]);
+    }
+
+    /// Wird ein See flacher, schrumpft er zur Wiese, statt auf einmal zu verschwinden.
+    #[test]
+    fn a_lake_growing_shallow_shrinks_into_a_meadow() {
+        let lake = |deep: f32| {
+            let bowl = |k: usize| ((k % N) as f32 - 12.0).hypot((k / N) as f32 - 12.0) * 0.012;
+            let h: Vec<f32> = (0..N * N).map(|k| 10.0 + bowl(k)).collect();
+            let input = Input {
+                n: N,
+                cell: 0.16,
+                origin: [0.0; 2],
+                sea: -1.0,
+                filled: h.iter().map(|h| h.max(10.0 + deep)).collect(),
+                h,
+                ice: vec![0.0; N * N],
+                floodplain: vec![false; N * N],
+                area: Vec::new(),
+                receiver: Vec::new(),
+                disturb: Vec::new(),
+            };
+            let still = StillWater::new(&input);
+            let level = still.at(&input, [12.0 * 0.16, 12.0 * 0.16]).level;
+            (still.lake.0.iter().filter(|d| **d == 0.0).count(), level - 10.0)
+        };
+        let steps: Vec<_> = (0..=30).map(|i| lake(0.12 - 0.003 * i as f32)).collect();
+        assert!(steps[0].0 > 150 && (steps[6].1 - 0.102).abs() < 1e-3, "ein See steht wie in der Sim: {steps:?}");
+        assert_eq!(steps[30].0, 0, "nasse Wiese");
+        for w in steps.windows(2) {
+            assert!(w[1].0 <= w[0].0 && w[0].0 - w[1].0 < 40, "auf einmal {} statt {} Zellen", w[1].0, w[0].0);
+        }
     }
 
     #[test]
