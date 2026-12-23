@@ -1,28 +1,87 @@
 # Das Spiel (`riversim`)
 
-App-Schale nach `docs/LIVE_PLAN.md` § 5, Stand Meilenstein M1. Die Swift-Simulation
-fehlt noch: Die Welt kommt aus einer Attrappe (`mock.rs`), die einen Szenen-Export
-verformt. Sie rechnet weder Abfluss noch Erosion.
+Fenster, Oberfläche, Werkzeuge und Zeitraffer über der echten Swift-Simulation. Der Plan dazu
+steht in `docs/LIVE_PLAN.md` § 4 und § 5.
 
 ```sh
-cargo build --release -p game
-target/release/riversim …/exports/1337-tal          # Tasten: riversim --help
-target/release/riversim …/exports/1337-tal --check  # Echtzeit-Prüfung, Pflicht vor jeder Abgabe
-target/release/riversim …/exports/1337-tal --demo bilder/   # Strich und Zeitraffer ohne Fenster
+# Aus experiments/river-renderer. Linux: vorher Swift wie in AGENTS.md § Befehle einrichten.
+cargo build --release -p game --features bridge
+target/release/riversim                             # neue Insel, Seed 1337 (--seed 42 = eine andere)
+target/release/riversim welt.rsworld                # ab einem Spielstand, auch aus Godot
+target/release/riversim --check                     # Echtzeit-Prüfung, Pflicht vor jeder Abgabe
+target/release/riversim --input                     # Maus, Tasten und Oberfläche im Fenster (macOS)
+target/release/riversim --demo bilder/ --ui         # Strich und Zeitraffer als Bilder, mit Oberfläche
 ```
+
+Ohne `--features bridge` oder mit einem Szenen-Export als Argument spielt eine Attrappe
+(`mock.rs`): alle sechs Werkzeuge, Zeitraffer und Zeitsprung, aber weder Abfluss noch Erosion, keine
+neue Insel und kein Spielstand.
+
+## Bedienung
+
+| Eingabe | Wirkung |
+| --- | --- |
+| Linke Maustaste | formen, solange gedrückt |
+| `1` bis `6` | Anheben, Absenken, Glätten, Einebnen, Aufrauen, Spitzhacke |
+| Shift | tauscht Anheben und Absenken, die Anzeige wechselt mit |
+| `[` `]`, Alt+Mausrad | Radius (oder Regler) |
+| Leertaste | Zeitraffer an, aus |
+| `,` `.` | langsamer, schneller: 10, 30, 60 Jahre je Sekunde |
+| Rechte Maustaste, Mausrad, `+` `-` | drehen und neigen, Abstand |
+| `W` `A` `S` `D` | bewegen |
+| `F1` `F2` `F3` | Diorama, Tal, Nah |
+| `F` | freier Flug, dazu `Q` `E` für die Höhe und Shift für schnell |
+| `F5` `F9`, Cmd oder Strg mit `S` und `O` | speichern, laden |
+| `Tab` | Oberfläche aus, ein |
+| `H` | Hilfe |
+| Esc | schließt, was offen ist, dann bricht es den Zeitsprung ab, dann fragt es nach dem Beenden |
+
+Oben rechts stehen Zeitsprung (+100 bis +100.000 Jahre, mit Fortschritt und Abbruch), Welt (Seed,
+speichern, laden, neue Insel, beenden), Kamera und Hilfe. Es gibt einen Spielstand:
+`~/Library/Application Support/io.github.fruitseller.riversim/welt.rsworld`, unter Linux
+`$XDG_DATA_HOME` bzw. `~/.local/share`, mit `RR_SAVES` in einem anderen Ordner.
+
+![Oberfläche über der Welt mit Seed 1337](../../docs/bilder/oberflaeche.jpg)
+
+![Vorschau der sechs Werkzeuge](../../docs/bilder/werkzeuge.jpg)
+
+Beide Bilder stammen von einem Software-Vulkan unter Linux mit sparsamen Schaltern, ohne Bewuchs
+und Wolken.
 
 ## Aufbau
 
 | Datei | Inhalt |
 | --- | --- |
-| `source.rs` | `WorldSource`: Befehle hinein, Pakete heraus. Zieht nach `crates/sim`, sobald es die gibt |
-| `mock.rs` | Attrappe. Reicht nur die Felder aus § 2 des Plans weiter, damit niemand von mehr abhängt |
-| `takeover.rs` | Feld-Worker und Messung der Übernahmen |
-| `game.rs` | Das Spiel ohne Fenster: gezeigter Stand, Strich, Zeitraffer |
-| `camera.rs`, `brush.rs` | Orbit, Ansichten, freier Flug; Rand des Pinsels |
-| `journal.rs` | Hänger-Protokoll |
-| `script.rs` | `--check` und `--demo` |
+| `tools.rs` | Tabelle der sechs Werkzeuge und die Regel, welche Hiebe ein Strich schickt. Ein neues Werkzeug ist eine Zeile |
+| `ui/` | Oberfläche. `mod.rs` entscheidet, wem ein Klick gehört, `panels.rs` malt, `paint.rs` ist der wgpu-Pass für egui |
+| `game.rs` | Das Spiel ohne Fenster: gezeigter Stand, Strich, Zeitraffer, Weltwechsel. `Action` ändert es, `Hud` beschreibt es |
 | `main.rs` | Fenster und Eingabe |
+| `clock.rs` | Anzeigezeit |
+| `saves.rs` | Ort des Spielstands |
+| `refill.rs` | Puffer, den Pinsel und Oberfläche je Bild neu füllen, statt einen neuen anzulegen |
+| `mock.rs` | Attrappe |
+| `takeover.rs` | Feld-Worker und Messung der Übernahmen |
+| `camera.rs`, `brush.rs` | Orbit, Ansichten, freier Flug; Vorschau des Pinsels |
+| `journal.rs` | Hänger-Protokoll |
+| `script.rs`, `events.rs` | `--check`, `--demo`, `--strokes`, `--lapse`; `--input` |
+
+## Oberfläche
+
+egui liefert Text, Trefferprüfung und Dreiecke. Den Zeichenpass und die Übersetzung der Eingaben
+hat das Spiel selbst: `egui-wgpu` 0.38 verlangt wgpu 30, hier läuft 31, und von `egui-winit` bräuchte
+es nur Zeiger und linke Maustaste. Tastatur bekommt egui nicht, es gibt kein Textfeld.
+
+`Ui::press` entscheidet beim Drücken, wem die linke Maustaste gehört, und dabei bleibt es bis zum
+Loslassen. Ein Zug vom Regler ins Gelände formt also nichts. Läuft ein Strich unter ein Panel, setzt
+er dort aus. Ein Klick neben ein offenes Menü schließt es nur.
+
+Gemalt wird nach dem Renderer in voller Auflösung, ohne Eingriff in `crates/renderer`.
+
+## Strich im Zeitraffer
+
+Die Zeit läuft im Strich weiter. Der Sim-Thread rechnet wartende Hiebe vor jedem Schritt, das Bild
+zeigt sie als Aufschlag auf allen gepufferten Höhen (`clock.rs`, `Layer`), auch wenn die Simulation
+der Anzeige voraus ist. In der Pause und im Zeitsprung ruht dagegen alles bis zum Ende des Strichs.
 
 ## Neuer Weltstand
 
@@ -37,8 +96,14 @@ Bewegungen bekommen je Bild höchstens 0,1 s, auch nach einem langen Hänger.
 ## Unterschiede zu Godot
 
 - Kleinster Pinselradius 0,6 statt 3 Einheiten (rund vier Sim-Zellen), für schmale Durchlässe.
-- Der Pinsel zeigt nur den Rand seines Wirkbereichs statt einer Gitterkuppel.
+- Statt der Gitterkuppel zeigt der Pinsel den Rand seines Wirkbereichs und darin je Werkzeug ein
+  eigenes Zeichen, beim Einebnen einen Ring auf der Zielhöhe.
+- Im Zeitraffer läuft die Zeit beim Malen weiter, in Godot hält sie an.
+- Zeitsprünge haben Fortschritt und Abbruch.
 - Das Spiel beginnt mit der Ansicht F1.
+- Es fehlen: Diagnose-Kennzahlen, Δ-Karte und Referenzpunkt (die Brücke reicht sie nicht durch), die
+  Wahl der Qualitätsstufe (die Auflösung regelt sich nach der GPU-Zeit) und der Weichzeichner
+  hinter den Panels.
 
 ## Hänger-Protokoll
 

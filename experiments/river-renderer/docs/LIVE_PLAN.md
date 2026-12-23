@@ -515,6 +515,11 @@ Stück rechnen.
 
 ### 3.8 Pinsel
 
+> **Stand 2026-12-23.** Gebaut ist der Strich ohne Vorhersage: Jeder Hieb liegt mit dem nächsten
+> `Fast` im Bild, und zwar als Aufschlag auf allen gepufferten Höhen, weil die Simulation der
+> Anzeige voraus ist (`crates/game/src/clock.rs`). Im Zeitraffer läuft die Zeit im Strich weiter,
+> die Schritte rechnen den Abfluss selbst. Vorhersage und Kachelweg sind offen.
+
 Während des Strichs rechnet niemand einen Frame. Der Sim-Thread nimmt Hiebe an und schickt `Fast`.
 Auf dem M4 Max kosten Abfluss 35 ms und Frame 31–37 ms. Alle 0,15 s beides wie in Godot
 (`Main.gd:2012–2064`) hielte den Sim-Thread zu rund 45 % der Zeit beschäftigt.
@@ -583,6 +588,12 @@ das TAA-Vorbild.
 
 ## 4. Funktionsparität mit Godot
 
+> **Stand 2026-12-23.** § 4.1 bis § 4.5 sind im Spiel bis auf diese Punkte: Seed eingeben, freie
+> Dateiwahl für Spielstände, Aussehen nach Alter und Tempo der Animation. Statt der Kuppel aus § 4.2
+> gibt es je Werkzeug ein eigenes Zeichen im Pinselrand. Aus § 4.6 fehlen Diagnose, Warnung bei
+> ungültigen Höhen, Δ-Karte, Referenz und die Wahl der Qualitätsstufe. Bedienung und Abweichungen
+> stehen in `crates/game/README.md`.
+
 Aufwand: S bis ein Tag, M mehrere Tage, L mehr als eine Woche, jeweils für einen Menschen
 geschätzt **[Annahme]**. „Brücke" = § 1.4, „Stand" = gezeigter Stand auf dem Hauptthread.
 
@@ -601,7 +612,7 @@ Quelle: `Main.gd:508–516` und `Sim/BrushTool.swift`.
 | Radius | 3 bis 30, Schritt 1, Vorgabe 10, `[` und `]` je 2 | S | UI |
 | Stärke | 0,25 bis 3,0, Schritt 0,05, Vorgabe 1. Je Bild × min(Δt, 0,05) × 60 | S | UI |
 | Nachzug im Strich | Godot: alle 0,15 s Abfluss neu und Frame `stroke`, am Ende `settled`. Hier ohne Frame, § 3.8 | S | Sim-Thread |
-| Strich und Zeitraffer | während des Strichs beginnen keine Schritte und keine Sprungstücke | S | Sim-Thread, gibt es |
+| Strich und Zeitraffer | Godot beginnt im Strich keinen Schritt. Hier läuft der Zeitraffer weiter, nur Sprungstücke warten (Wunsch des Eigners) | S | Sim-Thread, gibt es |
 | Sofort sichtbar | jedes Bild im Strich | M | Vorhersage, § 3.8 |
 
 ### 4.2 Zeiger
@@ -702,16 +713,21 @@ Auch der Hauptzweig von egui steht noch auf wgpu 30. Drei Wege:
 Empfehlung: Weg 1. Er hängt an keiner fremden Freigabe, und bei jedem wgpu-Update bleibt der
 Renderer frei. Erscheint ein passendes `egui-wgpu`, ersetzt es den Pass.
 
+> **Gebaut (2026-12-23):** Weg 1 ohne `egui-winit`. Das Spiel reicht egui nur Zeiger und linke
+> Maustaste (`crates/game/src/ui/mod.rs`), die Tastatur behält es selbst. Der Zeichenpass
+> `ui/paint.rs` hat samt Shader rund 200 Zeilen.
+
 ### 5.3 Aufbau und Aussehen
 
-Anordnung wie in Godot: oben links Titel, Jahr, Tempo und Werkzeuge, oben rechts Sprünge, unten
-rechts Diagnose, Welt und Kamera, unten der Hinweistext. Werkzeuge stehen als Tabelle in
+Anordnung: oben links Jahr, Tempo und Werkzeuge, oben rechts eine Leiste mit Menüs für Zeitsprung,
+Welt, Kamera und Hilfe, unten Meldungen und der Fortschritt eines Sprungs. Godot hat rechts dauerhaft
+offene Panels, hier klappen sie auf, damit die Landschaft frei bleibt. Werkzeuge stehen als Tabelle in
 `crates/game`, neues Werkzeug gleich neue Zeile.
 
-- Schrift: egui bringt eine mit. Umlaute und `Δ` sind beim ersten Bild zu prüfen.
+- Schrift: Inter in zwei Schnitten, auf lateinische Zeichen gekürzt und eingebettet (OFL, `NOTICE`).
 - Icons: `game/scripts/UiIcon.gd` zeichnet sie als Linien. Das lässt sich mit eguis Painter
   nachzeichnen, Bilddateien braucht es nicht.
-- Glasoptik mit Weichzeichner: erst einfarbig halbtransparent, der Weichzeichner kommt in M6 (S).
+- Glasoptik mit Weichzeichner: bisher einfarbig halbtransparent, der Weichzeichner kommt in M6 (S).
 - Die UI wird nach Tonemapping und TAA in voller Auflösung gezeichnet, sonst schmiert Text.
 
 ## 6. Auslieferung

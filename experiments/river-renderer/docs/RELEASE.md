@@ -56,7 +56,8 @@ shasum -a 256 -c RiverSim-v0.3.0-macos-arm64.zip.sha256
 ```
 
 Bedienung: **Doppelklick** erzeugt die Insel zu Seed 1337 (Ladebild rund 10 s, beim allerersten Start rund 30 s) und
-startet das Spiel. Tasten und weitere Aufrufe:
+startet das Spiel. Die Tasten zeigt `H` im Spiel, sie stehen auch in `crates/game/README.md`. Weitere
+Aufrufe:
 
 ```sh
 RiverSim.app/Contents/MacOS/RiverSim --help
