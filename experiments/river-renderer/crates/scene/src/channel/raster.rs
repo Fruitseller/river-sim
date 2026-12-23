@@ -42,7 +42,7 @@ pub struct WaterFields {
     /// Quelle des Schwebstoffstoßes je Zelle (n², 0…255), leer ohne; s. `silt.rs`.
     pub silt: Vec<u8>,
     /// Kantenlänge und Texel des Felds, mit dem sich neue Betten öffnen, 0 ohne; s. `opening.rs`.
-    pub opening: (usize, Vec<[u16; 4]>),
+    pub opening: super::opening::Opening,
 }
 
 /// Küste auf dem Sim-Raster.

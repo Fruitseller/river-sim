@@ -284,18 +284,7 @@ fn a_successor_glides_from_the_old_ground_to_its_own() {
     t.r.dig(-5.0, beds.collect());
     t.frame(&camera);
     let probe = || Probe {
-        fields: &[
-            "height",
-            "height_minmax",
-            "water_level",
-            "channel",
-            "flow_velocity",
-            "aue_time",
-            "aue_form",
-            "aue_chron",
-            "wind_flow",
-            "wind_shelter",
-        ],
+        fields: LIVE_FIELDS,
         import: "common/lift.wgsl",
         // Stufe 1: So fein ist `rest`.
         body: "data[id.x] = vec4<f32>(surface_height_lod(p.xy, 1.0) + lift_at(p.xy).x, \
@@ -357,36 +346,58 @@ fn every_place_arrives_by_the_end_of_the_glide() {
     let Some(mut t) = rig("ankunft", &["height_res=512", "channel_res=512"]) else { return };
     let camera = t.camera;
     t.frame(&camera);
-    // Texel von `opening`: neue Betten, dann wandernde Läufe mit Ankunft 0…3 und Versatz 0…2,5.
-    let beds = (0..12).map(|k| [0.05 * k as f32, 0.35 + 0.05 * (k % 3) as f32, 0.0, 0.0]);
-    // Das hintere Ufer folgt dem vorderen, dahinter war es nie.
+    let probe = |body| Probe { fields: LIVE_FIELDS, import: "common/live.wgsl", body };
+    let beds: Vec<[f32; 4]> = (0..12).map(|k| [0.05 * k as f32, 0.35 + 0.05 * (k % 3) as f32, 0.0, 0.0]).collect();
+    // Ankunft 0…3, Versatz 0…2,5; das hintere Ufer folgt dem vorderen, dahinter war es nie.
     let walks = (0..61 * 11).map(|k| {
         let (arrives, far) = (0.05 * (k % 61) as f32, 0.25 * (k / 61) as f32);
-        [(arrives + 0.3).min(1.0), 1.0 + arrives, far, 0.0]
+        [far, 0.0, arrives, (arrives + 0.3).min(1.0)]
     });
-    let behind = (0..12 * 11).map(|k| [-0.5 + 0.07 * (k % 12) as f32, 1.0, 0.25 * (k / 12) as f32, 0.0]);
-    let points: Vec<[f32; 4]> = beds.chain(walks).chain(behind).collect();
-    let probe = || Probe {
-        fields: &[
-            "height",
-            "height_minmax",
-            "water_level",
-            "channel",
-            "flow_velocity",
-            "aue_time",
-            "aue_form",
-            "aue_chron",
-            "wind_flow",
-            "wind_shelter",
-        ],
+    let behind = (0..12 * 11).map(|k| [0.25 * (k / 12) as f32, 0.0, 0.0, -0.5 + 0.07 * (k % 12) as f32]);
+    let walks: Vec<[f32; 4]> = walks.chain(behind).collect();
+    let bed = "let q = p.xy; data[id.x] = vec4<f32>(settle_of(q, vec4<f32>(0.0), vec2<f32>(0.0, 0.96)), settle_of(q, vec4<f32>(0.0), vec2<f32>(0.99, 1.0)));";
+    let walk = "let q = vec2<f32>(0.0, 1.0); data[id.x] = vec4<f32>(settle_of(q, p, vec2<f32>(0.0)).x, settle_of(q, p, vec2<f32>(0.96)).x, settle_of(q, p, vec2<f32>(0.99)).x, settle_of(q, p, vec2<f32>(1.0)).x);";
+    for (points, body, wanders) in [(beds, bed, false), (walks, walk, true)] {
+        for (p, s) in points.iter().zip(run_points_in(&t, probe(body), &points, *t.r.frame_uniforms())) {
+            assert!(s[0] == 0.0 && s[3] > 1.0 - 1e-6, "{p:?}: Anfang und Ende {s:?}");
+            // Nur die Uferkante selbst (Ankunft 0,85…1) bricht so spät ab.
+            assert!(s[2] > 0.95 || (wanders && (0.85..1.0).contains(&p[2])), "{p:?}: kurz vor Schluss erst {s:?}");
+            assert!(s[1] <= s[2] && s[2] <= s[3], "{p:?}: rückwärts {s:?}");
+        }
+    }
+}
+
+/// Zwischen einem wandernden Lauf und einem neuen Bett liegt keine Naht: Sind beide weiter als der
+/// gewöhnliche Gang, ist es auch jeder Ort dazwischen. Sonst stünde dort altes Land als Nadel im Fluss.
+#[test]
+fn no_old_land_stands_between_a_wandering_river_and_a_new_bed() {
+    let Some(mut t) = rig("naht", &["height_res=512", "channel_res=512"]) else { return };
+    let camera = t.camera;
+    t.frame(&camera);
+    const FINE: usize = 64;
+    // x Weg vom Lauf zum Bett, y und z Nummer von Lauf und Bett, w Uhr.
+    let points: Vec<[f32; 4]> = (0..4 * 3 * 3)
+        .flat_map(|m| {
+            let clock = [0.4, 0.6, 0.8][m / 12];
+            (0..=FINE).map(move |k| [k as f32 / FINE as f32, (m % 4) as f32, (m / 4 % 3) as f32, clock])
+        })
+        .collect();
+    let probe = Probe {
+        fields: LIVE_FIELDS,
         import: "common/live.wgsl",
-        body: "data[id.x] = vec4<f32>(settle_of(p, vec2<f32>(0.0)).x, settle_of(p, vec2<f32>(0.96)).x, settle_of(p, vec2<f32>(0.99)).x, settle_of(p, vec2<f32>(1.0)).x);",
+        body: "var walks = array<vec4<f32>, 4>(vec4<f32>(1.5, 0.0, 0.1, 0.6), vec4<f32>(0.8, 0.0, 0.3, 0.9), vec4<f32>(2.0, 0.0, 0.0, 0.2), vec4<f32>(0.5, 0.0, 0.9, 1.0)); var beds = array<vec2<f32>, 3>(vec2<f32>(0.0, 0.35), vec2<f32>(0.2, 0.4), vec2<f32>(0.45, 0.55)); let q = mix(vec2<f32>(0.0, 1.0), beds[u32(p.z)], p.x); let d = mix(walks[u32(p.y)], vec4<f32>(0.0, 0.0, walks[u32(p.y)].zw), p.x); data[id.x] = vec4<f32>(settle_of(q, d, vec2<f32>(p.w)).x, 0.0, 0.0, 0.0);",
     };
-    for (p, s) in points.iter().zip(run_points_in(&t, probe(), &points, *t.r.frame_uniforms())) {
-        assert!(s[0] == 0.0 && s[3] > 1.0 - 1e-6, "{p:?}: Anfang und Ende {s:?}");
-        // Nur die Uferkante selbst (Ankunft 0,85…1) bricht so spät ab.
-        assert!(s[2] > 0.95 || (1.85..2.0).contains(&p[1]), "{p:?}: kurz vor Schluss erst {s:?}");
-        assert!(s[1] <= s[2] && s[2] <= s[3], "{p:?}: rückwärts {s:?}");
+    let clocks = run_points_in(&t, probe, &points, *t.r.frame_uniforms());
+    for (way, points) in clocks.chunks(FINE + 1).zip(points.chunks(FINE + 1)) {
+        let (from, to) = (way[0][0], way[FINE][0]);
+        let least = way.iter().map(|c| c[0]).fold(f32::MAX, f32::min);
+        assert!(
+            least > from.min(to).min(points[0][3]) - 0.02,
+            "Nadel {least} zwischen {from} und {to}: {:?}",
+            points[0]
+        );
+        let step = way.windows(2).map(|w| (w[1][0] - w[0][0]).abs()).fold(0.0, f32::max);
+        assert!(step < 0.12, "Sprung um {step} bei {:?}", points[0]);
     }
 }
 
@@ -399,22 +410,7 @@ fn foam_follows_the_river_through_a_glide() {
     let camera = t.camera;
     t.frame(&camera);
     // Gefälle beider Stände 0,30 und 0,34, des gezeigten Spiegels 0,46, seines Rands beim Abtauchen 5.
-    let probe = |body| Probe {
-        fields: &[
-            "height",
-            "height_minmax",
-            "water_level",
-            "channel",
-            "flow_velocity",
-            "aue_time",
-            "aue_form",
-            "aue_chron",
-            "wind_flow",
-            "wind_shelter",
-        ],
-        import: "common/live.wgsl",
-        body,
-    };
+    let probe = |body| Probe { fields: LIVE_FIELDS, import: "common/live.wgsl", body };
     let steps: Vec<[f32; 4]> = (0..=20).map(|k| [k as f32 / 20.0, 0.0, 0.0, 0.0]).collect();
     let tilt = |body| -> Vec<f32> {
         run_points_in(&t, probe(body), &steps, *t.r.frame_uniforms()).iter().map(|v| v[0]).collect()
@@ -454,18 +450,7 @@ fn a_successor_glides_from_the_old_water() {
     }
     let [x, z, _, size] = renderer::fields::world_rect(&scene.manifest.world);
     let probe = || Probe {
-        fields: &[
-            "height",
-            "height_minmax",
-            "water_level",
-            "channel",
-            "flow_velocity",
-            "aue_time",
-            "aue_form",
-            "aue_chron",
-            "wind_flow",
-            "wind_shelter",
-        ],
+        fields: LIVE_FIELDS,
         import: "common/live.wgsl",
         body: "data[id.x] = vec4<f32>(shown_level(p.xy), shown_channel(p.xy).shore, shown_channel(p.xy).side, 0.0);",
     };
@@ -2659,6 +2644,20 @@ const EDGE_PROBE: Probe = Probe {
 };
 
 /// Ein Stück WGSL je Punkt `p`, das sein Ergebnis nach `data[id.x]` schreibt.
+/// Felder für Proben mit `common/live.wgsl`.
+const LIVE_FIELDS: &[&str] = &[
+    "height",
+    "height_minmax",
+    "water_level",
+    "channel",
+    "flow_velocity",
+    "aue_time",
+    "aue_form",
+    "aue_chron",
+    "wind_flow",
+    "wind_shelter",
+];
+
 struct Probe {
     fields: &'static [&'static str],
     import: &'static str,
@@ -2709,8 +2708,8 @@ fn cs_main(@builtin(global_invocation_id) id: vec3<u32>) {{
     bindings.update(&t.gpu.queue, &uniforms, &renderer::default_switches());
     let fields: Vec<_> = probe.fields.iter().map(|n| t.r.fields().get(n).unwrap()).collect();
     let mut entries: Vec<_> = fields.iter().zip(if whole { 0.. } else { 2.. }).map(|(f, b)| f.entry(b)).collect();
-    let moving =
-        ["lift", "live", "rest", "past_water", "opening", "stroke"].map(|name| t.r.fields().get(name).unwrap());
+    let moving = ["lift", "live", "rest", "past_water", "opening", "stroke", "drift"]
+        .map(|name| t.r.fields().get(name).unwrap());
     if whole {
         entries.extend(moving.iter().zip(11..).map(|(f, b)| f.entry(b)));
     }

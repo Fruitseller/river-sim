@@ -5,8 +5,8 @@
 //!
 //! Je Texel Beginn und Dauer in Anteilen des ganzen Übergangs. (0, 1) = der gewöhnliche Gang,
 //! dahin läuft das Feld am Rand stetig aus. Beginn + Dauer ≤ 1: Am Ende steht überall genau der
-//! neue Stand. Wo ein Lauf wandert (`drift.rs`), folgen sein Versatz und, als Dauer über 1, wann
-//! sein Ufer ankommt.
+//! neue Stand. Wohin ein Lauf wandert (`drift.rs`), steht daneben in einem eigenen Feld: Der Shader rechnet
+//! beide Uhren und mischt erst sie. In einem Feld stellte die Naht dazwischen Nadeln ins Gelände.
 
 use super::drift::{self, Before, Move};
 use super::raster::half_bits;
@@ -35,8 +35,6 @@ const FLOW: [f32; 2] = [300.0, 900.0];
 
 /// Kantenlänge des Felds je Sim-Zelle.
 const FINE: usize = 2;
-/// Bis zu diesem Anteil neues Bett gilt vor einem wandernden Ufer noch die Wanderung.
-const BOTH: f32 = 0.3;
 
 /// Ein altes Bett hält so lange (Anteil des Übergangs), bis sein Ersatz offen ist: Verlandete es
 /// zugleich, liefe der Fluss unterwegs nirgends.
@@ -63,21 +61,24 @@ struct Texel {
     closes: f32,
 }
 
-/// Beginn und Dauer je Texel (Halbfloat-Bits) auf `size`² über dem Sim-Raster; leer, wenn sich
-/// zwischen den gezeigten Läufen `before` (`old`) und `now` weder ein neues Bett öffnet noch ein
-/// Lauf wandert. Dahinter der Versatz wandernder Läufe (`drift.rs`): Sie öffnen kein Bett.
-pub(super) fn field(
-    input: &Input,
-    before: &Wet,
-    old: &Before,
-    now: &[Vec<Station>],
-    moves: &[Vec<Move>],
-) -> (usize, Vec<[u16; 4]>) {
+/// Beide Felder je Texel (Halbfloat-Bits) auf `size`² über dem Sim-Raster, leer ohne Übergang.
+#[derive(Default)]
+pub struct Opening {
+    pub size: usize,
+    /// Beginn und Dauer eines neuen Betts.
+    pub beds: Vec<[u16; 2]>,
+    /// Versatz (Welt, xz) eines wandernden Laufs, Ankunft und Abzug seiner Ufer.
+    pub drift: Vec<[u16; 4]>,
+}
+
+/// Leer, wenn sich zwischen den gezeigten Läufen `before` (`old`) und `now` weder ein neues Bett öffnet noch ein
+/// Lauf wandert. Wandernde Läufe öffnen kein Bett.
+pub(super) fn field(input: &Input, before: &Wet, old: &Before, now: &[Vec<Station>], moves: &[Vec<Move>]) -> Opening {
     let drift = drift::field(input, now, moves);
     let fresh: Vec<Fresh> =
         now.iter().zip(moves).flat_map(|(run, moves)| stretches(input, before, &drift, run, moves)).collect();
     if fresh.is_empty() && drift.is_empty() {
-        return (0, Vec::new());
+        return Opening::default();
     }
     let size = input.n * FINE;
     let mut at = vec![Texel { start: 1.0 - DURATION, opens: 0.0, rill: 0.0, closes: 0.0 }; size * size];
@@ -108,7 +109,7 @@ pub(super) fn field(
             }
         }
     }
-    let calm = [0.0, 1.0, 0.0, 0.0].map(half_bits);
+    let calm = ([0.0, 1.0].map(half_bits), [0; 4]);
     let bits = |(k, t): (usize, Texel)| {
         let [i, j] = [k % size, k / size].map(|t| (t as f32 + 0.5) / FINE as f32 - 0.5);
         let [x, z, arrives, inner, leaves] = drift::sample(&drift, input.n, i, j);
@@ -131,18 +132,13 @@ pub(super) fn field(
         let w = new + old;
         let share = if w > 0.0 { new / w } else { 1.0 };
         let (start, takes) = (lerp(CLOSES, start, share), lerp(1.0 - CLOSES, takes, share));
-        // Über 1 steht in der Dauer die Ankunft des Ufers. Dazwischen klingt erst der Versatz aus, dann
-        // die Ankunft, dann setzt das neue Bett ein: Ein Sprung im Feld risse einen Schlitz ins Land.
-        // In der Rinne bleibt der Versatz: An ihrem Saum stünde sonst ein Grat im Hauptfluss.
-        let ends = |from: f32, w: f32| 1.0 - smoothstep(from, from + 0.5 * BOTH, w);
-        let shift = ends(0.0, t.opens.max(t.closes) * beyond);
-        let arrives = ends(0.5 * BOTH, w) * moved * arrives;
-        let opens = (w - BOTH * moved).max(0.0) / (1.0 - BOTH * moved);
-        // Wo sich kein Bett öffnet, steht im Beginn, wann das hintere Ufer abzieht.
-        let first = if opens > 0.0 { opens * start } else { leaves * moved * shift };
-        [first, 1.0 + arrives - opens * (1.0 - takes), x * shift, z * shift].map(half_bits)
+        // Wo ein Bett aufgeht, rutscht nichts. In der Rinne bleibt der Versatz: An ihrem Saum stünde sonst
+        // ein Grat im Hauptfluss.
+        let slides = 1.0 - smoothstep(0.0, 0.15, t.opens.max(t.closes) * beyond);
+        ([w * start, 1.0 - w * (1.0 - takes)].map(half_bits), [x * slides, z * slides, arrives, leaves].map(half_bits))
     };
-    (size, at.into_iter().enumerate().map(bits).collect())
+    let (beds, drift) = at.into_iter().enumerate().map(bits).unzip();
+    Opening { size, beds, drift }
 }
 
 /// Neue Strecken eines Laufs, je Stützpunkt mit Beginn ab ihrem Einlauf.
@@ -283,7 +279,7 @@ mod tests {
             .collect()
     }
 
-    fn field(input: &Input, old: &[Station], now: &[Vec<Station>], moves: &[Vec<Move>]) -> (usize, Vec<[u16; 4]>) {
+    fn field(input: &Input, old: &[Station], now: &[Vec<Station>], moves: &[Vec<Move>]) -> Opening {
         let (wet, was) = (Wet::new(input, [old].into_iter()), Before::new(input, [old].into_iter()));
         super::field(input, &wet, &was, now, moves)
     }
@@ -294,9 +290,9 @@ mod tests {
     }
 
     /// Fortschritt nach `clock` an einer Zelle, wie `settle_at` ihn rechnet.
-    fn progress((size, field): &(usize, Vec<[u16; 4]>), x: f32, z: f32, clock: f32) -> f32 {
+    fn progress(o: &Opening, x: f32, z: f32, clock: f32) -> f32 {
         let t = |v: f32| ((v + 0.5) * FINE as f32) as usize;
-        let [start, duration, ..] = field[t(z) * size + t(x)].map(from_half);
+        let [start, duration] = o.beds[t(z) * o.size + t(x)].map(from_half);
         ((clock - start) / duration.min(1.0 - start)).clamp(0.0, 1.0)
     }
 
@@ -322,14 +318,14 @@ mod tests {
     fn the_field_has_no_steps() {
         let input = input();
         let old = run(0.0);
-        let (size, field) = field(&input, &old, &[run(20.0)], &[still()]);
-        let v: Vec<[f32; 4]> = field.iter().map(|t| t.map(from_half)).collect();
+        let Opening { size, beds, .. } = field(&input, &old, &[run(20.0)], &[still()]);
+        let v: Vec<[f32; 2]> = beds.iter().map(|t| t.map(from_half)).collect();
         let most = (0..size * (size - 1)).filter(|k| k % size + 1 < size).fold(0.0f32, |m, k| {
             let step = |a: usize| (0..2).map(|c| (v[k][c] - v[a][c]).abs()).fold(0.0, f32::max);
             m.max(step(k + 1)).max(step(k + size))
         });
         assert!(most < 0.12, "Sprung von {most} zwischen zwei Texeln");
-        assert!(v.iter().all(|[s, d, ..]| *s >= 0.0 && s + d <= 1.0 + 1e-3));
+        assert!(v.iter().all(|[s, d]| *s >= 0.0 && s + d <= 1.0 + 1e-3));
     }
 
     #[test]
@@ -342,36 +338,36 @@ mod tests {
             .map(|(i, s)| Station { pos: [75.0 * 0.16, (75.0 - 0.32 * i as f32) * 0.16], tan: [0.0, -1.0], ..*s })
             .collect();
         let moves = [vec![([0.0, 1.6], 1.0); 200], still()[..80].to_vec()];
-        let (size, field) = field(&input, &old, &[now, tributary], &moves);
+        let field = field(&input, &old, &[now, tributary], &moves);
         let near = |x: f32, z: f32| {
             let t = |v: f32| ((v + 0.5) * FINE as f32) as usize;
-            field[t(z) * size + t(x)].map(from_half)
+            let k = t(z) * field.size + t(x);
+            (field.beds[k].map(from_half), field.drift[k].map(from_half))
         };
         let at = |z: f32| near(75.0, z);
         for (x, z) in [(75.0, 40.0), (75.0, 45.0), (68.0, 45.0), (68.0, 50.0), (82.0, 50.0)] {
-            let v = near(x, z);
-            assert!(v[1] >= 1.0 && v[3] > 1.4, "auf dem Weg des Flusses, ({x}, {z}): {v:?}");
+            let (bed, drift) = near(x, z);
+            assert!(bed[1] > 0.95 && drift[1] > 1.4, "auf dem Weg des Flusses, ({x}, {z}): {bed:?} {drift:?}");
         }
         // Von der neuen Mitte an steht die Rinne des Zubringers offen, bevor das Ufer (Ankunft
         // (z − 42) / 10) da ist: Er reißt unterwegs nicht ab.
         for z in [50.0, 51.0, 52.0] {
-            let [start, takes, ..] = at(z);
+            let [start, takes] = at(z).0;
             assert!(takes < 0.5 && start + takes < (z - 42.0) / 10.0 + 0.05, "Rinne, z = {z}: {:?}", at(z));
         }
         for z in [58.0, 65.0] {
-            assert!(at(z)[1] < 0.9 && at(z)[3].abs() < 0.3, "im neuen Bett, z = {z}: {:?}", at(z));
+            assert!(at(z).0[1] < 0.9 && at(z).1[1].abs() < 0.3, "im neuen Bett, z = {z}: {:?}", at(z));
         }
         // Neben der Rinne rutscht vor dem neuen Ufer (z = 52) kein Land, sonst klaffte dort ein Schlitz;
         // in ihr nicht mehr, sobald sie offen ist. Gezählt wie in `lift.wgsl`: Versatz, solange der
         // Ort zwischen beiden Ständen steht.
-        let slides = |v: [f32; 4], clock: f32| {
-            let [start, takes, _, d] = v;
-            if takes < 1.0 {
+        let slides = |([start, takes], [_, d, arrives, _]): ([f32; 2], [f32; 4]), clock: f32| {
+            if takes < 0.8 {
                 let c = ((clock - start) / takes.min(1.0 - start)).clamp(0.0, 1.0);
                 return 2.0 * c * (1.0 - c) * d;
             }
-            let edge = 0.14 / d.max(0.1);
-            let stands = smoothstep(-0.2 * edge, edge, takes - 1.0 - clock) * smoothstep(0.1, 0.5, d);
+            let edge = 0.32 / d.max(0.1);
+            let stands = smoothstep(0.0, edge, arrives - clock) * smoothstep(0.1, 0.5, d);
             2.0 * clock * (1.0 - clock) * d * (1.0 - stands)
         };
         for z in (104..140).map(|t| 0.5 * t as f32) {
@@ -386,6 +382,6 @@ mod tests {
     fn a_river_that_only_wanders_opens_nothing() {
         let input = input();
         let old = run(0.0);
-        assert_eq!(field(&input, &old, &[run(1.5)], &[still()]).0, 0);
+        assert_eq!(field(&input, &old, &[run(1.5)], &[still()]).size, 0);
     }
 }

@@ -134,6 +134,7 @@ impl HeightField {
                 init.fields.get("rest")?.entry(13),
                 init.fields.get("past_water")?.entry(14),
                 init.fields.get("opening")?.entry(15),
+                init.fields.get("drift")?.entry(17),
                 init.fields.get("stroke")?.entry(16),
             ],
         });

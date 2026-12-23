@@ -12,11 +12,12 @@
 @group(1) @binding(11) var lift_field: texture_2d<f32>;
 @group(1) @binding(13) var rest_field: texture_2d<f32>;   // x Rest, yz Gefälle
 // Wie sich neue Flussbetten öffnen (scene/src/channel/opening.rs): x Beginn, y Dauer in Anteilen
-// von `frame.settle.x`; (0, 1) = im Takt aller, so auch das eine Texel ohne neues Bett. zw: so weit
-// (Welt, xz) ist ein Lauf vom vorigen in diesen Stand gewandert (scene/src/channel/drift.rs). Ab 1
-// zählt y dort weiter, wann sein vorderes Ufer ankommt (Anteil des Wegs, ab 1 nie), und x, wann das
-// hintere abzieht (unter 0: Es war nie hier).
+// von `frame.settle.x`; (0, 1) = im Takt aller, so auch das eine Texel ohne neues Bett.
 @group(1) @binding(15) var opening_field: texture_2d<f32>;
+// Wohin ein Lauf vom vorigen in diesen Stand gewandert ist (scene/src/channel/drift.rs): xy Versatz
+// (Welt, xz), z wann sein vorderes Ufer ankommt (Anteil des Wegs, ab 1 nie), w wann das hintere
+// abzieht (unter 0: Es war nie hier).
+@group(1) @binding(17) var drift_field: texture_2d<f32>;
 // So weit haben Striche den Boden seit der Übernahme dieses Stands bewegt (Welt-Y, Betrag).
 @group(1) @binding(16) var stroke_field: texture_2d<f32>;
 
@@ -40,27 +41,32 @@ fn struck_at(xz: vec2<f32>) -> f32 {
     return smoothstep(0.05, 0.60, textureSampleLevel(stroke_field, samp_linear, sim_uv(xz), 0.0).r);
 }
 
-// Örtlicher Fortschritt zu den Uhrzeiten `at` aus einem Texel von `opening_field`.
-fn settle_of(field: vec4<f32>, at: vec2<f32>) -> vec2<f32> {
-    let wanders = field.y >= 1.0;
-    let o = vec2<f32>(select(max(field.x, 0.0), 0.0, wanders), min(field.y, 1.0));
-    let share = min((1.0 - o.y) / (1.0 - OPENING_DURATION), 1.0);
+// Wie sehr das Texel ein neues Bett ist, 0…1.
+fn bed_share(bed: vec2<f32>) -> f32 {
+    return clamp((1.0 - bed.y) / (1.0 - OPENING_DURATION), 0.0, 1.0);
+}
+
+// Örtlicher Fortschritt zu den Uhrzeiten `at` aus einem Texel von `opening_field` und `drift_field`.
+fn settle_of(bed: vec2<f32>, drift: vec4<f32>, at: vec2<f32>) -> vec2<f32> {
+    let share = bed_share(bed);
     // Durch den Rest geteilt, nicht durch die gerundete Dauer: am Ende steht genau 1.
-    let p = clamp((at - o.x) / max(min(o.y, 1.0 - o.x), 1e-3), vec2<f32>(0.0), vec2<f32>(1.0));
+    let p = clamp((at - bed.x) / max(min(bed.y, 1.0 - bed.x), 1e-3), vec2<f32>(0.0), vec2<f32>(1.0));
     // Das Bett setzt weich ein und aus, ringsum bleibt der Gang der Uhr.
-    let clock = p + share * (p * p * (3.0 - 2.0 * p) - p);
-    let far = length(field.zw);
-    if (far <= 0.05 || !sw_on(SW_SETTLE_DRIFT)) {
-        return clock;
+    let opened = p + share * (p * p * (3.0 - 2.0 * p) - p);
+    let far = length(drift.xy);
+    if (far <= 0.1 || !sw_on(SW_SETTLE_DRIFT)) {
+        return opened;
     }
     // Vor einem wandernden Ufer steht das alte Land still, bis es abbricht. Wohin es nie kommt, wird
     // es allmählich das neue, die neue Uferkante erst zum Schluss.
-    let when = field.y - 1.0;
+    let when = drift.z;
     let start = 1.0 - 0.35 * smoothstep(0.85, 1.0, when) - 0.65 * smoothstep(1.0, 1.7, when);
-    let land = clamp((clock - start) / max(1.0 - start, 1e-3), vec2<f32>(0.0), vec2<f32>(1.0));
-    let ahead = mix(clock, land, unspoilt(field, clock.x) * smoothstep(0.1, 0.5, far));
+    let land = clamp((at - start) / max(1.0 - start, 1e-3), vec2<f32>(0.0), vec2<f32>(1.0));
+    let ahead = mix(at, land, unspoilt(drift, at.x) * smoothstep(0.1, 0.5, far));
     // Hinter dem Fluss liegt neue Bank, wo sein Ufer war, sonst das alte Land im Gang aller.
-    return mix(ahead, mix(clock, vec2<f32>(1.0), smoothstep(0.0, 0.2, field.x)), left_behind(field, clock.x));
+    let moved = mix(ahead, mix(at, vec2<f32>(1.0), smoothstep(0.0, 0.2, drift.w)), left_behind(drift, at.x));
+    // Gemischt werden die Uhren, nicht die Felder: Sind beide fertig, ist es auch die Naht dazwischen.
+    return mix(moved, opened, max(smoothstep(0.0, 0.45, share), 1.0 - smoothstep(0.1, 0.5, far)));
 }
 
 // Übergang vom vorigen in diesen Stand der Sim an einem Ort, für alles, was beide mischt. Wer mehr
@@ -76,14 +82,14 @@ fn glide_at(xz: vec2<f32>) -> Glide {
     if (!gliding()) {
         return Glide(vec2<f32>(1.0), 1.0, 0.0, vec2<f32>(0.0));
     }
-    let field = textureSampleLevel(opening_field, samp_linear, sim_uv(xz), 0.0);
-    let share = 1.0 - min(field.y, 1.0);
-    var g = Glide(mix(settle_of(field, frame.settle.xy), vec2<f32>(1.0), struck_at(xz)),
-        frame.settle.x - field.x - 0.5 * (1.0 - share), min(share / (1.0 - OPENING_DURATION), 1.0), vec2<f32>(0.0));
-    let far = length(field.zw);
+    let bed = textureSampleLevel(opening_field, samp_linear, sim_uv(xz), 0.0).xy;
+    let drift = textureSampleLevel(drift_field, samp_linear, sim_uv(xz), 0.0);
+    var g = Glide(mix(settle_of(bed, drift, frame.settle.xy), vec2<f32>(1.0), struck_at(xz)),
+        frame.settle.x - bed.x - 0.5 * bed.y, bed_share(bed), vec2<f32>(0.0));
+    let far = length(drift.xy);
     if (far > 0.0 && sw_on(SW_SETTLE_DRIFT)) {
-        g.shift = field.zw * (1.0 - unspoilt(field, frame.settle.x) * smoothstep(0.1, 0.5, far))
-            * (1.0 - left_behind(field, frame.settle.x));
+        g.shift = drift.xy * (1.0 - unspoilt(drift, frame.settle.x) * smoothstep(0.1, 0.5, far))
+            * (1.0 - left_behind(drift, frame.settle.x));
     }
     return g;
 }
@@ -107,20 +113,16 @@ fn settle_slope(xz: vec2<f32>) -> vec2<f32> {
 }
 
 // Land vor dem Ufer eines wandernden Laufs, das beim Fortschritt `s` noch unberührt ist, 0…1. Der
-// Abbruch dazwischen ist eine Böschung breit.
-fn unspoilt(field: vec4<f32>, s: f32) -> f32 {
-    let edge = 0.14 / max(length(field.zw), 0.1);
-    return smoothstep(-0.2 * edge, edge, field.y - 1.0 - s);
+// Abbruch dazwischen ist eine Böschung breit, mehrere Texel: Schmaler zeichnet das Gelände Treppen.
+fn unspoilt(drift: vec4<f32>, s: f32) -> f32 {
+    return smoothstep(0.0, 0.32 / max(length(drift.xy), 0.1), drift.z - s);
 }
 
 // Land, über das der Lauf hinweg ist oder nie kam, 0…1: Es steht still. Rutschte es mit ihm, liefe es
 // unter seinen Bäumen weg.
-fn left_behind(field: vec4<f32>, s: f32) -> f32 {
-    let far = length(field.zw);
-    if (field.y < 1.0) {
-        return 0.0;
-    }
-    return smoothstep(0.0, 0.25 / max(far, 0.1), s - field.x) * smoothstep(0.1, 0.5, far);
+fn left_behind(drift: vec4<f32>, s: f32) -> f32 {
+    let far = length(drift.xy);
+    return smoothstep(0.0, 0.25 / max(far, 0.1), s - drift.w) * smoothstep(0.1, 0.5, far);
 }
 
 // Was beim Fortschritt `s` und Versatz `shift` an xz zu sehen ist, lag im vorigen Stand bei xy und

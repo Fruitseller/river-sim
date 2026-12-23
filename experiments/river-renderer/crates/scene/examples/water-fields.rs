@@ -46,7 +46,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     sum("sim", bytemuck::cast_slice(&water.sim));
     sum("spray", bytemuck::cast_slice(&water.spray));
     sum("silt", &water.silt);
-    sum("opening", bytemuck::cast_slice(&water.opening.1));
+    sum("opening", bytemuck::cast_slice(&water.opening.beds));
+    sum("drift", bytemuck::cast_slice(&water.opening.drift));
     sum("time", bytemuck::cast_slice(&aue.time));
     sum("form", bytemuck::cast_slice(&aue.form));
     sum("chron", bytemuck::cast_slice(&aue.chron));
