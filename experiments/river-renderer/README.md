@@ -512,7 +512,7 @@ magenta. `rr sweep … --arc 0 --zoom 1 --ramp veg_budget=0.45:0.3` zeigt nur LO
 - **Nach einem Strich** (`Renderer::strike`, `surface_raise`): Das Relief des gezeigten Stands backt im
   Strichgebiet neu, auf der Höhe samt `V`: erst die Weltstufe, dann die Fenster, alles im Budget von
   `relief_budget`; was noch fehlt, zeichnet die gröbere Stufe (`ReliefInfo::hole`). `raised` sagt dem
-  Backen nur, wie steil und wie hoch der Boden jetzt ist. Muster und Versatz bleiben im Bezugsraum des
+  Backen nur, wie steil und wie hoch der Strich den Boden gemacht hat. Muster und Versatz bleiben im Bezugsraum des
   Stands, das Gestein steigt also mit. Unter dem Pinsel springt der Übergang der Stände stetig ans
   Ziel (`stroke` in `settle_at`), denn den abgelösten Stand backt niemand mehr.
 - **Abweichung vom Entwurf:** kein CDLOD. Dessen Stufe hängt am waagrechten Abstand,

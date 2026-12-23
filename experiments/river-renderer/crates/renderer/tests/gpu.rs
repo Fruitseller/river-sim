@@ -672,6 +672,14 @@ fn rock_stands_on_raised_ground_at_once() {
         }
     }
     let share = rock.map(|r| r as f32 / 255.0 / flank as f32);
+    // Läuft der Zeitraffer, bewegt die Sim den Boden überall. Das ist kein Strich und ändert hier nichts.
+    let drift = |k: usize| 0.5 * world.cell * ((k % n) as f32 * 0.4).sin() / world.height_scale;
+    t.r.set_heights(&raised.iter().enumerate().map(|(k, h)| h + drift(k)).collect::<Vec<_>>());
+    t.r.strike(&Stroke { by: vec![0.0; stroke.by.len()], ..stroke }, false);
+    settle(&mut t);
+    let drifted = fields(&t);
+    let most = [0, 1].map(|f| off(&drifted[f], &after[f]));
+    assert!(most.iter().all(|m| *m <= 2), "das Relief unter dem Strich hängt an der Drift der Sim: {most:?} von 255");
     assert!(flank > 1000 && share[0] < 0.2 && share[1] > 0.4, "Fels an der Flanke vorher, nachher: {share:.2?}");
 }
 

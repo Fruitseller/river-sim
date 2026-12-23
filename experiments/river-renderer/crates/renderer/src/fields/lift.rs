@@ -57,12 +57,15 @@ impl Stroke {
     }
 }
 
-/// Was Striche am Boden bewegt haben, je Zelle summiert (Welt-Y, Betrag), und das Rechteck, das
-/// noch hochzuladen ist.
+/// Was Striche am Boden bewegt haben, je Zelle summiert (Welt-Y), und das Rechteck, das noch
+/// hochzuladen ist. Nur die Striche, nicht ganz `V`: Darin steckt im Zeitraffer auch, was die Sim
+/// seit dem Stand überall sonst bewegt hat, am Rand des Rechtecks bräche es ab.
 struct Struck {
     raised: wgpu::Texture,
     stroke: wgpu::Texture,
-    /// Alle Striche, die dem Stand fehlen, und die seit seiner Übernahme.
+    /// Alle Striche, die dem Stand fehlen: mit Vorzeichen und als Betrag. Dazu der Betrag derer
+    /// seit seiner Übernahme.
+    by: Vec<f32>,
     all: Vec<f32>,
     since: Vec<f32>,
     open: Option<([usize; 2], [usize; 2])>,
@@ -116,8 +119,8 @@ pub fn register(init: &PassInit) {
         init.fields.register(name, Field::new(texture, world_rect(w)));
     };
     field("lift", wgpu::TextureFormat::Rgba32Float);
-    // Boden unter Strichen, für das Relief (fields/relief/fields.wgsl): R V · G Betrag aller Striche,
-    // die dem Stand fehlen · BA Gefälle von V. Null, wo es keine gab.
+    // Striche, die dem Stand fehlen, für das Relief (fields/relief/fields.wgsl): R Summe (Welt-Y) ·
+    // G Summe der Beträge · BA Gefälle von R. Null, wo es keine gab.
     field("raised", wgpu::TextureFormat::Rgba32Float);
     // Betrag der Striche seit der Übernahme (Gruppe 1, Bindung 16).
     field("stroke", wgpu::TextureFormat::R32Float);
@@ -147,6 +150,7 @@ impl Lift {
             struck: Struck {
                 raised: fields.get("raised")?.texture,
                 stroke: fields.get("stroke")?.texture,
+                by: Vec::new(),
                 all: Vec::new(),
                 since: Vec::new(),
                 open: None,
@@ -174,11 +178,14 @@ impl Lift {
     /// Übernahme dieses Stands zu sehen, fehlt ihm aber.
     pub fn strike(&mut self, stroke: &Stroke, inherited: bool) {
         let s = &mut self.struck;
+        s.by.resize(self.n * self.n, 0.0);
         s.all.resize(self.n * self.n, 0.0);
         s.since.resize(self.n * self.n, 0.0);
         let cells = (stroke.min[1]..stroke.max[1]).flat_map(|j| (stroke.min[0]..stroke.max[0]).map(move |i| (i, j)));
         for ((i, j), by) in cells.zip(&stroke.by) {
-            let (k, by) = (j * self.n + i, by.abs() * self.scale);
+            let k = j * self.n + i;
+            s.by[k] += by * self.scale;
+            let by = by.abs() * self.scale;
             s.all[k] += by;
             if !inherited {
                 s.since[k] += by;
@@ -192,13 +199,20 @@ impl Lift {
         );
     }
 
-    /// Lädt den Boden unter neuen Strichen hoch, nach `update`. Liefert ihre Zellen (x, z; halboffen).
+    /// Lädt den Boden unter neuen Strichen hoch. Liefert ihre Zellen (x, z; halboffen).
     pub fn upload_strokes(&mut self, queue: &wgpu::Queue) -> Option<([usize; 2], [usize; 2])> {
         let (min, max) = self.struck.open.take()?;
         let (n, s) = (self.n, &self.struck);
         let cells = || (min[1]..max[1]).flat_map(move |j| (min[0]..max[0]).map(move |i| j * n + i));
-        let raised: Vec<[f32; 4]> =
-            cells().map(|k| [self.texels[k][0], s.all[k], self.texels[k][2], self.texels[k][3]]).collect();
+        let steep = 0.5 / self.cell;
+        let raised: Vec<[f32; 4]> = cells()
+            .map(|k| {
+                let (i, j) = (k % n, k / n);
+                let x = s.by[j * n + (i + 1).min(n - 1)] - s.by[j * n + i.saturating_sub(1)];
+                let z = s.by[(j + 1).min(n - 1) * n + i] - s.by[j.saturating_sub(1) * n + i];
+                [s.by[k], s.all[k], x * steep, z * steep]
+            })
+            .collect();
         let since: Vec<f32> = cells().map(|k| s.since[k]).collect();
         let [width, height] = [0, 1].map(|c| (max[c] - min[c]) as u32);
         for (texture, bytes, size) in

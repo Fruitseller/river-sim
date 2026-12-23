@@ -21,7 +21,7 @@
 @group(3) @binding(22) var<uniform> scan_mean: array<vec4<f32>, 10>;
 @group(3) @binding(23) var samp_repeat: sampler;
 @group(3) @binding(24) var cloud_tex: texture_2d<f32>;       // kachelbares fbm, Periode 16 Zellen (clouds.rs)
-@group(3) @binding(25) var raised_field: texture_2d<f32>;    // R V, G Betrag aller Striche, BA Gefälle von V (`lift.rs`)
+@group(3) @binding(25) var raised_field: texture_2d<f32>;    // Striche: R Summe, G Summe der Beträge, BA Gefälle von R (`lift.rs`)
 
 // Wird gerade Boden gebacken, den ein Strich verschoben hat? Setzt der Einsprung.
 var<private> raising: bool = false;
