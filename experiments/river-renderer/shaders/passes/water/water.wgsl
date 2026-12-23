@@ -1019,7 +1019,14 @@ fn fs_main(in: FullscreenOut) -> Out {
         let che = shown_channel(e.xz);
         // Gefälle des Spiegels selbst: Rutschen und Stufen kippen die Fläche.
         let h = 0.03;
-        let tilt = level_tilt(e.xz, h);
+        var tilt = level_tilt(e.xz, h);
+        // Wo zwei Spiegel eine Handbreit versetzt aneinanderstoßen (See und Fluss), stürzt nichts: Ein
+        // Sturz ist auch über ein längeres Stück der Strömung noch steil.
+        if (length(tilt) > 0.15) {
+            let reach = 0.14 * dir;
+            let over = abs(level_here(e.xz + reach) - level_here(e.xz - reach)) / 0.28;
+            tilt *= min(1.0, 1.4 * over / length(tilt));
+        }
         // Das neue Bett hat noch keine Uferlinie.
         let bed = max(step(che.shore, -h), smoothstep(0.5, 1.0, arrival.fresh));
         let fall = length(tilt) * bed;
