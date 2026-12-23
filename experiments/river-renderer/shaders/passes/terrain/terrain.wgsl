@@ -160,8 +160,11 @@ fn scan_in_space(layer: i32, tile: f32, p: vec3<f32>, dx: vec3<f32>, dy: vec3<f3
 
 @fragment
 fn fs_main(in: VsOut) -> GBufferOut {
-    let dx = dpdx(in.world);
-    let dy = dpdy(in.world);
+    // Muster im Raum liegen unter einem Strich am gezeigten Ort, sonst zöge er den Fels wie ein Tuch.
+    // Dort liegen sie auch im nächsten Stand, der den Strich enthält.
+    let solid = in.world + vec3<f32>(0.0, in.lift.x * struck_at(in.xz), 0.0);
+    let dx = dpdx(solid);
+    let dy = dpdy(solid);
     let ax = dpdx(in.xz);
     let ay = dpdy(in.xz);
     // Bildpunkt im Relief: Fläche des Parallelogramms, höchstens 3:1 gestreckt.
@@ -234,10 +237,10 @@ fn fs_main(in: VsOut) -> GBufferOut {
         let long = max(px, 0.75 * sharper * max(length(dx), length(dy)));
         let soft_y = 1.3 * long;
         if (wall > 0.0 && soft_y < 0.12) {
-            let at = rock_frame(in.world, site);
+            let at = rock_frame(solid, site);
             let step_ = max(soft_y, 0.012);
             let ds = step_ / strata_period();
-            let beds = bed_forms(vec2<f32>(at.s + ds, at.s - ds), in.world.xz, massive, soft_y);
+            let beds = bed_forms(vec2<f32>(at.s + ds, at.s - ds), solid.xz, massive, soft_y);
             let thick = beds.thick.x;
             let k = w.r * wall * (1.0 - beds_baked(thick, 3.0 * texel * steep)) * resolves(thick, soft_y);
             let tilt = clamp((beds.d.x - beds.d.y) / (2.0 * step_), -1.2, 1.2);
@@ -247,7 +250,7 @@ fn fs_main(in: VsOut) -> GBufferOut {
             albedo *= 1.0 + 0.30 * k * (0.5 * (beds.tone.x + beds.tone.y) - 0.5);
             // Schichtstufe: was das Relief von ihrer Kante verschleift, dazu der Schatten, den
             // sie unter sich wirft. Er wandert mit der Sonne.
-            let ledge = ledge_at(at, in.world.xz);
+            let ledge = ledge_at(at, solid.xz);
             // In der Rinne ist die Bank durchbrochen, Kante und Schatten enden an der Kerbe.
             var cut = gully_cut(textureSampleLevel(f_maps, samp_linear, uv, 0.0));
             if (left > 0.0) {
@@ -268,11 +271,11 @@ fn fs_main(in: VsOut) -> GBufferOut {
                 sky *= 1.0 - 0.45 * shade;
             }
         }
-        var g = scan_in_space(SCAN_CLIFF, 0.95, in.world, dx * sharper, dy * sharper, n);
+        var g = scan_in_space(SCAN_CLIFF, 0.95, solid, dx * sharper, dy * sharper, n);
         // Zweiter Maßstab in Flecken: eine Kachel allein wiederholt sich auf jedem Rücken sichtbar.
-        let other = smoothstep(0.38, 0.62, vnoise(in.world.xz * 1.1 + in.world.y * 0.7 + 5.0));
+        let other = smoothstep(0.38, 0.62, vnoise(solid.xz * 1.1 + solid.y * 0.7 + 5.0));
         if (other > 0.02) {
-            let b = scan_in_space(SCAN_CLIFF, 1.53, in.world.zyx + 0.61, dx.zyx * sharper, dy.zyx * sharper, n.zyx);
+            let b = scan_in_space(SCAN_CLIFF, 1.53, solid.zyx + 0.61, dx.zyx * sharper, dy.zyx * sharper, n.zyx);
             g.albedo = mix(g.albedo, b.albedo, other);
             g.bump = mix(g.bump, b.bump.zyx, other);
         }
@@ -282,9 +285,9 @@ fn fs_main(in: VsOut) -> GBufferOut {
         let fine = mix(0.35, 1.0, 1.0 - smoothstep(0.010, 0.030, long));
         var broken: vec4<f32>;
         if (sw(SW_SURFACE_DETAIL) < 1.5) {
-            broken = fracture_at(fracture_tile, samp_repeat, in.world, 1.3 * long, massive, lost * smoothstep(1.5, 3.0, stretch), fine);
+            broken = fracture_at(fracture_tile, samp_repeat, solid, 1.3 * long, massive, lost * smoothstep(1.5, 3.0, stretch), fine);
         } else {
-            let f = rock_fracture(in.world, 1.3 * long, massive);
+            let f = rock_fracture(solid, 1.3 * long, massive);
             broken = vec4<f32>(f.slope * fine, mix(1.0, 1.15 * (1.0 + 0.50 * f.tone) * (1.0 - 0.35 * f.edge) * (1.0 + 0.30 * f.depth), fine));
         }
         albedo *= mix(vec3<f32>(1.0), g.albedo, 0.85 * fine * w.r);
@@ -300,11 +303,11 @@ fn fs_main(in: VsOut) -> GBufferOut {
     let soft = (1.0 - w.r) * lost * select(1.0, smoothstep(1.15, 1.5, stretch), loose)
         * (1.0 - smoothstep(0.30, 0.42, min(albedo.r, albedo.g)));
     if (soft > 0.03 && sw_on(SW_SURFACE_DETAIL)) {
-        var g = scan_in_space(select(SCAN_MEADOW, SCAN_SCREE, loose), 0.40, in.world, dx * sharper, dy * sharper, n);
+        var g = scan_in_space(select(SCAN_MEADOW, SCAN_SCREE, loose), 0.40, solid, dx * sharper, dy * sharper, n);
         // In der Wand braucht der Schutt grobe Steine, die feinen verschwimmen zur Schliere.
         let coarse = smoothstep(1.4, 2.2, stretch);
         if (loose && coarse > 0.0) {
-            let big = scan_in_space(SCAN_SCREE, 1.25, in.world, dx * sharper, dy * sharper, n);
+            let big = scan_in_space(SCAN_SCREE, 1.25, solid, dx * sharper, dy * sharper, n);
             g.albedo = mix(g.albedo, big.albedo, 0.8 * coarse);
             g.bump = mix(g.bump, 1.3 * big.bump, 0.8 * coarse);
         }

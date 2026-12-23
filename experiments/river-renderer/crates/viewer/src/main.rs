@@ -272,6 +272,7 @@ fn brush(args: &Args, renderer: &mut Renderer) -> anyhow::Result<()> {
     let Some(text) = args.opt("brush") else { return Ok(()) };
     let w = renderer.scene().manifest.world.clone();
     let mut heights = renderer.scene().buffer("heights")?.f32s()?;
+    let before = heights.clone();
     for stroke in text.split('/') {
         let v: Vec<f32> = stroke.split(',').map(str::parse).collect::<Result<_, _>>().context("--brush")?;
         let [x, z, radius, height] = v[..] else { bail!("--brush {stroke}: erwartet x,z,radius,höhe") };
@@ -280,6 +281,10 @@ fn brush(args: &Args, renderer: &mut Renderer) -> anyhow::Result<()> {
             let d = (at[0] - x).hypot(at[1] - z) / radius;
             *h += height / w.height_scale * (1.0 - d * d).max(0.0).powi(2);
         }
+    }
+    // Wie im Spiel: Unter dem Strich steht sofort sein eigener Fels.
+    if let Some(stroke) = renderer::fields::lift::Stroke::between(w.n, &before, &heights) {
+        renderer.strike(&stroke, false);
     }
     renderer.set_heights(&heights);
     Ok(())
