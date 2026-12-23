@@ -30,12 +30,16 @@ fn with_foot(rank: u32, foot: f32) -> u32 {
     return (rank & 0xffffu) | (pack2x16snorm(vec2<f32>(0.0, foot / FOOT_MOST)) & 0xffff0000u);
 }
 
+fn has_foot(p: Plant) -> bool {
+    return (p.rank & 0xffff0000u) != NO_FOOT;
+}
+
 // Verschiebung einer Pflanze wie `lift_at`. Sie steht auf der obersten Fläche samt Fels, und der
 // hat in jedem Stand eine andere Form, feiner als der Rest in `lift_at`: Wer einen Vorgänger hat,
 // bringt seinen eigenen mit (match.wgsl).
 fn plant_lift(p: Plant) -> vec4<f32> {
     var v = lift_at(p.pos.xz);
-    if (gliding() && (p.rank & 0xffff0000u) != NO_FOOT) {
+    if (gliding() && has_foot(p)) {
         let foot = unpack2x16snorm(p.rank).y * FOOT_MOST;
         let rest = textureSampleLevel(rest_field, samp_linear, sim_uv(p.pos.xz), 0.0).x;
         let left = 1.0 - settle_at(p.pos.xz).xy;
@@ -90,10 +94,28 @@ fn settle_scale(extra: u32, s: f32) -> f32 {
 }
 
 // Was Strich und Sim an einem Platz noch stehen lassen, 0…1: nichts, wo der Aushub unter den
-// Wasserspiegel `level` reicht oder eine Wand entstand. `y` Fuß im gerechneten Stand, `v` nur V.
-fn dug_scale(y: f32, v: vec4<f32>, level: f32) -> f32 {
+// Wasserspiegel `level` reicht oder eine Wand entstand. `foot` gezeigte Höhe des Fußes, `v` aus
+// `without_glide`.
+fn dug_scale(foot: f32, v: vec4<f32>, level: f32) -> f32 {
     let wall = 1.0 - smoothstep(1.2, 2.0, length(v.zw));
-    return wall * select(1.0, smoothstep(0.0, 0.05, y + v.x - max(level, frame.grid.w)), v.x < -0.03);
+    return wall * select(1.0, smoothstep(0.0, 0.05, foot - max(level, frame.grid.w)), v.x < -0.03);
+}
+
+fn sim_step(now: texture_2d<f32>, then: texture_2d<f32>, xz: vec2<f32>) -> f32 {
+    let uv = sim_uv(xz);
+    return (textureSampleLevel(now, samp_linear, uv, 0.0).r - textureSampleLevel(then, samp_linear, uv, 0.0).r) * frame.world.x;
+}
+
+// V ohne den Anteil, der nur vom vorigen Stand in diesen führt: Er ist kein Strich, der Bestand
+// beider Stände kennt ihn. `now` und `then` ihre Sim-Höhen, `left` 1 im Tausch-Bild … 0.
+fn without_glide(v: vec4<f32>, now: texture_2d<f32>, then: texture_2d<f32>, xz: vec2<f32>, left: f32) -> vec4<f32> {
+    if (left <= 0.0) {
+        return v;
+    }
+    let e = frame.world.z;
+    let slope = vec2<f32>(sim_step(now, then, xz + vec2<f32>(e, 0.0)) - sim_step(now, then, xz - vec2<f32>(e, 0.0)),
+        sim_step(now, then, xz + vec2<f32>(0.0, e)) - sim_step(now, then, xz - vec2<f32>(0.0, e))) / (2.0 * e);
+    return v + left * vec4<f32>(sim_step(now, then, xz), 0.0, slope);
 }
 
 // Uhr des Ausgleitens am Fuß `xz`: x jetzt, y im vorigen Bild; ohne Schalter `veg_settle` gleich am Ziel.

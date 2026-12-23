@@ -13,9 +13,13 @@ use crate::memory::Tracked;
 const SLOTS: u64 = 1 << 21;
 /// `counter[4..7]`: Dispatch über alle Pflanzen (cs_finish in place.wgsl).
 const GROUPS_AT: u64 = 16;
+/// `Memory::left`.
+const LEFT_AT: u64 = 12;
 
 pub struct Matching {
     table: wgpu::Buffer,
+    /// `Memory` (memory.wgsl).
+    info: wgpu::Buffer,
     /// `cs_old`, `cs_new`, `cs_gone`, je mit dem Zähler, der ihre Gruppen vorgibt.
     steps: [(wgpu::ComputePipeline, wgpu::BindGroup, wgpu::Buffer); 3],
 }
@@ -29,6 +33,7 @@ impl Matching {
         counter: &wgpu::Buffer,
         top: &Field,
         memory: &[(u32, Slot)],
+        info: wgpu::Buffer,
     ) -> anyhow::Result<Matching> {
         let device = init.device;
         let table = device.buffer(&wgpu::BufferDescriptor {
@@ -47,20 +52,22 @@ impl Matching {
         let (was, was_count) = ((2, Slot::Read(&old.plants)), (3, Slot::Read(&old.counter)));
         let (slots, counted) = ((4, Slot::Write(&table)), (5, Slot::Read(counter)));
         let [lift, level] = old.dug.each_ref();
-        let (lift, level) = ((7, Slot::Field(lift)), (8, Slot::Field(level)));
+        let (lift, level, before) = ((7, Slot::Field(lift)), (8, Slot::Field(level)), (9, Slot::Field(&old.before)));
         let steps = [
             step("cs_old", &[was, was_count, slots], &old.counter),
-            step("cs_new", &[&[new, was, slots, counted, lift, level], memory].concat(), counter),
+            step("cs_new", &[&[new, was, slots, counted, lift, level, before], memory].concat(), counter),
             step(
                 "cs_gone",
-                &[&[new, count, was, was_count, slots, (6, Slot::Field(top)), lift, level], memory].concat(),
+                &[&[new, count, was, was_count, slots, (6, Slot::Field(top)), lift, level, before], memory].concat(),
                 &old.counter,
             ),
         ];
-        Ok(Matching { table, steps })
+        Ok(Matching { table, steps, info })
     }
 
-    pub fn record(&self, encoder: &mut wgpu::CommandEncoder, ctx: &FrameCtx) {
+    /// `left`: so viel vom Übergang des Vorgängers steht noch aus.
+    pub fn record(&self, encoder: &mut wgpu::CommandEncoder, ctx: &FrameCtx, left: f32) {
+        ctx.queue.write_buffer(&self.info, LEFT_AT, bytemuck::bytes_of(&left));
         encoder.clear_buffer(&self.table, 0, None);
         let mut pass = ctx.compute(encoder, "fields/veg_match");
         for (pipeline, group, groups) in &self.steps {

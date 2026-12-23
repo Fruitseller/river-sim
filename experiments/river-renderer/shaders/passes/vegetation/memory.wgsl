@@ -9,7 +9,7 @@ struct Memory {
     years: f32,          // seit dem Vorgänger
     on: f32,             // 0 kein Vorgänger
     salt: u32,           // je Stand ein anderer Wurf
-    spare: u32,
+    left: f32,           // so viel vom Übergang des Vorgängers steht noch aus, wenn match.wgsl läuft
 }
 
 @group(3) @binding(16) var forest_now: texture_2d<f32>;

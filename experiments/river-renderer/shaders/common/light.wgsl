@@ -183,7 +183,13 @@ const CROWN_SIGMA: f32 = 40.0;
 // Was vom Kronenfeld über einem Aushub noch gilt: mit dem Grund sind seine Bäume weg, das Feld
 // kennt sie bis zum nächsten Stand der Sim. Die frische Grube stünde sonst schwarz im Waldschatten.
 fn crown_left(xz: vec2<f32>) -> f32 {
-    return smoothstep(-0.25, -0.05, lift_sim(xz).x);
+    var v = lift_sim(xz).x;
+    let left = then_left();
+    if (left > 0.0) {
+        // Der Übergang aus dem vorigen Stand ist kein Aushub.
+        v += left * textureSampleLevel(then_step, samp_linear, sim_uv(xz), 0.0).r;
+    }
+    return smoothstep(-0.25, -0.05, v);
 }
 
 // Durchlass der Baumkronen zur Sonne: Beer-Lambert durch das Kronenfeld. Trägt die

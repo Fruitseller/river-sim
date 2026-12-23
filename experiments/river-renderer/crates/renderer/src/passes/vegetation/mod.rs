@@ -187,6 +187,7 @@ impl VegetationPass {
             self.plants.settle(encoder, ctx);
             self.crown.record(encoder, ctx, &self.plants);
         }
+        self.plants.gliding(1.0 - ctx.uniforms.settle.x);
         if !ctx.switches.on("vegetation") {
             return;
         }

@@ -23,6 +23,9 @@
 // Strömung und Gerinne des vorigen Stands, solange der neue ausgleitet.
 @group(3) @binding(9) var flow_then: texture_2d<f32>;
 @group(3) @binding(10) var channel_then: texture_2d<f32>;
+// Sim-Höhen, aus denen dieser und der vorige Stand gerechnet sind.
+@group(3) @binding(11) var heights_now: texture_2d<f32>;
+@group(3) @binding(12) var heights_then: texture_2d<f32>;
 
 // Weniger Laub-Anteil hieße Karten über 1,3-fach vergrößert: das las sich als Baum aus
 // ein paar Ahornblättern.
@@ -78,8 +81,14 @@ fn placed(q: Plant) -> Plant {
         return p;
     }
     let v = plant_lift(q);
-    // Nur Strich und Sim räumen: Den Rest eines Übergangs kennt der gesetzte Bestand schon.
-    p.scale *= dug_scale(q.pos.y, lift_sim(q.pos.xz), water_level_at(q.pos.xz));
+    // Nur Strich und Sim räumen: Den Übergang selbst kennt der gesetzte Bestand schon.
+    let sim = lift_sim(q.pos.xz);
+    var dug = without_glide(sim, heights_now, heights_then, q.pos.xz, 1.0 - frame.settle.x);
+    if (!has_foot(q)) {
+        // Wiese und Neue kennen den alten Fels nicht: Vor einer werdenden Wand hingen sie in der Luft.
+        dug = vec4<f32>(dug.xy, sim.zw);
+    }
+    p.scale *= dug_scale(q.pos.y + v.x, dug, water_level_at(q.pos.xz));
     p.pos.y += v.x;
     rise = v.x - v.y;
     if ((q.extra & (PLANT_CLUMP | PLANT_GROUND)) != 0u) {

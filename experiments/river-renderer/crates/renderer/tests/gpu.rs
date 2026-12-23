@@ -713,6 +713,127 @@ fn plants_keep_their_footing_at_the_swap() {
     assert!(foot < 0.3 * rock, "der Fuß springt um {foot:.3} bei {rock:.3}");
 }
 
+/// Hebt sich das Land von einem Stand zum nächsten, bleiben die Pflanzen im Tausch-Bild stehen: Der
+/// Übergang ist kein Strich, der sie räumt (`without_glide`). Auch dann, wenn der dritte Stand den
+/// zweiten schon abgleicht, während der noch gleitet.
+#[test]
+fn a_swap_clears_no_plants_where_the_land_rises() {
+    if std::env::var_os("RR_GPU_TESTS").is_none() {
+        return;
+    }
+    let scene = |raise: f32| {
+        let mut scene = forest_scene("stufe", vec![255; 64 * 64]);
+        let world = scene.manifest.world.clone();
+        let mut h = scene.buffer("heights").unwrap().f32s().unwrap();
+        for (k, h) in h.iter_mut().enumerate().filter(|(_, h)| **h > world.sea_level) {
+            let block = (k % 64 / 8 + k / 64 / 8) % 2;
+            *h += raise * block as f32 * world.cell / world.height_scale;
+        }
+        scene.buffers.get_mut("heights").unwrap().bytes = bytemuck::cast_slice(&h).to_vec();
+        scene
+    };
+    let heights = |r: &Renderer| r.scene().buffer("heights").unwrap().f32s().unwrap();
+    type Seen = std::collections::HashMap<[u32; 2], f32>;
+    let seen = |t: &mut Rig, x: f32, from: &[f32]| -> Seen {
+        let (camera, to) = (t.camera, heights(&t.r));
+        t.r.settle_at = Some(x);
+        t.r.set_heights(&from.iter().zip(to).map(|(a, b)| a + (b - a) * x).collect::<Vec<_>>());
+        t.frame(&camera);
+        t.r.vegetation_visible(&t.gpu).into_iter().map(|p| ([p[0].to_bits(), p[2].to_bits()], p[3])).collect()
+    };
+    // Anteil der Pflanzen, die im Bild danach fehlen oder anders groß sind.
+    let lost = |before: &Seen, after: &Seen| {
+        let kept = |(k, size): &(&[u32; 2], &f32)| after.get(*k).is_some_and(|s| (s / *size - 1.0).abs() < 0.1);
+        1.0 - before.iter().filter(kept).count() as f32 / before.len() as f32
+    };
+    let follow = |t: &Rig, raise: f32| {
+        let (switches, carry) = (t.r.switches.clone(), Some(t.r.carry()));
+        let (dir, memory) = (renderer::resources::shaders(), &mut Default::default());
+        Renderer::following(&t.gpu, scene(raise), switches, &dir, Offscreen::FORMAT, SIZE, carry, memory).unwrap()
+    };
+    let mut t = small_rig(scene(0.0), &["clouds=0", "veg_meadow=0", "veg_wind=0"]);
+    let camera = t.camera;
+    let low = heights(&t.r);
+    let first = seen(&mut t, 1.0, &low);
+    assert!(first.len() > 200, "nur {} Pflanzen im Bild", first.len());
+
+    let mut next = follow(&t, 6.0);
+    next.continue_from(&t.r);
+    t.r = next;
+    let one = lost(&first, &seen(&mut t, 0.0, &low));
+
+    seen(&mut t, 0.25, &low);
+    let mut next = follow(&t, 6.01);
+    while !next.advance(&t.gpu, &camera, 4.0) {}
+    let last = seen(&mut t, 1.0, &low);
+    let high = heights(&t.r);
+    next.continue_from(&t.r);
+    t.r = next;
+    let two = lost(&last, &seen(&mut t, 0.0, &high));
+    println!("im Tausch-Bild fehlen {:.1} %, beim Tausch danach {:.1} %", one * 100.0, two * 100.0);
+    assert!(one < 0.05 && two < 0.05, "{one} und {two} der Pflanzen fehlen im Tausch-Bild");
+}
+
+/// Die Wiese kennt ihren alten Fuß nicht: Wo eine Wand entsteht, steht im Tausch-Bild keine, statt
+/// in der Luft zu hängen.
+#[test]
+fn no_meadow_hangs_where_a_wall_rises() {
+    if std::env::var_os("RR_GPU_TESTS").is_none() {
+        return;
+    }
+    let scene = |raise: f32| {
+        let mut scene = forest_scene("wand", vec![0; 64 * 64]);
+        let world = scene.manifest.world.clone();
+        let mut h = scene.buffer("heights").unwrap().f32s().unwrap();
+        for (k, h) in h.iter_mut().enumerate().filter(|(_, h)| **h > world.sea_level) {
+            *h += raise * ((k % 64 / 8) % 2) as f32 * world.cell / world.height_scale;
+        }
+        scene.buffers.get_mut("heights").unwrap().bytes = bytemuck::cast_slice(&h).to_vec();
+        scene
+    };
+    let mut t = small_rig(scene(0.0), &["clouds=0", "veg_wind=0"]);
+    let world = t.r.scene().manifest.world.clone();
+    let low = t.r.scene().buffer("heights").unwrap().f32s().unwrap();
+    // Halme des letzten Bilds zwischen den Spalten i und i + 1: Dort ist das Gefälle 3.
+    let halms = |t: &Rig, i: usize| {
+        let set = t.r.vegetation_plants(&t.gpu).into_iter().map(|p| [p[0].to_bits(), p[2].to_bits()]);
+        let set: std::collections::HashSet<_> = set.collect();
+        let seen = t.r.vegetation_visible(&t.gpu).into_iter();
+        let meadow = seen.filter(|p| !set.contains(&[p[0].to_bits(), p[2].to_bits()]));
+        meadow.filter(|p| (((p[0] - world.grid_origin[0]) / world.cell).floor()) as usize == i).count()
+    };
+    // Die tiefste Stelle an Land zuerst, bis eine Wiese trägt.
+    let land = |k: &usize| (k - 1..k + 3).all(|k| (k - 128..=k + 128).step_by(64).all(|k| low[k] > world.sea_level));
+    let mut walls: Vec<usize> = (3 * 64..61 * 64).filter(|k| k % 64 % 8 == 7 && k % 64 < 60).filter(land).collect();
+    walls.sort_by(|a, b| low[*a].total_cmp(&low[*b]));
+    let found = walls.into_iter().step_by(4).take(40).find_map(|k| {
+        let [x, z] = [k % 64, k / 64].map(|c| c as f32 * world.cell);
+        let at = Vec3::new(
+            world.grid_origin[0] + x + 0.5 * world.cell,
+            low[k] * world.height_scale,
+            world.grid_origin[1] + z,
+        );
+        let view = glam::camera::rh::view::look_at_mat4(at + Vec3::new(0.0, 1.8, 1.2), at, Vec3::Y);
+        let camera = Camera { world_from_camera: view.inverse(), ..t.camera };
+        t.frame(&camera);
+        let grew = halms(&t, k % 64);
+        (grew > 50).then_some((camera, k % 64, grew))
+    });
+    let (camera, column, grew) = found.expect("nirgends Wiese an der künftigen Wand");
+    let (switches, carry) = (t.r.switches.clone(), Some(t.r.carry()));
+    let (dir, memory) = (renderer::resources::shaders(), &mut Default::default());
+    let next = Renderer::following(&t.gpu, scene(6.0), switches, &dir, Offscreen::FORMAT, SIZE, carry, memory);
+    let mut next = next.unwrap();
+    next.settle_at = Some(0.0);
+    next.set_heights(&low);
+    next.continue_from(&t.r);
+    t.r = next;
+    t.frame(&camera);
+    let hangs = halms(&t, column);
+    println!("auf der werdenden Wand {grew} Halme vor dem Tausch, {hangs} danach");
+    assert!(hangs * 50 < grew, "{hangs} von {grew} Halmen hängen an der Wand");
+}
+
 /// Synth-Szene aus `dir` mit Waldinseln; `shift` = ein anderer, ähnlicher Stand.
 fn islands(dir: &std::path::Path, shift: usize) -> scene::Scene {
     let mut scene = scene::Scene::load(dir).unwrap();

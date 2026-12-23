@@ -54,6 +54,7 @@ impl View {
             None => [init.fields.get("flow_velocity")?, init.fields.get("channel")?],
         };
         let module = init.shaders.module(device, "passes/vegetation/cull.wgsl")?;
+        let [now, then] = world.heights();
         let slots = [
             (0, Slot::Read(&world.buffer)),
             (1, Slot::Read(&library.hulls)),
@@ -66,6 +67,8 @@ impl View {
             (8, Slot::Write(&picks)),
             (9, Slot::Field(&river[0])),
             (10, Slot::Field(&river[1])),
+            (11, Slot::Field(now)),
+            (12, Slot::Field(then)),
         ];
         let (layout, cull_group) = group(device, "veg cull", &slots);
         let layout = init.layouts.world(device, Some(&layout));

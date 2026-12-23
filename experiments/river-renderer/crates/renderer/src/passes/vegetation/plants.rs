@@ -5,7 +5,7 @@
 use std::cell::RefCell;
 use std::ops::Range;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 use crate::memory::Tracked;
 use wgpu::BufferUsages as U;
@@ -44,7 +44,8 @@ struct Memory {
     years: f32,
     on: f32,
     salt: u32,
-    spare: u32,
+    /// Ausstehender Übergang des Vorgängers beim Abgleich; schreibt `settle`.
+    left: f32,
 }
 
 /// Der Bestand eines Stands, wie ihn der nächste weiterführt (memory.wgsl).
@@ -61,6 +62,9 @@ pub struct FloraCarry {
     pub(super) river: [Field; 2],
     /// Verschiebung V und Wasserspiegel: was ein Strich schon geräumt hat.
     pub(super) dug: [Field; 2],
+    /// Sim-Höhe SEINES Vorgängers (ohne: die eigene) und wie viel vom Übergang daraus noch aussteht.
+    pub(super) before: Field,
+    pub(super) left: Arc<AtomicU32>,
     /// Wasserabstand und Kronenfeld: Wiese und Licht mischen sie mit den neuen.
     pub shore: Field,
     pub crown: Option<Field>,
@@ -144,11 +148,11 @@ impl Plants {
             device.buffer_with(&wgpu::util::BufferInitDescriptor {
                 label: Some("veg memory"),
                 contents: bytemuck::bytes_of(&m),
-                usage: U::UNIFORM,
+                usage: U::UNIFORM | U::COPY_DST,
             })
         };
         // Ohne Vorgänger: `on` = 0, seine Felder werden nicht gelesen.
-        let none = memory(Memory { years: 0.0, on: 0.0, salt: 0, spare: 0 });
+        let none = memory(Memory { years: 0.0, on: 0.0, salt: 0, left: 0.0 });
         let forest = init.fields.get("forest")?;
         let heights = init.fields.get("heights")?;
         let blank = Field::new(world_texture(device, "veg blank", 1, 1, F::Rgba8Unorm, T::empty()), rect);
@@ -209,6 +213,8 @@ impl Plants {
             crown: None,
             river: [get("flow_velocity")?, get("channel")?],
             dug: [get("lift")?, get("water_level")?],
+            before: init.carry.and_then(|c| c.flora.as_ref()).map_or(&heights, |old| &old.fields[1]).clone(),
+            left: Default::default(),
             plants: buffer.clone(),
             counter: counter.clone(),
             fields: [forest.clone(), heights.clone(), site.clone(), ground.clone()],
@@ -222,7 +228,7 @@ impl Plants {
         let world = &init.scene.manifest.world;
         let legacy = init.carry.and_then(|c| Some((c.years(world), c.flora.clone()?)));
         let legacy = legacy.map(|(years, from)| {
-            let memory = memory(Memory { years, on: 1.0, salt: world.year as u32, spare: 0 });
+            let memory = memory(Memory { years, on: 1.0, salt: world.year as u32, left: 0.0 });
             let changes = [
                 (16, Slot::Field(&forest)),
                 (17, Slot::Field(&from.fields[0])),
@@ -230,7 +236,7 @@ impl Plants {
                 (19, Slot::Field(&from.fields[1])),
                 (MEMORY, Slot::Uniform(&memory)),
             ];
-            let matching = Matching::new(init, &from, &buffer, &counter, &top, &changes)?;
+            let matching = Matching::new(init, &from, &buffer, &counter, &top, &changes, memory.clone())?;
             let [forest, heights, site, ground] = from.fields.each_ref().map(|f| Kept::View(f.view.clone()));
             let then = [(17, forest), (19, heights), (MEMORY, Kept::Buffer(memory)), (21, site), (22, ground)];
             let groups = recipes.iter().map(|(step, r)| (*step, r.with(device, &then))).collect();
@@ -242,6 +248,16 @@ impl Plants {
 
     pub fn carry(&self) -> FloraCarry {
         self.own.clone()
+    }
+
+    /// Je Bild: wie viel vom Übergang noch aussteht, für den Abgleich des Nachfolgers.
+    pub fn gliding(&self, left: f32) {
+        self.own.left.store(left.to_bits(), Ordering::Relaxed);
+    }
+
+    /// Sim-Höhen dieses und des vorigen Stands.
+    pub fn heights(&self) -> [&Field; 2] {
+        [&self.own.fields[1], &self.own.before]
     }
 
     /// Ufer, Standort und Boden; danach setzt `place` die Pflanzen darauf.
@@ -265,7 +281,8 @@ impl Plants {
     pub fn settle(&self, encoder: &mut wgpu::CommandEncoder, ctx: &FrameCtx) {
         let legacy = self.legacy.take();
         if let Some(old) = legacy.filter(|old| old.stands() && ctx.switches.on("veg_settle")) {
-            old.matching.record(encoder, ctx);
+            let left = f32::from_bits(old.from.left.load(Ordering::Relaxed));
+            old.matching.record(encoder, ctx, left);
             // Wegfallende sind dazugekommen: `cs_finish` zählt noch einmal.
             self.run(encoder, ctx, self.steps.len() - 1..self.steps.len(), None);
         }

@@ -21,6 +21,7 @@
 @group(3) @binding(6) var surface_top: texture_2d<f32>;
 @group(3) @binding(7) var lift_then: texture_2d<f32>;    // V und Wasserspiegel des Vorgängers
 @group(3) @binding(8) var level_then: texture_2d<f32>;
+@group(3) @binding(9) var heights_before: texture_2d<f32>;   // Sim-Höhe des Stands vor ihm
 
 const FOUND: u32 = 0x80000000u;
 const PROBES: u32 = 64u;
@@ -56,7 +57,10 @@ fn shown_scale(p: Plant) -> f32 {
         return p.scale;
     }
     let uv = sim_uv(p.pos.xz);
-    return p.scale * dug_scale(p.pos.y, textureSampleLevel(lift_then, samp_linear, uv, 0.0),
+    // Der alte Stand kann selbst noch gleiten; beim Tausch ist er damit fertig.
+    let lift = textureSampleLevel(lift_then, samp_linear, uv, 0.0);
+    let dug = without_glide(lift, heights_then, heights_before, p.pos.xz, memory.left);
+    return p.scale * dug_scale(p.pos.y + dug.x, dug,
         textureSampleLevel(level_then, samp_linear, uv, 0.0).r);
 }
 
