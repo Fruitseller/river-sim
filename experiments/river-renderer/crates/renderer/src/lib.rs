@@ -740,7 +740,7 @@ impl Renderer {
         }
         self.live.update(&gpu.queue);
         let most = if self.switches.on("lift") { self.lift.most() } else { 0.0 };
-        uniforms.ambient.w = self.lift.struck_since() as u32 as f32;
+        uniforms.ambient.w = (self.lift.struck_since() && self.switches.on("surface_raise")) as u32 as f32;
         uniforms.settle = glam::Vec4::new(now, before, most, self.live.running(time) as u32 as f32);
         // Das Vorbild zählt mit: Im letzten Bild ist die Form fertig, die Bewegung noch nicht.
         // Und wo der alte Boden noch steht, liegt er so weit daneben wie beim Tausch.

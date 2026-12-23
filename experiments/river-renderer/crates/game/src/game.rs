@@ -939,6 +939,8 @@ impl Game {
                             add_cut(&mut self.cut, s.clock.last(), &heights, scale);
                             let n = s.renderer.scene().manifest.world.n;
                             if let Some(stroke) = Stroke::between(n, s.clock.last(), &heights) {
+                                // Sonst kopierte der Strich die Felder, die der Zeiger noch hält.
+                                s.ground.local = None;
                                 s.renderer.strike(&stroke, false);
                                 let whole = match self.strokes.pop_if(|_| !self.parted) {
                                     Some((_, before)) => before.and(&stroke),

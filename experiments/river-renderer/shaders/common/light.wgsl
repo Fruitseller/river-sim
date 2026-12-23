@@ -96,12 +96,13 @@ fn sun_query_y(world: vec3<f32>) -> f32 {
 
 // Ein Abgriff, für Luft und grobe Empfänger.
 fn sun_visibility_lod(world: vec3<f32>, lod: f32) -> f32 {
-    let v = disc_above(sun_horizon(sun_heights(world.xz, lod), sun_query_y(world)));
+    let y = sun_query_y(world);
+    let v = disc_above(sun_horizon(sun_heights(world.xz, lod), y));
     let left = then_left();
     if (left <= 0.0) {
         return v;
     }
-    return mix(v, disc_above(sun_horizon(sun_heights_of(then_sun_h, world.xz, lod), then_query_y(world))), left);
+    return mix(v, disc_above(sun_horizon(sun_heights_of(then_sun_h, world.xz, lod), then_query_y(world.xz, y))), left);
 }
 
 // --- Bergschatten des vorigen Stands. Während sein Gelände in das neue gleitet (`frame.settle`),
@@ -117,9 +118,9 @@ fn then_left() -> f32 {
     return 1.0 - frame.settle.x;
 }
 
-// Wie sun_query_y: ebenso hoch über dem Boden, den DIESER Stand hier hatte.
-fn then_query_y(world: vec3<f32>) -> f32 {
-    return world.y - lift_now(world.xz) + rest_of(world.xz).w;
+// Ebenso hoch über dem Boden, den DIESER Stand hier hatte; `own` = sun_query_y am selben Ort.
+fn then_query_y(xz: vec2<f32>, own: f32) -> f32 {
+    return own + rest_of(xz).w;
 }
 
 fn then_height(xz: vec2<f32>, lod: f32) -> f32 {
@@ -143,12 +144,13 @@ fn then_sun(v: f32, xz: vec2<f32>, ground: f32) -> f32 {
 // Streifen liegen am Boden um Werferabstand × Winkel auseinander, der Abstand
 // folgt aus der Breite der Klammer.
 fn terrain_sun_visibility(world: vec3<f32>) -> f32 {
-    let v = baked_sun(field_sun_h, world.xz, sun_query_y(world));
+    let y = sun_query_y(world);
+    let v = baked_sun(field_sun_h, world.xz, y);
     let left = then_left();
     if (left <= 0.0) {
         return v;
     }
-    return mix(v, baked_sun(then_sun_h, world.xz, then_query_y(world)), left);
+    return mix(v, baked_sun(then_sun_h, world.xz, then_query_y(world.xz, y)), left);
 }
 
 // Nach den Schattenhöhen `map` eines Stands; `y` in seinem Bezugsraum.
@@ -341,7 +343,7 @@ fn ground_sun_visibility(world: vec3<f32>, n: vec3<f32>) -> f32 {
         return v;
     }
     let q = at + wall_offset(then_normal(world.xz, 3.0));
-    return mix(v, disc_above(sun_horizon(sun_heights_of(then_sun_h, q.xz, 1.0), then_query_y(q))), left);
+    return mix(v, disc_above(sun_horizon(sun_heights_of(then_sun_h, q.xz, 1.0), then_query_y(q.xz, sun_query_y(q)))), left);
 }
 
 // Mitten im Übergang steht die Form zwischen beiden Ständen: Ragt der Fels eines Stands weiter
@@ -360,14 +362,15 @@ fn sun_visibility(s: ShadePoint) -> f32 {
     let xz = s.world.xz;
     let uv = sim_uv(xz);
     let left = select(0.0, 1.0 - frame.settle.x, gliding());
-    var y = sun_query_y(s.world);
+    let own = sun_query_y(s.world);
+    var y = own;
     if (left > 0.0) {
         y = out_of_rock(y, xz, textureSampleLevel(field_top, samp_linear, uv, 0.0).r, left);
     }
     let q = xz + wall_clearance(s).xz;
     var v = baked_sun(field_sun_h, q + s.normal.xz * 0.02, max(y, surface_height(q)) + s.normal.y * 0.02);
     if (then_left() > 0.0) {
-        let there = out_of_rock(then_query_y(s.world), xz, textureSampleLevel(then_top, samp_linear, uv, 0.0).r, 1.0 - left);
+        let there = out_of_rock(then_query_y(xz, own), xz, textureSampleLevel(then_top, samp_linear, uv, 0.0).r, 1.0 - left);
         var r = xz;
         if (s.class_id == CLASS_TERRAIN || s.class_id == CLASS_ROCK) {
             r += wall_offset(then_normal(xz, 3.0)).xz;

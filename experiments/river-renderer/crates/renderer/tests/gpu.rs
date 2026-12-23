@@ -2734,7 +2734,6 @@ fn the_pointer_finds_the_ground_before_a_wandering_bank() {
         })
         .collect();
     let seen = |t: &Rig| run_points_in(t, probe(), &points, *t.r.frame_uniforms());
-    let old = seen(&t);
 
     let dir = std::env::temp_dir().join(format!("rr-gpu-test-zeiger-next-{}", std::process::id()));
     scene::synth::write(&dir, 64).unwrap();
@@ -2768,14 +2767,26 @@ fn the_pointer_finds_the_ground_before_a_wandering_bank() {
             ((bits >> 16) & 0x8000 | (((bits >> 23 & 255) - 112) << 10) | (bits >> 13 & 1023)) as u16
         }
     };
-    let bits: Vec<[u16; 4]> = drift.iter().map(|d| d.map(half)).collect();
+    // Im oberen Drittel geht zugleich ein neues Bett auf, zum Lauf hin mit weichem Rand.
+    let beds: Vec<[f32; 2]> = (0..size * size)
+        .map(|k| {
+            let share = (1.0 - (k / size) as f32 / (0.5 * size as f32)).clamp(0.0, 0.5) * 2.0;
+            [0.2 * share, 1.0 - 0.6 * share]
+        })
+        .collect();
+    let drift: Vec<[u16; 4]> = drift.iter().map(|d| d.map(half)).collect();
+    let beds: Vec<[u16; 2]> = beds.iter().map(|b| b.map(half)).collect();
     let rect = renderer::fields::world_rect(&world);
-    next.fields().create("drift", [size; 2], 1, wgpu::TextureFormat::Rgba16Float, bytemuck::cast_slice(&bits), rect);
-    next.fields().set_opening(Some(renderer::fields::local::Opening {
-        size,
-        beds: vec![[0, half(1.0)]; size * size].into(),
-        drift: bits.into(),
-    }));
+    // Ohne die feine Form, die der Zeiger nicht kennt, müssen beide genau dasselbe zeigen.
+    let coarse: Vec<f32> = bed(&base).iter().map(|h| h * scale).collect();
+    use wgpu::TextureFormat as F;
+    let fields = next.fields();
+    fields.create("drift", [size; 2], 1, F::Rgba16Float, bytemuck::cast_slice(&drift), rect);
+    fields.create("opening", [size; 2], 1, F::Rg16Float, bytemuck::cast_slice(&beds), rect);
+    fields.create("height", [n; 2], 1, F::R32Float, bytemuck::cast_slice(&coarse), rect);
+    fields.create("rest", [1; 2], 1, F::Rgba32Float, &[0; 16], rect);
+    let opening = renderer::fields::local::Opening { size, beds: beds.into(), drift: drift.into() };
+    fields.set_opening(Some(opening));
     t.r = next;
     let mut show = |t: &mut Rig, clock: f32, heights: &[f32]| {
         t.r.settle_at = Some(clock);
@@ -2789,31 +2800,23 @@ fn the_pointer_finds_the_ground_before_a_wandering_bank() {
     };
     let (at_swap, cpu_at_swap) = show(&mut t, 0.0, &before);
     let sea = world.sea_level * scale + 0.1;
-    let land: Vec<usize> = (0..points.len()).filter(|&k| cpu_at_swap[k] > sea && old[k][0] > sea).collect();
-    let jump = land.iter().map(|&k| (at_swap[k][0] - old[k][0]).abs()).sum::<f32>() / land.len() as f32;
-    assert!(jump < 0.05, "im Tausch-Bild steht der Boden im Mittel um {jump} daneben");
+    let land: Vec<usize> = (0..points.len()).filter(|&k| cpu_at_swap[k] > sea).collect();
     let after = disc(&bed(&base), [36.0, 30.0], 6.0, -0.5);
-    let fine = land.iter().map(|&k| (at_swap[k][0] - cpu_at_swap[k]).abs()).fold(0.0, f32::max);
-    for (clock, sim) in [(0.37, &before), (0.5, &after), (0.62, &after)] {
+    for (clock, sim) in [(0.0, &before), (0.37, &before), (0.5, &after), (0.62, &after), (0.95, &after)] {
         let (gpu, cpu) = show(&mut t, clock, sim);
-        let (mut stands, mut beside, mut most, mut count) = (0.0f32, 0.0f32, 0.0f32, 0);
-        for &k in &land {
-            let p = points[k];
-            let apart = (gpu[k][0] - cpu[k]).abs();
-            most = most.max(apart);
-            // Noch nicht erreicht, aber im Bett, das kommt.
-            if (clock + 0.2..0.8).contains(&arrives(p[0])) {
-                stands = stands.max((gpu[k][0] - at_swap[k][0]).abs());
-                beside = beside.max((apart - (at_swap[k][0] - cpu_at_swap[k]).abs()).abs());
-                count += 1;
-            }
-        }
-        println!(
-            "Uhr {clock}: Boden davor bis {stands:.3} bewegt, Zeiger bis {beside:.3} daneben, überall {most:.3} (Form {fine:.3})"
-        );
-        assert!(count > 0 || clock > 0.6, "der Test sieht kein Land davor");
-        assert!(stands < 0.02, "Uhr {clock}: Der Boden vor dem Ufer bewegt sich um {stands}");
-        assert!(beside < 0.02 && most < 2.0 * fine + 0.05, "Uhr {clock}: Zeiger um {beside} / {most} daneben");
+        let off = |k: &&usize| (gpu[**k][0].max(world.sea_level * scale) - cpu[**k]).abs();
+        let beside = land.iter().map(|k| off(&k)).fold(0.0, f32::max);
+        // Noch nicht erreicht, aber im Bett, das kommt, und fern des neuen Betts.
+        let ahead = |k: &&usize| {
+            (clock + 0.2..0.8).contains(&arrives(points[**k][0]))
+                && points[**k][1] > world.grid_origin[1] + 0.55 * rect[3]
+        };
+        let waits: Vec<_> = land.iter().filter(ahead).collect();
+        let moved = waits.iter().map(|&&k| (gpu[k][0] - at_swap[k][0]).abs()).fold(0.0, f32::max);
+        println!("Uhr {clock}: Zeiger bis {beside:.4} neben dem Bild, Boden vor dem Ufer bis {moved:.4} bewegt");
+        assert!(beside < 0.01, "Uhr {clock}: Zeiger um {beside} daneben");
+        assert!(!waits.is_empty() || clock > 0.6, "der Test sieht kein Land davor");
+        assert!(moved < 0.01, "Uhr {clock}: Der Boden vor dem Ufer bewegt sich um {moved}");
         // Ein Hieb quer über das Ufer.
         let struck = disc(sim, [33.0, 34.0], 10.0, -0.6);
         let blow = Stroke::between(n, sim, &struck).unwrap();
