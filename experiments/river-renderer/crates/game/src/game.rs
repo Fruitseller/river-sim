@@ -17,6 +17,7 @@ use crate::brush::{Brush, Preview};
 use crate::camera::{Drive, GameCamera, PRESETS};
 use crate::clock::Clock;
 use crate::journal::Journal;
+use crate::outlook::Cells;
 use crate::takeover::{Built, Log, Worker};
 use crate::tasks::{Change, Exit, Jump, Tasks};
 use crate::tools::{self, Setting, TOOLS};
@@ -810,7 +811,7 @@ impl Game {
     }
 
     /// Ein Bild, begonnen bei `now`; davon ging `waited` für die Fensterfläche drauf.
-    pub fn frame(&mut self, now: Instant, waited: Duration, view: &wgpu::TextureView) {
+    pub fn frame(&mut self, now: Instant, waited: Duration, view: &wgpu::TextureView, taken: &dyn Fn(Vec2) -> bool) {
         let gap = self.journal.begin(now).unwrap_or(Duration::from_millis(16));
         self.journal.stage("Warten auf die Bildfläche", waited);
         self.log.frame(gap, self.building > 0);
@@ -919,7 +920,8 @@ impl Game {
                 tool,
                 strength: self.strength,
                 height_scale: w.height_scale,
-                still: &still,
+                cells: Cells { origin: w.grid_origin.into(), cell: w.cell, still: &still },
+                taken,
                 center: p,
                 radius: TOOLS[tool].radius(self.radius, w.cell),
                 // Auf dem Meer zählt der Grund, nicht der Wasserspiegel im Bild.
@@ -1408,7 +1410,7 @@ mod tests {
         let end = Instant::now() + Duration::from_secs(60);
         while !game.ready() {
             assert!(Instant::now() < end && game.failed.is_none(), "keine Welt: {:?}", game.failed);
-            game.frame(Instant::now(), Duration::ZERO, &view.view);
+            game.frame(Instant::now(), Duration::ZERO, &view.view, &|_| false);
             std::thread::sleep(Duration::from_millis(5));
         }
 

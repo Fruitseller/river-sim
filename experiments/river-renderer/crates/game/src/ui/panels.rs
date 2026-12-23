@@ -300,8 +300,8 @@ fn tools(ctx: &Context, hud: &Hud, state: &mut State, out: &mut Vec<Request>) {
         text(&p, pos2(rect.right(), line), Align2::RIGHT_CENTER, hint, plain(11.5), DIM);
         // Was die Farben des Ausblicks heißen.
         let legend: &[_] = match spec.tool {
-            Tool::Flatten => &[("Auffüllen", outlook::FILL), ("Abtragen", outlook::CUT)],
-            Tool::Pickaxe => &[("Abtragen", outlook::CUT)],
+            Tool::Flatten => &[("Eis bleibt", outlook::ICE), ("Auffüllen", outlook::FILL), ("Abtragen", outlook::CUT)],
+            Tool::Pickaxe => &[("Eis bleibt", outlook::ICE), ("Abtragen", outlook::CUT)],
             _ => &[],
         };
         let mut right = rect.right();

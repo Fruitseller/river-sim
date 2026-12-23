@@ -62,7 +62,7 @@ und Wolken.
 | `refill.rs` | Puffer, den Pinsel und Oberfläche je Bild neu füllen, statt einen neuen anzulegen |
 | `mock.rs` | Attrappe |
 | `takeover.rs` | Feld-Worker und Messung der Übernahmen |
-| `camera.rs`, `brush.rs`, `outlook.rs` | Orbit, Ansichten, freier Flug; Rand und Zeichen des Pinsels; Ausblick auf Abtrag und Auftrag |
+| `camera.rs`, `brush.rs`, `outlook.rs` | Orbit, Ansichten, freier Flug; Rand und Zeichen des Pinsels, Profil der Spitzhacke; Ausblick auf Abtrag und Auftrag |
 | `journal.rs` | Hänger-Protokoll |
 | `presence.rs` | Sieht jemand zu? Tätigkeit bei macOS anmelden, unbesehen anhalten |
 | `script.rs`, `events.rs` | `--check`, `--demo`, `--strokes`, `--lapse`; `--input` |
@@ -104,7 +104,12 @@ Bewegungen bekommen je Bild höchstens 0,1 s, auch nach einem langen Hänger.
 - Statt der Gitterkuppel zeigt der Pinsel den Rand seines Wirkbereichs und darin je Werkzeug ein
   eigenes Zeichen. Einebnen und Spitzhacke färben vor dem Klick, was sie bewegen (`outlook.rs`):
   Orange wird abgetragen, Blau aufgefüllt, gerechnet für eine Sekunde Einebnen bzw. einen Hieb.
-  Wo Gletscher liegt, bleibt die Farbe weg, dort wirkt kein Werkzeug.
+  Wo Gletscher liegt, wirkt kein Werkzeug: Dort bleibt die Farbe weg, und der Rand ist eisblau.
+- Bei der Spitzhacke steht statt des Rands die Kante, an der der Hieb endet. Er ist aus der Ferne
+  nur ein paar Pixel groß, deshalb steht am Pinsel ein Schnitt quer zum Blick: das Gelände danach,
+  orange der Abtrag, eisblau, was stehen bleibt. Höhe und Breite haben denselben Maßstab. Im
+  laufenden Zeitraffer verschwindet beides wie der ganze Pinsel zwei Sekunden nach der letzten
+  Bewegung der Maus.
 - Im Zeitraffer läuft die Zeit beim Malen weiter, in Godot hält sie an.
 - Zeitsprünge haben Fortschritt und Abbruch.
 - Das Spiel beginnt mit der Ansicht F1.

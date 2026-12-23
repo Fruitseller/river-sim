@@ -287,6 +287,44 @@ mod tests {
         }
     }
 
+    /// An der Grenze eines Gletschers endet der Hieb in der Simulation dort, wo es der Ausblick sagt.
+    #[cfg(feature = "bridge")]
+    #[test]
+    fn a_strike_stops_at_the_ice_like_in_the_simulation() {
+        use crate::outlook::{Cells, Strike};
+        let mut world = simbridge::World::with_grid(1337, 128, Some(400.0)).unwrap();
+        let scene = sim::build_scene(&mut world).unwrap();
+        let ground = renderer::orbit::Ground::new(&scene).unwrap();
+        let (w, ice) = (&scene.manifest.world, scene.buffer("sim_ice").unwrap().f32s().unwrap());
+        let (n, origin) = (w.n, Vec2::from(w.grid_origin));
+        let place = |k: usize| origin + Vec2::new((k % n) as f32, (k / n) as f32) * w.cell;
+        let still = |at: Vec2| {
+            let c = ((at - origin) / w.cell).round();
+            ice[c.y as usize * n + c.x as usize] > ICE
+        };
+        // Eine freie Zelle am Eis, der Zeiger zwischen den Zellen.
+        let mut inner = (8..n - 8).flat_map(|j| (8..n - 8).map(move |i| j * n + i));
+        let edge = |k: &usize| ice[*k] <= ICE && ice[k + 1] > ICE && ice[k - 1] <= ICE;
+        let at = place(inner.find(edge).expect("kein Eis in dieser Welt")) + 0.3 * w.cell;
+        let (cells, spec) = (Cells { origin, cell: w.cell, still: &still }, &TOOLS[5]);
+        let strike = Strike::new(&ground, &cells, (at, spec.radius(10.0, w.cell)), spec, (0.8, w.height_scale));
+        let set = Setting { tool: 5, radius: 10.0, strength: 0.8 };
+        for d in Stroke::new().dabs(set, at, w.cell, 0.016) {
+            world.brush(simbridge::Tool::Pickaxe, d.x.into(), d.z.into(), d.radius.into(), d.strength.into()).unwrap();
+        }
+        world.prepare_frame().unwrap();
+        let after = world.field::<f32>("heights").unwrap();
+        let (mut cut, mut stopped) = (0, 0);
+        for (k, &after) in after.iter().enumerate() {
+            let (now, hoped) = strike.at(place(k));
+            let after = (after * w.height_scale).max(ground.sea());
+            assert!((after - hoped).abs() < 5e-3, "{k}: {after} statt {hoped}");
+            cut += usize::from(now - hoped > 0.01);
+            stopped += usize::from(still(place(k)) && place(k).distance(at) < 2.0 * w.cell);
+        }
+        assert!(cut > 4 && stopped > 0, "{cut} {stopped}");
+    }
+
     #[test]
     fn samples_lie_between_the_cells() {
         let field = [0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0];

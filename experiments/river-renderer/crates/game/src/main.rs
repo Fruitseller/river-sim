@@ -335,7 +335,7 @@ fn offscreen(options: &Options, out: &std::path::Path) -> anyhow::Result<()> {
         if let Step::Done = step {
             break;
         }
-        game.frame(now, Duration::ZERO, &offscreen.view);
+        game.frame(now, Duration::ZERO, &offscreen.view, &|_| false);
         if let Some((ui, paint)) = &mut shell {
             ui.run(&game.hud(), SIZE, 1.0);
             ui.draw(paint, game.gpu(), &offscreen.view, SIZE);
@@ -767,7 +767,7 @@ impl State {
             std::thread::sleep(Duration::from_millis(20));
             return;
         };
-        self.game.frame(now, now.elapsed() - built, &view);
+        self.game.frame(now, now.elapsed() - built, &view, &|at| self.ui.over(at));
         let since = Instant::now();
         self.ui.draw(&mut self.paint, self.game.gpu(), &view, self.screen.size());
         self.game.journal.stage("Oberfläche", built + since.elapsed());

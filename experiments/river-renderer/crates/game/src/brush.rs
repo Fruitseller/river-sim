@@ -1,8 +1,11 @@
 //! Pinselanzeige: der Rand des Wirkbereichs als dünne Linie auf der gezeigten Fläche,
 //! innen fast frei, damit man die Stelle sieht. Was hinter einem Berg liegt, ist nur
-//! angedeutet. Wenige feine Linien sagen dazu, was das Werkzeug tut (`mark`), und Farbe
-//! zeigt vorab, was Einebnen und Spitzhacke bewegen (`outlook`). Gezeichnet
-//! NACH dem Tonemapping in voller Auflösung, sonst verschmiert das TAA die Linie.
+//! angedeutet, und wo Eis kein Werkzeug wirken lässt, ist die Linie eisblau. Wenige feine
+//! Linien sagen dazu, was das Werkzeug tut (`mark`), und Farbe zeigt vorab, was Einebnen und
+//! Spitzhacke bewegen (`outlook`). Der Hieb der Spitzhacke ist aus der Ferne nur ein paar
+//! Pixel groß: Statt des Rands steht dort die Kante, an der er endet, und daneben derselbe
+//! Schnitt vergrößert (`profile`). Gezeichnet NACH dem Tonemapping in voller Auflösung, sonst
+//! verschmiert das TAA die Linie.
 
 use std::f32::consts::TAU;
 
@@ -11,7 +14,7 @@ use renderer::orbit::Ground;
 use renderer::{Camera, Gpu};
 use sim::Tool;
 
-use crate::outlook;
+use crate::outlook::{self, Cells, Slice, Strike};
 use crate::refill::Refill;
 use crate::tools::TOOLS;
 
@@ -30,13 +33,29 @@ const HIDDEN: Line = Line { color: [0.85, 0.97, 1.0, 0.15], core: 1.5, halo: 0.0
 const MARK: Line = Line { color: [0.85, 0.97, 1.0, 0.55], core: 1.25, halo: 0.75 };
 /// Zeichen, das im Berg liegt.
 const BURIED: Line = Line { color: [0.85, 0.97, 1.0, 0.28], core: 1.25, halo: 0.0 };
+/// Hier hält Eis das Werkzeug auf (`outlook::ICE`).
+const FROZEN: Line = Line { color: [0.42, 0.88, 1.0, 1.0], core: 1.75, halo: 1.0 };
+/// Hier endet der Hieb der Spitzhacke.
+const EDGE: Line = Line { color: [1.0, 0.36, 0.06, 1.0], core: 1.75, halo: 1.0 };
+/// Gelände und Eis im Profil, seine Fläche, sein Fels und sein Rahmen.
+const SURFACE: Line = Line { color: [0.85, 0.97, 1.0, 0.95], core: 1.5, halo: 0.0 };
+const CAP: Line = Line { core: 4.0, halo: 0.0, ..FROZEN };
+const FRAME: Line = Line { color: [0.85, 0.97, 1.0, 0.22], core: 1.0, halo: 0.0 };
+const PLATE: [f32; 4] = [0.006, 0.009, 0.013, 0.86];
+const ROCK: [f32; 4] = [0.45, 0.55, 0.6, 0.3];
+/// Größe des Profils, so weit bleiben der Hieb und das Gelände vom Rahmen weg, und der Abstand
+/// vom Rand des Pinsels (logische Pixel).
+const PROFILE: Vec2 = Vec2::new(128.0, 80.0);
+const INSET: f32 = 12.0;
+const TRIM: f32 = 2.0;
+const AWAY: f32 = 22.0;
 /// Deckkraft des Ausblicks, wo sich am meisten bewegt.
 const TINT: f32 = 0.6;
 const ARC: Line = Line { color: [0.69, 0.93, 1.0, 1.0], core: 3.0, halo: 1.5 };
 
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
-struct Vertex {
+pub(crate) struct Vertex {
     ndc: [f32; 2],
     across: f32,
     width: [f32; 2],
@@ -55,8 +74,9 @@ pub struct Preview<'a> {
     pub strength: f32,
     /// Welteinheiten je Sim-Höhe.
     pub height_scale: f32,
-    /// Hier wirkt kein Werkzeug.
-    pub still: &'a dyn Fn(Vec2) -> bool,
+    pub cells: Cells<'a>,
+    /// Liegt an diesem Ort (Bildschirm-Pixel) die Oberfläche?
+    pub taken: &'a dyn Fn(Vec2) -> bool,
     /// Punkt der gezeigten Fläche unter dem Zeiger.
     pub center: Vec3,
     /// Wirksamer Radius.
@@ -114,24 +134,7 @@ impl Brush {
         ground: &Ground,
         look: &Preview,
     ) {
-        let project = |p: Vec3| camera.project(p, size).map(|(x, y, _)| Vec2::new(x, y));
-        let mut vertices = Vec::new();
-        // So groß (Welteinheiten) ist ein logischer Pixel am Pinsel.
-        let far = (look.center - camera.position()).dot(camera.forward()).max(0.1);
-        let pixel = 2.0 * far * (0.5 * camera.fov_y).tan() / size[1] as f32 * scale;
-        let effect = (look.level, look.strength, look.height_scale);
-        let place = (Vec2::new(look.center.x, look.center.z), look.radius);
-        let outlook = outlook::triangles(ground, camera.position(), place, &TOOLS[look.tool], effect, look.still);
-        for t in outlook.iter().flatten().filter(|t| t.iter().any(|p| p.cover > 0.0)) {
-            tint(&mut vertices, t.map(|p| (project(p.at), p)), size);
-        }
-        let lines = rim(ground, camera.position(), look.center, look.radius);
-        for (a, b, line) in lines.into_iter().chain(mark(ground, look, pixel)) {
-            if let (Some(a), Some(b)) = (project(a), project(b)) {
-                band(&mut vertices, a, b, line, size, scale);
-            }
-        }
-        self.submit(gpu, view, &vertices, wgpu::LoadOp::Load);
+        self.submit(gpu, view, &vertices(camera, size, scale, ground, look), wgpu::LoadOp::Load);
     }
 
     /// Ladezustand: dunkle Fläche mit einem umlaufenden Bogen, `t` in Sekunden.
@@ -171,10 +174,53 @@ impl Brush {
     }
 }
 
+/// Alles, was am Pinsel zu zeichnen ist.
+pub(crate) fn vertices(camera: &Camera, size: [u32; 2], scale: f32, ground: &Ground, look: &Preview) -> Vec<Vertex> {
+    let project = |p: Vec3| camera.project(p, size).map(|(x, y, _)| Vec2::new(x, y));
+    let mut vertices = Vec::new();
+    // So groß (Welteinheiten) ist ein logischer Pixel am Pinsel.
+    let far = (look.center - camera.position()).dot(camera.forward()).max(0.1);
+    let pixel = 2.0 * far * (0.5 * camera.fov_y).tan() / size[1] as f32 * scale;
+    let (eye, spec) = (camera.position(), &TOOLS[look.tool]);
+    let effect = (look.level, look.strength, look.height_scale);
+    let middle = Vec2::new(look.center.x, look.center.z);
+    let place = (middle, look.radius);
+    for t in outlook::triangles(ground, eye, place, spec, effect, &look.cells) {
+        if t.iter().any(|p| p.cover > 0.0) {
+            tint(&mut vertices, t.map(|p| (project(p.at), p)), size);
+        }
+    }
+    let strike = (spec.tool == Tool::Pickaxe)
+        .then(|| Strike::new(ground, &look.cells, place, spec, (look.strength, look.height_scale)));
+    let right = Vec2::new(-camera.forward().z, camera.forward().x).normalize_or(Vec2::X);
+    let mut lines = rim(ground, eye, look);
+    if let Some(strike) = &strike {
+        lines = cut(ground, eye, strike, lines);
+        // Von Nahem auch im Gelände, was das Profil vergrößert.
+        if look.radius > 24.0 * pixel {
+            lines.extend(floor(&strike.section(middle, right, look.radius)).map(|(a, b)| {
+                let at = |(along, y): (f32, f32)| Vec3::new(middle.x + right.x * along, y, middle.y + right.y * along);
+                (at(a), at(b), &MARK)
+            }));
+        }
+    }
+    for (a, b, line) in lines.into_iter().chain(mark(ground, look)) {
+        if let (Some(a), Some(b)) = (project(a), project(b)) {
+            band(&mut vertices, a, b, line, size, scale);
+        }
+    }
+    if let (Some(strike), Some(at)) = (&strike, project(look.center)) {
+        let spot = Spot { at, rim: look.radius / pixel * scale, taken: look.taken };
+        profile(&mut vertices, &|reach| strike.section(middle, right, reach), look.radius, &spot, size, scale);
+    }
+    vertices
+}
+
 /// Rand des Pinsels auf der Fläche, geschlossen, je Strecke mit ihrer Sichtbarkeit.
-fn rim(ground: &Ground, eye: Vec3, center: Vec3, radius: f32) -> Vec<Stroke> {
+fn rim(ground: &Ground, eye: Vec3, look: &Preview) -> Vec<Stroke> {
     let point = |k: usize| {
-        let xz = Vec2::new(center.x, center.z) + Vec2::from_angle(TAU * k as f32 / SEGMENTS as f32) * radius;
+        let turn = Vec2::from_angle(TAU * k as f32 / SEGMENTS as f32);
+        let xz = Vec2::new(look.center.x, look.center.z) + turn * look.radius;
         Vec3::new(xz.x, ground.at(xz) + LIFT, xz.y)
     };
     let raw: Vec<_> = (0..SEGMENTS).map(point).collect();
@@ -184,15 +230,156 @@ fn rim(ground: &Ground, eye: Vec3, center: Vec3, radius: f32) -> Vec<Stroke> {
         raw[k % SEGMENTS].with_y(y)
     };
     let points: Vec<_> = (0..=SEGMENTS).map(smooth).collect();
-    let line = |p: Vec3| if outlook::open(ground, p, eye) { &RIM } else { &HIDDEN };
+    let line = |p: Vec3| match outlook::open(ground, p, eye) {
+        false => &HIDDEN,
+        true if (look.cells.still)(Vec2::new(p.x, p.z)) => &FROZEN,
+        true => &RIM,
+    };
     points.windows(2).map(|p| (p[0], p[1], line((p[0] + p[1]) * 0.5))).collect()
+}
+
+/// Bei der Spitzhacke steht die Schnittkante für den Rand: Der Hieb endet deutlich davor. Vom Rand
+/// bleibt nur, was auf Eis liegt. Zusammen umfahren beide das Eis, das stehen bleibt. Hinterlässt
+/// der Hieb nichts, bleibt der Rand.
+fn cut(ground: &Ground, eye: Vec3, strike: &Strike, mut rim: Vec<Stroke>) -> Vec<Stroke> {
+    let edge = strike.edge();
+    if edge.is_empty() {
+        return rim;
+    }
+    rim.retain(|(_, _, line)| std::ptr::eq(*line, &FROZEN));
+    let on = |xz: Vec2| Vec3::new(xz.x, ground.at(xz) + LIFT, xz.y);
+    rim.extend(edge.into_iter().map(|(a, b, ice)| {
+        let (a, b) = (on(a), on(b));
+        let open = outlook::open(ground, (a + b) * 0.5, eye);
+        (
+            a,
+            b,
+            if !open {
+                &HIDDEN
+            } else if ice {
+                &FROZEN
+            } else {
+                &EDGE
+            },
+        )
+    }));
+    rim
+}
+
+/// Der Boden der Kerbe als Strecken aus Weg und Höhe.
+fn floor(section: &[Slice]) -> impl Iterator<Item = ((f32, f32), (f32, f32))> {
+    section
+        .windows(2)
+        .filter(|s| s[0].cut() || s[1].cut())
+        .map(|s| ((s[0].along, s[0].after), (s[1].along, s[1].after)))
+}
+
+/// Der Pinsel im Bild (Pixel).
+struct Spot<'a> {
+    at: Vec2,
+    /// Sein Radius.
+    rim: f32,
+    taken: &'a dyn Fn(Vec2) -> bool,
+}
+
+impl Spot<'_> {
+    /// Mitte des Profils von halber Größe `half`: über dem Pinsel, sonst daneben oder darunter, wo
+    /// es ganz im Bild und auf keinem Panel liegt.
+    fn plate(&self, half: Vec2, size: Vec2, scale: f32) -> Vec2 {
+        let gap = half + self.rim + AWAY * scale;
+        let edge = half + 8.0 * scale;
+        let free = |m: &Vec2| {
+            let inside = m.cmpge(edge).all() && m.cmple(size - edge).all();
+            let corner = |k: i32| *m + edge * Vec2::new((k % 3 - 1) as f32, (k / 3 - 1) as f32);
+            inside && !(0..9).any(|k| (self.taken)(corner(k)))
+        };
+        let near = |p: Vec2| p.max(edge).min((size - edge).max(edge));
+        // Am Bildrand rückt es quer zu seiner Richtung herein.
+        let ways = [Vec2::NEG_Y, Vec2::X, Vec2::NEG_X, Vec2::Y].map(|way| {
+            let at = self.at + way * gap;
+            if way.x == 0.0 { at.with_x(near(at).x) } else { at.with_y(near(at).y) }
+        });
+        ways.into_iter().find(free).unwrap_or(near(ways[0]))
+    }
+}
+
+/// Der Schnitt quer zum Blick, vergrößert, Höhe und Breite im selben Maßstab: das Gelände nach dem
+/// Hieb, darüber farbig, was er wegnimmt, Striche, wo er im Gelände endet, und als blauer Deckel
+/// das Eis, das bleibt.
+fn profile(
+    out: &mut Vec<Vertex>,
+    section: &dyn Fn(f32) -> Vec<Slice>,
+    radius: f32,
+    spot: &Spot,
+    size: [u32; 2],
+    scale: f32,
+) {
+    let [half, inner, full] = [0.0, INSET, TRIM].map(|inset| (PROFILE * 0.5 - inset) * scale);
+    let middle = spot.plate(half, Vec2::new(size[0] as f32, size[1] as f32), scale);
+    // Der Hieb passt ganz hinein, das Gelände daneben läuft über den Rahmen hinaus.
+    let core = section(0.75 * radius);
+    let low = core.iter().map(|s| s.after).fold(f32::MAX, f32::min);
+    let high = core.iter().map(|s| s.now).fold(f32::MIN, f32::max);
+    let zoom = (inner.x / (1.2 * radius)).min(2.0 * inner.y / (high - low).max(1e-3));
+
+    let away = middle - spot.at;
+    let reach = (half / away.abs().max(Vec2::splat(1e-3))).min_element().min(1.0);
+    band(out, spot.at, middle - away * reach, &RIM, size, scale);
+
+    let corners: Vec<Vec2> = (0..24)
+        .map(|k| {
+            let quarter = (k / 6) as f32;
+            let turn = Vec2::from_angle(TAU * 0.25 * (quarter + (k % 6) as f32 / 5.0));
+            let at = Vec2::from_angle(TAU * (0.125 + 0.25 * quarter)).signum();
+            middle + at * (half - 6.0 * scale) + turn * 6.0 * scale
+        })
+        .collect();
+    for k in 0..corners.len() {
+        flat(out, [middle, corners[k], corners[(k + 1) % corners.len()]], PLATE, size);
+    }
+    for k in 0..corners.len() {
+        band(out, corners[k], corners[(k + 1) % corners.len()], &FRAME, size, scale);
+    }
+
+    let bottom = middle.y + full.y;
+    let x = |s: &Slice| middle.x + s.along * zoom;
+    let up = |y: f32| middle.y - (y - 0.5 * (low + high)) * zoom;
+    let fit = |y: f32| up(y).clamp(middle.y - full.y, bottom);
+    let line = section(full.x / zoom);
+    for [a, b] in line.array_windows() {
+        let mut quad = |top: [f32; 2], low: [f32; 2], color: [f32; 4]| {
+            let [p, q] = [Vec2::new(x(a), top[0]), Vec2::new(x(b), top[1])];
+            let [r, s] = [Vec2::new(x(a), low[0]), Vec2::new(x(b), low[1])];
+            flat(out, [p, r, s], color, size);
+            flat(out, [p, s, q], color, size);
+        };
+        quad([fit(a.after), fit(b.after)], [bottom; 2], ROCK);
+        if a.cut() || b.cut() {
+            quad([fit(a.now), fit(b.now)], [fit(a.after), fit(b.after)], outlook::CUT.extend(0.9).to_array());
+        }
+    }
+    for [a, b] in line.array_windows() {
+        // Außerhalb des Rahmens liefe die Linie an ihm entlang.
+        if [a, b].iter().all(|s| (up(s.after) - middle.y).abs() <= full.y) {
+            let ice = a.ice || b.ice;
+            // Das Eis liegt auf dem Gelände.
+            let lift = if ice { Vec2::new(0.0, 1.5 * scale) } else { Vec2::ZERO };
+            let at = |s: &Slice| Vec2::new(x(s), up(s.after)) - lift;
+            band(out, at(a), at(b), if ice { &CAP } else { &SURFACE }, size, scale);
+        }
+        if a.cut() != b.cut() && !a.ice && !b.ice {
+            let end = Vec2::new(0.5 * (x(a) + x(b)), fit(0.5 * (a.now + b.now)));
+            let tick = Vec2::new(0.0, 9.0 * scale);
+            band(out, end - tick, end, &EDGE, size, scale);
+        }
+    }
 }
 
 /// Zeichen je Werkzeug: Anheben und Absenken zeigen ihre Kuppel als zwei gekreuzte Bögen nach
 /// oben bzw. unten, Glätten einen zweiten Ring, Einebnen die Zielhöhe als waagerechten Ring mit
-/// Stützen, Aufrauen einen gezackten Ring, die Spitzhacke ihre Kerbe und einen Stiel, damit man
-/// sie auch aus der Ferne findet. Was im Berg läge, ist blasser. `pixel` = Welteinheiten je logischem Pixel.
-fn mark(ground: &Ground, look: &Preview, pixel: f32) -> Vec<Stroke> {
+/// Stützen, Aufrauen einen gezackten Ring. Was im Berg läge, ist blasser. Die Spitzhacke hat
+/// Kante und Profil.
+fn mark(ground: &Ground, look: &Preview) -> Vec<Stroke> {
     let (spec, c, r) = (&TOOLS[look.tool], look.center, look.radius);
     // Punkt der Fläche im Abstand `d` (Anteil am Radius) in Richtung `turn` (Umläufe).
     let on = |turn: f32, d: f32| {
@@ -227,38 +414,38 @@ fn mark(ground: &Ground, look: &Preview, pixel: f32) -> Vec<Stroke> {
             let tooth = |t: f32| on(t, if (t * 48.0).round() as i32 % 2 == 0 { 0.62 } else { 0.72 });
             ring(&tooth, 48)
         }
-        Tool::Pickaxe => {
-            // Die Kerbe so tief, wie sie der Hieb schlägt.
-            let deep = |p: Vec3, d: f32| {
-                let y = spec.after(p.y, look.level, look.strength, d, look.height_scale).unwrap_or(p.y);
-                p.with_y(y.max(ground.sea()))
-            };
-            let side = |turn: f32| chain((0..=8).map(|k| k as f32 / 8.0).map(|d| deep(on(turn, d), d)).collect());
-            let handle = (c + Vec3::Y * LIFT, c + Vec3::Y * (26.0 * pixel).max(2.0 * r), &RIM);
-            (0..4).flat_map(|k| side(k as f32 / 4.0)).chain([handle]).collect()
-        }
+        Tool::Pickaxe => Vec::new(),
     }
 }
 
-/// Farbige Fläche ohne Rand.
+/// Bildschirm-Pixel → Gerätekoordinaten.
+fn ndc(at: Vec2, size: [u32; 2]) -> [f32; 2] {
+    (at / Vec2::new(size[0] as f32, size[1] as f32) * Vec2::new(2.0, -2.0) + Vec2::new(-1.0, 1.0)).into()
+}
+
+/// Farbe des Ausblicks auf einem Dreieck des Geländes.
 fn tint(out: &mut Vec<Vertex>, corners: [(Option<Vec2>, outlook::Point); 3], size: [u32; 2]) {
     let [(Some(a), p), (Some(b), q), (Some(c), r)] = corners else { return };
-    let size = Vec2::new(size[0] as f32, size[1] as f32);
     out.extend([(a, p), (b, q), (c, r)].map(|(at, p)| {
-        let ndc = at / size * Vec2::new(2.0, -2.0) + Vec2::new(-1.0, 1.0);
         let color = if p.by < 0.0 { outlook::CUT } else { outlook::FILL };
-        Vertex { ndc: ndc.into(), across: 0.0, width: [1.0, 0.0], color: color.extend(TINT * p.cover).into() }
+        Vertex { ndc: ndc(at, size), across: 0.0, width: [1.0, 0.0], color: color.extend(TINT * p.cover).into() }
     }));
+}
+
+/// Fläche ohne Rand.
+fn flat(out: &mut Vec<Vertex>, corners: [Vec2; 3], color: [f32; 4], size: [u32; 2]) {
+    out.extend(corners.map(|at| Vertex { ndc: ndc(at, size), across: 0.0, width: [1.0, 0.0], color }));
 }
 
 fn band(out: &mut Vec<Vertex>, a: Vec2, b: Vec2, line: &Line, size: [u32; 2], scale: f32) {
     let width = [line.core * 0.5 * scale, line.halo * scale];
     let half = width[0] + width[1] + 0.5;
     let across = (b - a).normalize_or(Vec2::X).perp() * half;
-    let size = Vec2::new(size[0] as f32, size[1] as f32);
-    let corner = |p: Vec2, side: f32| {
-        let ndc = (p + across * side) / size * Vec2::new(2.0, -2.0) + Vec2::new(-1.0, 1.0);
-        Vertex { ndc: ndc.into(), across: side * half, width, color: line.color }
+    let corner = |p: Vec2, side: f32| Vertex {
+        ndc: ndc(p + across * side, size),
+        across: side * half,
+        width,
+        color: line.color,
     };
     let [a0, a1, b0, b1] = [corner(a, -1.0), corner(a, 1.0), corner(b, -1.0), corner(b, 1.0)];
     out.extend([a0, a1, b0, b0, a1, b1]);
@@ -268,14 +455,95 @@ fn band(out: &mut Vec<Vertex>, a: Vec2, b: Vec2, line: &Line, size: [u32; 2], sc
 mod tests {
     use super::*;
 
+    const CENTER: Vec3 = Vec3::new(4.0, 2.0, -3.0);
+    const EYE: Vec3 = Vec3::new(0.0, 30.0, 20.0);
+    const SIZE: [u32; 2] = [1200, 800];
+
+    fn look(tool: usize, radius: f32, level: f32, still: &dyn Fn(Vec2) -> bool) -> Preview<'_> {
+        let cells = Cells { origin: Vec2::ZERO, cell: 0.15, still };
+        Preview { tool, strength: 1.0, height_scale: 24.0, cells, taken: &|_| false, center: CENTER, radius, level }
+    }
+
+    /// Ebene auf Höhe 2 über einem Meer auf 0.
+    fn plain() -> Ground {
+        let mut ground = Ground::flat(0.0);
+        ground.set_heights(&[2.0; 4], 1.0);
+        ground
+    }
+
     #[test]
     fn the_rim_rests_on_the_ground() {
-        let c = Vec3::new(4.0, 2.0, -3.0);
-        let line = rim(&Ground::flat(2.0), Vec3::new(0.0, 30.0, 20.0), c, 10.0);
+        let line = rim(&Ground::flat(2.0), EYE, &look(0, 10.0, 2.0, &|_| false));
         assert_eq!((line.len(), line[0].0), (SEGMENTS, line[SEGMENTS - 1].1));
         for (p, _, style) in line {
-            assert!((p.y - 2.0 - LIFT).abs() < 1e-5 && (p.with_y(c.y).distance(c) - 10.0).abs() < 1e-3);
+            assert!((p.y - 2.0 - LIFT).abs() < 1e-5 && (p.with_y(CENTER.y).distance(CENTER) - 10.0).abs() < 1e-3);
             assert_eq!(style.color, RIM.color, "freie Sicht");
+        }
+    }
+
+    /// Eis färbt den Rand bei jedem Werkzeug. Bei der Spitzhacke tritt sonst die Schnittkante an
+    /// seine Stelle, außer der Hieb hinterlässt nichts.
+    #[test]
+    fn ice_and_the_cut_have_their_own_edge() {
+        let half = |p: Vec2| p.x > CENTER.x + 0.1;
+        let count = |lines: &[Stroke], line: &Line| lines.iter().filter(|l| l.2.color == line.color).count();
+        let icy = rim(&plain(), EYE, &look(0, 10.0, 2.0, &half));
+        assert!((60..=68).contains(&count(&icy, &FROZEN)) && count(&icy, &RIM) + count(&icy, &FROZEN) == SEGMENTS);
+
+        let lines = |ground: &Ground, still: &dyn Fn(Vec2) -> bool| {
+            let look = look(5, 0.45, 2.0, still);
+            let place = (Vec2::new(CENTER.x, CENTER.z), look.radius);
+            let strike = Strike::new(ground, &look.cells, place, &TOOLS[5], (1.0, 24.0));
+            let lines = cut(ground, EYE, &strike, rim(ground, EYE, &look));
+            [&RIM, &EDGE, &FROZEN].map(|l| count(&lines, l))
+        };
+        let free = lines(&plain(), &|_| false);
+        assert!(free[0] == 0 && free[1] > 20 && free[2] == 0, "{free:?}");
+        let mixed = lines(&plain(), &half);
+        assert!(mixed[0] == 0 && mixed[1] > 10 && mixed[2] > 30, "{mixed:?}");
+        assert_eq!(lines(&plain(), &|_| true), [0, 0, SEGMENTS], "nur Eis");
+        assert_eq!(lines(&Ground::flat(2.0), &|_| false), [SEGMENTS, 0, 0], "unter Wasser");
+    }
+
+    /// Das Profil bleibt im Bild und neben den Panels, und neben dem Pinsel, solange Platz ist.
+    #[test]
+    fn the_profile_finds_a_free_place() {
+        let (half, size) = (PROFILE * 0.5, Vec2::new(SIZE[0] as f32, SIZE[1] as f32));
+        let card = |p: Vec2| p.x < 290.0 && p.y < 290.0;
+        for (x, y) in (0..=24).flat_map(|x| (0..=16).map(move |y| (50.0 * x as f32, 50.0 * y as f32))) {
+            let spot = Spot { at: Vec2::new(x, y), rim: 8.0, taken: &card };
+            let m = spot.plate(half, size, 1.0);
+            assert!((m - half).cmpge(Vec2::ZERO).all() && (m + half).cmple(size).all(), "{x} {y}: {m}");
+            if !card(spot.at) {
+                let clear = (m - spot.at).abs() - half;
+                assert!(clear.max_element() > 8.0, "deckt den Pinsel: {x} {y}");
+                assert!(!card(m - half), "unter der Karte: {x} {y}");
+            }
+        }
+        let above = Spot { at: Vec2::new(600.0, 400.0), rim: 8.0, taken: &card }.plate(half, size, 1.0);
+        assert!(above.x == 600.0 && above.y < 400.0);
+    }
+
+    /// Alles im Profil liegt in seinem Rahmen, auch an einer Steilwand und beim stärksten Hieb.
+    #[test]
+    fn the_profile_stays_in_its_frame() {
+        let mut wall = Ground::flat(0.0);
+        wall.set_heights(&[0.0, 6000.0, 0.0, 6000.0], 1.0);
+        for (ground, strength) in [(&plain(), 0.25), (&plain(), 3.0), (&wall, 3.0)] {
+            let look = look(5, 0.45, 2.0, &|_| false);
+            let at = Vec2::new(CENTER.x, CENTER.z);
+            let strike = Strike::new(ground, &look.cells, (at, 0.45), &TOOLS[5], (strength, 24.0));
+            let spot = Spot { at: Vec2::new(600.0, 400.0), rim: 8.0, taken: &|_| false };
+            let mut out = Vec::new();
+            profile(&mut out, &|reach| strike.section(at, Vec2::X, reach), 0.45, &spot, SIZE, 1.0);
+            let m = spot.plate(PROFILE * 0.5, Vec2::new(1200.0, 800.0), 1.0);
+            // Nach dem Stiel (sechs Ecken).
+            for v in &out[6..] {
+                let p = (Vec2::from(v.ndc) * Vec2::new(0.5, -0.5) + 0.5) * Vec2::new(1200.0, 800.0);
+                assert!(((p - m).abs() - PROFILE * 0.5).max_element() < 2.0, "{strength}: {p} um {m}");
+            }
+            let ends = |line: &Line| out[6..].iter().filter(|v| v.color == line.color).count() / 6;
+            assert_eq!(ends(&EDGE), 2, "der Hieb hat zwei Enden");
         }
     }
 
@@ -283,13 +551,9 @@ mod tests {
     #[test]
     fn every_tool_has_its_own_mark() {
         let ground = Ground::flat(2.0);
-        let lines = |tool: usize, radius: f32, level: f32| {
-            let center = Vec3::new(4.0, 2.0, -3.0);
-            let look = Preview { tool, strength: 1.0, height_scale: 24.0, still: &|_| false, center, radius, level };
-            mark(&ground, &look, 0.05)
-        };
+        let lines = |tool: usize, level: f32| mark(&ground, &look(tool, 5.0, level, &|_| false));
         let heights = |tool: usize| {
-            let ys: Vec<f32> = lines(tool, 5.0, 3.5).iter().flat_map(|l| [l.0.y - 2.0, l.1.y - 2.0]).collect();
+            let ys: Vec<f32> = lines(tool, 3.5).iter().flat_map(|l| [l.0.y - 2.0, l.1.y - 2.0]).collect();
             (ys.iter().copied().fold(f32::MAX, f32::min), ys.iter().copied().fold(f32::MIN, f32::max))
         };
         let near = |a: (f32, f32), b: (f32, f32)| (a.0 - b.0).abs() < 1e-3 && (a.1 - b.1).abs() < 1e-3;
@@ -297,16 +561,12 @@ mod tests {
         assert!(near(heights(1), (LIFT - 2.5, LIFT)), "Absenken zeigt nach unten: {:?}", heights(1));
         assert!(near(heights(3), (LIFT, 1.5 + LIFT)), "Einebnen zeigt die Zielhöhe: {:?}", heights(3));
         for tool in 0..TOOLS.len() {
-            for (a, b, _) in lines(tool, 5.0, 2.0) {
+            for (a, b, _) in lines(tool, 2.0) {
                 for p in [a, b] {
                     assert!(p.is_finite() && Vec2::new(p.x - 4.0, p.z + 3.0).length() < 5.001, "{tool}: {p}");
                 }
             }
         }
-        let counts: Vec<usize> = [2, 4].map(|t| lines(t, 5.0, 2.0).len()).into();
-        assert_eq!(counts, [64, 48]);
-        // Der Stiel der Spitzhacke ist auch bei kleinem Radius zu sehen.
-        let handle = lines(5, 0.4, 2.0).pop().unwrap();
-        assert!((handle.1.y - handle.0.y) > 1.2);
+        assert_eq!([2, 4].map(|t| lines(t, 2.0).len()), [64, 48]);
     }
 }
