@@ -77,6 +77,7 @@ fn placed(q: Plant) -> Plant {
     let grown = settle_scale(q.extra, s.x);
     p.scale *= grown;
     before = settle_scale(q.extra, s.y) / max(grown, 1e-4);
+    p.scale *= ashore(q.pos.xz, s.x);
     if (frame.sun_dir.w == 0.0) {
         return p;
     }
@@ -94,6 +95,18 @@ fn placed(q: Plant) -> Plant {
         p.extra = (q.extra & 0xffff0000u) | (pack4x8snorm(vec4<f32>(lean, 0.0, 0.0)) & 0xffffu);
     }
     return p;
+}
+
+// Ein wandernder Lauf reißt mit, was an seinem Ufer steht, und gibt die Bank erst frei, wenn er
+// weitergezogen ist: 0, wo er beim Fortschritt `s` über den Fuß läuft.
+fn ashore(xz: vec2<f32>, s: f32) -> f32 {
+    let d = drift_at(xz);
+    if (dot(d, d) < 0.01) {
+        return 1.0;
+    }
+    let was = textureSampleLevel(channel_then, samp_linear, channel_uv(xz - s * d), 0.0).g;
+    let own = textureSampleLevel(channel_field, samp_linear, channel_uv(xz + (1.0 - s) * d), 0.0).g;
+    return smoothstep(-0.02, 0.08, mix(was, own, s));
 }
 
 // Hub des Bodens seit dem Vorbild, für die Bewegungsvektoren; setzt `placed`.
