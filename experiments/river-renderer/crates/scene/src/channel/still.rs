@@ -143,7 +143,8 @@ const FILM: f32 = 0.002;
 /// gesucht vom Rand jeder Fläche nach innen (Priority Flood nur über die nassen Zellen, mit den acht
 /// Nachbarn der Sim).
 pub fn held(n: usize, h: &[f32], filled: &mut [f32], sea: f32) {
-    let wet: Vec<bool> = h.iter().zip(&*filled).map(|(h, f)| f - h > FILM && *f > sea + 1e-3).collect();
+    let old: &[f32] = filled;
+    let wet: Vec<bool> = h.iter().zip(old).map(|(h, f)| f - h > FILM && *f > sea + 1e-3).collect();
     let near = |k: usize| {
         let (i, j) = ((k % n) as isize, (k / n) as isize);
         let around = (-1..=1).flat_map(|b| (-1..=1).map(move |a| (a, b))).filter(|d| *d != (0, 0));
@@ -156,9 +157,10 @@ pub fn held(n: usize, h: &[f32], filled: &mut [f32], sea: f32) {
     let mut level = vec![f32::INFINITY; n * n];
     let mut heap = BinaryHeap::new();
     for k in (0..n * n).filter(|&k| wet[k]) {
+        // Auch unter einem Film am flachen Ufer steht der Spiegel des Sees, nicht der Boden.
         let out = |o: Option<usize>| match o {
             None => Some(sea),
-            Some(o) => (!wet[o]).then(|| h[o].max(sea)),
+            Some(o) => (!wet[o]).then(|| h[o].max(old[o]).max(sea)),
         };
         let sill = near(k).filter_map(out).fold(f32::INFINITY, f32::min);
         if sill < f32::INFINITY {
@@ -272,6 +274,21 @@ mod tests {
             assert_eq!(filled[j * N + i], 9.4);
         }
         assert!((0..8).all(|i| filled[i * N + i] == 9.4), "die Rinne ist leer");
+    }
+
+    /// Ein flaches Ufer trägt am Rand nur einen Film. Er ist kein Auslass.
+    #[test]
+    fn a_shallow_shore_does_not_drain_the_lake() {
+        let slope: Vec<_> = (0..N * N)
+            .map(|k| ((k % N) as f32 - 12.0).hypot((k / N) as f32 - 12.0))
+            .map(|d| 9.9 + 0.0007 * d * d)
+            .collect();
+        let level = 9.948;
+        let full: Vec<f32> = slope.iter().map(|h| h.max(level)).collect();
+        assert!(slope.iter().any(|h| (level - FILM..level).contains(h)), "ohne Film prüft der Test nichts");
+        let mut filled = full.clone();
+        held(N, &slope, &mut filled, 0.0);
+        assert_eq!(filled, full);
     }
 
     /// Unter den Meeresspiegel läuft kein See aus.
