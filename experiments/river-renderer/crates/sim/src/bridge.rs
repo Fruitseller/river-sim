@@ -171,7 +171,8 @@ impl Backend for Bridge {
 }
 
 /// Die Szene zum jetzigen Weltstand, wie der Export sie auf die Platte schriebe, nur
-/// mit den Feldern, die der Renderer liest. Kopiert Felder, rechnet kein Gerinne.
+/// mit den Feldern, die der Renderer liest. Kopiert Felder und rechnet den Seespiegel nach
+/// (`Scene::from_parts`), kein Gerinne.
 /// Kamera: Platzhalter, die setzt das Spiel.
 pub fn build_scene(world: &mut World) -> Result<Scene> {
     build_scene_with(world, FIELDS)

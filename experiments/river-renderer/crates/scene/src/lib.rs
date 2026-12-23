@@ -217,7 +217,8 @@ impl Scene {
 
     /// Szene aus Puffern im Speicher statt aus einem Ordner, mit denselben Prüfungen
     /// wie `load`. `dir` und die Dateinamen im Manifest bleiben leer, Meshes gibt es
-    /// keine. Rechnet nichts, kopiert keinen Puffer.
+    /// keine. Kopiert keinen Puffer und rechnet nur den Seespiegel nach (`hold_water`): im
+    /// Zeitraffer einige Millisekunden je Stand (crates/sim/README.md).
     pub fn from_parts(world: World, camera: Camera, light: Light, buffers: Vec<Buffer>) -> Result<Scene, SceneError> {
         let desc = |b: &Buffer| manifest::BufferDesc {
             file: String::new(),

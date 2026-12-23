@@ -99,7 +99,6 @@ fn parts_make_the_same_scene_as_files() {
     assert!(e.to_string().contains("doppelt"), "{e}");
 }
 
-/// Dieselbe Sonne wie der Export (`sun_direction_lighting_gd`), Kamera über der Welt.
 /// Der Seespiegel eines Pakets stammt vom Anfang des letzten Sim-Schritts. Jede Szene hält nur, was
 /// ihr Boden hält, gleich wer `filled` danach liest; der See der Synth-Szene bleibt Bit für Bit.
 #[test]
@@ -127,6 +126,7 @@ fn a_scene_holds_no_water_its_ground_cannot() {
     assert!(ghosts(&before) > 200 && left * 20 < ghosts(&before), "{left} von {} Zellen", ghosts(&before));
 }
 
+/// Dieselbe Sonne wie der Export (`sun_direction_lighting_gd`), Kamera über der Welt.
 #[test]
 fn live_light_and_camera_are_usable() {
     let d = Light::godot().sun_direction;
