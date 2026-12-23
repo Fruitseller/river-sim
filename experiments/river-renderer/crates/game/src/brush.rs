@@ -22,6 +22,7 @@ const LIFT: f32 = 0.05;
 const SEGMENTS: usize = 128;
 
 /// Farbe (linear), Kern und Halo je Seite in logischen Pixeln.
+#[derive(PartialEq)]
 struct Line {
     color: [f32; 4],
     core: f32,
@@ -246,7 +247,7 @@ fn cut(ground: &Ground, eye: Vec3, strike: &Strike, mut rim: Vec<Stroke>) -> Vec
     if edge.is_empty() {
         return rim;
     }
-    rim.retain(|(_, _, line)| std::ptr::eq(*line, &FROZEN));
+    rim.retain(|(_, _, line)| **line == FROZEN);
     let on = |xz: Vec2| Vec3::new(xz.x, ground.at(xz) + LIFT, xz.y);
     rim.extend(edge.into_iter().map(|(a, b, ice)| {
         let (a, b) = (on(a), on(b));
