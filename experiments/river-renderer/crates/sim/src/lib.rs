@@ -56,7 +56,7 @@ pub enum Command {
     /// Bei Fehler (auch: anderes Gitter, laufender Sprung) bleibt die alte. Die
     /// nächste Insel folgt weiter aus dem Seed der Sitzung, nicht dem geladenen.
     Load(PathBuf),
-    /// Schreibt den Spielstand, Antwort: [`Packet::Saved`] oder [`Packet::Error`].
+    /// Schreibt den Spielstand, Antwort: [`Packet::Saved`] oder [`Failed::Save`].
     /// Im Sprung ein Fehler, außer beim Beenden, s. [`WorldSource::quit`].
     Save(PathBuf),
     /// So viele Jahre so schnell wie möglich, in Stücken zu 2.000. Jedes Stück
@@ -122,6 +122,21 @@ pub enum Trigger {
     Stroke = 3,
 }
 
+/// Was mit einem [`Packet::Error`] endet. Alles andere läuft weiter.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Failed {
+    /// Nur ein Hieb, ein Abfluss, ein Paket oder ein unsinniger Befehl fiel aus.
+    Part,
+    /// Ein Schritt: Zeitraffer und Sprung stehen.
+    Step,
+    /// Neu oder Laden, die alte Welt bleibt.
+    World,
+    /// Speichern.
+    Save,
+    /// Der Sim-Thread: Es kommt nichts mehr.
+    Thread,
+}
+
 // Ein paar Pakete je Sekunde: 600 Byte mehr je `Fast` sind egal.
 #[allow(clippy::large_enum_variant)]
 #[derive(Debug)]
@@ -138,5 +153,5 @@ pub enum Packet {
     /// Spielstand geschrieben, Größe in Bytes.
     Saved { path: PathBuf, bytes: usize },
     /// Klartext für die Anzeige; die Welt läuft weiter.
-    Error(String),
+    Error(Failed, String),
 }

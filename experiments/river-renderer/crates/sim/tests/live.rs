@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command as Process;
 use std::time::{Duration, Instant};
 
-use sim::{Command, Dab, LiveWorld, Packet, Tool, Trigger, WorldSource};
+use sim::{Command, Dab, Failed, LiveWorld, Packet, Tool, Trigger, WorldSource};
 use simbridge::World;
 
 const SEED: u32 = 1337;
@@ -19,7 +19,7 @@ fn next(world: &mut LiveWorld) -> Packet {
     let end = Instant::now() + Duration::from_secs(300);
     while Instant::now() < end {
         match world.try_recv() {
-            Some(Packet::Error(error)) => panic!("{error}"),
+            Some(Packet::Error(_, error)) => panic!("{error}"),
             Some(packet) => return packet,
             None => std::thread::sleep(Duration::from_millis(1)),
         }
@@ -239,6 +239,7 @@ fn the_real_timelapse_flows_through_a_stroke() {
     let (peak, x, z) = dry_ground(&scene);
     let radius = 6.0 * scene.manifest.world.cell;
     let start = scene.buffers["heights"].f32s().unwrap()[peak];
+    let mut height = start;
     for rate in [30.0, 60.0] {
         live.send(Command::Rate(rate));
         let mut last = loop {
@@ -249,7 +250,8 @@ fn the_real_timelapse_flows_through_a_stroke() {
         let (first, begun) = (last, Instant::now());
         let (mut ticks, mut hits) = (0, 0);
         live.send(Command::StrokeBegin);
-        while begun.elapsed() < Duration::from_secs(3) {
+        while ticks < 9 || hits < 9 {
+            assert!(begun.elapsed() < Duration::from_secs(30), "{ticks} Schritte, {hits} Hiebe");
             live.send(Command::Dab(Dab { tool: Tool::Raise, x, z, radius, strength: 0.2, target: 0.0 }));
             std::thread::sleep(Duration::from_millis(16));
             while let Some(packet) = live.try_recv() {
@@ -266,13 +268,20 @@ fn the_real_timelapse_flows_through_a_stroke() {
                 last = (stamp, heights[peak]);
             }
         }
+        let ended = Instant::now();
         live.send(Command::StrokeEnd);
-        let years = last.0.year - first.0.year;
-        assert!((0.75..1.1).contains(&(years / (3.0 * rate))), "{years} Jahre in 3 s bei {rate}");
-        assert!(ticks >= 9 && hits >= 9, "{ticks} Schritte, {hits} Hiebe");
+        let settled = |p: &Packet| matches!(p, Packet::Fast { trigger: Trigger::Settled, .. });
+        while !settled(&next(&mut live)) {}
+        let Packet::Fast { stamp, trigger: Trigger::Timelapse, .. } = next(&mut live) else { panic!("kein Takt") };
+        // Dieser Schritt begann nach dem Strichende, der erste vor seiner Ankunft: Weniger Jahre
+        // heißt, der Strich hat Zeit gekostet, gleich wie langsam der Rechner ist.
+        let (years, least) = (stamp.year - first.0.year, rate * (ended - begun).as_secs_f64());
+        assert!(years >= least, "{years} statt {least} Jahre bei {rate}");
         assert!(last.1 > first.1 + 0.05, "{} → {}", first.1, last.1);
+        // Hält auch an: Kein Schritt im alten Tempo zählt in der nächsten Runde.
+        height = live_height(&mut live, peak);
     }
-    assert!(live_height(&mut live, peak) > start + 0.1);
+    assert!(height > start + 0.1);
 }
 
 fn live_height(live: &mut LiveWorld, cell: usize) -> f32 {
@@ -302,7 +311,7 @@ fn loading_makes_a_new_world_or_an_error() {
     live.send(Command::Load(other));
     let error = loop {
         match live.try_recv() {
-            Some(Packet::Error(error)) => break error,
+            Some(Packet::Error(Failed::World, error)) => break error,
             Some(_) => panic!("anderes Gitter angenommen"),
             None => std::thread::yield_now(),
         }

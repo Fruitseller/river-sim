@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, ensure};
 use scene::{Manifest, Scene};
 
-use sim::{Command, Dab, Packet, Stamp, Tool, Trigger, WorldSource};
+use sim::{Command, Dab, Failed, Packet, Stamp, Tool, Trigger, WorldSource};
 
 /// Genau die Felder des Datenvertrags (LIVE_PLAN.md § 2.2 und § 2.4). Alles andere
 /// aus dem Export fällt weg, damit niemand unbemerkt davon abhängt.
@@ -72,7 +72,7 @@ impl Mock {
             .spawn(move || {
                 match load().and_then(World::new) {
                     Ok(world) => world.run(&commands, &packets),
-                    Err(e) => packets.send(Packet::Error(format!("{e:#}"))).ok(),
+                    Err(e) => packets.send(Packet::Error(Failed::Thread, format!("{e:#}"))).ok(),
                 };
             })
             .expect("Sim-Faden");
@@ -163,8 +163,9 @@ impl World {
                     }
                     Command::CancelJump => {}
                     Command::Generate { .. } | Command::Load(_) | Command::Save(_) => {
+                        let what = if matches!(command, Command::Save(_)) { Failed::Save } else { Failed::World };
                         let e = "Die Attrappe hat nur ihre eine Welt: keine neue Insel, kein Spielstand";
-                        out.send(Packet::Error(e.into())).ok()?;
+                        out.send(Packet::Error(what, e.into())).ok()?;
                     }
                 }
                 next = commands.try_recv().map_err(|_| RecvTimeoutError::Timeout);
@@ -379,9 +380,10 @@ mod tests {
         let Packet::Fast { stamp, trigger: Trigger::Timelapse, .. } = next(&mut m) else { panic!("Takt") };
         assert!(stamp.year > 0.0 && stamp.year < 60.0, "{}", stamp.year);
         m.send(Command::StrokeBegin);
-        let end = Instant::now() + Duration::from_millis(900);
+        let end = Instant::now() + Duration::from_secs(20);
         let (mut ticks, mut strokes, mut before) = (0, 0, (stamp.year, h[k]));
-        while Instant::now() < end {
+        while ticks < 3 || strokes < 5 {
+            assert!(Instant::now() < end, "{ticks} Schritte und {strokes} Nachzüge im Strich");
             m.send(Command::Dab(Dab { tool: Tool::Raise, x, z, radius: 5.0, strength: 0.01, target: 0.0 }));
             std::thread::sleep(Duration::from_millis(10));
             while let Some(p) = m.try_recv() {
@@ -395,7 +397,6 @@ mod tests {
                 (ticks, strokes, before) = (ticks + !painted as u32, strokes + painted as u32, now);
             }
         }
-        assert!(ticks >= 2 && strokes >= 4, "{ticks} Schritte und {strokes} Nachzüge im Strich");
         std::fs::remove_dir_all(dir).unwrap();
     }
 

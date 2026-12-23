@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, TryRecvError};
 use std::time::{Duration, Instant};
 
-use crate::{Command, Dab, Packet, Stamp, Trigger, WorldSource};
+use crate::{Command, Dab, Failed, Packet, Stamp, Trigger, WorldSource};
 
 /// Zeitraffer wie `Main.gd`: Takt und Deckel je Schritt (`SIM_TICK_SECONDS`, 240).
 const TICK: Duration = Duration::from_millis(250);
@@ -87,7 +87,7 @@ impl Worker {
             raise_priority();
             match make() {
                 Ok(backend) => Engine::new(backend, outbox).run(&inbox),
-                Err(error) => drop(outbox.send(Packet::Error(error), Answer::Other)),
+                Err(error) => drop(outbox.send(Packet::Error(Failed::Thread, error), Answer::Other)),
             }
         };
         std::thread::Builder::new().name("river-sim".into()).spawn(run).expect("Thread startet");
@@ -115,7 +115,7 @@ impl WorldSource for Worker {
             // Der Thread endet von selbst nur nach einem Fehler: einmal melden.
             Err(TryRecvError::Disconnected) => {
                 self.commands.take()?;
-                Some(Packet::Error("Der Sim-Thread ist beendet, die Welt steht".into()))
+                Some(Packet::Error(Failed::Thread, "Der Sim-Thread ist beendet, die Welt steht".into()))
             }
         }
     }
@@ -138,7 +138,7 @@ impl WorldSource for Worker {
                 (Answer::Refused(path), _) => drop(commands.send(Command::Save(path))),
                 (Answer::Save, packet) => {
                     self.saves -= 1;
-                    if let Packet::Error(error) = packet {
+                    if let Packet::Error(_, error) = packet {
                         failed.push(error);
                     }
                 }
@@ -295,7 +295,7 @@ impl<B: Backend> Engine<B> {
         if self.want_full && !(due && self.full_last) {
             (self.want_full, self.full_last) = (false, true);
             self.fresh_flow()?;
-            return self.send_full();
+            return self.send_full(Failed::Part);
         }
         if !due {
             return Ok(());
@@ -328,11 +328,11 @@ impl<B: Backend> Engine<B> {
                 }
                 self.rate = rate;
             }
-            Command::Rate(rate) => self.fail(format!("Tempo {rate} ist keine Zahl ab 0"))?,
+            Command::Rate(rate) => self.fail(Failed::Part, format!("Tempo {rate} ist keine Zahl ab 0"))?,
             Command::StrokeBegin => self.stroking = true,
             Command::Dab(dab) if self.stroking => {
                 let done = self.backend.dab(&dab);
-                if self.check(done)?.is_some() {
+                if self.check(Failed::Part, done)?.is_some() {
                     (self.unsent, self.stale) = (true, true);
                 }
             }
@@ -345,21 +345,21 @@ impl<B: Backend> Engine<B> {
                 }
                 self.fresh_flow()?;
                 let water = if self.stale { Ok(Water::default()) } else { self.backend.water() };
-                let water = self.check(water)?.unwrap_or_default();
+                let water = self.check(Failed::Part, water)?.unwrap_or_default();
                 self.changed_with(Trigger::Settled, water)?;
             }
             Command::StrokeEnd => {}
             Command::RequestFull => self.want_full = true,
             Command::Generate { seed } => {
                 let done = self.backend.generate(seed);
-                if self.check(done)?.is_some() {
+                if self.check(Failed::World, done)?.is_some() {
                     self.new_world()?;
                 }
             }
-            Command::Load(_) if self.jump > 0.0 => self.fail("Zeitsprung läuft, später laden".into())?,
+            Command::Load(_) if self.jump > 0.0 => self.fail(Failed::World, "Zeitsprung läuft, später laden".into())?,
             Command::Load(path) => {
                 let done = self.backend.load(&path);
-                if self.check(done)?.is_some() {
+                if self.check(Failed::World, done)?.is_some() {
                     self.rate = 0.0;
                     self.new_world()?;
                 }
@@ -370,7 +370,7 @@ impl<B: Backend> Engine<B> {
                     self.jump = years;
                 }
             }
-            Command::Jump(years) => self.fail(format!("Sprung um {years} Jahre geht nicht"))?,
+            Command::Jump(years) => self.fail(Failed::Part, format!("Sprung um {years} Jahre geht nicht"))?,
             Command::CancelJump => {
                 if std::mem::take(&mut self.jump) > 0.0 {
                     self.rest();
@@ -393,25 +393,25 @@ impl<B: Backend> Engine<B> {
         self.jump = 0.0;
         self.rest();
         (self.stroking, self.unsent, self.stale) = (false, false, false);
-        self.send_full()
+        self.send_full(Failed::World)
     }
 
     fn save(&mut self, path: PathBuf) -> Sent {
         if self.jump > 0.0 {
-            let error = Packet::Error("Zeitsprung läuft, später speichern".into());
+            let error = Packet::Error(Failed::Save, "Zeitsprung läuft, später speichern".into());
             return self.outbox.send(error, Answer::Refused(path));
         }
         self.fresh_flow()?;
         let packet = match self.backend.save(&path) {
             Ok(bytes) => Packet::Saved { path, bytes },
-            Err(error) => Packet::Error(error),
+            Err(error) => Packet::Error(Failed::Save, error),
         };
         self.outbox.send(packet, Answer::Save)
     }
 
     fn step(&mut self, years: f64, trigger: Trigger) -> Sent {
         let done = self.backend.step(years);
-        if self.check(done)?.is_none() {
+        if self.check(Failed::Step, done)?.is_none() {
             // Sonst scheiterte er in jeder Runde neu.
             (self.rate, self.jump) = (0.0, 0.0);
             return Ok(());
@@ -429,7 +429,7 @@ impl<B: Backend> Engine<B> {
     fn fresh_flow(&mut self) -> Sent {
         if self.stale {
             let done = self.backend.recompute_flow();
-            self.stale = self.check(done)?.is_none();
+            self.stale = self.check(Failed::Part, done)?.is_none();
             self.state += 1;
         }
         Ok(())
@@ -462,7 +462,7 @@ impl<B: Backend> Engine<B> {
         self.last = trigger;
         self.unsent = false;
         let heights = self.backend.heights();
-        match self.check(heights)? {
+        match self.check(Failed::Part, heights)? {
             Some(heights) => {
                 let Water { filled, fields } = water;
                 self.send(Packet::Fast { stamp: self.stamp(), trigger, heights, filled, fields })
@@ -471,24 +471,25 @@ impl<B: Backend> Engine<B> {
         }
     }
 
-    fn send_full(&mut self) -> Sent {
+    /// `what` endet, wenn es scheitert.
+    fn send_full(&mut self, what: Failed) -> Sent {
         let scene = self.backend.scene();
-        match self.check(scene)? {
+        match self.check(what, scene)? {
             Some(scene) => self.send(Packet::Full { stamp: self.stamp(), trigger: self.last, scene }),
             None => Ok(()),
         }
     }
 
     /// Fehler gehen als Paket hinaus, die Welt läuft weiter.
-    fn check<T>(&mut self, result: Result<T>) -> std::result::Result<Option<T>, Gone> {
+    fn check<T>(&mut self, what: Failed, result: Result<T>) -> std::result::Result<Option<T>, Gone> {
         match result {
             Ok(value) => Ok(Some(value)),
-            Err(error) => self.fail(error).map(|()| None),
+            Err(error) => self.fail(what, error).map(|()| None),
         }
     }
 
-    fn fail(&mut self, error: String) -> Sent {
-        self.send(Packet::Error(error))
+    fn fail(&mut self, what: Failed, error: String) -> Sent {
+        self.send(Packet::Error(what, error))
     }
 
     fn send(&mut self, packet: Packet) -> Sent {

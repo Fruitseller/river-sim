@@ -23,7 +23,7 @@ fn wait(world: &mut LiveWorld, mut done: impl FnMut(&Packet) -> bool) -> Packet 
     while Instant::now() < end {
         match world.try_recv() {
             Some(packet) if done(&packet) => return packet,
-            Some(Packet::Error(error)) => panic!("{error}"),
+            Some(Packet::Error(_, error)) => panic!("{error}"),
             Some(_) => {}
             None => std::thread::sleep(Duration::from_millis(1)),
         }
@@ -93,9 +93,9 @@ fn storm_of_commands() {
         match packet {
             Packet::Saved { path, .. } => saved.push(path),
             // Im Zeitsprung lehnt der Thread beides ab, auch das Laden einer kaputten Datei.
-            Packet::Error(e) if e.contains("später speichern") => save_refused += 1,
-            Packet::Error(e) if e.contains("später laden") => load_refused += 1,
-            Packet::Error(_) => errors += 1,
+            Packet::Error(_, e) if e.contains("später speichern") => save_refused += 1,
+            Packet::Error(_, e) if e.contains("später laden") => load_refused += 1,
+            Packet::Error(..) => errors += 1,
             Packet::Full { scene, stamp, .. } => {
                 assert_eq!(scene.manifest.world.year, stamp.year);
                 fulls += 1;
@@ -367,7 +367,7 @@ fn a_file_with_another_world_size_is_refused() {
     let end = Instant::now() + Duration::from_secs(20);
     while Instant::now() < end {
         match world.try_recv() {
-            Some(Packet::Error(e)) => return println!("abgelehnt: {e}"),
+            Some(Packet::Error(_, e)) => return println!("abgelehnt: {e}"),
             Some(Packet::Full { scene, .. }) => {
                 panic!("angenommen, Welt jetzt {} statt {}", scene.manifest.world.world_size, source.world_size())
             }

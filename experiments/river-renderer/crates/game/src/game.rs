@@ -10,7 +10,7 @@ use renderer::orbit::Ground;
 use renderer::pace::Pace;
 use renderer::timer::GpuTimer;
 use renderer::{Gpu, Renderer};
-use sim::{Command, Packet, Stamp, Trigger, WorldSource};
+use sim::{Command, Failed, Packet, Stamp, Trigger, WorldSource};
 
 use crate::brush::{Brush, Preview};
 use crate::camera::{Drive, GameCamera, PRESETS};
@@ -449,6 +449,23 @@ impl Game {
             Action::Load => self.load(),
             Action::View(k) => self.preset(k, false),
             Action::Fly => self.toggle_fly(),
+        }
+    }
+
+    /// In der Simulation ist etwas gescheitert: Hier endet genau das, was dort endete.
+    fn lost(&mut self, what: Failed) {
+        if matches!(what, Failed::Save | Failed::Thread) {
+            self.saved = Some(false);
+        }
+        if matches!(what, Failed::Step | Failed::Thread) {
+            self.jump = None;
+            self.set_running(false);
+        }
+        if matches!(what, Failed::World | Failed::Thread) {
+            let change = self.change.take();
+            if what == Failed::World && change == Some(Change::Load { running: true }) {
+                self.set_running(true);
+            }
         }
     }
 
@@ -950,17 +967,12 @@ impl Game {
                     self.tell(format!("Gespeichert: Jahr {year}, {} MB", bytes.div_ceil(1 << 20)), false);
                 }
                 // Die Welt läuft weiter; nur ohne jedes Bild ist es das Ende.
-                Packet::Error(e) if self.shown.is_some() => {
+                Packet::Error(what, e) if self.shown.is_some() => {
                     eprintln!("Fehler: {e}");
-                    self.saved.get_or_insert(false);
-                    // Ein Schritt, der scheitert, beendet in der Simulation auch den Sprung.
-                    self.jump = None;
-                    if let Some(Change::Load { running: true }) = self.change.take() {
-                        self.set_running(true);
-                    }
+                    self.lost(what);
                     self.tell(e, true);
                 }
-                Packet::Error(e) => self.fail(e),
+                Packet::Error(_, e) => self.fail(e),
             }
         }
         while let Some(built) = self.worker.try_recv() {
@@ -1227,6 +1239,39 @@ mod tests {
         fn try_recv(&mut self) -> Option<Packet> {
             self.0.try_recv().ok()
         }
+    }
+
+    /// Ein Fehler beendet nur, was in der Simulation wirklich endete.
+    #[test]
+    fn an_error_ends_only_what_failed() {
+        if std::env::var_os("RR_GPU_TESTS").is_none() {
+            return;
+        }
+        let format = renderer::Offscreen::FORMAT;
+        let gpu = Arc::new(Gpu::headless().unwrap());
+        let worker = Worker::start(gpu.clone(), renderer::default_switches(), renderer::resources::shaders(), format);
+        let log = std::env::temp_dir().join(format!("riversim-fehler-{}.log", std::process::id()));
+        let source = Box::new(Fed(std::sync::mpsc::channel().1));
+        let mut game = Game::new(gpu, source, worker, format, [64, 36], 1.0, Journal::open(log.clone()));
+        let load = Change::Load { running: true };
+        // Danach: Sprung da, Zeitraffer an, Tausch da, Ausgang des Speicherns.
+        for (what, change, after) in [
+            (Failed::Part, load, (true, true, true, None)),
+            (Failed::Step, load, (false, false, true, None)),
+            (Failed::World, load, (true, true, false, None)),
+            (Failed::World, Change::Island(3), (true, false, false, None)),
+            (Failed::Save, load, (true, true, true, Some(false))),
+            (Failed::Thread, load, (false, false, false, Some(false))),
+        ] {
+            game.jump = Some(Jump { from: 0.0, years: 1000.0, cancelled: false });
+            (game.change, game.saved) = (Some(change), None);
+            // Laden hält an, scheitert es, läuft die alte Welt weiter.
+            game.set_running(what != Failed::World);
+            game.lost(what);
+            let now = (game.jump.is_some(), game.running, game.change.is_some(), game.saved);
+            assert_eq!(now, after, "{what:?}");
+        }
+        let _ = std::fs::remove_file(log);
     }
 
     /// Im Zeitraffer ist das Paket am Strichende dem Bild um Hunderte Jahre voraus. Sein Wasser

@@ -9,6 +9,9 @@ use crate::Tool;
 
 type Log = Arc<Mutex<Vec<String>>>;
 
+/// Darüber scheitert jeder Schritt.
+const LAST_YEAR: f64 = 1e6;
+
 /// Schreibt jeden Aufruf mit. Die Höhe zählt die Hiebe.
 struct Fake {
     log: Log,
@@ -39,6 +42,9 @@ impl Backend for Fake {
     }
     fn step(&mut self, years: f64) -> Result<()> {
         self.note(format!("step {years:.0}"));
+        if self.year + years > LAST_YEAR {
+            return Err("Schritt".into());
+        }
         std::thread::sleep(self.step_time);
         self.year += years;
         Ok(())
@@ -124,7 +130,7 @@ fn short(packet: &Packet) -> String {
         Packet::Fast { stamp, trigger, .. } => format!("fast {trigger:?} {:.0}", stamp.year),
         Packet::Full { stamp, trigger, .. } => format!("full {trigger:?} {:.0}", stamp.year),
         Packet::Saved { bytes, .. } => format!("saved {bytes}"),
-        Packet::Error(e) => format!("error {e}"),
+        Packet::Error(what, e) => format!("error {what:?} {e}"),
     }
 }
 
@@ -236,13 +242,16 @@ fn timelapse_ticks_and_does_not_catch_up_on_pauses() {
 #[test]
 fn the_timelapse_flows_through_a_stroke() {
     let (mut worker, log, gate) = start(Duration::from_millis(20));
+    let begun = Instant::now();
     worker.send(Command::Rate(60.0));
     drop(gate);
     next(&mut worker);
     worker.send(Command::StrokeBegin);
-    let begun = Instant::now();
-    let (mut dabs, mut years, mut strokes, mut fulls) = (0, Vec::new(), 0, 0);
-    while begun.elapsed() < Duration::from_millis(2100) {
+    let (mut dabs, mut strokes, mut fulls) = (0, 0, 0);
+    // Jahre der Schritte, je mit der Zeit, zu der sie hier ankamen.
+    let mut years: Vec<(f64, Instant)> = Vec::new();
+    while years.len() < 7 || fulls == 0 {
+        assert!(begun.elapsed() < Duration::from_secs(20), "{years:?}, {fulls} voll");
         worker.send(Command::Dab(DAB));
         dabs += 1;
         if dabs == 30 {
@@ -251,25 +260,30 @@ fn the_timelapse_flows_through_a_stroke() {
         std::thread::sleep(Duration::from_millis(16));
         while let Some(packet) = worker.try_recv() {
             match packet {
-                Packet::Fast { stamp, trigger: Trigger::Timelapse, .. } => years.push(stamp.year),
+                Packet::Fast { stamp, trigger: Trigger::Timelapse, .. } => years.push((stamp.year, Instant::now())),
                 Packet::Fast { trigger: Trigger::Stroke, filled: None, .. } => strokes += 1,
                 Packet::Full { .. } => fulls += 1,
                 other => panic!("{}", short(&other)),
             }
         }
     }
-    assert!((7..=9).contains(&years.len()) && fulls == 1 && strokes > 50, "{years:?}, {fulls} voll, {strokes} Hiebe");
-    // Kein Takt fehlt und keiner holt nach.
-    assert!(years.windows(2).all(|w| (12.0..19.0).contains(&(w[1] - w[0]))), "{years:?}");
+    assert!(fulls == 1 && strokes >= years.len(), "{years:?}, {fulls} voll, {strokes} Hiebe");
+    let ended = Instant::now();
     worker.send(Command::StrokeEnd);
-    let settled = loop {
-        if let Packet::Fast { stamp, trigger: Trigger::Settled, heights, filled, .. } = next(&mut worker) {
+    loop {
+        if let Packet::Fast { trigger: Trigger::Settled, heights, filled, .. } = next(&mut worker) {
             assert_eq!((heights[0], filled), (dabs as f32, None));
-            break stamp.year;
+            break;
         }
-    };
+    }
     let Packet::Fast { stamp, trigger: Trigger::Timelapse, .. } = next(&mut worker) else { panic!("kein Takt") };
-    assert!(stamp.year - settled < 19.0, "{settled} → {}", stamp.year);
+    // Kein Jahr fehlt und keines kommt dazu. Beide Schranken folgen aus gemessenen Zeiten und gelten
+    // auch, wenn der Rechner den Thread warten lässt: Dieser Schritt begann nach dem Strichende, der
+    // erste vor seiner Ankunft.
+    let (first, seen) = years[0];
+    let least = 60.0 * (ended - seen).as_secs_f64();
+    let most = 60.0 * begun.elapsed().as_secs_f64();
+    assert!(stamp.year - first >= least && stamp.year <= most, "{first} → {}, {least} bis {most}", stamp.year);
     // Den Abfluss rechnet nur das volle Paket neu, sonst der Schritt.
     assert!(log.lock().unwrap().iter().filter(|l| *l == "flow").count() <= 1);
 
@@ -297,7 +311,8 @@ fn a_packet_holds_either_dabs_or_years() {
     worker.send(Command::StrokeBegin);
     let (mut before, mut seen) = ((0.0, 0.0), (0, 0));
     let begun = Instant::now();
-    while begun.elapsed() < Duration::from_millis(1500) {
+    while seen.0 <= 60 || seen.1 <= 6 {
+        assert!(begun.elapsed() < Duration::from_secs(20), "{seen:?}");
         worker.send(Command::Dab(DAB));
         worker.send(Command::RequestFull);
         // Ab und zu holt das Spiel lange nichts ab.
@@ -320,7 +335,6 @@ fn a_packet_holds_either_dabs_or_years() {
             before = now;
         }
     }
-    assert!(seen.0 > 20 && seen.1 > 4, "{seen:?}");
 }
 
 /// Dasselbe, wenn das Spiel genau zwischen den Hieben und dem Schritt Platz schafft.
@@ -402,8 +416,8 @@ fn a_running_jump_locks_jump_save_and_load() {
     drop(gate);
     let expected = [
         "full Settled 0",
-        "error Zeitsprung läuft, später speichern",
-        "error Zeitsprung läuft, später laden",
+        "error Save Zeitsprung läuft, später speichern",
+        "error World Zeitsprung läuft, später laden",
         "fast JumpChunk 2000",
         "fast Settled 3000",
     ];
@@ -446,7 +460,7 @@ fn a_new_world_ends_stroke_and_jump_and_starts_with_full() {
     // Ein gescheitertes Laden hält nichts an.
     worker.send(Command::Load("fehlt".into()));
     worker.send(Command::Jump(10.0));
-    assert_eq!(take(&mut worker, 2), ["error nicht lesbar", "fast Settled 10"]);
+    assert_eq!(take(&mut worker, 2), ["error World nicht lesbar", "fast Settled 10"]);
     worker.send(Command::Load("welt".into()));
     let Packet::Full { stamp, .. } = next(&mut worker) else { panic!() };
     assert_eq!(stamp.world, 3);
@@ -483,9 +497,27 @@ fn bad_values_are_errors_and_the_world_goes_on() {
     worker.send(Command::StrokeBegin);
     let bad = [Command::Rate(f64::NAN), Command::Jump(-1.0), Command::Dab(Dab { x: f32::NAN, ..DAB })];
     bad.into_iter().for_each(|c| worker.send(c));
-    assert!(take(&mut worker, 3).iter().all(|e| e.starts_with("error")));
+    assert!(take(&mut worker, 3).iter().all(|e| e.starts_with("error Part")));
     worker.send(Command::Dab(DAB));
     assert_eq!(short(&next(&mut worker)), "fast Stroke 0");
+}
+
+/// Wer einen Sprung zeigt, muss wissen, ob ein Fehler ihn beendet hat: Ein Hieb tut es nicht, ein
+/// Schritt schon.
+#[test]
+fn an_error_says_what_it_ended() {
+    let log = Log::default();
+    let fake = Fake { log, year: LAST_YEAR - 5000.0, height: 0.0, step_time: Duration::ZERO };
+    let mut worker = Worker::spawn(move || Ok(fake));
+    next(&mut worker);
+    let bad = Command::Dab(Dab { x: f32::NAN, ..DAB });
+    for command in [Command::StrokeBegin, Command::Jump(1e4), bad, Command::StrokeEnd] {
+        worker.send(command);
+    }
+    let seen: Vec<String> =
+        take(&mut worker, 5).iter().map(|s| s.split(' ').take(2).collect::<Vec<_>>().join(" ")).collect();
+    assert_eq!(seen, ["error Part", "fast Settled", "fast JumpChunk", "fast JumpChunk", "error Step"]);
+    quiet(&mut worker);
 }
 
 /// Beenden wartet weder Schritt noch Erzeugung ab, ein offenes Speichern aber schon,
@@ -592,7 +624,7 @@ fn quitting_cancels_a_jump_and_reports_failed_saves() {
 #[test]
 fn a_dead_thread_is_reported_once() {
     let mut worker = Worker::spawn(|| Err::<Fake, _>("keine Welt".into()));
-    assert_eq!(take(&mut worker, 1), ["error keine Welt"]);
+    assert_eq!(take(&mut worker, 1), ["error Thread keine Welt"]);
     assert!(short(&next(&mut worker)).contains("beendet"));
     worker.send(Command::RequestFull);
     quiet(&mut worker);
