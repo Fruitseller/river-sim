@@ -44,12 +44,16 @@ pub struct Point {
     pub cover: f32,
 }
 
-/// Ist die Stelle `at` des Geländes von `eye` aus zu sehen? Der Weg beginnt am Boden: Über ihm
-/// werden die Schritte schnell groß, ein Strahl von der Kamera her tastet sich an ihn heran und
-/// braucht ein Vielfaches.
-pub fn open(ground: &Ground, at: Vec3, eye: Vec3) -> bool {
+/// Steiler steigt das Gelände selten (gemessen 99 % der Landzellen unter 3,5).
+const STEEP: f32 = 4.0;
+
+/// Ist die Stelle `at` des Geländes von `eye` aus zu sehen? Der Weg beginnt am Boden. Kein Schritt
+/// führt weiter, als ein Hang der Steigung `STEEP` bis zum Strahl braucht, mindestens aber eine
+/// halbe Zelle.
+pub fn open(ground: &Ground, at: Vec3, eye: Vec3, cell: f32) -> bool {
     let way = eye - at;
     let (dir, end) = (way.normalize_or(Vec3::Y), way.length());
+    let nearing = (STEEP * Vec2::new(dir.x, dir.z).length() - dir.y).max(1e-3);
     // Der eigene Boden zählt nicht als Hindernis.
     let mut t = 0.6;
     while t < end {
@@ -58,7 +62,7 @@ pub fn open(ground: &Ground, at: Vec3, eye: Vec3) -> bool {
         if gap < 0.0 {
             return false;
         }
-        t += (0.6 * gap).max(0.25);
+        t += (gap / nearing).max(0.5 * cell);
     }
     true
 }
@@ -67,7 +71,7 @@ pub fn open(ground: &Ground, at: Vec3, eye: Vec3) -> bool {
 /// Mitten liegen und welche davon vereist ist, entscheidet, was von ihm zu sehen ist.
 pub struct Strike<'a> {
     ground: &'a Ground,
-    cells: &'a Cells<'a>,
+    pub cells: &'a Cells<'a>,
     /// Erste Zelle und Zellen je Seite.
     first: Vec2,
     side: usize,
@@ -203,7 +207,11 @@ pub fn triangles(
         let by = after - y;
         let at = Vec3::new(xz.x, y, xz.y);
         let much = (by.abs() - LEAST).max(0.0);
-        Point { at, by, cover: if much > 0.0 && open(ground, at, eye) { much / (much + half) } else { 0.0 } }
+        Point {
+            at,
+            by,
+            cover: if much > 0.0 && open(ground, at, eye, cells.cell) { much / (much + half) } else { 0.0 },
+        }
     };
     let points: Vec<Point> = (0..(rings + 1) * spokes).map(|k| point(k / spokes, k % spokes)).collect();
     let quad = |r: usize, s: usize| {
@@ -310,6 +318,28 @@ mod tests {
         let tower = line.iter().min_by(|a, b| (a.along - CELL).abs().total_cmp(&(b.along - CELL).abs())).unwrap();
         assert!(tower.ice && tower.now - tower.after < 0.08, "{tower:?}");
         assert!(line.iter().all(|s| s.after <= s.now && s.ice == ((s.along - CELL).abs() < 0.5 * CELL)));
+    }
+
+    /// Auch ein schmaler Grat (Flanken 4:1) verdeckt, was hinter ihm liegt, wo immer er steht.
+    #[test]
+    fn a_thin_ridge_hides_what_is_behind_it() {
+        let dir = std::env::temp_dir().join(format!("riversim-grat-{}", std::process::id()));
+        scene::synth::write(&dir, 128).unwrap();
+        let scene = scene::Scene::load(&dir).unwrap();
+        std::fs::remove_dir_all(dir).unwrap();
+        let (mut ground, w) = (Ground::new(&scene).unwrap(), &scene.manifest.world);
+        ground.set_heights(&vec![20.0; w.n * w.n], 1.0);
+        let place = |i: usize| w.grid_origin[0] + i as f32 * w.cell;
+        let at = Vec3::new(place(8), 20.0, 0.0);
+        let eye = at + Vec3::new(400.0, 120.0, 0.0) * w.cell;
+        assert!(open(&ground, at, eye, w.cell));
+        for ridge in 20..100 {
+            // Eine Zelle höher als der Blick, der über ihn geht.
+            let top = at.lerp(eye, (place(ridge) - at.x) / (eye.x - at.x)).y + w.cell;
+            let height = |k: usize| (top - 4.0 * w.cell * (k % w.n).abs_diff(ridge) as f32).max(at.y);
+            ground.set_heights(&(0..w.n * w.n).map(height).collect::<Vec<_>>(), 1.0);
+            assert!(!open(&ground, at, eye, w.cell), "Grat {} Zellen weiter", ridge - 8);
+        }
     }
 
     /// Unter dem Gletscher, unter Wasser und hinter einem Berg gibt es nichts zu färben, und die

@@ -231,7 +231,7 @@ fn rim(ground: &Ground, eye: Vec3, look: &Preview) -> Vec<Stroke> {
         raw[k % SEGMENTS].with_y(y)
     };
     let points: Vec<_> = (0..=SEGMENTS).map(smooth).collect();
-    let line = |p: Vec3| match outlook::open(ground, p, eye) {
+    let line = |p: Vec3| match outlook::open(ground, p, eye, look.cells.cell) {
         false => &HIDDEN,
         true if (look.cells.still)(Vec2::new(p.x, p.z)) => &FROZEN,
         true => &RIM,
@@ -251,7 +251,7 @@ fn cut(ground: &Ground, eye: Vec3, strike: &Strike, mut rim: Vec<Stroke>) -> Vec
     let on = |xz: Vec2| Vec3::new(xz.x, ground.at(xz) + LIFT, xz.y);
     rim.extend(edge.into_iter().map(|(a, b, ice)| {
         let (a, b) = (on(a), on(b));
-        let open = outlook::open(ground, (a + b) * 0.5, eye);
+        let open = outlook::open(ground, (a + b) * 0.5, eye, strike.cells.cell);
         (
             a,
             b,
