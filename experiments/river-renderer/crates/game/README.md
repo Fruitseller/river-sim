@@ -47,11 +47,15 @@ die vorige bleibt als `frames.1.log`. Zeilen:
 
 - `LANGSAM`: jedes Bild über 50 ms mit CPU-Abschnitten, GPU-Pässen und Ereignissen. GPU und
   Ereignisse auch der zwei Bilder davor, weil die GPU nachläuft: Wer lange auf die
-  Bildfläche wartet, wartet auf ein früheres Bild.
+  Bildfläche wartet, wartet auf ein früheres Bild. Dazu die CPU-Last des ganzen Rechners und der
+  Anteil des Spiels, beides an allen Kernen, seit der vorigen Ablesung (höchstens rund 5 s): Liegen
+  sie weit auseinander, rechnet jemand anders.
 - `SAMMEL`: alle 5 s Median, p95, Maximum, die Zahl langer Bilder, die mittlere GPU-Zeit je Pass
   und wie oft welches Ereignis vorkam.
 - `Übernahme`: Dauer im Worker je Abschnitt, Tausch, erstes Bild.
-- `START`, `PHASE`, `FEHLER`, `ENDE`.
+- `START`: Gerät, Fenster, Netz oder Akku, Energiemodus, alle Schalter.
+- `Strom`: Das Netzteil kam oder ging (bemerkt binnen rund 5 s).
+- `PHASE`, `FEHLER`, `ENDE`.
 
 `RR_GPU_TIMES=0` schaltet die GPU-Zeitstempel ab. Ein Modul meldet ein Ereignis mit
 `ctx.trace.event(…)`.

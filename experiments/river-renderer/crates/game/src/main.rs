@@ -12,6 +12,7 @@ mod clock;
 mod events;
 mod game;
 mod journal;
+mod machine;
 mod mock;
 mod script;
 mod takeover;
@@ -211,10 +212,11 @@ impl Options {
     ) -> Game {
         let mut journal = Journal::open(renderer::resources::log_file());
         journal.write(&format!(
-            "START {} | Fenster {}×{} | {}",
+            "START {} | Fenster {}×{} | {} | {}",
             gpu.describe(),
             size[0],
             size[1],
+            journal.power(),
             self.switches.describe()
         ));
         let gpu = Arc::new(gpu);

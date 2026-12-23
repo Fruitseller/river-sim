@@ -15,6 +15,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use renderer::pace::{Shown, shares};
 use renderer::timer::FrameTimes;
 
+use crate::machine::{self, Load, Meter};
+
 const SLOW_MS: f64 = 50.0;
 const LONG_MS: f64 = 33.3;
 const COLLECT: Duration = Duration::from_secs(5);
@@ -72,6 +74,8 @@ struct Frame {
     ran: f64,
     /// Baut der Worker gerade einen Stand?
     building: bool,
+    /// Nur bei langsamen Bildern gelesen.
+    load: Option<Load>,
 }
 
 pub struct Journal {
@@ -100,6 +104,9 @@ pub struct Journal {
     /// Ereignisse im Bündel, nach ihrem Text vor der ersten Zahl oder Klammer.
     bundle_events: BTreeMap<String, u32>,
     all: Vec<f64>,
+    /// Abgelesen je Sammelzeile und je langsamem Bild, nie in den übrigen.
+    meter: Meter,
+    mains: Option<bool>,
 }
 
 impl Journal {
@@ -124,6 +131,8 @@ impl Journal {
             phase_pace: Default::default(),
             bundle_events: BTreeMap::new(),
             all: Vec::new(),
+            meter: Meter::new(),
+            mains: machine::on_mains(),
         };
         if let Err(e) = j.reopen() {
             eprintln!("Protokoll {} nicht schreibbar: {e}", j.path.display());
@@ -140,6 +149,11 @@ impl Journal {
         self.bytes = file.metadata()?.len();
         self.file = Some(file);
         Ok(())
+    }
+
+    /// Netz oder Akku und der Energiemodus, für die erste Zeile.
+    pub fn power(&self) -> String {
+        machine::power(self.mains)
     }
 
     /// Eine Zeile mit Zeitpunkt (UTC und Sekunden seit dem Start).
@@ -220,7 +234,8 @@ impl Journal {
 
     fn finish(&mut self, gap: f64, now: Instant) {
         self.count += 1;
-        let frame = Frame { number: self.count, gap, ..std::mem::take(&mut self.current) };
+        let load = if gap > SLOW_MS { self.meter.read() } else { None };
+        let frame = Frame { number: self.count, gap, load, ..std::mem::take(&mut self.current) };
         for e in &frame.events {
             let kind = e.split(|c: char| c.is_ascii_digit() || c == '(').next().unwrap_or(e).trim_end();
             *self.bundle_events.entry(kind.into()).or_default() += 1;
@@ -258,6 +273,16 @@ impl Journal {
             }
             self.write(&line);
             self.bundle_since = now;
+            // Ab hier zählt die Last des nächsten langsamen Bilds.
+            self.meter.read();
+            self.plugged(machine::on_mains());
+        }
+    }
+
+    /// Eine eigene Zeile, wenn das Netzteil kam oder ging.
+    fn plugged(&mut self, mains: Option<bool>) {
+        if std::mem::replace(&mut self.mains, mains) != mains {
+            self.write(&machine::power(mains));
         }
     }
 
@@ -323,6 +348,9 @@ fn slow_line<'a>(frames: impl Iterator<Item = &'a Frame> + Clone) -> String {
     line += &format!(", außerhalb {:.0}, davon gerechnet {:.1}", (last.gap - known).max(0.0), last.ran);
     if last.building {
         line += ", Worker rechnet";
+    }
+    if let Some(load) = &last.load {
+        line += &format!(" | {}", load.describe());
     }
     line += " | GPU";
     for f in frames.clone() {
@@ -435,6 +463,8 @@ mod tests {
         let path = std::env::temp_dir().join(format!("riversim-journal-{}.log", std::process::id()));
         let _ = std::fs::remove_file(&path);
         let mut j = Journal::open(path.clone());
+        #[cfg(target_os = "macos")]
+        j.meter.wait();
         let t = Instant::now();
         let at = |ms: u64| t + Duration::from_millis(ms);
         j.begin(at(0));
@@ -456,6 +486,23 @@ mod tests {
         {
             assert!(slow[0].contains(part), "{part} fehlt in {}", slow[0]);
         }
+        #[cfg(target_os = "macos")]
+        assert!(slow[0].contains(" | CPU-Last Rechner "), "{}", slow[0]);
         assert!(text.contains("ENDE 3 Bilder"));
+    }
+
+    #[test]
+    fn a_line_when_the_power_source_changes_and_only_then() {
+        let path = std::env::temp_dir().join(format!("riversim-strom-{}.log", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let mut j = Journal::open(path.clone());
+        j.mains = Some(true);
+        for mains in [true, false, false, true] {
+            j.plugged(Some(mains));
+        }
+        let text = std::fs::read_to_string(&path).unwrap();
+        std::fs::remove_file(path).unwrap();
+        let lines: Vec<_> = text.lines().filter_map(|l| l.split_once(" s ")).map(|l| &l.1[..11]).collect();
+        assert_eq!(lines, ["Strom: Akku", "Strom: Netz"], "{text}");
     }
 }
