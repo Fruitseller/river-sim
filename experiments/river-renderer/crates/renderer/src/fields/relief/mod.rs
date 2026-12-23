@@ -935,9 +935,12 @@ impl Relief {
             let target = clip::window(center, n, level as u32);
             let parent = windows[level - 1].shade;
             let side = n << level;
+            let before = windows[level];
             let jobs =
                 windows[level].advance(target, parent, n, level as u32, &mut budget, |r| self.effort.ms(r, side));
             if slots.len() + jobs.form.len() + jobs.shade.len() > SLOTS as usize {
+                // Nichts davon wird gebacken, also gilt es auch nicht.
+                windows[level] = before;
                 done = false;
                 break;
             }
@@ -947,7 +950,7 @@ impl Relief {
             runs.push((level, form, shade));
         }
         // Danach: Was die Fenster eben im Gebiet des Strichs gebacken haben, wird mit überholt.
-        if pending && whole {
+        if pending && whole && slots.len() + 2 * (LEVELS + 1) <= SLOTS as usize {
             for (level, form, shade) in self.rework(&windows, &mut (2.0 * third + budget.max(0.0))) {
                 let form = push(&mut slots, level, &[form]);
                 let shade = push(&mut slots, level, &[shade]);
