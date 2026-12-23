@@ -349,15 +349,22 @@ fn hidden_means_the_whole_picture_is_ground() {
 #[test]
 fn panels_fit_side_by_side() {
     for (size, scale) in WINDOWS {
-        for open in [None, Some(Menu::Jump), Some(Menu::World), Some(Menu::Camera)] {
+        let menus = [None, Some(Menu::Jump), Some(Menu::World), Some(Menu::Camera)];
+        for (open, changing) in menus.into_iter().flat_map(|m| [(m, false), (m, true)]) {
             let mut b = Bench::new(size, scale);
             b.hud.year = 1_234_567.0;
-            b.hud.jump = Some(leap(0.5, 100_000.0));
+            // Beides zugleich gibt es nicht (`Tasks::obstacle`).
+            if changing {
+                b.hud.change = Some("Neue Insel entsteht");
+            } else {
+                b.hud.jump = Some(leap(0.5, 100_000.0));
+            }
             b.hud.flying = true;
             (b.ui.state.menu, b.ui.state.help) = (open, open.is_none());
             b.settle();
             let screen = Rect::from_min_size(Pos2::ZERO, egui::vec2(size[0], size[1]));
-            let names = ["zeit", "werkzeuge", "leiste", "menü sprung", "menü welt", "menü kamera", "hilfe", "sprung"];
+            let names =
+                ["zeit", "werkzeuge", "leiste", "menü sprung", "menü welt", "menü kamera", "hilfe", "sprung", "tausch"];
             let all: Vec<(&str, Rect)> = names.iter().filter_map(|n| Some((*n, b.panel(n)?))).collect();
             assert_eq!(all.len(), 5, "{size:?} {open:?}: {all:?}");
             for (k, (name, r)) in all.iter().enumerate() {

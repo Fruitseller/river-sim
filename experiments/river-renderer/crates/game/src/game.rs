@@ -476,8 +476,7 @@ impl Game {
     }
 
     fn new_island(&mut self) {
-        // Ein Zeitsprung endet mit seiner Welt.
-        if self.tasks.jump().is_none() && self.engaged() {
+        if self.engaged() {
             return;
         }
         self.end_stroke();
@@ -925,9 +924,8 @@ impl Game {
                     self.latest = Some(stamp);
                     self.requested = false;
                     if self.shown.as_ref().is_some_and(|s| s.stamp.world != stamp.world) {
-                        // Ein Strich und ein Sprung enden mit ihrer Welt.
+                        // Ein Strich endet mit seiner Welt.
                         (self.last_stroke, self.stroke, self.waiting) = (None, None, None);
-                        self.tasks.other_world();
                     }
                     self.building += 1;
                     let same = self.shown.as_ref().filter(|s| s.stamp.world == stamp.world);
@@ -1163,7 +1161,6 @@ impl Game {
         self.journal.close();
     }
 
-    /// Meldung zeigen; der alte Stand bleibt stehen, neue werden nicht mehr angefordert.
     /// Wieder kein neuer Stand. `true`: zu oft in Folge, das Spiel gibt auf.
     fn missed(&mut self) -> bool {
         self.failed_builds += 1;
@@ -1171,6 +1168,7 @@ impl Game {
         self.failed_builds > MAX_FAILED
     }
 
+    /// Meldung zeigen; der alte Stand bleibt stehen, neue werden nicht mehr angefordert.
     fn fail(&mut self, e: String) {
         eprintln!("Fehler: {e}");
         self.journal.write(&format!("FEHLER {e}"));

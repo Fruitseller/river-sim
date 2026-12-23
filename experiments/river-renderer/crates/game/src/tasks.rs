@@ -98,14 +98,10 @@ impl Tasks {
         self.jump.take_if(|j| j.cancelled || year >= j.from + j.years - 1e-3).is_some()
     }
 
-    /// Ein Zeitsprung endet mit seiner Welt.
+    /// Nie neben einem Zeitsprung ([`Tasks::obstacle`]): Scheiterte der Tausch, liefe der in der
+    /// Simulation weiter.
     pub fn begin_change(&mut self, change: Change) {
-        (self.jump, self.change) = (None, Some(change));
-    }
-
-    /// Eine andere Welt ist unterwegs ins Bild.
-    pub fn other_world(&mut self) {
-        self.jump = None;
+        self.change = Some(change);
     }
 
     /// Die andere Welt ist im Bild, oder sie kommt nicht mehr.
@@ -247,7 +243,7 @@ mod tests {
     fn a_world_in_exchange_takes_nothing() {
         let mut t = Tasks::default();
         t.begin_jump(0.0, 1000.0);
-        assert!(t.obstacle().is_some() && t.closed().is_none());
+        assert!(t.obstacle().is_some() && t.closed().is_none() && t.settled(1000.0));
         for change in [Change::Island(3), Change::Load { running: true }] {
             t.begin_change(change);
             assert!(t.closed().is_some() && t.obstacle() == t.closed(), "{change:?}");
