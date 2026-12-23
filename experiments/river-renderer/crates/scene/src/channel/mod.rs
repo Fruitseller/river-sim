@@ -281,7 +281,7 @@ pub fn fields_with_floodplain(
                 let silt = cut.map_or(Vec::new(), |cut| silt::source(&water, &cut, &opened));
                 let opening = wet.zip(was).map(|(wet, was)| {
                     let moves = drift::moves(&was, &shown);
-                    opening::field(&water, &wet, &shown, &moves)
+                    opening::field(&water, &wet, &was, &shown, &moves)
                 });
                 (silt, opening.unwrap_or_default())
             });

@@ -42,7 +42,7 @@ fn struck_at(xz: vec2<f32>) -> f32 {
 // Örtlicher Fortschritt zu den Uhrzeiten `at` aus einem Texel von `opening_field`.
 fn settle_of(field: vec4<f32>, at: vec2<f32>) -> vec2<f32> {
     let o = vec2<f32>(field.x, min(field.y, 1.0));
-    let share = (1.0 - o.y) / (1.0 - OPENING_DURATION);
+    let share = min((1.0 - o.y) / (1.0 - OPENING_DURATION), 1.0);
     // Durch den Rest geteilt, nicht durch die gerundete Dauer: am Ende steht genau 1.
     let p = clamp((at - o.x) / min(o.y, 1.0 - o.x), vec2<f32>(0.0), vec2<f32>(1.0));
     // Das Bett setzt weich ein und aus, ringsum bleibt der Gang der Uhr.
@@ -70,7 +70,7 @@ fn settle_at(xz: vec2<f32>) -> vec4<f32> {
     let clock = settle_of(field, frame.settle.xy);
     let share = 1.0 - min(field.y, 1.0);
     return vec4<f32>(mix(clock, vec2<f32>(1.0), struck_at(xz)), frame.settle.x - field.x - 0.5 * (1.0 - share),
-        share / (1.0 - OPENING_DURATION));
+        min(share / (1.0 - OPENING_DURATION), 1.0));
 }
 
 // Gefälle von `settle_at(xz).x`: gehört, mal Höhenunterschied der Stände, zur Normalen. Null, wo weder ein

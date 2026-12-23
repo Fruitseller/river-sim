@@ -49,6 +49,11 @@ impl Before {
         before
     }
 
+    /// Alle Stützpunkte sichtbarer Läufe, ungeordnet.
+    pub fn stations(&self) -> impl Iterator<Item = &Station> {
+        self.bins.iter().flatten()
+    }
+
     fn bin(&self, p: [f32; 2]) -> [i32; 2] {
         [0, 1].map(|c| (((p[c] - self.origin[c]) / FAR) as i32).clamp(0, self.side - 1))
     }
@@ -137,17 +142,19 @@ fn joined(a: Option<[f32; 2]>, b: Option<[f32; 2]>) -> bool {
     }
 }
 
-/// Je Sim-Zelle Versatz (Welt, xz) und wann das vordere Ufer ankommt, in Anteilen des Wegs. 0: Es war
+/// Je Sim-Zelle Versatz (Welt, xz), Ankunft und ob der Ort im neuen Bett eines wandernden Laufs
+/// liegt (1 von der Mitte nach vorn, 0 am hinteren Ufer: Dort liegt schon dessen Bank). Ankunft: wann dessen vorderes Ufer da ist, in Anteilen des Wegs. 0: Es war
 /// schon da, `NEVER`: Es kommt nicht hin. Davor steht das alte Land still und bricht erst ab, wenn das
 /// Ufer es erreicht, statt vor dem Fluss herzuwandern. Leer, wenn nichts gewandert ist.
-pub(super) fn field(input: &Input, now: &[Vec<Station>], moves: &[Vec<Move>]) -> Vec<[f32; 3]> {
+pub(super) fn field(input: &Input, now: &[Vec<Station>], moves: &[Vec<Move>]) -> Vec<[f32; 4]> {
     let far = |m: &Move| m.0[0].hypot(m.0[1]);
     if !moves.iter().flatten().any(|m| m.1 > 0.0 && far(m) > LEAST) {
         return Vec::new();
     }
     let (n, cell) = (input.n, input.cell);
-    // Gewichtete Summe des Versatzes, Summe der Gewichte, größte Hülle, gewichtete Ankunft.
-    let mut sum = vec![[0.0f32; 5]; n * n];
+    // Gewichtete Summe des Versatzes, Summe der Gewichte, größte Hülle, gewichtete Ankunft, Lage im
+    // neuen Bett.
+    let mut sum = vec![[0.0f32; 6]; n * n];
     for (run, moves) in now.iter().zip(moves) {
         for (s, m) in run.iter().zip(moves).step_by(4).filter(|(_, m)| m.1 > 0.0) {
             let (d, half) = (far(m), 0.5 * wide(s));
@@ -167,16 +174,26 @@ pub(super) fn field(input: &Input, now: &[Vec<Station>], moves: &[Vec<Move>]) ->
                         // Wie weit der Ort vor der Mitte des alten Laufs liegt.
                         let ahead = (at[0] * m.0[0] + at[1] * m.0[1]) / long + (1.0 - back) * d;
                         let arrives = ((ahead - half) / long).clamp(0.0, NEVER);
+                        let behind = (-(at[0] * m.0[0] + at[1] * m.0[1]) / long).max(0.0);
+                        let within = k == 0 && at[0].hypot(at[1]) < 1.2 * half;
+                        let inner = if within { 1.0 - behind / half } else { 0.0 };
                         let t = &mut sum[j * n + i];
-                        *t = [t[0] + w * m.0[0], t[1] + w * m.0[1], t[2] + w, t[3].max(hull), t[4] + w * arrives];
+                        *t = [
+                            t[0] + w * m.0[0],
+                            t[1] + w * m.0[1],
+                            t[2] + w,
+                            t[3].max(hull),
+                            t[4] + w * arrives,
+                            t[5].max(inner),
+                        ];
                     }
                 }
             }
         }
     }
-    let mut field: Vec<[f32; 3]> = sum
+    let mut field: Vec<[f32; 4]> = sum
         .into_iter()
-        .map(|t| if t[2] > 0.0 { [t[0] / t[2] * t[3], t[1] / t[2] * t[3], t[4] / t[2]] } else { [0.0; 3] })
+        .map(|t| if t[2] > 0.0 { [t[0] / t[2] * t[3], t[1] / t[2] * t[3], t[4] / t[2], t[5]] } else { [0.0; 4] })
         .collect();
     blur(&mut field, n, 1);
     blur(&mut field, n, n);
@@ -184,9 +201,9 @@ pub(super) fn field(input: &Input, now: &[Vec<Station>], moves: &[Vec<Move>]) ->
 }
 
 /// `field` an einem Ort (Zellen), bilinear.
-pub(super) fn sample(field: &[[f32; 3]], n: usize, x: f32, z: f32) -> [f32; 3] {
+pub(super) fn sample(field: &[[f32; 4]], n: usize, x: f32, z: f32) -> [f32; 4] {
     if field.is_empty() {
-        return [0.0; 3];
+        return [0.0; 4];
     }
     let [(i, u), (j, v)] = [x, z].map(|a| {
         let a = a.clamp(0.0, n as f32 - 1.001);
@@ -194,10 +211,10 @@ pub(super) fn sample(field: &[[f32; 3]], n: usize, x: f32, z: f32) -> [f32; 3] {
     });
     let k = j * n + i;
     let four = [field[k], field[k + 1], field[k + n], field[k + n + 1]];
-    if four == [[0.0; 3]; 4] {
-        return [0.0; 3];
+    if four == [[0.0; 4]; 4] {
+        return [0.0; 4];
     }
-    [0, 1, 2].map(|c| {
+    [0, 1, 2, 3].map(|c| {
         let row = |a: usize| four[a][c] + u * (four[a + 1][c] - four[a][c]);
         row(0) + v * (row(2) - row(0))
     })
@@ -205,7 +222,7 @@ pub(super) fn sample(field: &[[f32; 3]], n: usize, x: f32, z: f32) -> [f32; 3] {
 
 /// Kern 1 4 6 4 1 längs einer Achse, `stride` 1 oder `size`: Knicke zwischen zwei Läufen mit
 /// verschiedenem Versatz falteten das Land dazwischen.
-fn blur(field: &mut Vec<[f32; 3]>, size: usize, stride: usize) {
+fn blur(field: &mut Vec<[f32; 4]>, size: usize, stride: usize) {
     let from = std::mem::take(field);
     let at = |k: usize, off: isize| {
         let i = if stride == 1 { k % size } else { k / size } as isize;
@@ -213,10 +230,10 @@ fn blur(field: &mut Vec<[f32; 3]>, size: usize, stride: usize) {
     };
     field.extend((0..from.len()).map(|k| {
         // Weit weg von jedem Lauf ist nichts zu tun.
-        if from[k] == [0.0; 3] && at(k, -2) == [0.0; 3] && at(k, 2) == [0.0; 3] {
-            return [0.0; 3];
+        if from[k] == [0.0; 4] && at(k, -2) == [0.0; 4] && at(k, 2) == [0.0; 4] {
+            return [0.0; 4];
         }
-        [0, 1, 2]
+        [0, 1, 2, 3]
             .map(|c| (at(k, -2)[c] + 4.0 * at(k, -1)[c] + 6.0 * from[k][c] + 4.0 * at(k, 1)[c] + at(k, 2)[c]) / 16.0)
     }));
 }
@@ -262,7 +279,7 @@ mod tests {
             .collect()
     }
 
-    fn drift(old: &[Station], new: &[Station]) -> Vec<[f32; 3]> {
+    fn drift(old: &[Station], new: &[Station]) -> Vec<[f32; 4]> {
         let input = input();
         let before = Before::new(&input, [old].into_iter());
         let now = [new.to_vec()];
@@ -281,7 +298,7 @@ mod tests {
         let when = [9.5, 10.3, 11.05, 11.8, 12.6].map(|z| at(10.0, z)[2]);
         assert!(when[0] < 0.05 && when[1] < 0.15 && (0.35..0.65).contains(&when[2]), "{when:?}");
         assert!((0.8..1.2).contains(&when[3]) && when[4] > 1.3, "{when:?}");
-        assert!(at(10.0, 17.0) == [0.0; 3] && at(3.0, 10.0)[1].abs() < 0.05, "fern des Bogens rückt nichts");
+        assert!(at(10.0, 17.0) == [0.0; 4] && at(3.0, 10.0)[1].abs() < 0.05, "fern des Bogens rückt nichts");
         // Das Land daneben wird gestaucht, aber nie umgestülpt: Der Versatz ändert sich langsamer als der Ort.
         for z in 1..128 {
             let d = field[z * 128 + 62][1] - field[(z - 1) * 128 + 62][1];
