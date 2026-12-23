@@ -103,6 +103,7 @@ pub(super) fn moves(before: &Before, now: &[Vec<Station>]) -> Vec<Vec<Move>> {
                 .map(|s| before.find(s).filter(|_| flows(s)).map(|o| [0, 1].map(|c| s.pos[c] - o.pos[c])))
                 .collect();
             bridge(&mut was);
+            cut_off(run, &mut was);
             let mut out = vec![([0.0; 2], 0.0); run.len()];
             let mut from = 0;
             for piece in was.chunk_by(|a, b| joined(*a, *b)) {
@@ -141,6 +142,33 @@ fn bridge(was: &mut [Option<[f32; 2]>]) {
         }
         last = Some(i);
     }
+}
+
+/// Bricht ein Fluss durch, liegt der Anfang des neuen Wegs noch neben dem alten und wäre bis `FAR` ein
+/// wandernder Lauf. Wanderte er, risse er am Ende dieses Stücks vom Rest ab. Von dort zurück bis dorthin, wo beide
+/// Betten sich zur Hälfte decken, gilt deshalb auch er als neues Bett. Ein Durchbruch ist, wo der Versatz auf einen
+/// anderen alten Arm springt oder auf ein längeres Stück der alte Lauf fehlt; ein kurzes ist nur eine verlegte
+/// Mündung.
+fn cut_off(run: &[Station], was: &mut [Option<[f32; 2]>]) {
+    let mut from = 0;
+    let mut pieces = Vec::new();
+    for piece in was.chunk_by(|a, b| joined(*a, *b)) {
+        pieces.push(from..from + piece.len());
+        from += piece.len();
+    }
+    let tears = |beside: &std::ops::Range<usize>| was[beside.start].is_some() || beside.len() > 2 * SMOOTH;
+    let apart = |i: &usize| was[*i].is_some_and(|d| d[0].hypot(d[1]) > 0.5 * wide(&run[*i]));
+    let mut new = Vec::new();
+    for pair in pieces.windows(2) {
+        let [before, after] = pair else { continue };
+        if tears(before) {
+            new.extend(after.clone().take_while(apart));
+        }
+        if tears(after) {
+            new.extend(before.clone().rev().take_while(apart));
+        }
+    }
+    new.into_iter().for_each(|i| was[i] = None);
 }
 
 /// Gehören zwei Nachbarn zum selben alten Lauf? In einem Bogen und an einer Mündung springt der
@@ -304,6 +332,23 @@ mod tests {
         let before = Before::new(&input, [old].into_iter());
         let now = [new.to_vec()];
         field(&input, &now, &moves(&before, &now))
+    }
+
+    /// Der neue Weg schneidet eine Schleife ab: Kein Stück davon wandert halb hinüber, es risse vom Rest ab.
+    #[test]
+    fn a_cutoff_opens_a_new_bed_instead_of_wandering_halfway() {
+        let input = input();
+        let old = run(5.0);
+        let before = Before::new(&input, [&old[..]].into_iter());
+        for (new, what) in
+            [(run(0.0), "ganz"), (run(0.0)[..120].to_vec(), "bis zu einer Mündung mitten in der Schleife")]
+        {
+            let moves = &moves(&before, std::slice::from_ref(&new))[0];
+            assert!(moves.iter().filter(|m| m.1 > 0.5).count() > 20, "{what}: davor läuft der Fluss weiter");
+            for (s, (d, w)) in new.iter().zip(moves) {
+                assert!(*w == 0.0 || d[0].hypot(d[1]) < 0.4, "{what}: bei {:?} um {d:?} mit {w}", s.pos);
+            }
+        }
     }
 
     #[test]
