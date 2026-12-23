@@ -141,6 +141,9 @@ struct Params {
 
 /// Plätze im Parameter-Puffer (je Rechteck einer) und ihr Abstand.
 const SLOTS: u64 = 512;
+/// So weit (Welt) fragt ein Texel nach dem Boden, den ein Strich verschoben hat: der Schuttsaum
+/// (`rock_apron`) am weitesten. Wer weiter liest, nimmt `state_grad` (fields.wgsl).
+const STROKE_REACH: f32 = 0.60;
 const STRIDE: u64 = 256;
 
 struct MipStep {
@@ -755,7 +758,7 @@ impl Relief {
             cells.min.map(|v| (v as i64 * side / n) as i32),
             cells.max.map(|v| (v as i64 * side).div_euclid(n) as i32 + 1),
         );
-        let rim = ((0.35 / self.texel).ceil() as i32).max(clip::BORDER) + 1;
+        let rim = ((STROKE_REACH / self.texel).ceil() as i32).max(clip::BORDER) + 1;
         r.grown(rim << level).intersect(&Rect::new([0, 0], [side as i32; 2]))
     }
 

@@ -715,6 +715,38 @@ fn strokes_far_apart_leave_the_ground_between() {
     assert!(frames < 6, "{frames} Bilder für zwei Hiebe");
 }
 
+/// Rund um einen Strich ist so weit nachgebacken, wie irgendein Texel nach ihm fragt: Backt alles noch
+/// einmal, ändert sich nichts. Ohne Rand wären es 686 Werte, bis zu acht Texel weit.
+#[test]
+fn the_rework_of_a_stroke_reaches_far_enough() {
+    let Some(mut t) = rig("umkreis", &["vegetation=0", "clouds=0", "relief_res=256"]) else { return };
+    let (camera, n) = (t.camera, 64usize);
+    t.rest(&camera);
+    let world = t.r.scene().manifest.world.clone();
+    let base = t.r.scene().buffer("heights").unwrap().f32s().unwrap();
+    // Ein Klotz mit steiler Kante: So weit wie hier wirkt kein Hieb des Pinsels.
+    let inner = |k: &usize| (16..48).contains(&(k % n)) && (16..48).contains(&(k / n));
+    let peak = (0..n * n).filter(inner).max_by(|a, b| base[*a].total_cmp(&base[*b])).unwrap();
+    let lo = [peak % n - 6, peak / n - 6];
+    let block = |k: usize| (lo[0]..lo[0] + 12).contains(&(k % n)) && (lo[1]..lo[1] + 12).contains(&(k / n));
+    let raised: Vec<f32> =
+        (0..n * n).map(|k| base[k] + if block(k) { 6.0 * world.cell / world.height_scale } else { 0.0 }).collect();
+    t.r.set_heights(&raised);
+    t.r.strike(&Stroke::between(n, &base, &raised).unwrap(), false);
+    t.rest(&camera);
+    let fields = |t: &Rig| ["relief_weights", "relief_albedo"].map(|f| t.r.read_field(&t.gpu, f).unwrap());
+    let part = fields(&t);
+    for on in [0.0, 1.0] {
+        t.r.switches.set("surface_ledges", on).unwrap();
+        t.rest(&camera);
+    }
+    let whole = fields(&t);
+    for f in 0..2 {
+        let off = part[f].iter().zip(&whole[f]).filter(|(a, b)| a.abs_diff(**b) > 4).count();
+        assert!(off == 0, "Feld {f}: {off} Werte zeigen noch den Boden vor dem Strich");
+    }
+}
+
 /// Ein Strich, den ein knappes Budget nur in Scheiben nacharbeitet, endet im selben Bild wie einer in
 /// einem Zug: An den Grenzen der Scheiben bleibt keine Naht.
 #[test]

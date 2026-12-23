@@ -72,6 +72,16 @@ fn rock_site(xz: vec2<f32>) -> RockSite {
     return RockSite(field(f_bed, uv).r, field(f_province, uv).r);
 }
 
+// Gefälle wie `smooth_grad`, aber ohne Striche: für alles, was weit hangauf nach den Rinnen und
+// Wänden des Stands fragt. Gelesen über mehr als `STROKE_REACH` bliebe es am Rand des Strichs stehen.
+fn state_grad(xz: vec2<f32>) -> vec2<f32> {
+    let was = raising;
+    raising = false;
+    let grad = smooth_grad(xz);
+    raising = was;
+    return grad;
+}
+
 // Geglättetes Gefälle der Geländefläche (Welt), Fenster ≈ eine Sim-Zelle.
 fn smooth_grad(xz: vec2<f32>) -> vec2<f32> {
     let lod = 2.0;
@@ -176,7 +186,7 @@ fn rockfall(xz: vec2<f32>, grad: vec2<f32>, scree: f32) -> f32 {
     let side = vec2<f32>(-up.y, up.x);
     var wall = 0.0;
     for (var k = 1; k <= 4; k++) {
-        wall = max(wall, smoothstep(1.0, 2.0, length(smooth_grad(xz + up * 0.30 * f32(k)))) * (1.0 - 0.15 * f32(k - 1)));
+        wall = max(wall, smoothstep(1.0, 2.0, length(state_grad(xz + up * 0.30 * f32(k)))) * (1.0 - 0.15 * f32(k - 1)));
     }
     let source = max(wall, 0.8 * scree) * smoothstep(1.3, 0.95, slope);
     if (source < 0.02) {

@@ -462,7 +462,7 @@ fn mouth_fan(base: vec3<f32>, up: vec2<f32>, steep: f32) -> Fan {
         for (var i = -1; i <= 1; i++) {
             let at = base.xz + up * run + side * (f32(i) * 0.34 * run);
             // Nur Rinnen, die dort noch in der Wand laufen.
-            let wall = smoothstep(0.9, 1.5, length(smooth_grad(at)));
+            let wall = smoothstep(0.9, 1.5, length(state_grad(at)));
             let cut = gully_cut(textureSampleLevel(f_maps, samp_linear, sim_uv(at), 0.0)) * wall
                 * (1.0 - 0.45 * f32(abs(i))) * (1.0 - 0.13 * f32(k));
             if (cut > m) {
