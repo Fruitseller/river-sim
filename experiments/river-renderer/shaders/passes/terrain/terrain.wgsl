@@ -332,6 +332,10 @@ fn fs_main(in: VsOut) -> GBufferOut {
         gusty = shimmer > 0.30;
     }
 
+    // Boden, der mit einem wandernden Ufer rutscht, während die Pflanzen darauf stehen: Über einen langen
+    // Verlauf zöge er deren Bild als Schlieren mit.
+    gusty = gusty || length(glides.shift) * (frame.settle.x - frame.settle.y) > 0.1 * px;
+
     // V erst hier: Relief, Schichten und Scans kennen nur den gebackenen Stand.
     if (frame.sun_dir.w > 0.0 || left > 0.0) {
         n = lift_normal(n, in.lift.yz);

@@ -359,8 +359,13 @@ fn every_place_arrives_by_the_end_of_the_glide() {
     t.frame(&camera);
     // Texel von `opening`: neue Betten, dann wandernde Läufe mit Ankunft 0…3 und Versatz 0…2,5.
     let beds = (0..12).map(|k| [0.05 * k as f32, 0.35 + 0.05 * (k % 3) as f32, 0.0, 0.0]);
-    let walks = (0..61 * 11).map(|k| [0.0, 1.0 + 0.05 * (k % 61) as f32, 0.25 * (k / 61) as f32, 0.0]);
-    let points: Vec<[f32; 4]> = beds.chain(walks).collect();
+    // Das hintere Ufer folgt dem vorderen, dahinter war es nie.
+    let walks = (0..61 * 11).map(|k| {
+        let (arrives, far) = (0.05 * (k % 61) as f32, 0.25 * (k / 61) as f32);
+        [(arrives + 0.3).min(1.0), 1.0 + arrives, far, 0.0]
+    });
+    let behind = (0..12 * 11).map(|k| [-0.5 + 0.07 * (k % 12) as f32, 1.0, 0.25 * (k / 12) as f32, 0.0]);
+    let points: Vec<[f32; 4]> = beds.chain(walks).chain(behind).collect();
     let probe = || Probe {
         fields: &[
             "height",

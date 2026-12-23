@@ -111,7 +111,7 @@ pub(super) fn field(
     let calm = [0.0, 1.0, 0.0, 0.0].map(half_bits);
     let bits = |(k, t): (usize, Texel)| {
         let [i, j] = [k % size, k / size].map(|t| (t as f32 + 0.5) / FINE as f32 - 0.5);
-        let [x, z, arrives, inner] = drift::sample(&drift, input.n, i, j);
+        let [x, z, arrives, inner, leaves] = drift::sample(&drift, input.n, i, j);
         if t.opens.max(t.rill).max(t.closes) == 0.0 && [x, z] == [0.0; 2] {
             return calm;
         }
@@ -138,13 +138,15 @@ pub(super) fn field(
         let shift = ends(0.0, t.opens.max(t.closes) * beyond);
         let arrives = ends(0.5 * BOTH, w) * moved * arrives;
         let opens = (w - BOTH * moved).max(0.0) / (1.0 - BOTH * moved);
-        [opens * start, 1.0 + arrives - opens * (1.0 - takes), x * shift, z * shift].map(half_bits)
+        // Wo sich kein Bett öffnet, steht im Beginn, wann das hintere Ufer abzieht.
+        let first = if opens > 0.0 { opens * start } else { leaves * moved * shift };
+        [first, 1.0 + arrives - opens * (1.0 - takes), x * shift, z * shift].map(half_bits)
     };
     (size, at.into_iter().enumerate().map(bits).collect())
 }
 
 /// Neue Strecken eines Laufs, je Stützpunkt mit Beginn ab ihrem Einlauf.
-fn stretches(input: &Input, before: &Wet, drift: &[[f32; 4]], run: &[Station], moves: &[Move]) -> Vec<Fresh> {
+fn stretches(input: &Input, before: &Wet, drift: &[[f32; 5]], run: &[Station], moves: &[Move]) -> Vec<Fresh> {
     let cells = |s: &Station| [0, 1].map(|c| (s.pos[c] - input.origin[c]) / input.cell);
     let apart: Vec<f32> = (run.iter().zip(moves))
         .map(|(s, m)| if s.speed > 0.0 { before.distance(cells(s)) * s.open * (1.0 - m.1) } else { 0.0 })
@@ -182,10 +184,10 @@ fn stretches(input: &Input, before: &Wet, drift: &[[f32; 4]], run: &[Station], m
 
 /// Mündet der Lauf in einen wandernden, endet er in dessen neuer Mitte. Unterwegs steht dessen Ufer
 /// noch davor: Seine Rinne geht ihm entgegen, so weit das neue Hauptbett reicht.
-fn reach_out(input: &Input, drift: &[[f32; 4]], end: usize, out: &mut Vec<Fresh>) {
+fn reach_out(input: &Input, drift: &[[f32; 5]], end: usize, out: &mut Vec<Fresh>) {
     let Fresh { mut pos, half, start, weight, .. } = out[end];
     for _ in 0..32 {
-        let [x, z, _, inner] = drift::sample(drift, input.n, pos[0], pos[1]);
+        let [x, z, _, inner, _] = drift::sample(drift, input.n, pos[0], pos[1]);
         let far = x.hypot(z);
         if far < 0.1 || inner < 0.7 {
             break;

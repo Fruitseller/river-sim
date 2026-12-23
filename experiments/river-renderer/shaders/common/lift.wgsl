@@ -13,8 +13,9 @@
 @group(1) @binding(13) var rest_field: texture_2d<f32>;   // x Rest, yz Gefälle
 // Wie sich neue Flussbetten öffnen (scene/src/channel/opening.rs): x Beginn, y Dauer in Anteilen
 // von `frame.settle.x`; (0, 1) = im Takt aller, so auch das eine Texel ohne neues Bett. zw: so weit
-// (Welt, xz) ist ein Lauf vom vorigen in diesen Stand gewandert (scene/src/channel/drift.rs). Über 1
-// zählt y dort weiter, wann sein vorderes Ufer ankommt (Anteil des Wegs, ab 1 nie).
+// (Welt, xz) ist ein Lauf vom vorigen in diesen Stand gewandert (scene/src/channel/drift.rs). Ab 1
+// zählt y dort weiter, wann sein vorderes Ufer ankommt (Anteil des Wegs, ab 1 nie), und x, wann das
+// hintere abzieht (unter 0: Es war nie hier).
 @group(1) @binding(15) var opening_field: texture_2d<f32>;
 // So weit haben Striche den Boden seit der Übernahme dieses Stands bewegt (Welt-Y, Betrag).
 @group(1) @binding(16) var stroke_field: texture_2d<f32>;
@@ -41,10 +42,11 @@ fn struck_at(xz: vec2<f32>) -> f32 {
 
 // Örtlicher Fortschritt zu den Uhrzeiten `at` aus einem Texel von `opening_field`.
 fn settle_of(field: vec4<f32>, at: vec2<f32>) -> vec2<f32> {
-    let o = vec2<f32>(field.x, min(field.y, 1.0));
+    let wanders = field.y >= 1.0;
+    let o = vec2<f32>(select(max(field.x, 0.0), 0.0, wanders), min(field.y, 1.0));
     let share = min((1.0 - o.y) / (1.0 - OPENING_DURATION), 1.0);
     // Durch den Rest geteilt, nicht durch die gerundete Dauer: am Ende steht genau 1.
-    let p = clamp((at - o.x) / min(o.y, 1.0 - o.x), vec2<f32>(0.0), vec2<f32>(1.0));
+    let p = clamp((at - o.x) / max(min(o.y, 1.0 - o.x), 1e-3), vec2<f32>(0.0), vec2<f32>(1.0));
     // Das Bett setzt weich ein und aus, ringsum bleibt der Gang der Uhr.
     let clock = p + share * (p * p * (3.0 - 2.0 * p) - p);
     let far = length(field.zw);
@@ -56,7 +58,9 @@ fn settle_of(field: vec4<f32>, at: vec2<f32>) -> vec2<f32> {
     let when = field.y - 1.0;
     let start = 1.0 - 0.35 * smoothstep(0.85, 1.0, when) - 0.65 * smoothstep(1.0, 1.7, when);
     let land = clamp((clock - start) / max(1.0 - start, 1e-3), vec2<f32>(0.0), vec2<f32>(1.0));
-    return mix(clock, land, unspoilt(field, clock.x) * smoothstep(0.1, 0.5, far));
+    let ahead = mix(clock, land, unspoilt(field, clock.x) * smoothstep(0.1, 0.5, far));
+    // Hinter dem Fluss liegt neue Bank, wo sein Ufer war, sonst das alte Land im Gang aller.
+    return mix(ahead, mix(clock, vec2<f32>(1.0), smoothstep(0.0, 0.2, field.x)), left_behind(field, clock.x));
 }
 
 // Übergang vom vorigen in diesen Stand der Sim an einem Ort, für alles, was beide mischt. Wer mehr
@@ -78,7 +82,8 @@ fn glide_at(xz: vec2<f32>) -> Glide {
         frame.settle.x - field.x - 0.5 * (1.0 - share), min(share / (1.0 - OPENING_DURATION), 1.0), vec2<f32>(0.0));
     let far = length(field.zw);
     if (far > 0.0 && sw_on(SW_SETTLE_DRIFT)) {
-        g.shift = field.zw * (1.0 - unspoilt(field, frame.settle.x) * smoothstep(0.1, 0.5, far));
+        g.shift = field.zw * (1.0 - unspoilt(field, frame.settle.x) * smoothstep(0.1, 0.5, far))
+            * (1.0 - left_behind(field, frame.settle.x));
     }
     return g;
 }
@@ -106,6 +111,16 @@ fn settle_slope(xz: vec2<f32>) -> vec2<f32> {
 fn unspoilt(field: vec4<f32>, s: f32) -> f32 {
     let edge = 0.14 / max(length(field.zw), 0.1);
     return smoothstep(-0.2 * edge, edge, field.y - 1.0 - s);
+}
+
+// Land, über das der Lauf hinweg ist oder nie kam, 0…1: Es steht still. Rutschte es mit ihm, liefe es
+// unter seinen Bäumen weg.
+fn left_behind(field: vec4<f32>, s: f32) -> f32 {
+    let far = length(field.zw);
+    if (field.y < 1.0) {
+        return 0.0;
+    }
+    return smoothstep(0.0, 0.25 / max(far, 0.1), s - field.x) * smoothstep(0.1, 0.5, far);
 }
 
 // Was beim Fortschritt `s` und Versatz `shift` an xz zu sehen ist, lag im vorigen Stand bei xy und
