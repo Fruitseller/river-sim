@@ -113,13 +113,18 @@ fn front_on_ground(xz: vec2<f32>, past_height: texture_2d<f32>) -> Front {
     var f = front_at(xz);
     let sea = frame.grid.w;
     let own = surface_height(xz);
-    if (!gliding() || (own < sea && abs(f.level - sea) < 1e-3)) {
+    if (!gliding()) {
+        return f;
+    }
+    // Offenes Meer. Land des vorigen Stands nicht: Es ist überflutet, das Küstenfeld kennt dort noch
+    // seinen Strand, auch wo sein Spiegel schon auf Meereshöhe stand.
+    let old = textureSampleLevel(past_height, samp_linear, sim_uv(xz), 0.0).r;
+    if (max(own, old) < sea && abs(f.level - sea) < 1e-3) {
         return f;
     }
     let now = water_level_at(xz);
     let past = past_at(xz);
     let ground = own + lift_at(xz).x;
-    let old = textureSampleLevel(past_height, samp_linear, sim_uv(xz), 0.0).r;
     let coastal = may_flood(own, now) && may_flood(old, past.x);
     let s = settle_at(xz).x;
     let flood = mix(flooded(old, ground), flooded(own, ground), s);

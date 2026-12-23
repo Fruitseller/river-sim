@@ -2632,7 +2632,9 @@ fn land_a_stroke_lowers_below_the_sea_floods() {
     let wide = SIZE[0] as usize;
     let check = |t: &mut Rig, time: f32, what: &str| {
         t.r.render(&t.gpu, &camera, time, 0.0, &t.off.view);
-        show(&format!("flut-{what}.png"), &t.off.read(&t.gpu));
+        let px = t.off.read(&t.gpu);
+        show(&format!("flut-{what}.png"), &px);
+        let foam = px.as_chunks::<4>().0.iter().filter(|p| p[..3].iter().all(|&c| c > 200)).count();
         let sea = t.r.frame_uniforms().grid[3];
         let (mut wet, mut bare) = (0, Vec::new());
         for (k, p) in t.r.probe(&t.gpu).iter().enumerate().filter(|(_, p)| p[2] > 0.0) {
@@ -2651,9 +2653,10 @@ fn land_a_stroke_lowers_below_the_sea_floods() {
             }
         }
         renderer::gpu::check_errors().unwrap();
-        println!("{what}: {wet} Bildpunkte Wasser, {} trockener Meeresgrund", bare.len());
+        println!("{what}: {wet} Bildpunkte Wasser, {} trockener Meeresgrund, {foam} Schaum", bare.len());
         assert!(wet > 5_000, "{what}: der Test sieht das Meer nicht");
         assert!(bare.is_empty(), "{what}: trockener Meeresgrund, z. B. {:?}", &bare[..bare.len().min(8)]);
+        foam
     };
     let sets = ["vegetation=0", "clouds=0", "boulders=0", "channel_res=512"];
     let mut t = small_rig(scene(false), &sets);
@@ -2661,12 +2664,14 @@ fn land_a_stroke_lowers_below_the_sea_floods() {
     strike(&mut t);
     // Gleich nach dem Strich und wenn der Fluss leer ist.
     check(&mut t, 50.0, "vor der Übernahme");
-    check(&mut t, 60.0, "leer gelaufen");
+    let before = check(&mut t, 60.0, "leer gelaufen");
     follow(&mut t, scene(true));
     strike(&mut t);
     for settle in [0.0, 0.5, 0.9] {
         t.r.settle_at = Some(settle);
-        check(&mut t, 60.0, &format!("Übernahme {settle}"));
+        let foam = check(&mut t, 60.0, &format!("Übernahme {settle}"));
+        // Der Strand von vorher liegt unter Wasser, die Übernahme bringt seine Brandung nicht zurück.
+        assert!(settle > 0.0 || foam < before + before / 2, "Brandung am alten Ufer: {foam} statt {before}");
     }
     let mut t = small_rig(scene(false), &sets);
     t.frame(&camera);
