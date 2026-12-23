@@ -21,6 +21,8 @@ const SLIDE: f32 = 12.0;
 const GONE: f32 = 0.012;
 /// Schmaler (Welt) ist vom Kies eines verlassenen Betts nichts mehr zu sehen.
 const BED: f32 = 0.05;
+/// So breit, im Verhältnis zum Bett, sind die letzten Kieslinsen darin.
+const LENS: f32 = 0.45;
 /// So hoch (Welt) darf das Gelände über dem alten Spiegel liegen, sonst ist das Bett verschüttet.
 const BURIED: f32 = 0.4;
 /// Kürzer verlassen (Stützpunkte) und davor wie dahinter vom selben Lauf gedeckt: Zittern
@@ -49,6 +51,10 @@ struct Run {
     stations: Vec<Station>,
     lag: Vec<Lag>,
     dry: bool,
+    /// Eines verlassenen Betts: seit wie vielen Jahren, und wie weit Wasser und Kies je Seite
+    /// reichten, als der Fluss ging.
+    since: f32,
+    full: Vec<[f32; 2]>,
 }
 
 /// Größen, die sich angleichen: Halbbreiten, Tiefe, Bänke, Abfluss, Schaum, Tempo; ab `LEVEL`,
@@ -161,7 +167,11 @@ impl Memory {
     /// Größe: Läufe, davon versiegend, Stützpunkte aller Läufe, belegte Bytes.
     pub fn size(&self) -> [usize; 4] {
         let points = |r: &Run| r.stations.len();
-        let bytes = |r: &Run| r.stations.capacity() * size_of::<Station>() + r.lag.capacity() * size_of::<Lag>();
+        let bytes = |r: &Run| {
+            r.stations.capacity() * size_of::<Station>()
+                + r.lag.capacity() * size_of::<Lag>()
+                + r.full.capacity() * size_of::<[f32; 2]>()
+        };
         [
             self.shown.len(),
             self.shown.iter().filter(|r| r.dry).count(),
@@ -204,7 +214,11 @@ impl Memory {
             dry = dried(&self.shown, input, &now, (year - before) as f32);
         }
         self.year = Some(year);
-        self.shown = rivers.iter().zip(lag).map(|(r, lag)| Run { stations: r.clone(), lag, dry: false }).collect();
+        self.shown = rivers
+            .iter()
+            .zip(lag)
+            .map(|(r, lag)| Run { stations: r.clone(), lag, dry: false, since: 0.0, full: Vec::new() })
+            .collect();
         rivers.extend(dry.iter().map(|r| r.stations.clone()));
         self.shown.append(&mut dry);
         opened
@@ -426,7 +440,14 @@ fn dried(shown: &[Run], input: &Input, now: &Near, passed: f32) -> Vec<Run> {
             // Enden zuerst schmal: ein Arm fällt von seinen Anschlüssen her trocken.
             let wide = range.start.saturating_sub(3)..(range.end + 3).min(run.stations.len());
             let m = wide.len();
-            let mut arm = Run { stations: run.stations[wide.clone()].to_vec(), lag: Vec::new(), dry: true };
+            let since = run.since + passed;
+            let full = match &run.full[..] {
+                [] => run.stations[wide.clone()].iter().map(|s| [0, 1].map(|c| s.half[c] + s.bar[c])).collect(),
+                full => full[wide.clone()].to_vec(),
+            };
+            let stations = run.stations[wide.clone()].to_vec();
+            let mut arm = Run { stations, lag: Vec::new(), dry: true, since, full };
+            let kept = (-since / (3.0 * DRY)).exp();
             for (i, ((s, lag), lean)) in
                 arm.stations.iter_mut().zip(&run.lag[wide.clone()]).zip(&lean[wide]).enumerate()
             {
@@ -440,22 +461,52 @@ fn dried(shown: &[Run], input: &Input, now: &Near, passed: f32) -> Vec<Run> {
                 } else {
                     Lag::default()
                 };
-                let (wet, bar) = (s.half, s.bar);
+                let wet = s.half;
                 resize(s, std::array::from_fn(|k| if k < LEVEL { left.off[k] } else { had[k] }));
                 s.level += lean;
-                // Das Wasser zieht sich in die Rinne zurück und lässt sein Bett als Kies liegen,
-                // das erst später zuwächst.
-                let kept = (-passed / (3.0 * DRY)).exp();
-                s.bar = std::array::from_fn(|c| (bar[c] + (wet[c] - s.half[c]).max(0.0)) * kept);
+                // Das Wasser zieht sich in die Rinne zurück und lässt sein Bett als Kies liegen. Der
+                // wächst nicht als Band zu, das läse sich als Weg: Er zerfällt in Linsen, je Ufer andere.
+                s.bar = std::array::from_fn(|c| {
+                    let bare = (arm.full[i][c] - s.half[c]).max(0.0);
+                    bare * lerp(LENS, 1.0, kept) * lens(s.s, c, kept) * smoothstep(0.0, 0.06, kept)
+                });
                 s.bend *= (s.half[0] + s.half[1]) / (wet[0] + wet[1]);
                 arm.lag.push(left);
             }
-            if arm.stations.iter().any(|s| s.half[0].max(s.half[1]) > GONE || s.bar[0].max(s.bar[1]) > BED) {
-                out.push(arm);
+            // Nur, wovon noch etwas zu sehen ist: Dazwischen bliebe ein Faden als gestrichelte Linie.
+            let seen = |s: &Station| s.half[0].max(s.half[1]) > GONE || s.bar[0].max(s.bar[1]) > BED;
+            let near = |i: usize| arm.stations[i.saturating_sub(2)..(i + 3).min(m)].iter().any(seen);
+            let near: Vec<bool> = (0..m).map(near).collect();
+            let mut from = 0;
+            for part in near.chunk_by(|a, b| a == b) {
+                let r = from..from + part.len();
+                from = r.end;
+                if part[0] && part.len() >= MIN_RUN {
+                    let (stations, lag) = (arm.stations[r.clone()].to_vec(), arm.lag[r.clone()].to_vec());
+                    out.push(Run { stations, lag, dry: true, since, full: arm.full[r].to_vec() });
+                }
             }
         }
     }
     out
+}
+
+/// Wie viel Kies an der Bogenlänge `s` auf Seite `side` noch offen liegt, wenn der Anteil `kept`
+/// übrig ist: 1 überall bei `kept` = 1, dann reißen Lücken auf und wachsen. Am selben Ort immer
+/// dasselbe Muster, die Lücken eines Stands schließen sich im nächsten also nicht.
+fn lens(s: f32, side: usize, kept: f32) -> f32 {
+    let hash = |k: i32, salt: u32| {
+        let mut h = (k as u32).wrapping_mul(0x9E37_79B1) ^ (salt + side as u32).wrapping_mul(0x85EB_CA77);
+        h = (h ^ (h >> 15)).wrapping_mul(0xC2B2_AE3D);
+        (h ^ (h >> 13)) as f32 / u32::MAX as f32
+    };
+    let wave = |length: f32, salt: u32| {
+        let (at, t) = ((s / length).floor(), (s / length).rem_euclid(1.0));
+        lerp(hash(at as i32, salt), hash(at as i32 + 1, salt), smoothstep(0.0, 1.0, t))
+    };
+    let pattern = 0.7 * wave(2.3, 11) + 0.3 * wave(0.8, 29);
+    let gone = 1.0 - kept;
+    lerp(1.0, smoothstep(0.75 * gone, 0.75 * gone + 0.3, pattern), smoothstep(0.0, 0.3, gone))
 }
 
 /// Der Strich hat das Bett bei `s` verschüttet oder aufgestaut.
@@ -598,7 +649,7 @@ mod tests {
         assert!(early[0][60].half[0] < 0.05 && early[1][60].half[0] > 0.24, "{:?}", early[0][60].half);
         let late = after(&memory, 20_180.0, 100.0);
         assert!(late[0][60].half[0] > 0.28);
-        assert!(late.get(1).is_none_or(|r| r[60].half[0] < 0.02));
+        assert!(late[1..].iter().flatten().all(|s| s.half[0] < 0.02));
         // Ein Stück neben dem alten: derselbe Lauf, er rückt herüber, statt zu springen.
         let aside = |year| after(&memory, year, 62.0)[0][60].pos[1] / 0.16;
         assert!(aside(20_002.0) < 60.2 && aside(20_100.0) > 61.9, "{} {}", aside(20_002.0), aside(20_100.0));
@@ -685,6 +736,36 @@ mod tests {
         let mut late = vec![run(100.0, 0.3), arm];
         memory.step(&input(), 500.0, &[], &mut late);
         assert!(late.len() == 2 && (late[1][20].level + 0.2).abs() < 1e-3 && late[1][20].speed == 0.0);
+    }
+
+    /// Verlassener Kies wächst in unregelmäßigen Linsen zu, nicht als gleich breites Band, und nach
+    /// derselben Zeit liegt gleich viel da, egal in wie vielen Schritten sie verging.
+    #[test]
+    fn abandoned_gravel_breaks_into_lenses_whatever_the_step() {
+        let left = |steps: usize| {
+            let mut memory = Memory::default();
+            memory.step(&input(), 0.0, &[], &mut vec![run(60.0, 0.3)]);
+            let mut shown = Vec::new();
+            for k in 1..=steps {
+                shown = vec![run(100.0, 0.3)];
+                memory.step(&input(), 240.0 * k as f64 / steps as f64, &[], &mut shown);
+            }
+            let mut bar = vec![0.0f32; 120];
+            for s in shown[1..].iter().flatten() {
+                bar[(s.s / 0.08).round() as usize] = s.bar[0];
+            }
+            bar
+        };
+        let once = left(1);
+        let open = once.iter().filter(|b| **b > BED).count();
+        assert!((12..90).contains(&open), "{open} von 120 Stützpunkten zeigen noch Kies");
+        let (least, most) =
+            once.iter().filter(|b| **b > BED).fold((1.0f32, 0.0f32), |(a, b), v| (a.min(*v), b.max(*v)));
+        assert!(most > 1.5 * least, "gleich breit: {least} bis {most}");
+        for steps in [4, 16] {
+            let off = left(steps).iter().zip(&once).map(|(a, b)| (a - b).abs()).fold(0.0, f32::max);
+            assert!(off < 0.03, "in {steps} Schritten bis zu {off} anders");
+        }
     }
 
     /// Endet der neue Lauf früher, versiegt der Rest des alten; er fehlt nicht einfach.
@@ -899,8 +980,9 @@ mod tests {
         assert_eq!(memory.step(&input(), 500.0, &[], &mut vec![run(60.0, 0.3)]).len(), 0);
         assert!(now.len() == 2 && now[0][60].half[0] == 0.3);
         assert!(now[1][60].half[0] < GONE && now[1][60].bar[0] > 0.28, "{:?}", now[1][60]);
-        let bed = |year| after(&moved, year, 100.0).get(1).map_or(0.0, |r| r[60].bar[0]);
-        assert!(bed(500.0) > 0.28 && (0.1..0.25).contains(&bed(550.0)) && bed(900.0) == 0.0, "{}", bed(550.0));
+        // Im Mittel über die Länge: Der Kies zerfällt in Linsen, statt überall gleich schmal zu werden.
+        let bed = |year| after(&moved, year, 100.0)[1..].iter().flatten().map(|s| s.bar[0]).sum::<f32>() / 120.0;
+        assert!(bed(500.0) > 0.25 && (0.05..0.25).contains(&bed(550.0)) && bed(900.0) == 0.0, "{}", bed(550.0));
         // Der nächste Strich holt das Wasser zurück: voll da, und das Bett ist neu durchflossen.
         let mut back = vec![run(60.0, 0.3)];
         assert_eq!(moved.clone().step(&input(), 500.0, &[], &mut back).len(), 120);
