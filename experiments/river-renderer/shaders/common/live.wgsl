@@ -27,7 +27,8 @@ struct Front {
     drains: f32,  // Gewicht, wo es geht
     age: f32,     // Sekunden seit der Ankunft, davor negativ; gilt nur mit `fills` oder `drains`
     fresh: f32,   // Gewicht, wo die Wasserfelder das neue Bett noch nicht kennen
-    flood: f32,   // Anteil 0…1, zu dem hier Meer steht, wo die Felder noch Land und Bäche haben
+    flood: vec2<f32>, // Anteil 0…1, zu dem hier Meer steht, wo die Felder noch Land und Bäche haben:
+                  // x die des vorigen Stands, y die eigenen
 }
 
 // Wie weit der Spiegel aus dem vorigen Stand im neuen ist.
@@ -53,7 +54,7 @@ fn front_at(xz: vec2<f32>) -> Front {
         // Hat ein Strich den Boden seither gesenkt, sinkt der Fluss mit ihm.
         let depth = select(-EMPTY, level - own, level > NO_WATER);
         let here = front_of(tied(level, own + v, depth, channel_at(xz).shore, coastal), c, c.w < 0.0);
-        return at_sea_level(here, own + v, flooded(own, own + v), coastal, v < 0.0);
+        return at_sea_level(here, own + v, vec2<f32>(flooded(own, own + v)), coastal, v < 0.0);
     }
     var f = front_of(water_level_at(xz), c, c.w < 0.0);
     // Der vorige Stand kannte die Änderung noch nicht, er zeigte ihren Anfang.
@@ -96,7 +97,7 @@ fn may_flood(own: f32, level: f32) -> bool {
 // der Lauf darin versiegt oder der Strich eine Grube im Meeresgrund hinterlässt. `lowered`: Am
 // steilen Rand eines Strichs liegt das Geländegitter tiefer als `ground`, der Spiegel reicht
 // deshalb in den Hang hinein, das Ufer schneidet das Gelände.
-fn at_sea_level(front: Front, ground: f32, flood: f32, coastal: bool, lowered: bool) -> Front {
+fn at_sea_level(front: Front, ground: f32, flood: vec2<f32>, coastal: bool, lowered: bool) -> Front {
     var f = front;
     if (coastal && ground < frame.grid.w + select(0.0, 1.0, lowered)) {
         f.level = max(f.level, frame.grid.w);
@@ -127,7 +128,7 @@ fn front_on_ground(xz: vec2<f32>, past_height: texture_2d<f32>) -> Front {
     let ground = own + lift_at(xz).x;
     let coastal = may_flood(own, now) && may_flood(old, past.x);
     let s = settle_at(xz).x;
-    let flood = mix(flooded(old, ground), flooded(own, ground), s);
+    let flood = vec2<f32>(flooded(old, ground), flooded(own, ground));
     // Ein Strich steckt nach der Übernahme im neuen Boden, nicht mehr in `V`: Gesenkt ist, was
     // unter dem liegt, was beide Stände ohne ihre Verschiebung zeigten.
     f = at_sea_level(f, ground, flood, coastal, ground < mix(old, own, s) - 0.01);
@@ -178,7 +179,7 @@ fn past_at(xz: vec2<f32>) -> vec4<f32> {
 
 // `fine`: Spiegel eines Stands, `c`: Änderung hier, `later`: der Stand zeigt schon ihr Ziel.
 fn front_of(fine: f32, c: vec4<f32>, later: bool) -> Front {
-    var f = Front(fine, fine, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+    var f = Front(fine, fine, 1.0, 0.0, 0.0, 0.0, 0.0, vec2<f32>(0.0));
     let on = abs(c.w);
     if (on < 0.004) {
         return f;

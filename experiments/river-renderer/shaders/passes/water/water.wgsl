@@ -85,8 +85,8 @@ fn shown_height(xz: vec2<f32>, lod: f32) -> f32 {
 
 // Kubischer B-Spline über vier bilineare Abgriffe: das Küstenfeld liegt auf dem
 // Sim-Raster, bilinear träten dessen Zellen in den Wellenkämmen hervor.
-fn coast_at(xz: vec2<f32>) -> vec2<f32> {
-    let n = vec2<f32>(textureDimensions(coast_field));
+fn coast_in(field: texture_2d<f32>, xz: vec2<f32>) -> vec2<f32> {
+    let n = vec2<f32>(textureDimensions(field));
     let t = sim_uv(xz) * n - 0.5;
     let f = fract(t);
     let b = floor(t);
@@ -97,11 +97,21 @@ fn coast_at(xz: vec2<f32>) -> vec2<f32> {
     let g0 = w0 + w1;
     let p0 = (b - 0.5 + w1 / g0) / n;
     let p1 = (b + 1.5 + w3 / (w2 + w3)) / n;
-    let s = shown_field(coast_field, past_coast, vec2<f32>(p0.x, p0.y), 0.0).rg * g0.x * g0.y
-        + shown_field(coast_field, past_coast, vec2<f32>(p1.x, p0.y), 0.0).rg * (1.0 - g0.x) * g0.y
-        + shown_field(coast_field, past_coast, vec2<f32>(p0.x, p1.y), 0.0).rg * g0.x * (1.0 - g0.y)
-        + shown_field(coast_field, past_coast, vec2<f32>(p1.x, p1.y), 0.0).rg * (1.0 - g0.x) * (1.0 - g0.y);
-    return s;
+    return textureSampleLevel(field, samp_linear, vec2<f32>(p0.x, p0.y), 0.0).rg * g0.x * g0.y
+        + textureSampleLevel(field, samp_linear, vec2<f32>(p1.x, p0.y), 0.0).rg * (1.0 - g0.x) * g0.y
+        + textureSampleLevel(field, samp_linear, vec2<f32>(p0.x, p1.y), 0.0).rg * g0.x * (1.0 - g0.y)
+        + textureSampleLevel(field, samp_linear, vec2<f32>(p1.x, p1.y), 0.0).rg * (1.0 - g0.x) * (1.0 - g0.y);
+}
+
+// Abstand zur Küste und Laufzeit der Wellen, wie sie gerade zu sehen sind. Jeder Stand rückt sein
+// überflutetes Land selbst ins offene Wasser, erst dann wird gemischt: Zwischen tief im alten Land
+// und draußen im neuen Meer läge sonst die halbe Übergangszeit ein Strand, der ganze Grund schäumte.
+fn coast_at(xz: vec2<f32>, flood: vec2<f32>) -> vec2<f32> {
+    let now = off_coast(coast_in(coast_field, xz), flood.y);
+    if (!gliding()) {
+        return now;
+    }
+    return mix(off_coast(coast_in(past_coast, xz), flood.x), now, settled);
 }
 
 // Frisch überströmter Grund: Das Bild zeigt dort noch die Wiese von vorher, das Wasser hat sie
@@ -758,10 +768,10 @@ fn fs_main(in: FullscreenOut) -> Out {
     if (!open_sea) {
         half_width = shown_flow(p.xz, 0.0).w;
         if (!sw_on(SW_WATER_LEAN) || abs(level - p.y) < 0.3 || half_width > 1e-3) {
-            coast_p = off_coast(coast_at(p.xz), front.flood);
+            coast_p = coast_at(p.xz, front.flood);
         }
         let at_p = stream_at(p.xz);
-        level += mix(swash(coast_p, p.xz, level), at_p.lift, at_p.on * (1.0 - front.flood)) * front.fine;
+        level += mix(swash(coast_p, p.xz, level), at_p.lift, at_p.on * (1.0 - mix(front.flood.x, front.flood.y, settled))) * front.fine;
         ch = shown_channel(p.xz);
     }
 
@@ -851,10 +861,10 @@ fn fs_main(in: FullscreenOut) -> Out {
     // Altarm: Wasser ohne Strömung in einem Bett mit negativem Riffel.
     var still = 0.0;
     if (!open_sea) {
-        coast = off_coast(coast_at(e.xz), arrival.flood);
+        coast = coast_at(e.xz, arrival.flood);
         fe = shown_flow(e.xz, 0.0);
         se = stream_at(e.xz);
-        se.on *= 1.0 - arrival.flood;
+        se.on *= 1.0 - mix(arrival.flood.x, arrival.flood.y, settled);
         carried = atlas_sample(sim_index, sim_tracers, sim_uv(e.xz));
         near_sea = smoothstep(0.12, 0.03, abs(level_here(e.xz) - sea_y));
         let bank = shown_channel(e.xz);
@@ -1077,7 +1087,7 @@ fn fs_main(in: FullscreenOut) -> Out {
         // Laufrichtung zum Strand: Gefälle der Laufzeit. Wo sie flach liegt (Mitte einer
         // Bucht), gibt es keine Front, sonst stünde dort der ganze Fleck auf einmal weiß.
         let d = 0.12;
-        let g = vec2<f32>(coast_at(e.xz + vec2<f32>(d, 0.0)).y - coast.y, coast_at(e.xz + vec2<f32>(0.0, d)).y - coast.y) / d;
+        let g = vec2<f32>(coast_at(e.xz + vec2<f32>(d, 0.0), arrival.flood).y - coast.y, coast_at(e.xz + vec2<f32>(0.0, d), arrival.flood).y - coast.y) / d;
         let front = smoothstep(0.35, 1.0, length(g));
         // Der Kamm bricht, wo das Wasser flacher als etwa seine Höhe wird, und zieht dahinter
         // einen Schaumteppich nach. Auf breiten Bänken ist er nach einer halben Einheit verebbt.

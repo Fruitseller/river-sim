@@ -2671,7 +2671,9 @@ fn land_a_stroke_lowers_below_the_sea_floods() {
         t.r.settle_at = Some(settle);
         let foam = check(&mut t, 60.0, &format!("Übernahme {settle}"));
         // Der Strand von vorher liegt unter Wasser, die Übernahme bringt seine Brandung nicht zurück.
-        assert!(settle > 0.0 || foam < before + before / 2, "Brandung am alten Ufer: {foam} statt {before}");
+        // Unterwegs kommt die der neuen Küste dazu, der überflutete Grund dazwischen schäumt nicht.
+        let most = if settle > 0.0 { 3 * before } else { before + before / 2 };
+        assert!(foam < most, "Übernahme {settle}: Brandung auf überflutetem Land, {foam} statt {before}");
     }
     let mut t = small_rig(scene(false), &sets);
     t.frame(&camera);
