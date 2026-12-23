@@ -466,7 +466,9 @@ impl<B: Backend> Engine<B> {
         self.last = trigger;
         self.unsent = false;
         let heights = self.backend.heights();
-        match self.check(Failed::Part, heights)? {
+        // An diesem Paket hängt das Ende des Sprungs: Ohne ein Wort davon wartete das Spiel ewig.
+        let lost = if trigger == Trigger::JumpEnd { Failed::Jump } else { Failed::Part };
+        match self.check(lost, heights)? {
             Some(heights) => {
                 let Water { filled, fields } = water;
                 self.send(Packet::Fast { stamp: self.stamp(), trigger, heights, filled, fields })

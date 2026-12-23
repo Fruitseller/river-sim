@@ -132,6 +132,8 @@ pub enum Failed {
     Part,
     /// Ein volles Paket. Wer es noch braucht, fordert es neu an.
     Full,
+    /// Das `Fast` mit [`Trigger::JumpEnd`]: Der Sprung ist zu Ende, nur sein Stand kam nicht an.
+    Jump,
     /// Ein Schritt: Zeitraffer und Sprung stehen.
     Step,
     /// Neu oder Laden, die alte Welt bleibt.

@@ -23,6 +23,8 @@ struct Fake {
     height: f32,
     step_time: Duration,
     blind: bool,
+    /// In diesem Jahr sind die Höhen nicht zu lesen.
+    unreadable: Option<f64>,
 }
 
 impl Fake {
@@ -70,7 +72,7 @@ impl Backend for Fake {
         self.year
     }
     fn heights(&self) -> Result<Arc<[f32]>> {
-        Ok([self.height; 4].into())
+        if self.unreadable == Some(self.year) { Err("Höhen".into()) } else { Ok([self.height; 4].into()) }
     }
     fn water(&self) -> Result<Water> {
         Ok(Water { filled: Some([self.height; 4].into()), fields: Vec::new() })
@@ -111,9 +113,12 @@ const DAB: Dab = Dab { tool: Tool::Raise, x: 0.0, z: 0.0, radius: 1.0, strength:
 /// Welt, deren Erzeugung auf `gate` wartet: alles, was vorher ankommt, liegt schon im
 /// Eingang, wenn der Thread den ersten Befehl liest.
 fn start(step_time: Duration) -> (Worker, Log, Sender<()>) {
-    let log = Log::default();
+    start_with(Fake { step_time, ..Fake::default() })
+}
+
+fn start_with(fake: Fake) -> (Worker, Log, Sender<()>) {
+    let log = fake.log.clone();
     let (gate, wait) = mpsc::channel();
-    let fake = Fake { log: log.clone(), step_time, ..Fake::default() };
     let worker = Worker::spawn(move || {
         let _ = wait.recv();
         Ok(fake)
@@ -424,6 +429,24 @@ fn the_end_of_a_stroke_is_not_the_end_of_a_jump() {
     assert_eq!(take(&mut worker, 3), ["full Settled 0", "fast Settled 0", "fast JumpEnd 0"]);
     quiet(&mut worker);
     assert_eq!(steps(&log), 0);
+}
+
+/// Ein Sprung endet auch, wenn sich die Höhen seines letzten Stands nicht lesen lassen, durchgelaufen
+/// oder abgebrochen. Sonst sperrte er im Spiel für immer Speichern, Laden und Beenden.
+#[test]
+fn a_jump_ends_even_without_its_last_heights() {
+    let through: (_, &[Command], &[&str]) =
+        (3000.0, &[Command::Jump(3000.0)], &["full Settled 0", "fast JumpChunk 2000", "error Jump Höhen"]);
+    let cancelled: (_, &[Command], &[&str]) =
+        (0.0, &[Command::Jump(1e5), Command::CancelJump], &["full Settled 0", "error Jump Höhen"]);
+    for (year, commands, expected) in [through, cancelled] {
+        let (mut worker, _, gate) = start_with(Fake { unreadable: Some(year), ..Fake::default() });
+        commands.iter().for_each(|c| worker.send(c.clone()));
+        drop(gate);
+        assert_eq!(take(&mut worker, expected.len()), expected);
+        worker.send(Command::Save("ok".into()));
+        assert_eq!(take(&mut worker, 1), ["saved 7"]);
+    }
 }
 
 /// Wie Godot: im Sprung kein zweiter, kein Speichern, kein Laden.

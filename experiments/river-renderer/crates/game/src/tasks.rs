@@ -124,6 +124,10 @@ impl Tasks {
     pub fn lost(&mut self, what: Failed) -> Option<bool> {
         match what {
             Failed::Part | Failed::Full => None,
+            Failed::Jump => {
+                self.end_jump();
+                None
+            }
             Failed::Step => {
                 self.jump = None;
                 Some(false)
@@ -180,6 +184,7 @@ mod tests {
         for (what, change, after) in [
             (Failed::Part, load, (true, true, true, None)),
             (Failed::Full, load, (true, true, true, None)),
+            (Failed::Jump, load, (false, true, true, None)),
             (Failed::Step, load, (false, true, true, Some(false))),
             (Failed::World, load, (true, false, true, Some(true))),
             (Failed::World, Change::Load { running: false }, (true, false, true, None)),

@@ -458,7 +458,8 @@ fn no_click_falls_through_a_panel() {
         b.settle();
         let entry = b.pixel(b.place("+100 Jahre").center());
         b.tap(entry);
-        while b.build().is_empty() {}
+        let asked = (0..16).find_map(|_| b.build().pop());
+        assert_eq!(asked, Some(Request::Act(Action::Jump(100.0))));
         b.hud.jump = Some(leap(0.0, 100.0));
         assert_eq!(b.tap(cancel), (vec![], false));
         assert_eq!((0..3).flat_map(|_| b.frame()).collect::<Vec<_>>(), act(Action::CancelJump));
