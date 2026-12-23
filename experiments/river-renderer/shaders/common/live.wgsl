@@ -8,12 +8,13 @@
 //   eigene (renderer/src/fields/past_water.rs).
 #import "common/channel.wgsl"
 #import "common/lift.wgsl"
+#import "common/past_water.wgsl"
 
 // Der Spiegel geht ab B (`frame.time.x`) in `RISE` Sekunden von R nach G (Welt-Y); A Gewicht,
 // negativ, wenn die Wasserfelder schon das Ziel zeigen statt des Anfangs. R > G: hier läuft es leer.
 @group(1) @binding(12) var live_field: texture_2d<f32>;
-// Voriger Stand: x Spiegel, yzw wie gba in `channel_field`.
-@group(1) @binding(14) var past_water: texture_2d<f32>;
+// Wasser des vorigen Stands, gelesen über `past_at`.
+@group(1) @binding(14) var past_water: texture_2d<u32>;
 
 const RISE: f32 = 0.7;    // wie in front.rs
 const EMPTY: f32 = 0.35;  // so tief unter dem vollen Spiegel steht ein leerer Lauf
@@ -138,13 +139,33 @@ fn glide(past: f32, now: f32, s: f32) -> f32 {
     return select(now, mix(start, end, s), max(past, now) > NO_WATER);
 }
 
-// Außerhalb der Sim-Fläche ist Meer, wie in `water_level_at`: Der Randtexel stünde sonst bis zum
-// Horizont, wo Land an den Rand grenzt ohne Wasser.
+// Voriger Stand: x Spiegel, genau wie `water_level_at` ihn dort las, yzw wie gba in `channel_field`.
+// Außerhalb der Sim-Fläche ist Meer: Der Randtexel stünde sonst bis zum Horizont, wo Land an den
+// Rand grenzt ohne Wasser.
 fn past_at(xz: vec2<f32>) -> vec4<f32> {
     let uv = sim_uv(xz);
-    var past = textureSampleLevel(past_water, samp_linear, uv, 0.0);
-    past.x = select(past.x, frame.grid.w, any(uv < vec2<f32>(0.0)) || any(uv > vec2<f32>(1.0)));
-    return past;
+    let last = vec2<i32>(textureDimensions(past_water)) - 1;
+    let at = uv * vec2<f32>(last + 1) - 0.5;
+    let base = vec2<i32>(floor(at));
+    let f = at - floor(at);
+    // Dieselbe Stelle in voller Auflösung: Ihre vier Texel liegen in denselben vier hier.
+    let fine = 2.0 * at + 0.5;
+    let corner = vec2<i32>(floor(fine));
+    let g = fine - floor(fine);
+    var out = vec4<f32>(0.0);
+    for (var k = 0; k < 4; k++) {
+        let step = vec2<i32>(k & 1, k >> 1u);
+        let t = textureLoad(past_water, clamp(base + step, vec2<i32>(0), last), 0);
+        let part = mix(1.0 - f, f, vec2<f32>(step));
+        // Anteil jedes der vier feinen Texel in diesem: Spalten und Zeilen neben der Stelle.
+        let first = vec2<f32>(2 * (base + step) - corner);
+        let near = max(vec2<f32>(0.0), 1.0 - abs(first - g));
+        let far = max(vec2<f32>(0.0), 1.0 - abs(first + 1.0 - g));
+        out.x += dot(past_levels(t), vec4<f32>(near.x * near.y, far.x * near.y, near.x * far.y, far.x * far.y));
+        out += vec4<f32>(0.0, part.x * part.y * past_shape(t));
+    }
+    out.x = select(out.x, frame.grid.w, any(uv < vec2<f32>(0.0)) || any(uv > vec2<f32>(1.0)));
+    return out;
 }
 
 // `fine`: Spiegel eines Stands, `c`: Änderung hier, `later`: der Stand zeigt schon ihr Ziel.

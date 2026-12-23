@@ -1,12 +1,12 @@
-// Erzeuger von `past_water` (renderer/src/fields/past_water.rs): das Wasser des vorigen Stands
-// in halber Auflösung.
+// Erzeuger von `past_water` (renderer/src/fields/past_water.rs): das Wasser des vorigen Stands.
+// Ein Texel fasst vier der Wasserfelder: ihre Spiegel einzeln, das Übrige gemittelt. Gemittelte
+// Spiegel hätten im Tausch-Bild andere Ufer, wo zwei auf verschiedener Höhe aneinander grenzen.
 #import "common/frame.wgsl"
+#import "common/past_water.wgsl"
 
 @group(3) @binding(0) var level_old: texture_2d<f32>;
 @group(3) @binding(1) var channel_old: texture_2d<f32>;
-@group(3) @binding(2) var dst: texture_storage_2d<rgba32float, write>;
-
-const DRY_BELOW: f32 = -50.0;   // wie NO_WATER in common/channel.wgsl
+@group(3) @binding(2) var dst: texture_storage_2d<rgba32uint, write>;
 
 @compute @workgroup_size(8, 8)
 fn cs_past_water(@builtin(global_invocation_id) id: vec3<u32>) {
@@ -15,10 +15,6 @@ fn cs_past_water(@builtin(global_invocation_id) id: vec3<u32>) {
         return;
     }
     let uv = (vec2<f32>(id.xy) + 0.5) / vec2<f32>(size);
-    // Mittel nur über Texel mit Wasser: das Loch daneben zöge den Spiegel in die Tiefe.
-    let w = textureGather(0, level_old, samp_linear, uv);
-    let wet = step(vec4<f32>(DRY_BELOW), w);
-    let count = dot(wet, vec4<f32>(1.0));
-    let level = select(-100.0, dot(w, wet) / max(count, 1.0), count > 0.0);
-    textureStore(dst, id.xy, vec4<f32>(level, textureSampleLevel(channel_old, samp_linear, uv, 0.0).gba));
+    let levels = textureGather(0, level_old, samp_linear, uv).wzxy; // Texel zeilenweise
+    textureStore(dst, id.xy, pack_water(levels, textureSampleLevel(channel_old, samp_linear, uv, 0.0).gba));
 }

@@ -2,8 +2,9 @@
 //! Uhr `frame.settle` in sein eigenes, zugleich mit dem Gelände. Gelesen über
 //! `common/live.wgsl` (Gruppe 1, Bindung 14).
 //!
-//! Textur Rgba32Float, halbe Auflösung der Gerinnefelder: R Spiegel (Welt-Y, ohne Wasser −100) ·
-//! GBA wie in `channel`: Abstand zur Uferlinie, Seite, Riffel und Becken. Ohne Vorgänger 1×1.
+//! Textur Rgba32Uint, halbe Auflösung der Gerinnefelder. Ein Texel fasst die vier Spiegel darunter
+//! einzeln und GBA von `channel` gemittelt (Abstand zur Uferlinie, Seite, Riffel und Becken),
+//! gepackt nach `common/past_water.wgsl`. Ohne Vorgänger 1×1.
 
 use std::cell::RefCell;
 
@@ -12,7 +13,7 @@ use crate::frame::{self, FrameCtx, PassInit, storage_entry};
 use crate::memory::Tracked;
 
 const PASS: &str = "fields/past_water";
-const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba32Float;
+const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba32Uint;
 
 /// Wasserfelder des gezeigten Stands (`Carry`): `water_level`, `channel`.
 #[derive(Clone)]
