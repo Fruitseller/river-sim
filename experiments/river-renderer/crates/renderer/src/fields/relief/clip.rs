@@ -122,6 +122,15 @@ impl Window {
         )
     }
 
+    /// Die obersten `rows` Zeilen von `open` (liegt in `shade`) neu: Form und Schattierung. Die Form
+    /// läuft `BORDER` Zeilen vor, denn die Schattierung liest sie dort. Diese Zeilen gehören noch zum
+    /// Rest von `open`, bis dahin zeichnet sie die gröbere Stufe.
+    pub fn slice(&self, open: &Rect, rows: i32) -> (Rect, Rect) {
+        let upto = |z: i32| Rect::new(open.min, [open.max[0], z.min(open.max[1])]);
+        let end = open.min[1] + rows;
+        (self.with_rim(&upto(end + BORDER)), upto(end))
+    }
+
     /// Ein Schritt auf `target` zu. `parent`: gültige Schattierung der gröberen
     /// Stufe (die Verdeckung baut darauf auf). `cost` schätzt ein Rechteck, `budget` in
     /// derselben Einheit wird verbraucht und höchstens um einen schmalsten Streifen überzogen.
@@ -196,6 +205,26 @@ mod tests {
     use std::collections::HashMap;
 
     const N: i32 = 1024;
+
+    /// Scheibe für Scheibe überarbeitet, sieht jede Schattierung nur Formen, die den Strich kennen.
+    #[test]
+    fn reworked_slices_leave_no_seam() {
+        let w = Window { form: Rect::new([0, 0], [400, 400]), shade: Rect::new([8, 8], [392, 392]) };
+        for open in [Rect::new([60, 50], [300, 250]), Rect::new([8, 8], [392, 392]), Rect::new([8, 200], [90, 392])] {
+            let stale = w.with_rim(&open);
+            let (mut known, mut left) = (vec![false; 400 * 400], open);
+            let cells = |r: Rect| (r.min[1]..r.max[1]).flat_map(move |j| (r.min[0]..r.max[0]).map(move |i| [i, j]));
+            let at = |c: [i32; 2]| (c[1] * 400 + c[0]) as usize;
+            while !left.is_empty() {
+                let (form, shade) = w.slice(&left, 40);
+                cells(form).for_each(|c| known[at(c)] = true);
+                let read = shade.grown(BORDER).intersect(&stale);
+                assert!(cells(read).all(|c| known[at(c)]), "{shade:?} von {open:?} liest eine alte Form");
+                left.min[1] = shade.max[1];
+            }
+            assert!(cells(stale).all(|c| known[at(c)]), "{open:?} blieb unvollständig");
+        }
+    }
 
     /// Fährt Fenster über die Welt und prüft den Speicher Texel für Texel: jeder
     /// gültige Platz trägt den Weltpunkt, für den er gehalten wird, und jede

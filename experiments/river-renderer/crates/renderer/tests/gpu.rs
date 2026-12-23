@@ -683,6 +683,43 @@ fn rock_stands_on_raised_ground_at_once() {
     assert!(flank > 1000 && share[0] < 0.2 && share[1] > 0.4, "Fels an der Flanke vorher, nachher: {share:.2?}");
 }
 
+/// Ein Strich, den ein knappes Budget nur in Scheiben nacharbeitet, endet im selben Bild wie einer in
+/// einem Zug: An den Grenzen der Scheiben bleibt keine Naht.
+#[test]
+fn a_stroke_reworked_in_slices_leaves_no_seam() {
+    let sets = ["vegetation=0", "clouds=0", "relief_res=512"];
+    let picture = |budget: f32| {
+        let mut t = rig(&format!("scheiben-{budget}"), &sets)?;
+        let (mut camera, n) = (t.camera, 64usize);
+        let world = t.r.scene().manifest.world.clone();
+        let base = t.r.scene().buffer("heights").unwrap().f32s().unwrap();
+        let inner = |k: &usize| (20..44).contains(&(k % n)) && (20..44).contains(&(k / n));
+        let peak = (0..n * n).filter(inner).max_by(|a, b| base[*a].total_cmp(&base[*b])).unwrap();
+        let place = |k: usize| glam::Vec2::new((k % n) as f32, (k / n) as f32);
+        let hill = |k: usize| 1.0 - (place(k).distance(place(peak)) / 14.0).powi(2);
+        let raised: Vec<f32> =
+            (0..n * n).map(|k| base[k] + 9.0 * world.cell * hill(k).max(0.0) / world.height_scale).collect();
+        // Dicht über der Flanke: Dort zeichnen die Fenster um die Kamera, nicht die Weltstufe.
+        let flank = peak + 5 * n + 5;
+        let at = place(flank) * world.cell + glam::Vec2::from(world.grid_origin);
+        let at = Vec3::new(at.x, raised[flank] * world.height_scale, at.y);
+        let view = glam::camera::rh::view::look_at_mat4(at + Vec3::new(1.2, 1.5, 1.2), at, Vec3::Y);
+        camera.world_from_camera = view.inverse();
+        while t.frame(&camera).is_empty() || t.r.catching_up() {}
+        t.r.switches.set("relief_budget", budget).unwrap();
+        t.r.set_heights(&raised);
+        t.r.strike(&Stroke::between(n, &base, &raised).unwrap(), false);
+        let frames = 1 + (0..400).take_while(|_| t.frame(&camera).is_empty() || t.r.catching_up()).count();
+        let px = t.frame(&camera);
+        show(&format!("scheiben-{budget}.png"), &px);
+        Some((px, frames))
+    };
+    let (Some((whole, once)), Some((sliced, often))) = (picture(1000.0), picture(0.2)) else { return };
+    assert!(once < 4 && often > once + 4, "in einem Zug {once} Bilder, in Scheiben {often}");
+    let off = whole.iter().zip(&sliced).filter(|(a, b)| a.abs_diff(**b) > 1).count();
+    assert!(off == 0, "{off} Werte weichen ab");
+}
+
 /// Bäume und Wiese gehen im selben Bild mit dem Boden mit; unter Wasser steht nichts.
 #[test]
 fn plants_follow_the_lift() {
@@ -2417,6 +2454,41 @@ const WIND_PROBE: Probe = Probe {
     import: "common/wind.wgsl",
     body: "let w = wind_at(p.xy, p.z, p.w); data[id.x] = vec4<f32>(w.front, w.gust, w.shelter, w.mean);",
 };
+
+/// Übergang der Stände am Punkt: Fortschritt und sein Gefälle.
+const SETTLE_PROBE: Probe = Probe {
+    fields: WIND_PROBE.fields,
+    import: "common/lift.wgsl",
+    body: "data[id.x] = vec4<f32>(settle_at(p.xy).x, settle_slope(p.xy), 0.0);",
+};
+
+/// Am Saum eines Strichs, der in einen Übergang fällt, ist der Ort weiter als sein Nachbar. Die Normale
+/// kennt diese Neigung.
+#[test]
+fn the_rim_of_a_stroke_tilts_with_its_height() {
+    let Some(mut t) = rig("strichsaum", &[]) else { return };
+    let world = t.r.scene().manifest.world.clone();
+    let n = world.n;
+    let by = (0..n * n).map(|k| 0.03 * (k % n) as f32 * world.cell / world.height_scale).collect();
+    t.r.strike(&Stroke { min: [0, 0], max: [n, n], by }, false);
+    let camera = t.camera;
+    t.frame(&camera);
+    let rect: glam::Vec4 = renderer::fields::world_rect(&world).into();
+    let step = 0.05 * world.cell;
+    let points: Vec<_> =
+        (0..n * 20).map(|k| [rect.x + (k as f32 + 0.5) * step, rect.y + 0.4 * rect.w, 0.0, 0.0]).collect();
+    let settle = glam::Vec4::new(0.3, 0.3, 1.0, 0.0);
+    let uniforms = renderer::frame::FrameUniforms { field_rect: rect, settle, ..bytemuck::Zeroable::zeroed() };
+    let seen = run_points_in(&t, SETTLE_PROBE, &points, uniforms);
+    let (mut most, mut off) = (0.0f32, 0.0f32);
+    // Über dieselbe Strecke gemessen wie im Shader: eine Zelle nach beiden Seiten.
+    for k in 20..seen.len() - 20 {
+        let rise = (seen[k + 20][0] - seen[k - 20][0]) / (2.0 * world.cell);
+        most = most.max(rise);
+        off = off.max((rise - seen[k][1]).abs());
+    }
+    assert!(most * world.cell > 0.02 && off < 0.1 * most, "Neigung bis {most}, daneben um bis zu {off}");
+}
 
 /// Dasselbe für die Vorderkante: Front, Böe, `wind_edge`.
 const EDGE_PROBE: Probe = Probe {

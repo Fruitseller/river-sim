@@ -750,7 +750,7 @@ impl Relief {
         for (level, window) in windows.iter().enumerate() {
             let open = stale[level].intersect(&window.shade);
             let ms = |r: &Rect| r.area() as f32 * 1e-6 * MS_PER_MILLION[1];
-            let mut part = open;
+            let mut rows = open.size()[1];
             if level == 0 && !open.is_empty() {
                 // Ganz oder gar nicht: Es gibt nichts Gröberes, das eine Lücke deckte.
                 let saved = self.raised.saved.get() + *budget;
@@ -761,15 +761,15 @@ impl Relief {
                 }
             } else if ms(&open) > *budget {
                 // Von oben nach unten: Was bleibt, ist wieder ein Rechteck.
-                let rows = (*budget / ms(&open) * open.size()[1] as f32) as i32 / 8 * 8;
+                rows = (*budget / ms(&open) * rows as f32) as i32 / 8 * 8;
                 if rows < 32 {
                     break;
                 }
-                part.max[1] = part.min[1] + rows;
             }
+            let (form, part) = window.slice(&open, rows);
             if !part.is_empty() {
                 *budget -= ms(&part);
-                jobs.push((level, window.with_rim(&part), part));
+                jobs.push((level, form, part));
             }
             if part != open {
                 stale[level].min[1] = part.max[1];
