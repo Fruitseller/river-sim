@@ -19,12 +19,16 @@ pub const DURATION: f32 = 0.35;
 const ALONG: f32 = 0.30;
 /// Kürzere Strecken (Welt) brauchen entsprechend weniger.
 const FULL_LENGTH: f32 = 4.0;
+/// So weit (Welt) reicht das Bett an seinen Enden ins alte Wasser hinein.
+const OVER: f32 = 0.6;
 /// So viel später als der Stromstrich folgt die Uferlinie.
 const BANK: f32 = 0.12;
 /// So weit neben der Uferlinie (Zellen) reicht das Feld; dort beginnt das Land zuletzt.
 const REACH: f32 = 9.0;
 /// So weit neben ihr (Zellen) endet die Rinne, die ein neuer Zubringer durch stehendes Land zieht.
 const RILL: f32 = 1.5;
+/// So weit neben ihr (Zellen) endet die neue Rinne, wo sie an altes Wasser stößt.
+const CORE: f32 = 2.2;
 /// Von hier an (Zellen neben der Uferlinie) läuft es in den gewöhnlichen Gang aus.
 const FADE: f32 = 4.0;
 /// So weit (Zellen) neben dem alten Wasser liegt neues Bett; näher ist es ein wandernder Lauf,
@@ -38,7 +42,10 @@ const FINE: usize = 2;
 
 /// Ein altes Bett hält so lange (Anteil des Übergangs), bis sein Ersatz offen ist: Verlandete es
 /// zugleich, liefe der Fluss unterwegs nirgends.
-const CLOSES: f32 = 0.55;
+pub const CLOSES: f32 = 0.55;
+
+/// Kleinste Ankunft an jedem Ort, der seine eigene Uhr hat.
+const TOUCHED: f32 = 1e-3;
 
 /// Stützpunkt einer neuen Strecke.
 struct Fresh {
@@ -71,7 +78,8 @@ pub struct Opening {
     pub size: usize,
     /// Beginn und Dauer eines neuen Betts.
     pub beds: Vec<[u16; 2]>,
-    /// Versatz (Welt, xz) eines wandernden Laufs, Ankunft und Abzug seiner Ufer.
+    /// Versatz (Welt, xz) eines wandernden Laufs, Ankunft und Abzug seiner Ufer. Alles null heißt: Hier geht auch
+    /// kein Bett auf (`TOUCHED`), der Shader liest `beds` dann nicht.
     pub drift: Vec<[u16; 4]>,
 }
 
@@ -100,7 +108,8 @@ pub(super) fn field(input: &Input, before: &Wet, old: &Before, now: &[Vec<Statio
             let start = f.start + bank;
             let late = start + (1.0 - DURATION - start).max(0.0) * smoothstep(0.0, REACH, beside);
             t.start = t.start.min(late);
-            t.rill = t.rill.max(f.weight * (1.0 - smoothstep(-0.3 * f.half, RILL, d - f.half)));
+            t.rill =
+                t.rill.max(f.weight * (1.0 - smoothstep(-0.3 * f.half, if f.rill { RILL } else { CORE }, d - f.half)));
             if !f.rill {
                 t.opens = t.opens.max(f.weight * (1.0 - smoothstep(FADE, REACH, beside)));
                 t.bed = t.bed.max(f.weight * (1.0 - smoothstep(0.0, FADE, beside)));
@@ -163,7 +172,10 @@ pub(super) fn field(input: &Input, before: &Wet, old: &Before, now: &[Vec<Statio
         // Wo ein Bett aufgeht, rutscht nichts. In der Rinne bleibt der Versatz: An ihrem Saum stünde sonst
         // ein Grat im Hauptfluss.
         let slides = 1.0 - smoothstep(0.0, 0.15, (t.opens * beyond).max(shuts));
-        ([w * start, 1.0 - w * (1.0 - takes)].map(half_bits), [x * slides, z * slides, arrives, leaves].map(half_bits))
+        (
+            [w * start, 1.0 - w * (1.0 - takes)].map(half_bits),
+            [x * slides, z * slides, arrives.max(TOUCHED), leaves].map(half_bits),
+        )
     };
     let (beds, drift) = at.into_iter().enumerate().map(bits).unzip();
     Opening { size, beds, drift }
@@ -183,14 +195,19 @@ fn stretches(input: &Input, before: &Wet, drift: &[[f32; 5]], run: &[Station], m
         if far > APART[0] {
             let length = run[to - 1].s - run[from].s;
             let first = out.len();
-            for (s, _) in run[from..to].iter().zip(part) {
+            // Am alten Wasser liegt noch dessen Bank: Das neue Bett reicht darüber hinweg, sonst bliebe seine
+            // Mündung zu, bis der gewöhnliche Gang sie öffnet.
+            let near = |k: &usize| moves[*k].1 < 0.5;
+            let head = (0..from).rev().take_while(near).take_while(|&k| run[from].s - run[k].s < OVER).count();
+            let tail = (to..run.len()).take_while(near).take_while(|&k| run[k].s - run[to - 1].s < OVER).count();
+            for s in &run[from - head..to + tail] {
                 // Im Bogen liegt der Stromstrich am Prallhang (section.rs).
                 let side = 0.6 * s.bend * s.half[(s.bend >= 0.0) as usize];
                 let c = cells(s);
                 out.push(Fresh {
                     pos: [c[0] - side * s.tan[1] / input.cell, c[1] + side * s.tan[0] / input.cell],
                     half: (s.half[0].max(s.half[1]) / input.cell).max(0.5),
-                    start: ALONG * (s.s - run[from].s) / length.max(FULL_LENGTH),
+                    start: ALONG * (s.s - run[from].s).clamp(0.0, length) / length.max(FULL_LENGTH),
                     weight: smoothstep(APART[0], APART[1], far) * smoothstep(FLOW[0], FLOW[1], s.discharge),
                     rill: false,
                 });
@@ -352,7 +369,7 @@ mod tests {
             let step = |a: usize| (0..2).map(|c| (v[k][c] - v[a][c]).abs()).fold(0.0, f32::max);
             m.max(step(k + 1)).max(step(k + size))
         });
-        assert!(most < 0.16, "Sprung von {most} zwischen zwei Texeln");
+        assert!(most < 0.12, "Sprung von {most} zwischen zwei Texeln");
         assert!(v.iter().all(|[s, d]| *s >= 0.0 && s + d <= 1.0 + 1e-3));
     }
 
