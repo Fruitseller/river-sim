@@ -255,6 +255,8 @@ mod tests {
             };
             let passed = memory.step(20000.0 + 20.0 * state as f64, RES, target);
             memory.heights(passed, |k| 0.05 * f32::from((k + RES - state % RES) % RES < 8)).for_each(drop);
+            // Je Zeile liegt genau, was sie braucht: Der Vorrat vom Sammeln kostete rund 25 MiB.
+            assert!(memory.rows.iter().all(|r| r.capacity() == r.len()), "Vorrat in Stand {state}");
             bytes.push(memory.rows.iter().map(|r| r.capacity() * size_of::<Texel>()).sum::<usize>());
         }
         assert!(bytes[20] > bytes[0] && bytes[200] <= bytes[20], "{bytes:?}");

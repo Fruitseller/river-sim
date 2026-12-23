@@ -822,25 +822,28 @@ fn tree_shadows_follow_the_lift() {
     let camera = close_camera(&mut t);
     let scale = t.r.scene().manifest.world.height_scale;
     let base = t.r.scene().buffer("heights").unwrap().f32s().unwrap();
+    // Einmal läuft die Uhr des Bilds, einmal steht sie wie bei Standbildern. Der Wind ist aus.
     let mut clock = 0.0;
-    let mut raised = |by: f32, crowns: f32| {
+    let mut raised = |tick: f32, by: f32, crowns: f32| {
         t.r.switches.set("crown_shadow", crowns).unwrap();
         t.r.set_heights(&base.iter().map(|h| h + by / scale).collect::<Vec<_>>());
         let mut above = camera;
         above.world_from_camera.w_axis.y += by;
-        // Die Uhr läuft, der Wind ist aus.
-        clock += 1.0;
+        clock += tick;
         t.r.render(&t.gpu, &above, clock, 0.0, &t.off.view);
         let px = t.off.read(&t.gpu);
         renderer::gpu::check_errors().unwrap();
         px
     };
     let far = |a: &[u8], b: &[u8]| (0..a.len()).step_by(4).filter(|&k| a[k].abs_diff(b[k]) > 64).count();
-    let (flat, up, bare) = (raised(0.0, 1.0), raised(0.3, 1.0), raised(0.0, 0.0));
-    let (moved, shaded) = (far(&flat, &up), far(&flat, &bare));
-    println!("{moved} Punkte anders beschattet, {shaded} liegen im Baumschatten");
-    assert!(shaded > 2000, "nur {shaded} Punkte im Baumschatten");
-    assert!(moved * 20 < shaded, "{moved} von {shaded} Punkten im Baumschatten wechseln");
+    // Bei stehender Uhr so wenig, dass nicht schon die Kamera die Karte neu füllt.
+    for (tick, by) in [(1.0, 0.3), (0.0, 0.07)] {
+        let (flat, up, bare) = (raised(tick, 0.0, 1.0), raised(tick, by, 1.0), raised(tick, 0.0, 0.0));
+        let (moved, shaded) = (far(&flat, &up), far(&flat, &bare));
+        println!("{moved} Punkte anders beschattet, {shaded} liegen im Baumschatten");
+        assert!(shaded > 2000, "nur {shaded} Punkte im Baumschatten");
+        assert!(moved * 20 < shaded, "Takt {tick}: {moved} von {shaded} Punkten im Baumschatten wechseln");
+    }
 }
 
 /// Löst ein Stand den anderen ab, steht im ersten Bild jede bleibende Pflanze noch auf ihrem alten

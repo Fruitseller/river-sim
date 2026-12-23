@@ -185,7 +185,7 @@ const CROWN_SIGMA: f32 = 40.0;
 fn crown_left(xz: vec2<f32>) -> f32 {
     var v = lift_sim(xz).x;
     let left = then_left();
-    if (left > 0.0) {
+    if (left > 0.0 && frame.settle.z > 0.0) {
         // Der Übergang aus dem vorigen Stand ist kein Aushub.
         v += left * textureSampleLevel(then_step, samp_linear, sim_uv(xz), 0.0).r;
     }

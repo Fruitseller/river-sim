@@ -83,7 +83,9 @@ fn placed(q: Plant) -> Plant {
     let v = plant_lift(q);
     // Nur Strich und Sim räumen: Den Übergang selbst kennt der gesetzte Bestand schon.
     let sim = lift_sim(q.pos.xz);
-    let dug = without_glide(sim, heights_now, heights_then, q.pos.xz, 1.0 - frame.settle.x);
+    // Ohne V (auch mit `lift=0`) steckt in `sim` kein Übergang, den man abziehen könnte.
+    let left = select(0.0, 1.0 - frame.settle.x, frame.settle.z > 0.0);
+    let dug = without_glide(sim, heights_now, heights_then, q.pos.xz, left);
     p.scale *= standing(q, q.pos.y + v.x, sim, dug, water_level_at(q.pos.xz));
     p.pos.y += v.x;
     rise = v.x - v.y;

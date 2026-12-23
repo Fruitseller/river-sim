@@ -86,13 +86,13 @@ pub struct Info {
 pub fn fields(scene: &Scene) -> Result<AueFields, SceneError> {
     let input = Input::new(scene)?;
     let rivers = channel::flowing(scene, &input)?;
-    let past = Past::new(scene, &input, &rivers)?;
+    let past = Past::new(scene, &input, &rivers, true)?;
     Ok(fields_from(&input, &rivers, || rivers.clone(), past, &mut Memory::default()))
 }
 
 /// `rivers`: `channel::flowing` zu `input`, beides dasselbe wie für `past`. `shown`: was davon
-/// zu sehen ist, in derselben Reihenfolge, dahinter alles, was steht oder versiegt; erst
-/// abgefragt, wenn der Rest fertig ist.
+/// zu sehen ist, in derselben Reihenfolge, dahinter alles, was steht oder versiegt; gleich zu Beginn
+/// auf einem eigenen Faden abgefragt, `shown` darf dort also warten.
 pub(crate) fn fields_from(
     input: &Input,
     rivers: &[Vec<Station>],
@@ -102,7 +102,7 @@ pub(crate) fn fields_from(
 ) -> AueFields {
     let (n, res) = (input.n, RES_PER_CELL * input.n);
     let Past { year, width, smooth, slope, outline, ahead, nodes, arms, all_arms } = past;
-    let lobes::Ahead { origin, hole } = ahead;
+    let lobes::Ahead { origin, hole } = ahead.expect("mit `whole` angelegt");
     // Fluss, Altarme und Schnittkanten wissen nichts von den Wällen.
     let (banks, (level, far), bows, edges, dry, mut surface, base) = std::thread::scope(|scope| {
         let river = scope.spawn(|| {
@@ -219,15 +219,17 @@ pub(crate) struct Past {
     smooth: Vec<f32>,
     slope: Vec<[f32; 2]>,
     outline: lobes::Outline,
-    ahead: lobes::Ahead,
+    /// Nur mit `whole`.
+    ahead: Option<lobes::Ahead>,
     nodes: Vec<([f32; 2], f32)>,
     pub arms: Vec<Arm>,
     all_arms: Vec<(usize, f32)>,
 }
 
 impl Past {
-    /// `rivers`: nur Fließendes.
-    pub fn new(scene: &Scene, input: &Input, rivers: &[Vec<Station>]) -> Result<Past, SceneError> {
+    /// `rivers`: nur Fließendes. `whole`: `fields_from` kommt danach, seine längsten Rechnungen
+    /// beginnen schon hier auf eigenen Fäden. Wer nur die Altarme will, spart sie.
+    pub fn new(scene: &Scene, input: &Input, rivers: &[Vec<Station>], whole: bool) -> Result<Past, SceneError> {
         let n = input.n;
         let year = scene.manifest.world.year as f32;
         let smooth = form::smooth(input);
@@ -238,7 +240,7 @@ impl Past {
         let cut = rivers.iter().flatten().filter(|s| s.discharge >= CUT_MIN_Q);
         let cut = outside_water(input, n, [0.0], cut.map(|s| (s, 1.0)));
         let wet: Vec<bool> = cut.iter().map(|d| d[0] < 0.5).collect();
-        let (outline, ahead) = lobes::outline(n, input.cell, year, &age, &wet);
+        let (outline, ahead) = lobes::outline(n, input.cell, year, &age, &wet, whole);
         let covered = |k: usize| outline.age_at(RES_PER_CELL * RES_PER_CELL * n * (k / n) + RES_PER_CELL * (k % n));
         let depth_per_width = DEPTH_PER_WIDTH * scene.manifest.world.height_scale;
         let flowing = river_beds(input, rivers);
@@ -257,7 +259,7 @@ fn width_at(nodes: &[([f32; 2], f32)], width: f32, p: [f32; 2]) -> f32 {
 /// Die sichtbaren Altarme: DIE Auskunft, welcher Bogen Wasser führt (`Arm::fill`:
 /// offen unter 0,3, Sumpf bis 0,6).
 pub(crate) fn visible_arms(scene: &Scene, input: &Input, rivers: &[Vec<Station>]) -> Result<Vec<Arm>, SceneError> {
-    Ok(Past::new(scene, input, rivers)?.arms)
+    Ok(Past::new(scene, input, rivers, false)?.arms)
 }
 
 /// `sim_barAge`, −1 = keine Bank; ohne Sim-Felder überall −1.

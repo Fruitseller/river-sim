@@ -2,13 +2,14 @@
 // Kartensymbol. Ohne Bindungen. Bauplan: README § Vegetation.
 #import "common/lift.wgsl"
 #import "generated/flora.wgsl"
+#import "generated/rest.wgsl"
 
 // Eine Pflanze, ortsfest für die ganze Welt (32 Byte).
 struct Plant {
     pos: vec3<f32>,   // Fuß auf dem Gelände
     scale: f32,       // Welteinheiten je Mesh-Einheit
     bits: u32,        // 0–7 Mesh, 8–15 Drehung, 16–23 Breite ×(0,5…1,5), 24–31 Phase
-    rank: u32,        // 0–15 `plant_rank`, 16–31 `plant_foot`
+    rank: u32,        // 0–15 `plant_rank`, 16–31 `with_foot`
     tint: u32,        // rgb Faktor auf die Albedo (unorm, ×2), a Windschutz des Bestands
     extra: u32,       // 0–7, 8–15 Hangneigung x, z (snorm, ×2); 16–23 PLANT_*, 24–31 `settle_role`
 }
@@ -19,7 +20,6 @@ fn plant_rank(p: Plant) -> f32 {
 }
 
 const NO_FOOT: u32 = 0x80000000u;
-const FOOT_MOST: f32 = 4.0;
 
 fn pack_rank(rank: f32) -> u32 {
     return u32(round(clamp(rank, 0.0, 1.0) * 65535.0)) | NO_FOOT;
@@ -27,7 +27,7 @@ fn pack_rank(rank: f32) -> u32 {
 
 // Dazu, was der Fuß im vorigen Stand höher über der Sim-Höhe stand als in diesem (Welt-Y).
 fn with_foot(rank: u32, foot: f32) -> u32 {
-    return (rank & 0xffffu) | (pack2x16snorm(vec2<f32>(0.0, foot / FOOT_MOST)) & 0xffff0000u);
+    return (rank & 0xffffu) | (pack2x16snorm(vec2<f32>(0.0, foot / REST_MOST)) & 0xffff0000u);
 }
 
 fn has_foot(p: Plant) -> bool {
@@ -36,7 +36,7 @@ fn has_foot(p: Plant) -> bool {
 
 // Höhe ihres Fußes im vorigen Stand über dem in diesem, jeweils ohne die Sim-Höhe.
 fn foot_of(p: Plant) -> f32 {
-    return select(0.0, unpack2x16snorm(p.rank).y * FOOT_MOST, has_foot(p));
+    return select(0.0, unpack2x16snorm(p.rank).y * REST_MOST, has_foot(p));
 }
 
 // Verschiebung einer Pflanze wie `lift_at`. Sie steht auf der obersten Fläche samt Fels, und der

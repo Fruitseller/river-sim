@@ -176,7 +176,10 @@ impl TreeShadow {
         // Beim Ausgleiten wachsen und schrumpfen Bäume, dann reicht Neuzeichnen nicht.
         let still = ctx.uniforms.settle.x >= 1.0;
         let growing = |d: Drawn| {
-            (!d.grown && still) || ((!d.grown || d.lifted != ctx.lifted) && (ctx.time - d.picked).abs() >= GROW_STEP)
+            // Steht die Bilduhr (Standbilder, Prüfläufe), holt kein späteres Bild den Boden nach.
+            let waited = (ctx.time - d.picked).abs();
+            let sunk = d.lifted != ctx.lifted && (waited >= GROW_STEP || ctx.time == d.time);
+            sunk || (!d.grown && (still || waited >= GROW_STEP))
         };
         let changed = changed || self.drawn.get().is_some_and(growing);
         let swayed = on && due && ctx.switches.on("veg_wind");

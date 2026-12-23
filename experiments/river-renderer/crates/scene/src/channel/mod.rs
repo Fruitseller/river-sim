@@ -248,7 +248,7 @@ pub fn fields_with_floodplain(
             raster::Ground::new(input)
         });
         let (quality, rivers) = running(scene, input, params)?;
-        let past = Past::new(scene, input, &rivers)?;
+        let past = Past::new(scene, input, &rivers, true)?;
         let (year, born) = (scene.manifest.world.year, born(scene)?);
         let cut = scene.buffers.get("cut").filter(|b| b.len() == input.n * input.n).map(|b| b.f32s()).transpose()?;
         let (arms, mut water, mut shown) = (past.arms.clone(), input.clone(), rivers.clone());

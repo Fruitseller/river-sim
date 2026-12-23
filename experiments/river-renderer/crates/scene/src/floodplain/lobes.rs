@@ -139,8 +139,25 @@ pub struct Ahead {
     pub hole: JoinHandle<Vec<bool>>,
 }
 
-/// `wet`: Zellen im heutigen Gerinne.
-pub fn outline(n: usize, cell: f32, now: f32, age: &[f32], wet: &[bool]) -> (Outline, Ahead) {
+impl Ahead {
+    fn start(res: usize, texels: &[Texel]) -> Ahead {
+        let bank = |t: &Texel| t.lobe != NONE;
+        let seeds: Vec<_> = (0..res * res).filter(|&k| bank(&texels[k])).map(|k| (k, 0.0)).collect();
+        let origin = std::thread::spawn(move || {
+            crate::step_back();
+            march(res, &seeds, |_| 1.0, EXTEND).1
+        });
+        let inside: Vec<bool> = texels.iter().map(|t| bank(t) && t.cover >= 0.5).collect();
+        let hole = std::thread::spawn(move || {
+            crate::step_back();
+            small_gaps(TexelMap { n: res }, |k| inside[k], HOLE)
+        });
+        Ahead { origin, hole }
+    }
+}
+
+/// `wet`: Zellen im heutigen Gerinne. `whole`: `lobes` und `borders` kommen danach.
+pub fn outline(n: usize, cell: f32, now: f32, age: &[f32], wet: &[bool], whole: bool) -> (Outline, Option<Ahead>) {
     let (bank, area) = close(n, age, wet);
     let calm = calm_log_age(n, age, &bank, &area);
     let (label, own, count) = split(n, &calm);
@@ -153,17 +170,7 @@ pub fn outline(n: usize, cell: f32, now: f32, age: &[f32], wet: &[bool]) -> (Out
         .collect();
 
     let texels = assign(n, &label);
-    let (res, bank) = (RES_PER_CELL * n, |t: &Texel| t.lobe != NONE);
-    let seeds: Vec<_> = (0..res * res).filter(|&k| bank(&texels[k])).map(|k| (k, 0.0)).collect();
-    let origin = std::thread::spawn(move || {
-        crate::step_back();
-        march(res, &seeds, |_| 1.0, EXTEND).1
-    });
-    let inside: Vec<bool> = texels.iter().map(|t| bank(t) && t.cover >= 0.5).collect();
-    let hole = std::thread::spawn(move || {
-        crate::step_back();
-        small_gaps(TexelMap { n: res }, |k| inside[k], HOLE)
-    });
+    let ahead = whole.then(|| Ahead::start(RES_PER_CELL * n, &texels));
     let mut range = vec![[f32::MAX, f32::MIN]; count];
     let mut middle = vec![[0.0f32; 3]; count];
     for k in (0..n * n).filter(|&k| !value[k].is_nan()) {
@@ -177,7 +184,7 @@ pub fn outline(n: usize, cell: f32, now: f32, age: &[f32], wet: &[bool]) -> (Out
     let used = (0..n * n).filter(|&k| age[k] >= 0.0 && label[k] != NONE).count();
     let dropped = age.iter().filter(|a| **a >= 0.0).count() - used;
     let closed = (0..n * n).filter(|&k| age[k] < 0.0 && label[k] != NONE).count();
-    (Outline { n, cell, now, texels, plane, value, range, middle, dropped, closed }, Ahead { origin, hole })
+    (Outline { n, cell, now, texels, plane, value, range, middle, dropped, closed }, ahead)
 }
 
 impl Outline {
