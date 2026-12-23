@@ -34,16 +34,20 @@ fn has_foot(p: Plant) -> bool {
     return (p.rank & 0xffff0000u) != NO_FOOT;
 }
 
+// Höhe ihres Fußes im vorigen Stand über dem in diesem, jeweils ohne die Sim-Höhe.
+fn foot_of(p: Plant) -> f32 {
+    return select(0.0, unpack2x16snorm(p.rank).y * FOOT_MOST, has_foot(p));
+}
+
 // Verschiebung einer Pflanze wie `lift_at`. Sie steht auf der obersten Fläche samt Fels, und der
 // hat in jedem Stand eine andere Form, feiner als der Rest in `lift_at`: Wer einen Vorgänger hat,
 // bringt seinen eigenen mit (match.wgsl).
 fn plant_lift(p: Plant) -> vec4<f32> {
     var v = lift_at(p.pos.xz);
     if (gliding() && has_foot(p)) {
-        let foot = unpack2x16snorm(p.rank).y * FOOT_MOST;
         let rest = textureSampleLevel(rest_field, samp_linear, sim_uv(p.pos.xz), 0.0).x;
         let left = 1.0 - settle_at(p.pos.xz).xy;
-        v = vec4<f32>(v.xy + left * (foot - rest), v.zw);
+        v = vec4<f32>(v.xy + left * (foot_of(p) - rest), v.zw);
     }
     return v;
 }
@@ -101,6 +105,12 @@ fn dug_scale(foot: f32, v: vec4<f32>, level: f32) -> f32 {
     return wall * select(1.0, smoothstep(0.0, 0.05, foot - max(level, frame.grid.w)), v.x < -0.03);
 }
 
+// `dug_scale` einer Pflanze, `sim` das ganze V, `dug` das ohne Übergang. Wiese und Neue kennen den
+// alten Fels nicht: Vor einer werdenden Wand hingen sie in der Luft.
+fn standing(p: Plant, foot: f32, sim: vec4<f32>, dug: vec4<f32>, level: f32) -> f32 {
+    return dug_scale(foot, vec4<f32>(dug.xy, select(sim.zw, dug.zw, has_foot(p))), level);
+}
+
 fn sim_step(now: texture_2d<f32>, then: texture_2d<f32>, xz: vec2<f32>) -> f32 {
     let uv = sim_uv(xz);
     return (textureSampleLevel(now, samp_linear, uv, 0.0).r - textureSampleLevel(then, samp_linear, uv, 0.0).r) * frame.world.x;
@@ -108,6 +118,9 @@ fn sim_step(now: texture_2d<f32>, then: texture_2d<f32>, xz: vec2<f32>) -> f32 {
 
 // V ohne den Anteil, der nur vom vorigen Stand in diesen führt: Er ist kein Strich, der Bestand
 // beider Stände kennt ihn. `now` und `then` ihre Sim-Höhen, `left` 1 im Tausch-Bild … 0.
+// Das setzt voraus, dass V mit derselben Uhr gleitet wie `left`. Im Spiel gleitet V nach Jahren, die
+// Uhr nach einem Strich in der Pause aber weich (`Clock::settle`): Dann können unterwegs bis zu rund
+// 10 % des Schritts als Strich zählen. Dasselbe gilt für `crown_left` (common/light.wgsl).
 fn without_glide(v: vec4<f32>, now: texture_2d<f32>, then: texture_2d<f32>, xz: vec2<f32>, left: f32) -> vec4<f32> {
     if (left <= 0.0) {
         return v;

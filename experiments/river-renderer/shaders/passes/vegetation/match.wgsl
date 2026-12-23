@@ -50,8 +50,8 @@ fn find(xz: vec2<f32>) -> u32 {
     return ~0u;
 }
 
-// So groß stand die alte Pflanze zuletzt da: Was ein Strich schon geräumt hat, taucht beim
-// Tausch nicht wieder auf.
+// So groß stand die alte Pflanze zuletzt da, wie `placed` (cull.wgsl): Was ein Strich schon geräumt
+// hat, taucht beim Tausch nicht wieder auf.
 fn shown_scale(p: Plant) -> f32 {
     if (!sw_on(SW_LIFT)) {
         return p.scale;
@@ -60,8 +60,8 @@ fn shown_scale(p: Plant) -> f32 {
     // Der alte Stand kann selbst noch gleiten; beim Tausch ist er damit fertig.
     let lift = textureSampleLevel(lift_then, samp_linear, uv, 0.0);
     let dug = without_glide(lift, heights_then, heights_before, p.pos.xz, memory.left);
-    return p.scale * dug_scale(p.pos.y + dug.x, dug,
-        textureSampleLevel(level_then, samp_linear, uv, 0.0).r);
+    let foot = p.pos.y + lift.x + memory.left * foot_of(p);
+    return p.scale * standing(p, foot, lift, dug, textureSampleLevel(level_then, samp_linear, uv, 0.0).r);
 }
 
 // Fuß `old` im vorigen Stand gegen `now` in diesem, jeweils über der Sim-Höhe.

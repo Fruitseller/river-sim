@@ -83,12 +83,8 @@ fn placed(q: Plant) -> Plant {
     let v = plant_lift(q);
     // Nur Strich und Sim räumen: Den Übergang selbst kennt der gesetzte Bestand schon.
     let sim = lift_sim(q.pos.xz);
-    var dug = without_glide(sim, heights_now, heights_then, q.pos.xz, 1.0 - frame.settle.x);
-    if (!has_foot(q)) {
-        // Wiese und Neue kennen den alten Fels nicht: Vor einer werdenden Wand hingen sie in der Luft.
-        dug = vec4<f32>(dug.xy, sim.zw);
-    }
-    p.scale *= dug_scale(q.pos.y + v.x, dug, water_level_at(q.pos.xz));
+    let dug = without_glide(sim, heights_now, heights_then, q.pos.xz, 1.0 - frame.settle.x);
+    p.scale *= standing(q, q.pos.y + v.x, sim, dug, water_level_at(q.pos.xz));
     p.pos.y += v.x;
     rise = v.x - v.y;
     if ((q.extra & (PLANT_CLUMP | PLANT_GROUND)) != 0u) {
