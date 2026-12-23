@@ -941,7 +941,8 @@ fn fs_main(in: FullscreenOut) -> Out {
     }
     // Was im leerlaufenden Bett steht, hat keinen Zufluss mehr: es wird langsam und schäumt nicht.
     // Ein verlassener Arm steht erst still und dunkel da, dann sinkt er.
-    let quiet = leaving_at(e.xz) * smoothstep(0.0, 0.3, settled);
+    // Im Meer nicht: Bis dorthin reicht das Feld eines Laufs über seine Mündung hinaus.
+    let quiet = leaving_at(e.xz) * smoothstep(0.0, 0.3, settled) * (1.0 - near_sea);
     let fed = mix(0.1, 1.0, arrival.fine) * (1.0 - quiet);
     se.v *= mix(0.3, 1.0, arrival.fine) * (1.0 - 0.95 * quiet);
     se.on *= 1.0 - quiet;
