@@ -10,10 +10,12 @@
 use super::station::Station;
 use super::{Input, smoothstep};
 
-/// Weiter (Welt) gilt ein Lauf nicht mehr als derselbe.
+/// Weiter (Welt) gilt ein Lauf nicht mehr als derselbe, ein schmaler schon nach so vielen Breiten: Ein
+/// Bach, der zwanzig Breiten daneben liegt, hat ein neues Bett, er ist nicht dorthin gewandert.
 const FAR: f32 = 2.5;
-/// Kleinere Läufe (Zellen Einzugsgebiet) wandern nicht sichtbar.
-const FLOW: f32 = 300.0;
+const WIDTHS: f32 = 6.0;
+/// Kleinere Läufe (Zellen Einzugsgebiet) zeichnet niemand (`Params::min_discharge`).
+const FLOW: f32 = 160.0;
 /// Weniger Versatz (Welt) sieht niemand.
 const LEAST: f32 = 0.02;
 /// Über so viele Stützpunkte je Seite ist der Versatz gemittelt, und so läuft er an einem Ende aus.
@@ -27,6 +29,9 @@ const BESIDE: f32 = 1.0;
 const SLACK: f32 = 2.6;
 /// Abzug vor dem Übergang.
 const GONE: f32 = -0.5;
+/// Jeder Ort folgt dem nächsten Lauf: So weit (Welt) neben dem Ufer zählt einer nur noch ein Achtel.
+/// Zählten alle gleich, zöge ein breiter wandernder Fluss den stehenden Bach nebenan aus seinem Bett.
+const NEAREST: f32 = 0.1;
 /// Ankunft, die nie kommt.
 const NEVER: f32 = 3.0;
 
@@ -63,6 +68,7 @@ impl Before {
     /// Nächster alter Stützpunkt derselben Richtung und ähnlicher Breite.
     fn find(&self, s: &Station) -> Option<&Station> {
         let [i, j] = self.bin(s.pos);
+        let far = FAR.min(WIDTHS * wide(s));
         let mut best: Option<(f32, &Station)> = None;
         for j in (j - 1).max(0)..=(j + 1).min(self.side - 1) {
             for i in (i - 1).max(0)..=(i + 1).min(self.side - 1) {
@@ -70,7 +76,7 @@ impl Before {
                     let d = (o.pos[0] - s.pos[0]).hypot(o.pos[1] - s.pos[1]);
                     let along = o.tan[0] * s.tan[0] + o.tan[1] * s.tan[1];
                     let like = (wide(o) / wide(s)).clamp(0.01, 100.0);
-                    if d < FAR.min(best.map_or(FAR, |b| b.0)) && along > 0.5 && (0.4..2.5).contains(&like) {
+                    if d < best.map_or(far, |b| b.0) && along > 0.5 && (0.4..2.5).contains(&like) {
                         best = Some((d, o));
                     }
                 }
@@ -102,15 +108,18 @@ pub(super) fn moves(before: &Before, now: &[Vec<Station>]) -> Vec<Vec<Move>> {
             for piece in was.chunk_by(|a, b| joined(*a, *b)) {
                 let to = from + piece.len();
                 let raw: Vec<[f32; 2]> = piece.iter().flatten().copied().collect();
-                if raw.len() > 2 * SMOOTH {
-                    for i in 0..raw.len() {
-                        let part = &raw[i.saturating_sub(SMOOTH)..(i + SMOOTH + 1).min(raw.len())];
-                        let mean = [0, 1].map(|c| part.iter().map(|d| d[c]).sum::<f32>() / part.len() as f32);
-                        let end = |open: bool, k: usize| {
-                            if open { smoothstep(0.0, 2.0 * SMOOTH as f32, k as f32) } else { 1.0 }
-                        };
-                        out[from + i] = (mean, end(from > 0, i) * end(to < run.len(), raw.len() - 1 - i));
-                    }
+                // Ein Stück, das rückt, blendet an seinen Enden aus, und kurz sagt es zu wenig. Eins, das
+                // steht, hält sein Bett bis zuletzt, auch das letzte Stück vor der Mündung.
+                for i in 0..raw.len() {
+                    let part = &raw[i.saturating_sub(SMOOTH)..(i + SMOOTH + 1).min(raw.len())];
+                    let mean = [0, 1].map(|c| part.iter().map(|d| d[c]).sum::<f32>() / part.len() as f32);
+                    let end = |open: bool, k: usize| {
+                        if open { smoothstep(0.0, 2.0 * SMOOTH as f32, k as f32) } else { 1.0 }
+                    };
+                    let long = f32::from(raw.len() > 2 * SMOOTH);
+                    let moves = long * end(from > 0, i) * end(to < run.len(), raw.len() - 1 - i);
+                    let stands = 1.0 - smoothstep(0.05, 0.2, mean[0].hypot(mean[1]));
+                    out[from + i] = (mean, moves.max(stands));
                 }
                 from = to;
             }
@@ -175,8 +184,9 @@ pub(super) fn field(input: &Input, now: &[Vec<Station>], moves: &[Vec<Move>]) ->
                 for j in range(c[1]) {
                     for i in range(c[0]) {
                         let at = [i as f32 - c[0], j as f32 - c[1]].map(|v| v * cell);
-                        let hull = m.1 * (1.0 - smoothstep(0.05 * reach, reach, at[0].hypot(at[1]) - half));
-                        let w = hull * hull;
+                        let beside = (at[0].hypot(at[1]) - half).max(0.0);
+                        let hull = m.1 * (1.0 - smoothstep(0.05 * reach, reach, beside));
+                        let w = hull * hull * (NEAREST / (NEAREST + beside)).powi(3);
                         // Wie weit der Ort vor der Mitte des alten Laufs liegt.
                         let ahead = (at[0] * m.0[0] + at[1] * m.0[1]) / long + (1.0 - back) * d;
                         let arrives = ((ahead - half) / long).clamp(0.0, NEVER);
@@ -318,6 +328,51 @@ mod tests {
             let d = field[z * 128 + 62][1] - field[(z - 1) * 128 + 62][1];
             assert!(d.abs() < 0.9 * 0.16, "Zeile {z}: {d}");
         }
+    }
+
+    #[test]
+    fn a_creek_stays_in_its_bed_while_the_river_beside_it_wanders() {
+        let creek = |z: f32| -> Vec<Station> {
+            let thin = |s: Station| Station { pos: [s.pos[0], z], half: [0.08; 2], discharge: 400.0, ..s };
+            run(0.0).into_iter().map(thin).collect()
+        };
+        let input = input();
+        // Hinter dem Fluss, der von z = 10 nach z = 11,5 rückt, und vor ihm. Weniger als seine eigene
+        // Breite (0,16) darf der Bach mitgehen.
+        for z in [8.9, 12.7] {
+            let old = [run(0.0), creek(z)];
+            let now = [run(1.5), creek(z)];
+            let before = Before::new(&input, old.iter().map(|r| &r[..]));
+            let field = field(&input, &now, &moves(&before, &now));
+            let at = |z: f32| sample(&field, 128, 10.0 / 0.16, z / 0.16)[1];
+            assert!(at(z).abs() < 0.16, "Bach bei z = {z} rückt um {}", at(z));
+            assert!((at(10.75) - 1.5).abs() < 0.2, "der Fluss rückt um {}", at(10.75));
+            // Auch an der Mündung, hinter der nichts mehr fließt.
+            let mouth = |mut s: Vec<Station>| {
+                s[110..].iter_mut().for_each(|s| s.speed = 0.0);
+                s
+            };
+            let (old, now) = ([run(0.0), mouth(creek(z))], [run(1.5), mouth(creek(z))]);
+            let before = Before::new(&input, old.iter().map(|r| &r[..]));
+            let field = super::field(&input, &now, &moves(&before, &now));
+            let end = sample(&field, 128, 10.6 / 0.16, z / 0.16)[1];
+            assert!(end.abs() < 0.16, "die Mündung bei z = {z} rückt um {end}");
+        }
+    }
+
+    /// Ein Bach, der viele Breiten daneben wieder auftaucht, ist nicht gewandert: Sonst striche er quer
+    /// über alles, was dazwischen fließt.
+    #[test]
+    fn a_creek_that_jumps_does_not_wander() {
+        let thin = |off: f32| -> Vec<Station> {
+            run(off).into_iter().map(|s| Station { half: [0.08; 2], discharge: 400.0, ..s }).collect()
+        };
+        let at = |off: f32| {
+            let field = drift(&thin(0.0), &thin(off));
+            sample(&field, 128, 10.0 / 0.16, (10.0 + 0.5 * off) / 0.16)[1]
+        };
+        assert!((at(0.6) - 0.6).abs() < 0.15, "nah wandert er: {}", at(0.6));
+        assert!(at(1.8).abs() < 0.1, "so weit nicht: {}", at(1.8));
     }
 
     #[test]
