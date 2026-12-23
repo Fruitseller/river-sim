@@ -98,7 +98,7 @@ fn may_flood(own: f32, level: f32) -> bool {
 // deshalb in den Hang hinein, das Ufer schneidet das Gelände.
 fn at_sea_level(front: Front, ground: f32, flood: f32, coastal: bool, lowered: bool) -> Front {
     var f = front;
-    if (coastal && ground < frame.grid.w + select(0.0, 0.5, lowered)) {
+    if (coastal && ground < frame.grid.w + select(0.0, 1.0, lowered)) {
         f.level = max(f.level, frame.grid.w);
         f.top = max(f.top, f.level); // sonst hält der Wasserpass den Grund für Land abseits des Wassers
         f.flood = flood;
