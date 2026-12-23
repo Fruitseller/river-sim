@@ -174,12 +174,14 @@ impl World {
                 return None;
             }
             let now = Instant::now();
-            if running {
+            // Ein Zeitsprung ruht im Strich, der Zeitraffer springt dafür nicht ein.
+            let lapsing = running && jump.is_none();
+            if lapsing {
                 pending += rate * (now - last).as_secs_f64();
             }
             last = now;
             let leap = jump.filter(|_| !stroke);
-            let due = running && (now - tick).as_secs_f64() >= TICK;
+            let due = lapsing && (now - tick).as_secs_f64() >= TICK;
             // Hiebe gehen für sich hinaus, nie in einem Schritt oder einem vollen Paket.
             let refreshed = (now - refresh).as_secs_f64() >= STROKE_REFRESH;
             if touched && (leap.is_some() || due || wanted || refreshed) {
@@ -477,6 +479,25 @@ mod tests {
         }
         let years: Vec<f64> = seen.iter().map(|s| s.1 - seen[0].1 + 2000.0).collect();
         assert_eq!(years, [2000.0, 4000.0, 5000.0]);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// Wie die Simulation: Im Strich ruht der Sprung, und der Zeitraffer läuft nicht für ihn weiter.
+    #[test]
+    fn a_jump_waits_for_the_end_of_a_stroke() {
+        let (mut m, dir) = mock("sprungstrich");
+        let Packet::Full { stamp: start, .. } = next(&mut m) else { panic!("erst der volle Stand") };
+        for command in [Command::StrokeBegin, Command::Jump(2000.0), Command::Rate(60.0)] {
+            m.send(command);
+        }
+        std::thread::sleep(Duration::from_secs_f64(3.0 * TICK));
+        assert!(m.try_recv().is_none(), "Zeit im Strich");
+        m.send(Command::StrokeEnd);
+        for years in [0.0, 2000.0] {
+            let Packet::Fast { stamp, trigger: Trigger::Settled, .. } = next(&mut m) else { panic!("Strich, Sprung") };
+            assert_eq!(stamp.year, start.year + years);
+        }
+        let Packet::Fast { trigger: Trigger::Timelapse, .. } = next(&mut m) else { panic!("Takt") };
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

@@ -202,7 +202,7 @@ fn time(ctx: &Context, hud: &Hud, out: &mut Vec<Request>) {
         text(&p, rect.min + vec2(-1.0, 14.0), Align2::LEFT_TOP, years(hud.year), bold(27.0), TEXT);
 
         let knob = Rect::from_min_size(rect.right_top() + vec2(-46.0, 0.0), vec2(46.0, 46.0));
-        let r = press(ui, knob, "lauf", hud.change.is_none());
+        let r = press(ui, knob, "lauf", open(hud));
         let fill = if hud.running { CHOSEN } else { ACCENT };
         p.circle_filled(knob.center(), 22.0, if r.hovered() { fill.gamma_multiply(0.85) } else { fill });
         let (icon, color) =
@@ -362,7 +362,12 @@ fn menu(
 
 /// Lässt sich die Welt gerade speichern, tauschen, überspringen?
 fn free(hud: &Hud) -> bool {
-    hud.jump.is_none() && hud.change.is_none() && !hud.gone
+    hud.jump.is_none() && open(hud)
+}
+
+/// Nimmt die Welt etwas an (`Tasks::closed`)?
+fn open(hud: &Hud) -> bool {
+    hud.change.is_none() && !hud.gone
 }
 
 fn jump_menu(ctx: &Context, hud: &Hud, state: &mut State, out: &mut Vec<Request>) {
@@ -535,7 +540,7 @@ fn leave(ctx: &Context, hud: &Hud, state: &mut State, out: &mut Vec<Request>) {
         for (k, (name, width, main)) in buttons.into_iter().enumerate() {
             let place = Rect::from_min_max(pos2(x - width, rect.bottom() - 32.0), pos2(x, rect.bottom()));
             x -= width + GAP;
-            let free = !main || (hud.change.is_none() && !hud.gone);
+            let free = !main || open(hud);
             let r = press(ui, place, name, free);
             let (fill, ink) = match (main, free) {
                 (true, true) => (ACCENT, Color32::from_rgb(14, 22, 30)),

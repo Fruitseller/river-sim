@@ -221,6 +221,11 @@ fn time_controls_ask_for_what_they_show() {
     assert_eq!(b.click("lauf"), act(Action::Run(true)));
     b.hud.running = true;
     assert_eq!(b.click("lauf"), act(Action::Run(false)));
+    for (change, gone) in [(Some("Spielstand lädt"), false), (None, true)] {
+        (b.hud.change, b.hud.gone) = (change, gone);
+        assert_eq!(b.click("lauf"), []);
+    }
+    (b.hud.change, b.hud.gone) = (None, false);
     for (k, speed) in ["tempo 10", "tempo 30", "tempo 60"].into_iter().enumerate() {
         assert_eq!(b.click(speed), act(Action::Speed(k)));
     }

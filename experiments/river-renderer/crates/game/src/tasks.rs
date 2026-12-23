@@ -68,15 +68,19 @@ impl Tasks {
         self.jump.is_none() && self.change.is_none()
     }
 
-    /// Weshalb die Welt gerade nicht getauscht, gespeichert oder übersprungen werden kann.
+    /// Weshalb die Welt gerade nichts annimmt, weder Hiebe noch Start oder Halt der Zeit.
+    pub fn closed(&self) -> Option<&'static str> {
+        match self.change {
+            _ if self.gone => Some("Die Simulation ist ausgefallen, das geht nicht mehr"),
+            Some(Change::Island(_)) => Some("Die neue Insel entsteht noch"),
+            Some(Change::Load { .. }) => Some("Der Spielstand lädt noch"),
+            None => None,
+        }
+    }
+
+    /// Weshalb sie gerade nicht getauscht, gespeichert oder übersprungen werden kann.
     pub fn obstacle(&self) -> Option<&'static str> {
-        Some(match (self.gone, self.jump, self.change) {
-            (true, ..) => "Die Simulation ist ausgefallen, das geht nicht mehr",
-            (_, Some(_), _) => "Der Zeitsprung läuft noch",
-            (.., Some(Change::Island(_))) => "Die neue Insel entsteht noch",
-            (.., Some(Change::Load { .. })) => "Der Spielstand lädt noch",
-            _ => return None,
-        })
+        self.closed().or(self.jump.map(|_| "Der Zeitsprung läuft noch"))
     }
 
     pub fn begin_jump(&mut self, from: f64, years: f64) {
@@ -234,7 +238,21 @@ mod tests {
         t.leave();
         assert_eq!(t.exit(), Exit::Save);
         t.lost(Failed::Thread);
-        assert!(t.obstacle().is_some());
+        assert!(t.obstacle().is_some() && t.closed().is_some());
         assert_eq!((t.exit(), t.exit()), (Exit::Stay, Exit::Stay));
+    }
+
+    /// Neben einem Zeitsprung lässt sich malen und der Zeitraffer schalten, neben einem Tausch nicht.
+    #[test]
+    fn a_world_in_exchange_takes_nothing() {
+        let mut t = Tasks::default();
+        t.begin_jump(0.0, 1000.0);
+        assert!(t.obstacle().is_some() && t.closed().is_none());
+        for change in [Change::Island(3), Change::Load { running: true }] {
+            t.begin_change(change);
+            assert!(t.closed().is_some() && t.obstacle() == t.closed(), "{change:?}");
+            t.end_change();
+            assert_eq!((t.closed(), t.obstacle()), (None, None));
+        }
     }
 }

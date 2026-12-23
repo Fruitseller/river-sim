@@ -415,7 +415,11 @@ impl Game {
             Action::Tool(k) => (self.tool, self.moved) = (k.min(TOOLS.len() - 1), Instant::now()),
             Action::Radius(r) => self.set_radius(r),
             Action::Strength(s) => self.strength = s.clamp(*STRENGTH.start(), *STRENGTH.end()),
-            Action::Run(on) => self.set_running(on),
+            // Ob eine andere Welt läuft, steht mit ihr fest: Laden hält an.
+            Action::Run(on) => match self.tasks.closed() {
+                Some(what) => self.tell(what, false),
+                None => self.set_running(on),
+            },
             Action::Speed(k) => {
                 self.speed = k.min(SPEEDS.len() - 1);
                 self.feed();
@@ -636,7 +640,7 @@ impl Game {
     }
 
     pub fn toggle_running(&mut self) {
-        self.set_running(!self.running);
+        self.act(Action::Run(!self.running));
     }
 
     pub fn change_speed(&mut self, by: isize) {
@@ -684,7 +688,7 @@ impl Game {
 
     pub fn begin_stroke(&mut self) {
         // Hiebe auf eine Welt, die gerade getauscht wird, verfallen.
-        if self.shown.is_some() && self.tasks.change().is_none() && self.stroke.is_none() {
+        if self.shown.is_some() && self.tasks.closed().is_none() && self.stroke.is_none() {
             self.stroke = Some(tools::Stroke::new());
             self.waiting.get_or_insert(Pending { begun: Instant::now(), ended: None, height: false, state: None });
             self.source.send(Command::StrokeBegin);
@@ -728,7 +732,7 @@ impl Game {
     /// Zeigt das Bild den Pinsel? Im Zeitraffer nur, solange jemand zielt oder malt.
     fn aiming(&self) -> bool {
         let still = !self.running && self.tasks.jump().is_none();
-        self.tasks.change().is_none() && (self.stroke.is_some() || still || self.moved.elapsed() < AIMING)
+        self.tasks.closed().is_none() && (self.stroke.is_some() || still || self.moved.elapsed() < AIMING)
     }
 
     /// Hält ein Strich den nächsten Weltstand zurück? In der Pause ja, dort hat ihn der Strich
@@ -947,14 +951,14 @@ impl Game {
                     if let Some(on) = self.tasks.lost(what) {
                         self.set_running(on);
                     }
+                    let mut over = what == Failed::Thread;
                     if what == Failed::Full {
                         // Wie ein gescheiterter Bau: Der nächste wird gleich bestellt.
                         self.requested = false;
-                        self.failed_builds += 1;
-                        self.faults += 1;
+                        over = self.missed();
                     }
                     // Kommt nie wieder ein Stand, bleibt das im Bild stehen.
-                    if what == Failed::Thread || self.failed_builds > MAX_FAILED {
+                    if over {
                         self.fail(e);
                     } else {
                         self.tell(e, true);
@@ -976,16 +980,15 @@ impl Game {
                         self.worker.retire(old.renderer);
                     }
                 }
-                // Der gezeigte Stand trägt die Welt weiter, der nächste wird gleich bestellt.
-                Err(e) if self.shown.is_some() && self.worker.alive() && self.failed_builds < MAX_FAILED => {
-                    self.failed_builds += 1;
-                    self.faults += 1;
-                    eprintln!("Fehler: {e:#}");
-                    self.tell(format!("{e:#}"), true);
-                }
                 Err(e) => {
-                    self.fail(format!("{e:#}"));
-                    return;
+                    let e = format!("{e:#}");
+                    if self.missed() || self.shown.is_none() || !self.worker.alive() {
+                        self.fail(e);
+                        return;
+                    }
+                    // Der gezeigte Stand trägt die Welt weiter, der nächste wird gleich bestellt.
+                    eprintln!("Fehler: {e}");
+                    self.tell(e, true);
                 }
             }
         }
@@ -1161,6 +1164,13 @@ impl Game {
     }
 
     /// Meldung zeigen; der alte Stand bleibt stehen, neue werden nicht mehr angefordert.
+    /// Wieder kein neuer Stand. `true`: zu oft in Folge, das Spiel gibt auf.
+    fn missed(&mut self) -> bool {
+        self.failed_builds += 1;
+        self.faults += 1;
+        self.failed_builds > MAX_FAILED
+    }
+
     fn fail(&mut self, e: String) {
         eprintln!("Fehler: {e}");
         self.journal.write(&format!("FEHLER {e}"));
