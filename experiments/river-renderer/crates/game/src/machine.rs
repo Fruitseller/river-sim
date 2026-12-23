@@ -1,5 +1,5 @@
 //! Was der Rechner nebenher tut, für das Hänger-Protokoll: CPU-Last aller Kerne und Anteil des
-//! Spiels, Netz oder Akku, Energiemodus. Ohne eigenen Faden; außerhalb von macOS leer.
+//! Spiels, Netz oder Akku, Energiemodus. Außerhalb von macOS leer.
 
 use std::time::{Duration, Instant};
 
@@ -10,6 +10,8 @@ pub struct Load {
     pub total: f64,
     pub own: f64,
     pub span: Duration,
+    /// So lange vor der Frage endete `span`.
+    pub age: Duration,
 }
 
 impl Load {
@@ -18,12 +20,19 @@ impl Load {
         let [busy, idle] = [0, 1].map(|k| b.host[k].wrapping_sub(a.host[k]) as f64);
         let span = b.at - a.at;
         let own = (b.own.saturating_sub(a.own)).as_secs_f64() / (span.as_secs_f64() * cores as f64);
-        (busy + idle > 0.0 && own.is_finite()).then(|| Load { total: busy / (busy + idle), own, span })
+        (busy + idle > 0.0 && own.is_finite()).then(|| Load {
+            total: busy / (busy + idle),
+            own,
+            span,
+            age: Duration::ZERO,
+        })
     }
 
     pub fn describe(&self) -> String {
         let [total, own] = [self.total, self.own].map(|x| 100.0 * x);
-        format!("CPU-Last Rechner {total:.0} %, davon Spiel {own:.0} % (über {:.1} s)", self.span.as_secs_f64())
+        let [span, age] = [self.span, self.age].map(|t| t.as_secs_f64());
+        let old = if self.age.is_zero() { String::new() } else { format!(", {age:.1} s alt") };
+        format!("CPU-Last Rechner {total:.0} %, davon Spiel {own:.0} % (über {span:.1} s{old})")
     }
 }
 
@@ -48,15 +57,23 @@ impl Meter {
         Meter { last: ticks(), load: None, cores: std::thread::available_parallelism().map_or(1, |n| n.get()) }
     }
 
-    /// Der Kern zählt in Hundertstelsekunden und gibt bei dichten Fragen eine Weile denselben Stand
-    /// aus. Bis er weiterzählt, gilt die Last von davor, und die Zeit läuft zur nächsten mit.
     pub fn read(&mut self) -> Option<Load> {
-        let now = ticks()?;
-        let load = self.last.as_ref().and_then(|last| Load::between(last, &now, self.cores));
-        if load.is_some() || self.last.is_none() {
-            (self.last, self.load) = (Some(now), load);
+        self.at(ticks()?)
+    }
+
+    /// Der Kern zählt in Hundertstelsekunden und gibt bei dichten Fragen bis zu rund 1 s denselben
+    /// Stand aus. Bis er weiterzählt, gilt die Last von davor, mit ihrem Alter, und die Zeit läuft
+    /// zur nächsten mit.
+    fn at(&mut self, now: Ticks) -> Option<Load> {
+        let Some(last) = &self.last else {
+            self.last = Some(now);
+            return None;
+        };
+        if let Some(load) = Load::between(last, &now, self.cores) {
+            (self.last, self.load) = (Some(now), Some(load));
+            return self.load;
         }
-        self.load
+        self.load.map(|load| Load { age: now.at - last.at, ..load })
     }
 }
 
@@ -117,8 +134,7 @@ pub fn on_mains() -> Option<bool> {
     None
 }
 
-/// `Strom: Akku, Energiemodus automatisch`. Fragt `pmset` (rund 10 ms), also nur beim Start und
-/// nach einem Wechsel.
+/// `Strom: Akku, Energiemodus automatisch`. Fragt `pmset` (rund 10 ms), also nie im Bildtakt.
 pub fn power(mains: Option<bool>) -> String {
     let Some(mains) = mains else { return "Strom: unbekannt".into() };
     let out = std::process::Command::new("/usr/bin/pmset").arg("-g").output();
@@ -148,9 +164,29 @@ mod tests {
         // Zwei Sekunden auf vier Kernen: 600 von 800 Hundertsteln belegt, 4 s davon im Spiel.
         let b = Ticks { at: at + Duration::from_secs(2), host: [500, 1200], own: Duration::from_secs(9) };
         let load = Load::between(&a, &b, 4).unwrap();
-        assert_eq!(load, Load { total: 0.75, own: 0.5, span: Duration::from_secs(2) });
+        assert_eq!(load, Load { total: 0.75, own: 0.5, span: Duration::from_secs(2), age: Duration::ZERO });
         assert_eq!(load.describe(), "CPU-Last Rechner 75 %, davon Spiel 50 % (über 2.0 s)");
         assert_eq!(Load::between(&a, &a, 4), None, "ohne Abstand keine Last");
+    }
+
+    #[test]
+    fn a_resting_counter_keeps_the_last_load_and_says_how_old_it_is() {
+        let start = Instant::now();
+        let ticks = |ms: u64, busy, idle| Ticks {
+            at: start + Duration::from_millis(ms),
+            host: [busy, idle],
+            own: Duration::from_millis(ms),
+        };
+        let mut meter = Meter { last: None, load: None, cores: 1 };
+        assert_eq!(meter.at(ticks(0, 0, 0)), None);
+        let first = meter.at(ticks(1000, 60, 40)).unwrap();
+        assert_eq!((first.total, first.span, first.age), (0.6, Duration::from_secs(1), Duration::ZERO));
+        let held = meter.at(ticks(1300, 60, 40)).unwrap();
+        assert_eq!(held, Load { age: Duration::from_millis(300), ..first });
+        assert!(held.describe().ends_with("(über 1.0 s, 0.3 s alt)"), "{}", held.describe());
+        // Zählt er weiter, gehört die Zeit dazwischen zur neuen Last.
+        let next = meter.at(ticks(2000, 80, 120)).unwrap();
+        assert_eq!((next.total, next.span, next.age), (0.2, Duration::from_secs(1), Duration::ZERO));
     }
 
     #[test]
@@ -168,8 +204,6 @@ mod tests {
         let mut meter = Meter::new();
         let load = meter.wait();
         assert!((0.0..=1.0).contains(&load.total) && load.own > 0.0, "{load:?}");
-        // Gleich danach steht der Zähler noch: Die Last bleibt.
-        assert!(meter.read().is_some());
         assert!(power(on_mains()).starts_with("Strom: "));
     }
 }

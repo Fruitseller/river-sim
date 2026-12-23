@@ -49,12 +49,14 @@ die vorige bleibt als `frames.1.log`. Zeilen:
   Ereignisse auch der zwei Bilder davor, weil die GPU nachläuft: Wer lange auf die
   Bildfläche wartet, wartet auf ein früheres Bild. Dazu die CPU-Last des ganzen Rechners und der
   Anteil des Spiels, beides an allen Kernen, seit der vorigen Ablesung (höchstens rund 5 s): Liegen
-  sie weit auseinander, rechnet jemand anders.
+  sie weit auseinander, rechnet jemand anders. Unter rund 2 s sind die Anteile ungenau, macOS
+  aktualisiert den Zähler dann nicht bei jeder Ablesung; steht er ganz, gilt die Last von davor mit
+  ihrem Alter (`0.3 s alt`).
 - `SAMMEL`: alle 5 s Median, p95, Maximum, die Zahl langer Bilder, die mittlere GPU-Zeit je Pass
   und wie oft welches Ereignis vorkam.
 - `Übernahme`: Dauer im Worker je Abschnitt, Tausch, erstes Bild.
 - `START`: Gerät, Fenster, Netz oder Akku, Energiemodus, alle Schalter.
-- `Strom`: Das Netzteil kam oder ging (bemerkt binnen rund 5 s).
+- `Strom`: Das Netzteil kam oder ging (bemerkt binnen rund 5 s, geschrieben rund 5 s später).
 - `PHASE`, `FEHLER`, `ENDE`.
 
 `RR_GPU_TIMES=0` schaltet die GPU-Zeitstempel ab. Ein Modul meldet ein Ereignis mit

@@ -10,6 +10,7 @@ use std::collections::{BTreeMap, VecDeque};
 use std::fs::File;
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use renderer::pace::{Shown, shares};
@@ -107,6 +108,8 @@ pub struct Journal {
     /// Abgelesen je Sammelzeile und je langsamem Bild, nie in den übrigen.
     meter: Meter,
     mains: Option<bool>,
+    /// Zeilen zur Stromquelle, die ein eigener Faden nachreicht.
+    power: (Sender<String>, Receiver<String>),
 }
 
 impl Journal {
@@ -133,6 +136,7 @@ impl Journal {
             all: Vec::new(),
             meter: Meter::new(),
             mains: machine::on_mains(),
+            power: channel(),
         };
         if let Err(e) = j.reopen() {
             eprintln!("Protokoll {} nicht schreibbar: {e}", j.path.display());
@@ -220,8 +224,10 @@ impl Journal {
         let gap = self.begun.replace(now).map(|t| now - t);
         let ran = thread_time();
         self.current.ran = ms(ran.saturating_sub(std::mem::replace(&mut self.ran, ran)));
-        if let Some(gap) = gap {
-            self.finish(ms(gap), now);
+        match gap {
+            Some(gap) => self.finish(ms(gap), now),
+            // Die Last des nächsten langsamen Bilds reicht nicht in die Pause zurück.
+            None => _ = self.meter.read(),
         }
         self.current.at = (now - self.started).as_secs_f64();
         gap
@@ -279,10 +285,15 @@ impl Journal {
         }
     }
 
-    /// Eine eigene Zeile, wenn das Netzteil kam oder ging.
+    /// Eine eigene Zeile, wenn das Netzteil kam oder ging. Der Energiemodus kostet einen Prozess,
+    /// und der darf kein Bild aufhalten: Die Zeile kommt mit einem der nächsten Aufrufe.
     fn plugged(&mut self, mains: Option<bool>) {
+        while let Ok(line) = self.power.1.try_recv() {
+            self.write(&line);
+        }
         if std::mem::replace(&mut self.mains, mains) != mains {
-            self.write(&machine::power(mains));
+            let out = self.power.0.clone();
+            std::thread::spawn(move || out.send(machine::power(mains)));
         }
     }
 
@@ -497,9 +508,14 @@ mod tests {
         let _ = std::fs::remove_file(&path);
         let mut j = Journal::open(path.clone());
         j.mains = Some(true);
-        for mains in [true, false, false, true] {
+        for (mains, changed) in [(true, false), (false, true), (false, false), (true, true)] {
             j.plugged(Some(mains));
+            if changed {
+                let line = j.power.1.recv_timeout(Duration::from_secs(10)).unwrap();
+                j.write(&line);
+            }
         }
+        assert!(j.power.1.recv_timeout(Duration::from_millis(200)).is_err());
         let text = std::fs::read_to_string(&path).unwrap();
         std::fs::remove_file(path).unwrap();
         let lines: Vec<_> = text.lines().filter_map(|l| l.split_once(" s ")).map(|l| &l.1[..11]).collect();
