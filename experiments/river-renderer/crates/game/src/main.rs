@@ -566,14 +566,19 @@ impl State {
             }
             WindowEvent::CursorMoved { position: PhysicalPosition { x, y }, .. } => {
                 let to = Vec2::new(x as f32, y as f32);
-                if let Some(from) = g.cursor.replace(to).filter(|_| self.turning) {
+                let from = g.cursor.replace(to);
+                if let Some(from) = from.filter(|_| self.turning) {
                     g.camera.turn((to - from) / g.scale);
+                }
+                if g.stroking() && self.ui.blocks(from, to, self.screen.size()) {
+                    g.lift_stroke();
                 }
                 g.moved = Instant::now();
                 self.hover();
             }
             WindowEvent::CursorLeft { .. } if !self.turning => {
                 g.cursor = None;
+                g.lift_stroke();
                 self.hover();
             }
             WindowEvent::MouseInput { state, button: MouseButton::Right, .. } => {
@@ -604,12 +609,12 @@ impl State {
         }
     }
 
-    /// Liegt der Zeiger auf der Oberfläche oder hält sie ihn, ruht der Pinsel. Umgekehrt sieht
-    /// sie den Zeiger nicht, solange er malt oder dreht.
+    /// Liegt der Zeiger auf der Oberfläche oder hält sie ihn, ruht der Pinsel, auch mitten im
+    /// Strich und beim Drehen. Umgekehrt sieht sie den Zeiger nicht, solange er malt oder dreht.
     fn hover(&mut self) {
         let g = &mut self.game;
         let busy = self.turning || g.stroking();
-        g.covered = !self.turning && (self.ui.holds() || g.cursor.is_some_and(|c| self.ui.over(c)));
+        g.covered = self.ui.holds() || g.cursor.is_some_and(|c| self.ui.blocks(Some(c), c, self.screen.size()));
         self.ui.pointer(g.cursor.filter(|_| !busy));
     }
 

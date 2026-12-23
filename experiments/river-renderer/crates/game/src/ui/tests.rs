@@ -180,6 +180,30 @@ fn clicks_and_drags_stay_with_their_owner() {
     }
 }
 
+/// Ein Strich, der auf ein Panel gerät, formt darunter nichts, und die Spitzhacke zieht ihre Linie
+/// nicht darunter durch, auch wenn der Zeiger es zwischen zwei Ereignissen ganz überquert.
+#[test]
+fn a_stroke_never_passes_below_a_panel() {
+    for scale in [1.0, 2.0] {
+        let b = Bench::new([900.0, 600.0], scale);
+        let size = [900.0 * scale, 600.0 * scale].map(|s| s as u32);
+        let blocks = |from: [f32; 2], to: [f32; 2]| b.ui.blocks(Some(b.pixel(from.into())), b.pixel(to.into()), size);
+        let middle = [450.0, 300.0];
+        // Links halten, rechts dazu, dann auf 30 % / 40 % des Fensters: Dort liegt die Werkzeugkarte.
+        assert!(blocks(middle, [270.0, 240.0]) && blocks([270.0, 240.0], [270.0, 240.0]));
+        assert!(blocks([270.0, 240.0], middle), "der Weg zurück beginnt auf der Karte");
+        let tools = b.panel("werkzeuge").unwrap();
+        let bar = b.panel("leiste").unwrap();
+        assert!(blocks([tools.left() - 6.0, 200.0], [tools.right() + 6.0, 200.0]), "quer über die Karte");
+        assert!(blocks([bar.center().x, bar.top() - 6.0], [bar.center().x, bar.bottom() + 6.0]), "über die Leiste");
+        assert!(!blocks(middle, middle) && !blocks([tools.right() + 6.0, 200.0], [890.0, 590.0]), "freie Landschaft");
+        for outside in [[-3.0, 300.0], [450.0, 600.0], [901.0, 10.0]] {
+            assert!(blocks(middle, outside) && blocks(outside, middle), "{outside:?} liegt nicht im Fenster");
+        }
+        assert!(b.ui.blocks(None, b.pixel(middle.into()), size), "von draußen herein");
+    }
+}
+
 #[test]
 fn sliders_follow_the_mouse_beyond_their_ends() {
     let mut b = Bench::usual();

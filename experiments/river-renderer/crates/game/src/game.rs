@@ -712,6 +712,13 @@ impl Game {
         }
     }
 
+    /// Der Zeiger war eben nicht auf dem Gelände: Der Strich geht dort nicht durch.
+    pub fn lift_stroke(&mut self) {
+        if let Some(stroke) = &mut self.stroke {
+            stroke.lift();
+        }
+    }
+
     fn dab(&mut self, dt: f32) {
         let (at, below, cell) = (self.pointer(), self.height_below(), self.cell());
         let set = Setting { tool: self.effective(), radius: self.radius, strength: self.strength };

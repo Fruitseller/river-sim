@@ -168,6 +168,20 @@ impl Ui {
         self.state.leaving || self.ctx.layer_id_at(self.logical(at)).is_some_and(|l| l.order != egui::Order::Background)
     }
 
+    /// Berührt der Weg des Zeigers (Bildschirm-Pixel) die Oberfläche oder den Bereich außerhalb
+    /// des Fensters? Zwischen zwei Ereignissen kann er ein Panel ganz überqueren. `None` = er kommt
+    /// von draußen.
+    pub fn blocks(&self, from: Option<Vec2>, to: Vec2, size: [u32; 2]) -> bool {
+        let Some(from) = from else { return true };
+        let size = Vec2::new(size[0] as f32, size[1] as f32);
+        // Kein Panel ist schmaler als acht logische Pixel.
+        let steps = (from.distance(to) / (8.0 * self.scale)).ceil().max(1.0);
+        (0..=steps as usize).map(|k| from.lerp(to, k as f32 / steps)).any(|p| {
+            let inside = p.cmpge(Vec2::ZERO).all() && p.cmplt(size).all();
+            !inside || self.over(p)
+        })
+    }
+
     /// Hält die Oberfläche die linke Maustaste?
     pub fn holds(&self) -> bool {
         self.held != Held::Nobody
