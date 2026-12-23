@@ -43,8 +43,10 @@ pub enum Exit {
 pub struct Tasks {
     jump: Option<Jump>,
     change: Option<Change>,
-    /// Ausgang des letzten Speicherns, `None` = noch keiner.
-    saved: Option<bool>,
+    /// Speicherbefehle ohne Antwort.
+    saving: usize,
+    /// Ausgang des letzten beantworteten.
+    saved: bool,
     leaving: Leaving,
     /// Der Sim-Thread ist tot: Auf Befehle kommt keine Antwort mehr.
     gone: bool,
@@ -111,11 +113,11 @@ impl Tasks {
 
     /// Der Befehl ist unterwegs.
     pub fn begin_save(&mut self) {
-        self.saved = None;
+        self.saving += 1;
     }
 
     pub fn end_save(&mut self, done: bool) {
-        self.saved = Some(done);
+        (self.saving, self.saved) = (self.saving.saturating_sub(1), done);
     }
 
     /// In der Simulation ist etwas gescheitert: Hier endet genau das, was dort endete. `Some`: So
@@ -130,11 +132,12 @@ impl Tasks {
             // Laden hielt an, die alte Welt läuft weiter.
             Failed::World => matches!(self.change.take(), Some(Change::Load { running: true })).then_some(true),
             Failed::Save => {
-                self.saved = Some(false);
+                self.end_save(false);
                 None
             }
             Failed::Thread => {
-                (self.jump, self.change, self.saved, self.gone) = (None, None, Some(false), true);
+                (self.jump, self.change, self.gone) = (None, None, true);
+                (self.saving, self.saved) = (0, false);
                 Some(false)
             }
         }
@@ -144,16 +147,22 @@ impl Tasks {
         self.leaving = Leaving::Waiting;
     }
 
+    /// Das Speichern kam gar nicht erst in Gang.
+    pub fn stay(&mut self) {
+        self.leaving = Leaving::No;
+    }
+
     /// Nach [`Tasks::leave`] in jedem Bild zu fragen. Scheitert das Speichern, bleibt das Spiel offen.
     pub fn exit(&mut self) -> Exit {
-        match (self.leaving, self.saved) {
-            (Leaving::Waiting, _) if self.free() => {
+        match self.leaving {
+            Leaving::Waiting if self.free() => {
                 self.leaving = Leaving::Saving;
                 Exit::Save
             }
-            (Leaving::Saving, Some(done)) => {
+            // Ein F5 davor kann noch offen sein. Es zählt der letzte Befehl, der vom Beenden.
+            Leaving::Saving if self.saving == 0 => {
                 self.leaving = Leaving::No;
-                if done { Exit::Quit } else { Exit::Stay }
+                if self.saved { Exit::Quit } else { Exit::Stay }
             }
             _ => Exit::Stay,
         }
@@ -168,21 +177,22 @@ mod tests {
     #[test]
     fn an_error_ends_only_what_failed() {
         let (load, island) = (Change::Load { running: true }, Change::Island(3));
-        // Danach: Sprung da, Tausch da, Ausgang des Speicherns, Zeitraffer.
+        // Danach: Sprung da, Tausch da, Speichern offen, Zeitraffer.
         for (what, change, after) in [
-            (Failed::Part, load, (true, true, None, None)),
-            (Failed::Full, load, (true, true, None, None)),
-            (Failed::Step, load, (false, true, None, Some(false))),
-            (Failed::World, load, (true, false, None, Some(true))),
-            (Failed::World, Change::Load { running: false }, (true, false, None, None)),
-            (Failed::World, island, (true, false, None, None)),
-            (Failed::Save, load, (true, true, Some(false), None)),
-            (Failed::Thread, load, (false, false, Some(false), Some(false))),
+            (Failed::Part, load, (true, true, true, None)),
+            (Failed::Full, load, (true, true, true, None)),
+            (Failed::Step, load, (false, true, true, Some(false))),
+            (Failed::World, load, (true, false, true, Some(true))),
+            (Failed::World, Change::Load { running: false }, (true, false, true, None)),
+            (Failed::World, island, (true, false, true, None)),
+            (Failed::Save, load, (true, true, false, None)),
+            (Failed::Thread, load, (false, false, false, Some(false))),
         ] {
             let mut t = Tasks { change: Some(change), ..Tasks::default() };
             t.begin_jump(0.0, 1000.0);
+            t.begin_save();
             let running = t.lost(what);
-            assert_eq!((t.jump.is_some(), t.change.is_some(), t.saved, running), after, "{what:?}, {change:?}");
+            assert_eq!((t.jump.is_some(), t.change.is_some(), t.saving > 0, running), after, "{what:?}, {change:?}");
             assert_eq!(t.gone(), what == Failed::Thread);
         }
     }
@@ -223,6 +233,30 @@ mod tests {
         t.begin_save();
         t.lost(Failed::Save);
         assert_eq!((t.exit(), t.exit()), (Exit::Stay, Exit::Stay));
+    }
+
+    /// Es zählt das Speichern vom Beenden, nicht ein F5 kurz davor.
+    #[test]
+    fn leaving_waits_for_its_own_save() {
+        for (first, own, exit) in [(true, false, Exit::Stay), (false, true, Exit::Quit)] {
+            let mut t = Tasks::default();
+            t.begin_save();
+            t.leave();
+            assert_eq!(t.exit(), Exit::Save);
+            t.begin_save();
+            t.end_save(first);
+            assert_eq!(t.exit(), Exit::Stay);
+            t.end_save(own);
+            assert_eq!(t.exit(), exit);
+        }
+        // Ein früheres F5 gelang, dieses Speichern kam nicht in Gang.
+        let mut t = Tasks::default();
+        t.begin_save();
+        t.end_save(true);
+        t.leave();
+        assert_eq!(t.exit(), Exit::Save);
+        t.stay();
+        assert_eq!(t.exit(), Exit::Stay);
     }
 
     /// Ohne Sim-Thread käme auf keinen Befehl je eine Antwort.

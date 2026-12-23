@@ -113,6 +113,20 @@ fn act(a: Action) -> Vec<Request> {
     vec![Request::Act(a)]
 }
 
+/// egui baut jedes Bild nur einmal auf, sonst ginge der Klick mit dem ersten Aufbau verloren.
+#[test]
+fn a_click_survives_a_second_pass() {
+    let mut b = Bench::usual();
+    let at = b.pixel(tool_place(2));
+    b.ui.pointer(Some(at));
+    b.frame();
+    b.ui.press(at);
+    b.frame();
+    b.ui.release(Some(at));
+    b.ui.ctx.request_discard("Test");
+    assert_eq!(b.frame(), act(Action::Tool(2)));
+}
+
 /// Der Ort, den `events.rs` anklickt, ist der echte; jeder Knopf wählt sein Werkzeug.
 #[test]
 fn every_tool_has_its_button_at_every_scale() {

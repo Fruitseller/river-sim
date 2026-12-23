@@ -78,6 +78,9 @@ pub struct Ui {
 impl Ui {
     pub fn new() -> Ui {
         let ctx = Context::default();
+        // egui dürfte ein Bild zweimal aufbauen. Klicks sieht nur der erste Aufbau, es zählte der
+        // zweite: Der Knopf bliebe stumm. Alle Panels haben feste Maße und kommen mit einem aus.
+        ctx.options_mut(|o| o.max_passes = std::num::NonZeroUsize::MIN);
         panels::style(&ctx);
         Ui {
             ctx,
@@ -113,8 +116,6 @@ impl Ui {
         let (mut wanted, hidden, state) = (Vec::new(), self.hidden, &mut self.state);
         state.sizing = false;
         let output = self.ctx.run_ui(input, |ui| {
-            // egui darf ein Bild ein zweites Mal aufbauen; gezählt wird nur das letzte.
-            wanted.clear();
             panels::show(ui.ctx(), hud, state, hidden, &mut wanted);
         });
         self.textures.append(output.textures_delta);

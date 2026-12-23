@@ -431,7 +431,7 @@ impl Game {
                 self.cancel_jump();
             }
             Action::NewIsland => self.new_island(),
-            Action::Save => self.save(),
+            Action::Save => drop(self.save()),
             Action::Load => self.load(),
             Action::View(k) => self.preset(k, false),
             Action::Fly => self.toggle_fly(),
@@ -469,8 +469,8 @@ impl Game {
     /// Scheitert das Speichern, bleibt das Spiel offen.
     pub fn leave(&mut self) -> bool {
         let exit = self.tasks.exit();
-        if exit == Exit::Save {
-            self.save();
+        if exit == Exit::Save && !self.save() {
+            self.tasks.stay();
         }
         exit == Exit::Quit
     }
@@ -485,18 +485,18 @@ impl Game {
         self.source.send(Command::Generate { seed });
     }
 
-    fn save(&mut self) {
-        self.tasks.end_save(false);
+    /// `false`: Es kam nicht in Gang, der Grund steht in der Meldung.
+    fn save(&mut self) -> bool {
         if self.engaged() {
-            return;
+            return false;
         }
-        match crate::saves::prepare(&self.saves) {
-            Ok(()) => {
-                self.tasks.begin_save();
-                self.source.send(Command::Save(self.saves.clone()));
-            }
-            Err(e) => self.tell(e, true),
+        if let Err(e) = crate::saves::prepare(&self.saves) {
+            self.tell(e, true);
+            return false;
         }
+        self.tasks.begin_save();
+        self.source.send(Command::Save(self.saves.clone()));
+        true
     }
 
     fn load(&mut self) {
