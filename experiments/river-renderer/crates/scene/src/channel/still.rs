@@ -251,7 +251,7 @@ mod tests {
         (6..14).flat_map(|j| (5..15).map(move |i| j * N + i)).for_each(|k| after[k] -= 0.4);
         let mut filled = before;
         held(N, &after, &mut filled, 0.0);
-        // Nur die oberste Stufe des Blocks hält Wasser: Unten steht jetzt der alte Boden davor.
+        // Nur die unterste Stufe des Blocks hält Wasser: Vor ihr steht jetzt der alte Boden.
         let deep = filled.iter().zip(&after).map(|(f, h)| f - h).fold(0.0, f32::max);
         let wet = filled.iter().zip(&after).filter(|(f, h)| *f - *h > FILM).count();
         assert!(deep <= 0.1 + 1e-4 && wet <= 8, "{wet} nasse Zellen, bis {deep} tief");
