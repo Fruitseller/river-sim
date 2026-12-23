@@ -2643,7 +2643,6 @@ const EDGE_PROBE: Probe = Probe {
     body: "let w = wind_at(p.xy, p.z, p.w); data[id.x] = vec4<f32>(w.front, w.gust, wind_edge(w), 0.0);",
 };
 
-/// Ein Stück WGSL je Punkt `p`, das sein Ergebnis nach `data[id.x]` schreibt.
 /// Felder für Proben mit `common/live.wgsl`.
 const LIVE_FIELDS: &[&str] = &[
     "height",
@@ -2658,6 +2657,7 @@ const LIVE_FIELDS: &[&str] = &[
     "wind_shelter",
 ];
 
+/// Ein Stück WGSL je Punkt `p`, das sein Ergebnis nach `data[id.x]` schreibt.
 struct Probe {
     fields: &'static [&'static str],
     import: &'static str,
