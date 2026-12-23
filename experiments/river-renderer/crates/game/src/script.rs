@@ -308,6 +308,8 @@ impl Script {
         let shot = p.shot;
         self.leave(game);
         self.enter(game, size);
+        // Der Zeiger steht noch vom letzten Strich. Läuft die Zeit, soll die Schärfe nicht an ihm hängen.
+        game.watching = game.passing();
         match shot {
             Some(name) => Step::Shot(name),
             None if self.at >= self.phases.len() => Step::Done,

@@ -196,6 +196,11 @@ impl Ui {
         self.state.sizing
     }
 
+    /// Ist die Oberfläche aus? Dann schaut der Spieler nur zu.
+    pub fn hidden(&self) -> bool {
+        self.hidden
+    }
+
     /// Liegt dieser Ort (Bildschirm-Pixel) auf der Oberfläche?
     pub fn over(&self, at: Vec2) -> bool {
         // „Beenden?" liegt über allem.

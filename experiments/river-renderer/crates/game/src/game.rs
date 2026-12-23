@@ -29,7 +29,7 @@ pub const JUMPS: [f64; 4] = [100.0, 1_000.0, 10_000.0, 100_000.0];
 /// Kleinster Radius rund vier Sim-Zellen, anders als in Godot (3).
 pub const RADIUS: std::ops::RangeInclusive<f32> = 0.6..=30.0;
 pub const STRENGTH: std::ops::RangeInclusive<f32> = 0.25..=3.0;
-/// So lange nach der letzten Bewegung der Maus zeigt der laufende Zeitraffer den Pinsel noch.
+/// So lange nach der letzten Regung der Maus sieht noch einen Pinsel, wer nur zuschaut.
 const AIMING: Duration = Duration::from_secs(2);
 /// So lange steht eine Meldung im Bild, ein Fehler länger.
 const NOTICE: Duration = Duration::from_secs(4);
@@ -252,8 +252,11 @@ pub struct Game {
     pub cursor: Option<Vec2>,
     /// Der Zeiger liegt auf der Oberfläche: Dort gibt es keinen Pinsel, und ein Strich setzt aus.
     pub covered: bool,
-    /// Letzte Bewegung der Maus oder Wahl am Pinsel.
+    /// Letzte Regung der Maus oder Wahl am Pinsel.
     pub moved: Instant,
+    /// Der Spieler schaut zu (Oberfläche aus): Der Pinsel erlischt, wenn die Maus ruht. Sonst greift
+    /// er ein und sieht immer, was der nächste Klick träfe.
+    pub watching: bool,
     /// Jemand zieht am Regler für den Radius: Der Pinsel zeigt sich in der Bildmitte.
     pub sizing: bool,
     /// Pinselrand zeichnen (aus für Clips).
@@ -336,6 +339,7 @@ impl Game {
             cursor: None,
             covered: false,
             moved: Instant::now(),
+            watching: false,
             sizing: false,
             show_rim: true,
             aim: None,
@@ -756,10 +760,14 @@ impl Game {
         Some((tools::sample(s.clock.last(), w.n, at), p.y))
     }
 
-    /// Zeigt das Bild den Pinsel? Im Zeitraffer nur, solange jemand zielt oder malt.
+    /// Zeigt das Bild den Pinsel? Wer zuschaut, sieht ihn nur, solange er zielt oder malt.
     fn aiming(&self) -> bool {
-        let still = !self.running && self.tasks.jump().is_none();
-        self.tasks.closed().is_none() && (self.stroke.is_some() || still || self.moved.elapsed() < AIMING)
+        self.tasks.closed().is_none() && (self.stroke.is_some() || !self.watching || self.moved.elapsed() < AIMING)
+    }
+
+    /// Vergeht gerade Zeit, im Zeitraffer oder im Zeitsprung?
+    pub fn passing(&self) -> bool {
+        self.running || self.tasks.jump().is_some()
     }
 
     /// Hält ein Strich den nächsten Weltstand zurück? In der Pause ja, dort hat ihn der Strich
@@ -1367,6 +1375,72 @@ mod tests {
         let _ = std::fs::remove_file(log);
     }
 
+    fn island(name: &str) -> scene::Scene {
+        let dir = std::env::temp_dir().join(format!("riversim-{name}-{}", std::process::id()));
+        scene::synth::write(&dir, 64).unwrap();
+        let scene = scene::Scene::load(&dir).unwrap();
+        std::fs::remove_dir_all(dir).unwrap();
+        scene
+    }
+
+    /// Spiel, das diese Welt schon zeigt, der Weg für weitere Pakete und sein Protokoll.
+    fn playing(scene: scene::Scene, name: &str) -> (Game, std::sync::mpsc::Sender<Packet>, PathBuf) {
+        const SIZE: [u32; 2] = [64, 36];
+        let format = renderer::Offscreen::FORMAT;
+        let gpu = Arc::new(Gpu::headless().unwrap());
+        let mut switches = renderer::default_switches();
+        for s in ["height_res=256", "channel_res=256", "vegetation=0", "clouds=0"] {
+            switches.set_from_arg(s).unwrap();
+        }
+        let view = renderer::Offscreen::new(&gpu.device, SIZE);
+        let worker = Worker::start(gpu.clone(), switches, renderer::resources::shaders(), format);
+        let (packets, from) = std::sync::mpsc::channel();
+        let log = std::env::temp_dir().join(format!("riversim-{name}-{}.log", std::process::id()));
+        let mut game = Game::new(gpu, Box::new(Fed(from)), worker, format, SIZE, 1.0, Journal::open(log.clone()));
+        let stamp = Stamp { world: 1, state: 0, year: 0.0 };
+        packets.send(Packet::Full { stamp, trigger: Trigger::Settled, scene }).unwrap();
+        let end = Instant::now() + Duration::from_secs(60);
+        while !game.ready() {
+            assert!(Instant::now() < end && game.failed.is_none(), "keine Welt: {:?}", game.failed);
+            game.frame(Instant::now(), Duration::ZERO, &view.view, &|_| false);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        (game, packets, log)
+    }
+
+    /// Wer eingreift, sieht auch bei ruhender Maus, was der nächste Klick träfe. Wer zuschaut, hat
+    /// nach 2 s freie Sicht, und jeder Klick formt weiter genau einmal.
+    #[test]
+    fn the_brush_rests_only_for_those_who_watch() {
+        if std::env::var_os("RR_GPU_TESTS").is_none() {
+            eprintln!("übersprungen: RR_GPU_TESTS=1 setzen, um GPU-Tests zu fahren");
+            return;
+        }
+        let (mut game, _packets, log) = playing(island("zuschauen"), "zuschauen");
+        game.cursor = Some(Vec2::new(32.0, 18.0));
+        let long_ago = Instant::now().checked_sub(Duration::from_secs(10)).unwrap();
+        for (running, tool) in [false, true].into_iter().flat_map(|r| (0..TOOLS.len()).map(move |k| (r, k))) {
+            let what = format!("{}, Zeitraffer {running}", TOOLS[tool].name);
+            game.set_running(running);
+            game.act(Action::Tool(tool));
+            (game.watching, game.moved) = (false, long_ago);
+            assert!(game.aiming() && game.pointer().is_some(), "{what}: beim Eingreifen fehlt der Pinsel");
+            game.watching = true;
+            assert!(!game.aiming(), "{what}: der Pinsel stört beim Zuschauen");
+            game.act(Action::Tool(tool));
+            assert!(game.aiming(), "{what}: die Werkzeugtaste holt ihn nicht zurück");
+            game.moved = long_ago;
+            game.begin_stroke();
+            assert!(game.stroking() && game.aiming(), "{what}: ein Klick beim Zuschauen formt nicht");
+            game.end_stroke();
+            assert!(!game.aiming(), "{what}: der Pinsel bleibt nach dem Strich stehen");
+        }
+        // Über der Oberfläche gibt es keinen, auch beim Eingreifen nicht.
+        (game.watching, game.covered) = (false, true);
+        assert!(game.pointer().is_none());
+        let _ = std::fs::remove_file(log);
+    }
+
     /// Im Zeitraffer ist das Paket am Strichende dem Bild um Hunderte Jahre voraus. Sein Wasser
     /// gegen den gezeigten Stand gehalten, verschöbe jeden Fluss der Welt und stünde als Lappen auf
     /// dem gehobenen Land. Erst wenn die Anzeigezeit die Simulation eingeholt hat, zählt es.
@@ -1376,10 +1450,7 @@ mod tests {
             eprintln!("übersprungen: RR_GPU_TESTS=1 setzen, um GPU-Tests zu fahren");
             return;
         }
-        let dir = std::env::temp_dir().join(format!("riversim-strichwasser-{}", std::process::id()));
-        scene::synth::write(&dir, 64).unwrap();
-        let scene = scene::Scene::load(&dir).unwrap();
-        std::fs::remove_dir_all(dir).unwrap();
+        let scene = island("strichwasser");
         let sea = scene.manifest.world.sea_level;
         let fields = ["sim_receiver", "sim_area"].map(|f| scene.buffer(f).unwrap().clone());
         let heights = scene.buffer("heights").unwrap().f32s().unwrap();
@@ -1393,27 +1464,7 @@ mod tests {
             fields: fields.to_vec(),
         };
 
-        const SIZE: [u32; 2] = [64, 36];
-        let format = renderer::Offscreen::FORMAT;
-        let gpu = Arc::new(Gpu::headless().unwrap());
-        let mut switches = renderer::default_switches();
-        for s in ["height_res=256", "channel_res=256", "vegetation=0", "clouds=0"] {
-            switches.set_from_arg(s).unwrap();
-        }
-        let view = renderer::Offscreen::new(&gpu.device, SIZE);
-        let worker = Worker::start(gpu.clone(), switches, renderer::resources::shaders(), format);
-        let (packets, from) = std::sync::mpsc::channel();
-        let log = std::env::temp_dir().join(format!("riversim-strichwasser-{}.log", std::process::id()));
-        let mut game = Game::new(gpu, Box::new(Fed(from)), worker, format, SIZE, 1.0, Journal::open(log.clone()));
-        let stamp = Stamp { world: 1, state: 0, year: 0.0 };
-        packets.send(Packet::Full { stamp, trigger: Trigger::Settled, scene }).unwrap();
-        let end = Instant::now() + Duration::from_secs(60);
-        while !game.ready() {
-            assert!(Instant::now() < end && game.failed.is_none(), "keine Welt: {:?}", game.failed);
-            game.frame(Instant::now(), Duration::ZERO, &view.view, &|_| false);
-            std::thread::sleep(Duration::from_millis(5));
-        }
-
+        let (mut game, packets, log) = playing(scene, "strichwasser");
         game.set_running(true);
         packets.send(after(1, 400.0)).unwrap();
         game.receive();

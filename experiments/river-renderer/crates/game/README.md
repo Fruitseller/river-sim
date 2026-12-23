@@ -32,9 +32,18 @@ neue Insel und kein Spielstand.
 | `F1` `F2` `F3` | Diorama, Tal, Nah |
 | `F` | freier Flug, dazu `Q` `E` für die Höhe und Shift für schnell |
 | `F5` `F9`, Cmd oder Strg mit `S` und `O` | speichern, laden |
-| `Tab` | Oberfläche aus, ein |
+| `Tab` | zuschauen und wieder eingreifen, siehe unten |
 | `H` | Hilfe |
 | Esc | schließt, was offen ist, dann bricht es den Zeitsprung ab, dann fragt es nach dem Beenden |
+
+**Eingreifen und zuschauen.** Mit Oberfläche greift der Spieler ein: Der Pinsel steht immer im Bild,
+auch im Zeitraffer und bei ruhender Maus. So ist vor jedem Klick zu sehen, was er träfe. `Tab` nimmt
+die Oberfläche weg, zum Zuschauen: Der Pinsel erlischt 2 s nach der letzten Regung der Maus, auch in
+der Pause, und die Schärfe geht zurück auf die Bildmitte. Ein Klick formt trotzdem. Eine Werkzeugtaste
+holt den Pinsel für 2 s zurück, `Tab` ganz.
+
+Das Eis unter dem Pinsel stammt aus dem letzten vollen Weltstand und ist im Zeitraffer etwas älter als
+die Höhen im Bild. Umgekehrt trifft ein Hieb die Simulation, die dem Bild etwas voraus ist.
 
 Oben rechts stehen Zeitsprung (+100 bis +100.000 Jahre, mit Fortschritt und Abbruch), Welt (Seed,
 speichern, laden, neue Insel, beenden), Kamera und Hilfe. Es gibt einen Spielstand:
@@ -107,9 +116,8 @@ Bewegungen bekommen je Bild höchstens 0,1 s, auch nach einem langen Hänger.
   Wo Gletscher liegt, wirkt kein Werkzeug: Dort bleibt die Farbe weg, und der Rand ist eisblau.
 - Bei der Spitzhacke steht statt des Rands die Kante, an der der Hieb endet. Er ist aus der Ferne
   nur ein paar Pixel groß, deshalb steht am Pinsel ein Schnitt quer zum Blick: das Gelände danach,
-  orange der Abtrag, eisblau, was stehen bleibt. Höhe und Breite haben denselben Maßstab. Im
-  laufenden Zeitraffer verschwindet beides wie der ganze Pinsel zwei Sekunden nach der letzten
-  Bewegung der Maus.
+  orange der Abtrag, eisblau, was stehen bleibt. Höhe und Breite haben denselben Maßstab.
+- Der Pinsel ist auch im Zeitraffer zu sehen, in Godot nur in der Pause und beim Malen.
 - Im Zeitraffer läuft die Zeit beim Malen weiter, in Godot hält sie an.
 - Zeitsprünge haben Fortschritt und Abbruch.
 - Das Spiel beginnt mit der Ansicht F1.

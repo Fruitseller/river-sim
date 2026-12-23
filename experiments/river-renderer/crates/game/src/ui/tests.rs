@@ -543,6 +543,7 @@ fn escape_leads_back_step_by_step() {
 fn hidden_means_the_whole_picture_is_ground() {
     let mut b = Bench::usual();
     b.ui.toggle_hidden();
+    assert!(b.ui.hidden());
     b.hud.notice = Some(Notice { text: "Gespeichert".into(), error: false });
     b.settle();
     assert_eq!(b.click_at(tool_place(0)), None);
@@ -553,7 +554,7 @@ fn hidden_means_the_whole_picture_is_ground() {
     // H holt die Oberfläche zurück.
     b.ui.toggle_help();
     b.settle();
-    assert!(b.ui.state.help && b.panel("werkzeuge").is_some());
+    assert!(!b.ui.hidden() && b.ui.state.help && b.panel("werkzeuge").is_some());
 }
 
 /// Nichts ragt aus dem Fenster, nichts verdeckt etwas anderes.

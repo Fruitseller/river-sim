@@ -462,7 +462,7 @@ const KEYS: [(&str, &str); 15] = [
     ("F1  F2  F3", "Diorama, Tal, Nah"),
     ("F", "freier Flug (Q E Höhe)"),
     ("F5  F9", "speichern, laden"),
-    ("Tab", "Oberfläche aus, ein"),
+    ("Tab", "zuschauen, ohne Oberfläche"),
     ("H", "diese Hilfe"),
     ("Esc", "zurück, abbrechen, beenden"),
 ];

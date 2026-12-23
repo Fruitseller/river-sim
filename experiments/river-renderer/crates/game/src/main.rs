@@ -80,7 +80,7 @@ Bedienung (im Spiel: H)
   rechte Maustaste  drehen und neigen                 , .        langsamer / schneller
   Mausrad, + -      Abstand                           F1 F2 F3   Diorama, Tal, Nah
   W A S D           schwenken                         F          freier Flug (dazu Q E, Shift)
-  F5 F9             speichern, laden (auch Cmd/Strg   Tab        Oberfläche aus/ein
+  F5 F9             speichern, laden (auch Cmd/Strg   Tab        zuschauen (ohne Oberfläche)
                     mit S und O)                      Esc        zurück, abbrechen, beenden
   R                 Shader neu laden                  M          Speicher-Aufstellung
 Spielstand: ein Platz im Datenordner des Systems (RR_SAVES = anderer Ordner)
@@ -475,6 +475,10 @@ impl ApplicationHandler for App {
                     el.exit();
                     return;
                 }
+                // Ein Ablauf ohne Eingaben setzt es selbst.
+                if self.script.is_none() || self.options.input {
+                    s.game.watching = s.ui.hidden();
+                }
                 s.redraw(now);
             }
             _ => s.input(event, self.script.is_some() && !self.options.input),
@@ -606,6 +610,8 @@ impl State {
                     self.settle();
                 }
                 let g = &mut self.game;
+                // Auch wer blind klickt, sieht danach, wo.
+                g.moved = Instant::now();
                 match state {
                     ElementState::Pressed if !self.ui.press(g.cursor.unwrap_or_default()) => g.begin_stroke(),
                     ElementState::Released if !self.ui.release(g.cursor) => g.end_stroke(),
