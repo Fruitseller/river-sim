@@ -77,12 +77,10 @@ impl Input {
         let w = &scene.manifest.world;
         let world = |v: Vec<f32>| v.into_iter().map(|h| h * w.height_scale).collect::<Vec<f32>>();
         let h = world(scene.buffer("heights")?.f32s()?);
-        let sea = w.sea_level * w.height_scale;
-        let mut filled = match scene.buffers.get("filled") {
+        let filled = match scene.buffers.get("filled") {
             Some(b) => world(b.f32s()?),
             None => h.clone(),
         };
-        still::held(w.n, &h, &mut filled, sea);
         let ice = match scene.buffers.get("sim_ice") {
             Some(b) if b.len() == h.len() => world(b.f32s()?),
             _ => vec![0.0; h.len()],
@@ -107,7 +105,7 @@ impl Input {
             n: w.n,
             cell: w.cell,
             origin: w.grid_origin,
-            sea,
+            sea: w.sea_level * w.height_scale,
             h,
             filled,
             ice,

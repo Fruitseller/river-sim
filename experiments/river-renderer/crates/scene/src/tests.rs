@@ -100,6 +100,33 @@ fn parts_make_the_same_scene_as_files() {
 }
 
 /// Dieselbe Sonne wie der Export (`sun_direction_lighting_gd`), Kamera über der Welt.
+/// Der Seespiegel eines Pakets stammt vom Anfang des letzten Sim-Schritts. Jede Szene hält nur, was
+/// ihr Boden hält, gleich wer `filled` danach liest; der See der Synth-Szene bleibt Bit für Bit.
+#[test]
+fn a_scene_holds_no_water_its_ground_cannot() {
+    let t = TempScene::new();
+    let scene = Scene::load(t.path()).unwrap();
+    let field = |s: &Scene, name: &str| s.buffer(name).unwrap().f32s().unwrap();
+    let (before, lake) = (field(&scene, "heights"), field(&scene, "filled"));
+    assert!(lake.iter().zip(&before).any(|(f, h)| f > h), "die Synth-Szene hat einen See");
+    // Der Schritt trägt überall gleich viel ab: Ringsum läuft alles ins Meer, kein Zentimeter bleibt.
+    let mut parts: Vec<_> = scene.buffers.values().cloned().collect();
+    let worn: Vec<f32> = before.iter().map(|h| h - 0.02).collect();
+    let set = |parts: &mut Vec<crate::Buffer>, name: &str, v: &[f32]| {
+        let b = parts.iter_mut().find(|b| b.name == name).unwrap();
+        b.bytes = bytemuck::cast_slice(v).to_vec();
+    };
+    set(&mut parts, "heights", &worn);
+    set(&mut parts, "filled", &before);
+    let world = scene.manifest.world.clone();
+    let sea = world.sea_level;
+    let camera = Camera::overview(&world, sea * world.height_scale);
+    let after = Scene::from_parts(world, camera, Light::godot(), parts).unwrap();
+    let ghosts = |f: &[f32]| f.iter().zip(&worn).filter(|(f, h)| **f > sea + 1e-3 && *f - *h > 0.01).count();
+    let left = ghosts(&field(&after, "filled"));
+    assert!(ghosts(&before) > 200 && left * 20 < ghosts(&before), "{left} von {} Zellen", ghosts(&before));
+}
+
 #[test]
 fn live_light_and_camera_are_usable() {
     let d = Light::godot().sun_direction;

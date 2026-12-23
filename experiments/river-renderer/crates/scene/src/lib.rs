@@ -271,12 +271,33 @@ impl Scene {
                 return Err(SceneError::Invalid { what: twice.name, why: "Puffer doppelt".into() });
             }
         }
-        let scene = Scene { dir, manifest, buffers };
+        let mut scene = Scene { dir, manifest, buffers };
         scene.check_grid()?;
         for (name, mesh) in &scene.manifest.meshes {
             scene.check_mesh(name, mesh)?;
         }
+        scene.hold_water()?;
         Ok(scene)
+    }
+
+    /// Bringt `filled` auf den Stand von `heights`: Die Sim misst ihren Seespiegel am Anfang eines
+    /// Schritts, die Höhen sind sein Ende (`channel::held`). Hier, damit alle Leser dasselbe Wasser
+    /// sehen. Was der Boden hält, bleibt Bit für Bit.
+    fn hold_water(&mut self) -> Result<(), SceneError> {
+        let w = &self.manifest.world;
+        let (n, scale, sea) = (w.n, w.height_scale, w.sea_level * w.height_scale);
+        let Some(filled) = self.buffers.get("filled") else { return Ok(()) };
+        let world = |b: &Buffer| Ok::<Vec<f32>, SceneError>(b.f32s()?.into_iter().map(|v| v * scale).collect());
+        let (ground, old) = (world(self.buffer("heights")?)?, world(filled)?);
+        let mut new = old.clone();
+        channel::held(n, &ground, &mut new, sea);
+        let bytes = &mut self.buffers.get_mut("filled").expect("eben gelesen").bytes;
+        for ((cell, new), old) in bytes.as_chunks_mut::<4>().0.iter_mut().zip(new).zip(old) {
+            if new != old {
+                *cell = (new / scale).to_le_bytes();
+            }
+        }
+        Ok(())
     }
 
     pub fn buffer(&self, name: &str) -> Result<&Buffer, SceneError> {
