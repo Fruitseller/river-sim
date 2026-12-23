@@ -91,7 +91,7 @@ fn sun_query_y(world: vec3<f32>) -> f32 {
     if (without_lift) {
         return world.y;
     }
-    return world.y - lift_at(world.xz).x;
+    return world.y - lift_now(world.xz);
 }
 
 // Ein Abgriff, für Luft und grobe Empfänger.
@@ -117,9 +117,9 @@ fn then_left() -> f32 {
     return 1.0 - frame.settle.x;
 }
 
-// Wie sun_query_y: gezeigte Höhe ohne die Verschiebung gegen DESSEN Sim-Höhen.
+// Wie sun_query_y: ebenso hoch über dem Boden, den DIESER Stand hier hatte.
 fn then_query_y(world: vec3<f32>) -> f32 {
-    return world.y - lift_sim(world.xz).x - textureSampleLevel(then_step, samp_linear, sim_uv(world.xz), 0.0).r;
+    return world.y - lift_now(world.xz) + rest_of(world.xz).w;
 }
 
 fn then_height(xz: vec2<f32>, lod: f32) -> f32 {
@@ -212,7 +212,7 @@ fn crown_through(field: texture_2d<f32>, s: ShadePoint) -> f32 {
     let sun = frame.sun_dir.xyz;
     var start = s.world + s.normal * select(0.004, 0.03, foliage) + sun * 0.01;
     // Das Feld misst über dem gerechneten Gelände.
-    start.y -= lift_at(start.xz).x;
+    start.y -= lift_now(start.xz);
     // Nicht höher suchen als die höchsten Kronen der Umgebung.
     let around = textureSampleLevel(field, samp_linear, sim_uv(start.xz + sun.xz * 0.5), 5.0);
     let top = select(CROWN_TOP, min(1.8 * around.g + 0.12, CROWN_TOP), around.a > 0.002);
@@ -415,7 +415,7 @@ fn crown_sky_transmit(s: ShadePoint) -> f32 {
     if (!sw_on(SW_CROWN_SHADOW)) {
         return 1.0;
     }
-    let y = s.world.y - lift_at(s.world.xz).x - surface_height_lod(s.world.xz, 1.0);
+    let y = s.world.y - lift_now(s.world.xz) - surface_height_lod(s.world.xz, 1.0);
     var stand = crown_over(field_crown, s.world.xz, y);
     if (frame.settle.x < 1.0) {
         stand = mix(crown_over(field_crown_then, s.world.xz, y), stand, frame.settle.x);

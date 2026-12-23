@@ -40,7 +40,7 @@ fn bucket(k: u32) -> u32 {
     if (scale <= 0.0) {
         return LITHOS_BUCKETS;
     }
-    let center = at.xyz + vec3<f32>(0.0, 0.3 * scale + lift_at(at.xz).x, 0.0);
+    let center = at.xyz + vec3<f32>(0.0, 0.3 * scale + lift_now(at.xz), 0.0);
     let m = transpose(frame.view_proj);
     let planes = array<vec4<f32>, 5>(m[3] + m[0], m[3] - m[0], m[3] + m[1], m[3] - m[1], m[3]);
     for (var i = 0; i < 5; i++) {

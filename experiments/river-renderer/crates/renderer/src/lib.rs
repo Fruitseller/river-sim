@@ -120,6 +120,8 @@ pub struct Renderer {
     live: fields::live::Live,
     /// Fortschritt des Übergangs (0…1), wenn das Spiel ihn führt; `None` = nach `settle_seconds`.
     pub settle_at: Option<f32>,
+    /// Größter Schritt der Sim-Höhe vom vorigen Stand hierher (Welt-Y).
+    step_most: f32,
     targets: Targets,
     passes: passes::Passes,
     output_format: wgpu::TextureFormat,
@@ -210,6 +212,7 @@ impl Renderer {
             settle_seconds: 1.0,
             live,
             settle_at: None,
+            step_most: 0.0,
             scene,
             switches,
             shaders,
@@ -505,7 +508,9 @@ impl Renderer {
     pub fn continue_from(&mut self, old: &Renderer) {
         self.passes.water.continue_from(&old.passes.water);
         if self.settle_seconds > 0.0 && self.passes.can_glide() {
-            self.passes.glide_from(&old.passes, &self.lift.step_from(&old.lift));
+            let step = self.lift.step_from(&old.lift);
+            self.step_most = step.iter().fold(0.0, |most, s| s.abs().max(most));
+            self.passes.glide_from(&old.passes, &step);
             self.lift.continue_from(&old.lift);
             self.lift_changed = true;
             self.settle = [0.0; 2];
@@ -729,7 +734,8 @@ impl Renderer {
         uniforms.ambient.w = self.lift.struck_since() as u32 as f32;
         uniforms.settle = glam::Vec4::new(now, before, most, self.live.running(time) as u32 as f32);
         // Das Vorbild zählt mit: Im letzten Bild ist die Form fertig, die Bewegung noch nicht.
-        uniforms.sun_dir.w = most + if before < 1.0 { fields::rest::MOST } else { 0.0 };
+        // Und wo der alte Boden noch steht, liegt er um das daneben, was V vom Schritt der Sim schon hinter sich hat.
+        uniforms.sun_dir.w = most + if before < 1.0 { fields::rest::MOST + now * self.step_most } else { 0.0 };
         uniforms.camera.w = self.focus;
         uniforms.sun_color.w = self.lod_texel();
         uniforms.jitter.z = if taa { scale.log2() } else { 0.0 };

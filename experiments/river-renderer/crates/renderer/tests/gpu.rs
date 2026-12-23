@@ -2600,7 +2600,7 @@ const WIND_PROBE: Probe = Probe {
 const SETTLE_PROBE: Probe = Probe {
     fields: WIND_PROBE.fields,
     import: "common/lift.wgsl",
-    body: "data[id.x] = vec4<f32>(settle_at(p.xy).x, settle_slope(p.xy), 0.0);",
+    body: "let g = glide_at(p.xy); data[id.x] = vec4<f32>(g.clock.x, settle_tilt(p.xy, g, 1.0, 0.0, 0.0), 0.0);",
 };
 
 /// Am Saum eines Strichs, der in einen Übergang fällt, ist der Ort weiter als sein Nachbar. Die Normale
@@ -2634,6 +2634,72 @@ fn the_rim_of_a_stroke_tilts_with_its_height() {
         off = off.max((rise - seen[k][1]).abs());
     }
     assert!(most * world.cell > 0.02 && off < 0.1 * most, "Neigung bis {most}, daneben um bis zu {off}");
+}
+
+/// Das vordere Ufer eines wandernden Laufs ist eine Böschung aus altem Land: Hier noch der alte Stand, einen
+/// Schritt weiter der neue. Diese Neigung steckt in keiner der beiden gemischten Normalen.
+#[test]
+fn the_bank_of_a_wandering_river_tilts_with_its_height() {
+    let Some(mut t) = rig("wanderufer", &[]) else { return };
+    let world = t.r.scene().manifest.world.clone();
+    let camera = t.camera;
+    t.frame(&camera);
+    let rect = renderer::fields::world_rect(&world);
+    // Der Lauf rückt um 2 Welt nach +x, sein altes Ufer bei `start`; davor liegt das alte Land 0,8 höher.
+    const FINE: usize = 128;
+    let (far, start) = (2.0, rect[0] + 0.4 * rect[3]);
+    let x = |k: usize| rect[0] + ((k % FINE) as f32 + 0.5) / FINE as f32 * rect[3];
+    let ramp = |a: f32, b: f32, x: f32| {
+        let t = ((x - a) / (b - a)).clamp(0.0, 1.0);
+        t * t * (3.0 - 2.0 * t)
+    };
+    let drift: Vec<[f32; 4]> = (0..FINE * FINE)
+        .map(|k| {
+            let ahead = (x(k) - start) / far;
+            [far * (1.0 - ramp(1.5, 3.0, ahead)), 0.0, ahead.clamp(0.0, 3.0), (ahead + 0.5).clamp(-1.0, 1.0)]
+        })
+        .collect();
+    let rest: Vec<[f32; 4]> = (0..FINE * FINE)
+        .map(|k| {
+            // Die Hälfte davon kennt schon die Sim.
+            let old = 0.8 * ramp(0.0, 0.4, x(k) - start) * (1.0 - ramp(1.8, 2.2, x(k) - start));
+            [0.5 * old, 0.0, 0.0, old]
+        })
+        .collect();
+    use wgpu::TextureFormat as F;
+    t.r.fields().create("drift", [FINE; 2], 1, F::Rgba32Float, bytemuck::cast_slice(&drift), rect);
+    t.r.fields().create("rest", [FINE; 2], 1, F::Rgba32Float, bytemuck::cast_slice(&rest), rect);
+    let points: Vec<[f32; 4]> =
+        (0..600).map(|k| [start - 1.0 + 0.01 * k as f32, rect[1] + 0.4 * rect[3], 0.0, 0.0]).collect();
+    let probe = || Probe {
+        fields: LIVE_FIELDS,
+        import: "common/lift.wgsl",
+        // Gezeigter Boden, seine Neigung längs x, die der Mischung allein, die mit `settle_tilt`.
+        body: "let g = glide_at(p.xy); let e = vec2<f32>(frame.field_rect.w / 64.0, 0.0); \
+               let at = drifted(p.xy, g.shift, g.clock.x); let s = g.clock.x; \
+               let mixed = (ground_of(p.xy + e, g.shift, s, g.left.x) - ground_of(p.xy - e, g.shift, s, g.left.x)) / (2.0 * e.x); \
+               let rise = ground_between(at, 1.0) - ground_between(at, 0.0); let sim = rest_of(p.xy).x - rest_of(p.xy).w; \
+               data[id.x] = vec4<f32>(ground_at(p.xy), (ground_at(p.xy + e) - ground_at(p.xy - e)) / (2.0 * e.x), \
+                   mixed, mixed + settle_tilt(p.xy, g, rise, sim, 0.0).x);",
+    };
+    for clock in [0.3, 0.6, 0.85] {
+        let uniforms = renderer::frame::FrameUniforms {
+            field_rect: rect.into(),
+            settle: glam::Vec4::new(clock, clock, 1.0, 0.0),
+            sun_dir: glam::Vec4::W,
+            ..bytemuck::Zeroable::zeroed()
+        };
+        let seen = run_points_in(&t, probe(), &points, uniforms);
+        let most = seen.iter().map(|v| v[1].abs()).fold(0.0, f32::max);
+        let off = |c: usize| seen.iter().map(|v| (v[c] - v[1]).abs()).fold(0.0, f32::max);
+        println!(
+            "Uhr {clock}: Neigung bis {most:.2}, Mischung daneben um {:.2}, mit settle_tilt {:.2}",
+            off(2),
+            off(3)
+        );
+        assert!(off(2) > 0.3 * most, "der Test sieht kein Ufer");
+        assert!(off(3) < 0.15 * most, "Uhr {clock}: Neigung bis {most}, daneben um bis zu {}", off(3));
+    }
 }
 
 /// Dasselbe für die Vorderkante: Front, Böe, `wind_edge`.

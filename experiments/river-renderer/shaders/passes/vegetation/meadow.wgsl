@@ -137,7 +137,7 @@ fn cs_scatter(@builtin(global_invocation_id) id: vec3<u32>, @builtin(num_workgro
     }
     let p = vec3<f32>(xz.x, textureSampleLevel(surface_top, samp_linear, uv, 0.0).r, xz.y);
     // Gesetzt wird im Bezugsraum des Stands, `placed` (cull.wgsl) hebt an.
-    let seen = p + vec3<f32>(0.0, lift_at(xz).x, 0.0);
+    let seen = p + vec3<f32>(0.0, lift_now(xz), 0.0);
     if (seen.y < frame.grid.w || p.y < frame.grid.w || !in_view(seen, cell * 3.0)) {
         return;
     }

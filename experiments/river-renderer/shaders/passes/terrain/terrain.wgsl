@@ -67,8 +67,9 @@ fn terrain_point(q: vec2<f32>) -> TerrainPoint {
     let v = lift_sim(xz);
     var at = vec4<f32>(xz, xz);
     var fade = vec2<f32>(0.0);
+    var g: Glide;
     if (settling()) {
-        let g = glide_at(xz);
+        g = glide_at(xz);
         fade = 1.0 - g.clock;
         at = drifted(xz, g.shift, g.clock.x);
     }
@@ -79,14 +80,15 @@ fn terrain_point(q: vec2<f32>) -> TerrainPoint {
     }
     let old = vec3<f32>(xz.x, textureSampleLevel(old_height, samp_linear, sim_uv(at.xy), lod).r, xz.y)
         + relief_read(old_world_disp, old_clip_disp, at.xy, relief_coord(at.xy, 0.7 * spacing, true)).xyz;
-    let up = textureSampleLevel(old_step, samp_linear, sim_uv(at.xy), 0.0).xyz;
+    // Beide Höhen enthalten ihre Sim-Höhe: Was V davon noch trägt, geht ab.
+    let up = textureSampleLevel(old_step, samp_linear, sim_uv(xz), 0.0).xyz;
     let left = fade;
     // Der Boden eines wandernden Laufs kam in diesem Bild ein Stück von der Seite.
     let aside = (left.y - left.x) * (at.zw - at.xy);
     // Wo ein Ort weiter ist als sein Nachbar, neigt sich die Fläche dazwischen.
-    let tilt = vec3<f32>(0.0, (now.y - old.y - up.x) * settle_slope(xz));
-    return TerrainPoint(mix(now, old, left.x), xz, v.xzw + left.x * up + tilt,
-        mix(now, old, left.y) + vec3<f32>(-aside.x, v.y + left.y * up.x, -aside.y));
+    let tilt = vec3<f32>(0.0, settle_tilt(xz, g, now.y - old.y, up.x, spacing));
+    return TerrainPoint(mix(now, old, left.x), xz, v.xzw + g.left.x * up + tilt,
+        mix(now, old, left.y) + vec3<f32>(-aside.x, v.y + g.left.y * up.x, -aside.y));
 }
 
 // `morph`: x Fortschritt, y Schenkel der Elter-Nachbarn (lod.rs `Leaf::morph`).
