@@ -114,6 +114,26 @@ fn bank_hardness(xz: vec2<f32>, y: f32, site: RockSite) -> f32 {
     return strata_hardness(strata_layer(y + 0.35 * (cloud(xz * 1.4 + 81.0, 1.4) - 0.5), site.bed), site.province);
 }
 
+// Werte aus `SimCore.MaterialRender`, gleich gehalten von `the_rock_rule_is_the_one_of_the_sim`.
+const ROCK_SLOPE_LO: f32 = 1.50;
+const ROCK_SLOPE_HI: f32 = 2.60;
+const CONVEX_REF: f32 = 0.12;
+const CONVEX_SLOPE_SHIFT: f32 = 0.50;
+
+// Felsmaske auf dem jetzigen Boden nach der Regel der Sim (`TerrainColorRenderer.rockTarget`): Gefälle
+// als Summe beider Achsen und Wölbung, beide über zwei Zellen nach jeder Seite.
+fn sim_rock(xz: vec2<f32>) -> f32 {
+    let d = 2.0 * frame.world.z;
+    let lod = log2(frame.world.z / surface_texel());
+    let e = ground_lod(xz + vec2<f32>(d, 0.0), lod);
+    let w = ground_lod(xz - vec2<f32>(d, 0.0), lod);
+    let s = ground_lod(xz + vec2<f32>(0.0, d), lod);
+    let n = ground_lod(xz - vec2<f32>(0.0, d), lod);
+    let convex = ground_lod(xz, lod) - 0.25 * (e + w + s + n);
+    let shift = CONVEX_SLOPE_SHIFT * clamp(convex / CONVEX_REF, -1.0, 1.0);
+    return smoothstep(ROCK_SLOPE_LO - shift, ROCK_SLOPE_HI - shift, (abs(e - w) + abs(s - n)) / (2.0 * d));
+}
+
 // Wo Fels ansteht, 0…1: die Felsmaske der Sim, dazu Köpfe harter Bänke, die
 // aus steilem Grashang herausstechen. `slope` = `Lie.rocky`, `y` Höhe.
 fn rock_amount(xz: vec2<f32>, y: f32, slope: f32, site: RockSite) -> f32 {
@@ -125,8 +145,12 @@ fn rock_amount(xz: vec2<f32>, y: f32, slope: f32, site: RockSite) -> f32 {
     let outcrop = 0.68 * smoothstep(0.65, 1.7, slope) + 0.42 * hard * smoothstep(0.55, 0.95, slope) + 0.7 * patchy;
     // Unter Wasser liegt Sand auf dem Hang.
     let dry = smoothstep(frame.grid.w - 0.5, frame.grid.w - 0.05, y + raised_at(xz).x);
-    // Die Felsmaske der Sim kennt den Strich noch nicht: dieselbe Schwelle wie dort (`MaterialRender`).
-    let mask = max(s.g, broken_ground(xz) * smoothstep(1.0, 2.1, slope));
+    // Die Felsmaske der Sim kennt den Strich noch nicht.
+    var mask = s.g;
+    let broken = broken_ground(xz);
+    if (broken > 0.0) {
+        mask = max(mask, broken * sim_rock(xz));
+    }
     return smoothstep(0.38, 0.62, mask * 1.1 + outcrop) * smoothstep(0.35, 0.8, slope) * dry;
 }
 

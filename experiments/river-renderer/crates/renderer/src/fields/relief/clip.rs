@@ -116,7 +116,7 @@ pub struct Window {
 pub const BORDER: i32 = 8;
 /// Breite eines Wachstums-Schritts und die kleinste, auf die ein knappes Budget ihn drückt.
 const STEP: i32 = 256;
-const LEAST: i32 = 32;
+pub const LEAST: i32 = 32;
 
 /// Ein Rechen-Auftrag einer Stufe: erst alle Formen, dann alle Schattierungen.
 #[derive(Default, Debug)]

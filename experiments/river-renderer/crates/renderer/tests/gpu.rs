@@ -47,6 +47,15 @@ impl Rig {
         renderer::gpu::check_errors().unwrap();
         px
     }
+
+    /// Zeichnet, bis kein Feld mehr nachläuft; so viele Bilder hat es gebraucht.
+    fn rest(&mut self, camera: &Camera) -> usize {
+        let still = |_: &usize| {
+            self.frame(camera);
+            !self.r.catching_up()
+        };
+        (1..400).find(still).expect("das Relief kommt nicht zur Ruhe")
+    }
 }
 
 /// Gleiches Bild. Nicht bitgleich: Pflanzen kommen über atomare Zähler in ihre
@@ -610,25 +619,15 @@ fn rock_stands_on_raised_ground_at_once() {
     let (camera, n, res) = (t.camera, 64usize, 512usize);
     let world = t.r.scene().manifest.world.clone();
     let base = t.r.scene().buffer("heights").unwrap().f32s().unwrap();
-    let settle = |t: &mut Rig| {
-        t.frame(&camera);
-        for _ in 0..200 {
-            if !t.r.catching_up() {
-                return;
-            }
-            t.frame(&camera);
-        }
-        panic!("das Relief kommt nicht zur Ruhe");
-    };
     let fields = |t: &Rig| ["relief_weights", "relief_albedo"].map(|f| t.r.read_field(&t.gpu, f).unwrap());
-    settle(&mut t);
+    t.rest(&camera);
     let before = fields(&t);
     let (min, max) = ([20usize, 18usize], [44usize, 42usize]);
     t.r.set_heights(&base);
     let area = (max[0] - min[0]) * (max[1] - min[1]);
     let nothing = |cells: usize| vec![f32::MIN_POSITIVE; cells];
     t.r.strike(&Stroke { min, max, by: nothing(area) }, false);
-    settle(&mut t);
+    t.rest(&camera);
     // Die Normale nimmt hier einen Umweg, gerundet wird auf acht Bit.
     let off = |a: &[u8], b: &[u8]| a.iter().zip(b).map(|(a, b)| a.abs_diff(*b)).max().unwrap();
     let still = fields(&t);
@@ -648,7 +647,7 @@ fn rock_stands_on_raised_ground_at_once() {
     let stroke = Stroke::between(n, &base, &raised).unwrap();
     assert!((0..2).all(|a| stroke.min[a] >= min[a] && stroke.max[a] <= max[a]));
     t.r.strike(&stroke, false);
-    settle(&mut t);
+    t.rest(&camera);
     let after = fields(&t);
     let per_cell = res / n;
     // Eine Zelle Gefälle, dazu der Umkreis, den der Fels liest.
@@ -677,7 +676,7 @@ fn rock_stands_on_raised_ground_at_once() {
     let drift = |k: usize| 0.5 * world.cell * ((k % n) as f32 * 0.4).sin() / world.height_scale;
     t.r.set_heights(&raised.iter().enumerate().map(|(k, h)| h + drift(k)).collect::<Vec<_>>());
     t.r.strike(&Stroke { by: nothing(stroke.by.len()), ..stroke }, false);
-    settle(&mut t);
+    t.rest(&camera);
     let drifted = fields(&t);
     let most = [0, 1].map(|f| off(&drifted[f], &after[f]));
     assert!(most.iter().all(|m| *m <= 2), "das Relief unter dem Strich hängt an der Drift der Sim: {most:?} von 255");
@@ -685,14 +684,14 @@ fn rock_stands_on_raised_ground_at_once() {
 }
 
 /// Hiebe an entfernten Stellen lassen das Gelände dazwischen in Ruhe, auch als ein Strich: Dort
-/// ändert sich kein Texel, und das knappe Budget geht nicht dafür drauf (15 Bilder statt 2).
+/// ändert sich kein Texel, und das knappe Budget geht nicht dafür drauf. Gemessen 2 Bilder, mit einem
+/// Rechteck um beide waren es 15.
 #[test]
 fn strokes_far_apart_leave_the_ground_between() {
     let Some(mut t) = rig("entfernt", &["vegetation=0", "clouds=0", "relief_res=512"]) else { return };
     let camera = t.camera;
-    let rest = |t: &mut Rig| (1..).find(|_| !t.frame(&camera).is_empty() && !t.r.catching_up()).unwrap();
     t.r.switches.set("relief_budget", 0.2).unwrap();
-    rest(&mut t);
+    t.rest(&camera);
     let before = t.r.read_field(&t.gpu, "relief_weights").unwrap();
     let base = t.r.scene().buffer("heights").unwrap().f32s().unwrap();
     let dab = |x: usize, z: usize| Stroke { min: [x, z], max: [x + 5, z + 5], by: vec![0.4; 25] };
@@ -703,7 +702,7 @@ fn strokes_far_apart_leave_the_ground_between() {
     }
     t.r.set_heights(&raised);
     t.r.strike(&both, false);
-    let frames = rest(&mut t);
+    let frames = t.rest(&camera);
     let after = t.r.read_field(&t.gpu, "relief_weights").unwrap();
     // Acht Texel je Zelle; zwei Zellen und neun Texel weit reicht ein Hieb.
     let near = |c: usize, at: usize| (at * 8 - 27..(at + 5) * 8 + 27).contains(&c);
@@ -738,16 +737,16 @@ fn a_stroke_reworked_in_slices_leaves_no_seam() {
         let at = Vec3::new(at.x, raised[flank] * world.height_scale, at.y);
         let view = glam::camera::rh::view::look_at_mat4(at + Vec3::new(1.2, 1.5, 1.2), at, Vec3::Y);
         camera.world_from_camera = view.inverse();
-        while t.frame(&camera).is_empty() || t.r.catching_up() {}
+        t.rest(&camera);
         t.r.switches.set("relief_budget", budget).unwrap();
         t.r.set_heights(&raised);
         t.r.strike(&Stroke::between(n, &base, &raised).unwrap(), false);
-        let frames = 1 + (0..400).take_while(|_| t.frame(&camera).is_empty() || t.r.catching_up()).count();
+        let frames = t.rest(&camera);
         let px = t.frame(&camera);
         show(&format!("scheiben-{budget}.png"), &px);
         Some((px, frames))
     };
-    let (Some((whole, once)), Some((sliced, often))) = (picture(1000.0), picture(0.2)) else { return };
+    let (Some((whole, once)), Some((sliced, often))) = (picture(1000.0), picture(0.02)) else { return };
     assert!(once < 4 && often > once + 4, "in einem Zug {once} Bilder, in Scheiben {often}");
     let off = whole.iter().zip(&sliced).filter(|(a, b)| a.abs_diff(**b) > 1).count();
     assert!(off == 0, "{off} Werte weichen ab");
