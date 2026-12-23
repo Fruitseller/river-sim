@@ -591,4 +591,6 @@ fn leave(ctx: &Context, hud: &Hud, state: &mut State, out: &mut Vec<Request>) {
             }
         }
     });
+    // Die Frage verdunkelt alles und nimmt jeden Klick, auch noch in dem Bild, das sie schließt.
+    ctx.data_mut(|d| d.get_temp_mut_or_default::<super::Panels>(shown()).places.push(Rect::EVERYTHING));
 }

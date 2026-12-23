@@ -448,6 +448,21 @@ fn no_click_falls_through_a_panel() {
         assert_eq!((0..4).flat_map(|_| b.frame()).collect::<Vec<_>>(), [], "der Eintrag wirkt nur einmal");
         assert_eq!(b.tap(entry), (vec![], true));
 
+        // Doppelklick auf einen Knopf, der „Beenden?" schließt: Das Bild, das den ersten verarbeitet,
+        // zeigt die Frage noch.
+        for (name, wanted) in [("Zurück", vec![]), ("Speichern und beenden", act(Action::Leave))] {
+            let mut b = Bench::new(size, scale);
+            b.ui.escape(&b.hud);
+            b.settle();
+            let button = b.pixel(b.place(name).center());
+            assert_eq!(b.tap(button), (vec![], false));
+            assert_eq!((0..2).flat_map(|_| b.frame()).collect::<Vec<_>>(), wanted);
+            assert!(!b.ui.asking());
+            assert_eq!(b.tap(button), (vec![], false), "der zweite Klick auf {name} geht durch die Frage");
+            assert_eq!((0..4).flat_map(|_| b.frame()).collect::<Vec<_>>(), [], "{name} wirkt nur einmal");
+            assert_eq!(b.tap(button), (vec![], true), "das Bild zeigt Gelände");
+        }
+
         // Der Zeitsprung bringt sein eigenes Panel mit: Der Klick gilt schon ihm.
         let mut b = Bench::new(size, scale);
         b.hud.jump = Some(leap(0.4, 100.0));

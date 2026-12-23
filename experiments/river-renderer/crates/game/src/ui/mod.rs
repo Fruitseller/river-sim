@@ -181,10 +181,6 @@ impl Ui {
     /// Der letzte Aufbau kommt ins Bild.
     fn picture(&mut self) {
         self.pictured.clone_from(&self.panels.places);
-        if self.built.2 {
-            // „Beenden?" verdunkelt alles.
-            self.pictured.push(Rect::EVERYTHING);
-        }
     }
 
     pub fn frame_time(&mut self, ms: f32) {
