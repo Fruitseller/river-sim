@@ -4,7 +4,8 @@
 use std::cmp::Ordering;
 use std::collections::BinaryHeap;
 
-struct Item(f32, u32);
+/// Zelle mit ihrem Wert; die Warteschlange gibt den kleinsten zuerst.
+pub(super) struct Item(pub f32, pub u32);
 
 impl PartialEq for Item {
     fn eq(&self, o: &Item) -> bool {
@@ -19,7 +20,7 @@ impl PartialOrd for Item {
 }
 impl Ord for Item {
     fn cmp(&self, o: &Item) -> Ordering {
-        o.0.total_cmp(&self.0) // kleinste Zeit zuerst
+        o.0.total_cmp(&self.0)
     }
 }
 

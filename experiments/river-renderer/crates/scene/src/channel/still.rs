@@ -3,7 +3,9 @@
 //! (`filled` > `heights`, ohne Eis). Seen brauchen Tiefe; in der Aue (Bankzellen,
 //! Altarme) zählen auch flache Senken, dort steht das Wasser wirklich flach.
 
-use super::march::{distance_to, march};
+use std::collections::BinaryHeap;
+
+use super::march::{Item, distance_to, march};
 use super::raster::NO_WATER;
 use super::{Input, lerp, smoothstep};
 
@@ -129,6 +131,58 @@ impl Pond {
     }
 }
 
+/// Wasser unter dieser Tiefe (Welt) prüft `held` nicht: Kein Leser zeigt es, und nach einem
+/// Schritt der Sim trägt fast jede Zelle so einen Film.
+const FILM: f32 = 0.002;
+
+/// Senkt `filled` auf das, was der Boden `h` halten kann (Welt-Y). Die Sim füllt ihre Senken am
+/// Anfang eines Schritts, `h` ist sein Ende: Was er dazwischen abträgt, stünde sonst als Wasser am
+/// Hang. An einer frisch gehobenen Küste ist das je Schritt eine halbe Einheit.
+///
+/// Jede nasse Zelle steht höchstens so hoch wie die niedrigste Schwelle auf dem Weg ins Trockene,
+/// gesucht vom Rand jeder Fläche nach innen (Priority Flood nur über die nassen Zellen, mit den acht
+/// Nachbarn der Sim).
+pub fn held(n: usize, h: &[f32], filled: &mut [f32], sea: f32) {
+    let wet: Vec<bool> = h.iter().zip(&*filled).map(|(h, f)| f - h > FILM && *f > sea + 1e-3).collect();
+    let near = |k: usize| {
+        let (i, j) = ((k % n) as isize, (k / n) as isize);
+        let around = (-1..=1).flat_map(|b| (-1..=1).map(move |a| (a, b))).filter(|d| *d != (0, 0));
+        // `None`: außerhalb der Welt.
+        around.map(move |(a, b)| {
+            let inside = |v: isize| (0..n as isize).contains(&v);
+            (inside(i + a) && inside(j + b)).then(|| ((j + b) * n as isize + i + a) as usize)
+        })
+    };
+    let mut level = vec![f32::INFINITY; n * n];
+    let mut heap = BinaryHeap::new();
+    for k in (0..n * n).filter(|&k| wet[k]) {
+        let out = |o: Option<usize>| match o {
+            None => Some(sea),
+            Some(o) => (!wet[o]).then(|| h[o].max(sea)),
+        };
+        let sill = near(k).filter_map(out).fold(f32::INFINITY, f32::min);
+        if sill < f32::INFINITY {
+            level[k] = sill.max(h[k]);
+            heap.push(Item(level[k], k as u32));
+        }
+    }
+    while let Some(Item(at, k)) = heap.pop() {
+        if at > level[k as usize] {
+            continue;
+        }
+        for o in near(k as usize).flatten().filter(|&o| wet[o]) {
+            let sill = at.max(h[o]);
+            if sill < level[o] {
+                level[o] = sill;
+                heap.push(Item(sill, o as u32));
+            }
+        }
+    }
+    for (f, level) in filled.iter_mut().zip(level) {
+        *f = f.min(level);
+    }
+}
+
 /// Nur Zellen, die mit drei Nachbarn ein Quadrat bilden. Eine Rinne von einer Zelle Breite ist
 /// kein Tümpel: schräg im Raster stünde sie als Perlenkette dunkler Löcher da.
 fn broad(n: usize, cells: &[usize]) -> Vec<usize> {
@@ -176,6 +230,62 @@ fn flood(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const N: usize = 24;
+
+    /// Ebene, die um `fall` je Spalte sinkt, dazu die Höhen einzelner Zellen.
+    fn ground(fall: f32, cells: &[(usize, usize, f32)]) -> Vec<f32> {
+        let mut h: Vec<f32> = (0..N * N).map(|k| 10.0 - fall * (k % N) as f32).collect();
+        cells.iter().for_each(|&(i, j, y)| h[j * N + i] = y);
+        h
+    }
+
+    /// Am Hang fließt alles ab: Der Boden vor dem Schritt der Sim ist kein See über dem danach.
+    #[test]
+    fn what_a_step_wears_off_a_slope_is_no_water() {
+        let before = ground(0.3, &[]);
+        let mut after = before.clone();
+        // Ein Block, den der Schritt 0,4 tief abtrug, wie am Fuß eines gehobenen Bergs.
+        (6..14).flat_map(|j| (5..15).map(move |i| j * N + i)).for_each(|k| after[k] -= 0.4);
+        let mut filled = before;
+        held(N, &after, &mut filled, 0.0);
+        // Nur die oberste Stufe des Blocks hält Wasser: Unten steht jetzt der alte Boden davor.
+        let deep = filled.iter().zip(&after).map(|(f, h)| f - h).fold(0.0, f32::max);
+        let wet = filled.iter().zip(&after).filter(|(f, h)| *f - *h > FILM).count();
+        assert!(deep <= 0.1 + 1e-4 && wet <= 8, "{wet} nasse Zellen, bis {deep} tief");
+    }
+
+    /// Ein See bleibt, wie er ist; hat der Schritt seinen Auslass eingetieft, sinkt er mit ihm,
+    /// auch über Eck.
+    #[test]
+    fn a_lake_stands_as_high_as_its_outlet() {
+        let bowl: Vec<_> = (8..14).flat_map(|j| (8..14).map(move |i| (i, j, 9.0))).collect();
+        let mut h = ground(0.0, &bowl);
+        let full: Vec<f32> = h.iter().map(|h| h.max(10.0)).collect();
+        let mut filled = full.clone();
+        held(N, &h, &mut filled, 0.0);
+        assert_eq!(filled, full);
+        // Rinne vom Eck des Sees schräg bis an den Rand der Welt.
+        (0..8).for_each(|i| h[i * N + i] = 9.4);
+        held(N, &h, &mut filled, 0.0);
+        for &(i, j, _) in &bowl {
+            assert_eq!(filled[j * N + i], 9.4);
+        }
+        assert!((0..8).all(|i| filled[i * N + i] == 9.4), "die Rinne ist leer");
+    }
+
+    /// Unter den Meeresspiegel läuft kein See aus.
+    #[test]
+    fn a_lagoon_keeps_the_level_of_the_sea() {
+        let h = ground(0.0, &[(5, 5, 7.0), (6, 5, 7.0)]);
+        let sea = 9.0;
+        let mut filled = h.clone();
+        (filled[5 * N + 5], filled[5 * N + 6]) = (9.5, 9.5);
+        let mut open = h.clone();
+        (0..6).for_each(|j| open[j * N + 5] = 7.0);
+        held(N, &open, &mut filled, sea);
+        assert_eq!([filled[5 * N + 5], filled[5 * N + 6]], [sea, sea]);
+    }
 
     #[test]
     fn a_ditch_one_cell_wide_is_no_pond() {

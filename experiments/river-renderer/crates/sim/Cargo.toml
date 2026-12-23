@@ -29,6 +29,10 @@ required-features = ["bridge"]
 name = "check_thread"
 required-features = ["bridge"]
 
+[[test]]
+name = "standing_water"
+required-features = ["bridge"]
+
 [[example]]
 name = "soak"
 required-features = ["bridge"]

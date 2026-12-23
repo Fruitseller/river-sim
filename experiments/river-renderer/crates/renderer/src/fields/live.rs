@@ -38,9 +38,14 @@ impl Net {
     fn new(w: &scene::World, heights: &[f32], filled: &[f32], fields: &[&scene::Buffer]) -> anyhow::Result<Net> {
         let field = |name: &str| fields.iter().find(|b| b.name == name).with_context(|| format!("{name} fehlt"));
         let world = |v: &[f32]| v.iter().map(|h| h * w.height_scale).collect::<Vec<f32>>();
+        let (heights, mut filled) = (world(heights), world(filled));
+        // Wie im Gerinne, sonst gälte der Abtrag des letzten Schritts als Wasser vor dem Strich.
+        if [heights.len(), filled.len()] == [w.n * w.n; 2] {
+            scene::channel::held(w.n, &heights, &mut filled, w.sea_level * w.height_scale);
+        }
         let net = Net {
-            heights: world(heights),
-            filled: world(filled),
+            heights,
+            filled,
             receiver: bytemuck::pod_collect_to_vec(&field("sim_receiver")?.bytes),
             area: field("sim_area")?.f32s()?.into_iter().map(|a| a / (w.cell * w.cell)).collect(),
         };
