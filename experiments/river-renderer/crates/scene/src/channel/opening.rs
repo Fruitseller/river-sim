@@ -450,10 +450,20 @@ mod tests {
         }
     }
 
+    /// Wo ein Lauf nur wandert, bleibt die Uhr die aller; allein der Versatz sagt, dass er rückt.
     #[test]
     fn a_river_that_only_wanders_opens_nothing() {
         let input = input();
-        let old = run(0.0);
-        assert_eq!(field(&input, &old, &[run(1.5)], &[still()]).size, 0);
+        let (old, now) = (run(0.0), run(6.0));
+        let moves = drift::moves(&Before::new(&input, [&old[..]].into_iter()), std::slice::from_ref(&now));
+        let field = field(&input, &old, &[now], &moves);
+        assert!(field.drift.iter().any(|d| from_half(d[1]) > 0.8), "der Lauf rückt");
+        for (k, bed) in field.beds.iter().enumerate() {
+            let (x, z, bed) = (0.5 * (k % field.size) as f32, 0.5 * (k / field.size) as f32, bed.map(from_half));
+            // An den Schultern der Biegung, wo der Versatz ausläuft, zögert das Land etwas.
+            let on_the_way = (65.0..85.0).contains(&x) && (38.0..48.0).contains(&z);
+            let most = if on_the_way { 0.03 } else { 0.25 };
+            assert!(bed[0] < most && bed[1] > 1.0 - most, "Bett bei {x}/{z}: {bed:?}");
+        }
     }
 }

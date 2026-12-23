@@ -1173,12 +1173,13 @@ impl Game {
         };
         clock.roll = roll;
         let mut shown = Shown { stamp: b.stamp, renderer: b.renderer, ground: b.ground, clock, heights: Vec::new() };
-        shown.follow(true);
         // Fehlt dem neuen Stand ein Strich, steht auch auf dessen Boden sein Fels.
         self.strokes.retain(|(state, _)| kept && *state > shown.stamp.state);
         for (_, stroke) in &self.strokes {
             shown.renderer.strike(stroke, true);
         }
+        // Erst jetzt: Der Zeiger braucht den Boden ohne diese Striche.
+        shown.follow(true);
         // Fehlt dem neuen Stand der letzte Strich, bekommt er dessen Wasserlauf noch einmal.
         self.water =
             self.water.take().filter(|w| w.stamp.world == shown.stamp.world && w.stamp.state > shown.stamp.state);

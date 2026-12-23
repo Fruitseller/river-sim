@@ -794,6 +794,10 @@ impl Renderer {
         self.uniforms = uniforms;
         let next = (self.settle[0] + dt / self.settle_seconds.max(1e-3)).min(1.0);
         self.settle = [if self.settle_at.is_some() { settle } else { next }, settle];
+        if self.settled() {
+            // Nur der Übergang braucht die Kopie für den Zeiger (~25 MB).
+            self.fields.set_opening(None);
+        }
         self.frame_index = self.frame_index.wrapping_add(1);
         self.accumulated = self.accumulated.map(|k| k + 1);
         submission
