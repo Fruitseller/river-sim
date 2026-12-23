@@ -224,9 +224,23 @@ impl Lift {
                 s.since[k] += by;
             }
         }
+        self.reopen(stroke);
+    }
+
+    /// Meldet alle Striche noch einmal: Ein neu gebautes Relief kennt sie nicht.
+    pub fn strike_again(&mut self) {
+        let by = std::mem::take(&mut self.struck.all);
+        if !by.is_empty() {
+            let all = Stroke { min: [0, 0], max: [self.n; 2], by };
+            self.reopen(&all);
+            self.struck.all = all.by;
+        }
+    }
+
+    fn reopen(&mut self, stroke: &Stroke) {
         // Eine Zelle Rand: So weit reicht das Gefälle.
         let world = Rect::new([0, 0], [self.n as i32; 2]);
-        stroke.areas().iter().for_each(|r| gather(&mut s.open, r.grown(1).intersect(&world)));
+        stroke.areas().iter().for_each(|r| gather(&mut self.struck.open, r.grown(1).intersect(&world)));
     }
 
     /// Lädt den Boden unter neuen Strichen hoch. Liefert ihre Zellen (x, z).

@@ -580,6 +580,7 @@ impl Renderer {
             None,
         )?;
         self.mark_fields_dirty();
+        self.lift.strike_again();
         self.prev_view_proj = None;
         // Muster über mehrere Bilder (Jitter, Wolken) beginnen mit den neuen Verläufen von vorn.
         self.frame_index = 0;

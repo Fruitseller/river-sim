@@ -741,9 +741,14 @@ fn the_rework_of_a_stroke_reaches_far_enough() {
         t.rest(&camera);
     }
     let whole = fields(&t);
+    // Auch neu gebaut (Taste R) kennt das Relief den Strich noch.
+    t.r.reload_shaders(&t.gpu).unwrap();
+    t.rest(&camera);
+    let anew = fields(&t);
     for f in 0..2 {
-        let off = part[f].iter().zip(&whole[f]).filter(|(a, b)| a.abs_diff(**b) > 4).count();
-        assert!(off == 0, "Feld {f}: {off} Werte zeigen noch den Boden vor dem Strich");
+        let off = |seen: &[u8]| seen.iter().zip(&whole[f]).filter(|(a, b)| a.abs_diff(**b) > 4).count();
+        let off = [&part, &anew].map(|seen| off(&seen[f]));
+        assert!(off == [0, 0], "Feld {f}: {off:?} Werte zeigen noch den Boden vor dem Strich");
     }
 }
 
