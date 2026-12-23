@@ -39,6 +39,26 @@ fn struck_at(xz: vec2<f32>) -> f32 {
     return smoothstep(0.05, 0.60, textureSampleLevel(stroke_field, samp_linear, sim_uv(xz), 0.0).r);
 }
 
+// Örtlicher Fortschritt zu den Uhrzeiten `at` aus einem Texel von `opening_field`.
+fn settle_of(field: vec4<f32>, at: vec2<f32>) -> vec2<f32> {
+    let o = vec2<f32>(field.x, min(field.y, 1.0));
+    let share = (1.0 - o.y) / (1.0 - OPENING_DURATION);
+    // Durch den Rest geteilt, nicht durch die gerundete Dauer: am Ende steht genau 1.
+    let p = clamp((at - o.x) / min(o.y, 1.0 - o.x), vec2<f32>(0.0), vec2<f32>(1.0));
+    // Das Bett setzt weich ein und aus, ringsum bleibt der Gang der Uhr.
+    let clock = p + share * (p * p * (3.0 - 2.0 * p) - p);
+    let far = length(field.zw);
+    if (far <= 0.05 || !sw_on(SW_SETTLE_DRIFT)) {
+        return clock;
+    }
+    // Vor einem wandernden Ufer steht das alte Land still, bis es abbricht. Wohin es nie kommt, wird
+    // es allmählich das neue, die neue Uferkante erst zum Schluss.
+    let when = field.y - 1.0;
+    let start = 1.0 - 0.35 * smoothstep(0.85, 1.0, when) - 0.65 * smoothstep(1.0, 1.7, when);
+    let land = clamp((clock - start) / max(1.0 - start, 1e-3), vec2<f32>(0.0), vec2<f32>(1.0));
+    return mix(clock, land, unspoilt(field, clock.x) * smoothstep(0.1, 0.5, far));
+}
+
 // Fortschritt vom vorigen in diesen Stand der Sim an einem Ort, für alles, was beide mischt. x jetzt,
 // y im vorigen Bild: 0 alter, 1 neuer Stand, nie später fertig als `frame.settle`. z Uhr minus Ankunft
 // des Wassers (negativ: es kommt noch), w Anteil neues Flussbett (0: z gilt nicht).
@@ -47,19 +67,10 @@ fn settle_at(xz: vec2<f32>) -> vec4<f32> {
         return vec4<f32>(1.0, 1.0, 1.0, 0.0);
     }
     let field = textureSampleLevel(opening_field, samp_linear, sim_uv(xz), 0.0);
-    let o = vec2<f32>(field.x, min(field.y, 1.0));
-    let share = (1.0 - o.y) / (1.0 - OPENING_DURATION);
-    // Durch den Rest geteilt, nicht durch die gerundete Dauer: am Ende steht genau 1.
-    let p = clamp((frame.settle.xy - o.x) / min(o.y, 1.0 - o.x), vec2<f32>(0.0), vec2<f32>(1.0));
-    // Das Bett setzt weich ein und aus, ringsum bleibt der Gang der Uhr.
-    var clock = p + share * (p * p * (3.0 - 2.0 * p) - p);
-    // Vor einem wandernden Ufer steht das alte Land still, bis es abbricht.
-    let far = length(field.zw);
-    if (far > 0.05 && sw_on(SW_SETTLE_DRIFT)) {
-        let land = clock * smoothstep(1.0, 1.7, field.y - 1.0);
-        clock = mix(clock, land, unspoilt(field, clock.x) * smoothstep(0.1, 0.5, far));
-    }
-    return vec4<f32>(mix(clock, vec2<f32>(1.0), struck_at(xz)), frame.settle.x - o.x - 0.5 * o.y, share);
+    let clock = settle_of(field, frame.settle.xy);
+    let share = 1.0 - min(field.y, 1.0);
+    return vec4<f32>(mix(clock, vec2<f32>(1.0), struck_at(xz)), frame.settle.x - field.x - 0.5 * (1.0 - share),
+        share / (1.0 - OPENING_DURATION));
 }
 
 // Gefälle von `settle_at(xz).x`: gehört, mal Höhenunterschied der Stände, zur Normalen. Null, wo weder ein

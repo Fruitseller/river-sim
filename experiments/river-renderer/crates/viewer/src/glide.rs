@@ -122,7 +122,7 @@ fn stills(
     save(&mut shown, "alt")?;
     next.continue_from(&shown);
     drop(shown);
-    for part in [0, 25, 50, 75, 100] {
+    for part in [0, 25, 50, 75, 99, 100] {
         let s = part as f32 / 100.0;
         next.settle_at = Some(s);
         next.set_heights(&from.iter().zip(to).map(|(a, b)| a + (b - a) * s).collect::<Vec<_>>());

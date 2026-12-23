@@ -137,8 +137,14 @@ fn front_on_ground(xz: vec2<f32>, past_height: texture_2d<f32>) -> Front {
     if (f.fills + f.drains > 0.0 || abs(f.level - sea) < 1e-3) {
         return f;
     }
-    let depth = mix(select(-EMPTY, past.x - old, past.x > NO_WATER), select(-EMPTY, now - own, now > NO_WATER), front_settle(xz));
-    f.level = tied(f.level, ground, depth, past.y, coastal);
+    // Über Land nennt ein Stand den Spiegel irgendeines nahen Laufs, oft weit darunter. Von dort käme
+    // das Wasser zu spät und risse den Fluss auf: Es steigt knapp unter dem Boden auf und sinkt dorthin.
+    if (max(past.x, now) > NO_WATER) {
+        let start = max(past.x, min(now, old) - EMPTY);
+        let end = max(now, min(past.x, own) - EMPTY);
+        let t = front_settle(xz);
+        f.level = tied(mix(start, end, t), ground, mix(start - old, end - own, t), past.y, coastal);
+    }
     f.top = f.level;
     return f;
 }

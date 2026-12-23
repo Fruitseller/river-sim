@@ -350,6 +350,41 @@ fn a_successor_glides_from_the_old_ground_to_its_own() {
     assert!(steps[2] - steps[0] > 0.25 && steps[0] < steps[1] && steps[1] < steps[2], "das Bett weicht: {steps:?}");
 }
 
+/// Ob neues Bett, wandernder Lauf oder Land davor: Am Ende des Übergangs steht überall genau der neue
+/// Stand, und niemand holt ihn erst in den letzten Bildern ein. Sonst spränge das Bild beim Tausch.
+#[test]
+fn every_place_arrives_by_the_end_of_the_glide() {
+    let Some(mut t) = rig("ankunft", &["height_res=512", "channel_res=512"]) else { return };
+    let camera = t.camera;
+    t.frame(&camera);
+    // Texel von `opening`: neue Betten, dann wandernde Läufe mit Ankunft 0…3 und Versatz 0…2,5.
+    let beds = (0..12).map(|k| [0.05 * k as f32, 0.35 + 0.05 * (k % 3) as f32, 0.0, 0.0]);
+    let walks = (0..61 * 11).map(|k| [0.0, 1.0 + 0.05 * (k % 61) as f32, 0.25 * (k / 61) as f32, 0.0]);
+    let points: Vec<[f32; 4]> = beds.chain(walks).collect();
+    let probe = || Probe {
+        fields: &[
+            "height",
+            "height_minmax",
+            "water_level",
+            "channel",
+            "flow_velocity",
+            "aue_time",
+            "aue_form",
+            "aue_chron",
+            "wind_flow",
+            "wind_shelter",
+        ],
+        import: "common/live.wgsl",
+        body: "data[id.x] = vec4<f32>(settle_of(p, vec2<f32>(0.0)).x, settle_of(p, vec2<f32>(0.96)).x, settle_of(p, vec2<f32>(0.99)).x, settle_of(p, vec2<f32>(1.0)).x);",
+    };
+    for (p, s) in points.iter().zip(run_points_in(&t, probe(), &points, *t.r.frame_uniforms())) {
+        assert!(s[0] == 0.0 && s[3] > 1.0 - 1e-6, "{p:?}: Anfang und Ende {s:?}");
+        // Nur die Uferkante selbst (Ankunft 0,85…1) bricht so spät ab.
+        assert!(s[2] > 0.95 || (1.85..2.0).contains(&p[1]), "{p:?}: kurz vor Schluss erst {s:?}");
+        assert!(s[1] <= s[2] && s[2] <= s[3], "{p:?}: rückwärts {s:?}");
+    }
+}
+
 /// Beim Tausch steht das Wasser noch, wo der vorige Stand es zeigte, am Ende des Übergangs, wo
 /// der neue es hat: Spiegel, Uferabstand und Breite.
 #[test]
