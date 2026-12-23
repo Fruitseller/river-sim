@@ -106,8 +106,9 @@ fn tilt_of(l: vec4<f32>, h: f32) -> vec2<f32> {
     return select(vec2<f32>(0.0), vec2<f32>(l.x - l.y, l.z - l.w) / (2.0 * h), min(min(l.x, l.y), min(l.z, l.w)) > NO_WATER);
 }
 
-// Gefälle des gezeigten Spiegels über ±`h`. Beim Gleiten das der beiden Stände für sich: Wo nur
-// einer Wasser hat, taucht der gezeigte Spiegel ab, und sein Rand läse sich als Wasserfall.
+// Gefälle des gezeigten Spiegels über ±`h`. Beim Gleiten das der beiden Stände für sich, wo nur
+// einer Wasser hat: Dort taucht der gezeigte Spiegel ab, und sein Rand läse sich als Wasserfall. Läuft
+// der Fluss in beiden, gilt der gezeigte, sonst spränge der Schaum an Anfang und Ende jedes Übergangs.
 fn level_tilt(xz: vec2<f32>, h: f32) -> vec2<f32> {
     let x = vec2<f32>(h, 0.0);
     let z = vec2<f32>(0.0, h);
@@ -115,11 +116,21 @@ fn level_tilt(xz: vec2<f32>, h: f32) -> vec2<f32> {
         let at = drifted(xz, shift, settled);
         let q = at.zw;
         let p = at.xy;
+        // Außerhalb des eigenen Betts springt das Spiegelfeld eines Stands von Lauf zu Lauf.
+        let runs = vec2<f32>(step(past_at(p).y, -h), step(channel_at(q).shore, -h));
+        if (runs.x * runs.y > 0.0) {
+            return shown_tilt(xz, h);
+        }
         let now = tilt_of(vec4<f32>(water_level_at(q + x), water_level_at(q - x), water_level_at(q + z), water_level_at(q - z)), h);
         let past = tilt_of(vec4<f32>(past_at(p + x).x, past_at(p - x).x, past_at(p + z).x, past_at(p - z).x), h);
-        // Außerhalb des eigenen Betts springt das Spiegelfeld eines Stands von Lauf zu Lauf.
-        return mix(past * step(past_at(p).y, -h), now * step(channel_at(q).shore, -h), settled);
+        return mix(past * runs.x, now * runs.y, settled);
     }
+    return shown_tilt(xz, h);
+}
+
+fn shown_tilt(xz: vec2<f32>, h: f32) -> vec2<f32> {
+    let x = vec2<f32>(h, 0.0);
+    let z = vec2<f32>(0.0, h);
     return vec2<f32>(level_here(xz + x) - level_here(xz - x), level_here(xz + z) - level_here(xz - z)) / (2.0 * h);
 }
 
