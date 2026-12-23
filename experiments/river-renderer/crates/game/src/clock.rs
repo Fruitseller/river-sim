@@ -231,8 +231,15 @@ impl Clock {
         self.soft = !rolling;
         // Der neue Renderer kennt die Höhen noch nicht.
         self.changed = true;
-        // Kam er zu spät, gleitet er trotzdem nicht hastig herein.
-        self.least = if rolling { 0.6 * self.cycle } else { 1.0 };
+        // Der nächste kommt frühestens nach einem Umlauf: So lange gleitet dieser mindestens. Sonst holten
+        // die ersten nach dem Start ihren Rückstand hastig auf, und der Fluss stünde bis zum nächsten still.
+        self.least = if running {
+            self.cycle
+        } else if rolling {
+            0.6 * self.cycle
+        } else {
+            1.0
+        };
     }
 
     /// Wie lange (s) der letzte Stand von der Bestellung bis fertig brauchte.
@@ -294,8 +301,21 @@ mod tests {
     /// `cycle` Sekunden. Nach `pause` Sekunden hält die Simulation. Liefert die Bilder, die
     /// Zeiten der Tausche und das Jahr der Simulation.
     fn play(cycle: f64, rate: f64, seconds: f64, pause: f64) -> (Vec<Shown>, Vec<f64>, f64) {
+        // Der dritte braucht länger: So entsteht ein ungleiches Paar.
+        run(cycle, rate, seconds, pause, Some(0.0), 2)
+    }
+
+    /// `play` mit dem Stand, der beim Start schon bestellt ist, und dem, der doppelt so lange braucht.
+    fn run(
+        cycle: f64,
+        rate: f64,
+        seconds: f64,
+        pause: f64,
+        mut order: Option<f64>,
+        late: usize,
+    ) -> (Vec<Shown>, Vec<f64>, f64) {
         let mut c = Clock::new(0.0, flat(0.0));
-        let (mut sim, mut tick, mut since, mut order, mut out) = (0.0, 0.0, 0.0, Some(0.0), Vec::new());
+        let (mut sim, mut tick, mut since, mut out) = (0.0, 0.0, 0.0, Vec::new());
         let (mut path, mut shown, mut old) = (Vec::new(), Vec::new(), 0.0);
         for k in 0..(seconds / DT) as usize {
             (tick, since) = (tick + DT, since + DT);
@@ -305,8 +325,7 @@ mod tests {
                 c.push(sim, flat((sim / 1000.0) as f32));
             }
             c.step(DT, running, rate);
-            // Der dritte braucht länger: So entsteht ein ungleiches Paar.
-            let takes = if shown.len() == 2 { 2.0 * cycle } else { cycle };
+            let takes = if shown.len() == late { 2.0 * cycle } else { cycle };
             if order.is_some() && since >= takes && c.settled() {
                 old = c.state;
                 c.show(order.take().unwrap(), running);
@@ -352,6 +371,17 @@ mod tests {
         assert!(resting < 1800 / 20, "{resting} von 1800 Bildern ohne Bewegung");
         let most = late.windows(2).map(|w| w[1].1 - w[0].1).fold(0.0, f32::max);
         assert!(most < 2.5 * DT as f32 / 2.6, "größter Schritt {most}");
+    }
+
+    /// Nach dem Start holt der Fluss den Vorlauf auf, ohne zwischen den ersten Ständen zu ruhen.
+    #[test]
+    fn the_first_states_glide_without_a_rest() {
+        for (cycle, rate) in [(2.6, 60.0), (3.1, 60.0), (2.6, 30.0), (2.6, 10.0)] {
+            let (path, shown, _) = run(cycle, rate, 20.0, 20.0, None, usize::MAX);
+            let frame = |t: f64| (t / DT).round() as usize;
+            let resting = path[frame(shown[0])..frame(shown[2])].iter().filter(|p| p.1 >= 1.0).count();
+            assert!((resting as f64) * DT < 0.35, "{cycle} s, {rate}: {} s Stillstand", resting as f64 * DT);
+        }
     }
 
     /// Ein Strich liegt sofort auf dem Bild, auch wenn die Simulation weit voraus ist, und
