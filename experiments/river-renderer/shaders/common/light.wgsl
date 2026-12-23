@@ -324,10 +324,18 @@ fn wall_offset(n: vec3<f32>) -> vec3<f32> {
 
 // Bergschatten auf dem Gelände selbst, ein Abgriff: für Felder und grobe Fragen (Abpraller,
 // Belichtung, Trocknung). Mit demselben Vorhalt, sonst gälte jede Wand unter ihrer
-// eigenen Leiste als beschattet.
+// eigenen Leiste als beschattet. Beim Gleiten für jeden Stand vor SEINER Wand: Mit der neuen
+// für beide sprang im Tausch-Bild die örtliche Belichtung, wo ein Ufer gewandert ist.
 fn ground_sun_visibility(world: vec3<f32>, n: vec3<f32>) -> f32 {
-    let s = ShadePoint(world, n, vec2<f32>(-1.0), CLASS_TERRAIN, 0u);
-    return sun_visibility_lod(world + wall_clearance(s) + n * 0.04, 1.0);
+    let at = world + n * 0.04;
+    let p = at + wall_offset(surface_normal_lod(world.xz, 3.0));
+    let v = disc_above(sun_horizon(sun_heights(p.xz, 1.0), sun_query_y(p)));
+    let left = then_left();
+    if (left <= 0.0) {
+        return v;
+    }
+    let q = at + wall_offset(then_normal(world.xz, 3.0));
+    return mix(v, disc_above(sun_horizon(sun_heights_of(then_sun_h, q.xz, 1.0), then_query_y(q))), left);
 }
 
 // Mitten im Übergang steht die Form zwischen beiden Ständen: Ragt der Fels eines Stands weiter

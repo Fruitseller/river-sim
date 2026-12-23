@@ -150,6 +150,11 @@ impl TreeShadow {
         fit
     }
 
+    /// Die Karte bleibt liegen, wo der abgelöste Renderer sie hatte: Neu eingepasst wechselte ihr Rand.
+    pub fn continue_from(&self, old: &TreeShadow) {
+        self.held.set(old.held.get());
+    }
+
     /// `height` = das Gelände und damit der Bestand ist eben neu gerechnet.
     pub fn draw(
         &self,

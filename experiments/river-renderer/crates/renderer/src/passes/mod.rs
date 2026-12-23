@@ -179,6 +179,7 @@ impl Passes {
     pub fn continue_from(&mut self, old: &Passes) {
         self.taa.continue_from(&old.taa);
         self.clouds.continue_from(&old.clouds);
+        self.fields.light().continue_from(old.fields.light());
     }
 
     /// Neue Auflösung: nur Module mit eigenen bildgroßen Texturen legen diese

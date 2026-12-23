@@ -1051,6 +1051,11 @@ impl LightField {
         self.gliding.set(true);
     }
 
+    /// Bei derselben Kamera, s. `Renderer::continue_from`.
+    pub fn continue_from(&self, old: &LightField) {
+        self.trees.continue_from(&old.trees);
+    }
+
     /// Nach dem Übergang liest niemand mehr die Schattenhöhen des vorigen Stands.
     pub fn release_then(&mut self) {
         if !self.gliding.replace(false) {
