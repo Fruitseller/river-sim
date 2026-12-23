@@ -6,7 +6,7 @@
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Once};
 use std::time::{Duration, Instant};
 
 use renderer::orbit::Ground;
@@ -42,8 +42,41 @@ enum Job {
     Drop(#[allow(dead_code, reason = "nur zum Freigeben")] Box<Renderer>),
 }
 
-/// Meldung der letzten Panik, mit Ort.
-static LAST_PANIC: Mutex<String> = Mutex::new(String::new());
+/// Name des Fadens, der die Weltstände baut.
+const THREAD: &str = "felder";
+
+/// Meldung der Panik, an der der laufende Weltstand scheitert, mit Ort.
+static CAUSE: Mutex<String> = Mutex::new(String::new());
+
+/// Merkt sich ab jetzt in `CAUSE`, woran der Feld-Faden scheitert. Aus dem Bundle gestartet liest
+/// niemand stderr: Die Meldung samt Ort muss ins Protokoll. Der Haken gilt für den ganzen Prozess,
+/// deshalb hängt er nur einmal, egal wie viele Worker starten.
+fn watch_panics() {
+    static ONCE: Once = Once::new();
+    ONCE.call_once(|| {
+        let print = std::panic::take_hook();
+        std::panic::set_hook(Box::new(move |info| {
+            // Die Helfer des Feld-Fadens tragen keinen Namen. Scheitert einer, meldet der Feld-Faden
+            // danach nur noch, dass er ihn verlor: Die erste Meldung nennt die Ursache.
+            if std::thread::current().name().is_none_or(|name| name == THREAD) {
+                let mut cause = CAUSE.lock().unwrap();
+                if cause.is_empty() {
+                    *cause = info.to_string().replace('\n', " ");
+                }
+            }
+            print(info);
+        }));
+    });
+}
+
+/// Scheitert EIN Stand an seiner Welt, geht das Spiel mit dem nächsten weiter.
+fn guarded<T>(stamp: Stamp, build: impl FnOnce() -> anyhow::Result<T>) -> anyhow::Result<T> {
+    CAUSE.lock().unwrap().clear();
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(build)).unwrap_or_else(|_| {
+        let (Stamp { world, state, year }, what) = (stamp, CAUSE.lock().unwrap());
+        Err(anyhow::anyhow!("Weltstand {world}.{state} (Jahr {year:.0}) ausgefallen: {what}"))
+    })
+}
 
 pub struct Worker {
     jobs: Sender<Job>,
@@ -58,14 +91,9 @@ impl Worker {
         let (out, done) = channel();
         let freed = Arc::new(AtomicBool::new(false));
         let mark = freed.clone();
-        // Aus dem Bundle gestartet liest niemand stderr: Die Meldung samt Ort muss ins Protokoll.
-        let print = std::panic::take_hook();
-        std::panic::set_hook(Box::new(move |info| {
-            *LAST_PANIC.lock().unwrap() = info.to_string().replace('\n', " ");
-            print(info);
-        }));
+        watch_panics();
         let thread = std::thread::Builder::new()
-            .name("felder".into())
+            .name(THREAD.into())
             .spawn(move || {
                 // Vor der ersten Welt steht noch ein Ladebild: deren Felder rechnet er samt GPU
                 // fertig. Später liefe das nur in die Bilder des alten Stands hinein.
@@ -103,11 +131,7 @@ impl Worker {
                             Ok(Built { stamp, renderer, ground, since, worker: started.elapsed() })
                         })
                     };
-                    // Scheitert EIN Stand an seiner Welt, geht das Spiel mit dem nächsten weiter.
-                    let built = std::panic::catch_unwind(std::panic::AssertUnwindSafe(build)).unwrap_or_else(|_| {
-                        let (Stamp { world, state, year }, what) = (stamp, LAST_PANIC.lock().unwrap());
-                        Err(anyhow::anyhow!("Weltstand {world}.{state} (Jahr {year:.0}) ausgefallen: {what}"))
-                    });
+                    let built = guarded(stamp, build);
                     if built.is_err() {
                         // Was halb gerechnet ist, erbt niemand.
                         memory = Default::default();
@@ -320,4 +344,56 @@ fn finished(gpu: &Gpu) -> Receiver<Instant> {
         let _ = done.send(Instant::now());
     });
     at
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Adresse des Hakens, der gerade hängt.
+    fn hook() -> *const () {
+        let hook = std::panic::take_hook();
+        let at = (&raw const *hook).cast();
+        std::panic::set_hook(hook);
+        at
+    }
+
+    fn die(what: &str) {
+        panic!("{what}");
+    }
+
+    /// Ein Faden, der nichts mit den Weltständen zu tun hat, stürzt ab.
+    fn stranger_dies() {
+        let stranger = std::thread::Builder::new().name("fremd".into()).spawn(|| die("fremde Panik"));
+        assert!(stranger.unwrap().join().is_err());
+    }
+
+    /// Ein Test für beides: Haken und `CAUSE` gelten für den ganzen Prozess.
+    #[test]
+    fn only_the_field_thread_names_the_cause_and_the_hook_hangs_once() {
+        watch_panics();
+        let first = hook();
+        watch_panics();
+        assert_eq!(first, hook(), "jeder Worker hängt einen Haken über den vorigen");
+
+        const STAMP: Stamp = Stamp { world: 1, state: 2, year: 30.0 };
+        let fine = guarded(STAMP, || {
+            stranger_dies();
+            Ok(())
+        });
+        fine.expect("ein fremder Faden scheiterte, nicht der Stand");
+        assert_eq!(*CAUSE.lock().unwrap(), "");
+        // Scheitert ein Helfer, steht seine Meldung da, nicht die des Fremden und nicht nur, dass er fehlt.
+        let build = || {
+            guarded(STAMP, || {
+                stranger_dies();
+                std::thread::scope(|s| s.spawn(|| die("Lauf ohne Punkte")).join().expect("Helfer"));
+                Ok(())
+            })
+        };
+        let built = std::thread::Builder::new().name(THREAD.into()).spawn(build).unwrap().join().unwrap();
+        let text = built.unwrap_err().to_string();
+        assert!(text.starts_with("Weltstand 1.2 (Jahr 30) ausgefallen: "), "{text}");
+        assert!(text.contains("takeover.rs") && text.contains("Lauf ohne Punkte"), "{text}");
+    }
 }
