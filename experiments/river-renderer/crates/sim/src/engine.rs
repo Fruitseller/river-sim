@@ -308,7 +308,7 @@ impl<B: Backend> Engine<B> {
             if done {
                 self.rest();
             }
-            self.step(years, if done { Trigger::Settled } else { Trigger::JumpChunk })
+            self.step(years, if done { Trigger::JumpEnd } else { Trigger::JumpChunk })
         } else {
             self.accrue();
             let years = std::mem::take(&mut self.due).min(MAX_STEP_YEARS);
@@ -377,7 +377,7 @@ impl<B: Backend> Engine<B> {
                     if self.unsent {
                         self.changed(Trigger::Stroke)?;
                     }
-                    self.changed(Trigger::Settled)?;
+                    self.changed(Trigger::JumpEnd)?;
                 }
             }
         }

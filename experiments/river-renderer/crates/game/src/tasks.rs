@@ -94,10 +94,9 @@ impl Tasks {
         self.jump.as_mut().map(|j| j.cancelled = true).is_some()
     }
 
-    /// Ein `Settled` aus diesem Jahr ist da. Endet damit der Sprung, oder war es nur ein Strich
-    /// zwischen zwei Stücken?
-    pub fn settled(&mut self, year: f64) -> bool {
-        self.jump.take_if(|j| j.cancelled || year >= j.from + j.years - 1e-3).is_some()
+    /// Die Simulation meldet das Ende des Sprungs.
+    pub fn end_jump(&mut self) {
+        self.jump = None;
     }
 
     /// Nie neben einem Zeitsprung ([`Tasks::obstacle`]): Scheiterte der Tausch, liefe der in der
@@ -198,16 +197,13 @@ mod tests {
     }
 
     #[test]
-    fn a_jump_ends_at_its_year_or_when_cancelled() {
+    fn a_cancelled_jump_runs_until_the_simulation_ends_it() {
         let mut t = Tasks::default();
-        assert!(!t.cancel_jump() && !t.settled(1e9));
+        assert!(!t.cancel_jump());
         t.begin_jump(400.0, 1000.0);
-        // Ein Strich zwischen zwei Stücken.
-        assert!(!t.settled(900.0) && t.jump().is_some());
-        assert!(t.settled(1400.0) && t.free());
-        t.begin_jump(1400.0, 1000.0);
         assert!(t.cancel_jump() && t.jump().is_some_and(|j| j.cancelled));
-        assert!(t.settled(1900.0) && t.free());
+        t.end_jump();
+        assert!(t.free());
     }
 
     /// „Speichern und beenden“ mitten im Zeitsprung wartet sein Ende ab.
@@ -219,7 +215,7 @@ mod tests {
         t.leave();
         t.cancel_jump();
         assert_eq!(t.exit(), Exit::Stay);
-        assert!(t.settled(500.0));
+        t.end_jump();
         assert_eq!(t.exit(), Exit::Save);
         t.begin_save();
         // Fremde Fehler ändern nichts daran.
@@ -277,7 +273,8 @@ mod tests {
     fn a_world_in_exchange_takes_nothing() {
         let mut t = Tasks::default();
         t.begin_jump(0.0, 1000.0);
-        assert!(t.obstacle().is_some() && t.closed().is_none() && t.settled(1000.0));
+        assert!(t.obstacle().is_some() && t.closed().is_none());
+        t.end_jump();
         for change in [Change::Island(3), Change::Load { running: true }] {
             t.begin_change(change);
             assert!(t.closed().is_some() && t.obstacle() == t.closed(), "{change:?}");

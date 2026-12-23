@@ -206,7 +206,7 @@ fn play(name: &str, sleep: u64, extra: bool, strokes: bool) -> u64 {
             (0..5).for_each(|_| world.send(Command::RequestFull));
         }
         std::thread::sleep(sleep);
-        wait(&mut world, |p| matches!(p, Packet::Fast { trigger: Trigger::Settled, .. }));
+        wait(&mut world, |p| matches!(p, Packet::Fast { trigger: Trigger::JumpEnd, .. }));
     }
     world.send(Command::Save(path.clone()));
     wait(&mut world, |p| matches!(p, Packet::Saved { .. }));
@@ -239,7 +239,7 @@ fn a_second_jump_leaves_no_trace() {
         let mut world = live(128);
         wait(&mut world, |p| matches!(p, Packet::Full { .. }));
         (0..=extra).for_each(|_| world.send(Command::Jump(5000.0)));
-        wait(&mut world, |p| matches!(p, Packet::Fast { trigger: Trigger::Settled, .. }));
+        wait(&mut world, |p| matches!(p, Packet::Fast { trigger: Trigger::JumpEnd, .. }));
         world.send(Command::Save(path.clone()));
         wait(&mut world, |p| matches!(p, Packet::Saved { .. }));
         fingerprint(&path)

@@ -940,7 +940,8 @@ impl Game {
                             self.water = Some(water);
                         }
                     }
-                    if trigger == Trigger::Settled && self.tasks.settled(stamp.year) {
+                    if trigger == Trigger::JumpEnd {
+                        self.tasks.end_jump();
                         let year = crate::ui::format::years(stamp.year);
                         self.tell(format!("Zeitsprung zu Ende: Jahr {year}"), false);
                     }

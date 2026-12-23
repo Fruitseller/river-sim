@@ -53,7 +53,7 @@ fn thread_equals_the_bridge() {
     assert_eq!(full(&mut live).0.world, 1);
     let jump = |live: &mut LiveWorld, years: f64| {
         live.send(Command::Jump(years));
-        while !matches!(next(live), Packet::Fast { trigger: Trigger::Settled, .. }) {}
+        while !matches!(next(live), Packet::Fast { trigger: Trigger::JumpEnd, .. }) {}
     };
     jump(&mut live, 300.0);
     live.send(Command::StrokeBegin);
@@ -112,7 +112,7 @@ fn full_packets_carry_the_birth_years_of_new_arms() {
     assert!(born(&full(&mut live).1).iter().all(|b| *b == f32::NEG_INFINITY));
     // Zwei Stücke, die Kopplung läuft im zweiten ab Jahr 2000.
     live.send(Command::Jump(2100.0));
-    while !matches!(next(&mut live), Packet::Fast { trigger: Trigger::Settled, .. }) {}
+    while !matches!(next(&mut live), Packet::Fast { trigger: Trigger::JumpEnd, .. }) {}
     live.send(Command::RequestFull);
     let born = born(&full(&mut live).1);
     assert!(born.contains(&2000.0), "keine neuen Arme");

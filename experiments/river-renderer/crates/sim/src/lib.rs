@@ -60,10 +60,10 @@ pub enum Command {
     /// Im Sprung ein Fehler, außer beim Beenden, s. [`WorldSource::quit`].
     Save(PathBuf),
     /// So viele Jahre so schnell wie möglich, in Stücken zu 2.000. Jedes Stück
-    /// meldet ein `Fast` mit [`Trigger::JumpChunk`], das letzte `Settled`.
+    /// meldet ein `Fast` mit [`Trigger::JumpChunk`], das letzte [`Trigger::JumpEnd`].
     /// Ein weiterer Sprung verfällt, solange einer läuft (Doppelklick).
     Jump(f64),
-    /// Beendet den Sprung nach dem laufenden Stück mit einem `Settled`.
+    /// Beendet den Sprung nach dem laufenden Stück mit einem [`Trigger::JumpEnd`].
     CancelJump,
 }
 
@@ -110,16 +110,19 @@ pub struct Stamp {
     pub year: f64,
 }
 
-/// Was den Stand ausgelöst hat, Werte wie `SimRender.FrameTrigger`.
+/// Was den Stand ausgelöst hat, bis auf `JumpEnd` mit den Werten von `SimRender.FrameTrigger`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Trigger {
-    /// Ende von Strich, Sprung oder Abbruch. Nach einem Strich enthält es seine letzten Hiebe.
+    /// Ende eines Strichs samt seinen letzten Hieben, oder eine neue Welt.
     Settled = 0,
     JumpChunk = 1,
     Timelapse = 2,
     /// Nur Hiebe, keine Jahre. Umgekehrt trägt kein Schritt und kein volles Paket Hiebe, die nicht
     /// schon in einem `Fast` davor steckten: Der Unterschied zum vorigen Paket ist Handarbeit.
     Stroke = 3,
+    /// Ein Zeitsprung ist zu Ende, durchgelaufen oder abgebrochen. Für sich, weil auch im Sprung ein
+    /// Strich enden kann: Dessen `Settled` darf nicht als Ende des Sprungs gelten.
+    JumpEnd = 4,
 }
 
 /// Was mit einem [`Packet::Error`] endet. Alles andere läuft weiter.

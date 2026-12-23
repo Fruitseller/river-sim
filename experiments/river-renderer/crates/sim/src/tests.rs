@@ -386,7 +386,7 @@ fn a_jump_waits_for_the_end_of_a_stroke() {
     quiet(&mut worker);
     assert_eq!(steps(&log), 0);
     worker.send(Command::StrokeEnd);
-    assert_eq!(take(&mut worker, 3), ["fast Settled 0", "fast JumpChunk 2000", "fast Settled 4000"]);
+    assert_eq!(take(&mut worker, 3), ["fast Settled 0", "fast JumpChunk 2000", "fast JumpEnd 4000"]);
 }
 
 #[test]
@@ -394,7 +394,7 @@ fn jump_runs_in_chunks_and_can_be_cancelled() {
     let (mut worker, log, gate) = start(Duration::from_millis(50));
     worker.send(Command::Jump(5000.0));
     drop(gate);
-    let expected = ["full Settled 0", "fast JumpChunk 2000", "fast JumpChunk 4000", "fast Settled 5000"];
+    let expected = ["full Settled 0", "fast JumpChunk 2000", "fast JumpChunk 4000", "fast JumpEnd 5000"];
     assert_eq!(take(&mut worker, 4), expected);
     quiet(&mut worker);
 
@@ -405,12 +405,25 @@ fn jump_runs_in_chunks_and_can_be_cancelled() {
     while matches!(last, Packet::Fast { trigger: Trigger::JumpChunk, .. }) {
         last = next(&mut worker);
     }
-    assert!(short(&last).starts_with("fast Settled"), "{}", short(&last));
+    assert!(short(&last).starts_with("fast JumpEnd"), "{}", short(&last));
     quiet(&mut worker);
     assert!(steps(&log) < 8);
     // Ohne Sprung ist der Abbruch still.
     worker.send(Command::CancelJump);
     quiet(&mut worker);
+}
+
+/// Strich im Sprung losgelassen und sofort abgebrochen: Das Ende des Strichs ist nicht das des Sprungs.
+#[test]
+fn the_end_of_a_stroke_is_not_the_end_of_a_jump() {
+    let (mut worker, log, gate) = start(Duration::ZERO);
+    for command in [Command::StrokeBegin, Command::Jump(1e5), Command::StrokeEnd, Command::CancelJump] {
+        worker.send(command);
+    }
+    drop(gate);
+    assert_eq!(take(&mut worker, 3), ["full Settled 0", "fast Settled 0", "fast JumpEnd 0"]);
+    quiet(&mut worker);
+    assert_eq!(steps(&log), 0);
 }
 
 /// Wie Godot: im Sprung kein zweiter, kein Speichern, kein Laden.
@@ -427,7 +440,7 @@ fn a_running_jump_locks_jump_save_and_load() {
         "error Save Zeitsprung läuft, später speichern",
         "error World Zeitsprung läuft, später laden",
         "fast JumpChunk 2000",
-        "fast Settled 3000",
+        "fast JumpEnd 3000",
     ];
     assert_eq!(take(&mut worker, 5), expected);
     quiet(&mut worker);
@@ -468,7 +481,7 @@ fn a_new_world_ends_stroke_and_jump_and_starts_with_full() {
     // Ein gescheitertes Laden hält nichts an.
     worker.send(Command::Load("fehlt".into()));
     worker.send(Command::Jump(10.0));
-    assert_eq!(take(&mut worker, 2), ["error World nicht lesbar", "fast Settled 10"]);
+    assert_eq!(take(&mut worker, 2), ["error World nicht lesbar", "fast JumpEnd 10"]);
     worker.send(Command::Load("welt".into()));
     let Packet::Full { stamp, .. } = next(&mut worker) else { panic!() };
     assert_eq!(stamp.world, 3);

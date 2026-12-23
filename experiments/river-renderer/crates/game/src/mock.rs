@@ -159,7 +159,7 @@ impl World {
                         if std::mem::take(&mut touched) {
                             out.send(self.changed(Trigger::Stroke)).ok()?;
                         }
-                        out.send(self.changed(Trigger::Settled)).ok()?;
+                        out.send(self.changed(Trigger::JumpEnd)).ok()?;
                     }
                     Command::CancelJump => {}
                     Command::Generate { .. } | Command::Load(_) | Command::Save(_) => {
@@ -193,7 +193,7 @@ impl World {
                 let whole = self.advance(left.min(CHUNK));
                 jump = Some(left - CHUNK).filter(|l| *l > 0.0);
                 (pending, last) = (0.0, Instant::now());
-                let trigger = if jump.is_some() || !whole { Trigger::JumpChunk } else { Trigger::Settled };
+                let trigger = if jump.is_some() || !whole { Trigger::JumpChunk } else { Trigger::JumpEnd };
                 out.send(self.changed(trigger)).ok()?;
                 if !whole {
                     jump = None;
@@ -473,7 +473,7 @@ mod tests {
         next(&mut m);
         m.send(Command::Jump(5000.0));
         let mut seen = Vec::new();
-        while seen.last().is_none_or(|(t, _)| *t != Trigger::Settled) {
+        while seen.last().is_none_or(|(t, _)| *t != Trigger::JumpEnd) {
             let Packet::Fast { stamp, trigger, .. } = next(&mut m) else { panic!("Stück") };
             seen.push((trigger, stamp.year));
         }
@@ -493,9 +493,9 @@ mod tests {
         std::thread::sleep(Duration::from_secs_f64(3.0 * TICK));
         assert!(m.try_recv().is_none(), "Zeit im Strich");
         m.send(Command::StrokeEnd);
-        for years in [0.0, 2000.0] {
-            let Packet::Fast { stamp, trigger: Trigger::Settled, .. } = next(&mut m) else { panic!("Strich, Sprung") };
-            assert_eq!(stamp.year, start.year + years);
+        for (years, end) in [(0.0, Trigger::Settled), (2000.0, Trigger::JumpEnd)] {
+            let Packet::Fast { stamp, trigger, .. } = next(&mut m) else { panic!("Strich, Sprung") };
+            assert_eq!((trigger, stamp.year), (end, start.year + years));
         }
         let Packet::Fast { trigger: Trigger::Timelapse, .. } = next(&mut m) else { panic!("Takt") };
         std::fs::remove_dir_all(dir).unwrap();
