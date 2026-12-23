@@ -672,7 +672,9 @@ impl State {
     }
 
     fn redraw(&mut self, now: Instant) {
-        let axis = |plus, minus| self.keys.contains(&plus) as i32 as f32 - self.keys.contains(&minus) as i32 as f32;
+        // Unter „Beenden?" steht die Kamera, auch wenn die Taste schon vorher gedrückt war.
+        let held = |code| f32::from(!self.ui.asking() && self.keys.contains(&code));
+        let axis = |plus, minus| held(plus) - held(minus);
         self.game.drive = camera::Drive {
             right: axis(KeyCode::KeyD, KeyCode::KeyA),
             forward: axis(KeyCode::KeyW, KeyCode::KeyS),
