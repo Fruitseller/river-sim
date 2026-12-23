@@ -55,6 +55,22 @@ impl Stroke {
         let cells = (min[1]..max[1]).flat_map(|j| (min[0]..max[0]).map(move |i| j * n + i));
         (max[1] > 0).then(|| Stroke { min, max, by: cells.map(|k| after[k] - before[k]).collect() })
     }
+
+    /// Beide zusammen.
+    pub fn and(self, other: &Stroke) -> Stroke {
+        let min = [0, 1].map(|a| self.min[a].min(other.min[a]));
+        let max = [0, 1].map(|a| self.max[a].max(other.max[a]));
+        let wide = max[0] - min[0];
+        let mut by = vec![0.0; wide * (max[1] - min[1])];
+        for s in [&self, other] {
+            let row = s.max[0] - s.min[0];
+            for (j, line) in s.by.chunks_exact(row).enumerate() {
+                let at = (s.min[1] + j - min[1]) * wide + s.min[0] - min[0];
+                by[at..at + row].iter_mut().zip(line).for_each(|(sum, v)| *sum += v);
+            }
+        }
+        Stroke { min, max, by }
+    }
 }
 
 /// Was Striche am Boden bewegt haben, je Zelle summiert (Welt-Y), und das Rechteck, das noch
@@ -380,6 +396,12 @@ mod tests {
         assert_eq!(Stroke::between(8, &before, &after[1..]), None);
         (after[2 * 8 + 5], after[4 * 8 + 3], after[3 * 8 + 6]) = (0.75, 0.25, 1.0);
         let by = vec![0.0, 0.0, 0.25, 0.0, 0.0, 0.0, 0.0, 0.5, -0.25, 0.0, 0.0, 0.0];
-        assert_eq!(Stroke::between(8, &before, &after), Some(Stroke { min: [3, 2], max: [7, 5], by }));
+        let first = Stroke::between(8, &before, &after).unwrap();
+        assert_eq!(first, Stroke { min: [3, 2], max: [7, 5], by });
+        // Zwei Stücke nacheinander sind der ganze Strich, auch wo sie sich nicht decken.
+        let mut last = after.clone();
+        (last[6 * 8 + 1], last[4 * 8 + 3]) = (0.0, 0.75);
+        let both = first.and(&Stroke::between(8, &after, &last).unwrap());
+        assert_eq!(both, Stroke::between(8, &before, &last).unwrap());
     }
 }

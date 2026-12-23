@@ -195,8 +195,11 @@ pub struct Game {
     shown: Option<Shown>,
     /// Abtrag durch Striche seit dem letzten vollen Paket (Welteinheiten), leer = keiner.
     cut: Vec<f32>,
-    /// Striche, die dem gezeigten Stand fehlen, je mit dem Stand der Welt danach.
+    /// Striche, die dem gezeigten Stand fehlen, je mit dem Stand der Welt danach. Was zwischen zwei
+    /// vollen Paketen gemalt wurde, ist einer: Kein Stand kann einen Teil davon enthalten.
     strokes: Vec<(u64, Stroke)>,
+    /// Kam seit dem letzten ein volles Paket?
+    parted: bool,
     /// Neuester bekannter Stand der Simulation.
     latest: Option<Stamp>,
     /// Gebaut, noch nicht gezeigt: Seine Felder rechnen in Scheiben neben dem Bild her.
@@ -291,6 +294,7 @@ impl Game {
             shown: None,
             cut: Vec::new(),
             strokes: Vec::new(),
+            parted: false,
             latest: None,
             ready: None,
             prepared: false,
@@ -893,7 +897,12 @@ impl Game {
                             let n = s.renderer.scene().manifest.world.n;
                             if let Some(stroke) = Stroke::between(n, s.clock.last(), &heights) {
                                 s.renderer.strike(&stroke, false);
-                                self.strokes.push((stamp.state, stroke));
+                                let whole = match self.strokes.pop_if(|_| !self.parted) {
+                                    Some((_, before)) => before.and(&stroke),
+                                    None => stroke,
+                                };
+                                self.strokes.push((stamp.state, whole));
+                                self.parted = false;
                             }
                         }
                         let shape = heights.clone();
@@ -926,7 +935,7 @@ impl Game {
                 }
                 Packet::Full { stamp, mut scene, .. } => {
                     self.latest = Some(stamp);
-                    self.requested = false;
+                    (self.requested, self.parted) = (false, true);
                     if self.shown.as_ref().is_some_and(|s| s.stamp.world != stamp.world) {
                         // Ein Strich endet mit seiner Welt.
                         (self.last_stroke, self.stroke, self.waiting) = (None, None, None);
