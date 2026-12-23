@@ -215,7 +215,8 @@ fn sliders_follow_the_mouse_beyond_their_ends() {
     }
 }
 
-/// Ein ganzer Zug in einem einzigen langen Bild gilt trotzdem dem Regler, auf dem er begann.
+/// Ein ganzer Zug in einem einzigen langen Bild gilt trotzdem dem Regler, auf dem er begann, und
+/// zählt bis dorthin, wo er endet.
 #[test]
 fn a_fast_drag_keeps_its_slider() {
     let mut b = Bench::usual();
@@ -226,7 +227,22 @@ fn a_fast_drag_keeps_its_slider() {
     b.ui.release(Some(to));
     b.ui.pointer(Some(Vec2::splat(400.0)));
     let all: Vec<Request> = (0..4).flat_map(|_| b.frame()).collect();
-    assert!(!all.is_empty() && all.iter().all(|r| matches!(r, Request::Act(Action::Radius(_)))), "{all:?}");
+    assert!(all.iter().all(|r| matches!(r, Request::Act(Action::Radius(_)))), "{all:?}");
+    assert_eq!(all.last(), act(Action::Radius(30.0)).last());
+}
+
+/// Verliert das Fenster mitten im Zug den Fokus, kommt das Loslassen ohne Ort an.
+#[test]
+fn a_drag_cut_short_keeps_its_value() {
+    let mut b = Bench::usual();
+    let at = b.pixel(b.place("Radius").center());
+    assert!(b.ui.press(at));
+    b.frame();
+    b.ui.pointer(Some(at + Vec2::new(700.0, 0.0)));
+    assert_eq!(b.frame(), act(Action::Radius(30.0)));
+    b.hud.radius = 30.0;
+    b.ui.release(None);
+    b.settle();
 }
 
 #[test]

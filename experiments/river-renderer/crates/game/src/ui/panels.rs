@@ -9,7 +9,7 @@ use egui::{
 
 use super::format::{decimal, radius, years};
 use super::icons::{self, Icon};
-use super::{Menu, Request, State, id};
+use super::{Menu, NOWHERE, Request, State, id};
 use crate::game::{Action, Hud, JUMPS, RADIUS, SPEEDS, STRENGTH};
 use crate::tools::TOOLS;
 
@@ -172,9 +172,10 @@ fn slider(ui: &Ui, rect: Rect, name: &str, t: f32, value: &str) -> Option<f32> {
     text(p, rect.left_center(), Align2::LEFT_CENTER, name, plain(12.5), DIM);
     text(p, rect.right_center(), Align2::RIGHT_CENTER, value, bold(13.0), TEXT);
     let track = Rect::from_x_y_ranges(rect.left() + 60.0..=rect.right() - 64.0, rect.center().y..=rect.center().y);
-    let r = ui.interact(track.expand2(vec2(9.0, 0.5 * rect.height())), id(name), Sense::click_and_drag());
+    let r = ui.interact(track.expand2(vec2(9.0, 0.5 * rect.height())), id(name), Sense::drag());
     let grabbed = r.is_pointer_button_down_on();
-    let moved = r.interact_pointer_pos().filter(|_| grabbed);
+    // Im Bild des Loslassens gilt noch, wohin der Zug zuletzt ging.
+    let moved = r.interact_pointer_pos().filter(|&at| grabbed || r.drag_stopped() && at != NOWHERE);
     let t = moved.map_or(t, |at| ((at.x - track.left()) / track.width()).clamp(0.0, 1.0));
     let knob = pos2(track.left() + t * track.width(), track.center().y);
     let bar = |from: f32, to: f32| Rect::from_min_max(pos2(from, knob.y - 2.0), pos2(to, knob.y + 2.0));

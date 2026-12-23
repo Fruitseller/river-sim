@@ -36,6 +36,10 @@ enum Menu {
     Camera,
 }
 
+/// Losgelassen an unbekanntem Ort (Zeiger außerhalb, Fokus verloren): Dort liegt kein Knopf, es
+/// zählt nicht als Klick, und ein Regler behält seinen Wert.
+const NOWHERE: Pos2 = Pos2::new(-1e6, -1e6);
+
 /// Wem die gedrückte linke Maustaste gehört.
 #[derive(Clone, Copy, PartialEq)]
 enum Held {
@@ -171,7 +175,7 @@ impl Ui {
     pub fn press(&mut self, at: Vec2) -> bool {
         if self.over(at) {
             self.pointer(Some(at));
-            self.button(at, true);
+            self.button(self.logical(at), true);
             self.held = Held::Panel;
         } else if self.state.menu.take().is_some() {
             // Der Klick neben ein Menü schließt es und formt nichts.
@@ -187,15 +191,13 @@ impl Ui {
     pub fn release(&mut self, at: Option<Vec2>) -> bool {
         let held = std::mem::replace(&mut self.held, Held::Nobody);
         if held == Held::Panel {
-            // Außerhalb des Fensters losgelassen: Dort liegt kein Knopf, es zählt nicht als Klick.
-            self.button(at.unwrap_or(Vec2::splat(-1.0)), false);
+            self.button(at.map_or(NOWHERE, |p| self.logical(p)), false);
         }
         held != Held::Nobody
     }
 
-    fn button(&mut self, at: Vec2, pressed: bool) {
+    fn button(&mut self, pos: Pos2, pressed: bool) {
         let modifiers = Modifiers { shift: self.shift, ..Default::default() };
-        let pos = self.logical(at);
         self.events.push(Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers });
     }
 
