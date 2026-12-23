@@ -239,7 +239,7 @@ fn cs_emit(@builtin(global_invocation_id) id: vec3<u32>) {
     // Kleine und junge Bäume weichen dem wachsenden Kartensymbol zuerst.
     let small = 1.0 - smoothstep(0.05, 0.20, c.radius);
     let rank = clamp(hash4(vec2<i32>(id.xy), 241u).x * 0.75 + small * 0.25, 0.0, 1.0);
-    append(Plant(on_ground(c.xz), c.scale, c.bits, rank, c.tint, c.extra));
+    append(Plant(on_ground(c.xz), c.scale, c.bits, pack_rank(rank), c.tint, c.extra));
 }
 
 // Steht ein Baum so nah, dass hier sein Stamm oder dichter Schatten ist? 0 frei … 1.
@@ -284,7 +284,7 @@ fn cs_under(@builtin(global_invocation_id) id: vec3<u32>) {
         let aue = floodplain_at(xz, AUE_CROWN_SPACING);
         let arm = max(aue.bed, aue.rim);
         let tone = vec3<f32>(0.142, 0.158, 0.078) * (0.80 + 0.40 * q.w);
-        append(Plant(on_ground(xz), mix(0.58, 0.95, arm) * (0.65 + 0.7 * q.z), pack_bits(ground_mesh(GK_REED, q.y), r.w, 1.1 + 0.3 * arm, q.z), 0.0,
+        append(Plant(on_ground(xz), mix(0.58, 0.95, arm) * (0.65 + 0.7 * q.z), pack_bits(ground_mesh(GK_REED, q.y), r.w, 1.1 + 0.3 * arm, q.z), pack_rank(0.0),
             pack4x8unorm(vec4<f32>(sqrt(tone), 0.0)), PLANT_GROUND | PLANT_OWN_COLOR));
         return;
     }
@@ -299,7 +299,7 @@ fn cs_under(@builtin(global_invocation_id) id: vec3<u32>) {
         if (wash * 0.03 > old * 0.035) { kind = GK_DRIFTWOOD; }
         let n = surface_normal_lod(xz, surface_level(0.05));
         if (n.y > 0.75) {
-            append(Plant(on_ground(xz), 0.42 * (0.7 + 0.6 * d.z), pack_bits(ground_mesh(kind, d.w), q.w, 1.0, 0.0), 0.0,
+            append(Plant(on_ground(xz), 0.42 * (0.7 + 0.6 * d.z), pack_bits(ground_mesh(kind, d.w), q.w, 1.0, 0.0), pack_rank(0.0),
                 0x00808080u, PLANT_GROUND | PLANT_OWN_COLOR | pack_lean(n)));
             return;
         }
@@ -358,7 +358,7 @@ fn cs_under(@builtin(global_invocation_id) id: vec3<u32>) {
     let size = min(scale * sw(SW_VEG_SIZE) * mix(0.6, 1.0, s.a) * (0.65 + 0.7 * t.z), min(river_cap(xz), arm_cap(aue, t.w)) / max(hulls[mesh].top, 0.2));
     // Dickicht der Aue: ausladend, damit es schließt statt Punkte zu setzen.
     append(Plant(on_ground(xz), size, pack_bits(mesh, r.w, select(select(1.05, 1.40, aue.on > 0.5), 1.15, fill), t.x),
-        0.55 + 0.45 * q.w, toned(tint_of(xz, hash4(c, 350u), g.a, species, s.r), select(vec3<f32>(1.0), floodplain_tone(aue), species != SP_SHRUB)),
+        pack_rank(0.55 + 0.45 * q.w), toned(tint_of(xz, hash4(c, 350u), g.a, species, s.r), select(vec3<f32>(1.0), floodplain_tone(aue), species != SP_SHRUB)),
         select(select(0u, PLANT_COVERED | PLANT_SCRUB, g.r > THICKET_MIN), select(0u, PLANT_COVERED, interior(xz)), fill)));
 }
 
@@ -401,7 +401,7 @@ fn cs_clumps(@builtin(global_invocation_id) id: vec3<u32>) {
     }
     let mesh = MESH_CLUMP + family * CLUMP_VARIANTS + min(u32(q.z * f32(CLUMP_VARIANTS)), CLUMP_VARIANTS - 1u);
     let scale = min(TREE_SIZE * sw(SW_VEG_SIZE) * s.a * mix(mix(0.62, 1.05, smoothstep(0.1, 0.8, s.b)), floodplain_height(aue), aue.on) * (0.9 + 0.2 * q.w), river_cap(xz));
-    append(Plant(on_ground(xz), scale, pack_bits(mesh, r.w, 1.0 / max(s.a, 0.7) * 0.95, q.w), r.z,
+    append(Plant(on_ground(xz), scale, pack_bits(mesh, r.w, 1.0 / max(s.a, 0.7) * 0.95, q.w), pack_rank(r.z),
         clump_tint(species, xz, hash4(c, 403u), g.a, floodplain_tone(aue)), PLANT_CLUMP | pack_lean(surface_normal_lod(xz, surface_level(0.3)))));
 }
 
@@ -443,7 +443,7 @@ fn cs_thickets(@builtin(global_invocation_id) id: vec3<u32>) {
         width = clamp(width * scale / tall, 0.5, 1.5);
         scale = tall;
     }
-    append(Plant(on_ground(xz), scale, pack_bits(mesh, r.w, width, q.w), q.w,
+    append(Plant(on_ground(xz), scale, pack_bits(mesh, r.w, width, q.w), pack_rank(q.w),
         clump_tint(species, xz, hash4(c, 413u), g.a, select(vec3<f32>(1.0), floodplain_tone(aue), species != SP_SHRUB)), PLANT_CLUMP | PLANT_SCRUB | pack_lean(surface_normal_lod(xz, surface_level(0.15)))));
 }
 

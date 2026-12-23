@@ -8,9 +8,40 @@ struct Plant {
     pos: vec3<f32>,   // Fuß auf dem Gelände
     scale: f32,       // Welteinheiten je Mesh-Einheit
     bits: u32,        // 0–7 Mesh, 8–15 Drehung, 16–23 Breite ×(0,5…1,5), 24–31 Phase
-    rank: f32,        // 0…1: wer mit wachsendem Kartensymbol zuerst weicht (hoch = zuerst)
+    rank: u32,        // 0–15 `plant_rank`, 16–31 `plant_foot`
     tint: u32,        // rgb Faktor auf die Albedo (unorm, ×2), a Windschutz des Bestands
     extra: u32,       // 0–7, 8–15 Hangneigung x, z (snorm, ×2); 16–23 PLANT_*, 24–31 `settle_role`
+}
+
+// Rang 0…1: wer mit wachsendem Kartensymbol zuerst weicht (hoch = zuerst).
+fn plant_rank(p: Plant) -> f32 {
+    return f32(p.rank & 0xffffu) / 65535.0;
+}
+
+const NO_FOOT: u32 = 0x80000000u;
+const FOOT_MOST: f32 = 4.0;
+
+fn pack_rank(rank: f32) -> u32 {
+    return u32(round(clamp(rank, 0.0, 1.0) * 65535.0)) | NO_FOOT;
+}
+
+// Dazu, was der Fuß im vorigen Stand höher über der Sim-Höhe stand als in diesem (Welt-Y).
+fn with_foot(rank: u32, foot: f32) -> u32 {
+    return (rank & 0xffffu) | (pack2x16snorm(vec2<f32>(0.0, foot / FOOT_MOST)) & 0xffff0000u);
+}
+
+// Verschiebung einer Pflanze wie `lift_at`. Sie steht auf der obersten Fläche samt Fels, und der
+// hat in jedem Stand eine andere Form, feiner als der Rest in `lift_at`: Wer einen Vorgänger hat,
+// bringt seinen eigenen mit (match.wgsl).
+fn plant_lift(p: Plant) -> vec4<f32> {
+    var v = lift_at(p.pos.xz);
+    if (gliding() && (p.rank & 0xffff0000u) != NO_FOOT) {
+        let foot = unpack2x16snorm(p.rank).y * FOOT_MOST;
+        let rest = textureSampleLevel(rest_field, samp_linear, sim_uv(p.pos.xz), 0.0).x;
+        let left = 1.0 - settle_at(p.pos.xz).xy;
+        v = vec4<f32>(v.xy + left * (foot - rest), v.zw);
+    }
+    return v;
 }
 
 // Wird in der Ferne von einem Bestands-Körper vertreten.

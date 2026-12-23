@@ -60,6 +60,13 @@ fn shown_scale(p: Plant) -> f32 {
         textureSampleLevel(level_then, samp_linear, uv, 0.0).r);
 }
 
+// Fuß `old` im vorigen Stand gegen `now` in diesem, jeweils über der Sim-Höhe.
+fn foot_rest(xz: vec2<f32>, old: f32, now: f32) -> f32 {
+    let uv = sim_uv(xz);
+    let sim = textureSampleLevel(heights_then, samp_linear, uv, 0.0).r - textureSampleLevel(heights_now, samp_linear, uv, 0.0).r;
+    return old - now - sim * frame.world.x;
+}
+
 fn old_stands(i: u32) -> bool {
     return i < min(old_counter[0], arrayLength(&old_plants)) && settle_role(old_plants[i].extra) != SETTLE_GONE;
 }
@@ -115,6 +122,7 @@ fn cs_new(@builtin(global_invocation_id) id: vec3<u32>) {
             let fresh = renewal(p.pos.xz);
             p.scale = mix(old.scale, p.scale, fresh);
             p.tint = slow_tint(old.tint, p.tint, fresh, id.x);
+            p.rank = with_foot(p.rank, foot_rest(p.pos.xz, old.pos.y, p.pos.y));
             was_covered = (old.extra & PLANT_COVERED) != 0u;
             let ratio = shown_scale(old) / max(p.scale, 1e-6);
             role = select(settle_resized(ratio), SETTLE_NEW, ratio < 0.05);
@@ -128,6 +136,7 @@ fn cs_new(@builtin(global_invocation_id) id: vec3<u32>) {
         flags |= select(0u, PLANT_WAS_COVERED, (p.extra & PLANT_COVERED) != 0u);
     }
     plants[id.x].scale = p.scale;
+    plants[id.x].rank = p.rank;
     plants[id.x].tint = p.tint;
     plants[id.x].extra = flags | (role << 24u);
 }
@@ -147,7 +156,9 @@ fn cs_gone(@builtin(global_invocation_id) id: vec3<u32>) {
     if (p.scale <= 0.0) {
         return;
     }
+    let foot = p.pos.y;
     p.pos.y = textureSampleLevel(surface_top, samp_linear, sim_uv(p.pos.xz), 0.0).r;
+    p.rank = with_foot(p.rank, foot_rest(p.pos.xz, foot, p.pos.y));
     p.extra = (p.extra & 0x7fffffu) | select(0u, PLANT_WAS_COVERED, (p.extra & PLANT_COVERED) != 0u) | (SETTLE_GONE << 24u);
     let i = atomicAdd(&counter[0], 1u);
     if (i < arrayLength(&plants)) {

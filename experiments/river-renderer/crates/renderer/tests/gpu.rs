@@ -654,6 +654,65 @@ fn tree_shadows_follow_the_lift() {
     assert!(moved * 20 < shaded, "{moved} von {shaded} Punkten im Baumschatten wechseln");
 }
 
+/// Löst ein Stand den anderen ab, steht im ersten Bild jede bleibende Pflanze noch auf ihrem alten
+/// Fuß, auch wo der Fels unter ihr in jedem Stand anders vorsteht (`surface_top` gegen `height`).
+#[test]
+fn plants_keep_their_footing_at_the_swap() {
+    if std::env::var_os("RR_GPU_TESTS").is_none() {
+        return;
+    }
+    let scene = |years: f32| {
+        let mut scene = stirred_scene(years);
+        for (name, v) in [("sim_veg", 0.9f32), ("sim_rain", 0.9)] {
+            let bytes = std::iter::repeat_n(v.to_le_bytes(), 64 * 64).flatten().collect();
+            scene.buffers.get_mut(name).unwrap().bytes = bytes;
+        }
+        scene.buffers.get_mut("forest").unwrap().bytes = vec![255; 64 * 64];
+        scene
+    };
+    type Feet = std::collections::HashMap<[u32; 2], f32>;
+    let feet = |t: &mut Rig| -> Feet {
+        let camera = t.camera;
+        t.frame(&camera);
+        t.r.vegetation_visible(&t.gpu).into_iter().map(|p| ([p[0].to_bits(), p[2].to_bits()], p[1])).collect()
+    };
+    // Wie weit der Fels über dem Gelände steht.
+    let rock = |t: &Rig| -> Vec<f32> {
+        let [top, ground] =
+            ["surface_top", "height"].map(|n| read_f32(&t.gpu, &t.r.fields().get(n).unwrap().texture, 0, 1));
+        top.iter().zip(ground).map(|(a, b)| a - b).collect()
+    };
+    let sets = ["clouds=0", "veg_meadow=0", "surface_keep=0", "height_res=1024"];
+    let mut t = small_rig(scene(0.0), &sets);
+    let (before, old_rock) = (feet(&mut t), rock(&t));
+    let shown = t.r.scene().buffer("heights").unwrap().f32s().unwrap();
+    let (switches, carry) = (t.r.switches.clone(), Some(t.r.carry()));
+    let (dir, memory) = (renderer::resources::shaders(), &mut Default::default());
+    let next = Renderer::following(&t.gpu, scene(1.0), switches, &dir, Offscreen::FORMAT, SIZE, carry, memory);
+    let mut next = next.unwrap();
+    next.set_heights(&shown);
+    next.continue_from(&t.r);
+    t.r = next;
+    t.r.switches.set("settle_hold", 0.0).unwrap();
+    let first = feet(&mut t);
+    let (new_rock, rect) = (rock(&t), t.r.fields().get("height").unwrap().rect);
+    let res = (new_rock.len() as f32).sqrt() as usize;
+    // Je Pflanze: wie weit ihr Fuß springt, und wie weit der Fels unter ihr.
+    let moved: Vec<[f32; 2]> = first
+        .iter()
+        .filter_map(|(k, y)| {
+            let cell = |c: usize| ((f32::from_bits(k[c]) - rect[c]) * rect[2] * res as f32) as usize;
+            let at = cell(1).min(res - 1) * res + cell(0).min(res - 1);
+            Some([(y - before.get(k)?).abs(), (new_rock[at] - old_rock[at]).abs()])
+        })
+        .filter(|m| m[1] > 0.02)
+        .collect();
+    let [foot, rock] = [0, 1].map(|c| moved.iter().map(|m| m[c]).sum::<f32>() / moved.len().max(1) as f32);
+    println!("{} Pflanzen auf verändertem Fels: er springt im Mittel um {rock:.3}, ihr Fuß um {foot:.3}", moved.len());
+    assert!(moved.len() > 30, "nur {} Pflanzen auf verändertem Fels", moved.len());
+    assert!(foot < 0.3 * rock, "der Fuß springt um {foot:.3} bei {rock:.3}");
+}
+
 /// Synth-Szene aus `dir` mit Waldinseln; `shift` = ein anderer, ähnlicher Stand.
 fn islands(dir: &std::path::Path, shift: usize) -> scene::Scene {
     let mut scene = scene::Scene::load(dir).unwrap();

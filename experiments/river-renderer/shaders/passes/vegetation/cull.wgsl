@@ -77,7 +77,7 @@ fn placed(q: Plant) -> Plant {
     if (frame.sun_dir.w == 0.0) {
         return p;
     }
-    let v = lift_at(q.pos.xz);
+    let v = plant_lift(q);
     // Nur Strich und Sim räumen: Den Rest eines Übergangs kennt der gesetzte Bestand schon.
     p.scale *= dug_scale(q.pos.y, lift_sim(q.pos.xz), water_level_at(q.pos.xz));
     p.pos.y += v.x;
@@ -189,13 +189,13 @@ fn pick(p: Plant) -> Pick {
     var size = p.scale;
     var grown = 1.0;     // Anteil der Kronen, die ein Körper schon zeigt
     if ((p.extra & PLANT_GROUND) == 0u) {
-        size *= symbol_size(p.rank, dist, select(sw(SW_VEG_THIN), 1.7, clump));
+        size *= symbol_size(plant_rank(p), dist, select(sw(SW_VEG_THIN), 1.7, clump));
     }
     if (clump) {
         grown = agg;
     } else if (covered > 0.0) {
         // Gestaffelt nach Rang; die ersten bleiben als Überhälter über dem Dach.
-        size *= 1.0 - covered * smoothstep(0.0, 0.3, agg - 0.12 - p.rank * 0.58) * smoothstep(0.05, 0.12, p.rank);
+        size *= 1.0 - covered * smoothstep(0.0, 0.3, agg - 0.12 - plant_rank(p) * 0.58) * smoothstep(0.05, 0.12, plant_rank(p));
     }
     if (size <= 0.0 || grown <= 0.02) {
         return none;

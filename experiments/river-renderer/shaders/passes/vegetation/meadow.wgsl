@@ -166,7 +166,7 @@ fn cs_scatter(@builtin(global_invocation_id) id: vec3<u32>, @builtin(num_workgro
     let i = atomicAdd(&counter[1], 1u);
     if (i < arrayLength(&plants)) {
         let soil = soil_color(xz, g.a, s.a, shade);
-        plants[i] = Plant(p, size, pack_bits(ground_mesh(u32(kind.x), variant), hash4(c, salt + 2u).x, 1.0, q.z), 0.0,
+        plants[i] = Plant(p, size, pack_bits(ground_mesh(u32(kind.x), variant), hash4(c, salt + 2u).x, 1.0, q.z), pack_rank(0.0),
             pack4x8unorm(vec4<f32>(sqrt(soil), smoothstep(0.3, 0.8, shade))),
             PLANT_GROUND | pack_lean(surface_normal_lod(xz, 1.0)));
     }

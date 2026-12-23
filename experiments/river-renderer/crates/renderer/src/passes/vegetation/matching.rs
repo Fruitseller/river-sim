@@ -51,7 +51,11 @@ impl Matching {
         let steps = [
             step("cs_old", &[was, was_count, slots], &old.counter),
             step("cs_new", &[&[new, was, slots, counted, lift, level], memory].concat(), counter),
-            step("cs_gone", &[new, count, was, was_count, slots, (6, Slot::Field(top)), lift, level], &old.counter),
+            step(
+                "cs_gone",
+                &[&[new, count, was, was_count, slots, (6, Slot::Field(top)), lift, level], memory].concat(),
+                &old.counter,
+            ),
         ];
         Ok(Matching { table, steps })
     }
