@@ -6,6 +6,7 @@
 struct ReliefInfo {
     grid: vec4<f32>,                 // Fensterkante n, Texel der Stufe 0 (Welt), Zahl der Fenster-Stufen, 0
     rect: array<vec4<f32>, 8>,       // gültiger Bereich je Stufe in Welt: min xz, max xz
+    hole: array<vec4<f32>, 8>,       // darin überholt durch einen Strich: dort gilt die gröbere Stufe
 }
 
 @group(3) @binding(0) var<uniform> relief: ReliefInfo;
@@ -53,7 +54,9 @@ fn relief_available(xz: vec2<f32>, old: bool) -> f32 {
     for (var k = 1; k <= levels; k++) {
         let r = select(relief.rect[k], old_relief.rect[k], old);
         let m = min(min(xz.x - r.x, xz.y - r.y), min(r.z - xz.x, r.w - xz.y));
-        let t = clamp(m / (relief.grid.y * exp2(f32(-k)) * 64.0), 0.0, 1.0);
+        let h = select(relief.hole[k], old_relief.hole[k], old);
+        let off = max(max(h.x - xz.x, xz.x - h.z), max(h.y - xz.y, xz.y - h.w));
+        let t = clamp(min(m, off) / (relief.grid.y * exp2(f32(-k)) * 64.0), 0.0, 1.0);
         if (t <= 0.0) {
             break;
         }

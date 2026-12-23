@@ -50,11 +50,11 @@ Bild um mehr als 3 von 255 ändern, rot ist jede Übernahme; `release2` ist der 
 Gemessen am 23.12.2026 mit `riversim --lapse 30 --rate <Jahre je Sekunde> --view <2|3>`
 (`--brush` für den Pinsel) und `scripts/tick.py`, ohne Fenster, allein auf dem Rechner.
 
-Pinsel im laufenden Zeitraffer: oben `v0.0.1-pre`, unten `ed8d79aa`, je der Strich, eine
-Sekunde später und die ersten zwei Übernahmen danach. Die neue Form bleibt zuerst glatter
-Sand, Fels und Bewuchs gleiten mit dem nächsten Weltstand hinein.
+Pinsel im laufenden Zeitraffer: Der neue Boden zeigt seinen Fels mit der ersten sichtbaren
+Verformung, oben der Stand bis `8dd29e2a`, unten mit `surface_raise=1` (Vorgabe). Rechts ein schmaler
+Einschnitt aus der Nähe. Der nächste Weltstand gleitet aus diesem Fels hervor.
 
-![Hebestrich im Zeitraffer, Release oben, neuer Stand unten](docs/bilder/zeitraffer-pinsel.jpg)
+![Hebestrich und Einschnitt, bisher oben, jetzt unten](docs/bilder/fels-nach-strich.jpg)
 
 Land unter den Meeresspiegel senken, im laufenden Zeitraffer: links vor den Korrekturen
 dieser Runde, rechts danach. [Bildreihe](docs/bilder/zeitraffer-absenken.jpg).
@@ -509,6 +509,12 @@ magenta. `rr sweep … --arc 0 --zoom 1 --ramp veg_budget=0.45:0.3` zeigt nur LO
 - **Zeitraffer:** `height` entsteht in Scheiben (`synth_budget`, Mio. Texel je Bild), bis zum letzten
   Schritt gilt der alte Stand. Erstes Bild eines Stands und Referenzbild rechnen am Stück.
   Nur geänderte Gebiete zu rechnen ist entworfen, nicht gebaut: `research/entwurf-inkrementelle-synthese.md`.
+- **Nach einem Strich** (`Renderer::strike`, `surface_raise`): Das Relief des gezeigten Stands backt im
+  Strichgebiet neu, auf der Höhe samt `V`: erst die Weltstufe, dann die Fenster, alles im Budget von
+  `relief_budget`; was noch fehlt, zeichnet die gröbere Stufe (`ReliefInfo::hole`). `raised` sagt dem
+  Backen nur, wie steil und wie hoch der Boden jetzt ist. Muster und Versatz bleiben im Bezugsraum des
+  Stands, das Gestein steigt also mit. Unter dem Pinsel springt der Übergang der Stände stetig ans
+  Ziel (`stroke` in `settle_at`), denn den abgelösten Stand backt niemand mehr.
 - **Abweichung vom Entwurf:** kein CDLOD. Dessen Stufe hängt am waagrechten Abstand,
   an Wänden (dem Fels) stünden die Vertices bis viermal zu weit; Begründung im Kopf von `lod.rs`.
 - **Farbraum:** `color` kommt als Unorm an. Godots `color_tex` trägt kein `source_color`,

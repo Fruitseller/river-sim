@@ -28,6 +28,46 @@ pub const SWITCHES: &[Switch] = &[
 /// Darunter gilt eine Zelle als unbewegt (Welteinheiten).
 const EPS: f32 = 1e-4;
 
+/// Ein Strich, oder ein Stück davon: um wie viel er jede Zelle eines Rechtecks (x, z; halboffen)
+/// bewegt hat.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Stroke {
+    pub min: [usize; 2],
+    pub max: [usize; 2],
+    /// Sim-Höhe, zeilenweise.
+    pub by: Vec<f32>,
+}
+
+impl Stroke {
+    /// Der Unterschied zweier Höhenstände auf dem Sim-Raster, `None` = keiner.
+    pub fn between(n: usize, before: &[f32], after: &[f32]) -> Option<Stroke> {
+        if before.len() != n * n || after.len() != n * n {
+            return None;
+        }
+        let differs = |k: &usize| before[*k] != after[*k];
+        let (mut min, mut max) = ([n; 2], [0; 2]);
+        for j in 0..n {
+            let row = j * n..(j + 1) * n;
+            let Some(first) = row.clone().find(differs) else { continue };
+            let last = row.rev().find(differs).expect("eine gibt es");
+            (min, max) = ([min[0].min(first - j * n), min[1].min(j)], [max[0].max(last - j * n + 1), j + 1]);
+        }
+        let cells = (min[1]..max[1]).flat_map(|j| (min[0]..max[0]).map(move |i| j * n + i));
+        (max[1] > 0).then(|| Stroke { min, max, by: cells.map(|k| after[k] - before[k]).collect() })
+    }
+}
+
+/// Was Striche am Boden bewegt haben, je Zelle summiert (Welt-Y, Betrag), und das Rechteck, das
+/// noch hochzuladen ist.
+struct Struck {
+    raised: wgpu::Texture,
+    stroke: wgpu::Texture,
+    /// Alle Striche, die dem Stand fehlen, und die seit seiner Übernahme.
+    all: Vec<f32>,
+    since: Vec<f32>,
+    open: Option<([usize; 2], [usize; 2])>,
+}
+
 pub struct Lift {
     texture: wgpu::Texture,
     n: usize,
@@ -51,6 +91,7 @@ pub struct Lift {
     moving: std::ops::Range<usize>,
     most: f32,
     revision: u32,
+    struck: Struck,
 }
 
 /// Legt die Textur an (null) und trägt sie ein; einmal je Szene.
@@ -60,18 +101,26 @@ pub fn register(init: &PassInit) {
     }
     let w = &init.scene.manifest.world;
     let n = w.n as u32;
-    let texture = init.device.texture_own(&wgpu::TextureDescriptor {
-        label: Some("lift"),
-        size: wgpu::Extent3d { width: n, height: n, depth_or_array_layers: 1 },
-        mip_level_count: 1,
-        sample_count: 1,
-        dimension: wgpu::TextureDimension::D2,
-        format: wgpu::TextureFormat::Rgba32Float,
-        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-        view_formats: &[],
-        texture_binding_view_dimension: None,
-    });
-    init.fields.register("lift", Field::new(texture, world_rect(w)));
+    let field = |name: &str, format| {
+        let texture = init.device.texture_own(&wgpu::TextureDescriptor {
+            label: Some(name),
+            size: wgpu::Extent3d { width: n, height: n, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+            texture_binding_view_dimension: None,
+        });
+        init.fields.register(name, Field::new(texture, world_rect(w)));
+    };
+    field("lift", wgpu::TextureFormat::Rgba32Float);
+    // Boden unter Strichen, für das Relief (fields/relief/fields.wgsl): R V · G Betrag aller Striche,
+    // die dem Stand fehlen · BA Gefälle von V. Null, wo es keine gab.
+    field("raised", wgpu::TextureFormat::Rgba32Float);
+    // Betrag der Striche seit der Übernahme (Gruppe 1, Bindung 16).
+    field("stroke", wgpu::TextureFormat::R32Float);
 }
 
 impl Lift {
@@ -95,6 +144,13 @@ impl Lift {
             moving: 0..0,
             most: 0.0,
             revision: 0,
+            struck: Struck {
+                raised: fields.get("raised")?.texture,
+                stroke: fields.get("stroke")?.texture,
+                all: Vec::new(),
+                since: Vec::new(),
+                open: None,
+            },
         })
     }
 
@@ -112,6 +168,55 @@ impl Lift {
     pub fn set_heights(&mut self, now: &[f32]) {
         assert_eq!(now.len(), self.n * self.n, "Höhen auf dem Sim-Raster");
         self.now.copy_from_slice(now);
+    }
+
+    /// Merkt einen Strich vor, den `set_heights` schon kennt. `inherited`: Er war schon vor der
+    /// Übernahme dieses Stands zu sehen, fehlt ihm aber.
+    pub fn strike(&mut self, stroke: &Stroke, inherited: bool) {
+        let s = &mut self.struck;
+        s.all.resize(self.n * self.n, 0.0);
+        s.since.resize(self.n * self.n, 0.0);
+        let cells = (stroke.min[1]..stroke.max[1]).flat_map(|j| (stroke.min[0]..stroke.max[0]).map(move |i| (i, j)));
+        for ((i, j), by) in cells.zip(&stroke.by) {
+            let (k, by) = (j * self.n + i, by.abs() * self.scale);
+            s.all[k] += by;
+            if !inherited {
+                s.since[k] += by;
+            }
+        }
+        // Eine Zelle Rand: So weit reicht das Gefälle.
+        let min = stroke.min.map(|v| v.saturating_sub(1));
+        let max = stroke.max.map(|v| (v + 1).min(self.n));
+        s.open = Some(
+            s.open.map_or((min, max), |(a, b)| ([0, 1].map(|c| a[c].min(min[c])), [0, 1].map(|c| b[c].max(max[c])))),
+        );
+    }
+
+    /// Lädt den Boden unter neuen Strichen hoch, nach `update`. Liefert ihre Zellen (x, z; halboffen).
+    pub fn upload_strokes(&mut self, queue: &wgpu::Queue) -> Option<([usize; 2], [usize; 2])> {
+        let (min, max) = self.struck.open.take()?;
+        let (n, s) = (self.n, &self.struck);
+        let cells = || (min[1]..max[1]).flat_map(move |j| (min[0]..max[0]).map(move |i| j * n + i));
+        let raised: Vec<[f32; 4]> =
+            cells().map(|k| [self.texels[k][0], s.all[k], self.texels[k][2], self.texels[k][3]]).collect();
+        let since: Vec<f32> = cells().map(|k| s.since[k]).collect();
+        let [width, height] = [0, 1].map(|c| (max[c] - min[c]) as u32);
+        for (texture, bytes, size) in
+            [(&s.raised, bytemuck::cast_slice::<_, u8>(&raised), 16), (&s.stroke, bytemuck::cast_slice(&since), 4)]
+        {
+            queue.write_texture(
+                wgpu::TexelCopyTextureInfo {
+                    texture,
+                    mip_level: 0,
+                    origin: wgpu::Origin3d { x: min[0] as u32, y: min[1] as u32, z: 0 },
+                    aspect: wgpu::TextureAspect::All,
+                },
+                bytes,
+                wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(width * size), rows_per_image: None },
+                wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
+            );
+        }
+        Some((min, max))
     }
 
     /// Betten eines Strichs zur Zeit `time`; sie bleiben bis zur Übernahme.
@@ -246,5 +351,21 @@ impl Lift {
                 (t[2], t[3]) = (x, z);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_stroke_is_the_smallest_rectangle_that_moved() {
+        let before = vec![0.5; 64];
+        let mut after = before.clone();
+        assert_eq!(Stroke::between(8, &before, &after), None);
+        assert_eq!(Stroke::between(8, &before, &after[1..]), None);
+        (after[2 * 8 + 5], after[4 * 8 + 3], after[3 * 8 + 6]) = (0.75, 0.25, 1.0);
+        let by = vec![0.0, 0.0, 0.25, 0.0, 0.0, 0.0, 0.0, 0.5, -0.25, 0.0, 0.0, 0.0];
+        assert_eq!(Stroke::between(8, &before, &after), Some(Stroke { min: [3, 2], max: [7, 5], by }));
     }
 }

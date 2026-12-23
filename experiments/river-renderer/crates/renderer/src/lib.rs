@@ -249,6 +249,15 @@ impl Renderer {
         self.lift_changed = true;
     }
 
+    /// Ein Strich, den die Höhen von `set_heights` enthalten, dieser Stand aber nicht: Ab dem nächsten
+    /// Bild steht auf dem neuen Boden sein Fels, statt erst mit dem nächsten Stand. `inherited`: Der
+    /// Strich war schon vor der Übernahme zu sehen.
+    pub fn strike(&mut self, stroke: &fields::lift::Stroke, inherited: bool) {
+        if self.switches.on("lift") && self.switches.on("surface_raise") {
+            self.lift.strike(stroke, inherited);
+        }
+    }
+
     /// Ist der Übergang vom vorigen Stand zu Ende? Vorher darf der nächste nicht ablösen.
     pub fn settled(&self) -> bool {
         self.settle == [1.0; 2]
@@ -711,6 +720,9 @@ impl Renderer {
         let hold = self.switches.get("settle_hold");
         let [now, before] = if hold < 1.0 { [hold; 2] } else { [settle, self.settle[1]] };
         self.lift.update(&gpu.queue, std::mem::take(&mut self.lift_changed), time, 1.0 - now);
+        if let Some((min, max)) = self.lift.upload_strokes(&gpu.queue) {
+            self.passes.fields.relief().raise(min, max);
+        }
         self.live.update(&gpu.queue);
         let most = if self.switches.on("lift") { self.lift.most() } else { 0.0 };
         uniforms.settle = glam::Vec4::new(now, before, most, self.live.running(time) as u32 as f32);

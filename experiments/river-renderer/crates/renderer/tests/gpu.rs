@@ -4,6 +4,7 @@
 //! der Sonne; Lichtschalter wirken einzeln.
 
 use glam::{Mat4, Vec3};
+use renderer::fields::lift::Stroke;
 use renderer::{Camera, Gpu, Offscreen, Renderer};
 
 const SIZE: [u32; 2] = [320, 180];
@@ -598,6 +599,80 @@ fn lift_raises_the_ground_at_once() {
     t.r.switches.set("lift", 0.0).unwrap();
     let off = t.frame(&camera);
     assert!(changed(&flat, &off) < 200, "lift=0: {} Bytes", changed(&flat, &off));
+}
+
+/// Auf dem Boden, den ein Strich hebt, steht sofort Fels, ringsum bleibt alles, wie es war. Ohne
+/// Verschiebung ergibt dasselbe Gebiet dasselbe Relief: Kein Zwischenwert der Form bleibt liegen.
+#[test]
+fn rock_stands_on_raised_ground_at_once() {
+    let sets = ["vegetation=0", "clouds=0", "relief_res=512"];
+    let Some(mut t) = rig("strichfels", &sets) else { return };
+    let (camera, n, res) = (t.camera, 64usize, 512usize);
+    let world = t.r.scene().manifest.world.clone();
+    let base = t.r.scene().buffer("heights").unwrap().f32s().unwrap();
+    let settle = |t: &mut Rig| {
+        t.frame(&camera);
+        for _ in 0..200 {
+            if !t.r.catching_up() {
+                return;
+            }
+            t.frame(&camera);
+        }
+        panic!("das Relief kommt nicht zur Ruhe");
+    };
+    let fields = |t: &Rig| ["relief_weights", "relief_albedo"].map(|f| t.r.read_field(&t.gpu, f).unwrap());
+    settle(&mut t);
+    let before = fields(&t);
+    let (min, max) = ([20usize, 18usize], [44usize, 42usize]);
+    t.r.set_heights(&base);
+    let area = (max[0] - min[0]) * (max[1] - min[1]);
+    t.r.strike(&Stroke { min, max, by: vec![0.0; area] }, false);
+    settle(&mut t);
+    // Die Normale nimmt hier einen Umweg, gerundet wird auf acht Bit.
+    let off = |a: &[u8], b: &[u8]| a.iter().zip(b).map(|(a, b)| a.abs_diff(*b)).max().unwrap();
+    let still = fields(&t);
+    let most = [0, 1].map(|f| off(&still[f], &before[f]));
+    assert!(most.iter().all(|m| *m <= 2), "ohne Verschiebung ändert sich das Relief um bis zu {most:?} von 255");
+
+    // Am Fuß Steigung 2, auf halbem Weg nach oben 1.
+    let top = 11.0 * world.cell;
+    let from_top = |i: f32, j: f32| (i - 32.0).hypot(j - 30.0) / 11.0;
+    let raised: Vec<f32> = (0..n * n)
+        .map(|k| {
+            let d = from_top((k % n) as f32 + 0.5, (k / n) as f32 + 0.5);
+            base[k] + top * (1.0 - d * d).max(0.0) / world.height_scale
+        })
+        .collect();
+    t.r.set_heights(&raised);
+    let stroke = Stroke::between(n, &base, &raised).unwrap();
+    assert!((0..2).all(|a| stroke.min[a] >= min[a] && stroke.max[a] <= max[a]));
+    t.r.strike(&stroke, false);
+    settle(&mut t);
+    let after = fields(&t);
+    let per_cell = res / n;
+    // Eine Zelle Gefälle, dazu der Umkreis, den der Fels liest.
+    let reach = per_cell * 2 + 8;
+    let inside = |k: usize, grow: usize| {
+        let c = [k % res, k / res];
+        (0..2).all(|a| c[a] + grow >= min[a] * per_cell && c[a] < max[a] * per_cell + grow)
+    };
+    // Die Flanke, soweit sie über dem Meer steht.
+    let (mut rock, mut flank) = ([0u64; 2], 0);
+    for k in 0..res * res {
+        if !inside(k, reach) {
+            assert!((0..2).all(|f| before[f][k * 4..k * 4 + 4] == after[f][k * 4..k * 4 + 4]), "Texel {k} liegt fern");
+        }
+        let cell = [k % res, k / res].map(|c| (c as f32 + 0.5) / per_cell as f32);
+        let high = raised[cell[1] as usize * n + cell[0] as usize] > world.sea_level + 0.5 / world.height_scale;
+        if (0.75..0.95).contains(&from_top(cell[0], cell[1])) && high {
+            flank += 1;
+            for (sum, f) in rock.iter_mut().zip([&before, &after]) {
+                *sum += f[0][k * 4] as u64;
+            }
+        }
+    }
+    let share = rock.map(|r| r as f32 / 255.0 / flank as f32);
+    assert!(flank > 1000 && share[0] < 0.2 && share[1] > 0.4, "Fels an der Flanke vorher, nachher: {share:.2?}");
 }
 
 /// Bäume und Wiese gehen im selben Bild mit dem Boden mit; unter Wasser steht nichts.
@@ -2393,7 +2468,8 @@ fn cs_main(@builtin(global_invocation_id) id: vec3<u32>) {{
     bindings.update(&t.gpu.queue, &uniforms, &renderer::default_switches());
     let fields: Vec<_> = probe.fields.iter().map(|n| t.r.fields().get(n).unwrap()).collect();
     let mut entries: Vec<_> = fields.iter().zip(if whole { 0.. } else { 2.. }).map(|(f, b)| f.entry(b)).collect();
-    let moving = ["lift", "live", "rest", "past_water", "opening"].map(|name| t.r.fields().get(name).unwrap());
+    let moving =
+        ["lift", "live", "rest", "past_water", "opening", "stroke"].map(|name| t.r.fields().get(name).unwrap());
     if whole {
         entries.extend(moving.iter().zip(11..).map(|(f, b)| f.entry(b)));
     }

@@ -55,6 +55,11 @@ pub const SWITCHES: &[Switch] = &[
         default: 1.0,
         doc: "Boden der Aue: Kies auf jungen Wällen, Auelehm in Senken, Torf in Altarmen, nach Alter",
     },
+    Switch {
+        name: "surface_raise",
+        default: 1.0,
+        doc: "Nach einem Strich backt das Relief dort sofort den Fels des neuen Bodens (0 = erst mit dem nächsten Stand)",
+    },
     Switch { name: "relief_res", default: 2048.0, doc: "Fensterkante der Relief-Stufen in Texeln, wirkt nach R" },
     Switch { name: "relief_levels", default: 4.0, doc: "Relief-Stufen um die Kamera über der Weltstufe (0…4)" },
     Switch {
@@ -112,7 +117,11 @@ const READ: [F; 4] = [F::Rgba16Float, F::Rgba8Snorm, F::Rgba8Unorm, F::Rgba8Unor
 struct Info {
     grid: [f32; 4],
     rect: [[f32; 4]; 8],
+    hole: [[f32; 4]; 8],
 }
+
+/// Kein Loch: von überall weit weg.
+const NO_HOLE: [f32; 4] = [1e9, 1e9, -1e9, -1e9];
 
 /// Spiegel von `Params` in fields/relief/bake.wgsl.
 #[repr(C)]
@@ -124,6 +133,8 @@ struct Params {
     n: i32,
     level: i32,
     side: i32,
+    raised: u32,
+    pad: [u32; 3],
 }
 
 /// Plätze im Parameter-Puffer (je Rechteck einer) und ihr Abstand.
@@ -168,6 +179,7 @@ pub struct Relief {
     /// Den Fenstern um die Kamera fehlt noch etwas.
     behind: Cell<bool>,
     windows: RefCell<[Window; LEVELS + 1]>,
+    raised: Raised,
     dirty: Dirty,
     shade_dirty: Dirty,
     ahead: Cell<Ahead>,
@@ -222,6 +234,18 @@ impl Drawn {
     pub fn matches(&self, other: &Drawn) -> bool {
         self.size == other.size
     }
+}
+
+/// Was Striche am Relief überholt haben (`Relief::raise`).
+#[derive(Default)]
+struct Raised {
+    /// Alle Zellen mit Strichen, die dem Stand fehlen.
+    all: Cell<Rect>,
+    /// Je Stufe, was noch den Boden vor dem Strich zeigt (Texel der Stufe). Die Weltstufe
+    /// zeichnet auch das, die Fenster darüber lassen es aus.
+    stale: Cell<[Rect; LEVELS + 1]>,
+    /// Angesparte GPU-Zeit (ms) für die Weltstufe: Sie backt das ganze Gebiet auf einmal.
+    saved: Cell<f32>,
 }
 
 /// Schätzt, was ein Rechteck des Reliefs kostet: Fels rechnet Bänke, Klüfte und Platten, Land
@@ -423,8 +447,10 @@ impl Relief {
             uniform_entry(22, false),
             sampler_entry(23),
             tex_entry(24, FLOAT),
+            tex_entry(25, FLOAT),
             uniform_entry(30, true),
         ]);
+        let raised = init.fields.get("raised")?;
         let mut shared: Vec<_> = fields.iter().enumerate().map(|(k, f)| f.entry(k as u32)).collect();
         shared.extend([
             view_entry(20, &scans.albedo),
@@ -432,6 +458,7 @@ impl Relief {
             wgpu::BindGroupEntry { binding: 22, resource: means.as_entire_binding() },
             wgpu::BindGroupEntry { binding: 23, resource: wgpu::BindingResource::Sampler(&sampler) },
             view_entry(24, &clouds),
+            raised.entry(25),
             wgpu::BindGroupEntry {
                 binding: 30,
                 resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
@@ -620,6 +647,7 @@ impl Relief {
             ground,
             cells: world.n,
             windows: Default::default(),
+            raised: Raised::default(),
             dirty: Dirty::on(DEPENDS),
             shade_dirty: Dirty::on(SHADE_DEPENDS),
             ahead: Cell::new(Ahead::Start),
@@ -689,6 +717,70 @@ impl Relief {
         (best - cell).max(0.2)
     }
 
+    /// Ein Strich hat den Boden in diesen Sim-Zellen (x, z; halboffen) verschoben, `raised` kennt ihn
+    /// schon: `record` backt dort den Fels, der auf dem jetzigen Boden ansteht, so wie ihn auch der
+    /// nächste Weltstand zeigt. Erst die Weltstufe, dann nach und nach die Fenster um die Kamera.
+    pub fn raise(&self, min: [usize; 2], max: [usize; 2]) {
+        let cells = Rect::new(min.map(|v| v as i32), max.map(|v| v as i32));
+        self.raised.all.set(self.raised.all.get().union(&cells));
+        let mut stale = self.raised.stale.get();
+        for (level, stale) in stale.iter_mut().enumerate() {
+            *stale = stale.union(&self.texels(&cells, level));
+        }
+        self.raised.stale.set(stale);
+    }
+
+    /// Sim-Zellen als Texel der Stufe, samt dem Umkreis, in dem Fels nach der Form seiner Nachbarn fragt.
+    fn texels(&self, cells: &Rect, level: usize) -> Rect {
+        let side = (self.n as i64) << level;
+        let n = self.cells as i64;
+        let r = Rect::new(
+            cells.min.map(|v| (v as i64 * side / n) as i32),
+            cells.max.map(|v| (v as i64 * side).div_euclid(n) as i32 + 1),
+        );
+        r.grown(((0.35 / self.texel) as i32) << level).intersect(&Rect::new([0, 0], [side as i32; 2]))
+    }
+
+    /// Was ein Strich überholt hat, von grob nach fein, soweit `budget` (ms) reicht: Stufe, Form und
+    /// Schattierung. Eine Stufe baut auf der gröberen auf, deshalb endet es bei der ersten, die nicht
+    /// fertig wird.
+    fn rework(&self, windows: &[Window; LEVELS + 1], budget: &mut f32) -> Vec<(usize, Rect, Rect)> {
+        let mut stale = self.raised.stale.get();
+        let mut jobs = Vec::new();
+        for (level, window) in windows.iter().enumerate() {
+            let open = stale[level].intersect(&window.shade);
+            let ms = |r: &Rect| r.area() as f32 * 1e-6 * MS_PER_MILLION[1];
+            let mut part = open;
+            if level == 0 && !open.is_empty() {
+                // Ganz oder gar nicht: Es gibt nichts Gröberes, das eine Lücke deckte.
+                let saved = self.raised.saved.get() + *budget;
+                let enough = saved >= ms(&open);
+                self.raised.saved.set(if enough { 0.0 } else { saved });
+                if !enough {
+                    break;
+                }
+            } else if ms(&open) > *budget {
+                // Von oben nach unten: Was bleibt, ist wieder ein Rechteck.
+                let rows = (*budget / ms(&open) * open.size()[1] as f32) as i32 / 8 * 8;
+                if rows < 32 {
+                    break;
+                }
+                part.max[1] = part.min[1] + rows;
+            }
+            if !part.is_empty() {
+                *budget -= ms(&part);
+                jobs.push((level, window.with_rim(&part), part));
+            }
+            if part != open {
+                stale[level].min[1] = part.max[1];
+                break;
+            }
+            stale[level] = Rect::default();
+        }
+        self.raised.stale.set(stale);
+        jobs
+    }
+
     /// Nach `height`, vor allen Lesern. `upstream`: Gelände neu. Liefert, ob
     /// `surface_top` neu ist.
     pub fn record(&self, encoder: &mut wgpu::CommandEncoder, ctx: &FrameCtx, upstream: bool) -> bool {
@@ -748,6 +840,8 @@ impl Relief {
         let mut slots: Vec<Params> = Vec::new();
         // Aufträge je Stufe: Bereiche in `slots` für Form und Schattierung.
         let mut runs: Vec<(usize, std::ops::Range<usize>, std::ops::Range<usize>)> = Vec::new();
+        let all = self.raised.all.get();
+        let raised = |level: usize| if all.is_empty() { all } else { self.texels(&all, level) };
         let push = |slots: &mut Vec<Params>, level: usize, rects: &[Rect]| {
             let from = slots.len();
             for r in rects {
@@ -758,6 +852,8 @@ impl Relief {
                     n,
                     level: level as i32,
                     side: n << level,
+                    raised: !r.intersect(&raised(level)).is_empty() as u32,
+                    pad: [0; 3],
                 });
             }
             from..slots.len()
@@ -777,6 +873,18 @@ impl Relief {
             runs.push((0, form, shade));
             done = windows[0].shade == all;
         }
+
+        if fresh {
+            self.raised.stale.take();
+        } else if done {
+            for (level, form, shade) in self.rework(&windows, &mut budget) {
+                let form = push(&mut slots, level, &[form]);
+                let shade = push(&mut slots, level, &[shade]);
+                runs.push((level, form, shade));
+            }
+        }
+        let stale = self.raised.stale.get();
+        done &= stale.iter().all(Rect::is_empty);
 
         // Fenster-Stufen: so viele, wie der nächste Bodenpunkt verlangt.
         let u = ctx.uniforms;
@@ -846,17 +954,23 @@ impl Relief {
             }
         }
 
-        let mut info = Info { grid: [n as f32, self.texel, levels as f32, 0.0], rect: [[0.0; 4]; 8] };
+        let mut info =
+            Info { grid: [n as f32, self.texel, levels as f32, 0.0], rect: [[0.0; 4]; 8], hole: [NO_HOLE; 8] };
         for (k, w) in windows.iter().enumerate() {
             let t = self.texel * 0.5f32.powi(k as i32);
-            let r = w.shade;
-            if !r.is_empty() {
-                info.rect[k] = [
+            let world = |r: &Rect| {
+                [
                     self.rect[0] + r.min[0] as f32 * t,
                     self.rect[1] + r.min[1] as f32 * t,
                     self.rect[0] + r.max[0] as f32 * t,
                     self.rect[1] + r.max[1] as f32 * t,
-                ];
+                ]
+            };
+            if !w.shade.is_empty() {
+                info.rect[k] = world(&w.shade);
+            }
+            if !stale[k].is_empty() {
+                info.hole[k] = world(&stale[k]);
             }
         }
         self.queue.write_buffer(&self.info, 0, bytemuck::bytes_of(&info));

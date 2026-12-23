@@ -16,6 +16,7 @@ struct Params {
     n: i32,             // Fensterkante, Platz = I mod n
     level: i32,
     side: i32,          // Texel je Weltkante auf dieser Stufe
+    raised: u32,        // 1: ein Strich hat hier den Boden verschoben (`raised_field`)
 }
 
 @group(3) @binding(30) var<uniform> par: Params;
@@ -83,6 +84,7 @@ fn cs_form(@builtin(global_invocation_id) id: vec3<u32>) {
     if (any(id.xy >= par.size)) {
         return;
     }
+    raising = par.raised != 0u;
     let i = par.base + vec2<i32>(id.xy);
     let xz = lattice_xz(i);
     let base = vec3<f32>(xz.x, smooth_height(xz), xz.y);
@@ -94,13 +96,13 @@ fn cs_form(@builtin(global_invocation_id) id: vec3<u32>) {
     if (lie.rocky > 0.3) {
         let site = rock_site(xz);
         rock = rock_amount(xz, base.y, lie.rocky, site);
-        let amount = rock * wall_amount(lie.rocky) * dry_foot(xz, base.y);
+        let amount = rock * wall_amount(lie.rocky) * dry_foot(xz, base.y + raised_at(xz).x);
         if (amount > 0.0) {
             // Höhe, die ein Texel an der Wand deckt: aus der Fläche selbst, das
             // geglättete Gefälle unterschätzt Wände um das Mehrfache.
             let e = max(par.texel, surface_texel());
-            let gx = surface_height(xz + vec2<f32>(e, 0.0)) - surface_height(xz - vec2<f32>(e, 0.0));
-            let gz = surface_height(xz + vec2<f32>(0.0, e)) - surface_height(xz - vec2<f32>(0.0, e));
+            let gx = ground_lod(xz + vec2<f32>(e, 0.0), 0.0) - ground_lod(xz - vec2<f32>(e, 0.0), 0.0);
+            let gz = ground_lod(xz + vec2<f32>(0.0, e), 0.0) - ground_lod(xz - vec2<f32>(0.0, e), 0.0);
             let steep = max(max(length(vec2<f32>(gx, gz)) / (2.0 * e), lie.slope), 1.0);
             let cut = gully_near(xz, lie.out_dir.xz);
             let form = rock_form(base, site, 1.2 * par.texel, 3.0 * par.texel * steep, cut);
@@ -133,6 +135,15 @@ fn point_at(i_in: vec2<i32>) -> vec3<f32> {
     return vec3<f32>(xz.x, smooth_height(xz), xz.y) + textureLoad(i_disp, slot(i), 0).xyz;
 }
 
+// Derselbe Punkt, wie er im Bild steht: samt Strich.
+fn seen_at(i: vec2<i32>) -> vec3<f32> {
+    var p = point_at(i);
+    if (raising) {
+        p.y += raised_at(lattice_xz(i)).x;
+    }
+    return p;
+}
+
 // Verdeckung durch das eigene Relief, bis `REACH` Texel weit: x Himmel, y Sonne.
 // Was weiter reicht, trägt die gröbere Stufe bei, darüber hinaus `surface_top`.
 const REACH: i32 = 8;
@@ -145,7 +156,7 @@ fn occlusion(i: vec2<i32>, p: vec3<f32>, n: vec3<f32>) -> vec2<f32> {
         var h = 0.0;
         for (var s = 1; s <= 5; s += 2) {
             // 1, 3, 5 Texel (diagonal gleiche Weite in Texeln, also etwas weiter).
-            let v = point_at(i + dirs[a] * s) - p;
+            let v = seen_at(i + dirs[a] * s) - p;
             h = max(h, dot(n, v) / max(length(v), 1e-5) - 0.04);
         }
         open += 1.0 - h * h * 1.08;
@@ -160,7 +171,7 @@ fn occlusion(i: vec2<i32>, p: vec3<f32>, n: vec3<f32>) -> vec2<f32> {
     // streift, beschattet sich nicht selbst; das leistet die Normale.
     let q = p + n * (0.7 * par.texel + 0.05);
     for (var s = 1; s < REACH; s++) {
-        let v = point_at(i + vec2<i32>(round(dir * f32(s)))) - q;
+        let v = seen_at(i + vec2<i32>(round(dir * f32(s)))) - q;
         let ahead = dot(v.xz, dir);
         if (ahead > 0.25 * par.texel) {
             lit = min(lit, 0.5 - (v.y - ahead * rise) / (1.6 * par.texel));
@@ -174,18 +185,23 @@ fn cs_shade(@builtin(global_invocation_id) id: vec3<u32>) {
     if (any(id.xy >= par.size)) {
         return;
     }
+    raising = par.raised != 0u;
     let i = par.base + vec2<i32>(id.xy);
     let xz = lattice_xz(i);
     let p = point_at(i);
+    let up = raised_at(xz);
     let pu = 0.5 * (point_at(i + vec2<i32>(1, 0)) - point_at(i - vec2<i32>(1, 0)));
     let pv = 0.5 * (point_at(i + vec2<i32>(0, 1)) - point_at(i - vec2<i32>(0, 1)));
-    let n = normalize(cross(pv, pu));
+    var n = normalize(cross(pv, pu));
+    if (raising) {
+        n = normalize(vec3<f32>(n.x - up.y * n.y, n.y, n.z - up.z * n.y));
+    }
     let attr = textureLoad(o_albedo, slot(i));
     let lie = lie_at(xz);
     cloud_px = par.texel;
 
     var g: GroundPoint;
-    g.world = p;
+    g.world = p + vec3<f32>(0.0, up.x, 0.0);
     g.base = vec3<f32>(xz.x, surface_height(xz), xz.y);
     g.at = p;
     g.px = par.texel;
@@ -199,9 +215,15 @@ fn cs_shade(@builtin(global_invocation_id) id: vec3<u32>) {
     g.facet = attr.z;
     g.crack = attr.w;
     g.site = rock_site(xz);
-    let m = ground_material(g);
+    var m = ground_material(g);
 
-    var occ = occlusion(i, p, n);
+    if (raising) {
+        // Das Bild neigt die Fläche selbst um das Gefälle des Strichs (`lift_normal`).
+        let bent = m.normal;
+        m.normal = normalize(vec3<f32>(bent.x + up.y * bent.y, bent.y, bent.z + up.z * bent.y));
+    }
+
+    var occ = occlusion(i, g.world, n);
     if (par.level > 0) {
         let uv = (xz - frame.field_rect.xy) / (2.0 * par.texel * f32(par.n));
         occ.x *= textureSampleLevel(parent_light, samp_repeat, uv, 0.0).w;

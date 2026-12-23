@@ -73,8 +73,6 @@ enum Until {
     After(f32),
     /// So viele gezeigte Jahre seit Beginn der Phase; die Simulation ist weiter.
     Years(f64),
-    /// Diese Welt ist da (steigt bei Neu und Laden).
-    World(u32),
     /// Das Bild zeigt den neuesten Stand.
     Settled,
 }
@@ -231,8 +229,6 @@ impl Script {
     pub fn cut(cut: Cut) -> Script {
         Script::new(vec![
             phase("Laden", Act::Nothing, Until::Ready),
-            // Mit einem Spielstand kommt erst die Welt des Seeds, dann die geladene.
-            phase("Welt laden", Act::Nothing, Until::World(2)),
             phase("Welt zeigen", Act::Nothing, Until::Settled),
             phase("Ansicht", Act::Approach(cut), Until::After(3.0)),
             Phase { shot: Some("01-vorher"), ..phase("vorher", Act::Nothing, Until::After(2.5)) },
@@ -300,7 +296,6 @@ impl Script {
             Until::Ready => game.ready(),
             Until::After(s) => self.since.elapsed().as_secs_f32() >= s,
             Until::Years(y) => game.shown_year() >= self.year + y,
-            Until::World(w) => game.world() >= w,
             Until::Settled => game.settled(),
         };
         if !over {

@@ -27,7 +27,7 @@ fn beach_supply(xz: vec2<f32>) -> f32 {
 }
 
 fn land_at(xz: vec2<f32>) -> f32 {
-    return smoothstep(-0.01, 0.01, surface_height_lod(xz, 1.0) - frame.grid.w);
+    return smoothstep(-0.01, 0.01, ground_lod(xz, 1.0) - frame.grid.w);
 }
 
 // `sand` = A-Kanal der Makrofarbe (Strand bzw. frische Gleithang-Bank).

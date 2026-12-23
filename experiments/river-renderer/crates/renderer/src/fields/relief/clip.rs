@@ -36,6 +36,20 @@ impl Rect {
         if r.is_empty() { Rect::default() } else { r }
     }
 
+    /// Kleinstes Rechteck um beide.
+    pub fn union(&self, o: &Rect) -> Rect {
+        match (self.is_empty(), o.is_empty()) {
+            (true, _) => *o,
+            (_, true) => *self,
+            _ => Rect::new([0, 1].map(|a| self.min[a].min(o.min[a])), [0, 1].map(|a| self.max[a].max(o.max[a]))),
+        }
+    }
+
+    /// Je Seite um `by` größer.
+    pub fn grown(&self, by: i32) -> Rect {
+        Rect::new(self.min.map(|v| v - by), self.max.map(|v| v + by))
+    }
+
     /// Je Seite um `by` kleiner, außer am Rand der Welt (`world`).
     fn shrink(&self, by: i32, world: &Rect) -> Rect {
         let r = Rect {
@@ -99,6 +113,15 @@ pub fn window(center: [f32; 2], n: i32, level: u32) -> Rect {
 }
 
 impl Window {
+    /// Form zur Schattierung von `part` (liegt in `shade`): dazu nur der Rand, den noch keine
+    /// Schattierung gelesen hat. Neben `part` stünden sonst die Bankwerte der Form in der Albedo.
+    pub fn with_rim(&self, part: &Rect) -> Rect {
+        Rect::new(
+            [0, 1].map(|a| if part.min[a] == self.shade.min[a] { self.form.min[a] } else { part.min[a] }),
+            [0, 1].map(|a| if part.max[a] == self.shade.max[a] { self.form.max[a] } else { part.max[a] }),
+        )
+    }
+
     /// Ein Schritt auf `target` zu. `parent`: gültige Schattierung der gröberen
     /// Stufe (die Verdeckung baut darauf auf). `cost` schätzt ein Rechteck, `budget` in
     /// derselben Einheit wird verbraucht und höchstens um einen schmalsten Streifen überzogen.
@@ -217,6 +240,14 @@ mod tests {
         }
         let target = window([1500.0 + 1300.0, 1800.0 - 900.0], N, level);
         assert_eq!(w.form, target, "genug Budget: Ziel erreicht");
+    }
+
+    #[test]
+    fn a_reworked_part_leaves_no_form_without_its_shade() {
+        let w = Window { form: Rect::new([0, 0], [100, 100]), shade: Rect::new([8, 0], [92, 92]) };
+        assert_eq!(w.with_rim(&Rect::new([20, 30], [40, 50])), Rect::new([20, 30], [40, 50]));
+        // Am Rand des Fensters liegt außerhalb der Schattierung nur, was noch auf sie wartet.
+        assert_eq!(w.with_rim(&Rect::new([8, 0], [92, 50])), Rect::new([0, 0], [100, 50]));
     }
 
     #[test]

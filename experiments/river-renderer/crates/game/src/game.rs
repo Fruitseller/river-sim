@@ -6,6 +6,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use glam::{Vec2, Vec3};
+use renderer::fields::lift::Stroke;
 use renderer::orbit::Ground;
 use renderer::pace::Pace;
 use renderer::timer::GpuTimer;
@@ -194,6 +195,8 @@ pub struct Game {
     shown: Option<Shown>,
     /// Abtrag durch Striche seit dem letzten vollen Paket (Welteinheiten), leer = keiner.
     cut: Vec<f32>,
+    /// Striche, die dem gezeigten Stand fehlen, je mit dem Stand der Welt danach.
+    strokes: Vec<(u64, Stroke)>,
     /// Neuester bekannter Stand der Simulation.
     latest: Option<Stamp>,
     /// Gebaut, noch nicht gezeigt: Seine Felder rechnen in Scheiben neben dem Bild her.
@@ -287,6 +290,7 @@ impl Game {
             journal,
             shown: None,
             cut: Vec::new(),
+            strokes: Vec::new(),
             latest: None,
             ready: None,
             prepared: false,
@@ -522,11 +526,6 @@ impl Game {
     /// Gezeigtes Jahr, im Zeitraffer hinter der Simulation.
     pub fn shown_year(&self) -> f64 {
         self.shown.as_ref().map_or(0.0, |s| s.clock.now())
-    }
-
-    /// Nummer der Welt in der Simulation, 0 = noch keine.
-    pub fn world(&self) -> u32 {
-        self.latest.map_or(0, |l| l.world)
     }
 
     /// Gezeigte Höhe (Welt-Y).
@@ -891,6 +890,11 @@ impl Game {
                         if trigger == Trigger::Stroke || (trigger == Trigger::Settled && ended) {
                             let scale = s.renderer.scene().manifest.world.height_scale;
                             add_cut(&mut self.cut, s.clock.last(), &heights, scale);
+                            let n = s.renderer.scene().manifest.world.n;
+                            if let Some(stroke) = Stroke::between(n, s.clock.last(), &heights) {
+                                s.renderer.strike(&stroke, false);
+                                self.strokes.push((stamp.state, stroke));
+                            }
                         }
                         let shape = heights.clone();
                         s.clock.push(stamp.year, heights);
@@ -1101,6 +1105,7 @@ impl Game {
         self.camera.set_world(b.renderer.scene().manifest.world.world_size);
         // Die Grobform bleibt beim Tausch stehen: Das gezeigte Jahr läuft einfach weiter.
         let roll = b.renderer.switches.get("pause_rollout") > 0.0;
+        let kept = clock.is_some();
         let mut clock = match clock {
             Some(mut c) => {
                 c.show(b.stamp.year, self.running);
@@ -1114,6 +1119,11 @@ impl Game {
         clock.roll = roll;
         let mut shown = Shown { stamp: b.stamp, renderer: b.renderer, ground: b.ground, clock, heights: Vec::new() };
         shown.follow(true);
+        // Fehlt dem neuen Stand ein Strich, steht auch auf dessen Boden sein Fels.
+        self.strokes.retain(|(state, _)| kept && *state > shown.stamp.state);
+        for (_, stroke) in &self.strokes {
+            shown.renderer.strike(stroke, true);
+        }
         // Fehlt dem neuen Stand der letzte Strich, bekommt er dessen Wasserlauf noch einmal.
         self.water =
             self.water.take().filter(|w| w.stamp.world == shown.stamp.world && w.stamp.state > shown.stamp.state);

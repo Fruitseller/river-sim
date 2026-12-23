@@ -486,12 +486,12 @@ fn rock_apron(xz: vec2<f32>, slope: f32) -> f32 {
     if (slope > 1.1 || !sw_on(SW_SURFACE_BREACH)) {
         return 0.0;
     }
-    let h = surface_height_lod(xz, 1.0);
+    let h = ground_lod(xz, 1.0);
     var rise = 0.0;
     for (var k = 0; k < 8; k++) {
         let a = f32(k) * 0.7853982;
         let r = select(0.55, 0.26, (k & 1) == 1);
-        rise = max(rise, (surface_height_lod(xz + vec2<f32>(cos(a), sin(a)) * r, 1.0) - h) / r);
+        rise = max(rise, (ground_lod(xz + vec2<f32>(cos(a), sin(a)) * r, 1.0) - h) / r);
     }
     let near = smoothstep(0.75, 1.7, rise);
     return smoothstep(0.52, 0.74, 0.62 * near + 0.75 * (cloud(xz * 3.6 + 41.0, 3.6) - 0.5) + 0.35 * (cloud(xz * 13.0, 13.0) - 0.5) + 0.12);
@@ -520,6 +520,8 @@ fn ground_material(g_in: GroundPoint) -> Material {
     var shore = shore_at(g.world, xz, col.a * (1.0 - aue.on));
     shore.gravel = max(shore.gravel * (1.0 - aue.grown), aue.gravel) * (1.0 - aue.mud);
     shore.grain = mix(shore.grain, aue.grain, aue.gravel);
+    let broken = broken_ground(xz);
+    shore.gravel *= 1.0 - broken * smoothstep(-0.02, 0.10, g.world.y - frame.grid.w);
     // In der Aue und am oberen Strand läuft er in die Wiese aus, statt an einer Kante zu enden.
     let over_sea = g.world.y - frame.grid.w;
     let soft_edge = max(aue.on, smoothstep(0.03, 0.10, over_sea) * (1.0 - smoothstep(0.5, 0.9, over_sea)));
@@ -611,7 +613,7 @@ fn ground_material(g_in: GroundPoint) -> Material {
             l.albedo *= 1.0 - 0.35 * aue.dark;
         }
         // Rohboden, auch am Anbruch des Prallhangs.
-        let raw_soil = max(cov.b * (1.0 - aue.on), shore.cut);
+        let raw_soil = max(max(cov.b * (1.0 - aue.on), shore.cut), broken);
         if (raw_soil > 0.02) {
             l = over(l, Layer(vec3<f32>(0.165, 0.118, 0.075), l.bump, 0.95, 0.4), raw_soil, 2.0);
         }

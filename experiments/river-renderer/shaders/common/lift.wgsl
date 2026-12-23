@@ -14,6 +14,8 @@
 // Wie sich neue Flussbetten öffnen (scene/src/channel/opening.rs): x Beginn, y Dauer in Anteilen
 // von `frame.settle.x`; (0, 1) = im Takt aller, so auch das eine Texel ohne neues Bett.
 @group(1) @binding(15) var opening_field: texture_2d<f32>;
+// So weit haben Striche den Boden seit der Übernahme dieses Stands bewegt (Welt-Y, Betrag).
+@group(1) @binding(16) var stroke_field: texture_2d<f32>;
 
 // Wie lift_at, aber nur V: für das Gelände, wenn es beide Stände selbst mischt.
 fn lift_sim(xz: vec2<f32>) -> vec4<f32> {
@@ -39,7 +41,13 @@ fn settle_at(xz: vec2<f32>) -> vec4<f32> {
     // Durch den Rest geteilt, nicht durch die gerundete Dauer: am Ende steht genau 1.
     let p = clamp((frame.settle.xy - o.x) / min(o.y, 1.0 - o.x), vec2<f32>(0.0), vec2<f32>(1.0));
     // Das Bett setzt weich ein und aus, ringsum bleibt der Gang der Uhr.
-    return vec4<f32>(p + share * (p * p * (3.0 - 2.0 * p) - p), frame.settle.x - o.x - 0.5 * o.y, share);
+    let clock = p + share * (p * p * (3.0 - 2.0 * p) - p);
+    // Unter dem Pinsel gilt sofort der eigene Stand: Den Fels des neuen Bodens backt nur er.
+    var struck = 0.0;
+    if (frame.settle.z > 0.0) {
+        struck = smoothstep(0.05, 0.60, textureSampleLevel(stroke_field, samp_linear, sim_uv(xz), 0.0).r);
+    }
+    return vec4<f32>(mix(clock, vec2<f32>(1.0), struck), frame.settle.x - o.x - 0.5 * o.y, share);
 }
 
 // Gefälle von `settle_at(xz).x`: gehört, mal Höhenunterschied der Stände, zur Normalen. Null, wo w = 0.

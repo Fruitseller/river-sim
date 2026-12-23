@@ -21,6 +21,35 @@
 @group(3) @binding(22) var<uniform> scan_mean: array<vec4<f32>, 10>;
 @group(3) @binding(23) var samp_repeat: sampler;
 @group(3) @binding(24) var cloud_tex: texture_2d<f32>;       // kachelbares fbm, Periode 16 Zellen (clouds.rs)
+@group(3) @binding(25) var raised_field: texture_2d<f32>;    // R V, G Betrag aller Striche, BA Gefälle von V (`lift.rs`)
+
+// Wird gerade Boden gebacken, den ein Strich verschoben hat? Setzt der Einsprung.
+var<private> raising: bool = false;
+
+// Verschiebung durch den Strich (Welt-Y) und ihr Gefälle, sonst null. Sie sagt nur, wie steil und
+// wie hoch der Boden JETZT ist, also wo Fels ansteht. Muster und Versatz bleiben im Bezugsraum des
+// Stands: Das Gestein steigt mit dem Boden, statt durch ihn hindurchzulaufen, und das Bild hebt
+// beides mit `lift`.
+fn raised_at(xz: vec2<f32>) -> vec3<f32> {
+    if (!raising) {
+        return vec3<f32>(0.0);
+    }
+    return textureSampleLevel(raised_field, samp_linear, sim_uv(xz), 0.0).xzw;
+}
+
+// Wie frisch ein Strich den Boden hier aufgebrochen hat, 0…1: Was darauf lag, ist weg, wie in der Sim
+// (`disturb`): Rohboden statt Wiese und Strand, und wo es steil ist, Fels.
+fn broken_ground(xz: vec2<f32>) -> f32 {
+    if (!raising) {
+        return 0.0;
+    }
+    return smoothstep(0.10, 0.80, textureSampleLevel(raised_field, samp_linear, sim_uv(xz), 0.0).g);
+}
+
+// Geländehöhe samt Strich.
+fn ground_lod(xz: vec2<f32>, lod: f32) -> f32 {
+    return surface_height_lod(xz, lod) + raised_at(xz).x;
+}
 
 // Bildpunkt in Welt; 0 im Vertex-Shader (dann Mip 0).
 var<private> cloud_px: f32 = 0.0;
@@ -48,8 +77,8 @@ fn smooth_grad(xz: vec2<f32>) -> vec2<f32> {
     let lod = 2.0;
     let e = surface_texel() * exp2(lod);
     return vec2<f32>(
-        surface_height_lod(xz + vec2<f32>(e, 0.0), lod) - surface_height_lod(xz - vec2<f32>(e, 0.0), lod),
-        surface_height_lod(xz + vec2<f32>(0.0, e), lod) - surface_height_lod(xz - vec2<f32>(0.0, e), lod)) / (2.0 * e);
+        ground_lod(xz + vec2<f32>(e, 0.0), lod) - ground_lod(xz - vec2<f32>(e, 0.0), lod),
+        ground_lod(xz + vec2<f32>(0.0, e), lod) - ground_lod(xz - vec2<f32>(0.0, e), lod)) / (2.0 * e);
 }
 
 // Umgebung eines Punkts: Gefälle, Richtung der Verschiebung und das Gefälle,
@@ -67,11 +96,11 @@ fn lie_at(xz: vec2<f32>) -> Lie {
     l.slope = length(grad);
     let r = 0.32;
     let lod = 2.5;
-    let c = surface_height_lod(xz, lod);
-    let e = surface_height_lod(xz + vec2<f32>(r, 0.0), lod);
-    let w = surface_height_lod(xz - vec2<f32>(r, 0.0), lod);
-    let s = surface_height_lod(xz + vec2<f32>(0.0, r), lod);
-    let n = surface_height_lod(xz - vec2<f32>(0.0, r), lod);
+    let c = ground_lod(xz, lod);
+    let e = ground_lod(xz + vec2<f32>(r, 0.0), lod);
+    let w = ground_lod(xz - vec2<f32>(r, 0.0), lod);
+    let s = ground_lod(xz + vec2<f32>(0.0, r), lod);
+    let n = ground_lod(xz - vec2<f32>(0.0, r), lod);
     // Abfall zu den Seiten: auf einem Grat groß in einer Achse, in Tälern negativ.
     let drop = max(2.0 * c - e - w, 2.0 * c - s - n) / (2.0 * r);
     l.rocky = max(l.slope, 1.25 * drop);
@@ -95,8 +124,10 @@ fn rock_amount(xz: vec2<f32>, y: f32, slope: f32, site: RockSite) -> f32 {
     let patchy = cloud(xz * 1.7 + 5.1, 1.7) - 0.5;
     let outcrop = 0.68 * smoothstep(0.65, 1.7, slope) + 0.42 * hard * smoothstep(0.55, 0.95, slope) + 0.7 * patchy;
     // Unter Wasser liegt Sand auf dem Hang.
-    let dry = smoothstep(frame.grid.w - 0.5, frame.grid.w - 0.05, y);
-    return smoothstep(0.38, 0.62, s.g * 1.1 + outcrop) * smoothstep(0.35, 0.8, slope) * dry;
+    let dry = smoothstep(frame.grid.w - 0.5, frame.grid.w - 0.05, y + raised_at(xz).x);
+    // Die Felsmaske der Sim kennt den Strich noch nicht: dieselbe Schwelle wie dort (`MaterialRender`).
+    let mask = max(s.g, broken_ground(xz) * smoothstep(1.0, 2.1, slope));
+    return smoothstep(0.38, 0.62, mask * 1.1 + outcrop) * smoothstep(0.35, 0.8, slope) * dry;
 }
 
 // Grenze Fels ↔ Rasen, scharf: Rasen endet an Kanten, er blendet nicht aus.
