@@ -67,6 +67,7 @@ const USAGE: &str =
   --lapse [s]       Zeitraffer-Prüfung im Fenster (Vorgabe 40 s mit 60 J./s), stehend und fahrend. Fehler,
                     wenn ein Bild über 50 ms dauert
   --view 1|2|3      nur diese Ansicht prüfen; bei --lapse die Ansicht (Vorgabe 2)
+  --orbit x,z,abstand,gier,neigung   mit --lapse, --rate und --out: diese Kamera statt einer Ansicht
   --vsync 0         ohne Bildsynchronisation; die Prüfung misst dann nur
   --report-memory   Speicher-Aufstellung nach dem Lauf auch auf stderr
   --demo [ordner]   Strich und Zeitraffer vorspielen; mit Ordner ohne Fenster, Bilder dorthin
@@ -96,6 +97,8 @@ struct Options {
     check: Option<f32>,
     /// Nur diese Ansicht prüfen (0–2).
     view: Option<usize>,
+    /// Statt einer Ansicht: x, z, Abstand, Gier, Neigung (rad) um einen Geländepunkt.
+    orbit: Option<[f32; 5]>,
     demo: bool,
     strokes: Option<usize>,
     lapse: Option<f32>,
@@ -121,6 +124,7 @@ impl Options {
             shaders: renderer::resources::shaders(),
             check: None,
             view: None,
+            orbit: None,
             demo: false,
             strokes: None,
             lapse: None,
@@ -147,6 +151,12 @@ impl Options {
                     let k: usize = value().context("--view 1|2|3")?.parse()?;
                     anyhow::ensure!((1..=3).contains(&k), "--view {k}: bekannt sind 1, 2, 3");
                     o.view = Some(k - 1);
+                }
+                "--orbit" => {
+                    let text = args.next().context("--orbit x,z,abstand,gier,neigung")?;
+                    let v = text.split(',').map(str::parse).collect::<Result<Vec<f32>, _>>()?;
+                    let v = v.try_into().map_err(|_| anyhow::anyhow!("--orbit {text}: fünf Zahlen"))?;
+                    o.orbit = Some(v);
                 }
                 "--strokes" => o.strokes = Some(value().context("--strokes anzahl")?.parse()?),
                 "--lapse" => o.lapse = Some(value().map_or(Ok(40.0), |v| v.parse())?),
@@ -181,7 +191,7 @@ impl Options {
             return Some(Script::strokes(count, self.vsync));
         }
         if let (Some(seconds), Some(rate), Some(_)) = (self.lapse, self.rate, &self.out) {
-            return Some(Script::watch(seconds, self.view.unwrap_or(1), rate, self.brush));
+            return Some(Script::watch(seconds, self.view.unwrap_or(1), self.orbit, rate, self.brush));
         }
         if let Some(seconds) = self.lapse {
             return Some(Script::lapse(seconds, self.view, self.rate.unwrap_or(60.0), self.vsync));

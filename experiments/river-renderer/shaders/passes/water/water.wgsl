@@ -83,6 +83,40 @@ fn shown_height(xz: vec2<f32>, lod: f32) -> f32 {
     return shown_field(height_field, past_height, sim_uv(xz), lod).r;
 }
 
+// Verlassenes Bett, 0…1: Im vorigen Stand lief hier ein Fluss, im eigenen steht höchstens ein
+// Altarm. Beide Felder kennen nur ihren Stand, der Übergang dazwischen gehört diesem Pass.
+fn leaving_at(xz: vec2<f32>) -> f32 {
+    if (!gliding()) {
+        return 0.0;
+    }
+    let uv = channel_uv(xz);
+    let was = smoothstep(0.01, 0.04, textureSampleLevel(past_flow, samp_linear, uv, 0.0).w)
+        * smoothstep(-0.04, 0.0, past_at(xz).w);
+    let runs = smoothstep(0.01, 0.04, textureSampleLevel(flow_velocity_field, samp_linear, uv, 0.0).w)
+        * smoothstep(-0.04, 0.0, channel_at(xz).riffle);
+    return was * (1.0 - runs) * sw(SW_WATER_LEAVE);
+}
+
+// Gefälle eines Spiegels aus seinen vier Nachbarn; null, wo einer davon trocken ist: Dort endet das
+// Wasser, es stürzt nicht.
+fn tilt_of(l: vec4<f32>, h: f32) -> vec2<f32> {
+    return select(vec2<f32>(0.0), vec2<f32>(l.x - l.y, l.z - l.w) / (2.0 * h), min(min(l.x, l.y), min(l.z, l.w)) > NO_WATER);
+}
+
+// Gefälle des gezeigten Spiegels über ±`h`. Beim Gleiten das der beiden Stände für sich: Wo nur
+// einer Wasser hat, taucht der gezeigte Spiegel ab, und sein Rand läse sich als Wasserfall.
+fn level_tilt(xz: vec2<f32>, h: f32) -> vec2<f32> {
+    let x = vec2<f32>(h, 0.0);
+    let z = vec2<f32>(0.0, h);
+    if (gliding() && sw_on(SW_WATER_LEAVE)) {
+        let now = tilt_of(vec4<f32>(water_level_at(xz + x), water_level_at(xz - x), water_level_at(xz + z), water_level_at(xz - z)), h);
+        let past = tilt_of(vec4<f32>(past_at(xz + x).x, past_at(xz - x).x, past_at(xz + z).x, past_at(xz - z).x), h);
+        // Außerhalb des eigenen Betts springt das Spiegelfeld eines Stands von Lauf zu Lauf.
+        return mix(past * step(past_at(xz).y, -h), now * step(channel_at(xz).shore, -h), settled);
+    }
+    return vec2<f32>(level_here(xz + x) - level_here(xz - x), level_here(xz + z) - level_here(xz - z)) / (2.0 * h);
+}
+
 // Kubischer B-Spline über vier bilineare Abgriffe: das Küstenfeld liegt auf dem
 // Sim-Raster, bilinear träten dessen Zellen in den Wellenkämmen hervor.
 fn coast_in(field: texture_2d<f32>, xz: vec2<f32>) -> vec2<f32> {
@@ -702,8 +736,7 @@ fn fs_main(in: FullscreenOut) -> Out {
     var facing = -ray.y;
     if (shown_flow(p.xz, 3.0).z > 0.4) {
         let h = 0.06;
-        let tilt = vec2<f32>(level_here(p.xz + vec2<f32>(h, 0.0)) - level_here(p.xz - vec2<f32>(h, 0.0)),
-            level_here(p.xz + vec2<f32>(0.0, h)) - level_here(p.xz - vec2<f32>(0.0, h))) / (2.0 * h);
+        let tilt = level_tilt(p.xz, h);
         facing = max(facing, dot(-ray, normalize(vec3<f32>(-tilt.x, 1.0, -tilt.y))));
     }
     let footprint = pixel / sqrt(max(facing, 0.08));
@@ -747,8 +780,13 @@ fn fs_main(in: FullscreenOut) -> Out {
     let front = front_here(p.xz);
     var level = front.level;
     // Nasser Kies: kurz bevor das Wasser kommt und noch eine Weile, nachdem es gegangen ist.
-    let damp = (front.fills * smoothstep(-0.5, -0.1, front.age) + front.drains * (1.0 - smoothstep(1.0, 7.0, front.age)))
+    var damp = (front.fills * smoothstep(-0.5, -0.1, front.age) + front.drains * (1.0 - smoothstep(1.0, 7.0, front.age)))
         * (1.0 - smoothstep(0.0, 0.03, p.y - front.top)) * select(0.0, 1.0, on_ground);
+    // Ein verlassenes Bett fällt nass trocken und ist am Ende des Übergangs so trocken wie im neuen Stand.
+    if (on_ground && gliding()) {
+        let wet = smoothstep(0.02, 0.15, settled) * (1.0 - smoothstep(0.5, 1.0, settled));
+        damp = max(damp, wet * leaving_at(p.xz) * (1.0 - smoothstep(0.0, 0.03, p.y - past_at(p.xz).x)));
+    }
     let new_bed = front.fresh * smoothstep(-0.5, -0.1, front.age);
     if (level < NO_WATER) {
         if (damp < 0.01) { discard; }
@@ -890,8 +928,13 @@ fn fs_main(in: FullscreenOut) -> Out {
         still *= 1.0 - share;
     }
     // Was im leerlaufenden Bett steht, hat keinen Zufluss mehr: es wird langsam und schäumt nicht.
-    let fed = mix(0.1, 1.0, arrival.fine);
-    se.v *= mix(0.3, 1.0, arrival.fine);
+    // Ein verlassener Arm steht erst still und dunkel da, dann sinkt er.
+    let quiet = leaving_at(e.xz) * smoothstep(0.0, 0.3, settled);
+    let fed = mix(0.1, 1.0, arrival.fine) * (1.0 - quiet);
+    se.v *= mix(0.3, 1.0, arrival.fine) * (1.0 - 0.95 * quiet);
+    se.on *= 1.0 - quiet;
+    still = max(still, quiet);
+    river *= 1.0 - quiet;
     let at_sea = near_sea * (1.0 - river) * (1.0 - still);
     let lake = 1.0 - at_sea - river;
     let speed = length(se.v);
@@ -963,8 +1006,7 @@ fn fs_main(in: FullscreenOut) -> Out {
         let che = shown_channel(e.xz);
         // Gefälle des Spiegels selbst: Rutschen und Stufen kippen die Fläche.
         let h = 0.03;
-        let tilt = vec2<f32>(level_here(e.xz + vec2<f32>(h, 0.0)) - level_here(e.xz - vec2<f32>(h, 0.0)),
-            level_here(e.xz + vec2<f32>(0.0, h)) - level_here(e.xz - vec2<f32>(0.0, h))) / (2.0 * h);
+        let tilt = level_tilt(e.xz, h);
         // Das neue Bett hat noch keine Uferlinie.
         let bed = max(step(che.shore, -h), smoothstep(0.5, 1.0, arrival.fresh));
         let fall = length(tilt) * bed;

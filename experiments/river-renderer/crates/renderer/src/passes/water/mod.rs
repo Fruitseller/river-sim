@@ -42,6 +42,11 @@ pub const SWITCHES: &[Switch] = &[
     Switch { name: "water_rapids", default: 1.0, doc: "stehende Wellen und Weißwasser an Riffeln" },
     Switch { name: "water_foam", default: 1.0, doc: "Schaumstärke" },
     Switch {
+        name: "water_leave",
+        default: 1.0,
+        doc: "ein verlassener Arm steht erst still, sinkt dann und lässt nassen Grund",
+    },
+    Switch {
         // Aus: Am Unterrand einer frischen Grube steht mit der Front kurz (0,4 s) ein zackiger
         // heller Saum, das fiel in zwei Blindurteilen auf.
         name: "water_front",

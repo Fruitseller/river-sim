@@ -24,6 +24,8 @@ enum Act {
     Nothing,
     /// Ansicht F1–F3 (0–2), ohne Fahrt dorthin.
     View(usize),
+    /// Diese Kamera: x, z, Abstand, Gier, Neigung um einen Geländepunkt.
+    Orbit([f32; 5]),
     /// Kamera des Exports, falls es sie gibt.
     ExportView,
     Drive,
@@ -187,10 +189,11 @@ impl Script {
     /// Zusehen, wie sich die Welt verändert: Zeitraffer bei stehender Kamera, für die
     /// Tick-Kurve (`tick.rs`). `brush`: alle sechs Sekunden ein Strich, reihum an drei Stellen,
     /// erst heben, dann senken. Immer an derselben wüchse ein Turm aus dem Bild.
-    pub fn watch(seconds: f32, view: usize, rate: f64, brush: bool) -> Script {
+    pub fn watch(seconds: f32, view: usize, orbit: Option<[f32; 5]>, rate: f64, brush: bool) -> Script {
+        let start = orbit.map_or(Act::View(view), Act::Orbit);
         let mut phases = vec![
             phase("Laden", Act::Nothing, Until::Ready),
-            phase("Start", Act::View(view), Until::After(2.0)),
+            phase("Start", start, Until::After(2.0)),
             phase("Anlauf", Act::RunAt(rate), Until::After(6.0)),
         ];
         let first = phases.len();
@@ -382,6 +385,10 @@ impl Script {
             Act::View(k) => {
                 game.preset(k, true);
                 game.cursor = Some(Vec2::new(size[0] as f32, size[1] as f32) * 0.5);
+            }
+            Act::Orbit([x, z, dist, yaw, pitch]) => {
+                let y = game.height_at(Vec2::new(x, z));
+                game.camera.orbit = renderer::orbit::Orbit { target: glam::Vec3::new(x, y, z), dist, yaw, pitch };
             }
             Act::ExportView => game.export_view(),
             Act::Stroke => {
