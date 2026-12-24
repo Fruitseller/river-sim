@@ -8,8 +8,9 @@
 //! Anzeigezeit hält deshalb gut zwei Umläufe Abstand zur Simulation. Am Anfang des Zeitraffers
 //! läuft sie langsamer und die Simulation schneller, bis er da ist.
 //!
-//! In der Pause hält die Simulation sofort, die Anzeigezeit rollt im gewählten Tempo bis zu ihr
-//! aus, über die ausstehenden Stände. Danach ist die gezeigte Welt die, die der Pinsel trifft.
+//! In der Pause hält die Simulation sofort, die Anzeigezeit rollt in der Zeit eines Vorlaufs bis
+//! zu ihr aus, über die ausstehenden Stände. Danach ist die gezeigte Welt die, die der Pinsel
+//! trifft.
 //!
 //! Bestellt wird in gleichen Abständen von einem halben Vorlauf (`due`). Bestellte man sofort
 //! nach jedem Tausch, ergäben je zwei Abstände zusammen den Vorlauf, und ein ungleiches Paar
@@ -69,6 +70,9 @@ pub struct Clock {
     now: f64,
     /// Jahre je Sekunde, gerade jetzt.
     speed: f64,
+    /// Mindesttempo beim Ausrollen: Damit dauert es einen Vorlauf, auch wenn der noch von einem
+    /// höheren Tempo stammt.
+    coast: f64,
     /// Höhen der Simulation, nach Jahr aufsteigend; die ersten beiden umfassen `now`.
     frames: VecDeque<Frame>,
     /// Nummer von `frames[0]`.
@@ -99,6 +103,7 @@ impl Clock {
         Clock {
             now: year,
             speed: 0.0,
+            coast: 0.0,
             frames: VecDeque::from([Frame { year, heights }]),
             first: 0,
             layers: Vec::new(),
@@ -186,7 +191,7 @@ impl Clock {
             let off = ((lead - want) / want.max(1e-9)).clamp(-1.0, 1.0);
             (rate * (1.0 + if off < 0.0 { 0.6 * off } else { off }), lead)
         } else if self.roll {
-            (rate, lead)
+            (rate.max(self.coast), lead)
         } else {
             // Nach einem Strich in der Pause liegt sein Stand etwas in der Zukunft.
             let rate = rate.max(left / self.least);
@@ -195,6 +200,10 @@ impl Clock {
         let target = target.max((self.leap - self.now) / LEAP);
         let target = target.min(most / BRAKE).max(if running || most <= 0.0 { 0.0 } else { 0.08 * rate });
         self.speed += (target - self.speed) * (1.0 - (-dt / EASE).exp());
+        if running {
+            // Ein Zeitsprung eilt von selbst.
+            self.coast = (self.last_year() - self.now.max(self.leap)).max(0.0) / (LEAD * self.cycle);
+        }
         let moved = (self.speed * dt).clamp(0.0, most.max(0.0));
         if moved > 0.0 {
             self.now += moved;
@@ -490,6 +499,55 @@ mod tests {
                 assert!(rolled < 3.5 * cycle, "{pause}: {rolled} s");
             }
         }
+    }
+
+    /// Wer das Tempo senkt und anhält, gleich in welcher Reihenfolge, wartet nicht länger als
+    /// sonst, und schneller als zuvor läuft die Welt dabei nicht.
+    #[test]
+    fn a_slower_rate_does_not_drag_out_the_pause() {
+        for (fast, slow) in [(60.0, 60.0), (60.0, 30.0), (60.0, 10.0), (30.0, 10.0)] {
+            // So lange nach dem Umschalten hält die Simulation.
+            for wait in [-0.1, 0.1, 1.0, 5.0, 20.0] {
+                let mut c = Clock::new(0.0, flat(0.0));
+                let (mut sim, mut tick, mut rolled) = (0.0, 0.0, 0.0);
+                for k in 0.. {
+                    let t = k as f64 * DT;
+                    let (rate, running) = (if t < 24.0 { fast } else { slow }, t < 24.0 + wait);
+                    tick += DT;
+                    if tick >= 0.25 && running {
+                        (sim, tick) = (sim + c.sim_rate(rate) * tick, 0.0);
+                        c.push(sim, flat(0.0));
+                    }
+                    let before = c.now();
+                    c.step(DT, running, rate);
+                    if !running {
+                        rolled += DT;
+                        assert!(c.now() - before < 1.05 * fast * DT, "{fast} → {slow}, {wait} s: zu schnell");
+                        if !c.rolling(false) {
+                            break;
+                        }
+                    }
+                }
+                assert!((6.0..7.5).contains(&rolled), "{fast} → {slow}, {wait} s: {rolled:.1} s");
+            }
+        }
+    }
+
+    /// Mitten im Zeitsprung angehalten: Die Jahre danach eilen nicht mit.
+    #[test]
+    fn a_leap_does_not_hurry_the_years_after_it() {
+        let mut c = Clock::new(0.0, flat(0.0));
+        c.push(10_000.0, flat(1.0));
+        c.leap();
+        (1..=40).for_each(|k| c.push(10_000.0 + k as f64 * 7.5, flat(1.0)));
+        (0..60).for_each(|_| c.step(DT, true, 30.0));
+        assert!(c.now() < 10_000.0);
+        let mut after = 0.0;
+        while c.rolling(false) {
+            c.step(DT, false, 30.0);
+            after += if c.now() > 10_000.0 { DT } else { 0.0 };
+        }
+        assert!((2.0..8.0).contains(&after), "{after:.1} s");
     }
 
     /// Ein Strich beim Ausrollen liegt sofort auf dem Bild und treibt die Zeit nicht an.
