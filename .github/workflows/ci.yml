@@ -110,11 +110,17 @@ jobs:
       #
       # Gegen falsches Grün:
       #   - Der Key trägt JEDEN Bau-Eingang: Quellen, Manifeste, Pin, Bau-Skripte,
-      #     Toolchain. Bewusst kein restore-key, ein ähnlicher Stand zählt nicht.
-      #     Wer build.sh einen neuen Eingang gibt, ergänzt ihn hier.
+      #     Toolchain und Runner-Image (Systemheader). Bewusst kein restore-key, ein
+      #     ähnlicher Stand zählt nicht. Wer build.sh einen neuen Eingang gibt, ergänzt
+      #     ihn hier.
       #   - Der Build-Stempel in der Library wird danach gegen den Checkout geprüft.
       #   - Gespeichert wird erst am Jobende, also nur nach grünen Vertragstests.
       #   - `main` baut immer selbst (lookup-only: nur nachsehen, nichts laden).
+      - name: Fassung des Runner-Images
+        id: image
+        # Nur Prozessumgebung des Runners, der env-Kontext kennt die Variable nicht.
+        run: echo "fassung=${ImageVersion:?fehlt in der Runner-Umgebung}" >> "$GITHUB_OUTPUT"
+
       - name: Fertige Extension suchen
         id: fertig
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -122,7 +128,7 @@ jobs:
           path: &extension-fertig |
             game/bin/*.so
             Extension/Sources/RiverSimGD/Generated
-          key: extension-fertig-ubuntu22.04-${{ env.SWIFT_VERSION }}-${{ hashFiles('Extension/Package.swift', 'Extension/Package.resolved', 'Extension/Sources/**', 'SimCore/Package.swift', 'SimCore/Sources/**', 'scripts/build.sh', 'scripts/build-stamp.sh', '.github/actions/swift-toolchain/action.yml') }}
+          key: extension-fertig-ubuntu22.04-${{ steps.image.outputs.fassung }}-${{ env.SWIFT_VERSION }}-${{ hashFiles('Extension/Package.swift', 'Extension/Package.resolved', 'Extension/Sources/**', 'SimCore/Package.swift', 'SimCore/Sources/**', 'scripts/build.sh', 'scripts/build-stamp.sh', '.github/actions/swift-toolchain/action.yml') }}
           lookup-only: ${{ github.event_name != 'pull_request' }}
 
       - name: Bau nötig?

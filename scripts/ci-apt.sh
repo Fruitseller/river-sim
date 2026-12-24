@@ -30,6 +30,8 @@ for versuch in 1 2 3; do
 		exit 0
 	fi
 	echo "::warning::apt-Versuch $versuch gescheitert."
+	# Sofort noch einmal träfe dieselbe Störung am Spiegel.
+	[[ $versuch -eq 3 ]] || sleep 20
 done
 echo "::error::Pakete nicht installierbar: ${fehlend[*]}"
 exit 1

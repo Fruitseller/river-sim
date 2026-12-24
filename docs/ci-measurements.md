@@ -227,7 +227,9 @@ Stempel) und nimmt sie in einem PR wieder, wenn kein Bau-Eingang sich geändert 
 Toolchain, `Extension/.build` und Bau entfallen dann, alle Vertragstests laufen.
 Schutz gegen falsches Grün:
 
-- Der Key trägt alle Bau-Eingänge und hat keinen `restore-key`.
+- Der Key trägt alle Bau-Eingänge und hat keinen `restore-key`. Dazu gehört die Fassung
+  des Runner-Images, denn dessen Systemheader gehen in den Bau ein (am 24.12. in 19 von
+  19 Läufen dieselbe).
 - `scripts/build-stamp.sh --check` vergleicht die Library mit dem Checkout. Gegenprobe
   auf einer Kopie: fehlende Library und geänderte Quelle mit alter Library enden mit
   Exit 1.
