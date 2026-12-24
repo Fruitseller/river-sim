@@ -8,6 +8,9 @@
 //! Anzeigezeit hält deshalb gut zwei Umläufe Abstand zur Simulation. Am Anfang des Zeitraffers
 //! läuft sie langsamer und die Simulation schneller, bis er da ist.
 //!
+//! Wer das Tempo senkt, hat für das neue viel zu viel Vorlauf. Die Simulation wartet fast, bis er
+//! abgebaut ist, und die Anzeigezeit klingt vom alten Tempo aufs neue ab.
+//!
 //! In der Pause hält die Simulation sofort, die Anzeigezeit rollt in der Zeit eines Vorlaufs bis
 //! zu ihr aus, über die ausstehenden Stände. Danach ist die gezeigte Welt die, die der Pinsel
 //! trifft.
@@ -93,8 +96,9 @@ pub struct Clock {
     /// In der Pause bis zur Simulation ausrollen? Sonst endet sie beim gezeigten Stand, und der
     /// erste Strich holt den Vorlauf nach.
     pub roll: bool,
-    /// Fehlt Vorlauf?
+    /// Fehlt Vorlauf, oder ist viel zu viel da?
     hungry: bool,
+    sated: bool,
     changed: bool,
 }
 
@@ -116,6 +120,7 @@ impl Clock {
             leap: year,
             roll: true,
             hungry: false,
+            sated: false,
             changed: true,
         }
     }
@@ -124,7 +129,15 @@ impl Clock {
     pub fn sim_rate(&mut self, rate: f64) -> f64 {
         let lead = (self.last_year() - self.now) / (LEAD * rate * self.cycle);
         self.hungry = if self.hungry { lead < 1.0 } else { lead < 0.6 };
-        if self.hungry { 2.0 * rate } else { rate }
+        self.sated = if self.sated { lead > 1.1 } else { lead > 1.6 };
+        if self.hungry {
+            2.0 * rate
+        } else if self.sated {
+            // Nicht ganz still: Wer dabei malt, malt weiter im laufenden Zeitraffer.
+            0.1 * rate
+        } else {
+            rate
+        }
     }
 
     pub fn now(&self) -> f64 {
@@ -191,8 +204,10 @@ impl Clock {
         let left = self.state - self.now;
         let (target, most) = if running {
             let want = LEAD * rate * self.cycle;
-            let off = ((lead - want) / want.max(1e-9)).clamp(-1.0, 1.0);
-            (rate * (1.0 + if off < 0.0 { 0.6 * off } else { off }), lead)
+            let off = ((lead - want) / want.max(1e-9)).max(-1.0);
+            // Nach einem höheren Tempo klingt es ab, schneller als doppelt wird es nie.
+            let most = self.speed.max(2.0 * rate);
+            ((rate * (1.0 + if off < 0.0 { 0.6 * off } else { off })).min(most), lead)
         } else if self.roll {
             (rate.max(self.coast), lead)
         } else {
@@ -496,6 +511,41 @@ mod tests {
                 assert!((end.2 - (sim / 1000.0) as f32).abs() < 1e-6);
                 let rolled = after.iter().position(|p| p.0 == sim).unwrap() as f64 * DT;
                 assert!(rolled < 3.5 * cycle, "{pause}: {rolled} s");
+            }
+        }
+    }
+
+    /// Wer das Tempo senkt, sieht die Welt stetig langsamer werden, und die Simulation wartet so lange.
+    /// Sonst träfe der Pinsel noch lange einen Fluss, der im Bild woanders liegt.
+    #[test]
+    fn a_slower_rate_sheds_the_lead() {
+        for cycle in [2.6, 4.0] {
+            for (fast, slow) in [(60.0, 30.0), (60.0, 10.0), (30.0, 10.0)] {
+                let mut c = Clock::new(0.0, flat(0.0));
+                let (mut sim, mut tick, mut met) = (0.0, 0.0, None);
+                for k in 0..(120.0 / DT) as usize {
+                    let after = k as f64 * DT - 60.0;
+                    let rate = if after < 0.0 { fast } else { slow };
+                    tick += DT;
+                    if tick >= 0.25 {
+                        (sim, tick) = (sim + c.sim_rate(rate) * tick, 0.0);
+                        c.push(sim, flat(0.0));
+                    }
+                    if k % 60 == 0 && k < 600 {
+                        c.took(cycle);
+                    }
+                    c.step(DT, true, rate);
+                    let want = LEAD * rate * c.cycle;
+                    if after > 0.0 {
+                        assert!(c.speed < 1.1 * fast, "{fast} → {slow}: {} Jahre/s nach {after:.1} s", c.speed);
+                        assert!(c.speed > 0.5 * slow, "{fast} → {slow}: {} Jahre/s nach {after:.1} s", c.speed);
+                        if sim - c.now() < 1.3 * want {
+                            met.get_or_insert(after);
+                        }
+                    }
+                }
+                let met = met.expect("holt nie auf");
+                assert!(met < 5.0 * cycle, "{cycle} s, {fast} → {slow}: {met:.1} s");
             }
         }
     }
