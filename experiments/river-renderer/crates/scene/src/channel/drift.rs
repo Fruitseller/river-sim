@@ -108,7 +108,7 @@ fn flows(s: &Station) -> bool {
     s.speed > 0.0 && s.discharge >= FLOW
 }
 
-fn wide(s: &Station) -> f32 {
+pub(super) fn wide(s: &Station) -> f32 {
     s.half[0] + s.half[1]
 }
 

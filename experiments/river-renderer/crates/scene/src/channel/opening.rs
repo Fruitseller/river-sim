@@ -34,6 +34,8 @@ const FADE: f32 = 4.0;
 /// So weit (Zellen) neben dem alten Wasser liegt neues Bett; näher ist es ein wandernder Lauf,
 /// der im gewöhnlichen Gang gleitet.
 const APART: [f32; 2] = [0.5, 2.5];
+/// Altes Wasser, das schmaler ist als dieser Anteil des neuen Laufs, ist kein altes Bett.
+const NARROW: f32 = 0.4;
 /// Kleinere Läufe (Zellen Einzugsgebiet) öffnen kein Bett.
 const FLOW: [f32; 2] = [300.0, 900.0];
 
@@ -95,7 +97,7 @@ pub struct Opening {
 pub(super) fn field(input: &Input, before: &Wet, old: &Before, now: &[Vec<Station>], moves: &[Vec<Move>]) -> Opening {
     let drift = drift::field(input, now, moves);
     let fresh: Vec<Fresh> =
-        now.iter().zip(moves).flat_map(|(run, moves)| stretches(input, before, &drift, run, moves)).collect();
+        now.iter().zip(moves).flat_map(|(run, moves)| stretches(input, before, old, &drift, run, moves)).collect();
     if fresh.is_empty() && drift.is_empty() {
         return Opening::default();
     }
@@ -235,10 +237,19 @@ pub(super) fn field(input: &Input, before: &Wet, old: &Before, now: &[Vec<Statio
 }
 
 /// Neue Strecken eines Laufs, je Stützpunkt mit Beginn ab ihrem Einlauf.
-fn stretches(input: &Input, before: &Wet, drift: &[[f32; 5]], run: &[Station], moves: &[Move]) -> Vec<Fresh> {
+fn stretches(
+    input: &Input,
+    before: &Wet,
+    old: &Before,
+    drift: &[[f32; 5]],
+    run: &[Station],
+    moves: &[Move],
+) -> Vec<Fresh> {
     let cells = |s: &Station| [0, 1].map(|c| (s.pos[c] - input.origin[c]) / input.cell);
+    // Ein Bach, in dessen Tal nun ein Fluss kommt, ist noch kein Bett für ihn.
+    let beside = |s: &Station| before.distance(cells(s)).max(old.near(s, NARROW * drift::wide(s))[1] / input.cell);
     let apart: Vec<f32> = (run.iter().zip(moves))
-        .map(|(s, m)| if s.speed > 0.0 { before.distance(cells(s)) * s.open * (1.0 - m.1) } else { 0.0 })
+        .map(|(s, m)| if s.speed > 0.0 { beside(s) * s.open * (1.0 - m.1) } else { 0.0 })
         .collect();
     let mut out = Vec::new();
     let mut from = 0;
@@ -420,6 +431,23 @@ mod tests {
         // Weit weg und im alten Lauf der gewöhnliche Gang.
         assert_eq!(at(75.0, 90.0, 0.3), 0.3);
         assert_eq!(at(20.0, 40.0, 0.3), 0.3);
+    }
+
+    /// Kommt ein Fluss in das Tal eines Bachs, öffnet sich sein Bett durchgehend. Der Bach hält es nirgends für schon
+    /// offen, sonst versiegte dort das schmale Wasser, ehe das breite da ist.
+    #[test]
+    fn a_river_opens_a_bed_in_the_valley_of_a_brook() {
+        let input = input();
+        let brook: Vec<Station> =
+            run(0.0).iter().map(|s| Station { half: [0.04; 2], discharge: 400.0, ..*s }).collect();
+        // Erst neben dem Bach, von Zelle 100 an auf ihm.
+        let field = field(&input, &brook, &[run(6.0)], &[still()]);
+        for x in [30.0, 75.0, 95.0, 102.0, 106.0] {
+            let z = 40.0 + if (60.0..90.0).contains(&x) { 6.0 } else { 0.0 };
+            let z = if x == 95.0 { 43.0 } else { z };
+            let open = progress(&field, x, z, ALONG + DURATION + 0.02);
+            assert!(open > 0.95, "bei Zelle {x} erst zu {open} offen");
+        }
     }
 
     #[test]
