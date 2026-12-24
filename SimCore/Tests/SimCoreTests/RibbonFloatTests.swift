@@ -147,7 +147,7 @@ final class RibbonFloatTests: XCTestCase {
     /// die Wasserlinie der Bänder im Gelände, nicht darüber.
     func testRibbonWaterlineDoesNotFloat() {
         let t = agedWorld(renderConfig(n: 192), years: 2000)
-        let render = RenderState(geometryMode: true)
+        let render = RenderState()
         let water = frameOverlays(render, t).water
         let s = RibbonFloat.measure(t, mesh: render.riverRibbonMesh, water: water)
         print(RibbonFloat.report(s, label: "n192/2000"))

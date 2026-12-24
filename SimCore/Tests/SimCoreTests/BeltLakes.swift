@@ -52,8 +52,7 @@ final class BeltLakeTests: XCTestCase {
         let n = t.cfg.n, cnt = n * n, sea = t.cfg.sea
         let render = builtRibbons(t)
         let field = WaterFieldRenderer()
-        let water = field.bytes(t, blend: 1, geometryMode: true,
-                                bandChannelFlags: render.bandChannelFlags,
+        let water = field.bytes(t, bandChannelFlags: render.bandChannelFlags,
                                 bandCoverage: render.bandCoverage)
         // Gürtel-Maske: Scheibe um jeden wandernden Knoten (Kanal + Bank-Streifen
         // + 1 Breite Rand) und jeder Altarm-Knoten; Kanal-Maske: halbe Breite.
@@ -145,8 +144,7 @@ final class BeltLakeTests: XCTestCase {
     static func dumpMap(_ t: Terrain, to path: String) {
         let n = t.cfg.n, sea = t.cfg.sea
         let render = builtRibbons(t)
-        let water = WaterFieldRenderer().bytes(t, blend: 1, geometryMode: true,
-                                bandChannelFlags: render.bandChannelFlags,
+        let water = WaterFieldRenderer().bytes(t, bandChannelFlags: render.bandChannelFlags,
                                 bandCoverage: render.bandCoverage)
         var px = [UInt8](repeating: 0, count: n * n * 3)
         func put(_ k: Int, _ r: Double, _ g: Double, _ b: Double) {
@@ -255,8 +253,7 @@ final class BeltLakeTests: XCTestCase {
         let cj = Int(((tgt[1] + 0.5 * ws) / ws * Double(n)).rounded())
         let render = builtRibbons(t)
         let cover = render.bandCoverage
-        let water = WaterFieldRenderer().bytes(t, blend: 1, geometryMode: true,
-                                bandChannelFlags: render.bandChannelFlags,
+        let water = WaterFieldRenderer().bytes(t, bandChannelFlags: render.bandChannelFlags,
                                 bandCoverage: cover)
         if env["RS_TIME"] == "1" {
             // Kosten des Wasserfelds je Aufruf (Median über 15, ein Renderer
@@ -265,8 +262,7 @@ final class BeltLakeTests: XCTestCase {
             var ms: [Double] = []
             for _ in 0..<15 {
                 let c0 = Date()
-                _ = field.bytes(t, blend: 0.15, geometryMode: true,
-                                bandChannelFlags: render.bandChannelFlags, bandCoverage: cover)
+                _ = field.bytes(t, bandChannelFlags: render.bandChannelFlags, bandCoverage: cover)
                 ms.append(-c0.timeIntervalSinceNow * 1000)
             }
             print(String(format: "ZEIT WaterFieldRenderer.bytes Median %.2f ms", ms.sorted()[7]))

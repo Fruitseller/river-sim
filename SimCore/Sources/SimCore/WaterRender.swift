@@ -100,11 +100,9 @@ public enum WaterRender {
     /// auslaufenden Enden (Alpha → 0) sind unsichtbar; 0.01 ≈ 3/255, also
     /// unter jeder darstellbaren Deckkraft eines 8-Bit-Ziels.
     public static let protectBandThreshold = 0.01
-    /// Saum in Zellen (Chebyshev). 2, weil (a) #154 „etwa zwei Zellen"
-    /// verlangt (Ufer dürfen nicht über ein Band wachsen) und (b) die Rohbytes
-    /// des `RS_WATER_GPU`-Pfads ungeblurt sind: der See-Kanal wird CPU-seitig
-    /// zweimal geblurt (`blurMax`, 1 Zelle je Pass), der Saum deckt genau das.
-    /// Der Shader (`protect.gdshaderinc`) legt KEINEN zweiten Saum darüber.
+    /// Saum in Zellen (Chebyshev). 2, weil #154 „etwa zwei Zellen" verlangt:
+    /// Ufer dürfen nicht über ein Band wachsen. Der Renderer legt KEINEN
+    /// zweiten Saum darüber.
     public static let protectSeamCells = 2
 
     // MARK: Kohärenz-Gate des Fluss-Kanals
@@ -1144,51 +1142,6 @@ public enum WaterRender {
     @inline(__always)
     public static func corridorWeight(mask: Double) -> Double {
         corridorWeightFloor + corridorWeightSpan * min(1, max(0, mask))
-    }
-
-    // MARK: Legacy-Stempelpfad (`RS_WATER_STAMP`, A/B-Vergleich)
-
-    // Ohne Band-Geometrie malt das Wasserfeld die Mäander selbst. Der Pfad ist
-    // seit #34 nicht mehr Standard, aber der einzige A/B-Vergleich gegen die
-    // Geometrie — seine Kalibrierung gehört deshalb genauso in den Vertrag.
-
-    /// Halbbreite (Zellen) des Mäander-Stempels: `base + log(q/creek + 1)/divisor`,
-    /// gedeckelt auf `stampHalfWidthCapCells`. Der Deckel war 3 — über 10k+ Jahre
-    /// verknäulen die migrierten Linien auf den Ebenen, breite Stempel machten
-    /// aus den Knäueln blaue Blob-Felder („zu viele Flüsse").
-    public static let stampHalfWidthBase = 0.3
-    /// s. `stampHalfWidthBase`.
-    public static let stampHalfWidthLogDivisor = 2.6
-    /// s. `stampHalfWidthBase`.
-    public static let stampHalfWidthCapCells = 1.0
-    /// Intensität des Mäander-Stempels (Abstufung wie beim Abfluss-Feld, nur
-    /// höherer Sockel: eine Zentrumslinie IST ein Fluss).
-    public static let stampIntensityBase = 0.6
-    /// s. `stampIntensityBase`.
-    public static let stampIntensityLogDivisor = 4.0
-
-    /// Halbbreite (Zellen) des Mäander-Stempels aus dem Abfluss. Der Abfluss ist
-    /// hier auf ≥ 1 Zelle geklemmt: der Stempel folgt einer Zentrumslinie, und
-    /// die trägt auch am Oberlauf-Ende noch Wasser. Nicht-endliche (NaN) Abflüsse
-    /// oder ungültige Schwellen (creekCells ≤ 0 oder NaN) fallen defensiv auf die
-    /// Basis-Halbbreite; unendlicher Abfluss sättigt auf den Deckel (`stampHalfWidthCapCells`).
-    @inline(__always)
-    public static func stampHalfWidthCells(dischargeCells: Double, creekCells: Double) -> Double {
-        guard creekCells > 0, !dischargeCells.isNaN else { return stampHalfWidthBase }
-        return min(stampHalfWidthCapCells,
-                   max(0.0,
-                       stampHalfWidthBase
-                       + log(max(1.0, dischargeCells) / creekCells + 1) / stampHalfWidthLogDivisor))
-    }
-
-    /// Intensität des Mäander-Stempels aus dem Abfluss (Klemmung s. o.). Nicht-endliche
-    /// (NaN) Abflüsse oder ungültige Schwellen (creekCells ≤ 0 oder NaN) fallen defensiv
-    /// auf die Basis-Intensität; unendlicher Abfluss sättigt auf 1.0.
-    @inline(__always)
-    public static func stampIntensity(dischargeCells: Double, creekCells: Double) -> Double {
-        guard creekCells > 0, !dischargeCells.isNaN else { return stampIntensityBase }
-        return min(1.0, max(0.0, stampIntensityBase
-                                 + log(max(1.0, dischargeCells) / creekCells + 1) / stampIntensityLogDivisor))
     }
 
     // MARK: Gemeinsame Wasser-Optik aller drei Shader (Issue #51)

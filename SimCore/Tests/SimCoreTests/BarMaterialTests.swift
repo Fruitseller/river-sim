@@ -277,7 +277,7 @@ final class BarMaterialTests: XCTestCase {
     func testFreshBarsAreProtectedFromForest() {
         let n = 64
         let t = flatWorld(n: n, channelRow: 6) { i, j in (6..<20).contains(j) && (10..<30).contains(i) ? 0 : -1 }
-        let overlays = frameOverlays(RenderState(geometryMode: true), t)
+        let overlays = frameOverlays(RenderState(), t)
         let mask = overlays.protectMask
         let forest = overlays.forestMask
         // Bank mit vollem Sand: auf gerader Strecke bis knapp über die
@@ -508,10 +508,8 @@ final class BarMaterialTests: XCTestCase {
         var cover = [Double](repeating: 0, count: n * n)
         for j in (row - 2)...(row + 2) { for i in 0..<(n / 2) { cover[j * n + i] = 1 } }
         let riverT = byte01(WaterRender.riverMaskLo)
-        let withBand = WaterFieldRenderer().bytes(t, blend: 1, geometryMode: true,
-                                                  bandChannelFlags: [], bandCoverage: cover)
-        let noBand = WaterFieldRenderer().bytes(t, blend: 1, geometryMode: true,
-                                                bandChannelFlags: [], bandCoverage: [])
+        let withBand = WaterFieldRenderer().bytes(t, bandChannelFlags: [], bandCoverage: cover)
+        let noBand = WaterFieldRenderer().bytes(t, bandChannelFlags: [], bandCoverage: [])
         for i in 4..<(n / 2 - 4) {
             XCTAssertGreaterThanOrEqual(noBand[(row * n + i) * 4], riverT,
                                         "ohne Band malt das Vertrauen den Lauf (i = \(i))")
@@ -536,10 +534,8 @@ final class BarMaterialTests: XCTestCase {
         var cover = [Double](repeating: 0, count: n * n)
         for j in (row - 2)...(row + 2) { for i in 0..<n { cover[j * n + i] = 1 } }
         let riverT = byte01(WaterRender.riverMaskLo)
-        let capped = WaterFieldRenderer().bytes(t, blend: 1, geometryMode: true,
-                                                bandChannelFlags: [true], bandCoverage: cover)
-        let open = WaterFieldRenderer().bytes(t, blend: 1, geometryMode: true,
-                                              bandChannelFlags: [false], bandCoverage: [])
+        let capped = WaterFieldRenderer().bytes(t, bandChannelFlags: [true], bandCoverage: cover)
+        let open = WaterFieldRenderer().bytes(t, bandChannelFlags: [false], bandCoverage: [])
         for i in 8..<(n - 8) {
             XCTAssertGreaterThanOrEqual(open[(row * n + i) * 4], riverT,
                                         "ohne Band malt das Raster den Lauf (i = \(i))")
@@ -610,7 +606,7 @@ final class BarMaterialTests: XCTestCase {
     func testBeltRenderLeavesThePhysicsUntouched() {
         let terrain = agedWorld(renderConfig(n: 96), years: 2000)
         let before = terrain.fingerprint()
-        let render = RenderState(geometryMode: true)
+        let render = RenderState()
         _ = render.frame(terrain, .settled, now: 0)
         XCTAssertEqual(terrain.fingerprint(), before)
     }

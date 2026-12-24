@@ -95,13 +95,11 @@ final class WaterRendererTests: XCTestCase {
 
     let field = WaterFieldRenderer()
     let coupled = field.bytes(
-      terrain, blend: 1, geometryMode: true,
-      bandChannelFlags: mesh.bandChannelFlags,
+      terrain, bandChannelFlags: mesh.bandChannelFlags,
       bandCoverage: mesh.bandCoverage)
     XCTAssertEqual(coupled.count, terrain.cfg.count * 4)
     let uncoupled = WaterFieldRenderer().bytes(
-      terrain, blend: 1, geometryMode: true,
-      bandChannelFlags: [], bandCoverage: [])
+      terrain, bandChannelFlags: [], bandCoverage: [])
     XCTAssertNotEqual(
       coupled, uncoupled,
       "Wasserfeld ignoriert das echte Band-Bauergebnis")
@@ -151,7 +149,7 @@ final class WaterRendererTests: XCTestCase {
     let settled = try WorldSnapshot.encode(ribbonWorld)
 
     // A
-    let ribbonRender = RenderState(geometryMode: true)
+    let ribbonRender = RenderState()
     ribbonWorld.step(dtYears: 4000)
     ribbonRender.invalidate(ribbonWorld, .advanced)
     let water = frameOverlays(ribbonRender, ribbonWorld, now: 1).water
@@ -174,7 +172,7 @@ final class WaterRendererTests: XCTestCase {
 
     // B
     let handoverWorld = try WorldSnapshot.decode(settled)
-    let handoverRender = RenderState(geometryMode: true)
+    let handoverRender = RenderState()
     var now = 1.0
     var years = 0.0
     var handover: BandRasterHandover?
@@ -701,65 +699,46 @@ final class WaterRendererTests: XCTestCase {
     XCTAssertEqual(field, renderer.flowDetailField(terrain), "deterministisch pro Zustand")
   }
 
-  /// Prüft, dass `WaterFieldRenderer.bytes` deterministisch auswertet — sowohl
-  /// für den normalen EWMA-Pfad, den ungefilterten Pfad (`deferTail: true`, im
-  /// Spiel nie an: `ROADMAP.md` § Toter/geparkter Code, `deferWaterTail`) als
-  /// auch den Legacy-Stempelmodus (`geometryMode: false`), und pinnt den Inhalt
-  /// über eine Gegenprobe (Normal vs. deferTail sowie sequenzielle Referenz).
-  func testWaterFieldBytesIsDeterministicAndSupportsDeferTail() {
+  /// Prüft, dass `WaterFieldRenderer.bytes` deterministisch auswertet, mit und
+  /// ohne Blur, und pinnt den Inhalt über eine Gegenprobe (geblurrt gegen
+  /// ungeblurrt sowie sequenzielle Referenz).
+  func testWaterFieldBytesIsDeterministicAndBlursOnlyTheEdges() {
     let terrain = agedTerrain(years: 4000)
     let renderer = WaterFieldRenderer()
     let heights = terrain.h
 
     let normalFirst = renderer.bytes(
-      terrain, blend: 1.0, geometryMode: true,
-      bandChannelFlags: [], bandCoverage: [])
+      terrain, bandChannelFlags: [], bandCoverage: [])
     XCTAssertEqual(normalFirst.count, terrain.cfg.count * 4)
     XCTAssertEqual(terrain.h, heights, "Render-Aufbereitung darf Terrain nicht verändern")
 
     let normalSecond = renderer.bytes(
-      terrain, blend: 1.0, geometryMode: true,
-      bandChannelFlags: [], bandCoverage: [])
+      terrain, bandChannelFlags: [], bandCoverage: [])
     XCTAssertEqual(normalFirst, normalSecond, "Normaler Pfad muss bit-deterministisch sein")
 
     let deferred = renderer.bytes(
-      terrain, blend: 1.0, geometryMode: true,
-      bandChannelFlags: [], bandCoverage: [], deferTail: true)
+      terrain, bandChannelFlags: [], bandCoverage: [], blurred: false)
     XCTAssertEqual(deferred.count, terrain.cfg.count * 4)
     XCTAssertEqual(
       deferred,
       renderer.bytes(
-        terrain, blend: 1.0, geometryMode: true,
-        bandChannelFlags: [], bandCoverage: [], deferTail: true),
-      "deferTail-Pfad muss deterministisch sein")
+        terrain, bandChannelFlags: [], bandCoverage: [], blurred: false),
+      "ungeblurrter Pfad muss deterministisch sein")
 
-    // Finding 1: Abdeckungslücke für den Legacy-Pfad (geometryMode == false) schließen.
-    // Genau diese Schleife (u. a. Altarm-Overlay) wurde parallelisiert und muss
-    // bit-deterministisch sein.
-    let legacyFirst = renderer.bytes(
-      terrain, blend: 1.0, geometryMode: false,
-      bandChannelFlags: [], bandCoverage: [])
-    XCTAssertEqual(legacyFirst.count, terrain.cfg.count * 4)
-
-    let legacySecond = renderer.bytes(
-      terrain, blend: 1.0, geometryMode: false,
-      bandChannelFlags: [], bandCoverage: [])
-    XCTAssertEqual(legacyFirst, legacySecond, "Legacy-Pfad (geometryMode: false) muss bit-deterministisch sein")
-
-    // Finding 2: Gegenprobe auf Inhalt — Regressionen der Parallelisierung
+    // Gegenprobe auf Inhalt — Regressionen der Parallelisierung
     // (z. B. fehlerhafte Chunk-Grenzen, doppelt oder gar nicht geschriebene Zellen)
     // pinnen, anstatt nur Doppel-Läufe gegen sich selbst zu vergleichen.
     //
-    // 1. Normal- vs deferTail-Pfad:
-    //    - Die Richtungsvektoren (Kanäle 2 & 3) werden bei blend == 1.0 weder durch EWMA
-    //      noch durch Blur verändert und müssen an jeder Zelle bit-identisch sein.
+    // 1. Geblurrt vs. ungeblurrt:
+    //    - Die Richtungsvektoren (Kanäle 2 & 3) verändert der Blur nicht, sie
+    //      müssen an jeder Zelle bit-identisch sein.
     //    - Der Normal-Pfad wendet blurMax auf Fluss (Kanal 0) und See (Kanal 1) an;
     //      dadurch muss an jeder Zelle normal >= deferred gelten.
     //    - Durch die Weichzeichnung müssen an den Gewässerrändern Zellen existieren,
     //      an denen der Normal-Pfad echt größer als der ungefilterte Pfad ist.
     XCTAssertNotEqual(
       normalFirst, deferred,
-      "deferTail-Pfad (ungefiltert) muss sich vom normalen Pfad (geblurrt) unterscheiden")
+      "ungeblurrter Pfad muss sich vom geblurrten unterscheiden")
 
     var firstMismatch: String?
     var blurExpandedRiver = false
@@ -1081,20 +1060,17 @@ final class WaterRendererTests: XCTestCase {
     testTerrain.restore(state)
 
     let bytesNormal = renderer.bytes(
-      testTerrain, blend: 1.0, geometryMode: true,
-      bandChannelFlags: [], bandCoverage: [])
+      testTerrain, bandChannelFlags: [], bandCoverage: [])
     XCTAssertEqual(bytesNormal.count, 16 * 16 * 4)
 
-    let bytesDeferred = renderer.bytes(
-      testTerrain, blend: 1.0, geometryMode: true,
-      bandChannelFlags: [], bandCoverage: [], deferTail: true)
-    XCTAssertEqual(bytesDeferred.count, 16 * 16 * 4)
+    let bytesSharp = renderer.bytes(
+      testTerrain, bandChannelFlags: [], bandCoverage: [], blurred: false)
+    XCTAssertEqual(bytesSharp.count, 16 * 16 * 4)
 
     state.receiver = [Int32](repeating: -5, count: 16 * 16)
     testTerrain.restore(state)
     let bytesNeg = renderer.bytes(
-      testTerrain, blend: 1.0, geometryMode: true,
-      bandChannelFlags: [], bandCoverage: [])
+      testTerrain, bandChannelFlags: [], bandCoverage: [])
     XCTAssertEqual(bytesNeg.count, 16 * 16 * 4)
     XCTAssertEqual(
       bytesNormal, bytesNeg,
@@ -1110,16 +1086,14 @@ final class WaterRendererTests: XCTestCase {
     )
     nanTerrain.meander.channels = [badChannel]
     let bytesNan = WaterFieldRenderer().bytes(
-      nanTerrain, blend: 1.0, geometryMode: false,
-      bandChannelFlags: [], bandCoverage: [])
+      nanTerrain, bandChannelFlags: [], bandCoverage: [])
     XCTAssertEqual(bytesNan.count, nanTerrain.cfg.count * 4)
 
     // Byteweiser Vergleich gegen Terrain ohne Kanäle: zeigt, dass der korrupte Kanal
     // nachweislich übersprungen und nicht (z. B. geklemmt) gestempelt wurde.
     let cleanTerrain = Terrain(allocating: renderConfig(n: 16), seed: 1337)
     let bytesClean = WaterFieldRenderer().bytes(
-      cleanTerrain, blend: 1.0, geometryMode: false,
-      bandChannelFlags: [], bandCoverage: [])
+      cleanTerrain, bandChannelFlags: [], bandCoverage: [])
     XCTAssertEqual(
       bytesNan, bytesClean,
       "Kanal mit nicht-endlichen Koordinaten darf nachweislich nicht gestempelt werden")
@@ -1136,32 +1110,30 @@ final class WaterRendererTests: XCTestCase {
     oxbowTerrain.meander.oxbows = [oxbowNodes]
     oxbowTerrain.meander.oxbowAge = [10.0]
 
-    let bytesOxbowDeferred = renderer.bytes(
-      oxbowTerrain, blend: 1.0, geometryMode: false,
-      bandChannelFlags: [], bandCoverage: [], deferTail: true)
-    XCTAssertEqual(bytesOxbowDeferred.count, oxbowTerrain.cfg.count * 4)
+    let bytesOxbowSharp = renderer.bytes(
+      oxbowTerrain, bandChannelFlags: [], bandCoverage: [], blurred: false)
+    XCTAssertEqual(bytesOxbowSharp.count, oxbowTerrain.cfg.count * 4)
 
-    // Nachbarknoten 4 (4, 4) und 6 (6, 6) müssen im G-Kanal (See/Altarm) gestempelt sein
+    // Nachbarknoten 4 (4, 4) und 6 (6, 6) müssen den Altarm-Saum im R-Kanal tragen
     // (pinnt die continue-Semantik: Schleife bricht bei inf nicht ab).
     let cell4 = 4 * 16 + 4
     let cell6 = 6 * 16 + 6
-    XCTAssertGreaterThan(bytesOxbowDeferred[cell4 * 4 + 1], 0, "Knoten 4 vor inf-Knoten muss gestempelt werden")
-    XCTAssertGreaterThan(bytesOxbowDeferred[cell6 * 4 + 1], 0, "Knoten 6 nach inf-Knoten muss gestempelt werden")
+    XCTAssertGreaterThan(bytesOxbowSharp[cell4 * 4], 0, "Knoten 4 vor inf-Knoten muss gestempelt werden")
+    XCTAssertGreaterThan(bytesOxbowSharp[cell6 * 4], 0, "Knoten 6 nach inf-Knoten muss gestempelt werden")
 
     // Der inf-Knoten selbst darf weder an seiner ursprünglichen Position (5, 5)
     // noch an einer geklemmten Randposition (15, 0) gestempelt worden sein.
     let cell5 = 5 * 16 + 5
     let cellClamp = 0 * 16 + 15
-    XCTAssertEqual(bytesOxbowDeferred[cell5 * 4 + 1], 0, "inf-Knoten-Zelle darf ungestempelt bleiben")
-    XCTAssertEqual(bytesOxbowDeferred[cellClamp * 4 + 1], 0, "inf-Knoten darf nicht an den Rand geklemmt gestempelt werden")
+    XCTAssertEqual(bytesOxbowSharp[cell5 * 4], 0, "inf-Knoten-Zelle darf ungestempelt bleiben")
+    XCTAssertEqual(bytesOxbowSharp[cellClamp * 4], 0, "inf-Knoten darf nicht an den Rand geklemmt gestempelt werden")
 
     let bytesOxbow = renderer.bytes(
-      oxbowTerrain, blend: 1.0, geometryMode: false,
-      bandChannelFlags: [], bandCoverage: [])
+      oxbowTerrain, bandChannelFlags: [], bandCoverage: [])
     XCTAssertEqual(bytesOxbow.count, oxbowTerrain.cfg.count * 4)
-    XCTAssertGreaterThan(bytesOxbow[cell4 * 4 + 1], 0)
-    XCTAssertGreaterThan(bytesOxbow[cell6 * 4 + 1], 0)
-    XCTAssertEqual(bytesOxbow[cellClamp * 4 + 1], 0)
+    XCTAssertGreaterThan(bytesOxbow[cell4 * 4], 0)
+    XCTAssertGreaterThan(bytesOxbow[cell6 * 4], 0)
+    XCTAssertEqual(bytesOxbow[cellClamp * 4], 0)
   }
 
   /// Regression: ohne definierte Schrittweite (`cellSize == 0`, etwa bei `world <= 0`)
@@ -1189,8 +1161,7 @@ final class WaterRendererTests: XCTestCase {
                   "Ohne Schrittweite darf kein Flow-Detail ausgesteuert werden")
 
     // 2. bytes() darf im R-Kanal (Fluss-Intensität) keine Flussbänder zeichnen
-    let bytes = renderer.bytes(terrain, blend: 1.0, geometryMode: false,
-                               bandChannelFlags: [], bandCoverage: [])
+    let bytes = renderer.bytes(terrain, bandChannelFlags: [], bandCoverage: [])
     XCTAssertEqual(bytes.count, 16 * 16 * 4)
     for k in 0..<(16 * 16) {
       XCTAssertEqual(bytes[k * 4], 0,
@@ -1205,8 +1176,7 @@ final class WaterRendererTests: XCTestCase {
     let normalDetail = renderer.flowDetailField(normalTerrain)
     XCTAssertFalse(normalDetail.allSatisfy { $0 == 0 },
                    "Gegenprobe: Mit gültiger Schrittweite muss Flow-Detail aktiv sein")
-    let normalBytes = renderer.bytes(normalTerrain, blend: 1.0, geometryMode: false,
-                                     bandChannelFlags: [], bandCoverage: [])
+    let normalBytes = renderer.bytes(normalTerrain, bandChannelFlags: [], bandCoverage: [])
     var hasStream = false
     for k in 0..<(16 * 16) where normalBytes[k * 4] > 0 { hasStream = true; break }
     XCTAssertTrue(hasStream,
@@ -1247,8 +1217,7 @@ final class WaterRendererTests: XCTestCase {
   private func waterBytes(_ terrain: Terrain, banded: Bool) -> (bytes: [UInt8], field: WaterFieldRenderer) {
     let field = WaterFieldRenderer()
     let bytes = field.bytes(
-      terrain, blend: 1, geometryMode: true,
-      bandChannelFlags: banded ? [true] : [],
+      terrain, bandChannelFlags: banded ? [true] : [],
       bandCoverage: [])
     return (bytes, field)
   }
@@ -1296,7 +1265,7 @@ final class WaterRendererTests: XCTestCase {
     // Ohne nasse Wiese (Referenz direkt am Renderer, kein Wasser gelaufen):
     let dry = WetMeadow.apply(TerrainColorRenderer.buffers(terrain, bars: BarMaterial.field(terrain)),
                              mask: []).surfaces
-    let overlays = frameOverlays(RenderState(geometryMode: true), terrain)
+    let overlays = frameOverlays(RenderState(), terrain)
     XCTAssertGreaterThanOrEqual(
       overlays.surfaces[center * 4], byte01(WaterRender.wetMeadowVegetation * 0.99),
       "nasse Wiese hebt das Vegetationsgewicht (Material-Cache fiel mit der Maske)")

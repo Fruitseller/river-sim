@@ -24,10 +24,8 @@ public enum FrameTrigger: Int, CaseIterable {
 /// Aufrufer lässt die alte Textur stehen.
 public struct RenderFrame {
     public struct Overlays {
-        /// Wasserfeld (RGBA8). Bei `RenderState.deferWaterTail` die ROHEN
-        /// Bytes ohne Schwanzstufen; dann blendet die GPU mit `waterBlend`.
+        /// Wasserfeld (RGBA8, `WaterFieldRenderer.bytes`).
         public let water: [UInt8]
-        public let waterBlend: Double
         public let colors: [UInt8]
         public let surfaces: [UInt8]
         /// Bodenbedeckung (Issue #174 D, `TerrainColorRenderer.Buffers.covers`).

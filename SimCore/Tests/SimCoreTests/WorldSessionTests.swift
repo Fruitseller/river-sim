@@ -21,7 +21,7 @@ import XCTest
 final class WorldSessionTests: XCTestCase {
 
     private func session(seed: UInt32 = 1337) -> WorldSession<WorldFrame> {
-        WorldSession(config: renderConfig(), seed: seed, render: RenderState(geometryMode: true))
+        WorldSession(config: renderConfig(), seed: seed)
     }
 
     // MARK: - Art der Änderung

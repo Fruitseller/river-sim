@@ -201,7 +201,7 @@ final class TimelapseTransitionTests: XCTestCase {
         let n = t.cfg.n
         let removed = t.meander.channels[ci]
         let base = t.state
-        let render = RenderState(geometryMode: true)
+        let render = RenderState()
         render.invalidate(t, .replaced)
         _ = render.frame(t, .settled, now: 0)
         let before = coverage(render.riverRibbonMesh.bandCoverage, removed, range, n: n)
@@ -243,7 +243,7 @@ final class TimelapseTransitionTests: XCTestCase {
                        "nach dem Versiegen bleibt etwas vom alten Lauf stehen")
 
         // Pinsel beendet einen laufenden Übergang sofort.
-        let edited = RenderState(geometryMode: true)
+        let edited = RenderState()
         t.restore(base)
         edited.invalidate(t, .replaced)
         _ = edited.frame(t, .settled, now: 0)

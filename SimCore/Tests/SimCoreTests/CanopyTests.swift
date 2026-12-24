@@ -54,7 +54,7 @@ final class CanopyTests: XCTestCase {
         c.meanderBeltKernelWidths = calibrationBeltRenderKernelWidths
         c.meanderBeltSymmetricStamp = calibrationBeltSymmetricStamp
         let terrain = agedWorld(c, years: 2000, seed: 1337)
-        let render = RenderState(geometryMode: true)
+        let render = RenderState()
         let (water, forest) = refresh(render, terrain)
         // Bänder: ihr Wasserkörper (`RenderState.bandCore`). Seit
         // Look-Iteration 12 steht der Galeriewald über dem fast durchsichtigen
@@ -209,19 +209,20 @@ final class CanopyTests: XCTestCase {
     // MARK: - Determinismus und Invalidierung
 
     func testSameWorldYieldsIdenticalForest() {
-        let a = refresh(RenderState(geometryMode: true), aged(seed: 42)).forest
-        let b = refresh(RenderState(geometryMode: true), aged(seed: 42)).forest
+        let a = refresh(RenderState(), aged(seed: 42)).forest
+        let b = refresh(RenderState(), aged(seed: 42)).forest
         XCTAssertEqual(a, b, "Gleiche Welt muss dieselbe Waldverteilung liefern")
     }
 
     /// Der Wald folgt beiden Quellen der Schutzmaske: dem Band-Bau ebenso wie
-    /// dem Wasserfeld. Seit Issue #214 über den Frame: der Zustand MIT
-    /// Bändern (`geometryMode` wahr) gegen denselben Stand im Raster-Stempel-
-    /// Modus (`RS_WATER_STAMP`, keine Bänder) — zwei Frames, derselbe Takt.
+    /// dem Wasserfeld. Der Frame (mit Bändern) gegen denselben Stand ohne
+    /// Band-Bau.
     func testForestFollowsTheProtectMask() {
         let terrain = aged()
-        let withBands = refresh(RenderState(geometryMode: true), terrain).forest
-        let withoutBands = refresh(RenderState(geometryMode: false), terrain).forest
+        let withBands = refresh(RenderState(), terrain).forest
+        let unbanded = RenderState()
+        _ = unbanded.waterFieldBytes(terrain)
+        let withoutBands = unbanded.forestMaskBytes(terrain)
         XCTAssertNotEqual(withoutBands, withBands, "Band-Bau muss den Wald zurücknehmen")
         // Ableitung aus denselben Quellen wie der Frame: Wald gegen die
         // Renderer-Dieselben dieses Standes (Bänder → Wasser → Waldsperre).
@@ -230,8 +231,7 @@ final class CanopyTests: XCTestCase {
         // die Referenz muss dasselbe Feld lesen.
         let ribbons = builtRibbons(terrain)
         let waterRenderer = WaterFieldRenderer()
-        let refWater = waterRenderer.bytes(terrain, blend: 1.0, geometryMode: true,
-                                           bandChannelFlags: ribbons.bandChannelFlags,
+        let refWater = waterRenderer.bytes(terrain, bandChannelFlags: ribbons.bandChannelFlags,
                                            bandCoverage: ribbons.bandCoverage,
                                            bandOwner: ribbons.bandOwner)
         let refMaterial = WetMeadow.apply(
@@ -261,12 +261,12 @@ final class CanopyTests: XCTestCase {
     /// Gedächtnis, `regrow` übernimmt also genau dieses Ziel.
     func testBrushStrokeLeavesNoStaleForest() {
         let terrain = aged()
-        let render = RenderState(geometryMode: true)
+        let render = RenderState()
         refresh(render, terrain)
         terrain.step(dtYears: 200)
         render.invalidate(terrain, .advanced)
         let before = refresh(render, terrain).forest
-        XCTAssertNotEqual(before, refresh(RenderState(geometryMode: true), terrain).forest,
+        XCTAssertNotEqual(before, refresh(RenderState(), terrain).forest,
                           "Vorbedingung: das Gedächtnis hält nachwachsenden Wald")
 
         let n = Double(terrain.cfg.n)
@@ -287,7 +287,7 @@ final class CanopyTests: XCTestCase {
 
     func testRegenerateLeavesNoStaleForest() {
         let terrain = aged()
-        let render = RenderState(geometryMode: true)
+        let render = RenderState()
         let before = refresh(render, terrain).forest
 
         terrain.generate(seed: 9999)
@@ -296,7 +296,7 @@ final class CanopyTests: XCTestCase {
         let after = refresh(render, terrain).forest
 
         XCTAssertNotEqual(before, after)
-        XCTAssertEqual(after, refresh(RenderState(geometryMode: true), terrain).forest)
+        XCTAssertEqual(after, refresh(RenderState(), terrain).forest)
     }
 
     func testLoadLeavesNoStaleForest() throws {
@@ -306,14 +306,14 @@ final class CanopyTests: XCTestCase {
         defer { try? FileManager.default.removeItem(atPath: path) }
         _ = try WorldSnapshot.write(saved, to: path)
 
-        let render = RenderState(geometryMode: true)
+        let render = RenderState()
         let before = refresh(render, aged()).forest
         let loaded = try WorldSnapshot.read(from: path)
         render.invalidate(loaded, .replaced)
         let after = refresh(render, loaded).forest
 
         XCTAssertNotEqual(before, after)
-        XCTAssertEqual(after, refresh(RenderState(geometryMode: true), loaded).forest)
+        XCTAssertEqual(after, refresh(RenderState(), loaded).forest)
     }
 
     // MARK: - Gedächtnis (Issue #167)
@@ -361,7 +361,7 @@ final class CanopyTests: XCTestCase {
         let dt = 200.0
         func run() -> (memory: [UInt8], fresh: [UInt8], wet: [Bool]) {
             let terrain = aged()
-            let render = RenderState(geometryMode: true)
+            let render = RenderState()
             refresh(render, terrain)
             terrain.step(dtYears: dt)
             render.invalidate(terrain, .advanced)
@@ -372,7 +372,7 @@ final class CanopyTests: XCTestCase {
                 cover[$0] >= CanopyRender.retreatInstantBandCoverage
                     || water[$0 * 4] >= river || water[$0 * 4 + 1] >= lake
             }
-            return (memory, refresh(RenderState(geometryMode: true), terrain).forest, wet)
+            return (memory, refresh(RenderState(), terrain).forest, wet)
         }
         let (memory, fresh, wet) = run()
         // Rest des Rückzugs nach `dt` (plus eine Byte-Rundung).

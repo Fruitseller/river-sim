@@ -78,7 +78,7 @@ final class StreamMapRecallDiagnostics: XCTestCase {
     }
 
     static func report(_ t: Terrain, seed: UInt32, label: Double) {
-        let render = RenderState(geometryMode: true)
+        let render = RenderState()
         render.renderGrid = 0
         guard let o = render.frame(t, .settled, now: 0).overlays else { XCTFail(); return }
         let coverage = render.riverRibbonMesh.bandCoverage
@@ -184,7 +184,7 @@ final class StreamMapRecallDiagnostics: XCTestCase {
         let original = t.state
         func variant(_ name: String, _ map: [Double]) {
             var st = original; st.streamMap = map; t.restore(st)
-            let r = RenderState(geometryMode: true)
+            let r = RenderState()
             r.renderGrid = 0
             guard let ov = r.frame(t, .settled, now: 0).overlays else { return }
             let cov = r.riverRibbonMesh.bandCoverage

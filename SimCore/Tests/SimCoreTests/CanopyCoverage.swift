@@ -55,7 +55,7 @@ final class CanopyCoverageTests: XCTestCase {
                 t.computeFlow()
                 // Ein Frame (Issue #214): Wasser, Material und Maske
                 // entstehen gemeinsam — derselbe Takt wie im Spiel.
-                let overlays = frameOverlays(RenderState(geometryMode: true), t)
+                let overlays = frameOverlays(RenderState(), t)
                 let surfaces = overlays.surfaces
                 let protect = overlays.protectMask
 
@@ -111,7 +111,7 @@ extension CanopyCoverageTests {
         let terrain = Terrain(config: SimConfig.production, seed: 1337,
                               settleYears: SimConfig.productionSettleYears)
         while terrain.years < 100_000 { terrain.step(dtYears: 1000) }
-        let render = RenderState(geometryMode: true)
+        let render = RenderState()
         let n = terrain.cfg.n
         let clump = ForestCanopyMask.clumpField(n: n, world: terrain.cfg.world)
         let taus: [Double] = [0, 100, 200, 300, 500, CanopyRender.regrowYears, 1200]

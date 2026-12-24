@@ -105,7 +105,7 @@ final class MaterialTests: XCTestCase {
     func testEmptyTerrainYieldsEmptyCovers() {
         let empty = Terrain(allocating: renderConfig(n: 0), seed: 1337)
         XCTAssertEqual(TerrainColorRenderer.buffers(empty).covers, [])
-        XCTAssertEqual(frameOverlays(RenderState(geometryMode: true), empty).covers, [UInt8]())
+        XCTAssertEqual(frameOverlays(RenderState(), empty).covers, [UInt8]())
     }
 
     // MARK: - Fels und Halde

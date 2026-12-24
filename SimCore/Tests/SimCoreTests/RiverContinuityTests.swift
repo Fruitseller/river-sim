@@ -56,9 +56,8 @@ final class RiverContinuityTests: XCTestCase {
                 for i in max(0, x - 2)...min(n - 1, x + 2) { cov[j * n + i] = 1; own[j * n + i] = 0 }
             }
         }
-        let water = WaterFieldRenderer().bytes(t, blend: 1, geometryMode: true,
-                                               bandChannelFlags: [true], bandCoverage: cov,
-                                               bandOwner: own, deferTail: true)
+        let water = WaterFieldRenderer().bytes(t, bandChannelFlags: [true], bandCoverage: cov,
+                                               bandOwner: own, blurred: false)
         return (water, t)
     }
 

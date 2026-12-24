@@ -62,13 +62,12 @@ final class RectWaterTests: XCTestCase {
             fields[1].legacyWiden = false
             var samples: [[Double]] = [[], []]
             // Aufwärmen
-            for f in fields { _ = f.bytes(t, blend: 1, geometryMode: true, bandChannelFlags: mesh.bandChannelFlags, bandCoverage: mesh.bandCoverage) }
+            for f in fields { _ = f.bytes(t, bandChannelFlags: mesh.bandChannelFlags, bandCoverage: mesh.bandCoverage) }
             for round in 0..<rounds {
                 let order = round % 2 == 0 ? [0, 1] : [1, 0]
                 for a in order {
                     let start = DispatchTime.now().uptimeNanoseconds
-                    _ = fields[a].bytes(t, blend: 1, geometryMode: true,
-                                        bandChannelFlags: mesh.bandChannelFlags, bandCoverage: mesh.bandCoverage)
+                    _ = fields[a].bytes(t, bandChannelFlags: mesh.bandChannelFlags, bandCoverage: mesh.bandCoverage)
                     samples[a].append(Double(DispatchTime.now().uptimeNanoseconds - start) / 1e6)
                 }
             }
@@ -85,8 +84,7 @@ final class RectWaterTests: XCTestCase {
         let render = builtRibbons(t)
         let field = WaterFieldRenderer()
         field.legacyWiden = legacy
-        let water = field.bytes(t, blend: 1, geometryMode: true,
-                                bandChannelFlags: render.bandChannelFlags,
+        let water = field.bytes(t, bandChannelFlags: render.bandChannelFlags,
                                 bandCoverage: render.bandCoverage)
         let cover = render.bandCoverage
         lastCover = cover

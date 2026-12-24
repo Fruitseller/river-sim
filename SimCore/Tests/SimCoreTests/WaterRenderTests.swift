@@ -156,8 +156,6 @@ final class WaterRenderTests: XCTestCase {
         XCTAssertEqual(WaterRender.protectRiverThreshold, WaterRender.riverMaskLo)
         XCTAssertEqual(WaterRender.protectLakeThreshold, WaterRender.lakeGateLo)
         XCTAssertEqual(WaterRender.protectBandThreshold, 0.01)
-        // Der Saum muss die zwei Blur-Pässe des See-Kanals decken, die der
-        // geparkte `deferWaterTail`-Pfad auslässt (Begründung am Wert).
         XCTAssertEqual(WaterRender.protectSeamCells, 2)
     }
 
@@ -423,25 +421,6 @@ final class WaterRenderTests: XCTestCase {
                              / WaterRender.continuityDecayPerCell, 30)
     }
 
-    func testLegacyStampPathKeepsItsGrading() {
-        let creek = 280.0
-        XCTAssertEqual(WaterRender.stampHalfWidthCapCells, 1.0)
-        // Der Stempel deckelt bei 1 Zelle Halbbreite (war 3 — Blob-Felder auf
-        // den verknäulten Ebenen).
-        XCTAssertEqual(WaterRender.stampHalfWidthCells(dischargeCells: 1e9,
-                                                       creekCells: creek),
-                       WaterRender.stampHalfWidthCapCells)
-        XCTAssertGreaterThan(WaterRender.stampHalfWidthCells(dischargeCells: 0,
-                                                             creekCells: creek), 0)
-        // Eine Zentrumslinie IST ein Fluss: höherer Sockel als das Abfluss-Feld,
-        // und über der Wasser-Schwelle des Shaders.
-        XCTAssertGreaterThan(WaterRender.stampIntensityBase, WaterRender.streamIntensityBase)
-        XCTAssertGreaterThan(WaterRender.stampIntensity(dischargeCells: 0, creekCells: creek),
-                             WaterRender.riverMaskLo)
-        XCTAssertLessThanOrEqual(WaterRender.stampIntensity(dischargeCells: 1e9,
-                                                            creekCells: creek), 1)
-    }
-
     // MARK: Offenes Meer (Issue #155)
 
     func testOceanColorDarkensWithDepth() {
@@ -561,28 +540,6 @@ final class WaterRenderTests: XCTestCase {
         XCTAssertEqual(WaterRender.streamIntensity(dischargeCells: creek, creekCells: Double.nan),
                        WaterRender.streamIntensityBase)
         XCTAssertEqual(WaterRender.streamIntensity(dischargeCells: Double.infinity, creekCells: creek), 1.0)
-
-        // Stempel-Halbbreite und -Intensität
-        XCTAssertEqual(WaterRender.stampHalfWidthCells(dischargeCells: creek, creekCells: 0),
-                       WaterRender.stampHalfWidthBase)
-        XCTAssertEqual(WaterRender.stampHalfWidthCells(dischargeCells: creek, creekCells: -creek),
-                       WaterRender.stampHalfWidthBase)
-        XCTAssertEqual(WaterRender.stampHalfWidthCells(dischargeCells: creek, creekCells: Double.nan),
-                       WaterRender.stampHalfWidthBase)
-        XCTAssertEqual(WaterRender.stampHalfWidthCells(dischargeCells: Double.nan, creekCells: creek),
-                       WaterRender.stampHalfWidthBase)
-        XCTAssertEqual(WaterRender.stampHalfWidthCells(dischargeCells: Double.infinity, creekCells: creek),
-                       WaterRender.stampHalfWidthCapCells)
-
-        XCTAssertEqual(WaterRender.stampIntensity(dischargeCells: creek, creekCells: 0),
-                       WaterRender.stampIntensityBase)
-        XCTAssertEqual(WaterRender.stampIntensity(dischargeCells: creek, creekCells: -creek),
-                       WaterRender.stampIntensityBase)
-        XCTAssertEqual(WaterRender.stampIntensity(dischargeCells: creek, creekCells: Double.nan),
-                       WaterRender.stampIntensityBase)
-        XCTAssertEqual(WaterRender.stampIntensity(dischargeCells: Double.nan, creekCells: creek),
-                       WaterRender.stampIntensityBase)
-        XCTAssertEqual(WaterRender.stampIntensity(dischargeCells: Double.infinity, creekCells: creek), 1.0)
 
         // Abfluss-Dichte (Feld `flow`)
         XCTAssertEqual(WaterRender.flowDetailIntensity(dischargeCells: Double.nan, creekCells: creek), 0.0)

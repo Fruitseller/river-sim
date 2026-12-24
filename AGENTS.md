@@ -271,8 +271,8 @@ Physik-Regler. Was SimRender davon liest, prüfen Verhaltenstests, die seine Ren
 Teil der Werte ging nur an die Godot-Shader und hat keinen Abnehmer mehr (`ROADMAP.md`
 § Toter/geparkter Code).
 
-Zum Vergleich im selben Build liest SimRender drei Umgebungsvariablen: `RS_WATER_STAMP`,
-`RS_NO_MEANDER_PAINT`, `RS_WIDEN_DIAMOND`. Sie wirken auch im Rust-Spiel.
+Zum Vergleich im selben Build liest SimRender die Umgebungsvariable `RS_WIDEN_DIAMOND` (alte
+Raute statt Scheibe beim Verbreitern der Flüsse im Wasserfeld). Sie wirkt auch im Rust-Spiel.
 
 ### SimCore-Aufbau
 

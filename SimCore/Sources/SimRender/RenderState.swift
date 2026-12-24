@@ -34,7 +34,7 @@ public enum TerrainChange {
 /// und die Renderer darunter nehmen das Terrain ohnehin je Aufruf.
 ///
 /// Issue #214: Öffentliches Interface sind nur noch `frame` und `invalidate`
-/// plus die Werte, die das Spiel liest (Diagnose, `deferWaterTail`,
+/// plus die Werte, die das Spiel liest (Diagnose und
 /// `renderGrid` über die Sitzung). Die reihenfolgeabhängigen Einzelschritte
 /// (Bänder bauen/markieren, Wasserfeld, Masken, Material, Fahnen) sind
 /// `internal`: Sie laufen NUR in der Reihenfolge des Frames, und die lässt
@@ -42,31 +42,8 @@ public enum TerrainChange {
 /// Zwischenergebnisse über `@testable`, fahren aber denselben Frame.
 public final class RenderState {
 
-    /// `geometryMode` = malen die Mäander-Hauptläufe und Altarme als
-    /// Band-Geometrie (Standard seit #34) oder als Raster-Stempel? Der
-    /// Legacy-A/B-Schalter `RS_WATER_STAMP` ist damit hier aufgelöst, wo das
-    /// Wasserfeld ihn braucht, statt in der Brücke (`Main.gd` liest dieselbe
-    /// Umgebungsvariable und baut dann kein Ribbon-Mesh).
-    let geometryMode: Bool
-
-    /// `geometryMode` ist injizierbar, damit die Wächter beide Pfade fahren
-    /// können, ohne die Prozess-Umgebung zu verstellen. Die Umgebung wird EINMAL
-    /// hier gelesen statt je Aufruf: sie ändert sich im laufenden Prozess nicht,
-    /// und der Schalter darf nicht mitten in einer Sitzung umspringen.
-    /// `internal` (Issue #214): außerhalb von SimRender baut die Welt-Sitzung
-    /// den Zustand mit ihrem Default.
-    init(geometryMode: Bool = ProcessInfo.processInfo
-                .environment["RS_WATER_STAMP"] == nil) {
-        self.geometryMode = geometryMode
-    }
-
     // MARK: - Frame-Taktung (Issue #94, Werte aus `Main.gd` übernommen)
 
-    /// Wasser-Blend im Zeitraffer: 0.15 statt 0.35 — bei 60 J/s sind 0,3 s
-    /// schon 18 Sim-Jahre; mit 0.35 schnappten Läufe und Seeufer sichtbar um
-    /// (Nutzer: „super schlimm"), mit 0.15 gleiten sie über ~2 s in die neue
-    /// Lage. Alle anderen Auslöser übernehmen den frischen Stand (1.0).
-    public static let timelapseWaterBlend = 0.15
     /// Overlay-Drossel im Zeitraffer: Wasser, Farbe, Material, Masken und Bänder
     /// höchstens alle 0,30 s; die Höhe folgt jedem Sim-Takt.
     public static let overlayIntervalSeconds = 0.30
@@ -82,10 +59,6 @@ public final class RenderState {
     /// (Sekunden, Uhr des Aufrufers). `nil` = noch keiner → sofort fällig.
     private var lastOverlayTime: Double?
     private var lastRibbonCheckTime: Double?
-
-    /// `RS_WATER_GPU`: das Wasserfeld kommt roh, Blur/EWMA laufen auf der GPU.
-    /// Das Spiel setzt ihn über die Welt-Sitzung (`deferWaterTail`).
-    var deferWaterTail = false
 
     private let waterField = WaterFieldRenderer()
     private let ribbons = RiverRibbonRenderer()
@@ -174,14 +147,6 @@ public final class RenderState {
     /// zurück (Issue #167): nach Pinsel, Neugenerieren und Laden steht der Wald
     /// sofort dort, wo er hingehört, statt über Jahrhunderte nachzuwachsen.
     /// Nur `.advanced` lässt ihn nachwachsen.
-    ///
-    /// AUSGENOMMEN, bewusst: das EWMA-Gedächtnis des Wasserfelds
-    /// (`WaterFieldRenderer`). Es fällt auch bei `.replaced` nicht, weil es
-    /// keine Aussage über die alte Welt ist, sondern eine zeitliche Glättung mit
-    /// einem Mischfaktor — und jeder Weltwechsel endet in einem
-    /// `frame(.settled)`, dessen Blend 1.0 das Gedächtnis ohnehin vollständig
-    /// überschreibt. Ein Reset hier wäre damit wirkungslos (geprüft mit #94,
-    /// das die Taktung hierher gezogen hat).
     public func invalidate(_ terrain: Terrain, _ change: TerrainChange) {
         materials = nil
         plumeCache = nil
@@ -226,12 +191,10 @@ public final class RenderState {
             terrain, now: now, force: trigger == .settled || trigger == .stroke,
             afterEdit: trigger == .settled && editedSinceRibbonBuild)
 
-        let blend = trigger == .timelapse ? Self.timelapseWaterBlend : 1.0
-        // GPU-Pfad: die CPU liefert das ungeglättete Feld, gemischt wird im Shader.
-        let water = waterFieldBytes(terrain, blend: deferWaterTail ? 1.0 : blend,
-                                    deferTail: deferWaterTail)
+        // Vor den übrigen Puffern: Material und Masken lesen dieses Wasser.
+        let water = waterFieldBytes(terrain)
         out.overlays = RenderFrame.Overlays(
-            water: water, waterBlend: blend,
+            water: water,
             colors: terrainColorBytes(terrain), surfaces: terrainSurfaceBytes(terrain),
             covers: terrainCoverBytes(terrain), flowDetail: flowDetailBytes(terrain), protectMask: protectMaskBytes(terrain),
             forestMask: forestMaskBytes(terrain), plume: sedimentPlume(terrain))
@@ -253,7 +216,6 @@ public final class RenderState {
     /// Strichs (`.stroke`) bleibt es bei der Delta-Prüfung.
     private func rebuildRibbonsIfDue(_ terrain: Terrain, now: Double, force: Bool,
                                      afterEdit: Bool = false) -> Bool {
-        guard geometryMode else { return false }
         if !force, let last = lastRibbonCheckTime, now - last < Self.ribbonRebuildSeconds {
             return false
         }
@@ -325,9 +287,7 @@ public final class RenderState {
     // MARK: - Wasser-Feld (Raster-Pfad)
 
     /// Wasser-Feld (Flüsse/Seen/Altarme) als RGBA8-Puffer — Kanäle und
-    /// Kalibrierung: `WaterFieldRenderer`. `blend` glättet zeitlich (1 = Sprung
-    /// sofort übernehmen), `deferTail` überlässt die Schwanzstufen dem
-    /// GPU-Pass (`RS_WATER_GPU`).
+    /// Kalibrierung: `WaterFieldRenderer`. `blurred: false` nur für Wächter.
     ///
     /// Die Kopplung der beiden Wasser-Pfade liegt hier, nicht beim Aufrufer:
     /// `bandChannelFlags`/`bandCoverage` sind das ECHTE Bau-Ergebnis des
@@ -337,16 +297,12 @@ public final class RenderState {
     /// `internal` seit Issue #214: der Aufruf setzt `visibleWater` und verwirft
     /// die Masken — im Frame läuft er VOR den Masken, ein direkter Aufruf von
     /// außen lieferte einen Stand ohne dieses Wasser.
-    func waterFieldBytes(_ terrain: Terrain, blend: Double,
-                                deferTail: Bool = false) -> [UInt8] {
-        let bytes = waterField.bytes(terrain, blend: blend, geometryMode: geometryMode,
+    func waterFieldBytes(_ terrain: Terrain, blurred: Bool = true) -> [UInt8] {
+        let bytes = waterField.bytes(terrain,
                                      bandChannelFlags: ribbons.bandChannelFlags,
                                      bandCoverage: ribbons.bandCoverage,
                                      bandOwner: ribbons.bandOwner,
-                                     deferTail: deferTail)
-        // Auch die Rohbytes des `deferTail`-Pfads (RS_WATER_GPU) zählen: sie sind
-        // ungeblurt um höchstens die zwei Blur-Pässe schmaler als das Sichtbare,
-        // und genau so weit reicht der Saum (`WaterRender.protectSeamCells`).
+                                     blurred: blurred)
         visibleWater = bytes
         // Nasse Wiese (#174 C): ändert sie sich, gilt das Material nicht mehr.
         if waterField.wetMeadow != visibleWetMeadow {

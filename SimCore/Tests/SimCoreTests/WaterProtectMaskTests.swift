@@ -57,7 +57,7 @@ final class WaterProtectMaskTests: XCTestCase {
     /// geleerten Bandzellen sind geschützt; außerhalb des Saums ist alles frei.
     func testMaskCoversWaterAndBandsAndLeavesDryLandFree() {
         let terrain = aged()
-        let render = RenderState(geometryMode: true)
+        let render = RenderState()
         let (water, mask) = refresh(render, terrain)
         let coverage = render.riverRibbonMesh.bandCoverage
         let n = terrain.cfg.n, cnt = n * n
@@ -125,7 +125,7 @@ final class WaterProtectMaskTests: XCTestCase {
         terrain.restore(state)
         terrain.computeFlow()
 
-        let overlays = frameOverlays(RenderState(geometryMode: true), terrain)
+        let overlays = frameOverlays(RenderState(), terrain)
         let water = overlays.water
         let mask = overlays.protectMask
 
@@ -161,9 +161,8 @@ final class WaterProtectMaskTests: XCTestCase {
 
     // MARK: - Unveränderlichkeit des Render-Wasserfelds
 
-    /// Die Maske liest das Wasserfeld nur: auch über einen EWMA-Übergang
-    /// (`blend` < 1 nach einem Sim-Schritt) bleibt es bit-gleich zu einem
-    /// Render-Zustand, der nie eine Maske gezogen hat.
+    /// Die Maske liest das Wasserfeld nur: auch nach einem Sim-Schritt bleibt
+    /// es bit-gleich zu einem Render-Zustand, der nie eine Maske gezogen hat.
     ///
     /// Einzelschritt-Beobachtung (`@testable`, Issue #214): Der Frame koppelt
     /// Wasser und Maske immer im selben Takt — ein Zustand „ohne je eine
@@ -171,26 +170,26 @@ final class WaterProtectMaskTests: XCTestCase {
     /// Maskenpfads (er schreibt nie in den Wasserzustand), keine Reihenfolge.
     func testMaskLeavesTheWaterFieldUntouched() {
         let terrain = aged()
-        let withMask = RenderState(geometryMode: true)
-        let without = RenderState(geometryMode: true)
+        let withMask = RenderState()
+        let without = RenderState()
         refresh(withMask, terrain)
         without.buildRiverRibbons(terrain, hscale: 24, lift: 0.35)
-        _ = without.waterFieldBytes(terrain, blend: 1.0)
+        _ = without.waterFieldBytes(terrain)
 
         terrain.step(dtYears: 200)
         for render in [withMask, without] { render.invalidate(terrain, .advanced) }
         _ = withMask.protectMaskBytes(terrain)
-        let a = withMask.waterFieldBytes(terrain, blend: 0.3)
+        let a = withMask.waterFieldBytes(terrain)
         _ = withMask.protectMaskBytes(terrain)
-        let b = without.waterFieldBytes(terrain, blend: 0.3)
+        let b = without.waterFieldBytes(terrain)
         XCTAssertEqual(a, b, "Die Schutzmaske hat das Wasserfeld verändert")
     }
 
     // MARK: - Determinismus
 
     func testSameWorldYieldsIdenticalMask() {
-        let a = refresh(RenderState(geometryMode: true), aged(seed: 42)).mask
-        let b = refresh(RenderState(geometryMode: true), aged(seed: 42)).mask
+        let a = refresh(RenderState(), aged(seed: 42)).mask
+        let b = refresh(RenderState(), aged(seed: 42)).mask
         XCTAssertEqual(a, b, "Gleiche Welt muss dieselbe Maske liefern")
     }
 
@@ -203,7 +202,7 @@ final class WaterProtectMaskTests: XCTestCase {
     /// (`riverRibbonMesh`), nicht selbst gebaut.
     func testMaskFollowsEachWaterUploadAndRibbonBuild() {
         let terrain = aged()
-        let render = RenderState(geometryMode: true)
+        let render = RenderState()
         let n = terrain.cfg.n
 
         let first = frameOverlays(render, terrain)
@@ -242,7 +241,7 @@ final class WaterProtectMaskTests: XCTestCase {
     /// Cache (der Fall, den #93 behob) wiche davon ab.
     func testBrushStrokeLeavesNoStaleMask() {
         let terrain = aged()
-        let render = RenderState(geometryMode: true)
+        let render = RenderState()
         let before = refresh(render, terrain).mask
 
         let n = Double(terrain.cfg.n)
@@ -270,7 +269,7 @@ final class WaterProtectMaskTests: XCTestCase {
     /// erreichbar, dort kommt die Maske immer NACH dem frischen Wasser.
     func testRegenerateLeavesNoStaleMask() {
         let terrain = aged()
-        let render = RenderState(geometryMode: true)
+        let render = RenderState()
         refresh(render, terrain)
 
         terrain.generate(seed: 9999)
@@ -284,7 +283,7 @@ final class WaterProtectMaskTests: XCTestCase {
                        "Das Wasserfeld der alten Welt darf nicht in die neue Maske")
 
         XCTAssertEqual(refresh(render, terrain).mask,
-                       refresh(RenderState(geometryMode: true), terrain).mask)
+                       refresh(RenderState(), terrain).mask)
     }
 
     /// Laden: eine ANDERE Terrain-Instanz kommt herein.
@@ -295,14 +294,14 @@ final class WaterProtectMaskTests: XCTestCase {
         defer { try? FileManager.default.removeItem(atPath: path) }
         _ = try WorldSnapshot.write(saved, to: path)
 
-        let render = RenderState(geometryMode: true)
+        let render = RenderState()
         let before = refresh(render, aged()).mask
         let loaded = try WorldSnapshot.read(from: path)
         render.invalidate(loaded, .replaced)
         let after = refresh(render, loaded).mask
 
         XCTAssertNotEqual(before, after)
-        XCTAssertEqual(after, refresh(RenderState(geometryMode: true), loaded).mask)
+        XCTAssertEqual(after, refresh(RenderState(), loaded).mask)
     }
 
     // MARK: - Grenzfälle
@@ -312,7 +311,7 @@ final class WaterProtectMaskTests: XCTestCase {
         var cfg = SimConfig()
         cfg.n = 0
         let empty = Terrain(allocating: cfg, seed: 1)
-        XCTAssertEqual(frameOverlays(RenderState(geometryMode: true), empty).protectMask,
+        XCTAssertEqual(frameOverlays(RenderState(), empty).protectMask,
                        [UInt8]())
         XCTAssertEqual(WaterProtectMask.bytes(n: 0, bandCoverage: [], waterBytes: []), [UInt8]())
     }

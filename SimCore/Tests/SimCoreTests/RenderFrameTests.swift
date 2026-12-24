@@ -35,22 +35,20 @@ final class RenderFrameTests: XCTestCase {
         // `WaterProtectMaskTests`, `CanopyTests`).
         let terrain = agedWorld(renderConfig(n: 192), years: 4000)
 
-        let framed = RenderState(geometryMode: true)
+        let framed = RenderState()
         let frame = framed.frame(terrain, .settled, now: 0)
         let water = try XCTUnwrap(frame.overlays).water
         XCTAssertTrue(frame.ribbonsRebuilt, "Erster Frame muss die Bänder bauen")
 
         let byHand = builtRibbons(terrain)
         XCTAssertEqual(water,
-                       WaterFieldRenderer().bytes(terrain, blend: 1.0, geometryMode: true,
-                                                  bandChannelFlags: byHand.bandChannelFlags,
+                       WaterFieldRenderer().bytes(terrain, bandChannelFlags: byHand.bandChannelFlags,
                                                   bandCoverage: byHand.bandCoverage,
                                                   bandOwner: byHand.bandOwner),
                        "Frame-Wasser weicht vom Handbau Bänder → Wasser ab")
         XCTAssertEqual(framed.riverRibbonMesh.vertices, byHand.mesh.vertices)
 
-        let withoutBands = WaterFieldRenderer().bytes(terrain, blend: 1.0, geometryMode: true,
-                                                      bandChannelFlags: [], bandCoverage: [])
+        let withoutBands = WaterFieldRenderer().bytes(terrain, bandChannelFlags: [], bandCoverage: [])
         XCTAssertNotEqual(water, withoutBands,
                           "Testwelt ohne Bandwirkung — der Vergleich sagt dann nichts")
     }
@@ -61,7 +59,7 @@ final class RenderFrameTests: XCTestCase {
     /// nur der Frame (Issue #214).
     func testMasksAreBuiltFromTheSameFrame() throws {
         let terrain = agedWorld(renderConfig(n: 192), years: 4000)
-        let render = RenderState(geometryMode: true)
+        let render = RenderState()
         let overlays = try XCTUnwrap(render.frame(terrain, .settled, now: 0).overlays)
         XCTAssertEqual(overlays.protectMask,
                        WaterProtectMask.bytes(n: terrain.cfg.n,
@@ -99,7 +97,7 @@ final class RenderFrameTests: XCTestCase {
     /// ohne Abfrage). Darauf stützt sich `testCanopyChurnDiagnostic`.
     func testForestTargetAndMemoryReproduceTheFrameMask() {
         let terrain = agedWorld(renderConfig(n: 192), years: 4000)
-        let probed = RenderState(geometryMode: true), plain = RenderState(geometryMode: true)
+        let probed = RenderState(), plain = RenderState()
         var memory: [Float] = [], instant: [Float] = []
         var lastYear = terrain.years
         var lagging = 0
@@ -128,7 +126,7 @@ final class RenderFrameTests: XCTestCase {
     /// wieder zu; `settled` und `stroke` gehen an ihm vorbei.
     func testRibbonThrottleSuppressesAndThenAllowsTheRebuild() {
         let terrain = channelWorld()
-        let render = RenderState(geometryMode: true)
+        let render = RenderState()
         XCTAssertTrue(render.frame(terrain, .jumpChunk, now: 10).ribbonsRebuilt,
                       "Erste Prüfung ist immer fällig")
 
@@ -149,7 +147,7 @@ final class RenderFrameTests: XCTestCase {
     /// Unter der Delta-Schwelle wird nicht gebaut, auch wenn der Deckel frei ist.
     func testRibbonRebuildNeedsMovementAboveTheThreshold() {
         let terrain = channelWorld()
-        let render = RenderState(geometryMode: true)
+        let render = RenderState()
         _ = render.frame(terrain, .settled, now: 0)
         terrain.meander.channels[0].nodes[1].x += RenderState.ribbonRebuildDelta * 0.5
         XCTAssertFalse(render.frame(terrain, .settled, now: 5).ribbonsRebuilt)
@@ -162,7 +160,7 @@ final class RenderFrameTests: XCTestCase {
     /// Eingriff (Review Neon Nr. 5).
     func testSettledFrameAfterAnEditRebuildsTheRibbons() {
         let terrain = channelWorld()
-        let render = RenderState(geometryMode: true)
+        let render = RenderState()
         _ = render.frame(terrain, .settled, now: 0)
         render.invalidate(terrain, .edited)
         XCTAssertFalse(render.frame(terrain, .stroke, now: 1).ribbonsRebuilt,
@@ -192,8 +190,7 @@ final class RenderFrameTests: XCTestCase {
         }
         let world = agedWorld(renderConfig(n: 192), years: 2000, seed: 1337)
         _ = try WorldSnapshot.write(world, to: path)
-        let session = WorldSession<WorldFrame>(config: world.cfg, seed: 1337,
-                                               render: RenderState(geometryMode: true))
+        let session = WorldSession<WorldFrame>(config: world.cfg, seed: 1337)
         var now = 0.0
         func settled() -> WorldFrame {
             now += 1
@@ -225,20 +222,12 @@ final class RenderFrameTests: XCTestCase {
         }
     }
 
-    /// Raster-Stempel-Modus (`RS_WATER_STAMP`): es gibt keine Bänder zu bauen.
-    func testStampModeNeverBuildsRibbons() {
-        let render = RenderState(geometryMode: false)
-        XCTAssertFalse(render.frame(channelWorld(), .settled, now: 0).ribbonsRebuilt)
-    }
-
-    /// Die Overlay-Drossel des Zeitraffers: höchstens alle 0,30 s, mit dem
-    /// kalibrierten Blend; alle anderen Auslöser liefern sofort und ohne Blende.
-    func testTimelapseThrottlesOverlaysAndBlendsTheWater() throws {
+    /// Die Overlay-Drossel des Zeitraffers: höchstens alle 0,30 s; alle
+    /// anderen Auslöser laden sofort.
+    func testTimelapseThrottlesOverlays() {
         let terrain = channelWorld()
-        let render = RenderState(geometryMode: true)
-        let first = try XCTUnwrap(render.frame(terrain, .timelapse, now: 0).overlays)
-        XCTAssertEqual(first.waterBlend, RenderState.timelapseWaterBlend)
-        XCTAssertEqual(RenderState.timelapseWaterBlend, 0.15)
+        let render = RenderState()
+        XCTAssertNotNil(render.frame(terrain, .timelapse, now: 0).overlays)
 
         let throttled = render.frame(terrain, .timelapse, now: 0.25)
         XCTAssertNil(throttled.overlays, "Vor 0,30 s kein Overlay-Upload")
@@ -246,26 +235,6 @@ final class RenderFrameTests: XCTestCase {
         XCTAssertNotNil(render.frame(terrain, .timelapse, now: 0.30).overlays,
                         "Nach Ablauf wieder zugelassen")
 
-        let settled = try XCTUnwrap(render.frame(terrain, .settled, now: 0.31).overlays)
-        XCTAssertEqual(settled.waterBlend, 1.0, "Endstand blendet nicht")
-    }
-
-    /// Wächter für geparkten Code: Mit `deferWaterTail` liefert die CPU das rohe
-    /// Feld, der Blend reist im Frame mit. Im Spiel schaltet das niemand ein
-    /// (`ROADMAP.md` § Toter/geparkter Code).
-    /// Die Referenz entsteht direkt an den Renderern (Issue #214) — dieselben
-    /// Bänder, dasselbe Wasser ohne Schwanzstufen.
-    func testDeferredWaterTailHandsTheBlendToTheGPU() throws {
-        let terrain = agedWorld(renderConfig(n: 96), years: 1000)
-        let render = RenderState(geometryMode: true)
-        render.deferWaterTail = true
-        let overlays = try XCTUnwrap(render.frame(terrain, .timelapse, now: 0).overlays)
-        XCTAssertEqual(overlays.waterBlend, RenderState.timelapseWaterBlend)
-        let ribbons = builtRibbons(terrain)
-        XCTAssertEqual(overlays.water,
-                       WaterFieldRenderer().bytes(terrain, blend: 1.0, geometryMode: true,
-                                                  bandChannelFlags: ribbons.bandChannelFlags,
-                                                  bandCoverage: ribbons.bandCoverage,
-                                                  deferTail: true))
+        XCTAssertNotNil(render.frame(terrain, .settled, now: 0.31).overlays)
     }
 }

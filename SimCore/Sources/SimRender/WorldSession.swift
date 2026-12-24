@@ -30,33 +30,22 @@ public final class WorldSession<Packed> {
     /// Angefasst nur über `world` (s. dort); direkt nur in `beginStep`, das
     /// sie dem Job übergibt, und in `load`, das sie nach dem Abwarten ersetzt.
     private var storedWorld: Terrain
-    private let storedRender: RenderState
+    private let storedRender = RenderState()
     private let job: BackgroundJob<Packed>
 
     /// Alle Brücken-Wege fahren den Produktions-Einlauf selbst
     /// (`settleYears`), Testwelten nicht; deshalb ist er ein Argument.
-    /// Der Render-Zustand ist seit Issue #214 nicht mehr injizierbar von
-    /// außen: die Sitzung baut ihn selbst, mit dem `RS_WATER_STAMP`-Default.
     public convenience init(config: SimConfig, seed: UInt32, settleYears: Double = 0) {
-        self.init(config: config, seed: seed, settleYears: settleYears,
-                  render: RenderState())
+        self.init(world: Terrain(config: config, seed: seed, settleYears: settleYears))
     }
 
     /// Beginnt mit einem Spielstand, ohne vorher eine Welt zu erzeugen.
     public convenience init(from path: String) throws {
-        self.init(world: try WorldSnapshot.read(from: path), render: RenderState())
+        self.init(world: try WorldSnapshot.read(from: path))
     }
 
-    /// Mit injiziertem Render-Zustand — `internal` für die headless Wächter
-    /// (`@testable`), die beide `geometryMode`-Pfade fahren.
-    convenience init(config: SimConfig, seed: UInt32, settleYears: Double = 0,
-                     render: RenderState) {
-        self.init(world: Terrain(config: config, seed: seed, settleYears: settleYears), render: render)
-    }
-
-    private init(world: Terrain, render: RenderState) {
+    private init(world: Terrain) {
         storedWorld = world
-        storedRender = render
         job = BackgroundJob(label: "river-sim.step")
     }
 
@@ -258,17 +247,12 @@ public final class WorldSession<Packed> {
     // Issue #214: Die Einzelschritte des Render-Zustands sind nicht mehr
     // öffentlich weitergereicht — der Frame (`renderFrame`/`beginStep`) ist
     // der einzige Weg. Was das Spiel außerhalb des Frames liest, steht unten:
-    // Diagnose, `deferWaterTail` und `renderGrid`.
+    // Diagnose und `renderGrid`.
 
     public func captureDebugReference() { render.captureDebugReference(world) }
     public func debugTerrainStats() -> [String: Float] { render.debugTerrainStats(world) }
     public func heightDifferenceBytes(scale: Double) -> [UInt8] {
         render.heightDifferenceBytes(world, scale: scale)
-    }
-
-    public var deferWaterTail: Bool {
-        get { render.deferWaterTail }
-        set { render.deferWaterTail = newValue }
     }
 
     /// Auflösung des Terrain-Render-Gitters (s. `RenderState.renderGrid`).

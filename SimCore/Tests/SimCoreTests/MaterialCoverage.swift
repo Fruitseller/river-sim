@@ -46,7 +46,7 @@ final class MaterialCoverageTests: XCTestCase {
         let h = t.h
         // Ein Frame (Issue #214): Wasser, Material und Masken entstehen
         // gemeinsam — derselbe Takt wie im Spiel.
-        let overlays = frameOverlays(RenderState(geometryMode: true), t)
+        let overlays = frameOverlays(RenderState(), t)
         let surfaces = overlays.surfaces
         let covers = overlays.covers
         let protect = overlays.protectMask

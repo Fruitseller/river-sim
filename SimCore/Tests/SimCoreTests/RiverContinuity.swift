@@ -61,7 +61,7 @@ struct RiverContinuity {
         return count
     }
 
-    /// `water` ist das Wasserfeld VOR Blur und EWMA (`deferTail`), also das,
+    /// `water` ist das Wasserfeld VOR dem Blur (`blurred: false`), also das,
     /// was die Regeln entscheiden. Sichtbar: Band ≥ 0,5, Raster-Fluss ab
     /// `riverMaskLo`, stehendes Wasser über `lakeRawWetDepth`, Meer.
     static func measure(_ t: Terrain, bandCoverage: [Double], water: [UInt8],

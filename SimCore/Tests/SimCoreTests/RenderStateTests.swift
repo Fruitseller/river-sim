@@ -56,7 +56,7 @@ final class RenderStateTests: XCTestCase {
 
         for (name, change) in mutations {
             let terrain = Terrain(config: renderConfig(), seed: 1337)
-            let render = RenderState(geometryMode: true)
+            let render = RenderState()
             let stale = frameOverlays(render, terrain).colors   // Cache warmlaufen
 
             change(terrain, render)
@@ -69,7 +69,7 @@ final class RenderStateTests: XCTestCase {
     /// lebte, die #93 auflöst. Er steht getrennt, weil er über eine echte Datei
     /// geht (die Sitzung ERSETZT das Terrain-Objekt, sie ändert es nicht).
     func testLoadingAWorldLeavesFreshMaterialsBehind() throws {
-        let render = RenderState(geometryMode: true)
+        let render = RenderState()
         var terrain = Terrain(config: renderConfig(), seed: 1337)
         let stale = frameOverlays(render, terrain).colors
 
@@ -104,7 +104,7 @@ final class RenderStateTests: XCTestCase {
                                             line: UInt = #line) -> RenderFrame {
         // Die Referenz ist ein FRISCHER Zustand auf demselben Terrain: seine
         // Cache-Puffer entstehen garantiert aus dem Jetzt-Stand.
-        let expected = frameOverlays(RenderState(geometryMode: true), terrain)
+        let expected = frameOverlays(RenderState(), terrain)
         let frame = render.frame(terrain, .settled, now: 0)
         guard let fresh = frame.overlays else {
             fatalError("Ein .settled-Frame muss Overlays liefern (Drossel prüfen)")
@@ -136,7 +136,7 @@ final class RenderStateTests: XCTestCase {
     /// nur am internen Schritt zu prüfen, nicht als Reihenfolge.
     func testMaterialsStayCachedUntilInvalidated() {
         let terrain = Terrain(config: renderConfig(), seed: 1337)
-        let render = RenderState(geometryMode: true)
+        let render = RenderState()
         let before = render.terrainColorBytes(terrain)
 
         terrain.generate(seed: 4711)
@@ -157,7 +157,7 @@ final class RenderStateTests: XCTestCase {
     /// § Toter/geparkter Code).
     func testWorldReplacedDropsEveryComparisonPoint() {
         let terrain = Terrain(config: renderConfig(), seed: 1337)
-        let render = RenderState(geometryMode: true)
+        let render = RenderState()
         render.frame(terrain, .settled, now: 0)
         render.captureDebugReference(terrain)
 
@@ -192,7 +192,7 @@ final class RenderStateTests: XCTestCase {
     /// dass der Test einen Spin-up bezahlt.
     func testWorldReplacedDropsTheRibbonSnapshotEvenWithoutChannels() {
         let terrain = Terrain(config: renderConfig(), seed: 1337)
-        let render = RenderState(geometryMode: true)
+        let render = RenderState()
         XCTAssertTrue(render.frame(terrain, .settled, now: 0).ribbonsRebuilt,
                       "Testaufbau: erster Frame baut")
 
@@ -313,12 +313,11 @@ final class RenderStateTests: XCTestCase {
         // Direkt auf WaterFieldRenderer: liefert leere Puffer statt auf nil-Pointern zu trappen
         XCTAssertEqual(waterRenderer.flowDetailField(empty), [],
                        "Leeres Terrain muss leeren flowDetailField-Puffer liefern")
-        XCTAssertEqual(waterRenderer.bytes(empty, blend: 1.0, geometryMode: true,
-                                           bandChannelFlags: [], bandCoverage: []), [],
+        XCTAssertEqual(waterRenderer.bytes(empty, bandChannelFlags: [], bandCoverage: []), [],
                        "Leeres Terrain muss leeren bytes-Puffer liefern")
 
         // Auch über den Frame abgesichert
-        let renderState = RenderState(geometryMode: true)
+        let renderState = RenderState()
         let overlays = frameOverlays(renderState, empty)
         XCTAssertEqual(overlays.flowDetail, [UInt8](),
                        "Der Frame muss leeren flowDetail-Puffer liefern")

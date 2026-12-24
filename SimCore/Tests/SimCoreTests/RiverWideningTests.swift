@@ -54,8 +54,7 @@ final class RiverWideningTests: XCTestCase {
     private func render(_ terrain: Terrain, legacy: Bool) -> [UInt8] {
         let field = WaterFieldRenderer()
         field.legacyWiden = legacy
-        return field.bytes(terrain, blend: 1, geometryMode: true,
-                           bandChannelFlags: [], bandCoverage: [], deferTail: true)
+        return field.bytes(terrain, bandChannelFlags: [], bandCoverage: [], blurred: false)
     }
 
     private func visible(_ bytes: [UInt8], _ i: Int, _ j: Int) -> Bool {

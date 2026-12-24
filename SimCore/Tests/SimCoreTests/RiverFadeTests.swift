@@ -28,7 +28,7 @@ final class RiverFadeTests: XCTestCase {
             RiverChannel(nodes: [MeanderNode(x: 10, z: 10), MeanderNode(x: 12, z: 12)],
                          discharge: [100, 100]),
         ]
-        let render = RenderState(geometryMode: true)
+        let render = RenderState()
         _ = render.frame(terrain, .settled, now: 0)
         let ticks = [0.27, 0.25, 0.31, 0.05, 0.6, 0.27, 0.27, 0.9, 0.12, 0.33, 0.27, 0.27, 0.4, 0.27]
         var now = 0.0, lastBuild = 0.0, builds = 0
@@ -153,7 +153,7 @@ final class RiverFadeTests: XCTestCase {
         let n = cfg.n
         for age in [terrain.years, 20_000.0, 100_000.0] {
             while terrain.years < age { terrain.step(dtYears: min(1000, age - terrain.years)) }
-            let render = RenderState(geometryMode: true)
+            let render = RenderState()
             var now = 0.0
             var last = try XCTUnwrap(render.frame(terrain, .settled, now: now).overlays)
             var lastMesh = render.riverRibbonMesh

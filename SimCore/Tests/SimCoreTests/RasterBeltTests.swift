@@ -10,7 +10,7 @@ import XCTest
 final class RasterBeltTests: XCTestCase {
 
     /// Eine gealterte Welt mit Gürtel, Bänken und Bändern, einmal gebaut. Das
-    /// Wasserfeld als `deferTail`-Ausgabe: die Kanäle VOR Blur und EWMA, also
+    /// Wasserfeld mit `blurred: false`: die Kanäle VOR dem Blur, also
     /// genau das, was die Regeln entscheiden (der Blur verbreitert danach
     /// jeden Lauf um eine Zelle, auch auf eine Nachbar-Bank).
     ///
@@ -27,9 +27,8 @@ final class RasterBeltTests: XCTestCase {
         let terrain = agedWorld(renderConfig(n: 192), years: 4000)
         let mesh = builtRibbons(terrain).mesh
         let field = WaterFieldRenderer()
-        let water = field.bytes(terrain, blend: 1, geometryMode: true,
-                                               bandChannelFlags: mesh.bandChannelFlags,
-                                               bandCoverage: mesh.bandCoverage, deferTail: true)
+        let water = field.bytes(terrain, bandChannelFlags: mesh.bandChannelFlags,
+                                               bandCoverage: mesh.bandCoverage, blurred: false)
         return (terrain, mesh, water, field.waterDeparture)
     }()
 

@@ -173,7 +173,7 @@ final class SedimentPlumeTests: XCTestCase {
 
     func testRenderFrameCarriesThePlumeAndDropsItWithTheTerrain() throws {
         let terrain = riverWorld(discharge: 40_000, peak: 0.65)
-        let render = RenderState(geometryMode: true)
+        let render = RenderState()
         let overlays = try XCTUnwrap(render.frame(terrain, .settled, now: 0).overlays)
         XCTAssertEqual(overlays.plume, SedimentPlume.field(terrain))
         XCTAssertTrue(overlays.plume.contains { $0 > 0 })

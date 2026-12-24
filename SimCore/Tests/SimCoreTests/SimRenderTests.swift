@@ -132,7 +132,7 @@ final class SimRenderTests: XCTestCase {
     XCTAssertEqual(buffers.colors, [], "Leeres Terrain muss leeren Farbpuffer liefern")
     XCTAssertEqual(buffers.surfaces, [], "Leeres Terrain muss leeren Oberflächenpuffer liefern")
 
-    let renderState = RenderState(geometryMode: true)
+    let renderState = RenderState()
     let emptyOverlays = frameOverlays(renderState, empty)
     XCTAssertEqual(emptyOverlays.colors, [UInt8](), "Der Frame muss leeren Farbpuffer liefern")
     XCTAssertEqual(emptyOverlays.surfaces, [UInt8](), "Der Frame muss leeren Oberflächenpuffer liefern")
@@ -149,14 +149,13 @@ final class SimRenderTests: XCTestCase {
     let terrain = Terrain(config: renderConfig(n: 64), seed: 1337)
     func renderWater() -> [UInt8] {
       WaterFieldRenderer().bytes(
-        terrain, blend: 1.0, geometryMode: false,
-        bandChannelFlags: [], bandCoverage: [])
+        terrain, bandChannelFlags: [], bandCoverage: [])
     }
 
     // Basis ohne Kanäle als Referenz: terrain.meander.channels explizit leeren,
     // da Terrain(config:...) per seedMeander() bereits Kanäle anlegt.
     // Übersprungene Kanäle dürfen das Wasserfeld nicht verändern
-    // (bei geometryMode: false stempeln gültige Kanäle in das Feld).
+    // (gültige Kanäle stempeln ihren Saum in das Feld).
     terrain.meander.channels = []
     let bytesOhneKanal = renderWater()
     XCTAssertEqual(bytesOhneKanal.count, terrain.cfg.count * 4)

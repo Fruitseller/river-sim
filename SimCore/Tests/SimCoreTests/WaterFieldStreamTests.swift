@@ -66,10 +66,9 @@ final class WaterFieldStreamTests: XCTestCase {
     private func underBand(cover: Double) -> (bytes: [UInt8], field: WaterFieldRenderer, terrain: Terrain) {
         let terrain = streamWorld(from: 10, to: 45, channel: true)
         let field = WaterFieldRenderer()
-        let bytes = field.bytes(terrain, blend: 1, geometryMode: true,
-                                bandChannelFlags: [true],
+        let bytes = field.bytes(terrain, bandChannelFlags: [true],
                                 bandCoverage: [Double](repeating: cover, count: n * n),
-                                deferTail: true)
+                                blurred: false)
         return (bytes, field, terrain)
     }
 
@@ -104,8 +103,7 @@ final class WaterFieldStreamTests: XCTestCase {
 
     private func render(_ terrain: Terrain) -> (bytes: [UInt8], field: WaterFieldRenderer) {
         let field = WaterFieldRenderer()
-        let bytes = field.bytes(terrain, blend: 1, geometryMode: true,
-                                bandChannelFlags: [], bandCoverage: [], deferTail: true)
+        let bytes = field.bytes(terrain, bandChannelFlags: [], bandCoverage: [], blurred: false)
         return (bytes, field)
     }
 

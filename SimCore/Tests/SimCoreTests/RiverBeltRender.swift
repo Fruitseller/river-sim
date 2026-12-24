@@ -68,7 +68,7 @@ final class RiverBeltRenderDiagnostics: XCTestCase {
     static func printBarMeadow(_ t: Terrain, seed: UInt32, label: Double) {
         let n = t.cfg.n, cnt = n * n
         let covers = TerrainColorRenderer.buffers(t).covers
-        let forest = frameOverlays(RenderState(geometryMode: true), t).forestMask
+        let forest = frameOverlays(RenderState(), t).forestMask
         let edges = [WaterRender.barSandYearsLo, WaterRender.barSandYearsHi, .infinity]
         var total = [Int](repeating: 0, count: edges.count), meadow = total
         var land = 0, landMeadow = 0, forestOnBank = 0, bank = 0
@@ -142,7 +142,7 @@ final class RiverBeltRenderDiagnostics: XCTestCase {
         try skipUnlessMeasuring()
         for seed in seeds {
             let t = Self.productionWorld(seed: seed, years: years)
-            let render = RenderState(geometryMode: true)
+            let render = RenderState()
             render.renderGrid = 0
             guard let o = render.frame(t, .settled, now: 0).overlays else { XCTFail(); continue }
             let s = Self.mainStem(t, render: render, water: o.water)
@@ -257,7 +257,7 @@ final class RiverBeltRenderDiagnostics: XCTestCase {
                          seed, t.years, samples, samples > 0 ? (outDepth - inDepth) / Double(samples) : 0))
 
             // 2. Draufsicht.
-            let render = RenderState(geometryMode: true)
+            let render = RenderState()
             guard let o = render.frame(t, .settled, now: 0).overlays else { continue }
             let cov = render.riverRibbonMesh.bandCoverage
             let bars = render.barMaterial(t)

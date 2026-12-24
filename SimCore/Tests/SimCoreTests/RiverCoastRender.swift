@@ -41,8 +41,7 @@ final class RiverCoastRenderTests: XCTestCase {
     private func measureComponents(_ t: Terrain) {
         let render = builtRibbons(t)
         let field = WaterFieldRenderer()
-        let water = field.bytes(t, blend: 1, geometryMode: true,
-                        bandChannelFlags: render.bandChannelFlags,
+        let water = field.bytes(t, bandChannelFlags: render.bandChannelFlags,
                         bandCoverage: render.bandCoverage)
         let bins = [0, 10, 25, 50, 100, 200, 400, 800, 1600, Int.max]
         print("§A Tümpel (stehendes Wasser, 4er-Komponenten): Anzahl / Zellen")
@@ -171,7 +170,7 @@ final class RiverCoastRenderTests: XCTestCase {
             return times.sorted()[times.count / 2]
         }
         let field = WaterFieldRenderer()
-        _ = field.bytes(t, blend: 1, geometryMode: true, bandChannelFlags: [], bandCoverage: [])
+        _ = field.bytes(t, bandChannelFlags: [], bandCoverage: [])
         let buffers = TerrainColorRenderer.buffers(t)
         let mask = field.wetMeadow
         print(String(format: "§D seaDistance %.2f ms, TerrainColorRenderer.buffers %.2f ms, "
@@ -180,7 +179,6 @@ final class RiverCoastRenderTests: XCTestCase {
                      median { _ = TerrainColorRenderer.buffers(t) },
                      median { _ = SedimentPlume.field(t) },
                      median { _ = WetMeadow.apply(buffers, mask: mask) },
-                     median { _ = field.bytes(t, blend: 1, geometryMode: true,
-                                              bandChannelFlags: [], bandCoverage: []) }))
+                     median { _ = field.bytes(t, bandChannelFlags: [], bandCoverage: []) }))
     }
 }

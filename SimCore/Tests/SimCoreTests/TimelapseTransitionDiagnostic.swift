@@ -35,7 +35,7 @@ final class TimelapseTransitionDiagnostics: XCTestCase {
         for rate in [60.0, 30.0] {
             let t = Terrain(allocating: .production, seed: 1337)
             t.restore(initial)
-            let render = RenderState(geometryMode: true)
+            let render = RenderState()
             render.renderGrid = t.cfg.n // volles Render-Gitter
             render.invalidate(t, .replaced)
             let start = render.frame(t, .settled, now: 0)
