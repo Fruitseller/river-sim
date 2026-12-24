@@ -134,7 +134,7 @@ pub fn priority() -> Option<i32> {
             fn thread_info(thread: u32, flavor: u32, info: *mut i32, count: *mut u32) -> i32;
         }
         const THREAD_EXTENDED_INFO: u32 = 5;
-        // struct thread_extended_info: zwei u64 Rechenzeit, sieben i32, davon die fünfte
+        // struct thread_extended_info: zwei u64 Rechenzeit, acht i32, davon das sechste
         // `pth_curpri`, dann 64 Byte Name.
         const CURRENT: usize = 4 + 5;
         let (mut info, mut count) = ([0i32; 28], 28);
