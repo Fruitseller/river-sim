@@ -466,9 +466,9 @@ mod tests {
         assert!(smooth[peak] < 0.6 && smooth[peak + 1] > 0.5);
         let flat = after(Tool::Flatten);
         assert!((flat[peak] - 0.564).abs() < 1e-5 && flat[peak + 2] < 0.5);
-        let rough = after(Tool::Roughen);
-        let shares: Vec<f32> = (1..5).map(|k| rough[peak + k] - 0.5).collect();
-        assert!(shares.windows(2).any(|s| s[0] * s[1] < 0.0) || shares[0] != shares[1]);
+        let mut rough = after(Tool::Roughen);
+        rough[peak] = 0.5;
+        assert!(rough.iter().any(|h| *h > 0.5) && rough.iter().any(|h| *h < 0.5), "Ebene hinauf und hinab");
         let notch = after(Tool::Pickaxe);
         assert!((notch[peak] - 0.58).abs() < 1e-5 && notch[peak + 3] == 0.5);
     }

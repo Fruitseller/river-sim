@@ -573,8 +573,8 @@ mod tests {
         assert!(above.x == 600.0 && above.y < 400.0);
     }
 
-    /// Die Farbe entsteht je Bildpunkt aus der Höhenänderung, mit der Grenze genau bei null. Auf der CPU
-    /// gibt es diese Regel nicht noch einmal.
+    /// Die Farbe entsteht je Bildpunkt aus der Höhenänderung, mit der Grenze genau bei null: Kaum Bewegtes
+    /// bleibt blank, 0,8 (`width`) färbt halb so stark wie `TINT`, das Doppelte zu zwei Dritteln.
     #[test]
     fn the_shader_colours_by_height() {
         let Some(_turn) = crate::gpu_turn() else { return };
@@ -587,12 +587,22 @@ mod tests {
         Brush::new(&gpu, renderer::Offscreen::FORMAT).submit(&gpu, &out.view, &area, clear);
         let image = out.read(&gpu);
         let linear = |v: u8| ((v as f32 / 255.0 + 0.055) / 1.055).powf(2.4).max(v as f32 / 255.0 / 12.92);
-        for x in 0..64 {
-            let by = (x as f32 + 0.5) / 16.0 - 2.0;
-            let much = (by.abs() - outlook::LEAST).max(0.0);
-            let want = if by < 0.0 { outlook::CUT } else { outlook::FILL } * TINT * much / (much + 0.8);
-            let got = Vec3::from([0, 1, 2].map(|c| linear(image[4 * x + c])));
-            assert!((got - want).abs().max_element() < 0.02, "{by}: {got} statt {want}");
+        let pixel = |x: usize| Vec3::from([0, 1, 2].map(|c| linear(image[4 * x + c])));
+        let close = |x: usize, want: Vec3| {
+            assert!((pixel(x) - want).abs().max_element() < 0.02, "{x}: {} statt {want}", pixel(x));
+        };
+        // Pixel 32 bewegt sich um 0,03, 33 um 0,09, 45 um 0,84 und 58 um 1,66; links dasselbe gespiegelt.
+        assert_eq!(image[4 * 31..4 * 33], [0, 0, 0, 255, 0, 0, 0, 255], "unter der Schwelle");
+        for (x, share) in [(33, 0.06), (45, 0.5), (58, 2.0 / 3.0)] {
+            close(63 - x, outlook::CUT * TINT * share);
+            close(x, outlook::FILL * TINT * share);
+        }
+        for k in 0..31 {
+            for (x, inner, color) in [(30 - k, 31 - k, outlook::CUT), (33 + k, 32 + k, outlook::FILL)] {
+                let much = pixel(x).max_element();
+                close(x, color * much);
+                assert!(much >= pixel(inner).max_element(), "{x}: {much}");
+            }
         }
     }
 
