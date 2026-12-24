@@ -76,10 +76,10 @@ fn settle_of(bed: vec2<f32>, drift: vec4<f32>, at: vec2<f32>) -> vec2<f32> {
 }
 
 // Wie weit ein altes Bett keinen Zufluss mehr hat, 0…1: Der neue Weg nimmt ihm das Wasser, ehe es verlandet. `bed`
-// und `clock` wie in `Glide`; ohne eigene Uhr geht beides zusammen.
+// und `clock` wie in `Glide`. Ohne eigene Uhr verlandet es von Anfang an: Bis sein Zufluss trockenfällt, strömt es aus.
 fn cut_from_flow(bed: f32, clock: f32) -> f32 {
     let t = smoothstep(OPENING_CLOSES - 0.15, OPENING_CLOSES + 0.10, frame.settle.x);
-    return max(smoothstep(0.0, 0.3, clock), select(0.0, t, bed > 0.0));
+    return max(smoothstep(0.15, 0.5, clock), select(0.0, t, bed > 0.0));
 }
 
 // Übergang vom vorigen in diesen Stand der Sim an einem Ort, für alles, was beide mischt. Wer mehr

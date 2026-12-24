@@ -940,6 +940,9 @@ fn fs_main(in: FullscreenOut) -> Out {
     var river = 0.0;
     // Altarm: Wasser ohne Strömung in einem Bett mit negativem Riffel.
     var still = 0.0;
+    // Ein verlassenes Bett strömt aus, bis sein Zufluss versiegt. Erst dann ist es Altarm.
+    let left = leaving_at(e.xz);
+    let cut = cut_from_flow(own_bed, settled);
     if (!open_sea) {
         coast = coast_at(e.xz, arrival.flood);
         fe = shown_flow(e.xz, 0.0);
@@ -950,7 +953,7 @@ fn fs_main(in: FullscreenOut) -> Out {
         bank = shown_channel(e.xz);
         river = select(0.0, 1.0 - smoothstep(-0.02, 0.3, bank.shore), fe.w > 1e-3) * inside
             * (1.0 - near_sea * smoothstep(-0.25, 0.12, coast.x));
-        still = select(0.0, smoothstep(0.0, -0.04, bank.riffle), fe.w > 1e-3) * (1.0 - near_sea);
+        still = select(0.0, smoothstep(0.0, -0.04, bank.riffle), fe.w > 1e-3) * (1.0 - near_sea) * (1.0 - left * (1.0 - cut));
         river *= 1.0 - still;
     }
     // Im neuen Bett weiß noch kein Feld von der Strömung, sie folgt der Front.
@@ -972,7 +975,7 @@ fn fs_main(in: FullscreenOut) -> Out {
     // Was im leerlaufenden Bett steht, hat keinen Zufluss mehr: es wird langsam und schäumt nicht.
     // Ein verlassener Arm steht erst still und dunkel da, dann sinkt er.
     // Im Meer nicht: Bis dorthin reicht das Feld eines Laufs über seine Mündung hinaus.
-    let quiet = leaving_at(e.xz) * cut_from_flow(own_bed, settled) * (1.0 - near_sea);
+    let quiet = left * cut * (1.0 - near_sea);
     let fed = mix(0.1, 1.0, arrival.fine) * (1.0 - quiet);
     se.v *= mix(0.3, 1.0, arrival.fine) * (1.0 - 0.95 * quiet);
     se.on *= 1.0 - quiet;
