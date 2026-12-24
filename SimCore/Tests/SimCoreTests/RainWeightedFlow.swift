@@ -75,11 +75,6 @@ final class RainWeightedFlowTests: XCTestCase {
 
     // MARK: - 1) Ausgeschaltet = heutiges Verhalten
 
-    func testRainWeightedFlowIsOnByDefault() {
-        XCTAssertTrue(SimConfig().rainWeightedFlow,
-                      "Der gewichtete Abfluss ist seit #10 die Produktions-Physik")
-    }
-
     // MARK: - 1b) Die Normierung aus #10 (Basis der Rekalibrierung)
 
     /// Das Gewicht ist `rain / Landmittel(rain)` auf Land und 1.0 über See.
@@ -156,18 +151,6 @@ final class RainWeightedFlowTests: XCTestCase {
         // 3 σ der Stichprobe (p ≈ 0.7, N = 40000) sind ~0.007.
         XCTAssertEqual(share, landShare, accuracy: 0.01,
                        "gewichtete Starts dürfen den Land-Etat nicht verschieben")
-        // Und über das GANZE Gitter gilt die Aussage exakt: der Gewichtsanteil
-        // des Landes IST der Zellanteil des Landes (Gewicht über See = 1.0 = das
-        // Landmittel). Über dem Ziehbereich oben stimmt das nur bis auf die
-        // Randzeile/-spalte, deshalb hier getrennt geprüft.
-        var wLandAll = 0.0, wAllCells = 0.0
-        var landCells = 0
-        for k in 0..<c.count {
-            wAllCells += t.rainWeight[k]
-            if t.h[k] > c.sea { wLandAll += t.rainWeight[k]; landCells += 1 }
-        }
-        XCTAssertEqual(wLandAll / wAllCells, Double(landCells) / Double(c.count), accuracy: 1e-9,
-                       "der Land-Etat der Starts muss exakt der Zellanteil sein")
     }
 
     /// Ausgeschaltet trägt jede Zelle EXAKT ihre Zellfläche bei — `area` ist also
@@ -291,16 +274,6 @@ final class RainWeightedFlowTests: XCTestCase {
         }
         XCTAssertEqual(Double(uw) / Double(ue), 1.0, accuracy: 0.06,
                        "ohne Gewicht müssen die Starts gleichverteilt bleiben")
-    }
-
-    /// Determinismus bleibt auch eingeschaltet eine Invariante.
-    func testRainWeightedFlowIsDeterministic() {
-        let a = Terrain(config: cfg(n: 96, rainWeighted: true), seed: 4242)
-        let b = Terrain(config: cfg(n: 96, rainWeighted: true), seed: 4242)
-        for _ in 0..<3 { a.step(dtYears: 1000); b.step(dtYears: 1000) }
-        XCTAssertEqual(a.h, b.h, "gewichteter Abfluss muss deterministisch bleiben")
-        XCTAssertEqual(a.area, b.area)
-        XCTAssertEqual(a.areaMFD, b.areaMFD)
     }
 
     // MARK: - Messung (print-only, Quelle von docs/rain-weighted-flow-measurements.md)

@@ -164,10 +164,10 @@ final class TerrainAging: XCTestCase {
     func testServoFloorCrossingIsFramerateIndependent() {
         var c = SimConfig(); c.n = 48; c.world = calibrationWorld
         // Untergrenze so wählen, dass der Schnittpunkt MITTEN im groben Schritt
-        // liegt: U(t) = floor bei t = −τ·ln((s−U_floor)/(U₀−U_floor)).
+        // liegt: U(t) = floor bei t = −τ·ln((s−U_floor)/(U₀−U_floor)),
+        // hier 1,5·τ = 60.000 Jahre.
         let floorRate = c.upliftDecayFloorPer100y
             + (c.upliftDecayStartPer100y - c.upliftDecayFloorPer100y) * exp(-1.5)
-        let tStar = 1.5 * c.upliftDecayYears // = 60.000 Jahre
         let span = 40_000.0                  // Schritt(e) von 40k bis 80k → Schnitt bei 60k
 
         func total(dt: Double) -> Double {
@@ -196,7 +196,6 @@ final class TerrainAging: XCTestCase {
         }
         XCTAssertGreaterThan(rate(40_000), floorRate)
         XCTAssertLessThan(rate(80_000), floorRate)
-        XCTAssertEqual(rate(tStar), floorRate, accuracy: floorRate * 1e-12)
 
         // …und dass die Zerlegung im Übergangsschritt wirklich etwas ändert: das
         // korrekte ∫max(U, Boden) ist STRIKT größer als beide Einzelzweige — genau

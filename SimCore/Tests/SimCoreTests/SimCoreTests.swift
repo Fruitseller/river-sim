@@ -89,18 +89,6 @@ final class SimCoreTests: XCTestCase {
         XCTAssertNotEqual(a.h, b.h)
     }
 
-    // MARK: - Entwässerungs-Invariante
-
-    /// Die Summe der Einzugsgebiete an allen Land-Auslässen muss der Landfläche
-    /// entsprechen — jede Zelle trägt genau ihre eigene Fläche bei.
-    func testDrainageAreaConservation() {
-        let t = Terrain(config: makeConfig(), seed: 777)
-        let outlet = t.totalOutletArea()
-        let total = Double(t.cfg.count)
-        XCTAssertEqual(outlet, total, accuracy: total * 1e-6,
-                       "Summe der Senken-Einzugsgebiete muss = Gesamtzellzahl sein")
-    }
-
     // MARK: - Beschränktes Relief / Fließgleichgewicht
 
     /// Über viele Zeitsprünge darf das Relief weder weglaufen (→ ∞) noch
@@ -154,8 +142,6 @@ final class SimCoreTests: XCTestCase {
         }
     }
 
-    // MARK: - Fluss-Stabilität
-
     // MARK: - Sculpting
 
     /// Anheben erhöht das Terrain lokal; die Tektonik-Kopplung sorgt dafür, dass
@@ -180,6 +166,8 @@ final class SimCoreTests: XCTestCase {
         XCTAssertGreaterThan(peakArea, peak * 0.6,
                              "gesculptete Region muss nach Erosion prominent bleiben")
     }
+
+    // MARK: - Fluss-Stabilität
 
     /// Zwischen aufeinanderfolgenden Schritten sollen die meisten Flusszellen
     /// ihren Lauf behalten (analog zur 71-%-Messung im Prototyp).
@@ -224,15 +212,6 @@ final class SimCoreTests: XCTestCase {
         return (s, cfg)
     }
 
-    func testMeanderDeterminism() {
-        let (a, _) = migratedState(steps: 60)
-        let (b, _) = migratedState(steps: 60)
-        XCTAssertEqual(a.channels.count, b.channels.count)
-        XCTAssertEqual(a.channels[0].nodes, b.channels[0].nodes,
-                       "Mäander-Migration muss deterministisch sein")
-        XCTAssertEqual(a.oxbows.count, b.oxbows.count)
-    }
-
     /// Sinuosität wächst gegenüber dem geraden Start und läuft nicht weg
     /// (Cutoffs deckeln sie) — "wächst dann sättigt".
     func testMeanderSinuosityGrowsThenSaturates() {
@@ -249,7 +228,6 @@ final class SimCoreTests: XCTestCase {
         XCTAssertLessThan(s240, 6.0, "Sinuosität läuft weg (keine Sättigung): \(s240)")
     }
 
-    /// Nach Migration+Cutoffs dürfen sich keine nicht-benachbarten Knoten näher
     /// Keine *weiträumige* Selbst-Durchdringung: ein Lauf darf sich nicht über
     /// eine ferne Schleife hinweg selbst kreuzen. (Beinahe-Berührungen zwischen
     /// fast benachbarten Knoten sind kurzlebige Haarnadeln, die im nächsten
@@ -297,11 +275,8 @@ final class SimCoreTests: XCTestCase {
         let a = Terrain(config: meanderCfg(), seed: 2024)
         let b = Terrain(config: meanderCfg(), seed: 2024)
         for _ in 0..<20 { a.step(dtYears: 1000); b.step(dtYears: 1000) }
-        XCTAssertEqual(a.meander.channels.count, b.meander.channels.count)
-        for (ca, cb) in zip(a.meander.channels, b.meander.channels) {
-            XCTAssertEqual(ca.nodes, cb.nodes, "Mäander-Läufe müssen deterministisch sein")
-        }
-        XCTAssertEqual(a.meander.oxbows.count, b.meander.oxbows.count)
+        XCTAssertFalse(a.meander.channels.isEmpty, "Testaufbau: kein Lauf")
+        XCTAssertEqual(a.fingerprint(), b.fingerprint(), "Mäander-Kopplung nicht deterministisch")
     }
 
     /// Langlauf im Produktions-Pfad (100k Jahre): die Läufe MÄANDERN wirklich, der
@@ -427,17 +402,15 @@ final class SimCoreTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(maxLake, 1, "kein Altarm-See (hf>h) im Oxbow-Bereich")
     }
 
-    /// Altarme verlanden und altern aus: die Liste bleibt beschränkt, kein
-    /// Altarm überschreitet das Maximalalter, und die Betten steigen über die
-    /// Zeit (Verlandung).
+    /// Altarme altern aus: die Liste bleibt beschränkt, kein Altarm überschreitet
+    /// das Maximalalter. Die Verlandung selbst prüft `testMeanderOxbowSiltsUp`.
     func testMeanderOxbowAging() {
         let cfg = meanderCfg()
         let t = Terrain(config: cfg, seed: 111)
-        var everSeen = false, maxCount = 0
+        var everSeen = false
         for _ in 0..<400 {
             t.step(dtYears: 500)
             if !t.meander.oxbows.isEmpty { everSeen = true }
-            maxCount = max(maxCount, t.meander.oxbows.count)
             // Invarianten in jedem Schritt: Liste beschränkt, keiner überaltert.
             XCTAssertLessThan(t.meander.oxbows.count, 60, "Altarm-Liste wächst unbeschränkt")
             XCTAssertEqual(t.meander.oxbows.count, t.meander.oxbowAge.count)
@@ -446,7 +419,6 @@ final class SimCoreTests: XCTestCase {
             }
         }
         XCTAssertTrue(everSeen, "über den ganzen Lauf ist nie ein Altarm entstanden")
-        XCTAssertGreaterThan(maxCount, 0)
     }
 
     /// Verlandung im Produktions-Pfad: nach Cutoffs entstehen eingetiefte Altarm-

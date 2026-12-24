@@ -13,7 +13,7 @@ import XCTest
 ///    Rate → `testWaveErosionIsFramerateIndependent`.
 /// 2. Lineare statt exponentieller Relaxation in `fillShallowPonds`,
 ///    `fillLakes`, `fillOxbows`, `updateVegetation` →
-///    `testRelaxationsTelescopeAcrossSubsteps`.
+///    `RelaxationTests.testFractionTelescopesAcrossSubsteps`.
 /// 3. Tropfenzahl `max(1, dt·Rate)` rundete jeden Frame-Schritt auf →
 ///    `testDropletCountIsARate`; und der Tropfen-STROM hing an einem
 ///    Schritt-Zähler statt an der Zahl emittierter Tropfen →
@@ -161,25 +161,6 @@ final class DtInvariance: XCTestCase {
         }
     }
 
-    /// **Ursache 2**: exponentielle Relaxation teleskopiert. `1 − e^(−dt/τ)`
-    /// über N Teilschritte ist exakt `1 − e^(−N·dt/τ)`; die alte lineare Form
-    /// `min(cap, dt/τ)` tut das nicht — sie sättigt am Deckel. Der Test rechnet
-    /// die Formen direkt gegeneinander, damit die Zusicherung nicht an einer
-    /// Terrain-Kalibrierung hängt.
-    func testRelaxationsTelescopeAcrossSubsteps() {
-        for tau in [250.0, 800.0, 3000.0, 5500.0] {          // veg / Pfützen / Seen / Altarme
-            for total in [240.0, 2000.0, 10_000.0] {
-                for parts in [1, 3, 24, 1000] {
-                    let dt = total / Double(parts)
-                    var rest = 1.0
-                    for _ in 0..<parts { rest *= 1 - (1 - exp(-dt / tau)) }
-                    XCTAssertEqual(1 - rest, 1 - exp(-total / tau), accuracy: 1e-9,
-                                   "τ=\(tau), \(total) J. in \(parts) Teilschritten")
-                }
-            }
-        }
-    }
-
     /// **Ursache 3**: die Tropfenzahl ist eine RATE — über dieselbe Zeit fällt
     /// dieselbe Zahl Tropfen, egal wie fein getaktet wird. Kleine Schritte
     /// (dt < 1/Rate) sind der Fall, den `max(1, …)` aufrundete: bei dt = 0.2 J.
@@ -281,7 +262,6 @@ final class DtInvariance: XCTestCase {
         }
         // Der Deckel bleibt ein Deckel: nie mehr als die volle Differenz.
         XCTAssertLessThanOrEqual(t.stepCapFractionForTests(1e6), 1.0)
-        XCTAssertLessThan(t.stepCapFractionForTests(1000), 1.0)
     }
 
     // MARK: - Wächter auf dem Gesamtpfad

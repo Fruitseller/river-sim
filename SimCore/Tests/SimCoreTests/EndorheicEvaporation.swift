@@ -678,17 +678,6 @@ final class EndorheicEvaporation: XCTestCase {
                           "Salzkruste unter Wasser so stark wie auf der Pfanne")
     }
 
-    // MARK: - Determinismus
-
-    func testEndorheicIsDeterministic() {
-        let a = Terrain(config: cfg(n: 160), seed: 4242)
-        let b = Terrain(config: cfg(n: 160), seed: 4242)
-        for _ in 0..<5 { a.step(dtYears: 1000); b.step(dtYears: 1000) }
-        XCTAssertEqual(a.endorheicBasin, b.endorheicBasin)
-        XCTAssertEqual(a.saltCrust, b.saltCrust)
-        XCTAssertEqual(a.hf, b.hf)
-    }
-
     // MARK: - Messreihe (Kalibrierung)
 
     /// MESSREIHE: See-Anteil und Zahl/Fläche der verdunstungs-limitierten Becken

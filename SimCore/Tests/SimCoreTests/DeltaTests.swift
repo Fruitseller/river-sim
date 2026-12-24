@@ -75,8 +75,6 @@ final class DeltaTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(s.islandCells, 20, "Inseln zu klein")
         // Inseln knapp über dem Meer: nie höher als der Barrenscheitel.
         let sea = t.cfg.sea
-        let top = t.h.filter { $0 > sea }.count
-        XCTAssertGreaterThan(top, 0)
         let n = Self.n
         var maxIsland = 0.0
         for j in 0..<n { for i in 0..<Self.coast where t.h[j * n + i] > sea {

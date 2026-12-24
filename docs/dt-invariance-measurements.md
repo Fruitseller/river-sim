@@ -476,7 +476,7 @@ wäre für ein Mess-Artefakt der Schrittweite die falsche Antwort.
 | Test | prüft |
 |---|---|
 | `testWaveErosionIsFramerateIndependent` | Ursache 1, isoliert (Küstenzone ≤ 5 %, Masse ≤ 2 %) |
-| `testRelaxationsTelescopeAcrossSubsteps` | Ursache 2, die Form selbst (exakt) |
+| `RelaxationTests.testFractionTelescopesAcrossSubsteps` | Ursache 2, die Form selbst (exakt) |
 | `testDropletCountIsARate` | Ursache 3 (±1 Tropfen über 1000 Jahre) |
 | `testStepCapsAreRates` | Ursache 4 (teleskopiert, dt=100 → exakt 0.5) |
 | `testDrainageIsFramerateIndependentWithoutDroplets` | Wasserhaushalt ohne Splitting (Seeanteil ≤ 10 %) |

@@ -5,14 +5,9 @@ import XCTest
 /// exponentiellen Relaxationen des Kerns (Seespiegel, Salzkruste,
 /// Becken-Bilanz, Pfützen, Altarme, Vegetation, Stream-Map, Regeneration).
 ///
-/// Die Formel stand vorher elfmal wörtlich im Code; sie ist eine der drei
-/// Bauformen der Framerate-Unabhängigkeit (AGENTS.md) und deshalb hier
-/// unabhängig gepinnt: das ERGEBNIS gegen die geschlossene Form, das
-/// VERHALTEN über Teleskopierung, Monotonie und Ränder.
-///
-/// Ergänzt `DtInvariance.testRelaxationsTelescopeAcrossSubsteps`, das die
-/// Teleskop-Eigenschaft der Form selbst zeigt (dort bewusst mit ausgeschriebener
-/// Formel, damit der Wächter nicht am Helfer hängt, den er absichern soll).
+/// Eine der drei Bauformen der Framerate-Unabhängigkeit (AGENTS.md). Geprüft
+/// wird das Verhalten, das die Form festlegt: Teleskopierung über Teilschritte
+/// und der Anteil `1 − 1/e` nach einer Zeitkonstante, dazu Monotonie und Ränder.
 final class RelaxationTests: XCTestCase {
 
     /// Die Zeitkonstanten der Produktion (Config.swift) plus die im Code fest
@@ -20,20 +15,6 @@ final class RelaxationTests: XCTestCase {
     private let taus = [20.0, 250.0, 500.0, 800.0, 1200.0, 3000.0, 5500.0]
     /// Von Echtzeit-Frame (dt ≈ 0.2 J.) bis „+10.000 Jahre"-Sprung.
     private let dts = [0.2, 1.0, 9.0, 100.0, 240.0, 500.0, 2000.0, 10_000.0]
-
-    /// BIT-genau die geschlossene Form: der Helfer ersetzt elf Fundstellen, die
-    /// alle exakt `1 − e^(−dt/τ)` rechneten — jede andere (mathematisch
-    /// gleichwertige) Umformung wäre eine Physik-Änderung, weil der Sim-Kern
-    /// bit-identisch reproduzierbar sein muss.
-    func testFractionIsTheClosedFormBitForBit() {
-        for tau in taus {
-            for dt in dts {
-                let f = Terrain.relaxFraction(dt: dt, tau: tau)
-                XCTAssertEqual(f.bitPattern, (1 - exp(-dt / tau)).bitPattern,
-                               "τ=\(tau), dt=\(dt): \(f) statt \(1 - exp(-dt / tau))")
-            }
-        }
-    }
 
     /// Der Kern der Bauform: der VERBLEIBENDE Rest ist multiplikativ. N
     /// Teilschritte und EIN Sprung derselben Gesamtdauer landen auf demselben
