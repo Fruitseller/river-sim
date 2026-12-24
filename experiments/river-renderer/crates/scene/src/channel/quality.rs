@@ -13,6 +13,12 @@ pub type Tint = [f32; 3];
 pub struct Quality(Vec<Tint>);
 
 impl Quality {
+    /// Klares Wasser überall, für Tests an Läufen.
+    #[cfg(test)]
+    pub fn clear(n: usize) -> Quality {
+        Quality(vec![[0.0; 3]; n * n])
+    }
+
     pub fn new(scene: &Scene, input: &Input) -> Quality {
         let n = input.n;
         let field = |name: &str, default: f32| -> Vec<f32> {

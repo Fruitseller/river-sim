@@ -282,6 +282,9 @@ fn only_open_arms_hold_water() {
     }
 }
 
+/// Zellgröße der Ebene.
+const CELL: f32 = 0.16;
+
 /// Ebene, die nach rechts ins Meer fällt. Entlang `way` (Zellen) entwässert die Sim, wenn es einen gibt.
 fn slope(way: &[[usize; 2]]) -> Input {
     let n = 128;
@@ -293,7 +296,7 @@ fn slope(way: &[[usize; 2]]) -> Input {
     }
     Input {
         n,
-        cell: 0.16,
+        cell: CELL,
         origin: [0.0; 2],
         sea: 0.0,
         filled: h.clone(),
@@ -310,14 +313,13 @@ fn line(from: [f32; 2], to: [f32; 2], q: f32) -> network::Line {
     network::resample(&[from, to], &[q; 2], 0)
 }
 
-/// Läufe aus `lines`, dazu je Lauf: Fließt er bei (x, z) mit mindestens diesem Abfluss vorbei?
 fn built(input: &Input, lines: &[network::Line]) -> Vec<Vec<Station>> {
-    let dry = Input { area: Vec::new(), ..input.clone() };
-    station::build(input, &quality::Quality::new(&scenes().remove(0).1, &dry), lines)
+    station::build(input, &quality::Quality::clear(input.n), lines)
 }
 
+/// Größter Abfluss, der an (x, z) (Zellen) vorbeikommt, 0 ohne Fluss.
 fn flows(rivers: &[Vec<Station>], [x, z]: [f32; 2]) -> f32 {
-    let near = |s: &&Station| (s.pos[0] - x * 0.16).hypot(s.pos[1] - z * 0.16) < 0.3;
+    let near = |s: &&Station| (s.pos[0] - x * CELL).hypot(s.pos[1] - z * CELL) < 0.3;
     rivers.iter().flatten().filter(near).map(|s| s.discharge).fold(0.0, f32::max)
 }
 
@@ -384,8 +386,24 @@ fn a_river_joins_the_next_one_beside_its_centre_line() {
     let mut way: Vec<[usize; 2]> = (10..=60).map(|i| [i, 30]).collect();
     way.extend((31..=62).map(|j| [60, j]));
     way.extend((61..127).map(|i| [i, 62]));
-    let lines = [line([5.0, 63.4], [124.0, 63.4], 1000.0), line([10.0, 30.0], [40.0, 30.0], 3000.0)];
-    let rivers = built(&slope(&way), &lines);
-    assert_eq!(flows(&rivers, [60.0, 45.0]), 3000.0);
-    assert!(flows(&rivers, [90.0, 62.0]) < 1500.0, "Doppelgerinne: {}", flows(&rivers, [90.0, 62.0]));
+    for z in [63.4, 65.0] {
+        let lines = [line([5.0, z], [124.0, z], 1000.0), line([10.0, 30.0], [40.0, 30.0], 3000.0)];
+        let rivers = built(&slope(&way), &lines);
+        assert_eq!(flows(&rivers, [60.0, 45.0]), 3000.0);
+        assert!(flows(&rivers, [90.0, 62.0]) < 1500.0, "Doppelgerinne, z = {z}: {}", flows(&rivers, [90.0, 62.0]));
+    }
+}
+
+/// Enden mehrere Flüsse in demselben Lauf, trägt er sie alle weiter, ob sie sich dort treffen oder kurz hintereinander
+/// ankommen.
+#[test]
+fn a_river_that_takes_in_two_larger_ones_carries_both() {
+    for (x, between) in [(60.0, 22_000.0), (66.0, 13_000.0)] {
+        let larger = [line([60.0, 10.0], [60.0, 64.0], 9000.0), line([x, 118.0], [x, 64.0], 9000.0)];
+        let [a, b] = larger;
+        let rivers = built(&slope(&[]), &[a, b, line([5.0, 64.0], [124.0, 64.0], 4000.0)]);
+        assert_eq!([flows(&rivers, [40.0, 64.0]), flows(&rivers, [85.0, 64.0])], [4000.0, 22_000.0], "zweiter bei {x}");
+        let mut after = rivers.iter().filter(|r| r[0].discharge > 9000.0).map(|r| (r[0].pos[0] / CELL, r[0].discharge));
+        assert!(after.any(|(at, q)| (at - 60.0).abs() < 3.0 && (q - between).abs() < 1.0), "zweiter bei {x}");
+    }
 }
