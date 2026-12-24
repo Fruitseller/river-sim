@@ -20,12 +20,14 @@ on:
       - "experiments/river-renderer/**"
       - ".github/workflows/rust-sim.yml"
       - ".github/actions/swift-toolchain/**"
+      - "scripts/ci-apt.sh"
   pull_request:
     paths:
       - "SimCore/**"
       - "experiments/river-renderer/**"
       - ".github/workflows/rust-sim.yml"
       - ".github/actions/swift-toolchain/**"
+      - "scripts/ci-apt.sh"
 
 concurrency:
   group: rust-sim-${{ github.event.pull_request.number || github.ref }}
