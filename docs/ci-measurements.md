@@ -212,7 +212,7 @@ solange `godot-contract` rot ist, kostet jede Runde den vollen Kaltbau.
 
 #### Fertige Extension aus dem Cache (2026-12-24)
 
-Der Eintrag auf `Extension/.build` spart keinen Bau. SwiftPM übersetzt nach dem
+Der Eintrag auf `Extension/.build` spart nur einen Teil des Baus. SwiftPM übersetzt nach dem
 Restore auch bei exaktem Treffer das meiste neu. Gemessen an Läufen ohne geänderte
 Swift-Quelle: 345 bis 612 s am 23.12. (31 Läufe), seit dem 24.12. 625 bis 1128 s
 (Ursache des Sprungs: § apt-Hänger).

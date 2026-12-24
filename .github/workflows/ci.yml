@@ -103,7 +103,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       # Die FERTIGE Extension. SwiftPM übersetzt nach einem Cache-Restore auch bei
-      # exaktem Treffer auf Extension/.build alles neu (12 bis 18 min je Lauf,
+      # exaktem Treffer auf Extension/.build das meiste neu (Messwerte:
       # docs/ci-measurements.md § Fertige Extension aus dem Cache). Ein PR, der
       # keinen Bau-Eingang ändert, nimmt deshalb das Ergebnis eines früheren
       # Laufs; alle Vertragstests laufen trotzdem.
