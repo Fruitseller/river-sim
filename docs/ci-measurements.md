@@ -248,8 +248,9 @@ kostete auf zwei Wegen:
   7 ohne Anhebung 345 bis 493 s, die 8 mit Anhebung 700 bis 1117 s.
 
 Neu installiert wurden nur `pkg-config`, `libcurl4-openssl-dev` und `libstdc++-9-dev`,
-die hier niemand braucht. Die Action prüft jetzt, ob die nötigen Pakete im Image
-liegen, und ruft apt nur für fehlende auf, mit Zeitdeckel und drei Versuchen.
+die hier niemand braucht. Seitdem geht jeder apt-Aufruf der CI über
+`scripts/ci-apt.sh`: Es installiert nur, was im Image fehlt, mit Zeitdeckel auf dem
+Herunterladen und drei Versuchen.
 
 #### Erst-Import stürzt auf dem Runner ab (Issue #61)
 

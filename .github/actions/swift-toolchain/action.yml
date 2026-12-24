@@ -24,12 +24,8 @@ runs:
   using: composite
   steps:
     # System-Abhängigkeiten nach der Swift.org-Anleitung für Ubuntu 22.04
-    # (https://www.swift.org/install/linux/), geprüft statt blind installiert: Das
-    # Runner-Image bringt sie mit. Ein blindes `apt-get install` hing in 8 von 54
-    # Jobs 2,5 bis 11 min am Spiegel und hob nebenbei libc6-dev an, dessen neue
-    # Header SwiftGodot komplett neu übersetzen ließen (docs/ci-measurements.md
-    # § apt-Hänger). Fehlt nach einem Image-Wechsel etwas, wird genau das
-    # nachinstalliert, mit Zeitdeckel je Versuch.
+    # (https://www.swift.org/install/linux/). Das Runner-Image bringt sie mit;
+    # scripts/ci-apt.sh installiert nur, was nach einem Image-Wechsel fehlt.
     #
     # Gegenüber der Anleitung: `g++` statt libgcc-9-dev/libstdc++-9-dev (Swift nimmt
     # das neueste GCC des Images), `libcurl4` statt der -dev-Fassung, kein
@@ -38,25 +34,8 @@ runs:
     - name: System-Abhängigkeiten (swift.org-Doku)
       shell: bash
       run: |
-        fehlend=()
-        for paket in binutils git gnupg2 g++ libc6-dev libcurl4 libedit2 \
-          libsqlite3-0 libxml2-dev libz3-dev tzdata unzip zlib1g-dev; do
-          dpkg-query -W -f='${Status}' "$paket" 2>/dev/null | grep -q 'ok installed' || fehlend+=("$paket")
-        done
-        if [[ ${#fehlend[@]} -eq 0 ]]; then
-          echo "Alle System-Abhängigkeiten sind im Runner-Image."
-          exit 0
-        fi
-        echo "Fehlt im Runner-Image: ${fehlend[*]}"
-        for versuch in 1 2 3; do
-          if sudo timeout 180 apt-get update -qq &&
-            sudo timeout 180 apt-get install -y -qq "${fehlend[@]}"; then
-            exit 0
-          fi
-          echo "::warning::apt-Versuch $versuch gescheitert."
-        done
-        echo "::error::System-Abhängigkeiten nicht installierbar: ${fehlend[*]}"
-        exit 1
+        scripts/ci-apt.sh binutils git gnupg2 g++ libc6-dev libcurl4 libedit2 \
+          libsqlite3-0 libxml2-dev libz3-dev tzdata unzip zlib1g-dev
 
     # Toolchain-Cache: die heruntergeladene Swift-Toolchain ist mehrere GB groß;
     # ohne Cache würde jeder Lauf am Download hängen (Abnahmekriterium

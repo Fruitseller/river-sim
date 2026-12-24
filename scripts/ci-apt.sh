@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+# Installiert auf dem CI-Runner NUR die Pakete, die im Image fehlen:
+#
+#   scripts/ci-apt.sh xvfb libgl1-mesa-dri
+#
+# Warum nicht direkt `apt-get install`: Der Aufruf hing in 8 von 54 Jobs 2,5 bis 11 min
+# am Spiegel und hob nebenbei vorhandene Pakete an. Neue libc6-dev-Header ließen
+# SwiftPM ganz SwiftGodot neu übersetzen (docs/ci-measurements.md § apt-Hänger). Im
+# Normalfall fasst dieses Skript apt gar nicht an.
+#
+# Der Zeitdeckel liegt nur auf `update` und dem Herunterladen. Ein mitten im Entpacken
+# beendetes dpkg ließe jeden weiteren Versuch scheitern.
+set -euo pipefail
+
+fehlend=()
+for paket in "$@"; do
+	status="$(dpkg-query -W -f='${Status}' "$paket" 2>/dev/null || true)"
+	[[ "$status" == "install ok installed" ]] || fehlend+=("$paket")
+done
+if [[ ${#fehlend[@]} -eq 0 ]]; then
+	echo "Alle Pakete sind im Runner-Image."
+	exit 0
+fi
+
+echo "Fehlt im Runner-Image: ${fehlend[*]}"
+for versuch in 1 2 3; do
+	if sudo timeout 180 apt-get update -qq &&
+		sudo timeout 180 apt-get install -y -qq --download-only "${fehlend[@]}"; then
+		sudo apt-get install -y -qq --no-download "${fehlend[@]}"
+		exit 0
+	fi
+	echo "::warning::apt-Versuch $versuch gescheitert."
+done
+echo "::error::Pakete nicht installierbar: ${fehlend[*]}"
+exit 1

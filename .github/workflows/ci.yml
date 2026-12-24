@@ -311,7 +311,7 @@ jobs:
         env:
           GODOT_TEST_RENDER: 1
         run: |
-          sudo apt-get install -y xvfb libgl1-mesa-dri
+          scripts/ci-apt.sh xvfb libgl1-mesa-dri
           scripts/godot-test.sh res://tests/water_gpu_tail.gd WATER_GPU_TAIL_OK
 
       # Zuletzt und nur bei Erfolg: Was hier liegt, hat den ganzen Vertrag bestanden.
