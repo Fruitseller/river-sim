@@ -25,7 +25,7 @@ pub struct Station {
     pub half: [f32; 2],
     /// Bogen −1…1, positiv = Prallhang rechts.
     pub bend: f32,
-    /// 0 Kolk … 1 Riffel; negativ = Altarm (−0,05 offen … −1 verlandet).
+    /// 0 Kolk … 1 Riffel; negativ = stehendes Wasser (−0,05 offen … −1 verlandet).
     pub riffle: f32,
     /// Wassertiefe im Stromstrich.
     pub depth: f32,
@@ -43,8 +43,8 @@ pub struct Station {
     pub tint: Tint,
     /// Dieselben Stoffe des letzten Zuflusses, solange er am Ufer entlang zieht.
     pub trib: Tint,
-    /// Dessen Seite (−1 links, +1 rechts), Anteil am Querschnitt, Durchmischung 0…1. Im
-    /// Altarm ist das erste die Lage im Wind: −1 Luv-Ende … +1 Lee-Ende.
+    /// Dessen Seite (−1 links, +1 rechts), Anteil am Querschnitt, Durchmischung 0…1. Im Altarm
+    /// und im verlassenen Bett ist das erste die Lage im Wind: −1 Luv-Ende … +1 Lee-Ende.
     pub veil: [f32; 3],
     /// Wie fest die Strömungssimulation hier dem analytischen Feld folgt (0…1).
     pub hold: f32,

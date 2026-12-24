@@ -8,7 +8,7 @@
 //! Arme sind gewöhnliche Läufe, Bett, Kies und Bewuchs folgen also von selbst.
 
 use super::network::dist;
-use super::station::Station;
+use super::station::{Station, WIDTH_CAP_CELLS};
 use super::{Input, lerp, smoothstep};
 
 /// Zeitkonstanten (Sim-Jahre): nach dem Viereinhalbfachen, also 180 und 150 Jahren, sind es
@@ -179,6 +179,11 @@ fn large(s: &Station) -> f32 {
     if s.speed > 0.0 { smoothstep(POOLS[0], POOLS[1], wide(s)) * s.open } else { 0.0 }
 }
 
+/// Wie sehr Wasser vom Tempo `speed` ruht, 0…1.
+fn rests(speed: f32) -> f32 {
+    smoothstep(0.08, 0.01, speed)
+}
+
 /// Lässt `v` von beiden Enden und von jeder Senke her nur allmählich ansteigen.
 fn tapered(mut v: Vec<f32>) -> Vec<f32> {
     for _ in 0..2 {
@@ -346,8 +351,9 @@ fn grow(
     for ((s, l), was) in river.iter_mut().zip(&lag).zip(&was) {
         let full = size(s);
         let mut shown: Size = std::array::from_fn(|k| full[k] + l.off[k]);
-        // Unter 0 heißt stehend: das ist nur ein Altarm oder was gerade noch einer war.
+        // Unter 0 heißt stehend: Das ist nur ein Altarm, oder was gerade noch einer war und noch kaum strömt.
         let least = s.riffle.min(was.map_or(0.0, |(o, _)| o.riffle)).min(0.0);
+        let least = if s.speed > 0.0 { least * rests(shown[7]) } else { least };
         shown[RIFFLE] = (pattern(s, shown[0] + shown[1]) + l.off[RIFFLE]).max(least);
         // Auch ein Faden fließt schon; als stehendes Wasser bekäme er das Ufer eines Tümpels.
         if s.speed > 0.0 {
@@ -528,7 +534,7 @@ fn dried(shown: &[Run], input: &Input, now: &Near, goal: &Near, passed: f32) -> 
                 s.level += lean;
                 // Es kommt zur Ruhe, und je weiter es verlandet, desto mehr Schilf. Längs des Laufs stetig, sonst
                 // stieße fließendes Wasser an einer Kante an stehendes.
-                let rests = smoothstep(0.08, 0.01, s.speed) * smoothstep(0.0, 0.6, calm);
+                let rests = rests(s.speed) * smoothstep(0.0, 0.6, calm);
                 let open = (s.half[0] + s.half[1]) / (arm.full[i][0] + arm.full[i][1]).max(1e-4);
                 let silted = smoothstep(0.45, 0.1, open) * smoothstep(0.7, 1.0, rests);
                 s.riffle = s.riffle.min((1.0 - 4.0 * rests).max(0.0) - 0.05 * rests - 0.75 * silted);
@@ -609,7 +615,7 @@ struct Near<'a> {
 }
 
 impl<'a> Near<'a> {
-    /// Kantenlänge eines Fachs (Zellen), weiter reicht `find` nie.
+    /// Kantenlänge eines Fachs (Zellen).
     const BIN: f32 = 8.0;
 
     fn new(input: &Input, runs: impl Iterator<Item = (&'a [Station], &'a [Lag])>) -> Near<'a> {
@@ -628,47 +634,45 @@ impl<'a> Near<'a> {
         [0, 1].map(|c| (((p[c] - self.origin[c]) / self.cell / Self::BIN) as i32).clamp(0, self.n - 1))
     }
 
+    /// Alle Läufe, die höchstens `reach` (Welt) von `p` liegen, und weitere in denselben Fächern.
+    fn around(&self, p: [f32; 2], reach: f32) -> impl Iterator<Item = &(&'a Station, Option<&'a Lag>)> {
+        let [x, z] = self.bin(p);
+        let far = (reach / self.cell / Self::BIN).ceil() as i32;
+        let within = move |v: i32| (v - far).max(0)..=(v + far).min(self.n - 1);
+        within(z).flat_map(move |j| within(x).flat_map(move |i| &self.bins[(j * self.n + i) as usize]))
+    }
+
     /// Wie frei das Bett von `s` von fließendem Wasser ist: 0, wo es berührt wird, 1 doppelt so weit weg. Rückt ein
     /// Fluss nur zur Seite, schüttet er sein altes Bett mit der Bank zu; bleibt ein schmalerer darin, fließt es dort.
     /// Ein Bach (`BROOK`), der es nur streift, zählt nicht.
     fn free(&self, s: &Station) -> f32 {
-        let [x, z] = self.bin(s.pos);
-        let mut free = 1.0f32;
-        for j in (z - 1).max(0)..=(z + 1).min(self.n - 1) {
-            for i in (x - 1).max(0)..=(x + 1).min(self.n - 1) {
-                for (o, _) in self.bins[(j * self.n + i) as usize].iter().filter(|(o, _)| o.speed > 0.0) {
-                    let near = 1.0 - smoothstep(1.0, 2.0, dist(o.pos, s.pos) / (0.5 * (wide(o) + wide(s))));
-                    free = free.min(1.0 - near * smoothstep(BROOK[0], BROOK[1], wide(o) / wide(s)));
-                }
-            }
-        }
-        free
+        let reach = wide(s) + WIDTH_CAP_CELLS * self.cell;
+        let near = |(o, _): &(&Station, _)| {
+            let near = 1.0 - smoothstep(1.0, 2.0, dist(o.pos, s.pos) / (0.5 * (wide(o) + wide(s))));
+            1.0 - near * smoothstep(BROOK[0], BROOK[1], wide(o) / wide(s))
+        };
+        self.around(s.pos, reach).filter(|(o, _)| o.speed > 0.0).map(near).fold(1.0, f32::min)
     }
 
     /// Der Lauf, der hier schon lag: neben `s`, nicht davor zu Ende, längs statt quer und
     /// möglichst gleich breit, sonst hielte sich ein Bach an der Mündung für den Fluss. `least`: seine Breite mindestens, in
     /// Breiten von `s`.
     fn find(&self, s: &Station, least: f32) -> Option<(&'a Station, Option<&'a Lag>)> {
-        let [x, z] = self.bin(s.pos);
         let mut best: Option<(f32, (&'a Station, Option<&'a Lag>))> = None;
-        for j in (z - 1).max(0)..=(z + 1).min(self.n - 1) {
-            for i in (x - 1).max(0)..=(x + 1).min(self.n - 1) {
-                for &(o, lag) in &self.bins[(j * self.n + i) as usize] {
-                    let d = dist(o.pos, s.pos);
-                    let turned = 1.0 - along(o, s).abs();
-                    let ahead = (o.pos[0] - s.pos[0]) * s.tan[0] + (o.pos[1] - s.pos[1]) * s.tan[1];
-                    if ahead.abs() > self.cell
-                        || d > 0.25 * (wide(o) + wide(s)) + self.cell
-                        || turned > 0.5
-                        || wide(o) < least * wide(s)
-                    {
-                        continue;
-                    }
-                    let cost = d / self.cell + 2.0 * turned + 0.5 * (wide(o) / wide(s)).ln().abs();
-                    if best.is_none_or(|b| cost < b.0) {
-                        best = Some((cost, (o, lag)));
-                    }
-                }
+        for &(o, lag) in self.around(s.pos, Self::BIN * self.cell) {
+            let d = dist(o.pos, s.pos);
+            let turned = 1.0 - along(o, s).abs();
+            let ahead = (o.pos[0] - s.pos[0]) * s.tan[0] + (o.pos[1] - s.pos[1]) * s.tan[1];
+            if ahead.abs() > self.cell
+                || d > 0.25 * (wide(o) + wide(s)) + self.cell
+                || turned > 0.5
+                || wide(o) < least * wide(s)
+            {
+                continue;
+            }
+            let cost = d / self.cell + 2.0 * turned + 0.5 * (wide(o) / wide(s)).ln().abs();
+            if best.is_none_or(|b| cost < b.0) {
+                best = Some((cost, (o, lag)));
             }
         }
         best.map(|b| b.1)
@@ -923,6 +927,43 @@ mod tests {
         let mut shown = vec![run(60.0, 0.05)];
         memory.step(&input(), 210.0, &[], &mut shown);
         assert!(shown[0][60].half[0] < 0.12, "nach hundert Jahren noch {}", shown[0][60].half[0]);
+    }
+
+    /// Aus dem verlandeten Bett spült er das Ruhende fort, sobald er strömt: Er hat dann Ufer wie ein Fluss, kein
+    /// flaches wie ein Tümpel.
+    #[test]
+    fn a_river_back_in_a_silted_bed_soon_flows() {
+        let mut memory = Memory::default();
+        memory.step(&input(), 0.0, &[], &mut vec![run(60.0, 0.3)]);
+        memory.step(&input(), 100.0, &[], &mut vec![run(100.0, 0.3)]);
+        let mut silted = vec![run(100.0, 0.3)];
+        memory.step(&input(), 700.0, &[], &mut silted);
+        assert!(silted[1][60].riffle < -0.3, "verlandet: {}", silted[1][60].riffle);
+        let back = |years: f64| {
+            let mut shown = vec![run(60.0, 0.3)];
+            memory.clone().step(&input(), 700.0 + years, &[], &mut shown);
+            shown[0][60]
+        };
+        let (first, soon) = (back(1.0), back(40.0));
+        assert!(first.speed < 0.02 && first.still() > 0.9, "gleich danach {first:?}");
+        assert!(soon.speed > 0.08 && soon.still() == 0.0, "nach vierzig Jahren {soon:?}");
+    }
+
+    /// Wie frei ein Bett ist, hängt nur am Abstand, auch neben den breitesten Flüssen und wo immer es im Raster liegt.
+    #[test]
+    fn a_wide_neighbour_counts_from_everywhere() {
+        let half = 0.5 * WIDTH_CAP_CELLS * input().cell;
+        for z in 0..8 {
+            let river = run(60.0 + z as f32, half);
+            let near = Near::new(&input(), [(&river[..], &[][..])].into_iter());
+            let free = |cells: f32| near.free(&run(60.0 + z as f32 + cells, half)[60]);
+            let (close, far, clear) = (free(9.0), free(11.5), free(13.0));
+            assert!(
+                (close - free(-9.0)).abs() < 1e-3 && close < 0.5 && (0.5..0.95).contains(&far),
+                "{z}: {close} {far}"
+            );
+            assert!(clear == 1.0, "{z}: {clear}");
+        }
     }
 
     /// Mit dem Zufluss geht auch die Fahne eines Nebenflusses; im stehenden Wasser zählt die Lage im Wind.
