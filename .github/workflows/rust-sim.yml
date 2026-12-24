@@ -45,7 +45,22 @@ env:
   RUST_VERSION: "1.100.1"
 
 jobs:
-  rust-sim:
+  # Zwei Runner: Die Tests von `sim` laufen länger als alle anderen zusammen.
+  rust-teil:
+    name: rust-teil (${{ matrix.teil }})
+    strategy:
+      # Ein roter Teil bricht den anderen nicht ab: Ein Lauf zeigt alle Fehler.
+      fail-fast: false
+      matrix:
+        include:
+          # `game` steht in beiden Teilen, obwohl seine Tests (1 s) damit doppelt laufen: cargo
+          # vereinigt die Features über die gewählten Crates. Ohne `game` entstünden `syn` und
+          # alles, was davon abhängt (`serde`, `bytemuck`, ganz wgpu), jedes Mal neu statt aus
+          # dem gemeinsamen Cache (docs/ci-measurements.md).
+          - teil: sim
+            crates: -p sim -p game
+          - teil: rest
+            crates: -p simbridge -p scene -p game
     runs-on: ubuntu-22.04
     # Fängt den Hänger ab, nicht das langsame Wachstum (docs/ci-measurements.md).
     timeout-minutes: 45
@@ -65,24 +80,57 @@ jobs:
           rustup default "$RUST_VERSION"
           cargo --version
 
-      # Teuer sind die Abhängigkeiten und SimCore. Die eigenen Crates baut cargo nach
-      # jedem Checkout neu (neue Zeitstempel), sie stehen deshalb nicht im Key. Der Workflow
-      # steht drin, weil eine weitere Crate im Aufruf unten weitere Abhängigkeiten bringt.
-      - name: Build-Cache (cargo und SwiftPM)
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      # Teuer sind die Abhängigkeiten. Eigene Crates und Swift-Pakete übersetzt jeder Lauf neu,
+      # ihre Quellen stehen deshalb nicht im Key: Eine Änderung an SimCore legte sonst jedes
+      # Mal 650 MB ab. Die Swift-Pakete fehlen auch im Eintrag. Die Crates liegen mit in
+      # `target`, dass sie trotzdem neu entstehen, sichert der nächste Schritt. Der Workflow
+      # steht im Key, weil eine weitere Crate im Aufruf oben weitere Abhängigkeiten bringt, die
+      # `Cargo.toml` wegen Features und Profil.
+      - name: Build-Cache (Abhängigkeiten)
+        id: cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: |
+          path: &bau-cache |
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
             experiments/river-renderer/target
-            experiments/river-renderer/simbridge/.build
-            experiments/river-renderer/simexport/.build
-          key: rust-sim-${{ runner.os }}-${{ env.SWIFT_VERSION }}-${{ env.RUST_VERSION }}-${{ hashFiles('.github/workflows/rust-sim.yml', 'experiments/river-renderer/Cargo.lock', 'SimCore/Package.swift', 'SimCore/Sources/**', 'experiments/river-renderer/simbridge/**', 'experiments/river-renderer/simexport/**') }}
+          key: rust-sim-${{ runner.os }}-${{ env.SWIFT_VERSION }}-${{ env.RUST_VERSION }}-${{ hashFiles('.github/workflows/rust-sim.yml', 'experiments/river-renderer/Cargo.lock', 'experiments/river-renderer/Cargo.toml', 'experiments/river-renderer/crates/*/Cargo.toml') }}
           restore-keys: |
             rust-sim-${{ runner.os }}-${{ env.SWIFT_VERSION }}-${{ env.RUST_VERSION }}-
 
+      # cargo hält eine Quelle für unverändert, wenn sie älter ist als der Beginn ihres letzten
+      # Baus. Baut und speichert `main` ganz zwischen dem Checkout und dem Laden dieses Laufs
+      # (nur wenn er dazwischen minutenlang hängt), gälten die eigenen Crates als gebaut, und es
+      # liefen die Tests des fremden Stands.
+      - name: Quellen jünger machen als den Cache
+        run: git ls-files -z SimCore experiments/river-renderer | xargs -0 touch
+
       # build.rs von `simbridge` baut die Swift-Bibliothek mit (RS_SWIFT_BIN aus der
       # Action oben).
-      - name: Tests von simbridge, sim, scene und game
+      - name: Tests
         working-directory: experiments/river-renderer
-        run: cargo test --release --locked -p simbridge -p sim -p scene -p game --features game/bridge
+        run: cargo test --release --locked ${{ matrix.crates }} --features game/bridge
+
+      # Nur ein Teil speichert, die Abhängigkeiten sind in beiden dieselben: Die von `sim`
+      # stecken alle in `game`.
+      - name: Build-Cache ablegen
+        if: matrix.teil == 'rest' && steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: *bau-cache
+          key: ${{ steps.cache.outputs.cache-primary-key }}
+
+  # Fasst die Teile unter dem alten Namen zusammen. `always()`: Übersprungen sähe er nach
+  # einem roten Teil bestanden aus.
+  rust-sim:
+    needs: rust-teil
+    if: always()
+    runs-on: ubuntu-22.04
+    timeout-minutes: 5
+    steps:
+      - name: Beide Teile grün?
+        env:
+          TEILE: ${{ needs.rust-teil.result }}
+        run: |
+          echo "rust-teil: $TEILE"
+          [[ "$TEILE" == success ]] || { echo "::error::Nicht bestanden, Fehler in den Jobs rust-teil."; exit 1; }

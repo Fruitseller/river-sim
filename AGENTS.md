@@ -397,15 +397,15 @@ Drei Checks zählen, alle auf `ubuntu-22.04`: `test` und `godot-contract`
 (`.github/workflows/rust-sim.yml`) nur, wenn sich `SimCore/**` oder
 `experiments/river-renderer/**` ändert (oder der Workflow, die Toolchain-Action
 bzw. `scripts/ci-apt.sh` selbst). GitHub zeigt dazu die Jobs, aus denen `test` besteht.
-Alle Jobs laufen **parallel**, nur `test` wartet mit `needs:` auf seine Teile und fasst sie
-in Sekunden zusammen. Die Laufzeit eines CI-Laufs ist also die des langsamsten Jobs, nicht
+Alle Jobs laufen **parallel**, nur `test` und `rust-sim` warten mit `needs:` auf ihre Teile und
+fassen sie in Sekunden zusammen. Die Laufzeit eines CI-Laufs ist also die des langsamsten Jobs, nicht
 die Summe:
 
 | Check | Prüft | Lokal reproduzieren |
 | --- | --- | --- |
 | `test` | Sim-Kern: die SimCore-Pflichtsuite (ohne `RS_MEASURE`), verteilt auf drei parallele Jobs `test-teil (1, 2, rest)`; dazu der Job `hill-climber` mit der Auswertung des visuellen Hill-Climbers (#341). `test` ist nur grün, wenn alle es sind, und zeigt sonst die Fehlerzeilen der roten Jobs (Aufteilung: `docs/ci-measurements.md` § Suite in drei Teilen) | `swift test -c release --package-path SimCore …`, `python3 -m unittest discover -s scripts/look/tests` |
 | `godot-contract` | Godot-Vertrag: GDExtension-Build (release), Projekt-Import, Build-Stempel-Parität, `smoke.gd`, `water_geometry.gd`, `river_ribbons.gd`, `river_spray.gd`, `water_uniforms.gd`, `graphics_study.gd`, `lighting.gd`, `relief.gd`, `canopy.gd`, `ui_layout.gd`, `terrain_tiles.gd`, `amplify.gd` und `sun_bake.gd` (dort ohne GPU-Teil), `water_gpu_tail.gd` (mit Renderer über xvfb + llvmpipe) (alle über `scripts/godot-test.sh`, s. o.) | `scripts/build.sh release` + die `"$GODOT" --headless`-Zeilen oben |
-| `rust-sim` | Swift-Brücke für Rust: `simbridge` (C-ABI), `sim` (Sim-Thread) und `scene`, auch gegen `simexport`, dazu `game` (Uhr, Eingabe, Spielstände); ohne GPU, der Renderer wird nur mitgebaut | in `experiments/river-renderer`: `cargo test --release -p simbridge -p sim -p scene -p game --features game/bridge` |
+| `rust-sim` | Swift-Brücke für Rust: `simbridge` (C-ABI), `sim` (Sim-Thread) und `scene`, auch gegen `simexport`, dazu `game` (Uhr, Eingabe, Spielstände); ohne GPU, der Renderer wird nur mitgebaut. Zwei parallele Jobs `rust-teil (sim, rest)` | in `experiments/river-renderer`: `cargo test --release -p simbridge -p sim -p scene -p game --features game/bridge` |
 
 **`rust-sim` darf kein Pflicht-Check im Branch-Schutz werden:** trifft ein PR den
 Pfadfilter nicht, meldet GitHub den Check nie, und der PR bliebe für immer blockiert.
@@ -418,9 +418,11 @@ Version, swift.org-Direktdownload, ncurses-Shim), und zweimal dieselbe Fassung z
 pflegen war die absehbare Fehlerquelle. `SimCore/.build` und `Extension/.build` sind
 dabei kein Doppel-Build, sondern verschiedene Paketgraphen mit verschiedenen
 Scratch-Pfaden, jeder mit eigenem `actions/cache`-Eintrag; `rust-sim` hat einen dritten für
-cargo und seine beiden Swift-Pakete. Mehrfach gebaut wird `SimCore/.build`: Die drei
-`test-teil`-Jobs teilen sich einen Eintrag und bauen jeder selbst. Das kostet Runner-Zeit
-und spart Wartezeit.
+die Rust-Abhängigkeiten. Die Teile eines Checks bauen jeder selbst, wenn sie bauen müssen.
+Das kostet Runner-Zeit und spart Wartezeit. Ändert ein PR nichts an SimCore und an der CI,
+nimmt `test-teil` das fertige Testprogramm eines früheren Laufs (`swift test
+--skip-build`); die Tests laufen immer, `main` baut immer selbst
+(`docs/ci-measurements.md` § Fertiges Testprogramm).
 
 In einem PR ohne geänderten Bau-Eingang nimmt `godot-contract` die fertige Extension
 eines früheren grünen Laufs aus dem Cache statt neu zu bauen; die Vertragstests laufen
@@ -432,7 +434,7 @@ Messung: `docs/ci-measurements.md` § Fertige Extension aus dem Cache.
 `docs/ci-measurements.md`. Kurzfassung: Pflichtsuite ≤ 15 min Testzeit über alle drei
 Teile (lokal gemessen 7 min, je nach Runner 8 bis 15 min) und ≤ 10 min je Teil,
 Godot-Vertrag ≤ 15 min bei warmem Cache, Kaltbau der Extension ~30 min,
-`rust-sim` ≤ 15 min (auf dem Runner 5½ bis 7 min, mit neuen Abhängigkeiten rund 9 min).
+`rust-sim` ≤ 15 min (auf dem Runner 4½ bis 6 min, mit neuen Abhängigkeiten rund 7 min).
 Wer einen langen Testlauf hinzufügt, prüft die Zahlen dort mit.
 
 Bis Issue #52 lief in CI nur der Sim-Kern; der Godot-Vertrag war eine Zusage im
