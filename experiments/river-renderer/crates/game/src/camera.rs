@@ -9,6 +9,8 @@ use renderer::orbit::{Ground, Orbit};
 use scene::Scene;
 
 const DIST_MIN: f32 = 20.0;
+/// Dasselbe nach einem Flug, der dichter am Boden endet.
+const DIST_LAND: f32 = 5.0;
 /// Größter Abstand in Weltbreiten.
 const DIST_MAX: f32 = 4.0;
 const PITCH: std::ops::RangeInclusive<f32> = 0.15..=1.5;
@@ -113,10 +115,12 @@ impl GameCamera {
                 let edge = self.edge();
                 let out = |p: f32, l: f32| (edge * l.signum() - p) / l;
                 let dist = ground.trace(over, look, self.world * 2.0).unwrap_or(self.world * 0.5);
-                let dist = dist.min(out(pos.x, look.x)).min(out(pos.z, look.z)).max(DIST_MIN);
-                let mut target = over + look * dist;
-                (target.x, target.z) = (target.x.clamp(-edge, edge), target.z.clamp(-edge, edge));
-                self.orbit = Orbit { target, dist, yaw: fly.yaw, pitch };
+                let dist = dist.min(out(pos.x, look.x)).min(out(pos.z, look.z)).max(0.0);
+                let seen = over + look * dist;
+                let xz = Vec2::new(seen.x.clamp(-edge, edge), seen.z.clamp(-edge, edge));
+                // Nie darunter: Um einen Punkt tief im Berg gedreht, liefe das Auge durch die Hänge.
+                let target = Vec3::new(xz.x, seen.y.max(ground.at(xz)), xz.y);
+                self.orbit = Orbit { target, dist: dist.max(DIST_LAND), yaw: fly.yaw, pitch };
                 let to = self.raised(ground);
                 self.landing = Some((pos - to.eye(), fly.pitch + to.pitch, 0.0));
             }
@@ -141,7 +145,8 @@ impl GameCamera {
     /// Abstand ändern: `add` Einheiten, dann mal `times`.
     pub fn zoom(&mut self, add: f32, times: f32) {
         self.drive = None;
-        self.orbit.dist = ((self.orbit.dist + add) * times).clamp(DIST_MIN, self.world * DIST_MAX);
+        let least = DIST_MIN.min(self.orbit.dist);
+        self.orbit.dist = ((self.orbit.dist + add) * times).clamp(least, self.world * DIST_MAX);
     }
 
     pub fn step(&mut self, d: Drive, ground: &Ground, dt: f32) {
@@ -194,26 +199,17 @@ impl GameCamera {
         Fly { pos: o.eye() + pos * rest, yaw: o.yaw, pitch: pitch * rest - o.pitch }.camera()
     }
 
-    /// Der Orbit, so weit gehoben, dass das Auge über dem Gelände steht.
+    /// Der Orbit, das Auge senkrecht so weit gehoben, dass es über dem Gelände steht. Wer stattdessen die
+    /// nächste freie Neigung sucht, springt, sobald sich beim Drehen ein Hang vor sie schiebt.
     fn raised(&self, ground: &Ground) -> Orbit {
-        let mut o = self.orbit;
-        let inside = |o: &Orbit| {
-            let e = o.eye();
-            e.y < ground.at(Vec2::new(e.x, e.z)) + CLEARANCE
-        };
-        while o.pitch < *PITCH.end() && inside(&o) {
-            o.pitch += 0.01;
+        let o = self.orbit;
+        let eye = o.eye();
+        let least = ground.at(Vec2::new(eye.x, eye.z)) + CLEARANCE;
+        if eye.y >= least {
+            return o;
         }
-        // Genau bis dahin: In festen Schritten ruckte das Bild, wenn sich das Gelände hebt.
-        if o.pitch > self.orbit.pitch {
-            let (mut low, mut high) = (o.pitch - 0.01, o.pitch);
-            for _ in 0..12 {
-                o.pitch = 0.5 * (low + high);
-                *(if inside(&o) { &mut low } else { &mut high }) = o.pitch;
-            }
-            o.pitch = high;
-        }
-        o
+        let back = eye.with_y(least) - o.target;
+        Orbit { dist: back.length(), pitch: back.y.atan2(back.x.hypot(back.z)), ..o }
     }
 
     /// Ansicht F1–F3 für die gezeigte Welt anfahren, `jump` = ohne Fahrt.
@@ -515,6 +511,55 @@ mod tests {
             assert!(air(end) > 0.9 * CLEARANCE, "Auge im Boden");
             assert!(cam.orbit.target.xz().abs().max_element() <= cam.edge());
         });
+    }
+
+    /// Nach dem Flug, auch durch einen Berg, dreht sich das Bild um einen Punkt auf dem Boden, so
+    /// schnell wie die Maus, und das Rad ändert den Abstand ohne Ruck.
+    #[test]
+    fn turning_after_a_flight_follows_the_mouse() {
+        let (s, g) = synth("nachflug");
+        let air = |p: Vec3| p.y - g.at(Vec2::new(p.x, p.z));
+        flights(&s, &g, |mut cam| {
+            cam.toggle_fly(&g);
+            (0..40).for_each(|_| cam.step(Drive::default(), &g, 1.0 / 60.0));
+            assert!(air(cam.orbit.target) > -0.1, "Ziel {} unter dem Boden", -air(cam.orbit.target));
+            let drag = Vec2::new(6.0, 1.8);
+            for k in 0..80 {
+                let before = cam.camera(&g);
+                cam.turn(drag);
+                cam.step(Drive::default(), &g, 1.0 / 60.0);
+                let (after, way) = (cam.camera(&g), drag.length() * TURN.to_degrees());
+                let step = moved(&before, &after)[1];
+                assert!(step < way + 5.0, "Bild {k}: {step:.1}° bei {way:.1}° mit der Maus");
+                assert!(air(after.position()) > 0.9 * CLEARANCE, "Auge im Boden");
+            }
+            let before = cam.orbit.dist;
+            cam.zoom(0.0, 1.1);
+            assert!((cam.orbit.dist / before - 1.1).abs() < 1e-3, "von {before} auf {}", cam.orbit.dist);
+        });
+    }
+
+    /// Schiebt sich beim Drehen ein Berg unter das Auge, steigt es darüber, und zwar stetig.
+    #[test]
+    fn the_eye_climbs_a_mountain_without_a_jump() {
+        let (_, mut g) = synth("bergdrehen");
+        // Kegel, 24 hoch, 10 im Halbmesser, 20 östlich der Mitte.
+        let at = |k: usize| k as f32 * 100.0 / 127.0 - 50.0;
+        let cone = |x: f32, z: f32| (24.0 - 2.4 * Vec2::new(x - 20.0, z).length()).max(1.0);
+        let heights: Vec<f32> = (0..128 * 128).map(|k| cone(at(k % 128), at(k / 128))).collect();
+        g.set_heights(&heights, 1.0);
+        let mut cam = GameCamera::new();
+        cam.orbit = Orbit { target: Vec3::new(0.0, 1.0, 0.0), dist: 22.0, yaw: 0.6, pitch: 0.4 };
+        let mut high = 0.0f32;
+        for k in 0..400 {
+            let before = cam.camera(&g);
+            cam.turn(Vec2::new(-1.0, 0.0));
+            let after = cam.camera(&g);
+            let step = moved(&before, &after);
+            assert!(step[0] < 0.4 && step[1] < 1.0, "Bild {k}: {step:?}");
+            high = high.max(after.position().y);
+        }
+        assert!(high > 20.0, "der Test streift den Berg nicht: {high}");
     }
 
     /// Auch F1–F3 fahren von dort los, wo der Flug endet, nicht vom Orbit davor.
