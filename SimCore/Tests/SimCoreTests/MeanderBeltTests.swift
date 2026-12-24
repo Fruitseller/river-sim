@@ -158,6 +158,20 @@ final class MeanderBeltTests: XCTestCase {
         XCTAssertLessThan(mean, 0.15 * w, "Gürtel-Migration hängt an der Schrittweite")
     }
 
+    /// Gegenprobe des Knäuel-Kriteriums: eine Schlinge, die über ihren eigenen
+    /// Lauf zurückführt, zählt; ein enger Omega-Bogen mit offenem Hals nicht.
+    func testSelfCrossingsSeparatesKnotFromOmega() {
+        func ch(_ pts: [(Double, Double)]) -> RiverChannel {
+            RiverChannel(nodes: pts.map { MeanderNode(x: $0.0, z: $0.1) }, discharge: Array(repeating: q, count: pts.count))
+        }
+        // Omega: Hals zwischen (−1, 0) und (1, 0), Bogen darüber.
+        let omega = ch([(-5, 0), (-1, 0), (-2, 1), (-2, 3), (0, 4), (2, 3), (2, 1), (1, 0), (5, 0)])
+        // Dieselbe Schlinge, die quer durch ihren Anfang zurückläuft.
+        let knot = ch([(-5, 0), (-1, 0), (-2, 1), (-2, 3), (0, 4), (2, 3), (2, 1), (-3, 0.5), (-6, 0.5)])
+        XCTAssertEqual(Self.selfCrossings(omega), 0)
+        XCTAssertEqual(Self.selfCrossings(knot), 1)
+    }
+
     /// Lange Läufe bleiben beschränkt: endliche Knoten, keine Selbstkreuzung
     /// (kein Knäuel), örtliche Sinuosität unter einer groben Schranke, und
     /// BEIDE Cutoff-Arten treten auf (Abnahmepunkt 15). 60.000 Jahre. Ein Lauf
@@ -174,20 +188,6 @@ final class MeanderBeltTests: XCTestCase {
     /// Linux (System-libm, andere Realisierung: 7,66). Die Sinuosität des ganzen
     /// Laufs (bis 14) misst auf der Ebene ohne Talwand das seitliche
     /// Auswandern, nicht Knäuel.
-    /// Gegenprobe des Knäuel-Kriteriums: eine Schlinge, die über ihren eigenen
-    /// Lauf zurückführt, zählt; ein enger Omega-Bogen mit offenem Hals nicht.
-    func testSelfCrossingsSeparatesKnotFromOmega() {
-        func ch(_ pts: [(Double, Double)]) -> RiverChannel {
-            RiverChannel(nodes: pts.map { MeanderNode(x: $0.0, z: $0.1) }, discharge: Array(repeating: q, count: pts.count))
-        }
-        // Omega: Hals zwischen (−1, 0) und (1, 0), Bogen darüber.
-        let omega = ch([(-5, 0), (-1, 0), (-2, 1), (-2, 3), (0, 4), (2, 3), (2, 1), (1, 0), (5, 0)])
-        // Dieselbe Schlinge, die quer durch ihren Anfang zurückläuft.
-        let knot = ch([(-5, 0), (-1, 0), (-2, 1), (-2, 3), (0, 4), (2, 3), (2, 1), (-3, 0.5), (-6, 0.5)])
-        XCTAssertEqual(Self.selfCrossings(omega), 0)
-        XCTAssertEqual(Self.selfCrossings(knot), 1)
-    }
-
     func testLongRunStaysBoundedWithBothCutoffs() {
         let c = SimConfig.production
         let m = straightRuns(discharges: [q, q, 0.75 * c.meanderChuteMinCells])

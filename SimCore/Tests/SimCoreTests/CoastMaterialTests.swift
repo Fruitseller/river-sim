@@ -41,8 +41,6 @@ final class CoastMaterialTests: XCTestCase {
         XCTAssertEqual(thin[center], 0.4, "Schwaches Strandpotenzial bleibt schwach")
     }
 
-    /// Kleine Welt: Spalten `i < shore` flaches Meer, rechts davon Land mit der Höhe
-    /// `land(i)`.
     func testThickDeltaSedimentDoesNotTurnIntoACoastalRockCliff() {
         let sea = SimConfig().sea
         let t = coastWorld(n: 48, shore: 24) { _ in sea + 0.0015 }
@@ -59,6 +57,8 @@ final class CoastMaterialTests: XCTestCase {
                              "Brandung erreicht freiliegenden Fels weiter")
     }
 
+    /// Kleine Welt: Spalten `i < shore` flaches Meer, rechts davon Land mit der Höhe
+    /// `land(i)`.
     private func coastWorld(n: Int = 32, shore: Int = 8,
                             land: (Int) -> Double) -> Terrain {
         let config = renderConfig(n: n)
