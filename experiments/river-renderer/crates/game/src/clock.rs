@@ -165,6 +165,8 @@ impl Clock {
         }
         if year > last.year {
             self.frames.push_back(Frame { year, heights });
+            // Ein Zeitsprung eilt von selbst.
+            self.coast = (year - self.now.max(self.leap)).max(0.0) / (LEAD * self.cycle);
             return;
         }
         if self.layers.last().is_none_or(|l| l.until != number - 1) {
@@ -179,6 +181,7 @@ impl Clock {
     /// Die letzten Höhen gehören zu einem Zeitsprung: dorthin eilen.
     pub fn leap(&mut self) {
         self.leap = self.last_year();
+        self.coast = 0.0;
     }
 
     /// Ein Bild weiter. `rate`: gewähltes Tempo (Jahre/s); läuft der Zeitraffer nicht, rollt
@@ -200,10 +203,6 @@ impl Clock {
         let target = target.max((self.leap - self.now) / LEAP);
         let target = target.min(most / BRAKE).max(if running || most <= 0.0 { 0.0 } else { 0.08 * rate });
         self.speed += (target - self.speed) * (1.0 - (-dt / EASE).exp());
-        if running {
-            // Ein Zeitsprung eilt von selbst.
-            self.coast = (self.last_year() - self.now.max(self.leap)).max(0.0) / (LEAD * self.cycle);
-        }
         let moved = (self.speed * dt).clamp(0.0, most.max(0.0));
         if moved > 0.0 {
             self.now += moved;
@@ -530,6 +529,22 @@ mod tests {
                 }
                 assert!((6.0..7.5).contains(&rolled), "{fast} → {slow}, {wait} s: {rolled:.1} s");
             }
+        }
+    }
+
+    /// Vor dem ersten Bild angehalten und dann langsamer gestellt: Der ganze Vorlauf liegt schon da,
+    /// die Anzeigezeit hat im Zeitraffer noch keinen Schritt getan.
+    #[test]
+    fn a_pause_before_the_first_picture_rolls_out_in_one_lead() {
+        for (years, rate) in [(154.0, 10.0), (154.0, 60.0), (396.0, 10.0)] {
+            let mut c = Clock::new(0.0, flat(0.0));
+            c.push(years, flat(1.0));
+            let mut rolled = 0.0;
+            while c.rolling(false) && rolled < 60.0 {
+                c.step(DT, false, rate);
+                rolled += DT;
+            }
+            assert!(rolled < 7.5, "{years} Jahre bei {rate}: {rolled:.1} s");
         }
     }
 
