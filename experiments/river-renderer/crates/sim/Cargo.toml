@@ -52,3 +52,7 @@ required-features = ["bridge"]
 [[example]]
 name = "form"
 required-features = ["bridge"]
+
+[[example]]
+name = "stand"
+required-features = ["bridge"]
