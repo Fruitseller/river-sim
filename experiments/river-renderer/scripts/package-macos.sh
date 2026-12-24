@@ -116,7 +116,7 @@ cp "$binary" "$game"
 chmod 755 "$game"
 
 # Ressourcen. Shader und Fahrten als ganze Ordner (der Präprozessor löst
-# #include relativ zur Shader-Wurzel auf), dazu die Material-Scans mit ihrem
+# #import relativ zur Shader-Wurzel auf), dazu die Material-Scans mit ihrem
 # Herkunftsprotokoll.
 cp -R "$shaders" "$contents/Resources/shaders"
 mkdir -p "$contents/Resources/materials"

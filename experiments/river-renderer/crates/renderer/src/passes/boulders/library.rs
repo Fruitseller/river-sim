@@ -1,7 +1,7 @@
 //! Mesh-Satz der Blöcke aus dem Crate `lithos`, eine Auswahl der Bibliothek:
 //! was die Platzierung (`fields/relief/boulders.wgsl`) unterscheidet, nicht mehr.
 //! Die Bibliothek kostet beim allerersten Start einige Sekunden, danach liegt sie
-//! gepackt in `target/cache/`.
+//! gepackt im Cache ([`crate::resources::cache`]).
 
 use crate::memory::Tracked;
 use std::fmt::Write;
