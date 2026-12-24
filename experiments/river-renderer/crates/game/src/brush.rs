@@ -59,6 +59,7 @@ const ARC: Line = Line { color: [0.69, 0.93, 1.0, 1.0], core: 3.0, halo: 1.5 };
 pub(crate) struct Vertex {
     ndc: [f32; 2],
     across: f32,
+    /// Halbe Breite von Kern und Halo; Ausblick: `across` = Höhenänderung, −[`outlook::half`].
     width: [f32; 2],
     color: [f32; 4],
 }
@@ -90,7 +91,10 @@ type Stroke = (Vec3, Vec3, &'static Line);
 
 impl Brush {
     pub fn new(gpu: &Gpu, format: wgpu::TextureFormat) -> Brush {
-        let module = gpu.device.create_shader_module(wgpu::include_wgsl!("brush.wgsl"));
+        let module = gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("brush"),
+            source: wgpu::ShaderSource::Wgsl(shader().into()),
+        });
         let pipeline = gpu.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("brush"),
             layout: None,
@@ -175,9 +179,22 @@ impl Brush {
     }
 }
 
+/// `brush.wgsl` mit den Farben und Schwellen von hier.
+fn shader() -> String {
+    let rgb = |c: Vec3| format!("vec3f({:?}, {:?}, {:?})", c.x, c.y, c.z);
+    format!(
+        "const CUT = {};\nconst FILL = {};\nconst TINT = {TINT:?};\nconst LEAST = {:?};\n{}",
+        rgb(outlook::CUT),
+        rgb(outlook::FILL),
+        outlook::LEAST,
+        include_str!("brush.wgsl")
+    )
+}
+
 /// Alles, was am Pinsel zu zeichnen ist.
 pub(crate) fn vertices(camera: &Camera, size: [u32; 2], scale: f32, ground: &Ground, look: &Preview) -> Vec<Vertex> {
-    let project = |p: Vec3| camera.project(p, size).map(|(x, y, _)| Vec2::new(x, y));
+    let projector = camera.projector(size);
+    let project = |p: Vec3| projector(p).map(|(x, y, _)| Vec2::new(x, y));
     let mut vertices = Vec::new();
     // So groß (Welteinheiten) ist ein logischer Pixel am Pinsel.
     let far = (look.center - camera.position()).dot(camera.forward()).max(0.1);
@@ -188,11 +205,14 @@ pub(crate) fn vertices(camera: &Camera, size: [u32; 2], scale: f32, ground: &Gro
     let place = (middle, look.radius);
     let strike = (spec.tool == Tool::Pickaxe)
         .then(|| Strike::new(ground, &look.cells, place, spec, (look.strength, look.height_scale)));
-    for t in outlook::triangles(ground, eye, place, spec, effect, &look.cells, strike.as_ref()) {
-        if t.iter().any(|p| p.cover > 0.0) {
-            tint(&mut vertices, t.map(|p| (project(p.at), p)), size);
-        }
-    }
+    let aspect = size[0] as f32 / size[1] as f32;
+    let net = outlook::net(ground, camera, aspect, place, spec, effect, &look.cells, strike.as_ref());
+    let width = [-outlook::half(look.radius), 0.0];
+    let tint = |p: &outlook::Point| {
+        project(p.at).map(|at| Vertex { ndc: ndc(at, size), across: p.by, width, color: [0.0; 4] })
+    };
+    let tints: Vec<_> = net.points.iter().map(tint).collect();
+    vertices.extend(net.triangles().filter_map(|t| Some([tints[t[0]]?, tints[t[1]]?, tints[t[2]]?])).flatten());
     let right = Vec2::new(-camera.forward().z, camera.forward().x).normalize_or(Vec2::X);
     let mut lines = rim(ground, eye, look);
     if let Some(strike) = &strike {
@@ -424,15 +444,6 @@ fn ndc(at: Vec2, size: [u32; 2]) -> [f32; 2] {
     (at / Vec2::new(size[0] as f32, size[1] as f32) * Vec2::new(2.0, -2.0) + Vec2::new(-1.0, 1.0)).into()
 }
 
-/// Farbe des Ausblicks auf einem Dreieck des Geländes.
-fn tint(out: &mut Vec<Vertex>, corners: [(Option<Vec2>, outlook::Point); 3], size: [u32; 2]) {
-    let [(Some(a), p), (Some(b), q), (Some(c), r)] = corners else { return };
-    out.extend([(a, p), (b, q), (c, r)].map(|(at, p)| {
-        let color = if p.by < 0.0 { outlook::CUT } else { outlook::FILL };
-        Vertex { ndc: ndc(at, size), across: 0.0, width: [1.0, 0.0], color: color.extend(TINT * p.cover).into() }
-    }));
-}
-
 /// Fläche ohne Rand.
 fn flat(out: &mut Vec<Vertex>, corners: [Vec2; 3], color: [f32; 4], size: [u32; 2]) {
     out.extend(corners.map(|at| Vertex { ndc: ndc(at, size), across: 0.0, width: [1.0, 0.0], color }));
@@ -560,6 +571,32 @@ mod tests {
         }
         let above = Spot { at: Vec2::new(600.0, 400.0), rim: 8.0, taken: &card }.plate(half, size, 1.0);
         assert!(above.x == 600.0 && above.y < 400.0);
+    }
+
+    /// Die Farbe entsteht je Bildpunkt aus der Höhenänderung, mit der Grenze genau bei null. Auf der CPU
+    /// gibt es diese Regel nicht noch einmal.
+    #[test]
+    fn the_shader_colours_by_height() {
+        if std::env::var_os("RR_GPU_TESTS").is_none() {
+            eprintln!("übersprungen: RR_GPU_TESTS=1 setzen, um GPU-Tests zu fahren");
+            return;
+        }
+        let gpu = Gpu::headless().unwrap();
+        let out = renderer::Offscreen::new(&gpu.device, [64, 4]);
+        // Links 2 abgetragen, rechts 2 aufgefüllt.
+        let at = |[x, y]: [f32; 2]| Vertex { ndc: [x, y], across: 2.0 * x, width: [-0.8, 0.0], color: [0.0; 4] };
+        let area = [[-1.0, -1.0], [1.0, -1.0], [1.0, 1.0], [-1.0, -1.0], [1.0, 1.0], [-1.0, 1.0]].map(at);
+        let clear = wgpu::LoadOp::Clear(wgpu::Color::BLACK);
+        Brush::new(&gpu, renderer::Offscreen::FORMAT).submit(&gpu, &out.view, &area, clear);
+        let image = out.read(&gpu);
+        let linear = |v: u8| ((v as f32 / 255.0 + 0.055) / 1.055).powf(2.4).max(v as f32 / 255.0 / 12.92);
+        for x in 0..64 {
+            let by = (x as f32 + 0.5) / 16.0 - 2.0;
+            let much = (by.abs() - outlook::LEAST).max(0.0);
+            let want = if by < 0.0 { outlook::CUT } else { outlook::FILL } * TINT * much / (much + 0.8);
+            let got = Vec3::from([0, 1, 2].map(|c| linear(image[4 * x + c])));
+            assert!((got - want).abs().max_element() < 0.02, "{by}: {got} statt {want}");
+        }
     }
 
     /// Alles im Profil liegt in seinem Rahmen, auch an einer Steilwand und beim stärksten Hieb.

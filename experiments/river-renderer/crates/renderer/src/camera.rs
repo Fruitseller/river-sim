@@ -67,13 +67,21 @@ impl Camera {
     /// Weltpunkt → Pixel (x nach rechts, y nach unten) und Tiefe; `None` hinter
     /// der Kamera. Für Prüfungen und Markierungen ohne GPU.
     pub fn project(&self, p: Vec3, size: [u32; 2]) -> Option<(f32, f32, f32)> {
-        let aspect = size[0] as f32 / size[1] as f32;
-        let clip = self.proj(aspect) * self.view() * p.extend(1.0);
-        if clip.w <= 0.0 {
-            return None;
+        self.projector(size)(p)
+    }
+
+    /// [`Camera::project`] für viele Punkte: Die Matrix entsteht nur einmal.
+    pub fn projector(&self, size: [u32; 2]) -> impl Fn(Vec3) -> Option<(f32, f32, f32)> + use<> {
+        let [w, h] = size.map(|s| s as f32);
+        let clip_from_world = self.proj(w / h) * self.view();
+        move |p| {
+            let clip = clip_from_world * p.extend(1.0);
+            if clip.w <= 0.0 {
+                return None;
+            }
+            let ndc = clip.truncate() / clip.w;
+            Some(((ndc.x * 0.5 + 0.5) * w, (0.5 - ndc.y * 0.5) * h, ndc.z))
         }
-        let ndc = clip.truncate() / clip.w;
-        Some(((ndc.x * 0.5 + 0.5) * size[0] as f32, (0.5 - ndc.y * 0.5) * size[1] as f32, ndc.z))
     }
 }
 

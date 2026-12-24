@@ -8,18 +8,20 @@
 use std::f32::consts::TAU;
 
 use glam::{Vec2, Vec3};
+use renderer::Camera;
 use renderer::orbit::Ground;
 use sim::Tool;
 
 use crate::tools::Spec;
 
-/// Ringe des Netzes, viermal so viele Speichen; ein kleiner Pinsel braucht weniger.
-const RINGS: std::ops::RangeInclusive<f32> = 4.0..=16.0;
+/// Spalten und Reihen des Netzes; unter `WIDE` Zellen Radius braucht der Pinsel weniger.
+const NET: [f32; 2] = [64.0, 80.0];
+const WIDE: f32 = 8.0;
 /// So viel Höhe (Welteinheiten) färbt mit halber Kraft, bei kleinem Pinsel dieser Anteil am Radius.
 const HALF: f32 = 0.8;
 const SHARE: f32 = 0.25;
 /// Kleinere Wirkung bleibt ohne Farbe, sonst flimmert eine Ebene.
-const LEAST: f32 = 0.04;
+pub const LEAST: f32 = 0.04;
 
 /// Farben (linear) für Abtrag, Auftrag und Eis, auch in der Werkzeugkarte.
 pub const CUT: Vec3 = Vec3::new(1.0, 0.27, 0.03);
@@ -37,11 +39,37 @@ pub struct Cells<'a> {
 /// Eine Stelle der gezeigten Fläche.
 #[derive(Clone, Copy, Debug)]
 pub struct Point {
+    /// Liegt etwas davor, ist sie bis an dessen Kante angehoben.
     pub at: Vec3,
     /// Höhenänderung (Welteinheiten).
     pub by: f32,
-    /// Deckkraft der Farbe, 0…1; 0 auch, wo etwas davor liegt.
-    pub cover: f32,
+    /// Steigung des Blicks vom Auge nach `at`.
+    slope: f32,
+}
+
+/// Der Wirkbereich als Netz, das genau das deckt, was von ihm zu sehen ist, und nichts doppelt.
+#[derive(Default)]
+pub struct Net {
+    /// Spalte für Spalte, in jeder vom Auge weg.
+    pub points: Vec<Point>,
+    rows: usize,
+}
+
+impl Net {
+    /// Dreiecke, auf denen es etwas zu färben gibt, als Plätze in `points`.
+    pub fn triangles(&self) -> impl Iterator<Item = [usize; 3]> {
+        let column = self.rows + 1;
+        let quad = move |k: usize| {
+            let [a, b, c, d] = [k, k + 1, k + column, k + column + 1];
+            let [p, q, r, s] = [a, b, c, d].map(|k| self.points[k]);
+            let moved = [p, q, r, s].iter().any(|p| p.by.abs() > LEAST);
+            // Verdeckt: Beide Reihen liegen auf derselben Kante.
+            let shown = p.slope != q.slope || r.slope != s.slope;
+            (moved && shown).then_some([[a, b, d], [a, d, c]])
+        };
+        let last = self.points.len().saturating_sub(column);
+        (0..last).filter(move |k| k % column < self.rows).filter_map(quad).flatten()
+    }
 }
 
 /// Steiler steigt das Gelände selten (gemessen 99 % der Landzellen unter 3,5).
@@ -176,58 +204,107 @@ impl<'a> Strike<'a> {
     }
 }
 
-/// Dreiecke des Wirkbereichs, leer = das Werkzeug hat keinen Ausblick. `strike` ist der Hieb der
+/// Höhenänderung, ab der die Farbe mit halber Kraft deckt.
+pub fn half(radius: f32) -> f32 {
+    HALF.min(SHARE * radius)
+}
+
+/// Netz über dem Wirkbereich, leer = das Werkzeug hat keinen Ausblick. `strike` ist der Hieb der
 /// Spitzhacke, die übrigen Werkzeuge haben keinen.
-pub fn triangles(
+///
+/// Gezeichnet wird es ohne Tiefe. Deshalb läuft es in Spalten vom Auge weg über das Gelände, und was
+/// flacher zu sehen wäre als alles davor, liegt verdeckt und rückt an die Kante, die es verdeckt: Im
+/// Bild steigt jede Spalte nur, und kein Dreieck steht vor einem anderen oder vor dem Fels.
+#[allow(clippy::too_many_arguments)]
+pub fn net(
     ground: &Ground,
-    eye: Vec3,
+    camera: &Camera,
+    aspect: f32,
     (center, radius): (Vec2, f32),
     spec: &Spec,
     (level, strength, scale): (f32, f32, f32),
     cells: &Cells,
     strike: Option<&Strike>,
-) -> Vec<[Point; 3]> {
+) -> Net {
     debug_assert_eq!(strike.is_some(), spec.tool == Tool::Pickaxe);
     if spec.after(0.0, 0.0, strength, 0.0, scale).is_none() {
-        return Vec::new();
+        return Net::default();
     }
-    let half = HALF.min(SHARE * radius);
-    let rings = (6.0 * radius).clamp(*RINGS.start(), *RINGS.end()) as usize;
-    let spokes = 4 * rings;
-    let point = |ring: usize, spoke: usize| {
-        let d = ring as f32 / rings as f32;
-        let xz = center + Vec2::from_angle(TAU * spoke as f32 / spokes as f32) * radius * d;
-        let (y, after) = strike.map_or_else(
-            || {
-                let y = ground.at(xz);
-                let after = spec.after(y, level, strength, d, scale).filter(|_| !(cells.still)(xz));
-                (y, after.map_or(y, |a| a.max(ground.sea())))
-            },
-            |s| s.at(xz),
-        );
-        let by = after - y;
-        let at = Vec3::new(xz.x, y, xz.y);
-        let much = (by.abs() - LEAST).max(0.0);
-        Point {
-            at,
-            by,
-            cover: if much > 0.0 && open(ground, at, eye, cells.cell) { much / (much + half) } else { 0.0 },
+    /// So nah am Auge (waagerecht) beginnt der Boden.
+    const NEAR: f32 = 0.05;
+    let flat = |v: Vec3| Vec2::new(v.x, v.z);
+    let (eye, forward, up) = (camera.position(), camera.forward(), camera.world_from_camera.y_axis.truncate());
+    let (foot, to) = (flat(eye), center - flat(eye));
+    // Etwas mehr als das Bild, damit sein Rand gefärbt ist.
+    let tan = (0.5 * camera.fov_y).tan() * 1.02;
+    let ahead = flat(forward).normalize_or(Vec2::X);
+
+    // Von wo bis wo (Winkel ab `ahead`) der Pinsel reicht, und davon, was im Bild liegt. Steht das Auge
+    // über ihm oder blickt es bis unter sich, ist es der volle Kreis.
+    let reach = if to.length() > radius { (radius / to.length()).asin() } else { TAU };
+    let wide = [-tan, tan].map(|v| match flat(forward + up * v).dot(ahead) {
+        f if f > 0.0 => (tan * aspect).atan2(f),
+        _ => TAU,
+    });
+    let (wide, turn) = (wide[0].max(wide[1]), ahead.angle_to(to));
+    let (from, till) = ((turn - reach).max(-wide), (turn + reach).min(wide));
+    let till = till.min(from + TAU);
+    if from >= till {
+        return Net::default();
+    }
+
+    let [columns, rows] = NET.map(|n| (n * (radius / (WIDE * cells.cell)).clamp(0.25, 1.0)).round() as usize);
+    let mut points = Vec::with_capacity((columns + 1) * (rows + 1));
+    for column in 0..=columns {
+        let dir = Vec2::from_angle(from + (till - from) * column as f32 / columns as f32).rotate(ahead);
+        let slope = |t: f32| (ground.at(foot + dir * t) - eye.y) / t;
+        let (middle, chord) = (dir.dot(to), (radius * radius - dir.perp_dot(to).powi(2)).max(0.0).sqrt());
+        let first = (middle - chord).max(NEAR);
+        let last = (middle + chord).max(first);
+        // Unter- und Oberkante des Bilds in dieser Spalte.
+        let (mut low, mut high) = (f32::MIN, f32::MAX);
+        for edge in [forward * tan + up, forward * tan - up] {
+            let at = -flat(edge).dot(dir) / edge.y;
+            if edge.y > 0.0 { low = low.max(at) } else { high = high.min(at) }
         }
-    };
-    let points: Vec<Point> = (0..(rings + 1) * spokes).map(|k| point(k / spokes, k % spokes)).collect();
-    let quad = |r: usize, s: usize| {
-        let at = |r: usize, s: usize| points[r * spokes + s % spokes];
-        let [a, b, c, d] = [at(r, s), at(r, s + 1), at(r + 1, s), at(r + 1, s + 1)];
-        [[a, c, d], [a, d, b]]
-    };
-    (0..rings * spokes).flat_map(|k| quad(k / spokes, k % spokes)).collect()
+        // Was vor dem Pinsel steht, in Schritten wie `open`.
+        let mut horizon = slope(first);
+        let mut t = first - 0.5 * cells.cell;
+        while t > NEAR {
+            let here = slope(t);
+            let gap = (horizon - here) * t;
+            horizon = horizon.max(here);
+            t -= (gap / (STEEP + horizon).max(1e-3)).max(0.5 * cells.cell);
+        }
+        for row in 0..=rows {
+            let t = first + (last - first) * row as f32 / rows as f32;
+            let xz = foot + dir * t;
+            let (y, after) = strike.map_or_else(
+                || {
+                    let (y, d) = (ground.at(xz), xz.distance(center) / radius);
+                    let after = spec.after(y, level, strength, d, scale).filter(|_| !(cells.still)(xz));
+                    (y, after.map_or(y, |a| a.max(ground.sea())))
+                },
+                |s| s.at(xz),
+            );
+            horizon = horizon.max((y - eye.y) / t);
+            let slope = horizon.max(low).min(high);
+            points.push(Point { at: Vec3::new(xz.x, eye.y + slope * t, xz.y), by: after - y, slope });
+        }
+    }
+    Net { points, rows }
 }
 
 #[cfg(test)]
 mod tests {
+    use glam::Mat4;
+    use renderer::orbit::Orbit;
+
     use super::*;
     use crate::tools::TOOLS;
 
+    /// Optik des Spiels.
+    const LENS: Camera = Camera { world_from_camera: Mat4::IDENTITY, fov_y: 0.96, near: 0.05, far: 1000.0 };
     const EYE: Vec3 = Vec3::new(0.0, 290.0, 30.0);
     const CELL: f32 = 0.15;
 
@@ -242,25 +319,34 @@ mod tests {
         Cells { origin: Vec2::ZERO, cell: CELL, still }
     }
 
-    fn look(ground: &Ground, tool: usize, at: Vec2, radius: f32, still: &dyn Fn(Vec2) -> bool) -> Vec<Point> {
-        let (spec, cells, effect) = (&TOOLS[tool], cells(still), (ground.at(at), 1.0, 24.0));
+    /// Kamera in `eye`, die nach `at` blickt.
+    fn toward(eye: Vec3, at: Vec3) -> Camera {
+        let back = eye - at;
+        let (dist, yaw, pitch) = (back.length(), back.x.atan2(back.z), back.y.atan2(back.x.hypot(back.z)));
+        Orbit { target: at, dist, yaw, pitch }.camera(&LENS)
+    }
+
+    fn look(ground: &Ground, tool: usize, at: Vec2, radius: f32, still: &dyn Fn(Vec2) -> bool) -> Net {
+        let (spec, cells, level) = (&TOOLS[tool], cells(still), ground.at(at));
         let strike = (tool == 5).then(|| Strike::new(ground, &cells, (at, radius), spec, (1.0, 24.0)));
-        triangles(ground, EYE, (at, radius), spec, effect, &cells, strike.as_ref()).into_iter().flatten().collect()
+        let camera = toward(EYE, Vec3::new(at.x, level, at.y));
+        net(ground, &camera, 1.6, (at, radius), spec, (level, 1.0, 24.0), &cells, strike.as_ref())
     }
 
     /// Am Hang trägt „Einebnen" oben ab und füllt unten auf, in der Mitte ganz, am Rand nichts.
     #[test]
     fn levelling_cuts_uphill_and_fills_downhill() {
-        for p in look(&slope(), 3, Vec2::ZERO, 8.0, &|_| false) {
+        let net = look(&slope(), 3, Vec2::ZERO, 8.0, &|_| false);
+        assert!(net.triangles().count() > 5000);
+        for p in &net.points {
             let (d, up) = (Vec2::new(p.at.x, p.at.z).length() / 8.0, 0.5 * p.at.x);
-            assert!(p.by * up <= 1e-4, "{p:?}");
+            assert!(p.by * up <= 1e-4 && (p.at.y - 250.0 - up).abs() < 1e-3, "{p:?}");
             if d < 0.6 {
                 assert!((p.by + up).abs() < 0.1 * up.abs() + 1e-3, "bleibt schief: {p:?}");
             }
             if d > 0.99 {
-                assert!(p.by.abs() < 1e-3 && p.cover == 0.0, "{p:?}");
+                assert!(p.by.abs() < 0.02, "{p:?}");
             }
-            assert_eq!(p.cover > 0.0, p.by.abs() > LEAST, "{p:?}");
         }
     }
 
@@ -271,12 +357,14 @@ mod tests {
         let deepest = |strength: f32| {
             let (place, free, effect) = ((Vec2::ZERO, 0.45), cells(&|_| false), (0.0, strength, 24.0));
             let strike = Strike::new(&ground, &free, place, &TOOLS[5], (strength, 24.0));
-            let t = triangles(&ground, EYE, place, &TOOLS[5], effect, &free, Some(&strike));
-            assert!(t.iter().flatten().all(|p| p.by <= 0.0));
-            t.iter().flatten().map(|p| p.by).fold(0.0, f32::min)
+            let camera = toward(EYE, Vec3::Y * 250.0);
+            let net = net(&ground, &camera, 1.6, place, &TOOLS[5], effect, &free, Some(&strike));
+            assert!(net.points.iter().all(|p| p.by <= 0.0));
+            net.points.iter().map(|p| p.by).fold(0.0, f32::min)
         };
-        // Auf 250 Höhe rechnet f32 noch auf 2e-5 genau.
-        assert!((deepest(1.0) + 0.72).abs() < 1e-3 && (deepest(3.0) + 2.16).abs() < 1e-3);
+        // Auf 250 Höhe rechnet f32 noch auf 2e-5 genau. Die Mitte der Zelle trifft das Netz nur fast.
+        let [one, three] = [1.0, 3.0].map(deepest);
+        assert!((-0.7201..-0.68).contains(&one) && (three - 3.0 * one).abs() < 1e-3, "{one} {three}");
     }
 
     /// Die Schnittkante ist geschlossen, liegt im Pinsel, umschließt genau, was sichtbar sinkt, und
@@ -323,25 +411,104 @@ mod tests {
         assert!(line.iter().all(|s| s.after <= s.now && s.ice == ((s.along - CELL).abs() < 0.5 * CELL)));
     }
 
-    /// Auch ein schmaler Grat (Flanken 4:1) verdeckt, was hinter ihm liegt, wo immer er steht.
-    #[test]
-    fn a_thin_ridge_hides_what_is_behind_it() {
-        let dir = std::env::temp_dir().join(format!("riversim-grat-{}", std::process::id()));
+    /// Gelände mit eigenem Raster statt einer Ebene.
+    fn raster(name: &str) -> (Ground, scene::World) {
+        let dir = std::env::temp_dir().join(format!("riversim-{name}-{}", std::process::id()));
         scene::synth::write(&dir, 128).unwrap();
         let scene = scene::Scene::load(&dir).unwrap();
         std::fs::remove_dir_all(dir).unwrap();
-        let (mut ground, w) = (Ground::new(&scene).unwrap(), &scene.manifest.world);
+        (Ground::new(&scene).unwrap(), scene.manifest.world.clone())
+    }
+
+    /// Von Nahem, an einer Steilwand mit Zinnen davor und dahinter, liegt die Farbe auf dem, was dort zu
+    /// sehen ist: Je Bildpunkt deckt höchstens ein Dreieck, und seine Höhenänderung ist die der Stelle,
+    /// die der Blick trifft.
+    #[test]
+    fn the_colour_lies_on_what_is_seen() {
+        let (mut ground, w) = raster("wand");
+        let place = |k: usize| Vec2::from(w.grid_origin) + Vec2::new((k % w.n) as f32, (k / w.n) as f32) * w.cell;
+        // Fuß bei z = 0, zwei Zellen bis oben, die Kante gezackt. Davor und dahinter Nadeln.
+        let height = |k: usize| {
+            let p = place(k) / w.cell;
+            let wall = ((-p.y + 2.0 * (0.9 * p.x).sin()) * 0.5).clamp(0.0, 1.0) * 24.0;
+            let needle = (12.0 - 3.0 * (Vec2::new(p.x.rem_euclid(9.0), p.y.rem_euclid(11.0)) - 4.5).length()).max(0.0);
+            20.0 + (wall + needle) * w.cell
+        };
+        ground.set_heights(&(0..w.n * w.n).map(height).collect::<Vec<_>>(), 1.0);
+        let grid = Cells { origin: w.grid_origin.into(), cell: w.cell, still: &|_| false };
+        let (size, spec) = ([800, 500], &TOOLS[3]);
+        // Im letzten Fall blickt die Kamera bis unter sich, ein Teil des Pinsels liegt hinter ihr, und
+        // die Spalten verteilen sich auf den vollen Kreis.
+        let views = [
+            (50.0, 55.0, 0.5, 0.45, 10),
+            (90.0, 55.0, -0.4, 0.45, 10),
+            (50.0, 75.0, 0.3, 1.45, 10),
+            (90.0, 20.0, 0.2, 1.12, 20),
+        ];
+        for (radius, dist, yaw, pitch, most) in views {
+            let (radius, middle, level) = (radius * w.cell, Vec2::ZERO, 20.0 + 14.0 * w.cell);
+            let camera = Orbit { target: Vec3::Y * level, dist: dist * w.cell, yaw, pitch }.camera(&LENS);
+            let net = net(&ground, &camera, 1.6, (middle, radius), spec, (level, 1.0, 24.0), &grid, None);
+            let project = camera.projector(size);
+            let corner = |k: usize| {
+                let (x, y, _) = project(net.points[k].at).unwrap();
+                (Vec2::new(x, y), net.points[k].by)
+            };
+            let shown: Vec<_> = net.triangles().map(|t| t.map(corner)).collect();
+            let line = |y: usize| (0..800).step_by(12).map(move |x| Vec2::new(x as f32, y as f32) + 0.37);
+            let (mut all, mut off, mut twice) = (0, 0, 0);
+            for pixel in (0..500).step_by(12).flat_map(line) {
+                let ray = camera.ray(pixel.into(), size);
+                let Some(t) = ground.trace(camera.position(), ray, 900.0 * w.cell) else { continue };
+                let hit = camera.position() + ray * t;
+                let d = Vec2::new(hit.x, hit.z).distance(middle) / radius;
+                let real = if d < 1.0 { spec.after(hit.y, level, 1.0, d, 24.0).unwrap() - hit.y } else { 0.0 };
+                let over = |[(a, u), (b, v), (c, s)]: &[(Vec2, f32); 3]| {
+                    let [a, b, c] = [a, b, c].map(|p| *p - pixel);
+                    let (part, area) = ([b.perp_dot(c), c.perp_dot(a), a.perp_dot(b)], (b - a).perp_dot(c - a));
+                    let inside = part.iter().all(|e| e * area > 0.0);
+                    inside.then(|| (part[0] * u + part[1] * v + part[2] * s) / area)
+                };
+                let mut drawn = shown.iter().filter_map(over);
+                all += 1;
+                off += ((drawn.next().unwrap_or(0.0) - real).abs() > 2.0 * w.cell) as usize;
+                twice += drawn.next().is_some() as usize;
+            }
+            assert!(
+                all > 2000 && twice == 0 && 100 * off < most * all,
+                "{radius}: {off} von {all} daneben, {twice} doppelt"
+            );
+        }
+    }
+
+    /// Auch ein schmaler Grat (Flanken 4:1) verdeckt, was hinter ihm liegt, wo immer er steht, auch einen
+    /// ganzen Pinsel.
+    #[test]
+    fn a_thin_ridge_hides_what_is_behind_it() {
+        let (mut ground, w) = raster("grat");
         ground.set_heights(&vec![20.0; w.n * w.n], 1.0);
         let place = |i: usize| w.grid_origin[0] + i as f32 * w.cell;
         let at = Vec3::new(place(8), 20.0, 0.0);
         let eye = at + Vec3::new(400.0, 120.0, 0.0) * w.cell;
         assert!(open(&ground, at, eye, w.cell));
+        let camera = toward(eye, at);
+        let grid = Cells { origin: w.grid_origin.into(), cell: w.cell, still: &|_| false };
+        let brush = (Vec2::new(at.x, at.z), 2.0 * w.cell);
+        let bare = |ground: &Ground| {
+            net(ground, &camera, 1.6, brush, &TOOLS[3], (25.0, 1.0, 24.0), &grid, None).triangles().next().is_none()
+        };
+        assert!(!bare(&ground));
         for ridge in 20..100 {
-            // Eine Zelle höher als der Blick, der über ihn geht.
-            let top = at.lerp(eye, (place(ridge) - at.x) / (eye.x - at.x)).y + w.cell;
-            let height = |k: usize| (top - 4.0 * w.cell * (k % w.n).abs_diff(ridge) as f32).max(at.y);
-            ground.set_heights(&(0..w.n * w.n).map(height).collect::<Vec<_>>(), 1.0);
+            // So viele Zellen höher als der Blick, der über ihn geht.
+            let raise = |ground: &mut Ground, by: f32| {
+                let top = at.lerp(eye, (place(ridge) - at.x) / (eye.x - at.x)).y + by * w.cell;
+                let height = |k: usize| (top - 4.0 * w.cell * (k % w.n).abs_diff(ridge) as f32).max(at.y);
+                ground.set_heights(&(0..w.n * w.n).map(height).collect::<Vec<_>>(), 1.0);
+            };
+            raise(&mut ground, 1.0);
             assert!(!open(&ground, at, eye, w.cell), "Grat {} Zellen weiter", ridge - 8);
+            raise(&mut ground, 3.0);
+            assert!(bare(&ground), "Grat {} Zellen weiter", ridge - 8);
         }
     }
 
@@ -350,18 +517,18 @@ mod tests {
     #[test]
     fn nothing_is_promised_that_nobody_will_see() {
         let ground = slope();
-        for tool in [3, 5] {
-            assert!(look(&ground, tool, Vec2::ZERO, 8.0, &|_| true).iter().all(|p| p.by == 0.0 && p.cover == 0.0));
+        let bare = |net: Net| net.triangles().next().is_none();
+        for (tool, radius) in [(3, 8.0), (5, 0.45)] {
+            assert!(!bare(look(&ground, tool, Vec2::ZERO, radius, &|_| false)));
+            assert!(bare(look(&ground, tool, Vec2::ZERO, radius, &|_| true)), "nur Eis");
         }
-        let sea = look(&Ground::flat(0.0), 5, Vec2::ZERO, 0.45, &|_| false);
-        assert!(sea.iter().all(|p| p.by == 0.0), "die Kerbe liegt unter Wasser");
-        let below = Vec3::new(40.0, 240.0, 0.0);
-        let free = cells(&|_| false);
-        let t = triangles(&ground, below, (Vec2::ZERO, 8.0), &TOOLS[3], (250.0, 1.0, 24.0), &free, None);
-        assert!(!t.is_empty() && t.iter().flatten().all(|p| p.cover == 0.0));
+        assert!(bare(look(&Ground::flat(0.0), 5, Vec2::ZERO, 0.45, &|_| false)), "die Kerbe liegt unter Wasser");
+        // Dieselbe Blickrichtung aus dem Inneren des Bergs.
+        let (free, mut camera) = (cells(&|_| false), toward(EYE, Vec3::Y * 250.0));
+        camera.world_from_camera.w_axis.y = 240.0;
+        assert!(bare(net(&ground, &camera, 1.6, (Vec2::ZERO, 8.0), &TOOLS[3], (250.0, 1.0, 24.0), &free, None)));
         for tool in [0, 1, 2, 4] {
-            let t = triangles(&ground, EYE, (Vec2::ZERO, 8.0), &TOOLS[tool], (0.0, 1.0, 24.0), &free, None);
-            assert!(t.is_empty());
+            assert!(bare(look(&ground, tool, Vec2::ZERO, 8.0, &|_| false)));
         }
     }
 }
