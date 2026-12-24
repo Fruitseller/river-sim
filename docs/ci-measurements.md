@@ -420,10 +420,15 @@ Mit gefülltem Cache brauchten die Teile im Median 5 min 12 s (`sim`, 4:38 bis 5
 und 5 min 58 s (ein Lauf). Gegenprobe (Lauf 51676092276): Eine umgedrehte Prüfung in
 `check_thread.rs` färbte `rust-teil (sim)` und `rust-sim` rot.
 
+`rest` prüft danach den Renderer, soweit das ohne GPU geht: seine Unit-Tests und `shaders` (jede
+WGSL-Datei durch naga). Die Zeiten oben sind ohne diesen Schritt gemessen. In PR #398, wo er
+zuerst lief, dauerte er 47 und 60 s (Läufe 51671378795 und 51672705243), `rest` bleibt damit
+kürzer als `sim`.
+
 Der Cache-Eintrag wuchs mit `game` von 434 auf 646 MB, alle zusammen lagen über dem Limit von
 10 GB (14 Einträge mit 7,5 GB allein von `rust-sim`). Seitdem hängt er nur noch an `Cargo.lock`,
-dem Workflow und den Toolchains, nicht mehr an SimCore: Die Swift-Pakete übersetzt ohnehin
-jeder Lauf neu.
+den `Cargo.toml`, dem Workflow und den Toolchains, nicht mehr an SimCore: Die Swift-Pakete
+übersetzt ohnehin jeder Lauf neu.
 
 Lokal gemessen (Linux-VM, 4 Kerne, Swift 6.3.3, Rust 1.100.1, 2026-12-22, frischer
 Worktree ohne `target/` und `.build`, Crates schon heruntergeladen, anfangs mit
@@ -451,7 +456,7 @@ Sechs `actions/cache`-Einträge, jeder mit einem anderen Verfallsgrund:
 | `SimCore/.build` | ganz SimCore, Toolchain, `ci.yml`, Runner-Image, ohne `restore-keys` | Ersetzt in PRs den Bau des Testprogramms. Die drei `test-teil`-Jobs teilen sich den Eintrag, der erste fertige speichert ihn |
 | `Extension/.build` | `Package.resolved` + Sources | Der teure; `restore-keys` holt den letzten Stand desselben Toolchain-Stands. Spart nur einen Teil des Baus (s. o.) |
 | `game/bin/*.so` + generierter Stempel | allen Bau-Eingängen der Extension, ohne `restore-keys` | Ersetzt in PRs den Bau, wenn sich kein Eingang geändert hat |
-| `rust-sim`: cargo-Registry, `target` | `Cargo.lock`, dem Workflow, Swift- und Rust-Version | Gebraucht werden nur die übersetzten Rust-Abhängigkeiten. Die eigenen Crates liegen auch darin, jeder Lauf übersetzt sie neu. Beide `rust-teil`-Jobs lesen ihn, `rest` speichert |
+| `rust-sim`: cargo-Registry, `target` | `Cargo.lock`, den `Cargo.toml`, dem Workflow, Swift- und Rust-Version | Gebraucht werden nur die übersetzten Rust-Abhängigkeiten. Die eigenen Crates liegen auch darin, jeder Lauf übersetzt sie neu. Beide `rust-teil`-Jobs lesen ihn, `rest` speichert |
 | `.tools/godot-<version>` | Version aus `scripts/fetch-godot.sh` | ~76 MB Download, wechselt nur mit dem Godot-Pin |
 
 Die beiden **Fremd-Downloads** (Swift-Toolchain, Godot-Binärdatei) hängen an einer
