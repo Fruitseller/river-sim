@@ -1598,26 +1598,38 @@ mod tests {
         game.cursor = Some(Vec2::new(32.0, 18.0));
         let place = |game: &Game| game.pointer().map(|p| Vec2::new(p.x, p.z)).unwrap();
         let below = place(&game);
-        let shift = |game: &mut Game| {
-            game.shown.as_mut().unwrap().ground.local = Some(renderer::fields::local::Local::flat(30.0));
+        // Das gezeichnete Bild: Unter dem ruhenden Zeiger steht der Boden mal so hoch, mal so.
+        let shift = |game: &mut Game, k: u64| {
+            let y = if k.is_multiple_of(2) { 30.0 } else { 10.0 };
+            game.shown.as_mut().unwrap().ground.local = Some(renderer::fields::local::Local::flat(y));
             place(game)
         };
-        let aimed = shift(&mut game);
-        assert!(aimed.distance(below) > 1.0, "der Test sieht keinen Unterschied: {aimed} {below}");
-        game.begin_stroke();
-        for state in 1..=3u64 {
-            let stamp = Stamp { world: 1, state, year: 0.0 };
-            let heights = heights.iter().map(|h| h + 0.001 * state as f32).collect();
-            let packet = Packet::Fast { stamp, trigger: Trigger::Stroke, heights, filled: None, fields: Vec::new() };
-            packets.send(packet).unwrap();
-            // Das gezeichnete Bild davor.
-            shift(&mut game);
-            game.strike_then_receive(Duration::from_millis(16));
+        let aimed: Vec<Vec2> = (0..4).map(|k| shift(&mut game, k)).collect();
+        for (a, b) in [(aimed[0], below), (aimed[1], below), (aimed[0], aimed[1])] {
+            assert!(a.distance(b) > 1.0, "der Test sieht keinen Unterschied: {a} {b}");
         }
-        let hits: Vec<Vec2> = (sent.lock().unwrap().iter())
-            .filter_map(|c| if let Command::Dab(d) = c { Some(Vec2::new(d.x, d.z)) } else { None })
-            .collect();
-        assert!(hits.len() == 4 && hits.iter().all(|h| h.distance(aimed) < 1e-3), "{hits:?} statt {aimed}");
+        // „Anheben" wirkt in jedem Bild, wo der Boden gerade steht. Die Spitzhacke schlägt einmal: Den Weg
+        // des Bodens füllt sie nicht auf.
+        for (tool, hits) in [(0, &aimed[..]), (5, &aimed[..1])] {
+            game.act(Action::Tool(tool));
+            shift(&mut game, 0);
+            game.begin_stroke();
+            for k in 1..4 {
+                let stamp = Stamp { world: 1, state: 10 * tool as u64 + k, year: 0.0 };
+                let heights = heights.iter().map(|h| h + 0.001 * stamp.state as f32).collect();
+                let packet =
+                    Packet::Fast { stamp, trigger: Trigger::Stroke, heights, filled: None, fields: Vec::new() };
+                packets.send(packet).unwrap();
+                shift(&mut game, k);
+                game.strike_then_receive(Duration::from_millis(16));
+            }
+            game.end_stroke();
+            let done: Vec<Vec2> = (sent.lock().unwrap().drain(..))
+                .filter_map(|c| if let Command::Dab(d) = c { Some(Vec2::new(d.x, d.z)) } else { None })
+                .collect();
+            let same = done.len() == hits.len() && done.iter().zip(hits).all(|(a, b)| a.distance(*b) < 1e-3);
+            assert!(same, "Werkzeug {tool}: {done:?} statt {hits:?}");
+        }
         let _ = std::fs::remove_file(log);
     }
 
