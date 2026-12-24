@@ -72,8 +72,35 @@ fn shown_field(now: texture_2d<f32>, past: texture_2d<f32>, uv: vec2<f32>, lod: 
         textureSampleLevel(now, samp_linear, uv + (1.0 - settled) * adrift, lod), settled);
 }
 
+// Derselbe Bildpunkt fragt öfter hintereinander an einem Ort: Der letzte bleibt stehen.
+var<private> front_xz: vec2<f32> = vec2<f32>(1e9);
+var<private> front_last: Front;
+
 fn front_here(xz: vec2<f32>) -> Front {
-    return front_on_ground(xz, past_height);
+    if (any(xz != front_xz)) {
+        front_last = front_on_ground(xz, past_height);
+        front_xz = xz;
+    }
+    return front_last;
+}
+
+// Trockenes Land: höher, als hier Wasser steigt, samt dem Weg, um den die Suche nach der Uferlinie den
+// Punkt noch verschiebt, und weiter vom Ufer weg, als ein Bach in der Totale breit gezeichnet wird.
+// Liest beide Stände nur einmal; `front_here` kostet ein Mehrfaches, sein `top` liegt nie höher.
+fn is_dry(p: vec3<f32>, footprint: f32) -> bool {
+    let at = drifted(p.xz, shift, settled);
+    var top = max(water_level_at(at.zw), frame.grid.w);
+    var shore = channel_at(at.zw).shore;
+    if (gliding()) {
+        let past = past_at(at.xy);
+        top = max(top, past.x);
+        shore = mix(past.y, shore, settled);
+    }
+    if (frame.settle.w > 0.0) {
+        top = max(top, front_here(p.xz).top);
+    }
+    return shore > 0.15 + 0.5 * (1.0 + sw(SW_WATER_MIN_PX)) * footprint
+        && p.y > top + 0.16 + max(stream_at(p.xz).lift, 0.0);
 }
 
 fn level_here(xz: vec2<f32>) -> f32 {
@@ -932,11 +959,10 @@ fn fs_main(in: FullscreenOut) -> Out {
     var dist = distance(cam, p);
     let pixel = 2.0 * tan(0.5 * frame.camera.y) * frame.viewport.w * dist;
     let steep = max(-ray.y, 0.08);
-    // Land abseits des Wassers: höher als jede Welle reicht und breiter vom Ufer weg, als
-    // ein Bach in der Totale gezeichnet wird. Durchs Kronendach schimmert er noch, also nur,
-    // wo es weit und breit keinen gibt.
-    if (sw_on(SW_WATER_LEAN) && raw_depth > 0.0 && (cls != CLASS_VEGETATION || pixel < 0.006 || shown_flow(p.xz, 6.0).w < 1e-4)
-        && p.y > front_here(p.xz).top + 0.5 && shown_channel(p.xz).shore > 0.3 + 6.0 * pixel) {
+    // Durchs Kronendach schimmert ein Bach noch, also dort nur, wo es weit und breit keinen gibt.
+    let lean_land = sw_on(SW_WATER_LEAN) && raw_depth > 0.0;
+    if (lean_land && (cls != CLASS_VEGETATION || pixel < 0.006 || shown_flow(p.xz, 6.0).w < 1e-4)
+        && is_dry(p, pixel / sqrt(steep))) {
         discard;
     }
     // Ein Fall steht dem Blick entgegen: sein Muster ist nicht verkürzt wie eine Ebene.
@@ -960,13 +986,22 @@ fn fs_main(in: FullscreenOut) -> Out {
     // Tief unter dem Spiegel liegt keine Uferlinie.
     if (on_ground && footprint < 0.06 && (!sw_on(SW_WATER_LEAN) || p.y > level_here(p.xz) - 0.3)) {
         var t = 0.0;
+        // Eingrenzung: zuletzt über und unter dem Boden. Am Fuß einer Wand spränge der Schritt sonst zwischen
+        // davor und dahinter hin und her und endete im Fels, wo schon der Spiegel des oberen Laufs gilt.
+        var over = -1.0;
+        var under = 1.0;
         for (var i = 0; i < 3; i++) {
             let q = p + ray * t;
             let e = 0.5 * surface_texel();
             let gx = ground_at(q.xz + vec2<f32>(e, 0.0)) - ground_at(q.xz - vec2<f32>(e, 0.0));
             let gz = ground_at(q.xz + vec2<f32>(0.0, e)) - ground_at(q.xz - vec2<f32>(0.0, e));
             let slope = min(ray.y - dot(vec2<f32>(gx, gz) / (2.0 * e), ray.xz), -0.1);
-            t = clamp(t - (q.y - ground_at(q.xz)) / slope, -0.12, 0.12);
+            let above = q.y - ground_at(q.xz);
+            if (above > 0.0) { over = max(over, t); } else { under = min(under, t); }
+            t = clamp(t - above / slope, -0.12, 0.12);
+            if (t < over || t > under) {
+                t = 0.5 * (max(over, -0.12) + min(under, 0.12));
+            }
         }
         p += ray * t;
     }
@@ -987,6 +1022,10 @@ fn fs_main(in: FullscreenOut) -> Out {
             p = q;
             dist = distance(cam, p);
         }
+    }
+
+    if (lean_land && cls == CLASS_VEGETATION && canopy == 1.0 && is_dry(p, footprint)) {
+        discard;
     }
 
     let front = front_here(p.xz);

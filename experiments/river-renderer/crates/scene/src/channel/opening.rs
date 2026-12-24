@@ -227,10 +227,15 @@ pub(super) fn field(input: &Input, before: &Wet, old: &Before, now: &[Vec<Statio
         // Wo ein Bett aufgeht, rutscht nichts. In der Rinne bleibt der Versatz: An ihrem Saum stünde sonst
         // ein Grat im Hauptfluss.
         let slides = 1.0 - smoothstep(0.0, 0.15, (t.opens * beyond).max(shuts));
-        (
-            [w * start, 1.0 - w * (1.0 - takes)].map(half_bits),
-            [x * slides, z * slides, arrives.max(TOUCHED), leaves].map(half_bits),
-        )
+        // Unmerklich wenig Versatz ist keiner: Wo auch kein Bett aufgeht, spart sich der Shader alles Weitere.
+        let seen = smoothstep(0.5 * drift::LEAST, 1.5 * drift::LEAST, x.hypot(z));
+        let bed = [w * start, 1.0 - w * (1.0 - takes)].map(half_bits);
+        if seen == 0.0 && bed == calm.0 {
+            return calm;
+        }
+        // `+ 0.0` macht aus −0 eine 0: Das Feld ruht dort Bit für Bit.
+        let [x, z] = [x, z].map(|v| v * slides * seen + 0.0);
+        (bed, [x, z, arrives.max(TOUCHED), leaves].map(half_bits))
     };
     let (beds, drift) = at.into_iter().enumerate().map(bits).unzip();
     Opening { size, beds, drift }
@@ -684,6 +689,37 @@ mod tests {
             let on_the_way = (65.0..85.0).contains(&x) && (38.0..48.0).contains(&z);
             let most = if on_the_way { 0.03 } else { 0.25 };
             assert!(bed[0] < most && bed[1] > 1.0 - most, "Bett bei {x}/{z}: {bed:?}");
+        }
+    }
+
+    /// Wo der Versatz eines wandernden Laufs unmerklich ausläuft, ruht das Feld: Sonst rechnete der Shader auf der halben
+    /// Welt einen Übergang, den niemand sieht. Merklicher Versatz bleibt.
+    #[test]
+    fn the_field_rests_where_the_drift_fades_out() {
+        let input = input();
+        // Hin und zurück: Auch wo der Versatz negativ ist, bleibt keine −0 stehen.
+        for (from, to) in [(0.0, 6.0), (6.0, 0.0)] {
+            let (old, now) = (run(from), [run(to)]);
+            let moves = drift::moves(&Before::new(&input, [&old[..]].into_iter()), &now);
+            let raw = drift::field(&input, &now, &moves);
+            let field = field(&input, &old, &now, &moves);
+            let (mut faint, mut clear) = (0, 0);
+            for (k, d) in field.drift.iter().enumerate() {
+                let [i, j] = [k % field.size, k / field.size].map(|t| (t as f32 + 0.5) / FINE as f32 - 0.5);
+                let [x, z, ..] = drift::sample(&raw, input.n, i, j);
+                let far = x.hypot(z);
+                // Wo zugleich ein Bett aufgeht, bleibt dessen Uhr, nur ohne Versatz.
+                let shut = field.beds[k] == [0.0, 1.0].map(half_bits);
+                if far > 0.0 && far < 0.5 * drift::LEAST {
+                    faint += 1;
+                    assert!(if shut { *d == [0; 4] } else { d[..2] == [0; 2] }, "{far} bei {i}/{j}: {d:?}");
+                } else if (65.0..85.0).contains(&i) && (38.0..48.0).contains(&j) && far > 1.5 * drift::LEAST {
+                    // Mitten auf dem Weg; an den Schultern der Biegung geht das Bett auf, dort rutscht nichts.
+                    clear += 1;
+                    assert!(d[..2] != [0; 2], "{far} bei {i}/{j} ging verloren");
+                }
+            }
+            assert!(faint > 200 && clear > 500, "der Test sieht den Fall nicht: {faint}, {clear}");
         }
     }
 }

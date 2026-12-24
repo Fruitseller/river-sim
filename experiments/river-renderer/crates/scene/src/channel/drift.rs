@@ -17,7 +17,7 @@ const WIDTHS: f32 = 6.0;
 /// Kleinere Läufe (Zellen Einzugsgebiet) zeichnet niemand (`Params::min_discharge`).
 const FLOW: f32 = 160.0;
 /// Weniger Versatz (Welt) sieht niemand.
-const LEAST: f32 = 0.02;
+pub(super) const LEAST: f32 = 0.02;
 /// Über so viele Stützpunkte je Seite ist der Versatz gemittelt, und so läuft er an einem Ende aus.
 const SMOOTH: usize = 10;
 /// So viele Stützpunkte ohne Vorgänger überbrückt der Versatz, und so weit (Welt) darf er springen.
