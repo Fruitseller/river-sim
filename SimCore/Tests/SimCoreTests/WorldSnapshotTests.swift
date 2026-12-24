@@ -411,7 +411,7 @@ final class WorldSnapshotTests: XCTestCase {
     }
 
     /// Vorprüfung ohne Vollladen: Version und Config stehen am Dateianfang, damit
-    /// ein Frontend entscheiden kann, ob es die Welt darstellen kann (`Main.gd`
+    /// ein Frontend entscheiden kann, ob es die Welt darstellen kann (das Spiel
     /// prüft so die Gitterauflösung, bevor es die laufende Welt ersetzt).
     func testPeekReadsHeaderWithoutLoadingFields() throws {
         var config = cfg(n: 96)

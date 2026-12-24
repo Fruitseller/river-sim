@@ -5,8 +5,7 @@ import XCTest
 
 /// Wächter für die Quellen der Sedimentfahnen (Issue #174, Paket C):
 /// `SedimentPlume` und ihr Weg durch das Frame-Protokoll. Die Weichzeichnung
-/// selbst ist Shader-Sache (`ocean.gdshader`), Uniform-Vertrag in
-/// `WaterUniformsTests`.
+/// selbst ist Sache des Shaders.
 final class SedimentPlumeTests: XCTestCase {
 
     /// Spalten `i < 6` Meer, rechts Land. In Zeile 10 läuft ein Fluss von

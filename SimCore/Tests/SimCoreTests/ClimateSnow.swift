@@ -218,8 +218,8 @@ final class ClimateSnow: XCTestCase {
         }
     }
 
-    /// `dt = 0` ist ein exakter No-Op auf der Bilanz (der Sculpt-Pfad in
-    /// `SimNode.recomputeFlow` verlässt sich darauf) — nur die Temperatur wird
+    /// `dt = 0` ist ein exakter No-Op auf der Bilanz (der Sculpt-Pfad
+    /// `Terrain.recomputeFlowAfterEdit` verlässt sich darauf) — nur die Temperatur wird
     /// nachgezogen.
     func testZeroStepLeavesTheBalanceUntouched() {
         let t = Terrain(config: cfg(n: 96), seed: 7)

@@ -6,8 +6,7 @@ import XCTest
 /// Alle drei rechnen mit derselben Kreisgeometrie wie `Terrain.forEachBrushCell`
 /// (Radius in WELT-Einheiten, quadratischer Abstand ≤ 1 in Radius-Einheiten) —
 /// „im Pinsel" und „außerhalb" dürfen zwischen den Suiten nicht auseinanderlaufen.
-/// Deshalb liegen sie hier statt als private Kopie je Testklasse (dieselbe
-/// Begründung wie bei `captures` in `RepoSource.swift`).
+/// Deshalb liegen sie hier statt als private Kopie je Testklasse.
 
 /// Zellen im Pinselkreis.
 func brushCells(center: (Double, Double), radiusWorld: Double,

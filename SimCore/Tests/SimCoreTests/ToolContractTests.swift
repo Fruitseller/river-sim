@@ -1,58 +1,24 @@
 import XCTest
 @testable import SimCore
 
-/// Wächter für den WERKZEUG-Vertrag zwischen Game-Layer und `BrushTool`
-/// (Issues #53, #79).
+/// Wächter der Werkzeug-Modi `BrushTool` (Issues #53, #79): jedes `case` wird
+/// als Wirkung auf einem echten Terrain geprüft. Das verhindert ein `case`,
+/// das auf die falsche Terrain-Operation zeigt oder ihre Argumente vertauscht;
+/// im Spiel sähe das wie ein Physik-Bug aus.
 ///
-/// Über die Brücke geht nur eine ZAHL (`SimNode.brush(mode:)`). Die Bedeutung
-/// dieser Zahl steht zwangsläufig doppelt — als `case` von `BrushTool` (seit #79
-/// in SimCore) und als `"mode"` in der Werkzeug-Tabelle von `Main.gd`. Die
-/// GDScript-Seite ist headless nicht ausführbar und bleibt Text-Match (dasselbe
-/// Verfahren wie bei den Render-Verträgen, s. `RepoSource`); die Swift-Seite ist
-/// seit dem Umzug AUSFÜHRBAR: das Routing jedes `case` wird als Wirkung auf
-/// einem echten Terrain geprüft, nicht mehr per Quelltext-Parsing des `switch`.
-///
-/// Was die Tests verhindern: eine Zeile in der Tabelle ohne `case` — vorher fiel
-/// der `switch` auf `default: break`, das Werkzeug malte einfach nichts, und im
-/// Spiel sah das wie ein Physik-Bug aus — und ein `case`, das auf die falsche
-/// Terrain-Operation zeigt oder ihre Argumente vertauscht (dieselbe
-/// Failure-Mode, nur eine Zeile weiter).
+/// Dass die NUMMERN der Werkzeuge im Spiel zu den `case` passen, prüfen
+/// `every_tool_shapes_the_real_world` (`crates/sim/tests/live.rs`) und
+/// `every_tool_changes_heights_inside_the_radius_only`
+/// (`crates/simbridge/tests/world.rs`) über die Brücke.
 final class ToolContractTests: XCTestCase {
 
-    func testBrushToolCasesMatchTheGameToolTable() throws {
-        let main = try RepoSource.probe("game/scripts/Main.gd")
-        let tableModes = try main.integers(pattern: "\"mode\": ([0-9]+)")
-        XCTAssertFalse(tableModes.isEmpty,
-                       "Werkzeug-Tabelle in Main.gd nicht gefunden — trägt jede Zeile \"mode\"?")
-        XCTAssertEqual(tableModes, BrushTool.allCases.map(\.rawValue),
-                       "Werkzeug-Tabelle (Main.gd) und BrushTool (SimCore) sind "
-                       + "auseinandergelaufen: \(tableModes) gegen "
-                       + "\(BrushTool.allCases.map(\.rawValue))")
-        // Die Zahl IST der Rohwert der Aufzählung: lückenlos ab 0, in derselben
-        // Reihenfolge. Sonst müsste der Game-Layer die Zuordnung kennen, und
-        // genau das soll die Tabelle abschaffen.
-        XCTAssertEqual(tableModes, Array(0..<tableModes.count),
-                       "Werkzeug-Modi müssen lückenlos ab 0 in Tabellen-Reihenfolge stehen")
-    }
-
-    /// Die Pinselkuppel in `Main.gd` (Issue #174, Paket E) zeigt die Form der
-    /// Wirkung: ihr Profil ist (1 − d²)^p mit p = 2 für alle Werkzeuge und p = 4
-    /// für die Spitzhacke. Die GDScript-Seite ist Text, die Swift-Seite wird
-    /// GEMESSEN: Δh je Zelle geteilt durch Δh im Zentrum muss genau dieses
-    /// Profil sein. Ändert jemand das Gewicht in `Terrain.forEachBrushCell`
-    /// oder die Spitze der Spitzhacke, zeigte die Kuppel sonst still eine
-    /// falsche Form.
-    func testBrushDomeFollowsTheBrushFalloff() throws {
-        let main = try RepoSource.probe("game/scripts/Main.gd")
-        assertContains(main, "const BRUSH_FALLOFF_POWER := 2.0",
-                       hint: "Standard-Exponent der Kuppel == Gewicht in Terrain.forEachBrushCell")
-        assertContains(main, "return pow(1.0 - d * d, power)",
-                       hint: "Kuppelprofil ist (1 − d²)^p")
-        XCTAssertEqual(main.count(of: "\"falloff_power\":"), 1,
-                       "Nur die Spitzhacke weicht vom Standardprofil ab")
-        XCTAssertEqual(try main.integers(pattern: "\"mode\": 5,[^}]*\"falloff_power\": ([0-9]+)"), [4],
-                       "Spitzhacke (mode 5) trägt falloff_power 4 (Terrain.pickaxe: w²)")
-
+    /// Der Pinsel-Ausblick des Spiels (`falloff` in `crates/game/src/tools.rs`)
+    /// zeigt die Form der Wirkung: (1 − d²)^p mit p = 2 für alle Werkzeuge und
+    /// p = 4 für die Spitzhacke (`Terrain.pickaxe`: w²). Gemessen wird Δh je
+    /// Zelle geteilt durch Δh im Zentrum. Ändert jemand das Gewicht in
+    /// `Terrain.forEachBrushCell` oder die Spitze der Spitzhacke, muss der
+    /// Ausblick mit.
+    func testBrushProfileFollowsTheFalloff() {
         func assertProfile(_ tool: BrushTool, cells: Double, power: Double, sign: Double) {
             let t = makeTerrain()
             let before = t.h
@@ -72,14 +38,10 @@ final class ToolContractTests: XCTestCase {
         assertProfile(.pickaxe, cells: Terrain.pickaxeMaxCells, power: 4, sign: -1)
     }
 
-    // MARK: - Verhaltens-Tests (die zweite Hälfte des Vertrags, Issue #79)
+    // MARK: - Wirkung je Werkzeug (Issue #79)
     //
-    // Die ZAHL stimmt, aber tut ihr `case` auch das Gemeinte? Früher las das ein
-    // Quelltext-Parser aus dem `switch`; der sah vertauschte Argumente nicht und
-    // brach bei jeder Umformung ohne Verhaltensänderung. Jetzt läuft jedes
-    // Werkzeug auf einem echten Terrain und seine charakteristische WIRKUNG wird
-    // geprüft — auf seed-gleichen Terrains, damit nur das Werkzeug den
-    // Unterschied macht.
+    // Jedes Werkzeug läuft auf seed-gleichen Terrains, damit nur das Werkzeug
+    // den Unterschied macht.
 
     /// Klein genug für flinke Terrain-Bauten (jeder Test generiert frisch),
     /// groß genug, dass der 6-Zellen-Pinsel samt Außenrand aufs Gitter passt.
@@ -201,8 +163,7 @@ final class ToolContractTests: XCTestCase {
     }
 
     /// Sechs Werkzeuge, sechs verschiedene Wirkungen: kein `case` darf still auf
-    /// die Operation eines anderen zeigen (z. B. Glätten ruft Aufrauen — die
-    /// Failure-Mode, für die früher der Switch-Parser da war).
+    /// die Operation eines anderen zeigen (z. B. Glätten ruft Aufrauen).
     ///
     /// BEWUSST redundant zu den Einzeltests oben: die pinnen je Werkzeug eine
     /// charakteristische Wirkung, dieser Vergleich schließt die Lücke dazwischen

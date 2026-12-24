@@ -2,7 +2,7 @@ import XCTest
 @testable import SimCore
 
 /// Wächter für öffentliche `Terrain`-API, die bisher nur INDIREKT (über die
-/// Godot-Extension bzw. als Nebenwirkung anderer Tests) abgedeckt war:
+/// Brücke bzw. als Nebenwirkung anderer Tests) abgedeckt war:
 /// die Generierung `generate(seed:)`, die Pinsel `smooth`/`roughen` und die
 /// Abkling-Rate der Hebung `upliftDecayRatePer100y()`.
 ///
@@ -42,7 +42,7 @@ final class TerrainAPITests: XCTestCase {
     }
 
     /// `generate` auf einem BESTEHENDEN, gealterten Terrain (im Spiel: neuer
-    /// Seed auf demselben `SimNode`) liefert dieselbe Welt wie ein frisches
+    /// Seed in derselben Sitzung) liefert dieselbe Welt wie ein frisches
     /// Terrain mit diesem Seed. Das ist die Zusicherung, an der
     /// `resetToAllocated` hängt — bliebe ein Feld stehen, entschiede nicht mehr
     /// der Seed allein über Relief, Entwässerung und Bewuchs.
@@ -370,8 +370,8 @@ final class TerrainAPITests: XCTestCase {
 
     // MARK: - recomputeFlowAfterEdit()
 
-    /// Der Nach-Strich-Auffrischer ist die feste Aufruf-Reihenfolge, die bis
-    /// Issue #93 in der GDExtension stand. Sie gehört hierher, weil sie
+    /// Der Nach-Strich-Auffrischer ist eine feste Aufruf-Reihenfolge
+    /// (Issue #93). Sie gehört hierher, weil sie
     /// ausschließlich `Terrain`-Pässe taktet — und weil nur hier prüfbar ist,
     /// dass sie GENAU diese Reihenfolge fährt: das Ergebnis muss bit-gleich zu
     /// den vier Aufrufen von Hand sein (Fingerabdruck über das ganze

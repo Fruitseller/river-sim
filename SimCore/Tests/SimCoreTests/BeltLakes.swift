@@ -5,7 +5,7 @@ import XCTest
 @testable import SimRender
 
 /// Messreihe zu Issue #174 (Befund „Seen in den Mäanderschlingen"): welche
-/// Raster-Seen malt `terrain.gdshader` innerhalb und außerhalb des
+/// Raster-Seen malt der Shader innerhalb und außerhalb des
 /// Mäandergürtels, wie tief sind sie (in Bankfull-Tiefen) und woher kommen
 /// sie? Tabellen: `docs/zielbild-measurements.md`
 /// § Geister-Seen im Mäandergürtel.
@@ -246,7 +246,7 @@ final class BeltLakeTests: XCTestCase {
         let years = env["RS_YEARS"].flatMap { Double($0) } ?? 2305
         let tgt = (env["RS_TARGET"] ?? "13.8,6.8").split(separator: ",").compactMap { Double($0) }
         let rad = env["RS_RADIUS"].flatMap { Int($0) } ?? 70
-        // Zeitraffer-Takt der App: ~15 Jahre je Schritt (`Main.gd`, SIM_TICK_SECONDS).
+        // Zeitraffer-Takt der App: ~15 Jahre je Schritt.
         let dt = env["RS_DT"].flatMap { Double($0) } ?? 15
         let t = Terrain(config: .production, seed: seed, settleYears: SimConfig.productionSettleYears)
         while t.years < years - 1e-6 { t.step(dtYears: min(dt, years - t.years)) }

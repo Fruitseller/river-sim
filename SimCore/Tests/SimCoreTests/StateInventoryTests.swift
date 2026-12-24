@@ -388,7 +388,7 @@ final class StateInventoryTests: XCTestCase {
                           + "stünde dort die Ableitung des VORHERIGEN Terrains, "
                           + "bis der zuständige Pass sie neu baut.")
         }
-        let cleared = try SourceProbe(body, language: .swift)
+        let cleared = try SourceProbe(body)
             .captures(pattern: "([A-Za-z_][A-Za-z0-9_]*) = \\[\\]")
         for name in cleared {
             XCTAssertTrue(expected.contains(name),

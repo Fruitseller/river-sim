@@ -18,7 +18,7 @@ import XCTest
 ///    hinterlassen keine veraltete Maske
 ///
 /// Seit Issue #214 fährt der Wächter die Reihenfolge über den FRAME
-/// (`RenderState.frame` — dieselbe wie `Main.gd`); interne Zwischenergebnisse
+/// (`RenderState.frame`, wie das Spiel); interne Zwischenergebnisse
 /// (Bandabdeckung, nasse Wiese, Gürtel-Material) werden mit `@testable` nur
 /// BEOBACHTET. Die beiden Einzelschritt-Tests unten (Reinheit des Maskenpfads,
 /// Maske vor dem ersten Wasser) tragen ihre Begründung am Test.
@@ -30,8 +30,7 @@ final class WaterProtectMaskTests: XCTestCase {
         agedWorld(renderConfig(n: 192), years: years, seed: seed)
     }
 
-    /// Der Render-Takt aus `Main.gd` — seit Issue #214 über den Frame:
-    /// Bänder, Wasserfeld und Masken entstehen gemeinsam in Frame-Reihenfolge.
+    /// Ein Frame: Bänder, Wasserfeld und Masken entstehen gemeinsam.
     @discardableResult
     private func refresh(_ render: RenderState, _ terrain: Terrain)
         -> (water: [UInt8], mask: [UInt8]) {
@@ -288,7 +287,7 @@ final class WaterProtectMaskTests: XCTestCase {
                        refresh(RenderState(geometryMode: true), terrain).mask)
     }
 
-    /// Laden: eine ANDERE Terrain-Instanz kommt herein (wie `SimNode.loadWorld`).
+    /// Laden: eine ANDERE Terrain-Instanz kommt herein.
     func testLoadLeavesNoStaleMask() throws {
         let saved = aged(seed: 4242)
         let path = FileManager.default.temporaryDirectory

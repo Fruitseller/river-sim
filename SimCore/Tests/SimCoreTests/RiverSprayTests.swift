@@ -56,7 +56,7 @@ final class RiverSprayTests: XCTestCase {
 
     /// Die Quelle trägt den Deckel des Bands an der Kante (`profile.y`, der
     /// höhere der beiden Kanten), damit die Gischt ihre Tiefe wie das Wasser
-    /// darunter auf ihn schreibt (spray.gdshader). Mit der wahren Tiefe
+    /// darunter auf ihn schreibt. Mit der wahren Tiefe
     /// verdeckte das Gelände, über dem das Band nur dank Deckel liegt, die
     /// fallende Gischt mit gezackter Unterkante (Eigner-Befund zu #302).
     /// Nie unter dem Wasser selbst.
@@ -85,7 +85,7 @@ final class RiverSprayTests: XCTestCase {
         XCTAssertTrue(RiverSpray.emitters(strip(step.reversed()), cellSize: cs).isEmpty)
     }
 
-    /// Der Partikeldeckel je Quelle in `RiverSpray.gd` ist `rateMax ×
+    /// Der Partikeldeckel je Quelle ist `rateMax ×
     /// cycleSeconds`; der Deckelfall (96 Quellen × 64 Partikel) ist so
     /// gemessen (docs/look/river-spray/README.md). Wer eine der beiden Zahlen
     /// hebt, misst das Hochladen neu.
@@ -286,36 +286,5 @@ final class RiverSprayTests: XCTestCase {
             XCTAssertGreaterThan(e.lid, e.position.y, "Quelle \(e.position) ohne Deckel über dem Wasser")
         }
         XCTAssertEqual(SprayEmitter.flatten(mesh.spray).count, mesh.spray.count * SprayEmitter.stride)
-    }
-
-    /// Die Gischt schreibt ihre Tiefe über DIESELBE Deckel-Projektion wie
-    /// Band und Korridor (`corridor_lid.gdshaderinc`, die eine Quelle), mit
-    /// dem Deckel-Abstand ihrer Quelle über jedem Partikel; eine eigene
-    /// Projektion oder die wahre Tiefe brächte die gezackte Unterkante zurück,
-    /// der feste Deckel der Kante ließ den Nebel am Fuß das Ufer davor
-    /// überdecken. Der Abstand reist im vierten Kanal von INSTANCE_CUSTOM, die
-    /// Fallrichtung deshalb als Winkel.
-    func testSprayWritesItsDepthOnTheBandLid() throws {
-        let shader = try RepoSource.probe("game/shaders/spray.gdshader")
-        assertContains(shader, "#include \"res://shaders/corridor_lid.gdshaderinc\"",
-                       hint: "Gischt bindet die Deckel-Projektion ein")
-        assertContains(shader, "float lid_above = max(INSTANCE_CUSTOM.w, 0.0);",
-                       hint: "Deckel-Abstand der Quelle aus INSTANCE_CUSTOM.w")
-        assertContains(shader, "POSITION = corridor_clip(world, p.y + lid_above, cam, VIEW_MATRIX, PROJECTION_MATRIX);",
-                       hint: "Gischt-Tiefe auf dem Deckel, je Partikel über ihm")
-        assertContains(shader, "vec2 dir = vec2(cos(INSTANCE_CUSTOM.x), sin(INSTANCE_CUSTOM.x));",
-                       hint: "Fallrichtung als Winkel")
-        let gd = try RepoSource.probe("game/scripts/RiverSpray.gd")
-        assertContains(gd, "return Color(atan2(data[b + 4], data[b + 3]), data[b + 5], data[b + 6],",
-                       hint: "RiverSpray.gd packt Winkel, Fallhöhe, Breite")
-        assertContains(gd, "maxf(data[b + 8] - data[b + 1], 0.0))",
-                       hint: "RiverSpray.gd packt den Deckel über dem Ursprung")
-        assertContains(gd, "const STRIDE := \(SprayEmitter.stride)",
-                       hint: "STRIDE in RiverSpray.gd == SprayEmitter.stride")
-        let common = try RepoSource.probe("game/shaders/corridor_common.gdshaderinc")
-        assertContains(common, "#include \"res://shaders/corridor_lid.gdshaderinc\"",
-                       hint: "Band und Korridor nehmen dieselbe Deckel-Projektion")
-        XCTAssertEqual(common.count(ofIdentifier: "corridor_lid_point_ref"), 0,
-                       "Deckel-Projektion nur in corridor_lid.gdshaderinc")
     }
 }

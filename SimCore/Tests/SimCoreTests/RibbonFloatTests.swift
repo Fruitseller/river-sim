@@ -8,13 +8,13 @@ import XCTest
 ///
 /// Gerenderte Höhe = `renderSurfaceHeight` der Sim-Höhe × `heightScale`, über
 /// Seen so weit zum Spiegel gehoben wie im Terrain-Vertex-Shader. Die
-/// Relief-Verschiebung des Bakes fehlt bewusst: `relief_bake.gdshader`
-/// gewichtet sie mit `1 − Schutzmaske`, und die Schutzmaske deckt jedes Band
+/// Relief-Verschiebung fehlt bewusst: sie ist mit `1 − Schutzmaske`
+/// gewichtet, und die Schutzmaske deckt jedes Band
 /// samt `WaterRender.protectSeamCells` Saum — unter einem Band ist sie null.
 /// Das Kronendach hebt das Gelände nur an (verdeckt also höchstens Wasser,
 /// lässt es nie schweben) und fehlt ebenso.
 ///
-/// Gemessen wird an der WASSERLINIE (`water.gdshader`: sichtbar ist das
+/// Gemessen wird an der WASSERLINIE (sichtbar ist das
 /// Wasser für |2u − 1| ≤ (1 − `ribbonWaterline`) · visible(alpha)): liegt
 /// die Wasserfläche dort über dem Gelände, sieht man unter ihrer Kante das
 /// Gelände — die Platte schwebt. In der Bandmitte darf Wasser über dem Bett

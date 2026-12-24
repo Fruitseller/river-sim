@@ -51,7 +51,7 @@ final class RenderByteTests: XCTestCase {
     }
 
     /// Totalität: nicht-endliche Werte müssen ein definiertes Byte liefern,
-    /// statt den Prozess abzureißen. Ein Abbruch der Extension wäre die
+    /// statt den Prozess abzureißen. Ein Abbruch des Spiels wäre die
     /// schlechtere Antwort als ein sichtbar falsches Pixel — ungültige Zahlen
     /// sind hier ein angezeigter Zustand und keine Unmöglichkeit
     /// (`TerrainDiagnostics` zählt sie als Kennzahl `invalid` und malt sie magenta).

@@ -5,8 +5,8 @@ import XCTest
 @testable import SimRender
 
 /// Wächter für das Frame-Protokoll (Issue #94): `RenderState.frame` liefert die
-/// Puffer eines Frames, Reihenfolge und Drosseln leben in SimRender statt in
-/// `Main.gd`.
+/// Puffer eines Frames, Reihenfolge und Drosseln leben in SimRender und nicht
+/// beim Aufrufer.
 final class RenderFrameTests: XCTestCase {
 
     /// Kleine Welt mit zwei Hand-Kanälen: genug für Band-Bau und Dirty-Vertrag,
@@ -171,8 +171,7 @@ final class RenderFrameTests: XCTestCase {
                        "Ein Sim-Schritt ohne Bewegung baut nicht")
     }
 
-    /// Ende-zu-Ende über die Sitzung (der Weg von `Main._finish_stroke` und
-    /// `Main._load_world`): nach Pinsel und Nachzug ist der Endstand derselbe,
+    /// Ende-zu-Ende über die Sitzung (Strichende und Laden): nach Pinsel und Nachzug ist der Endstand derselbe,
     /// den das Laden dieser Welt zeigt — Wald, Schutzmaske und Bänder
     /// bit-gleich. Vor dem Fix blieb der Band-Bau des Vor-Pinsel-Stands
     /// stehen; gemessen (n = 192, 13 Pinselorte) wichen danach 201–853
@@ -261,98 +260,5 @@ final class RenderFrameTests: XCTestCase {
                                                   bandChannelFlags: ribbons.bandChannelFlags,
                                                   bandCoverage: ribbons.bandCoverage,
                                                   deferTail: true))
-    }
-
-    // MARK: - Vertrag mit Main.gd
-
-    /// `Main.gd` meldet den Auslöser als Zahl; die Konstanten dort müssen die
-    /// Rohwerte von `FrameTrigger` tragen. Und die Taktung liegt nicht mehr dort.
-    func testMainUsesTheFrameTriggerValues() throws {
-        let main = try RepoSource.probe("game/scripts/Main.gd")
-        let names: [FrameTrigger: String] = [
-            .settled: "FRAME_SETTLED", .jumpChunk: "FRAME_JUMP_CHUNK",
-            .timelapse: "FRAME_TIMELAPSE", .stroke: "FRAME_STROKE",
-        ]
-        XCTAssertEqual(names.count, FrameTrigger.allCases.count)
-        for (trigger, name) in names {
-            assertContains(main, "const \(name) := \(trigger.rawValue)",
-                           hint: "FrameTrigger.\(trigger) == Main.gd \(name)")
-        }
-        // Die Schlüssel des Frame-Dictionarys: was die Brücke setzt, liest Main.gd.
-        // Seit dem Hintergrund-Schritt (perf-measurements §L) trägt der Frame
-        // auch Höhe, Jahr, Seespiegel, Höhenbänder und das Band-Mesh: der
-        // Hauptthread lädt den Stand hoch, den der Job verpackt hat, und fragt
-        // die Sim dafür nicht noch einmal.
-        let bridge = try RepoSource.probe("Extension/Sources/RiverSimGD/SimNode.swift")
-        for key in ["trigger", "year", "heights", "water", "water_blend", "color", "surface",
-                    "cover", "flow", "protect", "forest", "plume", "filled", "bands", "ribbons",
-                    "ribbon_verts", "ribbon_colors", "ribbon_uvs", "ribbon_uv2s", "ribbon_flows",
-                    "ribbon_indices"] {
-            assertContains(bridge, "out[Variant(\"\(key)\")]",
-                           hint: "SimNode.packFrame setzt den Schlüssel \(key)")
-            XCTAssertTrue(main.contains("frame[\"\(key)\"]") || main.contains("frame.has(\"\(key)\")")
-                          || main.contains("frame.get(\"\(key)\""),
-                          "Main.gd liest den Frame-Schlüssel \(key) nicht")
-        }
-        // EINZIGE Ausnahme (Issue #214): die Band-Anfänge gehören zum Mesh
-        // (Struktur wie der Typ-Kanal), aber Main malt einen Dreiecks-Supp —
-        // die Godot-Wächter (river_ribbons, water_geometry) zählen je Band
-        // und lesen sie aus dem Frame; der Einzel-Callable dafür ist weg.
-        assertContains(bridge, "out[Variant(\"ribbon_strip_starts\")]",
-                       hint: "SimNode.packFrame setzt die Band-Anfänge")
-        XCTAssertTrue(main.count(ofIdentifier: "ribbon_strip_starts") == 0,
-                      "Main.gd liest ribbon_strip_starts — gehört den Wächtern (s. oben)")
-        for gone in ["filledBytes", "heightBands", "riverRibbonVerts", "riverRibbonIndices"] {
-            XCTAssertEqual(main.count(ofIdentifier: gone), 0,
-                           "Main.gd holt \(gone) selbst — der Frame bringt den Stand mit")
-        }
-        for gone in ["riversMaxDelta", "markRiversBuilt", "buildRiverRibbons",
-                     "waterFieldBytes", "waterFieldRawBytes", "protectMaskBytes",
-                     "forestMaskBytes"] {
-            XCTAssertEqual(main.count(ofIdentifier: gone), 0,
-                           "Main.gd ruft \(gone) selbst — Reihenfolge und Drossel "
-                           + "gehören in RenderState.frame (Issue #94)")
-        }
-    }
-
-    /// Außer `Main.gd` selbst kopiert kein Godot-Skript die Rohwerte von
-    /// `FrameTrigger` oder `BrushTool` (Issue #257): Tests und Werkzeuge nehmen
-    /// `Main.FRAME_*` und `Main.tool_mode(icon)`. Eine Zahl als Auslöser oder
-    /// Pinsel-Modus hielte sonst nur ein Kommentar mit Main zusammen.
-    /// `Main.gd` selbst ist nur von der Deklarations-Prüfung ausgenommen (dort
-    /// stehen die `FRAME_*`), nicht von den Rohzahl-Mustern.
-    ///
-    /// Grenzen: erkannt werden Zahl-Literale direkt im Aufruf
-    /// (`renderFrame(0, …)`, `brush(3, …)`, genau das zweite Argument von
-    /// `beginStep`, solange das erste kein Komma enthält, innerhalb einer
-    /// Zeile) und Deklarationen `const`/`var FRAME_*`. Eine
-    /// Zahl unter anderem Namen (`const SETTLED := 0`), die dann übergeben
-    /// wird, sieht der Wächter nicht.
-    func testGodotScriptsTakeTriggerAndToolValuesFromMain() throws {
-        // `Main.tool_mode` meldet ein unbekanntes Icon nur per `push_error`
-        // und gibt −1 zurück; `godot-test.sh` wertet das nicht als Fehler.
-        // Deshalb hier: jedes Icon in `tool_mode("…")` steht in `Main.TOOLS`
-        // (Review zu #320).
-        let icons = Set(try RepoSource.probe("game/scripts/Main.gd")
-            .captures(pattern: #"\{"icon": "([^"]+)", "name""#))
-        XCTAssertFalse(icons.isEmpty, "Main.TOOLS nicht gefunden")
-        for path in try RepoSource.gdscripts(under: "game") {
-            let probe = try RepoSource.probe(path)
-            for icon in try probe.captures(pattern: #"tool_mode\(\s*"([^"]+)""#) {
-                XCTAssertTrue(icons.contains(icon),
-                              "\(path): tool_mode(\"\(icon)\") — kein solches Icon in Main.TOOLS")
-            }
-            if path != "game/scripts/Main.gd" {
-                XCTAssertEqual(probe.count(of: "const FRAME_") + probe.count(of: "var FRAME_"), 0,
-                               "\(path) deklariert eine eigene FRAME_*-Kopie — Main.FRAME_* lesen")
-            }
-            for pattern in [#"renderFrame\(\s*([0-9]+)"#,
-                            #"beginStep\(\s*[^,\n]*,\s*([0-9]+)\s*[,)]"#,
-                            #"\bbrush\(\s*([0-9]+)"#] {
-                XCTAssertEqual(try probe.captures(pattern: pattern), [],
-                               "\(path) übergibt eine Rohzahl (\(pattern)) — "
-                               + "Main.FRAME_* bzw. Main.tool_mode(icon) nehmen")
-            }
-        }
     }
 }

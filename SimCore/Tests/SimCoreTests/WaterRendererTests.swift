@@ -108,14 +108,12 @@ final class WaterRendererTests: XCTestCase {
   }
 
   /// Produktionsnaher Pflicht-Wächter der Band-Geometrie und der Übergabe
-  /// Band ↔ Raster (Issue #258). Bis #258 prüften `game/tests/river_ribbons.gd`
-  /// und `water_geometry.gd` diese Aussagen in GDScript auf der Welt der
-  /// Brücke; die Kalibrierwelten der beiden Tests oben (n = 192 bzw. gepinnte
-  /// Großform, `SimConfig()`) sind eine andere Realisierung. Hier läuft die
-  /// Welt GENAU wie in `SimNode`: `SimConfig.production`,
+  /// Band ↔ Raster (Issue #258). Die Kalibrierwelten der beiden Tests oben
+  /// (n = 192 bzw. gepinnte Großform, `SimConfig()`) sind eine andere
+  /// Realisierung. Hier läuft die Welt GENAU wie über die Brücke: `SimConfig.production`,
   /// `RenderContract.defaultSeed`, `SimConfig.productionSettleYears`, Frame
   /// über `RenderState` (also `RenderContract.heightScale`/`riverLift`) und
-  /// das volle Render-Gitter (die Godot-Wächter riefen `setRenderGrid` nie).
+  /// das volle Render-Gitter.
   /// Jede Weltänderung meldet ihre Art an `RenderState.invalidate` wie
   /// `WorldSession.step` (`.advanced`) und `recomputeFlow` (`.edited`):
   /// `.edited` erzwingt den Band-Neubau im nächsten Frame, beendet laufende
@@ -124,14 +122,12 @@ final class WaterRendererTests: XCTestCase {
   /// `RiverRibbonRenderer` „gekippt auf eingelaufenen Welten" — genau die
   /// deckt dieser Lauf.
   ///
-  /// Zwei Zustände, je mit den Jahren des gelöschten GDScript-Laufs:
-  /// - A wie `river_ribbons.gd`: EIN `step(4000)` nach dem Einlauf, dann der
-  ///   erste Frame; geprüft Kante je Kantenpaar ALLER Bandtypen (Fluss,
-  ///   Delta, Altarm, wie die Schleife des alten Skripts), versunkene Mitte,
-  ///   dazu nur auf Fluss-Bändern Rang, Breite, Alpha-Sprung im Land-Abschnitt.
-  /// - B wie `water_geometry.gd`: 1000er-Schritte, ab Jahr 20.000 je Schritt
-  ///   `recomputeFlow` + Frame, bis der erste Zustand Altarm- UND Delta-Bänder
-  ///   trägt (höchstens 80.000); geprüft Mündungsspalt (wie dort nur mit
+  /// Zwei Zustände:
+  /// - A: EIN `step(4000)` nach dem Einlauf, dann der erste Frame; geprüft
+  ///   Kante je Kantenpaar ALLER Bandtypen (Fluss, Delta, Altarm),
+  ///   versunkene Mitte, dazu nur auf Fluss-Bändern Rang, Breite, Alpha-Sprung im Land-Abschnitt.
+  /// - B: 1000er-Schritte, ab Jahr 20.000 je Schritt `recomputeFlow` + Frame, bis der erste Zustand Altarm- UND Delta-Bänder
+  ///   trägt (höchstens 80.000); geprüft Mündungsspalt (nur mit
   ///   `insideOtherRiver` als Ausnahme), doppeltes Wasser und
   ///   Altarm-Kodierung.
   ///
@@ -152,7 +148,7 @@ final class WaterRendererTests: XCTestCase {
       settleYears: SimConfig.productionSettleYears)
     let settled = try WorldSnapshot.encode(ribbonWorld)
 
-    // A — `river_ribbons.gd`.
+    // A
     let ribbonRender = RenderState(geometryMode: true)
     ribbonWorld.step(dtYears: 4000)
     ribbonRender.invalidate(ribbonWorld, .advanced)
@@ -164,18 +160,17 @@ final class WaterRendererTests: XCTestCase {
     print("Produktion A (4000 J.):", geometry)
     assertRibbonGeometry(geometry)
     // Versunkene Mitte gegen die gerenderte Fläche samt See-Gate, wie
-    // `RibbonFloatTests.testRibbonWaterlineDoesNotFloat`; die Schranke ist
-    // die des gelöschten GDScript-Laufs (≤ 10 % der Mitten).
+    // `RibbonFloatTests.testRibbonWaterlineDoesNotFloat`; höchstens 10 %
+    // der Mitten.
     let float = RibbonFloat.measure(ribbonWorld, mesh: ribbonMesh, water: water)
     print(RibbonFloat.report(float, label: "Produktion A (4000 J.)"))
-    // Stichprobe wie im gelöschten `river_ribbons.gd` (≥ 1000 Land-Paare);
-    // gemessen 14.310 Mitten.
+    // Genug Stichprobe; gemessen 14.310 Mitten.
     XCTAssertGreaterThanOrEqual(float.centerPoints, 1000)
     XCTAssertLessThanOrEqual(
       Double(float.sunk), 0.10 * Double(float.centerPoints),
       "Bandmitte verschwindet unter dem Gelände")
 
-    // B — `water_geometry.gd`.
+    // B
     let handoverWorld = try WorldSnapshot.decode(settled)
     let handoverRender = RenderState(geometryMode: true)
     var now = 1.0
@@ -201,10 +196,8 @@ final class WaterRendererTests: XCTestCase {
       return XCTFail("Kein Zustand bis Jahr 80.000 trägt Altarm- UND Delta-Bänder")
     }
     print("Produktion B (\(Int(years)) J.):", handover)
-    // Schranke 0,02 wie im gelöschten `water_geometry.gd` (gemessen 0,0 im
-    // Zustand B); die Kalibrierwelt braucht 0,045 (s. Test oben, #108). Im
-    // Zustand A stand der Rest bei 0,026 — der Godot-Wächter prüfte dort nie,
-    // die Schranke gilt für B.
+    // Schranke 0,02 nur für Zustand B (gemessen 0,0). Zustand A liegt bei
+    // 0,026, die Kalibrierwelt braucht 0,045 (s. Test oben, #108).
     assertBandRasterHandover(handover, doubleWaterBound: 0.02)
   }
 
@@ -218,7 +211,7 @@ final class WaterRendererTests: XCTestCase {
   /// Messwerte des Kanten-, Rang-, Breiten- und Glattheits-Vertrags eines
   /// gebauten Meshes. Die Kante prüft jeden Bandtyp (Fluss, Delta, Altarm
   /// laufen durch dasselbe `emitRibbon`), Rang, Breite und Alpha-Sprung nur
-  /// die Fluss-Bänder, wie im gelöschten `river_ribbons.gd`.
+  /// die Fluss-Bänder.
   struct RibbonGeometry {
     var riverStrips = 0
     /// Delta- und Altarm-Bänder, nur auf der Kante geprüft.
@@ -390,8 +383,7 @@ final class WaterRendererTests: XCTestCase {
   }
 
   /// `joinOverlap`: die Zubringer-Ausnahme (Fall 2 unten) zulassen. Die
-  /// Produktionswelt prüft ohne sie, wie der gelöschte `water_geometry.gd`
-  /// (dort war `_inside_other_river` die einzige Ausnahme).
+  /// Produktionswelt prüft ohne sie.
   func bandRasterHandover(
     _ terrain: Terrain, _ mesh: RibbonMesh, joinOverlap: Bool = true
   ) -> BandRasterHandover {
@@ -438,7 +430,7 @@ final class WaterRendererTests: XCTestCase {
       // 1. Der Lauf blendet auf Deckkraft 0 aus und geht als nächster Strip
       //    weiter (derselbe Kanal), oder sein Ende liegt in einem fremden
       //    Band: `insideOtherRiver`, geometrisch, nur der eigene STRIP
-      //    ausgenommen (Port von `_inside_other_river` aus water_geometry.gd).
+      //    ausgenommen.
       // 2. Ein Zubringer mündet in einen größeren Lauf
       //    (`WaterRender.ribbonJoin*`) und läuft `ribbonJoinOverlapCells`
       //    über den Eintritt hinaus, bei schmalem Hauptlauf bis neben dessen
@@ -447,7 +439,7 @@ final class WaterRendererTests: XCTestCase {
       //    (`bandOwner`, eigener Kanal = häufigster Besitzer entlang der
       //    Mittellinie) zu `ribbonJoinCoverage` deckt. Nur auf der
       //    Kalibrierwelt (`joinOverlap`); die Produktionswelt braucht ihn
-      //    nicht und prüft damit so streng wie der frühere Godot-Wächter.
+      //    nicht und prüft damit strenger.
       let endPoint = (mesh.vertices[last] + mesh.vertices[last + 1]) * 0.5
       if insideOtherRiver(mesh, ownStrip: strip, point: endPoint, cellSize: terrain.cfg.cellSize) {
         continue
@@ -493,8 +485,7 @@ final class WaterRendererTests: XCTestCase {
     return false
   }
 
-  /// Selbsttest für `insideOtherRiver` (Port von
-  /// `_check_inside_other_river_guard` aus water_geometry.gd): das eigene
+  /// Selbsttest für `insideOtherRiver`: das eigene
   /// Band, schwach deckende Segmente (< `ribbonJoinCoverage`), unsichtbare
   /// Quellenanfänge, degenerierte Nullbreiten und Punkte hinter dem offenen
   /// Bandende dürfen die Spaltprüfung nicht überspringen; ein deckendes
@@ -533,8 +524,7 @@ final class WaterRendererTests: XCTestCase {
   }
 
   /// Liegt `point` in einem ANDEREN Fluss-Strip als `ownStrip`, der dort zu
-  /// mindestens `ribbonJoinCoverage` deckt? Port von `_inside_other_river`
-  /// (water_geometry.gd, bis #258): Spiegelbild von
+  /// mindestens `ribbonJoinCoverage` deckt? Spiegelbild von
   /// `RiverRibbonRenderer.stampCoverage` und `joinPath`, Segment zwischen zwei
   /// Kantenpaaren mit linear interpolierter Halbbreite und Deckkraft, halbe
   /// Zelle Längsüberhang an offenen Enden. QUER gilt `hw + cellSize` statt
@@ -654,8 +644,7 @@ final class WaterRendererTests: XCTestCase {
       + field[index + n + 1] * fx * fz
   }
 
-  /// Wasser für die Mündungsprüfung, wie im früheren `water_geometry.gd`
-  /// (`_is_water`): jede Zelle unter dem Meeresspiegel, sonst Wassersäule
+  /// Wasser für die Mündungsprüfung: jede Zelle unter dem Meeresspiegel, sonst Wassersäule
   /// über `pondContourLo`. Seit #174 endet ein Band auf den ersten, kaum
   /// überfluteten Meereszellen; auf dem Linux-Runner lag das Ende bei Seed
   /// 1337, Jahr 20.000, auf `sea − 0,0002`, und erst drei Zellen weiter griff

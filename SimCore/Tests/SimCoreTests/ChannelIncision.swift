@@ -6,10 +6,7 @@ import XCTest
 ///
 /// Der Nutzer meldete: auf gealterten Welten liegt das Wasser ohne sichtbaren
 /// Taleinschnitt auf dem Hang — der Boden hat keine Rinne, wo der Fluss läuft.
-/// Die Diagnose des Issues lief als Godot-Skript über `SimNode`; hier steht
-/// dieselbe Kennzahl headless in SimCore, weil Agenten die GDExtension nicht
-/// bauen (AGENTS.md § Verifikation über CI) und die Kennzahl ohnehin eine
-/// Sim-Aussage ist, keine Render-Aussage.
+/// Die Kennzahl dazu ist eine Sim-Aussage, keine Render-Aussage.
 ///
 /// KENNZAHL: mittlerer Quereinschnitt = Mittel der Höhen ±2..3 Zellen SENKRECHT
 /// zur D8-Fließrichtung minus der Zellhöhe, über alle Landzellen mit ≥ 1000

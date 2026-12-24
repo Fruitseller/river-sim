@@ -68,7 +68,7 @@ final class MeasurementGateTests: XCTestCase {
     func testDiagnosticSuffixAndGateAgreeInEveryTestFile() throws {
         var offenders: [String] = []
         for (file, source) in try testSources() {
-            for (name, body) in SourceProbe(source, language: .swift).testMethods() {
+            for (name, body) in SourceProbe(source).testMethods() {
                 let named = name.hasSuffix("Diagnostic")
                 let gated = gatesOnMeasurement(body)
                 if named && !gated {
@@ -92,7 +92,7 @@ final class MeasurementGateTests: XCTestCase {
     func testScannerSeesTheSuite() throws {
         let sources = try testSources()
         XCTAssertGreaterThan(sources.count, 10, "Testquellen nicht gefunden")
-        let methods = sources.flatMap { SourceProbe($0.source, language: .swift).testMethods() }
+        let methods = sources.flatMap { SourceProbe($0.source).testMethods() }
         XCTAssertGreaterThan(methods.count, 100, "Testmethoden nicht erkannt")
         XCTAssertTrue(methods.contains { $0.name.hasSuffix("Diagnostic") },
                       "kein einziger Messlauf erkannt — Scanner oder Konvention kaputt")
@@ -169,7 +169,7 @@ final class MeasurementGateTests: XCTestCase {
     /// verankert: ein Gate in einem `if`-Zweig oder in `XCTAssertNoThrow(…)`
     /// wirkt eben NICHT zuverlässig und soll auffallen.
     private func gatesOnMeasurement(_ body: String) -> Bool {
-        SourceProbe(body, language: .swift).codeLinesWithoutStrings.contains { line in
+        SourceProbe(body).codeLinesWithoutStrings.contains { line in
             line.trimmingCharacters(in: .whitespaces)
                 .range(of: #"^try\s+skipUnlessMeasuring\s*\([^()]*\)$"#,
                        options: .regularExpression) != nil

@@ -442,18 +442,6 @@ final class BarMaterialTests: XCTestCase {
         XCTAssertTrue(riverBend, "die Fluss-Bänder tragen die Bogenstärke")
     }
 
-    func testShadersReadBendAndSand() throws {
-        let water = try RepoSource.probe("game/shaders/water.gdshader")
-        assertContains(water, "v_bend = UV2.y", hint: "Bogenstärke aus UV2.y (Vertex-Vertrag)")
-        assertContains(water, "float outward = -(UV.x * 2.0 - 1.0) * clamp(v_bend, -1.0, 1.0);",
-                       hint: "Spiegel von WaterRender.ribbonOutward")
-        assertContains(water, "depth = clamp(depth + water_ribbon_bend_depth * outward, 0.0, 1.0);",
-                       hint: "außen tiefer, innen seichter")
-        let terrain = try RepoSource.probe("game/shaders/terrain.gdshader")
-        assertContains(terrain, "float sand = macro_rgba.a;", hint: "Sand aus dem A-Kanal der Makrofarbe")
-        assertContains(terrain, "terr = mix(terr, sand_col, sand);", hint: "Bank-Material")
-    }
-
     // MARK: - Abfluss-Vertrauen und Physik
 
     func testTrustWindow() {

@@ -5,7 +5,7 @@ import XCTest
 
 /// Messreihe zu „Wasser reißt ab" (Befund des Eigners 2026-10-18,
 /// `docs/zielbild-measurements.md` § Durchgehende Flüsse): Produktion,
-/// Jahr 2.600 und 4.000 in 1000er-Schritten wie `RS_STEP`, je Seed.
+/// Jahr 2.600 und 4.000 in 1000er-Schritten, je Seed.
 /// Aufruf: RS_MEASURE=1 swift test -c release --package-path SimCore
 /// --filter testRiverContinuityDiagnostic
 final class RiverContinuityDiagnostics: XCTestCase {

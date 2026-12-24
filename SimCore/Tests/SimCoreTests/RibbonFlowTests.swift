@@ -23,7 +23,7 @@ final class RibbonFlowTests: XCTestCase {
                 let f = mesh.flows[v]
                 for c in 0..<3 { XCTAssert((0...1).contains(f[c]), "flows[\(v)][\(c)] = \(f[c])") }
                 // Breite (w) = gemalte Bandbreite, also der Abstand des
-                // Kantenpaars; `water.gdshader` skaliert die Kräuselung quer
+                // Kantenpaars; die Kräuselung quer skaliert
                 // damit (Review Neon Nr. 7/8).
                 let pair = v - (v - lo) % 2
                 let dx = mesh.vertices[pair].x - mesh.vertices[pair + 1].x
@@ -52,17 +52,6 @@ final class RibbonFlowTests: XCTestCase {
         print("Gefälle: \(steep) steil (> 0,5), \(flat) flach (< 0,1) von \(slopes.count)")
         XCTAssertGreaterThan(steep, 0, "nirgends Gefälle")
         XCTAssertGreaterThan(flat, 0, "überall Gefälle")
-    }
-
-    /// `water.gdshader` liest die Breite aus dem Kanal statt sie je Pixel aus
-    /// Bildschirm-Ableitungen zu schätzen (Review Neon Nr. 8: der Kanal war
-    /// tot).
-    func testWaterShaderReadsTheBandWidthFromTheFlowChannel() throws {
-        let shader = try RepoSource.probe("game/shaders/water.gdshader")
-        assertContains(shader, "float band_width = max(v_flow.w, 0.0);",
-                       hint: "Bandbreite kommt aus RibbonMesh.flows.w")
-        XCTAssertEqual(shader.count(ofIdentifier: "inverse"), 0,
-                       "keine Jacobi-Schätzung der Bandbreite je Pixel mehr")
     }
 
     /// Messlauf: Verteilung der Lauf-Größen auf der Produktionswelt.

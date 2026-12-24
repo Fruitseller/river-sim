@@ -156,7 +156,7 @@ final class GlacierCrestShape: XCTestCase {
 
     /// **Wächter der Produktions-Kalibrierung** (Issue #174, Nachkalibrierung der
     /// Firn-Grenze, `docs/glacier-measurements.md` §L): auf der Produktions-Welt
-    /// (Seed 1337, Einlauf der Brücke, dt 1000 wie der `RS_STEP`-Vorlauf) liegt
+    /// (Seed 1337, Einlauf der Brücke, dt 1000) liegt
     /// bei der Generierung wieder etwa der Landanteil von #35 über der Grenze, und
     /// 20.000 Jahre später trägt der Kamm Kar- und Talgletscher statt einer
     /// Eiskappe. Gemessen: 1,23 % über der Grenze, Eis 1,39 % des Landes, flach

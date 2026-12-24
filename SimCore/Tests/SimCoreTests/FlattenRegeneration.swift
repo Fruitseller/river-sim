@@ -6,18 +6,18 @@ import XCTest
 /// uniforme, dicht bewaldete Platte ohne neues Entwässerungsnetz.
 ///
 /// Alle Läufe hier gehen über die ECHTE Pinsel-API (`Terrain.flatten`) mit den
-/// UI-Grenzwerten (Radius 30 Welteinheiten = `radius_slider.max_value` in
-/// `Main.gd`, Stärke 3) — kein direktes Beschreiben von `h`, sonst prüft der
-/// Test einen Pfad, den der Spieler nie auslöst.
+/// UI-Grenzwerten — kein direktes Beschreiben von `h`, sonst prüft der Test
+/// einen Pfad, den der Spieler nie auslöst.
 ///
 /// Messreihen (vorher/nachher): `docs/flatten-regeneration-measurements.md`.
 final class FlattenRegeneration: XCTestCase {
 
     // MARK: - Aufbau
 
-    /// UI-Maximalradius des Pinsels in WELT-Einheiten (`Main.gd`, radius_slider).
+    /// UI-Maximalradius des Pinsels in WELT-Einheiten (`RADIUS` in
+    /// `crates/game/src/game.rs`).
     private static let uiMaxRadius = 30.0
-    /// UI-Maximalstärke des Pinsels (`Main.gd`, Stärke-Slider).
+    /// UI-Maximalstärke des Pinsels (`STRENGTH`, ebenda).
     private static let uiMaxStrength = 3.0
 
     /// Produktionsdefaults, nur `n` gesenkt (Laufzeit) — `world` bleibt, damit

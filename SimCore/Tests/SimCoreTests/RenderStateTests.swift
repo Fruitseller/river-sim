@@ -4,17 +4,11 @@ import XCTest
 @testable import SimCore
 @testable import SimRender
 
-/// Wächter für `RenderState` (Issue #93): den Render-Zustand, der bis dahin der
-/// GDExtension gehörte.
-///
-/// Zwei Ebenen, weil der Umzug zwei Zusicherungen trägt:
-/// 1. VERHALTEN, headless ausführbar — nach jedem mutierenden Einstieg liefert
-///    der nächste Frame den frischen Stand, und „andere Welt" verwirft
-///    zusätzlich die Vergleichsstände.
-/// 2. QUELLTEXT der Brücke — sie darf den Zustand nicht wieder selbst halten
-///    und seit Issue #214 auch die Render-Pfade nur noch über den Frame
-///    fahren. Dass keine Terrain-Änderung ohne Invalidierung bleibt, prüft
-///    `WorldSessionTests` ausgeführt an der Welt-Sitzung.
+/// Wächter für `RenderState` (Issue #93): nach jedem mutierenden Einstieg
+/// liefert der nächste Frame den frischen Stand, und „andere Welt" verwirft
+/// zusätzlich die Vergleichsstände. Dass keine Terrain-Änderung ohne
+/// Invalidierung bleibt und die Brücke den Zustand nicht selbst hält, prüft
+/// `WorldSessionTests`.
 ///
 /// Issue #214: Der Zustand hat nur noch `frame`/`invalidate` als öffentliches
 /// Interface. Diese Wächter fahren genau das — Verhalten der Reihenfolge und
@@ -186,8 +180,7 @@ final class RenderStateTests: XCTestCase {
     /// Der Randfall, an dem der frühere Sentinel scheiterte: `maxDelta`
     /// verglich Längen, und „kein Vergleichspunkt" war dasselbe leere Array wie
     /// „Welt ohne Kanäle". Beides zusammen ergab „0 = unverändert" — der
-    /// Rebuild blieb aus, obwohl `_rebuild_rivers` in `Main.gd` genau der
-    /// Aufruf ist, der das alte Mesh leert. Sichtbar wären die Bänder der
+    /// Rebuild blieb aus, obwohl erst er das alte Mesh leert. Sichtbar wären die Bänder der
     /// VORIGEN Welt geblieben, und `bandCoverage` hätte das Raster-Wasserfeld
     /// weiter entlang ihrer Korridore gedeckelt. Der Frame beweidet beides:
     /// er baut neu UND das Mesh ist danach leer.
@@ -295,9 +288,6 @@ final class RenderStateTests: XCTestCase {
 
     /// Determinismus des Band-Baus: derselbe Stand, zweimal gebaut — am selben
     /// Renderer wie an einer frischen Instanz —, liefert bit-gleiches Mesh.
-    /// (Ersatz für den früheren Doppelbau in `game/tests/water_geometry.gd`;
-    /// seit Issue #214 gibt es dort keinen Einzelschritt mehr, den ein Skript
-    /// zweimal erzwingen könnte.)
     func testRibbonBuildIsDeterministic() throws {
         let terrain = agedWorld(renderConfig(n: 192), years: 4000)
         let once = RiverRibbonRenderer()
@@ -358,38 +348,5 @@ final class RenderStateTests: XCTestCase {
         XCTAssertEqual(message, "Feldgrößen-Mismatch: n=4, cnt=16, "
                      + "h=16, waterLevel=15, areaMFD=16, receiver=16, streamMap=16",
                        "Die Diagnose nennt ALLE geprüften Felder, nicht nur das erste")
-    }
-
-    // MARK: - Quelltext: die Brücke hält keinen Render-Zustand mehr
-
-    func testBridgeOwnsNoRenderState() throws {
-        let bridge = try RepoSource.extensionSources()
-        for owned in ["WaterFieldRenderer(", "RiverRibbonRenderer(",
-                      "TerrainDiagnostics(", "TerrainColorRenderer"] {
-            XCTAssertFalse(bridge.contains(owned),
-                           "Die GDExtension baut `\(owned)` selbst — Render-Zustand gehört "
-                           + "seit Issue #93 in `SimRender.RenderState`")
-        }
-        assertContains(bridge, "WorldSession<", hint: "Die Brücke delegiert an die Welt-Sitzung")
-    }
-
-    /// Issue #214: Die Brücke bedient den Render-Zustand NUR über den Frame.
-    /// Kein Einzelschritt-Callable darf zurückkommen — sonst ließe sich die
-    /// Reihenfolge Bänder → Wasser → Masken wieder von außen umgehen.
-    func testBridgeDrivesTheRenderOnlyThroughTheFrame() throws {
-        let bridge = try RepoSource.extensionSources()
-        for gone in ["func buildRiverRibbons", "func markRiversBuilt", "func riversMaxDelta",
-                     "func waterFieldBytes", "func waterFieldRawBytes", "func flowDetailBytes",
-                     "func protectMaskBytes", "func forestMaskBytes",
-                     "func terrainColorBytes", "func terrainSurfaceBytes", "func terrainCoverBytes",
-                     "func filled(", "func filledBytes", "func heightBands(",
-                     "func riverRibbonVerts", "func riverRibbonColors", "func riverRibbonUVs",
-                     "func riverRibbonUV2s", "func riverRibbonIndices", "func riverRibbonStripStarts",
-                     "func sculpt("] {
-            XCTAssertFalse(bridge.contains(gone),
-                           "SimNode bedient mit `\(gone)` wieder einen Render-Einzelschritt — "
-                           + "der Frame (renderFrame/beginStep) ist der einzige Weg (Issue #214)")
-        }
-        assertContains(bridge, "session.renderFrame(", hint: "Die Brücke fährt den Frame")
     }
 }

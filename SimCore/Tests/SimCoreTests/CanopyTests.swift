@@ -13,17 +13,14 @@ import XCTest
 ///  - kein Wald in Wänden, auf Schnee/Eis und im Ufersaum über dem Meer,
 ///  - gleiche Welt ergibt dieselbe Waldverteilung,
 ///  - Pinselstrich, Neugenerieren und Laden hinterlassen keinen veralteten Wald.
-/// WIE er aussieht, rechnet der Terrain-Shader; davon ist headless nur die
-/// STRUKTUR des Uniform-Wegs prüfbar (Muster `ReliefUniformsTests`).
 final class CanopyTests: XCTestCase {
 
     private func aged(years: Double = 2000, seed: UInt32 = 1337) -> Terrain {
         agedWorld(renderConfig(n: 192), years: years, seed: seed)
     }
 
-    /// Der Render-Takt aus `Main.gd` — seit Issue #214 über den Frame: Bänder,
-    /// Wasserfeld, Schutz- und Waldmaske entstehen gemeinsam und in dieser
-    /// Reihenfolge (vorher stand sie hier von Hand).
+    /// Ein Frame: Bänder, Wasserfeld, Schutz- und Waldmaske entstehen
+    /// gemeinsam und in dieser Reihenfolge.
     @discardableResult
     private func refresh(_ render: RenderState, _ terrain: Terrain)
         -> (water: [UInt8], forest: [UInt8]) {
@@ -450,22 +447,12 @@ final class CanopyTests: XCTestCase {
         XCTAssertEqual(outInf[2], 26)
     }
 
-    // MARK: - Uniform-Weg (Struktur)
+    // MARK: - Galeriewald
 
-    /// Die `canopy_*`-Zahlen selbst (Spiegel, default-freie Deklaration,
-    /// nichts am Register vorbei) prüft `CalibrationRegistryTests`; hier
-    /// bleibt, WIE der Terrain-Shader das Dach baut.
     /// Der Bandkern der Waldsperre (`RiverRibbonRenderer.bandVisibleCoverage`)
-    /// rechnet die sichtbare Bandbreite mit demselben Fenster wie
-    /// `water.gdshader` (`visible = smoothstep(lo, hi, …presence…)`); wiche
-    /// das Fenster dort ab, stünde der Wald über Wasser oder zu weit weg. Die
-    /// Zahlen reisen seit #284 als `water_ribbon_visible_lo/hi` über das
-    /// Register (Spiegel: `CalibrationRegistryTests`); hier bleibt, dass der
-    /// Shader genau diese Uniforms in genau dieser Formel liest.
-    func testBandCoreUsesTheShaderVisibilityWindow() throws {
-        let shader = try RepoSource.probe("game/shaders/water.gdshader")
-        assertContains(shader, "calib_window(water_ribbon_visible_lo, water_ribbon_visible_hi, mix(presence",
-                       hint: "water.gdshader liest das Sichtbarkeits-Fenster aus WaterRender.ribbonVisibleLo/Hi")
+    /// rechnet die sichtbare Bandbreite mit diesem Fenster: ohne Präsenz sperrt
+    /// ein Band nichts, mit voller seine ganze Breite.
+    func testBandCoreWindowCoversTheFullRange() {
         XCTAssertEqual(WaterRender.ribbonVisibleWidth(0), 0)
         XCTAssertEqual(WaterRender.ribbonVisibleWidth(1), 1)
     }
@@ -584,47 +571,20 @@ final class CanopyTests: XCTestCase {
         XCTAssertEqual(guardMask.blocked[20 * n + 40 + WaterRender.protectSeamCells], 255)
         XCTAssertEqual(guardMask.blocked[20 * n + 41 + WaterRender.protectSeamCells], 0)
     }
-
-    func testTerrainShaderBuildsTheCanopyFromTheMask() throws {
-        let shader = try RepoSource.probe("game/shaders/terrain.gdshader")
-        assertContains(shader, "uniform sampler2D forest_tex",
-                       hint: "WO Wald steht, sagt allein die Waldmaske aus SimRender")
-        assertContains(shader, "v_lift = calib_window(canopy_lift_lo, canopy_lift_hi, lift_f);",
-                       hint: "Das Dach hebt nach dem Anhebe-Fenster der Waldmaske an")
-        assertContains(shader, "VERTEX.y += v_lift * canopy_height;",
-                       hint: "Das Dach ist angehoben (Schattenwurf der Waldkanten)")
-    }
-
-    func testBridgeAndMainCarryTheCanopy() throws {
-        let bridge = try RepoSource.extensionSources()
-        // Die Waldmaske reist im Frame (Issue #214), die `canopy_*`-Zahlen über
-        // das Kalibrier-Register (#213) — Einzel-Callables gibt es keine mehr.
-        assertContains(bridge, "out[Variant(\"forest\")]",
-                       hint: "Die Waldmaske kommt mit den Overlays des Frames")
-        assertContains(bridge, "func calibration",
-                       hint: "Die canopy_*-Zahlen kommen über das Register")
-        XCTAssertFalse(bridge.contains("treeInstanceBuffer"),
-                       "Instanzbäume sind seit #152 durch das Kronendach ersetzt")
-        let main = try RepoSource.probe("game/scripts/Main.gd")
-        // Die Waldmaske kommt seit #94 mit dem Frame (`RenderFrameTests`).
-        for needle in ["frame[\"forest\"]", "apply_calibration(sim, \"canopy\", [terrain_mat])"] {
-            assertContains(main, needle, hint: "Main.gd liest Kronendach und Waldmaske über die Brücke")
-        }
-    }
 }
 
 /// Wald im sichtbaren Bandwasser (Review Neon Nr. 1): misst die Waldmaske,
 /// wie der Terrain-Shader sie an jedem Punkt der GEMALTEN Wasserfläche eines
 /// Bands sieht.
 ///
-/// Sichtbares Wasser: `water.gdshader` malt Wasser für
+/// Sichtbares Wasser: gemalt wird es für
 /// |2u − 1| ≤ (1 − `ribbonWaterline` + `ribbonWaterlineJitter`) ·
 /// visible(alpha) — die äußerste Lage der verrauschten Wasserlinie. Die
 /// Waldmaske liest der Terrain-Vertex-Shader je Gitterpunkt (`forest_tex`
 /// an der Texelmitte, Gitterpunkt = Sim-Zelle bei `renderGrid == n`), über
 /// das Dreieck interpoliert: Wald an einem Punkt heißt, die interpolierte
 /// Maske übersteigt die Schwelle, ab der `canopy()` überhaupt etwas tut
-/// (0,002). Dreiecke wie Godots PlaneMesh (Anti-Diagonale, s.
+/// (0,002). Dreiecke an der Anti-Diagonale geteilt (s.
 /// `renderSurfaceHeight`).
 enum CanopyWaterline {
     struct Summary {

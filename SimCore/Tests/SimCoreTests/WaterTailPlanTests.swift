@@ -1,14 +1,9 @@
 import XCTest
 import SimRender
 
-/// Wächter für den Pass-Plan des GPU-Wasser-Schwanzes (Issue #95): die
-/// Struktur der Kette — Kanal-Masken, Pass-Zahlen, Priming — steht als DATEN
-/// in `SimRender.WaterTailPlan` (dieselbe Quelle, aus der der CPU-Pfad seine
-/// Pass-Zahlen nimmt) und reist über die Brücke nach GDScript. Die beiden
-/// Rechen-Shader und die Kette (`WaterGpuTail.gd`) halten keine eigene
-/// Kalibrierzahl; die AUSFÜHRBARE Deckung (CPU gegen GPU, Priming,
-/// Framerate-Unabhängigkeit) leistet der Godot-Vertragstest
-/// `game/tests/water_gpu_tail.gd`.
+/// Wächter für den Pass-Plan des Wasser-Schwanzes (Issue #95): Kanal-Masken,
+/// Pass-Zahlen und Priming stehen als DATEN in `SimRender.WaterTailPlan`, und
+/// der CPU-Pfad nimmt seine Pass-Zahlen von dort.
 final class WaterTailPlanTests: XCTestCase {
 
     // MARK: Werte (Vertrag)
@@ -42,57 +37,5 @@ final class WaterTailPlanTests: XCTestCase {
                        hint: "Der CPU-Pfad nimmt seine Fluss-Blur-Pässe aus dem Plan (#95)")
         assertContains(renderer, "blurMax(&lk, passes: WaterTailPlan.lakeBlurPasses)",
                        hint: "Der CPU-Pfad nimmt seine See-Blur-Pässe aus dem Plan (#95)")
-    }
-
-    // MARK: Brücke (dünnes Marshalling)
-
-    func testBridgeMarshalsThePlan() throws {
-        let bridge = try RepoSource.extensionSources()
-        for needle in ["func waterTailBlurPassCount", "func waterTailBlurMasks",
-                       "func waterTailPrimeBlend"] {
-            assertContains(bridge, needle,
-                           hint: "Die Brücke reicht den Pass-Plan als Callable-Daten")
-        }
-        assertContains(bridge, "WaterTailPlan.blurPassCount",
-                       hint: "Pass-Zahl kommt aus dem Plan, nicht als Brücken-Literal")
-        assertContains(bridge, "WaterTailPlan.blurMasks()",
-                       hint: "Masken kommen aus dem Plan, nicht als Brücken-Literal")
-        assertContains(bridge, "WaterTailPlan.primeBlend",
-                       hint: "Priming kommt aus dem Plan, nicht als Brücken-Literal")
-    }
-
-    // MARK: Rechen-Shader bleiben kalibrierfrei
-
-    func testComputeShadersStayDefaultFree() throws {
-        // Ein Literal-Default wäre die Kopie der Struktur — dasselbe Verfahren
-        // wie bei den water_*-Uniforms seit #92. Der Wert reist über die
-        // Brücke bzw. je Tick aus dem Frame-Protokoll.
-        let blur = try RepoSource.probe("game/shaders/water_field_blur.gdshader")
-        assertContains(blur, "uniform vec2 blur_channels;",
-                       hint: "Kanal-Maske default-frei deklariert (#95)")
-        let ewma = try RepoSource.probe("game/shaders/water_field_ewma.gdshader")
-        assertContains(ewma, "uniform float blend : hint_range(0.0, 1.0);",
-                       hint: "Blende default-frei deklariert (#95); hint_range ist die "
-                             + "Wertemenge einer Blende, keine Kalibrier-Zahl")
-    }
-
-    // MARK: Die Kette liest den Plan über die Brücke
-
-    func testChainReadsThePlanOverTheBridge() throws {
-        let tail = try RepoSource.probe("game/scripts/WaterGpuTail.gd")
-        for needle in ["waterTailBlurPassCount()", "waterTailBlurMasks()",
-                       "waterTailPrimeBlend()"] {
-            assertContains(tail, needle,
-                           hint: "Die GPU-Kette baut sich aus den Brücken-Daten (#95)")
-        }
-        XCTAssertFalse(tail.contains("Vector2(1.0, 1.0)"),
-                       "Die Kanal-Maske stünde wieder als Literal in der Kette (#95)")
-        // Main verdrahtet die beiden Ping-Pong-Ziele weiterhin selbst (welche
-        // Materialien das Feld lesen, weiß die Kette nicht).
-        let main = try RepoSource.probe("game/scripts/Main.gd")
-        assertContains(main, "water_gpu_tail.previous_texture()",
-                       hint: "Main verdrahtet den Vorgängerstand über die Kette")
-        assertContains(main, "water_gpu_tail.current_texture()",
-                       hint: "Main verdrahtet den Zustand über die Kette")
     }
 }

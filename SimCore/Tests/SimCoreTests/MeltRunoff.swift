@@ -455,7 +455,7 @@ final class MeltRunoff: XCTestCase {
     /// Der Ernstfall, für den der Deckel existiert (s.
     /// `SimConfig.meltRunoffCapPerRain`): der Spieler trägt die schneereichste
     /// Kuppe ab, die Temperatur springt auf Tieflandwert, der Schneevorrat steht
-    /// noch. Liefert das Terrain nach dem `SimNode.recomputeFlow`-Pfad und die
+    /// noch. Liefert das Terrain nach dem Sculpt-Pfad und die
     /// abgetragene Zelle.
     private func sculptedSnowyPeak(_ arm: Arm) -> (t: Terrain, peak: Int) {
         let t = Terrain(config: cfg(n: 192, arm: arm), seed: 1337)
@@ -472,7 +472,7 @@ final class MeltRunoff: XCTestCase {
             t.flatten(gx: gx, gz: gz, radiusWorld: 0.1 * t.cfg.world,
                       targetHeight: t.cfg.sea + 0.05)
         }
-        // `SimNode.recomputeFlow`-Pfad: Temperatur nachziehen (dt = 0 hält die
+        // Sculpt-Pfad: Temperatur nachziehen (dt = 0 hält die
         // Bilanz), dann das Abflussfeld neu bestimmen.
         t.updateClimate(dt: 0)
         t.computeFlow(dtYears: 0)

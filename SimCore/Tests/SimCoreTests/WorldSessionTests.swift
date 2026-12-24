@@ -4,9 +4,8 @@ import XCTest
 @testable import SimCore
 @testable import SimRender
 
-/// Wächter der Welt-Sitzung (Issue #212): die Regel der Brücke, ausgeführt
-/// statt per Quelltext-Grep. Bis #212 stand sie an jeder Methode von
-/// `SimNode` und war nur in CI ausführbar geprüft.
+/// Wächter der Welt-Sitzung (Issue #212): die Regeln, die sie jeder Brücke
+/// abnimmt.
 ///
 /// - Jede Weltänderung meldet die passende `TerrainChange`, und danach liefert
 ///   der Render-Zustand den frischen Stand.
@@ -77,9 +76,7 @@ final class WorldSessionTests: XCTestCase {
     // MARK: - Render-Zustand über die Sitzung
 
     /// `renderGrid` ist Render-Zustand des Band-Renderers und muss über die
-    /// Sitzung erreichbar bleiben (die Brücke hält ihn nicht selbst; seit
-    /// Issue #214 liest nur die Sitzung ihn — Ersatz für den früheren
-    /// RenderState-Wächter).
+    /// Sitzung erreichbar bleiben: die Brücke hält ihn nicht selbst.
     func testRenderGridIsForwardedToTheRibbonRenderer() {
         let world = session()
         XCTAssertEqual(world.renderGrid, 0, "Standard: volle Auflösung")
@@ -99,8 +96,7 @@ final class WorldSessionTests: XCTestCase {
 
     /// Ein Spielstand, der die Welt-Invariante verletzt (Issue #270), kommt
     /// an der Sitzung als geworfener `SnapshotError` an, die laufende Welt
-    /// bleibt stehen. `SimNode.loadWorld` fängt genau diesen Typ und gibt
-    /// seine `description` an `Main.gd` (Fehlerdialog) zurück.
+    /// bleibt stehen. Die `description` ist die Meldung, die der Spieler sieht.
     func testBrokenSaveIsRejectedAndLeavesTheWorldUntouched() throws {
         let world = session()
         world.step(years: 50)
@@ -156,11 +152,10 @@ final class WorldSessionTests: XCTestCase {
         }
     }
 
-    /// Gibt der Knoten die Sitzung frei, während ein Schritt rechnet, kehrt
-    /// die Freigabe erst zurück, wenn der Schritt fertig ist: danach entlädt
-    /// Godot beim Beenden die Library, deren Code der Job ausführt. Bis #212
-    /// stand diese Schranke als `SimNode.deinit`; sie trägt nur, solange der
-    /// Job die Sitzung nicht selbst hält (Review #216). Deterministisch: der
+    /// Gibt der Besitzer die Sitzung frei, während ein Schritt rechnet, kehrt
+    /// die Freigabe erst zurück, wenn der Schritt fertig ist: danach darf der
+    /// Prozess enden, ohne dass der Job noch rechnet. Die Schranke trägt nur,
+    /// solange der Job die Sitzung nicht selbst hält (Review #216). Deterministisch: der
     /// Job hängt an einer Schranke, die der Test erst öffnet, nachdem er
     /// gesehen hat, dass die Freigabe blockiert.
     func testReleasingTheSessionWaitsForTheRunningStep() {
@@ -217,8 +212,7 @@ final class WorldSessionTests: XCTestCase {
 
     /// Dieselbe Folge von Schritten über `beginStep` ergibt bit-gleich dieselbe
     /// Welt und dieselben Frames wie `step` + `renderFrame` — auch mit einem
-    /// Pinselstrich zwischen zwei Schritten, den `Main.gd` erst nach dem
-    /// Abholen setzt (`_settle_sim`).
+    /// Pinselstrich zwischen zwei Schritten, gesetzt nach dem Abholen.
     func testBackgroundStepsAreBitIdenticalToSynchronousSteps() throws {
         let sync = session(), background = session()
         for world in [sync, background] {
@@ -264,21 +258,22 @@ final class WorldSessionTests: XCTestCase {
 
     // MARK: - Quelltext: die Brücke fasst nur die Sitzung an
 
-    /// Der Strukturrest der früheren Brücken-Wächter: `SimNode` hält weder
-    /// Welt noch Render-Zustand noch Job selbst und ruft die Sitzung. Abwarten
-    /// und Invalidierung prüfen die Verhaltenstests oben.
+    /// Die Rust-Brücke hält weder Welt noch Render-Zustand noch Job und
+    /// rechnet nichts am Frame vorbei. Der Compiler erzwingt das nicht: diese
+    /// Typen sind `public`. Was die Sitzung daraus macht, prüfen die
+    /// Verhaltenstests oben.
     func testBridgeTouchesOnlyTheSession() throws {
-        let bridge = try RepoSource.probe("\(RepoSource.extensionDirectory)/SimNode.swift")
-        for owned in ["Terrain", "RenderState", "BackgroundJob", "TerrainChange"] {
+        let bridge = try RepoSource.probe(RepoSource.bridge)
+        assertContains(bridge, "WorldSession<Void>", hint: "Die Brücke hält die Sitzung")
+        for owned in ["Terrain", "RenderState", "BackgroundJob", "TerrainChange",
+                      "WaterFieldRenderer", "RiverRibbonRenderer", "TerrainColorRenderer",
+                      "TerrainDiagnostics", "WaterRender"] {
             XCTAssertEqual(bridge.count(ofIdentifier: owned), 0,
-                           "SimNode fasst `\(owned)` wieder selbst an — das gehört in "
-                           + "`WorldSession` (Issue #212)")
+                           "Die Brücke fasst `\(owned)` selbst an — das gehört hinter `WorldSession`")
         }
         for bypass in ["WorldSnapshot.read(", "WorldSnapshot.write(", ".apply(to:"] {
             XCTAssertFalse(bridge.contains(bypass),
-                           "SimNode ändert oder liest die Welt an der Sitzung vorbei: `\(bypass)`")
+                           "Die Brücke ändert oder liest die Welt an der Sitzung vorbei: `\(bypass)`")
         }
-        assertContains(bridge, "WorldSession<VariantDictionary>(",
-                       hint: "SimNode hält die Sitzung")
     }
 }

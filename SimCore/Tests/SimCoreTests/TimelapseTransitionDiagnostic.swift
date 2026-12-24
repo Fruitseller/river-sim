@@ -12,7 +12,7 @@ final class TimelapseTransitionDiagnostics: XCTestCase {
         let world = Terrain(config: .production, seed: 1337,
                             settleYears: SimConfig.productionSettleYears)
         while world.years < 20_000 { world.step(dtYears: 1000) }
-        // Main._ready ruft nach RS_STEP ebenfalls recomputeFlow auf.
+        // Abfluss und Seespiegel gehören zum Stand, mit dem der Zeitraffer beginnt.
         world.recomputeFlowAfterEdit()
         let initial = world.state
         // Feste Landmaske am Messbeginn: Uferwanderung ändert den Nenner nicht.
@@ -34,7 +34,7 @@ final class TimelapseTransitionDiagnostics: XCTestCase {
             let t = Terrain(allocating: .production, seed: 1337)
             t.restore(initial)
             let render = RenderState(geometryMode: true)
-            render.renderGrid = t.cfg.n // balanced/quality, wie Main.terrain_grid_for
+            render.renderGrid = t.cfg.n // volles Render-Gitter
             render.invalidate(t, .replaced)
             let start = render.frame(t, .settled, now: 0)
             var shown = try XCTUnwrap(start.overlays)

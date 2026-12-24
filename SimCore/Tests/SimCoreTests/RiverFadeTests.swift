@@ -13,21 +13,6 @@ final class RiverFadeTests: XCTestCase {
 
     // MARK: - Bänder
 
-    /// Die Band-Blende dauert so lange wie der Band-Deckel: im Zeitraffer
-    /// liegen zwei Bauten nie dichter (s. `testTimelapseNeverRebuildsInsideTheFade`),
-    /// die Blende endet also vor dem nächsten Bau, und kein halb aufgelöster
-    /// Stand wird verworfen. Länger hieße genau das; kürzer hieße Stillstand
-    /// zwischen den Bauten.
-    func testRibbonFadeLastsExactlyTheRebuildCap() throws {
-        let main = try RepoSource.probe("game/scripts/Main.gd")
-        assertContains(main, "const RIBBON_FADE_SECONDS := \(glsl(RenderState.ribbonRebuildSeconds))",
-                       hint: "Band-Blende == RenderState.ribbonRebuildSeconds")
-        assertContains(main, "var ribbon_fade := Crossfade.new(&\"ribbon_blend\", RIBBON_FADE_SECONDS)",
-                       hint: "Die Bänder haben ihre EIGENE Blende mit fester Dauer")
-        assertContains(main, "if _fixed_seconds > 0.0:\n\t\t\tseconds = _fixed_seconds",
-                       hint: "Crossfade nimmt die feste Dauer statt des Upload-Abstands")
-    }
-
     /// Verhalten, auf das die Blende baut: im Zeitraffer baut `RenderState`
     /// die Bänder nie schneller als `ribbonRebuildSeconds`, auch bei
     /// unregelmäßigem Takt. Die Zentrumslinie wandert jeden Takt über die
@@ -52,30 +37,6 @@ final class RiverFadeTests: XCTestCase {
             builds += 1
         }
         XCTAssertGreaterThan(builds, 20, "Testlauf ohne Band-Bauten sagt nichts")
-    }
-
-    /// Verdrahtung in `Main.gd`: zwei Band-Meshes, das alte wandert NUR im
-    /// Zeitraffer-Takt ins ausblendende (Pinsel, Sprung, Laden zeigen den
-    /// neuen Stand sofort), und es ist im selben Aufruf sichtbar, in dem die
-    /// Blende auf 0 springt — sonst fehlte für ein Bild jedes Band.
-    func testMainHandsTheOldBandsToTheOutgoingMesh() throws {
-        let main = try RepoSource.probe("game/scripts/Main.gd")
-        let body = try XCTUnwrap(try main.captures(
-            pattern: "func _upload_ribbon_mesh\\(frame: Dictionary\\) -> void:\\n((?:\\t.*\\n|\\n)*)").first)
-        for needle in ["var fade := _timelapse_fading()",
-                       "river_mesh = river_prev_mesh",
-                       "river_prev_mesh = shown",
-                       "ribbon_fade.start(_now(), fade)",
-                       "river_prev_mi.visible = fade"] {
-            XCTAssertTrue(body.contains(needle), "_upload_ribbon_mesh: \(needle)")
-        }
-        assertContains(main, "river_prev_mi = _make_river_instance(river_prev_mesh, true)",
-                       hint: "Das ausblendende Mesh trägt `ribbon_outgoing`")
-        assertContains(main, "ribbon_fade.bind(river_mat)", hint: "Neuer Stand an der Band-Blende")
-        assertContains(main, "ribbon_fade.bind(river_prev_mat)", hint: "Alter Stand an derselben Blende")
-        assertContains(main, "ribbon_fade.advance(delta)", hint: "Die Band-Blende läuft je Frame")
-        assertContains(main, "water_mats.append(river_prev_mat)",
-                       hint: "Auch der alte Stand bekommt Kalibrierung und Wolken")
     }
 
     /// Alter und neuer Stand teilen sich die optische Dicke (Befund #174,
@@ -107,39 +68,6 @@ final class RiverFadeTests: XCTestCase {
         }
         XCTAssertEqual(WaterRender.ribbonFadeOpacity(alpha: 0.7, share: 0), 0, "Blende 0: unsichtbar")
         XCTAssertEqual(WaterRender.ribbonFadeOpacity(alpha: 0.7, share: 1), 0.7, "ohne Blende unverändert")
-    }
-
-    /// Der Shader rechnet dieselbe Formel, ohne Pixel-Los.
-    func testWaterShaderSplitsOpticalDepthLikeWaterRender() throws {
-        let shader = try RepoSource.probe("game/shaders/water.gdshader")
-        assertContains(shader, "uniform float ribbon_blend = 1.0;", hint: "Band-Blende, ohne Bau voll")
-        assertContains(shader, "uniform bool ribbon_outgoing = false;", hint: "Rolle des Meshes")
-        assertContains(shader, "float share = ribbon_outgoing ? 1.0 - ribbon_blend : ribbon_blend;",
-                       hint: "Alter und neuer Stand teilen sich die Blende komplementär")
-        assertContains(shader, "return 1.0 - pow(1.0 - clamp(a, 0.0, water_ribbon_fade_cap), max(share, 0.0));",
-                       hint: "WaterRender.ribbonFadeOpacity")
-        assertContains(shader, "ALPHA = ribbon_fade_alpha(", hint: "Die Blende wirkt auf die fertige Deckkraft")
-        XCTAssertEqual(shader.count(ofIdentifier: "discard"), 0, "kein Pixel-Los mehr: es zeichnete körnige Ufer")
-        // Deklaration + die beiden Lesestellen in `ribbon_fade_alpha`, sonst nichts.
-        XCTAssertEqual(shader.count(ofIdentifier: "ribbon_blend"), 3,
-                       "ribbon_blend nur in ribbon_fade_alpha: als linearer Faktor pulsierte der Lauf")
-    }
-
-    // MARK: - Sedimentfahne
-
-    /// Die Fahne kommt mit den Overlays und blendet mit ihnen (#174): die
-    /// Mip-Weichzeichnung allein glättete den Sprung nicht.
-    func testPlumeFadesWithTheOverlays() throws {
-        let ocean = try RepoSource.probe("game/shaders/ocean.gdshader")
-        assertContains(ocean, "uniform sampler2D plume_prev_tex", hint: "Vorgängerstand der Fahne")
-        assertContains(ocean, "mix(textureLod(plume_prev_tex, uv, lod).r, s, overlay_blend)",
-                       hint: "plume_at mischt über die Overlay-Blende")
-        XCTAssertEqual(ocean.count(of: "textureLod(plume_tex,"), 1,
-                       "plume_tex nur in plume_at lesen")
-        let main = try RepoSource.probe("game/scripts/Main.gd")
-        assertContains(main, "overlay_fade.bind(ocean_mat)", hint: "Das Meer hängt an der Overlay-Blende")
-        assertContains(main, "plume_prev_tex.update(previous)",
-                       hint: "Der alte Stand wandert vor dem Upload nach plume_prev_tex")
     }
 
     // MARK: - Messlauf
@@ -201,8 +129,8 @@ final class RiverFadeTests: XCTestCase {
     }
 
     /// Messlauf: was springt bei 60 J/s, in welchem Takt, wie weit?
-    /// Produktionswelt Seed 1337 nach dem Einlauf, Zeitraffer-Takt wie
-    /// `Main.gd` bei 60 FPS (ein Sim-Takt alle 16 Frames = 0,267 s, 16 Jahre),
+    /// Produktionswelt Seed 1337 nach dem Einlauf, Zeitraffer-Takt
+    /// bei 60 FPS (ein Sim-Takt alle 16 Frames = 0,267 s, 16 Jahre),
     /// Frames über `RenderState.frame(.timelapse)` mit dieser Uhr.
     ///
     /// Bänder: je Band-Bau der Abstand jedes sichtbaren neuen Stützpunkts zum
@@ -211,8 +139,7 @@ final class RiverFadeTests: XCTestCase {
     /// 8 Zellen. Raster-Wasser: Sprung der SICHTBARKEIT (Fluss-Fenster
     /// `riverMask*`, See-Gate `lakeGate*`) je Overlay-Upload über den nassen
     /// Zellen. Bank-Sand (A der Makrofarbe), Schutzmaske, Fahne: Änderung je
-    /// Overlay-Upload. Ob ein Kanal schon blendet, steht nicht hier, sondern in
-    /// den Quelltext-Wächtern unten und im Inventar des Commits.
+    /// Overlay-Upload.
     func testRiverJumpsPerUploadDiagnostic() throws {
         try skipUnlessMeasuring()
         let terrain = Terrain(config: SimConfig.production, seed: 1337,

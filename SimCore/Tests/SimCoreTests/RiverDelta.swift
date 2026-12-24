@@ -14,10 +14,10 @@ import XCTest
 ///
 /// `RS_SEEDS` (Komma-Liste), `RS_YEARS_LIST` (Komma-Liste), `RS_CACHE` (Ordner
 /// für gealterte Welten), `RS_OUT` (Ordner für Draufsicht-PPMs der Mündungen),
-/// `RS_DT` (Schrittweite der Alterung, Standard 1000 wie `RS_STEP`),
+/// `RS_DT` (Schrittweite der Alterung, Standard 1000),
 /// `RS_DELTA` (Varianten, s. `DeltaMetrics.variantConfig`), `RS_BUDGET=1`
 /// (Pass-Bilanz über 1000 Jahre, Schrittweite `RS_BUDGET_DT`). Die Welten
-/// sind dieselben wie im Spiel (`RS_SEED` + `RS_STEP` in 1000er-Schritten):
+/// sind dieselben wie im Spiel nach 1000er-Schritten:
 /// `generate` auf einem benutzten Terrain liefert seit caed8b5 die frische
 /// Welt.
 final class RiverDeltaTests: XCTestCase {
