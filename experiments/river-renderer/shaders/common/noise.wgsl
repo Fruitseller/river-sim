@@ -72,35 +72,6 @@ fn fbm(p0: vec2<f32>, octaves: i32) -> f32 {
     return s / n;
 }
 
-// Räumliches Wertrauschen 0…1 mit Ableitung (yzw).
-fn vnoise3_d(p: vec3<f32>) -> vec4<f32> {
-    let i = vec3<i32>(floor(p));
-    let f = fract(p);
-    let u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
-    let du = 30.0 * f * f * (f * (f - 2.0) + 1.0);
-    // Ein pcg3 liefert drei Werte: je Ecke genügt x.
-    let a = hash33(i).x;
-    let b = hash33(i + vec3<i32>(1, 0, 0)).x;
-    let c = hash33(i + vec3<i32>(0, 1, 0)).x;
-    let d = hash33(i + vec3<i32>(1, 1, 0)).x;
-    let e = hash33(i + vec3<i32>(0, 0, 1)).x;
-    let g = hash33(i + vec3<i32>(1, 0, 1)).x;
-    let h = hash33(i + vec3<i32>(0, 1, 1)).x;
-    let k = hash33(i + vec3<i32>(1, 1, 1)).x;
-    let k1 = b - a;
-    let k2 = c - a;
-    let k3 = e - a;
-    let k4 = a - b - c + d;
-    let k5 = a - c - e + h;
-    let k6 = a - b - e + g;
-    let k7 = -a + b + c - d + e - g - h + k;
-    return vec4<f32>(
-        a + k1 * u.x + k2 * u.y + k3 * u.z + k4 * u.x * u.y + k5 * u.y * u.z + k6 * u.z * u.x + k7 * u.x * u.y * u.z,
-        du * vec3<f32>(k1 + k4 * u.y + k6 * u.z + k7 * u.y * u.z,
-                       k2 + k5 * u.z + k4 * u.x + k7 * u.z * u.x,
-                       k3 + k6 * u.x + k5 * u.y + k7 * u.x * u.y));
-}
-
 // Büschel: runde Zellen. xy Ableitung, z Wölbung 0…1, w Zufall je Büschel.
 fn tussocks(p: vec2<f32>, seed: i32) -> vec4<f32> {
     let i = vec2<i32>(floor(p));

@@ -1,15 +1,16 @@
 // Licht auf eine Fläche: EINE Stelle für Licht-Pass, Forward-Flächen (Meer,
 // Wasser, Gischt) und Luft. Weltposition und Normale hinein, Licht heraus.
 //
-//   irradiance(welt, n)         Sonne + Himmel + Abpraller, E/π (mal Albedo = Leuchtdichte)
 //   sun_visibility(punkt)       sichtbarer Anteil der Sonnenscheibe 0…1 (Gelände, Kronen, Wolken);
 //                               `ShadePoint` aus shade_point(welt, n), Bildfelder nach Bedarf
-//   sun_light(welt.y)           Sonne auf eine Fläche senkrecht zu ihr, E/π, ohne Schatten
-//   sky_light(welt, n)          Himmelslicht nach Verdeckung, E/π
-//   bounce_light(welt, n)       Licht von besonnten und hellen Hängen, E/π
+//   sun_light(welt.y)           Sonne auf eine Fläche senkrecht zu ihr, E/π (mal Albedo =
+//                               Leuchtdichte), ohne Schatten
+//   terrain_sky_light(welt, n)     Himmelslicht nach Verdeckung durch Gelände, E/π
+//   terrain_bounce_light(welt, n)  Licht von besonnten und hellen Hängen, E/π
+//   crown_sky_transmit(punkt)      was die Kronen von beidem durchlassen, 0…1
 //   scene_radiance(gelände, p, richtung, öffnung) Gelände, Wolken oder Himmel (Spiegelung)
 //   water_mirror(n, v, slope2)           Spiegelrichtung, Fresnel, Öffnung bewegten Wassers
-//   sun_glint(welt, n, v, slope2)        Sonnenglanz auf bewegtem Wasser, samt Schatten
+//   sun_glint_lit(welt, n, v, slope2, sichtbar) Sonnenglanz auf bewegtem Wasser
 //   sea_slope2(xz)                       Neigungsvarianz des offenen Meers aus dem Wind
 //   wet_at(welt, n, minuten)             Nässe nach dem Schauer: Wasserfilm und Regen
 #import "common/sky.wgsl"
@@ -499,29 +500,6 @@ fn terrain_bounce_light(world: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
     return w * sw(SW_GI_GAIN) * shower_ground(world) * vec3<f32>(sh_irradiance(sh.r, n), sh_irradiance(sh.g, n), sh_irradiance(sh.b, n));
 }
 
-fn sky_light(world: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
-    return terrain_sky_light(world, n) * crown_sky_transmit(shade_point(world, n));
-}
-
-fn bounce_light(world: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
-    return terrain_bounce_light(world, n) * crown_sky_transmit(shade_point(world, n));
-}
-
-// Bestrahlung / π: mit der Albedo multipliziert ergibt das die Leuchtdichte.
-fn irradiance(world: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
-    var e = vec3<f32>(0.0);
-    if (sw_on(SW_SUN)) {
-        let ndl = dot(n, frame.sun_dir.xyz);
-        if (ndl > 0.0) {
-            e += sun_light(world.y) * ndl * sun_visibility(shade_point(world, n));
-        }
-    }
-    if (sw_on(SW_SKY_LIGHT)) {
-        e += (terrain_sky_light(world, n) + terrain_bounce_light(world, n)) * crown_sky_transmit(shade_point(world, n));
-    }
-    return e;
-}
-
 // ----------------------------------------------------------------- Nässe
 
 struct Wet {
@@ -591,10 +569,6 @@ fn shower_sky(p: vec3<f32>, dir: vec3<f32>, clear: vec3<f32>, spread: f32) -> ve
     // Dünne Ränder streuen die Sonne nach vorn: der helle Saum um das Fenster.
     let rim = 4.0 * open * (1.0 - open) * 0.3 * PI * phase_mie(dot(dir, frame.sun_dir.xyz), 0.6) * sun_light(deck);
     return mix(clear, mix(grey, clear, open) + rim, k);
-}
-
-fn fresnel_water(cos_v: f32) -> f32 {
-    return 0.02 + 0.98 * pow(1.0 - clamp(cos_v, 0.0, 1.0), 5.0);
 }
 
 // Kumuli im Spiegel: die grobe Form verfolgt, am Treffer einmal beleuchtet. Reicht
@@ -693,19 +667,14 @@ fn sea_slope2(xz: vec2<f32>) -> f32 {
     return 0.003 + 0.00512 * wind;
 }
 
-// Glanz der Sonne auf bewegtem Wasser, als Leuchtdichte: Mikrofacetten mit der
-// Neigungsvarianz `slope2` der Wellen, die kleiner sind als ein Pixel (Cox und
-// Munk 1954: 0,003 + 0,005 · Wind in m/s). Breite Varianz ergibt den
-// Glitzerpfad der Totalen, schmale Einzelblitze je Welle. Schatten von Bergen,
-// Bäumen und Wolken stecken drin; `n` ist die Normale der sichtbaren Wellen.
-fn sun_glint(world: vec3<f32>, n: vec3<f32>, v: vec3<f32>, slope2: f32) -> vec3<f32> {
-    return sun_glint_lit(world, n, v, slope2, sun_visibility(shade_point(world, n)));
-}
-
 // Dem Glanz gesetzte Grenze: das so Vielfache einer weißen Fläche in voller Sonne.
 const GLINT_WHITE: f32 = 0.4;
 
-// Dasselbe mit schon bekannter Sichtbarkeit der Sonne.
+// Glanz der Sonne auf bewegtem Wasser, als Leuchtdichte: Mikrofacetten mit der
+// Neigungsvarianz `slope2` der Wellen, die kleiner sind als ein Pixel (Cox und
+// Munk 1954: 0,003 + 0,005 · Wind in m/s). Breite Varianz ergibt den
+// Glitzerpfad der Totalen, schmale Einzelblitze je Welle. `visible` ist die
+// Sichtbarkeit der Sonne, `n` die Normale der sichtbaren Wellen.
 fn sun_glint_lit(world: vec3<f32>, n: vec3<f32>, v: vec3<f32>, slope2: f32, visible: f32) -> vec3<f32> {
     let s = frame.sun_dir.xyz;
     let ndv = dot(n, v);
@@ -754,13 +723,8 @@ fn scene_ray(heights: texture_2d<f32>, bounds: texture_2d<f32>, origin: vec3<f32
     return rad_at(sim_uv(hit), lod).rgb * shower_ground(origin + dir * t);
 }
 
-// Strecke bis zum Gelände, −1 = verfehlt.
-fn trace_surface(origin: vec3<f32>, dir: vec3<f32>, t_max: f32) -> f32 {
-    return trace_cone(height_field, height_minmax, origin, dir, t_max, 0.0);
-}
-
-// Dasselbe für einen Strahl der Öffnung `spread` (rad): er prüft das Gelände nur so fein,
-// wie er dort breit ist, 0 = auf den Texel genau.
+// Strecke bis zum Gelände, −1 = verfehlt. Ein Strahl der Öffnung `spread` (rad) prüft das
+// Gelände nur so fein, wie er dort breit ist, 0 = auf den Texel genau.
 fn trace_cone(heights: texture_2d<f32>, bounds: texture_2d<f32>, origin: vec3<f32>, dir: vec3<f32>, t_max: f32, spread: f32) -> f32 {
     let flat_len = max(length(dir.xz), 1e-4);
     let top = f32(textureNumLevels(bounds)) - 1.0;

@@ -193,13 +193,12 @@ Gruppe 1). Bauplan: `research/design-light.md`.
 
 | Funktion | liefert |
 | --- | --- |
-| `irradiance(welt, n)` | Sonne + Himmel + Abpraller als E/π; mal Albedo = Leuchtdichte |
 | `sun_visibility(shade_point(welt, n))` | sichtbarer Anteil der Sonnenscheibe (Gelände, Bäume, Wolken); neue Schattenquellen erweitern `ShadePoint` |
-| `sun_light(y)` | Sonne senkrecht zu ihr, E/π, ohne Schatten; Farbe aus dem Durchlass der Luft |
-| `sky_light(welt, n)`, `bounce_light(welt, n)` | Himmelslicht nach Verdeckung, Licht der Hänge, E/π |
+| `sun_light(y)` | Sonne senkrecht zu ihr, E/π (mal Albedo = Leuchtdichte), ohne Schatten; Farbe aus dem Durchlass der Luft |
+| `terrain_sky_light(welt, n)`, `terrain_bounce_light(welt, n)` | Himmelslicht nach Verdeckung durch Gelände, Licht der Hänge, E/π; unter Bäumen mal `crown_sky_transmit(shade_point(welt, n))` |
 | `scene_radiance(p, richtung, öffnung)` | Spiegelstrahl: Abstrahlung des getroffenen Geländes, sonst Kumuli, sonst Himmel; `öffnung` (rad) verwischt |
 | `water_mirror(n, v, slope2)`, `sea_slope2(xz)` | Spiegelrichtung, Fresnel und Öffnung bewegten Wassers; Neigungsvarianz des Meers |
-| `sun_glint(welt, n, v, slope2)` | Sonnenglanz auf bewegtem Wasser samt Schatten, `slope2` = Neigungsvarianz der Wellen unter einem Pixel |
+| `sun_glint_lit(welt, n, v, slope2, sichtbar)` | Sonnenglanz auf bewegtem Wasser, `slope2` = Neigungsvarianz der Wellen unter einem Pixel, `sichtbar` aus `sun_visibility` |
 | `wet_at(welt, n, minuten)` | Nässe nach dem Schauer: `film` 0…1 (trocknet in so vielen Minuten Sonne), `rain` 0…1; ohne Schauer 0 und kostenlos |
 | `sky_radiance(richtung)`, `sun_disk(richtung)` | Himmel ohne bzw. nur Sonnenscheibe |
 | `apply_air(farbe, welt)`, `air_between(welt)` | Dunst und Nebel davor (Durchlass, Streulicht) |
@@ -283,7 +282,7 @@ Gruppe 1). Bauplan: `research/design-light.md`.
   Fresnel und Öffnung für `scene_radiance`; `sea_slope2(xz)` die Neigungsvarianz aus dem
   Wind. Ein glatter Spiegel zeigt bei streifendem Blick nur den fahlen Horizont und
   liest sich als Nebelbank (`sea_rough=0`).
-- **Glitzern** (`sun_glint`) strebt gegen das 0,4-Fache einer weißen Fläche in voller Sonne
+- **Glitzern** (`sun_glint_lit`) strebt gegen das 0,4-Fache einer weißen Fläche in voller Sonne
   (`GLINT_WHITE`): ungebremst war der Glitzerpfad ein leerer weißer Fleck ohne Wellen und Farbe.
 - **Bergschatten im Meer** haben keine Kante und nicht die volle Tiefe, Wasser streut seitlich.
   Der neu beleuchtete Meeresgrund braucht die Luft davor (`airless` in `water.wgsl`): ohne sie
@@ -330,7 +329,7 @@ Gruppe 1). Bauplan: `research/design-light.md`.
   sie an diesem Ort ankam, gleich wie schnell sie zieht (99 = keine). `wind_gust` 0…1,5 regelt
   die Stärke für alle Verbraucher zugleich; eigene Faktoren auf die Böe braucht keiner.
   `wind_shelter` ist der Windschatten, abgestuft: still nur im dichten Bestand und auf Wasser
-  dicht hinter Böschung oder Bank, sonst bremst er; `wind_free_gust(w)` ist die Böe ohne ihn.
+  dicht hinter Böschung oder Bank, sonst bremst er.
   `wind_edge(w)` ist die vordere Hälfte der Böe, die eine Kurve für alles, was kurz aufblitzt.
   Kronen fragen mit der Höhe ihres Dachs, nicht mit 0: darunter ist es still. Gruppe 1, also
   in jeder Stufe lesbar; zwei Zugriffe und rund 500 Rechenschritte je Aufruf, Bewuchs deshalb
@@ -432,8 +431,8 @@ shaders/fields, shaders/passes/<name>   WGSL je Feld-Erzeuger bzw. Pass
    i32 `<i32>`, sonst `<f32>`; `color` kommt linear an). Eigenes Feld: Textur anlegen,
    `init.fields.register("name", Field::new(textur, rect))`. In WGSL `sim_uv(xz)` für
    Raster der Sim-Abdeckung, sonst `world_to_field_uv(xz, rect)`.
-5. **Geländehöhe** nur über `common/surface.wgsl`: `surface_height(xz)`, `surface_normal(xz)`,
-   `*_lod`, `height_minmax`. Verfeinert wird in `shaders/fields/synth.wgsl`, letzter
+5. **Geländehöhe** nur über `common/surface.wgsl`: `surface_height(xz)`, `surface_height_lod`,
+   `surface_normal_lod`, `height_minmax`. Verfeinert wird in `shaders/fields/synth.wgsl`, letzter
    Schritt ist `channel_carve` (`common/channel.wgsl`).
 6. **G-Buffer** nur über `gbuffer_pack(geo_surface(welt, normale, albedo, rauheit, CLASS_…))`
    (bewegte Geometrie setzt `world_prev`) und `gbuffer_load(pixel)`, `motion_at`, `depth_at`,
@@ -441,7 +440,7 @@ shaders/fields, shaders/passes/<name>   WGSL je Feld-Erzeuger bzw. Pass
 7. **Schalter** (nur bis zur Abnahme, `docs/ARCHITECTURE.md`): WGSL `sw(SW_NAME)`/`sw_on(…)`, Rust `ctx.switches.get("name")`. Wer nur
    bei neuem Stand rechnet, fragt `fields::Dirty` mit seinen eigenen Schaltern. Zeitliche Filter bei `ctx.accumulate` aus.
    Selbst gewählte Mip-Stufen: `+ lod_bias()` (≤ 0, das TAAU sammelt mehr Detail, als ein
-   internes Pixel zeigt; `surface_lod` hat ihn schon).
+   internes Pixel zeigt).
 8. **Zeit**: `ctx.timestamps("stufe/modul")` bzw. `ctx.compute(encoder, "stufe/modul")`; Module
    in `geometry`/`forward` misst man an/aus, ohne eigenen Schalter gegen einen Stand ohne das Modul. Abgabe: `scripts/shots.sh`.
 
@@ -787,7 +786,7 @@ Bewegung der Wasseroberfläche samt Strömung (uv, jetzt − Vorbild), z reaktiv
 (Schaum, schnelles Wasser), w Deckung (0 = kein Wasser, dann gilt `gb_motion`).
 `HDR.a` trägt dieselbe Aussage als Verlässlichkeit (1 − reaktiv · Deckung); die Gischt
 senkt es um ihre Deckung. Die Tiefe der Oberfläche steht in `depth`.
-Schatten, Spiegelung (`scene_radiance`), Sonnenglanz (`sun_glint`) und Dunst kommen aus den
+Schatten, Spiegelung (`scene_radiance`), Sonnenglanz (`sun_glint_lit`) und Dunst kommen aus den
 gemeinsamen Helfern des Lichts. Kies und Nässe malt das Gelände (`fields/relief/shore.wgsl`);
 `record_bed` ist die Vergleichsfassung als Abziehbild (`water_bed=1`).
 
@@ -860,7 +859,7 @@ zusammen (`LOOKS` in `passes/compose/mod.rs`); ohne gilt `dof=0`.
   der Licht-Pass in `HDR.a`.
 - Bildrauschen (Kronen- und Kontaktschatten) addiert `noise_phase()`: das TAAU
   mittelt es weg, ohne TAAU steht ein festes Muster.
-- Was am Bild hängt, nimmt `surface_lod` bzw. `lod_bias()`; Standort und Geometrie
+- Was am Bild hängt, nimmt `lod_bias()`; Standort und Geometrie
   nehmen `surface_level` (ohne Versatz).
 
 **Kamerafahrten** (`paths/*.json`, Format im Kopf von `crates/viewer/src/path.rs`):

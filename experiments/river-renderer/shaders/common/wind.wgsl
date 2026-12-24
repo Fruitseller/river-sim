@@ -4,7 +4,6 @@
 //
 //   wind_at(xz, höhe, t) -> Wind    Wind an einem Punkt, `höhe` über Boden bzw. Wasser
 //   wind_edge(wind) -> f32          vordere Hälfte der Böe 0…1, für alles, was kurz aufblitzt
-//   wind_free_gust(wind) -> f32     dieselbe Böe ohne Windschatten
 //   wind_drift(xz, t, carry)        Weg der Luft bis t: verschiebt Nebel- und Dampfrauschen
 //
 // Zustandslos: dasselbe t gibt dasselbe Bild, das Vorbild ist `t − frame.time.y`.
@@ -159,11 +158,6 @@ fn wind_at(xz: vec2<f32>, height: f32, t: f32) -> Wind {
 // deshalb bleibt sie stetig, wenn `front` beim Wechsel der Zelle springt.
 fn wind_edge(w: Wind) -> f32 {
     return w.gust * exp(-max(w.front - WIND_RISE, 0.0) / WIND_FLASH);
-}
-
-// Dieselbe Böe ohne Windschatten: was darüber weht und in eine Schlucht hineingreift.
-fn wind_free_gust(w: Wind) -> f32 {
-    return clamp(w.gust / (1.0 - WIND_LEE * w.shelter), 0.0, 1.0);
 }
 
 // Weg der Luft (Einheiten) bis t: ein ruhiger Zug, dazu im Mittel alle WIND_FRONT_GAP

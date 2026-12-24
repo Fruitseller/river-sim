@@ -187,7 +187,6 @@ const TAU: f32 = 6.2831853;
 fn plant_mesh(p: Plant) -> u32 { return p.bits & 255u; }
 fn plant_yaw(p: Plant) -> f32 { return f32((p.bits >> 8u) & 255u) / 256.0 * TAU; }
 fn plant_width(p: Plant) -> f32 { return 0.5 + f32((p.bits >> 16u) & 255u) / 255.0; }
-fn plant_phase(p: Plant) -> f32 { return f32(p.bits >> 24u) / 256.0; }
 
 fn pack_lean(n: vec3<f32>) -> u32 {
     let g = clamp(-n.xz / max(n.y, 0.2) * 0.5, vec2<f32>(-1.0), vec2<f32>(1.0));

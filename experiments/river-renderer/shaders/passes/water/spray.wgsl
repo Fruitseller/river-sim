@@ -91,7 +91,7 @@ fn draught(at: vec3<f32>, along: vec2<f32>, t: f32) -> vec3<f32> {
 
 // Die Böe ohne Windschatten: was über der Schlucht weht und in sie hineingreift.
 fn wind_gust_free(w: Wind) -> f32 {
-    return clamp(w.gust / max(1.0 - 0.85 * w.shelter, 0.15), 0.0, 1.0);
+    return clamp(w.gust / max(1.0 - WIND_LEE * w.shelter, 0.15), 0.0, 1.0);
 }
 
 @vertex
