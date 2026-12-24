@@ -169,6 +169,26 @@ fn coast_at(xz: vec2<f32>, flood: vec2<f32>) -> vec2<f32> {
     return mix(off_coast(coast_in(past_coast, xz), flood.x), now, settled);
 }
 
+// Wie stark die Brandung hier sein darf, 0…1: am offenen Meer und dicht vor Land, das zu sehen ist. In Rinnen und
+// Lagunen eines Deltas und zwischen ihm und dem Ufer brandet nichts. Der Rand der Platte, auf der es liegt, steht oft
+// unter Wasser: Dort zöge der Schaum sonst ein Oval ins offene Meer.
+fn surf_share(xz: vec2<f32>) -> f32 {
+    var open = 0.0;
+    var land = -1.0;
+    for (var k = 0; k < 6; k++) {
+        let a = 1.0472 * f32(k) + 0.3;
+        let to = vec2<f32>(cos(a), sin(a));
+        let uv = sim_uv(xz + 0.9 * to);
+        var off = textureSampleLevel(coast_field, samp_linear, uv, 0.0).r;
+        if (gliding()) {
+            off = mix(textureSampleLevel(past_coast, samp_linear, uv, 0.0).r, off, settled);
+        }
+        open += clamp(off, 0.0, 0.9) / 6.0;
+        land = max(land, max(shown_height(xz + 0.35 * to, 2.0), shown_height(xz + 0.7 * to, 2.0)) - frame.grid.w);
+    }
+    return smoothstep(0.12, 0.26, open) * mix(0.12, 1.0, smoothstep(-0.05, 0.01, land));
+}
+
 // Frisch überströmter Grund: Das Bild zeigt dort noch die Wiese von vorher, das Wasser hat sie
 // zu Kies gewaschen. Die Helligkeit der Beleuchtung bleibt, die Farbe wechselt.
 fn washed(color: vec3<f32>, xz: vec2<f32>, footprint: f32, share: f32) -> vec3<f32> {
@@ -1200,6 +1220,9 @@ fn fs_main(in: FullscreenOut) -> Out {
         // Steile Front, flacher Rücken: Neigung entlang der Laufzeit.
         let shape = (crest * 1.6 - 0.25) * smoothstep(1.2, 0.1, bed) * (0.3 + 0.7 * b.y);
         w.slope += at_sea * (1.0 - se.on) * 0.05 * shape * g;
+    }
+    if (surf > 0.01 && inside > 0.0) {
+        surf *= surf_share(e.xz);
     }
     foam = max(foam * fed, max(surf, caps));
     aeration *= fed;
