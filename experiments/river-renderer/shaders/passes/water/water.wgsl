@@ -120,13 +120,14 @@ fn level_tilt(xz: vec2<f32>, h: f32) -> vec2<f32> {
         let p = at.xy;
         // Außerhalb des eigenen Betts springt das Spiegelfeld eines Stands von Lauf zu Lauf.
         let runs = vec2<f32>(step(past_at(p).y, -h), step(channel_at(q).shore, -h));
-        // Nur im neuen Bett geht die Uhr von Ort zu Ort anders: Der Unterschied ist kein Gefälle.
+        // Nur im neuen Bett geht die Uhr von Ort zu Ort anders, dieser Unterschied ist kein Gefälle: Dort gelten die beider
+        // Stände. Draußen, wo sie überall gleich geht, ergibt der gezeigte Spiegel dasselbe, am Saum ist also keine Kante.
         if (flows_on(runs) && own_bed == 0.0) {
             return shown_tilt(xz, h);
         }
         let now = tilt_of(vec4<f32>(water_level_at(q + x), water_level_at(q - x), water_level_at(q + z), water_level_at(q - z)), h);
         let past = tilt_of(vec4<f32>(past_at(p + x).x, past_at(p - x).x, past_at(p + z).x, past_at(p - z).x), h);
-        return tilt_between(runs, past, now, vec2<f32>(0.0), settled);
+        return tilt_between(runs, past, now, mix(past, now, settled), settled);
     }
     return shown_tilt(xz, h);
 }
