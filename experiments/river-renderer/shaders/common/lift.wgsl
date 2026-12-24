@@ -223,7 +223,8 @@ fn lift_at(xz: vec2<f32>) -> vec4<f32> {
     return lift_in(xz, glide_at(xz));
 }
 
-// `lift_at` mitten im Übergang, für den, der `glide_at(xz)` schon hat.
+// `lift_at` mitten im Übergang, für den, der `glide_at(xz)` schon hat. Die Schranke
+// `frame.sun_dir.w == 0.0` prüft er selbst vorher.
 fn lift_in(xz: vec2<f32>, g: Glide) -> vec4<f32> {
     let v = lift_sim(xz);
     if (in_step(g)) {
