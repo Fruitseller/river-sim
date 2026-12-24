@@ -237,6 +237,11 @@ Schutz gegen falsches Grün:
 - Gespeichert wird am Jobende, also nur nach bestandenem Vertrag.
 - `main` baut immer selbst. Ein Stand, der nur noch aus dem Cache lebt, fällt dort auf.
 
+Gemessen an demselben Stand (Lauf 51579524120, Commit 54a5cfa3): Mit Bau dauerte
+`godot-contract` 11,5 min, in der Wiederholung mit fertiger Extension 7,1 min. Toolchain
+und Bau waren übersprungen, der Stempel passte, alle Vertragstests liefen. Der zweite
+Runner war langsamer, dieselben Tests brauchten dort rund 45 % länger.
+
 #### apt-Hänger und libc-Anhebung in der Toolchain-Action (2026-12-24)
 
 Die Action rief bis dahin in jedem Job `apt-get update` und `apt-get install` auf. Das
