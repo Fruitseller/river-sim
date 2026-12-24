@@ -80,7 +80,7 @@ final class StreamMapRecallDiagnostics: XCTestCase {
     static func report(_ t: Terrain, seed: UInt32, label: Double) {
         let render = RenderState()
         let o = render.frame(t)
-        let coverage = render.riverRibbonMesh.bandCoverage
+        let coverage = render.riverBands.bandCoverage
         let n = t.cfg.n, cellArea = t.cfg.cellSize * t.cfg.cellSize
         let creek = t.cfg.renderMinCells, sea = t.cfg.sea
         func window(_ q: Double) -> Int {
@@ -185,7 +185,7 @@ final class StreamMapRecallDiagnostics: XCTestCase {
             var st = original; st.streamMap = map; t.restore(st)
             let r = RenderState()
             let ov = r.frame(t)
-            let cov = r.riverRibbonMesh.bandCoverage
+            let cov = r.riverBands.bandCoverage
             let stem = RiverBeltRenderDiagnostics.mainStem(t, render: r, water: ov.water)
             // Sichtbare Lücke statt Zell-Lücke: D8-Pfad und Zentrumslinie liegen
             // im Gürtel mehrere Zellen auseinander, ein Band 3 Zellen neben dem

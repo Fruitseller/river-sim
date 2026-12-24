@@ -152,7 +152,7 @@ final class RenderStateTests: XCTestCase {
     func testWorldReplacedDropsTheRibbonSnapshot() {
         let terrain = Terrain(config: renderConfig(), seed: 1337)
         let render = RenderState()
-        render.frame(terrain)
+        _ = render.frame(terrain)
 
         render.invalidate(terrain, .advanced)
         XCTAssertFalse(render.frame(terrain).ribbonsRebuilt,
@@ -190,10 +190,9 @@ final class RenderStateTests: XCTestCase {
         render.invalidate(ungenerated, .replaced)
         XCTAssertTrue(render.frame(ungenerated).ribbonsRebuilt,
                       "Andere Welt ohne Kanäle: die Bänder der alten Welt bleiben sonst stehen")
-        // Beobachtung am internen Mesh (nicht gefahren): neu gebaut heißt
-        // hier leer — die Bänder der alten Welt sind weg.
-        XCTAssertTrue(render.riverRibbonMesh.vertices.isEmpty,
-                      "Neue Welt ohne Kanäle: das Mesh muss leer sein")
+        // Neu gebaut heißt hier leer: die Bänder der alten Welt sind weg.
+        XCTAssertTrue(render.riverBands.strips.isEmpty,
+                      "Neue Welt ohne Kanäle: es darf kein Band geben")
     }
 
     // MARK: - Band-Mechanik (direkt am Renderer, Issue #214)
@@ -277,16 +276,14 @@ final class RenderStateTests: XCTestCase {
     }
 
     /// Determinismus des Band-Baus: derselbe Stand, zweimal gebaut — am selben
-    /// Renderer wie an einer frischen Instanz —, liefert bit-gleiches Mesh.
+    /// Renderer wie an einer frischen Instanz —, liefert bit-gleiche Bänder.
     func testRibbonBuildIsDeterministic() throws {
         let terrain = agedWorld(renderConfig(n: 192), years: 4000)
         let once = RiverRibbonRenderer()
-        let first = once.build(terrain, hscale: RenderContract.heightScale,
-                               lift: RenderContract.riverLift)
-        let second = once.build(terrain, hscale: RenderContract.heightScale,
-                                lift: RenderContract.riverLift)
+        let first = once.build(terrain)
+        let second = once.build(terrain)
         XCTAssertEqual(first, second, "zweiter Bau am selben Renderer weicht ab")
-        let fresh = builtRibbons(terrain).mesh
+        let fresh = builtRibbons(terrain).bands
         XCTAssertEqual(first, fresh, "Bau an frischem Renderer weicht ab")
     }
 

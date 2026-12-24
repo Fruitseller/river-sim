@@ -235,7 +235,7 @@ final class WorldSessionTests: XCTestCase {
             XCTAssertEqual(a.protectMask, b.protectMask)
             XCTAssertEqual(a.forestMask, b.forestMask)
             XCTAssertEqual(a.plume, b.plume)
-            XCTAssertEqual(background.riverRibbonMesh.vertices, sync.riverRibbonMesh.vertices)
+            XCTAssertEqual(background.riverBands, sync.riverBands)
         }
     }
 

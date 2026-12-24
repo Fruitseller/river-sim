@@ -97,7 +97,7 @@ final class RiverCoastRenderTests: XCTestCase {
         }
         print(row)
         let lakeVis = (0..<(n * n)).filter { water[$0 * 4 + 1] >= byte01(WaterRender.lakeGateHi) }.count
-        print("See-Gate voll (G ≥ lakeGateHi): \(lakeVis) Zellen, Bänder: \(render.mesh.stripStarts.count)")
+        print("See-Gate voll (G ≥ lakeGateHi): \(lakeVis) Zellen, Bänder: \(render.bands.strips.count)")
         print("Rest-Flecken am Band zurückgenommen: \(field.remnantStats.count) / \(field.remnantStats.reduce(0, +)) Zellen")
         let meadow = field.wetMeadow.filter { $0 }.count
         print("nasse Wiese bei wetMeadowMaxCells = \(WaterRender.wetMeadowMaxCells): \(meadow) Zellen")

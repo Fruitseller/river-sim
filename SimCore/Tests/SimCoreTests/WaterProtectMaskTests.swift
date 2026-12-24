@@ -59,7 +59,7 @@ final class WaterProtectMaskTests: XCTestCase {
         let terrain = aged()
         let render = RenderState()
         let (water, mask) = refresh(render, terrain)
-        let coverage = render.riverRibbonMesh.bandCoverage
+        let coverage = render.riverBands.bandCoverage
         let n = terrain.cfg.n, cnt = n * n
         XCTAssertEqual(mask.count, cnt)
 
@@ -106,7 +106,7 @@ final class WaterProtectMaskTests: XCTestCase {
     /// Radius 9 bewusst über `WaterRender.wetMeadowMaxCells` (200 Zellen):
     /// kleinere Tümpel malt der Frame als NASSE WIESE statt als See (#174 C),
     /// der See-Kanal trägt sie nicht. Der alte Test sah kleinere Seen nur,
-    /// weil er das Wasserfeld OHNE vorherigen Band-Bau zog — ohne Mesh gilt
+    /// weil er das Wasserfeld OHNE vorherigen Band-Bau zog — ohne Bänder gilt
     /// jeder Kanal als „hat ein Band" (Fallback in `WaterFieldRenderer.bytes`),
     /// und der Korridor-Stempel zählte den Tümpel als „banded". Durch den Frame
     /// baut der Band-Bau zuerst und meldet ehrlich „kein Kanal mit Band".
@@ -173,7 +173,7 @@ final class WaterProtectMaskTests: XCTestCase {
         let withMask = RenderState()
         let without = RenderState()
         refresh(withMask, terrain)
-        without.buildRiverRibbons(terrain, hscale: 24, lift: 0.35)
+        without.buildRiverRibbons(terrain)
         _ = without.waterFieldBytes(terrain)
 
         terrain.step(dtYears: 200)
@@ -199,7 +199,7 @@ final class WaterProtectMaskTests: XCTestCase {
     /// — seit Issue #214 über den Frame beobachtet: JEDE Maske ist aus dem
     /// Wasser und den Bändern IHRES Frames abgeleitet (die Folge stand vorher
     /// hier von Hand). Die Bänder des Frames werden nur beobachtet
-    /// (`riverRibbonMesh`), nicht selbst gebaut.
+    /// (`riverBands`), nicht selbst gebaut.
     func testMaskFollowsEachWaterUploadAndRibbonBuild() {
         let terrain = aged()
         let render = RenderState()
@@ -208,7 +208,7 @@ final class WaterProtectMaskTests: XCTestCase {
         let first = render.frame(terrain)
         XCTAssertEqual(first.protectMask,
                         WaterProtectMask.bytes(n: n,
-                                               bandCoverage: render.riverRibbonMesh.bandCoverage,
+                                               bandCoverage: render.riverBands.bandCoverage,
                                                waterBytes: first.water,
                                                wetMeadow: render.wetMeadowMask,
                                                barSand: BarMaterial.field(terrain).sand),
@@ -221,7 +221,7 @@ final class WaterProtectMaskTests: XCTestCase {
                           "Ein Schritt muss die Maske erneuern (Wasser und Bänder folgen ihm)")
         XCTAssertEqual(second.protectMask,
                         WaterProtectMask.bytes(n: n,
-                                               bandCoverage: render.riverRibbonMesh.bandCoverage,
+                                               bandCoverage: render.riverBands.bandCoverage,
                                                waterBytes: second.water,
                                                wetMeadow: render.wetMeadowMask,
                                                barSand: BarMaterial.field(terrain).sand),
@@ -255,7 +255,7 @@ final class WaterProtectMaskTests: XCTestCase {
         XCTAssertNotEqual(before, after.mask, "Pinselstrich muss die Maske verändern")
         XCTAssertEqual(after.mask,
                        WaterProtectMask.bytes(n: terrain.cfg.n,
-                                              bandCoverage: render.riverRibbonMesh.bandCoverage,
+                                              bandCoverage: render.riverBands.bandCoverage,
                                               waterBytes: after.water,
                                               wetMeadow: render.wetMeadowMask,
                                               barSand: BarMaterial.field(terrain).sand),
@@ -278,7 +278,7 @@ final class WaterProtectMaskTests: XCTestCase {
         let beforeUpload = render.protectMaskBytes(terrain)
         XCTAssertEqual(beforeUpload,
                        WaterProtectMask.bytes(n: terrain.cfg.n,
-                                              bandCoverage: render.riverRibbonMesh.bandCoverage,
+                                              bandCoverage: render.riverBands.bandCoverage,
                                               waterBytes: []),
                        "Das Wasserfeld der alten Welt darf nicht in die neue Maske")
 

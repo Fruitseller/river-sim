@@ -21,10 +21,10 @@ final class RiverContinuityDiagnostics: XCTestCase {
                 let render = RenderState()
                 render.invalidate(world, .replaced)
                 _ = render.frame(world)
-                let mesh = render.riverRibbonMesh
+                let bands = render.riverBands
                 let water = render.waterFieldBytes(world, blurred: false)
-                let m = RiverContinuity.measure(world, bandCoverage: mesh.bandCoverage, water: water)
-                let wedges = RiverContinuity.endsBeforeBand(world, mesh: mesh)
+                let m = RiverContinuity.measure(world, bandCoverage: bands.bandCoverage, water: water)
+                let wedges = RiverContinuity.endsBeforeBand(world, bands: bands)
                 print("CONT \(seed) | \(Int(world.years)) | \(m.gapCells) | \(m.gapStretches) | \(m.longestGap) | \(m.bandCells) | \(m.rasterCells) | \(wedges) | \(m.rasterCrossings)")
             }
         }
@@ -46,7 +46,7 @@ final class RiverContinuityCostDiagnostics: XCTestCase {
         var ribbon: [Double] = [], water: [Double] = []
         for _ in 0..<25 {
             var t0 = DispatchTime.now().uptimeNanoseconds
-            render.buildRiverRibbons(world, hscale: RenderContract.heightScale, lift: RenderContract.riverLift)
+            render.buildRiverRibbons(world)
             ribbon.append(Double(DispatchTime.now().uptimeNanoseconds - t0) / 1e6)
             t0 = DispatchTime.now().uptimeNanoseconds
             _ = render.waterFieldBytes(world)

@@ -368,26 +368,14 @@ final class BeltLakeTests: XCTestCase {
         } }
         // Band-Stützpunkte im Ausschnitt: Deckkraft je Strip (Mittel/Min/Max,
         // Anteil unter 0,1) — warum fehlt das Band über einem Raster-Lauf?
-        let mesh = render.mesh, half = ws / 2, cs = t.cfg.cellSize
-        for (si, start) in mesh.stripStarts.enumerated() {
-            let s0 = Int(start)
-            let s1 = si + 1 < mesh.stripStarts.count ? Int(mesh.stripStarts[si + 1]) : mesh.vertices.count
-            var inside = 0, low = 0, sum = 0.0, lo = 1.0, hi = 0.0
-            var a = s0
-            while a + 1 < s1 {
-                let l = mesh.vertices[a], r = mesh.vertices[a + 1]
-                let gi = Int(((Double(l.x + r.x) * 0.5 + half) / cs).rounded())
-                let gj = Int(((Double(l.z + r.z) * 0.5 + half) / cs).rounded())
-                if gi >= i0, gi <= i1, gj >= j0, gj <= j1 {
-                    let al = Double(mesh.colors[a].w)
-                    inside += 1; sum += al; lo = min(lo, al); hi = max(hi, al)
-                    if al < 0.1 { low += 1 }
-                }
-                a += 2
-            }
-            if inside > 0 {
-                print(String(format: "Strip %d (Art %.1f): %d Stützpunkte im Ausschnitt, Deckkraft Mittel %.2f (%.2f–%.2f), unter 0,1: %d",
-                             si, Double(mesh.uv2s[s0].x), inside, sum / Double(inside), lo, hi, low))
+        let strips = render.bands.strips
+        for (si, strip) in strips.enumerated() {
+            let alphas = strip.points.filter {
+                (i0...i1).contains(Int($0.x.rounded())) && (j0...j1).contains(Int($0.z.rounded()))
+            }.map(\.alpha)
+            if let lo = alphas.min(), let hi = alphas.max() {
+                print(String(format: "Strip %d (\(strip.kind)): %d Stützpunkte im Ausschnitt, Deckkraft Mittel %.2f (%.2f–%.2f), unter 0,1: %d",
+                             si, alphas.count, alphas.reduce(0, +) / Double(alphas.count), lo, hi, alphas.filter { $0 < 0.1 }.count))
             }
         }
         // Gemalte See-Flecken im Ausschnitt (lakeMask > 0,05 auf Zellebene).
@@ -454,18 +442,14 @@ final class BeltLakeTests: XCTestCase {
             } }
         } }
         // Band-Stützpunkte: Deckkraft < 0,1 rot, sonst schwarz (Mittelpunkt der Zelle).
-        var sa = 0
-        while sa + 1 < mesh.vertices.count {
-            let l = mesh.vertices[sa], r = mesh.vertices[sa + 1]
-            let gi = Int(((Double(l.x + r.x) * 0.5 + half) / cs).rounded())
-            let gj = Int(((Double(l.z + r.z) * 0.5 + half) / cs).rounded())
-            if gi >= i0, gi <= i1, gj >= j0, gj <= j1, Double(mesh.uv2s[sa].x) == WaterRender.ribbonKindRiver {
-                let lowA = mesh.colors[sa].w < 0.1
+        for strip in strips where strip.kind == .river {
+            for p in strip.points {
+                let gi = Int(p.x.rounded()), gj = Int(p.z.rounded())
+                guard gi >= i0, gi <= i1, gj >= j0, gj <= j1 else { continue }
                 let px = (gi - i0) * sc + 2, py = (gj - j0) * sc + 2
                 let o = 54 + (hgt - 1 - py) * row + px * 3
-                d[o] = 0; d[o + 1] = 0; d[o + 2] = lowA ? 255 : 0
+                d[o] = 0; d[o + 1] = 0; d[o + 2] = p.alpha < 0.1 ? 255 : 0
             }
-            sa += 2
         }
         _ = FileManager.default.createFile(atPath: "\(dir)/zoom_\(seed)_\(Int(t.years)).bmp", contents: Data(d))
     }

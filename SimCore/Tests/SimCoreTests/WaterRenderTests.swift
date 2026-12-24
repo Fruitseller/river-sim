@@ -106,14 +106,10 @@ final class WaterRenderTests: XCTestCase {
     // MARK: Uferkontur ↔ Altarm-Stempel
 
     func testPondWindowsStayInOrder() {
-        // Zwei Fenster lesen dieselbe Wassersäule; ihre Reihenfolge IST die
-        // Kalibrierung: erst Farb-Kontur (die Farbe reicht bis fast an die echte
-        // Uferlinie), dann der Geometrie-Hub.
+        // Die Farb-Kontur reicht bis fast an die echte Uferlinie.
         XCTAssertEqual(WaterRender.pondContourLo, 0.003)
         XCTAssertEqual(WaterRender.pondContourHi, 0.02)
         XCTAssertLessThan(WaterRender.pondContourLo, WaterRender.pondContourHi)
-        XCTAssertLessThan(WaterRender.pondContourLo, WaterRender.geometryLiftLo)
-        XCTAssertLessThan(WaterRender.geometryLiftLo, WaterRender.geometryLiftHi)
     }
 
     // MARK: Schutzmaske (Issue #154)
@@ -157,19 +153,6 @@ final class WaterRenderTests: XCTestCase {
         XCTAssertGreaterThan(WaterRender.mouthOverlapCells, 0)
     }
 
-    func testBandsSitOnTheWaterSurfaceNotAboveIt() {
-        // Das Meer ist eine eigene Ebene: darüber liegt nichts, sonst schwebt das
-        // Band als Platte. Der See wird vom Terrain-Gitter getragen, das im
-        // Apron noch UNTER dem Spiegel liegt: dort ein Hauch darüber.
-        XCTAssertLessThan(WaterRender.ribbonSeaSurfaceSink, 0)
-        XCTAssertGreaterThan(WaterRender.ribbonLakeSurfaceLift, 0)
-        // Beide deutlich kleiner als der Land-Lift, sonst wäre die
-        // Wasser-Sonderbehandlung wirkungslos.
-        XCTAssertEqual(RenderContract.riverLift, 0.35)
-        XCTAssertLessThan(abs(WaterRender.ribbonSeaSurfaceSink), RenderContract.riverLift)
-        XCTAssertLessThan(WaterRender.ribbonLakeSurfaceLift, RenderContract.riverLift)
-    }
-
     // MARK: Kanalbreiten (Issue #51)
 
     func testRibbonWidthFollowsDischarge() {
@@ -179,10 +162,6 @@ final class WaterRenderTests: XCTestCase {
         XCTAssertEqual(WaterRender.ribbonHalfWidthAtReference, 0.8)
         XCTAssertEqual(WaterRender.ribbonHalfWidthFloorCells, 0.12)
         XCTAssertEqual(WaterRender.ribbonHalfWidthCapCells, 3.2)
-        // Quergefälle-Klemme der Band-Kanten: quer zur Fließrichtung steht eine
-        // Wasserfläche praktisch eben — Kanten steiler als diese Neigung sind
-        // Schluchtwände, keine Ufer.
-        XCTAssertEqual(WaterRender.ribbonMaxCrossSlope, 0.4)
         XCTAssertEqual(WaterRender.ribbonHalfWidthCells(dischargeCells: reference,
                                                         referenceCells: reference),
                        WaterRender.ribbonHalfWidthAtReference, accuracy: 1e-12)
@@ -224,8 +203,6 @@ final class WaterRenderTests: XCTestCase {
                              - WaterRender.deltaArmWidthTaper, 0)
         XCTAssertLessThan(WaterRender.deltaArmWidthAtMouth
                           - WaterRender.deltaArmWidthTaper, 1)
-        XCTAssertLessThan(WaterRender.deltaArmRankFactor, 1)
-        XCTAssertGreaterThan(WaterRender.deltaArmRankFactor, 0)
     }
 
     func testBandEndsAndGatesStayInOrder() {

@@ -15,28 +15,18 @@ final class WaterRendererTests: XCTestCase {
     return agedWorld(config, years: years)
   }
 
-  func testRibbonMeshIsPODDeterministicAndPhysicsNeutral() {
+  func testRibbonBuildIsDeterministicAndPhysicsNeutral() {
     let terrain = agedTerrain(years: 4000)
     let renderer = RiverRibbonRenderer()
     let heights = terrain.h
 
     XCTAssertGreaterThan(renderer.maxDelta(terrain), 1)
-    let first: RibbonMesh = renderer.build(terrain, hscale: 24, lift: 0.35)
+    let first = renderer.build(terrain)
     XCTAssertEqual(terrain.h, heights)
-    XCTAssertFalse(first.vertices.isEmpty, "Testwelt emittiert keine Flussbänder")
-    XCTAssertEqual(first.colors.count, first.vertices.count)
-    XCTAssertEqual(first.uvs.count, first.vertices.count)
-    XCTAssertEqual(first.uv2s.count, first.vertices.count)
-    XCTAssertEqual(first.indices.count % 3, 0)
-    XCTAssertLessThan(first.indices.max()!, Int32(first.vertices.count))
-    let _: SIMD3<Float> = first.vertices[0]
-    let _: SIMD4<Float> = first.colors[0]
-    let _: SIMD2<Float> = first.uvs[0]
+    XCTAssertFalse(first.strips.isEmpty, "Testwelt emittiert keine Flussbänder")
+    assertRibbonGeometry(ribbonGeometry(first))
 
-    assertRibbonGeometry(ribbonGeometry(terrain, first, hscale: 24, lift: 0.35))
-
-    let second = renderer.build(terrain, hscale: 24, lift: 0.35)
-    XCTAssertEqual(first, second)
+    XCTAssertEqual(first, renderer.build(terrain))
     renderer.markBuilt(terrain)
     XCTAssertEqual(renderer.maxDelta(terrain), 0)
     terrain.step(dtYears: 1000)
@@ -63,18 +53,18 @@ final class WaterRendererTests: XCTestCase {
     config.deltaTrapFraction = calibrationDeltaTrapFraction
     let terrain = agedWorld(config, years: 30_000)
     let ribbons = RiverRibbonRenderer()
-    let mesh = ribbons.build(terrain, hscale: 24, lift: 0.35)
-    XCTAssertFalse(mesh.stripStarts.isEmpty, "Testwelt emittiert keine Bänder")
+    let bands = ribbons.build(terrain)
+    XCTAssertFalse(bands.strips.isEmpty, "Testwelt emittiert keine Bänder")
     XCTAssertTrue(
-      mesh.bandChannelFlags.contains(true),
+      bands.bandChannelFlags.contains(true),
       "Kein Kanal hat das Band-Gate passiert")
-    XCTAssertEqual(mesh.bandCoverage.count, terrain.cfg.count)
-    XCTAssertTrue(mesh.bandCoverage.allSatisfy { $0 >= 0 && $0 <= 1 })
+    XCTAssertEqual(bands.bandCoverage.count, terrain.cfg.count)
+    XCTAssertTrue(bands.bandCoverage.allSatisfy { $0 >= 0 && $0 <= 1 })
     XCTAssertTrue(
-      mesh.bandCoverage.contains { $0 > 0 },
-      "Gebautes RibbonMesh meldet keine gemalte Deckung")
+      bands.bandCoverage.contains { $0 > 0 },
+      "Gebaute Bänder melden keine gemalte Deckung")
 
-    let handover = bandRasterHandover(terrain, mesh)
+    let handover = bandRasterHandover(terrain, bands)
     XCTAssertGreaterThan(handover.deltaCount, 0, "Testwelt emittiert keine Delta-Arme")
     XCTAssertGreaterThan(handover.oxbowCount, 0, "Testwelt emittiert keine Altarme")
     // Schranke 0.045 (Issue #108): die beiden Regeln der Übergabe lesen die
@@ -95,8 +85,8 @@ final class WaterRendererTests: XCTestCase {
 
     let field = WaterFieldRenderer()
     let coupled = field.bytes(
-      terrain, bandChannelFlags: mesh.bandChannelFlags,
-      bandCoverage: mesh.bandCoverage)
+      terrain, bandChannelFlags: bands.bandChannelFlags,
+      bandCoverage: bands.bandCoverage)
     XCTAssertEqual(coupled.count, terrain.cfg.count * 4)
     let uncoupled = WaterFieldRenderer().bytes(
       terrain, bandChannelFlags: [], bandCoverage: [])
@@ -109,32 +99,28 @@ final class WaterRendererTests: XCTestCase {
   /// Band ↔ Raster (Issue #258). Die Kalibrierwelten der beiden Tests oben
   /// (n = 192 bzw. gepinnte Großform, `SimConfig()`) sind eine andere
   /// Realisierung. Wie über die Brücke sind hier `SimConfig.production`,
-  /// `RenderContract.defaultSeed`, `SimConfig.productionSettleYears`, der
-  /// `.settled`-Frame über `RenderState` (also `RenderContract.heightScale`/
-  /// `riverLift`) und das volle Render-Gitter. Die Schritte sind gröber als im
-  /// Spiel, das höchstens 240 Jahre im Zeitraffer und 2000 je Stück eines
-  /// Sprungs rechnet (`crates/sim/src/engine.rs`).
+  /// `RenderContract.defaultSeed`, `SimConfig.productionSettleYears` und der
+  /// Frame über `RenderState`. Die Schritte sind gröber als im Spiel, das
+  /// höchstens 240 Jahre im Zeitraffer und 2000 je Stück eines Sprungs rechnet
+  /// (`crates/sim/src/engine.rs`).
   /// Jede Weltänderung meldet ihre Art an `RenderState.invalidate` wie
   /// `WorldSession.step` (`.advanced`) und `recomputeFlow` (`.edited`):
   /// `.edited` erzwingt den Band-Neubau im nächsten Frame, beendet laufende
   /// Übergänge und verwirft die Caches, wie `rsb_recompute_flow`.
-  /// Die Kantenhöhen und den Glattheits-Vertrag nennen die Kommentare in
-  /// `RiverRibbonRenderer` „gekippt auf eingelaufenen Welten" — genau die
-  /// deckt dieser Lauf.
+  /// Den Glattheits-Vertrag nennen die Kommentare in `RiverRibbonRenderer`
+  /// „gekippt auf eingelaufenen Welten" — genau die deckt dieser Lauf.
   ///
   /// Zwei Zustände:
-  /// - A: EIN `step(4000)` nach dem Einlauf, dann der erste Frame; geprüft
-  ///   Kante je Kantenpaar ALLER Bandtypen (Fluss, Delta, Altarm),
-  ///   versunkene Mitte, dazu nur auf Fluss-Bändern Rang, Breite, Alpha-Sprung im Land-Abschnitt.
-  /// - B: 1000er-Schritte, ab Jahr 20.000 je Schritt `recomputeFlow` + Frame, bis der erste Zustand Altarm- UND Delta-Bänder
-  ///   trägt (höchstens 80.000); geprüft Mündungsspalt (nur mit
-  ///   `insideOtherRiver` als Ausnahme), doppeltes Wasser und
-  ///   Altarm-Kodierung.
+  /// - A: EIN `step(4000)` nach dem Einlauf, dann der erste Frame; geprüft auf
+  ///   Fluss-Bändern Rang und Breite, auf allen der Deckkraft-Sprung.
+  /// - B: 1000er-Schritte, ab Jahr 20.000 je Schritt `recomputeFlow` + Frame,
+  ///   bis der erste Zustand Altarm- UND Delta-Bänder trägt (höchstens
+  ///   80.000); geprüft Mündungsspalt (nur mit `insideOtherRiver` als
+  ///   Ausnahme), doppeltes Wasser und Altarm-Deckkraft.
   ///
-  /// Gemessen auf dem M4 Max (macOS, 2026-12-19): A 106 Fluss-Bänder, größter
-  /// Kanten-Rest 6,7e-6 (Vertrag 0,002), 0,5 % versunkene Mitten (Vertrag
-  /// 10 %), Alpha-Sprung 0,35 (Vertrag 0,40); B ist Jahr 20.000 (Bänder
-  /// {Fluss 119, Delta 35, Altarm 1}), Mündungsspalte 0, doppeltes Wasser 0,0.
+  /// Gemessen auf dem M4 Max (macOS, 2026-12-19): A 106 Fluss-Bänder,
+  /// Alpha-Sprung 0,35 (Vertrag 0,40); B ist Jahr 20.000 (Bänder {Fluss 119,
+  /// Delta 35, Altarm 1}), Mündungsspalte 0, doppeltes Wasser 0,0.
   /// Laufzeit 12,8 s (M4 Max, release), auf dem CI-Runner 23,7 s; EINE
   /// Generierung, B fährt einen Klon über `WorldSnapshot`
   /// (`docs/ci-measurements.md`).
@@ -152,28 +138,14 @@ final class WaterRendererTests: XCTestCase {
     let ribbonRender = RenderState()
     ribbonWorld.step(dtYears: 4000)
     ribbonRender.invalidate(ribbonWorld, .advanced)
-    let water = ribbonRender.frame(ribbonWorld).water
-    let ribbonMesh = ribbonRender.riverRibbonMesh
-    let geometry = ribbonGeometry(
-      ribbonWorld, ribbonMesh,
-      hscale: RenderContract.heightScale, lift: RenderContract.riverLift)
+    _ = ribbonRender.frame(ribbonWorld)
+    let geometry = ribbonGeometry(ribbonRender.riverBands)
     print("Produktion A (4000 J.):", geometry)
     assertRibbonGeometry(geometry)
-    // Versunkene Mitte gegen die gerenderte Fläche samt See-Gate, wie
-    // `RibbonFloatTests.testRibbonWaterlineDoesNotFloat`; höchstens 10 %
-    // der Mitten.
-    let float = RibbonFloat.measure(ribbonWorld, mesh: ribbonMesh, water: water)
-    print(RibbonFloat.report(float, label: "Produktion A (4000 J.)"))
-    // Genug Stichprobe; gemessen 14.310 Mitten.
-    XCTAssertGreaterThanOrEqual(float.centerPoints, 1000)
-    XCTAssertLessThanOrEqual(
-      Double(float.sunk), 0.10 * Double(float.centerPoints),
-      "Bandmitte verschwindet unter dem Gelände")
 
     // B
     let handoverWorld = try WorldSnapshot.decode(settled)
     let handoverRender = RenderState()
-    var now = 1.0
     var years = 0.0
     var handover: BandRasterHandover?
     while years < 80_000 {
@@ -183,10 +155,9 @@ final class WaterRendererTests: XCTestCase {
       guard years >= 20_000 else { continue }
       handoverWorld.recomputeFlowAfterEdit()
       handoverRender.invalidate(handoverWorld, .edited)
-      now += 1
       _ = handoverRender.frame(handoverWorld)
       let candidate = bandRasterHandover(
-        handoverWorld, handoverRender.riverRibbonMesh, joinOverlap: false)
+        handoverWorld, handoverRender.riverBands, joinOverlap: false)
       if candidate.oxbowCount > 0 && candidate.deltaCount > 0 {
         handover = candidate
         break
@@ -196,153 +167,41 @@ final class WaterRendererTests: XCTestCase {
       return XCTFail("Kein Zustand bis Jahr 80.000 trägt Altarm- UND Delta-Bänder")
     }
     print("Produktion B (\(Int(years)) J.):", handover)
-    // Schranke 0,02 nur für Zustand B (gemessen 0,0). Zustand A liegt bei
-    // 0,026, die Kalibrierwelt braucht 0,045 (s. Test oben, #108).
+    // Schranke 0,02 (gemessen 0,0 im Zustand B); die Kalibrierwelt braucht
+    // 0,045 (s. Test oben, #108). Im Zustand A stand der Rest bei 0,026, die
+    // Schranke gilt für B.
     assertBandRasterHandover(handover, doubleWaterBound: 0.02)
   }
 
   // MARK: - Band-Verträge als Helfer (Issue #258)
   //
   // Die Kalibrierwelten oben und der Produktionswächter
-  // (`testProductionWorldRibbonsHoldGeometryAndHandover`) prüfen mit DENSELBEN Helfern; Überhöhung
-  // und Anhebung sind Parameter, damit die Produktionswelt mit
-  // `RenderContract.heightScale`/`riverLift` rechnet statt mit Literalen.
+  // (`testProductionWorldRibbonsHoldGeometryAndHandover`) prüfen mit DENSELBEN
+  // Helfern.
 
-  /// Messwerte des Kanten-, Rang-, Breiten- und Glattheits-Vertrags eines
-  /// gebauten Meshes. Die Kante prüft jeden Bandtyp (Fluss, Delta, Altarm
-  /// laufen durch dasselbe `emitRibbon`), Rang, Breite und Alpha-Sprung nur
-  /// die Fluss-Bänder.
+  /// Messwerte des Rang-, Breiten- und Glattheits-Vertrags gebauter Bänder:
+  /// Rang und Breite (Zellen) der Fluss-Bänder, der Deckkraft-Sprung aller.
   struct RibbonGeometry {
     var riverStrips = 0
-    /// Delta- und Altarm-Bänder, nur auf der Kante geprüft.
-    var otherStrips = 0
-    var edgePairs = 0
-    /// Größter Rest je Kante: min(Überstand übers Gelände, Abstand zum
-    /// Wasserspiegel) — Vertrag ≤ 0,002.
-    var maximumEdgeError = 0.0
-    var edgeFailures = 0
-    var firstEdgeFailure: String?
     var stripsWithoutRank = 0
-    var minimumWidth = Float.greatestFiniteMagnitude
-    var maximumWidth: Float = 0
-    var maximumLandAlphaJump: Float = 0
+    var minimumHalfWidth = Double.infinity
+    var maximumHalfWidth = 0.0
+    var maximumAlphaJump = 0.0
   }
 
-  func ribbonGeometry(
-    _ terrain: Terrain, _ mesh: RibbonMesh, hscale: Double, lift: Double
-  ) -> RibbonGeometry {
+  func ribbonGeometry(_ bands: RiverBands) -> RibbonGeometry {
     var out = RibbonGeometry()
-    let n = terrain.cfg.n
-    let half = terrain.cfg.world * 0.5
-    let cellSize = terrain.cfg.cellSize
-    for strip in mesh.stripStarts.indices {
-      let start = Int(mesh.stripStarts[strip])
-      let end =
-        strip + 1 < mesh.stripStarts.count
-        ? Int(mesh.stripStarts[strip + 1]) : mesh.vertices.count
-      let kind = mesh.uv2s[start].x
-      let isRiver = kind < 0.25
-      if isRiver { out.riverStrips += 1 } else { out.otherStrips += 1 }
-      var maximumRank: Float = 0
-      var previousLandAlpha: Float?
-      for vertex in stride(from: start, to: end, by: 2) {
-        let left = mesh.vertices[vertex]
-        let right = mesh.vertices[vertex + 1]
-        let dx = left.x - right.x
-        let dz = left.z - right.z
-        let width = (dx * dx + dz * dz).squareRoot()
-        if isRiver {
-          out.minimumWidth = min(out.minimumWidth, width)
-          out.maximumWidth = max(out.maximumWidth, width)
-          maximumRank = max(maximumRank, mesh.colors[vertex].z)
-        }
-        let middle = (left + right) * 0.5
-        let centerX = (Double(middle.x) + half) / cellSize
-        let centerZ = (Double(middle.z) + half) / cellSize
-        let leftX = (Double(left.x) + half) / cellSize
-        let leftZ = (Double(left.z) + half) / cellSize
-        let rightX = (Double(right.x) + half) / cellSize
-        let rightZ = (Double(right.z) + half) / cellSize
-        let centerHeight = bilinear(terrain.h, centerX, centerZ, n: n) * hscale
-        let crossTolerance = Double(width) * 0.5 * WaterRender.ribbonMaxCrossSlope
-        // Land-Kante (Look-Iteration 13, Issue #233): nie über der
-        // Wand-Grenze (Zentrum + Querneigung + `lift`) und nie zugleich über
-        // dem eigenen Gelände + `ribbonWaterlineLift` UND dem Wasserlinien-
-        // Ziel: tiefstes Gelände über der Spanne der verrauschten Wasserlinie
-        // + `ribbonWaterlineLift` + höchstens `ribbonCenterRaiseMax`, aber
-        // nie über dem Wasserspiegel der Mitte (Zentrum + `lift`). Bis zum
-        // Review Neon Nr. 6 stand hier statt des Ziels der Spiegel der Mitte
-        // allein — auf ebenem Talboden durfte die Kante damit wieder die
-        // alte Platte (Gelände + 0,35) tragen. Senken darf sie sich, heben
-        // nicht; ob die Wasserlinie dazwischen schwebt und ob die Bandmitte
-        // versinkt, misst `RibbonFloatTests`.
-        let alpha = Double(mesh.colors[vertex].w)
-        let reach = max(WaterRender.ribbonWaterlineReachMin,
-                        WaterRender.ribbonWaterlineReach * WaterRender.ribbonVisibleWidth(alpha))
-        func waterlineGround(_ ex: Double, _ ez: Double) -> Double {
-          var g = Double.infinity
-          for f in [WaterRender.ribbonWaterlineInner, 0.5 * (1 + WaterRender.ribbonWaterlineInner), 1.0] {
-            let r = reach * f
-            g = min(g, bilinear(terrain.h, centerX + (ex - centerX) * r,
-                                centerZ + (ez - centerZ) * r, n: n) * hscale)
-          }
-          return g
-        }
-        func landEdgeExcess(_ x: Double, _ z: Double, _ y: Double) -> Double {
-          let ground = bilinear(terrain.h, x, z, n: n) * hscale
-          // Über seichtem See hebt das Band nur anteilig zum Spiegel
-          // (`geometryLift*`): höchstens bis Spiegel + Hauch.
-          let ci = min(max(Int(centerX.rounded()), 0), n - 1)
-          let cj = min(max(Int(centerZ.rounded()), 0), n - 1)
-          let lake = terrain.waterLevel[cj * n + ci] * hscale + WaterRender.ribbonLakeSurfaceLift
-          let wall = y - max(centerHeight + crossTolerance + lift, lake)
-          // Look-Iteration 14: die Gerade zwischen den Wasserlinien hebt sich
-          // um bis zu `ribbonCenterRaiseMax`, wenn Gelände in der Bandmitte
-          // sonst durchs Wasser stäche.
-          let target = min(centerHeight + lift,
-                           waterlineGround(x, z) + WaterRender.ribbonWaterlineLift
-                             + WaterRender.ribbonCenterRaiseMax)
-          let float = y - max(target, ground + WaterRender.ribbonWaterlineLift, lake)
-          return max(wall, float, 0)
-        }
-        // JE KANTE Gelände oder Spiegel (Befund #174): ein Stützpunkt auf
-        // Wasser liegt nie unter seiner Land-Höhe (Maximum aus beiden, s.
-        // `emitRibbon`), im flachen Ufersaum trägt deshalb eine Kante das
-        // Gelände und die andere den Spiegel.
-        let leftWaterError = waterSurfaceError(
-          terrain, gridX: centerX, gridZ: centerZ, renderedY: Double(left.y), hscale: hscale)
-        let rightWaterError = waterSurfaceError(
-          terrain, gridX: centerX, gridZ: centerZ, renderedY: Double(right.y), hscale: hscale)
-        out.edgePairs += 1
-        for (side, x, z, y, waterError) in [
-          ("links", leftX, leftZ, Double(left.y), leftWaterError),
-          ("rechts", rightX, rightZ, Double(right.y), rightWaterError),
-        ] {
-          let error = min(landEdgeExcess(x, z, y), waterError)
-          out.maximumEdgeError = max(out.maximumEdgeError, error)
-          if error > 0.002 {
-            out.edgeFailures += 1
-            if out.firstEdgeFailure == nil {
-              out.firstEdgeFailure = String(
-                format: "Band %d (Typ %.2f), Stützpunkt %d, Kante %@ bei Zelle (%.2f, %.2f): Rest %.4f",
-                strip, kind, vertex, side, x, z, error)
-            }
-          }
-        }
-        guard isRiver else { continue }
-        let waterError = min(leftWaterError, rightWaterError)
-        if waterError <= 0.05 {
-          previousLandAlpha = nil
-        } else {
-          if let previousLandAlpha {
-            out.maximumLandAlphaJump = max(
-              out.maximumLandAlphaJump,
-              abs(mesh.colors[vertex].w - previousLandAlpha))
-          }
-          previousLandAlpha = mesh.colors[vertex].w
-        }
+    for strip in bands.strips {
+      for (a, b) in zip(strip.points, strip.points.dropFirst()) {
+        out.maximumAlphaJump = max(out.maximumAlphaJump, abs(b.alpha - a.alpha))
       }
-      if isRiver && maximumRank < Float(WaterRender.ribbonMinimumRank) {
+      guard strip.kind == .river else { continue }
+      out.riverStrips += 1
+      for p in strip.points {
+        out.minimumHalfWidth = min(out.minimumHalfWidth, p.halfWidth)
+        out.maximumHalfWidth = max(out.maximumHalfWidth, p.halfWidth)
+      }
+      if !strip.points.contains(where: { $0.rank >= WaterRender.ribbonMinimumRank }) {
         out.stripsWithoutRank += 1
       }
     }
@@ -353,74 +212,50 @@ final class WaterRendererTests: XCTestCase {
     _ g: RibbonGeometry, file: StaticString = #filePath, line: UInt = #line
   ) {
     XCTAssertGreaterThan(g.riverStrips, 0, file: file, line: line)
-    XCTAssertEqual(
-      g.edgeFailures, 0,
-      "Bandkante liegt weder im Gelände noch auf dem Wasserspiegel (\(g.edgeFailures) "
-        + "von \(2 * g.edgePairs) Kanten, max. \(g.maximumEdgeError)); zuerst: "
-        + (g.firstEdgeFailure ?? "–"), file: file, line: line)
     XCTAssertEqual(g.stripsWithoutRank, 0, "Band ohne Strahler-3-Anschluss", file: file, line: line)
     XCTAssertGreaterThan(
-      g.maximumWidth / max(g.minimumWidth, 1e-6), 1.5,
+      g.maximumHalfWidth / max(g.minimumHalfWidth, 1e-6), 1.5,
       "Bandbreite folgt dem Abfluss nicht", file: file, line: line)
     XCTAssertLessThanOrEqual(
-      g.maximumLandAlphaJump, 0.40,
-      "Segmentierte Alpha-Spitze im Land-Abschnitt eines Bands", file: file, line: line)
+      g.maximumAlphaJump, 0.40, "Segmentierte Alpha-Spitze in einem Band", file: file, line: line)
   }
 
   /// Messwerte der Übergabe Band ↔ Raster (Issue #34): Mündungsspalt,
-  /// doppeltes Wasser, Typ-Kanal und Altarm-Kodierung.
+  /// doppeltes Wasser und Altarm-Deckkraft.
   struct BandRasterHandover {
     var riverCount = 0
     var deltaCount = 0
     var oxbowCount = 0
-    var unknownKinds: [Float] = []
-    /// Größte Abweichung der Altarm-Strömungsrichtung von 0,5 (Stillwasser).
-    var oxbowDirectionError: Float = 0
-    var oxbowMaximumAlpha: Float = 0
+    var oxbowMaximumAlpha = 0.0
     /// Größte Fluss-Deckkraft über Raster-Seewasser (`lakeRawWetDepth`).
-    var deepestRiverAlpha: Float = 0
+    var deepestRiverAlpha = 0.0
     var mouthGaps = 0
   }
 
   /// `joinOverlap`: die Zubringer-Ausnahme (Fall 2 unten) zulassen. Die
   /// Produktionswelt prüft ohne sie.
   func bandRasterHandover(
-    _ terrain: Terrain, _ mesh: RibbonMesh, joinOverlap: Bool = true
+    _ terrain: Terrain, _ bands: RiverBands, joinOverlap: Bool = true
   ) -> BandRasterHandover {
     var out = BandRasterHandover()
-    for strip in mesh.stripStarts.indices {
-      let start = Int(mesh.stripStarts[strip])
-      let end =
-        strip + 1 < mesh.stripStarts.count
-        ? Int(mesh.stripStarts[strip + 1]) : mesh.vertices.count
-      let kind = mesh.uv2s[start].x
-      switch kind {
-      case Float(WaterRender.ribbonKindRiver):
+    let n = terrain.cfg.n
+    for (index, strip) in bands.strips.enumerated() {
+      switch strip.kind {
+      case .river:
         out.riverCount += 1
-      case Float(WaterRender.ribbonKindDelta):
+      case .delta:
         out.deltaCount += 1
-      case Float(WaterRender.ribbonKindOxbow):
+      case .oxbow:
         out.oxbowCount += 1
-        for vertex in stride(from: start, to: end, by: 2) {
-          out.oxbowDirectionError = max(
-            out.oxbowDirectionError,
-            abs(mesh.colors[vertex].x - 0.5), abs(mesh.colors[vertex].y - 0.5))
-          out.oxbowMaximumAlpha = max(out.oxbowMaximumAlpha, mesh.colors[vertex].w)
-        }
-      default:
-        out.unknownKinds.append(kind)
+        out.oxbowMaximumAlpha = max(out.oxbowMaximumAlpha, strip.points.map(\.alpha).max() ?? 0)
       }
-      guard kind == Float(WaterRender.ribbonKindRiver) else { continue }
+      guard strip.kind == .river, let last = strip.points.last else { continue }
 
-      for vertex in stride(from: start, to: end, by: 2) {
-        let cell = cellIndex(mesh.vertices[vertex], mesh.vertices[vertex + 1], terrain)
-        if pondDepth(terrain, cell) >= WaterRender.lakeRawWetDepth {
-          out.deepestRiverAlpha = max(out.deepestRiverAlpha, mesh.colors[vertex].w)
-        }
+      for p in strip.points where pondDepth(terrain, p.cell(n: n)) >= WaterRender.lakeRawWetDepth {
+        out.deepestRiverAlpha = max(out.deepestRiverAlpha, p.alpha)
       }
 
-      let last = end - 2
-      let cell = cellIndex(mesh.vertices[last], mesh.vertices[last + 1], terrain)
+      let cell = last.cell(n: n)
       if isMouthWater(terrain, cell) { continue }
       // Kein Spalt, wenn ein ANDERES Band das Ende aufnimmt; das eigene zählt
       // nie, sonst hielte ein Band ohne Enden-Taper sich selbst für den
@@ -436,31 +271,21 @@ final class WaterRendererTests: XCTestCase {
       //    über den Eintritt hinaus, bei schmalem Hauptlauf bis neben dessen
       //    Band (Kalibrierwelt: fremd 0,77 … 1,0 in 1–2 Zellen). Gesucht wird
       //    deshalb in diesem Umkreis eine Zelle, die ein FREMDER Kanal
-      //    (`bandOwner`, eigener Kanal = häufigster Besitzer entlang der
-      //    Mittellinie) zu `ribbonJoinCoverage` deckt. Nur auf der
+      //    (`bandOwner`) zu `ribbonJoinCoverage` deckt. Nur auf der
       //    Kalibrierwelt (`joinOverlap`); die Produktionswelt braucht ihn
       //    nicht und prüft damit strenger.
-      let endPoint = (mesh.vertices[last] + mesh.vertices[last + 1]) * 0.5
-      if insideOtherRiver(mesh, ownStrip: strip, point: endPoint, cellSize: terrain.cfg.cellSize) {
-        continue
-      }
+      if insideOtherRiver(bands.strips, own: index, x: last.x, z: last.z) { continue }
       if !joinOverlap {
         if mouthGapDownstream(terrain, from: cell) { out.mouthGaps += 1 }
         continue
       }
-      var votes: [Int32: Int] = [:]
-      for vertex in stride(from: start, to: end, by: 2) {
-        let owner = mesh.bandOwner[cellIndex(mesh.vertices[vertex], mesh.vertices[vertex + 1], terrain)]
-        if owner >= 0 { votes[owner, default: 0] += 1 }
-      }
-      let own = votes.max { $0.value < $1.value || ($0.value == $1.value && $0.key > $1.key) }?.key
-      let n = terrain.cfg.n, reach = WaterRender.ribbonJoinOverlapCells
+      let reach = WaterRender.ribbonJoinOverlapCells
       var joinsOther = false
       for j in max(0, cell / n - reach)...min(n - 1, cell / n + reach) where !joinsOther {
         for i in max(0, cell % n - reach)...min(n - 1, cell % n + reach) {
           let k = j * n + i
-          if mesh.bandOwner[k] >= 0, mesh.bandOwner[k] != own,
-             mesh.bandCoverage[k] >= WaterRender.ribbonJoinCoverage {
+          if bands.bandOwner[k] >= 0, bands.bandOwner[k] != strip.channel,
+             bands.bandCoverage[k] >= WaterRender.ribbonJoinCoverage {
             joinsOther = true
             break
           }
@@ -485,84 +310,61 @@ final class WaterRendererTests: XCTestCase {
     return false
   }
 
-  /// Selbsttest für `insideOtherRiver`: das eigene
-  /// Band, schwach deckende Segmente (< `ribbonJoinCoverage`), unsichtbare
-  /// Quellenanfänge, degenerierte Nullbreiten und Punkte hinter dem offenen
-  /// Bandende dürfen die Spaltprüfung nicht überspringen; ein deckendes
-  /// Fremdsegment schon.
+  /// Selbsttest für `insideOtherRiver`: das eigene Band, schwach deckende
+  /// Segmente (< `ribbonJoinCoverage`), unsichtbare Quellenanfänge,
+  /// degenerierte Nullbreiten und Punkte hinter dem offenen Bandende dürfen
+  /// die Spaltprüfung nicht überspringen; ein deckendes Fremdsegment schon.
   func testInsideOtherRiverIgnoresOwnWeakAndDegenerateBands() {
-    let cs = 2.0
-    func v(_ x: Float, _ z: Float) -> SIMD3<Float> { SIMD3(x, 0, z) }
-    let low = Float(WaterRender.ribbonJoinCoverage) * 0.5
-    let vertices: [SIMD3<Float>] = [
-      // Strip 0 (eigen): voll deckend am Ursprung.
-      v(0, -2), v(0, 2), v(4, -2), v(4, 2),
-      // Strip 1: fremd, aber schwach deckend.
-      v(0, -2), v(0, 2), v(4, -2), v(4, 2),
-      // Strip 2: fremd, Quellenanfang (Breite 0, Deckkraft 0) bei x = 6,
-      // deckendes Segment ab x = 14 … 18 (der Quellenpunkt liegt außerhalb
-      // dessen Überhangs hw + cs).
-      v(6, 0), v(6, 0), v(14, -2), v(14, 2), v(18, -2), v(18, 2),
-      // Strip 3: fremd, Deckkraft 1, aber Halbbreite 0 bei x = 30 … 34.
-      v(30, 0), v(30, 0), v(34, 0), v(34, 0),
+    func river(_ points: [(x: Double, halfWidth: Double, alpha: Double)]) -> RiverBands.Strip {
+      .init(kind: .river, channel: 0,
+            points: points.map { .init(x: $0.x, z: 0, halfWidth: $0.halfWidth, alpha: $0.alpha) })
+    }
+    let low = WaterRender.ribbonJoinCoverage * 0.5
+    let strips = [
+      // Eigen: voll deckend am Ursprung.
+      river([(0, 1, 1), (2, 1, 1)]),
+      // Fremd, aber schwach deckend.
+      river([(0, 1, low), (2, 1, low)]),
+      // Fremd, Quellenanfang (Breite 0, Deckkraft 0) bei x = 3, deckendes
+      // Segment ab x = 7 … 9 (der Quellenpunkt liegt außerhalb dessen
+      // Überhangs von Halbbreite + 1 Zelle).
+      river([(3, 0, 0), (7, 1, 1), (9, 1, 1)]),
+      // Fremd, Deckkraft 1, aber Halbbreite 0 bei x = 15 … 17.
+      river([(15, 0, 1), (17, 0, 1)]),
     ]
-    let alphas: [Float] = [1, 1, 1, 1, low, low, low, low, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1]
-    let mesh = RibbonMesh(
-      vertices: vertices, colors: alphas.map { SIMD4(0.5, 0.5, 1, $0) },
-      uv2s: Array(repeating: SIMD2(Float(WaterRender.ribbonKindRiver), 0), count: vertices.count),
-      stripStarts: [0, 4, 8, 14])
-    XCTAssertFalse(insideOtherRiver(mesh, ownStrip: 0, point: v(2, 0), cellSize: cs),
-                   "eigenes oder zu schwach deckendes Band")
-    XCTAssertFalse(insideOtherRiver(mesh, ownStrip: 0, point: v(6, 0), cellSize: cs),
+    XCTAssertFalse(insideOtherRiver(strips, own: 0, x: 1, z: 0), "eigenes oder zu schwach deckendes Band")
+    XCTAssertFalse(insideOtherRiver(strips, own: 0, x: 3, z: 0),
                    "unsichtbarer Quellenanfang (Deckkraft 0, Breite 0)")
-    XCTAssertFalse(insideOtherRiver(mesh, ownStrip: 0, point: v(19.5, 0), cellSize: cs),
-                   "Punkt hinter offenem Bandende")
-    XCTAssertFalse(insideOtherRiver(mesh, ownStrip: 0, point: v(32, 0), cellSize: cs),
-                   "degeneriertes Band mit Halbbreite 0")
-    XCTAssertTrue(insideOtherRiver(mesh, ownStrip: 0, point: v(16, 1), cellSize: cs),
-                  "gedeckter Zusammenfluss im Hauptlauf")
+    XCTAssertFalse(insideOtherRiver(strips, own: 0, x: 9.75, z: 0), "Punkt hinter offenem Bandende")
+    XCTAssertFalse(insideOtherRiver(strips, own: 0, x: 16, z: 0), "degeneriertes Band mit Halbbreite 0")
+    XCTAssertTrue(insideOtherRiver(strips, own: 0, x: 8, z: 0.5), "gedeckter Zusammenfluss im Hauptlauf")
   }
 
-  /// Liegt `point` in einem ANDEREN Fluss-Strip als `ownStrip`, der dort zu
-  /// mindestens `ribbonJoinCoverage` deckt? Spiegelbild von
-  /// `RiverRibbonRenderer.stampCoverage` und `joinPath`, Segment zwischen zwei
-  /// Kantenpaaren mit linear interpolierter Halbbreite und Deckkraft, halbe
-  /// Zelle Längsüberhang an offenen Enden. QUER gilt `hw + cellSize` statt
-  /// `hw + halbe Zelle`: gefragt ist der exakte Endpunkt, `stampCoverage`
-  /// urteilt über Zellmitten. Unsichtbare Quellenanfänge (Halbbreite 0) und
-  /// schwach deckende Ausläufer zählen nicht.
-  func insideOtherRiver(_ mesh: RibbonMesh, ownStrip: Int, point: SIMD3<Float>,
-                        cellSize: Double) -> Bool {
-    let px = Double(point.x), pz = Double(point.z)
-    let join = Float(WaterRender.ribbonJoinCoverage)
-    for strip in mesh.stripStarts.indices where strip != ownStrip {
-      let from = Int(mesh.stripStarts[strip])
-      guard mesh.uv2s[from].x == Float(WaterRender.ribbonKindRiver) else { continue }
-      let to = strip + 1 < mesh.stripStarts.count ? Int(mesh.stripStarts[strip + 1]) : mesh.vertices.count
-      for q in stride(from: from, to: to - 3, by: 2) {
-        let a0 = mesh.colors[q].w, a1 = mesh.colors[q + 2].w
-        if max(a0, a1) < join { continue }
-        func halfWidth(_ v: Int) -> Double {
-          let dx = Double(mesh.vertices[v].x - mesh.vertices[v + 1].x)
-          let dz = Double(mesh.vertices[v].z - mesh.vertices[v + 1].z)
-          return (dx * dx + dz * dz).squareRoot() * 0.5
-        }
-        let hw0 = halfWidth(q), hw1 = halfWidth(q + 2)
-        if max(hw0, hw1) <= 0 { continue }
-        let m0x = Double(mesh.vertices[q].x + mesh.vertices[q + 1].x) * 0.5
-        let m0z = Double(mesh.vertices[q].z + mesh.vertices[q + 1].z) * 0.5
-        let dx = Double(mesh.vertices[q + 2].x + mesh.vertices[q + 3].x) * 0.5 - m0x
-        let dz = Double(mesh.vertices[q + 2].z + mesh.vertices[q + 3].z) * 0.5 - m0z
+  /// Liegt der Punkt (Gitterkoordinaten) in einem ANDEREN Fluss-Strip als
+  /// `own`, der dort zu mindestens `ribbonJoinCoverage` deckt? Spiegelbild von
+  /// `RiverRibbonRenderer.stampCoverage` und `joinPath`: Segment zwischen zwei
+  /// Stützpunkten mit linear interpolierter Halbbreite und Deckkraft, halbe
+  /// Zelle Längsüberhang an offenen Enden. QUER gilt Halbbreite + 1 Zelle statt
+  /// + ½ Zelle: gefragt ist der exakte Endpunkt, `stampCoverage` urteilt über
+  /// Zellmitten. Unsichtbare Quellenanfänge (Halbbreite 0) und schwach deckende
+  /// Ausläufer zählen nicht.
+  func insideOtherRiver(_ strips: [RiverBands.Strip], own: Int, x: Double, z: Double) -> Bool {
+    let join = WaterRender.ribbonJoinCoverage
+    for (index, strip) in strips.enumerated() where index != own && strip.kind == .river {
+      for q in 1..<strip.points.count {
+        let a = strip.points[q - 1], b = strip.points[q]
+        if max(a.alpha, b.alpha) < join || max(a.halfWidth, b.halfWidth) <= 0 { continue }
+        let dx = b.x - a.x, dz = b.z - a.z
         let len2 = dx * dx + dz * dz
-        let tRaw = len2 > 1e-12 ? ((px - m0x) * dx + (pz - m0z) * dz) / len2 : 0
-        let overhang = len2 > 1e-12 ? 0.5 * cellSize / len2.squareRoot() : 0
-        if q == from && tRaw < -overhang { continue }
-        if q + 2 == to - 2 && tRaw > 1 + overhang { continue }
+        let tRaw = len2 > 1e-12 ? ((x - a.x) * dx + (z - a.z) * dz) / len2 : 0
+        let overhang = len2 > 1e-12 ? 0.5 / len2.squareRoot() : 0
+        if q == 1 && tRaw < -overhang { continue }
+        if q == strip.points.count - 1 && tRaw > 1 + overhang { continue }
         let t = min(max(tRaw, 0), 1)
-        let alpha = Double(a0) + (Double(a1) - Double(a0)) * t
-        let hw = hw0 + (hw1 - hw0) * t
-        let ex = px - (m0x + dx * t), ez = pz - (m0z + dz * t)
-        if alpha >= Double(join), hw > 0, (ex * ex + ez * ez).squareRoot() <= hw + cellSize {
+        let halfWidth = a.halfWidth + (b.halfWidth - a.halfWidth) * t
+        let ex = x - (a.x + dx * t), ez = z - (a.z + dz * t)
+        if a.alpha + (b.alpha - a.alpha) * t >= join, halfWidth > 0,
+           (ex * ex + ez * ez).squareRoot() <= halfWidth + 1 {
           return true
         }
       }
@@ -571,77 +373,17 @@ final class WaterRendererTests: XCTestCase {
   }
 
   func assertBandRasterHandover(
-    _ h: BandRasterHandover, doubleWaterBound: Float,
+    _ h: BandRasterHandover, doubleWaterBound: Double,
     file: StaticString = #filePath, line: UInt = #line
   ) {
     XCTAssertGreaterThan(h.riverCount, 0, file: file, line: line)
-    XCTAssertEqual(h.unknownKinds, [], "Unbekannter Bandtyp", file: file, line: line)
     XCTAssertLessThanOrEqual(
-      h.oxbowDirectionError, 0.002, "Altarm ohne Stillwasser-Kodierung", file: file, line: line)
-    XCTAssertLessThanOrEqual(
-      h.oxbowMaximumAlpha, Float(WaterRender.oxbowMaximumOpacity + 0.001),
+      h.oxbowMaximumAlpha, WaterRender.oxbowMaximumOpacity + 0.001,
       file: file, line: line)
     XCTAssertLessThanOrEqual(
       h.deepestRiverAlpha, doubleWaterBound,
       "Band und Raster malen tiefes Wasser doppelt", file: file, line: line)
     XCTAssertEqual(h.mouthGaps, 0, "Flussband endet vor erreichbarem Wasser", file: file, line: line)
-  }
-
-  private func cellIndex(
-    _ left: SIMD3<Float>, _ right: SIMD3<Float>,
-    _ terrain: Terrain
-  ) -> Int {
-    let middle = (left + right) * 0.5
-    let cellSize = terrain.cfg.cellSize
-    let half = terrain.cfg.world * 0.5
-    let i = min(
-      max(Int(((Double(middle.x) + half) / cellSize).rounded()), 0),
-      terrain.cfg.n - 1)
-    let j = min(
-      max(Int(((Double(middle.z) + half) / cellSize).rounded()), 0),
-      terrain.cfg.n - 1)
-    return j * terrain.cfg.n + i
-  }
-
-  private func waterSurfaceError(
-    _ terrain: Terrain, gridX: Double, gridZ: Double, renderedY: Double, hscale: Double
-  ) -> Double {
-    var best = abs(
-      renderedY
-        - (terrain.cfg.sea * hscale + WaterRender.ribbonSeaSurfaceSink))
-    for i in cellCandidates(gridX, n: terrain.cfg.n) {
-      for j in cellCandidates(gridZ, n: terrain.cfg.n) {
-        let expected =
-          terrain.waterLevel[j * terrain.cfg.n + i] * hscale
-          + WaterRender.ribbonLakeSurfaceLift
-        best = min(best, abs(renderedY - expected))
-      }
-    }
-    return best
-  }
-
-  private func cellCandidates(_ coordinate: Double, n: Int) -> [Int] {
-    let base = min(max(Int(coordinate.rounded()), 0), n - 1)
-    var candidates = [base]
-    let fraction = coordinate - floor(coordinate)
-    if abs(fraction - 0.5) < 0.001 {
-      candidates.append(min(max(base + (fraction >= 0.5 ? -1 : 1), 0), n - 1))
-    }
-    return candidates
-  }
-
-  private func bilinear(_ field: [Double], _ x: Double, _ z: Double, n: Int) -> Double {
-    let clampedX = min(max(x, 0), Double(n - 1))
-    let clampedZ = min(max(z, 0), Double(n - 1))
-    let i0 = min(Int(clampedX), n - 2)
-    let j0 = min(Int(clampedZ), n - 2)
-    let fx = clampedX - Double(i0)
-    let fz = clampedZ - Double(j0)
-    let index = j0 * n + i0
-    return field[index] * (1 - fx) * (1 - fz)
-      + field[index + 1] * fx * (1 - fz)
-      + field[index + n] * (1 - fx) * fz
-      + field[index + n + 1] * fx * fz
   }
 
   /// Wasser für die Mündungsprüfung: jede Zelle unter dem Meeresspiegel, sonst Wassersäule
@@ -821,13 +563,11 @@ final class WaterRendererTests: XCTestCase {
     XCTAssertTrue(mouthPath(empty, fromX: 0, fromZ: 0).isEmpty)
   }
 
-  func testBilinearGridAndRenderSurfaceHeightHandleEmptyAndNonFiniteInputs() {
+  func testBilinearGridHandlesEmptyAndNonFiniteInputs() {
     let emptyField: [Double] = []
     XCTAssertEqual(bilinearGrid(emptyField, 0, 0, n: 0), 0)
     XCTAssertEqual(bilinearGrid(emptyField, 0, 0, n: 1), 0)
     XCTAssertEqual(bilinearGrid(emptyField, 0, 0, n: 2), 0)
-    XCTAssertEqual(renderSurfaceHeight(emptyField, 0, 0, n: 0, renderGrid: 0), 0)
-    XCTAssertEqual(renderSurfaceHeight(emptyField, 0, 0, n: 2, renderGrid: 2), 0)
 
     let singleField = [42.0]
     XCTAssertEqual(bilinearGrid(singleField, 0, 0, n: 1), 42.0)
@@ -836,14 +576,11 @@ final class WaterRendererTests: XCTestCase {
     let field = [10.0, 20.0, 30.0, 40.0]
     // Mitte (0.5, 0.5) -> Bilinear-Mittelwert 25.0
     XCTAssertEqual(bilinearGrid(field, 0.5, 0.5, n: 2), 25.0)
-    XCTAssertEqual(renderSurfaceHeight(field, 0.5, 0.5, n: 2, renderGrid: 2), 25.0)
 
     let badInputs = [Double.nan, Double.infinity, -Double.infinity, 1e300, -1e300]
     for bad in badInputs {
       XCTAssertEqual(bilinearGrid(field, bad, 0.5, n: 2), 0)
       XCTAssertEqual(bilinearGrid(field, 0.5, bad, n: 2), 0)
-      XCTAssertEqual(renderSurfaceHeight(field, bad, 0.5, n: 2, renderGrid: 2), 0)
-      XCTAssertEqual(renderSurfaceHeight(field, 0.5, bad, n: 2, renderGrid: 2), 0)
     }
   }
 
@@ -936,46 +673,34 @@ final class WaterRendererTests: XCTestCase {
                           settleYears: SimConfig.productionSettleYears)
     terrain.step(dtYears: 1000)
     terrain.computeFlow()
-    let mesh = RiverRibbonRenderer().build(terrain, hscale: RenderContract.heightScale, lift: 0)
+    let bands = RiverRibbonRenderer().build(terrain)
     let n = terrain.cfg.n, sea = terrain.cfg.sea
-    let cs = terrain.cfg.cellSize, half = terrain.cfg.world / 2
-    func cell(_ v: Int) -> Int {
-      let l = mesh.vertices[v], r = mesh.vertices[v + 1]
-      let x = (Double(l.x + r.x) / 2 + half) / cs, z = (Double(l.z + r.z) / 2 + half) / cs
-      return min(max(Int(z.rounded()), 0), n - 1) * n + min(max(Int(x.rounded()), 0), n - 1)
-    }
-    func halfWidth(_ v: Int) -> Double {
-      let l = mesh.vertices[v], r = mesh.vertices[v + 1]
-      return (Double(l.x - r.x) * Double(l.x - r.x) + Double(l.z - r.z) * Double(l.z - r.z)).squareRoot() / 2 / cs
-    }
-    let starts = mesh.stripStarts.map(Int.init) + [mesh.vertices.count]
     var checked = 0
     var failures: [String] = [], spikes: [String] = []
-    for s in 0..<(starts.count - 1) {
-      let lo = starts[s], hi = starts[s + 1]
-      guard hi - lo >= 24, mesh.uv2s[lo].x == Float(WaterRender.ribbonKindRiver) else { continue }
-      guard terrain.h[cell(hi - 2)] <= sea else { continue }        // endet nicht im Meer
+    for (s, strip) in bands.strips.enumerated() where strip.kind == .river {
+      let points = strip.points
+      func height(_ p: RiverBands.Strip.Point) -> Double { terrain.h[p.cell(n: n)] }
+      guard points.count >= 12, height(points[points.count - 1]) <= sea else { continue }  // endet nicht im Meer
       // Letzte Landstelle vor dem Meer: wie im Renderer (Schnitt an der
       // Wasserlinie) der Übergang ins Meer von der QUELLE her. Rückwärts vom
       // Bandende fand die Suche bei einer Linie, die ein Stück über den Schelf
       // läuft, eine einzelne Inselzelle im Meer statt der Wasserlinie (Linux,
       // Seed 1337: Halbbreite 0,31 an einem Knick über einer Inselzelle).
-      guard let firstSea = stride(from: lo, to: hi, by: 2).first(where: { terrain.h[cell($0)] <= sea })
-      else { continue }
-      let v = firstSea - 2
-      guard v - 20 >= lo else { continue }
-      let upstream = stride(from: v - 20, to: v, by: 2).map { halfWidth($0) }.max() ?? 0
-      let upstreamAlpha = stride(from: v - 20, to: v, by: 2).map { Double(mesh.colors[$0].w) }.max() ?? 0
+      guard let firstSea = points.firstIndex(where: { height($0) <= sea }) else { continue }
+      let v = firstSea - 1
+      guard v >= 10 else { continue }
+      let upstream = points[(v - 10)..<v].map(\.halfWidth).max() ?? 0
+      let upstreamAlpha = points[(v - 10)..<v].map(\.alpha).max() ?? 0
       guard upstream > 1, upstreamAlpha > 0.5 else { continue }      // kein sichtbarer Hauptlauf
       // Mündung über einen Seespiegel (Lagune, nachlaufender `waterLevel`):
       // dort gilt die See-Übergabe nach der Wassersäule, nicht diese.
-      let apron = stride(from: max(lo, v - 6), through: v, by: 2).contains {
-        let c = cell($0)
+      let apron = points[(v - 3)...v].contains {
+        let c = $0.cell(n: n)
         return terrain.waterLevel[c] - terrain.h[c] > WaterRender.pondContourLo
       }
       if apron { continue }
       checked += 1
-      let alpha = Double(mesh.colors[v].w), width = halfWidth(v)
+      let alpha = points[v].alpha, width = points[v].halfWidth
       // Deckkraft wie stromauf; die Breite darf an einer echten Biegung an der
       // Wasserlinie dem Krümmungs-Deckel folgen, aber nicht zur Spitze werden.
       if alpha < 0.9 * upstreamAlpha || width < 0.5 * upstream {
@@ -1042,8 +767,7 @@ final class WaterRendererTests: XCTestCase {
     oxbowNodes[5] = MeanderNode(x: Double.infinity, z: 0)
     oxbowTerrain.meander.oxbows = [oxbowNodes]
     oxbowTerrain.meander.oxbowAge = [10.0]
-    let oxbowMesh = renderer.build(oxbowTerrain, hscale: 24, lift: 0.35)
-    XCTAssertTrue(oxbowMesh.vertices.isEmpty, "Altarm mit inf-Knoten darf nicht trappen")
+    XCTAssertTrue(renderer.build(oxbowTerrain).strips.isEmpty, "Altarm mit inf-Knoten darf nicht trappen")
   }
 
   func testWaterFieldRendererHandlesReceiverOutOfBoundsAndCorruptedNodes() {

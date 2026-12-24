@@ -19,17 +19,17 @@ final class RasterBeltTests: XCTestCase {
     /// (`waterDeparture`): die Bank-Regel im Renderer stellt Abzweige frei,
     /// und der Bank-Wächter unten prüft dieselbe Unterscheidung nach.
     ///
-    /// `nonisolated(unsafe)` (Issue #201): `Terrain`/`RibbonMesh` sind nicht
+    /// `nonisolated(unsafe)` (Issue #201): `Terrain`/`RiverBands` sind nicht
     /// `Sendable`, die Fixture wird EINMAL gebaut und danach nur gelesen —
     /// XCTest ruft die Testmethoden einer Klasse seriell auf.
-    nonisolated(unsafe) private static let world: (terrain: Terrain, mesh: RibbonMesh,
+    nonisolated(unsafe) private static let world: (terrain: Terrain, bands: RiverBands,
                                                    water: [UInt8], departure: [Double]) = {
         let terrain = agedWorld(renderConfig(n: 192), years: 4000)
-        let mesh = builtRibbons(terrain).mesh
+        let bands = builtRibbons(terrain).bands
         let field = WaterFieldRenderer()
-        let water = field.bytes(terrain, bandChannelFlags: mesh.bandChannelFlags,
-                                               bandCoverage: mesh.bandCoverage, blurred: false)
-        return (terrain, mesh, water, field.waterDeparture)
+        let water = field.bytes(terrain, bandChannelFlags: bands.bandChannelFlags,
+                                               bandCoverage: bands.bandCoverage, blurred: false)
+        return (terrain, bands, water, field.waterDeparture)
     }()
 
     private func visible(_ water: [UInt8], _ k: Int) -> Bool {
@@ -75,16 +75,16 @@ final class RasterBeltTests: XCTestCase {
     /// Zellen, Mac: kein Abzweig) die Bank; die Abkürzungs-Regel selbst bleibt
     /// scharf.
     func testRasterLeavesBarsNextToTheirBand() {
-        let (terrain, mesh, water, departure) = Self.world
+        let (terrain, bands, water, departure) = Self.world
         let n = terrain.cfg.n
         let cellArea = terrain.cfg.cellSize * terrain.cfg.cellSize
         let reach = WaterRender.rasterBarBandReachCells
         var bandQ = [Double](repeating: 0, count: n * n)
         for (ci, ch) in terrain.meander.channels.enumerated()
-        where ci < mesh.bandChannelFlags.count && mesh.bandChannelFlags[ci] {
+        where ci < bands.bandChannelFlags.count && bands.bandChannelFlags[ci] {
             for (a, node) in ch.nodes.enumerated() where a < ch.discharge.count {
                 let i = min(max(Int(node.x.rounded()), 0), n - 1), j = min(max(Int(node.z.rounded()), 0), n - 1)
-                if mesh.bandCoverage[j * n + i] >= WaterRender.rasterBarBandCoverage {
+                if bands.bandCoverage[j * n + i] >= WaterRender.rasterBarBandCoverage {
                     bandQ[j * n + i] = max(bandQ[j * n + i], ch.discharge[a])
                 }
             }

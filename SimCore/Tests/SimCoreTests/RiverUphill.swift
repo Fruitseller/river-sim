@@ -6,8 +6,8 @@ import XCTest
 /// Zeitraffer um Jahr 230.000): misst die Höhe der Fluss-BÄNDER, wie
 /// `RiverRibbonRenderer` sie baut, entlang des Laufs stromab.
 ///
-/// Gemessen wird am fertigen `RibbonMesh` (Fluss-Streifen, `uv2.x ==
-/// ribbonKindRiver`): Höhe der Bandmitte und tiefste Stelle des
+/// Gemessen wird an den gebauten Fluss-Bändern: Spiegel in der Bandmitte
+/// (`level`) und tiefste Stelle des
 /// Querschnitts (±Halbbreite + 1,5 Zellen). Ein ANSTIEG ist eine Strecke
 /// sichtbarer Stützpunkte, deren Bandhöhe über dem laufenden Minimum
 /// ALLER Stützpunkte stromauf liegt; seine Höhe ist das größte Übermaß darin, in
@@ -66,44 +66,30 @@ enum RibbonUphill {
     /// Rauschgrenze: Übermaß unter einer Viertel-Tiefe zählt nicht.
     static let toleranceDepths = 0.25
 
-    /// Wie in `RibbonFloat.measure` liegt die Bandmitte bei u = 0,5
-    /// zwischen den fertigen Kanten. Nur die Überhöhung zurückrechnen.
-    static func centerHeight(_ left: SIMD3<Float>, _ right: SIMD3<Float>) -> Double {
-        (Double(left.y) + Double(right.y)) * 0.5 / RenderContract.heightScale
+    /// Spiegel des Bands: die offene Wasserfläche der Zelle, an Land das
+    /// Gelände unter der Mitte.
+    static func level(_ t: Terrain, _ p: RiverBands.Strip.Point) -> Double {
+        openWaterSurface(p.cell(n: t.cfg.n), h: t.h, wl: t.waterLevel, sea: t.cfg.sea)
+            ?? bilinearGrid(t.h, p.x, p.z, n: t.cfg.n)
     }
 
-    static func measure(_ t: Terrain, mesh: RibbonMesh) -> Summary {
-        let n = t.cfg.n, cs = t.cfg.cellSize, half = t.cfg.world / 2
+    static func measure(_ t: Terrain, bands: RiverBands) -> Summary {
+        let n = t.cfg.n, cs = t.cfg.cellSize
         let cellArea = cs * cs
-        let flagged = mesh.bandChannelFlags.indices.filter { mesh.bandChannelFlags[$0] }
-        var riverStrip = 0
         var out = Summary()
         let h = t.h
         func hAt(_ x: Double, _ z: Double) -> Double {
             h.withUnsafeBufferPointer { Terrain.bilinear($0.baseAddress!, n, x, z) }
         }
-        for (si, start) in mesh.stripStarts.enumerated() {
-            let s0 = Int(start)
-            let s1 = si + 1 < mesh.stripStarts.count ? Int(mesh.stripStarts[si + 1]) : mesh.vertices.count
-            guard s1 - s0 >= 4, Double(mesh.uv2s[s0].x) == WaterRender.ribbonKindRiver else { continue }
-            guard riverStrip < flagged.count else { break }
-            let ci = flagged[riverStrip]
-            riverStrip += 1
+        for strip in bands.strips where strip.kind == .river && strip.channel >= 0 {
+            let ci = Int(strip.channel)
             out.strips += 1
             let ch = t.meander.channels[ci]
             if ch.discharge[0] >= t.cfg.renderMinCells { out.stripsStartingBig += 1 }
             let g = MeanderState.beltGeometry(ch, config: t.cfg, heightAt: { hAt($0.x, $0.z) })
-            let cnt = (s1 - s0) / 2
-            var gx = [Double](repeating: 0, count: cnt), gz = gx, y = gx, alpha = gx, hw = gx
-            for a in 0..<cnt {
-                let l = mesh.vertices[s0 + 2 * a], r = mesh.vertices[s0 + 2 * a + 1]
-                gx[a] = (Double(l.x + r.x) * 0.5 + half) / cs
-                gz[a] = (Double(l.z + r.z) * 0.5 + half) / cs
-                let ex = Double(r.x - l.x), ez = Double(r.z - l.z)
-                hw[a] = 0.5 * (ex * ex + ez * ez).squareRoot() / cs
-                y[a] = centerHeight(l, r)
-                alpha[a] = Double(mesh.colors[s0 + 2 * a].w)
-            }
+            let cnt = strip.points.count
+            let gx = strip.points.map(\.x), gz = strip.points.map(\.z), hw = strip.points.map(\.halfWidth)
+            let alpha = strip.points.map(\.alpha), y = strip.points.map { level(t, $0) }
             func nearestNode(_ x: Double, _ z: Double) -> Int {
                 var best = 0, bd = Double.infinity
                 for (i, p) in ch.nodes.enumerated() {
@@ -282,17 +268,11 @@ final class RibbonUphillTests: XCTestCase {
         return terrain
     }
 
-    /// (Gitter-x der Mitte, Geländehöhe unter der Mitte, Deckkraft) je Kantenpaar des Fluss-Bands.
+    /// (Gitter-x der Mitte, Geländehöhe unter der Mitte, Deckkraft) je Stützpunkt des Fluss-Bands.
     private func riverPairs(_ t: Terrain) -> [(x: Double, ground: Double, alpha: Double)] {
-        let mesh = RiverRibbonRenderer().build(t, hscale: RenderContract.heightScale, lift: RenderContract.riverLift)
-        XCTAssertEqual(mesh.bandChannelFlags, [true], "Gegenprobe: die Linie muss ein Band bekommen")
-        let n = t.cfg.n, cs = t.cfg.cellSize, half = t.cfg.world / 2
-        let end = mesh.stripStarts.count > 1 ? Int(mesh.stripStarts[1]) : mesh.vertices.count
-        return stride(from: 0, to: end, by: 2).map { v in
-            let l = mesh.vertices[v], r = mesh.vertices[v + 1]
-            let gx = (Double(l.x + r.x) * 0.5 + half) / cs, gz = (Double(l.z + r.z) * 0.5 + half) / cs
-            return (gx, bilinearGrid(t.h, gx, gz, n: n), Double(mesh.colors[v].w))
-        }
+        let bands = RiverRibbonRenderer().build(t)
+        XCTAssertEqual(bands.bandChannelFlags, [true], "Gegenprobe: die Linie muss ein Band bekommen")
+        return bands.strips[0].points.map { ($0.x, bilinearGrid(t.h, $0.x, $0.z, n: t.cfg.n), $0.alpha) }
     }
 
     func testRiverBandDoesNotClimbAboveItsUpstreamWater() {
@@ -306,7 +286,7 @@ final class RibbonUphillTests: XCTestCase {
             }
             lowest = min(lowest, p.ground)
         }
-        XCTAssertEqual(climbing, 0, String(format: "Band läuft sichtbar bergauf: %d Kantenpaare, bis %.4f über dem Spiegel stromauf",
+        XCTAssertEqual(climbing, 0, String(format: "Band läuft sichtbar bergauf: %d Stützpunkte, bis %.4f über dem Spiegel stromauf",
                                            climbing, worst))
         // Hinter dem Rücken liegt das Gelände wieder unter dem Lauf davor: dort
         // ist es wieder Wasser, das Band darf nicht ganz verschwinden.
@@ -344,11 +324,9 @@ final class RiverUphillDiagnostics: XCTestCase {
                 // Roh (ohne das Sicherheitsnetz `fadeUphill`) und gemalt.
                 let raw = RiverRibbonRenderer()
                 raw.fadesUphill = false
-                let rawSummary = RibbonUphill.measure(t, mesh: raw.build(t, hscale: RenderContract.heightScale,
-                                                                          lift: RenderContract.riverLift))
+                let rawSummary = RibbonUphill.measure(t, bands: raw.build(t))
                 print(RibbonUphill.report("s\(seed) roh", t, rawSummary))
-                let faded = RibbonUphill.measure(t, mesh: RiverRibbonRenderer().build(
-                    t, hscale: RenderContract.heightScale, lift: RenderContract.riverLift))
+                let faded = RibbonUphill.measure(t, bands: RiverRibbonRenderer().build(t))
                 print(String(format: "FADE s%d J%.0f: sichtbare Stützpunkte roh %d, gemalt %d (ausgeblendet %.1f%%), Anstiege >30 m gemalt %d, max %.0f m",
                              seed, t.years, rawSummary.visibleSamples, faded.visibleSamples,
                              100 * (1 - Double(faded.visibleSamples) / Double(max(1, rawSummary.visibleSamples))),
@@ -461,8 +439,8 @@ final class RiverUphillDiagnostics: XCTestCase {
         let year = Double(env["RS_YEAR"] ?? "230000")!
         let t = try world(seed: seed, year: year)
         let n = t.cfg.n, cs = t.cfg.cellSize, half = t.cfg.world / 2, cellArea = cs * cs
-        let mesh = RiverRibbonRenderer().build(t, hscale: RenderContract.heightScale, lift: RenderContract.riverLift)
-        print(RibbonUphill.report("s\(seed)", t, RibbonUphill.measure(t, mesh: mesh), top: 20))
+        let bands = RiverRibbonRenderer().build(t)
+        print(RibbonUphill.report("s\(seed)", t, RibbonUphill.measure(t, bands: bands), top: 20))
         if env["RS_LOCALQ"] == "1" {
             // Gegenprobe: Abfluss je Knoten wie vor Paket B (bilinear, ohne
             // 3×3-Maximum und laufendes Maximum) — nur für den Render, die
@@ -474,8 +452,8 @@ final class RiverUphillDiagnostics: XCTestCase {
                     max(0, area.withUnsafeBufferPointer { Terrain.bilinear($0.baseAddress!, n, gx, gz) } / cellArea)
                 }
             }
-            let m2 = RiverRibbonRenderer().build(t, hscale: RenderContract.heightScale, lift: RenderContract.riverLift)
-            print(RibbonUphill.report("s\(seed) lokalQ", t, RibbonUphill.measure(t, mesh: m2), top: 5))
+            let b2 = RiverRibbonRenderer().build(t)
+            print(RibbonUphill.report("s\(seed) lokalQ", t, RibbonUphill.measure(t, bands: b2), top: 5))
             t.meander.channels = saved
         }
         let crop = (env["RS_CROP"] ?? "0,0,\(n)").split(separator: ",").compactMap { Int($0) }
@@ -510,21 +488,16 @@ final class RiverUphillDiagnostics: XCTestCase {
         for ch in t.meander.channels { for p in ch.nodes { put(p.x, p.z, (230, 210, 40)) } }
         let ends = t.meander.channels.compactMap { ch in ch.nodes.first.map { ($0, ch.nodes.last!) } }
         // Band-Stützpunkte, gefärbt nach dem Übermaß über dem laufenden Minimum.
-        for (si, start) in mesh.stripStarts.enumerated() {
-            let s0 = Int(start)
-            let s1 = si + 1 < mesh.stripStarts.count ? Int(mesh.stripStarts[si + 1]) : mesh.vertices.count
-            guard s1 - s0 >= 4, Double(mesh.uv2s[s0].x) == WaterRender.ribbonKindRiver else { continue }
+        for strip in bands.strips where strip.kind == .river {
             var runMin = Double.infinity
-            for a in 0..<((s1 - s0) / 2) {
-                let l = mesh.vertices[s0 + 2 * a], r = mesh.vertices[s0 + 2 * a + 1]
-                let y = RibbonUphill.centerHeight(l, r)
+            for p in strip.points {
+                let y = RibbonUphill.level(t, p)
                 let rise = y - runMin
                 runMin = min(runMin, y)
-                guard Double(mesh.colors[s0 + 2 * a].w) >= RibbonUphill.visibleAlpha else { continue }
-                let gx = (Double(l.x + r.x) * 0.5 + half) / cs, gz = (Double(l.z + r.z) * 0.5 + half) / cs
+                guard p.alpha >= RibbonUphill.visibleAlpha else { continue }
                 let ex = rise / 0.0015   // ~ eine Bankfull-Tiefe bei b ≈ 4,5
                 let c: (UInt8, UInt8, UInt8) = ex > 0.5 ? (255, UInt8(max(0, 200 - 20 * ex)), 0) : (0, 230, 60)
-                put(gx, gz, c, r: scale / 3)
+                put(p.x, p.z, c, r: scale / 3)
             }
         }
         for (a, b) in ends { put(a.x, a.z, (255, 0, 255), r: scale); put(b.x, b.z, (255, 255, 255), r: scale) }

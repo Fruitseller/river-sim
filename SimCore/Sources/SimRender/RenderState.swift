@@ -162,8 +162,7 @@ final class RenderState {
         // Knoten-Bewegung weiter, sonst bliebe er mitten im Vorgang stehen.
         guard editedSinceRibbonBuild || riversMaxDelta(terrain) > Self.ribbonRebuildDelta
                 || ribbons.inTransition else { return false }
-        buildRiverRibbons(terrain, hscale: RenderContract.heightScale,
-                          lift: RenderContract.riverLift)
+        buildRiverRibbons(terrain)
         markRiversBuilt(terrain)
         editedSinceRibbonBuild = false
         return true
@@ -337,14 +336,13 @@ final class RenderState {
     func markRiversBuilt(_ terrain: Terrain) { ribbons.markBuilt(terrain) }
 
     /// Baut die Bänder der Mäander-Hauptläufe, Delta-Arme und Altarme.
-    /// `hscale` = Render-Überhöhung, `lift` = Anhebung über Gelände (Welt-Y).
-    func buildRiverRibbons(_ terrain: Terrain, hscale: Double, lift: Double) {
-        ribbons.build(terrain, hscale: hscale, lift: lift)
+    func buildRiverRibbons(_ terrain: Terrain) {
+        ribbons.build(terrain)
         dropMasks()
     }
 
     /// Letztes Band-Bauergebnis, für die Wächter.
-    var riverRibbonMesh: RibbonMesh { ribbons.mesh }
+    var riverBands: RiverBands { ribbons.bands }
     /// Zahl der versiegenden Band-Stände (Diagnose, s. `RiverRibbonRenderer.ghostCount`).
     var ribbonGhostCount: Int { ribbons.ghostCount }
     var ribbonGrowthStats: (young: Int, exempt: Int) { ribbons.growthStats }

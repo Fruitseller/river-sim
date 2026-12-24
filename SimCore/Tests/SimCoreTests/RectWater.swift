@@ -56,18 +56,18 @@ final class RectWaterTests: XCTestCase {
         for seed: UInt32 in [1337, 42, 20] {
             let t = Self.world(seed: seed)
             let render = builtRibbons(t)
-            let mesh = render.mesh
+            let bands = render.bands
             let fields = [WaterFieldRenderer(), WaterFieldRenderer()]
             fields[0].legacyWiden = true
             fields[1].legacyWiden = false
             var samples: [[Double]] = [[], []]
             // Aufwärmen
-            for f in fields { _ = f.bytes(t, bandChannelFlags: mesh.bandChannelFlags, bandCoverage: mesh.bandCoverage) }
+            for f in fields { _ = f.bytes(t, bandChannelFlags: bands.bandChannelFlags, bandCoverage: bands.bandCoverage) }
             for round in 0..<rounds {
                 let order = round % 2 == 0 ? [0, 1] : [1, 0]
                 for a in order {
                     let start = DispatchTime.now().uptimeNanoseconds
-                    _ = fields[a].bytes(t, bandChannelFlags: mesh.bandChannelFlags, bandCoverage: mesh.bandCoverage)
+                    _ = fields[a].bytes(t, bandChannelFlags: bands.bandChannelFlags, bandCoverage: bands.bandCoverage)
                     samples[a].append(Double(DispatchTime.now().uptimeNanoseconds - start) / 1e6)
                 }
             }

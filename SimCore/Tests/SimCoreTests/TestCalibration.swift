@@ -224,12 +224,17 @@ func agedWorld(_ config: SimConfig, years: Double, seed: UInt32 = 1337) -> Terra
 /// Reihenfolge und Drosseln prüft der Frame; die Band-Mechanik prüft der
 /// Renderer.
 @discardableResult
-func builtRibbons(_ terrain: Terrain,
-                  hscale: Double = RenderContract.heightScale,
-                  lift: Double = RenderContract.riverLift) -> RiverRibbonRenderer {
+func builtRibbons(_ terrain: Terrain) -> RiverRibbonRenderer {
     let ribbons = RiverRibbonRenderer()
-    ribbons.build(terrain, hscale: hscale, lift: lift)
+    ribbons.build(terrain)
     return ribbons
+}
+
+extension RiverBands.Strip.Point {
+    /// Rasterzelle unter der Bandmitte, am Rand geklemmt.
+    func cell(n: Int) -> Int {
+        min(max(Int(z.rounded()), 0), n - 1) * n + min(max(Int(x.rounded()), 0), n - 1)
+    }
 }
 
 /// Seeds und Schrittzahl, auf denen `BraidPassTests` die seltenen Ränder des

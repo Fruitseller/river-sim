@@ -35,7 +35,7 @@ final class TimelapseTransitionDiagnostics: XCTestCase {
             let render = RenderState()
             render.invalidate(t, .replaced)
             var shown = render.frame(t)
-            var coverage = render.riverRibbonMesh.bandCoverage
+            var coverage = render.riverBands.bandCoverage
             var heights = t.h
             var rows: [TransitionRow] = []
             var coupled = false
@@ -66,7 +66,7 @@ final class TimelapseTransitionDiagnostics: XCTestCase {
                 var added = 0, removed = 0, forest = 0, water = 0, rgb = 0
                 var bandMass = 0.0
                 var split = [0.0, 0.0, 0.0, 0.0]   // neu+, bestehend+, bestehend−, weg−
-                let freshCoverage = frame.ribbonsRebuilt ? render.riverRibbonMesh.bandCoverage : coverage
+                let freshCoverage = frame.ribbonsRebuilt ? render.riverBands.bandCoverage : coverage
                 for k in land {
                     let dh = abs(t.h[k] - heights[k])
                     if dh * RenderContract.heightScale > 0.02 { row.heightCells += 1 }

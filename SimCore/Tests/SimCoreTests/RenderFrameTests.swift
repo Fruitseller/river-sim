@@ -40,7 +40,7 @@ final class RenderFrameTests: XCTestCase {
                                                   bandCoverage: byHand.bandCoverage,
                                                   bandOwner: byHand.bandOwner),
                        "Frame-Wasser weicht vom Handbau Bänder → Wasser ab")
-        XCTAssertEqual(framed.riverRibbonMesh.vertices, byHand.mesh.vertices)
+        XCTAssertEqual(framed.riverBands, byHand.bands)
 
         let withoutBands = WaterFieldRenderer().bytes(terrain, bandChannelFlags: [], bandCoverage: [])
         XCTAssertNotEqual(water, withoutBands,
@@ -57,7 +57,7 @@ final class RenderFrameTests: XCTestCase {
         let overlays = render.frame(terrain)
         XCTAssertEqual(overlays.protectMask,
                        WaterProtectMask.bytes(n: terrain.cfg.n,
-                                              bandCoverage: render.riverRibbonMesh.bandCoverage,
+                                              bandCoverage: render.riverBands.bandCoverage,
                                               waterBytes: overlays.water,
                                               wetMeadow: render.wetMeadowMask,
                                               barSand: render.barMaterial(terrain).sand))
@@ -170,7 +170,7 @@ final class RenderFrameTests: XCTestCase {
             }
             session.recomputeFlow()
             let a = session.renderFrame().fields
-            let strokeRibbons = session.riverRibbonMesh.vertices
+            let strokeRibbons = session.riverBands
             _ = try session.save(to: edited)
             session.generate(seed: 99)
             _ = session.renderFrame()
@@ -181,7 +181,7 @@ final class RenderFrameTests: XCTestCase {
                            "Wald nach dem Laden wie nach dem Strich (\(gx), \(gz))")
             XCTAssertEqual(zip(a.protectMask, b.protectMask).filter { $0 != $1 }.count, 0,
                            "Schutzmaske nach dem Laden wie nach dem Strich (\(gx), \(gz))")
-            XCTAssertEqual(strokeRibbons, session.riverRibbonMesh.vertices,
+            XCTAssertEqual(strokeRibbons, session.riverBands,
                            "Bänder nach dem Laden wie nach dem Strich (\(gx), \(gz))")
         }
     }

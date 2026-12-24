@@ -29,33 +29,23 @@ struct RiverContinuity {
     /// mindestens 4 Zellen als Raster weiterläuft.
     var rasterCrossings = 0
 
-    /// Zählt `endsBeforeBand` am gebauten Mesh. Reichweite und Deckung als
+    /// Zählt `endsBeforeBand` an den gebauten Bändern. Reichweite und Deckung als
     /// Literale (= `WaterRender.ribbonJoinSearchCells`/`ribbonJoinCoverage`),
     /// damit dieselbe Messung auch auf dem Stand vor dem Fix läuft.
-    static func endsBeforeBand(_ t: Terrain, mesh: RibbonMesh) -> Int {
+    static func endsBeforeBand(_ t: Terrain, bands: RiverBands) -> Int {
         let joinCells = 8, joinCoverage = 0.5
-        let n = t.cfg.n, cs = t.cfg.cellSize, half = t.cfg.world * 0.5
-        guard mesh.bandCoverage.count == n * n else { return 0 }
-        func cell(_ v: Int) -> Int {
-            let m = (mesh.vertices[v] + mesh.vertices[v + 1]) * 0.5
-            let i = min(max(Int(((Double(m.x) + half) / cs).rounded()), 0), n - 1)
-            let j = min(max(Int(((Double(m.z) + half) / cs).rounded()), 0), n - 1)
-            return j * n + i
-        }
+        let n = t.cfg.n
+        guard bands.bandCoverage.count == n * n else { return 0 }
         var count = 0
-        for strip in mesh.stripStarts.indices {
-            let start = Int(mesh.stripStarts[strip])
-            let end = strip + 1 < mesh.stripStarts.count ? Int(mesh.stripStarts[strip + 1]) : mesh.vertices.count
-            guard end - start >= 4, mesh.uv2s[start].x == Float(WaterRender.ribbonKindRiver) else { continue }
-            let last = end - 2
-            guard mesh.colors[last].w <= Float(WaterRender.ribbonMinimumAlpha) else { continue }
-            var c = cell(last)
-            guard t.h[c] > t.cfg.sea, mesh.bandCoverage[c] < joinCoverage else { continue }
+        for strip in bands.strips where strip.kind == .river {
+            guard let last = strip.points.last, last.alpha <= WaterRender.ribbonMinimumAlpha else { continue }
+            var c = last.cell(n: n)
+            guard t.h[c] > t.cfg.sea, bands.bandCoverage[c] < joinCoverage else { continue }
             for _ in 0..<joinCells {
                 let r = Int(t.receiver[c])
                 guard r >= 0, r < n * n, t.h[r] > t.cfg.sea else { break }
                 c = r
-                if mesh.bandCoverage[c] >= joinCoverage { count += 1; break }
+                if bands.bandCoverage[c] >= joinCoverage { count += 1; break }
             }
         }
         return count

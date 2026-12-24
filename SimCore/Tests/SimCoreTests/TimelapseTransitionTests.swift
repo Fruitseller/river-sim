@@ -115,7 +115,7 @@ final class TimelapseTransitionTests: XCTestCase {
     /// Größter Lauf, der ein Band bekommt, und seine Knoten im mittleren Drittel.
     private func bandedChannel(_ t: Terrain) -> (index: Int, range: Range<Int>)? {
         let renderer = RiverRibbonRenderer()
-        renderer.build(t, hscale: RenderContract.heightScale, lift: RenderContract.riverLift)
+        renderer.build(t)
         let banded = t.meander.channels.indices.filter {
             renderer.bandChannelFlags[$0] && t.meander.channels[$0].nodes.count >= 30
         }
@@ -149,7 +149,7 @@ final class TimelapseTransitionTests: XCTestCase {
         let n = t.cfg.n
         let base = t.state
         let reference = RiverRibbonRenderer()
-        reference.build(t, hscale: RenderContract.heightScale, lift: RenderContract.riverLift)
+        reference.build(t)
         let ch0 = t.meander.channels[ci]
         let full = coverage(reference.bandCoverage, ch0, range, n: n)
         XCTAssertGreaterThan(full, 1)
@@ -160,7 +160,7 @@ final class TimelapseTransitionTests: XCTestCase {
             for i in range { born[i] = t.years - age }
             t.meander.channels[ci].born = born
             let r = previous ?? RiverRibbonRenderer()
-            r.build(t, hscale: RenderContract.heightScale, lift: RenderContract.riverLift)
+            r.build(t)
             return (coverage(r.bandCoverage, t.meander.channels[ci], range, n: n), r.bandCoverage)
         }
         let (fresh, freshCov) = grown(age: 0)
@@ -185,7 +185,7 @@ final class TimelapseTransitionTests: XCTestCase {
         // ausgewachsen): voll, kein Engpass.
         t.restore(base)
         let warm = RiverRibbonRenderer()
-        warm.build(t, hscale: RenderContract.heightScale, lift: RenderContract.riverLift)
+        warm.build(t)
         let (exempt, _) = grown(age: 1, after: warm)
         // Bis auf Stützpunkte, die schon im vorigen Bau so gut wie unsichtbar
         // waren (Kaskade, Mündungsschnitt): sie wachsen ein, ohne zu stören.
@@ -204,7 +204,7 @@ final class TimelapseTransitionTests: XCTestCase {
         let render = RenderState()
         render.invalidate(t, .replaced)
         _ = render.frame(t)
-        let before = coverage(render.riverRibbonMesh.bandCoverage, removed, range, n: n)
+        let before = coverage(render.riverBands.bandCoverage, removed, range, n: n)
         XCTAssertGreaterThan(before, 1)
 
         // „Kopplung": der Lauf fällt weg, ein anderer bekommt einen jungen Knoten.
@@ -221,7 +221,7 @@ final class TimelapseTransitionTests: XCTestCase {
         render.invalidate(t, .advanced)
         _ = render.frame(t)
         XCTAssertEqual(render.ribbonGhostCount, 1, "kein versiegender Stand nach der Kopplung")
-        let ghost = coverage(render.riverRibbonMesh.bandCoverage, removed, range, n: n)
+        let ghost = coverage(render.riverBands.bandCoverage, removed, range, n: n)
         XCTAssertGreaterThan(ghost, 0.5 * before, "der entfernte Lauf verschwand sofort")
 
         // Halb versiegt, dann ganz weg.
@@ -229,7 +229,7 @@ final class TimelapseTransitionTests: XCTestCase {
         t.restore(s)
         render.invalidate(t, .advanced)
         _ = render.frame(t)
-        let mid = coverage(render.riverRibbonMesh.bandCoverage, removed, range, n: n)
+        let mid = coverage(render.riverBands.bandCoverage, removed, range, n: n)
         XCTAssertLessThan(mid, ghost, "versiegt nicht")
         s.years += WaterRender.ribbonGhostYears
         t.restore(s)
@@ -237,8 +237,8 @@ final class TimelapseTransitionTests: XCTestCase {
         _ = render.frame(t)
         XCTAssertEqual(render.ribbonGhostCount, 0)
         let fresh = RiverRibbonRenderer()
-        fresh.build(t, hscale: RenderContract.heightScale, lift: RenderContract.riverLift)
-        XCTAssertEqual(coverage(render.riverRibbonMesh.bandCoverage, removed, range, n: n),
+        fresh.build(t)
+        XCTAssertEqual(coverage(render.riverBands.bandCoverage, removed, range, n: n),
                        coverage(fresh.bandCoverage, removed, range, n: n), accuracy: 1e-9,
                        "nach dem Versiegen bleibt etwas vom alten Lauf stehen")
 

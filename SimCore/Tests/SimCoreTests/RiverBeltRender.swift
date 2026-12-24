@@ -152,7 +152,7 @@ final class RiverBeltRenderDiagnostics: XCTestCase {
             // Gegenprobe Doppelwasser: Band-Zellen ohne großen D8-Lauf in
             // 3 Zellen Umkreis (Band neben dem echten Abfluss = Geisterlauf).
             do {
-                let cov = render.riverRibbonMesh.bandCoverage
+                let cov = render.riverBands.bandCoverage
                 let cellArea = t.cfg.cellSize * t.cfg.cellSize
                 var bandCells = 0, ghost = 0
                 for k in 0..<(n * n) where cov[k] >= 0.3 {
@@ -199,7 +199,7 @@ final class RiverBeltRenderDiagnostics: XCTestCase {
                          near, far, lower, upper, streamMed))
             // Gates der Läufe, die den Hauptlauf berühren: Stream-Map-Stütze
             // (Kanal-Kohärenz), Strahler-Rang, Abfluss.
-            let flags = render.riverRibbonMesh.bandChannelFlags
+            let flags = render.riverBands.bandChannelFlags
             let orders = t.strahlerOrders(minCells: t.cfg.meanderMinCells)
             for ci in Set(s.channels).sorted() {
                 let ch = t.meander.channels[ci]
@@ -221,8 +221,8 @@ final class RiverBeltRenderDiagnostics: XCTestCase {
         }
     }
 
-    /// Vorzeichen der Bogenstärke gegen das Bett der Sim: auf der Seite, die
-    /// `WaterRender.ribbonOutward` als Prallhang meldet, muss das Bett tiefer
+    /// Vorzeichen der Bogenstärke gegen das Bett der Sim: am Prallhang (bei
+    /// positiver Bogenstärke rechts der Fließrichtung) muss das Bett tiefer
     /// liegen. Dazu eine Draufsicht (PPM nach RS_OUT, Standard /tmp) des
     /// Gürtel-Materials um den Hauptlauf: Makrofarbe, Sand, Band.
     func testBeltRenderMapDiagnostic() throws {
@@ -243,10 +243,10 @@ final class RiverBeltRenderDiagnostics: XCTestCase {
                     guard tl > 1e-9 else { continue }
                     tx /= tl; tz /= tl
                     let w = 0.5 * MeanderState.beltWidthCells(discharge: ch.discharge[i], config: t.cfg)
-                    // UV.x = 1 liegt bei Mitte + (−tz, tx)·hw (emitRibbon).
+                    // Links der Fließrichtung ist Mitte + (−tz, tx)·hw.
                     let h1 = bilinearGrid(t.h, m.x - tz * 0.5 * w, m.z + tx * 0.5 * w, n: n)
                     let h0 = bilinearGrid(t.h, m.x + tz * 0.5 * w, m.z - tx * 0.5 * w, n: n)
-                    let out1 = WaterRender.ribbonOutward(across: 1, bend: bend[i]) > 0
+                    let out1 = bend[i] < 0
                     outDepth += out1 ? -h1 : -h0
                     inDepth += out1 ? -h0 : -h1
                     samples += 1
@@ -258,7 +258,7 @@ final class RiverBeltRenderDiagnostics: XCTestCase {
             // 2. Draufsicht.
             let render = RenderState()
             let o = render.frame(t)
-            let cov = render.riverRibbonMesh.bandCoverage
+            let cov = render.riverBands.bandCoverage
             let bars = render.barMaterial(t)
             guard let main = ZielbildMetrics.mainChannel(t) else { continue }
             let xs = main.nodes.map(\.x), zs = main.nodes.map(\.z)
@@ -291,11 +291,7 @@ final class RiverBeltRenderDiagnostics: XCTestCase {
             try ppm.write(to: URL(fileURLWithPath: path))
             // Delta-Arme dieses Builds (am Meer liegen sie unter der opaken
             // Meeresebene, sichtbar sind nur die an Seen).
-            let mesh = render.riverRibbonMesh
-            var deltaStrips = 0
-            for st in mesh.stripStarts where mesh.uv2s[Int(st)].x == Float(WaterRender.ribbonKindDelta) {
-                deltaStrips += 1
-            }
+            let deltaStrips = render.riverBands.strips.filter { $0.kind == .delta }.count
             print("DELTA s\(seed): Delta-Arm-Bänder \(deltaStrips)")
             // Kosten auf der Produktionswelt: Gürtel-Material allein und der
             // Material-Pass mit/ohne Gürtel, interleaved, Median über 7.
@@ -371,8 +367,8 @@ final class RiverBeltRenderDiagnostics: XCTestCase {
     /// übereinanderliegen.
     static func mainStem(_ t: Terrain, render: RenderState, water: [UInt8]) -> StemStats {
         let n = t.cfg.n, cs = t.cfg.cellSize, cellArea = cs * cs
-        let coverage = render.riverRibbonMesh.bandCoverage
-        let flags = render.riverRibbonMesh.bandChannelFlags
+        let coverage = render.riverBands.bandCoverage
+        let flags = render.riverBands.bandChannelFlags
         let path = stemPath(t)
         // Zellen unter Zentrumslinien: welcher Lauf, ist sein Band gebaut?
         var line = [Int](repeating: -1, count: n * n)

@@ -92,10 +92,9 @@ final class CanopyTests: XCTestCase {
         // kaum Luft. n²/40 verlangt weiter über 900 geschlossene Waldzellen.
         XCTAssertGreaterThan(forest.filter { $0 == 255 }.count, n * n / 40,
                              "Testwelt braucht geschlossenen Wald, sonst prüft der Test nichts")
-        // Bänder: gegen die Wasserfläche des Band-Meshes samt ihrer Wasserlinie,
-        // nicht gegen den Bandkern, aus dem die Maske selbst entsteht (Review
-        // Neon Nr. 1).
-        let s = CanopyWaterline.measure(terrain, mesh: render.riverRibbonMesh, forest: forest)
+        // Bänder: gegen ihre Wasserfläche samt Wasserlinie, nicht gegen den
+        // Bandkern, aus dem die Maske selbst entsteht (Review Neon Nr. 1).
+        let s = CanopyWaterline.measure(terrain, bands: render.riverBands, forest: forest)
         print(CanopyWaterline.report(s))
         XCTAssertGreaterThan(s.points, 2000, "Testwelt trägt zu wenig Bandwasser für eine Aussage")
         XCTAssertEqual(s.forested, 0,
@@ -366,7 +365,7 @@ final class CanopyTests: XCTestCase {
             terrain.step(dtYears: dt)
             render.invalidate(terrain, .advanced)
             let (water, memory) = refresh(render, terrain)
-            let cover = render.riverRibbonMesh.bandCoverage
+            let cover = render.riverBands.bandCoverage
             let river = byte01(WaterRender.protectRiverThreshold), lake = byte01(WaterRender.protectLakeThreshold)
             let wet = cover.indices.map {
                 cover[$0] >= CanopyRender.retreatInstantBandCoverage
@@ -579,11 +578,10 @@ final class CanopyTests: XCTestCase {
 /// (`crates/scene/src/channel`); ob dort Wald im Wasser steht, sagt dieser
 /// Test nicht (`ROADMAP.md` § Offene Punkte).
 ///
-/// Wasser ist im Band-Mesh, was |2u − 1| ≤ (1 − `ribbonWaterline` +
-/// `ribbonWaterlineJitter`) · visible(alpha) erfüllt, die äußerste Lage der
-/// verrauschten Wasserlinie. Die Waldmaske steht je Sim-Zelle und wird über
-/// das Dreieck interpoliert, Dreiecke an der Anti-Diagonale geteilt (s.
-/// `renderSurfaceHeight`). Als Wald zählt ein Wert über 0,002.
+/// Wasser reicht je Seite bis zum Anteil `ribbonWaterlineReach` ·
+/// `ribbonVisibleWidth(alpha)` der Halbbreite, der äußersten Lage der
+/// verrauschten Wasserlinie. Wald an einem Punkt heißt: die zwischen den
+/// Zellmitten interpolierte Maske übersteigt 0,002.
 enum CanopyWaterline {
     struct Summary {
         var points = 0
@@ -603,28 +601,28 @@ enum CanopyWaterline {
         return f(1, 1) + (1 - fx) * (f(0, 1) - f(1, 1)) + (1 - fz) * (f(1, 0) - f(1, 1))
     }
 
-    static func measure(_ t: Terrain, mesh: RibbonMesh, forest: [UInt8]) -> Summary {
-        let n = t.cfg.n, cs = t.cfg.cellSize, half = t.cfg.world / 2
-        let reach = 1 - WaterRender.ribbonWaterline + WaterRender.ribbonWaterlineJitter
+    static func measure(_ t: Terrain, bands: RiverBands, forest: [UInt8]) -> Summary {
+        let n = t.cfg.n
         var out = Summary()
-        let starts = mesh.stripStarts.map(Int.init) + [mesh.vertices.count]
-        for s in 0..<(starts.count - 1) {
-            let lo = starts[s], hi = starts[s + 1]
-            guard hi - lo >= 4 else { continue }
-            for v in stride(from: lo, to: hi - 2, by: 2) {
-                let L0 = SIMD3<Double>(mesh.vertices[v]), R0 = SIMD3<Double>(mesh.vertices[v + 1])
-                let L1 = SIMD3<Double>(mesh.vertices[v + 2]), R1 = SIMD3<Double>(mesh.vertices[v + 3])
-                let a0 = Double(mesh.colors[v].w), a1 = Double(mesh.colors[v + 2].w)
+        for strip in bands.strips {
+            let p = strip.points
+            // Halbe Querlinie je Stützpunkt, senkrecht zur Sehne seiner Nachbarn.
+            let across = p.indices.map { a -> (x: Double, z: Double) in
+                let from = p[max(0, a - 1)], to = p[min(p.count - 1, a + 1)]
+                let dx = to.x - from.x, dz = to.z - from.z
+                let scale = p[a].halfWidth / max((dx * dx + dz * dz).squareRoot(), 1e-9)
+                return (-dz * scale, dx * scale)
+            }
+            for a in 1..<p.count {
                 for tt in stride(from: 0.0, through: 0.75, by: 0.25) {
-                    let vis = WaterRender.ribbonVisibleWidth(a0 + (a1 - a0) * tt)
-                    guard vis > 0 else { continue }
-                    let du = 0.5 * reach * vis
-                    for q in 0...8 {
-                        let u = 0.5 - du + 2 * du * Double(q) / 8
-                        let p: SIMD3<Double> = u + tt <= 1
-                            ? L0 + u * (R0 - L0) + tt * (L1 - L0)
-                            : R1 + (1 - u) * (L1 - R1) + (1 - tt) * (R0 - R1)
-                        let gx = (p.x + half) / cs, gz = (p.z + half) / cs
+                    func mix(_ u: Double, _ v: Double) -> Double { u + (v - u) * tt }
+                    let visible = WaterRender.ribbonWaterlineReach
+                        * WaterRender.ribbonVisibleWidth(mix(p[a - 1].alpha, p[a].alpha))
+                    guard visible > 0 else { continue }
+                    for q in -4...4 {
+                        let s = visible * Double(q) / 4
+                        let gx = mix(p[a - 1].x + s * across[a - 1].x, p[a].x + s * across[a].x)
+                        let gz = mix(p[a - 1].z + s * across[a - 1].z, p[a].z + s * across[a].z)
                         guard gx >= 0, gz >= 0, gx <= Double(n - 1), gz <= Double(n - 1) else { continue }
                         let f = forestAt(forest, gx, gz, n: n)
                         out.points += 1

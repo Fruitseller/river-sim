@@ -201,7 +201,7 @@ public final class WorldSession {
     public func fingerprint() -> UInt64 { world.fingerprint() }
 
     /// Letztes Band-Bauergebnis, für die Wächter.
-    var riverRibbonMesh: RibbonMesh { render.riverRibbonMesh }
+    var riverBands: RiverBands { render.riverBands }
 }
 
 /// Ein Frame samt den Welt-Werten desselben Stands.

@@ -153,30 +153,13 @@ public enum WaterRender {
     /// Wassersäule, ab der die Farb-Kontur voll deckt.
     public static let pondContourHi = 0.02
 
-    /// Ab hier hebt die Wasser-Geometrie.
-    /// Bewusst ÜBER `pondContourLo` — die Farbe reicht bis fast an die echte
-    /// Uferlinie, die Geometrie hebt erst danach sanft.
-    public static let geometryLiftLo = 0.015
-    /// s. `geometryLiftLo` — ab hier hebt sie voll.
-    public static let geometryLiftHi = 0.05
-
     // MARK: Geometrie-Wasser (Issue #34): Mündungen, Deltas, Altarme
 
-    // Mit #34 rendert die BAND-GEOMETRIE das bewegte Wasser (Mäander, Deltas,
+    // Seit #34 tragen die BÄNDER das bewegte Wasser (Mäander, Deltas,
     // Altarme), das Raster-Feld nur noch das stehende (Seen/Meer über
     // `pond`/Gate) plus die dendritischen Zubringer unterhalb der Mäander-
-    // Schwelle. Die drei Zahlen unten sind die NAHTSTELLE zwischen beiden:
-    // wo das Band endet, wo das Feld übernimmt, und was als Delta gilt.
-
-    /// Typ-Kennung im Vertex-Vertrag (`UV2.x`, gelesen von `water.gdshader`):
-    /// fließendes Fluss-Band.
-    public static let ribbonKindRiver = 0.0
-    /// s. `ribbonKindRiver` — Delta-Distributär (Flachwasser über dem
-    /// Ablagerungskörper, trüb statt tiefblau).
-    public static let ribbonKindDelta = 0.5
-    /// s. `ribbonKindRiver` — Altarm: STILLWASSER, keine Fließrichtung
-    /// (der Shader schaltet Strömungs-Schimmer aus und dämpft die Kräuselung).
-    public static let ribbonKindOxbow = 1.0
+    // Schwelle. Die Zahlen unten sind die NAHTSTELLE zwischen beiden: wo das
+    // Band endet, wo das Feld übernimmt, und was als Delta gilt.
 
     /// Mündung: so weit (Zellen) läuft ein Fluss-Band in die Wasserfläche
     /// hinein, bevor seine Deckkraft auf 0 ist.
@@ -269,19 +252,6 @@ public enum WaterRender {
     /// s. `ribbonOcclusionLo`.
     public static let ribbonOcclusionHi = 0.9
 
-    // Höhen-Versatz eines Bands auf einer Wasserfläche, in GODOT-WELT-Y (wie
-    // `RenderContract.riverLift`, NICHT in Sim-Höhen). Auf Land trägt das Band den vollen
-    // `lift`, der den Chord-Fehler des gröberen Render-Gitters im Talgrund
-    // abdeckt; über Wasser hob genau der es sichtbar aus der Fläche heraus.
-    /// See: ein Hauch ÜBER dem Spiegel — im Apron liegt das Terrain-Gitter noch
-    /// unter dem Spiegel (der Vertex-Hub des Shaders greift erst ab
-    /// `geometryLiftLo`), das Band darf dort nicht im Grund verschwinden.
-    public static let ribbonLakeSurfaceLift = 0.04
-    /// Meer: knapp UNTER die Wasser-Ebene — dann liest sich das Band als Trübung
-    /// IM Wasser statt als Platte darauf (A/B-Befund, s.
-    /// `docs/geometry-water-measurements.md` §C).
-    public static let ribbonSeaSurfaceSink = -0.06
-
     /// Deckkraft-Deckel eines Delta-Arms. Bewusst klein: der Fächer liegt im
     /// Wasser des Beckens (am Meer sogar UNTER dessen Wasser-Ebene) und soll als
     /// Trübungsfahne über dem Ablagerungskörper lesen, nicht als zweite
@@ -299,17 +269,6 @@ public enum WaterRender {
     /// Deckel der Halbbreite: verhindert Ströme-als-Seen auf den verknäulten
     /// Ebenen (Lehre aus dem Blob-Felder-Rückbau des Stempels).
     public static let ribbonHalfWidthCapCells = 3.2
-
-    /// Maximale QUER-Neigung eines Land-Bands (Welt-Y je Welt-Breite): jede
-    /// Kante folgt ihrer eigenen Geländehöhe (sanfte Quergefälle schneiden das
-    /// Band sonst ins Terrain), aber nur bis zu dieser Neigung um die
-    /// Zentrums-Höhe. Ohne die Klemme drapierte sich ein Band, das breiter als
-    /// die Schluchtsohle ist, die WÄNDE hoch — aus der Nähe als große blaue
-    /// Platten/Dreiecke an den Felswänden sichtbar (User-Screenshots, frische
-    /// Steilwelt). Eine Wasserfläche steht quer zur Fließrichtung praktisch
-    /// eben; 0.4 (≈ 22°) lässt Auen-Schrägen durch und begräbt Wand-Kanten im
-    /// Fels — sichtbar bleibt die Sohlenbreite.
-    public static let ribbonMaxCrossSlope = 0.4
 
     /// Halbbreite (Zellen) eines Fluss-Bands aus dem Abfluss `dischargeCells`
     /// (Zellen Einzugsgebiet), bezogen auf `referenceCells`
@@ -350,9 +309,6 @@ public enum WaterRender {
     public static let deltaArmWidthAtMouth = 1.2
     /// s. `deltaArmWidthAtMouth`.
     public static let deltaArmWidthTaper = 0.6
-    /// Rang-Dämpfung eines Delta-Arms: der Fächer ist Flachwasser, seine
-    /// Tiefenfarbe darf nicht die des Hauptlaufs sein.
-    public static let deltaArmRankFactor = 0.35
 
     // MARK: Enden, Taper und Sichtbarkeits-Gates der Bänder
 
@@ -401,13 +357,11 @@ public enum WaterRender {
     /// wechselte vorher je Stützpunkt zwischen nass und trocken, und die
     /// Deckkraft sprang mit — Querstreifen im Band (Befund #174, Seed 1337).
     public static let ribbonHandoverSmoothSamples = 2
-    /// Normierung des Strahler-Rangs für den Farbkanal (`COLOR.b` des
-    /// Vertex-Vertrags, gelesen von `water.gdshader` als `v_rank`): Rang/6, auf
-    /// 1 geklemmt. Ändert sich der Divisor, verschiebt sich die Tiefenfarbe
-    /// ALLER Bänder — und `ribbonMinimumRank` mit.
+    /// Normierung des Strahler-Rangs: Rang/6, auf 1 geklemmt. Ändert sich der
+    /// Divisor, verschiebt sich `ribbonMinimumRank` mit.
     public static let ribbonRankDivisor = 6.0
     /// Kartografische Hierarchie: nur Zentrumslinien, die wenigstens Strahler 3
-    /// erreichen, bekommen ein Band (der Rang kommt als Rang/6 im Farbkanal, 3/6
+    /// erreichen, bekommen ein Band (`ribbonRankDivisor`: 3/6
     /// = 0.5 > 0.48). Von Strahler 4 gesenkt (Aug 2026): seit der Korridor nur
     /// noch unter ECHTEN Bändern stempelt, fielen die Ordnung-3-Hauptläufe ins
     /// Zell-Raster und zeichneten sich als Treppen-Zickzack (ein 1-Zellen-
@@ -431,8 +385,7 @@ public enum WaterRender {
     /// Liegt das Gelände unter dem Band um mehr als `ribbonUphillFadeStart`
     /// (Sim-Höhe) über dem tiefsten Punkt stromauf, blendet das Band aus, voll
     /// ab `ribbonUphillFadeEnd`; dort malt das Raster das echte D8-Wasser
-    /// (`bandCoverage`). Die Höhen bleiben unangetastet (Vertrag
-    /// `WaterRendererTests`: jede Kante auf ihrem Gelände).
+    /// (`bandCoverage`).
     /// 0,004 = 16 m im Physik-Maßstab (Kopf von `SimConfig`), rund zwei
     /// Bankvoll-Tiefen des Hauptlaufs (`SimConfig.meanderBeltDepthPerWidth`,
     /// 8,4 m bei 1 km Breite): Kolke und Schwellen
@@ -658,8 +611,8 @@ public enum WaterRender {
     public static let ribbonGrowYears = 180.0
     /// Breite eines frisch eingesetzten Arms relativ zur vollen Breite. Die
     /// Deckkraft beginnt bei 0, und der Shader verengt das Band mit ihr
-    /// ohnehin (`water.gdshader`, `presence`); der Rest Breite hält die
-    /// Bandgeometrie sauber, solange sie noch unsichtbar ist.
+    /// ohnehin; der Rest Breite hält die Bandgeometrie sauber, solange sie
+    /// noch unsichtbar ist.
     public static let ribbonGrowMinWidth = 0.2
     /// Deckung des vorigen Band-Baus, unter der ein Stück nach einer Kopplung
     /// als bisher unsichtbar gilt und einwächst, auch wenn sein Knoten
@@ -1435,125 +1388,34 @@ public enum WaterRender {
         return (reed, arcIn * arcOut)
     }
 
-    // MARK: Querprofil und Oberfläche des Bands (Befund #174 „hässlich")
+    // MARK: Querprofil des Bands (Befund #174 „hässlich")
     //
-    // Bis hier federte das Band über die äußeren 35 % seiner Breite
-    // halbtransparent ins Gelände aus: ein gleichförmiger blauer Schlauch mit
-    // Dunstsaum über dem Gras, der wie aufgemalt wirkte. Jetzt liegt im Band
-    // eine Wasserlinie, außen ein nasses Ufer, innen Flachwasser über dem Bett
-    // (`water.gdshader`). Gemessen an Seed 1337 (Jahr 230.000) und 42, Nah-
-    // und Übersichtsaufnahmen im maximierten Fenster.
+    // Im Band liegt eine Wasserlinie, außen ein nasses Ufer, innen Wasser.
+    // Gemessen an Seed 1337 (Jahr 230.000) und 42, Nah- und
+    // Übersichtsaufnahmen im maximierten Fenster.
 
     /// Wasserlinie im Band als Anteil der Halbbreite, von der Bandkante aus:
     /// außen davon nasses Ufer, innen Wasser. Die sichtbare Wasserbreite ist
     /// damit ~65 % der Bandbreite — so breit, wie das alte Ausfedern deckend
     /// wirkte; die Band-Breiten (`ribbonHalfWidthCells`) bleiben unverändert.
-    ///
-    /// Look-Iteration 12 (Auwald) hatte 0,42 mit fast durchsichtigem Ufer
-    /// versucht; das Band schwebte damals noch über dem Ufer (Issue #233,
-    /// seit Iteration 13 behoben, s. `ribbonWaterlineLift`).
     public static let ribbonWaterline = 0.35
     /// Versatz der Wasserlinie über Rauschen (± Anteil der Halbbreite): das
     /// Ufer läuft nicht als Lineal parallel zur Zentrumslinie.
     public static let ribbonWaterlineJitter = 0.15
     /// Äußerste Wasserlinie als Anteil der Halbbreite eines voll sichtbaren
-    /// Bands (`1 − ribbonWaterline + ribbonWaterlineJitter`): bis hierhin
-    /// malt `water.gdshader` Wasser. Dort richtet `RiverRibbonRenderer` die
-    /// Bandhöhe am Gelände aus (Look-Iteration 13, Issue #233). Schmaler
-    /// sichtbare Bänder (Vertex-Alpha) skalieren mit `ribbonVisibleWidth`,
-    /// mindestens `ribbonWaterlineReachMin` (sonst kippte die Querlinie
-    /// aus zwei eng benachbarten Punkten beliebig steil).
+    /// Bands: bis hierhin reicht sein Wasser. Schwächer deckende Bänder
+    /// skalieren mit `ribbonVisibleWidth`.
     public static let ribbonWaterlineReach = 1 - ribbonWaterline + ribbonWaterlineJitter
-    /// s. `ribbonWaterlineReach`.
-    public static let ribbonWaterlineReachMin = 0.3
-    /// Innerste Wasserlinie als Anteil von `ribbonWaterlineReach`:
-    /// `(1 − ribbonWaterline − ribbonWaterlineJitter) / ribbonWaterlineReach`.
-    public static let ribbonWaterlineInner =
-        (1 - ribbonWaterline - ribbonWaterlineJitter) / ribbonWaterlineReach
-    /// Höchster Abstand der Wasserlinie über dem gerenderten Gelände
-    /// (Welt-Y; Zelle 0,156 breit): genug gegen Z-Kämpfe mit dem Gelände,
-    /// zu wenig, um als Platte zu schweben. Vorher stand die ganze Kante um
-    /// `RenderContract.riverLift` (0,35) darüber.
-    public static let ribbonWaterlineLift = 0.03
-    /// Mindestabstand der Wasserfläche über dem gerenderten Gelände in der
-    /// Bandmitte (Welt-Y, Look-Iteration 14): darunter stachen kleine
-    /// Geländeinseln durch die Bandfläche.
-    public static let ribbonCenterClearance = 0.02
-    /// Höchste Anhebung der Wasserlinien dafür (Welt-Y). Mit
-    /// `ribbonWaterlineLift` zusammen 0,07 < `RibbonFloat.floatTolerance`.
-    public static let ribbonCenterRaiseMax = 0.04
-    /// Sichtbarer Breiten-Anteil eines Bands mit Deckkraft `alpha`
-    /// (Vertex-Alpha): `water.gdshader` schrumpft den Querschnitt statt ihn
-    /// durchsichtig zu machen, `visible = smoothstep(lo, hi, presence)`.
-    /// Der Shader liest das Fenster als `water_ribbon_visible_lo/hi` über das
-    /// Kalibrier-Register (#284; Wächter `CalibrationRegistryTests`, die
-    /// Formel im Shader `CanopyTests`); gelesen außerdem von
-    /// `RiverRibbonRenderer.bandVisibleCoverage` (Look-Iteration 12) und
-    /// `CorridorProfile.lidPresence`.
+    /// Fenster von `ribbonVisibleWidth`.
     public static let ribbonVisibleLo = 0.05
     /// s. `ribbonVisibleLo`.
     public static let ribbonVisibleHi = 0.75
+    /// Sichtbarer Breiten-Anteil eines Bands mit Deckkraft `alpha`: der
+    /// Querschnitt schrumpft, statt durchsichtig zu werden. Gelesen von
+    /// `RiverRibbonRenderer.bandVisibleCoverage` (Look-Iteration 12).
     @inline(__always)
     public static func ribbonVisibleWidth(_ alpha: Double) -> Double {
         let t = min(1, max(0, (alpha - ribbonVisibleLo) / (ribbonVisibleHi - ribbonVisibleLo)))
         return t * t * (3 - 2 * t)
-    }
-
-    // MARK: Lauf-Größen des Bands (Look-Iteration 14, `RibbonMesh.flows`)
-    //
-    // Befund Nr. 13: das Wasser saß im Gelände, las sich aber als einfarbige
-    // schieferblaue Folie („flaches, hellblau-graues Band"). Ein Fluss ist
-    // ein Wasserkörper, weil er ENTLANG (Kolk ↔ Riffel, Stufen) und QUER
-    // (Prallhang tief, Gleithang seicht) wechselt. Die Größen dafür kommen je
-    // Stützpunkt aus der Geometrie des Laufs
-    // (`RiverRibbonRenderer.flowAttributes`), die Farben unten.
-
-    /// Halbes Fenster (Zellen Bogenlänge) für das Längsgefälle.
-    public static let ribbonSlopeWindowCells = 3.0
-    /// Längsgefälle (Sim-Höhe je Zelle) → `flows.z` 0 … 1. Gemessen auf
-    /// der Produktionswelt (Seed 1337, 20.000 J., `RibbonFlowTests`
-    /// Diagnose): Median 0,0015, 90 % 0,005, 98 % 0,009 je Zelle.
-    public static let ribbonSlopeLo = 0.001
-    /// s. `ribbonSlopeLo`.
-    public static let ribbonSlopeHi = 0.006
-    /// Bogenstärke, unter der ein Stück als Übergang zwischen zwei Bögen
-    /// (Riffel) gilt; darüber Bogenscheitel (Kolk).
-    public static let ribbonRiffleBendLo = 0.2
-    /// s. `ribbonRiffleBendLo`.
-    public static let ribbonRiffleBendHi = 0.6
-    /// Abstand Riffel → Riffel auf gerader Strecke, in Bandbreiten
-    /// (Leopold-Wolman: 5–7 Gerinnebreiten).
-    public static let ribbonRiffleSpacingWidths = 6.0
-    /// Mindest-Bandbreite (Zellen) für diesen Abstand: sehr schmale Bänder
-    /// wechselten sonst im Zellentakt.
-    public static let ribbonRiffleMinWidthCells = 2.0
-    /// Anteil, um den steiles Gefälle (`flows.z`) ein Stück zum Riffel macht.
-    public static let ribbonRiffleSteepShare = 0.6
-    /// Längsgefälle (Sim-Höhe je Zelle) einer Gefällestufe mit Weißwasser.
-    public static let ribbonWhiteSlopeLo = 0.004
-    /// s. `ribbonWhiteSlopeLo`.
-    public static let ribbonWhiteSlopeHi = 0.012
-    /// Engstelle: relativer Breitenverlust gegen den Lauf oberhalb
-    /// (2 Bandbreiten).
-    public static let ribbonConstrictionLo = 0.15
-    /// s. `ribbonConstrictionLo`.
-    public static let ribbonConstrictionHi = 0.4
-    /// Zusammenfluss: Deckung eines früher gebauten Bands am Stützpunkt
-    /// (das Ende des Zubringers taucht unter den Hauptlauf).
-    public static let ribbonConfluenceLo = 0.05
-    /// s. `ribbonConfluenceLo`.
-    public static let ribbonConfluenceHi = 0.5
-    /// Weißwasser-Anteil aus Engstelle, Zusammenfluss und steilem Riffel
-    /// (die Stufe selbst zählt voll).
-    public static let ribbonWhiteRiffleShare = 0.6
-
-    /// −1 … +1: +1 = Prallhang-Ufer, −1 = Gleithang-Ufer. Die Bandkante bei
-    /// UV.x = 1 liegt auf der LINKEN Normalen der Fließrichtung (wie
-    /// `BeltGeometry.nx/nz`); bei positiver Krümmung (Linksbogen) ist die
-    /// Außenseite rechts, also UV.x = 0 — dieselbe Konvention wie der
-    /// Gürtel-Stempel (`Terrain.beltStamp`).
-    @inline(__always)
-    public static func ribbonOutward(across: Double, bend: Double) -> Double {
-        -(2 * across - 1) * max(-1, min(1, bend))
     }
 }

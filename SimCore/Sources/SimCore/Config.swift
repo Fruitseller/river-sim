@@ -425,7 +425,7 @@ public struct SimConfig: Sendable, Codable, Equatable {
     // ---- Hydraulische Gleichgewichtstiefe des Betts (Issue #108, Ansatz 2) ----
     // Hält das Flussbett im gealterten Gelände auf einer stabilen Zieltiefe
     // unterhalb seiner Talflanken. Kalibriert bei RenderContract.heightScale = 24
-    // und riverLift = 0.35 Welt-Y, entsprechend rund 0.0146 Sim-H.
+    // und 0.35 Welt-Y sichtbarer Tiefe, entsprechend rund 0.0146 Sim-H.
     // Bewusst ein fester Physik-Wert: eine Render-Skalierung darf die Simulation
     // nicht verändern. Bei Änderungen der Darstellung die sichtbare Tiefe neu prüfen.
     // 0 schaltet nur diesen Pass aus, unabhängig von outletIncision.

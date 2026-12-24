@@ -12,9 +12,6 @@ import XCTest
 ///    TROCKENE junge Altarme (ohne Wasserband) zeigen das Ried.
 ///  - Sand geht in die Materialgewichte (A-Kanal der Makrofarbe, weniger
 ///    Vegetation) und in die Schutzmaske (kein Wald auf frischen Bänken).
-///  - Querprofil im Band: UV2.y trägt die Bogenstärke der Sim, das
-///    Prallhang-Ufer ist das tiefe. Geparkter Code, das Spiel liest es nicht
-///    (`ROADMAP.md` § Toter/geparkter Code).
 ///  - Abfluss-Vertrauen: ein kleiner Lauf ohne Stream-Map-Stütze bleibt
 ///    unsichtbar (die Stütze filtert weiter verwaiste Linien). Im Raster
 ///    füllt das Vertrauen nur die Lücken des Bands, und unter einem deckenden
@@ -396,18 +393,11 @@ final class BarMaterialTests: XCTestCase {
                        "eine jüngere Bank hat den Bogen überschüttet (nur ihr Pionier-Grün bleibt)")
     }
 
-    // MARK: - Querprofil im Band
+    // MARK: - Bogenstärke
 
     func testOutwardSideFollowsTheSimConvention() {
-        // Linksbogen (Krümmung > 0): Außenufer rechts der Fließrichtung = UV.x 0.
-        XCTAssertEqual(WaterRender.ribbonOutward(across: 0, bend: 1), 1)
-        XCTAssertEqual(WaterRender.ribbonOutward(across: 1, bend: 1), -1)
-        XCTAssertEqual(WaterRender.ribbonOutward(across: 1, bend: -1), 1)
-        XCTAssertEqual(WaterRender.ribbonOutward(across: 0.5, bend: 1), 0, "Mitte bleibt")
-        XCTAssertEqual(WaterRender.ribbonOutward(across: 0, bend: 0), 0, "Wendepunkt symmetrisch")
-
-        // Gegen die Sim: ein Linksbogen (gegen den Uhrzeigersinn in x/z) hat
-        // positive Bogenstärke.
+        // Ein Linksbogen (gegen den Uhrzeigersinn in x/z, Außenufer rechts der
+        // Fließrichtung) hat positive Bogenstärke.
         var cfg = SimConfig.production
         cfg.meanderFlatSlope = 1  // jede Strecke mobil
         let nodes = (0..<40).map { a -> MeanderNode in
@@ -421,24 +411,6 @@ final class BarMaterialTests: XCTestCase {
         let right = RiverChannel(nodes: nodes.reversed(), discharge: ch.discharge)
         XCTAssertLessThan(MeanderState.bendStrength(right, config: cfg,
                                                     heightAt: { _ in cfg.sea + 0.05 })[20], 0)
-    }
-
-    func testRibbonCarriesBendOnlyOnRivers() {
-        let terrain = agedWorld(renderConfig(n: 192), years: 4000)
-        let mesh = RiverRibbonRenderer().build(terrain, hscale: 24, lift: 0.35)
-        XCTAssertFalse(mesh.vertices.isEmpty)
-        var riverBend = false
-        for (index, start) in mesh.stripStarts.enumerated() {
-            let end = index + 1 < mesh.stripStarts.count ? Int(mesh.stripStarts[index + 1]) : mesh.uv2s.count
-            for v in Int(start)..<end {
-                let uv2 = mesh.uv2s[v]
-                XCTAssertLessThanOrEqual(abs(uv2.y), 1)
-                if uv2.x != Float(WaterRender.ribbonKindRiver) {
-                    XCTAssertEqual(uv2.y, 0, "Delta-Arm und Altarm bleiben symmetrisch")
-                } else if uv2.y != 0 { riverBend = true }
-            }
-        }
-        XCTAssertTrue(riverBend, "die Fluss-Bänder tragen die Bogenstärke")
     }
 
     // MARK: - Abfluss-Vertrauen und Physik
@@ -458,10 +430,10 @@ final class BarMaterialTests: XCTestCase {
         var s = terrain.state
         s.streamMap = [Double](repeating: 0, count: s.streamMap.count)
         terrain.restore(s)
-        let mesh = RiverRibbonRenderer().build(terrain, hscale: 24, lift: 0.35)
+        let bands = RiverRibbonRenderer().build(terrain)
         let lo = WaterRender.ribbonTrustLoReferences * terrain.cfg.renderMinCells
         for (ci, ch) in terrain.meander.channels.enumerated() where (ch.discharge.max() ?? 0) <= lo {
-            XCTAssertFalse(mesh.bandChannelFlags[ci], "Lauf \(ci) ohne Stütze und Vertrauen bleibt unsichtbar")
+            XCTAssertFalse(bands.bandChannelFlags[ci], "Lauf \(ci) ohne Stütze und Vertrauen bleibt unsichtbar")
         }
     }
 
@@ -550,34 +522,23 @@ final class BarMaterialTests: XCTestCase {
     /// Breite ändert sich je Zelle höchstens um `ribbonMaxHalfWidthSlope`.
     func testRibbonEndsTaperToAPointAndKeepAContinuousWidth() {
         let terrain = agedWorld(renderConfig(n: 192), years: 4000)
-        let mesh = RiverRibbonRenderer().build(terrain, hscale: 24, lift: 0.35)
-        let n = terrain.cfg.n, cs = terrain.cfg.cellSize, half = terrain.cfg.world / 2
+        let bands = RiverRibbonRenderer().build(terrain)
+        let n = terrain.cfg.n
         var landEnds = 0
-        for (si, st) in mesh.stripStarts.enumerated() {
-            let a = Int(st)
-            let b = si + 1 < mesh.stripStarts.count ? Int(mesh.stripStarts[si + 1]) : mesh.vertices.count
-            guard mesh.uv2s[a].x == Float(WaterRender.ribbonKindRiver) else { continue }
-            let m = (b - a) / 2
-            func mid(_ q: Int) -> SIMD3<Float> { (mesh.vertices[a + 2 * q] + mesh.vertices[a + 2 * q + 1]) * 0.5 }
-            func halfWidth(_ q: Int) -> Double {
-                let w = mesh.vertices[a + 2 * q] - mesh.vertices[a + 2 * q + 1]
-                // Waagerecht: am Ufer liegen die beiden Kanten auf eigener Höhe
-                // (Land bzw. Spiegel), der Höhenversatz ist keine Breite.
-                return Double((w.x * w.x + w.z * w.z).squareRoot()) / cs / 2
-            }
+        for (si, strip) in bands.strips.enumerated() where strip.kind == .river {
+            let points = strip.points
             func length(_ p: Int, _ q: Int) -> Double {
-                let d = mid(q) - mid(p)
-                return Double((d.x * d.x + d.z * d.z).squareRoot()) / cs
+                let dx = points[q].x - points[p].x, dz = points[q].z - points[p].z
+                return (dx * dx + dz * dz).squareRoot()
             }
-            for q in 1..<m {
-                XCTAssertLessThanOrEqual(abs(halfWidth(q) - halfWidth(q - 1)),
+            for q in 1..<points.count {
+                XCTAssertLessThanOrEqual(abs(points[q].halfWidth - points[q - 1].halfWidth),
                                          WaterRender.ribbonMaxHalfWidthSlope * length(q - 1, q) * 1.1 + 0.02,
                                          "Band \(si): Breitensprung zwischen Stützpunkt \(q - 1) und \(q)")
             }
-            for order in [Array((0..<m).reversed()), Array(0..<m)] {
-                let e = mid(order[0])
-                let ci = min(max(Int(((Double(e.x) + half) / cs).rounded()), 0), n - 1)
-                let cj = min(max(Int(((Double(e.z) + half) / cs).rounded()), 0), n - 1)
+            for order in [Array(points.indices.reversed()), Array(points.indices)] {
+                let end = points[order[0]].cell(n: n)
+                let ci = end % n, cj = end / n
                 var wet = false
                 for dj in -2...2 { for di in -2...2 {
                     let ni = ci + di, nj = cj + dj
@@ -591,9 +552,9 @@ final class BarMaterialTests: XCTestCase {
                 var dist = 0.0
                 for idx in 1..<order.count {
                     dist += length(order[idx - 1], order[idx])
-                    guard mesh.colors[a + 2 * order[idx]].w >= 0.5 else { continue }
-                    XCTAssertGreaterThanOrEqual(dist, halfWidth(order[idx]),
-                                                "Band \(si) endet stumpf: Deckkraft 0,5 liegt \(dist) Zellen vor dem Ende, Halbbreite \(halfWidth(order[idx]))")
+                    guard points[order[idx]].alpha >= 0.5 else { continue }
+                    XCTAssertGreaterThanOrEqual(dist, points[order[idx]].halfWidth,
+                                                "Band \(si) endet stumpf: Deckkraft 0,5 liegt \(dist) Zellen vor dem Ende, Halbbreite \(points[order[idx]].halfWidth)")
                     break
                 }
             }
