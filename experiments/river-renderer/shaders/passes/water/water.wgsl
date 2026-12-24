@@ -120,7 +120,8 @@ fn level_tilt(xz: vec2<f32>, h: f32) -> vec2<f32> {
         let p = at.xy;
         // Außerhalb des eigenen Betts springt das Spiegelfeld eines Stands von Lauf zu Lauf.
         let runs = vec2<f32>(step(past_at(p).y, -h), step(channel_at(q).shore, -h));
-        if (flows_on(runs)) {
+        // Nur im neuen Bett geht die Uhr von Ort zu Ort anders: Der Unterschied ist kein Gefälle.
+        if (flows_on(runs) && own_bed == 0.0) {
             return shown_tilt(xz, h);
         }
         let now = tilt_of(vec4<f32>(water_level_at(q + x), water_level_at(q - x), water_level_at(q + z), water_level_at(q - z)), h);

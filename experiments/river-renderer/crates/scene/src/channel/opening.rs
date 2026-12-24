@@ -181,7 +181,7 @@ pub(super) fn field(input: &Input, before: &Wet, old: &Before, now: &[Vec<Statio
         }
     }
     let calm = ([0.0, 1.0].map(half_bits), [0; 4]);
-    let bits = |(k, t): (usize, Texel)| {
+    let bits = |(k, mut t): (usize, Texel)| {
         let [i, j] = [k % size, k / size].map(|t| (t as f32 + 0.5) / FINE as f32 - 0.5);
         let [x, z, arrives, inner, leaves] = drift::sample(&drift, input.n, i, j);
         if t.opens.max(t.rill).max(t.closes) == 0.0 && [x, z] == [0.0; 2] {
@@ -196,11 +196,11 @@ pub(super) fn field(input: &Input, before: &Wet, old: &Before, now: &[Vec<Statio
         // Wo vorher Land lag, trägt kein altes Wasser die neue Rinne: Sie geht nach ihrer eigenen Uhr auf, auch auf
         // dem Weg eines wandernden Laufs. Sonst bliebe ein Arm, über den er nur hinwegzieht, bis zuletzt zu. In dessen
         // neuem Bett nicht: Dort ist sie offen, ehe das Ufer kommt, sonst stünde altes Land im Fluss.
-        let dry = if t.rill > 0.0 {
-            smoothstep(0.0, 1.0, before.smooth_distance([i, j])) * (1.0 - smoothstep(0.4, 0.8, inner))
-        } else {
-            0.0
-        };
+        let ashore = if t.rill > 0.0 { smoothstep(0.0, 1.0, before.smooth_distance([i, j])) } else { 0.0 };
+        let dry = ashore * (1.0 - smoothstep(0.4, 0.8, inner));
+        // Wo der wandernde Fluss vorher wie nachher fließt, ist die Rinne längst nass. Mit eigener Uhr eilte ihr Spiegel
+        // seinem voraus, und an ihrem Rand stürzte er wie an einem Wehr.
+        t.rill *= 1.0 - moved * (1.0 - ashore) * smoothstep(0.8, 1.0, leaves);
         // Im alten Wasser steht die Rinne offen, bis das Ufer sie erreicht: Danach zeigt sie das neue Hauptbett.
         let due = lerp(1.0 - moved * (1.0 - arrives.clamp(0.05, 1.0)), 1.0, t.rill * dry);
         let start = t.start.min((1.0 - DURATION) * due);
@@ -602,6 +602,25 @@ mod tests {
         assert!((at(40.0, 0.5) - 0.5).abs() < 0.1, "im alten Wasser: {}", at(40.0, 0.5));
         // Die Rinne ist schmal, ihre Flanke steiler als die eines Betts.
         assert!(steps(&field) < 0.25, "Sprung von {} zwischen zwei Texeln", steps(&field));
+    }
+
+    /// Wo ein wandernder Fluss vorher wie nachher fließt, geht auch die Rinne eines neuen Arms nach seiner Uhr: Eilte
+    /// ihr Spiegel voraus, stünde an ihrem Rand ein weißer Absatz mitten im Fluss.
+    #[test]
+    fn a_new_arm_does_not_hurry_the_water_of_a_wandering_river() {
+        let input = input();
+        let old = run(0.0);
+        // Der Fluss rückt um zwei Zellen nach z = 42, dessen Mitte er schon vorher erreicht.
+        let now: Vec<_> = old.iter().map(|s| Station { pos: [s.pos[0], s.pos[1] + 0.32], ..*s }).collect();
+        let arm: Vec<_> = (old[..100].iter().enumerate())
+            .map(|(i, s)| Station { pos: [75.0 * 0.16, (41.0 + 0.5 * i as f32) * 0.16], tan: [0.0, 1.0], ..*s })
+            .collect();
+        let field = field(&input, &old, &[now, arm], &[vec![([0.0, 0.32], 1.0); 200], still()[..100].to_vec()]);
+        for z in [41.5, 42.0] {
+            let at = progress(&field, 75.0, z, 0.3);
+            assert!((at - 0.3).abs() < 0.05, "z = {z}: {at}");
+        }
+        assert!(progress(&field, 75.0, 60.0, 0.9) > 0.95, "im Arm: {}", progress(&field, 75.0, 60.0, 0.9));
     }
 
     /// Rückt ein breiter Fluss nur wenig, ist sein Ufer früh an seiner neuen Mitte. Bis dahin ist die Rinne eines
