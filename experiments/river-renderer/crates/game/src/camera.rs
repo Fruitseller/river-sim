@@ -11,8 +11,6 @@ use scene::Scene;
 const DIST_MIN: f32 = 20.0;
 /// Dasselbe nach einem Flug, der dichter am Boden endet, bis man wieder weiter weg ist.
 const DIST_LAND: f32 = 5.0;
-/// So viel Weg am Rad merkt sich eine Grenze: der größte einzelne Schritt.
-const SLACK: f32 = 12.0;
 /// Größter Abstand in Weltbreiten.
 const DIST_MAX: f32 = 4.0;
 const PITCH: std::ops::RangeInclusive<f32> = 0.15..=1.5;
@@ -154,7 +152,8 @@ impl GameCamera {
         let least = if dist < DIST_MIN { DIST_LAND } else { DIST_MIN };
         let want = dist_at(way(dist) + self.over + add) * times;
         self.orbit.dist = want.clamp(least, self.world * DIST_MAX);
-        self.over = (way(want) - way(self.orbit.dist)).clamp(-SLACK, SLACK);
+        // Höchstens dieser eine Schritt: Wischen kommt in vielen kleinen und wäre sonst zurück lange taub.
+        self.over = (way(want) - way(self.orbit.dist)).clamp(-add.abs(), add.abs());
     }
 
     pub fn step(&mut self, d: Drive, ground: &Ground, dt: f32) {
@@ -571,7 +570,7 @@ mod tests {
     fn a_notch_there_and_back_keeps_the_view() {
         for k in 0..900 {
             let dist = DIST_LAND + 0.5 * k as f32;
-            for add in [-8.0, 8.0, -12.0, 12.0, -1.8] {
+            for add in [-8.0, 8.0, -12.0, 12.0, -24.0, -1.8] {
                 let mut cam = GameCamera::new();
                 cam.orbit.dist = dist.min(cam.world * DIST_MAX);
                 let from = cam.orbit.dist;
@@ -584,16 +583,22 @@ mod tests {
         }
     }
 
-    /// Wer an der Grenze weiterdreht, muss nicht alles zurückdrehen, und nach F1 bis F3 nichts.
+    /// Wer an der Grenze weiterdreht, dreht zurück nur eine Raste leer, nach Wischen und Pinch so gut wie
+    /// nichts und nach F1 bis F3 gar nichts.
     #[test]
     fn a_limit_forgets_all_but_one_step() {
         let mut cam = GameCamera::new();
-        cam.orbit.dist = DIST_LAND;
-        (0..20).for_each(|_| cam.zoom(-8.0, 1.0));
-        assert_eq!(cam.orbit.dist, DIST_LAND);
-        cam.zoom(8.0, 1.0);
-        cam.zoom(8.0, 1.0);
-        assert!((dist_at(way(DIST_LAND) + 4.0) - cam.orbit.dist).abs() < 1e-3, "{}", cam.orbit.dist);
+        let mut back = |push: (f32, f32), pull: (f32, f32), count: usize| {
+            cam.orbit.dist = DIST_LAND;
+            (0..100).for_each(|_| cam.zoom(push.0, push.1));
+            assert_eq!(cam.orbit.dist, DIST_LAND);
+            (0..count).for_each(|_| cam.zoom(pull.0, pull.1));
+            way(cam.orbit.dist) - way(DIST_LAND)
+        };
+        let (notch, swipe) = (back((-8.0, 1.0), (8.0, 1.0), 2), back((-0.5, 1.0), (0.5, 1.0), 20));
+        assert!((notch - 8.0).abs() < 1e-3 && (swipe - 9.5).abs() < 1e-3, "{notch} {swipe}");
+        let pinch = back((0.0, 0.9), (0.0, 1.1), 1);
+        assert!((pinch - (way(1.1 * DIST_LAND) - way(DIST_LAND))).abs() < 1e-3, "{pinch}");
 
         let (s, g) = synth("grenze");
         cam.orbit.dist = DIST_LAND;
