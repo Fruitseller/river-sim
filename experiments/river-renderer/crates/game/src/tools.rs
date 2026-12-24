@@ -1,7 +1,7 @@
 //! Die sechs Werkzeuge: eine Tabelle wie `TOOLS` in `Main.gd` und die Regel, welche Hiebe ein
 //! Strich an die Simulation schickt. Was ein Hieb bewirkt, steht allein in `SimCore.BrushTool`.
 
-use glam::Vec2;
+use glam::{Vec2, Vec3};
 use sim::{Dab, Tool};
 
 pub struct Spec {
@@ -95,18 +95,31 @@ pub struct Stroke {
     /// Höhe, wo er das Gelände zuerst berührt, für „Einebnen": in der Simulation (Sim-Einheiten)
     /// und im Bild (Welt-Y).
     pub touched: Option<(f32, f32)>,
-    /// Ort des letzten Einzelhiebs.
+    /// Strahl (Auge, Richtung), mit dem der Spieler zuletzt zielte.
+    pub sight: Option<(Vec3, Vec3)>,
+    /// Ort des letzten Einzelhiebs und des letzten Ziels.
     last: Option<Vec2>,
+    aim: Option<Vec2>,
 }
 
 impl Stroke {
     pub fn new() -> Stroke {
-        Stroke { touched: None, last: None }
+        Stroke { touched: None, sight: None, last: None, aim: None }
     }
 
     /// Der Zeiger ist nicht auf dem Gelände: Die Spitzhacke füllt die Lücke danach nicht auf.
     pub fn lift(&mut self) {
         self.last = None;
+    }
+
+    /// Der letzte Strahl trifft den Boden jetzt bei `to`. Nur der Weg der Hand wird aufgefüllt, nicht
+    /// der des Bodens: Wandert eine Uferkante unter dem Zeiger durch, liegt sein Ziel im nächsten Bild
+    /// am Hang dahinter, und die Spitzhacke zöge einen Graben bis dorthin.
+    pub fn drift(&mut self, to: Vec2) {
+        if let (Some(last), Some(aim)) = (&mut self.last, &mut self.aim) {
+            *last += to - *aim;
+            *aim = to;
+        }
     }
 
     /// Hiebe eines Bilds von `dt` Sekunden mit dem Zeiger bei `at`; `cell` = Sim-Zelle in
@@ -121,6 +134,7 @@ impl Stroke {
             strength: strength * spec.strength,
             target: self.touched.map_or(0.0, |t| t.0),
         };
+        self.aim = Some(at);
         let Some(spacing) = spec.spacing.map(|s| s * cell) else {
             self.last = None;
             // Wirkung nach Zeit, nicht nach Bildern; nach einem Ruck kein Riesenhieb.
@@ -232,6 +246,24 @@ mod tests {
         s.lift();
         assert_eq!(s.dabs(set(5), Vec2::new(9.0, 0.0), CELL, 0.016).len(), 1);
         assert!((TOOLS[5].radius(10.0, CELL) - 0.45).abs() < 1e-6 && TOOLS[0].radius(10.0, CELL) == 10.0);
+    }
+
+    /// Der Boden springt unter dem ruhenden Zeiger fort und zurück: Das ist kein Weg. Von dort geht
+    /// der Strich lückenlos weiter, sobald die Hand sich regt.
+    #[test]
+    fn wandering_ground_is_no_way_for_the_pickaxe() {
+        let (near, far) = (Vec2::new(-11.2, 14.9), Vec2::new(35.2, 54.0));
+        let mut s = Stroke::new();
+        assert_eq!(s.dabs(set(5), near, CELL, 0.016).len(), 1);
+        for at in [far, near, near, far] {
+            s.drift(at);
+            assert!(s.dabs(set(5), at, CELL, 0.016).is_empty(), "Graben nach {at}");
+        }
+        let way: Vec<f32> = (1..=20)
+            .flat_map(|k| s.dabs(set(5), far + Vec2::new(0.1 * k as f32, 0.0), CELL, 0.016))
+            .map(|d| d.x - far.x)
+            .collect();
+        assert!(way.len() == 8 && way.iter().enumerate().all(|(k, x)| (x - 0.225 * (k + 1) as f32).abs() < 1e-3));
     }
 
     #[test]

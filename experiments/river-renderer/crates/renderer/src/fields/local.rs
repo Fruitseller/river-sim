@@ -59,6 +59,14 @@ where
 }
 
 impl Local {
+    /// Überall Boden auf Höhe `y`, gleich was die Sim sagt, für Tests.
+    pub fn flat(y: f32) -> Local {
+        // Dauer null: Die Stelle gehört ganz dem neuen Bett.
+        let opening = Opening { size: 2, beds: vec![[0; 2]; 4].into(), drift: vec![[0; 4]; 4].into() };
+        let (base, swap, strokes) = (vec![y; 4].into(), vec![0.0; 4].into(), Arc::default());
+        Local { n: 2, cell: 1000.0, origin: Vec2::splat(-500.0), base, swap, strokes, opening, t: 0.5 }
+    }
+
     /// Boden an `xz`; `sim`: Sim-Höhe des gezeigten Jahrs dort samt Strichen (Welt-Y).
     pub fn ground(&self, xz: Vec2, sim: f32) -> f32 {
         let cells = |xz: Vec2| (xz - self.origin) / self.cell;

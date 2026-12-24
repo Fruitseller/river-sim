@@ -751,9 +751,15 @@ impl Game {
     fn dab(&mut self, dt: f32) {
         let (at, below, cell) = (self.pointer(), self.height_below(), self.cell());
         let set = Setting { tool: self.effective(), radius: self.radius, strength: self.strength };
+        let sight = self.sight();
+        let under = self.stroke.as_ref().and_then(|s| self.hit(s.sight?));
         let Some(stroke) = &mut self.stroke else { return };
         let Some(p) = at else { return stroke.lift() };
         stroke.touched = stroke.touched.or(below);
+        if let Some(u) = under {
+            stroke.drift(Vec2::new(u.x, u.z));
+        }
+        stroke.sight = sight;
         for dab in stroke.dabs(set, Vec2::new(p.x, p.z), cell, dt) {
             self.source.send(Command::Dab(dab));
         }
@@ -791,16 +797,25 @@ impl Game {
         if let (Some(at), Some(s)) = (self.aim, &self.shown) {
             return Some(Vec3::new(at.x, s.ground.at(at), at.y));
         }
-        self.point_at(self.cursor.filter(|_| !self.covered)?)
+        self.hit(self.sight()?)
     }
 
-    /// Punkt der gezeigten Fläche an diesem Ort des Bilds (Pixel).
-    fn point_at(&self, cursor: Vec2) -> Option<Vec3> {
+    /// Strahl (Auge, Richtung), mit dem der Spieler zielt; ohne Zeiger im Gelände keiner.
+    fn sight(&self) -> Option<(Vec3, Vec3)> {
+        self.ray(self.cursor.filter(|_| !self.covered && self.aim.is_none())?)
+    }
+
+    /// Strahl durch diesen Ort des Bilds (Pixel).
+    fn ray(&self, cursor: Vec2) -> Option<(Vec3, Vec3)> {
+        let camera = self.camera.camera(&self.shown.as_ref()?.ground);
+        Some((camera.position(), camera.ray(cursor.into(), self.size)))
+    }
+
+    /// Wo er die gezeigte Fläche trifft.
+    fn hit(&self, (eye, ray): (Vec3, Vec3)) -> Option<Vec3> {
         let s = self.shown.as_ref()?;
-        let camera = self.camera.camera(&s.ground);
-        let ray = camera.ray(cursor.into(), self.size);
         let world = &s.renderer.scene().manifest.world;
-        let p = camera.position() + ray * s.ground.trace(camera.position(), ray, world.world_size * 6.0)?;
+        let p = eye + ray * s.ground.trace(eye, ray, world.world_size * 6.0)?;
         // Neben dem Gitter liegt nur Meer.
         let edge = world.world_size * 0.5;
         (p.x.abs() <= edge && p.z.abs() <= edge).then_some(p)
@@ -828,21 +843,28 @@ impl Game {
         self.rolling() || self.stroke.is_some() || !self.tasks.free() || !self.settled()
     }
 
+    /// Erst der Hieb, dann die Pakete: Gezielt ist er auf den Boden des letzten Bilds. Das Paket des
+    /// vorigen Hiebs nimmt diesem bis zum nächsten `Shown::follow` die wandernden Ufer
+    /// (`Ground::local`), und der Hieb landete daneben.
+    fn strike_then_receive(&mut self, gap: Duration) {
+        if self.stroke.is_some() {
+            self.dab(gap.as_secs_f32());
+        }
+        let since = Instant::now();
+        self.receive();
+        self.journal.stage("Pakete und Tausch", since.elapsed());
+        self.feed();
+    }
+
     /// Ein Bild, begonnen bei `now`; davon ging `waited` für die Fensterfläche drauf.
     pub fn frame(&mut self, now: Instant, waited: Duration, view: &wgpu::TextureView, taken: &dyn Fn(Vec2) -> bool) {
         let gap = self.journal.begin(now).unwrap_or(Duration::from_millis(16));
         self.journal.stage("Warten auf die Bildfläche", waited);
         self.log.frame(gap, self.building > 0);
         self.journal.building(self.building > 0);
-        let since = Instant::now();
-        self.receive();
-        self.journal.stage("Pakete und Tausch", since.elapsed());
-        self.feed();
+        self.strike_then_receive(gap);
         self.write_log();
         let dt = gap.as_secs_f32().min(MAX_DT);
-        if self.stroke.is_some() {
-            self.dab(gap.as_secs_f32());
-        }
         let aiming = self.aiming();
         let Some(s) = &mut self.shown else {
             self.time += dt;
@@ -861,7 +883,7 @@ impl Game {
         self.camera.step(self.drive, &s.ground, dt);
         let camera = self.camera.camera(&s.ground);
         let middle = Vec2::new(self.size[0] as f32, self.size[1] as f32) * 0.5;
-        let sized = if self.sizing { self.point_at(middle) } else { None };
+        let sized = if self.sizing { self.ray(middle).and_then(|r| self.hit(r)) } else { None };
         let pointer = sized.or(if aiming { self.pointer() } else { None });
         let held = self.held();
         let s = self.shown.as_mut().expect("eben geprüft");
@@ -1438,13 +1460,12 @@ mod tests {
         (game, packets, log)
     }
 
-    /// Bis zum ersten Bild der Welt.
+    /// Bis die Welt da ist, ohne sie zu zeichnen.
     fn show(game: &mut Game) {
-        let view = renderer::Offscreen::new(&game.gpu.device, game.size);
         let end = Instant::now() + Duration::from_secs(60);
         while !game.ready() {
             assert!(Instant::now() < end && game.failed.is_none(), "keine Welt: {:?}", game.failed);
-            game.frame(Instant::now(), Duration::ZERO, &view.view, &|_| false);
+            game.receive();
             std::thread::sleep(Duration::from_millis(5));
         }
     }
@@ -1557,6 +1578,46 @@ mod tests {
         assert_eq!(after, [Command::StrokeEnd, Command::CancelJump, Command::Save(game.saves.clone())]);
         game.begin_stroke();
         assert!(game.stroking(), "der nächste Druck wirkt nicht");
+        let _ = std::fs::remove_file(log);
+    }
+
+    /// Ein gehaltener Strich trifft in jedem Bild den Boden, den der Spieler sieht, auch wo der gerade
+    /// anders steht als die Höhe der Simulation und das Paket des vorigen Hiebs dazwischenkommt.
+    #[test]
+    fn a_held_stroke_hits_the_ground_on_the_screen() {
+        if std::env::var_os("RR_GPU_TESTS").is_none() {
+            eprintln!("übersprungen: RR_GPU_TESTS=1 setzen, um GPU-Tests zu fahren");
+            return;
+        }
+        let scene = island("gehalten");
+        let heights = scene.buffer("heights").unwrap().f32s().unwrap();
+        let (mut game, _, log) = playing(scene, "gehalten");
+        let (packets, from) = std::sync::mpsc::channel();
+        let sent = Arc::new(std::sync::Mutex::new(Vec::new()));
+        game.source = Box::new(Noted(Fed(from), sent.clone()));
+        game.cursor = Some(Vec2::new(32.0, 18.0));
+        let place = |game: &Game| game.pointer().map(|p| Vec2::new(p.x, p.z)).unwrap();
+        let below = place(&game);
+        let shift = |game: &mut Game| {
+            game.shown.as_mut().unwrap().ground.local = Some(renderer::fields::local::Local::flat(30.0));
+            place(game)
+        };
+        let aimed = shift(&mut game);
+        assert!(aimed.distance(below) > 1.0, "der Test sieht keinen Unterschied: {aimed} {below}");
+        game.begin_stroke();
+        for state in 1..=3u64 {
+            let stamp = Stamp { world: 1, state, year: 0.0 };
+            let heights = heights.iter().map(|h| h + 0.001 * state as f32).collect();
+            let packet = Packet::Fast { stamp, trigger: Trigger::Stroke, heights, filled: None, fields: Vec::new() };
+            packets.send(packet).unwrap();
+            // Das gezeichnete Bild davor.
+            shift(&mut game);
+            game.strike_then_receive(Duration::from_millis(16));
+        }
+        let hits: Vec<Vec2> = (sent.lock().unwrap().iter())
+            .filter_map(|c| if let Command::Dab(d) = c { Some(Vec2::new(d.x, d.z)) } else { None })
+            .collect();
+        assert!(hits.len() == 4 && hits.iter().all(|h| h.distance(aimed) < 1e-3), "{hits:?} statt {aimed}");
         let _ = std::fs::remove_file(log);
     }
 
