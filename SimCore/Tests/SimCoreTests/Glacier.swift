@@ -858,8 +858,9 @@ final class Glacier: XCTestCase {
         for seed: UInt32 in [1337, 42, 20] {
             let src = Terrain(config: cfg(n: 256), seed: seed)
             run(src, to: 5_000)
+            let state = src.state
             let arms = [1000.0, 100.0, 15.625].map {
-                Glacier.iceArm(from: src, seed: seed, dt: $0, span: 1000)
+                Glacier.iceArm(from: state, config: src.cfg, dt: $0, span: 1000)
             }
             for a in arms {
                 print(String(format: "Seed %d, dt %7.3f → Eismasse %.4f, Zellen %d, Absenkung unter Eis %.6f",
@@ -921,8 +922,9 @@ final class Glacier: XCTestCase {
     func testIceIsFramerateIndependentInProduction() {
         for seed: UInt32 in [1337, 20] {
             let world = ProductionWorld.of(seed)
-            let src = world.copy(of: world.at5000)
-            let arms = [1000.0, 100.0, 15.625].map { Glacier.iceArm(from: src, seed: seed, dt: $0, span: 1000) }
+            let arms = [1000.0, 100.0, 15.625].map {
+                Glacier.iceArm(from: world.at5000, config: world.config, dt: $0, span: 1000)
+            }
             XCTAssertGreaterThan(arms.map(\.mass).min()!, 5, "Seed \(seed): kaum Eis")
             XCTAssertLessThan(Glacier.spread(arms.map(\.mass)), 0.03,
                               "Seed \(seed): Eismasse hängt an der Schrittweite: \(arms.map(\.mass))")
@@ -1009,10 +1011,8 @@ final class Glacier: XCTestCase {
     /// mittlere Bett-Absenkung unter dem Eis des Ausgangszustands.
     struct IceArm { var dt: Double; var mass: Double; var cells: Int; var lowering: Double }
 
-    static func iceArm(from src: Terrain, seed: UInt32, dt: Double, span: Double,
-                       config: SimConfig? = nil) -> IceArm {
-        let c = config ?? src.cfg
-        let t = Terrain(allocating: c, seed: seed); t.restore(src.state)
+    static func iceArm(from src: TerrainState, config c: SimConfig, dt: Double, span: Double) -> IceArm {
+        let t = Terrain(allocating: c, seed: src.seed); t.restore(src)
         let steps = Int((span / dt).rounded())
         for _ in 0..<steps { t.step(dtYears: dt) }
         var mass = 0.0, lowering = 0.0, under = 0
@@ -1060,10 +1060,11 @@ final class Glacier: XCTestCase {
             }
             for start in starts {
                 run(src, to: start)
+                let state = src.state
                 for variant in variants {
                     let c = Glacier.variant(variant, of: src.cfg)
                     let arms = [1000.0, 100.0, 15.625].map {
-                        Glacier.iceArm(from: src, seed: seed, dt: $0, span: 1000, config: c)
+                        Glacier.iceArm(from: state, config: c, dt: $0, span: 1000)
                     }
                     for a in arms {
                         print(String(format: "[EIS-PAAR] n %@ s%d J%.0f %@ dt %7.3f | Eis %.4f | Zellen %d | Absenkung %.6f",

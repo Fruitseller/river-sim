@@ -15,7 +15,8 @@ import XCTest
 ///
 /// Zwischenstände gibt es als Wert, `end` ist die Welt selbst (die Cutoff-Zähler
 /// stehen nicht in `TerrainState`) und nur zum LESEN da: wer sie liest, prüft das
-/// mit `defer { world.assertUntouched() }`; wer weiterrechnet, nimmt `copy(of:)`.
+/// mit `defer { world.assertUntouched() }`. Weiterrechnen geht mit einem eigenen
+/// `Terrain` aus einem Zwischenstand (`restore`).
 ///
 /// Speicher (n = 720, 4,1 MB je Double-Feld, überschlagen): rund 0,2 GB je Welt
 /// und 0,1 GB je Zwischenstand, für beide Seeds mit eisfreiem Arm 1,2 GB bis
@@ -63,7 +64,7 @@ final class ProductionWorld {
 
     /// Jahr 0, nach dem Einlauf.
     private(set) lazy var start: TerrainState = {
-        precondition(self.config.iceEnabled, "Zwischenstände gibt es nur vom Arm mit Eis")
+        XCTAssertTrue(self.config.iceEnabled, "Zwischenstände gibt es nur vom Arm mit Eis")
         return self.advanced(to: 0).state
     }()
 
@@ -88,17 +89,9 @@ final class ProductionWorld {
 
     /// Mäander-Kennzahlen über Jahr 10.000–20.000 (nur Eis-Arm).
     var meanderWindow: ZielbildMetrics.MeanderWindow {
-        precondition(config.iceEnabled, "Das Zeitmittel gibt es nur vom Arm mit Eis")
+        XCTAssertTrue(config.iceEnabled, "Das Zeitmittel gibt es nur vom Arm mit Eis")
         _ = end
-        return timeMean.result[0]
-    }
-
-    /// Eigene Welt aus einem Stand, zum Weiterrechnen. Dass sie bit-gleich
-    /// weiterläuft, prüfen die `WorldSnapshotTests`.
-    func copy(of state: TerrainState) -> Terrain {
-        let t = Terrain(allocating: config, seed: state.seed)
-        t.restore(state)
-        return t
+        return timeMean.result.first ?? .init()
     }
 
     /// Wächter: kein Leser hat die geteilte Welt verändert.
@@ -109,7 +102,8 @@ final class ProductionWorld {
     }
 
     private func advanced(to year: Double) -> Terrain {
-        precondition(terrain.years <= year, "Jahr \(year) ist schon überholt (Welt steht bei \(terrain.years))")
+        // Rot statt Abbruch, sonst fehlten die Ergebnisse aller Tests nach diesem.
+        XCTAssertLessThanOrEqual(terrain.years, year, "Jahr \(year) ist schon überholt, die Welt läuft nur vorwärts")
         timeMean.advance(terrain, to: year)
         return terrain
     }
