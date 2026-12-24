@@ -1,8 +1,8 @@
 // Ufer- und Bettmaterial als Abziehbild auf das gezeichnete Gelände (zwischen
 // `geometry` und `light`): Kies und Schotter im Gerinne, nasser Saum, Erde am
 // Prallhang, Sand auf dem Schelf, Schlick im See. Alles folgt aus den
-// Gerinnefeldern. Vorläufig: übernimmt das Gelände-Material diese Schichten
-// selbst, geht `water_bed` auf 0.
+// Gerinnefeldern. Nur zum Vergleich (`water_bed` = 1): liegt dann über den
+// Schichten, die das Gelände-Material immer zeichnet.
 #import "common/fullscreen.wgsl"
 #import "common/surface.wgsl"
 #import "common/channel.wgsl"

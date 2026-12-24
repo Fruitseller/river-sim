@@ -1,4 +1,4 @@
-// Kachelbares Volumenrauschen für Nebel (später Wolken): r = weiche Ballen
+// Kachelbares Volumenrauschen: r = weiche Ballen
 // (Perlin-artig, mit Worley ausgehöhlt), g/b = Worley in zwei Feinheiten,
 // a = fBm. Einmal gerechnet.
 @group(3) @binding(0) var noise_out: texture_storage_3d<rgba8unorm, write>;
