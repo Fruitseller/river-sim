@@ -3258,18 +3258,33 @@ ms/Schritt, Pass-Zeilen aus dem letzten Block:
 | 3 | 138,2 / 142,7 / 138,4 | 137,5 / 137,8 / 134,1 | 36,65 + 2,76 = 39,41 | 36,80 |
 | 4 | 144,3 / 146,5 / 137,1 | 132,3 / 134,5 / 121,4 | 36,33 + 2,57 = 38,90 | 33,82 |
 
-Die gemeinsame Spanne ist in allen 4 Paaren 2,6–4,7 ms kürzer als Flood und
-Regen nacheinander. Der Regen verschwindet also ganz hinter dem Flood, und der
-Flood wird durch den Nachbarn nicht langsamer. In jedem Paar ist jeder neue
-Block schneller als der gleichrangige alte. Der Unterschied der Schritt-Minima
-(Median 138,3 → 129,6 ms) ist größer als die eingesparte Spanne. Der Überschuss
-liegt in der Prozess-Streuung der VM (~5 %). Belastbar sind die rund 3,5 ms je
-Schritt aus der Pass-Zeile (~2,5 % des Schritts).
+Am 24. Dezember 2026 nach dem Rebase auf `2687e426` auf derselben Art VM noch
+einmal gemessen, 5 Paare, sonst gleiches Protokoll:
+
+| Paar | alt Blöcke | neu Blöcke | alt Flood + Regen | neu `priorityFlood+computeRain` |
+| --- | --- | --- | ---: | ---: |
+| 1 | 136,8 / 148,3 / 131,4 | 126,1 / 127,5 / 121,6 | 34,32 + 2,49 = 36,81 | 34,17 |
+| 2 | 136,9 / 138,3 / 137,8 | 146,1 / 130,6 / 133,4 | 35,20 + 2,79 = 37,99 | 35,14 |
+| 3 | 140,9 / 144,4 / 145,1 | 123,7 / 122,6 / 120,3 | 38,31 + 3,20 = 41,51 | 32,63 |
+| 4 | 142,9 / 141,9 / 137,6 | 122,9 / 125,5 / 124,3 | 37,14 + 2,88 = 40,02 | 34,72 |
+| 5 | 132,9 / 136,4 / 139,4 | 129,0 / 133,4 / 120,4 | 35,98 + 2,61 = 38,59 | 33,61 |
+
+Die gemeinsame Spanne ist in allen 9 Paaren kürzer als Flood und Regen
+nacheinander, um 2,6 bis 8,9 ms, und höchstens 0,15 ms länger als der alte Flood
+allein. Der Regen verschwindet also hinter dem Flood. Mehr als die Eigenzeit des Regens
+kann die Überlappung aber nicht sparen, und die liegt bei 2,5 bis 3,2 ms
+(Median 2,78 ms). Was darüber hinausgeht, ist Streuung des Floods zwischen den
+Prozessen. Dasselbe gilt für die Schritt-Minima (Median 138,3 → 129,6 ms und
+136,9 → 121,6 ms): dort waren auch Pässe schneller, die der Umbau nicht berührt,
+etwa `belt.parallel` und `updateIce`. Die Blöcke streuten im zweiten Lauf alt von
+131 bis 148 ms und neu von 120 bis 146 ms, die Maschine ist geteilt. Belastbar
+sind rund 2,8 ms je Schritt, etwa 2 %.
 
 ### Bit-Identität
 
 `simperf --hash` (Pro-Maschine-Vergleich; keine Hex-Werte im Repo) alt == neu
 auf derselben Maschine für Seed 1337 / dt = 100, Seed 1337 / dt = 15,
-Seed 42 / dt = 100 und Seed 20 / dt = 100. `computeFlow` läuft dabei sowohl
+Seed 42 / dt = 100 und Seed 20 / dt = 100, nach dem Rebase für alle drei Seeds
+mit dt = 100 und dt = 15. `computeFlow` läuft dabei sowohl
 in der Generierung als auch in jedem Schritt; der Breach-Spin-up nimmt den
 unveränderten Pfad.

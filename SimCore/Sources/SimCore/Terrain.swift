@@ -2902,7 +2902,8 @@ public final class Terrain {
     /// flowWeight[k]`, d. h. die Akkumulation trägt ABFLUSS statt Fläche
     /// (Q = ∫P dA), auf das Landmittel normiert (s. `updateRainWeight`) —
     /// Σ über Land bleibt damit exakt `Landzellen · cellArea`.
-    /// `flowWeight` ist beim Aufruf frisch (computeFlow ruft computeRain zuerst);
+    /// `flowWeight` ist beim Aufruf frisch (computeFlow wartet vor dem Routing auf
+    /// computeRain);
     /// nur der Breach-Spin-up (`breachBasins`) rechnet bewusst auf dem Regen des
     /// letzten `computeFlow` weiter — das Klima ändert sich über eine
     /// Breach-Runde nicht nennenswert.
