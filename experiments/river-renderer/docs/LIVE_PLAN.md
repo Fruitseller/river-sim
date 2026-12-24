@@ -909,6 +909,10 @@ ist schon in M2.
 > (`R/programs.rs`). Übersetzt wird beim ersten `Renderer`. Die erste Übernahme ergänzt, was nur mit
 > Vorgänger läuft (`match.wgsl`, `rest.wgsl`, `past_water.wgsl`), spätere nur noch, was die letzten
 > Stände nicht brauchten (die erste Gischt etwa).
+>
+> Gemessen (M4 Max, 1728×1052, vorher und nachher im Wechsel, je 20 Übernahmen neben dem laufenden
+> Bild): Der Bau des Nachfolgers dauert im Median 706 statt 1349 ms. Je Übernahme bleiben etwa zwei
+> Bilder über 25 ms, wie vorher. Einzelwerte und Bildvergleich stehen in PR #401.
 
 Abnahme M1:
 
