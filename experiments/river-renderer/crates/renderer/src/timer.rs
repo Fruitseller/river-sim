@@ -177,16 +177,15 @@ impl GpuTimer {
                 queue.submit([encoder.finish()]);
                 let done = Arc::new(AtomicBool::new(false));
                 *slot.done.borrow_mut() = done.clone();
-                slot.readback.map_async(wgpu::MapMode::Read, 0..bytes, move |r| {
-                    // Räumt das Spiel den Renderer währenddessen weg, kommt hier ein Fehler an: Diese Zeiten fehlen dann.
-                    done.store(r.is_ok(), Ordering::Release);
-                });
+                // Auch ein Fehler zählt als fertig, etwa wenn der Renderer währenddessen geht: Dann lässt sich unten nichts
+                // lesen, diese Zeiten fehlen, und der Platz wird wieder frei.
+                slot.readback.map_async(wgpu::MapMode::Read, 0..bytes, move |_| done.store(true, Ordering::Release));
                 slot.phase.set(Phase::Mapping);
                 continue;
             }
-            if count > 0 {
-                let ticks: Vec<u64> =
-                    bytemuck::pod_collect_to_vec(&slot.readback.get_mapped_range(0..bytes).expect("gemappt"));
+            let read = || slot.readback.get_mapped_range(0..bytes).ok().map(|r| bytemuck::pod_collect_to_vec(&r));
+            let ticks: Option<Vec<u64>> = if count > 0 { read() } else { None };
+            if let Some(ticks) = ticks {
                 slot.readback.unmap();
                 let times = frame_times(&slot.names.borrow(), &ticks, self.ended.get(), self.period_ns);
                 self.ended.set(ticks.iter().copied().fold(self.ended.get(), u64::max));

@@ -153,7 +153,7 @@ impl Options {
             out: None,
             still: None,
         };
-        let (mut size, mut time, mut timings) = ([1728, 1052], 12.0, false);
+        let (mut size, mut time, mut timings) = (None, None, false);
         let (mut stills, mut mood, mut quality, mut sets) = (None, None, None, Vec::new());
         let mut args = args.peekable();
         while let Some(a) = args.next() {
@@ -185,8 +185,10 @@ impl Options {
                 "--out" => o.out = Some(value().context("--out ordner")?.into()),
                 "--clip" => o.clip = true,
                 "--still" => stills = Some(PathBuf::from(value().context("--still ziel")?)),
-                "--size" => size = still::numbers(&value().context("--size 1728x1052")?, 'x')?.map(|v| v as u32),
-                "--time" => time = value().context("--time sekunden")?.parse()?,
+                "--size" => {
+                    size = Some(still::numbers(&value().context("--size 1728x1052")?, 'x')?.map(|v| v as u32));
+                }
+                "--time" => time = Some(value().context("--time sekunden")?.parse()?),
                 "--timings" => timings = true,
                 "--ui" => o.ui = true,
                 "--vsync" => o.vsync = value().context("--vsync 0|1")? != "0",
@@ -223,7 +225,9 @@ impl Options {
         for set in sets {
             o.switches.set_from_arg(&set).map_err(anyhow::Error::msg)?;
         }
-        let orbit = o.orbit;
+        let given = size.is_some() || time.is_some() || timings;
+        anyhow::ensure!(stills.is_some() || !given, "--size, --time und --timings gelten nur mit --still <ziel>");
+        let (orbit, size, time) = (o.orbit, size.unwrap_or([1728, 1052]), time.unwrap_or(12.0));
         o.still = stills.map(|out| still::Still { out, size, time, orbit, timings });
         Ok(o)
     }
@@ -850,6 +854,7 @@ mod tests {
         let first = parse("--set exposure=2 --mood abend --quality film");
         assert_eq!(first.values(), parse("--quality film --mood abend --set exposure=2").values());
         assert_eq!((first.get("exposure"), first.get("sun_elevation")), (2.0, 13.5));
+        assert!(Options::parse(["--timings".to_string()].into_iter()).is_err(), "ohne --still wirkt es nicht");
         let budget = |text: &str| parse(text).get("water_sim_budget");
         assert_eq!((budget("--still aus"), budget("--set water_sim_budget=9 --still aus")), (0.0, 9.0));
     }

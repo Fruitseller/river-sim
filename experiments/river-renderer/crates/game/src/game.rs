@@ -146,7 +146,7 @@ pub struct Hud {
 }
 
 /// Lichtstimmungen der Taste L. Der Schauer fehlt: Seine Pipelines entstehen nur beim Start
-/// (`--mood schauer`).
+/// (`--mood schauer`). Das Gegenlicht auch: Es ist auf den Himmel belichtet, zum Formen bliebe das Land zu dunkel.
 const KEY_MOODS: [&str; 5] = ["nachmittag", "abend", "morgen", "sturm", "tag"];
 
 /// Windstärken der Taste G: Böen für alles, was weht, und der Ausschlag der Pflanzen.
