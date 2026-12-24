@@ -1096,6 +1096,9 @@ fn fs_main(in: FullscreenOut) -> Out {
             // Auf schnellen Strecken zieht der Schaum in Bahnen, dazwischen bleibt
             // grünes Wasser; geschlossen weiß ist erst der Sturz.
             tails *= mix(mix(0.22, 1.15, smoothstep(0.36, 0.64, lane)), 1.0, smoothstep(0.4, 0.9, fall));
+            // Auch wo viel Schaum treibt, reißt er auf: Aus der geschlossenen Fläche läse niemand, wohin es fließt.
+            // Geschlossen weiß ist nur der Sturz.
+            tails = mix(tails / (1.0 + 1.6 * max(tails - 0.30, 0.0)), tails, smoothstep(0.4, 0.9, fall));
             // Dichter Schaum ist geschlossen, dünner reißt in Fäden auf.
             foam = river * smoothstep(0.08, 0.72, tails * mix(0.32, 1.45, net) - 0.10 * (1.0 - net));
             lace = mix(1.0, mix(0.62, 1.05, net), river);

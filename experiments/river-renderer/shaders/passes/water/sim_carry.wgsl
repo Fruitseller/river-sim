@@ -69,6 +69,9 @@ fn sharp(p: vec2<f32>) -> vec4<f32> {
     return clamp(s / total, min(min(q00, q10), min(q01, q11)), max(max(q00, q10), max(q01, q11)));
 }
 
+// So viel länger als dichter Schaum halten seine letzten Fetzen.
+const FOAM_SHREDS: f32 = 4.0;
+
 @compute @workgroup_size(16, 16)
 fn cs_carry(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_id) l: vec3<u32>) {
     let tile = active_tiles[group.x];
@@ -98,7 +101,10 @@ fn cs_carry(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_i
     let div = 0.5 * inv * (e.x - o.x + s.y - n.y);
     let curl = 0.5 * inv * (e.y - o.y - s.x + n.x);
     var foam = v.x * exp(clamp(-div, -1.0, 1.0) * dt);
-    let life = mix(sw(SW_WATER_FOAM_LIFE), 1.0, g.sea) * (1.0 + 0.8 * smoothstep(0.8, 3.0, abs(curl)));
+    // Dichter Schaum fällt schnell zusammen, die Fetzen danach treiben noch lange: An ihnen sieht man, wie ein
+    // Zufluss in den Hauptlauf einbiegt.
+    let shreds = mix(FOAM_SHREDS, 1.0, smoothstep(0.10, 0.55, v.x));
+    let life = mix(sw(SW_WATER_FOAM_LIFE) * shreds, 1.0, g.sea) * (1.0 + 0.8 * smoothstep(0.8, 3.0, abs(curl)));
     // Luft reißt in Schüben ein: die Ballen wandern mit der Strömung und machen
     // deren Richtung und Tempo sichtbar.
     let p = uv * frame.field_rect.w;
@@ -110,7 +116,7 @@ fn cs_carry(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_i
         * mix(3.4 * smoothstep(0.42, 0.72, burst), 1.0, 0.5 * g.sea)
         // Einzelne Flocken treiben auf jedem fließenden Wasser: der Tracer, an dem
         // man auch im glatten Lauf Richtung und Tempo sieht.
-        + 1.5 * smoothstep(0.86, 0.94, bursts(vec3<f32>(p / 0.034 + 31.0, t * 3.0))) * smoothstep(0.10, 0.30, length(here.xy)) * (1.0 - g.sea);
+        + 0.6 * smoothstep(0.86, 0.94, bursts(vec3<f32>(p / 0.034 + 31.0, t * 3.0))) * smoothstep(0.10, 0.30, length(here.xy)) * (1.0 - g.sea);
     foam = foam * exp(-dt / life) + source * dt * 2.6;
     v.x = min(foam, 1.5);
 
