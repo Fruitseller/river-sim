@@ -8,7 +8,8 @@ Ziel: Der Renderer unter `experiments/river-renderer` zeigt eine laufende Welt s
 Exports, hat die Bedienung der Godot-Fassung und erscheint als Mac-App in einem von Hand
 ausgelösten GitHub-Release. Die Simulationsphysik bleibt, wie sie ist.
 
-Kürzel in den Belegen:
+Kürzel in den Belegen (die Godot-Fassung samt `Main.gd` ist seither entfernt, ihr letzter Stand ist
+`e6439904`):
 
 - `R/` = `experiments/river-renderer/crates/renderer/src/`, `WGSL/` = `experiments/river-renderer/shaders/`
 - `S/` = `experiments/river-renderer/crates/scene/src/`

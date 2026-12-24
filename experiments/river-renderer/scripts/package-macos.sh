@@ -69,7 +69,7 @@ file_tag="$(printf '%s' "$tag" | tr -c 'A-Za-z0-9._-' '-')"
 [ -f "$binary" ] || fail "Binary fehlt: $binary (erst: cargo build --release --locked -p game --features bridge)"
 [ -x "$binary" ] || fail "Binary nicht ausführbar: $binary"
 shaders="$rr_root/shaders"
-materials="$repo_root/game/assets/materials"
+materials="$rr_root/assets/materials"
 paths_dir="$rr_root/paths"
 [ -d "$shaders" ] || fail "Shader-Ordner fehlt: $shaders"
 for f in scan_albedo.png scan_normal.png MANIFEST.md; do
@@ -116,8 +116,8 @@ cp "$binary" "$game"
 chmod 755 "$game"
 
 # Ressourcen. Shader und Fahrten als ganze Ordner (der Präprozessor löst
-# #include relativ zur Shader-Wurzel auf), von den Material-Scans nur die
-# Bilder und das Herkunftsprotokoll (die *.import-Dateien gehören Godot).
+# #include relativ zur Shader-Wurzel auf), dazu die Material-Scans mit ihrem
+# Herkunftsprotokoll.
 cp -R "$shaders" "$contents/Resources/shaders"
 mkdir -p "$contents/Resources/materials"
 cp "$materials/scan_albedo.png" "$materials/scan_normal.png" "$materials/MANIFEST.md" \

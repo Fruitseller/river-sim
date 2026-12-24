@@ -157,7 +157,7 @@ an einem fertigen Bundle.
 | Was | Variable | Bundle | Quellbaum |
 | --- | --- | --- | --- |
 | Shader | `RR_SHADERS` (`rr --shaders` geht vor) | `Resources/shaders` | `shaders/` |
-| Material-Scans | `RR_MATERIALS` | `Resources/materials` | `game/assets/materials/` |
+| Material-Scans | `RR_MATERIALS` | `Resources/materials` | `assets/materials/` |
 | Kamerafahrten nach Namen | `RR_PATHS` | `Resources/paths` | `paths/` |
 | Schreib-Cache (flora, lithos; 66 MB) | `RR_CACHE` | nie im Bundle | `~/Library/Caches/io.github.fruitseller.riversim/`, Linux `$XDG_CACHE_HOME` bzw. `~/.cache` |
 

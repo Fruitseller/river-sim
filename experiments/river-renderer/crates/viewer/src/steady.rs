@@ -1,5 +1,5 @@
 //! `rr steady`: vergleicht die Ruhe FERTIGER Bildfolgen verschiedener Renderer
-//! auf derselben Kamerafahrt (Godot gegen Rust). Rechnet nur auf der CPU.
+//! oder Stände auf derselben Kamerafahrt. Rechnet nur auf der CPU.
 //!
 //! Beide Folgen gehen durch dasselbe Maß, das keinen Renderer bevorzugt:
 //! - Tiefe und Bewegungsvektoren EINES Renderers als Maßstab hieße, dem anderen
@@ -16,7 +16,7 @@
 //!   deshalb steht neben `unruhe` auch `je Detail` (Rest geteilt durch die
 //!   Feinstruktur des Bilds): ein weiches Bild gewinnt so nicht von selbst.
 //!
-//! Aufruf: `rr steady <export> --path fluss godot=<ordner|mp4> rust=<ordner|mp4>`.
+//! Aufruf: `rr steady <export> --path fluss alt=<ordner|mp4> neu=<ordner|mp4>`.
 //! `--sections 0,5,9` Abschnittsgrenzen in Sekunden, `--every N` jedes N-te Bildpaar.
 
 use std::io::Read;

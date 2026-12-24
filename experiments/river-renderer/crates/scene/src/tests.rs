@@ -122,7 +122,7 @@ fn a_scene_holds_no_water_its_ground_cannot() {
     let world = scene.manifest.world.clone();
     let sea = world.sea_level;
     let camera = Camera::overview(&world, sea * world.height_scale);
-    let after = Scene::from_parts(world, camera, Light::godot(), parts).unwrap();
+    let after = Scene::from_parts(world, camera, Light::fixed(), parts).unwrap();
     let ghosts = |f: &[f32]| f.iter().zip(&worn).filter(|(f, h)| **f > sea + 1e-3 && *f - *h > 0.01).count();
     let left = ghosts(&field(&after, "filled"));
     assert!(ghosts(&before) > 200 && left * 20 < ghosts(&before), "{left} von {} Zellen", ghosts(&before));
@@ -131,7 +131,7 @@ fn a_scene_holds_no_water_its_ground_cannot() {
 /// Dieselbe Sonne wie der Export (`sun_direction_lighting_gd`), Kamera über der Welt.
 #[test]
 fn live_light_and_camera_are_usable() {
-    let d = Light::godot().sun_direction;
+    let d = Light::fixed().sun_direction;
     assert!((d.iter().map(|v| v * v).sum::<f32>() - 1.0).abs() < 1e-6);
     assert!((d[1] - 26f32.to_radians().sin()).abs() < 1e-6 && d[0] < 0.0 && d[2] > 0.0, "{d:?}");
     let t = TempScene::new();

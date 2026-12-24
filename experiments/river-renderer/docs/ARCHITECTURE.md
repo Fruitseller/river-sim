@@ -1,8 +1,8 @@
 # River Renderer – Architektur (Issue #344)
 
-Eigenständiger Landschaftsrenderer in Rust/wgpu/WGSL neben dem Godot-Spiel.
-Liest einen eingefrorenen Szenen-Export (`EXPORT_FORMAT.md`), keine
-Live-Anbindung. Zielgerät: M4 Max, Metal. Referenzstand Godot: `498f1055`.
+Landschaftsrenderer von River Sim in Rust/wgpu/WGSL. Liest Weltstände: live über die
+Swift-Brücke (`crates/sim`, `crates/simbridge`) oder eingefroren (`EXPORT_FORMAT.md`).
+Zielgerät: M4 Max, Metal.
 
 ## Leitidee
 
@@ -21,7 +21,7 @@ experiments/river-renderer/
   crates/renderer/           # wgpu-Bibliothek: Kontext, Feld-Stufen, Pässe
     src/fields/              # Register der Weltfelder und ihre Erzeuger (Compute)
     src/passes/<name>/       # je Pass ein Modul mit eigenen Texturen; Pipelines teilt programs.rs je GPU-Gerät
-  crates/viewer/             # Binärdatei `rr`: view | shot | path | bench | compare | side
+  crates/viewer/             # Binärdatei `rr`: view | shot | path | bench | side | …
   shaders/                   # WGSL, zur Laufzeit von der Platte geladen, `#import "datei"`
   exports/                   # gitignoriert
   docs/  research/
@@ -114,5 +114,5 @@ Radikale Gegenentwürfe leben in eigenen Worktrees und teilen `crates/scene`.
 `rr bench` rendert kontinuierlich bei eingefrorener Szene, offscreen oder im
 maximierten Fenster, und meldet Mittel, Median, p95 und p99 der Bildzeit samt
 interner Auflösung, `rr flicker` die zeitliche Instabilität einer Kamerafahrt. Zeitmessungen auf dem Mac nur ohne
-fremde GPU-Last (`pgrep -fl -i godot` leer, kein zweites `rr`; `rr` kennzeichnet
-laufendes Godot selbst als Fremdlast), abgestimmt mit #341; Screenshot-Läufe sind davon ausgenommen.
+fremde GPU-Last (`rr foreign` meldet 0; `rr bench` kennzeichnet Fremdlast selbst).
+Screenshot-Läufe sind davon ausgenommen.

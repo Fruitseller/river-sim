@@ -1,4 +1,4 @@
-//! Gescannte CC0-Materialien (`game/assets/materials/`, Herkunft und Prüfsummen
+//! Gescannte CC0-Materialien (`assets/materials/`, Herkunft und Prüfsummen
 //! im dortigen MANIFEST.md): zwei Textur-Arrays aus Albedo + Höhe und Normale +
 //! Rauheit, dazu je Ebene das Mittel der Albedo. Der Shader teilt durch das
 //! Mittel: ein Scan bringt nur Struktur, der Farbton bleibt beim Feld, und mit
@@ -12,7 +12,7 @@ use anyhow::Context;
 
 use crate::frame::PassInit;
 
-/// Ebenen der Arrays (Gegenstück `SCAN_*` in material.wgsl).
+/// Ebenen der Arrays (Gegenstück `SCAN_*` in material.wgsl und terrain.wgsl).
 pub const LAYERS: u32 = 10;
 
 struct Pixels {
@@ -158,5 +158,28 @@ mod tests {
         assert!((mean[0] - 0.5).abs() < 1e-6 && (mean[3] - 0.5).abs() < 1e-6);
         assert_eq!(out.len(), (16 + 4 + 1) * 4);
         assert_eq!(out[out.len() - 4], (to_srgb(0.5) * 255.0 + 0.5) as u8);
+    }
+
+    /// Welche Ebene welches Material trägt, sagt das Herkunftsprotokoll der Bilder. Eine
+    /// umnummerierte Konstante läse still das falsche Material (#259).
+    #[test]
+    fn the_shaders_read_the_layers_of_the_manifest() {
+        let dir = crate::resources::materials();
+        load(&dir).expect("eingecheckte Scans");
+        let manifest = std::fs::read_to_string(dir.join("MANIFEST.md")).unwrap();
+        let row = |line: &str| {
+            let mut cells = line.split('|').map(str::trim).skip(1);
+            Some((cells.next()?.parse::<u32>().ok()?, cells.next()?.to_uppercase()))
+        };
+        let layers: Vec<(u32, String)> = manifest.lines().filter_map(row).collect();
+        assert!(layers.iter().map(|l| l.0).eq(0..LAYERS), "{layers:?}");
+        for (file, all) in [("fields/relief/material.wgsl", true), ("passes/terrain/terrain.wgsl", false)] {
+            let code = std::fs::read_to_string(crate::resources::shaders().join(file)).unwrap();
+            let consts = code.lines().filter_map(|l| l.strip_prefix("const SCAN_")?.split_once(": i32 = "));
+            let read: Vec<(u32, String)> =
+                consts.map(|(name, k)| (k.trim_end_matches(';').parse().unwrap(), name.into())).collect();
+            assert!(!read.is_empty() && read.iter().all(|l| layers.contains(l)), "{file}: {read:?}");
+            assert!(!all || read.len() == layers.len(), "{file}: {read:?}");
+        }
     }
 }

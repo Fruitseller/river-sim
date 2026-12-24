@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
-# rr bench in einem ruhigen Fenster: wartet, bis weder Godot noch ein anderer
-# Renderer läuft, misst, und wiederholt, wenn währenddessen einer dazukam.
+# rr bench in einem ruhigen Fenster: wartet, bis kein anderer Renderer läuft, misst, und wiederholt, wenn währenddessen einer dazukam.
 #
 #   scripts/bench-quiet.sh <export> [rr-Argumente…]
 #

@@ -1,8 +1,8 @@
 # River Renderer (Issue #344)
 
-Eigener Landschaftsrenderer in Rust/wgpu/WGSL neben dem Godot-Spiel. Liest einen
-eingefrorenen Szenen-Export (`docs/EXPORT_FORMAT.md`), Aufteilung und Regeln in
-`docs/ARCHITECTURE.md`. Stand: Fundament (G-Buffer, Bildkette, Weltfelder,
+Landschaftsrenderer von River Sim in Rust/wgpu/WGSL. Das Spiel (`crates/game`) zeigt damit die
+laufende Welt, die Werkzeuge (`rr`) lesen einen eingefrorenen Weltstand (`docs/EXPORT_FORMAT.md`).
+Aufteilung und Regeln in `docs/ARCHITECTURE.md`. Stand: Fundament (G-Buffer, Bildkette, Weltfelder,
 Referenz-AA, Zeitmessung), Licht und Luft, Vegetation, Oberfläche, Wasser und Gerinne,
 Nachbearbeitung und Bewegung (je ein Abschnitt unten).
 
@@ -33,19 +33,6 @@ target/release/riversim welten/1337-020000 --still bilder --size 3456x2104 --tim
 target/release/riversim welten/1337-020000 --still bilder --size 3456x2104 --time 12 --view 2 --mood abend
 target/release/riversim welten/1337-020000 --still bilder --size 3456x2104 --time 12 --mood abend --orbit 30,21,2.2,-0.87,0.16   # Wiese
 ```
-
-### Neben Godot (älterer Stand)
-
-Dieselbe Welt, dieselbe Kamera: links Godot, rechts dieser Renderer.
-[Auch in der Nahsicht](docs/bilder/godot-rust-nah.jpg).
-
-![Tal: links Godot, rechts Rust](docs/bilder/godot-rust-tal.jpg)
-
-Beide Hälften sind älter als die Bilder oben. Rust zeigt den Stand `e43d5050` mit dem alten Wasser,
-Godot 4.7.2 entstand am 21.12.2026 beim Szenen-Export und zeigt das Spiel bis `8988ca3b`, beide
-mit der alten Sonne. Die Rust-Hälfte ist nicht erneuert: Der Export von damals liegt hier nicht vor,
-und die neu gerechnete Welt hat andere Flussläufe, sie passte nicht neben das Godot-Bild. Die neue
-Wiese, die weicheren Schaumkronen und die Kantenglättung SMAA kamen in Godot erst danach dazu.
 
 Zeitraffer im Spiel, 60 Jahre je Sekunde: [zeitraffer.mp4](docs/bilder/zeitraffer.mp4) (12 s,
 Bildschirmaufnahme). Der Clip und die Zeitraffer-Bilder unten sind vor dem neuen Wasser und Licht
@@ -109,21 +96,18 @@ E=…/exports/1337-nah
 target/release/rr shot  $E --out bild.png [--size 1728x1052] [--set sun=0 --set debug_view=2]
 target/release/rr shot  $E --out nah.png --orbit 15,13,5,0.5,0.32 --time 12   # eigene Kamera, Zeitpunkt
 target/release/rr view  $E                        # Fenster, Start an der Export-Kamera
-target/release/rr bench $E --seconds 10           # nur ohne fremde GPU-Last (pgrep -fl -i godot leer)
+target/release/rr bench $E --seconds 10           # nur ohne fremde GPU-Last
 target/release/rr path  $E --path fluss --mp4 fluss.mp4 [--out bildfolge/] [--resolved orbits.json]
 target/release/rr flicker $E --path fluss --from 2 --to 2.3 --reference 32   # Flimmern je Klasse
 target/release/rr sweep $E --out folge/ --frames 40 --arc 0.4 --zoom 0.97   # LOD-Sprünge
-target/release/rr compare $E/godot.png bild.png --out vergleich/ --name nah --markers $E
 target/release/rr side  links.png rechts.png --out neben.jpg [--width 1600]
 target/release/rr synth ordner/ [--n 256]
 RR_EXPORT_ROOT=…/exports scripts/shots.sh ausgabe/ [rr-Argumente…]   # Abgabe-Bilder nah, tal, diorama
 RR_REFERENCE=32 scripts/shots.sh ausgabe/          # dazu die native Referenz je Kamera
-target/release/rr steady $E --path fluss godot=godot.mp4 rust=rust.mp4 --sections 0,5,9,14.5   # Ruhe beider Renderer
-scripts/godot-path.sh video|timing $E orbits.json ziel   # dieselbe Fahrt in Godot (GODOT=<binär>)
-scripts/bench-ab.sh …/exports ausgabe/            # Bildzeit Godot | rr abwechselnd, mit Tabelle
+target/release/rr steady $E --path fluss alt=alt.mp4 neu=neu.mp4 --sections 0,5,9,14.5   # Ruhe fertiger Bildfolgen
 scripts/bench-quiet.sh $E [rr-Argumente…]         # rr bench, wartet auf ein Fenster ohne fremde GPU-Last
 scripts/motion.sh $E ausgabe/ [rr-Argumente…]     # Clips mit/ohne TAAU, Flimmer-Zahlen, Standbilder
-scripts/clips.sh boe|schauer|fluss $E clip.mp4 …  # beschriftete Clips: stehende Kamera bzw. Godot | Rust
+scripts/clips.sh boe|schauer $E clip.mp4 …        # beschriftete Clips: stehende Kamera
 target/release/rr film  $E --quality film --mood abend --list paths/film-abend.json --out film/ [--samples 48] [--stills 1]   # geschnittener Film, mit Bewegungs- und Tiefenunschärfe
 target/release/rr path  $E --path kamera --orbit 17,10,20,2.27,0.45 --to 9 --mp4 steh.mp4   # stehende Kamera
 ```
@@ -152,7 +136,7 @@ target/release/rr path  $E --path kamera --orbit 17,10,20,2.27,0.45 --to 9 --mp4
   VSync-Zustand. Im Fenster gibt macOS auch ohne VSync höchstens die
   Schirmrate ab (120 Hz ≙ 8,33 ms), und die GPU taktet darunter herunter: auch
   `gesamt` und die Pass-Zeiten sind dann gestreckt. Kosten unter 8,33 ms misst
-  nur der Offscreen-Lauf. Läuft ein Godot oder ein zweites `rr`, steht „UNTER FREMDLAST" dabei.
+  nur der Offscreen-Lauf. Läuft ein zweiter Renderer, steht „UNTER FREMDLAST" dabei.
 - **path** fährt eine Kamerafahrt ab (s. Kamerafahrten), als Bildfolge
   `NNNN.png` (`--out`, über 1 GB nur mit `--big 1`, der Aufrufer löscht sie) und/oder
   H.264 (`--mp4`, braucht ffmpeg und keine Einzelbilder; 1728 breit, crf 23, größer nur
@@ -162,12 +146,9 @@ target/release/rr path  $E --path kamera --orbit 17,10,20,2.27,0.45 --to 9 --mp4
   (`--json`), das Fehlerbild nur mit `--map`.
 - **sweep**: langsame Fahrt um den Blickpunkt (`--ramp schalter=a:b` fährt einen
   Schalter), meldet je Bild den Unterschied zum vorigen.
-- **compare**: `nebeneinander-<name>.jpg`, `ueberblendung-<name>.jpg` (50 %)
-  und `versatz-<name>.txt` (s. Kameratreue). `--features 1` schreibt die
-  Merkmalsbilder mit.
 
 Schalter (`--set name=wert`, im Viewer per Taste; Liste druckt jeder Lauf):
-`jitter render_scale out_max dyn_scale dyn_min channel_res river_min_q channel_carve aue_relief delta_relief height_res surface_godot surface_synth surface_talus surface_route surface_crag terrain terrain_px terrain_morph
+`jitter render_scale out_max dyn_scale dyn_min channel_res river_min_q channel_carve aue_relief delta_relief height_res surface_synth surface_talus surface_route surface_crag terrain terrain_px terrain_morph
 synth_budget surface_rock surface_material surface_micro surface_top relief_res relief_levels relief_budget
 surface_detail surface_space surface_near surface_loose surface_moss surface_gust surface_shade surface_debug aue_ground boulders water water_* vegetation veg_meadow
 veg_size veg_symbol veg_river_sight veg_thin veg_full veg_budget veg_prune veg_occlude veg_aggregate veg_fade
@@ -184,7 +165,7 @@ wandern (Grad Höhe), `rr path --turn grad` begrenzt die Drehung.
 Builds, Bilder und Clips sind schwer (Akku, GPU, Platte), mehrere Agenten teilen sich
 einen Rechner:
 
-- **Schleuse:** `shots.sh`, `motion.sh`, `bench-quiet.sh` und `export.sh` starten jeden
+- **Schleuse:** `shots.sh`, `motion.sh` und `bench-quiet.sh` starten jeden
   schweren Aufruf einzeln über `scripts/gate.sh`. `RR_GATE` muss gesetzt sein: auf ein
   Schleusen-Skript, das über den Start entscheidet (`RR_WER` nennt den Aufrufer), oder leer
   (`RR_GATE=`), dann laufen die Befehle direkt. Ende 75 heißt „jetzt nicht"; mit `RR_RESUME=1` später erneut gestartet, rechnen
@@ -193,14 +174,11 @@ einen Rechner:
 - **`rr` direkt:** Jeder rendernde Befehl außer `view` startet sich selbst durch die
   Schleuse neu (`RR_GATE`, sonst die neben dem Export) und gibt deren Exit-Code zurück.
   Ohne Schleuse, etwa im frischen Klon, gilt nur die Sperre `/tmp/rr-schwer.lock` und die
-  Akkugrenze (`RR_MIN_BATT`, 25 %). Fremdes, etwa Godot, startet `rr locked <befehl…>`;
-  `rr foreign` zählt Renderer, die laufen statt zu warten. `bench-ab.sh` geht je Block von
-  rund zwei Minuten durch die Schleuse und setzt beim nächsten Aufruf fort. Mit
-  `MAX_BLOCKS=1` läuft je Aufruf ein Block. Fällt der Akku in einem Block, zählt nur dieser
-  nicht und der nächste Aufruf holt ihn nach.
+  Akkugrenze (`RR_MIN_BATT`, 25 %). Fremdes, etwa ffmpeg, startet `rr locked <befehl…>`;
+  `rr foreign` zählt Renderer, die laufen statt zu warten.
 - **Sparsam schreiben:** Volle PNG gibt es nur von den drei Abnahmekameras, alles andere
   ist JPG (`RR_PNG=1` für volle PNG). Zwischenprodukte liegen in einem Temp-Ordner, der mit
-  dem Skript verschwindet. `export.sh` ersetzt einen Export erst, wenn der neue geprüft ist.
+  dem Skript verschwindet.
 - **Aufräumen:** `scripts/aufraeumen.sh [<eigener Abgabe-Ordner>]` zeigt den Fußabdruck,
   `--ja` löscht nur Regenerierbares. Tests und clippy immer mit `--release`, sonst entsteht
   ein zweiter Build von mehreren GiB in `target/debug`.
@@ -242,8 +220,7 @@ Gruppe 1). Bauplan: `research/design-light.md`.
   schmiegen, liest die Luft nur über `air_ground`: er geht ebenso über.
 - **Stand der Sonne:** Die Vorgabe ist der warme Nachmittag (Wahl des Eigners, 2026-12-24): 19° hoch
   und 15° gegen den Export gedreht, auf der Meerseite von F2 und F3. Die Täler dort liegen in der
-  Sonne, Talnebel und Flussdampf lassen den Fluss frei. Für den Vergleich mit Godot:
-  `--set sun_elevation=-1 --set sun_azimuth=0`. Der goldene Abend (Stimmung `abend`) steht 13,5° hoch
+  Sonne, Talnebel und Flussdampf lassen den Fluss frei. Der goldene Abend (Stimmung `abend`) steht 13,5° hoch
   und 145° gedreht, in F1 rechts und in F2/F3 links hinter der Insel: Wände im Streiflicht,
   lange Schatten, der Glitzerpfad liegt neben der Insel statt dahinter. −138° lässt dort die Wiesen im
   Osten im Bergschatten, −150° nimmt den Wänden in F2 die Sonne. Unter 11° liegt F1 fast ganz im
@@ -414,7 +391,7 @@ crates/renderer   wgpu-Bibliothek
   src/targets.rs    Render-Ziele, Formate, Flächen-Klassen (CLASSES)
   src/fields/       Register der Weltfelder (FieldStore), Stufe `fields` (FieldStage), Feld `height`
   src/passes/       mod.rs: die Bildkette (Passes::record); je Pass ein Modul
-  src/camera.rs     Godot-Kamera → View/Reverse-Z-Projektion, Weltpunkt → Pixel
+  src/camera.rs     Kamera → View/Reverse-Z-Projektion, Weltpunkt → Pixel
   src/shader.rs     WGSL von der Platte, #import "pfad", naga-Prüfung mit Datei:Zeile
   src/programs.rs   Shader, Layouts und Pipelines je GPU-Gerät nur einmal (`programs::Reused` statt `create_*`)
   src/switches.rs   Feature-Schalter (Name → f32), WGSL-Konstanten SW_<NAME>
@@ -587,7 +564,7 @@ magenta. `rr sweep … --arc 0 --zoom 1 --ramp veg_budget=0.45:0.3` zeigt nur LO
 | Baustein | Ort | Schalter |
 | --- | --- | --- |
 | Geometrie-LOD: Halbierung der längsten Kante mit räumlichem, gesättigtem Maß (rissfrei, Morph) | `passes/terrain/lod.rs` | `terrain_px` (längste Kante in Pixeln), `terrain_morph` |
-| Höhen-Synthese 512² → 4096²: Abfluss ab `sim_area`, Abtrag ab Mindest-Einzugsgebiet, Härte aus der Schichtfolge, Mittel an die Sim gebunden | `fields/synth.{rs,wgsl}` | `surface_synth` (Stärke), `surface_talus` (Schuttkegel), `surface_route` (Rinnen laufen zusammen); Vergleich `surface_godot` |
+| Höhen-Synthese 512² → 4096²: Abfluss ab `sim_area`, Abtrag ab Mindest-Einzugsgebiet, Härte aus der Schichtfolge, Mittel an die Sim gebunden | `fields/synth.{rs,wgsl}` | `surface_synth` (Stärke), `surface_talus` (Schuttkegel), `surface_route` (Rinnen laufen zusammen) |
 | Fels als räumliche Verschiebung: Wandstufen (Härtewelle der Sim), Bänke, Pfeiler, Klüfte, Bruchflächen | `common/{strata,geology}.wgsl` | `surface_rock` |
 | Felskörper aus Klötzen: ebene Bruchflächen je Kluftzelle in zwei Größen und Absätze entlang der Schichten, vor den Halden in der Höhe; Kluftrichtung, Kluftabstand und Bankstärke je Körper (rund 850 m) | `shaders/fields/synth.wgsl` (`crag`), `common/geology.wgsl` (`rock_body`) | `surface_crag` |
 | Material Makro → Meso → Mikro, Scans mit Hex-Tiling, durch ihr Mittel geteilt | `shaders/fields/relief/{material,shore,fields}.wgsl` | `surface_material`, `surface_micro`, `surface_debug` 1–7 |
@@ -649,8 +626,7 @@ magenta. `rr sweep … --arc 0 --zoom 1 --ramp veg_budget=0.45:0.3` zeigt nur LO
   Ziel (`stroke` in `settle_at`), denn den abgelösten Stand backt niemand mehr.
 - **Abweichung vom Entwurf:** kein CDLOD. Dessen Stufe hängt am waagrechten Abstand,
   an Wänden (dem Fels) stünden die Vertices bis viermal zu weit; Begründung im Kopf von `lod.rs`.
-- **Farbraum:** `color` kommt als Unorm an. Godots `color_tex` trägt kein `source_color`,
-  der Shader liest die Bytes dort linear.
+- **Farbraum:** `color` kommt als Unorm an: Die Bytes der Sim sind linear, nicht sRGB.
 - **Feld-Abhängigkeiten:** `height`, `height_minmax`, `terrain_maps` hängen zur Laufzeit nur an
   `fields::height::DEPENDS`, Relief, `surface_top` und Blöcke an `fields::relief::DEPENDS`.
 - **Ufer:** `shore.wgsl` ist die eine Stelle, die Kies, Korn, Nässe und Anbruch bestimmt; sie
@@ -663,7 +639,7 @@ magenta. `rr sweep … --arc 0 --zoom 1 --ramp veg_budget=0.45:0.3` zeigt nur LO
   ringsum her (`cs_settle`). Feste Schranken: Mittel über 16×16 Zellen ≤ 0,15 Welt, Gesamtmittel ≤ 0,01
   (`RR_GPU_TESTS=1 cargo test --release --test gpu synthesis`, mit `RR_TEST_EXPORT=<ordner>` auch gegen
   einen Export). Rinnen bleiben im Einzugsgebiet der Sim (`surface_route`, Test `gullies_keep_…`).
-- Scans: `game/assets/materials/` (CC0, MANIFEST dort), anderer Ordner über `RR_MATERIALS`.
+- Scans: `assets/materials/` (CC0, MANIFEST dort), anderer Ordner über `RR_MATERIALS`.
 - Schichtdicke und Provinz-Anteil der Lithologie stehen als Konstanten in `strata.wgsl`
   (Produktionswerte aus `sim.config`); der Loader reicht sie noch nicht durch.
 
@@ -769,7 +745,7 @@ Kamm), [swash](https://github.com/Zicore/swash) (Schaum reißt von innen auf, Le
 [WateryJS](https://github.com/maxliebscher/WateryJS) (mitgeführte Muster in versetzten Phasen). Für die
 Fälle ebenso [a-water](https://github.com/Dante83/a-water) (Weiß als Schicht aus Luftblasen, MIT).
 
-**Vorher und Nachher** ohne Godot und ohne Fenster: `record` schreibt den Weltstand, `--still` zeigt
+**Vorher und Nachher** ohne Fenster: `record` schreibt den Weltstand, `--still` zeigt
 ihn durch die Kameras F1 bis F3 des Spiels, bei fester Zeit (`crates/game/src/still.rs`):
 
 ```sh
@@ -862,24 +838,23 @@ zusammen (`LOOKS` in `passes/compose/mod.rs`); ohne gilt `dof=0`.
   nehmen `surface_level` (ohne Versatz).
 
 **Kamerafahrten** (`paths/*.json`, Format im Kopf von `crates/viewer/src/path.rs`):
-Stützpunkte in Godots Orbit-Größen, relativ zu den Kameras der Geschwister-Exporte
+Stützpunkte in Orbit-Größen, relativ zu den Kameras der Geschwister-Exporte
 (`<welt>-nah`, `-tal`, `-diorama`) und zum Hauptlauf der Nahsicht, gültig für
 jede Welt. `fluss` ist die Abnahmefahrt, `umkreisung` ein Kreis um die Übersicht.
 Steht Gelände im Weg, hebt sich der Blick weich darüber. `--resolved` schreibt je
-Bild Ziel, Abstand, Gier und Nick absolut, die Vorlage für dieselbe Fahrt in Godot.
+Bild Ziel, Abstand, Gier und Nick absolut.
 
 **Flimmern messen** (`rr flicker`, Verfahren im Kopf von `flicker.rs`): zieht das
 Vorbild über die Bewegungsvektoren aufs jetzige Bild und zählt den Luminanz-Rest je
 Klasse, ohne frisch Aufgedecktes. Mit `--reference N` stehen daneben `flimmern`
 (was sich stärker ändert als die Referenz an derselben Stelle; Unschärfe zählt
 nicht) und `fehler` (RMSE zur Referenz; Unschärfe und Schmieren zählen).
-`--frames ordner` prüft eine fremde Bildfolge derselben Fahrt, etwa aus Godot.
+`--frames ordner` prüft eine fremde Bildfolge derselben Fahrt.
 `--set stress=1` schaltet den Härtetest dazu (dünne Kronen, Rauschen im Boden),
 `stress=2` mit Wind.
 
-**Godot und Rust vergleichen.** `rr path $E --path fluss --resolved orbits.json` →
-`scripts/godot-path.sh video …` fährt dieselbe Tabelle im Spiel ab. `rr steady`
-misst dann beide Clips mit demselben Maß, ohne Tiefe oder Bewegungsvektoren
+**Zwei Renderer oder Stände vergleichen.** `rr steady`
+misst fertige Clips derselben Fahrt mit demselben Maß, ohne Tiefe oder Bewegungsvektoren
 eines der Renderer: Startschätzung aus Kamera und nackter Sim-Höhe, danach sucht
 jeder 8×8-Block seine Verschiebung im Bild selbst. Was als Bewegung erklärbar
 ist, zählt nicht; `je Detail` teilt durch die Feinstruktur, damit Unschärfe
@@ -899,32 +874,12 @@ Die saubere Referenz schneidet schlechter ab als das TAAU: 8×8-Blöcke erkläre
 Parallaxe einzelner Blätter nicht, je schärfer das Laub, desto „unruhiger“. Weichzeichnen
 gewänne hier. Regeln daraus: Nahe Kronen beurteilt `rr flicker --reference` (`fehler` und
 `flimmern`). `rr steady` vergleicht zwei Renderer nur bei gleicher Tiefenschärfe, beide mit
-oder beide ohne. Die Tabellen in `_abgabe/bewegung2` und `bewegung3` erfüllen das nicht
-(Godot mit, Rust ohne) und sind mit diesem Vorbehalt zu lesen.
+oder beide ohne.
 
-## Kameratreue (gemessen 2026-12-21)
+## Koordinaten
 
-Godot: rechtshändig, +Y oben, Blick entlang −Z, vertikales fov. `Camera` nimmt
-`world_from_camera` unverändert (View = Inverse), die Projektion hat Godots
-x/y-Zeilen und Reverse-Z in z. Gegen die echten Exporte `1337-nah/-tal/-diorama`
-(3456×2104), Bilder und Protokolle in `exports/_abgabe/skelett/`:
-
-| Messung | nah | tal | diorama |
-| --- | --- | --- | --- |
-| Analytisch: Godots `camera.projection` gegen `Camera::project`, Geländepunkte im Bild | 0,0000 px (3608) | 0,0000 px (7331) | 0,0000 px (8922) |
-| Flussmitte quer zum Lauf, Median (vorzeichenbehaftet) | +3,2 px | −0,2 px | +0,7 px |
-| Flussmitte, \|Versatz\| Median / p90 | 7,3 / 14,8 px (168) | 5,0 / 20,6 px (577) | 8,6 / 26,5 px (1650) |
-| Küstenlinie quer, Median | −11,8 px (17) | −9,3 px (38) | −13,0 px (181) |
-| Horizont (tal, Kante Meer/Himmel) | | ≤ 1 px (y 225–226 gegen 226) | |
-
-Lesart: Die Projektion ist identisch (analytisch exakt). Der Bildvergleich
-zeigt keine Spiegelung, keinen Achsen- oder Höhenmaßstabsfehler; die Restwerte
-sind Darstellungsunterschiede, keine Projektionsfehler: Godot färbt im Band nur
-das tiefe Wasser (Kolk am Prallhang) teal, daher streut der Fluss-Schwerpunkt
-um einige Pixel ohne systematischen Versatz; an der Küste beginnt Godots Blau
-erst hinter Brandung und Strand, also seewärts der Sim-Küstenlinie, die das
-Skelett zeichnet (Median ≈ 10–13 px, in `nah` ≈ 0,1 Welteinheiten). Wo Godots
-Verfeinerung Grate hebt, verdeckt sie im Skelett sichtbare Flussstücke.
+Rechtshändig, +Y oben, Blick entlang −Z, vertikales fov. `Camera` nimmt `world_from_camera`
+unverändert (View = Inverse), die Projektion rechnet mit Reverse-Z.
 
 ## Abhängigkeiten (Stand Dezember 2026, auf crates.io geprüft)
 

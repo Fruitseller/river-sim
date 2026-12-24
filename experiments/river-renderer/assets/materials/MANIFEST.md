@@ -1,28 +1,28 @@
 # Scan-Materialien (#237): Herkunft, Lizenz, Prüfsummen
 
 Zehn gescannte PBR-Sätze, gepackt zu zwei Textur-Arrays
-(`scripts/look/pack_scan_materials.py`, Ebenen-Reihenfolge = `SCAN_*` in
-`game/shaders/scan_material.gdshaderinc`). Die Quelldateien liegen nicht im
-Repo; wer neu packt, lädt sie von den Download-URLs und prüft die SHA-256
-unten.
+(`scripts/pack_scan_materials.py`). Ebene und Name sind `SCAN_<NAME>` in den
+Shadern; `fields/relief/scans.rs` prüft beide gegen diese Tabelle. Die
+Quelldateien liegen nicht im Repo; wer neu packt, lädt sie von den
+Download-URLs und prüft die SHA-256 unten.
 
 Lizenz aller Quellen: CC0 1.0 Universal (Public Domain Dedication).
 Poly Haven: „CC0 1.0 Universal - public domain dedication, no attribution
 required“ (https://polyhaven.com/license). ambientCG: „Creative Commons CC0
 1.0 Universal License“ (https://ambientcg.com/license).
 
-| Ebene | Rolle | Quelle | Asset | Seite |
-| ---: | --- | --- | --- | --- |
-| 0 | Fels mit Bankung (großer Maßstab) | Poly Haven | dark_rock_02 | https://polyhaven.com/a/dark_rock_02 |
-| 1 | Fels zerklüftet (Detail-Maßstab) | ambientCG | Rock030 | https://ambientcg.com/a/Rock030 |
-| 2 | Schutt | ambientCG | Rocks006 | https://ambientcg.com/a/Rocks006 |
-| 3 | Kies (Flussbank) | Poly Haven | ganges_river_pebbles | https://polyhaven.com/a/ganges_river_pebbles |
-| 4 | Sand (Strand) | Poly Haven | aerial_beach_02 | https://polyhaven.com/a/aerial_beach_02 |
-| 5 | Fels mit Moos unter der Waldgrenze (#341) | Poly Haven | aerial_rocks_02 | https://polyhaven.com/a/aerial_rocks_02 |
-| 6 | Grashang mit Felsköpfen (#341) | Poly Haven | aerial_rocks_04 | https://polyhaven.com/a/aerial_rocks_04 |
-| 7 | Wiese (#341) | Poly Haven | aerial_grass_rock | https://polyhaven.com/a/aerial_grass_rock |
-| 8 | Felswand mit Klüften, Wände und Felsköpfe (#341, Fels und Wände) | Poly Haven | marble_cliff_05 (Amal Kumar, 20 m) | https://polyhaven.com/a/marble_cliff_05 |
-| 9 | Altschnee mit durchstoßendem Schutt, Schneekante (#341, Fels und Wände) | Poly Haven | snow_field_aerial (Rob Tuytel, 80 m) | https://polyhaven.com/a/snow_field_aerial |
+| Ebene | Name | Rolle | Quelle | Asset | Seite |
+| ---: | --- | --- | --- | --- | --- |
+| 0 | rock_bedded | Fels mit Bankung (großer Maßstab) | Poly Haven | dark_rock_02 | https://polyhaven.com/a/dark_rock_02 |
+| 1 | rock_jointed | Fels zerklüftet (Detail-Maßstab) | ambientCG | Rock030 | https://ambientcg.com/a/Rock030 |
+| 2 | scree | Schutt | ambientCG | Rocks006 | https://ambientcg.com/a/Rocks006 |
+| 3 | gravel | Kies (Flussbank) | Poly Haven | ganges_river_pebbles | https://polyhaven.com/a/ganges_river_pebbles |
+| 4 | sand | Sand (Strand) | Poly Haven | aerial_beach_02 | https://polyhaven.com/a/aerial_beach_02 |
+| 5 | mossy_rock | Fels mit Moos unter der Waldgrenze (#341) | Poly Haven | aerial_rocks_02 | https://polyhaven.com/a/aerial_rocks_02 |
+| 6 | hillside | Grashang mit Felsköpfen (#341) | Poly Haven | aerial_rocks_04 | https://polyhaven.com/a/aerial_rocks_04 |
+| 7 | meadow | Wiese (#341) | Poly Haven | aerial_grass_rock | https://polyhaven.com/a/aerial_grass_rock |
+| 8 | cliff | Felswand mit Klüften, Wände und Felsköpfe (#341, Fels und Wände) | Poly Haven | marble_cliff_05 (Amal Kumar, 20 m) | https://polyhaven.com/a/marble_cliff_05 |
+| 9 | snow_field | Altschnee mit durchstoßendem Schutt, Schneekante (#341, Fels und Wände) | Poly Haven | snow_field_aerial (Rob Tuytel, 80 m) | https://polyhaven.com/a/snow_field_aerial |
 
 Download: Poly Haven 1K-PNG je Karte unter
 `https://dl.polyhaven.org/file/ph-assets/Textures/png/1k/<asset>/<asset>_<karte>_1k.png`
@@ -35,10 +35,8 @@ statt `disp`)
 
 ## Gepackte Dateien (im Repo)
 
-Gepackt mit `SCAN_ALBEDO_MEAN = 0.18`: auf diese mittlere lineare Helligkeit
-ist jede Albedo-Ebene normiert, der Shader teilt durch denselben Wert. Wer ihn
-in `scan_material.gdshaderinc` ändert, packt neu und trägt ihn hier nach;
-`SimCoreTests/ScanMaterialPackTests.swift` vergleicht beide.
+Beim Packen auf die mittlere lineare Helligkeit 0,18 normiert (`ALBEDO_MEAN` im
+Packskript); der Renderer misst das Mittel je Ebene beim Laden und teilt dadurch.
 
 | Datei | Inhalt | SHA-256 |
 | --- | --- | --- |

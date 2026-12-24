@@ -202,7 +202,7 @@ pub fn build_scene_with(world: &mut World, names: &[&str]) -> Result<Scene> {
         axes: "godot".into(),
     };
     let camera = Camera::overview(&description, description.sea_level * description.height_scale);
-    Scene::from_parts(description, camera, Light::godot(), buffers).map_err(text)
+    Scene::from_parts(description, camera, Light::fixed(), buffers).map_err(text)
 }
 
 /// Ein Feld der Brücke als Puffer der Szene.

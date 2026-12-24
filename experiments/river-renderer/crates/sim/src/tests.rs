@@ -104,7 +104,7 @@ impl Backend for Fake {
             desc: String::new(),
         };
         let camera = Camera::overview(&world, 0.0);
-        Scene::from_parts(world, camera, Light::godot(), vec![heights]).map_err(|e| e.to_string())
+        Scene::from_parts(world, camera, Light::fixed(), vec![heights]).map_err(|e| e.to_string())
     }
 }
 

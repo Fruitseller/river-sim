@@ -1,5 +1,4 @@
-//! Die sechs Werkzeuge: eine Tabelle wie `TOOLS` in `Main.gd` und die Regel, welche Hiebe ein
-//! Strich an die Simulation schickt. Was ein Hieb bewirkt, steht allein in `SimCore.BrushTool`.
+//! Die sechs Werkzeuge und die Regel, welche Hiebe ein Strich an die Simulation schickt. Was ein Hieb bewirkt, steht allein in `SimCore.BrushTool`.
 
 use glam::{Vec2, Vec3};
 use sim::{Dab, Tool};
@@ -25,7 +24,7 @@ const fn spec(name: &'static str, tool: Tool, about: &'static str) -> Spec {
     Spec { name, about, tool, shift: None, spacing: None, strength: 1.0, max_cells: None, falloff: 2 }
 }
 
-/// Reihenfolge wie in Godot; die Taste ist der Platz (1 bis 6).
+/// Die Taste ist der Platz (1 bis 6).
 pub const TOOLS: [Spec; 6] = [
     Spec { shift: Some(1), ..spec("Anheben", Tool::Raise, "Hebt das Gelände, solange du drückst.") },
     Spec { shift: Some(0), ..spec("Absenken", Tool::Lower, "Senkt das Gelände, solange du drückst.") },
@@ -174,36 +173,16 @@ mod tests {
         Setting { tool, radius: 10.0, strength: 2.0 }
     }
 
-    /// Godot ist die Vorlage: gleiche Reihenfolge, Namen und Sonderregeln wie `TOOLS` in
-    /// `Main.gd`, und derselbe Deckel wie in `Terrain.swift`.
+    /// Zwei Zahlen stehen auch in der Simulation; weichen sie ab, zeigt der Ausblick etwas anderes,
+    /// als der Hieb tut.
     #[test]
-    fn the_table_matches_godot() {
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../..");
-        let Ok(main) = std::fs::read_to_string(root.join("game/scripts/Main.gd")) else {
-            return; // nur der Rust-Ordner ausgecheckt
-        };
-        let table = main.split("\nconst TOOLS := [").nth(1).unwrap().split("\n]").next().unwrap();
-        let rows: Vec<&str> = table.split("{\"icon\"").skip(1).collect();
-        assert_eq!(rows.len(), TOOLS.len());
-        let field = |row: &str, key: &str| -> Option<String> {
-            let rest = row.split(&format!("\"{key}\": ")).nth(1)?;
-            Some(rest.split([',', '}']).next()?.trim_matches('"').to_owned())
-        };
-        let number = |row: &str, key: &str| field(row, key).map(|v| v.parse::<f32>().unwrap());
-        for (k, (row, spec)) in rows.iter().zip(&TOOLS).enumerate() {
-            assert_eq!(field(row, "name").unwrap(), spec.name);
-            assert_eq!((number(row, "mode"), spec.tool as usize), (Some(k as f32), k));
-            assert_eq!(number(row, "shift"), spec.shift.map(|s| s as f32), "{}", spec.name);
-            assert_eq!(number(row, "stroke_spacing"), spec.spacing, "{}", spec.name);
-            assert_eq!(number(row, "strength_factor").unwrap_or(1.0), spec.strength, "{}", spec.name);
-            assert_eq!(number(row, "falloff_power").unwrap_or(2.0), spec.falloff as f32, "{}", spec.name);
-            assert_eq!(field(row, "radius_capped").is_some(), spec.max_cells.is_some(), "{}", spec.name);
-        }
-        let terrain = std::fs::read_to_string(root.join("SimCore/Sources/SimCore/Terrain.swift")).unwrap();
+    fn the_caps_match_the_simulation() {
+        let core = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../../SimCore/Sources/SimCore");
+        let read = |file: &str| std::fs::read_to_string(core.join(file)).unwrap();
+        let terrain = read("Terrain.swift");
         let cap = terrain.split("pickaxeMaxCells = ").nth(1).unwrap().lines().next().unwrap();
         assert_eq!(cap.trim().parse().ok(), TOOLS[5].max_cells);
-        let config = std::fs::read_to_string(root.join("SimCore/Sources/SimCore/Config.swift")).unwrap();
-        assert!(config.contains(&format!("var iceMinThickness: Double = {ICE}\n")), "Eisgrenze");
+        assert!(read("Config.swift").contains(&format!("var iceMinThickness: Double = {ICE}\n")), "Eisgrenze");
     }
 
     #[test]

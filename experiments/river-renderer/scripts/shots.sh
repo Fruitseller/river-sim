@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
 # Abgabe-Bilder: rendert die 1337-Exporte `nah`, `tal`, `diorama` und legt je
-# Kamera `rust-<name>.png` und `nebeneinander-<name>.jpg` (Godot links, Rust
-# rechts, je 1600 px breit) ab.
+# Kamera `rust-<name>.png` ab.
 #
 # Dazu je Lichtstimmung (`--mood`, fields/light/mod.rs) `<stimmung>-<name>.jpg` in
 # 1728×1052; RR_MOODS="" lässt sie weg.
@@ -43,8 +42,6 @@ for name in nah tal diorama; do
         fi
     }
     shot "rust-$name.png" "$@"
-    have "$out/nebeneinander-$name.jpg" ||
-        heavy 0.1 "$rr" side "$export_dir/godot.png" "$out/rust-$name.png" --out "$out/nebeneinander-$name.jpg"
     if [ "${RR_REFERENCE:-0}" -gt 0 ]; then
         extra "referenz-$name" - "$@" --accumulate "$RR_REFERENCE"
     fi

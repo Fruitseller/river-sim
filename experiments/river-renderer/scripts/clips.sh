@@ -3,7 +3,6 @@
 #
 #   scripts/clips.sh boe     <export …-nah> <clip.mp4>                 stehende Kamera, links gleichmäßiger Wind, rechts mit Böen
 #   scripts/clips.sh schauer <export …-nah> <clip.mp4>                 stehende Kamera, Schauer von 0,4 bis 0,8
-#   scripts/clips.sh fluss   <export …-nah> <clip.mp4> <godot.mp4>     Fahrt `fluss`, Godot | Rust
 #   scripts/clips.sh folge   <folge-ordner> <clip.mp4>                 stehende Kamera, je Weltstand 1 s, harte Schnitte
 #   scripts/clips.sh paar    <links.mp4> <text> <rechts.mp4> <text> <clip.mp4>
 #
@@ -13,7 +12,7 @@
 # Clips, ORBIT= (leer) nimmt die Kamera des Exports.
 # Jeder Schritt geht einzeln durch die Schleuse (`gate.sh`).
 set -euo pipefail
-[ $# -ge 3 ] || { sed -n '2,17p' "$0" >&2; exit 2; }
+[ $# -ge 3 ] || { sed -n '2,13p' "$0" >&2; exit 2; }
 root=$(cd "$(dirname "$0")/.." && pwd)
 rr=${RR:-$root/target/release/rr}
 . "$root/scripts/gate.sh"
@@ -62,16 +61,6 @@ schauer)
     mv "$work/a.mp4" "$3"
     echo "$3"
     ;;
-fluss)
-    # Der Rust-Clip bleibt daneben liegen; mit RR_RESUME=1 wird er nicht neu gerendert.
-    single=${3%.mp4}-rust.mp4
-    if ! have "$single"; then
-        clip "$rr" "$work/b.mp4" "$2" --path fluss --look natur
-        mkdir -p "$(dirname "$single")"
-        mv "$work/b.mp4" "$single"
-    fi
-    pair "$4" "${LEFT_LABEL:-Godot, mit Tiefenschärfe}" "$single" "${RIGHT_LABEL:-Rust ($head), mit Tiefenschärfe}" "$3"
-    ;;
 folge)
     # Je Stand ein eigener Lauf; die Bildzeit läuft über die Schnitte weiter, es springt nur
     # die Welt. Böen aus, sonst mischt sich ihre Bewegung hinein.
@@ -92,5 +81,5 @@ folge)
     echo "$3"
     ;;
 paar) pair "$2" "$3" "$4" "$5" "$6" ;;
-*) echo "boe, schauer, fluss, folge oder paar, nicht $1" >&2; exit 2 ;;
+*) echo "boe, schauer, folge oder paar, nicht $1" >&2; exit 2 ;;
 esac

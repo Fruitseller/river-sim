@@ -13,9 +13,8 @@
 //! rr sweep   <export> --out ordner [--frames N] [--arc grad] [--zoom faktor] [--ramp schalter=a:b] [--orbit …]
 //! rr glide   <Stand> --to <Stand>[,<Stand>…] [--gap 2.5] [--mp4 datei] [--curve datei.csv]   Zeitraffer als Film und Kurve
 //! rr cover   <export> [--out deckung.png] [--aggregate 0..1]  Kronendeckung von oben
-//! rr steady  <export> --path name godot=<ordner|mp4> rust=<ordner|mp4> [--sections 0,5,9]
+//! rr steady  <export> --path name <name>=<ordner|mp4>… [--sections 0,5,9]
 //! rr locked  <befehl…>
-//! rr compare <godot.png> <rust.png> --out ordner [--name nah] [--markers <export>]
 //! rr side    <links.png> <rechts.png> --out bild.jpg [--width 1600]
 //! rr synth   <ordner> [--n 256]
 //! ```
@@ -23,13 +22,13 @@
 //! Allgemein: `--shaders <ordner>` (Vorgabe: shaders/ des Checkouts bzw. `RR_SHADERS`).
 
 mod bench;
-mod compare;
 mod cover;
 mod film;
 mod flicker;
 mod glide;
 mod lock;
 mod path;
+mod side;
 mod steady;
 mod swap;
 mod sweep;
@@ -154,7 +153,7 @@ rr bench   <export> [--seconds N] [--warmup N] [--path name] [--window 1 [--vsyn
 rr path    <export> [--path name|datei.json] [--out ordner] [--mp4 datei [--mp4-width B] [--crf N]] [--big 1] [--resolved datei.json] [--accumulate N]
 rr film    <export> --mood abend --list paths/film-abend.json --out ordner [--samples N] [--only name,...] [--stills 1] [--crf N]
 rr flicker <export> [--path name] [--reference N] [--max N] [--frames ordner] [--json datei] [--map bild.png]
-rr steady  <export> --path name godot=<ordner|mp4> rust=<ordner|mp4> [--sections 0,5,9] [--every N] [--json datei]
+rr steady  <export> --path name <name>=<ordner|mp4>... [--sections 0,5,9] [--every N] [--json datei]
 rr locked  <befehl…>                    (fremden Befehl unter der gemeinsamen Sperre /tmp/rr-schwer.lock ausführen)
 rr foreign [pid]                        (Zahl laufender fremder Renderer, ohne Verwandte von pid)
     Fahrten (paths/*.json, `kamera` = stehende Kamera, auch mit --orbit): [--fps N] [--from s] [--to s]; path auch [--sun von:bis]
@@ -162,7 +161,6 @@ rr swap    <folge> [--orbit ...] [--size BxH] [--max N] [--twin 1] [--cold 1] [-
 rr sweep   <export> --out ordner [--frames N] [--arc grad] [--zoom faktor] [--ramp schalter=a:b] [--orbit ...]
 rr glide   <Stand> --to <Stand>[,<Stand>...] [--gap S] [--fps N] [--mp4 datei] [--curve datei.csv] [--orbit ...]
 rr cover   <export> [--out deckung.png]
-rr compare <godot.png> <rust.png> --out ordner [--name nah] [--markers <export>]
 rr side    <links.png> <rechts.png> --out bild.jpg [--width 1600]
 rr synth   <ordner> [--n 256]
 <export> = Export-Ordner oder `synth`; --shaders <ordner> überschreibt shaders/";
@@ -190,8 +188,7 @@ fn main() -> anyhow::Result<()> {
         "sweep" => sweep::run(&args),
         "glide" => glide::run(&args),
         "cover" => cover::run(&args),
-        "compare" => compare::run(&args),
-        "side" => compare::side(&args),
+        "side" => side::run(&args),
         "synth" => {
             let dir = args.positional.first().context("Zielordner fehlt")?;
             scene::synth::write(Path::new(dir), args.num("n", 256)?)?;

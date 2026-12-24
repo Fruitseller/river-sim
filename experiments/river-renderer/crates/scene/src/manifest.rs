@@ -52,15 +52,12 @@ pub struct World {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Camera {
-    /// 4×4 spaltenweise (Godot `Transform3D` als Matrix): Kamera → Welt.
+    /// 4×4 spaltenweise: Kamera → Welt.
     pub world_from_camera: [f32; 16],
     pub fov_y_deg: f32,
-    /// Godots Projektionsmatrix (spaltenweise, OpenGL-Tiefe −1…1), nur zur Kontrolle.
-    #[serde(default)]
-    pub projection: Option<[f32; 16]>,
     pub near: f32,
     pub far: f32,
-    /// Pixel des gespeicherten `godot.png`.
+    /// Bildgröße in Pixeln.
     pub viewport: [u32; 2],
     #[serde(default)]
     pub render_scale: f32,
@@ -74,7 +71,7 @@ pub struct Camera {
 pub struct Light {
     /// Zeigt ZUR Sonne, Weltkoordinaten.
     pub sun_direction: [f32; 3],
-    /// RGB oder RGBA (Godot `Color`); gelesen werden die ersten drei.
+    /// RGB oder RGBA; gelesen werden die ersten drei.
     pub sun_color: Vec<f32>,
     pub sun_energy: f32,
     #[serde(default)]
@@ -96,9 +93,9 @@ impl Light {
 }
 
 impl Light {
-    /// Die feste Welt-Sonne aus `game/scripts/Lighting.gd` (`SUN_*`). Der Renderer
-    /// liest davon nur die Richtung, Farbe und Energie rechnet seine Atmosphäre.
-    pub fn godot() -> Light {
+    /// Die feste Sonne der Welt. Der Renderer liest davon nur die Richtung, Farbe und
+    /// Energie rechnet seine Atmosphäre.
+    pub fn fixed() -> Light {
         let (azimuth, elevation) = ((-50.0f32).to_radians(), 26.0f32.to_radians());
         Light {
             sun_direction: [elevation.cos() * azimuth.sin(), elevation.sin(), elevation.cos() * azimuth.cos()],
@@ -117,7 +114,6 @@ impl Camera {
         Camera {
             world_from_camera: crate::synth::look_at([0.0, ground + 0.55 * d, 0.75 * d], [0.0, ground, 0.0]),
             fov_y_deg: 50.0,
-            projection: None,
             near: 0.05,
             far: 10.0 * d,
             viewport: [1920, 1080],

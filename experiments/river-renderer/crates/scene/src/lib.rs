@@ -57,7 +57,7 @@ pub const VERSION: u32 = 1;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DType {
     F32,
-    /// IEEE half, z. B. die Godot-Verfeinerung (`amplify_relief`).
+    /// IEEE half.
     F16,
     U8,
     U16,

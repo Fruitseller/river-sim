@@ -18,7 +18,7 @@ pub fn shaders() -> PathBuf {
 
 /// Material-Scans (`RR_MATERIALS`).
 pub fn materials() -> PathBuf {
-    find("RR_MATERIALS", "materials", "../../../../game/assets/materials")
+    find("RR_MATERIALS", "materials", "../../assets/materials")
 }
 
 /// Kamerafahrten (`RR_PATHS`).

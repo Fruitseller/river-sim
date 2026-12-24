@@ -11,7 +11,6 @@
 @group(3) @binding(0) var src: texture_2d<f32>;
 @group(3) @binding(1) var dst: texture_storage_2d<r32float, write>;
 @group(3) @binding(2) var dst_minmax: texture_storage_2d<rg32float, write>;
-@group(3) @binding(3) var relief: texture_2d<f32>;
 
 fn load(c: vec2<i32>) -> vec4<f32> {
     return textureLoad(src, clamp(c, vec2<i32>(0), vec2<i32>(textureDimensions(src)) - 1), 0);
@@ -140,14 +139,6 @@ fn cs_copy(@builtin(global_invocation_id) id: vec3<u32>) {
 fn cs_base(@builtin(global_invocation_id) id: vec3<u32>) {
     let uv = dst_uv(id.xy);
     store(id.xy, uv, sim_surface(uv), frame.world.x);
-}
-
-// Nur Vergleich: Sim-Fläche plus Godots Verfeinerung (R · relief_height_code
-// (0,2) + 0,5 = Zuschlag in Welt-Y).
-@compute @workgroup_size(8, 8)
-fn cs_godot(@builtin(global_invocation_id) id: vec3<u32>) {
-    let uv = dst_uv(id.xy);
-    store(id.xy, uv, sim_surface(uv) + (textureSampleLevel(relief, samp_linear, uv, 0.0).r - 0.5) / 0.2, frame.world.x);
 }
 
 @compute @workgroup_size(8, 8)

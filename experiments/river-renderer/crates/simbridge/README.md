@@ -44,7 +44,7 @@ abgeschaltetem Feature leer mitgebaut würde.
   Welt auf einem Neben-Thread erzeugen und übergeben.
 - **Lesen wartet.** Während ein Schritt rechnet, blockiert jeder Zugriff außer `step_ready`
   und `step_in_flight`. Felder zwischen `finish_step` und dem nächsten `begin_step`
-  kopieren, den Pinsel so lange aussetzen (wie `Main.gd`).
+  kopieren, den Pinsel so lange aussetzen.
 - **Zwei Sorten Felder.** `sim_*` ist jederzeit lesbar. Farben, Masken und Seespiegel
   (`heights`, `filled`, `bands`, `water`, `color`, `surface`, `cover`, `flow`, `protect`,
   `forest`, `plume`) rechnet erst `prepare_frame`; jede Änderung der Welt verwirft sie. So

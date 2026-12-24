@@ -97,9 +97,7 @@ Zum Abfangen: `sim_meander_born` nennt je Knoten das Jahr der Kopplung, die ihn 
 (hier 20.000); in einer frischen Welt und nach dem Laden ist es überall −∞. Verlassene
 Strecken stehen nirgends, hier auch nicht als Altarm, sie ergeben sich nur aus dem
 Vergleich mit dem Stand davor.
-Godot lässt neue Arme über 180 Sim-Jahre einwachsen und verlassene über 150 versiegen
-(`WaterRender.ribbonGrowYears`, `ribbonGhostYears`), bei 60 J./s also 3 und 2,5 s.
-`Packet::Full` trägt `sim_meander_born`. Älter als 180 Jahre heißt ausgewachsen.
+`Packet::Full` trägt `sim_meander_born`.
 
 Nach dem Laden eines Stands läuft der Takt weiter, der Übertrag steht im Spielstand. Ein
 Pinselstrich, der einen Lauf zerstört, zieht die nächste Kopplung auf den nächsten Schritt
@@ -141,20 +139,17 @@ bricht dafür ab. `quit` gibt zurück, was nicht zu schreiben war; beim bloßen 
 es auf stderr. Ein laufender Schritt oder eine laufende Erzeugung bricht mit dem Prozess
 ab (`tests/live.rs`: `quitting_during_generation_is_immediate`).
 
-## Abweichungen von `Main.gd`
+## Regeln im Spiel
 
-Mit Absicht, der Rest der Regeln folgt Godot:
-
-- „Neue Insel" beendet einen laufenden Zeitsprung. Godot setzt ihn auf der neuen Insel
-  fort.
+- „Neue Insel" beendet einen laufenden Zeitsprung.
 - „Neue Insel" und Laden beenden einen gehaltenen Pinselstrich; die restlichen Hiebe
   galten der alten Welt und verfallen.
 - Der Zeitraffer ruht, solange ein Sprung läuft.
-- Im Strich kommt der Abfluss erst am Ende nach, nicht alle 150 ms.
-- Der Zeitraffer läuft im Strich weiter; Godot hält ihn an. Hier liegt das Bild gut zwei
+- Im Strich kommt der Abfluss erst am Ende nach.
+- Der Zeitraffer läuft im Strich weiter. Das Bild liegt das Bild gut zwei
   Umläufe hinter der Simulation. Ruhte sie im Strich, zehrte er diesen Vorlauf auf, und das
   Bild stünde. Hiebe wirken vor dem nächsten Schritt. Ein Sprung ruht im Strich weiterhin.
 - Holt niemand Pakete ab (verdecktes Fenster), steht die Zeit nach 16 Paketen. Befehle,
   auch `Save`, wirken weiter.
-- `Packet::Full` trägt das Wasserfeld des Stands unvermischt. Godot blendet es im
-  Zeitraffer in Schritten von 0,15 ein; hier muss das der Empfänger tun.
+- `Packet::Full` trägt das Wasserfeld des Stands unvermischt; überblenden muss es der
+  Empfänger.

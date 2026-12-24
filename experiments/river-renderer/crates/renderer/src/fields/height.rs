@@ -20,31 +20,16 @@ use crate::switches::Switch;
 pub const PASS: &str = "fields/height";
 const PASS_SYNTH: &str = "fields/height_synth";
 
-pub const SWITCHES: &[Switch] = &[
-    Switch {
-        name: "height_res",
-        default: 4096.0,
-        doc: "Kantenlänge des Höhenfelds (Zweierpotenz), wirkt beim Start und nach R",
-    },
-    Switch {
-        name: "surface_godot",
-        default: 0.0,
-        doc: "Vergleich: Sim-Fläche plus Godots Verfeinerung (`amplify_relief`) statt der Synthese",
-    },
-];
+pub const SWITCHES: &[Switch] = &[Switch {
+    name: "height_res",
+    default: 4096.0,
+    doc: "Kantenlänge des Höhenfelds (Zweierpotenz), wirkt beim Start und nach R",
+}];
 
 /// Schalter, von denen Höhe, Min/Max und `terrain_maps` zur Laufzeit abhängen;
 /// alle anderen lassen diese Felder unverändert (`height_res` wirkt nur in `new`).
-pub const DEPENDS: &[&str] = &[
-    "surface_synth",
-    "surface_talus",
-    "surface_route",
-    "surface_crag",
-    "surface_godot",
-    "channel_carve",
-    "aue_relief",
-    "delta_relief",
-];
+pub const DEPENDS: &[&str] =
+    &["surface_synth", "surface_talus", "surface_route", "surface_crag", "channel_carve", "aue_relief", "delta_relief"];
 
 pub struct HeightField {
     /// Gruppe 1: `height`, `height_minmax`, Wasser-, Aue- und Windfelder, `lift`, `rest`.
@@ -55,8 +40,8 @@ pub struct HeightField {
     synth: Synth,
     /// Stufe 0 aus der Synthese: deren Ergebnis gibt es nur, bis es hier steht.
     copy: FromSynth,
-    /// Stufe 0 ohne sie: Sim-Raster, Sim-Raster + Godots Verfeinerung.
-    base: [Option<Dispatch>; 2],
+    /// Stufe 0 ohne sie: das Sim-Raster.
+    base: Dispatch,
     /// Mips und Min/Max.
     steps: Vec<Dispatch>,
     pending: Cell<Pending>,
@@ -162,25 +147,22 @@ impl HeightField {
         });
 
         let module = init.shaders.module(device, "fields/height.wgsl")?;
-        let step = |entry: &str, src: &[&wgpu::TextureView], dst: &wgpu::Texture, mip: u32| -> Dispatch {
-            // Bindung 1 = R32-Ziel, 2 = Rg32-Ziel, 3 = zweite Quelle (s. height.wgsl).
+        let step = |entry: &str, src: &wgpu::TextureView, dst: &wgpu::Texture, mip: u32| -> Dispatch {
+            // Bindung 1 = R32-Ziel, 2 = Rg32-Ziel (s. height.wgsl).
             let binding = if dst.format() == wgpu::TextureFormat::R32Float { 1 } else { 2 };
             let float = wgpu::TextureSampleType::Float { filterable: true };
-            let mut layout = vec![frame::tex_entry(0, float), storage_entry(binding, dst.format())];
+            let layout = device.group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some(entry),
+                entries: &[frame::tex_entry(0, float), storage_entry(binding, dst.format())],
+            });
             let target = level(dst, mip);
-            let mut entries = vec![
-                wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(src[0]) },
-                wgpu::BindGroupEntry { binding, resource: wgpu::BindingResource::TextureView(&target) },
-            ];
-            if let Some(second) = src.get(1) {
-                layout.push(frame::tex_entry(3, float));
-                entries.push(wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(second) });
-            }
-            let layout = device.group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some(entry), entries: &layout });
             let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some(entry),
                 layout: &layout,
-                entries: &entries,
+                entries: &[
+                    wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(src) },
+                    wgpu::BindGroupEntry { binding, resource: wgpu::BindingResource::TextureView(&target) },
+                ],
             });
             let pipeline =
                 frame::compute_pipeline(device, &module, &init.layouts.height_producer(device, &layout), entry);
@@ -188,11 +170,7 @@ impl HeightField {
         };
         let synth = Synth::new(init, res)?;
         let sim = init.fields.get("heights")?.view;
-        let godot = init.scene.buffers.contains_key("amplify_relief").then(|| init.fields.get("amplify_relief"));
-        let base = [
-            Some(step("cs_base", &[&sim], &height.texture, 0)),
-            godot.transpose()?.map(|g| step("cs_godot", &[&sim, &g.view], &height.texture, 0)),
-        ];
+        let base = step("cs_base", &sim, &height.texture, 0);
         let layout = device.group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("cs_copy"),
             entries: &[
@@ -214,11 +192,11 @@ impl HeightField {
         };
         let mut steps = Vec::new();
         for mip in 1..height.texture.mip_level_count() {
-            steps.push(step("cs_mip", &[&level(&height.texture, mip - 1)], &height.texture, mip));
+            steps.push(step("cs_mip", &level(&height.texture, mip - 1), &height.texture, mip));
         }
-        steps.push(step("cs_minmax_base", &[&level(&height.texture, 0)], &minmax.texture, 0));
+        steps.push(step("cs_minmax_base", &level(&height.texture, 0), &minmax.texture, 0));
         for mip in 1..minmax.texture.mip_level_count() {
-            steps.push(step("cs_minmax_mip", &[&level(&minmax.texture, mip - 1)], &minmax.texture, mip));
+            steps.push(step("cs_minmax_mip", &level(&minmax.texture, mip - 1), &minmax.texture, mip));
         }
         init.fields.register("height", height.clone());
         init.fields.register("height_minmax", minmax);
@@ -242,12 +220,8 @@ impl HeightField {
         if pending == Pending::Nothing {
             return false;
         }
-        let source = match (ctx.switches.on("surface_godot"), ctx.switches.on("surface_synth")) {
-            (true, _) if self.base[1].is_some() => Some(1),
-            (_, true) => None,
-            _ => Some(0),
-        };
-        if source.is_none() && pending == Pending::Synth {
+        let synth = ctx.switches.on("surface_synth");
+        if synth && pending == Pending::Synth {
             let budget = ctx.switches.get("synth_budget").max(0.0) as f64 * 1e6;
             let whole = texels.is_none() && (ctx.world_dirty || ctx.accumulate || budget == 0.0);
             let budget = if whole { u64::MAX } else { texels.unwrap_or(budget as u64) };
@@ -263,19 +237,16 @@ impl HeightField {
         }
         ctx.trace.event("Höhe fertig");
         let copied;
-        let base = match source {
-            Some(k) => {
-                self.synth.start(); // falls ein Schalter sie mittendrin abgelöst hat
-                self.base[k].as_ref()
-            }
-            None => {
-                copied = self.copy.step(&self.synth.take());
-                Some(&copied)
-            }
+        let base = if synth {
+            copied = self.copy.step(&self.synth.take());
+            &copied
+        } else {
+            self.synth.start(); // falls ein Schalter sie mittendrin abgelöst hat
+            &self.base
         };
         let mut pass = ctx.compute(encoder, PASS);
         pass.set_bind_group(1, &self.channel, &[]);
-        for (pipeline, group, size) in base.into_iter().chain(&self.steps) {
+        for (pipeline, group, size) in std::iter::once(base).chain(&self.steps) {
             pass.set_pipeline(pipeline);
             pass.set_bind_group(3, group, &[]);
             pass.dispatch_workgroups(size.div_ceil(8), size.div_ceil(8), 1);

@@ -4,23 +4,19 @@ License 2.0 (https://mozilla.org/MPL/2.0/):
 
 - SimCore/Sources/SimCore/ErosionFilter.swift
   (Swift port of the erosion filter by Rune Skovbo Johansen)
-- game/shaders/erosion_filter.gdshaderinc
-  (GLSL port of the same filter, used by game/shaders/terrain.gdshader)
 - docs/references/runevision-erosion/shader_buffer_Buffer_A.glsl
   (original GLSL, copyright (c) 2025 Rune Skovbo Johansen)
 
 Third-party assets in the public domain (CC0 1.0 Universal, no attribution
 required; listed for provenance):
 
-- game/assets/materials/scan_albedo.png, game/assets/materials/scan_normal.png
-  (packed by scripts/look/pack_scan_materials.py from CC0 scans by Poly Haven,
-  https://polyhaven.com, and ambientCG, https://ambientcg.com; sources and
-  SHA-256 in game/assets/materials/MANIFEST.md)
+- scan_albedo.png, scan_normal.png in experiments/river-renderer/assets/materials/
+  (packed by experiments/river-renderer/scripts/pack_scan_materials.py from CC0
+  scans by Poly Haven, https://polyhaven.com, and ambientCG, https://ambientcg.com;
+  sources and SHA-256 in the MANIFEST.md next to them)
 
-The compute shaders in game/shaders/amplify/ (terrain amplification, driven
-by game/scripts/TerrainAmplifier.gd) and
-experiments/river-renderer/shaders/fields/synth.wgsl adapt the erosion, thermal and
-deposition passes of "Terrain Amplification using Multi-scale Erosion"
+The compute shader experiments/river-renderer/shaders/fields/synth.wgsl adapts the
+erosion, thermal and deposition passes of "Terrain Amplification using Multi-scale Erosion"
 (https://github.com/H-Schott/MultiScaleErosion), which is distributed under
 the MIT License:
 

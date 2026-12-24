@@ -1,27 +1,22 @@
 #!/usr/bin/env python3
-"""Packt die Scan-Materialien (#237) in zwei Textur-Arrays für Godot.
+"""Packt die Scan-Materialien (#237) in zwei gestapelte Bilder für den Renderer.
 
-    python3 -I scripts/look/pack_scan_materials.py <quell-ordner> <ziel-ordner>
+    python3 -I scripts/pack_scan_materials.py <quell-ordner> <ziel-ordner>
 
 Die Quellsätze (CC0, ambientCG / Poly Haven) liegen NICHT im Repo; welcher Satz
 welche Ebene wird, steht in LAYERS unten, Herkunft und SHA-256 der Quellen in
-game/assets/materials/MANIFEST.md. Ergebnis (Ebenen senkrecht gestapelt, je
-SIZE×SIZE, von Godot als Texture2DArray importiert):
+assets/materials/MANIFEST.md. Ergebnis (Ebenen senkrecht gestapelt, je SIZE×SIZE,
+geladen von crates/renderer/src/fields/relief/scans.rs):
 
   scan_albedo.png  RGB Albedo (sRGB), mittlere lineare Helligkeit je Ebene auf
-                   SCAN_ALBEDO_MEAN normiert und um DESATURATE (oder den Wert
-                   der Ebene) entsättigt (den Ton setzt der Shader); A Höhe, je
+                   ALBEDO_MEAN normiert und um DESATURATE (oder den Wert der
+                   Ebene) entsättigt (den Ton setzt der Shader); A Höhe, je
                    Ebene auf 0 … 1 gestreckt.
   scan_normal.png  RG Normale (OpenGL), B Rauheit, A 255.
 
-Normiert wird, damit der Shader Albedo / SCAN_ALBEDO_MEAN als Detail um 1 lesen und
-die Grundfarben behalten kann (Fels dunkelgrau seit #174 D).
-
-Der Shader ist die eine Quelle des Vertrags (Issue #259): den Mittelwert liest das
-Skript als SCAN_ALBEDO_MEAN aus game/shaders/scan_material.gdshaderinc, und
-jede Ebene in LAYERS muss dort als SCAN_<NAME> mit ihrem Index stehen. Fehlt
-etwas oder passt die Reihenfolge nicht, bricht das Skript vor dem Packen ab;
-ohne Packlauf prüft dasselbe SimCoreTests/ScanMaterialPackTests.swift.
+Die Ebenen nennt der Shader (SCAN_<NAME> in shaders/fields/relief/material.wgsl):
+Passt die Reihenfolge in LAYERS nicht dazu, bricht das Skript vor dem Packen ab
+(Issue #259).
 """
 import hashlib
 import re
@@ -31,8 +26,9 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
-SHADER = Path(__file__).resolve().parents[2] / "game/shaders/scan_material.gdshaderinc"
+SHADER = Path(__file__).resolve().parents[1] / "shaders/fields/relief/material.wgsl"
 SIZE = 1024
+ALBEDO_MEAN = 0.18
 DESATURATE = 0.5
 
 # Ebene → (Quellordner, Dateimuster für Albedo, Normal-GL, Rauheit, Höhe[,
@@ -70,26 +66,13 @@ LAYERS = [
 ]
 
 
-def shader_contract(path: Path = SHADER) -> float:
-    """Liest SCAN_ALBEDO_MEAN aus dem Shader-Include und prüft die Ebenen-
-    Indizes gegen LAYERS. Gibt den Albedo-Mittelwert zurück."""
-    # Wie der Swift-Wächter (SourceProbe): Kommentare in EINEM Durchlauf von
-    # links (ein `/*` in einem `//`-Kommentar öffnet keinen Block), bei
-    # doppelter Definition gilt die erste.
-    code = re.sub(r"//[^\n]*|/\*.*?\*/", "", path.read_text(encoding="utf-8"), flags=re.S)
-    consts = {}
-    for key, value in re.findall(r"const\s+float\s+(SCAN_\w+)\s*=\s*([-+0-9.eE]+)\s*;", code):
-        consts.setdefault(key, value)
-    if "SCAN_ALBEDO_MEAN" not in consts:
-        raise SystemExit(f"{path}: SCAN_ALBEDO_MEAN fehlt")
-    for index, (name, *_) in enumerate(LAYERS):
-        key = f"SCAN_{name.upper()}"
-        if key not in consts:
-            raise SystemExit(f"{path}: {key} fehlt (Ebene {index} in LAYERS)")
-        if float(consts[key]) != float(index):
-            raise SystemExit(f"{path}: {key} = {consts[key]}, in LAYERS steht die Ebene "
-                             f"an Platz {index}; Reihenfolge angleichen und neu packen")
-    return float(consts["SCAN_ALBEDO_MEAN"])
+def check_layers(path: Path = SHADER):
+    """Bricht ab, wenn LAYERS nicht zu den Ebenen-Konstanten des Shaders passt."""
+    consts = re.findall(r"^const SCAN_(\w+): i32 = (\d+);", path.read_text(encoding="utf-8"), re.M)
+    wanted = {name.lower(): int(value) for name, value in consts}
+    ours = {name: index for index, (name, *_) in enumerate(LAYERS)}
+    if ours != wanted:
+        raise SystemExit(f"{path}: Ebenen {wanted}, in LAYERS {ours}")
 
 
 def srgb_to_lin(c):
@@ -120,7 +103,7 @@ def load(path: Path, mode: str) -> np.ndarray:
 
 
 def pack(src: Path, dst: Path):
-    albedo_mean = shader_contract()
+    check_layers()
     albedo_rows, normal_rows, used = [], [], []
     for name, folder, pats, *rest in LAYERS:
         desaturate = rest[0] if rest else DESATURATE
@@ -133,7 +116,7 @@ def pack(src: Path, dst: Path):
         lin = srgb_to_lin(load(f_alb, "RGB"))
         lum = lin @ np.array([0.2126, 0.7152, 0.0722])
         lin = lin + (lum[..., None] - lin) * desaturate
-        lin *= albedo_mean / max(lum.mean(), 1e-4)
+        lin *= ALBEDO_MEAN / max(lum.mean(), 1e-4)
         hgt = load(f_hgt, "L")
         lo, hi = np.percentile(hgt, [1, 99])
         hgt = np.clip((hgt - lo) / max(hi - lo, 1e-4), 0, 1)
@@ -150,7 +133,6 @@ def pack(src: Path, dst: Path):
         Image.fromarray(arr, "RGBA").save(dst / fname, optimize=True)
         sha = hashlib.sha256((dst / fname).read_bytes()).hexdigest()
         print(f"{fname}: {(dst / fname).stat().st_size / 1e6:.1f} MB  sha256 {sha}")
-    print(f"Gepackt mit `SCAN_ALBEDO_MEAN = {albedo_mean!r}` (Zeile für MANIFEST.md)")
     print("Quellen:")
     for f in used:
         print(f"  {hashlib.sha256(f.read_bytes()).hexdigest()}  {f.relative_to(src)}")

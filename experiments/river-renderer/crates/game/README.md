@@ -7,7 +7,7 @@ steht in `docs/LIVE_PLAN.md` § 4 und § 5.
 # Aus experiments/river-renderer. Linux: vorher Swift wie in AGENTS.md § Befehle einrichten.
 cargo build --release -p game --features bridge
 target/release/riversim                             # neue Insel, Seed 1337 (--seed 42 = eine andere)
-target/release/riversim welt.rsworld                # ab einem Spielstand, auch aus Godot
+target/release/riversim welt.rsworld                # ab einem Spielstand
 target/release/riversim --check                     # Echtzeit-Prüfung, Pflicht vor jeder Abgabe
 target/release/riversim --input                     # Maus, Tasten und Oberfläche im Fenster (macOS)
 target/release/riversim --demo bilder/ --ui         # Strich und Zeitraffer als Bilder, mit Oberfläche
@@ -126,25 +126,20 @@ Stands, ohne die Feinheiten der Synthese.
 
 Bewegungen bekommen je Bild höchstens 0,1 s, auch nach einem langen Hänger.
 
-## Unterschiede zu Godot
+## Pinsel und Bedienung
 
-- Kleinster Pinselradius 0,6 statt 3 Einheiten (rund vier Sim-Zellen), für schmale Durchlässe.
-- Statt der Gitterkuppel zeigt der Pinsel den Rand seines Wirkbereichs und darin je Werkzeug ein
-  eigenes Zeichen. Einebnen und Spitzhacke färben vor dem Klick, was sie bewegen (`outlook.rs`):
+- Kleinster Pinselradius 0,6 Einheiten (rund vier Sim-Zellen), für schmale Durchlässe.
+- Der Pinsel zeigt den Rand seines Wirkbereichs und darin je Werkzeug ein eigenes Zeichen, auch im
+  Zeitraffer. Einebnen und Spitzhacke färben vor dem Klick, was sie bewegen (`outlook.rs`):
   Orange wird abgetragen, Blau aufgefüllt, gerechnet für eine Sekunde Einebnen bzw. einen Hieb.
   Wo Gletscher liegt, wirkt kein Werkzeug: Dort bleibt die Farbe weg, und der Rand ist eisblau.
 - Bei der Spitzhacke steht statt des Rands die Kante, an der der Hieb endet. Er ist aus der Ferne
   nur ein paar Pixel groß, deshalb steht am Pinsel ein Schnitt quer zum Blick: das Gelände danach,
   orange der Abtrag, eisblau, was stehen bleibt. Höhe und Breite haben denselben Maßstab.
-- Der Pinsel ist auch im Zeitraffer zu sehen, in Godot nur in der Pause und beim Malen.
-- Im Zeitraffer läuft die Zeit beim Malen weiter, in Godot hält sie an.
+- Im Zeitraffer läuft die Zeit beim Malen weiter.
 - Zeitsprünge haben Fortschritt und Abbruch.
-- Das Spiel beginnt mit der Ansicht F1.
-- Die Sonne steht anders als in Godot (README des Renderers, „Licht und Luft“). `--mood name`
-  startet in einer Lichtstimmung, Taste `L` wechselt sie im Lauf.
-- Es fehlen: Diagnose-Kennzahlen, Δ-Karte und Referenzpunkt (die Brücke reicht sie nicht durch), die
-  Wahl der Qualitätsstufe (die Auflösung regelt sich nach der GPU-Zeit) und der Weichzeichner
-  hinter den Panels.
+- Das Spiel beginnt mit der Ansicht F1. `--mood name` startet in einer Lichtstimmung, Taste `L`
+  wechselt sie im Lauf.
 
 ## Unbesehen
 

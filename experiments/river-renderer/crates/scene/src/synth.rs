@@ -160,7 +160,6 @@ pub fn write(dir: &Path, n: usize) -> Result<(), SceneError> {
         camera: Camera {
             world_from_camera: look_at([18.0, 30.0, 62.0], [0.0, 4.0, -5.0]),
             fov_y_deg: 50.0,
-            projection: None,
             near: 0.05,
             far: 1000.0,
             viewport: [960, 540],

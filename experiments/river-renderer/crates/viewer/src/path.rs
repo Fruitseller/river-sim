@@ -1,8 +1,7 @@
 //! Kamerafahrten (`paths/*.json`): Stützpunkte in Orbit-Größen, ausgedrückt
 //! RELATIV zu den Kameras der drei Exporte einer Welt und zu ihrem Hauptlauf,
 //! damit dieselbe Datei für jede Welt gilt. `resolve` rechnet daraus je Bild
-//! einen absoluten Orbit; `rr path --resolved datei.json` schreibt diese
-//! Tabelle, mit der sich dieselbe Fahrt in Godot nachstellen lässt.
+//! einen absoluten Orbit; `rr path --resolved datei.json` schreibt diese Tabelle.
 //!
 //! Werte eines Stützpunkts:
 //! - `target`: `{"view": "nah"}` Ziel jener Export-Kamera, oder `{"river": s}`
@@ -310,7 +309,7 @@ impl Fahrt {
         let name = args.opt("path").unwrap_or("fluss");
         if name == "kamera" {
             // Stehende Kamera (Export oder `--orbit`): `--to` Sekunden lang, sonst ein
-            // Bild, als Tabelle für Standmessungen in Godot.
+            // Bild.
             let own = crate::orbit(args, scene)?.unwrap_or_else(|| Orbit::from_manifest(&scene.manifest));
             let fps: u32 = args.num("fps", 60)?;
             let count = (args.num("to", 0.0f32)? * fps as f32).round().max(1.0) as usize;
@@ -367,8 +366,7 @@ impl Fahrt {
         Ok(())
     }
 
-    /// Absolute Orbit-Tabelle je Bild, zum Nachfahren in Godot
-    /// (`cam_target`, `cam_dist`, `cam_yaw`, `cam_pitch`).
+    /// Absolute Orbit-Tabelle je Bild.
     fn table(&self, lens: &Camera) -> serde_json::Value {
         let row = |(k, o): (usize, &Orbit)| {
             serde_json::json!({
