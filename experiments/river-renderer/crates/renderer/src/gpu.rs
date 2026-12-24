@@ -81,9 +81,9 @@ impl Gpu {
     }
 
     /// Führt `f` in Fehlerbereichen aus; ein Fehler (z. B. ungültige Pipeline
-    /// nach Shader-Änderung) wird zum `Err`, statt das Programm über den
-    /// Standard-Handler abzubrechen. Lehnt der Treiber eine Pipeline ab,
-    /// meldet wgpu das als `Internal`.
+    /// nach Shader-Änderung) wird zum `Err`, statt nur gemeldet und
+    /// gezählt zu werden. Lehnt der Treiber eine Pipeline ab, meldet wgpu das
+    /// als `Internal`.
     pub fn validated<T>(&self, f: impl FnOnce() -> anyhow::Result<T>) -> anyhow::Result<T> {
         let outer = self.device.push_error_scope(wgpu::ErrorFilter::Internal);
         let inner = self.device.push_error_scope(wgpu::ErrorFilter::Validation);

@@ -38,7 +38,7 @@ Regeln, damit mehrere Agenten parallel bauen können:
   im Viewer per Taste). Der A/B-Beweis „mit/ohne" gehört zu jeder Abgabe.
 - **Linear, HDR, Reverse-Z.** Zwischenziele `Rgba16Float`, Tiefe `Depth32Float`
   mit umgekehrtem Z, Tonemapping erst im letzten Pass.
-- **Shader ohne Neubau.** WGSL wird beim Start gelesen (im Viewer `R` lädt neu).
+- **Shader ohne Neubau.** WGSL liest jeder neue Renderer von der Platte (`R` lädt neu).
   Übersetzt wird je GPU-Gerät nur, was sich geändert hat.
 - **Bild zuerst.** `rr shot <export> --out bild.png` rendert die Export-Kamera in
   Exportgröße ohne Fenster; jede Abgabe enthält Bilder für `nah`, `tal`,

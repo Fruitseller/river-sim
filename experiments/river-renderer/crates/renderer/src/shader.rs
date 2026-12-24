@@ -95,8 +95,8 @@ impl ShaderLib {
         Ok(())
     }
 
-    /// Liest, prüft (naga) und übersetzt einen Shader. Unverändert nur einmal je Gerät
-    /// ([`crate::programs`]).
+    /// Liest, prüft (naga) und übersetzt einen Shader, in einem Bau nur, wenn er nicht
+    /// schon im Vorrat liegt ([`crate::programs`]).
     pub fn module(&self, device: &wgpu::Device, entry: &str) -> Result<wgpu::ShaderModule, ShaderError> {
         let pre = self.preprocess(entry)?;
         programs::module(entry, &pre.code, || {

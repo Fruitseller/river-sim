@@ -14,9 +14,13 @@ use std::convert::Infallible;
 use std::marker::PhantomData;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-/// So viele Bauten lang bleibt liegen, was keiner mehr braucht (alte Fassungen beim Bearbeiten
-/// der Shader).
+/// So viele Bauten lang bleibt liegen, wonach keiner fragt (alte Fassungen beim Bearbeiten der
+/// Shader).
 const KEEP: u64 = 8;
+/// Layouts verfallen nie. Einige behält der Renderer beim Neuladen (Taste R), ohne nach ihnen zu
+/// fragen, und an ihnen hängen die Schlüssel der Pipelines. Es werden nicht mehr: Sie stehen im
+/// Rust-Code, nicht im Shader.
+const FOREVER: u64 = u64::MAX;
 
 /// Der Vorrat eines Geräts, s. [`crate::Gpu::programs`].
 #[derive(Clone, Default)]
@@ -105,7 +109,7 @@ impl Stock {
     fn add(&mut self, new: Stock) {
         self.build += 1;
         let (build, made) = (self.build, &mut self.made);
-        fn merge<T>(slots: &mut Vec<Slot<T>>, new: Vec<Slot<T>>, build: u64, made: &mut usize) {
+        fn merge<T>(slots: &mut Vec<Slot<T>>, new: Vec<Slot<T>>, keep: u64, build: u64, made: &mut usize) {
             for slot in new {
                 // Ein gleichzeitiger Bau kann schneller gewesen sein. Pipelines zu unserem Modul, das dann
                 // wegfällt, trifft keiner mehr; sie verfallen mit KEEP.
@@ -114,15 +118,15 @@ impl Stock {
                     *made += 1;
                 }
             }
-            slots.retain(|s| s.used + KEEP >= build);
+            slots.retain(|s| build - s.used <= keep);
         }
-        merge(&mut self.modules, new.modules, build, made);
-        merge(&mut self.groups, new.groups, build, made);
-        merge(&mut self.layouts, new.layouts, build, made);
-        merge(&mut self.render, new.render, build, made);
-        merge(&mut self.compute, new.compute, build, made);
+        merge(&mut self.modules, new.modules, KEEP, build, made);
+        merge(&mut self.groups, new.groups, FOREVER, build, made);
+        merge(&mut self.layouts, new.layouts, FOREVER, build, made);
+        merge(&mut self.render, new.render, KEEP, build, made);
+        merge(&mut self.compute, new.compute, KEEP, build, made);
         #[cfg(test)]
-        merge(&mut self.plain, new.plain, build, made);
+        merge(&mut self.plain, new.plain, KEEP, build, made);
     }
 }
 

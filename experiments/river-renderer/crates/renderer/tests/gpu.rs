@@ -379,10 +379,22 @@ fn a_reload_translates_only_what_changed() {
         assert_same(px, &t.frame(&camera), &format!("wiederhergestellt, Bild {k}"));
     }
     assert_eq!(t.gpu.programs.made(), made, "der alte Shader liegt noch im Vorrat");
+    // Beim Neuladen behält der Renderer seine gemeinsamen Layouts, ohne nach ihnen zu fragen. Dem nächsten
+    // Weltstand müssen sie trotzdem noch liegen: Mit neuen verfehlten alle Pipelines ihren Schlüssel.
+    for _ in 0..10 {
+        t.r.reload_shaders(&t.gpu).unwrap();
+    }
+    anew(&t, Offscreen::FORMAT).unwrap();
+    assert_eq!(t.gpu.programs.made(), made, "ein neuer Weltstand nach vielen Neuladungen");
+    // Gegenprobe: Das waren genug, die Fassung mit halbem Licht ist verfallen.
+    edit("dither(clamp(c,", "dither(clamp(0.5 * c,");
+    t.r.reload_shaders(&t.gpu).unwrap();
+    assert_eq!(t.gpu.programs.made(), made + 4, "die alte Fassung liegt noch, der Test oben sagt nichts");
+    std::fs::write(&file, &original).unwrap();
     // Gleicher Shader, anderes Ziel: Das ist eine andere Pipeline.
     let other = [wgpu::TextureFormat::Rgba8UnormSrgb, wgpu::TextureFormat::Bgra8UnormSrgb];
     anew(&t, other.into_iter().find(|f| *f != Offscreen::FORMAT).unwrap()).unwrap();
-    assert!(t.gpu.programs.made() > made, "das Ausgabeformat fehlt im Schlüssel");
+    assert!(t.gpu.programs.made() > made + 4, "das Ausgabeformat fehlt im Schlüssel");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
