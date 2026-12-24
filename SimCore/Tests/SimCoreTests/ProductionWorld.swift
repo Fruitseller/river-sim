@@ -78,10 +78,10 @@ final class ProductionWorld {
         return self.advanced(to: 5_000).state
     }()
 
-    /// Jahr 20.000, nur lesen. Eine geteilte Welt hält vorher alle Zwischenstände fest, der
-    /// nächste Test könnte sie brauchen.
+    /// Jahr 20.000, nur lesen. Vorher werden alle Zwischenstände festgehalten, auch für die Welt
+    /// eines einzelnen Tests: So bleibt jede Lesefolge erlaubt.
     private(set) lazy var end: Terrain = {
-        if self.config.iceEnabled && Self.sharedSeeds.contains(self.terrain.seed) { _ = self.at5000 }
+        if self.config.iceEnabled { _ = self.at5000 }
         let t = self.advanced(to: 20_000)
         self.fingerprint = t.fingerprint()
         return t

@@ -190,7 +190,8 @@ Ohne den Extension-Bau ist die Pflichtsuite der langsamste Job: im Median 15,5 m
 Teil 1 sammelt die Klassen, die sich eine Produktionswelt teilen
 (`SimCoreTests/ProductionWorld.swift`). Jeder Teil ist ein eigener Prozess: Eine Klasse in
 einem anderen Teil rechnet dieselbe Welt dort noch einmal. Der Rest ist nach gemessener
-Laufzeit verteilt, je rund 165 bis 195 s von 556 s (Lauf 51671742621). `rest` überspringt
+Laufzeit verteilt: Testzeit 177, 180 und 207 s (Median aus den Läufen 51673303637,
+51676129952 und 51678219902). `rest` überspringt
 genau die Muster, nach denen 1 und 2 auswählen. Kein Test kann also zwischen die Teile
 fallen, und eine neue Klasse braucht keinen Eintrag. Wächst ein Teil deutlich über die
 anderen, verschiebt man eine Klasse.
@@ -219,7 +220,7 @@ einem Job bei 8,4 bis 14,8 min (Median 13,6 min, 23 Läufe) und in drei Teilen z
 Produktionswelten (Seeds 1337 und 20) je selbst bis Jahr 20.000. Jetzt entsteht jede Welt
 einmal je Prozess. Ein Lauf vorher (51669634577) gegen einen nachher (51671742621): Die
 betroffenen Klassen brauchen 166 statt 345 s, alle anderen 389 statt 370 s (Runner), der
-langsamste Teil 212 statt 267 s. 751 Tests und 85 übersprungene wie zuvor. Alle elf
+langsamste Teil 212 statt 267 s (beide noch vor der Aufteilung oben). 751 Tests und 85 übersprungene wie zuvor. Alle elf
 Messzeilen dieser Wächter sind Zeichen für Zeichen gleich. Der Preis ist Speicher: Der
 Testprozess von Teil 1 braucht in der Spitze 2,2 GB. Gegenprobe (Lauf 51673303637): Ein Test,
 der die geteilte Welt ein Jahr weiterrechnet, wird rot, ebenso alle, die sie danach lesen.
