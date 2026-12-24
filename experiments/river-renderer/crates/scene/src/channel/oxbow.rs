@@ -44,13 +44,18 @@ pub fn drain(input: &mut Input, arms: &[Arm]) {
     }
 }
 
+/// Lage der Orte `line` (Zellen) entlang des Winds, −1 Luv … +1 Lee: An dieses Ende treiben Wasserlinsen.
+pub(super) fn lee(line: impl Iterator<Item = [f32; 2]>) -> Vec<f32> {
+    let along: Vec<f32> = line.map(|p| p[0] * WIND[0] + p[1] * WIND[1]).collect();
+    let (near, far) = along.iter().fold((f32::MAX, f32::MIN), |(a, b), &v| (a.min(v), b.max(v)));
+    along.iter().map(|v| 2.0 * (v - near) / (far - near).max(1.0) - 1.0).collect()
+}
+
 fn water(input: &Input, quality: &Quality, arm: &Arm, pool: &Pool) -> Vec<Station> {
     let line = &arm.sections[pool.sections.clone()];
     let (m, level) = (line.len(), pool.level);
     let marsh = smoothstep(0.8 * OPEN, 1.2 * OPEN, pool.fill);
-    // Lage entlang des Winds: ans Lee-Ende treiben Wasserlinsen.
-    let along: Vec<f32> = line.iter().map(|s| s.pos[0] * WIND[0] + s.pos[1] * WIND[1]).collect();
-    let (near, far) = along.iter().fold((f32::MAX, f32::MIN), |(a, b), &v| (a.min(v), b.max(v)));
+    let lee = lee(line.iter().map(|s| s.pos));
     let mid = line[m / 2].pos;
     let tint = quality.at(input, mid[0], mid[1]);
     let mut s = 0.0;
@@ -80,7 +85,7 @@ fn water(input: &Input, quality: &Quality, arm: &Arm, pool: &Pool) -> Vec<Statio
                 bar: [0.15 * half; 2],
                 // Klar, aber braun von Laub: dunkel, sobald es knietief ist.
                 tint: [0.0, 0.0, tint[2].max(0.8)],
-                veil: [2.0 * (along[i] - near) / (far - near).max(1.0) - 1.0, 0.0, 0.0],
+                veil: [lee[i], 0.0, 0.0],
                 open: 1.0,
                 hold: 1.0,
                 ..Station::default()

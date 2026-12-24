@@ -52,6 +52,12 @@ fn bed_share(bed: vec2<f32>) -> f32 {
     return clamp((1.0 - bed.y) / (1.0 - OPENING_DURATION), 0.0, 1.0);
 }
 
+// Wie lange (Anteil des Übergangs) das Bett zur Uhr `now` schon auf- oder zugeht. Im Texel steht sein Beginn mit
+// `bed_share` gewichtet, sonst begänne es an seinem Rand früher als in der Mitte.
+fn bed_age(bed: vec2<f32>, now: f32) -> f32 {
+    return now - bed.x / max(bed_share(bed), 1e-3);
+}
+
 // Örtlicher Fortschritt zu den Uhrzeiten `at` aus einem Texel von `opening_field` und `drift_field`.
 fn settle_of(bed: vec2<f32>, drift: vec4<f32>, at: vec2<f32>) -> vec2<f32> {
     let share = bed_share(bed);
@@ -76,9 +82,10 @@ fn settle_of(bed: vec2<f32>, drift: vec4<f32>, at: vec2<f32>) -> vec2<f32> {
 }
 
 // Wie weit ein altes Bett keinen Zufluss mehr hat, 0…1: Der neue Weg nimmt ihm das Wasser, ehe es verlandet, von
-// seinem Einlauf stromab. `bed`, `clock` und `age` wie in `Glide`. Ohne eigene Uhr verlandet es von Anfang an: Bis sein Zufluss trockenfällt, strömt es aus.
+// seinem Einlauf stromab. `bed`, `clock` und `age` wie in `Glide`. Ohne eigene Uhr verlandet es von Anfang an: Bis sein
+// Zufluss trockenfällt, strömt es aus.
 fn cut_from_flow(bed: f32, clock: f32, age: f32) -> f32 {
-    let t = smoothstep(-0.325, -0.075, age);
+    let t = smoothstep(-0.15, 0.10, age);
     return max(smoothstep(0.15, 0.5, clock), select(0.0, t, bed > 0.0));
 }
 
@@ -86,7 +93,7 @@ fn cut_from_flow(bed: f32, clock: f32, age: f32) -> f32 {
 // als eines davon braucht, holt es einmal: Der Wasserpass fragt je Bildpunkt an vielen Orten.
 struct Glide {
     clock: vec2<f32>, // x jetzt, y im vorigen Bild: 0 alter, 1 neuer Stand, nie später fertig als `frame.settle`
-    age: f32,         // Uhr minus Ankunft des Wassers (negativ: es kommt noch), gilt nur mit `bed`
+    age: f32,         // s. `bed_age` (negativ: noch nicht), gilt nur mit `bed`
     bed: f32,         // Anteil neues Flussbett
     shift: vec2<f32>, // Versatz eines wandernden Laufs (Welt, xz), null fern davon
     struck: f32,      // s. `struck_at`
@@ -102,10 +109,10 @@ fn glide_at(xz: vec2<f32>) -> Glide {
     let drift = textureSampleLevel(drift_field, samp_linear, sim_uv(xz), 0.0);
     // Fast überall: weder Bett noch wandernder Lauf.
     if (all(drift == vec4<f32>(0.0))) {
-        return Glide(frame.settle.xy, frame.settle.x - 0.5, 0.0, vec2<f32>(0.0), struck_at(xz), false, 0.0, 0.0);
+        return Glide(frame.settle.xy, frame.settle.x, 0.0, vec2<f32>(0.0), struck_at(xz), false, 0.0, 0.0);
     }
     let bed = textureSampleLevel(opening_field, samp_linear, sim_uv(xz), 0.0).xy;
-    var g = Glide(settle_of(bed, drift, frame.settle.xy), frame.settle.x - bed.x - 0.5 * bed.y, bed_share(bed),
+    var g = Glide(settle_of(bed, drift, frame.settle.xy), bed_age(bed, frame.settle.x), bed_share(bed),
         vec2<f32>(0.0), struck_at(xz), bed.y < 1.0, 0.0, 0.0);
     let far = length(drift.xy);
     if (far > 0.0 && sw_on(SW_SETTLE_DRIFT)) {

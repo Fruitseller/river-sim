@@ -377,6 +377,33 @@ fn every_place_arrives_by_the_end_of_the_glide() {
     }
 }
 
+/// Ein verlassenes Bett verliert seinen Zufluss über die ganze Breite zugleich: An seinem Rand, wo das Feld in den
+/// gewöhnlichen Gang ausläuft, nicht früher als in der Mitte.
+#[test]
+fn an_abandoned_bed_loses_its_inflow_across_its_whole_width() {
+    let Some(mut t) = rig("zufluss", &["height_res=512", "channel_res=512"]) else { return };
+    let camera = t.camera;
+    t.frame(&camera);
+    // Beginn 0,5 und 0,65, Gewicht 1 … 0,1, wie `opening.rs` beide ins Texel mischt.
+    let texel = |k: usize| (0.5 + 0.15 * (k / 10) as f32, 1.0 - 0.1 * (k % 10) as f32);
+    let beds: Vec<[f32; 4]> = (0..20).map(texel).map(|(start, w)| [w * start, 1.0 - 0.65 * w, 0.0, 0.0]).collect();
+    let body = "let c = vec3<f32>(0.45, 0.6, 0.75); data[id.x] = vec4<f32>(cut_from_flow(1.0, 0.0, bed_age(p.xy, c.x)), cut_from_flow(1.0, 0.0, bed_age(p.xy, c.y)), cut_from_flow(1.0, 0.0, bed_age(p.xy, c.z)), 0.0);";
+    let probe = Probe { fields: LIVE_FIELDS, import: "common/live.wgsl", body };
+    let cut = run_points_in(&t, probe, &beds, *t.r.frame_uniforms());
+    for bed in cut.chunks(10) {
+        for (k, c) in bed.iter().enumerate() {
+            assert!(
+                (0..3).all(|i| (c[i] - bed[0][i]).abs() < 1e-3),
+                "Gewicht {}: {c:?} statt {:?}",
+                texel(k).1,
+                bed[0]
+            );
+        }
+    }
+    // Am Einlauf versiegt er zuerst.
+    assert!((0..2).all(|i| cut[0][i] > cut[10][i] + 0.05) && cut[0][2] == 1.0 && cut[10][2] == 1.0, "{cut:?}");
+}
+
 /// Zwischen einem wandernden Lauf und einem neuen Bett liegt keine Naht: Sind beide weiter als der
 /// gewöhnliche Gang, ist es auch jeder Ort dazwischen. Sonst stünde dort altes Land als Nadel im Fluss.
 #[test]

@@ -50,6 +50,7 @@ const FINE: usize = 2;
 const CLOSES: f32 = 0.50;
 /// So viel später leert es sich am unteren Ende: Der Zufluss versiegt oben, das Wasser darin läuft noch ab.
 const DRAINS: f32 = 0.15;
+const _: () = assert!(CLOSES + DRAINS + DURATION <= 1.0, "ein verlassenes Bett ginge erst nach dem Übergang zu");
 
 /// Kleinste Ankunft an jedem Ort, der seine eigene Uhr hat.
 const TOUCHED: f32 = 1e-3;

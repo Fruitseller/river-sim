@@ -284,7 +284,8 @@ fn grow(
         .map(|(s, was)| match *was {
             Some((o, lag)) => {
                 let along = along(o, s);
-                let mut lag = lag.copied().unwrap_or_default();
+                // Führt das Bett wieder einen Lauf, steht darin nichts mehr.
+                let mut lag = Lag { calm: 0.0, pool: 0.0, ..lag.copied().unwrap_or_default() };
                 // Ohne vergangene Zeit war es der Pinsel: das Ziel springt mit, der Rückstand bleibt.
                 if passed > 0.0 {
                     let (had, full) = (size(o), size(s));
@@ -485,7 +486,8 @@ fn dried(shown: &[Run], input: &Input, now: &Near, goal: &Near, passed: f32) -> 
             let wide = range.start.saturating_sub(3)..(range.end + 3).min(run.stations.len());
             let m = wide.len();
             let since = run.since + passed;
-            // Lässt die Sim nebenan selbst einen Altarm stehen, ist dort das Wasser der Schleife.
+            // Lässt die Sim nebenan selbst einen Altarm stehen, ist dort das Wasser der Schleife. Einer, der zu schmal
+            // ist, um das Bett zu decken, liegt im Tümpel: Im Raster ist beides eine Fläche.
             let beside = [range.start.checked_sub(1), Some(range.end)].into_iter().flatten();
             let oxbow = beside.filter_map(|i| goal.find(run.stations.get(i)?, 0.6)).any(|(o, _)| o.speed <= 0.0);
             let full = match &run.full[..] {
@@ -502,6 +504,11 @@ fn dried(shown: &[Run], input: &Input, now: &Near, goal: &Near, passed: f32) -> 
             };
             let pools = calm.iter().zip(&arm.stations).map(|(c, s)| c * smoothstep(0.45, 0.15, s.riffle)).collect();
             let (calm, pools) = (tapered(calm), tapered(pools));
+            if !run.dry {
+                // Mit dem Zufluss geht auch dessen Fahne, gezählt wird wie im Altarm.
+                let lee = super::oxbow::lee(arm.stations.iter().map(|s| s.pos.map(|v| v / input.cell)));
+                arm.stations.iter_mut().zip(lee).for_each(|(s, lee)| s.veil = [lee, 0.0, 0.0]);
+            }
             for (i, ((s, lag), lean)) in
                 arm.stations.iter_mut().zip(&run.lag[wide.clone()]).zip(&lean[wide]).enumerate()
             {
@@ -880,6 +887,57 @@ mod tests {
         for steps in [5, 20] {
             let off = (bed(100.0, steps)[1].unwrap().half[0] - pool.half[0]).abs();
             assert!(off < 1e-3, "in {steps} Schritten um {off} anders");
+        }
+    }
+
+    /// Lässt die Sim in der abgeschnittenen Schleife einen Altarm stehen, ist er ihr Wasser: Die Stücke davor und
+    /// dahinter fallen trocken. Einer, der viel schmaler ist als das Bett, liegt in dessen Tümpel und nimmt ihm nichts.
+    #[test]
+    fn an_oxbow_of_the_sim_is_the_water_of_its_loop() {
+        let left = |half: f32| {
+            let mut memory = Memory::default();
+            memory.step(&input(), 0.0, &[], &mut vec![run(60.0, 0.3)]);
+            let arm = run(60.0, half).into_iter().skip(40).take(40);
+            let arm = arm.map(|s| Station { speed: 0.0, riffle: -0.05, ..s }).collect();
+            let mut shown = vec![run(100.0, 0.3), arm];
+            memory.step(&input(), 150.0, &[], &mut shown);
+            let half = |s: &Station| ((s.s / 0.08) as usize, s.half[0]);
+            shown[2..].iter().flatten().map(half).collect::<Vec<_>>()
+        };
+        let widest = |v: &[(usize, f32)], from: usize, to: usize| {
+            v.iter().filter(|(i, _)| (from..to).contains(i)).map(|p| p.1).fold(0.0, f32::max)
+        };
+        let (full, narrow) = (left(0.3), left(0.1));
+        assert!(widest(&full, 0, 120) < 0.12, "neben dem Altarm {}", widest(&full, 0, 120));
+        assert!(widest(&narrow, 45, 75) > 0.2, "über dem schmalen {}", widest(&narrow, 45, 75));
+    }
+
+    /// Fließt wieder ein Fluss durch ein verlassenes Bett, wird er so schnell schmal wie jeder andere: Dass dort ein
+    /// Tümpel stand, zählt nicht mehr.
+    #[test]
+    fn a_river_back_in_its_old_bed_forgets_the_pool() {
+        let mut memory = Memory::default();
+        memory.step(&input(), 0.0, &[], &mut vec![run(60.0, 0.3)]);
+        memory.step(&input(), 100.0, &[], &mut vec![run(100.0, 0.3)]);
+        memory.step(&input(), 110.0, &[], &mut vec![run(60.0, 0.3)]);
+        let mut shown = vec![run(60.0, 0.05)];
+        memory.step(&input(), 210.0, &[], &mut shown);
+        assert!(shown[0][60].half[0] < 0.12, "nach hundert Jahren noch {}", shown[0][60].half[0]);
+    }
+
+    /// Mit dem Zufluss geht auch die Fahne eines Nebenflusses; im stehenden Wasser zählt die Lage im Wind.
+    #[test]
+    fn an_abandoned_bed_lies_in_the_wind() {
+        let mut memory = Memory::default();
+        let old = run(60.0, 0.3).into_iter().map(|s| Station { veil: [1.0, 0.3, 0.2], ..s }).collect();
+        memory.step(&input(), 0.0, &[], &mut vec![old]);
+        for year in [50.0, 100.0] {
+            let mut shown = vec![run(100.0, 0.3)];
+            memory.step(&input(), year, &[], &mut shown);
+            // Der Wind weht mit dem Lauf.
+            let lee = |i: usize| shown[1][i].veil;
+            assert!(lee(2)[0] < -0.9 && lee(60)[0].abs() < 0.1 && lee(117)[0] > 0.9, "{year}: {:?}", lee(60));
+            assert!(shown[1].iter().all(|s| s.veil[1] == 0.0));
         }
     }
 
