@@ -17,7 +17,9 @@
 //!
 //! Bestellt wird in gleichen Abständen von einem halben Vorlauf (`due`). Bestellte man sofort
 //! nach jedem Tausch, ergäben je zwei Abstände zusammen den Vorlauf, und ein ungleiches Paar
-//! bliebe für immer ungleich: kurz, lang, kurz, lang.
+//! bliebe für immer ungleich: kurz, lang, kurz, lang. Früher geht nur hinaus, was sonst zu spät
+//! käme: Ist der Vorlauf abgebaut, steht das Bild in weniger als einem Umlauf am zuletzt bestellten
+//! Stand.
 //!
 //! Ein Pinselstrich wirkt in der Simulation, also in der Zukunft des Bilds. Sein Unterschied
 //! liegt sofort auf allen gepufferten Höhen und fällt weg, wo sie ihn selbst enthalten.
@@ -160,9 +162,12 @@ impl Clock {
     }
 
     /// Ist im Zeitraffer der nächste Stand zu bestellen? Etwas früher als nach dem halben
-    /// Vorlauf, damit das Warten nicht selbst zum Takt wird.
+    /// Vorlauf, damit das Warten nicht selbst zum Takt wird. Und spätestens, wenn das Bild den
+    /// zuletzt bestellten in weniger als einem Umlauf erreicht: Wartet die Simulation nach einem
+    /// Tempowechsel, stünde der Fluss sonst still, bis der nächste fertig ist.
     pub fn due(&self, rate: f64) -> bool {
-        self.last_year() - self.ordered >= 0.48 * LEAD * rate * self.cycle
+        let new = self.last_year() - self.ordered;
+        new >= 0.48 * LEAD * rate * self.cycle || (new > 0.0 && self.ordered - self.now < self.cycle * self.speed)
     }
 
     /// Der nächste Stand ist bestellt.
@@ -330,48 +335,80 @@ mod tests {
     /// Ein Bild: Jahr, Fortschritt, Höhe, Jahr des gezeigten Stands und das des vorigen.
     type Shown = (f64, f32, f32, f64, f64);
 
-    /// Simulation und Spiel im Kleinen: Höhe = Jahr / 1000, Takt 0,25 s, ein Stand braucht
-    /// `cycle` Sekunden. Nach `pause` Sekunden hält die Simulation. Liefert die Bilder, die
-    /// Zeiten der Tausche und das Jahr der Simulation.
-    fn play(cycle: f64, rate: f64, seconds: f64, pause: f64) -> (Vec<Shown>, Vec<f64>, f64) {
-        // Der dritte braucht länger: So entsteht ein ungleiches Paar.
-        run(cycle, rate, seconds, pause, Some(0.0), 2)
+    /// Simulation und Spiel im Kleinen: Höhe = Jahr / 1000, Takt 0,25 s, ein Stand braucht `cycle` Sekunden.
+    struct Play {
+        cycle: f64,
+        seconds: f64,
+        /// Danach hält die Simulation.
+        pause: f64,
+        /// Der Stand, der beim Start schon bestellt ist, und der, der doppelt so lange braucht.
+        order: Option<f64>,
+        late: usize,
+        /// Zu dieser Zeit springt sie um 2000 Jahre.
+        leap: f64,
+        /// Bestellt immer erst nach dem halben Vorlauf, auch wenn das Bild vorher am letzten Stand ankommt.
+        stubborn: bool,
     }
 
-    /// `play` mit dem Stand, der beim Start schon bestellt ist, und dem, der doppelt so lange braucht.
-    fn run(
-        cycle: f64,
-        rate: f64,
-        seconds: f64,
-        pause: f64,
-        mut order: Option<f64>,
-        late: usize,
-    ) -> (Vec<Shown>, Vec<f64>, f64) {
-        let mut c = Clock::new(0.0, flat(0.0));
-        let (mut sim, mut tick, mut since, mut out) = (0.0, 0.0, 0.0, Vec::new());
-        let (mut path, mut shown, mut old) = (Vec::new(), Vec::new(), 0.0);
-        for k in 0..(seconds / DT) as usize {
-            (tick, since) = (tick + DT, since + DT);
-            let running = k as f64 * DT < pause;
-            if tick >= 0.25 && running {
-                (sim, tick) = (sim + c.sim_rate(rate) * tick, 0.0);
-                c.push(sim, flat((sim / 1000.0) as f32));
-            }
-            c.step(DT, running, rate);
-            let takes = if shown.len() == late { 2.0 * cycle } else { cycle };
-            if order.is_some() && since >= takes && c.settled() {
-                old = c.state;
-                c.show(order.take().unwrap(), running);
-                shown.push(k as f64 * DT);
-            }
-            if order.is_none() && if running { c.due(rate) } else { c.state < sim } {
-                c.order();
-                c.took(cycle);
-                (since, order) = (0.0, Some(sim));
-            }
-            c.heights(&mut out);
-            path.push((c.now(), c.settle(), out[0], c.state, old));
+    impl Play {
+        fn new(cycle: f64, seconds: f64) -> Play {
+            Play { cycle, seconds, pause: f64::MAX, order: None, late: usize::MAX, leap: f64::MAX, stubborn: false }
         }
+
+        /// `rate`: Tempo zur Zeit t. `each` sieht jedes Bild: Zeit, Uhr und Jahr der Simulation. Liefert die Uhr,
+        /// die Zeiten der Tausche und das Jahr der Simulation.
+        fn run(self, rate: impl Fn(f64) -> f64, mut each: impl FnMut(f64, &mut Clock, f64)) -> (Clock, Vec<f64>, f64) {
+            let mut c = Clock::new(0.0, flat(0.0));
+            let (mut sim, mut tick, mut since, mut order) = (0.0, 0.0, 0.0, self.order);
+            let mut shown = Vec::new();
+            for k in 0..(self.seconds / DT) as usize {
+                let t = k as f64 * DT;
+                let (rate, running) = (rate(t), t < self.pause);
+                (tick, since) = (tick + DT, since + DT);
+                if tick >= 0.25 && running {
+                    let leaps = t >= self.leap && c.leap == 0.0;
+                    (sim, tick) = (sim + if leaps { 2000.0 } else { c.sim_rate(rate) * tick }, 0.0);
+                    c.push(sim, flat((sim / 1000.0) as f32));
+                    if leaps {
+                        c.leap();
+                    }
+                }
+                c.step(DT, running, rate);
+                let takes = if shown.len() == self.late { 2.0 * self.cycle } else { self.cycle };
+                if since >= takes
+                    && c.settled()
+                    && let Some(year) = order.take()
+                {
+                    c.show(year, running);
+                    shown.push(t);
+                }
+                let half = sim - c.ordered >= 0.48 * LEAD * rate * c.cycle;
+                let due = if running { c.due(rate) && (half || !self.stubborn) } else { c.state < sim };
+                if order.is_none() && due {
+                    c.order();
+                    c.took(self.cycle);
+                    (since, order) = (0.0, Some(sim));
+                }
+                each(t, &mut c, sim);
+            }
+            (c, shown, sim)
+        }
+    }
+
+    /// Nach `pause` Sekunden hält die Simulation. Liefert die Bilder, die Zeiten der Tausche und das Jahr der
+    /// Simulation.
+    fn play(cycle: f64, rate: f64, seconds: f64, pause: f64) -> (Vec<Shown>, Vec<f64>, f64) {
+        let (mut path, mut out, mut old) = (Vec::new(), Vec::new(), 0.0);
+        // Der dritte braucht länger: So entsteht ein ungleiches Paar.
+        let play = Play { pause, order: Some(0.0), late: 2, ..Play::new(cycle, seconds) };
+        let (_, shown, sim) = play.run(
+            |_| rate,
+            |_, c, _| {
+                old = c.before;
+                c.heights(&mut out);
+                path.push((c.now(), c.settle(), out[0], c.state, old));
+            },
+        );
         (path, shown, sim)
     }
 
@@ -410,9 +447,10 @@ mod tests {
     #[test]
     fn the_first_states_glide_without_a_rest() {
         for (cycle, rate) in [(2.6, 60.0), (3.1, 60.0), (2.6, 30.0), (2.6, 10.0)] {
-            let (path, shown, _) = run(cycle, rate, 20.0, 20.0, None, usize::MAX);
+            let mut path = Vec::new();
+            let (_, shown, _) = Play::new(cycle, 20.0).run(|_| rate, |_, c, _| path.push(c.settle()));
             let frame = |t: f64| (t / DT).round() as usize;
-            let resting = path[frame(shown[0])..frame(shown[2])].iter().filter(|p| p.1 >= 1.0).count();
+            let resting = path[frame(shown[0])..frame(shown[2])].iter().filter(|p| **p >= 1.0).count();
             assert!((resting as f64) * DT < 0.35, "{cycle} s, {rate}: {} s Stillstand", resting as f64 * DT);
         }
     }
@@ -560,40 +598,64 @@ mod tests {
         }
     }
 
+    /// Auch nach dem Start und nach einem Zeitsprung, wo jeder Stand sofort nach dem Tausch fällig ist, pendelt sich
+    /// ein gleicher Abstand ein, nicht kurz, lang, kurz, lang.
+    #[test]
+    fn states_come_evenly_after_the_start_and_after_a_leap() {
+        for rate in [60.0, 30.0, 10.0] {
+            let (_, start, _) = Play::new(2.6, 45.0).run(|_| rate, |_, _, _| ());
+            let (leapt, leap, _) = Play { leap: 40.0, ..Play::new(2.6, 85.0) }.run(|_| rate, |_, _, _| ());
+            assert!(leapt.leap > 2000.0, "{rate}: kein Zeitsprung");
+            assert!(start[0] < 3.0, "{rate}: der erste nach {:.1} s", start[0]);
+            for (shown, from) in [(start, 0.0), (leap, 40.0)] {
+                let shown: Vec<f64> = shown.into_iter().filter(|t| *t > from).collect();
+                let gaps: Vec<f64> = shown.windows(2).map(|w| w[1] - w[0]).collect();
+                assert!(gaps.len() > 12 && gaps.iter().all(|g| (2.6..3.4).contains(g)), "{rate}: {gaps:.2?}");
+                assert!(gaps[6..].iter().all(|g| (2.85..3.0).contains(g)), "{rate}: {gaps:.2?}");
+            }
+        }
+    }
+
+    /// Wer das Tempo kurz senkt und wieder hebt, sieht den Fluss weiterfließen, gleich wann zwischen zwei
+    /// Bestellungen er umschaltet.
+    #[test]
+    fn a_short_slowdown_does_not_stop_the_river() {
+        for cycle in [2.6, 4.0] {
+            // Längster Stillstand über alle Zeitpunkte des Umschaltens.
+            let resting = |stubborn| {
+                let rests = (0..12).map(|k| {
+                    let (slow, mut rest) = (40.0 + k as f64 * 0.37, 0.0);
+                    let rate = |t| if (slow..slow + 10.0).contains(&t) { 10.0 } else { 60.0 };
+                    let play = Play { stubborn, ..Play::new(cycle, slow + 35.0) };
+                    play.run(rate, |t, c, _| rest += if t > slow && c.settled() { DT } else { 0.0 });
+                    rest
+                });
+                rests.fold(0.0, f64::max)
+            };
+            assert!(resting(false) < 1.4, "Umlauf {cycle} s: {:.1} s Stillstand", resting(false));
+            assert!(resting(true) > 2.2, "der Test sieht den Fall nicht: {:.1} s", resting(true));
+        }
+    }
+
     /// „Angehalten" heißt: Das Bild ist fertig. Bis dahin steht das Jahr der Simulation als Ziel da, auch
     /// wenn die Jahreszahl schon dort ist und nur der letzte Weltstand fehlt.
     #[test]
     fn the_goal_stands_until_the_picture_is_whole() {
         let mut early = 0.0f64;
         for pause in (0..20).map(|k| 40.0 + k as f64 * 0.37) {
-            let mut c = Clock::new(0.0, flat(0.0));
-            let (mut sim, mut tick, mut since, mut order) = (0.0, 0.0, 0.0, None);
             let mut waited = 0.0;
-            for k in 0..(pause + 25.0) as usize * 60 {
-                (tick, since) = (tick + DT, since + DT);
-                let running = k as f64 * DT < pause;
-                if tick >= 0.25 && running {
-                    (sim, tick) = (sim + c.sim_rate(60.0) * tick, 0.0);
-                    c.push(sim, flat(0.0));
-                }
-                c.step(DT, running, 60.0);
-                if since >= 2.6
-                    && c.settled()
-                    && let Some(year) = order.take()
-                {
-                    c.show(year, running);
-                }
-                if order.is_none() && if running { c.due(60.0) } else { c.state < sim } {
-                    c.order();
-                    c.took(2.6);
-                    (since, order) = (0.0, Some(sim));
-                }
-                if !running {
-                    let whole = c.now() == sim && c.state == sim && c.settled();
-                    assert_eq!(c.until(), (!whole).then_some(sim), "{pause}: {} von {sim}, {}", c.now(), c.settle());
-                    waited += if c.now() == sim && !whole { DT } else { 0.0 };
-                }
-            }
+            let play = Play { pause, ..Play::new(2.6, pause + 25.0) };
+            let (mut c, _, sim) = play.run(
+                |_| 60.0,
+                |t, c, sim| {
+                    if t >= pause {
+                        let whole = c.now() == sim && c.state == sim && c.settled();
+                        let left = c.settle();
+                        assert_eq!(c.until(), (!whole).then_some(sim), "{pause}: {} von {sim}, {left}", c.now());
+                        waited += if c.now() == sim && !whole { DT } else { 0.0 };
+                    }
+                },
+            );
             assert_eq!(c.until(), None);
             early = early.max(waited);
             // Der Stand nach einem Strich in der Pause bringt kein neues Jahr.
