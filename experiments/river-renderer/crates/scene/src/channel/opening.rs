@@ -152,7 +152,7 @@ pub(super) fn field(input: &Input, before: &Wet, old: &Before, now: &[Vec<Statio
     }
     // Ein Lauf, der an seinem Ort bleibt, ist an beiden Enden nass: Zwischen ihnen hält ihn die gemeinsame Uhr nass,
     // die eines Betts daneben senkte seinen Spiegel vor seinem Boden.
-    for (s, m) in now.iter().flatten().zip(moves.iter().flatten()) {
+    for (s, m) in now.iter().zip(moves).flat_map(|(run, moves)| run.iter().zip(moves)) {
         let w = m.1 * (1.0 - smoothstep(STAYS[0], STAYS[1], m.0[0].hypot(m.0[1])));
         if w > 0.0 && s.speed > 0.0 {
             let c = [0, 1].map(|c| (s.pos[c] - input.origin[c]) / input.cell);
@@ -176,8 +176,9 @@ pub(super) fn field(input: &Input, before: &Wet, old: &Before, now: &[Vec<Statio
         let beyond = 1.0 - moved * (1.0 - smoothstep(1.0, 1.4, arrives));
         let meets = smoothstep(0.4, 0.8, inner).max(smoothstep(0.7, 0.95, arrives));
         // Wo vorher Land lag, trägt kein altes Wasser die neue Rinne: Sie geht nach ihrer eigenen Uhr auf, auch auf
-        // dem Weg eines wandernden Laufs. Sonst bliebe ein Arm, über den er nur hinwegzieht, bis zuletzt zu.
-        let dry = t.rill * smoothstep(0.0, 1.0, before.distance([i, j]));
+        // dem Weg eines wandernden Laufs. Sonst bliebe ein Arm, über den er nur hinwegzieht, bis zuletzt zu. In dessen
+        // neuem Bett nicht: Dort ist sie offen, ehe das Ufer kommt, sonst stünde altes Land im Fluss.
+        let dry = t.rill * smoothstep(0.0, 1.0, before.distance([i, j])) * (1.0 - smoothstep(0.4, 0.8, inner));
         // Im alten Wasser steht die Rinne offen, bis das Ufer sie erreicht: Danach zeigt sie das neue Hauptbett.
         let due = lerp(1.0 - moved * (1.0 - arrives.clamp(0.05, 1.0)), 1.0, dry);
         let start = t.start.min((1.0 - DURATION) * due);
@@ -510,6 +511,25 @@ mod tests {
         let at = |z, clock| progress(&field, 60.0, z, clock);
         assert!(at(46.0, 0.1) < 0.1 && at(46.0, 0.55) > 0.99, "im Arm: {} {}", at(46.0, 0.1), at(46.0, 0.55));
         assert!((at(40.0, 0.5) - 0.5).abs() < 0.1, "im alten Wasser: {}", at(40.0, 0.5));
+    }
+
+    /// Rückt ein breiter Fluss nur wenig, ist sein Ufer früh an seiner neuen Mitte. Bis dahin ist die Rinne eines
+    /// neuen Zubringers dort offen, sonst stünde altes Land im Fluss.
+    #[test]
+    fn a_tributary_is_open_before_a_broad_river_that_moves_a_little_arrives() {
+        let input = input();
+        // Der Fluss, vier Zellen zu jeder Seite, rückt um fünf nach z = 45: Sein Ufer erreicht z zur Zeit (z − 44) / 5.
+        let old: Vec<_> = run(0.0).into_iter().map(|s| Station { half: [0.64; 2], ..s }).collect();
+        let now: Vec<_> = old.iter().map(|s| Station { pos: [s.pos[0], s.pos[1] + 0.8], ..*s }).collect();
+        let tributary: Vec<_> = (run(0.0)[..80].iter().enumerate())
+            .map(|(i, s)| Station { pos: [75.0 * 0.16, (70.0 - 0.32 * i as f32) * 0.16], tan: [0.0, -1.0], ..*s })
+            .collect();
+        let moves = [vec![([0.0, 0.8], 1.0); 200], still()[..80].to_vec()];
+        let field = field(&input, &old, &[now, tributary], &moves);
+        for z in [46.0, 46.5, 47.0] {
+            let open = progress(&field, 75.0, z, (z - 44.0) / 5.0 + 0.1);
+            assert!(open > 0.99, "z = {z}: {open}");
+        }
     }
 
     /// Wo ein Lauf nur wandert, bleibt die Uhr die aller; allein der Versatz sagt, dass er rückt.
