@@ -180,6 +180,25 @@ impl Worker {
     }
 }
 
+/// Ein Test gibt die GPU erst frei, wenn der Worker nicht mehr auf ihr rechnet. Das Spiel wartet beim
+/// Schließen nicht auf ihn.
+#[cfg(test)]
+impl Drop for Worker {
+    fn drop(&mut self) {
+        // Ohne Auftraggeber und Abnehmer endet er nach dem Stand, an dem er gerade baut.
+        (self.jobs, self.done) = (channel().0, channel().1);
+        let end = Instant::now() + std::time::Duration::from_secs(60);
+        while self.alive() {
+            if Instant::now() > end {
+                // Hängt er im Treiber, soll der Lauf rot werden und nicht mit ihm stehen.
+                assert!(std::thread::panicking(), "Feld-Faden endet nicht");
+                return eprintln!("Feld-Faden endet nicht");
+            }
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+    }
+}
+
 /// Eine laufende Beobachtung nach dem Tausch.
 struct Watch {
     line: String,

@@ -1205,7 +1205,7 @@ impl Game {
                         self.set_running(on);
                     }
                     let kept = waited && self.tasks.change().is_none();
-                    let e = if kept { format!("{e}. Diese Welt bleibt") } else { e };
+                    let e = if kept { format!("{}. Diese Welt bleibt", e.trim_end_matches('.')) } else { e };
                     let mut over = what == Failed::Thread;
                     if over {
                         // Auch kein Schritt mehr.
@@ -1607,9 +1607,7 @@ mod tests {
     /// Ohne Bild steht die Anzeigezeit, also muss auch die Simulation warten.
     #[test]
     fn the_world_waits_while_nobody_sees_the_window() {
-        if std::env::var_os("RR_GPU_TESTS").is_none() {
-            return;
-        }
+        let Some(_turn) = crate::gpu_turn() else { return };
         let format = renderer::Offscreen::FORMAT;
         let gpu = Arc::new(Gpu::headless().unwrap());
         let worker = Worker::start(gpu.clone(), renderer::default_switches(), renderer::resources::shaders(), format);
@@ -1672,14 +1670,24 @@ mod tests {
         }
     }
 
+    /// Sonst rechnete der Worker neben dem nächsten Test weiter, auf einem zweiten Gerät.
+    #[test]
+    fn a_test_leaves_no_worker_on_the_gpu() {
+        let Some(_turn) = crate::gpu_turn() else { return };
+        let (mut game, _packets, log) = loading(island("ende"), "ende");
+        let gpu = game.gpu.clone();
+        game.receive();
+        assert!(!game.ready(), "der Bau ist schon fertig");
+        drop(game);
+        assert_eq!(Arc::strong_count(&gpu), 1, "der Worker rechnet noch");
+        let _ = std::fs::remove_file(log);
+    }
+
     /// Die Welt läuft schon, während ihr erstes Bild entsteht. Wer genau dann anhält, sieht sie bis
     /// zum Jahr der Simulation ausrollen, statt dass das Bild dahinter stehen bleibt.
     #[test]
     fn a_pause_at_the_first_picture_reaches_the_simulation() {
-        if std::env::var_os("RR_GPU_TESTS").is_none() {
-            eprintln!("übersprungen: RR_GPU_TESTS=1 setzen, um GPU-Tests zu fahren");
-            return;
-        }
+        let Some(_turn) = crate::gpu_turn() else { return };
         let scene = island("anfang");
         let heights: Vec<f32> = scene.buffer("heights").unwrap().f32s().unwrap().iter().map(|h| h + 0.01).collect();
         let (mut game, packets, log) = loading(scene, "anfang");
@@ -1706,10 +1714,7 @@ mod tests {
     /// die Welt, auch wenn ein älterer Spielstand daliegt.
     #[test]
     fn a_pause_saves_and_loads_one_moment() {
-        if std::env::var_os("RR_GPU_TESTS").is_none() {
-            eprintln!("übersprungen: RR_GPU_TESTS=1 setzen, um GPU-Tests zu fahren");
-            return;
-        }
+        let Some(_turn) = crate::gpu_turn() else { return };
         let scene = island("moment");
         let heights: Arc<[f32]> = scene.buffer("heights").unwrap().f32s().unwrap().into();
         let mut later = island("moment-geladen");
@@ -1741,7 +1746,7 @@ mod tests {
         game.act(Action::Load);
         assert!(game.hud().change.is_some() && loads() == 0, "lädt vor dem Speichern: {}", notice(&game));
         packets.send(Packet::Halted).unwrap();
-        packets.send(Packet::Error(Failed::Save, "Platte voll".into())).unwrap();
+        packets.send(Packet::Error(Failed::Save, "Platte voll.".into())).unwrap();
         game.receive();
         assert_eq!((loads(), game.hud().change, game.running), (0, None, true), "die Welt bleibt und läuft weiter");
         assert_eq!(notice(&game), "Platte voll. Diese Welt bleibt");
@@ -1783,10 +1788,7 @@ mod tests {
     /// nach 2 s freie Sicht, und jeder Klick formt weiter genau einmal.
     #[test]
     fn the_brush_rests_only_for_those_who_watch() {
-        if std::env::var_os("RR_GPU_TESTS").is_none() {
-            eprintln!("übersprungen: RR_GPU_TESTS=1 setzen, um GPU-Tests zu fahren");
-            return;
-        }
+        let Some(_turn) = crate::gpu_turn() else { return };
         let (mut game, _packets, log) = playing(island("zuschauen"), "zuschauen");
         game.cursor = Some(Vec2::new(32.0, 18.0));
         let long_ago = Instant::now().checked_sub(Duration::from_secs(10)).unwrap();
@@ -1816,10 +1818,7 @@ mod tests {
     /// bestellt wird, bekommt ihn in seine Shader.
     #[test]
     fn rain_returns_after_all_moods() {
-        if std::env::var_os("RR_GPU_TESTS").is_none() {
-            eprintln!("übersprungen: RR_GPU_TESTS=1 setzen, um GPU-Tests zu fahren");
-            return;
-        }
+        let Some(_turn) = crate::gpu_turn() else { return };
         let (mut game, _packets, log) = playing(island("regen"), "regen");
         set_mood(&mut game.base, "schauer").unwrap();
         for _ in KEY_MOODS {
@@ -1837,10 +1836,7 @@ mod tests {
     /// den Ring zurück, erst der nächste formt.
     #[test]
     fn a_hidden_brush_shapes_nothing() {
-        if std::env::var_os("RR_GPU_TESTS").is_none() {
-            eprintln!("übersprungen: RR_GPU_TESTS=1 setzen, um GPU-Tests zu fahren");
-            return;
-        }
+        let Some(_turn) = crate::gpu_turn() else { return };
         let (mut game, _packets, log) = playing(island("ring"), "ring");
         let sent = Arc::new(std::sync::Mutex::new(Vec::new()));
         let (_keep, from) = std::sync::mpsc::channel();
@@ -1865,10 +1861,7 @@ mod tests {
     /// nächste Druck wieder, ein verfallener nicht nachträglich.
     #[test]
     fn nothing_is_shaped_while_leaving() {
-        if std::env::var_os("RR_GPU_TESTS").is_none() {
-            eprintln!("übersprungen: RR_GPU_TESTS=1 setzen, um GPU-Tests zu fahren");
-            return;
-        }
+        let Some(_turn) = crate::gpu_turn() else { return };
         let (mut game, _, log) = playing(island("beenden"), "beenden");
         let (packets, from) = std::sync::mpsc::channel();
         let sent = Arc::new(std::sync::Mutex::new(Vec::new()));
@@ -1913,10 +1906,7 @@ mod tests {
     /// anders steht als die Höhe der Simulation und das Paket des vorigen Hiebs dazwischenkommt.
     #[test]
     fn a_held_stroke_hits_the_ground_on_the_screen() {
-        if std::env::var_os("RR_GPU_TESTS").is_none() {
-            eprintln!("übersprungen: RR_GPU_TESTS=1 setzen, um GPU-Tests zu fahren");
-            return;
-        }
+        let Some(_turn) = crate::gpu_turn() else { return };
         let scene = island("gehalten");
         let heights = scene.buffer("heights").unwrap().f32s().unwrap();
         let (mut game, _, log) = playing(scene, "gehalten");
@@ -1966,10 +1956,7 @@ mod tests {
     /// dem gehobenen Land. Erst wenn die Anzeigezeit die Simulation eingeholt hat, zählt es.
     #[test]
     fn stroke_water_waits_until_the_picture_has_caught_up() {
-        if std::env::var_os("RR_GPU_TESTS").is_none() {
-            eprintln!("übersprungen: RR_GPU_TESTS=1 setzen, um GPU-Tests zu fahren");
-            return;
-        }
+        let Some(_turn) = crate::gpu_turn() else { return };
         let scene = island("strichwasser");
         let sea = scene.manifest.world.sea_level;
         let fields = ["sim_receiver", "sim_area"].map(|f| scene.buffer(f).unwrap().clone());

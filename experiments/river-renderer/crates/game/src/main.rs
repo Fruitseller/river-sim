@@ -843,6 +843,22 @@ impl State {
     }
 }
 
+/// `None` ohne `RR_GPU_TESTS=1`. Sonst ist der Test an der Reihe, bis er es loslässt: Nebeneinander, jeder mit eigenem
+/// Gerät, verlor der Metal-Treiber gelegentlich eines.
+///
+/// Das gilt nur hier, wo jeder Test ganze Weltstände nebenher baut. In `renderer/tests/gpu.rs` ging dabei noch kein Gerät
+/// verloren, und nacheinander bräuchten die Tests dort 181 statt 46 s (M4 Max).
+#[cfg(test)]
+fn gpu_turn() -> Option<std::sync::MutexGuard<'static, ()>> {
+    static TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    if std::env::var_os("RR_GPU_TESTS").is_none() {
+        eprintln!("übersprungen: RR_GPU_TESTS=1 setzen, um GPU-Tests zu fahren");
+        return None;
+    }
+    // Ein gescheiterter Test hält die übrigen nicht auf.
+    Some(TURN.lock().unwrap_or_else(std::sync::PoisonError::into_inner))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

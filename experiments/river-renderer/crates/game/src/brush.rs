@@ -577,10 +577,7 @@ mod tests {
     /// gibt es diese Regel nicht noch einmal.
     #[test]
     fn the_shader_colours_by_height() {
-        if std::env::var_os("RR_GPU_TESTS").is_none() {
-            eprintln!("übersprungen: RR_GPU_TESTS=1 setzen, um GPU-Tests zu fahren");
-            return;
-        }
+        let Some(_turn) = crate::gpu_turn() else { return };
         let gpu = Gpu::headless().unwrap();
         let out = renderer::Offscreen::new(&gpu.device, [64, 4]);
         // Links 2 abgetragen, rechts 2 aufgefüllt.
