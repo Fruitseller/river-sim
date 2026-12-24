@@ -23,21 +23,40 @@ inputs:
 runs:
   using: composite
   steps:
-    # System-Abhängigkeiten laut Swift.org-Installationsanleitung für Ubuntu 22.04
-    # (https://www.swift.org/install/linux/). Die Toolchain-Binaries verlinken u. a.
-    # gegen libz3 (Compiler-Constraint-Solver) und libcurl; auf dem Runner-Image
-    # fehlen diese teils. apt-get ist idempotent — bereits installierte Pakete
-    # werden übersprungen. (libpython3 bewusst weggelassen: das Metapackage ist im
-    # Runner-Image-Index nicht auffindbar, und die Laufzeitlib ist über python3.10
-    # ohnehin vorhanden.)
+    # System-Abhängigkeiten nach der Swift.org-Anleitung für Ubuntu 22.04
+    # (https://www.swift.org/install/linux/), geprüft statt blind installiert: Das
+    # Runner-Image bringt sie mit. Ein blindes `apt-get install` hing in 8 von 54
+    # Jobs 2,5 bis 11 min am Spiegel und hob nebenbei libc6-dev an, dessen neue
+    # Header SwiftGodot komplett neu übersetzen ließen (docs/ci-measurements.md
+    # § apt-Hänger). Fehlt nach einem Image-Wechsel etwas, wird genau das
+    # nachinstalliert, mit Zeitdeckel je Versuch.
+    #
+    # Gegenüber der Anleitung: `g++` statt libgcc-9-dev/libstdc++-9-dev (Swift nimmt
+    # das neueste GCC des Images), `libcurl4` statt der -dev-Fassung, kein
+    # pkg-config (kein Paket hier hat ein Systembibliothek-Target), kein
+    # libpython3 (python3.10 ist da). Ein fehlendes Paket macht den Bau rot.
     - name: System-Abhängigkeiten (swift.org-Doku)
       shell: bash
       run: |
-        sudo apt-get update -qq
-        sudo apt-get install -y -qq \
-          binutils git gnupg2 libc6-dev libcurl4-openssl-dev libedit2 \
-          libgcc-9-dev libsqlite3-0 libstdc++-9-dev libxml2-dev \
-          libz3-dev pkg-config tzdata unzip zlib1g-dev
+        fehlend=()
+        for paket in binutils git gnupg2 g++ libc6-dev libcurl4 libedit2 \
+          libsqlite3-0 libxml2-dev libz3-dev tzdata unzip zlib1g-dev; do
+          dpkg-query -W -f='${Status}' "$paket" 2>/dev/null | grep -q 'ok installed' || fehlend+=("$paket")
+        done
+        if [[ ${#fehlend[@]} -eq 0 ]]; then
+          echo "Alle System-Abhängigkeiten sind im Runner-Image."
+          exit 0
+        fi
+        echo "Fehlt im Runner-Image: ${fehlend[*]}"
+        for versuch in 1 2 3; do
+          if sudo timeout 180 apt-get update -qq &&
+            sudo timeout 180 apt-get install -y -qq "${fehlend[@]}"; then
+            exit 0
+          fi
+          echo "::warning::apt-Versuch $versuch gescheitert."
+        done
+        echo "::error::System-Abhängigkeiten nicht installierbar: ${fehlend[*]}"
+        exit 1
 
     # Toolchain-Cache: die heruntergeladene Swift-Toolchain ist mehrere GB groß;
     # ohne Cache würde jeder Lauf am Download hängen (Abnahmekriterium
