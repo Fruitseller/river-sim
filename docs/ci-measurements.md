@@ -35,9 +35,9 @@ Die `timeout-minutes` liegen bewusst über dem Budget: sie fangen den *Hänger* 
 nicht das langsame Wachstum. Das Wachstum fängt dieses Dokument — wer einen
 langen Testlauf hinzufügt, misst nach und zieht die Zahlen unten mit.
 
-Alle Jobs laufen parallel. Nur `test` wartet mit `needs:` auf `test-teil` und
-`hill-climber` und fasst sie in Sekunden zusammen. Ein CI-Lauf kostet also die Zeit
-des langsamsten Jobs, nicht die Summe.
+Alle Jobs laufen parallel. Nur `test` und `rust-sim` warten mit `needs:` auf ihre Teile
+(`test-teil` und `hill-climber` bzw. `rust-teil`) und fassen sie in Sekunden zusammen. Ein
+CI-Lauf kostet also die Zeit des langsamsten Jobs, nicht die Summe.
 
 ## Gemessen
 
@@ -179,7 +179,7 @@ Jahr 20.000, wächst der Lauf um ~0,4 s je 1000 Jahre (Mac-Wert, Deckel Jahr
 
 Ohne den Extension-Bau ist die Pflichtsuite der langsamste Job: im Median 15,5 min
 (16 Läufe am 24.12. ohne apt-Hänger, 10,9 bis 18,2 min). Sie läuft deshalb als Matrix
-`test-teil` auf drei Runnern, jeder baut selbst:
+`test-teil` auf drei Runnern:
 
 | Teil | Testklassen |
 | --- | --- |
@@ -231,6 +231,37 @@ Fehlerzeilen der roten Jobs mit, weil `ci-verify.sh` auf der Agentbox nur dieses
 Ein hängender Test am Zeitdeckel (Lauf 51623863043) macht `test` ebenfalls rot, gemeldet
 als `cancelled` wie nach einem neuen Push. Welcher Test hing, zeigt kein Log, weil XCTest
 seine Ausgabe unter Linux puffert.
+
+#### Fertiges Testprogramm (2026-12-24)
+
+SwiftPM vergleicht die Quellen mit den Zeitstempeln des letzten Baus. Nach einem Checkout
+sind alle neu, deshalb übersetzte jeder Teil auch bei exaktem Treffer auf `SimCore/.build`
+alle vier Module: im Median 115 s, 86 bis 148 s (63 Jobs am 24.12.). Ein PR nimmt jetzt bei
+exaktem Treffer das Testprogramm aus dem Eintrag und ruft `swift test --skip-build` auf. Im
+Log steht dann „Testprogramm dieses Stands aus dem Cache, der Bau entfällt."
+
+Was der Key trägt und warum, steht am Schritt in `ci.yml`. Der Pfad des Checkouts zählt, weil
+`RepoSource` die Repo-Wurzel über das einkompilierte `#filePath` findet. Läge sie woanders,
+würden sich die Quelltext-Wächter überspringen. Wer am Key etwas ändert, vergleicht deshalb
+auch die Zahl der übersprungenen Tests.
+
+Ausbleibende Treffer sind kein Fehler im Key, wenn das Runner-Image neu ist (etwa jede Woche):
+Einen Eintrag für alle schreibt nur ein Lauf auf `main`, den eines PRs sieht nur er selbst. Bis
+zum nächsten Push auf `main` baut also jeder PR einmal selbst, und während GitHub das Image
+verteilt, auch danach noch einzelne Jobs. Ein PR, der `ci.yml` ändert, baut ebenfalls einmal.
+
+Gemessen in PR #400, je ein Lauf:
+
+| | selbst gebaut (Lauf auf `e49ef373`) | aus dem Cache (Lauf 51676092182) |
+| --- | --- | --- |
+| `test-teil (1)` | 8 min 24 s | 5 min 10 s |
+| `test-teil (2)` | 7 min 53 s | 4 min 16 s |
+| `test-teil (rest)` | 8 min 20 s | 5 min 21 s |
+
+Beide Male liefen 65, 25 und 661 Tests (noch vor den geteilten Produktionswelten), davon 12, 2
+und 71 übersprungen. Der zweite Lauf war zugleich die Gegenprobe: Ein geändertes `#include` in
+`ocean.gdshader`, also außerhalb des Keys, färbte `testSharedShaderHelpersHaveOneSource` und
+damit `test` rot, obwohl das Testprogramm aus dem Cache kam.
 
 ### Godot-Vertrag (Job `godot-contract`)
 
@@ -370,9 +401,29 @@ der Bau übersetzt dafür den Renderer samt wgpu und egui:
 | Job gesamt | 5 min 14 s bis 5 min 58 s | 5 min 34 s und 6 min 57 s | 8 min 39 s und 8 min 58 s |
 | davon Bau und Tests | 4 min 29 s bis 5 min 20 s | 4 min 47 s und 5 min 55 s | 7 min 54 s und 8 min 8 s |
 
-Der Cache-Eintrag wächst damit von 434 auf 646 MB. Alle Einträge zusammen liegen am Limit von
-10 GB, GitHub wirft die am längsten ungenutzten hinaus. Einen neuen Eintrag gibt es nur, wenn
-sich `Cargo.lock`, der Workflow, SimCore, die Brücken-Quellen oder eine Toolchain ändern.
+Seit dem 24.12. laufen die Tests auf zwei Runnern (`rust-teil`), `rust-sim` fasst sie
+zusammen. Median aus 16 grünen PR-Läufen in einem Job: Bau 83 s, Tests von `sim` 156 s, alle
+anderen zusammen rund 56 s. `game` steht in beiden Aufrufen, obwohl nur `rest` es bräuchte:
+cargo vereinigt die Features über die gewählten Crates. Als `game` in PR #393 dazukam,
+übersetzte cargo bei gleicher `Cargo.lock` auch `syn`, `serde`, `naga` und ganz `wgpu` neu
+(Lauf 51653909231 gegen 51652675364). Mit `-p sim` allein passte der Teil also nie zum
+gemeinsamen Cache.
+
+Nach dem Cache-Schritt macht ein `touch` alle Quellen neuer als den Eintrag. cargo vergleicht
+nur Zeitstempel: Hinge ein PR zwischen Checkout und Cache-Schritt so lange, dass `main`
+dazwischen ganz baut und speichert, gälten seine Crates als gebaut, und es liefen die Tests
+von `main` statt die des PRs. Üblich sind dort 30 bis 40 s, beobachtet ist der Fall nicht.
+
+Mit gefülltem Cache brauchten die Teile im Median 5 min 12 s (`sim`, 4:38 bis 5:56) und
+3 min 54 s (`rest`, 2:50 bis 4:11; Läufe 51672783262, 51677300105, 51678284490 und
+51680277480). Vorher waren es in einem Job 5 min 47 s. Ohne Eintrag brauchten sie 6 min 41 s
+und 5 min 58 s (ein Lauf). Gegenprobe (Lauf 51676092276): Eine umgedrehte Prüfung in
+`check_thread.rs` färbte `rust-teil (sim)` und `rust-sim` rot.
+
+Der Cache-Eintrag wuchs mit `game` von 434 auf 646 MB, alle zusammen lagen über dem Limit von
+10 GB (14 Einträge mit 7,5 GB allein von `rust-sim`). Seitdem hängt er nur noch an `Cargo.lock`,
+dem Workflow und den Toolchains, nicht mehr an SimCore: Die Swift-Pakete übersetzt ohnehin
+jeder Lauf neu.
 
 Lokal gemessen (Linux-VM, 4 Kerne, Swift 6.3.3, Rust 1.100.1, 2026-12-22, frischer
 Worktree ohne `target/` und `.build`, Crates schon heruntergeladen, anfangs mit
@@ -397,10 +448,10 @@ Sechs `actions/cache`-Einträge, jeder mit einem anderen Verfallsgrund:
 | Cache | Key hängt an | Warum getrennt |
 | --- | --- | --- |
 | `/opt/swift` | Toolchain-Version | Mehrere GB Download; ändert sich fast nie |
-| `SimCore/.build` | `Package.swift` + Sources + Tests | Verfällt bei jeder Sim-Änderung, ist aber billig neu zu bauen. Die drei `test-teil`-Jobs teilen sich den Eintrag, der erste fertige speichert ihn |
+| `SimCore/.build` | ganz SimCore, Toolchain, `ci.yml`, Runner-Image, ohne `restore-keys` | Ersetzt in PRs den Bau des Testprogramms. Die drei `test-teil`-Jobs teilen sich den Eintrag, der erste fertige speichert ihn |
 | `Extension/.build` | `Package.resolved` + Sources | Der teure; `restore-keys` holt den letzten Stand desselben Toolchain-Stands. Spart nur einen Teil des Baus (s. o.) |
 | `game/bin/*.so` + generierter Stempel | allen Bau-Eingängen der Extension, ohne `restore-keys` | Ersetzt in PRs den Bau, wenn sich kein Eingang geändert hat |
-| `rust-sim`: cargo-Registry, `target`, `.build` von `simbridge` und `simexport` | `Cargo.lock`, dem Workflow + SimCore- und Brücken-Quellen, Swift- und Rust-Version | Verfällt mit der Sim; `restore-keys` rettet die übersetzten Rust-Abhängigkeiten |
+| `rust-sim`: cargo-Registry, `target` | `Cargo.lock`, dem Workflow, Swift- und Rust-Version | Gebraucht werden nur die übersetzten Rust-Abhängigkeiten. Die eigenen Crates liegen auch darin, jeder Lauf übersetzt sie neu. Beide `rust-teil`-Jobs lesen ihn, `rest` speichert |
 | `.tools/godot-<version>` | Version aus `scripts/fetch-godot.sh` | ~76 MB Download, wechselt nur mit dem Godot-Pin |
 
 Die beiden **Fremd-Downloads** (Swift-Toolchain, Godot-Binärdatei) hängen an einer
@@ -414,8 +465,9 @@ ausgetauscht: `SWIFT_VERSION`/`SWIFT_SHA256` in `ci.yml` UND `rust-sim.yml`, `GO
 Sache: verschiedene Paketgraphen, verschiedene Scratch-Pfade. Der Extension-Build
 kompiliert SimCore als Abhängigkeit mit, kann aber die Testziele nicht ausführen —
 der Sim-Kern braucht sein eigenes Paket. Sie parallel laufen zu lassen kostet
-also nichts extra an Wanduhr-Zeit und spart die Serialisierung. `SimCore/.build` selbst
-entsteht dagegen dreimal je Lauf, in jedem `test-teil` einmal (§ Suite in drei Teilen).
+also nichts extra an Wanduhr-Zeit und spart die Serialisierung. Auf `main` und ohne fertiges
+Testprogramm im Cache entsteht `SimCore/.build` dagegen dreimal je Lauf, in jedem `test-teil`
+einmal (§ Suite in drei Teilen).
 
 ## Wenn das Budget reißt
 
