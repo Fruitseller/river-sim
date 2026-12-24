@@ -26,6 +26,7 @@ fn hud() -> Hud {
         year: 23_456.0,
         running: false,
         settling: false,
+        until: None,
         speed: 1,
         tool: 0,
         effective: 0,
@@ -616,6 +617,31 @@ fn collect(shape: &egui::Shape, out: &mut String) {
     }
 }
 
+/// Ein Jahr steht erst da, wenn es feststeht, und „angehalten“ erst, wenn das Bild fertig ist.
+#[test]
+fn the_time_card_names_only_a_certain_year() {
+    let ctx = Context::default();
+    panels::style(&ctx);
+    for (settling, until, want) in
+        [(true, None, "läuft aus"), (true, Some(23_796.0), "läuft bis Jahr 23.796"), (false, None, "angehalten")]
+    {
+        let hud = Hud { settling, until, ..hud() };
+        let mut state = State { menu: None, help: false, leaving: false, sizing: false, used: true, frame_ms: 16.7 };
+        let mut seen = String::new();
+        for _ in 0..3 {
+            let mut output = ctx.run_ui(RawInput::default(), |ui| {
+                panels::show(ui.ctx(), &hud, &mut state, false, &mut Vec::new());
+            });
+            seen.clear();
+            output.shapes.iter().for_each(|s| collect(&s.shape, &mut seen));
+            output.textures_delta.clear();
+        }
+        let all = ["läuft aus", "läuft bis Jahr", "angehalten"];
+        let shown: Vec<_> = all.into_iter().filter(|w| seen.contains(w)).collect();
+        assert!(seen.contains(want) && shown.len() == 1, "{want}: {shown:?}");
+    }
+}
+
 /// Die eingebettete Schrift ist gekürzt: Was sie nicht kennt, stünde als Kästchen da.
 #[test]
 fn the_font_knows_every_letter() {
@@ -627,6 +653,7 @@ fn the_font_knows_every_letter() {
         let mut state = State { menu, help: k == 0, leaving, sizing: false, used: k == 1, frame_ms: 16.7 };
         let mut hud = hud();
         (hud.flying, hud.running, hud.settling) = (true, k == 0, k == 1);
+        hud.until = (k == 1).then_some(23_796.0);
         hud.jump = (k > 1).then(|| Leap { ending: k == 3, ..leap(0.5, 100_000.0) });
         hud.capped = (k == 1).then_some(0.5);
         hud.change = (k == 1).then_some("Neue Insel entsteht");

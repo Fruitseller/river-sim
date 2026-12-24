@@ -32,7 +32,8 @@ pub trait WorldSource {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Command {
     /// Jahre je Sekunde, 0 = Pause. Takt (0,25 s) und Deckel (240 J. je Schritt)
-    /// liegen im Sim-Thread.
+    /// liegen im Sim-Thread. Ein Schritt, der schon rechnet, kommt nach einer 0 noch an; jede 0
+    /// beantwortet [`Packet::Halted`].
     Rate(f64),
     /// Beginn eines Strichs. In der Pause und im Sprung ruht bis [`Command::StrokeEnd`]
     /// alles andere, auch volle Pakete: der Thread rechnet nur Hiebe, die Höhe fließt. Der
@@ -159,6 +160,8 @@ pub enum Packet {
     /// Stand zuletzt geändert hat: Nach einem Sprung steht dort `JumpEnd`, bis die nächste
     /// Änderung kommt. Dass ein Sprung zu Ende ist, meldet allein das `Fast`.
     Full { stamp: Stamp, trigger: Trigger, scene: scene::Scene },
+    /// Antwort auf [`Command::Rate`] mit 0: Der Zeitraffer hält, alle seine Schritte kamen davor.
+    Halted,
     /// Spielstand geschrieben, Größe in Bytes.
     Saved { path: PathBuf, bytes: usize },
     /// Klartext für die Anzeige; die Welt läuft weiter.

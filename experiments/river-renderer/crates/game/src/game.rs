@@ -123,6 +123,8 @@ pub struct Hud {
     pub running: bool,
     /// Angehalten oder übersprungen, das Bild holt die Simulation noch ein.
     pub settling: bool,
+    /// Bis zu diesem Jahr, und dieses sichert F5. `None`, solange noch ein Schritt eintreffen kann.
+    pub until: Option<f64>,
     pub speed: usize,
     /// Gewähltes Werkzeug, und das wirksame, solange Shift gedrückt ist.
     pub tool: usize,
@@ -333,6 +335,8 @@ pub struct Game {
     view: (glam::Mat4, f32),
     /// Zuletzt bestelltes Tempo der Simulation (J./s).
     sim_rate: f64,
+    /// So oft ist sie angehalten und hat es noch nicht bestätigt: Ihr letzter Schritt kann noch kommen.
+    halting: usize,
     /// Schalterwert der Strömungssimulation bei stehender Welt.
     water_sim: f32,
 }
@@ -409,6 +413,7 @@ impl Game {
             paused: None,
             view: (glam::Mat4::ZERO, 0.0),
             sim_rate: 0.0,
+            halting: 0,
             water_sim: 0.0,
         }
     }
@@ -464,11 +469,13 @@ impl Game {
             let done = (self.latest.map_or(j.from, |l| l.year) - j.from) / j.years;
             Leap { years: j.years, share: done.clamp(0.0, 1.0) as f32, ending: j.cancelled }
         };
+        let (resting, goal) = (!self.running && self.tasks.jump().is_none(), self.until());
         Hud {
             ready: self.shown.is_some(),
             year: self.shown_year(),
             running: self.running,
-            settling: !self.running && self.tasks.jump().is_none() && self.rolling(),
+            settling: resting && (goal.is_some() || self.halting > 0),
+            until: goal.filter(|_| resting && self.halting == 0),
             speed: self.speed,
             tool: self.tool,
             effective: self.effective(),
@@ -555,6 +562,13 @@ impl Game {
         exit == Exit::Quit
     }
 
+    /// Bis zu diesem Jahr läuft das Bild nach, was die Simulation bisher schickte. Kommt kein Weltstand
+    /// mehr, zählt nur noch das Jahr.
+    fn until(&self) -> Option<f64> {
+        let shown = self.shown.as_ref()?;
+        shown.clock.until().filter(|_| self.failed.is_none() || shown.clock.rolling(false))
+    }
+
     fn new_island(&mut self) {
         if self.engaged() {
             return;
@@ -562,7 +576,17 @@ impl Game {
         self.end_stroke();
         let seed = sim::next_seed(self.seed);
         self.tasks.begin_change(Change::Island(seed));
-        self.source.send(Command::Generate { seed });
+        self.exchange();
+    }
+
+    /// Schickt den Tausch ab, wenn er an der Reihe ist: gleich, oder mit der Antwort auf das Speichern
+    /// davor.
+    fn exchange(&mut self) {
+        match self.tasks.change_due() {
+            Some(Change::Island(seed)) => self.source.send(Command::Generate { seed }),
+            Some(Change::Load { .. }) => self.source.send(Command::Load(self.saves.clone())),
+            None => {}
+        }
     }
 
     /// `false`: Es kam nicht in Gang, der Grund steht in der Meldung.
@@ -574,7 +598,7 @@ impl Game {
             self.tell(e, true);
             return false;
         }
-        self.tasks.begin_save();
+        self.tasks.begin_save(self.shown_year());
         self.source.send(Command::Save(self.saves.clone()));
         true
     }
@@ -583,7 +607,8 @@ impl Game {
         if self.engaged() {
             return;
         }
-        if !self.saves.is_file() {
+        // Das erste F5 schreibt vielleicht noch.
+        if !self.tasks.saving() && !self.saves.is_file() {
             self.tell("Noch kein Spielstand. Erst speichern (F5)", false);
             return;
         }
@@ -591,7 +616,7 @@ impl Game {
         // Die geladene Welt steht. Scheitert das Laden, läuft die alte weiter.
         self.tasks.begin_change(Change::Load { running: self.running });
         self.set_running(false);
-        self.source.send(Command::Load(self.saves.clone()));
+        self.exchange();
     }
 
     /// Sim-Zelle in Welteinheiten.
@@ -676,6 +701,7 @@ impl Game {
         let ahead = self.shown.as_mut().map_or(rate, |s| s.clock.sim_rate(rate));
         let rate = if self.running && !self.hidden { ahead } else { 0.0 };
         if std::mem::replace(&mut self.sim_rate, rate) != rate {
+            self.halting += usize::from(rate == 0.0);
             self.source.send(Command::Rate(rate));
         }
     }
@@ -1160,19 +1186,31 @@ impl Game {
                     let carry = same.map(|s| s.renderer.carry());
                     self.worker.build(stamp, scene, self.size, carry);
                 }
+                Packet::Halted => self.halting = self.halting.saturating_sub(1),
                 Packet::Saved { path, bytes } => {
                     eprintln!("gespeichert: {}", path.display());
-                    self.tasks.end_save(true);
-                    let year = crate::ui::format::years(self.latest.map_or(0.0, |l| l.year));
-                    self.tell(format!("Gespeichert: Jahr {year}, {} MB", bytes.div_ceil(1 << 20)), false);
+                    let year = self.latest.map_or(0.0, |l| l.year);
+                    let seen = self.tasks.end_save(true).unwrap_or(year);
+                    self.exchange();
+                    // Das Bild hängt der Simulation nach. Ohne ein Wort davon läse sich ihr Jahr wie ein Fehler.
+                    let [year, seen] = [year, seen].map(crate::ui::format::years);
+                    let late = if seen == year { String::new() } else { format!(". Das Bild zeigte noch Jahr {seen}") };
+                    self.tell(format!("Gespeichert: Jahr {year}, {} MB{late}", bytes.div_ceil(1 << 20)), false);
                 }
                 // Die Welt läuft weiter; nur ohne jedes Bild ist es das Ende.
                 Packet::Error(what, e) if self.shown.is_some() => {
                     eprintln!("Fehler: {e}");
+                    let waited = what == Failed::Save && self.tasks.change().is_some();
                     if let Some(on) = self.tasks.lost(what) {
                         self.set_running(on);
                     }
+                    let kept = waited && self.tasks.change().is_none();
+                    let e = if kept { format!("{e}. Diese Welt bleibt") } else { e };
                     let mut over = what == Failed::Thread;
+                    if over {
+                        // Auch kein Schritt mehr.
+                        self.halting = 0;
+                    }
                     if what == Failed::Full {
                         // Wie ein gescheiterter Bau: Der nächste wird gleich bestellt.
                         self.requested = false;
@@ -1611,7 +1649,8 @@ mod tests {
         let format = renderer::Offscreen::FORMAT;
         let gpu = Arc::new(Gpu::headless().unwrap());
         let mut switches = renderer::default_switches();
-        for s in ["height_res=256", "channel_res=256", "vegetation=0", "clouds=0"] {
+        let small = ["height_res=256", "channel_res=256", "relief_res=256", "sun_res=1024", "tree_shadow_res=512"];
+        for s in small.iter().chain(&["water_sim_warmup=0", "vegetation=0", "clouds=0"]) {
             switches.set_from_arg(s).unwrap();
         }
         let worker = Worker::start(gpu.clone(), switches, renderer::resources::shaders(), format);
@@ -1660,6 +1699,84 @@ mod tests {
         shown.follow(false);
         assert_eq!((shown.clock.now(), &shown.heights), (120.0, &heights), "Bild und Simulation stehen verschieden");
         let _ = std::fs::remove_file(log);
+    }
+
+    /// Pause, sofort F5, sofort F9, vor dem allerersten Spielstand: Zeitkarte, Meldung und geladene Welt
+    /// nennen dasselbe Jahr, und geladen wird erst, was geschrieben ist. Scheitert das Speichern, bleibt
+    /// die Welt, auch wenn ein älterer Spielstand daliegt.
+    #[test]
+    fn a_pause_saves_and_loads_one_moment() {
+        if std::env::var_os("RR_GPU_TESTS").is_none() {
+            eprintln!("übersprungen: RR_GPU_TESTS=1 setzen, um GPU-Tests zu fahren");
+            return;
+        }
+        let scene = island("moment");
+        let heights: Arc<[f32]> = scene.buffer("heights").unwrap().f32s().unwrap().into();
+        let mut later = island("moment-geladen");
+        later.manifest.world.year = 340.0;
+        let (mut game, _, log) = playing(scene, "moment");
+        let (packets, from) = std::sync::mpsc::channel();
+        let sent = Arc::new(std::sync::Mutex::new(Vec::new()));
+        game.source = Box::new(Noted(Fed(from), sent.clone()));
+        let folder = std::env::temp_dir().join(format!("riversim-moment-{}", std::process::id()));
+        game.saves = folder.join("welt.rsworld");
+        let notice = |game: &Game| game.hud().notice.map_or(String::new(), |n| n.text);
+        let loads = || sent.lock().unwrap().iter().filter(|c| matches!(c, Command::Load(_))).count();
+
+        let goal = |game: &Game| (game.hud().settling, game.hud().until);
+        let fast = |state: u64, year: f64| Packet::Fast {
+            stamp: Stamp { world: 1, state, year },
+            trigger: Trigger::Timelapse,
+            heights: heights.clone(),
+            filled: None,
+            fields: Vec::new(),
+        };
+
+        // Im Lauf gedrückt, und das Speichern scheitert.
+        game.set_running(true);
+        packets.send(fast(1, 325.0)).unwrap();
+        game.receive();
+        assert_eq!(goal(&game), (false, None), "im Zeitraffer");
+        game.act(Action::Save);
+        game.act(Action::Load);
+        assert!(game.hud().change.is_some() && loads() == 0, "lädt vor dem Speichern: {}", notice(&game));
+        packets.send(Packet::Halted).unwrap();
+        packets.send(Packet::Error(Failed::Save, "Platte voll".into())).unwrap();
+        game.receive();
+        assert_eq!((loads(), game.hud().change, game.running), (0, None, true), "die Welt bleibt und läuft weiter");
+        assert_eq!(notice(&game), "Platte voll. Diese Welt bleibt");
+
+        // Pause, F5 und F9, während ein letzter Schritt noch rechnet: Bis zum bestätigten Halt steht kein
+        // Jahr da, danach das gesicherte.
+        game.act(Action::Run(false));
+        assert_eq!((game.hud().year, goal(&game)), (0.0, (true, None)), "das Jahr steht noch nicht fest");
+        game.act(Action::Save);
+        game.act(Action::Load);
+        packets.send(fast(2, 340.0)).unwrap();
+        game.receive();
+        assert_eq!(goal(&game), (true, None), "der Halt ist noch nicht bestätigt");
+        // Bis zur Antwort rollt das Bild weiter. Die Meldung nennt das Jahr, das beim Druck zu sehen war.
+        game.shown.as_mut().unwrap().clock.step(1.0, false, 60.0);
+        assert!(game.hud().year > 1.0);
+        packets.send(Packet::Halted).unwrap();
+        game.receive();
+        assert_eq!((goal(&game), loads()), ((true, Some(340.0)), 0));
+        packets.send(Packet::Saved { path: game.saves.clone(), bytes: 5 << 20 }).unwrap();
+        game.receive();
+        assert_eq!(loads(), 1);
+        assert_eq!(notice(&game), "Gespeichert: Jahr 340, 5 MB. Das Bild zeigte noch Jahr 0");
+
+        let stamp = Stamp { world: 2, state: 3, year: 340.0 };
+        packets.send(Packet::Full { stamp, trigger: Trigger::Settled, scene: later }).unwrap();
+        let end = Instant::now() + Duration::from_secs(60);
+        while game.hud().change.is_some() {
+            assert!(Instant::now() < end, "die geladene Welt kommt nicht");
+            game.receive();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!((game.hud().year, goal(&game), game.running), (340.0, (false, None), false));
+        assert_eq!(notice(&game), "Geladen: Jahr 340, angehalten");
+        let _ = (std::fs::remove_file(log), std::fs::remove_dir_all(folder));
     }
 
     /// Wer eingreift, sieht auch bei ruhender Maus, was der nächste Klick träfe. Wer zuschaut, hat

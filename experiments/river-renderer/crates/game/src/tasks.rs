@@ -1,6 +1,8 @@
 //! Was gerade läuft und anderes sperrt: Zeitsprung, Weltwechsel, Speichern, Beenden. Hier stehen nur
 //! die Regeln, ohne GPU und Fenster; Befehle, Pakete und Meldungen gehören `game.rs`.
 
+use std::collections::VecDeque;
+
 use sim::Failed;
 
 /// Laufender Zeitsprung.
@@ -43,8 +45,8 @@ pub enum Exit {
 pub struct Tasks {
     jump: Option<Jump>,
     change: Option<Change>,
-    /// Speicherbefehle ohne Antwort.
-    saving: usize,
+    /// Speicherbefehle ohne Antwort, je mit dem Jahr, das beim Befehl im Bild war.
+    saving: VecDeque<f64>,
     /// Ausgang des letzten beantworteten.
     saved: bool,
     leaving: Leaving,
@@ -100,9 +102,16 @@ impl Tasks {
     }
 
     /// Nie neben einem Zeitsprung ([`Tasks::obstacle`]): Scheiterte der Tausch, liefe der in der
-    /// Simulation weiter.
+    /// Simulation weiter. Der Befehl geht hinaus, sobald [`Tasks::change_due`] es sagt.
     pub fn begin_change(&mut self, change: Change) {
         self.change = Some(change);
+    }
+
+    /// Der Tausch, wenn kein Speichern davor mehr offen ist. Ginge er gleich hinaus und das Speichern
+    /// scheiterte, wäre die Welt weg, die es sichern sollte. Neben einem Tausch beginnt kein Speichern:
+    /// Fällig wird er nur einmal, am Anfang oder mit der letzten Antwort.
+    pub fn change_due(&self) -> Option<Change> {
+        self.change.filter(|_| !self.saving())
     }
 
     /// Die andere Welt ist im Bild, oder sie kommt nicht mehr.
@@ -110,13 +119,24 @@ impl Tasks {
         self.change.take()
     }
 
-    /// Der Befehl ist unterwegs.
-    pub fn begin_save(&mut self) {
-        self.saving += 1;
+    /// Der Befehl ist unterwegs; `seen` = das Jahr im Bild.
+    pub fn begin_save(&mut self, seen: f64) {
+        self.saving.push_back(seen);
     }
 
-    pub fn end_save(&mut self, done: bool) {
-        (self.saving, self.saved) = (self.saving.saturating_sub(1), done);
+    pub fn saving(&self) -> bool {
+        !self.saving.is_empty()
+    }
+
+    /// Die Antworten kommen in der Reihenfolge der Befehle. Liefert das Jahr, das beim Befehl im Bild war.
+    pub fn end_save(&mut self, done: bool) -> Option<f64> {
+        self.saved = done;
+        self.saving.pop_front()
+    }
+
+    /// Die alte Welt bleibt. Laden hatte sie angehalten, sie läuft weiter.
+    fn drop_change(&mut self) -> Option<bool> {
+        matches!(self.change.take(), Some(Change::Load { running: true })).then_some(true)
     }
 
     /// In der Simulation ist etwas gescheitert: Hier endet genau das, was dort endete. `Some`: So
@@ -132,15 +152,16 @@ impl Tasks {
                 self.jump = None;
                 Some(false)
             }
-            // Laden hielt an, die alte Welt läuft weiter.
-            Failed::World => matches!(self.change.take(), Some(Change::Load { running: true })).then_some(true),
+            Failed::World => self.drop_change(),
             Failed::Save => {
                 self.end_save(false);
-                None
+                // Der Tausch wartete auf dieses Speichern.
+                if self.saving() { None } else { self.drop_change() }
             }
             Failed::Thread => {
                 (self.jump, self.change, self.gone) = (None, None, true);
-                (self.saving, self.saved) = (0, false);
+                self.saving.clear();
+                self.saved = false;
                 Some(false)
             }
         }
@@ -169,7 +190,7 @@ impl Tasks {
                 Exit::Save
             }
             // Ein F5 davor kann noch offen sein. Es zählt der letzte Befehl, der vom Beenden.
-            Leaving::Saving if self.saving == 0 => {
+            Leaving::Saving if !self.saving() => {
                 self.leaving = Leaving::No;
                 if self.saved { Exit::Quit } else { Exit::Stay }
             }
@@ -195,16 +216,54 @@ mod tests {
             (Failed::World, load, (true, false, true, Some(true))),
             (Failed::World, Change::Load { running: false }, (true, false, true, None)),
             (Failed::World, island, (true, false, true, None)),
-            (Failed::Save, load, (true, true, false, None)),
+            (Failed::Save, load, (true, false, false, Some(true))),
+            (Failed::Save, Change::Load { running: false }, (true, false, false, None)),
+            (Failed::Save, island, (true, false, false, None)),
             (Failed::Thread, load, (false, false, false, Some(false))),
         ] {
             let mut t = Tasks { change: Some(change), ..Tasks::default() };
             t.begin_jump(0.0, 1000.0);
-            t.begin_save();
+            t.begin_save(0.0);
             let running = t.lost(what);
-            assert_eq!((t.jump.is_some(), t.change.is_some(), t.saving > 0, running), after, "{what:?}, {change:?}");
+            assert_eq!((t.jump.is_some(), t.change.is_some(), t.saving(), running), after, "{what:?}, {change:?}");
             assert_eq!(t.gone(), what == Failed::Thread);
         }
+    }
+
+    /// Ein Tausch beginnt erst, wenn die Welt davor geschrieben ist. Es zählt das letzte Speichern.
+    #[test]
+    fn an_exchange_waits_for_the_save_before_it() {
+        for change in [Change::Island(3), Change::Load { running: true }] {
+            let mut t = Tasks::default();
+            t.begin_change(change);
+            assert_eq!(t.change_due(), Some(change), "nichts offen");
+            for (first, last) in [(true, true), (false, true), (true, false)] {
+                let mut t = Tasks::default();
+                t.begin_save(0.0);
+                t.begin_save(0.0);
+                t.begin_change(change);
+                assert_eq!(t.change_due(), None);
+                for (done, due) in [(first, None), (last, last.then_some(change))] {
+                    if done {
+                        t.end_save(true);
+                    } else {
+                        t.lost(Failed::Save);
+                    }
+                    assert_eq!(t.change_due(), due, "{first}, {last}");
+                }
+                assert_eq!(t.change().is_some(), last, "{first}, {last}");
+            }
+        }
+    }
+
+    /// Bis zur Antwort rollt das Bild weiter: Jede gehört zu dem Jahr, das bei ihrem Befehl zu sehen war.
+    #[test]
+    fn a_save_remembers_the_year_on_the_screen() {
+        let mut t = Tasks::default();
+        [100.0, 200.0, 300.0].into_iter().for_each(|seen| t.begin_save(seen));
+        assert_eq!(t.end_save(true), Some(100.0));
+        t.lost(Failed::Save);
+        assert_eq!((t.end_save(true), t.saving(), t.end_save(true)), (Some(300.0), false, None));
     }
 
     #[test]
@@ -228,7 +287,7 @@ mod tests {
         assert_eq!(t.exit(), Exit::Stay);
         t.end_jump();
         assert_eq!(t.exit(), Exit::Save);
-        t.begin_save();
+        t.begin_save(0.0);
         // Fremde Fehler ändern nichts daran.
         t.lost(Failed::Part);
         assert_eq!(t.exit(), Exit::Stay);
@@ -237,7 +296,7 @@ mod tests {
         // Gescheitert: Das Spiel bleibt offen.
         t.leave();
         assert_eq!(t.exit(), Exit::Save);
-        t.begin_save();
+        t.begin_save(0.0);
         t.lost(Failed::Save);
         assert_eq!((t.exit(), t.exit()), (Exit::Stay, Exit::Stay));
     }
@@ -256,7 +315,7 @@ mod tests {
         t.end_jump();
         assert!(t.leaving() && t.obstacle().is_none(), "steht dem eigenen Speichern im Weg");
         assert_eq!(t.exit(), Exit::Save);
-        t.begin_save();
+        t.begin_save(0.0);
         assert_eq!(t.exit(), Exit::Stay);
         assert!(t.leaving(), "frei, bevor die Antwort da ist");
         t.lost(Failed::Save);
@@ -274,10 +333,10 @@ mod tests {
     fn leaving_waits_for_its_own_save() {
         for (first, own, exit) in [(true, false, Exit::Stay), (false, true, Exit::Quit)] {
             let mut t = Tasks::default();
-            t.begin_save();
+            t.begin_save(0.0);
             t.leave();
             assert_eq!(t.exit(), Exit::Save);
-            t.begin_save();
+            t.begin_save(0.0);
             t.end_save(first);
             assert_eq!(t.exit(), Exit::Stay);
             t.end_save(own);
@@ -285,7 +344,7 @@ mod tests {
         }
         // Ein früheres F5 gelang, dieses Speichern kam nicht in Gang.
         let mut t = Tasks::default();
-        t.begin_save();
+        t.begin_save(0.0);
         t.end_save(true);
         t.leave();
         assert_eq!(t.exit(), Exit::Save);
@@ -298,7 +357,7 @@ mod tests {
     fn nothing_starts_without_the_simulation() {
         let mut t = Tasks::default();
         assert_eq!(t.obstacle(), None);
-        t.begin_save();
+        t.begin_save(0.0);
         t.leave();
         assert_eq!(t.exit(), Exit::Save);
         t.lost(Failed::Thread);

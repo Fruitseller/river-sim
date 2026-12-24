@@ -101,6 +101,19 @@ Die Zeit läuft im Strich weiter. Der Sim-Thread rechnet wartende Hiebe vor jede
 zeigt sie als Aufschlag auf allen gepufferten Höhen (`clock.rs`, `Layer`), auch wenn die Simulation
 der Anzeige voraus ist. In der Pause und im Zeitsprung ruht dagegen alles bis zum Ende des Strichs.
 
+## Anhalten, speichern, laden
+
+Im Zeitraffer hängt das Bild der Simulation gut zwei Umläufe nach, bei 60 Jahren je Sekunde einige
+hundert Jahre (`clock.rs`). Beim Anhalten steht die Simulation sofort, das Bild schließt in einigen
+Sekunden auf. Solange nennt die Zeitkarte das Ziel („läuft bis Jahr 5.396“). Dieses Jahr sichert F5,
+und dort steht die Welt nach F9. Rechnet beim Anhalten noch ein Schritt, steht nur „läuft aus“ da, bis
+der Sim-Thread den Halt bestätigt (`Packet::Halted`); auch F5 sichert erst nach diesem Schritt.
+„Angehalten“ steht erst da, wenn auch der letzte Weltstand ganz im Bild ist. Hängt das Bild beim
+Druck auf F5 zurück, nennt die Meldung auch dessen Jahr.
+
+Laden und Neue Insel warten, bis ein F5 davor geschrieben ist (`Tasks::change_due`). Scheitert es,
+bleibt die Welt.
+
 ## Neuer Weltstand
 
 Der Worker baut aus der Szene einen kompletten neuen `Renderer`, der Hauptthread tauscht

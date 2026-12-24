@@ -91,6 +91,7 @@ fn storm_of_commands() {
             last = now;
         }
         match packet {
+            Packet::Halted => {}
             Packet::Saved { path, .. } => saved.push(path),
             // Im Zeitsprung lehnt der Thread beides ab, auch das Laden einer kaputten Datei.
             Packet::Error(_, e) if e.contains("später speichern") => save_refused += 1,

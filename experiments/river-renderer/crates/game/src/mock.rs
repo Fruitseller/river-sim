@@ -146,7 +146,12 @@ impl World {
             // Erst alle wartenden Befehle, dann höchstens ein Schritt.
             while let Ok(command) = next {
                 match command {
-                    Command::Rate(r) => rate = r,
+                    Command::Rate(r) => {
+                        rate = r;
+                        if r == 0.0 {
+                            out.send(Packet::Halted).ok()?;
+                        }
+                    }
                     Command::StrokeBegin => stroke = true,
                     Command::Dab(d) => touched |= stroke && self.dab(&d),
                     Command::StrokeEnd => {

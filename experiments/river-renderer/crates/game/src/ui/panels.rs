@@ -211,10 +211,12 @@ fn time(ctx: &Context, hud: &Hud, out: &mut Vec<Request>) {
     card(ctx, "zeit", Align2::LEFT_TOP, vec2(EDGE, EDGE), vec2(WIDTH, TIME_HEIGHT), |ui, rect| {
         let p = ui.painter().clone();
         let (state, color) = match (&hud.jump, hud.running, hud.settling) {
-            (Some(_), _, _) => ("Zeitsprung", ACCENT),
-            (_, true, _) => ("Zeitraffer", ACCENT),
-            (_, _, true) => ("läuft aus", WARM),
-            _ => ("angehalten", WARM),
+            (Some(_), _, _) => ("Zeitsprung".into(), ACCENT),
+            (_, true, _) => ("Zeitraffer".into(), ACCENT),
+            (_, _, true) => {
+                (hud.until.map_or("läuft aus".into(), |year| format!("läuft bis Jahr {}", years(year))), WARM)
+            }
+            _ => ("angehalten".into(), WARM),
         };
         let caption = text(&p, rect.min, Align2::LEFT_TOP, "Jahr", plain(12.0), DIM);
         let dot = caption.right_center() + vec2(10.0, 0.5);

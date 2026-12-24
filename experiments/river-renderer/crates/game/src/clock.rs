@@ -81,9 +81,10 @@ pub struct Clock {
     /// Nummer von `frames[0]`.
     first: u64,
     layers: Vec<Layer>,
-    /// Gezeigter Weltstand: sein Jahr, wie weit er hervorgekommen ist (0…1), wie lange (s) das
-    /// mindestens dauert, und ob mit weichen Enden.
+    /// Gezeigter Weltstand: sein Jahr und das des vorigen, wie weit er hervorgekommen ist (0…1), wie
+    /// lange (s) das mindestens dauert, und ob mit weichen Enden.
     state: f64,
+    before: f64,
     progress: f64,
     least: f64,
     soft: bool,
@@ -112,6 +113,7 @@ impl Clock {
             first: 0,
             layers: Vec::new(),
             state: year,
+            before: year,
             progress: 1.0,
             least: 1.0,
             soft: false,
@@ -147,6 +149,14 @@ impl Clock {
     /// Läuft die Anzeigezeit noch, im Zeitraffer oder beim Ausrollen?
     pub fn rolling(&self, running: bool) -> bool {
         running || (self.roll && self.now < self.last_year())
+    }
+
+    /// Bis zu diesem Jahr läuft das Bild in der Pause noch, `None` = es ist da. Der letzte Weltstand
+    /// kommt oft erst nach dem Jahr an: Bis er ganz zu sehen ist, wandern noch Flüsse.
+    pub fn until(&self) -> Option<f64> {
+        let last = self.last_year();
+        let gliding = self.progress < 1.0 && self.before < last;
+        (self.roll && (self.now < last || self.state < last || gliding)).then_some(last)
     }
 
     /// Ist im Zeitraffer der nächste Stand zu bestellen? Etwas früher als nach dem halben
@@ -249,7 +259,7 @@ impl Clock {
     /// Ein neuer Stand ist zu sehen, sein Jahr liegt im Zeitraffer in der Zukunft.
     pub fn show(&mut self, year: f64, running: bool) {
         let rolling = self.rolling(running);
-        self.state = year;
+        (self.before, self.state) = (self.state, year);
         self.progress = 0.0;
         self.soft = !rolling;
         // Der neue Renderer kennt die Höhen noch nicht.
@@ -548,6 +558,66 @@ mod tests {
                 assert!(met < 5.0 * cycle, "{cycle} s, {fast} → {slow}: {met:.1} s");
             }
         }
+    }
+
+    /// „Angehalten" heißt: Das Bild ist fertig. Bis dahin steht das Jahr der Simulation als Ziel da, auch
+    /// wenn die Jahreszahl schon dort ist und nur der letzte Weltstand fehlt.
+    #[test]
+    fn the_goal_stands_until_the_picture_is_whole() {
+        let mut early = 0.0f64;
+        for pause in (0..20).map(|k| 40.0 + k as f64 * 0.37) {
+            let mut c = Clock::new(0.0, flat(0.0));
+            let (mut sim, mut tick, mut since, mut order) = (0.0, 0.0, 0.0, None);
+            let mut waited = 0.0;
+            for k in 0..(pause + 25.0) as usize * 60 {
+                (tick, since) = (tick + DT, since + DT);
+                let running = k as f64 * DT < pause;
+                if tick >= 0.25 && running {
+                    (sim, tick) = (sim + c.sim_rate(60.0) * tick, 0.0);
+                    c.push(sim, flat(0.0));
+                }
+                c.step(DT, running, 60.0);
+                if since >= 2.6
+                    && c.settled()
+                    && let Some(year) = order.take()
+                {
+                    c.show(year, running);
+                }
+                if order.is_none() && if running { c.due(60.0) } else { c.state < sim } {
+                    c.order();
+                    c.took(2.6);
+                    (since, order) = (0.0, Some(sim));
+                }
+                if !running {
+                    let whole = c.now() == sim && c.state == sim && c.settled();
+                    assert_eq!(c.until(), (!whole).then_some(sim), "{pause}: {} von {sim}, {}", c.now(), c.settle());
+                    waited += if c.now() == sim && !whole { DT } else { 0.0 };
+                }
+            }
+            assert_eq!(c.until(), None);
+            early = early.max(waited);
+            // Der Stand nach einem Strich in der Pause bringt kein neues Jahr.
+            c.show(sim, false);
+            assert!(!c.settled() && c.until().is_none());
+        }
+        assert!(early > 0.5, "der Test sieht den Fall nicht: {early}");
+    }
+
+    /// Beim Anhalten rechnet noch ein Schritt: Sein Paket kommt danach, das Ziel rückt um ihn weiter, und
+    /// dort endet das Bild.
+    #[test]
+    fn a_step_after_the_pause_moves_the_goal() {
+        let mut c = Clock::new(0.0, flat(0.0));
+        c.push(340.0, flat(0.0));
+        c.step(DT, false, 60.0);
+        assert_eq!(c.until(), Some(340.0));
+        c.push(355.0, flat(0.0));
+        assert_eq!(c.until(), Some(355.0));
+        (0..1200).for_each(|_| c.step(DT, false, 60.0));
+        assert_eq!((c.now(), c.until()), (355.0, Some(355.0)), "der Weltstand fehlt noch");
+        c.show(355.0, false);
+        (0..120).for_each(|_| c.step(DT, false, 60.0));
+        assert_eq!(c.until(), None);
     }
 
     /// Wer das Tempo senkt und anhält, gleich in welcher Reihenfolge, wartet nicht länger als

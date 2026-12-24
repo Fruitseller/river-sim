@@ -327,6 +327,9 @@ impl<B: Backend> Engine<B> {
                     self.rest();
                 }
                 self.rate = rate;
+                if rate == 0.0 {
+                    self.send(Packet::Halted)?;
+                }
             }
             Command::Rate(rate) => self.fail(Failed::Part, format!("Tempo {rate} ist keine Zahl ab 0"))?,
             Command::StrokeBegin => self.stroking = true,

@@ -142,6 +142,7 @@ fn short(packet: &Packet) -> String {
     match packet {
         Packet::Fast { stamp, trigger, .. } => format!("fast {trigger:?} {:.0}", stamp.year),
         Packet::Full { stamp, trigger, .. } => format!("full {trigger:?} {:.0}", stamp.year),
+        Packet::Halted => "halted".into(),
         Packet::Saved { bytes, .. } => format!("saved {bytes}"),
         Packet::Error(what, e) => format!("error {what:?} {e}"),
     }
@@ -231,7 +232,9 @@ fn timelapse_ticks_and_does_not_catch_up_on_pauses() {
     let mut last = stamp.year;
     let year = |p| if let Packet::Fast { stamp, .. } = p { stamp.year } else { panic!() };
     while let Some(p) = worker.try_recv() {
-        last = year(p);
+        if !matches!(p, Packet::Halted) {
+            last = year(p);
+        }
     }
     let before = steps(&log);
     quiet(&mut worker);
@@ -248,6 +251,29 @@ fn timelapse_ticks_and_does_not_catch_up_on_pauses() {
     std::thread::sleep(Duration::from_millis(100));
     while worker.try_recv().is_some() {}
     quiet(&mut worker);
+}
+
+/// Pause mitten im Schritt, sofort gespeichert: Der Schritt kommt noch an, dann die Bestätigung, dann
+/// der Spielstand. Wer sie abwartet, kennt das gesicherte Jahr.
+#[test]
+fn a_halt_is_answered_after_the_last_step() {
+    let (mut worker, log, gate) = start(Duration::from_millis(300));
+    worker.send(Command::Rate(100.0));
+    drop(gate);
+    next(&mut worker);
+    while steps(&log) == 0 {
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    worker.send(Command::Rate(0.0));
+    worker.send(Command::Save("welt".into()));
+    assert!(worker.try_recv().is_none(), "der Schritt rechnet noch");
+    let packets = take(&mut worker, 3);
+    assert!(packets[0].starts_with("fast Timelapse") && packets[1] == "halted", "{packets:?}");
+    assert!(packets[2].starts_with("saved"), "{packets:?}");
+    quiet(&mut worker);
+    // Auch wer schon steht, bekommt seine Antwort.
+    worker.send(Command::Rate(0.0));
+    assert_eq!(take(&mut worker, 1), ["halted"]);
 }
 
 /// Malen im Zeitraffer: Die Jahre laufen im gewählten Tempo weiter, jeder Hieb wirkt vor dem
