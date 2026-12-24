@@ -621,7 +621,7 @@ mod tests {
     #[test]
     fn a_short_slowdown_does_not_stop_the_river() {
         for cycle in [2.6, 4.0] {
-            // Längster Stillstand über alle Zeitpunkte des Umschaltens.
+            // Wie lange das Bild ab dem Umschalten insgesamt steht, im ungünstigsten Zeitpunkt.
             let resting = |stubborn| {
                 let rests = (0..12).map(|k| {
                     let (slow, mut rest) = (40.0 + k as f64 * 0.37, 0.0);
