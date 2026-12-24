@@ -405,7 +405,7 @@ die Summe:
 | --- | --- | --- |
 | `test` | Sim-Kern: die SimCore-Pflichtsuite (ohne `RS_MEASURE`), verteilt auf drei parallele Jobs `test-teil (1, 2, rest)`; dazu der Job `hill-climber` mit der Auswertung des visuellen Hill-Climbers (#341). `test` ist nur grün, wenn alle es sind, und zeigt sonst die Fehlerzeilen der roten Jobs (Aufteilung: `docs/ci-measurements.md` § Suite in drei Teilen) | `swift test -c release --package-path SimCore …`, `python3 -m unittest discover -s scripts/look/tests` |
 | `godot-contract` | Godot-Vertrag: GDExtension-Build (release), Projekt-Import, Build-Stempel-Parität, `smoke.gd`, `water_geometry.gd`, `river_ribbons.gd`, `river_spray.gd`, `water_uniforms.gd`, `graphics_study.gd`, `lighting.gd`, `relief.gd`, `canopy.gd`, `ui_layout.gd`, `terrain_tiles.gd`, `amplify.gd` und `sun_bake.gd` (dort ohne GPU-Teil), `water_gpu_tail.gd` (mit Renderer über xvfb + llvmpipe) (alle über `scripts/godot-test.sh`, s. o.) | `scripts/build.sh release` + die `"$GODOT" --headless`-Zeilen oben |
-| `rust-sim` | Swift-Brücke für Rust: `simbridge` (C-ABI), `sim` (Sim-Thread) und `scene`, auch gegen `simexport`; ohne GPU, ohne Renderer | in `experiments/river-renderer`: `cargo test --release -p simbridge -p sim -p scene --features sim/bridge` |
+| `rust-sim` | Swift-Brücke für Rust: `simbridge` (C-ABI), `sim` (Sim-Thread) und `scene`, auch gegen `simexport`, dazu `game` (Uhr, Eingabe, Spielstände); ohne GPU, der Renderer wird nur mitgebaut | in `experiments/river-renderer`: `cargo test --release -p simbridge -p sim -p scene -p game --features game/bridge` |
 
 **`rust-sim` darf kein Pflicht-Check im Branch-Schutz werden:** trifft ein PR den
 Pfadfilter nicht, meldet GitHub den Check nie, und der PR bliebe für immer blockiert.

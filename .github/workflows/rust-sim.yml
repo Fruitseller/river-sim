@@ -2,7 +2,8 @@ name: Rust-Sim
 
 # Die Swift-Brücke von der Rust-Seite her: baut SimCore als Bibliothek und prüft
 # `simbridge` (C-ABI), `sim` (Sim-Thread) und `scene` (Weltstand), auch gegen
-# `simexport`. Ohne GPU, der Renderer selbst läuft hier nicht.
+# `simexport`, dazu `game` (Uhr, Eingabe, Spielstände). Ohne GPU: Der Renderer wird
+# für `game` nur mitgebaut, dessen GPU-Tests überspringen sich ohne `RR_GPU_TESTS`.
 #
 # Eigene Datei statt dritter Job in `ci.yml`: ein `paths`-Filter gilt für den ganzen
 # Workflow, dort hielte er auch `test` und `godot-contract` an.
@@ -65,7 +66,8 @@ jobs:
           cargo --version
 
       # Teuer sind die Abhängigkeiten und SimCore. Die eigenen Crates baut cargo nach
-      # jedem Checkout neu (neue Zeitstempel), sie stehen deshalb nicht im Key.
+      # jedem Checkout neu (neue Zeitstempel), sie stehen deshalb nicht im Key. Der Workflow
+      # steht drin, weil eine weitere Crate im Aufruf unten weitere Abhängigkeiten bringt.
       - name: Build-Cache (cargo und SwiftPM)
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -75,12 +77,12 @@ jobs:
             experiments/river-renderer/target
             experiments/river-renderer/simbridge/.build
             experiments/river-renderer/simexport/.build
-          key: rust-sim-${{ runner.os }}-${{ env.SWIFT_VERSION }}-${{ env.RUST_VERSION }}-${{ hashFiles('experiments/river-renderer/Cargo.lock', 'SimCore/Package.swift', 'SimCore/Sources/**', 'experiments/river-renderer/simbridge/**', 'experiments/river-renderer/simexport/**') }}
+          key: rust-sim-${{ runner.os }}-${{ env.SWIFT_VERSION }}-${{ env.RUST_VERSION }}-${{ hashFiles('.github/workflows/rust-sim.yml', 'experiments/river-renderer/Cargo.lock', 'SimCore/Package.swift', 'SimCore/Sources/**', 'experiments/river-renderer/simbridge/**', 'experiments/river-renderer/simexport/**') }}
           restore-keys: |
             rust-sim-${{ runner.os }}-${{ env.SWIFT_VERSION }}-${{ env.RUST_VERSION }}-
 
       # build.rs von `simbridge` baut die Swift-Bibliothek mit (RS_SWIFT_BIN aus der
       # Action oben).
-      - name: Tests von simbridge, sim und scene
+      - name: Tests von simbridge, sim, scene und game
         working-directory: experiments/river-renderer
-        run: cargo test --release --locked -p simbridge -p sim -p scene --features sim/bridge
+        run: cargo test --release --locked -p simbridge -p sim -p scene -p game --features game/bridge
