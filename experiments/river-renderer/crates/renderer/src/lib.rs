@@ -586,6 +586,11 @@ impl Renderer {
         self.continued = true;
     }
 
+    /// Nach so vielen Bildern wiederholt sich der Versatz des TAAU.
+    pub fn jitter_phases(&self) -> u32 {
+        jitter_phases(self.targets.size[1] as f32 / self.targets.output[1] as f32)
+    }
+
     /// Das nächste Bild beginnt ohne Verlauf, die Weltfelder bleiben.
     pub fn mark_history_lost(&mut self) {
         self.seen = None;
@@ -772,7 +777,7 @@ impl Renderer {
         let scale = self.targets.size[1] as f32 / self.targets.output[1] as f32;
         let jitter = match self.accumulated {
             Some(k) => frame::halton_jitter(k),
-            None if taa || self.switches.on("jitter") => frame::halton_jitter(self.frame_index % jitter_phases(scale)),
+            None if taa || self.switches.on("jitter") => frame::halton_jitter(self.frame_index % self.jitter_phases()),
             None => glam::Vec2::ZERO,
         };
         let mut uniforms = FrameUniforms::new(

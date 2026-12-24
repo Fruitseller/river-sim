@@ -131,7 +131,11 @@ fn stills(
 ) -> anyhow::Result<()> {
     const TIME: f32 = 5.0;
     let save = |r: &mut Renderer, name: &str| {
-        crate::settle(gpu, r, camera, TIME, target);
+        // Ganze Runden des Versatzes: Endeten die Aufnahmen in verschiedenen Phasen, wichen sie
+        // auch ohne Übergang auf rund 1 % der Pixel ab.
+        for _ in 0..crate::SETTLE_FRAMES.next_multiple_of(r.jitter_phases()) {
+            r.render(gpu, camera, TIME, 0.0, &target.view);
+        }
         crate::save_png(&dir.join(format!("{name}.png")), r.size(), target.read(gpu))
     };
     save(&mut shown, "alt2")?;
