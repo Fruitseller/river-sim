@@ -34,6 +34,8 @@ const FADE: f32 = 4.0;
 /// So weit (Zellen) neben dem alten Wasser liegt neues Bett; näher ist es ein wandernder Lauf,
 /// der im gewöhnlichen Gang gleitet.
 const APART: [f32; 2] = [0.5, 2.5];
+/// Weniger weit (Welt) verschoben gilt ein Lauf als einer, der an seinem Ort bleibt, wie in `drift::moves`.
+const STAYS: [f32; 2] = [0.05, 0.2];
 /// Kleinere Läufe (Zellen Einzugsgebiet) öffnen kein Bett.
 const FLOW: [f32; 2] = [300.0, 900.0];
 
@@ -60,7 +62,7 @@ struct Fresh {
 
 /// Was ein Texel sammelt: Beginn, Gewicht des neuen Betts samt Umland, samt Böschung, nur seiner Rinne,
 /// Gewicht eines verlassenen Betts samt Umland, nur seines Wassers, Gewicht eines, aus dem auch kein Lauf
-/// herausgewandert ist.
+/// herausgewandert ist, Gewicht eines Laufs, der an seinem Ort bleibt.
 #[derive(Clone, Copy)]
 struct Texel {
     start: f32,
@@ -70,6 +72,7 @@ struct Texel {
     closes: f32,
     water: f32,
     lone: f32,
+    stays: f32,
 }
 
 /// Beide Felder je Texel (Halbfloat-Bits) auf `size`² über dem Sim-Raster, leer ohne Übergang.
@@ -93,11 +96,19 @@ pub(super) fn field(input: &Input, before: &Wet, old: &Before, now: &[Vec<Statio
         return Opening::default();
     }
     let size = input.n * FINE;
-    let mut at =
-        vec![
-            Texel { start: 1.0 - DURATION, opens: 0.0, bed: 0.0, rill: 0.0, closes: 0.0, water: 0.0, lone: 0.0 };
-            size * size
-        ];
+    let mut at = vec![
+        Texel {
+            start: 1.0 - DURATION,
+            opens: 0.0,
+            bed: 0.0,
+            rill: 0.0,
+            closes: 0.0,
+            water: 0.0,
+            lone: 0.0,
+            stays: 0.0,
+        };
+        size * size
+    ];
     for f in &fresh {
         for (k, d) in around(input.n, FINE, f.pos, f.half + if f.rill { RILL } else { REACH }) {
             let t = &mut at[k];
@@ -139,6 +150,18 @@ pub(super) fn field(input: &Input, before: &Wet, old: &Before, now: &[Vec<Statio
             }
         }
     }
+    // Ein Lauf, der an seinem Ort bleibt, ist an beiden Enden nass: Zwischen ihnen hält ihn die gemeinsame Uhr nass,
+    // die eines Betts daneben senkte seinen Spiegel vor seinem Boden.
+    for (s, m) in now.iter().flatten().zip(moves.iter().flatten()) {
+        let w = m.1 * (1.0 - smoothstep(STAYS[0], STAYS[1], m.0[0].hypot(m.0[1])));
+        if w > 0.0 && s.speed > 0.0 {
+            let c = [0, 1].map(|c| (s.pos[c] - input.origin[c]) / input.cell);
+            let half = s.half[0].max(s.half[1]) / input.cell;
+            for (k, d) in around(input.n, FINE, c, half + 1.0) {
+                at[k].stays = at[k].stays.max(w * (1.0 - smoothstep(0.0, 1.0, d - half)));
+            }
+        }
+    }
     let calm = ([0.0, 1.0].map(half_bits), [0; 4]);
     let bits = |(k, t): (usize, Texel)| {
         let [i, j] = [k % size, k / size].map(|t| (t as f32 + 0.5) / FINE as f32 - 0.5);
@@ -152,8 +175,11 @@ pub(super) fn field(input: &Input, before: &Wet, old: &Before, now: &[Vec<Statio
         let moved = smoothstep(0.0, 0.25, x.hypot(z));
         let beyond = 1.0 - moved * (1.0 - smoothstep(1.0, 1.4, arrives));
         let meets = smoothstep(0.4, 0.8, inner).max(smoothstep(0.7, 0.95, arrives));
-        // Die Rinne steht offen, bis das Ufer sie erreicht: Danach zeigt sie das neue Hauptbett.
-        let due = 1.0 - moved * (1.0 - arrives.clamp(0.05, 1.0));
+        // Wo vorher Land lag, trägt kein altes Wasser die neue Rinne: Sie geht nach ihrer eigenen Uhr auf, auch auf
+        // dem Weg eines wandernden Laufs. Sonst bliebe ein Arm, über den er nur hinwegzieht, bis zuletzt zu.
+        let dry = t.rill * smoothstep(0.0, 1.0, before.distance([i, j]));
+        // Im alten Wasser steht die Rinne offen, bis das Ufer sie erreicht: Danach zeigt sie das neue Hauptbett.
+        let due = lerp(1.0 - moved * (1.0 - arrives.clamp(0.05, 1.0)), 1.0, dry);
         let start = t.start.min((1.0 - DURATION) * due);
         let takes = DURATION.min(due - start);
         // Ein Anschluss, den kein Lauf mitnimmt, bleibt auch neben einem wandernden Lauf offen, bis der neue
@@ -164,10 +190,11 @@ pub(super) fn field(input: &Input, before: &Wet, old: &Before, now: &[Vec<Statio
         // dessen Umland, sonst verlandete das alte Bett, ehe das neue offen ist.
         let new = (t.opens * beyond * (1.0 - shuts))
             .max(t.bed * beyond * (1.0 - t.water.min(shuts)))
-            .max(t.rill * beyond.max(moved * meets));
+            .max(t.rill * beyond.max(moved * meets).max(dry));
         let old = shuts * (1.0 - new);
-        let w = new + old;
-        let share = if w > 0.0 { new / w } else { 1.0 };
+        let share = if new + old > 0.0 { new / (new + old) } else { 1.0 };
+        // Eine neue Rinne geht dem Lauf vor, in den sie mündet.
+        let w = (new + old) * (1.0 - t.stays * (1.0 - t.rill));
         let (start, takes) = (lerp(CLOSES, start, share), lerp(1.0 - CLOSES, takes, share));
         // Wo ein Bett aufgeht, rutscht nichts. In der Rinne bleibt der Versatz: An ihrem Saum stünde sonst
         // ein Grat im Hauptfluss.
@@ -448,6 +475,41 @@ mod tests {
         for (x, z) in [(75.0, 45.0), (75.0, 50.0), (60.0, 40.0)] {
             assert!(near(x, z).0[1] > 0.95 && near(x, z).1[1] > 1.4, "({x}, {z}): {:?}", near(x, z));
         }
+    }
+
+    /// Ein Bach, der schmaler wird, aber an seinem Ort bleibt, fließt nach der gemeinsamen Uhr weiter. Das breitere
+    /// alte Bett um ihn herum verlandet erst später.
+    #[test]
+    fn a_river_that_stays_keeps_flowing_in_its_old_bed() {
+        let input = input();
+        let old = run(0.0);
+        let creek: Vec<_> = old.iter().map(|s| Station { half: [0.16; 2], ..*s }).collect();
+        // Weitab ein neues Bett, sonst gäbe es kein Feld.
+        let bed = old.iter().map(|s| Station { pos: [s.pos[0], s.pos[1] + 6.4], ..*s }).collect();
+        let now = [creek, bed];
+        let moves = drift::moves(&Before::new(&input, [&old[..]].into_iter()), &now);
+        let field = field(&input, &old, &now, &moves);
+        for z in [39.5, 40.0, 40.5] {
+            assert!((progress(&field, 75.0, z, 0.4) - 0.4).abs() < 0.02, "im Bach: {}", progress(&field, 75.0, z, 0.4));
+        }
+        for z in [37.0, 43.0] {
+            assert!(progress(&field, 75.0, z, 0.4) < 0.1, "im alten Bett: {}", progress(&field, 75.0, z, 0.4));
+        }
+    }
+
+    /// Ein neuer Arm auf dem Weg eines wandernden Flusses öffnet sich nach seiner eigenen Uhr: Der Fluss zieht nur
+    /// über ihn hinweg. In dessen altem Wasser bleibt es bei der Uhr des Flusses.
+    #[test]
+    fn a_new_arm_opens_where_a_wandering_river_only_passes() {
+        let input = input();
+        let old = run(0.0);
+        let beside = |z: f32| old.iter().map(|s| Station { pos: [s.pos[0], s.pos[1] + z * 0.16], ..*s }).collect();
+        // Der Fluss rückt von z = 40 nach z = 52, der Arm liegt bei z = 46.
+        let now: [Vec<Station>; 2] = [beside(12.0), beside(6.0)];
+        let field = field(&input, &old, &now, &[vec![([0.0, 1.92], 1.0); 200], still()]);
+        let at = |z, clock| progress(&field, 60.0, z, clock);
+        assert!(at(46.0, 0.1) < 0.1 && at(46.0, 0.55) > 0.99, "im Arm: {} {}", at(46.0, 0.1), at(46.0, 0.55));
+        assert!((at(40.0, 0.5) - 0.5).abs() < 0.1, "im alten Wasser: {}", at(40.0, 0.5));
     }
 
     /// Wo ein Lauf nur wandert, bleibt die Uhr die aller; allein der Versatz sagt, dass er rückt.

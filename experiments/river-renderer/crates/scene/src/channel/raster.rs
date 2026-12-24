@@ -41,7 +41,7 @@ pub struct WaterFields {
     pub spray: Vec<Emitter>,
     /// Quelle des Schwebstoffstoßes je Zelle (n², 0…255), leer ohne; s. `silt.rs`.
     pub silt: Vec<u8>,
-    /// Kantenlänge und Texel des Felds, mit dem sich neue Betten öffnen, 0 ohne; s. `opening.rs`.
+    /// Wie sich neue Betten öffnen und Läufe wandern, leer ohne Übergang; s. `opening.rs`.
     pub opening: super::opening::Opening,
 }
 
