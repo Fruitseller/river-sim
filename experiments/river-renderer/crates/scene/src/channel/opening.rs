@@ -155,8 +155,8 @@ pub(super) fn field(input: &Input, before: &Wet, old: &Before, now: &[Vec<Statio
         if w > 0.0 && s.speed > 0.0 {
             let c = [0, 1].map(|c| (s.pos[c] - input.origin[c]) / input.cell);
             let half = s.half[0].max(s.half[1]) / input.cell;
-            for (k, d) in around(input.n, FINE, c, half + 1.0) {
-                at[k].stays = at[k].stays.max(w * (1.0 - smoothstep(0.0, 1.0, d - half)));
+            for (k, d) in around(input.n, FINE, c, half + FADE) {
+                at[k].stays = at[k].stays.max(w * (1.0 - smoothstep(0.0, FADE, d - half)));
             }
         }
     }
@@ -506,9 +506,10 @@ mod tests {
         for z in [39.5, 40.0, 40.5] {
             assert!((progress(&field, 75.0, z, 0.4) - 0.4).abs() < 0.02, "im Bach: {}", progress(&field, 75.0, z, 0.4));
         }
-        for z in [37.0, 43.0] {
+        for z in [35.0, 45.0] {
             assert!(progress(&field, 75.0, z, 0.4) < 0.1, "im alten Bett: {}", progress(&field, 75.0, z, 0.4));
         }
+        assert!(steps(&field) < 0.12, "Sprung von {} zwischen zwei Texeln", steps(&field));
     }
 
     /// Ein neuer Arm auf dem Weg eines wandernden Flusses öffnet sich nach seiner eigenen Uhr: Der Fluss zieht nur
