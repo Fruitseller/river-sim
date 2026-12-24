@@ -846,7 +846,7 @@ fn river(input: &Input, quality: &Quality, line: &Line, rivers: &[Vec<Station>])
         st.hold = source.max(0.7 * (1.0 - open[i]));
         if mouth {
             // Ins Meer hinaus läuft die Rinne aus.
-            let t = smoothstep(0.3, 1.0, (total - st.s) / ((2.5 + 2.0 * width_cells(st.discharge)) * cell));
+            let t = smoothstep(0.3, 1.0, (total - st.s) / runout(st.discharge, cell));
             st.depth = lerp(0.012, st.depth, t);
         }
     }
@@ -863,6 +863,11 @@ fn river(input: &Input, quality: &Quality, line: &Line, rivers: &[Vec<Station>])
     let at_end = out[near_end].tint;
     out[near_end..].iter_mut().for_each(|s| s.tint = at_end);
     Some(out)
+}
+
+/// So weit (Welt) vor seinem Ende im Meer läuft das Bett eines Flusses aus.
+pub(super) fn runout(discharge: f32, cell: f32) -> f32 {
+    (2.5 + 2.0 * width_cells(discharge)) * cell
 }
 
 /// Wo ein Fall endet, brodelt das Becken. Dieselben Stellen wie der Aufschlag in `spray`.

@@ -11,7 +11,7 @@
 
 use super::march::signed_distance;
 use super::network::{around, dist};
-use super::station::Station;
+use super::station::{Station, runout};
 use super::{Input, half_bits, hash, lerp, noise, smoothstep};
 use crate::memory::ease;
 
@@ -32,6 +32,10 @@ const BANK: f32 = 0.085;
 const SHOAL: f32 = -0.13;
 /// Über Wasser, das tiefer ist (Welt), entsteht kein Land: ganz bis zum ersten Wert, keines ab dem zweiten.
 const SHALLOW: [f32; 2] = [0.35, 0.55];
+/// Höheres Land (Welt über dem Meer) bleibt, wie es ist: ganz ab dem zweiten Wert.
+const LAND: [f32; 2] = [0.12, 0.24];
+/// So weit (Halbachsen) deckt ein Fächer seine Platte, ganz bis zum ersten Wert.
+const EDGE: [f32; 2] = [1.25, 1.6];
 /// Weiter (Zellen) verlegt, ist es eine neue Mündung.
 const MOVED: f32 = 8.0;
 /// Tiefe der Hauptrinne (Welt).
@@ -126,7 +130,9 @@ impl Memory {
     /// Nimmt den Stand `input` im Jahr `year` auf. `rivers`: was fließt, ausgewachsen.
     pub(crate) fn step(&mut self, input: &Input, year: f64, rivers: &[Vec<Station>]) {
         let mut found = shapes(input, rivers);
-        let years = self.year.replace(year).map(|was| (year - was).max(0.0) as f32);
+        // Läuft die Uhr rückwärts, ist es eine andere Welt. Nach einem Strich kommt dasselbe Jahr noch einmal, dann wartet
+        // jeder Fächer, auch ein neuer: Bis die Zeit weiterläuft, liegt der alte da.
+        let years = self.year.replace(year).filter(|&was| was <= year).map(|was| (year - was) as f32);
         let Some(years) = years else {
             self.fans = found.into_iter().filter_map(|shape| Fan::new(input, shape)).collect();
             return;
@@ -167,6 +173,29 @@ impl Memory {
         relief(input, &self.fans)
     }
 
+    /// Zellen, die ein Fächer unter den Meeresspiegel legen kann, leer ohne Fächer. Dort muss das Meer hinreichen, sonst
+    /// blieben seine Rinnen trockene Gruben.
+    pub(crate) fn below(&self, input: &Input) -> Vec<bool> {
+        let mut out = vec![false; if self.fans.is_empty() { 0 } else { input.n * input.n }];
+        for fan in &self.fans {
+            let (s, frame) = (&fan.shape, Frame::new(&fan.shape));
+            let on = |k: usize| {
+                let p = [k % input.n, k / input.n].map(|v| v as f32 * input.cell);
+                let e = [0, 1].map(|c| p[c] + input.origin[c] - s.centre[c]);
+                let along = (e[0] * frame.along[0] + e[1] * frame.along[1]) / s.half[0];
+                along.hypot((e[0] * frame.across[0] + e[1] * frame.across[1]) / s.half[1]) < EDGE[1]
+            };
+            let wide = EDGE[1] * s.half[0].max(s.half[1]) / input.cell;
+            let plate = around(input, cells(input, s.centre), wide).filter(|&k| on(k));
+            // Sandzungen und der Strand an der Mündung, so weit wie in `Built::at`.
+            let spits = Built::new(fan).spits.into_iter().flatten().map(|at| (at.0, at.1 + 0.5));
+            let sand = spits.chain([(s.mouth, s.width + 1.1)]);
+            let sand = sand.flat_map(|(at, far)| around(input, cells(input, at), far / input.cell));
+            plate.chain(sand).filter(|&k| input.h[k] - input.sea < LAND[1]).for_each(|k| out[k] = true);
+        }
+        out
+    }
+
     /// Ohne Fächer läuft das Bett eines Flusses im Meer aus. Setzt ihn eine Hauptrinne fort, bleibt es offen, sonst läge vor
     /// ihr eine Schwelle.
     pub(crate) fn open(&self, input: &Input, rivers: &mut [Vec<Station>]) {
@@ -174,10 +203,12 @@ impl Memory {
             let Some((at, ..)) = mouth(input, run) else { continue };
             let fans = self.fans.iter().filter(|f| dist(f.shape.mouth, at) < MOVED * input.cell);
             let on = fans.map(|f| f.shape.flow * f.shape.grown).fold(0.0, f32::max);
-            let end = run.last().expect("mit Mündung").s;
-            for s in run.iter_mut().rev().take_while(|s| end - s.s < 4.0) {
-                s.depth = lerp(s.depth, s.depth.max(TRUNK), on * (1.0 - smoothstep(2.0, 4.0, end - s.s)));
-            }
+            // Nur wo er ausläuft, und nicht tiefer, als er davor schon ist.
+            let end = run.last().expect("mit Mündung");
+            let from = end.s - runout(end.discharge, input.cell);
+            let first = run.partition_point(|s| s.s < from);
+            let depth = run[first.saturating_sub(1)].depth.min(TRUNK);
+            run[first..].iter_mut().for_each(|s| s.depth = lerp(s.depth, s.depth.max(depth), on));
         }
     }
 }
@@ -256,7 +287,9 @@ fn island(input: &Input, plate: &[usize]) -> bool {
     let mut ring: Vec<usize> = plate.iter().flat_map(|&k| around(input, place(k), 2.0)).collect();
     ring.sort_unstable();
     ring.dedup();
-    ring.retain(|k| !plate.contains(k));
+    let mut own = vec![false; input.n * input.n];
+    plate.iter().for_each(|&k| own[k] = true);
+    ring.retain(|&k| !own[k]);
     let open = ring.iter().filter(|&&k| up(k) < PLATE[0]).count();
     2 * dry >= plate.len() && 3 * open >= 2 * ring.len()
 }
@@ -281,19 +314,20 @@ fn shape(input: &Input, mouths: &[([f32; 2], [f32; 2], f32)], own: usize) -> Opt
         let beach = || around(input, p, 3.0).any(|k| up(k) > 0.25);
         (PLATE[0]..PLATE[1]).contains(&up(*k)) && ahead && !beach() && nearest(p) == Some(own)
     };
-    let mut left: Vec<usize> = around(input, at, REACH).filter(mine).collect();
+    let flat: Vec<usize> = around(input, at, REACH).filter(mine).collect();
+    let mut left = vec![false; input.n * input.n];
+    flat.iter().for_each(|&k| left[k] = true);
     // Zusammenhängende Platten. Die größte zählt, eine ferne weniger.
     let mut best: (f32, Vec<usize>) = (0.0, Vec::new());
-    while let Some(start) = left.pop() {
+    for &start in flat.iter().rev() {
+        if !std::mem::take(&mut left[start]) {
+            continue;
+        }
         let (mut plate, mut next) = (vec![start], 0);
         while next < plate.len() {
             let p = place(plate[next]);
             next += 1;
-            left.retain(|&k| {
-                let near = dist(place(k), p) < 1.5;
-                near.then(|| plate.push(k));
-                !near
-            });
+            plate.extend(around(input, p, 1.5).filter(|&k| std::mem::take(&mut left[k])));
         }
         let size: f32 = plate.iter().map(|&k| (-dist(place(k), at) / 12.0).exp()).sum();
         if plate.len() >= PLATE_CELLS && size > best.0 && island(input, &plate) {
@@ -573,12 +607,12 @@ impl Built<'_> {
         let x = (e[0] * f.along[0] + e[1] * f.along[1]) / s.half[0];
         let y = (e[0] * f.across[0] + e[1] * f.across[1]) / s.half[1];
         // Echtes Land und tiefes Wasser bleiben, wie sie sind, ebenso, was der Pinsel geformt hat.
-        let gate = (1.0 - smoothstep(0.12, 0.24, base)) * smoothstep(-1.2, -0.8, base);
+        let gate = (1.0 - smoothstep(LAND[0], LAND[1], base)) * smoothstep(-1.2, -0.8, base);
         let gate = gate * (1.0 - smoothstep(0.1, 0.4, touched));
         if gate <= 0.0 {
             return (0.0, 0.0);
         }
-        let plate = 1.0 - smoothstep(1.25, 1.6, x.hypot(y));
+        let plate = 1.0 - smoothstep(EDGE[0], EDGE[1], x.hypot(y));
         let (trunk, trunk_half, trunk_deep) = beside(&self.trunk, p);
         let corridor = 1.0 - smoothstep(trunk_half + 0.2, trunk_half + 0.55, trunk);
         let tongues = [0, 1].map(|k| {
@@ -671,6 +705,7 @@ fn relief(input: &Input, fans: &[Fan]) -> Relief {
 
 #[cfg(test)]
 mod tests {
+    use super::super::still::StillWater;
     use super::super::tests::from_half;
     use super::*;
 
@@ -975,7 +1010,32 @@ mod tests {
         assert!(gone.data.is_empty());
     }
 
-    /// Eine Mündung, die vor derselben Platte hin und her springt, hinterlässt keinen Stapel alter Deltas.
+    /// Unter kleinen Platten fehlte das Meer, ihre Rinnen waren trockene Gruben.
+    #[test]
+    fn the_sea_fills_the_channels_of_small_plates() {
+        for half in [2.6, 3.2, 4.0, 9.0] {
+            let plate = Some(([COAST + 2.0 * half + 3.0, ROW], [half, 0.9 * half]));
+            let (input, memory, up) = fan(ROW, plate, 0.3);
+            let water = StillWater::with_deltas(&input, &memory.below(&input));
+            let size = FINE * N;
+            let mut wet = 0;
+            for t in (0..size * size).filter(|&t| up[t] < -0.02) {
+                let c = [t % size, t / size].map(|t| (t as f32 + 0.5) / FINE as f32 - 0.5);
+                // Nur Rinnen: Wo die Sim selbst schon Meer hat, ist nichts zu zeigen.
+                if input.sample(&input.h, c[0], c[1]) > 0.0 {
+                    assert_eq!(
+                        water.at(&input, c.map(|c| c * CELL)).level,
+                        input.sea,
+                        "Platte {half}, {c:?}: {}",
+                        up[t]
+                    );
+                    wet += 1;
+                }
+            }
+            assert!(wet > 20, "Platte {half}: nur {wet} Texel Rinne");
+        }
+    }
+
     /// Der neue Fächer wächst erst heran. Bis er steht, bleibt der alte liegen, sonst läge die Platte der Sim bloß.
     #[test]
     fn a_plate_is_handed_over_without_a_gap() {
@@ -991,6 +1051,7 @@ mod tests {
         assert_eq!((most, memory.fans.len()), (2, 1), "der alte geht erst, wenn der neue steht");
     }
 
+    /// Eine Mündung, die vor derselben Platte hin und her springt, hinterlässt keinen Stapel alter Deltas.
     #[test]
     fn a_wandering_mouth_leaves_no_pile() {
         let (input, mut memory, _) = fan(ROW, PLATE, 0.3);
@@ -1015,20 +1076,49 @@ mod tests {
         assert!(grown[0] < 0.2 && grown.is_sorted() && grown[19] > 0.98, "{grown:?}");
     }
 
-    /// Vor einem Delta läuft das Bett des Flusses nicht aus.
+    /// Im Meer läuft das Bett eines Flusses aus (`station.rs`). Vor seiner Hauptrinne bleibt es so tief wie davor, nicht
+    /// tiefer, und weiter oben ändert sich nichts.
     #[test]
     fn no_bar_closes_the_mouth() {
         let (input, memory, _) = fan(ROW, PLATE, 0.3);
-        let shoaling = || {
-            let mut run = river(ROW, 9000.0);
-            let end = run.last().unwrap().s;
-            run.iter_mut().for_each(|s| s.depth *= ((end - s.s) / 1.5).clamp(0.05, 1.0));
-            vec![run]
-        };
-        let (mut with, mut without) = (shoaling(), shoaling());
-        memory.open(&input, &mut with);
-        Memory::default().open(&input, &mut without);
-        assert!(with[0].last().unwrap().depth >= TRUNK && without[0].last().unwrap().depth < 0.02);
-        assert_eq!(with[0][0].depth, without[0][0].depth);
+        for depth in [0.08, 0.15, 0.3] {
+            let whole: Vec<Station> = river(ROW, 9000.0).into_iter().map(|s| Station { depth, ..s }).collect();
+            let end = whole.last().unwrap().s;
+            let t = |s: &Station| smoothstep(0.3, 1.0, (end - s.s) / runout(s.discharge, input.cell));
+            let shoaling: Vec<_> = whole.iter().map(|s| Station { depth: lerp(0.012, depth, t(s)), ..*s }).collect();
+            let (mut with, mut without) = (vec![shoaling.clone()], vec![shoaling.clone()]);
+            memory.open(&input, &mut with);
+            Memory::default().open(&input, &mut without);
+            assert!(without[0].last().unwrap().depth < 0.02);
+            for ((s, was), whole) in with[0].iter().zip(&shoaling).zip(&whole) {
+                assert!(s.depth >= whole.depth.min(TRUNK) - 1e-4 && s.depth <= whole.depth, "{depth}: {}", s.depth);
+                assert!(s.depth == was.depth || end - s.s < runout(s.discharge, input.cell), "{depth}: oberhalb");
+            }
+        }
+    }
+
+    /// Dasselbe Jahr noch einmal, nach einem Pinselstrich in der Pause: Nichts bewegt sich, auch wenn der Fluss jetzt
+    /// anderswo mündet. Der neue Fächer wächst, sobald die Zeit weiterläuft.
+    #[test]
+    fn a_stroke_while_paused_moves_no_delta() {
+        let (input, mut memory, before) = fan(ROW, PLATE, 0.3);
+        let turned = [river(ROW + 12.0, 9000.0)];
+        for _ in 0..3 {
+            let now = ground(&input, &shown(&mut memory, &input, 1000.0, &turned));
+            assert!(apart(&before, &now) < 1e-3);
+        }
+        assert_eq!(memory.fans.len(), 2);
+        (1..40).for_each(|k| memory.step(&input, 1000.0 + 20.0 * k as f64, &turned));
+        assert!(memory.fans.len() == 1 && memory.fans[0].shape.grown > 0.95);
+    }
+
+    /// Ein früheres Jahr ist eine andere Welt: Dort gibt es kein altes Delta und keines, das erst wächst.
+    #[test]
+    fn an_earlier_year_is_another_world() {
+        let (input, mut memory, before) = fan(ROW, PLATE, 0.3);
+        let bare = world(None, 0.3);
+        assert!(shown(&mut memory.clone(), &bare, 999.0, &[river(ROW, 9000.0)]).data.is_empty());
+        let again = ground(&input, &shown(&mut memory, &input, 500.0, &[river(ROW, 9000.0)]));
+        assert!(before == again);
     }
 }

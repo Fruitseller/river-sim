@@ -285,7 +285,7 @@ pub fn fields_with_floodplain(
         let (still, opened) = std::thread::scope(|scope| {
             let still = scope.spawn(|| {
                 crate::step_back();
-                still::StillWater::new(&water)
+                still::StillWater::with_deltas(&water, &fans.below(&water))
             });
             // Wer sich zurückzieht und was einwächst, wissen beide Seiten von hier.
             let opened = memory.step(&water, year, &born, &mut shown);

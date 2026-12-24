@@ -49,6 +49,11 @@ pub struct StillWater {
 
 impl StillWater {
     pub fn new(input: &Input) -> StillWater {
+        StillWater::with_deltas(input, &[])
+    }
+
+    /// `deltas`: Zellen, die ein Fächer unter den Meeresspiegel legen kann (`delta::Memory::below`), leer ohne.
+    pub fn with_deltas(input: &Input, deltas: &[bool]) -> StillWater {
         let n = input.n;
         // Je Zelle, wie weit ihr Spiegel unter dem der Sim liegt.
         let mut low = vec![0.0f32; n * n];
@@ -95,11 +100,16 @@ impl StillWater {
         std::thread::scope(|scope| {
             let sea = scope.spawn(|| {
                 crate::step_back();
-                distance_to(
-                    n,
-                    &flood(n, edge, &mut vec![false; n * n], |k| input.h[k] < input.sea || plate(input, k)),
-                    6.0,
-                )
+                let mut seen = vec![false; n * n];
+                let mut sea = flood(n, edge, &mut seen, |k| input.h[k] < input.sea || plate(input, k));
+                // Unter einen Fächer reicht es, soweit er daran grenzt, und keine Zelle darüber hinaus: Eine Mulde hinter
+                // dem Strand bleibt trocken.
+                if !deltas.is_empty() {
+                    let beside = |k: usize, seen: &[bool]| around4(n, k).any(|o| seen[o]);
+                    let start: Vec<usize> = (0..n * n).filter(|&k| deltas[k] && beside(k, &seen)).collect();
+                    sea.extend(flood(n, start, &mut seen, |k| deltas[k]));
+                }
+                distance_to(n, &sea, 6.0)
             });
             StillWater { lake: field(&lakes, 6.0), pond: field(&ponds, 4.0), sea: sea.join().expect("Meer") }
         })
@@ -279,11 +289,15 @@ fn flood(
             continue;
         }
         out.push(k);
-        let (i, j) = (k % n, k / n);
-        let near = [(i > 0, k.wrapping_sub(1)), (i + 1 < n, k + 1), (j > 0, k.wrapping_sub(n)), (j + 1 < n, k + n)];
-        stack.extend(near.into_iter().filter(|x| x.0 && !seen[x.1] && wet(x.1)).map(|x| x.1));
+        stack.extend(around4(n, k).filter(|&o| !seen[o] && wet(o)));
     }
     out
+}
+
+fn around4(n: usize, k: usize) -> impl Iterator<Item = usize> {
+    let (i, j) = (k % n, k / n);
+    let near = [(i > 0, k.wrapping_sub(1)), (i + 1 < n, k + 1), (j > 0, k.wrapping_sub(n)), (j + 1 < n, k + n)];
+    near.into_iter().filter(|x| x.0).map(|x| x.1)
 }
 
 #[cfg(test)]
@@ -444,6 +458,31 @@ mod tests {
         };
         assert_eq!(level(&|_| 0.02), 0.0, "Platte");
         assert!(level(&|i| 0.02 + 0.03 * i as f32) < -5.0, "Strand");
+    }
+
+    /// Wo ein Fächer unter den Meeresspiegel gräbt, steht das Meer, auch wenn seine Platte klein ist. Durch ihn hindurch
+    /// läuft es nicht: Eine Mulde hinter dem Strand bleibt trocken, ebenso einer, der nirgends ans Meer grenzt.
+    #[test]
+    fn the_sea_reaches_below_a_delta_but_no_further() {
+        let mut input = bowl(0.0, |_| false);
+        input.sea = 0.0;
+        // Meer, Strand unter einem Fächer, dahinter eine Mulde.
+        let height = |i: usize, j: usize| match i {
+            0..6 => -1.0,
+            12..18 if (4..20).contains(&j) => -0.2,
+            _ => 0.15,
+        };
+        input.h = (0..N * N).map(|k| height(k % N, k / N)).collect();
+        input.filled = input.h.clone();
+        let level = |delta: std::ops::Range<usize>, column: f32| {
+            let deltas: Vec<bool> =
+                (0..N * N).map(|k| delta.contains(&(k % N)) && (4..20).contains(&(k / N))).collect();
+            StillWater::with_deltas(&input, &deltas).at(&input, [column * 0.16, 12.0 * 0.16]).level
+        };
+        assert!(level(0..0, 9.0) < -0.05, "ohne Fächer");
+        assert_eq!(level(6..12, 11.0), 0.0, "Fächer");
+        assert!(level(6..12, 14.0) < -0.2, "Mulde dahinter: {}", level(6..12, 14.0));
+        assert!(level(12..18, 15.0) < -0.2, "Mulde ohne Meer daneben");
     }
 
     #[test]
