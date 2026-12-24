@@ -152,7 +152,7 @@ const USAGE: &str =
 rr view    <export> [--set name=wert]...
 rr bench   <export> [--seconds N] [--warmup N] [--path name] [--window 1 [--vsync 1]] [--wall 1] [--sun von:bis] [--json datei]
 rr path    <export> [--path name|datei.json] [--out ordner] [--mp4 datei [--mp4-width B] [--crf N]] [--big 1] [--resolved datei.json] [--accumulate N]
-rr film    <export> --list paths/film-abend.json --out ordner [--samples N] [--only name,...] [--stills 1] [--crf N]
+rr film    <export> --mood abend --list paths/film-abend.json --out ordner [--samples N] [--only name,...] [--stills 1] [--crf N]
 rr flicker <export> [--path name] [--reference N] [--max N] [--frames ordner] [--json datei] [--map bild.png]
 rr steady  <export> --path name godot=<ordner|mp4> rust=<ordner|mp4> [--sections 0,5,9] [--every N] [--json datei]
 rr locked  <befehl…>                    (fremden Befehl unter der gemeinsamen Sperre /tmp/rr-schwer.lock ausführen)

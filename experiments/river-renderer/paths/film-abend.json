@@ -1,5 +1,5 @@
 {
-  "doc": "Drehliste Goldener Abend, Welt 1337-020000, 2,39:1.",
+  "doc": "Drehliste Goldener Abend, Welt 1337-020000, 2,39:1. Mit --mood abend drehen, die Werte je Einstellung gehen von diesem Licht aus.",
   "fps": 24,
   "shutter": 0.5,
   "shots": [

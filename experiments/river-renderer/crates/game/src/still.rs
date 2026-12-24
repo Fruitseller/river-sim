@@ -59,12 +59,11 @@ impl Still {
         let gpu = Gpu::headless()?;
         let mut renderer = Renderer::new(&gpu, scene, switches, shaders, Offscreen::FORMAT, self.size)?;
         let target = Offscreen::new(&gpu.device, self.size);
-        let mut time = self.time;
         for (name, camera, dist) in &cameras {
             renderer.focus = *dist;
             renderer.mark_history_lost();
             for _ in 0..SETTLE_FRAMES {
-                renderer.render(&gpu, camera, time, 0.0, &target.view);
+                renderer.render(&gpu, camera, self.time, 0.0, &target.view);
                 gpu.device.poll(wgpu::PollType::wait_indefinitely())?;
             }
             let file = self.out.join(format!("{name}.jpg"));
@@ -74,9 +73,14 @@ impl Still {
             image::codecs::jpeg::JpegEncoder::new_with_quality(to, 93)
                 .encode_image(&image::DynamicImage::from(image).to_rgb8())?;
             println!("{}", file.display());
-            if self.timings {
-                time = measure(&gpu, &mut renderer, camera, time, &target)?;
-            }
+        }
+        // Erst danach: Das Messen lässt das Wasser laufen, die Bilder sollen ohne `--timings` dieselben sein.
+        let mut time = self.time;
+        for (name, camera, dist) in cameras.iter().filter(|_| self.timings) {
+            println!("{name}");
+            renderer.focus = *dist;
+            renderer.mark_history_lost();
+            time = measure(&gpu, &mut renderer, camera, time, &target)?;
         }
         Ok(())
     }

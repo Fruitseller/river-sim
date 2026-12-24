@@ -124,7 +124,7 @@ scripts/bench-ab.sh …/exports ausgabe/            # Bildzeit Godot | rr abwech
 scripts/bench-quiet.sh $E [rr-Argumente…]         # rr bench, wartet auf ein Fenster ohne fremde GPU-Last
 scripts/motion.sh $E ausgabe/ [rr-Argumente…]     # Clips mit/ohne TAAU, Flimmer-Zahlen, Standbilder
 scripts/clips.sh boe|schauer|fluss $E clip.mp4 …  # beschriftete Clips: stehende Kamera bzw. Godot | Rust
-target/release/rr film  $E --quality film --list paths/film-abend.json --out film/ [--samples 48] [--stills 1]   # geschnittener Film, mit Bewegungs- und Tiefenunschärfe
+target/release/rr film  $E --quality film --mood abend --list paths/film-abend.json --out film/ [--samples 48] [--stills 1]   # geschnittener Film, mit Bewegungs- und Tiefenunschärfe
 target/release/rr path  $E --path kamera --orbit 17,10,20,2.27,0.45 --to 9 --mp4 steh.mp4   # stehende Kamera
 ```
 
@@ -383,7 +383,7 @@ Gruppe 1). Bauplan: `research/design-light.md`.
 - **Für den Film** (offline): `--quality film` (`riversim --still`, alle `rr`-Befehle) setzt volle interne
   Auflösung, `veg_full=1`, `surface_detail=2`, `cloud_quality=1`, `cloud_steps=2`, `sun_res=8192` und
   `water_veil_count=2.5` (`QUALITY` in `lib.rs`). Mehrere Proben je Bild: `rr shot|path --accumulate N`.
-  Im Spiel blendet Taste `B` den Pinselring aus; Standbilder und Fahrten zeichnen ihn nie.
+  Im Spiel blendet Taste `B` den Pinselring aus, dann formt auch kein Klick, der nächste holt ihn nur zurück; Standbilder und Fahrten zeichnen ihn nie.
 - Schalter: `sun sun_elevation sun_azimuth sun_radius sun_glow sun_penumbra sun_contact sun_res`,
   `sky_light sky_sh sky_contrast gi_bounce gi_gain gi_glint light_budget`, `air_haze
   air_ap air_far air_shafts air_mist air_mist_lie air_river air_layer air_layer_top`, `clouds cloud_* cirrus sea_rough`, `shower shower_*`, `wind_gust wind_debug`, `crown_shadow crown_self
