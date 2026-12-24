@@ -1,23 +1,11 @@
 name: CI
 
-# Zwei Verifikationsebenen (Issue #52), zwei Checks, auf die ein Merge wartet:
+# Der Pflicht-Check `test`: der Sim-Kern (SimCore, headless XCTest, GPU-frei, PLAN.md §5)
+# und die Auswertung des visuellen Hill-Climbers. Gerechnet wird in den Jobs
+# `test-teil (1, 2, rest)` und `hill-climber`, `test` fasst sie zusammen. Budget und
+# Messwerte: docs/ci-measurements.md.
 #
-#   test            — der Sim-Kern (SimCore, headless XCTest, GPU-frei). PLAN.md §5.
-#                     Gerechnet wird in den drei Jobs `test-teil (1, 2, rest)` und
-#                     in `hill-climber`, `test` fasst sie zum Pflicht-Check zusammen.
-#   godot-contract  — der Godot-Vertrag: GDExtension bauen, Projekt importieren,
-#                     Build-Stempel-Parität, Smoke-/Geometrie-/Ribbon-Tests.
-#
-# Warum getrennt und NICHT miteinander `needs:`-verkettet: die beiden teilen keinen
-# Build (SimCore/.build gegen Extension/.build — verschiedene Paketgraphen,
-# verschiedene Scratch-Pfade) und laufen deshalb parallel. Die Gesamtzeit des
-# Laufs ist damit die des langsameren Jobs, nicht die Summe. Messwerte und das
-# vereinbarte Laufzeitlimit: docs/ci-measurements.md.
-#
-# Bis Issue #52 lief hier NUR der Sim-Kern; der Godot-Vertrag war eine
-# Zusage im Review ("lokal ausgeführt"). Der Dateiname war entsprechend
-# `simcore-tests.yml` — der Job heißt weiterhin `test`, damit vorhandene
-# Verweise (Branch-Schutz, Badges) auf denselben Check zeigen.
+# Die Brücke zum Rust-Spiel und der Renderer stehen in rust-sim.yml.
 
 on:
   push:
@@ -38,13 +26,11 @@ permissions:
 
 env:
   # Muss mit der lokal via Swiftly genutzten Toolchain-Version zusammenpassen
-  # (SimCore/ und Extension/Package.swift verlangen tools-version 6.0,
-  # siehe AGENTS.md "Befehle").
+  # (SimCore/Package.swift verlangt tools-version 6.0, siehe AGENTS.md "Befehle").
   #
-  # Version und Prüfsumme werden NUR ZUSAMMEN ausgetauscht — dasselbe Verfahren
-  # wie bei der Godot-Binärdatei in scripts/fetch-godot.sh. Wie der Hash für eine
-  # neue Version abgeleitet (und gegen die swift.org-Signatur verifiziert) wird,
-  # steht in .github/actions/swift-toolchain/action.yml.
+  # Version und Prüfsumme NUR ZUSAMMEN austauschen, hier und in rust-sim.yml. Wie der
+  # Hash für eine neue Version abgeleitet (und gegen die swift.org-Signatur
+  # verifiziert) wird, steht in .github/actions/swift-toolchain/action.yml.
   SWIFT_VERSION: "6.3.3"
   # sha256 von swift-6.3.3-RELEASE-ubuntu22.04.tar.gz
   SWIFT_SHA256: "2c3ad7ad74ab7249d42f172ee3b40bc8a729893010b4a3384ba26f3c61e35008"
@@ -88,7 +74,7 @@ jobs:
       #     Toolchain, diesen Workflow, das Runner-Image (Systemheader, libm) und den Pfad
       #     des Checkouts, den `#filePath` einkompiliert. `git ls-files -s` nennt je Datei
       #     Modus, Inhalt und Pfad; `hashFiles` verkettet nur Inhalte und übersähe eine
-      #     Umbenennung. Shader, GDScript und Extension lesen die Tests zur Laufzeit.
+      #     Umbenennung. Was die Tests außerhalb von SimCore prüfen, lesen sie zur Laufzeit.
       #   - Bewusst kein restore-key: Ein ähnlicher Stand spart nichts, und so liegt in
       #     jedem Eintrag nur, was der Job aus genau diesem Stand gebaut hat.
       #   - Gespeichert wird nach dem Job und nur bei grünen Tests. Die drei Teile bauen
@@ -182,240 +168,3 @@ jobs:
               api "jobs/$id/logs" | grep -E 'error: |Test Case .* failed|(FAIL|ERROR): |##\[error\]' | tail -20 || true
             done || true
           exit 1
-
-  godot-contract:
-    # Der Godot-Vertrag: alles, was die GDExtension Godot zusagt. Lief bis
-    # Issue #52 nur lokal — und damit genau dann nicht, wenn es darauf ankam.
-    runs-on: ubuntu-22.04
-    # Kaltbau der Extension auf einem 4-Kern-Linux-Runner: ~27 min (AGENTS.md,
-    # SwiftGodots Codegen dominiert). Mit warmem Cache Minuten. Der Deckel lässt
-    # einen Kaltbau plus Godot-Läufe zu, ohne einen Hänger auszusitzen.
-    timeout-minutes: 75
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      # Die FERTIGE Extension. SwiftPM übersetzt nach einem Cache-Restore auch bei
-      # exaktem Treffer auf Extension/.build das meiste neu (Messwerte:
-      # docs/ci-measurements.md § Fertige Extension aus dem Cache). Ein PR, der
-      # keinen Bau-Eingang ändert, nimmt deshalb das Ergebnis eines früheren
-      # Laufs; alle Vertragstests laufen trotzdem.
-      #
-      # Gegen falsches Grün:
-      #   - Der Key trägt JEDEN Bau-Eingang: Quellen, Manifeste, Pin, Bau-Skripte,
-      #     Toolchain samt apt-Skript, Runner-Image (Systemheader) und diesen Workflow,
-      #     der den Bau aufruft. Bewusst kein restore-key, ein ähnlicher Stand zählt
-      #     nicht. Wer build.sh einen neuen Eingang gibt, ergänzt ihn hier.
-      #   - Der Build-Stempel in der Library wird danach gegen den Checkout geprüft.
-      #   - Gespeichert wird erst am Jobende, also nur nach grünen Vertragstests.
-      #   - `main` baut immer selbst (lookup-only: nur nachsehen, nichts laden).
-      - name: Fassung des Runner-Images
-        id: image
-        # Nur Prozessumgebung des Runners, der env-Kontext kennt die Variable nicht.
-        run: echo "fassung=${ImageVersion:?fehlt in der Runner-Umgebung}" >> "$GITHUB_OUTPUT"
-
-      - name: Fertige Extension suchen
-        id: fertig
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: &extension-fertig |
-            game/bin/*.so
-            Extension/Sources/RiverSimGD/Generated
-          key: extension-fertig-ubuntu22.04-${{ steps.image.outputs.fassung }}-${{ env.SWIFT_VERSION }}-${{ hashFiles('Extension/Package.swift', 'Extension/Package.resolved', 'Extension/Sources/**', 'SimCore/Package.swift', 'SimCore/Sources/**', 'scripts/build.sh', 'scripts/build-stamp.sh', 'scripts/ci-apt.sh', '.github/actions/swift-toolchain/**', '.github/workflows/ci.yml') }}
-          lookup-only: ${{ github.event_name != 'pull_request' }}
-
-      - name: Bau nötig?
-        id: bau
-        env:
-          NOETIG: ${{ github.event_name != 'pull_request' || steps.fertig.outputs.cache-hit != 'true' }}
-        run: |
-          echo "noetig=$NOETIG" >> "$GITHUB_OUTPUT"
-          echo "Extension selbst bauen: $NOETIG"
-
-      - uses: ./.github/actions/swift-toolchain
-        if: steps.bau.outputs.noetig == 'true'
-        with:
-          swift-version: ${{ env.SWIFT_VERSION }}
-          swift-sha256: ${{ env.SWIFT_SHA256 }}
-
-      # Der teure Teil: SwiftGodots Codegen speist die ganze Modulkette. Der Key
-      # hängt an Package.resolved (der Pin aus Issue #49) und an den Quellen; der
-      # restore-key holt sonst den letzten Stand desselben Toolchain-Stands.
-      - name: Extension-Build-Cache
-        if: steps.bau.outputs.noetig == 'true'
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: Extension/.build
-          key: extension-build-${{ runner.os }}-${{ env.SWIFT_VERSION }}-${{ hashFiles('Extension/Package.resolved', 'Extension/Sources/**', 'SimCore/Sources/**') }}
-          restore-keys: |
-            extension-build-${{ runner.os }}-${{ env.SWIFT_VERSION }}-
-
-      # Godot-Binärdatei: Version und Prüfsumme stehen in scripts/fetch-godot.sh,
-      # damit CI und Arbeitsplatz dieselbe Binärdatei benutzen. Die Version steht
-      # deshalb auch hier NICHT im Klartext — `--path` liest sie aus dem Skript.
-      - name: Godot-Version auflösen
-        id: godot
-        run: |
-          BIN="$(scripts/fetch-godot.sh --path)"
-          echo "dir=$(dirname "$BIN")" >> "$GITHUB_OUTPUT"
-          echo "tag=$(basename "$(dirname "$BIN")")" >> "$GITHUB_OUTPUT"
-
-      - name: Godot-Cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ steps.godot.outputs.dir }}
-          key: ${{ steps.godot.outputs.tag }}-linux-x86_64
-
-      # Der Cache-Hit ist hier der Normalfall — es wird also meistens NICHTS
-      # heruntergeladen. Deshalb prüft fetch-godot.sh die Binärdatei auch dann
-      # gegen ihre gepinnte sha256 (~0,1 s): der Cache-Key hängt nur am
-      # Versions-Tag, ein veralteter oder untergeschobener Eintrag ließe die
-      # Vertragstests sonst still gegen eine fremde Binärdatei laufen.
-      - name: Godot bereitstellen (inkl. Prüfsumme des Cache-Stands)
-        run: echo "GODOT=$(scripts/fetch-godot.sh)" >> "$GITHUB_ENV"
-
-      # build.sh baut die GDExtension und kopiert sie samt Swift-Runtime nach
-      # game/bin/. Es brennt dabei den Build-Stempel des Quellstands ein und
-      # prüft am Ende selbst, dass er in der KOPIERTEN Library ankommt.
-      - name: GDExtension bauen (release)
-        if: steps.bau.outputs.noetig == 'true'
-        run: |
-          "$(git rev-parse --show-toplevel)"/scripts/build.sh release
-
-      # Läuft in beiden Fällen: Die Library in game/bin/ muss den Stempel genau
-      # dieses Checkouts tragen, sonst ist der Job rot.
-      - name: Build-Stempel der Library prüfen
-        run: scripts/build-stamp.sh --check
-
-      # Godot lädt GDExtensions ausschließlich aus .godot/extension_list.cfg, und
-      # die entsteht erst beim Import. game/.godot/ ist gitignoriert, fehlt also
-      # in jedem frischen Checkout — ohne diesen Schritt bliebe SimNode
-      # unregistriert, obwohl game/bin/ korrekt gefüllt ist.
-      #
-      # WARUM MIT WIEDERHOLUNG (Issue #61): der ERSTE Import in ein frisches
-      # game/.godot reißt Godot 4.7.1 auf dem Runner beim HERUNTERFAHREN ab
-      # (Signal 6/11, Exit 139) — und zwar NACHDEM alle Import-Phasen "DONE"
-      # gemeldet haben und extension_list.cfg geschrieben ist. Belegt im
-      # Diagnose-Lauf 31898601044 (Commit db4f93a, Schritte inzwischen wieder
-      # entfernt):
-      #   - gdb-Backtrace: der Abort liegt in Thread 1 IM Godot-Binary (kein
-      #     Extension-Frame; die Worker-Threads warten in futex),
-      #   - dieselbe Binärdatei importiert ohne die .so sauber (Exit 0),
-      #   - der ZWEITE Import (warmes .godot) läuft sauber durch, ebenso alle
-      #     nachfolgenden Skript-Läufe (smoke.gd meldete SMOKE_OK).
-      # Lokal (Debian 13) tritt der Absturz nicht auf. Das ist also kein Fehler
-      # der GDExtension, sondern ein Erst-Import-Absturz der Engine auf diesem
-      # Ubuntu-22.04-Image; der Vertrag danach ist voll wirksam, weil jeder
-      # folgende Schritt die Extension wirklich lädt. Deshalb hier ein zweiter
-      # (und dritter) Versuch statt `continue-on-error` — schlagen ALLE fehl, ist
-      # der Job zu Recht rot.
-      - name: Godot-Projekt importieren
-        run: |
-          for versuch in 1 2 3; do
-            rc=0
-            "$GODOT" --headless --path game --import || rc=$?
-            if [ "$rc" -eq 0 ]; then
-              echo "Import erfolgreich im Versuch $versuch."
-              exit 0
-            fi
-            echo "::warning::Godot-Import: Versuch $versuch mit Exit $rc abgebrochen (Issue #61)."
-          done
-          echo "::error::Godot-Import auch im dritten Versuch fehlgeschlagen."
-          exit 1
-
-      # Parität der beiden Stempel-Verfahren (Shell in scripts/build-stamp.sh,
-      # GDScript in game/scripts/BuildStamp.gd). AGENTS.md verlangt Bytegleichheit;
-      # bis Issue #52 war das eine Review-Zusage. Läuft NACH dem Bau, damit die
-      # generierte BuildStamp.swift existiert und die Ausnahme mitgeprüft wird.
-      - name: Build-Stempel-Parität (Shell ↔ GDScript)
-        run: |
-          scripts/godot-test.sh res://tests/build_stamp_parity.gd BUILD_STAMP_PARITY_OK
-
-      # Die Godot-Vertragstests. Getrennte Schritte statt einer Schleife:
-      # so zeigt die GitHub-Oberfläche direkt, WELCHER Vertrag gebrochen ist.
-      #
-      # Alle Skript-Läufe des Jobs einschließlich Stempel-Parität gehen über
-      # scripts/godot-test.sh: gewertet wird die
-      # Erfolgsmarke des Skripts, nicht der Exit-Code der Engine. Grund ist
-      # derselbe Herunterfahr-Absturz wie beim Import oben (Issue #61) — er traf
-      # am 2026-08-27 erstmals einen Vertragstest, NACH dessen "…_OK". Ein
-      # Absturz vor der Marke bleibt rot; die Begründung steht im Skript.
-      - name: Smoke-Test (SimNode-Registrierung, Felder, step, Sculpting)
-        run: |
-          scripts/godot-test.sh res://tests/smoke.gd SMOKE_OK
-
-      - name: Wasser-Geometrie (Issue #34)
-        run: |
-          scripts/godot-test.sh res://tests/water_geometry.gd WATER_GEOMETRY_OK
-
-      - name: Fluss-Ribbons (Issue #31)
-        run: |
-          scripts/godot-test.sh res://tests/river_ribbons.gd RIVER_RIBBONS_OK
-
-      - name: Gischt an Stufen der Fluss-Bänder (Issue #293)
-        run: |
-          scripts/godot-test.sh res://tests/river_spray.gd RIVER_SPRAY_OK
-
-      - name: Wasser-Kalibrierung über die Brücke (Issue #91)
-        run: |
-          scripts/godot-test.sh res://tests/water_uniforms.gd WATER_UNIFORMS_OK
-
-      - name: Flusstal-Studie (Platzierung und Geometrie, Issue #116)
-        run: |
-          scripts/godot-test.sh res://tests/graphics_study.gd GRAPHICS_STUDY_OK
-
-      - name: Licht und Atmosphäre (Issue #151)
-        run: |
-          scripts/godot-test.sh res://tests/lighting.gd LIGHTING_OK
-
-      - name: Render-Verschiebung von Rinnen und Graten (Issue #153)
-        run: |
-          scripts/godot-test.sh res://tests/relief.gd RELIEF_OK
-
-      - name: Kronendach (Issue #152)
-        run: |
-          scripts/godot-test.sh res://tests/canopy.gd CANOPY_OK
-
-      - name: Bedienung (Issue #174, Paket E)
-        run: |
-          scripts/godot-test.sh res://tests/ui_layout.gd UI_LAYOUT_OK
-
-      - name: Terrain-Kacheln (Issue #235)
-        run: |
-          scripts/godot-test.sh res://tests/terrain_tiles.gd TERRAIN_TILES_OK
-      # Gelände-Verfeinerung (Issue #238): rechnet auf dem RenderingDevice,
-      # das es auf dem Runner nicht gibt. Hier läuft deshalb nur der Teil
-      # ohne GPU (Main bleibt beim Back-Pass); Bindung und Stabilität prüft
-      # der Test lokal mit Fenster (Kopf von tests/amplify.gd).
-      - name: Gelände-Verfeinerung (Issue #238)
-        run: |
-          scripts/godot-test.sh res://tests/amplify.gd AMPLIFY_OK
-      # Schattenkarte des Geländes (scripts/SunBake.gd): rechnet ebenfalls auf
-      # dem RenderingDevice. Hier läuft nur der Teil ohne GPU (setup meldet
-      # das Fehlen, nichts schaltet um); die Schattenhöhe prüft der Test lokal
-      # mit Fenster, die Struktur SimCoreTests/SunBakeContractTests.swift.
-      - name: Schattenkarte des Geländes
-        run: |
-          scripts/godot-test.sh res://tests/sun_bake.gd SUN_BAKE_OK
-
-      # GPU-Wasser-Schwanz (Issue #95): der EINZIGE Vertragstest, der einen
-      # Renderer braucht (SubViewport-Readbacks; alle anderen laufen headless).
-      # xvfb + Mesa-llvmpipe stellen auf dem Runner ein Software-GL-Device;
-      # der Godot-Vertragstest vergleicht damit die GPU-Kette (Blur + EWMA aus
-      # water_field_*.gdshader, Pass-Plan aus SimRender.WaterTailPlan über die
-      # Brücke) Zelle für Zelle gegen den CPU-Pfad und belegt die Framerate-
-      # Unabhängigkeit der EWMA. Liefen die Umgebung doch ohne Device, würde
-      # der Test nur seinen GPU-Teil mit klarer Meldung überspringen.
-      - name: GPU-Wasser-Schwanz (Issue #95)
-        env:
-          GODOT_TEST_RENDER: 1
-        run: |
-          scripts/ci-apt.sh xvfb libgl1-mesa-dri
-          scripts/godot-test.sh res://tests/water_gpu_tail.gd WATER_GPU_TAIL_OK
-
-      # Zuletzt und nur bei Erfolg: Was hier liegt, hat den ganzen Vertrag bestanden.
-      - name: Fertige Extension ablegen
-        if: steps.fertig.outputs.cache-hit != 'true'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: *extension-fertig
-          key: ${{ steps.fertig.outputs.cache-primary-key }}

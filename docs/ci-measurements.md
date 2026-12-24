@@ -1,21 +1,11 @@
 # CI-Laufzeiten und Laufzeit-Budget (Issue #52)
 
 Was in CI läuft, was es kostet und was zu tun ist, wenn es zu lang wird.
-Aufbau der Jobs: `AGENTS.md` §CI, Definition: `.github/workflows/ci.yml`,
-für `rust-sim` `.github/workflows/rust-sim.yml`.
+Aufbau der Jobs: `AGENTS.md` §CI, Definition: `.github/workflows/ci.yml` und
+`.github/workflows/rust-sim.yml`.
 
-## Warum das hier steht
-
-Vor #52 lief in CI nur die SimCore-Suite. Der Godot-Vertrag — GDExtension-Build,
-Projekt-Import, Smoke-/Geometrie-/Ribbon-Tests, Build-Stempel-Parität — war eine
-Zusage im Review („lokal ausgeführt"). Genau die Fehler, gegen die diese Tests
-gebaut wurden (veraltete `.so`, nicht registriertes `SimNode`, gebrochener
-Renderpfad-Vertrag), fallen aber erst auf, wenn sie jemand ausführt.
-
-Der Preis dafür ist Laufzeit, und Laufzeit ist ein Budget: eine Suite, deren
-Rücklauf man nicht mehr abwartet, wird umgangen. Deshalb ziehen dieselbe Änderung
-zwei Richtungen — der Godot-Vertrag kommt dazu, die Mess- und Sweep-Läufe gehen
-raus.
+Laufzeit ist ein Budget: Eine Suite, deren Rücklauf man nicht mehr abwartet, wird
+umgangen. Mess- und Sweep-Läufe laufen deshalb nicht in CI (§ SimCore-Suite).
 
 ## Budget
 
@@ -23,9 +13,7 @@ raus.
 | --- | --- | --- |
 | Pflichtsuite, Testzeit der drei Teile zusammen | **15 min** | Suite kürzen (§ Wenn das Budget reißt) |
 | Pflichtsuite, je Job `test-teil` | **10 min** | `timeout-minutes: 40` bricht ab; vorher eine Klasse verschieben |
-| Godot-Vertrag (`godot-contract`), warmer Cache | **15 min** | `timeout-minutes: 75` bricht ab |
-| Godot-Vertrag, Kaltbau | ~30 min Build + Vertrag | — |
-| Swift-Brücke für Rust (`rust-sim`), nur bei Treffer im Pfadfilter | **15 min**, auch kalt | `timeout-minutes: 45` bricht ab |
+| Swift-Brücke und Rust-Spiel (`rust-sim`), nur bei Treffer im Pfadfilter | **15 min**, auch kalt | `timeout-minutes: 45` bricht ab |
 
 Der Deckel für die Pflichtsuite liegt gut doppelt über dem lokal gemessenen Wert
 (6:58), weil der GitHub-Runner langsamer ist als der Messhost und der
@@ -41,17 +29,9 @@ CI-Lauf kostet also die Zeit des langsamsten Jobs, nicht die Summe.
 
 ## Gemessen
 
-Messmaschine: Linux-Host, **4 Kerne**, Swift 6.3.3, `-c release`, Godot 4.7.1
-(dieselbe Binärdatei, die `scripts/fetch-godot.sh` holt — per sha256 gegen den
-CI-Download geprüft). Der GitHub-Runner `ubuntu-22.04` hat ebenfalls 4 Kerne; die
-Zahlen sind damit übertragbar, aber nicht identisch — Cache-Restore, Toolchain-
-Entpacken und langsamere I/O kommen dazu.
-
-> **Offen:** Die Zahlen unten sind alle **lokal** gemessen. Die tatsächlichen
-> CI-Zeiten je Job (inkl. Cache-Restore) trägt der erste grüne Lauf von
-> `.github/workflows/ci.yml` nach — sie stehen in der Job-Übersicht der
-> GitHub-Actions-Oberfläche. Bis dahin gilt: die Budgets oben sind die Zusage,
-> die Werte unten die Untergrenze.
+Wo nichts anderes steht: Linux-Host, **4 Kerne**, Swift 6.3.3, `-c release`. Der
+GitHub-Runner `ubuntu-22.04` hat ebenfalls 4 Kerne, dazu kommen dort Cache-Restore,
+Toolchain-Entpacken und langsamere I/O.
 
 ### SimCore-Suite (Job `test`)
 
@@ -78,7 +58,7 @@ Zeile.) Die teuersten Einzelposten:
 | `Glacier.testIceParameterSweepDiagnostic` | 24,0 s |
 | `MeltRunoff.testSnowyIslandScanDiagnostic` | 16,6 s |
 
-Die Pflichtsuite bleibt damit auch nach oben Luft: der teuerste verbliebene Test
+Der Pflichtsuite bleibt damit auch nach oben Luft: der teuerste verbliebene Test
 ist `DeepPitDiag.testSimulationCreatesNoDeepPits` mit 84 s — ein echter Wächter
 (keine tiefen Löcher nach einem langen Lauf), der bleibt.
 
@@ -157,9 +137,8 @@ Gegenprobe auf 24 weiteren Seeds läuft hinter `RS_MEASURE`
 release, unter Fremdlast mit Load 3…6).
 
 **Nachtrag #258 (Band-Geometrie auf der Produktionswelt):**
-`WaterRendererTests.testProductionWorldRibbonsHoldGeometryAndHandover` übernimmt
-die Geometrie-Prüfungen, die bis #258 `river_ribbons.gd` und `water_geometry.gd`
-in GDScript auf der Welt der Brücke rechneten (n = 720, `SimConfig.production`,
+`WaterRendererTests.testProductionWorldRibbonsHoldGeometryAndHandover` prüft die
+Band-Geometrie auf der Welt des Spiels (n = 720, `SimConfig.production`,
 3000 J. Einlauf, Seed 1337; Zustand A nach `step(4000)`, Zustand B im ersten
 Jahr ab 20.000 mit Altarm- und Delta-Bändern, auf dem Mac Jahr 20.000).
 Der Test generiert die Welt EINMAL und klont sie für B über `WorldSnapshot`.
@@ -172,14 +151,13 @@ Suite (Run 50475422528); dieselbe Suite auf `main` lief am selben Tag
 462,1 s (Run 50472956783) und 776,1 s (Run 50455975984), die Streuung des
 Runners ist größer als der neue Posten. Liegt B auf dem Runner später als
 Jahr 20.000, wächst der Lauf um ~0,4 s je 1000 Jahre (Mac-Wert, Deckel Jahr
-80.000). Die beiden Godot-Skripte werden dafür um die Nachrechnung leichter
-(Tabelle unten).
+80.000).
 
 #### Suite in drei Teilen (2026-12-24)
 
-Ohne den Extension-Bau ist die Pflichtsuite der langsamste Job: im Median 15,5 min
-(16 Läufe am 24.12. ohne apt-Hänger, 10,9 bis 18,2 min). Sie läuft deshalb als Matrix
-`test-teil` auf drei Runnern:
+In einem Job brauchte die Pflichtsuite im Median 15,5 min (16 Läufe am 24.12. ohne
+apt-Hänger, 10,9 bis 18,2 min). Sie läuft deshalb als Matrix `test-teil` auf drei
+Runnern:
 
 | Teil | Testklassen |
 | --- | --- |
@@ -263,123 +241,7 @@ und 71 übersprungen. Der zweite Lauf war zugleich die Gegenprobe: Ein geändert
 `ocean.gdshader`, also außerhalb des Keys, färbte `testSharedShaderHelpersHaveOneSource` und
 damit `test` rot, obwohl das Testprogramm aus dem Cache kam.
 
-### Godot-Vertrag (Job `godot-contract`)
-
-Lokal gemessen im Worktree gegen den geteilten Build-Cache des Haupt-Repos
-(entspricht in CI dem Cache-Hit auf `Extension/.build`):
-
-| Schritt | Laufzeit |
-| --- | --- |
-| `scripts/build.sh release` (warmer Cache, worktree-eigene Module) | TBD |
-| `godot --headless --path game --import` | TBD |
-| `build_stamp_parity.gd` | TBD |
-| `smoke.gd` | TBD |
-| `water_geometry.gd` (seit Issue #258 nur Marshalling, Suche bis Altarm + Delta unverändert) | 13 s (M4 Max unter Parallellast) |
-| `river_ribbons.gd` (seit Issue #258 nur Marshalling) | 7 s (M4 Max unter Parallellast) |
-| `river_spray.gd` (Issue #293; Generierung + `sim.step(4000)` wie `river_ribbons.gd`) | 6,8 s (M4 Max, `river_ribbons.gd` ebenso 6,8 s) |
-| `water_uniforms.gd` (Issue #91; keine Sim-Schritte, nur Aufbau + Textabgleich) | TBD |
-
-Der **Kaltbau** der Extension ist der dominierende Posten und in CI nur beim
-ersten Lauf bzw. nach einem SwiftGodot-Pin-Wechsel (Issue #49) fällig: auf einem
-4-Kern-Linux-Host **27 min** (AGENTS.md, „Extension bauen"). SwiftGodots Codegen
-speist die ganze Modulkette, mehr Kerne helfen nicht.
-
-Auf dem Runner gemessen (`ubuntu-22.04`, Lauf 31898601044, Extension-Cache leer):
-Bau **28,6 min**, Import 6 s, Stempel-Parität < 1 s, `smoke.gd` 8 s,
-`water_geometry.gd` 13 s, `river_ribbons.gd` 4 s. Seit Issue #154 erzeugt
-auch `graphics_study.gd` einen `SimNode` samt Produktionswelt (wie `smoke.gd`);
-lokal (M4 Max) 1,4 s gegen 3,2 s für `smoke.gd`, auf dem Runner also in der
-Größenordnung von `smoke.gd`. Seit Issue #153 dazu `relief.gd` (Produktionswelt,
-`Main` im Baum, drei Sim-Schritte Zeitraffer): lokal 2,4 s gegen 2,9 s für
-`smoke.gd`. Seit Issue #152 dazu `canopy.gd` (Produktionswelt, `Main` im Baum,
-einmal Neugenerieren): lokal 2,4 s. Seit Issue #293 dazu `river_spray.gd`
-(Produktionswelt, `sim.step(4000)` wie `river_ribbons.gd`): auf dem Runner
-(Lauf 50395423354, Cache-Hit) 16 s als ganzer Schritt samt Godot-Start, im
-selben Lauf `river_ribbons.gd` 17 s; der Job blieb mit 11,8 min im Budget. Der Rest des Jobs (Toolchain,
-Godot-Download aus dem Cache) liegt zusammen unter 40 s. **Achtung beim
-Iterieren:** `actions/cache` schreibt seinen Eintrag nur bei ERFOLGREICHEM Job —
-solange `godot-contract` rot ist, kostet jede Runde den vollen Kaltbau.
-
-#### Fertige Extension aus dem Cache (2026-12-24)
-
-Der Eintrag auf `Extension/.build` spart nur einen Teil des Baus. SwiftPM übersetzt nach dem
-Restore auch bei exaktem Treffer das meiste neu. Gemessen an Läufen ohne geänderte
-Swift-Quelle: 345 bis 612 s am 23.12. (31 Läufe), seit dem 24.12. 625 bis 1128 s
-(Ursache des Sprungs: § apt-Hänger).
-
-Das lag auf dem kritischen Pfad: Von den 24 zwischen dem 23.12. und dem 24.12.
-mittags gemergten PRs änderte keiner eine Bau-Quelle der Extension. Bei sieben davon
-(#367, #369, #370, #372, #374, #375, #377) vergingen vom letzten Push bis zum grünen
-CI-Lauf 21 bis 28 min, das Review war nach 2 bis 5 min fertig.
-
-Deshalb legt der Job die FERTIGE Extension ab (`game/bin/*.so` und den generierten
-Stempel) und nimmt sie in einem PR wieder, wenn kein Bau-Eingang sich geändert hat.
-Toolchain, `Extension/.build` und Bau entfallen dann, alle Vertragstests laufen.
-Schutz gegen falsches Grün:
-
-- Der Key trägt alle Bau-Eingänge und hat keinen `restore-key`. Dazu gehört die Fassung
-  des Runner-Images, denn dessen Systemheader gehen in den Bau ein (am 24.12. in 19 von
-  19 Läufen dieselbe). Auch das apt-Skript und `ci.yml` selbst zählen dazu: Wer sie
-  ändert, baut einmal neu.
-- `scripts/build-stamp.sh --check` vergleicht die Library mit dem Checkout. Gegenprobe
-  auf einer Kopie: fehlende Library und geänderte Quelle mit alter Library enden mit
-  Exit 1.
-- Gespeichert wird am Jobende, also nur nach bestandenem Vertrag.
-- `main` baut immer selbst. Ein Stand, der nur noch aus dem Cache lebt, fällt dort auf.
-
-Gemessen an demselben Stand (Lauf 51579524120, Commit 54a5cfa3): Mit Bau dauerte
-`godot-contract` 11,5 min, in der Wiederholung mit fertiger Extension 7,1 min. Toolchain
-und Bau waren übersprungen, der Stempel passte, alle Vertragstests liefen. Der zweite
-Runner war langsamer, dieselben Tests brauchten dort rund 45 % länger.
-
-#### apt-Hänger und libc-Anhebung in der Toolchain-Action (2026-12-24)
-
-Die Action rief bis dahin in jedem Job `apt-get update` und `apt-get install` auf. Das
-kostete auf zwei Wegen:
-
-- **Hänger:** In 8 von 54 Jobs (24.12.) brauchte die Action 153 bis 698 s statt rund
-  40 s, die Zeit lag im stummen apt-Schritt.
-- **Doppelte Bauzeit der Extension:** `libc6-dev` steht im Image, `apt-get install` hob
-  es aber auf die neueste Fassung an, sobald Ubuntu eine veröffentlichte. Neue
-  Systemheader heißen für SwiftPM: C-Modul `GDExtension` neu, damit `SwiftGodotRuntime`
-  und `SwiftGodot` neu. Von 15 Läufen um den Wechsel in der Nacht zum 24.12. bauten die
-  7 ohne Anhebung 345 bis 493 s, die 8 mit Anhebung 700 bis 1117 s.
-
-Neu installiert wurden nur `pkg-config`, `libcurl4-openssl-dev` und `libstdc++-9-dev`,
-die hier niemand braucht. Seitdem geht jeder apt-Aufruf der CI über
-`scripts/ci-apt.sh`: Es installiert nur, was im Image fehlt, mit Zeitdeckel auf dem
-Herunterladen und drei Versuchen. Der erste vollständige Lauf danach (51575635564) baute
-die Extension in 363 s, `godot-contract` dauerte 11,8 min. In 19 Läufen am 24.12. davor
-waren es im Median 14,5 min Bau und 22,1 min für den Job.
-
-#### Erst-Import stürzt auf dem Runner ab (Issue #61)
-
-Der ERSTE `--import` in ein frisches `game/.godot` reißt Godot 4.7.1 auf diesem
-Image beim Herunterfahren ab (Signal 6/11, Exit 139) — nachdem alle Import-Phasen
-`DONE` gemeldet haben und `extension_list.cfg` geschrieben ist. Belegt in Lauf
-31898601044 (Diagnose-Schritte aus Commit db4f93a, danach wieder entfernt):
-
-- der `gdb`-Backtrace zeigt den Abort in Thread 1 **im Godot-Binary** (stripped,
-  keine Symbole; kein Frame der GDExtension, Worker-Threads in `futex`-Waits),
-- dieselbe Binärdatei importiert **ohne** `game/bin/*.so` sauber (Exit 0),
-- der **zweite** Import (warmes `.godot`) läuft sauber durch, ebenso jeder
-  folgende Skript-Lauf — `smoke.gd` meldete im selben Job `SMOKE_OK`.
-
-Lokal (Debian 13) tritt der Absturz nicht auf. Der Job wiederholt den Import
-deshalb bis zu dreimal, statt ihn zu übergehen: der Vertrag bleibt voll wirksam,
-weil jeder folgende Schritt die Extension wirklich lädt. Schlagen alle drei
-Versuche fehl, ist der Job rot.
-
-Im grünen Lauf **31900912134** ist genau das eingetreten und damit belegt:
-Versuch 1 brach mit Exit 139 ab (Signal 6, wieder nach `loading_editor_layout |
-DONE`), **Versuch 2 lief sauber durch**, und alle vier Godot-Vertragstests
-danach waren grün (`SMOKE_OK`, `WATER_GEOMETRY_OK`, `RIVER_RIBBONS_OK` mit
-`max_ground_error=0.00197`). Der Absturz ist also reproduzierbar auf den ersten
-Versuch beschränkt — die Wiederholung deckt ihn, ohne den Vertrag zu lockern.
-Job-Laufzeit dieses Laufs: **29 min 8 s** bei leerem Extension-Cache (Deckel
-`timeout-minutes: 75`).
-
-### Swift-Brücke für Rust (Job `rust-sim`)
+### Swift-Brücke und Rust-Spiel (Job `rust-sim`)
 
 Auf dem Runner gemessen (PR #347, 2026-12-22, je ein Lauf):
 
@@ -446,33 +308,45 @@ Fremdlast):
 Die Tabelle ist älter als die Prüfungen `check_thread`, `check_ffi` und `check_state`: Sie
 verlängern den Testlauf um gut zwei Minuten (`check_thread` allein lokal rund 125 s).
 
+## apt-Hänger in der Toolchain-Action (2026-12-24)
+
+Die Action rief bis dahin in jedem Job `apt-get update` und `apt-get install` auf. Das
+kostete auf zwei Wegen:
+
+- **Hänger:** In 8 von 54 Jobs (24.12.) brauchte die Action 153 bis 698 s statt rund
+  40 s, die Zeit lag im stummen apt-Schritt.
+- **Entwerteter Build-Cache:** `libc6-dev` steht im Image, `apt-get install` hob es aber
+  auf die neueste Fassung an, sobald Ubuntu eine veröffentlichte. Mit den neuen
+  Systemheadern übersetzte SwiftPM C-Module und alles, was auf ihnen steht, neu. An einem
+  großen Paket mit C-Modul gemessen: 345 bis 493 s ohne Anhebung (7 Läufe), 700 bis
+  1117 s mit (8 Läufe).
+
+Neu installiert wurden nur `pkg-config`, `libcurl4-openssl-dev` und `libstdc++-9-dev`,
+die hier niemand braucht. Seitdem geht jeder apt-Aufruf der CI über
+`scripts/ci-apt.sh`: Es installiert nur, was im Image fehlt, mit Zeitdeckel auf dem
+Herunterladen und drei Versuchen.
+
 ## Cache-Strategie
 
-Sechs `actions/cache`-Einträge, jeder mit einem anderen Verfallsgrund:
+Vier `actions/cache`-Einträge, jeder mit einem anderen Verfallsgrund:
 
 | Cache | Key hängt an | Warum getrennt |
 | --- | --- | --- |
-| `/opt/swift` | Toolchain-Version | Mehrere GB Download; ändert sich fast nie |
+| `/opt/swift` | Toolchain-Version | Mehrere GB entpackt; ändert sich fast nie |
 | `SimCore/.build` | ganz SimCore, Toolchain, `ci.yml`, Runner-Image, ohne `restore-keys` | Ersetzt in PRs den Bau des Testprogramms. Die drei `test-teil`-Jobs teilen sich den Eintrag, der erste fertige speichert ihn |
-| `Extension/.build` | `Package.resolved` + Sources | Der teure; `restore-keys` holt den letzten Stand desselben Toolchain-Stands. Spart nur einen Teil des Baus (s. o.) |
-| `game/bin/*.so` + generierter Stempel | allen Bau-Eingängen der Extension, ohne `restore-keys` | Ersetzt in PRs den Bau, wenn sich kein Eingang geändert hat |
 | `rust-sim`: cargo-Registry, `target` | `Cargo.lock`, den `Cargo.toml`, dem Workflow, Swift- und Rust-Version | Gebraucht werden nur die übersetzten Rust-Abhängigkeiten. Die eigenen Crates liegen auch darin, jeder Lauf übersetzt sie neu. Beide `rust-teil`-Jobs lesen ihn, `rest` speichert |
-| `.tools/godot-<version>` | Version aus `scripts/fetch-godot.sh` | ~76 MB Download, wechselt nur mit dem Godot-Pin |
+| `release.yml`: cargo-Registry und `target` (macOS) | `Cargo.lock` | Anderes System, nur bei einem Release |
 
-Die beiden **Fremd-Downloads** (Swift-Toolchain, Godot-Binärdatei) hängen an einer
-gepinnten sha256, nicht nur an HTTPS. Beim Godot-Cache wird die Prüfsumme auch beim
-**Cache-Hit** gezogen (~0,1 s) — sonst hinge der Vertragstest an einem Cache-Key,
-der nur den Versions-Tag nennt. Version und Prüfsumme werden immer zusammen
-ausgetauscht: `SWIFT_VERSION`/`SWIFT_SHA256` in `ci.yml` UND `rust-sim.yml`, `GODOT_VERSION`/
-`GODOT_SHA256`/`GODOT_BIN_SHA256` in `scripts/fetch-godot.sh`.
+Die Swift-Toolchain hängt an einer gepinnten sha256, nicht nur an HTTPS. Version und
+Prüfsumme werden immer zusammen ausgetauscht: `SWIFT_VERSION`/`SWIFT_SHA256` in `ci.yml`
+UND `rust-sim.yml`.
 
-`SimCore/.build` und `Extension/.build` sind **kein** Doppel-Build derselben
-Sache: verschiedene Paketgraphen, verschiedene Scratch-Pfade. Der Extension-Build
-kompiliert SimCore als Abhängigkeit mit, kann aber die Testziele nicht ausführen —
-der Sim-Kern braucht sein eigenes Paket. Sie parallel laufen zu lassen kostet
-also nichts extra an Wanduhr-Zeit und spart die Serialisierung. Auf `main` und ohne fertiges
-Testprogramm im Cache entsteht `SimCore/.build` dagegen dreimal je Lauf, in jedem `test-teil`
-einmal (§ Suite in drei Teilen).
+Einen Eintrag schreibt nur ein Job, dessen Schritte davor grün sind: Solange er rot ist,
+baut jede Runde neu, was sich seit dem letzten grünen Stand geändert hat.
+
+SimCore wird mehrfach übersetzt: in jedem `test-teil` (außer das fertige Testprogramm kommt
+aus dem Cache, § Fertiges Testprogramm), in `rust-sim` für `simbridge` und für `simexport`.
+Das sind verschiedene Paketgraphen mit eigenen Scratch-Pfaden.
 
 ## Wenn das Budget reißt
 
@@ -484,6 +358,6 @@ In dieser Reihenfolge prüfen:
    auf `n = 96…256`; die Produktionsauflösung (derzeit `n = 720`) gehört in
    `simperf`, nicht in die Suite.
 3. **Ist der Cache kaputt statt der Test langsam?** Ein Kaltbau sieht in der
-   Übersicht wie eine langsame Suite aus. Der Schritt „GDExtension bauen" im
-   Log sagt es.
+   Übersicht wie eine langsame Suite aus. Der Schritt „SimCore-Build-Cache" bzw.
+   „Build-Cache" im Log sagt, was er gefunden hat.
 4. Erst dann das Budget anheben — und diese Zahlen hier mitziehen.

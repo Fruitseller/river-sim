@@ -295,7 +295,7 @@ sind nur verlinkt, keine Spielassets.
 - Damals lokal grün (8. Oktober 2026, macOS): SimCore-Pflichtsuite (392 Tests, 32
   übersprungene Messläufe, 0 Fehler), `smoke.gd`, `water_uniforms.gd`,
   `water_geometry.gd`, `river_ribbons.gd`, `graphics_study.gd`.
-- Merge-Gate bleiben `test` und `godot-contract` in CI.
+- Merge-Gate war damals `test` und `godot-contract` in CI.
 - Die visuelle Bestätigung des Projekteigners kam mit PR #121.
 
 Für #117 übertragbar (Stand der Studie; was daraus wurde:

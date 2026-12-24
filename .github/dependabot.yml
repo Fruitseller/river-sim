@@ -1,11 +1,11 @@
 version: 2
 updates:
-  # Hält die auf Commit-SHA gepinnten Actions in ci.yml, rust-sim.yml und in
-  # .github/actions/swift-toolchain/action.yml aktuell (siehe Kommentar dort zur
-  # Supply-Chain-Härtung). `directory: "/"` deckt alle ab: für das
-  # github-actions-Ecosystem ist das Verzeichnis das Repo-Wurzelverzeichnis,
-  # Dependabot durchsucht darunter Workflows UND lokale Composite-Actions.
+  # Hält die auf Commit-SHA gepinnten Actions aktuell (Supply-Chain-Härtung, siehe
+  # ci.yml). `/` deckt nur .github/workflows ab (und eine action.yml an der Wurzel);
+  # eine lokale Composite-Action braucht ihren eigenen Eintrag.
   - package-ecosystem: "github-actions"
-    directory: "/"
+    directories:
+      - "/"
+      - "/.github/actions/swift-toolchain"
     schedule:
       interval: "weekly"

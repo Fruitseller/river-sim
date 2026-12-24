@@ -3,12 +3,9 @@ description: >-
   Installiert die Swift.org-Toolchain (mit Cache) und den ncurses-Shim, wie
   AGENTS.md ("Befehle") es für dieses Repo verlangt.
 
-# Warum eine eigene Action und nicht zweimal dieselben Schritte: die
-# Toolchain-Einrichtung ist auf diesem Repo nicht generisch (feste Version,
-# swift.org-Direktdownload statt setup-swift, ncurses-Shim). Sie stand in
-# `simcore-tests.yml` einmal; mit dem Godot-Vertrags-Job aus Issue #52 stünde sie
-# zweimal da — und ein Toolchain-Wechsel, der nur einen der beiden Jobs erwischt,
-# ist genau die Sorte Fehler, die man erst nach 20 Minuten Build sieht.
+# Eine Action für ci.yml und rust-sim.yml: Die Einrichtung ist nicht generisch (feste
+# Version, swift.org-Direktdownload statt setup-swift, ncurses-Shim), und zwei Fassungen
+# liefen bei einem Toolchain-Wechsel auseinander.
 
 inputs:
   swift-version:
@@ -17,7 +14,7 @@ inputs:
   swift-sha256:
     description: >-
       sha256 des Ubuntu-22.04-Toolchain-Archivs zu `swift-version`. Version und
-      Prüfsumme werden nur zusammen ausgetauscht — wie bei scripts/fetch-godot.sh.
+      Prüfsumme werden nur zusammen ausgetauscht.
     required: true
 
 runs:
@@ -62,7 +59,7 @@ runs:
       # https://download.swift.org/swift-<VERSION>-release/ubuntu2204/
       # Bei Cache-Hit ist /opt/swift bereits gefüllt, der Download entfällt.
       #
-      # Prüfsumme wie bei scripts/fetch-godot.sh: HTTPS sichert nur den Transport,
+      # Warum eine Prüfsumme: HTTPS sichert nur den Transport,
       # nicht den Inhalt — ohne sha256 wäre das ein ungeprüftes ~1-GB-Fremdarchiv,
       # aus dem anschließend jeder Compiler-Aufruf dieses Repos stammt. Der Wert
       # unten stammt aus dem Archiv, dessen mitgelieferte Signatur gegen den
@@ -76,9 +73,8 @@ runs:
       #   sha256sum swift-<VER>-RELEASE-ubuntu22.04.tar.gz
       #
       # Warum hier der Hash und nicht `gpg --verify` im Job: der Hash braucht im
-      # Lauf keinen zweiten Fremd-Download (den Schlüsselbund), er ist im Diff
-      # sichtbar gepinnt, und er passt zu dem Verfahren, das das Repo für die
-      # Godot-Binärdatei schon benutzt.
+      # Lauf keinen zweiten Fremd-Download (den Schlüsselbund) und ist im Diff
+      # sichtbar gepinnt.
       shell: bash
       run: |
         if [[ -x /opt/swift/usr/bin/swift ]]; then
@@ -97,15 +93,13 @@ runs:
           echo "Toolchain installiert unter /opt/swift: $(/opt/swift/usr/bin/swift --version | head -n1)"
         fi
         echo "/opt/swift/usr/bin" >> "$GITHUB_PATH"
-        # scripts/build.sh baut unter einer festen Minimal-Umgebung und sieht den
-        # PATH des Aufrufers absichtlich NICHT (docs/build-invalidation-measurements.md).
-        # RS_SWIFT_BIN ist der dafür vorgesehene, gezielte Weg zur Toolchain.
+        # Für crates/simbridge/build.rs: genau diese Toolchain, unabhängig vom PATH.
         echo "RS_SWIFT_BIN=/opt/swift/usr/bin" >> "$GITHUB_ENV"
 
     - name: Ncurses-Kompat-Shim (Debian/Ubuntu-Runner)
       # Die Swift.org-Toolchain erwartet libncurses.so.6; manche Ubuntu-Images
-      # stellen nur die Wide-Char-Variante bereit. Gleiche Verknüpfung wie
-      # scripts/build.sh. Schlägt der Shim still fehl, bricht der spätere
+      # stellen nur die Wide-Char-Variante bereit. Denselben Ordner erwartet
+      # crates/simbridge/build.rs. Schlägt der Shim still fehl, bricht der spätere
       # `swift`-Aufruf mit einer kryptischen "cannot open shared object file"-
       # Meldung ab — deshalb hier sichtbar loggen bzw. hart abbrechen, wenn
       # keine passende Lib zu finden ist.

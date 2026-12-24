@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # Installiert auf dem CI-Runner NUR die Pakete, die im Image fehlen:
 #
-#   scripts/ci-apt.sh xvfb libgl1-mesa-dri
+#   scripts/ci-apt.sh g++ libxml2-dev
 #
 # Warum nicht direkt `apt-get install`: Der Aufruf hing in 8 von 54 Jobs 2,5 bis 11 min
-# am Spiegel und hob nebenbei vorhandene Pakete an. Neue libc6-dev-Header ließen
-# SwiftPM ganz SwiftGodot neu übersetzen (docs/ci-measurements.md § apt-Hänger). Im
-# Normalfall fasst dieses Skript apt gar nicht an.
+# am Spiegel und hob nebenbei vorhandene Pakete an. Neue Systemheader wie die aus
+# libc6-dev entwerten zwischengespeicherte Builds mit C-Modulen
+# (docs/ci-measurements.md § apt-Hänger). Im Normalfall fasst dieses Skript apt gar nicht an.
 #
 # Der Zeitdeckel liegt nur auf `update` und dem Herunterladen. Ein mitten im Entpacken
 # beendetes dpkg ließe jeden weiteren Versuch scheitern.

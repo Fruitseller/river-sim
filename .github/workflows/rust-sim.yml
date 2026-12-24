@@ -5,8 +5,8 @@ name: Rust-Sim
 # `simexport`, dazu `game` (Uhr, Eingabe, Spielstände) und vom Renderer, was ohne GPU
 # geht (Unit-Tests, alle Shader durch naga).
 #
-# Eigene Datei statt dritter Job in `ci.yml`: ein `paths`-Filter gilt für den ganzen
-# Workflow, dort hielte er auch `test` und `godot-contract` an.
+# Eigene Datei statt weiterer Job in `ci.yml`: ein `paths`-Filter gilt für den ganzen
+# Workflow, dort hielte er auch den Pflicht-Check `test` an.
 #
 # NICHT als Pflicht-Check in den Branch-Schutz aufnehmen: trifft ein PR den Filter
 # nicht, meldet GitHub diesen Check nie, und ein verlangter Check bliebe ewig offen.
