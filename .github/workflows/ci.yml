@@ -96,13 +96,14 @@ jobs:
       # Vollständig per Bauart: `rest` überspringt genau die Muster, nach denen 1 und
       # 2 auswählen. Eine neue Testklasse läuft damit ohne Eintrag in `rest`, ein
       # Tippfehler im Muster verschiebt Tests dorthin statt sie zu verlieren. Die
-      # Muster balancieren nur die Laufzeit.
+      # Muster balancieren nur die Laufzeit. Die Klassen in Teil 1 teilen sich ihre
+      # Produktionswelten (ProductionWorld.swift), das wirkt nur im selben Prozess.
       - name: SimCore-Suite ausführen
         env:
           TEIL: ${{ matrix.teil }}
         run: |
-          teil1='^SimCoreTests\.(Glacier|RiverDynamicsTests|HeightBandTests)/'
-          teil2='^SimCoreTests\.(GlacierCrestShape|WaterRendererTests|DeepPitDiag)/'
+          teil1='^SimCoreTests\.(Glacier|GlacierCrestShape|ZielbildLandformTests|TimelapseTransitionTests)/'
+          teil2='^SimCoreTests\.(WaterRendererTests|DeepPitDiag|HeightBandTests)/'
           case "$TEIL" in
             1) auswahl=(--filter "$teil1") ;;
             2) auswahl=(--filter "$teil2") ;;

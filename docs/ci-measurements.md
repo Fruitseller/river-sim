@@ -183,14 +183,17 @@ Ohne den Extension-Bau ist die Pflichtsuite der langsamste Job: im Median 15,5 m
 
 | Teil | Testklassen |
 | --- | --- |
-| 1 | `Glacier`, `RiverDynamicsTests`, `HeightBandTests` |
-| 2 | `GlacierCrestShape`, `WaterRendererTests`, `DeepPitDiag` |
+| 1 | `Glacier`, `GlacierCrestShape`, `ZielbildLandformTests`, `TimelapseTransitionTests` |
+| 2 | `WaterRendererTests`, `DeepPitDiag`, `HeightBandTests` |
 | rest | alle anderen |
 
-Die Klassen sind nach gemessener Laufzeit verteilt, je rund 170 bis 180 s von 519 s (Lauf
-51568504002, ein schneller Runner). `rest` überspringt genau die Muster, nach denen 1 und
-2 auswählen. Kein Test kann also zwischen die Teile fallen, und eine neue Klasse braucht
-keinen Eintrag. Wächst ein Teil deutlich über die anderen, verschiebt man eine Klasse.
+Teil 1 sammelt die Klassen, die sich eine Produktionswelt teilen
+(`SimCoreTests/ProductionWorld.swift`). Jeder Teil ist ein eigener Prozess: Eine Klasse in
+einem anderen Teil rechnet dieselbe Welt dort noch einmal. Der Rest ist nach gemessener
+Laufzeit verteilt, je rund 165 bis 195 s von 556 s (Lauf 51671742621). `rest` überspringt
+genau die Muster, nach denen 1 und 2 auswählen. Kein Test kann also zwischen die Teile
+fallen, und eine neue Klasse braucht keinen Eintrag. Wächst ein Teil deutlich über die
+anderen, verschiebt man eine Klasse.
 
 Der Pflicht-Check heißt weiter `test`. Er läuft mit `if: always()` und ist nur grün,
 wenn alle drei Teile und `hill-climber` `success` melden. Ohne `always()` würde GitHub
@@ -207,11 +210,19 @@ Gemessen am 24.12., beide Fassungen auf demselben Stand der CI (mit `scripts/ci-
 Drei Paare starteten zur selben Zeit: 17,5 gegen 8,0 min, 17,8 gegen 6,7 min und 17,1
 gegen 8,5 min. Die Runner-Zeit steigt, weil jeder Teil selbst baut.
 
-Die Tests selbst werden durch die Aufteilung nicht teurer. Jeder Lauf zählt 751 Tests (65,
-25 und 661 je Teil), davon 85 übersprungen (12, 2 und 71). Ihre Testzeit lag in einem Job
-bei 8,4 bis 14,8 min (Median 13,6 min, 23 Läufe) und in drei Teilen zusammen bei 9,4 bis
-13,9 min (Median 12,1 min, 8 Läufe). Die Spanne kommt vom Runner. Die einzige zwischengespeicherte
-Testwelt (`RasterBeltTests`) nutzt nur ihre eigene Klasse, sie entsteht also weiter einmal.
+Die Tests selbst werden durch die Aufteilung nicht teurer. Jeder Lauf zählte 751 Tests
+(damals 65, 25 und 661 je Teil), davon 85 übersprungen (12, 2 und 71). Ihre Testzeit lag in
+einem Job bei 8,4 bis 14,8 min (Median 13,6 min, 23 Läufe) und in drei Teilen zusammen bei
+9,4 bis 13,9 min (Median 12,1 min, 8 Läufe). Die Spanne kommt vom Runner.
+
+**Geteilte Produktionswelten (2026-12-24).** Sechs Wächter rechneten dieselben
+Produktionswelten (Seeds 1337 und 20) je selbst bis Jahr 20.000. Jetzt entsteht jede Welt
+einmal je Prozess. Ein Lauf vorher (51669634577) gegen einen nachher (51671742621): Die
+betroffenen Klassen brauchen 166 statt 345 s, alle anderen 389 statt 370 s (Runner), der
+langsamste Teil 212 statt 267 s. 751 Tests und 85 übersprungene wie zuvor. Alle elf
+Messzeilen dieser Wächter sind Zeichen für Zeichen gleich. Der Preis ist Speicher: Der
+Testprozess von Teil 1 braucht in der Spitze 2,2 GB. Gegenprobe (Lauf 51673303637): Ein Test,
+der die geteilte Welt ein Jahr weiterrechnet, wird rot, ebenso alle, die sie danach lesen.
 
 Gegenprobe (Lauf 51585948699): Ein absichtlich roter Test in Teil 1 färbte `test` rot,
 und das Log von `test` nannte ihn mit Datei und Zeile. Der Sammel-Job druckt die
