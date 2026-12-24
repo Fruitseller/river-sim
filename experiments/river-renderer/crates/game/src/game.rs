@@ -153,10 +153,25 @@ const KEY_MOODS: [&str; 3] = ["morgen", "sturm", "tag"];
 const KEY_WINDS: [(&str, [f32; 2]); 3] = [("Sturm", [1.5, 1.4]), ("still", [0.0, 0.25]), ("leicht", [0.6, 0.6])];
 const WIND_SWITCHES: [&str; 2] = ["wind_gust", "veg_wind"];
 
-/// Setzt in `to` nur, was eine der Stimmungen ändert, nach dem Vorbild `from`: Was das Spiel
-/// selbst schaltet (Strömung), bleibt stehen.
-fn copy_light(to: &mut Switches, from: &Switches) {
-    for (name, _) in MOODS.iter().filter(|m| KEY_MOODS.contains(&m.0)).flat_map(|m| m.1) {
+/// Schalter zu gewählter Stimmung und Windstärke, je 0 = wie beim Start. Der gewählte Wind geht dem der Stimmung vor.
+fn weather(base: &Switches, mood: usize, wind: usize) -> Switches {
+    let mut out = base.clone();
+    if let Some(k) = mood.checked_sub(1) {
+        set_mood(&mut out, KEY_MOODS[k]).expect("Stimmung der Taste");
+    }
+    if let Some(k) = wind.checked_sub(1) {
+        for (name, value) in WIND_SWITCHES.into_iter().zip(KEY_WINDS[k].1) {
+            out.set(name, value).expect("Schalter des Winds");
+        }
+    }
+    out
+}
+
+/// Setzt in `to` nur, was `weather` ändert, nach dem Vorbild `from`: Was das Spiel selbst schaltet (Strömung), bleibt
+/// stehen.
+fn copy_weather(to: &mut Switches, from: &Switches) {
+    let moods = MOODS.iter().filter(|m| KEY_MOODS.contains(&m.0)).flat_map(|m| m.1);
+    for name in moods.map(|m| m.0).chain(WIND_SWITCHES) {
         to.set(name, from.get(name)).expect("Schalter einer Stimmung");
     }
 }
@@ -734,33 +749,27 @@ impl Game {
     /// Nächste Lichtstimmung; nach der letzten wieder das Licht vom Start.
     pub fn next_mood(&mut self) {
         self.mood = (self.mood + 1) % (KEY_MOODS.len() + 1);
+        self.set_weather();
         let name = self.mood.checked_sub(1).map(|k| KEY_MOODS[k]);
-        let mut light = self.base.clone();
-        if let Some(name) = name {
-            set_mood(&mut light, name).expect("Stimmung der Taste");
-        }
-        copy_light(&mut self.worker.switches, &light);
-        // Ein Stand, der noch gebaut wird, bekommt sie beim Eintreffen (`receive`).
-        let ready = self.ready.as_mut().map(|b| &mut b.renderer);
-        for r in self.shown.as_mut().map(|s| &mut s.renderer).into_iter().chain(ready) {
-            copy_light(&mut r.switches, &light);
-        }
         self.journal.event(format!("Licht: {}", name.unwrap_or("wie beim Start")));
     }
 
     /// Nächste Windstärke; nach der letzten wieder der Wind vom Start.
     pub fn next_wind(&mut self) {
         self.wind = (self.wind + 1) % (KEY_WINDS.len() + 1);
-        let choice = self.wind.checked_sub(1).map(|k| KEY_WINDS[k]);
+        self.set_weather();
+        let name = self.wind.checked_sub(1).map(|k| KEY_WINDS[k].0);
+        self.journal.event(format!("Wind: {}", name.unwrap_or("wie beim Start")));
+    }
+
+    /// Ein Stand, der noch gebaut wird, bekommt es beim Eintreffen (`receive`).
+    fn set_weather(&mut self) {
+        let weather = weather(&self.base, self.mood, self.wind);
         let ready = self.ready.as_mut().map(|b| &mut b.renderer.switches);
         let shown = self.shown.as_mut().map(|s| &mut s.renderer.switches);
         for switches in shown.into_iter().chain(ready).chain([&mut self.worker.switches]) {
-            for (k, name) in WIND_SWITCHES.into_iter().enumerate() {
-                let value = choice.map_or(self.base.get(name), |c| c.1[k]);
-                switches.set(name, value).expect("Schalter des Winds");
-            }
+            copy_weather(switches, &weather);
         }
-        self.journal.event(format!("Wind: {}", choice.map_or("wie beim Start", |c| c.0)));
     }
 
     pub fn reload_shaders(&mut self) {
@@ -1154,10 +1163,7 @@ impl Game {
                 Ok(b) if self.latest.is_some_and(|l| l.world != b.stamp.world) => self.worker.retire(b.renderer),
                 Ok(mut b) => {
                     // Die Stimmung kann seit der Bestellung gewechselt haben.
-                    copy_light(&mut b.renderer.switches, &self.worker.switches);
-                    for name in WIND_SWITCHES {
-                        b.renderer.switches.set(name, self.worker.switches.get(name)).expect("Schalter des Winds");
-                    }
+                    copy_weather(&mut b.renderer.switches, &self.worker.switches);
                     self.failed_builds = 0;
                     self.journal.event("Bau fertig");
                     (self.prepared, self.slices) = (false, 0);
@@ -1407,6 +1413,25 @@ fn attach_cut(scene: &mut scene::Scene, cut: &[f32]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Ein mit G gewählter Wind bleibt, wenn L das Licht wechselt. Ohne Wahl weht der Wind der Stimmung.
+    #[test]
+    fn a_chosen_wind_outlasts_a_new_mood() {
+        let base = renderer::default_switches();
+        let wind = |mood: &str, wind: usize| {
+            let mood = KEY_MOODS.iter().position(|m| *m == mood).map_or(0, |k| k + 1);
+            let mut shown = base.clone();
+            copy_weather(&mut shown, &weather(&base, mood, wind));
+            WIND_SWITCHES.map(|name| shown.get(name))
+        };
+        let still = KEY_WINDS.iter().position(|w| w.0 == "still").unwrap();
+        for mood in ["", "morgen", "sturm", "tag"] {
+            assert_eq!(wind(mood, still + 1), KEY_WINDS[still].1, "{mood}");
+        }
+        let start = WIND_SWITCHES.map(|name| base.get(name));
+        assert_eq!([wind("", 0), wind("morgen", 0)], [start; 2]);
+        assert!(wind("sturm", 0)[0] > start[0]);
+    }
 
     /// Nur Absenken zählt, über mehrere Pakete summiert; ohne Abtrag fehlt der Puffer.
     #[test]

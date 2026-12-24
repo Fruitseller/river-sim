@@ -166,6 +166,7 @@ pub fn run(args: &Args) -> anyhow::Result<()> {
             renderer.switches.set_from_arg(s).map_err(anyhow::Error::msg)?;
         }
         let count = (shot.seconds * film.fps as f32).round() as u32;
+        anyhow::ensure!(count > 0, "{}: kein Bild bei {} s und {} Bildern/s", shot.name, shot.seconds, film.fps);
         let u = |f: f32| f / count as f32;
 
         // Der Boden zählt hier ohne Bäume: Was darunter fällt, ist sicher falsch.

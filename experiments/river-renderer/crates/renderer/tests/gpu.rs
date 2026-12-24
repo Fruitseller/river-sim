@@ -16,21 +16,6 @@ struct Rig {
     camera: Camera,
 }
 
-/// Das helle Mittagslicht (Stimmung „tag“) für Tests, die Helligkeiten zählen: Die Vorgabe ist ein
-/// Abend, und in dem ist Schaum golden statt weiß.
-const DAYLIGHT: [&str; 10] = [
-    "sun_elevation=30",
-    "sun_azimuth=-146",
-    "air_haze=0.15",
-    "air_river=0",
-    "cirrus=1",
-    "cloud_towers=1",
-    "exposure=1.85",
-    "local_shadows=0.5",
-    "hold_lights=0",
-    "agx_lights=0.5",
-];
-
 fn rig(name: &str, sets: &[&str]) -> Option<Rig> {
     if std::env::var_os("RR_GPU_TESTS").is_none() {
         eprintln!("übersprungen: RR_GPU_TESTS=1 setzen, um GPU-Tests zu fahren");
@@ -43,12 +28,16 @@ fn rig(name: &str, sets: &[&str]) -> Option<Rig> {
     Some(small_rig(scene, sets))
 }
 
+/// `mood=tag` ist das helle Licht für Tests, die Helligkeiten zählen: Am Abend der Vorgabe ist Schaum golden statt weiß.
 fn small_rig(scene: scene::Scene, sets: &[&str]) -> Rig {
     let camera = Camera::from_scene(&scene.manifest.camera);
     let gpu = Gpu::headless().unwrap();
     let mut switches = renderer::default_switches();
     for s in ["height_res=256", "render_scale=1", "taa=0", "bloom=0"].iter().chain(sets) {
-        switches.set_from_arg(s).unwrap();
+        match s.strip_prefix("mood=") {
+            Some(mood) => renderer::fields::light::set_mood(&mut switches, mood).unwrap(),
+            None => switches.set_from_arg(s).unwrap(),
+        }
     }
     let r = Renderer::new(&gpu, scene, switches, &renderer::resources::shaders(), Offscreen::FORMAT, SIZE).unwrap();
     let off = Offscreen::new(&gpu.device, SIZE);
@@ -2075,8 +2064,7 @@ fn amortized_light_converges_without_jumps() {
 #[test]
 fn local_exposure_opens_shadows_only() {
     let run = |set: &str| {
-        let own = ["clouds=0", "cloud_banks=0", "sun_elevation=12", "white_world=0.2", set];
-        let mut t = rig("lokal", &[&DAYLIGHT[..], &own].concat())?;
+        let mut t = rig("lokal", &["mood=tag", "clouds=0", "cloud_banks=0", "sun_elevation=12", "white_world=0.2", set])?;
         let camera = t.camera;
         let mut l: Vec<u32> = t
             .frame(&camera)
@@ -3538,8 +3526,7 @@ fn land_a_stroke_lowers_below_the_sea_floods() {
         assert!(bare.is_empty(), "{what}: trockener Meeresgrund, z. B. {:?}", &bare[..bare.len().min(8)]);
         foam
     };
-    let own = ["vegetation=0", "clouds=0", "boulders=0", "channel_res=512"];
-    let sets = [&DAYLIGHT[..], &own].concat();
+    let sets = ["mood=tag", "vegetation=0", "clouds=0", "boulders=0", "channel_res=512"];
     let mut t = small_rig(scene(false), &sets);
     t.frame(&camera);
     strike(&mut t);

@@ -85,6 +85,7 @@ pub const QUALITY: &[(&str, &[(&str, f32)])] = &[
         "film",
         &[
             ("render_scale", 1.0),
+            ("out_max", 0.0),
             ("veg_full", 1.0),
             ("surface_detail", 2.0),
             ("cloud_quality", 1.0),
