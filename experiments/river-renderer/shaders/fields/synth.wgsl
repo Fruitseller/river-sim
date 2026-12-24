@@ -44,6 +44,7 @@ struct Params {
 // Blöcke zu 8×8 Texeln, in denen eine Stufe rechnet (`…_some`, synth.rs `Blocks`): x | y << 16.
 @group(3) @binding(15) var<storage, read> blocks: array<u32>;
 
+const BLOCK_TEXELS: u32 = 8u;
 const BLOCKS_WIDE: u32 = 256u;
 
 // Texel dieses Aufrufs, x < 0: Der Block liegt hinter dem Ende der Liste.
@@ -52,7 +53,7 @@ fn listed(group: vec3<u32>, local: vec3<u32>) -> vec2<i32> {
     if (k >= arrayLength(&blocks)) {
         return vec2<i32>(-1);
     }
-    return vec2<i32>(vec2<u32>(blocks[k] & 0xffffu, blocks[k] >> 16u) * 8u + local.xy);
+    return vec2<i32>(vec2<u32>(blocks[k] & 0xffffu, blocks[k] >> 16u) * BLOCK_TEXELS + local.xy);
 }
 
 // Große Durchgänge laufen in Streifen, damit keiner allein eine Scheibe füllt (synth.rs `BANDED`): par.b.w = erste Zeile.
@@ -82,7 +83,7 @@ fn catmull(t: f32) -> vec4<f32> {
 // verschwindet, statt als Welle in der Normalen zu stehen. Um Küste und
 // Seeufer dagegen Catmull-Rom auf den Rohwerten, begrenzt auf die vier
 // umgebenden Zellen: läuft durch jeden Sim-Wert und schwingt an Stufen nicht über.
-@compute @workgroup_size(8, 8)
+@compute @workgroup_size(BLOCK_TEXELS, BLOCK_TEXELS)
 fn cs_base(@builtin(global_invocation_id) in_band: vec3<u32>) {
     let id = banded(in_band);
     let uv = (vec2<f32>(id.xy) + 0.5) / vec2<f32>(textureDimensions(o_r32));
@@ -115,7 +116,7 @@ fn cs_base(@builtin(global_invocation_id) in_band: vec3<u32>) {
 }
 
 // Feste Größen der Stufe. t0 = base, t1 = Maske (R: Abtrag erlaubt), t2 = `surface`.
-@compute @workgroup_size(8, 8)
+@compute @workgroup_size(BLOCK_TEXELS, BLOCK_TEXELS)
 fn cs_static(@builtin(global_invocation_id) in_band: vec3<u32>) {
     let id = banded(in_band);
     let size = vec2<i32>(textureDimensions(t0));
@@ -152,7 +153,7 @@ fn route(st: vec4<f32>, guide: vec2<f32>) -> f32 {
 }
 
 // Anfang der gröbsten Stufe: t0 = base, t1 = sim_area, t2 = fest, t3 = guide.
-@compute @workgroup_size(8, 8)
+@compute @workgroup_size(BLOCK_TEXELS, BLOCK_TEXELS)
 fn cs_ingest(@builtin(global_invocation_id) id: vec3<u32>) {
     let size = vec2<f32>(textureDimensions(t0));
     let uv = (vec2<f32>(id.xy) + 0.5) / size;
@@ -173,7 +174,7 @@ fn cs_ingest(@builtin(global_invocation_id) id: vec3<u32>) {
 // Nächste Stufe: t0 = Höhe, t1 = Fluss der gröberen, t2/t3 = base grob/fein,
 // t4 = fest (fein), t5 = guide.
 // Verfeinert wird die ABWEICHUNG von der Sim-Fläche, die Sim-Fläche kommt frisch.
-@compute @workgroup_size(8, 8)
+@compute @workgroup_size(BLOCK_TEXELS, BLOCK_TEXELS)
 fn cs_refine(@builtin(global_invocation_id) in_band: vec3<u32>) {
     let id = banded(in_band);
     let uv = (vec2<f32>(id.xy) + 0.5) / vec2<f32>(textureDimensions(t3));
@@ -204,12 +205,12 @@ const CHANNEL_ONSET: f32 = 0.55;
 // Ein Schritt. t0 = Höhe, t1 = Fluss, t2 = fest, t3 = sim_lithBed, t4 = sim_lithProvince.
 // par.a: x Abtrag, y Abfluss-Exponent, z Verteil-Exponent, w Deckel des Abflusses
 // par.b: x Hangkriechen (Bewuchs), y Grenzgefälle (weich), z Zuschlag hart, w Härte-Hub
-@compute @workgroup_size(8, 8)
+@compute @workgroup_size(BLOCK_TEXELS, BLOCK_TEXELS)
 fn cs_step(@builtin(global_invocation_id) id: vec3<u32>) {
     step_at(vec2<i32>(id.xy));
 }
 
-@compute @workgroup_size(8, 8)
+@compute @workgroup_size(BLOCK_TEXELS, BLOCK_TEXELS)
 fn cs_step_some(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_id) local: vec3<u32>) {
     let c = listed(group, local);
     if (c.x >= 0) { step_at(c); }
@@ -296,7 +297,7 @@ fn step_at(c: vec2<i32>) {
 }
 
 // Mittel der Abweichung von der Sim-Fläche je grobem Texel. t0 = Höhe, t1 = base.
-@compute @workgroup_size(8, 8)
+@compute @workgroup_size(BLOCK_TEXELS, BLOCK_TEXELS)
 fn cs_offset(@builtin(global_invocation_id) id: vec3<u32>) {
     let k = i32(textureDimensions(t0).x / textureDimensions(o_rgba16).x);
     let c = vec2<i32>(id.xy) * k;
@@ -311,7 +312,7 @@ fn cs_offset(@builtin(global_invocation_id) id: vec3<u32>) {
 }
 
 // Gauß, eine Achse (par.a.xy = Richtung, z = σ in Texeln).
-@compute @workgroup_size(8, 8)
+@compute @workgroup_size(BLOCK_TEXELS, BLOCK_TEXELS)
 fn cs_blur(@builtin(global_invocation_id) id: vec3<u32>) {
     let size = vec2<i32>(textureDimensions(t0));
     let r = i32(ceil(par.a.z * 2.6));
@@ -328,12 +329,12 @@ fn cs_blur(@builtin(global_invocation_id) id: vec3<u32>) {
 // Mittel zurücksetzen. t0 = Höhe, t1 = geglättete Abweichung, t2 = base,
 // t3 = fest: Wasser, Ufer und Aue bleiben auf der Sim-Fläche stehen. Nach oben
 // hält eine weiche Schranke: ohne sie wüchsen Gratpunkte zu Nadeln.
-@compute @workgroup_size(8, 8)
+@compute @workgroup_size(BLOCK_TEXELS, BLOCK_TEXELS)
 fn cs_bind(@builtin(global_invocation_id) id: vec3<u32>) {
     bind_at(vec2<i32>(id.xy));
 }
 
-@compute @workgroup_size(8, 8)
+@compute @workgroup_size(BLOCK_TEXELS, BLOCK_TEXELS)
 fn cs_bind_some(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_id) local: vec3<u32>) {
     let c = listed(group, local);
     if (c.x >= 0) { bind_at(c); }
@@ -357,7 +358,7 @@ fn bind_at(id: vec2<i32>) {
 
 // t0 = Höhe (fein), t1 = base, t2 = Fluss, t3 = cover (R Schutt der Sim),
 // t4 = fest, t5 = Masken. Ziel: rgba32 = (S, Quelle xy in Texeln, Höhe über dem Fuß; 0 = keine).
-@compute @workgroup_size(8, 8)
+@compute @workgroup_size(BLOCK_TEXELS, BLOCK_TEXELS)
 fn cs_talus_seed(@builtin(global_invocation_id) id: vec3<u32>) {
     let size = vec2<f32>(textureDimensions(o_rgba32));
     let uv = (vec2<f32>(id.xy) + 0.5) / size;
@@ -401,7 +402,7 @@ fn cone_at(s: vec4<f32>, d: f32, slope: f32, ground: f32) -> f32 {
 
 // Ein Flutschritt (par.a.x = Weite in Texeln, y = Schüttwinkel). t0 = Zustand,
 // t1 = Höhe.
-@compute @workgroup_size(8, 8)
+@compute @workgroup_size(BLOCK_TEXELS, BLOCK_TEXELS)
 fn cs_talus_flood(@builtin(global_invocation_id) id: vec3<u32>) {
     let size = vec2<i32>(textureDimensions(t0));
     let c = vec2<i32>(id.xy);
@@ -530,12 +531,12 @@ fn crag(h: f32, uv: vec2<f32>, xz: vec2<f32>, flow: f32) -> f32 {
 // t6 = sim_lithProvince.
 // Ziele: Höhe (rg32, r) und Karten (rgba8, register `terrain_maps`):
 //   R Abfluss (log), G Schutt, B Abtrag/Rinne 0,5 ± , A Korn des Schutts (0 oben … 1 unten)
-@compute @workgroup_size(8, 8)
+@compute @workgroup_size(BLOCK_TEXELS, BLOCK_TEXELS)
 fn cs_final(@builtin(global_invocation_id) id: vec3<u32>) {
     final_at(vec2<i32>(id.xy));
 }
 
-@compute @workgroup_size(8, 8)
+@compute @workgroup_size(BLOCK_TEXELS, BLOCK_TEXELS)
 fn cs_final_some(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_id) local: vec3<u32>) {
     let c = listed(group, local);
     if (c.x >= 0) { final_at(c); }
@@ -614,7 +615,7 @@ fn yields(st: vec4<f32>) -> f32 {
 }
 
 // Überschuss (r) und Nachgiebigkeit (g) je grobem Texel. t0 = Höhe, t1 = base, t2 = fest.
-@compute @workgroup_size(8, 8)
+@compute @workgroup_size(BLOCK_TEXELS, BLOCK_TEXELS)
 fn cs_excess(@builtin(global_invocation_id) id: vec3<u32>) {
     let k = i32(textureDimensions(t0).x / textureDimensions(o_rgba16).x);
     let c = vec2<i32>(id.xy) * k;
@@ -636,12 +637,12 @@ fn above_water(h: f32, base: f32, uv: vec2<f32>) -> f32 {
 }
 
 // t0 = Höhe, t1 = geglätteter Überschuss, t2 = fest, t3 = base. par.a.x = kleinste Nachgiebigkeit.
-@compute @workgroup_size(8, 8)
+@compute @workgroup_size(BLOCK_TEXELS, BLOCK_TEXELS)
 fn cs_settle(@builtin(global_invocation_id) id: vec3<u32>) {
     settle_at(vec2<i32>(id.xy));
 }
 
-@compute @workgroup_size(8, 8)
+@compute @workgroup_size(BLOCK_TEXELS, BLOCK_TEXELS)
 fn cs_settle_some(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_id) local: vec3<u32>) {
     let c = listed(group, local);
     if (c.x >= 0) { settle_at(c); }
@@ -658,7 +659,7 @@ fn settle_at(id: vec2<i32>) {
 // Wo die Sim seit dem vorigen Stand stillstand, bleibt dessen Form stehen (synth.rs, `renew`).
 // t0 = Höhe, t1 = base, t2 = Detail des vorigen Stands, t3 = Karten, t4 = dessen Karten,
 // t5 = Anteil neu; par.a.x = 0: kein Vorgänger. Ziele: Höhe, Karten, Detail (Höhe über base).
-@compute @workgroup_size(8, 8)
+@compute @workgroup_size(BLOCK_TEXELS, BLOCK_TEXELS)
 fn cs_keep(@builtin(global_invocation_id) in_band: vec3<u32>) {
     let id = banded(in_band);
     let uv = (vec2<f32>(id.xy) + 0.5) / vec2<f32>(textureDimensions(t0));

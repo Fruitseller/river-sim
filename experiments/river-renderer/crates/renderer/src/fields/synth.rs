@@ -42,8 +42,8 @@ pub const SWITCHES: &[Switch] = &[
     Switch {
         name: "surface_local",
         default: 1.0,
-        doc: "Die feinen Stufen rechnen nur, wo sich nach `surface_keep` etwas neu formt (0 = überall, gleiches Bild, \
-              mehr GPU), wirkt ab dem nächsten Stand",
+        doc: "Die feinen Stufen rechnen nur, wo sich nach `surface_keep` etwas neu formt (0 = überall, mehr GPU, \
+              nahezu gleiches Bild, s. `AROUND`), wirkt ab dem nächsten Stand",
     },
     Switch {
         name: "synth_budget",
@@ -922,6 +922,17 @@ fn smoothstep(a: f32, b: f32, x: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Wichen sie ab, rechneten die `_some`-Durchgänge stumm in falschen Blöcken.
+    #[test]
+    fn blocks_match_the_shader_constants() {
+        let shader = std::fs::read_to_string(crate::resources::shaders().join("fields/synth.wgsl")).unwrap();
+        for (name, value) in [("BLOCK_TEXELS", BLOCK_TEXELS), ("BLOCKS_WIDE", BLOCKS_WIDE)] {
+            assert!(shader.contains(&format!("const {name}: u32 = {value}u;")), "{name}");
+        }
+        let groups = shader.matches("@workgroup_size(").count();
+        assert_eq!(shader.matches("@workgroup_size(BLOCK_TEXELS, BLOCK_TEXELS)").count(), groups);
+    }
 
     #[test]
     fn form_stays_until_the_sim_moved() {
