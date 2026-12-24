@@ -102,16 +102,48 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
+      # Die FERTIGE Extension. SwiftPM übersetzt nach einem Cache-Restore auch bei
+      # exaktem Treffer auf Extension/.build alles neu (12 bis 18 min je Lauf,
+      # docs/ci-measurements.md § Fertige Extension aus dem Cache). Ein PR, der
+      # keinen Bau-Eingang ändert, nimmt deshalb das Ergebnis eines früheren
+      # Laufs; alle Vertragstests laufen trotzdem.
+      #
+      # Gegen falsches Grün:
+      #   - Der Key trägt JEDEN Bau-Eingang: Quellen, Manifeste, Pin, Bau-Skripte,
+      #     Toolchain. Bewusst kein restore-key, ein ähnlicher Stand zählt nicht.
+      #     Wer build.sh einen neuen Eingang gibt, ergänzt ihn hier.
+      #   - Der Build-Stempel in der Library wird danach gegen den Checkout geprüft.
+      #   - Gespeichert wird erst am Jobende, also nur nach grünen Vertragstests.
+      #   - `main` baut immer selbst (lookup-only: nur nachsehen, nichts laden).
+      - name: Fertige Extension suchen
+        id: fertig
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: &extension-fertig |
+            game/bin/*.so
+            Extension/Sources/RiverSimGD/Generated
+          key: extension-fertig-ubuntu22.04-${{ env.SWIFT_VERSION }}-${{ hashFiles('Extension/Package.swift', 'Extension/Package.resolved', 'Extension/Sources/**', 'SimCore/Package.swift', 'SimCore/Sources/**', 'scripts/build.sh', 'scripts/build-stamp.sh', '.github/actions/swift-toolchain/action.yml') }}
+          lookup-only: ${{ github.event_name != 'pull_request' }}
+
+      - name: Bau nötig?
+        id: bau
+        env:
+          NOETIG: ${{ github.event_name != 'pull_request' || steps.fertig.outputs.cache-hit != 'true' }}
+        run: |
+          echo "noetig=$NOETIG" >> "$GITHUB_OUTPUT"
+          echo "Extension selbst bauen: $NOETIG"
+
       - uses: ./.github/actions/swift-toolchain
+        if: steps.bau.outputs.noetig == 'true'
         with:
           swift-version: ${{ env.SWIFT_VERSION }}
           swift-sha256: ${{ env.SWIFT_SHA256 }}
 
       # Der teure Teil: SwiftGodots Codegen speist die ganze Modulkette. Der Key
       # hängt an Package.resolved (der Pin aus Issue #49) und an den Quellen; der
-      # restore-key holt sonst den letzten Stand desselben Toolchain-Stands, aus
-      # dem SwiftPM inkrementell weiterbaut.
+      # restore-key holt sonst den letzten Stand desselben Toolchain-Stands.
       - name: Extension-Build-Cache
+        if: steps.bau.outputs.noetig == 'true'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: Extension/.build
@@ -147,8 +179,14 @@ jobs:
       # game/bin/. Es brennt dabei den Build-Stempel des Quellstands ein und
       # prüft am Ende selbst, dass er in der KOPIERTEN Library ankommt.
       - name: GDExtension bauen (release)
+        if: steps.bau.outputs.noetig == 'true'
         run: |
           "$(git rev-parse --show-toplevel)"/scripts/build.sh release
+
+      # Läuft in beiden Fällen: Die Library in game/bin/ muss den Stempel genau
+      # dieses Checkouts tragen, sonst ist der Job rot.
+      - name: Build-Stempel der Library prüfen
+        run: scripts/build-stamp.sh --check
 
       # Godot lädt GDExtensions ausschließlich aus .godot/extension_list.cfg, und
       # die entsteht erst beim Import. game/.godot/ ist gitignoriert, fehlt also
@@ -275,3 +313,11 @@ jobs:
         run: |
           sudo apt-get install -y xvfb libgl1-mesa-dri
           scripts/godot-test.sh res://tests/water_gpu_tail.gd WATER_GPU_TAIL_OK
+
+      # Zuletzt und nur bei Erfolg: Was hier liegt, hat den ganzen Vertrag bestanden.
+      - name: Fertige Extension ablegen
+        if: steps.fertig.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: *extension-fertig
+          key: ${{ steps.fertig.outputs.cache-primary-key }}

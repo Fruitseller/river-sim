@@ -418,6 +418,12 @@ pflegen war die absehbare Fehlerquelle. Ein „Doppel-Build" ist das trotzdem ni
 verschiedenen Scratch-Pfaden, jeder mit eigenem `actions/cache`-Eintrag; `rust-sim`
 hat einen dritten für cargo und seine beiden Swift-Pakete.
 
+In einem PR ohne geänderten Bau-Eingang nimmt `godot-contract` die fertige Extension
+eines früheren grünen Laufs aus dem Cache statt neu zu bauen; die Vertragstests laufen
+immer, `main` baut immer selbst. Wer `scripts/build.sh` einen neuen Eingang gibt,
+ergänzt ihn im Key des Schritts „Fertige Extension suchen" (`ci.yml`). Begründung und
+Messung: `docs/ci-measurements.md` § Fertige Extension aus dem Cache.
+
 **Laufzeit-Budget, Messwerte und was bei Überschreitung zu tun ist:**
 `docs/ci-measurements.md`. Kurzfassung: Pflichtsuite ≤ 15 min (lokal gemessen
 7 min), Godot-Vertrag ≤ 15 min bei warmem Cache, Kaltbau der Extension ~30 min,

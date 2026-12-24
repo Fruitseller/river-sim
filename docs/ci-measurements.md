@@ -210,6 +210,47 @@ Godot-Download aus dem Cache) liegt zusammen unter 40 s. **Achtung beim
 Iterieren:** `actions/cache` schreibt seinen Eintrag nur bei ERFOLGREICHEM Job —
 solange `godot-contract` rot ist, kostet jede Runde den vollen Kaltbau.
 
+#### Fertige Extension aus dem Cache (2026-12-24)
+
+Der Eintrag auf `Extension/.build` spart keinen Bau. SwiftPM übersetzt nach dem
+Restore auch bei exaktem Treffer das meiste neu. Gemessen an Läufen ohne geänderte
+Swift-Quelle: 345 bis 612 s am 23.12. (31 Läufe), seit dem 24.12. 625 bis 1128 s
+(Ursache des Sprungs: § apt-Hänger).
+
+Das lag auf dem kritischen Pfad: Von den 24 zwischen dem 23.12. und dem 24.12.
+mittags gemergten PRs änderte keiner eine Bau-Quelle der Extension. Bei sieben davon
+(#367, #369, #370, #372, #374, #375, #377) vergingen vom letzten Push bis zum grünen
+CI-Lauf 21 bis 28 min, das Review war nach 2 bis 5 min fertig.
+
+Deshalb legt der Job die FERTIGE Extension ab (`game/bin/*.so` und den generierten
+Stempel) und nimmt sie in einem PR wieder, wenn kein Bau-Eingang sich geändert hat.
+Toolchain, `Extension/.build` und Bau entfallen dann, alle Vertragstests laufen.
+Schutz gegen falsches Grün:
+
+- Der Key trägt alle Bau-Eingänge und hat keinen `restore-key`.
+- `scripts/build-stamp.sh --check` vergleicht die Library mit dem Checkout. Gegenprobe
+  auf einer Kopie: fehlende Library und geänderte Quelle mit alter Library enden mit
+  Exit 1.
+- Gespeichert wird am Jobende, also nur nach bestandenem Vertrag.
+- `main` baut immer selbst. Ein Stand, der nur noch aus dem Cache lebt, fällt dort auf.
+
+#### apt-Hänger und libc-Anhebung in der Toolchain-Action (2026-12-24)
+
+Die Action rief bis dahin in jedem Job `apt-get update` und `apt-get install` auf. Das
+kostete auf zwei Wegen:
+
+- **Hänger:** In 8 von 54 Jobs (24.12.) brauchte die Action 153 bis 698 s statt rund
+  40 s, die Zeit lag im stummen apt-Schritt.
+- **Doppelte Bauzeit der Extension:** `libc6-dev` steht im Image, `apt-get install` hob
+  es aber auf die neueste Fassung an, sobald Ubuntu eine veröffentlichte. Neue
+  Systemheader heißen für SwiftPM: C-Modul `GDExtension` neu, damit `SwiftGodotRuntime`
+  und `SwiftGodot` neu. Von 15 Läufen um den Wechsel in der Nacht zum 24.12. bauten die
+  7 ohne Anhebung 345 bis 493 s, die 8 mit Anhebung 700 bis 1117 s.
+
+Neu installiert wurden nur `pkg-config`, `libcurl4-openssl-dev` und `libstdc++-9-dev`,
+die hier niemand braucht. Die Action prüft jetzt, ob die nötigen Pakete im Image
+liegen, und ruft apt nur für fehlende auf, mit Zeitdeckel und drei Versuchen.
+
 #### Erst-Import stürzt auf dem Runner ab (Issue #61)
 
 Der ERSTE `--import` in ein frisches `game/.godot` reißt Godot 4.7.1 auf diesem
@@ -269,13 +310,14 @@ verlängern den Testlauf um gut zwei Minuten (`check_thread` allein lokal rund 1
 
 ## Cache-Strategie
 
-Fünf `actions/cache`-Einträge, jeder mit einem anderen Verfallsgrund:
+Sechs `actions/cache`-Einträge, jeder mit einem anderen Verfallsgrund:
 
 | Cache | Key hängt an | Warum getrennt |
 | --- | --- | --- |
 | `/opt/swift` | Toolchain-Version | Mehrere GB Download; ändert sich fast nie |
 | `SimCore/.build` | `Package.swift` + Sources + Tests | Verfällt bei jeder Sim-Änderung, ist aber billig neu zu bauen |
-| `Extension/.build` | `Package.resolved` + Sources | Der teure; `restore-keys` holt den letzten Stand desselben Toolchain-Stands, aus dem SwiftPM inkrementell weiterbaut |
+| `Extension/.build` | `Package.resolved` + Sources | Der teure; `restore-keys` holt den letzten Stand desselben Toolchain-Stands. Spart nur einen Teil des Baus (s. o.) |
+| `game/bin/*.so` + generierter Stempel | allen Bau-Eingängen der Extension, ohne `restore-keys` | Ersetzt in PRs den Bau, wenn sich kein Eingang geändert hat |
 | `rust-sim`: cargo-Registry, `target`, `.build` von `simbridge` und `simexport` | `Cargo.lock` + SimCore- und Brücken-Quellen, Swift- und Rust-Version | Verfällt mit der Sim; `restore-keys` rettet die übersetzten Rust-Abhängigkeiten |
 | `.tools/godot-<version>` | Version aus `scripts/fetch-godot.sh` | ~76 MB Download, wechselt nur mit dem Godot-Pin |
 
