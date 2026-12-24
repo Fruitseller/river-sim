@@ -11,6 +11,8 @@ use scene::Scene;
 const DIST_MIN: f32 = 20.0;
 /// Dasselbe nach einem Flug, der dichter am Boden endet, bis man wieder weiter weg ist.
 const DIST_LAND: f32 = 5.0;
+/// So viel Weg am Rad merkt sich eine Grenze: der größte einzelne Schritt.
+const SLACK: f32 = 12.0;
 /// Größter Abstand in Weltbreiten.
 const DIST_MAX: f32 = 4.0;
 const PITCH: std::ops::RangeInclusive<f32> = 0.15..=1.5;
@@ -74,6 +76,9 @@ pub struct GameCamera {
     /// Nach dem Flug gleitet die Kamera auf den Orbit: was seinem Auge und seiner Neigung am
     /// Anfang fehlt, und die Zeit.
     landing: Option<(Vec3, f32, f32)>,
+    /// Weg am Rad, den eine Grenze geschluckt hat. Er zählt zurück zuerst: Ein Schritt hin und einer
+    /// zurück zeigt auch dort denselben Ausschnitt.
+    over: f32,
     /// So lange (s) folgt der Blickpunkt dem Gelände noch.
     follow: f32,
     world: f32,
@@ -82,7 +87,7 @@ pub struct GameCamera {
 impl GameCamera {
     pub fn new() -> GameCamera {
         let orbit = Orbit { target: Vec3::ZERO, dist: 135.0, yaw: 0.7, pitch: 0.85 };
-        GameCamera { orbit, drive: None, fly: None, landing: None, follow: 0.0, world: 112.0 }
+        GameCamera { orbit, drive: None, fly: None, landing: None, over: 0.0, follow: 0.0, world: 112.0 }
     }
 
     pub fn set_world(&mut self, size: f32) {
@@ -101,7 +106,7 @@ impl GameCamera {
     /// Orbit ↔ freier Flug, ohne Sprung im Bild: Der Orbit greift den Punkt auf, auf
     /// den der Flug blickt, höchstens am Rand der Welt.
     pub fn toggle_fly(&mut self, ground: &Ground) {
-        self.drive = None;
+        (self.drive, self.over) = (None, 0.0);
         let camera = self.camera(ground);
         self.landing = None;
         let (pos, f) = (camera.position(), camera.forward());
@@ -142,11 +147,14 @@ impl GameCamera {
         }
     }
 
-    /// Abstand ändern: `add` Einheiten, dann mal `times`.
+    /// Abstand ändern: `add` Einheiten am Rad, dann mal `times`.
     pub fn zoom(&mut self, add: f32, times: f32) {
         self.drive = None;
-        let least = if self.orbit.dist < DIST_MIN { DIST_LAND } else { DIST_MIN };
-        self.orbit.dist = ((self.orbit.dist + add) * times).clamp(least, self.world * DIST_MAX);
+        let dist = self.orbit.dist;
+        let least = if dist < DIST_MIN { DIST_LAND } else { DIST_MIN };
+        let want = dist_at(way(dist) + self.over + add) * times;
+        self.orbit.dist = want.clamp(least, self.world * DIST_MAX);
+        self.over = (way(want) - way(self.orbit.dist)).clamp(-SLACK, SLACK);
     }
 
     pub fn step(&mut self, d: Drive, ground: &Ground, dt: f32) {
@@ -225,6 +233,7 @@ impl GameCamera {
         if self.flying() {
             self.toggle_fly(ground);
         }
+        self.over = 0.0;
         let from = self.orbit;
         let mut to = match *preset {
             Preset::Land { fill, pitch } => frame_land(scene, ground, from, fill, pitch, aspect)?,
@@ -240,6 +249,17 @@ impl GameCamera {
         }
         Ok(())
     }
+}
+
+/// Weg am Rad bis zu diesem Abstand. Unter `DIST_MIN` schrumpft er im Verhältnis zum Abstand, sonst
+/// ginge es dort mit einem Schritt bis an den Boden.
+fn way(dist: f32) -> f32 {
+    if dist < DIST_MIN { DIST_MIN * (1.0 + (dist / DIST_MIN).ln()) } else { dist }
+}
+
+/// Umkehrung von [`way`].
+fn dist_at(way: f32) -> f32 {
+    if way < DIST_MIN { DIST_MIN * (way / DIST_MIN - 1.0).exp() } else { way }
 }
 
 /// `Main.frame_land`: Kamera mit Gier und Neigung, die die Landzellen mittig zeigt und
@@ -543,6 +563,45 @@ mod tests {
             cam.zoom(0.0, 0.1);
             assert!(cam.orbit.dist == if back < DIST_MIN { DIST_LAND } else { DIST_MIN });
         });
+    }
+
+    /// Ein Schritt am Rad hin und einer zurück zeigt denselben Ausschnitt, auch an den Grenzen. Nur wer von
+    /// ganz nah über 20 hinausgeht, kommt nicht näher als 20 zurück.
+    #[test]
+    fn a_notch_there_and_back_keeps_the_view() {
+        for k in 0..900 {
+            let dist = DIST_LAND + 0.5 * k as f32;
+            for add in [-8.0, 8.0, -12.0, 12.0, -1.8] {
+                let mut cam = GameCamera::new();
+                cam.orbit.dist = dist.min(cam.world * DIST_MAX);
+                let from = cam.orbit.dist;
+                cam.zoom(add, 1.0);
+                let crossed = from < DIST_MIN && cam.orbit.dist >= DIST_MIN;
+                cam.zoom(-add, 1.0);
+                let back = if crossed { DIST_MIN } else { from };
+                assert!((cam.orbit.dist / back - 1.0).abs() < 1e-4, "{from} um {add}: zurück auf {}", cam.orbit.dist);
+            }
+        }
+    }
+
+    /// Wer an der Grenze weiterdreht, muss nicht alles zurückdrehen, und nach F1 bis F3 nichts.
+    #[test]
+    fn a_limit_forgets_all_but_one_step() {
+        let mut cam = GameCamera::new();
+        cam.orbit.dist = DIST_LAND;
+        (0..20).for_each(|_| cam.zoom(-8.0, 1.0));
+        assert_eq!(cam.orbit.dist, DIST_LAND);
+        cam.zoom(8.0, 1.0);
+        cam.zoom(8.0, 1.0);
+        assert!((dist_at(way(DIST_LAND) + 4.0) - cam.orbit.dist).abs() < 1e-3, "{}", cam.orbit.dist);
+
+        let (s, g) = synth("grenze");
+        cam.orbit.dist = DIST_LAND;
+        cam.zoom(-8.0, 1.0);
+        cam.preset(&PRESETS[2], &s, &g, 1.6, true).unwrap();
+        let from = cam.orbit.dist;
+        cam.zoom(8.0, 1.0);
+        assert!((cam.orbit.dist - from - 8.0).abs() < 1e-3, "{from} auf {}", cam.orbit.dist);
     }
 
     /// Schiebt sich beim Drehen ein Berg unter das Auge, steigt es darüber, und zwar stetig.
