@@ -1,7 +1,16 @@
 # SimCore
 
-Der plattform-unabhängige Simulationskern von **river-sim** — reines Swift, **keine
-Godot-Abhängigkeit**, damit headless mit `swift test` verifizierbar.
+Der Simulationskern von **river-sim**: reines Swift ohne Grafik und ohne Abhängigkeit
+zum Spiel, deshalb headless mit `swift test` prüfbar.
+
+| Target | Inhalt |
+| --- | --- |
+| `SimCore` | Die Physik samt Spielstand-Format und Werkzeugen des Pinsels |
+| `SimRender` | Abgeleitete Felder fürs Bild (Farben, Bodenbedeckung, Wasser, Wald, Schutzmaske) und die Welt-Sitzung (`WorldSession`). Enthält keine Physik |
+| `SimPerf` | `simperf`: Laufzeit je Pass und Fingerabdruck des Weltstands (`--hash`) |
+
+Das Spiel bindet das Paket über die C-Schnittstelle in
+[`experiments/river-renderer/simbridge`](../experiments/river-renderer/crates/simbridge/README.md) ein.
 
 ## Modell
 
@@ -10,7 +19,7 @@ Landschaftsentwicklung als Kombination aus:
 - **Entwässerung** — Priority-Flood (Barnes et al.) füllt Senken, D8-Routing auf der
   gefüllten Oberfläche, O(n)-Einzugsgebiets-Akkumulation. Seen = Füllhöhe > Gelände.
   Zusätzlich ein Multi-Flow-Netz (Freeman/Quinn, `areaMFD`) — das speist **nur**
-  Rendering und Braiding, nie die Erosion.
+  Bild und Braiding, nie die Erosion.
 - **Fluviale Makro-Inzision** — `outletIncision`: flächenbasierte Stream-Power
   `dz/dt = −K·Aᵐ·S` (n = 1) über das **gesamte** D8-Entwässerungsnetz (nicht nur an
   den Auslässen — der Name ist historisch), impliziter Solver in Empfänger-Reihenfolge
@@ -30,10 +39,11 @@ Landschaftsentwicklung als Kombination aus:
 - **Hangprozesse** — **lineare** Hangdiffusion `dh/dt = D·∇²h` (Bodenkriechen) mit
   räumlich variablem kappa: soil-mantled Hänge runden aus, hoher steiler Kahlfels
   bleibt scharf. Konvexe Kuppen statt der planaren Facetten der Talus-Methode.
-- **Tektonik** — fixes Hebungsfeld je Terrain, mit Isostasie-Dämpfung gegen Weglaufen;
-  Relief-Servo gegen langfristige Verflachung.
+- **Tektonik** — Hebungsfeld je Seed, dessen Rate mit der Zeit abklingt, mit
+  Isostasie-Dämpfung gegen Weglaufen; Relief-Servo als Untergrenze gegen Einebnung.
 - **Küste** — Wellenerosion in der Uferzone.
-- **Klima/Vegetation** — orographischer Niederschlag (Wind aus Westen), Vegetation als
+- **Klima/Vegetation** — orographischer Niederschlag (Wind aus Westen), Temperatur nach
+  Höhe, Schneedecke und Schmelzwasser, Gletscher mit eigener Erosion, Vegetation als
   Erosionsschutz.
 
 Die Reihenfolge der Pässe pro Zeitschritt ist LEM-Konvention und nicht beliebig — sie
@@ -49,8 +59,8 @@ _ = t.h                      // Höhenfeld (n×n, row-major)
 
 ## Tests
 
-```
-swift test -c release
+```sh
+swift test -c release       # aus SimCore/; Debug ist bei diesen Gittern zu langsam
 ```
 
 Gesicherte Invarianten: Determinismus je Seed, Entwässerungs-Bilanz (Σ Senken =
@@ -58,4 +68,5 @@ Zellzahl), **beschränktes Relief / Fließgleichgewicht** (ersetzt die Masse-Erh
 des Droplet-Prototyps), Schicht-Konsistenz `h = rock + sed`, numerische Stabilität
 (kein NaN, große Zeitschritte), Fluss-Stabilität zwischen Schritten.
 
-Gemessene Relief-Trajektorie (Seed 2024, 128²): 0.505 → 0.335 → … → **stabil ~0.41**.
+Wie Relief und Grate über 200.000 Jahre altern, steht mit Messwerten in
+[`docs/terrain-aging-measurements.md`](../docs/terrain-aging-measurements.md).

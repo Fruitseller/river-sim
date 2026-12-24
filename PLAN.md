@@ -1,55 +1,63 @@
-# river-sim — Bauplan & Architektur (Godot 4.6 + SwiftGodot)
+# river-sim: Architektur und ihre Begründung
 
-Diese Datei hält die **Architektur-Entscheidungen und ihre Begründung** fest.
-Aktueller Stand, offene Punkte und Verifikations-Rezepte stehen in `ROADMAP.md`.
+Diese Datei hält die Architektur-Entscheidungen fest und warum sie so gefallen sind.
+Stand, offene Punkte und Verifikations-Rezepte stehen in `ROADMAP.md`.
 
-Ursprung: Wegwerf-Prototyp (`../prototype-terrain-sim/index.html`, Three.js/JS). Er hat
-die Kern-Design-Frage beantwortet: **Terrain formen → Zeit vergeht → Erosion/Flüsse/
-Tektonik altern die Welt** trägt als Loop. Dieser Plan überführte das nach Godot, mit
-Swift als Sprache für den Simulationskern.
+Am Anfang stand ein Wegwerf-Prototyp in Three.js. Er hat die Kernfrage beantwortet:
+Gelände formen, Zeit vergehen lassen und zusehen, wie Erosion, Flüsse und Tektonik die
+Welt altern, trägt als Spiel. Darauf folgte eine Fassung mit Godot und dem Simulationskern
+in Swift. Seit Dezember 2026 ist das Rust-Spiel (`riversim`, Issue #344) die einzige
+Fassung. Der letzte Stand mit Godot ist Commit `e6439904`.
 
 ---
 
-## 1. Architektur-Entscheidung
-
-**Godot** übernimmt Rendering, Szene, Kamera, Input, UI, Audio, Save/Load, Build.
-**SwiftGodot** (GDExtension) übernimmt den rechenintensiven Simulationskern — typsicher,
-schnell, und als reines Swift-Package **ohne Godot headless unit-testbar**.
-
-Warum Swift statt GDScript/C# für den Kern:
-- Der Kern ist Zahlenschieberei auf `Float`-Grids (Erosion, Flow-Accumulation, PDEs).
-  GDScript ist dafür zu langsam; Swift ist AOT-kompiliert und kann via `Accelerate`/SIMD
-  vektorisieren.
-- Der Kern lässt sich als plattform-unabhängiges SwiftPM-Target bauen und mit **XCTest
-  headless** prüfen (Masse-Erhaltung, Gleichgewicht, Determinismus) — ganz ohne GPU.
-- Der User hat SwiftGodot explizit gewählt.
-
-Preis dieser Entscheidung (siehe Stolpersteine): GDExtension baut ein `.dylib`, das
-pro Plattform/Arch signiert und über eine `.gdextension`-Datei registriert wird — mehr
-Build-Reibung als reines GDScript.
-
-### Schichtenmodell
+## 1. Architektur
 
 ```
-┌─────────────────────────────────────────────────────────┐
-│ Godot-Projekt (game/)                                     │
-│  Szene, TerrainRenderer, WaterRenderer, Kamera, UI,       │
-│  Input/Brush, Zeit-Steuerung, Save/Load                   │
-└───────────────▲───────────────────────────────────────────┘
-                │  GDExtension (SwiftGodot-Node: `SimCore`)
-                │  – exponiert Felder als PackedFloat32Array
-                │  – Methoden: step(years), sculpt(...), regen(seed)
-┌───────────────┴───────────────────────────────────────────┐
-│ Sim-Kern (Swift Package, reines Swift, KEINE Godot-Deps)   │
-│  TerrainState, HydraulicErosion, FlowNetwork (PriorityFlood│
-│  + D8), Tectonics, Climate, Vegetation, (Stream-Power)     │
-│  ← 100 % headless mit XCTest testbar                       │
-└───────────────────────────────────────────────────────────┘
+┌─────────────────────────────────────────────────────────────────────┐
+│ Spiel, Rust (experiments/river-renderer)                            │
+│  crates/game       Fenster, Oberfläche, Werkzeuge, Uhr, Spielstände │
+│  crates/renderer   wgpu/WGSL: Weltfelder, Gelände, Wasser, Licht    │
+│  crates/scene      Weltstand laden und prüfen, Gerinne und Aue (CPU)│
+│  crates/sim        Sim-Thread: Befehle hinein, Pakete heraus        │
+└───────────────▲─────────────────────────────────────────────────────┘
+                │  crates/simbridge (sichere Hülle) über
+                │  simbridge/ (Swift-Bibliothek mit C-Schnittstelle)
+┌───────────────┴─────────────────────────────────────────────────────┐
+│ SimCore, Swift-Paket ohne Grafik                                    │
+│  SimRender   Farben, Masken, Wasserfeld; WorldSession hält die Welt │
+│  SimCore     Physik, Spielstand, Pinsel (headless mit XCTest)       │
+└─────────────────────────────────────────────────────────────────────┘
 ```
 
-Der Sim-Kern kennt **kein** Godot. Der SwiftGodot-Node ist nur eine dünne Brücke:
-er hält einen `TerrainState`, ruft die Kern-Funktionen und reicht die Grids als
-`PackedFloat32Array` an Godot (Mesh-Update im GDScript/Godot-Renderer).
+Eine Schicht kennt nur die unter ihr. `SimCore` weiß nichts von Bildern. Die Ableitungen in
+`SimRender` lesen die Welt nur, dort löst allein `WorldSession` Schritte und Pinselhiebe aus.
+Die Brücke rechnet nichts selbst.
+
+**Warum ist der Kern in Swift?** Er rechnet auf Zahlengittern (Erosion,
+Abfluss-Akkumulation, Diffusion). Swift ist dafür schnell genug, und als eigenes Paket lässt
+sich der Kern ohne GPU mit XCTest prüfen: Fließgleichgewicht, Determinismus, Verhalten über
+100.000 Jahre. Eine Übertragung nach Rust ist geprüft und verworfen. Sie brächte nur eine
+einheitliche Sprache, Bit-Gleichheit und alle Wächter wären neu zu beweisen
+(`experiments/river-renderer/docs/LIVE_PLAN.md` § 1.1).
+
+**Warum ein eigener Renderer?** Eine allgemeine Engine kennt Dreiecke und Texturen. Hier ist
+je Geländepunkt bekannt, welches Gestein dort liegt, wie viel Wasser fließt, wie alt die
+Kiesbank ist. Der Renderer leitet daraus Felder ab und zeichnet Gelände, Bett, Wasser und
+Licht aus denselben Feldern (`experiments/river-renderer/docs/ARCHITECTURE.md`).
+
+**Warum ein Prozess mit C-Schnittstelle?** Felder gehen als Kopie in einen Puffer des
+Aufrufers, es gibt eine App und kein Protokoll. Der Preis: Ein Absturz in Swift beendet das
+Spiel. Ein eigener Sim-Prozess bleibt der Rückfall, falls das im Betrieb vorkommt.
+
+**Die Simulation blockiert das Bild nie.** Ein eigener Thread besitzt die Welt. Der
+Hauptthread schickt Befehle und holt Pakete ab, er wartet nie. Einen neuen Weltstand baut ein
+Worker im Hintergrund, der Renderer tauscht ihn am Stück ein, damit Bett, Wasserspiegel und
+Abfluss immer aus demselben Schritt stammen.
+
+**Sim-Zustand nur auf der CPU.** GPU-Floats sind zwischen Treibern nicht bit-gleich.
+Compute-Shader rechnen deshalb nur Ableitungen fürs Bild, nichts davon geht in die Simulation
+zurück (`docs/web-tech-refactor-evaluation.md` § 5).
 
 ---
 
@@ -57,148 +65,111 @@ er hält einen `TerrainState`, ruft die Kern-Funktionen und reicht die Grids als
 
 ```
 river-sim/
-├── PLAN.md                      ← diese Datei (Architektur & Begründung)
+├── PLAN.md                      ← diese Datei (Architektur und Begründung)
 ├── ROADMAP.md                   ← Stand, offene Punkte, Verifikation
-├── docs/                        ← Recherche (Primärquellen) + Verhaltens-Abgleich
-├── SimCore/                     ← reines Swift Package (Sim-Logik + Tests)
-│   ├── Package.swift
-│   ├── Sources/SimCore/
-│   │   ├── Terrain.swift        (Zustand, generate(), step(), Flow, Erosion, Braiding)
-│   │   ├── Hydraulic.swift      (Droplet-Erosion, Stream-Map, Pool-Kopplung)
-│   │   ├── Meander.swift        (Lagrange-Zentrumslinie, Migration, Cutoff/Altarm)
-│   │   ├── ErosionFilter.swift  (runevision-Pre-Erosion, Phacelle Noise)
-│   │   ├── Noise.swift          (Simplex/ridged, deterministisch)
-│   │   ├── MinHeap.swift        (für Priority-Flood)
-│   │   └── Config.swift         (alle Stellschrauben, je mit Begründung)
-│   └── Tests/SimCoreTests/      (Invarianten, Golden-Tests, Langzeit-Wächter)
-├── Extension/                   ← SwiftGodot-Brücke → SimCore
-│   ├── Package.swift            (dep: SimCore + SwiftGodot)
-│   └── Sources/RiverSimGD/SimNode.swift  (class SimNode: Node, Felder + Palette)
-├── scripts/build.sh             ← baut + signiert die .dylib
-└── game/                        ← Godot-4.6-Projekt
-    ├── project.godot  Main.tscn
-    ├── bin/RiverSim.gdextension (verweist auf die .dylib)
-    ├── scripts/Main.gd  shaders/terrain.gdshader  shaders/water.gdshader
-    └── tests/smoke.gd
+├── AGENTS.md                    ← Leitfaden: Befehle, Aufbau, CI, Projektregeln
+├── docs/                        ← Recherche mit Quellen, Messreihen
+├── SimCore/                     ← Swift-Paket
+│   ├── Sources/SimCore/         (Physik, Spielstand, Kalibrierung)
+│   ├── Sources/SimRender/       (Ableitungen fürs Bild, WorldSession)
+│   ├── Sources/SimPerf/         (simperf: Laufzeit und Fingerabdruck)
+│   └── Tests/SimCoreTests/      (Invarianten, Langzeit-Wächter)
+└── experiments/river-renderer/  ← Rust-Workspace mit dem Spiel
+    ├── crates/                  (game, renderer, scene, sim, simbridge, viewer, …)
+    ├── simbridge/               (Swift-Bibliothek mit C-Schnittstelle)
+    ├── simexport/               (Spielstand → Szenen-Export, für Werkzeuge und Tests)
+    ├── shaders/                 (WGSL, zur Laufzeit gelesen)
+    └── docs/                    (Architektur, Plan der Live-Anbindung, Release)
 ```
 
-Anders als hier ursprünglich geplant liegt der Sim-Kern **nicht** in vielen kleinen
-Dateien: Klima, Vegetation, Tektonik und Küste sind Passes *innerhalb* von
-`Terrain.swift`, weil sie alle auf denselben Grids arbeiten und die Reihenfolge pro
-Zeitschritt zusammen gelesen werden muss.
+`Terrain.swift` ist absichtlich eine große Datei. Klima, Vegetation, Tektonik und Küste sind
+Pässe auf denselben Gittern, und ihre Reihenfolge je Zeitschritt muss zusammen lesbar sein.
 
-Zwei Swift-Packages bewusst getrennt: `SimCore` baut/testet ohne SwiftGodot-Toolchain
-(schnelle Iteration, `swift test`); `Extension` linkt beides und erzeugt die `.dylib`.
+Der Rust-Workspace baut ohne Swift. Nur wer die echte Simulation will, nimmt das Feature
+`bridge` dazu, dann baut `cargo` die Swift-Bibliothek mit.
 
 ---
 
-## 3. Was gegenüber dem Prototyp „mehr" wird (Realismus & Features)
+## 3. Das Modell
 
-Der Prototyp ist bewusst grob (128²→256² Grid, Droplet-Erosion, grobes Klima). Der
-Ordnername **river-sim** setzt den Fokus: Hydrologie ist der Star.
+Der Ordnername **river-sim** setzt den Schwerpunkt: Hydrologie ist der Star.
 
-### 3a. Erosionsmodell — vom Droplet zum wissenschaftlichen Standard
-- **Stream-Power-Inzision (SPACE / FastScape, Braun & Willett 2013)**: implizites,
-  O(n)-stabiles Landschaftsentwicklungsmodell `dz/dt = U − K·Aᵐ·Sⁿ + D∇²z`. Stabil
-  auch bei großen Zeitschritten (10 000 Jahre in einem Schritt statt 100 000 Tropfen).
-  Physikalisch fundierter als die stochastische Droplet-Methode und **rauschärmer**
-  (der Prototyp kämpft mit Tick-Flackern → EMA-Glättung; Stream-Power ist deterministisch).
-- SPACE trennt sauber **Bedrock-Inzision vs. Sediment-Transport** — der Prototyp
-  gestikuliert das schon mit `rock`/`sed`; hier wird es das fundierte Modell.
+### 3a. Erosion
+Geplant war ein reines Stream-Power-Modell (SPACE/FastScape, Braun & Willett 2013), die
+Tropfen des Prototyps sollten ein verspielter Modus bleiben. Es kam anders, mit Grund:
 
-**So ist es tatsächlich gekommen** (Umsetzung wich begründet ab): Es gibt kein
-SPACE-Modul. Die Makro-Täler kommen aus flächen-basierter Stream-Power auf dem
-Priority-Flood-Netz (`outletIncision`) plus transport-limitiertem Sedimenttransport, und
-die **Droplet-Methode ist nicht der „verspielte Modus", sondern der Haupt-Sculptor für
-die feine dendritische Textur** — sie liefert den nickmcd-Ziel-Look, den ein reines
-Grid-Modell glättet. Dazu kam als dritter Prozess die lineare Hangdiffusion (rundet die
-Grate; ohne sie wird das Terrain über die Zeit spitzer statt runder).
+- Die Makro-Täler legt flächenbasierte Stream-Power auf dem Priority-Flood-Netz
+  (`outletIncision`), implizit gelöst und deshalb auch bei 10.000-Jahre-Schritten stabil.
+- **Die Tropfen-Methode formt die feine dendritische Textur.** Ein reines Gittermodell
+  glättet genau den Look weg, um den es geht.
+- Lineare Hangdiffusion rundet die Grate. Ohne sie wird das Gelände mit der Zeit spitzer
+  statt runder.
 
-### 3b. Hydrologie (Kern-Thema)
-- Abfluss aus **echtem Klima** (Niederschlag − Verdunstung), nicht nur Zellzahl.
-  *ERLEDIGT für den Niederschlagsteil (Issues #9 + #10):
-  `SimConfig.rainWeightedFlow` ist seit #10 **an** und gewichtet D8- und
-  MFD-Akkumulation sowie die Tropfen-Starts mit `rain`, normiert auf dessen
-  Landmittel (`Terrain.updateRainWeight`) — der Gesamtabfluss bleibt damit
-  identisch, der Effekt ist reine Umverteilung Lee→Luv (Drainagedichte Luv/Lee in
-  Produktionsauflösung ×1.20 … ×1.52 über 3 Seeds × 4 Zeitschnitte). Kein
-  Zell-Gate und keine Erosionsrate musste nachgezogen werden. Messung:
-  `docs/rain-weighted-flow-measurements.md` §E–§G. **Die Verdunstung fehlt
-  weiterhin** — damit ist „Niederschlag − Verdunstung" erst zur Hälfte da.*
-- Seen/Stauseen mit Volumen und Überlauf (Priority-Flood liefert das schon).
-- **Mäander, Auen, Deltas** über Sediment-Transport; Flussordnung (Strahler) für Rendering.
-- Optional: **Shallow-Water-Modus** für Hochwasser-Ereignisse (der Prototyp hat das
-  bewusst verworfen — hier als abschaltbares Feature für Flut-Szenarien).
+Ein eigenes SPACE-Modul gibt es nicht. Transport-limitierte Ablagerung läuft im Testpfad
+(`transportLimited`), in der Produktion lagern Tropfen, Braiding und Mündungsbarren ab.
 
-### 3c. Klima & Kryosphäre
-- Orographischer Niederschlag (Prototyp hat 1D-Sweep; hier 2D mit Windrichtung).
-- Temperatur nach Höhe/Breitengrad → **Schnee-Akkumulation, Gletscher, glaziale
-  Erosion** (U-Täler statt V-Täler) — großer visueller + realistischer Gewinn.
-- Jahreszeiten (Schneedecke, Abfluss-Schwankung).
+### 3b. Hydrologie
+- Abfluss kommt aus dem Niederschlag statt aus der Zellzahl (Issues #9 und #10),
+  Schmelzwasser zählt mit (#36). Seen verdunsten (#11). **Offen:** Verdunstung an Hang und
+  Boden.
+- Seen mit Volumen und Überlauf liefert der Priority-Flood.
+- Mäander, Auen und Deltas entstehen aus Migration und Ablagerung (Issues #174, #187).
+- Zwei Abflussnetze mit getrennten Rollen: D8 speist die Erosion, MFD nur Bild und Braiding.
+- Idee, nicht begonnen: ein abschaltbarer Shallow-Water-Modus für Hochwasser.
 
-### 3d. Biome & Vegetation
-- Whittaker-Biome aus Temperatur × Niederschlag statt nur Feuchte×Hang×Höhe.
-- Sukzession, Baumgrenze, Vegetations-Rückkopplung auf Erosion (hat der Prototyp im Ansatz).
+### 3c. Klima und Eis
+- Orographischer Niederschlag, Temperatur nach Höhe, Schneedecke als Massenbilanz (#33),
+  Gletscher mit eigener Erosion, die U-Täler formt (#35).
+- **Offen:** Jahreszeiten mit schwankendem Abfluss.
 
-### 3e. Maßstab & Rendering
-- **Gekacheltes Terrain mit LOD** (Clipmap/Quadtree) statt einem 256²-Mesh → größere
-  Welten, mehr Detail nah an der Kamera.
-- **GPU-Compute** (Godot `RenderingDevice`, GLSL-Compute) für die Grid-PDEs als
-  Ausbaustufe — 10–100× schneller, erlaubt 1024²+ in Echtzeit.
-- PBR-Terrain-Shader (Triplanar, Splat-Maps aus Biom/Sediment/Hang), bessere Wasser-Shader.
+### 3d. Vegetation
+- Dichte und Klassen (kahl, Gras, Wald, Auwald) mit Störung, Sukzession und Rückwirkung auf
+  die Erosion.
+- Idee, nicht begonnen: Whittaker-Biome aus Temperatur und Niederschlag.
 
-### 3f. Gameplay & UX
-- Entschieden: **reiner Sandbox-Gott-Modus**, keine Szenarien/Ziele (s. §6).
-- Zeit-Steuerung wie im Prototyp (Sprünge + Zeitraffer) ✅.
-- Offen: **Save/Load**, erweiterte Sculpt-Werkzeuge (Dämme, Vulkane, Falten), Snapshots.
+### 3e. Maßstab
+- Gitter 720 × 720 bei 112,4789 Welteinheiten. Der Renderer verfeinert die Höhe auf der GPU
+  bis 4096².
+- Idee, nicht begonnen: eine gekachelte Welt mit Detailstufen über die eine Insel hinaus.
+
+### 3f. Spiel
+- Reiner Sandkasten ohne Ziele (§ 4).
+- Speichern und Laden gibt es, mit einem Platz. **Offen:** weitere Werkzeuge wie Dämme,
+  Vulkane oder Falten.
 
 ---
 
-## 4. Meilensteine
+## 4. Getroffene Entscheidungen
 
-- **M0 — Toolchain & Skelett** ✅ (SwiftGodot-Build, signierte `.dylib`, `.gdextension`).
-- **M1 — Sim-Kern in Swift, headless & deterministisch** ✅ (`SimCore` + XCTest-Wächter).
-- **M2 — Rendering in Godot** ✅ (Heightfield-Mesh, Palette, Wasser-Shader, Kamera/Zoom,
-  Brush, Zeit-UI). Visuelle Verifikation läuft über headless Screenshots (`RS_SHOT`).
-- **M3 — Realismus-Upgrades** — läuft: Erosion/Hydrologie/Flüsse sind weit (s. `ROADMAP.md`),
-  offen sind Gletscher, Klima-Jahreszeiten und gekacheltes Terrain/LOD.
-- **M4 — Gameplay & UX** — Save/Load, erweiterte Werkzeuge, Szenarien. Nicht begonnen.
-- **M5 — Perf & Politur** — GPU-Compute, Threading, LOD-Feinschliff, Audio. Nicht begonnen.
+- **Sandkasten ohne Ziele** (2026-07-21): keine Szenarien, kein Scheitern. Die Landschaft ist
+  prozedural. Ausgenommen sind die gescannten CC0-Materialien für Fels und Boden.
+- **Zielplattform ist macOS auf Apple Silicon** (2026-07-21). Nur dafür entsteht ein Release.
+  Linux baut und testet mit, weil die CI dort läuft.
+- **Kein bezahltes Apple-Entwicklerkonto**, die App ist deshalb nicht notarisiert
+  (`experiments/river-renderer/docs/RELEASE.md`).
+- **Ein Release entsteht nur von Hand**, nie durch einen Push.
+- **Rust-Spiel statt Godot** (Dezember 2026): Zwei Oberflächen und zwei Renderer zu pflegen
+  lohnt nicht. Die Swift-Simulation blieb beim Wechsel unverändert.
+
+### Folge für die Invarianten
+Bei detachment-limited Stream-Power trägt der Fluss abgetragenes Material rechnerisch ins
+Meer aus. Strikte Masse-Erhaltung gilt deshalb **nicht**. An ihre Stelle tritt beschränktes
+Relief: Das Gelände läuft weder weg, noch ebnet es sich ein. Das prüft
+`SimCore/Tests/SimCoreTests/LongRunCollapse.swift`.
 
 ---
 
-## 5. Verifikationsstrategie
+## 5. Verifikation
 
-| Ebene | Autonom? | Wie |
+| Ebene | Ohne Auge prüfbar? | Wie |
 |---|---|---|
-| Sim-Kern-Logik | ✅ ja | `swift test` (XCTest), headless, GPU-frei. Invarianten + Golden-Werte. |
-| Godot-Integration (Node lädt, Methoden callbar) | ✅ ja | Godot `--headless` + GUT, prüft `SimNode`-API & Felder. |
-| Numerik über lange Zeiträume | ✅ ja | Headless-Batch: N Jahre simulieren, Kennzahlen (Relief, Steilheit, Fluss-Overlap) loggen. |
-| 3D-Rendering (Look) | ✅ ja | Headless-Screenshots: `RS_STEP`/`RS_SHOT`/`RS_DIST` + Godot `--path game` (s. `ROADMAP.md`). |
-| **Spielgefühl / Bewegung** | ❌ **nein** | Braucht ein Auge: Springen und Fluss-Dynamik sind nur in Bewegung sichtbar, nicht im Standbild. |
+| Sim-Kern | ja | `swift test` headless ohne GPU: Invarianten und Langzeit-Wächter |
+| Numerik über lange Zeiträume | ja | N Jahre rechnen, Kennzahlen loggen (Relief, Steilheit, See-Anteil) |
+| Brücke, Sim-Thread, Spielregeln | ja | `cargo test` mit Feature `bridge`, in CI als `rust-sim` |
+| Shader und Renderer | teils | naga prüft alle Shader ohne GPU, GPU-Tests laufen lokal mit `RR_GPU_TESTS=1` |
+| Bildzeit | ja, auf dem Mac | `riversim --check`, `--strokes`, `--lapse` |
+| Aussehen | nein | Standbilder ohne Fenster (`riversim --still`, `rr shot`), das Urteil fällt ein Mensch |
+| **Spielgefühl und Bewegung** | **nein** | Springen und Flussdynamik sieht man nur in Bewegung, nicht im Standbild |
 
-Der Sim-Kern (das eigentlich Schwierige und Fehleranfällige) ist damit **vollständig
-autonom** absicherbar — analog zu `window.__dbg` + Playwright-Messungen im Prototyp,
-nur ohne Browser. Nur das *Aussehen* braucht ein Auge.
-
----
-
-## 6. Getroffene Entscheidungen (2026-07-21, weiter gültig)
-
-- **Umfang/Start:** *Aggressiv* — M1 direkt mit Stream-Power-Kern statt Droplet-Port.
-  Der Kern braucht weder Godot noch GPU → voll autonom via `swift test`.
-- **Plattform:** *nur macOS arm64*. (SwiftGodot baut die `.dylib` pro Plattform/Arch —
-  jede weitere Zielplattform wäre ein eigener Build/Sign-Pfad.)
-- **Design:** *Sandbox-Gott-Modus, prozedural-only* — keine Assets, keine Ziele/Fail-States.
-- **Godot:** installiert der User selbst (aktuell die Steam-Version, Pfad s. `ROADMAP.md`).
-- **Visuelle Verifikation:** gelöst über headless Screenshots (`RS_STEP`/`RS_SHOT`) —
-  Godot rendert aus der Shell mit echtem GPU-Zugriff. Nur *Bewegung* braucht ein Auge.
-
-### Konsequenz für die Invarianten (WICHTIG)
-Mit **detachment-limited Stream-Power** wird eingeschnittenes Material implizit ins Meer
-ausgetragen (Sedimentfracht). Die strikte **Masse-Erhaltung** des Droplet-Prototyps gilt
-damit **nicht mehr** — sie wird ersetzt durch die physikalisch korrekte
-**Fluss-Bilanz / Fließgleichgewicht**: bei Gleichgewicht ≈ Hebung = Erosion, Relief
-bleibt beschränkt (kein Weglaufen, keine Einebnung). Golden-Tests prüfen genau das
-(`SimCoreTests/LongRunCollapse.swift`). Transport-limitierte Ablagerung ist umgesetzt
-(`transportLimited` + Pool-Delta-Deposition), aber nicht als SPACE-Modul.
+Der Sim-Kern ist das Schwierige und Fehleranfällige, und er ist vollständig ohne Auge
+prüfbar. Das ist der wichtigste Gewinn der Trennung.
