@@ -15,8 +15,10 @@ use super::{Field, FieldStore};
 use crate::frame::PassInit;
 use crate::switches::Switch;
 
-pub const SWITCHES: &[Switch] =
-    &[Switch { name: "aue_relief", default: 1.0, doc: "Uferwälle, Altarm-Mulden und Kanten der Aue im Höhenfeld" }];
+pub const SWITCHES: &[Switch] = &[
+    Switch { name: "aue_relief", default: 1.0, doc: "Uferwälle, Altarm-Mulden und Kanten der Aue im Höhenfeld" },
+    Switch { name: "delta_relief", default: 1.0, doc: "Rinnen, Lagunen und Bänke auf den Platten vor den Mündungen" },
+];
 
 /// Rechnet und registriert die Felder, falls `water::register` das nicht schon tat.
 pub fn register(init: &PassInit) -> anyhow::Result<()> {

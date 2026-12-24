@@ -34,8 +34,15 @@ pub const SWITCHES: &[Switch] = &[
 
 /// Schalter, von denen Höhe, Min/Max und `terrain_maps` zur Laufzeit abhängen;
 /// alle anderen lassen diese Felder unverändert (`height_res` wirkt nur in `new`).
-pub const DEPENDS: &[&str] =
-    &["surface_synth", "surface_talus", "surface_route", "surface_godot", "channel_carve", "aue_relief"];
+pub const DEPENDS: &[&str] = &[
+    "surface_synth",
+    "surface_talus",
+    "surface_route",
+    "surface_godot",
+    "channel_carve",
+    "aue_relief",
+    "delta_relief",
+];
 
 pub struct HeightField {
     /// Gruppe 1: `height`, `height_minmax`, Wasser-, Aue- und Windfelder, `lift`, `rest`.

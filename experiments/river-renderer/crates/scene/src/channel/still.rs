@@ -95,7 +95,11 @@ impl StillWater {
         std::thread::scope(|scope| {
             let sea = scope.spawn(|| {
                 crate::step_back();
-                distance_to(n, &flood(n, edge, &mut vec![false; n * n], |k| input.h[k] < input.sea), 6.0)
+                distance_to(
+                    n,
+                    &flood(n, edge, &mut vec![false; n * n], |k| input.h[k] < input.sea || plate(input, k)),
+                    6.0,
+                )
             });
             StillWater { lake: field(&lakes, 6.0), pond: field(&ponds, 4.0), sea: sea.join().expect("Meer") }
         })
@@ -143,6 +147,16 @@ impl StillWater {
         }
         Still { level: level.max(NO_WATER), pond }
     }
+}
+
+/// Gehört die Zelle zu einer Mündungsplatte: flaches Land knapp über dem Meer, ringsum ebenso? Ihre Rinnen und Lagunen
+/// (`delta_relief` in fields/height.wgsl) liegen unter dem Meeresspiegel, also reicht er bis dorthin.
+fn plate(input: &Input, k: usize) -> bool {
+    let flat = |k: usize| (-0.05..0.08).contains(&(input.h[k] - input.sea));
+    let (i, j, n) = (k % input.n, k / input.n, input.n);
+    let around = (j.saturating_sub(3)..(j + 4).min(n))
+        .flat_map(|b| (i.saturating_sub(3)..(i + 4).min(n)).map(move |a| b * n + a));
+    flat(k) && around.filter(|&k| flat(k)).count() > 20
 }
 
 impl Pond {
@@ -400,6 +414,22 @@ mod tests {
                 assert!((a - b).abs() < 45, "Aue ab {from}, Tiefe {}: {a} auf {b} Zellen", 0.13 - 0.003 * i as f32);
             }
         }
+    }
+
+    /// Unter einer Mündungsplatte steht das Meer, damit ihre Rinnen Wasser führen. Hinter einem Strand nicht.
+    #[test]
+    fn the_sea_reaches_below_a_delta_plate() {
+        let level = |height: &dyn Fn(usize) -> f32| {
+            let mut input = bowl(0.0, |_| false);
+            input.sea = 0.0;
+            // Links Meer, ab Spalte 6 Land.
+            input.h = (0..N * N).map(|k| if k % N < 6 { -1.0 } else { height(k % N - 6) }).collect();
+            input.filled = input.h.clone();
+            let still = StillWater::new(&input);
+            still.at(&input, [14.0 * 0.16, 12.0 * 0.16]).level
+        };
+        assert_eq!(level(&|_| 0.02), 0.0, "Platte");
+        assert!(level(&|i| 0.02 + 0.03 * i as f32) < -5.0, "Strand");
     }
 
     #[test]

@@ -143,7 +143,7 @@ target/release/rr path  $E --path kamera --orbit 17,10,20,2.27,0.45 --to 9 --mp4
   Merkmalsbilder mit.
 
 Schalter (`--set name=wert`, im Viewer per Taste; Liste druckt jeder Lauf):
-`jitter render_scale dyn_scale dyn_min channel_res river_min_q channel_carve aue_relief height_res surface_godot surface_synth surface_talus surface_route terrain terrain_px terrain_morph
+`jitter render_scale dyn_scale dyn_min channel_res river_min_q channel_carve aue_relief delta_relief height_res surface_godot surface_synth surface_talus surface_route terrain terrain_px terrain_morph
 synth_budget surface_rock surface_material surface_micro surface_top relief_res relief_levels relief_budget
 surface_detail surface_space surface_gust surface_shade surface_debug aue_ground boulders water water_* vegetation veg_meadow
 veg_size veg_symbol veg_river_sight veg_thin veg_full veg_budget veg_prune veg_occlude veg_aggregate veg_fade
@@ -477,6 +477,7 @@ magenta. `rr sweep … --arc 0 --zoom 1 --ramp veg_budget=0.45:0.3` zeigt nur LO
 | Mittlere Skala der Wände, trägt sie aus der Ferne: Schichtstufen mit Schattenfuge, abgesetzte Pfeiler, dunkler Rinnengrund | `shaders/common/geology.wgsl` (`ledge_*`), `terrain.wgsl`, `material.wgsl` | `surface_ledges` |
 | Erosionsweg: Rinnen der Sim durchbrechen die Stufen (Kerbe), darunter Schuttfächer im Ton der durchbrochenen Bank; Bänke je Pfeiler versetzt, geneigt, auskeilend | `geology.wgsl` (`ledge_at`, `gully_cut`), `material.wgsl` (`breach_fan`) | `surface_breach` |
 | Aue: Wälle, Senken und Altarme aus `common/aue.wgsl` in der Höhe (vor `channel_carve`), Boden nach Lage und Alter: Kies auf jungen Wällen, feuchter Auelehm in Senken, Torf in Altarmen | `shaders/fields/height.wgsl`, `shaders/fields/relief/floodplain.wgsl` | `aue_relief`, `aue_ground` |
+| Mündungsplatten: Rinnen, Lagunen und Bänke, wo die Sim flaches Land knapp über dem Meer aufschüttet; das Meer reicht bis darunter (`plate` in `scene/src/channel/still.rs`) | `shaders/fields/height.wgsl` (`delta_relief`) | `delta_relief` |
 | Blöcke und Haufen (`lithos`) an Halde, Wandfuß, Ufer, Riffel, Küste, Schwemmkegel: gesetzt je Stand, Auswahl und LOD je Bild | `shaders/fields/relief/boulders.wgsl`, `passes/boulders/` | `boulders` |
 
 - **Schnittstelle zum Licht:** EIN Feld, `surface_top` (R32F, Raster und Mips wie `height`): die

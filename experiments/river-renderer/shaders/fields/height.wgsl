@@ -2,6 +2,7 @@
 #import "common/surface_coords.wgsl"
 #import "common/channel.wgsl"
 #import "common/aue.wgsl"
+#import "common/noise.wgsl"
 
 @group(3) @binding(0) var src: texture_2d<f32>;
 @group(3) @binding(1) var dst: texture_storage_2d<r32float, write>;
@@ -48,7 +49,45 @@ fn sim_surface(uv: vec2<f32>) -> f32 {
 // zwischen Bett und Uferwall.
 fn store(id: vec2<u32>, uv: vec2<f32>, h: f32) {
     let xz = frame.field_rect.xy + uv * frame.field_rect.w;
-    textureStore(dst, id, vec4<f32>(channel_carve(h + aue_relief(xz) * sw(SW_AUE_RELIEF), xz), 0.0, 0.0, 0.0));
+    textureStore(dst, id, vec4<f32>(channel_carve(h + aue_relief(xz) * sw(SW_AUE_RELIEF) + delta_relief(xz, uv, h) * sw(SW_DELTA_RELIEF), xz), 0.0, 0.0, 0.0));
+}
+
+// Eine Mündung schüttet die Sim als ebene Platte knapp über dem Meer auf, mit steilem Rand: von oben ein glattes Oval.
+// In Wirklichkeit ist sie von Rinnen zerteilt, dazwischen liegen Bänke und flache Lagunen. Das Muster hängt am Ort, eine
+// wachsende Platte legt es nach und nach frei.
+const DELTA_HIGH: f32 = 0.05;   // so hoch (Welt) über dem Meer liegt eine Platte höchstens
+
+fn delta_relief(xz: vec2<f32>, uv: vec2<f32>, h: f32) -> f32 {
+    let up = h - frame.grid.w;
+    if (up < -0.6 || up > 2.0 * DELTA_HIGH) {
+        return 0.0;
+    }
+    // Wie viel ringsum zur Platte gehört und wie viel höher liegt: Hinter einem Strand steigt das Land an.
+    let size = vec2<f32>(textureDimensions(src));
+    let to_world = select(frame.world.x, 1.0, size.x == f32(textureDimensions(dst).x));
+    var flat_ = 0.0;
+    var high = 0.0;
+    for (var k = 0; k < 16; k++) {
+        let a = 2.399963 * f32(k);
+        let off = vec2<f32>(cos(a), sin(a)) * 1.1 * sqrt((f32(k) + 0.5) / 16.0) / frame.field_rect.w;
+        let v = load(vec2<i32>((uv + off) * size)).r * to_world - frame.grid.w;
+        flat_ += smoothstep(-0.05, -0.01, v) * (1.0 - smoothstep(DELTA_HIGH, 1.6 * DELTA_HIGH, v));
+        high += smoothstep(1.4 * DELTA_HIGH, 2.2 * DELTA_HIGH, v);
+    }
+    let on = smoothstep(0.30, 0.55, flat_ / 16.0) * (1.0 - smoothstep(0.3, 2.0, high)) * (1.0 - smoothstep(DELTA_HIGH, 2.0 * DELTA_HIGH, up));
+    if (on == 0.0) {
+        return 0.0;
+    }
+    let warp = vec2<f32>(fbm(xz * 0.9 + 5.1, 3), fbm(xz * 0.9 + 41.7, 3)) - 0.5;
+    let q = xz + 0.9 * warp;
+    let way = abs(fbm(q * 0.55 + 19.0, 2) - 0.5);
+    let side = abs(fbm(q * 1.5 + 71.0, 2) - 0.5);
+    let channels = max(1.0 - smoothstep(0.012, 0.085, way), 0.9 * (1.0 - smoothstep(0.010, 0.080, side)));
+    // Zum Rand hin greift das Meer in Buchten ein, sonst bliebe der Umriss ein Oval.
+    let rim = 1.0 - smoothstep(0.55, 0.95, flat_ / 16.0);
+    let low = smoothstep(0.55, 0.68, fbm(q * 0.8 + 113.0, 3) + 0.04 * rim);
+    let bars = fbm(q * 3.0 + 7.0, 3) - 0.18;
+    return on * (0.08 * bars - 0.11 * channels - (0.09 + 0.10 * rim) * low);
 }
 
 fn dst_uv(id: vec2<u32>) -> vec2<f32> {

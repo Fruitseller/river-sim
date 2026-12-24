@@ -2419,7 +2419,7 @@ fn synthesis_stays_bound_to_the_sim() {
 fn gullies_keep_the_catchments_of_the_sim() {
     use renderer::fields::synth::{NO_LINK, STREAM_CELLS, catchments};
     let share = |set: &str| {
-        let mut t = export_rig(&["channel_carve=0", "surface_talus=0", "aue_relief=0", set])?;
+        let mut t = export_rig(&["channel_carve=0", "surface_talus=0", "aue_relief=0", "delta_relief=0", set])?;
         let camera = t.camera;
         t.frame(&camera);
         let field = t.r.fields().get("height").unwrap().texture;
@@ -3110,7 +3110,7 @@ fn a_still_sim_keeps_the_form_of_the_ground() {
     if std::env::var_os("RR_GPU_TESTS").is_none() {
         return;
     }
-    let sets = ["vegetation=0", "clouds=0", "water=0", "channel_carve=0", "aue_relief=0"];
+    let sets = ["vegetation=0", "clouds=0", "water=0", "channel_carve=0", "aue_relief=0", "delta_relief=0"];
     let mut old = small_rig(stirred_scene(0.0), &sets);
     let camera = old.camera;
     let height = |t: &mut Rig| {
@@ -3134,6 +3134,50 @@ fn a_still_sim_keeps_the_form_of_the_ground() {
     });
     println!("Die Sim bewegt sich um höchstens {most:.3}, die Form um {kept:.3}, ohne Beharrung um {anew:.3}");
     assert!(kept < 1.1 * most + 1e-3 && anew > 2.0 * most, "{kept} bzw. {anew} bei {most}");
+}
+
+/// Eine Mündungsplatte zerfällt in Bänke, Rinnen und Lagunen, ein Strand daneben bleibt, wie er ist.
+#[test]
+fn a_delta_plate_gets_channels_and_a_beach_does_not() {
+    if std::env::var_os("RR_GPU_TESTS").is_none() {
+        return;
+    }
+    let w = stirred_scene(0.0).manifest.world.clone();
+    let from_plate = |x: f32, z: f32| x.hypot(z - 35.0);
+    let height = |on: &str| {
+        let mut scene = stirred_scene(0.0);
+        for name in ["heights", "filled"] {
+            let mut h = scene.buffer(name).unwrap().f32s().unwrap();
+            for (k, h) in h.iter_mut().enumerate() {
+                let at = |c: usize, i: usize| w.grid_origin[c] + i as f32 * w.cell;
+                let (x, z) = (at(0, k % w.n), at(1, k / w.n));
+                // Ein Strand quer durch die Welt, davor die Platte.
+                *h = w.sea_level + if from_plate(x, z) < 9.0 { 0.02 } else { -0.12 * z } / w.height_scale;
+            }
+            scene.buffers.get_mut(name).unwrap().bytes = bytemuck::cast_slice(&h).to_vec();
+        }
+        let sets = ["vegetation=0", "clouds=0", "water=0", "channel_carve=0", "aue_relief=0", "height_res=1024", on];
+        let mut t = small_rig(scene, &sets);
+        let camera = t.camera;
+        t.frame(&camera);
+        read_f32(&t.gpu, &t.r.fields().get("height").unwrap().texture, 0, 1)
+    };
+    let (with, without) = (height("delta_relief=1"), height("delta_relief=0"));
+    let (size, sea) = (1024, w.sea_level * w.height_scale);
+    let place = |k: usize| {
+        let at = |i: usize| (i as f32 + 0.5) / size as f32 * w.cell * w.n as f32 - 0.5 * w.cell;
+        from_plate(w.grid_origin[0] + at(k % size), w.grid_origin[1] + at(k / size))
+    };
+    let share = |from: f32, to: f32, is: &dyn Fn(usize) -> bool| {
+        let all: Vec<usize> = (0..size * size).filter(|&k| (from..to).contains(&place(k))).collect();
+        all.iter().filter(|&&k| is(k)).count() as f32 / all.len() as f32
+    };
+    let wet = |h: &[f32]| share(0.0, 4.5, &|k| h[k] < sea - 0.04);
+    let (before, after) = (wet(&without), wet(&with));
+    let touched = share(12.0, f32::MAX, &|k| without[k] > sea && (with[k] - without[k]).abs() > 0.01);
+    println!("Platte unter Wasser: {before:.2} → {after:.2}, Strand verändert: {touched:.5}");
+    assert!(before == 0.0 && (0.15..0.6).contains(&after), "Platte unter Wasser: {before} → {after}");
+    assert!(touched < 2e-4, "auch der Strand verändert: {touched}");
 }
 
 /// Übernahme als Ausgleiten: Im ersten Bild zeigt das Gelände des neuen Renderers, was der alte
@@ -3812,7 +3856,7 @@ fn detail_jump_between_world_states() {
         State { detail, maps, steep }
     };
     let base = std::env::var_os("RR_TEST_EXPORT").unwrap();
-    let plain = ["channel_carve=0", "aue_relief=0"];
+    let plain = ["channel_carve=0", "aue_relief=0", "delta_relief=0"];
     for (label, extra) in
         [("Vorgabe", vec![]), ("ohne Leitnetz", vec!["surface_route=0"]), ("ohne Kegel", vec!["surface_talus=0"])]
     {
