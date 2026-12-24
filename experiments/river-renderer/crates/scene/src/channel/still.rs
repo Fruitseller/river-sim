@@ -149,7 +149,7 @@ impl StillWater {
     }
 }
 
-/// So hoch (Welt) über dem Meer schüttet die Sim die Platte vor einer Mündung auf. `delta_relief` (fields/height.wgsl)
+/// So hoch (Welt) über dem Meer schüttet die Sim die Platte vor einer Mündung auf. `plate_relief` (fields/height.wgsl)
 /// blendet seine Rinnen bis zum Doppelten aus.
 pub const PLATE_HIGH: f32 = 0.05;
 /// In diesem Umkreis (Welt) sucht der Shader die Platte,

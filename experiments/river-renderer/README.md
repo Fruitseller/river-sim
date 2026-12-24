@@ -595,7 +595,8 @@ magenta. `rr sweep … --arc 0 --zoom 1 --ramp veg_budget=0.45:0.3` zeigt nur LO
 | Mittlere Skala der Wände, trägt sie aus der Ferne: Schichtstufen mit Schattenfuge, abgesetzte Pfeiler, dunkler Rinnengrund | `shaders/common/geology.wgsl` (`ledge_*`), `terrain.wgsl`, `material.wgsl` | `surface_ledges` |
 | Erosionsweg: Rinnen der Sim durchbrechen die Stufen (Kerbe), darunter Schuttfächer im Ton der durchbrochenen Bank; Bänke je Pfeiler versetzt, geneigt, auskeilend | `geology.wgsl` (`ledge_at`, `gully_cut`), `material.wgsl` (`breach_fan`) | `surface_breach` |
 | Aue: Wälle, Senken und Altarme aus `common/aue.wgsl` in der Höhe (vor `channel_carve`), Boden nach Lage und Alter: Kies auf jungen Wällen, feuchter Auelehm in Senken, Torf in Altarmen | `shaders/fields/height.wgsl`, `shaders/fields/relief/floodplain.wgsl` | `aue_relief`, `aue_ground` |
-| Mündungsplatten: Rinnen, Lagunen und Bänke, wo die Sim flaches Land knapp über dem Meer aufschüttet; das Meer reicht bis darunter (`plate` in `scene/src/channel/still.rs`) | `shaders/fields/height.wgsl` (`delta_relief`) | `delta_relief` |
+| Deltas: Vor einer Mündung schüttet die Sim eine ovale Platte knapp über dem Meer auf. Hauptrinne, zwei bis drei Arme, Bänke längs zur Strömung, Sandzungen zur Küste; die Form gleitet von Stand zu Stand, ein verlassenes Delta bleibt liegen | `scene/src/channel/delta.rs`, Feld `delta`, `shaders/fields/height.wgsl` (`delta_relief`) | `delta_relief` |
+| Platten ohne Fluss: ortsfestes Muster aus Rinnen, Lagunen und Bänken; das Meer reicht bis darunter (`plate` in `scene/src/channel/still.rs`) | `shaders/fields/height.wgsl` (`plate_relief`) | `delta_relief` |
 | Blöcke und Haufen (`lithos`) an Halde, Wandfuß, Ufer, Riffel, Küste, Schwemmkegel: gesetzt je Stand, Auswahl und LOD je Bild | `shaders/fields/relief/boulders.wgsl`, `passes/boulders/` | `boulders` |
 
 - **Schnittstelle zum Licht:** EIN Feld, `surface_top` (R32F, Raster und Mips wie `height`): die

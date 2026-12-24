@@ -2949,8 +2949,11 @@ fn cs_main(@builtin(global_invocation_id) id: vec3<u32>) {{
     let mut entries: Vec<_> = fields.iter().zip(if whole { 0.. } else { 2.. }).map(|(f, b)| f.entry(b)).collect();
     let moving = ["lift", "live", "rest", "past_water", "opening", "stroke", "drift"]
         .map(|name| t.r.fields().get(name).unwrap());
+    let delta = t.r.fields().get("delta").unwrap();
     if whole {
         entries.extend(moving.iter().zip(11..).map(|(f, b)| f.entry(b)));
+    } else {
+        entries.push(delta.entry(18));
     }
     let group = |layout, entries: &[wgpu::BindGroupEntry]| {
         device.create_bind_group(&wgpu::BindGroupDescriptor { label: None, layout, entries })
@@ -3263,6 +3266,70 @@ fn the_relief_of_a_delta_fades_into_the_seabed() {
     assert!(most < 0.02, "Kante im Meeresgrund: {most}");
     let deep = (0..size * size).filter(|&k| (sea - 0.4..sea).contains(&without[k])).map(|k| dug(k).abs());
     assert!(deep.fold(0.0, f32::max) > 0.05, "weiter oben bleibt es");
+}
+
+/// Vor einem Fluss zeigt das Höhenfeld die Arme und Bänke aus `scene::channel::delta`, ringsum bleibt alles, wie es ist.
+#[test]
+fn the_height_shows_the_delta_of_a_river() {
+    if std::env::var_os("RR_GPU_TESTS").is_none() {
+        return;
+    }
+    // Küste quer durch die Welt, davor flaches, dann tiefes Meer und vor der Mündung (x ≈ 4, z = 12) eine Platte.
+    let plate_scene = || {
+        let dir = std::env::temp_dir().join(format!("rr-gpu-test-delta-{}", std::process::id()));
+        scene::synth::write(&dir, 256).unwrap();
+        let mut scene = scene::Scene::load(&dir).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        let w = scene.manifest.world.clone();
+        let up = |k: usize| {
+            let [x, z] = [w.grid_origin[0] + (k % w.n) as f32 * w.cell, w.grid_origin[1] + (k / w.n) as f32 * w.cell];
+            match (z - 12.0) / w.cell {
+                _ if ((x - 3.5) / 3.5).hypot((z - 18.6) / 3.8) < 1.0 => 0.02,
+                off if off < 0.0 => 0.03 - 0.06 * off,
+                off => -(0.15 * off).min(0.3).max(0.12 * (off - 14.0)).min(3.0),
+            }
+        };
+        for name in ["heights", "filled"] {
+            let h: Vec<f32> = (0..w.n * w.n).map(|k| w.sea_level + up(k) / w.height_scale).collect();
+            scene.buffers.get_mut(name).unwrap().bytes = bytemuck::cast_slice(&h).to_vec();
+        }
+        scene
+    };
+    let (scene, res) = (plate_scene(), 1024);
+    let w = scene.manifest.world.clone();
+    let params = scene::channel::Params { res: 1024, ..Default::default() };
+    let form = scene::channel::fields(&scene, &params).unwrap().delta;
+    assert_eq!(form.size, 2 * w.n, "kein Delta");
+    let sea = w.sea_level * w.height_scale;
+    let plain = ["vegetation=0", "clouds=0", "water=0", "channel_carve=0", "aue_relief=0", "surface_synth=0"];
+    let height = |on: &str| {
+        let mut t = small_rig(plate_scene(), &[&plain[..], &["height_res=1024", "channel_res=1024", on]].concat());
+        let camera = t.camera;
+        t.frame(&camera);
+        read_f32(&t.gpu, &t.r.fields().get("height").unwrap().texture, 0, 1)
+    };
+    let (with, without) = (height("delta_relief=1"), height("delta_relief=0"));
+    let (mut off, mut land, mut covered, mut beside) = (0.0, 0, 0, 0.0f32);
+    for k in 0..res * res {
+        // Texel des Felds um diesen Ort.
+        let [i, j] = [k % res, k / res].map(|t| (t * form.size / res).clamp(2, form.size - 3));
+        let near = (0..25).map(|m| form.data[(j + m / 5 - 2) * form.size + i + m % 5 - 2]);
+        let near: Vec<[f32; 2]> = near.map(|v| v.map(scene::floodplain::read::from_half)).collect();
+        if near.iter().all(|v| v[1] == 0.0) {
+            beside = beside.max((with[k] - without[k]).abs());
+        } else if near.iter().all(|v| v[1] > 0.999) {
+            covered += 1;
+            off += (with[k] - sea - near[12][0]).abs();
+            land += (with[k] > sea) as u32;
+        }
+    }
+    println!(
+        "{covered} Texel im Delta, {land} davon Land, im Mittel {:.4} daneben, ringsum {beside:.4}",
+        off / covered as f32
+    );
+    assert!(covered > 1000 && off / (covered as f32) < 0.02, "das Höhenfeld zeigt etwas anderes");
+    assert!((covered / 5..covered * 4 / 5).contains(&land), "{land} von {covered} Texeln Land");
+    assert!(beside < 0.01, "neben dem Delta um {beside} verändert");
 }
 
 /// Übernahme als Ausgleiten: Im ersten Bild zeigt das Gelände des neuen Renderers, was der alte

@@ -149,7 +149,15 @@ impl HeightField {
         let channel = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("channel"),
             layout: &init.layouts.channel,
-            entries: &[water.entry(2), bed.entry(3), flow.entry(4), time.entry(5), form.entry(6), chron.entry(7)],
+            entries: &[
+                water.entry(2),
+                bed.entry(3),
+                flow.entry(4),
+                time.entry(5),
+                form.entry(6),
+                chron.entry(7),
+                init.fields.get("delta")?.entry(18),
+            ],
         });
 
         let module = init.shaders.module(device, "fields/height.wgsl")?;

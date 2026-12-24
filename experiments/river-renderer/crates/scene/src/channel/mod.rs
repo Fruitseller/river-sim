@@ -9,6 +9,7 @@
 //! Tiefe), am Ufer liegt die Untergrenze über dem Spiegel. Welche Verfeinerung
 //! das Gelände darunter hat, spielt damit keine Rolle.
 
+pub mod delta;
 mod drift;
 pub mod front;
 pub(crate) mod march;
@@ -219,9 +220,13 @@ fn add_arms(input: &mut Input, quality: &quality::Quality, rivers: &mut Vec<Vec<
 /// Alle Wasserfelder (`WaterFields`).
 pub fn fields(scene: &Scene, params: &Params) -> Result<WaterFields, SceneError> {
     let mut input = Input::new(scene)?;
-    let (quality, rivers) = build(scene, &mut input, params)?;
+    let (quality, mut rivers) = build(scene, &mut input, params)?;
+    let mut fans = delta::Memory::default();
+    fans.step(&input, scene.manifest.world.year, &rivers);
+    fans.open(&input, &mut rivers);
+    let delta = fans.relief(&input);
     let (ground, still) = (raster::Ground::new(&input), still::StillWater::new(&input));
-    Ok(raster::rasterize(&input, &quality, &rivers, params, ground, still))
+    Ok(WaterFields { delta, ..raster::rasterize(&input, &quality, &rivers, params, ground, still) })
 }
 
 /// Knoten der Mäander-Läufe (Zelle) mit dem Jahr, in dem die Kopplung sie eingesetzt hat.
@@ -254,13 +259,20 @@ pub fn fields_with_floodplain(
             raster::Ground::new(input)
         });
         memory.channel.left.next(scene.manifest.world.year, &input.disturb);
-        let (quality, rivers) = running(scene, input, params, &mut memory.channel.left)?;
+        let (quality, mut rivers) = running(scene, input, params, &mut memory.channel.left)?;
+        let crate::Memory { channel: memory, floodplain, delta: fans } = memory;
+        fans.step(input, scene.manifest.world.year, &rivers);
+        fans.open(input, &mut rivers);
+        let fans = &*fans;
+        let delta = scope.spawn(|| {
+            crate::step_back();
+            fans.relief(input)
+        });
         let past = Past::new(scene, input, &rivers, true)?;
         let (year, born) = (scene.manifest.world.year, born(scene)?);
         let cut = scene.buffers.get("cut").filter(|b| b.len() == input.n * input.n).map(|b| b.f32s()).transpose()?;
         let (arms, mut water, mut shown) = (past.arms.clone(), input.clone(), rivers.clone());
         let (send, receive) = std::sync::mpsc::channel();
-        let crate::Memory { channel: memory, floodplain } = memory;
         let aue = scope.spawn(move || {
             crate::step_back();
             let shown = move || receive.recv().expect("gezeigte Läufe");
@@ -293,7 +305,7 @@ pub fn fields_with_floodplain(
             });
             let fields = raster::rasterize(&water, &quality, &shown, params, ground, still);
             let (silt, opening) = extra.join().expect("Öffnung");
-            WaterFields { silt, opening, ..fields }
+            WaterFields { silt, opening, delta: delta.join().expect("Deltas"), ..fields }
         });
         Ok((water, aue.join().expect("Aue")))
     })

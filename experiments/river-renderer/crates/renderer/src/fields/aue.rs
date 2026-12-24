@@ -20,7 +20,7 @@ pub const SWITCHES: &[Switch] = &[
     Switch {
         name: "delta_relief",
         default: 1.0,
-        doc: "Rinnen, Lagunen und Bänke auf den Platten vor den Mündungen; 0 = nur das Gelände wie die Sim, das Meer reicht weiter darunter",
+        doc: "Flussarme, Bänke und Sandzungen auf den Platten vor den Mündungen, Rinnen und Lagunen auf Platten ohne Fluss; 0 = nur das Gelände wie die Sim, das Meer reicht weiter darunter",
     },
 ];
 

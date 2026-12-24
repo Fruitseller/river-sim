@@ -209,7 +209,8 @@ impl Layouts {
                 &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 12, 13, 14, 15, 16, 17]
                     .map(|b| tex_entry(b, if b == 14 { wgpu::TextureSampleType::Uint } else { float })),
             ),
-            channel: bgl("channel", &[2, 3, 4, 5, 6, 7].map(|b| tex_entry(b, float))),
+            // 18 liest nur `delta_relief` (fields/height.wgsl).
+            channel: bgl("channel", &[2, 3, 4, 5, 6, 7, 18].map(|b| tex_entry(b, float))),
             image: bgl(
                 "image",
                 &[

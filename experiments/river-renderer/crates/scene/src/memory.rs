@@ -13,6 +13,8 @@ pub struct Memory {
     pub channel: crate::channel::Memory,
     /// Die Aue, wie sie zuletzt gezeigt wurde.
     pub floodplain: crate::floodplain::Memory,
+    /// Die Deltas, wie sie zuletzt gezeigt wurden.
+    pub delta: crate::channel::delta::Memory,
 }
 
 /// Kritisch gedämpfte Feder: Rückstand `off` und seine Änderung `rate` (je Jahr) nach `years`.

@@ -5,6 +5,9 @@
 #import "common/noise.wgsl"
 #import "generated/delta.wgsl"
 
+// Deltas (scene/src/channel/delta.rs): x Höhe über dem Meer mal Deckung, y Deckung; ein Texel ohne.
+@group(1) @binding(18) var delta_field: texture_2d<f32>;
+
 @group(3) @binding(0) var src: texture_2d<f32>;
 @group(3) @binding(1) var dst: texture_storage_2d<r32float, write>;
 @group(3) @binding(2) var dst_minmax: texture_storage_2d<rg32float, write>;
@@ -54,9 +57,40 @@ fn store(id: vec2<u32>, uv: vec2<f32>, h: f32, unit: f32) {
 }
 
 // Eine Mündung schüttet die Sim als ebene Platte knapp über dem Meer auf, mit steilem Rand: von oben ein glattes Oval.
-// In Wirklichkeit ist sie von Rinnen zerteilt, dazwischen liegen Bänke und flache Lagunen. Das Muster hängt am Ort, eine
-// wachsende Platte legt es nach und nach frei.
+// In Wirklichkeit ist sie von Rinnen zerteilt, dazwischen liegen Bänke und flache Lagunen. Vor einem Fluss sind es seine
+// Arme (`delta_field`), sonst ein Muster (`plate_relief`).
 fn delta_relief(xz: vec2<f32>, uv: vec2<f32>, h: f32, unit: f32) -> f32 {
+    if (textureDimensions(delta_field).x == 1u) {
+        return plate_relief(xz, uv, h, unit);
+    }
+    let form = delta_form(uv);
+    if (form.y >= 0.999) {
+        return form.x / form.y - (h - frame.grid.w);
+    }
+    return plate_relief(xz, uv, h, unit) * (1.0 - form.y) + form.x - form.y * (h - frame.grid.w);
+}
+
+// Höhe über dem Meer mal Deckung, Deckung. Als kubischer B-Spline aus vier Abgriffen: Bilinear zeichneten sich die Texel an
+// den schmalen Bänken als Treppen ab.
+fn delta_form(uv: vec2<f32>) -> vec2<f32> {
+    let size = vec2<f32>(textureDimensions(delta_field));
+    let at = uv * size - 0.5;
+    let f = fract(at);
+    let g = 1.0 - f;
+    let first = (g * g * g + 4.0 + 3.0 * f * f * (f - 2.0)) / 6.0;
+    let low = (floor(at) - 0.5 + (4.0 + 3.0 * f * f * (f - 2.0)) / (6.0 * first)) / size;
+    let high = (floor(at) + 1.5 + f * f * f / (6.0 * (1.0 - first))) / size;
+    let row_low = mix(delta_tap(vec2<f32>(high.x, low.y)), delta_tap(low), first.x);
+    let row_high = mix(delta_tap(high), delta_tap(vec2<f32>(low.x, high.y)), first.x);
+    return mix(row_high, row_low, first.y);
+}
+
+fn delta_tap(uv: vec2<f32>) -> vec2<f32> {
+    return textureSampleLevel(delta_field, samp_linear, uv, 0.0).rg;
+}
+
+// Ortsfestes Muster aus Rinnen, Bänken und Lagunen für Platten ohne Fluss. Eine wachsende legt es nach und nach frei.
+fn plate_relief(xz: vec2<f32>, uv: vec2<f32>, h: f32, unit: f32) -> f32 {
     let up = h - frame.grid.w;
     // Nur so weit, wie das Meer reicht (`plate` in scene/src/channel/still.rs): Hinter einem Strandwall blieben die
     // Lagunen sonst trocken.

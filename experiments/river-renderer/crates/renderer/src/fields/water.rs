@@ -9,6 +9,7 @@
 //! | `water_quality` | Rgba8Unorm, halbe Auflösung | R Fracht · G Gletschermilch · B Huminstoffe · A Bindung der Simulation |
 //! | `opening` | Rg16Float, (2n)² | R Beginn · G Dauer, mit denen sich ein neues Bett im Übergang der Stände öffnet (Anteile, `common/lift.wgsl`) |
 //! | `drift` | Rgba16Float, (2n)² | RG Versatz eines wandernden Laufs vom vorigen in diesen Stand (Welt, xz) · B wann sein vorderes Ufer ankommt · A wann das hintere abzieht (Anteile des Wegs) |
+//! | `delta` | Rg16Float, (2n)² | R Höhe der Deltas über dem Meer mal Deckung · G Deckung (`scene::channel::delta`, Bindung 18, nur `fields/height.wgsl`); ohne Delta 1² |
 //! | `coast` | Rg32Float, n² | R Abstand zur Küstenlinie (Welt, + im Meer) · G Laufzeit der Wellen zur Küste (s) |
 //!
 //! `flow_velocity` heißt nicht `flow`, weil der Export schon einen Puffer `flow` hat.
@@ -83,6 +84,8 @@ pub fn register(init: &PassInit) -> anyhow::Result<()> {
     upload("opening", size, 1, F::Rg16Float, bytemuck::cast_slice(&beds));
     upload("drift", size, 1, F::Rgba16Float, bytemuck::cast_slice(&drift));
     init.fields.set_opening((size > 1).then(|| super::local::Opening { size, beds: beds.into(), drift: drift.into() }));
+    let delta = if f.delta.size == 0 { (1, &[[0; 2]][..]) } else { (f.delta.size, &f.delta.data[..]) };
+    upload("delta", delta.0, 1, F::Rg16Float, bytemuck::cast_slice(delta.1));
     upload("coast", f.coast.n, 1, F::Rg32Float, bytemuck::cast_slice(&f.coast.data));
     upload("water_level", f.res, 1, F::Rg32Float, bytemuck::cast_slice(&f.level));
     Ok(())

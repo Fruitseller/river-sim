@@ -43,6 +43,8 @@ pub struct WaterFields {
     pub silt: Vec<u8>,
     /// Wie sich neue Betten öffnen und Läufe wandern, leer ohne Übergang; s. `opening.rs`.
     pub opening: super::opening::Opening,
+    /// Form der Deltas, leer ohne; s. `delta.rs`.
+    pub delta: super::delta::Relief,
 }
 
 /// Küste auf dem Sim-Raster.
@@ -248,6 +250,7 @@ pub(super) fn rasterize(
         spray: spray::emitters(input, rivers),
         silt: Vec::new(),
         opening: Default::default(),
+        delta: Default::default(),
     };
     let mut simulated = vec![false; res * res];
     let mut flow = vec![[0.0f32; 4]; half * half];
