@@ -1,9 +1,13 @@
-//! Kamera des Spiels: Orbit um einen Blickpunkt auf dem Gelände mit den Ansichten F1–F3,
-//! dazu der freie Flug aus `rr view`.
+//! Kamera des Spiels: Orbit um einen Blickpunkt auf dem Gelände mit den Ansichten F1–F3, dazu der freie Flug aus `rr view` und der gemerkte Blick (F4).
+//!
+//! F4 merkt den Blick, von anderswo führt es dorthin und dort wieder zurück. F2 und F3 suchen sich den
+//! größten Fluss jedes Mal neu, und nach 500 Jahren ist das oft ein anderer. Der gemerkte Blick steht
+//! fest im Raum: So liegt die Landschaft auf den Bildpunkt wieder da, und zu sehen ist, was der Fluss
+//! getan hat. Nur wenn sich der Boden dort stark hebt oder senkt, geht der Blick mit.
 
 use std::f32::consts::{PI, TAU};
 
-use glam::{Mat4, Vec2, Vec3};
+use glam::{Mat4, Vec2, Vec3, Vec3Swizzles};
 use renderer::Camera;
 use renderer::orbit::{Ground, Orbit};
 use scene::Scene;
@@ -24,6 +28,18 @@ const FOLLOW: f32 = 0.25;
 const FOLLOW_ON: f32 = 1.0;
 /// Luft zwischen Auge und Gelände.
 const CLEARANCE: f32 = 0.6;
+/// Der Weg zum gemerkten Blick und zurück: So viel länger (s) dauert er über eine ganze Weltbreite, so hoch
+/// steigt er im Verhältnis zur Strecke mindestens, und so viel Luft bleibt unterwegs.
+const TRAVEL_SECONDS: f32 = 0.8;
+const TRAVEL_RISE: f32 = 0.15;
+const TRAVEL_CLEARANCE: f32 = 2.0;
+/// Bodenhöhe eines Blicks: das Mittel um seinen Punkt, so weit im Verhältnis zum Abstand. Erst was sie sich
+/// mehr als `GROUND_SLACK` (ebenso) ändert, hebt oder senkt ihn: Ein Fluss, der sich eingräbt, verschöbe sonst
+/// das ganze Bild.
+const GROUND_REACH: f32 = 0.2;
+const GROUND_SLACK: f32 = 0.05;
+/// Näher am gemerkten Punkt als dieser Teil des Abstands ist man dort, F4 führt also zurück.
+const THERE: f32 = 0.5;
 
 /// Optik des Spiels.
 pub const LENS: Camera =
@@ -53,6 +69,7 @@ pub struct Drive {
     pub fast: bool,
 }
 
+#[derive(Clone, Copy)]
 struct Fly {
     pos: Vec3,
     yaw: f32,
@@ -64,6 +81,72 @@ impl Fly {
         let turn = Mat4::from_rotation_y(self.yaw) * Mat4::from_rotation_x(self.pitch);
         Camera { world_from_camera: Mat4::from_translation(self.pos) * turn, ..LENS }
     }
+
+    fn of(camera: &Camera) -> Fly {
+        let f = camera.forward();
+        Fly { pos: camera.position(), yaw: (-f.x).atan2(-f.z), pitch: f.y.asin() }
+    }
+}
+
+/// Die Kamera gleitet dorthin, wo Orbit oder Flug schon stehen: was ihr am Anfang dazu fehlt, wie weit
+/// (0…1) und wie lange (s) sie unterwegs ist, und um wie viel sie auf halbem Weg höher steht.
+struct Glide {
+    eye: Vec3,
+    yaw: f32,
+    pitch: f32,
+    t: f32,
+    seconds: f32,
+    lift: f32,
+}
+
+impl Glide {
+    /// Lage der Kamera, wenn sie bei `to` ankommt.
+    fn at(&self, to: Fly, t: f32) -> Fly {
+        let rest = 0.5 + 0.5 * (t * PI).cos();
+        let up = Vec3::Y * self.lift * (t * PI).sin().powi(2);
+        Fly { pos: to.pos + self.eye * rest + up, yaw: to.yaw + self.yaw * rest, pitch: to.pitch + self.pitch * rest }
+    }
+}
+
+#[derive(Clone, Copy)]
+enum View {
+    Orbit(Orbit),
+    Fly(Fly),
+}
+
+/// Ein Blick, den man wiederfindet: die Kamera, der Punkt, den sie zeigt, wie weit er weg ist, und die
+/// Bodenhöhe dort.
+#[derive(Clone, Copy)]
+struct Spot {
+    view: View,
+    at: Vec2,
+    dist: f32,
+    level: f32,
+}
+
+/// S. [`GROUND_REACH`].
+fn level(ground: &Ground, at: Vec2, dist: f32) -> f32 {
+    ground.mean(at, GROUND_REACH * dist)
+}
+
+struct Mark {
+    /// Insel, zu der er gehört.
+    seed: i64,
+    year: f64,
+    spot: Spot,
+    /// Von hier kam man zuletzt, solange man noch dort ist.
+    work: Option<Spot>,
+}
+
+/// Was F4 getan hat.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Recall {
+    /// Diesen Blick gemerkt.
+    Set,
+    /// Zum gemerkten Blick aus diesem Jahr.
+    There(f64),
+    /// Zurück, woher man kam.
+    Back,
 }
 
 pub struct GameCamera {
@@ -71,9 +154,9 @@ pub struct GameCamera {
     /// Laufende Fahrt zu einer Ansicht: Start, Ziel, Zeit.
     drive: Option<(Orbit, Orbit, f32)>,
     fly: Option<Fly>,
-    /// Nach dem Flug gleitet die Kamera auf den Orbit: was seinem Auge und seiner Neigung am
-    /// Anfang fehlt, und die Zeit.
-    landing: Option<(Vec3, f32, f32)>,
+    /// Nach dem Flug auf den Orbit, und zum gemerkten Blick und zurück.
+    glide: Option<Glide>,
+    mark: Option<Mark>,
     /// Weg, den eine Grenze der letzten Raste des Mausrads geschluckt hat, s. `notch`.
     over: f32,
     /// So lange (s) folgt der Blickpunkt dem Gelände noch.
@@ -84,7 +167,7 @@ pub struct GameCamera {
 impl GameCamera {
     pub fn new() -> GameCamera {
         let orbit = Orbit { target: Vec3::ZERO, dist: 135.0, yaw: 0.7, pitch: 0.85 };
-        GameCamera { orbit, drive: None, fly: None, landing: None, over: 0.0, follow: 0.0, world: 112.0 }
+        GameCamera { orbit, drive: None, fly: None, glide: None, mark: None, over: 0.0, follow: 0.0, world: 112.0 }
     }
 
     /// Die Größe der Welt, bei jedem übernommenen Stand. `other`: Es ist eine andere als bisher.
@@ -109,10 +192,10 @@ impl GameCamera {
     pub fn toggle_fly(&mut self, ground: &Ground) {
         (self.drive, self.over) = (None, 0.0);
         let camera = self.camera(ground);
-        self.landing = None;
-        let (pos, f) = (camera.position(), camera.forward());
+        self.glide = None;
+        let pos = camera.position();
         match self.fly.take() {
-            None => self.fly = Some(Fly { pos, yaw: (-f.x).atan2(-f.z), pitch: f.y.asin() }),
+            None => self.fly = Some(Fly::of(&camera)),
             Some(fly) => {
                 let pitch = (-fly.pitch).clamp(*PITCH.start(), *PITCH.end());
                 let look = Orbit { target: pos, dist: 0.0, yaw: fly.yaw, pitch }.camera(&LENS).forward();
@@ -128,9 +211,96 @@ impl GameCamera {
                 let target = Vec3::new(xz.x, seen.y.max(ground.at(xz)), xz.y);
                 self.orbit = Orbit { target, dist: dist.max(DIST_LAND), yaw: fly.yaw, pitch };
                 let to = self.raised(ground);
-                self.landing = Some((pos - to.eye(), fly.pitch + to.pitch, 0.0));
+                self.glide = Some(Glide {
+                    eye: pos - to.eye(),
+                    yaw: 0.0,
+                    pitch: fly.pitch + to.pitch,
+                    t: 0.0,
+                    seconds: PRESET_SECONDS,
+                    lift: 0.0,
+                });
             }
         }
+    }
+
+    /// Ist die Kamera zu einer Ansicht oder zum gemerkten Blick unterwegs? Ein Klick träfe irgendetwas auf dem Weg.
+    pub fn travelling(&self) -> bool {
+        self.drive.is_some() || self.glide.as_ref().is_some_and(|g| g.lift > 0.0)
+    }
+
+    /// Gibt es auf dieser Insel einen gemerkten Blick?
+    pub fn marked(&self, seed: i64) -> bool {
+        self.mark.as_ref().is_some_and(|m| m.seed == seed)
+    }
+
+    /// Merkt diesen Blick, statt des bisherigen.
+    pub fn mark(&mut self, seed: i64, year: f64, ground: &Ground) {
+        self.mark = Some(Mark { seed, year, spot: self.here(ground), work: None });
+    }
+
+    /// F4: Ohne gemerkten Blick merkt es diesen. Sonst führt es dorthin, und dort zurück, woher man kam.
+    pub fn recall(&mut self, seed: i64, year: f64, ground: &Ground) -> Recall {
+        let here = self.here(ground);
+        let Some(mark) = self.mark.as_mut().filter(|m| m.seed == seed) else {
+            self.mark(seed, year, ground);
+            return Recall::Set;
+        };
+        let there = here.at.distance(mark.spot.at) < THERE * mark.spot.dist;
+        if let Some(work) = mark.work.take_if(|_| there) {
+            self.travel(work, ground);
+            return Recall::Back;
+        }
+        mark.work = Some(here);
+        let (spot, year) = (mark.spot, mark.year);
+        self.travel(spot, ground);
+        Recall::There(year)
+    }
+
+    /// Der Blick, auf dem die Kamera steht oder ankommt.
+    fn here(&self, ground: &Ground) -> Spot {
+        let (view, at, dist) = match self.fly {
+            Some(f) => {
+                let look = f.camera().forward();
+                let dist = ground.trace(f.pos, look, self.world * 2.0);
+                (View::Fly(f), (f.pos + look * dist.unwrap_or(0.0)).xz(), dist.unwrap_or(DIST_MIN))
+            }
+            None => {
+                let o = self.drive.map_or(self.orbit, |d| d.1);
+                (View::Orbit(o), o.target.xz(), o.dist)
+            }
+        };
+        Spot { view, at, dist, level: level(ground, at, dist) }
+    }
+
+    /// Gleitet zu diesem Blick, von dort, wo die Kamera gerade ist.
+    fn travel(&mut self, spot: Spot, ground: &Ground) {
+        let from = Fly::of(&self.camera(ground));
+        let (change, slack) = (level(ground, spot.at, spot.dist) - spot.level, GROUND_SLACK * spot.dist);
+        let rise = Vec3::Y * (change - change.clamp(-slack, slack));
+        (self.drive, self.glide, self.over, self.follow) = (None, None, 0.0, 0.0);
+        match spot.view {
+            View::Orbit(o) => (self.orbit, self.fly) = (Orbit { target: o.target + rise, ..o }, None),
+            View::Fly(f) => self.fly = Some(Fly { pos: f.pos + rise, ..f }),
+        }
+        let to = self.rest(ground);
+        let way = from.pos.xz().distance(to.pos.xz());
+        let mut glide = Glide {
+            eye: from.pos - to.pos,
+            // Über den kürzeren Bogen.
+            yaw: (from.yaw - to.yaw + PI).rem_euclid(TAU) - PI,
+            pitch: from.pitch - to.pitch,
+            t: 0.0,
+            seconds: PRESET_SECONDS + TRAVEL_SECONDS * (way / self.world).min(1.0),
+            lift: 0.0,
+        };
+        // So hoch, dass sie über alles hinwegkommt, was dazwischen liegt.
+        let needed = (3..=61).map(|k| {
+            let t = k as f32 / 64.0;
+            let p = glide.at(to, t).pos;
+            (ground.at(p.xz()) + TRAVEL_CLEARANCE - p.y) / (t * PI).sin().powi(2)
+        });
+        glide.lift = needed.fold(TRAVEL_RISE * way, f32::max).clamp(1e-3, self.world);
+        self.glide = Some(glide);
     }
 
     /// Ziehen mit der rechten Maustaste (Pixel).
@@ -166,16 +336,16 @@ impl GameCamera {
     }
 
     pub fn step(&mut self, d: Drive, ground: &Ground, dt: f32) {
+        if let Some(g) = &mut self.glide {
+            g.t += dt / g.seconds;
+        }
+        self.glide.take_if(|g| g.t >= 1.0);
         if let Some(f) = &mut self.fly {
             let m = f.camera().world_from_camera;
             let v = m.x_axis.truncate() * d.right - m.z_axis.truncate() * d.forward + Vec3::Y * d.up;
             f.pos += v.normalize_or_zero() * self.world / 15.0 * if d.fast { 4.0 } else { 1.0 } * dt;
             return;
         }
-        if let Some((_, _, t)) = &mut self.landing {
-            *t += dt / PRESET_SECONDS;
-        }
-        self.landing.take_if(|(_, _, t)| *t >= 1.0);
         if let Some((from, to, t)) = &mut self.drive {
             *t += dt / PRESET_SECONDS;
             // Sinus, weich an beiden Enden.
@@ -210,13 +380,26 @@ impl GameCamera {
 
     /// Kamera des Bilds.
     pub fn camera(&self, ground: &Ground) -> Camera {
-        if let Some(f) = &self.fly {
-            return f.camera();
+        let to = self.rest(ground);
+        match (&self.glide, self.fly) {
+            (Some(g), _) => {
+                let mut now = g.at(to, g.t);
+                if g.lift > 0.0 {
+                    now.pos.y = now.pos.y.max(ground.at(now.pos.xz()) + CLEARANCE);
+                }
+                now.camera()
+            }
+            (None, Some(f)) => f.camera(),
+            (None, None) => self.raised(ground).camera(&LENS),
         }
-        let o = self.raised(ground);
-        let Some((pos, pitch, t)) = self.landing else { return o.camera(&LENS) };
-        let rest = 0.5 + 0.5 * (t * PI).cos();
-        Fly { pos: o.eye() + pos * rest, yaw: o.yaw, pitch: pitch * rest - o.pitch }.camera()
+    }
+
+    /// Wo die Kamera steht, wenn sie angekommen ist.
+    fn rest(&self, ground: &Ground) -> Fly {
+        self.fly.unwrap_or_else(|| {
+            let o = self.raised(ground);
+            Fly { pos: o.eye(), yaw: o.yaw, pitch: -o.pitch }
+        })
     }
 
     /// Der Orbit, das Auge senkrecht so weit gehoben, dass es über dem Gelände steht. Wer stattdessen die
@@ -246,6 +429,10 @@ impl GameCamera {
             self.toggle_fly(ground);
         }
         self.over = 0.0;
+        // Damit verlässt man den gemerkten Blick, auch wenn die Ansicht auf denselben Punkt zeigt.
+        if let Some(mark) = &mut self.mark {
+            mark.work = None;
+        }
         let from = self.orbit;
         let mut to = match *preset {
             Preset::Land { fill, pitch } => frame_land(scene, ground, from, fill, pitch, aspect)?,
@@ -255,7 +442,7 @@ impl GameCamera {
         // Über den kürzeren Bogen drehen, nicht einmal um die Insel.
         to.yaw = from.yaw + (to.yaw - from.yaw + PI).rem_euclid(TAU) - PI;
         if jump {
-            (self.orbit, self.drive, self.landing) = (to, None, None);
+            (self.orbit, self.drive, self.glide) = (to, None, None);
         } else {
             self.drive = Some((from, to, 0.0));
         }
@@ -400,8 +587,6 @@ fn blocked(ground: &Ground, o: &Orbit) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use glam::Vec3Swizzles;
-
     use super::*;
 
     fn synth(name: &str) -> (Scene, Ground) {
@@ -667,6 +852,126 @@ mod tests {
             high = high.max(after.position().y);
         }
         assert!(high > 20.0, "der Test streift den Berg nicht: {high}");
+    }
+
+    fn ride(cam: &mut GameCamera, g: &Ground) -> Vec<Camera> {
+        let mut path = vec![cam.camera(g)];
+        while cam.travelling() {
+            cam.step(Drive::default(), g, 1.0 / 60.0);
+            path.push(cam.camera(g));
+            assert!(path.len() < 200, "kommt nicht an");
+        }
+        path
+    }
+
+    fn same(a: &Camera, b: &Camera) -> bool {
+        a.world_from_camera.abs_diff_eq(b.world_from_camera, 2e-3)
+    }
+
+    /// Von überall zum gemerkten Blick und zurück, auch in den Flug mit Blick zum Himmel. Dort umgesehen
+    /// zählt noch als dort, nach F1 oder einem Schwenk führt F4 wieder hin.
+    #[test]
+    fn f4_leads_there_and_back() {
+        let (s, g) = synth("merken");
+        let orbit =
+            Orbit { target: Vec3::new(12.0, g.at(Vec2::new(12.0, 5.0)), 5.0), dist: 26.0, yaw: 5.9, pitch: 0.5 };
+        let work =
+            Orbit { target: Vec3::new(-20.0, g.at(Vec2::new(-20.0, -9.0)), -9.0), dist: 34.0, yaw: 0.3, pitch: 0.8 };
+        for (fly_there, fly_work) in [(false, false), (true, false), (false, true), (true, true)] {
+            let mut cam = GameCamera::new();
+            cam.orbit = orbit;
+            if fly_there {
+                cam.toggle_fly(&g);
+                cam.turn(Vec2::new(30.0, -200.0));
+            }
+            let marked = cam.camera(&g);
+            assert_eq!(cam.recall(7, 100.0, &g), Recall::Set);
+            assert!(cam.marked(7) && !cam.marked(8) && !cam.travelling() && same(&cam.camera(&g), &marked));
+
+            (cam.orbit, cam.fly) = (work, None);
+            if fly_work {
+                cam.toggle_fly(&g);
+            }
+            let away = cam.camera(&g);
+            for _ in 0..2 {
+                assert_eq!(cam.recall(7, 600.0, &g), Recall::There(100.0));
+                assert!(same(ride(&mut cam, &g).last().unwrap(), &marked) && cam.flying() == fly_there);
+                cam.turn(Vec2::new(40.0, 10.0));
+                assert_eq!(cam.recall(7, 600.0, &g), Recall::Back);
+                assert!(same(ride(&mut cam, &g).last().unwrap(), &away) && cam.flying() == fly_work);
+            }
+            cam.recall(7, 600.0, &g);
+            ride(&mut cam, &g);
+            cam.preset(&PRESETS[0], &s, &g, 1.6, true).unwrap();
+            assert_eq!(cam.recall(7, 600.0, &g), Recall::There(100.0), "nach F1");
+            ride(&mut cam, &g);
+            (cam.orbit, cam.fly) = (work, None);
+            assert_eq!(cam.recall(7, 600.0, &g), Recall::There(100.0), "nach einem Schwenk");
+            // Eine andere Insel hat ihren eigenen; bis dahin bleibt dieser für F9.
+            assert!(cam.marked(7) && !cam.marked(8));
+            assert_eq!(cam.recall(8, 0.0, &g), Recall::Set);
+            assert!(cam.marked(8) && !cam.marked(7));
+        }
+    }
+
+    /// Gräbt sich der Fluss ein, bleibt das Bild auf den Punkt stehen. Hebt sich das ganze Land, geht der
+    /// Blick mit, statt im Berg zu enden.
+    #[test]
+    fn the_marked_view_stays_unless_the_land_moves_far() {
+        let (_, mut g) = synth("boden");
+        let set = |g: &mut Ground, y: &dyn Fn(f32) -> f32| {
+            let x = |k: usize| (k % 128) as f32 * 100.0 / 127.0 - 50.0;
+            g.set_heights(&(0..128 * 128).map(|k| y(x(k))).collect::<Vec<_>>(), 1.0);
+        };
+        set(&mut g, &|_| 8.0);
+        let mut cam = GameCamera::new();
+        cam.orbit = Orbit { target: Vec3::new(0.0, 8.0, 0.0), dist: 24.0, yaw: 0.4, pitch: 0.4 };
+        let marked = cam.camera(&g);
+        cam.recall(7, 0.0, &g);
+        for (rise, y) in
+            [(0.0, &(|x: f32| if x.abs() < 1.5 { 6.5f32 } else { 8.0 }) as &dyn Fn(f32) -> f32), (10.8, &|_| 20.0f32)]
+        {
+            set(&mut g, y);
+            cam.orbit.target = Vec3::new(30.0, 8.0, 30.0);
+            assert_eq!(cam.recall(7, 500.0, &g), Recall::There(0.0));
+            let end = *ride(&mut cam, &g).last().unwrap();
+            let moved = end.position() - marked.position();
+            assert!((moved - Vec3::Y * rise).length() < 0.01, "{moved} statt {rise}");
+        }
+    }
+
+    /// Der Weg führt über die Berge, nicht hindurch, und ohne Ruck, auch von einem tiefen Blick zum
+    /// anderen. Wer es sich unterwegs anders überlegt, kehrt ohne Sprung um.
+    #[test]
+    fn the_way_there_is_smooth_and_clear() {
+        let (s, g) = synth("weg");
+        let spot = |k: usize| {
+            let r = |m: usize| ((k * 7919 + 13) % m) as f32 / m as f32;
+            let xz = Vec2::new(r(97) - 0.5, r(61) - 0.5) * 0.8 * s.manifest.world.world_size;
+            Orbit { target: xz.extend(g.at(xz)).xzy(), dist: 6.0 + 30.0 * r(7), yaw: TAU * r(31), pitch: 0.18 + r(5) }
+        };
+        for k in 0..150 {
+            let mut cam = GameCamera::new();
+            cam.set_world(s.manifest.world.world_size, false);
+            cam.orbit = spot(k);
+            cam.mark(7, 0.0, &g);
+            cam.orbit = spot(k + 1);
+            cam.recall(7, 0.0, &g);
+            let mut path = Vec::new();
+            for _ in 0..k % 40 {
+                path.push(cam.camera(&g));
+                cam.step(Drive::default(), &g, 1.0 / 60.0);
+            }
+            if k % 2 == 0 {
+                cam.recall(7, 0.0, &g);
+            }
+            path.extend(ride(&mut cam, &g));
+            for w in path.windows(2) {
+                let ([way, turn], p) = (moved(&w[0], &w[1]), w[1].position());
+                assert!(way < 6.0 && turn < 9.0, "{k}: Sprung um {way:.1} und {turn:.1}°");
+                assert!(p.y - g.at(p.xz()) > 0.9 * CLEARANCE, "{k}: im Berg");
+            }
+        }
     }
 
     /// Auch F1–F3 fahren von dort los, wo der Flug endet, nicht vom Orbit davor.

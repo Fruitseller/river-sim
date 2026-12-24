@@ -25,6 +25,8 @@ pub struct Notice {
 pub enum About {
     /// Es ist geschehen und bleibt wahr.
     Event,
+    /// Der Blick, zu dem eine Taste führte: der so vielte der Sitzung.
+    View(u32),
     /// Die Welt steht, seit sie geladen ist.
     Halt,
     /// Die Welt, aus der man eben kam: Der nächste Sprung oder Tausch macht eine andere daraus.
@@ -103,6 +105,7 @@ impl Pictures {
 /// Was davon gerade stimmt.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Now {
+    pub views: u32,
     pub running: bool,
     /// Läuft ein Zeitsprung oder ein Tausch der Welt?
     pub busy: bool,
@@ -126,6 +129,7 @@ impl Told {
         let reading = Duration::from_millis(1000 + self.notice.text.chars().count() as u64 * 1000 / 15);
         let true_yet = match self.about {
             About::Event | About::Pictures => true,
+            About::View(count) => count == now.views,
             About::Halt => !now.running && !now.busy,
             About::Before => !now.busy,
         };
@@ -216,11 +220,12 @@ mod tests {
     #[test]
     fn a_message_ends_with_what_it_is_about() {
         let still = Now::default();
-        let kinds = [About::Event, About::Halt, About::Before];
+        let kinds = [About::Event, About::Halt, About::Before, About::View(0)];
         for (what, now, stand) in [
-            ("alles steht", still, [true, true, true]),
-            ("Zeitraffer", Now { running: true, ..still }, [true, false, true]),
-            ("Zeitsprung", Now { busy: true, ..still }, [true, false, false]),
+            ("alles steht", still, [true; 4]),
+            ("Zeitraffer", Now { running: true, ..still }, [true, false, true, true]),
+            ("Zeitsprung", Now { busy: true, ..still }, [true, false, false, true]),
+            ("anderer Blick", Now { views: 1, ..still }, [true, true, true, false]),
         ] {
             for (about, stand) in kinds.into_iter().zip(stand) {
                 assert_eq!(told("x", false, about).stands(Duration::ZERO, now), stand, "{what}: {about:?}");

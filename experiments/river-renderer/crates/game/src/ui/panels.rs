@@ -499,14 +499,24 @@ fn world_menu(ctx: &Context, hud: &Hud, state: &mut State, out: &mut Vec<Request
 
 fn camera_menu(ctx: &Context, hud: &Hud, state: &mut State, out: &mut Vec<Request>) {
     let foot = if hud.flying { "W A S D fliegen, Q E tiefer und höher, Shift schnell." } else { "" };
-    menu(ctx, "menü kamera", MENU_WIDTH, "Ansichten", foot, 4, |ui, place| {
+    menu(ctx, "menü kamera", MENU_WIDTH, "Ansichten", foot, 6, |ui, place| {
         for (k, name) in ["Diorama", "Tal", "Nah"].into_iter().enumerate() {
             if row(ui, place(k), name, &format!("F{}", k + 1), true, false) {
                 out.push(Request::Act(Action::View(k)));
                 state.menu = None;
             }
         }
-        if row(ui, place(3), "Freier Flug", "F", true, hud.flying) {
+        let marks = [
+            (if hud.marked { "Gemerkter Blick" } else { "Blick merken" }, "F4", Action::Recall, true),
+            ("Neu merken", "Shift F4", Action::Mark, hud.marked),
+        ];
+        for (k, (name, key, action, enabled)) in marks.into_iter().enumerate() {
+            if row(ui, place(3 + k), name, key, enabled, false) {
+                out.push(Request::Act(action));
+                state.menu = None;
+            }
+        }
+        if row(ui, place(5), "Freier Flug", "F", true, hud.flying) {
             out.push(Request::Act(Action::Fly));
         }
     });
@@ -522,7 +532,7 @@ const KEYS: [(&str, &str); 16] = [
     ("Rechte Maustaste", "drehen (auch Strg+Klick)"),
     ("Mausrad  +  −", "Abstand"),
     ("W A S D", "bewegen"),
-    ("F1  F2  F3", "Diorama, Tal, Nah"),
+    ("F1  F2  F3  F4", "Diorama, Tal, Nah, gemerkt"),
     ("F", "freier Flug (Q E Höhe)"),
     ("F5  F9", "speichern, laden"),
     ("Tab", "zuschauen, ohne Oberfläche"),

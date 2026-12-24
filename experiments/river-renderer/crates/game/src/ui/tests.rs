@@ -52,6 +52,7 @@ fn hud() -> Hud {
         strength: 1.0,
         stroking: false,
         flying: false,
+        marked: false,
         jump: None,
         rewind: Vec::new(),
         choice: None,
@@ -370,6 +371,8 @@ fn menus_open_act_and_close() {
         ("Kamera", "Tal", Action::View(1)),
         ("Zeitsprung", "Zurück ins Jahr 1.200", Action::Rewind(Way(3))),
         ("Zeitsprung", "Insel 42, Jahr 500", Action::Rewind(Way(1))),
+        ("Kamera", "Gemerkter Blick", Action::Recall),
+        ("Kamera", "Neu merken", Action::Mark),
     ];
     let way = |name: &str, action| if let Action::Rewind(way) = action { Some(entry(way, name)) } else { None };
     let ways: Vec<_> = cases.iter().filter_map(|&(_, name, action)| way(name, action)).collect();
@@ -377,11 +380,18 @@ fn menus_open_act_and_close() {
         let entry = way(entry, action).map_or(entry.into(), |way| panels::key(&way));
         let mut b = Bench::usual();
         b.hud.rewind = ways.clone();
+        b.hud.marked = true;
         assert_eq!(b.click(menu), []);
         b.settle();
         assert_eq!(b.click(&entry), act(action), "{entry}");
         assert!(b.ui.state.menu.is_none(), "{menu} bleibt offen");
     }
+    // Ohne gemerkten Blick merkt F4 einen, und neu zu merken gibt es nichts.
+    let mut b = Bench::usual();
+    b.click("Kamera");
+    b.settle();
+    assert_eq!(b.click("Neu merken"), []);
+    assert_eq!(b.click("Blick merken"), act(Action::Recall));
     // Der freie Flug lässt sein Menü offen: Darin steht, wie er geht.
     let mut b = Bench::usual();
     b.click("Kamera");

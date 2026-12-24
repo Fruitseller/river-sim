@@ -16,7 +16,7 @@ use renderer::{Gpu, Renderer, Switches};
 use sim::{Command, Failed, Packet, Stamp, Trigger, WorldSource};
 
 use crate::brush::{Brush, Preview};
-use crate::camera::{Drive, GameCamera, PRESETS};
+use crate::camera::{Drive, GameCamera, PRESETS, Recall};
 use crate::clock::Clock;
 use crate::journal::Journal;
 use crate::notice::{self, About, Extra, Notice, Now, Pictures, Told};
@@ -100,6 +100,10 @@ pub enum Action {
     Rewind(Way),
     /// Antwort auf [`Hud::choice`].
     Yield(Yield),
+    /// Diesen Blick merken.
+    Mark,
+    /// Zum gemerkten Blick, dort zurück; ohne einen merken.
+    Recall,
 }
 
 /// Laufender Zeitsprung in der Anzeige.
@@ -137,6 +141,8 @@ pub struct Hud {
     pub strength: f32,
     pub stroking: bool,
     pub flying: bool,
+    /// Gibt es auf dieser Insel einen gemerkten Blick?
+    pub marked: bool,
     pub jump: Option<Leap>,
     /// Die Menüeinträge für [`Action::Rewind`].
     pub rewind: Vec<Entry>,
@@ -304,6 +310,8 @@ pub struct Game {
     /// Wann der nächste Stand bestellt wurde.
     ordered: Instant,
     told: Option<Told>,
+    /// So oft führte eine Taste zu einem anderen Blick ([`About::View`]).
+    views: u32,
     /// Weltstände, deren Bau scheiterte: in Folge, und in der ganzen Sitzung.
     failed_builds: u32,
     faults: u32,
@@ -431,6 +439,7 @@ impl Game {
             requested: true,
             ordered: Instant::now(),
             told: None,
+            views: 0,
             failed_builds: 0,
             faults: 0,
             failed: None,
@@ -546,6 +555,7 @@ impl Game {
             strength: self.strength,
             stroking: self.stroke.is_some(),
             flying: self.camera.flying(),
+            marked: self.camera.marked(self.island()),
             jump: self.worlds.jump().map(progress),
             change: self.worlds.change().map(|wish| match wish {
                 Wish::Island(_) => "Neue Insel entsteht",
@@ -592,14 +602,18 @@ impl Game {
             Action::View(k) => {
                 // Die Kamera fährt von selbst: Ein gehaltener Strich zöge quer über die Insel mit.
                 self.end_stroke();
+                self.views += 1;
                 self.preset(k, false);
             }
             Action::Fly => {
                 self.end_stroke();
+                self.views += 1;
                 self.toggle_fly();
             }
             Action::Rewind(way) => self.go(Wish::Rewind(way)),
             Action::Yield(what) => self.worlds.answer(what, &self.facts()),
+            Action::Mark => self.recall(true),
+            Action::Recall => self.recall(false),
         }
         self.carry_out();
     }
@@ -646,7 +660,7 @@ impl Game {
     }
 
     fn now(&self) -> Now {
-        Now { running: self.running, busy: !self.worlds.free() }
+        Now { views: self.views, running: self.running, busy: !self.worlds.free() }
     }
 
     /// Nach [`Action::Leave`] in jedem Bild zu fragen: Ist gesichert, darf das Fenster zu? Scheitert es, bleibt das Spiel
@@ -818,6 +832,35 @@ impl Game {
     /// Seed der gezeigten Welt. Ein Spielstand trägt den seiner Insel.
     fn island(&self) -> i64 {
         self.shown.as_ref().map_or(0, |s| s.renderer.scene().manifest.world.seed)
+    }
+
+    /// Der gemerkte Blick (F4), `anew`: diesen merken (Shift+F4). Der Strich endet: Er zöge sonst quer
+    /// über die Insel mit.
+    fn recall(&mut self, anew: bool) {
+        let (seed, now) = (self.island(), self.shown_year());
+        self.end_stroke();
+        self.views += 1;
+        let Some(s) = &self.shown else { return };
+        let done = if anew {
+            self.camera.mark(seed, now, &s.ground);
+            Recall::Set
+        } else {
+            self.camera.recall(seed, now, &s.ground)
+        };
+        let years = crate::ui::format::years;
+        let about = if done == Recall::Set { About::Event } else { About::View(self.views) };
+        let text = match done {
+            Recall::Set => format!("Blick gemerkt, Jahr {}. F4 führt von überall dorthin", years(now)),
+            Recall::There(then) if now - then >= 1.0 => {
+                format!("Gemerkter Blick, {} Jahre später. F4 führt zurück", years(now - then))
+            }
+            Recall::There(then) if then - now >= 1.0 => {
+                format!("Gemerkter Blick, {} Jahre früher. F4 führt zurück", years(then - now))
+            }
+            Recall::There(_) => "Gemerkter Blick. F4 führt zurück".into(),
+            Recall::Back => "Wieder da, wo du warst".into(),
+        };
+        self.note(text, false, about);
     }
 
     pub fn preset(&mut self, index: usize, jump: bool) {
@@ -998,10 +1041,10 @@ impl Game {
         }
     }
 
-    /// Nimmt das Gelände Hiebe an? Sonst verfallen sie: auf eine Welt, die gerade getauscht wird, und
-    /// nach „Beenden“.
+    /// Nimmt das Gelände Hiebe an? Sonst verfallen sie: auf eine Welt, die gerade getauscht wird, nach
+    /// „Beenden“, und solange die Kamera zu einer Ansicht fährt.
     fn takes_strokes(&self) -> bool {
-        self.worlds.closed().is_none() && !self.worlds.leaving()
+        self.worlds.closed().is_none() && !self.worlds.leaving() && !self.camera.travelling()
     }
 
     pub fn begin_stroke(&mut self) {
@@ -2315,7 +2358,8 @@ pub(crate) mod tests {
         let _ = std::fs::remove_file(log);
     }
 
-    /// F1–F3 und F beim Formen: Der Strich endet, bevor die Kamera losfährt, und erst ein neuer Druck formt wieder.
+    /// F1–F4 und F beim Formen: Der Strich endet, bevor die Kamera losfährt, und erst ein neuer Druck nach der Ankunft formt
+    /// wieder. Sonst zöge er eine Spur quer über die Insel.
     #[test]
     fn a_view_ends_the_stroke() {
         let Some(_turn) = crate::gpu_turn() else { return };
@@ -2323,11 +2367,15 @@ pub(crate) mod tests {
         let sent = Arc::new(std::sync::Mutex::new(Vec::new()));
         game.source = Box::new(Noted(Fed(std::sync::mpsc::channel().1), sent.clone()));
         game.cursor = Some(Vec2::new(32.0, 18.0));
+        game.act(Action::Mark);
+        assert!(game.hud().marked);
         // F führt in den Flug und wieder hinaus.
         for (key, action) in [
             ("F1", Action::View(0)),
             ("F2", Action::View(1)),
             ("F3", Action::View(2)),
+            ("F4", Action::Recall),
+            ("F4 zurück", Action::Recall),
             ("F", Action::Fly),
             ("F zurück", Action::Fly),
         ] {
@@ -2338,6 +2386,12 @@ pub(crate) mod tests {
             game.strike_then_receive(Duration::from_millis(16));
             let shaped = sent.lock().unwrap().iter().any(|c| matches!(c, Command::Dab(_)));
             assert!(!game.stroking() && !shaped, "{key}: der Strich fährt mit");
+            assert_eq!(game.camera.travelling(), !matches!(action, Action::Fly), "{key}");
+            while game.camera.travelling() {
+                game.begin_stroke();
+                assert!(!game.stroking() && !game.aiming(), "{key}: ein Klick formt unterwegs");
+                game.camera.step(Drive::default(), &game.shown.as_ref().unwrap().ground, 0.05);
+            }
         }
         let _ = std::fs::remove_file(log);
     }

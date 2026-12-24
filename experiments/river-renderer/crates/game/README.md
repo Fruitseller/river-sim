@@ -29,6 +29,7 @@ neue Insel und kein Spielstand.
 | Rechte Maustaste oder Strg+Klick, Mausrad, `+` `-` | drehen und neigen, Abstand |
 | `W` `A` `S` `D` | bewegen, auch beim Drehen mit Strg+Klick (`S` speichert dann nicht) |
 | `F1` `F2` `F3` | Diorama, Tal, Nah. Beendet wie `F` den laufenden Strich |
+| `F4` | Blick merken; danach von überall dorthin, und dort zurück an die vorige Stelle. Shift+`F4` merkt neu |
 | `F` | freier Flug, dazu `Q` `E` für die Höhe und Shift für schnell |
 | `F5` `F9`, Cmd oder Strg mit `S` und `O` | speichern, laden |
 | `Tab` | zuschauen und wieder eingreifen, siehe unten |
@@ -90,6 +91,13 @@ steht und nach der es deshalb nicht fragt.
 Eine Insel ohne einen einzigen Strich weicht ungefragt, auch wenn auf ihr die Zeit lief. Ein Klick in den Himmel ist
 kein Strich, eine Welt mit `F5` gilt als geformt. Wer das Fenster ohne `F5` schließt, findet die Welt beim nächsten
 Start im Menü wieder, und nach einem Absturz ihre letzte Sicherung.
+
+**Einen Fluss wiederfinden.** `F4` merkt den Blick, auch im freien Flug. Er steht fest im Raum, deshalb
+liegt die Landschaft nach 500 Jahren im selben Ausschnitt, und zu sehen ist, was der Fluss getan hat. Nur
+wo sich der Boden stark hebt oder senkt, geht der Blick mit. Die Meldung nennt die vergangenen Jahre.
+`F2` und `F3` suchen dagegen jedes Mal den größten Fluss, und der kann inzwischen ein anderer sein. Nach
+einer neuen Insel gilt der Blick nicht mehr, nach `F9` auf derselben Insel schon. Im Spielstand steht er
+nicht. Ein Strich endet, sobald die Kamera zu einer Ansicht fährt, und bis zur Ankunft formt kein Klick.
 
 Das Eis unter dem Pinsel stammt aus dem letzten vollen Weltstand und ist im Zeitraffer etwas älter als
 die Höhen im Bild. Umgekehrt trifft ein Hieb die Simulation, die dem Bild etwas voraus ist.

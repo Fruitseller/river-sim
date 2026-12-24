@@ -94,6 +94,7 @@ Bedienung (im Spiel: H)
   [ ] Alt+Mausrad   Pinselradius                      Leertaste  Zeitraffer an/aus
   rechte Maustaste  drehen, neigen (auch Strg+Klick)  , .        langsamer / schneller
   Mausrad, + -      Abstand                           F1 F2 F3   Diorama, Tal, Nah
+  F4                Blick merken, von überall dorthin, dort zurück; Shift+F4 merkt neu
   W A S D           schwenken                         F          freier Flug (dazu Q E, Shift)
   F5 F9             speichern, laden (auch Cmd/Strg   Tab        zuschauen (ohne Oberfläche)
                     mit S und O)                      Esc        zurück, abbrechen, beenden
@@ -1146,6 +1147,9 @@ impl State {
             KeyCode::F1 => g.act(Action::View(0)),
             KeyCode::F2 => g.act(Action::View(1)),
             KeyCode::F3 => g.act(Action::View(2)),
+            KeyCode::F4 if self.modifiers.alt_key() => {}
+            KeyCode::F4 if self.modifiers.shift_key() => g.act(Action::Mark),
+            KeyCode::F4 => g.act(Action::Recall),
             KeyCode::F5 => g.act(Action::Save),
             KeyCode::F9 => g.act(Action::Load),
             KeyCode::KeyH => self.ui.toggle_help(),
