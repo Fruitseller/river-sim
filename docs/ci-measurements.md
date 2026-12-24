@@ -353,10 +353,14 @@ größten Teil davon brauchen `check_thread` (rund 2 min) und `live` (rund 1 min
 Seit PR #393 (2026-12-24) laufen die Tests von `game` mit. Sie selbst brauchen 1,1 s, aber
 der Bau übersetzt dafür den Renderer samt wgpu und egui:
 
-| | ohne `game` (4 Läufe) | mit `game`, neue Abhängigkeiten noch nicht im Cache (2 Läufe) |
-| --- | --- | --- |
-| Job gesamt | 5 min 14 s bis 5 min 58 s | 8 min 39 s und 8 min 58 s |
-| davon Bau und Tests | 4 min 29 s bis 5 min 20 s | 7 min 54 s und 8 min 8 s |
+| | ohne `game` (4 Läufe) | mit `game`, Cache gefüllt (2 Läufe) | mit `game`, neue Abhängigkeiten noch nicht im Cache (2 Läufe) |
+| --- | --- | --- | --- |
+| Job gesamt | 5 min 14 s bis 5 min 58 s | 5 min 34 s und 6 min 57 s | 8 min 39 s und 8 min 58 s |
+| davon Bau und Tests | 4 min 29 s bis 5 min 20 s | 4 min 47 s und 5 min 55 s | 7 min 54 s und 8 min 8 s |
+
+Der Cache-Eintrag wächst damit von 434 auf 646 MB. Alle Einträge zusammen liegen am Limit von
+10 GB, GitHub wirft die am längsten ungenutzten hinaus. Einen neuen Eintrag gibt es nur, wenn
+sich `Cargo.lock`, der Workflow oder die Swift-Quellen ändern.
 
 Lokal gemessen (Linux-VM, 4 Kerne, Swift 6.3.3, Rust 1.100.1, 2026-12-22, frischer
 Worktree ohne `target/` und `.build`, Crates schon heruntergeladen, anfangs mit

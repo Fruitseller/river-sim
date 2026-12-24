@@ -432,7 +432,7 @@ Messung: `docs/ci-measurements.md` § Fertige Extension aus dem Cache.
 `docs/ci-measurements.md`. Kurzfassung: Pflichtsuite ≤ 15 min Testzeit über alle drei
 Teile (lokal gemessen 7 min, je nach Runner 8 bis 15 min) und ≤ 10 min je Teil,
 Godot-Vertrag ≤ 15 min bei warmem Cache, Kaltbau der Extension ~30 min,
-`rust-sim` ≤ 15 min (auf dem Runner 6 bis 8 min).
+`rust-sim` ≤ 15 min (auf dem Runner 5½ bis 7 min, mit neuen Abhängigkeiten rund 9 min).
 Wer einen langen Testlauf hinzufügt, prüft die Zahlen dort mit.
 
 Bis Issue #52 lief in CI nur der Sim-Kern; der Godot-Vertrag war eine Zusage im
