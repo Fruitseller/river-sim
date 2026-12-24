@@ -19,7 +19,8 @@ fn reload(world: &mut World, name: &str) -> World {
     other
 }
 
-/// Lesen, Zeichnen und Speichern ändern die Welt nicht.
+/// Lesen, Zeichnen und Speichern ändern die Welt nicht, obwohl mehrere Felder erst beim Lesen
+/// gerechnet werden, `sim_flowWeight` sogar in der Welt selbst.
 #[test]
 fn reading_never_changes_the_world() {
     let mut w = world();

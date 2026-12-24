@@ -250,19 +250,3 @@ fn fields_equal_simexport() {
     assert!((world.world_size() / 719.0 - world.cell_size()).abs() < 1e-12);
     assert!(world.sea_level() > 0.0 && height_scale() > 1.0);
 }
-
-/// Mehrere Felder werden beim Lesen gerechnet, `sim_flowWeight` sogar in der Welt selbst.
-#[test]
-fn reading_fields_does_not_change_the_world() {
-    let [mut read, mut untouched] = [(); 2].map(|_| small());
-    for _ in 0..2 {
-        read.prepare_frame().unwrap();
-        for field in fields() {
-            read.field_bytes(field.name).unwrap();
-        }
-        assert_eq!(read.fingerprint().unwrap(), untouched.fingerprint().unwrap());
-        read.step(200.0).unwrap();
-        untouched.step(200.0).unwrap();
-    }
-    assert_eq!(read.fingerprint().unwrap(), untouched.fingerprint().unwrap());
-}

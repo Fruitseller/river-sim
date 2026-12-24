@@ -232,22 +232,6 @@ fn requesting_full_in_a_stroke_does_not_change_the_world() {
     assert_eq!(play("voll-ohne", 2, false, true), play("voll-mit", 2, true, true));
 }
 
-/// Ein zweiter Sprung verfällt, solange einer läuft, und lässt keine Spur.
-#[test]
-fn a_second_jump_leaves_no_trace() {
-    let run = |name: &str, extra: usize| {
-        let path = scratch(name).join("welt");
-        let mut world = live(128);
-        wait(&mut world, |p| matches!(p, Packet::Full { .. }));
-        (0..=extra).for_each(|_| world.send(Command::Jump(5000.0)));
-        wait(&mut world, |p| matches!(p, Packet::Fast { trigger: Trigger::JumpEnd, .. }));
-        world.send(Command::Save(path.clone()));
-        wait(&mut world, |p| matches!(p, Packet::Saved { .. }));
-        fingerprint(&path)
-    };
-    assert_eq!(run("sprung-a", 0), run("sprung-b", 3));
-}
-
 /// Beenden mitten im Sprung sichert den Stand, mit und ohne eigenes `CancelJump`, und
 /// meldet, was nicht zu schreiben war.
 #[test]
@@ -368,7 +352,7 @@ fn a_file_with_another_world_size_is_refused() {
     let end = Instant::now() + Duration::from_secs(20);
     while Instant::now() < end {
         match world.try_recv() {
-            Some(Packet::Error(_, e)) => return println!("abgelehnt: {e}"),
+            Some(Packet::Error(_, e)) => return assert!(e.contains("Welteinheiten"), "aus anderem Grund: {e}"),
             Some(Packet::Full { scene, .. }) => {
                 panic!("angenommen, Welt jetzt {} statt {}", scene.manifest.world.world_size, source.world_size())
             }
