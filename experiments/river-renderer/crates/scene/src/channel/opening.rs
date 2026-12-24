@@ -60,7 +60,8 @@ struct Fresh {
 
 /// Was ein Texel sammelt: Beginn, Gewicht des neuen Betts samt Umland, samt Böschung, nur seiner Rinne,
 /// Gewicht eines verlassenen Betts samt Umland, nur seines Wassers, Gewicht eines, aus dem auch kein Lauf
-/// herausgewandert ist, Gewicht eines Laufs, der an seinem Ort bleibt.
+/// herausgewandert ist, Gewicht eines Laufs, der an seinem Ort bleibt, dasselbe weit auslaufend, Wasser eines
+/// verlassenen Betts, in dessen Mitte keiner mehr fließt.
 #[derive(Clone, Copy)]
 struct Texel {
     start: f32,
@@ -71,6 +72,8 @@ struct Texel {
     water: f32,
     lone: f32,
     stays: f32,
+    around: f32,
+    left: f32,
 }
 
 /// Beide Felder je Texel (Halbfloat-Bits) auf `size`² über dem Sim-Raster, leer ohne Übergang.
@@ -104,6 +107,8 @@ pub(super) fn field(input: &Input, before: &Wet, old: &Before, now: &[Vec<Statio
             water: 0.0,
             lone: 0.0,
             stays: 0.0,
+            around: 0.0,
+            left: 0.0,
         };
         size * size
     ];
@@ -126,6 +131,7 @@ pub(super) fn field(input: &Input, before: &Wet, old: &Before, now: &[Vec<Statio
         }
     }
     let runs = Before::new(input, now.iter().map(|r| &r[..]));
+    let flows = Wet::new(input, now.iter().map(|r| &r[..]));
     // Woher die wandernden Läufe kommen, nur ihre Mitte: Das Bett, das stehen bleibt, überlappt den Anfang des
     // wandernden, sonst risse beides beim Auseinanderlaufen ab.
     let sources: Vec<Station> = (now.iter().zip(moves))
@@ -141,10 +147,12 @@ pub(super) fn field(input: &Input, before: &Wet, old: &Before, now: &[Vec<Statio
         let half = s.half[0].max(s.half[1]) / input.cell;
         if w > 0.0 {
             let lone = w * smoothstep(APART[0], APART[1], sources.beside(s)[0] / input.cell);
+            let left = w * smoothstep(0.0, 1.0, flows.distance(c));
             for (k, d) in around(input.n, FINE, c, half + REACH) {
                 at[k].closes = at[k].closes.max(w * (1.0 - smoothstep(1.0, REACH, d - half)));
                 at[k].water = at[k].water.max(w * (1.0 - smoothstep(0.0, 2.0, d - half)));
                 at[k].lone = at[k].lone.max(lone * (1.0 - smoothstep(1.0, FADE, d - half)));
+                at[k].left = at[k].left.max(left * (1.0 - smoothstep(0.0, 2.0, d - half)));
             }
         }
     }
@@ -156,7 +164,8 @@ pub(super) fn field(input: &Input, before: &Wet, old: &Before, now: &[Vec<Statio
             let c = [0, 1].map(|c| (s.pos[c] - input.origin[c]) / input.cell);
             let half = s.half[0].max(s.half[1]) / input.cell;
             for (k, d) in around(input.n, FINE, c, half + FADE) {
-                at[k].stays = at[k].stays.max(w * (1.0 - smoothstep(0.0, FADE, d - half)));
+                at[k].stays = at[k].stays.max(w * (1.0 - smoothstep(0.0, 1.0, d - half)));
+                at[k].around = at[k].around.max(w * (1.0 - smoothstep(0.0, FADE, d - half)));
             }
         }
     }
@@ -192,8 +201,11 @@ pub(super) fn field(input: &Input, before: &Wet, old: &Before, now: &[Vec<Statio
             .max(t.rill * beyond.max(moved * meets).max(dry));
         let old = shuts * (1.0 - new);
         let share = if new + old > 0.0 { new / (new + old) } else { 1.0 };
-        // Eine neue Rinne geht dem Lauf vor, in den sie mündet.
-        let w = (new + old) * (1.0 - t.stays * (1.0 - t.rill));
+        // Ein Bach, der im alten Bett bleibt, läuft weit in dessen Uhr aus. Zweigt daneben ein verlassener Arm ab, reicht
+        // er nicht hinein: Der verlandete sonst an seinem Anfang zuerst. Eine neue Rinne geht dem Lauf vor, in den sie
+        // mündet.
+        let stays = t.stays.max(t.around * (1.0 - t.left));
+        let w = (new + old) * (1.0 - stays * (1.0 - t.rill));
         let (start, takes) = (lerp(CLOSES, start, share), lerp(1.0 - CLOSES, takes, share));
         // Wo ein Bett aufgeht, rutscht nichts. In der Rinne bleibt der Versatz: An ihrem Saum stünde sonst
         // ein Grat im Hauptfluss.
@@ -510,6 +522,30 @@ mod tests {
             assert!(progress(&field, 75.0, z, 0.4) < 0.1, "im alten Bett: {}", progress(&field, 75.0, z, 0.4));
         }
         assert!(steps(&field) < 0.12, "Sprung von {} zwischen zwei Texeln", steps(&field));
+    }
+
+    /// Zweigt von einem Fluss, der bleibt, ein verlassener Arm ab, hält der auch an seinem Anfang, bis sein Ersatz
+    /// offen ist.
+    #[test]
+    fn an_abandoned_arm_beside_a_river_that_stays_holds_from_its_start() {
+        let input = input();
+        let river = run(0.0);
+        let arm: Vec<_> = (river.iter().take(100).enumerate())
+            .map(|(i, s)| Station { pos: [75.0 * 0.16, (40.0 + 0.5 * i as f32) * 0.16], tan: [0.0, 1.0], ..*s })
+            .collect();
+        let bed = river.iter().map(|s| Station { pos: [s.pos[0], s.pos[1] - 3.2], ..*s }).collect();
+        let (old, now) = ([&river[..], &arm[..]], [river.clone(), bed]);
+        let before = Before::new(&input, old.into_iter());
+        let moves = drift::moves(&before, &now);
+        let field = super::field(&input, &Wet::new(&input, old.into_iter()), &before, &now, &moves);
+        for z in [44.0, 46.0, 50.0] {
+            assert!(progress(&field, 75.0, z, 0.5) < 0.1, "z = {z}: {}", progress(&field, 75.0, z, 0.5));
+        }
+        assert!(
+            (progress(&field, 75.0, 40.0, 0.5) - 0.5).abs() < 0.05,
+            "im Fluss: {}",
+            progress(&field, 75.0, 40.0, 0.5)
+        );
     }
 
     /// Ein neuer Arm auf dem Weg eines wandernden Flusses öffnet sich nach seiner eigenen Uhr: Der Fluss zieht nur
