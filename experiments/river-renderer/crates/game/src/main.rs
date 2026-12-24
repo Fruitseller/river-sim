@@ -70,8 +70,9 @@ const USAGE: &str =
   --lapse [s]       Zeitraffer-Prüfung im Fenster (Vorgabe 40 s mit 60 J./s), stehend und fahrend. Fehler,
                     wenn ein Bild über 50 ms dauert
   --view 1|2|3      nur diese Ansicht prüfen; bei --lapse die Ansicht (Vorgabe 2)
-  --still ordner    Standbilder F1 bis F3 (--view: nur eine) eines Szenen-Ordners, ohne Fenster und Uhr,
-                    dazu --size 1728x1052, --time s, --orbit, --timings
+  --still ziel      Standbilder F1 bis F3 (--view: nur eine) in den Ordner ziel, ohne Fenster und Uhr; die
+                    Szene steht davor: riversim <szene> --still <ziel>. Dazu --size 1728x1052, --time s,
+                    --orbit, --timings
   --mood name       Lichtstimmung nachmittag (Vorgabe), abend, morgen, sturm, tag, gegenlicht oder schauer; ein --set danach gilt darüber
   --quality film    Filmqualität für Standbilder und Clips: langsam, dafür volle Auflösung, alle Pflanzen, mehr Gischt
   --orbit x,z,abstand,gier,neigung   mit --still oder mit --lapse, --rate und --out: diese Kamera statt einer Ansicht
@@ -183,7 +184,7 @@ impl Options {
                 "--cut" => o.cut = Some(value().context("--cut x0,z0,x1,z1,sekunden")?.parse()?),
                 "--out" => o.out = Some(value().context("--out ordner")?.into()),
                 "--clip" => o.clip = true,
-                "--still" => stills = Some(PathBuf::from(value().context("--still ordner")?)),
+                "--still" => stills = Some(PathBuf::from(value().context("--still ziel")?)),
                 "--size" => size = still::numbers(&value().context("--size 1728x1052")?, 'x')?.map(|v| v as u32),
                 "--time" => time = value().context("--time sekunden")?.parse()?,
                 "--timings" => timings = true,
@@ -293,7 +294,10 @@ fn main() -> anyhow::Result<()> {
         measure_alone(options.world.as_deref())?;
     }
     if let Some(still) = &options.still {
-        let world = options.world.as_deref().context("--still braucht einen Szenen-Ordner")?;
+        let world = options
+            .world
+            .as_deref()
+            .context("--still <ziel> braucht dazu eine Szene: riversim <szene> --still <ziel>")?;
         still.run(world, options.view, options.switches.clone(), &options.shaders)?;
     } else if let Some(out) = options.out.clone() {
         offscreen(&options, &out)?;

@@ -14,7 +14,7 @@ Alle Befehle aus diesem Ordner (`experiments/river-renderer/`).
 | --- | --- | --- |
 | ![Diorama](docs/bilder/rust-diorama.jpg) | ![Tal](docs/bilder/rust-tal.jpg) | ![Nah](docs/bilder/rust-nah.jpg) |
 
-Fluss im Gegenlicht (Abend ist die Vorgabe):
+Fluss im Gegenlicht:
 
 ![Fluss im Gegenlicht](docs/bilder/rust-abend.jpg)
 
@@ -22,15 +22,16 @@ Wiese an der Küste im Gegenlicht:
 
 ![Wiese](docs/bilder/rust-wiese.jpg)
 
-Welt 1337 im Jahr 20.000 am 24.12.2026, gerendert in 3456×2104, verkleinert auf 1920 Pixel Breite.
+Welt 1337 im Jahr 20.000 am 24.12.2026, gerendert in 3456×2104, verkleinert auf 1920 Pixel Breite,
+in der Stimmung `abend` (Vorgabe ist seitdem der Nachmittag).
 Nachstellen (die erste Zeile schreibt die Welt, die Kamera „Nah“ ist die des alten Exports):
 
 ```sh
 cargo run --release -p sim --features bridge --example record -- welten --seed 1337 --year 20000 --gaps 15
-target/release/riversim welten/1337-020000 --still bilder --size 3456x2104 --time 12                # F1, F2, F3
-target/release/riversim welten/1337-020000 --still bilder --size 3456x2104 --time 12 --orbit 17,10,16,0,0.55   # Nah
+target/release/riversim welten/1337-020000 --still bilder --size 3456x2104 --time 12 --mood abend   # F1, F2, F3
+target/release/riversim welten/1337-020000 --still bilder --size 3456x2104 --time 12 --mood abend --orbit 17,10,16,0,0.55   # Nah
 target/release/riversim welten/1337-020000 --still bilder --size 3456x2104 --time 12 --view 2 --mood abend
-target/release/riversim welten/1337-020000 --still bilder --size 3456x2104 --time 12 --orbit 30,21,2.2,-0.87,0.16   # Wiese
+target/release/riversim welten/1337-020000 --still bilder --size 3456x2104 --time 12 --mood abend --orbit 30,21,2.2,-0.87,0.16   # Wiese
 ```
 
 ### Neben Godot (älterer Stand)

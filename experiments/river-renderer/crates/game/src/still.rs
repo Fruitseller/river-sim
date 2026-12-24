@@ -1,4 +1,4 @@
-//! `--still <ordner>`: Standbilder eines Szenen-Ordners durch die Kameras des Spiels (F1–F3),
+//! `riversim <szene> --still <ziel>`: Standbilder einer Szene durch die Kameras des Spiels (F1–F3),
 //! ohne Fenster, ohne Simulation und ohne Wanduhr. Gleicher Ordner, gleiche Schalter, gleiches
 //! Bild: gedacht für Vorher und Nachher.
 

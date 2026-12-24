@@ -70,11 +70,11 @@ impl Rig {
 /// Gleiches Bild. Nicht bitgleich: Pflanzen kommen über atomare Zähler in ihre
 /// Listen, bei gleicher Tiefe entscheidet die Reihenfolge. Gemessen an drei Pixeln bis
 /// 5 Bytes um höchstens 2, mit `vegetation=0` nie (je 20 Läufe). Rechnet daneben ein zweites
-/// Programm auf der GPU, waren es bis 51 Bytes um höchstens 7.
+/// Programm auf der GPU, waren es bis 51 Bytes um höchstens 7: Diese Tests brauchen sie allein.
 fn assert_same(a: &[u8], b: &[u8], what: &str) {
     let off: Vec<u8> = a.iter().zip(b).map(|(a, b)| a.abs_diff(*b)).filter(|&d| d > 0).collect();
     let most = off.iter().max().copied().unwrap_or(0);
-    assert!(off.len() <= 100 && most <= 10, "{what}: {} Bytes anders, höchstens um {most}", off.len());
+    assert!(off.len() <= 24 && most <= 6, "{what}: {} Bytes anders, höchstens um {most}", off.len());
 }
 
 /// Legt ein Bild ab, wenn `RR_SHOW` einen Ordner nennt.

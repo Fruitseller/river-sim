@@ -269,7 +269,8 @@ pub const MOODS: &[(&str, &[(&str, f32)])] = &[
             ("agx_saturation", 1.45),
         ],
     ),
-    // Der klare Tag, bis Dezember 2026 die Vorgabe.
+    // Ein klarer Tag mit hoher Sonne. Nicht das Licht, das bis Dezember 2026 die Vorgabe war: Messreihen und Bilder von
+    // davor stellt er nicht nach.
     (
         "tag",
         &[
