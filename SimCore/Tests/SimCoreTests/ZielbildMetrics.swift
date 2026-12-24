@@ -636,12 +636,10 @@ final class ZielbildLandformTests: XCTestCase {
         var windows: [ZielbildMetrics.MeanderWindow] = []
         var oxbowMedians: [Double] = []
         for seed in ZielbildBaseline.seeds {
-            let t = Terrain(config: .production, seed: seed, settleYears: SimConfig.productionSettleYears)
-            // Zeitmittel im ersten Fenster des Abnahmebogens (Jahr 10.000–20.000,
-            // alle 2000 Jahre) im selben Lauf wie Großform und Cutoffs.
-            var run = ZielbildMetrics.MeanderTimeMean(t, windows: [ZielbildMetrics.meanderWindows[0]])
-            run.advance(t, to: 2_000)
-            var lf = ZielbildMetrics.landform(t)
+            // Zeitmittel (`meanderWindow`) im selben Lauf wie Großform und Cutoffs.
+            let world = ProductionWorld.of(seed)
+            defer { world.assertUntouched() }
+            var lf = world.landform2000
             // Punkt 1: Tiefland ≥ 20 % des Landes, getragen von ≤ 4 Korridoren.
             XCTAssertGreaterThanOrEqual(lf.mainCorridorLandShare, 0.20,
                 "Seed \(seed): vier größte Tieflandflächen tragen nur \(lf.mainCorridorLandShare) des Landes")
@@ -649,9 +647,9 @@ final class ZielbildLandformTests: XCTestCase {
             XCTAssertGreaterThanOrEqual(lf.coastCorridorReach, 0.8,
                 "Seed \(seed): kein Korridor reicht von der Küste ins Inselinnere (\(lf.coastCorridorReach))")
             // Punkt 3: kein Land am Gitterrand (mit Luft: 3 % des Gitters).
-            XCTAssertGreaterThanOrEqual(Double(lf.minBorderDistance), 0.03 * Double(t.cfg.n),
+            XCTAssertGreaterThanOrEqual(Double(lf.minBorderDistance), 0.03 * Double(world.config.n),
                 "Seed \(seed): Land \(lf.minBorderDistance) Zellen vom Rand")
-            run.advance(t, to: 20_000)
+            let t = world.end
             lf = ZielbildMetrics.landform(t)
             // Punkt 4: Gletscher ab Jahr 20.000.
             XCTAssertGreaterThan(lf.iceCells, 0, "Seed \(seed): kein Eis in Jahr 20.000")
@@ -687,7 +685,7 @@ final class ZielbildLandformTests: XCTestCase {
             // weiter mit Abstand (vor Paket A: 0,0020 und mehr).
             XCTAssertLessThan(lf.lowlandRuggedness, 0.0017,
                               "Seed \(seed): Aue zerklüfteter als vor dem Gürtel (\(lf.lowlandRuggedness))")
-            windows.append(run.result[0])
+            windows.append(world.meanderWindow)
             oxbowMedians.append(Double(ZielbildMetrics.oxbowSizes(t).median))
         }
         // Punkte 9–13 als Wächter gegen den Rückfall, nicht als Abnahme (die

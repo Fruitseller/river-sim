@@ -384,17 +384,15 @@ final class Glacier: XCTestCase {
         var weighted = [Int: Double](), counts = [Int: Int]()
         var tongues = 0.0, tongueN = 0
         for seed: UInt32 in [1337, 20, 33] {
-            let c = SimConfig.production
-            var off = c; off.iceEnabled = false
-            let ice = Terrain(config: c, seed: seed, settleYears: SimConfig.productionSettleYears)
-            let ref = Terrain(config: off, seed: seed, settleYears: SimConfig.productionSettleYears)
-            for t in [ice, ref] { while t.years < 20_000 - 1e-6 { t.step(dtYears: 1000) } }
+            let iceWorld = ProductionWorld.of(seed), refWorld = ProductionWorld.of(seed, ice: false)
+            defer { iceWorld.assertUntouched(); refWorld.assertUntouched() }
+            let ice = iceWorld.end, ref = refWorld.end
             let cells = Glacier.glacierCells(ice)
             for w in [6, 10, 14] {
                 let p = Glacier.pairedShape(ice, ref, cells: cells, halfWidth: w)
                 weighted[w, default: 0] += (p.a - p.b) * Double(p.count); counts[w, default: 0] += p.count
             }
-            let firn = Glacier.firnLine(c)
+            let firn = Glacier.firnLine(ice.cfg)
             let below = cells.filter { ice.h[$0] < firn }
             let p = Glacier.pairedShape(ice, ref, cells: below, halfWidth: 10)
             tongues += (p.a - p.b) * Double(p.count); tongueN += p.count
@@ -922,8 +920,8 @@ final class Glacier: XCTestCase {
     /// `docs/glacier-measurements.md` §M).
     func testIceIsFramerateIndependentInProduction() {
         for seed: UInt32 in [1337, 20] {
-            let src = Terrain(config: .production, seed: seed, settleYears: SimConfig.productionSettleYears)
-            run(src, to: 5_000, dt: 1000)
+            let world = ProductionWorld.of(seed)
+            let src = world.copy(of: world.at5000)
             let arms = [1000.0, 100.0, 15.625].map { Glacier.iceArm(from: src, seed: seed, dt: $0, span: 1000) }
             XCTAssertGreaterThan(arms.map(\.mass).min()!, 5, "Seed \(seed): kaum Eis")
             XCTAssertLessThan(Glacier.spread(arms.map(\.mass)), 0.03,

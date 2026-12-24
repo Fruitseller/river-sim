@@ -92,11 +92,10 @@ final class TimelapseTransitionTests: XCTestCase {
     /// unsichtbar (Bänder zerrissen, das Raster lief daneben). Nach dem
     /// Einlauf gilt jeder Knoten als ausgewachsen.
     func testSettledWorldHasNoUnbornRibbonNodes() {
-        let t = Terrain(config: .production, seed: RenderContract.defaultSeed,
-                        settleYears: SimConfig.productionSettleYears)
-        XCTAssertEqual(t.years, 0)
-        for (ci, ch) in t.meander.channels.enumerated() {
-            for i in ch.nodes.indices where ch.bornAt(i) > t.years - WaterRender.ribbonGrowYears {
+        let start = ProductionWorld.of(RenderContract.defaultSeed).start
+        XCTAssertEqual(start.years, 0)
+        for (ci, ch) in start.meanderChannels.enumerated() {
+            for i in ch.nodes.indices where ch.bornAt(i) > start.years - WaterRender.ribbonGrowYears {
                 return XCTFail("Lauf \(ci) Knoten \(i): Geburtsjahr \(ch.bornAt(i)) nach dem Einlauf noch nicht ausgewachsen")
             }
         }

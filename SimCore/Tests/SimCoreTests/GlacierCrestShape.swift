@@ -164,13 +164,12 @@ final class GlacierCrestShape: XCTestCase {
     /// Schranken mit reichlich Luft: der Wächter trennt die beiden Zustände, er
     /// ist kein Präzisionsmaß.
     func testProductionCrestCarriesGlaciersNotACap() {
-        let t = Terrain(config: .production, seed: 1337, settleYears: SimConfig.productionSettleYears)
-        let share = firnShare(t)
+        let world = ProductionWorld.of(1337)
+        defer { world.assertUntouched() }
+        let share = firnShare(world.copy(of: world.start))
         XCTAssertGreaterThan(share, 0.008, "kaum Land über der Firn-Grenze: kein Nährgebiet")
         XCTAssertLessThan(share, 0.022, "zu viel Land über der Firn-Grenze (#35: ~1,5 %): Eiskappe")
-        let start = t.years
-        while t.years < start + 20_000 - 1e-6 { t.step(dtYears: 1000) }
-        let m = stats(t, "wächter s1337 dt1000")
+        let m = stats(world.end, "wächter s1337 dt1000")
         XCTAssertGreaterThan(m.iceShare, 0.005, "kein Eis auf der Produktions-Welt")
         XCTAssertLessThan(m.iceShare, 0.03, "Eis als Kappe statt als Kar- und Talgletscher")
         XCTAssertLessThan(m.flat, 0.06, "die Gipfelzone ist zur Tafel geworden")
@@ -187,13 +186,9 @@ final class GlacierCrestShape: XCTestCase {
     /// Zustände (ohne Abgang 86 / 88 % und 31 / 27 %), sie sind kein Präzisionsmaß.
     func testProductionPeaksStandAboveTheFirnLine() {
         for seed: UInt32 in [1337, 20] {
-            var free = SimConfig.production; free.iceEnabled = false
-            let arms = [free, SimConfig.production].map { c -> Terrain in
-                let t = Terrain(config: c, seed: seed, settleYears: SimConfig.productionSettleYears)
-                let start = t.years
-                while t.years < start + 20_000 - 1e-6 { t.step(dtYears: 1000) }
-                return t
-            }
+            let worlds = [ProductionWorld.of(seed, ice: false), ProductionWorld.of(seed)]
+            defer { for world in worlds { world.assertUntouched() } }
+            let arms = worlds.map { $0.end }
             let sea = SimConfig.production.sea
             let firn = Glacier.firnLine(SimConfig.production)
             let maxFree = arms[0].h.max()!, maxIce = arms[1].h.max()!
