@@ -39,9 +39,11 @@ struct ReliefInfo {
 // das V des alten über dem eigenen.
 @group(3) @binding(30) var old_step: texture_2d<f32>;
 
-// Welche Stufen ein Punkt liest: `level` + `blend` zwischen dieser und der
-// feineren; auf Stufe 0 dazu die Mip-Stufe.
+// Wo gelesen wird und welche Stufen dort gelten: `level` + `blend` zwischen dieser und der
+// feineren; auf Stufe 0 dazu die Mip-Stufe. Der Ort reist mit: Woanders gelesen stünde am
+// Rand eines Fensters ein Texel im Bild, das noch keinen Ton hat.
 struct ReliefCoord {
+    xz: vec2<f32>,
     level: i32,
     blend: f32,
     mip: f32,
@@ -72,11 +74,11 @@ fn relief_available(xz: vec2<f32>, old: bool) -> f32 {
 fn relief_coord(xz: vec2<f32>, texel: f32, old: bool) -> ReliefCoord {
     let q = log2(relief.grid.y / max(texel, 1e-6));
     if (q <= 0.0) {
-        return ReliefCoord(0, 0.0, -q);
+        return ReliefCoord(xz, 0, 0.0, -q);
     }
     let c = min(q, relief_available(xz, old));
     let lo = floor(c);
-    return ReliefCoord(i32(lo), c - lo, 0.0);
+    return ReliefCoord(xz, i32(lo), c - lo, 0.0);
 }
 
 // Texelgröße, die `c` tatsächlich liefert.
@@ -88,15 +90,15 @@ fn relief_uv(xz: vec2<f32>, level: i32) -> vec2<f32> {
     return (xz - frame.field_rect.xy) * exp2(f32(level)) / (relief.grid.y * relief.grid.x);
 }
 
-fn relief_read(world: texture_2d<f32>, clip: texture_2d_array<f32>, xz: vec2<f32>, c: ReliefCoord) -> vec4<f32> {
+fn relief_read(world: texture_2d<f32>, clip: texture_2d_array<f32>, c: ReliefCoord) -> vec4<f32> {
     var v: vec4<f32>;
     if (c.level == 0) {
-        v = textureSampleLevel(world, samp_linear, relief_uv(xz, 0), c.mip);
+        v = textureSampleLevel(world, samp_linear, relief_uv(c.xz, 0), c.mip);
     } else {
-        v = textureSampleLevel(clip, samp_repeat, relief_uv(xz, c.level), c.level - 1, 0.0);
+        v = textureSampleLevel(clip, samp_repeat, relief_uv(c.xz, c.level), c.level - 1, 0.0);
     }
     if (c.blend > 0.02) {
-        v = mix(v, textureSampleLevel(clip, samp_repeat, relief_uv(xz, c.level + 1), c.level, 0.0), c.blend);
+        v = mix(v, textureSampleLevel(clip, samp_repeat, relief_uv(c.xz, c.level + 1), c.level, 0.0), c.blend);
     }
     return v;
 }

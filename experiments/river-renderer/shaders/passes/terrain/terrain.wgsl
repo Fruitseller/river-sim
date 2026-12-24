@@ -70,7 +70,7 @@ fn terrain_point(q: vec2<f32>, tilts: bool) -> TerrainPoint {
     let v = lift_sim(xz);
     if (!settling()) {
         let now = vec3<f32>(xz.x, surface_height_lod(xz, lod), xz.y)
-            + relief_read(world_disp, clip_disp, xz, relief_coord(xz, 0.7 * spacing, false)).xyz;
+            + relief_read(world_disp, clip_disp, relief_coord(xz, 0.7 * spacing, false)).xyz;
         return TerrainPoint(now, xz, v.xzw, now + vec3<f32>(0.0, v.y, 0.0));
     }
     let g = glide_at(xz);
@@ -81,8 +81,8 @@ fn terrain_point(q: vec2<f32>, tilts: bool) -> TerrainPoint {
     // Unter einem Strich gilt sofort der Fels des eigenen Stands.
     let rock = 1.0 - rock_clock(g);
     let on = drifted(xz, (1.0 - g.struck) * g.shift, 1.0 - rock.x);
-    let now_rock = relief_read(world_disp, clip_disp, on.zw, relief_coord(on.zw, 0.7 * spacing, false)).xyz;
-    let old_rock = relief_read(old_world_disp, old_clip_disp, on.xy, relief_coord(on.xy, 0.7 * spacing, true)).xyz;
+    let now_rock = relief_read(world_disp, clip_disp, relief_coord(on.zw, 0.7 * spacing, false)).xyz;
+    let old_rock = relief_read(old_world_disp, old_clip_disp, relief_coord(on.xy, 0.7 * spacing, true)).xyz;
     // Bezugshöhe dieses Stands minus die des vorigen.
     let up = textureSampleLevel(old_step, samp_linear, sim_uv(at.xy), 0.0).xyz;
     var lift = v.xy + left * up.x;
@@ -254,13 +254,15 @@ fn fs_main(in: VsOut) -> GBufferOut {
     let glides = glide_at(in.xz);
     let rock = rock_clock(glides).x;
     let left = 1.0 - rock;
-    var c = relief_coord(in.xz, 0.9 * foot, false);
+    // Wo ein Lauf wandert, kommt der Boden beider Stände von der Seite.
+    let at = drifted(in.xz, (1.0 - glides.struck) * glides.shift, rock);
+    var c = relief_coord(at.zw, 0.9 * foot, false);
     // Der vorige Stand hat eigene Fenster. Wie fein das Relief hier steht, gleitet mit, sonst
     // schaltete der Tausch die Schärfe um, wenn die Kamera inzwischen weiter ist.
     var c_old = c;
     var texel = relief_texel(c);
     if (left > 0.0) {
-        c_old = relief_coord(in.xz, 0.9 * foot, true);
+        c_old = relief_coord(at.xy, 0.9 * foot, true);
         texel = mix(texel, relief_texel(c_old), left);
     }
     let px = distance(frame.camera_pos.xyz, in.world) * pixel_angle() * sharper;
@@ -274,23 +276,21 @@ fn fs_main(in: VsOut) -> GBufferOut {
         stretch = clamp(length(cross(dx, dy)) / max(abs(ax.x * ay.y - ax.y * ay.x), 1e-12), 1.0, 16.0);
         lost = smoothstep(1.4, 3.5, texel * stretch / px);
         let coarser = mix(1.0, clamp(0.4 * stretch, 1.0, 4.0), lost);
-        c = relief_coord(in.xz, relief_texel(c) * coarser, false);
+        c = relief_coord(at.zw, relief_texel(c) * coarser, false);
         texel = relief_texel(c);
         if (left > 0.0) {
-            c_old = relief_coord(in.xz, relief_texel(c_old) * coarser, true);
+            c_old = relief_coord(at.xy, relief_texel(c_old) * coarser, true);
             texel = mix(texel, relief_texel(c_old), left);
         }
     }
 
-    // Wo ein Lauf wandert, kommt der Boden beider Stände von der Seite.
-    let at = drifted(in.xz, (1.0 - glides.struck) * glides.shift, rock);
-    var light = relief_read(world_light, clip_light, at.zw, c);
-    var alb = relief_read(world_albedo, clip_albedo, at.zw, c);
-    var w = relief_read(world_weights, clip_weights, at.zw, c);
+    var light = relief_read(world_light, clip_light, c);
+    var alb = relief_read(world_albedo, clip_albedo, c);
+    var w = relief_read(world_weights, clip_weights, c);
     if (left > 0.0) {
-        light = mix(light, relief_read(old_world_light, old_clip_light, at.xy, c_old), left);
-        alb = mix(alb, relief_read(old_world_albedo, old_clip_albedo, at.xy, c_old), left);
-        w = mix(w, relief_read(old_world_weights, old_clip_weights, at.xy, c_old), left);
+        light = mix(light, relief_read(old_world_light, old_clip_light, c_old), left);
+        alb = mix(alb, relief_read(old_world_albedo, old_clip_albedo, c_old), left);
+        w = mix(w, relief_read(old_world_weights, old_clip_weights, c_old), left);
     }
     var n = normalize(light.xyz);
     var albedo = alb.rgb * alb.rgb;
