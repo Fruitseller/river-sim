@@ -1254,6 +1254,77 @@ fn a_stroke_reworked_in_slices_leaves_no_seam() {
     assert!(off == 0, "{off} Werte weichen ab");
 }
 
+/// Neben einem wandernden Lauf kommt der Boden von der Seite, auch über den Rand eines feinen Fensters hinweg. Dort
+/// steht ein Saum, der erst seine Form hat: Bis zur Schattierung liegen in der Albedo die Bankwerte des Felses, und die
+/// darf kein Bild zeigen. Hier lesen zwei Läufe andere Bankwerte, ihre Schattierung kennt sie nicht.
+#[test]
+fn ground_from_aside_shows_no_texel_without_its_shade() {
+    let sets = ["vegetation=0", "clouds=0", "water=0", "relief_res=512"];
+    let picture = |raw: &str, shift: u16| {
+        let mut t = rig("fensterrand", &sets)?;
+        let dir = std::env::temp_dir().join(format!("rr-gpu-test-fensterrand-{}", std::process::id()));
+        copy_dir(&renderer::resources::shaders(), &dir);
+        let bake = dir.join("fields/relief/bake.wgsl");
+        let mut code = std::fs::read_to_string(&bake).unwrap();
+        let (store, load) = ("textureStore(o_attr, slot(i), attr);", "let attr = textureLoad(o_albedo, slot(i));");
+        for (line, by) in [
+            (store, format!("textureStore(o_attr, slot(i), vec4<f32>({raw}));")),
+            (load, "let attr = vec4<f32>(0.5, 0.5, 0.5, 0.0);".into()),
+        ] {
+            assert!(code.contains(line), "bake.wgsl kennt {line} nicht mehr");
+            code = code.replace(line, &by);
+        }
+        std::fs::write(&bake, code).unwrap();
+        // So nah, dass die feinen Fenster zeichnen, und so weit, dass ihre Ränder im Bild liegen.
+        let mut camera = t.camera;
+        let world = t.r.scene().manifest.world.clone();
+        let heights = t.r.scene().buffer("heights").unwrap().f32s().unwrap();
+        let cell = 40 * world.n + 40;
+        let at = glam::Vec2::splat(40.0) * world.cell + glam::Vec2::from(world.grid_origin);
+        let at = Vec3::new(at.x, heights[cell].max(world.sea_level) * world.height_scale, at.y);
+        let view = glam::camera::rh::view::look_at_mat4(at + Vec3::new(6.0, 14.0, 6.0), at, Vec3::Y);
+        camera.world_from_camera = view.inverse();
+        let switches = t.r.switches.clone();
+        let build = |gpu: &Gpu, carry| {
+            let dir_next = std::env::temp_dir().join(format!("rr-gpu-test-fensterrand-next-{}", std::process::id()));
+            scene::synth::write(&dir_next, 64).unwrap();
+            let scene = scene::Scene::load(&dir_next).unwrap();
+            let _ = std::fs::remove_dir_all(&dir_next);
+            let (format, memory) = (Offscreen::FORMAT, &mut Default::default());
+            Renderer::following(gpu, scene, switches.clone(), &dir, format, SIZE, carry, memory).unwrap()
+        };
+        t.r = build(&t.gpu, None);
+        t.rest(&camera);
+        let mut next = build(&t.gpu, Some(t.r.carry()));
+        while !next.advance(&t.gpu, &camera, 1e3) {}
+        next.continue_from(&t.r);
+        // Überall wandert ein Lauf, der schon da ist: Mitten im Übergang kommt jeder Stand von der halben Strecke.
+        let drift = &next.fields().get("drift").unwrap().texture;
+        assert_eq!([drift.width(), drift.height()], [1; 2], "gleiche Stände haben keinen Versatz");
+        t.gpu.queue.write_texture(
+            drift.as_image_copy(),
+            bytemuck::cast_slice(&[shift, 0, 0, 0x3c00]),
+            wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(8), rows_per_image: None },
+            drift.size(),
+        );
+        next.settle_at = Some(0.5);
+        t.r = next;
+        t.rest(&camera);
+        let px = t.frame(&camera);
+        show(&format!("fensterrand-{}-{shift}.png", &raw[..1]), &px);
+        let _ = std::fs::remove_dir_all(&dir);
+        Some(px)
+    };
+    // 1 Welt Versatz als Halbfloat.
+    let (Some(a), Some(b)) = (picture("0.0, 1.0, 0.0, 1.0", 0x3c00), picture("1.0, 0.0, 1.0, 0.0", 0x3c00)) else {
+        return;
+    };
+    let still = picture("0.0, 1.0, 0.0, 1.0", 0).unwrap();
+    let moved = a.iter().zip(&still).filter(|(a, b)| a.abs_diff(**b) > 8).count();
+    assert!(moved > 500, "der Test sieht keinen Versatz ({moved} Werte)");
+    assert_same(&a, &b, "Bankwerte im Bild");
+}
+
 /// Bäume und Wiese gehen im selben Bild mit dem Boden mit; unter Wasser steht nichts.
 #[test]
 fn plants_follow_the_lift() {
