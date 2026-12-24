@@ -126,8 +126,8 @@ deterministisch identische Welt.
 Die Variante `prototype` (PBR-Materialien der ersten Runde) gibt es seit
 #174 D nicht mehr: die prozedurale Materialverteilung ersetzt sie (s.
 [Material, Schnee, Wolken](#material-schnee-wolken-174-d)). Die Prototyp-Bilder
-und -Filme in diesem Kapitel sind damit historische Belege; reproduzierbar
-bleibt `baseline`, die Debug-Ansichten schaltet `RS_STUDY_DEBUG`.
+und -Filme (nur noch in Commit `e6439904`, s. [Bildvergleich](#bildvergleich))
+sind damit historische Belege; reproduzierbar bleibt `baseline`, die Debug-Ansichten schaltet `RS_STUDY_DEBUG`.
 
 ```sh
 export GODOT=/pfad/Godot.app/Contents/MacOS/Godot
@@ -159,8 +159,9 @@ Bildern. Ein normal gestartetes Spiel aktiviert die Studie nicht.
 Bewegungsaufnahmen mit Godots MovieWriter bei festen 30 Bildern pro Sekunde,
 maximiert. Reproduzierbare Bewegungsbelege, keine FPS-Messungen. Der Befehl
 ist der historische aus der Studienzeit: die Variante `prototype` gibt es
-seit #174 D nicht mehr (s. [Reproduktion](#reproduktion)), die Filme der
-Tabelle entstanden so; heutige Aufnahmen laufen mit `baseline`.
+seit #174 D nicht mehr (s. [Reproduktion](#reproduktion)), die Filme
+(Ablageort s. [Bildvergleich](#bildvergleich)) entstanden so; heutige Aufnahmen
+laufen mit `baseline`.
 
 ```sh
 RS_STUDY_MOVIE=/tmp/prototype-orbit.avi \
@@ -171,7 +172,7 @@ ffmpeg -i /tmp/prototype-orbit.avi -c:v libx264 -preset fast -crf 22 \
 ```
 
 Aufgenommen sind je zwölf Sekunden im Ausschnitt bei 3456×2104 (`*-orbit.mp4` Kamerafahrt,
-`*-simulation.mp4` Simulationsfortschritt, Ablageort s. § Bildvergleich).
+`*-simulation.mp4` Simulationsfortschritt).
 
 Die Kamerafahrt beginnt nach zwei Sekunden und dreht mit 0,08 rad/s. Im
 Zeitraffer läuft stattdessen die Simulation mit 60 Jahren/s. Anders als in der
