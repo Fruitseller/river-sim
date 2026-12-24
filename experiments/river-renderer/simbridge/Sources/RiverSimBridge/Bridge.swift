@@ -7,9 +7,6 @@ import SimRender
 // `include/river_sim_bridge.h`, hier steht er nicht noch einmal. Das Abwarten
 // eines laufenden Schritts erledigt die Sitzung.
 
-/// Ohne Frame-Abnehmer: der Hintergrund-Schritt rechnet nur die Welt.
-private typealias Session = WorldSession<Void>
-
 /// Steigt mit jeder Änderung der ABI, die ein älteres Programm falsch benutzte
 /// (`RSB_ABI_VERSION` im Header, `ffi.rs`).
 private let abiVersion: Int32 = 1
@@ -61,11 +58,11 @@ public func rsbLastError(_ buffer: UnsafeMutablePointer<CChar>?, _ capacity: Int
 
 /// Was hinter dem Zeiger liegt: die Sitzung und der letzte vorbereitete Frame.
 private final class Handle {
-    let session: Session
+    let session: WorldSession
     /// Nur gültig, solange die Welt steht: jede Änderung verwirft ihn
     /// (`changing`), damit Frame- und Sim-Felder nie aus zwei Ständen stammen.
     var frame: WorldFrame?
-    init(_ session: Session) { self.session = session }
+    init(_ session: WorldSession) { self.session = session }
 }
 
 /// Das Objekt hinter `handle`, ohne Besitz zu übernehmen.
@@ -78,11 +75,11 @@ private func object(_ handle: UnsafeRawPointer?) -> Handle? {
 }
 
 /// Zum Lesen.
-private func session(_ handle: UnsafeRawPointer?) -> Session? { object(handle)?.session }
+private func session(_ handle: UnsafeRawPointer?) -> WorldSession? { object(handle)?.session }
 
 /// Erst wenn alle Argumente geprüft sind: die Welt ändert sich, der Frame ist alt.
 /// Ein abgelehnter Aufruf lässt ihn stehen.
-private func changing(_ object: Handle) -> Session {
+private func changing(_ object: Handle) -> WorldSession {
     object.frame = nil
     return object.session
 }
@@ -111,7 +108,7 @@ public func rsbCreate(_ seed: UInt32, _ n: Int32, _ settleYears: Double) -> Unsa
             config.n = Int(n)
             config.world = cell * Double(n - 1)
         }
-        let session = Session(config: config, seed: seed, settleYears: settleYears)
+        let session = WorldSession(config: config, seed: seed, settleYears: settleYears)
         return Unmanaged.passRetained(Handle(session)).toOpaque()
     }
 }
@@ -124,7 +121,7 @@ public func rsbOpen(_ path: UnsafePointer<CChar>?) -> UnsafeMutableRawPointer? {
             return nil
         }
         do {
-            let session = try Session(from: String(cString: path))
+            let session = try WorldSession(from: String(cString: path))
             return Unmanaged.passRetained(Handle(session)).toOpaque()
         } catch {
             _ = fail(errIO, describe(error))
@@ -206,7 +203,7 @@ public func rsbStepInFlight(_ handle: UnsafeRawPointer?) -> Int32 {
 public func rsbFinishStep(_ handle: UnsafeMutableRawPointer?) -> Int32 {
     pooled {
         guard let session = session(handle) else { return errArgument }
-        guard session.finishStep() != nil else { return fail(errStep, "Es ist kein Schritt unterwegs") }
+        guard session.finishStep() else { return fail(errStep, "Es ist kein Schritt unterwegs") }
         return ok
     }
 }
@@ -378,36 +375,34 @@ private struct FrameField: Sendable {
     let element: WorldField.Element
     let components: Int
     var isGrid = true
-    let values: @Sendable (WorldFrame, RenderFrame.Overlays) -> FieldValues
+    let values: @Sendable (WorldFrame) -> FieldValues
 
     static let all: [FrameField] = [
-        FrameField(name: "heights", element: .f32, components: 1) { w, _ in .f64(w.heights) },
-        FrameField(name: "filled", element: .f32, components: 1) { w, _ in .f64(w.waterLevel) },
-        FrameField(name: "bands", element: .f32, components: 1, isGrid: false) { w, _ in
-            let b = w.bands
+        FrameField(name: "heights", element: .f32, components: 1) { .f64($0.heights) },
+        FrameField(name: "filled", element: .f32, components: 1) { .f64($0.waterLevel) },
+        FrameField(name: "bands", element: .f32, components: 1, isGrid: false) {
+            let b = $0.bands
             return .f64([b.vegFull, b.vegNone, b.rockStart, b.rockFull,
                          b.snowStart, b.snowFull, b.coniferLow, b.coniferHigh])
         },
-        FrameField(name: "water", element: .u8, components: 4) { _, o in .u8(o.water) },
-        FrameField(name: "color", element: .u8, components: 4) { _, o in .u8(o.colors) },
-        FrameField(name: "surface", element: .u8, components: 4) { _, o in .u8(o.surfaces) },
-        FrameField(name: "cover", element: .u8, components: 4) { _, o in .u8(o.covers) },
-        FrameField(name: "flow", element: .u8, components: 1) { _, o in .u8(o.flowDetail) },
-        FrameField(name: "protect", element: .u8, components: 1) { _, o in .u8(o.protectMask) },
-        FrameField(name: "forest", element: .u8, components: 1) { _, o in .u8(o.forestMask) },
-        FrameField(name: "plume", element: .f32, components: 1) { _, o in .f32(o.plume) },
+        FrameField(name: "water", element: .u8, components: 4) { .u8($0.fields.water) },
+        FrameField(name: "color", element: .u8, components: 4) { .u8($0.fields.colors) },
+        FrameField(name: "surface", element: .u8, components: 4) { .u8($0.fields.surfaces) },
+        FrameField(name: "cover", element: .u8, components: 4) { .u8($0.fields.covers) },
+        FrameField(name: "flow", element: .u8, components: 1) { .u8($0.fields.flowDetail) },
+        FrameField(name: "protect", element: .u8, components: 1) { .u8($0.fields.protectMask) },
+        FrameField(name: "forest", element: .u8, components: 1) { .u8($0.fields.forestMask) },
+        FrameField(name: "plume", element: .f32, components: 1) { .f32($0.fields.plume) },
     ]
 }
 
-/// Baut die Frame-Felder. Immer `.settled`: der einzige Auslöser, der Overlays
-/// und Bänder ungedrosselt und ohne Überblenden liefert, also ganz aus diesem
-/// Weltstand.
+/// Baut die Frame-Felder.
 @_cdecl("rsb_prepare_frame")
 public func rsbPrepareFrame(_ handle: UnsafeMutableRawPointer?) -> Int32 {
     pooled {
         guard let object = object(handle) else { return errArgument }
         if object.frame == nil {
-            object.frame = object.session.renderFrame(.settled, now: ProcessInfo.processInfo.systemUptime)
+            object.frame = object.session.renderFrame()
         }
         return ok
     }
@@ -430,10 +425,7 @@ private struct Entry {
 private nonisolated(unsafe) let entries: [Entry] =
     FrameField.all.map { field in
         Entry(name: UnsafePointer(strdup(field.name)!), element: field.element,
-              components: field.components, isGrid: field.isGrid) { handle in
-            guard let frame = handle.frame, let overlays = frame.frame.overlays else { return nil }
-            return field.values(frame, overlays)
-        }
+              components: field.components, isGrid: field.isGrid) { $0.frame.map(field.values) }
     } + WorldField.all.map { field in
         Entry(name: UnsafePointer(strdup("sim_\(field.name)")!), element: field.element,
               components: field.components, isGrid: field.isGrid) { $0.session.values(of: field) }

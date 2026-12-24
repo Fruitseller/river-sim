@@ -24,7 +24,7 @@ final class CanopyTests: XCTestCase {
     @discardableResult
     private func refresh(_ render: RenderState, _ terrain: Terrain)
         -> (water: [UInt8], forest: [UInt8]) {
-        let overlays = frameOverlays(render, terrain)
+        let overlays = render.frame(terrain)
         return (overlays.water, overlays.forestMask)
     }
 
@@ -275,7 +275,7 @@ final class CanopyTests: XCTestCase {
         render.invalidate(terrain, .edited)
         terrain.recomputeFlowAfterEdit()
         render.invalidate(terrain, .edited)
-        let after = frameOverlays(render, terrain)
+        let after = render.frame(terrain)
 
         XCTAssertNotEqual(before, after.forestMask, "Pinselstrich muss den Wald verändern")
         XCTAssertEqual(after.forestMask,

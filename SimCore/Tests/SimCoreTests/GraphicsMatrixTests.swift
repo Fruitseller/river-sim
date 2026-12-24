@@ -55,7 +55,6 @@ final class GraphicsMatrixTests: XCTestCase {
         print("| Seed | Name | Stadium | max_y | Relief (p95-med) | See-Zellen | Ozean-Zellen | Schnee-Zellen | Wald-Zellen | Kanal-Knoten |")
         print("| ---: | :--- | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |")
 
-        let diag = TerrainDiagnostics()
         for spec in Self.matrixWorlds {
             if let fs = filterSeed, spec.seed != fs { continue }
             let t = Terrain(config: .production, seed: spec.seed, settleYears: SimConfig.productionSettleYears)
@@ -68,9 +67,9 @@ final class GraphicsMatrixTests: XCTestCase {
                     currentYear += stepSize
                 }
 
-                let stats = diag.stats(t)
-                let maxY = Double(stats["max"]!) * RenderContract.heightScale
-                let robustRelief = Double(stats["relief_signal"]!) * RenderContract.heightScale
+                let maxY = t.h.max()! * RenderContract.heightScale
+                let robustRelief = Terrain.landHeightQuantiles(heights: t.h, sea: t.cfg.sea).high
+                    * RenderContract.heightScale
 
                 let seaLevel = t.cfg.sea
                 var lakeCount = 0

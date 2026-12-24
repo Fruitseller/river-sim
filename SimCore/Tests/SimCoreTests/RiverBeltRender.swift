@@ -68,7 +68,7 @@ final class RiverBeltRenderDiagnostics: XCTestCase {
     static func printBarMeadow(_ t: Terrain, seed: UInt32, label: Double) {
         let n = t.cfg.n, cnt = n * n
         let covers = TerrainColorRenderer.buffers(t).covers
-        let forest = frameOverlays(RenderState(), t).forestMask
+        let forest = RenderState().frame(t).forestMask
         let edges = [WaterRender.barSandYearsLo, WaterRender.barSandYearsHi, .infinity]
         var total = [Int](repeating: 0, count: edges.count), meadow = total
         var land = 0, landMeadow = 0, forestOnBank = 0, bank = 0
@@ -143,8 +143,7 @@ final class RiverBeltRenderDiagnostics: XCTestCase {
         for seed in seeds {
             let t = Self.productionWorld(seed: seed, years: years)
             let render = RenderState()
-            render.renderGrid = 0
-            guard let o = render.frame(t, .settled, now: 0).overlays else { XCTFail(); continue }
+            let o = render.frame(t)
             let s = Self.mainStem(t, render: render, water: o.water)
             print(String(format: "STEM s%d J%.0f Zellen %d | Band %.1f%% Raster %.1f%% See %.1f%% Lücke %.1f%% (längste %d, Läufe ≥3: %d) | Lücke mit Zentrumslinie %d (Band verworfen %d) ohne %d | Halbbreite am Deckel %.0f%%",
                          seed, t.years, s.cells, s.band, s.raster, s.lake, s.gap, s.longestGap,
@@ -258,7 +257,7 @@ final class RiverBeltRenderDiagnostics: XCTestCase {
 
             // 2. Draufsicht.
             let render = RenderState()
-            guard let o = render.frame(t, .settled, now: 0).overlays else { continue }
+            let o = render.frame(t)
             let cov = render.riverRibbonMesh.bandCoverage
             let bars = render.barMaterial(t)
             guard let main = ZielbildMetrics.mainChannel(t) else { continue }

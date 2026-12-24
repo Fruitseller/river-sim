@@ -20,7 +20,7 @@ import XCTest
 /// Auslöser `.timelapse` ist geparkt (`ROADMAP.md` § Toter/geparkter Code).
 final class WorldSessionTests: XCTestCase {
 
-    private func session(seed: UInt32 = 1337) -> WorldSession<WorldFrame> {
+    private func session(seed: UInt32 = 1337) -> WorldSession {
         WorldSession(config: renderConfig(), seed: seed)
     }
 
@@ -41,54 +41,37 @@ final class WorldSessionTests: XCTestCase {
         // `prepare` läuft VOR dem Warmlaufen des Caches: so prüft der Fall nur
         // die Invalidierung seines eigenen Einstiegs.
         let changes: [(name: String, kind: TerrainChange,
-                       prepare: (WorldSession<WorldFrame>) -> Void,
-                       apply: (WorldSession<WorldFrame>) throws -> Void)] = [
+                       prepare: (WorldSession) -> Void,
+                       apply: (WorldSession) throws -> Void)] = [
             ("generate", .replaced, { _ in }, { $0.generate(seed: 4711) }),
             ("load", .replaced, { _ in }, { try $0.load(from: path) }),
             ("step", .advanced, { _ in }, { $0.step(years: 200) }),
             ("beginStep", .advanced, { _ in }, { session in
-                XCTAssertTrue(session.beginStep(years: 200, trigger: .timelapse, now: 0) { $0 })
-                XCTAssertNotNil(session.finishStep())
+                XCTAssertTrue(session.beginStep(years: 200))
+                XCTAssertTrue(session.finishStep())
             }),
-            ("sculpt", .edited, { _ in }, { $0.sculpt(gx: 48, gz: 48, radiusWorld: 14, dir: 1) }),
             ("brush", .edited, { _ in }, {
                 $0.brush(.flatten, gx: 48, gz: 48, radiusWorld: 14, strength: 1, target: 0.6)
             }),
             ("recomputeFlow", .edited, { session in
-                session.sculpt(gx: 30, gz: 60, radiusWorld: 14, dir: -1)
+                session.brush(.lower, gx: 30, gz: 60, radiusWorld: 14, strength: 1, target: 0)
                 session.step(years: 1)   // eine andere Art davor, damit `.edited` neu ankommt
             }, { $0.recomputeFlow() }),
         ]
         for (name, kind, prepare, apply) in changes {
             let world = session()
             prepare(world)
-            // Overlays MUSS der Frame liefern: ein Ersatzwert (`?? []`) ließe
-            // fehlende Materialien als grünen Test durchgehen.
-            let stale = try XCTUnwrap(
-                world.renderFrame(.settled, now: 0).frame.overlays,
-                "\(name): der erste .settled-Frame muss Overlays liefern").colors
+            let stale = world.renderFrame().fields.colors
             try apply(world)
             XCTAssertEqual(world.lastChange, kind, "\(name) meldet die falsche Art")
-            let fresh = try XCTUnwrap(
-                world.renderFrame(.settled, now: 1).frame.overlays,
-                "\(name): der zweite .settled-Frame muss Overlays liefern").colors
+            let fresh = world.renderFrame().fields.colors
             XCTAssertNotEqual(fresh, stale,
                               "\(name): Farb-Cache steht noch auf dem alten Stand")
             XCTAssertFalse(fresh.isEmpty, "\(name): Material-Cache leer")
         }
     }
 
-    // MARK: - Render-Zustand über die Sitzung
-
-    /// Wächter für geparkten Code: Die Sitzung reicht `renderGrid` an den
-    /// Band-Renderer weiter. Die Brücke setzt und liest ihn nicht, im Spiel gilt
-    /// immer der Standard 0 (`ROADMAP.md` § Toter/geparkter Code).
-    func testRenderGridIsForwardedToTheRibbonRenderer() {
-        let world = session()
-        XCTAssertEqual(world.renderGrid, 0, "Standard: volle Auflösung")
-        world.renderGrid = 256
-        XCTAssertEqual(world.renderGrid, 256)
-    }
+    // MARK: - Laden
 
     /// Ein fehlgeschlagenes Laden lässt Welt und Render-Zustand stehen.
     func testFailedLoadLeavesTheWorldUntouched() {
@@ -133,10 +116,10 @@ final class WorldSessionTests: XCTestCase {
     /// ohne Abwarten öffnet sie niemand, und `stepWaits` bleibt 0. Kein
     /// Zeitfenster, also unabhängig von Scheduling und Rechnerlast.
     func testAccessWaitsForTheRunningStep() {
-        let accesses: [(name: String, access: (WorldSession<WorldFrame>) -> Void)] = [
+        let accesses: [(name: String, access: (WorldSession) -> Void)] = [
             ("year", { _ = $0.year }),
-            ("heights", { _ = $0.heights }),
-            ("renderFrame", { _ = $0.renderFrame(.settled, now: 1) }),
+            ("values", { _ = $0.values(of: WorldField.all[0]) }),
+            ("renderFrame", { _ = $0.renderFrame() }),
             ("step", { $0.step(years: 1) }),
             ("brush", { $0.brush(.raise, gx: 48, gz: 48, radiusWorld: 4, strength: 1, target: 0) }),
             ("generate", { $0.generate(seed: 7) }),
@@ -145,16 +128,15 @@ final class WorldSessionTests: XCTestCase {
             let world = session()
             let before = world.year
             let gate = DispatchSemaphore(value: 0)
-            XCTAssertTrue(world.beginStep(years: 100, trigger: .timelapse, now: 0) { frame in
-                gate.wait()
-                return frame
-            })
+            XCTAssertTrue(world.beginStep(years: 100) { gate.wait() })
             world.stepWillBlock = { gate.signal() }
             access(world)
             XCTAssertEqual(world.stepWaits, 1, "\(name) wartet den Schritt nicht ab")
             XCTAssertTrue(world.stepReady, "\(name): danach ist der Schritt fertig")
-            let frame = world.finishStep()
-            XCTAssertEqual(frame?.year, before + 100, "\(name): Ergebnis bleibt liegen")
+            XCTAssertTrue(world.finishStep(), "\(name): Abwarten ist kein Abholen")
+            if name != "generate" {
+                XCTAssertGreaterThanOrEqual(world.year, before + 100, "\(name): Schritt gerechnet")
+            }
         }
     }
 
@@ -167,15 +149,14 @@ final class WorldSessionTests: XCTestCase {
     func testReleasingTheSessionWaitsForTheRunningStep() {
         // Die Semaphoren ordnen alle Zugriffe auf beide Kästen.
         final class Flag: @unchecked Sendable { var done = false }
-        final class Owner: @unchecked Sendable { var session: WorldSession<WorldFrame>? }
+        final class Owner: @unchecked Sendable { var session: WorldSession? }
         let gate = DispatchSemaphore(value: 0), released = DispatchSemaphore(value: 0)
         let finished = Flag(), owner = Owner()
         owner.session = session()
         weak var watched = owner.session
-        XCTAssertTrue(owner.session!.beginStep(years: 10, trigger: .timelapse, now: 0) { frame in
+        XCTAssertTrue(owner.session!.beginStep(years: 10) {
             gate.wait()
             finished.done = true
-            return frame
         })
         // Freigabe auf einem anderen Thread: der Test-Thread muss die Schranke
         // öffnen können, während das `deinit` wartet.
@@ -194,31 +175,30 @@ final class WorldSessionTests: XCTestCase {
     // MARK: - Ein Schritt zur Zeit
 
     /// Solange ein Schritt unterwegs ist (auch fertig, aber nicht abgeholt),
-    /// startet `beginStep` nichts: der liegende Frame ginge sonst verloren.
-    func testOnlyOneStepRunsAtATime() throws {
+    /// startet `beginStep` nichts.
+    func testOnlyOneStepRunsAtATime() {
         let world = session()
         let before = world.year
         XCTAssertFalse(world.stepInFlight)
-        XCTAssertTrue(world.beginStep(years: 10, trigger: .timelapse, now: 0) { $0 })
+        XCTAssertTrue(world.beginStep(years: 10))
         XCTAssertTrue(world.stepInFlight)
-        XCTAssertFalse(world.beginStep(years: 1000, trigger: .timelapse, now: 0) { $0 },
+        XCTAssertFalse(world.beginStep(years: 1000),
                        "zweiter Start, während der erste rechnet")
         _ = world.year   // wartet ab, holt nicht ab
         XCTAssertTrue(world.stepInFlight, "Abwarten ist kein Abholen")
-        XCTAssertFalse(world.beginStep(years: 1000, trigger: .timelapse, now: 0) { $0 },
+        XCTAssertFalse(world.beginStep(years: 1000),
                        "zweiter Start, während der erste aufs Abholen wartet")
-        let frame = try XCTUnwrap(world.finishStep())
-        XCTAssertEqual(frame.year, before + 10)
+        XCTAssertTrue(world.finishStep())
         XCTAssertEqual(world.year, before + 10, "der abgewiesene Start hat nichts gerechnet")
         XCTAssertFalse(world.stepInFlight)
-        XCTAssertNil(world.finishStep(), "Ergebnis genau einmal")
+        XCTAssertFalse(world.finishStep(), "Abschluss genau einmal")
     }
 
     // MARK: - Determinismus
 
     /// Dieselbe Folge von Schritten über `beginStep` ergibt bit-gleich dieselbe
-    /// Welt und dieselben Frames wie `step` + `renderFrame` — auch mit einem
-    /// Pinselstrich zwischen zwei Schritten, gesetzt nach dem Abholen.
+    /// Welt und dieselben Frames wie `step` — auch mit einem Pinselstrich
+    /// zwischen zwei Schritten.
     func testBackgroundStepsAreBitIdenticalToSynchronousSteps() throws {
         let sync = session(), background = session()
         for world in [sync, background] {
@@ -227,9 +207,7 @@ final class WorldSessionTests: XCTestCase {
         }
         XCTAssertEqual(sync.fingerprint(), background.fingerprint())
 
-        var now = 0.0
         for (index, years) in [15.0, 15.0, 240.0, 15.0, 60.0, 15.0].enumerated() {
-            now += 0.35
             if index == 3 {
                 // Pinsel zwischen zwei Schritten: erst abgeholt, dann gemalt.
                 for world in [sync, background] {
@@ -238,27 +216,26 @@ final class WorldSessionTests: XCTestCase {
                 }
             }
             sync.step(years: years)
-            let expected = sync.renderFrame(.timelapse, now: now)
-            XCTAssertTrue(background.beginStep(years: years, trigger: .timelapse, now: now) { $0 })
-            let got = try XCTUnwrap(background.finishStep())
+            let expected = sync.renderFrame()
+            XCTAssertTrue(background.beginStep(years: years))
+            XCTAssertTrue(background.finishStep())
+            let got = background.renderFrame()
 
             XCTAssertEqual(background.fingerprint(), sync.fingerprint(),
                            "Welt nach Schritt \(index) weicht ab")
             XCTAssertEqual(got.heights, expected.heights)
-            XCTAssertEqual(got.year, expected.year)
-            XCTAssertEqual(got.frame.ribbonsRebuilt, expected.frame.ribbonsRebuilt)
-            XCTAssertEqual(got.frame.overlays == nil, expected.frame.overlays == nil)
-            if let a = got.frame.overlays, let b = expected.frame.overlays {
-                XCTAssertEqual(a.water, b.water, "Wasserfeld nach Schritt \(index)")
-                XCTAssertEqual(a.colors, b.colors)
-                XCTAssertEqual(a.surfaces, b.surfaces)
-                XCTAssertEqual(a.covers, b.covers)
-                XCTAssertEqual(a.flowDetail, b.flowDetail)
-                XCTAssertEqual(a.protectMask, b.protectMask)
-                XCTAssertEqual(a.forestMask, b.forestMask)
-                XCTAssertEqual(a.plume, b.plume)
-            }
-            XCTAssertEqual(got.ribbons.vertices, expected.ribbons.vertices)
+            XCTAssertEqual(got.waterLevel, expected.waterLevel)
+            let a = got.fields, b = expected.fields
+            XCTAssertEqual(a.ribbonsRebuilt, b.ribbonsRebuilt)
+            XCTAssertEqual(a.water, b.water, "Wasserfeld nach Schritt \(index)")
+            XCTAssertEqual(a.colors, b.colors)
+            XCTAssertEqual(a.surfaces, b.surfaces)
+            XCTAssertEqual(a.covers, b.covers)
+            XCTAssertEqual(a.flowDetail, b.flowDetail)
+            XCTAssertEqual(a.protectMask, b.protectMask)
+            XCTAssertEqual(a.forestMask, b.forestMask)
+            XCTAssertEqual(a.plume, b.plume)
+            XCTAssertEqual(background.riverRibbonMesh.vertices, sync.riverRibbonMesh.vertices)
         }
     }
 
@@ -270,10 +247,10 @@ final class WorldSessionTests: XCTestCase {
     /// Verhaltenstests oben.
     func testBridgeTouchesOnlyTheSession() throws {
         let bridge = try RepoSource.probe(RepoSource.bridge)
-        assertContains(bridge, "WorldSession<Void>", hint: "Die Brücke hält die Sitzung")
+        assertContains(bridge, "WorldSession(config: ", hint: "Die Brücke hält die Sitzung")
         for owned in ["Terrain", "RenderState", "BackgroundJob", "TerrainChange",
                       "WaterFieldRenderer", "RiverRibbonRenderer", "TerrainColorRenderer",
-                      "TerrainDiagnostics", "WaterRender"] {
+                      "WaterRender"] {
             XCTAssertEqual(bridge.count(ofIdentifier: owned), 0,
                            "Die Brücke fasst `\(owned)` selbst an — das gehört hinter `WorldSession`")
         }

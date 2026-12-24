@@ -5,13 +5,7 @@ import XCTest
 @testable import SimRender
 
 /// Wächter für das Frame-Protokoll (Issue #94): `RenderState.frame` liefert die
-/// Puffer eines Frames, Reihenfolge und Drosseln leben in SimRender und nicht
-/// beim Aufrufer.
-///
-/// Das Spiel fordert nur `.settled` an (`rsb_prepare_frame`). Die Auslöser
-/// `.jumpChunk`, `.timelapse` und `.stroke`, beide Drosseln und `waterBlend` sind
-/// geparkt, die Tests dazu bewachen nur noch diesen Code (`ROADMAP.md`
-/// § Toter/geparkter Code).
+/// Puffer eines Frames in der einzigen gültigen Reihenfolge.
 final class RenderFrameTests: XCTestCase {
 
     /// Kleine Welt mit zwei Hand-Kanälen: genug für Band-Bau und Dirty-Vertrag,
@@ -30,14 +24,14 @@ final class RenderFrameTests: XCTestCase {
     /// Das Bänder-Ergebnis geht ins Wasserfeld DESSELBEN Frames: bit-gleich zum
     /// Handbau am eigenen `RiverRibbonRenderer` (Bänder, dann Wasser), und
     /// verschieden vom Feld ohne Bänder (sonst bewiese die Gleichheit nichts).
-    func testRibbonResultReachesTheWaterFieldOfTheSameFrame() throws {
+    func testRibbonResultReachesTheWaterFieldOfTheSameFrame() {
         // n = 192 und 4000 Jahre: die kleinste Paarung mit Bändern (s.
         // `WaterProtectMaskTests`, `CanopyTests`).
         let terrain = agedWorld(renderConfig(n: 192), years: 4000)
 
         let framed = RenderState()
-        let frame = framed.frame(terrain, .settled, now: 0)
-        let water = try XCTUnwrap(frame.overlays).water
+        let frame = framed.frame(terrain)
+        let water = frame.water
         XCTAssertTrue(frame.ribbonsRebuilt, "Erster Frame muss die Bänder bauen")
 
         let byHand = builtRibbons(terrain)
@@ -57,10 +51,10 @@ final class RenderFrameTests: XCTestCase {
     /// bit-gleich zur Zusammensetzung aus den Renderern desselben Standes
     /// (Bänder → Wasser → Schutz → Wald) — intern beobachtet, extern gefahren
     /// nur der Frame (Issue #214).
-    func testMasksAreBuiltFromTheSameFrame() throws {
+    func testMasksAreBuiltFromTheSameFrame() {
         let terrain = agedWorld(renderConfig(n: 192), years: 4000)
         let render = RenderState()
-        let overlays = try XCTUnwrap(render.frame(terrain, .settled, now: 0).overlays)
+        let overlays = render.frame(terrain)
         XCTAssertEqual(overlays.protectMask,
                        WaterProtectMask.bytes(n: terrain.cfg.n,
                                               bandCoverage: render.riverRibbonMesh.bandCoverage,
@@ -103,15 +97,14 @@ final class RenderFrameTests: XCTestCase {
         var lagging = 0
         for frame in 0..<6 {
             if frame > 0 { terrain.step(dtYears: 100) }
-            let now = Double(frame) * 0.5
             probed.invalidate(terrain, .advanced); plain.invalidate(terrain, .advanced)
-            let mask = frameOverlays(probed, terrain, trigger: .timelapse, now: now).forestMask
+            let mask = probed.frame(terrain).forestMask
             let target = probed.forestTarget(terrain)
             XCTAssertEqual(target.regrow(&memory, dtYears: terrain.years - lastYear), mask,
                            "Frame \(frame): Ziel + Gedächtnis weichen von der Frame-Waldmaske ab")
             XCTAssertEqual(target.regrow(&instant, dtYears: terrain.years - lastYear, tau: 0), target.mask,
                            "Frame \(frame): ohne Gedächtnis (τ = 0) bleibt das Ziel")
-            XCTAssertEqual(frameOverlays(plain, terrain, trigger: .timelapse, now: now).forestMask, mask,
+            XCTAssertEqual(plain.frame(terrain).forestMask, mask,
                            "Frame \(frame): das Ziel zu lesen hat den Frame verändert")
             lagging += zip(mask, target.mask).filter { $0 != $1 }.count
             lastYear = terrain.years
@@ -120,62 +113,38 @@ final class RenderFrameTests: XCTestCase {
                              "das Gedächtnis hält nichts zurück — der Vergleich sagt dann nichts")
     }
 
-    // MARK: - Drosseln
+    // MARK: - Band-Bau
 
-    /// Der 1-Hz-Band-Deckel unterdrückt den Rebuild und lässt ihn nach Ablauf
-    /// wieder zu; `settled` und `stroke` gehen an ihm vorbei.
-    func testRibbonThrottleSuppressesAndThenAllowsTheRebuild() {
-        let terrain = channelWorld()
-        let render = RenderState()
-        XCTAssertTrue(render.frame(terrain, .jumpChunk, now: 10).ribbonsRebuilt,
-                      "Erste Prüfung ist immer fällig")
-
-        terrain.meander.channels[0].nodes[1].x += 0.1
-        XCTAssertFalse(render.frame(terrain, .jumpChunk, now: 10.999).ribbonsRebuilt,
-                       "Vor Ablauf des Deckels darf nicht gebaut werden")
-        XCTAssertTrue(render.frame(terrain, .jumpChunk, now: 11).ribbonsRebuilt,
-                      "Nach Ablauf muss der Rebuild wieder zugelassen sein")
-
-        terrain.meander.channels[0].nodes[1].x += 0.1
-        XCTAssertTrue(render.frame(terrain, .stroke, now: 11.1).ribbonsRebuilt,
-                      "Pinsel-Nachzug geht am Deckel vorbei")
-        terrain.meander.channels[0].nodes[1].x += 0.1
-        XCTAssertTrue(render.frame(terrain, .settled, now: 11.2).ribbonsRebuilt,
-                      "Endstand geht am Deckel vorbei")
-    }
-
-    /// Unter der Delta-Schwelle wird nicht gebaut, auch wenn der Deckel frei ist.
+    /// Unter der Delta-Schwelle wird nicht gebaut, darüber schon.
     func testRibbonRebuildNeedsMovementAboveTheThreshold() {
         let terrain = channelWorld()
         let render = RenderState()
-        _ = render.frame(terrain, .settled, now: 0)
+        _ = render.frame(terrain)
         terrain.meander.channels[0].nodes[1].x += RenderState.ribbonRebuildDelta * 0.5
-        XCTAssertFalse(render.frame(terrain, .settled, now: 5).ribbonsRebuilt)
+        XCTAssertFalse(render.frame(terrain).ribbonsRebuilt)
+        terrain.meander.channels[0].nodes[1].x += RenderState.ribbonRebuildDelta
+        XCTAssertTrue(render.frame(terrain).ribbonsRebuilt)
     }
 
-    /// Nach einem Welt-Eingriff (`.edited`) baut der abschließende
-    /// `.settled`-Frame die Bänder auch ohne Knoten-Bewegung neu (Gelände,
-    /// Abfluss und Seespiegel gehen in die Bänder ein); `.stroke` während des
-    /// Strichs bleibt bei der Delta-Prüfung, und der Bau verbraucht den
-    /// Eingriff (Review Neon Nr. 5).
-    func testSettledFrameAfterAnEditRebuildsTheRibbons() {
+    /// Nach einem Welt-Eingriff (`.edited`) baut der nächste Frame die Bänder
+    /// auch ohne Knoten-Bewegung neu (Gelände, Abfluss und Seespiegel gehen in
+    /// die Bänder ein), und der Bau verbraucht den Eingriff (Review Neon Nr. 5).
+    func testFrameAfterAnEditRebuildsTheRibbons() {
         let terrain = channelWorld()
         let render = RenderState()
-        _ = render.frame(terrain, .settled, now: 0)
+        _ = render.frame(terrain)
         render.invalidate(terrain, .edited)
-        XCTAssertFalse(render.frame(terrain, .stroke, now: 1).ribbonsRebuilt,
-                       "Während des Strichs zählt weiter die Knoten-Bewegung")
-        XCTAssertTrue(render.frame(terrain, .settled, now: 2).ribbonsRebuilt,
-                      "Endstand nach dem Eingriff baut die Bänder neu")
-        XCTAssertFalse(render.frame(terrain, .settled, now: 3).ribbonsRebuilt,
+        XCTAssertTrue(render.frame(terrain).ribbonsRebuilt,
+                      "Der Frame nach dem Eingriff baut die Bänder neu")
+        XCTAssertFalse(render.frame(terrain).ribbonsRebuilt,
                        "Ohne neuen Eingriff kein zweiter Bau")
         render.invalidate(terrain, .advanced)
-        XCTAssertFalse(render.frame(terrain, .settled, now: 4).ribbonsRebuilt,
+        XCTAssertFalse(render.frame(terrain).ribbonsRebuilt,
                        "Ein Sim-Schritt ohne Bewegung baut nicht")
     }
 
-    /// Ende-zu-Ende über die Sitzung (Strichende und Laden): nach Pinsel und Nachzug ist der Endstand derselbe,
-    /// den das Laden dieser Welt zeigt — Wald, Schutzmaske und Bänder
+    /// Ende-zu-Ende über die Sitzung: nach Pinsel und Nachzug ist der Endstand
+    /// derselbe, den das Laden dieser Welt zeigt — Wald, Schutzmaske und Bänder
     /// bit-gleich. Vor dem Fix blieb der Band-Bau des Vor-Pinsel-Stands
     /// stehen; gemessen (n = 192, 13 Pinselorte) wichen danach 201–853
     /// Waldzellen ab, auch fern vom Pinsel (der Nachzug rechnet Abfluss und
@@ -190,14 +159,9 @@ final class RenderFrameTests: XCTestCase {
         }
         let world = agedWorld(renderConfig(n: 192), years: 2000, seed: 1337)
         _ = try WorldSnapshot.write(world, to: path)
-        let session = WorldSession<WorldFrame>(config: world.cfg, seed: 1337)
-        var now = 0.0
-        func settled() -> WorldFrame {
-            now += 1
-            return session.renderFrame(.settled, now: now)
-        }
+        let session = WorldSession(config: world.cfg, seed: 1337)
         try session.load(from: path)
-        _ = settled()
+        _ = session.renderFrame()
         let n = world.cfg.n
         for (gx, gz) in [(60.0, 60.0), (130.0, 90.0)] {
             for _ in 0..<6 {
@@ -205,36 +169,20 @@ final class RenderFrameTests: XCTestCase {
                               target: world.cfg.sea - 0.05)
             }
             session.recomputeFlow()
-            let stroke = settled()
+            let a = session.renderFrame().fields
+            let strokeRibbons = session.riverRibbonMesh.vertices
             _ = try session.save(to: edited)
             session.generate(seed: 99)
-            _ = settled()
+            _ = session.renderFrame()
             try session.load(from: edited)
-            let loaded = settled()
-            let a = try XCTUnwrap(stroke.frame.overlays), b = try XCTUnwrap(loaded.frame.overlays)
+            let b = session.renderFrame().fields
             XCTAssertEqual(a.forestMask.count, n * n)
             XCTAssertEqual(zip(a.forestMask, b.forestMask).filter { $0 != $1 }.count, 0,
                            "Wald nach dem Laden wie nach dem Strich (\(gx), \(gz))")
             XCTAssertEqual(zip(a.protectMask, b.protectMask).filter { $0 != $1 }.count, 0,
                            "Schutzmaske nach dem Laden wie nach dem Strich (\(gx), \(gz))")
-            XCTAssertEqual(stroke.ribbons.vertices, loaded.ribbons.vertices,
+            XCTAssertEqual(strokeRibbons, session.riverRibbonMesh.vertices,
                            "Bänder nach dem Laden wie nach dem Strich (\(gx), \(gz))")
         }
-    }
-
-    /// Die Overlay-Drossel des Zeitraffers: höchstens alle 0,30 s; alle
-    /// anderen Auslöser laden sofort.
-    func testTimelapseThrottlesOverlays() {
-        let terrain = channelWorld()
-        let render = RenderState()
-        XCTAssertNotNil(render.frame(terrain, .timelapse, now: 0).overlays)
-
-        let throttled = render.frame(terrain, .timelapse, now: 0.25)
-        XCTAssertNil(throttled.overlays, "Vor 0,30 s kein Overlay-Upload")
-        XCTAssertFalse(throttled.ribbonsRebuilt)
-        XCTAssertNotNil(render.frame(terrain, .timelapse, now: 0.30).overlays,
-                        "Nach Ablauf wieder zugelassen")
-
-        XCTAssertNotNil(render.frame(terrain, .settled, now: 0.31).overlays)
     }
 }

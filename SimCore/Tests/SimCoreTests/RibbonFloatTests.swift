@@ -148,7 +148,7 @@ final class RibbonFloatTests: XCTestCase {
     func testRibbonWaterlineDoesNotFloat() {
         let t = agedWorld(renderConfig(n: 192), years: 2000)
         let render = RenderState()
-        let water = frameOverlays(render, t).water
+        let water = render.frame(t).water
         let s = RibbonFloat.measure(t, mesh: render.riverRibbonMesh, water: water)
         print(RibbonFloat.report(s, label: "n192/2000"))
         XCTAssertGreaterThan(s.edgePoints, 200, "Testwelt trägt zu wenig Bänder für eine Aussage")

@@ -3,9 +3,7 @@ import XCTest
 @testable import SimCore
 @testable import SimRender
 
-/// Render-Änderungen bei 60 und 30 J/s, ohne Kamera/GPU, gemessen an Frames mit
-/// dem geparkten Auslöser `.timelapse` und seinen Drosseln. Das Spiel fordert nur
-/// `.settled` an (`ROADMAP.md` § Toter/geparkter Code).
+/// Render-Änderungen je 0,25-s-Takt bei 60 und 30 J/s.
 /// Aufruf: RS_MEASURE=1 swift test -c release --package-path SimCore
 /// --filter testTimelapseTransitionDiagnostic
 final class TimelapseTransitionDiagnostics: XCTestCase {
@@ -14,14 +12,13 @@ final class TimelapseTransitionDiagnostics: XCTestCase {
         let world = Terrain(config: .production, seed: 1337,
                             settleYears: SimConfig.productionSettleYears)
         while world.years < 20_000 { world.step(dtYears: 1000) }
-        // Abfluss und Seespiegel gehören zum Stand, mit dem der Zeitraffer beginnt.
         world.recomputeFlowAfterEdit()
         let initial = world.state
         // Feste Landmaske am Messbeginn: Uferwanderung ändert den Nenner nicht.
         let land = world.h.indices.filter { world.h[$0] > world.cfg.sea }
         print("TRANSITION seed=1337 n=\(world.cfg.n) world=\(world.cfg.world) land=\(land.count) settle=\(SimConfig.productionSettleYears) coupling=\(world.cfg.meanderBeltCouplingYears)")
         print("Schwellen: Höhe 0.02 Welt-Y / heightScale=\(0.02 / RenderContract.heightScale) Sim-Höhe; Band >=\(WaterRender.protectBandThreshold); Wald >0.25; Raster max(|ΔR|,|ΔG|)>32/255; Farbe RGB-MAE/255. B/A des Wassers kodieren Richtung, A der Farbe Sand, keine Farbkanäle.")
-        print("Alle Flächen in % der festen Landmaske. hL1=Σ|Δh|*heightScale/Landzahl (Welt-Y je Landzelle), RGB in %. Gehaltene Ebenen zählen als 0; Bau/Upload zusätzlich markiert. Keine Höhen-Interpolation/Shader-Messung.")
+        print("Alle Flächen in % der festen Landmaske. hL1=Σ|Δh|*heightScale/Landzahl (Welt-Y je Landzelle), RGB in %. Takte ohne Band-Bau zählen bei den Bändern als 0.")
 
         // Bestehende Pass-Marken belegen den tatsächlichen Kopplungs-Aufruf;
         // keine nachgebaute Taktformel und kein zusätzlicher Produktions-Haken.
@@ -36,20 +33,17 @@ final class TimelapseTransitionDiagnostics: XCTestCase {
             let t = Terrain(allocating: .production, seed: 1337)
             t.restore(initial)
             let render = RenderState()
-            render.renderGrid = t.cfg.n // volles Render-Gitter
             render.invalidate(t, .replaced)
-            let start = render.frame(t, .settled, now: 0)
-            var shown = try XCTUnwrap(start.overlays)
+            var shown = render.frame(t)
             var coverage = render.riverRibbonMesh.bandCoverage
             var heights = t.h
             var rows: [TransitionRow] = []
-            var now = 0.0
             var coupled = false
             SimProfile.onPassEnd = { name in
                 if name == "belt.couple" { coupled = true }
             }
-            print("\nTRANSITION rate=\(rate) dt=\(rate * 0.25) tick=0.25 overlay=\(RenderState.overlayIntervalSeconds) ribbon=\(RenderState.ribbonRebuildSeconds)")
-            print("Jahr | Kopplung-am-Anfang | Bau Upload | Avulsion neugetrasst eingesetzt Neck Chute | hZellen h% hSumSim hL1 | Band+% Band-% | Wald% Raster% RGB%")
+            print("\nTRANSITION rate=\(rate) dt=\(rate * 0.25) tick=0.25")
+            print("Jahr | Kopplung-am-Anfang | Bau | Avulsion neugetrasst eingesetzt Neck Chute | hZellen h% hSumSim hL1 | Band+% Band-% | Wald% Raster% RGB%")
             // Der letzte Schritt bleibt vollständig (22505 statt 22500), damit
             // auch am Ende derselbe 15-/7.5-Jahr-Takt gilt.
             while t.years < 22_500 {
@@ -60,12 +54,10 @@ final class TimelapseTransitionDiagnostics: XCTestCase {
                 coupled = false
                 t.step(dtYears: rate * 0.25)
                 render.invalidate(t, .advanced)
-                now += 0.25
-                let frame = render.frame(t, .timelapse, now: now)
+                let frame = render.frame(t)
                 var row = TransitionRow(year: t.years,
                                         couplingYear: coupled ? yearBefore : nil,
                                         built: frame.ribbonsRebuilt,
-                                        uploaded: frame.overlays != nil,
                                         avulsions: t.meander.avulsions - avulsions,
                                         retraced: t.meander.retraced - retraced,
                                         inserted: t.meander.coupledInserted - inserted,
@@ -89,17 +81,15 @@ final class TimelapseTransitionDiagnostics: XCTestCase {
                         if d > 0 { split[coverage[k] > 0 ? 1 : 0] += d }
                         else if d < 0 { split[freshCoverage[k] > 0 ? 2 : 3] -= d }
                     }
-                    if let next = frame.overlays {
-                        if Double(abs(Int(next.forestMask[k]) - Int(shown.forestMask[k]))) / 255 > 0.25 {
-                            forest += 1
-                        }
-                        let o = k * 4
-                        if max(abs(Int(next.water[o]) - Int(shown.water[o])),
-                               abs(Int(next.water[o + 1]) - Int(shown.water[o + 1]))) > 32 {
-                            water += 1
-                        }
-                        for c in 0..<3 { rgb += abs(Int(next.colors[o + c]) - Int(shown.colors[o + c])) }
+                    if Double(abs(Int(frame.forestMask[k]) - Int(shown.forestMask[k]))) / 255 > 0.25 {
+                        forest += 1
                     }
+                    let o = k * 4
+                    if max(abs(Int(frame.water[o]) - Int(shown.water[o])),
+                           abs(Int(frame.water[o + 1]) - Int(shown.water[o + 1]))) > 32 {
+                        water += 1
+                    }
+                    for c in 0..<3 { rgb += abs(Int(frame.colors[o + c]) - Int(shown.colors[o + c])) }
                 }
                 let count = Double(land.count)
                 row.metrics = [100 * Double(row.heightCells) / count,
@@ -126,7 +116,7 @@ final class TimelapseTransitionDiagnostics: XCTestCase {
                 }
                 heights = t.h
                 if frame.ribbonsRebuilt { coverage = freshCoverage }
-                if let next = frame.overlays { shown = next }
+                shown = frame
                 rows.append(row)
                 print(row.line)
             }
@@ -157,9 +147,9 @@ final class TimelapseTransitionDiagnostics: XCTestCase {
         }
         print("\nSUMMARY rate=\(rate): \(names.joined(separator: " | "))")
         print("Median aller Nicht-Kopplungsschritte n=\(uncoupled.count): \(values(names.indices.map { j in median(uncoupled.map { $0.metrics[j] }) }))")
-        print("Normal schließt Kopplung UND die 3 Folgeschritte aus; aktiver Median berücksichtigt nur tatsächliche Uploads/Bauten.")
+        print("Normal schließt Kopplung UND die 3 Folgeschritte aus; aktiver Median berücksichtigt nur tatsächliche Band-Bauten.")
         print("Median normal, alle Takte n=\(normal.count): \(values(allMedian))")
-        print("Median normal, nur Upload/Bau: \(values(activeMedian))")
+        print("Median normal, nur Bau: \(values(activeMedian))")
         let builds = rows.indices.filter { rows[$0].built }
         let cadence = zip(builds, builds.dropFirst()).reduce(into: [String: Int]()) { counts, pair in
             let seconds = (rows[pair.1].year - rows[pair.0].year) / rate
@@ -210,7 +200,6 @@ private struct TransitionRow {
     let year: Double
     let couplingYear: Double?
     let built: Bool
-    let uploaded: Bool
     let avulsions: Int
     let retraced: Int
     let inserted: Int
@@ -221,15 +210,13 @@ private struct TransitionRow {
     var metrics = [Double](repeating: 0, count: 7)
 
     func active(_ metric: Int) -> Bool {
-        if metric < 2 { return true }
-        if metric == 7 { return built }
-        return metric < 4 ? built : uploaded
+        metric == 2 || metric == 3 || metric == 7 ? built : true
     }
 
     var line: String {
         let coupling = couplingYear.map { String(format: "%.1f", $0) } ?? "-"
-        return String(format: "%.1f | %@ | %d %d | %d %d %d %d %d | %d %.6f %.8f %.8f | %.6f %.6f | %.6f %.6f %.6f",
-                      year, coupling, built ? 1 : 0, uploaded ? 1 : 0,
+        return String(format: "%.1f | %@ | %d | %d %d %d %d %d | %d %.6f %.8f %.8f | %.6f %.6f | %.6f %.6f %.6f",
+                      year, coupling, built ? 1 : 0,
                       avulsions, retraced, inserted, neck, chute, heightCells,
                       metrics[0], heightSum, metrics[1], metrics[2], metrics[3],
                       metrics[4], metrics[5], metrics[6])

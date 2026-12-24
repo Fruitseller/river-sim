@@ -19,9 +19,8 @@ final class RiverContinuityDiagnostics: XCTestCase {
                 while world.years < target { world.step(dtYears: min(1000, target - world.years)) }
                 world.recomputeFlowAfterEdit()
                 let render = RenderState()
-                render.renderGrid = world.cfg.n
                 render.invalidate(world, .replaced)
-                _ = render.frame(world, .settled, now: 0)
+                _ = render.frame(world)
                 let mesh = render.riverRibbonMesh
                 let water = render.waterFieldBytes(world, blurred: false)
                 let m = RiverContinuity.measure(world, bandCoverage: mesh.bandCoverage, water: water)
@@ -42,9 +41,8 @@ final class RiverContinuityCostDiagnostics: XCTestCase {
         while world.years < 4000 { world.step(dtYears: 1000) }
         world.recomputeFlowAfterEdit()
         let render = RenderState()
-        render.renderGrid = world.cfg.n
         render.invalidate(world, .replaced)
-        _ = render.frame(world, .settled, now: 0)
+        _ = render.frame(world)
         var ribbon: [Double] = [], water: [Double] = []
         for _ in 0..<25 {
             var t0 = DispatchTime.now().uptimeNanoseconds

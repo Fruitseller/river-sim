@@ -29,102 +29,6 @@ final class SimRenderTests: XCTestCase {
       "Sand nur an der Küste und auf Bänken")
   }
 
-  /// Wächter für geparkten Code, wie die beiden folgenden `testDiagnostic…`:
-  /// Kennzahlen und Δ-Karte aus `TerrainDiagnostics` zeigt das Spiel nicht
-  /// (`ROADMAP.md` § Toter/geparkter Code).
-  func testDiagnosticStatsCarryTheirValuesByName() {
-    let terrain = Terrain(config: renderConfig(), seed: 1337)
-    let renderer = TerrainDiagnostics()
-    renderer.capture(terrain)
-
-    let stats = renderer.stats(terrain)
-    let values = terrain.h.filter(\.isFinite)
-    let sum = values.reduce(0, +)
-    let halves = Terrain.landHeightQuantiles(heights: terrain.h, sea: terrain.cfg.sea)
-
-    XCTAssertEqual(stats.count, 19)
-    XCTAssertEqual(stats["min"], Float(values.min()!))
-    XCTAssertEqual(stats["mean"], Float(sum / Double(values.count)))
-    XCTAssertEqual(stats["max"], Float(values.max()!))
-    XCTAssertEqual(stats["relief"], Float(terrain.landRelief()))
-    for name in ["delta_mean", "delta_max", "below_reference_volume", "above_reference_volume",
-                 "net_volume", "max_removed", "max_added"] {
-      XCTAssertEqual(stats[name], 0, "Referenz-Differenz \(name)")
-    }
-    XCTAssertEqual(stats["servo"], Float(terrain.reliefServoRate(reliefSignal: halves.high)))
-    XCTAssertEqual(stats["uplift"], Float(terrain.upliftDecayRatePer100y()))
-    XCTAssertEqual(stats["relief_target"], Float(terrain.cfg.reliefTarget))
-    XCTAssertEqual(stats["reference_year"], Float(terrain.years))
-    XCTAssertEqual(stats["invalid"], 0)
-    XCTAssertEqual(stats["relief_signal"], Float(halves.high))
-    XCTAssertEqual(stats["ridge_curvature"], Float(terrain.ridgeCurvature()))
-    XCTAssertEqual(stats["relief_low"], Float(halves.low))
-
-    let difference = renderer.differenceBytes(terrain, scale: 0.01)
-    XCTAssertEqual(difference.count, terrain.cfg.count * 4)
-    XCTAssertTrue(
-      stride(from: 0, to: difference.count, by: 4).allSatisfy {
-        Array(difference[$0...($0 + 3)]) == [198, 198, 198, 255]
-      })
-  }
-
-  func testDiagnosticStatsHandleInvalidHeightsAndNanScale() {
-    let terrain = Terrain(config: renderConfig(), seed: 1337)
-    let renderer = TerrainDiagnostics()
-    renderer.capture(terrain)
-
-    // Ungültige Werte setzen: stats muss sie als `invalid` zählen.
-    // setBedForTests erlaubt in h ausschließlich NaN ($0.isNaN), keine Unendlichkeiten.
-    var h = terrain.h
-    h[10] = Double.nan
-    h[11] = Double.nan
-    terrain.setBedForTests(h: h, sed: terrain.sed, rock: terrain.rock, underIce: terrain.underIce)
-    let stats = renderer.stats(terrain)
-    XCTAssertEqual(stats["invalid"], 2.0, "Zwei ungültige Zellen (NaN)")
-    XCTAssertTrue(stats["relief"]?.isFinite == true, "Landrelief muss trotz ungültiger Zellen endlich bleiben")
-
-    // NaN-Skala darf in differenceBytes nicht zu NaN/Absturz führen (wird per max(1e-9, scale) geklemmt).
-    let diff = renderer.differenceBytes(terrain, scale: Double.nan)
-    XCTAssertEqual(diff.count, terrain.cfg.count * 4)
-    // Zellen 10 und 11 müssen Magenta (ungültig) sein: [255, 0, 255, 255]
-    let o = 10 * 4
-    XCTAssertEqual(Array(diff[o..<(o + 4)]), [255, 0, 255, 255])
-    let o11 = 11 * 4
-    XCTAssertEqual(Array(diff[o11..<(o11 + 4)]), [255, 0, 255, 255])
-
-    // Gegenprobe für eine finite Zelle: Zelle 0 ist unverändert (hellgrau) und nicht Magenta;
-    // stats["invalid"] bleibt bei 2.0 (wurde oben bereits auf genau 2 Zellen geprüft).
-    let o0 = 0 * 4
-    XCTAssertEqual(Array(diff[o0..<(o0 + 4)]), [198, 198, 198, 255])
-    XCTAssertNotEqual(Array(diff[o0..<(o0 + 4)]), [255, 0, 255, 255])
-  }
-
-  func testDiagnosticDifferenceBytesHandlesEmptyTerrain() {
-    let empty = Terrain(allocating: renderConfig(n: 0), seed: 1337)
-    let uninitializedRenderer = TerrainDiagnostics()
-
-    XCTAssertEqual(uninitializedRenderer.differenceBytes(empty, scale: 0.01), [],
-                   "Leeres Terrain muss leeren Differenzpuffer liefern")
-    XCTAssertEqual(uninitializedRenderer.stats(empty), [:],
-                   "Leeres Terrain muss leeren Statistikpuffer liefern")
-
-    let populated = Terrain(config: renderConfig(), seed: 1337)
-    let renderer = TerrainDiagnostics()
-    renderer.capture(populated)
-    let refStats = renderer.stats(populated)
-    XCTAssertFalse(refStats.isEmpty)
-
-    // Leeres Terrain liefert leere Puffer und überschreibt bestehenden Vergleichspunkt nicht
-    XCTAssertEqual(renderer.differenceBytes(empty, scale: 0.01), [],
-                   "Leeres Terrain muss leeren Differenzpuffer liefern")
-    XCTAssertEqual(renderer.stats(empty), [:],
-                   "Leeres Terrain muss leeren Statistikpuffer liefern")
-
-    // Nach Rückkehr zur gefüllten Welt bleibt der Referenzpunkt intakt
-    let diffAfter = renderer.differenceBytes(populated, scale: 0.01)
-    XCTAssertEqual(diffAfter.count, populated.cfg.count * 4)
-  }
-
   func testTerrainMaterialsHandleEmptyTerrain() {
     let empty = Terrain(allocating: renderConfig(n: 0), seed: 1337)
     let buffers = TerrainColorRenderer.buffers(empty)
@@ -133,7 +37,7 @@ final class SimRenderTests: XCTestCase {
     XCTAssertEqual(buffers.surfaces, [], "Leeres Terrain muss leeren Oberflächenpuffer liefern")
 
     let renderState = RenderState()
-    let emptyOverlays = frameOverlays(renderState, empty)
+    let emptyOverlays = renderState.frame(empty)
     XCTAssertEqual(emptyOverlays.colors, [UInt8](), "Der Frame muss leeren Farbpuffer liefern")
     XCTAssertEqual(emptyOverlays.surfaces, [UInt8](), "Der Frame muss leeren Oberflächenpuffer liefern")
 

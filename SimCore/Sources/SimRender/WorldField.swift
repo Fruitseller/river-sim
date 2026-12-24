@@ -1,7 +1,7 @@
 import SimCore
 
-/// Die Felder, die ein Renderer außerhalb von Godot live aus der Welt liest
-/// (Rust-Brücke `experiments/river-renderer/simbridge`): dasselbe Inventar,
+/// Die Felder, die der Renderer live aus der Welt liest (Brücke
+/// `experiments/river-renderer/simbridge`): dasselbe Inventar,
 /// dieselben Namen, Typen und Bedeutungen wie `simexport` in seine
 /// `sim_*`-Puffer schreibt (`experiments/river-renderer/docs/EXPORT_FORMAT.md`
 /// § Sim-Felder), hier ohne den Vorsatz `sim_`.

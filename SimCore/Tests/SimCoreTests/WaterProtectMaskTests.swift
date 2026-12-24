@@ -34,7 +34,7 @@ final class WaterProtectMaskTests: XCTestCase {
     @discardableResult
     private func refresh(_ render: RenderState, _ terrain: Terrain)
         -> (water: [UInt8], mask: [UInt8]) {
-        let overlays = frameOverlays(render, terrain)
+        let overlays = render.frame(terrain)
         return (overlays.water, overlays.protectMask)
     }
 
@@ -125,7 +125,7 @@ final class WaterProtectMaskTests: XCTestCase {
         terrain.restore(state)
         terrain.computeFlow()
 
-        let overlays = frameOverlays(RenderState(), terrain)
+        let overlays = RenderState().frame(terrain)
         let water = overlays.water
         let mask = overlays.protectMask
 
@@ -205,7 +205,7 @@ final class WaterProtectMaskTests: XCTestCase {
         let render = RenderState()
         let n = terrain.cfg.n
 
-        let first = frameOverlays(render, terrain)
+        let first = render.frame(terrain)
         XCTAssertEqual(first.protectMask,
                         WaterProtectMask.bytes(n: n,
                                                bandCoverage: render.riverRibbonMesh.bandCoverage,
@@ -216,7 +216,7 @@ final class WaterProtectMaskTests: XCTestCase {
 
         terrain.step(dtYears: 200)
         render.invalidate(terrain, .advanced)
-        let second = frameOverlays(render, terrain)
+        let second = render.frame(terrain)
         XCTAssertNotEqual(second.protectMask, first.protectMask,
                           "Ein Schritt muss die Maske erneuern (Wasser und Bänder folgen ihm)")
         XCTAssertEqual(second.protectMask,
@@ -311,7 +311,7 @@ final class WaterProtectMaskTests: XCTestCase {
         var cfg = SimConfig()
         cfg.n = 0
         let empty = Terrain(allocating: cfg, seed: 1)
-        XCTAssertEqual(frameOverlays(RenderState(), empty).protectMask,
+        XCTAssertEqual(RenderState().frame(empty).protectMask,
                        [UInt8]())
         XCTAssertEqual(WaterProtectMask.bytes(n: 0, bandCoverage: [], waterBytes: []), [UInt8]())
     }

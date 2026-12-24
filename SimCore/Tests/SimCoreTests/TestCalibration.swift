@@ -218,18 +218,6 @@ func agedWorld(_ config: SimConfig, years: Double, seed: UInt32 = 1337) -> Terra
 
 // MARK: - Render-Zugriff der Wächter (Issue #214)
 
-/// Die Overlays eines Frames: der EINE öffentliche Weg durch den Render-Zustand
-/// (`RenderState.frame`), mit derselben Reihenfolge und denselben Drosseln wie
-/// im Spiel. `fatalError` statt Rückgabe-Optional: Ein ungedrosselter Frame
-/// ohne Overlays ist ein Vertragsbruch, der Crash ist die Diagnose.
-func frameOverlays(_ render: RenderState, _ terrain: Terrain,
-                   trigger: FrameTrigger = .settled, now: Double = 0) -> RenderFrame.Overlays {
-    guard let overlays = render.frame(terrain, trigger, now: now).overlays else {
-        fatalError("Ein \(trigger)-Frame muss Overlays liefern (Drossel prüfen)")
-    }
-    return overlays
-}
-
 /// Band-Bau am eigenen Renderer (Issue #214): die Wächter reiten nicht mehr auf
 /// den Einzelschritten von `RenderState`, sondern bauen die Bänder direkt am
 /// `RiverRibbonRenderer` — derselbe Bau, den `RenderState.frame` fährt.

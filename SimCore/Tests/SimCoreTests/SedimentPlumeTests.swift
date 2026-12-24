@@ -174,14 +174,14 @@ final class SedimentPlumeTests: XCTestCase {
     func testRenderFrameCarriesThePlumeAndDropsItWithTheTerrain() throws {
         let terrain = riverWorld(discharge: 40_000, peak: 0.65)
         let render = RenderState()
-        let overlays = try XCTUnwrap(render.frame(terrain, .settled, now: 0).overlays)
+        let overlays = render.frame(terrain)
         XCTAssertEqual(overlays.plume, SedimentPlume.field(terrain))
         XCTAssertTrue(overlays.plume.contains { $0 > 0 })
 
         // Eine ANDERE Welt ohne Mündung: der Cache darf die alte Fahne nicht zeigen.
         let dry = riverWorld(discharge: 100, peak: 0.65)
         render.invalidate(dry, .replaced)
-        let next = try XCTUnwrap(render.frame(dry, .settled, now: 10).overlays)
+        let next = render.frame(dry)
         XCTAssertFalse(next.plume.contains { $0 > 0 })
     }
 }

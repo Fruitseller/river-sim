@@ -203,7 +203,7 @@ final class TimelapseTransitionTests: XCTestCase {
         let base = t.state
         let render = RenderState()
         render.invalidate(t, .replaced)
-        _ = render.frame(t, .settled, now: 0)
+        _ = render.frame(t)
         let before = coverage(render.riverRibbonMesh.bandCoverage, removed, range, n: n)
         XCTAssertGreaterThan(before, 1)
 
@@ -219,7 +219,7 @@ final class TimelapseTransitionTests: XCTestCase {
         let coupled = s
         t.restore(s)
         render.invalidate(t, .advanced)
-        _ = render.frame(t, .settled, now: 10)
+        _ = render.frame(t)
         XCTAssertEqual(render.ribbonGhostCount, 1, "kein versiegender Stand nach der Kopplung")
         let ghost = coverage(render.riverRibbonMesh.bandCoverage, removed, range, n: n)
         XCTAssertGreaterThan(ghost, 0.5 * before, "der entfernte Lauf verschwand sofort")
@@ -228,13 +228,13 @@ final class TimelapseTransitionTests: XCTestCase {
         s.years += 0.5 * WaterRender.ribbonGhostYears
         t.restore(s)
         render.invalidate(t, .advanced)
-        _ = render.frame(t, .settled, now: 20)
+        _ = render.frame(t)
         let mid = coverage(render.riverRibbonMesh.bandCoverage, removed, range, n: n)
         XCTAssertLessThan(mid, ghost, "versiegt nicht")
         s.years += WaterRender.ribbonGhostYears
         t.restore(s)
         render.invalidate(t, .advanced)
-        _ = render.frame(t, .settled, now: 30)
+        _ = render.frame(t)
         XCTAssertEqual(render.ribbonGhostCount, 0)
         let fresh = RiverRibbonRenderer()
         fresh.build(t, hscale: RenderContract.heightScale, lift: RenderContract.riverLift)
@@ -246,10 +246,10 @@ final class TimelapseTransitionTests: XCTestCase {
         let edited = RenderState()
         t.restore(base)
         edited.invalidate(t, .replaced)
-        _ = edited.frame(t, .settled, now: 0)
+        _ = edited.frame(t)
         t.restore(coupled)
         edited.invalidate(t, .advanced)
-        _ = edited.frame(t, .settled, now: 10)
+        _ = edited.frame(t)
         XCTAssertEqual(edited.ribbonGhostCount, 1)
         edited.invalidate(t, .edited)
         XCTAssertEqual(edited.ribbonGhostCount, 0, "Pinsel lässt den alten Stand versiegen statt ihn zu zeigen")

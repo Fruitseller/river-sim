@@ -57,7 +57,7 @@ final class RenderStateTests: XCTestCase {
         for (name, change) in mutations {
             let terrain = Terrain(config: renderConfig(), seed: 1337)
             let render = RenderState()
-            let stale = frameOverlays(render, terrain).colors   // Cache warmlaufen
+            let stale = render.frame(terrain).colors   // Cache warmlaufen
 
             change(terrain, render)
 
@@ -71,7 +71,7 @@ final class RenderStateTests: XCTestCase {
     func testLoadingAWorldLeavesFreshMaterialsBehind() throws {
         let render = RenderState()
         var terrain = Terrain(config: renderConfig(), seed: 1337)
-        let stale = frameOverlays(render, terrain).colors
+        let stale = render.frame(terrain).colors
 
         let other = Terrain(config: renderConfig(), seed: 4711)
         let path = FileManager.default.temporaryDirectory
@@ -104,15 +104,12 @@ final class RenderStateTests: XCTestCase {
                                             line: UInt = #line) -> RenderFrame {
         // Die Referenz ist ein FRISCHER Zustand auf demselben Terrain: seine
         // Cache-Puffer entstehen garantiert aus dem Jetzt-Stand.
-        let expected = frameOverlays(RenderState(), terrain)
-        let frame = render.frame(terrain, .settled, now: 0)
-        guard let fresh = frame.overlays else {
-            fatalError("Ein .settled-Frame muss Overlays liefern (Drossel prüfen)")
-        }
-        XCTAssertEqual(fresh.colors, expected.colors,
+        let expected = RenderState().frame(terrain)
+        let frame = render.frame(terrain)
+        XCTAssertEqual(frame.colors, expected.colors,
                        "\(entry): Farb-Cache steht noch auf dem alten Stand",
                        file: file, line: line)
-        XCTAssertEqual(fresh.surfaces, expected.surfaces,
+        XCTAssertEqual(frame.surfaces, expected.surfaces,
                        "\(entry): Material-Cache steht noch auf dem alten Stand",
                        file: file, line: line)
         XCTAssertNotEqual(expected.colors, staleColors,
@@ -144,36 +141,27 @@ final class RenderStateTests: XCTestCase {
                        "Ohne Invalidierung darf der Cache nicht neu rechnen")
 
         render.invalidate(terrain, .replaced)
-        XCTAssertNotEqual(frameOverlays(render, terrain).colors, before,
+        XCTAssertNotEqual(render.frame(terrain).colors, before,
                           "Nach der Invalidierung muss die neue Welt gefärbt werden")
     }
 
     /// `.replaced` ist der aufgelöste Unterschied zwischen Neu-Generieren
     /// und Laden: dieselbe Welt behält ihre Vergleichsstände, eine ANDERE Welt
-    /// verwirft Dirty-Snapshots und Diagnose-Vergleichspunkt. Beides ist über
-    /// den Frame sichtbar: „nicht neu gebaut" heißt, der Vergleichsstand
-    /// meldet keine Bewegung — „neu gebaut" heißt, er ist gefallen. Die
-    /// Diagnose selbst ist geparkt, das Spiel zeigt sie nicht (`ROADMAP.md`
-    /// § Toter/geparkter Code).
-    func testWorldReplacedDropsEveryComparisonPoint() {
+    /// verwirft sie. Über den Frame sichtbar: „nicht neu gebaut" heißt, der
+    /// Vergleichsstand meldet keine Bewegung, „neu gebaut", er ist gefallen.
+    func testWorldReplacedDropsTheRibbonSnapshot() {
         let terrain = Terrain(config: renderConfig(), seed: 1337)
         let render = RenderState()
-        render.frame(terrain, .settled, now: 0)
-        render.captureDebugReference(terrain)
+        render.frame(terrain)
 
         render.invalidate(terrain, .advanced)
-        XCTAssertFalse(render.frame(terrain, .settled, now: 1).ribbonsRebuilt,
+        XCTAssertFalse(render.frame(terrain).ribbonsRebuilt,
                        "Dieselbe Welt: der Band-Vergleichsstand bleibt")
 
         terrain.step(dtYears: 500)
         render.invalidate(terrain, .replaced)
-        XCTAssertTrue(render.frame(terrain, .settled, now: 2).ribbonsRebuilt,
+        XCTAssertTrue(render.frame(terrain).ribbonsRebuilt,
                      "Andere Welt: Bänder müssen neu gebaut werden")
-        // Vergleichspunkt der Diagnose steht auf dem NEUEN Stand: Δ-Karte leer,
-        // Referenzjahr = jetzt.
-        let stats = render.debugTerrainStats(terrain)
-        XCTAssertEqual(stats["delta_max"], 0, "deltaMax nach .replaced nicht 0")
-        XCTAssertEqual(stats["reference_year"], Float(terrain.years), "Referenzjahr nicht mitgezogen")
     }
 
     /// Der Band-Vergleichsstand muss auch dann fallen, wenn die NEUE Welt gar
@@ -193,14 +181,14 @@ final class RenderStateTests: XCTestCase {
     func testWorldReplacedDropsTheRibbonSnapshotEvenWithoutChannels() {
         let terrain = Terrain(config: renderConfig(), seed: 1337)
         let render = RenderState()
-        XCTAssertTrue(render.frame(terrain, .settled, now: 0).ribbonsRebuilt,
+        XCTAssertTrue(render.frame(terrain).ribbonsRebuilt,
                       "Testaufbau: erster Frame baut")
 
         let ungenerated = Terrain(allocating: renderConfig(), seed: 4711)
         XCTAssertTrue(ungenerated.meander.channels.isEmpty,
                       "Testaufbau: diese Welt soll gerade KEINE Zentrumslinien haben")
         render.invalidate(ungenerated, .replaced)
-        XCTAssertTrue(render.frame(ungenerated, .settled, now: 1).ribbonsRebuilt,
+        XCTAssertTrue(render.frame(ungenerated).ribbonsRebuilt,
                       "Andere Welt ohne Kanäle: die Bänder der alten Welt bleiben sonst stehen")
         // Beobachtung am internen Mesh (nicht gefahren): neu gebaut heißt
         // hier leer — die Bänder der alten Welt sind weg.
@@ -318,7 +306,7 @@ final class RenderStateTests: XCTestCase {
 
         // Auch über den Frame abgesichert
         let renderState = RenderState()
-        let overlays = frameOverlays(renderState, empty)
+        let overlays = renderState.frame(empty)
         XCTAssertEqual(overlays.flowDetail, [UInt8](),
                        "Der Frame muss leeren flowDetail-Puffer liefern")
         XCTAssertEqual(overlays.water, [UInt8](),
@@ -326,7 +314,7 @@ final class RenderStateTests: XCTestCase {
 
         // Nach Rückkehr zur gefüllten Welt bleibt die Funktionalität intakt
         let populated = Terrain(config: renderConfig(), seed: 1337)
-        let populatedOverlays = frameOverlays(renderState, populated)
+        let populatedOverlays = renderState.frame(populated)
         XCTAssertEqual(populatedOverlays.flowDetail.count, populated.cfg.count)
         XCTAssertEqual(populatedOverlays.water.count, populated.cfg.count * 4)
     }

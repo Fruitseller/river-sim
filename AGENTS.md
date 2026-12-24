@@ -214,7 +214,7 @@ und ändert es nie; die Brücke prüft Argumente und kopiert Werte. Alle Weltfel
 
 **Datenfluss im Spiel.** Der Sim-Thread besitzt die Welt allein, der Hauptthread wartet nie auf ihn.
 Je Takt kommt ein `Packet::Fast` mit der Höhe, auf `Command::RequestFull` ein `Packet::Full` mit allen
-Feldern aus EINEM Weltstand (`rsb_prepare_frame` → `WorldSession.renderFrame(.settled)`). Verträge:
+Feldern aus EINEM Weltstand (`rsb_prepare_frame` → `WorldSession.renderFrame`). Verträge:
 `crates/sim/README.md` (Pakete, Strichende), `crates/simbridge/README.md` (Threads, zwei Sorten
 Felder), Header `simbridge/include/river_sim_bridge.h`. Der Renderer steht in
 `experiments/river-renderer/docs/ARCHITECTURE.md` und der README daneben.

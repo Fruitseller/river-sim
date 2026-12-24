@@ -235,7 +235,7 @@ final class RiverCorridorTests: XCTestCase {
         let size = Int(ProcessInfo.processInfo.environment["RS_CORRIDOR_N"] ?? "384") ?? 384
         let t = agedWorld(renderConfig(n: size), years: 4000)
         let render = RenderState()
-        let overlays = frameOverlays(render, t)
+        let overlays = render.frame(t)
         let mesh = render.riverRibbonMesh
         let c = mesh.corridor
         let k = CorridorProfile.columns, top = CorridorProfile.topColumn, sh = CorridorProfile.shoreColumn

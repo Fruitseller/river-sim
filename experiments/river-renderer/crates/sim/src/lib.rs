@@ -111,7 +111,7 @@ pub struct Stamp {
     pub year: f64,
 }
 
-/// Was den Stand ausgelöst hat, bis auf `JumpEnd` mit den Werten von `SimRender.FrameTrigger`.
+/// Was den Stand ausgelöst hat.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Trigger {
     /// Ende eines Strichs samt seinen letzten Hieben, oder eine neue Welt.

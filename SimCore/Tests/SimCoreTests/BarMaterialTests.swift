@@ -277,7 +277,7 @@ final class BarMaterialTests: XCTestCase {
     func testFreshBarsAreProtectedFromForest() {
         let n = 64
         let t = flatWorld(n: n, channelRow: 6) { i, j in (6..<20).contains(j) && (10..<30).contains(i) ? 0 : -1 }
-        let overlays = frameOverlays(RenderState(), t)
+        let overlays = RenderState().frame(t)
         let mask = overlays.protectMask
         let forest = overlays.forestMask
         // Bank mit vollem Sand: auf gerader Strecke bis knapp über die
@@ -607,7 +607,7 @@ final class BarMaterialTests: XCTestCase {
         let terrain = agedWorld(renderConfig(n: 96), years: 2000)
         let before = terrain.fingerprint()
         let render = RenderState()
-        _ = render.frame(terrain, .settled, now: 0)
+        _ = render.frame(terrain)
         XCTAssertEqual(terrain.fingerprint(), before)
     }
 }

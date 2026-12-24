@@ -55,7 +55,7 @@ final class CanopyCoverageTests: XCTestCase {
                 t.computeFlow()
                 // Ein Frame (Issue #214): Wasser, Material und Maske
                 // entstehen gemeinsam — derselbe Takt wie im Spiel.
-                let overlays = frameOverlays(RenderState(), t)
+                let overlays = RenderState().frame(t)
                 let surfaces = overlays.surfaces
                 let protect = overlays.protectMask
 
@@ -92,10 +92,7 @@ extension CanopyCoverageTests {
 
     /// Messlauf (Issue #167): warum Waldflächen im Zeitraffer springen, und was
     /// das Gedächtnis der Waldmaske dagegen tut. Produktionswelt, Seed 1337,
-    /// ab Jahr 100.000 20 Takte zu je 100 Jahren; alle 25 Jahre ein
-    /// Frame mit dem geparkten Auslöser `.timelapse` und seinen Drosseln (die
-    /// Uhr läuft je Frame 25/60 s weiter, also 60 J/s). Das Spiel fordert nur
-    /// `.settled` an (`ROADMAP.md` § Toter/geparkter Code).
+    /// ab Jahr 100.000 20 Takte zu je 100 Jahren; alle 25 Jahre ein Frame.
     /// „Umkippen" = die Waldmaske kreuzt zwischen zwei Takten die 0,5, in %
     /// der Landfläche je Takt. Je τ läuft ein eigenes Gedächtnis gegen das
     /// Ziel DESSELBEN Frames (`RenderState.forestTarget`). Für τ > 0 wird nur
@@ -118,11 +115,9 @@ extension CanopyCoverageTests {
         let production = taus.firstIndex(of: CanopyRender.regrowYears)!
         var memories = [[Float]](repeating: [], count: taus.count)
         var lastYear = terrain.years
-        var clock = 0.0
         func frame() -> [[UInt8]] {
             render.invalidate(terrain, .advanced)
-            let overlays = frameOverlays(render, terrain, trigger: .timelapse, now: clock)
-            clock += 25.0 / 60
+            let overlays = render.frame(terrain)
             let target = render.forestTarget(terrain)
             let dt = terrain.years - lastYear
             lastYear = terrain.years

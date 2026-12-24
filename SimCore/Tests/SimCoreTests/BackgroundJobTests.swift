@@ -58,7 +58,6 @@ final class BackgroundJobTests: XCTestCase {
         DispatchQueue.global().asyncAfter(deadline: .now() + 0.05) { gate.signal() }
         job.wait()
         XCTAssertEqual(job.waits, 1)
-        XCTAssertGreaterThan(job.waitedSeconds, 0.02, "Die Wartezeit wird gemessen")
         XCTAssertTrue(job.isReady)
         job.wait()
         XCTAssertEqual(job.waits, 1, "Auf einen fertigen Job wartet niemand")

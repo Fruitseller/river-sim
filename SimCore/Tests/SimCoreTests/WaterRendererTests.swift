@@ -152,7 +152,7 @@ final class WaterRendererTests: XCTestCase {
     let ribbonRender = RenderState()
     ribbonWorld.step(dtYears: 4000)
     ribbonRender.invalidate(ribbonWorld, .advanced)
-    let water = frameOverlays(ribbonRender, ribbonWorld, now: 1).water
+    let water = ribbonRender.frame(ribbonWorld).water
     let ribbonMesh = ribbonRender.riverRibbonMesh
     let geometry = ribbonGeometry(
       ribbonWorld, ribbonMesh,
@@ -184,7 +184,7 @@ final class WaterRendererTests: XCTestCase {
       handoverWorld.recomputeFlowAfterEdit()
       handoverRender.invalidate(handoverWorld, .edited)
       now += 1
-      _ = handoverRender.frame(handoverWorld, .settled, now: now)
+      _ = handoverRender.frame(handoverWorld)
       let candidate = bandRasterHandover(
         handoverWorld, handoverRender.riverRibbonMesh, joinOverlap: false)
       if candidate.oxbowCount > 0 && candidate.deltaCount > 0 {
@@ -1265,7 +1265,7 @@ final class WaterRendererTests: XCTestCase {
     // Ohne nasse Wiese (Referenz direkt am Renderer, kein Wasser gelaufen):
     let dry = WetMeadow.apply(TerrainColorRenderer.buffers(terrain, bars: BarMaterial.field(terrain)),
                              mask: []).surfaces
-    let overlays = frameOverlays(RenderState(), terrain)
+    let overlays = RenderState().frame(terrain)
     XCTAssertGreaterThanOrEqual(
       overlays.surfaces[center * 4], byte01(WaterRender.wetMeadowVegetation * 0.99),
       "nasse Wiese hebt das Vegetationsgewicht (Material-Cache fiel mit der Maske)")
