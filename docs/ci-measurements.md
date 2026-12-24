@@ -21,7 +21,8 @@ raus.
 
 | Ebene | Deckel | Wirkung bei Überschreitung |
 | --- | --- | --- |
-| Pflichtsuite (`test`) | **15 min** | `timeout-minutes: 40` bricht ab |
+| Pflichtsuite, Testzeit der drei Teile zusammen | **15 min** | Suite kürzen (§ Wenn das Budget reißt) |
+| Pflichtsuite, je Job `test-teil` | **10 min** | `timeout-minutes: 40` bricht ab; vorher eine Klasse verschieben |
 | Godot-Vertrag (`godot-contract`), warmer Cache | **15 min** | `timeout-minutes: 75` bricht ab |
 | Godot-Vertrag, Kaltbau | ~30 min Build + Vertrag | — |
 | Swift-Brücke für Rust (`rust-sim`), nur bei Treffer im Pfadfilter | **15 min**, auch kalt | `timeout-minutes: 45` bricht ab |
@@ -34,7 +35,8 @@ Die `timeout-minutes` liegen bewusst über dem Budget: sie fangen den *Hänger* 
 nicht das langsame Wachstum. Das Wachstum fängt dieses Dokument — wer einen
 langen Testlauf hinzufügt, misst nach und zieht die Zahlen unten mit.
 
-Alle Jobs laufen parallel und ohne `needs:`. Ein CI-Lauf kostet also die Zeit
+Alle Jobs laufen parallel. Nur `test` wartet mit `needs:` auf `test-teil` und
+`hill-climber` und fasst sie in Sekunden zusammen. Ein CI-Lauf kostet also die Zeit
 des langsamsten Jobs, nicht die Summe.
 
 ## Gemessen
@@ -172,6 +174,51 @@ Runners ist größer als der neue Posten. Liegt B auf dem Runner später als
 Jahr 20.000, wächst der Lauf um ~0,4 s je 1000 Jahre (Mac-Wert, Deckel Jahr
 80.000). Die beiden Godot-Skripte werden dafür um die Nachrechnung leichter
 (Tabelle unten).
+
+#### Suite in drei Teilen (2026-12-24)
+
+Ohne den Extension-Bau ist die Pflichtsuite der langsamste Job: im Median 15,5 min
+(16 Läufe am 24.12. ohne apt-Hänger, 10,9 bis 18,2 min). Sie läuft deshalb als Matrix
+`test-teil` auf drei Runnern, jeder baut selbst:
+
+| Teil | Testklassen |
+| --- | --- |
+| 1 | `Glacier`, `RiverDynamicsTests`, `HeightBandTests` |
+| 2 | `GlacierCrestShape`, `WaterRendererTests`, `DeepPitDiag` |
+| rest | alle anderen |
+
+Die Klassen sind nach gemessener Laufzeit verteilt, je rund 170 bis 180 s von 519 s (Lauf
+51568504002, ein schneller Runner). `rest` überspringt genau die Muster, nach denen 1 und
+2 auswählen. Kein Test kann also zwischen die Teile fallen, und eine neue Klasse braucht
+keinen Eintrag. Wächst ein Teil deutlich über die anderen, verschiebt man eine Klasse.
+
+Der Pflicht-Check heißt weiter `test`. Er läuft mit `if: always()` und ist nur grün,
+wenn alle drei Teile und `hill-climber` `success` melden. Ohne `always()` würde GitHub
+ihn nach einem roten Teil überspringen und als bestanden werten.
+
+Gemessen am 24.12., beide Fassungen auf demselben Stand der CI (mit `scripts/ci-apt.sh`):
+
+| | ein Job (4 Läufe) | drei Teile (8 Läufe) |
+| --- | --- | --- |
+| Start bis `test` grün, Median | 17,3 min | 8,0 min |
+| Spanne | 10,4 bis 17,8 min | 6,4 bis 8,5 min |
+| Runner-Zeit, Median | 17,3 min | 20,0 min |
+
+Drei Paare starteten zur selben Zeit: 17,5 gegen 8,0 min, 17,8 gegen 6,7 min und 17,1
+gegen 8,5 min. Die Runner-Zeit steigt, weil jeder Teil selbst baut.
+
+Die Tests selbst werden durch die Aufteilung nicht teurer. Jeder Lauf zählt 751 Tests (65,
+25 und 661 je Teil), davon 85 übersprungen (12, 2 und 71). Ihre Testzeit lag in einem Job
+bei 8,4 bis 14,8 min (Median 13,6 min, 23 Läufe) und in drei Teilen zusammen bei 9,4 bis
+13,9 min (Median 12,1 min, 8 Läufe). Die Spanne kommt vom Runner. Die einzige zwischengespeicherte
+Testwelt (`RasterBeltTests`) nutzt nur ihre eigene Klasse, sie entsteht also weiter einmal.
+
+Gegenprobe (Lauf 51585948699): Ein absichtlich roter Test in Teil 1 färbte `test` rot,
+und das Log von `test` nannte ihn mit Datei und Zeile. Der Sammel-Job druckt die
+Fehlerzeilen der roten Jobs mit, weil `ci-verify.sh` auf der Agentbox nur dieses Log liest.
+Ein hängender Test am Zeitdeckel (Lauf 51623863043) macht `test` ebenfalls rot, gemeldet
+als `cancelled` wie nach einem neuen Push. Welcher Test hing, zeigt kein Log, weil XCTest
+seine Ausgabe unter Linux puffert.
 
 ### Godot-Vertrag (Job `godot-contract`)
 
@@ -326,7 +373,7 @@ Sechs `actions/cache`-Einträge, jeder mit einem anderen Verfallsgrund:
 | Cache | Key hängt an | Warum getrennt |
 | --- | --- | --- |
 | `/opt/swift` | Toolchain-Version | Mehrere GB Download; ändert sich fast nie |
-| `SimCore/.build` | `Package.swift` + Sources + Tests | Verfällt bei jeder Sim-Änderung, ist aber billig neu zu bauen |
+| `SimCore/.build` | `Package.swift` + Sources + Tests | Verfällt bei jeder Sim-Änderung, ist aber billig neu zu bauen. Die drei `test-teil`-Jobs teilen sich den Eintrag, der erste fertige speichert ihn |
 | `Extension/.build` | `Package.resolved` + Sources | Der teure; `restore-keys` holt den letzten Stand desselben Toolchain-Stands. Spart nur einen Teil des Baus (s. o.) |
 | `game/bin/*.so` + generierter Stempel | allen Bau-Eingängen der Extension, ohne `restore-keys` | Ersetzt in PRs den Bau, wenn sich kein Eingang geändert hat |
 | `rust-sim`: cargo-Registry, `target`, `.build` von `simbridge` und `simexport` | `Cargo.lock` + SimCore- und Brücken-Quellen, Swift- und Rust-Version | Verfällt mit der Sim; `restore-keys` rettet die übersetzten Rust-Abhängigkeiten |
@@ -342,8 +389,9 @@ ausgetauscht: `SWIFT_VERSION`/`SWIFT_SHA256` in `ci.yml` UND `rust-sim.yml`, `GO
 `SimCore/.build` und `Extension/.build` sind **kein** Doppel-Build derselben
 Sache: verschiedene Paketgraphen, verschiedene Scratch-Pfade. Der Extension-Build
 kompiliert SimCore als Abhängigkeit mit, kann aber die Testziele nicht ausführen —
-der Sim-Kern-Job braucht sein eigenes Paket. Sie parallel laufen zu lassen kostet
-also nichts extra an Wanduhr-Zeit und spart die Serialisierung.
+der Sim-Kern braucht sein eigenes Paket. Sie parallel laufen zu lassen kostet
+also nichts extra an Wanduhr-Zeit und spart die Serialisierung. `SimCore/.build` selbst
+entsteht dagegen dreimal je Lauf, in jedem `test-teil` einmal (§ Suite in drei Teilen).
 
 ## Wenn das Budget reißt
 

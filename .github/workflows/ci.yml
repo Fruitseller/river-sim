@@ -1,12 +1,14 @@
 name: CI
 
-# Zwei Verifikationsebenen, zwei Jobs (Issue #52):
+# Zwei Verifikationsebenen (Issue #52), zwei Checks, auf die ein Merge wartet:
 #
 #   test            — der Sim-Kern (SimCore, headless XCTest, GPU-frei). PLAN.md §5.
+#                     Gerechnet wird in den drei Jobs `test-teil (1, 2, rest)` und
+#                     in `hill-climber`, `test` fasst sie zum Pflicht-Check zusammen.
 #   godot-contract  — der Godot-Vertrag: GDExtension bauen, Projekt importieren,
 #                     Build-Stempel-Parität, Smoke-/Geometrie-/Ribbon-Tests.
 #
-# Warum getrennt und NICHT `needs:`-verkettet: die beiden Jobs teilen keinen
+# Warum getrennt und NICHT miteinander `needs:`-verkettet: die beiden teilen keinen
 # Build (SimCore/.build gegen Extension/.build — verschiedene Paketgraphen,
 # verschiedene Scratch-Pfade) und laufen deshalb parallel. Die Gesamtzeit des
 # Laufs ist damit die des langsameren Jobs, nicht die Summe. Messwerte und das
@@ -30,6 +32,7 @@ concurrency:
   cancel-in-progress: true
 
 # Least-Privilege: der Workflow liest nur den Checkout, braucht keine Schreibrechte.
+# Einzige Ausnahme ist `test`: Es liest statt des Checkouts die Logs der anderen Jobs.
 permissions:
   contents: read
 
@@ -47,13 +50,20 @@ env:
   SWIFT_SHA256: "2c3ad7ad74ab7249d42f172ee3b40bc8a729893010b4a3384ba26f3c61e35008"
 
 jobs:
-  test:
+  # Die SimCore-Pflichtsuite, auf drei Runner verteilt (docs/ci-measurements.md
+  # § Suite in drei Teilen). Der Pflicht-Check heißt weiter `test` und steht unten.
+  test-teil:
+    strategy:
+      # Ein roter Teil bricht die anderen nicht ab: Ein Lauf zeigt alle Fehler.
+      fail-fast: false
+      matrix:
+        teil: [1, 2, rest]
     # ubuntu-22.04 statt latest: die Swift.org-22.04-Toolchain unterstützt Ubuntu
     # 24.04 nicht (glibc/System-Libs), und swiftly 0.3.0 scheiterte mit
     # "Unsupported platform: Ubuntu 24.04" (gemessen im ersten CI-Lauf, Aug 2026).
     # 22.04 hat auch libncursesw.so.6 für den Swift-Shim.
     runs-on: ubuntu-22.04
-    # Die Pflichtsuite liegt lokal bei ~7 min, das vereinbarte Budget bei 15 min
+    # Budget: 10 min je Teil, 15 min Testzeit für die ganze Suite
     # (docs/ci-measurements.md). Der Deckel fängt den Hänger ab, nicht das
     # langsame Wachstum — sonst verbrennt ein Endlos-Test sechs Stunden
     # Runner-Zeit.
@@ -63,11 +73,6 @@ jobs:
       # Versionsupdates laufen künftig über Dependabot (`.github/dependabot.yml`,
       # `github-actions`-Ecosystem), nicht über manuelles Nachziehen der Pins.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      # Auswertung des visuellen Hill-Climbers (Issue #341): Regel je Ansicht
-      # gegen gespeicherte Beispielstimmen, nur Python-Standardbibliothek.
-      - name: Hill-Climber-Auswertung (Issue #341)
-        run: python3 -m unittest discover -s scripts/look/tests
 
       - uses: ./.github/actions/swift-toolchain
         with:
@@ -87,9 +92,68 @@ jobs:
       # `Diagnostic`) drucken nur Tabellen für docs/ und können nicht rot werden,
       # kosten aber den Großteil der Laufzeit. Siehe
       # SimCore/Tests/SimCoreTests/MeasurementGate.swift.
+      #
+      # Vollständig per Bauart: `rest` überspringt genau die Muster, nach denen 1 und
+      # 2 auswählen. Eine neue Testklasse läuft damit ohne Eintrag in `rest`, ein
+      # Tippfehler im Muster verschiebt Tests dorthin statt sie zu verlieren. Die
+      # Muster balancieren nur die Laufzeit.
       - name: SimCore-Suite ausführen
+        env:
+          TEIL: ${{ matrix.teil }}
         run: |
-          swift test -c release --package-path SimCore
+          teil1='^SimCoreTests\.(Glacier|RiverDynamicsTests|HeightBandTests)/'
+          teil2='^SimCoreTests\.(GlacierCrestShape|WaterRendererTests|DeepPitDiag)/'
+          case "$TEIL" in
+            1) auswahl=(--filter "$teil1") ;;
+            2) auswahl=(--filter "$teil2") ;;
+            rest) auswahl=(--skip "$teil1" --skip "$teil2") ;;
+            *) echo "::error::Unbekannter Teil: $TEIL"; exit 2 ;;
+          esac
+          swift test -c release --package-path SimCore "${auswahl[@]}"
+
+  # Auswertung des visuellen Hill-Climbers (Issue #341): Regel je Ansicht gegen
+  # gespeicherte Beispielstimmen, nur Python-Standardbibliothek. Eigener Job, weil sie
+  # nach Sekunden fertig ist und keine Swift-Toolchain braucht.
+  hill-climber:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: python3 -m unittest discover -s scripts/look/tests
+
+  # Der Pflicht-Check des Branch-Schutzes. `always()` ist nötig: Ohne es würde der
+  # Job nach einem roten oder abgebrochenen Teil ÜBERSPRUNGEN, und GitHub wertet
+  # einen übersprungenen Pflicht-Check als bestanden. Bricht ein neuer Push den Lauf ab,
+  # läuft `test` deshalb trotzdem und wird rot. Das ist gewollt: Der überholte Commit
+  # ist nicht fertig geprüft.
+  test:
+    needs: [test-teil, hill-climber]
+    if: always()
+    runs-on: ubuntu-22.04
+    timeout-minutes: 5
+    permissions:
+      actions: read # Logs der roten Jobs lesen
+    steps:
+      - name: SimCore-Suite und Hill-Climber grün?
+        env:
+          SUITE: ${{ needs.test-teil.result }}
+          HILL_CLIMBER: ${{ needs.hill-climber.result }}
+          TOKEN: ${{ github.token }}
+        # Bei Rot stehen die Fehlerzeilen der roten Jobs auch hier: Wer wie ci-verify.sh
+        # (agentbox) nur das Log von `test` liest, sieht den gescheiterten Test. Ein
+        # hängender Test bleibt unbekannt, XCTest puffert seine Ausgabe unter Linux.
+        run: |
+          echo "test-teil: $SUITE, hill-climber: $HILL_CLIMBER"
+          if [[ "$SUITE" == success && "$HILL_CLIMBER" == success ]]; then exit 0; fi
+          echo "::error::Nicht bestanden, test-teil: $SUITE, hill-climber: $HILL_CLIMBER. cancelled heißt: neuer Push oder Zeitdeckel."
+          api() { curl -fsSL --max-time 60 -H "Authorization: Bearer $TOKEN" "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/$1"; }
+          api "runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs?per_page=100" |
+            jq -r '.jobs[] | select(.conclusion != "success" and (.name | test("^(test-teil|hill-climber)"))) | "\(.id) \(.conclusion) \(.name)"' |
+            while read -r id ergebnis name; do
+              echo "--- $name: $ergebnis"
+              api "jobs/$id/logs" | grep -E 'error: |Test Case .* failed|(FAIL|ERROR): |##\[error\]' | tail -20 || true
+            done || true
+          exit 1
 
   godot-contract:
     # Der Godot-Vertrag: alles, was die GDExtension Godot zusagt. Lief bis

@@ -392,16 +392,18 @@ Studie ist seitdem Mess- und Referenzbühne, kein Produktionsweg (Status:
 
 ## CI
 
-Drei Jobs auf `ubuntu-22.04`: `test` und `godot-contract`
+Drei Checks zählen, alle auf `ubuntu-22.04`: `test` und `godot-contract`
 (`.github/workflows/ci.yml`) bei jedem Push auf `main` und jedem PR, `rust-sim`
 (`.github/workflows/rust-sim.yml`) nur, wenn sich `SimCore/**` oder
 `experiments/river-renderer/**` ändert (oder der Workflow, die Toolchain-Action
-bzw. `scripts/ci-apt.sh` selbst). Sie laufen **parallel**; die Laufzeit eines CI-Laufs ist
-die des langsamsten Jobs, nicht die Summe:
+bzw. `scripts/ci-apt.sh` selbst). GitHub zeigt dazu die Jobs, aus denen `test` besteht.
+Alle Jobs laufen **parallel**, nur `test` wartet mit `needs:` auf seine Teile und fasst sie
+in Sekunden zusammen. Die Laufzeit eines CI-Laufs ist also die des langsamsten Jobs, nicht
+die Summe:
 
-| Job | Prüft | Lokal reproduzieren |
+| Check | Prüft | Lokal reproduzieren |
 | --- | --- | --- |
-| `test` | Sim-Kern: die SimCore-Pflichtsuite (ohne `RS_MEASURE`); vorab die Auswertung des visuellen Hill-Climbers (#341) | `swift test -c release --package-path SimCore …`, `python3 -m unittest discover -s scripts/look/tests` |
+| `test` | Sim-Kern: die SimCore-Pflichtsuite (ohne `RS_MEASURE`), verteilt auf drei parallele Jobs `test-teil (1, 2, rest)`; dazu der Job `hill-climber` mit der Auswertung des visuellen Hill-Climbers (#341). `test` ist nur grün, wenn alle es sind, und zeigt sonst die Fehlerzeilen der roten Jobs (Aufteilung: `docs/ci-measurements.md` § Suite in drei Teilen) | `swift test -c release --package-path SimCore …`, `python3 -m unittest discover -s scripts/look/tests` |
 | `godot-contract` | Godot-Vertrag: GDExtension-Build (release), Projekt-Import, Build-Stempel-Parität, `smoke.gd`, `water_geometry.gd`, `river_ribbons.gd`, `river_spray.gd`, `water_uniforms.gd`, `graphics_study.gd`, `lighting.gd`, `relief.gd`, `canopy.gd`, `ui_layout.gd`, `terrain_tiles.gd`, `amplify.gd` und `sun_bake.gd` (dort ohne GPU-Teil), `water_gpu_tail.gd` (mit Renderer über xvfb + llvmpipe) (alle über `scripts/godot-test.sh`, s. o.) | `scripts/build.sh release` + die `"$GODOT" --headless`-Zeilen oben |
 | `rust-sim` | Swift-Brücke für Rust: `simbridge` (C-ABI), `sim` (Sim-Thread) und `scene`, auch gegen `simexport`; ohne GPU, ohne Renderer | in `experiments/river-renderer`: `cargo test --release -p simbridge -p sim -p scene --features sim/bridge` |
 
@@ -410,13 +412,15 @@ Pfadfilter nicht, meldet GitHub den Check nie, und der PR bliebe für immer bloc
 Deshalb liegt der Job auch in einer eigenen Datei, ein Pfadfilter in `ci.yml` träfe die
 beiden Pflicht-Checks mit.
 
-Alle drei Jobs richten die Swift-Toolchain über dieselbe lokale Composite-Action ein
+Alle Swift-Jobs richten die Toolchain über dieselbe lokale Composite-Action ein
 (`.github/actions/swift-toolchain`). Die Einrichtung ist nicht generisch (feste
 Version, swift.org-Direktdownload, ncurses-Shim), und zweimal dieselbe Fassung zu
-pflegen war die absehbare Fehlerquelle. Ein „Doppel-Build" ist das trotzdem nicht:
-`SimCore/.build` und `Extension/.build` sind verschiedene Paketgraphen mit
-verschiedenen Scratch-Pfaden, jeder mit eigenem `actions/cache`-Eintrag; `rust-sim`
-hat einen dritten für cargo und seine beiden Swift-Pakete.
+pflegen war die absehbare Fehlerquelle. `SimCore/.build` und `Extension/.build` sind
+dabei kein Doppel-Build, sondern verschiedene Paketgraphen mit verschiedenen
+Scratch-Pfaden, jeder mit eigenem `actions/cache`-Eintrag; `rust-sim` hat einen dritten für
+cargo und seine beiden Swift-Pakete. Mehrfach gebaut wird `SimCore/.build`: Die drei
+`test-teil`-Jobs teilen sich einen Eintrag und bauen jeder selbst. Das kostet Runner-Zeit
+und spart Wartezeit.
 
 In einem PR ohne geänderten Bau-Eingang nimmt `godot-contract` die fertige Extension
 eines früheren grünen Laufs aus dem Cache statt neu zu bauen; die Vertragstests laufen
@@ -425,8 +429,9 @@ ergänzt ihn im Key des Schritts „Fertige Extension suchen" (`ci.yml`). Begrü
 Messung: `docs/ci-measurements.md` § Fertige Extension aus dem Cache.
 
 **Laufzeit-Budget, Messwerte und was bei Überschreitung zu tun ist:**
-`docs/ci-measurements.md`. Kurzfassung: Pflichtsuite ≤ 15 min (lokal gemessen
-7 min), Godot-Vertrag ≤ 15 min bei warmem Cache, Kaltbau der Extension ~30 min,
+`docs/ci-measurements.md`. Kurzfassung: Pflichtsuite ≤ 15 min Testzeit über alle drei
+Teile (lokal gemessen 7 min, je nach Runner 8 bis 15 min) und ≤ 10 min je Teil,
+Godot-Vertrag ≤ 15 min bei warmem Cache, Kaltbau der Extension ~30 min,
 `rust-sim` ≤ 15 min (auf dem Runner 6 bis 8 min).
 Wer einen langen Testlauf hinzufügt, prüft die Zahlen dort mit.
 
