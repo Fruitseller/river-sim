@@ -45,7 +45,7 @@ cargo clippy --release --all-targets                # muss ohne Warnung bleiben
   steht nicht in `default-members`, damit `cargo` ohne `-p` kein Swift braucht.
 - Immer `--release`, auch für Tests und clippy: `target/debug` wäre ein zweiter Build von mehreren GiB.
 - Shader liest das Programm zur Laufzeit aus `shaders/`, eine Shader-Änderung braucht keinen Neubau.
-- Ändern sich Abhängigkeiten, `THIRD-PARTY-LICENSES.txt` neu erzeugen (`docs/RELEASE.md`
+- Ändern sich Abhängigkeiten, `THIRD-PARTY-LICENSES.txt` neu erzeugen (dort `docs/RELEASE.md`
   § Drittlizenzen), sonst bricht erst die Paketierung ab.
 - Bilder ohne Fenster: Weltstand schreiben, dann `--still`. Weitere Prüfläufe: `riversim --help`.
   Das Werkzeug `rr` (`shot`, `bench`, `path`, `flicker` …) erklärt die README dort, § Befehle.
@@ -106,10 +106,11 @@ SimCore/.build/release/simperf --hash       # Fingerabdruck aller Zustandsfelder
 - Ältere Messreihen in `docs/perf-measurements.md` brauchen BEIDE Gitter-Schalter
   (`--n 832 --world 130`).
 
-**Bildzeiten** misst `rr bench` (README § Befehle, `docs/ARCHITECTURE.md` § Messen), `riversim --lapse`
-den Zeitraffer im Fenster. Bildzeit und Aussehen hängen an der Pixelzahl: in der Größe messen und
-urteilen, in der gespielt wird (maximiertes Fenster oder `--size`), und Ausgabegröße und interne
-Auflösung mit ins Protokoll schreiben. Wer eine Meldung reproduziert, übernimmt deren Fenstergröße.
+**Bildzeiten** misst `rr bench` (README und `docs/ARCHITECTURE.md` § Messen im Renderer-Ordner),
+`riversim --lapse` den Zeitraffer im Fenster. Bildzeit und Aussehen hängen an der Pixelzahl: in der
+Größe messen und urteilen, in der gespielt wird (maximiertes Fenster oder `--size`), und
+Ausgabegröße und interne Auflösung mit ins Protokoll schreiben. Wer eine Meldung reproduziert,
+übernimmt deren Fenstergröße.
 
 ### Schwere Jobs
 
@@ -191,7 +192,7 @@ Felder), Header `simbridge/include/river_sim_bridge.h`. Der Renderer steht in
 **Ein Feld ergänzen.** Was ins Inventar `TerrainState` kommt, haben `WorldField`, `simexport` und der
 Fingerabdruck automatisch (als `sim_<name>`). Der Renderer sieht es erst, wenn es auch in `FIELDS` in
 `crates/sim/src/bridge.rs` steht. Die Beschreibung gehört in `FieldDocs.swift` und
-`docs/EXPORT_FORMAT.md`.
+`experiments/river-renderer/docs/EXPORT_FORMAT.md`.
 
 **Die C-ABI ändern.** Header, `Bridge.swift` und `ffi.rs` zusammen, bei einem Bruch auch die
 ABI-Version in allen dreien (Wächter: `crates/simbridge/tests/header.rs`). Ebenso sind die Rohwerte

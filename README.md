@@ -109,7 +109,7 @@ Die Rust-Seite, die erste Zeile ohne Swift und ohne GPU:
 ```sh
 cd experiments/river-renderer
 cargo test --release
-cargo test --release -p simbridge -p sim -p scene -p game --features game/bridge   # mit der echten Simulation
+cargo test --release -p simbridge -p sim -p scene -p game -p renderer --features game/bridge   # mit der echten Simulation
 ```
 
 ## Lizenz

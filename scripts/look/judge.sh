@@ -3,8 +3,9 @@
 #
 #   scripts/look/judge.sh <A-ordner> <B-ordner> [läufe je aufnahme, Standard 10]
 #
-# A ist der bisherige Stand, B der Versuch; beide Ordner kommen aus
-# scripts/look/shots.sh (absolute Pfade). Vor dem ersten Bewerter vergleicht
+# A ist der bisherige Stand, B der Versuch; beide Ordner
+# (absolute Pfade) schrieb scripts/look/shots.sh, das mit Godot entfallen ist: letzter
+# Stand in e6439904. Vor dem ersten Bewerter vergleicht
 # das Skript ihre `bedingungen.txt` (scripts/look/auswertung.py bedingungen)
 # und bricht bei Abweichung mit Exit 3 ab: anderer Rechner, Startweg (#260),
 # Renderer, Viewport, Stufe oder Faktor machen den Vergleich wertlos.

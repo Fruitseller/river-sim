@@ -656,7 +656,7 @@ BEWUSSTEN Physik-Neukalibrierung angehen.
 ## Verifikation
 
 - **CI:** `test` prüft bei jedem Push auf `main` und jedem PR den Sim-Kern. `rust-sim` prüft
-  Brücke, Sim-Thread, Weltstand und Spiel ohne GPU, wenn sich `SimCore/` oder
+  Brücke, Sim-Thread, Weltstand, Spiel und Renderer ohne GPU, wenn sich `SimCore/` oder
   `experiments/river-renderer/` ändert. Mess-/Sweep-Tests laufen nur mit `RS_MEASURE=1`.
   Laufzeit-Budget und Zahlen: `docs/ci-measurements.md`.
 - **Laufzeit:** `SimCore/.build/release/simperf --repeat 3` (Mess-Harness aus
@@ -667,8 +667,8 @@ BEWUSSTEN Physik-Neukalibrierung angehen.
 - **Headless-Tests:** `swift test -c release --package-path SimCore`
   (Debug ist bei diesen Grids zu langsam — Begründung in `AGENTS.md`
   § Befehle). Beim Iterieren
-  `--filter <methodName>` — **nicht** den Klassennamen, der
-  matcht 0 Tests. Wächter: `LongRunCollapse.swift` (kein Runaway/Kollaps),
+  `--filter <methodName>`: Datei- und Klassennamen weichen voneinander
+  ab, ein Muster ohne Treffer führt still 0 Tests aus. Wächter: `LongRunCollapse.swift` (kein Runaway/Kollaps),
   `RiverDynamicsTests.swift` (MFD-Splits, Braiding-Bänke, Becken→Meer, Stream-Map,
   Mäander in Produktion), `WorldSnapshotTests.swift` (Spielstand läuft
   bit-identisch weiter, alte Formatversion wird abgelehnt),
@@ -677,8 +677,8 @@ BEWUSSTEN Physik-Neukalibrierung angehen.
   Relaxations-Helfer `Terrain.relaxFraction`).
 - **Rust-Seite**, aus `experiments/river-renderer/`: `cargo test --release` ohne Swift und
   GPU, mit der echten Simulation
-  `cargo test --release -p simbridge -p sim -p scene -p game --features game/bridge`, mit GPU
-  zusätzlich `RR_GPU_TESTS=1`.
+  `cargo test --release -p simbridge -p sim -p scene -p game -p renderer --features game/bridge`,
+  mit GPU zusätzlich `RR_GPU_TESTS=1`.
 - **Echtzeit:** `riversim --check` ist Pflicht vor jeder Abgabe, die das Bild oder den Takt
   betrifft. `--strokes` prüft den Pinsel, `--lapse` den Zeitraffer, `--input` Maus und Tasten.
   Fenster-Messungen gelten nur bei sichtbarem Fenster und ohne fremde GPU-Last.
