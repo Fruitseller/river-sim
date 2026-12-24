@@ -1,19 +1,9 @@
-/// Werkzeug-Modi des Pinsels — der EINE Vertrag „Zahl → Terrain-Operation"
-/// zwischen Game-Layer und Sim (Issue #53; seit #79 hier in SimCore).
-///
-/// Vorher stand die Zuordnung „Zahl → Terrain-Operation" als `switch` über nackte
-/// Ints in der Brücke und die Zahlen selbst verstreut im Game-Layer (Tool-Index
-/// der Button-Tabelle, `current_tool == 3` fürs Einebnen-Ziel, `mode == 5` für den
-/// Spitzhacken-Strich, Tastatur-Offset). Ein neues Werkzeug hieß: fünf Stellen
-/// finden. Jetzt ist es EINE Zeile in `Main.gd`s Werkzeug-Tabelle und EIN `case`
-/// hier — beide in derselben Reihenfolge, weil GDScript nur die Zahl übergeben
-/// kann.
-///
-/// Liegt seit Issue #79 in SimCore, nicht in der Extension: der Typ hängt nur an
-/// `Terrain`, und hier ist er headless AUSFÜHRBAR — `ToolContractTests` prüft die
-/// Rohwerte gegen die Tabelle in `Main.gd` und das Routing jedes `case` als
-/// Verhaltens-Test auf einem echten Terrain (statt wie früher per
-/// Quelltext-Parsing des `switch` in der Brücke).
+/// Werkzeug-Modi des Pinsels: der EINE Vertrag „Zahl → Terrain-Operation"
+/// zwischen Spiel und Sim (Issue #53). Die Rohwerte stehen auch in der
+/// C-Schnittstelle (`experiments/river-renderer/simbridge/include/river_sim_bridge.h`)
+/// und in den Rust-Kisten: ein neues Werkzeug kommt hinten an, vorhandene
+/// Zahlen bleiben. Das Routing jedes `case` prüft `ToolContractTests` auf einem
+/// echten Terrain.
 public enum BrushTool: Int, CaseIterable {
     case raise = 0
     case lower = 1
@@ -26,9 +16,8 @@ public enum BrushTool: Int, CaseIterable {
     case pickaxe = 5
 
     /// Führt den Hieb auf dem Terrain aus. `target` gilt nur fürs Einebnen; die
-    /// übrigen Werkzeuge ignorieren ihn (Godot kann keine optionalen Argumente
-    /// über die Brücke schicken, deshalb EIN Signatur-Satz für alle). Nicht-endliche
-    /// Parameter führen bei allen Werkzeugen zum No-op.
+    /// übrigen Werkzeuge ignorieren ihn. Nicht-endliche Parameter führen bei
+    /// allen Werkzeugen zum No-op.
     public func apply(to terrain: Terrain, gx: Double, gz: Double, radiusWorld: Double,
                       strength: Double, target: Double) {
         guard gx.isFinite && gz.isFinite && radiusWorld.isFinite && strength.isFinite && target.isFinite,

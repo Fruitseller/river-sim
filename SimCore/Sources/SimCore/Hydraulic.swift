@@ -23,10 +23,9 @@ public struct HydraulicParams: Sendable, Codable, Equatable {
     public var poolDepth = 0.03     // ab dieser Wassertiefe (hf−h) gilt eine Zelle als SEE (= See-Render-Schwelle): Tropfen deponiert dort sein Sediment (Delta) und läuft am Auslass weiter. Flacheres Ponding (Auen-Washes) behandeln Tropfen normal — sie sollen es CARVEN und damit entwässern, nicht überspringen (0.02 ließ Tropfen auf den Ebenen permanent teure Ketten-Sprünge machen → FPS-Einbruch)
     public var poolSedimentKeep = 0.1 // Sediment-Anteil, der den See überlebt (nickmcd: −90% beim Drain)
     // ---- Mäander-Kanal-Reconciliation (isChannel-Maske) ----
-    // Der Mäander-Kanal carvt sein Bett selbst (Terrain.meanderStamp), der
-    // Droplet-Pfad kannte diese Maske bisher nicht (nur der Grid-Pfad, via
-    // cfg.channelErodeDamp) — in Produktion (hydraulicEnabled) arbeiteten
-    // Kanal und Tropfen also gegeneinander. GEMESSEN (n=256, 3 Seeds, 40k+150k J.,
+    // Der Mäander-Kanal carvt sein Bett selbst (Terrain.meanderStamp); ohne
+    // Maske arbeiten Kanal und Tropfen gegeneinander (im Grid-Pfad dämpft
+    // cfg.channelErodeDamp). GEMESSEN (n=256, 3 Seeds, 40k+150k J.,
     // Bett-Tiefe der Kanalzellen gegen die Aue, testChannelBedSurvivesDroplets):
     // Nur die DEPOSITION ist der Konflikt — sie schüttet das Bett zu (14–15% der
     // Betten lagen über ihrer Aue). Die Tropfen-EROSION im Bett zieht dagegen in
@@ -342,7 +341,7 @@ public enum Hydraulic {
                 // (Eis ∪ Gürtelbett) nehmen nichts an — `Bed.deposit` liefert 0,
                 // der nicht abgelegte Rest bleibt in Suspension und erreicht
                 // das Bett erst hinter der Sperre (physisch: der Sander am
-                // Gletschertor). Bis #96 stand das Gate hier ausgeschrieben.
+                // Gletschertor).
                 if f >= 1 { return amount - bed.deposit(k, amount) }
                 return amount - bed.deposit(k, amount * f)
             }
@@ -400,10 +399,8 @@ public enum Hydraulic {
                     dirY = dirY * p.inertia - gradY * (1 - p.inertia)
                     let len = (dirX * dirX + dirY * dirY).squareRoot()
                     // Beide Abbrüche sind so formuliert, dass ein NaN sie auslöst
-                    // (jeder Vergleich mit NaN ist falsch): ohne das lief ein NaN bis
-                    // zum `Int(px)` im nächsten Schritt und brach dort ab (Trap).
-                    // Für endliche Werte gleichwertig zur vorigen Form, ohne
-                    // zusätzliche Prüfung je Schritt.
+                    // (jeder Vergleich mit NaN ist falsch): sonst liefe ein NaN bis
+                    // zum `Int(px)` im nächsten Schritt und bräche dort ab (Trap).
                     guard len >= 1e-9 else { break }
                     dirX /= len; dirY /= len
                     let npx = px + dirX, npy = py + dirY

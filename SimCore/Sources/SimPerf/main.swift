@@ -3,12 +3,9 @@ import SimCore
 
 // Mess-Harness für Issue #43 („erst messen, dann schrauben").
 //
-// Läuft die PRODUKTIONS-Konfiguration headless — und zwar den benannten Wert
-// `SimConfig.production` selbst (Issue #97), nicht mehr einen Nachbau seiner
-// zwei Schalter. Der Nachbau war nötig, solange die Konfiguration in der
-// unerreichbaren Extension stand; er trug damit auch das Risiko, still gegen
-// die Produktion zu driften, während Kopfzeile und `--hash` behaupten, sie zu
-// spiegeln. Zu den Ebenen: AGENTS.md „Drei Konfigurations-Ebenen".
+// Läuft die PRODUKTIONS-Konfiguration headless, den benannten Wert
+// `SimConfig.production` selbst (Issue #97). Zu den Ebenen: AGENTS.md „Drei
+// Konfigurations-Ebenen".
 //
 // NICHT von dort kommt der Einlauf: `SimConfig.productionSettleYears` gilt für
 // die Generierung im Spiel, hier ist der Einlauf die Messgröße `--warmup`.
@@ -93,16 +90,8 @@ if flag("--no-avalanche") { cfg.iceAvalancheSlopeHi = 0 }
 
 // MARK: - Lauf
 
-// `Terrain(config:seed:)` GENERIERT bereits — der reine Allokations-Weg ist
-// `init(allocating:)` und existiert nur für den Snapshot-Pfad. Der zusätzliche
-// `generate`-Aufruf, der hier stand, war deshalb nicht nur doppelte Arbeit,
-// sondern verstellte die Messwelt: `generate` leert `veg` NICHT, und der
-// Sukzessions-Pass liest über den Samen-Druck (`vegDispersalRadius`) das
-// VORHANDENE Feld. Ein zweiter Lauf startet also mit dem Samen-Druck des ersten
-// (gemessen und gepinnt in `TerrainAPITests.testGenerateResetsAnAgedTerrain`).
-// Der Harness misst damit eine Vegetation, die keine frisch generierte
-// Produktionswelt hat — und `veg` ist über `vegDamp` an die Erosion gekoppelt,
-// also nicht bloß Optik.
+// `Terrain(config:seed:)` GENERIERT bereits, ein `generate`-Aufruf danach wäre
+// doppelte Arbeit.
 //
 // ABWEICHUNG zur Produktion, bewusst: die Brücke generiert mit
 // `settleYears: SimConfig.productionSettleYears` (3000 J. echte Physik in

@@ -30,7 +30,7 @@ public enum BasinRole: UInt8, Sendable {
 }
 
 /// Der Simulationskern: hält alle Felder und führt die Landschaftsentwicklung
-/// aus. Kennt bewusst KEIN Godot — dadurch headless mit XCTest testbar.
+/// aus. Kennt bewusst KEINE Darstellung — dadurch headless mit XCTest testbar.
 ///
 /// Entwässerung über Priority-Flood (Barnes et al.) → füllt Senken, damit Flüsse
 /// bis zum Meer routen; Seen = Zellen mit Füllhöhe > Geländehöhe. Zwei Netze mit
@@ -236,7 +236,7 @@ public final class Terrain {
     /// Perzentile der aktuellen Landhöhen statt absoluter Werte. Wird in
     /// `updateHeightBands()` (Anfang von `updateVegetation`, also einmal je
     /// Zeitschritt) neu abgeleitet und ist die EINZIGE Quelle sowohl für die
-    /// Vegetation im Sim-Kern als auch für die Biom-Färbung in der GDExtension.
+    /// Vegetation im Sim-Kern als auch für die Biom-Färbung in `SimRender`.
     public private(set) var heightBands: HeightBands
 
     // Entwässerung
@@ -421,8 +421,7 @@ public final class Terrain {
     private var beltCouplingCarry: Double = 0
 
     /// Frisches Terrain: Puffer anlegen UND generieren. Der Default-Seed steht
-    /// in `RenderContract` — er ist dieselbe Zahl, die die Godot-Schicht anzeigt
-    /// und die GDExtension für ihr erstes Terrain nimmt (Issue #51).
+    /// in `RenderContract` (Issue #51).
     /// `settleYears`: Einlauf der Generierung, s. `generate(seed:settleYears:)`.
     public convenience init(config: SimConfig = SimConfig(),
                             seed: UInt32 = RenderContract.defaultSeed,
@@ -1001,7 +1000,7 @@ public final class Terrain {
     }
 
     /// Seespiegel sofort auf den Füllstand setzen — für Spieler-Eingriffe
-    /// (sculpt → recomputeFlow): deren Feedback soll instantan sein, nur die
+    /// (`recomputeFlowAfterEdit`): deren Feedback soll instantan sein, nur die
     /// Sim-Dynamik (Plug/Breach am Auslass) ist träge.
     public func snapWaterLevel() { waterLevel = hf }
 
@@ -1166,7 +1165,7 @@ public final class Terrain {
     /// Baut die **fixen** Anteile des Gesteinsfelds: die geneigte, gefaltete
     /// Schichtebene (`lithBed`) und die Härte-Provinzen (`lithProvince`). Beide
     /// hängen ausschließlich am Seed → gleicher Seed, gleiches Feld (Wächter:
-    /// `Lithology.testFieldIsDeterministicPerSeed`).
+    /// `Lithology.testFieldSpansHardAndSoftRockPerSeed`).
     ///
     /// Eigener Noise-/PRNG-Zweig (`seed ^ 0x1170`), damit die Lithologie NICHT mit
     /// Relief (`seed`) oder Tektonik (`seed ^ 0x5eed`) korreliert: sonst läge jede
@@ -1544,7 +1543,7 @@ public final class Terrain {
         let accum = cfg.snowAccumPerYear
         let base = 1 / max(1e-9, cfg.snowTurnoverYears)
         let melt = cfg.snowMeltPerKYear
-        // Zeitloser Aufruf (Sculpt-Pfad, `SimNode.recomputeFlow`): nur die
+        // Zeitloser Aufruf (Sculpt-Pfad, `recomputeFlowAfterEdit`): nur die
         // Temperatur nachziehen, die Bilanz bleibt Byte für Byte stehen.
         let holdSnow = (dt == 0)
         h.withUnsafeBufferPointer { hb in
@@ -1599,7 +1598,7 @@ public final class Terrain {
 
     /// Landanteile mit Schneedeckung über den beiden Band-Schwellen — die
     /// Rückprojektion des Schneefelds auf eine HÖHE für `HeightBands`
-    /// (Waldgrenze, Shader-Durchreichung). `nil` = Klima aus → Perzentil-Rückfall.
+    /// (Waldgrenze). `nil` = Klima aus → Perzentil-Rückfall.
     ///
     /// Sequenzielle Integer-Zählung: das Ergebnis hängt an keiner Summationsreihen-
     /// folge und ist damit bit-genau reproduzierbar.
@@ -2293,7 +2292,7 @@ public final class Terrain {
     /// Bauform wie `snowCoverage`. EINZIGE Quelle der Formel; der Färbungs-Loop in
     /// `SimRender.TerrainColorRenderer` ruft sie über den rohen Puffer auf, statt
     /// sie ein zweites Mal hinzuschreiben. Wächter:
-    /// `Glacier.testIceCoverIsTheSingleSourceForColouring`.
+    /// `Glacier.testIceCoverageSaturatesWithThickness`.
     @inline(__always) public static func iceCoverage(thickness: Double, ref: Double) -> Double {
         thickness / (thickness + ref)
     }
@@ -2731,7 +2730,7 @@ public final class Terrain {
     ///
     /// `dtYears` steuert NUR die Ratenbegrenzung des Becken-Wasserhaushalts
     /// (Issue #11); 0 = Zielstand sofort übernehmen (Generierung, Breach-Spin-up,
-    /// Spieler-Eingriff via `SimNode.recomputeFlow`) — alles andere ist
+    /// Spieler-Eingriff via `recomputeFlowAfterEdit`) — alles andere ist
     /// dt-unabhängig.
     public func computeFlow(includeMFD: Bool = true, dtYears: Double = 0) {
         mark("computeRain")
@@ -5168,8 +5167,7 @@ public final class Terrain {
     // MARK: - Sculpting (Spieler-Eingriff)
 
     /// Zieht nach einem Geländeeingriff alles nach, was UNMITTELBAR an der Höhe
-    /// hängt — die feste Reihenfolge dahinter (Issue #93: sie stand bis dahin in
-    /// der GDExtension, also bei einem Aufrufer statt beim Besitzer):
+    /// hängt, in fester Reihenfolge (Issue #93):
     ///
     /// 1. `computeFlow` — Entwässerung neu, damit Flüsse dem Strich folgen.
     /// 2. `snapWaterLevel` — der Darstellungs-Seespiegel snappt mit:
@@ -8351,8 +8349,7 @@ public final class Terrain {
     }
 
     /// Aktuell wirkende Servo-Hebung (pro 100 Jahre) aus dem robusten Relief-
-    /// Signal. EINZIGE Quelle für `step()` und die Diagnose-Anzeige — beide
-    /// hatten die Formel früher dupliziert und konnten auseinanderlaufen.
+    /// Signal. EINZIGE Quelle für `step()` und die Diagnose-Anzeige.
     public func reliefServoRate() -> Double {
         reliefServoRate(reliefSignal: landReliefRobust())
     }

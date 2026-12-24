@@ -403,12 +403,11 @@ public final class MeanderState {
 
     // MARK: - Initialisierung aus der D8-Entwässerung
 
-    /// Tract die großen Läufe aus der Entwässerung (Quelle = große Zelle ohne
+    /// Trasst die großen Läufe aus der Entwässerung (Quelle = große Zelle ohne
     /// großen Zufluss-Nachbarn; dann der Empfänger-Kette bis Meer/See folgen) und
     /// resampled sie auf `spacing`. EINZIGE Trasse im Projekt: die Render-Seite
     /// (`SimRender.RiverRibbonRenderer`) baut ihre Bänder aus den fertigen
-    /// `terrain.meander.channels` und trasst nicht selbst — der frühere Zwilling
-    /// `SimNode.buildRivers` ist mit f3556c8 entfallen.
+    /// `terrain.meander.channels` und trasst nicht selbst.
     ///
     /// Mismatch der Pufferlängen, leere Terrains sowie Empfänger-Indizes außerhalb
     /// des Gitters (`r < 0 || r >= n*n`) werden defensiv abgefangen.

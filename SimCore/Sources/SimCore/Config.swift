@@ -45,8 +45,7 @@ public struct SimConfig: Sendable, Codable, Equatable {
     public var floor: Double = -0.3   // tiefster Punkt (Tiefseegraben)
     /// Höchste Höhe, die ein Werkzeug setzt (Deckel von Pinsel und Einebnen,
     /// `Terrain.applyDelta`/`flatten`); zusammen mit `floor` der Höhenbereich,
-    /// den die Darstellung einplanen muss (Kachel-AABBs in `Main.gd`, über
-    /// `SimNode.heightCeiling`). Bewusst `static` und nicht im Spielstand:
+    /// den die Darstellung einplanen muss. Bewusst `static` und nicht im Spielstand:
     /// eine neue gespeicherte Stellschraube bräche das Laden älterer Dateien
     /// (synthetisiertes `Codable` verlangt jeden Schlüssel), und der Wert hat
     /// sich nie je Welt unterschieden (Issue #254).
@@ -265,7 +264,7 @@ public struct SimConfig: Sendable, Codable, Equatable {
     /// 0.6 — Härteverhältnis weich:hart = 4:1. Das Mittel von K bleibt bei 1
     /// (`hard` ist im Mittel ≈ 0), deshalb verschiebt der Kontrast die GLOBALE
     /// Erosionsrate nicht (Härte-Mittel gemessen |mean| < 0.15, Wächter
-    /// `testFieldIsDeterministicPerSeed`). Reale Spannen sind größer
+    /// `testFieldSpansHardAndSoftRockPerSeed`). Reale Spannen sind größer
     /// (Granit:Schiefer ≈ 1:10); 0.6 ist bewusst konservativ gewählt, weil der
     /// weiche Arm die Erosion beschleunigt und der Relief-Wächter Marge braucht —
     /// gemessen ist der EXTREMFALL (`lithHardBias = −1`, also K ≥ 1.0 auf der
@@ -1090,7 +1089,7 @@ public struct SimConfig: Sendable, Codable, Equatable {
     /// Ab dieser DECKUNG zählt eine Zelle für das Höhenband als beschneit
     /// (`HeightBands.snowStart`) — und damit für die WALDGRENZE.
     /// Die Färbung liest das Feld je Zelle; die Waldgrenze bleibt eine HÖHE
-    /// (`HeightBands`-Vertrag, reist im Spielstand mit und geht an den Shader),
+    /// (`HeightBands`-Vertrag, reist im Spielstand mit),
     /// wird aber aus dem Feld zurückgerechnet: gemessener Landanteil mit Deckung
     /// über dieser Schwelle → Höhenquantil, das genau diesen Anteil abschneidet.
     /// „Schneezone = Flächenanteil X" gilt also weiter, aber X ist GEMESSEN statt
@@ -1099,8 +1098,7 @@ public struct SimConfig: Sendable, Codable, Equatable {
     public var snowBandCoverStart: Double = 0.5
     /// Ab dieser Deckung gilt eine Zelle als voll beschneit (`snowFull`).
     /// Reiner BAND-Parameter: die Färbung liest seit #33 das Feld je Zelle, die
-    /// obere Bandgrenze hält nur noch `HeightBands` wohlgeformt und geht als
-    /// Zahl an Shader/Diagnose.
+    /// obere Bandgrenze hält nur noch `HeightBands` wohlgeformt.
     /// 0.8 ⇒ `S ≥ 4·snowCoverRef = 0.4`, knapp unter der asymptotischen
     /// Obergrenze der Deckung (gemessen n=832, Seed 1337: Smax 0.660 bei der
     /// Generierung → Deckung 0.87). VERWORFEN 0.85: das Voll-Band war schon bei
@@ -1208,7 +1206,7 @@ public struct SimConfig: Sendable, Codable, Equatable {
     /// (`m/snowAccumPerYear = rain · f_schnee · (c·T)/(1/τ₀ + c·T) ≤ rain`, s.
     /// oben) — im normalen Lauf bindet der Deckel deshalb nie. Er bindet in genau
     /// einem Fall, und dafür ist er da: der SPIELER trägt eine beschneite Kuppe ab
-    /// (`sculpt`/`flatten` → `SimNode.recomputeFlow`). Dann steht die Temperatur
+    /// (`sculpt`/`flatten` → `Terrain.recomputeFlowAfterEdit`). Dann steht die Temperatur
     /// sofort auf Tieflandwert, die Schneebilanz aber noch auf dem alten Vorrat
     /// (`updateClimate(dt: 0)` zieht bewusst nur die Temperatur nach) — der rohe
     /// Schmelzterm wäre für einen Schritt `30·T·S`, bei T = 11 °C und S = 1.0 also
@@ -2038,8 +2036,8 @@ public struct SimConfig: Sendable, Codable, Equatable {
     /// (n=96, Seed 1337: max−min 0.526).
     ///
     /// Was die Werkzeuge je AUFRUF bewegen (Pinselgewicht w ∈ 0..1, Stärke am
-    /// UI-Maximum: der Slider deckelt bei 3, und `Main.gd` skaliert den
-    /// Zieh-Strich auf `Stärke · min(Δt, 0.05) · 60`, bei 60 fps also ≈ 3):
+    /// UI-Maximum 3; das Spiel skaliert den Zieh-Strich auf
+    /// `Stärke · min(Δt, 0.05) · 60`, bei 60 fps also ≈ 3):
     /// * **Einebnen** `(Ziel − h) · min(1, 0.18·Stärke) · w`, also
     ///   0.54·(Ziel − h)·w. Ein Strich über einen Hang mit ≥ 0.074 Höhen-
     ///   differenz (bei vollem w) erreicht die volle Störung SOFORT — genau der
@@ -2049,7 +2047,7 @@ public struct SimConfig: Sendable, Codable, Equatable {
     ///   Aufruf UNTER der vollen Störung (≈ 45 % bei w = 1) und summiert sich
     ///   erst über mehrere gehaltene Frames auf. Antippen stört also nur
     ///   teilweise, längeres Modellieren voll.
-    /// * **Spitzhacke** `−0.02·Stärke·w²` (Main.gd fährt hier Stärke ×1.5) und
+    /// * **Spitzhacke** `−0.02·Stärke·w²` (das Spiel fährt hier Stärke ×1.5) und
     ///   **Glätten** `(3×3-Mittel − h)·0.30·Stärke·w` liegen dazwischen und
     ///   summieren sich ebenso über die Striche.
     public var disturbanceFullChange: Double = 0.04
@@ -2166,10 +2164,9 @@ public struct SimConfig: Sendable, Codable, Equatable {
 
 extension SimConfig {
     /// Die Konfiguration, die in Produktion wirklich läuft: `SimConfig()` plus
-    /// die zwei reinen Laufzeit-Schalter. Sie steht als EIN benannter Wert hier,
-    /// weil sie vorher in sechs handgepflegten Kopien lag (Brücke,
-    /// Mess-Harness, vier Teststellen) — nichts verband sie, und `SimConfig()`
-    /// allein war damit eine Konfiguration, die nichts fährt.
+    /// die zwei Laufzeit-Schalter. Der EINE benannte Wert dafür: Brücke,
+    /// Mess-Harness und produktionsnahe Tests lesen ihn, statt die Schalter
+    /// selbst zu setzen.
     ///
     /// Warum die zwei Schalter nicht einfach Defaults werden: die drei
     /// Konfigurations-Ebenen laufen absichtlich auseinander (AGENTS.md „Drei
@@ -2189,7 +2186,7 @@ extension SimConfig {
     /// Messreihen, die produktionsnah, aber mit abweichender Auflösung oder
     /// eigenem κ messen (`SimCoreTests/EndorheicEvaporation.swift`). Damit
     /// bleibt das Delta zum Core-Default auch dort eine Ableitung statt einer
-    /// siebten Kopie.
+    /// Kopie.
     public mutating func enableProductionPerformance() {
         hydraulicSkipWaterSpawns = true
         meanderSpatialCutoffIndex = true

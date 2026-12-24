@@ -37,9 +37,8 @@ public struct SimplexNoise {
         for k in 0..<512 { perm[k] = p[k & 255] }
     }
 
-    /// 2D-Simplex-Noise (nach Gustavson), deterministisch über eine Permutationstabelle.
-    /// Rückgabe ~[-1, 1]. Nicht-endliche (NaN, ±inf) oder extrem große Koordinaten
-    /// werden defensiv auf 0 gefaltet (neutraler Nullpunkt), um fatale
+    /// Nicht-endliche (NaN, ±inf) oder extrem große Koordinaten liefern
+    /// defensiv 0 (neutraler Nullpunkt), um fatale
     /// Double-to-Int-Konvertierungsfehler zu verhindern.
     public func value(_ xin: Double, _ yin: Double) -> Double {
         guard xin.isFinite && yin.isFinite,

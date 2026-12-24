@@ -14,11 +14,9 @@ import Foundation
 /// ist als FLÄCHENANTEIL definiert, nicht als Höhe. Sie zieht mit der abklingenden
 /// Hebung (Issue #13) mit, ohne dass jemand die Farben nachziehen muss.
 ///
-/// **Warum das die Gipfelzone auch nach oben begrenzt.** Der Anteil über
-/// `snowStart` ist per Konstruktion `1 − bandSnowPercentile` — flacht das Terrain
-/// ab, wird der Schnee nicht großflächig (kein „halbe Insel weiß"), er wandert nur
-/// auf die dann höchsten Grate. (Für den Schnee gilt das seit Issue #33 nicht
-/// mehr — s. den nächsten Absatz.)
+/// **Warum das die Gipfelzone auch nach oben begrenzt.** Der Flächenanteil über
+/// einer Grenze ist per Konstruktion `1 − Perzentil` — flacht das Terrain ab,
+/// wird die Zone nicht großflächig, sie wandert nur auf die dann höchsten Grate.
 ///
 /// **Ausnahme SCHNEE seit Issue #33.** `snowStart`/`snowFull` sind die einzigen
 /// Bänder, die NICHT mehr aus einem konfigurierten Perzentil kommen: sie werden
@@ -31,11 +29,8 @@ import Foundation
 /// `HeightBandTests.testSnowZoneFollowsTheClimateNotAFixedLandFraction`.
 ///
 /// **Eine Quelle für Sim und Färbung.** `updateVegetation` (SimCore) und die
-/// Biom-Färbung (`SimRender.TerrainColorRenderer`, bis Issue #80 in der Brücke)
-/// hielten bis Issue #4 zwei Kopien derselben Höhen-/Hang-/Feuchte-Logik mit
-/// auseinanderlaufenden Konstanten (Höhenabfall ab 0.5 bzw. 0.6, Regenfaktor
-/// 1.3 bzw. 1.2). Beide lesen jetzt `Terrain.heightBands` und
-/// `Terrain.vegetationSuitability`.
+/// Biom-Färbung (`SimRender.TerrainColorRenderer`) lesen beide
+/// `Terrain.heightBands` und `Terrain.vegetationSuitability`.
 /// `Codable`: die Bänder reisen im Spielstand mit (Issue #8) — nach dem Laden
 /// muss die Färbung sofort stimmen, ohne auf den nächsten Sim-Schritt zu warten.
 public struct HeightBands: Equatable, Sendable, Codable {
@@ -112,9 +107,7 @@ public struct HeightBands: Equatable, Sendable, Codable {
     }
 
     /// Wahrscheinlichkeit, dass ein Baum an dieser Höhe Nadel- statt Laubbaum ist
-    /// (0.1 … 0.9 wie vor Issue #4, nur an das Höhenband gekoppelt). Das
-    /// Kronendach (#152) rechnet dieselbe Formel je Pixel in
-    /// `game/shaders/terrain.gdshader` (`conifer_share`) aus `coniferLow/High`.
+    /// (0.1 … 0.9 wie vor Issue #4, nur an das Höhenband gekoppelt).
     @inline(__always) public func coniferShare(_ v: Double) -> Double {
         min(0.9, max(0.1, (v - coniferLow) / max(1e-6, coniferHigh - coniferLow)))
     }
