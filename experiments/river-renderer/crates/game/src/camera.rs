@@ -28,7 +28,7 @@ const FOLLOW: f32 = 0.25;
 const FOLLOW_ON: f32 = 1.0;
 /// Luft zwischen Auge und Gelände.
 const CLEARANCE: f32 = 0.6;
-/// Der Weg zum gemerkten Blick und zurück: So viel länger (s) dauert er über eine ganze Weltbreite, so hoch
+/// Der Weg zu einer Ansicht, zum gemerkten Blick und zurück: So viel länger (s) dauert er über eine ganze Weltbreite, so hoch
 /// steigt er im Verhältnis zur Strecke mindestens, und so viel Luft bleibt unterwegs.
 const TRAVEL_SECONDS: f32 = 0.8;
 const TRAVEL_RISE: f32 = 0.15;
@@ -97,12 +97,19 @@ struct Glide {
     t: f32,
     seconds: f32,
     lift: f32,
+    /// So tief steckte das Auge am Anfang im Boden, nach einem Flug durch den Berg.
+    deep: f32,
 }
 
 impl Glide {
+    /// So viel des Wegs fehlt noch, 1…0.
+    fn rest(t: f32) -> f32 {
+        0.5 + 0.5 * (t * PI).cos()
+    }
+
     /// Lage der Kamera, wenn sie bei `to` ankommt.
     fn at(&self, to: Fly, t: f32) -> Fly {
-        let rest = 0.5 + 0.5 * (t * PI).cos();
+        let rest = Self::rest(t);
         let up = Vec3::Y * self.lift * (t * PI).sin().powi(2);
         Fly { pos: to.pos + self.eye * rest + up, yaw: to.yaw + self.yaw * rest, pitch: to.pitch + self.pitch * rest }
     }
@@ -151,10 +158,8 @@ pub enum Recall {
 
 pub struct GameCamera {
     pub orbit: Orbit,
-    /// Laufende Fahrt zu einer Ansicht: Start, Ziel, Zeit.
-    drive: Option<(Orbit, Orbit, f32)>,
     fly: Option<Fly>,
-    /// Nach dem Flug auf den Orbit, und zum gemerkten Blick und zurück.
+    /// Nach dem Flug auf den Orbit, zu einer Ansicht, zum gemerkten Blick und zurück.
     glide: Option<Glide>,
     mark: Option<Mark>,
     /// Weg, den eine Grenze der letzten Raste des Mausrads geschluckt hat, s. `notch`.
@@ -167,7 +172,7 @@ pub struct GameCamera {
 impl GameCamera {
     pub fn new() -> GameCamera {
         let orbit = Orbit { target: Vec3::ZERO, dist: 135.0, yaw: 0.7, pitch: 0.85 };
-        GameCamera { orbit, drive: None, fly: None, glide: None, mark: None, over: 0.0, follow: 0.0, world: 112.0 }
+        GameCamera { orbit, fly: None, glide: None, mark: None, over: 0.0, follow: 0.0, world: 112.0 }
     }
 
     /// Die Größe der Welt, bei jedem übernommenen Stand. `other`: Es ist eine andere als bisher.
@@ -190,7 +195,7 @@ impl GameCamera {
     /// Orbit ↔ freier Flug, ohne Sprung im Bild: Der Orbit greift den Punkt auf, auf
     /// den der Flug blickt, höchstens am Rand der Welt.
     pub fn toggle_fly(&mut self, ground: &Ground) {
-        (self.drive, self.over) = (None, 0.0);
+        self.over = 0.0;
         let camera = self.camera(ground);
         self.glide = None;
         let pos = camera.position();
@@ -218,6 +223,7 @@ impl GameCamera {
                     t: 0.0,
                     seconds: PRESET_SECONDS,
                     lift: 0.0,
+                    deep: 0.0,
                 });
             }
         }
@@ -225,7 +231,7 @@ impl GameCamera {
 
     /// Ist die Kamera zu einer Ansicht oder zum gemerkten Blick unterwegs? Ein Klick träfe irgendetwas auf dem Weg.
     pub fn travelling(&self) -> bool {
-        self.drive.is_some() || self.glide.as_ref().is_some_and(|g| g.lift > 0.0)
+        self.glide.as_ref().is_some_and(|g| g.lift > 0.0)
     }
 
     /// Gibt es auf dieser Insel einen gemerkten Blick?
@@ -265,7 +271,7 @@ impl GameCamera {
                 (View::Fly(f), (f.pos + look * dist.unwrap_or(0.0)).xz(), dist.unwrap_or(DIST_MIN))
             }
             None => {
-                let o = self.drive.map_or(self.orbit, |d| d.1);
+                let o = self.orbit;
                 (View::Orbit(o), o.target.xz(), o.dist)
             }
         };
@@ -277,7 +283,7 @@ impl GameCamera {
         let from = Fly::of(&self.camera(ground));
         let (change, slack) = (level(ground, spot.at, spot.dist) - spot.level, GROUND_SLACK * spot.dist);
         let rise = Vec3::Y * (change - change.clamp(-slack, slack));
-        (self.drive, self.glide, self.over, self.follow) = (None, None, 0.0, 0.0);
+        (self.glide, self.over, self.follow) = (None, 0.0, 0.0);
         match spot.view {
             View::Orbit(o) => (self.orbit, self.fly) = (Orbit { target: o.target + rise, ..o }, None),
             View::Fly(f) => self.fly = Some(Fly { pos: f.pos + rise, ..f }),
@@ -292,6 +298,7 @@ impl GameCamera {
             t: 0.0,
             seconds: PRESET_SECONDS + TRAVEL_SECONDS * (way / self.world).min(1.0),
             lift: 0.0,
+            deep: (ground.at(from.pos.xz()) + CLEARANCE - from.pos.y).max(0.0),
         };
         // So hoch, dass sie über alles hinwegkommt, was dazwischen liegt.
         let needed = (3..=61).map(|k| {
@@ -311,7 +318,7 @@ impl GameCamera {
                 f.pitch = (f.pitch - d.y * TURN).clamp(-1.55, 1.55);
             }
             None => {
-                (self.drive, self.over) = (None, 0.0);
+                self.over = 0.0;
                 self.orbit.yaw -= d.x * TURN;
                 self.orbit.pitch = (self.orbit.pitch + d.y * TURN).clamp(*PITCH.start(), *PITCH.end());
             }
@@ -320,7 +327,7 @@ impl GameCamera {
 
     /// Abstand ändern: `add` Einheiten am Rad, dann mal `times`.
     pub fn zoom(&mut self, add: f32, times: f32) {
-        (self.drive, self.over) = (None, 0.0);
+        self.over = 0.0;
         let dist = self.orbit.dist;
         let least = if dist < DIST_MIN { DIST_LAND } else { DIST_MIN };
         self.orbit.dist = (dist_at(way(dist) + add) * times).clamp(least, self.world * DIST_MAX);
@@ -346,22 +353,6 @@ impl GameCamera {
             f.pos += v.normalize_or_zero() * self.world / 15.0 * if d.fast { 4.0 } else { 1.0 } * dt;
             return;
         }
-        if let Some((from, to, t)) = &mut self.drive {
-            *t += dt / PRESET_SECONDS;
-            // Sinus, weich an beiden Enden.
-            let k = 0.5 - 0.5 * (t.min(1.0) * PI).cos();
-            let mix = |a: f32, b: f32| a + (b - a) * k;
-            self.orbit = Orbit {
-                target: from.target.lerp(to.target, k),
-                dist: mix(from.dist, to.dist),
-                yaw: mix(from.yaw, to.yaw),
-                pitch: mix(from.pitch, to.pitch),
-            };
-            if *t >= 1.0 {
-                self.drive = None;
-            }
-            return;
-        }
         let edge = self.edge();
         let o = &mut self.orbit;
         let (s, c) = o.yaw.sin_cos();
@@ -385,7 +376,8 @@ impl GameCamera {
             (Some(g), _) => {
                 let mut now = g.at(to, g.t);
                 if g.lift > 0.0 {
-                    now.pos.y = now.pos.y.max(ground.at(now.pos.xz()) + CLEARANCE);
+                    let least = CLEARANCE - g.deep * Glide::rest(g.t);
+                    now.pos.y = now.pos.y.max(ground.at(now.pos.xz()) + least);
                 }
                 now.camera()
             }
@@ -439,12 +431,11 @@ impl GameCamera {
             Preset::River { dist, pitch, upstream } => river_view(scene, ground, from, dist, pitch, upstream)?,
         };
         to.dist = to.dist.clamp(DIST_MIN, self.world * DIST_MAX);
-        // Über den kürzeren Bogen drehen, nicht einmal um die Insel.
-        to.yaw = from.yaw + (to.yaw - from.yaw + PI).rem_euclid(TAU) - PI;
         if jump {
-            (self.orbit, self.drive, self.glide) = (to, None, None);
+            (self.orbit, self.glide) = (to, None);
         } else {
-            self.drive = Some((from, to, 0.0));
+            let at = to.target.xz();
+            self.travel(Spot { view: View::Orbit(to), at, dist: to.dist, level: level(ground, at, to.dist) }, ground);
         }
         Ok(())
     }
@@ -965,6 +956,9 @@ mod tests {
             if k % 2 == 0 {
                 cam.recall(7, 0.0, &g);
             }
+            path.extend(ride(&mut cam, &g));
+            // Und weiter zu F1, F2 oder F3.
+            cam.preset(&PRESETS[k % 3], &s, &g, 1.6, false).unwrap();
             path.extend(ride(&mut cam, &g));
             for w in path.windows(2) {
                 let ([way, turn], p) = (moved(&w[0], &w[1]), w[1].position());
