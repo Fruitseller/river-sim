@@ -216,7 +216,9 @@ fn finish(
         let arm = out.iter().enumerate().any(|(o, r)| o != k && arm(r));
         (arm && may_turn(turned, end) || left_dry(input, &out[k], turned)).then_some((from[k], end))
     };
-    let left: Vec<_> = (0..out.len()).filter_map(left).collect();
+    let mut left: Vec<_> = (0..out.len()).filter_map(left).collect();
+    // Enden mehrere Stücke derselben Mittellinie, zuerst das oberste: Danach ist sie eine andere.
+    left.dedup_by_key(|l| l.0);
     if !left.is_empty() {
         return Err(left);
     }

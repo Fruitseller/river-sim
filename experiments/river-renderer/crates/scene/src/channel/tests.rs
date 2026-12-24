@@ -541,6 +541,33 @@ fn an_old_bed_carries_only_the_water_it_still_gets() {
     assert!(flows(&rivers, [40.0, 60.0]) >= 9000.0);
 }
 
+/// Verlässt das Wasser einen Fluss zweimal, vor dem Berg und in dem Stück dahinter, biegen beide Stücke ab, jedes an
+/// seiner Stelle.
+#[test]
+fn both_parts_of_a_river_follow_their_own_water() {
+    let (mut input, river) = left_behind(40, 112.0);
+    let n = input.n;
+    for j in 24..37 {
+        for i in 56..60 {
+            input.h[j * n + i] += 3.0;
+            input.filled[j * n + i] += 3.0;
+        }
+    }
+    // Hinter dem Berg wieder Wasser, das bei 92 nach oben ins Meer davonläuft.
+    let mut way: Vec<[usize; 2]> = (72..=92).map(|i| [i, 30]).collect();
+    way.extend((5..30).rev().map(|j| [92, j]));
+    way.extend((93..126).map(|i| [i, 5]));
+    for w in way.windows(2) {
+        let [a, b] = [w[0], w[1]].map(|[i, j]| j * n + i);
+        (input.area[a], input.receiver[a]) = (3500.0, b as i32);
+    }
+    let rivers = built(&input, &[river]);
+    assert_eq!([flows(&rivers, [50.0, 30.0]), flows(&rivers, [104.0, 30.0])], [0.0; 2], "trocken");
+    assert!(flows(&rivers, [40.0, 60.0]) >= 9000.0, "oben: {}", flows(&rivers, [40.0, 60.0]));
+    let below = [flows(&rivers, [82.0, 30.0]), flows(&rivers, [92.0, 18.0])];
+    assert!(below.iter().all(|q| (q - 3500.0).abs() < 1.0), "unten: {below:?}");
+}
+
 /// Lagert ein Fluss einen Strand vor sich ab, läuft er darüber bis ins Meer.
 #[test]
 fn a_river_crosses_its_beach_to_the_sea() {
