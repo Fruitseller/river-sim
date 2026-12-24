@@ -853,13 +853,20 @@ fn fs_main(in: FullscreenOut) -> Out {
     // Ebenso Bäche von zwei, drei Texeln Breite: ihr Bett kennt das Raster nur als
     // Perlenschnur, der Uferabstand ist dagegen linear und bleibt eine Linie.
     let narrow = select(0.0, 1.0 - smoothstep(0.06, 0.11, half_width), half_width > 1e-3);
+    let opens = smoothstep(0.0, 0.3, own_bed) * (1.0 - smoothstep(0.8, 1.0, settled));
+    if (own_bed > 0.0 && !open_sea) {
+        edge.shore = mix(edge.shore, channel_at(drifted(plane.xz, shift, settled).zw).shore, smoothstep(0.0, 0.3, own_bed));
+    }
     let wall = max(smoothstep(0.0, 0.3, edge.side) * select(0.0, 1.0, half_width > 0.04), narrow)
         * (1.0 - smoothstep(1.5, 3.0, abs(edge.shore) / surface_texel()))
         * select(0.0, 1.0, distance(cam, plane) < dist + 2.5 * surface_texel())
         // Im Meer endet das Gerinne ohne Ufer.
         * smoothstep(0.05, -0.15, coast_p.x)
         // Steht das Wasser dort gerade nicht, zählt allein das Bett.
-        * front.fine;
+        * front.fine
+        // Ebenso, solange ein neues Bett aufgeht: Der Uferabstand zwischen Land und Fluss schnitte einen
+        // Streifen aus dem Wasser.
+        * (1.0 - opens);
     // Ein fallender Spiegel sinkt gleichlaufend mit dem Bett: ohne breiteren Saum zeichneten
     // Millimeter zwischen beiden das Raster ihrer Texel nach.
     var cover = smoothstep(0.0, 0.002 + 0.2 * footprint + 0.03 * (1.0 - front.fine), depth_p);
