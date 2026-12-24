@@ -149,14 +149,28 @@ impl StillWater {
     }
 }
 
-/// Gehört die Zelle zu einer Mündungsplatte: flaches Land knapp über dem Meer, ringsum ebenso? Ihre Rinnen und Lagunen
-/// (`delta_relief` in fields/height.wgsl) liegen unter dem Meeresspiegel, also reicht er bis dorthin.
+/// So hoch (Welt) über dem Meer schüttet die Sim die Platte vor einer Mündung auf. `delta_relief` (fields/height.wgsl)
+/// blendet seine Rinnen bis zum Doppelten aus.
+pub const PLATE_HIGH: f32 = 0.05;
+/// In diesem Umkreis (Welt) sucht der Shader die Platte,
+pub const PLATE_REACH: f32 = 1.1;
+/// und von diesem Anteil an gilt sie, ab dem zweiten ganz.
+pub const PLATE_SHARE: [f32; 2] = [0.30, 0.55];
+
+/// Kann die Zelle zu einer Mündungsplatte gehören? Deren Rinnen und Lagunen liegen unter dem Meeresspiegel, also reicht
+/// er bis dorthin. Großzügiger als der Shader: Unter Land, das er nicht anrührt, bleibt das Meer unsichtbar, eine Rinne
+/// ohne Wasser sähe man.
 fn plate(input: &Input, k: usize) -> bool {
-    let flat = |k: usize| (-0.05..0.08).contains(&(input.h[k] - input.sea));
-    let (i, j, n) = (k % input.n, k / input.n, input.n);
-    let around = (j.saturating_sub(3)..(j + 4).min(n))
-        .flat_map(|b| (i.saturating_sub(3)..(i + 4).min(n)).map(move |a| b * n + a));
-    flat(k) && around.filter(|&k| flat(k)).count() > 20
+    let flat = |k: usize| (-0.05..2.0 * PLATE_HIGH).contains(&(input.h[k] - input.sea));
+    if !flat(k) {
+        return false;
+    }
+    let (i, j, n, r) = (k % input.n, k / input.n, input.n, (PLATE_REACH / input.cell).ceil() as usize);
+    let range = |v: usize| v.saturating_sub(r)..(v + r + 1).min(n);
+    let near = |a: usize, b: usize| a.abs_diff(i).pow(2) + b.abs_diff(j).pow(2) <= r * r;
+    let disc = range(j).flat_map(|b| range(i).map(move |a| (a, b))).filter(|&(a, b)| near(a, b));
+    let (all, land) = disc.fold((0, 0), |(all, land), (a, b)| (all + 1, land + flat(b * n + a) as usize));
+    land as f32 > 0.8 * PLATE_SHARE[0] * all as f32
 }
 
 impl Pond {

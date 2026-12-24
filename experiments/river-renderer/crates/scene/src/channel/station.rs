@@ -724,7 +724,29 @@ pub fn width_cells(q: f32) -> f32 {
 
 #[cfg(test)]
 mod tests {
-    use super::ramp;
+    use super::{Line, Taken, ramp};
+
+    /// Hinter jedem Ende eines anderen beginnt ein Lauf genau dort, auch wenn die Lücke nur einen Punkt lang ist. Geht er
+    /// weiter, weil das Stück dazwischen zu kurz ist, steht kein Punkt zweimal darin.
+    #[test]
+    fn a_run_behind_a_dead_end_overlaps_by_one_point() {
+        let line = Line { pts: (0..80).map(|i| [2.0 + 0.5 * i as f32, 10.0]).collect(), q: vec![1000.0; 80] };
+        let parts = |gaps: &[[usize; 2]]| {
+            let mut taken = Taken { n: 200, mask: vec![false; 200 * 200] };
+            for p in gaps.iter().flat_map(|&[from, to]| &line.pts[from..to]) {
+                let c = p.map(|v| ((v + 0.5) * 4.0) as usize);
+                taken.mask[c[1] * 200 + c[0]] = true;
+            }
+            // In jeder Lücke endet gleich am Anfang ein anderer.
+            taken.free_parts(&line, |between| vec![(between[0], 500.0)])
+        };
+        let one = parts(&[[20, 21]]);
+        assert_eq!([one.len(), one[0].pts.len(), one[1].pts.len()], [2, 21, 60]);
+        assert_eq!([one[0].pts[20], one[1].pts[0]], [line.pts[20]; 2]);
+        let on = parts(&[[20, 23], [28, 30]]);
+        assert!(on.iter().all(|l| l.pts.is_sorted_by(|a, b| a[0] < b[0])), "ein Punkt doppelt");
+        assert_eq!(on.last().unwrap().pts[0], line.pts[20]);
+    }
 
     #[test]
     fn a_river_stays_up_on_the_neck_of_a_loop_and_falls_at_its_end() {

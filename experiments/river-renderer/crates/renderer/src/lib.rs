@@ -79,6 +79,7 @@ pub fn shader_lib(dir: &Path, switches: &Switches) -> shader::ShaderLib {
     lib.set_virtual("generated/classes.wgsl", targets::classes_wgsl());
     lib.set_virtual("generated/rest.wgsl", fields::rest::wgsl());
     lib.set_virtual("generated/opening.wgsl", fields::water::wgsl());
+    lib.set_virtual("generated/delta.wgsl", fields::water::delta_wgsl());
     lib.set_virtual("generated/lithos.wgsl", passes::boulders::library::wgsl());
     lib.set_virtual("generated/flora.wgsl", passes::vegetation::library::wgsl());
     lib.set_virtual("generated/atmosphere.wgsl", fields::light::atmosphere::wgsl());

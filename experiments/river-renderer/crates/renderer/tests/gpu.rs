@@ -3156,13 +3156,23 @@ fn a_delta_plate_gets_channels_and_a_beach_does_not() {
             }
             scene.buffers.get_mut(name).unwrap().bytes = bytemuck::cast_slice(&h).to_vec();
         }
-        let sets = ["vegetation=0", "clouds=0", "water=0", "channel_carve=0", "aue_relief=0", "height_res=1024", on];
+        let sets = [
+            "vegetation=0",
+            "clouds=0",
+            "water=0",
+            "channel_carve=0",
+            "aue_relief=0",
+            "height_res=1024",
+            "channel_res=1024",
+            on,
+        ];
         let mut t = small_rig(scene, &sets);
         let camera = t.camera;
         t.frame(&camera);
-        read_f32(&t.gpu, &t.r.fields().get("height").unwrap().texture, 0, 1)
+        let field = |name: &str, comps: u32| read_f32(&t.gpu, &t.r.fields().get(name).unwrap().texture, 0, comps);
+        (field("height", 1), field("water_level", 2))
     };
-    let (with, without) = (height("delta_relief=1"), height("delta_relief=0"));
+    let ((with, level), (without, _)) = (height("delta_relief=1"), height("delta_relief=0"));
     let (size, sea) = (1024, w.sea_level * w.height_scale);
     let place = |k: usize| {
         let at = |i: usize| (i as f32 + 0.5) / size as f32 * w.cell * w.n as f32 - 0.5 * w.cell;
@@ -3178,6 +3188,9 @@ fn a_delta_plate_gets_channels_and_a_beach_does_not() {
     println!("Platte unter Wasser: {before:.2} → {after:.2}, Strand verändert: {touched:.5}");
     assert!(before == 0.0 && (0.15..0.6).contains(&after), "Platte unter Wasser: {before} → {after}");
     assert!(touched < 2e-4, "auch der Strand verändert: {touched}");
+    // Keine Rinne ohne Wasser, auch nicht am Rand.
+    let dry = share(0.0, 12.0, &|k| with[k] < sea - 0.01 && level[2 * k] < sea - 0.005);
+    assert_eq!(dry, 0.0, "trockene Senken unter dem Meeresspiegel");
 }
 
 /// Übernahme als Ausgleiten: Im ersten Bild zeigt das Gelände des neuen Renderers, was der alte

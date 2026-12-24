@@ -30,7 +30,7 @@ pub(crate) use raster::half_bits;
 pub use raster::{Coast, WaterFields};
 pub use spray::Emitter;
 pub use station::Station;
-pub use still::held;
+pub use still::{PLATE_HIGH, PLATE_REACH, PLATE_SHARE, held};
 pub use tiles::{SimTile, TILE as SIM_TILE};
 
 use crate::floodplain::{Arm, AueFields, Past};

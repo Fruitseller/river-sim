@@ -3,6 +3,7 @@
 #import "common/channel.wgsl"
 #import "common/aue.wgsl"
 #import "common/noise.wgsl"
+#import "generated/delta.wgsl"
 
 @group(3) @binding(0) var src: texture_2d<f32>;
 @group(3) @binding(1) var dst: texture_storage_2d<r32float, write>;
@@ -46,35 +47,32 @@ fn sim_surface(uv: vec2<f32>) -> f32 {
 
 // Letzte Schritte jeder Fassung: Uferwälle, Senken und Altarme der Aue, dann schneidet
 // sich das Gerinne ein. In dieser Reihenfolge hält `channel_carve` jeden Wall am Ufer
-// zwischen Bett und Uferwall.
-fn store(id: vec2<u32>, uv: vec2<f32>, h: f32) {
+// zwischen Bett und Uferwall. `unit`: Welt je Einheit von `src`.
+fn store(id: vec2<u32>, uv: vec2<f32>, h: f32, unit: f32) {
     let xz = frame.field_rect.xy + uv * frame.field_rect.w;
-    textureStore(dst, id, vec4<f32>(channel_carve(h + aue_relief(xz) * sw(SW_AUE_RELIEF) + delta_relief(xz, uv, h) * sw(SW_DELTA_RELIEF), xz), 0.0, 0.0, 0.0));
+    textureStore(dst, id, vec4<f32>(channel_carve(h + aue_relief(xz) * sw(SW_AUE_RELIEF) + delta_relief(xz, uv, h, unit) * sw(SW_DELTA_RELIEF), xz), 0.0, 0.0, 0.0));
 }
 
 // Eine Mündung schüttet die Sim als ebene Platte knapp über dem Meer auf, mit steilem Rand: von oben ein glattes Oval.
 // In Wirklichkeit ist sie von Rinnen zerteilt, dazwischen liegen Bänke und flache Lagunen. Das Muster hängt am Ort, eine
 // wachsende Platte legt es nach und nach frei.
-const DELTA_HIGH: f32 = 0.05;   // so hoch (Welt) über dem Meer liegt eine Platte höchstens
-
-fn delta_relief(xz: vec2<f32>, uv: vec2<f32>, h: f32) -> f32 {
+fn delta_relief(xz: vec2<f32>, uv: vec2<f32>, h: f32, unit: f32) -> f32 {
     let up = h - frame.grid.w;
     if (up < -0.6 || up > 2.0 * DELTA_HIGH) {
         return 0.0;
     }
     // Wie viel ringsum zur Platte gehört und wie viel höher liegt: Hinter einem Strand steigt das Land an.
     let size = vec2<f32>(textureDimensions(src));
-    let to_world = select(frame.world.x, 1.0, size.x == f32(textureDimensions(dst).x));
     var flat_ = 0.0;
     var high = 0.0;
     for (var k = 0; k < 16; k++) {
         let a = 2.399963 * f32(k);
-        let off = vec2<f32>(cos(a), sin(a)) * 1.1 * sqrt((f32(k) + 0.5) / 16.0) / frame.field_rect.w;
-        let v = load(vec2<i32>((uv + off) * size)).r * to_world - frame.grid.w;
+        let off = vec2<f32>(cos(a), sin(a)) * DELTA_REACH * sqrt((f32(k) + 0.5) / 16.0) / frame.field_rect.w;
+        let v = load(vec2<i32>((uv + off) * size)).r * unit - frame.grid.w;
         flat_ += smoothstep(-0.05, -0.01, v) * (1.0 - smoothstep(DELTA_HIGH, 1.6 * DELTA_HIGH, v));
         high += smoothstep(1.4 * DELTA_HIGH, 2.2 * DELTA_HIGH, v);
     }
-    let on = smoothstep(0.30, 0.55, flat_ / 16.0) * (1.0 - smoothstep(0.3, 2.0, high)) * (1.0 - smoothstep(DELTA_HIGH, 2.0 * DELTA_HIGH, up));
+    let on = smoothstep(DELTA_SHARE.x, DELTA_SHARE.y, flat_ / 16.0) * (1.0 - smoothstep(0.3, 2.0, high)) * (1.0 - smoothstep(DELTA_HIGH, 2.0 * DELTA_HIGH, up));
     if (on == 0.0) {
         return 0.0;
     }
@@ -97,14 +95,14 @@ fn dst_uv(id: vec2<u32>) -> vec2<f32> {
 // Stufe 0 aus der Synthese (gleiche Auflösung).
 @compute @workgroup_size(8, 8)
 fn cs_copy(@builtin(global_invocation_id) id: vec3<u32>) {
-    store(id.xy, dst_uv(id.xy), textureLoad(src, id.xy, 0).r);
+    store(id.xy, dst_uv(id.xy), textureLoad(src, id.xy, 0).r, 1.0);
 }
 
 // Stufe 0 ohne Synthese: die Sim-Fläche.
 @compute @workgroup_size(8, 8)
 fn cs_base(@builtin(global_invocation_id) id: vec3<u32>) {
     let uv = dst_uv(id.xy);
-    store(id.xy, uv, sim_surface(uv));
+    store(id.xy, uv, sim_surface(uv), frame.world.x);
 }
 
 // Nur Vergleich: Sim-Fläche plus Godots Verfeinerung (R · relief_height_code
@@ -112,7 +110,7 @@ fn cs_base(@builtin(global_invocation_id) id: vec3<u32>) {
 @compute @workgroup_size(8, 8)
 fn cs_godot(@builtin(global_invocation_id) id: vec3<u32>) {
     let uv = dst_uv(id.xy);
-    store(id.xy, uv, sim_surface(uv) + (textureSampleLevel(relief, samp_linear, uv, 0.0).r - 0.5) / 0.2);
+    store(id.xy, uv, sim_surface(uv) + (textureSampleLevel(relief, samp_linear, uv, 0.0).r - 0.5) / 0.2, frame.world.x);
 }
 
 @compute @workgroup_size(8, 8)

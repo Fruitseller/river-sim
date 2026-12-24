@@ -38,6 +38,16 @@ pub fn wgsl() -> String {
     format!("const OPENING_DURATION: f32 = {DURATION:?};\nconst OPENING_CLOSES: f32 = {CLOSES:?};\n")
 }
 
+/// `generated/delta.wgsl`
+pub fn delta_wgsl() -> String {
+    use scene::channel::{PLATE_HIGH, PLATE_REACH, PLATE_SHARE};
+    let [from, to] = PLATE_SHARE;
+    format!(
+        "const DELTA_HIGH: f32 = {PLATE_HIGH:?};\nconst DELTA_REACH: f32 = {PLATE_REACH:?};\n\
+         const DELTA_SHARE: vec2<f32> = vec2<f32>({from:?}, {to:?});\n"
+    )
+}
+
 /// Rechnet und registriert die Felder samt denen der Aue (`aue`): beide teilen den
 /// teuersten Teil der Rechnung. Einmal je Szene, `R` rechnet nicht neu.
 pub fn register(init: &PassInit) -> anyhow::Result<()> {
