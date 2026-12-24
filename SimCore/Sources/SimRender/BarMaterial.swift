@@ -138,10 +138,10 @@ public enum BarMaterial {
     /// Zentrumslinie und auf BEIDEN Seiten; der Sand lag als 3,7-mal so breiter
     /// heller Streifen symmetrisch um das Wasser („Fluss im Fluss“). Jetzt:
     ///  - gemessen ab der Wasserlinie (`WaterRender.barSandWaterlineWidths`,
-    ///    dort endet das Band am Korridor-Ufer), ≤ 0 im Wasser;
+    ///    dort endet das Wasser des Bands), ≤ 0 im Wasser;
     ///  - geteilt durch den Innenbogen-Anteil der Seite
-    ///    (`WaterRender.barSandInnerShare`, Bogenstärke der Sim wie im
-    ///    Querprofil des Bands): am Gleithang voll, auf gerader Strecke halb,
+    ///    (`WaterRender.barSandInnerShare`, Bogenstärke der Sim):
+    ///    am Gleithang voll, auf gerader Strecke halb,
     ///    am Prallhang kein Sand.
     /// Gemessen bis `reachWidths`, sonst `.infinity`. Punkt-Strecke-Abstand je
     /// Knotenpaar, Breite und Bogenstärke gemittelt. Parallel über
@@ -216,9 +216,9 @@ public enum BarMaterial {
                                 let beyond = (dx * dx + dz * dz).squareRoot() / sg.b - edge
                                 var d = beyond
                                 if beyond > 0 {
-                                    // Querlage: + rechts der Laufrichtung, `(-tz, tx)`
-                                    // wie Band und Korridor; Gleithang, wo sie das
-                                    // Vorzeichen der Bogenstärke trägt.
+                                    // Querlage: + rechts der Laufrichtung, `(-tz, tx)`;
+                                    // Gleithang, wo sie das Vorzeichen der Bogenstärke
+                                    // trägt.
                                     let side = (pz * sg.sx - px * sg.sz) * sg.invL
                                     let inner = smoothstep(shareLo, shareHi, side >= 0 ? sg.bend : -sg.bend)
                                     guard inner > 1e-3 else { continue }

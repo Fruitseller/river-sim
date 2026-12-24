@@ -48,32 +48,12 @@ public struct RibbonMesh: Equatable {
     /// unterscheidet damit die Abkürzung über die Bank (zurück zum SELBEN
     /// Band) vom Abzweig (`WaterRender.departureMaxCells`).
     public var bandOwner: [Int32]
-    /// Korridor je Vertex der Wasserfläche (Look E, #239, `CUSTOM1` in
-    /// `water.gdshader`): x = Korridor-Anteil 0 … 1 (1 = Ufer und Bett liegen
-    /// als Geometrie darunter, das Band deckt den Wasserkörper bis zu deren
-    /// Uferlinie mit der gemeinsamen Deckkraft-Rampe),
-    /// y = Deckel-Höhe (Welt-Y, s. `RiverCorridor`), z = Halbbreite des
-    /// Wassers (Welt), w = reserviert (0).
-    /// Ohne Korridor ist y die eigene Höhe des Vertex: die Tiefe bleibt dann
-    /// unverschoben (`corridor_clip`).
-    public var profile: [SIMD4<Float>]
-    /// Ufer und Bett unter den Fluss-Bändern (Look E, #239).
-    public var corridor: RiverCorridorMesh
-    /// Gischt-Quellen an Stufen und Kaskaden (Issue #293), aus diesem Mesh
-    /// ausgewählt (`RiverSpray.emitters`), Frame-Schlüssel `spray`.
-    public var spray: [SprayEmitter]
-
     public init(vertices: [SIMD3<Float>] = [], colors: [SIMD4<Float>] = [],
                 uvs: [SIMD2<Float>] = [], uv2s: [SIMD2<Float>] = [],
                 flows: [SIMD4<Float>] = [],
                 indices: [Int32] = [], stripStarts: [Int32] = [],
                 bandChannelFlags: [Bool] = [], bandCoverage: [Double] = [],
-                bandOwner: [Int32] = [], profile: [SIMD4<Float>] = [],
-                corridor: RiverCorridorMesh = RiverCorridorMesh(),
-                spray: [SprayEmitter] = []) {
-        self.spray = spray
-        self.profile = profile
-        self.corridor = corridor
+                bandOwner: [Int32] = []) {
         self.vertices = vertices
         self.colors = colors
         self.uvs = uvs
@@ -140,16 +120,6 @@ public final class RiverRibbonRenderer {
     /// Kanal, dessen Band `stampCoverage` gerade stempelt (−1 = keins), und
     /// der Arbeitspuffer für `RibbonMesh.bandOwner`.
     private var stampOwner: Int32 = -1
-    /// Korridor-Bänder dieses Baus (Vertex-Bereich je Band) und das Wasser
-    /// jedes Bands als Kreise, für `fadeCorridorsInForeignWater`.
-    struct CorridorBand { var owner: Int32; var start: Int; var end: Int }
-    struct CorridorWater { var owner: Int32; var x: Double; var z: Double; var r: Double }
-    private var corridorBands: [CorridorBand] = []
-    private var corridorWater: [CorridorWater] = []
-    private var corridorBandCount: Int32 = 0
-    /// Bis zu zwei Bänder je Zelle, deren Wasser sie deckt (−1 = keins).
-    private var waterOwnerA: [Int32] = []
-    private var waterOwnerB: [Int32] = []
     private var owners: [Int32] = []
     /// Die Fluss-Bänder des letzten Baus (Stützpunkte vor der Verdeckung), aus
     /// denen eine Kopplung die versiegenden Arme nimmt.
@@ -242,10 +212,6 @@ public final class RiverRibbonRenderer {
         /// Wasserspiegel (Sim-Höhe), auf dem das Band aufliegt; `nil` = das Band
         /// folgt dem GELÄNDE und jede Kante bekommt ihre eigene lokale Höhe.
         var surface: Double?
-        /// Überbrückter Kolk im Gerinne (`applyWaterHandover`): das Band liegt
-        /// weiter auf dem Spiegel, blendet aber nicht aus, und der Korridor
-        /// läuft durch (`corridorPresence` zählt ihn als Land).
-        var bridged = false
         /// Signierte Bogenstärke (−1 … +1, `MeanderState.bendStrength`) → UV2.y:
         /// Tiefenfarbe nach Querprofil. 0 = symmetrisch (Delta-Arm, Altarm).
         var bend: Double = 0
@@ -337,12 +303,6 @@ public final class RiverRibbonRenderer {
         mesh.uvs.removeAll(keepingCapacity: true)
         mesh.uv2s.removeAll(keepingCapacity: true)
         mesh.flows.removeAll(keepingCapacity: true)
-        mesh.profile.removeAll(keepingCapacity: true)
-        mesh.corridor.removeAll()
-        mesh.spray.removeAll(keepingCapacity: true)
-        corridorBands.removeAll(keepingCapacity: true)
-        corridorWater.removeAll(keepingCapacity: true)
-        corridorBandCount = 0
         mesh.indices.removeAll(keepingCapacity: true)
         mesh.stripStarts.removeAll(keepingCapacity: true)
         let n = terrain.cfg.n
@@ -979,9 +939,7 @@ public final class RiverRibbonRenderer {
             }
         }
         inTransition = growing || !ghosts.isEmpty
-        fadeCorridorsInForeignWater(n: n, cellSize: terrain.cfg.cellSize, worldHalf: terrain.cfg.world / 2)
         swap(&mesh.bandOwner, &owners)
-        mesh.spray = RiverSpray.emitters(mesh, cellSize: terrain.cfg.cellSize)
         return mesh
     }
 
@@ -1000,28 +958,6 @@ public final class RiverRibbonRenderer {
             eroded[a] = v
         }
         return boxMean(eroded, radius: radius)
-    }
-
-    /// Korridor-Anteil je Stützpunkt: 0 über Wasser, an Land über
-    /// `corridorRampSamples` Stützpunkte Abstand zum nächsten Wasser-
-    /// Stützpunkt weich auf 1. Ein Minimum-Filter (`erodeAndSmooth`) löschte
-    /// kurze Bänder an Seen ganz (Render-Testwelt: 48 von 672 Vertices).
-    static let corridorRampSamples = 4
-    static func corridorPresence(_ onLand: [Bool], on: Bool) -> [Double] {
-        let m = onLand.count
-        guard on else { return [Double](repeating: 0, count: m) }
-        var dist = [Int](repeating: Int.max / 2, count: m)
-        var last = Int.min / 2
-        for a in 0..<m {
-            if !onLand[a] { last = a }
-            dist[a] = a - last
-        }
-        last = Int.max / 2
-        for a in stride(from: m - 1, through: 0, by: -1) {
-            if !onLand[a] { last = a }
-            dist[a] = min(dist[a], last - a)
-        }
-        return dist.map { smoothstep(0, Double(corridorRampSamples), Double($0)) }
     }
 
     private static func boxMean(_ values: [Double], radius: Int) -> [Double] {
@@ -1145,14 +1081,11 @@ public final class RiverRibbonRenderer {
         }
         // Kleine Tümpel IM Gerinne (Gremium 3, Befund 3): kreuzte ein Lauf
         // einen Kolk von ein, zwei Zellen, wechselten seine Stützpunkte
-        // zwischen Spiegel und Land; Korridor und Deckkraft gingen je
-        // Stützpunkt an und aus, und am Zusammenfluss lag ein Knäuel aus
-        // Bett- und Uferstücken. Kurze nasse Strecken eines Sees mit Land auf
-        // beiden Seiten (`WaterRender.ribbonPondBridgeSamples`) gelten als
-        // Land für Deckkraft und Korridor: der Korridor deckt den Tümpel. Die
-        // Höhe bleibt die des Spiegels (auf den Gelände-Höhen schwebte die
-        // Wasserlinie an Segmentmitten, `RibbonFloatTests`, und `fadeUphill`
-        // läse den Kolkgrund als Senke, hinter der alles „bergauf“ läuft).
+        // zwischen Spiegel und Land, und die Deckkraft ging je Stützpunkt an
+        // und aus. Kurze nasse Strecken eines Sees mit Land auf beiden Seiten
+        // (`WaterRender.ribbonPondBridgeSamples`) gelten als Land für die
+        // Deckkraft. Die Höhe bleibt die des Spiegels: `fadeUphill` läse den
+        // Kolkgrund sonst als Senke, hinter der alles „bergauf“ läuft.
         var a = 0
         while a < samples.count {
             guard let s0 = samples[a].surface, s0 > sea else { a += 1; continue }
@@ -1160,10 +1093,7 @@ public final class RiverRibbonRenderer {
             while b + 1 < samples.count, let s1 = samples[b + 1].surface, s1 > sea { b += 1 }
             if a > 0, b + 1 < samples.count, samples[a - 1].surface == nil, samples[b + 1].surface == nil,
                b - a + 1 <= WaterRender.ribbonPondBridgeSamples {
-                for c in a...b {
-                    samples[c].bridged = true
-                    fade[c] = 1
-                }
+                for c in a...b { fade[c] = 1 }
             }
             a = b + 1
         }
@@ -1304,15 +1234,14 @@ public final class RiverRibbonRenderer {
         // Zwei halbtransparente Bänder addierten sich sonst zu dunklen
         // Blöcken und Stößen an Zusammenflüssen, Delta-Fächern und Stummel-
         // Kanälen auf demselben Bett.
-        let originalSamples = samples
         var samples = samples
         let occluder = bandVisibleCoverage.count == n * n ? bandVisibleCoverage : mesh.bandCoverage
         var occludedMature: [Int] = []
         var occlusion = [Double](repeating: 0, count: samples.count)
         for a in samples.indices {
             // Verdeckt wird vom SICHTBAREN Wasser früherer Bänder, nicht von
-            // ihrer Deckung (Halbbreite + ½ Zelle): mit Korridor endet das
-            // Wasser bei ~0,65 Halbbreiten, und ein Zubringer blendete 1–2
+            // ihrer Deckung (Halbbreite + ½ Zelle): das Wasser endet bei
+            // ~0,65 Halbbreiten, und ein Zubringer blendete sonst 1–2
             // Zellen vor dem Hauptlauf aus (Gremium 4, Befund 5).
             // Über der Böschung des früheren Bands (Deckung ohne Wasser) nur
             // halb (`ribbonBankOcclusion`): der Zubringer läuft dort blasser bis
@@ -1388,18 +1317,6 @@ public final class RiverRibbonRenderer {
             height: { bilinearGrid(h, $0, $1, n: n) })
         let base = mesh.vertices.count
         mesh.stripStarts.append(Int32(base))
-        // Korridor (Look E, #239): nur fließende Fluss-Bänder auf Land. Über
-        // Wasser (See, Meer, Mündungs-Kette) liegt das Band flach auf dem
-        // Spiegel; dorthin läuft der Korridor über wenige Stützpunkte aus.
-        let corridorOn = kind == WaterRender.ribbonKindRiver && !still
-        let presence = RiverRibbonRenderer.corridorPresence(samples.map { $0.surface == nil || $0.bridged }, on: corridorOn)
-        let bank = BankSurface(h: h, n: n, renderGrid: renderGrid, hscale: hscale)
-        var corridor = CorridorBandBuilder()
-        // Querschnitte entstehen erst nach dem Lauf über alle Stützpunkte
-        // (`CorridorSections`: längs geglättet); bis dahin hält die Schleife
-        // nur ihre Eingaben und Platzhalter im Profil des Bands.
-        var corridorInputs: [CorridorSections.Input] = []
-        let profileBase = mesh.profile.count
         // Vorgänger-Stützpunkt für den Deckungs-Stempel: gestempelt wird das
         // SEGMENT, nicht der Punkt (s. `stampCoverage`), und dafür braucht es
         // die bereits GEDECKELTE Halbbreite der vorigen Runde.
@@ -1557,18 +1474,6 @@ public final class RiverRibbonRenderer {
                 }
             }
             let yLeft = Float(yLeftD), yRight = Float(yRightD)
-            if corridorOn {
-                corridorInputs.append(.init(hw: hwCells,
-                                            visible: WaterRender.ribbonVisibleWidth(s.alpha * presence[a]),
-                                            waterLeft: yLeftD, waterRight: yRightD,
-                                            bend: s.bend, riffle: Double(flows[a].x),
-                                            x: s.x, z: s.z, tx: tx, tz: tz))
-                mesh.profile.append(.zero); mesh.profile.append(.zero)   // s. unten
-            } else {
-                for own in [yLeft, yRight] {
-                    mesh.profile.append(SIMD4<Float>(0, own, Float(hwCells * cs), 0))
-                }
-            }
             // Deckung dieses Bandstücks ins gemeinsame Feld: dieselbe Fläche,
             // die gleich als Quad entsteht (Halbbreite in Zellen), mit dem
             // Alpha, mit dem sie wirklich malt. `WaterFieldRenderer` deckelt
@@ -1613,121 +1518,6 @@ public final class RiverRibbonRenderer {
                 mesh.indices.append(v + 1); mesh.indices.append(v + 2); mesh.indices.append(v + 3)
             }
         }
-        if corridorOn {
-            let sections = CorridorSections.build(corridorInputs, cellSize: cs, bank: bank)
-            let lids = CorridorBandBuilder.meshLids(sections.map(\.lid), arc: arc)
-            for a in 0..<sections.count {
-                let section = sections[a], inp = corridorInputs[a], pres = presence[a]
-                corridor.samples.append(.init(x: inp.x, z: inp.z, tx: inp.tx, tz: inp.tz, section: section,
-                                              alpha: samples[a].alpha * pres, rank: samples[a].rank,
-                                              bend: samples[a].bend, arc: arc[a]))
-                // Deckel nur mit Korridor: über Wasser (Mündung, Meer) bleibt
-                // JEDE Kante auf ihrer eigenen Höhe (Review Neon Nr. 9; mit dem
-                // Maximum beider Kanten hob die tiefere Kante ihre Tiefe an,
-                // Review #240). `section.lid` liegt über beiden Kanten.
-                // Den VOLLEN Deckel trägt das Band, sobald es Korridor gibt: der
-                // Korridor rechnet immer mit dem vollen, und ein anteiliger
-                // Deckel (früher `pres ×`) lag im Auslauf vor Tümpeln einer
-                // Kaskade tiefer — das Bett gewann dort den Tiefentest gegen
-                // das Wasser (Querbalken, Gremium, Befund 2).
-                // Wasser-Halbbreite OHNE den Auslauf der Korridor-Enden
-                // (`CorridorSections.endRamp`): der rampt nur Ufer und Bett. Mit
-                // ihm lief auch das Wasser jedes Bands an beiden Enden auf null
-                // aus, an einem Zubringer genau dort, wo das Raster sein Wasser
-                // schon für das Band zurückgenommen hat (Review #247).
-                let half = Float(inp.hw * max(0, min(1, inp.visible)) * cs)
-                let lidShare = min(1, pres / CorridorSections.lidPresence)
-                for (k, own) in [inp.waterLeft, inp.waterRight].enumerated() {
-                    mesh.profile[profileBase + 2 * a + k] =
-                        SIMD4(Float(pres), Float(own + lidShare * max(0, lids[a] - own)), half, 0)
-                }
-            }
-            let start = mesh.corridor.vertices.count
-            corridor.emit(into: &mesh.corridor, cellSize: cs, worldHalf: half)
-            corridorBands.append(.init(owner: corridorBandCount, start: start,
-                                       end: mesh.corridor.vertices.count))
-            // Wasser dieses Bands VOR der Verdeckung durch frühere Bänder: wo
-            // ein Zubringer mündet, öffnet sich das Ufer des Hauptlaufs.
-            for a in 0..<min(originalSamples.count, halfWidthCells.count) {
-                let r = halfWidthCells[a] * WaterRender.ribbonVisibleWidth(originalSamples[a].alpha)
-                    * CorridorProfile.shoreFraction
-                guard r > 0 else { continue }
-                corridorWater.append(.init(owner: corridorBandCount, x: originalSamples[a].x,
-                                           z: originalSamples[a].z, r: r))
-            }
-            corridorBandCount += 1
-        }
-    }
-
-    /// Ufer und Bett eines Bands blenden aus, wo sie im Wasser eines ANDEREN
-    /// Bands liegen (Gremium, Befund 2): jedes Band baut seinen Korridor
-    /// allein, und am Zusammenfluss schrieb die Böschung des Zubringers mit
-    /// Deckel-Tiefe über das Wasser des Hauptlaufs, die des Hauptlaufs quer
-    /// über die Mündung des Zubringers (Dämme, Querwände), und ein
-    /// versiegender Arm, der im heutigen Lauf liegt, legte seine Böschungen
-    /// als Querbalken über dessen Wasser. Zwei Regeln:
-    ///  - Wasser eines FRÜHER gebauten Bands (Hauptläufe vor Zubringern,
-    ///    versiegende Arme zuletzt) hat Vorrang: dort weicht jeder Teil.
-    ///  - Wasser eines später gebauten Bands öffnet nur das trockene Ufer und
-    ///    nur außerhalb des eigenen Wassers: die Mündung des Zubringers.
-    /// Gelesen wird das Wasser VOR der Verdeckung (`emitRibbon`), sonst bliebe
-    /// das Ufer des Hauptlaufs vor jeder Mündung stehen.
-    private func fadeCorridorsInForeignWater(n: Int, cellSize cs: Double, worldHalf half: Double) {
-        guard corridorBandCount > 1, cs > 0 else { return }
-        let cnt = n * n
-        if waterOwnerA.count != cnt {
-            waterOwnerA = [Int32](repeating: -1, count: cnt)
-            waterOwnerB = [Int32](repeating: -1, count: cnt)
-        } else {
-            for k in 0..<cnt { waterOwnerA[k] = -1; waterOwnerB[k] = -1 }
-        }
-        for w in corridorWater {
-            let i0 = max(0, Int((w.x - w.r).rounded(.down))), i1 = min(n - 1, Int((w.x + w.r).rounded(.up)))
-            let j0 = max(0, Int((w.z - w.r).rounded(.down))), j1 = min(n - 1, Int((w.z + w.r).rounded(.up)))
-            guard i0 <= i1, j0 <= j1 else { continue }
-            for j in j0...j1 {
-                for i in i0...i1 {
-                    let dx = Double(i) - w.x, dz = Double(j) - w.z
-                    guard dx * dx + dz * dz <= w.r * w.r else { continue }
-                    let k = j * n + i
-                    if waterOwnerA[k] < 0 { waterOwnerA[k] = w.owner }
-                    else if waterOwnerA[k] != w.owner && waterOwnerB[k] < 0 { waterOwnerB[k] = w.owner }
-                }
-            }
-        }
-        var gone = [Bool](repeating: false, count: mesh.corridor.vertices.count)
-        var anyGone = false
-        for band in corridorBands where band.end > band.start {
-            for v in band.start..<band.end {
-                let p = mesh.corridor.vertices[v]
-                let i = Int(((Double(p.x) + half) / cs).rounded()), j = Int(((Double(p.z) + half) / cs).rounded())
-                guard i >= 0, i < n, j >= 0, j < n else { continue }
-                // Slot A hält das zuerst gebaute Band der Zelle (gestempelt
-                // wird in Bau-Reihenfolge), B das erste andere.
-                let a = waterOwnerA[j * n + i], b = waterOwnerB[j * n + i]
-                let own = a == band.owner || b == band.owner
-                let earlier = a >= 0 && a < band.owner
-                let foreign = (a >= 0 && a != band.owner) || (b >= 0 && b != band.owner)
-                let dry = mesh.corridor.custom[v].x <= 0
-                if earlier || (foreign && !own && dry) {
-                    mesh.corridor.colors[v].w = 0
-                    gone[v] = true
-                    anyGone = true
-                }
-            }
-        }
-        // Ein Dreieck mit einem ausgeblendeten Vertex fällt ganz weg: über die
-        // Fläche interpoliert bliebe die Deckkraft sonst über null, und der
-        // Korridor schriebe dort weiter Deckel-Tiefe vor das fremde Wasser.
-        guard anyGone else { return }
-        var kept: [Int32] = []
-        kept.reserveCapacity(mesh.corridor.indices.count)
-        let idx = mesh.corridor.indices
-        for t in stride(from: 0, to: idx.count - 2, by: 3)
-        where !gone[Int(idx[t])] && !gone[Int(idx[t + 1])] && !gone[Int(idx[t + 2])] {
-            kept.append(idx[t]); kept.append(idx[t + 1]); kept.append(idx[t + 2])
-        }
-        mesh.corridor.indices = kept
     }
 
     /// Lauf-Größen je Stützpunkt für `water.gdshader` (Look-Iteration 14,

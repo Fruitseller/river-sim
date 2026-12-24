@@ -1296,8 +1296,8 @@ public enum WaterRender {
     /// s. `barSandYearsLo`.
     public static let barSandReachHi = 0.45
     /// Wasserlinie in Kanalbreiten ab der Zentrumslinie: dort endet das Band
-    /// am Korridor-Ufer (`corridorShoreFraction` der Halbbreite).
-    public static let barSandWaterlineWidths = 0.5 * corridorShoreFraction
+    /// an der Wasserlinie (`1 − ribbonWaterline` der Halbbreite).
+    public static let barSandWaterlineWidths = 0.5 * (1 - ribbonWaterline)
     /// Innenbogen-Anteil einer Seite: `smoothstep(−x, x, ±Bogenstärke)`,
     /// + am Gleithang. Ab Bogenstärke 0,25 voller Sand, gerade Strecke halb,
     /// Prallhang ab 0,25 kein Sand (die Bogenstärke der Sim).
@@ -1464,35 +1464,6 @@ public enum WaterRender {
     /// mindestens `ribbonWaterlineReachMin` (sonst kippte die Querlinie
     /// aus zwei eng benachbarten Punkten beliebig steil).
     public static let ribbonWaterlineReach = 1 - ribbonWaterline + ribbonWaterlineJitter
-    /// Uferlinie des Korridors (Look E, #239): Anteil der sichtbaren
-    /// Wasser-Halbbreite, an dem das Wasser die Böschung trifft, auf gerader
-    /// Strecke. Gleich der Wasserlinie des Bands ohne Korridor.
-    /// EINE Quelle für drei Leser: `CorridorProfile.section` (Geometrie),
-    /// `water.gdshader` (das Band endet genau dort) und
-    /// `corridor.gdshaderinc` (nasser Saum ab dort). Bis zum Gremium
-    /// (Befund 1) endete das Band mit Korridor erst bei 92 % der Bandbreite,
-    /// das Wasser lag als zweiter Lauf über der trockenen Böschung.
-    public static let corridorShoreFraction = 1 - ribbonWaterline
-    /// Verschiebung der Uferlinie im Bogen (Anteil der Wasser-Halbbreite ×
-    /// Bogenstärke) am PRALLHANG nach außen. Den Gleithang schiebt
-    /// `corridorShoreInnerShift` nach innen.
-    ///
-    /// #341 (Generationssprung Fluss): 0,24 statt 0,18 — das Wasser drängt
-    /// zum Außenufer (Kolk, steile Wand), Vorlage f.
-    public static let corridorShoreBendShift = 0.24
-    /// Verschiebung der Uferlinie am GLEITHANG nach innen (Anteil der
-    /// Wasser-Halbbreite × Bogenstärke). #341: 0,42 statt der gemeinsamen
-    /// 0,18 — im Innenbogen liegt eine breite Kiesbank frei (Vorlage f), die
-    /// Wasserbreite im Bogen schrumpft dafür um ~15 %. Die Bank selbst
-    /// zeichnet der Korridor (`CorridorProfile.barExtraCells`).
-    public static let corridorShoreInnerShift = 0.42
-    /// Uferlinie je Seite als Anteil der Wasser-Halbbreite; `gamma` = +1 am
-    /// Prallhang, −1 am Gleithang (`−Seite × Bogenstärke`). EINE Formel für
-    /// `CorridorProfile.section`, `water.gdshader` und `corridor.gdshaderinc`.
-    @inline(__always)
-    public static func corridorShoreShare(gamma g: Double) -> Double {
-        corridorShoreFraction + (g > 0 ? corridorShoreBendShift : corridorShoreInnerShift) * g
-    }
     /// s. `ribbonWaterlineReach`.
     public static let ribbonWaterlineReachMin = 0.3
     /// Innerste Wasserlinie als Anteil von `ribbonWaterlineReach`:
