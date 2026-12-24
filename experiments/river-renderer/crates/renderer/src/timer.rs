@@ -178,8 +178,8 @@ impl GpuTimer {
                 let done = Arc::new(AtomicBool::new(false));
                 *slot.done.borrow_mut() = done.clone();
                 slot.readback.map_async(wgpu::MapMode::Read, 0..bytes, move |r| {
-                    r.expect("Zeitstempel lesbar");
-                    done.store(true, Ordering::Release);
+                    // Räumt das Spiel den Renderer währenddessen weg, kommt hier ein Fehler an: Diese Zeiten fehlen dann.
+                    done.store(r.is_ok(), Ordering::Release);
                 });
                 slot.phase.set(Phase::Mapping);
                 continue;
