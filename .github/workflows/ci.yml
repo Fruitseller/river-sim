@@ -79,14 +79,35 @@ jobs:
           swift-version: ${{ env.SWIFT_VERSION }}
           swift-sha256: ${{ env.SWIFT_SHA256 }}
 
-      # SwiftPM-Build-Cache: verhindert, dass jeder Lauf komplett neu kompiliert.
-      - name: SimCore-Build-Cache
+      # Das fertige Testprogramm. SwiftPM übersetzt nach einem Checkout auch bei exaktem
+      # Treffer alles neu (neue Zeitstempel), rund 2 min je Teil. Ein PR nimmt deshalb das
+      # Programm eines früheren Laufs, die Tests laufen trotzdem alle.
+      #
+      # Gegen falsches Grün:
+      #   - Der Key trägt alles, was das Programm bestimmt: SimCore samt Tests, die
+      #     Toolchain, diesen Workflow, das Runner-Image (Systemheader, libm) und den Pfad
+      #     des Checkouts, den `#filePath` einkompiliert. `git ls-files -s` nennt je Datei
+      #     Modus, Inhalt und Pfad; `hashFiles` verkettet nur Inhalte und übersähe eine
+      #     Umbenennung. Shader, GDScript und Extension lesen die Tests zur Laufzeit.
+      #   - Bewusst kein restore-key: Ein ähnlicher Stand spart nichts, und so liegt in
+      #     jedem Eintrag nur, was der Job aus genau diesem Stand gebaut hat.
+      #   - Gespeichert wird nach dem Job und nur bei grünen Tests. Die drei Teile bauen
+      #     dasselbe Programm, der erste fertige legt es ab.
+      #   - `main` baut immer selbst (lookup-only: nur nachsehen, nichts laden).
+      - name: Key des Testprogramms
+        id: key
+        run: |
+          eingaenge="$(git ls-files -s --error-unmatch -- SimCore scripts/ci-apt.sh .github/actions/swift-toolchain .github/workflows/ci.yml)"
+          image="${ImageVersion:?fehlt in der Runner-Umgebung}"
+          echo "key=$image-$(printf '%s\n' "$PWD" "$eingaenge" | sha256sum | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+
+      - name: Fertiges Testprogramm
+        id: fertig
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: SimCore/.build
-          key: simcore-build-${{ runner.os }}-${{ env.SWIFT_VERSION }}-${{ hashFiles('SimCore/Package.swift', 'SimCore/Sources/**', 'SimCore/Tests/**') }}
-          restore-keys: |
-            simcore-build-${{ runner.os }}-${{ env.SWIFT_VERSION }}-
+          key: simcore-tests-${{ steps.key.outputs.key }}
+          lookup-only: ${{ github.event_name != 'pull_request' }}
 
       # RS_MEASURE bleibt UNGESETZT: die Mess-/Sweep-Läufe (Namensendung
       # `Diagnostic`) drucken nur Tabellen für docs/ und können nicht rot werden,
@@ -101,6 +122,7 @@ jobs:
       - name: SimCore-Suite ausführen
         env:
           TEIL: ${{ matrix.teil }}
+          FERTIG: ${{ github.event_name == 'pull_request' && steps.fertig.outputs.cache-hit == 'true' }}
         run: |
           teil1='^SimCoreTests\.(Glacier|GlacierCrestShape|ZielbildLandformTests|TimelapseTransitionTests)/'
           teil2='^SimCoreTests\.(WaterRendererTests|DeepPitDiag|HeightBandTests)/'
@@ -110,7 +132,12 @@ jobs:
             rest) auswahl=(--skip "$teil1" --skip "$teil2") ;;
             *) echo "::error::Unbekannter Teil: $TEIL"; exit 2 ;;
           esac
-          swift test -c release --package-path SimCore "${auswahl[@]}"
+          bau=()
+          if [[ "$FERTIG" == true ]]; then
+            echo "Testprogramm dieses Stands aus dem Cache, der Bau entfällt."
+            bau=(--skip-build)
+          fi
+          swift test -c release --package-path SimCore "${bau[@]}" "${auswahl[@]}"
 
   # Auswertung des visuellen Hill-Climbers (Issue #341): Regel je Ansicht gegen
   # gespeicherte Beispielstimmen, nur Python-Standardbibliothek. Eigener Job, weil sie
