@@ -3,6 +3,7 @@
 use crate::fields::Field;
 use crate::frame::{ALL, storage_entry};
 use crate::memory::Tracked;
+use crate::programs::Reused;
 
 #[derive(Clone, Copy)]
 pub enum Slot<'a> {
@@ -34,8 +35,7 @@ pub fn group(device: &wgpu::Device, label: &str, slots: &[(u32, Slot)]) -> (wgpu
             }
         })
         .collect();
-    let layout =
-        device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some(label), entries: &layout });
+    let layout = device.group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some(label), entries: &layout });
     let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: Some(label),
         layout: &layout,

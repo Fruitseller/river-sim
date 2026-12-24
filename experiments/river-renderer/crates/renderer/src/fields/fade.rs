@@ -9,6 +9,7 @@ use std::cell::Cell;
 
 use crate::frame::{self, FrameCtx, PassInit, storage_entry, tex_entry};
 use crate::memory::Tracked;
+use crate::programs::Reused;
 
 pub struct Fade {
     name: &'static str,
@@ -57,7 +58,7 @@ impl Fade {
             wgpu::TextureFormat::Rgba8Unorm => (4, "cs_unorm"),
             _ => (3, "cs_half"),
         };
-        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        let layout = device.group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("fade"),
             entries: &[
                 wgpu::BindGroupLayoutEntry {
@@ -101,7 +102,7 @@ impl Fade {
         });
         let groups = groups.collect();
         // Gruppen 1 und 4 bleiben draußen: Dort liegt `shown` zum Lesen.
-        let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        let layout = device.pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("fade"),
             bind_group_layouts: &[Some(&init.layouts.frame), None, None, Some(&layout)],
             immediate_size: 0,

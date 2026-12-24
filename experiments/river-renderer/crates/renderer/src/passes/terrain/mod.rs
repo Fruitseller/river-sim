@@ -9,6 +9,7 @@ use std::cell::RefCell;
 use crate::fields::relief::{Drawn, Relief};
 use crate::frame::{self, FrameCtx, GeometryPipeline, PassInit};
 use crate::memory::Tracked;
+use crate::programs::Reused;
 use crate::switches::Switch;
 
 pub const SWITCHES: &[Switch] = &[
@@ -133,8 +134,8 @@ impl TerrainPass {
         let mut entries = relief.read_layout.clone();
         entries.extend(Drawn::layout());
         entries.push(frame::tex_entry(STEP, wgpu::TextureSampleType::Float { filterable: true }));
-        let layout = device
-            .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("terrain"), entries: &entries });
+        let layout =
+            device.group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("terrain"), entries: &entries });
         let settled = group(device, &layout, relief, own, &step_texture(device, init.queue, 1, 1.0, &[0.0]));
         let corner = wgpu::vertex_attr_array![0 => Float32x2];
         let leaf = wgpu::vertex_attr_array![1 => Float32x2, 2 => Float32x2, 3 => Float32x2, 4 => Float32x2];

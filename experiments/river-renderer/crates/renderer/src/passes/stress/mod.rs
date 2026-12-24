@@ -4,6 +4,7 @@
 //! kontrastreiches Rauschen auf dem Gelände.
 
 use crate::frame::{FrameCtx, GeometryPipeline, PassInit};
+use crate::programs::Reused;
 use crate::switches::Switch;
 use crate::targets::HDR_FORMAT;
 
@@ -39,7 +40,7 @@ impl StressPass {
             dst_factor: wgpu::BlendFactor::Zero,
             operation: wgpu::BlendOperation::Add,
         };
-        let noise = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        let noise = device.render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("stress noise"),
             layout: Some(&init.layouts.image(device, None)),
             vertex: wgpu::VertexState {

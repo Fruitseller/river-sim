@@ -3,6 +3,8 @@
 //! Bewegungsvektoren; Höhenfeld samt Mips und Min/Max-Schranken; Schattenhöhen
 //! der Sonne; Lichtschalter wirken einzeln.
 
+use std::sync::Arc;
+
 use glam::{Mat4, Vec3};
 use renderer::fields::lift::Stroke;
 use renderer::{Camera, Gpu, Offscreen, Renderer};
@@ -10,10 +12,16 @@ use renderer::{Camera, Gpu, Offscreen, Renderer};
 const SIZE: [u32; 2] = [320, 180];
 
 struct Rig {
-    gpu: Gpu,
+    gpu: Arc<Gpu>,
     r: Renderer,
     off: Offscreen,
     camera: Camera,
+}
+
+/// Ein eigenes Gerät je Aufruf, die Tests teilen sich keins. Ein gemeinsames übersetzte zwar nur einmal, dafür stünden alle an
+/// einer Warteschlange: Die ganze Datei brauchte so 59 statt 49 s (M4 Max, je ein Lauf).
+fn device() -> Arc<Gpu> {
+    Arc::new(Gpu::headless().unwrap())
 }
 
 fn rig(name: &str, sets: &[&str]) -> Option<Rig> {
@@ -38,13 +46,20 @@ fn apply(switches: &mut renderer::Switches, set: &str) {
 
 /// `mood=tag` ist das helle Licht für Tests, die Helligkeiten zählen: Bei tiefer Sonne ist Schaum golden statt weiß.
 fn small_rig(scene: scene::Scene, sets: &[&str]) -> Rig {
+    small_rig_on(device(), scene, sets)
+}
+
+fn small_rig_on(gpu: Arc<Gpu>, scene: scene::Scene, sets: &[&str]) -> Rig {
+    small_rig_from(&renderer::resources::shaders(), gpu, scene, sets)
+}
+
+fn small_rig_from(shaders: &std::path::Path, gpu: Arc<Gpu>, scene: scene::Scene, sets: &[&str]) -> Rig {
     let camera = Camera::from_scene(&scene.manifest.camera);
-    let gpu = Gpu::headless().unwrap();
     let mut switches = renderer::default_switches();
     for s in ["height_res=256", "render_scale=1", "taa=0", "bloom=0"].iter().chain(sets) {
         apply(&mut switches, s);
     }
-    let r = Renderer::new(&gpu, scene, switches, &renderer::resources::shaders(), Offscreen::FORMAT, SIZE).unwrap();
+    let r = Renderer::new(&gpu, scene, switches, shaders, Offscreen::FORMAT, SIZE).unwrap();
     let off = Offscreen::new(&gpu.device, SIZE);
     Rig { gpu, r, off, camera }
 }
@@ -96,8 +111,15 @@ fn at(px: &[u8], x: usize, y: usize) -> [u8; 3] {
 /// währenddessen in Scheiben vorausrechnet.
 #[test]
 fn a_shared_successor_draws_like_a_fresh_renderer() {
-    successor(false);
-    successor(true);
+    if std::env::var_os("RR_GPU_TESTS").is_none() {
+        return;
+    }
+    // Ein Gerät für beide Läufe: Der zweite darf nichts mehr übersetzen.
+    let gpu = device();
+    successor(&gpu, false);
+    let programs = gpu.programs.made();
+    successor(&gpu, true);
+    assert_eq!(gpu.programs.made(), programs, "der zweite Lauf übersetzt nichts neu");
 }
 
 /// Nach der Übernahme eines Weltstands steht erst das geerbte Licht da: Die Schattenhöhen sind
@@ -188,10 +210,7 @@ fn light_of_a_successor_follows_in_slices() {
     renderer::gpu::check_errors().unwrap();
 }
 
-fn successor(ahead: bool) {
-    if std::env::var_os("RR_GPU_TESTS").is_none() {
-        return;
-    }
+fn successor(gpu: &Arc<Gpu>, ahead: bool) {
     let scene = |raise: f32| {
         let dir = std::env::temp_dir().join(format!("rr-gpu-test-pool-{raise}-{}", std::process::id()));
         scene::synth::write(&dir, 64).unwrap();
@@ -212,8 +231,9 @@ fn successor(ahead: bool) {
         [t.frame(&camera), t.frame(&camera)]
     };
     let (before, expected) = (fresh(0.0), fresh(0.4));
-    let mut t = small_rig(scene(0.0), &sets);
-    let (camera, pool) = (t.camera, renderer::pool::Pool::default());
+    let mut t = small_rig_on(gpu.clone(), scene(0.0), &sets);
+    let (camera, pool, programs) = (t.camera, renderer::pool::Pool::default(), t.gpu.programs.made());
+    assert!(programs > 100, "nur {programs} Shader, Layouts und Pipelines");
     let build = |t: &Rig, raise| {
         let (switches, dir) = (t.r.switches.clone(), renderer::resources::shaders());
         pool.scope(|| Renderer::new(&t.gpu, scene(raise), switches, &dir, Offscreen::FORMAT, SIZE)).unwrap()
@@ -221,6 +241,7 @@ fn successor(ahead: bool) {
     t.r = build(&t, 0.0);
     let old = t.frame(&camera);
     let mut next = build(&t, 0.4);
+    assert_eq!(t.gpu.programs.made(), programs, "ein Nachfolger übersetzt nichts neu");
     let mut during = t.frame(&camera);
     // Gegenprobe Bild für Bild: Auch ohne Nachfolger ändert sich ein stehendes Bild noch.
     let mut alone = small_rig(scene(0.0), &sets);
@@ -263,6 +284,117 @@ fn successor(ahead: bool) {
     }
     for (k, (a, b)) in expected.iter().zip(&drawn).enumerate() {
         assert_same(a, b, &format!("Nachfolger gegen frischen Renderer, Bild {k}"));
+    }
+}
+
+/// Mit `carry`, wie im Spiel: Die erste Übernahme übersetzt noch, was nur mit Vorgänger läuft, die
+/// zweite nichts mehr.
+#[test]
+fn only_the_first_takeover_translates() {
+    if std::env::var_os("RR_GPU_TESTS").is_none() {
+        return;
+    }
+    let dir = std::env::temp_dir().join(format!("rr-gpu-test-vorrat-{}", std::process::id()));
+    scene::synth::write(&dir, 64).unwrap();
+    let mut t = small_rig_on(device(), islands(&dir, 0), &["clouds=0"]);
+    let (camera, mut memory) = (t.camera, scene::Memory::default());
+    let mut take_over = |t: &mut Rig, shift: usize| {
+        // Erst das Bild füllt die Felder, die reisen.
+        t.frame(&camera);
+        let made = t.gpu.programs.made();
+        let (switches, shaders) = (t.r.switches.clone(), renderer::resources::shaders());
+        let (next, carry) = (islands(&dir, shift), Some(t.r.carry()));
+        t.r =
+            Renderer::following(&t.gpu, next, switches, &shaders, Offscreen::FORMAT, SIZE, carry, &mut memory).unwrap();
+        t.gpu.programs.made() - made
+    };
+    // match.wgsl, rest.wgsl und past_water.wgsl: drei Module, fünf Pipelines, dazu höchstens je
+    // Pipeline ein eigenes Layout für Gruppe 3 und eins für die Pipeline.
+    let first = take_over(&mut t, 2);
+    assert!((8..=18).contains(&first), "die erste Übernahme ergänzt {first}");
+    assert_eq!(take_over(&mut t, 0), 0, "die zweite übersetzt nichts neu");
+    t.frame(&camera);
+    t.frame(&camera);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Taste R beim Bearbeiten: Ein geänderter Shader übersetzt nur sich selbst, ein kaputter
+/// hinterlässt nichts, der alte liegt noch da.
+#[test]
+fn a_reload_translates_only_what_changed() {
+    if std::env::var_os("RR_GPU_TESTS").is_none() {
+        return;
+    }
+    let dir = std::env::temp_dir().join(format!("rr-gpu-test-neuladen-{}", std::process::id()));
+    let (world, shaders) = (dir.join("welt"), dir.join("shaders"));
+    scene::synth::write(&world, 64).unwrap();
+    copy_dir(&renderer::resources::shaders(), &shaders);
+    let file = shaders.join("passes/tonemap/tonemap.wgsl");
+    let original = std::fs::read_to_string(&file).unwrap();
+    let edit = |from: &str, to: &str| {
+        assert!(original.contains(from), "`{from}` steht nicht mehr in tonemap.wgsl");
+        std::fs::write(&file, original.replace(from, to)).unwrap();
+    };
+    // Ohne Budget hängt kein Bild an der GPU-Zeit.
+    let sets = ["water_sim_budget=0", "light_budget=0"];
+    let gpu = device();
+    let mut t = small_rig_from(&shaders, gpu, scene::Scene::load(&world).unwrap(), &sets);
+    let camera = t.camera;
+    // Auch ein stehendes Bild ändert sich von Bild zu Bild noch. Neuladen beginnt die Folge von
+    // vorn, verglichen wird je dasselbe Bild.
+    let first = [t.frame(&camera), t.frame(&camera)];
+    let before = t.gpu.programs.made();
+
+    // Halbes Licht: überall dunkler, und kleine Unterschiede bleiben klein (`assert_same`).
+    edit("dither(clamp(c,", "dither(clamp(0.5 * c,");
+    t.r.reload_shaders(&t.gpu).unwrap();
+    let changed = [t.frame(&camera), t.frame(&camera)];
+    let darker = first[0].iter().zip(&changed[0]).filter(|(a, b)| a.saturating_sub(**b) > 8).count();
+    assert!(darker * 4 > first[0].len(), "nur {darker} von {} Bytes sind dunkler", first[0].len());
+    // Das Modul und seine drei Pipelines. Die Layouts hängen nicht am Text.
+    let made = t.gpu.programs.made();
+    assert_eq!(made - before, 4, "neu für einen Shader");
+
+    t.r.reload_shaders(&t.gpu).unwrap();
+    assert_same(&changed[0], &t.frame(&camera), "unverändert neu geladen");
+    // Für sich ist das Modul gültig, naga meldet nichts. Erst wgpu weist die Pipeline ab, und das
+    // erfährt nur `Gpu::validated` am Ende des Baus. Läge sie im Vorrat, gelänge der zweite Versuch.
+    edit("fn fs_plain(", "fn fs_anders(");
+    for _ in 0..2 {
+        let error = t.r.reload_shaders(&t.gpu).unwrap_err().to_string();
+        assert!(error.starts_with("wgpu: ") && error.contains("fs_plain"), "{error}");
+        assert_eq!(t.gpu.programs.made(), made, "ein gescheiterter Bau hinterlässt nichts");
+    }
+    assert_same(&changed[1], &t.frame(&camera), "nach dem Fehler steht das vorige Bild");
+    let anew = |t: &Rig, format| {
+        let switches = t.r.switches.clone();
+        Renderer::new(&t.gpu, scene::Scene::load(&world).unwrap(), switches, &shaders, format, SIZE)
+    };
+    assert!(anew(&t, Offscreen::FORMAT).is_err(), "ein neuer Renderer mit dem kaputten Shader");
+    assert_eq!(t.gpu.programs.made(), made, "auch er hinterlässt nichts");
+
+    std::fs::write(&file, &original).unwrap();
+    t.r.reload_shaders(&t.gpu).unwrap();
+    for (k, px) in first.iter().enumerate() {
+        assert_same(px, &t.frame(&camera), &format!("wiederhergestellt, Bild {k}"));
+    }
+    assert_eq!(t.gpu.programs.made(), made, "der alte Shader liegt noch im Vorrat");
+    // Gleicher Shader, anderes Ziel: Das ist eine andere Pipeline.
+    let other = [wgpu::TextureFormat::Rgba8UnormSrgb, wgpu::TextureFormat::Bgra8UnormSrgb];
+    anew(&t, other.into_iter().find(|f| *f != Offscreen::FORMAT).unwrap()).unwrap();
+    assert!(t.gpu.programs.made() > made, "das Ausgabeformat fehlt im Schlüssel");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+fn copy_dir(from: &std::path::Path, to: &std::path::Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for entry in std::fs::read_dir(from).unwrap().map(|e| e.unwrap()) {
+        let to = to.join(entry.file_name());
+        if entry.path().is_dir() {
+            copy_dir(&entry.path(), &to);
+        } else {
+            std::fs::copy(entry.path(), to).unwrap();
+        }
     }
 }
 
@@ -752,7 +884,7 @@ fn large_uploads_arrive_whole() {
     if std::env::var_os("RR_GPU_TESTS").is_none() {
         return;
     }
-    let gpu = Gpu::headless().unwrap();
+    let gpu = device();
     let data: Vec<f32> = (0..(301 * 300 + 150 * 150) * 4).map(|k| k as f32).collect();
     let texture = gpu.device.texture_with(
         &gpu.queue,
@@ -1697,7 +1829,7 @@ fn forest_rig(name: &str, sets: &[&str], forest: Vec<u8>) -> Option<Rig> {
     std::env::var_os("RR_GPU_TESTS")?;
     let scene = forest_scene(name, forest);
     let camera = Camera::from_scene(&scene.manifest.camera);
-    let gpu = Gpu::headless().unwrap();
+    let gpu = device();
     let mut switches = renderer::default_switches();
     for s in ["height_res=256"].iter().chain(sets) {
         apply(&mut switches, s);
@@ -1970,7 +2102,7 @@ fn small_changes_keep_the_forest() {
         std::fs::write(dir.join("buffers/forest.bin"), forest).unwrap();
         dir
     };
-    let gpu = Gpu::headless().unwrap();
+    let gpu = device();
     let plant = |dir: &std::path::Path, carry: Option<renderer::Carry>| {
         let scene = scene::Scene::load(dir).unwrap();
         let (camera, n) = (Camera::from_scene(&scene.manifest.camera), scene.manifest.world.n);
@@ -3892,7 +4024,7 @@ fn export_rig(sets: &[&str]) -> Option<Rig> {
 fn folder_rig(dir: impl AsRef<std::path::Path>, sets: &[&str]) -> Rig {
     let scene = scene::Scene::load(dir.as_ref()).unwrap();
     let camera = Camera::from_scene(&scene.manifest.camera);
-    let gpu = Gpu::headless().unwrap();
+    let gpu = device();
     let dir = renderer::resources::shaders();
     let mut switches = renderer::default_switches();
     for s in sets {

@@ -11,6 +11,7 @@ use std::cell::RefCell;
 use super::{Field, world_rect};
 use crate::frame::{self, FrameCtx, PassInit, storage_entry};
 use crate::memory::Tracked;
+use crate::programs::Reused;
 
 const PASS: &str = "fields/past_water";
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba32Uint;
@@ -66,9 +67,7 @@ impl PastWater {
         let float = wgpu::TextureSampleType::Float { filterable: true };
         let mut layout: Vec<_> = (0..2).map(|k| frame::tex_entry(k, float)).collect();
         layout.push(storage_entry(2, FORMAT));
-        let layout = init
-            .device
-            .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some(PASS), entries: &layout });
+        let layout = init.device.group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some(PASS), entries: &layout });
         let entries: Vec<_> = (old.iter().chain([&past.view]).zip(0..))
             .map(|(v, binding)| wgpu::BindGroupEntry { binding, resource: wgpu::BindingResource::TextureView(v) })
             .collect();
@@ -79,7 +78,7 @@ impl PastWater {
         });
         let module = init.shaders.module(init.device, "fields/past_water.wgsl")?;
         // Gruppe 1 bleibt draußen: Dort liegt `past_water` selbst zum Lesen.
-        let layout = init.device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        let layout = init.device.pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some(PASS),
             bind_group_layouts: &[Some(&init.layouts.frame), None, None, Some(&layout)],
             immediate_size: 0,

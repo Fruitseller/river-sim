@@ -19,6 +19,7 @@ use std::cell::RefCell;
 use super::{Field, world_rect};
 use crate::frame::{self, FrameCtx, PassInit, storage_entry};
 use crate::memory::Tracked;
+use crate::programs::Reused;
 
 /// Größter Rest (Welteinheiten). Mehr springt; die Schranke hält `frame.sun_dir.w` ehrlich.
 pub const MOST: f32 = 4.0;
@@ -101,9 +102,7 @@ impl Rest {
         let float = wgpu::TextureSampleType::Float { filterable: true };
         let mut layout: Vec<_> = (0..4).map(|k| frame::tex_entry(k, float)).collect();
         layout.push(storage_entry(4, FORMAT));
-        let layout = init
-            .device
-            .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some(PASS), entries: &layout });
+        let layout = init.device.group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some(PASS), entries: &layout });
         let entries: Vec<_> = views
             .into_iter()
             .chain([&rest.view])
@@ -117,7 +116,7 @@ impl Rest {
         });
         let module = init.shaders.module(init.device, "fields/rest.wgsl")?;
         // Gruppe 1 bleibt draußen: Dort liegt `rest` selbst zum Lesen.
-        let layout = init.device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        let layout = init.device.pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some(PASS),
             bind_group_layouts: &[Some(&init.layouts.frame), None, None, Some(&layout)],
             immediate_size: 0,

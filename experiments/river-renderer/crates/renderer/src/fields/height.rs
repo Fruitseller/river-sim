@@ -9,6 +9,7 @@
 //! erweitert. Damit gilt die Schranke auch für bilinear gelesene Höhen.
 
 use crate::memory::Tracked;
+use crate::programs::Reused;
 use std::cell::Cell;
 
 use crate::fields::synth::Synth;
@@ -175,8 +176,7 @@ impl HeightField {
                 layout.push(frame::tex_entry(3, float));
                 entries.push(wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(second) });
             }
-            let layout = device
-                .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some(entry), entries: &layout });
+            let layout = device.group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some(entry), entries: &layout });
             let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some(entry),
                 layout: &layout,
@@ -193,7 +193,7 @@ impl HeightField {
             Some(step("cs_base", &[&sim], &height.texture, 0)),
             godot.transpose()?.map(|g| step("cs_godot", &[&sim, &g.view], &height.texture, 0)),
         ];
-        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        let layout = device.group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("cs_copy"),
             entries: &[
                 frame::tex_entry(0, wgpu::TextureSampleType::Float { filterable: true }),

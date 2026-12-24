@@ -4,6 +4,7 @@
 //! Schatten liest die Sonne aus `cloud_od` (`fields::light`), nicht von hier.
 
 use crate::memory::Tracked;
+use crate::programs::Reused;
 use std::cell::{Cell, RefCell};
 
 use wgpu::TextureFormat as F;
@@ -63,7 +64,7 @@ fn layout(device: &wgpu::Device, label: &str, read: u32, write: &[F]) -> wgpu::B
     let float = wgpu::TextureSampleType::Float { filterable: true };
     let mut entries: Vec<_> = (0..read).map(|k| tex_entry(k, float)).collect();
     entries.extend(write.iter().zip(read..).map(|(f, k)| storage_entry(k, *f)));
-    device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some(label), entries: &entries })
+    device.group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some(label), entries: &entries })
 }
 
 fn group(device: &wgpu::Device, layout: &wgpu::BindGroupLayout, views: &[&wgpu::TextureView]) -> wgpu::BindGroup {
@@ -151,7 +152,7 @@ impl CloudPass {
         let pipeline = |entry, blend, masks: [wgpu::ColorWrites; 2]| {
             let target =
                 |k: usize, blend| Some(wgpu::ColorTargetState { format: HDR_FORMAT, blend, write_mask: masks[k] });
-            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            device.render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some(entry),
                 layout: Some(&image),
                 vertex: wgpu::VertexState {

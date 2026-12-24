@@ -20,7 +20,7 @@ experiments/river-renderer/
   crates/scene/              # Manifest + Puffer laden und prüfen, ohne GPU (CI-tauglich)
   crates/renderer/           # wgpu-Bibliothek: Kontext, Feld-Stufen, Pässe
     src/fields/              # Register der Weltfelder und ihre Erzeuger (Compute)
-    src/passes/<name>/       # je Pass ein Modul, besitzt seine Pipelines und Texturen
+    src/passes/<name>/       # je Pass ein Modul mit eigenen Texturen; Pipelines teilt programs.rs je GPU-Gerät
   crates/viewer/             # Binärdatei `rr`: view | shot | path | bench | compare | side
   shaders/                   # WGSL, zur Laufzeit von der Platte geladen, `#import "datei"`
   exports/                   # gitignoriert
@@ -39,6 +39,7 @@ Regeln, damit mehrere Agenten parallel bauen können:
 - **Linear, HDR, Reverse-Z.** Zwischenziele `Rgba16Float`, Tiefe `Depth32Float`
   mit umgekehrtem Z, Tonemapping erst im letzten Pass.
 - **Shader ohne Neubau.** WGSL wird beim Start gelesen (im Viewer `R` lädt neu).
+  Übersetzt wird je GPU-Gerät nur, was sich geändert hat.
 - **Bild zuerst.** `rr shot <export> --out bild.png` rendert die Export-Kamera in
   Exportgröße ohne Fenster; jede Abgabe enthält Bilder für `nah`, `tal`,
   `diorama`, keine Optimierung auf eine einzelne Kamera.

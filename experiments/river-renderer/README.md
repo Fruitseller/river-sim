@@ -416,6 +416,7 @@ crates/renderer   wgpu-Bibliothek
   src/passes/       mod.rs: die Bildkette (Passes::record); je Pass ein Modul
   src/camera.rs     Godot-Kamera → View/Reverse-Z-Projektion, Weltpunkt → Pixel
   src/shader.rs     WGSL von der Platte, #import "pfad", naga-Prüfung mit Datei:Zeile
+  src/programs.rs   Shader, Layouts und Pipelines je GPU-Gerät nur einmal (`programs::Reused` statt `create_*`)
   src/switches.rs   Feature-Schalter (Name → f32), WGSL-Konstanten SW_<NAME>
   src/timer.rs      GPU-Zeit je Pass (Timestamp-Queries)
 crates/viewer     Binärdatei rr
@@ -440,12 +441,14 @@ shaders/fields, shaders/passes/<name>   WGSL je Feld-Erzeuger bzw. Pass
 
 2. **Modul anlegen**: `src/passes/<name>/mod.rs` (Felder: `src/fields/<name>.rs`) mit
    `SWITCHES` und `new(&PassInit)`, dann je eine Zeile bei `mod`, `SWITCHES`, Struct,
-   `new`, `record` in der `mod.rs`. `new` läuft bei Start und `R`. Wer bildgroße
+   `new`, `record` in der `mod.rs`. `new` läuft bei Start, `R` und im Spiel bei jedem Weltstand. Wer bildgroße
    Texturen hält (`init.targets.size`, intern), bekommt zusätzlich eine Zeile in
    `Passes::resize`: bei neuer Fenstergröße oder `render_scale` läuft nur das.
 3. **Gruppen**: 0 Frame, 1 Geländefläche, Gerinne, Aue, 2 Bild, 3 gehört dem Modul, 4 Licht (nach `geometry`). Layout über
    `layouts.world(device, own)` (fields, geometry) bzw. `layouts.image(…)` (Rest),
    Pipelines über `GeometryPipeline::build`/`build_forward`, `fullscreen_pipeline`, `compute_pipeline`.
+   Eigene Layouts und Pipelines über `programs::Reused` (`device.group_layout(…)`, `device.render_pipeline(…)`),
+   nie über `create_*`: Sonst übersetzt sie jeder Weltstand neu.
 4. **Felder**: `init.fields.group(&["color", "sim_area"])?` lädt Export-Puffer bei Bedarf
    und liefert Layout + Bind-Group (Bindung k = k-ter Name; u8 aus `sim_*` ist `texture_2d<u32>`,
    i32 `<i32>`, sonst `<f32>`; `color` kommt linear an). Eigenes Feld: Textur anlegen,

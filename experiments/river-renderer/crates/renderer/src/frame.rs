@@ -15,6 +15,7 @@
 //! `FrameUniforms` UND `struct Frame` anhängen.
 
 use crate::memory::Tracked;
+use crate::programs::Reused;
 use glam::{Mat4, Vec2, Vec4};
 
 use crate::camera::Camera;
@@ -191,7 +192,7 @@ impl Layouts {
     pub fn new(device: &wgpu::Device) -> Layouts {
         let float = wgpu::TextureSampleType::Float { filterable: true };
         let bgl = |label, entries: &[wgpu::BindGroupLayoutEntry]| {
-            device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some(label), entries })
+            device.group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some(label), entries })
         };
         Layouts {
             frame: bgl(
@@ -249,7 +250,7 @@ impl Layouts {
 }
 
 fn pipeline_layout(device: &wgpu::Device, groups: &[Option<&wgpu::BindGroupLayout>]) -> wgpu::PipelineLayout {
-    device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+    device.pipeline_layout(&wgpu::PipelineLayoutDescriptor {
         label: None,
         bind_group_layouts: groups,
         immediate_size: 0,
@@ -500,7 +501,7 @@ impl GeometryPipeline<'_> {
 
     fn build_for(&self, device: &wgpu::Device, targets: &[Option<wgpu::ColorTargetState>]) -> wgpu::RenderPipeline {
         let options = wgpu::PipelineCompilationOptions { constants: self.constants, ..Default::default() };
-        device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        device.render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some(self.label),
             layout: Some(self.layout),
             vertex: wgpu::VertexState {
@@ -547,7 +548,7 @@ pub fn fullscreen_pipeline_at(
     depth: Option<wgpu::DepthStencilState>,
     entry: &str,
 ) -> wgpu::RenderPipeline {
-    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+    device.render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some(label),
         layout: Some(layout),
         vertex: wgpu::VertexState {
@@ -588,7 +589,7 @@ pub fn compute_pipeline(
     layout: &wgpu::PipelineLayout,
     entry: &str,
 ) -> wgpu::ComputePipeline {
-    device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+    device.compute_pipeline(&wgpu::ComputePipelineDescriptor {
         label: Some(entry),
         layout: Some(layout),
         module,
@@ -646,8 +647,7 @@ impl ImageCompute {
         types: &[wgpu::BindGroupLayoutEntry],
     ) -> anyhow::Result<ImageCompute> {
         let device = init.device;
-        let layout =
-            device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some(label), entries: types });
+        let layout = device.group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some(label), entries: types });
         let module = init.shaders.module(device, path)?;
         let pipeline = compute_pipeline(device, &module, &init.layouts.image(device, Some(&layout)), entry);
         Ok(ImageCompute { device: device.clone(), layout, pipeline, label })

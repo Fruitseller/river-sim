@@ -10,6 +10,7 @@ use super::library::Library;
 use super::plants::Plants;
 use crate::fields::{Field, world_rect};
 use crate::frame::{self, FrameCtx, PassInit};
+use crate::programs::Reused;
 use crate::targets::DEPTH_FORMAT;
 
 /// Kantenlänge (~2,7 m je Texel).
@@ -49,7 +50,7 @@ impl Crown {
         let module = init.shaders.module(device, "passes/vegetation/crown.wgsl")?;
         let slots = [(0, Slot::Read(&plants.buffer)), (1, Slot::Read(&library.hulls))];
         let (layout, group) = group(device, "crown", &slots);
-        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        let pipeline = device.render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("crown"),
             layout: Some(&init.layouts.world(device, Some(&layout))),
             vertex: wgpu::VertexState {
@@ -72,7 +73,7 @@ impl Crown {
         });
 
         let module = init.shaders.module(device, "passes/vegetation/crown_mip.wgsl")?;
-        let mip_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        let mip_layout = device.group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("crown mip"),
             entries: &[
                 frame::tex_entry(0, wgpu::TextureSampleType::Float { filterable: true }),
@@ -94,7 +95,7 @@ impl Crown {
                 })
             })
             .collect();
-        let mip_pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        let mip_pipeline_layout = device.pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("crown mip"),
             bind_group_layouts: &[Some(&mip_layout)],
             immediate_size: 0,

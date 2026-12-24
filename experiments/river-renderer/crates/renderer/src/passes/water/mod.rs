@@ -12,6 +12,7 @@ use std::cell::RefCell;
 use crate::fields::{Dirty, Field};
 use crate::frame::{self, FrameCtx, PassInit, tex_entry};
 use crate::memory::Tracked;
+use crate::programs::Reused;
 use crate::switches::Switch;
 use crate::targets::{ALBEDO_FORMAT, HDR_FORMAT, Targets};
 
@@ -177,8 +178,7 @@ impl WaterPass {
             tex_entry(11, wgpu::TextureSampleType::Uint),
         ];
         entries.extend(shown.0.iter().zip(PAST..).map(|(f, binding)| f.layout_entry(binding)));
-        let layout = device
-            .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("water"), entries: &entries });
+        let layout = device.group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("water"), entries: &entries });
         let sim = sim::Sim::new(init)?;
         let view = |t: &wgpu::Texture| t.create_view(&Default::default());
         // Ohne Kacheln liest der Shader eine leere Textur (Anteil 0 der Simulation).
@@ -204,7 +204,7 @@ impl WaterPass {
         let bed = bed_pass(init, &view(&noise), &sampler, &coast)?;
         let module = init.shaders.module(device, "passes/water/water.wgsl")?;
         let target = |format: wgpu::TextureFormat| Some(wgpu::ColorTargetState::from(format));
-        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        let pipeline = device.render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("water"),
             layout: Some(&init.layouts.image(device, Some(&layout))),
             vertex: wgpu::VertexState {
@@ -413,7 +413,7 @@ fn bed_pass(
     let device = init.device;
     let color = init.fields.get("color")?;
     let float = wgpu::TextureSampleType::Float { filterable: true };
-    let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+    let layout = device.group_layout(&wgpu::BindGroupLayoutDescriptor {
         label: Some("bed"),
         entries: &[
             tex_entry(0, wgpu::TextureSampleType::Depth),
@@ -426,7 +426,7 @@ fn bed_pass(
         ],
     });
     let module = init.shaders.module(device, "passes/water/bed.wgsl")?;
-    let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+    let pipeline = device.render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some("bed"),
         layout: Some(&init.layouts.world(device, Some(&layout))),
         vertex: wgpu::VertexState {
@@ -600,7 +600,7 @@ fn wave_tiles(
         view_formats: &[],
         texture_binding_view_dimension: None,
     });
-    let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+    let layout = device.group_layout(&wgpu::BindGroupLayoutDescriptor {
         label: Some("waves"),
         entries: &[
             storage_buffer_entry(0),

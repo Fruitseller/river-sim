@@ -3,6 +3,7 @@
 //! `passes/life/life.wgsl`. Ein Bild hängt nur von seiner Zeit ab.
 
 use crate::frame::{self, FrameCtx, PassInit};
+use crate::programs::Reused;
 use crate::switches::Switch;
 use crate::targets::HDR_FORMAT;
 
@@ -45,7 +46,7 @@ impl LifePass {
         };
         let blend = wgpu::BlendState { color: over(wgpu::BlendFactor::One), alpha: over(wgpu::BlendFactor::Zero) };
         let pipeline = |vertex, fragment| {
-            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            device.render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some(vertex),
                 layout: Some(&layout),
                 vertex: wgpu::VertexState {

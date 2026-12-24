@@ -905,6 +905,11 @@ Bild steht dabei mehrere Sekunden (ein kalter Start dauert 6,6 s bis zum ersten 
 Kurz liegen zwei Renderer im Speicher, zusammen über 6 GiB [gerechnet]. Wer das abmildern will,
 ist schon in M2.
 
+> **Stand 2026-12-24.** Shader, Layouts und Pipelines gehören dem GPU-Gerät, nicht dem `Renderer`
+> (`R/programs.rs`). Übersetzt wird beim ersten `Renderer`. Die erste Übernahme ergänzt, was nur mit
+> Vorgänger läuft (`match.wgsl`, `rest.wgsl`, `past_water.wgsl`), spätere nur noch, was die letzten
+> Stände nicht brauchten (die erste Gischt etwa).
+
 Abnahme M1:
 
 - Start ohne Export-Ordner auf der Platte zeigt die Insel zu Seed 1337. Der Fingerabdruck der Welt

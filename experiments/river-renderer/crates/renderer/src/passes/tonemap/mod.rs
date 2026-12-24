@@ -10,6 +10,7 @@
 use crate::frame::{self, FrameCtx, ImageCompute, PassInit, post_texture, storage_entry, tex_entry};
 use crate::memory::Tracked;
 use crate::passes::compose::Inputs;
+use crate::programs::Reused;
 use crate::switches::Switch;
 use crate::targets::Targets;
 
@@ -84,7 +85,7 @@ impl TonemapPass {
         let float = wgpu::TextureSampleType::Float { filterable: true };
         let types = [tex_entry(0, float), storage_entry(1, BASE_FORMAT)];
         let step = |entry| ImageCompute::new(init, "post/local-exposure", "passes/tonemap/local.wgsl", entry, &types);
-        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        let layout = device.group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("tonemap"),
             entries: &[0, 1, 2, 3, 4, 5].map(|k| tex_entry(k, float)),
         });

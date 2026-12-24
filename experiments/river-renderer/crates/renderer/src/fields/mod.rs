@@ -23,6 +23,7 @@ pub mod water;
 pub mod wind;
 
 use crate::memory::Tracked;
+use crate::programs::Reused;
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -353,9 +354,8 @@ impl FieldStore {
         let fields = names.iter().map(|n| self.get(n)).collect::<anyhow::Result<Vec<_>>>()?;
         let label = names.join(" ");
         let entries: Vec<_> = fields.iter().enumerate().map(|(k, f)| f.layout_entry(k as u32)).collect();
-        let layout = self
-            .device
-            .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some(&label), entries: &entries });
+        let layout =
+            self.device.group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some(&label), entries: &entries });
         let entries: Vec<_> = fields.iter().enumerate().map(|(k, f)| f.entry(k as u32)).collect();
         let group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some(&label),

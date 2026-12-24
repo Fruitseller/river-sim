@@ -5,6 +5,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use anyhow::Context;
 
+use crate::programs::Programs;
+
 /// Unerwartete GPU-Fehler seit Programmstart (außerhalb von `validated`).
 static ERRORS: AtomicUsize = AtomicUsize::new(0);
 
@@ -20,6 +22,8 @@ pub struct Gpu {
     pub adapter: wgpu::Adapter,
     pub device: wgpu::Device,
     pub queue: wgpu::Queue,
+    /// Shader und Pipelines aller Renderer dieses Geräts.
+    pub programs: Programs,
 }
 
 impl Gpu {
@@ -68,7 +72,7 @@ impl Gpu {
                 eprintln!("GPU-Gerät verloren ({reason:?}): {message}");
             }
         });
-        Ok(Gpu { instance, adapter, device, queue })
+        Ok(Gpu { instance, adapter, device, queue, programs: Default::default() })
     }
 
     pub fn describe(&self) -> String {
@@ -76,17 +80,19 @@ impl Gpu {
         format!("{} ({:?}, {:?})", i.name, i.backend, i.device_type)
     }
 
-    /// Führt `f` in einem Validierungs-Fehlerbereich aus; ein Fehler (z. B.
-    /// ungültige Pipeline nach Shader-Änderung) wird zum `Err`, statt das
-    /// Programm über den Standard-Handler abzubrechen.
+    /// Führt `f` in Fehlerbereichen aus; ein Fehler (z. B. ungültige Pipeline
+    /// nach Shader-Änderung) wird zum `Err`, statt das Programm über den
+    /// Standard-Handler abzubrechen. Lehnt der Treiber eine Pipeline ab,
+    /// meldet wgpu das als `Internal`.
     pub fn validated<T>(&self, f: impl FnOnce() -> anyhow::Result<T>) -> anyhow::Result<T> {
-        let scope = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let outer = self.device.push_error_scope(wgpu::ErrorFilter::Internal);
+        let inner = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
         let out = f();
-        let err = pollster::block_on(scope.pop());
+        let err = [inner, outer].map(|scope| pollster::block_on(scope.pop())).into_iter().flatten().next();
         match (out, err) {
             (Ok(v), None) => Ok(v),
             (Err(e), _) => Err(e),
-            (Ok(_), Some(e)) => Err(anyhow::anyhow!("wgpu-Validierung: {e}")),
+            (Ok(_), Some(e)) => Err(anyhow::anyhow!("wgpu: {e}")),
         }
     }
 }

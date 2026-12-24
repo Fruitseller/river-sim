@@ -20,6 +20,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use crate::memory::Tracked;
+use crate::programs::Reused;
 use wgpu::TextureFormat as F;
 
 use super::fade::Fade;
@@ -273,7 +274,7 @@ impl Shelter {
             },
             count: None,
         };
-        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        let layout = device.group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("wind shelter"),
             entries: &[storage_entry(0, F::Rgba8Unorm), tex_entry(1, float), strip, tex_entry(3, float)],
         });

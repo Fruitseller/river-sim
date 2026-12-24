@@ -22,6 +22,7 @@ mod plants;
 mod view;
 
 use crate::memory::Tracked;
+use crate::programs::Reused;
 use wgpu::BufferUsages as U;
 
 use std::cell::Cell;
@@ -131,7 +132,7 @@ impl VegetationPass {
             bias: Default::default(),
         }
         .build(device);
-        let depth_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        let depth_pipeline = device.render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("vegetation depth"),
             layout: Some(&layout),
             vertex: wgpu::VertexState {

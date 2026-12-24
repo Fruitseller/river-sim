@@ -1,5 +1,6 @@
 //! Übernahme eines neuen Weltstands (M1): Der Feld-Worker baut aus der Szene im
-//! Hintergrund einen kompletten neuen Renderer, der Hauptthread tauscht ihn nur ein.
+//! Hintergrund einen neuen Renderer, der Hauptthread tauscht ihn nur ein. Shader und
+//! Pipelines liegen am GPU-Gerät bereit (`renderer::programs`).
 //! Das erste Bild danach rechnet Synthese, Relief und den Einlauf des Wassers auf der
 //! GPU; dieser Ruck wird hier gemessen.
 

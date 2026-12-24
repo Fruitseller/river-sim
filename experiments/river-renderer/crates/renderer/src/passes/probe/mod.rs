@@ -5,6 +5,7 @@
 use crate::frame::{self, PassInit, tex_entry};
 use crate::memory::Tracked;
 use crate::passes::taa::water_entry;
+use crate::programs::Reused;
 use crate::targets::Targets;
 
 /// Klasse der Forward-Flächen (Meer, Wasser), hinter den 16 G-Buffer-Klassen.
@@ -18,7 +19,7 @@ pub struct ProbePass {
 impl ProbePass {
     pub fn new(init: &PassInit) -> anyhow::Result<ProbePass> {
         let device = init.device;
-        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        let layout = device.group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("probe"),
             entries: &[frame::storage_buffer_entry(0), tex_entry(1, wgpu::TextureSampleType::Depth), water_entry(2)],
         });

@@ -13,6 +13,8 @@ use std::collections::{BTreeMap, HashSet};
 use std::fmt;
 use std::path::{Path, PathBuf};
 
+use crate::programs;
+
 pub struct ShaderLib {
     root: PathBuf,
     virtual_files: BTreeMap<String, String>,
@@ -93,14 +95,15 @@ impl ShaderLib {
         Ok(())
     }
 
-    /// Liest, prüft (naga) und übersetzt einen Shader.
+    /// Liest, prüft (naga) und übersetzt einen Shader. Denselben Text nur einmal je Gerät
+    /// ([`crate::programs`]).
     pub fn module(&self, device: &wgpu::Device, entry: &str) -> Result<wgpu::ShaderModule, ShaderError> {
         let pre = self.preprocess(entry)?;
-        pre.validate()?;
-        Ok(device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some(entry),
-            source: wgpu::ShaderSource::Wgsl(pre.code.into()),
-        }))
+        programs::module(&pre.code, || {
+            pre.validate()?;
+            let source = wgpu::ShaderSource::Wgsl(pre.code.as_str().into());
+            Ok(device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some(entry), source }))
+        })
     }
 }
 

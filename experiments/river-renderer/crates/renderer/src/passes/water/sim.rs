@@ -19,6 +19,7 @@
 //! `water.wgsl` das analytische Feld; den Anteil je Kachel trägt die Textur `share`.
 
 use crate::memory::Tracked;
+use crate::programs::Reused;
 use std::cell::{Cell, RefCell};
 
 use glam::{Vec2, Vec3};
@@ -195,7 +196,7 @@ impl Sim {
         let ro = |binding| storage(binding, true);
         let float = wgpu::TextureSampleType::Float { filterable: true };
         let layout = |label, entries: &[wgpu::BindGroupLayoutEntry]| {
-            device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some(label), entries })
+            device.group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some(label), entries })
         };
         let group = |label, layout: &wgpu::BindGroupLayout, resources: &[wgpu::BindingResource]| {
             let entries: Vec<_> = resources

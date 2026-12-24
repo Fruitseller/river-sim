@@ -116,11 +116,13 @@ bleibt die Welt.
 
 ## Neuer Weltstand
 
-Der Worker baut aus der Szene einen kompletten neuen `Renderer`, der Hauptthread tauscht
-ihn ein und fordert erst dann das nächste volle Paket an. Solange steht der alte Stand,
-Kamera und Wasser laufen weiter. Das erste Bild des neuen Stands rechnet Synthese,
-Relief, Bewuchs und den Einlauf des Wassers am Stück: Das ist der Ruck von M1. Zeiger und
-Pinselrand liegen auf der Sim-Höhe des GEZEIGTEN Stands, ohne die Feinheiten der Synthese.
+Der Worker baut aus der Szene einen neuen `Renderer`, der Hauptthread tauscht ihn ein und
+fordert erst dann das nächste volle Paket an. Solange steht der alte Stand, Kamera und
+Wasser laufen weiter. Shader und Pipelines gehören dem GPU-Gerät
+(`crates/renderer/src/programs.rs`): Ein Stand übersetzt nur, was die letzten nicht brauchten.
+Das erste Bild des neuen Stands rechnet Synthese, Relief, Bewuchs und den Einlauf des Wassers
+am Stück: Das ist der Ruck von M1. Zeiger und Pinselrand liegen auf der Sim-Höhe des GEZEIGTEN
+Stands, ohne die Feinheiten der Synthese.
 
 Bewegungen bekommen je Bild höchstens 0,1 s, auch nach einem langen Hänger.
 

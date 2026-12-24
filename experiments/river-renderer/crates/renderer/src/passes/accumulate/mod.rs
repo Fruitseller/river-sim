@@ -4,6 +4,7 @@
 //! Ausgabegröße (`Renderer::start_accumulation` setzt `render_scale` auf 1).
 
 use crate::memory::Tracked;
+use crate::programs::Reused;
 use std::cell::OnceCell;
 
 use crate::frame::{self, FrameCtx, PassInit, post_texture, storage_entry};
@@ -20,7 +21,7 @@ pub struct AccumulatePass {
 impl AccumulatePass {
     pub fn new(init: &PassInit) -> anyhow::Result<AccumulatePass> {
         let device = init.device;
-        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        let layout = device.group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("accumulate"),
             entries: &[frame::storage_buffer_entry(0), storage_entry(1, HDR_FORMAT)],
         });

@@ -6,6 +6,7 @@
 //! - `memory`: Aufstellung aller Texturen und Puffer.
 //! - `passes`: je Pass ein Modul, feste Reihenfolge in `Passes::record`.
 //! - `carry`: GPU-Zustand, der von Weltstand zu Weltstand reist.
+//! - `programs`: Shader, Layouts und Pipelines, je GPU-Gerät einmal.
 //! - `resources`: Ordner der Shader, Scans, Fahrten und des Caches.
 //! - `shader`: WGSL von der Platte mit `#import`, Fehler mit Datei/Zeile.
 //! - `trace`: CPU-Zeiten und Ereignisse des letzten Bilds.
@@ -21,6 +22,7 @@ pub mod orbit;
 pub mod pace;
 pub mod passes;
 pub mod pool;
+pub mod programs;
 pub mod resources;
 pub mod screen;
 pub mod shader;
@@ -226,6 +228,7 @@ impl Renderer {
         let carry = carry.filter(|c| c.fits(&scene.manifest.world));
         anyhow::ensure!(output_format.has_srgb_suffix(), "Ausgabeformat {output_format:?} ist kein sRGB-Format");
         let device = &gpu.device;
+        let programs = gpu.programs.enter();
         let scene = Arc::new(scene);
         let shaders = shader_lib(shader_dir, &switches);
         let layouts = Layouts::new(device);
@@ -252,6 +255,7 @@ impl Renderer {
         let passes = passes?;
         let lift = fields::lift::Lift::new(&fields, &scene)?;
         let live = fields::live::Live::new(&fields, &scene, carry.as_ref().and_then(|c| c.live.as_ref()))?;
+        programs.keep();
         Ok(Renderer {
             lift,
             lift_changed: false,
@@ -625,6 +629,7 @@ impl Renderer {
     }
 
     fn rebuild(&mut self, gpu: &Gpu) -> anyhow::Result<()> {
+        let programs = gpu.programs.enter();
         self.shaders.set_virtual("generated/weather.wgsl", fields::light::weather_wgsl(&self.switches));
         self.passes = build_passes(
             gpu,
@@ -639,6 +644,7 @@ impl Renderer {
             self.output_format,
             None,
         )?;
+        programs.keep();
         self.mark_fields_dirty();
         self.lift.strike_again();
         self.prev_view_proj = None;

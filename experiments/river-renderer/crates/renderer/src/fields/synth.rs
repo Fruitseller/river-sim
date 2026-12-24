@@ -13,6 +13,7 @@ use wgpu::TextureFormat as F;
 use crate::fields::{Field, world_rect};
 use crate::frame::{self, PassInit, storage_entry, tex_entry};
 use crate::memory::Tracked;
+use crate::programs::Reused;
 use crate::switches::Switch;
 
 pub const SWITCHES: &[Switch] = &[
@@ -274,10 +275,8 @@ impl Synth {
                         count: None,
                     });
                 }
-                let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-                    label: Some(entry),
-                    entries: &entries,
-                });
+                let layout =
+                    device.group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some(entry), entries: &entries });
                 let shared = init.layouts.height_producer(device, &layout);
                 Pipeline { entry, cost, pipeline: frame::compute_pipeline(device, &module, &shared, entry), layout }
             })

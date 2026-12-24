@@ -29,6 +29,7 @@ mod indirect;
 mod tree_shadow;
 
 use crate::memory::Tracked;
+use crate::programs::Reused;
 use std::cell::Cell;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -541,7 +542,7 @@ pub fn light_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
     entries.push(frame::tex_entry(3 + (SLOTS_2D + SLOTS_3D) as u32, wgpu::TextureSampleType::Depth));
     entries.extend((0..(SET + EXTRAS_2D) as u32).map(|k| frame::tex_entry(PREV_BINDING + k, float)));
     entries.extend((EXTRAS_2D..EXTRAS).map(|k| volume(EXTRA_BINDING + k as u32)));
-    device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("light"), entries: &entries })
+    device.group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("light"), entries: &entries })
 }
 
 /// Alles, was hinter Gruppe 4 liegt.
@@ -899,8 +900,7 @@ impl LightField {
                     },
                 })
                 .collect();
-            let layout = device
-                .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some(entry), entries: &layout });
+            let layout = device.group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some(entry), entries: &layout });
             let entries: Vec<_> = own
                 .iter()
                 .map(|o| match o {

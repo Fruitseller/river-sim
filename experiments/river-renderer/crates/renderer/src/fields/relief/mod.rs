@@ -18,6 +18,7 @@ mod fracture;
 mod scans;
 
 use crate::memory::Tracked;
+use crate::programs::Reused;
 use std::cell::{Cell, RefCell};
 
 use wgpu::TextureFormat as F;
@@ -484,7 +485,7 @@ impl Relief {
         let module = init.shaders.module(device, "fields/relief/bake.wgsl")?;
         let layout = |label, extra: &[wgpu::BindGroupLayoutEntry]| {
             let entries = [&shared_layout[..], extra].concat();
-            device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some(label), entries: &entries })
+            device.group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some(label), entries: &entries })
         };
         let form_layout = layout("relief form", &[storage_entry(31, F::Rgba16Float), storage_entry(32, F::Rgba8Unorm)]);
         // Die Bankwerte der Form warten im Platz der Albedo, bis die Schattierung sie liest und
@@ -1050,7 +1051,7 @@ fn mip_steps(init: &PassInit, textures: &[wgpu::Texture]) -> anyhow::Result<Vec<
             F::Rgba8Snorm => (4, "cs_mip8s"),
             _ => (3, "cs_mip32"),
         };
-        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        let layout = device.group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some(entry),
             entries: &[tex_entry(0, FLOAT), storage_entry(binding, t.format())],
         });
@@ -1096,12 +1097,12 @@ impl Top {
         use wgpu::TextureUsages as U;
         let top = target("surface_top", TOP_FORMAT, mips, U::TEXTURE_BINDING | U::STORAGE_BINDING | U::COPY_SRC);
 
-        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        let layout = device.group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("surface_top"),
             entries: &[tex_entry(0, FLOAT)],
         });
         let module = init.shaders.module(device, "fields/relief/top.wgsl")?;
-        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        let pipeline = device.render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("surface_top"),
             layout: Some(&init.layouts.world(device, Some(&layout))),
             vertex: wgpu::VertexState {

@@ -3,6 +3,7 @@
 //! Verlässlichkeit) sinkt mit der Deckung.
 
 use crate::memory::Tracked;
+use crate::programs::Reused;
 use scene::channel::Emitter;
 
 use crate::frame::{self, FrameCtx, PassInit, tex_entry};
@@ -72,7 +73,7 @@ impl Spray {
             count: None,
         };
         let float = wgpu::TextureSampleType::Float { filterable: true };
-        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        let layout = device.group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("spray"),
             entries: &[
                 buffer(0),
@@ -105,7 +106,7 @@ impl Spray {
             operation: wgpu::BlendOperation::Add,
         };
         let blend = wgpu::BlendState { color: over(wgpu::BlendFactor::One), alpha: over(wgpu::BlendFactor::Zero) };
-        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        let pipeline = device.render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("spray"),
             layout: Some(&init.layouts.image(device, Some(&layout))),
             vertex: wgpu::VertexState {

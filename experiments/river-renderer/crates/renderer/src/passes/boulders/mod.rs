@@ -6,6 +6,7 @@
 pub mod library;
 
 use crate::memory::Tracked;
+use crate::programs::Reused;
 use wgpu::BufferUsages as U;
 
 use crate::fields::relief::Relief;
@@ -47,8 +48,7 @@ fn storage_group(
         })
         .collect();
     layout.extend(more.iter().map(|m| m.0));
-    let layout =
-        device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some(label), entries: &layout });
+    let layout = device.group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some(label), entries: &layout });
     let mut entries: Vec<_> = buffers
         .iter()
         .enumerate()

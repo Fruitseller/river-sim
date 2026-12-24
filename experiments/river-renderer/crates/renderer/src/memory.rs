@@ -402,27 +402,41 @@ mod live {
 mod tests {
     use std::path::Path;
 
-    /// Wer Texturen oder Puffer direkt anlegt, fehlt in der Aufstellung.
+    /// Wer Texturen oder Puffer direkt anlegt, fehlt in der Aufstellung. Wer Shader, Layouts oder
+    /// Pipelines direkt anlegt, übersetzt sie bei jedem Weltstand neu.
     #[test]
     fn nobody_allocates_past_the_register() {
-        fn walk(dir: &Path, bad: &mut Vec<String>) {
-            for e in std::fs::read_dir(dir).unwrap().flatten() {
-                let path = e.path();
-                if path.is_dir() {
-                    walk(&path, bad);
-                } else if path.extension().is_some_and(|x| x == "rs") && !path.ends_with("src/memory.rs") {
-                    let text = std::fs::read_to_string(&path).unwrap();
-                    let direct = |l: &str| l.contains(".create_texture") || l.contains(".create_buffer");
-                    let lines = text.lines().enumerate().filter(|(_, l)| direct(l));
-                    bad.extend(lines.map(|(k, _)| format!("{}:{}", path.display(), k + 1)));
-                }
+        let register = [".create_texture", ".create_buffer"];
+        let programs = [
+            ".create_shader_module",
+            ".create_bind_group_layout",
+            ".create_pipeline_layout",
+            ".create_render_pipeline",
+            ".create_compute_pipeline",
+        ];
+        let past = |dirs: &[&str], allowed: &[&str], calls: &[&str]| {
+            let mut bad = Vec::new();
+            for dir in dirs {
+                walk(&Path::new(env!("CARGO_MANIFEST_DIR")).join(dir), allowed, calls, &mut bad);
+            }
+            bad
+        };
+        let bad = past(&["src", "../game/src"], &["src/memory.rs"], &register);
+        assert!(bad.is_empty(), "statt create_* bitte `memory::Tracked` (texture, buffer …): {bad:#?}");
+        let bad = past(&["src"], &["src/programs.rs", "src/shader.rs", "src/memory.rs"], &programs);
+        assert!(bad.is_empty(), "statt create_* bitte `programs::Reused` oder `ShaderLib::module`: {bad:#?}");
+    }
+
+    fn walk(dir: &Path, allowed: &[&str], calls: &[&str], bad: &mut Vec<String>) {
+        for e in std::fs::read_dir(dir).unwrap().flatten() {
+            let path = e.path();
+            if path.is_dir() {
+                walk(&path, allowed, calls, bad);
+            } else if path.extension().is_some_and(|x| x == "rs") && !allowed.iter().any(|a| path.ends_with(a)) {
+                let text = std::fs::read_to_string(&path).unwrap();
+                let lines = text.lines().enumerate().filter(|(_, l)| calls.iter().any(|c| l.contains(c)));
+                bad.extend(lines.map(|(k, _)| format!("{}:{}", path.display(), k + 1)));
             }
         }
-        let mut bad = Vec::new();
-        let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-        for dir in ["src", "../game/src"] {
-            walk(&root.join(dir), &mut bad);
-        }
-        assert!(bad.is_empty(), "statt create_* bitte `memory::Tracked` (texture, buffer …): {bad:#?}");
     }
 }

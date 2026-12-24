@@ -6,7 +6,8 @@
 //!   abgeleitete Felder), beschreibt der neue Renderer erst in seinem ersten Bild.
 //! - Unveränderliche Daten des Programms (Bibliotheken, Scans, Rauschen).
 //!
-//! Eigene Kopien brauchen nur, was der Worker beim Bauen hochlädt, und Puffer.
+//! Eigene Kopien brauchen nur, was der Worker beim Bauen hochlädt, und Puffer. Shader, Layouts
+//! und Pipelines teilt [`crate::programs`].
 //!
 //! [`Pool::scope`] schaltet das Teilen für einen Bau ein; [`crate::memory::Tracked`] fragt
 //! hier nach. Die k-te Textur gleicher Beschreibung bekommt den k-ten Platz. Voraussetzung:
