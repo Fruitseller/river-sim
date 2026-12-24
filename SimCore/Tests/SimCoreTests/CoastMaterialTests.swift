@@ -139,10 +139,6 @@ final class CoastMaterialTests: XCTestCase {
                                                          noise: Double($0) / 10).width }
         XCTAssertLessThan(exposed.max() ?? 0, 0.5 * WaterRender.beachMaxWidthCells,
                           "offene Küstenebene wird auch bei bestem Rauschen kein breiter Strand")
-        // Eine Mip-Kette der Fahnen-Textur ist bei n = 720 (2^4 · 45) nur bis
-        // Stufe 4 gleichmäßig. Im Spiel liest den Wert niemand (`ROADMAP.md`
-        // § Toter/geparkter Code).
-        XCTAssertLessThanOrEqual(WaterRender.oceanPlumeLod, 4)
     }
 
     func testSeaDistanceIsChebyshevAndCapped() {

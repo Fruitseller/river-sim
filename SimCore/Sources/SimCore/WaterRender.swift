@@ -1,15 +1,13 @@
 import Foundation
 
 /// Kalibrierung des Wasser-Renderings: Kohärenz-Fade der Wasser-Komponenten
-/// (Issue #32) und die Fenster, mit denen `game/shaders/terrain.gdshader` die
-/// Kanäle des Wasserfelds liest.
+/// (Issue #32), die Fenster, ab denen seine Kanäle als sichtbares Wasser
+/// gelten, und die Form von Bändern, Küste und Mäandergürtel in den Feldern.
 ///
 /// Wie `Strahler` eine reine RENDER-Ableitung ohne Sim-Zustand — und wie dort
 /// eine bewusste Ausnahme von „SimCore = Physik". Grund: die Zahlen hängen
-/// paarweise zusammen (Komponentengröße ↔ Shader-Smoothstep ↔ Altarm-Stempel),
-/// stehen aber sonst verstreut in der GDExtension (nur mit 20-Minuten-Build
-/// prüfbar) und im Shader (überhaupt nicht prüfbar). Hier sind sie headless
-/// testbar; Wächter: `SimCoreTests/WaterRenderTests.swift`.
+/// paarweise zusammen (Komponentengröße ↔ Sichtbarkeits-Fenster ↔
+/// Altarm-Stempel). Wächter: `SimCoreTests/WaterRenderTests.swift`.
 ///
 /// Diese Werte ändern KEINE Physik — sie entscheiden nur, was gemalt wird.
 public enum WaterRender {
@@ -37,10 +35,10 @@ public enum WaterRender {
                       / (componentFadeHiCells - componentFadeLoCells)))
     }
 
-    // MARK: Fenster, mit denen der Shader die Kanäle liest
+    // MARK: Fenster, in denen die Kanäle sichtbar werden
 
-    // Die beiden Kanäle kommen auf VERSCHIEDENEN Wegen zur Sichtbarkeit, weil
-    // der Shader sie verschieden liest — gewollt, aber leicht zu übersehen:
+    // Die beiden Kanäle kommen auf VERSCHIEDENEN Wegen zur Sichtbarkeit —
+    // gewollt, aber leicht zu übersehen:
     //   See:   GATE. smoothstep(lakeGateLo, lakeGateHi, fade) — voll ab
     //          Fade ≥ 0.35 (= 24 Zellen), unsichtbar unter 0.04 (≈ 12 Zellen).
     //   Fluss: KEIN Gate. riverMask = smoothstep(riverMaskLo, riverMaskHi, sd)
@@ -50,50 +48,30 @@ public enum WaterRender {
     // Fetzen VOLL sichtbar, also genau die Sprenkel, die der Fade verhindern
     // soll (nachgerechnet, verworfen).
 
-    /// `lake_gate_at` in `terrain.gdshader`: smoothstep über den G-Kanal.
+    /// See-Gate: smoothstep über den G-Kanal.
     public static let lakeGateLo = 0.04
     /// s. `lakeGateLo`.
     public static let lakeGateHi = 0.35
-    /// `riverMask` in `terrain.gdshader`: smoothstep über den R-Kanal.
+    /// Fluss-Deckung: smoothstep über den R-Kanal.
     public static let riverMaskLo = 0.16
     /// s. `riverMaskLo`.
     public static let riverMaskHi = 0.45
-    /// Tiefe eines Raster-Flusses in `terrain.gdshader`: smoothstep über den
-    /// R-Kanal, früh gesättigt. Die Intensität springt zwischen Nachbarzellen
-    /// (8-Bit-Feld, Korridor-Deckel); linear in die Farbe übernommen malte das
-    /// bilinear gefilterte Feld helle und dunkle Zellblöcke in breite Läufe.
-    /// Bis zum Review zu #174 stand das Fenster als Zahl im Shader.
-    public static let riverDepthLo = 0.05
-    /// s. `riverDepthLo`.
-    public static let riverDepthHi = 0.6
-
-    // Ufer-Saum: der Shader tönt den weichen Blur-Halo der Wasserfelder als
-    // nassen Sand-/Kies-Streifen. Sein Fenster liegt UNTER dem Wasser-Fenster des
-    // Fluss-Kanals (0.09..0.16 gegen 0.16..0.45) — genau deshalb entsteht rund um
-    // sichtbares Wasser ein Ufer statt einer harten Farbkante.
-    /// `shore` in `terrain.gdshader`: smoothstep über max(R-Kanal, G-Kanal).
-    public static let shoreLo = 0.09
-    /// s. `shoreLo` — ab hier deckt der Saum voll.
-    public static let shoreHi = 0.16
 
     /// Saum-Intensität des Ribbon-Korridors (Issue #31,
-    /// `SimRender.WaterFieldRenderer`): im Ribbon-Modus rendert die Band-Geometrie
-    /// das Wasser, das Feld stempelt den Korridor nur noch als Nass-Halo. Der Wert
-    /// MUSS zwischen `shoreLo` und `riverMaskLo` liegen — darunter fiele der Halo
-    /// aus, darüber malte das Feld unter dem Band eine zweite, sprenklige
-    /// Fluss-Version.
+    /// `SimRender.WaterFieldRenderer`): unter einem Band trägt das Feld nur den
+    /// Nass-Halo. Der Wert MUSS unter `riverMaskLo` liegen, sonst malte das Feld
+    /// unter dem Band eine zweite, sprenklige Fluss-Version.
     public static let ribbonHaloIntensity = 0.14
 
     // MARK: Schutzmaske (Issue #154)
 
     // `SimRender.WaterProtectMask` sperrt Kronendach und Verschiebung an
-    // Wasser. „Sichtbar" heißt dabei dasselbe wie im Shader: die beiden
-    // Wasser-Schwellen SIND die unteren smoothstep-Kanten oben, keine eigene
-    // Kalibrierung. Gepinnt in `WaterRenderTests`.
+    // Wasser. Die beiden Wasser-Schwellen SIND die unteren smoothstep-Kanten
+    // oben, keine eigene Kalibrierung. Gepinnt in `WaterRenderTests`.
 
     /// Fluss sichtbar ab der Unterkante von `riverMask` (R-Kanal).
     public static let protectRiverThreshold = riverMaskLo
-    /// See sichtbar ab der Unterkante von `lake_gate_at` (G-Kanal).
+    /// See sichtbar ab der Unterkante von `lakeGate` (G-Kanal).
     public static let protectLakeThreshold = lakeGateLo
     /// Band gilt als gebaut, sobald es an der Zelle überhaupt deckt. Nicht 0:
     /// `bandCoverage` ist ein Maximum über Alpha-Verläufe, und die
@@ -107,23 +85,19 @@ public enum WaterRender {
 
     // MARK: Kohärenz-Gate des Fluss-Kanals
 
-    // Der Fluss-Kanal verträgt KEINEN weichen Fade. Der Shader liest ihn als
-    // Intensität, und sein Unter-Wasser-Bereich IST das Saum-Fenster: ein voller
-    // Lauf (sd ≈ 1) in einer Komponente mit Fade 0.15 landet bei stream = 0.15 —
-    // riverMask 0 (kein Wasser), shore aber ≈ 0.94 (voller Sandstreifen). Eine
-    // 14–16-Zell-Komponente malte damit einen sandbraunen Fleck ohne Wasser
-    // darin, wo der alte harte Cutoff exakt 0 lieferte. Deshalb bleibt der
-    // Fluss-Kanal ein GATE: unter `streamGateFade` trägt die Komponente nichts,
-    // darüber ihre volle Intensität.
+    // Der Fluss-Kanal verträgt KEINEN weichen Fade: er ist eine Intensität, und
+    // seine Werte unter `riverMaskLo` sind der Nass-Halo. Ein voller Lauf
+    // (sd ≈ 1) in einer Komponente mit Fade 0.15 landete dort — ein Saum ohne
+    // Wasser darin. Deshalb bleibt der Fluss-Kanal ein GATE: unter
+    // `streamGateFade` trägt die Komponente nichts, darüber ihre volle
+    // Intensität.
     //
     // Das Gate liegt bei `riverMaskHi`, also bei der Fade-Höhe, ab der ein voller
-    // Lauf bereits deckendes Wasser ist (riverMask = 1 → shore = 0 im Kern) —
-    // beim Einschalten kann also per Konstruktion kein Saum ohne Wasser stehen.
-    // In Zellen: 10 + 0.45·40 = 28 (alter harter Cutoff: 25).
+    // Lauf bereits deckendes Wasser ist. In Zellen: 10 + 0.45·40 = 28 (alter
+    // harter Cutoff: 25).
     //
     // Der SEE-Kanal behält den weichen Fade: dort lag der Auslöser von #32
-    // (wachsende Seen PLOPPTEN), und er wird über ein Gate gelesen, dessen
-    // Fenster (0.04..0.35) vor dem Saum-Fenster sättigt.
+    // (wachsende Seen PLOPPTEN).
     public static let streamGateFade = riverMaskHi
 
     /// Faktor, mit dem der Fluss-Kanal einer Komponente skaliert wird: 1 ab
@@ -143,13 +117,7 @@ public enum WaterRender {
         return cells
     }
 
-    // MARK: Shader-Lesarten als reine Funktionen
-
-    // Nachbau der Stellen aus `terrain.gdshader`, die diese Kalibrierung lesen —
-    // damit die REGRESSION (Saum ohne Wasser) headless prüfbar ist statt nur auf
-    // der GPU. Die Zahlen reisen als Uniforms zum Shader (Gruppe `water`
-    // im `SimRender.CalibrationRegistry`, #91/#92/#213); der Struktur-Vertrag in `WaterRenderTests` hält
-    // fest, welche Shader-Stelle welches Fenster liest.
+    // MARK: Lesarten der Kanäle als reine Funktionen
 
     @inline(__always)
     static func smoothstep(_ edge0: Double, _ edge1: Double, _ x: Double) -> Double {
@@ -162,7 +130,7 @@ public enum WaterRender {
         smoothstep(riverMaskLo, riverMaskHi, stream)
     }
 
-    /// `lake_gate_at` — Sichtbarkeits-Gate aus dem G-Kanal.
+    /// Sichtbarkeits-Gate aus dem G-Kanal.
     public static func lakeGate(channel: Double) -> Double {
         smoothstep(lakeGateLo, lakeGateHi, channel)
     }
@@ -172,56 +140,25 @@ public enum WaterRender {
         smoothstep(pondContourLo, pondContourHi, pond) * lakeGate(channel: channel)
     }
 
-    /// `shore` — Ufer-Saum. Er ist ein LAND-Effekt: der Faktor über der
-    /// Wassersäule hält ihn aus allem heraus, wo real Wasser steht. Ohne ihn
-    /// tönte eine halb eingeblendete Seefläche (Gate 0.16 → lakeMask 0.29) ihren
-    /// eigenen Grund zu 71 % sandbraun, bevor das Wasser sichtbar wird. Auf dem
-    /// Uferring ist pond = 0, der gemessene Saum bleibt also unverändert
-    /// (docs/lake-shore-contour-measurements.md).
-    public static func shore(stream: Double, lakeGateChannel: Double, pond: Double) -> Double {
-        let s = stream.isFinite ? stream : 0
-        let l = lakeGateChannel.isFinite ? lakeGateChannel : 0
-        let wet = max(riverMask(stream: s), lakeMask(channel: l, pond: pond))
-        let dry = 1 - smoothstep(pondContourLo, pondContourHi, pond)
-        return smoothstep(shoreLo, shoreHi, max(s, l)) * (1 - wet) * dry
-    }
-
     // MARK: Per-Pixel-Uferkontur (Issue #32)
 
-    // Die FORM der Uferlinie rechnet der Shader je Pixel aus der Wassersäule
-    // `pond = waterLevel − h` (volles Sim-Gitter, bilinear) — der G-Kanal ist
-    // nur noch das Sichtbarkeits-Gate. Dieses Fenster ist der Fuß/Sattel der
-    // Farb-Kontur; es liegt bewusst UNTER der Hebe-Schwelle der Wasser-
-    // Geometrie (0.015), damit die Farbe bis fast an die echte Uferlinie
-    // reicht, während die Geometrie erst später sanft hebt.
+    // Die FORM der Uferlinie folgt aus der Wassersäule `pond = waterLevel − h`
+    // (volles Sim-Gitter, bilinear); der G-Kanal ist nur das Sichtbarkeits-Gate.
+    // Dieses Fenster ist der Fuß/Sattel der Farb-Kontur.
     //
-    // Der Fuß ist zugleich die Präsenz-Schwelle des Altarm-Overlays
-    // (`SimRender.WaterFieldRenderer`): dessen Deckkraft wird im Shader mit
-    // dieser Kontur multipliziert, also darf das Overlay nur so tief stempeln,
-    // wie die Kontur noch zeichnet — sonst sind gerade die seichten
-    // Altarm-Enden unsichtbar. Wer den Fuß verschiebt, verschiebt beides.
+    // Der Fuß ist zugleich die Präsenz-Schwelle der Altarme
+    // (`SimRender.WaterFieldRenderer`) und der Bänder an offenem Wasser. Wer
+    // ihn verschiebt, verschiebt alles.
     public static let pondContourLo = 0.003
     /// Wassersäule, ab der die Farb-Kontur voll deckt.
     public static let pondContourHi = 0.02
 
-    // MARK: Weitere Fenster über derselben Wassersäule
-
-    // Drei Fenster lesen `pond` — Farb-Kontur, Geometrie-Hub und Tiefen-Rampe —
-    // und ihre REIHENFOLGE ist die Kalibrierung: erst Farbe (ab 0.003), dann
-    // Geometrie (ab 0.015), die Tiefe füllt dazwischen. Verschiebt man eines
-    // allein, löst sich die Farbe von der gehobenen Wasserfläche.
-
-    /// `lift` in `terrain.gdshader`: ab hier hebt die Wasser-Geometrie.
+    /// Ab hier hebt die Wasser-Geometrie.
     /// Bewusst ÜBER `pondContourLo` — die Farbe reicht bis fast an die echte
     /// Uferlinie, die Geometrie hebt erst danach sanft.
     public static let geometryLiftLo = 0.015
     /// s. `geometryLiftLo` — ab hier hebt sie voll.
     public static let geometryLiftHi = 0.05
-
-    /// `lake_depth` in `terrain.gdshader`: Fuß der Tiefen-Rampe fürs Blau.
-    public static let lakeDepthLo = 0.004
-    /// Spanne der Tiefen-Rampe: volle Sättigung bei `lakeDepthLo + lakeDepthSpan`.
-    public static let lakeDepthSpan = 0.05
 
     // MARK: Geometrie-Wasser (Issue #34): Mündungen, Deltas, Altarme
 
@@ -345,27 +282,6 @@ public enum WaterRender {
     /// `docs/geometry-water-measurements.md` §C).
     public static let ribbonSeaSurfaceSink = -0.06
 
-    // Wie `water.gdshader` den Typ-Kanal (UV2.x) liest: zwei Smoothsteps statt
-    // einer if-Kaskade, damit der Wert über das Band interpoliert werden darf.
-    // Die Fenster liegen zwischen den Typ-Werten — wer `ribbonKind*` verschiebt,
-    // muss sie mitziehen (Wächter: `WaterRenderTests`).
-    public static let ribbonStillLo = 0.75
-    /// s. `ribbonStillLo`.
-    public static let ribbonStillHi = 1.0
-    /// s. `ribbonStillLo`.
-    public static let ribbonDeltaLo = 0.25
-    /// s. `ribbonStillLo`.
-    public static let ribbonDeltaHi = 0.5
-
-    /// `still` im Shader: 1 = Stillwasser (Altarm, keine Fließrichtung).
-    public static func ribbonStillWeight(kind: Double) -> Double {
-        smoothstep(ribbonStillLo, ribbonStillHi, kind)
-    }
-
-    /// `delta` im Shader: 1 = Distributär-Arm (Trübungsfahne, Flachwasser).
-    public static func ribbonDeltaWeight(kind: Double) -> Double {
-        (1 - ribbonStillWeight(kind: kind)) * smoothstep(ribbonDeltaLo, ribbonDeltaHi, kind)
-    }
     /// Deckkraft-Deckel eines Delta-Arms. Bewusst klein: der Fächer liegt im
     /// Wasser des Beckens (am Meer sogar UNTER dessen Wasser-Ebene) und soll als
     /// Trübungsfahne über dem Ablagerungskörper lesen, nicht als zweite
@@ -652,62 +568,6 @@ public enum WaterRender {
     /// Tiefenfarbe als harte Stufe.
     public static let ribbonJunctionRankRampSamples = 8
 
-
-    /// Raster-Wasser an Steilwänden (Befund #174, Seed 1337 / Jahr 2.305,
-    /// Schrägsicht): ab dieser SICHTBAREN Neigung (Welt-Y je Welt-Einheit,
-    /// `terrain.gdshader` aus dem Höhenfeld je Pixel) blendet das Fluss-Raster
-    /// aus, voll ab `rasterWallSlopeHi`. Grund: das Abfluss-Feld ist ein
-    /// Zellraster, bilinear gelesen; seine Kontur reicht eine halbe Zelle über
-    /// die Rinne hinaus. In der Fläche ist das eine halbe Zelle, an einer
-    /// Wand aber deren ganze Höhe — das Raster malte senkrechte dunkelblaue
-    /// Platten in Schluchten und unter die Abbruchkante, mit Rauten und Zacken
-    /// (die Konturen einzelner Zellen, senkrecht gestreckt). Wasser steigt
-    /// keine Wand hoch. Auf der Rinnensohle bleibt der Lauf: dort misst die
-    /// Neigung nur das LÄNGS-Gefälle, solange es flacher als die Wand ist.
-    ///
-    /// Paarung: Lo == volle Kaskaden-Übergabe des Bands
-    /// (`cascadeSlopeLo + cascadeSlopeSpan`, ≈ 50°) in sichtbarer Neigung —
-    /// bis dahin malt das Raster die Kaskade, die das Band abgegeben hat,
-    /// darüber steht Wand. Wächter: `WaterRenderTests`.
-    public static let rasterWallSlopeLo = (cascadeSlopeLo + cascadeSlopeSpan) * RenderContract.heightScale
-    /// s. `rasterWallSlopeLo` (≈ 62°). Im A/B-Screenshot verschwanden die
-    /// Wand-Platten ab hier vollständig, die Sohle der Schlucht blieb als
-    /// dünner Faden stehen.
-    public static let rasterWallSlopeHi = 1.9
-
-    /// Band-Überblende im Zeitraffer (`water.gdshader`, Main.gd
-    /// `ribbon_fade`): der alte und der neue Band-Stand teilen sich die
-    /// OPTISCHE DICKE statt der Pixel. Bei Blende `t` zeichnet der neue Stand
-    /// mit `1 − (1 − a)^t`, der alte mit `1 − (1 − a)^(1−t)`; wo beide mit
-    /// derselben Deckkraft `a` liegen, lässt das Paar zusammen genau
-    /// `(1 − a)^t · (1 − a)^(1−t) = 1 − a` durch — der stehende Lauf bleibt
-    /// mitten in der Blende so deckend wie ohne (lineares Mischen machte aus
-    /// 0,95 dort 0,72 und pulste im Takt der Band-Bauten). Wo nur EIN Stand
-    /// liegt (der Lauf ist gewandert), blendet er stetig ein bzw. aus.
-    ///
-    /// Vorher teilte ein Rausch-Los die Pixel komplementär zwischen den
-    /// Ständen: exakte Deckkraft, aber überall dort, wo die Stände
-    /// auseinanderliegen, sah man je Pixel mal den einen, mal den anderen —
-    /// körnige Bandränder im Zeitraffer, an jedem gewanderten Ufer (Befund
-    /// des Projekteigners, Seed 1337 / Jahr 2.305, Retina).
-    ///
-    /// Die Deckel-Zahl hält die optische Dicke endlich: bei `a = 1` wäre sie
-    /// unendlich, ein allein liegender Stand spränge bei `t > 0` sofort auf
-    /// voll. Mit 0,99 erreicht ein neuer Stand die halbe Deckkraft bei
-    /// t ≈ 0,15 (ein alter verliert sie bei t ≈ 0,85); das deckende Innere
-    /// eines Bands ist während der Blende 1 % durchsichtiger.
-    public static let ribbonFadeOpacityCap = 0.99
-
-    /// Deckkraft eines Band-Pixels mit eigener Deckkraft `alpha` und dem
-    /// Anteil `share` an der Überblende (neuer Stand: Blende, alter: 1 −
-    /// Blende); `water.gdshader` `ribbon_fade_alpha` ist dieselbe Formel.
-    @inline(__always)
-    public static func ribbonFadeOpacity(alpha: Double, share: Double) -> Double {
-        if share >= 1 { return alpha }
-        let a = min(max(alpha, 0), ribbonFadeOpacityCap)
-        return 1 - pow(1 - a, max(share, 0))
-    }
-
     /// Kohärenz-Fenster eines ganzen Bands: gemittelte Track-Maske über den
     /// Kanal (`corridorMask`, abfluss-gewichtet). Darunter ist die Zentrumslinie
     /// verwaist/verknäult und das Band blendet als EINHEIT aus — lokale
@@ -914,9 +774,7 @@ public enum WaterRender {
 
     // Der dendritische Teil des Wassers (alles unterhalb der Mäander-Entitäten)
     // entsteht als Raster: Stream-Map × MFD-Abfluss → Intensität → Verbreiterung.
-    // Die Zahlen standen bis #51 als Literale in `SimNode.waterFieldBytes` und
-    // waren damit nur mit einem ~20-Minuten-Build prüfbar; hier sind sie
-    // headless gepinnt (`SimCoreTests/WaterRenderTests.swift`).
+    // Gepinnt in `SimCoreTests/WaterRenderTests.swift`.
 
     /// Ponding-Toleranz des Abfluss-Stempels: über echten Wasserflächen malt der
     /// See-Kanal, das Fluss-Feld hält sich an nahezu ungeflutete Zellen.
@@ -930,7 +788,7 @@ public enum WaterRender {
     /// Spanne der Track-Maske (Obergrenze = `trackMaskLo + trackMaskSpan` = 0.42).
     /// Als SPANNE notiert, nicht als Obergrenze: `0.42 − 0.18` ist in Double
     /// nicht exakt `0.24`, ein aus lo/hi berechneter Divisor würde das Feld also
-    /// gegenüber dem Stand vor #51 verschieben (wie `lakeDepthSpan`).
+    /// gegenüber dem Stand vor #51 verschieben.
     public static let trackMaskSpan = 0.24
     /// Grundanteil, den eine Zelle trägt, sobald sie die Track-Maske überhaupt
     /// passiert — der Rest skaliert linear mit der Maske.
@@ -985,27 +843,18 @@ public enum WaterRender {
     /// Quellen UNTER dem Boden propagieren nicht (kein Speckle-Verstärker).
     public static let continuityFloor = 0.3
 
-    // Abfluss-Modulation der kosmetischen Shader-Rinnen (Detail-Layer im
-    // terrain.gdshader): der Layer allein degeneriert auf der gealterten Welt
-    // zu einem uniformen Tapeten-Muster, weil er nirgends an echte Struktur
-    // gebunden ist (Nutzer-Abnahme 2026-09-02, PR #106). Das R8-Feld
-    // `WaterFieldRenderer.flowDetailField` trägt deshalb die log-normierte
-    // MFD-Abflussdichte UNTERHALB der Sichtbarkeits-Schwelle des Wassers, und
-    // der Shader konzentriert seine Rinnen dort, wo Wasser wirklich abfließt.
+    // Abfluss-Feld fürs Gelände-Detail: das R8-Feld
+    // `WaterFieldRenderer.flowDetailField` trägt die log-normierte
+    // MFD-Abflussdichte UNTERHALB der Sichtbarkeits-Schwelle des Wassers. Rinnen
+    // aus reinem Rauschen degenerieren auf der gealterten Welt zu einem
+    // uniformen Tapeten-Muster, weil sie nirgends an echte Struktur gebunden
+    // sind (Nutzer-Abnahme 2026-09-02, PR #106).
 
     /// Untergrenze (Zellen Einzugsgebiet): darunter bleibt das Feld 0 —
     /// Einzelzellen-Abfluss ist Rauschen, keine Rinne.
     public static let flowDetailFloorCells = 3.0
-    /// Stärke-Fenster der Shader-Modulation: `mix(lo, hi, flow)` auf
-    /// `detail_strength`. Abseits der Abflussbahnen sinkt das Detail unter den
-    /// bisherigen Uniform-Look, in den Bahnen bündelt es sich. Der Shader
-    /// liest beide als `water_flow_detail_gain_lo/hi` über das
-    /// Kalibrier-Register (#262).
-    public static let flowDetailGainLo = 0.3
-    /// s. `flowDetailGainLo`.
-    public static let flowDetailGainHi = 1.8
 
-    /// Intensität des Abfluss-Felds fürs Shader-Detail: 0 unter
+    /// Intensität des Abfluss-Felds: 0 unter
     /// `flowDetailFloorCells`, log-normiert bis 1 an der Render-Schwelle
     /// `creekCells` (= `SimConfig.renderMinCells`) — ab dort malt das sichtbare
     /// Wasser selbst, das Detail muss nicht weiter wachsen.
@@ -1144,142 +993,6 @@ public enum WaterRender {
         corridorWeightFloor + corridorWeightSpan * min(1, max(0, mask))
     }
 
-    // MARK: Gemeinsame Wasser-Optik aller drei Shader (Issue #51)
-
-    // `terrain.gdshader` (Raster-Wasser), `water.gdshader` (Band-Geometrie) und
-    // `ocean.gdshader` malen DASSELBE Wasser. Fresnel, Spiegelung und
-    // Glanz müssen zusammenfallen, sonst zerfallen Mündung und Küste sichtbar in
-    // verschiedene Materialien. Die Werte reisen als `water_*`-Uniforms über die
-    // Brücke (Gruppe `water` im `SimRender.CalibrationRegistry`, #213); `WaterRenderTests` pinnt als
-    // Struktur, welche Shader welche Uniforms lesen. Seicht/Tief-Farbe und
-    // Strömungs-Schimmer gelten seit #155 nur fürs Binnenwasser: das Meer färbt
-    // nach der Schelf-Tiefe (s. „Offenes Meer" unten), die abgenommene
-    // Flusstal-Studie hat den Farbsprung an der Mündung so bestätigt.
-
-    // Spiegelung statt Farbe (Befund #174 „See bei flachem Blick milchig",
-    // Messung `docs/zielbild-measurements.md` § Fels und Wasser): bis dahin
-    // mischten alle drei Shader eine feste Himmelsfarbe (0,62/0,70/0,76) mit
-    // bis zu 55 % IN DIE ALBEDO, zusätzlich zu Godots eigener Spiegelung der
-    // Umgebung (SPECULAR bis 1,0 bei streifendem Blick, also F0 = 0,16). Die
-    // Sonne beleuchtete diese „Spiegelung" wie Farbe; bei flachem Blick lag
-    // jede Wasserfläche als heller, kontrastloser Film da, der von der Wellung
-    // nichts zeigte. Jetzt spiegelt allein Godot (SPECULAR/ROUGHNESS gegen
-    // den Himmel), und der Wasserkörper tritt mit dem Fresnel-Anteil zurück
-    // (`× (1 − fresnel)`; Godot dämpft die diffuse Albedo nicht selbst).
-
-    /// Farbe seichten Wassers (das Bett scheint grünlich getrübt durch).
-    /// Mit #174 dunkler (vorher 0,18/0,37/0,42, linear): Wasser schluckt
-    /// Licht, die Helligkeit trägt die Spiegelung.
-    ///
-    /// Look-Iteration 14: grünlich-satter Petrol-Ton (vorher 0,06/0,17/0,18).
-    /// Bläulicher (0,035/0,15/0,17, Tief 0,005/0,042/0,072, Riffel
-    /// 0,08/0,19/0,21) urteilte der Bewerter in `diorama` nur GLEICH zu keep4
-    /// (A 0 B 6 GLEICH 3), mit diesem Ton B (A 0 B 8 GLEICH 1). Danach eine
-    /// Spur dunkler (0,05/0,19/0,15, Riffel 0,075/0,18/0,15, Riffel-Tiefe
-    /// 0,4): die A-Stimmen lasen das Wasser in `diorama` als „heller türkis,
-    /// durchscheinendes Bett“.
-    public static let waterShallowColor = (r: 0.04, g: 0.16, b: 0.14)
-    /// Farbe tiefen Wassers (opak, dunkel blaugrün; vorher 0,03/0,12/0,26,
-    /// das las sich im Licht als Schwimmbad-Blau).
-    ///
-    /// Look-Iteration 14: Petrol statt Schieferblau (vorher 0,010/0,050/0,085).
-    ///
-    /// Gremium 3, Befund 6: in der Totalen lasen sich die Läufe dunkel und
-    /// matt wie Asphalt (vorher 0,006/0,050/0,062); eine Spur heller.
-    public static let waterDeepColor = (r: 0.011, g: 0.068, b: 0.080)
-    /// Schlick-Näherung: `pow(1 − n·v, fresnelExponent)`. Um diesen Anteil
-    /// tritt der Wasserkörper hinter Godots Spiegelung zurück.
-    public static let fresnelExponent = 5.0
-    /// Deckkraft seichten Wassers (das Bett scheint durch) …
-    public static let waterOpacityShallow = 0.55
-    /// … und tiefen Wassers.
-    public static let waterOpacityDeep = 0.95
-    /// Rauheit der Wasserfläche. Vorher 0,34 bei steilem bis 0,08 bei
-    /// streifendem Blick: die 0,34 zogen die Sonne bei Gegenlicht zu einem
-    /// breiten, milchigen Glanzfleck über Meer und Flussschleifen (Seed 20,
-    /// Tal-Kamera). Die Wellung der Normalen bricht den Glanz jetzt in Funkeln.
-    public static let waterRoughness = 0.08
-    /// Specular (Godot: F0 = 0,16 · s² = 0,04, dielektrisch). Vorher stieg
-    /// er zum streifenden Blick bis 1,0 (F0 = 0,16) und rechnete den
-    /// Fresnel-Anstieg damit doppelt, den Godot schon selbst macht.
-    public static let waterSpecular = 0.5
-    /// Strömungs-Schimmer stromab (Bewegung im Zeitraffer ablesbar).
-    public static let flowShimmerColor = (r: 0.012, g: 0.018, b: 0.025)
-    /// Trübungsfahne eines Delta-Arms: heller und wärmer als das Becken, sonst
-    /// läse sich der Fächer als zweite Wasserfläche (`water.gdshader`).
-    public static let deltaPlumeColor = (r: 0.34, g: 0.38, b: 0.33)
-    /// Stehendes, trübes Auwasser eines Altarms — grünlicher als der klare Lauf
-    /// (`water.gdshader`).
-    public static let oxbowWaterColor = (r: 0.16, g: 0.28, b: 0.24)
-
-    // MARK: Offenes Meer (Issue #155)
-
-    // Übernommen aus dem abgenommenen Hebel `frame` der Flusstal-Studie (#121).
-    // Vorher bauten drei Sinuswellen und ein Sinus-Schimmer die Normalen; aus
-    // der Übersicht wurde daraus ein regelmäßiges Streifenmuster bis zum
-    // Horizont, und die Insel las sich als Modell auf einem Tisch. Jetzt:
-    // Rausch-Wellen, die mit ihrer Pixelgröße ausblenden, und Farbe aus der
-    // echten Wassertiefe über dem Sim-Schelf mit gebrochenem Brandungssaum.
-    // Fresnel, Himmels-Spiegelung und Glanz bleiben die gemeinsame Optik oben.
-    // Nur `ocean.gdshader` liest diese Werte.
-
-    /// Wassertiefe (Sim-Höheneinheiten unter `seaLevel`), ab der das Meer voll
-    /// tief gefärbt ist. 0.06 ≈ 1,4 Welteinheiten ≈ 140 m.
-    public static let oceanDepthSpan = 0.06
-    /// Meerfarben von der Sandbank bis zum offenen Meer (Hill-Climber Nr. 16).
-    /// Das Blau im Tiefwasser zieht leicht ins Petrol wie in Referenz d/e.
-    public static let oceanShallowColor = (r: 0.055, g: 0.39, b: 0.33)
-    public static let oceanMidColor = (r: 0.012, g: 0.123, b: 0.156)
-    public static let oceanDeepColor = (r: 0.005, g: 0.038, b: 0.069)
-    /// Knick der Farbkurve (normierte Schelftiefe). Der breitere Verlauf gibt
-    /// Sandbänken und Rinnen Raum, ohne die Tiefenfarbe aufzuhellen.
-    public static let oceanMidDepth = 0.31
-    /// Statisches Rauschen (je Welteinheit) und sein Einfluss auf die
-    /// Schelftiefe. Nur die Färbung liest die gestörte Tiefe.
-    public static let oceanShoalScale = 0.85
-    public static let oceanShoalDepthVariation = 0.68
-    /// Breite des Schaums unmittelbar an der scharfen Wasserlinie (Nr. 8).
-    public static let oceanSurfDepth = 0.055
-    /// Neigungsfenster fürs Brechen der Wellen am Schelf.
-    public static let oceanSurfSlopeLo = 0.0019
-    public static let oceanSurfSlopeHi = 0.006
-    /// Wellenkämme und Gischt vor der Wasserlinie, in Welteinheiten.
-    public static let oceanBreakerSpacing = 0.40
-    public static let oceanBreakerWidth = 0.15
-    /// Tiefe, bis zu der sich Brecher seewärts gut abheben (normiert).
-    public static let oceanBreakerDepth = 0.29
-    /// Maximaler Anteil der äußeren Wellenkämme gegenüber dem Ufersaum.
-    public static let oceanBreakerStrength = 0.71
-    /// Farbe und maximaler Anteil des Schaums an der Wasserfarbe.
-    public static let oceanSurfColor = (r: 0.92, g: 0.95, b: 0.96)
-    public static let oceanSurfStrength = 0.98
-    /// Rausch-Fenster, das die Linien in einzelne Brecher auflöst.
-    public static let oceanSurfNoiseLo = 0.27
-    public static let oceanSurfNoiseHi = 0.64
-    /// Die Trübung dämpft den Schaum über der Mündungsrinne.
-    public static let oceanSurfPlumeCut = 3.0
-    /// Rausch-Frequenz der Brechung (je Welteinheit) …
-    public static let oceanSurfScale = 3.1
-    /// … und ihre Drift (Rausch-Zellen je Sekunde).
-    public static let oceanSurfDrift = 0.6
-    /// Rausch-Wellen: Frequenz (je Welteinheit) und Normalen-Gradient der
-    /// ersten Oktave …
-    public static let oceanWaveFrequency = 0.55
-    public static let oceanWaveAmplitude = 0.045
-    /// … je Oktave feiner (Lacunarity) und schwächer (Gain).
-    public static let oceanWaveLacunarity = 2.3
-    public static let oceanWaveGain = 0.7
-    /// Ausblenden einer Oktave über `Pixelgröße · Frequenz` (Rausch-Zellen je
-    /// Pixel). Ohne dieses Fenster flimmern feine Oktaven in der Ferne und
-    /// bilden Moiré.
-    public static let oceanWaveFadeLo = 0.2
-    public static let oceanWaveFadeHi = 0.8
-    /// Drift der Wellen (Rausch-Zellen je Sekunde, Welt-x und Welt-z) …
-    public static let oceanWaveDriftX = 0.21
-    public static let oceanWaveDriftZ = 0.13
-    /// … je Oktave um diesen Anteil schneller (feine Wellen laufen schneller).
-    public static let oceanWaveOctaveSpeedup = 0.35
-
     // MARK: Nasse Wiese statt Tümpel-Teppich (Issue #174, Paket C)
 
     // Die Übersicht zeigte in den Tälern Matten kleiner blauer Flecken: Tümpel
@@ -1343,8 +1056,8 @@ public enum WaterRender {
     //  * Rauschen entlang der Küste, damit die Breite schwankt.
     // Aus beidem folgt die Strandbreite (0 … `beachMaxWidthCells`); die
     // Höhen- und Steigungsfenster unten bleiben als Gate je Zelle. Steiles
-    // Rückland wird Felsküste: die Brandung räumt den Bewuchs ab, der Saum im
-    // Ozean-Shader (#155) bleibt. Gewichte im `TerrainColorRenderer`.
+    // Rückland wird Felsküste: die Brandung räumt den Bewuchs ab. Gewichte im
+    // `TerrainColorRenderer`.
     // Messreihe: `docs/river-coast-render-measurements.md` §B und §E.
 
     /// Reichweite der Brandung landeinwärts (Zellen, Chebyshev-Abstand zur
@@ -1481,11 +1194,8 @@ public enum WaterRender {
     // Nur die großen Flüsse bekommen eine Trübungsfahne. SimRender
     // (`SedimentPlume`) rechnet sie als Dichte je Meereszelle: ein Pfad ab der
     // Mündung über Zellen KÜSTENNAH (`plumeBand*`), der mit der Pfadlänge
-    // abklingt (`plumeDecayCells`); `ocean.gdshader` liest die Dichte, zeichnet
-    // sie mit einer leichten Weichzeichnung und färbt das Wasser damit.
-    // Die Fahne bevorzugt die Richtung der Küstenströmung (die Drift der
-    // Ozean-Wellen, `oceanWaveDriftX/Z`), damit Fahne und Wellen in dieselbe
-    // Richtung ziehen.
+    // abklingt (`plumeDecayCells`). Die Fahne bevorzugt die Richtung der
+    // Küstenströmung (`oceanWaveDriftX/Z`).
     //
     // Fracht: es gibt im Sim-Kern kein Frachtfeld. Stellvertreter ist das
     // Relief des Einzugsgebiets (höchster Punkt über dem Meer): nach Milliman &
@@ -1493,10 +1203,14 @@ public enum WaterRender {
     // UND maximaler Höhe seines Einzugsgebiets — Gebirgsflüsse trüben das
     // Meer, Tieflandbäche kaum. Messreihe: §C und §F.
     //
-    // Vor dem Befund „Rauchfächer" (§F) legte der Shader EINE Quellzelle über
-    // eine Mip-Kette aus und zog sie entlang der Strömung auf: Breite und
-    // Reichweite wuchsen mit jeder Stufe (bis 32 Zellen breit), unabhängig von
-    // der Küste, dazu ein lehmbrauner Ton bei 60 % Deckung. Das ist ersetzt.
+    // Verworfen (Befund „Rauchfächer", §F): EINE Quellzelle, über eine Mip-Kette
+    // entlang der Strömung aufgezogen. Breite und Reichweite wuchsen mit jeder
+    // Stufe (bis 32 Zellen breit), unabhängig von der Küste.
+
+    /// Richtung der Küstenströmung (Welt-x und Welt-z; nur das Verhältnis zählt).
+    public static let oceanWaveDriftX = 0.21
+    /// s. `oceanWaveDriftX`.
+    public static let oceanWaveDriftZ = 0.13
 
     /// Mündungen unter diesem Einzugsgebiet (Zellen) bekommen keine Fahne.
     public static let plumeMinDischargeCells = 3200.0
@@ -1525,24 +1239,13 @@ public enum WaterRender {
     /// Länge ab.
     public static let plumeUpstreamPenalty = 2.0
 
-    /// Weichzeichnung der Dichte im Shader (Mip-Stufe der Textur, 2^lod Zellen).
-    public static let oceanPlumeLod = 1.0
-    /// Höchster Anteil der Trübung an der Wasserfarbe.
-    public static let oceanPlumeOpacity = 0.85
-    /// Farbe sedimentreicher Untiefen vor den Mündungen (Türkis mit Sandton).
-    public static let oceanPlumeColor = (r: 0.20, g: 0.45, b: 0.34)
-
     // MARK: Mäandergürtel im Render (Issue #174, Paket C Teil 2)
 
     // Paket B hat den Gürtel als Physik gebaut: Kanalbreite, asymmetrisches
     // Querprofil, Gleithang-Bänke mit Alter (`Terrain.barAge`), Altarme. Diese
-    // Werte machen ihn sichtbar, ohne die Physik anzufassen. Zwei Leser:
-    //  - `SimRender.BarMaterial` (CPU, je Terrain-Update): Sand auf frischen
-    //    Bänken, Scroll-Bars über Isolinien des Bankalters, Verlandung der
-    //    Altarme. Diese Schwellen erreichen keinen Shader.
-    //  - `water.gdshader` und `terrain.gdshader`: Tiefenfarbe im Band nach dem
-    //    Querprofil und das Bank-Material. Diese Werte reisen als
-    //    `water_*`-Uniforms (`SimRender.CalibrationRegistry`).
+    // Werte machen ihn sichtbar, ohne die Physik anzufassen:
+    // `SimRender.BarMaterial` legt Sand auf frische Bänke, Scroll-Bars über
+    // Isolinien des Bankalters und lässt Altarme verlanden.
     // Messreihe: `docs/river-belt-render-measurements.md`.
 
     /// Sand nur auf der JUNGEN Gleithang-Bank direkt am Gerinne. In der Natur
@@ -1597,8 +1300,7 @@ public enum WaterRender {
     public static let barSandWaterlineWidths = 0.5 * corridorShoreFraction
     /// Innenbogen-Anteil einer Seite: `smoothstep(−x, x, ±Bogenstärke)`,
     /// + am Gleithang. Ab Bogenstärke 0,25 voller Sand, gerade Strecke halb,
-    /// Prallhang ab 0,25 kein Sand (die Bogenstärke der Sim, dieselbe wie im
-    /// Querprofil des Bands, `water_ribbon_bend_depth`).
+    /// Prallhang ab 0,25 kein Sand (die Bogenstärke der Sim).
     public static let barSandInnerShare = 0.25
 
     /// Sprenkel-Filter: Sand bleibt nur, wo von den 8 Nachbarn mindestens
@@ -1733,87 +1435,6 @@ public enum WaterRender {
         return (reed, arcIn * arcOut)
     }
 
-    /// Bank-Material im Terrain-Shader: trockener und feuchter Sand (gemischt
-    /// über Rauschen), Rauheit. Seit der Vereinigung von #174 C und C2 malt
-    /// derselbe Sand-Block auch den Strand (`CoastMaterial`): der A-Kanal der
-    /// Makrofarbe trägt `max(Strand, Bank)` und unterscheidet die Quellen
-    /// nicht. Der Strand hatte vorher fest (0,56|0,51|0,41)…(0,68|0,62|0,50)
-    /// und Rauheit 0,88 im Shader, also nur wenige Hundertstel daneben.
-    ///
-    /// Gremium 4, Befund 10: 0,58/0,54/0,45 statt 0,70/0,65/0,54 — kreidig hell
-    /// las sich der Sand als Fremdkörper neben Wiese und Wasser.
-    public static let barSandColor = (r: 0.58, g: 0.54, b: 0.45)
-    /// s. `barSandColor`.
-    public static let barSandWetColor = (r: 0.45, g: 0.42, b: 0.35)
-    /// s. `barSandColor`.
-    public static let barRoughness = 0.86
-
-    /// Strand an der Meeresküste (Hill-Climber Nr. 8, Problem 4): direkt an
-    /// der Wasserlinie nasser, dunkler Sand, dahinter heller trockener. Gilt
-    /// im Terrain-Shader nur bis `beachHeightHi` über dem Meer; Bänke im
-    /// Binnenland behalten `barSand*` (Mischung über Rauschen).
-    public static let beachDryColor = (r: 0.82, g: 0.75, b: 0.55)
-    /// s. `beachDryColor`.
-    public static let beachWetColor = (r: 0.33, g: 0.30, b: 0.22)
-    /// Höhe über dem Meer (Sim-Einheiten), bis zu der der Sand nass ist; der
-    /// Übergang läuft bis zum Doppelten. ≈ eine Zelle Küstenrampe.
-    public static let beachWetHeight = 0.0008
-    /// Rückkante des Strands: hier mischt der Shader das Sandgewicht
-    /// in den Grasbewuchs über, nur im Strandband.
-    public static let beachEdgeLo = 0.32
-    /// s. `beachEdgeLo`.
-    public static let beachEdgeHi = 0.82
-    /// Über diese Höhe (Sim-Einheiten) unterhalb von `beachHeightHi` blendet
-    /// der Shader die Strand-Behandlung (Rückkante, nass/trocken) in die der
-    /// Bänke über. Bis zum Review Neon Nr. 3 schaltete sie an
-    /// `beachHeightHi` hart ab: bilinear gelesenes Sandgewicht einer
-    /// tieferen Strandzelle sprang dort ungeschärft auf und wechselte die
-    /// Farbe. Schmal gegen das Strandband (0,004 … 0,011), damit der Strand
-    /// selbst unverändert bleibt.
-    public static let beachBlendHeight = 0.001
-
-    /// Tiefenfarbe im Band nach dem Querprofil (Vorlage E): `UV2.y` trägt die
-    /// signierte Bogenstärke (`MeanderState.bendStrength`, −1 … +1). Am
-    /// Prallhang (außen) wird die Tiefe um bis zu diesen Betrag tiefer, am
-    /// Gleithang (innen) seichter; im Wendepunkt bleibt das Profil symmetrisch.
-    /// 0,55 → 0,35 mit dem Querprofil aus dem Befund #174: das Band ist dort
-    /// ohnehin fast überall voll tief, die Verschiebung wirkte also nur noch
-    /// nach innen und zog die halbe Breite jedes Bogens milchig auf.
-    public static let ribbonBendDepth = 0.35
-    /// Seichtes Wasser über der Bank: Sand scheint durch.
-    public static let ribbonShoalColor = (r: 0.46, g: 0.50, b: 0.42)
-    /// Anteil der Sand-Tönung am Gleithang-Ufer bei voller Bogenstärke.
-    public static let ribbonShoalMix = 0.45
-    /// Reichweite der Kiesbank-Tönung ab der Wasserlinie (Anteil des
-    /// Querprofils). Gremium 4, Befund 4: 0,06 statt 0,15, die breite
-    /// Tönung las sich als helle Innenrinne („Fluss im Fluss“).
-    public static let ribbonShoalReach = 0.06
-
-    // MARK: Band mit Korridor (Gremium 4)
-
-    /// Deckkraft des Bands mit Korridor über dem Riffel (Gremium 4, Befund
-    /// 3/4): vorher die Raster-Rampe 0,55…0,95 über der Querlage, damit
-    /// schien das Bett als zweites Wasser durch.
-    ///
-    /// #341: 1,0 statt 0,86/0,96 — das Band malt das durchscheinende Bett
-    /// seither selbst (Beer-Lambert über Kies bzw. Rinnengrund nach dem
-    /// Querprofil des Korridors, `water.gdshader`); das Korridor-Bett
-    /// darunter hätte nur ein zweites, anderes Bett beigemischt.
-    public static let ribbonBodyShallow = 1.0
-    /// … und im Kolk.
-    public static let ribbonBodyDeep = 1.0
-    /// Verstärkung der Kräuselung an Gefälle/Riffel: × (1 + dies ×
-    /// max(Riffel, Gefälle)). Gremium 4, Befund 6: 0,5 statt 1,5, die
-    /// Kräuselung brannte an Gefällestrecken zu Weißflächen aus.
-    public static let ribbonSteepRippleGain = 0.5
-    /// Glanz an Gefällestrecken × (1 − dies × Gefälle) (Gremium 4, Befund
-    /// 6). Eine höhere Rauheit (0,3) verbreiterte den Glanz zur Fläche und
-    /// ist verworfen.
-    public static let ribbonSteepSpecular = 0.5
-    /// Emission des Sonnenglitzerns im Band. Gremium 4, Befund 6: 1,2 statt
-    /// 3,0 (ausgebrannte Weißflächen).
-    public static let ribbonGlintGain = 1.2
-
     // MARK: Querprofil und Oberfläche des Bands (Befund #174 „hässlich")
     //
     // Bis hier federte das Band über die äußeren 35 % seiner Breite
@@ -1835,8 +1456,6 @@ public enum WaterRender {
     /// Versatz der Wasserlinie über Rauschen (± Anteil der Halbbreite): das
     /// Ufer läuft nicht als Lineal parallel zur Zentrumslinie.
     public static let ribbonWaterlineJitter = 0.15
-    /// Frequenz dieses Rauschens je Welteinheit (Zelle ≈ 0,156): ~2 Zellen.
-    public static let ribbonWaterlineScale = 3.0
     /// Äußerste Wasserlinie als Anteil der Halbbreite eines voll sichtbaren
     /// Bands (`1 − ribbonWaterline + ribbonWaterlineJitter`): bis hierhin
     /// malt `water.gdshader` Wasser. Dort richtet `RiverRibbonRenderer` die
@@ -1909,40 +1528,6 @@ public enum WaterRender {
         return t * t * (3 - 2 * t)
     }
 
-    /// Deckkraft des nassen Ufers (dunkler Saum zwischen Bandkante und
-    /// Wasserlinie, läuft nach außen auf 0).
-    ///
-    ///
-    /// Look-Iteration 13: 0,12 statt 0,6. Der deckende Saum verbarg nur, dass
-    /// das Band über dem Ufer schwebte (Issue #233), und lag als dunkle
-    /// Konturlinie um jedes Gewässer. Seit die Wasserlinie am Gelände liegt
-    /// (`ribbonWaterlineLift`), bleibt nur ein Hauch feuchter Boden.
-    public static let ribbonBankOpacity = 0.12
-    /// Farbe des nassen Ufers: feuchter, bewachsener Boden. Look-Iteration 12:
-    /// moosdunkel statt Schlamm-Schwarz (0,13/0,12/0,09), damit der Saum
-    /// neben dem Galeriewald als dessen Schatten liest statt als Konturlinie.
-    public static let ribbonBankColor = (r: 0.11, g: 0.13, b: 0.07)
-    /// Bett unter dem Wasser, GEMEINSAM für Band und Raster-Wasser: scheint
-    /// über die Deckkraft-Rampe (`waterOpacityShallow/Deep`) durch. Das
-    /// Raster-Wasser mischte vorher das abgedunkelte Gelände selbst darunter,
-    /// samt Erosions-Detail — dessen Rinnen standen als Höhenlinien-Moiré und
-    /// Ringe im Wasser (Befund #174, Seen und breite Raster-Läufe). Es nimmt
-    /// jetzt überwiegend diese Farbe (s. `terrain.gdshader`).
-    /// Look-Iteration 14: grünlich-dunkler (vorher 0,17/0,17/0,12): das
-    /// graue Bett lag im Flachwasser am Gleithang als heller Streifen.
-    public static let waterBedColor = (r: 0.11, g: 0.13, b: 0.08)
-    /// Kräuselung: Grundfrequenz je Welteinheit, Amplitude der Normalen-
-    /// Neigung, Streckung längs der Strömung (< 1 = längliche Wellen) und
-    /// Wandergeschwindigkeit stromab. Oktaven-Folge und Pixel-Ausblendung
-    /// teilt das Band mit dem Ozean (`oceanWaveLacunarity/Gain/FadeLo/Hi`).
-    public static let ribbonRippleFrequency = 3.0
-    /// s. `ribbonRippleFrequency`.
-    public static let ribbonRippleAmplitude = 0.04
-    /// s. `ribbonRippleFrequency`.
-    public static let ribbonRippleStretch = 0.4
-    /// s. `ribbonRippleFrequency`.
-    public static let ribbonRippleSpeed = 1.5
-
     // MARK: Lauf-Größen des Bands (Look-Iteration 14, `RibbonMesh.flows`)
     //
     // Befund Nr. 13: das Wasser saß im Gelände, las sich aber als einfarbige
@@ -1990,61 +1575,6 @@ public enum WaterRender {
     /// Weißwasser-Anteil aus Engstelle, Zusammenfluss und steilem Riffel
     /// (die Stufe selbst zählt voll).
     public static let ribbonWhiteRiffleShare = 0.6
-
-    /// Belüftete Oberfläche über einem Riffel (linear): heller, grünlich klar,
-    /// kein Cyan (Nr. 3 fiel mit Helltürkis durch).
-    public static let waterRiffleColor = (r: 0.06, g: 0.15, b: 0.14)
-    /// Tiefen-Faktor über einem Riffel (`flows.x` = 1): seicht über die
-    /// ganze Breite; im Kolk die volle Tiefe.
-    public static let waterRiffleDepth = 0.6
-    /// Farbe des Weißwassers (linear).
-    public static let waterFoamColor = (r: 0.80, g: 0.85, b: 0.86)
-    /// Stärke des Weißwassers (Deckung der Schaumflecken).
-    public static let waterFoamAmount = 0.9
-    /// Frequenz der Strömungsstreifen je Welteinheit (quer; längs um
-    /// `ribbonRippleStretch` gestreckt). In der Ferne trägt ein Viertel davon
-    /// (gröbere Flecken, die bei 8–10 px Laufbreite stehen bleiben).
-    public static let waterFoamScale = 6.0
-    /// Specular des FLIESSENDEN Wassers (Godot F0 = 0,16 · s²): weniger
-    /// Himmel über dem Wasserkörper. Stillwasser behält `waterSpecular`.
-    ///
-    /// Gremium 3, Befund 6: 0,32 statt 0,25 — etwas mehr Himmel, damit der
-    /// Lauf in der Totalen nicht matt wie Asphalt liegt.
-    public static let waterRiverSpecular = 0.32
-    /// Tiefe eines Sees (Raster-Wasser, linear): blauer und dunkler als der
-    /// petrolgrüne Lauf, damit See und Fluss sich unterscheiden (Referenz f).
-    ///
-    /// Gremium 3, Befund 2b: näher am Lauf (vorher 0,008/0,040/0,095): das
-    /// stehende Raster-Wasser las sich als anderes Wasser als das Band daneben.
-    ///
-    /// Gremium 4, Befund 3: noch näher an `waterDeepColor` (vorher
-    /// 0,010/0,055/0,085): der Raster-See neben einem Band las sich als
-    /// anderes Wasser.
-    public static let waterLakeColor = (r: 0.011, g: 0.064, b: 0.084)
-    /// Wolkenspiegelung auf Stillwasser (Seen, Altarme): Helligkeit der
-    /// gespiegelten Wolkendeckung.
-    ///
-    /// Gremium 4, Befund 6: 0,39 statt 0,6 (× 0,65): die gespiegelten Wolken
-    /// lasen sich auf Band und Raster-See als Eisfläche. Stand in Runde 4 als
-    /// Faktor in beiden Shadern; der Wert geht dort linear ein, das Register
-    /// ist die eine Quelle (Review #248).
-    public static let waterCloudReflection = 0.39
-
-    /// Raster-Wasser (Zubringer): Gefällestufe der Rinnensohle über die
-    /// sichtbare Steigung `world_slope` (tan, mit Überhöhung) im
-    /// Terrain-Shader. Ein Längsgefälle von 0,0015 Sim-Höhe je Zelle (Median
-    /// der Bänder) ist sichtbar 0,23; Wände beginnen bei
-    /// `rasterWallSlopeLo` (≈ 1,2).
-    public static let rasterSteepLo = 0.3
-    /// s. `rasterSteepLo`.
-    public static let rasterSteepHi = 0.8
-
-    /// Tiefen-Verschiebung im Band: `across` = UV.x (0 … 1), `bend` = UV2.y.
-    /// Positiv = tiefer. Spiegel der Formel in `water.gdshader`.
-    @inline(__always)
-    public static func ribbonBendShift(across: Double, bend: Double) -> Double {
-        ribbonBendDepth * ribbonOutward(across: across, bend: bend)
-    }
 
     /// −1 … +1: +1 = Prallhang-Ufer, −1 = Gleithang-Ufer. Die Bandkante bei
     /// UV.x = 1 liegt auf der LINKEN Normalen der Fließrichtung (wie

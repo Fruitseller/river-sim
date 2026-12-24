@@ -241,7 +241,7 @@ final class WaterRendererTests: XCTestCase {
         strip + 1 < mesh.stripStarts.count
         ? Int(mesh.stripStarts[strip + 1]) : mesh.vertices.count
       let kind = mesh.uv2s[start].x
-      let isRiver = kind < Float(WaterRender.ribbonDeltaLo)
+      let isRiver = kind < 0.25
       if isRiver { out.riverStrips += 1 } else { out.otherStrips += 1 }
       var maximumRank: Float = 0
       var previousLandAlpha: Float?

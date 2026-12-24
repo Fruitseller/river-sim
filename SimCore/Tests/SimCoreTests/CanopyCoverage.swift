@@ -32,8 +32,7 @@ final class CanopyCoverageTests: XCTestCase {
     ]
 
     /// Ab hier zählt eine Zelle als bewachsen: die Wald-Schwelle vor #168,
-    /// damit die Spalten mit der Ticket-Tabelle vergleichbar bleiben. Die
-    /// Wiese begann im Godot-Bild schon bei `CanopyRender.meadowLo` (0,08).
+    /// damit die Spalten mit der Ticket-Tabelle vergleichbar bleiben.
     private let vegetatedFloor = 0.14
 
     func testCanopyCoverageDiagnostic() throws {

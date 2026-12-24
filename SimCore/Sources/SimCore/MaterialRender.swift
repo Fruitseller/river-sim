@@ -1,20 +1,13 @@
 /// Kalibrierung der geomorphologischen Materialverteilung (Issue #174, Paket D).
 ///
 /// Wie `CanopyRender` eine reine Render-Ableitung ohne Sim-Zustand: nichts
-/// hier ändert Physik, `simperf --hash` bleibt gleich. Das Land bekommt die
+/// hier ändert Physik. Das Land bekommt die
 /// Materialien, die die Vorlagen tragen: grauer Fels auf steilen, konvexen
 /// Formen, Schutthalden darunter, Gletschereis getrennt vom Schnee, brauner
 /// Rohboden nur auf frisch gestörten Flächen und eine helle Talboden-Wiese.
 ///
-/// Zwei Hälften mit getrennten Lesern, wie beim Kronendach:
-///  - WO ein Material liegt, rechnet `SimRender.TerrainColorRenderer` auf der
-///    CPU als Gewicht je Sim-Zelle (`surfaces` und `covers`), einmal je
-///    Terrain-Update. Deterministisch und headless prüfbar; diese Schwellen
-///    erreichen keinen Shader.
-///  - WIE es aussieht (Klüftung, Körnung, Spalten, Moränen, Feinverteilung an
-///    Rinnen und Rippen), rechnet `game/shaders/terrain.gdshader` je Pixel.
-///    Diese Zahlen reisen über `SimRender.CalibrationRegistry` (Gruppe `material`) → `SimNode` →
-///    `Main.gd`, default-frei im Shader (Muster #92).
+/// WO ein Material liegt, rechnet `SimRender.TerrainColorRenderer` als Gewicht
+/// je Sim-Zelle (`surfaces` und `covers`), einmal je Terrain-Update.
 ///
 /// Steigungen sind WELTsteigungen (dy/dx in Welteinheiten, mit
 /// `RenderContract.heightScale`), gemessen über `Terrain.macroSlope` (±2
@@ -27,7 +20,7 @@
 /// (`docs/graphics-quality.md` § Material, Schnee, Wolken).
 public enum MaterialRender {
 
-    // MARK: Fels (CPU, G-Kanal von `surfaces`)
+    // MARK: Fels (G-Kanal von `surfaces`)
 
     /// Weltsteigung, ab der Fels durchbricht, und ab der er die Zelle deckt
     /// (1,50 ≈ 56°, 2,60 ≈ 69°). Die Matrix-Welten sind steil (Median der
@@ -49,7 +42,7 @@ public enum MaterialRender {
     public static let convexRef = 0.12
     public static let convexSlopeShift = 0.50
 
-    // MARK: Schutthalden (CPU, R-Kanal von `covers`)
+    // MARK: Schutthalden (R-Kanal von `covers`)
 
     /// Reichweite der Halde unter einer Felswand in Zellen (3 ≈ 47 m): so weit
     /// wird der Fels quer verbreitert (Maximum-Filter), bevor die Halde ihn
@@ -82,7 +75,7 @@ public enum MaterialRender {
     public static let vegYieldLo = 0.4
     public static let vegYieldHi = 0.9
 
-    // MARK: Gletschereis (CPU, G-Kanal von `covers`)
+    // MARK: Gletschereis (G-Kanal von `covers`)
 
     /// Blankes Eis liegt nur im Zehrgebiet: Temperatur (`Terrain.temperature`,
     /// °C), ab der das Eis aus dem Firn tritt, und ab der es voll blank ist.
@@ -109,7 +102,7 @@ public enum MaterialRender {
     /// Zunge zu. Im Nährgebiet (Zehranteil 0) bleibt der Gletscher Firn.
     public static let iceSnowHide = 0.85
 
-    // MARK: Schnee an Steilflanken (CPU, B-Kanal von `surfaces`)
+    // MARK: Schnee an Steilflanken (B-Kanal von `surfaces`)
 
     /// Weltsteigung, ab der Schnee von einer Flanke abgleitet, und ab der sie
     /// schneefrei ist (1,4 ≈ 55°, 2,2 ≈ 66°, Weltsteigung samt Höhenskala, also die
@@ -136,17 +129,17 @@ public enum MaterialRender {
     public static let iceShedSlopeLo = 1.6
     public static let iceShedSlopeHi = 2.6
 
-    // MARK: Rohboden (CPU, B-Kanal von `covers`)
+    // MARK: Rohboden (B-Kanal von `covers`)
 
     /// Störungsgrad (`Terrain.disturb`, Pinsel), ab dem brauner Rohboden
     /// sichtbar wird, und ab dem er die Zelle deckt. Er klingt mit der
     /// Regeneration der Sim ab (`disturbanceRecoveryYears`). Anderswo ist
     /// unbewachsener Boden kein Braun mehr, sondern Trockenrasen bzw. in der
-    /// Höhe steiniger Grund (Shader).
+    /// Höhe steiniger Grund.
     public static let rawDisturbLo = 0.04
     public static let rawDisturbHi = 0.30
 
-    // MARK: Bewuchs und Makrofarbe (CPU, `colors` und R-Kanal von `surfaces`)
+    // MARK: Bewuchs und Makrofarbe (`colors` und R-Kanal von `surfaces`)
 
     /// Höchstes Vegetationsgewicht eines Standorts: ein bewachsener Hang
     /// bleibt zu 22 % Grundton. Eine Zahl für ZWEI Stellen im
@@ -160,12 +153,12 @@ public enum MaterialRender {
 
     /// Makrofarbe unter Fels und Halde: je Gewicht `rock + scree` wandert
     /// die Farbe zu diesem Ton, sonst trüge jede Felswand den Grünstich des
-    /// Habitats darunter (der Shader mischt die Makrofarbe nur zu 28 % unter).
-    /// Im Ton des Shader-Felses (Befund #174 „Fels zu hell"): mit 0,37 hob die
-    /// Beimischung allein jede Wand um ein Drittel über ihren eigenen Grauton.
+    /// Habitats darunter. Im Ton des Felses (Befund #174 „Fels zu hell"): mit
+    /// 0,37 hob die Beimischung allein jede Wand um ein Drittel über ihren
+    /// eigenen Grauton.
     public static let mineralTint = (r: 0.13, g: 0.13, b: 0.135)
 
-    // MARK: Talboden-Wiese (CPU, A-Kanal von `covers`)
+    // MARK: Talboden-Wiese (A-Kanal von `covers`)
 
     /// Talboden = flach (Weltsteigung unter `valleySlopeLo` voll, ab
     /// `valleySlopeHi` nicht mehr) UND unterhalb des Nadelwald-Bands
@@ -176,86 +169,4 @@ public enum MaterialRender {
     /// Gürtel liegt zu 83–97 % über `coniferLow`, s. `testBarMeadowDiagnostic`).
     public static let valleySlopeLo = 0.10
     public static let valleySlopeHi = 0.30
-
-    // MARK: Shader (terrain.gdshader, Gruppe `material` im `CalibrationRegistry`)
-
-    /// Rinnen und Rippen aus dem Relief-Bake (#153, A-Kanal −1 … +1) verteilen
-    /// das Material fein: auf Rippen wird Fels um bis zu `ridgeRockGain`
-    /// (relativ) verstärkt, in Rinnen wandert bis zu `gullyScreeShare` des
-    /// Felsanteils in Schutt.
-    public static let ridgeRockGain = 0.6
-    public static let gullyScreeShare = 0.7
-
-    /// Klüftung und Haldenkörnung (bis #237 `joint*`, `screeGrain`): Fels und
-    /// Schutt kommen seit #237 aus gescannten CC0-Materialien
-    /// (game/shaders/scan_material.gdshaderinc); deren Maßstäbe sind
-    /// Geschmackswerte neben dem Shader-Code, keine Kalibrierung mehr.
-
-    /// Relief der Felswände (Befund #174 „Fels zu hell und glatt"): auf Fels
-    /// verstärkt der Shader die feinen Erosionsrinnen (runevision-Detail,
-    /// Normale UND Abdunklung der Rinnenböden) um bis zu diesen Faktor. Bis
-    /// dahin lag das Rinnen-Detail auf Fels so schwach wie auf Wiese; die
-    /// Wände lasen sich als glatt verputzte Fläche ohne Runsen und Schatten.
-    public static let rockReliefGain = 2.5
-
-
-    /// Gletscherspalten: Abstand quer zur Fließrichtung (0,12 ≈ 12 m) und die
-    /// Weltsteigung, ab der sie aufreißen, und ab der sie voll stehen
-    /// (Spalten entstehen, wo das Eis über Gefälle beschleunigt; flache
-    /// Zungenenden bleiben geschlossen).
-    public static let crevasseSpacing = 0.12
-    public static let crevasseSlopeLo = 0.40
-    public static let crevasseSlopeHi = 1.00
-
-    /// Moränen: Kältedeckung (B von `surfaces`) am Rand der blanken Zunge,
-    /// in der Schutt liegt. Von 0 bis `moraineLo` steigt der Saum an, bis
-    /// `moraineHi` läuft er ins saubere Eis aus; dazu Mittelmoränen als
-    /// Streifen in Fließrichtung (Shader).
-    public static let moraineLo = 0.30
-    public static let moraineHi = 0.80
-
-    // MARK: Look-Iteration 7 (Befund „glatte Knete", Schnee als Kappe)
-
-    /// Schnee folgt der Form: wie stark Rinnen (`cavity` < 0) Schnee halten
-    /// und Rippen ihn abgeben, und die Weltsteigung JE PIXEL (samt
-    /// Render-Verschiebung), ab der er abgleitet, und ab der die Flanke aper
-    /// ist. Ergänzt `snowShedSlopeLo/Hi` (je Zelle, CPU) um die Form unter der
-    /// Zellgröße: Rippen und Felsbänke. Freigegebener Schnee wird Fels.
-    public static let snowCavity = 0.7
-    public static let snowSlopeLo = 1.3
-    public static let snowSlopeHi = 2.4
-
-    /// Stärke des Rauschens an der Schneegrenze (zwei Skalen, ~6 und ~1 Welt-
-    /// einheit): eine ausgefranste Grenze statt einer geschlossenen Kappe.
-    public static let snowBreakup = 0.8
-
-    /// Ausfransen der Grenze Fels ↔ Bewuchs: Verschiebung des Felsanteils
-    /// durch Rauschen und Form (Rippen Fels, Rinnen Gras), danach zur Kante
-    /// geschärft. 0 hieße der weiche Verlauf von vorher.
-    public static let rockFray = 0.6
-
-    /// Schnee- und Fels-Umverteilung (`snowCavity` ff., `rockFray`) setzen
-    /// erst ab einem kleinen Kälte- bzw. Felsgewicht ein
-    /// (`snowRedistributeOnset`, `rockRedistributeOnset`: ohne die Schwelle
-    /// lägen Schnee und Fels in jeder Rinne bzw. auf jeder Rippe). Bis zu
-    /// diesem Gewicht blenden sie stetig ein. Bis zum
-    /// Review Neon Nr. 4 schalteten sie an der Schwelle hart: ein Pixel mit
-    /// Kälte 0,0021 in einer Rinne lag voll im Schnee, sein Nachbar mit
-    /// 0,0019 ganz frei. Oberhalb bleibt alles wie zuvor.
-    public static let redistributeFade = 0.05
-    /// Kältegewicht, ab dem die Schnee-Umverteilung einsetzt (s.
-    /// `redistributeFade`; Uniform `material_snow_redistribute_onset`, #268).
-    public static let snowRedistributeOnset = 0.002
-    /// Felsgewicht, ab dem die Fels-Umverteilung einsetzt (s.
-    /// `redistributeFade`; Uniform `material_rock_redistribute_onset`, #268).
-    public static let rockRedistributeOnset = 0.005
-
-    /// Felsköpfe auf Grashängen: Weltsteigung JE PIXEL, ab der auf Rippen
-    /// Fels aus dem Gras tritt, und ab der das voll gilt, sowie der höchste
-    /// Anteil. Dazu kahle Schuttstreifen in den Rinnen derselben Hänge
-    /// (Anteil am Bewuchs). Referenz f: Rippen und Köpfe statt Knete.
-    public static let outcrop = 0.85
-    public static let outcropSlopeLo = 0.7
-    public static let outcropSlopeHi = 1.4
-    public static let screeStreak = 0.5
 }

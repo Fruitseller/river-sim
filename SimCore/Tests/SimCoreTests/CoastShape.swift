@@ -395,7 +395,7 @@ final class CoastShapeTests: XCTestCase {
         emit("Fahne VOR: " + plumeMetrics(t, density: old.density, opacity: Legacy.opacity, mouths: old.sources))
         let mouths = SedimentPlume.mouths(t)
         let field = SedimentPlume.field(t).map(Double.init)
-        emit("Fahne NACH: " + plumeMetrics(t, density: field, opacity: WaterRender.oceanPlumeOpacity,
+        emit("Fahne NACH: " + plumeMetrics(t, density: field, opacity: 0.85,
                                            mouths: mouths.map(\.seaCell)))
         emit("  Stärken NACH: \(mouths.map { String(format: "%.2f", SedimentPlume.strength($0)) })")
         emit("  Mündungen (i, j, q): \(mouths.map { "(\($0.landCell % t.cfg.n), \($0.landCell / t.cfg.n), \(Int($0.dischargeCells)))" })")

@@ -8,13 +8,9 @@ import XCTest
 /// pinnen die Kalibrierung; `WaterRendererTests` führt ihre Anwendung in
 /// `SimRender` aus und prüft insbesondere die Band↔Raster-Übergabe.
 ///
-/// „Sichtbar", „malt" und „Shader" meinen hier die Fenster in `WaterRender`,
-/// die für den Godot-Shader kalibriert wurden und an denen Wasserfeld,
-/// Schutz- und Waldmaske zum Teil weiter hängen. Das Spiel zeichnet sein
-/// Wasser aus `crates/scene/src/channel`; vom Wasserfeld liest es nur den
-/// See-Kanal. Ein Teil der Werte hat gar keinen Leser mehr (etwa offenes
-/// Meer, Tiefen-Rampe der Seen, Gewichte der Band-Typen): Deren Tests bewachen
-/// geparkten Code (`ROADMAP.md` § Toter/geparkter Code).
+/// „Sichtbar" und „malt" meinen hier die Fenster in `WaterRender`, an denen
+/// Wasserfeld, Schutz- und Waldmaske hängen. Das Spiel zeichnet sein Wasser aus
+/// `crates/scene/src/channel`; vom Wasserfeld liest es nur den See-Kanal.
 final class WaterRenderTests: XCTestCase {
 
     // MARK: Kohärenz-Fade: reine Funktion der Komponentengröße
@@ -57,7 +53,7 @@ final class WaterRenderTests: XCTestCase {
                           "25 Zellen liegen MITTEN im Fade — nicht wieder als Kante")
     }
 
-    // MARK: Wo die Shader-Fenster den Fade schneiden (Sichtbarkeits-Grenzen)
+    // MARK: Wo die Fenster den Fade schneiden (Sichtbarkeits-Grenzen)
 
     func testLakeGateVisibilityThresholds() {
         // See-Kanal = GATE: smoothstep(0.04, 0.35, fade). Unsichtbar bis ~11,
@@ -81,36 +77,15 @@ final class WaterRenderTests: XCTestCase {
         XCTAssertEqual(WaterRender.riverMask(stream: WaterRender.streamGateFade), 1.0, accuracy: 1e-12)
     }
 
-    func testSmallStreamComponentPaintsNeitherWaterNorShore() {
+    func testSmallStreamComponentPaintsNoWater() {
         // REGRESSION (Review zu #32/#31): mit `sd *= fade` landete eine isolierte
-        // 16-Zell-Komponente mit voller Intensität bei stream = 0.15 — riverMask 0
-        // (kein Wasser), shore aber ≈ 0.94: ein sandbrauner Fleck, wo der alte
-        // harte Cutoff exakt 0 lieferte. Über den ganzen kritischen Bereich prüfen,
-        // nicht nur an einer Stelle.
+        // 16-Zell-Komponente mit voller Intensität bei stream = 0.15 — ein Saum
+        // ohne Wasser, wo der alte harte Cutoff exakt 0 lieferte.
         for cells in 0...(WaterRender.streamGateCells - 1) {
             let stream = 1.0 * WaterRender.streamGate(componentFade: WaterRender.componentFade(cells: cells))
             XCTAssertEqual(stream, 0.0, "\(cells) Zellen dürfen den Fluss-Kanal nicht speisen")
             XCTAssertEqual(WaterRender.riverMask(stream: stream), 0.0)
-            XCTAssertEqual(WaterRender.shore(stream: stream, lakeGateChannel: 0, pond: 0), 0.0,
-                           "\(cells) Zellen: kein Ufer-Saum ohne Wasser")
         }
-    }
-
-    func testFadingLakeShowsWaterBeforeShore() {
-        // REGRESSION: der Saum sättigt bei Kanal 0.16, das See-Gate erst bei 0.35 —
-        // ohne den `dry`-Faktor im Shader tönte eine halb eingeblendete Seefläche
-        // ihren eigenen Grund sandbraun, bevor das Wasser sichtbar wird.
-        // Im Seeinneren (Wassersäule über der Kontur) gibt es NIE Saum …
-        let deepPond = WaterRender.pondContourHi + 0.01
-        for cells in 0...60 {
-            let gate = WaterRender.componentFade(cells: cells)
-            XCTAssertEqual(WaterRender.shore(stream: 0, lakeGateChannel: gate, pond: deepPond), 0.0,
-                           accuracy: 1e-12, "\(cells) Zellen: Saum im Wasser")
-        }
-        // … und auf dem trockenen Uferring bleibt der gemessene Saum erhalten
-        // (docs/lake-shore-contour-measurements.md: Ring-Kanalwert ≈ 0.11 → 0.27).
-        XCTAssertEqual(WaterRender.shore(stream: 0, lakeGateChannel: 0.1135, pond: 0), 0.27,
-                       accuracy: 0.02)
     }
 
     func testGateSaturatesBeforeRiverMask() {
@@ -121,38 +96,31 @@ final class WaterRenderTests: XCTestCase {
         XCTAssertLessThan(WaterRender.lakeGateLo, WaterRender.riverMaskLo)
     }
 
-    func testShoreWindowSitsUnderTheWaterWindow() {
-        // Der Grund, warum der Fluss-Kanal kein weiches Fade verträgt: sein
-        // Saum-Fenster liegt KOMPLETT unter seinem Wasser-Fenster.
-        XCTAssertLessThan(WaterRender.shoreLo, WaterRender.shoreHi)
-        XCTAssertLessThanOrEqual(WaterRender.shoreHi, WaterRender.riverMaskLo)
-        // Der Ribbon-Saum (#31) lebt genau in diesem Fenster: sichtbar als Nass-
-        // Halo, aber nie als eigener Fluss unter dem Band.
-        XCTAssertGreaterThan(WaterRender.ribbonHaloIntensity, WaterRender.shoreLo)
+    func testHaloStaysBelowTheWaterWindow() {
+        // Der Ribbon-Saum (#31) bleibt Nass-Halo, nie ein eigener Fluss unter
+        // dem Band.
+        XCTAssertGreaterThan(WaterRender.ribbonHaloIntensity, 0)
         XCTAssertLessThan(WaterRender.ribbonHaloIntensity, WaterRender.riverMaskLo)
     }
 
     // MARK: Uferkontur ↔ Altarm-Stempel
 
     func testPondWindowsStayInOrder() {
-        // Drei Fenster lesen dieselbe Wassersäule; ihre Reihenfolge IST die
+        // Zwei Fenster lesen dieselbe Wassersäule; ihre Reihenfolge IST die
         // Kalibrierung: erst Farb-Kontur (die Farbe reicht bis fast an die echte
-        // Uferlinie), dann der Geometrie-Hub, die Tiefen-Rampe füllt dazwischen.
+        // Uferlinie), dann der Geometrie-Hub.
         XCTAssertEqual(WaterRender.pondContourLo, 0.003)
         XCTAssertEqual(WaterRender.pondContourHi, 0.02)
         XCTAssertLessThan(WaterRender.pondContourLo, WaterRender.pondContourHi)
         XCTAssertLessThan(WaterRender.pondContourLo, WaterRender.geometryLiftLo)
         XCTAssertLessThan(WaterRender.geometryLiftLo, WaterRender.geometryLiftHi)
-        XCTAssertLessThan(WaterRender.lakeDepthLo, WaterRender.geometryLiftLo)
-        XCTAssertGreaterThan(WaterRender.lakeDepthSpan, 0)
     }
 
     // MARK: Schutzmaske (Issue #154)
 
-    func testProtectMaskReadsVisibilityFromTheShaderWindows() {
-        // „Sichtbar" heißt für die Schutzmaske dasselbe wie im Shader: wandert
-        // eine smoothstep-Unterkante, wandert die Maske mit, statt Wasser
-        // ungeschützt zu lassen oder trockenes Ufer zu sperren.
+    func testProtectMaskReadsVisibilityFromTheWindows() {
+        // Wandert eine smoothstep-Unterkante, wandert die Maske mit, statt
+        // Wasser ungeschützt zu lassen oder trockenes Ufer zu sperren.
         XCTAssertEqual(WaterRender.protectRiverThreshold, WaterRender.riverMaskLo)
         XCTAssertEqual(WaterRender.protectLakeThreshold, WaterRender.lakeGateLo)
         XCTAssertEqual(WaterRender.protectBandThreshold, 0.01)
@@ -200,19 +168,6 @@ final class WaterRenderTests: XCTestCase {
         XCTAssertEqual(RenderContract.riverLift, 0.35)
         XCTAssertLessThan(abs(WaterRender.ribbonSeaSurfaceSink), RenderContract.riverLift)
         XCTAssertLessThan(WaterRender.ribbonLakeSurfaceLift, RenderContract.riverLift)
-    }
-
-    func testRibbonKindsMapToTheShaderWeights() {
-        // Der Typ-Kanal (UV2.x) trägt drei diskrete Werte, der Shader liest sie
-        // als weiche Gewichte. Jeder Typ muss GENAU sein Gewicht bekommen —
-        // sonst kräuselt ein Altarm wie ein Fluss oder ein Delta-Arm wird
-        // tiefblau statt trüb.
-        XCTAssertEqual(WaterRender.ribbonStillWeight(kind: WaterRender.ribbonKindRiver), 0)
-        XCTAssertEqual(WaterRender.ribbonDeltaWeight(kind: WaterRender.ribbonKindRiver), 0)
-        XCTAssertEqual(WaterRender.ribbonStillWeight(kind: WaterRender.ribbonKindDelta), 0)
-        XCTAssertEqual(WaterRender.ribbonDeltaWeight(kind: WaterRender.ribbonKindDelta), 1)
-        XCTAssertEqual(WaterRender.ribbonStillWeight(kind: WaterRender.ribbonKindOxbow), 1)
-        XCTAssertEqual(WaterRender.ribbonDeltaWeight(kind: WaterRender.ribbonKindOxbow), 0)
     }
 
     // MARK: Kanalbreiten (Issue #51)
@@ -298,17 +253,6 @@ final class WaterRenderTests: XCTestCase {
         XCTAssertEqual(WaterRender.cascadeWeight(slope: 0.05), 1)
         XCTAssertEqual(WaterRender.cascadeWeight(slope: -0.05), 1,
                        "Gefälle-Richtung darf die Übergabe nicht umgehen")
-    }
-
-    /// Raster an Steilwänden (Befund #174, Seed 1337 / Jahr 2.305): das
-    /// Raster weicht erst dort, wo das Band die Kaskade schon VOLL abgegeben
-    /// hat — dazwischen bliebe sonst eine Strecke ohne jedes Wasser. Und es
-    /// weicht am Abfluss-Kanal selbst, damit Wasser und Ufersaum zusammen gehen.
-    func testRasterLeavesWallsOnlyAboveTheBandCascade() {
-        XCTAssertEqual(WaterRender.rasterWallSlopeLo,
-                       (WaterRender.cascadeSlopeLo + WaterRender.cascadeSlopeSpan) * RenderContract.heightScale,
-                       accuracy: 1e-12, "Wand-Fenster beginnt an der vollen Kaskaden-Übergabe des Bands")
-        XCTAssertGreaterThan(WaterRender.rasterWallSlopeHi, WaterRender.rasterWallSlopeLo)
     }
 
     func testOxbowFilterIsSharedAndSelfConsistent() {
@@ -421,62 +365,6 @@ final class WaterRenderTests: XCTestCase {
                              / WaterRender.continuityDecayPerCell, 30)
     }
 
-    // MARK: Offenes Meer (Issue #155)
-
-    func testOceanColorDarkensWithDepth() {
-        // Flach türkis, tief dunkelblau: jede Stufe der Tiefen-Rampe ist
-        // dunkler als die davor, sonst liest sich der Schelf nicht als Schelf.
-        func luminance(_ c: (r: Double, g: Double, b: Double)) -> Double {
-            0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b
-        }
-        XCTAssertGreaterThan(luminance(WaterRender.oceanShallowColor),
-                             luminance(WaterRender.oceanMidColor))
-        XCTAssertGreaterThan(luminance(WaterRender.oceanMidColor),
-                             luminance(WaterRender.oceanDeepColor))
-        // Die Brandung ist heller als jedes Wasser, sonst verschwindet der Saum.
-        XCTAssertGreaterThan(luminance(WaterRender.oceanSurfColor),
-                             luminance(WaterRender.oceanShallowColor))
-    }
-
-    func testOceanDepthWindowsStayInOrder() {
-        // Die Tiefe ist (sea_level − h) / oceanDepthSpan, geklemmt auf 0…1.
-        // Der Saum liegt an der Wasserlinie, die Brecher enden vor dem
-        // Übergang in mitteltiefes Wasser.
-        XCTAssertGreaterThan(WaterRender.oceanDepthSpan, 0)
-        XCTAssertGreaterThan(WaterRender.oceanSurfDepth, 0)
-        XCTAssertLessThan(WaterRender.oceanSurfDepth, WaterRender.oceanBreakerDepth)
-        XCTAssertLessThanOrEqual(WaterRender.oceanBreakerDepth, WaterRender.oceanMidDepth)
-        XCTAssertGreaterThan(WaterRender.oceanBreakerWidth, 0)
-        XCTAssertLessThan(2 * WaterRender.oceanBreakerWidth, WaterRender.oceanBreakerSpacing,
-                          "Zwischen den Wellenkämmen bleibt offenes Wasser")
-        XCTAssertTrue((0...1).contains(WaterRender.oceanBreakerStrength))
-        XCTAssertTrue((0...1).contains(WaterRender.oceanShoalDepthVariation),
-                      "Die Schlieren lassen die Schelftiefe positiv")
-        XCTAssertLessThan(WaterRender.oceanMidDepth, 1)
-        XCTAssertGreaterThan(WaterRender.oceanSurfStrength, 0)
-        XCTAssertLessThanOrEqual(WaterRender.oceanSurfStrength, 1)
-        XCTAssertLessThan(WaterRender.oceanSurfNoiseLo, WaterRender.oceanSurfNoiseHi)
-        // Der Schelf ist breiter als das Ufer-Fenster des Binnenwassers: das
-        // Meer darf über einer tiefen Uferkante nicht schon voll tiefblau sein.
-        XCTAssertGreaterThan(WaterRender.oceanDepthSpan, WaterRender.lakeRawWetDepth)
-    }
-
-    func testOceanWavesFadeBeforeTheyAlias() {
-        // Rausch-Oktaven werden feiner (Lacunarity > 1) und schwächer
-        // (Gain < 1), und jede blendet aus, bevor ihre Wellenlänge unter die
-        // Pixelgröße fällt. Genau das Fehlen dieses Ausblendens machte aus
-        // den Sinuswellen das Streifenmuster bis zum Horizont.
-        XCTAssertGreaterThan(WaterRender.oceanWaveFrequency, 0)
-        XCTAssertGreaterThan(WaterRender.oceanWaveAmplitude, 0)
-        XCTAssertGreaterThan(WaterRender.oceanWaveLacunarity, 1)
-        XCTAssertLessThan(WaterRender.oceanWaveGain, 1)
-        XCTAssertGreaterThan(WaterRender.oceanWaveGain, 0)
-        XCTAssertLessThan(WaterRender.oceanWaveFadeLo, WaterRender.oceanWaveFadeHi)
-        // `footprint · freq` ist die Zahl der Rausch-Zellen je Pixel. Die
-        // Oktave ist aus, bevor eine Zelle kleiner als ein Pixel wird.
-        XCTAssertLessThanOrEqual(WaterRender.oceanWaveFadeHi, 1)
-    }
-
     // MARK: Nicht-endliche Werte und Grenzfälle (NaN-Sicherheit)
 
     func testWaterRenderFunctionsHandleNonFiniteAndEdgeInputs() {
@@ -504,19 +392,6 @@ final class WaterRenderTests: XCTestCase {
         XCTAssertEqual(WaterRender.corridorWeight(mask: -1.0), WaterRender.corridorWeightFloor)
         XCTAssertEqual(WaterRender.corridorWeight(mask: -Double.infinity), WaterRender.corridorWeightFloor)
         XCTAssertEqual(WaterRender.corridorWeight(mask: Double.infinity), 1.0, accuracy: 1e-12)
-
-        // Ufer-Saum: NaN in einem Kanal darf den anderen nicht auslöschen
-        XCTAssertGreaterThan(WaterRender.shore(stream: Double.nan, lakeGateChannel: 0.2, pond: 0.0), 0.0)
-        XCTAssertGreaterThan(WaterRender.shore(stream: 0.2, lakeGateChannel: Double.nan, pond: 0.0), 0.0)
-        XCTAssertEqual(WaterRender.shore(stream: Double.nan, lakeGateChannel: Double.nan, pond: 0.0), 0.0)
-
-        // Band-Typ-Gewichte: NaN fällt auf 0.0
-        XCTAssertEqual(WaterRender.ribbonStillWeight(kind: Double.nan), 0.0)
-        XCTAssertEqual(WaterRender.ribbonStillWeight(kind: Double.infinity), 1.0)
-        XCTAssertEqual(WaterRender.ribbonStillWeight(kind: -Double.infinity), 0.0)
-        XCTAssertEqual(WaterRender.ribbonDeltaWeight(kind: Double.nan), 0.0)
-        XCTAssertEqual(WaterRender.ribbonDeltaWeight(kind: Double.infinity), 0.0)
-        XCTAssertEqual(WaterRender.ribbonDeltaWeight(kind: -Double.infinity), 0.0)
 
         // Band-Halbbreite: NaN oder ungültige Referenzzellen fallen auf den Bodenwert
         XCTAssertEqual(WaterRender.ribbonHalfWidthCells(dischargeCells: Double.nan, referenceCells: creek),

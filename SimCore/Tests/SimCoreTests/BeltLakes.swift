@@ -20,6 +20,10 @@ final class BeltLakeTests: XCTestCase {
 
     private var env: [String: String] { ProcessInfo.processInfo.environment }
 
+    /// Tiefen-Rampe über der Wassersäule (Sim-Höhen): Fuß und Spanne bis zur
+    /// Sättigung.
+    static let lakeDepthLo = 0.004, lakeDepthSpan = 0.05
+
     func testBeltLakesDiagnostic() throws {
         try skipUnlessMeasuring()
         let seeds = (env["RS_SEEDS"] ?? "1337,42").split(separator: ",").compactMap { UInt32($0) }
@@ -42,7 +46,7 @@ final class BeltLakeTests: XCTestCase {
     struct Lake {
         var cells = 0, rawWet = 0, rawWetHf = 0, lag = 0, inBelt = 0, bar = 0, channel = 0, oxbow = 0
         var sumPond = 0.0, maxPond = 0.0, sumHf = 0.0, maxHf = 0.0
-        /// Zellen, deren Tiefen-Rampe (`lakeDepth*`) unter 0,5 liegt (halbdurchsichtig).
+        /// Zellen, deren Tiefen-Rampe unter 0,5 liegt (halbdurchsichtig).
         var thin = 0
         var sumI = 0, sumJ = 0
         var depthRef = 0.0
@@ -106,7 +110,7 @@ final class BeltLakeTests: XCTestCase {
                 if chan[k] { L.channel += 1 }
                 if ox[k] { L.oxbow += 1 }
                 L.depthRef = max(L.depthRef, depthAt[k])
-                if (pond - WaterRender.lakeDepthLo) / WaterRender.lakeDepthSpan < 0.5 { L.thin += 1 }
+                if (pond - Self.lakeDepthLo) / Self.lakeDepthSpan < 0.5 { L.thin += 1 }
                 L.sumI += k % n; L.sumJ += k / n
                 let i = k % n, j = k / n
                 for (ok, nb) in [(i > 0, k - 1), (i < n - 1, k + 1), (j > 0, k - n), (j < n - 1, k + n)]
@@ -162,7 +166,7 @@ final class BeltLakeTests: XCTestCase {
             let pond = t.waterLevel[k] - t.h[k]
             let gate = WaterRender.lakeMask(channel: Double(water[k * 4 + 1]) / 255, pond: pond)
             if gate > 0 {
-                let d = min(1, max(0, (pond - WaterRender.lakeDepthLo) / WaterRender.lakeDepthSpan))
+                let d = min(1, max(0, (pond - Self.lakeDepthLo) / Self.lakeDepthSpan))
                 r = r * (1 - gate) + gate * (0.3 - 0.25 * d); g = g * (1 - gate) + gate * (0.55 - 0.4 * d)
                 b = b * (1 - gate) + gate * (0.9 - 0.3 * d)
             }

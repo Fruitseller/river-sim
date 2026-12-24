@@ -1,27 +1,17 @@
-/// Kalibrierung des Kronendachs (Issue #152).
+/// Kalibrierung der Waldmaske (Issue #152).
 ///
-/// Wie `ReliefRender` eine reine Render-Ableitung ohne Sim-Zustand: nichts
-/// hier ändert Physik. Wald ist kein Instanz-Modell mehr, sondern eine Schicht
-/// im Terrain-Shader im Weltmaßstab 1 Einheit ≈ 100 m: ein angehobenes Dach mit
-/// Einzelkronen, dunklen Lücken und Lichtungen.
-///
-/// Zwei Hälften mit getrennten Lesern:
-///  - WO Wald steht (Vegetation, Steigung, Schnee/Eis, Küste, Lichtungen,
-///    Schutzmaske), rechnet `SimRender.ForestCanopyMask` auf der CPU, einmal je
-///    Terrain-Update. Deterministisch und headless prüfbar; diese Schwellen
-///    erreichen keinen Shader.
-///  - WIE er aussieht (Kronengröße, Dachhöhe, Ausdünnen am Rand, Ausblenden in
-///    der Entfernung), rechnet `game/shaders/terrain.gdshader` je Pixel. Diese
-///    Zahlen reisen über `SimRender.CalibrationRegistry` (Gruppe `canopy`) → `SimNode` → `Main.gd`.
+/// Eine reine Render-Ableitung ohne Sim-Zustand: nichts hier ändert Physik. WO
+/// Wald steht (Vegetation, Steigung, Schnee/Eis, Küste, Lichtungen,
+/// Schutzmaske), rechnet `SimRender.ForestCanopyMask`, einmal je
+/// Terrain-Update.
 ///
 /// Herkunft: Flusstal-Studie #116, Hebel `canopy`, vom Projekteigner mit
-/// PR #121 abgenommen (`docs/graphics-quality.md`). Die Studie rechnete die
-/// Waldmaske im Shader; die Schwellen sind dieselben.
+/// PR #121 abgenommen (`docs/graphics-quality.md`).
 ///
 /// Wächter: `SimCoreTests/CanopyTests.swift`.
 public enum CanopyRender {
 
-    // MARK: Waldmaske (CPU, SimRender.ForestCanopyMask)
+    // MARK: Waldmaske (SimRender.ForestCanopyMask)
 
     /// Vegetationsgewicht (`TerrainColorRenderer`, R-Kanal von `surfaces`,
     /// höchstens 0,78), ab dem Wald einsetzt, und ab dem er geschlossen ist.
@@ -157,10 +147,9 @@ public enum CanopyRender {
     public static let riparianGapHi = 0.42
     /// Stärke des Galeriewalds vor der Klemme auf 0 … 1: über 1, damit die
     /// Maske im Kern des Bands auch bei voller Breite und weichem Rauschen
-    /// sättigt. Der Shader setzt eine Krone erst ab `crownMid` plus bis zu
-    /// `crownSpread` × 1,5 (lichte Bestände: ~0,95); mit 1,0 lag die Maske am
-    /// Ufer bei 0,6–0,9 und zeigte Wiese statt Kronen (Debug-Aufnahme der
-    /// Maske gegen das Bild, Seed 1337, Jahr 20.000).
+    /// sättigt. Mit 1,0 lag die Maske am Ufer bei 0,6–0,9 und das Bild zeigte
+    /// Wiese statt Kronen (Debug-Aufnahme der Maske gegen das Bild, Seed 1337,
+    /// Jahr 20.000).
     public static let riparianDensity = 1.5
     /// Kein Galeriewald auf Fels (Fels-Gewicht, G-Kanal von `surfaces`);
     /// Strand und junge Bank sperrt das Sandgewicht (A-Kanal der Makrofarbe)
@@ -235,84 +224,4 @@ public enum CanopyRender {
     /// noch unsichtbarer Arm rodete sonst den ganzen Korridor im
     /// Kopplungstakt.
     public static let retreatInstantBandCoverage = 0.35
-
-    // MARK: Wiese (Terrain-Shader)
-
-    /// Bewachsener Boden ohne Wald liest sich als Wiese (Issue #168): ab
-    /// `meadowLo` Vegetationsgewicht wird ein Teil des Bodenanteils grün, ab
-    /// `meadowHi` der volle Anteil `meadowShare`. Ohne das trug ein Gewicht von
-    /// 0,3 nur 30 % Grün; mit den angehobenen Wald-Schwellen standen die
-    /// freigewordenen Flächen als Sand da. Fels und Schnee bleiben unberührt.
-    public static let meadowLo = 0.08
-    public static let meadowHi = 0.35
-    public static let meadowShare = 0.75
-
-    // MARK: Kronen (Terrain-Shader)
-
-    /// Rasterweite der Kronen in Welteinheiten (0.11 ≈ 11 m).
-    public static let crownCell = 0.11
-
-    /// Höhe des Dachs in Welteinheiten (0.20 ≈ 20 m): die Waldkanten werfen
-    /// Schatten auf Wiesen und Lichtungen.
-    public static let canopyHeight = 0.20
-
-    /// Waldmaske, ab der das Dach anhebt, und ab der es voll steht.
-    ///
-    /// Look-Iteration 6: 0.7/0.95 statt 0.2/0.65. Mit dem breiteren lichten
-    /// Saum (`vegetationLo` 0,15) zog die Anhebung je Sim-Zelle dort
-    /// Dreieckswände und Zeltspitzen einzelner Zellen hoch (eckige Splitter
-    /// in der Nahsicht; 0.45/0.85 ließ sie noch stehen). Einzelbäume und
-    /// Gruppen am Rand liegen jetzt flach gemalt, nur der dichte Bestand
-    /// trägt das Dach; seine Seitenwände malt der Shader dunkel. Der Shader
-    /// hebt nach der über ~4×4 Zellen geglätteten Maske (höchstens der
-    /// eigenen), damit der Bestandsrand sanft ansteigt statt Zelle für Zelle.
-    public static let liftLo = 0.7
-    public static let liftHi = 0.95
-    /// Abstand der vier diagonalen Abgriffe, über die der Terrain-Vertex-
-    /// Shader die Maske vor dem Anhebe-Fenster glättet (Texel = Sim-Zelle):
-    /// 1,5 mittelt bilinear über etwa 4×4 Zellen. `Main._forest_lift_at`
-    /// rechnet mit demselben Wert nach, damit Pinselkuppel, Raycast und
-    /// Kameraziel am Bestandsrand auf dem Dach liegen statt darüber (Review
-    /// Neon Nr. 2; Wächter `game/tests/canopy.gd`).
-    public static let liftSmoothTexels = 1.5
-
-    /// Waldmaske, ab der der Wald in der Entfernung (Mittelwert statt Kronen)
-    /// die Fläche deckt, und ab der voll.
-    public static let coverLo = 0.25
-    public static let coverHi = 0.6
-
-    /// Waldmaske, ab der die Lücken zwischen den Kronen dunkel sind (nur im
-    /// Bestand, am Rand scheint der Boden durch), und ab der voll.
-    ///
-    /// Look-Iteration 6: 0.55/0.9 statt 0.35/0.75. Mit dem breiteren Saum
-    /// malte das Fenster dort dunkle Bodenkacheln mit den geraden Kanten der
-    /// Dreiecke (die Maske ist je Dreieck linear); im Saum steht jetzt Wiese
-    /// zwischen den Kronen. Der Shader verwackelt die Maske für dieses und das
-    /// Deckungs-Fenster zusätzlich je Pixel. Mit den gruppierten Kronen
-    /// (s. `crownMid`) standen bei 0.55/0.9 Gruppen auf heller Wiese und
-    /// lasen sich als Noppen; 0.45/0.8 schließt sie mit grünem Unterwuchs.
-    public static let gapLo = 0.45
-    public static let gapHi = 0.8
-
-    /// Eine Krone steht nur, wo die Waldmaske ihre eigene Schwelle übertrifft
-    /// (`crownMid ± crownSpread`): am Rand dünnt der Wald so kronenweise aus
-    /// statt an einer weichen Linie. Seit Look-Iteration 6 liest der Shader
-    /// die Maske an der Kronenmitte (vorher je Pixel: Kronen am Rand wurden
-    /// mitten durchgeschnitten), und die Streuung kommt zu gut zwei Dritteln
-    /// aus dem Bestands-Rauschen statt je Krone: am Rand stehen Gruppen statt
-    /// verstreuter Einzelkronen. 0.45 setzte im lichten Saum der Hänge
-    /// einzelne Noppen auf die Wiese; 0.55 dünnte die Gruppen zu stark aus.
-    public static let crownMid = 0.50
-    public static let crownSpread = 0.30
-
-    /// Kronenradius in Rasterweiten, je Krone zufällig ± Jitter
-    /// (0.42 … 0.74, also Kronen von ~9–16 m Durchmesser bei 0.11).
-    public static let crownRadius = 0.58
-    public static let crownRadiusJitter = 0.16
-
-    /// Kronen je Pixel (`fwidth` der Kronenkoordinate), ab denen das Muster in
-    /// seinen Mittelwert übergeht, und ab denen nur noch der Mittelwert steht.
-    /// Ohne das flimmert das Dach in der Übersicht.
-    public static let detailFootprintLo = 0.35
-    public static let detailFootprintHi = 1.1
 }

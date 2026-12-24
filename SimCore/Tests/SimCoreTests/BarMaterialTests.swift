@@ -405,8 +405,6 @@ final class BarMaterialTests: XCTestCase {
         XCTAssertEqual(WaterRender.ribbonOutward(across: 1, bend: -1), 1)
         XCTAssertEqual(WaterRender.ribbonOutward(across: 0.5, bend: 1), 0, "Mitte bleibt")
         XCTAssertEqual(WaterRender.ribbonOutward(across: 0, bend: 0), 0, "Wendepunkt symmetrisch")
-        XCTAssertGreaterThan(WaterRender.ribbonBendShift(across: 0, bend: 0.8), 0, "außen tiefer")
-        XCTAssertLessThan(WaterRender.ribbonBendShift(across: 1, bend: 0.8), 0, "innen seichter")
 
         // Gegen die Sim: ein Linksbogen (gegen den Uhrzeigersinn in x/z) hat
         // positive Bogenstärke.
