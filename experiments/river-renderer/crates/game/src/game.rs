@@ -761,9 +761,21 @@ impl Game {
         self.tell(format!("Wind: {name}"), false);
     }
 
+    /// Ohne Ring formt nichts: Ein laufender Strich endet, und der nächste Druck holt den Ring nur zurück (`press`).
     pub fn toggle_rim(&mut self) {
         self.show_rim = !self.show_rim;
-        self.tell(if self.show_rim { "Pinselring an" } else { "Pinselring aus, B zeigt ihn wieder" }, false);
+        if !self.show_rim {
+            self.end_stroke();
+        }
+        self.tell(
+            if self.show_rim { "Pinselring an" } else { "Pinselring aus, B oder ein Klick zeigt ihn wieder" },
+            false,
+        );
+    }
+
+    /// Druck der linken Maustaste im Gelände.
+    pub fn press(&mut self) {
+        if self.show_rim { self.begin_stroke() } else { self.toggle_rim() }
     }
 
     /// Ein Stand, der noch gebaut wird, bekommt es beim Eintreffen (`receive`).
@@ -774,6 +786,9 @@ impl Game {
         for switches in shown.into_iter().chain(ready).chain([&mut self.worker.switches]) {
             copy_weather(switches, &weather);
         }
+        // Ob ein Stand regnen kann, entscheidet sich beim Bau (`SHOWER_BUILT`). Käme er trocken zur Welt, fehlte der
+        // Regen, wenn L wieder beim Licht vom Start ankommt.
+        self.worker.switches.set("shower", self.base.get("shower")).expect("Schalter des Schauers");
     }
 
     pub fn reload_shaders(&mut self) {
@@ -1167,7 +1182,7 @@ impl Game {
                 Ok(b) if self.latest.is_some_and(|l| l.world != b.stamp.world) => self.worker.retire(b.renderer),
                 Ok(mut b) => {
                     // Die Stimmung kann seit der Bestellung gewechselt haben.
-                    copy_weather(&mut b.renderer.switches, &self.worker.switches);
+                    copy_weather(&mut b.renderer.switches, &weather(&self.base, self.mood, self.wind));
                     self.failed_builds = 0;
                     self.journal.event("Bau fertig");
                     (self.prepared, self.slices) = (false, 0);
@@ -1644,6 +1659,52 @@ mod tests {
         // Über der Oberfläche gibt es keinen, auch beim Eingreifen nicht.
         (game.watching, game.covered) = (false, true);
         assert!(game.pointer().is_none());
+        let _ = std::fs::remove_file(log);
+    }
+
+    /// Nach dem Start im Schauer regnet es wieder, sobald L einmal herum ist, auch in Ständen, die dazwischen entstanden.
+    #[test]
+    fn rain_returns_after_all_moods() {
+        if std::env::var_os("RR_GPU_TESTS").is_none() {
+            eprintln!("übersprungen: RR_GPU_TESTS=1 setzen, um GPU-Tests zu fahren");
+            return;
+        }
+        let (mut game, _packets, log) = playing(island("regen"), "regen");
+        set_mood(&mut game.base, "schauer").unwrap();
+        for _ in KEY_MOODS {
+            game.next_mood();
+            assert!(!game.shown.as_ref().unwrap().renderer.switches.on("shower"), "Regen in einer anderen Stimmung");
+            assert!(game.worker.switches.on("shower"), "der nächste Stand kann nicht mehr regnen");
+        }
+        game.next_mood();
+        assert!(game.shown.as_ref().unwrap().renderer.switches.on("shower"), "der Regen bleibt aus");
+        let _ = std::fs::remove_file(log);
+    }
+
+    /// Mit B ausgeblendet formt der Pinsel nichts, auch wenn die Meldung dazu niemand sah (Tab, B, Tab). Ein Druck holt
+    /// den Ring zurück, erst der nächste formt.
+    #[test]
+    fn a_hidden_brush_shapes_nothing() {
+        if std::env::var_os("RR_GPU_TESTS").is_none() {
+            eprintln!("übersprungen: RR_GPU_TESTS=1 setzen, um GPU-Tests zu fahren");
+            return;
+        }
+        let (mut game, _packets, log) = playing(island("ring"), "ring");
+        let sent = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let (_keep, from) = std::sync::mpsc::channel();
+        game.source = Box::new(Noted(Fed(from), sent.clone()));
+        game.cursor = Some(Vec2::new(32.0, 18.0));
+        game.press();
+        assert!(game.stroking(), "ein Klick formt");
+        game.toggle_rim();
+        assert!(!game.stroking(), "der Strich geht ohne Ring weiter");
+        let before = sent.lock().unwrap().len();
+        game.press();
+        assert!(game.show_rim && !game.stroking(), "der Druck formt unsichtbar");
+        game.end_stroke();
+        assert_eq!(sent.lock().unwrap().len(), before, "die Simulation bekam einen unsichtbaren Strich");
+        game.press();
+        assert!(game.stroking(), "mit Ring formt der nächste Druck wieder");
         let _ = std::fs::remove_file(log);
     }
 

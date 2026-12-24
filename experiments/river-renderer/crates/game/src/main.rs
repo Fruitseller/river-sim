@@ -646,7 +646,7 @@ impl State {
                 // Auch wer blind klickt, sieht danach, wo.
                 g.moved = Instant::now();
                 match state {
-                    ElementState::Pressed if !self.ui.press(g.cursor.unwrap_or_default()) => g.begin_stroke(),
+                    ElementState::Pressed if !self.ui.press(g.cursor.unwrap_or_default()) => g.press(),
                     ElementState::Released if !self.ui.release(g.cursor) => g.end_stroke(),
                     _ => {}
                 }
