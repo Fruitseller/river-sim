@@ -3136,6 +3136,34 @@ fn a_still_sim_keeps_the_form_of_the_ground() {
     assert!(kept < 1.1 * most + 1e-3 && anew > 2.0 * most, "{kept} bzw. {anew} bei {most}");
 }
 
+/// Abstand (Welt) von der Mitte der Mündungsplatte in `plate_rig`.
+fn from_plate(x: f32, z: f32) -> f32 {
+    x.hypot(z - 35.0)
+}
+
+/// Ein Strand quer durch die Welt, davor eine Mündungsplatte von 9 Einheiten Radius, um sie ein Ring der Höhe `rim` über
+/// dem Meer.
+fn plate_rig(rim: f32, sets: &[&str]) -> Rig {
+    let mut scene = stirred_scene(0.0);
+    let w = scene.manifest.world.clone();
+    for name in ["heights", "filled"] {
+        let mut h = scene.buffer(name).unwrap().f32s().unwrap();
+        for (k, h) in h.iter_mut().enumerate() {
+            let at = |c: usize, i: usize| w.grid_origin[c] + i as f32 * w.cell;
+            let (x, z) = (at(0, k % w.n), at(1, k / w.n));
+            let up = match from_plate(x, z) {
+                0.0..9.0 => 0.02,
+                9.0..11.0 => rim,
+                _ => -0.12 * z,
+            };
+            *h = w.sea_level + up / w.height_scale;
+        }
+        scene.buffers.get_mut(name).unwrap().bytes = bytemuck::cast_slice(&h).to_vec();
+    }
+    let plain = ["vegetation=0", "clouds=0", "water=0", "channel_carve=0", "aue_relief=0"];
+    small_rig(scene, &[&plain, sets].concat())
+}
+
 /// Eine Mündungsplatte zerfällt in Bänke, Rinnen und Lagunen, ein Strand daneben bleibt, wie er ist.
 #[test]
 fn a_delta_plate_gets_channels_and_a_beach_does_not() {
@@ -3143,37 +3171,8 @@ fn a_delta_plate_gets_channels_and_a_beach_does_not() {
         return;
     }
     let w = stirred_scene(0.0).manifest.world.clone();
-    let from_plate = |x: f32, z: f32| x.hypot(z - 35.0);
     let height = |on: &str, wall: f32| {
-        let mut scene = stirred_scene(0.0);
-        for name in ["heights", "filled"] {
-            let mut h = scene.buffer(name).unwrap().f32s().unwrap();
-            for (k, h) in h.iter_mut().enumerate() {
-                let at = |c: usize, i: usize| w.grid_origin[c] + i as f32 * w.cell;
-                let (x, z) = (at(0, k % w.n), at(1, k / w.n));
-                // Ein Strand quer durch die Welt, davor die Platte.
-                *h = w.sea_level
-                    + if from_plate(x, z) < 9.0 {
-                        0.02
-                    } else if from_plate(x, z) < 11.0 {
-                        wall
-                    } else {
-                        -0.12 * z
-                    } / w.height_scale;
-            }
-            scene.buffers.get_mut(name).unwrap().bytes = bytemuck::cast_slice(&h).to_vec();
-        }
-        let sets = [
-            "vegetation=0",
-            "clouds=0",
-            "water=0",
-            "channel_carve=0",
-            "aue_relief=0",
-            "height_res=1024",
-            "channel_res=1024",
-            on,
-        ];
-        let mut t = small_rig(scene, &sets);
+        let mut t = plate_rig(wall, &["height_res=1024", "channel_res=1024", on]);
         let camera = t.camera;
         t.frame(&camera);
         let field = |name: &str, comps: u32| read_f32(&t.gpu, &t.r.fields().get(name).unwrap().texture, 0, comps);
@@ -3201,6 +3200,32 @@ fn a_delta_plate_gets_channels_and_a_beach_does_not() {
     // Hinter einem Strandwall kommt das Meer nicht an. Dort bleibt die Platte, wie sie ist.
     let (behind, level) = height("delta_relief=1", 1.0);
     assert_eq!(dry(&behind, &level), 0.0, "trockene Senken hinter dem Strandwall");
+}
+
+/// Unter Wasser läuft das Relief einer Platte aus. Bräche es an seiner unteren Grenze ab, stünde ringsum eine Kante im
+/// Grund.
+#[test]
+fn the_relief_of_a_delta_fades_into_the_seabed() {
+    if std::env::var_os("RR_GPU_TESTS").is_none() {
+        return;
+    }
+    // Der Rand fällt wie in echten Ständen, gut eine Einheit je Einheit, aufgelöst wie im Spiel.
+    let height = |on: &str| {
+        let mut t = plate_rig(-1.9, &["height_res=4096", on]);
+        let (camera, w) = (t.camera, t.r.scene().manifest.world.clone());
+        t.frame(&camera);
+        (read_f32(&t.gpu, &t.r.fields().get("height").unwrap().texture, 0, 1), w.sea_level * w.height_scale)
+    };
+    let ((with, sea), (without, _)) = (height("delta_relief=1"), height("delta_relief=0"));
+    let size = 4096;
+    let dug = |k: usize| with[k] - without[k];
+    let below = |k: usize| (sea - 0.65..sea - 0.55).contains(&without[k]) && !k.is_multiple_of(size);
+    let step = |k: usize| (dug(k) - dug(k - 1)).abs().max((dug(k) - dug(k - size)).abs());
+    let most = (size..size * size).filter(|&k| below(k)).map(step).fold(0.0, f32::max);
+    println!("Größter Unterschied von Texel zu Texel: {most:.3}");
+    assert!(most < 0.02, "Kante im Meeresgrund: {most}");
+    let deep = (0..size * size).filter(|&k| (sea - 0.4..sea).contains(&without[k])).map(|k| dug(k).abs());
+    assert!(deep.fold(0.0, f32::max) > 0.05, "weiter oben bleibt es");
 }
 
 /// Übernahme als Ausgleiten: Im ersten Bild zeigt das Gelände des neuen Renderers, was der alte
