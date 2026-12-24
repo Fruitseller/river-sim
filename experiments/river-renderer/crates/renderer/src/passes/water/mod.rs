@@ -568,8 +568,8 @@ fn spectrum() -> Vec<[f32; 4]> {
             // 5 … 40 Wellen je Kachel, logarithmisch verteilt: Je mehr, desto weniger sieht man, dass
             // sie sich wiederholt.
             let m = 5.0 * 8.0f32.powf(random(&mut seed));
-            // Jede fünfte lange Welle kommt schräg: erst sich kreuzende Züge zerlegen die Kämme in
-            // kurze Stücke, sonst stünde Wellblech.
+            // In Windsee und langer See (Streuung unter 1,5) kommt jede vierte Welle schräg: erst sich
+            // kreuzende Züge zerlegen die Kämme in kurze Stücke, sonst stünde Wellblech.
             let cross = if turn < 1.5 && i % 4 == 0 { 1.0 } else { 0.0 };
             let spread = heading + cross + (random(&mut seed) + random(&mut seed) - 1.0) * turn;
             let k = [(m * spread.cos()).round(), (m * spread.sin()).round()].map(|v| v * std::f32::consts::TAU / size);

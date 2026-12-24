@@ -34,7 +34,7 @@ pub fn numbers<const N: usize>(text: &str, by: char) -> anyhow::Result<[f32; N]>
 }
 
 impl Still {
-    pub fn run(&self, world: &Path, view: Option<usize>, mut switches: Switches, shaders: &Path) -> anyhow::Result<()> {
+    pub fn run(&self, world: &Path, view: Option<usize>, switches: Switches, shaders: &Path) -> anyhow::Result<()> {
         ensure!(self.size.iter().all(|&s| (64..=8192).contains(&s)), "--size {:?}", self.size);
         std::fs::create_dir_all(&self.out)?;
         let scene = scene::Scene::load(world).with_context(|| format!("Szene {}", world.display()))?;
@@ -54,8 +54,6 @@ impl Still {
                 eprintln!("F{}: --orbit {},{},{},{},{}", k + 1, o.target.x, o.target.z, o.dist, o.yaw, o.pitch);
             }
         }
-        // Ohne Uhr im Nacken läuft die Strömung ganz ein.
-        switches.set("water_sim_budget", 0.0).map_err(anyhow::Error::msg)?;
         let gpu = Gpu::headless()?;
         let mut renderer = Renderer::new(&gpu, scene, switches, shaders, Offscreen::FORMAT, self.size)?;
         let target = Offscreen::new(&gpu.device, self.size);

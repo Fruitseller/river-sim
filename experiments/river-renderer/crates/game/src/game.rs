@@ -147,7 +147,7 @@ pub struct Hud {
 
 /// Lichtstimmungen der Taste L. Der Schauer fehlt: Seine Pipelines entstehen nur beim Start
 /// (`--mood schauer`).
-const KEY_MOODS: [&str; 4] = ["abend", "morgen", "sturm", "tag"];
+const KEY_MOODS: [&str; 5] = ["nachmittag", "abend", "morgen", "sturm", "tag"];
 
 /// Windstärken der Taste G: Böen für alles, was weht, und der Ausschlag der Pflanzen.
 const KEY_WINDS: [(&str, [f32; 2]); 3] = [("Sturm", [1.5, 1.4]), ("still", [0.0, 0.25]), ("leicht", [0.6, 0.6])];
@@ -165,6 +165,13 @@ fn weather(base: &Switches, mood: usize, wind: usize) -> Switches {
         }
     }
     out
+}
+
+/// Die Stimmung nach `mood`. Die, mit der das Spiel begann, kommt nur einmal vor, als „wie beim Start“.
+fn mood_after(base: &Switches, mood: usize) -> usize {
+    let all = KEY_MOODS.len() + 1;
+    let new = |&k: &usize| k == 0 || weather(base, k, 0).values() != base.values();
+    (1..=all).map(|step| (mood + step) % all).find(new).unwrap_or(0)
 }
 
 /// Setzt in `to` nur, was `weather` ändert, nach dem Vorbild `from`: Was das Spiel selbst schaltet (Strömung), bleibt
@@ -747,7 +754,7 @@ impl Game {
 
     /// Nächste Lichtstimmung; nach der letzten wieder das Licht vom Start.
     pub fn next_mood(&mut self) {
-        self.mood = (self.mood + 1) % (KEY_MOODS.len() + 1);
+        self.mood = mood_after(&self.base, self.mood);
         self.set_weather();
         let name = self.mood.checked_sub(1).map_or("wie beim Start", |k| KEY_MOODS[k]);
         self.tell(format!("Licht: {name}"), false);
@@ -794,7 +801,13 @@ impl Game {
     pub fn reload_shaders(&mut self) {
         let Some(s) = &mut self.shown else { return };
         self.journal.event("Shader neu geladen");
-        match s.renderer.reload_shaders(&self.gpu) {
+        // Auch hier entscheidet der Start, ob der Regen in die Shader kommt (`set_weather`).
+        let switches = &mut s.renderer.switches;
+        let rain = switches.get("shower");
+        switches.set("shower", self.base.get("shower")).expect("Schalter des Schauers");
+        let done = s.renderer.reload_shaders(&self.gpu);
+        s.renderer.switches.set("shower", rain).expect("Schalter des Schauers");
+        match done {
             Ok(()) => eprintln!("Shader neu geladen"),
             Err(e) => eprintln!("Shader-Fehler (alter Stand bleibt):\n{e:#}"),
         }
@@ -1444,12 +1457,32 @@ mod tests {
             WIND_SWITCHES.map(|name| shown.get(name))
         };
         let still = KEY_WINDS.iter().position(|w| w.0 == "still").unwrap();
-        for mood in ["", "abend", "morgen", "sturm", "tag"] {
+        for mood in ["", "nachmittag", "abend", "morgen", "sturm", "tag"] {
             assert_eq!(wind(mood, still + 1), KEY_WINDS[still].1, "{mood}");
         }
         let start = WIND_SWITCHES.map(|name| base.get(name));
         assert_eq!([wind("", 0), wind("morgen", 0)], [start; 2]);
         assert!(wind("sturm", 0)[0] > start[0]);
+    }
+
+    /// Jeder Druck auf L ändert das Licht: Die Stimmung vom Start kommt nicht noch einmal unter ihrem Namen.
+    #[test]
+    fn every_press_changes_the_light() {
+        for started in ["nachmittag", "abend", "tag", "gegenlicht"] {
+            let mut base = renderer::default_switches();
+            set_mood(&mut base, started).unwrap();
+            let (mut mood, mut seen) = (0, vec![weather(&base, 0, 0).values().to_vec()]);
+            loop {
+                mood = mood_after(&base, mood);
+                if mood == 0 {
+                    break;
+                }
+                let now = weather(&base, mood, 0).values().to_vec();
+                assert!(!seen.contains(&now), "{} nach dem Start mit {started}", KEY_MOODS[mood - 1]);
+                seen.push(now);
+            }
+            assert_eq!(seen.len(), KEY_MOODS.len() + usize::from(!KEY_MOODS.contains(&started)), "{started}");
+        }
     }
 
     /// Mit welcher Stimmung das Spiel auch begann, L zeigt danach jede so, wie sie allein aussieht.

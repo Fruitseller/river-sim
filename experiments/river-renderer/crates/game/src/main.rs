@@ -216,6 +216,10 @@ impl Options {
         if let Some(name) = quality {
             renderer::set_quality(&mut o.switches, &name).map_err(anyhow::Error::msg)?;
         }
+        if stills.is_some() {
+            // Ohne Uhr im Nacken läuft die Strömung ganz ein.
+            o.switches.set("water_sim_budget", 0.0).map_err(anyhow::Error::msg)?;
+        }
         for set in sets {
             o.switches.set_from_arg(&set).map_err(anyhow::Error::msg)?;
         }
@@ -846,5 +850,7 @@ mod tests {
         let first = parse("--set exposure=2 --mood abend --quality film");
         assert_eq!(first.values(), parse("--quality film --mood abend --set exposure=2").values());
         assert_eq!((first.get("exposure"), first.get("sun_elevation")), (2.0, 13.5));
+        let budget = |text: &str| parse(text).get("water_sim_budget");
+        assert_eq!((budget("--still aus"), budget("--set water_sim_budget=9 --still aus")), (0.0, 9.0));
     }
 }
