@@ -38,6 +38,7 @@ pub const DEPENDS: &[&str] = &[
     "surface_synth",
     "surface_talus",
     "surface_route",
+    "surface_crag",
     "surface_godot",
     "channel_carve",
     "aue_relief",

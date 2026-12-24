@@ -12,6 +12,7 @@
 //! Meshes kommen nur aus `library.rs`.
 
 mod bind;
+mod blades;
 mod clumps;
 mod crown;
 pub mod library;
@@ -51,7 +52,7 @@ pub const SWITCHES: &[Switch] = &[
     Switch {
         name: "veg_full", default: 0.0, doc: "Qualitätsstufe: fünffaches Dreiecks-Budget, keine Bestands-Körper"
     },
-    Switch { name: "veg_budget", default: 0.35, doc: "Dreiecke je Pixel Pflanzenfläche (LOD-Wahl)" },
+    Switch { name: "veg_budget", default: 0.26, doc: "Dreiecke je Pixel Pflanzenfläche (LOD-Wahl)" },
     Switch { name: "veg_prune", default: 1.0, doc: "Laub innerhalb einer LOD-Stufe stetig ausdünnen" },
     Switch { name: "veg_occlude", default: 1.0, doc: "Pflanzen hinter dem Gelände auslassen" },
     Switch {
@@ -65,9 +66,14 @@ pub const SWITCHES: &[Switch] = &[
         default: 7.0,
         doc: "Nahe Bäume: Laub in bis zu so viele feinere Kopien teilen, 1 aus",
     },
+    Switch {
+        name: "veg_leaf_face",
+        default: 0.7,
+        doc: "Blattkarten drehen sich zur Kamera: vollere Kronen, weicherer Umriss; 0 = starr",
+    },
     Switch { name: "veg_aue", default: 1.0, doc: "Bewuchs der Aue nach ihrer Geschichte: Sukzession, Wälle, Altarme" },
     Switch { name: "veg_sheen", default: 1.0, doc: "Lichtwelle der Böen über Laub und Gras" },
-    Switch { name: "veg_wind", default: 1.0, doc: "Wind" },
+    Switch { name: "veg_wind", default: 1.0, doc: "Wie weit der Wind Pflanzen biegt, 0 still … 2" },
     Switch { name: "veg_ao", default: 0.9, doc: "Stärke der Kronen-Eigenverschattung (ao, reist in gb_id)" },
     Switch {
         name: "veg_ao_baked",
@@ -78,6 +84,11 @@ pub const SWITCHES: &[Switch] = &[
         name: "veg_settle",
         default: 1.0,
         doc: "Bestand gleitet in den neuen Stand (`frame.settle`), 0 = springt",
+    },
+    Switch {
+        name: "veg_turf_light",
+        default: 1.0,
+        doc: "Licht im Halmfeld: Saum, Durchleuchten, dunkler Waldrand; 0 = glatter Boden",
     },
     Switch { name: "veg_debug", default: 0.0, doc: "Falschfarben mit debug_view=1: 1 Art, 2 Alter" },
 ];

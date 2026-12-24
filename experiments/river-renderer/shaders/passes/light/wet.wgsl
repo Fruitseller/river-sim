@@ -6,13 +6,37 @@
 #import "common/light.wgsl"
 #import "common/relief_shade.wgsl"
 #import "common/aue.wgsl"
+#import "common/channel.wgsl"
 
 // Flags des Geländes (passes/terrain/terrain.wgsl): 1 Ufer (schon nass), 2 Schnee und Eis. 4 ist
 // die Böe und zählt nicht: sonst bliebe die Wiese trocken, solange sie weht.
 const WET_ALREADY: u32 = 3u;
 const WET_LOOSE: u32 = 8u;      // Schutt, Kies, Sand
 
+// Um Fälle und Schnellen hält die Gischt den Fels nass: dunkel, satt und glänzend. Wie weit, sagt
+// das Weißwasser der Strömung, breit gemittelt; oben an der Wand zerfasert die Kante.
+fn splash_wet(s: ptr<function, Surface>) {
+    let c = (*s).class_id;
+    if ((c != CLASS_TERRAIN && c != CLASS_ROCK) || ((*s).flags & WET_ALREADY) != 0u || !sw_on(SW_WATER_SPLASH)) {
+        return;
+    }
+    let xz = (*s).world.xz;
+    let white = max(flow_at_lod(xz, 2.5).b, 1.3 * flow_at_lod(xz, 4.0).b);
+    if (white < 0.12) {
+        return;
+    }
+    let p = (*s).world;
+    let streak = textureSampleLevel(noise_volume, samp_wrap, vec3<f32>(p.x / 2.1, p.y / 9.0, p.z / 2.1), 0.0).a;
+    let film = clamp(sw(SW_WATER_SPLASH), 0.0, 1.0) * smoothstep(0.32, 0.70, white + 0.7 * (streak - 0.5));
+    let porous = clamp(((*s).roughness - 0.4) * 1.6, 0.0, 1.0);
+    (*s).albedo *= mix(1.0, mix(0.78, 0.58, porous), film);
+    // Matter Glanz: Glatter spiegelte schon der Fels im Schatten den Himmel um die Sonne und stand da
+    // wie mit Blattgold belegt.
+    (*s).roughness = mix((*s).roughness, min((*s).roughness, 0.66), 0.7 * film);
+}
+
 fn wet_surface(s: ptr<function, Surface>) {
+    splash_wet(s);
     if (shower_strength() <= 0.0 || !sw_on(SW_SHOWER_WET)) {
         return;
     }

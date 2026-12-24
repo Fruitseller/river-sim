@@ -22,9 +22,9 @@ fn plant_lean(dir: vec2<f32>, mean: f32, gusts: vec3<f32>, r: vec4<f32>, hz: f32
     // Grundunruhe aus zwei Takten ohne gemeinsame Periode: nie still, nie gleichmäßig.
     let idle = 0.6 * sin(TAU * (hz * time + r.w)) + 0.4 * sin(TAU * (1.7 * hz * time + 3.7 * r.w));
     let calm = 0.3 + 0.7 * mean + 0.6 * gusts.x;
-    let along = 0.22 * mean + 0.9 * mix(0.6, 1.0, r.y) * dot(PULL, gusts) + 0.11 * calm * idle;
+    let along = 0.26 * mean + 1.15 * mix(0.6, 1.0, r.y) * dot(PULL, gusts * (1.6 - 0.6 * gusts)) + 0.11 * calm * idle;
     let across = 0.08 * calm * sin(TAU * (1.3 * hz * time + 5.3 * r.w));
-    return pack2x16snorm(0.5 * (dir * along + vec2<f32>(-dir.y, dir.x) * across));
+    return pack2x16snorm(0.5 * sw(SW_VEG_WIND) * (dir * along + vec2<f32>(-dir.y, dir.x) * across));
 }
 
 // Nur für die Kamera: die Schattenkarte zeigt stehende Kronen. `px` Höhe im Bild, `unit`
@@ -45,16 +45,43 @@ fn plant_stir(root: vec2<f32>, height: f32, species_hz: f32, crown: bool, px: f3
     if (px < STILL_PX) {
         return Stir(vec2<u32>(0u), pack4x8unorm(vec4<f32>(sw(SW_VEG_SHEEN) * share * shimmer, 0.0, 0.0, 0.0)));
     }
-    let gusts = vec3<f32>(w.gust, wind_at(root, y, late - LAG.y * period).gust, wind_at(root, y, late - LAG.z * period).gust);
+    let dt = frame.time.y;
+    var gusts = vec3<f32>(w.gust, wind_at(root, y, late - LAG.y * period).gust, wind_at(root, y, late - LAG.z * period).gust);
+    // Vorbild: jede Probe rückt ein Bild weit auf die nächstältere zu.
+    let back = clamp(vec2<f32>(dt) / (max(LAG.yz - LAG.xy, vec2<f32>(0.01)) * period), vec2<f32>(0.0), vec2<f32>(1.0));
+    var before = vec3<f32>(mix(gusts.xy, gusts.yz, back), gusts.z);
+    var way = w;
+    var way_before = w;
+    if (!crown) {
+        // Ein langer Halm legt je Bild mehrere Pixel zurück: Stimmt sein Vorbild nicht genau,
+        // verschmiert ihn das TAAU. Darum hier noch einmal gefragt statt genähert.
+        way_before = wind_at(root, y, t - dt);
+        before.x = way_before.gust;
+        // Gras biegt sich auch mit den Wellen der Wiese, und dort, wo sie schimmert.
+        let at = late - LAG * period;
+        gusts = clamp(max(gusts, 0.72 * waves(root, w, at)), vec3<f32>(0.0), vec3<f32>(1.0));
+        before = clamp(max(before, 0.72 * waves(root, way_before, at - dt)), vec3<f32>(0.0), vec3<f32>(1.0));
+        way = swath(root, w);
+        way_before = swath(root, way_before);
+    }
     // Blätter drehen sich, wenn der Ast sich bewegt: dieselben Proben wie die Neigung, je Baum
     // verschieden stark. Gras schimmert wie die Wiese dahinter (common/meadow_wind.wgsl).
     let leaves = select(shimmer, mix(gusts.x, gusts.y, 0.35), crown);
-    let air = pack4x8unorm(vec4<f32>(sw(SW_VEG_SHEEN) * share * leaves, 0.12 + 0.25 * w.mean + 0.6 * gusts.x, 0.0, 0.0));
-    // Vorbild: jede Probe rückt ein Bild weit auf die nächstältere zu.
-    let dt = frame.time.y;
-    let back = clamp(vec2<f32>(dt) / (max(LAG.yz - LAG.xy, vec2<f32>(0.01)) * period), vec2<f32>(0.0), vec2<f32>(1.0));
-    let before = vec3<f32>(mix(gusts.xy, gusts.yz, back), gusts.z);
-    return Stir(vec2<u32>(plant_lean(w.dir, w.mean, gusts, r, hz, t), plant_lean(w.dir, w.mean, before, r, hz, t - dt)), air);
+    let air = pack4x8unorm(vec4<f32>(sw(SW_VEG_SHEEN) * share * leaves, (0.14 + 0.28 * w.mean + 0.8 * gusts.x) * min(sw(SW_VEG_WIND), 1.5), 0.0, 0.0));
+    return Stir(vec2<u32>(plant_lean(way.dir, way.mean, gusts, r, hz, t), plant_lean(way_before.dir, way_before.mean, before, r, hz, t - dt)), air);
+}
+
+fn waves(root: vec2<f32>, w: Wind, at: vec3<f32>) -> vec3<f32> {
+    return vec3<f32>(meadow_wave(root, w, at.x), meadow_wave(root, w, at.y), meadow_wave(root, w, at.z));
+}
+
+// Hohes Gras liegt schon in Schwaden, jeder Schlag etwas anders gekämmt.
+fn swath(root: vec2<f32>, w: Wind) -> Wind {
+    let own = vec2<f32>(vnoise(root * 1.1 + 17.0), vnoise(root * 0.8 + 59.0)) - 0.5;
+    var out = w;
+    out.dir = normalize(w.dir + 1.3 * own.x * vec2<f32>(-w.dir.y, w.dir.x));
+    out.mean = max(w.mean + 1.6 * own.y, 0.0);
+    return out;
 }
 
 // Weg eines Punkts: `weight` ist die Biegelinie, `reach` = Hull::wind in Welteinheiten.

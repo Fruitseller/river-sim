@@ -1,0 +1,19 @@
+{
+  "doc": "Drehliste Goldener Abend, Welt 1337-020000, 2,39:1.",
+  "fps": 24,
+  "shutter": 0.5,
+  "shots": [
+    { "name": "1-wiese", "seconds": 7, "time": 12, "fov": [34, 32], "aperture": 0.004, "drift": 0.002, "ease": 0.2,
+      "keys": [ { "at": [30, 21, 2.2, -0.87, 0.03], "focus": 1.0 }, { "at": [30, 21, 2.2, -0.68, 0.05], "focus": 2.2 }, { "at": [30, 21, 2.2, -0.5, 0.08], "focus": 3 } ] },
+    { "name": "2-fluss", "seconds": 7, "time": 22, "fov": [34, 32], "aperture": 0.004, "drift": 0.001, "ease": 0.2,
+      "keys": [ { "at": [-44, 2, 9, -0.62, 0.05] }, { "at": [-44, 2, 8, -0.42, 0.09] } ] },
+    { "name": "3-schlucht", "seconds": 8, "time": 32, "fov": [34, 33], "drift": 0.001, "ease": 0.2,
+      "set": ["exposure=1.95", "local_shadows=0.8", "bloom=0.05"],
+      "keys": [ { "at": [-10, 5, 16, -1.10, 0.11], "lift": -0.3 }, { "at": [-10, 5, 14, -1.0, 0.13], "lift": -1.6 } ] },
+    { "name": "4-kamm", "seconds": 7, "time": 42, "fov": [34, 34], "drift": 0.0007, "ease": 0.3,
+      "set": ["sun_radius=0.8", "sun_glow=2.5", "bloom=0.06", "local_shadows=0.4"],
+      "keys": [ { "at": [5, -12, 9, -0.3, -0.12], "lift": -1 }, { "at": [5, -12, 10, -0.3, -0.06], "lift": 0 }, { "at": [5, -12, 11, -0.3, 0.0], "lift": 1.2 } ] },
+    { "name": "5-insel", "seconds": 8, "time": 52, "fov": [34, 34], "ease": 0.4,
+      "keys": [ { "at": [0, 0, 70, -0.10, 0.10], "lift": 2 }, { "at": [0, 0, 95, -0.2, 0.10], "lift": 6 }, { "at": [0, 0, 120, -0.3, 0.12], "lift": 9 } ] }
+  ]
+}

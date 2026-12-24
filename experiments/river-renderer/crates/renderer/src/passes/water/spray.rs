@@ -9,7 +9,11 @@ use crate::frame::{self, FrameCtx, PassInit, tex_entry};
 use crate::targets::HDR_FORMAT;
 
 /// Partikel je Quelle bei voller Stärke: Fall, Aufschlag, Felsküste.
-const COUNT: [f32; 3] = [36.0, 520.0, 40.0];
+const COUNT: [f32; 3] = [110.0, 860.0, 40.0];
+/// Fetzen je Quelle eines Falls und je Welteinheit Breite; `water_veil_count` vervielfacht sie.
+const COMETS: f32 = 480.0;
+/// Marke in der Teilchennummer, Gegenstück `COMET` in spray.wgsl.
+const COMET: u32 = 0x8000_0000;
 
 pub struct Spray {
     pipeline: wgpu::RenderPipeline,
@@ -38,7 +42,10 @@ impl Spray {
             .enumerate()
             .flat_map(|(k, e)| {
                 let n = (COUNT[e.kind as usize] * e.strength.abs()).ceil() as u32;
-                (0..n).map(move |i| [k as u32, i])
+                let falls = e.kind == 0.0;
+                let veil = if falls { init.switches.get("water_veil_count") * COMETS * e.width.min(1.5) } else { 0.0 };
+                let comets = (veil * e.strength.abs()).ceil() as u32;
+                (0..n).map(move |i| [k as u32, i]).chain((0..comets.min(0xffff)).map(move |i| [k as u32, COMET | i]))
             })
             .collect();
         if particles.is_empty() {

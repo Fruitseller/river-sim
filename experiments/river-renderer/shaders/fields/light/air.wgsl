@@ -14,10 +14,11 @@ struct Sample {
 }
 
 // `blur`: senkrechte Ausdehnung des Abschnitts, für den der Punkt steht.
-fn air_at(p: vec3<f32>, mu: f32, footprint: f32, blur: f32) -> Sample {
+// `thick`: Verdichtung der Luft hinter der Insel (`air_far`).
+fn air_at(p: vec3<f32>, mu: f32, footprint: f32, blur: f32, thick: f32) -> Sample {
     let h = altitude_km(p.y);
     let m = atm_medium(h);
-    let k = sw(SW_AIR_AP) * ATM_KM_PER_UNIT;
+    let k = sw(SW_AIR_AP) * ATM_KM_PER_UNIT * thick;
     let sun = sun_light(p.y) * PI;
     let texel = light_info.sun_map.w / f32(textureDimensions(field_sun_h).x);
     var v = 1.0;
@@ -31,7 +32,8 @@ fn air_at(p: vec3<f32>, mu: f32, footprint: f32, blur: f32) -> Sample {
     let multi = (m.scatter_r + m.scatter_m) * atm_multi(h, light_info.sun_disc.w) * ATM_SUN_E * PI * mix(0.45, 1.0, sky_open(p));
     var s = Sample((sun * v * single + multi) * k, m.extinction * k);
     // Tröpfchen und Dunst: hell, kräftig nach vorn gestreut; dazu Himmelslicht.
-    let fog = select(0.0, mist_at(p, ridge, blur) * sw(SW_AIR_MIST), sw_on(SW_AIR_MIST));
+    let fog = select(0.0, mist_at(p, ridge, blur) * sw(SW_AIR_MIST), sw_on(SW_AIR_MIST))
+        + select(0.0, river_mist(p, blur) * sw(SW_AIR_RIVER), sw_on(SW_AIR_RIVER));
     let layer = select(0.0, layer_at(p), sw_on(SW_AIR_LAYER));
     if (fog + layer > 0.0) {
         let sky = weather_average(p);
@@ -129,12 +131,50 @@ fn mist_at(p: vec3<f32>, v: f32, blur: f32) -> f32 {
     return body * mix(1.0 - v, 1.0, max(lie, 0.08)) * (0.45 + 0.75 * fine.g) * light_field_weight(p.xz) * (1.0 - 0.7 * w.gust);
 }
 
+// Abends dampft das noch warme Wasser in die kühle Talluft: dünne Schleier eine halbe Einheit
+// über den Flüssen, die mit dem Wind den Lauf entlangziehen und in der Böe reißen.
+fn river_mist(p: vec3<f32>, blur: f32) -> f32 {
+    let uv = sim_uv(p.xz);
+    if (any(uv < vec2<f32>(0.0)) || any(uv > vec2<f32>(1.0))) {
+        return 0.0;
+    }
+    let pool = textureSampleLevel(fog_pool, samp_linear, uv, 0.0);
+    let above = p.y - pool.r;
+    if (pool.b < 0.02 || above > 1.4 + blur || above < -1.5) {
+        return 0.0;
+    }
+    let drift = wind_drift(p.xz, frame.time.x, 1.0);
+    let q = (p - vec3<f32>(drift.x, 0.12 * frame.time.x, drift.y)) * vec3<f32>(1.0, 1.6, 1.0);
+    let n = textureSampleLevel(noise_volume, samp_wrap, q / 7.3, 0.0);
+    let wisp = smoothstep(0.42, 0.68, n.a + 0.35 * (n.g - 0.55));
+    let soft = 0.35 + 0.5 * blur;
+    return 0.20 * smoothstep(0.02, 0.6, pool.b) * (0.25 + 0.75 * wisp) * smoothstep(0.30 + soft, 0.30 - soft, above + 0.5 * (0.5 - n.a))
+        * (1.0 - 0.6 * wind_at(p.xz, 0.5, frame.time.x).gust);
+}
+
 // Dunstschicht unter der Inversion: Aerosol, das der Tag nicht über diese Höhe
 // hebt. In ihr stehen die Lichtfinger, die Scharten und Wolkenlücken werfen.
 fn layer_at(p: vec3<f32>) -> f32 {
     let wave = textureSampleLevel(noise_volume, samp_wrap, vec3<f32>(p.x - 0.1 * frame.time.x, 0.0, p.z) / 90.0, 0.0).a;
     let top = frame.grid.w + sw(SW_AIR_LAYER_TOP) + 3.0 * (wave - 0.5);
     return sw(SW_AIR_LAYER) * smoothstep(1.2, -1.2, p.y - top) * (0.6 + 0.8 * wave);
+}
+
+// Liegt der Strahl an `p` samt seinen Nachbarn (zweieinhalb Säulen, das Lesen filtert) unter
+// Land oder Meer? Dahinter sieht ihn niemand. `wide`: Breite einer Säule an p.
+fn buried(p: vec3<f32>, wide: f32) -> bool {
+    let y = p.y + 2.5 * wide + 1.0;
+    if (y > SUN_H_LOW + SUN_H_SPAN) {
+        return false;
+    }
+    let uv = sim_uv(p.xz);
+    if (any(uv < vec2<f32>(0.0)) || any(uv > vec2<f32>(1.0))) {
+        return y < frame.grid.w;
+    }
+    let lod = clamp(ceil(log2(2.0 * wide / surface_texel())), 2.0, f32(textureNumLevels(height_minmax)) - 1.0);
+    let size = vec2<f32>(textureDimensions(height_minmax, i32(lod)));
+    let least = textureLoad(height_minmax, vec2<i32>(min(uv * size, size - 1.0)), i32(lod)).x;
+    return y < max(least + lift_at(p.xz).x, frame.grid.w);
 }
 
 @compute @workgroup_size(8, 8)
@@ -149,13 +189,17 @@ fn cs_main(@builtin(global_invocation_id) id: vec3<u32>) {
     var light = vec3<f32>(0.0);
     var through = vec3<f32>(1.0);
     var t0 = 0.0;
+    var hidden = false;
     for (var k = 0u; k < size.z; k++) {
         let t1 = air_distance(f32(k) / f32(size.z - 1u), r);
-        let steps = select(2, 10, k == 0u);
-        let dt = (t1 - t0) / f32(steps);
+        // Der Rest der Säule behält die letzten Werte.
+        hidden = hidden || buried(cam + dir * t0, spread * t0);
+        let steps = select(select(2, 10, k == 0u), 0, hidden);
+        let dt = (t1 - t0) / f32(max(steps, 1));
         for (var j = 0; j < steps; j++) {
             let t = t0 + (f32(j) + 0.5) * dt;
-            let s = air_at(cam + dir * t, mu, max(spread * t, dt), dt * abs(dir.y));
+            let s = air_at(cam + dir * t, mu, max(spread * t, dt), dt * abs(dir.y),
+                1.0 + sw(SW_AIR_FAR) * smoothstep(r.y, 3.5 * r.y, t));
             let step_t = exp(-s.extinction * dt);
             light += through * s.source * (1.0 - step_t) / max(s.extinction, vec3<f32>(1e-9));
             through *= step_t;

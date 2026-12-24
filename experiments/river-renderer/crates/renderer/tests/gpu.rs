@@ -16,6 +16,21 @@ struct Rig {
     camera: Camera,
 }
 
+/// Das helle Mittagslicht (Stimmung „tag“) für Tests, die Helligkeiten zählen: Die Vorgabe ist ein
+/// Abend, und in dem ist Schaum golden statt weiß.
+const DAYLIGHT: [&str; 10] = [
+    "sun_elevation=30",
+    "sun_azimuth=-146",
+    "air_haze=0.15",
+    "air_river=0",
+    "cirrus=1",
+    "cloud_towers=1",
+    "exposure=1.85",
+    "local_shadows=0.5",
+    "hold_lights=0",
+    "agx_lights=0.5",
+];
+
 fn rig(name: &str, sets: &[&str]) -> Option<Rig> {
     if std::env::var_os("RR_GPU_TESTS").is_none() {
         eprintln!("übersprungen: RR_GPU_TESTS=1 setzen, um GPU-Tests zu fahren");
@@ -542,7 +557,14 @@ fn swap_frames(scene: &dyn Fn(f32) -> scene::Scene, sets: &[&str], what: &str, f
     t.r.set_heights(&now);
     t.frame(&camera);
     let old = t.frame(&camera);
-    let own = small_rig(scene(1.0), sets).frame(&camera);
+    let mut alone = small_rig(scene(1.0), sets);
+    let own = alone.frame(&camera);
+    // Das Ende misst sich am eingeschwungenen Bild: Im allerersten rauschen die Wolkentürme noch.
+    for _ in 0..40 {
+        alone.r.render(&alone.gpu, &camera, 0.0, 1.0 / 60.0, &alone.off.view);
+    }
+    let settled = alone.off.read(&alone.gpu);
+    drop(alone);
     // Punkte, die sich um mehr als `far` von 255 ändern.
     let jump = |a: &[u8], b: &[u8]| (0..a.len()).step_by(4).filter(|&k| a[k].abs_diff(b[k]) > far).count();
     let change = jump(&old, &own);
@@ -573,9 +595,9 @@ fn swap_frames(scene: &dyn Fn(f32) -> scene::Scene, sets: &[&str], what: &str, f
         last = px;
     }
     drop(retired);
-    println!("{what}, danach höchstens {} in Bild {}; am Ende {} neben dem eigenen", most.0, most.1, jump(&last, &own));
+    println!("{what}, danach höchstens {} in Bild {}; am Ende {} neben dem eigenen", most.0, most.1, jump(&last, &settled));
     assert!(most.0 * 6 < change, "{what}: in Bild {} springen {} von {change} Punkten", most.1, most.0);
-    assert!(jump(&last, &own) * 20 < change, "{what}: am Ende {} Punkte neben dem eigenen Stand", jump(&last, &own));
+    assert!(jump(&last, &settled) * 20 < change, "{what}: am Ende {} Punkte neben dem eigenen Stand", jump(&last, &settled));
 }
 
 /// Die Wolkenbank am Hang liegt auf dem Boden, und der wechselt beim Tausch nicht: Hebt ein
@@ -604,9 +626,9 @@ fn cloud_banks_glide_into_the_next_state() {
         scene.buffers.get_mut("sim_rain").unwrap().bytes = bytemuck::cast_slice(&vec![1.0f32; n * n]).to_vec();
         scene
     };
-    // Dicht, damit im kleinen Bild die Bank zählt und nicht der Berg.
+    // Dicht, damit im kleinen Bild die Bank zählt und nicht der Berg (5 × 1,5 je Einheit Extinktion).
     let sets =
-        ["height_res=2048", "vegetation=0", "water=0", "boulders=0", "clouds=0", "cloud_banks=8", "cloud_shift=140"];
+        ["height_res=2048", "vegetation=0", "water=0", "boulders=0", "clouds=0", "cloud_banks=5", "cloud_shift=140"];
     // Enger als beim Schatten, denn die meisten geänderten Punkte gehören dem Berg. Auf dem Boden
     // des neuen Stands sprangen 3,1 und 3,8 %, auf dem gleitenden 0,3 und 0,5 %.
     swap_frames(&scene, &sets, "Wolkenbank", 12, 100);
@@ -1666,7 +1688,8 @@ fn foliage_passes_do_not_change_the_picture() {
     let ((calm, few), (turn, far)) = (most(calm), most(turns));
     assert!(turn < 1.5 * calm + 0.05 && far <= 2 * few + 24, "{turn} und {far} Bytes, ruhig {calm} und {few}");
     t.r.switches.set("vegetation", 0.0).unwrap();
-    assert!(rmse(&t.frame(&camera), &last) > 5.0, "ohne Bewuchs muss es anders aussehen");
+    let bare = rmse(&t.frame(&camera), &last);
+    assert!(bare > 5.0, "ohne Bewuchs muss es anders aussehen: {bare}");
 }
 
 /// Glattes Rauschen −1…1 über dem Sim-Raster, je Zelle ein Wert, je `salt` ein anderes.
@@ -2052,8 +2075,8 @@ fn amortized_light_converges_without_jumps() {
 #[test]
 fn local_exposure_opens_shadows_only() {
     let run = |set: &str| {
-        let sets = ["clouds=0", "cloud_banks=0", "sun_elevation=12", "white_world=0.2", set];
-        let mut t = rig("lokal", &sets)?;
+        let own = ["clouds=0", "cloud_banks=0", "sun_elevation=12", "white_world=0.2", set];
+        let mut t = rig("lokal", &[&DAYLIGHT[..], &own].concat())?;
         let camera = t.camera;
         let mut l: Vec<u32> = t
             .frame(&camera)
@@ -2245,7 +2268,7 @@ fn read_crown_mip(gpu: &Gpu, t: &wgpu::Texture, mip: u32) -> Vec<f32> {
 /// erfüllen, für jede der vier Höhen auf der Sonnenscheibe.
 #[test]
 fn sun_shadow_heights_follow_the_recursion() {
-    let Some(mut t) = rig("sonne", &["sun_res=1024", "sun_elevation=20"]) else { return };
+    let Some(mut t) = rig("sonne", &["sun_res=1024", "sun_elevation=20", "sun_azimuth=0"]) else { return };
     let camera = t.camera;
     t.frame(&camera);
     let tex = t.r.fields().get("sun_h").unwrap().texture;
@@ -3515,7 +3538,8 @@ fn land_a_stroke_lowers_below_the_sea_floods() {
         assert!(bare.is_empty(), "{what}: trockener Meeresgrund, z. B. {:?}", &bare[..bare.len().min(8)]);
         foam
     };
-    let sets = ["vegetation=0", "clouds=0", "boulders=0", "channel_res=512"];
+    let own = ["vegetation=0", "clouds=0", "boulders=0", "channel_res=512"];
+    let sets = [&DAYLIGHT[..], &own].concat();
     let mut t = small_rig(scene(false), &sets);
     t.frame(&camera);
     strike(&mut t);

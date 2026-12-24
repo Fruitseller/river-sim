@@ -9,7 +9,9 @@
 #import "common/fracture.wgsl"
 #import "common/lift.wgsl"
 #import "common/meadow_wind.wgsl"
+#import "common/meadow_tone.wgsl"
 #import "passes/terrain/relief.wgsl"
+#import "passes/terrain/loose_detail.wgsl"
 
 // Ganzzahl-Einheiten je Weltkante (lod::UNITS).
 override LOD_UNITS: f32 = 1.0;
@@ -136,11 +138,35 @@ fn vs_main(@location(0) ab: vec2<f32>, @location(1) v0: vec2<f32>, @location(2) 
 struct SpaceScan {
     albedo: vec3<f32>,   // Struktur um 1
     bump: vec3<f32>,
+    pit: f32,            // Tiefe unter der mittleren Oberfläche, 0…1: Ritzen und Lücken
 }
 
+const BEDS_FAR: f32 = 0.030;
+const SCAN_ROCK_BEDDED: i32 = 0;
+const SCAN_ROCK_JOINTED: i32 = 1;
 const SCAN_SCREE: i32 = 2;
+const SCAN_SAND: i32 = 4;
 const SCAN_MEADOW: i32 = 7;
 const SCAN_CLIFF: i32 = 8;
+
+// Ein Abgriff: rgb Struktur um 1, a Höhe; dazu die Normale.
+fn scan_tap(layer: i32, uv: vec2<f32>, dx: vec2<f32>, dy: vec2<f32>, axis: i32, w: f32, o: ptr<function, SpaceScan>) {
+    let c = textureSampleGrad(scan_albedo, samp_repeat, uv, layer, dx, dy);
+    (*o).albedo += w * c.rgb;
+    (*o).pit += w * clamp((scan_mean[layer].a - c.a) * 3.0, 0.0, 1.0);
+    // Fern sind die Normalen über ihre Mips flach gemittelt: der Abgriff lohnt nicht.
+    if (dot(dx, dx) + dot(dy, dy) > 1.6e-5) {
+        return;
+    }
+    let t = textureSampleGrad(scan_normal, samp_repeat, uv, layer, dx, dy).rg * 2.0 - 1.0;
+    if (axis == 0) {
+        (*o).bump += w * vec3<f32>(0.0, t.y, t.x);
+    } else if (axis == 1) {
+        (*o).bump += w * vec3<f32>(t.x, 0.0, t.y);
+    } else {
+        (*o).bump += w * vec3<f32>(t.x, t.y, 0.0);
+    }
+}
 
 // Scan am Punkt der VERSCHOBENEN Fläche, in zwei Projektionen nach deren Normale (Quilez,
 // „Biplanar Mapping"), aufrecht; in der Ferne läuft er über die Mips in sein
@@ -150,29 +176,66 @@ fn scan_in_space(layer: i32, tile: f32, p: vec3<f32>, dx: vec3<f32>, dy: vec3<f3
     let a = abs(n);
     // Wände: xy oder zy; flache Stellen: xz. Die schwächste Achse entfällt.
     // Die Aufsicht gewinnt bis 55°: seitlich projiziert zögen sich die Lagen des Scans über die Flanke.
-    var w = pow(a * vec3<f32>(1.0, 1.45, 1.0), vec3<f32>(6.0));
+    // Scharfe Grenze: zwei halb durchsichtige Scans übereinander sehen verwaschen aus.
+    var w = pow(a * vec3<f32>(1.0, 1.45, 1.0), vec3<f32>(12.0));
     w = max(w - min(w.x, min(w.y, w.z)), vec3<f32>(0.0));
     w /= w.x + w.y + w.z;
-    w *= step(vec3<f32>(0.03), w);
-    var alb = vec3<f32>(0.0);
-    var bump = vec3<f32>(0.0);
+    w *= step(vec3<f32>(0.18), w);
+    var o = SpaceScan(vec3<f32>(0.0), vec3<f32>(0.0), 0.0);
     if (w.x > 0.0) {
-        let uv = p.zy * f + 0.37;
-        let t = textureSampleGrad(scan_normal, samp_repeat, uv, layer, dx.zy * f, dy.zy * f).rg * 2.0 - 1.0;
-        alb += w.x * textureSampleGrad(scan_albedo, samp_repeat, uv, layer, dx.zy * f, dy.zy * f).rgb;
-        bump += w.x * vec3<f32>(0.0, t.y, t.x);
+        scan_tap(layer, p.zy * f + 0.37, dx.zy * f, dy.zy * f, 0, w.x, &o);
     }
     if (w.y > 0.0) {
-        let t = textureSampleGrad(scan_normal, samp_repeat, p.xz * f, layer, dx.xz * f, dy.xz * f).rg * 2.0 - 1.0;
-        alb += w.y * textureSampleGrad(scan_albedo, samp_repeat, p.xz * f, layer, dx.xz * f, dy.xz * f).rgb;
-        bump += w.y * vec3<f32>(t.x, 0.0, t.y);
+        scan_tap(layer, p.xz * f, dx.xz * f, dy.xz * f, 1, w.y, &o);
     }
     if (w.z > 0.0) {
-        let t = textureSampleGrad(scan_normal, samp_repeat, p.xy * f, layer, dx.xy * f, dy.xy * f).rg * 2.0 - 1.0;
-        alb += w.z * textureSampleGrad(scan_albedo, samp_repeat, p.xy * f, layer, dx.xy * f, dy.xy * f).rgb;
-        bump += w.z * vec3<f32>(t.x, t.y, 0.0);
+        scan_tap(layer, p.xy * f, dx.xy * f, dy.xy * f, 2, w.z, &o);
     }
-    return SpaceScan(alb / (w.x + w.y + w.z) / scan_mean[layer].rgb, bump * 0.9);
+    let sum = w.x + w.y + w.z;
+    return SpaceScan(o.albedo / sum / scan_mean[layer].rgb, o.bump / sum, o.pit / sum);
+}
+
+// Oktave dazu: Farbe malnehmen, Kontrast `c` steiler oder flacher als im Scan, Ritzen dunkel.
+fn scan_add(o: SpaceScan, s: SpaceScan, w: f32, c: f32) -> SpaceScan {
+    let tone = pow(max(s.albedo, vec3<f32>(0.05)), vec3<f32>(c)) * (1.0 - 0.50 * s.pit) * 1.10;
+    return SpaceScan(o.albedo * mix(vec3<f32>(1.0), tone, w), o.bump + w * s.bump, max(o.pit, w * s.pit));
+}
+
+// Fels in drei Maßstäben, jeder nur, wo er mehr als ein paar Bildpunkte je Merkmal hat: die Wand als Ganzes
+// (gebankter Scan, 4,6 Welt), Klüfte (1,05) und Korn (0,24). Ohne den großen
+// stünden ab mittlerer Entfernung nur weiche Flecken da. `long` Bildpunkt an der Fläche.
+fn rock_scan(p: vec3<f32>, dx: vec3<f32>, dy: vec3<f32>, n: vec3<f32>, long: f32) -> SpaceScan {
+    var o = SpaceScan(vec3<f32>(1.0), vec3<f32>(0.0), 0.0);
+    // Zwei Gesichter in Flecken, sonst wiederholt sich die Kachel auf jedem Rücken.
+    let other = smoothstep(0.485, 0.515, vnoise(p.xz * 0.55 + p.y * 0.35 + 5.0));
+    let wide = 1.0 - smoothstep(0.05, 0.16, long);
+    if (wide > 0.02) {
+        if (other < 0.98) {
+            o = scan_add(o, scan_in_space(SCAN_ROCK_BEDDED, 4.6, p, dx, dy, n), wide * (1.0 - other), 1.25);
+        }
+        if (other > 0.02) {
+            o = scan_add(o, scan_in_space(SCAN_CLIFF, 5.7, p + 1.7, dx, dy, n), wide * other, 1.35);
+        }
+    }
+    let mid = 1.0 - smoothstep(0.007, 0.016, long);
+    if (mid > 0.02) {
+        o = scan_add(o, scan_in_space(select(SCAN_CLIFF, SCAN_ROCK_BEDDED, other > 0.5), 1.05, p + 0.61, dx, dy, n), mid, 1.1);
+    }
+    let near = near_detail(long);
+    if (near > 0.02) {
+        o = scan_add(o, scan_in_space(SCAN_ROCK_JOINTED, 0.24, p + 0.23, dx, dy, n), 0.8 * near, 1.0);
+    }
+    return o;
+}
+
+fn luma3(c: vec3<f32>) -> f32 {
+    return dot(c, vec3<f32>(0.2126, 0.7152, 0.0722));
+}
+
+// Anteil der feinsten Oktave, 0…1: erst wo ein Texel der 0,95er-Kachel (512²) mehr als einen
+// Bildpunkt deckt. `px` Bildpunkt in Welt.
+fn near_detail(px: f32) -> f32 {
+    return sw(SW_SURFACE_NEAR) * (1.0 - smoothstep(0.0010, 0.0032, px));
 }
 
 @fragment
@@ -234,6 +297,13 @@ fn fs_main(in: VsOut) -> GBufferOut {
     var albedo = alb.rgb * alb.rgb;
     var sky = light.w;
     var sunlit = w.w;
+    var pit = 0.0;
+    let face = normalize(cross(dx, dy) + vec3<f32>(0.0, 1e-9, 0.0));
+    // Was hier liegt, sagt der Ton: Schnee ist hell, Sand warm und locker.
+    // Heller Kies ist locker (`w.g`), Schnee nie.
+    let white = smoothstep(0.24, 0.54, min(albedo.r, albedo.g)) * (1.0 - smoothstep(0.05, 0.40, w.g)) * (1.0 - smoothstep(1.55, 1.95, albedo.r / max(albedo.b, 1e-3)));
+    let sand = w.g * (1.0 - w.r) * smoothstep(1.36, 1.48, albedo.r / max(albedo.b, 1e-3))
+        * smoothstep(0.07, 0.11, albedo.g) * smoothstep(0.60, 0.80, n.y) * sw(SW_SURFACE_LOOSE);
 
     // Fels: Bruch und Scan-Struktur je Bildpunkt im Raum, an Wänden unverzerrt.
     if (w.r > 0.05 && sw_on(SW_SURFACE_DETAIL)) {
@@ -254,13 +324,14 @@ fn fs_main(in: VsOut) -> GBufferOut {
         // liegt, bliebe als Haarlinie entlang der Höhenlinien stehen, die Flanke sähe gemasert aus.
         let long = max(px, 0.75 * sharper * max(length(dx), length(dy)));
         let soft_y = 1.3 * long;
-        if (wall > 0.0 && soft_y < 0.12) {
+        // Fern tragen Terrassen der Höhe und der große Scan die Schichtung, die Rechnung lohnt nur bis hier.
+        if (wall > 0.0 && soft_y < BEDS_FAR) {
             let at = rock_frame(solid, site);
             let step_ = max(soft_y, 0.012);
             let ds = step_ / strata_period();
             let beds = bed_forms(vec2<f32>(at.s + ds, at.s - ds), solid.xz, massive, soft_y);
             let thick = beds.thick.x;
-            let k = w.r * wall * (1.0 - beds_baked(thick, 3.0 * texel * steep)) * resolves(thick, soft_y);
+            let k = w.r * wall * (1.0 - beds_baked(thick, 3.0 * texel * steep)) * resolves(thick, soft_y) * (1.0 - smoothstep(0.6 * BEDS_FAR, BEDS_FAR, soft_y));
             let tilt = clamp((beds.d.x - beds.d.y) / (2.0 * step_), -1.2, 1.2);
             n = normalize(n - vec3<f32>(0.0, tilt * k, 0.0));
             // Unter einem Vorsprung liegt Schatten, die Fuge ist dunkel.
@@ -275,7 +346,7 @@ fn fs_main(in: VsOut) -> GBufferOut {
                 cut = mix(cut, gully_cut(textureSampleLevel(old_maps, samp_linear, uv, 0.0)), left);
             }
             let rest = w.r * wall * ledge.live * (1.0 - smoothstep(0.10, 0.50, cut))
-                * (1.0 - 0.8 * resolves(0.30, 3.0 * texel * steep));
+                * (1.0 - 0.8 * resolves(0.30, 3.0 * texel * steep)) * (1.0 - smoothstep(0.6 * BEDS_FAR, BEDS_FAR, soft_y));
             if (rest > 0.02) {
                 let rise = LEDGE * (ledge_profile(ledge.s + ds, ledge.foot, soft_y) - ledge_profile(ledge.s - ds, ledge.foot, soft_y)) / (2.0 * step_);
                 n = normalize(n - vec3<f32>(0.0, clamp(rise, -1.0, 1.0) * rest, 0.0));
@@ -289,18 +360,12 @@ fn fs_main(in: VsOut) -> GBufferOut {
                 sky *= 1.0 - 0.45 * shade;
             }
         }
-        var g = scan_in_space(SCAN_CLIFF, 0.95, solid, dx * sharper, dy * sharper, n);
-        // Zweiter Maßstab in Flecken: eine Kachel allein wiederholt sich auf jedem Rücken sichtbar.
-        let other = smoothstep(0.38, 0.62, vnoise(solid.xz * 1.1 + solid.y * 0.7 + 5.0));
-        if (other > 0.02) {
-            let b = scan_in_space(SCAN_CLIFF, 1.53, solid.zyx + 0.61, dx.zyx * sharper, dy.zyx * sharper, n.zyx);
-            g.albedo = mix(g.albedo, b.albedo, other);
-            g.bump = mix(g.bump, b.bump.zyx, other);
-        }
+        // Die Projektion wählt die glatte Fläche, nicht der Bruch darauf: sonst wechselt sie im Korn.
+        let g = rock_scan(solid, dx * sharper, dy * sharper, face, long);
         // Bruchflächen: aus dem Würfel, in der Qualitätsstufe (2) im Raum gerechnet.
         // Bruch und Korn nur, solange eine Bruchfläche gut zwanzig Bildpunkte misst. Darunter
         // läse sich das Muster als Knitter; fern tragen Pfeiler, Stufen und die großen Platten.
-        let fine = mix(0.35, 1.0, 1.0 - smoothstep(0.010, 0.030, long));
+        let fine = 1.0 - smoothstep(0.008, 0.022, long);
         var broken: vec4<f32>;
         if (sw(SW_SURFACE_DETAIL) < 1.5) {
             broken = fracture_at(fracture_tile, samp_repeat, solid, 1.3 * long, massive, lost * smoothstep(1.5, 3.0, stretch), fine);
@@ -308,46 +373,149 @@ fn fs_main(in: VsOut) -> GBufferOut {
             let f = rock_fracture(solid, 1.3 * long, massive);
             broken = vec4<f32>(f.slope * fine, mix(1.0, 1.15 * (1.0 + 0.50 * f.tone) * (1.0 - 0.35 * f.edge) * (1.0 + 0.30 * f.depth), fine));
         }
-        albedo *= mix(vec3<f32>(1.0), g.albedo, 0.85 * fine * w.r);
+        albedo *= mix(vec3<f32>(1.0), g.albedo, w.r);
         albedo *= mix(1.0, broken.w, w.r);
+        // Ritzen des Scans sehen weniger Himmel und keine flache Sonne.
+        pit = g.pit;
+        sky *= 1.0 - 0.45 * g.pit * w.r;
+        sunlit *= 1.0 - 0.35 * g.pit * w.r;
         // Versatz nach außen: die Normale kippt gegen die Ableitung.
-        let tilt = g.bump * fine - broken.xyz;
+        let tilt = g.bump - broken.xyz;
         n = normalize(n + (tilt - n * dot(tilt, n)) * w.r);
     }
 
-    // Rasen und Schutt ebenso, wo das Relief zu grob oder gestreckt ist. Kies und Sand
-    // liegen flach und bleiben beim Gebackenen, Schnee hat kein Korn.
-    let loose = w.g > 0.5;
-    let soft = (1.0 - w.r) * lost * select(1.0, smoothstep(1.15, 1.5, stretch), loose)
-        * (1.0 - smoothstep(0.30, 0.42, min(albedo.r, albedo.g)));
-    if (soft > 0.03 && sw_on(SW_SURFACE_DETAIL)) {
-        var g = scan_in_space(select(SCAN_MEADOW, SCAN_SCREE, loose), 0.40, solid, dx * sharper, dy * sharper, n);
-        // In der Wand braucht der Schutt grobe Steine, die feinen verschwimmen zur Schliere.
-        let coarse = smoothstep(1.4, 2.2, stretch);
-        if (loose && coarse > 0.0) {
-            let big = scan_in_space(SCAN_SCREE, 1.25, solid, dx * sharper, dy * sharper, n);
-            g.albedo = mix(g.albedo, big.albedo, 0.8 * coarse);
-            g.bump = mix(g.bump, 1.3 * big.bump, 0.8 * coarse);
+    // Moos und dünner Rasen auf Absätzen: per Bildpunkt, denn es sitzt auf den Schultern der
+    // Bruchflächen, die das Relief nicht kennt. Feucht (Rinne, Ufer) dichter, in der Höhe keins.
+    // Die grobe Form entscheidet mit: an der Wand selbst hält sich nur in Rissen etwas.
+    let seat = 0.6 * normalize(light.xyz).y + 0.4 * n.y + 0.15 * w.b;
+    let low = 1.0 - smoothstep(0.40, 0.58, in.world.y / frame.world.x);
+    if (w.r > 0.05 && seat > 0.45 && low > 0.0 && sw_on(SW_SURFACE_MOSS)) {
+        var patches_ = vnoise(in.world.xz * 2.3 + 71.0) - 0.5;
+        var tone = 0.5;
+        if (px < 0.02) {
+            patches_ += 0.5 * vnoise(in.world.xz * 9.0 + in.world.y * 5.0) - 0.25;
+            tone = vnoise(in.world.xz * 14.0);
         }
-        let grey = dot(g.albedo, vec3<f32>(0.2126, 0.7152, 0.0722));
-        albedo *= mix(vec3<f32>(1.0), mix(vec3<f32>(grey), g.albedo, 0.25), 0.8 * soft);
-        n = normalize(n + (g.bump - n * dot(g.bump, n)) * (0.6 * soft));
+        let moss = low * smoothstep(0.66, 0.84, seat + 0.38 * patches_) * smoothstep(0.05, 0.4, w.r);
+        albedo = mix(albedo, mix(vec3<f32>(0.074, 0.080, 0.026), vec3<f32>(0.118, 0.122, 0.036), tone), 0.72 * moss * min(sw(SW_SURFACE_MOSS), 1.0));
     }
 
+    // Rasen und Schutt ebenso, wo das Relief zu grob oder gestreckt ist. Flacher Kies bleibt
+    // in der Ferne beim Gebackenen und bekommt sein Korn erst nah; Sand und Schnee: unten.
+    let loose = w.g > 0.5;
+    let soft = (1.0 - w.r) * (1.0 - sand) * lost * select(1.0 - smoothstep(0.30, 0.42, min(albedo.r, albedo.g)),
+        max(smoothstep(1.15, 1.5, stretch), near_detail(px)), loose);
+    // Weiter weg bliebe von der Kachel nur ihr dunkelster Fleck übrig, als Punktraster auf der Kuppe.
+    let grained = soft * (1.0 - smoothstep(0.007, 0.018, px));
+    if (grained > 0.03 && sw_on(SW_SURFACE_DETAIL)) {
+        let soft = grained;
+        // Grundstruktur und dicht vor der Kamera eine Körnung. An der steilen Böschung steht der
+        // Anbruch als Fels mit Krümeln an: Kiesel lägen dort wie ein Mosaik in der Wand.
+        let coarse = smoothstep(1.4, 2.2, stretch);
+        let near = near_detail(px);
+        let steep_bank = loose && coarse > 0.5;
+        let layer = select(select(SCAN_MEADOW, SCAN_SCREE, loose), SCAN_CLIFF, steep_bank);
+        let tile = select(0.40, 0.85, steep_bank);
+        // Zwei Lagen der Kachel in Flecken, damit sie sich am Hang nicht in Reihen wiederholt.
+        let other = smoothstep(0.42, 0.58, vnoise(solid.xz * 4.3 + solid.y * 3.1));
+        var g = SpaceScan(vec3<f32>(0.0), vec3<f32>(0.0), 0.0);
+        if (other < 0.98) {
+            g = scan_in_space(layer, tile, solid, dx * sharper, dy * sharper, face);
+        }
+        if (other > 0.02) {
+            let h = scan_in_space(layer, 1.31 * tile, solid.zyx + 0.17, dx.zyx * sharper, dy.zyx * sharper, face.zyx);
+            let k = select(1.0, other, other < 0.98);
+            g = SpaceScan(mix(g.albedo, h.albedo, k), mix(g.bump, h.bump.zyx, k), mix(g.pit, h.pit, k));
+        }
+        if (near > 0.02) {
+            let c = scan_in_space(select(select(SCAN_MEADOW, SCAN_SCREE, loose), SCAN_ROCK_JOINTED, steep_bank), select(0.11, 0.21, steep_bank), solid.zyx + 0.41,
+                dx.zyx * sharper, dy.zyx * sharper, face.zyx);
+            g.albedo *= mix(vec3<f32>(1.0), c.albedo, near * select(0.9, 0.55, steep_bank));
+            g.bump += 0.8 * near * c.bump.zyx;
+            g.pit = max(g.pit, near * c.pit * select(1.0, 0.6, steep_bank));
+        }
+        // Eine Böschung aus Schutt ist Anbruch: kantige Brocken statt Körnung.
+        if (loose && coarse > 0.0 && sw(SW_SURFACE_NEAR) > 0.0) {
+            let broken = fracture_at(fracture_tile, samp_repeat, solid, 1.3 * px, 0.0, 0.7, 1.0);
+            g.albedo *= mix(1.0, broken.w, coarse);
+            g.bump -= 1.5 * coarse * broken.xyz;
+        }
+        let grey = dot(g.albedo, vec3<f32>(0.2126, 0.7152, 0.0722));
+        albedo *= mix(vec3<f32>(1.0), mix(vec3<f32>(grey), g.albedo, 0.45) * (1.0 - 0.6 * g.pit), soft);
+        sky *= 1.0 - 0.4 * g.pit * soft;
+        n = normalize(n + (g.bump - n * dot(g.bump, n)) * (0.95 * soft));
+    }
+
+    var rough = alb.a;
+    if (sand > 0.02 && px < 0.014) {
+        // Korn: der Strand-Scan klein gekachelt, dicht davor ein feinerer.
+        let g = scan_in_space(SCAN_SAND, 0.21, solid, dx * sharper, dy * sharper, vec3<f32>(0.0, 1.0, 0.0));
+        var grain = dot(g.albedo, vec3<f32>(0.333));
+        let near = near_detail(px);
+        if (near > 0.02) {
+            let c = scan_in_space(SCAN_ROCK_JOINTED, 0.05, solid, dx * sharper, dy * sharper, vec3<f32>(0.0, 1.0, 0.0));
+            grain *= mix(1.0, dot(c.albedo, vec3<f32>(0.333)), 0.8 * near);
+        }
+        let d = sand_detail(in.world.xz, in.world.y - frame.grid.w, w.b, grain, px, albedo, rough);
+        let on = sand * (1.0 - smoothstep(0.008, 0.014, px));
+        albedo = mix(albedo, d.albedo, on);
+        rough = mix(rough, d.rough, on);
+        let bump = d.bump + 0.35 * g.bump;
+        n = normalize(n + (bump - n * dot(bump, n)) * on);
+    }
+    // Gefälle der Schneedeckung auf der Fläche, aus den Nachbarpixeln (Mikkelsen, „Bump Mapping
+    // Unparametrized Surfaces on the GPU"): so bekommt die Decke eine gerundete Kante.
+    let wx = dpdx(white);
+    let wy = dpdy(white);
+    if (white > 0.01 && sw_on(SW_SURFACE_LOOSE)) {
+        let cover = snow_cover(in.world.xz, white, pit, n.y, px);
+        // Unter dem Rand liegt Fels: gemischte Texel in Schnee und Gestein trennen.
+        // Der gemischte Texel ist glatt, das Korn kommt aus dem Fels-Scan: ohne es zöge sich eine
+        // gemalte Linie um jeden Fleck.
+        var grain = 1.0;
+        if (cover < 0.98 && px < 0.03) {
+            let g = scan_in_space(SCAN_ROCK_JOINTED, 0.55, solid, dx * sharper, dy * sharper, face);
+            grain = mix(clamp(luma3(g.albedo) * (1.0 - 0.6 * g.pit), 0.25, 1.8), 1.0, w.r);
+        }
+        let bare = min(albedo / max(luma3(albedo), 1e-3), vec3<f32>(1.6)) * min(luma3(albedo), 0.22) * grain * mix(vec3<f32>(1.0), vec3<f32>(1.10, 1.0, 0.88), smoothstep(0.0, 0.3, white));
+        let s = snow_detail(in.world.xz, px, max(albedo, vec3<f32>(0.70, 0.735, 0.79) * smoothstep(0.35, 0.9, white)), rough);
+        albedo = mix(bare, max(s.albedo, vec3<f32>(0.62, 0.66, 0.72)), cover);
+        rough = mix(0.85, s.rough, cover);
+        // Schnee füllt auf: der Bruch darunter verschwindet mit der Decke.
+        let up = normalize(light.xyz);
+        let r1 = cross(dy, up);
+        let r2 = cross(up, dx);
+        let det = dot(dx, r1);
+        var rise = (wx * r1 + wy * r2) * sign(det) / max(abs(det), 1e-9);
+        rise *= min(1.0, 40.0 / max(length(rise), 1e-3));
+        let shoulder = 1.0 - smoothstep(0.45, 1.0, white);
+        let smooth_n = normalize(up + s.bump - up * dot(s.bump, up) - rise * (0.075 * shoulder));
+        n = normalize(mix(n, smooth_n, 0.95 * cover));
+        // Neben der Decke liegt ihr Schatten auf dem Fels, wenn sie zur Sonne hin steht.
+        let toward = dot(normalize(rise + vec3<f32>(1e-5)), normalize(vec3<f32>(frame.sun_dir.x, 0.0, frame.sun_dir.z)));
+        let rim = (1.0 - cover) * smoothstep(0.02, 0.50, white);
+        sunlit *= 1.0 - 0.85 * rim * smoothstep(0.0, 0.5, toward);
+        sky *= 1.0 - 0.40 * rim;
+    }
     let snow = min(albedo.r, albedo.g) > 0.42;
     // Böe auf der Wiese, auch wo kein Halm mehr steht. Grün genug und flach heißt Wiese: Rohboden,
     // Schlick und Sand legen sich nicht, dünner Rasen auf einer Felskuppe auch nicht.
-    var rough = alb.a;
     var gusty = false;
-    let turf = (1.0 - smoothstep(0.05, 0.35, w.r)) * (1.0 - w.g) * smoothstep(0.82, 0.94, albedo.g / max(albedo.r, 1e-4))
-        * smoothstep(0.86, 0.95, normalize(light.xyz).y) * select(1.0, 0.0, snow);
+    let green = (1.0 - smoothstep(0.05, 0.35, w.r)) * (1.0 - w.g) * smoothstep(0.82, 0.94, albedo.g / max(albedo.r, 1e-4))
+        * select(1.0, 0.0, snow);
+    let turf = green * smoothstep(0.72, 0.88, normalize(light.xyz).y);
+    if (green > 0.0 && sw_on(SW_VEG_MEADOW)) {
+        // Zwischen den Halmen ist es dunkel: der Boden darunter schließt die Lücken im Grün. Auch an
+        // der Böschung, wo keine mehr stehen: sonst leuchtete sie zwischen ihnen hervor.
+        albedo *= 1.0 - 0.38 * green * meadow_near(1.0 / px);
+    }
     if (turf > 0.05 && sw_on(SW_SURFACE_GUST)) {
         let wind = wind_at(in.world.xz, MEADOW_WIND_HEIGHT, frame.time.x);
         let shimmer = sw(SW_SURFACE_GUST) * turf * meadow_shimmer(in.world.xz, wind, frame.time.x, px);
         albedo = meadow_laid(albedo, shimmer);
         rough = mix(rough, 0.7, 0.3 * min(shimmer, 1.0));
         // Erst was sich merklich ändert, kürzt dem TAAU den Verlauf.
-        gusty = shimmer > 0.30;
+        gusty = shimmer > 0.80;
     }
 
     // Boden, der mit einem wandernden Ufer rutscht, während die Pflanzen darauf stehen: Über einen langen

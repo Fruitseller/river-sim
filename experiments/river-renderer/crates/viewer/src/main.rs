@@ -25,6 +25,7 @@
 mod bench;
 mod compare;
 mod cover;
+mod film;
 mod flicker;
 mod glide;
 mod lock;
@@ -110,7 +111,7 @@ impl Args {
 
     pub fn switches(&self) -> anyhow::Result<Switches> {
         let mut s = renderer::default_switches();
-        let presets = [("mood", renderer::fields::light::MOODS), ("look", renderer::passes::compose::LOOKS)];
+        let presets = [("quality", renderer::QUALITY), ("mood", renderer::fields::light::MOODS), ("look", renderer::passes::compose::LOOKS)];
         for (option, known) in presets {
             // `--look x,y,z` ist das Kameraziel zu `--eye`, `--look <name>` die Optik.
             let Some(name) = self.opt(option).filter(|v| !v.contains(',')) else { continue };
@@ -143,11 +144,12 @@ impl Args {
 
 const USAGE: &str =
     "rr shot    <export> --out bild.png [--size BxH] [--set name=wert]... [--accumulate N] [--time S] [--timings] [--after <export>[,<export>...]]
-           [--eye x,y,z --look x,y,z | --orbit x,z,abstand,yaw,pitch] [--mood abend|gegenlicht|morgendunst]
-           [--look klar|natur|diorama] (auch bench, path, sweep; --mood und --look überall)
+           [--eye x,y,z --look x,y,z | --orbit x,z,abstand,yaw,pitch] [--mood abend|morgen|sturm|tag|gegenlicht|schauer]
+           [--look klar|natur|diorama] [--quality spiel|film] (auch bench, path, sweep; --mood, --look und --quality überall)
 rr view    <export> [--set name=wert]...
 rr bench   <export> [--seconds N] [--warmup N] [--path name] [--window 1 [--vsync 1]] [--wall 1] [--sun von:bis] [--json datei]
 rr path    <export> [--path name|datei.json] [--out ordner] [--mp4 datei [--mp4-width B] [--crf N]] [--big 1] [--resolved datei.json] [--accumulate N]
+rr film    <export> --list paths/film-abend.json --out ordner [--samples N] [--only name,...] [--stills 1] [--crf N]
 rr flicker <export> [--path name] [--reference N] [--max N] [--frames ordner] [--json datei] [--map bild.png]
 rr steady  <export> --path name godot=<ordner|mp4> rust=<ordner|mp4> [--sections 0,5,9] [--every N] [--json datei]
 rr locked  <befehl…>                    (fremden Befehl unter der gemeinsamen Sperre /tmp/rr-schwer.lock ausführen)
@@ -176,6 +178,7 @@ fn main() -> anyhow::Result<()> {
     let done = match cmd.as_str() {
         "shot" => shot(&args),
         "path" => path::run(&args),
+        "film" => film::run(&args),
         "flicker" => flicker::run(&args),
         "steady" => steady::run(&args),
         "view" => view::run(&args),

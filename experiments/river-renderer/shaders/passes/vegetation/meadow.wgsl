@@ -35,7 +35,7 @@ fn settled(now: texture_2d<f32>, then: texture_2d<f32>, uv: vec2<f32>, lod: f32)
 const CELL0: f32 = 0.0175;
 const RANGE0: f32 = 2.6;
 // Fleckgröße je Ring (× Baummaßstab).
-const RING_SIZE: vec4<f32> = vec4<f32>(1.0, 1.5, 2.1, 2.7);
+const RING_SIZE: vec4<f32> = vec4<f32>(1.0, 1.4, 1.85, 2.3);
 
 @compute @workgroup_size(1)
 fn cs_begin() {
@@ -56,10 +56,17 @@ fn in_view(p: vec3<f32>, r: f32) -> bool {
     return c.w > 0.0 && abs(c.x) < c.w + rx && abs(c.y) < c.w + ry;
 }
 
+// Wie hoch die Wiese steht, 0 kurz … 1 hüfthoch: hohe Schläge und niedrige Bahnen, kurz am Ufer,
+// auf flachem Boden über Fels und zur Waldgrenze hin.
+fn meadow_tall(xz: vec2<f32>, s: vec4<f32>, water: f32) -> f32 {
+    let field_ = 0.65 * veg_fbm(xz * 0.55, 151u) + 0.35 * veg_fbm(xz * 2.1, 153u);
+    return smoothstep(0.36, 0.60, field_) * smoothstep(0.30, 0.75, water) * smoothstep(0.70, 0.86, s.a);
+}
+
 // Pflanzengesellschaft: xy = Art, Größenfaktor. `u` ist fleckenweise gleich, `v` je Pflanze.
 fn community(xz: vec2<f32>, s: vec4<f32>, moist: f32, shade: f32, water: f32, v: vec4<f32>) -> vec2<f32> {
     let u = veg_fbm(xz * 2.4, 149u);
-    let tall = smoothstep(0.42, 0.62, veg_fbm(xz * 1.3, 151u));
+    let tall = meadow_tall(xz, s, water);
     if (s.a < 0.74 && shade < 0.4) {
         // Matte und Zwergstrauchheide an der Waldgrenze.
         if (u > 0.52 && v.x < 0.40) { return vec2<f32>(f32(select(GK_HEATH, GK_ALPENROSE, u > 0.62 && v.y < 0.4)), 0.95); }
@@ -70,21 +77,22 @@ fn community(xz: vec2<f32>, s: vec4<f32>, moist: f32, shade: f32, water: f32, v:
         // Waldboden: Farn im Feuchten, Jungwuchs in Lücken, sonst karg.
         if (u > 0.44 && v.x < 0.25 + 0.45 * moist) { return vec2<f32>(f32(GK_FERN), 0.9); }
         if (v.x > 0.975) { return vec2<f32>(f32(GK_SAPLINGS), 0.7); }
-        return vec2<f32>(f32(GK_GRASSSHORT), select(0.0, 0.8, v.y < 0.55));
+        return vec2<f32>(f32(GK_GRASSSHORT), select(0.0, 0.8, v.y < 0.42));
     }
     if (water < 0.30) {
         // Ufer: Seggen, dahinter Hochstauden.
         if (u > 0.46 && v.x < 0.45) { return vec2<f32>(f32(GK_TALLHERB), 0.85); }
         if (v.x < 0.75) { return vec2<f32>(f32(GK_SEDGE), 0.95); }
-        return vec2<f32>(f32(GK_GRASSLONG), 1.1);
+        return vec2<f32>(f32(GK_GRASSLONG), 0.62);
     }
     // Wiese: Rasen und hohe Horste in Flecken, Blüten in Schwärmen.
     let swarm = smoothstep(0.48, 0.60, veg_fbm(xz * 1.7, 157u));
-    if (v.x < 0.012 + 0.15 * swarm) { return vec2<f32>(f32(GK_FLOWERS), 0.80); }
-    if (v.x > 0.993) { return vec2<f32>(f32(GK_TALLHERB), 0.75); }
-    let dry = clamp(1.25 - moist * 1.5 + (u - 0.5) * 1.6, 0.0, 1.0);
-    if (v.y < dry * 0.36) { return vec2<f32>(f32(GK_GRASSDRY), mix(0.75, 1.1, tall)); }
-    return vec2<f32>(f32(select(GK_GRASSSHORT, GK_GRASSLONG, v.z < tall)), mix(1.0, 1.15, tall));
+    if (v.x < 0.012 + 0.15 * swarm) { return vec2<f32>(f32(GK_FLOWERS), mix(0.85, 1.45, tall)); }
+    if (v.x > 0.993) { return vec2<f32>(f32(GK_TALLHERB), mix(0.75, 1.0, tall)); }
+    // Strohige Horste dort, wo auch der Boden strohig ist.
+    let dry = clamp(0.55 * (1.25 - moist * 1.5) + 1.6 * (meadow_dryness(xz, 0.0) - 0.40), 0.0, 1.0);
+    if (v.y < dry * 0.55) { return vec2<f32>(f32(GK_GRASSDRY), mix(0.62, 1.10, tall)); }
+    return vec2<f32>(f32(select(GK_GRASSSHORT, GK_GRASSLONG, v.z < tall)), mix(0.72, 1.12, tall));
 }
 
 // Aue: Krautbänder nach Wall und Senke. Die Halmhöhe verstärkt das Relief: hohe dunkle
@@ -109,9 +117,9 @@ fn floodplain_community(xz: vec2<f32>, f: Floodplain, other: vec2<f32>, shade: f
 
 // Bodenfarbe unter der Pflanze: die Töne von `meadow` und `forest_floor` in
 // fields/relief/material.wgsl. Büschel gehen am Fuß und in der Ferne darin auf.
-fn soil_color(xz: vec2<f32>, moist: f32, stature: f32, shade: f32) -> vec3<f32> {
+fn soil_color(xz: vec2<f32>, moist: f32, stature: f32, shade: f32, straw: f32) -> vec3<f32> {
     let wet = clamp(moist * 0.85 + (veg_fbm(xz * 0.9, 167u) - 0.5) * 0.5, 0.0, 1.0);
-    var c = meadow_tone(wet);
+    var c = meadow_tone(wet) * meadow_weave(meadow_dryness(xz, 0.0) + straw);
     c = mix(c, vec3<f32>(0.118, 0.120, 0.056), 0.55 * smoothstep(0.85, 0.55, stature));
     return mix(c, vec3<f32>(0.056, 0.057, 0.024), shade);
 }
@@ -165,7 +173,7 @@ fn cs_scatter(@builtin(global_invocation_id) id: vec3<u32>, @builtin(num_workgro
     let variant = select(q.w, fract(veg_fbm(xz * 0.9, 163u) * 5.0 + q.w * 0.3), u32(kind.x) == GK_FLOWERS || u32(kind.x) == GK_TALLHERB);
     let i = atomicAdd(&counter[1], 1u);
     if (i < arrayLength(&plants)) {
-        let soil = soil_color(xz, g.a, s.a, shade);
+        let soil = soil_color(xz, g.a, s.a, shade, select(0.0, 0.18, u32(kind.x) == GK_GRASSDRY));
         plants[i] = Plant(p, size, pack_bits(ground_mesh(u32(kind.x), variant), hash4(c, salt + 2u).x, 1.0, q.z), pack_rank(0.0),
             pack4x8unorm(vec4<f32>(sqrt(soil), smoothstep(0.3, 0.8, shade))),
             PLANT_GROUND | pack_lean(surface_normal_lod(xz, 1.0)));

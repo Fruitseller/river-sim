@@ -210,7 +210,16 @@ fn settle(u_in: vec3<f32>, g: Ground, xz: vec2<f32>, dt: f32) -> vec4<f32> {
             // ganz, im Lee bleibt, was um die Insel herumläuft.
             let seaward = normalize(grad + vec2<f32>(1e-6, 0.0));
             let exposed = mix(0.30, 1.0, smoothstep(-0.7, 0.6, dot(seaward, vec2<f32>(-0.94, -0.34))));
-            let eta = swell(xz, c.y, clock[0]) * exposed;
+            // Um einen einzelnen Felsen liefe sie von allen Seiten auf ihn zu und stünde als Zielscheibe
+            // da: Je enger sich die Linien gleichen Abstands krümmen, desto weniger. Übrig bleibt, was
+            // vom offenen Meer hereinläuft.
+            let wide = 1.6 / frame.field_rect.w;
+            let around = textureSampleLevel(coast_field, samp_linear, uv + vec2<f32>(wide, 0.0), 0.0).r
+                + textureSampleLevel(coast_field, samp_linear, uv - vec2<f32>(wide, 0.0), 0.0).r
+                + textureSampleLevel(coast_field, samp_linear, uv + vec2<f32>(0.0, wide), 0.0).r
+                + textureSampleLevel(coast_field, samp_linear, uv - vec2<f32>(0.0, wide), 0.0).r;
+            let open_coast = 1.0 - 0.9 * smoothstep(0.16, 0.34, (around - 4.0 * c.x) / (1.6 * 1.6));
+            let eta = swell(xz, c.y, clock[0]) * exposed * open_coast;
             let deep = max(g.level - g.bed, 0.02);
             level += eta;
             flow = -seaward * eta * sqrt(GRAVITY / deep);

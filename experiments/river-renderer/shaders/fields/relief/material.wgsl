@@ -189,7 +189,7 @@ fn meadow(g: GroundPoint, maps: vec4<f32>, surf: vec4<f32>, cov: vec4<f32>, aue:
                     + 0.7 * (broad - 0.5) + 0.45 * (patchy - 0.5)
                     + 0.55 * aue.wet - 0.45 * aue.dry, 0.0, 1.0);
     let alpine = smoothstep(0.32, 0.55, high);
-    var c = meadow_tone(wet);
+    var c = meadow_tone(wet) * meadow_weave(meadow_dryness(xz, g.px));
     // Junger Boden: dünner Rasen, heller Lehm scheint durch. Alter: tief und dunkel.
     c = mix(c, vec3<f32>(0.184, 0.164, 0.092), 0.50 * aue.young);
     c *= mix(vec3<f32>(1.0), vec3<f32>(0.76, 0.82, 0.78), aue.old);
@@ -576,17 +576,25 @@ fn ground_material(g_in: GroundPoint) -> Material {
     }
     let cover_ = max(0.55 * surf.b + 0.45 * around, 0.0);
     let gully = smoothstep(0.30, 0.58, maps.r) * smoothstep(0.02, -0.10, maps.b - 0.5);
-    let supply = max(cover_, 0.85 * above * gully * smoothstep(0.7, 1.3, lean) * smoothstep(2.6, 1.7, lean));
+    // Absatz in der Wand: im Großen steil, hier flach. Dort bleibt liegen, was von oben kommt.
+    let loose_snow = sw(SW_SURFACE_LOOSE);
+    let shelf = loose_snow * smoothstep(0.70, 0.90, g.n.y) * smoothstep(0.75, 1.4, max(lean, lie_at(xz).rocky));
+    let supply = max(cover_, above * max(0.85 * gully * smoothstep(0.7, 1.3, lean) * smoothstep(2.6, 1.7, lean), 0.75 * shelf));
     if (supply > 0.01) {
         let shady = -(-dot(fall, normalize(frame.sun_dir.xz)) / (0.45 + lean));
         let crest = max(maps.b - 0.5, 0.0) * 2.2 + smoothstep(0.35, 1.0, lie_at(xz).rocky - lean) * 0.55;
-        let steep = 1.0 - smoothstep(0.42, 0.80, g.n.y);
+        // Wo die Form schon eine Decke trägt (`snow_depth`), ist ihre eigene Wulst keine Steilwand.
+        // Die Farbe beginnt ein Stück vor der Dicke, sonst schaut am Fuß der Wulst Fels heraus.
+        let packed = min(loose_snow, 1.0) * smoothstep(-0.16, -0.03, snow_hold(xz, surf.b, g.slope));
+        let steep = (1.0 - smoothstep(0.42, 0.80, g.n.y)) * (1.0 - packed);
         // An der Kante zur Wand reißt die Decke ab: darunter hält nur der Couloir. Ohne das
         // hinge ein zweiter Saum in der Wand, in der Aufsicht zu Zähnen gezogen.
         let wall = smoothstep(1.00, 1.45, g.slope) * (1.0 - 0.7 * smoothstep(0.62, 0.78, maps.r));
         let hold = 1.35 * supply + 1.6 * max(0.5 - maps.b, 0.0) + 0.55 * gully + 0.30 * shady - crest - 1.6 * steep - 1.5 * wall
-            + 0.7 * (cloud(xz * 2.6, 2.6) - 0.5) + 0.35 * (cloud(xz * 9.0 + 4.0, 9.0) - 0.5) - 0.30 * g.rock * (g.facet - 0.2);
-        white = smoothstep(0.30, 0.44, hold) * smoothstep(0.02, 0.16, supply);
+            + snow_patches(xz) - 0.30 * g.rock * (g.facet - 0.2)
+            // Schattenhang, Absatz und Rinne halten mehr, Sonnenhang und Wand weniger: im Mittel gleich viel.
+            + loose_snow * (0.60 * shelf + 0.35 * shady + 0.30 * gully - 0.16);
+        white = max(smoothstep(0.30, mix(0.44, 0.52, loose_snow), hold) * smoothstep(0.02, 0.16, supply), packed);
     }
     // Frostschutt: um den Schnee herum hält sich kein Rasen.
     let frost = smoothstep(0.02, 0.16, cover_) * smoothstep(0.25, 0.55, cloud(xz * 2.6 + 90.0, 2.6) + 0.6 * cover_);

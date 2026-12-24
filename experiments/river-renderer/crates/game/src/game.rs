@@ -8,9 +8,10 @@ use std::time::{Duration, Instant};
 use glam::{Vec2, Vec3};
 use renderer::fields::lift::Stroke;
 use renderer::orbit::Ground;
+use renderer::fields::light::{MOODS, set_mood};
 use renderer::pace::Pace;
 use renderer::timer::GpuTimer;
-use renderer::{Gpu, Renderer};
+use renderer::{Gpu, Renderer, Switches};
 use sim::{Command, Failed, Packet, Stamp, Trigger, WorldSource};
 
 use crate::brush::{Brush, Preview};
@@ -144,6 +145,22 @@ pub struct Hud {
     pub failed: Option<String>,
 }
 
+/// Lichtstimmungen der Taste L. Der Schauer fehlt: Seine Pipelines entstehen nur beim Start
+/// (`--mood schauer`).
+const KEY_MOODS: [&str; 3] = ["morgen", "sturm", "tag"];
+
+/// Windstärken der Taste G: Böen für alles, was weht, und der Ausschlag der Pflanzen.
+const KEY_WINDS: [(&str, [f32; 2]); 3] = [("Sturm", [1.5, 1.4]), ("still", [0.0, 0.25]), ("leicht", [0.6, 0.6])];
+const WIND_SWITCHES: [&str; 2] = ["wind_gust", "veg_wind"];
+
+/// Setzt in `to` nur, was eine der Stimmungen ändert, nach dem Vorbild `from`: Was das Spiel
+/// selbst schaltet (Strömung), bleibt stehen.
+fn copy_light(to: &mut Switches, from: &Switches) {
+    for (name, _) in MOODS.iter().filter(|m| KEY_MOODS.contains(&m.0)).flat_map(|m| m.1) {
+        to.set(name, from.get(name)).expect("Schalter einer Stimmung");
+    }
+}
+
 /// Was gerade zu sehen ist.
 struct Shown {
     stamp: Stamp,
@@ -201,6 +218,11 @@ pub struct Game {
     gpu: Arc<Gpu>,
     source: Box<dyn WorldSource>,
     worker: Worker,
+    /// Schalter beim Start und die Stimmung darüber: 0 keine, sonst `KEY_MOODS`.
+    base: Switches,
+    mood: usize,
+    /// Stelle in `KEY_WINDS` + 1, 0 = Wind vom Start.
+    wind: usize,
     log: Log,
     drawn: Drawn,
     pub journal: Journal,
@@ -309,6 +331,9 @@ impl Game {
             brush: Brush::new(&gpu, format),
             gpu,
             source,
+            base: worker.switches.clone(),
+            mood: 0,
+            wind: 0,
             worker,
             log: Log::default(),
             drawn: Drawn::default(),
@@ -706,6 +731,38 @@ impl Game {
         }
     }
 
+    /// Nächste Lichtstimmung; nach der letzten wieder das Licht vom Start.
+    pub fn next_mood(&mut self) {
+        self.mood = (self.mood + 1) % (KEY_MOODS.len() + 1);
+        let name = self.mood.checked_sub(1).map(|k| KEY_MOODS[k]);
+        let mut light = self.base.clone();
+        if let Some(name) = name {
+            set_mood(&mut light, name).expect("Stimmung der Taste");
+        }
+        copy_light(&mut self.worker.switches, &light);
+        // Ein Stand, der noch gebaut wird, bekommt sie beim Eintreffen (`receive`).
+        let ready = self.ready.as_mut().map(|b| &mut b.renderer);
+        for r in self.shown.as_mut().map(|s| &mut s.renderer).into_iter().chain(ready) {
+            copy_light(&mut r.switches, &light);
+        }
+        self.journal.event(format!("Licht: {}", name.unwrap_or("wie beim Start")));
+    }
+
+    /// Nächste Windstärke; nach der letzten wieder der Wind vom Start.
+    pub fn next_wind(&mut self) {
+        self.wind = (self.wind + 1) % (KEY_WINDS.len() + 1);
+        let choice = self.wind.checked_sub(1).map(|k| KEY_WINDS[k]);
+        let ready = self.ready.as_mut().map(|b| &mut b.renderer.switches);
+        let shown = self.shown.as_mut().map(|s| &mut s.renderer.switches);
+        for switches in shown.into_iter().chain(ready).chain([&mut self.worker.switches]) {
+            for (k, name) in WIND_SWITCHES.into_iter().enumerate() {
+                let value = choice.map_or(self.base.get(name), |c| c.1[k]);
+                switches.set(name, value).expect("Schalter des Winds");
+            }
+        }
+        self.journal.event(format!("Wind: {}", choice.map_or("wie beim Start", |c| c.0)));
+    }
+
     pub fn reload_shaders(&mut self) {
         let Some(s) = &mut self.shown else { return };
         self.journal.event("Shader neu geladen");
@@ -1095,7 +1152,12 @@ impl Game {
             match built {
                 // Eine neue Welt ist schon unterwegs: das hier ist die alte.
                 Ok(b) if self.latest.is_some_and(|l| l.world != b.stamp.world) => self.worker.retire(b.renderer),
-                Ok(b) => {
+                Ok(mut b) => {
+                    // Die Stimmung kann seit der Bestellung gewechselt haben.
+                    copy_light(&mut b.renderer.switches, &self.worker.switches);
+                    for name in WIND_SWITCHES {
+                        b.renderer.switches.set(name, self.worker.switches.get(name)).expect("Schalter des Winds");
+                    }
                     self.failed_builds = 0;
                     self.journal.event("Bau fertig");
                     (self.prepared, self.slices) = (false, 0);

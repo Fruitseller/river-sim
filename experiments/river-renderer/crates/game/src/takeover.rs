@@ -34,6 +34,7 @@ enum Job {
         stamp: Stamp,
         scene: Box<scene::Scene>,
         size: [u32; 2],
+        switches: Switches,
         /// GPU-Zustand des gezeigten Stands, wenn es dieselbe Welt ist.
         carry: Option<Box<Carry>>,
         since: Instant,
@@ -82,6 +83,8 @@ pub struct Worker {
     jobs: Sender<Job>,
     done: Receiver<anyhow::Result<Built>>,
     freed: Arc<AtomicBool>,
+    /// Schalter der nächsten Bauten.
+    pub switches: Switches,
     thread: std::thread::JoinHandle<()>,
 }
 
@@ -91,6 +94,7 @@ impl Worker {
         let (out, done) = channel();
         let freed = Arc::new(AtomicBool::new(false));
         let mark = freed.clone();
+        let ours = switches;
         watch_panics();
         let thread = std::thread::Builder::new()
             .name(THREAD.into())
@@ -106,7 +110,7 @@ impl Worker {
                 let mut memory = scene::Memory::default();
                 let mut world = None;
                 for job in todo {
-                    let Job::Build { stamp, scene, size, carry, since } = job else {
+                    let Job::Build { stamp, scene, size, switches, carry, since } = job else {
                         drop(job);
                         renderer::memory::release_free_pages();
                         mark.store(true, Ordering::Relaxed);
@@ -120,7 +124,7 @@ impl Worker {
                     let build = || {
                         Ground::new(&scene).and_then(|ground| {
                             let camera = renderer::Camera::from_scene(&scene.manifest.camera);
-                            let (switches, carry) = (switches.clone(), carry.map(|c| *c));
+                            let carry = carry.map(|c| *c);
                             let memory = &mut memory;
                             let mut renderer = pool.scope(|| {
                                 Renderer::following(&gpu, *scene, switches, &shaders, format, size, carry, memory)
@@ -144,11 +148,12 @@ impl Worker {
                 }
             })
             .expect("Feld-Faden");
-        Worker { jobs, done, freed, thread }
+        Worker { jobs, done, freed, switches: ours, thread }
     }
 
     pub fn build(&self, stamp: Stamp, scene: scene::Scene, size: [u32; 2], carry: Option<Carry>) {
-        let job = Job::Build { stamp, scene: Box::new(scene), size, carry: carry.map(Box::new), since: Instant::now() };
+        let (scene, carry, switches) = (Box::new(scene), carry.map(Box::new), self.switches.clone());
+        let job = Job::Build { stamp, scene, size, switches, carry, since: Instant::now() };
         self.jobs.send(job).expect("Feld-Faden läuft");
     }
 

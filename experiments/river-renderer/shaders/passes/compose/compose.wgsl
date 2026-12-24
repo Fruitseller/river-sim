@@ -13,9 +13,18 @@
 // Größter Radius der leichten Tiefenschärfe in Ausgabepixeln.
 const LIGHT_RADIUS: f32 = 2.5;
 
+// Woher die Quelle kommt: HDR in interner Größe, TAAU in Ausgabegröße, TAAU kleiner als das Ziel.
+const PLAIN: u32 = 0u;
+const RESOLVED: u32 = 1u;
+const SCALED: u32 = 2u;
+
 fn squashed(pix: vec2<i32>) -> vec3<f32> {
     let last = vec2<i32>(textureDimensions(source)) - 1;
-    let c = max(textureLoad(source, clamp(pix, vec2<i32>(0), last), 0).rgb, vec3<f32>(0.0));
+    return squash(textureLoad(source, clamp(pix, vec2<i32>(0), last), 0).rgb);
+}
+
+fn squash(color: vec3<f32>) -> vec3<f32> {
+    let c = max(color, vec3<f32>(0.0));
     return c / (1.0 + max(c.r, max(c.g, c.b)));
 }
 
@@ -23,11 +32,22 @@ fn squashed(pix: vec2<i32>) -> vec3<f32> {
 // (MIT, GPUOpen): das Kreuz der Nachbarn bestimmt, wie weit geschärft werden
 // darf, ohne den Wertebereich der Umgebung zu verlassen.
 fn sharpened(pix: vec2<i32>, amount: f32) -> vec3<f32> {
-    let e = squashed(pix);
-    let b = squashed(pix + vec2<i32>(0, -1));
-    let d = squashed(pix + vec2<i32>(-1, 0));
-    let f = squashed(pix + vec2<i32>(1, 0));
-    let h = squashed(pix + vec2<i32>(0, 1));
+    return sharpen(squashed(pix), squashed(pix + vec2<i32>(0, -1)), squashed(pix + vec2<i32>(-1, 0)),
+        squashed(pix + vec2<i32>(1, 0)), squashed(pix + vec2<i32>(0, 1)), amount);
+}
+
+// Dasselbe zwischen den Texeln: Das Kreuz liegt einen Texel der Quelle weit draußen, die Schärfung
+// nimmt dem bilinearen Hochziehen die Weichheit wieder, ohne zu klingeln.
+fn sharpened_at(uv: vec2<f32>, amount: f32) -> vec3<f32> {
+    let t = 1.0 / vec2<f32>(textureDimensions(source));
+    return sharpen(squash(textureSampleLevel(source, samp_linear, uv, 0.0).rgb),
+        squash(textureSampleLevel(source, samp_linear, uv - vec2<f32>(0.0, t.y), 0.0).rgb),
+        squash(textureSampleLevel(source, samp_linear, uv - vec2<f32>(t.x, 0.0), 0.0).rgb),
+        squash(textureSampleLevel(source, samp_linear, uv + vec2<f32>(t.x, 0.0), 0.0).rgb),
+        squash(textureSampleLevel(source, samp_linear, uv + vec2<f32>(0.0, t.y), 0.0).rgb), amount);
+}
+
+fn sharpen(e: vec3<f32>, b: vec3<f32>, d: vec3<f32>, f: vec3<f32>, h: vec3<f32>, amount: f32) -> vec3<f32> {
     let lo = min(min(b, d), min(f, h));
     let hi = max(max(b, d), max(f, h));
     let room_lo = lo / max(4.0 * hi, vec3<f32>(1e-5));
@@ -78,11 +98,13 @@ fn bloom_at(uv: vec2<f32>) -> vec3<f32> {
     return mix(textureSampleLevel(bloom_fine, samp_linear, uv, 0.0).rgb, wide, BLOOM_SPREAD);
 }
 
-// `resolved`: die Quelle hat Ausgabegröße und kommt vom TAAU (wird geschärft).
-fn composed(pix: vec2<i32>, uv: vec2<f32>, size: vec2<f32>, resolved: bool) -> vec3<f32> {
+// `kind`: PLAIN, RESOLVED oder SCALED; was vom TAAU kommt, wird geschärft.
+fn composed(pix: vec2<i32>, uv: vec2<f32>, size: vec2<f32>, kind: u32) -> vec3<f32> {
     var c: vec3<f32>;
-    if (resolved) {
+    if (kind == RESOLVED) {
         c = sharpened(pix, sw(SW_SHARPEN));
+    } else if (kind == SCALED) {
+        c = sharpened_at(uv, min(2.0 * sw(SW_SHARPEN), 1.0));
     } else {
         // Bei gleicher Größe trifft die Abfrage genau die Texelmitte.
         c = textureSampleLevel(source, samp_linear, uv, 0.0).rgb;

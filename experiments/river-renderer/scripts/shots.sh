@@ -48,7 +48,7 @@ for name in nah tal diorama; do
     if [ "${RR_REFERENCE:-0}" -gt 0 ]; then
         extra "referenz-$name" - "$@" --accumulate "$RR_REFERENCE"
     fi
-    for mood in ${RR_MOODS-abend gegenlicht morgendunst}; do
+    for mood in ${RR_MOODS-morgen sturm tag}; do
         extra "$mood-$name" 1728x1052 --mood "$mood" "$@"
     done
 done

@@ -172,7 +172,7 @@ fn wind_drift(xz: vec2<f32>, t: f32, carry: f32) -> vec2<f32> {
     let axes = wind_axes(xz, textureSampleLevel(wind_flow, samp_linear, sim_uv(xz), 0.0).g);
     let phase = (WIND_FRONT_SPEED * t - axes.x + 3.0 * sin(axes.y / 7.0)) / WIND_FRONT_GAP;
     let passed = phase + 0.13 * sin(6.2831853 * phase);
-    return WIND_DIR * (0.05 * t + carry * passed * sw(SW_WIND_GUST));
+    return WIND_DIR * (0.05 * t + carry * passed * select(0.0, 1.0, sw_on(SW_WIND_GUST)));
 }
 
 // Falschfarben über dem fertigen Bild (`wind_debug`): Böe orange, ihre vordere Hälfte weiß,

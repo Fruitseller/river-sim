@@ -160,7 +160,7 @@ struct Hull {
     radius: f32,
     extinction: f32,
     profile: array<vec4<f32>, 2>,   // Radius je Höhenachtel, base → top
-    albedo: vec4<f32>,              // mittlere Laubfarbe, w frei
+    albedo: vec4<f32>,              // mittlere Laubfarbe, w 1 = Halme (blades.rs)
     wind: vec4<f32>,                // Stamm: Ausschlag, Hz; Laub ebenso; 0 = starr
     center: vec4<f32>,              // Hülle aller Stufen: Mitte (w Silber der Blattunterseite), halbe Kanten
     extent: vec4<f32>,

@@ -28,6 +28,12 @@ pub const SWITCHES: &[Switch] = &[
     },
     Switch { name: "surface_talus", default: 1.0, doc: "Schuttkegel am Wandfuß, Höhe" },
     Switch {
+        name: "surface_crag",
+        default: 1.0,
+        doc: "Kantiger Fels: ebene Bruchflächen je Kluftblock und Schichtterrassen in der Höhe, je Felskörper eigene \
+              Richtung und Größe (0 = runde Formen der Erosion)",
+    },
+    Switch {
         name: "surface_keep",
         default: 1.0,
         doc: "Rinnen und Grate bleiben über Weltstände stehen, wo die Sim stillstand (0 = jeder Stand formt sie neu), \
@@ -76,7 +82,7 @@ const PASSES: &[(&str, u32, &[F], u64)] = &[
     ("cs_bind", 4, &[F::Rg32Float], 1),
     ("cs_talus_seed", 6, &[F::Rgba32Float], 1),
     ("cs_talus_flood", 2, &[F::Rgba32Float], 1),
-    ("cs_final", 5, &[F::Rg32Float, F::Rgba8Unorm], 5),
+    ("cs_final", 7, &[F::Rg32Float, F::Rgba8Unorm], 9),
     ("cs_excess", 3, &[F::Rgba16Float], 1),
     ("cs_settle", 4, &[F::Rg32Float], 2),
     ("cs_keep", 6, &[F::Rg32Float, F::Rgba8Unorm, F::R32Float], 3),
@@ -409,7 +415,7 @@ impl Synth {
         }
         let maps = self.view("synth maps", self.res, F::Rgba8Unorm);
         let params = [0.0, TALUS_SLOPE, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0];
-        self.run(job, "cs_final", &[&height, &flow, &cone, &base, &self.mask], &[&spare, &maps], params);
+        self.run(job, "cs_final", &[&height, &flow, &cone, &base, &self.mask, &self.bed, &self.province], &[&spare, &maps], params);
         // Ab hier ist die Höhe der letzten Stufe verbraucht, ihr Platz nimmt das Ergebnis auf.
         for ([sigma, least], (from, to)) in SETTLE.into_iter().zip([(&spare, &height), (&height, &spare)]) {
             self.run(job, "cs_excess", &[from, &base, &fixed], &[&bind[0]], none);

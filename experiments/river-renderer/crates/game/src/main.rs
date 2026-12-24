@@ -19,6 +19,7 @@ mod presence;
 mod refill;
 mod saves;
 mod script;
+mod still;
 mod takeover;
 mod tasks;
 mod tick;
@@ -69,7 +70,11 @@ const USAGE: &str =
   --lapse [s]       Zeitraffer-Prüfung im Fenster (Vorgabe 40 s mit 60 J./s), stehend und fahrend. Fehler,
                     wenn ein Bild über 50 ms dauert
   --view 1|2|3      nur diese Ansicht prüfen; bei --lapse die Ansicht (Vorgabe 2)
-  --orbit x,z,abstand,gier,neigung   mit --lapse, --rate und --out: diese Kamera statt einer Ansicht
+  --still ordner    Standbilder F1 bis F3 (--view: nur eine) eines Szenen-Ordners, ohne Fenster und Uhr,
+                    dazu --size 1728x1052, --time s, --orbit, --timings
+  --mood name       Lichtstimmung abend (Vorgabe), morgen, sturm, tag, gegenlicht oder schauer; ein --set danach gilt darüber
+  --quality film    Filmqualität für Standbilder und Clips: langsam, dafür volle Auflösung, alle Pflanzen, mehr Gischt
+  --orbit x,z,abstand,gier,neigung   mit --still oder mit --lapse, --rate und --out: diese Kamera statt einer Ansicht
   --vsync 0         ohne Bildsynchronisation; die Prüfung misst dann nur
   --report-memory   Speicher-Aufstellung nach dem Lauf auch auf stderr
   --demo [ordner]   Strich und Zeitraffer vorspielen; mit Ordner ohne Fenster, Bilder dorthin
@@ -83,6 +88,8 @@ Bedienung (im Spiel: H)
   F5 F9             speichern, laden (auch Cmd/Strg   Tab        zuschauen (ohne Oberfläche)
                     mit S und O)                      Esc        zurück, abbrechen, beenden
   R                 Shader neu laden                  M          Speicher-Aufstellung
+  L                 nächste Lichtstimmung             G          Wind: normal, Sturm, still, leicht
+  B                 Pinselring zeigen/verbergen
 Spielstand: ein Platz im Datenordner des Systems (RR_SAVES = anderer Ordner)
 Protokoll der Bildzeiten: ~/Library/Logs/RiverSim/frames.log (RR_LOG)";
 
@@ -116,6 +123,8 @@ struct Options {
     memory: bool,
     /// Bilder der Vorführung hierhin, ohne Fenster.
     out: Option<PathBuf>,
+    /// Standbilder eines Szenen-Ordners hierhin, s. `still.rs`.
+    still: Option<still::Still>,
 }
 
 impl Options {
@@ -141,7 +150,10 @@ impl Options {
             vsync: true,
             memory: false,
             out: None,
+            still: None,
         };
+        let (mut size, mut time, mut timings) = ([1728, 1052], 12.0, false);
+        let mut stills = None;
         let mut args = args.peekable();
         while let Some(a) = args.next() {
             let mut value = || args.next_if(|v| !v.starts_with("--"));
@@ -171,11 +183,23 @@ impl Options {
                 "--cut" => o.cut = Some(value().context("--cut x0,z0,x1,z1,sekunden")?.parse()?),
                 "--out" => o.out = Some(value().context("--out ordner")?.into()),
                 "--clip" => o.clip = true,
+                "--still" => stills = Some(PathBuf::from(value().context("--still ordner")?)),
+                "--size" => size = still::numbers(&value().context("--size 1728x1052")?, 'x')?.map(|v| v as u32),
+                "--time" => time = value().context("--time sekunden")?.parse()?,
+                "--timings" => timings = true,
                 "--ui" => o.ui = true,
                 "--vsync" => o.vsync = value().context("--vsync 0|1")? != "0",
                 "--report-memory" => o.memory = true,
                 "--demo" => (o.demo, o.out) = (true, value().map(PathBuf::from)),
                 "--set" => o.switches.set_from_arg(&value().context("--set name=wert")?).map_err(anyhow::Error::msg)?,
+                "--quality" => {
+                    let name = value().context("--quality spiel|film")?;
+                    renderer::set_quality(&mut o.switches, &name).map_err(anyhow::Error::msg)?;
+                }
+                "--mood" => {
+                    let name = value().context("--mood abend|morgen|sturm|tag|gegenlicht|schauer")?;
+                    renderer::fields::light::set_mood(&mut o.switches, &name).map_err(anyhow::Error::msg)?;
+                }
                 "--shaders" => o.shaders = value().context("--shaders ordner")?.into(),
                 "--seed" => o.seed = value().context("--seed zahl")?.parse()?,
                 "--help" | "-h" => {
@@ -188,6 +212,8 @@ impl Options {
                 _ => o.world = Some(a.into()),
             }
         }
+        let orbit = o.orbit;
+        o.still = stills.map(|out| still::Still { out, size, time, orbit, timings });
         Ok(o)
     }
 
@@ -266,7 +292,10 @@ fn main() -> anyhow::Result<()> {
     if options.check.is_some() || options.strokes.is_some() || options.lapse.is_some() {
         measure_alone(options.world.as_deref())?;
     }
-    if let Some(out) = options.out.clone() {
+    if let Some(still) = &options.still {
+        let world = options.world.as_deref().context("--still braucht einen Szenen-Ordner")?;
+        still.run(world, options.view, options.switches.clone(), &options.shaders)?;
+    } else if let Some(out) = options.out.clone() {
         offscreen(&options, &out)?;
     } else {
         let event_loop = EventLoop::new()?;
@@ -744,6 +773,9 @@ impl State {
             KeyCode::KeyF => g.act(Action::Fly),
             KeyCode::KeyM => g.report_memory(),
             KeyCode::KeyR => g.reload_shaders(),
+            KeyCode::KeyL => g.next_mood(),
+            KeyCode::KeyG => g.next_wind(),
+            KeyCode::KeyB => g.show_rim = !g.show_rim,
             KeyCode::F1 => g.act(Action::View(0)),
             KeyCode::F2 => g.act(Action::View(1)),
             KeyCode::F3 => g.act(Action::View(2)),

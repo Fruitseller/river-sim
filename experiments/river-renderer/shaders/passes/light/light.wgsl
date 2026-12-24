@@ -33,6 +33,32 @@ fn env_brdf(f0: f32, roughness: f32, ndv: f32) -> f32 {
     return f0 * (-1.04 * a004 + r.z) + 1.04 * a004 + r.w;
 }
 
+// Unterarten des Geländes, Gegenstück GROUND_* in passes/terrain/terrain.wgsl: nass, Schnee, lose.
+const GROUND_BARE: u32 = 11u;
+
+// Wie sehr hier Halme stehen, 0…1: Bodenbewuchs ganz, das Gelände, wo es grün genug und flach ist.
+// Beide rechnen mit demselben Licht, sonst stünde der Ring der Halme als Kante auf der Wiese.
+fn turf_amount(s: Surface) -> f32 {
+    if (s.class_id == CLASS_VEGETATION) {
+        return select(0.0, 1.0, (s.flags & 3u) == 3u);
+    }
+    if (s.class_id != CLASS_TERRAIN || (s.flags & GROUND_BARE) != 0u) {
+        return 0.0;
+    }
+    return smoothstep(0.80, 0.94, s.albedo.g / max(s.albedo.r, 1e-4)) * smoothstep(0.78, 0.58, s.albedo.b / max(s.albedo.g, 1e-4))
+        * smoothstep(0.62, 0.82, s.normal.y);
+}
+
+// Sonne im Halmfeld, Faktor auf `e · Albedo` (nach storm-meadow/light.js, s. README § Vegetation).
+// Flach gesehen decken die hellen Spitzen den dunklen Fuß zu, steil gesehen blickt man zwischen die
+// Halme: Kuppen bekommen einen weichen Saum. Gegen die Sonne leuchten die Spitzen durch.
+fn turf_sun(ndl: f32, ndv: f32, against: f32) -> vec3<f32> {
+    let graze = 1.0 - clamp(ndv, 0.0, 1.0);
+    let body = max(ndl, 0.0) * mix(0.80, 1.22, graze * graze);
+    let glow = (0.16 + 0.95 * pow(max(against, 0.0), 5.0)) * (0.35 + 0.65 * graze) * smoothstep(-0.12, 0.30, ndl);
+    return vec3<f32>(body) + LEAF_THROUGH * 1.5 * glow;
+}
+
 // Kontaktschatten: ein kurzer Strahl zur Sonne im Tiefenbild für alles, was
 // feiner ist als ein Texel der Schattenhöhen (Uferkanten, Felsen, Stämme).
 // Bäume wirft das Kronenfeld, ihre Pixel zählen hier nicht.
@@ -93,9 +119,10 @@ fn sky_pixel(uv: vec2<f32>) -> vec3<f32> {
     let ray = view_ray(uv);
     // Zwischen ferner Schnittebene und wahrem Horizont steht Dunst.
     let cam = frame.camera_pos.xyz;
-    var c = shower_sky(cam, ray, sky_radiance(normalize(vec3<f32>(ray.x, max(ray.y, 0.003), ray.z))), 0.0);
+    let clear = cirrus(cam, ray, sky_radiance(normalize(vec3<f32>(ray.x, max(ray.y, 0.003), ray.z))));
+    var c = shower_sky(cam, ray, clear, 0.0);
     if (sw_on(SW_SUN_DISK)) {
-        c += sun_disk(ray) * shower_sun(cam);
+        c += (sun_disk(ray) + sun_aureole(ray)) * shower_sun(cam);
     }
     return apply_air(c, frame.camera_pos.xyz + ray * AIR_FAR);
 }
@@ -132,26 +159,34 @@ fn fs_main(in: FullscreenOut) -> @location(0) vec4<f32> {
     var c = vec3<f32>(0.0);
     let f0 = 0.04;
     let foliage = s.class_id == CLASS_VEGETATION && (s.flags & FLAG_FOLIAGE) != 0u;
+    let turf = turf_amount(s) * sw(SW_VEG_TURF_LIGHT);
     if (sw_on(SW_SUN)) {
         let ndl = dot(s.normal, sun_dir);
-        if (ndl > 0.0 || foliage) {
+        if (ndl > 0.0 || foliage || (turf > 0.0 && ndl > -0.12)) {
             var lit = sun_visibility(point);
             if (lit > 0.0 && sw_on(SW_SUN_CONTACT) && s.class_id != CLASS_VEGETATION) {
                 // Gleiche Werfer wie im Feld: das Minimum, nicht das Produkt.
                 lit = min(lit, contact_visibility(s, pix));
             }
             let e = sun_light(s.world.y) * lit * relief.y;
+            let against = dot(-v, sun_dir);
+            if (turf > 0.0) {
+                c += e * albedo * turf * turf_sun(ndl, dot(s.normal, v), against);
+            }
             if (ndl > 0.0) {
                 // Laub glänzt nur Blatt für Blatt: als glatte Hülle stünden Kronen gegen
                 // die Sonne weiß da.
                 let gloss = select(1.0, 0.15, foliage);
-                c += e * ndl * (albedo + gloss * PI * ggx(s.normal, v, sun_dir, s.roughness, f0));
+                c += e * ndl * (albedo * (1.0 - turf) + gloss * PI * ggx(s.normal, v, sun_dir, s.roughness, f0));
             }
             if (foliage) {
                 // Durchscheinendes Laub, am stärksten gegen die Sonne gesehen.
                 let back = 0.5 - 0.5 * ndl;
-                let phase = 0.35 + 1.1 * pow(max(dot(-v, sun_dir), 0.0), 3.0);
-                c += e * albedo * LEAF_THROUGH * (back * phase);
+                let phase = 0.35 + 1.1 * pow(max(against, 0.0), 3.0);
+                // Am Umriss der Krone liegt nur eine Lage Blätter vor der Sonne: heller Saum.
+                let rim = 1.0 - abs(dot(s.normal, v));
+                let edge = 0.9 * rim * rim * smoothstep(0.1, 0.8, against) * sw(SW_VEG_TURF_LIGHT);
+                c += e * albedo * LEAF_THROUGH * (back * phase + edge) * (1.0 - turf);
             }
         }
     }
@@ -161,7 +196,23 @@ fn fs_main(in: FullscreenOut) -> @location(0) vec4<f32> {
         // (Flag 2) steht nicht im Feld.
         let stand = crown_sky_transmit(point);
         let tree = s.class_id == CLASS_VEGETATION && (s.flags & 2u) == 0u;
-        let crowns = relief.x * select(stand * surface_ao(s), min(stand, surface_ao(s)), tree);
+        var nooks = relief.x * surface_ao(s);
+        if (s.class_id == CLASS_TERRAIN || s.class_id == CLASS_ROCK) {
+            // Klüfte und Unterseiten im Fels: Zwischen nahen Flächen springt das Licht hin und her,
+            // ganz schwarz wird es dort nie. Der Schatten unter Kronen und im Gras bleibt.
+            nooks = mix(nooks, sqrt(max(nooks, 0.0)), 0.85 * (1.0 - nooks) * (1.0 - turf));
+        }
+        var crowns = select(stand * nooks, relief.x * min(stand, surface_ao(s)), tree);
+        // Am Fuß des Waldrands fehlt der Wiese ein Teil des Himmels, weicher und weiter hinaus, als das
+        // Dach selbst reicht: der Bestand steht auf dem Boden statt davor.
+        if (turf > 0.2) {
+            var near_stand = textureSampleLevel(field_crown, samp_linear, sim_uv(s.world.xz), 4.5).a;
+            if (frame.settle.x < 1.0) {
+                let then = textureSampleLevel(field_crown_then, samp_linear, sim_uv(s.world.xz), 4.5).a;
+                near_stand = mix(then, near_stand, frame.settle.x);
+            }
+            crowns *= 1.0 - 0.45 * smoothstep(0.2, 1.0, turf) * smoothstep(0.05, 0.70, near_stand);
+        }
         let sky = terrain_sky_light(s.world, s.normal) * crowns;
         c += albedo * (sky + terrain_bounce_light(s.world, s.normal) * crowns);
         if (foliage) {
@@ -172,8 +223,14 @@ fn fs_main(in: FullscreenOut) -> @location(0) vec4<f32> {
         // verdeckt wie das diffuse Himmelslicht.
         let r = normalize(mix(reflect(-v, s.normal), s.normal, s.roughness * s.roughness));
         let open = clamp(sky.g / max(free_sky_light(s.world, s.normal).g, 1e-4), 0.0, 1.0);
-        c += env_brdf(f0, s.roughness, max(dot(s.normal, v), 0.0)) * open
-            * mix(shower_sky(s.world, r, sky_radiance(vec3<f32>(r.x, max(r.y, 0.02), r.z)), s.roughness), free_sky_light(s.world, r), s.roughness);
+        var gleam = mix(shower_sky(s.world, r, sky_radiance(vec3<f32>(r.x, max(r.y, 0.02), r.z)), s.roughness), free_sky_light(s.world, r), s.roughness);
+        if (s.class_id == CLASS_TERRAIN || s.class_id == CLASS_ROCK) {
+            // Den hellen Himmel um die Sonne sieht der Fels im Schatten nicht, ihn verdeckt der Berg,
+            // der den Schatten wirft. Ungedeckelt stand er da wie mit Blattgold belegt.
+            let calm_sky = free_sky_light(s.world, vec3<f32>(0.0, 1.0, 0.0));
+            gleam *= min(1.0, 0.9 * dot(calm_sky, vec3<f32>(0.333)) / max(dot(gleam, vec3<f32>(0.333)), 1e-5));
+        }
+        c += env_brdf(f0, s.roughness, max(dot(s.normal, v), 0.0)) * open * gleam;
     }
     if (sw_on(SW_DEBUG_VIEW)) {
         return vec4<f32>(aue_debug(c, s.world), 1.0);

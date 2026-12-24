@@ -12,6 +12,8 @@
 //! | `crown` | 4096², Mips | Rgba16Float | Kronenbasis, -dach, Dichte, Deckung (Erzeuger: `passes/vegetation`, je Bild) |
 //! | `cloud_shape` | 768² × 40 | R32Float 3D | Kachel Kumuli als Abstandsfeld (384² × 7 Einheiten) |
 //! | `cloud_od` | 640² × 40 | R32Float 3D | optische Tiefe der Kumuli zur Sonne, geschert |
+//! | `tower_shape` | 384² × 64 | R32Float 3D | Kachel Wolkentürme als Abstandsfeld (1152² × 72 Einheiten) |
+//! | `tower_od` | 320² × 24 | R32Float 3D | ihre optische Tiefe zur Sonne, geschert |
 //! | `cloud_bank` | 512² | Rgba16Float | Hangwolken: Kondensat, Niveau, Feuchte, Gelände |
 //! | `shower_map` | 1024 × 256, 7 Mips | Rgba16Float | Schauer im Windsystem: Sonne, Trocknung, Nachlauf, Regen; nur mit `shower` |
 //! | `air_scatter`, `air_transmit` | Bild/9 × 128 Scheiben | 2 × Rgba16Float 3D | Luft vor der Kamera, je Bild |
@@ -41,28 +43,34 @@ use crate::switches::{Switch, Switches};
 use indirect::{Indirect, Job};
 
 pub const SWITCHES: &[Switch] = &[
-    Switch { name: "sun_elevation", default: -1.0, doc: "Sonnenhöhe in Grad, -1 = Export" },
-    Switch { name: "sun_azimuth", default: 0.0, doc: "Sonnenazimut, Grad zusätzlich zum Export" },
+    Switch { name: "sun_elevation", default: 13.5, doc: "Sonnenhöhe in Grad, -1 = Export" },
+    Switch { name: "sun_azimuth", default: -145.0, doc: "Sonnenazimut, Grad zusätzlich zum Export" },
     Switch { name: "sun_radius", default: 0.35, doc: "Winkelradius der Sonne in Grad (physikalisch 0.267)" },
+    Switch { name: "sun_glow", default: 1.0, doc: "Hof um die Sonnenscheibe (Stärke), 0 = aus" },
     Switch { name: "sun_penumbra", default: 1.0, doc: "Halbschatten über die Sonnenscheibe, 0 = harte Kante" },
     Switch { name: "sun_res", default: 4096.0, doc: "Kantenlänge der Schattenhöhen (1024…8192), wirkt nach R" },
-    Switch { name: "air_haze", default: 0.15, doc: "Optische Dicke des Dunsts bei 550 nm (klar 0.05, dunstig 0.3)" },
+    Switch { name: "air_haze", default: 0.08, doc: "Optische Dicke des Dunsts bei 550 nm (klar 0.05, dunstig 0.3)" },
     Switch {
         name: "camera_kelvin",
-        default: 6100.0,
+        default: 6400.0,
         doc: "Weißabgleich der Kamera (Sonne 5800, Tageslicht 6500, bewölkt 7000), höher = wärmer, Himmel grauer",
     },
-    Switch { name: "air_ap", default: 0.06, doc: "Luft vor dem Gelände: Dichte relativ zum Himmel, 0 = aus" },
+    Switch { name: "air_ap", default: 0.05, doc: "Luft vor dem Gelände: Dichte relativ zum Himmel, 0 = aus" },
+    Switch { name: "air_far", default: 2.6, doc: "Zusätzliche Dichte der Luft hinter der Insel: das Meer verläuft in den Himmel" },
     Switch { name: "air_shafts", default: 1.0, doc: "Bergschatten in der Luft (Lichtschächte)" },
-    Switch { name: "air_mist", default: 0.4, doc: "Talnebel in Kaltluftseen (Dichte), 0 = aus" },
-    Switch { name: "air_mist_lie", default: 0.0, doc: "Talnebel auch in der Sonne und mächtiger (Morgen), 0…1" },
+    Switch { name: "air_mist", default: 0.45, doc: "Talnebel in Kaltluftseen (Dichte), 0 = aus" },
+    Switch { name: "air_river", default: 0.8, doc: "Dünner Dampf über den Flüssen (Dichte), 0 = aus" },
+    Switch { name: "air_mist_lie", default: 0.05, doc: "Talnebel auch in der Sonne und mächtiger (Morgen), 0…1" },
     Switch {
         name: "air_layer",
-        default: 0.0,
+        default: 0.0005,
         doc: "Dunstschicht unter der Inversion (Extinktion je Einheit), trägt Lichtfinger",
     },
     Switch { name: "air_layer_top", default: 9.5, doc: "Oberkante der Dunstschicht über dem Meer (Einheiten)" },
     Switch { name: "clouds", default: 1.0, doc: "Kumuli (Körper, Schatten, Schächte)" },
+    Switch { name: "cloud_towers", default: 1.3, doc: "Wolkentürme um die Insel und am Horizont (Menge), 0 = aus" },
+    Switch { name: "cirrus", default: 1.15, doc: "Eisschleier am hohen Himmel (Deckkraft), 0 = aus" },
+    Switch { name: "cloud_deck", default: 0.0, doc: "Wolkenmeer: Höhe seiner Oberseite über dem Meer (Einheiten), 0 = aus" },
     Switch { name: "cloud_banks", default: 1.0, doc: "Hangwolken im Luv (Dichte), 0 = aus" },
     Switch { name: "cloud_shadow", default: 1.0, doc: "Wolkenschatten auf Land, Meer und Dunst (Stärke)" },
     Switch { name: "cloud_base", default: 16.5, doc: "Kondensationsniveau der Kumuli (Welt-Y), eine Basis für alle" },
@@ -73,6 +81,7 @@ pub const SWITCHES: &[Switch] = &[
         doc: "Bewegte See spiegelt über ihre Wellenflanken, 0 = glatter Spiegel",
     },
     Switch { name: "cloud_light", default: 0.8, doc: "Sonnenlicht in Wolken (Faktor)" },
+    Switch { name: "cloud_warm", default: 1.0, doc: "Schein des Horizonts an den Unterseiten der Türme (Faktor)" },
     Switch { name: "cloud_grow", default: 0.0, doc: "Kumuli wachsen um so viele Einheiten (Bedeckung)" },
     Switch {
         name: "cloud_clear",
@@ -80,7 +89,7 @@ pub const SWITCHES: &[Switch] = &[
         doc: "Wirkung von Thermik, Lee und Gipfeln auf die Kumuli (Einheiten)",
     },
     Switch { name: "cloud_wind", default: 0.35, doc: "Zug der Wolken, Einheiten je Sekunde" },
-    Switch { name: "cloud_shift", default: 0.0, doc: "Wolkenzug vorspulen (Welteinheiten)" },
+    Switch { name: "cloud_shift", default: 280.0, doc: "Wolkenzug vorspulen (Welteinheiten)" },
     Switch {
         name: "shower",
         default: 0.0,
@@ -111,6 +120,7 @@ pub const SWITCHES: &[Switch] = &[
 
 const CLOUD_OD_SWITCHES: &[&str] = &[
     "clouds",
+    "cloud_towers",
     "cloud_base",
     "cloud_density",
     "cloud_grow",
@@ -126,10 +136,11 @@ const STAGES: &[(&str, &[&str], &[&str])] = &[
     ("fields/sky-luts", &["sun_elevation", "sun_azimuth", "air_haze", "camera_kelvin"], &[]),
     ("fields/noise", &[], &[]),
     ("fields/cloud-shape", &[], &[]),
+    ("fields/tower-shape", &[], &[]),
     (SUN_PASS, &["sun_elevation", "sun_azimuth", "sun_radius"], &["height"]),
     ("fields/fog-pool", &[], &["height"]),
     ("fields/cloud-bank", &["cloud_base"], &["height", SUN_PASS]),
-    (CLOUD_OD_PASS, CLOUD_OD_SWITCHES, &["fields/cloud-shape", "fields/cloud-bank"]),
+    (CLOUD_OD_PASS, CLOUD_OD_SWITCHES, &["fields/cloud-shape", "fields/tower-shape", "fields/cloud-bank"]),
     // Nur mit `shower` (`LightField::record`).
     (SHOWER_PASS, &["shower_length", "shower_width", "shower_rain_edge"], &[]),
 ];
@@ -166,6 +177,7 @@ const INDIRECT_SWITCHES: &[&str] = &[
     "veg_size",
     "veg_aue",
     "clouds",
+    "cloud_towers",
     "cloud_shadow",
     "cloud_shift",
 ];
@@ -180,19 +192,72 @@ const MAX_BOUNCES: u32 = 4;
 const DISC_STEPS: [f32; 4] = [-1.0, -1.0 / 3.0, 1.0 / 3.0, 1.0];
 
 /// Benannte Lichtstimmungen (`rr … --mood name`): Schaltersätze über den
-/// Vorgaben, einzelne `--set` gelten danach. Ohne Stimmung scheint die Sonne
-/// des Exports.
+/// Vorgaben, einzelne `--set` gelten danach. Die Vorgaben selbst sind der goldene Abend.
 pub const MOODS: &[(&str, &[(&str, f32)])] = &[
+    ("abend", &[]),
+    // Wolkenmeer in den Tälern, die Gipfel darüber in der ersten Sonne.
     (
-        "abend",
+        "morgen",
         &[
             ("sun_elevation", 9.0),
-            ("air_haze", 0.18),
-            ("air_ap", 0.12),
-            ("air_layer", 0.002),
-            ("camera_kelvin", 6200.0),
-            ("exposure", 1.5),
-            ("agx_lights", 0.2),
+            ("sun_azimuth", 75.0),
+            ("air_haze", 0.12),
+            ("air_ap", 0.06),
+            ("air_layer", 0.001),
+            ("air_mist", 0.6),
+            ("air_mist_lie", 0.6),
+            ("cloud_deck", 4.2),
+            ("cloud_banks", 1.2),
+            ("cloud_towers", 0.7),
+            ("clouds", 1.0),
+            ("camera_kelvin", 5800.0),
+            ("exposure", 1.25),
+            ("hold_lights", 2.0),
+            ("agx_lights", 0.3),
+            ("gold_lights", 0.15),
+        ],
+    ),
+    // Dunkle Front, durch deren Lücken die Sonne einzelne Flecken trifft.
+    (
+        "sturm",
+        &[
+            ("sun_elevation", 24.0),
+            ("sun_azimuth", -120.0),
+            ("air_haze", 0.12),
+            ("air_ap", 0.08),
+            ("air_layer", 0.003),
+            ("air_mist", 0.7),
+            ("clouds", 1.0),
+            ("cloud_banks", 1.7),
+            ("cloud_grow", 3.6),
+            ("cloud_clear", 0.2),
+            ("cloud_towers", 2.0),
+            ("cloud_light", 0.3),
+            ("cirrus", 3.0),
+            ("cloud_warm", 0.3),
+            ("cloud_wind", 1.2),
+            ("wind_gust", 1.5),
+            ("veg_wind", 1.4),
+            ("camera_kelvin", 5600.0),
+            ("exposure", 1.25),
+            ("gold_lights", 0.4),
+            ("agx_saturation", 1.45),
+        ],
+    ),
+    // Der klare Tag, bis Dezember 2026 die Vorgabe.
+    (
+        "tag",
+        &[
+            ("sun_elevation", 30.0),
+            ("sun_azimuth", -146.0),
+            ("air_haze", 0.15),
+            ("air_river", 0.0),
+            ("cirrus", 1.0),
+            ("cloud_towers", 1.0),
+            ("exposure", 1.85),
+            ("local_shadows", 0.5),
+            ("hold_lights", 0.0),
+            ("agx_lights", 0.5),
         ],
     ),
     // Belichtet auf den Himmel: das Land bleibt dunkel, sonst wäscht der Dunst es aus.
@@ -201,33 +266,14 @@ pub const MOODS: &[(&str, &[(&str, f32)])] = &[
         &[
             ("sun_elevation", 9.0),
             ("sun_azimuth", 160.0),
-            ("air_haze", 0.18),
+            ("air_haze", 0.14),
             ("air_ap", 0.05),
-            ("air_layer", 0.007),
+            ("air_layer", 0.004),
+            ("camera_kelvin", 5900.0),
             ("exposure", 1.2),
-            ("local_shadows", 0.35),
             ("agx_toe", 0.3),
             ("agx_saturation", 1.8),
             ("agx_lights", 0.0),
-        ],
-    ),
-    (
-        "morgendunst",
-        &[
-            ("sun_elevation", 11.0),
-            ("sun_azimuth", 75.0),
-            ("air_haze", 0.2),
-            ("air_ap", 0.06),
-            ("air_layer", 0.004),
-            ("air_mist", 1.6),
-            ("air_mist_lie", 0.85),
-            ("cloud_banks", 1.6),
-            ("camera_kelvin", 6200.0),
-            ("exposure", 1.3),
-            ("local_shadows", 0.3),
-            ("agx_toe", 0.2),
-            ("agx_saturation", 1.8),
-            ("agx_lights", 0.2),
         ],
     ),
     // Der Durchzug in der Zeit: `shower_t`, `shower_start`, `shower_seconds`.
@@ -235,9 +281,22 @@ pub const MOODS: &[(&str, &[(&str, f32)])] = &[
     (
         "schauer",
         &[
+            ("sun_elevation", -1.0),
+            ("sun_azimuth", 0.0),
+            ("air_ap", 0.06),
+            ("air_layer", 0.0),
+            ("air_mist", 0.4),
+            ("air_mist_lie", 0.0),
+            ("camera_kelvin", 6100.0),
             ("shower", 1.0),
             ("shower_rain", 0.4),
             ("clouds", 0.0),
+            ("cirrus", 1.0),
+            ("air_haze", 0.15),
+            ("air_river", 0.0),
+            ("hold_lights", 0.0),
+            ("local_shadows", 0.5),
+            ("agx_lights", 0.5),
             ("cloud_banks", 1.4),
             ("exposure", 2.25),
             ("agx_toe", 0.45),
@@ -245,6 +304,14 @@ pub const MOODS: &[(&str, &[(&str, f32)])] = &[
         ],
     ),
 ];
+
+/// Setzt die Schalter der Stimmung `name`; unbekannte Namen sind ein Fehler.
+pub fn set_mood(switches: &mut Switches, name: &str) -> Result<(), String> {
+    let mood = MOODS.iter().find(|m| m.0 == name).ok_or_else(|| {
+        format!("Stimmung `{name}`: bekannt sind {}", MOODS.iter().map(|m| m.0).collect::<Vec<_>>().join(", "))
+    })?;
+    mood.1.iter().try_for_each(|&(switch, value)| switches.set(switch, value))
+}
 
 /// Schreibt die Sonne (Export bzw. Schalter, Farbe aus der Atmosphäre) in die
 /// Frame-Uniforms: `sun_color` = Bestrahlung / π auf Meereshöhe.
@@ -365,6 +432,9 @@ enum Slot {
     ThenTop,
     #[allow(dead_code)]
     ThenStep,
+    /// Ab hier 3D (`EXTRAS_2D`).
+    TowerShape,
+    TowerOd,
 }
 const AIR_PASS: &str = "air/volume";
 /// Ziele der Luft, sie liest den Rest der Gruppe 4 wie das Bild.
@@ -384,7 +454,9 @@ const SETS: usize = 3;
 const PREV_BINDING: u32 = 4 + (SLOTS_2D + SLOTS_3D) as u32;
 /// Weitere 2D-Felder ab `Slot::FogPool`.
 const EXTRA_BINDING: u32 = PREV_BINDING + SET as u32;
-const EXTRAS: usize = 8;
+const EXTRAS: usize = 10;
+/// So viele davon sind 2D, der Rest 3D.
+const EXTRAS_2D: usize = 8;
 /// Eine Froxel-Säule je so viele Pixel, Scheiben in die Tiefe.
 const AIR_TILE: u32 = 9;
 const AIR_SLICES: u32 = 128;
@@ -392,6 +464,9 @@ const NOISE_RES: u32 = 128;
 /// Kachel der Kumuli (384 × 384 × 7 Einheiten): Abstandsfeld, Tiefe zur Sonne.
 const CLOUD_SHAPE: [u32; 3] = [768, 768, 40];
 const CLOUD_OD: [u32; 3] = [640, 640, 40];
+/// Kachel der Wolkentürme (1152 × 1152 × 72 Einheiten), ebenso.
+const TOWER_SHAPE: [u32; 3] = [384, 384, 64];
+const TOWER_OD: [u32; 3] = [320, 320, 24];
 /// Schauer: Texel längs und quer zum Wind, Stufen bis 16 Einheiten je Texel.
 const SHOWER: [u32; 2] = [1024, 256];
 const SHOWER_MIPS: u32 = 7;
@@ -414,14 +489,15 @@ pub fn light_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
     ];
     let float = wgpu::TextureSampleType::Float { filterable: true };
     entries.extend((0..SLOTS_2D as u32).map(|k| frame::tex_entry(2 + k, float)));
-    entries.extend((SLOTS_2D as u32..(SLOTS_2D + SLOTS_3D) as u32).map(|k| wgpu::BindGroupLayoutEntry {
+    let volume = |binding| wgpu::BindGroupLayoutEntry {
         ty: wgpu::BindingType::Texture {
             sample_type: float,
             view_dimension: wgpu::TextureViewDimension::D3,
             multisampled: false,
         },
-        ..frame::tex_entry(2 + k, float)
-    }));
+        ..frame::tex_entry(binding, float)
+    };
+    entries.extend((SLOTS_2D as u32..(SLOTS_2D + SLOTS_3D) as u32).map(|k| volume(2 + k)));
     entries.push(wgpu::BindGroupLayoutEntry {
         binding: 2 + (SLOTS_2D + SLOTS_3D) as u32,
         visibility: ALL,
@@ -429,7 +505,8 @@ pub fn light_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
         count: None,
     });
     entries.push(frame::tex_entry(3 + (SLOTS_2D + SLOTS_3D) as u32, wgpu::TextureSampleType::Depth));
-    entries.extend((0..(SET + EXTRAS) as u32).map(|k| frame::tex_entry(PREV_BINDING + k, float)));
+    entries.extend((0..(SET + EXTRAS_2D) as u32).map(|k| frame::tex_entry(PREV_BINDING + k, float)));
+    entries.extend((EXTRAS_2D..EXTRAS).map(|k| volume(EXTRA_BINDING + k as u32)));
     device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("light"), entries: &entries })
 }
 
@@ -489,7 +566,7 @@ impl Bank {
             });
         }
         for (k, view) in self.extra.iter().enumerate() {
-            let view = if masked(Slot::FogPool as usize + k) { &self.dummy[0] } else { view };
+            let view = if masked(Slot::FogPool as usize + k) { &self.dummy[(k >= EXTRAS_2D) as usize] } else { view };
             entries.push(wgpu::BindGroupEntry {
                 binding: EXTRA_BINDING + k as u32,
                 resource: wgpu::BindingResource::TextureView(view),
@@ -530,6 +607,8 @@ pub struct LightField {
     /// `cloud_od[0]` und wird erst ganz fertig nach `[1]` (gezeigt) kopiert.
     od_work: Cell<Option<(u32, f32)>>,
     cloud_od: [wgpu::Texture; 2],
+    /// Dasselbe Paar für die Türme, im selben Takt.
+    tower_od: [wgpu::Texture; 2],
     /// Wolkenzug von `cloud_od` für den Nachfolger (`drift_mark`), 0 = leer.
     od_mark: Arc<AtomicU32>,
     /// Dasselbe wie `od_drift` für den Abpraller.
@@ -552,7 +631,7 @@ pub struct LightField {
     then_step: wgpu::Texture,
     gliding: Cell<bool>,
     /// Stufen ohne Weltbezug und ob ihr Ziel schon gefüllt ist (vom vorigen Renderer).
-    timeless: [(&'static str, Arc<AtomicU32>); 2],
+    timeless: [(&'static str, Arc<AtomicU32>); 3],
 }
 
 /// Farbformat der meisten Licht-Felder.
@@ -633,8 +712,13 @@ impl LightField {
         let noise = volume(device, "noise", [NOISE_RES; 3], wgpu::TextureFormat::Rgba8Unorm);
         let single = wgpu::TextureFormat::R32Float;
         let cloud_shape = volume(device, "cloud_shape", CLOUD_SHAPE, single);
-        let timeless =
-            [("fields/noise", crate::pool::filled(&noise)), ("fields/cloud-shape", crate::pool::filled(&cloud_shape))];
+        let tower_shape = volume(device, "tower_shape", TOWER_SHAPE, single);
+        let timeless = [
+            ("fields/noise", crate::pool::filled(&noise)),
+            ("fields/cloud-shape", crate::pool::filled(&cloud_shape)),
+            ("fields/tower-shape", crate::pool::filled(&tower_shape)),
+        ];
+        let tower_od = ["tower_od (in Arbeit)", "tower_od"].map(|l| volume(device, l, TOWER_OD, single));
         let cloud_od = ["cloud_od (in Arbeit)", "cloud_od"].map(|l| volume(device, l, CLOUD_OD, single));
         let shower = tex("shower_map", SHOWER, SHOWER_MIPS, half);
         let fog_pool = tex("fog_pool", [BANK_RES; 2], 1, half);
@@ -714,6 +798,8 @@ impl LightField {
                 of_then(|g| &g.height),
                 of_then(|g| &g.top),
                 whole(&then_step),
+                whole(&tower_shape),
+                whole(&tower_od[1]),
             ],
             dummy: [empty.clone(), whole(&volume(device, "leer 3D", [1, 1, 1], half))],
         };
@@ -873,6 +959,11 @@ impl LightField {
             0,
         );
 
+        let tower_mod = init.shaders.module(device, "fields/light/tower_shape.wgsl")?;
+        let own = vec![Volume(0, whole(&tower_shape), single)];
+        let groups = TOWER_SHAPE.map(|s| s / 4);
+        step(&mut steps, "fields/tower-shape", &tower_mod, "cs_main", own, &[Slot::TowerShape], groups, 0);
+
         let bank_mod = init.shaders.module(device, "fields/light/cloud_bank.wgsl")?;
         let rain = init.fields.get("sim_rain").or_else(|_| init.fields.get("heights"))?;
         let own = vec![out(&cloud_bank), Read(1, &rain.view, float)];
@@ -899,7 +990,7 @@ impl LightField {
 
         // Erste Zeilen der Streifen: je Kantenlänge eine Tabelle, Versätze auf 256 Byte.
         let strip = |k: u32, res: u32| k * res / STRIPS;
-        let rows: Vec<u32> = [SKY_RES, GI_RES, RAD_RES, CLOUD_OD[1]]
+        let rows: Vec<u32> = [SKY_RES, GI_RES, RAD_RES, CLOUD_OD[1], TOWER_OD[1]]
             .iter()
             .flat_map(|&res| (0..STRIPS).flat_map(move |k| [strip(k, res), 0, 0, 0]).collect::<Vec<_>>())
             .collect();
@@ -913,9 +1004,14 @@ impl LightField {
         let strip_groups = |res: u32| [res.div_ceil(8), (res / STRIPS).div_ceil(8), 1];
 
         let od_mod = init.shaders.module(device, "fields/light/cloud_od.wgsl")?;
+        let tower_od_mod = init.shaders.module(device, "fields/light/tower_od.wgsl")?;
         for k in 0..STRIPS {
             let own = vec![Volume(0, whole(&cloud_od[0]), single), row(3, k)];
             step(&mut steps, CLOUD_OD_PASS, &od_mod, "cs_main", own, &[Slot::CloudOd], strip_groups(CLOUD_OD[0]), 0);
+            // Je Streifen Kumuli und Türme hintereinander (`advance_cloud_od`).
+            let own = vec![Volume(0, whole(&tower_od[0]), single), row(4, k)];
+            let groups = strip_groups(TOWER_OD[0]);
+            step(&mut steps, CLOUD_OD_PASS, &tower_od_mod, "cs_main", own, &[Slot::TowerOd], groups, 0);
         }
 
         let shower_mod = init.shaders.module(device, "fields/light/shower.wgsl")?;
@@ -1010,6 +1106,7 @@ impl LightField {
             od_work: Cell::new(None),
             od_mark: crate::pool::filled(&cloud_od[1]),
             cloud_od,
+            tower_od,
             gi_drift: Cell::new(0.0),
             begun: Cell::new(false),
             later: Cell::new(LATER.len()),
@@ -1246,13 +1343,14 @@ impl LightField {
         let Some((done, drift)) = self.od_work.get() else { return };
         let end = (done + count).min(STRIPS);
         let strips: Vec<_> = self.steps.iter().filter(|s| s.pass == CLOUD_OD_PASS).collect();
-        run(encoder, ctx, CLOUD_OD_PASS, &strips[done as usize..end as usize]);
+        run(encoder, ctx, CLOUD_OD_PASS, &strips[2 * done as usize..2 * end as usize]);
         if end < STRIPS {
             self.od_work.set(Some((end, drift)));
             return;
         }
-        let [work, shown] = &self.cloud_od;
-        encoder.copy_texture_to_texture(work.as_image_copy(), shown.as_image_copy(), shown.size());
+        for [work, shown] in [&self.cloud_od, &self.tower_od] {
+            encoder.copy_texture_to_texture(work.as_image_copy(), shown.as_image_copy(), shown.size());
+        }
         self.od_drift.set(drift);
         self.od_mark.store(drift_mark(drift), Ordering::Relaxed);
         self.od_work.set(None);

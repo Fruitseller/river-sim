@@ -253,7 +253,7 @@ impl Emit<'_> {
 
     /// Spitzen aller LOD0-Blätter: daran misst die Fernhülle ihre Form.
     fn tips(&self) -> Vec<(Vec3, Vec3)> {
-        self.plan.blades[0].iter().map(|b| (b.base + b.dir * b.len, b.color)).collect()
+        self.plan.blades[0].iter().filter(|b| b.leaf > 0.0).map(|b| (b.base + b.dir * b.len, b.color)).collect()
     }
 
     fn shell_vertex(&self, p: Vec3, n: Vec3, color: Vec3, reach: f32) -> Vertex {

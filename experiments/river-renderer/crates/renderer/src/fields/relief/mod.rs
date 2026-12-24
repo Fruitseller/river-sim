@@ -76,6 +76,8 @@ const DEPENDS: &[&str] = &[
     "surface_rock",
     "surface_ledges",
     "surface_breach",
+    "surface_crag",
+    "surface_loose",
     "surface_material",
     "surface_micro",
     "surface_debug",

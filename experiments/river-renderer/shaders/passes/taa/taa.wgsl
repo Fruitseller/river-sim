@@ -20,6 +20,10 @@
 
 // Weite der Klemmung in Standardabweichungen.
 const CLIP_LOOSE: f32 = 8.0;   // opake Fläche mit belegter Reprojektion
+// Was sich selbst bewegt (Halme, Laub im Wind), gibt ständig frei, was dahinter liegt, und die
+// Tiefen liegen zu dicht beieinander, um das zu merken: Weit geklemmt zöge jede Ähre eine Spur.
+const CLIP_MOVING: f32 = 1.2;
+const OWN_MEMORY: f32 = 8.0;       // dort Gedächtnis in Bildern
 const CLIP_TIGHT: f32 = 1.0;   // Zweifel am Verlauf, Wasser, reaktive Pixel
 // Schon die Hälfte fremder Tiefen am alten Ort genügt für die enge Klemmung.
 const DOUBT: f32 = 2.0;
@@ -224,8 +228,10 @@ fn cs_main(@builtin(global_invocation_id) id: vec3<u32>) {
     }
     let old = history_at(prev_uv);
     var h = to_ycocg(squash(old.rgb));
+    let own = smoothstep(0.3, 1.4, length((motion - motion_between(world, world)) * out_size));
     if (sw(SW_TAA_CLIP) > 0.0) {
-        let extent = sigma * mix(CLIP_TIGHT, CLIP_LOOSE, trust) * sw(SW_TAA_CLIP) + 1e-4;
+        let loose = mix(CLIP_LOOSE, CLIP_MOVING, own);
+        let extent = sigma * mix(CLIP_TIGHT, loose, trust) * sw(SW_TAA_CLIP) + 1e-4;
         let off = h - mean;
         let over = abs(off) / extent;
         h = mean + off / max(max(over.x, max(over.y, over.z)), 1.0);
@@ -234,7 +240,7 @@ fn cs_main(@builtin(global_invocation_id) id: vec3<u32>) {
     // In Bewegung kostet jedes Umtasten des Verlaufs Schärfe: kürzeres Gedächtnis.
     let speed = length(motion * out_size);
     let frames = min(sw(SW_TAA_FRAMES), mix(sw(SW_TAA_FRAMES), MOVING_MEMORY, smoothstep(0.0, 8.0, speed)));
-    let memory = frames * mix(REACTIVE_MEMORY, 1.0, trust * trust) / (ratio * ratio);
+    let memory = mix(frames, min(frames, OWN_MEMORY), own) * mix(REACTIVE_MEMORY, 1.0, trust * trust) / (ratio * ratio);
     let recent = min(LONG_FRAME / max(frame.time.y, 1e-4), 1.0);
     let kept = min(old.a, memory) * recent * recent * (1.0 - changed);
     let young = 1.0 - smoothstep(0.5, 3.0, kept);

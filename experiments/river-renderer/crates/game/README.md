@@ -34,6 +34,9 @@ neue Insel und kein Spielstand.
 | `F5` `F9`, Cmd oder Strg mit `S` und `O` | speichern, laden |
 | `Tab` | zuschauen und wieder eingreifen, siehe unten |
 | `H` | Hilfe |
+| `L` | nächste Lichtstimmung |
+| `G` | Wind: normal, Sturm, still, leicht |
+| `B` | Pinselring zeigen, verbergen |
 | Esc | schließt, was offen ist, dann bricht es den Zeitsprung ab, dann fragt es nach dem Beenden |
 
 **Eingreifen und zuschauen.** Mit Oberfläche greift der Spieler ein: Der Pinsel steht immer im Bild,
@@ -65,7 +68,6 @@ und Wolken.
 | `ui/` | Oberfläche. `mod.rs` entscheidet, wem ein Klick gehört, `panels.rs` malt, `paint.rs` ist der wgpu-Pass für egui |
 | `game.rs` | Das Spiel ohne Fenster: gezeigter Stand, Strich, Zeitraffer, Weltwechsel. `Action` ändert es, `Hud` beschreibt es |
 | `tasks.rs` | Regeln, was Zeitsprung, Weltwechsel, Speichern und Beenden sperren und wann sie enden. Ohne GPU prüfbar |
-| `main.rs` | Fenster und Eingabe |
 | `clock.rs` | Anzeigezeit |
 | `saves.rs` | Ort des Spielstands |
 | `refill.rs` | Puffer, den Pinsel und Oberfläche je Bild neu füllen, statt einen neuen anzulegen |
@@ -75,6 +77,8 @@ und Wolken.
 | `journal.rs` | Hänger-Protokoll |
 | `presence.rs` | Sieht jemand zu? Tätigkeit bei macOS anmelden, unbesehen anhalten |
 | `script.rs`, `events.rs` | `--check`, `--demo`, `--strokes`, `--lapse`; `--input` |
+| `still.rs` | `--still`: Standbilder F1 bis F3 eines Szenen-Ordners bei fester Zeit |
+| `main.rs` | Fenster und Eingabe |
 
 ## Oberfläche
 
@@ -121,6 +125,8 @@ Bewegungen bekommen je Bild höchstens 0,1 s, auch nach einem langen Hänger.
 - Im Zeitraffer läuft die Zeit beim Malen weiter, in Godot hält sie an.
 - Zeitsprünge haben Fortschritt und Abbruch.
 - Das Spiel beginnt mit der Ansicht F1.
+- Die Sonne steht anders als in Godot (README des Renderers, „Licht und Luft“). `--mood name`
+  startet in einer Lichtstimmung, Taste `L` wechselt sie im Lauf.
 - Es fehlen: Diagnose-Kennzahlen, Δ-Karte und Referenzpunkt (die Brücke reicht sie nicht durch), die
   Wahl der Qualitätsstufe (die Auflösung regelt sich nach der GPU-Zeit) und der Weichzeichner
   hinter den Panels.

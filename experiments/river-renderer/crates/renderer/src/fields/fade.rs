@@ -133,6 +133,11 @@ impl Fade {
         self.strip.set(0);
     }
 
+    /// `next` steht und gilt ganz ab dem nächsten `record`.
+    pub fn jump(&self) {
+        self.from.set(Some(1.0));
+    }
+
     /// `shown` ist auf anderem Weg neu.
     pub fn stop(&self) {
         self.from.set(None);

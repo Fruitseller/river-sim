@@ -32,6 +32,17 @@ pub const SWITCHES: &[Switch] = &[
         doc: "Wo die Aufsicht gestreckt oder zu grob ist, Feines je Bildpunkt aus dem Raum (0 = gebacken, mit Schlieren)",
     },
     Switch {
+        name: "surface_near",
+        default: 1.0,
+        doc: "Dicht vor der Kamera eine feinere Oktave für Fels, Schutt und Boden je Bildpunkt, Stärke",
+    },
+    Switch {
+        name: "surface_loose",
+        default: 1.0,
+        doc: "Sand und Schnee: Rippeln, Korn und Spülsaum, verwehte Kanten, auf Absätzen und in Rinnen (0 = glatt)",
+    },
+    Switch { name: "surface_moss", default: 1.0, doc: "Moos und dünner Rasen auf Absätzen im Fels, Stärke" },
+    Switch {
         name: "surface_gust",
         default: 1.0,
         doc: "Schimmern der fernen Wiese im Wind: Striche und Flecken, die mit der Böe anschwellen",
