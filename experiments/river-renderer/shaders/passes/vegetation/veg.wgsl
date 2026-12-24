@@ -42,12 +42,14 @@ fn foot_of(p: Plant) -> f32 {
 // Verschiebung einer Pflanze wie `lift_at`. Sie steht auf der obersten Fläche samt Fels, und der
 // hat in jedem Stand eine andere Form, feiner als der Rest in `lift_at`: Wer einen Vorgänger hat,
 // bringt seinen eigenen mit (match.wgsl).
-fn plant_lift(p: Plant) -> vec4<f32> {
-    var v = lift_at(p.pos.xz);
-    if (gliding() && has_foot(p)) {
-        let rest = textureSampleLevel(rest_field, samp_linear, sim_uv(p.pos.xz), 0.0).x;
-        let left = 1.0 - rock_clock(glide_at(p.pos.xz));
-        v = vec4<f32>(v.xy + left * (foot_of(p) - rest), v.zw);
+// `g` = `glide_at` an ihrem Fuß.
+fn plant_lift(p: Plant, g: Glide) -> vec4<f32> {
+    if (!gliding()) {
+        return lift_at(p.pos.xz);
+    }
+    var v = lift_in(p.pos.xz, g);
+    if (has_foot(p)) {
+        v = vec4<f32>(v.xy + (1.0 - rock_clock(g)) * (foot_of(p) - rest_of(p.pos.xz).x), v.zw);
     }
     return v;
 }

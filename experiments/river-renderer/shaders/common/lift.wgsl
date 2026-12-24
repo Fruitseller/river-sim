@@ -217,11 +217,15 @@ fn lift_at(xz: vec2<f32>) -> vec4<f32> {
     if (frame.sun_dir.w == 0.0) {
         return vec4<f32>(0.0);
     }
-    let v = lift_sim(xz);
     if (!gliding()) {
-        return v;
+        return lift_sim(xz);
     }
-    let g = glide_at(xz);
+    return lift_in(xz, glide_at(xz));
+}
+
+// `lift_at` mitten im Übergang, für den, der `glide_at(xz)` schon hat.
+fn lift_in(xz: vec2<f32>, g: Glide) -> vec4<f32> {
+    let v = lift_sim(xz);
     if (in_step(g)) {
         let r = rest_of(xz);
         return v + vec4<f32>((1.0 - g.clock) * r.x, (1.0 - g.clock.x) * r.yz);
@@ -231,6 +235,18 @@ fn lift_at(xz: vec2<f32>) -> vec4<f32> {
     let e = 2.0 * surface_texel();
     let slope = (vec2<f32>(lift_now(xz + vec2<f32>(e, 0.0)), lift_now(xz + vec2<f32>(0.0, e))) - now) / e;
     return vec4<f32>(now, ground_of(xz, g, g.clock.y, frame.settle.y, v.y) - here, slope);
+}
+
+// `lift_now`, als ginge jeder Ort im Takt aller: für grobe Abfragen, die eine Uferkante nicht sehen.
+fn lift_coarse(xz: vec2<f32>) -> f32 {
+    if (frame.sun_dir.w == 0.0) {
+        return 0.0;
+    }
+    let v = lift_sim(xz).x;
+    if (!gliding()) {
+        return v;
+    }
+    return v + (1.0 - frame.settle.x) * rest_of(xz).x;
 }
 
 // Nur `lift_at(xz).x`, für Abfragen je Bildpunkt.

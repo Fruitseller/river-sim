@@ -202,7 +202,7 @@ fn banks(origin: vec3<f32>, dir: vec3<f32>, limit: f32, offset: f32) -> Layer {
         if (density > 0.001) {
             // Selbstschatten grob, dazu Berge und Kumuli.
             let shade = (bank_density(q + s * 0.4, false) * 0.8 + bank_density(q + s * 1.2, false) * 1.2);
-            let v = sun_visibility_lod(q, 2.0) * cloud_sun_transmit(q);
+            let v = sun_visibility_air(q, 2.0) * cloud_sun_transmit(q);
             let source = sun_light(q.y) * PI * v * scatter_sun(shade, mu, 1.0) * sw(SW_CLOUD_LIGHT) * 0.75 + weather_average(q) * 0.7
                 + ground_glow(q.xz) * 0.4;
             let through = exp(-density * dt);

@@ -96,13 +96,27 @@ fn sun_query_y(world: vec3<f32>) -> f32 {
 
 // Ein Abgriff, für Luft und grobe Empfänger.
 fn sun_visibility_lod(world: vec3<f32>, lod: f32) -> f32 {
-    let y = sun_query_y(world);
-    let v = disc_above(sun_horizon(sun_heights(world.xz, lod), y));
+    return sun_seen_from(world.xz, sun_query_y(world), lod);
+}
+
+// Dasselbe in der Luft. Dort liegt nichts auf dem Boden, das sich selbst beschatten könnte, eine Uferkante im
+// Übergang zählt nicht.
+fn sun_visibility_air(world: vec3<f32>, lod: f32) -> f32 {
+    var y = world.y;
+    if (!without_lift) {
+        y -= lift_coarse(world.xz);
+    }
+    return sun_seen_from(world.xz, y, lod);
+}
+
+// `y` im Bezugsraum des Stands (`sun_query_y`).
+fn sun_seen_from(xz: vec2<f32>, y: f32, lod: f32) -> f32 {
+    let v = disc_above(sun_horizon(sun_heights(xz, lod), y));
     let left = then_left();
     if (left <= 0.0) {
         return v;
     }
-    return mix(v, disc_above(sun_horizon(sun_heights_of(then_sun_h, world.xz, lod), then_query_y(world.xz, y))), left);
+    return mix(v, disc_above(sun_horizon(sun_heights_of(then_sun_h, xz, lod), then_query_y(xz, y))), left);
 }
 
 // --- Bergschatten des vorigen Stands. Während sein Gelände in das neue gleitet (`frame.settle`),
@@ -118,7 +132,7 @@ fn then_left() -> f32 {
     return 1.0 - frame.settle.x;
 }
 
-// Ebenso hoch über dem Boden, den DIESER Stand hier hatte; `own` = sun_query_y am selben Ort.
+// Ebenso hoch über dem Boden, den DIESER Stand hier hatte; `own` = die Höhe dort im Bezugsraum des eigenen Stands.
 fn then_query_y(xz: vec2<f32>, own: f32) -> f32 {
     return own + rest_of(xz).w;
 }

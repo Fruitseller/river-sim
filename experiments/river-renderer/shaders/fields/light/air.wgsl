@@ -1,5 +1,5 @@
 // Luft-Volumen im Kamerakegel: eine Säule je Kachel, von vorn nach hinten
-// integriert. Die Sonne scheint nur in besonnte Luft (`sun_visibility_lod`):
+// integriert. Die Sonne scheint nur in besonnte Luft (`sun_visibility_air`):
 // Bergschatten und Lichtschächte im Dunst sind derselbe Schatten wie am Boden.
 #import "common/light.wgsl"
 #import "common/air.wgsl"
@@ -23,7 +23,7 @@ fn air_at(p: vec3<f32>, mu: f32, footprint: f32, blur: f32) -> Sample {
     var v = 1.0;
     var ridge = 1.0;    // nur der Berg: Kaltluft liegt, wo er die Sonne nimmt, nicht unter Wolken
     if (sw_on(SW_AIR_SHAFTS)) {
-        ridge = sun_visibility_lod(p, clamp(log2(footprint / texel), 0.0, 4.0));
+        ridge = sun_visibility_air(p, clamp(log2(footprint / texel), 0.0, 4.0));
         v = ridge * cloud_sun_transmit(p);
     }
     let single = m.scatter_r * phase_rayleigh(mu) + m.scatter_m * phase_mie(mu, ATM_HAZE_G);

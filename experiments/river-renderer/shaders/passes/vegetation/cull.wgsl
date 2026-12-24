@@ -92,7 +92,7 @@ fn placed(q: Plant) -> Plant {
     if (frame.sun_dir.w == 0.0) {
         return p;
     }
-    let v = plant_lift(q);
+    let v = plant_lift(q, g);
     // Nur Strich und Sim räumen: Den Übergang selbst kennt der gesetzte Bestand schon.
     let sim = lift_sim(q.pos.xz);
     // Ohne V (auch mit `lift=0`) steckt in `sim` kein Übergang, den man abziehen könnte.
