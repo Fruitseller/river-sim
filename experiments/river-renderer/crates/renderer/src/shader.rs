@@ -95,11 +95,11 @@ impl ShaderLib {
         Ok(())
     }
 
-    /// Liest, prüft (naga) und übersetzt einen Shader. Denselben Text nur einmal je Gerät
+    /// Liest, prüft (naga) und übersetzt einen Shader. Unverändert nur einmal je Gerät
     /// ([`crate::programs`]).
     pub fn module(&self, device: &wgpu::Device, entry: &str) -> Result<wgpu::ShaderModule, ShaderError> {
         let pre = self.preprocess(entry)?;
-        programs::module(&pre.code, || {
+        programs::module(entry, &pre.code, || {
             pre.validate()?;
             let source = wgpu::ShaderSource::Wgsl(pre.code.as_str().into());
             Ok(device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some(entry), source }))

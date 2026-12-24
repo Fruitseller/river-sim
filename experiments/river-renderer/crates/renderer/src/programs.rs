@@ -2,8 +2,8 @@
 //! Renderer. Im Spiel baut jeder neue Weltstand einen Renderer, an den Shadern ändert sich
 //! dabei nichts.
 //!
-//! Schlüssel ist der ganze Inhalt: beim Modul der zusammengesetzte Text, sonst die vollständige
-//! Beschreibung. Ein geänderter Shader oder Schalter trifft also nie auf etwas Altes.
+//! Schlüssel ist der ganze Inhalt: beim Modul Name und zusammengesetzter Text, sonst die
+//! vollständige Beschreibung. Ein geänderter Shader oder Schalter trifft also nie auf etwas Altes.
 //!
 //! Geteilt wird, was zwischen [`Programs::enter`] und [`Entered::keep`] entsteht, über
 //! [`Reused`] und [`module`]. Außerhalb entsteht alles neu. In den Vorrat kommt es erst mit
@@ -11,6 +11,7 @@
 
 use std::cell::RefCell;
 use std::convert::Infallible;
+use std::marker::PhantomData;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 /// So viele Bauten lang bleibt liegen, was keiner mehr braucht (alte Fassungen beim Bearbeiten
@@ -62,14 +63,16 @@ thread_local! {
     static ACTIVE: RefCell<Option<(Programs, Stock)>> = const { RefCell::new(None) };
 }
 
-/// Bis zu ihrem Ende teilt dieser Thread, s. [`Programs::enter`].
-pub(crate) struct Entered(());
+/// Bis zu ihrem Ende teilt dieser Thread, s. [`Programs::enter`]. Der Zeiger hält sie auf ihm fest
+/// (`!Send`): Anderswo beendet, träfe sie den falschen Bau.
+pub(crate) struct Entered(PhantomData<*const ()>);
 
 impl Programs {
-    /// Ein Bau beginnt. Ohne [`Entered::keep`] bleibt nichts von ihm.
+    /// Ein Bau beginnt, höchstens einer je Thread. Ohne [`Entered::keep`] bleibt nichts von ihm.
     pub(crate) fn enter(&self) -> Entered {
+        debug_assert!(ACTIVE.with_borrow(Option::is_none), "ein Bau im Bau nähme dem äußeren den Vorrat");
         ACTIVE.set(Some((self.clone(), Stock::default())));
-        Entered(())
+        Entered(PhantomData)
     }
 
     /// So viele Module, Layouts und Pipelines haben gelungene Bauten hinterlassen.
@@ -159,12 +162,15 @@ fn sure<T>(result: Result<T, Infallible>) -> T {
     }
 }
 
-/// Modul zum fertigen Text `code`; `make` prüft und übersetzt ihn.
+/// Modul zum fertigen Text `code`; `make` prüft und übersetzt ihn. Der Name `entry` gehört zum
+/// Schlüssel, weil wgpu das Modul in Fehlermeldungen so nennt. Das Nullzeichen trennt eindeutig, in
+/// Dateinamen kommt es nicht vor.
 pub(crate) fn module<E>(
+    entry: &str,
     code: &str,
     make: impl FnOnce() -> Result<wgpu::ShaderModule, E>,
 ) -> Result<wgpu::ShaderModule, E> {
-    take(|s| &mut s.modules, || Key { text: code.into(), parts: Vec::new() }, make)
+    take(|s| &mut s.modules, || Key { text: format!("{entry}\0{code}"), parts: Vec::new() }, make)
 }
 
 /// Wie die Aufrufe `create_…` des Geräts, aber aus dem Vorrat. Ein Test hält fest, dass im
