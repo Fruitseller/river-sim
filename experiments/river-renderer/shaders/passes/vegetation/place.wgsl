@@ -122,6 +122,7 @@ fn cs_candidates(@builtin(global_invocation_id) id: vec3<u32>) {
     if (q.z > 0.93 && !plain) { age = min(age * 1.5 + 0.1, 1.0); }
     var species = pick_tree(s.g, g.a, wet, age, s.a, u, q.w);
     if (plain) { species = pick_floodplain(aue, u, q.w); }
+    if (!plain && coast_pine(w, u, q.w)) { species = SP_PINE; }
     if (age > 0.62 && t.x < 0.006 + 0.025 * smoothstep(0.85, 0.6, s.a)) {
         species = SP_SNAG;
     }
@@ -389,7 +390,7 @@ fn cs_clumps(@builtin(global_invocation_id) id: vec3<u32>) {
     let wet = (1.0 - smoothstep(0.18, 0.55, min(w.r, w.g))) * 0.85 * smoothstep(0.55, 0.8, s.a);
     let aue = floodplain_at(xz, AUE_CROWN_SPACING);
     var species = pick_tree(s.g, g.a, wet, s.b, s.a, u, q.y);
-    if (aue.on > 0.5) { species = pick_floodplain(aue, u, q.y); }
+    if (aue.on > 0.5) { species = pick_floodplain(aue, u, q.y); } else if (coast_pine(w, u, q.y)) { species = SP_PINE; }
     var family = CLUMP_CLOUD;
     switch (species) {
         case SP_SPRUCE, SP_FIR, SP_LARCH: { family = CLUMP_SPIRE; }

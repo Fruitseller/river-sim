@@ -60,6 +60,25 @@ fn agx(color: vec3<f32>, contrast: f32, saturation: f32) -> vec3<f32> {
     return pow(max(outset * x, vec3<f32>(0.0)), vec3<f32>(2.2));
 }
 
+// Verlauf in den Lichtern wie ein Grauverlaufsfilter: über mittlerem Weiß staucht er die Helligkeit
+// und lässt den Farbton stehen. Der Himmel um eine tiefe Sonne ist zehnmal heller als das Land;
+// ohne ihn bleichte die Tonkurve ihn samt Glitzerpfad zu leerem Weiß aus.
+fn hold_lights(c: vec3<f32>) -> vec3<f32> {
+    let l = dot(c, vec3<f32>(0.2126, 0.7152, 0.0722));
+    let knee = 0.35;
+    let k = sw(SW_HOLD_LIGHTS);
+    if (l <= knee || k <= 0.0) {
+        return c;
+    }
+    let x = l - knee;
+    // Logarithmisch, nie waagerecht: das Glühen behält bis zur Scheibe seinen Verlauf.
+    let kept = (knee + log(1.0 + k * x) / k) / l;
+    // Warme Lichter kippen beim Stauchen ins Zitronengelbe, weil Rot und Grün zugleich anschlagen:
+    // je stärker gestaucht, desto weiter rückt der Ton nach Gold. Weiß und Blau bleiben.
+    let warm = smoothstep(0.02, 0.40, (c.r - c.b) / max(c.r, 1e-4)) * (1.0 - exp(-3.5 * (1.0 - kept)));
+    return c * kept * mix(vec3<f32>(1.0), vec3<f32>(1.10, 0.70, 0.40), warm * sw(SW_GOLD_LIGHTS));
+}
+
 // ACES-Näherung nach Narkowicz (2015), zum Vergleich.
 fn aces(x: vec3<f32>) -> vec3<f32> {
     return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), vec3<f32>(0.0), vec3<f32>(1.0));
@@ -87,24 +106,30 @@ fn dither(c: vec3<f32>, pix: vec2<f32>) -> vec3<f32> {
 
 @fragment
 fn fs_resolved(in: FullscreenOut) -> @location(0) vec4<f32> {
-    return shown(in, true);
+    return shown(in, RESOLVED);
+}
+
+// Das Fenster ist größer als die Ausgabe des TAAU (`out_max`).
+@fragment
+fn fs_scaled(in: FullscreenOut) -> @location(0) vec4<f32> {
+    return shown(in, SCALED);
 }
 
 @fragment
 fn fs_plain(in: FullscreenOut) -> @location(0) vec4<f32> {
-    return shown(in, false);
+    return shown(in, PLAIN);
 }
 
-fn shown(in: FullscreenOut, resolved: bool) -> vec4<f32> {
+fn shown(in: FullscreenOut, kind: u32) -> vec4<f32> {
     // Ausgabegröße aus der Lage im Bild: die Quelle hat sie nur mit TAAU.
-    var c = composed(vec2<i32>(in.pos.xy), in.uv, in.pos.xy / in.uv, resolved);
+    var c = composed(vec2<i32>(in.pos.xy), in.uv, in.pos.xy / in.uv, kind);
     if (sw_on(SW_DEBUG_VIEW)) {
         return vec4<f32>(c, 1.0);
     }
     if (sw_on(SW_TONEMAP)) {
         c *= local_exposure(c, in.uv);
     }
-    c *= exposure() * light_globals.balance.rgb;
+    c = hold_lights(c * exposure() * light_globals.balance.rgb);
     switch (u32(sw(SW_TONEMAP))) {
         case 0u: {}
         case 1u: { c = agx(c, sw(SW_AGX_CONTRAST), sw(SW_AGX_SATURATION)); }

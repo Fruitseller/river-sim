@@ -99,7 +99,8 @@ pub(crate) fn plan(s: &Lobed, mature_height: f32, age: f32, seed: u64) -> Plan {
         let part = (count - i as f32).min(1.0);
         // Überständig: einzelne Hauptäste sterben ab und stehen kahl.
         let dead = i > 1 && r.unit() < s.dead * old;
-        let size = lobe_r * r.range(0.80, 1.18) * mix(0.55, 1.0, part);
+        // Ungleiche Teilkronen und eine schwache Seite: gleich große ergäben eine Kugel.
+        let size = lobe_r * r.range(1.0 - 0.34 * s.rough, 1.0 + 0.30 * s.rough) * mix(0.55, 1.0, part);
         // Teilkrone 0 sitzt auf der Spitze, die übrigen folgen der R2-Folge
         // (Roberts): Höhe und Azimut decken den Mantel für JEDE Zahl von
         // Teilkronen gleichmäßig, ohne Spirale.
@@ -114,7 +115,7 @@ pub(crate) fn plan(s: &Lobed, mature_height: f32, age: f32, seed: u64) -> Plan {
         let reach = if i == 0 {
             0.0
         } else {
-            (envelope((y - base) / (height - base)) - size * 0.72).max(size * 0.25) * inner * r.range(0.86, 1.1)
+            (envelope((y - base) / (height - base)) - size * 0.72).max(size * 0.25) * inner * r.range(1.0 - 0.26 * s.rough, 1.0 + 0.18 * s.rough)
         };
         let centre = Vec3::Y * y + out * reach + lean * (y / height).powi(2);
 
@@ -161,7 +162,7 @@ pub(crate) fn plan(s: &Lobed, mature_height: f32, age: f32, seed: u64) -> Plan {
             let ellipse = Vec3::new(1.0, flat, 1.0);
             let clump_r = size * s.clump * r.range(0.85, 1.15);
             let mut p =
-                centre + d * ellipse * (size - clump_r * 0.55) * if c % 6 == 5 { 0.45 } else { r.range(0.86, 1.06) };
+                centre + d * ellipse * (size - clump_r * 0.55) * if c % 6 == 5 { 0.45 } else { r.range(0.84, 1.12) };
             // Hängende Zweige: äußere Büschel sinken.
             p.y -= s.weep.max(0.0) * size * 0.35 * (1.0 - dy).max(0.0) * r.unit();
             p.y = p.y.max(clump_r * 0.35);
@@ -218,6 +219,13 @@ pub(crate) fn plan(s: &Lobed, mature_height: f32, age: f32, seed: u64) -> Plan {
                 leaf: 1.0,
             };
             let color = |fresh: f32| s.leaf[0].lerp(s.leaf[1], fresh.clamp(0.0, 1.0));
+            // Tiefe: was im Innern der Teilkrone oder an der Kehrseite des Büschels sitzt, ist dunkler.
+            // Das Dichtegitter dämpft nur den Himmel, die Sonne schiene sonst bis zum Stamm.
+            let depth = |q: Vec3| {
+                let lobe = ((q - centre) / ellipse).length() / size;
+                let clump = (q - p).dot(d) / clump_r;
+                mix(0.50, 1.10, smooth(0.35, 1.0, lobe + 0.16 * clump))
+            };
             // Dunkle Füllung im Inneren: schließt das Büschel und setzt die
             // äußeren Zweige als helle Schicht davor ab.
             for _ in 0..s.fill {
@@ -264,9 +272,10 @@ pub(crate) fn plan(s: &Lobed, mature_height: f32, age: f32, seed: u64) -> Plan {
                     let size = r.range(0.78, 1.2) * mix(1.05, 0.9, t);
                     let base = root + axis * (gap * seat) - Vec3::Y * (s.weep * 0.15 * reach * t * t);
                     let mut b = blade(s.outline, base, dir, up, len * size, s.leaf_width * grow * size);
-                    b.color = color(fresh + 0.25 * t + r.sym(0.14));
+                    b.color = color(fresh + 0.25 * t + r.sym(0.14)) * depth(base);
                     blades[0].push(b);
                 }
+                blades[0].push(sprig(s, p, root + axis * (reach * 0.8), limb_r, tip_wind, phase));
                 // LOD1: Splitter, reihum auf die Zweige verteilt.
                 let long = (reach + len * 0.9) * 0.70;
                 let wide = mix(0.75, 1.25, (s.leaf_width / s.leaf_len).min(1.0));
@@ -277,7 +286,8 @@ pub(crate) fn plan(s: &Lobed, mature_height: f32, age: f32, seed: u64) -> Plan {
                     let base = root + axis * (reach * r.unit()) - dir * (long * 0.4);
                     let mut b =
                         blade(SHARD, base, dir, (twist - dir * twist.dot(dir)).normalize_or(up), long, long * wide);
-                    b.color = color(fresh + 0.12 + r.sym(0.3));
+                    // Fern soll die Krone ruhig stehen: wenig Ton je Splitter.
+                    b.color = color(fresh + 0.12 + r.sym(0.16)) * depth(base);
                     b.shade *= r.range(0.82, 1.12);
                     blades[1].push(b);
                 }
@@ -344,6 +354,29 @@ fn tuft(
         b.color = color(0.18 + r.sym(0.25));
         b.root_shade = 0.6;
         blades[1].push(b);
+    }
+}
+
+/// Feiner Zweig vom Büschel zu seinen Blättern, ein Dreieck: ohne ihn schwebt das Laub.
+fn sprig(s: &Lobed, from: Vec3, to: Vec3, limb_r: f32, wind: f32, phase: f32) -> Blade {
+    let way = to - from;
+    let dir = way.normalize_or(Vec3::Y);
+    Blade {
+        outline: Outline::Needle,
+        base: from,
+        dir,
+        up: dir.any_orthonormal_vector(),
+        len: way.length(),
+        width: limb_r * 0.22,
+        droop: 0.0,
+        bend: Vec3::Y,
+        color: s.bark[1] * 0.65,
+        wind,
+        flex: 0.0,
+        phase,
+        shade: 0.8,
+        root_shade: 0.8,
+        leaf: 0.0,
     }
 }
 

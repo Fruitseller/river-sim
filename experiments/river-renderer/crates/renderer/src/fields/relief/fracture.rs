@@ -22,6 +22,8 @@ const TILE: f32 = 1.44;
 const CELLS: [usize; 2] = [6, 15];
 const DEPTH: f32 = 0.30;
 const SLOPE_RANGE: f32 = 4.0;
+/// Spanne der Drehung je Zelle in rad, Gegenstück in common/geology.wgsl.
+const JOINTED: f32 = 0.55;
 
 struct Plate {
     /// Lage der Bruchfläche, Mittel 0.
@@ -41,7 +43,8 @@ fn plate(p: [f32; 3], cells: usize, seed: u32) -> Plate {
         let h = |n: u32| hash(cell[0] + 211 * cell[2], cell[1], seed + 977 * n);
         let c: [f32; 3] = std::array::from_fn(|a| base[a] + o[a] + 0.5 + (h(a as u32) - 0.5) * 0.7 - p[a]);
         // Drehung um y, dazu Kippung: Klüfte stehen steil, Bänke liegen flach.
-        let (s, co) = (h(3) * std::f32::consts::TAU).sin_cos();
+        // Fast gleich gedreht (`JOINTED`): zwei Kluftscharen statt rissigem Lehm.
+        let (s, co) = (h(3) * JOINTED).sin_cos();
         let tilt = (h(4) - 0.5) * 1.1;
         let n = tilt.hypot(1.0);
         let y = [-s * tilt / n, 1.0 / n, co * tilt / n];
@@ -76,7 +79,7 @@ fn sample(k: usize) -> [f32; 2] {
     let tone = a.tone + 0.85 * b.tone;
     [
         DEPTH * TILE * (a.v / CELLS[0] as f32 + 0.85 * b.v / CELLS[1] as f32),
-        (1.0 + 0.50 * tone) * (1.0 - 0.35 * a.edge.max(0.85 * b.edge)) * (1.0 + 0.30 * depth),
+        (1.0 + 0.50 * tone) * (1.0 - 0.14 * a.edge.max(0.85 * b.edge)) * (1.0 + 0.30 * depth),
     ]
 }
 

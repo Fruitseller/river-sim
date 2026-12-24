@@ -87,6 +87,11 @@ fn pick_tree(conifer: f32, moist: f32, wet: f32, age: f32, stature: f32, u: f32,
     return SP_BIRCH;
 }
 
+// Kiefern säumen die offene Küste, in Gruppen. `shore` = `veg_shore` am Ort.
+fn coast_pine(shore: vec4<f32>, u: f32, v: f32) -> bool {
+    return shore.a > 0.02 && shore.a < 0.80 && shore.r > 0.3 && u * 0.6 + v * 0.4 > 0.42;
+}
+
 fn stage_of(age: f32) -> u32 {
     if (age < 0.16) { return 0u; }
     if (age < 0.46) { return 1u; }
@@ -98,9 +103,9 @@ fn stage_of(age: f32) -> u32 {
 fn tint_of(xz: vec2<f32>, r: vec4<f32>, moist: f32, species: u32, density: f32) -> u32 {
     // Der Fleck trägt einen eigenen Ton, das Rauschen spielt darin.
     let stand = (veg_fbm(xz * 0.8, 103u) - 0.5) * 0.6 + (stand_patch(xz).z - 0.5) * 0.45;
-    let value = 0.60 + (r.x - 0.5) * 0.56 + stand * 0.45;
+    let value = 0.62 + (r.x - 0.5) * 0.70 + stand * 0.55;
     // Nadelbäume streuen stärker, sonst gleicht im Bestand einer dem anderen.
-    let own = select(0.22, 0.46, species <= SP_PINE);
+    let own = select(0.36, 0.50, species <= SP_PINE);
     let warm = (r.y - 0.5) * own + stand * 0.34 + (0.5 - moist) * 0.22;
     var c = vec3<f32>(0.84 + warm, 0.76 + warm * 0.25, 1.50 - warm * 0.7) * value;
     // Vereinzelt früher Herbst bei Laubholz, gehäuft auf trockenem Grund.
@@ -114,10 +119,10 @@ fn tint_of(xz: vec2<f32>, r: vec4<f32>, moist: f32, species: u32, density: f32) 
         case SP_PINE, SP_MOUNTAINPINE: { c *= vec3<f32>(0.70, 1.08, 1.00); }
         case SP_ALDER: { c *= vec3<f32>(0.78, 0.95, 1.05); }
         case SP_POPLAR: { c *= vec3<f32>(1.05, 1.08, 0.95); }
-        case SP_WILLOW: { c *= vec3<f32>(0.62, 0.78, 0.60); }
+        case SP_WILLOW: { c *= vec3<f32>(0.62, 0.84, 0.46); }
         case SP_LARCH: { c *= vec3<f32>(0.95, 1.05, 0.75); }
         case SP_MAPLE: { c *= vec3<f32>(0.72, 0.84, 0.85); }
-        case SP_SHRUB: { c *= vec3<f32>(0.66, 0.84, 0.90); }
+        case SP_SHRUB: { c *= vec3<f32>(0.66, 0.90, 0.66); }
         case SP_BIRCH: { c *= vec3<f32>(0.90, 1.02, 0.85); }
         case SP_OAK: { c *= vec3<f32>(0.78, 0.94, 0.90); }
         case SP_ASH: { c *= vec3<f32>(0.86, 0.90, 0.72); }

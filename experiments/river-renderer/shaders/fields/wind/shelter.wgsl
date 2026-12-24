@@ -13,6 +13,7 @@
 @group(3) @binding(0) var shelter_out: texture_storage_2d<rgba8unorm, write>;
 @group(3) @binding(1) var crown: texture_2d<f32>;       // g Kronendach über Grund, a Deckung
 @group(3) @binding(2) var<uniform> strip: vec4<u32>;    // x = erste Zeile dieses Streifens
+@group(3) @binding(3) var flow_next: texture_2d<f32>;     // `wind_flow` dieses Stands, das gebundene gleitet noch
 
 const TREE_WAKE = vec2<f32>(1.5, 6.0);      // voll, zu Ende (in Hindernishöhen)
 const GROUND_WAKE = vec2<f32>(1.0, 3.5);
@@ -47,7 +48,7 @@ fn cs_main(@builtin(global_invocation_id) invocation: vec3<u32>) {
     let id = invocation + vec3<u32>(0u, strip.x, 0u);
     let size = vec2<f32>(textureDimensions(shelter_out));
     let xz = frame.field_rect.xy + (vec2<f32>(id.xy) + 0.5) / size * frame.field_rect.w;
-    let turn = textureSampleLevel(wind_flow, samp_linear, sim_uv(xz), 0.0).b;
+    let turn = textureSampleLevel(flow_next, samp_linear, sim_uv(xz), 0.0).b;
     let dir = vec2<f32>(WIND_DIR.x * cos(turn) - WIND_DIR.y * sin(turn), WIND_DIR.x * sin(turn) + WIND_DIR.y * cos(turn));
     let crown_texel = frame.field_rect.w / f32(textureDimensions(crown).x);
     // Zweite Höhe: das Kronendach am Ort, auch wenn es niedrig ist (Jungwuchs, Gebüsch). Im

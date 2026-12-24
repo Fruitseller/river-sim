@@ -15,6 +15,14 @@ fn sky_irradiance(n: vec3<f32>) -> vec3<f32> {
         sh_irradiance(light_globals.sky_sh[2], n));
 }
 
+// Hof der Sonne, additiv: grobe Teilchen beugen das Licht in wenige Grad um die Scheibe. Die
+// Himmelstabelle ist dafür zu grob, ohne ihn stünde die Sonne als Loch im Himmel.
+fn sun_aureole(dir: vec3<f32>) -> vec3<f32> {
+    let k = sw(SW_SUN_GLOW) * sw(SW_AIR_HAZE) / 0.15;
+    let d = acos(clamp(dot(dir, frame.sun_dir.xyz), -1.0, 1.0));
+    return frame.sun_color.rgb * k * (0.25 * exp(-d / 0.10) + 2.2 * exp(-d / 0.020));
+}
+
 // Sonnenscheibe samt Randverdunklung, additiv zu `sky_radiance`.
 fn sun_disk(dir: vec3<f32>) -> vec3<f32> {
     let r = light_info.sun_disc.x;

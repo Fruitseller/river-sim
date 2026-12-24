@@ -109,10 +109,10 @@ fn arm_cap(f: Floodplain, v: f32) -> f32 {
     return mix(9.0, (0.13 + 0.22 * max(f.q - 1.0, 0.0)) * (0.60 + 0.65 * v), f.on * smoothstep(2.5, 2.2, f.q));
 }
 
-// Farbe über die Art hinaus. Weiden silbergrau und entsättigt, Weichholz frisch und hell,
+// Farbe über die Art hinaus. Weiden hell und silbriggrün, Weichholz frisch und hell,
 // Hartholz dunkel und stumpf.
 fn floodplain_tone(f: Floodplain) -> vec3<f32> {
-    let silver = vec3<f32>(1.32, 1.20, 1.12);
+    let silver = vec3<f32>(1.16, 1.20, 0.86);
     let fresh = vec3<f32>(1.20, 1.20, 0.80);
     let dark = vec3<f32>(0.58, 0.64, 0.66);
     let tone = mix(mix(silver, fresh, smoothstep(1.4, 1.6, f.stage)), dark, smoothstep(2.4, 2.6, f.stage));

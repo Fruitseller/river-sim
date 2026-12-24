@@ -274,6 +274,8 @@ fn pick(p: Plant) -> Pick {
         // Je größer die Krone im Bild, desto mehr liest das Auge Laub statt Masse. Der
         // Schattenkarte genügt der Umriss.
         * select(mix(1.0, 1.5, smoothstep(14.0, 32.0, up)) + 0.7 * smoothstep(70.0, 140.0, up), 1.0, own_view());
+    // Halme dürfen dünner stehen: der Boden darunter hat ihre Farbe (`meadow_near`).
+    budget *= select(1.0, 0.7, hull.albedo.w > 0.5);
     if (!own_view() && !clump && !ground) {
         // Die gröbste Stufe sind glatte Hüllen: ab ~15 Pixeln Breite sähe man Kugeln.
         budget = max(budget, 1.35 * FMIN_FAR * hull.triangles[LODS - 2u] * min(sw(SW_VEG_BUDGET) / 0.45, 1.0)

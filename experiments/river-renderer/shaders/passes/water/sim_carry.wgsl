@@ -104,7 +104,7 @@ fn cs_carry(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_i
     // Dichter Schaum fällt schnell zusammen, die Fetzen danach treiben noch lange: An ihnen sieht man, wie ein
     // Zufluss in den Hauptlauf einbiegt.
     let shreds = mix(FOAM_SHREDS, 1.0, smoothstep(0.10, 0.55, v.x));
-    let life = mix(sw(SW_WATER_FOAM_LIFE) * shreds, 1.0, g.sea) * (1.0 + 0.8 * smoothstep(0.8, 3.0, abs(curl)));
+    let life = mix(sw(SW_WATER_FOAM_LIFE) * shreds, 1.7, g.sea) * (1.0 + 0.8 * smoothstep(0.8, 3.0, abs(curl)));
     // Luft reißt in Schüben ein: die Ballen wandern mit der Strömung und machen
     // deren Richtung und Tempo sichtbar.
     let p = uv * frame.field_rect.w;

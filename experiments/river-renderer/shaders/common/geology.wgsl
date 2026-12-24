@@ -31,6 +31,37 @@ struct RockForm {
     crack: f32,      // 0 … 1 in Fugen und Klüften
 }
 
+// Felskörper: Gebiete von rund acht Welteinheiten mit EINEM Kluftsystem. Richtung und Abstand
+// der Klüfte sind je Körper fest (ein stetig wanderndes Maß zöge das Muster durch); wo
+// zwei aneinander stoßen, liegt eine Störung. So gleicht kein Berg dem nächsten.
+struct RockBody {
+    turn: vec2<f32>,    // cos, sin der Streichrichtung
+    cell: f32,          // Abstand der großen Klüfte (Welt)
+    bench: f32,         // wie stark die Schichten als Terrassen stehen, 0…1
+}
+
+fn rock_body(xz: vec2<f32>) -> RockBody {
+    let q = xz / 8.5 + 0.5 * (vec2<f32>(vnoise(xz * 0.31 + 5.0), vnoise(xz * 0.31 + 47.0)) - 0.5);
+    let base = floor(q - 0.5);
+    var near = 9.0;
+    var id = vec3<f32>(0.0);
+    for (var k = 0; k < 4; k++) {
+        let c = base + vec2<f32>(f32(k & 1), f32(k >> 1u));
+        let h = hash23(vec2<i32>(c), 1201);
+        let d = distance(q, c + 0.5 + (h.xy - 0.5) * 0.7);
+        if (d < near) {
+            near = d;
+            id = h;
+        }
+    }
+    let a = 1.5707963 * fract(id.z * 5.31);
+    return RockBody(vec2<f32>(cos(a), sin(a)), mix(1.25, 2.7, fract(id.x * 9.17)), mix(0.60, 1.0, fract(id.y * 7.73)));
+}
+
+fn body_turn(b: RockBody, xz: vec2<f32>) -> vec2<f32> {
+    return vec2<f32>(b.turn.x * xz.x + b.turn.y * xz.y, b.turn.x * xz.y - b.turn.y * xz.x);
+}
+
 // Rampe 0…1 mit Ableitung, nie schärfer als `soft`.
 fn ramp_d(x: f32, center: f32, half_width: f32) -> vec2<f32> {
     let t = clamp((x - center) / (2.0 * half_width) + 0.5, 0.0, 1.0);
@@ -46,6 +77,11 @@ struct Plates {
     id: f32,
     edge: f32,   // 0 an der Kante … wächst nach innen (Zellmaß)
 }
+
+// Drehung der Zellen um y, Spanne in rad. Voll verdreht gibt Trümmer (Schutt, Grat); anstehender
+// Fels bricht an ZWEI Kluftscharen, seine Zellen liegen fast gleich, sonst sieht er aus wie rissiger Lehm.
+var<private> plate_spin: f32 = 6.2831853;
+const JOINTED: f32 = 0.55;
 
 fn plates3(p: vec3<f32>, seed: i32, tilt: f32, soft: f32) -> Plates {
     let base = floor(p - 0.5);
@@ -64,7 +100,7 @@ fn plates3(p: vec3<f32>, seed: i32, tilt: f32, soft: f32) -> Plates {
         let u = hash33(cell + vec3<i32>(0, seed, 5));
         let c = o + 0.5 + (h - 0.5) * 0.7 - f;
         // Drehung um y, dazu Kippung: Klüfte stehen steil, Bänke liegen flach.
-        let a = u.x * 6.2831853;
+        let a = u.x * plate_spin;
         let x = vec3<f32>(cos(a), 0.0, sin(a));
         let z0 = vec3<f32>(-x.z, 0.0, x.x);
         let y = normalize(vec3<f32>(0.0, 1.0, 0.0) + z0 * (u.y - 0.5) * 1.1);
@@ -229,6 +265,7 @@ fn bed_pair(b: vec2<f32>, xz: vec2<f32>, sealed: f32, soft: vec2<f32>) -> Beds {
 
 // Abstand der großen Klüfte. Zellmaße müssen je Körper FEST sein: ein Maß, das
 // stetig mit Ort oder Höhe wandert, zieht fern vom Ursprung das ganze Muster durch.
+// Ohne `surface_crag` ein Maß für alle, sonst je Felskörper eines (`rock_body`).
 const PILLAR_CELL: f32 = 1.9;
 
 // Kluftabstand einer Bank, ∝ ihrer Mächtigkeit: dicke Bänke liegen im harten Teil
@@ -250,7 +287,13 @@ fn rock_frame(p: vec3<f32>, site: RockSite) -> RockFrame {
     var r: RockFrame;
     r.massive = smoothstep(-0.2, 0.8, site.province);
     r.sway = (vec2<f32>(vnoise(p.xz * 0.6 + 3.0), vnoise(p.xz * 0.6 + 17.0)) - 0.5) * 1.3;
-    r.pillar = joints(p.xz + r.sway, PILLAR_CELL, 7);
+    if (sw_on(SW_SURFACE_CRAG)) {
+        // Kluftscharen laufen fast gerade: krumm sähen die Pfeiler wie geschmolzen aus.
+        let body = rock_body(p.xz);
+        r.pillar = joints(body_turn(body, p.xz + 0.35 * r.sway), body.cell, 7);
+    } else {
+        r.pillar = joints(p.xz + r.sway, PILLAR_CELL, 7);
+    }
     let bend = (vnoise(p.xz * 0.9 + p.y * 0.2) - 0.5) * 0.26;
     r.s = strata_layer(p.y + bend, site.bed) + (r.pillar.y - 0.5) * 0.22;
     return r;
@@ -369,10 +412,12 @@ fn rock_form(p: vec3<f32>, site: RockSite, soft: f32, soft_y: f32, cut: f32) -> 
 
     // Bruchflächen, hochkant; im massigen Gestein tragen sie die Wand.
     let soft3 = sqrt(soft * max(soft, 0.55 * soft_y));
+    plate_spin = JOINTED;
     let e1 = vec3<f32>(1.0, 0.45, 1.0) / 1.15;
     let f1 = plates3(p * e1 + vec3<f32>(sway.x, 0.0, sway.y) * 0.3, 17, 0.75, 0.05 + 0.5 * soft3 / 1.15);
     let e2 = vec3<f32>(1.0, 0.55, 1.0) / 0.5;
     let f2 = plates3(p * e2 + 7.3, 31, 0.8, 0.05 + 0.5 * soft3 / 0.5);
+    plate_spin = 6.2831853;
     let facets = mix(0.95, 1.40, massive);
 
     var d = 0.085 * sim_hard * mix(1.0, 0.5, massive) + 0.03;
@@ -415,6 +460,7 @@ fn rock_fracture(p: vec3<f32>, soft: f32, massive: f32) -> Fracture {
     var size = FRACTURE_SIZE;
     var offset = 3.1;
     var amount = 1.0;
+    plate_spin = JOINTED;
     for (var k = 0; k < 4; k++) {
         let w = resolves(size, soft) * amount;
         if (w < 0.03) {
@@ -424,7 +470,7 @@ fn rock_fracture(p: vec3<f32>, soft: f32, massive: f32) -> Fracture {
         let f = plates3(p * e + offset, 53 + 24 * k, 0.8, 0.05 + 0.5 * soft / size);
         r.slope += w * FRACTURE_DEPTH * size * f.v.xyz * e;
         r.tone += w * (f.id - 0.5);
-        r.edge = max(r.edge, w * (1.0 - smoothstep(0.0, 0.12, f.edge)));
+        r.edge = max(r.edge, 0.4 * w * (1.0 - smoothstep(0.0, 0.12, f.edge)));
         r.depth += w * f.v.w;
         size *= FRACTURE_STEP;
         offset += 4.7;

@@ -10,23 +10,45 @@ Alle Befehle aus diesem Ordner (`experiments/river-renderer/`).
 
 ## Bilder
 
+| Diorama (F1) | Tal (F2) | Nah (Flussschleife) |
+| --- | --- | --- |
+| ![Diorama](docs/bilder/rust-diorama.jpg) | ![Tal](docs/bilder/rust-tal.jpg) | ![Nah](docs/bilder/rust-nah.jpg) |
+
+Fluss im Gegenlicht (Abend ist die Vorgabe):
+
+![Fluss im Gegenlicht](docs/bilder/rust-abend.jpg)
+
+Wiese an der Küste im Gegenlicht:
+
+![Wiese](docs/bilder/rust-wiese.jpg)
+
+Welt 1337 im Jahr 20.000 am 24.12.2026, gerendert in 3456×2104, verkleinert auf 1920 Pixel Breite.
+Nachstellen (die erste Zeile schreibt die Welt, die Kamera „Nah“ ist die des alten Exports):
+
+```sh
+cargo run --release -p sim --features bridge --example record -- welten --seed 1337 --year 20000 --gaps 15
+target/release/riversim welten/1337-020000 --still bilder --size 3456x2104 --time 12                # F1, F2, F3
+target/release/riversim welten/1337-020000 --still bilder --size 3456x2104 --time 12 --orbit 17,10,16,0,0.55   # Nah
+target/release/riversim welten/1337-020000 --still bilder --size 3456x2104 --time 12 --view 2 --mood abend
+target/release/riversim welten/1337-020000 --still bilder --size 3456x2104 --time 12 --orbit 30,21,2.2,-0.87,0.16   # Wiese
+```
+
+### Neben Godot (älterer Stand)
+
 Dieselbe Welt, dieselbe Kamera: links Godot, rechts dieser Renderer.
 [Auch in der Nahsicht](docs/bilder/godot-rust-nah.jpg).
 
 ![Tal: links Godot, rechts Rust](docs/bilder/godot-rust-tal.jpg)
 
-| Diorama (F1) | Tal (F2) | Nah (F3) |
-| --- | --- | --- |
-| ![Diorama](docs/bilder/rust-diorama.jpg) | ![Tal](docs/bilder/rust-tal.jpg) | ![Nah](docs/bilder/rust-nah.jpg) |
+Beide Hälften sind älter als die Bilder oben. Rust zeigt den Stand `e43d5050` mit dem alten Wasser,
+Godot 4.7.2 entstand am 21.12.2026 beim Szenen-Export und zeigt das Spiel bis `8988ca3b`, beide
+mit der alten Sonne. Die Rust-Hälfte ist nicht erneuert: Der Export von damals liegt hier nicht vor,
+und die neu gerechnete Welt hat andere Flussläufe, sie passte nicht neben das Godot-Bild. Die neue
+Wiese, die weicheren Schaumkronen und die Kantenglättung SMAA kamen in Godot erst danach dazu.
 
 Zeitraffer im Spiel, 60 Jahre je Sekunde: [zeitraffer.mp4](docs/bilder/zeitraffer.mp4) (12 s,
-Bildschirmaufnahme).
-
-Standbilder: Welt 1337 im Jahr 20.000, gerendert in 3456×2104, verkleinert auf 1920 bzw.
-2 × 1200 Pixel Breite. Die Rust-Bilder zeigen den Stand `e43d5050`, der Clip einen Stand
-kurz davor. Die Godot-Bilder (Godot 4.7.2) entstanden am 21.12.2026 beim Szenen-Export und
-zeigen das Spiel bis `8988ca3b`; die neue Wiese, die weicheren Schaumkronen und die
-Kantenglättung SMAA kamen in Godot erst danach dazu.
+Bildschirmaufnahme). Der Clip und die Zeitraffer-Bilder unten sind vor dem neuen Wasser und Licht
+entstanden.
 
 ### Zeitraffer ohne Takt
 
@@ -101,6 +123,7 @@ scripts/bench-ab.sh …/exports ausgabe/            # Bildzeit Godot | rr abwech
 scripts/bench-quiet.sh $E [rr-Argumente…]         # rr bench, wartet auf ein Fenster ohne fremde GPU-Last
 scripts/motion.sh $E ausgabe/ [rr-Argumente…]     # Clips mit/ohne TAAU, Flimmer-Zahlen, Standbilder
 scripts/clips.sh boe|schauer|fluss $E clip.mp4 …  # beschriftete Clips: stehende Kamera bzw. Godot | Rust
+target/release/rr film  $E --quality film --list paths/film-abend.json --out film/ [--samples 48] [--stills 1]   # geschnittener Film, mit Bewegungs- und Tiefenunschärfe
 target/release/rr path  $E --path kamera --orbit 17,10,20,2.27,0.45 --to 9 --mp4 steh.mp4   # stehende Kamera
 ```
 
@@ -143,11 +166,11 @@ target/release/rr path  $E --path kamera --orbit 17,10,20,2.27,0.45 --to 9 --mp4
   Merkmalsbilder mit.
 
 Schalter (`--set name=wert`, im Viewer per Taste; Liste druckt jeder Lauf):
-`jitter render_scale dyn_scale dyn_min channel_res river_min_q channel_carve aue_relief delta_relief height_res surface_godot surface_synth surface_talus surface_route terrain terrain_px terrain_morph
+`jitter render_scale out_max dyn_scale dyn_min channel_res river_min_q channel_carve aue_relief delta_relief height_res surface_godot surface_synth surface_talus surface_route surface_crag terrain terrain_px terrain_morph
 synth_budget surface_rock surface_material surface_micro surface_top relief_res relief_levels relief_budget
-surface_detail surface_space surface_gust surface_shade surface_debug aue_ground boulders water water_* vegetation veg_meadow
+surface_detail surface_space surface_near surface_loose surface_moss surface_gust surface_shade surface_debug aue_ground boulders water water_* vegetation veg_meadow
 veg_size veg_symbol veg_river_sight veg_thin veg_full veg_budget veg_prune veg_occlude veg_aggregate veg_fade
-veg_leaf_split veg_aue veg_wind veg_sheen veg_ao veg_ao_baked veg_debug sun sky_light debug_view
+veg_leaf_split veg_leaf_face veg_turf_light veg_aue veg_wind veg_sheen veg_ao veg_ao_baked veg_debug sun sky_light debug_view
 sun_disk stress taa taa_frames taa_clip dof dof_tilt bloom sharpen exposure tonemap`, Licht und Luft s. u. `debug_view`: 1 Albedo,
 2 Normale, 3 Tiefe, 4 Klasse, 5 Rauheit, 6 Bewegung (|Pixel| / 16), 7 Sonnen-
 Sichtbarkeit, 8 Himmelslicht, 9 Abpraller, 10 Offenheit, 11 Geschichte der Aue (§ Aue), 12 zeitliche Verlässlichkeit (HDR.a). `height_res` und `sun_res`
@@ -212,9 +235,21 @@ Gruppe 1). Bauplan: `research/design-light.md`.
   `common/light_fields.wgsl`), das Bild fragt beide gleich ab und mischt die Sonnensichten.
   Gerechnet wird es vor dem Tausch. Himmelslicht und Abpraller rechnen in den ersten Bildern
   in den Reserve-Stand und blenden bis `settle` = 1 hinein (`indirect.rs`). Hangwolken,
-  Kaltluftseen und Windschatten mischt je Bild ein Rechenpass (`fields/fade.rs`), die
+  Kaltluftseen, Windschatten und Windlenkung (`wind_flow`) mischt je Bild ein Rechenpass
+  (`fields/fade.rs`), die
   Wolkentiefe folgt in kleinen Schritten. Den Boden, an den sich Wolkenbank und Dampf
   schmiegen, liest die Luft nur über `air_ground`: er geht ebenso über.
+- **Stand der Sonne:** Die Vorgabe ist der goldene Abend: 13,5° hoch und 145° gegen den Export
+  gedreht. So steht sie in F1 rechts und in F2/F3 links hinter der Insel: Wände im Streiflicht,
+  lange Schatten, der Glitzerpfad liegt neben der Insel statt dahinter. −138° lässt die Wiesen im
+  Osten im Bergschatten, −150° nimmt den Wänden in F2 die Sonne. Unter 11° liegt F1 fast ganz im
+  Schatten. Die Sonne des Exports steht in F2 und F3 fast hinter der Kamera, das Bild wirkt dann
+  flach; für den Vergleich mit Godot: `--set sun_elevation=-1 --set sun_azimuth=0`. Der klare Tag
+  (30°), bis Dezember 2026 die Vorgabe, ist die Stimmung `tag`.
+- **Lichter am Abend** (`hold_lights`, `gold_lights` in `passes/tonemap`): Der Himmel um eine tiefe
+  Sonne ist zehnmal heller als das Land. `hold_lights` staucht die Lichter logarithmisch bei
+  gleichem Farbton; eine Kurve, die waagerecht ausläuft, machte daraus eine leere Fläche. Dabei
+  kippt Warmes ins Zitronengelbe, `gold_lights` rückt es nach Gold. Weiß und Blau bleiben.
 - **Farbe der Sonne** ist kein Regler: weißes Licht durch die Luft (`air_haze` =
   optische Dicke des Dunsts); `frame.sun_color` ist derselbe Wert auf Meereshöhe. Die
   Koeffizienten der Luft sind spektral für sRGB angepasst (`scripts/sky_coefficients.py`):
@@ -229,22 +264,55 @@ Gruppe 1). Bauplan: `research/design-light.md`.
   sich nur große, am ehesten über besonnten Hängen und im Lee, Gipfel stehen frei (`cloud_clear`
   skaliert, 0 = gleichmäßig verteilt). Das Feld muss sanft bleiben: ein steiler Verlauf
   schneidet Wolken wie mit dem Messer und zeichnet Kringel.
+- **Wolkentürme** (`tower_*` in `common/clouds.wgsl`, `fields/light/tower_shape.wgsl`): dasselbe in
+  groß, eine Kachel von 1152 Einheiten mit bis zu 70 Einheiten hohen Türmen. `tower_clearing` hält
+  sie von der Insel fern und zur Sonne hin ein Fenster offen. Wo sie schrumpfen, SINKEN sie
+  zugleich unter die Basis: nur geschrumpft hingen schiefe Reste ohne Boden am Himmel. Ihr Schatten
+  steht in `tower_od` und läuft im Takt von `cloud_od`. `cloud_towers` ist die Menge,
+  `cloud_shift` (Vorgabe 280) wählt die Anordnung.
+- **Wolkenmeer** (`cloud_deck` = Höhe über dem Meer, 0 = aus; Stimmung `morgen`): eine Höhenfläche
+  aus ziehenden Wogen im Wolken-Marsch, aus der die Gipfel ragen.
 - **Hangwolken** (`cloud_bank` r, g): wo der Westwind der Simulation feuchte Luft
-  (`sim_rain`) am Hang hebt; im Lee verdunsten sie.
+  (`sim_rain`) am Hang hebt; im Lee verdunsten sie. Sie folgen dem Gelände nur im Großen
+  (`bank_lift`, Stufe 6,5) und laufen zum Boden hin aus: an die Wand geschmiegt lagen sie als
+  weiße Flecken IM Fels statt als Wolke davor. Ihre Unterseite sieht weniger Himmel. Die Form
+  (`bank_density`) ist längs zum Wind gestreckt und oben vorausgeeilt, in drei verwirbelten
+  Rauschstufen zerrissen; an dünnen Stellen scheint der Fels durch, und auch der Kern bleibt durchscheinend: dichter wurde er zum Wattebausch. In den ersten Bildern nach einem
+  Start füllt `resolve.wgsl` jeden zweiten Bildpunkt erst auf: Ein marschierter Punkt zählt deshalb nur 0,4,
+  sonst sprang das Raster (das war der Fehler in `cloud_banks_glide_into_the_next_state`).
+- **Zirren** (`cirrus` in `common/light.wgsl`): ein Schleier ohne Dicke, nur vor leerem Himmel
+  gerechnet. Zum Horizont hin bleiben die breiten Bänder, Fasern flimmerten dort.
+- **Sonnenhof** (`sun_glow`): die Himmelstabelle ist für die wenigen Grad um die Scheibe zu grob.
 - Schatten auf Land, Meer, Dunst und im Abpraller kommen aus `cloud_od`, der Tiefe zur
   Sonne aus derselben Dichte. Gezeichnet in halber Auflösung, über vier Bilder geschärft
   (`cloud_temporal`), voll mit `cloud_quality=1`.
 - **Nebel und Dunst:** Talnebel liegt in Kaltluftseen (`fog_pool`: Einschluss, Feuchte,
   `sim_temperature`) und reißt über großen Flüssen (`sim_area`) auf; `air_mist_lie` hält
   ihn morgens auch in der Sonne. `air_layer` ist die Dunstschicht unter der Inversion, in
-  der Lichtfinger stehen; sie dämpft und rötet auch die Sonne darunter. Der klare Tag
-  (Vorgabe) hat keine.
+  der Lichtfinger stehen; sie dämpft und rötet auch die Sonne darunter. Der Abend
+  (Vorgabe) und der klare Tag haben fast keine (0,0005): 0,002 trennt die Grate stärker, legt aber mit `air_ap` 0,11
+  einen Schleier über Land und Meer, der Fels grau und Schatten blau macht. `air_far` verdichtet die Luft nur HINTER der Insel, damit das Meer in den
+  Himmel verläuft statt an einer Linie zu enden.
+  `air_river` ist der dünne Abenddampf über den Flüssen; höher als eine halbe Einheit stand er als
+  Ballen am Zusammenfluss.
+- **Luftvolumen, Abbruch:** Eine Säule endet, wo sie samt Nachbarn unter Land oder Meer liegt
+  (`buried` in `fields/light/air.wgsl`), der Rest behält die letzten Werte. Wer Luft hinter
+  einer deckenden Fläche lesen will, bekommt dort also keine echte.
 - **Bewegtes Wasser:** `water_mirror(n, v, slope2)` liefert mittlere Spiegelrichtung,
   Fresnel und Öffnung für `scene_radiance`; `sea_slope2(xz)` die Neigungsvarianz aus dem
   Wind. Ein glatter Spiegel zeigt bei streifendem Blick nur den fahlen Horizont und
   liest sich als Nebelbank (`sea_rough=0`).
+- **Glitzern** (`sun_glint`) strebt gegen das 0,4-Fache einer weißen Fläche in voller Sonne
+  (`GLINT_WHITE`): ungebremst war der Glitzerpfad ein leerer weißer Fleck ohne Wellen und Farbe.
+- **Bergschatten im Meer** haben keine Kante und nicht die volle Tiefe, Wasser streut seitlich.
+  Der neu beleuchtete Meeresgrund braucht die Luft davor (`airless` in `water.wgsl`): ohne sie
+  wurde das Flache im Dunst rot, denn Rot schluckt das Wasser zuerst.
 - **Farbe der Kamera:** Weißabgleich in Kelvin (`camera_kelvin`), kein freier Farbton. Ein
   warmer Abgleich (7000) nimmt Himmel und Meer das Blau; die Wärme soll aus der Sonne kommen.
+  Die Vorgabe (6400) macht besonnten Fels golden und lässt das Meer blau.
+- **Klare Luft vor Sättigung:** Wirkt das Bild blass, zuerst `air_ap` und `air_layer` senken, dann
+  erst `agx_saturation` heben. Der Dunst hob die dunkelsten 5 % des Lands von 53 auf 72 (von 255)
+  und nahm ihm ein Drittel der Sättigung. Den weichen Horizont hält `air_far`.
 - **Belichtung** in zwei Schritten (`passes/tonemap`): global nach dem einfallenden Licht,
   dann lokal, wo der Berg die Sonne nimmt (`local_shadows`: Anteil der fehlenden Blenden;
   Führungsfilter in 1/8 der Auflösung). Gemessen wird das LICHT, nicht die Helligkeit im
@@ -275,7 +343,8 @@ Gruppe 1). Bauplan: `research/design-light.md`.
   Lee steckt in `mean` und `gust` schon drin. Böen sind Zellen, keine Fronten: Flecken von
   einigen Einheiten, die entstehen, mit rund 2,4 Einheiten/s ein Stück wandern, sich verformen
   und nach wenigen Sekunden vergehen, die meisten schwach, in losen Schwärmen mit Ruhe
-  dazwischen. Das Gelände lässt sie voraneilen und auffächern (`wind_flow`). `front` gehört
+  dazwischen. Das Gelände lässt sie voraneilen und auffächern (`wind_flow`, gleitet mit dem Gelände in den
+  neuen Stand, sonst stünden im Tausch alle Böen bis zu 14 Einheiten woanders). `front` gehört
   zu der Zelle, aus der `gust` hier stammt: `front / WIND_FRONT_SPEED` sind die Sekunden, seit
   sie an diesem Ort ankam, gleich wie schnell sie zieht (99 = keine). `wind_gust` 0…1,5 regelt
   die Stärke für alle Verbraucher zugleich; eigene Faktoren auf die Böe braucht keiner.
@@ -297,15 +366,31 @@ Gruppe 1). Bauplan: `research/design-light.md`.
   gedämpft (`shower_ground`). Mit `shower=0` steht er gar nicht in den Pipelines
   (`generated/weather.wgsl`) und kostet nichts; Einschalten wirkt nach R.
   Glitzern und Lichtschächte gibt es nur gegen die Sonne: `--orbit 17,10,20,2.27,0.45`.
-- **Stimmungen:** `--mood abend|gegenlicht|morgendunst|schauer` (shot, bench, path, view) sind
-  Schaltersätze über den Vorgaben; ohne gilt die Export-Sonne. `scripts/shots.sh`
-  rendert sie mit.
-- Schalter: `sun sun_elevation sun_azimuth sun_radius sun_penumbra sun_contact sun_res`,
+- **Stimmungen:** `--mood abend|morgen|sturm|tag|gegenlicht|schauer` (shot, bench, path, view und das
+  Spiel samt `--still`) sind Schaltersätze über den Vorgaben; `abend` IST die Vorgabe. Im Spiel wechselt
+  Taste `L` Abend → `morgen` (Wolkenmeer) → `sturm` (dunkle Front mit Lichtlücken, starker Wind) →
+  `tag`, und Taste `G` durch die Windstärken normal, Sturm, still, leicht (`wind_gust` und
+  `veg_wind`). Der Schauer fehlt dort, seine Pipelines entstehen nur beim Start.
+  `scripts/shots.sh` rendert sie mit.
+- **Leben** (`passes/life`, Schalter `life life_birds life_pollen life_leaves life_flies`): 16 Möwen vor
+  der Küste, ein ferner Schwarm, dicht um die Kamera Pollen im Gegenlicht, Blätter am Wald und
+  Glühwürmchen im Schatten (erst wenn die Sonne unter 8° steht). Ohne Zustand und ohne Puffer, jede Lage folgt aus Nummer und Zeit; im
+  selben Pass wie die Gischt. Was kleiner als ein Pixel wird, wird blasser statt kleiner. Ein
+  Vogel in Augenhöhe ist ein Strich und verschwand, deshalb hat er eine Mindestdicke.
+- **Für den Film** (offline): `--quality film` (`riversim --still`, alle `rr`-Befehle) setzt volle interne
+  Auflösung, `veg_full=1`, `surface_detail=2`, `cloud_quality=1`, `cloud_steps=2`, `sun_res=8192` und
+  `water_veil_count=2.5` (`QUALITY` in `lib.rs`). Mehrere Proben je Bild: `rr shot|path --accumulate N`.
+  Im Spiel blendet Taste `B` den Pinselring aus; Standbilder und Fahrten zeichnen ihn nie.
+- Schalter: `sun sun_elevation sun_azimuth sun_radius sun_glow sun_penumbra sun_contact sun_res`,
   `sky_light sky_sh sky_contrast gi_bounce gi_gain gi_glint light_budget`, `air_haze
-  air_ap air_shafts air_mist air_mist_lie air_layer air_layer_top`, `clouds cloud_* sea_rough`, `shower shower_*`, `wind_gust wind_debug`, `crown_shadow crown_self
+  air_ap air_far air_shafts air_mist air_mist_lie air_river air_layer air_layer_top`, `clouds cloud_* cirrus sea_rough`, `shower shower_*`, `wind_gust wind_debug`, `crown_shadow crown_self
   tree_shadow tree_shadow_res`, `exposure exposure_adapt camera_kelvin local_shadows
-  tonemap agx_contrast agx_toe agx_hue agx_saturation agx_lights`. `white_world=0.12` zeigt nur das Licht.
-- Kosten von Stufe 2, seither nicht neu gemessen (M4 Max, 3456×2104, 2026-12-21, zeitweise **unter Fremdlast** durch andere
+  hold_lights gold_lights tonemap agx_contrast agx_toe agx_hue agx_saturation agx_lights`. `white_world=0.12` zeigt nur das Licht.
+- Kosten auf dem M4 Pro (3456×2104, 2026-12-23, Netz, `--still --timings`, Median über 60 Bilder,
+  ein Lauf; vorher → nachher in ms für F1 / F2 / F3): ganzes Bild 32,2 → 30,2 / 39,5 → 36,5 /
+  38,8 → 35,1, Luft-Volumen 3,1 → 1,2 / 3,5 → 1,3 / 3,6 → 1,1, Wolken-Marsch 1,2 → 1,0 /
+  4,3 → 3,8 / 2,6 → 1,9, Wasser 8,6 → 8,8 / 8,6 → 8,9 / 9,3 → 9,6.
+- Ältere Kosten von Stufe 2 (M4 Max, 3456×2104, 2026-12-21, zeitweise **unter Fremdlast** durch andere
   `rr`; Mittel in ms je Bild für nah / tal / diorama): Baum-Schattenkarte 1,5 / 1,9 / 0,4,
   Licht-Pass samt Himmel 3,8 / 3,4 / 3,3, Wolken-Marsch 1,9 / 5,1 / 3,2, Schärfen über die
   Zeit 1,9–2,2, Auflegen 0,3–0,5, Tonemap 0,2–0,4. Das Luft-Volumen läuft neben anderen
@@ -406,6 +491,27 @@ Welt stehen ortsfest in EINEM Puffer; die Kamera wählt nur aus.
   verschiebt nur den Rand und lichtet, wo die Maske selbst licht ist. Wächter:
   `trees_follow_the_forest_mask`. Messen: `rr cover <export> --out bild.png` (Rot
   Baumdichte, Grün gedeckter Anteil, Blau Maske).
+- **Wiesenton** (`common/meadow_tone.wgsl`): `meadow_tone` nach Feuchte, darüber `meadow_weave` nach
+  `meadow_dryness`: satt, oliv und Stroh in vier Maßstäben von ~7 Einheiten (Schläge) bis ~0,1
+  (Horste). Fest am Ort und im Relief gebacken, kostet also im Bild nichts und gleitet mit einem
+  neuen Stand herüber. Boden und Halme fragen dieselbe Funktion.
+- **Halme** (`blades.rs`, `blade_vertex` in `tree.wgsl`): Rasen, hohes und trockenes Gras sind
+  Spindeln. Gespeichert sind Mittellinie und Breite; der Vertex-Shader dreht die Breite zur
+  Kamera, hält sie bei mindestens 0,34 Bildpunkten je Seite und biegt die Linie als Bogen um den
+  festen Fuß. Der Halm sieht so von allen Seiten gleich dick aus und flimmert nicht auf der Kante,
+  wie ein gestreckter Gauß-Splat, nur opak und ohne Sortieren. Unten dunkel, oben hell, die Spitze
+  leuchtet im Gegenlicht. Mit der Entfernung (`meadow_near`) gehen Farbe und Licht in den Boden über,
+  der umgekehrt nah dunkler wird und die Lücken schließt. Hohe Schläge stehen rund doppelt bis dreimal so
+  hoch wie Rasen (`meadow_tall`): kurz am Ufer, über Fels und an der Waldgrenze. Seggen, Schilf und Kräuter sind weiter
+  Blattflächen aus `flora`.
+- **Licht im Halmfeld** (`turf_sun` in `passes/light/light.wgsl`, Schalter `veg_turf_light`), gleich für
+  Halme und ferne Wiese: flach gesehen heller als steil (weicher Saum auf Kuppen), durchscheinend
+  gegen die Sonne, vor dem Waldrand dunkler (Kronenfeld, Mip 4,5). Kronen bekommen gegen die Sonne
+  einen hellen Umriss.
+- **Blattkarten zur Kamera** (`veg_leaf_face` 0,7): Karten drehen sich ein Stück zum Blick und sind
+  dafür kleiner. Die Krone schließt sich, ohne mehr Dreiecke; `veg_budget` sank dafür von 0,35 auf 0,26.
+- **Herkunft:** Verlauf und Rauschmaßstäbe der Farbe, Bogen, Mindestbreite und Gegenlicht nach dem
+  Beispiel `storm-meadow` aus Gaussian-Splat-Lite (Apache-2.0, s. `NOTICE`), neu in WGSL und Rust.
 - **Dreiecke:** Ziel im Bild ≤ 7,5 Mio. (`nah`) und ≤ 7 Mio. (`tal`). Dickicht zeichnen ab 17–32
   Einheiten seine Körper (`PLANT_SCRUB`), Wald erst viel später; Schilf läuft bei 22–32 aus.
 - **Auengeschichte** (`veg_aue`, `succession.wgsl`): Auf Bänken bekannten Alters bestimmt
@@ -424,17 +530,21 @@ Welt stehen ortsfest in EINEM Puffer; die Kamera wählt nur aus.
   die Wiesen hinter sich. Im sichtbaren Tiefland von `1337-tal` (Maske 42 %) nahm die
   Vegetation mit 52 m und Kartensymbol 1,7 61 % der Bildpunkte ein, so 52 %.
 - **Meshes** kommen nur aus `library.rs` (`flora::library`, `flora::ground_library`,
-  `clumps.rs`). 20 Byte je Vertex wie `flora::pack`, aber mit Ankerpunkt und Rang je
+  `blades.rs`, `clumps.rs`). 20 Byte je Vertex wie `flora::pack`, aber mit Ankerpunkt und Rang je
   Laub-Element, die der Übergang braucht; Indizes 16 Bit. Gerechnete
   Bäume liegen als Platten-Cache im Cache-Ordner des Nutzers (`renderer::resources::cache`, macOS
   `~/Library/Caches/io.github.fruitseller.riversim/`, `RR_CACHE`; prüft selbst, ob er passt).
 - **Detail nach Bildfläche:** `veg_budget` Dreiecke je Pixel Pflanzenfläche. Innerhalb
   einer Stufe entfallen Laub-Elemente nach Rang, der Rest wächst zum Ausgleich; die
   Stufe wechselt mit derselben Bewegung, ohne Dither und `discard`. `veg_full=1` ist
-  die Qualitätsstufe (fünffaches Budget, keine Bestands-Körper).
+  die Qualitätsstufe (fünffaches Budget, keine Bestands-Körper); für Filme ohne Takt
+  `--set veg_full=1 --set surface_detail=2`.
 - **Nähe:** Ab 120 Pixel Baumhöhe zeichnet `veg_leaf_split` das Laub von LOD0 in bis zu
   sieben Kopien mit entsprechend kleineren Blättern, jedes Blatt für sich versetzt
   (ganze Kopien gedreht ergäben Ringe um den Stamm); das Holz nur einmal.
+- **Laubkronen** (`lobed.rs`): Blätter sitzen in Büscheln an sichtbaren Zweigen, nicht auf einer Hülle.
+  `rough` je Art macht die Lappen ungleich und lässt Licht durch; im Inneren wird das Laub dunkler. Die Blattkopien
+  bleiben in der Breite ihres Büschels. Kiefern an der Küste neigen sich vom Wind weg (`coast_pine`).
 - **Uferprofil:** An großen Flüssen steigt die erlaubte Höhe vom Ufer mit ~23° an
   (`river_cap`), damit das Wasser vom Hang aus sichtbar bleibt.
 - **Ferne:** Unter `veg_aggregate` Pixel Baumhöhe (auf 1410 Zeilen bezogen) vertritt ein
@@ -456,7 +566,8 @@ Welt stehen ortsfest in EINEM Puffer; die Kamera wählt nur aus.
   Baum, auch ohne Böe bleibt Grundunruhe. In der Böe drehen sich einzelne Blätter auf ihre
   hellere Unterseite, Luv und Wipfel zuerst (`leaf_turn`; Stärke je Art: `silver` in
   `library.rs`, gesamt `veg_sheen`); solche Pixel tragen `FLAG_GUST`, die Licht-Stufe meldet
-  sie dem TAAU als reaktiv. `world_prev` trägt die Verschiebung zur Zeit des Vorbilds. Nicht
+  sie dem TAAU als reaktiv. `world_prev` trägt die Verschiebung zur Zeit des Vorbilds; Gras fragt den Wind
+  dafür ein zweites Mal, lange Halme verschmieren sonst. `veg_wind` 0…2 regelt den Ausschlag. Nicht
   enthalten: Größenänderung durch Kartensymbol und Stufenwechsel bei bewegter Kamera.
 - **Zweite Ansicht** (Schattenkarte): `cull_depth(encoder, ctx, view_proj, px)` vor,
   `draw_depth_only(pass, ctx)` im Tiefenpass; Muster `Renderer::vegetation_depth`.
@@ -471,9 +582,13 @@ magenta. `rr sweep … --arc 0 --zoom 1 --ramp veg_budget=0.45:0.3` zeigt nur LO
 | Geometrie-LOD: Halbierung der längsten Kante mit räumlichem, gesättigtem Maß (rissfrei, Morph) | `passes/terrain/lod.rs` | `terrain_px` (längste Kante in Pixeln), `terrain_morph` |
 | Höhen-Synthese 512² → 4096²: Abfluss ab `sim_area`, Abtrag ab Mindest-Einzugsgebiet, Härte aus der Schichtfolge, Mittel an die Sim gebunden | `fields/synth.{rs,wgsl}` | `surface_synth` (Stärke), `surface_talus` (Schuttkegel), `surface_route` (Rinnen laufen zusammen); Vergleich `surface_godot` |
 | Fels als räumliche Verschiebung: Wandstufen (Härtewelle der Sim), Bänke, Pfeiler, Klüfte, Bruchflächen | `common/{strata,geology}.wgsl` | `surface_rock` |
+| Felskörper aus Klötzen: ebene Bruchflächen je Kluftzelle in zwei Größen und Absätze entlang der Schichten, vor den Halden in der Höhe; Kluftrichtung, Kluftabstand und Bankstärke je Körper (rund 850 m) | `shaders/fields/synth.wgsl` (`crag`), `common/geology.wgsl` (`rock_body`) | `surface_crag` |
 | Material Makro → Meso → Mikro, Scans mit Hex-Tiling, durch ihr Mittel geteilt | `shaders/fields/relief/{material,shore,fields}.wgsl` | `surface_material`, `surface_micro`, `surface_debug` 1–7 |
 | **Relief-Clipmap:** Form, Normale, Verdeckung und Material gebacken; Weltstufe 2048² mit Mips, bis 4 Fenster um die Kamera (5,5 → 0,34 m·100 je Texel) | `fields/relief/`, `shaders/fields/relief/bake.wgsl` | `relief_res`, `relief_levels`, `relief_budget` |
 | Je Bildpunkt nur, was das Relief in der Aufsicht nicht auflöst: feiner Bruch, Bänke an Wänden, Felswand-Scan | `passes/terrain/terrain.wgsl`, Bruch-Würfel `fields/relief/fracture.rs` | `surface_detail`: 0 aus, 1 Bruch aus dem Würfel, 2 im Raum gerechnet (Qualitätsstufe) |
+| Naher Boden: Fels-Scan in drei Größen, Wiese, Kies und Anbruch in zwei, je Bildpunkt | `terrain.wgsl` (`rock_scan`, `near_detail`) | `surface_near` |
+| Sand und Schnee: Windrippel, Korn, Spülsaum, Glitzern; Schnee nach Rinne, Absatz, Schatten und Wind verteilt, mit Dicke im Relief | `passes/terrain/loose_detail.wgsl`, `shaders/fields/relief/{fields,material,bake}.wgsl` (`snow_*`) | `surface_loose` |
+| Moos und dünner Rasen auf Absätzen im Fels | `terrain.wgsl` | `surface_moss` |
 | Mittlere Skala der Wände, trägt sie aus der Ferne: Schichtstufen mit Schattenfuge, abgesetzte Pfeiler, dunkler Rinnengrund | `shaders/common/geology.wgsl` (`ledge_*`), `terrain.wgsl`, `material.wgsl` | `surface_ledges` |
 | Erosionsweg: Rinnen der Sim durchbrechen die Stufen (Kerbe), darunter Schuttfächer im Ton der durchbrochenen Bank; Bänke je Pfeiler versetzt, geneigt, auskeilend | `geology.wgsl` (`ledge_at`, `gully_cut`), `material.wgsl` (`breach_fan`) | `surface_breach` |
 | Aue: Wälle, Senken und Altarme aus `common/aue.wgsl` in der Höhe (vor `channel_carve`), Boden nach Lage und Alter: Kies auf jungen Wällen, feuchter Auelehm in Senken, Torf in Altarmen | `shaders/fields/height.wgsl`, `shaders/fields/relief/floodplain.wgsl` | `aue_relief`, `aue_ground` |
@@ -487,16 +602,21 @@ magenta. `rr sweep … --arc 0 --zoom 1 --ramp veg_budget=0.45:0.3` zeigt nur LO
   steht je Bildpunkt in den Instanz-Bits des G-Buffers: `relief_shade(class_id, instance)`
   (`common/relief_shade.wgsl`) → x Himmel, y Sonne. Fels rückt nur nach AUSSEN (≤ `ROCK_REACH`), `height`
   bleibt der feste Kern; `wall_clearance` in `light.wgsl` fragt den Fernschatten vor der Wand ab.
-- **Kosten je Bildpunkt:** Wiese, Schnee, Schutt, Ufer lesen drei Relief-Texturen, sonst nichts;
-  keine Materialschicht wird im Bild gemischt. Fels kostet dazu höchstens drei Projektionen
+- **Kosten je Bildpunkt:** Wiese, Schutt und Ufer lesen fern drei Relief-Texturen, sonst nichts; nah
+  kommen ein bis zwei Scans dazu, ausgeblendet nach Pixelgröße (`near_detail`). Fels kostet dazu höchstens drei Projektionen
   (je Scan-Farbe und -Normale), zwei Abgriffe in den Bruch-Würfel und an Wänden die Bankung, bis 0,12 Welt je Bildpunkt.
   Zerlegen: `surface_detail=0|1|2`, `boulders=0`, `terrain=0`, `vegetation=0`, `relief_res`, `relief_levels`.
 - **Wände:** Das Relief liegt in der Aufsicht, an Wänden wird sein feines Muster zu senkrechten Schlieren.
   Wo es gestreckt oder zu grob ist, liest das Bild nur die grobe Form und holt das Feine je Bildpunkt aus
   dem Raum (`surface_space`; 0 zeigt die Schlieren).
+- **Schnee:** Wo und wie viel, sagt allein das Schneefeld der Sim. `snow_hold` verteilt ihn darin um: Rinnen,
+  Absätze und Schattenhänge halten ihn, Wände und Luv nicht. Farbe und Dicke (`snow_depth`, in
+  `bake.wgsl` auf die Form gelegt) lesen denselben Wert, sonst liegt die Decke wie eine Folie auf dem Fels.
+- **Scans** liegen in voller Auflösung (1024²) im Speicher, rund 84 MB mehr als mit 512².
 - **Wind auf der Wiese:** `common/meadow_wind.wgsl`. Die ferne Wiese schimmert in Strichen und Flecken
-  (`meadow_shimmer`, höchstens ein Viertel heller, `surface_gust`), das echte Gras davor nimmt dieselbe
-  Funktion.
+  (`meadow_shimmer`, bis zur Hälfte heller, `surface_gust`), das echte Gras davor nimmt dieselbe
+  Funktion. Neben den Böen laufen eigene Wellenzüge über die Wiese (`meadow_wave`): Rauschen quer zum Wind,
+  unabhängig vom Weltstand. Sie legen die Halme um und tragen den Glanz.
 - **Wiesenton:** `common/meadow_tone.wgsl` für Boden und Büschel, abgeglichen auf Rot ≈ Grün im
   besonnten Bild (Zielbilder d/e/f).
 - **Boden für den Bewuchs** (`fields::Ground` entsteht VOR `VegetationPass::new`, die Felder sind dort bindbar):
@@ -594,6 +714,60 @@ Sehstrahls in W, Uferlinie = Schnitt mit dem gezeichneten Bett. Ausnahme sind
 Wände und Bäche unter drei Texeln Breite, dort gilt der Uferabstand. In der Totale
 scheinen schmale Läufe durch das Kronendach, sonst zerfiele das Flussnetz im Wald.
 
+**Seegang** (`waves.wgsl`, `spectrum` in `mod.rs`): vier Wellenkacheln (71, 18,7, 4,43 und
+1,03 Einheiten) mit je 40 Wellen, jede Stufe gegen die anderen gedreht. `SEA` hält Steilheit und
+Richtungsstreuung je Stufe. Die Kämme sind spitz (Gerstner-Versatz, zurückgerechnet), Kanal z ist
+die Stauchung der Fläche: Wo sie groß ist und Wind weht, stehen Schaumkronen, und dort scheint das
+Licht türkis durch den Kamm. Von steil oben spiegelt Wasser kaum; die Wellen trägt dort die
+Wassersäule (`facing_sun` in `water.wgsl`): Flanken zur Sonne sind heller. Die Kacheln werden um
+einen Hauch verschoben gelesen (`bent`): Ohne das zeigt der Sonnenglitzer ihr Raster als Gewebe,
+mit mehr als rund 0,4 Einheiten wird die See zu Marmor.
+
+**Vom Strand aus** (`low_eye`: Auge unter 7 Einheiten über dem Meer, voll unter 2,5) bekommen die Wellen
+ein Relief: `sea_relief` verfolgt den Blick in 14 Schritten durch die Höhen der beiden langen Stufen,
+ein Kamm verdeckt das Tal dahinter. Die kurzen Stufen lesen schärfer und stärker. Nur als Neigung
+zog sich die See flach gesehen zu glatten Bändern. In F1 bis F3 ist `low_eye` 0.
+
+**Schaumkronen** brechen nur in Böen und Wellengruppen, als Kämme quer zum Wind (`sea_crest`). Nach
+Luv hängt eine Fahne daran, die ausdünnt. **Dünung an kleinen Felsen** ist gedämpft (`open_coast` in
+`sim.wgsl`): Der Außenrand der Simulation regt überall im selben Takt an, um einen einzelnen Stein
+lief das Wasser sonst in Ringen zusammen. **Flüsse** zeigen Rauschen und Stille über den Ton: Rinnen
+und Riffel hell, Kolke dunkel (`tone`). Über tiefem Grund wird die See dunkler und blauer (`abyss`).
+
+**Süßwasser** hat eigene Wege, das Meer ist davon unberührt. *Fälle* bestehen aus zwei Lagen: hinten ein
+Schleier auf dem Spiegel (`fall_veil`, Rauschen im Raum, längs der Fallbahn gemittelt), dessen Weiß aus der optischen
+Dicke der Blasen folgt; in den Lücken steht nasser Fels. Davor fallen Fetzen mit dichtem Kopf und
+ausfransendem Schweif (`comet` in `spray.wgsl`, Schalter `water_veil`, Menge `water_veil_count`), sie folgen dem Spiegel des Falls und geben ihm
+Tiefe und einen unregelmäßigen Rand. *Weißwasser* (`froth`) ist eine Masse aus Ballen, Schlieren und
+Bläschen mit Relief; das Zellgewebe trägt nur noch alter, treibender Schaum. *Farbe:* Weiß im
+Abendschatten wird zum Neutralen hin abgeglichen (`white_balance`). *Spiegelung:* Der Fluss spiegelt nur
+einen matten Ton; einzeln traf jede kleine Welle den hellen Himmel oder die dunkle Wand, das stand als
+ausgeschnittene weiße Fläche da. Fall und Fluss melden dem TAAU ihre echte Bewegung.
+
+**Schaum am Meer** kommt aus EINER Kachel (`foam_tile`): Wände von Blasenzellen in drei Größen,
+dazu Höhe und Gefälle der Ballen fürs Licht. Ihre Werte sind gleich verteilt, deshalb deckt
+`foam_cover(menge, foam_net(…), lod)` im Mittel etwa den Anteil `menge`, ob das Gewebe aufgelöst ist
+oder nur noch das Mittel zählt: So soll Schaum mit dem Abstand nicht springen. Dünner Schaum reißt aus den
+Zellmitten auf. Neue Schaumquellen liefern nur eine Menge. Dieselbe Kachel zeichnet das Lichtnetz
+auf dem Grund.
+
+Ideen aus MIT-Projekten, neu geschrieben, kein Code übernommen:
+[Ultra-Water](https://github.com/IanCadle/Ultra-Water) (Schaum aus Stauchung und Zellwänden, Licht im
+Kamm), [swash](https://github.com/Zicore/swash) (Schaum reißt von innen auf, Lebensdauer am Strand),
+[WateryJS](https://github.com/maxliebscher/WateryJS) (mitgeführte Muster in versetzten Phasen). Für die
+Fälle ebenso [a-water](https://github.com/Dante83/a-water) (Weiß als Schicht aus Luftblasen, MIT).
+
+**Vorher und Nachher** ohne Godot und ohne Fenster: `record` schreibt den Weltstand, `--still` zeigt
+ihn durch die Kameras F1 bis F3 des Spiels, bei fester Zeit (`crates/game/src/still.rs`):
+
+```sh
+cargo run --release -p sim --features bridge --example record -- welten --seed 1337 --year 20000 --gaps 15
+target/release/riversim welten/1337-020000 --still bilder --size 3456x2104 --time 12 --timings
+```
+
+Mit `--timings` läuft das Wasser nach jedem Bild 1,5 s weiter, die nächste Ansicht zeigt es also
+später: Vergleiche nur Läufe mit denselben Angaben.
+
 **Für die Nachbearbeitung:** `WaterPass::surface_out()` (Rgba16Float, Bildgröße): xy
 Bewegung der Wasseroberfläche samt Strömung (uv, jetzt − Vorbild), z reaktiv 0…1
 (Schaum, schnelles Wasser), w Deckung (0 = kein Wasser, dann gilt `gb_motion`).
@@ -610,6 +784,8 @@ gemeinsamen Helfern des Lichts. Kies und Nässe malt das Gelände (`fields/relie
 | `water_refraction` `water_absorb` `water_reflect` `water_terrain_reflection` `water_caustics` `water_quality` | Optik, Farbe aus den mitgeführten Stoffen |
 | `water_lean` · `water_still` | Sparweg in der Ferne · Altarme als Spiegel (beide für das A/B) |
 | `water_waves` `water_wind` `water_flow` `water_rapids` `water_foam` `water_foam_life` `water_surf` `water_spray` | Bewegung, Schaum, Gischt |
+| `water_veil` · `water_veil_count` | Fetzen fallenden Wassers vor dem Fels: Deckung · Menge (wirkt nach R) |
+| `water_rainbow` · `water_splash` | Regenbogen in besonnter Gischt, 42° um den Gegenpunkt der Sonne (zweiter Bogen bei 51°) · nasser Fels um Fälle und Schnellen (`passes/light/wet.wgsl`, nach dem Weißwasser der Strömung) |
 | `water_sim` `water_sim_bind` `water_sim_px` `water_sim_budget` `water_sim_warmup` `water_swell` | Simulation, Bindung ans analytische Feld, Reichweite (kleinste Zelle in Pixeln), Deckel je Bild, Einlauf ohne Deckel, Dünung |
 | `water_min_px` | Mindestbreite eines Laufs in der Totale |
 | `water_debug` | 1 W − Bett, 2 Strömung, 3 Normale, 4 Schaum, 5 Farbstoffe, 6 Spiegel − W |
@@ -646,13 +822,19 @@ Flimmern des Einzelbilds breit streuten; halbe Größe genügt, beide sind weich
 Tiefenschärfe (`dof` ≤ 0,25, so `natur`) kommt ohne Ebenen aus, erst `diorama` legt sie
 an (44 MB bei 3456×2104).
 
+**Große Fenster:** Die Ausgabegröße ist auf `out_max` Megapixel begrenzt (7,5; 3456×2104 hat 7,3 und bleibt
+unberührt). Darüber rechnen TAAU, Bloom und Belichtung kleiner, und das Tonemapping zieht mit begrenzter
+Schärfung auf das Fenster hoch (`fs_scaled`). Die Regelung (`pace.rs`) arbeitet innerhalb dieser Größe.
+`--set out_max=0` hebt die Grenze auf.
+
 **Optik:** `--look klar|natur|diorama` setzt Tiefenschärfe, Bloom und Schärfung
 zusammen (`LOOKS` in `passes/compose/mod.rs`); ohne gilt `dof=0`.
 
 **Vertrag fürs TAAU** (Regeln: `shaders/passes/taa/taa.wgsl`):
 
 - Der Verlauf ruhender opaker Flächen wird NICHT auf die Nachbarfarben geklemmt
-  (das löscht dünne Stämme und Blätter), solange Tiefe und Parallaxe ihn belegen.
+  (das löscht dünne Stämme und Blätter), solange Tiefe und Parallaxe ihn belegen. Was sich
+  selbst bewegt (Halme, Laub), wird enger geklemmt und vergisst schneller: sonst zieht es Spuren.
   Wer eine Fläche bewegt, setzt also `world_prev` (Wind, Morph), und wer nur ihre
   FARBE bewegt (Kaustik, wandernder Wolkenschatten), meldet das über `HDR.a`.
 - `HDR.a` = zeitliche Verlässlichkeit: 1 ruhig (Vorgabe, so schreiben es heute
@@ -741,6 +923,8 @@ pollster 1.0.3, anyhow 1.0.105. MP4 schreibt ein installiertes ffmpeg. Toolchain
 
 ## Offene Punkte
 
+- Wasser: Die Fahne der Schaumkronen ist aus der Form der Welle geschätzt, nicht mitgeführt.
+  In 1728×1052 zeigt der Fluss weniger Weiß als in 3456×2104, weil seine Flocken dort kleiner als ein Pixel sind.
 - Wasser: der Sehstrahl muss fallen (Kamera nie unter der Wasserfläche); Bäche unter
   fünf Texeln Breite sind nicht simuliert.
 - Die Fels-Verschiebung (bis 0,42 Welteinheiten) entsteht erst im Vertex-Shader:

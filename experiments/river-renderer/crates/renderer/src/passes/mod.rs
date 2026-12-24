@@ -11,6 +11,7 @@ pub mod boulders;
 pub mod clouds;
 pub mod compose;
 pub mod dof;
+pub mod life;
 pub mod light;
 pub mod probe;
 pub mod stress;
@@ -40,6 +41,7 @@ pub const SWITCHES: &[&[Switch]] = &[
     light::SWITCHES,
     // forward
     water::SWITCHES,
+    life::SWITCHES,
     // air
     clouds::SWITCHES,
     // post
@@ -61,6 +63,7 @@ pub struct Passes {
     light: light::LightPass,
     // forward
     pub water: water::WaterPass,
+    life: life::LifePass,
     // air
     clouds: clouds::CloudPass,
     // post
@@ -122,6 +125,7 @@ impl Passes {
             stress: stress::StressPass::new(init)?,
             light: light::LightPass::new(init)?,
             water: water::WaterPass::new(init)?,
+            life: life::LifePass::new(init)?,
             clouds: clouds::CloudPass::new(init)?,
             accumulate: accumulate::AccumulatePass::new(init)?,
             taa: taa::TaaPass::new(init)?,
@@ -260,9 +264,9 @@ impl Passes {
 
         // forward: liest die Kopien, schreibt HDR und Tiefe. Das Wasser hat einen
         // eigenen Pass (zweites Ziel mit der Bewegung der Oberfläche); weitere
-        // Forward-Flächen (Gischt) kommen danach in `ctx.forward(encoder)`.
+        // Forward-Flächen (Gischt, Leben) kommen danach zusammen in `ctx.forward(encoder)`.
         if !debug {
-            self.water.record(encoder, ctx);
+            self.water.record(encoder, ctx, &self.life);
         }
         ctx.trace.stage("Wasser");
 

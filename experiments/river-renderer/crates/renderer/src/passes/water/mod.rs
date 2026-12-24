@@ -76,7 +76,11 @@ pub const SWITCHES: &[Switch] = &[
         default: 8.0,
         doc: "Einlauf vor dem ersten Bild (s), nur ohne Deckel (Standbild, Film)",
     },
+    Switch { name: "water_rainbow", default: 1.0, doc: "Regenbogen in besonnter Gischt, 42° um den Gegenpunkt der Sonne (Stärke)" },
+    Switch { name: "water_splash", default: 1.0, doc: "Nasser, dunkler Fels um Fälle und Schnellen (Stärke)" },
     Switch { name: "water_spray", default: 1.0, doc: "Gischt an Fällen, Aufschlägen und Felsküsten (Stärke)" },
+    Switch { name: "water_veil", default: 1.0, doc: "Fetzen fallenden Wassers vor dem Fels (Deckung)" },
+    Switch { name: "water_veil_count", default: 1.0, doc: "Menge der Fetzen am Fall (Filmstufe 3), wirkt nach R" },
     Switch { name: "water_foam_life", default: 2.6, doc: "Lebensdauer des Schaums im Fluss (s)" },
     Switch { name: "water_swell", default: 1.0, doc: "Höhe der Dünung vor der Küste" },
     Switch {
@@ -88,10 +92,13 @@ pub const SWITCHES: &[Switch] = &[
 
 /// Wie `TILE`, `LAYERS`, `WAVES` in waves.wgsl.
 const TILE: u32 = 256;
-const LAYERS: u32 = 3;
-const WAVES: usize = 56;
+const LAYERS: u32 = 4;
+const WAVES: usize = 40;
 /// Kachelkanten der Stufen in Welteinheiten, ohne gemeinsames Vielfaches.
-const TILE_SIZE: [f32; LAYERS as usize] = [11.3, 2.7, 0.61];
+const TILE_SIZE: [f32; LAYERS as usize] = [18.7, 4.43, 1.03, 71.0];
+/// Effektivwert der Steigung und Streuung der Richtung (rad) je Stufe: Windsee, kurze Windsee,
+/// Kräuselung, lange See. Je länger die Welle, desto enger läuft sie mit dem Wind.
+const SEA: [(f32, f32); LAYERS as usize] = [(0.072, 1.35), (0.075, 1.7), (0.085, 1.9), (0.046, 1.45)];
 const NOISE: u32 = 512;
 
 pub struct WaterPass {
@@ -161,6 +168,7 @@ impl WaterPass {
             tex_entry(6, float),
             tex_entry(7, float),
             tex_entry(8, float),
+            tex_entry(9, float),
             tex_entry(10, float),
             tex_entry(11, wgpu::TextureSampleType::Uint),
         ];
@@ -178,6 +186,7 @@ impl WaterPass {
             waves: wave_view,
             sampler: sampler.clone(),
             noise: noise_view.clone(),
+            foam: view(&foam_tile(init)),
             sizes,
             flow: sim.as_ref().map_or(&none, |s| &s.flow).clone(),
             tracers: sim.as_ref().map_or([none.clone(), none.clone()], |s| s.tracers.clone()),
@@ -278,7 +287,8 @@ impl WaterPass {
         pass.draw(0..3, 0..1);
     }
 
-    pub fn record(&self, encoder: &mut wgpu::CommandEncoder, ctx: &FrameCtx) {
+    /// `life` teilt sich den Pass mit der Gischt: ein eigener lüde und schriebe das ganze Bild noch einmal.
+    pub fn record(&self, encoder: &mut wgpu::CommandEncoder, ctx: &FrameCtx, life: &super::life::LifePass) {
         let on = ctx.switches.on("water");
         if let Some(sim) = self.sim.as_ref().filter(|_| on && ctx.switches.on("water_sim")) {
             sim.record(encoder, ctx, self.sim_dirty.check(ctx, false));
@@ -326,8 +336,13 @@ impl WaterPass {
             pass.draw(0..3, 0..1);
         }
         drop(pass);
-        if let Some(spray) = self.spray.as_ref().filter(|_| on) {
-            spray.draw(&mut ctx.forward(encoder), ctx, self.sim.as_ref().map_or(0, |s| s.carried()));
+        let spray = self.spray.as_ref().filter(|_| on);
+        if spray.is_some() || life.on(ctx) {
+            let mut pass = ctx.forward(encoder);
+            if let Some(spray) = spray {
+                spray.draw(&mut pass, ctx, self.sim.as_ref().map_or(0, |s| s.carried()));
+            }
+            life.draw(&mut pass, ctx);
         }
     }
 }
@@ -344,6 +359,7 @@ struct Inputs {
     waves: wgpu::TextureView,
     sampler: wgpu::Sampler,
     noise: wgpu::TextureView,
+    foam: wgpu::TextureView,
     sizes: wgpu::Buffer,
     flow: wgpu::TextureView,
     tracers: [wgpu::TextureView; 2],
@@ -367,6 +383,7 @@ impl Inputs {
                 bind(6, &self.flow),
                 bind(7, &self.tracers[k]),
                 quality.entry(8),
+                bind(9, &self.foam),
                 bind(10, &self.share),
                 bind(11, &self.index),
             ];
@@ -537,17 +554,20 @@ fn random(state: &mut u32) -> f32 {
 fn spectrum() -> Vec<[f32; 4]> {
     let mut seed = 7;
     let mut out = Vec::with_capacity(WAVES * LAYERS as usize);
-    // Effektivwert der Steigung je Stufe: Dünung, Windsee, Kräuselung.
     let wind = crate::fields::wind::DIR;
-    for (layer, (size, rms)) in TILE_SIZE.into_iter().zip([0.050f32, 0.075, 0.085]).enumerate() {
+    for (layer, (size, (rms, turn))) in TILE_SIZE.into_iter().zip(SEA).enumerate() {
         // `wave_layer` dreht die Stufen gegeneinander; hier vorgehalten, damit in der
         // Welt alle Windsee mit dem Wind läuft.
         let heading = wind[1].atan2(wind[0]) + layer as f32 * 0.9 + 0.3;
         let slope = rms * (2.0 / WAVES as f32).sqrt();
-        for _ in 0..WAVES {
-            // 3 … 24 Wellen je Kachel, logarithmisch verteilt.
-            let m = 3.0 * 8.0f32.powf(random(&mut seed));
-            let spread = heading + (random(&mut seed) + random(&mut seed) - 1.0) * 1.9;
+        for i in 0..WAVES {
+            // 5 … 40 Wellen je Kachel, logarithmisch verteilt: Je mehr, desto weniger sieht man, dass
+            // sie sich wiederholt.
+            let m = 5.0 * 8.0f32.powf(random(&mut seed));
+            // Jede fünfte lange Welle kommt schräg: erst sich kreuzende Züge zerlegen die Kämme in
+            // kurze Stücke, sonst stünde Wellblech.
+            let cross = if turn < 1.5 && i % 4 == 0 { 1.0 } else { 0.0 };
+            let spread = heading + cross + (random(&mut seed) + random(&mut seed) - 1.0) * turn;
             let k = [(m * spread.cos()).round(), (m * spread.sin()).round()].map(|v| v * std::f32::consts::TAU / size);
             let len = k[0].hypot(k[1]).max(1e-3);
             out.push([k[0], k[1], slope / len, random(&mut seed) * std::f32::consts::TAU]);
@@ -700,10 +720,15 @@ fn noise_tile(init: &PassInit) -> wgpu::Texture {
             .collect();
         size = h;
     }
+    tile_texture(init, "water noise", &bytes)
+}
+
+/// Kachel (`NOISE`²) mit fertiger Mip-Kette.
+fn tile_texture(init: &PassInit, label: &str, bytes: &[u8]) -> wgpu::Texture {
     init.device.texture_with(
         init.queue,
         &wgpu::TextureDescriptor {
-            label: Some("water noise"),
+            label: Some(label),
             size: wgpu::Extent3d { width: NOISE, height: NOISE, depth_or_array_layers: 1 },
             mip_level_count: NOISE.ilog2() + 1,
             sample_count: 1,
@@ -713,6 +738,117 @@ fn noise_tile(init: &PassInit) -> wgpu::Texture {
             view_formats: &[],
             texture_binding_view_dimension: None,
         },
-        &bytes,
+        bytes,
     )
+}
+
+/// Schaum (512², Rgba8Unorm mit Mips): R Gewebe, G Höhe der Ballen, BA deren Gefälle
+/// (0,5 + ½ · Neigung). Das Gewebe sind die Wände von Blasenzellen in drei Größen: hell an der
+/// Wand, dunkel in der Mitte, wo zuerst Wasser durchscheint. Seine Werte sind gleich verteilt,
+/// die Schwelle 1 − d deckt also genau den Anteil d, bei jeder Dichte.
+/// Idee: Ultra-Water (Zellwände statt Rauschen) und swash (Schaum reißt aus der Mitte auf).
+fn foam_tile(init: &PassInit) -> wgpu::Texture {
+    // Bei jedem neuen Weltstand entsteht der Pass neu, die Kachel bleibt dieselbe.
+    static BYTES: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
+    tile_texture(init, "water foam", BYTES.get_or_init(foam_bytes))
+}
+
+fn foam_bytes() -> Vec<u8> {
+    let n = NOISE as usize;
+    // Abstand zur nächsten Zellwand (F2 − F1), 0 an der Wand; `m` Zellen je Kachel.
+    let wall = |u: f32, v: f32, m: i32, salt: u32| {
+        let (x, y) = (u * m as f32, v * m as f32);
+        let (i, j) = (x.floor() as i32, y.floor() as i32);
+        let (mut first, mut second) = (f32::MAX, f32::MAX);
+        for b in j - 1..=j + 1 {
+            for a in i - 1..=i + 1 {
+                let mut seed = (a.rem_euclid(m) as u32).wrapping_mul(0x9E37_79B1)
+                    ^ (b.rem_euclid(m) as u32).wrapping_mul(0x85EB_CA77)
+                    ^ salt.wrapping_mul(0xC2B2_AE3D);
+                let d = (a as f32 + random(&mut seed) - x).hypot(b as f32 + random(&mut seed) - y);
+                (first, second) = if d < first { (d, first) } else { (first, second.min(d)) };
+            }
+        }
+        (second - first).min(1.0)
+    };
+    let at = |k: usize| (((k % n) as f32 + 0.5) / n as f32, ((k / n) as f32 + 0.5) / n as f32);
+    let cells: Vec<[f32; 3]> = (0..n * n)
+        .map(|k| {
+            let (u, v) = at(k);
+            // Zellen wären sonst Vielecke mit geraden Wänden.
+            let bend = |p: f32, q: f32| 0.012 * (std::f32::consts::TAU * (3.0 * p + q)).sin();
+            let (u, v) = (u + bend(v, u), v + bend(u, 2.0 * v));
+            [wall(u, v, 9, 11), wall(u, v, 23, 12), wall(u, v, 57, 13)]
+        })
+        .collect();
+    let lace: Vec<f32> = cells.iter().map(|c| -(0.55 * c[0] + 0.30 * c[1] + 0.15 * c[2])).collect();
+    let mut order: Vec<usize> = (0..n * n).collect();
+    order.sort_unstable_by(|&a, &b| lace[a].total_cmp(&lace[b]));
+    let mut level = vec![[0.0f32; 4]; n * n];
+    for (rank, &k) in order.iter().enumerate() {
+        level[k][0] = rank as f32 / (n * n - 1) as f32;
+    }
+    let puff = |k: usize| {
+        let [a, b, c] = cells[k].map(|w| (1.8 * w).min(1.0).sqrt());
+        0.50 * a + 0.32 * b + 0.18 * c
+    };
+    let height: Vec<f32> = (0..n * n).map(puff).collect();
+    for (k, t) in level.iter_mut().enumerate() {
+        let (i, j) = (k % n, k / n);
+        let h = |i: usize, j: usize| height[(j % n) * n + i % n];
+        // Neigung über zwei Texel, in Kachelkanten / 24.
+        let slope = |d: f32| 0.5 + 0.5 * (d * n as f32 / 2.0 / 24.0).clamp(-1.0, 1.0);
+        t[1] = h(i, j);
+        t[2] = slope(h(i + 1, j) - h(i + n - 1, j));
+        t[3] = slope(h(i, j + 1) - h(i, j + n - 1));
+    }
+    let (mut bytes, mut size) = (Vec::with_capacity(n * n * 16 / 3 + 16), n);
+    loop {
+        bytes.extend(level.iter().flat_map(|c| c.map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u8)));
+        if size == 1 {
+            return bytes;
+        }
+        let half = size / 2;
+        level = (0..half * half)
+            .map(|k| {
+                let (i, j) = (2 * (k % half), 2 * (k / half));
+                let four = [j * size + i, j * size + i + 1, (j + 1) * size + i, (j + 1) * size + i + 1];
+                std::array::from_fn(|c| four.iter().map(|&q| level[q][c]).sum::<f32>() * 0.25)
+            })
+            .collect();
+        size = half;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Die Schwelle 1 − d deckt den Anteil d: So bleibt die Menge Schaum im Bild dieselbe, ob der
+    /// Shader sein Gewebe auflöst oder in der Ferne nur noch die Dichte nimmt.
+    #[test]
+    fn foam_threshold_covers_its_share() {
+        let bytes = foam_bytes();
+        let n = (NOISE * NOISE) as usize;
+        for d in [0.1f32, 0.35, 0.8] {
+            let hit = (0..n).filter(|k| bytes[4 * k] as f32 / 255.0 > 1.0 - d).count();
+            assert!((hit as f32 / n as f32 - d).abs() < 0.01, "{d}: {hit}");
+        }
+        // Volle Mip-Kette, und das Mittel der letzten Stufe ist ½.
+        assert_eq!(bytes.len(), 4 * (0..10).map(|m| (512usize >> m).pow(2)).sum::<usize>());
+        assert!(bytes[bytes.len() - 4].abs_diff(128) <= 2);
+    }
+
+    /// Die Wellen gehen auf ihrer Kachel auf, und jede Stufe hat ihre Steilheit.
+    #[test]
+    fn waves_fit_their_tiles() {
+        let waves = spectrum();
+        assert_eq!(waves.len(), WAVES * LAYERS as usize);
+        for ((size, (rms, _)), layer) in TILE_SIZE.into_iter().zip(SEA).zip(waves.chunks(WAVES)) {
+            let turns = |k: f32| k * size / std::f32::consts::TAU;
+            assert!(layer.iter().all(|w| (turns(w[0]) - turns(w[0]).round()).abs() < 1e-3));
+            let slope2: f32 = layer.iter().map(|w| 0.5 * (w[0].hypot(w[1]) * w[2]).powi(2)).sum();
+            assert!((slope2.sqrt() / rms - 1.0).abs() < 0.01, "{} statt {rms}", slope2.sqrt());
+        }
+    }
 }

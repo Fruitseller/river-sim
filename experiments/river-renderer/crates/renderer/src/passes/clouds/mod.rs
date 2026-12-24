@@ -18,6 +18,7 @@ pub const SWITCHES: &[Switch] = &[
         default: 0.0,
         doc: "Wolken: 0 halbe Auflösung, 1 volle, wirkt beim Start und nach R",
     },
+    Switch { name: "cloud_steps", default: 1.0, doc: "Schrittdichte des Wolken-Marschs (Film: 2), 0.5…4" },
     Switch { name: "cloud_temporal", default: 1.0, doc: "Wolken in halber Auflösung über vier Bilder schärfen" },
 ];
 
@@ -212,7 +213,7 @@ impl CloudPass {
     /// `surface` ist `WaterPass::surface_out`: wo eine Wolke deckt, gilt fürs TAAU
     /// deren Bewegung, nicht die des Grunds dahinter.
     pub fn record(&self, encoder: &mut wgpu::CommandEncoder, ctx: &FrameCtx, surface: &wgpu::TextureView) {
-        if !ctx.switches.on("clouds") && !ctx.switches.on("cloud_banks") {
+        if !["clouds", "cloud_banks", "cloud_deck"].iter().any(|s| ctx.switches.on(s)) {
             return;
         }
         let k = 1 - self.flip.get();

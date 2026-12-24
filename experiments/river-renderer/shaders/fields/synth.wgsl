@@ -34,6 +34,7 @@ struct Params {
 @group(3) @binding(3) var t3: texture_2d<f32>;
 @group(3) @binding(4) var t4: texture_2d<f32>;
 @group(3) @binding(5) var t5: texture_2d<f32>;
+@group(3) @binding(6) var t6: texture_2d<f32>;
 @group(3) @binding(8) var o_r32: texture_storage_2d<r32float, write>;
 @group(3) @binding(9) var o_rg32: texture_storage_2d<rg32float, write>;
 @group(3) @binding(10) var o_rgba16: texture_storage_2d<rgba16float, write>;
@@ -385,7 +386,108 @@ fn cs_talus_flood(@builtin(global_invocation_id) id: vec3<u32>) {
     textureStore(o_rgba32, c, best);
 }
 
-// Ergebnis. t0 = Höhe, t1 = Fluss, t2 = Schuttquellen, t3 = base, t4 = Masken.
+// --- Kantiger Fels ----------------------------------------------------------
+// Erosion rundet: Rippen, Bauch und Kehle gehen weich ineinander über, die Wand sieht aus wie
+// geschmolzen. Echter Fels bricht an Klüften. Je Kluftblock wird die Fläche deshalb durch die EBENE
+// ersetzt, die ihr dort am nächsten liegt; an der Kante springt sie auf die des
+// Nachbarn. Im Mittel hebt das nichts, und Rinnen, die Wasser führen, bleiben, wie sie sind.
+
+// Ebene um die Blockmitte c (uv), an p ausgewertet; `r` Radius des Ausgleichs (uv).
+fn block_plane(c: vec2<f32>, p: vec2<f32>, r: f32) -> f32 {
+    let e = textureSampleLevel(t0, samp_linear, c + vec2<f32>(r, 0.0), 0.0).r;
+    let w = textureSampleLevel(t0, samp_linear, c - vec2<f32>(r, 0.0), 0.0).r;
+    let s = textureSampleLevel(t0, samp_linear, c + vec2<f32>(0.0, r), 0.0).r;
+    let n = textureSampleLevel(t0, samp_linear, c - vec2<f32>(0.0, r), 0.0).r;
+    let o = textureSampleLevel(t0, samp_linear, c, 0.0).r;
+    return (e + w + s + n + o) / 5.0 + dot(p - c, vec2<f32>(e - w, s - n) / (2.0 * r));
+}
+
+// Fläche aus Blöcken der Weite `cell` im Kluftsystem `body`.
+fn blocks_at(xz: vec2<f32>, body: RockBody, cell: f32, seed: i32) -> f32 {
+    let q = body_turn(body, xz) / cell;
+    let base = floor(q);
+    var d1 = 9.0;
+    var d2 = 9.0;
+    var c1 = vec2<f32>(0.0);
+    var c2 = vec2<f32>(0.0);
+    for (var j = -1; j <= 1; j++) {
+        for (var i = -1; i <= 1; i++) {
+            let g = base + vec2<f32>(f32(i), f32(j));
+            let h = hash23(vec2<i32>(g), seed);
+            let c = g + 0.5 + (h.xy - 0.5) * 0.8;
+            let wide = mix(0.70, 1.40, h.z);
+            // Eckige Blöcke mit abgeschlagenen Ecken: Kasten-Metrik, dazu etwas Kreis.
+            let m = abs(q - c) * vec2<f32>(wide, 1.0 / wide);
+            let d = 0.75 * max(m.x, m.y) + 0.35 * (m.x + m.y) * 0.7;
+            if (d < d1) {
+                d2 = d1;
+                c2 = c1;
+                d1 = d;
+                c1 = c;
+            } else if (d < d2) {
+                d2 = d;
+                c2 = c;
+            }
+        }
+    }
+    let at = sim_uv(xz);
+    let back = RockBody(vec2<f32>(body.turn.x, -body.turn.y), body.cell, body.bench);
+    let r = 0.30 * cell * frame.field_rect.z;
+    let a = block_plane(sim_uv(body_turn(back, c1 * cell)), at, r);
+    let b = block_plane(sim_uv(body_turn(back, c2 * cell)), at, r);
+    let w = smoothstep(0.0, 1.0, (d2 - d1) * cell / (3.0 * surface_step()));
+    return mix(0.5 * (a + b), a, w);
+}
+
+fn surface_step() -> f32 {
+    return frame.field_rect.w / f32(textureDimensions(t0).x);
+}
+
+// Schichtterrassen: die Höhe im Paket verzerrt, streng monoton: über der harten Bank ein
+// fast ebener Absatz, darunter die steile Stufe. `run` 0…1 Ausbildung, `wide` Anteil des Absatzes
+// am Hang. Die Bänke von `rock_form` (LEDGE_FOOT) sitzen an denselben Stufen.
+fn terrace(h: f32, layer: f32, run: f32, wide: f32) -> f32 {
+    let v = fract(layer + 0.5 - LEDGE_FOOT);
+    const FLAT: f32 = 0.82;     // so viel vom Gefälle verliert der Absatz
+    let lo = 0.52 - 0.5 * wide;
+    let hi = 0.52 + 0.5 * wide;
+    let up = FLAT * wide / (1.0 - wide);
+    let d = select(select(up * (v - 1.0), up * lo - FLAT * (v - lo), v < hi), up * v, v < lo);
+    return h + run * d * strata_period();
+}
+
+fn crag(h: f32, uv: vec2<f32>, xz: vec2<f32>, flow: f32) -> f32 {
+    let e = 0.22 * frame.field_rect.z;
+    let gx = textureSampleLevel(t3, samp_linear, uv + vec2<f32>(e, 0.0), 0.0).r - textureSampleLevel(t3, samp_linear, uv - vec2<f32>(e, 0.0), 0.0).r;
+    let gy = textureSampleLevel(t3, samp_linear, uv + vec2<f32>(0.0, e), 0.0).r - textureSampleLevel(t3, samp_linear, uv - vec2<f32>(0.0, e), 0.0).r;
+    let slope = length(vec2<f32>(gx, gy)) / 0.44;
+    // Nicht, wo die Sim-Fläche gilt (Aue, Ufer), und nicht im Wiesenhang.
+    let steep = smoothstep(0.75, 1.5, slope) * textureSampleLevel(t4, samp_linear, uv, 0.0).r
+        * smoothstep(0.02, 0.35, h - frame.grid.w) * sw(SW_SURFACE_CRAG);
+    if (steep <= 0.0) {
+        return h;
+    }
+    let body = rock_body(xz);
+    let dry = 1.0 - smoothstep(0.05, 0.40, flow);
+    let big = blocks_at(xz, body, 0.85 * body.cell, 301) - h;
+    let small = blocks_at(xz, body, 0.36 * body.cell, 302) - h;
+    let limit = 0.55 * slope + 0.1;
+    let shape = 0.62 * limit * tanh(big / limit) + 0.38 * limit * tanh(small / limit);
+    var r = h + steep * dry * shape;
+    // Jeder Block ist an seiner Kluft ein Stück verworfen: die Stufen springen dort.
+    // Terrassen, wo das Gestein geschichtet ist. Sie setzen aus und leben wieder auf.
+    let province = textureSampleLevel(t6, samp_linear, uv, 0.0).r;
+    let layered = 1.0 - 0.55 * smoothstep(-0.2, 0.8, province);
+    let layer = strata_layer(r + 0.30 * (vnoise(xz * 0.55 + 9.0) - 0.5), textureSampleLevel(t5, samp_linear, uv, 0.0).r);
+    let k = i32(floor(layer + 0.5 - LEDGE_FOOT));
+    let run = smoothstep(0.20, 0.42, vnoise(xz * 0.38 + f32(k & 63) * 5.9 + 3.0));
+    let wide = mix(0.36, 0.62, hash11(k, 419));
+    r = terrace(r, layer, steep * mix(0.35, 1.0, dry) * layered * body.bench * run, wide);
+    return r;
+}
+
+// Ergebnis. t0 = Höhe, t1 = Fluss, t2 = Schuttquellen, t3 = base, t4 = Masken, t5 = sim_lithBed,
+// t6 = sim_lithProvince.
 // Ziele: Höhe (rg32, r) und Karten (rgba8, register `terrain_maps`):
 //   R Abfluss (log), G Schutt, B Abtrag/Rinne 0,5 ± , A Korn des Schutts (0 oben … 1 unten)
 @compute @workgroup_size(8, 8)
@@ -396,6 +498,8 @@ fn cs_final(@builtin(global_invocation_id) id: vec3<u32>) {
     var h = textureLoad(t0, id.xy, 0).r;
     let base = textureLoad(t3, id.xy, 0).r;
     let flow = textureLoad(t1, id.xy, 0).r;
+
+    h = crag(h, uv, xz, flow);
 
     // Hülle der Kegel: die vier Nachbar-Quellen, sonst stehen Facetten im Kegel.
     let ts = vec2<f32>(textureDimensions(t2));

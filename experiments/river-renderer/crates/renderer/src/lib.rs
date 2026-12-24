@@ -59,6 +59,11 @@ pub fn default_switches() -> Switches {
             doc: "interne Auflösung je Achse, 1 = nativ (Referenzbild immer nativ)",
         },
         switches::Switch {
+            name: "out_max",
+            default: 7.5,
+            doc: "größte Ausgabe in Megapixeln (3456×2104 = 7,3), größere Fenster zieht das Tonemapping hoch; 0 = unbegrenzt",
+        },
+        switches::Switch {
             name: "dyn_scale",
             default: 1.0,
             doc: "im Fenster mit VSync: Auflösung und Bildtakt nach der GPU-Zeit regeln (pace.rs), 0 = fest",
@@ -70,6 +75,30 @@ pub fn default_switches() -> Switches {
         },
     ]];
     Switches::new(&[FRAME, fields::SWITCHES, passes::SWITCHES].concat())
+}
+
+/// Gütestufen als Schalterlisten über den Vorgaben, wie `MOODS`. „film“ rechnet ohne Rücksicht auf den
+/// Takt: volle interne Auflösung, alle Pflanzen als Dreiecke, Fels und Wolken fein, mehr Wasser in der Luft.
+pub const QUALITY: &[(&str, &[(&str, f32)])] = &[
+    ("spiel", &[]),
+    (
+        "film",
+        &[
+            ("render_scale", 1.0),
+            ("veg_full", 1.0),
+            ("surface_detail", 2.0),
+            ("cloud_quality", 1.0),
+            ("cloud_steps", 2.0),
+            ("sun_res", 8192.0),
+            ("water_veil_count", 2.5),
+        ],
+    ),
+];
+
+/// Setzt die Schalter der Gütestufe `name`; unbekannte Namen sind ein Fehler.
+pub fn set_quality(switches: &mut Switches, name: &str) -> Result<(), String> {
+    let level = QUALITY.iter().find(|q| q.0 == name).ok_or_else(|| format!("Güte `{name}`: bekannt sind spiel, film"))?;
+    level.1.iter().try_for_each(|&(switch, value)| switches.set(switch, value))
 }
 
 /// Shader-Bibliothek samt der generierten Dateien (`generated/…`).
@@ -85,6 +114,7 @@ pub fn shader_lib(dir: &Path, switches: &Switches) -> shader::ShaderLib {
     lib.set_virtual("generated/atmosphere.wgsl", fields::light::atmosphere::wgsl());
     lib.set_virtual("generated/weather.wgsl", fields::light::weather_wgsl(switches));
     lib.set_virtual("generated/sun_h.wgsl", fields::light::sun_h_wgsl());
+    lib.set_virtual("generated/life.wgsl", passes::life::wgsl());
     lib
 }
 
@@ -94,6 +124,19 @@ pub fn internal_size(output: [u32; 2], scale: f32) -> [u32; 2] {
     output.map(|v| ((v as f32 * s).round() as u32).max(1))
 }
 
+/// Ausgabegröße zu einem Bild von `view` Pixeln: höchstens `most` Megapixel (`out_max`, 0 =
+/// unbegrenzt), Seitenverhältnis bleibt. Alles, was voll aufgelöst rechnet, wächst sonst mit
+/// dem Fenster, und auf einem 6K-Schirm sieht den Unterschied niemand.
+pub fn limited_size(view: [u32; 2], most: f32) -> [u32; 2] {
+    let pixels = view[0] as f32 * view[1] as f32 * 1e-6;
+    // Knapp darüber lohnt das Hochziehen nicht, es kostete nur Schärfe.
+    if most <= 0.0 || pixels <= 1.1 * most {
+        return view;
+    }
+    let s = (most / pixels).sqrt();
+    view.map(|v| ((v as f32 * s).round() as u32).max(1))
+}
+
 /// Halton-Phasen, bis jede Ausgabezelle Proben hat: 8 je Ausgabepixel (FSR 2), nativ 16.
 fn jitter_phases(scale: f32) -> u32 {
     ((8.0 / (scale * scale)).ceil() as u32).max(16)
@@ -101,8 +144,8 @@ fn jitter_phases(scale: f32) -> u32 {
 
 /// Schalter, die sich ändern dürfen, ohne dass der Verlauf des TAAU verfällt: Die Sonne
 /// wandert stetig (`--sun`), und das Spiel schaltet bei jedem Strich zwischen gerechneter und
-/// analytischer Strömung um, das Wasser ist ohnehin reaktiv.
-const CONTINUOUS: &[&str] = &["sun_elevation", "sun_azimuth", "water_sim"];
+/// analytischer Strömung um, das Wasser ist ohnehin reaktiv. Den Wind stellt eine Taste.
+const CONTINUOUS: &[&str] = &["sun_elevation", "sun_azimuth", "water_sim", "wind_gust", "veg_wind"];
 
 pub struct Renderer {
     scene: Arc<scene::Scene>,
@@ -186,7 +229,8 @@ impl Renderer {
         let layouts = Layouts::new(device);
         let frame = FrameBindings::new(device, &layouts);
         let fields = FieldStore::new(device, &gpu.queue, scene.clone());
-        let targets = Targets::new(device, &layouts, internal_size(size, switches.get("render_scale")), size);
+        let output = limited_size(size, switches.get("out_max"));
+        let targets = Targets::new(device, &layouts, internal_size(output, switches.get("render_scale")), output, size);
         let focus =
             scene.manifest.camera.orbit["dist"].as_f64().map_or(scene.manifest.world.world_size / 3.0, |d| d as f32);
         let shared = RefCell::new(std::mem::take(memory));
@@ -313,10 +357,10 @@ impl Renderer {
         (&self.passes.build, self.fields.upload_ms())
     }
 
-    /// Ausgabegröße (intern: `internal_size`).
+    /// Größe des Ausgabeziels (intern: `internal_size`).
     #[allow(clippy::misnamed_getters)]
     pub fn size(&self) -> [u32; 2] {
-        self.targets.output
+        self.targets.view
     }
 
     /// Größe von G-Buffer und HDR (`render_scale`).
@@ -523,7 +567,7 @@ impl Renderer {
             self.lift_changed = true;
             self.settle = [0.0; 2];
         }
-        if old.targets.output != self.targets.output || old.seen.is_none() {
+        if old.targets.output != self.targets.output || old.targets.view != self.targets.view || old.seen.is_none() {
             return;
         }
         self.passes.continue_from(&old.passes);
@@ -554,18 +598,19 @@ impl Renderer {
     }
 
     /// Legt die Ziele neu an, wenn Ausgabegröße oder interne Auflösung nicht mehr passen.
-    fn fit_targets(&mut self, gpu: &Gpu, output: [u32; 2]) {
+    fn fit_targets(&mut self, gpu: &Gpu, view: [u32; 2]) {
         let free = self.accumulated.is_none();
+        let output = if free { limited_size(view, self.switches.get("out_max")) } else { view };
         let scale = if free { self.scale.unwrap_or(self.switches.get("render_scale")) } else { 1.0 };
         let size = internal_size(output, scale);
-        if size == self.targets.size && output == self.targets.output {
+        if size == self.targets.size && output == self.targets.output && view == self.targets.view {
             return;
         }
-        self.trace.event(format!("Bildgröße {}×{}, intern {}×{}", output[0], output[1], size[0], size[1]));
+        self.trace.event(format!("Bildgröße {}×{}, intern {}×{}", view[0], view[1], size[0], size[1]));
         // Nur die interne Auflösung ist anders: Was über Bilder hinweg sammelt, liest sein
         // Vorbild einmal in der alten Größe.
         let keep = free && self.scale.is_some() && output == self.targets.output;
-        self.targets = Targets::new(&gpu.device, &self.layouts, size, output);
+        self.targets = Targets::new(&gpu.device, &self.layouts, size, output, view);
         self.passes.resize(&gpu.device, &self.targets, keep);
         if !keep {
             self.prev_view_proj = None;
@@ -624,7 +669,7 @@ impl Renderer {
     /// Rechnet die Weltfelder eines neuen Stands und wartet darauf, bevor das erste Bild zu
     /// sehen ist. Am Stück sind das rund 0,4 s GPU; ungerufen stünde so lange das erste Bild.
     pub fn first_frame(&mut self, gpu: &Gpu, camera: &Camera) {
-        let [width, height] = self.targets.output;
+        let [width, height] = self.targets.view;
         let unseen = gpu.device.texture_own(&wgpu::TextureDescriptor {
             label: Some("erstes Bild"),
             size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
@@ -650,7 +695,7 @@ impl Renderer {
         let input = FrameInput {
             camera,
             size: self.targets.size,
-            output: self.targets.output,
+            output: self.targets.view,
             time: 0.0,
             dt: 0.0,
             frame_index: 0,
@@ -700,7 +745,7 @@ impl Renderer {
         if self.settled() {
             self.passes.fields.release_then();
         }
-        self.fit_targets(gpu, self.targets.output);
+        self.fit_targets(gpu, self.targets.view);
         if self.fields_state.is_none() {
             self.trace.event("erstes Bild des Stands");
         }
@@ -716,7 +761,7 @@ impl Renderer {
             &FrameInput {
                 camera,
                 size: self.targets.size,
-                output: self.targets.output,
+                output: self.targets.view,
                 time,
                 dt,
                 frame_index: self.frame_index,

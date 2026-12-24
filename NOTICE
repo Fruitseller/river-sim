@@ -46,6 +46,17 @@ the MIT License:
   OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
   SOFTWARE.
 
+The grass blades, meadow colors and backlit turf of the Rust renderer
+(experiments/river-renderer/crates/renderer/src/passes/vegetation/blades.rs,
+shaders/passes/vegetation/tree.wgsl, shaders/common/meadow_tone.wgsl and
+shaders/passes/light/light.wgsl below experiments/river-renderer) adapt ideas and
+some constants of the example "storm-meadow" of Gaussian-Splat-Lite
+(https://github.com/WilliamLiu-1997/Gaussian-Splat-Lite), rewritten in Rust and
+WGSL (changed files). Gaussian Splat Lite, Copyright 2026 William Liu, is licensed under the Apache License,
+Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0); the full license text is
+in experiments/river-renderer/THIRD-PARTY-LICENSES.txt.
+
+
 The fonts experiments/river-renderer/crates/game/assets/Inter-Medium.otf and
 Inter-SemiBold.otf (embedded in the RiverSim app) are subsets of Inter
 (https://github.com/rsms/inter), distributed under the SIL Open Font License,

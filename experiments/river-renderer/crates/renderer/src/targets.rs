@@ -55,8 +55,10 @@ pub fn gbuffer_targets() -> [Option<wgpu::ColorTargetState>; 4] {
 pub struct Targets {
     /// Interne Auflösung (`render_scale`): G-Buffer, Tiefe, HDR.
     pub size: [u32; 2],
-    /// Ausgabegröße: Verlauf des TAAU und das Ausgabeziel.
+    /// Ausgabegröße: Verlauf des TAAU, Bloom und lokale Belichtung.
     pub output: [u32; 2],
+    /// Größe des Ausgabeziels. Über `out_max` größer als `output`: dann zieht das Tonemapping hoch.
+    pub view: [u32; 2],
     pub albedo: wgpu::TextureView,
     pub normal: wgpu::TextureView,
     pub id: wgpu::TextureView,
@@ -75,7 +77,13 @@ pub struct Targets {
 }
 
 impl Targets {
-    pub fn new(device: &wgpu::Device, layouts: &Layouts, size: [u32; 2], output: [u32; 2]) -> Targets {
+    pub fn new(
+        device: &wgpu::Device,
+        layouts: &Layouts,
+        size: [u32; 2],
+        output: [u32; 2],
+        view: [u32; 2],
+    ) -> Targets {
         use wgpu::TextureUsages as U;
         let target = |label, format, extra: U| {
             device
@@ -122,6 +130,7 @@ impl Targets {
         Targets {
             size,
             output,
+            view,
             albedo,
             normal,
             id,

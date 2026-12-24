@@ -150,6 +150,7 @@ impl FieldStage {
     /// Läuft jedes Bild; wer nur bei neuem Stand rechnet, fragt seinen `Dirty`.
     /// Liefert, ob das Gelände oder sein Fels neu ist (für `record_light`).
     pub fn record(&self, encoder: &mut wgpu::CommandEncoder, ctx: &FrameCtx) -> bool {
+        self.shelter.glide_flow(encoder, ctx);
         if ctx.world_dirty && self.ahead.replace(Ahead::Start) == Ahead::Done {
             // Schon vorausgerechnet; nur seither geänderte Schalter und die Kamera zählen.
             let quiet = FrameCtx { world_dirty: false, ..*ctx };

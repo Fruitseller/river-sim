@@ -14,19 +14,25 @@ use crate::switches::Switch;
 use crate::targets::Targets;
 
 pub const SWITCHES: &[Switch] = &[
-    Switch { name: "exposure", default: 1.8, doc: "Belichtung (Faktor auf den Belichtungsmesser)" },
+    Switch { name: "exposure", default: 1.55, doc: "Belichtung (Faktor auf den Belichtungsmesser)" },
     Switch { name: "exposure_adapt", default: 0.75, doc: "Anpassung an das einfallende Licht: 0 fest, 1 voll" },
     Switch {
         name: "local_shadows",
-        default: 0.4,
+        default: 0.65,
         doc: "Lokale Belichtung: Anteil des fehlenden Lichts, um den Bergschatten aufhellen",
     },
+    Switch {
+        name: "hold_lights",
+        default: 5.0,
+        doc: "Staucht die Lichter bei gleichem Farbton (Himmel um die Sonne, Glitzern), 0 = aus",
+    },
+    Switch { name: "gold_lights", default: 0.8, doc: "Gestauchte warme Lichter von Zitronengelb nach Gold (Faktor)" },
     Switch { name: "tonemap", default: 1.0, doc: "1 AgX, 2 ACES (Narkowicz), 0 nur Begrenzung" },
     Switch { name: "agx_contrast", default: 2.1, doc: "AgX-Look: Exponent" },
     Switch { name: "agx_toe", default: 0.1, doc: "Kontrast in den Schatten relativ zu den Lichtern" },
     Switch { name: "agx_hue", default: 0.7, doc: "Anteil des Kontrasts, der die Buntheit stehen lässt" },
-    Switch { name: "agx_saturation", default: 1.55, doc: "AgX-Look: Sättigung" },
-    Switch { name: "agx_lights", default: 0.5, doc: "Zusätzliche Sättigung in den Lichtern" },
+    Switch { name: "agx_saturation", default: 1.75, doc: "AgX-Look: Sättigung" },
+    Switch { name: "agx_lights", default: 0.6, doc: "Zusätzliche Sättigung in den Lichtern" },
 ];
 
 const BASE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba32Float;
@@ -35,8 +41,8 @@ const BASE_SCALE: u32 = 10;
 
 pub struct TonemapPass {
     device: wgpu::Device,
-    /// Quelle intern (hochgezogen) und vom TAA (geschärft).
-    pipelines: [wgpu::RenderPipeline; 2],
+    /// Quelle intern (hochgezogen), vom TAA (geschärft) und vom TAA, aber kleiner als das Ziel.
+    pipelines: [wgpu::RenderPipeline; 3],
     layout: wgpu::BindGroupLayout,
     /// Platzhalter für Ebenen, die ein Bild nicht hat.
     black: wgpu::TextureView,
@@ -85,7 +91,7 @@ impl TonemapPass {
         let module = init.shaders.module(device, "passes/tonemap/tonemap.wgsl")?;
         let full = init.layouts.image(device, Some(&layout));
         Ok(TonemapPass {
-            pipelines: ["fs_plain", "fs_resolved"].map(|entry| {
+            pipelines: ["fs_plain", "fs_resolved", "fs_scaled"].map(|entry| {
                 frame::fullscreen_pipeline_at(device, "tonemap", &module, &full, init.output_format, None, entry)
             }),
             steps: [step("cs_down")?, step("cs_blur_x")?, step("cs_coefficients")?, step("cs_blur_y")?],
@@ -130,7 +136,8 @@ impl TonemapPass {
             timestamp_writes: ctx.timestamps("post/tonemap"),
             ..Default::default()
         });
-        pass.set_pipeline(&self.pipelines[input.resolved as usize]);
+        let scaled = ctx.targets.view != ctx.targets.output;
+        pass.set_pipeline(&self.pipelines[if input.resolved { 1 + scaled as usize } else { 0 }]);
         ctx.bind_image(&mut pass, read);
         pass.set_bind_group(3, &group, &[]);
         pass.draw(0..3, 0..1);

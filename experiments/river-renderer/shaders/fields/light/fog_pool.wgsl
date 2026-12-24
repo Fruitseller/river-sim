@@ -18,11 +18,14 @@ fn cs_main(@builtin(global_invocation_id) id: vec3<u32>) {
     var low = 0.0;
     var weight = 0.0;
     var rim = 0.0;
+    var shore = 0.0;
     let here = surface_height_lod(xz, 4.0);
     for (var k = 0; k < 48; k++) {
         let r = 3.4 * sqrt((f32(k) + 0.5) / 48.0);
         let a = f32(k) * 2.39996;
-        let h = max(surface_height_lod(xz + r * vec2<f32>(cos(a), sin(a)), 4.0), sea);
+        let bare = surface_height_lod(xz + r * vec2<f32>(cos(a), sin(a)), 4.0);
+        let h = max(bare, sea);
+        shore += smoothstep(-0.3, 0.2, bare - sea) / 48.0;
         let w = exp(-(h - here) / 0.45) * (1.0 - 0.6 * r / 3.4);
         low += w * h;
         weight += w;
@@ -38,7 +41,9 @@ fn cs_main(@builtin(global_invocation_id) id: vec3<u32>) {
     let t = textureSampleLevel(temperature, samp_linear, uv, 0.0).r;
     // Unter etwa −3 °C fällt die Feuchte als Reif aus.
     let moist = smoothstep(0.15, 0.7, humid) * smoothstep(-3.0, 2.0, t);
-    let land = smoothstep(-0.3, 0.2, here - sea);
+    // Über dem Meer läuft der Nebel mit dem Landanteil im Umkreis aus. Nach der Tiefe hier allein
+    // endete er an der Schelfkante wie abgeschnitten.
+    let land = smoothstep(0.05, 0.65, shore);
     let depth = mix(0.35, 2.3, smoothstep(0.15, 0.75, rim)) * mix(0.55, 1.0, moist) * land;
     // Große Flüsse: größter Abfluss im Umkreis einer halben Einheit.
     let n = i32(frame.world.w);

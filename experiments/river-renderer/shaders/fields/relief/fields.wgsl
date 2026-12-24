@@ -229,3 +229,26 @@ fn contour_curvature(xz: vec2<f32>) -> f32 {
 fn wall_amount(slope: f32) -> f32 {
     return smoothstep(0.55, 1.5, slope) * sw(SW_SURFACE_ROCK);
 }
+
+// Wo der Schnee dichter und lückiger liegt, Mittel 0. Form (Dicke, bake.wgsl) und Farbe
+// (material.wgsl) fragen dasselbe, sonst säße die Kante der Decke neben ihrer Farbe.
+fn snow_patches(xz: vec2<f32>) -> f32 {
+    return 0.7 * (cloud(xz * 2.6, 2.6) - 0.5) + 0.35 * (cloud(xz * 9.0 + 4.0, 9.0) - 0.5)
+        // Der Wind (West) räumt in Strichen und reißt die Kante auf.
+        + 0.55 * sw(SW_SURFACE_LOOSE) * (cloud(vec2<f32>(xz.x * 1.6, xz.y * 5.5) + 47.0, 5.5) - 0.5);
+}
+
+// Wie sicher hier eine Decke liegt: ab 0 beginnt sie, bei 1 ist sie voll.
+fn snow_hold(xz: vec2<f32>, amount: f32, slope: f32) -> f32 {
+    let maps = textureSampleLevel(f_maps, samp_linear, sim_uv(xz), 0.0);
+    let hold = 1.35 * amount + 1.6 * max(0.5 - maps.b, 0.0) - 2.2 * max(maps.b - 0.5, 0.0)
+        - 1.7 * smoothstep(0.62, 1.25, slope) - 0.16 + snow_patches(xz);
+    return (hold - 0.30) / 0.75 - 1.0 + smoothstep(0.02, 0.16, amount);
+}
+
+// Dicke der Decke (Welt): in Mulden und Verwehungen tief, zum Rand hin gerundet auf null.
+fn snow_depth(xz: vec2<f32>, hold: f32) -> f32 {
+    let t = clamp(hold, 0.0, 1.0);
+    let drift = smoothstep(0.30, 0.75, cloud(vec2<f32>(xz.x * 0.9, xz.y * 2.6) + 33.0, 2.6));
+    return t * (2.0 - t) * (0.060 + 0.110 * drift);
+}

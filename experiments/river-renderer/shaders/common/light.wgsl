@@ -543,6 +543,33 @@ fn wet_at(world: vec3<f32>, n: vec3<f32>, minutes: f32) -> Wet {
     return Wet(k * exp(-dose * (0.15 + 0.85 * sun) / (6.0 * minutes)), rain_at(world));
 }
 
+// ---------------------------------------------------------------- Zirren
+
+// Zirren: Eisschleier in 9 km Höhe, eine Fläche ohne Dicke, nur vor leerem Himmel. Zum Horizont
+// hin bleiben die breiten Bänder, die Fasern wären dort feiner als ein Pixel.
+const CIRRUS_Y: f32 = 90.0;
+
+fn cirrus(origin: vec3<f32>, dir: vec3<f32>, sky: vec3<f32>) -> vec3<f32> {
+    let low = smoothstep(0.012, 0.05, dir.y);
+    if (!sw_on(SW_CIRRUS) || low <= 0.0 || origin.y >= CIRRUS_Y) {
+        return sky;
+    }
+    let g = origin.xz + dir.xz * ((CIRRUS_Y - origin.y) / dir.y) - 2.0 * cloud_drift();
+    let q = vec2<f32>(dot(g, WIND_DIR), dot(g, vec2<f32>(-WIND_DIR.y, WIND_DIR.x)));
+    let wide = textureSampleLevel(noise_volume, samp_wrap, vec3<f32>(q.x / 2600.0, 0.13, q.y / 1100.0), 0.0).a;
+    var fibre = 0.5;
+    let near = smoothstep(0.05, 0.16, dir.y);
+    if (near > 0.0) {
+        // Die Fasern liegen längs des Winds und krümmen sich mit dem breiten Muster.
+        let r = vec3<f32>(q.x / 1500.0, 0.61, (q.y + 260.0 * wide) / 330.0);
+        fibre = mix(0.5, textureSampleLevel(noise_volume, samp_wrap, r, 0.0).a, near);
+    }
+    let veil = low * smoothstep(0.42, 0.68, wide) * smoothstep(0.30, 0.72, fibre) * 0.6 * sw(SW_CIRRUS);
+    let mu = dot(dir, frame.sun_dir.xyz);
+    let light = sun_light(CIRRUS_Y) * PI * (0.6 * phase_mie(mu, 0.6) + 0.085) + 0.65 * sky_average();
+    return mix(sky, light, min(veil, 1.0));
+}
+
 // ------------------------------------------------------------ Spiegelung
 
 // Der Himmel über p in Richtung `dir`, davor die Decke des Schauers. `spread` = Öffnung
@@ -675,6 +702,9 @@ fn sun_glint(world: vec3<f32>, n: vec3<f32>, v: vec3<f32>, slope2: f32) -> vec3<
     return sun_glint_lit(world, n, v, slope2, sun_visibility(shade_point(world, n)));
 }
 
+// Dem Glanz gesetzte Grenze: das so Vielfache einer weißen Fläche in voller Sonne.
+const GLINT_WHITE: f32 = 0.4;
+
 // Dasselbe mit schon bekannter Sichtbarkeit der Sonne.
 fn sun_glint_lit(world: vec3<f32>, n: vec3<f32>, v: vec3<f32>, slope2: f32, visible: f32) -> vec3<f32> {
     let s = frame.sun_dir.xyz;
@@ -688,7 +718,11 @@ fn sun_glint_lit(world: vec3<f32>, n: vec3<f32>, v: vec3<f32>, slope2: f32, visi
     let var2 = slope2 + light_info.sun_disc.x * light_info.sun_disc.x;
     let d = exp(-(1.0 - c * c) / (c * c * var2)) / (PI * var2 * c * c * c * c);
     let f = 0.02 + 0.98 * pow(1.0 - max(dot(h, v), 0.0), 5.0);
-    return PI * sun_light(world.y) * visible * f * d / (4.0 * max(ndv, 0.05));
+    let sun = sun_light(world.y);
+    let glint = PI * visible * f * d / (4.0 * max(ndv, 0.05));
+    // Weiche Schulter: über dem Weiß des Bilds bliebe vom Glitzerpfad eine leere Fläche. So
+    // behält er seine Farbe und die Wellen darin.
+    return sun * glint / (1.0 + glint / GLINT_WHITE);
 }
 
 // Leuchtdichte, die aus Richtung `dir` an `origin` ankommt: ein Strahl durch

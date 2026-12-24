@@ -1,7 +1,7 @@
 //! Die Pflanzen-Bibliothek: EINE Stelle zwischen Mesh-Quelle und Renderer.
 //!
 //! Quellen: `flora::library` (Bäume), `flora::ground_library` (Bodenpflanzen),
-//! `clumps.rs` (Bestands-Körper für die Ferne). Alles liegt in einem Vertex- und
+//! `blades.rs` (Halme der Wiese), `clumps.rs` (Bestands-Körper für die Ferne). Alles liegt in einem Vertex- und
 //! einem Index-Puffer; ein Eintrag („Pflanzen-Mesh") ist nur seine Nummer. Wer die
 //! Meshes tauscht, ändert `entries`.
 //!
@@ -21,7 +21,7 @@ use flora::GROUND_VARIANTS;
 use flora::{GroundKind, LODS, Species};
 use glam::Vec3;
 
-use super::clumps;
+use super::{blades, clumps};
 
 /// Fester Seed: die Meshes hängen nicht an der Welt.
 const SEED: u64 = 344;
@@ -61,7 +61,7 @@ pub struct Hull {
     pub radius: f32,
     pub extinction: f32,
     pub profile: [f32; 8],
-    /// Mittlere Laubfarbe (linear), w frei.
+    /// Mittlere Laubfarbe (linear); w 1 = Halme (`blades.rs`), sonst 0.
     pub albedo: [f32; 4],
     /// Stamm: Ausschlag (Mesh-Einheiten), Frequenz (Hz); Laub ebenso. 0 = starr.
     pub wind: [f32; 4],
@@ -215,20 +215,24 @@ fn entries() -> Vec<Entry> {
     let ground = library.ground.iter().map(|g| g.map(flora::PackedMesh::unpack)).map(|p| {
         let h = p.kind.height();
         let rigid = matches!(p.kind, GroundKind::Log | GroundKind::Driftwood | GroundKind::Stump);
-        let [r, g, b] = p.albedo;
+        let [r, g, bl] = p.albedo;
         let radius = p.bounds.radius;
         let hull = Hull {
             top: h,
             radius,
             extinction: 1.0,
             profile: [radius; 8],
-            albedo: [r, g, b, 0.0],
+            albedo: [r, g, bl, 0.0],
             wind: if rigid { [0.0; 4] } else { [0.45 * h, 0.5, 0.09 * h, 1.1] },
             center: [0.0, 0.0, 0.0, if rigid { 0.0 } else { 0.5 }],
             ..Default::default()
         };
         // Ihre zwei Stufen haben so viele Dreiecke wie die groben der Bäume.
         let empty = [flora::Mesh::default(), flora::Mesh::default()];
+        if let Some(b) = blades::blades(p.kind, p.variant) {
+            let hull = Hull { top: b.top, radius: b.radius, profile: [b.radius; 8], albedo: [r, g, bl, 1.0], ..hull };
+            return Entry { lods: empty.into_iter().chain(b.lods).collect(), hull, rooted: true };
+        }
         Entry { lods: empty.into_iter().chain(p.lods).collect(), hull, rooted: true }
     });
     trees.chain(ground).chain(clumps::entries()).collect()

@@ -4,13 +4,15 @@
 //!
 //! | Feld | Format | Inhalt |
 //! | --- | --- | --- |
-//! | `wind_flow` | Rgba32Float, rund 0,5 Einheiten je Texel | r Tempo relativ zum freien Meer · g Vorsprung der Böen (Einheiten) · b Ablenkung (rad) |
+//! | `wind_flow` | Rgba16Float, rund 0,5 Einheiten je Texel | r Tempo relativ zum freien Meer · g Vorsprung der Böen (Einheiten) · b Ablenkung (rad) |
 //! | `wind_shelter` | Rgba8Unorm, 2048² | Windschatten 0…1: r am Boden, g in Höhe b (Einheiten): Kronendach, sonst 0,25 |
 //!
 //! `wind_flow` rechnet die CPU einmal je Szene aus den Sim-Höhen: Tempo aus der Form
 //! des Geländes, daraus die Ankunft einer Front, die am Westrand gerade losläuft
 //! (Eikonalgleichung |∇T| = 1/Tempo). Darum eilen Fronten im Tal voraus und fächern
-//! hinter Engen auf, ohne eigene Regeln. `wind_shelter` rechnet die GPU bei neuem
+//! hinter Engen auf, ohne eigene Regeln. Das Ergebnis liegt in `wind_flow_next`; `wind_flow`
+//! gleitet mit dem Gelände dorthin ([`Shelter::glide_flow`]), sonst stünden im Tausch-Bild alle
+//! Böen bis zu 14 Einheiten woanders. `wind_shelter` rechnet die GPU bei neuem
 //! Gelände oder Bestand (`fields/wind/shelter.wgsl`).
 
 use std::cell::Cell;
@@ -189,7 +191,7 @@ fn arrival(speed: &Grid) -> Grid {
     t
 }
 
-/// Legt beide Felder an, vor der Gruppe 1. `wind_flow` ist damit fertig, `R` rechnet nicht neu.
+/// Legt die Felder an, vor der Gruppe 1. `wind_flow_next` ist damit fertig, `R` rechnet nicht neu.
 pub fn register(init: &PassInit) -> anyhow::Result<()> {
     if init.fields.get("wind_flow").is_ok() {
         return Ok(());
@@ -198,23 +200,29 @@ pub fn register(init: &PassInit) -> anyhow::Result<()> {
     let heights: Vec<f32> = init.scene.buffer("heights")?.f32s()?.iter().map(|h| h * w.height_scale).collect();
     let f = flow(&heights, w.n, w.cell, w.sea_level * w.height_scale);
     let rect = world_rect(w);
-    init.fields.create("wind_flow", [f.n; 2], 1, F::Rgba32Float, bytemuck::cast_slice(&f.texels), rect);
+    init.fields.create("wind_flow_next", [f.n; 2], 1, F::Rgba32Float, bytemuck::cast_slice(&f.texels), rect);
     let usage = wgpu::TextureUsages::TEXTURE_BINDING
         | wgpu::TextureUsages::STORAGE_BINDING
         | wgpu::TextureUsages::COPY_DST
         | wgpu::TextureUsages::COPY_SRC;
+    let flow = texture(init.device, "wind_flow", f.n as u32, F::Rgba16Float, usage);
+    init.fields.register("wind_flow", Field::new(flow, rect));
     init.fields.register("wind_shelter", Field::new(shelter_texture(init.device, "wind_shelter", usage), rect));
     Ok(())
 }
 
 fn shelter_texture(device: &wgpu::Device, label: &str, usage: wgpu::TextureUsages) -> wgpu::Texture {
+    texture(device, label, SHELTER_RES, F::Rgba8Unorm, usage)
+}
+
+fn texture(device: &wgpu::Device, label: &str, n: u32, format: F, usage: wgpu::TextureUsages) -> wgpu::Texture {
     device.texture(&wgpu::TextureDescriptor {
         label: Some(label),
-        size: wgpu::Extent3d { width: SHELTER_RES, height: SHELTER_RES, depth_or_array_layers: 1 },
+        size: wgpu::Extent3d { width: n, height: n, depth_or_array_layers: 1 },
         mip_level_count: 1,
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
-        format: F::Rgba8Unorm,
+        format,
         usage,
         view_formats: &[],
         texture_binding_view_dimension: None,
@@ -242,6 +250,9 @@ pub struct Shelter {
     /// Gleitet das Gelände, geht `shown` mit ihm von einem Stand in den nächsten über.
     fade: Fade,
     glide: Cell<bool>,
+    /// Dasselbe für `wind_flow`: von dem, was der Vorgänger zeigte, nach `wind_flow_next`.
+    flow: Fade,
+    flow_mark: Arc<AtomicU32>,
 }
 
 impl Shelter {
@@ -264,9 +275,10 @@ impl Shelter {
         };
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("wind shelter"),
-            entries: &[storage_entry(0, F::Rgba8Unorm), tex_entry(1, float), strip],
+            entries: &[storage_entry(0, F::Rgba8Unorm), tex_entry(1, float), strip, tex_entry(3, float)],
         });
         let view = work.create_view(&Default::default());
+        let flow_next = init.fields.get("wind_flow_next")?;
         let own = (0..SHELTER_STRIPS).map(|k| {
             let row = device.buffer_with(&wgpu::util::BufferInitDescriptor {
                 label: Some("wind shelter strip"),
@@ -280,6 +292,7 @@ impl Shelter {
                     wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&view) },
                     crown.entry(1),
                     wgpu::BindGroupEntry { binding: 2, resource: row.as_entire_binding() },
+                    flow_next.entry(3),
                 ],
             })
         });
@@ -292,7 +305,23 @@ impl Shelter {
         let mark = crate::pool::filled(&shown);
         let fade = Fade::new(init, "fields/wind-fade", &shown, Some(work.clone()), 4)?;
         let (next, glide) = (Cell::new(SHELTER_STRIPS), Cell::new(false));
-        Ok(Shelter { pipeline, own, work, shown, dirty, next, mark, fade, glide })
+        let flow_shown = init.fields.get("wind_flow")?.texture;
+        let flow_mark = crate::pool::filled(&flow_shown);
+        let flow = Fade::new(init, "fields/wind-flow", &flow_shown, Some(flow_next.texture), 1)?;
+        Ok(Shelter { pipeline, own, work, shown, dirty, next, mark, fade, glide, flow, flow_mark })
+    }
+
+    /// Vor allen Lesern des Winds: `wind_flow` geht mit dem Gelände in den neuen Stand über.
+    pub fn glide_flow(&self, encoder: &mut wgpu::CommandEncoder, ctx: &FrameCtx) {
+        if ctx.world_dirty {
+            if self.flow_mark.swap(1, Ordering::Relaxed) != 0 && ctx.uniforms.settle.x < 1.0 {
+                self.flow.keep(encoder);
+                self.flow.begin(ctx);
+            } else {
+                self.flow.jump();
+            }
+        }
+        self.flow.record(encoder, ctx);
     }
 
     /// Nach dem Kronenfeld der Vegetation; `height` = das Gelände ist eben neu gerechnet.
