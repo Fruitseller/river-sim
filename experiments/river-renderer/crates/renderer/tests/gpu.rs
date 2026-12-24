@@ -379,6 +379,7 @@ fn every_place_arrives_by_the_end_of_the_glide() {
 
 /// Ein verlassenes Bett verliert seinen Zufluss über die ganze Breite zugleich: An seinem Rand, wo das Feld in den
 /// gewöhnlichen Gang ausläuft, nicht früher als in der Mitte. Auch nicht mit den elf Bit, die ein Texel davon behält.
+/// Wo diese den Beginn nicht mehr tragen, läuft der Verlust aus.
 #[test]
 fn an_abandoned_bed_loses_its_inflow_across_its_whole_width() {
     let Some(mut t) = rig("zufluss", &["height_res=512", "channel_res=512"]) else { return };
@@ -392,10 +393,12 @@ fn an_abandoned_bed_loses_its_inflow_across_its_whole_width() {
         (x / step).round() * step
     };
     let bed = |(start, w)| [half(w * start), half(1.0 - rest * w), 0.0, 0.0];
-    let beds: Vec<[f32; 4]> = (0..20).map(texel).map(bed).collect();
-    let body = "let c = vec3<f32>(0.45, 0.6, 0.75); data[id.x] = vec4<f32>(cut_from_flow(1.0, 0.0, bed_age(p.xy, c.x)), cut_from_flow(1.0, 0.0, bed_age(p.xy, c.y)), cut_from_flow(1.0, 0.0, bed_age(p.xy, c.z)), 0.0);";
+    let rim = (0..20).map(|k| (0.5, 0.1 - 0.005 * k as f32));
+    let beds: Vec<[f32; 4]> = (0..20).map(texel).chain(rim).map(bed).collect();
+    let body = "let c = vec3<f32>(0.45, 0.6, 0.75); let w = bed_share(p.xy); data[id.x] = vec4<f32>(cut_from_flow(w, 0.0, bed_age(p.xy, c.x)), cut_from_flow(w, 0.0, bed_age(p.xy, c.y)), cut_from_flow(w, 0.0, bed_age(p.xy, c.z)), 0.0);";
     let probe = Probe { fields: LIVE_FIELDS, import: "common/live.wgsl", body };
     let cut = run_points_in(&t, probe, &beds, *t.r.frame_uniforms());
+    let (cut, rim) = cut.split_at(20);
     for bed in cut.chunks(10) {
         for (k, c) in bed.iter().enumerate() {
             assert!(
@@ -406,6 +409,7 @@ fn an_abandoned_bed_loses_its_inflow_across_its_whole_width() {
             );
         }
     }
+    assert!(rim.windows(2).all(|w| w[1][2] <= w[0][2] + 1e-6) && rim[19][2] < 0.05, "{rim:?}");
     // Am Einlauf versiegt er zuerst, am Ende beide ganz. Die letzte Uhr trifft das Ende der Rampe, je nach
     // Treiber einen Rundungsschritt davor.
     let gone = cut[0][2].min(cut[10][2]) > 0.999;

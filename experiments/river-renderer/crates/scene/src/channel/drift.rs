@@ -42,8 +42,8 @@ pub(super) type Move = ([f32; 2], f32);
 pub(super) struct Before {
     origin: [f32; 2],
     side: i32,
-    bins: Vec<Vec<Station>>,
-    /// Dieselben Stützpunkte, je Lauf stromab.
+    /// Lauf und Stützpunkt in `lines`.
+    bins: Vec<Vec<[u32; 2]>>,
     lines: Vec<Vec<Station>>,
 }
 
@@ -51,16 +51,25 @@ impl Before {
     pub fn new<'a>(input: &Input, runs: impl Iterator<Item = &'a [Station]>) -> Before {
         let side = (input.n as f32 * input.cell / FAR).ceil() as i32 + 1;
         let bins = vec![Vec::new(); (side * side) as usize];
-        let lines = runs.map(|r| r.iter().filter(|s| flows(s)).copied().collect()).collect();
-        let mut before = Before { origin: input.origin, side, bins, lines };
-        for k in 0..before.lines.len() {
-            for i in 0..before.lines[k].len() {
-                let s = before.lines[k][i];
+        let mut before = Before { origin: input.origin, side, bins, lines: Vec::new() };
+        for (k, run) in runs.enumerate() {
+            let line: Vec<Station> = run.iter().filter(|s| flows(s)).copied().collect();
+            for (i, s) in line.iter().enumerate() {
                 let [x, z] = before.bin(s.pos);
-                before.bins[(z * side + x) as usize].push(s);
+                before.bins[(z * side + x) as usize].push([k as u32, i as u32]);
             }
+            before.lines.push(line);
         }
         before
+    }
+
+    /// Die Stützpunkte in den Fächern um `p`.
+    fn around(&self, p: [f32; 2]) -> impl Iterator<Item = &Station> {
+        let [i, j] = self.bin(p);
+        let within = move |v: i32| (v - 1).max(0)..=(v + 1).min(self.side - 1);
+        within(j)
+            .flat_map(move |j| within(i).flat_map(move |i| &self.bins[(j * self.side + i) as usize]))
+            .map(|&[k, i]| &self.lines[k as usize][i as usize])
     }
 
     /// Die sichtbaren Läufe, jeder stromab.
@@ -80,11 +89,7 @@ impl Before {
 
     /// Dasselbe für jeden Lauf, der breiter ist als `least` (Welt).
     pub fn near(&self, s: &Station, least: f32) -> [f32; 2] {
-        let [i, j] = self.bin(s.pos);
-        (j - 1..=j + 1)
-            .flat_map(|j| (i - 1..=i + 1).map(move |i| [i, j]))
-            .filter(|b| b.iter().all(|c| (0..self.side).contains(c)))
-            .flat_map(|[i, j]| &self.bins[(j * self.side + i) as usize])
+        self.around(s.pos)
             .filter(|o| wide(o) > least)
             .map(|o| ((o.pos[0] - s.pos[0]).hypot(o.pos[1] - s.pos[1]), o.half[0].max(o.half[1])))
             .fold([FAR; 2], |[mid, edge], (d, half)| [mid.min(d), edge.min((d - half).max(0.0))])
@@ -92,19 +97,14 @@ impl Before {
 
     /// Nächster alter Stützpunkt derselben Richtung und ähnlicher Breite.
     fn find(&self, s: &Station) -> Option<&Station> {
-        let [i, j] = self.bin(s.pos);
         let far = FAR.min(WIDTHS * wide(s));
         let mut best: Option<(f32, &Station)> = None;
-        for j in (j - 1).max(0)..=(j + 1).min(self.side - 1) {
-            for i in (i - 1).max(0)..=(i + 1).min(self.side - 1) {
-                for o in &self.bins[(j * self.side + i) as usize] {
-                    let d = (o.pos[0] - s.pos[0]).hypot(o.pos[1] - s.pos[1]);
-                    let along = o.tan[0] * s.tan[0] + o.tan[1] * s.tan[1];
-                    let like = (wide(o) / wide(s)).clamp(0.01, 100.0);
-                    if d < best.map_or(far, |b| b.0) && along > 0.5 && (0.4..2.5).contains(&like) {
-                        best = Some((d, o));
-                    }
-                }
+        for o in self.around(s.pos) {
+            let d = (o.pos[0] - s.pos[0]).hypot(o.pos[1] - s.pos[1]);
+            let along = o.tan[0] * s.tan[0] + o.tan[1] * s.tan[1];
+            let like = (wide(o) / wide(s)).clamp(0.01, 100.0);
+            if d < best.map_or(far, |b| b.0) && along > 0.5 && (0.4..2.5).contains(&like) {
+                best = Some((d, o));
             }
         }
         best.map(|b| b.1)
