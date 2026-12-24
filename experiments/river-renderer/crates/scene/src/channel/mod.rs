@@ -220,12 +220,15 @@ fn add_arms(input: &mut Input, quality: &quality::Quality, rivers: &mut Vec<Vec<
 /// Alle Wasserfelder (`WaterFields`).
 pub fn fields(scene: &Scene, params: &Params) -> Result<WaterFields, SceneError> {
     let mut input = Input::new(scene)?;
-    let (quality, mut rivers) = build(scene, &mut input, params)?;
+    let (quality, mut rivers) = running(scene, &input, params, &mut Default::default())?;
     let mut fans = delta::Memory::default();
     fans.step(&input, scene.manifest.world.year, &rivers);
     fans.open(&input, &mut rivers);
     let delta = fans.relief(&input);
-    let (ground, still) = (raster::Ground::new(&input), still::StillWater::new(&input));
+    let ground = raster::Ground::new(&input);
+    let arms = crate::floodplain::visible_arms(scene, &input, &rivers)?;
+    add_arms(&mut input, &quality, &mut rivers, &arms);
+    let still = still::StillWater::with_deltas(&input, &fans.below(&input));
     Ok(WaterFields { delta, ..raster::rasterize(&input, &quality, &rivers, params, ground, still) })
 }
 

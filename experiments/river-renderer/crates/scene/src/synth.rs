@@ -214,3 +214,28 @@ pub(crate) fn look_at(eye: [f32; 3], target: [f32; 3]) -> [f32; 16] {
         eye[0], eye[1], eye[2], 1.0,
     ]
 }
+
+/// Die Szene mit gerader Küste quer durch die Welt, davor flaches, dann tiefes Meer und vor der Mündung (x ≈ 4, z = 12)
+/// eine Platte, aus der ein Delta wird.
+pub fn with_delta(n: usize) -> crate::Scene {
+    static COUNT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let count = COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let dir = std::env::temp_dir().join(format!("rr-synth-delta-{}-{count}", std::process::id()));
+    write(&dir, n).expect("Synth-Szene");
+    let mut scene = crate::Scene::load(&dir).expect("Synth-Szene");
+    let _ = std::fs::remove_dir_all(&dir);
+    let w = scene.manifest.world.clone();
+    let up = |k: usize| {
+        let [x, z] = [w.grid_origin[0] + (k % w.n) as f32 * w.cell, w.grid_origin[1] + (k / w.n) as f32 * w.cell];
+        match (z - 12.0) / w.cell {
+            _ if ((x - 3.5) / 3.5).hypot((z - 18.6) / 3.8) < 1.0 => 0.02,
+            off if off < 0.0 => 0.03 - 0.06 * off,
+            off => -(0.15 * off).min(0.3).max(0.12 * (off - 14.0)).min(3.0),
+        }
+    };
+    for name in ["heights", "filled"] {
+        let h: Vec<f32> = (0..w.n * w.n).map(|k| w.sea_level + up(k) / w.height_scale).collect();
+        scene.buffers.get_mut(name).expect("Höhen").bytes = bytemuck::cast_slice(&h).to_vec();
+    }
+    scene
+}

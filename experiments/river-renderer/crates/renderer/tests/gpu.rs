@@ -3274,27 +3274,7 @@ fn the_height_shows_the_delta_of_a_river() {
     if std::env::var_os("RR_GPU_TESTS").is_none() {
         return;
     }
-    // Küste quer durch die Welt, davor flaches, dann tiefes Meer und vor der Mündung (x ≈ 4, z = 12) eine Platte.
-    let plate_scene = || {
-        let dir = std::env::temp_dir().join(format!("rr-gpu-test-delta-{}", std::process::id()));
-        scene::synth::write(&dir, 256).unwrap();
-        let mut scene = scene::Scene::load(&dir).unwrap();
-        let _ = std::fs::remove_dir_all(&dir);
-        let w = scene.manifest.world.clone();
-        let up = |k: usize| {
-            let [x, z] = [w.grid_origin[0] + (k % w.n) as f32 * w.cell, w.grid_origin[1] + (k / w.n) as f32 * w.cell];
-            match (z - 12.0) / w.cell {
-                _ if ((x - 3.5) / 3.5).hypot((z - 18.6) / 3.8) < 1.0 => 0.02,
-                off if off < 0.0 => 0.03 - 0.06 * off,
-                off => -(0.15 * off).min(0.3).max(0.12 * (off - 14.0)).min(3.0),
-            }
-        };
-        for name in ["heights", "filled"] {
-            let h: Vec<f32> = (0..w.n * w.n).map(|k| w.sea_level + up(k) / w.height_scale).collect();
-            scene.buffers.get_mut(name).unwrap().bytes = bytemuck::cast_slice(&h).to_vec();
-        }
-        scene
-    };
+    let plate_scene = || scene::synth::with_delta(256);
     let (scene, res) = (plate_scene(), 1024);
     let w = scene.manifest.world.clone();
     let params = scene::channel::Params { res: 1024, ..Default::default() };

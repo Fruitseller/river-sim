@@ -48,6 +48,7 @@ pub struct StillWater {
 }
 
 impl StillWater {
+    #[cfg(test)]
     pub fn new(input: &Input) -> StillWater {
         StillWater::with_deltas(input, &[])
     }

@@ -36,6 +36,9 @@ const SHALLOW: [f32; 2] = [0.35, 0.55];
 const LAND: [f32; 2] = [0.12, 0.24];
 /// So weit (Halbachsen) deckt ein Fächer seine Platte, ganz bis zum ersten Wert.
 const EDGE: [f32; 2] = [1.25, 1.6];
+/// So weit (Welt) deckt er neben dem Rand einer Rinne oder Sandzunge, und um die Mündung über ihre Breite hinaus.
+const BESIDE: f32 = 0.55;
+const BEACH: f32 = 1.1;
 /// Weiter (Zellen) verlegt, ist es eine neue Mündung.
 const MOVED: f32 = 8.0;
 /// Tiefe der Hauptrinne (Welt).
@@ -187,11 +190,9 @@ impl Memory {
             };
             let wide = EDGE[1] * s.half[0].max(s.half[1]) / input.cell;
             let plate = around(input, cells(input, s.centre), wide).filter(|&k| on(k));
-            // Sandzungen und der Strand an der Mündung, so weit wie in `Built::at`.
-            let spits = Built::new(fan).spits.into_iter().flatten().map(|at| (at.0, at.1 + 0.5));
-            let sand = spits.chain([(s.mouth, s.width + 1.1)]);
-            let sand = sand.flat_map(|(at, far)| around(input, cells(input, at), far / input.cell));
-            plate.chain(sand).filter(|&k| input.h[k] - input.sea < LAND[1]).for_each(|k| out[k] = true);
+            let beside = Built::new(fan).beside_plate();
+            let beside = beside.into_iter().flat_map(|(at, far)| around(input, cells(input, at), far / input.cell));
+            plate.chain(beside).filter(|&k| input.h[k] - input.sea < LAND[1]).for_each(|k| out[k] = true);
         }
         out
     }
@@ -534,14 +535,10 @@ struct Patch {
 }
 
 impl Patch {
-    fn new(input: &Input, s: &Shape) -> Option<Patch> {
-        let frame = Frame::new(s);
-        let reach = 1.8 * s.half[0].max(s.half[1]) + 1.2;
-        let spits = s.spit.iter().enumerate().map(|(k, v)| {
-            let (from, to) = frame.spit(2.0 * k as f32 - 1.0, v[0]);
-            (add(from, to, v[1]), 0.8)
-        });
-        let places: Vec<_> = spits.chain([(s.centre, reach), (s.mouth, s.width + 0.8)]).collect();
+    fn new(input: &Input, built: &Built) -> Option<Patch> {
+        let s = &built.fan.shape;
+        let mut places = built.beside_plate();
+        places.push((s.centre, 1.8 * s.half[0].max(s.half[1]) + 1.2));
         let edge = |c: usize, sign: f32| places.iter().map(move |(p, r)| sign * cells(input, *p)[c] + r / input.cell);
         let low = [0, 1].map(|c| (-edge(c, -1.0).fold(f32::MIN, f32::max)).max(0.0) as usize);
         let high = [0, 1].map(|c| edge(c, 1.0).fold(f32::MIN, f32::max).max(0.0) as usize + 2);
@@ -601,6 +598,14 @@ impl Built<'_> {
         Built { fan, frame, trunk, arms, spits, size: (s.half[0] * s.half[1]).sqrt() }
     }
 
+    /// Orte und Umkreise, die der Fächer neben seiner Platte deckt: Rinnen, Sandzungen, der Strand an der Mündung.
+    fn beside_plate(&self) -> Vec<([f32; 2], f32)> {
+        let ways = self.arms.iter().chain(&self.spits).chain([&self.trunk]).flatten();
+        let mut out: Vec<_> = ways.map(|&(at, half, _)| (at, half + BESIDE)).collect();
+        out.push((self.fan.shape.mouth, self.fan.shape.width + BEACH));
+        out
+    }
+
     fn at(&self, p: [f32; 2], base: f32, inside: f32, touched: f32) -> (f32, f32) {
         let (s, f) = (&self.fan.shape, &self.frame);
         let e = [p[0] - s.centre[0], p[1] - s.centre[1]];
@@ -614,20 +619,20 @@ impl Built<'_> {
         }
         let plate = 1.0 - smoothstep(EDGE[0], EDGE[1], x.hypot(y));
         let (trunk, trunk_half, trunk_deep) = beside(&self.trunk, p);
-        let corridor = 1.0 - smoothstep(trunk_half + 0.2, trunk_half + 0.55, trunk);
+        let corridor = 1.0 - smoothstep(trunk_half + 0.2, trunk_half + BESIDE, trunk);
         let tongues = [0, 1].map(|k| {
             let (d, half, _) = beside(&self.spits[k], p);
             (d, half, s.spit[k][2])
         });
         let arms: Vec<_> = self.arms.iter().map(|arm| beside(arm, p)).collect();
         let bank = arms.iter().map(|&(d, half, _)| (d - half).max(0.0)).fold(f32::MAX, f32::min);
-        let corridor = corridor.max(1.0 - smoothstep(0.2, 0.55, bank));
+        let corridor = corridor.max(1.0 - smoothstep(0.2, BESIDE, bank));
         let near = tongues
             .iter()
             .map(|&(d, half, on)| on * (1.0 - smoothstep(half + 0.15, half + 0.5, d)))
             .fold(0.0, f32::max);
         // Der Sand zu beiden Seiten der Mündung ist in der Sim aus ganzen Zellen gesetzt.
-        let beach = 1.0 - smoothstep(s.width + 0.5, s.width + 1.1, dist(p, s.mouth));
+        let beach = 1.0 - smoothstep(s.width + 0.5, s.width + BEACH, dist(p, s.mouth));
         let on = s.grown * plate.max(corridor * s.flow).max(near).max(beach) * gate;
         if on <= 0.0 {
             return (0.0, 0.0);
@@ -684,8 +689,8 @@ fn relief(input: &Input, fans: &[Fan]) -> Relief {
     let mut order: Vec<&Fan> = fans.iter().collect();
     order.sort_by(|a, b| a.shape.flow.total_cmp(&b.shape.flow));
     for fan in order {
-        let Some(patch) = Patch::new(input, &fan.shape) else { continue };
         let built = Built::new(fan);
+        let Some(patch) = Patch::new(input, &built) else { continue };
         for j in 0..FINE * patch.n {
             for i in 0..FINE * patch.n {
                 let t = [FINE * patch.from[0] + i, FINE * patch.from[1] + j];
@@ -1008,6 +1013,35 @@ mod tests {
         assert!(!shown(&mut memory, &washed, 3000.0, &elsewhere).data.is_empty(), "auf einen Schlag fort");
         let gone = (1..30).map(|k| shown(&mut memory, &washed, 3000.0 + 20.0 * k as f64, &elsewhere)).last().unwrap();
         assert!(gone.data.is_empty());
+    }
+
+    /// Die Umgebung, in der ein Fächer gerechnet wird, fasst ihn ganz. Sonst endete er dort an einer geraden Kante.
+    #[test]
+    fn a_fan_ends_inside_its_patch() {
+        let small = [2.6, 3.2, 4.0].map(|half| (ROW, Some(([COAST + 2.0 * half + 3.0, ROW], [half, 0.9 * half]))));
+        for (row, plate) in places().chain(small) {
+            let (input, memory, _) = fan(row, plate, 0.3);
+            for (width, turn) in (0..24).map(|k| (0.5 + 0.7 * (k % 4) as f32, k as f32)) {
+                // Dieselbe Platte, von anderswo aus erreicht: Dann bestimmen Mündung und Zungen den Rand.
+                let mut fan = memory.fans[0];
+                let far = add([0.0; 2], [turn.cos(), turn.sin()], 0.8 * fan.shape.half[0] + 0.3 * turn);
+                fan.shape = Shape { mouth: add(fan.shape.centre, far, 1.0), width, ..fan.shape };
+                fan.shape.spit.iter_mut().for_each(|s| *s = [s[0], 1.0 + 0.2 * turn, 1.0]);
+                let built = Built::new(&fan);
+                let patch = Patch::new(&input, &built).expect("Umgebung");
+                let last = FINE * patch.n - 1;
+                for (i, j) in (0..=last).flat_map(|k| [(k, 0), (k, last), (0, k), (last, k)]) {
+                    let t = [FINE * patch.from[0] + i, FINE * patch.from[1] + j];
+                    if t.iter().any(|&t| t == 0 || t == FINE * N - 1) {
+                        continue; // Dort endet die Welt.
+                    }
+                    let p = t.map(|t| ((t as f32 + 0.5) / FINE as f32 - 0.5) * CELL);
+                    // Flach und ungestört: Nur die Form selbst begrenzt ihn dort.
+                    let on = built.at(p, 0.0, 0.0, 0.0).1;
+                    assert!(on == 0.0, "Breite {width}, Richtung {turn}: Deckung {on} am Rand");
+                }
+            }
+        }
     }
 
     /// Unter kleinen Platten fehlte das Meer, ihre Rinnen waren trockene Gruben.
