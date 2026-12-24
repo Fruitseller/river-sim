@@ -97,6 +97,7 @@ final class ReliefSignal: XCTestCase {
         let t = Terrain(allocating: c, seed: 1)
         let cases: [(signal: Double, expected: Double, why: String)] = [
             (0.06, 0, "genau auf Ziel: Defizit 0 hebt nicht"),
+            (0.2, 0, "über Ziel: der Servo senkt nicht"),
             (0, 0.003, "ebenes Land"),
             (-0.5, 0.004, "negatives Signal: Deckel, nicht darüber hinaus"),
         ]

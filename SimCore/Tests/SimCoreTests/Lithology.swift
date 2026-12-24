@@ -158,7 +158,10 @@ final class Lithology: XCTestCase {
         let other = Terrain(config: c, seed: 7)
 
         XCTAssertEqual(a.lithHardness.count, c.count, "Gesteinsfeld fehlt")
-        XCTAssertNotEqual(a.lithHardness, other.lithHardness, "Feld hängt nicht am Seed")
+        // Die fixen Anteile: `lithHardness` selbst hängt auch an der Höhe und
+        // unterschiede sich je Seed auch bei gleichem Gestein.
+        XCTAssertNotEqual(a.state.lithBed, other.state.lithBed, "Schichtebene hängt nicht am Seed")
+        XCTAssertNotEqual(a.state.lithProvince, other.state.lithProvince, "Provinzen hängen nicht am Seed")
 
         // Das Feld nutzt seine Spanne wirklich aus (sonst wäre alles ein
         // Einheitsgestein mit ±ε und die Wirkung wäre nicht messbar).
