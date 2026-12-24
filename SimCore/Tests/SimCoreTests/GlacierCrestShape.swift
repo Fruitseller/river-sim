@@ -148,10 +148,10 @@ final class GlacierCrestShape: XCTestCase {
 
     /// Anteil des Landes über der Firn-Grenze des Eises
     /// (`sea + (T₀ − iceFirnTemp)/Γ`).
-    func firnShare(_ t: Terrain) -> Double {
-        let c = t.cfg, firn = Glacier.firnLine(c)
-        let land = t.h.filter { $0 > c.sea }.count
-        return Double(t.h.filter { $0 > firn }.count) / Double(max(1, land))
+    func firnShare(_ h: [Double], _ c: SimConfig) -> Double {
+        let firn = Glacier.firnLine(c)
+        let land = h.filter { $0 > c.sea }.count
+        return Double(h.filter { $0 > firn }.count) / Double(max(1, land))
     }
 
     /// **Wächter der Produktions-Kalibrierung** (Issue #174, Nachkalibrierung der
@@ -166,7 +166,7 @@ final class GlacierCrestShape: XCTestCase {
     func testProductionCrestCarriesGlaciersNotACap() {
         let world = ProductionWorld.of(1337)
         defer { world.assertUntouched() }
-        let share = firnShare(world.copy(of: world.start))
+        let share = firnShare(world.start.h, world.config)
         XCTAssertGreaterThan(share, 0.008, "kaum Land über der Firn-Grenze: kein Nährgebiet")
         XCTAssertLessThan(share, 0.022, "zu viel Land über der Firn-Grenze (#35: ~1,5 %): Eiskappe")
         let m = stats(world.end, "wächter s1337 dt1000")
@@ -256,7 +256,7 @@ final class GlacierCrestShape: XCTestCase {
                 let c = Glacier.variant(v, of: SimConfig.production)
                 let t = Terrain(config: c, seed: seed, settleYears: SimConfig.productionSettleYears)
                 let firn = Glacier.firnLine(c)
-                print(String(format: "FIRN s%d %@ | h %.4f | Land darüber %.2f %%", seed, v, firn, 100 * firnShare(t)))
+                print(String(format: "FIRN s%d %@ | h %.4f | Land darüber %.2f %%", seed, v, firn, 100 * firnShare(t.h, t.cfg)))
                 do {
                     let nn = t.cfg.n, ss = 2 * RenderContract.heightScale / t.cfg.cellSize
                     var above = 0, s07 = 0, s10 = 0, s14 = 0

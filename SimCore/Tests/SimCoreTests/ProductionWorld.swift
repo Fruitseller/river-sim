@@ -55,10 +55,12 @@ final class ProductionWorld {
 
     var config: SimConfig { terrain.cfg }
 
-    // Jeder Stand holt zuerst den davor: die Welt läuft nur vorwärts.
+    // Jeder Stand holt zuerst den davor: die Welt läuft nur vorwärts. Der eisfreie Arm hält
+    // nur `end`, und das meldet jeder Zugriff gleich, unabhängig von der Reihenfolge der Tests.
 
     /// Jahr 0, nach dem Einlauf.
     private(set) lazy var start: TerrainState = {
+        precondition(self.config.iceEnabled, "Zwischenstände gibt es nur vom Arm mit Eis")
         return self.advanced(to: 0).state
     }()
 
@@ -72,10 +74,10 @@ final class ProductionWorld {
         return self.advanced(to: 5_000).state
     }()
 
-    /// Jahr 20.000, nur lesen. Vom eisfreien Arm braucht kein Test einen Stand
-    /// davor, er hält deshalb keinen.
+    /// Jahr 20.000, nur lesen. Eine geteilte Welt hält vorher alle Zwischenstände fest, der
+    /// nächste Test könnte sie brauchen.
     private(set) lazy var end: Terrain = {
-        if self.config.iceEnabled { _ = self.at5000 }
+        if self.config.iceEnabled && Self.sharedSeeds.contains(self.terrain.seed) { _ = self.at5000 }
         let t = self.advanced(to: 20_000)
         self.fingerprint = t.fingerprint()
         return t
@@ -83,6 +85,7 @@ final class ProductionWorld {
 
     /// Mäander-Kennzahlen über Jahr 10.000–20.000 (nur Eis-Arm).
     var meanderWindow: ZielbildMetrics.MeanderWindow {
+        precondition(config.iceEnabled, "Das Zeitmittel gibt es nur vom Arm mit Eis")
         _ = end
         return timeMean.result[0]
     }
