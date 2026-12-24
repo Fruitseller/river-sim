@@ -2,16 +2,14 @@ import Foundation
 import SimCore
 
 /// Sedimentfahnen der großen Flüsse im Meer (Issue #174, Paket C): die
-/// Trübungsdichte 0…1 je Meereszelle, wie `ocean.gdshader` sie zeichnet.
+/// Trübungsdichte 0…1 je Meereszelle.
 ///
-/// Die Fahne entsteht HIER und nicht im Shader. Vorher legte der Shader eine
-/// einzelne Quellzelle je Mündung über eine Mip-Kette aus und zog sie entlang
-/// einer festen Strömung auf: die Fahne wurde mit jeder Stufe breiter und las
-/// sich aus der Ferne als brauner Rauchfächer, der unabhängig von der Küste ins
-/// offene Meer reichte. Jetzt läuft die Trübung als Pfad über die Meereszellen
-/// KÜSTENNAH ab der Mündung: ein schmales Band an der Küste entlang
-/// (`WaterRender.plumeBandCells`), das mit der Pfadlänge abklingt. Der Shader
-/// liest die fertige Dichte nur noch (eine Abfrage, leicht weichgezeichnet).
+/// Die Trübung läuft als Pfad über die Meereszellen KÜSTENNAH ab der Mündung:
+/// ein schmales Band an der Küste entlang (`WaterRender.plumeBandCells`), das
+/// mit der Pfadlänge abklingt. Verworfen: eine einzelne Quellzelle je Mündung,
+/// beim Zeichnen entlang einer festen Strömung aufgezogen. Sie las sich aus der
+/// Ferne als brauner Rauchfächer, der unabhängig von der Küste ins offene Meer
+/// reichte.
 ///
 /// Die Küstenströmung bevorzugt eine Richtung (`WaterRender.plumeUpstreamPenalty`,
 /// dieselbe Drift wie die Ozean-Wellen): stromauf klingt die Fahne schneller
@@ -99,7 +97,7 @@ public enum SedimentPlume {
         return discharge * load
     }
 
-    /// n×n-Dichtefeld (row-major, Float32 für die Textur des Ozean-Shaders):
+    /// n×n-Dichtefeld (row-major):
     /// 0 außerhalb der Fahnen. Überlappen zwei Fahnen, zählt die dichtere.
     public static func field(_ terrain: Terrain) -> [Float] {
         let n = terrain.cfg.n

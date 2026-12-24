@@ -127,7 +127,7 @@ enum RiverWidening {
                         let t = tj * n + ti
                         if t != k && abs(ph[t] - level) >= tolerance { continue }
                         // Kern mit dem alten Gefälle je Zelle Abstand, dahinter eine
-                        // Zelle Schulter bis 0: die Kontur im Shader-Fenster liegt
+                        // Zelle Schulter bis 0: die sichtbare Kontur liegt
                         // dann rund einen halben Radius außerhalb des Kerns.
                         let v = d <= radius ? s - falloff * d : core * (1 - (d - radius) / shoulder)
                         if v > po[t] { po[t] = v }

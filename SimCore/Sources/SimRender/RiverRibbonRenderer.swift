@@ -441,8 +441,7 @@ public final class RiverRibbonRenderer {
             }
             // KASKADEN-Übergabe (WaterRender.cascadeWeight): an Steilstrecken
             // blendet das Band aus — dort malt das Raster, dessen Deckel im
-            // Wasserfeld über DIESELBE Funktion entfällt. Ein 3D-Band verliert
-            // an Kaskaden gegen das Render-Mesh (Zacken statt Lauf). Zwei
+            // Wasserfeld über DIESELBE Funktion entfällt. Zwei
             // Pässe: lokale Neigung (±2 Samples ≈ 1 Zelle), dann MAX-Dilatation
             // ±4 Samples (~2 Zellen) — STUFENBECKEN sind selbst eben, gehören
             // aber zur Kaskade; ohne die Dilatation blieben ihre flachen
@@ -1275,14 +1274,13 @@ public final class RiverRibbonRenderer {
     /// `bandCoverage` ein (Maximum je Zelle — Bänder dürfen sich überlagern,
     /// doppelt gedeckelt wird trotzdem nicht).
     ///
-    /// Gestempelt wird der Streifen, nicht ein Kreis um den Stützpunkt: das
-    /// Quad zwischen zwei Stützpunkten ist ein Streifen, die Stützpunkte liegen
-    /// aber bis zu ~1,5 Zellen auseinander. Kreise um die Punkte lassen die
+    /// Gestempelt wird der Streifen zwischen zwei Stützpunkten, nicht ein Kreis
+    /// um den Stützpunkt: die Stützpunkte liegen bis zu ~1,5 Zellen auseinander. Kreise um die Punkte lassen die
     /// Streifenkante dazwischen frei, sobald der Krümmungs-Deckel die Halbbreite
     /// klein macht (ab ~0,3 Zellen); dort bliebe Raster-Wasser UNTER dem Band
     /// stehen (Doppelung statt Lücke — harmlos, aber falsch gemeldet).
     /// Deshalb Abstand zur STRECKE, mit entlang der Strecke interpolierter
-    /// Halbbreite und Alpha: beides läuft im Quad ebenso linear.
+    /// Halbbreite und Alpha.
     ///
     /// `+ 0.5`: eine Zelle gilt als gedeckt, sobald ihr MITTELPUNKT höchstens
     /// eine halbe Zelle neben der gemalten Fläche liegt.
@@ -1292,10 +1290,9 @@ public final class RiverRibbonRenderer {
     /// `hw + 0.5` um den Stützpunkt) — die ist nötig, damit zwei aufeinander
     /// folgende Segmente an der Naht lückenlos decken, auch wenn die
     /// Zentrumslinie dort abknickt. An den zwei Band-ENDEN gibt es keine Naht:
-    /// das Quad endet mit einer GERADEN Kante quer zum letzten Segment (die
-    /// Tangente dort ist genau dessen Richtung, s. `emitRibbon`). Dort deckte
-    /// die Kappe bis zu `hw` Zellen HINTER dem Bandende Fläche, die kein Quad
-    /// malt — dieselbe Fehlerklasse wie die ungedeckelte Breite (Deckung melden,
+    /// das Band endet mit einer GERADEN Kante quer zum letzten Segment. Dort
+    /// deckte die Kappe bis zu `hw` Zellen HINTER dem Bandende Fläche, auf der
+    /// kein Band liegt — dieselbe Fehlerklasse wie die ungedeckelte Breite (Deckung melden,
     /// wo kein Band entsteht), nur auf die Enden reduziert. Deshalb längs nur
     /// die halbe Zelle Überhang aus der Regel oben, quer weiter `hw + 0.5`.
     private func stampCoverage(fromX: Double, fromZ: Double,

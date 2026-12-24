@@ -1,7 +1,7 @@
 import Foundation
 import SimCore
 
-// Gemeinsame Werkzeuge der godot-freien Render-Aufbereitung (Issues #53/#80).
+// Gemeinsame Werkzeuge der Render-Aufbereitung (Issues #53/#80).
 //
 // Hier steht, was MEHRERE Render-Module brauchen — sonst hätte jedes eine
 // eigene Kopie, und die beiden Wasser-Pfade (Raster-Feld und Band-Geometrie)
@@ -90,11 +90,8 @@ func smoothstep(_ edge0: Double, _ edge1: Double, _ x: Double) -> Double {
 /// ihn durch. Wer eine dieser Stufen umstellt, verliert diese unbeabsichtigte
 /// Absicherung — der letzte Schritt hält jetzt unabhängig davon.
 ///
-/// Dass ungültige Zahlen hier nicht als „kann nicht passieren" gelten, steht im
-/// Modul selbst: `TerrainDiagnostics` zählt sie (Kennzahl `invalid`), malt sie
-/// in der Δ-Karte magenta, und `Main.gd` warnt darüber. Ein Abbruch der
-/// Extension wäre die schlechtere Antwort als ein sichtbar falsches Pixel.
-/// NaN wird deshalb zu 0, ±∞ zu 0 bzw. 255.
+/// Ein Abbruch des Spiels wäre die schlechtere Antwort als ein sichtbar
+/// falsches Pixel: NaN wird deshalb zu 0, ±∞ zu 0 bzw. 255.
 ///
 /// ENDLICHE Werte in 0…1 schneidet sie ab wie die alte Schreibweise: Jedes Byte
 /// belegt `[b/255, (b+1)/255)` (Wächter: `RenderByteTests`).
@@ -131,8 +128,7 @@ func bilinearGrid(_ field: [Double], _ gx: Double, _ gz: Double, n: Int) -> Doub
 /// liegt als eigene Ebene auf `cfg.sea` (Priority-Flood füllt es NICHT auf,
 /// `hf == h` unter Meereshöhe), Seen tragen ihren ratenbegrenzten
 /// Darstellungs-Spiegel `waterLevel`. Die Präsenz-Schwelle ist der Fuß der
-/// Shader-Uferkontur — was der Shader nicht mehr zeichnet, ist auch für die
-/// Geometrie kein Wasser.
+/// Uferkontur (`WaterRender.pondContourLo`).
 @inline(__always)
 func openWaterSurface(_ k: Int, h: [Double], wl: [Double], sea: Double) -> Double? {
     guard k >= 0, k < h.count, k < wl.count else { return nil }

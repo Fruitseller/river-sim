@@ -121,7 +121,7 @@ final class WaterFieldRenderer {
     /// Per-Zelle unabhängig → parallel, bit-identisch zur sequenziellen Schleife.
     func flowDetailField(_ terrain: Terrain) -> [UInt8] {
         let n = terrain.cfg.n
-        // n == 0 ist der etablierte Vertrag für leere Texturen (vgl. #122, #123).
+        // n == 0 ist der etablierte Vertrag für leere Felder (vgl. #122, #123).
         guard n > 0 else { return [] }
         let cnt = n * n
         let h = terrain.h, area = terrain.areaMFD
@@ -183,7 +183,7 @@ final class WaterFieldRenderer {
     func bytes(_ terrain: Terrain, bandChannelFlags: [Bool], bandCoverage: [Double],
                bandOwner: [Int32] = [], blurred: Bool = true) -> [UInt8] {
         let n = terrain.cfg.n
-        // n == 0 ist der etablierte Vertrag für leere Texturen (vgl. #122, #123).
+        // n == 0 ist der etablierte Vertrag für leere Felder (vgl. #122, #123).
         guard n > 0 else { return [] }
         let cnt = n * n
         let h = terrain.h, hf = terrain.waterLevel, area = terrain.areaMFD, rec = terrain.receiver

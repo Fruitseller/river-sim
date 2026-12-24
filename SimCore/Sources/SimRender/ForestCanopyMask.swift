@@ -3,8 +3,7 @@ import SimCore
 /// Waldmaske des Kronendachs (Issue #152): wie dicht Wald je Zelle steht, als
 /// R8-Puffer (n×n, 0 = kein Wald, 255 = geschlossener Bestand).
 ///
-/// Der Terrain-Shader hebt damit das Dach an und setzt Kronen darauf; WO Wald
-/// steht, entscheidet allein diese Maske. Sie vereint:
+/// WO Wald steht, entscheidet allein diese Maske. Sie vereint:
 ///  1. Vegetation aus den Materialgewichten (`TerrainColorRenderer`), mit
 ///     Lichtungs-Rauschen verschoben, damit der Wald Gruppen bildet.
 ///  2. Keine Bäume in Wänden (Weltsteigung), auf Schnee und Eis und im
@@ -12,9 +11,7 @@ import SimCore
 ///  3. Die Schutzmaske (`WaterProtectMask`, #154): kein Wald über Rasterwasser,
 ///     Seen und Flussbändern samt Saum.
 ///
-/// Bis #152 rechnete die Studie das im Shader; als Render-Ableitung hier ist
-/// sie deterministisch und headless prüfbar. Zustandslos; den Cache hält
-/// `RenderState`. Kalibrierung: `SimCore.CanopyRender`.
+/// Zustandslos; den Cache hält `RenderState`. Kalibrierung: `SimCore.CanopyRender`.
 public enum ForestCanopyMask {
 
     /// Lichtungs-Rauschen je Zelle, um 0 (Lichtungen ziehen es weit ins
@@ -134,10 +131,9 @@ public enum ForestCanopyMask {
     }
 
     /// Value-Noise-fBm der Flusstal-Studie (3 Oktaven, Amplituden 0.55 · 0.48ⁱ,
-    /// Wertebereich 0 … 0.94, Mittel ≈ 0.47), portiert aus `fbm`/`vnoise`/
-    /// `ehash` in `terrain.gdshader` und `erosion_filter.gdshaderinc`. Gleiche
-    /// Statistik wie im abgenommenen Bild; bit-gleich zur GPU ist es nicht und
-    /// muss es nicht sein, es läuft nur hier.
+    /// Wertebereich 0 … 0.94, Mittel ≈ 0.47). Der Hash
+    /// stammt aus dem runevision-Erosionsfilter (`ehash`, MPL-2.0, s.
+    /// `ErosionFilter.swift`).
     static func clumpNoise(_ x: Double, _ y: Double) -> Double {
         var px = x, py = y, value = 0.0, amplitude = 0.55
         for _ in 0..<3 {
@@ -294,7 +290,7 @@ public enum ForestCanopyMask {
         let hasFast = fast.count == target.count && fastTau > 0 && fastTau.isFinite
         let riseFast = hasFast ? Float(Terrain.relaxFraction(dt: safeDt, tau: fastTau)) : rise
         // Ohne vergangene Sim-Zeit kein Rückzug über Zeit: ändert sich das
-        // Ziel im selben Sim-Jahr (Band-Bau, Wasser-Upload, Pinsel-Takt),
+        // Ziel im selben Sim-Jahr (Band-Bau, Wasserfeld, Pinsel-Takt),
         // folgt der Wald sofort.
         let gradual = safeDt > 0 && retreatTau > 0 && retreatTau.isFinite && wet?.fits(target.count) == true
         let fall = gradual ? Float(Terrain.relaxFraction(dt: safeDt, tau: retreatTau)) : 1
@@ -338,7 +334,7 @@ public enum ForestCanopyMask {
 /// Band ab `bandThreshold` Deckung oder Rasterwasser über den Schwellen der
 /// Schutzmaske, ohne Saum, Wiese und Bänke. Davor weicht der Wald sofort, im
 /// übrigen geschützten Bereich über `CanopyRender.retreatYears`. Leere Felder
-/// zählen nicht (vor dem ersten Band-Bau bzw. Wasser-Upload).
+/// zählen nicht (vor dem ersten Band-Bau bzw. Wasserfeld).
 public struct WetNow {
     public let bandCoverage: [Double]
     public let waterBytes: [UInt8]

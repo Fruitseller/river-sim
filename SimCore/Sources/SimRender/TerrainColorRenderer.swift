@@ -4,7 +4,7 @@ import SimCore
 /// Makrofarbe und Materialgewichte des Geländes als drei RGBA8-Puffer.
 ///
 /// Die Farbe trägt nur großräumige Sim-Signale wie Biom, Salz und Eis. Der
-/// Shader baut daraus zusammen mit `surfaces` und `covers` die eigentliche
+/// Renderer baut daraus zusammen mit `surfaces` und `covers` die eigentliche
 /// Oberfläche. So bleiben Materialgrenzen an die Physik gebunden, ohne die
 /// Sim-Zellen als verwaschene "Textur" sichtbar zu machen.
 ///
@@ -64,7 +64,7 @@ public enum TerrainColorRenderer {
 
     /// Berechnet alle drei Puffer in EINEM Aufruf. Farbe und Materialgewichte
     /// brauchen dieselben teuren Standortwerte (`macroSlope`, Habitat,
-    /// Schnee/Eis); getrennte Callables würden diese Arbeit pro Textur-Update
+    /// Schnee/Eis); getrennte Aufrufe würden diese Arbeit
     /// vervielfachen.
     ///
     /// Drei Durchgänge: (1) Felsanteil je Zelle, (2) Felsanteil quer
@@ -90,9 +90,8 @@ public enum TerrainColorRenderer {
         // sind optionale Feature-Felder (leer, wenn Feature deaktiviert) und besitzen weiter
         // unten einen [0.0]-Fallback mit bedingter Auswertung (lithOn, snowOn, iceOn, rawOn).
         // Bei Größen-Mismatch oder n == 0 liefert der Guard bewusst still leere Puffer zurück
-        // statt laut zu scheitern (preconditionFailure): Da dieser Code pro Textur-Update im
-        // Render-Pfad läuft (Godot/GDExtension), ist ein harter Crash mitten im Frame schlechter
-        // als ein leeres Render-Ergebnis. Zudem ist n == 0 der etablierte Vertrag für leere Texturen.
+        // statt laut zu scheitern (preconditionFailure): ein harter Crash mitten im Frame ist
+        // schlechter als ein leeres Ergebnis. Zudem ist n == 0 der etablierte Vertrag für leere Felder.
         guard n > 0,
               h.count == n * n,
               rain.count == n * n,
@@ -249,7 +248,7 @@ public enum TerrainColorRenderer {
                         let steep = clamp01(slope * 45)
 
                         // Dunkler Grundfels statt der bisherigen kreidigen
-                        // 0.38...0.45-Fläche. Der Shader ergänzt Materialdetail
+                        // 0.38...0.45-Fläche. Der Renderer ergänzt Materialdetail
                         // und Rauheit; hier bleibt nur die großräumige Tönung.
                         r = 0.29 + 0.035 * steep
                         g = 0.30 + 0.035 * steep
@@ -300,7 +299,7 @@ public enum TerrainColorRenderer {
                         }
 
                         // Die Makrofarbe macht die echte Sim-Lithologie bereits
-                        // sichtbar. Der A-Kanal gibt dem Shader zusätzlich die
+                        // sichtbar. Der A-Kanal gibt dem Renderer zusätzlich die
                         // Härte für Schichtkontrast, Körnung und Rauheit.
                         r -= hard * 0.065
                         g -= hard * 0.075
@@ -308,15 +307,13 @@ public enum TerrainColorRenderer {
 
                         // Die Gewichte werden hierarchisch abgeschwächt und
                         // summieren sich deshalb auf höchstens 1 — der Rest
-                        // ist Grund (Shader: Trockenrasen, in der Höhe
+                        // ist Grund (Trockenrasen, in der Höhe
                         // steiniger Grund). Reihenfolge: Kälte deckt alles;
                         // Fels (steil-konvex, Issue #174 D) vor Halde, Halde
                         // vor Rohboden, Rohboden vor Vegetation. Bis #174
                         // stand die Vegetation VOR dem Fels und deckte ihn
-                        // auf jedem bewachsbaren Hang zu. `terrain.gdshader`
-                        // mischt die Materialien als GEWICHTSSUMME und
-                        // verlässt sich genau darauf; wer die Faktoren hier
-                        // ändert, prüft die Summe dort mit
+                        // auf jedem bewachsbaren Hang zu. Wer die Faktoren
+                        // hier ändert, prüft die Summe mit
                         // (`MaterialTests.testWeightsNeverExceedOne`).
                         coldWeight = max(snowCover, iceCover)
                         let open = (1 - coldWeight) * (1 - saltCover)
@@ -380,11 +377,10 @@ public enum TerrainColorRenderer {
                         rockWeight *= 1 - sand
                         screeWeight *= 1 - sand
                         rawWeight *= 1 - sand
-                        // Die Makrofarbe folgt dem Mineral: der Shader mischt
-                        // sie zu 28 % unter, sonst trüge jede Felswand den
-                        // Grünstich des Habitats darunter. Im Ton des
-                        // Shader-Felses (Befund #174 „Fels zu hell"): mit
-                        // 0,37 hob die Beimischung allein jede Wand um ein
+                        // Die Makrofarbe folgt dem Mineral, sonst trüge jede
+                        // Felswand den Grünstich des Habitats darunter. Ton
+                        // aus dem Befund #174 „Fels zu hell": mit 0,37 hob die
+                        // Beimischung der Makrofarbe allein jede Wand um ein
                         // Drittel über ihren eigenen Grauton.
                         let tint = rockWeight + screeWeight
                         r += (mineralTint.r - r) * tint
@@ -394,7 +390,7 @@ public enum TerrainColorRenderer {
                         // Blankes Eis nur im Zehrgebiet (wärmer als die
                         // Eis-Firn-Grenze `iceFirnTemp`, dort bildet
                         // `updateIce` keinen Firn mehr), darüber Firn. Als
-                        // Anteil an der Kältedeckung, damit der Shader Eis-
+                        // Anteil an der Kältedeckung, damit der Renderer Eis-
                         // und Schneefarbe innerhalb von B mischt.
                         let ablation = tempOn
                             ? smoothstep(iceFirnTemp + MaterialRender.firnTempLo,
@@ -453,7 +449,7 @@ public enum TerrainColorRenderer {
     /// obwohl das Gelände darunter glatt ist. Ein 3×3-Binomialfilter (1-2-1)
     /// über den Sand-Kanal verbreitert die Rampe auf zwei Zellen; gemittelt
     /// wird nur über Land, damit der Strand an der Wasserlinie nicht ausbleicht.
-    /// Der Kanal mischt im Shader obenauf (`terr = mix(terr, sand, a)`), die
+    /// Der Sand liegt beim Zeichnen obenauf, die
     /// Gewichtssumme der Materialien bleibt unberührt. Liest eine Kopie und
     /// schreibt je Zelle nur sich selbst: parallel bit-identisch.
     static func softenSand(_ colors: inout [UInt8], h: [Double], sea: Double, n: Int) {
@@ -489,8 +485,8 @@ public enum TerrainColorRenderer {
         }}}
     }
 
-    // Meeresgrund und unmittelbarer Ufersaum. Landmaterialien entstehen im
-    // Shader aus den Gewichten; diese Rampe muss dort keine Biompalette mehr
+    // Meeresgrund und unmittelbarer Ufersaum. Landmaterialien entstehen
+    // beim Zeichnen aus den Gewichten; diese Rampe muss dort keine Biompalette mehr
     // vortäuschen.
     private static let stops: [(Double, Double, Double, Double)] = [
         (-0.3, 0.015, 0.04, 0.11),

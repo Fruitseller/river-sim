@@ -408,11 +408,11 @@ public enum WaterRender {
     /// Wasserspiegel — an Kaskaden gibt es keinen. Ab dieser LÄNGS-Neigung
     /// (Sim-Höhe je Welt-Einheit; × heightScale 24 ≈ 26° sichtbare Neigung)
     /// blendet das Band aus, und der Raster-Deckel unter dem Band entfällt,
-    /// damit das D8-Feld die Strecke malt. Grund: ein 3D-Band verliert an
-    /// Steilstrecken gegen das Render-Mesh (taucht ein, ragt an Dreieckskämmen
-    /// als blaue Zacken heraus — auf JEDER Gitterauflösung, gemessen im
-    /// Steillauf-A/B Seed 1337, RS_TARGET="-23,41"), während die aufgemalte
-    /// Textur der sichtbaren Oberfläche per Definition folgt.
+    /// damit das D8-Feld die Strecke malt. Grund: als eigene Fläche
+    /// gezeichnet verliert ein Band an Steilstrecken gegen das Gelände (taucht
+    /// ein, ragt an Dreieckskämmen als blaue Zacken heraus — auf JEDER
+    /// Gitterauflösung, gemessen im Steillauf-A/B Seed 1337, Welt (−23, 41)),
+    /// während das Raster der sichtbaren Oberfläche per Definition folgt.
     public static let cascadeSlopeLo = 0.02
     /// s. `cascadeSlopeLo` — volle Raster-Übergabe ab Lo + Span (≈ 50°
     /// sichtbar). Als Spanne notiert wie `trackMaskSpan`.
@@ -610,9 +610,8 @@ public enum WaterRender {
     /// Lauf dürfen keinen Engpass in einen fertigen Fluss schnüren.
     public static let ribbonGrowYears = 180.0
     /// Breite eines frisch eingesetzten Arms relativ zur vollen Breite. Die
-    /// Deckkraft beginnt bei 0, und der Shader verengt das Band mit ihr
-    /// ohnehin; der Rest Breite hält die Bandgeometrie sauber, solange sie
-    /// noch unsichtbar ist.
+    /// Deckkraft beginnt bei 0, und mit ihr schrumpft die sichtbare Breite
+    /// ohnehin (`ribbonVisibleWidth`).
     public static let ribbonGrowMinWidth = 0.2
     /// Deckung des vorigen Band-Baus, unter der ein Stück nach einer Kopplung
     /// als bisher unsichtbar gilt und einwächst, auch wenn sein Knoten
