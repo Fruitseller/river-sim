@@ -2,6 +2,7 @@
 //! wo der D8-Abfluss einen Lauf verlässt oder gar keinen hat, Ketten aus dem
 //! Empfänger-Baum. Punkte in Zellkoordinaten, Quelle → Mündung.
 
+use std::collections::BTreeMap;
 use std::ops::Range;
 
 use super::station::{at_sea, clear_between, width_cells};
@@ -18,6 +19,11 @@ pub struct Line {
 impl Line {
     pub fn peak(&self) -> f32 {
         self.q.iter().copied().fold(0.0, f32::max)
+    }
+
+    /// Der Punkt aus `range`, der `p` am nächsten liegt.
+    fn nearest(&self, p: [f32; 2], range: Range<usize>) -> usize {
+        range.min_by(|&a, &b| dist(self.pts[a], p).total_cmp(&dist(self.pts[b], p))).unwrap()
     }
 }
 
@@ -231,6 +237,46 @@ fn captured(input: &Input, mut runs: Vec<Line>) -> (Vec<Line>, Vec<usize>) {
     (runs, breaches)
 }
 
+/// Wo das Wasser der Sim einen Lauf verlässt, der bei `end` (Zellen) an Land aufhört.
+struct Leaving {
+    /// Punkt des Endes und erster Punkt des trockenen Betts.
+    at: usize,
+    leaves: usize,
+    /// Wasser der Sim je Punkt.
+    flows: Vec<f32>,
+}
+
+fn leaving(input: &Input, line: &Line, end: [f32; 2]) -> Leaving {
+    let mut level = f32::MAX;
+    let flows = line.pts.iter().map(|&p| {
+        let here = input.sample(&input.h, p[0], p[1]).max(input.sample(&input.filled, p[0], p[1]));
+        level = level.min(here.max(input.sea));
+        water(input, p, level)
+    });
+    let flows: Vec<f32> = flows.collect();
+    // Das Wasser liegt bis zu `COVER` neben dem Lauf: Es wechselt, wo er der Rinne am nächsten kommt.
+    let reach = (2.0 * COVER / STEP) as usize;
+    let channel = |i: usize| channel(input, line.pts[i]).map_or(line.pts[i], |c| cell(input, c));
+    let at = line.nearest(end, 0..line.pts.len());
+    let fed = (0..=at).rev().find(|&i| flows[i] >= FED * line.q[i]);
+    let leaves = fed.map_or(0, |i| line.nearest(channel(i), i.saturating_sub(reach)..i + 1) + 1);
+    Leaving { at, leaves, flows }
+}
+
+/// Hat der Spieler das Wasser umgeleitet: gegraben, wo es den Lauf verlässt, oder dessen Bett verschüttet? `fresh`:
+/// Zellen, die er gerade erst verändert hat.
+pub fn by_hand(input: &Input, line: &Line, end: [f32; 2], fresh: &BTreeMap<usize, f64>) -> bool {
+    if fresh.is_empty() {
+        return false;
+    }
+    let touched = |p: [f32; 2]| around(input, p, 1.5).any(|c| fresh.contains_key(&c));
+    let Leaving { at, leaves, .. } = leaving(input, line, end);
+    let bed = &line.pts[leaves.saturating_sub(4)..=at.max(leaves).min(line.pts.len() - 1)];
+    let next = |&c: &usize| usize::try_from(input.receiver[c]).ok().filter(|&r| r != c);
+    let away = std::iter::successors(channel(input, line.pts[leaves.saturating_sub(1)]), next).take(FED_AGAIN);
+    bed.iter().any(|&p| touched(p)) || away.into_iter().any(|c| touched(cell(input, c)))
+}
+
 /// Flüsse, die das Wasser der Sim verlassen hat und die deshalb an Land enden (`left`: Nummer und Ende in Zellen),
 /// biegen dort ab, wo es sie verlässt, und folgen dem D8-Weg bis in den nächsten Fluss oder ins Meer. Das alte Bett
 /// fällt trocken. Speist die Sim es weiter unten wieder, fließt von da an ein eigener Fluss mit dem Wasser, das sie dort hat.
@@ -241,26 +287,12 @@ pub fn turn_off(input: &Input, mut runs: Vec<Line>, left: &[(usize, [f32; 2])]) 
             continue;
         }
         let line = runs[k].clone();
-        let nearest = |p: [f32; 2], range: Range<usize>| {
-            let near = |i: &usize| dist(line.pts[*i], p);
-            range.min_by(|a, b| near(a).total_cmp(&near(b))).unwrap()
-        };
-        let mut level = f32::MAX;
-        let flows = line.pts.iter().map(|&p| {
-            let here = input.sample(&input.h, p[0], p[1]).max(input.sample(&input.filled, p[0], p[1]));
-            level = level.min(here.max(input.sea));
-            water(input, p, level)
-        });
-        let flows: Vec<f32> = flows.collect();
+        let Leaving { at, leaves, flows } = leaving(input, &line, end);
         let fed = |i: &usize| flows[*i] >= FED * line.q[*i];
-        // Das Wasser liegt bis zu `COVER` neben dem Lauf: Es wechselt, wo er der Rinne am nächsten kommt.
-        let reach = (2.0 * COVER / STEP) as usize;
         let channel = |i: usize| channel(input, line.pts[i]).map_or(line.pts[i], |c| cell(input, c));
-        let at = nearest(end, 0..line.pts.len());
-        let leaves = (0..=at).rev().find(fed).map_or(0, |i| nearest(channel(i), i.saturating_sub(reach)..i + 1) + 1);
         let again = |i: &usize| (*i..i + FED_AGAIN).all(|i| fed(&i));
         let back = (at + 1..line.pts.len().saturating_sub(FED_AGAIN)).find(again);
-        let back = back.map(|i| nearest(channel(i), i..i + reach));
+        let back = back.map(|i| line.nearest(channel(i), i..i + (2.0 * COVER / STEP) as usize));
         let bed = &line.pts[leaves..back.unwrap_or(line.pts.len())];
         dry.extend(bed.iter().map(|&p| (p, 0.5 * width_cells(line.q[at]) + 1.0)));
         if let Some(back) = back {

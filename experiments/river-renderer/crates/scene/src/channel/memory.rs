@@ -43,6 +43,8 @@ pub struct Memory {
     /// Jahr des letzten Stands, `None` = leer.
     year: Option<f64>,
     shown: Vec<Run>,
+    /// Wen sein Wasser verlassen hat.
+    pub(super) left: super::station::Left,
 }
 
 /// Ein gezeigter Lauf; `dry` = in der Sim verlassen.
@@ -176,7 +178,7 @@ impl Memory {
             self.shown.len(),
             self.shown.iter().filter(|r| r.dry).count(),
             self.shown.iter().map(points).sum(),
-            self.shown.capacity() * size_of::<Run>() + self.shown.iter().map(bytes).sum::<usize>(),
+            self.shown.capacity() * size_of::<Run>() + self.shown.iter().map(bytes).sum::<usize>() + self.left.bytes(),
         ]
     }
 

@@ -55,7 +55,7 @@ fn a_mountain_dropped_on_a_river_is_not_cut_through() {
         let mut input = Input::new(&scene).unwrap();
         let quality = quality::Quality::new(&scene, &input);
         let lines = network::lines(&scene, &input, &Params::default()).unwrap();
-        let before = station::build(&input, &quality, &lines);
+        let before = station::build(&input, &quality, &lines, &mut Default::default());
         // So viel ragt das Gelände auf der Mittellinie höchstens über den Spiegel.
         let shaft = |input: &Input, rivers: &[Vec<Station>]| {
             let over = |s: &Station| {
@@ -75,7 +75,7 @@ fn a_mountain_dropped_on_a_river_is_not_cut_through() {
                 input.filled[k] = input.filled[k].max(input.h[k]);
             }
         }
-        let after = station::build(&input, &quality, &lines);
+        let after = station::build(&input, &quality, &lines, &mut Default::default());
         assert!(shaft(&input, &after) < 1.3, "{name}: {}", shaft(&input, &after));
         let near = |s: &Station, reach: f32| (s.pos[0] - at.pos[0]).hypot(s.pos[1] - at.pos[1]) < reach * input.cell;
         assert!(!after.iter().flatten().any(|s| near(s, 4.0)), "{name}: noch Wasser im Berg");
@@ -314,7 +314,7 @@ fn line(from: [f32; 2], to: [f32; 2], q: f32) -> network::Line {
 }
 
 fn built(input: &Input, lines: &[network::Line]) -> Vec<Vec<Station>> {
-    station::build(input, &quality::Quality::clear(input.n), lines)
+    station::build(input, &quality::Quality::clear(input.n), lines, &mut Default::default())
 }
 
 /// Größter Abfluss, der an (x, z) (Zellen) vorbeikommt, 0 ohne Fluss.
@@ -465,6 +465,49 @@ fn a_river_leaves_its_bed_where_its_water_does() {
     // Endet er schon am Abzweig, trägt ihn der Arm ebenso.
     let rivers = built(&input, &[line([5.0, 30.0], [50.0, 30.0], 9000.0), arm]);
     assert!(flows(&rivers, [100.0, 90.0]) >= 9000.0, "{}", flows(&rivers, [100.0, 90.0]));
+}
+
+/// Läuft die Zeit, wartet der Fluss, ob sein Wasser fortbleibt. Übernimmt das Spiel denselben Stand noch einmal, wartet er
+/// weiter, auch wenn der Spieler anderswo gräbt oder an seinem Abzweig vor Jahrhunderten gegraben hat. Erst ein neuer
+/// Strich dort oder in seinem alten Bett gilt sofort.
+#[test]
+fn a_stroke_elsewhere_does_not_turn_a_waiting_river() {
+    let (input, river) = left_behind(50, 90.0);
+    /// Störung: Mitte (Zellen) und Stärke.
+    type Spot = ([usize; 2], f32);
+    let disturb = |spots: &[Spot]| {
+        let mut out = vec![0.0f32; input.n * input.n];
+        for &([i, j], much) in spots {
+            (j - 1..=j + 1).for_each(|j| (i - 1..=i + 1).for_each(|i| out[j * input.n + i] = much));
+        }
+        out
+    };
+    let (branch, bed, far) = ([50, 40], [70, 30], [100, 110]);
+    // Die alte Spur am Abzweig liegt seit dem ersten Stand, in dem noch alles im Bett lief.
+    let turns = |old: f32, states: &[(f64, &[Spot])]| {
+        let mut past = station::Left::default();
+        past.next(500.0, &disturb(&[(branch, old)]));
+        let turned = states.iter().map(|&(year, spots)| {
+            let trace = (branch, old * (-(year - 500.0) / 1200.0).exp() as f32);
+            let input = Input { disturb: disturb(&[&[trace], spots].concat()), ..input.clone() };
+            past.next(year, &input.disturb);
+            let quality = quality::Quality::clear(input.n);
+            let rivers = station::build(&input, &quality, std::slice::from_ref(&river), &mut past);
+            flows(&rivers, [88.0, 30.0]) == 0.0
+        });
+        turned.collect::<Vec<_>>()
+    };
+    for old in [0.0, 0.9] {
+        let states: [(f64, &[Spot]); 4] = [(600.0, &[]), (600.0, &[]), (600.0, &[(far, 0.5)]), (700.0, &[(far, 0.4)])];
+        assert_eq!(turns(old, &states), [false; 4], "alte Spur {old}");
+        assert_eq!(turns(old, &[(600.0, &[]), (760.0, &[])]), [false, true], "bleibt fort, alte Spur {old}");
+        let beside = [52, 45];
+        for (at, what) in
+            [(branch, "am Abzweig gegraben"), (beside, "dicht neben dem neuen Weg"), (bed, "Damm im alten Bett")]
+        {
+            assert_eq!(turns(old, &[(600.0, &[]), (600.0, &[(at, 1.0)])]), [false, true], "{what}, alte Spur {old}");
+        }
+    }
 }
 
 /// Führt die Sim noch ein Drittel seines Wassers, bleibt der Fluss in seinem Bett.

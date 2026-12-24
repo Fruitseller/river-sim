@@ -3,6 +3,7 @@
 //! Fließgeschwindigkeit. Alle Längen in Welteinheiten.
 
 use std::cmp::Reverse;
+use std::collections::BTreeMap;
 use std::ops::Range;
 
 use super::network::{self, BRANCH_MIN_Q, COVER, FED, Line, STEP, around, dist, resample};
@@ -63,7 +64,8 @@ pub(super) const INCISION: [f32; 2] = [0.015, 0.09];
 /// Kürzere Stücke (Stützpunkte) sind kein eigener Lauf.
 const SHORTEST: usize = 12;
 
-pub(super) fn build(input: &Input, quality: &Quality, lines: &[Line]) -> Vec<Vec<Station>> {
+/// `past` weiß, wen das Wasser schon in früheren Ständen verlassen hatte.
+pub(super) fn build(input: &Input, quality: &Quality, lines: &[Line], past: &mut Left) -> Vec<Vec<Station>> {
     let mut lines = lines.to_vec();
     network::reach_the_sea(input, &mut lines);
     // Biegt einer ab, liegt frei, wer in seinem alten Bett mündete. An jedem Ende biegt höchstens einmal einer ab.
@@ -72,10 +74,82 @@ pub(super) fn build(input: &Input, quality: &Quality, lines: &[Line]) -> Vec<Vec
         match rivers(input, quality, &lines, &turned) {
             Ok(rivers) => return rivers,
             Err(left) => {
-                lines = network::turn_off(input, lines, &left);
                 turned.extend(left.iter().map(|l| l.1));
+                let for_good = |l: &(usize, [f32; 2])| {
+                    let by_hand = network::by_hand(input, &lines[l.0], l.1, &past.fresh);
+                    past.for_good(l.1, by_hand)
+                };
+                let left: Vec<_> = left.into_iter().filter(for_good).collect();
+                if !left.is_empty() {
+                    lines = network::turn_off(input, lines, &left);
+                }
             }
         }
+    }
+}
+
+/// Orte, an denen das Wasser der Sim einen Fluss verlassen hat. Von Stand zu Stand schickt sie es manchmal nur kurz einen
+/// anderen Weg: Bög jeder Fluss sofort mit ab, läge er für hundert Jahre quer über einer Wiese und wäre dann wieder weg.
+#[derive(Clone, Default)]
+pub(super) struct Left {
+    /// Jahr dieses Stands.
+    year: Option<f64>,
+    /// Folgt er dem vorigen in kurzem Abstand? Sonst gilt, was die Sim jetzt zeigt.
+    follows: bool,
+    /// Ende (Zellen) und seit welchem Jahr, aus dem vorigen Stand und aus diesem.
+    was: Vec<([f32; 2], f64)>,
+    now: Vec<([f32; 2], f64)>,
+    /// `sim_disturb` dieses Stands, leer = nirgends etwas, und Zellen mit dem Jahr, in dem der Spieler sie zuletzt
+    /// verändert hat, bis `FOR_GOOD` zurück.
+    disturb: Vec<f32>,
+    fresh: BTreeMap<usize, f64>,
+}
+
+/// So lange (Sim-Jahre) muss das Wasser fort sein, damit der Fluss ihm folgt.
+const FOR_GOOD: f64 = 150.0;
+/// Nach einem größeren Sprung sagt der vorige Stand nichts mehr.
+const LEAP: f64 = 400.0;
+/// So weit (Zellen) wandert das Ende von einem Stand zum nächsten höchstens.
+const SAME_END: f32 = 12.0;
+/// Zeitkonstante (Jahre), mit der die Störung eines Strichs abklingt, `SimConfig.disturbanceRecoveryYears`, und so weit
+/// muss sie über den Rest der alten steigen, damit es ein neuer war.
+const FADES: f64 = 1200.0;
+const STRUCK: f32 = 0.02;
+
+impl Left {
+    /// Beginnt den Stand des Jahrs `year`. Nach einem Pinselstrich kommt dasselbe Jahr noch einmal, dann wartet jeder weiter.
+    /// `disturb`: `sim_disturb` dieses Stands. Eine alte Spur zählt nicht als Strich, sie ist noch nach Jahrhunderten da.
+    pub fn next(&mut self, year: f64, disturb: &[f32]) {
+        let years = self.year.map_or(f64::INFINITY, |last| year - last);
+        self.follows = (0.0..=LEAP).contains(&years);
+        self.was = std::mem::take(&mut self.now);
+        self.year = Some(year);
+        self.fresh.retain(|_, struck| self.follows && year - *struck < FOR_GOOD);
+        let rest = (-years / FADES).exp() as f32;
+        let more = |k: usize, d: f32| self.follows && d > self.disturb.get(k).map_or(0.0, |d| d * rest) + STRUCK;
+        // Bei 1 ist Schluss, ein weiterer Strich hebt sie nicht mehr. So hoch steht sie aber höchstens 25 Jahre lang.
+        let struck = |&(k, &d): &(usize, &f32)| d >= 1.0 - STRUCK || more(k, d);
+        self.fresh.extend(disturb.iter().enumerate().filter(struck).map(|(k, _)| (k, year)));
+        self.disturb.clear();
+        if disturb.iter().any(|&d| d > 0.0) {
+            self.disturb.extend(disturb);
+        }
+    }
+
+    pub fn bytes(&self) -> usize {
+        // Je Eintrag der Karte rund das Doppelte seines Inhalts.
+        self.disturb.capacity() * size_of::<f32>() + 2 * self.fresh.len() * size_of::<(usize, f64)>()
+    }
+
+    /// `by_hand`: Der Spieler hat das Wasser umgeleitet, das gilt sofort.
+    fn for_good(&mut self, end: [f32; 2], by_hand: bool) -> bool {
+        let Some(year) = self.year.filter(|_| self.follows && !by_hand) else {
+            self.now.push((end, f64::NEG_INFINITY));
+            return true;
+        };
+        let since = self.was.iter().filter(|w| dist(w.0, end) < SAME_END).map(|w| w.1).fold(year, f64::min);
+        self.now.push((end, since));
+        year - since >= FOR_GOOD
     }
 }
 
@@ -811,7 +885,51 @@ pub fn width_cells(q: f32) -> f32 {
 
 #[cfg(test)]
 mod tests {
-    use super::{Line, Taken, ramp};
+    use super::{FADES, Left, Line, Taken, ramp};
+
+    /// Schickt die Sim ihr Wasser nur für einen Stand woandershin, folgt der Fluss nicht. Bleibt es fort, folgt er und
+    /// bleibt dort. Ohne Vorgänger, nach einem großen Sprung und wo der Spieler es umgeleitet hat, folgt er sofort.
+    #[test]
+    fn a_river_follows_its_water_only_for_good() {
+        let mut left = Left::default();
+        let mut state = |year: f64, ends: &[(f32, bool)]| -> Vec<bool> {
+            left.next(year, &[]);
+            ends.iter().map(|&(x, by_hand)| left.for_good([x, 50.0], by_hand)).collect()
+        };
+        assert!(state(500.0, &[]).is_empty());
+        assert_eq!(state(600.0, &[(20.0, false)]), [false], "nur kurz");
+        assert!(state(700.0, &[]).is_empty());
+        let years = [800.0, 900.0, 1000.0, 1100.0].map(|year| state(year, &[(20.0 + 0.01 * year as f32, false)])[0]);
+        assert_eq!(years, [false, false, true, true], "wandert langsam mit");
+        // Ein Strich an einem Fluss gibt den anderen nicht frei, auch nicht beim zweiten Mal.
+        assert_eq!(state(1200.0, &[(60.0, false)]), [false]);
+        assert_eq!(state(1200.0, &[(60.0, false), (90.0, true)]), [false, true], "Strich nebenan");
+        assert_eq!(state(1200.0, &[(60.0, false), (90.0, false)]), [false, true], "und bleibt");
+        assert_eq!(state(1350.0, &[(60.0, false)]), [true], "gezählt ab dem ersten Mal");
+        assert_eq!(state(2200.0, &[(30.0, false)]), [true], "Sprung");
+        assert!(Left::default().for_good([1.0; 2], false), "einzelner Stand");
+    }
+
+    /// Als Strich zählt, wo die Störung zunimmt, 150 Jahre lang. Eine alte Spur klingt über Jahrhunderte ab, ohne je
+    /// wieder einer zu werden, ein neuer Strich auf ihr ist einer.
+    #[test]
+    fn an_old_trace_is_no_stroke() {
+        let mut left = Left::default();
+        let mut struck = |year: f64, disturb: [f32; 3]| {
+            left.next(year, &disturb);
+            left.fresh.keys().copied().collect::<Vec<_>>()
+        };
+        let old = |years: f64| 0.9 * (-years / FADES).exp() as f32;
+        assert!(struck(1000.0, [0.9, 0.0, 0.0]).is_empty(), "von vor dem Laden");
+        assert!(struck(1107.0, [old(107.0), 0.0, 0.0]).is_empty());
+        assert_eq!(struck(1107.0, [old(107.0), 0.3, 0.0]), [1], "Strich nebenan");
+        assert_eq!(struck(1200.0, [old(200.0), 0.3 * (-93.0f32 / 1200.0).exp(), 0.0]), [1], "wirkt noch nach");
+        assert!(struck(1300.0, [old(300.0), 0.3 * (-193.0f32 / 1200.0).exp(), 0.0]).is_empty());
+        assert_eq!(struck(1300.0, [1.0, 0.0, 0.0]), [0], "auf der alten Spur");
+        assert!(struck(3000.0, [0.5, 0.0, 0.5]).is_empty(), "nach einem Sprung unbekannt");
+        assert_eq!(struck(4000.0, [0.2, 0.0, 1.0]), [2], "aber gesättigt ist er frisch");
+        assert_eq!(struck(4000.0, [0.2, 0.0, 1.0]), [2], "auch beim nächsten Strich auf dieselbe Zelle");
+    }
 
     /// Hinter jedem Ende eines anderen beginnt ein Lauf genau dort, auch wenn die Lücke nur einen Punkt lang ist. Geht er
     /// weiter, weil das Stück dazwischen zu kurz ist, steht kein Punkt zweimal darin.

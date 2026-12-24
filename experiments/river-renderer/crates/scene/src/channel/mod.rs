@@ -176,11 +176,16 @@ pub fn rivers(scene: &Scene, params: &Params) -> Result<Vec<Vec<Station>>, Scene
 
 /// Nur was fließt: Grundlage der Auengeschichte, die ihrerseits die Altarme bestimmt.
 pub(crate) fn flowing(scene: &Scene, input: &Input) -> Result<Vec<Vec<Station>>, SceneError> {
-    Ok(running(scene, input, &Params::default())?.1)
+    Ok(running(scene, input, &Params::default(), &mut Default::default())?.1)
 }
 
 /// Die Flüsse und, was ihr Wasser färbt.
-fn running(scene: &Scene, input: &Input, params: &Params) -> Result<(quality::Quality, Vec<Vec<Station>>), SceneError> {
+fn running(
+    scene: &Scene,
+    input: &Input,
+    params: &Params,
+    left: &mut station::Left,
+) -> Result<(quality::Quality, Vec<Vec<Station>>), SceneError> {
     let (quality, lines) = std::thread::scope(|scope| {
         let quality = scope.spawn(|| {
             crate::step_back();
@@ -189,7 +194,7 @@ fn running(scene: &Scene, input: &Input, params: &Params) -> Result<(quality::Qu
         let lines = network::lines(scene, input, params);
         (quality.join().expect("Wassergüte"), lines)
     });
-    let mut rivers = station::build(input, &quality, &lines?);
+    let mut rivers = station::build(input, &quality, &lines?, left);
     station::mix_confluences(input, &mut rivers);
     Ok((quality, rivers))
 }
@@ -200,7 +205,7 @@ fn build(
     input: &mut Input,
     params: &Params,
 ) -> Result<(quality::Quality, Vec<Vec<Station>>), SceneError> {
-    let (quality, mut rivers) = running(scene, input, params)?;
+    let (quality, mut rivers) = running(scene, input, params, &mut Default::default())?;
     let arms = crate::floodplain::visible_arms(scene, input, &rivers)?;
     add_arms(input, &quality, &mut rivers, &arms);
     Ok((quality, rivers))
@@ -248,7 +253,8 @@ pub fn fields_with_floodplain(
             crate::step_back();
             raster::Ground::new(input)
         });
-        let (quality, rivers) = running(scene, input, params)?;
+        memory.channel.left.next(scene.manifest.world.year, &input.disturb);
+        let (quality, rivers) = running(scene, input, params, &mut memory.channel.left)?;
         let past = Past::new(scene, input, &rivers, true)?;
         let (year, born) = (scene.manifest.world.year, born(scene)?);
         let cut = scene.buffers.get("cut").filter(|b| b.len() == input.n * input.n).map(|b| b.f32s()).transpose()?;
