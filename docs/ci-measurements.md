@@ -360,7 +360,7 @@ der Bau übersetzt dafür den Renderer samt wgpu und egui:
 
 Der Cache-Eintrag wächst damit von 434 auf 646 MB. Alle Einträge zusammen liegen am Limit von
 10 GB, GitHub wirft die am längsten ungenutzten hinaus. Einen neuen Eintrag gibt es nur, wenn
-sich `Cargo.lock`, der Workflow oder die Swift-Quellen ändern.
+sich `Cargo.lock`, der Workflow, SimCore, die Brücken-Quellen oder eine Toolchain ändern.
 
 Lokal gemessen (Linux-VM, 4 Kerne, Swift 6.3.3, Rust 1.100.1, 2026-12-22, frischer
 Worktree ohne `target/` und `.build`, Crates schon heruntergeladen, anfangs mit
