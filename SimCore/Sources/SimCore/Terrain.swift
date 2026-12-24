@@ -5564,11 +5564,6 @@ public final class Terrain {
         }}
     }
 
-    /// Geländehöhe an einer kontinuierlichen Grid-Position (bilinear).
-    @inline(__always) private func bilinearH(_ gx: Double, _ gz: Double) -> Double {
-        h.withUnsafeBufferPointer { Terrain.bilinear($0.baseAddress!, n, gx, gz) }
-    }
-
     /// Frischt den Abfluss entlang der Läufe aus dem aktuellen Einzugsgebiet auf
     /// und migriert sie einen Zeitschritt. Mobilität aus der lokalen Steigung:
     /// steile Oberläufe bleiben gerade, nur Flachland wandert. Degenerierte Läufe
@@ -5826,8 +5821,8 @@ public final class Terrain {
 
     /// Öffnet `h`/`sed`/`rock`/`underIce` einmal für einen ganzen Pass. Solange
     /// die Sicht offen ist, darf derselbe Pass diese vier Felder NICHT mehr über
-    /// die Klassen-Property anfassen — auch nicht lesend (`bilinearH`), das wäre
-    /// ein Exklusivitäts-Konflikt.
+    /// die Klassen-Property anfassen — auch nicht lesend, das wäre ein
+    /// Exklusivitäts-Konflikt.
     ///
     /// Seit Issue #81 gilt das ausdrücklich auch für die Adapter
     /// `erodeCell(_:_:)`/`depositCell(_:_:)`: sie öffnen die Sicht selbst, ein
@@ -6022,9 +6017,8 @@ public final class Terrain {
         // schreibt, EINMAL öffnen statt je überstrichener Zelle. `h`, `sed` und
         // `rock` kommen über `withBed` dazu — dieselbe Sicht, die auch der
         // Funnel `erodeCell`/`depositCell` mit seinem Gletscher-Gate bekommt.
-        // `bilinearH` darf daneben NICHT mehr laufen (es öffnet `h` selbst);
-        // der Stempel ruft deshalb direkt `Terrain.bilinear` auf demselben
-        // Zeiger — identische Rechnung, nur ohne zweiten Zugriff.
+        // Höhen liest der Stempel mit `Terrain.bilinear` auf demselben Zeiger:
+        // `h` darf daneben nicht ein zweites Mal geöffnet werden.
         // `underIce` liegt hier nur lesend offen, der Funnel liest es ebenfalls
         // nur; zwei Lese-Zugriffe schließen sich nicht aus.
         hf.withUnsafeBufferPointer { hfb in

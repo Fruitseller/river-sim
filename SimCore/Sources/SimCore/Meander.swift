@@ -712,17 +712,13 @@ extension MeanderState {
         return mob
     }
 
-    /// Verschiebungsrate je Knoten (Zellen/Jahr entlang der linken Normalen)
-    /// nach Howard–Knutson: `Ω·C + Γ·∫C stromauf`, Kern-Länge ∝ Breite, Rate
-    /// ∝ Breite × (Breite · eff). Mit Mobilität und Talwand-Bremse.
-    func beltRates(_ ch: RiverChannel, _ g: BeltGeometry, config: SimConfig,
-                   heightAt: (MeanderNode) -> Double) -> [Double] {
-        beltRatesAndErodibility(ch, g, config: config, heightAt: heightAt).rate
-    }
-
-    /// Rate (Zellen/Jahr) und Ufer-Erodierbarkeit je Knoten (0…1: Mobilität ×
-    /// Talwand-Bremse). Die Erodierbarkeit skaliert AUCH den impliziten
-    /// Lokalterm in `migrateBeltChannel`: bremste sie nur den Wachstumsterm,
+    /// Verschiebungsrate (Zellen/Jahr entlang der linken Normalen) und
+    /// Ufer-Erodierbarkeit (0…1: Mobilität × Talwand-Bremse) je Knoten. Rate
+    /// ∝ Breite × (Breite · eff); eff ist die stromauf integrierte Krümmung
+    /// (Howard–Knutson `Γ·∫C`) plus ein Anteil stromab
+    /// (`meanderBeltDownstreamWeight`), Kern-Länge ∝ Breite. Die Erodierbarkeit
+    /// skaliert AUCH den Lokalterm `Ω·C`, der implizit in `migrateBeltChannel`
+    /// läuft: bremste sie nur den Wachstumsterm,
     /// überwog an jeder gebremsten Stelle die Diffusion, und die Linie wurde
     /// gerade statt stehen zu bleiben (gemessen: Rate 1,5 Zellen je 1000
     /// Jahre, Bewegung 0,2, Sinuosität fallend).

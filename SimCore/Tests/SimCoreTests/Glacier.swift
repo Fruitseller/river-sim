@@ -184,17 +184,6 @@ final class Glacier: XCTestCase {
         return out
     }
 
-    /// Mittlerer Formexponent über eine feste Zellen-Liste.
-    static func valleyShape(_ t: Terrain, cells: [Int],
-                            halfWidth: Int = 6) -> (b: Double, count: Int) {
-        var sum = 0.0, cnt = 0
-        for k in cells {
-            guard let r = shapeExponent(t, at: k, halfWidth: halfWidth) else { continue }
-            sum += r; cnt += 1
-        }
-        return (cnt == 0 ? 0 : sum / Double(cnt), cnt)
-    }
-
     /// **Gepaarter** V→U-Vergleich zweier Läufe auf denselben Zellen: gewertet
     /// wird nur, wo BEIDE Arme ein auswertbares Profil haben. Ohne die Paarung
     /// vergleicht man zwei verschiedene Stichproben — der eisfreie Arm hat mehr
