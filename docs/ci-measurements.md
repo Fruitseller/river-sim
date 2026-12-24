@@ -229,7 +229,8 @@ Schutz gegen falsches Grün:
 
 - Der Key trägt alle Bau-Eingänge und hat keinen `restore-key`. Dazu gehört die Fassung
   des Runner-Images, denn dessen Systemheader gehen in den Bau ein (am 24.12. in 19 von
-  19 Läufen dieselbe).
+  19 Läufen dieselbe). Auch das apt-Skript und `ci.yml` selbst zählen dazu: Wer sie
+  ändert, baut einmal neu.
 - `scripts/build-stamp.sh --check` vergleicht die Library mit dem Checkout. Gegenprobe
   auf einer Kopie: fehlende Library und geänderte Quelle mit alter Library enden mit
   Exit 1.
@@ -252,7 +253,9 @@ kostete auf zwei Wegen:
 Neu installiert wurden nur `pkg-config`, `libcurl4-openssl-dev` und `libstdc++-9-dev`,
 die hier niemand braucht. Seitdem geht jeder apt-Aufruf der CI über
 `scripts/ci-apt.sh`: Es installiert nur, was im Image fehlt, mit Zeitdeckel auf dem
-Herunterladen und drei Versuchen.
+Herunterladen und drei Versuchen. Der erste vollständige Lauf danach (51575635564) baute
+die Extension in 363 s, `godot-contract` dauerte 11,8 min. In 19 Läufen am 24.12. davor
+waren es im Median 14,5 min Bau und 22,1 min für den Job.
 
 #### Erst-Import stürzt auf dem Runner ab (Issue #61)
 
