@@ -7,7 +7,7 @@ import SimCore
 /// Eigener Schritt NACH `TerrainColorRenderer` statt darin, weil die Maske aus
 /// dem Wasserfeld kommt und nicht aus dem Terrain: `RenderState` kennt beide
 /// und wendet sie hier an. Kalibrierung: `WaterRender.wetMeadow*`. Wald und
-/// Render-Verschiebung hält die Schutzmaske von der nassen Wiese fern
+/// Gelände-Synthese hält die Schutzmaske von der nassen Wiese fern
 /// (`WaterProtectMask`), sonst stünde auf dem hohen Vegetationsgewicht Wald.
 public enum WetMeadow {
 

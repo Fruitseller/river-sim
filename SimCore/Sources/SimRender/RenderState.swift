@@ -310,7 +310,7 @@ final class RenderState {
             clumpWorld = terrain.cfg.world
         }
         // Das Kronendach endet nicht an der Schutzmaske (Saum 2 Zellen, für die
-        // Verschiebung), sondern eine Zelle vor dem Wasserkörper, und davor
+        // Gelände-Synthese), sondern eine Zelle vor dem Wasserkörper, und davor
         // steht der Galeriewald (Look-Iteration 12, `CanopyRender.riparian*`).
         let (target, distance) = ForestCanopyMask.target(
             terrain, surfaces: terrainSurfaceBytes(terrain), colors: terrainColorBytes(terrain),

@@ -1,10 +1,11 @@
 import SimCore
 
-/// Schutzmaske für Kronendach und Verschiebung (Issue #154, Vorbau für #117).
+/// Schutzmaske für Wald und Gelände-Synthese (Issue #154).
 ///
-/// Beide Schichten dürfen Wasserflächen nicht überdecken: das Kronendach würde
-/// Bäume mitten in Flüsse und Seen pflanzen, die Verschiebung würde Ufer über
-/// Flussbänder wölben oder Talböden deformieren.
+/// Beide dürfen Wasserflächen nicht anfassen: `ForestCanopyMask` würde Bäume
+/// mitten in Flüsse und Seen pflanzen, die Synthese des Renderers
+/// (`crates/renderer/src/fields/synth.rs`, `masks`) Ufer und Talböden
+/// abtragen.
 ///
 /// Die Maske vereint:
 ///  1. Sichtbares Rasterwasser (Flüsse und Seen aus dem Wasserfeld).
@@ -17,8 +18,8 @@ import SimCore
 ///  4. Einen Saum von `WaterRender.protectSeamCells` Zellen (je Zelle ein
 ///     3×3-Pass, also Chebyshev-Abstand) um alle Wasser- und Bandflächen.
 ///  5. Frische Gleithang-Bänke (Issue #174 C2, `BarMaterial`): ab
-///     `WaterRender.barProtectSand` Sandgewicht kein Wald und keine
-///     Verschiebung — die Bank ist eben (bankfull) und kahl. Ohne Saum: die
+///     `WaterRender.barProtectSand` Sandgewicht kein Wald und kein
+///     Abtrag — die Bank ist eben (bankfull) und kahl. Ohne Saum: die
 ///     Bank liegt ohnehin am Lauf, ein Saum risse den Auwald dahinter weg.
 ///
 /// Trockenes Land außerhalb von Wasser, Bändern, nasser Wiese, Bänken und Saum

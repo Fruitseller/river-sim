@@ -24,7 +24,7 @@ import SimCore
 ///     darüber wie bisher über `WaterRender.oxbowVisibleYears` aus.
 ///
 /// Leser: `TerrainColorRenderer` (Materialgewichte, Sand im A-Kanal der
-/// Makrofarbe) und `WaterProtectMask` (kein Wald, keine Verschiebung auf
+/// Makrofarbe) und `WaterProtectMask` (kein Wald, kein Abtrag auf
 /// frischen Bänken). Den Cache hält `RenderState`. Kalibrierung:
 /// `SimCore.WaterRender` § Mäandergürtel im Render; Wächter:
 /// `SimCoreTests/BarMaterialTests.swift`.

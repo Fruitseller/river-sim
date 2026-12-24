@@ -70,10 +70,8 @@ func smoothstep(_ edge0: Double, _ edge1: Double, _ x: Double) -> Double {
 }
 
 /// Klemmt einen 0…1-Wert auf ein Byte — die EINE Umrechnung, mit der ALLE
-/// RGBA8-Puffer dieses Moduls enden (Makrofarbe, Materialgewichte, Wasserfeld,
-/// Δ-Karte). Vorher stand sie elfmal ausgeschrieben in `WaterFieldRenderer`
-/// und `TerrainDiagnostics`, dazu ein zwölftes Mal als privater Helfer in
-/// `TerrainColorRenderer`.
+/// RGBA8-Puffer dieses Moduls enden (Makrofarbe, Materialgewichte,
+/// Wasserfeld).
 ///
 /// **Warum sie TOTAL ist und die alte Schreibweise es nicht war.**
 /// `UInt8(Double)` klemmt nicht, es BRICHT AB (Trap), sobald das Argument NaN

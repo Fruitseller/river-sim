@@ -100,7 +100,7 @@ public enum CanopyRender {
 
     /// Abstand zum Wasser (Chebyshev, Zellen), innerhalb dessen kein Wald
     /// steht. Die Schutzmaske (`WaterRender.protectSeamCells` 2) bleibt für
-    /// die Render-Verschiebung; für das Kronendach reicht eine Zelle: genau
+    /// die Synthese des Renderers; für das Kronendach reicht eine Zelle: genau
     /// der Filterabstand der linear gelesenen Textur (Wächter
     /// `testNoForestOverRiversLakesOrBands`). Mit zwei Zellen plus
     /// Lichtungs-Rauschen lag jeder Lauf in einem kahlen Korridor, der sich

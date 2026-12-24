@@ -65,9 +65,10 @@ public enum WaterRender {
 
     // MARK: Schutzmaske (Issue #154)
 
-    // `SimRender.WaterProtectMask` sperrt Kronendach und Verschiebung an
-    // Wasser. Die beiden Wasser-Schwellen SIND die unteren smoothstep-Kanten
-    // oben, keine eigene Kalibrierung. Gepinnt in `WaterRenderTests`.
+    // `SimRender.WaterProtectMask` sperrt an Wasser den Wald und den Abtrag der
+    // Synthese im Renderer (`crates/renderer/src/fields/synth.rs`). Die beiden
+    // Wasser-Schwellen SIND die unteren smoothstep-Kanten oben, keine eigene
+    // Kalibrierung. Gepinnt in `WaterRenderTests`.
 
     /// Fluss sichtbar ab der Unterkante von `riverMask` (R-Kanal).
     public static let protectRiverThreshold = riverMaskLo
@@ -371,8 +372,9 @@ public enum WaterRender {
     /// überlagerte Mäander auf der Ebene sichtbar werden" — stammt von VOR dem
     /// kanalweisen Kohärenz-Gate (`ribbonSupport*`): verknäulte Altpfade
     /// blenden heute als Einheit aus. Das 20k-A/B wurde mit Ordnung 3 neu
-    /// gefahren (Aug 2026, Seed 1337, RS_STEP=20000, Ebenen-Ausschnitt
-    /// RS_TARGET="-40,-20") und blieb ruhig — Bänder bei Jahr 0: 229 → 434.
+    /// gefahren (Aug 2026, Seed 1337, Jahr 20.000, Ebenen-Ausschnitt um Welt
+    /// (−40, −20); gemessen im Godot-Renderer (bis 2026-12)) und blieb ruhig —
+    /// Bänder bei Jahr 0: 229 → 434.
     public static let ribbonMinimumRank = 0.48
 
     /// Wasser fließt nicht bergauf (Issue #174, Befund im Zeitraffer um Jahr
@@ -430,7 +432,7 @@ public enum WaterRender {
     }
 
     /// Raster-Fluss auf den Bänken des Mäandergürtels (Befund #174, Seed 1337 /
-    /// Jahr 2.305, `RS_TARGET="13.8,6.8"`): auf Zellen mit Gleithang-Bank
+    /// Jahr 2.305, um Welt (13,8, 6,8)): auf Zellen mit Gleithang-Bank
     /// (`Terrain.barAge ≥ 0`), die höchstens so viele Zellen (Chebyshev) von
     /// einem Band (Deckung ≥ 0,3) entfernt liegen, trägt das Raster nur den
     /// Saum (`ribbonHaloIntensity`). Grund: Gürtel-Linie und D8-Entwässerung
@@ -551,7 +553,7 @@ public enum WaterRender {
     /// 2×…8× (Band-Zellen Seed 1337: 14.166 ohne, 18.123 mit 3×, ~19.900 mit
     /// 2× — „zu viele Flüsse" war eine frühere Klage). Den Strahler-Rang
     /// braucht auch ein vertrauter Lauf: eine Ausnahme davon änderte keine
-    /// Lücke (gemessen) und hätte den Wächter in `river_ribbons.gd`
+    /// Lücke (gemessen) und hätte den Rang-Wächter in `WaterRendererTests`
     /// aufgeweicht. Messreihe: `docs/river-belt-render-measurements.md`.
     public static let ribbonTrustLoReferences = 3.0
     /// s. `ribbonTrustLoReferences`.
@@ -687,11 +689,12 @@ public enum WaterRender {
     /// (Anteil des Radius, in denselben Einheiten — Zellen).
     ///
     /// Ein Band ist eine extrudierte Polylinie: wird es breiter als der Radius
-    /// der Kurve, auf der es liegt, überschlagen sich seine Quads an der
+    /// der Kurve, auf der es liegt, überschlagen sich seine Querschnitte an der
     /// Kurveninnenseite. Sichtbar wurde das als FÄCHER spitzer Dreiecke in der
     /// Tiefebene, wo die Läufe am engsten mäandern (User: „das Wasser der
-    /// Flüsse besteht teilweise aus hässlichen Dreiecken"; A/B-belegt gegen
-    /// `RS_DIAG_RIBBON=norivers`, Seed 1337 / Jahr 20 000). Die Zentrumslinie
+    /// Flüsse besteht teilweise aus hässlichen Dreiecken"; A/B mit und ohne
+    /// Fluss-Bänder, Seed 1337 / Jahr 20 000, gemessen im Godot-Renderer
+    /// (bis 2026-12)). Die Zentrumslinie
     /// ist Catmull-Rom-geglättet, ihre Stützpunkte stehen aber nur
     /// `meanderNodeSpacing` = 1.5 Zellen auseinander, während die Halbbreite
     /// bis `ribbonHalfWidthCapCells` = 3.2 Zellen geht — die Faltung ist damit
@@ -953,7 +956,7 @@ public enum WaterRender {
     // klein, um als See zu lesen. Unter
     // `wetMeadowMaxCells` malt das Raster sie nicht mehr als Wasserspiegel,
     // sondern meldet sie als nasse Wiese; `RenderState` tönt das Material
-    // dort dunkelgrün und hält Wald und Verschiebung fern (Schutzmaske).
+    // dort dunkelgrün und hält Wald und Gelände-Synthese fern (Schutzmaske).
     // Ausgenommen sind Komponenten an einem Band- oder Altarm-Korridor: dort
     // malt die Geometrie, und die Übergabe Band ↔ Raster (`lakeRawWetDepth`,
     // Mündungs-Überlappung) darf keine Lücke bekommen.
@@ -1342,8 +1345,8 @@ public enum WaterRender {
         return -amp * cos(2 * Double.pi * age / barScrollPeriodYears)
     }
 
-    /// Schutzmaske (#154): ab diesem Sandgewicht trägt eine Bank weder Wald
-    /// noch Render-Verschiebung.
+    /// Schutzmaske (#154): ab diesem Sandgewicht trägt eine Bank keinen Wald,
+    /// und die Synthese des Renderers trägt dort nichts ab.
     public static let barProtectSand = 0.25
 
     /// Altarm-Lebenszyklus (Vorlage D: offen → verlandend → Bogen in der
