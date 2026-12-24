@@ -147,20 +147,22 @@ Zeit**, und eigene Artefakte danach löschen. Regeln und Aufräum-Skript:
 
 ## CI
 
-Zwei Checks zählen, beide auf `ubuntu-22.04`: `test` (`.github/workflows/ci.yml`) bei jedem Push auf
+Drei Checks zählen, alle auf `ubuntu-22.04`: `test` (`.github/workflows/ci.yml`) bei jedem Push auf
 `main` und jedem PR, `rust-sim` (`.github/workflows/rust-sim.yml`) nur, wenn sich `SimCore/**` oder
 `experiments/river-renderer/**` ändert (oder der Workflow, die Toolchain-Action bzw.
-`scripts/ci-apt.sh` selbst). Alle Jobs laufen parallel, nur `test` und `rust-sim` warten auf ihre
-Teile und fassen sie zusammen.
+`scripts/ci-apt.sh` selbst), `rust-scripts` (`.github/workflows/rust-scripts.yml`) nur bei den
+Skripten des Renderers (samt `crates/game/build.rs`, `assets/materials/` und dem Workflow selbst).
+Alle Jobs laufen parallel, nur `test` und `rust-sim` warten auf ihre Teile und fassen sie zusammen.
 
 | Check | Prüft | Lokal reproduzieren |
 | --- | --- | --- |
 | `test` | Sim-Kern: die Pflichtsuite ohne `RS_MEASURE`, verteilt auf drei Jobs `test-teil (1, 2, rest)`; dazu der Job `hill-climber` (Auswertung des visuellen Hill-Climbers, #341). Zeigt die Fehlerzeilen der roten Jobs | `swift test -c release --package-path SimCore`, `python3 -m unittest discover -s scripts/look/tests` |
 | `rust-sim` | Swift-Brücke für Rust: `simbridge`, `sim` und `scene`, auch gegen `simexport`, dazu `game` und die Tests des Renderers, die ohne GPU laufen. Zwei parallele Jobs `rust-teil (sim, rest)` | in `experiments/river-renderer` die `cargo test`-Zeile mit `game/bridge` oben |
+| `rust-scripts` | Skripte des Renderers: `ab.py` (zwei Fassungen vergleichen) mit Schein-Renderer, ohne GPU | in `experiments/river-renderer`: `python3 scripts/test_ab.py` (braucht Pillow, `rustc` und `git`) |
 
-**`rust-sim` darf kein Pflicht-Check im Branch-Schutz werden:** trifft ein PR den Pfadfilter nicht,
-meldet GitHub den Check nie, und der PR bliebe für immer blockiert. Deshalb liegt der Job auch in
-einer eigenen Datei, ein Pfadfilter in `ci.yml` träfe den Pflicht-Check mit.
+**`rust-sim` und `rust-scripts` dürfen keine Pflicht-Checks im Branch-Schutz werden:** trifft ein PR
+den Pfadfilter nicht, meldet GitHub den Check nie, und der PR bliebe für immer blockiert. Deshalb
+liegen die Jobs auch in eigenen Dateien, ein Pfadfilter in `ci.yml` träfe den Pflicht-Check mit.
 
 - **GPU-Tests laufen in CI nie.** Wer den Renderer ändert, fährt sie lokal.
 - Ändert ein PR nichts an SimCore und an der CI, nimmt `test-teil` das fertige Testprogramm eines
@@ -177,9 +179,9 @@ einer eigenen Datei, ein Pfadfilter in `ci.yml` träfe den Pflicht-Check mit.
 
 ### Verifikation über CI
 
-- **Merge-Gate ist CI:** `test` muss grün sein, `rust-sim` auch, wenn er läuft. Ein grüner lokaler
-  Lauf ist ein Vorab-Filter, kein Ersatz. Gemergt wird von Hand, ohne Merge-Commits; einen
-  Auto-Merger gibt es nicht.
+- **Merge-Gate ist CI:** `test` muss grün sein, `rust-sim` und `rust-scripts` auch, wenn sie laufen.
+  Ein grüner lokaler Lauf ist ein Vorab-Filter, kein Ersatz. Gemergt wird von Hand, ohne
+  Merge-Commits; einen Auto-Merger gibt es nicht.
 - **Wo gebaut wird, entscheidet der Speicher des Hosts.** Bleibt neben der Parallellast genug Luft
   (Faustregel: ab 16 GB RAM), erst lokal bauen und gezielt testen. Auf der agentbox (7,8 GB) ist CI
   die Verifikationsebene für schwere Builds: committen, dann

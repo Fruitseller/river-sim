@@ -3,9 +3,15 @@
 
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
-    // App-Bundle: scripts/package-macos.sh legt die Dylib nach Contents/Frameworks.
-    if std::env::var("CARGO_CFG_TARGET_OS").unwrap() == "macos" {
-        println!("cargo:rustc-link-arg-bins=-Wl,-rpath,@executable_path/../Frameworks");
+    // Zuerst neben dem Programm: scripts/package-macos.sh legt die Dylib nach Contents/Frameworks,
+    // scripts/ab.py die Bibliothek einer abgelegten Fassung ebenso, auch unter Linux.
+    let own = match std::env::var("CARGO_CFG_TARGET_OS").unwrap().as_str() {
+        "macos" => Some("@executable_path/../Frameworks"),
+        "linux" => Some("$ORIGIN/../Frameworks"),
+        _ => None,
+    };
+    if let Some(own) = own {
+        println!("cargo:rustc-link-arg-bins=-Wl,-rpath,{own}");
     }
     // Arbeitsplatz: der Bau-Ordner der Bibliothek. Nur gesetzt, wenn `game`
     // von `simbridge` abhängt (dessen Cargo.toml: `links`).

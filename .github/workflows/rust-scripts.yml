@@ -1,0 +1,41 @@
+name: Rust-Skripte
+
+# Prüft `experiments/river-renderer/scripts/ab.py` mit einem Schein-Renderer: ohne GPU und
+# ohne cargo. Nur einen kleinen Teil übersetzt es mit rustc: ob eine abgelegte Fassung unter
+# Linux die eigene Simulation lädt.
+#
+# Eigene Datei, weil `ci.yml` und `rust-sim.yml` in ihren Cache-Keys stehen: Eine Änderung an
+# `ci.yml` kostet den Neubau des Testprogramms, eine an `rust-sim.yml` einen neuen Eintrag.
+#
+# NICHT als Pflicht-Check in den Branch-Schutz aufnehmen, Grund wie in rust-sim.yml.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "experiments/river-renderer/scripts/**"
+      - "experiments/river-renderer/crates/game/build.rs"
+      - "experiments/river-renderer/assets/materials/**"
+      - ".github/workflows/rust-scripts.yml"
+  pull_request:
+    paths:
+      - "experiments/river-renderer/scripts/**"
+      - "experiments/river-renderer/crates/game/build.rs"
+      - "experiments/river-renderer/assets/materials/**"
+      - ".github/workflows/rust-scripts.yml"
+
+concurrency:
+  group: rust-scripts-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  rust-scripts:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: python3 -m pip install pillow==12.0.0
+      - run: python3 experiments/river-renderer/scripts/test_ab.py

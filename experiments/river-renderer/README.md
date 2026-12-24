@@ -166,8 +166,8 @@ Builds, Bilder und Clips sind schwer (Akku, GPU, Platte), mehrere Agenten teilen
 einen Rechner:
 
 - **Schleuse:** `shots.sh`, `motion.sh`, `clips.sh` und `bench-quiet.sh` starten jeden
-  schweren Aufruf einzeln über `scripts/gate.sh`. `RR_GATE` muss gesetzt sein: auf ein
-  Schleusen-Skript, das über den Start entscheidet (`RR_WER` nennt den Aufrufer), oder leer
+  schweren Aufruf einzeln über `scripts/gate.sh`, `ab.py` alle fehlenden Bilder in einem Zug.
+  `RR_GATE` muss gesetzt sein: auf ein Schleusen-Skript, das über den Start entscheidet (`RR_WER` nennt den Aufrufer), oder leer
   (`RR_GATE=`), dann laufen die Befehle direkt. Ende 75 heißt „jetzt nicht"; mit `RR_RESUME=1` später erneut gestartet, rechnen
   `shots.sh` und `motion.sh` nur, was noch fehlt. Eigene `cargo`-, `rr`-, `rc`- und
   `ffmpeg`-Aufrufe gehen denselben Weg: `. scripts/gate.sh; heavy <GiB> <befehl …>`.
@@ -177,7 +177,8 @@ einen Rechner:
   Akkugrenze (`RR_MIN_BATT`, 25 %). Fremdes, etwa ffmpeg, startet `rr locked <befehl…>`;
   `rr foreign` zählt Renderer, die laufen statt zu warten.
 - **Sparsam schreiben:** Volle PNG gibt es nur von den drei Abnahmekameras, alles andere
-  ist JPG (`RR_PNG=1` für volle PNG). Zwischenprodukte liegen in einem Temp-Ordner, der mit
+  ist JPG (`RR_PNG=1` für volle PNG). Ausnahme ist der Vorrat von `ab.py`: Der nächste gelungene
+  Vergleich räumt weg, was zwei Tage ungenutzt lag. Zwischenprodukte liegen in einem Temp-Ordner, der mit
   dem Skript verschwindet.
 - **Aufräumen:** `scripts/aufraeumen.sh [<eigener Abgabe-Ordner>]` zeigt den Fußabdruck,
   `--ja` löscht nur Regenerierbares. Tests und clippy immer mit `--release`, sonst entsteht
@@ -757,6 +758,29 @@ target/release/riversim welten/1337-020000 --still bilder --size 3456x2104 --tim
 
 Mit `--timings` läuft das Wasser nach jedem Bild 1,5 s weiter, die nächste Ansicht zeigt es also
 später: Vergleiche nur Läufe mit denselben Angaben.
+
+**Zwei Fassungen vergleichen** (`scripts/ab.py`, braucht Python ab 3.10 und Pillow ab 9.1): gleiche Welt, gleiches Jahr, gleiche
+Kamera, in einem Aufruf. Vor der Änderung einmal ablegen, danach gegen den Arbeitsbaum (`.`) halten:
+
+```sh
+scripts/ab.py keep vorher
+scripts/ab.py shot  vorher . welten/1337-020000 --orbit 17,10,16,0,0.55 --orbit 30,21,2.2,-0.87,0.16
+scripts/ab.py glide vorher . welten/1337-020000,welten/1337-020015 --orbit 17,10,16,0,0.55   # Übergang
+scripts/ab.py keep  vorher --play           # statt der ersten Zeile, also vor der Änderung: samt Spiel und Simulation (baut auch Swift)
+scripts/ab.py play  vorher welt.rsworld     # spielen, der eigene Spielstand bleibt unberührt
+```
+
+Jede Seite wird nur einmal gerendert, beim nächsten Versuch rechnet nur noch die geänderte. Die Tabelle
+nennt je Bild den Unterschied, dazu einmal das Rauschen (A doppelt, nur erster Stand und erste Kamera). Es zählt die
+`fläche`, der Mittelwert des Quadrats aus 32×32 Pixeln, das sich am meisten unterscheidet, über dem Doppelten des
+Rauschens und über 0,1 von 255.
+`exports/ab/<A>+<B>/` zeigt die größten Stellen des letzten Vergleichs.
+Gebaut wird in `target/ab` (knapp 1 GiB, beim ersten Mal kalt), damit sich `ab.py` und eigene Baue in
+`target/release` nicht gegenseitig alles neu übersetzen lassen.
+Zweimal dieselbe Fassung ist ein Fehler, kein „kein Unterschied“. `keep` überschreibt nichts: je Änderung ein
+neuer Name, alte Fassungen (rund 15 MB, mit `--play` rund 35 MB) von Hand aus `exports/ab/fassungen` löschen, ihren Spielstand (je Welt rund
+100 MB) aus `exports/ab/spielstand`. Prüfung ohne GPU:
+`python3 scripts/test_ab.py` (braucht Pillow, `rustc` und `git`).
 
 **Für die Nachbearbeitung:** `WaterPass::surface_out()` (Rgba16Float, Bildgröße): xy
 Bewegung der Wasseroberfläche samt Strömung (uv, jetzt − Vorbild), z reaktiv 0…1
