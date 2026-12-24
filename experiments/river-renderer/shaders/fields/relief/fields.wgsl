@@ -15,6 +15,7 @@
 @group(3) @binding(8) var f_veg: texture_2d<f32>;       // Bewuchsdichte 0…1
 @group(3) @binding(9) var f_forest: texture_2d<f32>;    // Waldmaske
 @group(3) @binding(10) var f_ice: texture_2d<f32>;       // Eisdicke (Sim-Höhe)
+@group(3) @binding(11) var f_delta: texture_2d<f32>;     // Deltas: G Deckung (scene/src/channel/delta.rs)
 
 @group(3) @binding(20) var scan_albedo: texture_2d_array<f32>;  // rgb Albedo, a Höhe
 @group(3) @binding(21) var scan_normal: texture_2d_array<f32>;  // rg Normale (OpenGL), b Rauheit
@@ -144,6 +145,11 @@ fn sim_rock(xz: vec2<f32>) -> f32 {
     return smoothstep(ROCK_SLOPE_LO - shift, ROCK_SLOPE_HI - shift, (abs(e - w) + abs(s - n)) / (2.0 * d));
 }
 
+// Ein Delta ist aufgeschütteter Sand, 0…1, auch wo er zum tiefen Meer steil abfällt: Fels und Blöcke gibt es dort nicht.
+fn delta_sand(xz: vec2<f32>) -> f32 {
+    return smoothstep(0.1, 0.6, field(f_delta, sim_uv(xz)).g) * sw(SW_DELTA_RELIEF);
+}
+
 // Wo Fels ansteht, 0…1: die Felsmaske der Sim, dazu Köpfe harter Bänke, die
 // aus steilem Grashang herausstechen. `slope` = `Lie.rocky`, `y` Höhe.
 fn rock_amount(xz: vec2<f32>, y: f32, slope: f32, site: RockSite) -> f32 {
@@ -161,7 +167,7 @@ fn rock_amount(xz: vec2<f32>, y: f32, slope: f32, site: RockSite) -> f32 {
     if (broken > 0.0) {
         mask = max(mask, broken * sim_rock(xz));
     }
-    return smoothstep(0.38, 0.62, mask * 1.1 + outcrop) * smoothstep(0.35, 0.8, slope) * dry;
+    return smoothstep(0.38, 0.62, mask * 1.1 + outcrop) * smoothstep(0.35, 0.8, slope) * dry * (1.0 - delta_sand(xz));
 }
 
 // Grenze Fels ↔ Rasen, scharf: Rasen endet an Kanten, er blendet nicht aus.

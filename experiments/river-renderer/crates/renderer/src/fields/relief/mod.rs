@@ -110,6 +110,7 @@ const FIELDS: &[&str] = &[
     "sim_veg",
     "forest",
     "sim_ice",
+    "delta",
 ];
 
 /// Formate der vier gelesenen Texturen: Versatz, Licht, Albedo, Gewichte.

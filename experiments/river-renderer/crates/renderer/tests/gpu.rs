@@ -3369,6 +3369,63 @@ fn the_height_shows_the_delta_of_a_river() {
     assert!(beside < 0.01, "neben dem Delta um {beside} verändert");
 }
 
+/// Ein Delta ist Sand, auch wo seine Platte zum tiefen Meer steil abfällt: Dort bricht kein Fels aus der Bank, und keine
+/// Blöcke liegen darauf. Vor einem Bach oder ohne `delta_relief` ist dieselbe Platte kein Delta, und an ihrem Rand steht
+/// Fels.
+#[test]
+fn no_rock_stands_on_a_delta() {
+    if std::env::var_os("RR_GPU_TESTS").is_none() {
+        return;
+    }
+    const PLATE: Vec3 = Vec3::new(3.5, 0.0, 18.6);
+    let cliff_scene = |discharge: f32| {
+        let mut scene = scene::synth::with_delta(256);
+        let flow = scene.buffers.get_mut("sim_meander_discharge").unwrap();
+        flow.bytes = bytemuck::cast_slice(&vec![discharge; flow.len()]).to_vec();
+        let w = scene.manifest.world.clone();
+        for name in ["heights", "filled"] {
+            let buffer = scene.buffers.get_mut(name).unwrap();
+            let mut h = buffer.f32s().unwrap();
+            for (k, h) in h.iter_mut().enumerate() {
+                let [x, z] = [k % w.n, k / w.n].map(|c| c as f32 * w.cell - 0.5 * w.world_size);
+                // Vor der Platte gleich tief, ringsum auch.
+                if z > 13.5 && ((x - PLATE.x) / 3.5).hypot((z - PLATE.z) / 3.8) >= 1.0 {
+                    *h = w.sea_level - 2.5 / w.height_scale;
+                }
+            }
+            buffer.bytes = bytemuck::cast_slice(&h).to_vec();
+        }
+        // So malt die Sim jede steile Kante: Fels.
+        scene.buffers.get_mut("surface").unwrap().bytes.as_chunks_mut::<4>().0.iter_mut().for_each(|s| s[1] = 255);
+        scene
+    };
+    let eye = PLATE + Vec3::new(0.0, 14.0, 0.1);
+    let shape = |discharge: f32, relief: &str, rock: &str, blocks: &str| {
+        let sets = ["vegetation=0", "clouds=0", "water=0", "taa=0", "debug_view=2", relief, rock, blocks];
+        let mut t = small_rig(cliff_scene(discharge), &sets);
+        let look = glam::camera::rh::view::look_at_mat4(eye, PLATE, Vec3::Z);
+        let camera = Camera { world_from_camera: look.inverse(), ..t.camera };
+        t.frame(&camera);
+        t.off.read(&t.gpu)
+    };
+    // Bildpunkte mit Fels und mit Blöcken.
+    let rock = |discharge: f32, relief: &str| {
+        let bare = shape(discharge, relief, "surface_rock=0", "boulders=0");
+        [("surface_rock=1", "boulders=0"), ("surface_rock=0", "boulders=1")].map(|(rock, blocks)| {
+            let with = shape(discharge, relief, rock, blocks);
+            // Ganz unten im Bild beginnt das Festland, dort liegen Blöcke.
+            let sea = with.chunks(4).zip(bare.chunks(4)).take((SIZE[0] * SIZE[1] * 4 / 5) as usize);
+            sea.filter(|(a, b)| (0..3).any(|c| a[c].abs_diff(b[c]) > 8)).count()
+        })
+    };
+    let on = "delta_relief=1";
+    let (delta, plate, off) = (rock(9000.0, on), rock(500.0, on), rock(9000.0, "delta_relief=0"));
+    println!("Bildpunkte mit Fels und Blöcken: Delta {delta:?}, vor dem Bach {plate:?}, abgeschaltet {off:?}");
+    assert!(delta.iter().all(|n| *n < 5), "Fels und Blöcke auf dem Delta: {delta:?}");
+    assert!(plate.iter().all(|n| *n > 50), "ohne Delta nur {plate:?}: Der Test sieht die Kante nicht");
+    assert!(off.iter().all(|n| *n > 50), "`delta_relief=0` hält Fels und Blöcke weiter zurück: {off:?}");
+}
+
 /// Übernahme als Ausgleiten: Im ersten Bild zeigt das Gelände des neuen Renderers, was der alte
 /// zeigte (Farbe, Normale, Tiefe), am Ende genau das, was er ohne Vorgänger zeigt.
 #[test]

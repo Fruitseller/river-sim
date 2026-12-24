@@ -185,7 +185,7 @@ fn place(cell: vec2<u32>, class_: i32) -> bool {
         round_ = mix(1.0, 0.6, outer);
     } else if (over_sea < 0.14) {
         // Felsküste: Fels in Reichweite, kein Sandstrand.
-        let rocky = max(above, field(f_surface, uv).g) * (1.0 - smoothstep(0.02, 0.15, beach_supply(xz)));
+        let rocky = max(above, field(f_surface, uv).g) * (1.0 - smoothstep(0.02, 0.15, beach_supply(xz))) * (1.0 - delta_sand(xz));
         chance = rocky * min(1.6 * share[class_], 0.75);
         round_ = 0.6;
     }
@@ -328,7 +328,7 @@ fn pile(cell: vec2<u32>) -> bool {
     } else if (over_sea < 0.14) {
         level = frame.grid.w;
         round_ = 1.0;
-        let rocky = max(wall, field(f_surface, uv).g) * (1.0 - smoothstep(0.03, 0.15, supply));
+        let rocky = max(wall, field(f_surface, uv).g) * (1.0 - smoothstep(0.03, 0.15, supply)) * (1.0 - delta_sand(xz));
         if (u.y < rocky) {
             mesh = LITHOS_SURF;
             round_ = 0.0;
