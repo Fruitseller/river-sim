@@ -53,12 +53,24 @@ fn store(id: vec2<u32>, uv: vec2<f32>, h: f32, unit: f32) {
     textureStore(dst, id, vec4<f32>(channel_carve(h + aue_relief(xz) * sw(SW_AUE_RELIEF) + delta_relief(xz, uv, h, unit) * sw(SW_DELTA_RELIEF), xz), 0.0, 0.0, 0.0));
 }
 
+// `src` bilinear am Ort `p` (Texel): Das Sim-Raster ist gröber als das Ziel, sonst träten dessen Zellen hervor.
+fn between(p: vec2<f32>) -> f32 {
+    let q = p - 0.5;
+    let c = vec2<i32>(floor(q));
+    let f = q - floor(q);
+    let above = mix(load(c).r, load(c + vec2<i32>(1, 0)).r, f.x);
+    return mix(above, mix(load(c + vec2<i32>(0, 1)).r, load(c + vec2<i32>(1, 1)).r, f.x), f.y);
+}
+
 // Eine Mündung schüttet die Sim als ebene Platte knapp über dem Meer auf, mit steilem Rand: von oben ein glattes Oval.
 // In Wirklichkeit ist sie von Rinnen zerteilt, dazwischen liegen Bänke und flache Lagunen. Das Muster hängt am Ort, eine
 // wachsende Platte legt es nach und nach frei.
 fn delta_relief(xz: vec2<f32>, uv: vec2<f32>, h: f32, unit: f32) -> f32 {
     let up = h - frame.grid.w;
-    if (up < -0.6 || up > 2.0 * DELTA_HIGH) {
+    // Nur so weit, wie das Meer reicht (`plate` in scene/src/channel/still.rs): Hinter einem Strandwall blieben die
+    // Lagunen sonst trocken.
+    let reached = smoothstep(-0.05, -0.005, water_level_at(xz) - frame.grid.w);
+    if (up < -0.6 || up > 2.0 * DELTA_HIGH || reached == 0.0) {
         return 0.0;
     }
     // Wie viel ringsum zur Platte gehört und wie viel höher liegt: Hinter einem Strand steigt das Land an.
@@ -68,11 +80,11 @@ fn delta_relief(xz: vec2<f32>, uv: vec2<f32>, h: f32, unit: f32) -> f32 {
     for (var k = 0; k < 16; k++) {
         let a = 2.399963 * f32(k);
         let off = vec2<f32>(cos(a), sin(a)) * DELTA_REACH * sqrt((f32(k) + 0.5) / 16.0) / frame.field_rect.w;
-        let v = load(vec2<i32>((uv + off) * size)).r * unit - frame.grid.w;
+        let v = between((uv + off) * size) * unit - frame.grid.w;
         flat_ += smoothstep(-0.05, -0.01, v) * (1.0 - smoothstep(DELTA_HIGH, 1.6 * DELTA_HIGH, v));
         high += smoothstep(1.4 * DELTA_HIGH, 2.2 * DELTA_HIGH, v);
     }
-    let on = smoothstep(DELTA_SHARE.x, DELTA_SHARE.y, flat_ / 16.0) * (1.0 - smoothstep(0.3, 2.0, high)) * (1.0 - smoothstep(DELTA_HIGH, 2.0 * DELTA_HIGH, up));
+    let on = reached * smoothstep(DELTA_SHARE.x, DELTA_SHARE.y, flat_ / 16.0) * (1.0 - smoothstep(0.3, 2.0, high)) * (1.0 - smoothstep(DELTA_HIGH, 2.0 * DELTA_HIGH, up));
     if (on == 0.0) {
         return 0.0;
     }

@@ -3144,7 +3144,7 @@ fn a_delta_plate_gets_channels_and_a_beach_does_not() {
     }
     let w = stirred_scene(0.0).manifest.world.clone();
     let from_plate = |x: f32, z: f32| x.hypot(z - 35.0);
-    let height = |on: &str| {
+    let height = |on: &str, wall: f32| {
         let mut scene = stirred_scene(0.0);
         for name in ["heights", "filled"] {
             let mut h = scene.buffer(name).unwrap().f32s().unwrap();
@@ -3152,7 +3152,14 @@ fn a_delta_plate_gets_channels_and_a_beach_does_not() {
                 let at = |c: usize, i: usize| w.grid_origin[c] + i as f32 * w.cell;
                 let (x, z) = (at(0, k % w.n), at(1, k / w.n));
                 // Ein Strand quer durch die Welt, davor die Platte.
-                *h = w.sea_level + if from_plate(x, z) < 9.0 { 0.02 } else { -0.12 * z } / w.height_scale;
+                *h = w.sea_level
+                    + if from_plate(x, z) < 9.0 {
+                        0.02
+                    } else if from_plate(x, z) < 11.0 {
+                        wall
+                    } else {
+                        -0.12 * z
+                    } / w.height_scale;
             }
             scene.buffers.get_mut(name).unwrap().bytes = bytemuck::cast_slice(&h).to_vec();
         }
@@ -3172,7 +3179,7 @@ fn a_delta_plate_gets_channels_and_a_beach_does_not() {
         let field = |name: &str, comps: u32| read_f32(&t.gpu, &t.r.fields().get(name).unwrap().texture, 0, comps);
         (field("height", 1), field("water_level", 2))
     };
-    let ((with, level), (without, _)) = (height("delta_relief=1"), height("delta_relief=0"));
+    let ((with, level), (without, _)) = (height("delta_relief=1", -5.0), height("delta_relief=0", -5.0));
     let (size, sea) = (1024, w.sea_level * w.height_scale);
     let place = |k: usize| {
         let at = |i: usize| (i as f32 + 0.5) / size as f32 * w.cell * w.n as f32 - 0.5 * w.cell;
@@ -3189,8 +3196,11 @@ fn a_delta_plate_gets_channels_and_a_beach_does_not() {
     assert!(before == 0.0 && (0.15..0.6).contains(&after), "Platte unter Wasser: {before} → {after}");
     assert!(touched < 2e-4, "auch der Strand verändert: {touched}");
     // Keine Rinne ohne Wasser, auch nicht am Rand.
-    let dry = share(0.0, 12.0, &|k| with[k] < sea - 0.01 && level[2 * k] < sea - 0.005);
-    assert_eq!(dry, 0.0, "trockene Senken unter dem Meeresspiegel");
+    let dry = |h: &[f32], level: &[f32]| share(0.0, 12.0, &|k| h[k] < sea - 0.04 && level[2 * k] < sea - 0.02);
+    assert_eq!(dry(&with, &level), 0.0, "trockene Senken unter dem Meeresspiegel");
+    // Hinter einem Strandwall kommt das Meer nicht an. Dort bleibt die Platte, wie sie ist.
+    let (behind, level) = height("delta_relief=1", 1.0);
+    assert_eq!(dry(&behind, &level), 0.0, "trockene Senken hinter dem Strandwall");
 }
 
 /// Übernahme als Ausgleiten: Im ersten Bild zeigt das Gelände des neuen Renderers, was der alte

@@ -158,8 +158,8 @@ pub const PLATE_REACH: f32 = 1.1;
 pub const PLATE_SHARE: [f32; 2] = [0.30, 0.55];
 
 /// Kann die Zelle zu einer Mündungsplatte gehören? Deren Rinnen und Lagunen liegen unter dem Meeresspiegel, also reicht
-/// er bis dorthin. Großzügiger als der Shader: Unter Land, das er nicht anrührt, bleibt das Meer unsichtbar, eine Rinne
-/// ohne Wasser sähe man.
+/// er bis dorthin, und der Shader gräbt nur, wo er hinreicht. Großzügiger als dessen Regel: Unter Land, das er nicht
+/// anrührt, bleibt das Meer unsichtbar.
 fn plate(input: &Input, k: usize) -> bool {
     let flat = |k: usize| (-0.05..2.0 * PLATE_HIGH).contains(&(input.h[k] - input.sea));
     if !flat(k) {
