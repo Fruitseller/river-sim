@@ -214,7 +214,7 @@ fn finish(
         let arm =
             |r: &Vec<Station>| r[0].discharge < 0.5 * last.discharge && dist(in_cells(input, &r[0]), end) < 2.0 * COVER;
         let arm = out.iter().enumerate().any(|(o, r)| o != k && arm(r));
-        (arm && may_turn(turned, end) || left_dry(input, &out[k], turned)).then_some((from[k], end))
+        (arm && turns(input, &out[k], turned) || left_dry(input, &out[k], turned)).then_some((from[k], end))
     };
     let mut left: Vec<_> = (0..out.len()).filter_map(left).collect();
     // Enden mehrere Stücke derselben Mittellinie, zuerst das oberste: Danach ist sie eine andere.
@@ -235,11 +235,19 @@ fn lost(input: &Input, rivers: &[Vec<Station>], k: usize) -> Option<[f32; 2]> {
     lost.then_some(end)
 }
 
-/// Hat das Wasser der Sim diesen Lauf vor seinem Ende verlassen? Nicht, wenn sie ihn nirgends speist: Dann gibt es keine
-/// Stelle, an der er abbiegen könnte. Wer an einem der Orte `turned` endet, ist schon abgebogen.
+/// Hat das Wasser der Sim diesen Lauf vor seinem Ende verlassen?
 fn left_dry(input: &Input, run: &[Station], turned: &[[f32; 2]]) -> bool {
-    let fed = |s: &Station| network::water(input, in_cells(input, s), s.level) >= FED * s.discharge;
-    run.last().is_some_and(|s| may_turn(turned, in_cells(input, s)) && !fed(s)) && run.iter().rev().any(fed)
+    run.last().is_some_and(|s| !fed(input, s)) && turns(input, run, turned)
+}
+
+/// Kann der Lauf abbiegen? Nicht, wenn die Sim ihn nirgends speist: Dann gibt es keine Stelle dafür. Wer an einem der
+/// Orte `turned` endet, ist schon abgebogen.
+fn turns(input: &Input, run: &[Station], turned: &[[f32; 2]]) -> bool {
+    run.last().is_some_and(|s| may_turn(turned, in_cells(input, s))) && run.iter().rev().any(|s| fed(input, s))
+}
+
+fn fed(input: &Input, s: &Station) -> bool {
+    network::water(input, in_cells(input, s), s.level) >= FED * s.discharge
 }
 
 /// Höchstens einmal je Ort, und nicht endlos: Jede Runde baut alle Flüsse neu.

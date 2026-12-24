@@ -459,6 +459,9 @@ fn dug(input: &Input, k: usize, rest: &[[f32; 2]]) -> bool {
 /// wo er einmündet: Lauf und Punkt.
 fn way(input: &Input, runs: &[Line], from: usize) -> (Vec<[f32; 2]>, Option<(usize, usize)>) {
     let n = input.n;
+    // Wer gleich selbst an Land endet, führt nichts weiter.
+    let last = |l: &Line| if at_sea(input, *l.pts.last().unwrap()) { 0 } else { FED_AGAIN / 2 };
+    let far: Vec<usize> = runs.iter().map(|l| l.pts.len().saturating_sub(last(l))).collect();
     let mut out = Vec::new();
     let mut k = channel(input, *runs[from].pts.last().unwrap());
     while let Some(cell) = k.filter(|_| out.len() < 4 * n) {
@@ -467,11 +470,9 @@ fn way(input: &Input, runs: &[Line], from: usize) -> (Vec<[f32; 2]>, Option<(usi
         if input.h[cell] < input.sea {
             break;
         }
-        let others = runs.iter().enumerate().filter(|&(run, _)| run != from);
-        // Wer gleich selbst endet, führt nichts weiter.
-        let far = |l: &Line| l.pts.len().saturating_sub(FED_AGAIN / 2);
-        let near =
-            others.flat_map(|(run, l)| l.pts[..far(l)].iter().zip(&l.q).enumerate().map(move |(i, v)| (run, i, v)));
+        let others = runs.iter().zip(&far).enumerate().filter(|&(run, _)| run != from);
+        let near = others
+            .flat_map(|(run, (l, &far))| l.pts[..far].iter().zip(&l.q).enumerate().map(move |(i, v)| (run, i, v)));
         let into = near
             .filter(|(.., (o, q))| **q >= BRANCH_MIN_Q && dist(**o, p) < 0.5 * width_cells(**q))
             .filter(|(.., (o, _))| clear_between(input, p, **o, input.h[cell]))

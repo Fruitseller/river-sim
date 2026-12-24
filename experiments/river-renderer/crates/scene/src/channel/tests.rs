@@ -568,6 +568,32 @@ fn both_parts_of_a_river_follow_their_own_water() {
     assert!(below.iter().all(|q| (q - 3500.0).abs() < 1.0), "unten: {below:?}");
 }
 
+/// Einen Fluss, den die Sim nirgends speist, übernimmt auch ein schmaler Arm nicht: Es gäbe keine Stelle zum Abbiegen,
+/// er verschwände ganz.
+#[test]
+fn a_river_the_simulation_never_fed_stays_beside_an_arm() {
+    let way: Vec<[usize; 2]> = (5..123).map(|i| [i, 110]).collect();
+    let arm = network::resample(&[[62.0, 66.0], [62.0, 90.0], [124.0, 90.0]], &[950.0; 3], 0);
+    let rivers = built(&slope(&way), &[line([5.0, 64.0], [60.0, 64.0], 9000.0), arm]);
+    assert_eq!(flows(&rivers, [30.0, 64.0]), 9000.0);
+}
+
+/// Erreicht ein Fluss auf seinem neuen Weg einen anderen kurz vor dessen Mündung ins Meer, mündet er in ihn, statt
+/// neben ihm her zu laufen.
+#[test]
+fn a_turned_river_joins_another_just_before_the_sea() {
+    let mut way: Vec<[usize; 2]> = (5..=40).map(|i| [i, 30]).collect();
+    way.extend((31..=45).map(|j| [40, j]));
+    way.extend((41..=66).map(|i| [i, 45]));
+    way.extend((46..=60).map(|j| [66, j]));
+    way.extend((67..90).map(|i| [i, 60]));
+    let input = Input { sea: 1.0, ..slope(&way) };
+    let end = [60.0, 30.0];
+    let runs = vec![line([5.0, 30.0], end, 9000.0), line([20.0, 60.0], [70.0, 60.0], 2000.0)];
+    let last = *network::turn_off(&input, runs, &[(0, end)])[0].pts.last().unwrap();
+    assert!(network::dist(last, [66.0, 60.0]) < 1.5, "endet bei {last:?}");
+}
+
 /// Lagert ein Fluss einen Strand vor sich ab, läuft er darüber bis ins Meer.
 #[test]
 fn a_river_crosses_its_beach_to_the_sea() {
