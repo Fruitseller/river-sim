@@ -6,10 +6,21 @@ Proxy-Punkte aus #174 waren erfüllt, das Bild trotzdem nicht. Dieser
 Kletterer misst deshalb direkt das Bild: ein Bewertungsmodell vergleicht
 blind zwei Stände gegen die Referenz.
 
-> **Stand 2026-12-24:** Protokoll aus der Godot-Zeit. Die Aufnahme-Skripte (`shots.sh`, `runde.sh`,
-> `zeitraffer-video.sh`, `tree-flight.sh`) sind mit Godot entfallen und liegen in `e6439904`.
-> Geblieben sind Bewerter und Auswertung in `scripts/look`. `judge.sh` läuft erst wieder, wenn eine
-> Aufnahme mit dem Rust-Renderer `<ansicht>.jpg` und `bedingungen.txt` schreibt; die gibt es nicht.
+> **Stand 2026-12-24: Der Kletterer steht still.** Dies ist das Protokoll aus der Godot-Zeit. Ihre
+> Aufnahme-Skripte (`shots.sh`, `runde.sh`, `zeitraffer-video.sh`, `tree-flight.sh`) starteten Godot
+> und liegen nur noch in `e6439904`. Für `riversim` gibt es keinen Ersatz.
+>
+> - **Es fehlt** ein Satz mit `diorama.jpg`, `tal.jpg`, `nah.jpg` (2048 px breit) und einer
+>   `bedingungen.txt`. Ohne sie bricht `judge.sh` vor dem ersten Urteil mit Exit 3 ab. Blinder
+>   Paarvergleich, Eichung und Abschlussprüfung aus #341 sind damit nicht möglich.
+> - **Es geht weiter:** Bilder derselben drei Kameras rendert
+>   `experiments/river-renderer/scripts/shots.sh` (als `rust-<ansicht>.png`), `rr side` legt zwei
+>   nebeneinander, `rr flicker` und `rr steady` messen Flimmern. Ein Urteil fällt der Eigner am Bild.
+> - **CI:** Der Job `hill-climber` prüft nur die Auswertung an gespeicherten Stimmen. Er ist grün,
+>   obwohl niemand mehr aufnehmen kann.
+> - **Wiederbeleben (nicht erprobt):** diese Bilder umbenennen und verkleinern, je Satz eine
+>   `bedingungen.txt` mit `satz=standard`, Rechner, Bildgröße und interner Auflösung schreiben, dann
+>   neu eichen. Alte Urteile gelten für Godot-Bilder und taugen nicht als Vergleich.
 
 ## Werkzeuge
 
