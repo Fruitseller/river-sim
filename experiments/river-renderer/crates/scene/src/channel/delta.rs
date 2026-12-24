@@ -1,7 +1,8 @@
 //! Form der Deltas (Issue #344). Die Sim schüttet vor einer Mündung eine ebene, ovale Platte knapp über dem Meer auf und
 //! verfeinert sie nicht weiter. Hier wird daraus ein Fächer (`Fan`): Eine Hauptrinne setzt den Fluss fort und teilt sich in
 //! zwei bis drei Arme, dazwischen liegen Bänke längs zur Strömung, Sandzungen verbinden sie über die flache Rinne vor der
-//! Küste mit dem Land.
+//! Küste mit dem Land. Eine kleine Platte trägt keinen Fächer, zwei gleiche Hälften um eine Rinne sähen aus wie ein Blatt:
+//! Dort liegen ein bis zwei ungleiche Bänke im flachen Wasser, und der Fluss läuft daran vorbei.
 //!
 //! Ergebnis ist eine Höhe über dem Meer samt Deckung (`Relief`), die `delta_relief` (fields/height.wgsl) an die Stelle des
 //! Geländes setzt. Platten ohne Fluss haben keinen Fächer, dort bleibt das ortsfeste Muster des Shaders. Alles, was einen
@@ -23,7 +24,9 @@ const MIN_Q: f32 = 1500.0;
 /// Höhen über dem Meer (Welt), zwischen denen eine Zelle zur Platte gehören kann.
 const PLATE: [f32; 2] = [-0.06, 0.12];
 /// Kleinste Platte (Zellen).
-const PLATE_CELLS: usize = 20;
+const PLATE_CELLS: usize = 8;
+/// Eine kleinere muss frei vor der Mündung liegen.
+const FREE_CELLS: usize = 20;
 /// So weit (Zellen) vor der Mündung wird sie gesucht.
 const REACH: f32 = 36.0;
 /// Höher (Welt) ragt keine Bank aus dem Meer.
@@ -34,19 +37,31 @@ const SHOAL: f32 = -0.13;
 const SHALLOW: [f32; 2] = [0.35, 0.55];
 /// Höheres Land (Welt über dem Meer) bleibt, wie es ist: ganz ab dem zweiten Wert.
 const LAND: [f32; 2] = [0.12, 0.24];
-/// So weit (Halbachsen) deckt ein Fächer seine Platte, ganz bis zum ersten Wert.
-const EDGE: [f32; 2] = [1.25, 1.6];
+/// So weit (Halbachsen) deckt ein Fächer seine Platte, ganz bis zum ersten Wert: auf einer großen, auf einer kleinen. Eine
+/// kleine wächst schnell, der Fächer hinkt ihr nach.
+const EDGE: [[f32; 2]; 2] = [[1.25, 1.6], [1.6, 2.1]];
 /// So weit (Welt) deckt er neben dem Rand einer Rinne oder Sandzunge, und um die Mündung über ihre Breite hinaus.
 const BESIDE: f32 = 0.55;
 const BEACH: f32 = 1.1;
 /// Weiter (Zellen) verlegt, ist es eine neue Mündung.
 const MOVED: f32 = 8.0;
+/// Mittlere Halbachse (Welt), unter der eine Platte für einen Fächer zu klein ist: bis zum ersten Wert liegen nur Bänke im
+/// Wasser, ab dem zweiten ein Fächer.
+const SMALL: [f32; 2] = [0.85, 1.15];
+/// Abstand vom Festland (Welt), ab dem sich eine kleine Platte in Bänke auflöst: noch gar nicht, ganz.
+const FREE: [f32; 2] = [0.25, 0.9];
+/// Abstand vom Festland (Welt), in dem ihre Untiefe zwischen den Bänken bis auf den Meeresgrund absinkt.
+const SINK: [f32; 2] = [0.25, 1.8];
+/// Mittlere Halbachse (Welt), in der zur ersten Bank die zweite kommt.
+const YOUNG: [f32; 2] = [0.35, 0.60];
+/// Kleinste Breite des stärksten Arms (Welt).
+const NARROW: f32 = 0.22;
 /// Tiefe der Hauptrinne (Welt).
 const TRUNK: f32 = 0.18;
 /// Zeitmaß (Jahre), in dem ein Fächer seiner Platte und seinem Fluss folgt.
 const TAU: f32 = 100.0;
 /// Zeitmaß (Jahre), in dem ein neuer Fächer erscheint. Kürzer: Seine Platte ist dann selbst noch klein.
-const GROW: f32 = 40.0;
+const GROW: f32 = 25.0;
 /// Platz von `Shape::grown` in `Shape::values`.
 const GROWN: usize = 10;
 
@@ -81,6 +96,21 @@ struct Shape {
 const VALUES: usize = 26;
 
 impl Shape {
+    fn size(&self) -> f32 {
+        (self.half[0] * self.half[1]).sqrt()
+    }
+
+    /// 1 nur Bänke … 0 Fächer.
+    fn small(&self) -> f32 {
+        1.0 - smoothstep(SMALL[0], SMALL[1], self.size())
+    }
+
+    /// Auf einer jungen Platte (0) hat nur eine Bank Platz, und nur an ihrer Seite eine Sandzunge: Zwei schlössen die
+    /// Mündung ein.
+    fn young(&self) -> f32 {
+        smoothstep(YOUNG[0], YOUNG[1], self.size())
+    }
+
     fn values(&self) -> [f32; VALUES] {
         let parts: [&[f32]; 10] = [
             &self.mouth,
@@ -186,9 +216,9 @@ impl Memory {
                 let p = [k % input.n, k / input.n].map(|v| v as f32 * input.cell);
                 let e = [0, 1].map(|c| p[c] + input.origin[c] - s.centre[c]);
                 let along = (e[0] * frame.along[0] + e[1] * frame.along[1]) / s.half[0];
-                along.hypot((e[0] * frame.across[0] + e[1] * frame.across[1]) / s.half[1]) < EDGE[1]
+                along.hypot((e[0] * frame.across[0] + e[1] * frame.across[1]) / s.half[1]) < edge(s.small(), along)[1]
             };
-            let wide = EDGE[1] * s.half[0].max(s.half[1]) / input.cell;
+            let wide = edge(s.small(), 0.0)[1] * s.half[0].max(s.half[1]) / input.cell;
             let plate = around(input, cells(input, s.centre), wide).filter(|&k| on(k));
             let beside = Built::new(fan).beside_plate();
             let beside = beside.into_iter().flat_map(|(at, far)| around(input, cells(input, at), far / input.cell));
@@ -235,11 +265,20 @@ impl Fan {
     }
 }
 
-/// Liegt unter dem Fächer noch etwas über dem Meer?
+/// So weit (Halbachsen, s. `EDGE`) deckt ein Fächer seine Platte, `along` Halbachsen längs von ihrer Mitte. Eine kleine
+/// landwärts nicht weiter als eine große, dort liegt der Strand.
+fn edge(small: f32, along: f32) -> [f32; 2] {
+    let wide = small * smoothstep(-0.9, -0.1, along);
+    [0, 1].map(|k| lerp(EDGE[0][k], EDGE[1][k], wide))
+}
+
+/// Liegt unter dem Fächer noch genug über dem Meer? Unter einem kleinen die Hälfte seiner Platte, unter jedem anderen so
+/// viel wie unter der kleinsten, die nicht frei liegen muss.
 fn plate_below(input: &Input, s: &Shape) -> bool {
-    let c = cells(input, s.centre);
-    around(input, c, s.half[0].max(s.half[1]) / input.cell).filter(|&k| input.h[k] > input.sea).count()
-        >= PLATE_CELLS / 2
+    let half = s.half.map(|h| h / input.cell);
+    let dry = around(input, cells(input, s.centre), half[0].max(half[1])).filter(|&k| input.h[k] > input.sea).count();
+    let plate = std::f32::consts::PI * half[0] * half[1];
+    dry as f32 >= 0.5 * plate.min(FREE_CELLS as f32)
 }
 
 fn cells(input: &Input, p: [f32; 2]) -> [f32; 2] {
@@ -318,6 +357,24 @@ fn shape(input: &Input, mouths: &[([f32; 2], [f32; 2], f32)], own: usize) -> Opt
     let flat: Vec<usize> = around(input, at, REACH).filter(mine).collect();
     let mut left = vec![false; input.n * input.n];
     flat.iter().for_each(|&k| left[k] = true);
+    // Mitte (Zellen), Richtung dorthin und Halbachsen (Welt) einer Platte.
+    let measure = |plate: &[usize]| {
+        let mean = |f: &dyn Fn([f32; 2]) -> f32| plate.iter().map(|&k| f(place(k))).sum::<f32>() / plate.len() as f32;
+        let centre = [mean(&|p| p[0]), mean(&|p| p[1])];
+        let along = unit([centre[0] - at[0], centre[1] - at[1]])?;
+        let spread = |axis: [f32; 2]| {
+            // Halbachse einer gleichmäßig gefüllten Ellipse.
+            let far = |p: [f32; 2]| (p[0] - centre[0]) * axis[0] + (p[1] - centre[1]) * axis[1];
+            2.0 * mean(&|p| far(p).powi(2)).sqrt() * input.cell
+        };
+        Some((centre, along, [spread(along), spread([-along[1], along[0]])]))
+    };
+    // Ein paar flache Zellen gleich neben der Mündung sind ihr Strand.
+    let free = |plate: &[usize]| {
+        let ahead =
+            |(centre, _, half): ([f32; 2], [f32; 2], [f32; 2])| dist(centre, at) * input.cell >= half[0] + 0.5 * width;
+        plate.len() >= FREE_CELLS || measure(plate).is_some_and(ahead)
+    };
     // Zusammenhängende Platten. Die größte zählt, eine ferne weniger.
     let mut best: (f32, Vec<usize>) = (0.0, Vec::new());
     for &start in flat.iter().rev() {
@@ -331,7 +388,7 @@ fn shape(input: &Input, mouths: &[([f32; 2], [f32; 2], f32)], own: usize) -> Opt
             plate.extend(around(input, p, 1.5).filter(|&k| std::mem::take(&mut left[k])));
         }
         let size: f32 = plate.iter().map(|&k| (-dist(place(k), at) / 12.0).exp()).sum();
-        if plate.len() >= PLATE_CELLS && size > best.0 && island(input, &plate) {
+        if plate.len() >= PLATE_CELLS && size > best.0 && free(&plate) && island(input, &plate) {
             best = (size, plate);
         }
     }
@@ -339,21 +396,13 @@ fn shape(input: &Input, mouths: &[([f32; 2], [f32; 2], f32)], own: usize) -> Opt
     if plate.is_empty() {
         return None;
     }
-    let mean = |f: &dyn Fn([f32; 2]) -> f32| plate.iter().map(|&k| f(place(k))).sum::<f32>() / plate.len() as f32;
-    let centre = [mean(&|p| p[0]), mean(&|p| p[1])];
-    let along = unit([centre[0] - at[0], centre[1] - at[1]])?;
+    let (centre, along, half) = measure(&plate)?;
     // Läuft der Fluss von ihr weg, hat ein anderer sie aufgeschüttet.
     if along[0] * heading[0] + along[1] * heading[1] < -0.3 {
         return None;
     }
-    let spread = |axis: [f32; 2]| {
-        // Halbachse einer gleichmäßig gefüllten Ellipse.
-        let far = |p: [f32; 2]| (p[0] - centre[0]) * axis[0] + (p[1] - centre[1]) * axis[1];
-        2.0 * mean(&|p| far(p).powi(2)).sqrt() * input.cell
-    };
-    let half = [spread(along), spread([-along[1], along[0]])];
     // Ein flacher Streifen entlang der Küste ist keine Mündungsplatte.
-    if half[0].min(half[1]) < 2.2 * input.cell || half[0].max(half[1]) > 2.8 * half[0].min(half[1]) {
+    if half[0].min(half[1]) < 1.2 * input.cell || half[0].max(half[1]) > 2.8 * half[0].min(half[1]) {
         return None;
     }
     let centre = [0, 1].map(|c| input.origin[c] + centre[c] * input.cell);
@@ -449,8 +498,8 @@ fn beside(way: &Way, p: [f32; 2]) -> (f32, f32, f32) {
 fn spread(seed: u32, s: &Shape) -> (f32, f32, [f32; 3]) {
     let luck = |k: i32| 2.0 * hash(k, 3, seed) - 1.0;
     let side = if luck(0) > 0.0 { 1.0 } else { -1.0 };
-    let third = smoothstep(0.75, 1.2, (s.half[0] * s.half[1]).sqrt());
-    let turns = [lerp(0.55, 0.28, third), -lerp(0.65, 0.95, third), 1.25];
+    let third = smoothstep(0.75, 1.2, s.size());
+    let turns = [lerp(0.50, 0.28, third), -0.95, 1.25];
     (side, third, [0, 1, 2].map(|k| side * (turns[k] + 0.18 * luck(2 + k as i32))))
 }
 
@@ -475,8 +524,9 @@ fn arms_to_sea(input: &Input, seed: u32, s: &Shape) -> [[f32; 3]; 3] {
     })
 }
 
-/// Hauptrinne und Arme eines Fächers.
-fn ways(fan: &Fan) -> (Way, Vec<Way>) {
+/// Hauptrinne und Arme eines Fächers. Je Arm dazu, wie sehr er die Mündung offen hält (0…1): der erste, soweit es ihn
+/// gibt, sonst der nächste.
+fn ways(fan: &Fan) -> (Way, Vec<(Way, f32)>) {
     let (s, frame) = (&fan.shape, Frame::new(&fan.shape));
     let luck = |k: i32| 2.0 * hash(k, 3, fan.seed) - 1.0;
     let (side, third, _) = spread(fan.seed, s);
@@ -486,6 +536,12 @@ fn ways(fan: &Fan) -> (Way, Vec<Way>) {
     // Mehr als ein gutes Drittel der Platte nehmen sie nicht ein, sonst bliebe kein Land.
     let fit = (lerp(0.55, 0.75, third) * s.half[1] / widths.iter().sum::<f32>()).min(1.0);
     widths.iter_mut().for_each(|w| *w *= fit);
+    let gone = s.arm.map(|arm| 1.0 - arm[2].clamp(0.0, 1.0));
+    let open = [1.0, gone[0], gone[0] * gone[1]];
+    // Schmaler verschwände er zwischen den Texeln, und die Mündung einer kleinen Platte wäre zu.
+    for k in 0..3 {
+        widths[k] = widths[k].max(open[k] * s.arm[k][2] * s.width.min(NARROW));
+    }
     let start = widths.iter().fold(0.0f32, |a, w| a.hypot(*w)).max(0.4 * s.width);
     let apex = frame.at(-(0.62f32.min(0.8 * frame.far / s.half[0])), 0.12 * luck(1));
     let turn = add(s.mouth, s.heading, 0.45 * dist(s.mouth, apex));
@@ -515,7 +571,33 @@ fn ways(fan: &Fan) -> (Way, Vec<Way>) {
     let main = arm(apex, frame.at(-0.1, lerp(0.42, 0.10, third) * side), 0);
     let second = arm(apex, frame.at(-0.25, -0.42 * side), 1);
     let last = arm(main[6].0, frame.at(0.05, 0.42 * side), 2);
-    (trunk, [main, second, last].into_iter().zip(widths).filter(|(_, w)| *w > 0.01).map(|(arm, _)| arm).collect())
+    let arms = [main, second, last].into_iter().zip(open).zip(widths);
+    (trunk, arms.filter(|(_, w)| *w > 0.01).map(|(arm, _)| arm).collect())
+}
+
+/// Die Bänke einer kleinen Platte: eine lange zwischen den beiden Armen, eine kleine jenseits des stärkeren, weiter draußen.
+/// Stumpf gegen den Strom, zum Meer hin spitz.
+fn bars(fan: &Fan) -> [Way; 2] {
+    let (s, frame) = (&fan.shape, Frame::new(&fan.shape));
+    let luck = |k: i32| 2.0 * hash(k, 5, fan.seed) - 1.0;
+    let (side, ..) = spread(fan.seed, s);
+    let polar = |far: f32, angle: f32| frame.at(far * angle.cos(), far * angle.sin());
+    let bar = |line: [[f32; 2]; 3], half: f32| -> Way {
+        let wide = |t: f32| half * 1.15 * smoothstep(0.0, 0.35, t).sqrt() * (1.0 - t).powf(0.6);
+        let high = |t: f32| lerp(1.0, 0.3, smoothstep(0.3, 1.0, t));
+        (0..=16).map(|i| i as f32 / 16.0).map(|t| (bow(line, t), wide(t), high(t))).collect()
+    };
+    let middle = lerp(s.arm[0][0], s.arm[1][0], 0.46 + 0.06 * luck(0));
+    let long = [frame.at(-0.62, 0.05 * side), frame.at(0.2, -0.55 * side), polar(1.15 + 0.12 * luck(1), middle)];
+    let beyond = s.arm[0][0] + side * (0.22 + 0.08 * luck(2));
+    let from = -0.05 + 0.15 * luck(3);
+    // Zwischen ihr und dem Ufer des Arms bleibt Wasser.
+    let gap = 0.08 / s.half[1];
+    let [near, far] = [0.52, 0.80].map(|y| side * (y + gap));
+    let short = [frame.at(from, near), frame.at(from + 0.5, far), polar(1.10, beyond + side * gap)];
+    // Schmaler verschwänden sie zwischen den Texeln.
+    let wide = |share: f32, least: f32| (share * s.half[1]).max(least);
+    [bar(long, wide(0.44 + 0.06 * luck(4), 0.26)), bar(short, s.young() * wide(0.22 + 0.05 * luck(5), 0.15))]
 }
 
 /// Stetiges Minimum, Übergang über `soft`.
@@ -524,14 +606,27 @@ fn blend_min(a: f32, b: f32, soft: f32) -> f32 {
     lerp(b, a, t) - soft * t * (1.0 - t)
 }
 
-/// Umgebung eines Fächers in Zellen der Sim: geglättete Höhe über dem Meer, Abstand zum Rand des Flachen (Welt, + innen),
-/// wie sehr dort der Pinsel gewirkt hat (0…1).
+/// Umgebung eines Fächers in Zellen der Sim.
 struct Patch {
     from: [usize; 2],
     n: usize,
+    /// Geglättete Höhe über dem Meer.
     up: Vec<f32>,
+    /// Abstand zum Rand des Flachen (Welt, + innen).
     inside: Vec<f32>,
+    /// Abstand zum Festland (Welt, + davor).
+    coast: Vec<f32>,
+    /// Wie sehr dort der Pinsel gewirkt hat (0…1).
     touched: Vec<f32>,
+}
+
+/// Was `Patch` an einem Ort sagt.
+#[derive(Clone, Copy)]
+struct Ground {
+    base: f32,
+    inside: f32,
+    coast: f32,
+    touched: f32,
 }
 
 impl Patch {
@@ -560,7 +655,19 @@ impl Patch {
         let shallow: Vec<f32> = raw.iter().map(|up| up.clamp(SHOAL, PLATE[1])).collect();
         let edge: Vec<f32> = soften(&soften(&shallow)).iter().map(|v| v + 0.04).collect();
         let inside = signed_distance(n, &edge, 40.0).into_iter().map(|d| d * input.cell).collect();
-        Some(Patch { from, n, up, inside, touched: soften(&touched) })
+        let high: Vec<f32> = raw.iter().map(|up| up.min(2.0 * LAND[0]) - LAND[0]).collect();
+        // Auf einer großen Platte fragt keiner danach.
+        let coast = match built.small > 0.0 {
+            true => signed_distance(n, &high, 40.0).into_iter().map(|d| -d * input.cell).collect(),
+            false => vec![0.0; n * n],
+        };
+        Some(Patch { from, n, up, inside, coast, touched: soften(&touched) })
+    }
+
+    fn ground(&self, c: [f32; 2]) -> Ground {
+        let [base, inside, coast, touched] =
+            [&self.up, &self.inside, &self.coast, &self.touched].map(|a| self.sample(a, c));
+        Ground { base, inside, coast, touched }
     }
 
     fn sample(&self, a: &[f32], c: [f32; 2]) -> f32 {
@@ -577,8 +684,14 @@ struct Built<'a> {
     fan: &'a Fan,
     frame: Frame,
     trunk: Way,
-    arms: Vec<Way>,
+    /// S. `ways`.
+    arms: Vec<(Way, f32)>,
     spits: [Way; 2],
+    /// Stärke der Sandzungen.
+    spit_on: [f32; 2],
+    /// Gelten, soweit die Platte klein ist.
+    bars: [Way; 2],
+    small: f32,
     size: f32,
 }
 
@@ -587,27 +700,46 @@ impl Built<'_> {
         let s = &fan.shape;
         let frame = Frame::new(s);
         let (trunk, arms) = ways(fan);
+        let (bars, small) = (bars(fan), s.small());
+        let (strong, ..) = spread(fan.seed, s);
         let spits = [0, 1].map(|k| {
             let ([angle, length, _], side) = (s.spit[k], 2.0 * k as f32 - 1.0);
             let (from, to) = frame.spit(side, angle);
             let end = add(from, to, length + 0.25);
+            // Auf einer kleinen Platte setzt sie an der Bank ihrer Seite an.
+            let bar = if side == strong { bars[1][3].0 } else { bars[0][4].0 };
+            let from = [0, 1].map(|c| lerp(from[c], bar[c], small));
             // Ein flacher Bogen, zum Meer hin gewölbt.
             let via = add(add(from, to, 0.55 * length), add(frame.along, frame.across, side), 0.16 * length);
             (0..=14).map(|i| (bow([from, via, end], i as f32 / 14.0), lerp(0.30, 0.20, i as f32 / 14.0), 0.0)).collect()
         });
-        Built { fan, frame, trunk, arms, spits, size: (s.half[0] * s.half[1]).sqrt() }
+        let spit_on = [0, 1].map(|k| {
+            let second = 2.0 * k as f32 - 1.0 == strong;
+            s.spit[k][2] * if second { lerp(1.0, s.young(), small) } else { 1.0 }
+        });
+        Built { fan, frame, trunk, arms, spits, spit_on, bars, small, size: s.size() }
+    }
+
+    /// So weit (Welt) biegen sich Bänke und Arme einer kleinen Platte höchstens.
+    fn sway(&self) -> f32 {
+        0.35 * self.fan.shape.half[1].min(self.size) * self.small
     }
 
     /// Orte und Umkreise, die der Fächer neben seiner Platte deckt: Rinnen, Sandzungen, der Strand an der Mündung.
     fn beside_plate(&self) -> Vec<([f32; 2], f32)> {
-        let ways = self.arms.iter().chain(&self.spits).chain([&self.trunk]).flatten();
-        let mut out: Vec<_> = ways.map(|&(at, half, _)| (at, half + BESIDE)).collect();
+        let straight = self.spits.iter().chain([&self.trunk]).flatten().map(|&(at, half, _)| (at, half + BESIDE));
+        let arms = self.arms.iter().flat_map(|(arm, _)| arm).map(|&(at, half, _)| (at, half + BESIDE + self.sway()));
+        let mut out: Vec<_> = straight.chain(arms).collect();
         out.push((self.fan.shape.mouth, self.fan.shape.width + BEACH));
         out
     }
 
-    fn at(&self, p: [f32; 2], base: f32, inside: f32, touched: f32) -> (f32, f32) {
+    fn at(&self, p: [f32; 2], Ground { base, inside, coast, touched }: Ground) -> (f32, f32) {
         let (s, f) = (&self.fan.shape, &self.frame);
+        // Vor dem Strand bleibt die Platte liegen, erst weiter draußen löst sich eine kleine in Bänke auf.
+        let small = self.small * smoothstep(FREE[0], FREE[1], coast);
+        // Dazwischen ist beides da: Eine wachsende Platte schüttet das Land des Fächers um ihre Bänke auf.
+        let (as_fan, as_bars) = ((2.0 - 2.0 * small).min(1.0), (2.0 * small).min(1.0));
         let e = [p[0] - s.centre[0], p[1] - s.centre[1]];
         let x = (e[0] * f.along[0] + e[1] * f.along[1]) / s.half[0];
         let y = (e[0] * f.across[0] + e[1] * f.across[1]) / s.half[1];
@@ -617,14 +749,28 @@ impl Built<'_> {
         if gate <= 0.0 {
             return (0.0, 0.0);
         }
-        let plate = 1.0 - smoothstep(EDGE[0], EDGE[1], x.hypot(y));
+        let edge = edge(self.small, x);
+        let plate = 1.0 - smoothstep(edge[0], edge[1], x.hypot(y));
         let (trunk, trunk_half, trunk_deep) = beside(&self.trunk, p);
         let corridor = 1.0 - smoothstep(trunk_half + 0.2, trunk_half + BESIDE, trunk);
         let tongues = [0, 1].map(|k| {
             let (d, half, _) = beside(&self.spits[k], p);
-            (d, half, s.spit[k][2])
+            (d, half, self.spit_on[k])
         });
-        let arms: Vec<_> = self.arms.iter().map(|arm| beside(arm, p)).collect();
+        // Das Muster folgt den Stromlinien, die vom ersten Abzweig aus fächern.
+        let apex = self.trunk.last().expect("Hauptrinne").0;
+        let r = [p[0] - apex[0], p[1] - apex[1]];
+        let ahead = r[0] * f.along[0] + r[1] * f.along[1];
+        let turn = (r[0] * f.across[0] + r[1] * f.across[1]).atan2(ahead + 0.6 * self.size);
+        let far = r[0].hypot(r[1]) / self.size;
+        let streak =
+            |long: f32, wide: f32, k: u32| noise(far * long + 5.0, turn * wide + 9.0, self.fan.seed.wrapping_add(k));
+        // Auf einer kleinen Platte biegen sich Bänke und Arme miteinander.
+        let bent = match self.sway() {
+            0.0 => p,
+            sway => add(p, f.across, sway * smoothstep(0.0, 0.5, far) * streak(2.2, 0.6, 7)),
+        };
+        let arms: Vec<_> = self.arms.iter().map(|(arm, _)| beside(arm, bent)).collect();
         let bank = arms.iter().map(|&(d, half, _)| (d - half).max(0.0)).fold(f32::MAX, f32::min);
         let corridor = corridor.max(1.0 - smoothstep(0.2, BESIDE, bank));
         let near = tongues
@@ -637,15 +783,7 @@ impl Built<'_> {
         if on <= 0.0 {
             return (0.0, 0.0);
         }
-        // Bänke: Zum Meer hin laufen sie lang und flach aus, an den Flanken kürzer. Das Muster folgt den Stromlinien, die
-        // vom ersten Abzweig aus fächern.
-        let apex = self.trunk.last().expect("Hauptrinne").0;
-        let r = [p[0] - apex[0], p[1] - apex[1]];
-        let ahead = r[0] * f.along[0] + r[1] * f.along[1];
-        let turn = (r[0] * f.across[0] + r[1] * f.across[1]).atan2(ahead + 0.6 * self.size);
-        let far = r[0].hypot(r[1]) / self.size;
-        let streak =
-            |long: f32, wide: f32, k: u32| noise(far * long + 5.0, turn * wide + 9.0, self.fan.seed.wrapping_add(k));
+        // Bänke: Zum Meer hin laufen sie lang und flach aus, an den Flanken kürzer.
         let seaward = smoothstep(-0.4, 0.9, x);
         let taper = s.half[0].min(s.half[1]).min(1.0) * lerp(0.20, 0.70, seaward);
         let bays = 0.34 * streak(1.3, 3.2, 1) + 0.20 * streak(3.0, 8.0, 2) + 0.12 * streak(7.0, 19.0, 5);
@@ -653,7 +791,25 @@ impl Built<'_> {
         let ahead = 0.30 * (1.0 - smoothstep(0.04, 0.22, bank / self.size)) - 0.12;
         let rise = smoothstep(0.0, 1.0, inside / taper + bays * lerp(0.6, 1.0, seaward) + ahead * seaward);
         let bumps = 0.5 + 0.5 * streak(3.6, 11.0, 3);
-        let bank = SHOAL + (lerp(0.45, 1.0, bumps) * BANK - SHOAL) * rise;
+        let (mut rise, mut shoal, mut crest) = (rise, SHOAL, lerp(0.45, 1.0, bumps) * BANK);
+        // Auf einer kleinen Platte ragen nur ihre Bänke heraus, daneben sinkt die Untiefe ab.
+        if small > 0.0 {
+            let bars = [0, 1].map(|k| {
+                let (d, half, high) = beside(&self.bars[k], bent);
+                // Solange die Platte jung ist, fehlt die zweite ganz, auch ihr Fuß unter Wasser.
+                let absent = if k == 1 { 1.0 - smoothstep(0.0, 0.4, s.young()) } else { 0.0 };
+                (half * (1.0 + 0.6 * bays) - d - absent, high)
+            });
+            let (ridge, high) = if bars[0].0 > bars[1].0 { bars[0] } else { bars[1] };
+            let bars = smoothstep(-0.10, 0.12, ridge) * (1.0 - smoothstep(SHALLOW[0], SHALLOW[1], -base));
+            rise = (rise * as_fan).max(bars * as_bars);
+            // Abseits der Bänke liegt die Platte unter Wasser, wo schon Meer war, bleibt der Grund.
+            let away = smoothstep(0.0, 0.55, -ridge * (1.0 + 0.8 * streak(1.1, 2.2, 8)));
+            let sunk = base.min(SHOAL) - 0.45 * smoothstep(-0.40, -0.10, base) * smoothstep(SINK[0], SINK[1], coast);
+            shoal = lerp(SHOAL, sunk, away * small);
+            crest *= lerp(1.0, high, small);
+        }
+        let bank = shoal + (crest - shoal) * rise;
         // Vor den Bänken fällt der Grund wieder auf den Meeresboden ab.
         let foot = smoothstep(-0.7, -0.1, inside) * smoothstep(-0.9, -0.3, base);
         let mut up = lerp(base, bank, plate * foot);
@@ -671,8 +827,9 @@ impl Built<'_> {
         let cut = |up: f32, (d, half, deep): (f32, f32, f32)| {
             blend_min(up, deep * ((d / half.max(0.02)).powi(2) - 1.0), 0.02)
         };
-        for arm in arms {
-            up = lerp(up, cut(up, arm), s.flow.max(plate));
+        // Neben der langen Bank einer kleinen Platte steht schon Wasser, ein weiterer Arm schnitte sie nur an.
+        for (arm, &(_, open)) in arms.into_iter().zip(&self.arms) {
+            up = lerp(up, cut(up, arm), s.flow.max(plate) * open.max(as_fan));
         }
         up = lerp(up, cut(up, (trunk, trunk_half, trunk_deep)), s.flow.max(plate));
         (up, on)
@@ -696,8 +853,7 @@ fn relief(input: &Input, fans: &[Fan]) -> Relief {
                 let t = [FINE * patch.from[0] + i, FINE * patch.from[1] + j];
                 let c = t.map(|t| (t as f32 + 0.5) / FINE as f32 - 0.5);
                 let p = [0, 1].map(|k| input.origin[k] + c[k] * input.cell);
-                let [base, inside, touched] = [&patch.up, &patch.inside, &patch.touched].map(|a| patch.sample(a, c));
-                let (up, on) = built.at(p, base, inside, touched);
+                let (up, on) = built.at(p, patch.ground(c));
                 if on > 0.0 {
                     let v = &mut out[t[1] * size + t[0]];
                     *v = [lerp(v[0], up, on), lerp(v[1], 1.0, on)];
@@ -848,13 +1004,203 @@ mod tests {
             let main = main.unwrap_or_else(|| panic!("Zeile {row}: die Mündung ist gesperrt"));
             let arms = ways(fan).1;
             let open = arms.iter().filter(|arm| {
-                let last = arm.iter().rev().map(|w| texel(w.0)).find(|&t| inside(t));
+                let last = arm.0.iter().rev().map(|w| texel(w.0)).find(|&t| inside(t));
                 last.is_some_and(|t| main.contains(&t))
             });
             assert!(arms.len() >= 2 && open.count() == arms.len(), "Zeile {row}: ein Arm ist gesperrt");
             let banks = areas(|t| up[t] > 0.0 && inside(t));
             assert!(banks.iter().filter(|a| a.len() > 15).count() >= 2, "Zeile {row}: keine Bänke");
         }
+    }
+
+    /// Führt Wasser von der Mündung durch den stärksten Arm bis hinter die Platte?
+    fn main_arm_is_open(fan: &Fan, up: &[f32]) -> bool {
+        let inside = |t: usize| {
+            let [x, y] = on_plate(fan, t);
+            x < 0.0 && y.abs() < 0.45 || x.hypot(y) < 1.0
+        };
+        let water = areas(|t| up[t] < -0.04 && inside(t));
+        let from = texel(add(fan.shape.mouth, fan.shape.heading, 0.3));
+        let last = ways(fan).1[0].0.iter().rev().map(|w| texel(w.0)).find(|&t| inside(t));
+        water.iter().any(|a| a.contains(&from) && last.is_some_and(|t| a.contains(&t)))
+    }
+
+    /// Kleine Platten vor verschiedenen Mündungen.
+    fn small_places() -> impl Iterator<Item = (f32, Plate)> {
+        places().enumerate().map(|(k, (row, _))| {
+            let half = [3.8 + 0.4 * (k % 3) as f32, 3.6 + 0.3 * (k % 4) as f32];
+            (row, Some(([COAST + 14.0, row + (k % 3) as f32 - 1.0], half)))
+        })
+    }
+
+    /// Für einen Fächer ist eine kleine Platte zu klein: Zwei gleiche Hälften um eine Rinne sähen aus wie ein Blatt. Auf ihr
+    /// liegen zwei ungleiche Bänke, und der Fluss läuft daran vorbei ins Meer.
+    #[test]
+    fn a_small_plate_holds_two_unequal_banks() {
+        let (mut two, mut unequal) = (0, 0);
+        for (row, plate) in small_places() {
+            let (input, memory, up) = fan(row, plate, 0.6);
+            let fan = &memory.fans[0];
+            assert!(fan.shape.small() == 1.0 && main_arm_is_open(fan, &up), "Zeile {row}: die Mündung ist gesperrt");
+            let near = |t: usize| on_plate(fan, t).iter().fold(0.0f32, |a, v| a.hypot(*v)) < 1.4;
+            let mut banks: Vec<usize> =
+                areas(|t| up[t] > 0.0 && near(t)).iter().map(Vec::len).filter(|&n| n > 5).collect();
+            banks.sort_unstable();
+            let sim = ground(&input, &Relief::default());
+            let dry = (0..sim.len()).filter(|&t| near(t) && sim[t] > 0.0);
+            assert!(!banks.is_empty() && banks.iter().sum::<usize>() < dry.count(), "Zeile {row}: {banks:?}");
+            if let [.., second, first] = banks[..] {
+                two += 1;
+                unequal += (2 * first > 3 * second) as usize;
+            }
+        }
+        assert!(two >= 8 && 4 * unequal >= 3 * two, "{two} mit zwei Bänken, {unequal} davon ungleich");
+    }
+
+    /// Eine Platte wächst von klein zu groß: Aus den Bänken wird gleitend ein Fächer, und nie ist der stärkste Arm gesperrt.
+    #[test]
+    fn a_growing_plate_glides_from_banks_to_a_fan() {
+        let state = |grown: f32| {
+            let plate = Some(([COAST + 14.0 + 3.0 * grown, ROW], [4.0 + 5.0 * grown, 3.8 + 4.2 * grown]));
+            (world(plate, 0.3), river(ROW, 9000.0))
+        };
+        // Tiefer gräbt die Untiefe neben den Bänken, durch das Wasser sieht man das kaum.
+        let [with, without] = largest_step(-0.25, 60, state);
+        assert!(with < 0.12 && without > 2.0 * with, "je Stand {with}, ohne Gedächtnis {without}");
+        let (mut memory, mut sizes) = (Memory::default(), Vec::new());
+        for k in 0..=60 {
+            let (input, run) = state(k as f32 / 60.0);
+            let up = ground(&input, &shown(&mut memory, &input, 1000.0 + 20.0 * k as f64, &[run]));
+            assert!(main_arm_is_open(&memory.fans[0], &up), "Stand {k}: der stärkste Arm ist gesperrt");
+            sizes.push(memory.fans[0].shape.small());
+        }
+        assert!(sizes[0] == 1.0 && sizes[60] == 0.0, "{sizes:?}");
+    }
+
+    /// Vor der Mündung einer kleinen Platte gräbt nichts einen Teich, und der Strand daneben bleibt.
+    #[test]
+    fn a_small_plate_leaves_the_shore_alone() {
+        for (row, _) in small_places() {
+            // Der Fluss selbst schneidet hier seine Rinne.
+            let beside = |p: [f32; 2]| (p[1] - row).abs() > 5.0;
+            let (input, _, up) = fan(row, Some(([COAST + 9.0, row], [5.0, 5.0])), 0.1);
+            let sim = ground(&input, &Relief::default());
+            for t in 0..up.len() {
+                let p = [t % (FINE * N), t / (FINE * N)].map(|t| (t as f32 + 0.5) / FINE as f32 - 0.5);
+                let off = p[0] - COAST;
+                assert!(
+                    off > 6.0 || up[t] > -0.20 - 0.04 * off.max(0.0),
+                    "Zeile {row}, {off} Zellen vor der Küste: {}",
+                    up[t]
+                );
+                assert!(off > 0.0 || !beside(p) || (up[t] - sim[t]).abs() < 0.05, "Zeile {row}: Strand {}", up[t]);
+            }
+        }
+    }
+
+    /// Vor dem Festland bleibt eine kleine Platte liegen, erst weiter draußen ragen nur noch ihre Bänke heraus.
+    #[test]
+    fn a_small_plate_dissolves_only_off_the_shore() {
+        for (row, plate) in small_places() {
+            let (_, memory, _) = fan(row, plate, 0.6);
+            let (fan, built) = (&memory.fans[0], Built::new(&memory.fans[0]));
+            let dry = |coast: f32| {
+                let on = (0..900).map(|k| [k % 30, k / 30].map(|v| (v as f32 / 15.0 - 1.0) * 0.9 * fan.shape.size()));
+                let ground = Ground { base: 0.02, inside: 0.6, coast, touched: 0.0 };
+                on.filter(|e| built.at(add(fan.shape.centre, *e, 1.0), ground).0 > 0.0).count() as f32 / 900.0
+            };
+            let [shore, off] = [0.2, 2.0].map(dry);
+            assert!(shore > 0.55 && off < 0.6 * shore, "Zeile {row}: Land {shore} am Ufer, {off} davor");
+        }
+    }
+
+    /// Der stärkste Arm der kleinsten Platten ist noch breiter als zwei Texel, sonst wäre er im Relief verschwunden.
+    #[test]
+    fn the_strongest_arm_never_vanishes_between_the_texels() {
+        for (row, _) in small_places() {
+            let (_, memory, _) = fan(row, Some(([COAST + 12.0, row], [2.4, 2.4])), 0.6);
+            let arm = &ways(&memory.fans[0]).1[0].0;
+            let narrow = arm.iter().map(|w| 2.0 * w.1).fold(f32::MAX, f32::min);
+            assert!(narrow > 2.5 * CELL / FINE as f32, "Zeile {row}: {narrow} breit");
+        }
+    }
+
+    /// Findet der erste Arm keinen Weg ins Meer, hält der nächste die Mündung offen. Von einem zum anderen geht es gleitend.
+    #[test]
+    fn the_next_arm_keeps_the_mouth_open_when_the_first_is_blocked() {
+        let (_, memory, _) = fan(ROW, Some(([COAST + 12.0, ROW], [2.4, 2.4])), 0.6);
+        let mut fan = memory.fans[0];
+        let mut before: Option<[f32; 2]> = None;
+        for k in 0..=20 {
+            fan.shape.arm =
+                [0, 1, 2].map(|a| [fan.shape.arm[a][0], fan.shape.arm[a][1], [k as f32 / 20.0, 1.0, 0.0][a]]);
+            let arms = ways(&fan).1;
+            let (second, open) = &arms[arms.len() - 1];
+            let now = [*open, second.iter().map(|w| 2.0 * w.1).fold(f32::MAX, f32::min)];
+            if k == 0 {
+                assert!(arms.len() == 1 && now[0] == 1.0 && now[1] > 2.5 * CELL / FINE as f32, "{now:?}");
+            }
+            let step = before.map_or(0.0, |b| (now[0] - b[0]).abs().max((now[1] - b[1]).abs()));
+            assert!(step < 0.06, "Schritt {k} springt: {before:?} {now:?}");
+            before = Some(now);
+        }
+        assert!(before.unwrap()[0] == 0.0 && ways(&fan).1[0].1 == 1.0, "der erste geht vor");
+    }
+
+    /// Die Bänke richten sich nach dem ersten Arm, auch wenn er gesperrt ist. Der nächste schneidet sich dann an der langen
+    /// vorbei ins Meer, und von ihr bleibt genug stehen.
+    #[test]
+    fn no_bank_blocks_the_next_arm_when_the_first_is_gone() {
+        for (row, plate) in small_places() {
+            let (input, mut memory, _) = fan(row, plate, 0.6);
+            for first in [0.5, 0.2, 0.0] {
+                memory.fans[0].shape.arm[0][2] = first;
+                let up = ground(&input, &memory.relief(&input));
+                let fan = &memory.fans[0];
+                assert!(ways(fan).1.len() == if first > 0.0 { 2 } else { 1 });
+                assert!(main_arm_is_open(fan, &up), "Zeile {row}, erster Arm {first}: die Mündung ist gesperrt");
+                let near = |t: usize| on_plate(fan, t).iter().fold(0.0f32, |a, v| a.hypot(*v)) < 1.4;
+                let land = (0..up.len()).filter(|&t| near(t) && up[t] > 0.0).count();
+                assert!(land > 15, "Zeile {row}, erster Arm {first}: nur {land} Texel Land");
+            }
+        }
+    }
+
+    /// Auf einer jungen Platte hat nur eine Bank Platz: Die andere hinterlässt auch unter Wasser keine Spur.
+    #[test]
+    fn a_young_plate_shows_no_trace_of_the_second_bar() {
+        for (row, _) in small_places() {
+            let (input, memory, _) = fan(row, Some(([COAST + 14.0, row], [2.0, 2.0])), 0.6);
+            let fan = &memory.fans[0];
+            assert_eq!((fan.shape.young(), fan.shape.small()), (0.0, 1.0));
+            let (with, mut without) = (Built::new(fan), Built::new(fan));
+            without.bars[1] = without.bars[0].clone();
+            let patch = Patch::new(&input, &with).unwrap();
+            for t in 0..(FINE * patch.n).pow(2) {
+                let c = [t % (FINE * patch.n), t / (FINE * patch.n)];
+                let c = [0, 1].map(|k| ((FINE * patch.from[k] + c[k]) as f32 + 0.5) / FINE as f32 - 0.5);
+                let p = [0, 1].map(|k| input.origin[k] + c[k] * input.cell);
+                let [a, b] = [&with, &without].map(|built| built.at(p, patch.ground(c)));
+                assert!((a.0 - b.0).abs() < 1e-3, "Zeile {row}, Zelle {c:?}: {} statt {}", a.0, b.0);
+            }
+        }
+    }
+
+    /// Ein paar flache Zellen gleich neben der Mündung sind ihr Strand, keine Platte. Sie halten auch keine ab, die weiter
+    /// draußen liegt.
+    #[test]
+    fn a_scrap_of_beach_is_no_plate() {
+        let scrap = |mut input: Input| {
+            for (i, j) in (2..5).flat_map(|i| (0..3).map(move |j| (i, j))) {
+                input.h[(ROW as usize - 1 + j) * N + COAST as usize + i] = 0.02;
+            }
+            input
+        };
+        let run = [river(ROW, 9000.0)];
+        assert!(shapes(&scrap(world(None, 0.3)), &run).is_empty());
+        let far = Some(([COAST + 26.0, ROW], [2.4, 2.4]));
+        let [alone, both] = [world(far, 0.3), scrap(world(far, 0.3))].map(|input| shapes(&input, &run));
+        assert!(alone.len() == 1 && alone[0].centre == both[0].centre, "{alone:?} {both:?}");
     }
 
     /// Die Bänke liegen längs zu dem Wasser, das sie umströmt.
@@ -947,24 +1293,19 @@ mod tests {
         a.iter().zip(b).map(|(a, b)| (a - b).abs()).fold(0.0, f32::max)
     }
 
-    /// Die Platte wächst, die Mündung wandert: Von Stand zu Stand ändert sich das Relief nur wenig. Ohne Gedächtnis sprängen
-    /// die Arme.
-    #[test]
-    fn a_delta_changes_little_from_state_to_state() {
-        let state = |k: usize| {
-            let grown = k as f32 / 30.0;
-            let plate = Some(([COAST + 16.0 + 3.0 * grown, ROW + 3.0 * grown], [7.0 + 3.0 * grown, 6.0 + 4.0 * grown]));
-            (world(plate, 0.3), river(ROW - 1.0 + (k / 6) as f32, 9000.0))
-        };
+    /// Größte Änderung des Reliefs von einem Stand (20 Jahre) zum nächsten, mit und ohne Gedächtnis. Unter `deepest` zählt
+    /// der Grund nicht.
+    fn largest_step(deepest: f32, states: usize, state: impl Fn(f32) -> (Input, Vec<Station>)) -> [f32; 2] {
         let (mut memory, mut was) = (Memory::default(), None::<(Input, [Vec<f32>; 2])>);
         let mut most = [0.0f32; 2];
-        for k in 0..=30 {
-            let (input, run) = state(k);
+        for k in 0..=states {
+            let (input, run) = state(k as f32 / states as f32);
             let year = 1000.0 + 20.0 * k as f64;
             let gliding = shown(&mut memory, &input, year, std::slice::from_ref(&run));
             let anew = shown(&mut Memory::default(), &input, year, &[run]);
             assert_eq!(memory.fans.len(), 1);
-            let now = [gliding, anew].map(|relief| ground(&input, &relief));
+            let show = |relief| ground(&input, &relief).into_iter().map(|up| up.max(deepest)).collect::<Vec<_>>();
+            let now = [gliding, anew].map(show);
             if let Some((before, was)) = &was {
                 // Wo die Sim selbst ganze Zellen aufschüttet, springt sie. Hier zählt nur, was sich daneben tut.
                 let moved: Vec<usize> = (0..N * N).filter(|&k| input.h[k] != before.h[k]).collect();
@@ -979,7 +1320,17 @@ mod tests {
             }
             was = Some((input, now));
         }
-        let [with, without] = most;
+        most
+    }
+
+    /// Die Platte wächst, die Mündung wandert: Von Stand zu Stand ändert sich das Relief nur wenig. Ohne Gedächtnis sprängen
+    /// die Arme.
+    #[test]
+    fn a_delta_changes_little_from_state_to_state() {
+        let [with, without] = largest_step(f32::MIN, 30, |grown| {
+            let plate = Some(([COAST + 16.0 + 3.0 * grown, ROW + 3.0 * grown], [7.0 + 3.0 * grown, 6.0 + 4.0 * grown]));
+            (world(plate, 0.3), river(ROW - 1.0 + (5.0 * grown).floor(), 9000.0))
+        });
         println!("je Stand höchstens {with:.3}, ohne Gedächtnis {without:.3}");
         // 0,1 ist die Flanke einer Sandzunge unter Wasser, die ein Viertel einer Zelle weiterrückt.
         assert!(with < 0.12 && without > 2.5 * with, "je Stand {with}, ohne Gedächtnis {without}");
@@ -1006,13 +1357,51 @@ mod tests {
         let (was, is) = (land(&before, &old), land(&late, &old));
         assert!(is as f32 > 0.95 * was as f32, "Land {was} → {is}");
         // Seine Arme sind nur noch flache Rinnen.
-        let depth = |up: &[f32]| ways(&old).1.iter().map(|arm| -up[texel(arm[10].0)]).fold(0.0, f32::max);
+        let depth = |up: &[f32]| ways(&old).1.iter().map(|(arm, _)| -up[texel(arm[10].0)]).fold(0.0, f32::max);
         assert!(depth(&late) < 0.6 * depth(&before), "Tiefe {} → {}", depth(&before), depth(&late));
         // Das Bett des neuen Flusses hält niemand offen.
         let washed = world(None, 0.3);
         assert!(!shown(&mut memory, &washed, 3000.0, &elsewhere).data.is_empty(), "auf einen Schlag fort");
         let gone = (1..30).map(|k| shown(&mut memory, &washed, 3000.0 + 20.0 * k as f64, &elsewhere)).last().unwrap();
         assert!(gone.data.is_empty());
+    }
+
+    /// Das Meer darf nur so weit unter einen Fächer reichen, wie er seinen Grund deckt. Sonst liefe Wasser in Mulden
+    /// daneben, an denen er nichts ändert.
+    #[test]
+    fn the_sea_reaches_no_further_than_the_fan() {
+        for (row, plate) in places().chain(small_places()) {
+            let (input, mut memory, _) = fan(row, plate, 0.6);
+            let (below, relief) = (memory.below(&input), shown(&mut memory, &input, 1000.0, &[river(row, 9000.0)]));
+            let covered = |k: usize| {
+                let [i, j] = [k % N, k / N].map(|v| FINE * v);
+                let mut near = (j - 2..j + 4).flat_map(|b| (i - 2..i + 4).map(move |a| b * FINE * N + a));
+                near.any(|t| relief.data[t][1] != 0)
+            };
+            // Tiefes Wasser rührt er nicht an, dort steht das Meer ohnehin.
+            let shallow = |k: usize| input.h[k] > -0.75;
+            let marked = (0..N * N).filter(|&k| below[k] && shallow(k));
+            let (all, idle) = marked.fold((0, 0), |(all, idle), k| (all + 1, idle + !covered(k) as usize));
+            assert!(idle == 0 && all > 300, "Zeile {row}: {idle} von {all} Zellen deckt der Fächer nicht");
+        }
+    }
+
+    /// Hat das Meer eine große Platte bis auf ein paar Zellen geholt, vergeht der verlassene Fächer. Auf einer kleinen
+    /// Platte sind ebenso wenige Zellen noch alles: Ihre Bänke bleiben liegen.
+    #[test]
+    fn a_scrap_of_a_large_plate_holds_no_fan() {
+        let centre = [COAST + 17.0, ROW];
+        let stays = |half: [f32; 2], left: f32| {
+            let (_, mut memory, _) = fan(ROW, Some((centre, half)), 0.6);
+            assert_eq!(memory.fans.len(), 1, "kein Fächer auf {half:?}");
+            let (washed, elsewhere) = (world(Some((centre, [left; 2])), 0.6), [river(ROW + 60.0, 9000.0)]);
+            (1..20).for_each(|k| memory.step(&washed, 1000.0 + 20.0 * k as f64, &elsewhere));
+            memory.fans[0].shape.grown > 0.5
+        };
+        // Neun Zellen: auf der großen ein Rest, die kleine hatte kaum mehr.
+        assert!(!stays([9.0, 8.0], 1.5), "der volle Fächer steht auf neun Zellen");
+        assert!(stays([2.1, 2.1], 1.5), "die Bänke einer kleinen Platte vergehen");
+        assert!(stays([9.0, 8.0], 3.0) && !stays([2.1, 2.1], 0.5));
     }
 
     /// Die Umgebung, in der ein Fächer gerechnet wird, fasst ihn ganz. Sonst endete er dort an einer geraden Kante.
@@ -1037,7 +1426,7 @@ mod tests {
                     }
                     let p = t.map(|t| ((t as f32 + 0.5) / FINE as f32 - 0.5) * CELL);
                     // Flach und ungestört: Nur die Form selbst begrenzt ihn dort.
-                    let on = built.at(p, 0.0, 0.0, 0.0).1;
+                    let on = built.at(p, Ground { base: 0.0, inside: 0.0, coast: 2.0, touched: 0.0 }).1;
                     assert!(on == 0.0, "Breite {width}, Richtung {turn}: Deckung {on} am Rand");
                 }
             }
