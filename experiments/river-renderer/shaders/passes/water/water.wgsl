@@ -118,6 +118,7 @@ fn shown_height(xz: vec2<f32>, lod: f32) -> f32 {
 
 // Verlassenes Bett, 0…1: Im vorigen Stand lief hier ein Fluss, im eigenen steht höchstens ein
 // Altarm. Beide Felder kennen nur ihren Stand, der Übergang dazwischen gehört diesem Pass.
+// Ein See, der über dem Bett aufstaut, macht es nicht zum Altarm.
 fn leaving_at(xz: vec2<f32>) -> f32 {
     if (!gliding()) {
         return 0.0;
@@ -125,9 +126,13 @@ fn leaving_at(xz: vec2<f32>) -> f32 {
     let at = drifted(xz, shift, settled);
     let was = smoothstep(0.01, 0.04, textureSampleLevel(past_flow, samp_linear, channel_uv(at.xy), 0.0).w)
         * smoothstep(-0.04, 0.0, past_at(at.xy).w);
-    let runs = smoothstep(0.01, 0.04, textureSampleLevel(flow_velocity_field, samp_linear, channel_uv(at.zw), 0.0).w)
-        * smoothstep(-0.04, 0.0, channel_at(at.zw).riffle);
-    return was * (1.0 - runs) * sw(SW_WATER_LEAVE);
+    let bed = smoothstep(0.01, 0.04, textureSampleLevel(flow_velocity_field, samp_linear, channel_uv(at.zw), 0.0).w);
+    let left = was * (1.0 - bed * smoothstep(-0.04, 0.0, channel_at(at.zw).riffle)) * sw(SW_WATER_LEAVE);
+    if (left <= 0.0) {
+        return 0.0;
+    }
+    let depth = water_level_at(at.zw) - textureSampleLevel(height_field, samp_linear, sim_uv(at.zw), 0.0).r;
+    return left * (1.0 - smoothstep(0.02, 0.1, depth) * (1.0 - bed));
 }
 
 // Gefälle eines Spiegels aus seinen vier Nachbarn; null, wo einer davon trocken ist: Dort endet das

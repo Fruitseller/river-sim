@@ -501,6 +501,72 @@ fn a_successor_glides_from_the_old_water() {
     assert!(river.iter().all(between), "auf halbem Weg in der Mitte");
 }
 
+/// Ein verlassenes Bett wird im Übergang zum Altarm mit Wasserlinsen, aber nicht, wenn ein See darüber aufstaut.
+#[test]
+fn a_lake_over_a_river_bed_is_no_oxbow() {
+    if std::env::var_os("RR_GPU_TESTS").is_none() {
+        eprintln!("übersprungen: RR_GPU_TESTS=1 setzen, um GPU-Tests zu fahren");
+        return;
+    }
+    let load = || {
+        let dir = std::env::temp_dir().join(format!("rr-gpu-test-stau-{}", std::process::id()));
+        scene::synth::write(&dir, 128).unwrap();
+        let scene = scene::Scene::load(&dir);
+        let _ = std::fs::remove_dir_all(&dir);
+        scene.unwrap()
+    };
+    let scene = load();
+    let w = scene.manifest.world.clone();
+    let place = |k: usize| [k % w.n, k / w.n].map(|c| c as f32 * w.cell - 0.5 * w.world_size);
+    // Der Fluss liegt am tiefsten Punkt einer Reihe im Binnenland (z ≈ −10).
+    let h = scene.buffer("heights").unwrap().f32s().unwrap();
+    let row = w.n * 2 / 5 * w.n;
+    let at = (row + w.n / 4..row + w.n * 3 / 4).min_by(|a, b| h[*a].total_cmp(&h[*b])).unwrap();
+    let ([x, z], bed) = (place(at), h[at]);
+    let next = |deep: f32| {
+        let mut next = load();
+        for name in ["sim_meander_cell", "sim_meander_discharge"] {
+            next.buffers.get_mut(name).unwrap().bytes.clear();
+        }
+        next.buffers.get_mut("sim_meander_strip_starts").unwrap().bytes.fill(0);
+        let filled = next.buffers.get_mut("filled").unwrap();
+        let mut f = filled.f32s().unwrap();
+        for (k, f) in f.iter_mut().enumerate() {
+            let [a, b] = place(k);
+            if deep > 0.0 && (a - x).hypot(b - z) < 10.0 {
+                *f = f.max(bed + deep / w.height_scale);
+            }
+        }
+        filled.bytes = bytemuck::cast_slice(&f).to_vec();
+        next
+    };
+    let middle = |deep: f32, leave: &str| {
+        let sets = ["channel_res=1024", "vegetation=0", "clouds=0", "boulders=0", "water_sim=0", leave];
+        let mut t = small_rig(load(), &sets);
+        let ground = Vec3::new(x, bed * w.height_scale, z);
+        let look = glam::camera::rh::view::look_at_mat4(ground + Vec3::new(0.0, 9.0, 0.1), ground, Vec3::Z);
+        let camera = Camera { world_from_camera: look.inverse(), ..t.camera };
+        t.frame(&camera);
+        let (dir, carry, switches) = (renderer::resources::shaders(), Some(t.r.carry()), t.r.switches.clone());
+        let memory = &mut Default::default();
+        let new = Renderer::following(&t.gpu, next(deep), switches, &dir, Offscreen::FORMAT, SIZE, carry, memory);
+        let mut new = new.unwrap();
+        new.continue_from(&t.r);
+        new.settle_at = Some(0.6);
+        t.r = new;
+        t.frame(&camera)
+    };
+    // Bildpunkte, an denen der Übergang ein verlassenes Bett zeigt.
+    let bed_shows = |deep: f32| {
+        let (with, without) = (middle(deep, "water_leave=1"), middle(deep, "water_leave=0"));
+        with.chunks(4).zip(without.chunks(4)).filter(|(a, b)| (0..3).any(|c| a[c].abs_diff(b[c]) > 8)).count()
+    };
+    let (dry, drowned) = (bed_shows(0.0), bed_shows(3.0));
+    println!("verlassenes Bett an {dry} Bildpunkten, unter dem See an {drowned}");
+    assert!(dry > 500, "nur {dry}: Der Test sieht das Bett nicht");
+    assert!(drowned < 5, "im See steht an {drowned} Bildpunkten ein Altarm");
+}
+
 /// Der Schatten wechselt mit der Form: Im Tausch-Bild steht noch der des alten Stands, danach
 /// geht er Bild für Bild in den eigenen über. Der neue Stand hat eine Rinne und einen Hügel, die
 /// der alte nicht kennt.
