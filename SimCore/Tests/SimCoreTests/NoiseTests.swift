@@ -4,51 +4,38 @@ import XCTest
 /// Tests für den Pseudozufallsgenerator `Mulberry32` und `SimplexNoise` (`Noise.swift`).
 final class NoiseTests: XCTestCase {
 
-    /// Mulberry32 muss bei gleichem Seed bit-identische Sequenzen im Intervall [0, 1) erzeugen.
-    func testMulberry32Determinism() {
-        var rng1 = Mulberry32(seed: 42)
-        var rng2 = Mulberry32(seed: 42)
-        var diffRng = Mulberry32(seed: 43)
-
-        var values1: [Double] = []
-        var values2: [Double] = []
-        var diffValues: [Double] = []
-        for _ in 0..<100 {
-            let v1 = rng1.next()
-            let v2 = rng2.next()
-            let vd = diffRng.next()
-            XCTAssertGreaterThanOrEqual(v1, 0.0)
-            XCTAssertLessThan(v1, 1.0)
-            values1.append(v1)
-            values2.append(v2)
-            diffValues.append(vd)
+    /// Bekannte Antworten der veröffentlichten mulberry32-Fassung (JavaScript und
+    /// Python nachgerechnet): 32-Bit-Ausgabe, geteilt durch 2³². Eine andere Folge
+    /// erzeugt aus jedem Seed eine andere Welt.
+    func testMulberry32KnownAnswers() {
+        let known: [(seed: UInt32, outputs: [Double])] = [
+            (0, [1_144_304_738, 1_416_247, 958_946_056]),
+            (42, [2_581_720_956, 1_925_393_290, 3_661_312_704, 2_876_485_805, 750_819_978]),
+            (.max, [3_850_105_811, 813_802_916, 3_073_704_848]), // Zähler läuft über
+        ]
+        for (seed, outputs) in known {
+            var rng = Mulberry32(seed: seed)
+            for out in outputs { XCTAssertEqual(rng.next() * 4_294_967_296, out, "Seed \(seed)") }
         }
-
-        XCTAssertEqual(values1, values2, "Gleicher Seed muss identische Folgen liefern")
-        XCTAssertNotEqual(values1, diffValues, "Unterschiedliche Seeds müssen sich unterscheiden")
     }
 
-    /// SimplexNoise liefert bei gleichem Seed deterministische Werte.
     /// fBm und ridged müssen im Intervall [0, 1] liegen.
-    func testSimplexNoiseDeterminismAndRange() {
-        let noise1 = SimplexNoise(seed: 1234)
-        let noise2 = SimplexNoise(seed: 1234)
+    func testSimplexNoiseRange() {
+        let noise = SimplexNoise(seed: 1234)
 
         for j in 0..<10 {
             for i in 0..<10 {
                 let x = Double(i) * 0.1
                 let y = Double(j) * 0.1
-                let v1 = noise1.value(x, y)
-                let v2 = noise2.value(x, y)
-                XCTAssertEqual(v1, v2, "SimplexNoise muss deterministisch sein")
-                XCTAssertGreaterThanOrEqual(v1, -1.5)
-                XCTAssertLessThanOrEqual(v1, 1.5)
+                let v = noise.value(x, y)
+                XCTAssertGreaterThanOrEqual(v, -1.5)
+                XCTAssertLessThanOrEqual(v, 1.5)
 
-                let fbm = noise1.fbm01(x, y, octaves: 4)
+                let fbm = noise.fbm01(x, y, octaves: 4)
                 XCTAssertGreaterThanOrEqual(fbm, 0.0)
                 XCTAssertLessThanOrEqual(fbm, 1.0)
 
-                let ridged = noise1.ridged01(x, y, octaves: 4)
+                let ridged = noise.ridged01(x, y, octaves: 4)
                 XCTAssertGreaterThanOrEqual(ridged, 0.0)
                 XCTAssertLessThanOrEqual(ridged, 1.0)
             }

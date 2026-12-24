@@ -731,7 +731,6 @@ final class Glacier: XCTestCase {
         // verglichen zwei Landschaften statt zwei Physiken.
         let b = Terrain(allocating: noFluvial, seed: 1337)
         b.restore(a.state)
-        let before = a.h
         a.step(dtYears: 500)
         b.step(dtYears: 500)
         // Die MASKE DIESES SCHRITTS: `updateIce` läuft am Schrittanfang und baut
@@ -766,7 +765,6 @@ final class Glacier: XCTestCase {
         // sind kein fluvialer Abtrag. Gemessen bewegen sie hier 4031 der
         // vergletscherten Zellen — in BEIDEN Armen gleich, deshalb bleibt die
         // Bit-Gleichheit oben die richtige Zusicherung.
-        _ = before
     }
 
     /// **Eine Schwelle für alles**: unterhalb `iceMinThickness` fließt kein Eis
@@ -1223,19 +1221,21 @@ final class Glacier: XCTestCase {
         XCTAssertEqual(a.area, b.area, "area weicht ab")
     }
 
-    /// Die Färbung hat EINE Quelle (dieselbe Doktrin wie `snowCoverage`):
-    /// `SimRender.TerrainColorRenderer` ruft `Terrain.iceCoverage` über den
-    /// rohen Puffer auf, statt die Formel ein zweites Mal hinzuschreiben.
-    func testIceCoverIsTheSingleSourceForColouring() {
+    /// Eis-Deckung für die Färbung: ohne Eis 0, bei der Referenzdicke halb, bei
+    /// der dreifachen drei Viertel, nie voll. Auf einer gealterten Welt deckt es
+    /// genau dort mehr als halb, wo das Eis dicker als `iceCoverRef` ist.
+    func testIceCoverageSaturatesWithThickness() {
+        XCTAssertEqual(Terrain.iceCoverage(thickness: 0, ref: 0.02), 0)
+        XCTAssertEqual(Terrain.iceCoverage(thickness: 0.02, ref: 0.02), 0.5, accuracy: 1e-15)
+        XCTAssertEqual(Terrain.iceCoverage(thickness: 0.06, ref: 0.02), 0.75, accuracy: 1e-15)
+        XCTAssertLessThan(Terrain.iceCoverage(thickness: 100, ref: 0.02), 1)
+
         let c = cfg(n: 192)
         let t = Terrain(config: c, seed: 1337)
         run(t, to: 10_000)
         var painted = 0
         for k in 0..<c.count {
-            let expected = t.ice[k] / (t.ice[k] + c.iceCoverRef)
-            XCTAssertEqual(Terrain.iceCoverage(thickness: t.ice[k], ref: c.iceCoverRef),
-                           expected, accuracy: 0, "Formel, Zelle \(k)")
-            XCTAssertEqual(t.iceCover(k), expected, accuracy: 0, "Feldzugriff, Zelle \(k)")
+            XCTAssertEqual(t.iceCover(k) > 0.5, t.ice[k] > c.iceCoverRef, "Zelle \(k)")
             if t.iceCover(k) > 0.5 { painted += 1 }
         }
         XCTAssertGreaterThan(painted, 20, "kein Eis, das sich vom Schnee abheben könnte")
@@ -1266,7 +1266,7 @@ final class Glacier: XCTestCase {
         }
         // ZUSÄTZLICH empirisch: die Konstruktions-Grenze (4.0) ist so weit weg,
         // dass sie ein Entgleisen erst merkte, wenn das Eis das ganze Relief
-        // überragt. Gemessen bleibt das Maximum unter 0.3 (§B) — 1.0 lässt
+        // überragt. Gemessen bleibt das Maximum unter 0.3 (§B) — 2.0 lässt
         // reichlich Luft für andere Seeds und fängt trotzdem jedes Weglaufen.
         XCTAssertLessThan(seen, 2.0, "Eisdicke läuft weg (max \(seen))")
         print(String(format: "200k Jahre, n=%d: größte Eisdicke %.4f", c.n, seen))

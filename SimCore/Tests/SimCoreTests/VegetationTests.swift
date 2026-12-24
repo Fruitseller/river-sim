@@ -73,21 +73,31 @@ final class VegetationTests: XCTestCase {
                 bed += 1
                 XCTAssertLessThan(t.vegClass[k], 2,
                                   "Gehölz-Klasse \(t.vegClass[k]) auf Bett-Zelle (\(i),\(j))")
-                // …und damit exakt die Alt-Dämpfung auf dem Gerinne.
-                XCTAssertEqual(t.vegDamp(k), max(0, 1 - 0.6 * t.veg[k]), accuracy: 1e-15)
             }
         }
         XCTAssertGreaterThan(bed, 0, "keine Bett-Zelle gefunden — Test leer")
     }
 
-    /// Alle bestehenden veg-Konsumenten bleiben mit Klassen {0, 1} (kahl/Gras)
-    /// unverändert: typFactor(Gras) = 1.0 ⇒ vegDamp == (1 − 0.6·veg).
-    func testGrassFactorMatchesLegacyDamping() {
-        var c = SimConfig(); c.n = 96; c.world = calibrationWorld
-        let t = Terrain(config: c, seed: 7)
-        for k in 0..<c.count where t.vegClass[k] <= 1 {
-            XCTAssertEqual(t.vegDamp(k), max(0, 1 - 0.6 * t.veg[k]), accuracy: 1e-15)
+    /// Schutz vor Erosion, von Hand gerechnet: voller Bewuchs lässt unter Gras
+    /// 40 % des Abtrags durch, unter Wald (Faktor 1,1) 34 %, unter Auwald (1,3)
+    /// 22 %; ohne Bewuchs schützt keine Klasse. Ein Klassen-Faktor über 1/0,6
+    /// dreht das Vorzeichen nicht um: Abtrag wird 0, nie Auftrag.
+    func testVegetationDampsErosionByClass() {
+        var c = SimConfig(); c.n = 8; c.world = calibrationWorld
+        c.vegTypeFactorForest = 1.1; c.vegTypeFactorRiparian = 1.3
+        func damp(_ c: SimConfig, vegClass: UInt8, veg: Double) -> Double {
+            let t = Terrain(allocating: c, seed: 1)
+            var s = t.state
+            s.vegClass[9] = vegClass; s.veg[9] = veg
+            t.restore(s)
+            return t.vegDamp(9)
         }
+        for (vegClass, full) in [(UInt8(1), 0.40), (2, 0.34), (3, 0.22)] {
+            XCTAssertEqual(damp(c, vegClass: vegClass, veg: 1), full, accuracy: 1e-12, "Klasse \(vegClass)")
+            XCTAssertEqual(damp(c, vegClass: vegClass, veg: 0), 1, "Klasse \(vegClass) ohne Bewuchs")
+        }
+        c.vegTypeFactorRiparian = 2
+        XCTAssertEqual(damp(c, vegClass: 3, veg: 1), 0, "Schutz über 100 % kehrt den Abtrag um")
     }
 
     // MARK: - Stufe 2: Ufer-Kohäsion
@@ -267,19 +277,7 @@ final class VegetationTests: XCTestCase {
         XCTAssertGreaterThan(bed, 0, "keine Kanal-Zellen gestempelt — Test leer")
     }
 
-    // MARK: - Stufe 3: Determinismus
-
-    /// Gleicher Seed → bit-identische veg-/vegClass-Felder, auch nach
-    /// Simulation (Dispersal-/Kill-Pässe sind parallel, aber disjunkt).
-    func testVegetationDeterminism() {
-        var c = SimConfig(); c.n = 96; c.world = calibrationWorld
-        let a = Terrain(config: c, seed: 99)
-        let b = Terrain(config: c, seed: 99)
-        for _ in 0..<8 { a.step(dtYears: 500); b.step(dtYears: 500) }
-        XCTAssertEqual(a.h, b.h)
-        XCTAssertEqual(a.veg, b.veg)
-        XCTAssertEqual(a.vegClass, b.vegClass)
-    }
+    // MARK: - Randfälle
 
     /// Bei `vegDispersalRadius = 0` ist das 1×1-Nachbarschafts-Maximum die Zelle
     /// selbst (`veg[k]`) — nicht ein veralteter `vegScratch`-Rest aus dem

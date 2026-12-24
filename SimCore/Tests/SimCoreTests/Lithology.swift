@@ -7,7 +7,9 @@ import XCTest
 /// `Terrain.updateLithology`, Kalibrier-Logbuch bei `SimConfig.lithologyEnabled`).
 ///
 /// Die Abnahmekriterien des Tickets und ihre Wächter hier:
-/// 1. deterministisch je Seed → `testFieldIsDeterministicPerSeed`
+/// 1. deterministisch je Seed → `SimCoreTests.testDeterminism` (das Feld ist in
+///    der Produktion an); Spanne, Mittel und Seed-Abhängigkeit →
+///    `testFieldSpansHardAndSoftRockPerSeed`
 /// 2. Erodierbarkeit UND Diffusivität lesen daraus → `testBothRatesReadTheField`
 /// 3. Härtekontrast hält einen Hangknick ≥ 20k Jahre →
 ///    `testHardnessContrastHoldsSlopeBreak` (+ `testDiffusionContrastEffectIsMeasured`)
@@ -147,21 +149,15 @@ final class Lithology: XCTestCase {
         while t.years < years { t.step(dtYears: dt) }
     }
 
-    // MARK: - Abnahme 1: Determinismus
+    // MARK: - Abnahme 1: das Feld
 
-    /// Gleicher Seed → gleiches Feld, anderer Seed → anderes Feld. Und: der
-    /// gesamte Zeitschritt bleibt mit dem Feld bit-identisch reproduzierbar (die
-    /// Ableitung läuft datenparallel über disjunkte Indexbereiche, s. AGENTS.md
-    /// „Determinismus ist eine getestete Invariante").
-    func testFieldIsDeterministicPerSeed() {
+    /// Anderer Seed → anderes Feld, volle Spanne von weich bis hart, Mittel nahe 0.
+    func testFieldSpansHardAndSoftRockPerSeed() {
         let c = cfg(n: 128)
         let a = Terrain(config: c, seed: 1337)
-        let b = Terrain(config: c, seed: 1337)
         let other = Terrain(config: c, seed: 7)
 
         XCTAssertEqual(a.lithHardness.count, c.count, "Gesteinsfeld fehlt")
-        XCTAssertEqual(a.lithHardness, b.lithHardness, "gleicher Seed → unterschiedliches Feld")
-        XCTAssertEqual(a.lithErodeK, b.lithErodeK, "Erodierbarkeit nicht reproduzierbar")
         XCTAssertNotEqual(a.lithHardness, other.lithHardness, "Feld hängt nicht am Seed")
 
         // Das Feld nutzt seine Spanne wirklich aus (sonst wäre alles ein
@@ -172,10 +168,6 @@ final class Lithology: XCTestCase {
         // Mittelwert nahe 0 → K hat Mittel ≈ 1, die globale Rate bleibt kalibriert.
         let mean = a.lithHardness.reduce(0, +) / Double(c.count)
         XCTAssertLessThan(abs(mean), 0.15, "Härte im Mittel verschoben (\(mean)) — globale Rate driftet")
-
-        run(a, to: 3000); run(b, to: 3000)
-        XCTAssertEqual(a.h, b.h, "Lauf mit Gesteinsfeld nicht bit-identisch reproduzierbar")
-        XCTAssertEqual(a.lithHardness, b.lithHardness, "Feld-Fortschreibung nicht deterministisch")
     }
 
     /// `lithContrast = 0` (Feld gerechnet, wirkungslos) muss BIT-IDENTISCH zum

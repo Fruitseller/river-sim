@@ -6,7 +6,7 @@ import XCTest
 /// statt als absolute Werte aus dem erreichbaren Höhenband herauszualtern.
 ///
 /// Gemessen wird auf Produktions-Defaults (nur `n` gesenkt, wo die Laufzeit es
-/// verlangt); die Produktionsauflösung n=832 läuft in
+/// verlangt); eine große Auflösung (n=832) läuft in
 /// `testSnowZoneFollowsTheClimateNotAFixedLandFraction`. Rohdaten:
 /// `docs/height-band-measurements.md`.
 ///
@@ -101,8 +101,7 @@ final class HeightBandTests: XCTestCase {
     /// vegFull 0.4945 → 0.4378, während maxH von 0.6864 auf 0.5762 fällt. (Die
     /// Trajektorie in docs/height-band-measurements.md stammt aus der #4-Zeit
     /// und liegt bei 0.4383 / 0.5807 — die Differenz ist die Physik-Entwicklung
-    /// seit #11/#12/#13, nicht das Klima: das koppelt in keinen Pass, Wächter
-    /// `ClimateSnow.testDisabledClimateIsBitIdenticalPhysics`.)
+    /// seit #11/#12/#13.)
     ///
     /// **Der Schnee macht das seit Issue #33 bewusst NICHT mit** und ist deshalb
     /// die Gegenprobe im selben Test: seine Grenze ist eine Temperatur und bleibt
@@ -191,19 +190,22 @@ final class HeightBandTests: XCTestCase {
                        "Band schneidet nicht den gemessenen Landanteil ab")
     }
 
-    /// Die Perzentile kommen aus DERSELBEN Quantil-Funktion wie das Relief-Signal
-    /// (`Terrain.landHeightQuantiles`) — und die liefert nach dem Umbau exakt das,
-    /// was `landReliefRobust` vorher selbst gerechnet hat.
-    func testQuantileSourceMatchesReliefSignal() {
-        var c = SimConfig(); c.n = 160; c.world = calibrationWorld
-        let t = Terrain(config: c, seed: 1337)
-        let q = Terrain.landHeightQuantiles(heights: t.h, sea: c.sea, probs: [0.5, 0.95])
-        XCTAssertNotNil(q)
-        XCTAssertEqual(q![1] - q![0], t.landReliefRobust(), accuracy: 0)
-        // Aufsteigende Perzentile → aufsteigende Quantile, ein Durchlauf für alle.
-        let many = Terrain.landHeightQuantiles(heights: t.h, sea: c.sea,
-                                               probs: [0.1, 0.5, 0.9, 0.99])!
-        XCTAssertEqual(many, many.sorted())
+    /// Relief-Halbseiten eines Felds mit bekannter Verteilung: Landhöhen
+    /// `sea + u²` mit gleichverteiltem `u` haben p05 = 0,0025, Median = 0,25 und
+    /// p95 = 0,9025 über dem Meer. Hochseite also 0,6525, Talseite 0,2475, bis auf
+    /// die Bin-Breite 0,0005. Meereszellen zählen nicht mit.
+    func testReliefHalvesOfAKnownDistribution() {
+        let sea = SimConfig().sea, land = 10_000
+        var heights = (0..<land).map { i -> Double in
+            let u = (Double(i) + 0.5) / Double(land)
+            return sea + u * u
+        }
+        heights += [Double](repeating: sea - 0.1, count: 5000)
+        let relief = Terrain.landHeightQuantiles(heights: heights, sea: sea)
+        XCTAssertEqual(relief.high, 0.6525, accuracy: 0.001, "Hochseite p95 − Median")
+        XCTAssertEqual(relief.low, 0.2475, accuracy: 0.001, "Talseite Median − p05")
+        XCTAssertEqual(Terrain.landReliefRobust(heights: heights, sea: sea), 0.6525, accuracy: 0.001,
+                       "das Servo-Signal ist die Hochseite")
     }
 
     /// Ungültige oder nicht-endliche Höhenwerte (NaN, ±inf) dürfen nicht zu

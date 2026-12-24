@@ -1,35 +1,61 @@
 import XCTest
 @testable import SimCore
 
-/// Wächter für die Index-Abkürzung aus Issue #43: `outletIncision` entscheidet
-/// „diagonaler Schritt?" über die INDEX-DIFFERENZ statt über zwei i/j-Paare und
-/// spart damit zwei Integer-Divisionen je Zelle. Das ist nur zulässig, weil der
-/// Empfänger immer einer der acht Nachbarn ist. Ein Fehler hier wäre keine
-/// Perf-Regression, sondern eine falsche Distanz in der Stream-Power — also
-/// eine andere Welt.
+/// Wächter für Index-Abkürzungen im Hot-Loop: ein Fehler hier wäre keine
+/// Perf-Regression, sondern eine andere Welt.
 final class IndexMathTests: XCTestCase {
 
-    /// Für jeden 8-Nachbarn (inklusive aller Randlagen) muss `|k − r| ∈ {n−1,
-    /// n+1}` genau dann gelten, wenn sich Spalte UND Zeile ändern.
-    func testNeighbourDiagonalityFromIndexDifference() {
-        for n in [3, 96, 832] {
-            let probes = [0, 1, 2, n / 2, n - 2, n - 1].filter { $0 >= 0 && $0 < n }
-            for j in probes {
-                for i in probes {
-                    let k = j * n + i
-                    for dj in -1...1 {
-                        for di in -1...1 {
-                            if di == 0 && dj == 0 { continue }
-                            let ni = i + di, nj = j + dj
-                            if ni < 0 || ni >= n || nj < 0 || nj >= n { continue }
-                            let r = nj * n + ni
-                            let expected = (i != ni) && (j != nj)
-                            let d = k > r ? k - r : r - k
-                            XCTAssertEqual(d == n - 1 || d == n + 1, expected,
-                                           "n = \(n), k = \(k), r = \(r)")
-                        }
-                    }
-                }
+    /// `outletIncision` erkennt den diagonalen Schritt an der Index-Differenz zum
+    /// Empfänger. Geprüft an der Wirkung: der Fließweg über Eck ist √2-mal so
+    /// lang, bei gleichem Einzugsgebiet ist der Inzisionsfaktor
+    /// `f = Abtrag / (neue Höhe − neue Höhe des Empfängers)` also um √2 kleiner.
+    /// Vier schiefe Ebenen decken alle Index-Differenzen ab: 1, n, n + 1, n − 1.
+    func testDiagonalFlowPathIsLongerByRootTwo() {
+        var c = SimConfig()
+        c.n = 24; c.world = 24
+        // Nur die Auslass-Inzision bewegt das Bett; `area` zählt reine Zellen.
+        c.rainWeightedFlow = false; c.climateEnabled = false; c.lithologyEnabled = false
+        c.upliftDecayStartPer100y = 0; c.upliftDecayFloorPer100y = 0; c.reliefServoPer100y = 0
+        c.meanderEnabled = false; c.braidingEnabled = false; c.channelTargetDepth = 0
+        c.puddleFillYears = 0; c.hydraulicPerYear = 0; c.deltaTrapFraction = 0
+        c.hillDiffusion = 0; c.waveRelax = 0
+        let n = c.n
+
+        /// Inzisionsfaktor je Einzugsgebiet (Zellen) auf einer Ebene, die gegen
+        /// `(dx, dz)` abfällt; nur Zellen im Inneren mit Empfänger `k − (dz·n + dx)`.
+        func factors(dx: Int, dz: Int, incision: Double) -> [Int: Double] {
+            var cfg = c; cfg.outletErode = incision
+            let t = Terrain(allocating: cfg, seed: 1)
+            var s = t.state
+            for j in 0..<n { for i in 0..<n {
+                s.h[j * n + i] = cfg.sea + 0.3 + 0.004 * Double(dx * i + dz * j)
+            } }
+            s.rock = s.h; s.hf = s.h; s.waterLevel = s.h
+            s.sed = .init(repeating: 0, count: n * n)
+            s.veg = .init(repeating: 0, count: n * n)
+            t.restore(s)
+            t.step(dtYears: 100)
+            var out: [Int: Double] = [:]
+            for j in 2..<(n - 2) { for i in 2..<(n - 2) {
+                let k = j * n + i, r = k - (dz * n + dx)
+                XCTAssertEqual(Int(t.receiver[k]), r, "Testaufbau: Zelle (\(i), \(j)) fließt woanders hin")
+                let cells = Int((t.area[k] / (cfg.cellSize * cfg.cellSize)).rounded())
+                out[cells] = (s.h[k] - t.h[k]) / (t.h[k] - t.h[r])
+            } }
+            return out
+        }
+
+        XCTAssertTrue(factors(dx: 1, dz: 0, incision: 0).values.allSatisfy { $0 == 0 },
+                      "Testaufbau: außer der Inzision bewegt noch etwas das Bett")
+        let straight = factors(dx: 1, dz: 0, incision: 3e-3)
+        XCTAssertTrue(straight.values.allSatisfy { $0 > 0 })
+        for (dx, dz, longer) in [(0, 1, 1.0), (1, 1, 2.0.squareRoot()), (-1, 1, 2.0.squareRoot())] {
+            let other = factors(dx: dx, dz: dz, incision: 3e-3)
+            let shared = Set(straight.keys).intersection(other.keys)
+            XCTAssertGreaterThan(shared.count, 10, "Testaufbau: kaum gleiche Einzugsgebiete")
+            for cells in shared {
+                XCTAssertEqual(straight[cells]! / other[cells]!, longer, accuracy: 1e-6,
+                               "Fließrichtung (\(-dx), \(-dz)), \(cells) Zellen")
             }
         }
     }
