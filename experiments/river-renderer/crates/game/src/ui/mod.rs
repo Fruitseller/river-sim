@@ -203,6 +203,12 @@ impl Ui {
         self.state.leaving || self.on(&self.panels.places, at)
     }
 
+    /// Liegt zwischen diesen Ecken (Bildschirm-Pixel, links oben und rechts unten) Oberfläche?
+    pub fn touches(&self, low: Vec2, high: Vec2) -> bool {
+        let area = Rect::from_min_max(self.logical(low), self.logical(high));
+        self.state.leaving || self.panels.places.iter().any(|r| r.intersects(area))
+    }
+
     fn on(&self, places: &[Rect], at: Vec2) -> bool {
         places.iter().any(|r| r.contains(self.logical(at)))
     }

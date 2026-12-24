@@ -231,6 +231,10 @@ fn a_stroke_never_passes_below_a_panel() {
             assert!(blocks(middle, outside) && blocks(outside, middle), "{outside:?} liegt nicht im Fenster");
         }
         assert!(b.ui.blocks(None, b.pixel(middle.into()), size), "von draußen herein");
+        // Eine Fläche trifft die schmale Leiste auch, wenn sie oben und unten übersteht.
+        let touches = |r: Rect| b.ui.touches(b.pixel(r.min), b.pixel(r.max));
+        assert!(touches(bar.expand2(egui::vec2(-20.0, 30.0))));
+        assert!(!touches(Rect::from_center_size(middle.into(), egui::vec2(120.0, 80.0))));
     }
 }
 

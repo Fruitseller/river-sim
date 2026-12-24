@@ -76,8 +76,8 @@ pub struct Preview<'a> {
     /// Welteinheiten je Sim-Höhe.
     pub height_scale: f32,
     pub cells: Cells<'a>,
-    /// Liegt an diesem Ort (Bildschirm-Pixel) die Oberfläche?
-    pub taken: &'a dyn Fn(Vec2) -> bool,
+    /// Liegt zwischen diesen Ecken (Bildschirm-Pixel, links oben und rechts unten) Oberfläche?
+    pub taken: &'a dyn Fn(Vec2, Vec2) -> bool,
     /// Punkt der gezeigten Fläche unter dem Zeiger.
     pub center: Vec3,
     /// Wirksamer Radius.
@@ -281,7 +281,7 @@ struct Spot<'a> {
     at: Vec2,
     /// Sein Radius.
     rim: f32,
-    taken: &'a dyn Fn(Vec2) -> bool,
+    taken: &'a dyn Fn(Vec2, Vec2) -> bool,
 }
 
 impl Spot<'_> {
@@ -292,8 +292,7 @@ impl Spot<'_> {
         let edge = half + 8.0 * scale;
         let free = |m: &Vec2| {
             let inside = m.cmpge(edge).all() && m.cmple(size - edge).all();
-            let corner = |k: i32| *m + edge * Vec2::new((k % 3 - 1) as f32, (k / 3 - 1) as f32);
-            inside && !(0..9).any(|k| (self.taken)(corner(k)))
+            inside && !(self.taken)(*m - edge, *m + edge)
         };
         let near = |p: Vec2| p.max(edge).min((size - edge).max(edge));
         // Am Bildrand rückt es quer zu seiner Richtung herein.
@@ -463,7 +462,7 @@ mod tests {
 
     fn look(tool: usize, radius: f32, level: f32, still: &dyn Fn(Vec2) -> bool) -> Preview<'_> {
         let cells = Cells { origin: Vec2::ZERO, cell: 0.15, still };
-        Preview { tool, strength: 1.0, height_scale: 24.0, cells, taken: &|_| false, center: CENTER, radius, level }
+        Preview { tool, strength: 1.0, height_scale: 24.0, cells, taken: &|_, _| false, center: CENTER, radius, level }
     }
 
     /// Ebene auf Höhe 2 über einem Meer auf 0.
@@ -536,20 +535,28 @@ mod tests {
         assert!(lines.iter().all(|l| *l.2 == MARK));
     }
 
-    /// Das Profil bleibt im Bild und neben den Panels, und neben dem Pinsel, solange Platz ist.
+    /// Das Profil bleibt im Bild und neben den Panels, auch einer schmalen Leiste, und neben dem
+    /// Pinsel, solange Platz ist.
     #[test]
     fn the_profile_finds_a_free_place() {
         let (half, size) = (PROFILE * 0.5, Vec2::new(SIZE[0] as f32, SIZE[1] as f32));
-        let card = |p: Vec2| p.x < 290.0 && p.y < 290.0;
+        let card = |low: Vec2, _: Vec2| low.x < 290.0 && low.y < 290.0;
         for (x, y) in (0..=24).flat_map(|x| (0..=16).map(move |y| (50.0 * x as f32, 50.0 * y as f32))) {
             let spot = Spot { at: Vec2::new(x, y), rim: 8.0, taken: &card };
             let m = spot.plate(half, size, 1.0);
             assert!((m - half).cmpge(Vec2::ZERO).all() && (m + half).cmple(size).all(), "{x} {y}: {m}");
-            if !card(spot.at) {
+            if !card(spot.at, spot.at) {
                 let clear = (m - spot.at).abs() - half;
                 assert!(clear.max_element() > 8.0, "deckt den Pinsel: {x} {y}");
-                assert!(!card(m - half), "unter der Karte: {x} {y}");
+                assert!(!card(m - half, m + half), "unter der Karte: {x} {y}");
             }
+        }
+        // 38 px hoch, der Pinsel steht darunter.
+        let (left, right) = (Vec2::new(290.0, 134.0), Vec2::new(760.0, 172.0));
+        let bar = |low: Vec2, high: Vec2| low.cmplt(right).all() && high.cmpgt(left).all();
+        for (x, y) in (0..=24).flat_map(|x| (0..60).map(move |y| (50.0 * x as f32, 180.0 + 5.0 * y as f32))) {
+            let m = Spot { at: Vec2::new(x, y), rim: 8.0, taken: &bar }.plate(half, size, 1.0);
+            assert!(!bar(m - half, m + half), "unter der Leiste: {x} {y}");
         }
         let above = Spot { at: Vec2::new(600.0, 400.0), rim: 8.0, taken: &card }.plate(half, size, 1.0);
         assert!(above.x == 600.0 && above.y < 400.0);
@@ -564,7 +571,7 @@ mod tests {
             let look = look(5, 0.45, 2.0, &|_| false);
             let at = Vec2::new(CENTER.x, CENTER.z);
             let strike = Strike::new(ground, &look.cells, (at, 0.45), &TOOLS[5], (strength, 24.0));
-            let spot = Spot { at: Vec2::new(600.0, 400.0), rim: 8.0, taken: &|_| false };
+            let spot = Spot { at: Vec2::new(600.0, 400.0), rim: 8.0, taken: &|_, _| false };
             let mut out = Vec::new();
             profile(&mut out, &|reach| strike.section(at, Vec2::X, reach), 0.45, &spot, SIZE, 1.0);
             let m = spot.plate(PROFILE * 0.5, Vec2::new(1200.0, 800.0), 1.0);

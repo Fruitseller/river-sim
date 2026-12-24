@@ -857,7 +857,13 @@ impl Game {
     }
 
     /// Ein Bild, begonnen bei `now`; davon ging `waited` für die Fensterfläche drauf.
-    pub fn frame(&mut self, now: Instant, waited: Duration, view: &wgpu::TextureView, taken: &dyn Fn(Vec2) -> bool) {
+    pub fn frame(
+        &mut self,
+        now: Instant,
+        waited: Duration,
+        view: &wgpu::TextureView,
+        taken: &dyn Fn(Vec2, Vec2) -> bool,
+    ) {
         let gap = self.journal.begin(now).unwrap_or(Duration::from_millis(16));
         self.journal.stage("Warten auf die Bildfläche", waited);
         self.log.frame(gap, self.building > 0);
@@ -1570,7 +1576,7 @@ mod tests {
 
         // Die Taste ist seit dem letzten Druck unten. Auch das nächste Bild macht daraus keinen Strich.
         let view = renderer::Offscreen::new(&game.gpu.device, [64, 36]);
-        game.frame(Instant::now(), Duration::ZERO, &view.view, &|_| false);
+        game.frame(Instant::now(), Duration::ZERO, &view.view, &|_, _| false);
         assert!(!game.stroking() && game.aiming(), "bleibt gesperrt oder holt den Druck nach");
         let mut after: Vec<Command> = sent.lock().unwrap().clone();
         after.drain(..after.iter().position(|c| *c == Command::StrokeEnd).expect("der Strich endet nicht"));
