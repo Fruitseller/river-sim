@@ -361,7 +361,8 @@ impl Taken {
                 None => out.push(std::mem::replace(&mut part, Line { pts: Vec::new(), q: Vec::new() })),
             }
             let (Some(start), Some(ends)) = (start, ends) else { break };
-            from = start.max(piece.end + 1);
+            // Geht `part` weiter, steht der Punkt am Ende des Stücks schon darin.
+            from = if part.pts.is_empty() { start } else { start.max(piece.end + 1) };
             brought += ends.iter().map(|e| e.1).sum::<f32>();
         }
         out
