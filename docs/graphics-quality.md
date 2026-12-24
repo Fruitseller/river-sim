@@ -498,7 +498,7 @@ Messende) bricht das Skript ab.
 
 ### Baseline-Bilder und Messungen (Status)
 
-- **Vorhandene Baseline-Bilder:** Die M4-Max-Originalaufnahmen für die Referenzwelt liegen in
+- **Baseline-Bilder (nur in der Historie):** Die M4-Max-Originalaufnahmen für die Referenzwelt liegen in
   Commit `e6439904` unter `docs/screenshots/graphics-quality/` und entsprechen den Matrix-Kameras:
   - `baseline-overview.png` (entspricht `seed1337_20k_overview.png`)
   - `baseline-detail.png` (entspricht `seed1337_20k_detail.png`)
