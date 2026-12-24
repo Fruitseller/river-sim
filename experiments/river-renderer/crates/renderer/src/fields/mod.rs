@@ -222,7 +222,7 @@ impl Field {
 
 /// Abdeckung der Sim-Raster: Zelle k ist Texel k mit Mitte (k + ½)/n, die
 /// Texturkante liegt also eine halbe Zelle VOR `grid_origin`. Jedes Feld mit
-/// dieser Abdeckung (auch `height`, `amplify_*`) liest man über `sim_uv`.
+/// dieser Abdeckung (auch `height`) liest man über `sim_uv`.
 pub fn world_rect(w: &scene::World) -> [f32; 4] {
     let edge = w.n as f32 * w.cell;
     [w.grid_origin[0] - 0.5 * w.cell, w.grid_origin[1] - 0.5 * w.cell, 1.0 / edge, edge]
@@ -379,9 +379,8 @@ impl Field {
     }
 }
 
-/// Texturformat eines Puffers. u8 aus dem Frame/Godot sind Anteile (Unorm), u8
-/// aus dem Sim-Export Klassen und Masken (Uint). Auch `color` ist Unorm: Godots
-/// `color_tex` trägt kein `source_color`, die Bytes gelten dort linear.
+/// Texturformat eines Puffers. u8 des Frames sind Anteile (Unorm), u8 der Sim-Felder
+/// Klassen und Masken (Uint). Auch `color` ist Unorm, nicht sRGB: Die Bytes gelten linear.
 fn format_of(dtype: DType, comps: usize, source: &str) -> anyhow::Result<F> {
     Ok(match (dtype, comps) {
         (DType::F32, 1) => F::R32Float,

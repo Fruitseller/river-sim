@@ -844,6 +844,16 @@ jede Welt. `fluss` ist die Abnahmefahrt, `umkreisung` ein Kreis um die Übersich
 Steht Gelände im Weg, hebt sich der Blick weich darüber. `--resolved` schreibt je
 Bild Ziel, Abstand, Gier und Nick absolut.
 
+Diese drei Exporte schreibt kein heutiges Werkzeug mehr: `record` kennt nur eine Platzhalterkamera,
+Fahrten auf seinen Ständen nehmen sie für alle drei Ansichten. Die Abnahmekameras der Welt 1337 im
+Jahr 20.000 (fov 55°, 3456×2104) als `--orbit`:
+
+| Ansicht | `--orbit x,z,abstand,yaw,pitch` |
+| --- | --- |
+| nah | `17,10,16,0,0.55` |
+| tal | `-37.467,2.425,30,-1.0075,0.4` |
+| diorama | `9.509,19.364,54.433,0.7,0.62` |
+
 **Flimmern messen** (`rr flicker`, Verfahren im Kopf von `flicker.rs`): zieht das
 Vorbild über die Bewegungsvektoren aufs jetzige Bild und zählt den Luminanz-Rest je
 Klasse, ohne frisch Aufgedecktes. Mit `--reference N` stehen daneben `flimmern`

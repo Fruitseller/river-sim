@@ -50,8 +50,8 @@ pub enum Command {
     /// Mehrere offene Anforderungen fallen zu EINER zusammen. Hält ein Strich die Welt an,
     /// wartet sie auf dessen Ende.
     RequestFull,
-    /// Neue Welt. Der Zeitraffer läuft in seinem Tempo weiter, ein Sprung endet
-    /// (Godot führte ihn auf der neuen Insel fort). Seed: [`next_seed`].
+    /// Neue Welt. Der Zeitraffer läuft in seinem Tempo weiter, ein Sprung endet.
+    /// Seed: [`next_seed`].
     Generate { seed: u32 },
     /// Ersetzt die Welt durch einen Spielstand, hält Zeitraffer und Sprung an.
     /// Bei Fehler (auch: anderes Gitter, laufender Sprung) bleibt die alte. Die
@@ -68,13 +68,13 @@ pub enum Command {
     CancelJump,
 }
 
-/// Seed der nächsten Insel, wie `Main.gd::_regen`. Das Spiel führt den Seed der
-/// Sitzung selbst; Laden ändert ihn nicht.
+/// Seed der nächsten Insel. Das Spiel führt den Seed der Sitzung selbst; Laden ändert
+/// ihn nicht.
 pub fn next_seed(seed: u32) -> u32 {
     ((u64::from(seed) * 16807 + 1) % 2_147_483_647) as u32
 }
 
-/// Ein Pinseleinsatz. Was `Main.gd` dazu tut, macht hier das Spiel:
+/// Ein Pinseleinsatz. Das Spiel sorgt vorher für:
 /// - Stärke schon mit der Zeit verrechnet (Stärke × min(Δt, 0,05) × 60).
 /// - Außer [`Tool::Pickaxe`]: Einzelhiebe mit Stärke × 1,5 ohne Zeit, einer am Anfang
 ///   des Strichs, dann alle 1,5 Zellen entlang des Wegs. Stillhalten gräbt nicht.

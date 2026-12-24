@@ -312,7 +312,7 @@ public enum SimExport {
                    desc: "Mäander-Zentrumslinien, Knoten (x = Spalte i, z = Zeile j) in kontinuierlichen "
                     + "Zellkoordinaten; \(lines) [geladen]"),
             Buffer(name: "meander_world", payload: bytes(worldXZ), dtype: "f32", shape: [nodes, 2],
-                   desc: "dieselben Knoten in Godot-Weltkoordinaten (x, z) = grid_origin + (i, j)·cell [geladen]"),
+                   desc: "dieselben Knoten in Weltkoordinaten (x, z) = grid_origin + (i, j)·cell [geladen]"),
             Buffer(name: "meander_discharge", payload: bytes(discharge), dtype: "f32", shape: [nodes],
                    desc: "Abfluss je Knoten in Zellflächen-Einheiten (∝ Abfluss, vergleichbar mit area / cell²) [geladen]"),
             Buffer(name: "meander_width", payload: bytes(width), dtype: "f32", shape: [nodes],
@@ -332,7 +332,7 @@ public enum SimExport {
                    desc: "Altarme, Knoten (x = i, z = j) in Zellkoordinaten; Altarm a = Knoten "
                     + "[oxbow_strip_starts[a], oxbow_strip_starts[a+1]) [geladen]"),
             Buffer(name: "oxbow_world", payload: bytes(oxWorld), dtype: "f32", shape: [oxNodes, 2],
-                   desc: "Altarm-Knoten in Godot-Weltkoordinaten (x, z) [geladen]"),
+                   desc: "Altarm-Knoten in Weltkoordinaten (x, z) [geladen]"),
             Buffer(name: "oxbow_strip_starts", payload: bytes(oxStarts), dtype: "u32", shape: [oxCount + 1],
                    desc: "erster Knoten je Altarm, letzter Eintrag = Knotenzahl (\(oxCount) Altarme)"),
             Buffer(name: "oxbow_age", payload: bytes(terrain.meander.oxbowAge.map(Float.init)), dtype: "f32",

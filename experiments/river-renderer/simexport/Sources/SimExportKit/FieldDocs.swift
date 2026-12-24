@@ -1,7 +1,7 @@
 /// Bedeutung und Einheit je Inventarfeld, abgeleitet aus den Doc-Kommentaren
 /// an `Terrain` (`SimCore/Sources/SimCore/Terrain.swift`, Kopf der Klasse) und
 /// `TerrainState`. Höhen sind Sim-Einheiten (normiert, Meer bei `cfg.sea`);
-/// Welt-Y in Godot = Sim-Höhe × `height_scale`.
+/// Welt-Y = Sim-Höhe × `height_scale`.
 ///
 /// Ein Feld, das hier fehlt (neu im Inventar), wird trotzdem exportiert, mit
 /// dem Hinweis auf die fehlende Beschreibung; nachtragen genügt.

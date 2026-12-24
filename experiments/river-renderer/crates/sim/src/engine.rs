@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use crate::{Command, Dab, Failed, Packet, Stamp, Trigger, WorldSource};
 
-/// Zeitraffer wie `Main.gd`: Takt und Deckel je Schritt (`SIM_TICK_SECONDS`, 240).
+/// Zeitraffer: Takt und Deckel je Schritt.
 const TICK: Duration = Duration::from_millis(250);
 const MAX_STEP_YEARS: f64 = 240.0;
 /// Stück eines Sprungs, dazwischen kommen Befehle an die Reihe.

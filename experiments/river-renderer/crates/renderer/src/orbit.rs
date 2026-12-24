@@ -1,4 +1,4 @@
-//! Orbit-Kamera wie in Godot (`Main._update_camera`): Ziel, Abstand, Gier, Nick.
+//! Orbit-Kamera: Ziel, Abstand, Gier, Nick.
 
 use crate::Camera;
 use anyhow::Context;
@@ -178,9 +178,9 @@ impl Ground {
 mod tests {
     use super::*;
 
-    /// Werte aus dem Export 1337-nah: Godots Matrix aus Godots Orbit.
+    /// Erwartung aus einer unabhängigen Umsetzung (Welt 1337, Kamera „Nah“).
     #[test]
-    fn orbit_matches_godot_transform() {
+    fn orbit_matches_the_known_transform() {
         let lens = Camera { world_from_camera: Mat4::IDENTITY, fov_y: 1.0, near: 0.05, far: 1000.0 };
         let o = Orbit { target: Vec3::new(17.0, 5.732_63, 10.0), dist: 16.0, yaw: 0.0, pitch: 0.55 };
         let m = o.camera(&lens).world_from_camera;

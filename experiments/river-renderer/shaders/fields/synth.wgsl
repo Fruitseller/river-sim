@@ -4,8 +4,9 @@
 // Kern ist eine Nach-Erosion über mehrere Auflösungen (1024² → 4096²):
 // Abfluss sammeln, Stream-Power-Abtrag, Hangrutschen über dem Grenzgefälle.
 // Vorbild: Schott, Paris, Fournier, Guérin, Galin, „Terrain Amplification
-// using Multi-scale Erosion" (2024, MIT, s. NOTICE), Schema mit mitgeführter
-// Abfluss-Normierung wie game/shaders/amplify/step.glsl. Anders als dort:
+// using Multi-scale Erosion" (2024, MIT, s. NOTICE). Der Abfluss verteilt sich nach den
+// Höhen einen Schritt davor, deren Norm jedes Texel mitführt: Mit den neuen Höhen summierten
+// die Anteile nicht zu eins, und er wüchse auf Flächen unbegrenzt (gemessen). Eigen daran:
 //  - Der Abfluss beginnt mit dem Einzugsgebiet der SIM (`sim_area`), nicht bei
 //    null: Rinnen setzen dort an, wo die Sim Wasser führt.
 //  - Alle paar Schritte wird das geglättete Mittel wieder auf die Sim gesetzt

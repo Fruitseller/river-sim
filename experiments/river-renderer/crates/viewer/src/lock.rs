@@ -144,15 +144,15 @@ fn descends(all: &HashMap<u32, (u32, String)>, mut pid: u32, from: u32) -> bool 
     false
 }
 
-/// Laufende fremde Renderer (Godot, rr, rr-…, rc, riversim) ohne Verwandte von `root` und
+/// Laufende fremde Renderer (rr, rr-…, rc, riversim) ohne Verwandte von `root` und
 /// ohne solche, die nur auf die Sperre warten oder nicht auf der GPU rechnen.
 pub fn foreign(root: u32) -> usize {
     let all = processes();
     let renders = |args: &str| {
         let mut words = args.split_whitespace();
         let name = words.next().unwrap_or("").rsplit('/').next().unwrap_or("").to_lowercase();
-        let idle = matches!(words.next(), Some("foreign" | "locked" | "steady" | "compare" | "side" | "synth"));
-        name == "godot" || (!idle && (name == "rr" || name == "riversim" || name == "rc" || name.starts_with("rr-")))
+        let idle = matches!(words.next(), Some("foreign" | "locked" | "steady" | "side" | "synth"));
+        !idle && (name == "rr" || name == "riversim" || name == "rc" || name.starts_with("rr-"))
     };
     all.iter()
         .filter(|(pid, (_, args))| {
@@ -238,7 +238,7 @@ pub fn heavy() -> anyhow::Result<Guard> {
     }
 }
 
-/// `rr locked <befehl…>`: führt einen fremden Befehl (Godot, ffmpeg) unter der Sperre aus.
+/// `rr locked <befehl…>`: führt einen fremden Befehl (etwa ffmpeg) unter der Sperre aus.
 pub fn run(command: &[String]) -> anyhow::Result<()> {
     let (exe, args) = command.split_first().context("Aufruf: rr locked <befehl…>")?;
     let guard = heavy()?;

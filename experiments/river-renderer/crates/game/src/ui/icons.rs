@@ -1,4 +1,4 @@
-//! Gezeichnete Icons im 24×24-Raster, Linien aus `game/scripts/UiIcon.gd`.
+//! Gezeichnete Icons im 24×24-Raster.
 
 use std::f32::consts::{PI, TAU};
 

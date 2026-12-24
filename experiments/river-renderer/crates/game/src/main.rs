@@ -712,8 +712,7 @@ impl State {
         self.ui.pointer(g.cursor.filter(|_| !busy));
     }
 
-    /// Schrittweiten wie Main.gd: Raste 8, Wischen 6 je Einheit von Godot (0,03 je Punkt). Mit
-    /// Alt ändert das Rad den Radius.
+    /// Rad und Wischen zoomen, mit Alt ändern sie den Radius.
     fn wheel(&mut self, delta: MouseScrollDelta) {
         let g = &mut self.game;
         if g.cursor.is_some_and(|c| self.ui.over(c)) {

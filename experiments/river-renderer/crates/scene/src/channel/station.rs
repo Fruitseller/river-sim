@@ -61,8 +61,8 @@ impl Station {
 
 /// Wasserbreite des größten Laufs (Zellen × `WATER_SHARE`), für Verhältnisse.
 pub(super) const WIDTH_CAP_CELLS: f32 = 6.4;
-/// Anteil der Sim-Kanalbreite, den das Wasser füllt; der Rest ist Bank. Godots
-/// Uferlinie liegt bei 0,65, dort verdeckt aber keine Uferkante das Wasser.
+/// Anteil der Sim-Kanalbreite, den das Wasser füllt; der Rest ist Bank. Mehr,
+/// als am Ende zu sehen ist: Die Uferkante verdeckt einen Teil des Wassers.
 const WATER_SHARE: f32 = 0.74;
 const DEPTH_MAX: f32 = 0.2;
 /// Der Spiegel liegt so weit unter der Rinnensohle der Sim (klein, groß).

@@ -1,4 +1,4 @@
-//! Ort des Spielstands. Wie Godot genau ein Platz; `RR_SAVES` nennt einen anderen Ordner.
+//! Ort des Spielstands. Es gibt genau einen Platz; `RR_SAVES` nennt einen anderen Ordner.
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};

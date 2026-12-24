@@ -1,14 +1,12 @@
-//! Kamera in Godot-Konvention: rechtshändig, +Y oben, Blick entlang −Z,
-//! `fov_y` vertikal (Godot `keep_aspect = KEEP_HEIGHT`). Projektion mit
-//! umgekehrtem Z (nah → 1, fern → 0), Clip-Raum wie wgpu (z ∈ [0, 1],
-//! +Y oben, Bildzeile 0 oben); damit landet ein Weltpunkt auf demselben
-//! Pixel wie in Godot.
+//! Kamera: rechtshändig, +Y oben, Blick entlang −Z. `fov_y` gilt senkrecht, die
+//! Breite folgt dem Seitenverhältnis. Projektion mit umgekehrtem Z (nah → 1,
+//! fern → 0), Clip-Raum wie wgpu (z ∈ [0, 1], +Y oben, Bildzeile 0 oben).
 
 use glam::{Mat4, Vec3};
 
 #[derive(Clone, Copy, Debug)]
 pub struct Camera {
-    /// Kamera → Welt (Godot `Camera3D.global_transform`).
+    /// Kamera → Welt.
     pub world_from_camera: Mat4,
     /// Vertikaler Öffnungswinkel in Radiant.
     pub fov_y: f32,
@@ -41,7 +39,6 @@ impl Camera {
 
     /// Perspektive mit umgekehrtem Z: z_ndc = (A·z + B)/(−z) mit
     /// z = −near → 1 und z = −far → 0, also A = n/(f−n), B = n·f/(f−n).
-    /// x/y wie Godot (`set_perspective`, vertikales fov).
     pub fn proj(&self, aspect: f32) -> Mat4 {
         let f = 1.0 / (self.fov_y * 0.5).tan();
         let (n, fa) = (self.near, self.far);

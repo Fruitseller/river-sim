@@ -2,8 +2,8 @@
 //!
 //! - `SIMBRIDGE_LIB_DIR=<ordner>`: fertige Bibliothek von dort, kein Bau (so
 //!   ruft der Release-Job cargo auf).
-//! - `RS_SWIFT_BIN=<ordner>`: Toolchain an anderer Stelle (wie `scripts/build.sh`),
-//!   sonst `swift` aus dem PATH, sonst Swiftly unter `~/.local/share/swiftly`.
+//! - `RS_SWIFT_BIN=<ordner>`: Toolchain an anderer Stelle, sonst `swift` aus dem
+//!   PATH, sonst Swiftly unter `~/.local/share/swiftly`.
 //!
 //! Gebaut wird immer mit `-c release`, auch für `cargo build` im dev-Profil:
 //! Debug ist bei diesen Gittern zu langsam (AGENTS.md).

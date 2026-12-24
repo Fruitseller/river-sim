@@ -25,9 +25,10 @@ const FIELDS: &str = "heights filled bands water color surface cover flow protec
     sim_meander_cell sim_meander_discharge sim_meander_strip_starts sim_meander_width sim_meander_born \
     sim_oxbow_cell sim_oxbow_strip_starts sim_oxbow_age";
 
-/// Takt, Deckel und Nachzug im Strich wie in `Main.gd`.
+/// Takt und Deckel wie im Sim-Thread (`sim::engine`).
 const TICK: f64 = 0.25;
 const MAX_YEARS: f64 = 240.0;
+/// So oft (s) kommt im Strich die neue Höhe.
 const STROKE_REFRESH: f64 = 0.15;
 /// Höhenänderung je Pinseleinsatz der Stärke 1 (`Terrain.sculpt`).
 const SCULPT: f32 = 0.006;

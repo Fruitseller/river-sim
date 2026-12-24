@@ -475,7 +475,7 @@ fn a_jump_ends_even_without_its_last_heights() {
     }
 }
 
-/// Wie Godot: im Sprung kein zweiter, kein Speichern, kein Laden.
+/// Im Sprung kein zweiter, kein Speichern, kein Laden.
 #[test]
 fn a_running_jump_locks_jump_save_and_load() {
     let (mut worker, log, gate) = start(Duration::ZERO);
@@ -496,7 +496,7 @@ fn a_running_jump_locks_jump_save_and_load() {
     assert_eq!(log.lock().unwrap()[..], ["scene", "step 2000", "step 1000"]);
 }
 
-/// Wie Godot: „Neue Insel" lässt den Zeitraffer laufen, Laden hält ihn an.
+/// „Neue Insel" lässt den Zeitraffer laufen, Laden hält ihn an.
 #[test]
 fn generate_keeps_the_rate_and_load_pauses() {
     let (mut worker, _, gate) = start(Duration::ZERO);

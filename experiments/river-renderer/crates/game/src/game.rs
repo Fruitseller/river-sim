@@ -23,11 +23,11 @@ use crate::takeover::{Built, Log, Worker};
 use crate::tasks::{Change, Exit, Jump, Tasks};
 use crate::tools::{self, Setting, TOOLS};
 
-/// Jahre je Sekunde (`Main.gd` SPEEDS).
+/// Jahre je Sekunde.
 pub const SPEEDS: [f64; 3] = [10.0, 30.0, 60.0];
-/// Zeitsprünge in Jahren (`Main.gd` JUMPS).
+/// Zeitsprünge in Jahren.
 pub const JUMPS: [f64; 4] = [100.0, 1_000.0, 10_000.0, 100_000.0];
-/// Kleinster Radius rund vier Sim-Zellen, anders als in Godot (3).
+/// Der kleinste Radius sind rund vier Sim-Zellen.
 pub const RADIUS: std::ops::RangeInclusive<f32> = 0.6..=30.0;
 pub const STRENGTH: std::ops::RangeInclusive<f32> = 0.25..=3.0;
 /// So lange nach der letzten Regung der Maus sieht noch einen Pinsel, wer nur zuschaut.
@@ -1018,7 +1018,7 @@ impl Game {
         let held = self.held();
         let s = self.shown.as_mut().expect("eben geprüft");
 
-        // Scharf ist der Pinsel, sonst die Bildmitte; geglättet wie in Atmosphere.gd.
+        // Scharf ist der Pinsel, sonst die Bildmitte; die Schärfe gleitet nach.
         let focus = match pointer {
             Some(p) => (p - camera.position()).dot(camera.forward()),
             None if self.camera.flying() => s.ground.hit(camera.position(), camera.forward(), 400.0),

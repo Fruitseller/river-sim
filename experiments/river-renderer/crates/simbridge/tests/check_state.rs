@@ -78,8 +78,8 @@ fn names(a: &World, b: &World) -> Vec<&'static str> {
     fields().iter().map(|f| f.name).filter(|name| !same(name)).collect()
 }
 
-/// Ein Nachzug zwischen Hieben (im Sim-Thread durch `Save` im Strich, in Godot alle
-/// 150 ms) ändert Höhe und Wasser nie. Zwei Reste sind gewollt: der Abfluss liest die
+/// Ein Nachzug zwischen Hieben (im Sim-Thread durch `Save` im Strich) ändert Höhe und
+/// Wasser nie. Zwei Reste sind gewollt: der Abfluss liest die
 /// Temperatur vom vorigen Nachzug (Schmelze), das gleicht der nächste Schritt aus; und
 /// `sim_lakeBalance` merkt sich den Seestand eines Beckens, das mitten im Strich bestand.
 #[test]

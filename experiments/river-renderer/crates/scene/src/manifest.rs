@@ -1,5 +1,5 @@
-//! `manifest.json` als Rust-Typen. Was der Renderer nicht auswertet
-//! (`source`, `calibration`, `ambient`, `orbit`), bleibt als JSON-Wert
+//! `manifest.json` als Rust-Typen. Was fehlen darf oder je nach Schreiber anders
+//! aussieht (`source`, `calibration`, `ambient`, `orbit`), bleibt als JSON-Wert
 //! erhalten; unbekannte Schlüssel werden ignoriert.
 
 use std::collections::BTreeMap;
@@ -46,6 +46,8 @@ pub struct World {
     /// Welt-Koordinate der Zelle (i, j): x = origin[0] + i·cell, z = origin[1] + j·cell.
     pub grid_origin: [f32; 2],
     pub cell: f32,
+    /// Name der Achsen-Konvention, in Version 1 immer `godot`: rechtshändig, +Y oben, die
+    /// Kamera blickt entlang −Z. Nur zur Auskunft, der Loader wertet ihn nicht aus.
     #[serde(default)]
     pub axes: String,
 }

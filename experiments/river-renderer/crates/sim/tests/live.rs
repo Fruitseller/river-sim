@@ -66,7 +66,7 @@ fn thread_equals_the_bridge() {
     assert_eq!(bytes as u64, std::fs::metadata(&path).unwrap().len());
 
     let mut direct = World::with_grid(SEED, 128, Some(400.0)).unwrap();
-    direct.recompute_flow().unwrap(); // wie Godot nach dem Erzeugen
+    direct.recompute_flow().unwrap(); // wie `LiveWorld` nach dem Erzeugen
     direct.step(300.0).unwrap();
     direct.brush(simbridge::Tool::Raise, 1.0, -2.0, 1.5, f64::from(0.7f32)).unwrap();
     direct.recompute_flow().unwrap();
@@ -363,7 +363,7 @@ fn full_scene_equals_the_file() {
     let own = serde_json::to_value(&scene.manifest).unwrap();
     for (key, value) in own["world"].as_object().unwrap() {
         let file = &manifest["world"][key];
-        // Die Höhengrenzen schreibt nur der Godot-Export.
+        // Die Höhengrenzen schreibt `simexport` nicht.
         assert!(file.is_null() && key.starts_with("height_") || near(value, file), "world.{key}: {value} ≠ {file}");
     }
     assert_eq!(stamp.year, scene.manifest.world.year);

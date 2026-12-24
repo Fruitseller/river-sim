@@ -1,18 +1,28 @@
 # Szenen-Export (Format `river-sim-scene`, Version 1)
 
-Vertrag zwischen dem Godot-Exporter (`game/`), dem Sim-Feld-Export (`simexport`,
-Swift) und dem Rust-Renderer (`crates/scene`). Issue #344. Wer das Format ändert,
-zieht dieses Dokument, den Exporter und den Loader im selben Commit mit und hebt
-`version` an, wenn alte Exporte dadurch ungültig werden.
+Ein eingefrorener Weltstand als Ordner: Manifest plus Rohpuffer. Gelesen wird er von
+`Scene::load` (`crates/scene/src/lib.rs`), geschrieben von:
+
+| Schreiber | Schreibt |
+| --- | --- |
+| `Scene::save` (`crates/scene/src/lib.rs`), aufgerufen von `crates/sim/examples/record.rs` | vollständige Szene aus der laufenden Welt: Frame-Felder und Sim-Felder der Brücke (`build_scene_with` in `crates/sim/src/bridge.rs`) |
+| `simexport` (Swift, § Sim-Felder) | die Sim-Felder eines Spielstands, in einen vorhandenen Export oder in einen neuen Ordner |
+| `scene::synth` (`rr synth`) | kleine Testszene |
+
+Wer das Format ändert, zieht dieses Dokument, die Schreiber und den Loader im selben Commit
+mit und hebt `version` an, wenn alte Exporte dadurch ungültig werden.
+
+Aus `experiments/river-renderer/`:
+
+```sh
+cargo run --release -p sim --features bridge --example record -- welten --seed 1337 --year 20000 --gaps 15
+```
 
 ## Ordner
 
 ```
-<export>/                       # lokal, gitignoriert (experiments/river-renderer/exports/)
+<export>/                       # lokal, gitignoriert (etwa exports/)
   manifest.json
-  godot.png                     # Godot-Bild desselben Frames, ohne UI, native Fenstergröße
-  godot.log                     # Engine-Ausgabe des Export-Laufs (export.sh)
-  world.<ext>                   # Spielstand (SimNode.saveWorld), Quelle für simexport
   buffers/<name>.bin            # Rohdaten, little-endian, ohne Kopf
 ```
 
@@ -22,116 +32,105 @@ zieht dieses Dokument, den Exporter und den Loader im selben Commit mit und hebt
 {
   "format": "river-sim-scene",
   "version": 1,
-  "source": { "git_sha": "…", "git_dirty": false, "build_stamp": "…", "godot": "4.7.2-stable (official)",
-              "rendering_driver": "metal", "rendering_method": "forward_plus", "created_utc": "…",
-              "env": { "RS_SEED": "1337", "RS_STEP": "20000", "…": "…" } },   // alle gesetzten RS_*
+  "source": { "live": true },    // Herkunft, frei; simexport: { "tool": "simexport", "created_utc": "…" }
   "world": {
     "seed": 1337, "year": 20000.0,
     "n": 720,                    // Gitter n×n, row-major, idx = j*n + i
     "world_size": 112.4789,      // Kantenlänge in Welteinheiten
     "sea_level": 0.15,           // Sim-Einheiten (vor height_scale)
     "height_scale": 24.0,        // Welt-Y = Sim-Höhe * height_scale
-    "height_floor": 0.0, "height_ceiling": 0.0,
+    "height_floor": 0.0, "height_ceiling": 0.0,   // Grenzen der Sim-Höhe, dürfen fehlen (dann 0)
     // Welt-Koordinate der Zelle (i, j): x = origin[0] + i*cell, z = origin[1] + j*cell
-    // cell = world_size / (n − 1), grid_origin = −world_size/2 (TerrainTiles, Main.step).
-    // Als Textur: Zelle k = Texel k, Mitte (k + ½)/n (shaders/grid.gdshaderinc grid_uv).
+    // cell = world_size / (n − 1), grid_origin = −world_size/2.
+    // Als Textur: Zelle k = Texel k, Mitte (k + ½)/n (`sim_uv` in shaders/common/surface_coords.wgsl).
     "grid_origin": [-56.24, -56.24], "cell": 0.1564,
-    "axes": "godot",             // rechtshändig, +Y oben, Kamera blickt entlang −Z
-    "terrain_grid": 720,         // Render-Gitter (Main.terrain_grid)
-    "file": "world.rsworld", "desc": "…"
+    "axes": "godot"              // Name der Konvention, s. u.
   },
   "camera": {
-    "world_from_camera": [/* 16 Floats, spaltenweise (Godot Transform3D als 4×4) */],
-    "projection": [/* 16 Floats, spaltenweise: Camera3D.get_camera_projection() */],
-    "fov_y_deg": 55.0, "keep_aspect": "height", "near": 0.05, "far": 1000.0,
-    "viewport": [3456, 2104],    // Pixel des gespeicherten godot.png
-    "visible_rect": [3456, 2104], "window": [3456, 2104], "screen_scale": 2.0,
-    // render_scale = Viewport.scaling_3d_scale: die 3D-Szene rendert intern mit
-    // viewport * render_scale und wird mit scaling_mode hochskaliert.
-    "render_scale": 0.67, "scaling_mode": "metalfx", "quality": "balanced",
-    "msaa_3d": 2, "screen_space_aa": 0, "use_taa": false,
-    "rs_shot_conditions": "metal forward_plus 3456x2104 balanced 0.67 metalfx",
-    // Bediengrößen, nur zur Kontrolle: target, dist, yaw, pitch
+    "world_from_camera": [/* 16 Floats, spaltenweise: Kamera → Welt */],
+    "fov_y_deg": 50.0,           // senkrecht
+    "near": 0.05, "far": 1124.8,
+    "viewport": [1920, 1080],    // Bildgröße in Pixeln, Vorgabe für rr
+    "render_scale": 1.0, "quality": "",   // Auskunft, nicht ausgewertet
+    // Blickpunkt, Abstand und Winkel (rad) derselben Kamera, oder null. Fehlen sie, rechnet
+    // `Orbit::from_manifest` (crates/renderer/src/orbit.rs) sie aus der Matrix.
     "orbit": { "target": [0, 0, 0], "dist": 0.0, "yaw": 0.0, "pitch": 0.0 }
   },
-  "light": { "sun_direction": [0, 0, 0],   // zeigt ZUR Sonne, Welt (+Z der DirectionalLight3D-Basis)
-             "sun_direction_lighting_gd": [0, 0, 0],   // Gegenprobe: Lighting.sun_direction()
-             "sun_color": [1, 1, 1, 1], "sun_energy": 0.0,   // Farbe RGBA
-             "ambient": { "source": 3, "color": [], "energy": 0.0, "sky_contribution": 0.0,
-                          "tonemap_mode": 4, "tonemap_exposure": 1.0, "tonemap_white": 1.0 },
-             "suns": [ /* je DirectionalLight3D: Pfad, Richtung, alle gespeicherten Eigenschaften */ ],
-             "environment": { /* alle gespeicherten Eigenschaften des Environment, samt Himmel-Shader und Uniforms */ } },
-  "calibration": { "<gruppe>": { "<name>": 0.0 } },   // SimNode.calibration je Gruppe, vollständig
-  "frame": { "scalars": { "trigger": 0, "year": 20000.0, "water_blend": 1.0, "ribbons": true },
-             "frames": [ { "trigger": 0, "year": 20000.0, "keys": ["…"] } ],   // alle angekommenen Frames
-             "key_from_frame": { "<schlüssel>": 0 } },   // aus welchem Frame der Wert stammt
+  "light": { "sun_direction": [0, 0, 0],   // zeigt ZUR Sonne, Welt
+             "sun_color": [1, 1, 1], "sun_energy": 0.0,   // Farbe RGB oder RGBA
+             "ambient": null },   // oder { "color": [r, g, b], "energy": 0.0 }
+  "calibration": null,           // nicht ausgewertet
   "buffers": {
     "<name>": { "file": "buffers/<name>.bin", "dtype": "f32|f16|u8|u16|i32|u32",
                 // Raster: [n, n] oder [n, n, k], Zeilen zuerst (j), dann i.
                 // Mesh-Attribute: [Vertexzahl, k]; Indizes: [Dreiecke, 3]; Listen: [Anzahl].
                 "shape": [720, 720, 4],
-                "source": "frame|godot|sim",
-                "desc": "Bedeutung, Einheit, Kanalbelegung" }
+                "source": "frame|sim",   // "synth" in der Testszene
+                "desc": "Bedeutung, Einheit, Kanalbelegung; darf leer sein" }
   },
-  "meshes": {
+  "meshes": {                    // schreibt heute nur die Testszene
     "<name>": { "attributes": { "position": "<buffer>", "…": "<buffer>" },
-                "indices": "<buffer>", "transform": [/* 16, optional */], "desc": "…" }
-  },
-  // Uniforms jedes ShaderMaterial der Szene (material_override), je Material einmal;
-  // Texturen nur beschrieben ({texture, size, resource_path}).
-  "materials": { "<id>": { "shader": "res://shaders/terrain.gdshader", "params": { },
-                           "nodes": 144, "first_node": "…" } }
+                "indices": "<buffer>", "desc": "…" }
+  }
 }
 ```
 
 Regeln:
 
+- **Achsen:** Der Wert `"godot"` in `world.axes` bezeichnet nur die Konvention und heißt so,
+  weil Version 1 aus Godot stammt: rechtshändig, +Y oben, die Kamera blickt entlang −Z.
+  Andere Werte gibt es nicht, der Loader prüft ihn nicht. Kamera, Licht, `sim_*_world` und
+  Mesh-Positionen stehen in diesen Weltkoordinaten.
+- **Pflicht** sind `format`, `version`, `world` (ohne `seed`, `year`, `height_floor`,
+  `height_ceiling`, `axes`), `camera` (ohne `render_scale`, `quality`, `orbit`) und
+  `buffers` samt dem Puffer `heights`. Was sonst fehlt, bekommt eine Vorgabe; einen
+  fehlenden Puffer meldet erst, wer ihn liest. Unbekannte Schlüssel übergeht der Loader.
 - Jeder Puffer steht mit `dtype` und `shape` im Manifest; Dateigröße muss
-  `prod(shape) * sizeof(dtype)` sein. Der Loader lehnt Abweichungen, fehlende
-  Dateien, unbekannte `dtype`, Indizes ≥ Vertexzahl und eine fremde `version` mit
-  einer Meldung ab, die Puffer und erwartete/gefundene Größe nennt.
-- Namen der Frame-Puffer sind die Schlüssel des Frame-Dictionary
-  (`SimNode.packFrame`): `heights`, `filled`, `bands`, `water`, `color`, `surface`,
-  `cover`, `flow`, `protect`, `forest`, `plume`, `ribbon_*` (samt
-  `ribbon_strip_starts`), `corridor_*`, `spray`. Kanalbelegung und Einheit steht
-  je Puffer in `desc` (Quelle: `BUFFER_SPECS` in `game/scripts/SceneExport.gd`).
-  Exportiert wird je Schlüssel der zuletzt in `Main._apply_frame` angekommene
-  Wert, also der gezeigte Stand, ohne zusätzlichen `renderFrame`-Aufruf (der
-  würde den Render-Zustand verändern). Beim Standbild ist das der eine
-  `FRAME_SETTLED` des Starts (`frame.frames` belegt das je Export).
-- `source: "godot"`: was erst Godot ableitet, optional, nur Vergleichsmaterial:
-  `amplify_relief` (f16, 2880²×4, Kodierung wie relief_bake, s. `desc`; dazu
-  `state.relief_mix`, 1 = vollständig eingeblendet), `amplify_maps` (u8,
-  2880²×4), `air_params` (f32, die Werte des Luft-Passes).
+  `prod(shape) * sizeof(dtype)` sein. Der Loader lädt JEDEN genannten Puffer und lehnt
+  Abweichungen, fehlende Dateien, unbekannte `dtype`, Indizes ≥ Vertexzahl und eine fremde
+  `version` mit einer Meldung ab, die Puffer und erwartete/gefundene Größe nennt.
+- `heights`, `filled` und `color` müssen auf das Gitter passen (§ Frame-Felder).
 - `f16` ist IEEE-754-Halbgenauigkeit (binary16), little-endian.
-- Welt-Y: Sim-Fläche = `heights * height_scale`; der Terrain-Shader zeichnet
-  `mix(heights, filled, lift) * height_scale + relief_lift` (Seen auf den
-  Spiegel gehoben, `relief_lift` in Welteinheiten aus der Verfeinerung).
-- `godot.png` ist byte-gleich mit dem RS_SHOT-Bild (Viewport-Textur nach
-  Hochskalierung und Tonemapping, ohne UI). Zeitanimierte Flächen (Wasser,
-  Meer, Gischt, Wolken) hängen an `u_time` und damit an der Frame-Zeit des
-  Laufs; zwei Läufe derselben Kamera unterscheiden sich dort (gemessen
-  PSNR 40–58 dB zwischen Wiederholungen).
-- `source: "sim"`: Zustandsfelder des Sim-Kerns aus `world.<ext>` (Lithologie,
-  Abfluss D8/MFD, Empfänger, Sediment, Bankalter, Vegetation, Eis, Schnee,
-  Temperatur, Regen, …). Schreibt `simexport` nach `buffers/sim_<feld>.bin` und
-  trägt sie im selben Manifest nach.
-- Der Renderer rechnet in Godot-Weltkoordinaten; Mesh-Positionen (`ribbon_verts`,
-  `corridor_verts`) stehen bereits darin.
+- `source` entscheidet mit über das Texturformat: einkanalige `u8` sind bei `"sim"`
+  Klassen und Masken (ganzzahlig), sonst Anteile 0…1 (`format_of` in
+  `crates/renderer/src/fields/mod.rs`).
+- Welt-Y der Sim-Fläche = `heights * height_scale`, Seespiegel = `filled * height_scale`.
+- Der Loader lässt in `filled` Wasser ab, das der Boden nicht hält (`hold_water`); der
+  Puffer im Speicher kann also von der Datei abweichen.
+
+## Frame-Felder
+
+`source: "frame"`: was `SimRender` aus dem Weltstand ableitet. Die Brücke rechnet sie in
+`rsb_prepare_frame` (`simbridge/Sources/RiverSimBridge/Bridge.swift`). `water`, `protect` und
+`forest` hängen auch an früheren Frames (`crates/simbridge/README.md`).
+
+| Name | dtype, Form | Bedeutung |
+| --- | --- | --- |
+| `heights` | f32 [n, n] | Geländehöhe (Sim-Höhe) |
+| `filled` | f32 [n, n] | Seespiegel (Sim-Höhe); Wasser steht, wo `filled` > `heights` |
+| `bands` | f32 [8] | Höhenbänder (Sim-Höhe): vegFull, vegNone, rockStart, rockFull, snowStart, snowFull, coniferLow, coniferHigh |
+| `water` | u8 [n, n, 4] | R Fluss-Intensität (log-skalierter, verbreiterter Abfluss) · G wo Seen und Altarme zu sehen sind, weich auslaufend · B, A Fließrichtung x, z als `dir*0.5+0.5` |
+| `color` | u8 [n, n, 4] | RGB Makrofarbe, linear gelesen · A Sand, das Größere aus Strand und Flussbank |
+| `surface` | u8 [n, n, 4] | R Vegetation · G freier Fels · B Schnee/Eis · A Gesteinshärte −1…+1 auf 0…1 |
+| `cover` | u8 [n, n, 4] | R Schutthalde · G blankes Gletschereis als Anteil an B von `surface` · B Rohboden · A Talboden-Wiese |
+| `flow` | u8 [n, n] | MFD-Abfluss (log) unterhalb der Schwelle, ab der `water` ihn zeigt |
+| `protect` | u8 [n, n] | Schutzmaske: 0 frei, 255 Wasser samt Saum und Bank-Sand, dort kein Wald |
+| `forest` | u8 [n, n] | Waldmaske: 0 kein Wald … 255 geschlossener Bestand |
+| `plume` | f32 [n, n] | Dichte der Sedimentfahnen im Meer, 0…1 |
 
 ## Sim-Felder (`simexport`)
 
-Dieselben Felder liefert `crates/simbridge` live aus der laufenden Welt. Wer hier ein
+`source: "sim"`: Zustandsfelder des Sim-Kerns. Dieselben Felder liefert `crates/simbridge`
+live aus der laufenden Welt, `record` schreibt sie von dort (ohne `desc`). Wer hier ein
 Feld ergänzt, das nicht im Spielstand-Inventar steht, zieht `SimRender.WorldField` nach
 (Wächter: `crates/simbridge/tests/world.rs`).
 
 Werkzeug: `experiments/river-renderer/simexport/` (eigenes Swift-Paket, hängt
-per Pfad an `SimCore`, ändert `SimCore/Sources` nicht, der Build-Stempel der
-Godot-Extension bleibt damit gültig).
+per Pfad an `SimCore`). Aufrufe aus der Repo-Wurzel:
 
 ```sh
 swift build -c release --package-path experiments/river-renderer/simexport
-experiments/river-renderer/simexport/.build/release/simexport <export>/world.rsworld <export>
+experiments/river-renderer/simexport/.build/release/simexport welt.rsworld <export>
 swift test  -c release --package-path experiments/river-renderer/simexport   # Wächter
 ```
 
@@ -158,8 +157,8 @@ Regeln:
   (`0.0` → `0`).
 - Fehlt `manifest.json`, legt `simexport` ein minimales an (`format`,
   `version`, `source.tool`, `world` mit seed, year, n, world_size, sea_level,
-  height_scale, grid_origin, cell, axes). `height_floor`/`height_ceiling`
-  fehlen darin, die kennt nur Godot.
+  height_scale, grid_origin, cell, axes). Ohne `camera` und den Puffer
+  `heights` lädt `Scene::load` einen solchen Ordner nicht.
 - Abbruch mit Exit-Code 1 bei unlesbarem, kaputtem oder fremdem Spielstand,
   bei kaputtem Manifest, fremdem `format`/`version` und bei `world.n` ≠ n des
   Spielstands (dann wird nichts geschrieben). Anderes `world.seed`/`world.year`
@@ -233,15 +232,15 @@ genauso mit `oxbow_strip_starts`.
 | Name | dtype | shape | Bedeutung | Herkunft |
 | --- | --- | --- | --- | --- |
 | `sim_meander_cell` | f32 | [N, 2] | Knoten (x = Spalte i, z = Zeile j), kontinuierliche Zellkoordinaten | geladen |
-| `sim_meander_world` | f32 | [N, 2] | dieselben Knoten in Godot-Welt (x, z) = grid_origin + (i, j)·cell | geladen |
+| `sim_meander_world` | f32 | [N, 2] | dieselben Knoten in Weltkoordinaten (x, z) = grid_origin + (i, j)·cell | geladen |
 | `sim_meander_discharge` | f32 | [N] | Abfluss je Knoten in Zellflächen (vergleichbar mit area / cell²) | geladen |
 | `sim_meander_width` | f32 | [N] | Kanalbreite in Zellen (`MeanderState.beltWidthCells`, Kurve der Bänder) | nachgerechnet |
 | `sim_meander_bend` | f32 | [N] | signierte Bogenstärke −1…+1 (+ Linksbogen), × Mobilität | nachgerechnet (`MeanderState.bendStrength`, Höhe bilinear aus h) |
-| `sim_meander_born` | f32 | [N] | Geburtsjahr je Knoten, −inf = schon immer da | steht nicht im Spielstand, nach dem Laden deshalb überall −inf |
+| `sim_meander_born` | f32 | [N] | Geburtsjahr je Knoten, −inf = schon immer da | steht nicht im Spielstand, bei `simexport` deshalb überall −inf; `record` schreibt die echten Jahre |
 | `sim_meander_run` | u32 | [N] | Lauf-Index je Knoten | geladen |
 | `sim_meander_strip_starts` | u32 | [R+1] | erster Knoten je Lauf, letzter Eintrag = N | geladen |
 | `sim_oxbow_cell` | f32 | [M, 2] | Altarm-Knoten in Zellkoordinaten | geladen |
-| `sim_oxbow_world` | f32 | [M, 2] | Altarm-Knoten in Godot-Welt | geladen |
+| `sim_oxbow_world` | f32 | [M, 2] | Altarm-Knoten in Weltkoordinaten | geladen |
 | `sim_oxbow_strip_starts` | u32 | [A+1] | erster Knoten je Altarm, letzter Eintrag = M | geladen |
 | `sim_oxbow_age` | f32 | [A] | Alter je Altarm seit dem Abschnüren | geladen, Sim-Jahre |
 
@@ -254,3 +253,18 @@ Nicht Teil des Exports, aber aus ihm gerechnet: Gerinne (`scene::channel`,
 `README.md` § Wasser und Gerinne) und Geschichte der Aue (`scene::floodplain`,
 `aue_time`, `aue_form`, `aue_chron`; Kanäle, Einheiten, Lesefunktion und
 `aue-debug` in `crates/scene/README.md` § Aue-Felder).
+
+## Ältere Exporte
+
+Exporte bis Dezember 2026 schrieb zum Teil noch die frühere Godot-Fassung des Spiels. Sie
+bleiben gültig (Version 1) und enthalten mehr:
+
+| Zusatz | Was der Rust-Code damit tut |
+| --- | --- |
+| Dateien `godot.png`, `godot.log`, `world.rsworld` | nichts; den Spielstand liest `simexport` |
+| Schlüssel `frame`, `materials`, weitere in `world`, `camera` und `light` (etwa `environment`, `suns`, `projection`) | übergangen |
+| `source`, `calibration` mit Inhalt | als JSON behalten, nicht ausgewertet |
+| `camera.orbit` | gelesen: Startkamera im Spiel und Bezug der Kamerafahrten (`crates/viewer/src/path.rs`) |
+| `light.ambient` | landet in den Frame-Uniforms, kein Shader liest es |
+| Puffer `ribbon_*`, `corridor_*` samt `meshes` `ribbons` und `corridor` | geladen und geprüft; nur `rc` (`crates/columns/src/world.rs`) baut daraus Flüsse |
+| Puffer `spray`, `amplify_relief`, `amplify_maps`, `air_params` (die letzten drei mit `source: "godot"`) | geladen (rund 100 MB), nicht ausgewertet |

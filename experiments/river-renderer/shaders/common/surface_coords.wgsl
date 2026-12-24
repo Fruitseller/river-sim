@@ -6,7 +6,7 @@ fn world_to_field_uv(xz: vec2<f32>, rect: vec4<f32>) -> vec2<f32> {
     return (xz - rect.xy) * rect.z;
 }
 
-// uv aller Felder auf dem Sim-Raster (Export-Puffer n×n, `amplify_*`, `height`):
+// uv aller Felder auf dem Sim-Raster (Puffer der Szene n×n, `height`):
 // Zelle k ist Texel k mit Mitte (k + ½)/n.
 fn sim_uv(xz: vec2<f32>) -> vec2<f32> {
     return world_to_field_uv(xz, frame.field_rect);

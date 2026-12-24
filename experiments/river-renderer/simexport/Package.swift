@@ -2,9 +2,8 @@
 import PackageDescription
 
 // `simexport` (Issue #344): schreibt die Zustandsfelder eines Spielstands als
-// Rohpuffer für den Rust-Renderer. Eigenes Paket neben `SimCore`, damit
-// `SimCore/Sources` (Quelle des Build-Stempels der Godot-Extension) unberührt
-// bleibt. Sprachmodus wie SimCore: Swift 6 je Target.
+// Rohpuffer für den Rust-Renderer. Eigenes Paket, weil nur der Renderer es
+// braucht. Sprachmodus wie SimCore: Swift 6 je Target.
 let package = Package(
     name: "simexport",
     platforms: [.macOS(.v13)],

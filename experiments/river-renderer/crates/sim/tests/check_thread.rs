@@ -345,7 +345,7 @@ fn dropping_never_hangs() {
     assert!(slowest < Duration::from_secs(20));
 }
 
-/// Gleiches Gitter, andere Weltgröße: Main.gd lehnt ab (`_world_geometry_mismatch`).
+/// Auch bei gleichem Gitter: Die Zellgröße wäre eine andere.
 #[test]
 fn a_file_with_another_world_size_is_refused() {
     let dir = scratch("weltgroesse");

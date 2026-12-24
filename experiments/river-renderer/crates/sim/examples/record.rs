@@ -1,9 +1,9 @@
 //! Schreibt eine Folge von Weltständen als Ordner, die `Scene::load` liest, und die
 //! Unterschiede je Feld dazwischen als Tabelle (`deltas.md`). Je Ordner alle Felder der
 //! Brücke: der Sim-Teil eines Exports und die Frame-Felder (Masken, Wasserfeld, Farben,
-//! Höhenbänder), mehr als `Packet::Full` trägt. Ohne das Mesh der Flussbänder,
-//! `godot.png` und Spielstand, die Kamera ist ein Platzhalter. `folge.json` nennt die
-//! Stände der Reihe nach mit Jahr und Fingerabdruck (nur je Maschine vergleichbar).
+//! Höhenbänder), mehr als `Packet::Full` trägt. Ohne Spielstand, die Kamera ist ein
+//! Platzhalter. `folge.json` nennt die Stände der Reihe nach mit Jahr und Fingerabdruck
+//! (nur je Maschine vergleichbar).
 //!
 //! ```sh
 //! cargo run --release -p sim --features bridge --example record -- <ordner> \

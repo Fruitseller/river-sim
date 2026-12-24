@@ -1,6 +1,6 @@
 //! Zahlen in deutscher Schreibweise.
 
-/// Ganze Jahre mit Tausenderpunkten, abgerundet wie Godots `_fmt(int(…))`.
+/// Ganze Jahre mit Tausenderpunkten, abgerundet.
 pub fn years(year: f64) -> String {
     let digits = format!("{}", year.max(0.0) as u64);
     let mut out = String::new();

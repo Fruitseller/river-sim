@@ -62,7 +62,7 @@ struct State {
     fps_since: Instant,
 }
 
-/// Freie Kamera: Position + Gier/Nick (Godot: Gier 0 blickt nach −Z).
+/// Freie Kamera: Position + Gier/Nick (Gier 0 blickt nach −Z).
 /// Bis zur ersten Eingabe gilt die Export-Matrix unverändert.
 struct Fly {
     export: Camera,
@@ -240,7 +240,7 @@ impl State {
         let t = (now - self.start).as_secs_f32();
         let camera = self.fly.camera();
         if self.fly.moved {
-            // Schärfe auf die Bildmitte ziehen, geglättet wie in Atmosphere.gd (0,15 s).
+            // Die Schärfe gleitet zur Bildmitte.
             let hit = self.ground.hit(camera.position(), camera.forward(), 400.0);
             self.renderer.focus += (hit - self.renderer.focus) * (1.0 - (-dt / 0.15).exp());
         }

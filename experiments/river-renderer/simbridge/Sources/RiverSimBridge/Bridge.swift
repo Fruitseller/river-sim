@@ -2,8 +2,7 @@ import Foundation
 import SimCore
 import SimRender
 
-// C-ABI über einer `WorldSession`, das Gegenstück zu `SimNode` für den
-// Rust-Prozess. Bewusst dünn: Argumente prüfen, Aufruf weiterreichen, Werte
+// C-ABI über einer `WorldSession` für den Rust-Prozess. Bewusst dünn: Argumente prüfen, Aufruf weiterreichen, Werte
 // kopieren. Den Vertrag (Threads, Fehler, Einheiten) hält
 // `include/river_sim_bridge.h`, hier steht er nicht noch einmal. Das Abwarten
 // eines laufenden Schritts erledigt die Sitzung.
@@ -372,8 +371,8 @@ public func rsbFingerprint(_ handle: UnsafeRawPointer?, _ out: UnsafeMutablePoin
 
 // MARK: - Felder
 
-/// Ein Feld des vorbereiteten Frames; Namen und Belegung wie die
-/// `frame`-Puffer des Godot-Exports (`docs/EXPORT_FORMAT.md`).
+/// Ein Feld des vorbereiteten Frames; Namen und Belegung sind Vertrag
+/// (`docs/EXPORT_FORMAT.md` § Frame-Felder).
 private struct FrameField: Sendable {
     let name: String
     let element: WorldField.Element
@@ -384,7 +383,6 @@ private struct FrameField: Sendable {
     static let all: [FrameField] = [
         FrameField(name: "heights", element: .f32, components: 1) { w, _ in .f64(w.heights) },
         FrameField(name: "filled", element: .f32, components: 1) { w, _ in .f64(w.waterLevel) },
-        // Reihenfolge wie `SimNode.packBands`.
         FrameField(name: "bands", element: .f32, components: 1, isGrid: false) { w, _ in
             let b = w.bands
             return .f64([b.vegFull, b.vegNone, b.rockStart, b.rockFull,

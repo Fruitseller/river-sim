@@ -14,8 +14,8 @@
 //! - `fehler` (mit `--reference N`): Abstand zum Referenzbild selbst (RMSE),
 //!   Schmieren und Verlust an Schärfe eingeschlossen.
 //!
-//! `--frames ordner` prüft eine fremde Bildfolge `NNNN.png` (z. B. Godot auf
-//! derselben Fahrt) statt des eigenen Bilds.
+//! `--frames ordner` prüft eine fremde Bildfolge `NNNN.png` derselben Fahrt statt
+//! des eigenen Bilds.
 
 use std::path::{Path, PathBuf};
 

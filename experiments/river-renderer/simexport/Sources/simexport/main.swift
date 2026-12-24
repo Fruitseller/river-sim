@@ -6,7 +6,7 @@ import SimExportKit
 //
 //   simexport <world-datei> <export-ordner>
 //
-// Liest den Spielstand (`.rsworld`, `SimNode.saveWorld`), prüft ihn mit
+// Liest den Spielstand (`.rsworld`), prüft ihn mit
 // `WorldSnapshot.decode` und schreibt je Zustandsfeld
 // `<export-ordner>/buffers/sim_<name>.bin` (little-endian, row-major n×n,
 // idx = j*n + i; Double-Felder als f32, Bool als u8). Jeder Puffer steht mit

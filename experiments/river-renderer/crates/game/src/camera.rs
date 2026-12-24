@@ -1,5 +1,5 @@
-//! Kamera des Spiels in Godots Maßen (`Main.gd`): Orbit um einen Blickpunkt auf dem
-//! Gelände mit den Ansichten F1–F3, dazu der freie Flug aus `rr view`.
+//! Kamera des Spiels: Orbit um einen Blickpunkt auf dem Gelände mit den Ansichten F1–F3,
+//! dazu der freie Flug aus `rr view`.
 
 use std::f32::consts::{PI, TAU};
 
@@ -25,7 +25,7 @@ const FOLLOW_ON: f32 = 1.0;
 /// Luft zwischen Auge und Gelände.
 const CLEARANCE: f32 = 0.6;
 
-/// Optik des Spiels (`Main.gd`: fov 55°).
+/// Optik des Spiels.
 pub const LENS: Camera =
     Camera { world_from_camera: Mat4::IDENTITY, fov_y: 55.0 / 180.0 * PI, near: 0.05, far: 1000.0 };
 
@@ -178,7 +178,7 @@ impl GameCamera {
         self.landing.take_if(|(_, _, t)| *t >= 1.0);
         if let Some((from, to, t)) = &mut self.drive {
             *t += dt / PRESET_SECONDS;
-            // Sinus, weich an beiden Enden (Godot TRANS_SINE, EASE_IN_OUT).
+            // Sinus, weich an beiden Enden.
             let k = 0.5 - 0.5 * (t.min(1.0) * PI).cos();
             let mix = |a: f32, b: f32| a + (b - a) * k;
             self.orbit = Orbit {

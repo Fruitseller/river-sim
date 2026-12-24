@@ -1,6 +1,6 @@
-//! Kleine gültige Szene für Tests und solange kein echter Export da ist:
+//! Kleine gültige Szene für Tests und Läufe ohne echten Export:
 //! Kamm im Norden, Tal mit einem Fluss nach Süden, Meer im Süden. Schreibt
-//! dasselbe Format wie der Exporter (Manifest + `buffers/*.bin`), damit der
+//! dasselbe Format wie `Scene::save` (Manifest + `buffers/*.bin`), damit der
 //! Loader nichts Besonderes für sie kennt.
 
 use std::collections::BTreeMap;
@@ -176,7 +176,7 @@ pub fn write(dir: &Path, n: usize) -> Result<(), SceneError> {
     std::fs::write(dir.join("manifest.json"), text).map_err(io)
 }
 
-/// Namen, dtype, Komponenten-Achse (EXPORT_FORMAT.md § Sim-Felder und Frame-Puffer).
+/// Namen, dtype, Komponenten-Achse (EXPORT_FORMAT.md § Frame-Felder und Sim-Felder).
 const EMPTY_FIELDS: &[(&str, &str, &[usize])] = &[
     ("surface cover water", "u8", &[4]),
     ("flow protect forest", "u8", &[]),
@@ -194,7 +194,7 @@ const EMPTY_FIELDS: &[(&str, &str, &[usize])] = &[
 ];
 
 /// Kamera → Welt (spaltenweise 4×4) für eine Kamera in `eye`, die auf
-/// `target` blickt; Godot-Konvention: Blick entlang −Z, +Y oben.
+/// `target` blickt: entlang −Z, +Y oben.
 pub(crate) fn look_at(eye: [f32; 3], target: [f32; 3]) -> [f32; 16] {
     let sub = |a: [f32; 3], b: [f32; 3]| [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
     let norm = |a: [f32; 3]| {

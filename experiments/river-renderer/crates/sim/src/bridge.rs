@@ -68,7 +68,7 @@ impl LiveWorld {
     pub fn with_grid(seed: u32, n: i32, settle_years: Option<f64>) -> LiveWorld {
         LiveWorld(Worker::spawn(move || {
             let mut world = World::with_grid(seed, n, settle_years).map_err(text)?;
-            // Nach dem Erzeugen immer, wie `Main.gd`; dieselbe Welt altert sonst anders.
+            // Nach dem Erzeugen immer: Ohne diesen Nachzug altert dieselbe Welt anders.
             world.recompute_flow().map_err(text)?;
             Ok(Bridge { world, settle_years })
         }))
@@ -117,7 +117,8 @@ impl Backend for Bridge {
         if n != own {
             return Err(format!("Der Spielstand hat ein Gitter von {n}×{n} Zellen, das Spiel rechnet {own}×{own}"));
         }
-        // Wie `Main.gd::_world_geometry_mismatch`, mit der Toleranz von `is_equal_approx`.
+        // Andere Weltgröße auf gleichem Gitter hieße andere Zellgröße, also andere Physik.
+        // Die Toleranz deckt nur Rundung.
         let (size, own) = (simbridge::saved_world_size(path).map_err(text)?, self.world.world_size());
         if (size - own).abs() > 1e-5 * own {
             return Err(format!("Der Spielstand ist {size:.3} Welteinheiten groß, das Spiel rechnet {own:.3}"));

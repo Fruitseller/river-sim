@@ -14,7 +14,7 @@
 //! eigene Zeile da; Bilder über `SLOW` nennen CPU-Abschnitte und Ereignisse.
 //! `--json datei` schreibt alles maschinenlesbar.
 //!
-//! Läuft nebenher ein Godot oder ein zweites `rr`, trägt die Ausgabe den Zusatz
+//! Läuft nebenher ein zweites `rr` oder das Spiel, trägt die Ausgabe den Zusatz
 //! „UNTER FREMDLAST" (JSON: `foreign_load`).
 
 use std::collections::VecDeque;
@@ -59,7 +59,7 @@ pub fn after_shot(gpu: &Gpu, renderer: &mut Renderer, target: &Offscreen, lens: 
     meter.report(gpu, renderer, "offscreen, kein VSync", None)
 }
 
-/// Fremde GPU-Last: ein laufendes Godot oder ein anderes `rr`.
+/// Fremde GPU-Last: ein anderes `rr`, `rc` oder das Spiel.
 fn foreign_load() -> bool {
     crate::lock::foreign(std::process::id()) > 0
 }
@@ -304,7 +304,7 @@ impl Meter {
             "{} | Ausgabe {w}×{h}, intern {iw}×{ih}, {upscaler} | {mode}{}{}",
             gpu.describe(),
             self.fahrt.as_ref().map_or(String::new(), |f| format!(" | Fahrt `{}`", f.name)),
-            if self.busy { " | UNTER FREMDLAST (Godot oder zweites rr), nicht zur Bewertung" } else { "" }
+            if self.busy { " | UNTER FREMDLAST (zweiter Renderer), nicht zur Bewertung" } else { "" }
         );
         println!("Schalter: {}", renderer.switches.describe());
         println!("Vegetation: {}", renderer.vegetation_stats(gpu).describe());

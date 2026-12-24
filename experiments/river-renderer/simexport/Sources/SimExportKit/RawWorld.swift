@@ -7,11 +7,11 @@ import Foundation
 /// Inventars (`lithErodeK`, `lithBed`, `lithProvince`, `riparian`,
 /// `lakeBalance`, `playaBed`, `order`, `floodParent`, `isChannel`,
 /// `streamRate`, `regenPending`, `seed`, die Zähler) ist an `Terrain` nicht
-/// öffentlich, und eine öffentliche Lese-Schnittstelle in `SimCore` würde den
-/// Build-Stempel der Godot-Extension verschieben. Das Speicherformat ist
-/// dagegen selbstbeschreibend (Feldnamen und Typen reisen mit, Kopf in
-/// `WorldSnapshot.swift`). Ein Feld, das künftig ins Inventar kommt, exportiert
-/// dieser Leser deshalb ohne Änderung.
+/// öffentlich. Das Speicherformat ist dagegen selbstbeschreibend (Feldnamen und
+/// Typen reisen mit, Kopf in `WorldSnapshot.swift`). Ein Feld, das künftig ins
+/// Inventar kommt, exportiert dieser Leser deshalb ohne Änderung. Zugleich ist er
+/// die Gegenprobe zur Brücke, die dieselben Felder aus der laufenden Welt liest
+/// (`crates/simbridge/tests/world.rs`).
 ///
 /// Geprüft wird hier nur, was dieser Leser selbst braucht. Die volle Prüfung
 /// (Prüfsumme, Config, Feldnamen und -längen, Mäander-Invarianten) macht

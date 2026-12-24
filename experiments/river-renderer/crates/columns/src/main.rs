@@ -256,7 +256,7 @@ fn reference(args: &Args) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Interne Auflösung der Godot-Stufe `balanced` (0,67 von 3456×2104).
+/// Interne Auflösung beim Messen: 0,67 von 3456×2104, wie die Vorgabe von `rr`.
 const INTERNAL: [u32; 2] = [2316, 1410];
 
 fn bench(args: &Args) -> anyhow::Result<()> {
