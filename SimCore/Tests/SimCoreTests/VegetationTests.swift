@@ -100,6 +100,26 @@ final class VegetationTests: XCTestCase {
         XCTAssertEqual(damp(c, vegClass: 3, veg: 1), 0, "Schutz über 100 % kehrt den Abtrag um")
     }
 
+    /// Derselbe Schutz in der Auslass-Inzision (Produktionspfad, eigene Zeile
+    /// neben `vegDamp`): drei bewachsene Reihen einer schiefen Ebene gegen eine
+    /// nackte, bei gleichem Einzugsgebiet.
+    func testVegetationDampsTheOutletIncisionByClass() throws {
+        var c = IndexMathTests.incisionOnlyConfig()
+        c.vegTypeFactorForest = 1.1; c.vegTypeFactorRiparian = 1.3
+        let n = c.n, bare = 4
+        let rows: [(row: Int, vegClass: UInt8, full: Double)] = [(8, 1, 0.40), (12, 2, 0.34), (16, 3, 0.22)]
+        let cut = IndexMathTests.incisePlane(c, dx: 1, dz: 0) { s in
+            for r in rows { for i in 0..<n {
+                s.veg[r.row * n + i] = 1; s.vegClass[r.row * n + i] = r.vegClass
+            } }
+        }
+        for r in rows { for i in 2..<(n - 2) {
+            let covered = try XCTUnwrap(cut[r.row * n + i]), open = try XCTUnwrap(cut[bare * n + i])
+            XCTAssertEqual(covered.cells, open.cells, "Testaufbau: Einzugsgebiete verschieden")
+            XCTAssertEqual(covered.f / open.f, r.full, accuracy: 1e-6, "Klasse \(r.vegClass), Spalte \(i)")
+        } }
+    }
+
     // MARK: - Stufe 2: Ufer-Kohäsion
 
     private func sineChannel() -> RiverChannel {

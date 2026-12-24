@@ -5,52 +5,68 @@ import XCTest
 /// Perf-Regression, sondern eine andere Welt.
 final class IndexMathTests: XCTestCase {
 
-    /// `outletIncision` erkennt den diagonalen Schritt an der Index-Differenz zum
-    /// Empfänger. Geprüft an der Wirkung: der Fließweg über Eck ist √2-mal so
-    /// lang, bei gleichem Einzugsgebiet ist der Inzisionsfaktor
-    /// `f = Abtrag / (neue Höhe − neue Höhe des Empfängers)` also um √2 kleiner.
-    /// Vier schiefe Ebenen decken alle Index-Differenzen ab: 1, n, n + 1, n − 1.
-    func testDiagonalFlowPathIsLongerByRootTwo() {
+    /// Kleine Welt, in der nur die Auslass-Inzision das Bett bewegt; `area`
+    /// zählt reine Zellen.
+    static func incisionOnlyConfig() -> SimConfig {
         var c = SimConfig()
         c.n = 24; c.world = 24
-        // Nur die Auslass-Inzision bewegt das Bett; `area` zählt reine Zellen.
         c.rainWeightedFlow = false; c.climateEnabled = false; c.lithologyEnabled = false
         c.upliftDecayStartPer100y = 0; c.upliftDecayFloorPer100y = 0; c.reliefServoPer100y = 0
         c.meanderEnabled = false; c.braidingEnabled = false; c.channelTargetDepth = 0
         c.puddleFillYears = 0; c.hydraulicPerYear = 0; c.deltaTrapFraction = 0
         c.hillDiffusion = 0; c.waveRelax = 0
-        let n = c.n
+        c.outletErode = 3e-3
+        return c
+    }
 
-        /// Inzisionsfaktor je Einzugsgebiet (Zellen) auf einer Ebene, die gegen
-        /// `(dx, dz)` abfällt; nur Zellen im Inneren mit Empfänger `k − (dz·n + dx)`.
-        func factors(dx: Int, dz: Int, incision: Double) -> [Int: Double] {
-            var cfg = c; cfg.outletErode = incision
-            let t = Terrain(allocating: cfg, seed: 1)
-            var s = t.state
-            for j in 0..<n { for i in 0..<n {
-                s.h[j * n + i] = cfg.sea + 0.3 + 0.004 * Double(dx * i + dz * j)
-            } }
-            s.rock = s.h; s.hf = s.h; s.waterLevel = s.h
-            s.sed = .init(repeating: 0, count: n * n)
-            s.veg = .init(repeating: 0, count: n * n)
-            t.restore(s)
-            t.step(dtYears: 100)
-            var out: [Int: Double] = [:]
-            for j in 2..<(n - 2) { for i in 2..<(n - 2) {
-                let k = j * n + i, r = k - (dz * n + dx)
-                XCTAssertEqual(Int(t.receiver[k]), r, "Testaufbau: Zelle (\(i), \(j)) fließt woanders hin")
-                let cells = Int((t.area[k] / (cfg.cellSize * cfg.cellSize)).rounded())
-                out[cells] = (s.h[k] - t.h[k]) / (t.h[k] - t.h[r])
-            } }
-            return out
-        }
+    /// Ein Schritt auf einer nackten Ebene, die gegen `(dx, dz)` abfällt. Je
+    /// innerer Zelle: Einzugsgebiet (Zellen) und Inzisionsfaktor
+    /// `f = Abtrag / (neue Höhe − neue Höhe des Empfängers)`, denn der implizite
+    /// Schritt löst `h_neu = h − f · (h_neu − h_neu[Empfänger])`.
+    static func incisePlane(_ cfg: SimConfig, dx: Int, dz: Int,
+                            cover: (inout TerrainState) -> Void = { _ in }) -> [Int: (cells: Int, f: Double)] {
+        let n = cfg.n
+        let t = Terrain(allocating: cfg, seed: 1)
+        var s = t.state
+        for j in 0..<n { for i in 0..<n {
+            s.h[j * n + i] = cfg.sea + 0.3 + 0.004 * Double(dx * i + dz * j)
+        } }
+        s.rock = s.h; s.hf = s.h; s.waterLevel = s.h
+        s.sed = .init(repeating: 0, count: n * n)
+        s.veg = .init(repeating: 0, count: n * n)
+        cover(&s)
+        t.restore(s)
+        t.step(dtYears: 100)
+        var out: [Int: (cells: Int, f: Double)] = [:]
+        for j in 2..<(n - 2) { for i in 2..<(n - 2) {
+            let k = j * n + i, r = k - (dz * n + dx)
+            XCTAssertEqual(Int(t.receiver[k]), r, "Testaufbau: Zelle (\(i), \(j)) fließt woanders hin")
+            out[k] = (Int((t.area[k] / (cfg.cellSize * cfg.cellSize)).rounded()),
+                      (s.h[k] - t.h[k]) / (t.h[k] - t.h[r]))
+        } }
+        return out
+    }
 
-        XCTAssertTrue(factors(dx: 1, dz: 0, incision: 0).values.allSatisfy { $0 == 0 },
+    /// `outletIncision` erkennt den diagonalen Schritt an der Index-Differenz zum
+    /// Empfänger. Geprüft an der Wirkung: der Fließweg über Eck ist √2-mal so
+    /// lang, bei gleichem Einzugsgebiet ist der Inzisionsfaktor also um √2
+    /// kleiner. Vier schiefe Ebenen decken alle Index-Differenzen ab: 1, n,
+    /// n + 1, n − 1.
+    func testDiagonalFlowPathIsLongerByRootTwo() {
+        let c = Self.incisionOnlyConfig()
+        var still = c; still.outletErode = 0
+        XCTAssertTrue(Self.incisePlane(still, dx: 1, dz: 0).values.allSatisfy { $0.f == 0 },
                       "Testaufbau: außer der Inzision bewegt noch etwas das Bett")
-        let straight = factors(dx: 1, dz: 0, incision: 3e-3)
+
+        /// Faktor je Einzugsgebiet: `f` hängt sonst an nichts.
+        func factors(dx: Int, dz: Int) -> [Int: Double] {
+            Dictionary(Self.incisePlane(c, dx: dx, dz: dz).values.map { ($0.cells, $0.f) },
+                       uniquingKeysWith: { first, _ in first })
+        }
+        let straight = factors(dx: 1, dz: 0)
         XCTAssertTrue(straight.values.allSatisfy { $0 > 0 })
         for (dx, dz, longer) in [(0, 1, 1.0), (1, 1, 2.0.squareRoot()), (-1, 1, 2.0.squareRoot())] {
-            let other = factors(dx: dx, dz: dz, incision: 3e-3)
+            let other = factors(dx: dx, dz: dz)
             let shared = Set(straight.keys).intersection(other.keys)
             XCTAssertGreaterThan(shared.count, 10, "Testaufbau: kaum gleiche Einzugsgebiete")
             for cells in shared {
