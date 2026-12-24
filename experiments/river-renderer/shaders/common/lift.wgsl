@@ -47,7 +47,7 @@ fn struck_at(xz: vec2<f32>) -> f32 {
     return smoothstep(0.05, 0.60, textureSampleLevel(stroke_field, samp_linear, sim_uv(xz), 0.0).r);
 }
 
-// Wie sehr das Texel ein neues Bett ist, 0…1.
+// Wie sehr das Texel ein neues oder verlassenes Bett ist, 0…1.
 fn bed_share(bed: vec2<f32>) -> f32 {
     return clamp((1.0 - bed.y) / (1.0 - OPENING_DURATION), 0.0, 1.0);
 }
@@ -96,7 +96,7 @@ fn cut_from_flow(bed: f32, clock: f32, age: f32) -> f32 {
 struct Glide {
     clock: vec2<f32>, // x jetzt, y im vorigen Bild: 0 alter, 1 neuer Stand, nie später fertig als `frame.settle`
     age: f32,         // s. `bed_age` (negativ: noch nicht), gilt nur mit `bed`
-    bed: f32,         // Anteil neues Flussbett
+    bed: f32,         // s. `bed_share`
     shift: vec2<f32>, // Versatz eines wandernden Laufs (Welt, xz), null fern davon
     struck: f32,      // s. `struck_at`
     edge: bool,       // ändert sich die Uhr von hier zum Nachbarn? Dann neigt sich der Boden (`settle_tilt`)

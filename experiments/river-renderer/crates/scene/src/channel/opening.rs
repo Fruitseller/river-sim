@@ -89,7 +89,7 @@ struct Texel {
 #[derive(Default)]
 pub struct Opening {
     pub size: usize,
-    /// Beginn und Dauer eines neuen Betts.
+    /// Beginn und Dauer eines neuen oder verlassenen Betts.
     pub beds: Vec<[u16; 2]>,
     /// Versatz (Welt, xz) eines wandernden Laufs, Ankunft und Abzug seiner Ufer. Alles null heißt: Hier geht auch
     /// kein Bett auf (`TOUCHED`), der Shader liest `beds` dann nicht.
@@ -156,17 +156,15 @@ pub(super) fn field(input: &Input, before: &Wet, old: &Before, now: &[Vec<Statio
     for (s, w, shuts) in old.lines().iter().flat_map(|line| shutting(line, leaves)) {
         let c = [0, 1].map(|c| (s.pos[c] - input.origin[c]) / input.cell);
         let half = s.half[0].max(s.half[1]) / input.cell;
-        if w > 0.0 {
-            let lone = w * smoothstep(APART[0], APART[1], sources.beside(s)[0] / input.cell);
-            let left = w * smoothstep(0.0, 1.0, runs.near(s, 0.0)[1] / input.cell);
-            for (k, d) in around(input.n, FINE, c, half + REACH) {
-                let near = w * (1.0 - smoothstep(1.0, REACH, d - half));
-                at[k].closes = at[k].closes.max(near);
-                at[k].shuts = [at[k].shuts[0] + near * shuts, at[k].shuts[1] + near];
-                at[k].water = at[k].water.max(w * (1.0 - smoothstep(0.0, 2.0, d - half)));
-                at[k].lone = at[k].lone.max(lone * (1.0 - smoothstep(1.0, FADE, d - half)));
-                at[k].left = at[k].left.max(left * (1.0 - smoothstep(0.0, 2.0, d - half)));
-            }
+        let lone = w * smoothstep(APART[0], APART[1], sources.beside(s)[0] / input.cell);
+        let left = w * smoothstep(0.0, 1.0, runs.near(s, 0.0)[1] / input.cell);
+        for (k, d) in around(input.n, FINE, c, half + REACH) {
+            let near = w * (1.0 - smoothstep(1.0, REACH, d - half));
+            at[k].closes = at[k].closes.max(near);
+            at[k].shuts = [at[k].shuts[0] + near * shuts, at[k].shuts[1] + near];
+            at[k].water = at[k].water.max(w * (1.0 - smoothstep(0.0, 2.0, d - half)));
+            at[k].lone = at[k].lone.max(lone * (1.0 - smoothstep(1.0, FADE, d - half)));
+            at[k].left = at[k].left.max(left * (1.0 - smoothstep(0.0, 2.0, d - half)));
         }
     }
     // Kacheln, in denen sich etwas öffnet oder schließt. Die meisten Läufe der Welt liegen in keiner.

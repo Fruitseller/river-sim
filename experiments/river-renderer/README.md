@@ -674,7 +674,7 @@ Eis und Meeresspiegel vier Raster; `common/channel.wgsl` (Gruppe 1, überall mit
 | Feld | Kanäle |
 | --- | --- |
 | `water_level` (Rg32Float, 4096²) | R Spiegel W (Welt-Y; jenseits des Ufers unter das Gelände fallend, ohne Wasser −100) · G Untergrenze des Geländes |
-| `channel` (Rgba16Float, 4096²) | R Bett-Solltiefe unter W (negativ = Obergrenze über W) · G Abstand zur Uferlinie (Welt, negativ im Wasser, gekappt bei 4) · B −1 Gleithang … +1 Prallhang · A 0 Kolk … 1 Riffel, **negativ = Altarm** (−0,05 offen … −1 verlandet, dort Schilf) |
+| `channel` (Rgba16Float, 4096²) | R Bett-Solltiefe unter W (negativ = Obergrenze über W) · G Abstand zur Uferlinie (Welt, negativ im Wasser, gekappt bei 4) · B −1 Gleithang … +1 Prallhang · A 0 Kolk … 1 Riffel, **negativ = stehendes Wasser**, Altarm oder verlassenes Bett (−0,05 offen … −1 verlandet, dort Schilf) |
 | `flow_velocity` (Rgba16Float, 2048², Mips) | RG Geschwindigkeit xz (Welt/s) · B Weißwasser · A Halbbreite (Welt, 0 = kein Gerinne) |
 | `water_quality` (Rgba8Unorm, 2048²) | R Fracht · G Gletschermilch · B Huminstoffe · A Bindung der Simulation |
 | `silt` (R8Unorm, n², sonst 1²) | Quelle des Schwebstoffstoßes nach einem Durchstich (`scene/src/channel/silt.rs`, Puffer `cut` der Szene) |
@@ -700,6 +700,7 @@ nichts, die Verfeinerung darunter ist beliebig.
 | Querprofil, Blöcke in Schnellen, Farbgrenze hinter Zusammenflüssen | `section.rs` |
 | Fracht, Gletschermilch, Huminstoffe: Quelle je Zelle, stromab über den D8-Baum summiert, Seen klären | `quality.rs` |
 | Altarme: WELCHER Bogen Wasser führt, sagt allein `floodplain::visible_arms` (offen unter 0,3, Sumpf bis 0,6, darüber trocken). Zeugen bringen Spiegel und Bett mit. Ein Spiegel je Bogen, keine Strömung, Wasserlinsen am Lee-Ende; dem Stillwasser der Sim ist die Fläche entzogen | `oxbow.rs` |
+| Verlassene Betten: Ein großer Lauf ohne Zufluss verliert zuerst Strömung und Schaum. In den Kolken bleibt Wasser stehen und verlandet über Jahrhunderte, Riffel fallen trocken und zeigen ihren Kies. Verlegt der Pinsel den Lauf, liegt sofort nur Kies da | `memory.rs` (`dried`) |
 | Stillwasser aus `filled` > `heights`: Seen (tief genug, ≥ 8 Zellen), in der Aue auch flache Tümpel (≥ 4 Zellen) mit Bett und Ufer aus der Mulde der Sim. Staupfützen, die für ihren Durchfluss viel zu klein sind (enge Schluchten), laufen vorher aus (`Input::drain_plugs`). `filled` stammt vom Anfang des letzten Sim-Schritts, `heights` von seinem Ende: `channel::held` senkt den Spiegel schon beim Anlegen der Szene auf das, was der jetzige Boden hält, sonst stünde der Abtrag des Schritts als Wasser am Hang ([Bildpaar](docs/bilder/wasser-auf-fels.jpg)) | `still.rs`, `mod.rs` |
 | Gischt-Quellen (Fall, Aufschlag, Felsküste) und Becken unter Fällen (`Station::pool`, im Feld `channel` Riffel 1…2, gelesen als `Channel::boil`) | `spray.rs`, `station.rs` |
 

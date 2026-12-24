@@ -7,7 +7,8 @@ use super::*;
 use crate::Scene;
 
 fn scenes() -> Vec<(String, Scene)> {
-    let dir = std::env::temp_dir().join(format!("rr-channel-test-{:?}", std::thread::current().id()));
+    let dir =
+        std::env::temp_dir().join(format!("rr-channel-test-{}-{:?}", std::process::id(), std::thread::current().id()));
     crate::synth::write(&dir, 256).unwrap();
     let mut out = vec![("synth".to_string(), Scene::load(&dir).unwrap())];
     let _ = std::fs::remove_dir_all(&dir);

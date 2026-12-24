@@ -514,7 +514,7 @@ fn dried<'a>(
             let kept = (-since / (3.0 * DRY)).exp();
             let calm: Vec<f32> = match run.dry {
                 true => Vec::new(),
-                false if arm.stations.iter().all(|s| large(s) == 0.0) || oxbow() => vec![0.0; m],
+                false if passed <= 0.0 || arm.stations.iter().all(|s| large(s) == 0.0) || oxbow() => vec![0.0; m],
                 false => arm.stations.iter().map(|s| large(s) * goal.free(s)).collect(),
             };
             let pools = calm.iter().zip(&arm.stations).map(|(c, s)| c * smoothstep(0.45, 0.15, s.riffle)).collect();
@@ -532,9 +532,11 @@ fn dried<'a>(
                 // Spiegel und Farbe behält er.
                 let had = size(s);
                 let water = |v: &Size| std::array::from_fn(|k| if k < LEVEL { v[k] } else { 0.0 });
+                // Wuchs es noch, als der Zufluss ausblieb, hört das damit auf.
+                let rate = water(&lag.rate).map(|r: f32| r.min(0.0));
                 let (calm, pool) = if run.dry { (lag.calm, lag.pool) } else { (calm[i], pools[i]) };
                 let left = if run.dry || passed > 0.0 {
-                    Lag { off: water(&had), rate: water(&lag.rate), calm, pool }.after(passed * (2.0 - end), false)
+                    Lag { off: water(&had), rate, calm, pool }.after(passed * (2.0 - end), false)
                 } else {
                     Lag::default()
                 };
@@ -903,6 +905,22 @@ mod tests {
         }
     }
 
+    /// Fällt ein Fluss trocken, während er noch breiter wird, wächst sein Tümpel nicht ohne ihn weiter.
+    #[test]
+    fn a_river_abandoned_while_growing_grows_no_further() {
+        let mut memory = Memory::default();
+        memory.step(&input(), 0.0, &[], &mut vec![run(100.0, 0.3)]);
+        let mut shown = vec![run(100.0, 0.3), run(60.0, 0.3)];
+        memory.step(&input(), 75.0, &[], &mut shown);
+        let mut last = shown[1][60].half[0];
+        assert!((0.1..0.25).contains(&last), "nach 75 Jahren {last}");
+        for year in [80.0, 100.0, 150.0, 300.0] {
+            let half = after(&memory, year, 100.0)[1][60].half[0];
+            assert!(half <= last && half > 0.05, "im Jahr {year} {half} nach {last}");
+            last = half;
+        }
+    }
+
     /// Lässt die Sim in der abgeschnittenen Schleife einen Altarm stehen, ist er ihr Wasser: Die Stücke davor und
     /// dahinter fallen trocken. Einer, der viel schmaler ist als das Bett, liegt in dessen Tümpel und nimmt ihm nichts.
     #[test]
@@ -1010,6 +1028,28 @@ mod tests {
         let mut shown = vec![run(61.0, 0.1)];
         memory.step(&input(), 150.0, &[], &mut shown);
         assert!(shown.len() > 1 && shown[1..].iter().flatten().all(|s| s.half[0] < 0.03));
+        // Ein Bach nimmt es ihm nicht.
+        let mut memory = Memory::default();
+        memory.step(&input(), 0.0, &[], &mut vec![run(60.0, 0.3)]);
+        let mut shown = vec![run(61.0, 0.03)];
+        memory.step(&input(), 150.0, &[], &mut shown);
+        assert!(shown[1..].iter().flatten().any(|s| s.half[0] > 0.2));
+    }
+
+    /// Am Übergang vom Kolk zum Riffel läuft der Tümpel längs aus, und um ihn bleibt der Kies liegen.
+    #[test]
+    fn a_pool_tapers_and_keeps_its_gravel() {
+        let mut memory = Memory::default();
+        let old = run(60.0, 0.3).into_iter().enumerate();
+        let old = old.map(|(i, s)| Station { riffle: if i < 60 { 0.8 } else { 0.0 }, ..s }).collect();
+        memory.step(&input(), 0.0, &[], &mut vec![old]);
+        let shown = after(&memory, 150.0, 100.0);
+        let bed: Vec<&Station> = shown[1..].iter().flatten().collect();
+        let steepest = bed.windows(2).map(|w| (w[1].half[0] - w[0].half[0]).abs()).fold(0.0, f32::max);
+        assert!(steepest < 0.08, "von Punkt zu Punkt {steepest}");
+        let late = after(&memory, 450.0, 100.0);
+        let kolk: Vec<f32> = late[1..].iter().flatten().filter(|s| s.half[0] > 0.05).map(|s| s.bar[0]).collect();
+        assert!(!kolk.is_empty() && kolk.iter().all(|b| *b > 0.05), "{kolk:?}");
     }
 
     /// Endet der neue Lauf früher, versiegt der Rest des alten; er fehlt nicht einfach.
@@ -1224,6 +1264,8 @@ mod tests {
         assert_eq!(memory.step(&input(), 500.0, &[], &mut vec![run(60.0, 0.3)]).len(), 0);
         assert!(now.len() == 2 && now[0][60].half[0] == 0.3);
         assert!(now[1][60].half[0] < GONE && now[1][60].bar[0] > 0.28, "{:?}", now[1][60]);
+        // Kies, kein Schlick: Darauf stand nie Wasser.
+        assert!(now[1][60].riffle >= 0.0, "{:?}", now[1][60]);
         // Im Mittel über die Länge: Der Kies zerfällt in Linsen, statt überall gleich schmal zu werden.
         let bed = |year| after(&moved, year, 100.0)[1..].iter().flatten().map(|s| s.bar[0]).sum::<f32>() / 120.0;
         assert!(bed(500.0) > 0.25 && (0.05..0.25).contains(&bed(550.0)) && bed(900.0) == 0.0, "{}", bed(550.0));
