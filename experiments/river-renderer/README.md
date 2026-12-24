@@ -633,7 +633,9 @@ magenta. `rr sweep … --arc 0 --zoom 1 --ramp veg_budget=0.45:0.3` zeigt nur LO
   oder Höhe, zieht es fern vom Ursprung das ganze Muster durch und zackt im Raster.
 - **Zeitraffer:** `height` entsteht in Scheiben (`synth_budget`, Mio. Texel je Bild), bis zum letzten
   Schritt gilt der alte Stand. Erstes Bild eines Stands und Referenzbild rechnen am Stück.
-  Nur geänderte Gebiete zu rechnen ist entworfen, nicht gebaut: `research/entwurf-inkrementelle-synthese.md`.
+  Die zwei feinsten Stufen rechnen nur, wo sich das Gelände neu formt (`surface_keep`), und ein Stück ringsum, von wo
+  das Wasser kommt (`Blocks` in `fields/synth.rs`). Große Durchgänge laufen in Streifen, damit keiner allein eine
+  Scheibe füllt. Herkunft und was offen bleibt: `research/entwurf-inkrementelle-synthese.md`.
 - **Nach einem Strich** (`Renderer::strike`, `surface_raise`): Das Relief des gezeigten Stands backt im
   Strichgebiet neu, auf der Höhe samt `V`: erst die Weltstufe, dann die Fenster, alles im Budget von
   `relief_budget`; was noch fehlt, zeichnet die gröbere Stufe (`ReliefInfo::hole`). `raised` sagt dem

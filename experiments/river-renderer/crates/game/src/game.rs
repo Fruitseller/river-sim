@@ -45,10 +45,10 @@ const MAX_FAILED: u32 = 5;
 /// So lange (s) muss die Kamera stehen, bis das Bild als ruhend gilt.
 const STILL: f32 = 0.3;
 /// GPU-Zeit je Bild für den nächsten Stand (ms).
-const SLICE_MS: f32 = 6.0;
+const SLICE_MS: f32 = 4.25;
 /// Davon für den gezeigten Stand, solange seine Relief-Fenster der Kamera nachlaufen: sonst
 /// stünden Scheibe und Relief im selben Bild.
-const CATCH_UP_MS: f32 = 2.0;
+const CATCH_UP_MS: f32 = 1.5;
 /// So viele Bilder nach einem Tausch gehören dem Licht, das den neuen Stand nachzieht:
 /// 14 bei der Vorgabe 4 von `light_budget` (ms je Bild), mehr bei kleinerem Budget.
 fn light_frames(budget: f32) -> u32 {

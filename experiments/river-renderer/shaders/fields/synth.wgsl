@@ -41,6 +41,24 @@ struct Params {
 @group(3) @binding(12) var o_rgba32: texture_storage_2d<rgba32float, write>;
 @group(3) @binding(13) var o_rgba8: texture_storage_2d<rgba8unorm, write>;
 @group(3) @binding(14) var<uniform> par: Params;
+// Blöcke zu 8×8 Texeln, in denen eine Stufe rechnet (`…_some`, synth.rs `Blocks`): x | y << 16.
+@group(3) @binding(15) var<storage, read> blocks: array<u32>;
+
+const BLOCKS_WIDE: u32 = 256u;
+
+// Texel dieses Aufrufs, x < 0: Der Block liegt hinter dem Ende der Liste.
+fn listed(group: vec3<u32>, local: vec3<u32>) -> vec2<i32> {
+    let k = group.y * BLOCKS_WIDE + group.x;
+    if (k >= arrayLength(&blocks)) {
+        return vec2<i32>(-1);
+    }
+    return vec2<i32>(vec2<u32>(blocks[k] & 0xffffu, blocks[k] >> 16u) * 8u + local.xy);
+}
+
+// Große Durchgänge laufen in Streifen, damit keiner allein eine Scheibe füllt (synth.rs `BANDED`): par.b.w = erste Zeile.
+fn banded(id: vec3<u32>) -> vec3<u32> {
+    return id + vec3<u32>(0u, u32(par.b.w), 0u);
+}
 
 const NB: array<vec2<i32>, 8> = array<vec2<i32>, 8>(
     vec2<i32>(0, 1), vec2<i32>(1, 1), vec2<i32>(1, 0), vec2<i32>(1, -1),
@@ -65,7 +83,8 @@ fn catmull(t: f32) -> vec4<f32> {
 // Seeufer dagegen Catmull-Rom auf den Rohwerten, begrenzt auf die vier
 // umgebenden Zellen: läuft durch jeden Sim-Wert und schwingt an Stufen nicht über.
 @compute @workgroup_size(8, 8)
-fn cs_base(@builtin(global_invocation_id) id: vec3<u32>) {
+fn cs_base(@builtin(global_invocation_id) in_band: vec3<u32>) {
+    let id = banded(in_band);
     let uv = (vec2<f32>(id.xy) + 0.5) / vec2<f32>(textureDimensions(o_r32));
     let size = vec2<i32>(textureDimensions(t0));
     let p = uv * vec2<f32>(size) - 0.5;
@@ -97,7 +116,8 @@ fn cs_base(@builtin(global_invocation_id) id: vec3<u32>) {
 
 // Feste Größen der Stufe. t0 = base, t1 = Maske (R: Abtrag erlaubt), t2 = `surface`.
 @compute @workgroup_size(8, 8)
-fn cs_static(@builtin(global_invocation_id) id: vec3<u32>) {
+fn cs_static(@builtin(global_invocation_id) in_band: vec3<u32>) {
+    let id = banded(in_band);
     let size = vec2<i32>(textureDimensions(t0));
     let c = vec2<i32>(id.xy);
     let uv = (vec2<f32>(id.xy) + 0.5) / vec2<f32>(size);
@@ -154,7 +174,8 @@ fn cs_ingest(@builtin(global_invocation_id) id: vec3<u32>) {
 // t4 = fest (fein), t5 = guide.
 // Verfeinert wird die ABWEICHUNG von der Sim-Fläche, die Sim-Fläche kommt frisch.
 @compute @workgroup_size(8, 8)
-fn cs_refine(@builtin(global_invocation_id) id: vec3<u32>) {
+fn cs_refine(@builtin(global_invocation_id) in_band: vec3<u32>) {
+    let id = banded(in_band);
     let uv = (vec2<f32>(id.xy) + 0.5) / vec2<f32>(textureDimensions(t3));
     let size = vec2<i32>(textureDimensions(t0));
     let p = uv * vec2<f32>(size) - 0.5;
@@ -185,14 +206,23 @@ const CHANNEL_ONSET: f32 = 0.55;
 // par.b: x Hangkriechen (Bewuchs), y Grenzgefälle (weich), z Zuschlag hart, w Härte-Hub
 @compute @workgroup_size(8, 8)
 fn cs_step(@builtin(global_invocation_id) id: vec3<u32>) {
+    step_at(vec2<i32>(id.xy));
+}
+
+@compute @workgroup_size(8, 8)
+fn cs_step_some(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_id) local: vec3<u32>) {
+    let c = listed(group, local);
+    if (c.x >= 0) { step_at(c); }
+}
+
+fn step_at(c: vec2<i32>) {
     let size = vec2<i32>(textureDimensions(t0));
-    let c = vec2<i32>(id.xy);
     let texel = frame.field_rect.w / f32(size.x);
     let hc = textureLoad(t0, c, 0).rg;
     let fc = textureLoad(t1, c, 0);
     let st = textureLoad(t2, c, 0);
     let h = hc.x;
-    let uv = (vec2<f32>(id.xy) + 0.5) / vec2<f32>(size);
+    let uv = (vec2<f32>(c) + 0.5) / vec2<f32>(size);
     let bed = textureSampleLevel(t3, samp_linear, uv, 0.0).r;
     let prov = textureSampleLevel(t4, samp_linear, uv, 0.0).r;
     let hard = strata_hardness(strata_layer(h, bed), prov);
@@ -300,13 +330,23 @@ fn cs_blur(@builtin(global_invocation_id) id: vec3<u32>) {
 // hält eine weiche Schranke: ohne sie wüchsen Gratpunkte zu Nadeln.
 @compute @workgroup_size(8, 8)
 fn cs_bind(@builtin(global_invocation_id) id: vec3<u32>) {
-    let uv = (vec2<f32>(id.xy) + 0.5) / vec2<f32>(textureDimensions(t0));
-    let h = textureLoad(t0, id.xy, 0).rg;
-    let d = textureSampleLevel(t1, samp_linear, uv, 0.0).r * smoothstep(0.0, 0.03, textureLoad(t3, id.xy, 0).r);
-    let base = textureLoad(t2, id.xy, 0).r;
+    bind_at(vec2<i32>(id.xy));
+}
+
+@compute @workgroup_size(8, 8)
+fn cs_bind_some(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_id) local: vec3<u32>) {
+    let c = listed(group, local);
+    if (c.x >= 0) { bind_at(c); }
+}
+
+fn bind_at(id: vec2<i32>) {
+    let uv = (vec2<f32>(id) + 0.5) / vec2<f32>(textureDimensions(t0));
+    let h = textureLoad(t0, id, 0).rg;
+    let d = textureSampleLevel(t1, samp_linear, uv, 0.0).r * smoothstep(0.0, 0.03, textureLoad(t3, id, 0).r);
+    let base = textureLoad(t2, id, 0).r;
     let up = max(h.x - d - base, 0.0);
     let trim = d + up - par.a.x * tanh(up / par.a.x);
-    textureStore(o_rg32, id.xy, vec4<f32>(h.x - trim, h.y - trim, 0.0, 0.0));
+    textureStore(o_rg32, id, vec4<f32>(h.x - trim, h.y - trim, 0.0, 0.0));
 }
 
 // --- Schuttkegel -----------------------------------------------------------
@@ -492,12 +532,22 @@ fn crag(h: f32, uv: vec2<f32>, xz: vec2<f32>, flow: f32) -> f32 {
 //   R Abfluss (log), G Schutt, B Abtrag/Rinne 0,5 ± , A Korn des Schutts (0 oben … 1 unten)
 @compute @workgroup_size(8, 8)
 fn cs_final(@builtin(global_invocation_id) id: vec3<u32>) {
+    final_at(vec2<i32>(id.xy));
+}
+
+@compute @workgroup_size(8, 8)
+fn cs_final_some(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_id) local: vec3<u32>) {
+    let c = listed(group, local);
+    if (c.x >= 0) { final_at(c); }
+}
+
+fn final_at(id: vec2<i32>) {
     let size = vec2<f32>(textureDimensions(t0));
-    let uv = (vec2<f32>(id.xy) + 0.5) / size;
+    let uv = (vec2<f32>(id) + 0.5) / size;
     let xz = frame.field_rect.xy + uv * frame.field_rect.w;
-    var h = textureLoad(t0, id.xy, 0).r;
-    let base = textureLoad(t3, id.xy, 0).r;
-    let flow = textureLoad(t1, id.xy, 0).r;
+    var h = textureLoad(t0, id, 0).r;
+    let base = textureLoad(t3, id, 0).r;
+    let flow = textureLoad(t1, id, 0).r;
 
     h = crag(h, uv, xz, flow);
 
@@ -545,8 +595,8 @@ fn cs_final(@builtin(global_invocation_id) id: vec3<u32>) {
         h += crest * sw(SW_SURFACE_SYNTH) * (0.62 * big.v.w + 0.24 * small.v.w);
     }
 
-    textureStore(o_rg32, id.xy, vec4<f32>(h, 0.0, 0.0, 0.0));
-    textureStore(o_rgba8, id.xy, vec4<f32>(
+    textureStore(o_rg32, id, vec4<f32>(h, 0.0, 0.0, 0.0));
+    textureStore(o_rgba8, id, vec4<f32>(
         clamp((log2(max(flow, 1e-4)) + 11.0) / 13.0, 0.0, 1.0),
         scree,
         clamp(0.5 + (h - base) * 1.6, 0.0, 1.0),
@@ -588,10 +638,20 @@ fn above_water(h: f32, base: f32, uv: vec2<f32>) -> f32 {
 // t0 = Höhe, t1 = geglätteter Überschuss, t2 = fest, t3 = base. par.a.x = kleinste Nachgiebigkeit.
 @compute @workgroup_size(8, 8)
 fn cs_settle(@builtin(global_invocation_id) id: vec3<u32>) {
-    let uv = (vec2<f32>(id.xy) + 0.5) / vec2<f32>(textureDimensions(t0));
+    settle_at(vec2<i32>(id.xy));
+}
+
+@compute @workgroup_size(8, 8)
+fn cs_settle_some(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_id) local: vec3<u32>) {
+    let c = listed(group, local);
+    if (c.x >= 0) { settle_at(c); }
+}
+
+fn settle_at(id: vec2<i32>) {
+    let uv = (vec2<f32>(id) + 0.5) / vec2<f32>(textureDimensions(t0));
     let e = textureSampleLevel(t1, samp_linear, uv, 0.0).rg;
-    let h = textureLoad(t0, id.xy, 0).r - yields(textureLoad(t2, id.xy, 0)) * e.r / max(e.g, par.a.x);
-    textureStore(o_rg32, id.xy, vec4<f32>(above_water(h, textureLoad(t3, id.xy, 0).r, uv), 0.0, 0.0, 0.0));
+    let h = textureLoad(t0, id, 0).r - yields(textureLoad(t2, id, 0)) * e.r / max(e.g, par.a.x);
+    textureStore(o_rg32, id, vec4<f32>(above_water(h, textureLoad(t3, id, 0).r, uv), 0.0, 0.0, 0.0));
 }
 
 // --- Beharrung ----------------------------------------------------------------
@@ -599,7 +659,8 @@ fn cs_settle(@builtin(global_invocation_id) id: vec3<u32>) {
 // t0 = Höhe, t1 = base, t2 = Detail des vorigen Stands, t3 = Karten, t4 = dessen Karten,
 // t5 = Anteil neu; par.a.x = 0: kein Vorgänger. Ziele: Höhe, Karten, Detail (Höhe über base).
 @compute @workgroup_size(8, 8)
-fn cs_keep(@builtin(global_invocation_id) id: vec3<u32>) {
+fn cs_keep(@builtin(global_invocation_id) in_band: vec3<u32>) {
+    let id = banded(in_band);
     let uv = (vec2<f32>(id.xy) + 0.5) / vec2<f32>(textureDimensions(t0));
     let base = textureLoad(t1, id.xy, 0).r;
     var detail = textureLoad(t0, id.xy, 0).r - base;

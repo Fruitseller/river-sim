@@ -1,9 +1,14 @@
 # Entwurf: Höhen-Synthese nur für geänderte Gebiete (Issue #344)
 
-Status: **Entwurf, nicht gebaut.** Heute rechnet jeder neue Stand die ganze Welt neu
-(am Stück gemessen ~225 ms auf dem M4 Max), verteilt auf Bilder (`synth_budget`). Der Export ist
-statisch, also stört das noch nicht. Mit einer Live-Anbindung kommt im Zeitraffer
-laufend ein neuer Stand.
+Status: **in einfacherer Form gebaut** (2026-12-24, `Blocks` in `fields/synth.rs`). Weil `surface_keep` die Form
+überall dort behält, wo die Sim stillstand, braucht es keinen gespeicherten Stand je Stufe und keine zweite Schwelle:
+2048² und 4096² rechnen in Blöcken zu 8 × 8 Texeln um das, was sich neu formt, außen bleibt die gröbere Stufe stehen.
+Frage 1 unten, gezählt an fünf Paaren aus zwei Welten im Abstand von 170 bis 2000 Jahren: 1,5 bis 6,4 % der Zellen
+bewegen sich, mit Saum 10 bis 18 %. Die Synthese eines Stands kostet im Spiel rund 90 statt 215 ms GPU.
+Offen sind die Folgefelder (Punkt 6): das Backen des Reliefs kostet je Stand weiter 60 bis 100 ms.
+
+Der Entwurf, wie er davor stand: Jeder neue Stand rechnet die ganze Welt neu
+(am Stück gemessen ~225 ms auf dem M4 Max), verteilt auf Bilder (`synth_budget`).
 
 ## Wo die Arbeit steckt
 

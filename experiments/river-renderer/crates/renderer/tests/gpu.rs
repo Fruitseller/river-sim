@@ -3176,6 +3176,60 @@ fn a_still_sim_keeps_the_form_of_the_ground() {
     assert!(kept < 1.1 * most + 1e-3 && anew > 2.0 * most, "{kept} bzw. {anew} bei {most}");
 }
 
+/// Hebt sich nur ein Hügel, rechnen die feinen Stufen der Synthese nur um ihn herum (`synth.rs`, `Blocks`). Dort kommt
+/// dasselbe heraus wie bei der ganzen Welt, und weiter weg bleibt jedes Texel stehen.
+#[test]
+fn a_local_change_forms_like_the_whole_world() {
+    if std::env::var_os("RR_GPU_TESTS").is_none() {
+        return;
+    }
+    let sets =
+        ["height_res=1024", "vegetation=0", "clouds=0", "water=0", "channel_carve=0", "aue_relief=0", "delta_relief=0"];
+    let mut old = small_rig(stirred_scene(0.0), &sets);
+    let (camera, w) = (old.camera, old.r.scene().manifest.world.clone());
+    // Abstand (Zellen) vom Hügel, mitten an einem Hang.
+    let (n, hill) = (w.n, [0.3, 0.4]);
+    let from = |x: f32, z: f32| (x - hill[0] * n as f32).hypot(z - hill[1] * n as f32);
+    let raised = || {
+        let mut scene = stirred_scene(0.0);
+        for name in ["heights", "filled"] {
+            let mut h = scene.buffer(name).unwrap().f32s().unwrap();
+            for (k, h) in h.iter_mut().enumerate() {
+                *h += 0.8 / w.height_scale * (1.0 - from((k % n) as f32, (k / n) as f32) / 5.0).max(0.0);
+            }
+            scene.buffers.get_mut(name).unwrap().bytes = bytemuck::cast_slice(&h).to_vec();
+        }
+        scene
+    };
+    let height = |t: &mut Rig| {
+        t.frame(&camera);
+        read_f32(&t.gpu, &t.r.fields().get("height").unwrap().texture, 0, 1)
+    };
+    let before = height(&mut old);
+    let [part, whole] = [1.0, 0.0].map(|keep| {
+        let (mut switches, dir) = (old.r.switches.clone(), renderer::resources::shaders());
+        switches.set("surface_keep", keep).unwrap();
+        let (carry, memory) = (Some(old.r.carry()), &mut Default::default());
+        let next = Renderer::following(&old.gpu, raised(), switches, &dir, Offscreen::FORMAT, SIZE, carry, memory);
+        let shown = std::mem::replace(&mut old.r, next.unwrap());
+        let now = height(&mut old);
+        old.r = shown;
+        now
+    });
+    let size = 1024;
+    let most = |cells: std::ops::Range<f32>, a: &[f32], b: &[f32]| {
+        let at = |k: usize| (k as f32 + 0.5) / size as f32 * n as f32 - 0.5;
+        let near = (0..size * size).filter(|&k| cells.contains(&from(at(k % size), at(k / size))));
+        near.map(|k| (a[k] - b[k]).abs()).fold(0.0, f32::max)
+    };
+    let (inside, moved) = (most(0.0..4.0, &part, &whole), most(0.0..4.0, &part, &before));
+    let outside = most(12.0..f32::MAX, &part, &before);
+    // Die ganze Rechnung formt auch weit weg etwas um: Sonst sagte „draußen" nichts.
+    let elsewhere = most(12.0..f32::MAX, &whole, &before);
+    println!("Hügel {moved:.3}, neben der ganzen Welt {inside:.4}, draußen {outside:.5} statt {elsewhere:.3}");
+    assert!(moved > 0.6 && inside < 0.02 && outside < 1e-3 && elsewhere > 0.1);
+}
+
 /// Abstand (Welt) von der Mitte der Mündungsplatte in `plate_rig`.
 fn from_plate(x: f32, z: f32) -> f32 {
     x.hypot(z - 35.0)

@@ -86,7 +86,22 @@ const PASSES: &[(&str, u32, &[F], u64)] = &[
     ("cs_excess", 3, &[F::Rgba16Float], 1),
     ("cs_settle", 4, &[F::Rg32Float], 2),
     ("cs_keep", 6, &[F::Rg32Float, F::Rgba8Unorm, F::R32Float], 3),
+    // Dieselben, nur in den Blöcken einer Liste.
+    ("cs_step_some", 5, &[F::Rg32Float, F::Rgba16Float], 1),
+    ("cs_bind_some", 4, &[F::Rg32Float], 1),
+    ("cs_final_some", 7, &[F::Rg32Float, F::Rgba8Unorm], 9),
+    ("cs_settle_some", 4, &[F::Rg32Float], 2),
 ];
+/// Diese laufen in Streifen, wenn sie mehr kosten als `BAND`: Ein unteilbarer Durchgang über die feinste Stufe hielte
+/// das Bild auf, neben dem er rechnet. Ihr letzter Parameter ist die erste Zeile.
+const BANDED: [&str; 4] = ["cs_base", "cs_static", "cs_refine", "cs_keep"];
+const BAND: u64 = 1 << 24;
+/// Kante eines Blocks (Texel) und Arbeitsgruppen je Zeile, wie in `synth.wgsl`.
+const BLOCK_TEXELS: u32 = 8;
+const BLOCKS_WIDE: u32 = 256;
+/// Die feinen Stufen rechnen nur, wo sich etwas neu formt, und so weit (Sim-Zellen) um diese Stellen: Aus der Nähe
+/// kommt, was dort zu- und abfließt. Je Stufe von der feinsten an, die gröberen rechnen überall.
+const AROUND: [f32; 2] = [2.0, 4.0];
 
 /// Bindung eines Ausgangs in `synth.wgsl`; die Parameter liegen an 14.
 fn slot(format: F) -> u32 {
@@ -106,11 +121,18 @@ struct Pipeline {
     layout: wgpu::BindGroupLayout,
 }
 
+/// Blöcke einer Stufe, in denen gerechnet wird.
+struct Blocks {
+    list: wgpu::Buffer,
+    count: u32,
+}
+
 #[derive(Clone)]
 struct Dispatch {
     pipeline: wgpu::ComputePipeline,
     group: wgpu::BindGroup,
-    size: [u32; 2],
+    /// Arbeitsgruppen.
+    groups: [u32; 2],
     /// In Texeln eines Erosionsschritts.
     cost: u64,
 }
@@ -139,6 +161,8 @@ pub struct Synth {
     /// Anteil neue Form (`renew`) und die Texturen des Vorgängers, bis der Auftrag sie bindet.
     renewed: wgpu::TextureView,
     old: RefCell<Option<ShapeCarry>>,
+    /// Abstand jeder Sim-Zelle (Zellen) von der nächsten, die sich neu formt.
+    far: Vec<f32>,
     pipelines: Vec<Pipeline>,
     job: RefCell<Option<Job>>,
 }
@@ -192,9 +216,9 @@ impl Synth {
                 && old.formed.sim.len() == input.sim.len()
         });
         let now = Formed { sim: input.sim.clone(), exact: input.mask.iter().map(|m| m[1]).collect() };
-        let (renewed, formed) = match &old {
+        let (renewed, formed, far) = match &old {
             Some(old) => renew(w.n, w.cell, &old.formed, now),
-            None => (vec![255; w.n * w.n], now),
+            None => (vec![255; w.n * w.n], now, vec![0.0; w.n * w.n]),
         };
         let pipelines = PASSES
             .iter()
@@ -212,6 +236,18 @@ impl Synth {
                     },
                     count: None,
                 });
+                if entry.ends_with("_some") {
+                    entries.push(wgpu::BindGroupLayoutEntry {
+                        binding: 15,
+                        visibility: wgpu::ShaderStages::COMPUTE,
+                        ty: wgpu::BindingType::Buffer {
+                            ty: wgpu::BufferBindingType::Storage { read_only: true },
+                            has_dynamic_offset: false,
+                            min_binding_size: None,
+                        },
+                        count: None,
+                    });
+                }
                 let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
                     label: Some(entry),
                     entries: &entries,
@@ -240,6 +276,7 @@ impl Synth {
             formed: formed.into(),
             renewed: upload(init, "synth renewed", F::R8Unorm, &renewed),
             old: old.into(),
+            far,
             pipelines,
             job: RefCell::default(),
         })
@@ -279,7 +316,7 @@ impl Synth {
             let s = job.steps.pop_front().expect("eben gezählt");
             pass.set_pipeline(&s.pipeline);
             pass.set_bind_group(3, &s.group, &[]);
-            pass.dispatch_workgroups(s.size[0].div_ceil(8), s.size[1].div_ceil(8), 1);
+            pass.dispatch_workgroups(s.groups[0], s.groups[1], 1);
         }
     }
 
@@ -294,6 +331,24 @@ impl Synth {
         (self.res >> (count - 1), count)
     }
 
+    /// Wo auf der Stufe mit `size` Texeln gerechnet wird, `None` = überall.
+    fn blocks(&self, size: u32) -> Option<Blocks> {
+        let around = AROUND.get((self.res / size).ilog2() as usize)?;
+        // Ohne Vorgänger behält nichts seine Form.
+        self.old.borrow().as_ref()?;
+        let n = self.far.len().isqrt();
+        let list = blocks(&self.far, n, size, FEATHER[1] + around);
+        let count = list.len() as u32;
+        // Ein leerer Puffer ist nicht erlaubt.
+        let list = if list.is_empty() { vec![0] } else { list };
+        let list = self.device.buffer_with(&wgpu::util::BufferInitDescriptor {
+            label: Some("synth blocks"),
+            contents: bytemuck::cast_slice(&list),
+            usage: wgpu::BufferUsages::STORAGE,
+        });
+        Some(Blocks { list, count })
+    }
+
     fn run(
         &self,
         job: &mut Job,
@@ -302,7 +357,48 @@ impl Synth {
         outputs: &[&wgpu::TextureView],
         params: [f32; 8],
     ) {
-        let p = self.pipelines.iter().find(|p| p.entry == entry).expect("in PASSES");
+        self.run_in(job, None, entry, inputs, outputs, params);
+    }
+
+    /// Nur in `some`, sonst überall. Außerhalb bleibt im Ziel stehen, was dort stand.
+    fn run_in(
+        &self,
+        job: &mut Job,
+        some: Option<&Blocks>,
+        entry: &str,
+        inputs: &[&wgpu::TextureView],
+        outputs: &[&wgpu::TextureView],
+        params: [f32; 8],
+    ) {
+        if BANDED.contains(&entry) {
+            let size = outputs[0].texture().size();
+            let cost = PASSES.iter().find(|p| p.0 == entry).expect("in PASSES").3;
+            let bands = (u64::from(size.width * size.height) * cost).div_ceil(BAND) as u32;
+            let rows = size.height.div_ceil(bands).next_multiple_of(BLOCK_TEXELS);
+            for from in (0..size.height).step_by(rows as usize) {
+                let mut params = params;
+                params[7] = from as f32;
+                self.bind(job, None, entry, inputs, outputs, params, Some(rows.min(size.height - from)));
+            }
+            return;
+        }
+        self.bind(job, some, entry, inputs, outputs, params, None);
+    }
+
+    /// Ein Durchgang, `rows` hoch, sonst über das ganze Ziel.
+    #[allow(clippy::too_many_arguments)]
+    fn bind(
+        &self,
+        job: &mut Job,
+        some: Option<&Blocks>,
+        entry: &str,
+        inputs: &[&wgpu::TextureView],
+        outputs: &[&wgpu::TextureView],
+        params: [f32; 8],
+        rows: Option<u32>,
+    ) {
+        let entry = &if some.is_some() { format!("{entry}_some") } else { entry.into() };
+        let p = self.pipelines.iter().find(|p| p.entry == *entry).expect("in PASSES");
         let buffer = self.device.buffer_with(&wgpu::util::BufferInitDescriptor {
             label: Some(entry),
             contents: bytemuck::cast_slice(&params),
@@ -312,6 +408,7 @@ impl Synth {
         let mut entries: Vec<_> = inputs.iter().zip(0..).map(|(v, k)| view(k, *v)).collect();
         entries.extend(outputs.iter().map(|v| view(slot(v.texture().format()), *v)));
         entries.push(wgpu::BindGroupEntry { binding: 14, resource: buffer.as_entire_binding() });
+        entries.extend(some.map(|b| wgpu::BindGroupEntry { binding: 15, resource: b.list.as_entire_binding() }));
         let group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some(entry),
             layout: &p.layout,
@@ -319,9 +416,18 @@ impl Synth {
         });
         // Wer mittelt, liest mehr Texel, als er schreibt.
         let [size, read] = [outputs[0], inputs[0]].map(|v| v.texture().size());
-        let texels = u64::from(size.width * size.height).max(u64::from(read.width * read.height));
-        let size = [size.width, size.height];
-        job.steps.push_back(Dispatch { pipeline: p.pipeline.clone(), group, size, cost: texels * p.cost });
+        let height = rows.unwrap_or(size.height);
+        let texels = match rows {
+            Some(rows) => u64::from(size.width * rows),
+            None => u64::from(size.width * size.height).max(u64::from(read.width * read.height)),
+        };
+        let (groups, texels) = match some {
+            Some(b) => {
+                ([BLOCKS_WIDE, b.count.div_ceil(BLOCKS_WIDE)], u64::from(b.count) * u64::from(BLOCK_TEXELS.pow(2)))
+            }
+            None => ([size.width, height].map(|v| v.div_ceil(BLOCK_TEXELS)), texels),
+        };
+        job.steps.push_back(Dispatch { pipeline: p.pipeline.clone(), group, groups, cost: texels * p.cost });
     }
 
     fn view(&self, label: &str, size: u32, format: F) -> wgpu::TextureView {
@@ -372,25 +478,31 @@ impl Synth {
         let creep = (0.006 * 0.11 / texel).min(0.3);
         // Ein Block lässt die Höhe in der anderen Textur zurück, den Fluss in derselben: nach
         // zweien wiederholt sich alles, auch die Bindungen.
+        let some = self.blocks(size);
+        let params = [rate, 0.5, 1.3, cap, creep, 1.35, 1.6, 0.9];
+        // Der erste Schritt läuft überall: Danach steht auch außerhalb der Blöcke in beiden Texturen eine Höhe.
+        self.run(job, "cs_step", &[&h, &f, &fixed, &self.bed, &self.province], &[&h2, &f2], params);
+        let whole = job.steps.pop_back();
         let mut pair = Vec::new();
         for _ in 0..2 {
             for _ in 0..BLOCK {
-                let params = [rate, 0.5, 1.3, cap, creep, 1.35, 1.6, 0.9];
-                self.run(job, "cs_step", &[&h, &f, &fixed, &self.bed, &self.province], &[&h2, &f2], params);
+                let inputs = [&h, &f, &fixed, &self.bed, &self.province];
+                self.run_in(job, some.as_ref(), "cs_step", &inputs, &[&h2, &f2], params);
                 std::mem::swap(&mut h, &mut h2);
                 std::mem::swap(&mut f, &mut f2);
             }
             self.run(job, "cs_offset", &[&h, &base], &[&bind[0]], none);
             self.blur(job, &bind, BIND_SIGMA);
             let params = [RISE, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0];
-            self.run(job, "cs_bind", &[&h, &bind[0], &base, &fixed], &[&h2], params);
+            self.run_in(job, some.as_ref(), "cs_bind", &[&h, &bind[0], &base, &fixed], &[&h2], params);
             std::mem::swap(&mut h, &mut h2);
             pair.push(std::mem::take(&mut job.steps));
         }
         job.steps = head;
+        job.steps.extend(whole);
         let blocks = BLOCKS[(level as usize).min(BLOCKS.len() - 1)];
         for block in 0..blocks {
-            job.steps.extend(pair[block as usize % 2].iter().cloned());
+            job.steps.extend(pair[block as usize % 2].iter().skip((block == 0) as usize).cloned());
         }
         if blocks % 2 == 1 {
             std::mem::swap(&mut h, &mut h2);
@@ -415,8 +527,10 @@ impl Synth {
         }
         let maps = self.view("synth maps", self.res, F::Rgba8Unorm);
         let params = [0.0, TALUS_SLOPE, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0];
-        self.run(
+        let some = self.blocks(self.res);
+        self.run_in(
             job,
+            some.as_ref(),
             "cs_final",
             &[&height, &flow, &cone, &base, &self.mask, &self.bed, &self.province],
             &[&spare, &maps],
@@ -427,7 +541,7 @@ impl Synth {
             self.run(job, "cs_excess", &[from, &base, &fixed], &[&bind[0]], none);
             self.blur(job, bind, sigma);
             let params = [least, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0];
-            self.run(job, "cs_settle", &[from, &bind[0], &fixed, &base], &[to], params);
+            self.run_in(job, some.as_ref(), "cs_settle", &[from, &bind[0], &fixed, &base], &[to], params);
         }
         let kept = self.maps.create_view(&Default::default());
         // Ohne Vorgänger (auch wenn ein Schalter die Rechnung wiederholt) ist alles neu.
@@ -514,7 +628,9 @@ impl Prepared {
 /// Deshalb behält eine Stelle ihre Form, bis die Sim-Fläche sich seit deren Entstehen um `MOVED`
 /// bewegt hat oder Küste und Seeufer kamen oder gingen. Die Sim-Höhe selbst folgt immer. Bäche und
 /// Pfützen zählen nicht: Sie flackern von Stand zu Stand, und ihr Bett schneidet `channel_carve`.
-pub fn renew(n: usize, cell: f32, old: &Formed, now: Formed) -> (Vec<u8>, Formed) {
+///
+/// Dazu der Abstand jeder Zelle von der nächsten, die sich bewegt hat.
+pub fn renew(n: usize, cell: f32, old: &Formed, now: Formed) -> (Vec<u8>, Formed, Vec<f32>) {
     let slope = slope(&now.sim, n, cell);
     let moved = |k: usize| {
         (now.sim[k] - old.sim[k]).abs() > MOVED * slope[k].hypot(1.0) || now.exact[k].abs_diff(old.exact[k]) > 64
@@ -547,7 +663,19 @@ pub fn renew(n: usize, cell: f32, old: &Formed, now: Formed) -> (Vec<u8>, Formed
         sim: (0..n * n).map(|k| mix(old.sim[k], now.sim[k], k)).collect(),
         exact: (0..n * n).map(|k| mix(old.exact[k].into(), now.exact[k].into(), k).round() as u8).collect(),
     };
-    (share, formed)
+    (share, formed, far)
+}
+
+/// Blöcke einer Stufe mit `size` Texeln Kante, die näher als `reach` (Sim-Zellen) an einer bewegten Zelle liegen.
+fn blocks(far: &[f32], n: usize, size: u32, reach: f32) -> Vec<u32> {
+    let side = size.div_ceil(BLOCK_TEXELS);
+    let cells = |b: u32| {
+        let at = |b: u32| b as usize * n / side as usize;
+        at(b)..(at(b + 1) + 1).min(n)
+    };
+    let all = (0..side).flat_map(|y| (0..side).map(move |x| [x, y]));
+    let near = |&[x, y]: &[u32; 2]| cells(y).any(|j| far[j * n..][cells(x)].iter().any(|&d| d <= reach));
+    all.filter(near).map(|[x, y]| x | y << 16).collect()
 }
 
 /// 3×3-Binomialfilter über ein n×n-Raster; löscht das Schachbrett genau.
@@ -784,7 +912,7 @@ mod tests {
     fn form_stays_until_the_sim_moved() {
         let n = 32;
         let still = Formed { sim: vec![5.0; n * n], exact: vec![0; n * n] };
-        let (share, formed) = renew(n, 1.0, &still, still.clone());
+        let (share, formed, _) = renew(n, 1.0, &still, still.clone());
         assert!(share.iter().all(|&s| s == 0) && formed == still);
 
         // Langsames Heben: Lange bleibt alles, dann wechselt die Stelle samt Saum auf einmal.
@@ -793,7 +921,7 @@ mod tests {
         for step in 1..=10 {
             let mut now = still.clone();
             now.sim[at] += 0.35 * MOVED * step as f32;
-            let (share, next) = renew(n, 1.0, &formed, now.clone());
+            let (share, next, _) = renew(n, 1.0, &formed, now.clone());
             if share[at] > 0 {
                 assert_eq!((share[at], share[at + 1], share[at + 4], share[0]), (255, 255, 0, 0));
                 assert!((1..255).contains(&share[at + 2]) && next.sim[at] == now.sim[at]);
@@ -809,5 +937,24 @@ mod tests {
         let mut now = still.clone();
         now.exact[at] = 255;
         assert_eq!(renew(n, 1.0, &still, now).0[at], 255);
+    }
+
+    /// Gerechnet wird um jede Zelle, die sich bewegt hat, und nur dort.
+    #[test]
+    fn blocks_lie_around_what_moved() {
+        let (n, size) = (64, 512);
+        let moved = [40usize, 20];
+        let far: Vec<f32> = (0..n * n).map(|k| ((k % n) as f32 - 40.0).hypot((k / n) as f32 - 20.0)).collect();
+        let list = blocks(&far, n, size, 6.0);
+        let has = |cell: [usize; 2]| {
+            let b = cell.map(|c| (c * size as usize / n) as u32 / BLOCK_TEXELS);
+            list.contains(&(b[0] | b[1] << 16))
+        };
+        assert!(has(moved) && has([46, 20]) && has([40, 14]), "der Umkreis fehlt");
+        assert!(!has([48, 20]) && !has([40, 30]) && !has([0, 0]), "auch Stillstehendes");
+        let share = list.len() as f32 / (size / BLOCK_TEXELS).pow(2) as f32;
+        assert!(share < 0.05, "{share}");
+        assert!(blocks(&vec![f32::MAX; n * n], n, size, 6.0).is_empty());
+        assert_eq!(blocks(&vec![0.0; n * n], n, size, 6.0).len() as u32, (size / BLOCK_TEXELS).pow(2));
     }
 }
