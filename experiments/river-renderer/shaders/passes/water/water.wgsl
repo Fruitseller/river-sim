@@ -616,50 +616,49 @@ fn breeze(air: Wind, xz: vec2<f32>, footprint: f32) -> Breeze {
     return Breeze(air.dir * steep * gain, paw * (0.020 + 0.012 * lost), paw);
 }
 
-// Weißwasser im Fluss: eine dichte, weiche Masse aus Ballen, Schlieren längs der Strömung und feinen
-// Blasen, mit eigenem Relief. `d` Menge 0…1. Kein Zellnetz: das bleibt dem alten, treibenden Schaum.
+// Weißwasser im Fluss: Strähnen längs der Strömung, darin feine Blasen, mit eigenem Relief. `d` Menge 0…1: Der
+// Schaum steht, wo die Strömung ihn hinträgt, das Muster zerreißt ihn nur. Kein Zellnetz: das bleibt dem alten,
+// treibenden Schaum.
 struct Froth {
     cover: f32,    // deckt 0…1
     light: f32,    // Relief und Bläschen als Helligkeit um 1
-    slope: vec2<f32>,
 }
 
 fn froth(d: f32, xz: vec2<f32>, v: vec2<f32>, lod: f32) -> Froth {
     if (d < 0.06) {
-        return Froth(0.0, 1.0, vec2<f32>(0.0));
+        return Froth(0.0, 1.0);
     }
-    let period = 0.8;
-    let speed = max(length(v), 0.05);
-    let along = v / speed;
+    let period = 0.9;
+    let along = v / max(length(v), 0.05);
     let side = vec2<f32>(-along.y, along.x);
-    var n = vec4<f32>(0.0);      // Ballen, Schlieren, Bläschen, Ballen daneben
+    var n = vec3<f32>(0.0);      // Strähne, Strähne daneben, Bläschen
     var w2 = 0.0;
+    // Fern sind Bläschen und Relief schon gemittelt, kurze Strähnen auch.
+    let far = lod > 2.0;
     for (var i = 0u; i < 2u; i++) {
         let cycle = frame.time.x / period + 0.5 * f32(i);
         let ph = fract(cycle);
         let w = sin(PI * ph) * sin(PI * ph);
+        w2 += w * w;
         let q = xz - v * (ph - 0.5) * period + vec2<f32>(0.57, 0.23) * (floor(cycle) + f32(i) * 5.0);
         var thread = 0.0;
-        // Fern ist eine Schlinge schon gemittelt: ein Abgriff genügt.
-        let reach = select(2, 0, lod > 2.6);
+        let reach = select(2, 1, far);
         for (var k = -reach; k <= reach; k++) {
-            thread += textureSampleLevel(noise_tile, samp_repeat, (q + along * 0.030 * f32(k)) / 0.79, lod + 1.2).g / f32(2 * reach + 1);
+            thread += textureSampleLevel(noise_tile, samp_repeat, (q + along * 0.031 * f32(k)) / 0.71, lod + 1.4).g / f32(2 * reach + 1);
         }
-        let lump = textureSampleLevel(noise_tile, samp_repeat, q / 0.83 + 0.2, lod + 1.7).r;
-        let beside = textureSampleLevel(noise_tile, samp_repeat, (q + 0.030 * side + 0.018 * along) / 0.83 + 0.2, lod + 1.7).r;
-        let fizz = textureSampleLevel(noise_tile, samp_repeat, q.yx / 0.36, lod + 2.2).g;
-        n += w * (vec4<f32>(lump, thread, fizz, beside) - 0.5);
-        w2 += w * w;
+        if (far) {
+            n += w * vec3<f32>(thread - 0.5, thread - 0.5, 0.0);
+            continue;
+        }
+        let beside = textureSampleLevel(noise_tile, samp_repeat, (q + 0.026 * side) / 0.71, lod + 2.4).g;
+        let fizz = textureSampleLevel(noise_tile, samp_repeat, q.yx / 0.43, lod + 2.0);
+        n += w * (vec3<f32>(thread, beside, 0.5 * (fizz.a + fizz.g)) - vec3<f32>(0.5, 0.5, 0.47));
     }
     n *= inverseSqrt(w2);
-    let rise = 0.8 * n.x + 2.3 * n.y + 1.5 * n.z;
-    let lost = smoothstep(2.6, 5.0, lod);
-    // Optische Dicke wie im Fall: dünn ein Schleier, durch den das Wasser dunkelt, dick geschlossen.
-    let thick = clamp(1.15 * d - 0.16 + mix(0.95, 0.25, lost) * rise, 0.0, 1.5);
+    let net = clamp(0.5 + 2.5 * n.x + 1.7 * n.z, 0.0, 1.0);
     var o: Froth;
-    o.cover = 1.0 - exp(-3.2 * thick * thick);
-    o.light = clamp(0.80 + 0.45 * rise + 2.5 * (n.x - n.w), 0.62, 1.15);
-    o.slope = side * 2.4 * (n.x - n.w);
+    o.cover = smoothstep(0.08, 0.72, d * mix(0.32, 1.45, net) - 0.10 * (1.0 - net));
+    o.light = clamp(0.86 + 0.9 * n.x + 0.5 * n.z + 1.2 * (n.x - n.y), 0.62, 1.15);
     return o;
 }
 
@@ -795,19 +794,18 @@ struct Body {
 // Schwächung und Streufarbe mit, die Mischung folgt aus den Summen (Beer-Lambert
 // mit Einfachstreuung). `tint` = Fracht, Gletschermilch, Huminstoffe 0…1.
 fn water_body(tint: vec3<f32>, sea: f32, lake: f32, bubbles: f32) -> Body {
-    let clear = mix(mix(vec3<f32>(6.5, 2.5, 2.5), vec3<f32>(11.0, 3.6, 2.4), lake), vec3<f32>(3.9, 0.74, 0.66), sea);
-    let glow = mix(mix(vec3<f32>(0.004, 0.026, 0.024), vec3<f32>(0.004, 0.034, 0.060), lake), vec3<f32>(0.003, 0.037, 0.064), sea);
+    let clear = mix(mix(vec3<f32>(13.0, 5.4, 4.2), vec3<f32>(11.0, 3.6, 2.4), lake), vec3<f32>(3.9, 0.74, 0.66), sea);
+    let glow = mix(mix(vec3<f32>(0.006, 0.040, 0.047), vec3<f32>(0.004, 0.034, 0.060), lake), vec3<f32>(0.003, 0.037, 0.064), sea);
     // Schwebstoff graubraun, Gesteinsmehl milchig türkis, Huminstoffe nur dunkel.
-    // Im Fluss bleibt es klar genug, dass man im Flachen den Kies sieht.
-    let silt = 13.0 * tint.x * tint.x;
-    let flour = mix(12.0, 30.0, max(sea, lake)) * tint.y;
+    let silt = 26.0 * tint.x * tint.x * mix(1.0, 0.5, sea);
+    let flour = 30.0 * tint.y;
     let humic = tint.z * (1.0 - 0.9 * sea);
     let peat = humic * vec3<f32>(4.0, 10.0, 21.0);
-    let air = mix(5.0, 9.0, sea) * bubbles;
+    let air = 9.0 * bubbles;
     var b: Body;
     b.extinction = clear + silt * vec3<f32>(0.9, 1.0, 1.25) + flour * vec3<f32>(1.25, 0.95, 0.9) + peat + air;
-    let light = clear * glow + silt * vec3<f32>(0.17, 0.145, 0.095) + flour * mix(vec3<f32>(0.095, 0.185, 0.185), vec3<f32>(0.115, 0.265, 0.27), max(sea, lake))
-        + humic * vec3<f32>(0.10, 0.13, 0.07) + air * mix(vec3<f32>(0.13, 0.18, 0.175), vec3<f32>(0.20, 0.30, 0.30), sea);
+    let light = clear * glow + silt * vec3<f32>(0.17, 0.145, 0.095) + flour * vec3<f32>(0.115, 0.265, 0.27)
+        + humic * vec3<f32>(0.10, 0.13, 0.07) + air * vec3<f32>(0.20, 0.30, 0.30);
     b.scatter = light / b.extinction;
     return b;
 }
@@ -1324,7 +1322,7 @@ fn fs_main(in: FullscreenOut) -> Out {
                 tails = max(tails, 0.85 * solid * (1.0 - sheer) * smoothstep(0.25, 0.60, (above - level_here(e.xz)) / 0.28));
             }
             // Mit geglätteter Strömung: Hinter jedem Block dreht sie, das zerrte die Muster zu Scherben.
-            let fresh = froth(0.85 * tails, e.xz, mix(se.v, shown_flow(e.xz, 2.5).xy, 0.75), lod);
+            let fresh = froth(tails, e.xz, mix(se.v, shown_flow(e.xz, 2.5).xy, 0.75), lod);
             // Alter Schaum treibt als dünnes Gewebe auf ruhigerem Wasser.
             var old = smoothstep(0.35, 0.10, fe.z) * smoothstep(0.35, 0.10, tails) * smoothstep(0.02, 0.05, tails);
             if (old > 0.0 && lod < 4.0) {
@@ -1679,7 +1677,8 @@ fn fs_main(in: FullscreenOut) -> Out {
         let puffy = normalize(vec3<f32>(-w.slope.x * 0.6 - 1.5 * foam_bump.x, 1.0, -w.slope.y * 0.6 - 1.5 * foam_bump.y));
         let solid = smoothstep(0.25, 0.9, foam);
         let white = mix(mix(vec3<f32>(0.58, 0.74, 0.76), vec3<f32>(0.72, 0.76, 0.76), river), vec3<f32>(0.88, 0.89, 0.87), solid) * mix(mix(0.62, 1.10, foam_bump.z), 1.0, river) * lace;
-        var lit = white * mix(1.0, 0.92 * froth_light, river) * mix(water_light(e, puffy, sun), white_balance(water_light(e, puffy, sun)), 0.75 * river);
+        let shine = water_light(e, puffy, sun);
+        var lit = white * mix(1.0, 0.92 * froth_light, river) * mix(shine, white_balance(shine), 0.75 * river);
         if (veiled > 0.0) {
             // Der Vorhang steht: Er sieht nur den halben Himmel, seine Strähnen beschatten sich, und
             // gegen die Sonne leuchtet er durch, wo er dünn ist.
