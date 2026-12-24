@@ -90,28 +90,34 @@ struct Glide {
     bed: f32,         // Anteil neues Flussbett
     shift: vec2<f32>, // Versatz eines wandernden Laufs (Welt, xz), null fern davon
     struck: f32,      // s. `struck_at`
+    edge: bool,       // ändert sich die Uhr von hier zum Nachbarn? Dann neigt sich der Boden (`settle_tilt`)
     far: f32,         // dessen ganzer Weg an diesem Ort
     front: f32,       // Weg seines vorderen Ufers bis hierher zu Beginn (Welt), 0: Es war schon da
 }
 
 fn glide_at(xz: vec2<f32>) -> Glide {
     if (!gliding()) {
-        return Glide(vec2<f32>(1.0), 1.0, 0.0, vec2<f32>(0.0), 0.0, 0.0, 0.0);
+        return Glide(vec2<f32>(1.0), 1.0, 0.0, vec2<f32>(0.0), 0.0, false, 0.0, 0.0);
     }
     let drift = textureSampleLevel(drift_field, samp_linear, sim_uv(xz), 0.0);
     // Fast überall: weder Bett noch wandernder Lauf.
     if (all(drift == vec4<f32>(0.0))) {
-        return Glide(frame.settle.xy, frame.settle.x - 0.5, 0.0, vec2<f32>(0.0), struck_at(xz), 0.0, 0.0);
+        return Glide(frame.settle.xy, frame.settle.x - 0.5, 0.0, vec2<f32>(0.0), struck_at(xz), false, 0.0, 0.0);
     }
     let bed = textureSampleLevel(opening_field, samp_linear, sim_uv(xz), 0.0).xy;
     var g = Glide(settle_of(bed, drift, frame.settle.xy), frame.settle.x - bed.x - 0.5 * bed.y, bed_share(bed),
-        vec2<f32>(0.0), struck_at(xz), 0.0, 0.0);
+        vec2<f32>(0.0), struck_at(xz), bed.y < 1.0, 0.0, 0.0);
     let far = length(drift.xy);
     if (far > 0.0 && sw_on(SW_SETTLE_DRIFT)) {
         g.far = far;
         g.front = drift.z * far;
-        g.shift = drift.xy * (1.0 - unspoilt(drift, frame.settle.x) * smoothstep(0.1, 0.5, far))
-            * (1.0 - left_behind(drift, frame.settle.x));
+        let ahead = unspoilt(drift, frame.settle.x);
+        let behind = left_behind(drift, frame.settle.x);
+        g.shift = drift.xy * (1.0 - ahead * smoothstep(0.1, 0.5, far)) * (1.0 - behind);
+        // An der Abbruchkante, im Saum der neuen Uferkante und wo sich das Land hinter dem Lauf beruhigt.
+        let soon = ahead > 0.0 && (ahead < 1.0 || (drift.z > 0.85 && drift.z < 1.7));
+        let calms = behind > 0.0 && (behind < 1.0 || (drift.w > 0.0 && drift.w < 0.2));
+        g.edge = g.edge || (far > 0.1 && (soon || calms));
     }
     return g;
 }

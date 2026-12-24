@@ -743,8 +743,9 @@ impl Renderer {
         uniforms.ambient.w = (self.lift.struck_since() && self.switches.on("surface_raise")) as u32 as f32;
         uniforms.settle = glam::Vec4::new(now, before, most, self.live.running(time) as u32 as f32);
         // Das Vorbild zählt mit: Im letzten Bild ist die Form fertig, die Bewegung noch nicht.
-        // Und wo der alte Boden noch steht, liegt er so weit daneben wie beim Tausch.
-        uniforms.sun_dir.w = most + if before < 1.0 { fields::rest::MOST + self.swap_most } else { 0.0 };
+        // Und wo der alte Boden noch steht, liegt er so weit daneben wie beim Tausch; davon steckt in `most` noch,
+        // was V vor sich hat.
+        uniforms.sun_dir.w = most + if before < 1.0 { fields::rest::MOST + now * self.swap_most } else { 0.0 };
         uniforms.camera.w = self.focus;
         uniforms.sun_color.w = self.lod_texel();
         uniforms.jitter.z = if taa { scale.log2() } else { 0.0 };

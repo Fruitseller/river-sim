@@ -58,7 +58,8 @@ fn settling() -> bool {
 
 // Fläche an einem Gitterpunkt (LOD-Einheiten). Hängt nur am Ort, nicht am Blatt:
 // auf gemeinsamen Kanten liefern alle Blätter bitgleich dasselbe.
-fn terrain_point(q: vec2<f32>) -> TerrainPoint {
+// `tilts`: auch die Neigung an wandernden Ufern rechnen, sie ist das Teuerste hier.
+fn terrain_point(q: vec2<f32>, tilts: bool) -> TerrainPoint {
     let xz = frame.grid.xy + q * ((frame.world.w - 1.0) * frame.world.z / LOD_UNITS);
     let h0 = surface_height_lod(xz, 2.0);
     let dist = distance(frame.camera_pos.xyz, vec3<f32>(xz.x, h0, xz.y));
@@ -83,13 +84,17 @@ fn terrain_point(q: vec2<f32>) -> TerrainPoint {
     // Bezugshöhe dieses Stands minus die des vorigen.
     let up = textureSampleLevel(old_step, samp_linear, sim_uv(at.xy), 0.0).xyz;
     var lift = v.xy + left * up.x;
+    var slope = v.zw + left.x * up.yz;
+    var marked = g.struck > 0.0;
     if (!in_step(g)) {
         let t = frame.settle.xy;
-        lift = vec2<f32>(extra_of(xz, g, t.x, v.x), extra_of(xz, g, t.y, v.y)) + left * (up.x + sim_of(at.xy).z);
+        let sim = sim_of(at.xy);
+        lift = vec2<f32>(extra_of(xz, g, t.x, v.x), extra_of(xz, g, t.y, v.y)) + left * (up.x + sim.z);
+        // Der eigene Boden folgt V nicht: Dessen Gefälle ist hier das einer Mulde, die noch keiner sieht.
+        slope *= 1.0 - own_share(g, t.x);
+        marked = marked || g.edge || sim.y != 0.0;
     }
-    var slope = v.zw + left.x * up.yz;
-    // Wo ein Lauf kaum rückt, reicht das Gefälle beider Stände.
-    if (g.bed > 0.0 || g.far > 0.1 || g.struck > 0.0) {
+    if (tilts && marked) {
         slope = settle_tilt(xz, g, now_rock.y - old_rock.y, spacing);
     }
     // Der Boden eines wandernden Laufs kam in diesem Bild ein Stück von der Seite.
@@ -105,16 +110,17 @@ fn terrain_point(q: vec2<f32>) -> TerrainPoint {
 fn vs_main(@location(0) ab: vec2<f32>, @location(1) v0: vec2<f32>, @location(2) v1: vec2<f32>,
            @location(3) v2: vec2<f32>, @location(4) morph: vec2<f32>, @builtin(instance_index) leaf: u32) -> VsOut {
     let q = v0 + ab.x * (v1 - v0) + ab.y * (v2 - v0);
-    var p = terrain_point(q);
+    var p = terrain_point(q, true);
     let odd = (u32(round((ab.x + ab.y) * LOD_SEG)) & 1u) == 1u;
     if (odd && morph.x < 1.0 && sw_on(SW_TERRAIN_MORPH)) {
         // Neuer Vertex: von der Sehne des Elter-Dreiecks auf die Fläche.
         let step_ = select(v1 - v0, v2 - v0, morph.y > 0.5) / LOD_SEG;
-        let a = terrain_point(q - step_);
-        let b = terrain_point(q + step_);
+        let a = terrain_point(q - step_, false);
+        let b = terrain_point(q + step_, false);
         p.world = mix(0.5 * (a.world + b.world), p.world, morph.x);
         p.xz = mix(0.5 * (a.xz + b.xz), p.xz, morph.x);
-        p.lift = mix(0.5 * (a.lift + b.lift), p.lift, morph.x);
+        // Das Gefälle bleibt das eigene, es gilt am selben Ort.
+        p.lift.x = mix(0.5 * (a.lift.x + b.lift.x), p.lift.x, morph.x);
         p.prev = mix(0.5 * (a.prev + b.prev), p.prev, morph.x);
     }
     var o: VsOut;
