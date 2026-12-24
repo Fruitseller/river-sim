@@ -74,8 +74,7 @@ pub struct GameCamera {
     /// Nach dem Flug gleitet die Kamera auf den Orbit: was seinem Auge und seiner Neigung am
     /// Anfang fehlt, und die Zeit.
     landing: Option<(Vec3, f32, f32)>,
-    /// Weg am Rad, den eine Grenze geschluckt hat. Er zählt zurück zuerst: Ein Schritt hin und einer
-    /// zurück zeigt auch dort denselben Ausschnitt.
+    /// Weg, den eine Grenze der letzten Raste des Mausrads geschluckt hat, s. `notch`.
     over: f32,
     /// So lange (s) folgt der Blickpunkt dem Gelände noch.
     follow: f32,
@@ -88,8 +87,12 @@ impl GameCamera {
         GameCamera { orbit, drive: None, fly: None, landing: None, over: 0.0, follow: 0.0, world: 112.0 }
     }
 
-    pub fn set_world(&mut self, size: f32) {
+    /// Die Größe der Welt, bei jedem übernommenen Stand. `other`: Es ist eine andere als bisher.
+    pub fn set_world(&mut self, size: f32, other: bool) {
         self.world = size;
+        if other {
+            self.over = 0.0;
+        }
     }
 
     pub fn flying(&self) -> bool {
@@ -138,7 +141,7 @@ impl GameCamera {
                 f.pitch = (f.pitch - d.y * TURN).clamp(-1.55, 1.55);
             }
             None => {
-                self.drive = None;
+                (self.drive, self.over) = (None, 0.0);
                 self.orbit.yaw -= d.x * TURN;
                 self.orbit.pitch = (self.orbit.pitch + d.y * TURN).clamp(*PITCH.start(), *PITCH.end());
             }
@@ -147,13 +150,19 @@ impl GameCamera {
 
     /// Abstand ändern: `add` Einheiten am Rad, dann mal `times`.
     pub fn zoom(&mut self, add: f32, times: f32) {
-        self.drive = None;
+        (self.drive, self.over) = (None, 0.0);
         let dist = self.orbit.dist;
         let least = if dist < DIST_MIN { DIST_LAND } else { DIST_MIN };
-        let want = dist_at(way(dist) + self.over + add) * times;
-        self.orbit.dist = want.clamp(least, self.world * DIST_MAX);
-        // Höchstens dieser eine Schritt: Wischen kommt in vielen kleinen und wäre sonst zurück lange taub.
-        self.over = (way(want) - way(self.orbit.dist)).clamp(-add.abs(), add.abs());
+        self.orbit.dist = (dist_at(way(dist) + add) * times).clamp(least, self.world * DIST_MAX);
+    }
+
+    /// Eine Raste des Mausrads. Was eine Grenze davon schluckt, zählt zurück zuerst: Eine Raste hin und eine
+    /// zurück zeigt auch dort denselben Ausschnitt. Nur dafür, bis zum nächsten Drehen oder Schwenken: Wischen
+    /// und Pinch kommen in vielen kleinen Schritten und müssen zurück sofort wirken.
+    pub fn notch(&mut self, add: f32) {
+        let want = way(self.orbit.dist) + self.over + add;
+        self.zoom(self.over + add, 1.0);
+        self.over = (want - way(self.orbit.dist)).clamp(-add.abs(), add.abs());
     }
 
     pub fn step(&mut self, d: Drive, ground: &Ground, dt: f32) {
@@ -189,7 +198,11 @@ impl GameCamera {
         let v = (Vec2::new(c, -s) * d.right + Vec2::new(-s, -c) * d.forward).normalize_or_zero();
         let xz = o.target.with_y(0.0) + Vec3::new(v.x, 0.0, v.y) * o.dist * PAN * dt;
         let xz = Vec2::new(xz.x.clamp(-edge, edge), xz.z.clamp(-edge, edge));
-        self.follow = if v != Vec2::ZERO { FOLLOW_ON } else { self.follow - dt };
+        if v != Vec2::ZERO {
+            (self.follow, self.over) = (FOLLOW_ON, 0.0);
+        } else {
+            self.follow -= dt;
+        }
         let near = if self.follow > 0.0 { 1.0 - (-dt / FOLLOW).exp() } else { 0.0 };
         let y = o.target.y + (ground.at(xz) - o.target.y) * near;
         o.target = Vec3::new(xz.x, y, xz.y);
@@ -484,7 +497,7 @@ mod tests {
         for k in 0..180 {
             let r = |m: u32| (k * 7919 + 13) % m;
             let mut cam = GameCamera::new();
-            cam.set_world(s.manifest.world.world_size);
+            cam.set_world(s.manifest.world.world_size, false);
             cam.preset(&PRESETS[r(3) as usize], s, g, 1.6, true).unwrap();
             cam.toggle_fly(g);
             cam.turn(Vec2::new(r(1257) as f32, r(401) as f32 - 200.0));
@@ -564,49 +577,73 @@ mod tests {
         });
     }
 
-    /// Ein Schritt am Rad hin und einer zurück zeigt denselben Ausschnitt, auch an den Grenzen. Nur wer von
-    /// ganz nah über 20 hinausgeht, kommt nicht näher als 20 zurück.
+    /// Eine Raste hin und eine zurück zeigt denselben Ausschnitt, auch an den Grenzen und wenn dazwischen
+    /// Zeit vergeht. Nur wer von ganz nah über 20 hinausgeht, kommt nicht näher als 20 zurück.
     #[test]
     fn a_notch_there_and_back_keeps_the_view() {
+        let (_, g) = synth("raste");
         for k in 0..900 {
             let dist = DIST_LAND + 0.5 * k as f32;
-            for add in [-8.0, 8.0, -12.0, 12.0, -24.0, -1.8] {
+            for add in [-8.0, 8.0, -24.0, 24.0, -0.8] {
                 let mut cam = GameCamera::new();
                 cam.orbit.dist = dist.min(cam.world * DIST_MAX);
                 let from = cam.orbit.dist;
-                cam.zoom(add, 1.0);
+                cam.notch(add);
                 let crossed = from < DIST_MIN && cam.orbit.dist >= DIST_MIN;
-                cam.zoom(-add, 1.0);
+                cam.step(Drive::default(), &g, 1.0 / 60.0);
+                cam.set_world(cam.world, false);
+                cam.notch(-add);
                 let back = if crossed { DIST_MIN } else { from };
                 assert!((cam.orbit.dist / back - 1.0).abs() < 1e-4, "{from} um {add}: zurück auf {}", cam.orbit.dist);
             }
         }
     }
 
-    /// Wer an der Grenze weiterdreht, dreht zurück nur eine Raste leer, nach Wischen und Pinch so gut wie
-    /// nichts und nach F1 bis F3 gar nichts.
+    /// An jeder Grenze: Wer das Rad weiterdreht, dreht zurück nur eine Raste leer, und auch die nicht, wenn er
+    /// dazwischen etwas anderes tut. Wischen, Tasten und Pinch wirken immer sofort.
     #[test]
-    fn a_limit_forgets_all_but_one_step() {
-        let mut cam = GameCamera::new();
-        let mut back = |push: (f32, f32), pull: (f32, f32), count: usize| {
-            cam.orbit.dist = DIST_LAND;
-            (0..100).for_each(|_| cam.zoom(push.0, push.1));
-            assert_eq!(cam.orbit.dist, DIST_LAND);
-            (0..count).for_each(|_| cam.zoom(pull.0, pull.1));
-            way(cam.orbit.dist) - way(DIST_LAND)
-        };
-        let (notch, swipe) = (back((-8.0, 1.0), (8.0, 1.0), 2), back((-0.5, 1.0), (0.5, 1.0), 20));
-        assert!((notch - 8.0).abs() < 1e-3 && (swipe - 9.5).abs() < 1e-3, "{notch} {swipe}");
-        let pinch = back((0.0, 0.9), (0.0, 1.1), 1);
-        assert!((pinch - (way(1.1 * DIST_LAND) - way(DIST_LAND))).abs() < 1e-3, "{pinch}");
-
+    fn a_limit_swallows_one_notch_at_most() {
         let (s, g) = synth("grenze");
-        cam.orbit.dist = DIST_LAND;
-        cam.zoom(-8.0, 1.0);
-        cam.preset(&PRESETS[2], &s, &g, 1.6, true).unwrap();
-        let from = cam.orbit.dist;
-        cam.zoom(8.0, 1.0);
-        assert!((cam.orbit.dist - from - 8.0).abs() < 1e-3, "{from} auf {}", cam.orbit.dist);
+        let far = GameCamera::new().world * DIST_MAX;
+        for (limit, out) in [(DIST_LAND, 1.0), (DIST_MIN, 1.0), (far, -1.0)] {
+            // So weit führt `back` von der Grenze weg, nachdem `push` lange dagegen lief.
+            let gone = |push: &dyn Fn(&mut GameCamera), back: &dyn Fn(&mut GameCamera)| {
+                let mut cam = GameCamera::new();
+                cam.orbit.dist = limit;
+                (0..100).for_each(|_| push(&mut cam));
+                assert_eq!(cam.orbit.dist, limit);
+                back(&mut cam);
+                (way(cam.orbit.dist) - way(limit)) * out
+            };
+            let is = |what: &str, gone: f32, want: f32| {
+                assert!((gone - want).abs() < 1e-3 * want.max(1.0), "{what} bei {limit}: {gone} statt {want}");
+            };
+            let notch = |cam: &mut GameCamera| cam.notch(-8.0 * out);
+            let after = |between: &dyn Fn(&mut GameCamera)| {
+                gone(&notch, &|cam| {
+                    between(cam);
+                    cam.notch(8.0 * out);
+                })
+            };
+            is("eine Raste", after(&|_| {}), 0.0);
+            is("zwei Rasten", after(&|cam| cam.notch(8.0 * out)), 8.0);
+            is("Wischen dazwischen", after(&|cam| cam.zoom(0.18 * out, 1.0)), 8.18);
+            is("Drehen", after(&|cam| cam.turn(Vec2::X)), 8.0);
+            is("Schwenken", after(&|cam| cam.step(Drive { right: 1.0, ..Drive::default() }, &g, 0.01)), 8.0);
+            is("andere Welt", after(&|cam| cam.set_world(cam.world, true)), 8.0);
+            // Beide setzen auch den Abstand. Hier zählt nur, dass sie die Raste vergessen.
+            let kept = |cam: &mut GameCamera| cam.orbit.dist = limit;
+            is("F3", after(&|cam| (cam.preset(&PRESETS[2], &s, &g, 1.6, true).unwrap(), kept(cam)).1), 8.0);
+            is("Flug", after(&|cam| (cam.toggle_fly(&g), cam.toggle_fly(&g), kept(cam)).2), 8.0);
+
+            for (what, step) in [("Wischen", 0.18), ("Taste", 12.0)] {
+                is(what, gone(&|cam| cam.zoom(-step * out, 1.0), &|cam| cam.zoom(step * out, 1.0)), step);
+                is(what, gone(&notch, &|cam| cam.zoom(step * out, 1.0)), step);
+            }
+            let (closer, wider) = if out > 0.0 { (0.97, 1.03) } else { (1.03, 0.97) };
+            let want = (way(limit * wider) - way(limit)) * out;
+            is("Pinch", gone(&|cam| cam.zoom(0.0, closer), &|cam| cam.zoom(0.0, wider)), want);
+        }
     }
 
     /// Schiebt sich beim Drehen ein Berg unter das Auge, steigt es darüber, und zwar stetig.

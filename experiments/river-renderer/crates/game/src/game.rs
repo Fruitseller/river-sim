@@ -1223,7 +1223,7 @@ impl Game {
         let visible = |w: &mut Pending| w.state.is_some_and(|s| b.stamp.state >= s);
         let stroke = self.waiting.take_if(visible).and_then(|w| Some((w.begun, w.ended?)));
         self.log.installed(&b, started.elapsed(), stroke);
-        self.camera.set_world(b.renderer.scene().manifest.world.world_size);
+        self.camera.set_world(b.renderer.scene().manifest.world.world_size, other);
         // Die Grobform bleibt beim Tausch stehen: Das gezeigte Jahr läuft einfach weiter.
         let roll = b.renderer.switches.get("pause_rollout") > 0.0;
         let kept = clock.is_some();

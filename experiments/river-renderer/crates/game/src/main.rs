@@ -677,7 +677,10 @@ impl State {
             MouseScrollDelta::PixelDelta(d) => (0.0, d.y as f32 / g.scale),
         };
         if !self.modifiers.alt_key() {
-            return g.camera.zoom(-8.0 * rasters - 0.18 * points, 1.0);
+            return match delta {
+                MouseScrollDelta::LineDelta(..) => g.camera.notch(-8.0 * rasters),
+                MouseScrollDelta::PixelDelta(_) => g.camera.zoom(-0.18 * points, 1.0),
+            };
         }
         const STEP: f32 = 30.0;
         self.wiped += rasters * STEP + points;
