@@ -73,7 +73,7 @@ const USAGE: &str =
   --still ziel      Standbilder F1 bis F3 (--view: nur eine) in den Ordner ziel, ohne Fenster und Uhr; die
                     Szene steht davor: riversim <szene> --still <ziel>. Dazu --size 1728x1052, --time s,
                     --orbit, --timings
-  --mood name       Lichtstimmung nachmittag (Vorgabe), abend, morgen, sturm, tag, gegenlicht oder schauer; ein --set danach gilt darüber
+  --mood name       Lichtstimmung nachmittag (Vorgabe), abend, morgen, sturm, tag, gegenlicht oder schauer; --set gilt darüber
   --quality film    Filmqualität für Standbilder und Clips: langsam, dafür volle Auflösung, alle Pflanzen, mehr Gischt
   --orbit x,z,abstand,gier,neigung   mit --still oder mit --lapse, --rate und --out: diese Kamera statt einer Ansicht
   --vsync 0         ohne Bildsynchronisation; die Prüfung misst dann nur
@@ -154,7 +154,7 @@ impl Options {
             still: None,
         };
         let (mut size, mut time, mut timings) = ([1728, 1052], 12.0, false);
-        let mut stills = None;
+        let (mut stills, mut mood, mut quality, mut sets) = (None, None, None, Vec::new());
         let mut args = args.peekable();
         while let Some(a) = args.next() {
             let mut value = || args.next_if(|v| !v.starts_with("--"));
@@ -192,14 +192,10 @@ impl Options {
                 "--vsync" => o.vsync = value().context("--vsync 0|1")? != "0",
                 "--report-memory" => o.memory = true,
                 "--demo" => (o.demo, o.out) = (true, value().map(PathBuf::from)),
-                "--set" => o.switches.set_from_arg(&value().context("--set name=wert")?).map_err(anyhow::Error::msg)?,
-                "--quality" => {
-                    let name = value().context("--quality spiel|film")?;
-                    renderer::set_quality(&mut o.switches, &name).map_err(anyhow::Error::msg)?;
-                }
+                "--set" => sets.push(value().context("--set name=wert")?),
+                "--quality" => quality = Some(value().context("--quality spiel|film")?),
                 "--mood" => {
-                    let name = value().context("--mood nachmittag|abend|morgen|sturm|tag|gegenlicht|schauer")?;
-                    renderer::fields::light::set_mood(&mut o.switches, &name).map_err(anyhow::Error::msg)?;
+                    mood = Some(value().context("--mood nachmittag|abend|morgen|sturm|tag|gegenlicht|schauer")?);
                 }
                 "--shaders" => o.shaders = value().context("--shaders ordner")?.into(),
                 "--seed" => o.seed = value().context("--seed zahl")?.parse()?,
@@ -212,6 +208,16 @@ impl Options {
                 _ if a.starts_with('-') || o.world.is_some() => bail!("unbekannte Angabe `{a}`\n{USAGE}"),
                 _ => o.world = Some(a.into()),
             }
+        }
+        // Gleich, in welcher Reihenfolge sie dastehen, wie bei `rr`: Einzelne Schalter gelten über Stimmung und Güte.
+        if let Some(name) = mood {
+            renderer::fields::light::set_mood(&mut o.switches, &name).map_err(anyhow::Error::msg)?;
+        }
+        if let Some(name) = quality {
+            renderer::set_quality(&mut o.switches, &name).map_err(anyhow::Error::msg)?;
+        }
+        for set in sets {
+            o.switches.set_from_arg(&set).map_err(anyhow::Error::msg)?;
         }
         let orbit = o.orbit;
         o.still = stills.map(|out| still::Still { out, size, time, orbit, timings });
@@ -826,5 +832,19 @@ impl State {
             self.ui.frame_time(since * 1e3 / self.counted.0 as f32);
             self.counted = (0, now);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `--set` gilt über Stimmung und Güte, gleich was zuerst dasteht: `rr` macht es ebenso.
+    #[test]
+    fn single_switches_win_over_moods_in_any_order() {
+        let parse = |text: &str| Options::parse(text.split(' ').map(String::from)).unwrap().switches;
+        let first = parse("--set exposure=2 --mood abend --quality film");
+        assert_eq!(first.values(), parse("--quality film --mood abend --set exposure=2").values());
+        assert_eq!((first.get("exposure"), first.get("sun_elevation")), (2.0, 13.5));
     }
 }

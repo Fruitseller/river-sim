@@ -1662,7 +1662,8 @@ mod tests {
         let _ = std::fs::remove_file(log);
     }
 
-    /// Nach dem Start im Schauer regnet es wieder, sobald L einmal herum ist, auch in Ständen, die dazwischen entstanden.
+    /// Nach dem Start im Schauer steht der Regen wieder an, sobald L einmal herum ist. Jeder Stand, der dazwischen
+    /// bestellt wird, bekommt ihn in seine Shader.
     #[test]
     fn rain_returns_after_all_moods() {
         if std::env::var_os("RR_GPU_TESTS").is_none() {
@@ -1674,7 +1675,8 @@ mod tests {
         for _ in KEY_MOODS {
             game.next_mood();
             assert!(!game.shown.as_ref().unwrap().renderer.switches.on("shower"), "Regen in einer anderen Stimmung");
-            assert!(game.worker.switches.on("shower"), "der nächste Stand kann nicht mehr regnen");
+            let shader = renderer::fields::light::weather_wgsl(&game.worker.switches);
+            assert!(shader.contains("SHOWER_BUILT: bool = true"), "der nächste Stand kann nicht mehr regnen");
         }
         game.next_mood();
         assert!(game.shown.as_ref().unwrap().renderer.switches.on("shower"), "der Regen bleibt aus");
