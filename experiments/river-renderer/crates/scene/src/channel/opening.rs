@@ -34,8 +34,6 @@ const FADE: f32 = 4.0;
 /// So weit (Zellen) neben dem alten Wasser liegt neues Bett; näher ist es ein wandernder Lauf,
 /// der im gewöhnlichen Gang gleitet.
 const APART: [f32; 2] = [0.5, 2.5];
-/// Weniger weit (Welt) verschoben gilt ein Lauf als einer, der an seinem Ort bleibt, wie in `drift::moves`.
-const STAYS: [f32; 2] = [0.05, 0.2];
 /// Kleinere Läufe (Zellen Einzugsgebiet) öffnen kein Bett.
 const FLOW: [f32; 2] = [300.0, 900.0];
 
@@ -153,7 +151,7 @@ pub(super) fn field(input: &Input, before: &Wet, old: &Before, now: &[Vec<Statio
     // Ein Lauf, der an seinem Ort bleibt, ist an beiden Enden nass: Zwischen ihnen hält ihn die gemeinsame Uhr nass,
     // die eines Betts daneben senkte seinen Spiegel vor seinem Boden.
     for (s, m) in now.iter().zip(moves).flat_map(|(run, moves)| run.iter().zip(moves)) {
-        let w = m.1 * (1.0 - smoothstep(STAYS[0], STAYS[1], m.0[0].hypot(m.0[1])));
+        let w = m.1 * drift::stands(m.0);
         if w > 0.0 && s.speed > 0.0 {
             let c = [0, 1].map(|c| (s.pos[c] - input.origin[c]) / input.cell);
             let half = s.half[0].max(s.half[1]) / input.cell;
@@ -178,9 +176,9 @@ pub(super) fn field(input: &Input, before: &Wet, old: &Before, now: &[Vec<Statio
         // Wo vorher Land lag, trägt kein altes Wasser die neue Rinne: Sie geht nach ihrer eigenen Uhr auf, auch auf
         // dem Weg eines wandernden Laufs. Sonst bliebe ein Arm, über den er nur hinwegzieht, bis zuletzt zu. In dessen
         // neuem Bett nicht: Dort ist sie offen, ehe das Ufer kommt, sonst stünde altes Land im Fluss.
-        let dry = t.rill * smoothstep(0.0, 1.0, before.distance([i, j])) * (1.0 - smoothstep(0.4, 0.8, inner));
+        let dry = smoothstep(0.0, 1.0, before.smooth_distance([i, j])) * (1.0 - smoothstep(0.4, 0.8, inner));
         // Im alten Wasser steht die Rinne offen, bis das Ufer sie erreicht: Danach zeigt sie das neue Hauptbett.
-        let due = lerp(1.0 - moved * (1.0 - arrives.clamp(0.05, 1.0)), 1.0, dry);
+        let due = lerp(1.0 - moved * (1.0 - arrives.clamp(0.05, 1.0)), 1.0, t.rill * dry);
         let start = t.start.min((1.0 - DURATION) * due);
         let takes = DURATION.min(due - start);
         // Ein Anschluss, den kein Lauf mitnimmt, bleibt auch neben einem wandernden Lauf offen, bis der neue
@@ -291,6 +289,16 @@ impl Wet {
         let [i, j] = c.map(|v| (v.round().max(0.0) as usize).min(self.n - 1));
         self.beside[j * self.n + i]
     }
+
+    /// Dasselbe bilinear, für Felder: Gerundet spränge ihre Uhr am alten Ufer von Zelle zu Zelle.
+    fn smooth_distance(&self, c: [f32; 2]) -> f32 {
+        let [(i, u), (j, v)] = c.map(|v| {
+            let v = v.clamp(0.0, self.n as f32 - 1.001);
+            (v as usize, v.fract())
+        });
+        let row = |j: usize| lerp(self.beside[j * self.n + i], self.beside[j * self.n + i + 1], u);
+        lerp(row(j), row(j + 1), v)
+    }
 }
 
 /// Texel (`fine` je Zelle) im Umkreis `r` (Zellen) um `c` mit ihrem Abstand.
@@ -391,14 +399,19 @@ mod tests {
     fn the_field_has_no_steps() {
         let input = input();
         let old = run(0.0);
-        let Opening { size, beds, .. } = field(&input, &old, &[run(20.0)], &[still()]);
+        let field = field(&input, &old, &[run(20.0)], &[still()]);
+        assert!(steps(&field) < 0.12, "Sprung von {} zwischen zwei Texeln", steps(&field));
+        let mut v = field.beds.iter().map(|t| t.map(from_half));
+        assert!(v.all(|[s, d]| s >= 0.0 && s + d <= 1.0 + 1e-3));
+    }
+
+    /// Größter Sprung von Beginn oder Dauer zwischen zwei Texeln.
+    fn steps(Opening { size, beds, .. }: &Opening) -> f32 {
         let v: Vec<[f32; 2]> = beds.iter().map(|t| t.map(from_half)).collect();
-        let most = (0..size * (size - 1)).filter(|k| k % size + 1 < size).fold(0.0f32, |m, k| {
+        (0..size * (size - 1)).filter(|k| k % size + 1 < *size).fold(0.0f32, |m, k| {
             let step = |a: usize| (0..2).map(|c| (v[k][c] - v[a][c]).abs()).fold(0.0, f32::max);
             m.max(step(k + 1)).max(step(k + size))
-        });
-        assert!(most < 0.12, "Sprung von {most} zwischen zwei Texeln");
-        assert!(v.iter().all(|[s, d]| *s >= 0.0 && s + d <= 1.0 + 1e-3));
+        })
     }
 
     #[test]
@@ -511,6 +524,8 @@ mod tests {
         let at = |z, clock| progress(&field, 60.0, z, clock);
         assert!(at(46.0, 0.1) < 0.1 && at(46.0, 0.55) > 0.99, "im Arm: {} {}", at(46.0, 0.1), at(46.0, 0.55));
         assert!((at(40.0, 0.5) - 0.5).abs() < 0.1, "im alten Wasser: {}", at(40.0, 0.5));
+        // Die Rinne ist schmal, ihre Flanke steiler als die eines Betts.
+        assert!(steps(&field) < 0.25, "Sprung von {} zwischen zwei Texeln", steps(&field));
     }
 
     /// Rückt ein breiter Fluss nur wenig, ist sein Ufer früh an seiner neuen Mitte. Bis dahin ist die Rinne eines

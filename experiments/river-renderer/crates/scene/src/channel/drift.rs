@@ -107,6 +107,11 @@ fn wide(s: &Station) -> f32 {
     s.half[0] + s.half[1]
 }
 
+/// Wie sehr ein Lauf mit diesem Versatz (Welt) an seinem Ort bleibt, 0…1.
+pub(super) fn stands(by: [f32; 2]) -> f32 {
+    1.0 - smoothstep(0.05, 0.2, by[0].hypot(by[1]))
+}
+
 /// Je Lauf und Stützpunkt, woher er kommt.
 pub(super) fn moves(before: &Before, now: &[Vec<Station>]) -> Vec<Vec<Move>> {
     now.iter()
@@ -132,7 +137,7 @@ pub(super) fn moves(before: &Before, now: &[Vec<Station>]) -> Vec<Vec<Move>> {
                     };
                     let long = f32::from(raw.len() > 2 * SMOOTH);
                     let moves = long * end(from > 0, i) * end(to < run.len(), raw.len() - 1 - i);
-                    let stands = 1.0 - smoothstep(0.05, 0.2, mean[0].hypot(mean[1]));
+                    let stands = stands(mean);
                     out[from + i] = (mean, moves.max(stands));
                 }
                 from = to;
