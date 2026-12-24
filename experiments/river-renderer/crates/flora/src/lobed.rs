@@ -115,7 +115,9 @@ pub(crate) fn plan(s: &Lobed, mature_height: f32, age: f32, seed: u64) -> Plan {
         let reach = if i == 0 {
             0.0
         } else {
-            (envelope((y - base) / (height - base)) - size * 0.72).max(size * 0.25) * inner * r.range(1.0 - 0.26 * s.rough, 1.0 + 0.18 * s.rough)
+            (envelope((y - base) / (height - base)) - size * 0.72).max(size * 0.25)
+                * inner
+                * r.range(1.0 - 0.26 * s.rough, 1.0 + 0.18 * s.rough)
         };
         let centre = Vec3::Y * y + out * reach + lean * (y / height).powi(2);
 

@@ -76,7 +76,11 @@ pub const SWITCHES: &[Switch] = &[
         default: 8.0,
         doc: "Einlauf vor dem ersten Bild (s), nur ohne Deckel (Standbild, Film)",
     },
-    Switch { name: "water_rainbow", default: 1.0, doc: "Regenbogen in besonnter Gischt, 42° um den Gegenpunkt der Sonne (Stärke)" },
+    Switch {
+        name: "water_rainbow",
+        default: 1.0,
+        doc: "Regenbogen in besonnter Gischt, 42° um den Gegenpunkt der Sonne (Stärke)",
+    },
     Switch { name: "water_splash", default: 1.0, doc: "Nasser, dunkler Fels um Fälle und Schnellen (Stärke)" },
     Switch { name: "water_spray", default: 1.0, doc: "Gischt an Fällen, Aufschlägen und Felsküsten (Stärke)" },
     Switch { name: "water_veil", default: 1.0, doc: "Fetzen fallenden Wassers vor dem Fels (Deckung)" },

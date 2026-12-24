@@ -415,7 +415,13 @@ impl Synth {
         }
         let maps = self.view("synth maps", self.res, F::Rgba8Unorm);
         let params = [0.0, TALUS_SLOPE, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0];
-        self.run(job, "cs_final", &[&height, &flow, &cone, &base, &self.mask, &self.bed, &self.province], &[&spare, &maps], params);
+        self.run(
+            job,
+            "cs_final",
+            &[&height, &flow, &cone, &base, &self.mask, &self.bed, &self.province],
+            &[&spare, &maps],
+            params,
+        );
         // Ab hier ist die Höhe der letzten Stufe verbraucht, ihr Platz nimmt das Ergebnis auf.
         for ([sigma, least], (from, to)) in SETTLE.into_iter().zip([(&spare, &height), (&height, &spare)]) {
             self.run(job, "cs_excess", &[from, &base, &fixed], &[&bind[0]], none);

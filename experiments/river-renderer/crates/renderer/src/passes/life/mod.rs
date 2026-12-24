@@ -22,7 +22,9 @@ const FLIES: u32 = 60;
 
 /// `generated/life.wgsl`
 pub fn wgsl() -> String {
-    format!("const LIFE_GULLS: u32 = {GULLS}u;\nconst LIFE_POLLEN: u32 = {POLLEN}u;\nconst LIFE_LEAVES: u32 = {LEAVES}u;\n")
+    format!(
+        "const LIFE_GULLS: u32 = {GULLS}u;\nconst LIFE_POLLEN: u32 = {POLLEN}u;\nconst LIFE_LEAVES: u32 = {LEAVES}u;\n"
+    )
 }
 
 pub struct LifePass {

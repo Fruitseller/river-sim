@@ -77,13 +77,7 @@ pub struct Targets {
 }
 
 impl Targets {
-    pub fn new(
-        device: &wgpu::Device,
-        layouts: &Layouts,
-        size: [u32; 2],
-        output: [u32; 2],
-        view: [u32; 2],
-    ) -> Targets {
+    pub fn new(device: &wgpu::Device, layouts: &Layouts, size: [u32; 2], output: [u32; 2], view: [u32; 2]) -> Targets {
         use wgpu::TextureUsages as U;
         let target = |label, format, extra: U| {
             device
