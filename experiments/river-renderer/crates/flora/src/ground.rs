@@ -273,7 +273,7 @@ impl Bed {
                     self.near.push(stem);
                     self.head(top, 0.0105, petal);
                 }
-                // Grob: nur jede dritte Blüte, ohne Stängel.
+                // Grob: nur jede zweite Blüte, ohne Stängel.
                 let heads: Vec<Blade> = self.near[from..].iter().copied().filter(|b| b.outline == PETALS).collect();
                 self.far.extend(heads.iter().step_by(2).map(|b| Blade { outline: KITE, width: b.width * 1.7, ..*b }));
             }

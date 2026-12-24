@@ -43,7 +43,6 @@ fn meshes_are_valid_and_small() {
 
 #[test]
 fn crowns_are_connected_elements() {
-    // Weniger Elemente als Kronen + Sockel darf es nicht geben, mehr auch nicht.
     let count = |m: &Mesh| {
         let mut parent: Vec<usize> = (0..m.vertices.len()).collect();
         fn root(p: &mut [usize], mut k: usize) -> usize {
