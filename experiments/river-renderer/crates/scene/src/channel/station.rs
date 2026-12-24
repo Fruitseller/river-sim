@@ -66,7 +66,12 @@ const SHORTEST: usize = 12;
 pub(super) fn build(input: &Input, quality: &Quality, lines: &[Line]) -> Vec<Vec<Station>> {
     let mut out: Vec<Vec<Station>> = Vec::with_capacity(lines.len());
     let mut taken = Taken { n: input.n * 4, mask: vec![false; input.n * input.n * 16] };
-    for l in lines {
+    // Erst die Flüsse und ihre Anschlüsse: Bäche, die sonst in deren Bett lägen, enden dann an ihnen.
+    let brooks = lines.iter().position(|l| l.peak() < BRANCH_MIN_Q).unwrap_or(lines.len());
+    for (k, l) in lines.iter().enumerate() {
+        if k == brooks {
+            close_gaps(input, quality, &mut out, &mut taken);
+        }
         // Fremde Läufe, die im Stück `between` enden, ohne dass sie einer weiterführt: Ort (Zellen) und Abfluss.
         let dead_ends = |between: &[[f32; 2]]| -> Vec<([f32; 2], f32)> {
             let last = out.iter().enumerate().map(|(k, r)| (k, r.last().unwrap()));
@@ -84,7 +89,9 @@ pub(super) fn build(input: &Input, quality: &Quality, lines: &[Line]) -> Vec<Vec
             }
         }
     }
-    close_gaps(input, quality, &mut out);
+    if brooks == lines.len() {
+        close_gaps(input, quality, &mut out, &mut taken);
+    }
     out
 }
 
@@ -111,7 +118,8 @@ fn in_cells(input: &Input, s: &Station) -> [f32; 2] {
 
 /// Flüsse, die an Land enden, ohne dass einer sie weiterführt, folgen dem D8-Weg der Sim bis in den nächsten: Der
 /// Lauf der Mäander hinkt dem Flussnetz bis zu 1000 Jahre nach, dazwischen klafft sonst ein Stück ohne Wasser.
-fn close_gaps(input: &Input, quality: &Quality, rivers: &mut Vec<Vec<Station>>) {
+fn close_gaps(input: &Input, quality: &Quality, rivers: &mut Vec<Vec<Station>>, taken: &mut Taken) {
+    let mut ways: Vec<Way> = Vec::new();
     for k in 0..rivers.len() {
         let last = *rivers[k].last().unwrap();
         let end = in_cells(input, &last);
@@ -119,14 +127,37 @@ fn close_gaps(input: &Input, quality: &Quality, rivers: &mut Vec<Vec<Station>>) 
         if last.discharge < BRANCH_MIN_Q || lake || at_sea(input, end) || leads_on(input, rivers, k, end) {
             continue;
         }
-        let Some(pts) = way_on(input, rivers, k, end, last.level) else { continue };
+        // Enden mehrere am selben Ort, führt ein Weg alle weiter.
+        if ways.iter().any(|w| dist(w.line.pts[0], end) < 1.0) {
+            continue;
+        }
+        let Some((pts, into)) = way_on(input, rivers, &ways, k, end, last.level) else { continue };
         let q = rivers.iter().map(|r| r.last().unwrap()).filter(|s| dist(in_cells(input, s), end) < 1.0);
-        let q = vec![q.map(|s| s.discharge).sum::<f32>(); pts.len()];
-        if let Some(r) = river(input, quality, &resample(&pts, &q, 10), rivers) {
+        let q: f32 = q.map(|s| s.discharge).sum();
+        // Mündet er in einen anderen Weg, trägt ihn der ab dort mit, und alle, in die er weiterläuft.
+        let mut next = into;
+        while let Some((w, at)) = next {
+            ways[w].line.q[at..].iter_mut().for_each(|v| *v += q);
+            next = ways[w].into;
+        }
+        ways.push(Way { line: Line { q: vec![q; pts.len()], pts }, into });
+    }
+    for Way { line, .. } in ways {
+        if let Some(r) = river(input, quality, &resample(&line.pts, &line.q, 10), rivers) {
+            taken.mark(input, &r);
             rivers.push(r);
         }
     }
 }
+
+/// Anschluss eines Flusses an den nächsten, und wo er in einen früheren mündet.
+struct Way {
+    line: Line,
+    into: Option<OnWay>,
+}
+
+/// Nummer eines Wegs und Punkt darauf.
+type OnWay = (usize, usize);
 
 /// Ragt zwischen zwei Orten (Zellen) kein Rücken über das Wasser auf Höhe `level` (Welt)?
 fn clear_between(input: &Input, a: [f32; 2], b: [f32; 2], level: f32) -> bool {
@@ -138,14 +169,25 @@ fn clear_between(input: &Input, a: [f32; 2], b: [f32; 2], level: f32) -> bool {
 }
 
 /// D8-Weg vom Ende `end` des Laufs `k` mit dem Spiegel `level` bis in einen anderen Fluss, ins Meer oder in die Senke.
-fn way_on(input: &Input, rivers: &[Vec<Station>], k: usize, end: [f32; 2], level: f32) -> Option<Vec<[f32; 2]>> {
+/// Mündet er in einen von `ways`, dazu die Stelle.
+fn way_on(
+    input: &Input,
+    rivers: &[Vec<Station>],
+    ways: &[Way],
+    k: usize,
+    end: [f32; 2],
+    level: f32,
+) -> Option<(Vec<[f32; 2]>, Option<OnWay>)> {
     let mut pts = vec![end];
     let others = rivers.iter().enumerate().filter(|(o, _)| *o != k).flat_map(|(_, r)| &r[..r.len() - 1]);
-    let joins: Vec<_> = others
-        .filter(|s| s.discharge >= BRANCH_MIN_Q)
-        .map(|s| (in_cells(input, s), reach(input, s).max(COVER)))
-        .filter(|&(at, _)| dist(at, end) > 2.0)
-        .collect();
+    // Nicht in den Oberlauf eines anderen: Der führte sein Wasser nicht weiter.
+    let others = others.filter(|s| s.discharge >= BRANCH_MIN_Q);
+    let others = others.map(|s| (in_cells(input, s), reach(input, s).max(COVER), None));
+    let earlier = ways
+        .iter()
+        .enumerate()
+        .flat_map(|(w, way)| way.line.pts.iter().enumerate().map(move |(i, &at)| (at, COVER, Some((w, i)))));
+    let joins: Vec<_> = others.chain(earlier).filter(|&(at, ..)| dist(at, end) > 2.0).collect();
     // Was hinter einem Rücken fließt, ist das Wasser eines anderen Tals.
     let open = |c: &usize| clear_between(input, end, [(c % input.n) as f32, (c / input.n) as f32], level);
     let mut cell = around(input, end, COVER).filter(open).max_by(|&a, &b| input.area[a].total_cmp(&input.area[b]))?;
@@ -153,18 +195,19 @@ fn way_on(input: &Input, rivers: &[Vec<Station>], k: usize, end: [f32; 2], level
         let p = [(cell % input.n) as f32, (cell / input.n) as f32];
         pts.push(p);
         // Die Rinne der Sim liegt oft neben dem Fluss, in den sie führt.
-        let into = |&&(at, reach): &&([f32; 2], f32)| dist(at, p) < reach && clear_between(input, p, at, input.h[cell]);
-        if let Some(&(at, _)) = joins.iter().find(into) {
+        let near = joins.iter().filter(|&&(at, reach, _)| dist(at, p) < reach);
+        let near = near.filter(|&&(at, ..)| clear_between(input, p, at, input.h[cell]));
+        if let Some(&(at, _, way)) = near.min_by(|a, b| dist(a.0, p).total_cmp(&dist(b.0, p))) {
             pts.push(at);
-            return Some(pts);
+            return Some((pts, way));
         }
         if input.h[cell] < input.sea || pts.len() > 4 * input.n {
-            return Some(pts);
+            return Some((pts, None));
         }
         match usize::try_from(input.receiver[cell]) {
             Ok(next) if next != cell => cell = next,
             // Ohne Weg weiß die Sim hier von keinem Abfluss.
-            _ => return (pts.len() > SHORTEST).then_some(pts),
+            _ => return (pts.len() > SHORTEST).then_some((pts, None)),
         }
     }
 }

@@ -6,6 +6,7 @@ use super::station::width_cells;
 use super::{Input, Params, noise, smoothstep};
 use crate::{Scene, SceneError};
 
+#[derive(Clone)]
 pub struct Line {
     pub pts: Vec<[f32; 2]>,
     /// Abfluss je Punkt (Zellen).
@@ -13,7 +14,7 @@ pub struct Line {
 }
 
 impl Line {
-    fn peak(&self) -> f32 {
+    pub fn peak(&self) -> f32 {
         self.q.iter().copied().fold(0.0, f32::max)
     }
 }

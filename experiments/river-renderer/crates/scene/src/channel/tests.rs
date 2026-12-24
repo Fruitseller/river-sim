@@ -407,3 +407,33 @@ fn a_river_that_takes_in_two_larger_ones_carries_both() {
         assert!(after.any(|(at, q)| (at - 60.0).abs() < 3.0 && (q - between).abs() < 1.0), "zweiter bei {x}");
     }
 }
+
+/// Führt der Weg eines Flusses durch das Bett eines Bachs, nimmt er ihn auf: Zwei Spiegel lägen sonst übereinander.
+#[test]
+fn a_river_on_its_way_takes_the_bed_of_a_brook() {
+    let mut way: Vec<[usize; 2]> = (10..=60).map(|i| [i, 30]).collect();
+    way.extend((31..=64).map(|j| [60, j]));
+    way.extend((61..127).map(|i| [i, 64]));
+    let lines = [line([10.0, 30.0], [40.0, 30.0], 3000.0), line([5.0, 64.0], [124.0, 64.0], 500.0)];
+    let rivers = built(&slope(&way), &lines);
+    assert_eq!([flows(&rivers, [40.0, 64.0]), flows(&rivers, [90.0, 64.0])], [500.0, 3000.0]);
+    let near = |r: &&Vec<Station>| r.iter().any(|s| (s.pos[0] / CELL - 90.0).abs() < 1.0 && s.pos[1] / CELL > 60.0);
+    assert_eq!(rivers.iter().filter(near).count(), 1, "zwei Läufe in einem Bett");
+}
+
+/// Treffen sich die Wege zweier Flüsse vor dem nächsten, führt das gemeinsame Stück das Wasser beider.
+#[test]
+fn two_rivers_that_meet_on_their_way_flow_on_together() {
+    let mut way: Vec<[usize; 2]> = (10..=60).map(|i| [i, 30]).collect();
+    way.extend((31..=90).map(|j| [60, j]));
+    way.extend((61..127).map(|i| [i, 90]));
+    let mut input = slope(&way);
+    for i in 10..60 {
+        (input.area[50 * input.n + i], input.receiver[50 * input.n + i]) = (12_000.0, (50 * input.n + i + 1) as i32);
+    }
+    let [first, second] = [line([10.0, 30.0], [40.0, 30.0], 3000.0), line([10.0, 50.0], [40.0, 50.0], 2000.0)];
+    for lines in [[first.clone(), second.clone()], [second, first]] {
+        let rivers = built(&input, &lines);
+        assert_eq!([flows(&rivers, [60.0, 42.0]), flows(&rivers, [60.0, 75.0])], [3000.0, 5000.0]);
+    }
+}
