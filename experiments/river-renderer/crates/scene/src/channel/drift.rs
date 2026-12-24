@@ -68,12 +68,17 @@ impl Before {
     /// Abstand (Welt) von `s` zum nächsten Lauf, der fast so breit ist wie er, bis `FAR`: zur Mitte und zum Wasser.
     /// Ein Rinnsal, das in seinem Bett zurückbleibt, führt ihn nicht weiter.
     pub fn beside(&self, s: &Station) -> [f32; 2] {
+        self.near(s, 0.7 * wide(s))
+    }
+
+    /// Dasselbe für jeden Lauf, der breiter ist als `least` (Welt).
+    pub fn near(&self, s: &Station, least: f32) -> [f32; 2] {
         let [i, j] = self.bin(s.pos);
         (j - 1..=j + 1)
             .flat_map(|j| (i - 1..=i + 1).map(move |i| [i, j]))
             .filter(|b| b.iter().all(|c| (0..self.side).contains(c)))
             .flat_map(|[i, j]| &self.bins[(j * self.side + i) as usize])
-            .filter(|o| wide(o) > 0.7 * wide(s))
+            .filter(|o| wide(o) > least)
             .map(|o| ((o.pos[0] - s.pos[0]).hypot(o.pos[1] - s.pos[1]), o.half[0].max(o.half[1])))
             .fold([FAR; 2], |[mid, edge], (d, half)| [mid.min(d), edge.min((d - half).max(0.0))])
     }

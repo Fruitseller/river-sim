@@ -858,7 +858,9 @@ fn fs_main(in: FullscreenOut) -> Out {
     var opens = 0.0;
     if (own_bed > 0.0 && !open_sea) {
         let shore = channel_at(drifted(plane.xz, shift, settled).zw).shore;
-        let comes = smoothstep(0.0, 0.3, own_bed) * smoothstep(0.0, 0.05, edge.shore - shore) * (1.0 - narrow);
+        // Anfangs steht das Wasser noch wie im vorigen Stand, dort gilt dessen Uferlinie.
+        let comes = smoothstep(0.0, 0.3, own_bed) * smoothstep(0.0, 0.05, edge.shore - shore) * (1.0 - narrow)
+            * smoothstep(0.0, 0.1, settled);
         edge.shore = mix(edge.shore, shore, comes);
         opens = comes * (1.0 - smoothstep(0.8, 1.0, settled));
     }

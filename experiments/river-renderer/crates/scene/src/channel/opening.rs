@@ -37,6 +37,9 @@ const APART: [f32; 2] = [0.5, 2.5];
 /// Kleinere Läufe (Zellen Einzugsgebiet) öffnen kein Bett.
 const FLOW: [f32; 2] = [300.0, 900.0];
 
+/// Kante (Zellen) der Kacheln, nach denen `field` ruhige Gegenden auslässt.
+const TILE: usize = 16;
+
 /// Kantenlänge des Felds je Sim-Zelle.
 const FINE: usize = 2;
 
@@ -131,7 +134,6 @@ pub(super) fn field(input: &Input, before: &Wet, old: &Before, now: &[Vec<Statio
         }
     }
     let runs = Before::new(input, now.iter().map(|r| &r[..]));
-    let flows = Wet::new(input, now.iter().map(|r| &r[..]));
     // Woher die wandernden Läufe kommen, nur ihre Mitte: Das Bett, das stehen bleibt, überlappt den Anfang des
     // wandernden, sonst risse beides beim Auseinanderlaufen ab.
     let sources: Vec<Station> = (now.iter().zip(moves))
@@ -147,7 +149,7 @@ pub(super) fn field(input: &Input, before: &Wet, old: &Before, now: &[Vec<Statio
         let half = s.half[0].max(s.half[1]) / input.cell;
         if w > 0.0 {
             let lone = w * smoothstep(APART[0], APART[1], sources.beside(s)[0] / input.cell);
-            let left = w * smoothstep(0.0, 1.0, flows.distance(c));
+            let left = w * smoothstep(0.0, 1.0, runs.near(s, 0.0)[1] / input.cell);
             for (k, d) in around(input.n, FINE, c, half + REACH) {
                 at[k].closes = at[k].closes.max(w * (1.0 - smoothstep(1.0, REACH, d - half)));
                 at[k].water = at[k].water.max(w * (1.0 - smoothstep(0.0, 2.0, d - half)));
@@ -156,13 +158,22 @@ pub(super) fn field(input: &Input, before: &Wet, old: &Before, now: &[Vec<Statio
             }
         }
     }
+    // Kacheln, in denen sich etwas öffnet oder schließt. Die meisten Läufe der Welt liegen in keiner.
+    let tiles = input.n.div_ceil(TILE);
+    let tile = |c: [f32; 2]| c.map(|v| (v.max(0.0) as usize / TILE).min(tiles - 1));
+    let mut busy = vec![false; tiles * tiles];
+    for (k, _) in at.iter().enumerate().filter(|(_, t)| t.opens.max(t.rill).max(t.closes) > 0.0) {
+        busy[k / size / FINE / TILE * tiles + k % size / FINE / TILE] = true;
+    }
     // Ein Lauf, der an seinem Ort bleibt, ist an beiden Enden nass: Zwischen ihnen hält ihn die gemeinsame Uhr nass,
     // die eines Betts daneben senkte seinen Spiegel vor seinem Boden.
     for (s, m) in now.iter().zip(moves).flat_map(|(run, moves)| run.iter().zip(moves)) {
         let w = m.1 * drift::stands(m.0);
-        if w > 0.0 && s.speed > 0.0 {
-            let c = [0, 1].map(|c| (s.pos[c] - input.origin[c]) / input.cell);
-            let half = s.half[0].max(s.half[1]) / input.cell;
+        let c = [0, 1].map(|c| (s.pos[c] - input.origin[c]) / input.cell);
+        let half = s.half[0].max(s.half[1]) / input.cell;
+        let [[i0, j0], [i1, j1]] = [-1.0, 1.0].map(|side| tile(c.map(|v| v + side * (half + FADE))));
+        let near = || (j0..=j1).any(|j| (i0..=i1).any(|i| busy[j * tiles + i]));
+        if w > 0.0 && s.speed > 0.0 && near() {
             for (k, d) in around(input.n, FINE, c, half + FADE) {
                 at[k].stays = at[k].stays.max(w * (1.0 - smoothstep(0.0, 2.5, d - half)));
                 at[k].around = at[k].around.max(w * (1.0 - smoothstep(0.0, FADE, d - half)));
@@ -185,7 +196,11 @@ pub(super) fn field(input: &Input, before: &Wet, old: &Before, now: &[Vec<Statio
         // Wo vorher Land lag, trägt kein altes Wasser die neue Rinne: Sie geht nach ihrer eigenen Uhr auf, auch auf
         // dem Weg eines wandernden Laufs. Sonst bliebe ein Arm, über den er nur hinwegzieht, bis zuletzt zu. In dessen
         // neuem Bett nicht: Dort ist sie offen, ehe das Ufer kommt, sonst stünde altes Land im Fluss.
-        let dry = smoothstep(0.0, 1.0, before.smooth_distance([i, j])) * (1.0 - smoothstep(0.4, 0.8, inner));
+        let dry = if t.rill > 0.0 {
+            smoothstep(0.0, 1.0, before.smooth_distance([i, j])) * (1.0 - smoothstep(0.4, 0.8, inner))
+        } else {
+            0.0
+        };
         // Im alten Wasser steht die Rinne offen, bis das Ufer sie erreicht: Danach zeigt sie das neue Hauptbett.
         let due = lerp(1.0 - moved * (1.0 - arrives.clamp(0.05, 1.0)), 1.0, t.rill * dry);
         let start = t.start.min((1.0 - DURATION) * due);
