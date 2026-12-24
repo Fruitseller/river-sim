@@ -52,8 +52,9 @@ fn bed_share(bed: vec2<f32>) -> f32 {
     return clamp((1.0 - bed.y) / (1.0 - OPENING_DURATION), 0.0, 1.0);
 }
 
-// Wie lange (Anteil des Übergangs) das Bett zur Uhr `now` schon auf- oder zugeht. Im Texel steht sein Beginn mit
-// `bed_share` gewichtet, sonst begänne es an seinem Rand früher als in der Mitte.
+// Wie lange (Anteil des Übergangs) ein verlassenes Bett zur Uhr `now` schon zugeht. Im Texel steht sein Beginn mit
+// `bed_share` gewichtet, sonst begänne es an seinem Rand früher als in der Mitte. Das setzt seine Dauer voraus, immer
+// `OPENING_DURATION`: Am Saum zu einem neuen Bett, das schneller aufgeht, kommt der Beginn etwas zu früh heraus.
 fn bed_age(bed: vec2<f32>, now: f32) -> f32 {
     return now - bed.x / max(bed_share(bed), 1e-3);
 }

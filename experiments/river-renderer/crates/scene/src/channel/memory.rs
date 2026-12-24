@@ -7,6 +7,8 @@
 //! abgeschnittenen Schleife wird im selben Bett stehendes Wasser. Einwachsende und versiegende
 //! Arme sind gewöhnliche Läufe, Bett, Kies und Bewuchs folgen also von selbst.
 
+use std::cell::LazyCell;
+
 use super::network::dist;
 use super::station::{Station, WIDTH_CAP_CELLS};
 use super::{Input, lerp, smoothstep};
@@ -258,7 +260,7 @@ impl Memory {
                 *lag = grow(r, input, &old, &fresh, (before, year));
             }
             let now = Near::new(input, rivers.iter().map(|r| (&r[..], Default::default())));
-            let goal = Near::new(input, goal.iter().map(|r| (&r[..], Default::default())));
+            let goal = LazyCell::new(|| Near::new(input, goal.iter().map(|r| (&r[..], Default::default()))));
             dry = dried(&self.shown, input, &now, &goal, (year - before) as f32);
         }
         self.year = Some(year);
@@ -458,8 +460,15 @@ fn keep_phase(river: &mut [Station], was: &[Was]) {
 
 /// Strecken von `shown`, die kein Lauf des neuen Stands mehr deckt, um `passed` Jahre
 /// weiter versiegt. Ohne vergangene Zeit hat der Pinsel den Lauf verlegt: das Wasser ist sofort
-/// weg, sein Kies bleibt liegen. `goal`: die Läufe des neuen Stands, wie sie ausgewachsen liegen.
-fn dried(shown: &[Run], input: &Input, now: &Near, goal: &Near, passed: f32) -> Vec<Run> {
+/// weg, sein Kies bleibt liegen. `goal`: die Läufe des neuen Stands, wie sie ausgewachsen liegen; gefragt wird nur, wo
+/// ein großer eben erst trockenfällt.
+fn dried<'a>(
+    shown: &[Run],
+    input: &Input,
+    now: &Near,
+    goal: &LazyCell<Near<'a>, impl FnOnce() -> Near<'a>>,
+    passed: f32,
+) -> Vec<Run> {
     let mut out = Vec::new();
     for run in shown {
         // Ein schmaler Bach im breiten Bett deckt es nicht.
@@ -495,7 +504,7 @@ fn dried(shown: &[Run], input: &Input, now: &Near, goal: &Near, passed: f32) -> 
             // Lässt die Sim nebenan selbst einen Altarm stehen, ist dort das Wasser der Schleife. Einer, der zu schmal
             // ist, um das Bett zu decken, liegt im Tümpel: Im Raster ist beides eine Fläche.
             let beside = [range.start.checked_sub(1), Some(range.end)].into_iter().flatten();
-            let oxbow = beside.filter_map(|i| goal.find(run.stations.get(i)?, 0.6)).any(|(o, _)| o.speed <= 0.0);
+            let oxbow = || beside.filter_map(|i| goal.find(run.stations.get(i)?, 0.6)).any(|(o, _)| o.speed <= 0.0);
             let full = match &run.full[..] {
                 [] => run.stations[wide.clone()].iter().map(|s| [0, 1].map(|c| s.half[c] + s.bar[c])).collect(),
                 full => full[wide.clone()].to_vec(),
@@ -505,7 +514,7 @@ fn dried(shown: &[Run], input: &Input, now: &Near, goal: &Near, passed: f32) -> 
             let kept = (-since / (3.0 * DRY)).exp();
             let calm: Vec<f32> = match run.dry {
                 true => Vec::new(),
-                false if oxbow => vec![0.0; m],
+                false if arm.stations.iter().all(|s| large(s) == 0.0) || oxbow() => vec![0.0; m],
                 false => arm.stations.iter().map(|s| large(s) * goal.free(s)).collect(),
             };
             let pools = calm.iter().zip(&arm.stations).map(|(c, s)| c * smoothstep(0.45, 0.15, s.riffle)).collect();
