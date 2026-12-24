@@ -228,9 +228,9 @@ fn towers(origin: vec3<f32>, dir: vec3<f32>, limit: f32) -> Layer {
         let p = origin + dir * t;
         let fine_step = max(0.7, 2.2 * pixel * t) / march_fine();
         let d = tower_distance(p);
-        if (d > TOWER_DETAIL) {
+        if (d.x > TOWER_DETAIL) {
             before = t;
-            t += max(0.72 * (d - TOWER_DETAIL), 1.2 * fine_step);
+            t += max(0.72 * (d.x - TOWER_DETAIL), 1.2 * fine_step);
             solid = false;
             continue;
         }
@@ -276,11 +276,14 @@ fn towers(origin: vec3<f32>, dir: vec3<f32>, limit: f32) -> Layer {
             let depth = near * TOWER_SIGMA + tower_sun_depth(q + s * reach) + cloud_sun_depth(q);
             let h = clamp((q.y - base) / TOWER_THICK, 0.0, 1.0);
             // Oben offener Himmel, unten der Schein von Horizont und Meer; in Kerben weniger.
-            let open = mix(0.45, 1.0, exp(-0.25 * max(-dq, 0.0)));
+            let open = mix(0.45, 1.0, exp(-0.25 * max(-dq.x, 0.0)));
             let under = 1.0 - smoothstep(0.0, 0.35, h);
             let around = sky_irradiance(vec3<f32>(0.0, 1.0, 0.0)) * mix(0.22, 0.62, sqrt(h)) * open
                 + low * (0.03 + 0.12 * under) * sw(SW_CLOUD_WARM);
-            source = sun_light(q.y) * PI * tower_scatter(depth, mu) * sw(SW_CLOUD_LIGHT) * 2.0 + around;
+            // Mit der Sonne im Rücken wirft eine Wolke kaum mehr zurück als ein weißes Blatt, gegen die Sonne leuchtet ihr
+            // Saum. Mit vollem Licht aus jeder Richtung wäre jeder Turm eine einzige gelbe Fläche.
+            let front = mix(0.6, 1.0, smoothstep(-0.4, 0.7, mu));
+            source = sun_light(q.y) * PI * tower_scatter(depth, mu) * sw(SW_CLOUD_LIGHT) * 2.0 * front + around;
         }
         let through = exp(-density * TOWER_SIGMA * dt);
         let w = out.transmit * (1.0 - through);

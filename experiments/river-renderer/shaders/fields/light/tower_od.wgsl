@@ -31,7 +31,7 @@ fn cs_main(@builtin(global_invocation_id) invocation: vec3<u32>) {
             for (var j = 0; j < steps; j++) {
                 let y = y0 + (f32(j) + 0.5) / f32(steps) * dy;
                 let p = vec3<f32>(at.x + shear.x * y, cloud_base() + y, at.y + shear.y * y);
-                od += smoothstep(2.5, -3.5, tower_distance_at(p, drift)) * TOWER_SIGMA * ds;
+                od += smoothstep(2.5, -3.5, tower_distance_at(p, drift).x) * TOWER_SIGMA * ds;
             }
         }
         textureStore(od_out, vec3<u32>(id.xy, u32(k)), vec4<f32>(min(od, 60.0), 0.0, 0.0, 0.0));

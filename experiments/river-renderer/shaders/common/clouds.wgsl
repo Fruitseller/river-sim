@@ -115,23 +115,24 @@ fn tower_clearing(xz: vec2<f32>) -> f32 {
     return 72.0 * (1.0 - smoothstep(1.5 * half_, 4.0 * half_, d)) + 34.0 * window + 16.0 * (1.0 - sw(SW_CLOUD_TOWERS));
 }
 
-fn tower_distance(p: vec3<f32>) -> f32 {
+// Abstand zur Oberfläche und `tower_clearing` an diesem Ort.
+fn tower_distance(p: vec3<f32>) -> vec2<f32> {
     return tower_distance_at(p, cloud_drift());
 }
 
-fn tower_distance_at(p: vec3<f32>, drift: vec2<f32>) -> f32 {
+fn tower_distance_at(p: vec3<f32>, drift: vec2<f32>) -> vec2<f32> {
     let y = p.y - cloud_base();
     let n = f32(textureDimensions(tower_shape).z);
     // Wo sie schrumpfen, sinken sie zugleich unter das Kondensationsniveau: So bleibt die Basis
     // flach. Nur geschrumpft hingen schiefe Reste ohne Boden am Himmel.
     let c = tower_clearing(p.xz);
     let uvw = vec3<f32>((p.xz - drift) / TOWER_TILE, (clamp((y + max(c, 0.0)) / TOWER_THICK, 0.0, 1.0) * (n - 1.0) + 0.5) / n);
-    return max(textureSampleLevel(tower_shape, samp_wrap, uvw, 0.0).r + 0.45 * c, 0.8 - y);
+    return vec2<f32>(max(textureSampleLevel(tower_shape, samp_wrap, uvw, 0.0).r + 0.45 * c, 0.8 - y), c);
 }
 
-// Tiefe unter der Oberfläche samt Blumenkohl; `fine` 0…1 blendet die kleinen Knollen ein.
-fn tower_inside(p: vec3<f32>, d: f32, fine: f32) -> f32 {
-    if (d > TOWER_DETAIL) {
+// Tiefe unter der Oberfläche samt Blumenkohl; `at` ist `tower_distance(p)`, `fine` 0…1 blendet die kleinen Knollen ein.
+fn tower_inside(p: vec3<f32>, at: vec2<f32>, fine: f32) -> f32 {
+    if (at.x > TOWER_DETAIL) {
         return -1.0;
     }
     let y = p.y - cloud_base();
@@ -140,7 +141,12 @@ fn tower_inside(p: vec3<f32>, d: f32, fine: f32) -> f32 {
     let q = vec3<f32>(p.x - drift.x - 0.12 * y, p.y - 0.10 * frame.time.x, p.z - drift.y);
     let up = smoothstep(0.0, 6.0, y);
     let a = textureSampleLevel(noise_volume, samp_wrap, q / 41.0, 0.0);
-    var inside = -d + (a.g - 0.58) * mix(1.5, 7.0, up) + (a.a - 0.5) * 3.0;
+    var inside = -at.x + (a.g - 0.58) * mix(1.5, 7.0, up) + (a.a - 0.5) * 3.0;
+    // Unten fransen sie aus und werden dünn, sonst stünde am Horizont eine gerade helle Kante. Nicht, wo sie zur Lichtung
+    // hin unter die Basis sinken: Von den letzten Einheiten darüber blieben nur Fetzen. Ihr Schatten (`tower_od`) rechnet
+    // unten weiter mit der vollen Wolke, das fällt bei bis zu 70 Einheiten Höhe nicht auf.
+    let fray = 9.0 * a.b * (1.0 - smoothstep(0.0, 12.0, at.y));
+    inside = min(inside, 0.25 * (y - 0.8 - fray));
     if (fine <= 0.0 || inside < -2.2 || inside > 4.0) {
         return inside;
     }

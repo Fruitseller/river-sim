@@ -269,9 +269,10 @@ Gruppe 1). Bauplan: `research/design-light.md`.
 - **Wolkentürme** (`tower_*` in `common/clouds.wgsl`, `fields/light/tower_shape.wgsl`): dasselbe in
   groß, eine Kachel von 1152 Einheiten mit bis zu 70 Einheiten hohen Türmen. `tower_clearing` hält
   sie von der Insel fern und zur Sonne hin ein Fenster offen. Wo sie schrumpfen, SINKEN sie
-  zugleich unter die Basis: nur geschrumpft hingen schiefe Reste ohne Boden am Himmel. Ihr Schatten
-  steht in `tower_od` und läuft im Takt von `cloud_od`. `cloud_towers` ist die Menge,
-  `cloud_shift` (Vorgabe 280) wählt die Anordnung.
+  zugleich unter die Basis: nur geschrumpft hingen schiefe Reste ohne Boden am Himmel. Frei stehende
+  fransen unten aus, damit am Horizont keine gerade Kante steht. Ihr Schatten steht in `tower_od`,
+  ohne die Fransen, und läuft im Takt von `cloud_od`. `cloud_towers` ist die Menge, `cloud_shift`
+  (Vorgabe 280) wählt die Anordnung.
 - **Wolkenmeer** (`cloud_deck` = Höhe über dem Meer, 0 = aus; Stimmung `morgen`): eine Höhenfläche
   aus ziehenden Wogen im Wolken-Marsch, aus der die Gipfel ragen.
 - **Hangwolken** (`cloud_bank` r, g): wo der Westwind der Simulation feuchte Luft
