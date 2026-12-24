@@ -437,3 +437,15 @@ fn two_rivers_that_meet_on_their_way_flow_on_together() {
         assert_eq!([flows(&rivers, [60.0, 42.0]), flows(&rivers, [60.0, 75.0])], [3000.0, 5000.0]);
     }
 }
+
+/// Auch ein kurzer Anschluss führt weiter: Ein Bach, der über das Ende des Flusses läuft, trägt dessen Wasser nicht noch
+/// einmal daneben her.
+#[test]
+fn a_brook_does_not_carry_a_river_that_flows_on_over_a_short_way() {
+    let way: Vec<[usize; 2]> = (40..=47).map(|i| [i, 64]).collect();
+    let next = line([45.6, 10.0], [45.6, 120.0], 9000.0);
+    let lines = [next, line([5.0, 64.0], [40.0, 64.0], 3000.0), line([40.0, 30.0], [40.0, 100.0], 500.0)];
+    let rivers = built(&slope(&way), &lines);
+    assert!(flows(&rivers, [43.0, 64.0]) >= 3000.0, "der Fluss endet auf der Wiese");
+    assert!(flows(&rivers, [40.0, 90.0]) <= 500.0, "der Bach führt den Fluss noch einmal");
+}

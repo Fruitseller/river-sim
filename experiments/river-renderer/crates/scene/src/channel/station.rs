@@ -95,11 +95,12 @@ pub(super) fn build(input: &Input, quality: &Quality, lines: &[Line]) -> Vec<Vec
     out
 }
 
-/// Führt vom Ende (Zellen) des Laufs `k` ein anderer das Wasser weiter?
+/// Führt vom Ende (Zellen) des Laufs `k` ein anderer das Wasser weiter? Einer, der dort selbst bald endet, nicht. Der
+/// Anfang zählt immer: Ein Anschluss ist oft kaum länger.
 fn leads_on(input: &Input, rivers: &[Vec<Station>], k: usize, end: [f32; 2]) -> bool {
     let others = rivers.iter().enumerate().filter(|(o, _)| *o != k);
     others
-        .flat_map(|(_, r)| &r[..r.len().saturating_sub(SHORTEST)])
+        .flat_map(|(_, r)| &r[..r.len().saturating_sub(SHORTEST).max(1)])
         .any(|s| dist(in_cells(input, s), end) < reach(input, s))
 }
 
@@ -360,7 +361,7 @@ impl Taken {
                 None => out.push(std::mem::replace(&mut part, Line { pts: Vec::new(), q: Vec::new() })),
             }
             let (Some(start), Some(ends)) = (start, ends) else { break };
-            from = start;
+            from = start.max(piece.end + 1);
             brought += ends.iter().map(|e| e.1).sum::<f32>();
         }
         out
