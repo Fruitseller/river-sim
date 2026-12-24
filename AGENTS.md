@@ -468,7 +468,8 @@ Die Entscheidung fällt deshalb der HOST, auf dem die Agenten laufen:
   müssen grün sein. Gemergt wird von Hand; einen Auto-Merger gibt es nicht.
   Ein grüner lokaler Lauf ist ein Vorab-Filter, kein Ersatz für die
   Pflicht-Checks.
-- Die SimCore-Suite ist überall erlaubt (leicht, Spitze rund 2 GB).
+- Die SimCore-Suite ist überall erlaubt (leicht; Teil 1 allein braucht
+  gemessen 2,2 GB in der Spitze, die ganze Suite in einem Prozess eher mehr).
 
 ## Architektur
 

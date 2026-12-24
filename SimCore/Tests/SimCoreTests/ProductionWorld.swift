@@ -9,10 +9,13 @@ import XCTest
 /// die Welt; ein Test mit anderer Config oder anderem `dt` braucht eine eigene.
 ///
 /// Gerechnet wird nur so weit, wie ein Test liest, ein einzelner Test fährt also
-/// keinen Schritt mehr als mit einer eigenen Welt. Zwischenstände gibt es als Wert,
-/// `end` ist die Welt selbst (die Cutoff-Zähler stehen nicht in `TerrainState`)
-/// und nur zum LESEN da: wer sie liest, prüft das mit
-/// `defer { world.assertUntouched() }`; wer weiterrechnet, nimmt `copy(of:)`.
+/// keinen Schritt mehr als mit einer eigenen Welt. Nur das Zeitmittel der Mäander
+/// läuft auf jedem Arm mit Eis mit, auch wenn es keiner liest: Es entsteht unterwegs
+/// (sechs Stichproben ab Jahr 10.000).
+///
+/// Zwischenstände gibt es als Wert, `end` ist die Welt selbst (die Cutoff-Zähler
+/// stehen nicht in `TerrainState`) und nur zum LESEN da: wer sie liest, prüft das
+/// mit `defer { world.assertUntouched() }`; wer weiterrechnet, nimmt `copy(of:)`.
 ///
 /// Speicher (n = 720, 4,1 MB je Double-Feld, überschlagen): rund 0,2 GB je Welt
 /// und 0,1 GB je Zwischenstand, für beide Seeds mit eisfreiem Arm 1,2 GB bis
