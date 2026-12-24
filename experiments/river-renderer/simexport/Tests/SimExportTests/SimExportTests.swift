@@ -135,13 +135,18 @@ final class SimExportTests: XCTestCase {
         let run = try buffer(out, "sim_meander_run", UInt32.self)
         XCTAssertEqual(starts.count, channels.count + 1)
         XCTAssertEqual(Int(starts.last!), channels.reduce(0) { $0 + $1.nodes.count })
+        // Weltpunkte nach der Regel, die das Manifest Lesern nennt (`sim.index`).
+        let sim = try XCTUnwrap(manifest(out)["sim"] as? [String: Any])
+        let origin = try XCTUnwrap(sim["grid_origin"] as? [Double])
+        let cell = try XCTUnwrap(sim["cell"] as? Double)
         for (r, ch) in channels.enumerated() {
             XCTAssertEqual(Int(starts[r + 1] - starts[r]), ch.nodes.count)
             let k = Int(starts[r]) + ch.nodes.count / 2
             let p = ch.nodes[ch.nodes.count / 2]
             XCTAssertEqual(cellXZ[2 * k], Float(p.x))
             XCTAssertEqual(cellXZ[2 * k + 1], Float(p.z))
-            XCTAssertEqual(worldXZ[2 * k], Float(p.x * t.cfg.cellSize - t.cfg.world / 2))
+            XCTAssertEqual(Double(worldXZ[2 * k]), origin[0] + p.x * cell, accuracy: 1e-5)
+            XCTAssertEqual(Double(worldXZ[2 * k + 1]), origin[1] + p.z * cell, accuracy: 1e-5)
             XCTAssertEqual(run[k], UInt32(r))
         }
     }
