@@ -72,7 +72,7 @@ pub(super) fn build(input: &Input, quality: &Quality, lines: &[Line]) -> Vec<Vec
             let last = out.iter().enumerate().map(|(k, r)| (k, r.last().unwrap()));
             last.map(|(k, s)| (k, in_cells(input, s), s.discharge))
                 .filter(|(_, end, _)| between.iter().any(|&p| dist(p, *end) < 2.0))
-                .find(|&(k, end, _)| !leads_on(input, &out, k, end))
+                .find(|&(k, end, _)| !at_sea(input, end) && !leads_on(input, &out, k, end))
                 .map(|(_, end, q)| (end, q))
         };
         let parts = taken.free_parts(l, dead_end);
@@ -92,7 +92,16 @@ fn leads_on(input: &Input, rivers: &[Vec<Station>], k: usize, end: [f32; 2]) -> 
     let others = rivers.iter().enumerate().filter(|(o, _)| *o != k);
     others
         .flat_map(|(_, r)| &r[..r.len().saturating_sub(SHORTEST)])
-        .any(|s| dist(in_cells(input, s), end) < 1.0 + s.half[0] / input.cell)
+        .any(|s| dist(in_cells(input, s), end) < reach(input, s))
+}
+
+/// So weit (Zellen) um seine Mittellinie gilt der D8-Abfluss als Wasser dieses Laufs.
+fn reach(input: &Input, s: &Station) -> f32 {
+    1.0 + s.half[0].max(s.half[1]) / input.cell
+}
+
+fn at_sea(input: &Input, end: [f32; 2]) -> bool {
+    around(input, end, 2.0).any(|c| input.h[c] < input.sea + 0.25)
 }
 
 fn in_cells(input: &Input, s: &Station) -> [f32; 2] {
@@ -105,8 +114,8 @@ fn close_gaps(input: &Input, quality: &Quality, rivers: &mut Vec<Vec<Station>>) 
     for k in 0..rivers.len() {
         let last = *rivers[k].last().unwrap();
         let end = in_cells(input, &last);
-        let wet = |c: usize| input.h[c] < input.sea + 0.25 || input.standing(c) > 0.05;
-        if last.discharge < BRANCH_MIN_Q || around(input, end, 2.0).any(wet) || leads_on(input, rivers, k, end) {
+        let lake = around(input, end, 2.0).any(|c| input.standing(c) > 0.05);
+        if last.discharge < BRANCH_MIN_Q || lake || at_sea(input, end) || leads_on(input, rivers, k, end) {
             continue;
         }
         let Some(pts) = way_on(input, rivers, k, end, last.level) else { continue };
@@ -121,6 +130,12 @@ fn close_gaps(input: &Input, quality: &Quality, rivers: &mut Vec<Vec<Station>>) 
 /// D8-Weg vom Ende `end` des Laufs `k` mit dem Spiegel `level` bis in einen anderen Fluss, ins Meer oder in die Senke.
 fn way_on(input: &Input, rivers: &[Vec<Station>], k: usize, end: [f32; 2], level: f32) -> Option<Vec<[f32; 2]>> {
     let mut pts = vec![end];
+    let others = rivers.iter().enumerate().filter(|(o, _)| *o != k).flat_map(|(_, r)| &r[..r.len() - 1]);
+    let joins: Vec<_> = others
+        .filter(|s| s.discharge >= BRANCH_MIN_Q)
+        .map(|s| (in_cells(input, s), reach(input, s)))
+        .filter(|&(at, _)| dist(at, end) > 2.0)
+        .collect();
     // Was hinter einem Rücken fließt, ist das Wasser eines anderen Tals.
     let open = |c: &usize| {
         let to = [(c % input.n) as f32, (c / input.n) as f32];
@@ -133,11 +148,8 @@ fn way_on(input: &Input, rivers: &[Vec<Station>], k: usize, end: [f32; 2], level
     loop {
         let p = [(cell % input.n) as f32, (cell / input.n) as f32];
         pts.push(p);
-        let others = rivers.iter().enumerate().filter(|(o, _)| *o != k).flat_map(|(_, r)| &r[..r.len() - 1]);
-        let into = others
-            .filter(|s| s.discharge >= BRANCH_MIN_Q && dist(in_cells(input, s), end) > 2.0)
-            .find(|s| dist(in_cells(input, s), p) < s.half[0] / input.cell);
-        if into.is_some() || input.h[cell] < input.sea || pts.len() > 4 * input.n {
+        if joins.iter().any(|&(at, reach)| dist(at, p) < reach) || input.h[cell] < input.sea || pts.len() > 4 * input.n
+        {
             return Some(pts);
         }
         match usize::try_from(input.receiver[cell]) {

@@ -368,3 +368,24 @@ fn a_river_does_not_break_through_a_ridge_to_a_stronger_brook() {
     let rivers = built(&input, &lines());
     assert_eq!([flows(&rivers, [55.0, 30.0]), flows(&rivers, [55.0, 34.0])], [3000.0, 0.0], "eigener Weg");
 }
+
+/// Kreuzt ein Lauf die Mündung eines größeren Flusses, endet er dort: Im Meer führt niemand etwas weiter.
+#[test]
+fn a_river_that_crosses_a_mouth_does_not_flow_on_into_the_sea() {
+    let input = Input { sea: 0.5, ..slope(&[]) };
+    let rivers = built(&input, &[line([60.0, 54.0], [99.0, 63.5], 9000.0), line([5.0, 64.0], [125.0, 64.0], 4000.0)]);
+    assert_eq!([flows(&rivers, [40.0, 64.0]), flows(&rivers, [115.0, 64.0])], [4000.0, 0.0]);
+}
+
+/// Die Rinne der Sim liegt oft neben der Mittellinie. Auch dann mündet der Fluss in den nächsten, statt neben ihm her
+/// bis ins Meer zu laufen.
+#[test]
+fn a_river_joins_the_next_one_beside_its_centre_line() {
+    let mut way: Vec<[usize; 2]> = (10..=60).map(|i| [i, 30]).collect();
+    way.extend((31..=62).map(|j| [60, j]));
+    way.extend((61..127).map(|i| [i, 62]));
+    let lines = [line([5.0, 63.4], [124.0, 63.4], 1000.0), line([10.0, 30.0], [40.0, 30.0], 3000.0)];
+    let rivers = built(&slope(&way), &lines);
+    assert_eq!(flows(&rivers, [60.0, 45.0]), 3000.0);
+    assert!(flows(&rivers, [90.0, 62.0]) < 1500.0, "Doppelgerinne: {}", flows(&rivers, [90.0, 62.0]));
+}
