@@ -71,6 +71,8 @@ impl Coast {
 struct Acc {
     hi: f32,
     lo: f32,
+    /// Der Anteil der Dämme an `lo`, ohne die aufgefüllte Aue.
+    dam: f32,
     /// Spiegel stehenden Wassers; der der Gerinne steht in `sum`.
     level: f32,
     /// Hier steht See oder Meer: Gerinne ziehen ihre Rinne, aber keine Dämme.
@@ -90,6 +92,7 @@ struct Acc {
 const EMPTY: Acc = Acc {
     hi: 1e3,
     lo: -1e3,
+    dam: -1e3,
     level: NO_WATER,
     standing: false,
     pond: None,
@@ -596,22 +599,21 @@ impl Acc {
     fn add(&mut self, st: &Station, n: f32, levee: f32, closed: f32) {
         let b = bounds(st, n, levee);
         // Altwasser kommt nach den Flüssen dran und lässt ihre Dämme stehen: trüge sein flaches
-        // Ufer einen ab, stünde dort das Wasser des Nachbarn frei.
+        // Ufer einen ab, stünde dort das Wasser des Nachbarn frei. Dessen aufgefüllte Aue weicht ihm
+        // dagegen: Sie reicht bis ans Altwasser und stünde dort als Wand. Auch der Damm läuft aus, wo
+        // das Altwasser so viel näher ist, dass dessen Spiegel gilt.
         // Dasselbe gilt für ein Bett ohne Wasser: seine Rinne wäre schmaler als ein Texel und stünde
         // im Damm des Nachbarn als Kette von Löchern.
         let width = st.half[0] + st.half[1];
-        let still = if st.speed > 0.0 {
-            0.0
-        } else if b.shore > 0.0 {
-            1.0
-        } else {
-            smoothstep(0.05, 0.02, width)
-        };
+        let calm = st.still();
+        let still = calm * if b.shore > 0.0 { 1.0 } else { smoothstep(0.05, 0.02, width) };
         let hi = st.level + b.hi;
-        self.hi = self.hi.min(lerp(hi, hi.max(self.lo), still));
+        let dam = smoothstep(0.35, 0.12, self.shore - b.shore);
+        self.hi = self.hi.min(lerp(hi, hi.max(self.dam), still * dam));
         // Wo schon ein See oder das Meer auf gleicher Höhe steht, gibt es kein Ufer.
         let bank = if self.standing { 0.0 } else { smoothstep(0.02, 0.05, st.level - self.level) };
-        self.lo = self.lo.max(st.level + b.lo - 6.0 * (1.0 - bank));
+        self.dam = self.dam.max(st.level + b.lo - 6.0 * (1.0 - bank));
+        self.lo = self.lo.max(self.dam);
         if b.shore > 0.0 {
             // Ein trockenes Bett, viel Kies und kaum Wasser, bleibt aufgefüllt, bis es zuwächst: im
             // groben Raster der Sim ist die alte Rinne nur eine Kette tiefer Zellen.
@@ -653,7 +655,7 @@ impl Acc {
         let t = section::tint(st, n);
         let half = 0.5 * (st.half[0] + st.half[1]);
         // Stehendes Wasser hat keinen Prallhang: dort trägt die Seite die Lage im Wind.
-        let side = if st.speed > 0.0 { b.side } else { st.veil[0] };
+        let side = lerp(b.side, st.veil[0], calm);
         // Wo sich das Wasser aus seinem Bett zurückzieht, reicht der Kies weiter, als die Breite es
         // hergibt.
         let bar = st.bar[usize::from(n > 0.0)];

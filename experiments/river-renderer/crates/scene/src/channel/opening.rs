@@ -45,9 +45,11 @@ const TILE: usize = 16;
 /// Kantenlänge des Felds je Sim-Zelle.
 const FINE: usize = 2;
 
-/// Ein altes Bett hält so lange (Anteil des Übergangs), bis sein Ersatz offen ist: Verlandete es
-/// zugleich, liefe der Fluss unterwegs nirgends.
-pub const CLOSES: f32 = 0.55;
+/// Ein altes Bett hält an seinem Einlauf so lange (Anteil des Übergangs), bis sein Ersatz dort offen ist: Verlandete
+/// es zugleich, liefe der Fluss unterwegs nirgends.
+const CLOSES: f32 = 0.50;
+/// So viel später leert es sich am unteren Ende: Der Zufluss versiegt oben, das Wasser darin läuft noch ab.
+const DRAINS: f32 = 0.15;
 
 /// Kleinste Ankunft an jedem Ort, der seine eigene Uhr hat.
 const TOUCHED: f32 = 1e-3;
@@ -66,7 +68,7 @@ struct Fresh {
 /// Was ein Texel sammelt: Beginn, Gewicht des neuen Betts samt Umland, samt Böschung, nur seiner Rinne,
 /// Gewicht eines verlassenen Betts samt Umland, nur seines Wassers, Gewicht eines, aus dem auch kein Lauf
 /// herausgewandert ist, Gewicht eines Laufs, der an seinem Ort bleibt, dasselbe weit auslaufend, Wasser eines
-/// verlassenen Betts, in dessen Mitte keiner mehr fließt.
+/// verlassenen Betts, in dessen Mitte keiner mehr fließt; wann ein verlassenes Bett zugeht, als Summe und Gewicht.
 #[derive(Clone, Copy)]
 struct Texel {
     start: f32,
@@ -79,6 +81,7 @@ struct Texel {
     stays: f32,
     around: f32,
     left: f32,
+    shuts: [f32; 2],
 }
 
 /// Beide Felder je Texel (Halbfloat-Bits) auf `size`² über dem Sim-Raster, leer ohne Übergang.
@@ -114,6 +117,7 @@ pub(super) fn field(input: &Input, before: &Wet, old: &Before, now: &[Vec<Statio
             stays: 0.0,
             around: 0.0,
             left: 0.0,
+            shuts: [0.0; 2],
         };
         size * size
     ];
@@ -143,17 +147,21 @@ pub(super) fn field(input: &Input, before: &Wet, old: &Before, now: &[Vec<Statio
         .map(|(s, m)| Station { pos: [0, 1].map(|c| s.pos[c] - m.0[c]), ..*s })
         .collect();
     let sources = Before::new(input, std::iter::once(&sources[..]));
-    for s in old.stations() {
-        let c = [0, 1].map(|c| (s.pos[c] - input.origin[c]) / input.cell);
-        let w = s.open
+    let leaves = |s: &Station| {
+        s.open
             * smoothstep(APART[0], APART[1], runs.beside(s)[1] / input.cell)
-            * smoothstep(FLOW[0], FLOW[1], s.discharge);
+            * smoothstep(FLOW[0], FLOW[1], s.discharge)
+    };
+    for (s, w, shuts) in old.lines().iter().flat_map(|line| shutting(line, leaves)) {
+        let c = [0, 1].map(|c| (s.pos[c] - input.origin[c]) / input.cell);
         let half = s.half[0].max(s.half[1]) / input.cell;
         if w > 0.0 {
             let lone = w * smoothstep(APART[0], APART[1], sources.beside(s)[0] / input.cell);
             let left = w * smoothstep(0.0, 1.0, runs.near(s, 0.0)[1] / input.cell);
             for (k, d) in around(input.n, FINE, c, half + REACH) {
-                at[k].closes = at[k].closes.max(w * (1.0 - smoothstep(1.0, REACH, d - half)));
+                let near = w * (1.0 - smoothstep(1.0, REACH, d - half));
+                at[k].closes = at[k].closes.max(near);
+                at[k].shuts = [at[k].shuts[0] + near * shuts, at[k].shuts[1] + near];
                 at[k].water = at[k].water.max(w * (1.0 - smoothstep(0.0, 2.0, d - half)));
                 at[k].lone = at[k].lone.max(lone * (1.0 - smoothstep(1.0, FADE, d - half)));
                 at[k].left = at[k].left.max(left * (1.0 - smoothstep(0.0, 2.0, d - half)));
@@ -223,7 +231,8 @@ pub(super) fn field(input: &Input, before: &Wet, old: &Before, now: &[Vec<Statio
         // abzweigt, reicht sie nicht: Der verlandete sonst an seinem Anfang zuerst.
         let stays = t.stays * (1.0 - t.rill);
         let w = new * (1.0 - stays) + old * (1.0 - stays.max(t.around * (1.0 - t.left) * (1.0 - t.rill)));
-        let (start, takes) = (lerp(CLOSES, start, share), lerp(1.0 - CLOSES, takes, share));
+        let late = if t.shuts[1] > 0.0 { t.shuts[0] / t.shuts[1] } else { CLOSES };
+        let (start, takes) = (lerp(late, start, share), lerp(DURATION, takes, share));
         // Wo ein Bett aufgeht, rutscht nichts. In der Rinne bleibt der Versatz: An ihrem Saum stünde sonst
         // ein Grat im Hauptfluss.
         let slides = 1.0 - smoothstep(0.0, 0.15, (t.opens * beyond).max(shuts));
@@ -239,6 +248,19 @@ pub(super) fn field(input: &Input, before: &Wet, old: &Before, now: &[Vec<Statio
     };
     let (beds, drift) = at.into_iter().enumerate().map(bits).unzip();
     Opening { size, beds, drift }
+}
+
+/// Stützpunkte eines alten Laufs, die `leaves` verlässt, mit diesem Gewicht und dem Beginn, ab dem ihr Bett zugeht:
+/// vom Anfang jeder verlassenen Strecke stromab.
+fn shutting(line: &[Station], leaves: impl Fn(&Station) -> f32) -> Vec<(&Station, f32, f32)> {
+    let weights: Vec<(&Station, f32)> = line.iter().map(|s| (s, leaves(s))).collect();
+    let stretch = |part: &[(&'_ Station, f32)]| {
+        let (from, to) = (part[0].0.s, part[part.len() - 1].0.s);
+        let long = (to - from).max(FULL_LENGTH);
+        part.iter().map(|&(s, w)| (w, CLOSES + DRAINS * (s.s - from) / long)).collect::<Vec<_>>()
+    };
+    let timed: Vec<_> = weights.chunk_by(|a, b| (a.1 > 0.0) == (b.1 > 0.0)).flat_map(stretch).collect();
+    line.iter().zip(timed).filter(|(_, (w, _))| *w > 0.0).map(|(s, (w, start))| (s, w, start)).collect()
 }
 
 /// Neue Strecken eines Laufs, je Stützpunkt mit Beginn ab ihrem Einlauf.
@@ -438,6 +460,17 @@ mod tests {
         assert_eq!(at(20.0, 40.0, 0.3), 0.3);
     }
 
+    /// Ein verlassenes Bett geht zuerst an seinem Einlauf zu, dann stromab, und nicht vor der Zeit.
+    #[test]
+    fn an_abandoned_bed_closes_from_its_inlet() {
+        let input = input();
+        let field = field(&input, &run(0.0), &[run(20.0)], &[still()]);
+        let at = |x, clock| progress(&field, x, 40.0, clock);
+        assert!(at(62.0, 0.5) < 0.05, "{}", at(62.0, 0.5));
+        assert!(at(62.0, 0.7) > at(75.0, 0.7) + 0.05 && at(75.0, 0.7) > at(88.0, 0.7) + 0.05);
+        assert_eq!([at(62.0, 1.0), at(88.0, 1.0)], [1.0; 2]);
+    }
+
     /// Kommt ein Fluss in das Tal eines Bachs, öffnet sich sein Bett durchgehend. Der Bach hält es nirgends für schon
     /// offen, sonst versiegte dort das schmale Wasser, ehe das breite da ist.
     #[test]
@@ -543,7 +576,10 @@ mod tests {
         };
         for z in [30.0, 33.0, 35.0] {
             let ([start, takes], drift) = near(75.0, z);
-            assert!(start > 0.4 && start + takes > 0.98 && drift[1].abs() < 0.1, "z = {z}: {start} {takes} {drift:?}");
+            // Bis dahin steht jedes neue Bett samt seinen Ufern offen.
+            let carries = ALONG + DURATION + BANK;
+            assert!(start > 0.4 && start + takes > carries, "z = {z}: {start} {takes}");
+            assert!(drift[1].abs() < 0.1, "z = {z}: {drift:?}");
         }
         // Der wandernde Fluss selbst behält seine Uhr.
         for (x, z) in [(75.0, 45.0), (75.0, 50.0), (60.0, 40.0)] {

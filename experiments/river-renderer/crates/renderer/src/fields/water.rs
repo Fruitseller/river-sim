@@ -35,8 +35,8 @@ pub const SWITCHES: &[Switch] = &[
 
 /// `generated/opening.wgsl`
 pub fn wgsl() -> String {
-    use scene::channel::opening::{CLOSES, DURATION};
-    format!("const OPENING_DURATION: f32 = {DURATION:?};\nconst OPENING_CLOSES: f32 = {CLOSES:?};\n")
+    use scene::channel::opening::DURATION;
+    format!("const OPENING_DURATION: f32 = {DURATION:?};\n")
 }
 
 /// `generated/delta.wgsl`

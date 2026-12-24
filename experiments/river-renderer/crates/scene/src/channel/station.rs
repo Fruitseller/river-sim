@@ -52,6 +52,13 @@ pub struct Station {
     pub pool: [f32; 2],
 }
 
+impl Station {
+    /// Wie sehr das Wasser hier steht: 0 im Fluss, 1 im Altarm, dazwischen, wo ein verlassener Arm zur Ruhe kommt.
+    pub fn still(&self) -> f32 {
+        if self.speed > 0.0 { super::smoothstep(0.0, -0.04, self.riffle) } else { 1.0 }
+    }
+}
+
 /// Wasserbreite des größten Laufs (Zellen × `WATER_SHARE`), für Verhältnisse.
 pub(super) const WIDTH_CAP_CELLS: f32 = 6.4;
 /// Anteil der Sim-Kanalbreite, den das Wasser füllt; der Rest ist Bank. Godots

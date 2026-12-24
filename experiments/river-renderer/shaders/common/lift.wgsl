@@ -75,10 +75,10 @@ fn settle_of(bed: vec2<f32>, drift: vec4<f32>, at: vec2<f32>) -> vec2<f32> {
     return mix(moved, opened, max(smoothstep(0.0, 0.45, share), 1.0 - smoothstep(0.1, 0.5, far)));
 }
 
-// Wie weit ein altes Bett keinen Zufluss mehr hat, 0…1: Der neue Weg nimmt ihm das Wasser, ehe es verlandet. `bed`
-// und `clock` wie in `Glide`. Ohne eigene Uhr verlandet es von Anfang an: Bis sein Zufluss trockenfällt, strömt es aus.
-fn cut_from_flow(bed: f32, clock: f32) -> f32 {
-    let t = smoothstep(OPENING_CLOSES - 0.15, OPENING_CLOSES + 0.10, frame.settle.x);
+// Wie weit ein altes Bett keinen Zufluss mehr hat, 0…1: Der neue Weg nimmt ihm das Wasser, ehe es verlandet, von
+// seinem Einlauf stromab. `bed`, `clock` und `age` wie in `Glide`. Ohne eigene Uhr verlandet es von Anfang an: Bis sein Zufluss trockenfällt, strömt es aus.
+fn cut_from_flow(bed: f32, clock: f32, age: f32) -> f32 {
+    let t = smoothstep(-0.325, -0.075, age);
     return max(smoothstep(0.15, 0.5, clock), select(0.0, t, bed > 0.0));
 }
 

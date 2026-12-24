@@ -61,6 +61,7 @@ var<private> shift: vec2<f32> = vec2<f32>(0.0);
 var<private> adrift: vec2<f32> = vec2<f32>(0.0);
 // Anteil, zu dem hier ein Bett auf- oder zugeht (`Glide.bed`).
 var<private> own_bed: f32 = 0.0;
+var<private> own_age: f32 = 0.0;
 
 // Ein Feld, wie es gerade zu sehen ist: Nach dem Tausch gleitet es vom vorigen Stand ins eigene,
 // zugleich mit Spiegel und Ufer (common/live.wgsl).
@@ -959,6 +960,7 @@ fn fs_main(in: FullscreenOut) -> Out {
     let glides = glide_at(p.xz);
     settled = glides.clock.x;
     own_bed = glides.bed;
+    own_age = glides.age;
     shift = glides.shift;
     adrift = shift * frame.field_rect.z;
     var dist = distance(cam, p);
@@ -1169,7 +1171,7 @@ fn fs_main(in: FullscreenOut) -> Out {
     var still = 0.0;
     // Ein verlassenes Bett strömt aus, bis sein Zufluss versiegt. Erst dann ist es Altarm.
     let left = leaving_at(e.xz);
-    let cut = cut_from_flow(own_bed, settled);
+    let cut = cut_from_flow(own_bed, settled, own_age);
     if (!open_sea) {
         coast = coast_at(e.xz, arrival.flood);
         fe = shown_flow(e.xz, 0.0);

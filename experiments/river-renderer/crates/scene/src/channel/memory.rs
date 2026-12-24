@@ -15,6 +15,16 @@ use super::{Input, lerp, smoothstep};
 /// 94 %. Gegenstück `WaterRender.ribbonGrowYears` und `ribbonGhostYears`.
 const GROW: f32 = 40.0;
 const DRY: f32 = 33.0;
+/// Ein verlassenes großes Bett verliert zuerst seine Strömung und den Schaum. In den Kolken bleibt sein Wasser
+/// stehen und verlandet erst nach und nach: nach 1100 Jahren sind es 94 %.
+const STILL: f32 = 12.0;
+const POOL: f32 = 240.0;
+/// So breit (Welt) war ein Lauf, in dessen Kolken Wasser bleibt.
+const POOLS: [f32; 2] = [0.15, 0.35];
+/// Über so viele Stützpunkte läuft ein Tümpel längs aus.
+const TAPER: f32 = 14.0;
+/// So breit, im Verhältnis zum alten Bett, wird aus einem Bach darin ein Fluss.
+const BROOK: [f32; 2] = [0.15, 0.28];
 /// Seitwärts folgt der gezeigte Lauf schneller, sonst läge er neben seiner Rinne.
 const SLIDE: f32 = 12.0;
 /// Schmaler (Halbbreite, Welt) zeigt das Raster einen versiegenden Arm nicht mehr.
@@ -62,6 +72,9 @@ struct Run {
 /// Größen, die sich angleichen: Halbbreiten, Tiefe, Bänke, Abfluss, Schaum, Tempo; ab `LEVEL`,
 /// was kein Lauf verliert: Spiegel, Riffel, drei Stoffe, Bogen; zuletzt der Versatz (Welt).
 type Size = [f32; 16];
+/// Breite und Tiefe des Wassers; Schaum und Tempo.
+const WATER: [usize; 3] = [0, 1, 2];
+const FLOW: [usize; 2] = [6, 7];
 const LEVEL: usize = 8;
 const RIFFLE: usize = 9;
 const BEND: usize = 13;
@@ -72,6 +85,9 @@ const OFFSET: usize = 14;
 struct Lag {
     off: Size,
     rate: Size,
+    /// Wie sehr ein großes Bett ohne Zufluss ist, und wie viel Wasser darin zurückbleibt: 0 Riffel … 1 Kolk.
+    calm: f32,
+    pool: f32,
 }
 
 /// Alter Lauf an einem Stützpunkt und dessen Rückstand.
@@ -91,6 +107,10 @@ impl Lag {
                 SLIDE
             } else if d < 0.0 && k < LEVEL {
                 GROW
+            } else if WATER.contains(&k) {
+                lerp(DRY, POOL, self.pool)
+            } else if FLOW.contains(&k) {
+                lerp(DRY, STILL, self.calm)
             } else {
                 DRY
             };
@@ -154,6 +174,24 @@ fn wide(s: &Station) -> f32 {
     s.half[0] + s.half[1]
 }
 
+/// Ob `s` ein Fluss ist, dessen Bett ohne Zufluss als stehendes Wasser liegen bleibt, 0…1.
+fn large(s: &Station) -> f32 {
+    if s.speed > 0.0 { smoothstep(POOLS[0], POOLS[1], wide(s)) * s.open } else { 0.0 }
+}
+
+/// Lässt `v` von beiden Enden und von jeder Senke her nur allmählich ansteigen.
+fn tapered(mut v: Vec<f32>) -> Vec<f32> {
+    for _ in 0..2 {
+        let mut most = 0.0f32;
+        for v in &mut v {
+            *v = v.min(most);
+            most = *v + 1.0 / TAPER;
+        }
+        v.reverse();
+    }
+    v.iter().map(|&v| smoothstep(0.0, 1.0, v)).collect()
+}
+
 /// Kolk und Riffel wechseln im Takt der Breite. Fließt im alten Bett nur noch ein Rinnsal,
 /// zeigt sich sein enges Muster erst, wenn auch das Wasser so schmal ist (`shown`).
 fn pattern(s: &Station, shown: f32) -> f32 {
@@ -208,12 +246,15 @@ impl Memory {
             if year > before {
                 old = near(true);
             }
+            // Wohin sie ausgewachsen und angekommen reichen.
+            let goal = rivers.clone();
             let fresh: Vec<_> = born.iter().filter(|b| b.1.is_finite() && b.1 > before).copied().collect();
             for (r, lag) in rivers.iter_mut().zip(&mut lag) {
                 *lag = grow(r, input, &old, &fresh, (before, year));
             }
             let now = Near::new(input, rivers.iter().map(|r| (&r[..], Default::default())));
-            dry = dried(&self.shown, input, &now, (year - before) as f32);
+            let goal = Near::new(input, goal.iter().map(|r| (&r[..], Default::default())));
+            dry = dried(&self.shown, input, &now, &goal, (year - before) as f32);
         }
         self.year = Some(year);
         self.shown = rivers
@@ -296,6 +337,7 @@ fn grow(
             Lag {
                 off: std::array::from_fn(|k| mean(|l| &l.off, k)),
                 rate: std::array::from_fn(|k| mean(|l| &l.rate, k)),
+                ..each[i]
             }
         })
         .collect();
@@ -409,8 +451,8 @@ fn keep_phase(river: &mut [Station], was: &[Was]) {
 
 /// Strecken von `shown`, die kein Lauf des neuen Stands mehr deckt, um `passed` Jahre
 /// weiter versiegt. Ohne vergangene Zeit hat der Pinsel den Lauf verlegt: das Wasser ist sofort
-/// weg, sein Kies bleibt liegen.
-fn dried(shown: &[Run], input: &Input, now: &Near, passed: f32) -> Vec<Run> {
+/// weg, sein Kies bleibt liegen. `goal`: die Läufe des neuen Stands, wie sie ausgewachsen liegen.
+fn dried(shown: &[Run], input: &Input, now: &Near, goal: &Near, passed: f32) -> Vec<Run> {
     let mut out = Vec::new();
     for run in shown {
         // Ein schmaler Bach im breiten Bett deckt es nicht.
@@ -443,6 +485,9 @@ fn dried(shown: &[Run], input: &Input, now: &Near, passed: f32) -> Vec<Run> {
             let wide = range.start.saturating_sub(3)..(range.end + 3).min(run.stations.len());
             let m = wide.len();
             let since = run.since + passed;
+            // Lässt die Sim nebenan selbst einen Altarm stehen, ist dort das Wasser der Schleife.
+            let beside = [range.start.checked_sub(1), Some(range.end)].into_iter().flatten();
+            let oxbow = beside.filter_map(|i| goal.find(run.stations.get(i)?, 0.6)).any(|(o, _)| o.speed <= 0.0);
             let full = match &run.full[..] {
                 [] => run.stations[wide.clone()].iter().map(|s| [0, 1].map(|c| s.half[c] + s.bar[c])).collect(),
                 full => full[wide.clone()].to_vec(),
@@ -450,6 +495,13 @@ fn dried(shown: &[Run], input: &Input, now: &Near, passed: f32) -> Vec<Run> {
             let stations = run.stations[wide.clone()].to_vec();
             let mut arm = Run { stations, lag: Vec::new(), dry: true, since, full };
             let kept = (-since / (3.0 * DRY)).exp();
+            let calm: Vec<f32> = match run.dry {
+                true => Vec::new(),
+                false if oxbow => vec![0.0; m],
+                false => arm.stations.iter().map(|s| large(s) * goal.free(s)).collect(),
+            };
+            let pools = calm.iter().zip(&arm.stations).map(|(c, s)| c * smoothstep(0.45, 0.15, s.riffle)).collect();
+            let (calm, pools) = (tapered(calm), tapered(pools));
             for (i, ((s, lag), lean)) in
                 arm.stations.iter_mut().zip(&run.lag[wide.clone()]).zip(&lean[wide]).enumerate()
             {
@@ -458,19 +510,29 @@ fn dried(shown: &[Run], input: &Input, now: &Near, passed: f32) -> Vec<Run> {
                 // Spiegel und Farbe behält er.
                 let had = size(s);
                 let water = |v: &Size| std::array::from_fn(|k| if k < LEVEL { v[k] } else { 0.0 });
+                let (calm, pool) = if run.dry { (lag.calm, lag.pool) } else { (calm[i], pools[i]) };
                 let left = if run.dry || passed > 0.0 {
-                    Lag { off: water(&had), rate: water(&lag.rate) }.after(passed * (2.0 - end), false)
+                    Lag { off: water(&had), rate: water(&lag.rate), calm, pool }.after(passed * (2.0 - end), false)
                 } else {
                     Lag::default()
                 };
                 let wet = s.half;
                 resize(s, std::array::from_fn(|k| if k < LEVEL { left.off[k] } else { had[k] }));
                 s.level += lean;
+                // Es kommt zur Ruhe, und je weiter es verlandet, desto mehr Schilf. Längs des Laufs stetig, sonst
+                // stieße fließendes Wasser an einer Kante an stehendes.
+                let rests = smoothstep(0.08, 0.01, s.speed) * smoothstep(0.0, 0.6, calm);
+                let open = (s.half[0] + s.half[1]) / (arm.full[i][0] + arm.full[i][1]).max(1e-4);
+                let silted = smoothstep(0.45, 0.1, open) * smoothstep(0.7, 1.0, rests);
+                s.riffle = s.riffle.min((1.0 - 4.0 * rests).max(0.0) - 0.05 * rests - 0.75 * silted);
                 // Das Wasser zieht sich in die Rinne zurück und lässt sein Bett als Kies liegen. Der
                 // wächst nicht als Band zu, das läse sich als Weg: Er zerfällt in Linsen, je Ufer andere.
+                // Um einen Tümpel hält er sich so lange wie dieser, sonst stünde das Wasser in einem Kanal.
+                let shelf = crate::memory::ease(1.0, 0.0, since, POOL).0;
                 s.bar = std::array::from_fn(|c| {
                     let bare = (arm.full[i][c] - s.half[c]).max(0.0);
-                    bare * lerp(LENS, 1.0, kept) * lens(s.s, c, kept) * smoothstep(0.0, 0.06, kept)
+                    let lens = lerp(LENS, 1.0, kept) * lens(s.s, c, kept) * smoothstep(0.0, 0.06, kept);
+                    bare * lerp(lens, shelf.sqrt(), pool)
                 });
                 s.bend *= (s.half[0] + s.half[1]) / (wet[0] + wet[1]);
                 arm.lag.push(left);
@@ -559,6 +621,23 @@ impl<'a> Near<'a> {
         [0, 1].map(|c| (((p[c] - self.origin[c]) / self.cell / Self::BIN) as i32).clamp(0, self.n - 1))
     }
 
+    /// Wie frei das Bett von `s` von fließendem Wasser ist: 0, wo es berührt wird, 1 doppelt so weit weg. Rückt ein
+    /// Fluss nur zur Seite, schüttet er sein altes Bett mit der Bank zu; bleibt ein schmalerer darin, fließt es dort.
+    /// Ein Bach (`BROOK`), der es nur streift, zählt nicht.
+    fn free(&self, s: &Station) -> f32 {
+        let [x, z] = self.bin(s.pos);
+        let mut free = 1.0f32;
+        for j in (z - 1).max(0)..=(z + 1).min(self.n - 1) {
+            for i in (x - 1).max(0)..=(x + 1).min(self.n - 1) {
+                for (o, _) in self.bins[(j * self.n + i) as usize].iter().filter(|(o, _)| o.speed > 0.0) {
+                    let near = 1.0 - smoothstep(1.0, 2.0, dist(o.pos, s.pos) / (0.5 * (wide(o) + wide(s))));
+                    free = free.min(1.0 - near * smoothstep(BROOK[0], BROOK[1], wide(o) / wide(s)));
+                }
+            }
+        }
+        free
+    }
+
     /// Der Lauf, der hier schon lag: neben `s`, nicht davor zu Ende, längs statt quer und
     /// möglichst gleich breit, sonst hielte sich ein Bach an der Mündung für den Fluss. `least`: seine Breite mindestens, in
     /// Breiten von `s`.
@@ -627,6 +706,11 @@ mod tests {
             .collect()
     }
 
+    /// Derselbe als Riffel: Darin bleibt kein Wasser stehen.
+    fn riffle(z: f32) -> Vec<Station> {
+        run(z, 0.3).into_iter().map(|s| Station { riffle: 0.8, ..s }).collect()
+    }
+
     fn after(memory: &Memory, year: f64, z: f32) -> Vec<Vec<Station>> {
         let mut rivers = vec![run(z, 0.3)];
         memory.clone().step(&input(), year, &[], &mut rivers);
@@ -644,7 +728,7 @@ mod tests {
     #[test]
     fn a_new_arm_grows_while_the_old_one_dries_up() {
         let mut memory = Memory::default();
-        memory.step(&input(), 20_000.0, &[], &mut vec![run(60.0, 0.3)]);
+        memory.step(&input(), 20_000.0, &[], &mut vec![riffle(60.0)]);
         // Kurz nach der Kopplung steht der alte Arm fast voll da, der neue ist ein Faden.
         let early = after(&memory, 20_005.0, 100.0);
         assert_eq!(early.len(), 2);
@@ -746,7 +830,7 @@ mod tests {
     fn abandoned_gravel_breaks_into_lenses_whatever_the_step() {
         let left = |steps: usize| {
             let mut memory = Memory::default();
-            memory.step(&input(), 0.0, &[], &mut vec![run(60.0, 0.3)]);
+            memory.step(&input(), 0.0, &[], &mut vec![riffle(60.0)]);
             let mut shown = Vec::new();
             for k in 1..=steps {
                 shown = vec![run(100.0, 0.3)];
@@ -768,6 +852,56 @@ mod tests {
             let off = left(steps).iter().zip(&once).map(|(a, b)| (a - b).abs()).fold(0.0, f32::max);
             assert!(off < 0.03, "in {steps} Schritten bis zu {off} anders");
         }
+    }
+
+    /// Geht ein großer Fluss, fallen seine Riffel trocken. In den Kolken steht das Wasser still, verlandet über
+    /// Jahrhunderte und ist danach weg, egal in wie vielen Schritten.
+    #[test]
+    fn water_stays_behind_in_the_pools_of_an_abandoned_river() {
+        let bed = |year: f64, steps: usize| {
+            let mut memory = Memory::default();
+            let old = run(60.0, 0.3).into_iter().enumerate();
+            let old = old.map(|(i, s)| Station { riffle: if i < 60 { 0.8 } else { 0.0 }, ..s }).collect();
+            memory.step(&input(), 0.0, &[], &mut vec![old]);
+            let mut shown = Vec::new();
+            for k in 1..=steps {
+                shown = vec![run(100.0, 0.3)];
+                memory.step(&input(), year * k as f64 / steps as f64, &[], &mut shown);
+            }
+            let at = |i: usize| shown[1..].iter().flatten().find(|s| (s.s / 0.08).round() as usize == i).copied();
+            [30, 90].map(at)
+        };
+        let [riffle, pool] = bed(100.0, 1).map(Option::unwrap);
+        assert!(riffle.half[0] < 0.08, "das Riffel ist noch {} breit", riffle.half[0]);
+        assert!(pool.half[0] > 0.25 && pool.speed == 0.0 && pool.riffle < 0.0, "im Kolk: {pool:?}");
+        let later = bed(600.0, 1)[1].unwrap();
+        assert!((0.03..0.15).contains(&later.half[0]) && later.riffle < pool.riffle, "verlandet: {later:?}");
+        assert!(bed(3000.0, 1)[1].is_none());
+        for steps in [5, 20] {
+            let off = (bed(100.0, steps)[1].unwrap().half[0] - pool.half[0]).abs();
+            assert!(off < 1e-3, "in {steps} Schritten um {off} anders");
+        }
+    }
+
+    /// Rückt ein Fluss nur um eine Breite weiter, schüttet er sein altes Bett zu, statt darin einen Tümpel zu lassen.
+    #[test]
+    fn a_river_that_only_steps_aside_leaves_no_pool() {
+        let mut memory = Memory::default();
+        memory.step(&input(), 0.0, &[], &mut vec![run(60.0, 0.3)]);
+        let beside = after(&memory, 150.0, 63.7);
+        assert!(beside[1..].iter().flatten().all(|s| s.half[0] < 0.03));
+        let far = after(&memory, 150.0, 75.0);
+        assert!(far[1..].iter().flatten().any(|s| s.half[0] > 0.2));
+    }
+
+    /// Bleibt ein schmalerer Fluss im alten Bett, fließt es dort: kein Tümpel neben ihm.
+    #[test]
+    fn a_smaller_river_in_the_old_bed_leaves_no_pool() {
+        let mut memory = Memory::default();
+        memory.step(&input(), 0.0, &[], &mut vec![run(60.0, 0.3)]);
+        let mut shown = vec![run(61.0, 0.1)];
+        memory.step(&input(), 150.0, &[], &mut shown);
+        assert!(shown.len() > 1 && shown[1..].iter().flatten().all(|s| s.half[0] < 0.03));
     }
 
     /// Endet der neue Lauf früher, versiegt der Rest des alten; er fehlt nicht einfach.

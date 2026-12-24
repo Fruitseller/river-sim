@@ -72,7 +72,7 @@ fn running(e: Emitter) -> f32 {
 fn share_of(old: bool, xz: vec2<f32>) -> f32 {
     let g = settle_at(xz);
     // Eine Quelle in einem Bett, das zugeht, versiegt mit dessen Zufluss.
-    return select(g.x, 1.0 - select(g.x, max(g.x, cut_from_flow(g.w, g.x)), g.w > 0.0), old);
+    return select(g.x, 1.0 - select(g.x, max(g.x, cut_from_flow(g.w, g.x, g.z)), g.w > 0.0), old);
 }
 
 // Luftbewegung an einem Punkt der Schwade (Welt/s). In der Schlucht kanalisiert: unter

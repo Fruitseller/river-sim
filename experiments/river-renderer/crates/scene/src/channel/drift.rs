@@ -43,22 +43,29 @@ pub(super) struct Before {
     origin: [f32; 2],
     side: i32,
     bins: Vec<Vec<Station>>,
+    /// Dieselben Stützpunkte, je Lauf stromab.
+    lines: Vec<Vec<Station>>,
 }
 
 impl Before {
     pub fn new<'a>(input: &Input, runs: impl Iterator<Item = &'a [Station]>) -> Before {
         let side = (input.n as f32 * input.cell / FAR).ceil() as i32 + 1;
-        let mut before = Before { origin: input.origin, side, bins: vec![Vec::new(); (side * side) as usize] };
-        for s in runs.flatten().filter(|s| flows(s)) {
-            let [i, j] = before.bin(s.pos);
-            before.bins[(j * side + i) as usize].push(*s);
+        let bins = vec![Vec::new(); (side * side) as usize];
+        let lines = runs.map(|r| r.iter().filter(|s| flows(s)).copied().collect()).collect();
+        let mut before = Before { origin: input.origin, side, bins, lines };
+        for k in 0..before.lines.len() {
+            for i in 0..before.lines[k].len() {
+                let s = before.lines[k][i];
+                let [x, z] = before.bin(s.pos);
+                before.bins[(z * side + x) as usize].push(s);
+            }
         }
         before
     }
 
-    /// Alle Stützpunkte sichtbarer Läufe, ungeordnet.
-    pub fn stations(&self) -> impl Iterator<Item = &Station> {
-        self.bins.iter().flatten()
+    /// Die sichtbaren Läufe, jeder stromab.
+    pub fn lines(&self) -> &[Vec<Station>] {
+        &self.lines
     }
 
     fn bin(&self, p: [f32; 2]) -> [i32; 2] {
