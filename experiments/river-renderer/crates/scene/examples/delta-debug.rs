@@ -99,7 +99,7 @@ impl Ground {
     }
 }
 
-/// `delta_relief`
+/// `plate_relief`
 fn noise_relief(g: &Ground, xz: [f32; 2], h: f32, water: f32) -> f32 {
     let up = h - g.sea;
     let reached = smoothstep(-0.05, -0.005, water - g.sea);

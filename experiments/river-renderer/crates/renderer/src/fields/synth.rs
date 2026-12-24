@@ -40,6 +40,12 @@ pub const SWITCHES: &[Switch] = &[
               wirkt ab dem nächsten Stand",
     },
     Switch {
+        name: "surface_local",
+        default: 1.0,
+        doc: "Die feinen Stufen rechnen nur, wo sich nach `surface_keep` etwas neu formt (0 = überall, gleiches Bild, \
+              mehr GPU), wirkt ab dem nächsten Stand",
+    },
+    Switch {
         name: "synth_budget",
         default: 24.0,
         doc: "Synthese in Scheiben: Mio. Texel je Bild bei geändertem Stand (0 = alles in einem Bild)",
@@ -101,7 +107,10 @@ const BLOCK_TEXELS: u32 = 8;
 const BLOCKS_WIDE: u32 = 256;
 /// Die feinen Stufen rechnen nur, wo sich etwas neu formt, und so weit (Sim-Zellen) um diese Stellen: Aus der Nähe
 /// kommt, was dort zu- und abfließt. Je Stufe von der feinsten an, die gröberen rechnen überall.
-const AROUND: [f32; 2] = [2.0, 4.0];
+/// Bindung und Massenbilanz mitteln weiter als der Saum. Was sie von draußen lesen, ist aber schon in den gröberen Stufen
+/// gebunden, ihm fehlen nur die feinsten Formen. An zwei echten Ständen (240 Jahre, 4096²) wichen 0,09 % der Texel um mehr
+/// als 0,01 Welt von der ganzen Rechnung ab, zwei Zellen enger 0,20 %, zwei weiter 0,05 %.
+const AROUND: [f32; 2] = [4.0, 6.0];
 
 /// Bindung eines Ausgangs in `synth.wgsl`; die Parameter liegen an 14.
 fn slot(format: F) -> u32 {
@@ -125,6 +134,16 @@ struct Pipeline {
 struct Blocks {
     list: wgpu::Buffer,
     count: u32,
+}
+
+impl Blocks {
+    fn new(device: &wgpu::Device, list: &[u32]) -> Blocks {
+        // Ein leerer Puffer ist nicht erlaubt.
+        let contents = bytemuck::cast_slice(if list.is_empty() { &[0] } else { list });
+        let usage = wgpu::BufferUsages::STORAGE;
+        let desc = wgpu::util::BufferInitDescriptor { label: Some("synth blocks"), contents, usage };
+        Blocks { list: device.buffer_with(&desc), count: list.len() as u32 }
+    }
 }
 
 #[derive(Clone)]
@@ -161,8 +180,8 @@ pub struct Synth {
     /// Anteil neue Form (`renew`) und die Texturen des Vorgängers, bis der Auftrag sie bindet.
     renewed: wgpu::TextureView,
     old: RefCell<Option<ShapeCarry>>,
-    /// Abstand jeder Sim-Zelle (Zellen) von der nächsten, die sich neu formt.
-    far: Vec<f32>,
+    /// Je Stufe von der feinsten an, wie `AROUND`.
+    blocks: Vec<Blocks>,
     pipelines: Vec<Pipeline>,
     job: RefCell<Option<Job>>,
 }
@@ -216,9 +235,16 @@ impl Synth {
                 && old.formed.sim.len() == input.sim.len()
         });
         let now = Formed { sim: input.sim.clone(), exact: input.mask.iter().map(|m| m[1]).collect() };
-        let (renewed, formed, far) = match &old {
-            Some(old) => renew(w.n, w.cell, &old.formed, now),
-            None => (vec![255; w.n * w.n], now, vec![0.0; w.n * w.n]),
+        let mut lists = Vec::new();
+        let (renewed, formed) = match &old {
+            Some(old) => {
+                let (renewed, formed, far) = renew(w.n, w.cell, &old.formed, now);
+                let reach = AROUND.iter().filter(|_| init.switches.on("surface_local"));
+                let list = |(k, around)| Blocks::new(device, &blocks(&far, w.n, res >> k, FEATHER[1] + around));
+                lists.extend(reach.enumerate().map(list));
+                (renewed, formed)
+            }
+            None => (vec![255; w.n * w.n], now),
         };
         let pipelines = PASSES
             .iter()
@@ -276,7 +302,7 @@ impl Synth {
             formed: formed.into(),
             renewed: upload(init, "synth renewed", F::R8Unorm, &renewed),
             old: old.into(),
-            far,
+            blocks: lists,
             pipelines,
             job: RefCell::default(),
         })
@@ -332,21 +358,10 @@ impl Synth {
     }
 
     /// Wo auf der Stufe mit `size` Texeln gerechnet wird, `None` = überall.
-    fn blocks(&self, size: u32) -> Option<Blocks> {
-        let around = AROUND.get((self.res / size).ilog2() as usize)?;
-        // Ohne Vorgänger behält nichts seine Form.
+    fn blocks(&self, size: u32) -> Option<&Blocks> {
+        // Ohne Vorgänger behält nichts seine Form, auch wenn ein Schalter die Rechnung wiederholt.
         self.old.borrow().as_ref()?;
-        let n = self.far.len().isqrt();
-        let list = blocks(&self.far, n, size, FEATHER[1] + around);
-        let count = list.len() as u32;
-        // Ein leerer Puffer ist nicht erlaubt.
-        let list = if list.is_empty() { vec![0] } else { list };
-        let list = self.device.buffer_with(&wgpu::util::BufferInitDescriptor {
-            label: Some("synth blocks"),
-            contents: bytemuck::cast_slice(&list),
-            usage: wgpu::BufferUsages::STORAGE,
-        });
-        Some(Blocks { list, count })
+        self.blocks.get((self.res / size).ilog2() as usize)
     }
 
     fn run(
@@ -487,14 +502,14 @@ impl Synth {
         for _ in 0..2 {
             for _ in 0..BLOCK {
                 let inputs = [&h, &f, &fixed, &self.bed, &self.province];
-                self.run_in(job, some.as_ref(), "cs_step", &inputs, &[&h2, &f2], params);
+                self.run_in(job, some, "cs_step", &inputs, &[&h2, &f2], params);
                 std::mem::swap(&mut h, &mut h2);
                 std::mem::swap(&mut f, &mut f2);
             }
             self.run(job, "cs_offset", &[&h, &base], &[&bind[0]], none);
             self.blur(job, &bind, BIND_SIGMA);
             let params = [RISE, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0];
-            self.run_in(job, some.as_ref(), "cs_bind", &[&h, &bind[0], &base, &fixed], &[&h2], params);
+            self.run_in(job, some, "cs_bind", &[&h, &bind[0], &base, &fixed], &[&h2], params);
             std::mem::swap(&mut h, &mut h2);
             pair.push(std::mem::take(&mut job.steps));
         }
@@ -530,7 +545,7 @@ impl Synth {
         let some = self.blocks(self.res);
         self.run_in(
             job,
-            some.as_ref(),
+            some,
             "cs_final",
             &[&height, &flow, &cone, &base, &self.mask, &self.bed, &self.province],
             &[&spare, &maps],
@@ -541,7 +556,7 @@ impl Synth {
             self.run(job, "cs_excess", &[from, &base, &fixed], &[&bind[0]], none);
             self.blur(job, bind, sigma);
             let params = [least, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0];
-            self.run_in(job, some.as_ref(), "cs_settle", &[from, &bind[0], &fixed, &base], &[to], params);
+            self.run_in(job, some, "cs_settle", &[from, &bind[0], &fixed, &base], &[to], params);
         }
         let kept = self.maps.create_view(&Default::default());
         // Ohne Vorgänger (auch wenn ein Schalter die Rechnung wiederholt) ist alles neu.

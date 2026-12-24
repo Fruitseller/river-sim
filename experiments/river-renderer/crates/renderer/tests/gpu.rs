@@ -3177,7 +3177,8 @@ fn a_still_sim_keeps_the_form_of_the_ground() {
 }
 
 /// Hebt sich nur ein Hügel, rechnen die feinen Stufen der Synthese nur um ihn herum (`synth.rs`, `Blocks`). Dort kommt
-/// dasselbe heraus wie bei der ganzen Welt, und weiter weg bleibt jedes Texel stehen.
+/// und am Saum zur alten Form dasselbe heraus wie bei der ganzen Welt (`surface_local=0`), und weiter weg bleibt jedes
+/// Texel stehen.
 #[test]
 fn a_local_change_forms_like_the_whole_world() {
     if std::env::var_os("RR_GPU_TESTS").is_none() {
@@ -3206,9 +3207,10 @@ fn a_local_change_forms_like_the_whole_world() {
         read_f32(&t.gpu, &t.r.fields().get("height").unwrap().texture, 0, 1)
     };
     let before = height(&mut old);
-    let [part, whole] = [1.0, 0.0].map(|keep| {
+    let [part, whole, fresh] = [[1.0, 1.0], [1.0, 0.0], [0.0, 0.0]].map(|[keep, local]| {
         let (mut switches, dir) = (old.r.switches.clone(), renderer::resources::shaders());
         switches.set("surface_keep", keep).unwrap();
+        switches.set("surface_local", local).unwrap();
         let (carry, memory) = (Some(old.r.carry()), &mut Default::default());
         let next = Renderer::following(&old.gpu, raised(), switches, &dir, Offscreen::FORMAT, SIZE, carry, memory);
         let shown = std::mem::replace(&mut old.r, next.unwrap());
@@ -3222,12 +3224,13 @@ fn a_local_change_forms_like_the_whole_world() {
         let near = (0..size * size).filter(|&k| cells.contains(&from(at(k % size), at(k / size))));
         near.map(|k| (a[k] - b[k]).abs()).fold(0.0, f32::max)
     };
-    let (inside, moved) = (most(0.0..4.0, &part, &whole), most(0.0..4.0, &part, &before));
-    let outside = most(12.0..f32::MAX, &part, &before);
-    // Die ganze Rechnung formt auch weit weg etwas um: Sonst sagte „draußen" nichts.
-    let elsewhere = most(12.0..f32::MAX, &whole, &before);
-    println!("Hügel {moved:.3}, neben der ganzen Welt {inside:.4}, draußen {outside:.5} statt {elsewhere:.3}");
-    assert!(moved > 0.6 && inside < 0.02 && outside < 1e-3 && elsewhere > 0.1);
+    // Der Hügel reicht fünf Zellen weit, der Saum vier darüber hinaus.
+    let rings = [0.0..4.0, 4.0..6.0, 6.0..8.0, 8.0..10.0, 10.0..f32::MAX].map(|cells| most(cells, &part, &whole));
+    let (moved, outside) = (most(0.0..4.0, &part, &before), most(12.0..f32::MAX, &part, &before));
+    // Ohne Beharrung formt sich auch weit weg etwas um: Sonst sagte „draußen" nichts.
+    let elsewhere = most(12.0..f32::MAX, &fresh, &before);
+    println!("Hügel {moved:.3}, neben der ganzen Welt {rings:.4?}, draußen {outside:.5} statt {elsewhere:.3}");
+    assert!(moved > 0.6 && rings.iter().all(|&off| off < 0.01) && outside < 1e-3 && elsewhere > 0.1);
 }
 
 /// Abstand (Welt) von der Mitte der Mündungsplatte in `plate_rig`.
