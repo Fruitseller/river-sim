@@ -223,7 +223,7 @@ Die Bänder werden in Swift trotzdem gebaut, weil `protect` und `forest` an ihre
 
 | Feld im Export | Heutige Quelle | Live |
 | --- | --- | --- |
-| `amplify_relief`, `amplify_maps` | Compute-Shader aus `TerrainAmplifier.gd` | **streichen**. Die eigene Synthese ersetzt sie, der Schalter `surface_godot` bleibt für Vergleiche mit Exporten |
+| `amplify_relief`, `amplify_maps` | Compute-Shader aus `TerrainAmplifier.gd` | **streichen**. Die eigene Synthese ersetzt sie |
 | `air_params` | `Air.gd` | **streichen**, Rust hat eigene Atmosphäre |
 | `manifest.world` | Export | aus `SimConfig` und `RenderContract` über die Brücke |
 | `manifest.camera` | `Main.gd` | aus der Spielkamera. `Manifest` verlangt das Feld heute, der Live-Aufbau setzt es |

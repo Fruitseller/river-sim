@@ -5,8 +5,7 @@
 #
 # Ohne --ja nur Bericht. Mit --ja wird gelöscht, und zwar ausschließlich:
 #   - `target/debug` dieses Checkouts (Tests und clippy laufen im Release-Profil),
-#   - Temp-Ordner der Skripte dieses Checkouts, deren Prozess nicht mehr lebt, samt
-#     halb geschriebener Exporte (`exports/.neu-<name>.<pid>`),
+#   - Temp-Ordner der Skripte dieses Checkouts, deren Prozess nicht mehr lebt,
 #   - in den genannten Abgabe-Ordnern: Einzelbild-Ordner `<x>/` (nur `0000.png` …)
 #     neben einem fertigen, jüngeren `<x>.mp4`.
 # Ein Abgabe-Ordner muss unter `exports/_abgabe/<name>` liegen; nenne nur deinen
@@ -65,15 +64,6 @@ for d in "$tmp"/river-renderer.*/; do
     # Mehrere Checkouts teilen sich den Temp-Ordner: nur, was aus diesem kommt.
     [ ! -L "$d" ] && [ "$(cat "$d/root" 2>/dev/null)" = "$root" ] || continue
     if dead "$(cat "$d/pid" 2>/dev/null)"; then doom "$d" "Temp-Rest eines Skripts"; else line "$d"; fi
-done
-if [ ! -L "$root/exports" ]; then
-    for d in "$root"/exports/.neu-*.*/; do
-        d=${d%/}
-        if dead "${d##*.}"; then doom "$d" "halber Export"; else line "$d"; fi
-    done
-fi
-for d in "$root"/exports/.alt-*/; do
-    echo "  VON HAND PRÜFEN: ${d%/} (verdrängter Export eines abgebrochenen Tauschs)"
 done
 
 for folder in ${folders[@]+"${folders[@]}"}; do

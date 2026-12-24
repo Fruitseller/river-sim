@@ -26,7 +26,7 @@ Weitergabe-Verbot. Nicht an der Quelle Verifiziertes ist ausdrücklich gekennzei
 ## 1. PBR-Materialscans (Albedo/Normal/Roughness/Height/AO)
 
 ambientCG-Assets: 1K–8K, JPG+PNG (per API geprüft); Poly Haven: 1K–8K PNG; beide CC0.
-Schon im `game/assets/materials/MANIFEST.md`: dark_rock_02, Rock030, Rocks006,
+Schon im `assets/materials/MANIFEST.md`: dark_rock_02, Rock030, Rocks006,
 ganges_river_pebbles, aerial_beach_02, aerial_rocks_02/04, aerial_grass_rock,
 marble_cliff_05, snow_field_aerial.
 
@@ -123,7 +123,7 @@ Tony McMapface (Apache-2.0), AgX nur über shaders-tone-map (MIT); Upscaling FSR
 
 ## 6. Herkunft dokumentieren
 
-Bestehendes Muster (`game/assets/materials/MANIFEST.md`, `NOTICE`) beibehalten:
+Bestehendes Muster (`assets/materials/MANIFEST.md`, `NOTICE`) beibehalten:
 
 - **MANIFEST je Asset-Gruppe:** Tabelle mit Rolle, Quelle (Name + Asset-ID + Seiten-URL),
   Download-URL, Lizenz + Lizenz-URL, SHA-256 je gepackter Quelldatei; bei

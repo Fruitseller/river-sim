@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Abgabe-Bilder: rendert die 1337-Exporte `nah`, `tal`, `diorama` und legt je
-# Kamera `rust-<name>.png` ab.
+# Kamera `rust-<name>.png` ab. Die Exporte schreibt `record` (crates/sim/examples) mit `--views 1`.
 #
 # Dazu je Lichtstimmung (`--mood`, fields/light/mod.rs) `<stimmung>-<name>.jpg` in
 # 1728×1052; RR_MOODS="" lässt sie weg.

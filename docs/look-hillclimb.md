@@ -6,6 +6,11 @@ Proxy-Punkte aus #174 waren erfüllt, das Bild trotzdem nicht. Dieser
 Kletterer misst deshalb direkt das Bild: ein Bewertungsmodell vergleicht
 blind zwei Stände gegen die Referenz.
 
+> **Stand 2026-12-24:** Protokoll aus der Godot-Zeit. Die Aufnahme-Skripte (`shots.sh`, `runde.sh`,
+> `zeitraffer-video.sh`, `tree-flight.sh`) sind mit Godot entfallen und liegen in `e6439904`.
+> Geblieben sind Bewerter und Auswertung in `scripts/look`. `judge.sh` läuft erst wieder, wenn eine
+> Aufnahme mit dem Rust-Renderer `<ansicht>.jpg` und `bedingungen.txt` schreibt; die gibt es nicht.
+
 ## Werkzeuge
 
 ```sh

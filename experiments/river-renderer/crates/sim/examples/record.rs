@@ -2,13 +2,17 @@
 //! Unterschiede je Feld dazwischen als Tabelle (`deltas.md`). Je Ordner alle Felder der
 //! Brücke: der Sim-Teil eines Exports und die Frame-Felder (Masken, Wasserfeld, Farben,
 //! Höhenbänder), mehr als `Packet::Full` trägt. Ohne Spielstand, die Kamera ist ein
-//! Platzhalter. `folge.json` nennt die Stände der Reihe nach mit Jahr und Fingerabdruck
+//! Platzhalter (außer mit `--views`). `folge.json` nennt die Stände der Reihe nach mit Jahr und Fingerabdruck
 //! (nur je Maschine vergleichbar).
 //!
 //! ```sh
 //! cargo run --release -p sim --features bridge --example record -- <ordner> \
-//!     [--seed 1337] [--year 20000] [--gaps 15,45,60,120,240] [--step 15] [--settle 500]
+//!     [--seed 1337] [--year 20000] [--gaps 15,45,60,120,240] [--step 15] [--settle 500] [--views 1]
 //! ```
+//!
+//! `--views 1`: nur den ersten Stand, dreimal als `<seed>-nah`, `-tal` und `-diorama` mit der
+//! Abnahmekamera des Namens. Das sind die Exporte, die `scripts/shots.sh` und die Fahrten in
+//! `paths/` lesen. Die Kameras sind auf Seed 1337 im Jahr 20.000 gestellt.
 //!
 //! `--gaps`: Jahre zwischen den Ständen. `--step`: Jahre je Schritt dazwischen; 15 ist
 //! ein Takt bei 60 J./s. Wie im Spiel folgt auf jeden Schritt ein Frame: daran hängt
@@ -39,7 +43,7 @@ use scene::{Buffer, DType, Scene};
 
 fn main() -> anyhow::Result<()> {
     let mut args = std::env::args().skip(1);
-    let usage = "Aufruf: record <ordner> [--seed …] [--year …] [--gaps …] [--step …] [--settle …] | --deltas <ordner>";
+    let usage = "Aufruf: record <ordner> [--seed …] [--year …] [--gaps …] [--step …] [--settle …] [--views 1] | --deltas <ordner>";
     let first = args.next().context(usage)?;
     if first == "--deltas" {
         let dir = PathBuf::from(args.next().context(usage)?);
@@ -52,7 +56,7 @@ fn main() -> anyhow::Result<()> {
     let out = PathBuf::from(first);
     let (mut seed, mut year, mut gaps, mut tick) =
         (1337u32, 20_000.0f64, vec![15.0f64, 45.0, 60.0, 120.0, 240.0], 15.0f64);
-    let mut settle = 500.0f64;
+    let (mut settle, mut views) = (500.0f64, false);
     while let Some(flag) = args.next() {
         let value = args.next().with_context(|| format!("{flag} ohne Wert"))?;
         match flag.as_str() {
@@ -61,6 +65,7 @@ fn main() -> anyhow::Result<()> {
             "--gaps" => gaps = value.split(',').map(str::parse).collect::<Result<_, _>>()?,
             "--step" => tick = value.parse()?,
             "--settle" => settle = value.parse()?,
+            "--views" => views = value != "0",
             _ => bail!("unbekannter Schalter {flag}"),
         }
     }
@@ -83,6 +88,16 @@ fn main() -> anyhow::Result<()> {
     timelapse(&mut world, settle)?;
 
     let names: Vec<&str> = simbridge::fields().iter().map(|f| f.name).collect();
+    if views {
+        let mut scene = sim::build_scene_with(&mut world, &names).map_err(anyhow::Error::msg)?;
+        for (name, orbit) in VIEWS {
+            scene.manifest.camera = view_camera(&scene, orbit)?;
+            let dir = out.join(format!("{seed}-{name}"));
+            scene.save(&dir)?;
+            println!("{}", dir.display());
+        }
+        return Ok(());
+    }
     let mut states: Vec<Scene> = Vec::new();
     let mut sequence = Vec::new();
     for gap in std::iter::once(0.0).chain(gaps) {
@@ -100,6 +115,32 @@ fn main() -> anyhow::Result<()> {
     let sequence = serde_json::json!({ "seed": seed, "schritt_jahre": tick, "staende": sequence });
     std::fs::write(out.join("folge.json"), serde_json::to_string_pretty(&sequence)?)?;
     write_deltas(&out, &states)
+}
+
+/// Abnahmekameras: Ziel x und z, Abstand, Gier, Nick (rad), wie `rr --orbit`.
+const VIEWS: [(&str, [f32; 5]); 3] = [
+    ("nah", [17.0, 10.0, 16.0, 0.0, 0.55]),
+    ("tal", [-37.467, 2.425, 30.0, -1.0075, 0.4]),
+    ("diorama", [9.509, 19.364, 54.433, 0.7, 0.62]),
+];
+
+fn view_camera(scene: &Scene, [x, z, dist, yaw, pitch]: [f32; 5]) -> anyhow::Result<scene::Camera> {
+    let w = &scene.manifest.world;
+    let cell = |p: f32, o: f32| (((p - o) / w.cell).round().max(0.0) as usize).min(w.n - 1);
+    let ground = scene.buffer("heights")?.f32s()?[cell(z, w.grid_origin[1]) * w.n + cell(x, w.grid_origin[0])];
+    let y = ground.max(w.sea_level) * w.height_scale;
+    let flat = dist * pitch.cos();
+    let eye = [x + flat * yaw.sin(), y + dist * pitch.sin(), z + flat * yaw.cos()];
+    Ok(scene::Camera {
+        world_from_camera: scene::synth::look_at(eye, [x, y, z]),
+        fov_y_deg: 55.0,
+        near: 0.05,
+        far: 1000.0,
+        viewport: [3456, 2104],
+        render_scale: 1.0,
+        quality: String::new(),
+        orbit: serde_json::json!({ "target": [x, y, z], "dist": dist, "yaw": yaw, "pitch": pitch }),
+    })
 }
 
 fn write_deltas(dir: &Path, states: &[Scene]) -> anyhow::Result<()> {

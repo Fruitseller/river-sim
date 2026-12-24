@@ -102,7 +102,7 @@ target/release/rr flicker $E --path fluss --from 2 --to 2.3 --reference 32   # F
 target/release/rr sweep $E --out folge/ --frames 40 --arc 0.4 --zoom 0.97   # LOD-Sprünge
 target/release/rr side  links.png rechts.png --out neben.jpg [--width 1600]
 target/release/rr synth ordner/ [--n 256]
-RR_EXPORT_ROOT=…/exports scripts/shots.sh ausgabe/ [rr-Argumente…]   # Abgabe-Bilder nah, tal, diorama
+scripts/shots.sh ausgabe/ [rr-Argumente…]         # Abgabe-Bilder nah, tal, diorama; Exporte: record --views 1
 RR_REFERENCE=32 scripts/shots.sh ausgabe/          # dazu die native Referenz je Kamera
 target/release/rr steady $E --path fluss alt=alt.mp4 neu=neu.mp4 --sections 0,5,9,14.5   # Ruhe fertiger Bildfolgen
 scripts/bench-quiet.sh $E [rr-Argumente…]         # rr bench, wartet auf ein Fenster ohne fremde GPU-Last
@@ -844,9 +844,15 @@ jede Welt. `fluss` ist die Abnahmefahrt, `umkreisung` ein Kreis um die Übersich
 Steht Gelände im Weg, hebt sich der Blick weich darüber. `--resolved` schreibt je
 Bild Ziel, Abstand, Gier und Nick absolut.
 
-Diese drei Exporte schreibt kein heutiges Werkzeug mehr: `record` kennt nur eine Platzhalterkamera,
-Fahrten auf seinen Ständen nehmen sie für alle drei Ansichten. Die Abnahmekameras der Welt 1337 im
-Jahr 20.000 (fov 55°, 3456×2104) als `--orbit`:
+Die drei Exporte schreibt `record` mit `--views 1`, mit den Abnahmekameras der Welt 1337 im Jahr
+20.000 (fov 55°, 3456×2104):
+
+```sh
+cargo run --release -p sim --features bridge --example record -- exports --views 1
+```
+
+Andere Stände von `record` haben nur eine Platzhalterkamera, Fahrten nehmen sie für alle drei
+Ansichten. Die Abnahmekameras als `--orbit`:
 
 | Ansicht | `--orbit x,z,abstand,yaw,pitch` |
 | --- | --- |
