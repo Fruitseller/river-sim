@@ -5,7 +5,7 @@
 use std::cmp::Reverse;
 use std::ops::Range;
 
-use super::network::{BRANCH_MIN_Q, COVER, Line, STEP, around, dist, resample};
+use super::network::{self, BRANCH_MIN_Q, COVER, FED, Line, STEP, around, dist, resample};
 use super::quality::{Quality, Tint};
 use super::{Input, lerp, smoothstep};
 
@@ -64,13 +64,34 @@ pub(super) const INCISION: [f32; 2] = [0.015, 0.09];
 const SHORTEST: usize = 12;
 
 pub(super) fn build(input: &Input, quality: &Quality, lines: &[Line]) -> Vec<Vec<Station>> {
+    let mut lines = lines.to_vec();
+    network::reach_the_sea(input, &mut lines);
+    // Biegt einer ab, liegt frei, wer in seinem alten Bett mündete. An jedem Ende biegt höchstens einmal einer ab.
+    let mut turned = Vec::new();
+    loop {
+        match rivers(input, quality, &lines, &turned) {
+            Ok(rivers) => return rivers,
+            Err(left) => {
+                lines = network::turn_off(input, lines, &left);
+                turned.extend(left.iter().map(|l| l.1));
+            }
+        }
+    }
+}
+
+/// Läufe aus den Mittellinien. Hat das Wasser einen Fluss verlassen, der an Land endet, stattdessen alle solchen: Nummer
+/// der Mittellinie und Ende (Zellen). Wer an einem der Orte `turned` endet, bleibt.
+type Rivers = Result<Vec<Vec<Station>>, Vec<(usize, [f32; 2])>>;
+
+fn rivers(input: &Input, quality: &Quality, lines: &[Line], turned: &[[f32; 2]]) -> Rivers {
+    let mut from: Vec<usize> = Vec::new();
     let mut out: Vec<Vec<Station>> = Vec::with_capacity(lines.len());
     let mut taken = Taken { n: input.n * 4, mask: vec![false; input.n * input.n * 16] };
     // Erst die Flüsse und ihre Anschlüsse: Bäche, die sonst in deren Bett lägen, enden dann an ihnen.
     let brooks = lines.iter().position(|l| l.peak() < BRANCH_MIN_Q).unwrap_or(lines.len());
     for (k, l) in lines.iter().enumerate() {
         if k == brooks {
-            close_gaps(input, quality, &mut out, &mut taken);
+            finish(input, quality, &mut out, &mut taken, &from, turned)?;
         }
         // Fremde Läufe, die im Stück `between` enden, ohne dass sie einer weiterführt: Ort (Zellen) und Abfluss.
         let dead_ends = |between: &[[f32; 2]]| -> Vec<([f32; 2], f32)> {
@@ -78,6 +99,8 @@ pub(super) fn build(input: &Input, quality: &Quality, lines: &[Line]) -> Vec<Vec
             last.map(|(k, s)| (k, in_cells(input, s), s.discharge))
                 .filter(|(_, end, _)| between.iter().any(|&p| dist(p, *end) < 2.0))
                 .filter(|&(k, end, _)| !at_sea(input, end) && !leads_on(input, &out, k, end))
+                // Wo die Sim kein Wasser hat, ist auch keines weiterzuführen: Der Fluss biegt gleich weiter oben ab.
+                .filter(|&(k, ..)| !left_dry(input, &out[k], turned))
                 .map(|(_, end, q)| (end, q))
                 .collect()
         };
@@ -86,13 +109,66 @@ pub(super) fn build(input: &Input, quality: &Quality, lines: &[Line]) -> Vec<Vec
             if let Some(r) = river(input, quality, &l, &out) {
                 taken.mark(input, &r);
                 out.push(r);
+                from.push(k);
             }
         }
     }
     if brooks == lines.len() {
-        close_gaps(input, quality, &mut out, &mut taken);
+        finish(input, quality, &mut out, &mut taken, &from, turned)?;
     }
-    out
+    Ok(out)
+}
+
+/// Schließt die Flüsse ab, bevor die Bäche kommen. `from`: Nummer der Mittellinie je Lauf.
+fn finish(
+    input: &Input,
+    quality: &Quality,
+    out: &mut Vec<Vec<Station>>,
+    taken: &mut Taken,
+    from: &[usize],
+    turned: &[[f32; 2]],
+) -> Result<(), Vec<(usize, [f32; 2])>> {
+    let left = |k: usize| {
+        let last = out[k].last()?;
+        let end = in_cells(input, last);
+        let beach =
+            last.discharge >= BRANCH_MIN_Q && network::on_the_beach(input, end) && !leads_on(input, out, k, end);
+        if !beach {
+            lost(input, out, k)?;
+        }
+        // Auch wo ein schmaler Arm sein Wasser übernimmt (`network::branches`): Den Fluss ganz führt nur er selbst weiter.
+        let arm =
+            |r: &Vec<Station>| r[0].discharge < 0.5 * last.discharge && dist(in_cells(input, &r[0]), end) < 2.0 * COVER;
+        let arm = out.iter().enumerate().any(|(o, r)| o != k && arm(r));
+        (arm && may_turn(turned, end) || left_dry(input, &out[k], turned)).then_some((from[k], end))
+    };
+    let left: Vec<_> = (0..out.len()).filter_map(left).collect();
+    if !left.is_empty() {
+        return Err(left);
+    }
+    close_gaps(input, quality, out, taken);
+    Ok(())
+}
+
+/// Ende (Zellen) des Flusses `k`, wenn er dort an Land aufhört, ohne dass ihn einer weiterführt.
+fn lost(input: &Input, rivers: &[Vec<Station>], k: usize) -> Option<[f32; 2]> {
+    let last = rivers[k].last()?;
+    let end = in_cells(input, last);
+    let lake = around(input, end, 2.0).any(|c| input.standing(c) > 0.05);
+    let lost = last.discharge >= BRANCH_MIN_Q && !lake && !at_sea(input, end) && !leads_on(input, rivers, k, end);
+    lost.then_some(end)
+}
+
+/// Hat das Wasser der Sim diesen Lauf vor seinem Ende verlassen? Nicht, wenn sie ihn nirgends speist: Dann gibt es keine
+/// Stelle, an der er abbiegen könnte. Wer an einem der Orte `turned` endet, ist schon abgebogen.
+fn left_dry(input: &Input, run: &[Station], turned: &[[f32; 2]]) -> bool {
+    let fed = |s: &Station| network::water(input, in_cells(input, s), s.level) >= FED * s.discharge;
+    run.last().is_some_and(|s| may_turn(turned, in_cells(input, s)) && !fed(s)) && run.iter().rev().any(fed)
+}
+
+/// Höchstens einmal je Ort, und nicht endlos: Jede Runde baut alle Flüsse neu.
+fn may_turn(turned: &[[f32; 2]], end: [f32; 2]) -> bool {
+    turned.len() < 64 && turned.iter().all(|&t| dist(t, end) > 1.0)
 }
 
 /// Führt vom Ende (Zellen) des Laufs `k` ein anderer das Wasser weiter? Einer, der dort selbst bald endet, nicht. Der
@@ -109,7 +185,7 @@ fn reach(input: &Input, s: &Station) -> f32 {
     1.0 + s.half[0].max(s.half[1]) / input.cell
 }
 
-fn at_sea(input: &Input, end: [f32; 2]) -> bool {
+pub(super) fn at_sea(input: &Input, end: [f32; 2]) -> bool {
     around(input, end, 2.0).any(|c| input.h[c] < input.sea + 0.25)
 }
 
@@ -122,12 +198,8 @@ fn in_cells(input: &Input, s: &Station) -> [f32; 2] {
 fn close_gaps(input: &Input, quality: &Quality, rivers: &mut Vec<Vec<Station>>, taken: &mut Taken) {
     let mut ways: Vec<Way> = Vec::new();
     for k in 0..rivers.len() {
+        let Some(end) = lost(input, rivers, k) else { continue };
         let last = *rivers[k].last().unwrap();
-        let end = in_cells(input, &last);
-        let lake = around(input, end, 2.0).any(|c| input.standing(c) > 0.05);
-        if last.discharge < BRANCH_MIN_Q || lake || at_sea(input, end) || leads_on(input, rivers, k, end) {
-            continue;
-        }
         // Enden mehrere am selben Ort, führt ein Weg alle weiter.
         if ways.iter().any(|w| dist(w.line.pts[0], end) < 1.0) {
             continue;
@@ -161,7 +233,7 @@ struct Way {
 type OnWay = (usize, usize);
 
 /// Ragt zwischen zwei Orten (Zellen) kein Rücken über das Wasser auf Höhe `level` (Welt)?
-fn clear_between(input: &Input, a: [f32; 2], b: [f32; 2], level: f32) -> bool {
+pub(super) fn clear_between(input: &Input, a: [f32; 2], b: [f32; 2], level: f32) -> bool {
     let steps = (2.0 * dist(a, b)).ceil() as usize;
     (1..=steps).map(|i| i as f32 / steps as f32).all(|t| {
         let [x, z] = [0, 1].map(|c| lerp(a[c], b[c], t));
@@ -430,8 +502,23 @@ fn min_filter(v: &[f32], r: usize) -> Vec<f32> {
 /// Nächster Stützpunkt eines größeren Gerinnes im Umkreis (Zellen).
 fn parent<'a>(input: &Input, p: [f32; 2], within: f32, rivers: &'a [Vec<Station>]) -> Option<&'a Station> {
     let w = [input.origin[0] + p[0] * input.cell, input.origin[1] + p[1] * input.cell];
-    let near = |s: &Station| dist(s.pos, w);
-    rivers.iter().flatten().filter(|s| near(s) < within * input.cell).min_by(|a, b| near(a).total_cmp(&near(b)))
+    let within = within * input.cell;
+    let mut best: Option<(&Station, f32)> = None;
+    for r in rivers {
+        let mut i = 0;
+        while let Some(s) = r.get(i) {
+            let d = dist(s.pos, w);
+            i += 1;
+            if d >= within {
+                // Schneller als seine Bogenlänge kommt ein Lauf nicht näher. Der Abzug fängt deren Rundung auf.
+                let next = s.s + d - within - 0.01;
+                i += r[i..].partition_point(|t| t.s < next);
+            } else if best.is_none_or(|b| d < b.1) {
+                best = Some((s, d));
+            }
+        }
+    }
+    best.map(|b| b.0)
 }
 
 fn river(input: &Input, quality: &Quality, line: &Line, rivers: &[Vec<Station>]) -> Option<Vec<Station>> {

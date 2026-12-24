@@ -438,6 +438,78 @@ fn two_rivers_that_meet_on_their_way_flow_on_together() {
     }
 }
 
+/// D8-Weg entlang `z` = 30 bis `x`, dann hinab und auf `z` = 90 ins Meer, dazu ein Fluss, der im alten Bett geradeaus
+/// weiterläuft und bei `end` auf der Wiese endet.
+fn left_behind(x: usize, end: f32) -> (Input, network::Line) {
+    let mut way: Vec<[usize; 2]> = (5..=x).map(|i| [i, 30]).collect();
+    way.extend((31..=90).map(|j| [x, j]));
+    way.extend((x + 1..123).map(|i| [i, 90]));
+    (slope(&way), line([5.0, 30.0], [end, 30.0], 9000.0))
+}
+
+/// Ein Fluss, den sein Wasser verlassen hat, biegt dort ab, wo es ihn verlässt: kein volles Bett bis zum alten Ende,
+/// kein Weg im eigenen Bett zurück.
+#[test]
+fn a_river_leaves_its_bed_where_its_water_does() {
+    let (input, river) = left_behind(50, 90.0);
+    // Der schmale Arm, den `network::branches` an einem Durchbruch zeichnet, trägt dann den ganzen Fluss.
+    let arm = network::resample(&[[50.0, 32.0], [50.0, 90.0], [124.0, 90.0]], &[900.0; 3], 0);
+    for lines in [vec![river.clone()], vec![river.clone(), arm.clone()]] {
+        let rivers = built(&input, &lines);
+        assert_eq!([flows(&rivers, [62.0, 30.0]), flows(&rivers, [88.0, 30.0])], [0.0; 2], "altes Bett");
+        assert!(flows(&rivers, [30.0, 30.0]) == 9000.0 && flows(&rivers, [50.0, 60.0]) >= 9000.0, "{}", lines.len());
+        assert!(flows(&rivers, [100.0, 90.0]) >= 9000.0);
+        let runs: Vec<_> = rivers.iter().map(|r| (r[0].pos, r[r.len() - 1].pos, r[0].discharge)).collect();
+        assert_eq!(runs.len(), 1, "ein Fluss, ein Lauf: {runs:?}");
+    }
+    // Endet er schon am Abzweig, trägt ihn der Arm ebenso.
+    let rivers = built(&input, &[line([5.0, 30.0], [50.0, 30.0], 9000.0), arm]);
+    assert!(flows(&rivers, [100.0, 90.0]) >= 9000.0, "{}", flows(&rivers, [100.0, 90.0]));
+}
+
+/// Führt die Sim noch ein Drittel seines Wassers, bleibt der Fluss in seinem Bett.
+#[test]
+fn a_river_stays_in_its_bed_while_the_simulation_feeds_it() {
+    let (mut input, river) = left_behind(50, 80.0);
+    for i in 51..126 {
+        (input.area[30 * input.n + i], input.receiver[30 * input.n + i]) = (3000.0, (30 * input.n + i + 1) as i32);
+    }
+    let rivers = built(&input, &[river]);
+    assert_eq!([flows(&rivers, [70.0, 30.0]), flows(&rivers, [110.0, 30.0])], [9000.0; 2]);
+}
+
+/// Speist die Sim das alte Bett weiter unten neu, fließt dort so viel, wie sie hat, nicht noch einmal der ganze Fluss.
+/// Dazwischen liegt ein Berg, an dem der Lauf endet.
+#[test]
+fn an_old_bed_carries_only_the_water_it_still_gets() {
+    let (mut input, river) = left_behind(40, 124.0);
+    for j in 24..37 {
+        for i in 56..60 {
+            input.h[j * input.n + i] += 3.0;
+            input.filled[j * input.n + i] += 3.0;
+        }
+    }
+    for i in 75..126 {
+        (input.area[30 * input.n + i], input.receiver[30 * input.n + i]) = (3500.0, (30 * input.n + i + 1) as i32);
+    }
+    let rivers = built(&input, &[river]);
+    assert_eq!([flows(&rivers, [50.0, 30.0]), flows(&rivers, [66.0, 30.0])], [0.0; 2], "trocken");
+    assert!((flows(&rivers, [110.0, 30.0]) - 3500.0).abs() < 1.0, "{}", flows(&rivers, [110.0, 30.0]));
+    assert!(flows(&rivers, [40.0, 60.0]) >= 9000.0);
+}
+
+/// Lagert ein Fluss einen Strand vor sich ab, läuft er darüber bis ins Meer.
+#[test]
+fn a_river_crosses_its_beach_to_the_sea() {
+    let way: Vec<[usize; 2]> = (5..127).map(|i| [i, 64]).collect();
+    // Das Meer beginnt bei 112, der Strand bei 102.
+    let input = Input { sea: 0.2, ..slope(&way) };
+    let rivers = built(&input, &[line([5.0, 64.0], [104.0, 64.0], 9000.0)]);
+    let end = rivers[0].last().unwrap();
+    let h = input.sample(&input.h, end.pos[0] / CELL, end.pos[1] / CELL);
+    assert!(h < input.sea, "endet {:.1} Zellen vor dem Meer", (h - input.sea) / 0.025);
+}
+
 /// Auch ein kurzer Anschluss führt weiter: Ein Bach, der über das Ende des Flusses läuft, trägt dessen Wasser nicht noch
 /// einmal daneben her.
 #[test]

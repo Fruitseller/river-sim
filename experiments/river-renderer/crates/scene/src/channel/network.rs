@@ -2,7 +2,9 @@
 //! wo der D8-Abfluss einen Lauf verlässt oder gar keinen hat, Ketten aus dem
 //! Empfänger-Baum. Punkte in Zellkoordinaten, Quelle → Mündung.
 
-use super::station::width_cells;
+use std::ops::Range;
+
+use super::station::{at_sea, clear_between, width_cells};
 use super::{Input, Params, noise, smoothstep};
 use crate::{Scene, SceneError};
 
@@ -43,6 +45,14 @@ const LEFT_DRY: f32 = 1.25;
 /// Ab so viel Störung (`sim_disturb`, voll ab 0,04 Sim-Höhe je Strich, klingt über 1200 Jahre ab)
 /// gilt ein Durchstich als vom Spieler gegraben.
 const BY_HAND: f32 = 0.05;
+/// Von diesem Anteil seines Abflusses an gilt ein Fluss als gespeist. An den 76 Enden an Land in 43 Ständen aus sieben
+/// Welten führt die Sim entweder höchstens das 0,06-fache (einmal 0,28) oder mindestens das 0,88-fache.
+pub const FED: f32 = 0.3;
+/// So viele Punkte (zwölf Zellen) am Stück muss die Sim einen Lauf wieder speisen, damit er von da an weiterfließt: Ein
+/// Fluss, der sein trockenes Bett nur kreuzt, speist es auf neun.
+const FED_AGAIN: usize = 24;
+/// Breiter (Zellen) ist kein Strand, den ein Fluss seit der letzten Kopplung vor sich abgelagert hat.
+const BEACH: f32 = 16.0;
 /// Wassertiefe je Zelle Breite (Welt), `SimConfig.meanderBeltDepthPerWidth` × Überhöhung.
 const DEPTH_PER_WIDTH: f32 = 0.0021 * 24.0;
 
@@ -204,7 +214,8 @@ fn captured(input: &Input, mut runs: Vec<Line>) -> (Vec<Line>, Vec<usize>) {
                 // Davor bringt höchstens ein Zubringer noch Wasser, sonst ist es ein Stummel.
                 split(&mut runs, rest_at, i);
             }
-            lead_on(&mut runs[k], ahead);
+            let q = vec![*runs[k].q.last().unwrap(); ahead.len()];
+            lead_on(&mut runs[k], ahead, q);
             break;
         }
         k += 1;
@@ -213,12 +224,137 @@ fn captured(input: &Input, mut runs: Vec<Line>) -> (Vec<Line>, Vec<usize>) {
     for k in 0..runs.len() {
         let end = *runs[k].pts.last().unwrap();
         if dry.iter().any(|&(p, reach)| dist(p, end) < reach) {
-            let (ahead, _) = way(input, &runs, k);
-            lead_on(&mut runs[k], ahead);
+            follow(input, &mut runs, k);
         }
     }
     runs.retain(|l| length(&l.pts) >= MIN_LENGTH);
     (runs, breaches)
+}
+
+/// Flüsse, die das Wasser der Sim verlassen hat und die deshalb an Land enden (`left`: Nummer und Ende in Zellen),
+/// biegen dort ab, wo es sie verlässt, und folgen dem D8-Weg bis in den nächsten Fluss oder ins Meer. Das alte Bett
+/// fällt trocken. Speist die Sim es weiter unten wieder, fließt von da an ein eigener Fluss mit dem Wasser, das sie dort hat.
+pub fn turn_off(input: &Input, mut runs: Vec<Line>, left: &[(usize, [f32; 2])]) -> Vec<Line> {
+    let (mut gone, mut dry) = (Vec::new(), Vec::new());
+    for &(k, end) in left {
+        if gone.contains(&k) {
+            continue;
+        }
+        let line = runs[k].clone();
+        let nearest = |p: [f32; 2], range: Range<usize>| {
+            let near = |i: &usize| dist(line.pts[*i], p);
+            range.min_by(|a, b| near(a).total_cmp(&near(b))).unwrap()
+        };
+        let mut level = f32::MAX;
+        let flows = line.pts.iter().map(|&p| {
+            let here = input.sample(&input.h, p[0], p[1]).max(input.sample(&input.filled, p[0], p[1]));
+            level = level.min(here.max(input.sea));
+            water(input, p, level)
+        });
+        let flows: Vec<f32> = flows.collect();
+        let fed = |i: &usize| flows[*i] >= FED * line.q[*i];
+        // Das Wasser liegt bis zu `COVER` neben dem Lauf: Es wechselt, wo er der Rinne am nächsten kommt.
+        let reach = (2.0 * COVER / STEP) as usize;
+        let channel = |i: usize| channel(input, line.pts[i]).map_or(line.pts[i], |c| cell(input, c));
+        let at = nearest(end, 0..line.pts.len());
+        let leaves = (0..=at).rev().find(fed).map_or(0, |i| nearest(channel(i), i.saturating_sub(reach)..i + 1) + 1);
+        let again = |i: &usize| (*i..i + FED_AGAIN).all(|i| fed(&i));
+        let back = (at + 1..line.pts.len().saturating_sub(FED_AGAIN)).find(again);
+        let back = back.map(|i| nearest(channel(i), i..i + reach));
+        let bed = &line.pts[leaves..back.unwrap_or(line.pts.len())];
+        dry.extend(bed.iter().map(|&p| (p, 0.5 * width_cells(line.q[at]) + 1.0)));
+        if let Some(back) = back {
+            let mut q = 0.0f32;
+            let q = flows[back..].iter().zip(&line.q[back..]).map(|(flows, own)| {
+                q = q.max(flows.min(*own));
+                q
+            });
+            runs.push(Line { q: q.collect(), pts: line.pts[back..].to_vec() });
+        }
+        runs[k].pts.truncate(leaves);
+        runs[k].q.truncate(leaves);
+        // Nur an der Quelle Wasser: Da ist kein Fluss.
+        if length(&runs[k].pts) < MIN_LENGTH {
+            gone.push(k);
+            continue;
+        }
+        let (mut ahead, joins) = way(input, &runs, k);
+        // Beginnt hier ein Lauf, meist der schmale Arm von `branches`, ist es sein eigenes Wasser.
+        if let Some((arm, i)) = joins.filter(|&(_, i)| i < FED_AGAIN) {
+            ahead.extend(&runs[arm].pts[i + 1..]);
+            gone.push(arm);
+        }
+        // Er führt, was die Sim dort führt; der Unterschied zum Lauf verteilt sich auf den Anfang.
+        let own = runs[k].q[leaves - 1];
+        let q = ahead.iter().enumerate().map(|(i, &p)| {
+            let area = around(input, p, 1.5).map(|c| input.area[c]).fold(own, f32::max);
+            own + (area - own) * (i as f32 / FED_AGAIN as f32).min(1.0)
+        });
+        let q = q.collect();
+        lead_on(&mut runs[k], ahead, q);
+    }
+    let mut k = 0..;
+    runs.retain(|_| !gone.contains(&k.next().unwrap()));
+    // Bäche, die in das alte Bett mündeten. Flüsse kommen in der nächsten Runde.
+    for k in 0..runs.len() {
+        let end = *runs[k].pts.last().unwrap();
+        if runs[k].peak() < BRANCH_MIN_Q && !at_sea(input, end) && dry.iter().any(|&(p, reach)| dist(p, end) < reach) {
+            follow(input, &mut runs, k);
+        }
+    }
+    runs.sort_by(|a, b| b.peak().total_cmp(&a.peak()));
+    runs
+}
+
+/// Größter D8-Abfluss im Umkreis `COVER`, den kein Rücken von einem Wasser auf Höhe `level` (Welt) trennt.
+pub fn water(input: &Input, p: [f32; 2], level: f32) -> f32 {
+    channel_at(input, p, level).map_or(0.0, |c| input.area[c])
+}
+
+/// Zelle, in der das Wasser an diesem Ort fließt. Hinter einem Rücken fließt das eines anderen Tals.
+fn channel(input: &Input, p: [f32; 2]) -> Option<usize> {
+    channel_at(input, p, input.sample(&input.h, p[0], p[1]).max(input.sample(&input.filled, p[0], p[1])))
+}
+
+fn channel_at(input: &Input, p: [f32; 2], level: f32) -> Option<usize> {
+    let cells = around(input, p, COVER).take_while(|_| !input.area.is_empty());
+    cells.fold(None, |best, c| {
+        // Der Blick über das Gelände ist teuer, nötig nur für eine stärkere Zelle.
+        let stronger = best.is_none_or(|b: usize| input.area[c] > input.area[b]);
+        if stronger && clear_between(input, p, cell(input, c), level) { Some(c) } else { best }
+    })
+}
+
+fn cell(input: &Input, k: usize) -> [f32; 2] {
+    [(k % input.n) as f32, (k / input.n) as f32]
+}
+
+/// Flüsse, deren Lauf auf dem Strand endet, den die Sim seit der letzten Kopplung davor abgelagert hat, laufen bis ins Meer.
+pub fn reach_the_sea(input: &Input, runs: &mut [Line]) {
+    for k in 0..runs.len() {
+        let (end, q) = (*runs[k].pts.last().unwrap(), *runs[k].q.last().unwrap());
+        let level = input.sample(&input.h, end[0], end[1]);
+        if q >= BRANCH_MIN_Q && on_the_beach(input, end) && water(input, end, level) >= FED * q {
+            let (ahead, _) = way(input, runs, k);
+            let there = ahead.last().is_some_and(|p| input.sample(&input.h, p[0], p[1]) < input.sea);
+            if there && length(&ahead) < BEACH {
+                let q = vec![q; ahead.len()];
+                lead_on(&mut runs[k], ahead, q);
+            }
+        }
+    }
+}
+
+/// Flaches Land am Meer, aber noch nicht das Meer.
+pub fn on_the_beach(input: &Input, p: [f32; 2]) -> bool {
+    at_sea(input, p) && !around(input, p, 2.0).any(|c| input.h[c] < input.sea)
+}
+
+/// Führt den Lauf `k` von seinem Ende auf dem D8-Weg weiter.
+fn follow(input: &Input, runs: &mut [Line], k: usize) {
+    let (ahead, _) = way(input, runs, k);
+    let q = vec![*runs[k].q.last().unwrap(); ahead.len()];
+    lead_on(&mut runs[k], ahead, q);
 }
 
 /// Teilt den Lauf `at` vor Punkt `i`, der hintere Teil kommt ans Ende. Vor dem ersten Punkt gibt
@@ -232,18 +368,19 @@ fn split(runs: &mut Vec<Line>, at: usize, i: usize) {
     }
 }
 
-/// Hängt den Weg `ahead` an einen Lauf. Dessen letztes Stück biegt mit ein, je breiter er ist,
+/// Hängt den Weg `ahead` mit dem Abfluss `ahead_q` an einen Lauf. Dessen letztes Stück biegt mit ein, je breiter er ist,
 /// desto weiter.
-fn lead_on(line: &mut Line, ahead: Vec<[f32; 2]>) {
+fn lead_on(line: &mut Line, ahead: Vec<[f32; 2]>, ahead_q: Vec<f32>) {
     let turn = line.pts.len().saturating_sub(24);
     let mut pts = line.pts[turn..].to_vec();
     pts.truncate(pts.len().saturating_sub(6).max(1));
+    let mut q = vec![*line.q.last().unwrap(); pts.len()];
     pts.extend(ahead);
+    q.extend(ahead_q);
     // Nichts zu biegen: Ein kurzer Lauf, der gleich mündet, verlöre sonst alle Punkte.
     if length(&pts) <= STEP {
         return;
     }
-    let q = vec![*line.q.last().unwrap(); pts.len()];
     let bend = resample(&pts, &q, (0.5 * width_cells(q[0]).powi(2)) as usize + 3);
     line.pts.splice(turn.., bend.pts);
     line.q.splice(turn.., bend.q);
@@ -291,7 +428,7 @@ fn dug(input: &Input, k: usize, rest: &[[f32; 2]]) -> bool {
 fn way(input: &Input, runs: &[Line], from: usize) -> (Vec<[f32; 2]>, Option<(usize, usize)>) {
     let n = input.n;
     let mut out = Vec::new();
-    let mut k = strongest(input, *runs[from].pts.last().unwrap());
+    let mut k = channel(input, *runs[from].pts.last().unwrap());
     while let Some(cell) = k.filter(|_| out.len() < 4 * n) {
         let p = [(cell % n) as f32, (cell / n) as f32];
         out.push(p);
@@ -299,9 +436,13 @@ fn way(input: &Input, runs: &[Line], from: usize) -> (Vec<[f32; 2]>, Option<(usi
             break;
         }
         let others = runs.iter().enumerate().filter(|&(run, _)| run != from);
-        let near = others.flat_map(|(run, l)| l.pts.iter().zip(&l.q).enumerate().map(move |(i, v)| (run, i, v)));
+        // Wer gleich selbst endet, führt nichts weiter.
+        let far = |l: &Line| l.pts.len().saturating_sub(FED_AGAIN / 2);
+        let near =
+            others.flat_map(|(run, l)| l.pts[..far(l)].iter().zip(&l.q).enumerate().map(move |(i, v)| (run, i, v)));
         let into = near
             .filter(|(.., (o, q))| **q >= BRANCH_MIN_Q && dist(**o, p) < 0.5 * width_cells(**q))
+            .filter(|(.., (o, _))| clear_between(input, p, **o, input.h[cell]))
             .min_by(|a, b| dist(*a.2.0, p).total_cmp(&dist(*b.2.0, p)));
         if let Some((run, i, (o, _))) = into {
             out.push(*o);
@@ -483,7 +624,8 @@ mod tests {
         for (points, ahead) in [(1, vec![]), (1, vec![[0.0, 0.1]]), (4, vec![]), (40, vec![]), (40, vec![[45.0, 0.0]])]
         {
             let mut line = Line { pts: (0..points).map(|k| [k as f32, 0.0]).collect(), q: vec![1.0; points] };
-            lead_on(&mut line, ahead);
+            let q = vec![1000.0; ahead.len()];
+            lead_on(&mut line, ahead, q);
             assert!(!line.pts.is_empty() && line.pts.len() == line.q.len(), "{points} Punkte: {:?}", line.pts);
         }
     }
