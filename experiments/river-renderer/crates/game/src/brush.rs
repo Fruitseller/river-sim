@@ -186,13 +186,13 @@ pub(crate) fn vertices(camera: &Camera, size: [u32; 2], scale: f32, ground: &Gro
     let effect = (look.level, look.strength, look.height_scale);
     let middle = Vec2::new(look.center.x, look.center.z);
     let place = (middle, look.radius);
-    for t in outlook::triangles(ground, eye, place, spec, effect, &look.cells) {
+    let strike = (spec.tool == Tool::Pickaxe)
+        .then(|| Strike::new(ground, &look.cells, place, spec, (look.strength, look.height_scale)));
+    for t in outlook::triangles(ground, eye, place, spec, effect, &look.cells, strike.as_ref()) {
         if t.iter().any(|p| p.cover > 0.0) {
             tint(&mut vertices, t.map(|p| (project(p.at), p)), size);
         }
     }
-    let strike = (spec.tool == Tool::Pickaxe)
-        .then(|| Strike::new(ground, &look.cells, place, spec, (look.strength, look.height_scale)));
     let right = Vec2::new(-camera.forward().z, camera.forward().x).normalize_or(Vec2::X);
     let mut lines = rim(ground, eye, look);
     if let Some(strike) = &strike {

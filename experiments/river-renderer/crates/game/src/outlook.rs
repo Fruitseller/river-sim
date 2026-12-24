@@ -176,7 +176,8 @@ impl<'a> Strike<'a> {
     }
 }
 
-/// Dreiecke des Wirkbereichs, leer = das Werkzeug hat keinen Ausblick.
+/// Dreiecke des Wirkbereichs, leer = das Werkzeug hat keinen Ausblick. `strike` ist der Hieb der
+/// Spitzhacke, die übrigen Werkzeuge haben keinen.
 pub fn triangles(
     ground: &Ground,
     eye: Vec3,
@@ -184,19 +185,19 @@ pub fn triangles(
     spec: &Spec,
     (level, strength, scale): (f32, f32, f32),
     cells: &Cells,
+    strike: Option<&Strike>,
 ) -> Vec<[Point; 3]> {
+    debug_assert_eq!(strike.is_some(), spec.tool == Tool::Pickaxe);
     if spec.after(0.0, 0.0, strength, 0.0, scale).is_none() {
         return Vec::new();
     }
-    let strike =
-        (spec.tool == Tool::Pickaxe).then(|| Strike::new(ground, cells, (center, radius), spec, (strength, scale)));
     let half = HALF.min(SHARE * radius);
     let rings = (6.0 * radius).clamp(*RINGS.start(), *RINGS.end()) as usize;
     let spokes = 4 * rings;
     let point = |ring: usize, spoke: usize| {
         let d = ring as f32 / rings as f32;
         let xz = center + Vec2::from_angle(TAU * spoke as f32 / spokes as f32) * radius * d;
-        let (y, after) = strike.as_ref().map_or_else(
+        let (y, after) = strike.map_or_else(
             || {
                 let y = ground.at(xz);
                 let after = spec.after(y, level, strength, d, scale).filter(|_| !(cells.still)(xz));
@@ -242,8 +243,9 @@ mod tests {
     }
 
     fn look(ground: &Ground, tool: usize, at: Vec2, radius: f32, still: &dyn Fn(Vec2) -> bool) -> Vec<Point> {
-        let effect = (ground.at(at), 1.0, 24.0);
-        triangles(ground, EYE, (at, radius), &TOOLS[tool], effect, &cells(still)).into_iter().flatten().collect()
+        let (spec, cells, effect) = (&TOOLS[tool], cells(still), (ground.at(at), 1.0, 24.0));
+        let strike = (tool == 5).then(|| Strike::new(ground, &cells, (at, radius), spec, (1.0, 24.0)));
+        triangles(ground, EYE, (at, radius), spec, effect, &cells, strike.as_ref()).into_iter().flatten().collect()
     }
 
     /// Am Hang trägt „Einebnen" oben ab und füllt unten auf, in der Mitte ganz, am Rand nichts.
@@ -267,8 +269,9 @@ mod tests {
     fn a_strike_shows_its_depth() {
         let ground = slope();
         let deepest = |strength: f32| {
-            let effect = (0.0, strength, 24.0);
-            let t = triangles(&ground, EYE, (Vec2::ZERO, 0.45), &TOOLS[5], effect, &cells(&|_| false));
+            let (place, free, effect) = ((Vec2::ZERO, 0.45), cells(&|_| false), (0.0, strength, 24.0));
+            let strike = Strike::new(&ground, &free, place, &TOOLS[5], (strength, 24.0));
+            let t = triangles(&ground, EYE, place, &TOOLS[5], effect, &free, Some(&strike));
             assert!(t.iter().flatten().all(|p| p.by <= 0.0));
             t.iter().flatten().map(|p| p.by).fold(0.0, f32::min)
         };
@@ -354,10 +357,11 @@ mod tests {
         assert!(sea.iter().all(|p| p.by == 0.0), "die Kerbe liegt unter Wasser");
         let below = Vec3::new(40.0, 240.0, 0.0);
         let free = cells(&|_| false);
-        let t = triangles(&ground, below, (Vec2::ZERO, 8.0), &TOOLS[3], (250.0, 1.0, 24.0), &free);
+        let t = triangles(&ground, below, (Vec2::ZERO, 8.0), &TOOLS[3], (250.0, 1.0, 24.0), &free, None);
         assert!(!t.is_empty() && t.iter().flatten().all(|p| p.cover == 0.0));
         for tool in [0, 1, 2, 4] {
-            assert!(triangles(&ground, EYE, (Vec2::ZERO, 8.0), &TOOLS[tool], (0.0, 1.0, 24.0), &free).is_empty());
+            let t = triangles(&ground, EYE, (Vec2::ZERO, 8.0), &TOOLS[tool], (0.0, 1.0, 24.0), &free, None);
+            assert!(t.is_empty());
         }
     }
 }
