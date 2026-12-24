@@ -43,8 +43,8 @@ struct Slot<T> {
     used: u64,
 }
 
-/// `text` ist alles, was sich ausschreiben lässt. GPU-Objekte stehen selbst darin: Solange der
-/// Platz lebt, kann keine andere ihre Kennung bekommen.
+/// `text` ist alles, was sich ausschreiben lässt. GPU-Objekte stehen selbst in `parts`: Solange der
+/// Platz lebt, kann kein anderes ihre Kennung bekommen.
 #[derive(PartialEq)]
 struct Key {
     text: String,
@@ -68,9 +68,10 @@ thread_local! {
 pub(crate) struct Entered(PhantomData<*const ()>);
 
 impl Programs {
-    /// Ein Bau beginnt, höchstens einer je Thread. Ohne [`Entered::keep`] bleibt nichts von ihm.
+    /// Ein Bau beginnt. Ohne [`Entered::keep`] bleibt nichts von ihm. Je Thread läuft höchstens
+    /// einer: Ein innerer nähme dem äußeren still, was er gesammelt hat.
     pub(crate) fn enter(&self) -> Entered {
-        debug_assert!(ACTIVE.with_borrow(Option::is_none), "ein Bau im Bau nähme dem äußeren den Vorrat");
+        assert!(ACTIVE.with_borrow(Option::is_none), "ein Bau im Bau");
         ACTIVE.set(Some((self.clone(), Stock::default())));
         Entered(PhantomData)
     }
@@ -162,15 +163,19 @@ fn sure<T>(result: Result<T, Infallible>) -> T {
     }
 }
 
-/// Modul zum fertigen Text `code`; `make` prüft und übersetzt ihn. Der Name `entry` gehört zum
-/// Schlüssel, weil wgpu das Modul in Fehlermeldungen so nennt. Das Nullzeichen trennt eindeutig, in
-/// Dateinamen kommt es nicht vor.
+/// Modul zum fertigen Text `code` der Datei `entry`; `make` prüft und übersetzt ihn.
 pub(crate) fn module<E>(
     entry: &str,
     code: &str,
     make: impl FnOnce() -> Result<wgpu::ShaderModule, E>,
 ) -> Result<wgpu::ShaderModule, E> {
-    take(|s| &mut s.modules, || Key { text: format!("{entry}\0{code}"), parts: Vec::new() }, make)
+    take(|s| &mut s.modules, || module_key(entry, code), make)
+}
+
+/// Der Name gehört dazu, weil wgpu das Modul in Fehlermeldungen so nennt. Das Nullzeichen trennt
+/// eindeutig, in Dateinamen kommt es nicht vor.
+fn module_key(entry: &str, code: &str) -> Key {
+    Key { text: format!("{entry}\0{code}"), parts: Vec::new() }
 }
 
 /// Wie die Aufrufe `create_…` des Geräts, aber aus dem Vorrat. Ein Test hält fest, dass im
@@ -274,6 +279,21 @@ mod tests {
         build(&programs, 1, &["a"]);
         assert_eq!(get("a", 2), 2);
         assert!(ACTIVE.with_borrow(Option::is_none));
+    }
+
+    #[test]
+    #[should_panic(expected = "ein Bau im Bau")]
+    fn a_build_within_a_build_is_refused() {
+        let programs = Programs::default();
+        let _outer = programs.enter();
+        programs.enter();
+    }
+
+    #[test]
+    fn a_module_is_known_by_name_and_text() {
+        assert!(module_key("a.wgsl", "x") == module_key("a.wgsl", "x"));
+        assert!(module_key("a.wgsl", "x") != module_key("b.wgsl", "x"));
+        assert!(module_key("a", "bx") != module_key("ab", "x"));
     }
 
     /// Ob eine Pipeline gültig ist, weiß erst das Ende des Baus. Bis dahin sieht sie niemand sonst,
