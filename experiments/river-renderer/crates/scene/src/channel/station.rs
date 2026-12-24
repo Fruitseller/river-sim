@@ -2,7 +2,10 @@
 //! Spiegel (stromab nicht steigend), Breite, Tiefe, Bogen, Kolk/Riffel, Bank und
 //! Fließgeschwindigkeit. Alle Längen in Welteinheiten.
 
-use super::network::{Line, STEP, dist};
+use std::cmp::Reverse;
+use std::ops::Range;
+
+use super::network::{BRANCH_MIN_Q, COVER, Line, STEP, around, dist, resample};
 use super::quality::{Quality, Tint};
 use super::{Input, lerp, smoothstep};
 
@@ -64,25 +67,96 @@ pub(super) fn build(input: &Input, quality: &Quality, lines: &[Line]) -> Vec<Vec
     let mut out: Vec<Vec<Station>> = Vec::with_capacity(lines.len());
     let mut taken = Taken { n: input.n * 4, mask: vec![false; input.n * input.n * 16] };
     for l in lines {
-        for l in taken.free_part(l).map_or(Vec::new(), |l| unburied(input, l)) {
+        // Endet ein fremder Lauf im Stück `between`, ohne dass ihn einer weiterführt: Ort (Zellen) und Abfluss.
+        let dead_end = |between: &[[f32; 2]]| {
+            let last = out.iter().enumerate().map(|(k, r)| (k, r.last().unwrap()));
+            last.map(|(k, s)| (k, in_cells(input, s), s.discharge))
+                .filter(|(_, end, _)| between.iter().any(|&p| dist(p, *end) < 2.0))
+                .find(|&(k, end, _)| !leads_on(input, &out, k, end))
+                .map(|(_, end, q)| (end, q))
+        };
+        let parts = taken.free_parts(l, dead_end);
+        for l in parts.into_iter().flat_map(|l| unburied(input, l)) {
             if let Some(r) = river(input, quality, &l, &out) {
                 taken.mark(input, &r);
                 out.push(r);
             }
         }
     }
+    close_gaps(input, quality, &mut out);
     out
+}
+
+/// Führt vom Ende (Zellen) des Laufs `k` ein anderer das Wasser weiter?
+fn leads_on(input: &Input, rivers: &[Vec<Station>], k: usize, end: [f32; 2]) -> bool {
+    let others = rivers.iter().enumerate().filter(|(o, _)| *o != k);
+    others
+        .flat_map(|(_, r)| &r[..r.len().saturating_sub(SHORTEST)])
+        .any(|s| dist(in_cells(input, s), end) < 1.0 + s.half[0] / input.cell)
+}
+
+fn in_cells(input: &Input, s: &Station) -> [f32; 2] {
+    [0, 1].map(|c| (s.pos[c] - input.origin[c]) / input.cell)
+}
+
+/// Flüsse, die an Land enden, ohne dass einer sie weiterführt, folgen dem D8-Weg der Sim bis in den nächsten: Der
+/// Lauf der Mäander hinkt dem Flussnetz bis zu 1000 Jahre nach, dazwischen klafft sonst ein Stück ohne Wasser.
+fn close_gaps(input: &Input, quality: &Quality, rivers: &mut Vec<Vec<Station>>) {
+    for k in 0..rivers.len() {
+        let last = *rivers[k].last().unwrap();
+        let end = in_cells(input, &last);
+        let wet = |c: usize| input.h[c] < input.sea + 0.25 || input.standing(c) > 0.05;
+        if last.discharge < BRANCH_MIN_Q || around(input, end, 2.0).any(wet) || leads_on(input, rivers, k, end) {
+            continue;
+        }
+        let Some(pts) = way_on(input, rivers, k, end, last.level) else { continue };
+        let q = rivers.iter().map(|r| r.last().unwrap()).filter(|s| dist(in_cells(input, s), end) < 1.0);
+        let q = vec![q.map(|s| s.discharge).sum::<f32>(); pts.len()];
+        if let Some(r) = river(input, quality, &resample(&pts, &q, 10), rivers) {
+            rivers.push(r);
+        }
+    }
+}
+
+/// D8-Weg vom Ende `end` des Laufs `k` mit dem Spiegel `level` bis in einen anderen Fluss, ins Meer oder in die Senke.
+fn way_on(input: &Input, rivers: &[Vec<Station>], k: usize, end: [f32; 2], level: f32) -> Option<Vec<[f32; 2]>> {
+    let mut pts = vec![end];
+    // Was hinter einem Rücken fließt, ist das Wasser eines anderen Tals.
+    let open = |c: &usize| {
+        let to = [(c % input.n) as f32, (c / input.n) as f32];
+        let steps = (2.0 * dist(end, to)).ceil();
+        (1..=steps as usize)
+            .map(|i| i as f32 / steps)
+            .all(|t| input.sample(&input.h, lerp(end[0], to[0], t), lerp(end[1], to[1], t)) < level + FOOT)
+    };
+    let mut cell = around(input, end, COVER).filter(open).max_by(|&a, &b| input.area[a].total_cmp(&input.area[b]))?;
+    loop {
+        let p = [(cell % input.n) as f32, (cell / input.n) as f32];
+        pts.push(p);
+        let others = rivers.iter().enumerate().filter(|(o, _)| *o != k).flat_map(|(_, r)| &r[..r.len() - 1]);
+        let into = others
+            .filter(|s| s.discharge >= BRANCH_MIN_Q && dist(in_cells(input, s), end) > 2.0)
+            .find(|s| dist(in_cells(input, s), p) < s.half[0] / input.cell);
+        if into.is_some() || input.h[cell] < input.sea || pts.len() > 4 * input.n {
+            return Some(pts);
+        }
+        match usize::try_from(input.receiver[cell]) {
+            Ok(next) if next != cell => cell = next,
+            // Ohne Weg weiß die Sim hier von keinem Abfluss.
+            _ => return (pts.len() > SHORTEST).then_some(pts),
+        }
+    }
 }
 
 /// Schneidet ein Lauf durch einen Rücken, der so hoch über seinem Spiegel aufragt (Welt), dann hat
 /// der Pinsel dort Land auf ihn geworfen. Von selbst ragt in `1337` nichts höher als 0,83 auf.
 const BURIED: f32 = 1.2;
+/// Ab hier (Welt) über dem Spiegel beginnt ein Berg. Erst höher angesetzt, bliebe an seinem Rand eine Kerbe.
+const FOOT: f32 = 0.3;
 
 /// Stücke eines Laufs vor und hinter dem Land, das ihn verschüttet: seine Mittellinie folgt dem
 /// neuen Gelände erst mit der nächsten Kopplung der Sim. Durchgeschnitten stünde im Berg ein Schacht.
 fn unburied(input: &Input, line: Line) -> Vec<Line> {
-    // Vom Fuß an: sonst bliebe am Rand des Bergs eine Kerbe.
-    const FOOT: f32 = 0.3;
     let mut lowest = f32::MAX;
     let over = line.pts.iter().map(|p| {
         let h = input.sample(&input.h, p[0], p[1]);
@@ -177,20 +251,43 @@ impl Taken {
         }
     }
 
-    /// Längstes Stück außerhalb fremden Wassers, mit einem Punkt Überlappung.
-    fn free_part(&self, l: &Line) -> Option<Line> {
+    /// Längstes Stück außerhalb fremden Wassers, mit einem Punkt Überlappung. Endet das fremde Wasser, durch das es
+    /// läuft, dort (`dead_end`: Ort und Abfluss), gehört auch das Stück auf der anderen Seite dazu: Nur der Lauf selbst
+    /// führt dann beides weiter, ohne ihn hätte der Fluss keinen Auslass.
+    fn free_parts(&self, l: &Line, dead_end: impl Fn(&[[f32; 2]]) -> Option<([f32; 2], f32)>) -> Vec<Line> {
         let inside: Vec<bool> = l.pts.iter().map(|&p| self.at(p)).collect();
-        let (mut best, mut start) = (0..0, 0);
-        for k in 0..=inside.len() {
-            if k == inside.len() || inside[k] {
-                if k - start > best.len() {
-                    best = start..k;
-                }
-                start = k + 1;
+        let mut free: Vec<Range<usize>> = Vec::new();
+        let mut start = 0;
+        for part in inside.chunk_by(|a, b| a == b) {
+            let range = start..start + part.len();
+            start = range.end;
+            if !part[0] {
+                free.push(range);
             }
         }
-        let range = best.start.saturating_sub(1)..(best.end + 1).min(l.pts.len());
-        (best.len() >= SHORTEST).then(|| Line { pts: l.pts[range.clone()].to_vec(), q: l.q[range].to_vec() })
+        let Some(best) = (0..free.len()).max_by_key(|&k| (free[k].len(), Reverse(k))) else { return Vec::new() };
+        if free[best].len() < SHORTEST {
+            return Vec::new();
+        }
+        let joins = |k: usize| dead_end(&l.pts[free[k].end..free[k + 1].start]);
+        let first = (0..best).rev().take_while(|&k| joins(k).is_some()).last().unwrap_or(best);
+        let mut out = Vec::new();
+        let (mut from, mut brought) = (free[first].start.saturating_sub(1), 0.0);
+        for k in first..free.len() {
+            let to = (free[k].end + 1).min(l.pts.len());
+            if free[k].len() >= SHORTEST {
+                out.push(Line {
+                    pts: l.pts[from..to].to_vec(),
+                    q: l.q[from..to].iter().map(|q| q + brought).collect(),
+                });
+            }
+            let Some((end, q)) = (k + 1 < free.len()).then(|| joins(k)).flatten() else { break };
+            // Dahinter beginnt er, wo der andere endet.
+            let near = |i: &usize| dist(l.pts[*i], end);
+            from = (free[k].end..free[k + 1].start).min_by(|a, b| near(a).total_cmp(&near(b))).unwrap();
+            brought += q;
+        }
+        out
     }
 }
 

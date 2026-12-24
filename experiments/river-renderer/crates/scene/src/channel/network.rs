@@ -23,7 +23,7 @@ pub const STEP: f32 = 0.5;
 /// Kürzere Läufe sind Reste der Kopplung, keine Gewässer (Zellen).
 const MIN_LENGTH: f32 = 7.0;
 /// D8-Ketten erst ab diesem Abfluss: darunter hat jeder Hang eine Rinne.
-const BRANCH_MIN_Q: f32 = 900.0;
+pub const BRANCH_MIN_Q: f32 = 900.0;
 /// So weit (Zellen Einzugsgebiet) reicht er stromauf, sonst käme er mitten im Hang aus dem Nichts.
 const SPRING: f32 = 200.0;
 /// Ein Seitenarm, der einen Lauf verlässt, führt diesen Anteil des Abflusses: im
@@ -34,7 +34,7 @@ const BRANCH_SHARE: f32 = 0.6;
 const BREACH_Q: f32 = 900.0;
 /// So weit (Zellen) neben einem Lauf gilt der D8-Abfluss als dessen Wasser: die
 /// Rinne der Sim liegt oft ein bis zwei Zellen neben der Mittellinie, in Schluchten auch weiter.
-const COVER: f32 = 4.5;
+pub const COVER: f32 = 4.5;
 /// So viele Wassertiefen über dem Spiegel am Abzweig muss das alte Bett liegen, damit nichts mehr
 /// hineinläuft. Gemessen an 36 Ständen mit Läufen ab 900 Zellen: Wo das D8-Netz nur neben dem
 /// Lauf pendelt, sind es bis 0,9 und in einem Fall 1,2; darüber beginnt es bei 1,45.
@@ -316,7 +316,7 @@ fn strongest(input: &Input, p: [f32; 2]) -> Option<usize> {
     around(input, p, COVER).max_by(|&a, &b| input.area[a].total_cmp(&input.area[b]))
 }
 
-fn around(input: &Input, p: [f32; 2], reach: f32) -> impl Iterator<Item = usize> {
+pub fn around(input: &Input, p: [f32; 2], reach: f32) -> impl Iterator<Item = usize> {
     let n = input.n;
     let range = move |c: f32| (c - reach).ceil().max(0.0) as usize..((c + reach).floor().max(0.0) as usize + 1).min(n);
     let cells = range(p[1]).flat_map(move |j| range(p[0]).map(move |i| (i, j)));

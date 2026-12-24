@@ -281,3 +281,90 @@ fn only_open_arms_hold_water() {
         assert!(empty.is_empty(), "{name}: Tümpel ohne Wasser (Nummer, (nass, Punkte)): {empty:?}");
     }
 }
+
+/// Ebene, die nach rechts ins Meer fällt. Entlang `way` (Zellen) entwässert die Sim, wenn es einen gibt.
+fn slope(way: &[[usize; 2]]) -> Input {
+    let n = 128;
+    let h: Vec<f32> = (0..n * n).map(|k| 3.0 - 0.025 * (k % n) as f32).collect();
+    let (mut area, mut receiver) = (vec![1.0; n * n], vec![-1; n * n]);
+    for w in way.windows(2) {
+        area[w[0][1] * n + w[0][0]] = 12_000.0;
+        receiver[w[0][1] * n + w[0][0]] = (w[1][1] * n + w[1][0]) as i32;
+    }
+    Input {
+        n,
+        cell: 0.16,
+        origin: [0.0; 2],
+        sea: 0.0,
+        filled: h.clone(),
+        h,
+        ice: vec![0.0; n * n],
+        floodplain: vec![false; n * n],
+        area,
+        receiver,
+        disturb: Vec::new(),
+    }
+}
+
+fn line(from: [f32; 2], to: [f32; 2], q: f32) -> network::Line {
+    network::resample(&[from, to], &[q; 2], 0)
+}
+
+/// Läufe aus `lines`, dazu je Lauf: Fließt er bei (x, z) mit mindestens diesem Abfluss vorbei?
+fn built(input: &Input, lines: &[network::Line]) -> Vec<Vec<Station>> {
+    let dry = Input { area: Vec::new(), ..input.clone() };
+    station::build(input, &quality::Quality::new(&scenes().remove(0).1, &dry), lines)
+}
+
+fn flows(rivers: &[Vec<Station>], [x, z]: [f32; 2]) -> f32 {
+    let near = |s: &&Station| (s.pos[0] - x * 0.16).hypot(s.pos[1] - z * 0.16) < 0.3;
+    rivers.iter().flatten().filter(near).map(|s| s.discharge).fold(0.0, f32::max)
+}
+
+/// Mündet ein größerer Fluss in einen Lauf, der noch das Wasser von früher führt, läuft der dahinter weiter, mit beider
+/// Wasser. Im Spiel endete dort sonst der ganze Fluss auf der Wiese.
+#[test]
+fn a_river_that_takes_in_a_larger_one_flows_on() {
+    let input = slope(&[]);
+    let larger = || line([60.0, 10.0], [60.0, 64.0], 9000.0);
+    // Ob das Stück davor länger ist oder das dahinter.
+    for x in [[5.0, 124.0], [30.0, 124.0], [5.0, 100.0]] {
+        let rivers = built(&input, &[larger(), line([x[0], 64.0], [x[1], 64.0], 4000.0)]);
+        let [before, after] = [flows(&rivers, [48.0, 64.0]), flows(&rivers, [75.0, 64.0])];
+        assert!((before - 4000.0).abs() < 1.0 && (after - 13_000.0).abs() < 1.0, "{x:?}: {before} {after}");
+    }
+}
+
+/// Endet ein Fluss an Land, folgt er dem Abfluss der Sim bis in den nächsten.
+#[test]
+fn a_river_that_ends_on_land_follows_the_drainage_to_the_next() {
+    let mut way: Vec<[usize; 2]> = (10..=60).map(|i| [i, 30]).collect();
+    way.extend((31..=64).map(|j| [60, j]));
+    way.extend((61..127).map(|i| [i, 64]));
+    let lines = || [line([5.0, 64.0], [124.0, 64.0], 12_000.0), line([10.0, 30.0], [40.0, 30.0], 3000.0)];
+    let rivers = built(&slope(&way), &lines());
+    assert!((flows(&rivers, [55.0, 30.0]) - 3000.0).abs() < 1.0 && flows(&rivers, [60.0, 50.0]) > 2999.0);
+    // Weiß die Sim von keinem Abfluss, bleibt es beim Lauf.
+    assert_eq!(flows(&built(&slope(&[]), &lines()), [55.0, 30.0]), 0.0);
+}
+
+/// Hinter einem schmalen Rücken fließt ein stärkerer Bach. Der Fluss davor nimmt seinen eigenen Weg, und wo er in einer
+/// Senke endet, endet er: Durch den Rücken führt keiner.
+#[test]
+fn a_river_does_not_break_through_a_ridge_to_a_stronger_brook() {
+    let beyond: Vec<[usize; 2]> = (5..127).map(|i| [i, 34]).collect();
+    let mut input = slope(&beyond);
+    for i in 0..input.n {
+        input.h[32 * input.n + i] += 1.5;
+        input.filled[32 * input.n + i] += 1.5;
+    }
+    let lines = || [line([10.0, 30.0], [40.0, 30.0], 3000.0)];
+    let rivers = built(&input, &lines());
+    assert_eq!([flows(&rivers, [55.0, 30.0]), flows(&rivers, [55.0, 34.0])], [0.0; 2], "Senke");
+    for i in 10..126 {
+        let k = 30 * input.n + i;
+        (input.area[k], input.receiver[k]) = (3000.0, k as i32 + 1);
+    }
+    let rivers = built(&input, &lines());
+    assert_eq!([flows(&rivers, [55.0, 30.0]), flows(&rivers, [55.0, 34.0])], [3000.0, 0.0], "eigener Weg");
+}
