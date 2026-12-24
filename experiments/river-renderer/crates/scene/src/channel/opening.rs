@@ -164,7 +164,7 @@ pub(super) fn field(input: &Input, before: &Wet, old: &Before, now: &[Vec<Statio
             let c = [0, 1].map(|c| (s.pos[c] - input.origin[c]) / input.cell);
             let half = s.half[0].max(s.half[1]) / input.cell;
             for (k, d) in around(input.n, FINE, c, half + FADE) {
-                at[k].stays = at[k].stays.max(w * (1.0 - smoothstep(0.0, 1.0, d - half)));
+                at[k].stays = at[k].stays.max(w * (1.0 - smoothstep(0.0, 2.5, d - half)));
                 at[k].around = at[k].around.max(w * (1.0 - smoothstep(0.0, FADE, d - half)));
             }
         }
@@ -201,11 +201,11 @@ pub(super) fn field(input: &Input, before: &Wet, old: &Before, now: &[Vec<Statio
             .max(t.rill * beyond.max(moved * meets).max(dry));
         let old = shuts * (1.0 - new);
         let share = if new + old > 0.0 { new / (new + old) } else { 1.0 };
-        // Ein Bach, der im alten Bett bleibt, läuft weit in dessen Uhr aus. Zweigt daneben ein verlassener Arm ab, reicht
-        // er nicht hinein: Der verlandete sonst an seinem Anfang zuerst. Eine neue Rinne geht dem Lauf vor, in den sie
-        // mündet.
-        let stays = t.stays.max(t.around * (1.0 - t.left));
-        let w = (new + old) * (1.0 - stays * (1.0 - t.rill));
+        // Wo ein Lauf bleibt, gilt in seinem Wasser die Uhr aller. Nur eine neue Rinne, die in ihn mündet, geht vor. Liegt
+        // er im alten Bett, läuft seine Uhr weit in dessen Verlanden aus. In einen verlassenen Arm, der neben ihm
+        // abzweigt, reicht sie nicht: Der verlandete sonst an seinem Anfang zuerst.
+        let stays = t.stays * (1.0 - t.rill);
+        let w = new * (1.0 - stays) + old * (1.0 - stays.max(t.around * (1.0 - t.left) * (1.0 - t.rill)));
         let (start, takes) = (lerp(CLOSES, start, share), lerp(1.0 - CLOSES, takes, share));
         // Wo ein Bett aufgeht, rutscht nichts. In der Rinne bleibt der Versatz: An ihrem Saum stünde sonst
         // ein Grat im Hauptfluss.
@@ -504,7 +504,7 @@ mod tests {
     }
 
     /// Ein Bach, der schmaler wird, aber an seinem Ort bleibt, fließt nach der gemeinsamen Uhr weiter. Das breitere
-    /// alte Bett um ihn herum verlandet erst später.
+    /// alte Bett um ihn herum verlandet umso später, je weiter es von ihm liegt.
     #[test]
     fn a_river_that_stays_keeps_flowing_in_its_old_bed() {
         let input = input();
@@ -518,10 +518,34 @@ mod tests {
         for z in [39.5, 40.0, 40.5] {
             assert!((progress(&field, 75.0, z, 0.4) - 0.4).abs() < 0.02, "im Bach: {}", progress(&field, 75.0, z, 0.4));
         }
-        for z in [35.0, 45.0] {
-            assert!(progress(&field, 75.0, z, 0.4) < 0.1, "im alten Bett: {}", progress(&field, 75.0, z, 0.4));
-        }
+        // Der Bach reicht bis z = 41, das alte Bett bis 42, sein Wasser läuft bis 44 aus.
+        let bank = [41.5, 42.0, 43.0, 45.0].map(|z| progress(&field, 75.0, z, 0.4));
+        assert!(bank.is_sorted_by(|a, b| a >= b) && bank[2] < 0.25 && bank[3] < 0.1, "im alten Bett: {bank:?}");
         assert!(steps(&field) < 0.12, "Sprung von {} zwischen zwei Texeln", steps(&field));
+    }
+
+    /// Zweigt von einem Fluss, der bleibt, ein neuer Arm ab, öffnet sich der auch an der Gabelung nach seiner eigenen
+    /// Uhr: Seine Böschung rührt sich nicht, bevor das Wasser kommt.
+    #[test]
+    fn a_new_arm_keeps_its_clock_where_it_leaves_a_river_that_stays() {
+        let input = input();
+        let old = run(0.0);
+        let arm: Vec<_> = (old.iter().take(100).enumerate())
+            .map(|(i, s)| Station { pos: [75.0 * 0.16, (40.0 + 0.5 * i as f32) * 0.16], tan: [0.0, 1.0], ..*s })
+            .collect();
+        let now = [old.clone(), arm];
+        let moves = drift::moves(&Before::new(&input, [&old[..]].into_iter()), &now);
+        let field = field(&input, &old, &now, &moves);
+        for (x, z) in [(78.0, 44.0), (79.0, 45.0), (80.0, 46.0)] {
+            let at = |clock| progress(&field, x, z, clock);
+            assert!(at(0.1) < 0.02 && at(0.9) > 0.95, "({x}, {z}): {} {}", at(0.1), at(0.9));
+        }
+        assert!(steps(&field) < 0.25, "Sprung von {} zwischen zwei Texeln", steps(&field));
+        assert!(
+            (progress(&field, 60.0, 40.0, 0.5) - 0.5).abs() < 0.05,
+            "im Fluss: {}",
+            progress(&field, 60.0, 40.0, 0.5)
+        );
     }
 
     /// Zweigt von einem Fluss, der bleibt, ein verlassener Arm ab, hält der auch an seinem Anfang, bis sein Ersatz
