@@ -99,7 +99,7 @@ impl ShaderLib {
     /// schon im Vorrat liegt ([`crate::programs`]).
     pub fn module(&self, device: &wgpu::Device, entry: &str) -> Result<wgpu::ShaderModule, ShaderError> {
         let pre = self.preprocess(entry)?;
-        programs::module(entry, &pre.code, || {
+        programs::module(device, entry, &pre.code, || {
             pre.validate()?;
             let source = wgpu::ShaderSource::Wgsl(pre.code.as_str().into());
             Ok(device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some(entry), source }))

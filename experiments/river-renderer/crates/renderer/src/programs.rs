@@ -17,9 +17,9 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 /// So viele Bauten lang bleibt liegen, wonach keiner fragt (alte Fassungen beim Bearbeiten der
 /// Shader).
 const KEEP: u64 = 8;
-/// Layouts verfallen nie. Einige behält der Renderer beim Neuladen (Taste R), ohne nach ihnen zu
-/// fragen, und an ihnen hängen die Schlüssel der Pipelines. Es werden nicht mehr: Sie stehen im
-/// Rust-Code, nicht im Shader.
+/// Bind-Group-Layouts verfallen nie. Einige behält der Renderer beim Neuladen (Taste R), ohne nach
+/// ihnen zu fragen, und an ihnen hängen die Schlüssel der Pipelines. Es werden nicht mehr: Sie stehen
+/// im Rust-Code, nicht im Shader.
 const FOREVER: u64 = u64::MAX;
 
 /// Der Vorrat eines Geräts, s. [`crate::Gpu::programs`].
@@ -48,7 +48,8 @@ struct Slot<T> {
 }
 
 /// `text` ist alles, was sich ausschreiben lässt. GPU-Objekte stehen selbst in `parts`: Solange der
-/// Platz lebt, kann kein anderes ihre Kennung bekommen.
+/// Platz lebt, kann kein anderes ihre Kennung bekommen. Dazu gehört das Gerät, Pipelines haben es über
+/// ihr Modul.
 #[derive(PartialEq)]
 struct Key {
     text: String,
@@ -57,6 +58,7 @@ struct Key {
 
 #[derive(PartialEq)]
 enum Part {
+    Device(wgpu::Device),
     Module(wgpu::ShaderModule),
     Groups(wgpu::BindGroupLayout),
     Layout(wgpu::PipelineLayout),
@@ -111,8 +113,8 @@ impl Stock {
         let (build, made) = (self.build, &mut self.made);
         fn merge<T>(slots: &mut Vec<Slot<T>>, new: Vec<Slot<T>>, keep: u64, build: u64, made: &mut usize) {
             for slot in new {
-                // Ein gleichzeitiger Bau kann schneller gewesen sein. Pipelines zu unserem Modul, das dann
-                // wegfällt, trifft keiner mehr; sie verfallen mit KEEP.
+                // Ein gleichzeitiger Bau kann schneller gewesen sein. Was an unserem Modul oder
+                // Bind-Group-Layout hängt, das dann wegfällt, trifft keiner mehr; es verfällt mit KEEP.
                 if slots.iter().all(|s| s.key != slot.key) {
                     slots.push(Slot { used: build, ..slot });
                     *made += 1;
@@ -122,7 +124,7 @@ impl Stock {
         }
         merge(&mut self.modules, new.modules, KEEP, build, made);
         merge(&mut self.groups, new.groups, FOREVER, build, made);
-        merge(&mut self.layouts, new.layouts, FOREVER, build, made);
+        merge(&mut self.layouts, new.layouts, KEEP, build, made);
         merge(&mut self.render, new.render, KEEP, build, made);
         merge(&mut self.compute, new.compute, KEEP, build, made);
         #[cfg(test)]
@@ -169,11 +171,13 @@ fn sure<T>(result: Result<T, Infallible>) -> T {
 
 /// Modul zum fertigen Text `code` der Datei `entry`; `make` prüft und übersetzt ihn.
 pub(crate) fn module<E>(
+    device: &wgpu::Device,
     entry: &str,
     code: &str,
     make: impl FnOnce() -> Result<wgpu::ShaderModule, E>,
 ) -> Result<wgpu::ShaderModule, E> {
-    take(|s| &mut s.modules, || module_key(entry, code), make)
+    let key = || Key { parts: vec![Some(Part::Device(device.clone()))], ..module_key(entry, code) };
+    take(|s| &mut s.modules, key, make)
 }
 
 /// Der Name gehört dazu, weil wgpu das Modul in Fehlermeldungen so nennt. Das Nullzeichen trennt
@@ -196,15 +200,16 @@ pub(crate) trait Reused {
 impl Reused for wgpu::Device {
     fn group_layout(&self, desc: &wgpu::BindGroupLayoutDescriptor) -> wgpu::BindGroupLayout {
         let wgpu::BindGroupLayoutDescriptor { label, entries } = desc;
-        let key = || Key { text: format!("{:?}", (label, entries)), parts: Vec::new() };
+        let key = || Key { text: format!("{:?}", (label, entries)), parts: vec![Some(Part::Device(self.clone()))] };
         sure(take(|s| &mut s.groups, key, || Ok(self.create_bind_group_layout(desc))))
     }
 
     fn pipeline_layout(&self, desc: &wgpu::PipelineLayoutDescriptor) -> wgpu::PipelineLayout {
         let wgpu::PipelineLayoutDescriptor { label, bind_group_layouts, immediate_size } = desc;
+        let groups = bind_group_layouts.iter().map(|g| g.map(|g| Part::Groups(g.clone())));
         let key = || Key {
             text: format!("{:?}", (label, immediate_size)),
-            parts: bind_group_layouts.iter().map(|g| g.map(|g| Part::Groups(g.clone()))).collect(),
+            parts: std::iter::once(Some(Part::Device(self.clone()))).chain(groups).collect(),
         };
         sure(take(|s| &mut s.layouts, key, || Ok(self.create_pipeline_layout(desc))))
     }
