@@ -215,6 +215,9 @@ pub struct Game {
     parted: bool,
     /// Neuester bekannter Stand der Simulation.
     latest: Option<Stamp>,
+    /// Letzte Höhen einer Welt, die noch nicht zu sehen ist: Sie rechnet schon, während ihr erstes
+    /// Bild entsteht.
+    early: Option<(Stamp, Arc<[f32]>)>,
     /// Gebaut, noch nicht gezeigt: Seine Felder rechnen in Scheiben neben dem Bild her.
     ready: Option<Built>,
     /// Seine Felder stehen; er wartet, bis der gezeigte Stand ausgeglitten ist.
@@ -315,6 +318,7 @@ impl Game {
             strokes: Vec::new(),
             parted: false,
             latest: None,
+            early: None,
             ready: None,
             prepared: false,
             slices: 0,
@@ -996,6 +1000,8 @@ impl Game {
                             water.show(&mut s.renderer, self.time);
                             self.water = Some(water);
                         }
+                    } else {
+                        self.early = Some((stamp, heights));
                     }
                     if trigger == Trigger::JumpEnd {
                         self.tasks.end_jump();
@@ -1204,6 +1210,11 @@ impl Game {
             }
         };
         clock.roll = roll;
+        // Sonst wüsste die Anzeigezeit in der Pause nicht, dass die Simulation weiter ist.
+        let newer = |e: &Stamp| e.world == b.stamp.world && e.state > b.stamp.state;
+        if let Some((e, heights)) = self.early.take().filter(|(e, _)| newer(e)) {
+            clock.push(e.year, heights);
+        }
         let mut shown = Shown { stamp: b.stamp, renderer: b.renderer, ground: b.ground, clock, heights: Vec::new() };
         // Fehlt dem neuen Stand ein Strich, steht auch auf dessen Boden sein Fels.
         self.strokes.retain(|(state, _)| kept && *state > shown.stamp.state);
@@ -1404,6 +1415,13 @@ mod tests {
 
     /// Spiel, das diese Welt schon zeigt, der Weg für weitere Pakete und sein Protokoll.
     fn playing(scene: scene::Scene, name: &str) -> (Game, std::sync::mpsc::Sender<Packet>, PathBuf) {
+        let (mut game, packets, log) = loading(scene, name);
+        show(&mut game);
+        (game, packets, log)
+    }
+
+    /// Dasselbe noch im Ladebild.
+    fn loading(scene: scene::Scene, name: &str) -> (Game, std::sync::mpsc::Sender<Packet>, PathBuf) {
         const SIZE: [u32; 2] = [64, 36];
         let format = renderer::Offscreen::FORMAT;
         let gpu = Arc::new(Gpu::headless().unwrap());
@@ -1411,20 +1429,53 @@ mod tests {
         for s in ["height_res=256", "channel_res=256", "vegetation=0", "clouds=0"] {
             switches.set_from_arg(s).unwrap();
         }
-        let view = renderer::Offscreen::new(&gpu.device, SIZE);
         let worker = Worker::start(gpu.clone(), switches, renderer::resources::shaders(), format);
         let (packets, from) = std::sync::mpsc::channel();
         let log = std::env::temp_dir().join(format!("riversim-{name}-{}.log", std::process::id()));
-        let mut game = Game::new(gpu, Box::new(Fed(from)), worker, format, SIZE, 1.0, Journal::open(log.clone()));
+        let game = Game::new(gpu, Box::new(Fed(from)), worker, format, SIZE, 1.0, Journal::open(log.clone()));
         let stamp = Stamp { world: 1, state: 0, year: 0.0 };
         packets.send(Packet::Full { stamp, trigger: Trigger::Settled, scene }).unwrap();
+        (game, packets, log)
+    }
+
+    /// Bis zum ersten Bild der Welt.
+    fn show(game: &mut Game) {
+        let view = renderer::Offscreen::new(&game.gpu.device, game.size);
         let end = Instant::now() + Duration::from_secs(60);
         while !game.ready() {
             assert!(Instant::now() < end && game.failed.is_none(), "keine Welt: {:?}", game.failed);
             game.frame(Instant::now(), Duration::ZERO, &view.view, &|_| false);
             std::thread::sleep(Duration::from_millis(5));
         }
-        (game, packets, log)
+    }
+
+    /// Die Welt läuft schon, während ihr erstes Bild entsteht. Wer genau dann anhält, sieht sie bis
+    /// zum Jahr der Simulation ausrollen, statt dass das Bild dahinter stehen bleibt.
+    #[test]
+    fn a_pause_at_the_first_picture_reaches_the_simulation() {
+        if std::env::var_os("RR_GPU_TESTS").is_none() {
+            eprintln!("übersprungen: RR_GPU_TESTS=1 setzen, um GPU-Tests zu fahren");
+            return;
+        }
+        let scene = island("anfang");
+        let heights: Vec<f32> = scene.buffer("heights").unwrap().f32s().unwrap().iter().map(|h| h + 0.01).collect();
+        let (mut game, packets, log) = loading(scene, "anfang");
+        game.set_running(true);
+        for (state, year) in [(1, 60.0), (2, 120.0)] {
+            let stamp = Stamp { world: 1, state, year };
+            let (trigger, heights) = (Trigger::Timelapse, heights.clone().into());
+            packets.send(Packet::Fast { stamp, trigger, heights, filled: None, fields: Vec::new() }).unwrap();
+        }
+        show(&mut game);
+        game.set_running(false);
+        let shown = game.shown.as_mut().unwrap();
+        assert_eq!(shown.stamp.year, 0.0);
+        while shown.clock.rolling(false) {
+            shown.clock.step(0.1, false, 60.0);
+        }
+        shown.follow(false);
+        assert_eq!((shown.clock.now(), &shown.heights), (120.0, &heights), "Bild und Simulation stehen verschieden");
+        let _ = std::fs::remove_file(log);
     }
 
     /// Wer eingreift, sieht auch bei ruhender Maus, was der nächste Klick träfe. Wer zuschaut, hat
