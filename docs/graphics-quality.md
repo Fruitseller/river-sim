@@ -91,10 +91,9 @@ Kronendach → + Licht/Atmosphäre → + Rahmen):
 
 ![Leiter Ausschnitt](screenshots/graphics-quality/ladder-detail.jpg)
 
-| Ausgangsstand | Prototyp, alle Hebel |
-| --- | --- |
-| ![Übersicht vorher](screenshots/graphics-quality/baseline-overview.png) | ![Übersicht nachher](screenshots/graphics-quality/prototype-overview.png) |
-| ![Ausschnitt vorher](screenshots/graphics-quality/baseline-detail.png) | ![Ausschnitt nachher](screenshots/graphics-quality/prototype-detail.png) |
+Die acht großen Originale dieser Studie, vier Bilder und vier Filme (113 MB), liegen nur noch in
+Commit `e6439904` unter `docs/screenshots/graphics-quality/`: `baseline-*` ist der Ausgangsstand,
+`prototype-*` der Prototyp mit allen Hebeln.
 
 Verworfene Zwischenstände dieser Runde:
 
@@ -171,10 +170,8 @@ ffmpeg -i /tmp/prototype-orbit.avi -c:v libx264 -preset fast -crf 22 \
   -an -movflags +faststart /tmp/prototype-orbit.mp4
 ```
 
-| Aufnahme, jeweils 12 Sekunden bei 3456×2104 | Baseline | Prototyp |
-| --- | --- | --- |
-| Kamerafahrt im Ausschnitt | [MP4](screenshots/graphics-quality/baseline-orbit.mp4) | [MP4](screenshots/graphics-quality/prototype-orbit.mp4) |
-| Simulationsfortschritt im Ausschnitt | [MP4](screenshots/graphics-quality/baseline-simulation.mp4) | [MP4](screenshots/graphics-quality/prototype-simulation.mp4) |
+Aufgenommen sind je zwölf Sekunden im Ausschnitt bei 3456×2104 (`*-orbit.mp4` Kamerafahrt,
+`*-simulation.mp4` Simulationsfortschritt, Ablageort s. § Bildvergleich).
 
 Die Kamerafahrt beginnt nach zwei Sekunden und dreht mit 0,08 rad/s. Im
 Zeitraffer läuft stattdessen die Simulation mit 60 Jahren/s. Anders als in der
@@ -500,8 +497,8 @@ Messende) bricht das Skript ab.
 
 ### Baseline-Bilder und Messungen (Status)
 
-- **Vorhandene Baseline-Bilder:** Die M4-Max-Originalaufnahmen aus `main` für die Referenzwelt
-  liegen unter `docs/screenshots/graphics-quality/` vor und entsprechen den Matrix-Kameras:
+- **Vorhandene Baseline-Bilder:** Die M4-Max-Originalaufnahmen für die Referenzwelt liegen in
+  Commit `e6439904` unter `docs/screenshots/graphics-quality/` und entsprechen den Matrix-Kameras:
   - `baseline-overview.png` (entspricht `seed1337_20k_overview.png`)
   - `baseline-detail.png` (entspricht `seed1337_20k_detail.png`)
   (Keine redundanten Binärduplikate im Repo; `scripts/graphics-matrix.sh` exportiert den
