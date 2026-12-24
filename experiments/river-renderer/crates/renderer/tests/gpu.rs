@@ -406,8 +406,10 @@ fn an_abandoned_bed_loses_its_inflow_across_its_whole_width() {
             );
         }
     }
-    // Am Einlauf versiegt er zuerst.
-    assert!((0..2).all(|i| cut[0][i] > cut[10][i] + 0.05) && cut[0][2] == 1.0 && cut[10][2] == 1.0, "{cut:?}");
+    // Am Einlauf versiegt er zuerst, am Ende beide ganz. Die letzte Uhr trifft das Ende der Rampe, je nach
+    // Treiber einen Rundungsschritt davor.
+    let gone = cut[0][2].min(cut[10][2]) > 0.999;
+    assert!((0..2).all(|i| cut[0][i] > cut[10][i] + 0.05) && gone, "{cut:?}");
 }
 
 /// Zwischen einem wandernden Lauf und einem neuen Bett liegt keine Naht: Sind beide weiter als der
