@@ -60,7 +60,7 @@ pub fn default_switches() -> Switches {
         },
         switches::Switch {
             name: "out_max",
-            default: 7.5,
+            default: 0.0,
             doc: "größte Ausgabe in Megapixeln (3456×2104 = 7,3), größere Fenster zieht das Tonemapping hoch; 0 = unbegrenzt",
         },
         switches::Switch {
@@ -98,7 +98,8 @@ pub const QUALITY: &[(&str, &[(&str, f32)])] = &[
 
 /// Setzt die Schalter der Gütestufe `name`; unbekannte Namen sind ein Fehler.
 pub fn set_quality(switches: &mut Switches, name: &str) -> Result<(), String> {
-    let level = QUALITY.iter().find(|q| q.0 == name).ok_or_else(|| format!("Güte `{name}`: bekannt sind spiel, film"))?;
+    let level =
+        QUALITY.iter().find(|q| q.0 == name).ok_or_else(|| format!("Güte `{name}`: bekannt sind spiel, film"))?;
     level.1.iter().try_for_each(|&(switch, value)| switches.set(switch, value))
 }
 

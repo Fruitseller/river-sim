@@ -72,7 +72,7 @@ const USAGE: &str =
   --view 1|2|3      nur diese Ansicht prüfen; bei --lapse die Ansicht (Vorgabe 2)
   --still ordner    Standbilder F1 bis F3 (--view: nur eine) eines Szenen-Ordners, ohne Fenster und Uhr,
                     dazu --size 1728x1052, --time s, --orbit, --timings
-  --mood name       Lichtstimmung abend (Vorgabe), morgen, sturm, tag, gegenlicht oder schauer; ein --set danach gilt darüber
+  --mood name       Lichtstimmung nachmittag (Vorgabe), abend, morgen, sturm, tag, gegenlicht oder schauer; ein --set danach gilt darüber
   --quality film    Filmqualität für Standbilder und Clips: langsam, dafür volle Auflösung, alle Pflanzen, mehr Gischt
   --orbit x,z,abstand,gier,neigung   mit --still oder mit --lapse, --rate und --out: diese Kamera statt einer Ansicht
   --vsync 0         ohne Bildsynchronisation; die Prüfung misst dann nur
@@ -197,7 +197,7 @@ impl Options {
                     renderer::set_quality(&mut o.switches, &name).map_err(anyhow::Error::msg)?;
                 }
                 "--mood" => {
-                    let name = value().context("--mood abend|morgen|sturm|tag|gegenlicht|schauer")?;
+                    let name = value().context("--mood nachmittag|abend|morgen|sturm|tag|gegenlicht|schauer")?;
                     renderer::fields::light::set_mood(&mut o.switches, &name).map_err(anyhow::Error::msg)?;
                 }
                 "--shaders" => o.shaders = value().context("--shaders ordner")?.into(),
@@ -775,7 +775,7 @@ impl State {
             KeyCode::KeyR => g.reload_shaders(),
             KeyCode::KeyL => g.next_mood(),
             KeyCode::KeyG => g.next_wind(),
-            KeyCode::KeyB => g.show_rim = !g.show_rim,
+            KeyCode::KeyB => g.toggle_rim(),
             KeyCode::F1 => g.act(Action::View(0)),
             KeyCode::F2 => g.act(Action::View(1)),
             KeyCode::F3 => g.act(Action::View(2)),

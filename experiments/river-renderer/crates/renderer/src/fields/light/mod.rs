@@ -43,8 +43,8 @@ use crate::switches::{Switch, Switches};
 use indirect::{Indirect, Job};
 
 pub const SWITCHES: &[Switch] = &[
-    Switch { name: "sun_elevation", default: 13.5, doc: "Sonnenhöhe in Grad, -1 = Export" },
-    Switch { name: "sun_azimuth", default: -145.0, doc: "Sonnenazimut, Grad zusätzlich zum Export" },
+    Switch { name: "sun_elevation", default: 19.0, doc: "Sonnenhöhe in Grad, -1 = Export" },
+    Switch { name: "sun_azimuth", default: -15.0, doc: "Sonnenazimut, Grad zusätzlich zum Export" },
     Switch { name: "sun_radius", default: 0.35, doc: "Winkelradius der Sonne in Grad (physikalisch 0.267)" },
     Switch { name: "sun_glow", default: 1.0, doc: "Hof um die Sonnenscheibe (Stärke), 0 = aus" },
     Switch { name: "sun_penumbra", default: 1.0, doc: "Halbschatten über die Sonnenscheibe, 0 = harte Kante" },
@@ -52,14 +52,18 @@ pub const SWITCHES: &[Switch] = &[
     Switch { name: "air_haze", default: 0.08, doc: "Optische Dicke des Dunsts bei 550 nm (klar 0.05, dunstig 0.3)" },
     Switch {
         name: "camera_kelvin",
-        default: 6400.0,
+        default: 6250.0,
         doc: "Weißabgleich der Kamera (Sonne 5800, Tageslicht 6500, bewölkt 7000), höher = wärmer, Himmel grauer",
     },
     Switch { name: "air_ap", default: 0.05, doc: "Luft vor dem Gelände: Dichte relativ zum Himmel, 0 = aus" },
-    Switch { name: "air_far", default: 2.6, doc: "Zusätzliche Dichte der Luft hinter der Insel: das Meer verläuft in den Himmel" },
+    Switch {
+        name: "air_far",
+        default: 2.6,
+        doc: "Zusätzliche Dichte der Luft hinter der Insel: das Meer verläuft in den Himmel",
+    },
     Switch { name: "air_shafts", default: 1.0, doc: "Bergschatten in der Luft (Lichtschächte)" },
-    Switch { name: "air_mist", default: 0.45, doc: "Talnebel in Kaltluftseen (Dichte), 0 = aus" },
-    Switch { name: "air_river", default: 0.8, doc: "Dünner Dampf über den Flüssen (Dichte), 0 = aus" },
+    Switch { name: "air_mist", default: 0.35, doc: "Talnebel in Kaltluftseen (Dichte), 0 = aus" },
+    Switch { name: "air_river", default: 0.4, doc: "Dünner Dampf über den Flüssen (Dichte), 0 = aus" },
     Switch { name: "air_mist_lie", default: 0.05, doc: "Talnebel auch in der Sonne und mächtiger (Morgen), 0…1" },
     Switch {
         name: "air_layer",
@@ -70,8 +74,12 @@ pub const SWITCHES: &[Switch] = &[
     Switch { name: "clouds", default: 1.0, doc: "Kumuli (Körper, Schatten, Schächte)" },
     Switch { name: "cloud_towers", default: 1.3, doc: "Wolkentürme um die Insel und am Horizont (Menge), 0 = aus" },
     Switch { name: "cirrus", default: 1.15, doc: "Eisschleier am hohen Himmel (Deckkraft), 0 = aus" },
-    Switch { name: "cloud_deck", default: 0.0, doc: "Wolkenmeer: Höhe seiner Oberseite über dem Meer (Einheiten), 0 = aus" },
-    Switch { name: "cloud_banks", default: 1.0, doc: "Hangwolken im Luv (Dichte), 0 = aus" },
+    Switch {
+        name: "cloud_deck",
+        default: 0.0,
+        doc: "Wolkenmeer: Höhe seiner Oberseite über dem Meer (Einheiten), 0 = aus",
+    },
+    Switch { name: "cloud_banks", default: 0.6, doc: "Hangwolken im Luv (Dichte), 0 = aus" },
     Switch { name: "cloud_shadow", default: 1.0, doc: "Wolkenschatten auf Land, Meer und Dunst (Stärke)" },
     Switch { name: "cloud_base", default: 16.5, doc: "Kondensationsniveau der Kumuli (Welt-Y), eine Basis für alle" },
     Switch { name: "cloud_density", default: 3.2, doc: "Extinktion der Kumuli je Welteinheit" },
@@ -191,9 +199,26 @@ const MAX_BOUNCES: u32 = 4;
 /// Lage der Klammer auf der Scheibe (× Winkelradius), wie `sun_horizon`.
 const DISC_STEPS: [f32; 4] = [-1.0, -1.0 / 3.0, 1.0 / 3.0, 1.0];
 
-/// Benannte Lichtstimmungen (`rr … --mood name`): Schaltersätze über den
-/// Vorgaben, einzelne `--set` gelten danach. Die Vorgaben selbst sind der goldene Abend.
+/// Der goldene Abend: tiefe Sonne hinter der Insel, die Täler von F2 und F3 im Schatten. Grundlage der übrigen Stimmungen.
+const EVENING: &[(&str, f32)] = &[
+    ("sun_elevation", 13.5),
+    ("sun_azimuth", -145.0),
+    ("camera_kelvin", 6400.0),
+    ("air_mist", 0.45),
+    ("air_river", 0.8),
+    ("cloud_banks", 1.0),
+    ("exposure", 1.55),
+    ("hold_lights", 5.0),
+    ("agx_saturation", 1.75),
+];
+
+/// Lichtstimmung ohne eigene Schalter: Die Vorgaben selbst sind der warme Nachmittag.
+const AFTERNOON: &str = "nachmittag";
+
+/// Benannte Lichtstimmungen (`rr … --mood name`), einzelne `--set` gelten danach. Außer beim Nachmittag stehen hier die
+/// Unterschiede zum Abend (`set_mood`).
 pub const MOODS: &[(&str, &[(&str, f32)])] = &[
+    (AFTERNOON, &[]),
     ("abend", &[]),
     // Wolkenmeer in den Tälern, die Gipfel darüber in der ersten Sonne.
     (
@@ -305,12 +330,20 @@ pub const MOODS: &[(&str, &[(&str, f32)])] = &[
     ),
 ];
 
-/// Setzt die Schalter der Stimmung `name`; unbekannte Namen sind ein Fehler.
+/// Stellt das Licht auf die Stimmung `name`; unbekannte Namen sind ein Fehler.
 pub fn set_mood(switches: &mut Switches, name: &str) -> Result<(), String> {
     let mood = MOODS.iter().find(|m| m.0 == name).ok_or_else(|| {
         format!("Stimmung `{name}`: bekannt sind {}", MOODS.iter().map(|m| m.0).collect::<Vec<_>>().join(", "))
     })?;
-    mood.1.iter().try_for_each(|&(switch, value)| switches.set(switch, value))
+    // Von der vorigen bliebe sonst stehen, was diese nicht nennt: das Wolkenmeer, der Regen.
+    mood_switches().try_for_each(|switch| switches.reset(switch))?;
+    let base = if name == AFTERNOON { &[] } else { EVENING };
+    base.iter().chain(mood.1).try_for_each(|&(switch, value)| switches.set(switch, value))
+}
+
+/// Alle Schalter, die irgendeine Stimmung setzt.
+pub fn mood_switches() -> impl Iterator<Item = &'static str> {
+    EVENING.iter().chain(MOODS.iter().flat_map(|m| m.1)).map(|s| s.0)
 }
 
 /// Schreibt die Sonne (Export bzw. Schalter, Farbe aus der Atmosphäre) in die

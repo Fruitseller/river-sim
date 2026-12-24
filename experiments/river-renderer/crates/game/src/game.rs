@@ -7,8 +7,8 @@ use std::time::{Duration, Instant};
 
 use glam::{Vec2, Vec3};
 use renderer::fields::lift::Stroke;
+use renderer::fields::light::{mood_switches, set_mood};
 use renderer::orbit::Ground;
-use renderer::fields::light::{MOODS, set_mood};
 use renderer::pace::Pace;
 use renderer::timer::GpuTimer;
 use renderer::{Gpu, Renderer, Switches};
@@ -147,7 +147,7 @@ pub struct Hud {
 
 /// Lichtstimmungen der Taste L. Der Schauer fehlt: Seine Pipelines entstehen nur beim Start
 /// (`--mood schauer`).
-const KEY_MOODS: [&str; 3] = ["morgen", "sturm", "tag"];
+const KEY_MOODS: [&str; 4] = ["abend", "morgen", "sturm", "tag"];
 
 /// Windstärken der Taste G: Böen für alles, was weht, und der Ausschlag der Pflanzen.
 const KEY_WINDS: [(&str, [f32; 2]); 3] = [("Sturm", [1.5, 1.4]), ("still", [0.0, 0.25]), ("leicht", [0.6, 0.6])];
@@ -170,8 +170,7 @@ fn weather(base: &Switches, mood: usize, wind: usize) -> Switches {
 /// Setzt in `to` nur, was `weather` ändert, nach dem Vorbild `from`: Was das Spiel selbst schaltet (Strömung), bleibt
 /// stehen.
 fn copy_weather(to: &mut Switches, from: &Switches) {
-    let moods = MOODS.iter().filter(|m| KEY_MOODS.contains(&m.0)).flat_map(|m| m.1);
-    for name in moods.map(|m| m.0).chain(WIND_SWITCHES) {
+    for name in mood_switches().chain(WIND_SWITCHES) {
         to.set(name, from.get(name)).expect("Schalter einer Stimmung");
     }
 }
@@ -750,16 +749,21 @@ impl Game {
     pub fn next_mood(&mut self) {
         self.mood = (self.mood + 1) % (KEY_MOODS.len() + 1);
         self.set_weather();
-        let name = self.mood.checked_sub(1).map(|k| KEY_MOODS[k]);
-        self.journal.event(format!("Licht: {}", name.unwrap_or("wie beim Start")));
+        let name = self.mood.checked_sub(1).map_or("wie beim Start", |k| KEY_MOODS[k]);
+        self.tell(format!("Licht: {name}"), false);
     }
 
-    /// Nächste Windstärke; nach der letzten wieder der Wind vom Start.
+    /// Nächste Windstärke; nach der letzten wieder der Wind, den das Licht mitbringt.
     pub fn next_wind(&mut self) {
         self.wind = (self.wind + 1) % (KEY_WINDS.len() + 1);
         self.set_weather();
-        let name = self.wind.checked_sub(1).map(|k| KEY_WINDS[k].0);
-        self.journal.event(format!("Wind: {}", name.unwrap_or("wie beim Start")));
+        let name = self.wind.checked_sub(1).map_or("normal", |k| KEY_WINDS[k].0);
+        self.tell(format!("Wind: {name}"), false);
+    }
+
+    pub fn toggle_rim(&mut self) {
+        self.show_rim = !self.show_rim;
+        self.tell(if self.show_rim { "Pinselring an" } else { "Pinselring aus, B zeigt ihn wieder" }, false);
     }
 
     /// Ein Stand, der noch gebaut wird, bekommt es beim Eintreffen (`receive`).
@@ -1425,12 +1429,30 @@ mod tests {
             WIND_SWITCHES.map(|name| shown.get(name))
         };
         let still = KEY_WINDS.iter().position(|w| w.0 == "still").unwrap();
-        for mood in ["", "morgen", "sturm", "tag"] {
+        for mood in ["", "abend", "morgen", "sturm", "tag"] {
             assert_eq!(wind(mood, still + 1), KEY_WINDS[still].1, "{mood}");
         }
         let start = WIND_SWITCHES.map(|name| base.get(name));
         assert_eq!([wind("", 0), wind("morgen", 0)], [start; 2]);
         assert!(wind("sturm", 0)[0] > start[0]);
+    }
+
+    /// Mit welcher Stimmung das Spiel auch begann, L zeigt danach jede so, wie sie allein aussieht.
+    #[test]
+    fn moods_do_not_mix() {
+        for started in ["nachmittag", "morgen", "schauer"] {
+            let mut base = renderer::default_switches();
+            set_mood(&mut base, started).unwrap();
+            let mut shown = base.clone();
+            for (k, mood) in KEY_MOODS.iter().enumerate() {
+                let mut alone = renderer::default_switches();
+                set_mood(&mut alone, mood).unwrap();
+                copy_weather(&mut shown, &weather(&base, k + 1, 0));
+                assert_eq!(shown.values(), alone.values(), "{mood} nach {started}");
+            }
+            copy_weather(&mut shown, &weather(&base, 0, 0));
+            assert_eq!(shown.values(), base.values(), "zurück zu {started}");
+        }
     }
 
     /// Nur Absenken zählt, über mehrere Pakete summiert; ohne Abtrag fehlt der Puffer.

@@ -239,13 +239,14 @@ Gruppe 1). Bauplan: `research/design-light.md`.
   (`fields/fade.rs`), die
   Wolkentiefe folgt in kleinen Schritten. Den Boden, an den sich Wolkenbank und Dampf
   schmiegen, liest die Luft nur über `air_ground`: er geht ebenso über.
-- **Stand der Sonne:** Die Vorgabe ist der goldene Abend: 13,5° hoch und 145° gegen den Export
-  gedreht. So steht sie in F1 rechts und in F2/F3 links hinter der Insel: Wände im Streiflicht,
-  lange Schatten, der Glitzerpfad liegt neben der Insel statt dahinter. −138° lässt die Wiesen im
+- **Stand der Sonne:** Die Vorgabe ist der warme Nachmittag (Wahl des Eigners, 2026-12-24): 19° hoch
+  und 15° gegen den Export gedreht, auf der Meerseite von F2 und F3. Die Täler dort liegen in der
+  Sonne, Talnebel und Flussdampf lassen den Fluss frei. Für den Vergleich mit Godot:
+  `--set sun_elevation=-1 --set sun_azimuth=0`. Der goldene Abend (Stimmung `abend`) steht 13,5° hoch
+  und 145° gedreht, in F1 rechts und in F2/F3 links hinter der Insel: Wände im Streiflicht,
+  lange Schatten, der Glitzerpfad liegt neben der Insel statt dahinter. −138° lässt dort die Wiesen im
   Osten im Bergschatten, −150° nimmt den Wänden in F2 die Sonne. Unter 11° liegt F1 fast ganz im
-  Schatten. Die Sonne des Exports steht in F2 und F3 fast hinter der Kamera, das Bild wirkt dann
-  flach; für den Vergleich mit Godot: `--set sun_elevation=-1 --set sun_azimuth=0`. Der klare Tag
-  (30°), bis Dezember 2026 die Vorgabe, ist die Stimmung `tag`.
+  Schatten.
 - **Lichter am Abend** (`hold_lights`, `gold_lights` in `passes/tonemap`): Der Himmel um eine tiefe
   Sonne ist zehnmal heller als das Land. `hold_lights` staucht die Lichter logarithmisch bei
   gleichem Farbton; eine Kurve, die waagerecht ausläuft, machte daraus eine leere Fläche. Dabei
@@ -366,9 +367,10 @@ Gruppe 1). Bauplan: `research/design-light.md`.
   gedämpft (`shower_ground`). Mit `shower=0` steht er gar nicht in den Pipelines
   (`generated/weather.wgsl`) und kostet nichts; Einschalten wirkt nach R.
   Glitzern und Lichtschächte gibt es nur gegen die Sonne: `--orbit 17,10,20,2.27,0.45`.
-- **Stimmungen:** `--mood abend|morgen|sturm|tag|gegenlicht|schauer` (shot, bench, path, view und das
-  Spiel samt `--still`) sind Schaltersätze über den Vorgaben; `abend` IST die Vorgabe. Im Spiel wechselt
-  Taste `L` Abend → `morgen` (Wolkenmeer) → `sturm` (dunkle Front mit Lichtlücken, starker Wind) →
+- **Stimmungen:** `--mood nachmittag|abend|morgen|sturm|tag|gegenlicht|schauer` (shot, bench, path, view und das
+  Spiel samt `--still`). `nachmittag` IST die Vorgabe, die übrigen sind Schaltersätze über dem Abend
+  (`set_mood`); keine lässt etwas von der vorigen stehen. Im Spiel wechselt
+  Taste `L` Nachmittag → `abend` → `morgen` (Wolkenmeer) → `sturm` (dunkle Front mit Lichtlücken, starker Wind) →
   `tag`, und Taste `G` durch die Windstärken normal, Sturm, still, leicht (`wind_gust` und
   `veg_wind`). Der Schauer fehlt dort, seine Pipelines entstehen nur beim Start.
   `scripts/shots.sh` rendert sie mit.
@@ -738,8 +740,8 @@ und Riffel hell, Kolke dunkel (`tone`). Über tiefem Grund wird die See dunkler 
 Schleier auf dem Spiegel (`fall_veil`, Rauschen im Raum, längs der Fallbahn gemittelt), dessen Weiß aus der optischen
 Dicke der Blasen folgt; in den Lücken steht nasser Fels. Davor fallen Fetzen mit dichtem Kopf und
 ausfransendem Schweif (`comet` in `spray.wgsl`, Schalter `water_veil`, Menge `water_veil_count`), sie folgen dem Spiegel des Falls und geben ihm
-Tiefe und einen unregelmäßigen Rand. *Weißwasser* (`froth`) ist eine Masse aus Ballen, Schlieren und
-Bläschen mit Relief; das Zellgewebe trägt nur noch alter, treibender Schaum. *Farbe:* Weiß im
+Tiefe und einen unregelmäßigen Rand. *Weißwasser* (`froth`) steht in Strähnen längs der Strömung, wo sie den
+Schaum hinträgt, darin Bläschen mit Relief; das Zellgewebe trägt nur noch alter, treibender Schaum. *Farbe:* Weiß im
 Abendschatten wird zum Neutralen hin abgeglichen (`white_balance`). *Spiegelung:* Der Fluss spiegelt nur
 einen matten Ton; einzeln traf jede kleine Welle den hellen Himmel oder die dunkle Wand, das stand als
 ausgeschnittene weiße Fläche da. Fall und Fluss melden dem TAAU ihre echte Bewegung.
@@ -822,10 +824,9 @@ Flimmern des Einzelbilds breit streuten; halbe Größe genügt, beide sind weich
 Tiefenschärfe (`dof` ≤ 0,25, so `natur`) kommt ohne Ebenen aus, erst `diorama` legt sie
 an (44 MB bei 3456×2104).
 
-**Große Fenster:** Die Ausgabegröße ist auf `out_max` Megapixel begrenzt (7,5; 3456×2104 hat 7,3 und bleibt
-unberührt). Darüber rechnen TAAU, Bloom und Belichtung kleiner, und das Tonemapping zieht mit begrenzter
-Schärfung auf das Fenster hoch (`fs_scaled`). Die Regelung (`pace.rs`) arbeitet innerhalb dieser Größe.
-`--set out_max=0` hebt die Grenze auf.
+**Große Fenster:** `out_max` begrenzt die Ausgabegröße in Megapixeln, Vorgabe 0 = unbegrenzt. Mit 7,5 bleibt
+3456×2104 (7,3) unberührt; darüber rechnen TAAU, Bloom und Belichtung kleiner, und das Tonemapping zieht mit
+begrenzter Schärfung auf das Fenster hoch (`fs_scaled`). Die Regelung (`pace.rs`) arbeitet innerhalb dieser Größe.
 
 **Optik:** `--look klar|natur|diorama` setzt Tiefenschärfe, Bloom und Schärfung
 zusammen (`LOOKS` in `passes/compose/mod.rs`); ohne gilt `dof=0`.

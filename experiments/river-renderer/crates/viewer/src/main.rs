@@ -111,7 +111,10 @@ impl Args {
 
     pub fn switches(&self) -> anyhow::Result<Switches> {
         let mut s = renderer::default_switches();
-        let presets = [("quality", renderer::QUALITY), ("mood", renderer::fields::light::MOODS), ("look", renderer::passes::compose::LOOKS)];
+        if let Some(name) = self.opt("mood") {
+            renderer::fields::light::set_mood(&mut s, name).map_err(anyhow::Error::msg)?;
+        }
+        let presets = [("quality", renderer::QUALITY), ("look", renderer::passes::compose::LOOKS)];
         for (option, known) in presets {
             // `--look x,y,z` ist das Kameraziel zu `--eye`, `--look <name>` die Optik.
             let Some(name) = self.opt(option).filter(|v| !v.contains(',')) else { continue };
@@ -144,7 +147,7 @@ impl Args {
 
 const USAGE: &str =
     "rr shot    <export> --out bild.png [--size BxH] [--set name=wert]... [--accumulate N] [--time S] [--timings] [--after <export>[,<export>...]]
-           [--eye x,y,z --look x,y,z | --orbit x,z,abstand,yaw,pitch] [--mood abend|morgen|sturm|tag|gegenlicht|schauer]
+           [--eye x,y,z --look x,y,z | --orbit x,z,abstand,yaw,pitch] [--mood nachmittag|abend|morgen|sturm|tag|gegenlicht|schauer]
            [--look klar|natur|diorama] [--quality spiel|film] (auch bench, path, sweep; --mood, --look und --quality überall)
 rr view    <export> [--set name=wert]...
 rr bench   <export> [--seconds N] [--warmup N] [--path name] [--window 1 [--vsync 1]] [--wall 1] [--sun von:bis] [--json datei]

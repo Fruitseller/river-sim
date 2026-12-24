@@ -449,7 +449,7 @@ fn camera_menu(ctx: &Context, hud: &Hud, state: &mut State, out: &mut Vec<Reques
     });
 }
 
-const KEYS: [(&str, &str); 15] = [
+const KEYS: [(&str, &str); 16] = [
     ("Linke Maustaste", "formen"),
     ("Shift", "Anheben wird Absenken"),
     ("1 bis 6", "Werkzeug"),
@@ -463,12 +463,13 @@ const KEYS: [(&str, &str); 15] = [
     ("F", "freier Flug (Q E Höhe)"),
     ("F5  F9", "speichern, laden"),
     ("Tab", "zuschauen, ohne Oberfläche"),
+    ("L  G  B", "Licht, Wind, Pinselring"),
     ("H", "diese Hilfe"),
     ("Esc", "zurück, abbrechen, beenden"),
 ];
 
 fn help(ctx: &Context, state: &mut State) {
-    let size = vec2(330.0, 30.0 + KEYS.len() as f32 * 21.0 + 22.0);
+    let size = vec2(330.0, 30.0 + KEYS.len() as f32 * 19.5 + 22.0);
     let offset = vec2(-EDGE, EDGE + BAR_HEIGHT + 10.0 + GAP);
     card(ctx, "hilfe", Align2::RIGHT_TOP, offset, size, |ui, rect| {
         let p = ui.painter().clone();
@@ -479,7 +480,7 @@ fn help(ctx: &Context, state: &mut State) {
         text(&p, close.center(), Align2::CENTER_CENTER, "×", plain(17.0), DIM);
         state.help = !r.clicked();
         for (k, (key, what)) in KEYS.iter().enumerate() {
-            let y = rect.top() + 38.0 + k as f32 * 21.0;
+            let y = rect.top() + 38.0 + k as f32 * 19.5;
             text(&p, pos2(rect.left(), y), Align2::LEFT_CENTER, key, plain(12.5), ACCENT);
             text(&p, pos2(rect.left() + 142.0, y), Align2::LEFT_CENTER, what, plain(12.5), TEXT);
         }

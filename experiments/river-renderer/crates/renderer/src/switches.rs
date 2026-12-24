@@ -64,6 +64,12 @@ impl Switches {
         Ok(())
     }
 
+    /// Zurück auf die Vorgabe.
+    pub fn reset(&mut self, name: &str) -> Result<(), String> {
+        let default = self.decls.iter().find(|d| d.name == name).map_or(0.0, |d| d.default);
+        self.set(name, default)
+    }
+
     /// `name=wert`, wie auf der Kommandozeile.
     pub fn set_from_arg(&mut self, arg: &str) -> Result<(), String> {
         let (name, value) = arg.split_once('=').ok_or_else(|| format!("--set {arg}: erwartet name=wert"))?;

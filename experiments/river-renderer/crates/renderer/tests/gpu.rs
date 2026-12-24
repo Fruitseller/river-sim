@@ -28,16 +28,21 @@ fn rig(name: &str, sets: &[&str]) -> Option<Rig> {
     Some(small_rig(scene, sets))
 }
 
-/// `mood=tag` ist das helle Licht für Tests, die Helligkeiten zählen: Am Abend der Vorgabe ist Schaum golden statt weiß.
+/// `name=wert` oder `mood=name`.
+fn apply(switches: &mut renderer::Switches, set: &str) {
+    match set.strip_prefix("mood=") {
+        Some(mood) => renderer::fields::light::set_mood(switches, mood).unwrap(),
+        None => switches.set_from_arg(set).unwrap(),
+    }
+}
+
+/// `mood=tag` ist das helle Licht für Tests, die Helligkeiten zählen: Bei tiefer Sonne ist Schaum golden statt weiß.
 fn small_rig(scene: scene::Scene, sets: &[&str]) -> Rig {
     let camera = Camera::from_scene(&scene.manifest.camera);
     let gpu = Gpu::headless().unwrap();
     let mut switches = renderer::default_switches();
     for s in ["height_res=256", "render_scale=1", "taa=0", "bloom=0"].iter().chain(sets) {
-        match s.strip_prefix("mood=") {
-            Some(mood) => renderer::fields::light::set_mood(&mut switches, mood).unwrap(),
-            None => switches.set_from_arg(s).unwrap(),
-        }
+        apply(&mut switches, s);
     }
     let r = Renderer::new(&gpu, scene, switches, &renderer::resources::shaders(), Offscreen::FORMAT, SIZE).unwrap();
     let off = Offscreen::new(&gpu.device, SIZE);
@@ -64,11 +69,12 @@ impl Rig {
 
 /// Gleiches Bild. Nicht bitgleich: Pflanzen kommen über atomare Zähler in ihre
 /// Listen, bei gleicher Tiefe entscheidet die Reihenfolge. Gemessen an drei Pixeln bis
-/// 5 Bytes um höchstens 2, mit `vegetation=0` nie (je 20 Läufe).
+/// 5 Bytes um höchstens 2, mit `vegetation=0` nie (je 20 Läufe). Rechnet daneben ein zweites
+/// Programm auf der GPU, waren es bis 51 Bytes um höchstens 7.
 fn assert_same(a: &[u8], b: &[u8], what: &str) {
     let off: Vec<u8> = a.iter().zip(b).map(|(a, b)| a.abs_diff(*b)).filter(|&d| d > 0).collect();
     let most = off.iter().max().copied().unwrap_or(0);
-    assert!(off.len() <= 24 && most <= 6, "{what}: {} Bytes anders, höchstens um {most}", off.len());
+    assert!(off.len() <= 100 && most <= 10, "{what}: {} Bytes anders, höchstens um {most}", off.len());
 }
 
 /// Legt ein Bild ab, wenn `RR_SHOW` einen Ordner nennt.
@@ -175,10 +181,10 @@ fn light_of_a_successor_follows_in_slices() {
     let lee = |t: &Rig| t.r.read_field(&t.gpu, "wind_shelter").unwrap();
     let (sliced, whole) = (lee(&t), lee(&fresh));
     // Nicht bitgleich: das Kronenfeld darunter entsteht in wechselnder Reihenfolge (gemessen
-    // 29 von 16,8 Mio. Bytes, um 1, je Lauf andere).
+    // 33 von 16,8 Mio. Bytes, um höchstens 2, je Lauf andere).
     let off = sliced.iter().zip(&whole).map(|(a, b)| a.abs_diff(*b)).filter(|d| *d > 0);
     let (many, most) = (off.clone().count(), off.max().unwrap_or(0));
-    assert!(many < 1000 && most <= 1, "Windschatten in Streifen: {many} Bytes anders, höchstens um {most}");
+    assert!(many < 1000 && most <= 2, "Windschatten in Streifen: {many} Bytes anders, höchstens um {most}");
     renderer::gpu::check_errors().unwrap();
 }
 
@@ -584,9 +590,18 @@ fn swap_frames(scene: &dyn Fn(f32) -> scene::Scene, sets: &[&str], what: &str, f
         last = px;
     }
     drop(retired);
-    println!("{what}, danach höchstens {} in Bild {}; am Ende {} neben dem eigenen", most.0, most.1, jump(&last, &settled));
+    println!(
+        "{what}, danach höchstens {} in Bild {}; am Ende {} neben dem eigenen",
+        most.0,
+        most.1,
+        jump(&last, &settled)
+    );
     assert!(most.0 * 6 < change, "{what}: in Bild {} springen {} von {change} Punkten", most.1, most.0);
-    assert!(jump(&last, &settled) * 20 < change, "{what}: am Ende {} Punkte neben dem eigenen Stand", jump(&last, &settled));
+    assert!(
+        jump(&last, &settled) * 20 < change,
+        "{what}: am Ende {} Punkte neben dem eigenen Stand",
+        jump(&last, &settled)
+    );
 }
 
 /// Die Wolkenbank am Hang liegt auf dem Boden, und der wechselt beim Tausch nicht: Hebt ein
@@ -897,7 +912,9 @@ fn plants_follow_the_lift() {
 /// (`GROW_STEP`): Eine ebenso gehobene Kamera sieht dieselben.
 #[test]
 fn tree_shadows_follow_the_lift() {
-    let sets = ["clouds=0", "water=0", "taa=0", "render_scale=1", "debug_view=7", "veg_wind=0", "veg_meadow=0"];
+    // Die tiefe Sonne des Abends wirft genug Baumschatten ins Bild.
+    let sets =
+        ["mood=abend", "clouds=0", "water=0", "taa=0", "render_scale=1", "debug_view=7", "veg_wind=0", "veg_meadow=0"];
     let Some(mut t) = green_rig("schattenmit", &sets) else { return };
     let camera = close_camera(&mut t);
     let scale = t.r.scene().manifest.world.height_scale;
@@ -1578,7 +1595,7 @@ fn forest_rig(name: &str, sets: &[&str], forest: Vec<u8>) -> Option<Rig> {
     let gpu = Gpu::headless().unwrap();
     let mut switches = renderer::default_switches();
     for s in ["height_res=256"].iter().chain(sets) {
-        switches.set_from_arg(s).unwrap();
+        apply(&mut switches, s);
     }
     let r = Renderer::new(&gpu, scene, switches, &renderer::resources::shaders(), Offscreen::FORMAT, SIZE).unwrap();
     let off = Offscreen::new(&gpu.device, SIZE);
@@ -1656,8 +1673,16 @@ fn trees_follow_the_forest_mask() {
 /// ändert sich von Bild zu Bild noch etwas: Maß ist, was zwei Bilder ohne Wechsel trennt.
 #[test]
 fn foliage_passes_do_not_change_the_picture() {
-    let still =
-        ["veg_wind=0", "wind_gust=0", "clouds=0", "water_sim_budget=0", "light_budget=0", "taa=0", "veg_passes=0"];
+    let still = [
+        "mood=abend",
+        "veg_wind=0",
+        "wind_gust=0",
+        "clouds=0",
+        "water_sim_budget=0",
+        "light_budget=0",
+        "taa=0",
+        "veg_passes=0",
+    ];
     let Some(mut t) = forest_rig("teile", &still, vec![255; 64 * 64]) else { return };
     let camera = t.camera;
     (0..8).for_each(|_| drop(t.frame(&camera)));
@@ -2064,7 +2089,8 @@ fn amortized_light_converges_without_jumps() {
 #[test]
 fn local_exposure_opens_shadows_only() {
     let run = |set: &str| {
-        let mut t = rig("lokal", &["mood=tag", "clouds=0", "cloud_banks=0", "sun_elevation=12", "white_world=0.2", set])?;
+        let mut t =
+            rig("lokal", &["mood=tag", "clouds=0", "cloud_banks=0", "sun_elevation=12", "white_world=0.2", set])?;
         let camera = t.camera;
         let mut l: Vec<u32> = t
             .frame(&camera)

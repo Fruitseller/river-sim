@@ -14,7 +14,7 @@ use crate::switches::Switch;
 use crate::targets::Targets;
 
 pub const SWITCHES: &[Switch] = &[
-    Switch { name: "exposure", default: 1.55, doc: "Belichtung (Faktor auf den Belichtungsmesser)" },
+    Switch { name: "exposure", default: 1.65, doc: "Belichtung (Faktor auf den Belichtungsmesser)" },
     Switch { name: "exposure_adapt", default: 0.75, doc: "Anpassung an das einfallende Licht: 0 fest, 1 voll" },
     Switch {
         name: "local_shadows",
@@ -23,7 +23,7 @@ pub const SWITCHES: &[Switch] = &[
     },
     Switch {
         name: "hold_lights",
-        default: 5.0,
+        default: 3.0,
         doc: "Staucht die Lichter bei gleichem Farbton (Himmel um die Sonne, Glitzern), 0 = aus",
     },
     Switch { name: "gold_lights", default: 0.8, doc: "Gestauchte warme Lichter von Zitronengelb nach Gold (Faktor)" },
@@ -31,7 +31,7 @@ pub const SWITCHES: &[Switch] = &[
     Switch { name: "agx_contrast", default: 2.1, doc: "AgX-Look: Exponent" },
     Switch { name: "agx_toe", default: 0.1, doc: "Kontrast in den Schatten relativ zu den Lichtern" },
     Switch { name: "agx_hue", default: 0.7, doc: "Anteil des Kontrasts, der die Buntheit stehen lässt" },
-    Switch { name: "agx_saturation", default: 1.75, doc: "AgX-Look: Sättigung" },
+    Switch { name: "agx_saturation", default: 1.68, doc: "AgX-Look: Sättigung" },
     Switch { name: "agx_lights", default: 0.6, doc: "Zusätzliche Sättigung in den Lichtern" },
 ];
 
