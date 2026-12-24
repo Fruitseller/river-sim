@@ -14,8 +14,9 @@ set -euo pipefail
 
 fehlend=()
 for paket in "$@"; do
-	status="$(dpkg-query -W -f='${Status}' "$paket" 2>/dev/null || true)"
-	[[ "$status" == "install ok installed" ]] || fehlend+=("$paket")
+	# Eine Zeile je Architektur: Ein Paket in amd64 und i386 meldet sich zweimal.
+	status="$(dpkg-query -W -f='${db:Status-Status}\n' "$paket" 2>/dev/null || true)"
+	grep -qx installed <<<"$status" || fehlend+=("$paket")
 done
 if [[ ${#fehlend[@]} -eq 0 ]]; then
 	echo "Alle Pakete sind im Runner-Image."

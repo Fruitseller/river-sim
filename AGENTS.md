@@ -395,8 +395,8 @@ Studie ist seitdem Mess- und Referenzbühne, kein Produktionsweg (Status:
 Drei Jobs auf `ubuntu-22.04`: `test` und `godot-contract`
 (`.github/workflows/ci.yml`) bei jedem Push auf `main` und jedem PR, `rust-sim`
 (`.github/workflows/rust-sim.yml`) nur, wenn sich `SimCore/**` oder
-`experiments/river-renderer/**` ändert (oder der Workflow bzw. die
-Toolchain-Action selbst). Sie laufen **parallel**; die Laufzeit eines CI-Laufs ist
+`experiments/river-renderer/**` ändert (oder der Workflow, die Toolchain-Action
+bzw. `scripts/ci-apt.sh` selbst). Sie laufen **parallel**; die Laufzeit eines CI-Laufs ist
 die des langsamsten Jobs, nicht die Summe:
 
 | Job | Prüft | Lokal reproduzieren |
