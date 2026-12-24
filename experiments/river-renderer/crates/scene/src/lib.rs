@@ -71,9 +71,9 @@ impl DType {
     }
 }
 
-/// Ein geladener Puffer: Rohbytes plus Form. Zugriff typisiert über
-/// `f32s`/`u32s`/…, die kopieren (Ausrichtung der Rohbytes ist nicht
-/// garantiert, und geladen wird einmal je Szene).
+/// Ein geladener Puffer: Rohbytes plus Form. Zugriff typisiert: `f32s` und
+/// `indices` kopieren (Ausrichtung der Rohbytes ist nicht garantiert, und
+/// geladen wird einmal je Szene), `u8s` borgt.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Buffer {
     pub name: String,

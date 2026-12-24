@@ -4,8 +4,8 @@
 //! stetig durch, an seinen Grenzen springt es. Das Alter der Sim irrt je Zelle um
 //! etwa eine Zelle Uferlage (Knoten stempeln entlang ihrer Normalen, Zellen
 //! werden später nachgefüllt); Alterslinien im Abstand einer halben Kanalbreite
-//! (3 Zellen) zeigten deshalb vor allem diesen Fehler. Darum gleicht `fit` über den
-//! ganzen Lappen aus, längs der Linie viel weiter als quer.
+//! (3 Zellen) zeigten deshalb vor allem diesen Fehler. Darum gleicht `smooth`
+//! innerhalb eines Lappens aus, längs der Linie viel weiter als quer.
 
 use std::thread::JoinHandle;
 
@@ -31,7 +31,6 @@ const SOFT: f32 = 200.0;
 const ROUND: f32 = 6.0;
 const ACROSS: f32 = 3.8;
 const ALONG: f32 = 9.0;
-/// Weiter als so viele Texel wird nichts fortgesetzt: gelesen wird bis zum Rand der Deckung,
 /// Weiter als so viele Texel wird nichts fortgesetzt. Auch neben den Bänken wird das gelesen: im
 /// Bett eines Altarms und an seinem Ufer.
 const EXTEND: f32 = 48.0;
