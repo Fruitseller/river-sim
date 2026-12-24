@@ -9,7 +9,7 @@ use renderer::orbit::{Ground, Orbit};
 use scene::Scene;
 
 const DIST_MIN: f32 = 20.0;
-/// Dasselbe nach einem Flug, der dichter am Boden endet.
+/// Dasselbe nach einem Flug, der dichter am Boden endet, bis man wieder weiter weg ist.
 const DIST_LAND: f32 = 5.0;
 /// Größter Abstand in Weltbreiten.
 const DIST_MAX: f32 = 4.0;
@@ -145,7 +145,7 @@ impl GameCamera {
     /// Abstand ändern: `add` Einheiten, dann mal `times`.
     pub fn zoom(&mut self, add: f32, times: f32) {
         self.drive = None;
-        let least = DIST_MIN.min(self.orbit.dist);
+        let least = if self.orbit.dist < DIST_MIN { DIST_LAND } else { DIST_MIN };
         self.orbit.dist = ((self.orbit.dist + add) * times).clamp(least, self.world * DIST_MAX);
     }
 
@@ -536,6 +536,12 @@ mod tests {
             let before = cam.orbit.dist;
             cam.zoom(0.0, 1.1);
             assert!((cam.orbit.dist / before - 1.1).abs() < 1e-3, "von {before} auf {}", cam.orbit.dist);
+            // Und wieder heran: näher als üblich nur, wer noch nicht weiter weg war.
+            let back = if cam.orbit.dist < DIST_MIN { before } else { before.max(DIST_MIN) };
+            cam.zoom(0.0, 1.0 / 1.1);
+            assert!((cam.orbit.dist / back - 1.0).abs() < 1e-3, "zurück auf {} statt {back}", cam.orbit.dist);
+            cam.zoom(0.0, 0.1);
+            assert!(cam.orbit.dist == if back < DIST_MIN { DIST_LAND } else { DIST_MIN });
         });
     }
 
