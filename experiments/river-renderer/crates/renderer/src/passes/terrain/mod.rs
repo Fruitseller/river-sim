@@ -13,9 +13,11 @@ use crate::switches::Switch;
 
 pub const SWITCHES: &[Switch] = &[
     Switch { name: "terrain", default: 1.0, doc: "Gelände zeichnen" },
+    // 7 zeichnete im Übergang doppelt so viele Dreiecke und kostete bei F2 rund 1 ms je Bild mehr,
+    // ohne dass man es am Fels, am Ufer oder in Fahrt sah. Ab 14 wird der Fels weicher.
     Switch {
         name: "terrain_px",
-        default: 7.0,
+        default: 10.0,
         doc: "Längste Kante der Gelände-Dreiecke in Pixeln (räumlich); Vertexabstand im Mittel das 0,6-fache",
     },
     Switch { name: "terrain_morph", default: 1.0, doc: "LOD-Morph (0 = Kacheln springen)" },
