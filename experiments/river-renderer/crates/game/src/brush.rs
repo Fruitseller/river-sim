@@ -199,10 +199,7 @@ pub(crate) fn vertices(camera: &Camera, size: [u32; 2], scale: f32, ground: &Gro
         lines = cut(ground, eye, strike, lines);
         // Von Nahem auch im Gelände, was das Profil vergrößert.
         if look.radius > 24.0 * pixel {
-            lines.extend(floor(&strike.section(middle, right, look.radius)).map(|(a, b)| {
-                let at = |(along, y): (f32, f32)| Vec3::new(middle.x + right.x * along, y, middle.y + right.y * along);
-                (at(a), at(b), &MARK)
-            }));
+            lines.extend(floor(ground, eye, strike, (middle, right), look.radius));
         }
     }
     for (a, b, line) in lines.into_iter().chain(mark(ground, look)) {
@@ -267,12 +264,16 @@ fn cut(ground: &Ground, eye: Vec3, strike: &Strike, mut rim: Vec<Stroke>) -> Vec
     rim
 }
 
-/// Der Boden der Kerbe als Strecken aus Weg und Höhe.
-fn floor(section: &[Slice]) -> impl Iterator<Item = ((f32, f32), (f32, f32))> {
-    section
-        .windows(2)
-        .filter(|s| s[0].cut() || s[1].cut())
-        .map(|s| ((s[0].along, s[0].after), (s[1].along, s[1].after)))
+/// Der Boden der Kerbe, quer zum Blick. Er liegt noch im Gelände: Zu sehen ist er, wo es die Fläche
+/// über ihm ist.
+fn floor(ground: &Ground, eye: Vec3, strike: &Strike, (middle, right): (Vec2, Vec2), reach: f32) -> Vec<Stroke> {
+    let at = |along: f32, y: f32| Vec3::new(middle.x + right.x * along, y, middle.y + right.y * along);
+    let stretch = |[a, b]: &[Slice; 2]| {
+        let above = at(0.5 * (a.along + b.along), 0.5 * (a.now + b.now) + LIFT);
+        let line = if outlook::open(ground, above, eye, strike.cells.cell) { &MARK } else { &HIDDEN };
+        (at(a.along, a.after), at(b.along, b.after), line)
+    };
+    strike.section(middle, right, reach).array_windows().filter(|[a, b]| a.cut() || b.cut()).map(stretch).collect()
 }
 
 /// Der Pinsel im Bild (Pixel).
@@ -504,6 +505,35 @@ mod tests {
         assert!(mixed[0] == 0 && mixed[1] > 10 && mixed[2] > 30, "{mixed:?}");
         assert_eq!(lines(&plain(), &|_| true), [0, 0, SEGMENTS], "nur Eis");
         assert_eq!(lines(&Ground::flat(2.0), &|_| false), [SEGMENTS, 0, 0], "unter Wasser");
+    }
+
+    /// Verdeckt eine Kuppe vor dem Hieb sein eines Ende, ist der Boden der Kerbe nur dort blass, in der
+    /// Mitte unter dem Zeiger nicht.
+    #[test]
+    fn the_floor_of_the_cut_fades_behind_a_peak() {
+        let dir = std::env::temp_dir().join(format!("riversim-kuppe-{}", std::process::id()));
+        scene::synth::write(&dir, 128).unwrap();
+        let scene = scene::Scene::load(&dir).unwrap();
+        std::fs::remove_dir_all(dir).unwrap();
+        let (mut ground, w) = (Ground::new(&scene).unwrap(), &scene.manifest.world);
+        let place = |k: usize| Vec2::from(w.grid_origin) + Vec2::new((k % w.n) as f32, (k / w.n) as f32) * w.cell;
+        // Blick nach −z, die Kuppe steht drei Zellen davor und zwei rechts.
+        let middle = place(64 * w.n + 64);
+        let peak = middle + Vec2::new(2.0, 3.0) * w.cell;
+        let height = |k: usize| 20.0 + (3.0 - 3.0 * place(k).distance(peak) / w.cell).max(0.0);
+        ground.set_heights(&(0..w.n * w.n).map(height).collect::<Vec<_>>(), 1.0);
+        let cells = Cells { origin: w.grid_origin.into(), cell: w.cell, still: &|_| false };
+        let radius = TOOLS[5].radius(10.0, w.cell);
+        let strike = Strike::new(&ground, &cells, (middle, radius), &TOOLS[5], (1.0, w.height_scale));
+        let eye = Vec3::new(middle.x, 20.0 + 12.0 * w.cell, middle.y + 30.0 * w.cell);
+        let lines = floor(&ground, eye, &strike, (middle, Vec2::X), radius);
+        assert!(lines.len() > 20 && lines.iter().all(|(a, b, _)| a.y < 20.0 || b.y < 20.0), "{}", lines.len());
+        let hidden: Vec<f32> = lines.iter().filter(|l| *l.2 == HIDDEN).map(|l| l.0.x - middle.x).collect();
+        assert!(!hidden.is_empty() && hidden.iter().all(|x| *x > 0.5 * w.cell), "{hidden:?}");
+        assert!(lines.iter().filter(|l| *l.2 != HIDDEN).all(|l| *l.2 == MARK));
+        // Von oben gesehen verdeckt sie nichts.
+        let lines = floor(&ground, eye.with_y(400.0), &strike, (middle, Vec2::X), radius);
+        assert!(lines.iter().all(|l| *l.2 == MARK));
     }
 
     /// Das Profil bleibt im Bild und neben den Panels, und neben dem Pinsel, solange Platz ist.
