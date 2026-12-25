@@ -31,13 +31,7 @@ import SimCore
 public enum CoastMaterial {
 
     /// Küstenfeld einer Welt, je Zelle.
-    /// `Sendable` (Issue #201): reiner Wert-Puffer (nur `[UInt8]`/`[Float]`-
-    /// Felder), die `empty`-Konstante ist globales `let`. Öffentliche Structs
-    /// bekommen keine implizite Konformität, hier ist sie vollständig geprüft.
-    public struct Shore: Sendable {
-        /// Chebyshev-Abstand (Zellen) zur nächsten Meereszelle, gedeckelt
-        /// (`seaDistance`). Meer = 0.
-        public let distance: [UInt8]
+    public struct Shore {
         /// Strandbreite landeinwärts in Zellen (0 = kein Strand), von der
         /// Küstenzelle geerbt, von der die Zelle ausgeht.
         public let beachWidth: [Float]
@@ -51,8 +45,6 @@ public enum CoastMaterial {
         /// (`WaterRender.cliffRiseRadiusCells`), ebenfalls geerbt; als Fels
         /// nur auf der Kliffwand (`cliff(reach:slope:relief:)`).
         public let cliff: [Float]
-
-        public static let empty = Shore(distance: [], beachWidth: [], beachReach: [], cliffReach: [], cliff: [])
     }
 
     /// Deckel des Abstandsfelds: so weit reicht jede Küsten-Ableitung
@@ -61,14 +53,9 @@ public enum CoastMaterial {
         min(254, max(WaterRender.coastReachCells, Int(WaterRender.beachMaxWidthCells.rounded(.up))) + 1)
     }
 
-    /// Chebyshev-Abstand (Zellen) jeder Zelle zur nächsten Meereszelle
-    /// (`h ≤ sea`, dieselbe Meeres-Definition wie `openWaterSurface`),
-    /// gedeckelt auf `distanceCap`. Meer = 0.
-    public static func seaDistance(_ terrain: Terrain) -> [UInt8] {
-        shoreSeeds(terrain).distance
-    }
-
-    /// Abstandsfeld plus die Küstenzellen (Abstand 1) in Zeilenreihenfolge.
+    /// Chebyshev-Abstand (Zellen) zur nächsten Meereszelle (`h ≤ sea`, wie
+    /// `openWaterSurface`; Meer = 0, gedeckelt auf `distanceCap`), die
+    /// Küstenzelle dazu und alle Küstenzellen (Abstand 1) in Zeilenreihenfolge.
     /// Breitensuche von der Küste aus: jede Zelle im Saum wird einmal besucht,
     /// die Kosten hängen am Saum und nicht an der Gittergröße.
     static func shoreSeeds(_ terrain: Terrain) -> (distance: [UInt8], origin: [Int32], seeds: [Int]) {
@@ -132,11 +119,11 @@ public enum CoastMaterial {
         return (dist, origin, seeds)
     }
 
-    /// Küstenfeld der Welt: Abstand, Strandbreite und Steilküste je Zelle.
+    /// Küstenfeld der Welt: Strandbreite und Steilküste je Zelle.
     public static func shore(_ terrain: Terrain) -> Shore {
         let n = terrain.cfg.n
         let (dist, origin, seeds) = shoreSeeds(terrain)
-        guard n > 2, !dist.isEmpty else { return Shore(distance: dist, beachWidth: [], beachReach: [], cliffReach: [], cliff: []) }
+        guard n > 2, !dist.isEmpty else { return Shore(beachWidth: [], beachReach: [], cliffReach: [], cliff: []) }
         let h = terrain.h, sea = terrain.cfg.sea
 
         // Offenheit: Meeresanteil im Fenster, über ein Summenbild.
@@ -215,8 +202,7 @@ public enum CoastMaterial {
                 if sediment[k] >= WaterRender.deltaIslandMinSediment { surf[k] = 0 }
             }
         }
-        return Shore(distance: dist, beachWidth: inherited, beachReach: reach,
-                     cliffReach: surf, cliff: inheritedCliff)
+        return Shore(beachWidth: inherited, beachReach: reach, cliffReach: surf, cliff: inheritedCliff)
     }
 
     /// Rinne durch den Strand (Befund #174, „Flüsse erreichen das Meer nicht"):
@@ -419,25 +405,8 @@ public enum CoastMaterial {
         return 0.65 * value(x, y) + 0.35 * value(x * 2.3 + 17.1, y * 2.3 + 5.7)
     }
 
-    /// In Reichweite der Brandung? `distance` aus `seaDistance`; Meer (0)
-    /// selbst ist keine Küste.
-    @inline(__always)
-    static func inSurf(_ distance: UInt8) -> Bool {
-        distance >= 1 && Int(distance) <= WaterRender.coastReachCells
-    }
-
-    /// Sandgewicht 0…1 einer Landzelle: so breit wie der Strand ihres
-    /// Küstenpunkts (`width` in Zellen), flach und knapp über dem Meer.
-    /// `height` = Höhe über dem Meeresspiegel. Die Strandkante läuft über
-    /// eine Zelle aus.
-    @inline(__always)
-    public static func sand(distance: UInt8, width: Float, slope: Double, height: Double) -> Double {
-        guard distance >= 1, height > 0 else { return 0 }
-        let reach = clamp01(Double(width) - Double(distance - 1))
-        guard reach > 0 else { return 0 }
-        return sand(reach: Float(reach), slope: slope, height: height)
-    }
-
+    /// Sandgewicht 0…1 einer Landzelle: im Strandsaum (`reach` 0…1), flach
+    /// und knapp über dem Meer. `height` = Höhe über dem Meeresspiegel.
     @inline(__always)
     public static func sand(reach: Float, slope: Double, height: Double) -> Double {
         guard height > 0, reach > 0 else { return 0 }
@@ -451,15 +420,6 @@ public enum CoastMaterial {
                                       2 * WaterRender.beachWaterlineHeight, height))
         return Double(reach) * flat
             * (1 - smoothstep(WaterRender.beachHeightLo, WaterRender.beachHeightHi, height))
-    }
-
-    /// Felsgewicht 0…1 einer Küstenzelle in Reichweite der Brandung: steile
-    /// lokale Steigung ODER steiles Rückland (`relief` = Steilküsten-Anteil
-    /// des Küstenpunkts).
-    @inline(__always)
-    public static func cliff(distance: UInt8, slope: Double, relief: Float) -> Double {
-        guard inSurf(distance) else { return 0 }
-        return cliff(reach: 1, slope: slope, relief: relief)
     }
 
     /// Felsgewicht 0…1 einer Zelle im Brandungssaum (`reach` 0…1): steile

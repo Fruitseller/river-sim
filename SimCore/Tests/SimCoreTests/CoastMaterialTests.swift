@@ -143,7 +143,7 @@ final class CoastMaterialTests: XCTestCase {
 
     func testSeaDistanceIsChebyshevAndCapped() {
         let terrain = coastWorld { _ in SimConfig().sea + 0.1 }
-        let dist = CoastMaterial.seaDistance(terrain)
+        let dist = CoastMaterial.shoreSeeds(terrain).distance
         let n = terrain.cfg.n, cap = UInt8(CoastMaterial.distanceCap)
         XCTAssertEqual(dist.count, n * n)
         for i in 0..<n {
@@ -290,7 +290,7 @@ final class CoastMaterialTests: XCTestCase {
     private func coastShares(_ terrain: Terrain, theta include: (Double) -> Bool) -> (sand: Double, rock: Double, cells: Int) {
         let n = terrain.cfg.n, c = Double(n) / 2
         let buffers = TerrainColorRenderer.buffers(terrain)
-        let dist = CoastMaterial.seaDistance(terrain)
+        let dist = CoastMaterial.shoreSeeds(terrain).distance
         var sand = 0, rock = 0, cells = 0
         for k in 0..<(n * n) where dist[k] == 1 {
             let theta = atan2(Double(k / n) - c, Double(k % n) - c)
@@ -323,7 +323,7 @@ final class CoastMaterialTests: XCTestCase {
     func testBeachesSitInBaysNotOnHeadlands() {
         let terrain = island(bump: 14, lobes: 6, slope: { _ in 0.0012 })
         let n = terrain.cfg.n, c = Double(n) / 2
-        let dist = CoastMaterial.seaDistance(terrain)
+        let dist = CoastMaterial.shoreSeeds(terrain).distance
         let shore = CoastMaterial.shore(terrain)
         var bay: [Float] = [], head: [Float] = []
         for k in 0..<(n * n) where dist[k] == 1 {
@@ -343,7 +343,7 @@ final class CoastMaterialTests: XCTestCase {
     func testBeachWidthVariesAndTheBeachIsInterrupted() {
         let terrain = island(bump: 14, lobes: 6, slope: { _ in 0.0012 })
         let n = terrain.cfg.n
-        let dist = CoastMaterial.seaDistance(terrain)
+        let dist = CoastMaterial.shoreSeeds(terrain).distance
         let shore = CoastMaterial.shore(terrain)
         let coast = (0..<(n * n)).filter { dist[$0] == 1 }
         let widths = Set(coast.map { Int(shore.beachWidth[$0].rounded()) })
@@ -364,7 +364,7 @@ final class CoastMaterialTests: XCTestCase {
         let terrain = island(bump: 0, slope: { _ in 0.0045 },
                              mouths: [(theta: mouthTheta, discharge: 5000)])
         let n = terrain.cfg.n, c = Double(n) / 2
-        let dist = CoastMaterial.seaDistance(terrain)
+        let dist = CoastMaterial.shoreSeeds(terrain).distance
         let shore = CoastMaterial.shore(terrain)
         let mx = c + 55 * cos(mouthTheta), mz = c + 55 * sin(mouthTheta)
         var near: [Float] = [], far: [Float] = []

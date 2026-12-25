@@ -107,7 +107,7 @@ final class RiverCoastRenderTests: XCTestCase {
 
     private func measureCoast(_ t: Terrain) {
         let n = t.cfg.n, sea = t.cfg.sea
-        let dist = CoastMaterial.seaDistance(t)
+        let dist = CoastMaterial.shoreSeeds(t).distance
         var slopes: [Double] = [], heights: [Double] = [], seds: [Double] = []
         for j in 2..<(n - 2) {
             for i in 2..<(n - 2) {
@@ -158,7 +158,7 @@ final class RiverCoastRenderTests: XCTestCase {
     // MARK: §D Kosten der neuen CPU-Pässe
 
     /// Median über 15 Läufe je Pass (ms). Nur die Zusatzkosten von #174 C;
-    /// `TerrainColorRenderer.buffers` enthält `seaDistance` bereits.
+    /// `TerrainColorRenderer.buffers` enthält `shoreSeeds` bereits.
     private func measureCost(_ t: Terrain) {
         func median(_ body: () -> Void) -> Double {
             var times: [Double] = []
@@ -173,9 +173,9 @@ final class RiverCoastRenderTests: XCTestCase {
         _ = field.bytes(t, bandChannelFlags: [], bandCoverage: [])
         let buffers = TerrainColorRenderer.buffers(t)
         let mask = field.wetMeadow
-        print(String(format: "§D seaDistance %.2f ms, TerrainColorRenderer.buffers %.2f ms, "
+        print(String(format: "§D shoreSeeds %.2f ms, TerrainColorRenderer.buffers %.2f ms, "
                      + "SedimentPlume.field %.2f ms, WetMeadow.apply %.2f ms, WaterFieldRenderer.bytes %.2f ms",
-                     median { _ = CoastMaterial.seaDistance(t) },
+                     median { _ = CoastMaterial.shoreSeeds(t).distance },
                      median { _ = TerrainColorRenderer.buffers(t) },
                      median { _ = SedimentPlume.field(t) },
                      median { _ = WetMeadow.apply(buffers, mask: mask) },

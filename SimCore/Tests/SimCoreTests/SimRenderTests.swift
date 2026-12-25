@@ -19,10 +19,10 @@ final class SimRenderTests: XCTestCase {
     // liegt nur an der Küste in Brandungs-Reichweite über dem Meer
     // (`CoastMaterial`) oder auf einer Gleithang-Bank (`barAge` ≥ 0,
     // `BarMaterial`); sonst bleibt der Kanal 0.
-    let distance = CoastMaterial.seaDistance(terrain)
+    let distance = CoastMaterial.shoreSeeds(terrain).distance
     XCTAssertTrue(
       (0..<terrain.cfg.count).allSatisfy { k in
-        CoastMaterial.inSurf(distance[k]) && terrain.h[k] > terrain.cfg.sea
+        (1...WaterRender.coastReachCells).contains(Int(distance[k])) && terrain.h[k] > terrain.cfg.sea
           || terrain.barAge[k] >= 0
           || first.colors[k * 4 + 3] == 0
       },

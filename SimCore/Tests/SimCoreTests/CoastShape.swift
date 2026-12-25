@@ -55,7 +55,7 @@ final class CoastShapeTests: XCTestCase {
 
     /// Küstenlinie: Landzellen mit Chebyshev-Abstand 1 zum Meer.
     static func coastline(_ t: Terrain) -> [Int] {
-        let n = t.cfg.n, dist = CoastMaterial.seaDistance(t)
+        let n = t.cfg.n, dist = CoastMaterial.shoreSeeds(t).distance
         var out: [Int] = []
         for j in 2..<(n - 2) { for i in 2..<(n - 2) where dist[j * n + i] == 1 { out.append(j * n + i) } }
         return out
@@ -111,7 +111,7 @@ final class CoastShapeTests: XCTestCase {
 
     private func report(_ t: Terrain, seed: UInt32) {
         let n = t.cfg.n, sea = t.cfg.sea
-        let dist = CoastMaterial.seaDistance(t)
+        let dist = CoastMaterial.shoreSeeds(t).distance
         let buffers = TerrainColorRenderer.buffers(t)
         let coast = Self.coastline(t)
         let sandAt: (Int) -> Bool = { buffers.colors[$0 * 4 + 3] >= 128 }
@@ -203,7 +203,7 @@ final class CoastShapeTests: XCTestCase {
         let passes: [(String, () -> Void)] = [
             ("Abstandsfeld alt (Deckel 4)", { _ = self.legacySeaDistance(t, cap: 4) }),
             ("Abstandsfeld alt (Deckel 6)", { _ = self.legacySeaDistance(t, cap: 6) }),
-            ("Abstandsfeld neu (Breitensuche, Deckel 6)", { _ = CoastMaterial.seaDistance(t) }),
+            ("Abstandsfeld neu (Breitensuche, Deckel 6)", { _ = CoastMaterial.shoreSeeds(t).distance }),
             ("Küstenfeld neu (shore, mit Abstand)", { _ = CoastMaterial.shore(t) }),
             ("Mündungen (= alte Fahne)", { _ = SedimentPlume.mouths(t) }),
             ("Fahne neu (Mündungen + Pfad)", { _ = SedimentPlume.field(t) }),
