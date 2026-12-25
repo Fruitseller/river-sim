@@ -692,7 +692,9 @@ Strömung frei. Sie trägt Schaum und Farbstoffe mit; an der Küste läuft diese
 Rechnung mit Dünung vom Außenrand, die Brandung bricht über der echten Wassertiefe.
 Je Bild rechnet sie höchstens `water_sim_budget` Kachelschritte (rund 3 ms). Was darüber
 liegt, verfällt: nach einem Hänger springt die Uhr vor und der Zustand bleibt, ein neues
-Bett beginnt beim analytischen Feld und läuft in Echtzeit weiter. Standbilder und Filme
+Bett beginnt beim analytischen Feld und läuft in Echtzeit weiter. Übernimmt ein neuer Weltstand
+das Wasser seines Vorgängers, zeigt sein erstes Bild es ohne einen Rechenschritt, die nächsten
+holen die Zeit nach. Standbilder und Filme
 (`rr shot`, `path`, `sweep`) setzen den Deckel auf 0; nur dort läuft sie im ersten Bild
 `water_sim_warmup` Sekunden ein, und das Bild hängt nur von seiner Zeit ab. `water_sim=0` ist der analytische Weg (Vergleich,
 Rückfall ohne Kacheln).

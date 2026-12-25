@@ -4156,20 +4156,66 @@ fn time_jump(t: &mut Rig) {
     println!("{work:?}: {busy:.2} ms am Deckel, {still:.2} ms im Stand");
 }
 
-/// Der Nachfolger führt das Wasser weiter: sein erstes Bild gleicht dem nächsten des Vorgängers
-/// in Strömung und Aussehen. Ohne Übernahme begänne es beim analytischen Feld.
+/// Dieselbe Synth-Welt noch einmal, auf demselben Gerät mit denselben Schaltern.
+fn rebuilt(t: &Rig, name: &str) -> Renderer {
+    let dir = std::env::temp_dir().join(format!("rr-gpu-test-{name}-{}", std::process::id()));
+    scene::synth::write(&dir, 64).unwrap();
+    let scene = scene::Scene::load(&dir).unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    let (switches, shaders) = (t.r.switches.clone(), renderer::resources::shaders());
+    Renderer::new(&t.gpu, scene, switches, &shaders, Offscreen::FORMAT, SIZE).unwrap()
+}
+
+/// Das Bild der Übernahme zeigt das Wasser des Vorgängers, wie es zuletzt war, und rechnet keinen
+/// Schritt; das nächste holt die Zeit nach. Ohne Deckel (Standbild, Film) rechnet schon das erste.
+#[test]
+fn the_swap_frame_shows_the_old_water_without_a_step() {
+    let sets = ["height_res=512", "channel_res=512", "water_sim_px=0", "clouds=0", "air_mist=0"];
+    let Some(mut t) = rig("tauschbild", &sets) else { return };
+    let camera = t.camera;
+    let frame = |t: &mut Rig, k: u32| {
+        t.r.render(&t.gpu, &camera, 100.0 + k as f32 / 60.0, 1.0 / 60.0, &t.off.view);
+        renderer::gpu::check_errors().unwrap();
+        (t.r.water_sim_work(), simulated_flow(t, 512))
+    };
+    // Anteil der Texel mit Wasser, deren Spiegel sich geändert hat. Das Tempo taugt dafür nicht: In
+    // Zellen unter 0,006 Tiefe rechnet die Übernahme es noch einmal klein (`speed_of`).
+    let changed = |a: &[[f32; 4]], b: &[[f32; 4]]| {
+        let wet: Vec<_> = a.iter().zip(b).filter(|(a, _)| a[3] >= 1.0).collect();
+        wet.iter().filter(|(a, b)| a[2] != b[2]).count() as f64 / wet.len() as f64
+    };
+    for k in 0..239 {
+        frame(&mut t, k);
+    }
+    let (_, before) = frame(&mut t, 239);
+    let (work, last) = frame(&mut t, 240);
+    assert_eq!(work.steps, 3, "{work:?}");
+    let (mut next, mut film) = (rebuilt(&t, "tauschbild"), rebuilt(&t, "tauschbild"));
+    film.switches.set("water_sim_budget", 0.0).unwrap();
+    next.continue_from(&t.r);
+    film.continue_from(&t.r);
+
+    t.r = next;
+    let (swap, shown) = frame(&mut t, 241);
+    let (usual, at_swap) = (changed(&before, &last), changed(&last, &shown));
+    println!("Spiegel geändert: {:.1} % je Bild, {:.1} % im Tausch-Bild", usual * 100.0, at_swap * 100.0);
+    assert!(swap.steps == 0 && swap.tiles > 0, "{swap:?}");
+    assert!(at_swap < 0.25 * usual, "{at_swap} gegen {usual} von Bild zu Bild");
+    let (caught_up, _) = frame(&mut t, 242);
+    assert_eq!(caught_up.steps, 6, "{caught_up:?}");
+
+    t.r = film;
+    let (work, _) = frame(&mut t, 241);
+    assert_eq!(work.steps, 3, "ohne Deckel {work:?}");
+}
+
+/// Der Nachfolger führt das Wasser weiter: Sein erstes Bild gleicht dem nächsten des
+/// Vorgängers in Strömung und Aussehen, bis auf das eine Bild, in dem das Wasser steht. Ohne
+/// Übernahme begänne es beim analytischen Feld.
 #[test]
 fn a_successor_continues_the_water() {
     let sets = ["height_res=512", "channel_res=512", "water_sim_px=0", "clouds=0", "air_mist=0"];
     let Some(mut t) = rig("warmstart", &sets) else { return };
-    let build = |t: &Rig| {
-        let dir = std::env::temp_dir().join(format!("rr-gpu-test-warm-{}", std::process::id()));
-        scene::synth::write(&dir, 64).unwrap();
-        let scene = scene::Scene::load(&dir).unwrap();
-        let _ = std::fs::remove_dir_all(&dir);
-        let (switches, shaders) = (t.r.switches.clone(), renderer::resources::shaders());
-        Renderer::new(&t.gpu, scene, switches, &shaders, Offscreen::FORMAT, SIZE).unwrap()
-    };
     let camera = t.camera;
     let frame = |t: &mut Rig, time: f32| {
         t.r.render(&t.gpu, &camera, time, 1.0 / 60.0, &t.off.view);
@@ -4182,7 +4228,7 @@ fn a_successor_continues_the_water() {
         frame(&mut t, now);
         now += 1.0 / 60.0;
     }
-    let (mut warm, cold) = (build(&t), build(&t));
+    let (mut warm, cold) = (rebuilt(&t, "warm"), rebuilt(&t, "warm"));
     warm.continue_from(&t.r);
     let expected = frame(&mut t, now);
     let mut apart = |next: Renderer| {

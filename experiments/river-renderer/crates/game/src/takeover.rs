@@ -1,8 +1,8 @@
 //! Übernahme eines neuen Weltstands (M1): Der Feld-Worker baut aus der Szene im
 //! Hintergrund einen neuen Renderer, der Hauptthread tauscht ihn nur ein. Shader und
 //! Pipelines liegen am GPU-Gerät bereit (`renderer::programs`).
-//! Das erste Bild danach rechnet Synthese, Relief und den Einlauf des Wassers auf der
-//! GPU; dieser Ruck wird hier gemessen.
+//! Seine Felder rechnet er vorher in Scheiben (`Renderer::advance`). Was das erste Bild
+//! danach trotzdem länger braucht, wird hier gemessen.
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};

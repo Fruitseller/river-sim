@@ -566,7 +566,8 @@ impl Renderer {
     /// - Das Gelände beginnt mit der Form, die `old` zeigte, und gleitet in `settle_seconds` in
     ///   die eigene. Dafür muss der Stand mit `carry` von `old` gebaut sein, sonst wechselt die
     ///   Form hart.
-    /// - Das Wasser strömt weiter, wo es zuletzt zu sehen war, statt neu anzulaufen.
+    /// - Das Wasser strömt weiter, wo es zuletzt zu sehen war, statt neu anzulaufen. Im ersten Bild
+    ///   steht es noch so da, außer ohne Deckel (`water_sim_budget=0`).
     /// - Verlauf von TAAU und Wolken, Kamera, Bildzähler und Auflösung laufen weiter. Wo die Welt
     ///   gleich blieb, steht das Bild, wo sie sich änderte, blendet es über den Verlauf des TAAU
     ///   hinein. Mit `taa_swap=0` verwirft es dort sein Vorbild (`taa.wgsl`, `world_changed`).

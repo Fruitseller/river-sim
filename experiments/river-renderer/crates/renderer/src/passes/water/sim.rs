@@ -9,9 +9,10 @@
 //! `water_sim_budget` erlaubt. Was darüber liegt, verfällt: die Uhr springt vor, der
 //! Zustand bleibt. Arbeit im Verhältnis zur Lücke dauerte länger als die Lücke und
 //! löste die nächste aus. Neues Bett und Start beginnen beim analytischen Feld und
-//! laufen von dort in Echtzeit. Ohne Deckel (0: Standbild, Film) läuft die Simulation
-//! dabei `water_sim_warmup` Sekunden im ersten Bild ein, und ein Bild hängt nur von
-//! seiner Zeit ab.
+//! laufen von dort in Echtzeit. Das erste Bild nach einer Übernahme (`continue_from`)
+//! zeigt mit Deckel das Wasser des Vorgängers ohne einen Schritt, die nächsten holen die Zeit nach.
+//! Ohne Deckel (0: Standbild, Film) läuft die Simulation nach einem Start ohne Vorgänger
+//! `water_sim_warmup` Sekunden im ersten Bild ein, und ein Bild hängt nur von seiner Zeit ab.
 //!
 //! Reichweite: gerechnet wird, was im Bild liegt und nah genug ist, dass man die Wellen
 //! der Zellen noch sieht (`water_sim_px`), höchstens `MAX_TILES` Kacheln. So bleibt für
@@ -79,7 +80,7 @@ pub struct Sim {
     /// Boden und Wasser der Kacheln, für den Nachfolger.
     cells: [wgpu::Buffer; 3],
     adopt: (wgpu::ComputePipeline, wgpu::BindGroupLayout),
-    /// Was der erste Schritt vom Vorgänger übernimmt.
+    /// Was das erste Bild vom Vorgänger übernimmt.
     past: RefCell<Option<Past>>,
 }
 
@@ -415,6 +416,7 @@ impl Sim {
         let budget = ctx.switches.get("water_sim_budget").max(0.0) as u32;
         ctx.queue.write_buffer(&self.active, 0, bytemuck::cast_slice(active));
         let tiles = active.len() as u32;
+        let mut adopted = false;
         if restart {
             ctx.trace.event(format!("Strömung neu gestartet ({} Kacheln)", active.len()));
             let warmup = if budget > 0 { 0.0 } else { ctx.switches.get("water_sim_warmup").clamp(0.0, 30.0) as f64 };
@@ -437,12 +439,15 @@ impl Sim {
                 pass.dispatch_workgroups(tiles, 1, 1);
                 s.time = Some(past.time.min(now));
                 *age = past.age;
+                adopted = true;
             }
         }
         let (start, steps) = plan(s.time.unwrap_or(now), now, tiles, budget);
+        // Im Bild der Übernahme liefe jeder Schritt über alle Kacheln, danach nur über die sichtbaren.
+        let steps = if adopted && budget > 0 { 0 } else { steps };
         // Die Uhr der GPU zählt in f32: jedes Bild neu gestellt, läuft sie nicht davon.
         ctx.queue.write_buffer(&self.clock, 0, bytemuck::cast_slice(&[start as f32; 4]));
-        // Ein flüssiges Bild braucht höchstens sechs (30 Bilder/s).
+        // Ein flüssiges Bild braucht höchstens sechs (30 Bilder/s), das zweite nach einer Übernahme doppelt so viele.
         if steps > 6 {
             ctx.trace.event(format!("Strömung {steps} Schritte"));
         }
