@@ -531,13 +531,12 @@ fn mirror_radiance(origin: vec3<f32>, dir: vec3<f32>, spread: f32, footprint: f3
     if (calm > 0.5) {
         return still_mirror(origin, dir);
     }
-    let wide = sea * saturate(sw(SW_SEA_MIRROR));
     var light = vec3<f32>(0.0);
-    if (wide < 1.0) {
+    if (sea < 1.0) {
         light = inland_mirror(origin, dir, spread, footprint);
     }
-    if (wide > 0.0) {
-        light = mix(light, sea_mirror(origin, dir, sea_spread), wide);
+    if (sea > 0.0) {
+        light = mix(light, sea_mirror(origin, dir, sea_spread), sea);
     }
     return light;
 }
