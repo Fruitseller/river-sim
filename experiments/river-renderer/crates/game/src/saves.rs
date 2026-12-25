@@ -1,17 +1,110 @@
 //! Ort des Spielstands. Es gibt genau einen Platz; `RR_SAVES` nennt einen anderen Ordner.
 
 use std::ffi::OsString;
+use std::fs::{File, TryLockError};
+use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// Datei des einen Spielstands. Den Ordner legt [`prepare`] an.
 pub fn file() -> PathBuf {
     folder(|v| std::env::var_os(v).filter(|v| !v.is_empty())).join("welt.rsworld")
 }
 
+/// Plätze für Sicherungen: zwei, zu denen es zurückgeht, und einer für die Welt im Bild.
+pub const SLOTS: usize = 3;
+
+/// Eine Sicherung neben dem Spielstand und im selben Format. Was auf welchem Platz liegt, weiß `Tasks`.
+pub fn back(file: &Path, slot: usize) -> PathBuf {
+    file.with_file_name(["zurueck-a.rsworld", "zurueck-b.rsworld", "zurueck-c.rsworld"][slot])
+}
+
+/// Der Spielstand, den das letzte F5 über einen fremden ersetzte.
+pub fn former(file: &Path) -> PathBuf {
+    file.with_file_name("welt-davor.rsworld")
+}
+
+/// Hebt den Spielstand auf, wenn es einen gibt, bevor ihn ein F5 ersetzt. Er bekommt nur einen zweiten Namen, und wo das
+/// nicht geht, eine Kopie. [`former`] heißt er erst nach dem F5 ([`settle`]): Scheitert es, ist der davor noch da.
+pub fn set_aside(file: &Path) -> Result<(), String> {
+    settle(file, false);
+    if !file.is_file() {
+        return Ok(());
+    }
+    std::fs::hard_link(file, aside(file)).or_else(|_| std::fs::copy(file, aside(file)).map(drop)).map_err(|e| {
+        settle(file, false);
+        format!("Der vorige Spielstand lässt sich nicht aufheben: {e}. Nichts gespeichert")
+    })
+}
+
+fn aside(file: &Path) -> PathBuf {
+    file.with_file_name("welt-davor.neu")
+}
+
+/// Das F5 nach [`set_aside`] ist geschrieben (`done`), oder es ist unklar, etwa nach einem Absturz: Dann gelang es nicht,
+/// solange im Spielstand noch dasselbe steht wie im aufgehobenen, sei der auch nur halb kopiert. `true`: Der ist jetzt
+/// [`former`].
+pub fn settle(file: &Path, done: bool) -> bool {
+    // Bei jedem Start gefragt, und meist ist keiner aufgehoben: Dann bleibt der Spielstand ungelesen, das sind 100 MB.
+    let same =
+        || std::fs::read(aside(file)).is_ok_and(|old| std::fs::read(file).is_ok_and(|now| now.starts_with(&old)));
+    if !done && same() {
+        let _ = std::fs::remove_file(aside(file));
+        return false;
+    }
+    std::fs::rename(aside(file), former(file)).is_ok()
+}
+
+/// Die Plätze, auf denen frühere Sitzungen Sicherungen ließen, die jüngste zuerst: Sie entstand aus der Welt, in der der
+/// Spieler zuletzt war. Was dort keinen Rang mehr hatte ([`rank`]), fehlt.
+pub fn left(file: &Path) -> Vec<usize> {
+    let written = |slot| Some((std::fs::metadata(back(file, slot)).ok()?.modified().ok()?, slot));
+    let mut all: Vec<_> = (0..SLOTS).filter_map(written).filter(|(at, _)| *at > UNIX_EPOCH).collect();
+    all.sort_by(|a, b| b.cmp(a));
+    all.into_iter().map(|(_, slot)| slot).collect()
+}
+
+/// Hält den Rang der Plätze (`Tasks::order`) in der Dateizeit fest. So findet der nächste Start nach einem Absturz
+/// dasselbe vor wie nach dem Beenden, auch wenn die wichtigere Datei die ältere ist. Eine Sicherung, die danach kommt,
+/// ist von selbst die jüngste.
+pub fn rank(file: &Path, order: &[usize]) {
+    // Auch der erste liegt etwas zurück: Die Uhr der Dateien geht einige Millisekunden nach.
+    let now = SystemTime::now();
+    for slot in 0..SLOTS {
+        let place = order.iter().position(|s| *s == slot);
+        let at = place.map_or(UNIX_EPOCH, |k| now - Duration::from_secs(10 * (k as u64 + 1)));
+        // Auf manchen Plätzen liegt nichts.
+        let _ = File::options().write(true).open(back(file, slot)).and_then(|f| f.set_modified(at));
+    }
+}
+
 /// Legt den Ordner für `file` an.
 pub fn prepare(file: &Path) -> Result<(), String> {
     let Some(dir) = file.parent() else { return Ok(()) };
     std::fs::create_dir_all(dir).map_err(|e| format!("Ordner {} lässt sich nicht anlegen: {e}", dir.display()))
+}
+
+/// Der Ordner von `file` gehört diesem Spiel, solange der Rückgabewert lebt; nach einem Absturz gibt ihn das System frei.
+/// `None`: Ein zweites laufendes Spiel hat ihn. Wo sich nichts sperren lässt, gilt er als frei. Nur beim Start zu fragen:
+/// Wird er später frei, liegen dort Sicherungen, von denen diese Sitzung nichts weiß, und sie räumte sie weg.
+pub fn claim(file: &Path) -> Option<File> {
+    prepare(file).ok()?;
+    let dir = File::open(file.parent()?).ok()?;
+    (!matches!(dir.try_lock(), Err(TryLockError::WouldBlock))).then_some(dir)
+}
+
+/// Geschrieben wird neben das Ziel, erst ganz am Ende umbenannt (`WorldSnapshot.write`). Stirbt das Spiel dabei, bleibt
+/// das Bruchstück liegen, bis zu 100 MB und unsichtbar. Nur aufrufen, wem der Ordner gehört ([`claim`]).
+pub fn sweep(file: &Path) {
+    let ours = |path: &Path| {
+        let mut start = [0; 8];
+        File::open(path).and_then(|mut f| f.read_exact(&mut start)).is_ok() && start == *b"RIVERSIM"
+    };
+    for entry in file.parent().and_then(|dir| dir.read_dir().ok()).into_iter().flatten().flatten() {
+        if entry.file_name().as_encoded_bytes().starts_with(b".dat.nosync") && ours(&entry.path()) {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
 }
 
 fn folder(var: impl Fn(&str) -> Option<OsString>) -> PathBuf {
@@ -30,6 +123,124 @@ fn folder(var: impl Fn(&str) -> Option<OsString>) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Keine Sicherung trifft je den Spielstand oder eine andere.
+    #[test]
+    fn backups_lie_beside_the_save() {
+        let file = Path::new("/s/welt.rsworld");
+        let mut all: Vec<_> = (0..SLOTS).map(|slot| back(file, slot)).chain([file.into(), former(file)]).collect();
+        assert!(all.iter().all(|f| f.parent() == file.parent()));
+        all.sort();
+        all.dedup();
+        assert_eq!(all.len(), SLOTS + 2);
+    }
+
+    #[test]
+    fn the_youngest_backup_comes_first() {
+        let folder = std::env::temp_dir().join(format!("riversim-sicherungen-{}", std::process::id()));
+        let file = folder.join("welt.rsworld");
+        assert!(left(&file).is_empty(), "ohne Ordner");
+        prepare(&file).unwrap();
+        std::fs::write(&file, "Spielstand").unwrap();
+        assert!(left(&file).is_empty());
+        let now = SystemTime::now();
+        let cases: [(_, _, &[usize]); 4] = [(1, 60, &[1]), (0, 30, &[0, 1]), (2, 40, &[0, 2, 1]), (1, 10, &[1, 0, 2])];
+        for (slot, ago, all) in cases {
+            let written = std::fs::File::create(back(&file, slot)).unwrap();
+            written.set_modified(now - Duration::from_secs(ago)).unwrap();
+            assert_eq!(left(&file), all);
+        }
+        // Der Rang zählt mehr als das Alter, und wer keinen hat, wird nicht mehr angeboten.
+        for order in [&[2, 0, 1][..], &[0, 2], &[1], &[]] {
+            rank(&file, order);
+            assert_eq!(left(&file), order);
+        }
+        // Eine neue Sicherung steht vorn, auch bevor sie einen Rang bekommt.
+        rank(&file, &[0, 2]);
+        std::fs::write(back(&file, 1), "neu").unwrap();
+        assert_eq!(left(&file), [1, 0, 2]);
+        std::fs::remove_file(back(&file, 0)).unwrap();
+        rank(&file, &[0, 2, 1]);
+        assert_eq!(left(&file), [2, 1], "eine fehlt");
+        assert_eq!(std::fs::read_to_string(back(&file, 1)).unwrap(), "neu");
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    /// Ein F5 ersetzt den fremden Spielstand, und jede Welt steht dabei zu jeder Zeit in einer Datei. Erst wenn es
+    /// geschrieben ist, weicht der davor. Das gilt auch, wenn das Spiel dazwischen abstürzt (`done` = nein) oder beim
+    /// Kopieren.
+    #[test]
+    fn a_replaced_save_stays_beside_the_new_one() {
+        let folder = std::env::temp_dir().join(format!("riversim-davor-{}", std::process::id()));
+        let file = folder.join("welt.rsworld");
+        assert_eq!((set_aside(&file), settle(&file, true)), (Ok(()), false), "ohne Ordner");
+        prepare(&file).unwrap();
+        // Wie `WorldSnapshot.write`: daneben schreiben, umbenennen.
+        let write = |text: &str| {
+            std::fs::write(folder.join("neu"), text).unwrap();
+            std::fs::rename(folder.join("neu"), &file).unwrap();
+        };
+        let lies = || {
+            let mut all: Vec<_> = folder.read_dir().unwrap().map(|e| e.unwrap().path()).collect();
+            all.sort();
+            all.iter().map(|path| std::fs::read_to_string(path).unwrap()).collect::<Vec<_>>()
+        };
+        write("Welt 1");
+        for (then, done, after) in [
+            (None, false, vec!["Welt 1"]),
+            (Some("Welt 2"), true, vec!["Welt 1", "Welt 2"]),
+            (None, false, vec!["Welt 1", "Welt 2"]),
+            (Some("Welt 3"), false, vec!["Welt 2", "Welt 3"]),
+        ] {
+            let before = lies();
+            assert_eq!(set_aside(&file), Ok(()));
+            then.into_iter().for_each(write);
+            assert!(before.iter().all(|world| lies().contains(world)), "{then:?}: eine Welt steht in keiner Datei");
+            assert_eq!(settle(&file, done), then.is_some(), "{then:?}");
+            assert_eq!(lies(), after, "{then:?}");
+            assert!(!settle(&file, true), "zweimal");
+        }
+        std::fs::write(aside(&file), "Wel").unwrap();
+        assert!(!settle(&file, false), "halb kopiert");
+        assert_eq!(lies(), ["Welt 2", "Welt 3"]);
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    /// Sonst schriebe ein zweites Spiel von selbst über den Rückweg des ersten.
+    #[test]
+    fn one_game_at_a_time_owns_the_folder() {
+        let folder = std::env::temp_dir().join(format!("riversim-ordner-{}", std::process::id()));
+        let file = folder.join("welt.rsworld");
+        let first = claim(&file);
+        assert!(first.is_some(), "beim ersten Start fehlt der Ordner noch");
+        assert!(claim(&file).is_none());
+        drop(first);
+        assert!(claim(&file).is_some(), "bleibt nach dem Ende gesperrt");
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    /// Nur Bruchstücke von Welten: Der Ordner kann auch anderen gehören (`RR_SAVES`).
+    #[test]
+    fn a_crash_while_writing_leaves_nothing_for_good() {
+        let folder = std::env::temp_dir().join(format!("riversim-bruch-{}", std::process::id()));
+        let file = folder.join("welt.rsworld");
+        sweep(&file);
+        prepare(&file).unwrap();
+        let world = "RIVERSIM und ein Stück Welt";
+        for (name, text) in [
+            ("welt.rsworld", world),
+            ("zurueck-a.rsworld", world),
+            (".dat.nosync3CFFEB.mpl6Pd", world),
+            (".dat.nosync3D0019.RUA3gi", "etwas Fremdes"),
+        ] {
+            std::fs::write(folder.join(name), text).unwrap();
+        }
+        sweep(&file);
+        let mut left: Vec<_> = folder.read_dir().unwrap().map(|e| e.unwrap().file_name()).collect();
+        left.sort();
+        assert_eq!(left, [".dat.nosync3D0019.RUA3gi", "welt.rsworld", "zurueck-a.rsworld"]);
+        std::fs::remove_dir_all(folder).unwrap();
+    }
 
     #[test]
     fn the_folder_follows_the_system() {

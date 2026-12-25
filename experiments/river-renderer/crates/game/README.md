@@ -40,14 +40,30 @@ neue Insel und kein Spielstand.
 | Esc | schließt, was offen ist, dann bricht es den Zeitsprung ab, dann fragt es nach dem Beenden |
 | Fenster schließen, Cmd+Q | fragt sofort nach dem Beenden |
 
-„Beenden“ im Dock und das Abmelden fragen nicht: Das Spiel schreibt dann nur zu Ende, was mit F5 oder
-„Speichern und beenden“ schon verlangt war.
+„Beenden“ im Dock und das Abmelden fragen nicht. Das Spiel schreibt dann zu Ende, was mit `F5` oder „Speichern und
+beenden“ schon verlangt war, und sichert alles Übrige neben dem Spielstand.
 
 **Eingreifen und zuschauen.** Mit Oberfläche greift der Spieler ein: Der Pinsel steht immer im Bild,
 auch im Zeitraffer und bei ruhender Maus. So ist vor jedem Klick zu sehen, was er träfe. `Tab` nimmt
 die Oberfläche weg, zum Zuschauen: Der Pinsel erlischt 2 s nach der letzten Regung der Maus, auch in
 der Pause, und die Schärfe geht zurück auf die Bildmitte. Ein Klick formt trotzdem. Eine Werkzeugtaste
 holt den Pinsel für 2 s zurück, `Tab` ganz.
+
+**Zurück in die vorige Welt.** Vor jedem Zeitsprung, vor `F9` und vor einer neuen Insel sichert das Spiel die Welt
+neben dem Spielstand. Unten im Menü Zeitsprung stehen die Wege zurück, höchstens drei:
+
+- „Zurück ins Jahr 1.200“ führt vor den letzten Sprung oder vor ein `F9` auf derselben Insel. Auch dieser Weg sichert
+  zuerst, deshalb führt er danach wieder her („Vor ins Jahr 2.200“), samt allem, was dort gebaut ist. Er gilt bis zum
+  nächsten Sprung oder Wechsel, und das sagen Meldung und Menü.
+- „Insel 1337, Jahr 1.200“ führt auf eine andere Insel und bleibt, bis man ihn geht. Verlässt man inzwischen noch eine
+  Insel, gilt für sie der erste Weg.
+- „Zum aufgehobenen Spielstand“: Das Spiel beginnt immer mit einer Insel, auch wenn ein Spielstand daliegt. Das erste
+  `F5` ersetzt ihn also vielleicht ungesehen, darum hebt das Spiel ihn auf (`welt-davor.rsworld`). Dort liegt immer nur
+  der letzte, den ein `F5` so ersetzte, und der kann einige Sitzungen alt sein.
+
+Eine Insel, auf der noch kein Strich und kein Jahr geschah, verdrängt keinen dieser Wege. Ein Klick in den Himmel ist
+kein Strich. Wer das Fenster ohne `F5` schließt, findet die Welt beim nächsten Start dort wieder („Zur Sicherung vom
+letzten Mal“), und nach einem Absturz ihre letzte Sicherung.
 
 Das Eis unter dem Pinsel stammt aus dem letzten vollen Weltstand und ist im Zeitraffer etwas älter als
 die Höhen im Bild. Umgekehrt trifft ein Hieb die Simulation, die dem Bild etwas voraus ist.
@@ -71,9 +87,10 @@ und Wolken.
 | `tools.rs` | Tabelle der sechs Werkzeuge und die Regel, welche Hiebe ein Strich schickt. Ein neues Werkzeug ist eine Zeile |
 | `ui/` | Oberfläche. `mod.rs` entscheidet, wem ein Klick gehört, `panels.rs` malt, `paint.rs` ist der wgpu-Pass für egui |
 | `game.rs` | Das Spiel ohne Fenster: gezeigter Stand, Strich, Zeitraffer, Weltwechsel. `Action` ändert es, `Hud` beschreibt es |
+| `notice.rs` | Meldungen: wie lange sie stehen und wann sie nicht mehr stimmen. Ohne GPU prüfbar |
 | `tasks.rs` | Regeln, was Zeitsprung, Weltwechsel, Speichern und Beenden sperren und wann sie enden. Ohne GPU prüfbar |
 | `clock.rs` | Anzeigezeit |
-| `saves.rs` | Ort des Spielstands |
+| `saves.rs` | Ort des Spielstands und der Sicherungen |
 | `refill.rs` | Puffer, den Pinsel und Oberfläche je Bild neu füllen, statt einen neuen anzulegen |
 | `mock.rs` | Attrappe |
 | `takeover.rs` | Feld-Worker und Messung der Übernahmen |
@@ -97,6 +114,9 @@ Fenster die Oberfläche vor jedem Druck ohne Bild fertig. So trifft der Klick, w
 an seinem Ort liegt, und auf freiem Gelände wirkt schon der erste. Zeigt das letzte Bild dort noch
 ein Panel, verfällt er.
 
+Eine Meldung steht mindestens 4 s, eine lange so lange, wie man zum Lesen braucht (1 s und 15 Zeichen je
+Sekunde). Stimmt sie nicht mehr, geht sie sofort (`About` in `notice.rs`), „angehalten“ etwa mit dem Zeitraffer.
+
 Gemalt wird nach dem Renderer in voller Auflösung, ohne Eingriff in `crates/renderer`.
 
 ## Strich im Zeitraffer
@@ -115,8 +135,56 @@ der Sim-Thread den Halt bestätigt (`Packet::Halted`); auch F5 sichert erst nach
 „Angehalten“ steht erst da, wenn auch der letzte Weltstand ganz im Bild ist. Hängt das Bild beim
 Druck auf F5 zurück, nennt die Meldung auch dessen Jahr.
 
-Laden und Neue Insel warten, bis ein F5 davor geschrieben ist (`Tasks::change_due`). Scheitert es,
-bleibt die Welt.
+## Sicherungen
+
+Vor jedem Tausch der Welt und vor jedem Zeitsprung schreibt das Spiel eine Sicherung, rund 100 MB und eine halbe
+Sekunde. Es gibt drei Plätze (`zurueck-a.rsworld` bis `-c`): zwei, zu denen ein Weg führt, und einen für die Welt im
+Bild. Die Regeln stehen in `tasks.rs`:
+
+- Ein Tausch geht erst hinaus, wenn die Sicherung und ein F5 davor geschrieben sind (`Tasks::change_due`). Scheitert
+  eins davon, etwa an einer vollen Platte, bleibt die Welt. Ein Zeitsprung läuft trotzdem, die Meldung an seinem Ende
+  sagt, dass es davor nicht zurückgeht.
+- Geschrieben wird nie auf einen Platz, zu dem ein Weg führt. Ein Weg wird eine Sicherung erst, wenn die andere Welt im
+  Bild oder die Zeit vergangen ist. Fehlt deren Datei, ist sie beschädigt oder bricht der Sprung vor dem ersten Jahr
+  ab, bleibt alles, wie es war.
+- Mit dem Spielstand und dem davor liegen höchstens fünf Dateien da, rund 540 MB, während des Schreibens eine sechste:
+  Die alte Fassung weicht erst, wenn die neue ganz dasteht. Auch der Spielstand davor weicht erst nach dem F5, das ihn
+  ersetzt (`saves::settle`).
+- Beim Beenden schreibt das Spiel, was noch in keiner Datei steht, auch nach „Beenden“ im Dock und beim Abmelden, wo es
+  nicht fragt. Ein bestätigtes „Speichern und beenden“, das noch auf das Ende eines Sprungs wartet, holt es nach. Mitten
+  in Sprung oder Tausch zählt die Sicherung davor, und nur wenn sie scheiterte, der Stand mitten daraus.
+- `Tasks::order` sagt, welche Sicherungen danach zählen: zuerst die Welt im Bild, wenn F5 sie nicht hat, dann die, aus
+  der man zuletzt kam, dann die andere Insel. Gelöscht wird beim Beenden nur, was dort fehlt: eine unberührte Insel, ein
+  Stand, den der Spielstand auch hat, und das Jahr vor dem letzten Sprung, wenn die Welt im Bild selbst dabei ist.
+  Scheitert dabei ein Speichern oder war die Simulation ausgefallen, bleiben alle.
+- Dieselbe Reihenfolge steht schon während der Sitzung im Datum der Dateien (`saves::rank`). Deshalb bietet der Start
+  nach einem Absturz dieselben Wege an wie nach dem Beenden. Was nicht zählt, trägt das Datum 1970.
+- Die nächste Sitzung bietet die ersten beiden an. Eine dritte wartet und rückt nach, sobald ein Weg gegangen ist.
+  Überschrieben wird sie nur, wenn sonst kein Platz frei ist. Abläufe wie `--demo` sichern sich nicht von selbst.
+
+Gegen Absturz und Stromausfall sichert sich eine veränderte Welt außerdem von selbst, wenn die letzte Datei fünf Minuten
+alt ist (`Tasks::autosave_due`). Sie nimmt den Platz, zu dem kein Weg führt.
+Gemessen mit der echten Simulation auf der agentbox (Gitter 720, 2026-12-24, Median und Maximum):
+
+| | ohne | mit Speichern |
+| --- | --- | --- |
+| Simulation steht (Pause, 22-mal) | | 510, höchstens 657 ms |
+| Bild im Zeitraffer, 60 J./s: kleinster Vorlauf in 2,4 s (27-mal) | 3,7 s | 3,4, mindestens 3,1 s |
+| erster Hieb in der Pause bis zu seiner Höhe | 3 ms | 544, höchstens 581 ms |
+| gehaltener Strich in der Pause: längste Lücke zwischen zwei Höhen | 17 ms | 630, höchstens 682 ms |
+| dasselbe im Zeitraffer, 60 J./s | 161 ms | 725, höchstens 758 ms |
+
+Das Bild hat genug Vorlauf, auch wenn ein Stand nur 0,5 s baut (dann bleibt mindestens 1,0 s). Ein Strich merkt es.
+Deshalb wartet die Sicherung, bis der Pinsel zwei Sekunden ruht. Rund 108 MB alle fünf Minuten sind 1,3 GB in der
+Stunde. Scheitert sie, sagt das Spiel es einmal je Sitzung und versucht es nach fünf Minuten wieder.
+
+- Geschrieben wird neben das Ziel, auf die Platte gebracht und umbenannt (`WorldSnapshot.write`). Zwölfmal wurde
+  ein Speichern abgeschossen, dreimal davon mitten im Schreiben: Die vorige Fassung war jedes Mal heil. Das Bruchstück
+  (`.dat.nosync…`) räumt der nächste Start weg.
+- Laufen zwei Spiele mit demselben Ordner, sichert sich nur das erste von selbst, und nur es räumt auf
+  (`saves::claim`). Das gilt für die ganze Sitzung, auch wenn das erste vorher endet. F5 und die
+  Sicherung vor Sprung und Tausch schreiben beide weiter auf dieselben Dateien: Es gilt die jüngste, und „Zurück“ kann
+  in die Welt des anderen führen.
 
 ## Neuer Weltstand
 

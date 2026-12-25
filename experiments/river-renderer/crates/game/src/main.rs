@@ -14,6 +14,7 @@ mod game;
 mod journal;
 mod machine;
 mod mock;
+mod notice;
 mod outlook;
 mod presence;
 mod refill;
@@ -297,7 +298,8 @@ impl Options {
         let gpu = Arc::new(gpu);
         let worker = takeover::Worker::start(gpu.clone(), self.switches.clone(), self.shaders.clone(), format);
         let mut game = Game::new(gpu, source, worker, format, size, scale, journal);
-        game.begin_with(self.seed, self.world.is_some());
+        let scripted = self.out.is_some() || self.script().is_some();
+        game.begin_with(self.seed, self.world.is_some(), scripted);
         game
     }
 }

@@ -1,7 +1,9 @@
 //! Die Oberfläche ohne Fenster und GPU: Sie bekommt dieselben Aufrufe wie im Spiel.
 
 use super::*;
-use crate::game::{Leap, Notice};
+use crate::game::Leap;
+use crate::notice::Notice;
+use crate::tasks::Way;
 use crate::tools::TOOLS;
 
 /// Fenster in logischen Pixeln (das kleinste, ein Notebook, ein großer Schirm) und Skalierung.
@@ -36,6 +38,7 @@ fn hud() -> Hud {
         stroking: false,
         flying: false,
         jump: None,
+        rewind: Vec::new(),
         change: None,
         seed: Some(1337),
         notice: None,
@@ -99,6 +102,19 @@ impl Bench {
         for _ in 0..3 {
             assert_eq!(self.frame(), []);
         }
+    }
+
+    /// Was das nächste Bild schreibt und wo, umbrochen wie in diesem Fenster.
+    fn texts(&mut self) -> Vec<(String, Rect)> {
+        let screen = Rect::from_min_size(Pos2::ZERO, egui::vec2(self.size[0], self.size[1]));
+        let mut input = RawInput { screen_rect: Some(screen), ..Default::default() };
+        input.viewports.entry(ViewportId::ROOT).or_default().native_pixels_per_point = Some(self.scale);
+        let (hud, state) = (&self.hud, &mut self.ui.state);
+        let output = self.ui.ctx.run_ui(input, |ui| panels::show(ui.ctx(), hud, state, false, &mut Vec::new()));
+        let mut all = Vec::new();
+        output.shapes.iter().for_each(|s| texts(&s.shape, &mut all));
+        all.retain(|(text, _)| !text.is_empty());
+        all
     }
 
     fn pixel(&self, at: Pos2) -> Vec2 {
@@ -328,9 +344,18 @@ fn menus_open_act_and_close() {
         ("Welt", "Laden", Action::Load),
         ("Welt", "Neue Insel", Action::NewIsland),
         ("Kamera", "Tal", Action::View(1)),
+        ("Zeitsprung", "Zurück ins Jahr 1.200", Action::Rewind(Way::Last)),
+        ("Zeitsprung", "Insel 42, Jahr 500", Action::Rewind(Way::Other)),
+        ("Zeitsprung", "Zum aufgehobenen Spielstand", Action::Rewind(Way::Former)),
     ];
+    let ways = cases.iter().filter_map(|(_, entry, action)| match action {
+        Action::Rewind(way) => Some((*way, entry.to_string())),
+        _ => None,
+    });
+    let ways: Vec<_> = ways.collect();
     for (menu, entry, action) in cases {
         let mut b = Bench::usual();
+        b.hud.rewind = ways.clone();
         assert_eq!(b.click(menu), []);
         b.settle();
         assert_eq!(b.click(entry), act(action), "{entry}");
@@ -583,6 +608,33 @@ fn escape_leads_back_step_by_step() {
     assert_eq!(b.ui.escape(&b.hud), Some(Request::Quit));
 }
 
+/// Die Frage nach dem Beenden droht nur mit Verlust, wo es einen gibt, und ihr Text läuft nicht in die Knöpfe.
+#[test]
+fn the_last_question_tells_where_the_world_goes() {
+    for (what, menu, lost) in
+        [("Ruhe", true, false), ("Sprung", true, false), ("Tausch", false, false), ("aus", false, true)]
+    {
+        let mut b = Bench::usual();
+        b.hud.jump = (what == "Sprung").then(|| leap(0.4, 1000.0));
+        b.hud.change = (what == "Tausch").then_some("Spielstand lädt");
+        b.hud.gone = what == "aus";
+        b.ui.state.leaving = true;
+        b.settle();
+        let card = b.panel("beenden").unwrap();
+        let mut all = b.texts();
+        all.retain(|(_, r)| card.contains_rect(*r));
+        for name in ["Spiel beenden?", "Speichern und beenden", "Beenden", "Zurück"] {
+            assert!(all.iter().any(|(text, _)| text == name), "{what}: „{name}“ fehlt in {all:?}");
+        }
+        assert_eq!(all.iter().any(|(text, _)| text.contains("im Menü Zeitsprung")), menu, "{what}: {all:?}");
+        assert_eq!(all.iter().any(|(text, _)| text.contains("verloren")), lost, "{what}: {all:?}");
+        for (k, (text, r)) in all.iter().enumerate() {
+            let below = all[k + 1..].iter().find(|(_, o)| r.shrink(1.5).intersects(*o));
+            assert!(below.is_none(), "{what}: „{text}“ auf {below:?}");
+        }
+    }
+}
+
 /// Tab räumt das Bild leer; Fehler und laufende Vorgänge bleiben stehen.
 #[test]
 fn hidden_means_the_whole_picture_is_ground() {
@@ -707,4 +759,73 @@ fn the_landscape_keeps_most_of_the_window() {
     let covered: f32 = ["zeit", "werkzeuge", "leiste"].iter().map(|n| b.panel(n).unwrap().area()).sum();
     let share = covered / (1440.0 * 860.0);
     assert!(share < 0.08, "{:.1} % verdeckt", share * 100.0);
+}
+
+/// Die längsten Meldungen aus `Game::tell`, dazu ein Fehler mit langem Pfad.
+fn longest_messages() -> Vec<Notice> {
+    let path = "/Users/ein.langer.name/Library/Application Support/io.github.fruitseller.riversim/zurueck-a.rsworld";
+    let why = format!("„{path}“ nicht schreibbar: Auf dem Volume ist nicht genug Platz");
+    let told = [
+        "Zeitsprung zu Ende: Jahr 1.000.000. Im Menü Zeitsprung geht es zurück, bis zum nächsten Sprung oder Wechsel",
+        "Gespeichert: Jahr 1.000.000, 100 MB. Das Bild zeigte noch Jahr 999.400. Der Spielstand davor ist aufgehoben, \
+         im Menü Zeitsprung",
+        &format!("Zeitsprung zu Ende: Jahr 1.000.000. Davor geht es nicht zurück: {why}"),
+    ]
+    .map(|text| Notice { text: text.into(), error: false });
+    told.into_iter().chain([Notice { text: format!("{why}. Diese Welt bleibt"), error: true }]).collect()
+}
+
+fn texts(shape: &egui::Shape, out: &mut Vec<(String, Rect)>) {
+    match shape {
+        egui::Shape::Text(t) => out.push((t.galley.text().into(), t.galley.rect.translate(t.pos.to_vec2()))),
+        egui::Shape::Vec(all) => all.iter().for_each(|s| texts(s, out)),
+        _ => {}
+    }
+}
+
+/// Jeder Text steht ganz im Fenster, und keiner auf einem anderen: Meldungen neben allem, was offen sein kann, und die
+/// Zeilen der Menüs und der Hilfe.
+#[test]
+fn every_text_can_be_read() {
+    for (size, scale) in WINDOWS {
+        let opens = [(None, false), (None, true)]
+            .into_iter()
+            .chain([Menu::Jump, Menu::World, Menu::Camera].map(|m| (Some(m), false)));
+        for (menu, help) in opens {
+            for (flying, busy) in [(false, 0), (true, 0), (true, 1), (true, 2)] {
+                let mut b = Bench::new(size, scale);
+                b.hud.flying = flying;
+                b.hud.rewind = vec![
+                    (Way::Last, "Insel 2147483647, Jahr 1.000.000".into()),
+                    (Way::Other, "Zur Sicherung vom letzten Mal".into()),
+                    (Way::Former, "Zum aufgehobenen Spielstand".into()),
+                ];
+                (b.hud.year, b.hud.settling, b.hud.until) = (1_000_000.0, true, Some(1_000_000.0));
+                b.hud.jump = (busy == 1).then(|| leap(1.0, 100_000.0));
+                b.hud.change = (busy == 2).then_some("Die andere Welt lädt");
+                (b.ui.state.menu, b.ui.state.help) = (menu, help);
+                for message in longest_messages() {
+                    b.hud.notice = Some(message);
+                    b.settle();
+                    let what = format!("{size:?} mal {scale}, {menu:?}, Hilfe {help}, Vorgang {busy}");
+                    let screen = Rect::from_min_size(Pos2::ZERO, egui::vec2(size[0], size[1]));
+                    let card = b.panel("meldung").unwrap();
+                    assert!(screen.contains_rect(card), "{what}: {card} ragt hinaus");
+                    let names = ["zeit", "werkzeuge", "leiste", "menü sprung", "menü welt", "menü kamera", "hilfe"];
+                    let panels: Vec<(&str, Rect)> =
+                        names.into_iter().chain(["sprung", "tausch"]).filter_map(|n| Some((n, b.panel(n)?))).collect();
+                    let below = panels.iter().find(|(_, r)| r.intersects(card));
+                    assert!(below.is_none(), "{what}: Meldung {card} liegt auf {below:?}");
+                    let all = b.texts();
+                    for (k, (text, r)) in all.iter().enumerate() {
+                        let inside = panels.iter().any(|(_, p)| p.contains_rect(*r)) || card.contains_rect(*r);
+                        assert!(inside, "{what}: „{text}“ {r} ragt aus seiner Karte");
+                        for (other, o) in &all[k + 1..] {
+                            assert!(!r.shrink(1.5).intersects(*o), "{what}: „{text}“ {r} auf „{other}“ {o}");
+                        }
+                    }
+                }
+            }
+        }
+    }
 }

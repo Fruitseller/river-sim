@@ -14,6 +14,7 @@ use super::icons::{self, Icon};
 use super::{Menu, NOWHERE, Request, State, id};
 use crate::game::{Action, Hud, JUMPS, RADIUS, SPEEDS, STRENGTH};
 use crate::outlook;
+use crate::tasks::Way;
 use crate::tools::TOOLS;
 
 /// Abstand der Panels zum Fensterrand und voneinander.
@@ -406,8 +407,21 @@ fn open(hud: &Hud) -> bool {
 
 fn jump_menu(ctx: &Context, hud: &Hud, state: &mut State, out: &mut Vec<Request>) {
     let free = free(hud);
-    let foot = "So schnell der Rechner kann. Esc bricht ab, was bis dahin geschah, bleibt.";
-    menu(ctx, "menü sprung", "Die Insel altern lassen", foot, JUMPS.len(), |ui, place| {
+    let mut foot = String::from("So schnell der Rechner kann. Esc bricht ab, was bis dahin geschah, bleibt.");
+    if let Some((_, entry)) = hud.rewind.iter().find(|(way, _)| *way == Way::Last) {
+        foot += &format!(" „{entry}“ gilt bis zum nächsten Sprung oder Wechsel.");
+    }
+    let rows = JUMPS.len() + hud.rewind.len().max(1);
+    menu(ctx, "menü sprung", "Die Insel altern lassen", &foot, rows, |ui, place| {
+        if hud.rewind.is_empty() {
+            row(ui, place(JUMPS.len()), "Zurück vor den Sprung", "", false, false);
+        }
+        for (k, (way, entry)) in hud.rewind.iter().enumerate() {
+            if row(ui, place(JUMPS.len() + k), entry, "", free, false) {
+                out.push(Request::Act(Action::Rewind(*way)));
+                state.menu = None;
+            }
+        }
         for (k, jump) in JUMPS.iter().enumerate() {
             if row(ui, place(k), &format!("+{} Jahre", years(*jump)), "", free, false) {
                 out.push(Request::Act(Action::Jump(*jump)));
@@ -495,9 +509,25 @@ fn help(ctx: &Context, state: &mut State) {
 
 /// Text in einer flachen Karte unten in der Mitte, `rise` über dem Rand. Fängt keine Maus.
 fn banner(ctx: &Context, name: &str, rise: f32, what: &str, color: Color32) {
-    let galley = ctx.fonts_mut(|f| f.layout(what.into(), plain(13.0), color, 520.0));
+    let screen = ctx.content_rect();
+    // Mittig links von `right`: der Text und die Fläche samt Rand.
+    let fit = |right: f32| {
+        let margin = vec2(15.0, 9.0);
+        let room = right - screen.left() - 2.0 * (EDGE + margin.x);
+        let galley = ctx.fonts_mut(|f| f.layout(what.into(), plain(13.0), color, room.min(520.0)));
+        let size = galley.size() + 2.0 * margin;
+        let place =
+            Align2::CENTER_BOTTOM.anchor_size(pos2(0.5 * (screen.left() + right), screen.bottom() - rise), size);
+        (galley, place)
+    };
+    let (mut galley, mut place) = fit(screen.right());
+    // Im kleinsten Fenster reichen Hilfe und Menüs bis hierher: Dann steht sie links daneben.
+    let panels = ctx.data(|d| d.get_temp::<super::Panels>(shown())).unwrap_or_default();
+    if let Some(panel) = panels.places.iter().find(|p| p.intersects(place)) {
+        (galley, place) = fit(panel.left());
+    }
     let area = Area::new(id(name)).order(Order::Middle).interactable(false);
-    area.anchor(Align2::CENTER_BOTTOM, vec2(0.0, -rise)).show(ctx, |ui| {
+    area.anchor(Align2::CENTER_BOTTOM, vec2(place.center().x - screen.center().x, -rise)).show(ctx, |ui| {
         glass().inner_margin(Margin::symmetric(14, 8)).show(ui, |ui| {
             let (rect, _) = ui.allocate_exact_size(galley.size(), Sense::hover());
             ui.painter().galley(rect.min, galley, color);
@@ -559,16 +589,21 @@ fn loading(ctx: &Context, hud: &Hud) {
 fn leave(ctx: &Context, hud: &Hud, state: &mut State, out: &mut Vec<Request>) {
     let frame = glass().inner_margin(18.0);
     egui::Modal::new(id("beenden")).frame(frame).backdrop_color(Color32::from_black_alpha(90)).show(ctx, |ui| {
-        let (rect, _) = ui.allocate_exact_size(vec2(330.0, 104.0), Sense::hover());
-        let p = ui.painter().clone();
-        text(&p, rect.min, Align2::LEFT_TOP, "Spiel beenden?", bold(17.0), TEXT);
+        // Wer nicht speichert, verliert trotzdem nichts (`Game::finish`). Klänge es anders, ersetzte er mit einer Insel,
+        // an der ihm nichts liegt, seinen Spielstand.
         let what = match (hud.change, hud.jump) {
-            _ if hud.gone => "Die Simulation ist ausgefallen. Was seit dem letzten Speichern geschah, ist verloren.",
+            _ if hud.gone => "Die Simulation ist ausgefallen. Was seit der letzten Sicherung geschah, ist verloren.",
             (Some(_), _) => "Speichern geht erst wieder, wenn die andere Welt da ist.",
-            (_, Some(_)) => "Speichern bricht den Zeitsprung ab. Sonst geht alles seit dem letzten Speichern verloren.",
-            _ => "Was seit dem letzten Speichern geschah, geht sonst verloren.",
+            (_, Some(_)) => {
+                "Speichern bricht den Zeitsprung ab. Ohne Speichern liegt beim nächsten Start die Welt davor im Menü \
+                 Zeitsprung, falls sie verändert war."
+            }
+            _ => "Ohne Speichern liegt eine veränderte Welt beim nächsten Start im Menü Zeitsprung.",
         };
-        let galley = p.layout(what.into(), plain(13.0), DIM, rect.width());
+        let p = ui.painter().clone();
+        let galley = p.layout(what.into(), plain(13.0), DIM, 330.0);
+        let (rect, _) = ui.allocate_exact_size(vec2(330.0, galley.size().y + 72.0), Sense::hover());
+        text(&p, rect.min, Align2::LEFT_TOP, "Spiel beenden?", bold(17.0), TEXT);
         p.galley(rect.min + vec2(0.0, 28.0), galley, DIM);
         let mut x = rect.right();
         let buttons = [("Speichern und beenden", 164.0, true), ("Beenden", 78.0, false), ("Zurück", 72.0, false)];
