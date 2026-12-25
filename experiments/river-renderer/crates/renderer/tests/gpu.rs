@@ -100,6 +100,24 @@ fn show(name: &str, px: &[u8]) {
     }
 }
 
+/// Halbfloat. Normale Zahlen und null genügen hier.
+fn half(v: f32) -> u16 {
+    let bits = v.to_bits();
+    if v == 0.0 { 0 } else { ((bits >> 16) & 0x8000 | (((bits >> 23 & 255) - 112) << 10) | (bits >> 13 & 1023)) as u16 }
+}
+
+/// Überall derselbe wandernde Lauf (Halbfloats wie in `drift`), wo zwei gleiche Stände keinen haben.
+fn write_drift(gpu: &Gpu, next: &Renderer, texel: [u16; 4]) {
+    let drift = &next.fields().get("drift").unwrap().texture;
+    assert_eq!([drift.width(), drift.height()], [1; 2], "gleiche Stände haben keinen Versatz");
+    gpu.queue.write_texture(
+        drift.as_image_copy(),
+        bytemuck::cast_slice(&texel),
+        wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(8), rows_per_image: None },
+        drift.size(),
+    );
+}
+
 fn at(px: &[u8], x: usize, y: usize) -> [u8; 3] {
     let k = (y * SIZE[0] as usize + x) * 4;
     [px[k], px[k + 1], px[k + 2]]
@@ -681,26 +699,56 @@ fn an_abandoned_bed_loses_its_inflow_across_its_whole_width() {
     assert!((0..2).all(|i| cut[0][i] > cut[10][i] + 0.05) && gone, "{cut:?}");
 }
 
-/// An einer weichenden Wand kommt deren Kante bis zu den Pflanzen, die dahinter bleiben, das Ufer nicht: Sie stehen am
-/// Ende des Übergangs so groß da wie gleich danach.
+/// Kommt die Kante eines wandernden Laufs bis zu einer Pflanze, die bleibt, steht die im letzten Bild des Übergangs so groß
+/// da wie gleich danach, ob hoch oder niedrig, auch die größte am Ufer.
 #[test]
-fn a_plant_at_the_edge_of_a_retreating_wall_keeps_its_size() {
-    let Some(mut t) = rig("wandkante", &["height_res=512", "channel_res=512"]) else { return };
-    let camera = t.camera;
-    t.frame(&camera);
-    // Abstand zum neuen Ufer, ganzer Weg des Flusses; so groß, wie die Regel am Fluss es dort zulässt.
-    let points: Vec<[f32; 4]> =
-        [[0.2, 0.8], [0.5, 1.6], [1.0, 2.2]].map(|[shore, far]| [shore, far, 0.13 + 0.42 * shore, 0.0]).into();
+fn plants_that_stay_end_the_glide_at_their_size() {
+    if std::env::var_os("RR_GPU_TESTS").is_none() {
+        return;
+    }
+    let scene = || forest_scene("kante", vec![255; 64 * 64]);
+    let mut t = small_rig(scene(), &["clouds=0", "veg_meadow=0", "veg_wind=0"]);
+    let far = t.camera;
+    t.frame(&far);
+    // Die Pflanze, die am weitesten über dem steht, was `river_room` in ihrem Abstand zum Wasser zulässt: Gälte die
+    // Regel auch für sie, schrumpfte sie am Ende des Übergangs darauf.
+    let plants: Vec<_> = t.r.vegetation_plants(&t.gpu).into_iter().filter(|p| p[3] > 0.2).collect();
     let probe = Probe {
         fields: LIVE_FIELDS,
-        import: "passes/vegetation/veg.wgsl",
-        body: "let edge = Glide(vec2<f32>(0.5), 1.0, 0.0, vec2<f32>(0.0), 0.0, true, p.y, p.y); let front = bank_front(edge, p.x); data[id.x] = vec4<f32>(river_nears(edge, front, p.z, 0.5), river_nears(edge, front, p.z, 1.0), river_nears(edge, p.y, p.z, 1.0), river_room(p.x) - p.z);",
+        import: "passes/vegetation/succession.wgsl",
+        body: "let shore = channel_at(p.xz).shore; data[id.x] = vec4<f32>(shore, p.w / river_room(shore), 0.0, 0.0);",
     };
-    for (p, s) in points.iter().zip(run_points_in(&t, probe, &points, *t.r.frame_uniforms())) {
-        assert!(s[3].abs() < 1e-5, "{p:?}: die Regel am Fluss heißt jetzt anders, {s:?}");
-        assert!(s[0] > 0.999 && s[1] > 0.999, "{p:?}: schrumpft auf {s:?}");
-        assert!(s[2] < 0.65, "{p:?}: Nach der Kante gemessen schrumpfte sie nicht: {s:?}");
-    }
+    let rule = run_points_in(&t, probe, &plants, *t.r.frame_uniforms());
+    let ashore = plants.iter().zip(rule).filter(|(_, rule)| rule[0] > 0.02);
+    let (at, [shore, over, ..]) = ashore.max_by(|a, b| a.1[1].total_cmp(&b.1[1])).unwrap();
+    println!("{shore} vom Ufer steht eine {over}-mal so groß wie die Regel");
+    let (place, at) = ([at[0].to_bits(), at[2].to_bits()], Vec3::from_slice(&at[..3]));
+    let view = glam::camera::rh::view::look_at_mat4(at + Vec3::new(0.0, 1.2, 1.4), at, Vec3::Y);
+    let camera = Camera { world_from_camera: view.inverse(), ..t.camera };
+    t.frame(&camera);
+    let (switches, carry) = (t.r.switches.clone(), Some(t.r.carry()));
+    let (dir, memory) = (renderer::resources::shaders(), &mut Default::default());
+    let next = Renderer::following(&t.gpu, scene(), switches, &dir, Offscreen::FORMAT, SIZE, carry, memory);
+    let mut next = next.unwrap();
+    next.continue_from(&t.r);
+    // Überall rückt ein Lauf um 1,6 Welt nach +x, und seine Kante kommt erst am Ende an.
+    write_drift(&t.gpu, &next, [half(1.6), 0, half(1.0), 0]);
+    next.settle_at = Some(1.0);
+    t.r = next;
+    let mut seen = || -> std::collections::HashMap<[u32; 2], f32> {
+        t.frame(&camera);
+        t.r.vegetation_visible(&t.gpu).into_iter().map(|p| ([p[0].to_bits(), p[2].to_bits()], p[3])).collect()
+    };
+    let (last, rest) = (seen(), seen());
+    assert!(t.r.settled(), "der Übergang läuft noch");
+    let heights = t.r.vegetation_trees(&t.gpu).into_iter().filter(|p| rest.contains_key(&p.place)).map(|p| p.height);
+    // Über und unter der Höhe, die `river_room` am Wasser zulässt.
+    let (high, low): (Vec<f32>, Vec<f32>) = heights.partition(|h| *h > 0.13);
+    let other = rest.iter().filter(|(k, size)| last.get(*k).is_none_or(|s| (s / **size - 1.0).abs() > 0.01)).count();
+    println!("{} hohe und {} niedrige Pflanzen, {other} von {} springen", high.len(), low.len(), rest.len());
+    assert!(high.len() > 100 && low.len() > 10, "{} hohe und {} niedrige Pflanzen", high.len(), low.len());
+    assert!(over > 1.2 && rest.contains_key(&place), "keine sichtbare Pflanze steht über der Regel am Fluss");
+    assert!(other == 0, "{other} von {} Pflanzen springen nach dem Übergang", rest.len());
 }
 
 /// Zwischen einem wandernden Lauf und einem neuen Bett liegt keine Naht: Sind beide weiter als der
@@ -1281,10 +1329,20 @@ fn a_stroke_reworked_in_slices_leaves_no_seam() {
 /// darf kein Bild zeigen. Hier lesen zwei Läufe andere Bankwerte, ihre Schattierung kennt sie nicht.
 #[test]
 fn ground_from_aside_shows_no_texel_without_its_shade() {
-    let sets = ["vegetation=0", "clouds=0", "water=0", "relief_res=512"];
+    if std::env::var_os("RR_GPU_TESTS").is_none() {
+        return;
+    }
+    let folder =
+        |name: &str| std::env::temp_dir().join(format!("rr-gpu-test-fensterrand-{name}-{}", std::process::id()));
+    let scene = || {
+        let dir = folder("welt");
+        scene::synth::write(&dir, 64).unwrap();
+        let scene = scene::Scene::load(&dir).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        scene
+    };
     let picture = |raw: &str, shift: u16| {
-        let mut t = rig("fensterrand", &sets)?;
-        let dir = std::env::temp_dir().join(format!("rr-gpu-test-fensterrand-{}", std::process::id()));
+        let dir = folder("shader");
         copy_dir(&renderer::resources::shaders(), &dir);
         let bake = dir.join("fields/relief/bake.wgsl");
         let mut code = std::fs::read_to_string(&bake).unwrap();
@@ -1297,6 +1355,8 @@ fn ground_from_aside_shows_no_texel_without_its_shade() {
             code = code.replace(line, &by);
         }
         std::fs::write(&bake, code).unwrap();
+        let sets = ["vegetation=0", "clouds=0", "water=0", "relief_res=512"];
+        let mut t = small_rig_from(&dir, device(), scene(), &sets);
         // So nah, dass die feinen Fenster zeichnen, und so weit, dass ihre Ränder im Bild liegen.
         let mut camera = t.camera;
         let world = t.r.scene().manifest.world.clone();
@@ -1306,42 +1366,25 @@ fn ground_from_aside_shows_no_texel_without_its_shade() {
         let at = Vec3::new(at.x, heights[cell].max(world.sea_level) * world.height_scale, at.y);
         let view = glam::camera::rh::view::look_at_mat4(at + Vec3::new(6.0, 14.0, 6.0), at, Vec3::Y);
         camera.world_from_camera = view.inverse();
-        let switches = t.r.switches.clone();
-        let build = |gpu: &Gpu, carry| {
-            let dir_next = std::env::temp_dir().join(format!("rr-gpu-test-fensterrand-next-{}", std::process::id()));
-            scene::synth::write(&dir_next, 64).unwrap();
-            let scene = scene::Scene::load(&dir_next).unwrap();
-            let _ = std::fs::remove_dir_all(&dir_next);
-            let (format, memory) = (Offscreen::FORMAT, &mut Default::default());
-            Renderer::following(gpu, scene, switches.clone(), &dir, format, SIZE, carry, memory).unwrap()
-        };
-        t.r = build(&t.gpu, None);
         t.rest(&camera);
-        let mut next = build(&t.gpu, Some(t.r.carry()));
+        let (switches, carry, memory) = (t.r.switches.clone(), Some(t.r.carry()), &mut Default::default());
+        let next = Renderer::following(&t.gpu, scene(), switches, &dir, Offscreen::FORMAT, SIZE, carry, memory);
+        let mut next = next.unwrap();
         while !next.advance(&t.gpu, &camera, 1e3) {}
         next.continue_from(&t.r);
         // Überall wandert ein Lauf, der schon da ist: Mitten im Übergang kommt jeder Stand von der halben Strecke.
-        let drift = &next.fields().get("drift").unwrap().texture;
-        assert_eq!([drift.width(), drift.height()], [1; 2], "gleiche Stände haben keinen Versatz");
-        t.gpu.queue.write_texture(
-            drift.as_image_copy(),
-            bytemuck::cast_slice(&[shift, 0, 0, 0x3c00]),
-            wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(8), rows_per_image: None },
-            drift.size(),
-        );
+        write_drift(&t.gpu, &next, [shift, 0, 0, half(1.0)]);
         next.settle_at = Some(0.5);
         t.r = next;
         t.rest(&camera);
         let px = t.frame(&camera);
         show(&format!("fensterrand-{}-{shift}.png", &raw[..1]), &px);
         let _ = std::fs::remove_dir_all(&dir);
-        Some(px)
+        px
     };
-    // 1 Welt Versatz als Halbfloat.
-    let (Some(a), Some(b)) = (picture("0.0, 1.0, 0.0, 1.0", 0x3c00), picture("1.0, 0.0, 1.0, 0.0", 0x3c00)) else {
-        return;
-    };
-    let still = picture("0.0, 1.0, 0.0, 1.0", 0).unwrap();
+    let far = half(1.0);
+    let (a, b) = (picture("0.0, 1.0, 0.0, 1.0", far), picture("1.0, 0.0, 1.0, 0.0", far));
+    let still = picture("0.0, 1.0, 0.0, 1.0", 0);
     let moved = a.iter().zip(&still).filter(|(a, b)| a.abs_diff(**b) > 8).count();
     assert!(moved > 500, "der Test sieht keinen Versatz ({moved} Werte)");
     assert_same(&a, &b, "Bankwerte im Bild");
@@ -3258,15 +3301,6 @@ fn the_pointer_finds_the_ground_before_a_wandering_bank() {
             [far, 0.0, ahead.clamp(0.0, 3.0), (ahead + 0.5).clamp(-0.5, 1.0)]
         })
         .collect();
-    let half = |v: f32| -> u16 {
-        // Normale Zahlen und null genügen hier.
-        let bits = v.to_bits();
-        if v == 0.0 {
-            0
-        } else {
-            ((bits >> 16) & 0x8000 | (((bits >> 23 & 255) - 112) << 10) | (bits >> 13 & 1023)) as u16
-        }
-    };
     // Im oberen Drittel geht zugleich ein neues Bett auf, zum Lauf hin mit weichem Rand.
     let beds: Vec<[f32; 2]> = (0..size * size)
         .map(|k| {
