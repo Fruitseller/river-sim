@@ -11,10 +11,6 @@ import XCTest
 /// geschlossene Form), nicht die Kalibrierung der Landschaft.
 final class TerrainAPITests: XCTestCase {
 
-    /// Produktionsphysik, nur `n` gesenkt. `world` bleibt, damit Pinselradien
-    /// in Welteinheiten dieselbe Bedeutung haben wie im Spiel — genau der
-    /// Zuschnitt von `renderConfig` (`TestCalibration.swift`), hier nur unter
-    /// dem klasseninternen Kurznamen.
     private func cfg(n: Int = 96) -> SimConfig { renderConfig(n: n) }
 
     // MARK: - generate(seed:)

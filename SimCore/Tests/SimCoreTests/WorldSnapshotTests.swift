@@ -597,18 +597,13 @@ final class WorldSnapshotTests: XCTestCase {
         let t = Terrain(config: config, seed: 3)
         let size = try WorldSnapshot.encode(t).count
         let cells = config.count
-        // Messwert für docs/world-save-format.md (Hochrechnung auf n=832).
-        print(String(format: "[SNAPSHOT] n=%d: %d Byte = %.1f Byte/Zelle "
-                     + "→ n=832 ≈ %.0f MB",
-                     config.n, size, Double(size) / Double(cells),
-                     Double(size) / Double(cells) * 832 * 832 / (1024 * 1024)))
-        // 26 Double-Felder + 3 Int32 + 2 UInt8 + 2 Bool wären roh 224 Byte/Zelle;
-        // die konstanten Felder (mind. disturb, regenPending, ice) müssen fehlen.
-        // Gemessen 181,8 Byte/Zelle (Version 3, mit den Kryo-Feldern aus #33;
-        // Version 2 lag bei 165,8 — `temperature` und `snow` kommen roh dazu,
-        // `ice` ist konstant 0 und kostet 5 Byte). Die 210 fangen den Totalausfall
-        // der Verdichtung; für den Verlust EINZELNER Felder ist der Korridor zu
-        // grob, dafür ist der Messwert im Log da.
+        // Messwert für docs/world-save-format.md, hochgerechnet auf das Spielgitter.
+        print(String(format: "[SNAPSHOT] n=%d: %d Byte = %.1f Byte/Zelle → n=%d ≈ %.0f MB",
+                     config.n, size, Double(size) / Double(cells), SimConfig().n,
+                     Double(size) / Double(cells) * Double(SimConfig().count) / (1024 * 1024)))
+        // Roh wären es 232 Byte je Zelle (27 Double, 3 Int32, 2 UInt8, 2 Bool).
+        // Mindestens `disturb`, `regenPending` und `ice` sind hier konstant: Ohne
+        // Verdichtung reißt die 210. Einzelne Felder sieht der Korridor nicht.
         XCTAssertLessThan(size, cells * 210, "konstante Felder wurden nicht verdichtet")
         XCTAssertGreaterThan(size, cells * 120, "verdächtig klein — fehlen Felder?")
     }

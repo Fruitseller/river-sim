@@ -1255,7 +1255,7 @@ public struct SimConfig: Sendable, Codable, Equatable {
     // AUS (`iceEnabled = false`): der Pass läuft nicht, `ice` bleibt auf dem Wert
     // aus `updateClimate` (konstant 0), die Maske `Terrain.underIce` bleibt leer
     // und beide Gates fallen weg → bit-identisch zu #33/#36. Dasselbe gilt
-    // solange KEINE Zelle Eis trägt (Wächter `Glacier.testDisabledIceIsBitIdentical`,
+    // solange KEINE Zelle Eis trägt (Wächter `Glacier.testDisabledIceLeavesNoIceAndNoMask`,
     // `testIcelessWorldIsBitIdentical`). Auch die GENERIERUNG bleibt eisfrei:
     // `generate` schwingt nur das Klima ein (`updateClimate(dt: 10000)`), das Eis
     // wächst ab Jahr 0 — dieselbe Begründung wie beim Schmelzwasser (#36), die

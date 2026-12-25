@@ -20,7 +20,7 @@ import XCTest
 ///    `testThinIceNeitherFlowsNorGrinds`
 /// 5. dt-invariant, deterministisch → `testIceIsFramerateIndependent`,
 ///    `testThickIceTransportIsStableForLargeSteps`, `SimCoreTests.testDeterminism`
-/// 6. abgeschaltet bit-identisch → `testDisabledIceIsBitIdentical`,
+/// 6. abgeschaltet bit-identisch → `testDisabledIceLeavesNoIceAndNoMask`,
 ///    `testIcelessWorldIsBitIdentical`
 final class Glacier: XCTestCase {
 
@@ -927,12 +927,10 @@ final class Glacier: XCTestCase {
 
     // MARK: - Abnahme 6: abgeschaltet bit-identisch
 
-    /// `iceEnabled = false`: kein Eis, keine Maske — und damit fällt das
-    /// Gate des Bett-Funnels (`Terrain.Bed.erode`, seit #96 die EINE Prüfstelle
-    /// für alle Schreiber) samt dem ganzen Pass weg. Der Test prüft genau die
-    /// Vorbedingungen dieser Bit-Identität (dass `underIce` leer bleibt, ist
-    /// die Bedingung, unter der keine Bett-Schreibung mehr gegatet wird).
-    func testDisabledIceIsBitIdentical() {
+    /// `iceEnabled = false`: kein Eis, keine Maske, und ohne Maske sperrt der
+    /// Bett-Funnel (`Terrain.Bed.erode`) keine Zelle. Den Vergleich zweier Läufe
+    /// macht `testIcelessWorldIsBitIdentical`.
+    func testDisabledIceLeavesNoIceAndNoMask() {
         var off = cfg(n: 192); off.iceEnabled = false
         let t = Terrain(config: off, seed: 1337)
         run(t, to: 20_000)

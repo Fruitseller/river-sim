@@ -5,7 +5,7 @@ import XCTest
 
 /// Wächter der EINEN Altarm-Knotenauswahl (`oxbowNodeRange`, Review zu #174 C).
 /// Raster-Wasserfeld, Altarm-Bänder und Gürtel-Material müssen dieselben
-/// Schleifen meinen; die Auswahl stand dreimal mit verschiedenen Wächtern.
+/// Schleifen meinen.
 final class OxbowNodeRangeTests: XCTestCase {
 
     func testRangeTrimsTheNeckEndsAndKeepsEnoughNodes() {

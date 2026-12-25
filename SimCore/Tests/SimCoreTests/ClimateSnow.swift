@@ -290,7 +290,7 @@ final class ClimateSnow: XCTestCase {
     /// **Seit Issue #35 mit einer ZWEITEN Ausnahme derselben Bauart:** aus dem
     /// Schnee wird Eis, und das Eis fließt und erodiert. Beide Arme laufen
     /// deshalb zusätzlich mit `iceEnabled = false`. Auch dieser Weg hat seinen
-    /// eigenen Aus-Wächter (`Glacier.testDisabledIceIsBitIdentical` und
+    /// eigenen Aus-Wächter (`Glacier.testDisabledIceLeavesNoIceAndNoMask` und
     /// `Glacier.testIcelessWorldIsBitIdentical`, letzterer prüft die Bit-Identität
     /// an der scharfen Kante: eine Welt, die nie Eis bekommt, rechnet mit und
     /// ohne Gletscher-Pass gleich).

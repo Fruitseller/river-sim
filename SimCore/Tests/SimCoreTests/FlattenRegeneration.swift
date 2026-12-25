@@ -450,9 +450,7 @@ final class FlattenRegeneration: XCTestCase {
     /// Abklingfenster, bevor die chaotische Droplet-Erosion die Wege trennt.
     func testRegenerationIsFramerateIndependent() {
         // Alle anderen h-Pässe stillgelegt: der Test prüft die Teleskopierung
-        // des Regenerations-Budgets, nicht die (chaotische) Erosion. Die
-        // Tropfen sind PRO SCHRITT gezogen (`max(1, …)`), also selbst nicht
-        // schrittweiten-invariant — sie müssen hier raus.
+        // des Regenerations-Budgets, nicht die (chaotische) Erosion.
         var c = flatCfg()
         // Dazu gehört seit Issue #35 auch der Gletscher: die frisch gezogene
         // Ebene liegt zwar mit `sea + 0.25` weit unter der Firn-Grenze (0.5731),
@@ -531,7 +529,7 @@ final class FlattenRegeneration: XCTestCase {
             var c = flatCfg(); c.disturbanceEnabled = on
             let t = Terrain(config: c, seed: 1337)
             while t.years < 15000 { t.step(dtYears: 500) }
-            let ox0 = t.meander.oxbows.count
+            let ox0 = t.meander.oxbows.count, runs0 = t.meander.channels.count
             let sin0 = t.meander.channels.map { $0.sinuosity }.reduce(0, +)
                 / Double(max(1, t.meander.channels.count))
             flattenWholeMap(t, target: c.sea + 0.25)
@@ -540,7 +538,7 @@ final class FlattenRegeneration: XCTestCase {
                 / Double(max(1, t.meander.channels.count))
             print(String(format: "Pfad %@ | Altarme %d -> %d | Sinuosität %.3f -> %.3f | Läufe %d -> %d",
                          on ? "an " : "aus", ox0, t.meander.oxbows.count, sin0, sin1,
-                         0, t.meander.channels.count))
+                         runs0, t.meander.channels.count))
         }
     }
 

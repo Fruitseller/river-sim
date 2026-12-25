@@ -6,10 +6,11 @@ import XCTest
 /// Mechanismus ist die abklingende Hebung `U(t) = U_floor + (U₀ − U_floor)·e^(−t/τ)`
 /// (docs/research-terrain-aging.md §3) zusammen mit der linearen Hangdiffusion.
 ///
-/// Gemessen wird auf reinen Produktions-Defaults (nur `n` gesenkt), damit der Test
-/// den Pfad prüft, der real läuft. Alle Schwellen stammen aus der Messreihe in
-/// `docs/terrain-aging-measurements.md`; das Kalibrier-Logbuch (U₀, U_floor, τ,
-/// verworfene Varianten) steht in `Config.swift` bei `upliftDecayStartPer100y`.
+/// Hebung und Diffusion laufen mit den Produktionswerten, der Rest ist gepinnte
+/// alte Kalibrierung (Großform, Eis, Gürtel, Delta), nicht die Produktion. Alle
+/// Schwellen stammen aus der Messreihe in `docs/terrain-aging-measurements.md`;
+/// das Kalibrier-Logbuch (U₀, U_floor, τ, verworfene Varianten) steht in
+/// `Config.swift` bei `upliftDecayStartPer100y`.
 final class TerrainAging: XCTestCase {
 
     /// Der Alterungsverlauf über 100.000 Jahre: Relief sinkt, die Grate runden

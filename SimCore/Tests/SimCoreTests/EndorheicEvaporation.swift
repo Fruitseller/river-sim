@@ -7,8 +7,7 @@ import XCTest
 /// `SimConfig.endorheicEvapRatio`).
 final class EndorheicEvaporation: XCTestCase {
 
-    /// Produktionsphysik in Testauflösung (die reinen Performance-Schalter der
-    /// Produktion sind verhaltensneutral, s. AGENTS.md).
+    /// Core-Defaults in Testauflösung, mit den Pins unten.
     private func cfg(n: Int = 256, kappa: Double? = nil) -> SimConfig {
         var c = SimConfig()
         c.n = n; c.world = calibrationWorld
@@ -163,7 +162,7 @@ final class EndorheicEvaporation: XCTestCase {
         cells.reduce(0) { $0 + (t.endorheicBasin[$1] == .water ? 1 : 0) }
     }
 
-    /// Wasserkomponente (stehendes Wasser, 8er) um `start`.
+    /// Die Zellen aus `cells`, auf denen Wasser steht.
     private func waterCells(_ t: Terrain, _ cells: [Int]) -> [Int] {
         cells.filter { t.hf[$0] - t.h[$0] > 0.001 }
     }

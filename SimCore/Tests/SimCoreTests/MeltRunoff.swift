@@ -371,7 +371,7 @@ final class MeltRunoff: XCTestCase {
     /// Welt (gemessen: Höhendifferenzen bis 0.1, dazu konstante ~1.87 in
     /// `area` — kein Rauschen, sondern zwei verschiedene Physiken). Dass der
     /// Gletscher-Pfad SELBST abgeschaltet bit-identisch rechnet, hält
-    /// `Glacier.testDisabledIceIsBitIdentical` / `testIcelessWorldIsBitIdentical`
+    /// `Glacier.testDisabledIceLeavesNoIceAndNoMask` / `testIcelessWorldIsBitIdentical`
     /// fest — dieselbe Aufteilung wie bei
     /// `ClimateSnow.testDisabledClimateIsBitIdenticalPhysics`: jede Kopplung
     /// wird EINZELN abgeschaltet und EINZELN bewacht.

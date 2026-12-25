@@ -12,7 +12,7 @@ final class SimCoreTests: XCTestCase {
     /// Config für die ISOLIERTEN Mäander-Kopplungstests: Mäander AN + Grid-Erosion
     /// (kein Droplet), alte Kalibrierung gepinnt. Prüft die Kopplungs-Mechanik
     /// (Carve, Altarm-See, Altern) ohne Droplet-Rauschen. Die LANGLAUF-Wächter
-    /// laufen dagegen im Produktions-Pfad (s. prodMeanderCfg).
+    /// laufen dagegen mit Tropfen (s. prodMeanderCfg).
     private func meanderCfg(n: Int = 96) -> SimConfig {
         var c = makeConfig(n: n)
         c.hydraulicEnabled = false
@@ -45,12 +45,10 @@ final class SimCoreTests: XCTestCase {
         return c
     }
 
-    /// Config für die Mäander-LANGLAUF-Wächter: reine Produktions-Defaults, nur n
-    /// gesenkt (n=192 statt 832 fürs Tempo; ~2.5 s je 100k Jahre in release).
-    /// Bewusst NICHT `meanderCfg()`: dessen gepinnte Alt-Werte (Migration 5e-5,
-    /// Hals 1.2, Grid-Erosion) sind seit `meanderEnabled = true` nicht mehr der
-    /// Pfad, der real läuft — Langzeit-Stabilität muss auf dem echten Pfad
-    /// (Droplet + Sinuositäts-Deckel + Hals 2.0) gemessen werden.
+    /// Config für die Mäander-LANGLAUF-Wächter: Tropfen, Sinuositäts-Deckel und
+    /// Hals 2.0 wie im Spiel, sonst gepinnte alte Kalibrierung, nicht die
+    /// Produktion: ohne Gürtel, Delta und Firn-Lawinen, n=192 (~2.5 s je 100k
+    /// Jahre in release).
     private func prodMeanderCfg(n: Int = 192) -> SimConfig {
         var c = SimConfig(); c.n = n; c.world = calibrationWorld
         c.meanderBelt = calibrationMeanderBelt  // Mechanik vor #174
@@ -286,7 +284,7 @@ final class SimCoreTests: XCTestCase {
         XCTAssertEqual(a.fingerprint(), b.fingerprint(), "Mäander-Kopplung nicht deterministisch")
     }
 
-    /// Langlauf im Produktions-Pfad (100k Jahre): die Läufe MÄANDERN wirklich, der
+    /// Langlauf mit `prodMeanderCfg` (100k Jahre): die Läufe MÄANDERN wirklich, der
     /// Sinuositäts-Deckel hält sie aber beschränkt (der alte Fehlermodus war
     /// Sinu → 16..26 = Knäuel), Knoten bleiben endlich und in der Welt, keine
     /// weiträumige Selbst-Durchdringung, Relief/Höhen bleiben plausibel.
@@ -428,7 +426,7 @@ final class SimCoreTests: XCTestCase {
         XCTAssertTrue(everSeen, "über den ganzen Lauf ist nie ein Altarm entstanden")
     }
 
-    /// Verlandung im Produktions-Pfad: nach Cutoffs entstehen eingetiefte Altarm-
+    /// Verlandung mit `prodMeanderCfg`: nach Cutoffs entstehen eingetiefte Altarm-
     /// Betten, und die füllen sich über die Zeit wieder zu (`fillOxbows`), bis sie
     /// ausaltern (`pruneOxbows` → die Altarm-Zahl geht vom Peak zurück).
     ///
@@ -438,7 +436,7 @@ final class SimCoreTests: XCTestCase {
     /// geworden: sie liefert mit *und ohne* Verlandung ~0.82..0.90 (Servo/Deposition
     /// heben das Bett ohnehin) — gemessen, deshalb ersetzt.
     ///
-    /// Gemessen (Produktions-Config, n=192, seed 33): 184 Kohorten-Zellen,
+    /// Gemessen (n=192, seed 33): 184 Kohorten-Zellen,
     /// d0 = 0.0073, Defizit-Mittel über die 4 Fenster = 0.76·d0; Altarm-Peak 203 →
     /// Ende 66 (0.33·Peak). Kaputte Mechanik → rot: Verlandung aus
     /// (oxbowFillYears=∞) → 1.19·d0; Ausaltern aus (oxbowMaxAge=∞) → 458/458 =

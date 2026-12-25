@@ -185,17 +185,13 @@ extension SimConfig {
     }
 }
 
-/// Produktionsphysik in kleiner Auflösung, mit der Kalibrier-Paarung dieser
-/// Suite: der Standard-Zuschnitt der Render-Wächter (`SimRenderTests`,
-/// `RenderStateTests`). Genau der Fall, für den `calibrationWorld` oben steht —
-/// `n` gesenkt, `world` bewusst mitgesetzt.
-///
-/// Für künstlich leere Test-Terrains (`n <= 1`) liefert `SimConfig.cellSize`
-/// defensiv 0; `world` wird hier für `n <= 1` ebenfalls auf 0 gesetzt.
+/// Standard-Config der Render-Wächter (`SimRenderTests`, `RenderStateTests`):
+/// kleines Gitter auf `calibrationWorld`, alte Großform und altes Eis. Gepinnte
+/// Kalibrierung, nicht die Produktion.
 func renderConfig(n: Int = 96) -> SimConfig {
     var config = SimConfig()
     config.n = n
-    config.world = n > 1 ? calibrationWorld : 0
+    config.world = calibrationWorld
     config.rangeLandform = calibrationRangeLandform
     config.iceFirnTemp = calibrationIceFirnTemp
     config.pinIceBeforeAvalanche()

@@ -193,16 +193,8 @@ final class WaterProtectMaskTests: XCTestCase {
     }
 
     /// Pinselstrich (über `BrushTool`, wie die Brücke) hinterlässt keine
-    /// veraltete Maske: die Maske des nächsten Frames ist aus DEM Wasser und
-    /// DEN Bändern dieses Frames abgeleitet — aus nichts Gecachtem.
-    ///
-    /// Bewusst KEIN Vergleich gegen einen frischen Render-Zustand: der Frame
-    /// deckelt den Band-Neubau an der Zentrumslinien-Bewegung (#93/#94), und
-    /// ein Pinselstrich bewegt die Linien nicht (Delta 0) — der gebrauchtere
-    /// Zustand behält seine Bänder legitim, während ein frischer Zustand sie
-    /// baut (noch ohne Vergleichsstand). Verglichen wird stattdessen gegen die
-    /// Neuberechnung aus den eigenen Frame-Eingaben; ein stehengebliebener
-    /// Cache (der Fall, den #93 behob) wiche davon ab.
+    /// veraltete Maske: `.edited` baut auch die Bänder neu, der nächste Frame
+    /// gleicht also dem einer frischen Sitzung.
     func testBrushStrokeLeavesNoStaleMask() {
         let terrain = aged()
         let render = RenderState()
@@ -217,13 +209,7 @@ final class WaterProtectMaskTests: XCTestCase {
         let after = refresh(render, terrain)
 
         XCTAssertNotEqual(before, after.mask, "Pinselstrich muss die Maske verändern")
-        XCTAssertEqual(after.mask,
-                       WaterProtectMask.bytes(n: terrain.cfg.n,
-                                              bandCoverage: render.riverBands.bandCoverage,
-                                              waterBytes: after.water,
-                                              wetMeadow: render.wetMeadowMask,
-                                              barSand: BarMaterial.field(terrain).sand),
-                       "Die Maske folgt nicht dem Wasser und den Bändern ihres Frames")
+        XCTAssertEqual(after.mask, refresh(RenderState(), terrain).mask)
     }
 
     /// Neugenerieren: keine Wasser-Reste der alten Welt, danach frisch.

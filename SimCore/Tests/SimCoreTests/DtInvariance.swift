@@ -243,8 +243,7 @@ final class DtInvariance: XCTestCase {
     /// Schritten nicht mehr bei der Hälfte.
     func testStepCapsAreRates() {
         let t = Terrain(config: { var c = SimConfig(); c.n = 32; c.world = calibrationWorld; return c }(), seed: 1)
-        // Bis 500 J. exakt der alte feste Deckel — die bestehende Kalibrierung
-        // (alle Wächter takten mit dt ≤ 500) bleibt unangetastet…
+        // Bis 500 J. exakt der alte feste Deckel…
         for dt in [1e-6, 1.0, 20.0, 250.0, 500.0] {
             XCTAssertEqual(t.stepCapFractionForTests(dt), 0.5, accuracy: 1e-12, "dt \(dt)")
         }

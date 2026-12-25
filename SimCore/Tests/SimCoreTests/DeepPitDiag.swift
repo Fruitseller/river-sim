@@ -17,8 +17,8 @@ final class DeepPitDiag: XCTestCase {
         return count
     }
 
-    /// Anzahl der Zellen mit NEU entstandener tiefer Wassersäule (hf−h): ab 0.13
-    /// war ein See im Godot-Bild volles Dunkelblau: die „dunklen Stellen".
+    /// Anzahl der Zellen mit NEU entstandener tiefer Wassersäule (hf−h > 0.16):
+    /// die „dunklen Stellen".
     private func newDeepPonds(_ t: Terrain, _ pond0: [Double]) -> Int {
         var count = 0
         for k in 0..<t.cfg.count where t.hf[k] > t.cfg.sea

@@ -17,8 +17,7 @@ import XCTest
 ///    `testSoftestRockDoesNotFlatten`
 final class Lithology: XCTestCase {
 
-    /// Produktionsphysik in Testauflösung (die reinen Performance-Schalter der
-    /// Produktion sind verhaltensneutral, s. AGENTS.md).
+    /// Core-Defaults in Testauflösung, mit den Pins unten.
     private func cfg(n: Int = 192) -> SimConfig {
         var c = SimConfig(); c.n = n; c.world = calibrationWorld
         c.rangeLandform = calibrationRangeLandform  // Großform vor #174
