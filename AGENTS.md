@@ -66,6 +66,9 @@ swift test -c release --package-path SimCore
 swift test -c release --package-path SimCore --filter testBraidingBuildsBars   # einzelner Test
 ```
 
+- **Die volle Suite läuft in der CI** (Check `test`, bei jedem Push auf einen PR). Lokal reichen die
+  Tests zur Änderung (`--filter`), bei der Physik dazu `simperf --hash`. Lokal voll nur, wenn der
+  Nachweis macOS selbst braucht oder ein Release ansteht.
 - `-c release` ist Pflicht: Debug ist bei diesen Grids zu langsam.
 - `--filter` am besten mit dem **Methodennamen**. Datei- und Klassennamen weichen voneinander ab
   (`BedFunnel.swift` enthält `BedFunnelTests`), und ein Muster ohne Treffer führt still 0 Tests aus.
@@ -117,9 +120,17 @@ Ausgabegröße und interne Auflösung mit ins Protokoll schreiben. Wer eine Meld
 ### Schwere Jobs
 
 Builds, Testsuiten, Renderläufe und ffmpeg teilen sich Speicher, GPU, Akku und Platte mit anderen
-Agenten. Deshalb **einer zur Zeit**, über die Schleuse des Rechners, falls er eine hat (`RR_GATE`),
-und eigene Artefakte danach löschen. Regeln und Aufräum-Skript: `experiments/river-renderer/README.md`
-§ Ressourcen.
+Agenten. Deshalb laufen sie über die Schleuse des Rechners (`RR_GATE`), ohne Schleuse **einer zur
+Zeit**, und eigene Artefakte danach löschen. Regeln und Aufräum-Skript:
+`experiments/river-renderer/README.md` § Ressourcen.
+
+- **Allein (`RR_MESSUNG=1`) läuft nur, was es braucht:** Zeitmessungen, GPU-Tests und Bildvergleiche
+  mit Toleranz. Builds, clippy und Tests ohne GPU melden sich mit `RR_PARALLEL=1` an. Als Messung
+  angemeldet, sperrt die SimCore-Suite den ganzen Rechner und nutzt davon zwei bis drei Kerne.
+- **Jeder parallele Job hat seinen eigenen Build-Ordner und Arbeitsbaum.** Gegenproben ändern
+  Quellen, und ein zweiter Lauf daneben prüfte dann den falschen Stand.
+- **Im Hintergrund warten:** Lange Läufe im Hintergrund starten, weiterarbeiten und sich vom Ende
+  wecken lassen, statt mit `sleep`-Schleifen nachzusehen. Für die CI gilt dasselbe.
 
 ## CI
 
@@ -157,8 +168,8 @@ einer eigenen Datei, ein Pfadfilter in `ci.yml` träfe den Pflicht-Check mit.
   Lauf ist ein Vorab-Filter, kein Ersatz. Gemergt wird von Hand, ohne Merge-Commits; einen
   Auto-Merger gibt es nicht.
 - **Wo gebaut wird, entscheidet der Speicher des Hosts.** Bleibt neben der Parallellast genug Luft
-  (Faustregel: ab 16 GB RAM), erst lokal bauen und testen. Auf der agentbox (7,8 GB) ist CI die
-  Verifikationsebene für schwere Builds: committen, dann
+  (Faustregel: ab 16 GB RAM), erst lokal bauen und gezielt testen. Auf der agentbox (7,8 GB) ist CI
+  die Verifikationsebene für schwere Builds: committen, dann
   `~/git/agentbox/bin/ci-verify.sh <task> --watch` (pusht, stellt den Draft-PR sicher, wartet auf die
   Checks, druckt bei Rot das Log-Ende). Die SimCore-Suite ist überall erlaubt
   (Teil 1 allein braucht in der Spitze 2,2 GB).
