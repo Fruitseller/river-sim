@@ -2,7 +2,7 @@
 
 Headless gemessen, Produktions-Config (`SimConfig.production`, n = 720,
 Einlauf 3000 Jahre), Matrix-Seeds 1337, 42, 20, Alterung in 1000er-Schritten.
-Maschine: Apple M4 Max. Reproduzieren:
+Maschine: Apple M4 Max. Reproduzieren in einem Checkout von `9b200936`:
 
 ```sh
 RS_MEASURE=1 swift test -c release --package-path SimCore \
@@ -144,7 +144,7 @@ Median über 15 Läufe, Seed 1337, Jahr 20.000, M4 Max, CPU-seitig:
 
 | Pass | ms |
 | :--- | ---: |
-| `CoastMaterial.seaDistance` (in `TerrainColorRenderer.buffers` enthalten) | 1,07 |
+| `CoastMaterial.seaDistance` (zuletzt in `9b200936`, heute `shoreSeeds(_:).distance`; in `TerrainColorRenderer.buffers` enthalten) | 1,07 |
 | `TerrainColorRenderer.buffers` gesamt | 1,72 |
 | `SedimentPlume.field` | 3,08 |
 | `WetMeadow.apply` | 0,25 |

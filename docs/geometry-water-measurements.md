@@ -271,7 +271,8 @@ Mediane für 1337 bei 11,08 → 12,34 ms und für 42 bei 8,59 → 9,36 ms,
 als die 40 Einzel-Aufrufe der Endmessung; daraus folgt keine belastbare
 Beschleunigung durch die Bank-Korrektur.
 
-Reproduktion (Messcode zuletzt: `git show 9b200936:SimCore/Tests/SimCoreTests/RectWater.swift`):
+Reproduktion in einem Checkout von `9b200936` (`SimCore/Tests/SimCoreTests/RectWater.swift` braucht
+die dort noch vorhandene alte Verbreiterung):
 
 ```sh
 RS_MEASURE=1 swift test -c release --package-path SimCore \

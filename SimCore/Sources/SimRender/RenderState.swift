@@ -45,8 +45,8 @@ final class RenderState {
     /// Farbe und Schutzmaske lesen DASSELBE Feld.
     private var barCache: BarMaterial.Field?
 
-    /// Schutzmaske (R8), gepuffert bis sich Wasserfeld (`visibleWater`) oder Band-Deckung
-    /// ändert.
+    /// Schutzmaske (R8), gepuffert bis sich Wasserfeld (`visibleWater`), Band-Deckung oder
+    /// Material (Bank-Sand, nasse Wiese) ändert.
     private var protectMaskCache: [UInt8]?
     /// Das zuletzt ausgelieferte Wasserfeld. Die Masken folgen ihm; ein eigenes
     /// Nachrechnen kostete einen zweiten Wasserfeld-Lauf (~13 ms).
@@ -69,8 +69,8 @@ final class RenderState {
     private var editedSinceRibbonBuild = false
     private var forestMemoryYear = 0.0
 
-    /// Schutz- und Waldmaske fallen immer gemeinsam: die Waldmaske endet an
-    /// der Schutzmaske, ein veralteter Wald stünde sonst über neuem Wasser.
+    /// Schutz- und Waldmaske fallen immer gemeinsam: Die Waldmaske liest die
+    /// Schutzmaske, ein veralteter Wald stünde sonst über neuem Wasser.
     private func dropMasks() {
         protectMaskCache = nil
         forestMaskCache = nil

@@ -114,7 +114,7 @@ Regeln:
 | `surface` | u8 [n, n, 4] | R Vegetation · G freier Fels · B Schnee/Eis · A Gesteinshärte −1…+1 auf 0…1 |
 | `cover` | u8 [n, n, 4] | R Schutthalde · G blankes Gletschereis als Anteil an B von `surface` · B Rohboden · A Talboden-Wiese |
 | `flow` | u8 [n, n] | MFD-Abfluss (log) unterhalb der Schwelle, ab der `water` ihn zeigt |
-| `protect` | u8 [n, n] | Schutzmaske: 0 frei, 255 Wasser samt Saum und Bank-Sand, dort kein Wald |
+| `protect` | u8 [n, n] | Schutzmaske: 0 frei, 255 Wasser und nasse Wiese samt Saum, dazu Bank-Sand. Dort kein Grundwald, der Galeriewald reicht bis eine Zelle ans Wasser |
 | `forest` | u8 [n, n] | Waldmaske: 0 kein Wald … 255 geschlossener Bestand |
 | `plume` | f32 [n, n] | Dichte der Sedimentfahnen im Meer, 0…1 |
 

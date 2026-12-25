@@ -54,7 +54,7 @@ func nearestCell(_ x: Double, _ z: Double, n: Int) -> Int {
 }
 
 /// Setzt einen Arbeitspuffer auf `count` gleiche Werte; neu angelegt wird er
-/// nur, wenn die Länge nicht stimmt.
+/// nur, wenn die Länge nicht stimmt oder ihn noch jemand hält.
 func refill<T>(_ buffer: inout [T], with value: T, count: Int) {
     if buffer.count == count {
         buffer.withUnsafeMutableBufferPointer { $0.update(repeating: value) }
@@ -272,8 +272,8 @@ func mouthPath(_ terrain: Terrain, fromX: Double, fromZ: Double,
     while let last = path.last, last.surface == nil { path.removeLast() }
     // Meereszellen haben keinen D8-Empfänger, die Kette endet an der ersten. Das Band liefe
     // damit schon auf dem Strand aus. Es läuft deshalb geradeaus weiter, bis es
-    // `mouthSeaCells` Zellen im Meer liegt, und blendet erst dort aus, unsichtbar unter der
-    // Meeresfläche.
+    // `mouthSeaCells` Zellen im Meer liegt. Ausgeblendet wird ab der Wasserlinie über
+    // `mouthOverlapCells` (`RiverRibbonRenderer`), unsichtbar unter der Meeresfläche.
     if let last = path.last, let surface = last.surface, surface <= sea {
         var dx = last.x - fromX, dz = last.z - fromZ
         let dl = (dx * dx + dz * dz).squareRoot()

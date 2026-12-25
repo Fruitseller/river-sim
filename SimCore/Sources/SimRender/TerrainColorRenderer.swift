@@ -283,7 +283,7 @@ enum TerrainColorRenderer {
                         rawWeight = rawShare * (1 - mineral) * free * open
                         // Küste: In Reichweite der Brandung wird steile Küste Fels, flache
                         // knapp über dem Meer Sand. Beide verdrängen die übrigen Gewichte
-                        // anteilig, die Summe bleibt ≤ 1.
+                        // anteilig, die Summe (ohne Sand) bleibt ≤ 1.
                         let cliffCoast = CoastMaterial.cliff(reach: shoreOn ? pcoast![k] : 0, slope: slope,
                                                              relief: shoreOn ? pshoreCliff![k] : 0)
                             * (1 - coldWeight)
@@ -365,8 +365,9 @@ enum TerrainColorRenderer {
     /// Weiche Sandkante: Die Sand-Rampe ist höchstens eine Zelle breit und knickt bilinear
     /// gefiltert je Zelle ab (Treppen und Rauten). Ein 3×3-Binomialfilter (1-2-1) verbreitert
     /// sie auf zwei Zellen, gemittelt nur über Land, damit der Strand an der Wasserlinie
-    /// nicht ausbleicht. Liest eine Kopie und schreibt je Zelle nur sich selbst: parallel
-    /// bit-identisch.
+    /// nicht ausbleicht. Der Sand liegt beim Zeichnen obenauf, die Gewichtssumme der übrigen
+    /// Materialien bleibt unberührt. Liest eine Kopie und schreibt je Zelle nur sich selbst:
+    /// parallel bit-identisch.
     static func softenSand(_ colors: inout [UInt8], h: [Double], sea: Double, n: Int) {
         guard n > 2, colors.count == n * n * 4, h.count == n * n else { return }
         let source = colors
@@ -400,7 +401,7 @@ enum TerrainColorRenderer {
         }}}
     }
 
-    // Farbe des Meeresgrunds und des unmittelbaren Ufersaums.
+    // Farbe des Meeresgrunds.
     private static let stops: [(Double, Double, Double, Double)] = [
         (-0.3, 0.015, 0.04, 0.11),
         (0.00, 0.04, 0.13, 0.27),

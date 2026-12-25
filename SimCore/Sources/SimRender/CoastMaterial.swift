@@ -2,7 +2,7 @@ import Foundation
 import SimCore
 
 /// Strand und Felsküste: welche Landzellen an der Küste Sand tragen und welche Fels sind.
-/// Zustandslos aus Höhe, Abfluss und Abstand zum Meer. Die Gewichte fließen im
+/// Zustandslos aus Höhe, Sediment, Abfluss und Abstand zum Meer. Die Gewichte fließen im
 /// `TerrainColorRenderer` in die Materialpuffer. Kalibrierung: `WaterRender` § Strand und
 /// Felsküste; Wächter: `CoastMaterialTests`.
 ///
@@ -25,8 +25,7 @@ enum CoastMaterial {
         /// Strandbreite landeinwärts in Zellen (0 = kein Strand), von der
         /// Küstenzelle geerbt, von der die Zelle ausgeht.
         let beachWidth: [Float]
-        /// Sandreichweite 0…1, als Vereinigung euklidischer Küstensäume.
-        /// Anders als die diskrete Brandungsdistanz ohne Schachbrett-Kontur.
+        /// Sandreichweite 0…1, als Vereinigung runder Küstensäume.
         let beachReach: [Float]
         /// Kontinuierlicher Brandungssaum für Fels. Dicke Sedimentkörper
         /// bleiben ohne Fels, auch wenn ihre Unterwasserflanke steil ist.

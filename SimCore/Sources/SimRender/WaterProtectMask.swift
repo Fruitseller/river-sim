@@ -1,6 +1,7 @@
 import SimCore
 
-/// Schutzmaske: wo `ForestCanopyMask` keinen Wald setzt und die Synthese des Renderers
+/// Schutzmaske: wo `ForestCanopyMask` keinen Grundwald setzt (der Galeriewald reicht näher ans
+/// Wasser, `canopyGuard`) und die Synthese des Renderers
 /// (`crates/renderer/src/fields/synth.rs`, `masks`) nichts abträgt. Geschützt sind
 ///
 /// 1. sichtbares Rasterwasser (Flüsse und Seen),

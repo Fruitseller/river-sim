@@ -157,8 +157,8 @@ final class RiverRibbonRenderer {
     /// Größte Knoten-Verschiebung (Zellen) seit `markBuilt`. „Riesig" (`rebuildSentinel`) vor
     /// dem ersten Bau, bei Struktur-Änderung (Cutoff, Resample, Laden) und bei
     /// nicht-endlicher Differenz, die `max(maxD, NaN)` sonst verschluckte. Während die Sim
-    /// läuft, meldet sie fast jeden Schritt eine Änderung (`Meander.migrate` resampelt
-    /// immer); der Vergleich spart im Stillstand.
+    /// läuft, meldet sie fast jeden Schritt eine Änderung (`Terrain.meanderBeltStep`
+    /// resampelt); der Vergleich spart im Stillstand.
     func maxDelta(_ terrain: Terrain) -> Double {
         guard let snapshot = riverSnapshot else { return Self.rebuildSentinel }
         var idx = 0
@@ -251,8 +251,8 @@ final class RiverRibbonRenderer {
         let orders = terrain.strahlerOrders(minCells: terrain.cfg.meanderMinCells)
         assert(orders.count == cnt)
         // D8 und Zentrumslinie liegen nicht zellgenau übereinander: Ohne diesen Saum von
-        // einer Zelle blendete ein Band beim Überqueren EINER Zellgrenze zwischen Ordnung 3
-        // und 4 komplett ein oder aus.
+        // einer Zelle blendete ein Band beim Überqueren EINER Zellgrenze zwischen Ordnung 2
+        // und 3 komplett ein oder aus.
         func orderNear(_ k: Int) -> Double {
             let i = k % n, j = k / n
             var highest: Int32 = 0
@@ -480,7 +480,8 @@ final class RiverRibbonRenderer {
 
             // MÜNDUNG: Endete das Band auf der zell-gerundeten Zentrumslinie, bliebe zur
             // Uferkontur ein Spalt. Es folgt deshalb dem D8-Empfänger bis IN die Wasserfläche
-            // und blendet dort über `mouthOverlapCells` aus.
+            // und blendet dort aus: im Meer über `mouthOverlapCells`, im See nach der Tiefe
+            // (`lakeHandoverFade`).
             //
             // Läuft die Zentrumslinie selbst ins MEER, endet sie hier am letzten Stützpunkt
             // an Land: Im Meer krümmt sie sich oft, und der Krümmungs-Deckel verengte die

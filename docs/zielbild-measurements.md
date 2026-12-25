@@ -1170,9 +1170,9 @@ A/B gemessen (Kappung 3 gegen 0):
 
 Auftrag nach dem Render-Fix: das Erben des Abflusses in
 `refreshBeltDischarge` (#179) abstellen und abgekoppelte Linien nicht weiter
-wandern lassen. `testRibbonUphillDiagnostic` misst seitdem die ROHEN Bänder
-(`RiverRibbonRenderer.fadesUphill = false`, Schalter zuletzt in `9b200936`) und
-den ausgeblendeten Anteil;
+wandern lassen. `testRibbonUphillDiagnostic` maß dafür die ROHEN Bänder
+(`RiverRibbonRenderer.fadesUphill = false`) und den ausgeblendeten Anteil
+(`git show 9b200936:SimCore/Tests/SimCoreTests/RiverUphill.swift`);
 `testBeltCouplingDistanceDiagnostic` den Abstand wandernder Knoten zum
 nächsten D8-Gerinne mit mindestens halbem Abfluss.
 
@@ -1719,7 +1719,7 @@ derselbe Stand ohne Kopplung mit der alten Kalibrierung:
 | 20 | 100.000 | 47 / 71 / 5 % (720) | 36 / 73 / 5 % (1103) | – | – |
 
 **b. Rohe Bänder bergauf** (`testRibbonUphillDiagnostic`, `fadesUphill =
-false`; Anstiege über 30 m, je 1000 sichtbare Stützpunkte, größter Anstieg;
+false`, beides zuletzt in `9b200936`; Anstiege über 30 m, je 1000 sichtbare Stützpunkte, größter Anstieg;
 dazu der Anteil, den `fadeUphill` ausblendet):
 
 | Seed, Jahr | vorher | nachher | ausgeblendet vorher → nachher |

@@ -385,9 +385,8 @@ final class WaterFieldRenderer {
                 !$0.x.isFinite || !$0.z.isFinite || abs($0.x) > 1e9 || abs($0.z) > 1e9
             }) else { continue }
             guard !ch.discharge.prefix(nodes.count).contains(where: { !$0.isFinite || abs($0) > 1e9 }) else { continue }
-            // Saum und Raster-Deckel nur unter einem ECHTEN Band. Kanäle ohne Band malt das
-            // Raster oben; gestempelt läge schon der Boden von `corridorWeight` über der
-            // Wasser-Schwelle und malte in frischen Welten jede Linie als blaue Splitter.
+            // Saum und Raster-Deckel nur unter einem ECHTEN Band, sonst stünde dort Saum ohne
+            // Wasser. Kanäle ohne Band malt das Raster oben.
             // Ohne Eintrag (Aufruf ohne Band-Bau, nur Tests) gilt der Saum.
             guard chIndex >= bandChannelFlags.count || bandChannelFlags[chIndex] else { continue }
             for k in 0..<(keep.count - 1) {
@@ -540,9 +539,9 @@ final class WaterFieldRenderer {
             floodFill(from: start, inside: mask, n: n, seen: &seen, stack: &waterStack, into: &waterComponent)
             // REST-FLECKEN am Band: Eine kleine Komponente NUR aus gedeckelten
             // Korridor-Zellen ist kein eigener Lauf, sondern der Raster-Rest unter einer
-            // Bandkante; vom Gate sind Korridor-Zellen ausgenommen. Sie fällt auf den Saum
-            // zurück. Stehendes Wasser gehört nie dazu, ein Mündungs-Korridor reicht in den
-            // See.
+            // Bandkante; ab `streamGateCells` Zellen ließe das Gate ihn durch. Sie fällt auf
+            // den Saum zurück. Stehendes Wasser gehört nie dazu, ein Mündungs-Korridor reicht
+            // in den See.
             if waterComponent.count < WaterRender.wetMeadowMaxCells
                 && waterComponent.allSatisfy({ capped[$0] && !rawWet[$0] }) {
                 for k in waterComponent {

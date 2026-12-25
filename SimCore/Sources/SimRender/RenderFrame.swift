@@ -13,7 +13,7 @@ public struct RenderFrame {
     /// Schutzmaske (R8, `WaterProtectMask`): entsteht NACH Bändern und
     /// Wasser, sieht also beide dieses Frames.
     public let protectMask: [UInt8]
-    /// Waldmaske (R8, Issue #152): endet an der Schutzmaske DIESES Frames.
+    /// Waldmaske (R8, Issue #152): liest die Schutzmaske DIESES Frames.
     public let forestMask: [UInt8]
     /// Trübungsdichte der Sedimentfahnen (Issue #174 C, `SedimentPlume`),
     /// küstennah ab der Mündung.

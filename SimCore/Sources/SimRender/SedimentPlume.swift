@@ -6,8 +6,8 @@ import SimCore
 /// der Mündung abklingt. Verworfen: eine Quellzelle je Mündung, beim Zeichnen entlang einer
 /// festen Strömung aufgezogen; sie las sich als Rauchfächer ins offene Meer.
 ///
-/// Die Küstenströmung bevorzugt eine Richtung (`WaterRender.plumeUpstreamPenalty`, dieselbe
-/// Drift wie die Ozean-Wellen): Stromauf klingt die Fahne schneller ab.
+/// Die Küstenströmung hat eine feste Richtung (`WaterRender.oceanWaveDriftX/Z`): Stromauf
+/// klingt die Fahne schneller ab (`plumeUpstreamPenalty`).
 ///
 /// Zustandslos; den Cache hält `RenderState`. Kalibrierung: `WaterRender` § Sedimentfahne.
 /// Wächter: `SedimentPlumeTests`.

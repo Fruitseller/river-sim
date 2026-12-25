@@ -3,7 +3,7 @@ import SimCore
 /// Waldmaske des Kronendachs: wie dicht Wald je Zelle steht, als R8-Puffer (0 = keiner, 255 =
 /// geschlossener Bestand). WO Wald steht, entscheidet allein diese Maske: Vegetationsgewicht
 /// mit Lichtungs-Rauschen, keine Bäume in Wänden, auf Schnee und Eis und im Ufersaum über dem
-/// Meer, keine auf der Schutzmaske (`WaterProtectMask`).
+/// Meer, kein Grundwald auf der Schutzmaske (`WaterProtectMask`).
 ///
 /// Zustandslos; den Cache hält `RenderState`. Kalibrierung: `SimCore.CanopyRender`.
 enum ForestCanopyMask {
@@ -245,8 +245,8 @@ enum ForestCanopyMask {
         // Gleithang.
         let hasFast = fast.count == target.count && fastTau > 0 && fastTau.isFinite
         let riseFast = hasFast ? Float(Terrain.relaxFraction(dt: safeDt, tau: fastTau)) : rise
-        // Ohne vergangene Sim-Zeit folgt der Wald sofort: Das Ziel kann sich im selben
-        // Sim-Jahr ändern (Band-Bau, Pinsel).
+        // Ohne vergangene Sim-Zeit weicht der Wald sofort: Das Ziel kann im selben Sim-Jahr
+        // fallen (Band-Bau, Wasserfeld).
         let gradual = safeDt > 0 && retreatTau > 0 && retreatTau.isFinite && wet?.fits(target.count) == true
         let fall = gradual ? Float(Terrain.relaxFraction(dt: safeDt, tau: retreatTau)) : 1
         let probe = gradual ? wet! : WetNow(bandCoverage: [], waterBytes: [], bandThreshold: 1)

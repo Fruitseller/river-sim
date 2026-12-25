@@ -17,9 +17,10 @@ final class RiverWideningTests: XCTestCase {
 
     private let n = 112, row = 56, x0 = 6, x1 = 104
 
-    /// Breite (Zellen) des Kastens beim kräftigen Lauf (`discharge` 20) …
+    /// Breite (Zellen) des Kastens beim kräftigen Lauf (`discharge` 20): 1 + 2·2 …
     private let boxWidth = 5.0
-    /// … und alle Zellen des Kastens beim schwachen Lauf (`discharge` 1,3, drei breit).
+    /// … und alle Zellen des Kastens beim schwachen Lauf (`discharge` 1,3): 99 Zellen lang,
+    /// drei breit, an jedem Ende eine Spitze (99·3 + 2).
     private let weakBoxCells = 299
 
     /// Ebene auf 0,3 mit einem Lauf in Zeile `row` von `x0` bis `x1` (D8 von links nach
