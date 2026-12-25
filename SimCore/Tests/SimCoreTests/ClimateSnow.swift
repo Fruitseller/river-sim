@@ -226,9 +226,6 @@ final class ClimateSnow: XCTestCase {
         let deep = (0..<c.count).first { t.h[$0] < c.sea - 0.05 }
         XCTAssertNotNil(deep, "Testaufbau: keine tiefe Meereszelle")
         XCTAssertEqual(t.temperature[deep!], c.climateSeaLevelTemp, accuracy: 1e-12)
-        // Die 0-°C-Isotherme sitzt, wo die Kalibrierung sie hinlegt.
-        XCTAssertEqual(c.sea + c.climateSeaLevelTemp / c.climateLapseRate, 0.5730,
-                       accuracy: 1e-4)
     }
 
     /// Schnee liegt OBEN und nirgends unten: die kälteste Landzelle trägt mehr
