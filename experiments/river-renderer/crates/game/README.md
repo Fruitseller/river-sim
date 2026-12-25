@@ -245,9 +245,10 @@ hält sie nicht auf.
 ## Hänger-Protokoll
 
 `~/Library/Logs/RiverSim/frames.log` (`RR_LOG` = andere Datei), ab 1 MiB beginnt eine neue,
-die vorige bleibt als `frames.1.log`. Ein eigener Thread schreibt es, dazu die Zeilen des Prüflaufs:
-Bauen andere Programme nebenher, hielt eine einzige Zeile ihren Aufrufer bis zu 146 ms fest (M4 Max,
-25.12.2026), im Bildtakt war das ein Hänger. Zeilen:
+die vorige bleibt als `frames.1.log`. Ein eigener Thread schreibt es und auch alles, was das laufende
+Spiel nach stderr meldet, nur GPU-Fehler meldet der Renderer selbst. Bauen andere Programme nebenher,
+hielt eine einzige Zeile ihren Aufrufer bis zu 146 ms fest (M4 Max, 25.12.2026), im Bildtakt war das
+ein Hänger. Zeilen:
 
 - `LANGSAM`: jedes Bild über 50 ms mit CPU-Abschnitten, GPU-Pässen und Ereignissen. GPU und
   Ereignisse auch der zwei Bilder davor, weil die GPU nachläuft: Wer lange auf die

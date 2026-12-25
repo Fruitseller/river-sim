@@ -550,11 +550,12 @@ impl ApplicationHandler for App {
                     el.exit();
                     return;
                 }
+                let scripted = now.elapsed();
                 // Ein Ablauf ohne Eingaben setzt es selbst.
                 if self.script.is_none() || self.options.input {
                     s.game.watching = s.ui.hidden();
                 }
-                s.redraw(now);
+                s.redraw(now, scripted);
             }
             _ => {
                 if self.options.input {
@@ -877,7 +878,8 @@ impl State {
         }
     }
 
-    fn redraw(&mut self, now: Instant) {
+    /// Ein Bild, begonnen bei `now`; davon ging `scripted` für den Prüfablauf drauf.
+    fn redraw(&mut self, now: Instant, scripted: Duration) {
         self.front.frame(now);
         // Unter „Beenden?" steht die Kamera, auch wenn die Taste schon vorher gedrückt war.
         let held = |code| f32::from(!self.ui.asking() && self.keys.contains(&code));
@@ -903,6 +905,7 @@ impl State {
             return;
         };
         self.game.frame(now, since.elapsed(), &view, &|low, high| self.ui.touches(low, high));
+        self.game.journal.stage("Ablauf", scripted);
         self.game.journal.stage("Beenden", left);
         let since = Instant::now();
         self.ui.draw(&mut self.paint, self.game.gpu(), &view, self.screen.size());
