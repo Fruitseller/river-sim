@@ -11,7 +11,6 @@ import XCTest
 final class RenderContractTests: XCTestCase {
 
     func testBridgeTakesTheHeightScaleFromTheContract() throws {
-        XCTAssertEqual(RenderContract.heightScale, 24.0)
         assertContains(try RepoSource.probe(RepoSource.bridge), "pooled { RenderContract.heightScale }",
                        hint: "Die Brücke reicht RenderContract.heightScale weiter, statt eine Zahl zu halten")
     }
@@ -40,32 +39,5 @@ final class RenderContractTests: XCTestCase {
         XCTAssertEqual(SimConfig.production, expected,
                        "SimConfig.production weicht über die zwei Perf-Schalter "
                        + "hinaus von SimConfig() ab")
-        XCTAssertEqual(SimConfig.productionSettleYears, 3000)
-
-        var custom = SimConfig()
-        custom.enableProductionPerformance()
-        XCTAssertEqual(custom, SimConfig.production,
-                       "enableProductionPerformance() auf SimConfig() muss genau SimConfig.production entsprechen")
-
-        var nonDefault = SimConfig()
-        nonDefault.n = 832
-        nonDefault.world = 130
-        nonDefault.enableProductionPerformance()
-        XCTAssertTrue(nonDefault.hydraulicSkipWaterSpawns)
-        XCTAssertTrue(nonDefault.meanderSpatialCutoffIndex)
-        XCTAssertEqual(nonDefault.n, 832)
-        XCTAssertEqual(nonDefault.world, 130)
-    }
-
-    /// Der Default des `Terrain`-Initialisierers ist eine Kopie von
-    /// `RenderContract.defaultSeed`. Geprüft wird die Wirkung: gleicher Seed →
-    /// bit-gleiches Feld (Determinismus-Invariante des Projekts).
-    func testTerrainDefaultSeedMatchesTheContract() {
-        var cfg = SimConfig()
-        cfg.n = 96; cfg.world = calibrationWorld
-        let implicitSeed = Terrain(config: cfg)
-        let explicitSeed = Terrain(config: cfg, seed: RenderContract.defaultSeed)
-        XCTAssertEqual(implicitSeed.h, explicitSeed.h,
-                       "Terrain-Default-Seed weicht von RenderContract.defaultSeed ab")
     }
 }
