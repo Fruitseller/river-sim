@@ -211,6 +211,7 @@ impl Texel {
         // Eine weichende Wand rutscht trotzdem, nur nicht in einem Bett, das gerade hier auf- oder zugeht: Sein weiter Saum
         // allein ließe die Kante absacken, ehe der Fluss sie erreicht.
         let [reached, holds] = drift::sample(walls, input.n, i, j);
+        // Der Kern in `wall::field` lässt einer einzelnen Zelle samt ihrem Saum (14 / 16)²: Auch sie rückt ganz.
         let holds = (1.3 * holds).min(1.0) * (1.0 - smoothstep(0.1, 0.5, (1.0 - bed[1]) / (1.0 - DURATION)));
         let bed = [bed[0] * (1.0 - holds), lerp(bed[1], 1.0, holds)].map(half_bits);
         if seen == 0.0 && bed == calm.0 {
@@ -956,6 +957,16 @@ mod tests {
                 let edge = (z - 45.0) / 10.0;
                 assert!((arrives - edge).abs() < 0.12, "z = {z}, {sunk} tiefer: Kante bei {arrives} statt {edge}");
             }
+            // Ihre letzte Zelle ist vor dem Ende frei, obwohl das Ufer selbst dort erst später käme.
+            let arrives = near(&field, 75.0, 55.0).1[2];
+            assert!(arrives < 1.0, "am Rand der Wand: {arrives}");
+            // Sie läuft gleichmäßig, nicht in den Schritten, in denen `breaks` sucht.
+            let even = vec![[0.0, 1.6, 2.0, 0.0, 0.0]; 128 * 128];
+            let at = |z: usize| wall::breaks(&input, &was, &even, z * 128 + 75).unwrap();
+            for z in 47..55 {
+                let takes = at(z + 1) - at(z);
+                assert!((takes - 0.1).abs() < 0.025, "von z = {z} an braucht sie {takes} je Zelle");
+            }
         }
         // Ohne die Höhen des vorigen Stands zählt das Ufer: Zuletzt käme es hier nie an.
         let blind = field_from(&input, &[], &old, &now, &moves);
@@ -976,6 +987,12 @@ mod tests {
         for z in [51.0, 53.0, 55.0, 58.0] {
             assert_eq!(near(&with, 75.0, z).0, near(&without, 75.0, z).0, "z = {z}");
         }
+        // Am weiten Saum des Betts rutscht die Wand mit, statt nach dessen Uhr abzusacken.
+        let [with, without] = [&with, &without].map(|o| near(o, 83.0, 53.0));
+        let ([start, takes], drift) = (without.0, without.1[1]);
+        assert!(start > 0.05 && takes < 0.95 && drift < 0.2, "der Test sieht keinen Saum: {without:?}");
+        let ([start, takes], drift) = (with.0, with.1[1]);
+        assert!(start < 0.01 && takes > 0.98 && drift > 1.4, "am Saum: {with:?}");
     }
 
     /// In einer Aue ändert der vorige Stand nichts, auch wenn sie seither sank und geneigt ist oder das Bett in ihr steht.

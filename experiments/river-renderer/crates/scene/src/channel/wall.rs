@@ -49,7 +49,7 @@ pub(super) fn field(input: &Input, was: &[f32], drift: &[[f32; 5]]) -> Vec<[f32;
 }
 
 /// Wann (Anteil des Wegs) die Kante die Zelle `k` erreicht, falls sie zu einer Wand gehört.
-fn breaks(input: &Input, was: &[f32], drift: &[[f32; 5]], k: usize) -> Option<f32> {
+pub(super) fn breaks(input: &Input, was: &[f32], drift: &[[f32; 5]], k: usize) -> Option<f32> {
     let [x, z, ..] = drift[k];
     let (lost, far) = (was[k] - input.h[k], x.hypot(z));
     if lost <= FALLS || far <= drift::LEAST {
