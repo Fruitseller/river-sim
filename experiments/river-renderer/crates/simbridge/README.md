@@ -75,5 +75,5 @@ Swift, `cargo test --release -p sim --features bridge` mit der echten Welt.
 
 Gebaut und getestet mit Swift 6.4.4 aus Xcode (2026-12-22): Installationsname
 `@rpath/libRiverSimBridge.dylib`, der rpath zum Bau-Ordner greift. `.build/release` ist dort ein
-Verweis auf `.build/out/Products/Release`. Ungeprüft: der rpath des App-Bundles
-(`@executable_path/../Frameworks`).
+Verweis auf `.build/out/Products/Release`. Den rpath des App-Bundles
+(`@executable_path/../Frameworks`) setzt und prüft `scripts/package-macos.sh`.

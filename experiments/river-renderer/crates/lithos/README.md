@@ -36,10 +36,6 @@ Bibliothek nimmt 0 / 0,3 / 0,65 / 1. `generate` leitet die Größenklasse aus Ar
 Maßstab. Gleiche Eingabe ergibt bytegleiche Ausgabe, unabhängig von der Zahl der
 Kerne. Das gilt je Maschine: Sinus und Kosinus kommen aus der System-libm.
 
-Quellkompatibel zur ersten Fassung, mit einer Ausnahme: `RockKind`, `AggregateKind`
-und `Surface` haben neue Werte, ein `match` ohne `_` braucht dafür Arme. Die alten
-Werte und Indizes (`library_index`, `aggregate_index`) sind gleich geblieben.
-
 ## Schneller Start
 
 `library_cached` liest `cache_dir/lithos-<seed>.bin`: beide Bibliotheken, gepackt,
@@ -50,11 +46,10 @@ gerechnet.
 | 4-Kern-Linux-Host, release | kalt | warm | Datei |
 | --- | ---: | ---: | ---: |
 | `lithos`: 240 Steine, 36 Haufen | 19 bis 21 s | 5 bis 22 ms | 12,0 MB |
-| `flora`: 156 Bäume, 56 Bodenpflanzen | 2,3 s | 40 bis 63 ms | 33,6 MB |
 
-Die warmen Werte lesen aus dem Dateicache des Betriebssystems, nicht von kalter
-Platte. Auf einem Kern dauert der Kaltstart 72 bzw. 8,4 s und ergibt byteweise
-dieselbe Datei.
+Der warme Wert liest aus dem Dateicache des Betriebssystems, nicht von kalter
+Platte. Auf einem Kern dauert der Kaltstart 72 s und ergibt byteweise dieselbe
+Datei. `flora`: README dort.
 
 Die Datei beginnt mit Magie, Formatversion, Schlüssel, Länge und Prüfsumme. Der
 Schlüssel ist ein Hash über alle Quelltexte des Crates (`build.rs`), Plattform und

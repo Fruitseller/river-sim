@@ -116,9 +116,8 @@ Spiegel, Bettgrenzen und Strömung als Felder; die Höhen-Synthese endet mit
 
 ## Geprüft und verworfen
 
-Bewertet beim Entwurf im Dezember 2026, nicht gebaut. Die Entwürfe samt Quellen:
-`git show 9b200936:experiments/river-renderer/research/<datei>` (`design-light.md`, `design-water.md`,
-`design-surface.md`).
+Bewertet beim Entwurf im Dezember 2026, nicht gebaut. Die Entwürfe für Licht, Wasser und Oberfläche
+samt Quellen listet `git show 9b200936:experiments/river-renderer/research/`.
 
 | Verfahren | Warum nicht |
 | --- | --- |

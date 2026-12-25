@@ -16,13 +16,8 @@ Ohne GPU, `cargo test --release -p scene` läuft überall.
 | `aue_form` | Rgba16Float, 2n × 4n | Obere Hälfte: R mittlere Höhenform (Welt-Y, addieren) · G Altarm-Lage (0 Achse, 1 Rand, bis 2,5 geführt, 4 fern) · B Verlandung (0 offen … 1 verlandet, −1 kein Altarm) · A Deckung 0…1. Untere Hälfte, gleiches Weltquadrat: R Höhe des nächsten Walls gegen sein Mittel · G Alterslage des Lappens · B Altarm-Ufer (+1 Prallufer … −1 Gleitufer) · A Stärke der Schnittkante |
 | `aue_chron` | Rgba32Float, 4096×13 | Kanal = Stufe 0…3. Zeile 0–7 Weg → Phase (ganzzahlig = Wall) · Zeile 8–9 Höhe, 10–11 Weg jedes Walls (Kanalbreiten) · Zeile 12, Texel 0: ältestes Jahr, Kanalbreiten je Schritt, Zahl der Wälle, Jahr heute |
 
-Gelesen wird nur über `shaders/common/aue.wgsl` (Gruppe 1, Bindungen 5–7):
-
-```wgsl
-fn aue_at(xz: vec2<f32>, px: f32) -> Aue   // px = Bildpunkt in Welt, 0 = Auflösung des Höhenfelds
-fn aue_relief(xz: vec2<f32>) -> f32        // Welt-Y, vor channel_carve addieren
-struct Aue { on, age, age01, set01, ridge, line, amp, young_dir, disc, scarp, cut, oxq, oxbow, oxbank, fill, w_near }
-```
+Gelesen wird nur über `shaders/common/aue.wgsl` (Gruppe 1, Bindungen 5–7), Funktionen und
+Felder stehen dort.
 
 `ridge` verflacht mit dem Alter, `line` nicht: das Relief nimmt `ridge`, Material und
 Bewuchs nehmen `line` und das Alter aus `age01` (je Punkt) oder `set01` (je Lappen):

@@ -9,7 +9,7 @@ name: Release
 #     (auch ein Vorab-Release löst aus; ein Entwurf NICHT).
 #   - workflow_dispatch: Nachbau für einen Tag/Ref. Gibt es zu `tag` ein Release,
 #     wird hochgeladen, sonst bleibt das ZIP nur als Workflow-Artefakt liegen
-#     (gefahrloser Probelauf, docs/RELEASE.md § Erster Probelauf).
+#     (gefahrloser Probelauf).
 # Kein push-Auslöser: ein Release-Build pro Push verbrennt macOS-Minuten
 # (Faktor 10 gegenüber Linux) für nichts.
 

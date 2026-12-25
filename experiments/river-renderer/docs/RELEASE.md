@@ -27,8 +27,10 @@ Stand Dezember 2026: Der Workflow lief für `v0.0.1-pre` bis `v0.0.5` durch.
    ersetzt vorhandene Dateien gleichen Namens (`--clobber`). Achtung: er baut den
    Stand des TAGS, eine Korrektur auf `main` braucht also einen neuen Tag.
 
-Den Workflow per Hand starten geht erst, wenn `release.yml` auf dem
-Standard-Branch liegt (GitHub zeigt „Run workflow“ nur dann).
+**Probelauf ohne Release:** „Run workflow“ mit `tag` = `main` lädt nichts hoch, ZIP und Prüfsumme
+liegen 14 Tage als Artefakt `RiverSim-macos-arm64` am Lauf. Der Schritt „Rauchtest Vorführung
+(nicht blockierend)“ darf rot sein: Ob die Apple-Silicon-VM von GitHub wgpu ein Metal-Gerät gibt,
+ist nicht zugesagt. Ein Vorab-Release dagegen ist öffentlich und benachrichtigt Watcher.
 
 ## Was im ZIP liegt
 
@@ -119,32 +121,6 @@ entpackt, das erweiterte Attribute verliert); dann mit dem Finder (Doppelklick
 auf das ZIP) entpacken und `codesign --verify --deep --strict RiverSim.app`
 prüfen.
 
-## Erster Probelauf (gefahrlos)
-
-Reihenfolge mit dem geringsten Risiko:
-
-1. **Ohne Release, nur Artefakt:** **Actions → Release → Run workflow**,
-   `tag` = `main` (Branch-Namen gehen auch).
-   Weil es kein Release „main“ gibt, lädt der Lauf nichts hoch; ZIP, Prüfsumme
-   und ggf. die Bilder der Vorführung liegen 14 Tage als Workflow-Artefakt
-   `RiverSim-macos-arm64` am Lauf. Herunterladen, Gatekeeper-Weg oben
-   durchspielen, Doppelklick testen.
-2. **Vorab-Release auf einem Test-Tag:** Release mit Tag z. B. `v0.0.1-test`,
-   **Set as a pre-release** angekreuzt, veröffentlichen. Prüft den echten
-   Auslöser und das Hochladen.
-3. Danach Release UND Tag wieder löschen (Release-Seite → Delete; Tag unter
-   **Tags** oder `git push origin :refs/tags/v0.0.1-test`).
-
-Risiken: Das Repo ist öffentlich, ein Vorab-Release (auch ein Test) ist für
-alle sichtbar und lädt Watcher per Benachrichtigung ein; es erscheint nicht
-als „Latest“. Ein gelöschter Tag kann in fremden Klonen weiterleben. Der Lauf
-kostet macOS-Runner-Minuten (für öffentliche Repos frei, sonst Faktor 10 auf
-das Kontingent). Der Cargo-Cache eines Tag-Laufs gilt nur für diesen Tag, der
-erste Release-Lauf ist also immer ein Kaltbau. Der Schritt
-„Rauchtest Vorführung (nicht blockierend)“ darf rot sein, ohne dass der Job
-fehlschlägt: ob die Apple-Silicon-VM von GitHub wgpu ein Metal-Gerät gibt, ist
-nicht zugesagt (Ergebnis in der Zusammenfassung des Laufs).
-
 ## Verschiebbare Ressourcen
 
 Alle Ordner sucht EIN Helfer, `crates/renderer/src/resources.rs`: **Umgebungsvariable →
@@ -161,21 +137,8 @@ Release-Lauf am Bundle (Rauchtest Vorführung).
 
 Der Cache liegt damit je Nutzer und nicht mehr je Checkout: Zwei Checkouts mit
 verschiedenen Quellen von `flora` oder `lithos` rechnen ihn sich gegenseitig neu.
-Wer das vermeiden will, setzt `RR_CACHE=target/cache`.
-
-Weiter offen:
-
-| Stelle | braucht heute | Vorschlag |
-| --- | --- | --- |
-| `crates/viewer/src/lock.rs` | `/tmp/rr-schwer.lock`, Netzteil-Pflicht für `shot`, `path`, `bench` … | gilt nur für die Messwerkzeuge in `rr`; das Spiel (`crates/game`) kennt keine Sperre |
-| `crates/viewer/src/path.rs`, `steady.rs` | `ffmpeg`/`ffprobe` aus dem `PATH` | nur Entwicklerbefehle; Meldung mit Hinweis oder `RR_FFMPEG` |
-| `crates/columns/src/main.rs` (`rc`, Säulenwelt) | `shaders/columns/` relativ zum Crate | erst wenn `rc` ausgeliefert wird |
-
-Nur Tests und Entwickler-Werkzeuge, bleiben am Quellbaum (kein Handlungsbedarf):
-die Tests in `crates/{scene,sim,simbridge}`, `crates/renderer/src/memory.rs`,
-`crates/game/src/tools.rs` und `crates/columns/src/render.rs`, die Vorschauen
-`flora-preview` und `lithos-preview` sowie `crates/*/build.rs` (zur Bauzeit, nicht zur
-Laufzeit).
+Wer das vermeiden will, setzt `RR_CACHE=target/cache`. Tests und Entwickler-Werkzeuge (`rr`, `rc`,
+Vorschauen) lesen aus dem Quellbaum.
 
 ## Swift-Brücke
 

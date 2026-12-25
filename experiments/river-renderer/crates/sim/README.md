@@ -51,10 +51,6 @@ Packet::Fast { stamp, trigger: Trigger::Settled, heights, filled: Some(filled), 
   0,001, rund 500 bis 700 Zellen um mehr als 0,01, auch ganz ohne Hieb. Ohne Zeitraffer davor
   nur die Zellen am Pinsel. Also: Fenster um die geänderten HÖHEN, erweitert um den See,
   der daran hängt; den Rest bringt das volle Paket.
-- Das volle Paket kommt wie bisher nur auf `RequestFull`.
-- Wer nur die Höhe liest, schreibt `Packet::Fast { stamp, trigger, heights, .. }`. Wer
-  selbst welche baut (Attrappe), setzt `filled: None` bzw. am Strichende `Some`, dazu
-  `fields: Vec::new()` bzw. die Puffer.
 
 Kosten des zusätzlichen Kopierens (VM, Median aus 101): `filled` 0,8 ms, `sim_receiver` und
 `sim_area` zusammen 1,6 ms, je Feld 2,1 MB. Auf dem Mac nicht gemessen; die gleich große
@@ -71,27 +67,11 @@ cargo run --release -p sim --features bridge --example record -- target/record \
     --year 19955 --settle 955 --gaps 15,15,15,15,60,240
 ```
 
-`deltas.md` stellt den Schritt neben die ruhigen davor. Seed 1337, Linux (2026-12-22):
-
-| Je Schritt von 15 Jahren | drei ruhige davor | mit Kopplung |
-| --- | ---: | ---: |
-| neuer / verlassener Lauf, Zellen (von rund 17.000) | 0–20 / 0–10 | 2036 / 1544 |
-| Läufe | 629 | 629 → 663 |
-| Höhe: Zellen mit Änderung über 0,001 | 1634–1826 | 6615 |
-| `water` R (Fluss): Sprung über 64, heller / dunkler | 321–631 / 257–926 | 1057 / 1140 |
-| `water` G (See): Sprung über 64 | 0 | 99 |
-| `forest`: Sprung über 64, mehr / weniger | 0 / 169–246 | 0 / 362 |
-| `protect`: gewechselt | 2527–3487 | 4603 |
-
-- **Flüsse** tragen den Ruck: rund 12 % der Mäanderlinien liegen danach woanders, auch
-  an den größten Flüssen (Abfluss bis 38.000 Zellen). Alles, was der Renderer aus
-  `sim_meander_*` baut (Gerinne, Aue), springt mit.
-- **Höhen** folgen kaum: in 3 Zellen Umgebung der gewechselten Läufe p99 0,004, sonst
-  0,0008 (ruhig 0,0004). Der größte Einzelwert, 0,046, ist nicht größer als sonst.
-- **Wasserfeld**: gut die Hälfte der Sprünge liegt an den gewechselten Läufen.
-- **Waldmaske**: Wald weicht dem neuen Wasser sofort, wächst am alten Lauf aber
-  langsam nach (150 Jahre am Wasser, sonst 800). Der eine Schritt bringt also nur Lücken.
-- **Höhenbänder** (`bands`) ändern sich nicht mehr als sonst.
+`deltas.md` stellt den Schritt neben die ruhigen davor. Seed 1337, Linux (2026-12-22): Rund 12 % der
+Mäanderlinien liegen danach woanders, auch an den größten Flüssen (2036 neue und 1544 verlassene
+Zellen von rund 17.000, sonst höchstens 20 und 10). Alles, was der Renderer aus `sim_meander_*`
+baut (Gerinne, Aue), springt mit. Höhen folgen kaum (p99 0,004 an den gewechselten Läufen), die
+Waldmaske verliert in dem Schritt nur Zellen und wächst am alten Lauf langsam nach.
 
 Zum Abfangen: `sim_meander_born` nennt je Knoten das Jahr der Kopplung, die ihn einsetzte
 (hier 20.000); in einer frischen Welt und nach dem Laden ist es überall −∞. Verlassene
@@ -127,10 +107,7 @@ wächst mit dem überschwemmten Gebiet, also mit der Schrittweite: 3 bis 4 ms na
 nach 60. Neben dem Gerinne sind das auf dem Mac 1 bis 2 %. Auf der VM ist nur der Stand
 davor gemessen (20 ms, 20–40).
 
-`sim_flowWeight` kostete 94 ms, solange es dafür die ganze Welt kopierte.
-
-Geteilt statt doppelt: 1682 → 1185 ms auf dem Mac (30 % weniger), 7011 → 5373 ms auf der VM, bitgleich
-(`floodplain::tests::shared_past_equals_the_separate_paths`).
+Dass die geteilte Rechnung bitgleich ist, prüft `floodplain::tests::shared_past_equals_the_separate_paths`.
 
 ## Beenden
 
