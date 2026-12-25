@@ -128,7 +128,7 @@ Container: sie ist klein, und die Synthese nimmt automatisch jede neue
 Stellschraube aus `Config.swift` mit. Eine vergessene Stellschraube wäre ein
 stiller Determinismus-Bruch — deshalb steht die Konformität `Codable, Equatable`
 direkt an `SimConfig` (Swift synthetisiert nur in der Ursprungsdatei) und der
-Wächter `testConfigSurvivesEncodingExactly` vergleicht die GANZE Config, nicht
+Wächter `testDeviatingConfigAndSeedTravelWithTheWorld` vergleicht die GANZE Config, nicht
 einzelne Felder. Auch `ErosionFilter.Params` ist synthetisiert; nur seine drei
 GLSL-Vektor-Gruppen (`rounding`, `onset`, `assumedSlope`) kodieren sich von
 Hand als Array fester Länge, so wie früher die Tupel, die dort standen (Issue

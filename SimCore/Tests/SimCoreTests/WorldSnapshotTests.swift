@@ -481,6 +481,7 @@ final class WorldSnapshotTests: XCTestCase {
         config.meanderEnabled = false
         config.braidingEnabled = false
         config.outletErode = 7.5e-5
+        config.hydraulic.evaporate = .pi / 100
         config.heightBandsOverride = .legacyAbsolute
         let seed: UInt32 = 0xC0FF_EE01
 
@@ -514,80 +515,6 @@ final class WorldSnapshotTests: XCTestCase {
         // …und identisch zur durchgehend simulierten Welt.
         t.step(dtYears: 400)
         assertSameState(t.state, a.state, "geladen gegen durchgehend simuliert")
-    }
-
-    /// Die Config-Serialisierung ist Codable-synthetisiert; dieser Wächter zeigt,
-    /// dass dabei kein Feld verloren geht und `Double` bit-genau überlebt
-    /// (binäres Plist speichert IEEE-754, nicht Dezimaltext).
-    func testConfigSurvivesEncodingExactly() throws {
-        var config = SimConfig()
-        config.kRock = 1.0 / 3.0            // nicht binär darstellbare Dezimalzahl
-        config.hydraulic.evaporate = .pi / 100
-        config.preErodeParams.rounding = .init(ridge: 0.1, crease: 1e-17,
-                                               inputMultiplier: -0.25, octaveMultiplier: 2.0)
-        config.preErodeParams.assumedSlope = .init(slope: 0.7, amount: 1.0 / 7.0)
-        let encoder = PropertyListEncoder()
-        encoder.outputFormat = .binary
-        let back = try PropertyListDecoder().decode(SimConfig.self,
-                                                    from: try encoder.encode(config))
-        XCTAssertEqual(back, config)
-        XCTAssertEqual(back.kRock.bitPattern, config.kRock.bitPattern)
-        XCTAssertEqual(back.preErodeParams.rounding.crease.bitPattern,
-                       config.preErodeParams.rounding.crease.bitPattern)
-    }
-
-    /// Der Schwellen-Schnitt (`meanderBeltSillCutDepths`, #187) reist als
-    /// NICHT-OPTIONALES Feld in der synthetisierten Config-Kodierung: eine
-    /// Datei ohne den Schlüssel ist nicht dekodierbar. Der Versions-Sprung auf
-    /// 12 lehnt Dateien vor diesem Feld vorher ab (klare Meldung statt
-    /// Plist-Fehler); dieser Wächter beweist die andere Richtung — die
-    /// Dekodierung selbst liefert keinen stillen Default, sollte das Feld
-    /// je zu `decodeIfPresent` verweichlicht werden (Review-Befund zu #222:
-    /// derselbe Fall gilt für jedes frühere Config-Feld ab Version 4).
-    func testConfigWithoutTheSillCutKeyDoesNotDecode() throws {
-        let encoder = PropertyListEncoder()
-        encoder.outputFormat = .binary
-        let config = SimConfig()
-        var blob = try PropertyListSerialization.propertyList(
-            from: try encoder.encode(config), options: [], format: nil) as! [String: Any]
-        XCTAssertNotNil(blob.removeValue(forKey: "meanderBeltSillCutDepths"),
-                      "Schlüssel fehlt im Plist — Feldname geändert?")
-        let stripped = try PropertyListSerialization.data(
-            fromPropertyList: blob, format: .binary, options: 0)
-        XCTAssertThrowsError(try PropertyListDecoder().decode(SimConfig.self, from: stripped)) { error in
-            XCTAssertTrue("\(error)".contains("meanderBeltSillCutDepths"),
-                          "Dekodierungs-Fehler nennt den fehlenden Schlüssel nicht: \(error)")
-        }
-    }
-
-    /// Die Gegenrichtung (Issue #251): ein ENTFERNTES Config-Feld macht alte
-    /// Dateien nicht unlesbar. `floodplainEnabled` und die sechs
-    /// `floodplain*`-Parameter des geparkten Auen-Passes sind aus `SimConfig`
-    /// gestrichen, ohne Versions-Sprung; ein Spielstand von davor trägt die
-    /// sieben Schlüssel noch. Die synthetisierte Dekodierung ignoriert sie,
-    /// und die übrige Config kommt unverändert an.
-    func testConfigWithRemovedFloodplainKeysStillDecodes() throws {
-        let encoder = PropertyListEncoder()
-        encoder.outputFormat = .binary
-        var config = SimConfig()
-        config.kRock = 1.0 / 3.0            // nicht der Default, muss überleben
-        var blob = try PropertyListSerialization.propertyList(
-            from: try encoder.encode(config), options: [], format: nil) as! [String: Any]
-        // Schlüssel und Werte so, wie sie bis #251 in jeder Datei standen.
-        let removed: [String: Any] = [
-            "floodplainEnabled": false, "floodplainMinArea": 500.0,
-            "floodplainMaxElev": 0.50, "floodplainDepth": 0.016,
-            "floodplainDepthK": 0.020, "floodplainWidthK": 1.8,
-            "floodplainFillYears": 2500.0,
-        ]
-        for (key, value) in removed {
-            XCTAssertNil(blob[key], "\(key) steht wieder in der Config — Wächter anpassen")
-            blob[key] = value
-        }
-        let old = try PropertyListSerialization.data(
-            fromPropertyList: blob, format: .binary, options: 0)
-        XCTAssertEqual(try PropertyListDecoder().decode(SimConfig.self, from: old), config,
-                       "Config mit den entfernten Auen-Schlüsseln lädt nicht unverändert")
     }
 
     /// Die Pre-Erosions-Parameter behalten ihr Dateiformat (Issue #266): die

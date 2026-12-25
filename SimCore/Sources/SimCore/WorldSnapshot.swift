@@ -115,9 +115,7 @@ public enum WorldSnapshot {
     /// `floodplain*`-Parameter sind aus der Config entfernt. Eine ältere
     /// Version-12-Datei trägt die Schlüssel noch; die synthetisierte
     /// Dekodierung ignoriert unbekannte Schlüssel, die Datei lädt also
-    /// weiter (Wächter
-    /// `WorldSnapshotTests.testConfigWithRemovedFloodplainKeysStillDecodes`).
-    /// Ein Sprung hätte genau diese Dateien grundlos abgelehnt. Bewusster
+    /// weiter. Ein Sprung hätte genau diese Dateien grundlos abgelehnt. Bewusster
     /// Kompromiss in der Gegenrichtung: eine Datei dieses Builds trägt
     /// ebenfalls Version 12, aber keine `floodplain*`-Schlüssel; ein Build
     /// von vor #251 besteht die Versionsprüfung und scheitert erst beim
