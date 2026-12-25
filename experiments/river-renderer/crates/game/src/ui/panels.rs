@@ -297,6 +297,8 @@ fn tools(ctx: &Context, hud: &Hud, state: &mut State, out: &mut Vec<Request>) {
         text(&p, pos2(rect.left(), line), Align2::LEFT_CENTER, spec.name, bold(14.0), TEXT);
         let hint = match spec.shift {
             Some(_) if hud.effective != hud.tool => "Shift gedrückt".into(),
+            // Im Flug ist Shift das Tempo.
+            Some(other) if hud.flying => format!("{}: {}", other + 1, TOOLS[other].name),
             Some(other) => format!("Shift: {}", TOOLS[other].name),
             None => String::new(),
         };

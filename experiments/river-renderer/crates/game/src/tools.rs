@@ -48,9 +48,10 @@ pub const ICE: f32 = 0.002;
 /// So lange (s) hält der Ausblick das Einebnen gedrückt.
 pub const HOLD: f32 = 1.0;
 
-/// Das wirksame Werkzeug: Shift tauscht Anheben und Absenken.
-pub fn effective(tool: usize, shift: bool) -> usize {
-    TOOLS[tool].shift.filter(|_| shift).unwrap_or(tool)
+/// Das wirksame Werkzeug: Shift tauscht Anheben und Absenken. Im freien Flug heißt Shift nur „schnell“: Wer
+/// eilig heranfliegt und klickt, bekommt das Werkzeug, das er gewählt hat.
+pub fn effective(tool: usize, shift: bool, flying: bool) -> usize {
+    TOOLS[tool].shift.filter(|_| shift && !flying).unwrap_or(tool)
 }
 
 impl Spec {
@@ -201,8 +202,8 @@ mod tests {
 
     #[test]
     fn shift_swaps_raise_and_lower_only() {
-        assert_eq!((0..6).map(|t| effective(t, true)).collect::<Vec<_>>(), [1, 0, 2, 3, 4, 5]);
-        assert!((0..6).all(|t| effective(t, false) == t));
+        assert_eq!((0..6).map(|t| effective(t, true, false)).collect::<Vec<_>>(), [1, 0, 2, 3, 4, 5]);
+        assert!((0..6).all(|t| effective(t, false, false) == t && effective(t, true, true) == t));
     }
 
     /// Eine Sekunde wirkt bei jeder Bildrate gleich, ein Ruck höchstens wie 0,05 s.

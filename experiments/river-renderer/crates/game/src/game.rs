@@ -492,7 +492,7 @@ impl Game {
 
     /// Wirksames Werkzeug (Platz in [`TOOLS`]).
     pub fn effective(&self) -> usize {
-        tools::effective(self.tool, self.invert)
+        tools::effective(self.tool, self.invert, self.camera.flying())
     }
 
     pub fn hud(&self) -> Hud {
@@ -1269,7 +1269,7 @@ impl Game {
         if let Some(p) = pointer.filter(|_| self.show_rim) {
             let scene = s.renderer.scene();
             let w = &scene.manifest.world;
-            let tool = tools::effective(self.tool, self.invert);
+            let tool = tools::effective(self.tool, self.invert, self.camera.flying());
             let grid = |at: Vec2| (at - Vec2::from(w.grid_origin)) / w.cell;
             // Unter dem Gletscher bewegt kein Werkzeug das Bett (`Terrain.underIce`).
             let ice = scene.buffers.get("sim_ice").map_or(&[][..], |b| &b.bytes);
